@@ -238,3 +238,27 @@ $test: "cli_parser_typo_and_completions" {
 }
 ```
 
+---
+
+# 6. MULTILINE CONTINUATION & EOF REPL STATES + UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_repl_multiline_cont {
+    u32 unclosed_delimiter_depth;
+    string accumulated_lines;
+}
+
+$struct: $state_repl_eof_exit {
+    u32 history_entries_flushed;
+    i32 final_exit_code;
+}
+
+$export: {
+    ArgAction, ValueTypeSpec, ArgDef, ArgGroup, ParsedMatches,
+    CommandBuilder, ShellKind, ExitCode, LayeredConfig, CliDocGen,
+    TerminalEnv, OutputFormat, CliTable, ProgressBar, MultiProgress,
+    DiffPrinter, open_pager, Prompt, EditMode, ReplEditor, cli_repl_fsm,
+    $state_repl_reading, $state_repl_completing, $state_repl_history_s,
+    $state_repl_executing, $state_repl_multiline_cont, $state_repl_eof_exit
+};
+```

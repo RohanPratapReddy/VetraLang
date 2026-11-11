@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete STL-aligned Standard Containers Library (`$std::stl`, aliased as `$std::containers::stl`) providing idiomatic native equivalents of C++ Standard Library sequence containers (`<vector>`, `<list>`, `<forward_list>`, `<deque>`, `<array>`), ordered associative containers (`<map>`, `<set>`, `multimap`, `multiset`), unordered associative containers (`<unordered_map>`, `<unordered_set>`), container adaptors (`<stack>`, `<queue>`, `priority_queue`), and specialized bit/view containers (`<bitset>`, `<span>`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: Bridges cleanly with hardware-native containers in [`std-collections-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-collections-library.md) and [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/containers-and-constants.md), adding full iterator/allocator/comparator generics, `$borrow_checker` safety, and `$@` decorator compatibility.
+- **NOTE**: Bridges cleanly with hardware-native containers in [`std-collections-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-collections-library.md) and [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/containers-and-constants.md), adding full iterator/allocator/comparator generics, `$borrow_checker` safety, and `$@` decorator compatibility.
 
 ---
 
@@ -365,6 +365,7 @@ $struct: $state_stl_populated      { $id: 1; $name: "STL_CONTAINER_POPULATED"; $
 $struct: $state_stl_reallocating   { $id: 2; $name: "STL_CAPACITY_REALLOCATING"; }
 $struct: $state_stl_it_invalidated { $id: 3; $name: "STL_ITERATORS_INVALIDATED"; }
 $struct: $state_stl_moved_from     { $id: 4; $name: "STL_MOVED_FROM_EMPTY"; }
+$struct: $state_stl_span_borrowed  { $id: 5; $name: "STL_SPAN_BORROW_LOCKED"; }
 
 $stmac: ($name <- "stl_iterator_invalidation_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_stl_empty;
@@ -384,6 +385,9 @@ $stmac: ($name <- "stl_iterator_invalidation_fsm"; $model <- "finite-state-machi
     $transition: ($from <- &$state_stl_populated, $to <- &$state_stl_moved_from, $guard <- (ownership_moved == true)) {
         $current_state <- &$state_stl_moved_from;
     }
+    $transition: ($from <- &$state_stl_populated, $to <- &$state_stl_span_borrowed, $guard <- (as_span_borrowed == true)) {
+        $current_state <- &$state_stl_span_borrowed;
+    }
 }
 ```
 
@@ -395,7 +399,7 @@ $stmac: ($name <- "stl_iterator_invalidation_fsm"; $model <- "finite-state-machi
 $export: {
     $const: { dynamic_extent },
     $enum:  { RbColor },
-    $struct: { StaticArray, BitSet, Span, ListNode, ForwardNode, $state_stl_empty, $state_stl_populated, $state_stl_reallocating, $state_stl_it_invalidated, $state_stl_moved_from },
+    $struct: { StaticArray, BitSet, Span, ListNode, ForwardNode, $state_stl_empty, $state_stl_populated, $state_stl_reallocating, $state_stl_it_invalidated, $state_stl_moved_from, $state_stl_span_borrowed },
     $obj:   { Vector, DoublyList, ForwardList, ChunkedDeque, OrderedMap, OrderedMultiMap, OrderedSet, OrderedMultiSet, UnorderedMap, UnorderedMultiMap, UnorderedSet, UnorderedMultiSet, StackAdaptor, FifoQueue, PriorityQueue },
     $stmac: { stl_iterator_invalidation_fsm }
 }

@@ -137,6 +137,12 @@ $struct: $state_stream_rebalance_paused {
     $desc: "Consumer group rebalancing active; partition processing paused";
 }
 
+$struct: $state_stream_dlq_routed {
+    $id: 5;
+    $name: "DLQ_ROUTED";
+    $desc: "Poison message exceeded max redelivery count; routed to dead-letter queue";
+}
+
 # State machine declaration
 $stmac: ($name <- "event_stream_partition_fsm"; $model <- "event-streaming") {
     $current_state: &$state_stream_partition_created;
@@ -216,6 +222,7 @@ $export: {
         $state_stream_isr_replicated,
         $state_stream_consumer_committed,
         $state_stream_rebalance_paused,
+        $state_stream_dlq_routed,
         StreamRoutineTopology
     };
     $stmac: {

@@ -118,3 +118,35 @@ $test: "crypto_xts_kwp_and_fpe_smoke" {
 }
 ```
 
+---
+
+# 4. AEAD AUTHENTICATION TAMPER FAULT STATE, VAES PIPELINE & `$export` MANIFEST
+
+```vetra
+$struct: $state_sym_tag_tamper_fault {
+    string key_id;
+    u64 rejected_ciphertexts_count;
+    bool zeroed_output_buffer;
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "seal_vaes_pclmul_pipeline"(&$buf[u8, 32] key, &$buf[u8] aad, &$buf[u8] plaintext) -> Result<CiphertextEnvelope, string> {
+    $pl: (serial, SIME) {
+        $stage: "expand_aes256_round_keys_and_polyval_h" {
+            # Hardware AESKEYGENASSIST + POLYVAL key setup
+        }
+        $stage: "vaes_4block_parallel_ctr_and_ghash" {
+            # Interleaved 4-block VAES + VPCLMULQDQ Karatsuba reduction
+        }
+    }
+    $ret Aes256GcmSiv::seal_envelope(key, aad, plaintext);
+}
+
+$export: {
+    AeadAlg, CiphertextEnvelope, Aes256GcmSiv, XChaCha20Poly1305, Ascon128a,
+    AesXts, AesKeyWrap, FpeFf1, AesCbc, NonceGuard, symmetric_key_rotation_fsm,
+    $state_sym_key_active, $state_sym_soft_limit, $state_sym_rotating,
+    $state_sym_decrypt_only, $state_sym_shredded, $state_sym_tag_tamper_fault,
+    seal_vaes_pclmul_pipeline
+};
+```

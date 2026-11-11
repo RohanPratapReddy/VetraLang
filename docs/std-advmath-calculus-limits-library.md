@@ -127,9 +127,129 @@ $cls: "IntegrateEngine" {
 }
 
 $export: {
-    LimitDirection, ContinuityClass, LimitMethod, LimitReport, AsymptoteReport, LimitsEngine,
-    FiniteDiffScheme, FractionalDef, Dual64, HyperDual, RevTape, DiffEngine,
-    QuadRule1D, OscWeight, McEngineKind, IntegrateEngine
+    LimitDirection, ContinuityClass, LimitMethod, LimitReport,
+    AsymptoteReport, LimitsEngine, FiniteDiffScheme, FractionalDef,
+    Dual64, HyperDual, RevTape, DiffEngine,
+    QuadRule1D, OscWeight, McEngineKind, IntegrateEngine,
+    TaylorJet, SparseJacobianColoring, KronrodNodeTable, CalculusError,
+    $state_calc_expr_uninitialized, $state_calc_limit_extrapolating, $state_calc_autodiff_forward_sweep, $state_calc_autodiff_reverse_adjoint,
+    $state_calc_quad_adaptive_bisect, $state_calc_converged_certified, $state_calc_singularity_or_nan_fault, CalculusQuadStateMachine,
+    execute_adaptive_gk_pipeline
 };
 ```
 
+---
+
+# 4. SPARSE JACOBIAN COLORING, HIGH-ORDER TAYLOR JETS & FORMAL `$stmac` SPECIFICATION
+
+## 1. Graph-Colored Sparse Jacobians/Hessians & Multi-Scale Quadrature Pipelines
+- **Coleman–More Distance-2 Graph Coloring (`SparseJacobianColoring`)**: Compresses sparse $m \times n$ Jacobians and symmetric Hessians into $p \ll n$ compressed seed directions, evaluating the full sparse Jacobian in $p$ batched SIMD `Dual64` passes!
+- **Adaptive Gauss–Kronrod Subdivision Queue (`$pl: parallel, SIME`)**: Maintains a max-heap priority queue of sub-intervals $[a_k, b_k]$ ranked by local Kronrod–Gauss error discrepancy $|I_{K21} - I_{G10}|$, bisecting the top-$K$ worst intervals in parallel across SIMD lanes.
+
+```vetra
+$enum: CalculusError { IndeterminateEssentialSingularity, TapeMemoryExhausted,SubdivisionLimitExceeded, NonIntegrablePoleDetected }
+
+$struct: TaylorJet[N <- 8u] {
+    Arr[float64:N] jet_coeffs;              # c_k = f^(k)(x0) / k!
+}
+
+$struct: SparseJacobianColoring {
+    u32 num_colors_p;
+    $arr[u32] column_color_map;
+    Mat[float64] compressed_seed_matrix;
+}
+
+$struct: $state_calc_expr_uninitialized {
+    u64 task_id;
+}
+
+$struct: $state_calc_limit_extrapolating {
+    u32 richardson_tableau_row;
+    float64 wynn_epsilon_est;
+    float64 step_delta;
+}
+
+$struct: $state_calc_autodiff_forward_sweep {
+    u64 primal_ops_count;
+    u32 directional_seeds_active;
+}
+
+$struct: $state_calc_autodiff_reverse_adjoint {
+    u64 adjoint_nodes_remaining;
+    float64 grad_l2_norm;
+}
+
+$struct: $state_calc_quad_adaptive_bisect {
+    u32 active_subintervals;
+    float64 global_integral_sum;
+    float64 global_error_bound;
+}
+
+$struct: $state_calc_converged_certified {
+    float64 final_value;
+    float64 certified_abs_error;
+    u64 total_fn_evals;
+}
+
+$struct: $state_calc_singularity_or_nan_fault {
+    CalculusError error_code;
+    float64 offending_abscissa_x;
+}
+
+$stmac: CalculusQuadStateMachine {
+    $states: {
+        $state_calc_expr_uninitialized,
+        $state_calc_limit_extrapolating,
+        $state_calc_autodiff_forward_sweep,
+        $state_calc_autodiff_reverse_adjoint,
+        $state_calc_quad_adaptive_bisect,
+        $state_calc_converged_certified,
+        $state_calc_singularity_or_nan_fault
+    };
+    $initial: $state_calc_expr_uninitialized;
+    $terminal: { $state_calc_converged_certified, $state_calc_singularity_or_nan_fault };
+
+    $trans: $state_calc_expr_uninitialized -> $state_calc_limit_extrapolating : "begin_wynn_epsilon_or_lhopital_limit";
+    $trans: $state_calc_limit_extrapolating -> $state_calc_converged_certified : "extrapolation_difference_below_tol";
+    $trans: $state_calc_expr_uninitialized -> $state_calc_autodiff_forward_sweep : "trace_wengert_primal_graph";
+    $trans: $state_calc_autodiff_forward_sweep -> $state_calc_autodiff_reverse_adjoint : "propagate_cotangent_adjoints_backward";
+    $trans: $state_calc_autodiff_reverse_adjoint -> $state_calc_converged_certified : "gradient_and_hessian_assembled";
+    $trans: $state_calc_expr_uninitialized -> $state_calc_quad_adaptive_bisect : "seed_gauss_kronrod_21_root_interval";
+    $trans: $state_calc_quad_adaptive_bisect -> $state_calc_singularity_or_nan_fault : "non_integrable_pole_or_nan_encountered";
+    $trans: $state_calc_quad_adaptive_bisect -> $state_calc_converged_certified : "global_kronrod_error_within_tolerance";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_adaptive_gk_pipeline"(Fn[float64(float64)] f, float64 a, float64 b) -> Result[SolverReport[float64], CalculusError] {
+    $pl: (parallel, SIME) {
+        $stage: "evaluate_21_point_kronrod_abscissas" {
+            # Vectorized 21-point Gauss-Kronrod quadrature evaluation
+        }
+        $stage: "accumulate_gauss10_kronrod21_error" {
+            # Compute embedded 10-point Gauss vs 21-point Kronrod error estimate
+        }
+    }
+    $ret Ok(IntegrateEngine::quad_gk(f, a, b, QuadRule1D::GK21, default));
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    LimitsEngine, LimitDirection, LimitMethod,
+    DiffEngine, Dual64, IntegrateEngine, QuadRule1D
+} $from "$std::advmath::calculus";
+
+$fn: "entry_calculus_limits_demo"() -> i32 {
+    # 1. Limit of sin(x)/x as x -> 0
+    LimitReport lim <- LimitsEngine::limit_eval(fn(float64 x) -> float64 { $ret sin(x) / x; }, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
+
+    # 2. Exact 4th-order central difference & GK61 high-accuracy quadrature
+    float64 d2f <- DiffEngine::deriv_numeric(fn(float64 x) -> float64 { $ret exp(x); }, 1.0, 2u);
+    SolverReport[float64] q <- IntegrateEngine::quad_gk(fn(float64 x) -> float64 { $ret 1.0 / (1.0 + x * x); }, -1.0, 1.0, QuadRule1D::GK61);
+    $ret 0;
+}
+```

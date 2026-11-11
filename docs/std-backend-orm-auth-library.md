@@ -175,3 +175,29 @@ $test: "auth_argon2_rbac_and_totp_smoke" {
 }
 ```
 
+---
+
+# 5. ZERO-DOWNTIME ONLINE SHADOW MIGRATION STATES & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_mig_shadow_online_copy {
+    string shadow_table_name;
+    u64 rows_backfilled;
+    u64 cdc_delta_lag_rows;
+}
+
+$struct: $state_mig_verified_locked {
+    string latest_migration_id;
+    string schema_checksum_sha256;
+}
+
+$export: {
+    DbBackendKind, OnDeleteRule, DbPoolConfig, Q, F, PageResult,
+    QuerySet, DbTransaction, MigrationStep, MigrationRunner,
+    PasswordAlg, JwtAlg, PasswordHasher, JwtClaims, JwtCodec,
+    OidcClient, RbacPolicy, TotpMfa, AdminModelConfig, AdminSite,
+    orm_migration_fsm,
+    $state_mig_clean, $state_mig_planning, $state_mig_applying,
+    $state_mig_rolledback, $state_mig_shadow_online_copy, $state_mig_verified_locked
+};
+```

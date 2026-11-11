@@ -197,6 +197,24 @@ $struct: $state_built {
     $name: "BUILT";
 }
 
+$struct: $state_checksum_verified {
+    $id: 3;
+    $name: "CHECKSUM_VERIFIED";
+    $sha256_ok: bool;
+}
+
+$struct: $state_artifact_cached {
+    $id: 4;
+    $name: "ARTIFACT_CACHED";
+    $cache_path: str;
+}
+
+$struct: $state_published {
+    $id: 5;
+    $name: "PUBLISHED";
+    $registry_url: str;
+}
+
 # Package resolution state machine
 $stmac: ($name <- "package_builder_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_unresolved;
@@ -205,8 +223,20 @@ $stmac: ($name <- "package_builder_fsm"; $model <- "finite-state-machines"){
         $current_state <- &$state_resolved;
     }
 
-    $transition: ($from <- &$state_resolved, $to <- &$state_built, $guard <- (compilation_success == true)){
+    $transition: ($from <- &$state_resolved, $to <- &$state_checksum_verified, $guard <- (hash_matched == true)){
+        $current_state <- &$state_checksum_verified;
+    }
+
+    $transition: ($from <- &$state_checksum_verified, $to <- &$state_built, $guard <- (compilation_success == true)){
         $current_state <- &$state_built;
+    }
+
+    $transition: ($from <- &$state_built, $to <- &$state_artifact_cached, $guard <- (cached_ok == true)){
+        $current_state <- &$state_artifact_cached;
+    }
+
+    $transition: ($from <- &$state_artifact_cached, $to <- &$state_published, $guard <- (publish_signed == true)){
+        $current_state <- &$state_published;
     }
 }
 ```

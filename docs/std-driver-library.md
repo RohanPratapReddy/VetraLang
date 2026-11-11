@@ -187,7 +187,27 @@ $stmac: ($name <- "hardware_device_driver_fsm"; $model <- "device-driver") {
 
 ---
 
-# 7. EXPORT DECLARATIONS ($export)
+# 7. IOMMU DMA PROTECTION & TOP-HALF / BOTTOM-HALF ISR PIPELINE (`$std::driver::iommu`)
+
+Provides hardware IOMMU / VT-d / SMMU IOVA domain isolation and zero-jitter ISR top-half acknowledge to `$nano_routine` bottom-half handoff:
+
+```vetra
+$class: "IommuDomain" {
+    $field: u32 domain_id;
+    $fn:"create"(u16 pci_bdf) -> Result<IommuDomain, string>;
+    $fn:"map_iova"(u64 iova_addr, u64 phys_addr, u64 size_bytes, bool device_writable) -> Result<void, string>;
+    $fn:"unmap_iova"(u64 iova_addr, u64 size_bytes) -> Result<void, string>;
+}
+
+$pl: ($name <- "pcie_dma_isr_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
+    $stage: "top_half_ack"      { $nano_routine: "ack_msix_vector"() -> void {} }
+    $stage: "bottom_half_reap"  { $micro_routine: "reap_dma_descriptor_ring"() -> void {} }
+}
+```
+
+---
+
+# 8. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
 
@@ -197,7 +217,8 @@ $export: {
         MmioRegion,
         PciDevice,
         DmaRingBuffer,
-        InterruptController
+        InterruptController,
+        IommuDomain
     };
     $struct: {
         PciBarDescriptor,
@@ -212,13 +233,16 @@ $export: {
     };
     $stmac: {
         hardware_device_driver_fsm
+    };
+    $pl: {
+        pcie_dma_isr_pipeline
     }
 }
 ```
 
 ---
 
-# 8. PRACTICAL INGESTION & USAGE EXAMPLES
+# 9. PRACTICAL INGESTION & USAGE EXAMPLES
 
 ## 1. PCIe Network Controller Hardware Initialization
 ```vetra

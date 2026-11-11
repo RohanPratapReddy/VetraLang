@@ -32,7 +32,7 @@
 | **4** | [`std-science-thermodynamics-library.md`](std-science-thermodynamics-library.md) | `thermodynamics`, `statmech` | EOS (`IdealGas`, `VanDerWaals`, `RedlichKwong`, `PengRobinson`, Virial), Heat $Q$, Work $W$, **$U$, Enthalpy $H$, Helmholtz $F$, Gibbs Free Energy $G$**, Maxwell relations, Clausius–Clapeyron, Carnot/Otto/Diesel/Brayton/Rankine cycles, Fourier conduction, convection, Planck/Stefan–Boltzmann radiation, Partition functions, Fermi–Dirac/Bose–Einstein |
 | **5** | [`std-science-electrical-powersystems-library.md`](std-science-electrical-powersystems-library.md) | `circuits`, `machines`, `powersystems` | AC phasors, **Fortescue `012`**, **Park `dq0`**, Clarke $\alpha\beta$; **Transformers** (Steinmetz T-model, 3-phase `Y-Δ`, `pu`, Jiles–Atherton inrush); **Motors & Generators** (DC, 3-phase Induction/`DFIG` `dq0`, Synchronous/`PMSM` Swing Eq, `BLDC`/Stepper); **$Y_{\text{bus}}$ Load Flow (`NR`/`FDLF`/`OPF`), Short-Circuit Faults (`SLG`/`LL`/`DLG`), Switchgear (`SF6`/Vacuum Cassie–Mayr arc, `TRV`, IDMT/`87`/`21` protection relays + `$stmac`)** |
 | **6** | [`std-science-optics-library.md`](std-science-optics-library.md) | `optics` | Snell/TIR/Dispersion (`Sellmeier`/`Cauchy`), **Lensmaker's eq**, **Thin/Thick Lens & Mirror equations**, **ABCD Ray Matrices** & cavity stability, Seidel/chromatic aberrations, Fresnel ($R_s, R_p$, Brewster), Jones/Mueller polarization, **Fabry–Pérot Étalon**, Fraunhofer/Fresnel `FFT2D` diffraction, Gaussian beam $q$-propagation & lasers |
-| **7** | [`std-science-quantum-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-science-quantum-library.md) | `quantum` | **Heisenberg–Robertson uncertainty**, **Density matrix** & **Von Neumann entropy**, **`TISE`/`TDSE` (`SplitStepFourier`/Crank–Nicolson/`Lindblad`)**, **Perturbation (`TIPT`/`TDPT`/Fermi Golden Rule), Variational, `WKB`, Hartree–Fock**, **Klein–Gordon, Dirac ($\gamma^\mu$, Foldy–Wouthuysen)**, **QED (`Feynman` propagators, Mandelstam, `Klein–Nishina`, Schwinger $g-2$, running $\alpha$)**, **Qubits**, Gates, `QFT`, `Grover`, `VQE` |
+| **7** | [`std-science-quantum-library.md`](std-science-quantum-library.md) | `quantum` | **Heisenberg–Robertson uncertainty**, **Density matrix** & **Von Neumann entropy**, **`TISE`/`TDSE` (`SplitStepFourier`/Crank–Nicolson/`Lindblad`)**, **Perturbation (`TIPT`/`TDPT`/Fermi Golden Rule), Variational, `WKB`, Hartree–Fock**, **Klein–Gordon, Dirac ($\gamma^\mu$, Foldy–Wouthuysen)**, **QED (`Feynman` propagators, Mandelstam, `Klein–Nishina`, Schwinger $g-2$, running $\alpha$)**, **Qubits**, Gates, `QFT`, `Grover`, `VQE` |
 
 ## 2. Declarative `$pkg` Manifest & Prelude Registration
 ```vetra
@@ -147,13 +147,17 @@ $stmac: ($name <- "science_multiphysics_solver_fsm"; $model <- deterministic-fin
 }
 
 $export: {
-    C_LIGHT, H_PLANCK, HBAR, E_CHARGE, K_BOLTZMANN, N_AVOGADRO, R_GAS, G_GRAV,
-    EPS0_VACUUM, MU0_VACUUM, K_COULOMB, M_ELECTRON, M_PROTON, STEFAN_BOLTZMANN,
-    ALPHA_FINE_STRUCT, IMPEDANCE_VAC_Z0, Quantity, science_multiphysics_solver_fsm,
-    $std::science::kinematics, $std::science::rotational, $std::science::lagrangian,
-    $std::science::electrodynamics, $std::science::thermodynamics, $std::science::statmech,
-    $std::science::circuits, $std::science::machines, $std::science::powersystems,
-    $std::science::optics, $std::science::quantum
+    C_LIGHT, H_PLANCK, HBAR, E_CHARGE,
+    K_BOLTZMANN, N_AVOGADRO, R_GAS, G_GRAV,
+    EPS0_VACUUM, MU0_VACUUM, K_COULOMB, M_ELECTRON,
+    M_PROTON, STEFAN_BOLTZMANN, ALPHA_FINE_STRUCT, IMPEDANCE_VAC_Z0,
+    Quantity, science_multiphysics_solver_fsm, $std::science::kinematics, $std::science::rotational,
+    $std::science::lagrangian, $std::science::electrodynamics, $std::science::thermodynamics, $std::science::statmech,
+    $std::science::circuits, $std::science::machines, $std::science::powersystems, $std::science::optics,
+    $std::science::quantum, DimensionedScalar, BuckinghamPiGroup, UncertaintyValue,
+    MultiPhysicsCouplingSpec, ScienceSimError, $state_sci_experiment_idle, $state_sci_constants_calibrated,
+    $state_sci_dimensional_verified, $state_sci_multiphysics_stepping, $state_sci_conservation_audited, $state_sci_converged_verified,
+    $state_sci_dimensional_fault, ScienceSimulationStateMachine, execute_multiphysics_coupled_step
 };
 ```
 
@@ -205,3 +209,113 @@ $var: QuantumCircuit bell <- QuantumCircuit::new(2u).h(0u).cnot(0u, 1u);
 $var: float64 s_entangle <- bell.reduced_density_qubit(0u).von_neumann_entropy(); # log(2) = 1.0 ebit!
 ```
 
+---
+
+# 4. DIMENSIONAL ANALYSIS, BUCKINGHAM $\Pi$-THEOREM, GUM UNCERTAINTY & MULTIPHYSICS COUPLING (`$std::science::units`)
+
+## 1. Compile-Time & Runtime SI Dimensional Analysis (`DimensionedScalar`) & GUM Uncertainty Propagation
+- **7-Base SI Dimensional Vector (`[L, M, T, I, \Theta, N, J]`)**: Every physical quantity can carry its exact rational/integer exponent tuple in `[m, kg, s, A, K, mol, cd]`, preventing illegal additions of mismatched units (`m + s` fails dimensional verification!) and synthesizing dimensionless **Buckingham $\Pi$ groups** (`Reynolds`, `Mach`, `Prandtl`, `Nusselt`, `Froude`, `Hartmann`) via rank-revealing nullspace of the dimensional matrix!
+- **JCGM GUM Uncertainty Propagation (`UncertaintyValue`)**: First- and second-order Taylor covariance propagation $u_c^2(y) = \sum_i (\frac{\partial f}{\partial x_i})^2 u^2(x_i) + 2 \sum_{i<j} \frac{\partial f}{\partial x_i}\frac{\partial f}{\partial x_j} u(x_i, x_j)$ with coverage factor $k$ (`k = 2` for $95.45\%$ confidence interval).
+
+```vetra
+$enum: ScienceSimError { DimensionalMismatchFault, ConservationLawViolation, NonPhysicalNegativeQuantity, CoupledFieldDivergence }
+
+$struct: SiDimensionExponents {
+    i8 length_m;
+    i8 mass_kg;
+    i8 time_s;
+    i8 current_A;
+    i8 temperature_K;
+    i8 amount_mol;
+    i8 luminous_cd;
+}
+
+$struct: DimensionedScalar {
+    float64 value_si;
+    float64 std_uncertainty_si <- 0.0;
+    SiDimensionExponents dims;
+
+    $fn:"mul"($self_ref, &DimensionedScalar rhs) -> DimensionedScalar;
+    $fn:"div"($self_ref, &DimensionedScalar rhs) -> DimensionedScalar;
+    $fn:"add"($self_ref, &DimensionedScalar rhs) -> Result[DimensionedScalar, ScienceSimError];
+    $mtd: "is_dimensionless"($self_ref) -> bool;
+}
+
+$struct: BuckinghamPiGroup {
+    $string group_name;
+    $arr[i32] variable_exponents;
+    float64 evaluated_pi_value;
+}
+
+$cls: "DimensionalAndUncertaintyEngine" {
+    $mtd: "buckingham_pi_theorem"(&$arr[$string] var_names, &$arr[SiDimensionExponents] var_dims, &$arr[float64] values) -> $arr[BuckinghamPiGroup];
+    $mtd: "propagate_gum_uncertainty"(Fn[float64(&$arr[float64])] model_fn, &$arr[float64] means, &$arr[float64] std_devs) -> (float64 y_mean, float64 y_std_uncertainty);
+}
+```
+
+---
+
+# 5. MULTIPHYSICS CONSERVATION-AUDITED STATE MACHINE (`$stmac`)
+
+```vetra
+$struct: $state_sci_experiment_idle {
+    u64 sim_id;
+}
+
+$struct: $state_sci_constants_calibrated {
+    u32 codata_revision_year;               # 2022 CODATA exact SI
+}
+
+$struct: $state_sci_dimensional_verified {
+    u32 active_pi_groups;
+    bool all_equations_homogeneous;
+}
+
+$struct: $state_sci_multiphysics_stepping {
+    u64 step_index;
+    float64 sim_time_s;
+}
+
+$struct: $state_sci_conservation_audited {
+    float64 rel_energy_drift;
+    float64 rel_momentum_drift;
+    float64 rel_charge_drift;
+}
+
+$struct: $state_sci_converged_verified {
+    u64 total_steps;
+    float64 final_sim_time_s;
+}
+
+$struct: $state_sci_dimensional_fault {
+    ScienceSimError error_code;
+    $string offending_expression;
+}
+
+$stmac: ScienceSimulationStateMachine {
+    $states: {
+        $state_sci_experiment_idle,
+        $state_sci_constants_calibrated,
+        $state_sci_dimensional_verified,
+        $state_sci_multiphysics_stepping,
+        $state_sci_conservation_audited,
+        $state_sci_converged_verified,
+        $state_sci_dimensional_fault
+    };
+    $initial: $state_sci_experiment_idle;
+    $terminal: { $state_sci_converged_verified, $state_sci_dimensional_fault };
+
+    $trans: $state_sci_experiment_idle -> $state_sci_constants_calibrated : "load_codata_2022_constants";
+    $trans: $state_sci_constants_calibrated -> $state_sci_dimensional_fault : "dimensional_exponent_mismatch";
+    $trans: $state_sci_constants_calibrated -> $state_sci_dimensional_verified : "verify_si_homogeneity_and_pi_groups";
+    $trans: $state_sci_dimensional_verified -> $state_sci_multiphysics_stepping : "advance_strang_operator_split_step";
+    $trans: $state_sci_multiphysics_stepping -> $state_sci_conservation_audited : "audit_noether_invariants";
+    $trans: $state_sci_conservation_audited -> $state_sci_multiphysics_stepping : "continue_time_horizon";
+    $trans: $state_sci_conservation_audited -> $state_sci_converged_verified : "simulation_horizon_complete";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_multiphysics_coupled_step"(float64 dt_s, &DimensionedScalar energy_in, &DimensionedScalar energy_out) -> Result[DimensionedScalar, ScienceSimError] {
+    $ret energy_in.add(energy_out);
+}
+```

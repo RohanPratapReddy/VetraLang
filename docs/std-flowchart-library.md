@@ -722,7 +722,8 @@ $export: {
         VariantStats, ValidationReport, FlowchartExecutionTrace, RenderConfig,
         $state_fc_drafting, $state_fc_validating_cfg, $state_fc_borrow_checking,
         $state_fc_lowering_pipeline, $state_fc_running_active,
-        $state_fc_switching_epoch, $state_fc_fault_recovering
+        $state_fc_switching_epoch, $state_fc_fault_recovering,
+        $state_auth_anon, $state_auth_verified, $state_auth_locked
     },
     $cls:    { FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, FlowchartCompilerBridge },
     $fn:     { quick_flow, print_flowchart, compile_from_mermaid },

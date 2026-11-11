@@ -478,7 +478,18 @@ $stmac: ($name <- "variadic_fold_expansion_fsm"; $model <- "finite-state-machine
 
 ---
 
-# 12. COMPLETE EXPORT DECLARATIONS (`$export`)
+# 12. COMPILE-TIME TEMPLATE MONOMORPHIZATION PIPELINE (`$pl`)
+
+```vetra
+$pl: ($name <- "template_monomorph_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
+    $stage: "concept_check"   { $nano_routine: "evaluate_requires_clauses"() -> void {} }
+    $stage: "specialize_emit" { $micro_routine: "lower_specialized_ssa_ir"() -> void {} }
+}
+```
+
+---
+
+# 13. COMPLETE EXPORT DECLARATIONS (`$export`)
 
 ```vetra
 $export: {
@@ -488,7 +499,8 @@ $export: {
     $obj:      { BoundedCache, ComparableBase, PolicyBuffer },
     $fn:       { collect_into, swap_pair, advance_iter, fast_serialize, pack_len, sum_all, all_true, for_each_arg, apply_tuple, always_false, type_name_of, type_hash_of, make_aligned_ring },
     $template: { DefineMetricCounter },
-    $stmac:    { template_instantiation_fsm, generic_stmac_ring_fsm, variadic_fold_expansion_fsm }
+    $stmac:    { template_instantiation_fsm, generic_stmac_ring_fsm, variadic_fold_expansion_fsm },
+    $pl:       { template_monomorph_pipeline }
 }
 ```
 

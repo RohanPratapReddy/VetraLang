@@ -516,6 +516,12 @@ $struct: $state_dbg_bootstrap_verified_clean {
     $field: zero_regressions_confirmed: $bool;
 }
 
+$struct: $state_dbg_ttd_rewinding {
+    $field: target_pass_index: $u16;
+    $field: restored_ssa_snapshots: $u32;
+    $field: watchpoint_rearmed: $bool;
+}
+
 $stmac: bootstrap_debug_session_fsm {
     $initial: $state_dbg_bootstrap_attached;
 
@@ -524,7 +530,8 @@ $stmac: bootstrap_debug_session_fsm {
     $transition: $state_dbg_ir_verification_active -> $state_dbg_compiler_pass_tracing;
     $transition: $state_dbg_ir_verification_active -> $state_dbg_miscompile_detected;
     $transition: $state_dbg_ir_verification_active -> $state_dbg_bootstrap_verified_clean;
-    $transition: $state_dbg_miscompile_detected -> $state_dbg_compiler_pass_tracing;
+    $transition: $state_dbg_miscompile_detected -> $state_dbg_ttd_rewinding;
+    $transition: $state_dbg_ttd_rewinding -> $state_dbg_compiler_pass_tracing;
 }
 ````
 
@@ -614,3 +621,15 @@ C06   | [FLUSH]  | [FLUSH]  | pkt#104        | -        | pkt#102         | ROB 
 - **Wait-For Cycle Graph**: Periodically traverses blocked `$routine` and `$micro_routine` wait nodes across `$chan<T>` queues and `$select` arms, flagging circular waits (`R_a -> ch1 -> R_b -> ch2 -> R_a`) immediately with exact line attribution.
 - **`dbg_tc_heatmap`**: Visualizes per-SMT-hyperthread Chase-Lev deque depths, sibling vs. cross-socket `$steal` frequencies, and watermark stall durations.
 
+## 4. Hardware-Assisted DWARF/DAP Telemetry & Reverse-Execution Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "dap_telemetry_inspect_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "dap_tc_governor";
+    $stage: "IF"  <- $micro_routine:"poll_dap_ring"()         |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"decode_dwarf_expr"()      |> $latch[ID_EX];
+    $stage: "EX"  <- $micro_routine:"eval_watchpoint_mask"()  |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"snapshot_vmem_delta"()   |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"emit_dap_event"();
+}
+```

@@ -269,3 +269,23 @@ $export: {
     }
 }
 ````
+
+---
+
+## 6. Hardware Enclave Attestation Pipeline & Runnable Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.enclave" get {
+    "ConfidentialEnclaveManager", "AttestationClient", "SealingKeyEngine"
+}
+
+$fn: attest_and_seal_secret(secret_payload: $bin) -> $bool {
+    $let mut mgr = ConfidentialEnclaveManager::new("enclave_sev_01", 3);
+    $let m = mgr.finalize_measurement();
+    $let client = AttestationClient::new();
+    $let quote = client.generate_quote([0x01; 64]);
+    $let sealer = SealingKeyEngine {};
+    $let env = sealer.seal_data(secret_payload, 0);
+    $return env.ciphertext_bytes > 0 && quote.quote_version == 4;
+}
+````

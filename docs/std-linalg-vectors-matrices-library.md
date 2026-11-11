@@ -120,10 +120,146 @@ $cls: "SparseMat[T]" {
 }
 
 $export: {
-    Vec, dot_product, hermitian_dot, inner_product_metric, cross_product,
-    scalar_triple_product, vector_triple_product, outer_product, project_onto,
-    modified_gram_schmidt, householder_reflector, givens_rotation,
-    Mat, MatrixSpecialOps, SparseMat
+    Vec, dot_product, hermitian_dot, inner_product_metric,
+    cross_product, scalar_triple_product, vector_triple_product, outer_product,
+    project_onto, modified_gram_schmidt, householder_reflector, givens_rotation,
+    Mat, MatrixSpecialOps, SparseMat, BlockMatrix2x2,
+    BandMatrix, ToeplitzCirculantMat, MatrixPencil, MatrixConditionReport,
+    LinalgMatrixError, $state_mat_alloc_uninitialized, $state_mat_layout_tiled, $state_mat_blas3_gemm_panel,
+    $state_mat_strassen_recursive, $state_mat_sparse_spmm_accum, $state_mat_operation_complete, $state_mat_singular_or_dim_fault,
+    MatrixKernelStateMachine, execute_tiled_gemm_pipeline
 };
 ```
 
+---
+
+# 5. STRUCTURED MATRICES (TOEPLITZ, CIRCULANT, HANKEL, VANDERMONDE, BANDED) & MATRIX CONDITIONING (`$std::linalg::structured`)
+
+## 1. Special Structured Matrices & $O(N \log N)$ Fast Multiplication
+- **Toeplitz, Circulant, Hankel, Vandermonde, Hilbert & Cauchy Matrices**: Specialized $O(N)$ storage representations (`ToeplitzCirculantMat`, `BandMatrix`) with **$O(N \log N)$ FFT circulant embedding matrix-vector multiplication** and **$O(N^2)$ Levinson–Durbin / Trench Toeplitz linear solvers**!
+- **Matrix Conditioning, Numerical Rank & Subspace Angles**: 1-norm Hager–Higham condition estimator (`cond_1_est` without full $O(n^3)$ inversion), exact Skeel condition number, principal angles between subspaces $\theta_k(\mathcal{U}, \mathcal{V}) = \arccos(\sigma_k(Q_U^T Q_V))$, and Gershgorin circle eigenvalue bounds.
+
+```vetra
+$enum: LinalgMatrixError { DimensionMismatchFault, SingularMatrixFault, NonPositiveDefiniteFault, IllConditionedWarning }
+
+$struct: BandMatrix[T <- float64] {
+    u64 n_dim;
+    u32 lower_bandwidth_kl;
+    u32 upper_bandwidth_ku;
+    Mat[T] compact_bands;                   # (kl + ku + 1) x n LAPACK-compatible band storage
+}
+
+$struct: ToeplitzCirculantMat[T <- float64] {
+    $arr[T] first_col;
+    $arr[T] first_row;
+    bool is_circulant <- false;
+
+    $mtd: "matvec_fft"($self_ref, &Vec[T] x) -> Vec[T];
+    $mtd: "solve_levinson_durbin"($self_ref, &Vec[T] rhs) -> Result[Vec[T], LinalgMatrixError];
+}
+
+$struct: MatrixConditionReport {
+    float64 norm_1;
+    float64 norm_inf;
+    float64 norm_frobenius;
+    float64 norm_spectral_2;
+    float64 cond_2;
+    float64 rcond_reciprocal;
+    bool is_diagonally_dominant;
+    bool is_symmetric_positive_definite;
+}
+
+$cls: "StructuredMatrixEngine" {
+    $mtd: "vandermonde"(&Vec[float64] nodes_x, u64 degree_cols) -> Mat[float64];
+    $mtd: "hilbert_matrix"(u64 n) -> Mat[float64];
+    $mtd: "companion_matrix"(&$arr[float64] monic_poly_coeffs) -> Mat[float64];
+    $mtd: "gershgorin_disks"(&Mat[float64] A) -> $arr[(cmplx-float64 center, float64 radius)];
+    $mtd: "subspace_principal_angles"(&Mat[float64] U_basis, &Mat[float64] V_basis) -> Vec[float64];
+    $mtd: "analyze_conditioning"(&Mat[float64] A) -> MatrixConditionReport;
+}
+```
+
+---
+
+# 6. TILED BLAS-3 / AMX MATRIX KERNEL PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_mat_alloc_uninitialized {
+    u64 op_id;
+}
+
+$struct: $state_mat_layout_tiled {
+    u64 rows_m;
+    u64 cols_n;
+    u64 inner_k;
+    u32 tile_mc;
+    u32 tile_nc;
+    u32 tile_kc;
+}
+
+$struct: $state_mat_blas3_gemm_panel {
+    u64 panel_idx;
+    float64 achieved_gflops;
+}
+
+$struct: $state_mat_strassen_recursive {
+    u32 recursion_depth;
+    u64 subproblem_dim;
+}
+
+$struct: $state_mat_sparse_spmm_accum {
+    u64 processed_nnz;
+    SparseFormat format;
+}
+
+$struct: $state_mat_operation_complete {
+    u64 rows_m;
+    u64 cols_n;
+    float64 frobenius_norm_out;
+}
+
+$struct: $state_mat_singular_or_dim_fault {
+    LinalgMatrixError error_code;
+    u64 lhs_cols;
+    u64 rhs_rows;
+}
+
+$stmac: MatrixKernelStateMachine {
+    $states: {
+        $state_mat_alloc_uninitialized,
+        $state_mat_layout_tiled,
+        $state_mat_blas3_gemm_panel,
+        $state_mat_strassen_recursive,
+        $state_mat_sparse_spmm_accum,
+        $state_mat_operation_complete,
+        $state_mat_singular_or_dim_fault
+    };
+    $initial: $state_mat_alloc_uninitialized;
+    $terminal: { $state_mat_operation_complete, $state_mat_singular_or_dim_fault };
+
+    $trans: $state_mat_alloc_uninitialized -> $state_mat_singular_or_dim_fault : "inner_dimensions_incompatible";
+    $trans: $state_mat_alloc_uninitialized -> $state_mat_layout_tiled : "pack_morton_z_cache_panels";
+    $trans: $state_mat_layout_tiled -> $state_mat_blas3_gemm_panel : "dispatch_avx512_amx_microkernel";
+    $trans: $state_mat_layout_tiled -> $state_mat_strassen_recursive : "dispatch_strassen_winograd_7mul";
+    $trans: $state_mat_layout_tiled -> $state_mat_sparse_spmm_accum : "dispatch_csr_gustavson_row_accum";
+    $trans: $state_mat_blas3_gemm_panel -> $state_mat_operation_complete : "unpack_c_tile_and_finalize";
+    $trans: $state_mat_strassen_recursive -> $state_mat_operation_complete : "recombine_quadrant_blocks";
+    $trans: $state_mat_sparse_spmm_accum -> $state_mat_operation_complete : "compress_output_csr";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_tiled_gemm_pipeline"(&Mat[float64] A, &Mat[float64] B) -> Result[Mat[float64], LinalgMatrixError] {
+    $if (A.cols != B.rows) {
+        $ret Err(LinalgMatrixError::DimensionMismatchFault);
+    }
+    $pl: (serial, SIME) {
+        $stage: "pack_a_b_micro_panels" {
+            # Pack MCxKC panel of A into L2 and KCxNC panel of B into L3
+        }
+        $stage: "fma_register_tile_6x16" {
+            # Outer-product AVX-512 / AMX register accumulation
+        }
+    }
+    $ret Ok(A.matmul(B));
+}
+```

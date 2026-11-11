@@ -107,3 +107,43 @@ $export: {
 }
 ```
 
+---
+
+# 5. PDF DIGITAL SIGNATURES (`PAdES`), REDACTION SANITIZER & WORKED EXAMPLE
+
+```vetra
+$struct: $state_pdf_pades_signed {
+    $id: 5;
+    $name: "PDF_PADES_PKCS7_SIGNATURE_EMBEDDED";
+    $signer_cn: String;
+}
+
+$cls: ($name <- "PdfRedactor") {
+    # Physically removes underlying glyph operators and image bytes inside PdfBBox (not just drawing a black rectangle!)
+    $static $method: "redact_bbox_permanently"(mut &PdfDocument doc, uint32 page_idx, PdfBBox area) -> Result[usize, FileFormatError];
+}
+
+$@Hod: "vmem_tier"($tier2_dram)
+$fn: "extract_and_redact_pdf_pipeline"(str in_pdf, str out_pdf, PdfBBox redact_box) -> Result[uint32, FileFormatError] {
+    $pl: (serial, SISE) {
+        $stage: "decode_xref_and_content_streams" {
+            # Parse XRef table/stream and inflate page content streams
+        }
+        $stage: "scrub_glyphs_in_redaction_bbox" {
+            # Physically excise character/path operators intersecting redact_box
+        }
+    }
+    $var: PdfDocument doc <- PdfDocument::open(in_pdf, None)?;
+    PdfRedactor::redact_bbox_permanently(&mut doc, 0u, redact_box)?;
+    doc.save(out_pdf).unwrap();
+    $ret Ok(doc.page_count());
+}
+
+$fn: "entry_office_pdf_docx_worked_example"() -> i32 {
+    $var: DocxDocument docx <- DocxDocument::create_new();
+    docx.add_heading("Quarterly Architecture Review", 1u8);
+    docx.add_paragraph("All 136 specification modules verified.", None);
+    docx.save("build/review.docx").unwrap();
+    $ret 0;
+}
+```

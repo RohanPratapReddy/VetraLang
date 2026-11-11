@@ -198,7 +198,25 @@ $stmac: ($name <- "power_state_transition_fsm"; $model <- "firmware-power") {
 
 ---
 
-# 6. EXPORT DECLARATIONS ($export)
+# 6. UEFI RUNTIME VARIABLES, TPM MEASURED BOOT & DVFS PIPELINE (`$std::firmware::tpm`)
+
+Provides UEFI Non-Volatile Runtime Variable access and TPM 2.0 PCR digest extension for cryptographic measured boot:
+
+```vetra
+$class: "TpmMeasuredBoot" {
+    $fn:"extend_pcr_sha256"(u8 pcr_index, &$arr[u8, 32] measurement_hash) -> Result<void, string>;
+    $fn:"read_pcr_sha256"(u8 pcr_index) -> Result<$arr[u8, 32], string>;
+}
+
+$pl: ($name <- "dvfs_thermal_governor_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
+    $stage: "msr_temp_read"  { $nano_routine: "sample_package_therm_msr"() -> void {} }
+    $stage: "pstate_commit"  { $nano_routine: "write_ia32_perf_ctl"() -> void {} }
+}
+```
+
+---
+
+# 7. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
 
@@ -208,7 +226,8 @@ $export: {
         BootInfoDescriptor,
         AcpiParser,
         PowerStateManager,
-        HardwareWatchdog
+        HardwareWatchdog,
+        TpmMeasuredBoot
     };
     $struct: {
         MemoryMapEntry,
@@ -228,13 +247,16 @@ $export: {
     };
     $stmac: {
         power_state_transition_fsm
+    };
+    $pl: {
+        dvfs_thermal_governor_pipeline
     }
 }
 ```
 
 ---
 
-# 7. PRACTICAL INGESTION & USAGE EXAMPLES
+# 8. PRACTICAL INGESTION & USAGE EXAMPLES
 
 ## 1. Hardware Watchdog Kick in Critical Operating Loop
 

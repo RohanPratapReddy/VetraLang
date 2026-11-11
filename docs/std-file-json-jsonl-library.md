@@ -148,3 +148,40 @@ $export: {
 }
 ```
 
+---
+
+# 7. RFC 7946 GEOJSON SPATIAL INDEXING, SIMD TAPE PIPELINE & END-TO-END WORKED EXAMPLE
+
+```vetra
+$struct: $state_jsonl_rotated_reopened {
+    $id: 5;
+    $name: "JSONL_INODE_ROTATION_REOPENED";
+    $new_inode: uint64;
+}
+
+$struct: GeoJsonFeatureCollection {
+    $field: Arr[float64:4] bbox_wgs84;
+    $field: usize feature_count;
+    $fn:"validate_rfc7946_right_hand_rule"(&self) -> Result[void, FileFormatError];
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "parse_simd_json_tape_pipeline"($ref(&$vmem) json_bytes, JsonReadOptions opts) -> Result[JsonDocument, FileFormatError] {
+    $pl: (serial, SIME) {
+        $stage: "stage1_structural_index_bitmask" {
+            # AVX-512 UTF-8 validation + backslash escape & structural character bitmask discovery
+        }
+        $stage: "stage2_tape_builder_and_number_parse" {
+            # Eisel-Lemire fast float64 parsing + flat 64-bit structural tape assembly
+        }
+    }
+    $ret JsonFile::open_mmap("in_memory.json", opts);
+}
+
+$fn: "entry_json_jsonl_worked_example"() -> i32 {
+    $var: JsonlAppender log <- JsonlAppender::open_append("logs/events.jsonl", true).unwrap();
+    $var: JsonlCheckpoint ckpt <- JsonlCheckpoint { file_inode: 1u64, byte_offset: 0u64, line_number: 0u64 };
+    log.sync().unwrap();
+    $ret 0;
+}
+```

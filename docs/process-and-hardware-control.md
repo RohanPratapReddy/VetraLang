@@ -182,6 +182,30 @@ $struct: $state_active {
     $power_state: "full";
 }
 
+$struct: $state_clock_pulsing {
+    $id: 2;
+    $name: "CLOCK_PULSING";
+    $cycle_tick: uint64;
+}
+
+$struct: $state_interrupt_masked {
+    $id: 3;
+    $name: "INTERRUPT_MASKED";
+    $irq_vector: uint8;
+}
+
+$struct: $state_watchdog_triggered {
+    $id: 4;
+    $name: "WATCHDOG_TRIGGERED";
+    $remaining_ticks: uint64;
+}
+
+$struct: $state_halted_low_power {
+    $id: 5;
+    $name: "HALTED_LOW_POWER";
+    $wake_mask: uint32;
+}
+
 $stmac: ($name <- "hardware_power_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_offline;
 
@@ -190,8 +214,20 @@ $stmac: ($name <- "hardware_power_fsm"; $model <- "finite-state-machines"){
         en dma_channel_0;            # enable hardware peripheral on transition
     }
 
-    $transition: ($from <- &$state_active, $to <- &$state_offline, $guard <- (sleep_signal == true)){
-        $current_state <- &$state_offline;
+    $transition: ($from <- &$state_active, $to <- &$state_clock_pulsing, $guard <- (clock_edge == true)){
+        $current_state <- &$state_clock_pulsing;
+    }
+
+    $transition: ($from <- &$state_clock_pulsing, $to <- &$state_interrupt_masked, $guard <- (critical_section == true)){
+        $current_state <- &$state_interrupt_masked;
+    }
+
+    $transition: ($from <- &$state_interrupt_masked, $to <- &$state_watchdog_triggered, $guard <- (counter_zero == true)){
+        $current_state <- &$state_watchdog_triggered;
+    }
+
+    $transition: ($from <- &$state_active, $to <- &$state_halted_low_power, $guard <- (sleep_signal == true)){
+        $current_state <- &$state_halted_low_power;
         dis-en dma_channel_0;
         hlt;                         # halt CPU into low-power sleep
     }

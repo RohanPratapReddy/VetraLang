@@ -169,3 +169,34 @@ $class: "SnapshotHarness" {
 }
 ```
 
+---
+
+# 5. GPU FRAME-GRAPH OVERDRAW AUDITOR PIPELINE & UNIFIED `$export` MANIFEST
+
+```vetra
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "audit_gui_frame_pipeline"(RetainedApp *app, string golden_png) -> Result<OverlayHudMetrics, string> {
+    $pl: (serial, SIME) {
+        $stage: "sync_accessibility_and_layout_boxes" {
+            # Verify zero overlapping bounds and sync OS UIA/AT-SPI2 tree
+        }
+        $stage: "gpu_raster_and_ssim_compare" {
+            SnapshotHarness::assert_gui_snapshot(app, golden_png, 2.0f32, 0.995);
+        }
+    }
+    $var: WidgetInspector insp <- WidgetInspector::open_detachable_window(app)?;
+    $ret Ok(insp.read_hud_metrics());
+}
+
+$export: {
+    GuiRect, GuiWidgetNode, RetainedApp, ImmediateUiFrame,
+    ColorGamut, SpringCurveParams, BoxLayoutDebugger, ColorAndFontStudio,
+    FileDialogFilter, NativeShell, NativeTray, DesktopBundleTarget,
+    AppBundler, OverlayHudMetrics, WidgetInspector, A11yIssue,
+    A11yTreeBridge, SnapshotHarness, gui_snapshot_harness_fsm,
+    $state_gui_snap_idle, $state_gui_snap_replaying,
+    $state_gui_snap_capturing, $state_gui_snap_comparing,
+    $state_gui_snap_passed, $state_gui_snap_mismatch,
+    audit_gui_frame_pipeline
+};
+```

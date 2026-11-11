@@ -1783,3 +1783,51 @@ $fn:"bulk_process"(Arr[Packet:4096] pkts) -> Arr[Packet:4096] {
 }
 ```
 
+---
+
+# 13. CANONICAL `$struct: $state_*` INVARIANT FOR OBJECT, ROUTINE & PIPELINE STATE MACHINES
+
+In strict compliance with the Vetra language specification, every state referenced inside any `$stmac` construct MUST be declared as an individual `$struct: $state_*` carrying strongly typed per-state fields:
+
+```vetra
+# Explicit State Struct Definitions (1 $struct: $state_* per state)
+$struct: $state_scf_uninitialized { $type_id: u32; $vmem_tier: u8; }
+$struct: $state_scf_constructed   { $self_ptr: u64; $vtable_hash: u64; $ref_count: u32; }
+$struct: $state_scf_dispatched    { $routine_id: u64; $worker_lane: u16; $priority: u8; }
+$struct: $state_scf_pipelined     { $stage_idx: u8; $latch_token: u64; $rob_slot: u16; }
+$struct: $state_scf_suspended     { $continuation_ptr: u64; $await_chan_id: u32; }
+$struct: $state_scf_finalized     { $dtor_status: i32; $reclaimed_bytes: u64; }
+
+$stmac: $name <- "unified_construct_lifecycle_fsm" {
+    $initial: $state_scf_uninitialized;
+    $terminal: $state_scf_finalized;
+
+    $state: $state_scf_uninitialized {
+        $on: $ev_construct -> $state_scf_constructed {
+            $action: { allocate_and_bind_vtable(); }
+        }
+    }
+    $state: $state_scf_constructed {
+        $on: $ev_invoke_routine  -> $state_scf_dispatched;
+        $on: $ev_enter_pipeline  -> $state_scf_pipelined;
+        $on: $ev_destroy         -> $state_scf_finalized;
+    }
+    $state: $state_scf_dispatched {
+        $on: $ev_yield_await     -> $state_scf_suspended;
+        $on: $ev_enter_pipeline  -> $state_scf_pipelined;
+        $on: $ev_complete        -> $state_scf_constructed;
+    }
+    $state: $state_scf_pipelined {
+        $on: $ev_rob_retire      -> $state_scf_constructed;
+        $on: $ev_yield_await     -> $state_scf_suspended;
+    }
+    $state: $state_scf_suspended {
+        $on: $ev_chan_ready      -> $state_scf_dispatched {
+            $action: { resume_continuation_frame(); }
+        }
+    }
+    $state: $state_scf_finalized {
+        $entry: { invoke_drop_and_release_slab(); }
+    }
+}
+```

@@ -79,6 +79,29 @@ $class: "BuddyAllocator" {
 
 ---
 
+## 4. Fixed-Chunk Pool Allocator & LIFO Stack Allocator (`PoolAllocator`, `StackAllocator`)
+Implements `PoolAllocator` and `StackAllocator` promised in Section 1:
+```vetra
+$class: "PoolAllocator" {
+    $field: u64 chunk_size;
+    $field: u64 total_chunks;
+    $fn:"new"(u64 chunk_bytes, u64 chunk_count) -> PoolAllocator;
+    $fn:"alloc_chunk"() -> Result<*mut u8, string>;
+    $fn:"free_chunk"(*mut u8 ptr) -> void;
+}
+
+$class: "StackAllocator" {
+    $field: *mut u8 base_ptr;
+    $field: u64 capacity;
+    $field: u64 marker_offset;
+    $fn:"new"(u64 capacity_bytes) -> StackAllocator;
+    $fn:"push_alloc"(u64 bytes, u64 align) -> Result<*mut u8, string>;
+    $fn:"pop_to_marker"(u64 saved_marker) -> void;
+}
+```
+
+---
+
 # 3. SMART POINTERS & OWNERSHIP PRIMITIVES ($std::mem::smart)
 
 ## 1. Exclusive Zero-Cost Pointer (`Unique<T>`)
@@ -204,6 +227,12 @@ $struct: $state_buddy_oom_fault {
     $desc: "Insufficient contiguous blocks to satisfy requested allocation size";
 }
 
+$struct: $state_buddy_hugepage_pinned {
+    $id: 5;
+    $name: "BUDDY_HUGEPAGE_DMA_PINNED";
+    $desc: "Contiguous 2MB/1GB buddy region locked in physical RAM for PCIe DMA";
+}
+
 # State machine declaration
 $stmac: ($name <- "buddy_allocator_fsm"; $model <- "memory-allocator") {
     $current_state: &$state_buddy_ready;
@@ -231,6 +260,10 @@ $stmac: ($name <- "buddy_allocator_fsm"; $model <- "memory-allocator") {
     $transition: ($from <- &$state_buddy_ready, $to <- &$state_buddy_oom_fault, $guard <- (pool_exhausted == true)) {
         $current_state <- &$state_buddy_oom_fault;
     }
+
+    $transition: ($from <- &$state_buddy_allocated, $to <- &$state_buddy_hugepage_pinned, $guard <- (dma_mlock_requested == true)) {
+        $current_state <- &$state_buddy_hugepage_pinned;
+    }
 }
 ```
 
@@ -246,6 +279,8 @@ $export: {
         ArenaAllocator,
         SlabAllocator,
         BuddyAllocator,
+        PoolAllocator,
+        StackAllocator,
         Unique,
         Shared,
         Weak,
@@ -266,7 +301,8 @@ $export: {
         $state_buddy_splitting,
         $state_buddy_allocated,
         $state_buddy_coalescing,
-        $state_buddy_oom_fault
+        $state_buddy_oom_fault,
+        $state_buddy_hugepage_pinned
     };
     $stmac: {
         buddy_allocator_fsm

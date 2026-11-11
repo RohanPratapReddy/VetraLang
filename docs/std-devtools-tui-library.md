@@ -302,3 +302,25 @@ $test: "tui_layout_split_and_snapshot" {
 }
 ```
 
+---
+
+# 5. VISUAL SELECTION MODE STATE, DIFF-FLUSH PIPELINE & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_tui_visual_select {
+    u32 anchor_line;
+    u32 anchor_col;
+    bool block_wise_rectangular;
+}
+
+$export: {
+    TerminalSize, InlineGraphicsProtocol, TerminalCapabilities, TerminalSession,
+    KeyModifier, KeyCode, KeyEvent, MouseKind, MouseButton, MouseEvent,
+    TuiEvent, Color, Style, Cell, Rect, CellBuffer, SubcellMarker,
+    TuiCanvas, Constraint, Layout, KeymapTrie, BorderType, Block,
+    Paragraph, Table, TreeView, Sparkline, Gauge, TextArea,
+    CommandPalette, MockTerminalBackend, tui_mode_fsm,
+    $state_tui_normal, $state_tui_insert, $state_tui_command,
+    $state_tui_palette, $state_tui_modal, $state_tui_visual_select
+};
+```

@@ -64,6 +64,139 @@ $cls: "PdeSolver" {
     $mtd: "compute_cfl_limit"(float64 max_wave_speed_c, float64 diffusivity_nu, float64 dx, float64 safety <- 0.8) -> float64;
 }
 
-$export: { OdeMethod, PdeClass, PdeDiscretize, SdeFormulation, ZeroCrossingEvent, OdeResult, BvpResult, OdeSolver, PdeSolver };
+$export: {
+    OdeMethod, PdeClass, PdeDiscretize, SdeFormulation,
+    ZeroCrossingEvent, OdeResult, BvpResult, OdeSolver,
+    PdeSolver, ButcherTableau, StiffnessDetector, ImexRungeKuttaSpec,
+    FemMesh2D, DiffEqError, $state_ode_ivp_uninitialized, $state_ode_explicit_rk_stepping,
+    $state_ode_stiff_bdf_newton, $state_ode_event_root_locating, $state_ode_bvp_collocation_relax, $state_ode_trajectory_converged,
+    $state_ode_step_underflow_or_blowup, DifferentialEquationStateMachine, execute_stiff_imex_pde_pipeline
+};
 ```
 
+---
+
+# 2. IMEX RUNGE–KUTTA, STIFFNESS AUTO-DETECTION, FEM/WENO5 PDEs & FORMAL `$stmac` SPECIFICATION
+
+## 1. Implicit–Explicit (`IMEX`) Additive Runge–Kutta & Automatic Stiffness Switching
+- **Automatic Non-Stiff $\leftrightarrow$ Stiff Switching (`StiffnessDetector`)**: Monitors the dominant Lipschitz spectral radius estimate $\|\partial f/\partial y\|$ during `DormandPrinceRK45` integration; if stiffness is detected over 15 consecutive steps, seamlessly switches to L-stable **`RadauIIA5`** or **`BDF(1..5)`** without losing dense Hermite output continuity!
+- **IMEX (Implicit–Explicit) Splitting (`ImexRungeKuttaSpec`)**: Integrates $\dot{y} = f_{\text{nonstiff}}(t, y) + g_{\text{stiff}}(t, y)$ by treating advection/nonlinear terms explicitly (5th-order WENO) and stiff diffusion/reaction terms implicitly (L-stable ESDIRK).
+
+```vetra
+$enum: DiffEqError { StepSizeUnderflowMinH, StiffNewtonDivergence, DaeIndexExceedsOne, CflHyperbolicInstability, BoundaryValueSingularJacobian }
+
+$struct: ButcherTableau {
+    u32 stages_s;
+    u32 order_p;
+    u32 embedded_order_p_hat;
+    Mat[float64] a_matrix;
+    Vec[float64] b_weights;
+    Vec[float64] b_hat_embedded;
+    Vec[float64] c_nodes;
+    bool is_fsal;
+    bool is_l_stable;
+}
+
+$struct: $state_ode_ivp_uninitialized {
+    u64 solver_id;
+}
+
+$struct: $state_ode_explicit_rk_stepping {
+    float64 t_current;
+    float64 dt_step;
+    float64 local_error_ratio;
+    u32 stiffness_counter;
+}
+
+$struct: $state_ode_stiff_bdf_newton {
+    u32 bdf_order_k;
+    u32 newton_iters;
+    float64 lu_jacobian_age;
+}
+
+$struct: $state_ode_event_root_locating {
+    u32 triggered_event_idx;
+    float64 bracket_a_t;
+    float64 bracket_b_t;
+}
+
+$struct: $state_ode_bvp_collocation_relax {
+    u32 mesh_intervals;
+    float64 max_collocation_defect;
+}
+
+$struct: $state_ode_trajectory_converged {
+    u64 accepted_steps;
+    u64 rejected_steps;
+    float64 final_t;
+}
+
+$struct: $state_ode_step_underflow_or_blowup {
+    DiffEqError error_code;
+    float64 failed_t;
+}
+
+$stmac: DifferentialEquationStateMachine {
+    $states: {
+        $state_ode_ivp_uninitialized,
+        $state_ode_explicit_rk_stepping,
+        $state_ode_stiff_bdf_newton,
+        $state_ode_event_root_locating,
+        $state_ode_bvp_collocation_relax,
+        $state_ode_trajectory_converged,
+        $state_ode_step_underflow_or_blowup
+    };
+    $initial: $state_ode_ivp_uninitialized;
+    $terminal: { $state_ode_trajectory_converged, $state_ode_step_underflow_or_blowup };
+
+    $trans: $state_ode_ivp_uninitialized -> $state_ode_explicit_rk_stepping : "initialize_rk45_or_dop853_fsal";
+    $trans: $state_ode_explicit_rk_stepping -> $state_ode_stiff_bdf_newton : "spectral_stiffness_threshold_exceeded";
+    $trans: $state_ode_explicit_rk_stepping -> $state_ode_event_root_locating : "zero_crossing_sign_change_detected";
+    $trans: $state_ode_event_root_locating -> $state_ode_explicit_rk_stepping : "refine_event_time_via_hermite_brentq";
+    $trans: $state_ode_stiff_bdf_newton -> $state_ode_step_underflow_or_blowup : "step_size_below_machine_eps_or_nan";
+    $trans: $state_ode_stiff_bdf_newton -> $state_ode_trajectory_converged : "reach_t_end_or_terminal_event";
+    $trans: $state_ode_explicit_rk_stepping -> $state_ode_trajectory_converged : "reach_t_end_horizon";
+    $trans: $state_ode_ivp_uninitialized -> $state_ode_bvp_collocation_relax : "initialize_lobatto_iiia_bvp_mesh";
+    $trans: $state_ode_bvp_collocation_relax -> $state_ode_trajectory_converged : "collocation_defect_below_tolerance";
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "execute_stiff_imex_pde_pipeline"(Fn[$arr[float64](float64, &$arr[float64])] rhs_f, Arr[float64:2] t_span, &$arr[float64] y0) -> Result[OdeResult, DiffEqError] {
+    $pl: (serial, SIME) {
+        $stage: "evaluate_explicit_weno5_advection" {
+            # Compute 5th-order WENO hyperbolic flux reconstruction
+        }
+        $stage: "solve_implicit_radau_diffusion" {
+            # Factor sparse (M - h*gamma*J) and back-substitute stage increments
+        }
+    }
+    $ret Ok(OdeSolver::solve_ivp(rhs_f, t_span, y0, OdeMethod::RadauIIA5, default, []));
+}
+```
+
+---
+
+# 3. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    OdeSolver, OdeMethod, OdeResult, PdeSolver, PdeDiscretize
+} $from "$std::advmath::diff_eq";
+
+$fn: "entry_diffeq_demo"() -> i32 {
+    # 1. Van der Pol oscillator (mu = 10.0) solved with Dormand-Prince DOP853
+    OdeResult vdp <- OdeSolver::solve_ivp(
+        fn(float64 t, &$arr[float64] y) -> $arr[float64] {
+            $ret [y[1], 10.0 * (1.0 - y[0] * y[0]) * y[1] - y[0]];
+        },
+        [0.0, 20.0], [2.0, 0.0], OdeMethod::DOP853
+    );
+
+    # 2. 2D Spectral Chebyshev-FFT Poisson solver on [-1, 1]^2
+    Mat[float64] u_poisson <- PdeSolver::solve_poisson_2d(
+        fn(float64 x, float64 y) -> float64 { $ret -2.0 * 3.141592653589793 * 3.141592653589793 * sin(3.141592653589793 * x) * sin(3.141592653589793 * y); },
+        [-1.0, 1.0], [-1.0, 1.0], 32u, 32u, PdeDiscretize::SpectralChebyshevFFT
+    );
+    $ret 0;
+}
+```

@@ -791,7 +791,7 @@ $stmac: ($name <- "user_stream_fsm"; $model <- "finite-state-machines") {
 
 # 11. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-routines-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-routines-library.md) conforming to the 22-category `$export` taxonomy (and available globally under `$default` via `at $env:$path::$default <- "std.routines" get .`):
+Public APIs exported by [`std-routines-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-routines-library.md) conforming to the 22-category `$export` taxonomy (and available globally under `$default` via `at $env:$path::$default <- "std.routines" get .`):
 
 ```vetra
 $export: {
@@ -912,7 +912,13 @@ $export: {
 
 ---
 
-# 12. BENCHMARKS, FORMAL VERIFICATION & SAFETY GUARANTEES
+# 12. BENCHMARKS, FORMAL VERIFICATION & DIAGNOSTIC GUARANTEES
+
+| Diagnostic Code | Condition | Resolution |
+| :--- | :--- | :--- |
+| `E_RTN_NON_SEND_CAPTURE` | Cross-hyperthread `$routine` captures non-`Send` reference | Rejected by `$borrow_checker`; wrap in `$chan` or `Shared[T]` |
+| `E_RTN_PICO_ALLOC_FORBIDDEN` | Heap allocation attempted inside `$pico_routine` (`$warp_routine`) | Rejected at compile time; use register-resident `$tier0_cache` |
+| `E_TC_WATERMARK_INVERTED` | `low_watermark >= high_watermark` in `TrafficControllerPolicy` | Rejected by `$comptime` validator |
 
 - **Theoretical Speedup**: Attaching `pl_parallel_superscalar_rob_8w` + `HyperthreadWorkerPool` via `$@` scales independent bulk work up to `W x K` (`issue_width x pipeline_stages`) over unpipelined scalar loops while `$tc` prevents queue overflow via `$high_watermark` `$stall` signals.
 - **Zero-Cost Decorator Release Lowering**: Under `release` and `realtime` build profiles, `$@` chains resolve and inline at compile time with zero dynamic wrapper indirection.

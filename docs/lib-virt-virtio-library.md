@@ -117,6 +117,12 @@ $struct: $state_vq_used_committed {
     $field: irq_asserted: $bool;
 }
 
+$struct: $state_vq_packed_wrapped {
+    $field: vq_id: $u16;
+    $field: wrap_counter: $bool;
+    $field: ring_epoch: $u64;
+}
+
 $stmac: virtqueue_buffer_cycle_fsm {
     $initial: $state_vq_idle;
 
@@ -293,7 +299,8 @@ $export: {
         $state_vq_desc_allocated,
         $state_vq_available_pushed,
         $state_vq_device_processing,
-        $state_vq_used_committed
+        $state_vq_used_committed,
+        $state_vq_packed_wrapped
     },
     $stmac: {
         virtqueue_buffer_cycle_fsm
@@ -304,5 +311,22 @@ $export: {
         VirtioBlockDevice,
         VirtioBalloonDevice
     }
+}
+````
+
+---
+
+## 6. Paravirtualized VirtIO Network & Block Pipeline Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.virtio" get {
+    "VirtioNetDevice", "VirtioBlockDevice", "VirtioBlockRequest"
+}
+
+$fn: process_virtio_tx_and_blk(frame: $bin) -> $bool {
+    $let mut net_dev = VirtioNetDevice::new([0x52, 0x54, 0x00, 0x12, 0x34, 0x56]);
+    $let tx_ok = net_dev.transmit_frame(frame);
+    $let mut blk_dev = VirtioBlockDevice::new(2097152);
+    $return tx_ok && blk_dev.sector_size == 512;
 }
 ````

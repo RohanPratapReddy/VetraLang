@@ -139,6 +139,24 @@ $struct: $state_leader {
     $heartbeat_tick: uint64;
 }
 
+$struct: $state_log_replicating {
+    $id: 3;
+    $name: "LOG_REPLICATING";
+    $commit_index: uint64;
+}
+
+$struct: $state_snapshot_installing {
+    $id: 4;
+    $name: "SNAPSHOT_INSTALLING";
+    $last_included_index: uint64;
+}
+
+$struct: $state_partition_stepdown {
+    $id: 5;
+    $name: "PARTITION_STEPDOWN";
+    $higher_term_observed: uint64;
+}
+
 # Distributed Raft state machine
 $stmac: ($name <- "raft_consensus_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_follower;
@@ -153,6 +171,18 @@ $stmac: ($name <- "raft_consensus_fsm"; $model <- "finite-state-machines"){
     $transition: ($from <- &$state_candidate, $to <- &$state_leader, $guard <- (votes_count > (cluster_size / 2))){
         $current_state <- &$state_leader;
         start_heartbeat_timer();
+    }
+
+    $transition: ($from <- &$state_leader, $to <- &$state_log_replicating, $guard <- (entries_queued == true)){
+        $current_state <- &$state_log_replicating;
+    }
+
+    $transition: ($from <- &$state_log_replicating, $to <- &$state_snapshot_installing, $guard <- (follower_lag_critical == true)){
+        $current_state <- &$state_snapshot_installing;
+    }
+
+    $transition: ($from <- &$state_leader, $to <- &$state_partition_stepdown, $guard <- (quorum_lost == true)){
+        $current_state <- &$state_partition_stepdown;
     }
 }
 ```

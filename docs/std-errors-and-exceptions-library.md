@@ -877,8 +877,8 @@ Exports every type, exception class, trait, enum, function, `$@` decorator, cust
 $export: {
     $enum:   { DiagnosticSeverity, BacktraceStatus, Infallible, Option, Result, Expected, Errc, VmemErrc, ScopeExitTrigger, SignalKind, SupervisionPolicy, ChannelError, BackoffKind, JitterKind },
     $trait:  { Error, FromError },
-    $struct: { SourceLocation, SourceSpan, SymbolInfo, StackFrame, Backtrace, FixItSuggestion, DiagnosticReport, AnyError, ErrorChain, WithContext, Unexpected, ExceptionPtr, ErrorCode, ErrorCondition, ScopeGuard, PanicPayload, PanicInfo, DeadLetterEnvelope, RetryPolicy, CircuitBreakerConfig, CircuitBreaker, BulkheadGuard, CustomErrorBuilder, $state_err_normal_exec, $state_err_raised, $state_err_phase1_search, $state_err_phase2_cleanup, $state_err_caught_handled, $state_err_abort_terminate, $state_cb_closed, $state_cb_open, $state_cb_half_open, $state_sup_healthy, $state_sup_trapped, $state_sup_dlq_routed, $state_sup_restarted, $state_sup_escalated },
-    $obj:    { Exception, BadException, NestedException, LogicError, InvalidArgument, DomainError, LengthError, OutOfRange, RuntimeError, RangeError, OverflowError, UnderflowError, SystemError, IoFailure, FilesystemError, FutureError, FormatError, RegexError, ArithmeticError, TimeoutError, CancelledError, BadAlloc, BadArrayNewLength, BadCast, BadTypeId, BadOptionalAccess, BadVariantAccess, BadAnyCast, BadFunctionCall, BadWeakPtr, ErrorCategory, HardwareFault, CustomErrorCategory },
+    $struct: { SourceLocation, SourceSpan, SymbolInfo, StackFrame, Backtrace, FixItSuggestion, DiagnosticReport, AnyError, ErrorChain, WithContext, Unexpected, ExceptionPtr, ErrorCode, ErrorCondition, ScopeGuard, PanicPayload, PanicInfo, DeadLetterEnvelope, RetryPolicy, CircuitBreakerConfig, CircuitBreaker, BulkheadGuard, CustomErrorBuilder, FaultInjector, ShardQueryError, PaymentDeclinedError, $state_err_normal_exec, $state_err_raised, $state_err_phase1_search, $state_err_phase2_cleanup, $state_err_caught_handled, $state_err_abort_terminate, $state_cb_closed, $state_cb_open, $state_cb_half_open, $state_sup_healthy, $state_sup_trapped, $state_sup_dlq_routed, $state_sup_restarted, $state_sup_escalated },
+    $obj:    { Exception, LedgerCommitException, QuorumLostException, BadException, NestedException, LogicError, InvalidArgument, DomainError, LengthError, OutOfRange, RuntimeError, RangeError, OverflowError, UnderflowError, SystemError, IoFailure, FilesystemError, FutureError, FormatError, RegexError, ArithmeticError, TimeoutError, CancelledError, BadAlloc, BadArrayNewLength, BadCast, BadTypeId, BadOptionalAccess, BadVariantAccess, BadAnyCast, BadFunctionCall, BadWeakPtr, ErrorCategory, HardwareFault, CustomErrorCategory },
     $fn:     { try_collect, current_exception, rethrow_exception, make_exception_ptr, throw_with_nested, rethrow_if_nested, uncaught_exceptions, set_terminate, get_terminate, terminate, generic_category, system_category, iostream_category, future_category, vmem_category, net_category, make_error_code, make_error_condition, last_os_error, from_errno, from_win32_error, from_ntstatus, set_panic_hook, take_panic_hook, catch_unwind, run_in_trap_guard, install_alt_stack, assert_ok, assert_err, assert_throws, assert_panics },
     $dec:    { NoThrow, Catch, Recover, Retry, CircuitBreaker, Timeout, MapError, Context, PanicToResult, DeriveError, ErrorCodePrefix },
     $stmac:  { error_propagation_and_unwind_fsm, circuit_breaker_fault_fsm, supervisor_worker_recovery_fsm }
@@ -1063,3 +1063,14 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
 }
 ```
 
+---
+
+# 13. COMPILER & RUNTIME DIAGNOSTIC CODE MATRIX (`$std::errors`)
+
+| Diagnostic Family | Prefix Range | Handling Tier | Default Build Policy |
+| :--- | :--- | :--- | :--- |
+| **Algebraic / Borrow / Type** | `E0001..E0999` | Compile-time static rejection | Hard error (`vetrac` abort) |
+| **Memory & `$vmem` Tier Faults** | `E1000..E1999` | `Result[T, VmemErrc]` / `BadAlloc` | Recoverable or `MPK` trap |
+| **I/O, Filesystem & Net** | `E2000..E3999` | `Result[T, ErrorCode]` / `SystemError` | Recoverable with `$@ Retry` |
+| **Domain & Auth Custom** | `E4000..E7999` | `Result[T, DomainErr]` / `AnyError` | Propagated via `?` + `FromError` |
+| **Hardware Trap / Panic** | `E9000..E9999` | Two-phase CFI unwind or `$Supervisor` DLQ | Isolated per `$routine` worker |

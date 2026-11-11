@@ -121,3 +121,41 @@ $export: {
 }
 ```
 
+---
+
+# 6. GPUDIRECT STORAGE (`GDS` / `cuFile`) TENSOR LOADER & END-TO-END WORKED EXAMPLE
+
+```vetra
+$struct: $state_st_gpudirect_nvme_p2p {
+    $id: 5;
+    $name: "ST_NVME_TO_VRAM_P2P_DMA_COMPLETE";
+    $bandwidth_gbps: float32;
+}
+
+$struct: SafeTensorWriteItem {
+    $field: String name;
+    $field: TensorDType dtype;
+    $field: Vec[usize] shape;
+    $field: &[uint8] raw_bytes;
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "load_safetensors_to_vram_pipeline"(str model_path, str tensor_name, uint32 gpu_id) -> Result[VramTensorHandle, SystemError] {
+    $pl: (serial, SIME) {
+        $stage: "verify_disjoint_8byte_aligned_header" {
+            # Audit JSON header offsets for zero overlap and strict file bounds
+        }
+        $stage: "p2p_nvme_to_vram_dma_transfer" {
+            # Map tensor slice directly into $tier1_vram without host bounce buffer
+        }
+    }
+    $var: SafeTensorsFile st <- SafeTensorsFile::open_mmap_checked(model_path).unwrap();
+    $ret st.dma_load_to_gpu_vram(tensor_name, gpu_id);
+}
+
+$fn: "entry_sqlite_safetensors_worked_example"() -> i32 {
+    $var: SqliteFile db <- SqliteFile::open_wal("local_state.sqlite3", false).unwrap();
+    db.checkpoint_wal_truncate().unwrap();
+    $ret 0;
+}
+```

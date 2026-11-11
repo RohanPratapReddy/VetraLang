@@ -1,6 +1,6 @@
 # GENERAL UTILITIES, VOCABULARY SUM TYPES, CHRONO, FUNCTIONAL & SOURCE LOCATION ($std::util)
 
-- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`), `<functional>` (`Function`, `MoveOnlyFunction`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata).
+- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`), `<functional>` (`Function`, `MoveOnlyFunction`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -215,6 +215,8 @@ $struct: $state_util_uninit        { $id: 0; $name: "VOCAB_UNINITIALIZED"; }
 $struct: $state_util_value_active  { $id: 1; $name: "VOCAB_VALUE_ACTIVE"; $type_idx: uint64; }
 $struct: $state_util_error_active  { $id: 2; $name: "VOCAB_UNEXPECTED_OR_EMPTY"; }
 $struct: $state_util_bad_access    { $id: 3; $name: "VOCAB_BAD_ACCESS_TRAP"; }
+$struct: $state_util_monadic_mapped { $id: 4; $name: "VOCAB_MONADIC_TRANSFORMED"; }
+$struct: $state_util_any_cast_ok   { $id: 5; $name: "VOCAB_ANY_RTTI_MATCHED"; }
 
 $stmac: ($name <- "variant_expected_dispatch_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_util_uninit;
@@ -228,6 +230,12 @@ $stmac: ($name <- "variant_expected_dispatch_fsm"; $model <- "finite-state-machi
     $transition: ($from <- &$state_util_error_active, $to <- &$state_util_bad_access, $guard <- (unchecked_get_attempted == true)) {
         $current_state <- &$state_util_bad_access;
     }
+    $transition: ($from <- &$state_util_value_active, $to <- &$state_util_monadic_mapped, $guard <- (and_then_or_transform_called == true)) {
+        $current_state <- &$state_util_monadic_mapped;
+    }
+    $transition: ($from <- &$state_util_value_active, $to <- &$state_util_any_cast_ok, $guard <- (rtti_typeid_verified == true)) {
+        $current_state <- &$state_util_any_cast_ok;
+    }
 }
 ```
 
@@ -238,10 +246,22 @@ $stmac: ($name <- "variant_expected_dispatch_fsm"; $model <- "finite-state-machi
 ```vetra
 $export: {
     $const: { ignore, nullopt, unexpect },
-    $struct: { Pair, IntegerSequence, IgnoreTag, NullOptTag, Monostate, BadVariantAccess, BadAnyCast, Unexpected, UnexpectTag, ReferenceWrapper, Plus, Minus, Multiplies, Divides, EqualTo, LessCmp, GreaterCmp, Hash, ChronoDuration, TimePoint, YearMonthDay, ZonedTime, SourceLocation, $state_util_uninit, $state_util_value_active, $state_util_error_active, $state_util_bad_access },
+    $struct: { Pair, IntegerSequence, IgnoreTag, NullOptTag, Monostate, BadVariantAccess, BadAnyCast, Unexpected, UnexpectTag, ReferenceWrapper, Plus, Minus, Multiplies, Divides, EqualTo, LessCmp, GreaterCmp, Hash, ChronoDuration, TimePoint, YearMonthDay, ZonedTime, SourceLocation, $state_util_uninit, $state_util_value_active, $state_util_error_active, $state_util_bad_access, $state_util_monadic_mapped, $state_util_any_cast_ok },
     $obj:   { Tuple, Optional, Variant, Any, Expected, Function, MoveOnlyFunction, SystemClock, SteadyClock, HighResolutionClock },
     $fn:    { make_pair, swap, exchange, move_val, forward_val, as_const, in_range, cmp_equal, cmp_less, make_tuple, tie, tuple_cat, apply, holds_alternative, variant_get, variant_visit, any_cast, make_any, invoke, bind_front, not_fn },
     $stmac: { variant_expected_dispatch_fsm }
 }
 ```
 
+---
+
+# 7. PRACTICAL EXPECTED & SOURCE LOCATION EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.util" get { "Expected", "SourceLocation", "SteadyClock" }
+
+$fn:"trace_timed_call"(SourceLocation loc <- SourceLocation::current()) -> u32 {
+    $var: auto t0 <- SteadyClock::now();
+    ret loc.line();
+}
+```

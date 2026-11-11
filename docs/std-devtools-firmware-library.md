@@ -207,3 +207,25 @@ $test: "firmware_stack_budget_and_pll_smoke" {
 }
 ```
 
+---
+
+# 5. OTA SIGNATURE REJECTION FAULT STATE & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_ota_crypto_sig_fault {
+    u32 rejected_slot;
+    string invalid_signature_reason;
+}
+
+$export: {
+    TargetArch, MemoryRegionDef, LinkerScriptBuilder, ElfSymbolBloat,
+    ElfReport, ElfAnalyzer, SvdPeripheralSpec, SvdCodegen,
+    PllConfigSolution, DeviceTreeAndClockValidator, FirmwareImageFormat,
+    BootSignatureAlg, McubootSignConfig, FirmwareImageTool, ProbeDriverKind,
+    DefmtFrame, SwdProbe, StackDepthReport, WcetReport, WcetAnalyzer,
+    HilHarness, firmware_ota_ab_fsm,
+    $state_ota_slot_a_confirmed, $state_ota_downloading,
+    $state_ota_staging_verified, $state_ota_trial_boot,
+    $state_ota_rolled_back, $state_ota_crypto_sig_fault
+};
+```

@@ -136,6 +136,8 @@ $struct: $state_clib_ready        { $id: 0; $name: "CLIB_FFI_READY"; }
 $struct: $state_clib_vmem_checked { $id: 1; $name: "CLIB_SLICE_BOUNDS_VERIFIED"; $bytes: size_t; }
 $struct: $state_clib_calling_c    { $id: 2; $name: "CLIB_EXECUTING_C_ABI"; }
 $struct: $state_clib_errno_trap   { $id: 3; $name: "CLIB_ERRNO_OR_ASSERT_FAULT"; $errno_val: i32; }
+$struct: $state_clib_signal_caught { $id: 4; $name: "CLIB_POSIX_SIGNAL_TRAPPED"; $sig_num: i32; }
+$struct: $state_clib_returned_ok   { $id: 5; $name: "CLIB_MARSHALED_RETURN_OK"; }
 
 $stmac: ($name <- "clib_ffi_boundary_safety_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_clib_ready;
@@ -149,7 +151,13 @@ $stmac: ($name <- "clib_ffi_boundary_safety_fsm"; $model <- "finite-state-machin
     $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_errno_trap, $guard <- (errno_nonzero_or_assert_fail == true)) {
         $current_state <- &$state_clib_errno_trap;
     }
-    $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_ready, $guard <- (c_call_ok == true)) {
+    $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_signal_caught, $guard <- (async_signal_raised == true)) {
+        $current_state <- &$state_clib_signal_caught;
+    }
+    $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_returned_ok, $guard <- (c_call_ok == true)) {
+        $current_state <- &$state_clib_returned_ok;
+    }
+    $transition: ($from <- &$state_clib_returned_ok, $to <- &$state_clib_ready, $guard <- (frame_popped == true)) {
         $current_state <- &$state_clib_ready;
     }
 }
@@ -163,9 +171,26 @@ $stmac: ($name <- "clib_ffi_boundary_safety_fsm"; $model <- "finite-state-machin
 $export: {
     $const: { CHAR_BIT, INT32_MIN, INT32_MAX, SIZE_MAX, FLT_RADIX, FLT_EPSILON, DBL_EPSILON, DBL_MAX, $bool_true_false_are_defined, C_EOF, C_EDOM, C_ERANGE, C_EILSEQ, C_SIGINT, C_SIGABRT, C_SIGFPE, C_SIGSEGV, C_SIGTERM },
     $var:   { c_stdin, c_stdout, c_stderr },
-    $struct: { CFileStream, DivT, CTimeTm, CTimespec, $state_clib_ready, $state_clib_vmem_checked, $state_clib_calling_c, $state_clib_errno_trap },
+    $struct: { CFileStream, DivT, CTimeTm, CTimespec, $state_clib_ready, $state_clib_vmem_checked, $state_clib_calling_c, $state_clib_errno_trap, $state_clib_signal_caught, $state_clib_returned_ok },
     $fn:    { c_fopen, c_fclose, c_fread, c_fwrite, c_fflush, c_printf, c_snprintf, c_abs, c_llabs, c_div, c_strtol, c_strtod, c_getenv, c_abort, c_exit, c_malloc, c_calloc, c_free, c_memcpy, c_memmove, c_memset, c_memcmp, c_strlen, c_strcmp, c_isalnum, c_isalpha, c_isdigit, c_isspace, c_isxdigit, c_tolower, c_toupper, c_time, c_clock, c_difftime, c_assert, c_errno, c_raise },
     $stmac: { clib_ffi_boundary_safety_fsm }
 }
 ```
 
+---
+
+# 6. PRACTICAL C-RUNTIME FFI BOUNDARY EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.clib" get { "c_malloc", "c_memset", "c_free", "c_errno" }
+
+$fn:"checked_c_scratch_buffer"(u64 bytes) -> Result<i32, i32> {
+    $var: *mut void raw <- c_malloc(bytes);
+    if (raw == null) {
+        ret Err(c_errno());
+    }
+    c_memset(raw, 0, bytes);
+    c_free(raw);
+    ret Ok(0);
+}
+```

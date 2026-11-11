@@ -76,6 +76,151 @@ $cls: "TensorAlgebra" {
     $mtd: "tensor_train_svd"(&Tensor[float64, 0u] X, float64 rel_eps <- 1e-8) -> TensorTrainResult;
 }
 
-$export: { Tensor, CpParafacResult, TuckerResult, TensorTrainResult, TensorAlgebra };
+$export: {
+    Tensor, CpParafacResult, TuckerResult, TensorTrainResult,
+    TensorAlgebra, EinsumContractionPlan, BlockSparseCsfTensor, TensorNetworkMpo,
+    RiemannCurvatureTensor, TensorAlgebraError, $state_tensor_unallocated, $state_tensor_einsum_path_planned,
+    $state_tensor_mode_unfolding, $state_tensor_tt_als_sweeping, $state_tensor_fft_tproduct_domain, $state_tensor_contraction_complete,
+    $state_tensor_shape_broadcast_fault, TensorContractionStateMachine, execute_einsum_contraction_pipeline
+};
 ```
 
+---
+
+# 3. EINSUM CONTRACTION PATH OPTIMIZER, TENSOR NETWORKS (`MPO`/`PEPS`) & RIEMANN CURVATURE (`$std::linalg::tensors::networks`)
+
+## 1. Optimal `einsum` Tree-Width Contraction Planner & Differential Geometry Curvature Tensors
+- **Optimal `einsum` Contraction Planner (`EinsumContractionPlan`)**: Parses arbitrary Einstein index strings (e.g., `"ij,jk,kl->il"` or `"abcd,cdef,efgh->abgh"`), constructs the hypergraph contraction tree using greedy FLOP minimization and dynamic programming tree-width search, and lowers each binary contraction to cache-blocked `GETT` (General Tensor Transpose + GEMM)!
+- **Matrix Product Operators (`MPO`) & Tensor Networks (`TensorNetworkMpo`)**: DMRG (Density Matrix Renormalization Group) two-site sweeping, TT-rounding (`tt_round`), and TT-cross black-box function approximation.
+- **Differential Geometry & General Relativity Tensors (`RiemannCurvatureTensor`)**: From a metric tensor field $g_{\mu\nu}(x)$, computes Christoffel symbols of the second kind $\Gamma^\lambda_{\mu\nu}$, Rank-4 **Riemann curvature tensor** $R^\rho{}_{\sigma\mu\nu}$, Rank-2 **Ricci tensor** $R_{\mu\nu}$, **Ricci scalar** $R$, **Einstein tensor** $G_{\mu\nu} = R_{\mu\nu} - \frac{1}{2} R g_{\mu\nu}$, and conformal **Weyl tensor** $C_{\rho\sigma\mu\nu}$.
+
+```vetra
+$enum: TensorAlgebraError { BroadcastShapeIncompatible, EinsumSubscriptSyntaxError, NonSquareMatricizedInverse,AlsConvergenceStagnation }
+
+$struct: EinsumContractionStep {
+    u32 left_operand_idx;
+    u32 right_operand_idx;
+    $string step_subscript;
+    u64 estimated_flops;
+    u64 intermediate_elements;
+}
+
+$struct: EinsumContractionPlan {
+    $string canonical_expr;
+    $arr[EinsumContractionStep] contraction_tree;
+    u64 total_optimized_flops;
+    float64 speedup_vs_naive;
+}
+
+$struct: RiemannCurvatureTensor {
+    Tensor[float64, 3u] christoffel_gamma;  # \Gamma^\lambda_{\mu\nu}
+    Tensor[float64, 4u] riemann_R;          # R^\rho_{\sigma\mu\nu}
+    Mat[float64] ricci_tensor;              # R_{\mu\nu}
+    float64 ricci_scalar;                   # R = g^{\mu\nu} R_{\mu\nu}
+    Mat[float64] einstein_tensor_G;         # G_{\mu\nu}
+}
+
+$cls: "TensorNetworkAndGeometryEngine" {
+    $mtd: "plan_einsum_path"($string subscript_expr, &$arr[$arr[u64]] operand_shapes) -> Result[EinsumContractionPlan, TensorAlgebraError];
+    $mtd: "tt_round"(&TensorTrainResult tt_in, float64 rel_eps, u32 max_rank_r <- 64u) -> TensorTrainResult;
+    $mtd: "tt_dot_inner"(&TensorTrainResult tt_a, &TensorTrainResult tt_b) -> float64;
+    $mtd: "compute_riemann_curvature"(Fn[Mat[float64](&$arr[float64])] metric_g_fn, &$arr[float64] coords_x) -> RiemannCurvatureTensor;
+}
+```
+
+---
+
+# 4. TENSOR CONTRACTION & DECOMPOSITION PIPELINE (`$stmac`)
+
+```vetra
+$struct: $state_tensor_unallocated {
+    u64 tensor_op_id;
+}
+
+$struct: $state_tensor_einsum_path_planned {
+    EinsumContractionPlan plan;
+}
+
+$struct: $state_tensor_mode_unfolding {
+    u32 active_mode_n;
+    u64 unfolded_rows;
+    u64 unfolded_cols;
+}
+
+$struct: $state_tensor_tt_als_sweeping {
+    u32 sweep_iteration;
+    float64 relative_fit_residual;
+}
+
+$struct: $state_tensor_fft_tproduct_domain {
+    u64 tube_dim_i3;
+    bool in_fourier_domain;
+}
+
+$struct: $state_tensor_contraction_complete {
+    $arr[u64] output_shape;
+    float64 frobenius_norm;
+}
+
+$struct: $state_tensor_shape_broadcast_fault {
+    TensorAlgebraError error_code;
+    $arr[u64] shape_lhs;
+    $arr[u64] shape_rhs;
+}
+
+$stmac: TensorContractionStateMachine {
+    $states: {
+        $state_tensor_unallocated,
+        $state_tensor_einsum_path_planned,
+        $state_tensor_mode_unfolding,
+        $state_tensor_tt_als_sweeping,
+        $state_tensor_fft_tproduct_domain,
+        $state_tensor_contraction_complete,
+        $state_tensor_shape_broadcast_fault
+    };
+    $initial: $state_tensor_unallocated;
+    $terminal: { $state_tensor_contraction_complete, $state_tensor_shape_broadcast_fault };
+
+    $trans: $state_tensor_unallocated -> $state_tensor_shape_broadcast_fault : "axis_dimensions_mismatch";
+    $trans: $state_tensor_unallocated -> $state_tensor_einsum_path_planned : "optimize_hypergraph_contraction_tree";
+    $trans: $state_tensor_einsum_path_planned -> $state_tensor_mode_unfolding : "permute_and_unfold_to_gett_panels";
+    $trans: $state_tensor_mode_unfolding -> $state_tensor_contraction_complete : "execute_batched_gemm_and_fold";
+    $trans: $state_tensor_unallocated -> $state_tensor_tt_als_sweeping : "initialize_hosvd_or_tt_svd_cores";
+    $trans: $state_tensor_tt_als_sweeping -> $state_tensor_contraction_complete : "als_reconstruction_error_converged";
+    $trans: $state_tensor_unallocated -> $state_tensor_fft_tproduct_domain : "fft_along_mode_3_tubes";
+    $trans: $state_tensor_fft_tproduct_domain -> $state_tensor_contraction_complete : "frontal_slice_gemm_and_ifft";
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "execute_einsum_contraction_pipeline"($string expr, &$arr[Tensor[float64, 0u]] tensors) -> Result[Tensor[float64, 0u], TensorAlgebraError] {
+    $pl: (serial, SIME) {
+        $stage: "plan_contraction_tree" {
+            # Build optimal pairwise contraction schedule
+        }
+        $stage: "execute_gett_tensor_cores" {
+            # Permute free/contracted indices into contiguous GEMM panels
+        }
+    }
+    $ret Ok(TensorAlgebra::einsum(expr, tensors, true));
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    Tensor, TensorAlgebra, TensorNetworkAndGeometryEngine, TuckerResult, TensorTrainResult
+} $from "$std::linalg::tensors";
+
+$fn: "entry_tensor_algebra_demo"() -> i32 {
+    Tensor[float64, 3u] X <- Tensor::ones([16u, 16u, 16u]);
+    # 1. Higher-Order SVD (Tucker decomposition) to core shape (4, 4, 4)
+    TuckerResult tucker <- TensorAlgebra::tucker_hosvd(&X, [4u, 4u, 4u]);
+
+    # 2. Tensor-Train SVD compression with 1e-10 relative accuracy
+    TensorTrainResult tt <- TensorAlgebra::tensor_train_svd(&X, 1e-10);
+    $ret 0;
+}
+```

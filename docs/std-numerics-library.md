@@ -1,6 +1,6 @@
 # NUMERICS, RANDOM, COMPLEX, VALARRAY, RATIO & NUMBERS LIBRARY ($std::numerics)
 
-- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-math-library.md), [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/containers-and-constants.md), the 7-file [`$std::advmath`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](std-crypto-math-rng-library.md).
+- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-math-library.md), [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/containers-and-constants.md), the 7-file [`$std::advmath`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](std-crypto-math-rng-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -234,6 +234,7 @@ $struct: $state_rng_hw_entropy { $id: 1; $name: "RNG_RDSEED_ENTROPY_COLLECTED"; 
 $struct: $state_rng_seeded     { $id: 2; $name: "RNG_ENGINE_SEEDED"; $calls: uint64; }
 $struct: $state_rng_sampling   { $id: 3; $name: "RNG_DISTRIBUTION_SAMPLING"; }
 $struct: $state_rng_hw_fault   { $id: 4; $name: "RNG_ENTROPY_SOURCE_FAULT"; }
+$struct: $state_rng_jumped     { $id: 5; $name: "RNG_STREAM_JUMPED_2POW128"; }
 
 $stmac: ($name <- "prng_entropy_seeding_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_rng_unseeded;
@@ -253,6 +254,9 @@ $stmac: ($name <- "prng_entropy_seeding_fsm"; $model <- "finite-state-machines")
     $transition: ($from <- &$state_rng_unseeded, $to <- &$state_rng_hw_fault, $guard <- (hw_entropy_ok == false)) {
         $current_state <- &$state_rng_hw_fault;
     }
+    $transition: ($from <- &$state_rng_seeded, $to <- &$state_rng_jumped, $guard <- (parallel_jump_invoked == true)) {
+        $current_state <- &$state_rng_jumped;
+    }
 }
 ```
 
@@ -264,10 +268,25 @@ $stmac: ($name <- "prng_entropy_seeding_fsm"; $model <- "finite-state-machines")
 $export: {
     $const: { e_v, log2e_v, log10e_v, pi_v, tau_v, inv_pi_v, inv_sqrtpi_v, ln2_v, ln10_v, sqrt2_v, sqrt3_v, inv_sqrt3_v, egamma_v, phi_v },
     $enum:  { FpCategory },
-    $struct: { Complex, ValSlice, GSlice, Ratio, $state_rng_unseeded, $state_rng_hw_entropy, $state_rng_seeded, $state_rng_sampling, $state_rng_hw_fault },
+    $struct: { Complex, ValSlice, GSlice, Ratio, $state_rng_unseeded, $state_rng_hw_entropy, $state_rng_seeded, $state_rng_sampling, $state_rng_hw_fault, $state_rng_jumped },
     $obj:   { RandomDevice, SeedSeq, MinStdRand, Mt19937, Mt19937_64, Xoshiro256StarStar, Pcg64, UniformIntDist, UniformRealDist, BernoulliDist, BinomialDist, PoissonDist, NormalDist, LogNormalDist, ExponentialDist, GammaDist, ChiSquaredDist, CauchyDist, DiscreteDist, PiecewiseConstantDist, ValArray },
     $fn:    { asin, acos, atan, sinh, cosh, tanh, exp2, expm1, log10, log1p, cbrt, hypot, erf, erfc, tgamma, lgamma, fma, ceil, floor, trunc, round, fmod, remainder, copysign, nextafter, fpclassify, isfinite, isinf, isnan, signbit, csqrt, cexp, clog, cpow, csin, ccos },
     $stmac: { prng_entropy_seeding_fsm }
 }
 ```
 
+---
+
+# 8. PRACTICAL PRNG & COMPLEX TRANSCENDENTAL EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.numerics" get { "Xoshiro256StarStar", "NormalDist", "Complex", "cexp", "pi_v" }
+
+$fn:"simulate_gaussian_phasor"(u64 seed) -> Complex[f64] {
+    $var: Xoshiro256StarStar rng;
+    rng.seed(seed);
+    $var: NormalDist[f64] gauss <- NormalDist[f64] { mean: 0.0, stddev: 1.0 };
+    $var: f64 phase <- gauss.sample(&mut rng) * pi_v;
+    ret cexp(Complex[f64]::new(0.0, phase));
+}
+```

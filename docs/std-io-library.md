@@ -165,15 +165,60 @@ $stmac: ($name <- "io_stream_lifecycle_fsm"; $model <- "finite-state-machines") 
 
 ---
 
-# 6. EXPORT DECLARATIONS ($export)
+# 6. BUFFERED READERS, WRITERS & ZERO-COPY SPLICE PIPELINE (`$std::io::buffered`)
+
+Provides ergonomic `BufReader`, `BufWriter`, and zero-copy kernel `splice` / `sendfile` descriptors layered over `AsyncIoRing`:
+
+```vetra
+$class: "BufReader"[R: Reader] {
+    $field: R inner;
+    $field: $buf[u8] staging_buf;
+    $field: u64 pos;
+    $field: u64 cap;
+
+    $fn:"with_capacity"(u64 cap_bytes, R reader) -> BufReader[R];
+    $fn:"read_until"(u8 delimiter, &mut $buf[u8] out) -> Result<u64, IoError>;
+    $fn:"fill_buf"() -> Result<&$buf[u8], IoError>;
+    $fn:"consume"(u64 amt) -> void;
+}
+
+$class: "BufWriter"[W: Writer] {
+    $field: W inner;
+    $field: $buf[u8] staging_buf;
+    $fn:"with_capacity"(u64 cap_bytes, W writer) -> BufWriter[W];
+    $fn:"write_all"(&$buf[u8] payload) -> Result<void, IoError>;
+    $fn:"flush"() -> Result<void, IoError>;
+}
+
+$pl: ($name <- "io_uring_sqpoll_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
+    $stage: "sqe_enqueue" { $micro_routine: "push_ring_sqe"() -> void {} }
+    $stage: "cqe_reap"    { $nano_routine: "harvest_ring_cqe"() -> void {} }
+}
+```
+
+---
+
+# 7. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 The public API of `$std::io` is exported conforming to the 22-category taxonomy:
 
 ```vetra
 $export: {
-    $obj: { AsyncIoRing },
+    $obj: { AsyncIoRing, BufReader, BufWriter },
     $fn: { println, print, eprintln, read_line },
     $struct: { IoError, AsyncRingConfig, $state_io_uninit, $state_io_open, $state_io_streaming, $state_io_flushing, $state_io_closed, $state_io_fault },
-    $stmac: { io_stream_lifecycle_fsm }
+    $stmac: { io_stream_lifecycle_fsm },
+    $pl: { io_uring_sqpoll_pipeline }
+}
+```
+
+```vetra
+at $env:$path::$default <- "std.io" get { "AsyncIoRing", "AsyncRingConfig", "println" }
+
+$fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result<u64, IoError> {
+    $var: AsyncRingConfig cfg <- AsyncRingConfig { sq_entries: 256, cq_entries: 512, kernel_sqpoll: true, registered_buffers_count: 16 };
+    $var: AsyncIoRing ring <- AsyncIoRing.init(cfg)?;
+    ring.submit_read(fd, target, 0);
+    ret ring.wait_completion();
 }
 ```

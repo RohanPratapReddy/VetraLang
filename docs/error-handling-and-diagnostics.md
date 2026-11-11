@@ -183,6 +183,30 @@ $struct: $state_faulted {
     $error_code: uint32;
 }
 
+$struct: $state_unwinding_phase1 {
+    $id: 2;
+    $name: "UNWINDING_SEARCH_PHASE";
+    $fde_cursor: uint64;
+}
+
+$struct: $state_unwinding_phase2 {
+    $id: 3;
+    $name: "UNWINDING_CLEANUP_PHASE";
+    $drops_executed: uint32;
+}
+
+$struct: $state_rob_squashed {
+    $id: 4;
+    $name: "ROB_SPECULATIVE_SQUASHED";
+    $flushed_tokens: uint32;
+}
+
+$struct: $state_recovered_resumed {
+    $id: 5;
+    $name: "RECOVERED_RESUMED";
+    $dlq_dispatched: bool;
+}
+
 # State machine fault recovery
 $stmac: ($name <- "mission_critical_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_running;
@@ -190,6 +214,22 @@ $stmac: ($name <- "mission_critical_fsm"; $model <- "finite-state-machines"){
     $transition: ($from <- &$state_running, $to <- &$state_faulted, $guard <- (has_error == true)){
         $current_state <- &$state_faulted;
         log("State machine transitioned to FAULTED state.");
+    }
+
+    $transition: ($from <- &$state_faulted, $to <- &$state_unwinding_phase1, $guard <- (unwind_enabled == true)){
+        $current_state <- &$state_unwinding_phase1;
+    }
+
+    $transition: ($from <- &$state_unwinding_phase1, $to <- &$state_unwinding_phase2, $guard <- (landing_pad_found == true)){
+        $current_state <- &$state_unwinding_phase2;
+    }
+
+    $transition: ($from <- &$state_unwinding_phase2, $to <- &$state_rob_squashed, $guard <- (pipeline_active == true)){
+        $current_state <- &$state_rob_squashed;
+    }
+
+    $transition: ($from <- &$state_rob_squashed, $to <- &$state_recovered_resumed, $guard <- (recover_ok == true)){
+        $current_state <- &$state_recovered_resumed;
     }
 }
 ```

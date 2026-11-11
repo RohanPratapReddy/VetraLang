@@ -201,6 +201,23 @@ $enum: PipelineMode {
     ParallelSuperscalar
 }
 
+$class: "HazardDetector" {
+    $method: "check_raw_hazard"(u8 src_reg, u8 dst_reg) -> bool { ret src_reg == dst_reg; }
+}
+
+$class: "ForwardingUnit" {
+    $method: "bypass_ex_to_id"(u8 reg_id, u64 value) -> void {}
+}
+
+$class: "ReorderBuffer" {
+    $attr: capacity: uint32;
+    $method: "commit_in_order"() -> uint32 { ret 0; }
+}
+
+$class: "NanoRoutineScheduler" {
+    $method: "dispatch_nano_alu"(u16 opcode) -> void {}
+}
+
 $class: "PipelinedVpuExecutor" {
     $attr: mode: PipelineMode;
     $attr: issue_width: uint8;

@@ -120,6 +120,29 @@ $class: "BTreeMap"[K: Comparable, V] {
 
 ---
 
+## 2. SwissTable `HashSet<T>` & Cache-Line `BTreeSet<T>` (`$std::collections::set`)
+Implements the `$std::collections::set` sub-namespace promised in Section 1 for unique membership sets and ordered range sets:
+```vetra
+$class: "HashSet"[T: Hashable + Equatable] {
+    $field: HashMap[T, bool] inner_map;
+    $fn:"new"() -> HashSet[T];
+    $fn:"insert"(T value) -> bool;
+    $fn:"contains"(&T value) -> bool;
+    $fn:"remove"(&T value) -> bool;
+    $fn:"len"() -> u64;
+}
+
+$class: "BTreeSet"[T: Comparable] {
+    $field: BTreeMap[T, bool] inner_tree;
+    $fn:"new"() -> BTreeSet[T];
+    $fn:"insert"(T value) -> bool;
+    $fn:"contains"(&T value) -> bool;
+    $fn:"range"(&T lo, &T hi) -> $list<&T>;
+}
+```
+
+---
+
 # 5. PRIORITY QUEUES & CONCURRENT CONTAINERS
 
 ## 1. 4-ary Cache-Aligned `BinaryHeap<T>`
@@ -259,6 +282,13 @@ $class: "LockFreeChannelRing"[T] {
 $class: "CachePaddedWorkerArray"[T] {
     $attr: worker_slots: uint32;
 }
+
+$class: "ConcurrentHashMap"[K: Hashable + Equatable, V] {
+    $attr: shard_count: uint32;
+    $method: "insert"(K key, V value) -> Option<V> { ret None; }
+    $method: "get"(&K key) -> Option<V> { ret None; }
+    $method: "remove"(&K key) -> Option<V> { ret None; }
+}
 ```
 
 
@@ -275,7 +305,10 @@ $export: {
         Deque,
         HashMap,
         BTreeMap,
+        HashSet,
+        BTreeSet,
         BinaryHeap,
+        ConcurrentHashMap,
         RingBuffer,
         ChaseLevWorkStealingDeque,
         LockFreeChannelRing,

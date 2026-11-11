@@ -132,3 +132,35 @@ $export: {
 }
 ```
 
+---
+
+# 6. SYNTAX-HIGHLIGHTED CODE FENCES, PATIENCE DIFF PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_md_xss_sanitized_emitted {
+    $id: 5;
+    $name: "MD_HTML_XSS_SANITIZED_AND_RENDERED";
+    $toc_headings: usize;
+}
+
+$@Hod: "vmem_tier"($tier2_dram)
+$fn: "compile_gfm_markdown_pipeline"(str md_source) -> Result<(String, Vec[TocEntry]), FileFormatError> {
+    $pl: (serial, SISE) {
+        $stage: "block_and_inline_commonmark_parse" {
+            # Parse frontmatter, GFM tables, alerts, math blocks, and heading slugs
+        }
+        $stage: "sanitize_and_render_html" {
+            # Strip disallowed script/on* attributes and emit clean HTML5
+        }
+    }
+    $var: MarkdownDocument doc <- MarkdownDocument::parse_str(md_source, true)?;
+    $ret Ok((doc.render_html(true), doc.extract_toc()));
+}
+
+$fn: "entry_text_markdown_worked_example"() -> i32 {
+    $var: MarkdownDocument doc <- MarkdownDocument::parse_str("# Title\n\n> [!NOTE]\n> Fast GFM parser.\n", true).unwrap();
+    $var: Vec[TocEntry] toc <- doc.extract_toc();
+    $var: String html <- doc.render_html(true);
+    $ret 0;
+}
+```

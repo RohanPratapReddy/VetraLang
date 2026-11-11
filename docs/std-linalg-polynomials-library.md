@@ -70,6 +70,142 @@ $cls: "PolyAlgebra" {
     $mtd: "groebner_basis"[T](&$arr[MultiPoly[T]] ideal_generators, MonomialOrder order <- MonomialOrder::GradedRevLex) -> $arr[MultiPoly[T]];
 }
 
-$export: { PolyBasis, MonomialOrder, Poly, PartialFractionTerm, MultiPoly, PolyAlgebra };
+$export: {
+    PolyBasis, MonomialOrder, Poly, PartialFractionTerm,
+    MultiPoly, PolyAlgebra, PolyRational, PadeApproximantSpec,
+    SturmRootIsolator, FiniteFieldPoly, PolyAlgebraError, $state_poly_uninitialized,
+    $state_poly_degree_normalized, $state_poly_fft_ntt_convolution, $state_poly_euclidean_prs_reduction, $state_poly_buchberger_spoly_loop,
+    $state_poly_algebra_converged, $state_poly_zero_divisor_fault, PolynomialAlgebraStateMachine, execute_groebner_buchberger_pipeline
+};
 ```
 
+---
+
+# 3. RATIONAL FUNCTIONS, PADÉ APPROXIMANTS, STURM SEQUENCES & FINITE-FIELD $\text{GF}(p)$ POLYNOMIALS (`$std::linalg::poly::rational`)
+
+## 1. Rational Function Arithmetic (`PolyRational`), Padé Approximants & Sturm Real-Root Isolation
+- **Exact Rational Function Field (`PolyRational[T]`)**: Automatic canonical reduction $P(x)/Q(x)$ by dividing out $\gcd(P, Q)$ and normalizing the leading coefficient of $Q(x)$ to $1$; supports `+`, `-`, `*`, `/`, formal differentiation $(P'Q - PQ')/Q^2$, and **Padé $[L/M]$ Rational Approximants** from power series coefficients via Toeplitz linear solver!
+- **Sturm's Theorem & Vincent–Collins–Akritas (`VCA`) Real Root Isolation (`SturmRootIsolator`)**: Computes exact sign variations of the Sturm remainder sequence $P_0(x), P_1(x) = P_0'(x), P_{k+1} = -\text{rem}(P_{k-1}, P_k)$ to count and isolate all distinct real roots in any interval $[a, b]$ with **zero missed roots**!
+- **Finite-Field Polynomials (`FiniteFieldPoly`)**: Exact arithmetic in $\mathbb{F}_p[x]$ and extension fields $\text{GF}(p^k) = \mathbb{F}_p[x]/\langle m(x)\rangle$, including **Cantor–Zassenhaus** and **Berlekamp** factorization!
+
+```vetra
+$enum: PolyAlgebraError { DivisionByZeroPolynomial, PadéToeplitzSingular, NonPrimeModulusField, GroebnerDegreeBoundExceeded }
+
+$struct: PolyRational[T <- float64] {
+    Poly[T] numerator;
+    Poly[T] denominator;
+
+    $mtd: "simplify_canonical"($self_ref) -> Result[PolyRational[T], PolyAlgebraError];
+    $fn:"eval"($self_ref, T x) -> T;
+    $fn:"add"($self_ref, &PolyRational[T] rhs) -> PolyRational[T];
+    $fn:"mul"($self_ref, &PolyRational[T] rhs) -> PolyRational[T];
+    $fn:"deriv"($self_ref) -> PolyRational[T];
+}
+
+$struct: FiniteFieldPoly {
+    u64 prime_modulus_p;
+    $arr[u64] coeffs_mod_p;
+
+    $mtd: "mul_ntt"($self_ref, &FiniteFieldPoly rhs) -> FiniteFieldPoly;
+    $mtd: "gcd_monic"($self_ref, &FiniteFieldPoly rhs) -> FiniteFieldPoly;
+    $mtd: "is_irreducible_rabin"($self_ref) -> bool;
+}
+
+$cls: "SturmAndPadeEngine" {
+    $mtd: "pade_approximant"(&Poly[float64] maclaurin_series, u32 num_deg_L, u32 den_deg_M) -> Result[PolyRational[float64], PolyAlgebraError];
+    $mtd: "sturm_real_root_count"(&Poly[float64] p, float64 a_low, float64 b_high) -> u32;
+    $mtd: "isolate_real_roots_sturm"(&Poly[float64] p, float64 domain_min, float64 domain_max, float64 tol <- 1e-12) -> $arr[(float64 left, float64 right)];
+    $mtd: "factor_cantor_zassenhaus"(&FiniteFieldPoly f) -> $arr[(FiniteFieldPoly irreducible_factor, u32 multiplicity)];
+}
+```
+
+---
+
+# 4. POLYNOMIAL EUCLIDEAN / GROEBNER BASIS PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_poly_uninitialized {
+    u64 context_id;
+}
+
+$struct: $state_poly_degree_normalized {
+    i64 leading_degree;
+    PolyBasis active_basis;
+}
+
+$struct: $state_poly_fft_ntt_convolution {
+    u64 transform_radix_len;
+    bool using_exact_ntt;
+}
+
+$struct: $state_poly_euclidean_prs_reduction {
+    u32 remainder_step;
+    i64 current_remainder_deg;
+}
+
+$struct: $state_poly_buchberger_spoly_loop {
+    u32 critical_pairs_remaining;
+    u32 basis_size;
+}
+
+$struct: $state_poly_algebra_converged {
+    u32 final_basis_count;
+    i64 resultant_or_gcd_deg;
+}
+
+$struct: $state_poly_zero_divisor_fault {
+    PolyAlgebraError error_code;
+}
+
+$stmac: PolynomialAlgebraStateMachine {
+    $states: {
+        $state_poly_uninitialized,
+        $state_poly_degree_normalized,
+        $state_poly_fft_ntt_convolution,
+        $state_poly_euclidean_prs_reduction,
+        $state_poly_buchberger_spoly_loop,
+        $state_poly_algebra_converged,
+        $state_poly_zero_divisor_fault
+    };
+    $initial: $state_poly_uninitialized;
+    $terminal: { $state_poly_algebra_converged, $state_poly_zero_divisor_fault };
+
+    $trans: $state_poly_uninitialized -> $state_poly_zero_divisor_fault : "divisor_polynomial_is_identically_zero";
+    $trans: $state_poly_uninitialized -> $state_poly_degree_normalized : "strip_leading_zeros_and_normalize";
+    $trans: $state_poly_degree_normalized -> $state_poly_fft_ntt_convolution : "zero_pad_to_power_of_two_and_fft";
+    $trans: $state_poly_fft_ntt_convolution -> $state_poly_algebra_converged : "pointwise_mul_and_inverse_fft";
+    $trans: $state_poly_degree_normalized -> $state_poly_euclidean_prs_reduction : "launch_subresultant_prs_chain";
+    $trans: $state_poly_euclidean_prs_reduction -> $state_poly_algebra_converged : "remainder_vanishes_monic_gcd_ready";
+    $trans: $state_poly_degree_normalized -> $state_poly_buchberger_spoly_loop : "initialize_s_polynomial_pair_queue";
+    $trans: $state_poly_buchberger_spoly_loop -> $state_poly_algebra_converged : "buchberger_criterion_zero_remainders";
+}
+
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "execute_groebner_buchberger_pipeline"(&$arr[MultiPoly[float64]] generators) -> Result[$arr[MultiPoly[float64]], PolyAlgebraError] {
+    $if (generators.len() == 0u) {
+        $ret Err(PolyAlgebraError::DivisionByZeroPolynomial);
+    }
+    $ret Ok(PolyAlgebra::groebner_basis(generators, MonomialOrder::GradedRevLex));
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    Poly, PolyBasis, PolyAlgebra, SturmAndPadeEngine, PartialFractionTerm
+} $from "$std::linalg::poly";
+
+$fn: "entry_polynomials_demo"() -> i32 {
+    # 1. Construct P(x) = x^3 - 6x^2 + 11x - 6 = (x-1)(x-2)(x-3)
+    Poly[float64] p <- Poly::from_coeffs([-6.0, 11.0, -6.0, 1.0], PolyBasis::PowerMonomial);
+    u32 real_roots_in_0_4 <- SturmAndPadeEngine::sturm_real_root_count(&p, 0.0, 4.0); # Exact count = 3
+
+    # 2. Chebyshev least-squares fit & partial fraction expansion
+    Poly[float64] num <- Poly::from_coeffs([1.0], PolyBasis::PowerMonomial);
+    ($arr[PartialFractionTerm] poles, Poly[float64] direct) <- PolyAlgebra::partial_fractions(&num, &p);
+    $ret 0;
+}
+```

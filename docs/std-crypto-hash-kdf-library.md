@@ -132,3 +132,68 @@ $test: "crypto_hash_merkle_and_hkdf_smoke" {
 }
 ```
 
+---
+
+# 4. SPONGE / MERKLE / ARGON2ID STATE MACHINE (`$stmac`), HARDWARE PIPELINE & `$export` MANIFEST
+
+```vetra
+$struct: $state_hash_sponge_uninitialized {
+    HashAlg algorithm;
+}
+
+$struct: $state_hash_absorbing_blocks {
+    u64 bytes_absorbed;
+    u32 rate_bytes;
+}
+
+$struct: $state_hash_merkle_tree_reducing {
+    u32 tree_depth;
+    u64 active_chunk_nodes;
+}
+
+$struct: $state_hash_xof_squeezing {
+    u64 bytes_squeezed;
+    bool domain_separated;
+}
+
+$struct: $state_hash_argon2_memory_filling {
+    u32 current_pass;
+    u32 current_lane;
+    u32 current_slice;
+}
+
+$struct: $state_hash_finalized_zeroized {
+    u32 digest_len_bytes;
+    bool internal_state_wiped;
+}
+
+$stmac: ($name <- "CryptoHashKdfStateMachine"; $model <- deterministic-finite-automaton) {
+    $states: [
+        $struct:$state_hash_sponge_uninitialized,
+        $struct:$state_hash_absorbing_blocks,
+        $struct:$state_hash_merkle_tree_reducing,
+        $struct:$state_hash_xof_squeezing,
+        $struct:$state_hash_argon2_memory_filling,
+        $struct:$state_hash_finalized_zeroized
+    ];
+    $init: $struct:$state_hash_sponge_uninitialized;
+    $transition: (from: $state_hash_sponge_uninitialized, to: $state_hash_absorbing_blocks,      on: init_domain_iv);
+    $transition: (from: $state_hash_absorbing_blocks,     to: $state_hash_merkle_tree_reducing,  on: simd_chunk_full);
+    $transition: (from: $state_hash_merkle_tree_reducing, to: $state_hash_finalized_zeroized,    on: root_cv_finalized);
+    $transition: (from: $state_hash_absorbing_blocks,     to: $state_hash_xof_squeezing,         on: pad_10star1_keccak_f1600);
+    $transition: (from: $state_hash_xof_squeezing,        to: $state_hash_finalized_zeroized,    on: zeroize_sponge);
+    $transition: (from: $state_hash_sponge_uninitialized, to: $state_hash_argon2_memory_filling, on: allocate_argon2id_matrix);
+    $transition: (from: $state_hash_argon2_memory_filling,to: $state_hash_finalized_zeroized,    on: blake2b_final_extract_and_wipe);
+}
+
+$export: {
+    HashAlg, StreamingHash, Blake3Hasher, Shake256Xof, Poseidon2Hash,
+    MerkleProof, MerkleTree, Hmac, Kmac256, Poly1305, AesCmac,
+    SipHash24, Hkdf, Argon2Variant, Argon2, Pbkdf2, Scrypt,
+    SecretShare, ShamirSecretShare,
+    $state_hash_sponge_uninitialized, $state_hash_absorbing_blocks,
+    $state_hash_merkle_tree_reducing, $state_hash_xof_squeezing,
+    $state_hash_argon2_memory_filling, $state_hash_finalized_zeroized,
+    CryptoHashKdfStateMachine
+};
+```

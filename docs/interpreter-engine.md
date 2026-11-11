@@ -541,12 +541,19 @@ $struct: $state_seed_target_handover_complete {
     $field: handover_timestamp: $u64;
 }
 
+$struct: $state_seed_osr_tierup_verified {
+    $field: hot_loop_count: $u32;
+    $field: jit_stub_address: $u64;
+    $field: deopt_guard_armed: $bool;
+}
+
 $stmac: interpreter_bootstrap_seeding_fsm {
     $initial: $state_seed_source_ingested;
 
     $transition: $state_seed_source_ingested -> $state_seed_ast_evaluating;
     $transition: $state_seed_ast_evaluating -> $state_seed_bytecode_escalated;
-    $transition: $state_seed_bytecode_escalated -> $state_seed_stage1_binary_emitted;
+    $transition: $state_seed_bytecode_escalated -> $state_seed_osr_tierup_verified;
+    $transition: $state_seed_osr_tierup_verified -> $state_seed_stage1_binary_emitted;
     $transition: $state_seed_stage1_binary_emitted -> $state_seed_target_handover_complete;
 }
 ````
@@ -625,3 +632,15 @@ $eval {
 - **Stackless Continuation JIT**: Compiles hot `$micro_routine` switch-dispatch state machines into direct computed-jump machine code blocks (`JMP [state_table + state_id * 8]`).
 - **JIT Vectorization of `$nano_routine` & `$tc` Parallel `$pl` Stages**: When Tier 3 OSR detects a hot `$par_for` or `$pipelining: parallel` stage, it specializes native `W`-wide SIMD / worker-pool kernels paired directly with lock-free `$tc` work-steal queues.
 
+## 4. Bytecode Dispatch & Inline-Cache Superinstruction Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "vbc_dispatch_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "vbc_tc_governor";
+    $stage: "IF"  <- $nano_routine:"fetch_vbc_opcode"()         |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"decode_operands_ic"()       |> $latch[ID_EX];
+    $stage: "EX"  <- $micro_routine:"exec_threaded_handler"()   |> $latch[EX_MEM];
+    $stage: "MEM" <- $nano_routine:"update_profile_counter"()   |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"retire_vreg_writeback"();
+}
+```

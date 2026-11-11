@@ -1,6 +1,6 @@
 # STRINGS, NON-OWNING VIEWS, CHARCONV & FORMATTING STANDARD LIBRARY ($std::strings / $std::format)
 
-- **NOTE**: This specification defines the complete Strings & Formatting Standard Library providing C++ Standard Library equivalents for `<string>` (`String` with 23-byte SSO, `WString`, `U8String`, `U16String`, `U32String`), `<string_view>` (`StringView` / `BasicStringView`), `<charconv>` (`to_chars` / `from_chars`), `<format>` (`format`, `format_to`, `vformat`, `Formatter`), and seamless integration with `<regex>` ([`std-regex-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-regex-library.md)) and [`strings-and-encoding.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/strings-and-encoding.md).
+- **NOTE**: This specification defines the complete Strings & Formatting Standard Library providing C++ Standard Library equivalents for `<string>` (`String` with 23-byte SSO, `WString`, `U8String`, `U16String`, `U32String`), `<string_view>` (`StringView` / `BasicStringView`), `<charconv>` (`to_chars` / `from_chars`), `<format>` (`format`, `format_to`, `vformat`, `Formatter`), and seamless integration with `<regex>` ([`std-regex-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-regex-library.md)) and [`strings-and-encoding.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/strings-and-encoding.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -181,6 +181,8 @@ $struct: $state_str_sso_inline   { $id: 0; $name: "STR_SSO_INLINE_23B"; }
 $struct: $state_str_heap_buffer  { $id: 1; $name: "STR_HEAP_VMEM_ALLOCATED"; $cap: uint64; }
 $struct: $state_str_view_borrowing { $id: 2; $name: "STR_VIEW_ZERO_COPY_BORROWED"; }
 $struct: $state_str_format_error { $id: 3; $name: "STR_FORMAT_PARSE_FAULT"; }
+$struct: $state_str_charconv_ok  { $id: 4; $name: "STR_RYU_CHARCONV_EMITTED"; }
+$struct: $state_str_shrunk_sso   { $id: 5; $name: "STR_SHRUNK_BACK_TO_SSO"; }
 
 $stmac: ($name <- "string_sso_and_format_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_str_sso_inline;
@@ -197,6 +199,12 @@ $stmac: ($name <- "string_sso_and_format_fsm"; $model <- "finite-state-machines"
     $transition: ($from <- &$state_str_sso_inline, $to <- &$state_str_format_error, $guard <- (invalid_format_spec == true)) {
         $current_state <- &$state_str_format_error;
     }
+    $transition: ($from <- &$state_str_sso_inline, $to <- &$state_str_charconv_ok, $guard <- (to_chars_completed == true)) {
+        $current_state <- &$state_str_charconv_ok;
+    }
+    $transition: ($from <- &$state_str_heap_buffer, $to <- &$state_str_shrunk_sso, $guard <- (shrink_to_fit_le_23 == true)) {
+        $current_state <- &$state_str_shrunk_sso;
+    }
 }
 ```
 
@@ -208,7 +216,7 @@ $stmac: ($name <- "string_sso_and_format_fsm"; $model <- "finite-state-machines"
 $export: {
     $const: { npos },
     $enum:  { CharsFormat },
-    $struct: { BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error },
+    $struct: { BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error, $state_str_charconv_ok, $state_str_shrunk_sso },
     $obj:   { BasicString, String, U8String, U16String, U32String, WString, Formatter },
     $fn:    { stoi, stoll, stoul, stod, to_chars_int, to_chars_float, from_chars_int, from_chars_float, format, format_to, formatted_size, vformat },
     $stmac: { string_sso_and_format_fsm }

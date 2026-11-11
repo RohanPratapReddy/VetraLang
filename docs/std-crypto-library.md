@@ -186,18 +186,15 @@ $stmac: ($name <- "crypto_cipher_session_fsm"; $model <- "finite-state-machines"
 }
 
 $export: {
-    HardwareCryptoCaps, Zeroizing, SecretKey,
-    constant_time_compare, ct_select_u8, ct_conditional_copy, secure_random_bytes,
-    Aes256GcmContext, ChaCha20Poly1305Context, Sha256Digest, Sha256Hasher,
-    $state_cipher_key_initialized, $state_cipher_aad_processed,
-    $state_cipher_encrypting, $state_cipher_tag_computed, $state_cipher_keys_zeroed,
-    crypto_cipher_session_fsm,
-    $std::crypto::math, $std::crypto::rng,
-    $std::crypto::hash, $std::crypto::mac, $std::crypto::kdf,
-    $std::crypto::cipher,
-    $std::crypto::dh, $std::crypto::ecc,
-    $std::crypto::pq, $std::crypto::pki, $std::crypto::protocols,
-    $std::crypto::zk, $std::crypto::mpc, $std::crypto::fhe
+    HardwareCryptoCaps, Zeroizing, SecretKey, constant_time_compare,
+    ct_select_u8, ct_conditional_copy, secure_random_bytes, Aes256GcmContext,
+    ChaCha20Poly1305Context, Sha256Digest, Sha256Hasher, $state_cipher_key_initialized,
+    $state_cipher_aad_processed, $state_cipher_encrypting, $state_cipher_tag_computed, $state_cipher_keys_zeroed,
+    crypto_cipher_session_fsm, $std::crypto::math, $std::crypto::rng, $std::crypto::hash,
+    $std::crypto::mac, $std::crypto::kdf, $std::crypto::cipher, $std::crypto::dh,
+    $std::crypto::ecc, $std::crypto::pq, $std::crypto::pki, $std::crypto::protocols,
+    $std::crypto::zk, $std::crypto::mpc, $std::crypto::fhe, Fips140SelfTestStatus,
+    HsmPkcs11Session, Tpm2EnclaveQuote, $state_cipher_fips_kat_verified, $state_cipher_nonce_exhausted_fault
 };
 ```
 
@@ -243,4 +240,43 @@ at $env:$path::$default <- "std.crypto.zk" get .
 
 $var: (PedersenCommitment com, BulletproofRangeProof proof) <-- BulletproofRangeProof::prove_u64(amount <- 42500u64, &blinding, n_bits <- 64u)?;
 assert_true(proof.verify(&com, 64u));
+```
+
+---
+
+# 5. FIPS 140-3 POWER-ON SELF-TESTS (`KAT`), HSM PKCS#11 & TPM 2.0 ENCLAVE BINDINGS (`$std::crypto::enclave`)
+
+## 1. Cryptographic Module Integrity & Hardware Security Module (`HSM` / `TPM 2.0`) Isolation
+- **FIPS 140-3 Known-Answer Self-Tests (`Fips140SelfTestStatus`)**: Executes mandatory pre-operational Known-Answer Tests (`KAT`) over `AES-256-GCM`, `SHA-256`/`SHA-3`, `HMAC`, `CTR_DRBG`, `ECDSA P-256`, `ML-KEM-768`, and `ML-DSA-65` plus Pairwise Consistency Tests (`PCT`) upon key generation.
+- **Non-Exportable Hardware Keys (`HsmPkcs11Session`, `Tpm2EnclaveQuote`)**: Performs signing and KEM decapsulation inside hardware enclaves (`TPM 2.0`, `PKCS#11`, `SGX`/`TDX`/`CCA`) where raw private key bytes never enter host DRAM.
+
+```vetra
+$struct: Fips140SelfTestStatus {
+    bool sha2_sha3_kat_ok;
+    bool aes_gcm_kat_ok;
+    bool drbg_sp800_90a_kat_ok;
+    bool ml_kem_mldsa_pct_ok;
+    u64 verification_timestamp_ns;
+}
+
+$struct: $state_cipher_fips_kat_verified {
+    $id: 5;
+    $name: "CIPHER_FIPS_140_3_KAT_VERIFIED";
+    Fips140SelfTestStatus kat_report;
+}
+
+$struct: $state_cipher_nonce_exhausted_fault {
+    $id: 6;
+    $name: "CIPHER_NONCE_LIMIT_EXHAUSTED_FAULT";
+    u64 max_invocations_reached;
+}
+
+$class: "HsmPkcs11Session" {
+    $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing<string> user_pin) -> Result<HsmPkcs11Session, string>;
+    $fn:"sign_with_resident_key"(&$self, string key_label, &$buf[u8] digest) -> Result<$buf[u8], string>;
+}
+
+$class: "Tpm2EnclaveQuote" {
+    $fn:"attest_pcr_bank"(u32 pcr_mask, &$buf[u8, 32] qualifying_nonce) -> Result<$buf[u8], string>;
+}
 ```

@@ -119,3 +119,22 @@ $test: "desktop_capability_scope_guard_smoke" {
 }
 ```
 
+---
+
+# 4. ZERO-COPY SHARED-MEMORY IPC CHANNEL & UNIFIED `$export` MANIFEST
+
+```vetra
+$class: "SharedMemIpcChannel" {
+    # Zero-copy ring buffer between native Vetra backend and Webview ArrayBuffer / GPU canvas
+    $fn:"create"(string channel_id, u64 ring_bytes) -> Result<SharedMemIpcChannel, string>;
+    $fn:"write_frame"(&mut $self, &$buf[u8] payload) -> Result<u64, string>;
+}
+
+$export: {
+    CapabilityRule, CapabilityManifest, DesktopApp, AppDirKind, AppDirs,
+    EncryptedLocalDb, KeychainVault, OfflineCrdtSync, SidecarSupervisor,
+    SingleInstanceRouter, AutoUpdater, SharedMemIpcChannel, desktop_updater_fsm,
+    $state_upd_up_to_date, $state_upd_checking, $state_upd_downloading,
+    $state_upd_verifying_sig, $state_upd_ready_restart, $state_upd_failed
+};
+```

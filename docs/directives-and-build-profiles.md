@@ -171,6 +171,24 @@ $struct: $state_optimized {
     $name: "OPTIMIZED";
 }
 
+$struct: $state_realtime_locked {
+    $id: 3;
+    $name: "REALTIME_LOCKED";
+    $wcet_cycles: uint64;
+}
+
+$struct: $state_size_minimized {
+    $id: 4;
+    $name: "SIZE_MINIMIZED";
+    $binary_bytes: uint64;
+}
+
+$struct: $state_cross_linked {
+    $id: 5;
+    $name: "CROSS_LINKED";
+    $target_triple: str;
+}
+
 # Profile-gated state machine driver
 $stmac: ($name <- "profile_gated_fsm"; $model <- "finite-state-machines"){
     @cfg(profile = "dev")
@@ -178,6 +196,16 @@ $stmac: ($name <- "profile_gated_fsm"; $model <- "finite-state-machines"){
 
     @cfg(profile = "release")
     $current_state: &$state_optimized;
+
+    $transition: ($from <- &$state_debug, $to <- &$state_profiled, $guard <- (pmu_attached == true)) {
+        $current_state <- &$state_profiled;
+    }
+    $transition: ($from <- &$state_optimized, $to <- &$state_realtime_locked, $guard <- (rt_mode == true)) {
+        $current_state <- &$state_realtime_locked;
+    }
+    $transition: ($from <- &$state_realtime_locked, $to <- &$state_cross_linked, $guard <- (lto_done == true)) {
+        $current_state <- &$state_cross_linked;
+    }
 }
 ```
 

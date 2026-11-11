@@ -129,12 +129,42 @@ $struct: $state_failed {
     $name: "FAILED";
 }
 
+$struct: $state_fuzz_mutating {
+    $id: 3;
+    $name: "FUZZ_MUTATING";
+    $corpus_size: uint32;
+}
+
+$struct: $state_smt_proving {
+    $id: 4;
+    $name: "SMT_PROVING";
+    $constraints_checked: uint32;
+}
+
+$struct: $state_bench_profiling {
+    $id: 5;
+    $name: "BENCH_PROFILING";
+    $rdtsc_cycles: uint64;
+}
+
 # Test runner state machine
 $stmac: ($name <- "test_suite_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_testing;
 
     $transition: ($from <- &$state_testing, $to <- &$state_passed, $guard <- (all_asserts_true == true)){
         $current_state <- &$state_passed;
+    }
+
+    $transition: ($from <- &$state_testing, $to <- &$state_fuzz_mutating, $guard <- (fuzz_enabled == true)){
+        $current_state <- &$state_fuzz_mutating;
+    }
+
+    $transition: ($from <- &$state_fuzz_mutating, $to <- &$state_smt_proving, $guard <- (verify_contracts == true)){
+        $current_state <- &$state_smt_proving;
+    }
+
+    $transition: ($from <- &$state_smt_proving, $to <- &$state_bench_profiling, $guard <- (proof_discharged == true)){
+        $current_state <- &$state_bench_profiling;
     }
 
     $transition: ($from <- &$state_testing, $to <- &$state_failed, $guard <- (has_assertion_failure == true)){

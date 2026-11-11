@@ -134,6 +134,37 @@ $class: "SegmentTree"[T: Numeric] {
 
 ---
 
+## 3. R-Tree Spatial Bounding Hierarchy, Interval Tree & Fenwick BIT (`$std::algo::tree`)
+Implements `RTree`, `IntervalTree`, and `FenwickTree` (Binary Indexed Tree) promised in Section 1:
+```vetra
+$struct: BoundingBox2D {
+    f64 min_x; f64 min_y;
+    f64 max_x; f64 max_y;
+}
+
+$class: "RTree"[T] {
+    $fn:"new"(u32 max_entries_per_node) -> RTree[T];
+    $fn:"insert"(BoundingBox2D bbox, T payload) -> void;
+    $fn:"query_intersecting"(BoundingBox2D region) -> $list<T>;
+}
+
+$class: "IntervalTree"[T] {
+    $fn:"new"() -> IntervalTree[T];
+    $fn:"insert"(i64 low, i64 high, T payload) -> void;
+    $fn:"query_overlapping"(i64 low, i64 high) -> $list<T>;
+}
+
+$class: "FenwickTree"[T: Numeric] {
+    $field: $buf[T]: bit_array;
+    $fn:"new"(u64 size) -> FenwickTree[T];
+    $fn:"add"(u64 idx, T delta) -> void;
+    $fn:"prefix_sum"(u64 idx) -> T;
+    $fn:"range_sum"(u64 left, u64 right) -> T;
+}
+```
+
+---
+
 # 5. STRING AUTOMATA & PATTERN MATCHING ($std::algo::string)
 
 Provides multi-pattern string matching and edit distance computations:
@@ -219,6 +250,12 @@ $struct: $state_path_exhausted {
     $desc: "Frontier empty without reaching goal; no valid path exists";
 }
 
+$struct: $state_path_negative_cycle {
+    $id: 5;
+    $name: "NEGATIVE_CYCLE_DETECTED";
+    $desc: "Bellman-Ford V-th relaxation detected negative-weight cycle";
+}
+
 # State machine declaration
 $stmac: ($name <- "graph_pathfinding_fsm"; $model <- "graph-algorithms") {
     $current_state: &$state_path_uninit;
@@ -241,6 +278,10 @@ $stmac: ($name <- "graph_pathfinding_fsm"; $model <- "graph-algorithms") {
 
     $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_exhausted, $guard <- (queue_empty == true)) {
         $current_state <- &$state_path_exhausted;
+    }
+
+    $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_negative_cycle, $guard <- (negative_cycle_hit == true)) {
+        $current_state <- &$state_path_negative_cycle;
     }
 }
 ```
@@ -286,6 +327,9 @@ $export: {
         Searcher,
         Graph,
         KDTree,
+        RTree,
+        IntervalTree,
+        FenwickTree,
         SegmentTree,
         AhoCorasick,
         ParallelPoolRunner
@@ -316,7 +360,8 @@ $export: {
         $state_path_frontier_queued,
         $state_path_relaxing_edges,
         $state_path_goal_reached,
-        $state_path_exhausted
+        $state_path_exhausted,
+        $state_path_negative_cycle
     };
     $stmac: {
         graph_pathfinding_fsm

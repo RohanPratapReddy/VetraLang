@@ -832,3 +832,16 @@ $exec_profile: "bulk_pipelined_runtime" {
 
 At engine startup, `$std::routines` (`std.routines`) initializes directly inside the precompiled `$default` prelude alongside `$tc` root worker pools and H-T-W-R topologies. Usage-site `$@` expressions bind dynamically (in interpreted/JIT Tier 1–2) or statically (in compiled release/Tier 3) without altering underlying non-decorated definitions.
 
+## 1. Work-Stealing Scheduler & Heterogeneous Device Offload Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "hetero_work_steal_pipeline"; $threading <- MIME; $pipelining <- parallel; $issue_width <- 8) {
+    $tc: "exec_runtime_tc";
+    $rob: ($entries <- 128; $commit_width <- 8; $precise_exceptions <- true);
+    $stage: "IF"  <- $nano_routine:"pop_chase_lev_deque"()       |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"classify_compute_target"()   |> $latch[ID_EX];
+    $stage: "EX"  <- $worker_pool:"numa_domain_workers"          ||> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"sync_device_completion"()   |> $latch[MEM_WB];
+    $stage: "WB"  <- $rob_retire(scheduler_telemetry_sink);
+}
+```

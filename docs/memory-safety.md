@@ -384,6 +384,25 @@ $struct: $state_error {
     $vmem_tier: "tier0_cache";
 }
 
+$struct: $state_tier_migrating {
+    $id: 3;
+    $name: "TIER_MIGRATING";
+    $src_tier: str;
+    $dst_tier: str;
+}
+
+$struct: $state_dfrag_compacting {
+    $id: 4;
+    $name: "DFRAG_COMPACTING";
+    $coalesced_hugepages: uint32;
+}
+
+$struct: $state_mpk_isolated {
+    $id: 5;
+    $name: "MPK_ISOLATED";
+    $pkey_domain: uint8;
+}
+
 # State machine binding
 $stmac: ($name <- "vmem_safe_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_init;
@@ -391,6 +410,18 @@ $stmac: ($name <- "vmem_safe_fsm"; $model <- "finite-state-machines"){
     $transition: ($from <- &$state_init, $to <- &$state_ready, $guard <- (ready == true)){
         # Atomic pointer swap in $vmem, borrow-checked for data-race freedom
         $current_state <- &$state_ready;
+    }
+
+    $transition: ($from <- &$state_ready, $to <- &$state_tier_migrating, $guard <- (hot_page_detected == true)){
+        $current_state <- &$state_tier_migrating;
+    }
+
+    $transition: ($from <- &$state_tier_migrating, $to <- &$state_dfrag_compacting, $guard <- (frag_high == true)){
+        $current_state <- &$state_dfrag_compacting;
+    }
+
+    $transition: ($from <- &$state_dfrag_compacting, $to <- &$state_mpk_isolated, $guard <- (domain_locked == true)){
+        $current_state <- &$state_mpk_isolated;
     }
 
     $transition: ($from <- &$state_ready, $to <- &$state_error, $guard <- (fault == true)){

@@ -303,3 +303,16 @@ $var: FlowchartGraph g <- FlowchartParserEngine::parse(src, DialectMode::NativeC
 $print(g.to_ansi_box(BoxStyle::UnicodeRounded));
 ```
 
+---
+
+# 9. SUPERSCALAR FLOWCHART COMPILATION PIPELINE (`$pl` / `$tc`)
+
+```vetra
+$pl: FlowchartEnginePipeline ($mode: $serial, $topology: $SIME, $tc: "flowchart_compiler_tc") {
+    $stage: SimdPrescanStage ($routine: $pico_routine) -> uint64;
+    $stage: DialectLexStage ($routine: $nano_routine) -> FlowchartGraph;
+    $stage: TarjanSccVerifyStage ($routine: $micro_routine) -> bool;
+    $stage: SugiyamaRenderStage ($routine: $routine) -> str;
+}
+```
+

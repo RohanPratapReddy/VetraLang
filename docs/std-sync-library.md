@@ -171,14 +171,43 @@ $stmac: ($name <- "worker_pool_coord_fsm"; $model <- "finite-state-machines") {
 
 ---
 
-# 6. EXPORT DECLARATIONS ($export)
+## 2. Lock-Free Sequence Lock & Hazard Pointer Reclamation (`SeqLock`, `HazardDomain`)
+```vetra
+$class: "SeqLock"[T: Copy] {
+    $field: AtomicU64 seq_version;
+    $field: T data_slot;
+
+    $fn:"new"(T initial) -> SeqLock[T];
+    $fn:"read_optimistic"() -> T;
+    $fn:"write_exclusive"(T updated) -> void;
+}
+
+$class: "HazardDomain" {
+    $field: u32 max_hazards_per_worker;
+    $fn:"protect_ptr"(*const void ptr) -> u64;
+    $fn:"retire_ptr"(*mut void ptr) -> void;
+    $fn:"scan_and_reclaim"() -> u64;
+}
+```
+
+---
+
+# 6. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 ```vetra
 $export: {
-    $obj: {MpmcRingBuffer, UnbufferedChannel, BoundedChannel, PriorityChannel, SelectMultiplexer, RoutineWaitGroup, WorkerPoolCoordinator, TrafficControllerBarrier},
+    $obj: {MpmcRingBuffer, UnbufferedChannel, BoundedChannel, PriorityChannel, SelectMultiplexer, RoutineWaitGroup, WorkerPoolCoordinator, TrafficControllerBarrier, SeqLock, HazardDomain},
     $enum: { MemoryOrder },
     $fn: { memory_fence },
     $struct: {AtomicU64, $state_chan_empty, $state_chan_readable, $state_chan_writable, $state_chan_full, $state_chan_closed, $state_pool_idle, $state_pool_active, $state_pool_stealing, $state_pool_throttled},
     $stmac: {channel_coordination_fsm, worker_pool_coord_fsm}
+}
+```
+
+```vetra
+at $env:$path::$default <- "std.sync" get { "SeqLock", "AtomicU64", "MemoryOrder" }
+
+$fn:"read_shared_clock_calibration"(&SeqLock[u64] cal_lock) -> u64 {
+    ret cal_lock.read_optimistic();
 }
 ```

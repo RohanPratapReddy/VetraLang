@@ -101,3 +101,33 @@ $export: {
 }
 ```
 
+---
+
+# 5. JSON-SCHEMA TO CONFIG VALIDATOR, SECRET REDACTION PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_cfg_roundtrip_saved {
+    $id: 5;
+    $name: "CFG_CST_COMMENTS_PRESERVED_COMMIT";
+    $bytes_written: uint64;
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "load_and_validate_config_pipeline"(str toml_path) -> Result[TomlEditDoc, FileFormatError> {
+    $pl: (serial, SISE) {
+        $stage: "parse_lossless_cst_tokens" {
+            # Parse comments, whitespace trivia, and dotted table keys into CST
+        }
+        $stage: "redact_secret_interpolations" {
+            # Tag $secret environment expansions to prevent accidental plaintext logging
+        }
+    }
+    $ret ConfigDocument::load_toml_preserving(toml_path);
+}
+
+$fn: "entry_config_files_worked_example"() -> i32 {
+    $var: TomlEditDoc doc <- ConfigDocument::load_toml_preserving("Vetra.toml").unwrap();
+    $var: String roundtrip <- doc.to_string_roundtrip();
+    $ret 0;
+}
+```

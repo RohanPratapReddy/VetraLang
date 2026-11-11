@@ -153,3 +153,66 @@ $test: "api_openapi_and_hmac_webhook_smoke" {
 }
 ```
 
+---
+
+# 5. API REQUEST EXTRACTION & VALIDATION STATE MACHINE (`$stmac`) & `$export` MANIFEST
+
+```vetra
+$struct: $state_api_route_matching {
+    HttpMethod method;
+    string raw_path;
+}
+
+$struct: $state_api_extractor_validating {
+    u32 validated_fields;
+    u64 body_bytes_parsed;
+}
+
+$struct: $state_api_depends_resolving {
+    u32 di_dependencies_resolved;
+    bool auth_guard_passed;
+}
+
+$struct: $state_api_handler_executing {
+    string handler_symbol;
+    u64 start_timestamp_ns;
+}
+
+$struct: $state_api_response_serializing {
+    u16 status_code;
+    u32 background_tasks_queued;
+}
+
+$struct: $state_api_problem_422_rejected {
+    ProblemDetails rfc9457_problem;
+}
+
+$stmac: ($name <- "ApiRequestPipelineStateMachine"; $model <- deterministic-finite-automaton) {
+    $states: [
+        $struct:$state_api_route_matching,
+        $struct:$state_api_extractor_validating,
+        $struct:$state_api_depends_resolving,
+        $struct:$state_api_handler_executing,
+        $struct:$state_api_response_serializing,
+        $struct:$state_api_problem_422_rejected
+    ];
+    $init: $struct:$state_api_route_matching;
+    $transition: (from: $state_api_route_matching,       to: $state_api_extractor_validating, on: radix_route_matched);
+    $transition: (from: $state_api_extractor_validating, to: $state_api_problem_422_rejected, on: schema_constraint_failed);
+    $transition: (from: $state_api_extractor_validating, to: $state_api_depends_resolving,    on: payload_valid);
+    $transition: (from: $state_api_depends_resolving,    to: $state_api_handler_executing,    on: di_graph_injected);
+    $transition: (from: $state_api_handler_executing,    to: $state_api_response_serializing, on: handler_returned_ok);
+}
+
+$export: {
+    Path, Query, Header, Cookie, JsonBody, Depends,
+    MultipartPart, MultipartUpload, ValidationIssue, ProblemDetails,
+    OpenApiInfo, OpenApiBuilder, BackgroundTasks, ApiRouter,
+    GraphQlRequest, GraphQlBudget, DataLoader, GraphQlEngine,
+    GrpcStatusCode, GrpcMethodMode, GrpcRouter, WsHub, SseStream,
+    WebhookDispatcher, ApiRequestPipelineStateMachine,
+    $state_api_route_matching, $state_api_extractor_validating,
+    $state_api_depends_resolving, $state_api_handler_executing,
+    $state_api_response_serializing, $state_api_problem_422_rejected
+};
+```

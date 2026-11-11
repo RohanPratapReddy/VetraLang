@@ -674,6 +674,8 @@ $export: {
     # Converters, Spectrum & Pipeline FSM
     AdcArchitecture, DacArchitecture, QuantizerMode, DitherType, AdcSpec, ConverterMetrics,
     AdcModel, DacModel, PsdMethod, PsdScaling, SpectrumResult, StabilityMargins, SpectrumAnalyzer,
+    $state_adc_idle, $state_adc_capture_dma, $state_antialias_decimate, $state_sos_iir_fir_filter,
+    $state_nonlinear_trim_linearize, $state_spectrum_welch_eval, $state_dac_sinc_reconstruct, $state_dsp_fault_clip,
     signal_acquisition_dsp_pipeline_fsm
 };
 ```

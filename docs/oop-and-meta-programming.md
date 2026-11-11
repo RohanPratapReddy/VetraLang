@@ -217,6 +217,30 @@ $struct: $state_active {
     $ins_owner: "TelemetrySensor";
 }
 
+$struct: $state_meta_building {
+    $id: 2;
+    $name: "META_BUILDING";
+    $synthesized_fields: uint16;
+}
+
+$struct: $state_decorator_wrapped {
+    $id: 3;
+    $name: "DECORATOR_WRAPPED";
+    $wrapper_depth: uint8;
+}
+
+$struct: $state_rtti_inspected {
+    $id: 4;
+    $name: "RTTI_INSPECTED";
+    $type_hash: uint64;
+}
+
+$struct: $state_disposed {
+    $id: 5;
+    $name: "DISPOSED";
+    $vmem_released: bool;
+}
+
 # State machine embedded in class (statemachine / $statemachine)
 $cls: ($name <- "ManagedDevice"){
     $attr: active_state: &$vmem.void;

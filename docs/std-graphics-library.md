@@ -524,6 +524,7 @@ $export: {
         SpringSolver, SkeletonRig, FabrikIkSolver, ProceduralNoise, XpbdClothSolver,
         IndexedMesh, HalfEdgeMesh, FrameBufferHdr
     },
+    $fn: { create_swapchain },
     $stmac: { graphics_frame_render_fsm }
 }
 ```

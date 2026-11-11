@@ -97,6 +97,34 @@ $class: "HnswVectorIndex" {
 
 ---
 
+# 4A. S3-COMPATIBLE MULTIPART CHUNKED OBJECT STORE ($lib::sys::store::blob)
+
+```vetra
+$struct: S3MultipartChunk {
+    u32 part_number;
+    string etag_sha256;
+    u64 size_bytes;
+}
+
+$struct: BlobObjectMetadata {
+    string bucket;
+    string object_key;
+    u64 total_bytes;
+    string content_type;
+    $list<S3MultipartChunk>: chunks;
+}
+
+$class: "BlobObjectStore" {
+    $fn:"new"(string endpoint_url, string bucket_name) -> BlobObjectStore;
+    $fn:"initiate_multipart"(string object_key) -> Result<string, string>;
+    $fn:"upload_part"(string upload_id, u32 part_num, &$buf[u8] data) -> Result<S3MultipartChunk, string>;
+    $fn:"complete_multipart"(string upload_id, $list<S3MultipartChunk> parts) -> Result<BlobObjectMetadata, string>;
+    $fn:"get_object_range"(string object_key, u64 start_byte, u64 end_byte) -> Result<$buf[u8], string>;
+}
+```
+
+---
+
 # 5. FORMAL STATE MACHINE: STORAGE REPLICATION CONSENSUS ($stmac)
 
 The lifecycle of a replicated write achieving quorum consensus is governed by **`storage_replication_consensus_fsm`**.
@@ -134,6 +162,12 @@ $struct: $state_storage_quorum_conflict {
     $desc: "Network partition or replica timeout; transaction aborted and rolled back";
 }
 
+$struct: $state_storage_snapshot_compacted {
+    $id: 5;
+    $name: "SNAPSHOT_COMPACTED";
+    $desc: "WAL segments compacted into immutable LSM/Parquet snapshot on $tier5_storage";
+}
+
 # State machine declaration
 $stmac: ($name <- "storage_replication_consensus_fsm"; $model <- "distributed-storage") {
     $current_state: &$state_storage_write_proposed;
@@ -168,18 +202,22 @@ $export: {
         DistributedCacheManager,
         ShardedStorageRouter,
         DistributedIdGenerator,
-        HnswVectorIndex
+        HnswVectorIndex,
+        BlobObjectStore
     };
     $struct: {
         CacheEntry,
         ShardRoute,
         SnowflakeId,
         VectorEmbedding,
+        S3MultipartChunk,
+        BlobObjectMetadata,
         $state_storage_write_proposed,
         $state_storage_quorum_broadcasting,
         $state_storage_quorum_acknowledged,
         $state_storage_commit_applied,
-        $state_storage_quorum_conflict
+        $state_storage_quorum_conflict,
+        $state_storage_snapshot_compacted
     };
     $enum: {
         ShardStrategy

@@ -637,3 +637,16 @@ The compiler lowers all four software/hardware routine scales (`$routine`, `$mic
 1. **Bottom-Up AST Desugaring**: Stacked `$@ D_outer` / `$@ D_inner(args)` decorators desugar identically to Python (`target = D_outer.$wrap(D_inner(args).$wrap(target))`), resolving unqualified symbols against `$std::routines` (`$default`) automatically.
 2. **Release/Realtime Monomorphization**: Constant-parameter `$@` decorator chains are folded and inlined directly into SSA IR prior to modulo pipelining and `$borrow_checker` `Send`/`Sync` verification—incurring zero dynamic wrapper closure overhead.
 
+## 3. Multi-Pass VIR-to-MIR Lowering & Auto-Vectorization Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "vir_mir_lowering_pipeline"; $threading <- MIME; $pipelining <- parallel; $issue_width <- 4) {
+    $tc: "compiler_pass_tc";
+    $rob: ($entries <- 64; $commit_width <- 4; $precise_exceptions <- true);
+    $stage: "IF"  <- $micro_routine:"dequeue_CompilationUnit"() |> $latch[IF_ID];
+    $stage: "ID"  <- $micro_routine:"construct_ssa_cfg"()       |> $latch[ID_EX];
+    $stage: "EX"  <- $worker_pool:"opt_pass_workers"            ||> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"allocate_registers_lsra"() |> $latch[MEM_WB];
+    $stage: "WB"  <- $rob_retire(object_artifact_sink);
+}
+```

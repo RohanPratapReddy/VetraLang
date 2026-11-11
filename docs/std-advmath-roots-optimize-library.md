@@ -90,8 +90,133 @@ $cls: "GlobalOptimizer" {
 }
 
 $export: {
-    RootMethod1D, PolyRootMethod, RootMethodND, RootFinder1D, PolyRootSolver, RootFinderND,
-    LocalOptMethod, RobustLossKind, GlobalOptMethod, OptConstraints, OptResult, LocalOptimizer, GlobalOptimizer
+    RootMethod1D, PolyRootMethod, RootMethodND, RootFinder1D,
+    PolyRootSolver, RootFinderND, LocalOptMethod, RobustLossKind,
+    GlobalOptMethod, OptConstraints, OptResult, LocalOptimizer,
+    GlobalOptimizer, LineSearchStrategy, TrustRegionSubproblem, KktOptimalityCertificate,
+    MilpBranchAndBoundSpec, RootsOptimizeError, $state_opt_uninitialized, $state_opt_bracket_narrowing,
+    $state_opt_wolfe_line_searching, $state_opt_quasi_newton_lbfgs, $state_opt_sqp_kkt_active_set, $state_opt_kkt_stationary_converged,
+    $state_opt_infeasible_or_unbounded_fault, RootAndOptimizationStateMachine, execute_constrained_slsqp_pipeline
 };
 ```
 
+---
+
+# 3. KKT OPTIMALITY CERTIFICATES, STRONG WOLFE LINE SEARCH & FORMAL `$stmac` SPECIFICATION
+
+## 1. Strong Wolfe Line Search, Dogleg / Steihaug–Toint Trust Region & KKT Verification
+- **Strong Wolfe & More–Thuente Line Search (`LineSearchStrategy`)**: Certifies both Armijo sufficient decrease $f(x_k + \alpha p_k) \le f(x_k) + c_1 \alpha \nabla f_k^T p_k$ and curvature $|\nabla f(x_k + \alpha p_k)^T p_k| \le c_2 |\nabla f_k^T p_k|$ ($0 < c_1 < c_2 < 1$), guaranteeing positive-definite BFGS/L-BFGS secant updates $y_k^T s_k > 0$!
+- **Karush–Kuhn–Tucker (`KKT`) Certificate (`KktOptimalityCertificate`)**: Audits primal feasibility, dual feasibility ($\lambda_j \ge 0$), complementary slackness ($\lambda_j g_j(x^*) = 0$), and stationarity $\|\nabla \mathcal{L}(x^*, \nu^*, \lambda^*)\|_\infty \le \epsilon$.
+
+```vetra
+$enum: LineSearchStrategy { ArmijoBacktracking, StrongWolfeMoreThuente, HagerZhangNonMonotone, TrustRegionDogleg, TrustRegionSteihaugCG }
+$enum: RootsOptimizeError { BracketSameSignError, UnboundedObjectiveBelow, InfeasibleConstraintSet, LineSearchStepUnderflow, JacobianSingularAtIterate }
+
+$struct: KktOptimalityCertificate {
+    float64 stationarity_grad_lagrangian_norm;
+    float64 primal_eq_violation_max;
+    float64 primal_ineq_violation_max;
+    float64 complementary_slackness_max;
+    bool second_order_sosc_satisfied;
+}
+
+$struct: $state_opt_uninitialized {
+    u64 problem_id;
+}
+
+$struct: $state_opt_bracket_narrowing {
+    float64 a_left;
+    float64 b_right;
+    float64 f_mid;
+}
+
+$struct: $state_opt_wolfe_line_searching {
+    float64 trial_alpha;
+    float64 directional_deriv;
+    u32 zoom_iters;
+}
+
+$struct: $state_opt_quasi_newton_lbfgs {
+    u32 history_pairs_m;
+    float64 grad_inf_norm;
+    float64 secant_curvature_ys;
+}
+
+$struct: $state_opt_sqp_kkt_active_set {
+    u32 active_ineq_constraints;
+    float64 merit_function_val;
+}
+
+$struct: $state_opt_kkt_stationary_converged {
+    KktOptimalityCertificate kkt_cert;
+    float64 optimal_objective;
+}
+
+$struct: $state_opt_infeasible_or_unbounded_fault {
+    RootsOptimizeError error_code;
+}
+
+$stmac: RootAndOptimizationStateMachine {
+    $states: {
+        $state_opt_uninitialized,
+        $state_opt_bracket_narrowing,
+        $state_opt_wolfe_line_searching,
+        $state_opt_quasi_newton_lbfgs,
+        $state_opt_sqp_kkt_active_set,
+        $state_opt_kkt_stationary_converged,
+        $state_opt_infeasible_or_unbounded_fault
+    };
+    $initial: $state_opt_uninitialized;
+    $terminal: { $state_opt_kkt_stationary_converged, $state_opt_infeasible_or_unbounded_fault };
+
+    $trans: $state_opt_uninitialized -> $state_opt_bracket_narrowing : "verify_opposite_signs_and_start_brentq";
+    $trans: $state_opt_bracket_narrowing -> $state_opt_infeasible_or_unbounded_fault : "endpoints_have_same_sign";
+    $trans: $state_opt_bracket_narrowing -> $state_opt_kkt_stationary_converged : "bracket_width_at_machine_ulp";
+    $trans: $state_opt_uninitialized -> $state_opt_quasi_newton_lbfgs : "initialize_two_loop_lbfgs_recursion";
+    $trans: $state_opt_quasi_newton_lbfgs -> $state_opt_wolfe_line_searching : "compute_search_direction_and_probe_alpha";
+    $trans: $state_opt_wolfe_line_searching -> $state_opt_quasi_newton_lbfgs : "strong_wolfe_accepted_append_sy_pair";
+    $trans: $state_opt_quasi_newton_lbfgs -> $state_opt_kkt_stationary_converged : "gradient_norm_below_tolerance";
+    $trans: $state_opt_uninitialized -> $state_opt_sqp_kkt_active_set : "form_quadratic_programming_subproblem";
+    $trans: $state_opt_sqp_kkt_active_set -> $state_opt_kkt_stationary_converged : "kkt_primal_dual_feasibility_certified";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_constrained_slsqp_pipeline"(Fn[float64(&$arr[float64])] f, &$arr[float64] x0, OptConstraints cons) -> Result[OptResult, RootsOptimizeError] {
+    $pl: (serial, SIME) {
+        $stage: "evaluate_revtape_grad_and_constraint_jacobian" {
+            # Compute objective gradient and active constraint Jacobian via AutoDiff
+        }
+        $stage: "solve_active_set_qp_subproblem" {
+            # Solve damped BFGS QP subproblem + L1 exact penalty line search
+        }
+    }
+    $ret Ok(LocalOptimizer::minimize(f, x0, LocalOptMethod::SLSQP, cons, default));
+}
+```
+
+---
+
+# 4. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    RootFinder1D, RootMethod1D, PolyRootSolver,
+    LocalOptimizer, LocalOptMethod, OptConstraints, OptResult
+} $from "$std::advmath::roots_opt";
+
+$fn: "entry_roots_optimize_demo"() -> i32 {
+    # 1. Solve x - cos(x) == 0 on [0, 1] via TOMS748 (Dottie number ~ 0.7390851332151607)
+    SolverReport[float64] dottie <- RootFinder1D::solve_bracket(fn(float64 x) -> float64 { $ret x - cos(x); }, 0.0, 1.0, RootMethod1D::TOMS748);
+
+    # 2. Minimize 2D Rosenbrock function via L-BFGS
+    OptResult res <- LocalOptimizer::minimize(
+        fn(&$arr[float64] x) -> float64 {
+            float64 d0 <- 1.0 - x[0];
+            float64 d1 <- x[1] - x[0] * x[0];
+            $ret d0 * d0 + 100.0 * d1 * d1;
+        },
+        [-1.2, 1.0], LocalOptMethod::LBFGS
+    );
+    $ret 0;
+}
+```

@@ -106,12 +106,25 @@ $struct: $state_quic_closed {
     $name: "QUIC_CLOSED";
 }
 
+$struct: $state_quic_0rtt_resumed {
+    $id: 5;
+    $name: "QUIC_0RTT_EARLY_DATA_ACTIVE";
+}
+
 # State machine declaration
 $stmac: ($name <- "quic_connection_lifecycle_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_quic_initial;
 
     $transition: ($from <- &$state_quic_initial, $to <- &$state_quic_handshaking, $guard <- (client_hello_sent == true)) {
         $current_state <- &$state_quic_handshaking;
+    }
+
+    $transition: ($from <- &$state_quic_initial, $to <- &$state_quic_0rtt_resumed, $guard <- (session_ticket_valid == true)) {
+        $current_state <- &$state_quic_0rtt_resumed;
+    }
+
+    $transition: ($from <- &$state_quic_0rtt_resumed, $to <- &$state_quic_connected_1rtt, $guard <- (tls_handshake_success == true)) {
+        $current_state <- &$state_quic_connected_1rtt;
     }
 
     $transition: ($from <- &$state_quic_handshaking, $to <- &$state_quic_connected_1rtt, $guard <- (tls_handshake_success == true)) {
@@ -165,7 +178,23 @@ $class: "DpdkNanoPacketPipeline" {
 ```vetra
 $export: {
     $obj: {TcpStream, TcpListener, UdpSocket, DpdkPort, AsyncNetPoller, RoutinePerConnectionServer, DpdkNanoPacketPipeline},
-    $struct: { SocketAddr, DpdkPacketHeader, $state_quic_initial, $state_quic_handshaking, $state_quic_connected_1rtt, $state_quic_draining, $state_quic_closed },
+    $struct: { SocketAddr, DpdkPacketHeader, $state_quic_initial, $state_quic_handshaking, $state_quic_connected_1rtt, $state_quic_draining, $state_quic_closed, $state_quic_0rtt_resumed },
     $stmac: { quic_connection_lifecycle_fsm }
+}
+```
+
+---
+
+# 7. PRACTICAL QUIC & DPDK ZERO-COPY USAGE EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.net" get { "TcpListener", "SocketAddr", "RoutinePerConnectionServer" }
+
+$fn:"start_edge_ingress"() -> Result<void, string> {
+    $var: SocketAddr addr <- SocketAddr { ipv4_or_v6: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], port: 8443, is_ipv6: false };
+    $var: TcpListener listener <- TcpListener.bind(addr)?;
+    $var: RoutinePerConnectionServer srv <- RoutinePerConnectionServer { worker_pool_name: "net_p1", max_concurrent_routines: 65536 };
+    srv.serve(listener);
+    ret Ok(());
 }
 ```

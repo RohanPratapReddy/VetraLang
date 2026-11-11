@@ -146,13 +146,65 @@ $stmac: ($name <- "nvme_direct_io_fsm"; $model <- "finite-state-machines") {
 
 ---
 
-# 5. EXPORT DECLARATIONS ($export)
+# 5. PATH MANIPULATION, DIRECTORY ITERATION & GLOBBING (`$std::fs::path`)
+
+Implements the `$std::fs::path` sub-namespace promised in Section 1 for cross-platform path canonicalization, component splitting, directory walking, advisory/mandatory file locking, and glob matching:
+
+```vetra
+$struct: PathBuf {
+    $field: string raw_path;
+
+    $fn:"from_str"(string p) -> PathBuf;
+    $fn:"join"(string segment) -> PathBuf;
+    $fn:"parent"() -> Option<PathBuf>;
+    $fn:"file_name"() -> Option<string>;
+    $fn:"extension"() -> Option<string>;
+    $fn:"canonicalize"() -> Result<PathBuf, string>;
+    $fn:"exists"() -> bool;
+}
+
+$struct: DirEntry {
+    $field: PathBuf path;
+    $field: FileMetadata meta;
+}
+
+$class: "DirIterator" {
+    $fn:"open"(PathBuf dir_path) -> Result<DirIterator, string>;
+    $fn:"next_entry"() -> Option<DirEntry>;
+}
+
+$class: "GlobMatcher" {
+    $field: string pattern;
+    $fn:"compile"(string glob_pat) -> Result<GlobMatcher, string>;
+    $fn:"matches"(PathBuf candidate) -> bool;
+}
+
+$pl: ($name <- "nvme_direct_dma_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
+    $stage: "sqe_build"     { $micro_routine: "populate_prp_list"() -> void {} }
+    $stage: "doorbell_poll" { $nano_routine: "spin_poll_cqe_phase"() -> void {} }
+}
+```
+
+---
+
+# 6. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 ```vetra
 $export: {
-    $obj: { File, NvmeDirectController },
+    $obj: { File, NvmeDirectController, DirIterator, GlobMatcher },
     $fn: { atomic_swap },
-    $struct: { NvmeSubmissionQueueEntry, NvmeCompletionQueueEntry, FileMetadata, $state_nvme_idle, $state_nvme_sq_submitted, $state_nvme_dma_transfer, $state_nvme_cq_polled, $state_nvme_completed, $state_nvme_error },
-    $stmac: { nvme_direct_io_fsm }
+    $struct: { NvmeSubmissionQueueEntry, NvmeCompletionQueueEntry, FileMetadata, PathBuf, DirEntry, $state_nvme_idle, $state_nvme_sq_submitted, $state_nvme_dma_transfer, $state_nvme_cq_polled, $state_nvme_completed, $state_nvme_error },
+    $stmac: { nvme_direct_io_fsm },
+    $pl: { nvme_direct_dma_pipeline }
+}
+```
+
+```vetra
+at $env:$path::$default <- "std.fs" get { "File", "PathBuf", "atomic_swap" }
+
+$fn:"transactional_checkpoint_commit"(string dir) -> Result<void, string> {
+    $var: PathBuf target <- PathBuf.from_str(dir).join("model.weights");
+    $var: PathBuf staging <- PathBuf.from_str(dir).join("model.weights.tmp");
+    ret atomic_swap(staging.raw_path, target.raw_path);
 }
 ```

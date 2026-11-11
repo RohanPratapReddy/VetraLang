@@ -85,7 +85,136 @@ $cls: "QuantumCircuit" {
 
 $export: {
     UncertaintyReport, DensityMatrix, UncertaintyAnalyzer, SchrodingerSolver,
-    QuantumApprox, DiracSolver, QedScattering, QuantumCircuit
+    QuantumApprox, DiracSolver, QedScattering, QuantumCircuit,
+    PauliOperator, LindbladMasterSolver, QuantumCircuitGate, VariationalQaoaAnsatz,
+    RelativisticEventCone, KerrMetricSpinningBH, QuantumPhysicsError, $state_qm_hilbert_uninitialized,
+    $state_qm_hamiltonian_assembled, $state_qm_unitary_crank_nicolson, $state_qm_lindblad_decohering, $state_qm_projective_measurement,
+    $state_qm_expectation_converged, $state_qm_norm_violation_fault, QuantumEvolutionStateMachine, evolve_lindblad_open_quantum_system
 };
 ```
 
+---
+
+# 3. OPEN QUANTUM SYSTEMS (LINDBLAD), FERMIONIC MANY-BODY & KERR GENERAL RELATIVITY (`$std::science::quantum`)
+
+## 1. Lindblad Master Equation, Entanglement Entropy, Hartree–Fock & Kerr Spacetime
+- **Open Quantum Systems (`LindbladMasterSolver`)**: Gorini–Kossakowski–Sudarshan–Lindblad (`GKSL`) master equation for non-unitary density-matrix evolution with jump operators $L_k$ (spontaneous emission $T_1$, pure dephasing $T_2^*$):
+  $$\frac{d\rho}{dt} = -\frac{i}{\hbar}[H, \rho] + \sum_k \gamma_k \left( L_k \rho L_k^\dagger - \frac{1}{2}\{L_k^\dagger L_k, \rho\} \right)$$
+- **Quantum Information & Entanglement**: Partial trace $\rho_A = \text{Tr}_B(\rho_{AB})$, **Von Neumann entanglement entropy** $S(\rho_A) = -\text{Tr}(\rho_A \ln \rho_A)$, Rényi-$n$ entropy, Wootters two-qubit **Concurrence**, Quantum Fisher Information (`QFI`), and Jordan–Wigner / Bravyi–Kitaev fermionic-to-qubit mappings.
+- **Spinning Black Holes (`KerrMetricSpinningBH`)**: Boyer–Lindquist metric tensor $g_{\mu\nu}(r,\theta; M, a)$, outer/inner event horizons $r_\pm = r_s/2 \pm \sqrt{(r_s/2)^2 - a^2}$, static limit ergosphere, ISCO (Innermost Stable Circular Orbit), and Hawking temperature $T_H = \frac{\hbar c^3}{8\pi G M k_B}$.
+
+```vetra
+$enum: PauliOperator       { IdentityI, PauliX, PauliY, PauliZ, RaisingPlus, LoweringMinus }
+$enum: QuantumPhysicsError { TraceNormDeviation, NonHermitianHamiltonian, NakedSingularitySpinExceedsMass, SpacelikeCausalViolation }
+
+$struct: KerrBlackHoleProps {
+    float64 mass_kg;
+    float64 spin_param_a_m;                 # J / (M * c)
+    float64 outer_horizon_r_plus_m;
+    float64 ergosphere_equator_m;
+    float64 isco_prograde_radius_m;
+    float64 hawking_temperature_K;
+    float64 bekenstein_hawking_entropy_J_K;
+}
+
+$cls: "OpenQuantumAndRelativityEngine" {
+    $mtd: "pauli_matrix"(PauliOperator op) -> Mat[cmplx-float64];
+    $mtd: "partial_trace_bipartite"(&Mat[cmplx-float64] rho_AB, u32 dim_A, u32 dim_B, bool trace_out_B <- true) -> Mat[cmplx-float64];
+    $mtd: "von_neumann_entropy"(&Mat[cmplx-float64] rho) -> float64;
+    $mtd: "wootters_concurrence_2qubit"(&Mat[cmplx-float64] rho_4x4) -> float64;
+    $mtd: "step_lindblad_rk4"(&Mat[cmplx-float64] rho, &Mat[cmplx-float64] H, &$arr[Mat[cmplx-float64]] jump_ops_L, &$arr[float64] rates_gamma, float64 dt_s) -> Result[Mat[cmplx-float64], QuantumPhysicsError];
+    $mtd: "kerr_black_hole_horizons"(float64 mass_kg, float64 dimensionless_spin_chi) -> Result[KerrBlackHoleProps, QuantumPhysicsError];
+}
+```
+
+---
+
+# 4. QUANTUM LIOUVILLE–VON NEUMANN PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_qm_hilbert_uninitialized {
+    u32 hilbert_dim_d;
+}
+
+$struct: $state_qm_hamiltonian_assembled {
+    u32 hilbert_dim_d;
+    float64 spectral_norm_J;
+}
+
+$struct: $state_qm_unitary_crank_nicolson {
+    u64 step_index;
+    float64 trace_rho;
+    float64 purity_tr_rho2;
+}
+
+$struct: $state_qm_lindblad_decohering {
+    u64 step_index;
+    float64 von_neumann_entropy;
+}
+
+$struct: $state_qm_projective_measurement {
+    u32 collapsed_eigenstate_idx;
+    float64 born_probability;
+}
+
+$struct: $state_qm_expectation_converged {
+    float64 observable_expectation_val;
+    float64 variance_uncertainty;
+}
+
+$struct: $state_qm_norm_violation_fault {
+    QuantumPhysicsError error_code;
+    float64 trace_drift;
+}
+
+$stmac: QuantumEvolutionStateMachine {
+    $states: {
+        $state_qm_hilbert_uninitialized,
+        $state_qm_hamiltonian_assembled,
+        $state_qm_unitary_crank_nicolson,
+        $state_qm_lindblad_decohering,
+        $state_qm_projective_measurement,
+        $state_qm_expectation_converged,
+        $state_qm_norm_violation_fault
+    };
+    $initial: $state_qm_hilbert_uninitialized;
+    $terminal: { $state_qm_expectation_converged, $state_qm_norm_violation_fault };
+
+    $trans: $state_qm_hilbert_uninitialized -> $state_qm_hamiltonian_assembled : "construct_hermitian_hamiltonian";
+    $trans: $state_qm_hamiltonian_assembled -> $state_qm_unitary_crank_nicolson : "apply_cayley_unitary_propagator";
+    $trans: $state_qm_unitary_crank_nicolson -> $state_qm_lindblad_decohering : "evaluate_gksl_dissipator_superoperator";
+    $trans: $state_qm_lindblad_decohering -> $state_qm_norm_violation_fault : "trace_or_positivity_violated";
+    $trans: $state_qm_lindblad_decohering -> $state_qm_projective_measurement : "apply_luders_von_neumann_projection";
+    $trans: $state_qm_projective_measurement -> $state_qm_expectation_converged : "compute_born_expectation_tr_rho_A";
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "evolve_lindblad_open_quantum_system"(&Mat[cmplx-float64] rho0, &Mat[cmplx-float64] H, &$arr[Mat[cmplx-float64]] L_ops, &$arr[float64] gammas, float64 dt_s, u32 steps) -> Result[Mat[cmplx-float64], QuantumPhysicsError] {
+    Mat[cmplx-float64] rho <- rho0;
+    $for (s $in 0u..steps) {
+        rho <- OpenQuantumAndRelativityEngine::step_lindblad_rk4(&rho, &H, L_ops, gammas, dt_s)?;
+    }
+    $ret Ok(rho);
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    QuantumWaveEngine, RelativisticMechanics,
+    OpenQuantumAndRelativityEngine, KerrBlackHoleProps
+} $from "$std::science::quantum";
+
+$fn: "entry_quantum_relativity_demo"() -> i32 {
+    # 1. Hydrogen n=1 -> n=2 Lyman-alpha transition energy & photon wavelength
+    float64 e1_J <- QuantumWaveEngine::hydrogen_bohr_energy_J(1u, 1u);
+    float64 e2_J <- QuantumWaveEngine::hydrogen_bohr_energy_J(2u, 1u);
+
+    # 2. Kerr spinning black hole (10 solar masses, dimensionless spin chi = 0.95)
+    KerrBlackHoleProps kerr_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(10.0 * 1.98847e30, 0.95).unwrap();
+    $ret 0;
+}
+```

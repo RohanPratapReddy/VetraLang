@@ -115,6 +115,24 @@ $struct: $state_revoked {
     $name: "REVOKED";
 }
 
+$struct: $state_enclave_attested {
+    $id: 3;
+    $name: "ENCLAVE_ATTESTED";
+    $quote_verified: bool;
+}
+
+$struct: $state_key_rotated {
+    $id: 4;
+    $name: "KEY_ROTATED";
+    $epoch: uint64;
+}
+
+$struct: $state_zeroized_halted {
+    $id: 5;
+    $name: "ZEROIZED_HALTED";
+    $scrub_verified: bool;
+}
+
 # Cryptographic session state machine
 $stmac: ($name <- "crypto_session_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_uninitialized;
@@ -123,9 +141,33 @@ $stmac: ($name <- "crypto_session_fsm"; $model <- "finite-state-machines"){
         $current_state <- &$state_authenticated;
     }
 
+    $transition: ($from <- &$state_authenticated, $to <- &$state_enclave_attested, $guard <- (tee_quote_ok == true)){
+        $current_state <- &$state_enclave_attested;
+    }
+
+    $transition: ($from <- &$state_enclave_attested, $to <- &$state_key_rotated, $guard <- (rekey_epoch_due == true)){
+        $current_state <- &$state_key_rotated;
+    }
+
     $transition: ($from <- &$state_authenticated, $to <- &$state_revoked, $guard <- (key_expired == true)){
         $current_state <- &$state_revoked;
         $secure_zero(&session_key_buffer); # clean sensitive memory on revocation
     }
+
+    $transition: ($from <- &$state_revoked, $to <- &$state_zeroized_halted, $guard <- (memory_scrubbed == true)){
+        $current_state <- &$state_zeroized_halted;
+    }
+}
+```
+
+---
+
+# 6. PIPELINED CRYPTOGRAPHIC VERIFICATION & HARDWARE DECORATORS (`$pl` / `$@`)
+
+```vetra
+$pl: EnclaveCryptoPipeline ($mode: $serial, $topology: $SIME, $tc: "crypto_enclave_tc") {
+    $stage: QuoteVerifyStage ($routine: $nano_routine) -> bool;
+    $stage: ConstantTimeMacStage ($routine: $pico_routine) -> bool;
+    $stage: AeadDecryptStage ($routine: $micro_routine) -> Arr[uint8:64];
 }
 ```

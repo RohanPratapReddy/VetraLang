@@ -1,6 +1,6 @@
 # CONCURRENCY, THREADS, MUTEXES, FUTURES & COORDINATION LIBRARY ($std::concurrency)
 
-- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-sync-library.md) and `$std::routines`.
+- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-sync-library.md) and `$std::routines`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -298,6 +298,8 @@ $struct: $state_mtx_unlocked      { $id: 0; $name: "MTX_UNLOCKED"; }
 $struct: $state_mtx_locked_no_w   { $id: 1; $name: "MTX_LOCKED_UNCONTENDED"; }
 $struct: $state_mtx_contended     { $id: 2; $name: "MTX_CONTENDED_FUTEX_WAITERS"; $waiters: uint32; }
 $struct: $state_mtx_waking        { $id: 3; $name: "MTX_FUTEX_WAKE_HANDOFF"; }
+$struct: $state_mtx_shared_read   { $id: 4; $name: "MTX_SHARED_READERS_ACTIVE"; $readers: uint32; }
+$struct: $state_mtx_timed_out     { $id: 5; $name: "MTX_DEADLINE_TIMED_OUT"; }
 
 $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_mtx_unlocked;
@@ -314,6 +316,12 @@ $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines
     $transition: ($from <- &$state_mtx_waking, $to <- &$state_mtx_unlocked, $guard <- (all_waiters_drained == true)) {
         $current_state <- &$state_mtx_unlocked;
     }
+    $transition: ($from <- &$state_mtx_unlocked, $to <- &$state_mtx_shared_read, $guard <- (lock_shared_acquired == true)) {
+        $current_state <- &$state_mtx_shared_read;
+    }
+    $transition: ($from <- &$state_mtx_contended, $to <- &$state_mtx_timed_out, $guard <- (try_lock_for_expired == true)) {
+        $current_state <- &$state_mtx_timed_out;
+    }
 }
 ```
 
@@ -324,10 +332,29 @@ $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines
 ```vetra
 $export: {
     $enum:  { LockTag, CvStatus, Launch, FutureStatus },
-    $struct: { ThreadId, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking },
+    $struct: { ThreadId, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking, $state_mtx_shared_read, $state_mtx_timed_out },
     $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier },
     $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, call_once, atomic_thread_fence, async },
     $stmac: { concurrent_mutex_futex_fsm }
 }
 ```
 
+---
+
+# 8. PRACTICAL JTHREAD & COOPERATIVE STOP_TOKEN EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.concurrency" get { "JThread", "StopToken", "SyncLatch" }
+
+$fn:"spawn_cooperative_workers"() -> void {
+    $var: SyncLatch ready_latch <- SyncLatch.new(1);
+    $var: JThread worker <- JThread.spawn($fn(StopToken tok) -> void {
+        ready_latch.count_down(1);
+        while (!tok.stop_requested()) {
+            break;
+        }
+    });
+    ready_latch.wait();
+    worker.request_stop();
+}
+```

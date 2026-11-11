@@ -144,6 +144,12 @@ $struct: $state_sec_audited_sealed {
     $desc: "Cryptographic signature stamped on fault record; saved to immutable audit trail";
 }
 
+$struct: $state_sec_sandbox_quarantined {
+    $id: 5;
+    $name: "SANDBOX_QUARANTINED";
+    $desc: "Violating actor isolated into restricted quarantine cell pending admin review";
+}
+
 # State machine declaration
 $stmac: ($name <- "security_fault_triage_fsm"; $model <- "security-triage") {
     $current_state: &$state_sec_intercepted;
@@ -163,6 +169,22 @@ $stmac: ($name <- "security_fault_triage_fsm"; $model <- "security-triage") {
     $transition: ($from <- &$state_sec_security_escalated, $to <- &$state_sec_audited_sealed, $guard <- (sealed_to_ledger == true)) {
         $current_state <- &$state_sec_audited_sealed;
     }
+
+    $transition: ($from <- &$state_sec_audited_sealed, $to <- &$state_sec_sandbox_quarantined, $guard <- (quarantine_enforced == true)) {
+        $current_state <- &$state_sec_sandbox_quarantined;
+    }
+}
+```
+
+---
+
+# 5A. PIPELINED TELEMETRY & AUDIT SEALING (`$pl` / `$tc`)
+
+```vetra
+$pl: TelemetryAuditPipeline ($mode: $serial, $topology: $SIME, $tc: "sec_audit_tc") {
+    $stage: SpanExtractStage ($routine: $nano_routine) -> TraceSpan;
+    $stage: FaultClassifyStage ($routine: $micro_routine) -> SecurityFaultRecord;
+    $stage: LedgerSealStage ($routine: $routine) -> bool;
 }
 ```
 
@@ -179,7 +201,8 @@ $export: {
         DistributedTracer,
         StructuredLogger,
         PkiClient,
-        FaultTriageGatekeeper
+        FaultTriageGatekeeper,
+        TelemetryAuditPipeline
     };
     $struct: {
         MetricPoint,
@@ -189,7 +212,8 @@ $export: {
         $state_sec_classifying_fault,
         $state_sec_user_repairable,
         $state_sec_security_escalated,
-        $state_sec_audited_sealed
+        $state_sec_audited_sealed,
+        $state_sec_sandbox_quarantined
     };
     $enum: {
         LogLevel,

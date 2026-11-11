@@ -153,3 +153,37 @@ $test: "fullstack_router_dynamic_and_action_smoke" {
 }
 ```
 
+---
+
+# 4. RSC SERVER ACTION MUTATION STATE, STREAMING FLIGHT PIPELINE & `$export` MANIFEST
+
+```vetra
+$struct: $state_rsc_action_mutating {
+    string action_id;
+    bool optimistic_ui_pending;
+    $list<string> invalidated_tags;
+}
+
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "stream_ppr_shell_and_holes_pipeline"(&VNode static_shell, &mut RscFlightStream flight) -> HttpResponse {
+    $pl: (serial, SISE) {
+        $stage: "flush_prerendered_edge_html_shell" {
+            flight.push_server_node(static_shell);
+        }
+        $stage: "resolve_and_stream_suspense_boundaries" {
+            # Stream out-of-order RSC Flight chunks as async DB/API futures resolve
+        }
+    }
+    $ret flight.to_http_response();
+}
+
+$export: {
+    AppSegmentKind, RenderStrategy, AppRouteEntry, AppRouter,
+    RscChunkKind, RscFlightStream, ServerActionContext, ServerActionRegistry,
+    RevalidateTag, ServerRequestContext, EdgeMiddleware, EdgeAction,
+    WebAssetOptimizer, fullstack_isr_ppr_fsm,
+    $state_ppr_edge_hit, $state_ppr_streaming_hole, $state_isr_stale_reval,
+    $state_isr_rebuilding, $state_isr_purged, $state_rsc_action_mutating,
+    stream_ppr_shell_and_holes_pipeline
+};
+```

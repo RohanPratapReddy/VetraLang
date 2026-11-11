@@ -232,6 +232,12 @@ $struct: SmtSiblingMap {
     $threads_per_core: uint8;
     $sibling_pairs: Arr[uint32:256];
 }
+
+$class: "NanoRegWindowFastpath" {
+    $method: "ipc_transfer_6regs"(u64 r0, u64 r1, u64 r2, u64 r3, u64 r4, u64 r5) -> Result<void, string> {
+        ret Ok(());
+    }
+}
 ```
 
 ---

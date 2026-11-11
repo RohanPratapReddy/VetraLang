@@ -99,6 +99,11 @@ $struct: $state_timer_cancelled {
     $name: "TIMER_CANCELLED";
 }
 
+$struct: $state_timer_ntp_disciplined {
+    $id: 5;
+    $name: "TIMER_PTP_NTP_DISCIPLINED";
+}
+
 # State machine declaration
 $stmac: ($name <- "highres_timer_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_timer_created;
@@ -118,17 +123,77 @@ $stmac: ($name <- "highres_timer_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_timer_running, $to <- &$state_timer_cancelled, $guard <- (disarm_invoked == true)) {
         $current_state <- &$state_timer_cancelled;
     }
+
+    $transition: ($from <- &$state_timer_calibrated, $to <- &$state_timer_ntp_disciplined, $guard <- (ptp_sync_locked == true)) {
+        $current_state <- &$state_timer_ntp_disciplined;
+    }
 }
 ```
 
 ---
 
-# 5. EXPORT DECLARATIONS ($export)
+# 5. CALENDAR DATETIME, ISO 8601 & PTP CLOCK DISCIPLINE (`$std::time::datetime`)
+
+Implements the `$std::time::datetime` sub-namespace promised in Section 1 for human-readable wall-clock calendar timestamps, ISO 8601 / RFC 3339 formatting, timezone offsets, and IEEE 1588 PTP hardware clock drift discipline:
+
+```vetra
+$struct: TimeZoneOffset {
+    $field: i16 offset_minutes;
+    $field: string tz_abbrev;
+}
+
+$struct: DateTimeUtc {
+    $field: i32 year;
+    $field: u8  month;
+    $field: u8  day;
+    $field: u8  hour;
+    $field: u8  minute;
+    $field: u8  second;
+    $field: u32 nanosecond;
+
+    $fn:"now_utc"() -> DateTimeUtc;
+    $fn:"from_unix_nanos"(i64 epoch_ns) -> DateTimeUtc;
+    $fn:"to_iso8601"() -> string;
+    $fn:"parse_iso8601"(string iso_str) -> Result<DateTimeUtc, string>;
+    $fn:"with_offset"(TimeZoneOffset tz) -> DateTimeUtc;
+}
+
+$class: "HierarchicalTimerWheel" {
+    $field: u64 current_tick_ns;
+    $field: u32 wheel_levels;
+    $fn:"new"(u64 tick_resolution_ns) -> HierarchicalTimerWheel;
+    $fn:"schedule_after"(Duration delay, u64 task_token) -> u64;
+    $fn:"advance_to"(Instant now_inst) -> $list<u64>;
+}
+
+$pl: ($name <- "tsc_timer_wheel_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
+    $stage: "rdtscp_sample"   { $nano_routine: "latch_tsc_counter"() -> void {} }
+    $stage: "wheel_cascade"   { $micro_routine: "expire_timer_buckets"() -> void {} }
+}
+```
+
+---
+
+# 6. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 ```vetra
 $export: {
+    $obj: { HierarchicalTimerWheel },
     $fn: { read_tsc, calibrate_tsc_frequency, sleep, spin_wait_ns },
-    $struct: { CpuCycles, Duration, Instant, $state_timer_created, $state_timer_calibrated, $state_timer_running, $state_timer_expired, $state_timer_cancelled },
-    $stmac: { highres_timer_fsm }
+    $struct: { CpuCycles, Duration, Instant, TimeZoneOffset, DateTimeUtc, $state_timer_created, $state_timer_calibrated, $state_timer_running, $state_timer_expired, $state_timer_cancelled, $state_timer_ntp_disciplined },
+    $stmac: { highres_timer_fsm },
+    $pl: { tsc_timer_wheel_pipeline }
+}
+```
+
+```vetra
+at $env:$path::$default <- "std.time" get { "Instant", "DateTimeUtc", "spin_wait_ns" }
+
+$fn:"benchmark_nanosecond_jitter"() -> void {
+    $var: Instant t0 <- Instant.now();
+    spin_wait_ns(250);
+    $var: Duration elapsed <- t0.elapsed();
+    $var: DateTimeUtc ts <- DateTimeUtc.now_utc();
+    $std::io::println("[{ts.to_iso8601()}] Spin wait elapsed: {elapsed.nanoseconds} ns");
 }
 ```

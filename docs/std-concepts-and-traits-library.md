@@ -145,6 +145,8 @@ $struct: $state_cmp_trait_eval     { $id: 0; $name: "CONCEPT_EVALUATING_TRAITS";
 $struct: $state_cmp_satisfied      { $id: 1; $name: "CONCEPT_CONSTRAINTS_SATISFIED"; }
 $struct: $state_cmp_subsumed       { $id: 2; $name: "CONCEPT_MORE_CONSTRAINED_PICKED"; }
 $struct: $state_cmp_rejected       { $id: 3; $name: "CONCEPT_DIAGNOSTIC_REJECTED"; }
+$struct: $state_cmp_rtti_verified  { $id: 4; $name: "CONCEPT_RTTI_VTABLE_VERIFIED"; }
+$struct: $state_cmp_monomorphized  { $id: 5; $name: "CONCEPT_TEMPLATE_MONOMORPHIZED"; }
 
 $stmac: ($name <- "concept_constraint_satisfaction_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_cmp_trait_eval;
@@ -158,6 +160,12 @@ $stmac: ($name <- "concept_constraint_satisfaction_fsm"; $model <- "finite-state
     $transition: ($from <- &$state_cmp_trait_eval, $to <- &$state_cmp_rejected, $guard <- (requires_failed == true)) {
         $current_state <- &$state_cmp_rejected;
     }
+    $transition: ($from <- &$state_cmp_subsumed, $to <- &$state_cmp_monomorphized, $guard <- (specialization_emitted == true)) {
+        $current_state <- &$state_cmp_monomorphized;
+    }
+    $transition: ($from <- &$state_cmp_satisfied, $to <- &$state_cmp_rtti_verified, $guard <- (polymorphic_typeid_checked == true)) {
+        $current_state <- &$state_cmp_rtti_verified;
+    }
 }
 ```
 
@@ -167,7 +175,7 @@ $stmac: ($name <- "concept_constraint_satisfaction_fsm"; $model <- "finite-state
 
 ```vetra
 $export: {
-    $struct: { IntegralConstant, BoolConstant, TrueType, FalseType, TypeInfo, TypeIndex, BadTypeid, BadCast, $state_cmp_trait_eval, $state_cmp_satisfied, $state_cmp_subsumed, $state_cmp_rejected },
+    $struct: { IntegralConstant, BoolConstant, TrueType, FalseType, TypeInfo, TypeIndex, BadTypeid, BadCast, $state_cmp_trait_eval, $state_cmp_satisfied, $state_cmp_subsumed, $state_cmp_rejected, $state_cmp_rtti_verified, $state_cmp_monomorphized },
     $fn:    { is_bool, is_integral, is_floating_point, is_same, is_trivially_copyable, is_base_of, is_convertible, is_invocable, typeid_of, checked_midpoint },
     $stmac: { concept_constraint_satisfaction_fsm }
 }

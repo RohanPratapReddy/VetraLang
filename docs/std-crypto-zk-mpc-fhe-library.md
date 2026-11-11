@@ -121,3 +121,37 @@ $test: "crypto_pedersen_and_schnorr_zk_smoke" {
 }
 ```
 
+---
+
+# 4. FHE NOISE-BUDGET BOOTSTRAPPING STATE, NTT PROVER PIPELINE & `$export` MANIFEST
+
+```vetra
+$struct: $state_fhe_bootstrapping_refresh {
+    u32 remaining_multiplicative_depth;
+    float64 ciphertext_noise_bits;
+    bool modulus_switched;
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> trace) -> Result<$buf[u8], string> {
+    $pl: (serial, SIME) {
+        $stage: "low_degree_reed_solomon_extension" {
+            # Coset NTT evaluation over Goldilocks field p = 2^64 - 2^32 + 1
+        }
+        $stage: "merkle_commit_and_fri_fold_layers" {
+            # Commit LDE evaluations to BLAKE3/Poseidon2 Merkle tree + Fiat-Shamir FRI folding
+        }
+    }
+    $ret FriStarkProver::prove_air_trace(blowup_factor, trace);
+}
+
+$export: {
+    FiatShamirTranscript, PedersenCommitment, SchnorrSigmaProof,
+    BulletproofRangeProof, KzgCommitment, PlonkCircuitBuilder,
+    FriStarkProver, BaseObliviousTransfer, PaillierCipher, CkksContext,
+    mpc_threshold_sign_fsm,
+    $state_mpc_keygen_r1, $state_mpc_nonce_r2, $state_mpc_partial_r3,
+    $state_mpc_sig_ready, $state_mpc_aborted, $state_fhe_bootstrapping_refresh,
+    execute_fri_stark_prover_pipeline
+};
+```

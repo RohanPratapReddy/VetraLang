@@ -129,6 +129,11 @@ $struct: $state_fft_complete {
     $name: "FFT_CALCULATION_COMPLETE";
 }
 
+$struct: $state_fft_numerical_overflow {
+    $id: 5;
+    $name: "FFT_NUMERICAL_OVERFLOW_TRAP";
+}
+
 # State machine declaration
 $stmac: ($name <- "fft_pipeline_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_fft_configured;
@@ -148,19 +153,74 @@ $stmac: ($name <- "fft_pipeline_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_fft_normalized, $to <- &$state_fft_complete, $guard <- (output_verified == true)) {
         $current_state <- &$state_fft_complete;
     }
+
+    $transition: ($from <- &$state_fft_butterfly_exec, $to <- &$state_fft_numerical_overflow, $guard <- (nan_or_inf_detected == true)) {
+        $current_state <- &$state_fft_numerical_overflow;
+    }
 }
 ```
 
 ---
 
-# 6. EXPORT DECLARATIONS ($export)
+# 6. 3D GEOMETRY, QUATERNIONS & VECTOR PROJECTIONS (`$std::math::geometry`)
+
+Implements the `$std::math::geometry` sub-namespace promised in Section 1 for unit Quaternions, Euler angles, 3D rays, bounding volumes, and spherical linear interpolation (`slerp`):
+
+```vetra
+$struct: Vec3f {
+    $field: f32 x;
+    $field: f32 y;
+    $field: f32 z;
+
+    $fn:"dot"(Vec3f other) -> f32;
+    $fn:"cross"(Vec3f other) -> Vec3f;
+    $fn:"normalize"() -> Vec3f;
+    $fn:"project_onto"(Vec3f axis) -> Vec3f;
+}
+
+$struct: EulerAngles {
+    $field: f32 roll_rad;
+    $field: f32 pitch_rad;
+    $field: f32 yaw_rad;
+}
+
+$struct: Quat4 {
+    $field: f32 w;
+    $field: f32 x;
+    $field: f32 y;
+    $field: f32 z;
+
+    $fn:"identity"() -> Quat4;
+    $fn:"from_axis_angle"(Vec3f axis, f32 angle_rad) -> Quat4;
+    $fn:"from_euler"(EulerAngles euler) -> Quat4;
+    $fn:"conjugate"() -> Quat4;
+    $fn:"normalize"() -> Quat4;
+    $fn:"rotate_vec3"(Vec3f v) -> Vec3f;
+    $fn:"slerp"(Quat4 target, f32 t) -> Quat4;
+    $fn:"to_mat4x4"() -> Mat4x4;
+}
+```
+
+---
+
+# 7. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 ```vetra
 $export: {
     $const: { PI, E },
     $enum: { WindowFunction },
     $fn: { sin, cos, tan, sqrt, rsqrt, exp, log, log2, pow, atan2, gemm, fft_1d, ifft_1d },
-    $struct: { Mat4x4, Complex64, $state_fft_configured, $state_fft_windowed, $state_fft_butterfly_exec, $state_fft_normalized, $state_fft_complete },
+    $struct: { Mat4x4, Complex64, Vec3f, EulerAngles, Quat4, $state_fft_configured, $state_fft_windowed, $state_fft_butterfly_exec, $state_fft_normalized, $state_fft_complete, $state_fft_numerical_overflow },
     $stmac: { fft_pipeline_fsm }
+}
+```
+
+```vetra
+at $env:$path::$default <- "std.math" get { "Vec3f", "Quat4", "PI" }
+
+$fn:"interpolate_camera_pose"(Quat4 q_start, Quat4 q_end, f32 alpha) -> Vec3f {
+    $var: Quat4 q_mid <- q_start.slerp(q_end, alpha);
+    $var: Vec3f forward <- Vec3f { x: 0.0, y: 0.0, z: -1.0 };
+    ret q_mid.rotate_vec3(forward);
 }
 ```

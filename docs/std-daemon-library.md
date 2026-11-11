@@ -203,6 +203,15 @@ $class: "WorkerPoolDrainGuard" {
 
 ---
 
+```vetra
+$pl: ($name <- "daemon_sighup_drain_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
+    $stage: "quiesce_ingress" { $micro_routine: "close_accept_sockets"() -> void {} }
+    $stage: "drain_workers"   { $routine: "await_rob_and_pool_drain"() -> void {} }
+}
+```
+
+---
+
 # 7. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
@@ -232,6 +241,9 @@ $export: {
     };
     $stmac: {
         daemon_lifecycle_fsm
+    };
+    $pl: {
+        daemon_sighup_drain_pipeline
     }
 }
 ```

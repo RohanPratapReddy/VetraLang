@@ -787,3 +787,54 @@ if (branch_mispredicted == true) {
 }
 ```
 
+---
+
+## 10. Canonical Control-Flow & Loop Speculation State Machine (`$stmac`)
+
+All hardware-predicated loops, branch-target caches, and speculative `$pl` control-flow blocks enforce the strict Vetra state-struct invariant where every state in `$stmac` is backed by a dedicated `$struct: $state_*`:
+
+```vetra
+# Explicit State Struct Definitions (1 $struct: $state_* per state)
+$struct: $state_ctrl_idle         { $entry_pc: u64; $branch_history: u32; }
+$struct: $state_ctrl_predicated   { $active_mask: m16; $trip_count: u64; $unroll_factor: u8; }
+$struct: $state_ctrl_speculating  { $rob_checkpoint: u16; $predicted_target: u64; }
+$struct: $state_ctrl_vector_loop  { $simd_iters: u64; $remainder_lanes: u8; $prefetch_dist: u16; }
+$struct: $state_ctrl_mispredicted { $flush_epoch: u64; $recovery_pc: u64; }
+$struct: $state_ctrl_retired      { $total_cycles: u64; $ipc_fixed16: u32; }
+
+$stmac: $name <- "control_flow_speculation_fsm" {
+    $initial: $state_ctrl_idle;
+    $terminal: $state_ctrl_retired;
+
+    $state: $state_ctrl_idle {
+        $on: $ev_enter_branch -> $state_ctrl_predicated {
+            $action: { load_branch_predictor_tage(); }
+        }
+        $on: $ev_enter_loop -> $state_ctrl_vector_loop;
+    }
+    $state: $state_ctrl_predicated {
+        $on: $ev_speculate -> $state_ctrl_speculating;
+        $on: $ev_retire    -> $state_ctrl_retired;
+    }
+    $state: $state_ctrl_speculating {
+        $on: $ev_branch_ok   -> $state_ctrl_vector_loop;
+        $on: $ev_mispredict  -> $state_ctrl_mispredicted {
+            $action: { trigger_pipeline_flush(); }
+        }
+    }
+    $state: $state_ctrl_vector_loop {
+        $on: $ev_mispredict  -> $state_ctrl_mispredicted;
+        $on: $ev_loop_done   -> $state_ctrl_retired {
+            $guard: $simd_iters == 0;
+        }
+    }
+    $state: $state_ctrl_mispredicted {
+        $on: $ev_rollback_complete -> $state_ctrl_predicated {
+            $action: { restore_register_alias_table(); }
+        }
+    }
+    $state: $state_ctrl_retired {
+        $entry: { commit_branch_telemetry(); }
+    }
+}
+```

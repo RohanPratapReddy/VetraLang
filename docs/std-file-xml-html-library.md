@@ -104,3 +104,43 @@ $export: {
 }
 ```
 
+---
+
+# 5. APPLE `.plist` BINARY/XML CODEC, SVG SANITIZER PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_xml_xss_sanitized {
+    $id: 5;
+    $name: "XML_HTML_ALLOWLIST_SANITIZED";
+    $stripped_nodes: usize;
+}
+
+$cls: ($name <- "PlistDocument") {
+    $static $method: "load_xml_or_bplist"(str path) -> Result[PlistDocument, FileFormatError];
+    $method: "save_binary_plist"(str out_path) -> Result[void, SystemError];
+}
+
+$@Hod: "vmem_tier"($tier2_dram)
+$fn: "sanitize_html5_and_svg_pipeline"(str html_path) -> Result[String, FileFormatError] {
+    $pl: (serial, SISE) {
+        $stage: "whatwg_html5_tree_construction" {
+            # Tolerant HTML5 tokenization with rawtext/script isolation
+        }
+        $stage: "strip_script_and_event_attributes" {
+            # Enforce strict tag/attribute allowlist and neutralise javascript: URIs
+        }
+    }
+    $var: HtmlDocument doc <- HtmlDocument::parse_html5(html_path)?;
+    doc.sanitize_xss_allowlist(["div", "p", "span", "a", "ul", "li", "code", "pre"], ["href", "class", "id"]);
+    $ret Ok(doc.extract_visible_text());
+}
+
+$fn: "entry_xml_html_worked_example"() -> i32 {
+    $var: XmlSecurityPolicy sec <- XmlSecurityPolicy {
+        allow_external_dtd: false, allow_entity_expansion: false,
+        max_tree_depth: 128u, max_attributes_per_tag: 64u
+    };
+    $var: XmlDocument doc <- XmlDocument::parse_file("manifest.xml", sec).unwrap();
+    $ret 0;
+}
+```

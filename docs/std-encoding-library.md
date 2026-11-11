@@ -174,7 +174,18 @@ $stmac: ($name <- "json_simd_parser_fsm"; $model <- "simd-parser") {
 
 ---
 
-# 6. EXPORT DECLARATIONS ($export)
+# 6. HARDWARE SIMD JSON & TRANSCODING PIPELINE ($pl)
+
+```vetra
+$pl: ($name <- "simd_json_two_stage_pipeline"; $pipelining <- "parallel"; $parallelism <- "SIME") {
+    $stage: "avx512_structural_scan" { $pico_routine: "build_quote_delim_bitmask"() -> void {} }
+    $stage: "tape_materialization"   { $micro_routine: "emit_contiguous_tape_nodes"() -> void {} }
+}
+```
+
+---
+
+# 7. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
 
@@ -202,13 +213,16 @@ $export: {
     };
     $stmac: {
         json_simd_parser_fsm
+    };
+    $pl: {
+        simd_json_two_stage_pipeline
     }
 }
 ```
 
 ---
 
-# 7. PRACTICAL INGESTION & USAGE EXAMPLES
+# 8. PRACTICAL INGESTION & USAGE EXAMPLES
 
 ## 1. High-Throughput SIMD JSON Parsing
 ```vetra

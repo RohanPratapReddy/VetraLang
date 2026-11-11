@@ -755,3 +755,15 @@ $export: {
 }
 ```
 
+## 4. Hardware-Constrained Container Rehash & SIMD Compaction Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "container_compaction_pipeline"; $threading <- SIME; $pipelining <- serial; $issue_width <- 4) {
+    $tc: "container_slab_tc";
+    $stage: "IF"  <- $micro_routine:"scan_swiss_ctrl_bytes"() |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"compute_tombstone_mask"() |> $latch[ID_EX];
+    $stage: "EX"  <- $pico_routine:"simd_relocate_slots"()    |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"flush_cacheline_slab"()  |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"update_epoch_generation"();
+}
+```

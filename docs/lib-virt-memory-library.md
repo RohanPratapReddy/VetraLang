@@ -116,6 +116,12 @@ $struct: $state_ept_page_ballooned {
     $field: memory_node_returned: $u16;
 }
 
+$struct: $state_ept_cow_shared {
+    $field: gpa: $u64;
+    $field: shared_hpa: $u64;
+    $field: ref_count: $u32;
+}
+
 $stmac: ept_page_translation_fsm {
     $initial: $state_ept_unmapped;
 
@@ -260,7 +266,8 @@ $export: {
         $state_ept_page_allocated,
         $state_ept_translating_active,
         $state_ept_violation_trapped,
-        $state_ept_page_ballooned
+        $state_ept_page_ballooned,
+        $state_ept_cow_shared
     },
     $stmac: {
         ept_page_translation_fsm
@@ -270,5 +277,25 @@ $export: {
         IommuDeviceManager,
         EptViolationHandler
     }
+}
+````
+
+---
+
+## 6. Two-Stage EPT Walk & IOMMU Passthrough Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.mmu" get {
+    "ExtendedPageTable", "GuestPhysicalAddress", "HostPhysicalAddress", "IommuDeviceManager"
+}
+
+$fn: map_guest_vram_and_sriov() -> $bool {
+    $let mut ept = ExtendedPageTable::new();
+    $let gpa = GuestPhysicalAddress { address: 0x0000000100000000 };
+    $let hpa = HostPhysicalAddress { address: 0x0000000800000000 };
+    ept.map_large_page_2m(gpa, hpa, $true, $true, $false);
+
+    $let mut iommu = IommuDeviceManager::new();
+    $return iommu.assign_pci_device(0x0100, 1, ept.ept_root_physical);
 }
 ````

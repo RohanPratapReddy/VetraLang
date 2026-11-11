@@ -83,7 +83,7 @@ $class: "PeerCredentialValidator" {
 
 ---
 
-# 4. MULTI-LANE IPC BROKER ($lib::sys::ipc::lanes)
+# 4. MULTI-LANE IPC BROKER & ROUTING PROXY ($lib::sys::ipc::lanes & $lib::sys::ipc::proxy)
 
 ```vetra
 $class: "MultiLaneIpcBroker" {
@@ -93,6 +93,21 @@ $class: "MultiLaneIpcBroker" {
     $fn:"bind_lane"(string lane_name) -> Result<void, string>;
     $fn:"send_request"(string target_lane, ControlRequest request) -> Result<ControlResponse, string>;
     $fn:"register_handler"(string operation, fn(ControlRequest) -> ControlResponse handler) -> void;
+}
+
+$struct: IpcProxyRoute {
+    string ingress_uds_path;
+    string target_loopback_addr;
+    u32 max_inflight_frames;
+    u32 high_watermark_bytes;
+}
+
+$class: "IpcRoutingProxy" {
+    $field: $list<IpcProxyRoute>: routes;
+
+    $fn:"new"() -> IpcRoutingProxy;
+    $fn:"add_route"(IpcProxyRoute route) -> Result<void, string>;
+    $fn:"forward_with_backpressure"(ControlRequest req) -> Result<ControlResponse, string>;
 }
 ```
 
@@ -135,6 +150,12 @@ $struct: $state_ipc_fault {
     $desc: "Corrupted frame, checksum mismatch, or unauthorized access";
 }
 
+$struct: $state_ipc_backpressure_throttled {
+    $id: 5;
+    $name: "BACKPRESSURE_THROTTLED";
+    $desc: "Target lane ring buffer full; proxy holding ingress frames";
+}
+
 # State machine declaration
 $stmac: ($name <- "ipc_frame_exchange_fsm"; $model <- "multi-lane-ipc") {
     $current_state: &$state_ipc_idle;
@@ -159,6 +180,14 @@ $stmac: ($name <- "ipc_frame_exchange_fsm"; $model <- "multi-lane-ipc") {
         $current_state <- &$state_ipc_fault;
     }
 
+    $transition: ($from <- &$state_ipc_dispatching, $to <- &$state_ipc_backpressure_throttled, $guard <- (lane_saturated == true)) {
+        $current_state <- &$state_ipc_backpressure_throttled;
+    }
+
+    $transition: ($from <- &$state_ipc_backpressure_throttled, $to <- &$state_ipc_dispatching, $guard <- (lane_drained == true)) {
+        $current_state <- &$state_ipc_dispatching;
+    }
+
     $transition: ($from <- &$state_ipc_dispatching, $to <- &$state_ipc_idle, $guard <- (response_sent == true)) {
         $current_state <- &$state_ipc_idle;
     }
@@ -176,7 +205,8 @@ $export: {
     $obj: {
         WireCodec,
         PeerCredentialValidator,
-        MultiLaneIpcBroker
+        MultiLaneIpcBroker,
+        IpcRoutingProxy
     };
     $struct: {
         FrameHeader,
@@ -184,11 +214,13 @@ $export: {
         ControlResponse,
         PeerCredentials,
         CapabilityTicket,
+        IpcProxyRoute,
         $state_ipc_idle,
         $state_ipc_framing,
         $state_ipc_peercred_authenticating,
         $state_ipc_dispatching,
-        $state_ipc_fault
+        $state_ipc_fault,
+        $state_ipc_backpressure_throttled
     };
     $stmac: {
         ipc_frame_exchange_fsm

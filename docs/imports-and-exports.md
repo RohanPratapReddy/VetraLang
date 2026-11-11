@@ -753,7 +753,7 @@ $stmac: ($name <- "module_ingestion_lifecycle_fsm"; $model <- "finite-state-mach
 # 9. INTEGRATION WITH MEMORY SAFETY & DISTRIBUTED PLATFORMS
 
 ## 1. Unified Virtual Memory ($vmem) Integration
-Imported buffers (`$buf`) and arrays (`$arr`) integrate seamlessly with the 256-bit universal addressing model defined in [`memory-safety.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/memory-safety.md):
+Imported buffers (`$buf`) and arrays (`$arr`) integrate seamlessly with the 256-bit universal addressing model defined in [`memory-safety.md`](memory-safety.md):
 - When a module exports a `$buf` or `$arr`, the exported reference contains:
   1. Base 256-bit universal virtual address pointer (operating in compact 64-bit mode by default).
   2. Memory tier binding (`$tier0_cache` through `$tier5_storage`).
@@ -861,3 +861,15 @@ The Standard Multi-Scale Routines, Pipelines & Traffic-Controller Library (`std.
   at $env:$path::$installed <- "lib.virt.hypervisor" get .
   ```
 
+### Deterministic Module DAG Resolution & Capability Attestation Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "module_dag_loader_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "module_loader_tc";
+    $stage: "IF"  <- $micro_routine:"read_vmod_manifest"()       |> $latch[IF_ID];
+    $stage: "ID"  <- $micro_routine:"verify_ed25519_sig"()       |> $latch[ID_EX];
+    $stage: "EX"  <- $nano_routine:"check_abi_layout_hash"()     |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"bind_plt_got_symbols"()     |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"mark_module_linked"();
+}
+```

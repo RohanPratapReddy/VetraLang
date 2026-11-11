@@ -79,6 +79,28 @@ $class: "ZstdCodec" {
 
 ---
 
+## 3. RFC 1951 DEFLATE / Gzip, Google Snappy & Brotli Codecs (`$std::compress::deflate`, `snappy`, `brotli`)
+Implements the `deflate`, `snappy`, and `brotli` sub-namespaces promised in Section 1:
+```vetra
+$class: "DeflateCodec" {
+    $fn:"compress_gzip"(&$buf[u8] src, u8 level) -> Result<$buf[u8], string>;
+    $fn:"decompress_gzip"(&$buf[u8] src) -> Result<$buf[u8], string>;
+}
+
+$class: "SnappyCodec" {
+    $fn:"compress_framed"(&$buf[u8] src) -> Result<$buf[u8], string>;
+    $fn:"uncompress_framed"(&$buf[u8] src) -> Result<$buf[u8], string>;
+    $fn:"max_compressed_length"(u64 source_bytes) -> u64;
+}
+
+$class: "BrotliCodec" {
+    $fn:"compress_web"(&$buf[u8] src, u32 quality, u32 lgwin) -> Result<$buf[u8], string>;
+    $fn:"decompress_web"(&$buf[u8] src) -> Result<$buf[u8], string>;
+}
+```
+
+---
+
 # 4. ARCHIVE FORMATS ($std::compress::archive)
 
 ## 1. Tar Archive Streamer (`TarArchive`)
@@ -95,6 +117,12 @@ $class: "TarArchive" {
     $fn:"create"($std::io::Writer output_stream) -> TarArchive;
     $fn:"append_file"(string archive_path, &$buf[u8] content) -> Result<void, string>;
     $fn:"extract_all"(string destination_directory) -> Result<u64, string>;
+}
+
+$class: "ZipArchive" {
+    $fn:"open_central_directory"(&$buf[u8] zip_bytes) -> Result<ZipArchive, string>;
+    $fn:"list_entries"() -> $list<ArchiveEntry>;
+    $fn:"extract_entry"(string name) -> Result<$buf[u8], string>;
 }
 ```
 
@@ -184,7 +212,11 @@ $export: {
     $obj: {
         Lz4Codec,
         ZstdCodec,
-        TarArchive
+        DeflateCodec,
+        SnappyCodec,
+        BrotliCodec,
+        TarArchive,
+        ZipArchive
     };
     $struct: {
         CompressionConfig,

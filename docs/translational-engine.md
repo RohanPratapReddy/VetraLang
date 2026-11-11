@@ -488,3 +488,70 @@ $fn:"launch_translated_pool"(u32 num_workers) {
 }
 ```
 
+---
+
+# 12. FORMAL POLYGLOT TRANSLATION LIFECYCLE STATE MACHINE (`$stmac`)
+
+- **Strict Invariant**: Every state inside **`polyglot_translation_engine_fsm`** MUST be declared as an individual **`$struct: $state_*`**.
+
+```vetra
+$struct: $state_trans_idle {
+    $id: 0;
+    $name: "TRANS_IDLE";
+    $source_lang: str;
+}
+
+$struct: $state_trans_cache_probing {
+    $id: 1;
+    $name: "TRANS_CACHE_PROBING";
+    $sha256_key: str;
+}
+
+$struct: $state_trans_ast_introspecting {
+    $id: 2;
+    $name: "TRANS_AST_INTROSPECTING";
+    $symbols_discovered: uint32;
+}
+
+$struct: $state_trans_llvm_jit_lowering {
+    $id: 3;
+    $name: "TRANS_LLVM_JIT_LOWERING";
+    $opt_level: uint8;
+}
+
+$struct: $state_trans_dlpack_marshaling {
+    $id: 4;
+    $name: "TRANS_DLPACK_MARSHALING";
+    $zero_copy_active: bool;
+}
+
+$struct: $state_trans_bound_ready {
+    $id: 5;
+    $name: "TRANS_BOUND_READY";
+    $abi_trampoline_addr: uint64;
+}
+
+$stmac: ($name <- "polyglot_translation_engine_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_trans_idle;
+
+    $transition: ($from <- &$state_trans_idle, $to <- &$state_trans_cache_probing, $guard <- (translate_enabled == true)) {
+        $current_state <- &$state_trans_cache_probing;
+    }
+    $transition: ($from <- &$state_trans_cache_probing, $to <- &$state_trans_bound_ready, $guard <- (cache_hit == true)) {
+        $current_state <- &$state_trans_bound_ready;
+    }
+    $transition: ($from <- &$state_trans_cache_probing, $to <- &$state_trans_ast_introspecting, $guard <- (cache_miss == true)) {
+        $current_state <- &$state_trans_ast_introspecting;
+    }
+    $transition: ($from <- &$state_trans_ast_introspecting, $to <- &$state_trans_llvm_jit_lowering, $guard <- (ast_valid == true)) {
+        $current_state <- &$state_trans_llvm_jit_lowering;
+    }
+    $transition: ($from <- &$state_trans_llvm_jit_lowering, $to <- &$state_trans_dlpack_marshaling, $guard <- (bitcode_linked == true)) {
+        $current_state <- &$state_trans_dlpack_marshaling;
+    }
+    $transition: ($from <- &$state_trans_dlpack_marshaling, $to <- &$state_trans_bound_ready, $guard <- (trampoline_sealed == true)) {
+        $current_state <- &$state_trans_bound_ready;
+    }
+}
+```
+

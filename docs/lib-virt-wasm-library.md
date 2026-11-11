@@ -107,6 +107,12 @@ $struct: $state_wasm_bounds_violation_trap {
     $field: trap_type: $u16;
 }
 
+$struct: $state_wasm_host_call_trapped {
+    $field: module_id: $str;
+    $field: host_import_index: $u32;
+    $field: gas_charged: $u32;
+}
+
 $stmac: wasm_sfi_execution_fsm {
     $initial: $state_wasm_instantiated;
 
@@ -250,7 +256,8 @@ $export: {
         $state_wasm_memory_bound,
         $state_wasm_executing,
         $state_wasm_gas_exhausted,
-        $state_wasm_bounds_violation_trap
+        $state_wasm_bounds_violation_trap,
+        $state_wasm_host_call_trapped
     },
     $stmac: {
         wasm_sfi_execution_fsm
@@ -261,5 +268,21 @@ $export: {
         WasiHostEnvironment,
         WasmSandbox
     }
+}
+````
+
+---
+
+## 6. Deterministic Gas-Metered Wasm SFI Execution Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.wasm" get {
+    "WasmSandbox"
+}
+
+$fn: execute_metered_wasm_plugin() -> $u64 {
+    $let mut sandbox = WasmSandbox::new(500000);
+    sandbox.wasi.preopen_dir(3, 10);
+    $return sandbox.invoke_export("handle_event", [1, 2, 0, 0]);
 }
 ````

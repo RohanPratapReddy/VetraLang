@@ -233,12 +233,52 @@ $struct: $state_chaotic {
     $name: "CHAOTIC_DIVERGENCE";
 }
 
+$struct: $state_prefix_accumulating {
+    $id: 2;
+    $name: "PREFIX_ACCUMULATING";
+    $running_sum: float64;
+}
+
+$struct: $state_buffer_rotating {
+    $id: 3;
+    $name: "BUFFER_ROTATING";
+    $shift_count: uint16;
+}
+
+$struct: $state_channel_handshaking {
+    $id: 4;
+    $name: "CHANNEL_HANDSHAKING";
+    $items_transferred: uint64;
+}
+
+$struct: $state_pipeline_forwarding {
+    $id: 5;
+    $name: "PIPELINE_FORWARDING";
+    $bypass_lane: uint8;
+}
+
 $stmac: ($name <- "divergence_fsm"; $model <- "non-linear chaotic state systems"){
     $current_state: &$state_nominal;
 
     # Using >>> exponential magnitude comparison in transition guard
     $transition: ($from <- &$state_nominal, $to <- &$state_chaotic, $guard <- (orbit_divergence >>> threshold)){
         $current_state <- &$state_chaotic;
+    }
+
+    $transition: ($from <- &$state_nominal, $to <- &$state_prefix_accumulating, $guard <- (cum_op_active == true)){
+        $current_state <- &$state_prefix_accumulating;
+    }
+
+    $transition: ($from <- &$state_prefix_accumulating, $to <- &$state_buffer_rotating, $guard <- (rotate_triggered == true)){
+        $current_state <- &$state_buffer_rotating;
+    }
+
+    $transition: ($from <- &$state_buffer_rotating, $to <- &$state_channel_handshaking, $guard <- (chan_ready == true)){
+        $current_state <- &$state_channel_handshaking;
+    }
+
+    $transition: ($from <- &$state_channel_handshaking, $to <- &$state_pipeline_forwarding, $guard <- (forward_bypass == true)){
+        $current_state <- &$state_pipeline_forwarding;
     }
 }
 ```

@@ -88,9 +88,137 @@ $stmac: ($name <- "switchgear_breaker_relay_fsm"; $model <- deterministic-finite
 }
 
 $export: {
-    TransformerWinding, FaultType, BreakerMedium, RelayIdmtCurve, PowerTransforms,
-    Transformer3Phase, InductionMotorDq0, LoadFlowResult, BreakerInterruptReport,
-    PowerGridSolver, CircuitBreakerArc, switchgear_breaker_relay_fsm
+    TransformerWinding, FaultType, BreakerMedium, RelayIdmtCurve,
+    PowerTransforms, Transformer3Phase, InductionMotorDq0, LoadFlowResult,
+    BreakerInterruptReport, PowerGridSolver, CircuitBreakerArc, switchgear_breaker_relay_fsm,
+    SymmetricalComponents3Phase, PowerFlowBusSpec, PowerFlowSolution, ParkDq0Transform,
+    BodeFrequencyResponse, StateSpaceLtiSystem, PowerSystemsError, $state_grid_bus_uninitialized,
+    $state_grid_ybus_admittance_built, $state_grid_newton_raphson_mismatch, $state_grid_jacobian_factorizing, $state_grid_reactive_q_limit_clamped,
+    $state_grid_power_flow_converged, $state_grid_voltage_collapse_fault, GridPowerFlowStateMachine, solve_ac_grid_power_flow_pipeline
 };
 ```
 
+---
+
+# 3. AC POWER FLOW (NEWTON–RAPHSON), FORTESCUE SYMMETRICAL COMPONENTS & LTI CONTROL (`$std::science::electrical::grid`)
+
+## 1. Three-Phase Power Grids, Park $dq0$ / Clarke $\alpha\beta 0$ & State-Space Control
+- **AC Power Flow & Fault Analysis (`PowerFlowSolution`)**: Nodal admittance matrix $\mathbf{Y}_{\text{bus}}$, Slack / PV / PQ bus formulation, full **Newton–Raphson AC Power Flow** with $4\times 4$ block Jacobian ($\partial P/\partial \theta, \partial P/\partial |V|, \partial Q/\partial \theta, \partial Q/\partial |V|$), Fast-Decoupled $XB$ load flow, and **Fortescue Symmetrical Components** (Positive $V_1$, Negative $V_2$, Zero $V_0$ sequence networks for Single-Line-to-Ground `SLG` and Line-to-Line short-circuit fault currents).
+- **Motor Drive Reference Frames (`ParkDq0Transform`)**: Power-invariant and amplitude-invariant **Clarke ($\alpha\beta 0$)** and **Park ($dq0$)** synchronous frame transformations for PMSM / induction motor Field-Oriented Control (`FOC`) and grid-tied inverter Phase-Locked Loops (`PLL`).
+- **LTI Control Systems (`StateSpaceLtiSystem`)**: Continuous/discrete state-space $(\mathbf{A}, \mathbf{B}, \mathbf{C}, \mathbf{D})$, Kalman controllability & observability Gramians, **LQR Algebraic Riccati Equation (`CARE`/`DARE`)** optimal gain $\mathbf{K}$, and Bode/Nyquist gain & phase margins.
+
+```vetra
+$enum: GridBusType       { SlackReference, PvGenerator, PqLoad }
+$enum: PowerSystemsError { JacobianSingularVoltageCollapse, MaxPowerFlowIterationsExceeded, UncontrollableStateSpacePair, NonStabilizableRiccati }
+
+$struct: PowerFlowBusSpec {
+    u32 bus_id;
+    GridBusType bus_type;
+    float64 p_injected_pu;
+    float64 q_injected_pu;
+    float64 v_mag_pu <- 1.0;
+    float64 v_angle_rad <- 0.0;
+    float64 q_min_pu <- -99.0;
+    float64 q_max_pu <- 99.0;
+}
+
+$struct: PowerFlowSolution {
+    $arr[float64] v_magnitudes_pu;
+    $arr[float64] v_angles_rad;
+    $arr[cmplx-float64] bus_injections_S_pu;
+    float64 total_active_loss_pu;
+    u32 iterations;
+    float64 max_power_mismatch_pu;
+}
+
+$struct: SymmetricalComponents3Phase {
+    cmplx-float64 zero_seq_v0;
+    cmplx-float64 positive_seq_v1;
+    cmplx-float64 negative_seq_v2;
+    float64 unbalance_factor_pct;
+}
+
+$struct: StateSpaceLtiSystem {
+    Mat[float64] A_state;
+    Mat[float64] B_input;
+    Mat[float64] C_output;
+    Mat[float64] D_feedthrough;
+}
+
+$cls: "GridAndControlSystemsEngine" {
+    $mtd: "fortescue_abc_to_012"(Arr[cmplx-float64:3] phase_abc) -> SymmetricalComponents3Phase;
+    $mtd: "park_abc_to_dq0"(Arr[float64:3] phase_abc, float64 theta_elec_rad) -> Arr[float64:3];
+    $mtd: "park_dq0_to_abc"(Arr[float64:3] dq0, float64 theta_elec_rad) -> Arr[float64:3];
+    $mtd: "solve_newton_raphson_power_flow"(&Mat[cmplx-float64] Y_bus, &$arr[PowerFlowBusSpec] buses, float64 tol_pu <- 1e-8, u32 max_iters <- 50u) -> Result[PowerFlowSolution, PowerSystemsError];
+    $mtd: "solve_lqr_care"(&StateSpaceLtiSystem sys, &Mat[float64] Q_state_cost, &Mat[float64] R_input_cost) -> Result[(Mat[float64] K_gain, Mat[float64] P_riccati), PowerSystemsError];
+    $mtd: "bode_margins"(&$arr[float64] num_s, &$arr[float64] den_s) -> (float64 gain_margin_dB, float64 phase_margin_deg, float64 wg_rad_s, float64 wp_rad_s);
+}
+```
+
+---
+
+# 4. NEWTON–RAPHSON AC POWER FLOW PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_grid_bus_uninitialized {
+    u32 bus_count;
+}
+
+$struct: $state_grid_ybus_admittance_built {
+    u32 bus_count;
+    u32 branch_nnz;
+}
+
+$struct: $state_grid_newton_raphson_mismatch {
+    u32 iteration;
+    float64 max_dp_pu;
+    float64 max_dq_pu;
+}
+
+$struct: $state_grid_jacobian_factorizing {
+    u32 iteration;
+    float64 jacobian_rcond;
+}
+
+$struct: $state_grid_reactive_q_limit_clamped {
+    u32 converted_pv_to_pq_bus_id;
+    float64 clamped_q_pu;
+}
+
+$struct: $state_grid_power_flow_converged {
+    PowerFlowSolution solution;
+}
+
+$struct: $state_grid_voltage_collapse_fault {
+    PowerSystemsError error_code;
+    u32 weakest_bus_id;
+}
+
+$stmac: GridPowerFlowStateMachine {
+    $states: {
+        $state_grid_bus_uninitialized,
+        $state_grid_ybus_admittance_built,
+        $state_grid_newton_raphson_mismatch,
+        $state_grid_jacobian_factorizing,
+        $state_grid_reactive_q_limit_clamped,
+        $state_grid_power_flow_converged,
+        $state_grid_voltage_collapse_fault
+    };
+    $initial: $state_grid_bus_uninitialized;
+    $terminal: { $state_grid_power_flow_converged, $state_grid_voltage_collapse_fault };
+
+    $trans: $state_grid_bus_uninitialized -> $state_grid_ybus_admittance_built : "assemble_sparse_nodal_ybus";
+    $trans: $state_grid_ybus_admittance_built -> $state_grid_newton_raphson_mismatch : "evaluate_complex_power_injections";
+    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_power_flow_converged : "mismatch_inf_norm_below_tolerance";
+    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_reactive_q_limit_clamped : "pv_bus_exceeds_q_var_limit";
+    $trans: $state_grid_reactive_q_limit_clamped -> $state_grid_jacobian_factorizing : "switch_pv_bus_to_pq_and_rebuild_J";
+    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_jacobian_factorizing : "assemble_polar_4block_jacobian";
+    $trans: $state_grid_jacobian_factorizing -> $state_grid_voltage_collapse_fault : "jacobian_singular_saddle_node_bifurcation";
+    $trans: $state_grid_jacobian_factorizing -> $state_grid_newton_raphson_mismatch : "apply_voltage_angle_magnitude_update";
+}
+
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "solve_ac_grid_power_flow_pipeline"(&Mat[cmplx-float64] Y_bus, &$arr[PowerFlowBusSpec] buses) -> Result[PowerFlowSolution, PowerSystemsError] {
+    $ret GridAndControlSystemsEngine::solve_newton_raphson_power_flow(Y_bus, buses, 1e-8, 50u);
+}
+```

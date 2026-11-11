@@ -56,6 +56,159 @@ $cls: "StatMechEngine" {
     $mtd: "bose_einstein_occ"(float64 energy_J, float64 chem_pot_mu_J, float64 T_K) -> float64;
 }
 
-$export: { EosKind, ThermoProcess, ThermoState, EquationOfState, GibbsHelmholtz, StatMechEngine };
+$export: {
+    EosKind, ThermoProcess, ThermoState, EquationOfState,
+    GibbsHelmholtz, StatMechEngine, ThermodynamicCycleType, EquationOfStateModel,
+    SteamTableIapws97, PsychrometricState, CombustionReactionSpec, StatisticalPartitionEngine,
+    ThermodynamicsError, $state_thermo_reservoir_uninitialized, $state_thermo_isentropic_compression, $state_thermo_isobaric_heat_addition,
+    $state_thermo_isentropic_expansion, $state_thermo_isochoric_heat_rejection, $state_thermo_equilibrium_converged, $state_thermo_second_law_violation,
+    ThermodynamicCycleStateMachine, simulate_rankine_brayton_cycle
+};
 ```
 
+---
+
+# 2. POWER CYCLES, IAPWS-IF97 STEAM TABLES, PSYCHROMETRICS & COMBUSTION (`$std::science::thermodynamics::cycles`)
+
+## 1. Real-Gas Equations of State, Power/Refrigeration Cycles & Psychrometrics
+- **Cubic & Multiparameter Equations of State (`EquationOfStateModel`)**: Ideal Gas, Van der Waals, **Redlich–Kwong (`RK`)**, **Soave–Redlich–Kwong (`SRK`)**, **Peng–Robinson (`PR`)** with acentric factor $\omega$, fugacity coefficient $\varphi_i$, compressibility factor $Z$-roots via analytical depressed cubic, and **IAPWS-IF97 Water/Steam Properties** ($h, s, v, c_p, x_{\text{quality}}$ across subcooled, two-phase dome, superheated, and supercritical regions).
+- **Thermodynamic Power & Refrigeration Cycles (`ThermodynamicCycleType`)**: **Carnot**, **Otto** ($\eta = 1 - r^{1-\gamma}$), **Diesel**, **Brayton Gas Turbine** (with regeneration, intercooling, and reheat), **Rankine Vapor Power Cycle**, and **Vapor-Compression Refrigeration / Heat Pump** (`COP`), plus **Exergy / Availability Destruction** ($\dot{X}_{\text{dest}} = T_0 \dot{S}_{\text{gen}} \ge 0$).
+- **Psychrometrics & Chemical Equilibrium Combustion**: Dry-bulb, wet-bulb, and dew-point temperatures, relative humidity $\phi$, humidity ratio $\omega_{\text{hum}}$, moist-air enthalpy, adiabatic flame temperature ($T_{\text{ad}}$), and Gibbs free energy minimization ($\Delta G^\circ = -R T \ln K_p$).
+
+```vetra
+$enum: ThermodynamicCycleType { Carnot, Otto, Diesel, DualCombustion, BraytonSimple, BraytonRegenerative, RankineSuperheat, VaporCompression }
+$enum: EquationOfStateModel   { IdealGas, VanDerWaals, RedlichKwong, SoaveRedlichKwong, PengRobinson, IapwsIf97Steam }
+$enum: ThermodynamicsError    { NegativeAbsoluteTemperature, SecondLawEntropyDecrease, SupercriticalPhaseAmbiguity, NonConvergentFlashCalculation }
+
+$struct: FluidCriticalProps {
+    $string substance_name;
+    float64 tc_K;
+    float64 pc_Pa;
+    float64 acentric_omega;
+    float64 molar_mass_kg_mol;
+}
+
+$struct: PsychrometricState {
+    float64 dry_bulb_K;
+    float64 wet_bulb_K;
+    float64 dew_point_K;
+    float64 relative_humidity_0_1;
+    float64 humidity_ratio_kg_kgda;
+    float64 specific_enthalpy_J_kgda;
+}
+
+$struct: CyclePerformanceReport {
+    ThermodynamicCycleType cycle_type;
+    float64 thermal_efficiency_eta;
+    float64 net_specific_work_J_kg;
+    float64 back_work_ratio;
+    float64 exergy_destruction_J_kg;
+}
+
+$cls: "PowerCycleAndEosSolver" {
+    $mtd: "peng_robinson_pressure_Pa"(float64 T_K, float64 v_m3_mol, &FluidCriticalProps fluid) -> Result[float64, ThermodynamicsError];
+    $mtd: "peng_robinson_compressibility_Z"(float64 T_K, float64 P_Pa, &FluidCriticalProps fluid) -> Arr[float64:3];
+    $mtd: "otto_cycle_efficiency"(float64 compression_ratio_r, float64 gamma_cp_cv) -> float64;
+    $mtd: "diesel_cycle_efficiency"(float64 compression_ratio_r, float64 cutoff_ratio_rc, float64 gamma_cp_cv) -> float64;
+    $mtd: "brayton_cycle_analyze"(float64 t_inlet_K, float64 t_turbine_max_K, float64 pressure_ratio_rp, float64 eta_comp <- 0.88, float64 eta_turb <- 0.92) -> Result[CyclePerformanceReport, ThermodynamicsError];
+    $mtd: "psychrometric_chart_point"(float64 dry_bulb_K, float64 rel_humidity_0_1, float64 p_atm_Pa <- 101325.0) -> PsychrometricState;
+    $mtd: "exergy_flow_specific_J_kg"(float64 h_J_kg, float64 s_J_kgK, float64 h0_dead_J_kg, float64 s0_dead_J_kgK, float64 T0_dead_K <- 298.15) -> float64;
+}
+
+$cls: "StatisticalPartitionEngine" {
+    $mtd: "canonical_partition_Z"(&$arr[float64] energy_levels_J, &$arr[u64] degeneracies_g, float64 T_K) -> float64;
+    $mtd: "helmholtz_free_energy_from_Z"(float64 Z_partition, float64 T_K) -> float64;
+    $mtd: "debye_heat_capacity_molar"(float64 T_K, float64 debye_temp_thetaD_K) -> float64;
+}
+```
+
+---
+
+# 3. THERMODYNAMIC CYCLE PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_thermo_reservoir_uninitialized {
+    u64 cycle_id;
+}
+
+$struct: $state_thermo_isentropic_compression {
+    float64 p_in_Pa;
+    float64 p_out_Pa;
+    float64 work_in_J_kg;
+}
+
+$struct: $state_thermo_isobaric_heat_addition {
+    float64 t_combustor_out_K;
+    float64 heat_in_qH_J_kg;
+}
+
+$struct: $state_thermo_isentropic_expansion {
+    float64 t_turbine_out_K;
+    float64 work_out_J_kg;
+}
+
+$struct: $state_thermo_isochoric_heat_rejection {
+    float64 heat_rejected_qL_J_kg;
+    float64 entropy_gen_J_kgK;
+}
+
+$struct: $state_thermo_equilibrium_converged {
+    CyclePerformanceReport report;
+}
+
+$struct: $state_thermo_second_law_violation {
+    ThermodynamicsError error_code;
+    float64 invalid_entropy_gen;
+}
+
+$stmac: ThermodynamicCycleStateMachine {
+    $states: {
+        $state_thermo_reservoir_uninitialized,
+        $state_thermo_isentropic_compression,
+        $state_thermo_isobaric_heat_addition,
+        $state_thermo_isentropic_expansion,
+        $state_thermo_isochoric_heat_rejection,
+        $state_thermo_equilibrium_converged,
+        $state_thermo_second_law_violation
+    };
+    $initial: $state_thermo_reservoir_uninitialized;
+    $terminal: { $state_thermo_equilibrium_converged, $state_thermo_second_law_violation };
+
+    $trans: $state_thermo_reservoir_uninitialized -> $state_thermo_isentropic_compression : "induct_working_fluid_state_1";
+    $trans: $state_thermo_isentropic_compression -> $state_thermo_isobaric_heat_addition : "compress_state_1_to_2s";
+    $trans: $state_thermo_isobaric_heat_addition -> $state_thermo_isentropic_expansion : "combust_isobaric_state_2_to_3";
+    $trans: $state_thermo_isentropic_expansion -> $state_thermo_isochoric_heat_rejection : "expand_turbine_state_3_to_4s";
+    $trans: $state_thermo_isochoric_heat_rejection -> $state_thermo_second_law_violation : "clausius_inequality_violated";
+    $trans: $state_thermo_isochoric_heat_rejection -> $state_thermo_equilibrium_converged : "close_cycle_and_verify_exergy";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "simulate_rankine_brayton_cycle"(float64 t_min_K, float64 t_max_K, float64 rp) -> Result[CyclePerformanceReport, ThermodynamicsError] {
+    $if (t_min_K <= 0.0 || t_max_K <= t_min_K) {
+        $ret Err(ThermodynamicsError::NegativeAbsoluteTemperature);
+    }
+    $ret PowerCycleAndEosSolver::brayton_cycle_analyze(t_min_K, t_max_K, rp, 0.88, 0.92);
+}
+```
+
+---
+
+# 4. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    ThermodynamicsAndHeat, PowerCycleAndEosSolver, StatisticalPartitionEngine
+} $from "$std::science::thermodynamics";
+
+$fn: "entry_thermodynamics_demo"() -> i32 {
+    # 1. Gas-turbine Brayton cycle with pressure ratio 18:1 and T_max = 1650 K
+    CyclePerformanceReport brayton <- PowerCycleAndEosSolver::brayton_cycle_analyze(300.0, 1650.0, 18.0, 0.89, 0.93).unwrap();
+
+    # 2. Debye molar heat capacity of diamond (Theta_D = 2230 K) at room temperature
+    float64 cv_diamond <- StatisticalPartitionEngine::debye_heat_capacity_molar(298.15, 2230.0);
+
+    # 3. 1D transient heat conduction over 128 spatial nodes
+    $arr[float64] T_profile <- ThermodynamicsAndHeat::solve_heat_equation_1d([400.0, 350.0, 300.0, 300.0], 1.11e-4, 0.01, 0.1, 100u);
+    $ret 0;
+}
+```

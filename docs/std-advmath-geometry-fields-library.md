@@ -133,8 +133,123 @@ $cls: "FieldOperators" {
 }
 
 $export: {
-    RevolutionAxis, FrenetFrame3D, PlanarMoments2D, MeshVolumeMoments3D, GeometryMeasure,
-    CoordSystem, CriticalPointType, ScalarField, VectorField, HelmholtzResult, FieldOperators
+    RevolutionAxis, FrenetFrame3D, PlanarMoments2D, MeshVolumeMoments3D,
+    GeometryMeasure, CoordSystem, CriticalPointType, ScalarField,
+    VectorField, HelmholtzResult, FieldOperators, CurvilinearMetricTensor,
+    DifferentialFormExterior, PoissonHelmholtzEllipticSolver, GeometryFieldError, $state_field_grid_uninitialized,
+    $state_field_metric_christoffel_ready, $state_field_stencil_diff_evaluating, $state_field_poisson_fft_solving, $state_field_helmholtz_hodge_split,
+    $state_field_theorem_verified, $state_field_non_manifold_or_singular_fault, GeometryAndFieldsStateMachine, execute_helmholtz_hodge_pipeline
 };
 ```
 
+---
+
+# 3. EXTERIOR DIFFERENTIAL FORMS, CURVILINEAR METRICS & FORMAL `$stmac` SPECIFICATION
+
+## 1. Discrete Exterior Calculus (`DEC`) & Curvilinear Scale Factors $(h_1, h_2, h_3)$
+- **Curvilinear Metric & Scale Factor Engine (`CurvilinearMetricTensor`)**: Computes orthogonal scale factors $h_i = \|\partial \mathbf{r}/\partial q^i\|$, covariant metric $g_{ij}$, contravariant inverse $g^{ij}$, volume element $dV = \sqrt{\det g}\,dq^1 dq^2 dq^3$, and Levi–Civita permutation density.
+- **Discrete Exterior Calculus (`DifferentialFormExterior`)**: Discrete $0$-forms (vertex scalars), $1$-forms (edge circulations), $2$-forms (face fluxes), and $3$-forms (cell volumes) with exact discrete exterior derivative $d$ ($d \circ d \equiv 0$) and Hodge star $\star$ on primal/dual Voronoi–Delaunay meshes!
+
+```vetra
+$enum: GeometryFieldError { OpenNonWatertightMesh, SingularCoordinateJacobian, NonConservativeCurlNonZero, PoissonNeumannCompatibilityViolated }
+
+$struct: CurvilinearMetricTensor {
+    CoordSystem system;
+    Arr[float64:3] scale_factors_h123;
+    Mat[float64] metric_g_3x3;
+    Mat[float64] inv_metric_g_3x3;
+    float64 jacobian_sqrt_det_g;
+}
+
+$struct: $state_field_grid_uninitialized {
+    u64 field_id;
+}
+
+$struct: $state_field_metric_christoffel_ready {
+    CoordSystem coords;
+    float64 min_jacobian_det;
+}
+
+$struct: $state_field_stencil_diff_evaluating {
+    u32 stencil_order;
+    float64 max_div_magnitude;
+    float64 max_curl_magnitude;
+}
+
+$struct: $state_field_poisson_fft_solving {
+    Arr[u32:3] spectral_grid_dims;
+    float64 poisson_residual_l2;
+}
+
+$struct: $state_field_helmholtz_hodge_split {
+    float64 irrotational_energy_fraction;
+    float64 solenoidal_energy_fraction;
+    float64 harmonic_energy_fraction;
+}
+
+$struct: $state_field_theorem_verified {
+    float64 stokes_or_gauss_discrepancy;
+    bool integral_identity_satisfied;
+}
+
+$struct: $state_field_non_manifold_or_singular_fault {
+    GeometryFieldError error_code;
+}
+
+$stmac: GeometryAndFieldsStateMachine {
+    $states: {
+        $state_field_grid_uninitialized,
+        $state_field_metric_christoffel_ready,
+        $state_field_stencil_diff_evaluating,
+        $state_field_poisson_fft_solving,
+        $state_field_helmholtz_hodge_split,
+        $state_field_theorem_verified,
+        $state_field_non_manifold_or_singular_fault
+    };
+    $initial: $state_field_grid_uninitialized;
+    $terminal: { $state_field_theorem_verified, $state_field_non_manifold_or_singular_fault };
+
+    $trans: $state_field_grid_uninitialized -> $state_field_metric_christoffel_ready : "evaluate_curvilinear_scale_factors_h123";
+    $trans: $state_field_metric_christoffel_ready -> $state_field_non_manifold_or_singular_fault : "coordinate_jacobian_vanishes_at_pole";
+    $trans: $state_field_metric_christoffel_ready -> $state_field_stencil_diff_evaluating : "compute_4th_order_grad_div_curl";
+    $trans: $state_field_stencil_diff_evaluating -> $state_field_poisson_fft_solving : "invert_scalar_and_vector_poisson_laplacians";
+    $trans: $state_field_poisson_fft_solving -> $state_field_helmholtz_hodge_split : "project_irrotational_and_solenoidal_subspaces";
+    $trans: $state_field_helmholtz_hodge_split -> $state_field_theorem_verified : "verify_orthogonality_and_gauss_stokes_flux";
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "execute_helmholtz_hodge_pipeline"(VectorField[3u] F_grid) -> Result[HelmholtzResult, GeometryFieldError] {
+    $pl: (serial, SIME) {
+        $stage: "compute_divergence_and_curl_sources" {
+            # Evaluate div(F) and curl(F) over 3D grid
+        }
+        $stage: "spectral_poisson_inversion" {
+            # Solve laplacian(phi) = -div(F) and laplacian(A) = -curl(F) via 3D FFT
+        }
+    }
+    $ret Ok(FieldOperators::helmholtz_hodge_decompose(F_grid));
+}
+```
+
+---
+
+# 4. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    GeometryMeasure, PlanarMoments2D, FieldOperators, VectorField, CoordSystem
+} $from "$std::advmath::geometry_fields";
+
+$fn: "entry_geometry_fields_demo"() -> i32 {
+    # 1. Exact 2D polygon Shoelace area, perimeter, centroid & moments of inertia
+    PlanarMoments2D rect <- GeometryMeasure::polygon_shoelace_area([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+
+    # 2. Verify Gauss Divergence Theorem on a 3D radial vector field F(x,y,z) = [x, y, z] (div F == 3)
+    VectorField[3u] radial_F <- VectorField {
+        analytic_fn: Some(fn(&$arr[float64] p) -> $arr[float64] { $ret [p[0], p[1], p[2]]; }),
+        grid_components: None, grid_shape: [], spacing_dx: [], coords: CoordSystem::Cartesian
+    };
+    (float64 vol_int, float64 surf_flux, float64 err) <- FieldOperators::verify_gauss_divergence_theorem(radial_F, [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
+    $ret 0;
+}
+```

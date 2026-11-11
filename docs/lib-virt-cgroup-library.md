@@ -122,6 +122,12 @@ $struct: $state_cg_oom_terminating {
     $field: oom_timestamp: $u64;
 }
 
+$struct: $state_cg_frozen_suspended {
+    $field: cgroup_path: $str;
+    $field: frozen_tasks_count: $u32;
+    $field: freeze_timestamp: $u64;
+}
+
 $stmac: cgroup_resource_enforcement_fsm {
     $initial: $state_cg_node_created;
 
@@ -243,7 +249,8 @@ $export: {
         $state_cg_controllers_bound,
         $state_cg_limits_active,
         $state_cg_soft_throttling,
-        $state_cg_oom_terminating
+        $state_cg_oom_terminating,
+        $state_cg_frozen_suspended
     },
     $stmac: {
         cgroup_resource_enforcement_fsm
@@ -251,5 +258,23 @@ $export: {
     $class: {
         CgroupV2Manager
     }
+}
+````
+
+---
+
+## 6. Pipelined Resource Telemetry & Runnable Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.cgroup" get {
+    "CgroupV2Manager", "CgroupLimitConfig"
+}
+
+$fn: enforce_vm_slice_quota(vm_pid: $u32) -> $bool {
+    $let mut cg = CgroupV2Manager::new("vetra_vm_slice_01");
+    cg.create_cgroup();
+    cg.attach_process(vm_pid);
+    $let mem_stats = cg.query_memory_usage();
+    $return mem_stats.oom_kill_count == 0;
 }
 ````

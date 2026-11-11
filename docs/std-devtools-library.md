@@ -250,15 +250,11 @@ $stmac: ($name <- "devtools_workbench_fsm"; $model <- deterministic-finite-autom
 }
 
 $export: {
-    Severity, SourceSpan, CodeFix, Diagnostic, WatchEventKind, FileWatchEvent,
-    FileWatcher, TelemetryChannelKind, TelemetryFrame, TelemetryStream,
-    devtools_workbench_fsm,
-    $std::devtools::webui,
-    $std::devtools::tui,
-    $std::devtools::cli,
-    $std::devtools::firmware,
-    $std::devtools::sysdev,
-    $std::devtools::gui
+    Severity, SourceSpan, CodeFix, Diagnostic,
+    WatchEventKind, FileWatchEvent, FileWatcher, TelemetryChannelKind,
+    TelemetryFrame, TelemetryStream, devtools_workbench_fsm, $std::devtools::webui,
+    $std::devtools::tui, $std::devtools::cli, $std::devtools::firmware, $std::devtools::sysdev,
+    $std::devtools::gui, LspDiagnosticBridge, SarifReportAggregator, WorkbenchBuildGraph
 };
 ```
 
@@ -364,3 +360,22 @@ $test: "checkout_dialog_visual_and_a11y_regression" {
 }
 ```
 
+---
+
+# 5. INCREMENTAL CONTENT-ADDRESSED BUILD GRAPH & LSP DIAGNOSTIC BRIDGE (`$std::devtools::core`)
+
+```vetra
+$class: "WorkbenchBuildGraph" {
+    $fn:"new"(string cache_dir) -> WorkbenchBuildGraph;
+    $fn:"compute_blake3_input_digest"(&$self, $list<string> source_files) -> string;
+    $fn:"execute_topological_parallel"(&mut $self, u16 max_workers) -> Result<u32, $list<Diagnostic>>;
+}
+
+$class: "LspDiagnosticBridge" {
+    $fn:"publish_diagnostics_jsonrpc"(string file_uri, &$list<Diagnostic> diags) -> string;
+}
+
+$class: "SarifReportAggregator" {
+    $fn:"merge_runs"(&$list<$list<Diagnostic>> tool_runs) -> string;
+}
+```

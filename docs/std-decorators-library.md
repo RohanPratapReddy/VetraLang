@@ -536,7 +536,7 @@ $fn:"run_workload"(Arr[Packet:2048] pkts) {
 
 # 10. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-decorators-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-decorators-library.md) conforming to the 22-category `$export` taxonomy (available under `$default` via `at $env:$path::$default <- "std.decorators" get .`):
+Public APIs exported by [`std-decorators-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-decorators-library.md) conforming to the 22-category `$export` taxonomy (available under `$default` via `at $env:$path::$default <- "std.decorators" get .`):
 
 ```vetra
 $export: {
@@ -612,7 +612,13 @@ $export: {
 
 ---
 
-# 11. ZERO-COST LOWERING, BORROW SAFETY & VERIFICATION GUARANTEES
+# 11. ZERO-COST LOWERING, BORROW SAFETY & DIAGNOSTIC GUARANTEES
+
+| Diagnostic Code | Condition | Compiler Resolution |
+| :--- | :--- | :--- |
+| `E_DEC_TARGET_MISMATCH` | `$@` applied to construct outside declared `for [...]` scope | Rejected at AST expansion with valid target scope hint |
+| `E_DEC_BORROW_CONFLICT` | `$before`/`$after` hook aliases mutable borrow held by `$proceed` | Caught by post-expansion `$borrow_checker` pass |
+| `E_DEC_STMAC_INVALID` | State machine decorator references non-`$struct` state | Enforces strict `$struct: $state_*` invariant |
 
 - **Zero Runtime Closure Overhead**: In `release` and `realtime` profiles, `pl_decorator_lowering_4stage` evaluates static `$dec` parameters at compile time and inlines `$before`/`$after`/`$around` hooks directly into target SSA IR—producing machine code identical to hand-written inline logic.
 - **Post-Expansion Borrow Safety**: Because `$borrow_checker` runs *after* `$@` expansion and `$mix_fields`/`$wrap_container` injections, custom decorators can never introduce use-after-move bugs, unaligned structs, or cross-hyperthread data races.

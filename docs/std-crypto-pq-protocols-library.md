@@ -124,3 +124,27 @@ $test: "crypto_pq_mlkem_mldsa_smoke" {
 }
 ```
 
+---
+
+# 4. PQXDH / SPQR POST-QUANTUM RATCHET STATES & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_dr_pq_kem_rekey {
+    u32 pq_epoch;
+    $buf[u8, 1088]: mlkem768_ratchet_ct;
+}
+
+$struct: $state_dr_tamper_rejected {
+    u32 failed_message_num;
+    string error_reason;
+}
+
+$export: {
+    MlKemLevel, MlDsaLevel, SlhDsaParam, MlKem, MlDsa, SlhDsa,
+    HybridPk, HybridSk, HybridCt, X25519MlKem768, RsaPssOaep,
+    X509CertSpec, X509CertTool, NoisePattern, NoiseHandshake,
+    DoubleRatchetSession, AgeFileVault, double_ratchet_fsm,
+    $state_dr_init, $state_dr_send_ratchet, $state_dr_recv_ratchet,
+    $state_dr_dh_step, $state_dr_pq_kem_rekey, $state_dr_tamper_rejected
+};
+```

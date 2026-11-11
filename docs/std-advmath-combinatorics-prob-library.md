@@ -95,8 +95,118 @@ $cls: "ProbabilitySuite" {
 }
 
 $export: {
-    Combinatorics, Distribution, BetaDist, NormalDist, BinomialDist, PoissonDist,
-    BayesUpdater, MarkovChain, ProbabilitySuite
+    Combinatorics, Distribution, BetaDist, NormalDist,
+    BinomialDist, PoissonDist, BayesUpdater, MarkovChain,
+    ProbabilitySuite, CopulaModel, McmcSamplerMethod, HypothesisTestReport,
+    HiddenMarkovModel, CombinatoricsProbError, $state_prob_model_uninitialized, $state_prob_combinatorial_enumerating,
+    $state_prob_bayesian_conjugate_updating, $state_prob_mcmc_hmc_leapfrog, $state_prob_markov_ergodic_power, $state_prob_posterior_converged,
+    $state_prob_improper_distribution_fault, ProbabilityAndMcmcStateMachine, execute_nuts_hmc_posterior_pipeline
 };
 ```
 
+---
+
+# 3. HAMILTONIAN MONTE CARLO (`NUTS`), COPULAS, HYPOTHESIS TESTS & FORMAL `$stmac` SPECIFICATION
+
+## 1. No-U-Turn Sampler (`NUTS` / `HMC`), Copulas & Frequentist/Bayesian Hypothesis Testing
+- **Hamiltonian Monte Carlo (`NUTS`) & Sequential Monte Carlo (`SMC`)**: Uses `RevTape` reverse-mode automatic differentiation gradients $\nabla_\theta \ln p(\theta | \mathcal{D})$ with symplectic leapfrog integration and Gelman–Rubin $\hat{R}$ / Effective Sample Size (`ESS`) diagnostics!
+- **Copulas (`CopulaModel`) & Hypothesis Testing (`HypothesisTestReport`)**: Gaussian, Student-$t$, Clayton, Gumbel, and Frank copulas (Sklar's theorem); Welch's $t$-test, Mann–Whitney $U$, Kolmogorov–Smirnov two-sample test, Pearson $\chi^2$, and Shapiro–Wilk normality test.
+
+```vetra
+$enum: McmcSamplerMethod      { MetropolisHastings, SliceSampler, HamiltonianHMC, NoUTurnNuts, AffineInvariantEnsemble }
+$enum: CopulaFamily           { GaussianCopula, StudentTCopula, ClaytonArchimedean, GumbelArchimedean, FrankArchimedean }
+$enum: CombinatoricsProbError { NegativeProbabilityOrUnnormalized,FactorialOverflowU128, NonStochasticTransitionRow, McmcDivergentEnergyTransition }
+
+$struct: HypothesisTestReport {
+    float64 test_statistic;
+    float64 p_value;
+    float64 degrees_of_freedom;
+    Arr[float64:2] confidence_interval_95;
+    bool reject_null_at_0_05;
+}
+
+$struct: McmcChainSummary {
+    Mat[float64] posterior_draws;           # (num_samples x dim_params)
+    Vec[float64] posterior_mean;
+    Vec[float64] r_hat_gelman_rubin;
+    Vec[float64] effective_sample_size_ess;
+    u32 divergent_transitions;
+}
+
+$cls: "StatisticalInferenceEngine" {
+    $mtd: "sample_mcmc_nuts"(Fn[float64(&$arr[float64])] log_posterior_fn, &$arr[float64] theta_init, u32 num_draws <- 2000u, u32 warmup <- 1000u) -> Result[McmcChainSummary, CombinatoricsProbError];
+    $mtd: "welch_t_test"(&$arr[float64] sample_a, &$arr[float64] sample_b) -> HypothesisTestReport;
+    $mtd: "kolmogorov_smirnov_test"(&$arr[float64] sample, &Distribution ref_dist) -> HypothesisTestReport;
+}
+```
+
+---
+
+# 4. BAYESIAN & MCMC SAMPLING PIPELINE (`$stmac`)
+
+```vetra
+$struct: $state_prob_model_uninitialized {
+    u64 session_id;
+}
+
+$struct: $state_prob_combinatorial_enumerating {
+    u128 current_lex_rank;
+    u128 total_cardinality;
+}
+
+$struct: $state_prob_bayesian_conjugate_updating {
+    u64 observations_assimilated;
+    float64 log_marginal_evidence;
+}
+
+$struct: $state_prob_mcmc_hmc_leapfrog {
+    u32 chain_draw_idx;
+    u32 tree_depth;
+    float64 step_size_eps;
+    float64 hamiltonian_delta_H;
+}
+
+$struct: $state_prob_markov_ergodic_power {
+    u64 power_iteration;
+    float64 spectral_gap_1_minus_lambda2;
+}
+
+$struct: $state_prob_posterior_converged {
+    float64 max_r_hat;
+    float64 min_ess;
+    float64 posterior_entropy_bits;
+}
+
+$struct: $state_prob_improper_distribution_fault {
+    CombinatoricsProbError error_code;
+}
+
+$stmac: ProbabilityAndMcmcStateMachine {
+    $states: {
+        $state_prob_model_uninitialized,
+        $state_prob_combinatorial_enumerating,
+        $state_prob_bayesian_conjugate_updating,
+        $state_prob_mcmc_hmc_leapfrog,
+        $state_prob_markov_ergodic_power,
+        $state_prob_posterior_converged,
+        $state_prob_improper_distribution_fault
+    };
+    $initial: $state_prob_model_uninitialized;
+    $terminal: { $state_prob_posterior_converged, $state_prob_improper_distribution_fault };
+
+    $trans: $state_prob_model_uninitialized -> $state_prob_improper_distribution_fault : "probabilities_negative_or_sum_not_unity";
+    $trans: $state_prob_model_uninitialized -> $state_prob_combinatorial_enumerating : "init_steinhaus_johnson_trotter_or_lucas";
+    $trans: $state_prob_combinatorial_enumerating -> $state_prob_posterior_converged : "enumeration_or_exact_count_completed";
+    $trans: $state_prob_model_uninitialized -> $state_prob_bayesian_conjugate_updating : "apply_exact_conjugate_prior_update";
+    $trans: $state_prob_bayesian_conjugate_updating -> $state_prob_posterior_converged : "posterior_hyperparameters_updated";
+    $trans: $state_prob_model_uninitialized -> $state_prob_mcmc_hmc_leapfrog : "warmup_dual_averaging_mass_matrix";
+    $trans: $state_prob_mcmc_hmc_leapfrog -> $state_prob_posterior_converged : "r_hat_below_1_01_and_ess_sufficient";
+    $trans: $state_prob_model_uninitialized -> $state_prob_markov_ergodic_power : "solve_stationary_left_eigenvector_pi";
+    $trans: $state_prob_markov_ergodic_power -> $state_prob_posterior_converged : "ergodic_stationary_distribution_converged";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_nuts_hmc_posterior_pipeline"(Fn[float64(&$arr[float64])] log_prob, &$arr[float64] init_theta) -> Result[McmcChainSummary, CombinatoricsProbError] {
+    $ret StatisticalInferenceEngine::sample_mcmc_nuts(log_prob, init_theta, 1000u, 500u);
+}
+```

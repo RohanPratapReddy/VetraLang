@@ -331,7 +331,18 @@ $stmac: ($name <- "regex_search_lifecycle_fsm"; $model <- "regular-expressions")
 
 ---
 
-# 10. EXPORT DECLARATIONS ($export)
+# 10. HARDWARE SIMD LITERAL PREFIX & D-FSA PIPELINE ($pl)
+
+```vetra
+$pl: ($name <- "regex_simd_dfsa_pipeline"; $pipelining <- "parallel"; $parallelism <- "SIME") {
+    $stage: "avx512_prefix_filter" { $pico_routine: "scan_literal_candidates_64b"() -> void {} }
+    $stage: "dfsa_state_walk"      { $micro_routine: "advance_dfsa_transition_table"() -> void {} }
+}
+```
+
+---
+
+# 11. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
 
@@ -374,13 +385,16 @@ $export: {
     };
     $stmac: {
         regex_search_lifecycle_fsm
+    };
+    $pl: {
+        regex_simd_dfsa_pipeline
     }
 }
 ```
 
 ---
 
-# 11. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLES
+# 12. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLES
 
 ## 1. Python-Style Named Capture Groups & Callback Substitutions
 ```vetra

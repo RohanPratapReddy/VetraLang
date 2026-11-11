@@ -126,3 +126,30 @@ $test: "workers_singleflight_cache_and_test_client" {
 }
 ```
 
+---
+
+# 5. DISTRIBUTED OUTBOX RELAY PIPELINE & UNIFIED `$export` MANIFEST
+
+```vetra
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "relay_transactional_outbox_pipeline"(u32 batch_size, $fn(string, string) -> Result<void, string> publish_fn) -> Result<u32, string> {
+    $pl: (serial, SISE) {
+        $stage: "claim_pending_outbox_rows_skip_locked" {
+            # SELECT ... FOR UPDATE SKIP LOCKED batch of uncommitted relay events
+        }
+        $stage: "publish_and_mark_delivered" {
+            # Publish with idempotency key and mark delivered_at timestamp
+        }
+    }
+    $ret TransactionalOutbox::relay_pending_batch(batch_size, publish_fn);
+}
+
+$export: {
+    QueueBrokerKind, RetryPolicy, TaskQueue, CronScheduler,
+    TransactionalOutbox, SingleflightCache, SearchHit, Bm25SearchIndex,
+    EmailComposer, BackendTestClient, OtelTelemetry, workflow_execution_fsm,
+    $state_wf_scheduled, $state_wf_running, $state_wf_sleeping,
+    $state_wf_retrying, $state_wf_completed, $state_wf_dlq_failed,
+    relay_transactional_outbox_pipeline
+};
+```

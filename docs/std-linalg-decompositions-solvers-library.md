@@ -89,9 +89,143 @@ $cls: "MatrixTransformEngine" {
 }
 
 $export: {
-    IterSolverMethod, RrefResult, LinearSystemSolvers,
-    LuResult, QrResult, SchurResult, EigenResult, SvdResult, TransformSE3,
-    Decompositions, MatrixTransformEngine
+    IterSolverMethod, RrefResult, LinearSystemSolvers, LuResult,
+    QrResult, SchurResult, EigenResult, SvdResult,
+    TransformSE3, Decompositions, MatrixTransformEngine, PreconditionerType,
+    PreconditionerSpec, SylvesterLyapunovSolver, RandomizedSketchEngine, DecompositionError,
+    $state_decomp_matrix_unfactored, $state_decomp_pivoting_panel, $state_decomp_householder_reduction, $state_decomp_francis_qr_bulge,
+    $state_decomp_iterative_krylov, $state_decomp_backsubst_solved, $state_decomp_rank_deficient_fault, MatrixDecompositionStateMachine,
+    solve_preconditioned_krylov_pipeline
 };
 ```
 
+---
+
+# 3. PRECONDITIONERS (`ILU`, `AMG`), SYLVESTER / LYAPUNOV MATRIX EQUATIONS & RANDOMIZED SKETCHING (`$std::linalg::decompositions::krylov`)
+
+## 1. Incomplete Factorization / Algebraic Multigrid Preconditioners & Matrix Equations
+- **Preconditioners for Sparse Krylov Solvers (`PreconditionerSpec`)**: Jacobi Diagonal, Symmetric Gauss–Seidel (`SGS`), **Incomplete Cholesky `IC(0)` / `ICT(drop_tol)`**, **Incomplete LU `ILU(0)` / `ILUT(p, \tau)`**, and **Smoothed Aggregation Algebraic Multigrid (`AMG`)** V-cycle and W-cycle hierarchy!
+- **Sylvester, Continuous/Discrete Lyapunov & CARE/DARE Matrix Equations (`SylvesterLyapunovSolver`)**:
+  - **Sylvester Equation**: $A X + X B = C$ solved via Bartels–Stewart Real-Schur reduction in $O(m^3 + n^3)$.
+  - **Continuous Lyapunov**: $A X + X A^T + Q = 0$ and **Discrete Stein/Lyapunov**: $A X A^T - X + Q = 0$.
+  - **Generalized Sylvester**: $A X B^T + C X D^T = E$ via Generalized Schur (`QZ`).
+
+```vetra
+$enum: PreconditionerType { NoneIdentity, JacobiDiagonal, SymmetricSgs, IncompleteCholesky, IlutThreshold, AlgebraicMultigridV }
+$enum: DecompositionError { ZeroPivotEncountered, QrFrancisNoConvergence, NotSymmetricPositiveDefinite, SylvesterCommonEigenvalueSingular }
+
+$struct: PreconditionerSpec {
+    PreconditionerType kind <- PreconditionerType::IlutThreshold;
+    float64 drop_tolerance <- 1e-4;
+    u32 fill_factor_p <- 15u;
+    float64 sor_omega <- 1.25;
+}
+
+$cls: "SylvesterLyapunovSolver" {
+    $mtd: "solve_sylvester"(&Mat[float64] A, &Mat[float64] B, &Mat[float64] C) -> Result[Mat[float64], DecompositionError];
+    $mtd: "solve_lyapunov_continuous"(&Mat[float64] A, &Mat[float64] Q) -> Result[Mat[float64], DecompositionError];
+    $mtd: "solve_lyapunov_discrete"(&Mat[float64] A, &Mat[float64] Q) -> Result[Mat[float64], DecompositionError];
+    $mtd: "cholesky_rank1_update"(&Mat[float64] L_lower, &Vec[float64] v_update, bool downdate <- false) -> Result[Mat[float64], DecompositionError];
+    $mtd: "qr_insert_delete_col"(&Mat[float64] Q, &Mat[float64] R, u64 col_idx, &$opt[Vec[float64]] new_col) -> (Mat[float64] Q_new, Mat[float64] R_new);
+}
+```
+
+---
+
+# 4. HOUSEHOLDER / FRANCIS-QR DECOMPOSITION PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_decomp_matrix_unfactored {
+    u64 rows_m;
+    u64 cols_n;
+}
+
+$struct: $state_decomp_pivoting_panel {
+    u64 panel_col_k;
+    float64 pivot_growth_factor;
+}
+
+$struct: $state_decomp_householder_reduction {
+    u64 reflector_index;
+    float64 subdiagonal_norm;
+}
+
+$struct: $state_decomp_francis_qr_bulge {
+    u32 sweep_iter;
+    u64 deflated_eigenvalues;
+}
+
+$struct: $state_decomp_iterative_krylov {
+    u32 krylov_subspace_dim;
+    float64 rel_residual_norm;
+}
+
+$struct: $state_decomp_backsubst_solved {
+    float64 backward_error_norm;
+    float64 condition_estimate;
+}
+
+$struct: $state_decomp_rank_deficient_fault {
+    DecompositionError error_code;
+    u64 failed_index;
+}
+
+$stmac: MatrixDecompositionStateMachine {
+    $states: {
+        $state_decomp_matrix_unfactored,
+        $state_decomp_pivoting_panel,
+        $state_decomp_householder_reduction,
+        $state_decomp_francis_qr_bulge,
+        $state_decomp_iterative_krylov,
+        $state_decomp_backsubst_solved,
+        $state_decomp_rank_deficient_fault
+    };
+    $initial: $state_decomp_matrix_unfactored;
+    $terminal: { $state_decomp_backsubst_solved, $state_decomp_rank_deficient_fault };
+
+    $trans: $state_decomp_matrix_unfactored -> $state_decomp_pivoting_panel : "begin_blocked_lu_or_rrqr";
+    $trans: $state_decomp_pivoting_panel -> $state_decomp_rank_deficient_fault : "zero_pivot_or_non_spd";
+    $trans: $state_decomp_pivoting_panel -> $state_decomp_backsubst_solved : "triangular_solve_and_iterative_refinement";
+    $trans: $state_decomp_matrix_unfactored -> $state_decomp_householder_reduction : "reduce_to_hessenberg_or_bidiagonal";
+    $trans: $state_decomp_householder_reduction -> $state_decomp_francis_qr_bulge : "chase_implicit_double_shift_bulge";
+    $trans: $state_decomp_francis_qr_bulge -> $state_decomp_backsubst_solved : "schur_or_svd_deflation_complete";
+    $trans: $state_decomp_matrix_unfactored -> $state_decomp_iterative_krylov : "launch_preconditioned_gmres_or_pcg";
+    $trans: $state_decomp_iterative_krylov -> $state_decomp_backsubst_solved : "krylov_residual_converged";
+}
+
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "solve_preconditioned_krylov_pipeline"(&Mat[float64] A, &Vec[float64] b) -> Result[Vec[float64], DecompositionError] {
+    $pl: (serial, SIME) {
+        $stage: "build_ilut_preconditioner" {
+            # Threshold incomplete LU factorization M = L_tilde * U_tilde
+        }
+        $stage: "arnoldi_krylov_projection" {
+            # Modified Gram-Schmidt Arnoldi orthogonalization + Givens plane rotations
+        }
+    }
+    Mat[float64] B_mat <- Mat::from_vec_col(b);
+    Mat[float64] X_sol <- LinearSystemSolvers::solve(A, &B_mat);
+    $ret Ok(X_sol.col(0u));
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    LinearSystemSolvers, Decompositions, SylvesterLyapunovSolver, RrefResult, SvdResult
+} $from "$std::linalg::decompositions";
+
+$fn: "entry_decompositions_demo"() -> i32 {
+    Mat[float64] A <- Mat::from_rows([[4.0, 1.0, -1.0], [1.0, 3.0, 0.0], [-1.0, 0.0, 2.0]]);
+    # 1. Exact Gauss-Jordan RREF & Four Fundamental Subspaces
+    RrefResult rref <- LinearSystemSolvers::gauss_jordan_rref(&A);
+
+    # 2. Full SVD & Moore-Penrose Pseudoinverse
+    SvdResult svd <- Decompositions::svd(&A, true);
+    Mat[float64] A_pinv <- Decompositions::pinv_moore_penrose(&A, 1e-12);
+    $ret 0;
+}
+```

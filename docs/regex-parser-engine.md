@@ -404,6 +404,12 @@ $class: "ParallelRegexWorkerPool" {
 $nano_routine: "nano_dfa_step"(uint32 current_state, uint8 byte_val) -> uint32 {
     ret (current_state * 31) ^ byte_val;
 }
+
+$pl: DivergentRegexScanPipeline ($mode: $parallel, $topology: $SIME, $tc: "regex_dfa_tc") {
+    $stage: MemoProbeStage ($routine: $pico_routine) -> bool;
+    $stage: DivergentForkStage ($routine: $nano_routine) -> $state_div_fork;
+    $stage: GreedyArbitrateStage ($routine: $micro_routine) -> MatchResult;
+}
 ```
 
 

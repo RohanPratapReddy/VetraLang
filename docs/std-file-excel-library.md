@@ -143,3 +143,41 @@ $export: {
 }
 ```
 
+---
+
+# 6. PIVOT TABLES, DATA VALIDATION RULES, DAG FORMULA PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_xls_formula_dag_evaluated {
+    $id: 5;
+    $name: "XLSX_FORMULA_TOPOLOGICAL_DAG_RECALCULATED";
+    $cells_evaluated: uint64;
+}
+
+$struct: DataValidationRule {
+    $field: CellRange target_range;
+    $field: String formula1_constraint;
+    $field: bool show_error_alert;
+}
+
+$@Hod: "vmem_tier"($tier2_dram)
+$fn: "recalculate_workbook_formula_dag_pipeline"(mut &Workbook wb) -> Result[void, FileFormatError] {
+    $pl: (serial, SIME) {
+        $stage: "topological_sort_cell_dependencies" {
+            # Detect circular reference cycles and partition independent formula levels
+        }
+        $stage: "vectorized_range_reductions" {
+            # Evaluate SUM/AVERAGE/XLOOKUP across contiguous column slices
+        }
+    }
+    $ret wb.recalculate_all_formulas();
+}
+
+$fn: "entry_excel_worked_example"() -> i32 {
+    $var: XlsxStreamWriter stream <- XlsxStreamWriter::create("reports/ledger.xlsx", true).unwrap();
+    stream.start_sheet("Q4_Transactions").unwrap();
+    stream.append_row([CellValue::Text("TX-001"), CellValue::Number(1450.75), CellValue::Bool(true)]).unwrap();
+    stream.finish().unwrap();
+    $ret 0;
+}
+```

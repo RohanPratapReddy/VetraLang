@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Iterator & Algorithm Standard Library covering `<iterator>` categories/adaptors/sentinels, `<algorithm>` (non-modifying, modifying, partitioning, sorting, binary search, merge, set, heap, min/max, permutations), `<numeric>` (`accumulate`, `reduce`, `inclusive_scan`/`+++`, `exclusive_scan`, `transform_reduce`, `adjacent_difference`/`---`, `iota`, `gcd`/`/*`, `lcm`/`*/`, `midpoint`), and `<execution>` (`seq`, `unseq`, `par`, `par_unseq` mapped natively to `SISE`, `SIME`, `MIME`, `$par_for`, and `$tc`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: Complements domain graph/spatial algorithms in [`std-algo-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-algo-library.md).
+- **NOTE**: Complements domain graph/spatial algorithms in [`std-algo-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-algo-library.md).
 
 ---
 
@@ -178,6 +178,7 @@ $struct: $state_alg_sequential    { $id: 1; $name: "ALG_SEQUENTIAL_SISE"; }
 $struct: $state_alg_simd_chunked  { $id: 2; $name: "ALG_UNSEQ_SIMD_SIME"; }
 $struct: $state_alg_worker_forked { $id: 3; $name: "ALG_PARALLEL_MIME_FORKED"; $chunk_count: uint32; }
 $struct: $state_alg_tree_joined   { $id: 4; $name: "ALG_REDUCTION_JOINED"; }
+$struct: $state_alg_work_stolen   { $id: 5; $name: "ALG_THIEF_WORK_STOLEN"; }
 
 $stmac: ($name <- "parallel_exec_policy_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_alg_policy_eval;
@@ -190,6 +191,12 @@ $stmac: ($name <- "parallel_exec_policy_fsm"; $model <- "finite-state-machines")
     }
     $transition: ($from <- &$state_alg_policy_eval, $to <- &$state_alg_worker_forked, $guard <- (policy == ExecutionPolicyKind::Parallel || policy == ExecutionPolicyKind::ParallelUnsequenced)) {
         $current_state <- &$state_alg_worker_forked;
+    }
+    $transition: ($from <- &$state_alg_worker_forked, $to <- &$state_alg_work_stolen, $guard <- (idle_worker_stole_chunk == true)) {
+        $current_state <- &$state_alg_work_stolen;
+    }
+    $transition: ($from <- &$state_alg_work_stolen, $to <- &$state_alg_tree_joined, $guard <- (all_chunks_complete == true)) {
+        $current_state <- &$state_alg_tree_joined;
     }
     $transition: ($from <- &$state_alg_worker_forked, $to <- &$state_alg_tree_joined, $guard <- (all_chunks_complete == true)) {
         $current_state <- &$state_alg_tree_joined;
@@ -205,7 +212,7 @@ $stmac: ($name <- "parallel_exec_policy_fsm"; $model <- "finite-state-machines")
 $export: {
     $const: { seq, unseq, par, par_unseq },
     $enum:  { ExecutionPolicyKind },
-    $struct: { InputIteratorTag, OutputIteratorTag, ForwardIteratorTag, BidirectionalIteratorTag, RandomAccessIteratorTag, ContiguousIteratorTag, DefaultSentinel, IteratorTraits, SequencedPolicy, UnsequencedPolicy, ParallelPolicy, ParallelUnsequencedPolicy, $state_alg_policy_eval, $state_alg_sequential, $state_alg_simd_chunked, $state_alg_worker_forked, $state_alg_tree_joined },
+    $struct: { InputIteratorTag, OutputIteratorTag, ForwardIteratorTag, BidirectionalIteratorTag, RandomAccessIteratorTag, ContiguousIteratorTag, DefaultSentinel, IteratorTraits, SequencedPolicy, UnsequencedPolicy, ParallelPolicy, ParallelUnsequencedPolicy, $state_alg_policy_eval, $state_alg_sequential, $state_alg_simd_chunked, $state_alg_worker_forked, $state_alg_tree_joined, $state_alg_work_stolen },
     $obj:   { ReverseIterator, BackInsertIterator, FrontInsertIterator, MoveIterator },
     $fn:    { advance, distance, next, prev, sort, stable_sort, nth_element, find_if, transform, lower_bound, binary_search, make_heap, clamp, iota, reduce, inclusive_scan, exclusive_scan, transform_reduce, gcd, lcm, midpoint },
     $stmac: { parallel_exec_policy_fsm }

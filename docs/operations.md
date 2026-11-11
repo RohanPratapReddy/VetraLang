@@ -1267,3 +1267,49 @@ Every bulk workload explicitly selects its execution mode and pipelining depth:
   3. **Step 3**: Steal from **global `$tc` overflow queue** or peer NUMA node only after local threshold expiry.
 - **Watermark Backpressure**: When queue saturation reaches `$high_watermark` (e.g. `85%`), `$tc` asserts `$stall` on upstream `IF` fetchers and triggers `$autoscale` on `$worker_pool` until depth recedes below `$low_watermark` (e.g. `30%`).
 
+---
+
+## 10. Canonical ALU, Vector SIMD & Pipeline Hazard State Machine (`$stmac`)
+
+All arithmetic, bitwise, matrix-tensor, and pipelined stream operations adhere to the strict Vetra state-struct invariant where every state in `$stmac` is explicitly defined as an individual `$struct: $state_*`:
+
+```vetra
+# Explicit State Struct Definitions (1 $struct: $state_* per state)
+$struct: $state_op_fetched     { $opcode: u16; $src1_reg: u8; $src2_reg: u8; $dst_reg: u8; }
+$struct: $state_op_decoded     { $alu_port: u8; $simd_width: u16; $saturating: bool; }
+$struct: $state_op_executing   { $active_lanes: m16; $latency_cycles: u8; }
+$struct: $state_op_forwarding  { $bypass_tag: u16; $forwarded_val: u64; }
+$struct: $state_op_stalled     { $raw_dep_reg: u8; $stall_ticks: u16; }
+$struct: $state_op_committed   { $rob_slot: u16; $flags_nzcv: u8; }
+
+$stmac: $name <- "alu_pipeline_operation_fsm" {
+    $initial: $state_op_fetched;
+    $terminal: $state_op_committed;
+
+    $state: $state_op_fetched {
+        $on: $ev_decode -> $state_op_decoded {
+            $action: { decode_instruction_word(); }
+        }
+    }
+    $state: $state_op_decoded {
+        $on: $ev_issue    -> $state_op_executing { $guard: $alu_port < 8; }
+        $on: $ev_raw_wait -> $state_op_stalled;
+    }
+    $state: $state_op_stalled {
+        $on: $ev_bypass_ready -> $state_op_forwarding;
+        $on: $ev_issue        -> $state_op_executing;
+    }
+    $state: $state_op_forwarding {
+        $on: $ev_issue -> $state_op_executing {
+            $action: { latch_bypass_operand(); }
+        }
+    }
+    $state: $state_op_executing {
+        $on: $ev_Forward -> $state_op_forwarding;
+        $on: $ev_writeback -> $state_op_committed;
+    }
+    $state: $state_op_committed {
+        $entry: { retire_rob_instruction(); }
+    }
+}
+```

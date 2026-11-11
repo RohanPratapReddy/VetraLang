@@ -40,6 +40,15 @@ $class: "XxHash3" {
 }
 ```
 
+## 1B. MurmurHash3 32/128-Bit Non-Cryptographic Hasher (`$std::hash::murmur`)
+Implements the `$std::hash::murmur` sub-namespace promised in Section 1 for bloom filters, distributed partition routing, and hash tables:
+```vetra
+$class: "MurmurHash3" {
+    $fn:"hash32"(&$buf[u8] input, u32 seed) -> u32;
+    $fn:"hash128_x64"(&$buf[u8] input, u32 seed) -> Hash128;
+}
+```
+
 ## 2. Hardware CRC32-C Accelerator (`Crc32c`)
 Executes dedicated single-cycle CPU instructions (`CRC32` on x86/ARM):
 ```vetra
@@ -94,6 +103,23 @@ $class: "HyperLogLog" {
 
 ---
 
+## 4. Count-Min Sketch Heavy-Hitter Frequency Estimator (`$std::hash::sketch`)
+Implements the `CountMinSketch` heavy-hitter frequency estimation matrix promised in Section 1:
+```vetra
+$class: "CountMinSketch" {
+    $field: $buf[u64] counter_matrix;
+    $field: u32 depth_rows;
+    $field: u32 width_cols;
+
+    $fn:"new"(f64 epsilon, f64 delta) -> CountMinSketch;
+    $fn:"add"(&$buf[u8] item, u64 count) -> void;
+    $fn:"estimate_frequency"(&$buf[u8] item) -> u64;
+    $fn:"merge"(&CountMinSketch other) -> Result<void, string>;
+}
+```
+
+---
+
 # 4. FORMAL STATE MACHINE: BLOOM FILTER LIFECYCLE ($stmac)
 
 The allocation, population, and saturation lifecycle of a Bloom filter is modeled by **`bloom_filter_lifecycle_fsm`**.
@@ -131,6 +157,12 @@ $struct: $state_bloom_saturation_warning {
     $desc: "Inserted elements exceeded expected count; false positive rate degraded";
 }
 
+$struct: $state_bloom_cleared_reset {
+    $id: 5;
+    $name: "BLOOM_BITSET_ZERO_RESET";
+    $desc: "Bitset zeroed via SIMD AVX-512 store for next epoch window";
+}
+
 # State machine declaration
 $stmac: ($name <- "bloom_filter_lifecycle_fsm"; $model <- "probabilistic-filter") {
     $current_state: &$state_bloom_uninit;
@@ -154,6 +186,10 @@ $stmac: ($name <- "bloom_filter_lifecycle_fsm"; $model <- "probabilistic-filter"
     $transition: ($from <- &$state_bloom_inserting, $to <- &$state_bloom_saturation_warning, $guard <- (element_count_exceeded == true)) {
         $current_state <- &$state_bloom_saturation_warning;
     }
+
+    $transition: ($from <- &$state_bloom_saturation_warning, $to <- &$state_bloom_cleared_reset, $guard <- (epoch_rotated == true)) {
+        $current_state <- &$state_bloom_cleared_reset;
+    }
 }
 ```
 
@@ -167,10 +203,12 @@ Public APIs conforming to the 22-category taxonomy:
 $export: {
     $obj: {
         XxHash3,
+        MurmurHash3,
         Crc32c,
         BloomFilter,
         CuckooFilter,
-        HyperLogLog
+        HyperLogLog,
+        CountMinSketch
     };
     $struct: {
         Hash128,
@@ -178,7 +216,8 @@ $export: {
         $state_bloom_bitset_allocated,
         $state_bloom_inserting,
         $state_bloom_querying,
-        $state_bloom_saturation_warning
+        $state_bloom_saturation_warning,
+        $state_bloom_cleared_reset
     };
     $stmac: {
         bloom_filter_lifecycle_fsm

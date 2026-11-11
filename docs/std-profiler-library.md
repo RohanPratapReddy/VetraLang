@@ -582,7 +582,7 @@ $fn:"hybrid_matrix_kernel"(Arr[float32:65536] a, Arr[float32:65536] b) -> float3
 
 # 12. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-profiler-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-profiler-library.md) conforming to the 22-category `$export` taxonomy (available globally under `$default` via `at $env:$path::$default <- "std.profiler" get .`):
+Public APIs exported by [`std-profiler-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-profiler-library.md) conforming to the 22-category `$export` taxonomy (available globally under `$default` via `at $env:$path::$default <- "std.profiler" get .`):
 
 ```vetra
 $export: {
@@ -668,7 +668,13 @@ $export: {
 
 ---
 
-# 13. OVERHEAD GUARANTEES, DETERMINISM & SAFETY
+# 13. OVERHEAD GUARANTEES, DETERMINISM & DIAGNOSTIC CODES
+
+| Diagnostic / Event | Trigger Condition | Action |
+| :--- | :--- | :--- |
+| `PROF_SLA_EXCEEDED` | Extrapolated $T(N_{	ext{target}}) > 	ext{SLA}_{	ext{ns}}$ | Emits warning in `ExtrapolationForecast` and CI gate |
+| `PROF_LEAK_DETECTED` | Non-zero `total_leaked_cpu_bytes` or `total_leaked_gpu_vram_bytes` | Dumps callsite stack trace and triggers `$panic` if `fail_on_leak` |
+| `PROF_BUDGET_GUARD` | Sub-sample iteration exceeds adaptive timeout budget | Halts geometric doubling early and fits collected points safely |
 
 - **Sub-3% Instrumentation Overhead**: Hardware PMU counters and thread-local `$tier0_cache` stack-hash tables avoid global locks during timing loops (`TimingStats` reads pure invariant `RDTSC`/`CNTVCT_EL0` outside the inner measurement window when unhooked).
 - **Safe Runaway Complexity Protection**: `AdaptiveTimeBudgeted` guards ensure sub-sampling an accidental $O(2^N)$ or $O(N^3)$ implementation never triggers runaway hang or host OOM.

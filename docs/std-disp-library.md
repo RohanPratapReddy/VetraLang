@@ -382,7 +382,18 @@ $stmac: ($name <- "disp_swapchain_render_fsm"; $model <- "finite-state-machines"
 
 ---
 
-# 8. EXPORT DECLARATIONS ($export)
+# 8. VRR / DIRECT SCANOUT COMPOSITOR PIPELINE ($pl)
+
+```vetra
+$pl: ($name <- "disp_vrr_compositor_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
+    $stage: "damage_rect_cull" { $micro_routine: "compute_dirty_tile_mask"() -> void {} }
+    $stage: "drm_atomic_flip"  { $nano_routine: "submit_kms_vrr_pageflip"() -> void {} }
+}
+```
+
+---
+
+# 9. EXPORT DECLARATIONS ($export)
 
 The public interface of `$std::disp` conforms strictly to Vetra's 22-category taxonomy:
 
@@ -432,13 +443,16 @@ $export: {
     };
     $stmac: {
         disp_swapchain_render_fsm
+    };
+    $pl: {
+        disp_vrr_compositor_pipeline
     }
 }
 ```
 
 ---
 
-# 9. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLE
+# 10. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLE
 
 The following application illustrates creating a window, configuring a low-latency Mailbox swapchain, and rendering anti-aliased vector graphics and typography at display refresh rate:
 

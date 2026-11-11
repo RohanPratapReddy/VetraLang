@@ -69,6 +69,150 @@ $cls: "AnalyticalMechanics" {
     $mtd: "poisson_bracket"(Fn[float64(&$arr[float64], &$arr[float64])] f_qp, Fn[float64(&$arr[float64], &$arr[float64])] g_qp, &$arr[float64] q, &$arr[float64] p) -> float64;
 }
 
-$export: { SuvatResult, KinematicState3D, KinematicsEngine, RotationalMechanics, AnalyticalMechanics };
+$export: {
+    SuvatResult, KinematicState3D, KinematicsEngine, RotationalMechanics,
+    AnalyticalMechanics, SymplecticIntegratorType, ContinuumElasticityTensor, NavierStokesSimConfig,
+    AerodynamicPolar, FractureMechanicsSpec, MechanicsError, $state_mech_system_uninitialized,
+    $state_mech_kinematics_assembled, $state_mech_symplectic_verlet_step, $state_mech_constraint_projection, $state_mech_contact_impulse_resolve,
+    $state_mech_energy_conserved_steady, $state_mech_singular_mass_fault, MultibodyDynamicsStateMachine, step_symplectic_multibody_pipeline
+};
 ```
 
+---
+
+# 3. CONTINUUM ELASTICITY, FRACTURE MECHANICS & COMPRESSIBLE AERODYNAMICS (`$std::science::mechanics::continuum`)
+
+## 1. Cauchy Stress, 3D Mohr's Circle, Von Mises Yield & Compressible Gas Dynamics
+- **3D Continuum Elasticity & Plasticity (`ContinuumElasticityTensor`)**: $3\times 3$ symmetric Cauchy stress tensor $\boldsymbol{\sigma}$, Green–Lagrange finite strain $\mathbf{E} = \frac{1}{2}(\mathbf{F}^T\mathbf{F} - \mathbf{I})$, Voigt $6\times 6$ anisotropic stiffness matrix $\mathbf{C}$, principal stresses $(\sigma_1 \ge \sigma_2 \ge \sigma_3)$, **Von Mises equivalent stress** $\sigma_v = \sqrt{\frac{3}{2} \mathbf{s}:\mathbf{s}}$, Tresca maximum shear, and Linear Elastic Fracture Mechanics (`LEFM` stress intensity factor $K_{\text{IC}} = Y \sigma \sqrt{\pi a}$, Paris fatigue crack growth $da/dN = C (\Delta K)^m$).
+- **Compressible Isentropic Flow, Normal/Oblique Shocks & Prandtl–Meyer Expansion**: Mach number $M$, stagnation pressure/temperature ratios ($P_0/P, T_0/T$), **Rankine–Hugoniot normal shock jump relations**, $\theta\text{–}\beta\text{–}M$ oblique shock equation, and Kutta–Joukowski airfoil circulation lift $L' = \rho_\infty V_\infty \Gamma$.
+- **Symplectic Hamiltonian & Multibody Constraint Integrators**: Störmer–Verlet, Ruth–Forest 4th-order symplectic, and Gauss–Legendre implicit Runge–Kutta preserving phase-space volume and bounding long-term Hamiltonian energy drift!
+
+```vetra
+$enum: SymplecticIntegratorType { VelocityVerlet2, ForestRuth4, Yoshida6, ImplicitMidpointSymplectic }
+$enum: MechanicsError           { SingularInertiaMatrix,SubsonicShockDetachment, VonMisesPlasticCollapse, ConstraintJacobianRankDeficient }
+
+$struct: ContinuumStressState {
+    Mat[float64] cauchy_stress_3x3;
+    Arr[float64:3] principal_stresses;      # sigma_1 >= sigma_2 >= sigma_3
+    float64 hydrostatic_pressure_Pa;
+    float64 von_mises_stress_Pa;
+    float64 max_shear_tresca_Pa;
+    float64 safety_factor_yield;
+}
+
+$struct: NormalShockRelations {
+    float64 mach_upstream_M1;
+    float64 mach_downstream_M2;
+    float64 pressure_ratio_p2_p1;
+    float64 density_ratio_rho2_rho1;
+    float64 temperature_ratio_T2_T1;
+    float64 stagnation_pressure_ratio_p02_p01;
+}
+
+$cls: "ContinuumAndCompressibleSolver" {
+    $mtd: "analyze_cauchy_stress_3d"(&Mat[float64] sigma_3x3, float64 yield_strength_Pa) -> ContinuumStressState;
+    $mtd: "isotropic_lamé_moduli"(float64 youngs_E_Pa, float64 poisson_nu) -> (float64 shear_G_Pa, float64 bulk_K_Pa, float64 lame_lambda_Pa);
+    $mtd: "fracture_stress_intensity_KI"(float64 applied_sigma_Pa, float64 crack_half_len_a_m, float64 geom_factor_Y <- 1.0) -> float64;
+    $mtd: "normal_shock_jump"(float64 mach_M1, float64 gamma <- 1.4) -> Result[NormalShockRelations, MechanicsError];
+    $mtd: "isentropic_flow_ratios"(float64 mach_M, float64 gamma <- 1.4) -> (float64 T0_T, float64 P0_P, float64 rho0_rho, float64 area_A_Astar);
+    $mtd: "symplectic_verlet_step"(&$arr[Arr[float64:3]] pos, &$arr[Arr[float64:3]] vel, Fn[$arr[Arr[float64:3]](&$arr[Arr[float64:3]])] accel_fn, float64 dt_s) -> ($arr[Arr[float64:3]] next_pos, $arr[Arr[float64:3]] next_vel);
+}
+```
+
+---
+
+# 4. SYMPLECTIC MULTIBODY PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_mech_system_uninitialized {
+    u64 world_id;
+}
+
+$struct: $state_mech_kinematics_assembled {
+    u32 body_count;
+    u32 holonomic_constraints_m;
+}
+
+$struct: $state_mech_symplectic_verlet_step {
+    u64 step_index;
+    float64 dt_s;
+    float64 total_kinetic_energy_J;
+}
+
+$struct: $state_mech_constraint_projection {
+    u32 shake_rattle_iters;
+    float64 max_constraint_violation_m;
+}
+
+$struct: $state_mech_contact_impulse_resolve {
+    u32 active_contacts;
+    float64 max_normal_impulse_Ns;
+}
+
+$struct: $state_mech_energy_conserved_steady {
+    u64 completed_steps;
+    float64 hamiltonian_energy_drift_rel;
+}
+
+$struct: $state_mech_singular_mass_fault {
+    MechanicsError error_code;
+    u32 faulty_body_index;
+}
+
+$stmac: MultibodyDynamicsStateMachine {
+    $states: {
+        $state_mech_system_uninitialized,
+        $state_mech_kinematics_assembled,
+        $state_mech_symplectic_verlet_step,
+        $state_mech_constraint_projection,
+        $state_mech_contact_impulse_resolve,
+        $state_mech_energy_conserved_steady,
+        $state_mech_singular_mass_fault
+    };
+    $initial: $state_mech_system_uninitialized;
+    $terminal: { $state_mech_energy_conserved_steady, $state_mech_singular_mass_fault };
+
+    $trans: $state_mech_system_uninitialized -> $state_mech_kinematics_assembled : "assemble_Featherstone_articulated_tree";
+    $trans: $state_mech_kinematics_assembled -> $state_mech_singular_mass_fault : "mass_matrix_not_positive_definite";
+    $trans: $state_mech_kinematics_assembled -> $state_mech_symplectic_verlet_step : "advance_half_step_momenta";
+    $trans: $state_mech_symplectic_verlet_step -> $state_mech_constraint_projection : "project_rattle_holonomic_manifold";
+    $trans: $state_mech_constraint_projection -> $state_mech_contact_impulse_resolve : "solve_pgs_complementarity_contacts";
+    $trans: $state_mech_contact_impulse_resolve -> $state_mech_symplectic_verlet_step : "continue_time_integration";
+    $trans: $state_mech_contact_impulse_resolve -> $state_mech_energy_conserved_steady : "horizon_completed_within_energy_bound";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "step_symplectic_multibody_pipeline"(u32 num_bodies, float64 dt_s) -> Result[float64, MechanicsError] {
+    $pl: (serial, SIME) {
+        $stage: "kick_half_velocity" {
+            # p_{n+1/2} = p_n - (dt/2) * grad V(q_n)
+        }
+        $stage: "drift_full_position" {
+            # q_{n+1} = q_n + dt * M^-1 p_{n+1/2}
+        }
+        $stage: "rattle_constraint_projection" {
+            # Project onto holonomic constraint manifold g(q) = 0
+        }
+    }
+    $ret Ok(dt_s);
+}
+```
+
+---
+
+# 5. END-TO-END WORKED EXAMPLE (`.vtra`)
+
+```vetra
+$import: {
+    KinematicsEngine, ContinuumAndCompressibleSolver, NormalShockRelations
+} $from "$std::science::mechanics";
+
+$fn: "entry_mechanics_demo"() -> i32 {
+    # 1. Hohmann transfer from Low Earth Orbit (r1 = 6678 km) to Geostationary Orbit (r2 = 42164 km)
+    (float64 dv1, float64 dv2, float64 t_trans) <- KinematicsEngine::hohmann_transfer_delta_v(6.678e6, 4.2164e7, 3.986004418e14);
+
+    # 2. Supersonic Mach 2.5 Normal Shock relations in air (gamma = 1.4)
+    NormalShockRelations shock <- ContinuumAndCompressibleSolver::normal_shock_jump(2.5, 1.4).unwrap();
+    $ret 0;
+}
+```

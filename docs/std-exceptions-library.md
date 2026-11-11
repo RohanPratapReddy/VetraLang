@@ -164,6 +164,7 @@ $struct: $state_exc_raised          { $id: 1; $name: "EXC_RAISED_CAPTURED"; $err
 $struct: $state_exc_stack_unwinding { $id: 2; $name: "EXC_TWO_PHASE_UNWINDING"; $frames_popped: uint32; }
 $struct: $state_exc_caught_handled  { $id: 3; $name: "EXC_CAUGHT_AND_RECOVERED"; }
 $struct: $state_exc_terminate_abort { $id: 4; $name: "EXC_UNHANDLED_TERMINATE"; }
+$struct: $state_exc_rethrow_nested  { $id: 5; $name: "EXC_NESTED_RETHROW_CHAINED"; }
 
 $stmac: ($name <- "exception_unwind_and_recover_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_exc_normal_exec;
@@ -180,6 +181,9 @@ $stmac: ($name <- "exception_unwind_and_recover_fsm"; $model <- "finite-state-ma
     $transition: ($from <- &$state_exc_stack_unwinding, $to <- &$state_exc_terminate_abort, $guard <- (no_handler_found == true)) {
         $current_state <- &$state_exc_terminate_abort;
     }
+    $transition: ($from <- &$state_exc_caught_handled, $to <- &$state_exc_rethrow_nested, $guard <- (throw_with_nested_called == true)) {
+        $current_state <- &$state_exc_rethrow_nested;
+    }
 }
 ```
 
@@ -190,10 +194,24 @@ $stmac: ($name <- "exception_unwind_and_recover_fsm"; $model <- "finite-state-ma
 ```vetra
 $export: {
     $enum:  { Errc },
-    $struct: { ExceptionPtr, ErrorCode, ErrorCondition, $state_exc_normal_exec, $state_exc_raised, $state_exc_stack_unwinding, $state_exc_caught_handled, $state_exc_terminate_abort },
+    $struct: { ExceptionPtr, ErrorCode, ErrorCondition, $state_exc_normal_exec, $state_exc_raised, $state_exc_stack_unwinding, $state_exc_caught_handled, $state_exc_terminate_abort, $state_exc_rethrow_nested },
     $obj:   { Exception, BadException, NestedException, LogicError, InvalidArgument, DomainError, LengthError, OutOfRange, RuntimeError, RangeError, OverflowError, UnderflowError, ErrorCategory, SystemError },
     $fn:    { current_exception, rethrow_exception, make_exception_ptr, uncaught_exceptions, set_terminate, get_terminate, terminate, generic_category, system_category, make_error_code, make_error_condition },
     $stmac: { exception_unwind_and_recover_fsm }
 }
 ```
 
+---
+
+# 7. PRACTICAL ERROR CODE & EXCEPTION INTEROP EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.exceptions" get { "Errc", "ErrorCode", "make_error_code" }
+
+$fn:"validate_socket_descriptor"(i32 fd) -> Result<i32, ErrorCode> {
+    if (fd < 0) {
+        ret Err(make_error_code(Errc::BadFileDescriptor));
+    }
+    ret Ok(fd);
+}
+```

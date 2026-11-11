@@ -106,3 +106,42 @@ $export: {
 }
 ```
 
+---
+
+# 5. CONTENT-DEFINED CHUNKING (`FastCDC`), DETERMINISTIC TAR PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_arc_reproducible_sealed {
+    $id: 5;
+    $name: "ARC_DETERMINISTIC_MTIME_SORTED_SEALED";
+    $sha256_manifest: String;
+}
+
+$struct: FastCdcChunk {
+    $field: uint64 offset;
+    $field: uint32 length;
+    $field: Arr[uint8:32] blake3_hash;
+}
+
+$cls: ($name <- "ContentDefinedChunker") {
+    $static $method: "chunk_file_fastcdc"(str path, uint32 min_kb, uint32 avg_kb, uint32 max_kb) -> Result[Vec[FastCdcChunk], SystemError];
+}
+
+$@Hod: "vmem_tier"($tier2_dram)
+$fn: "extract_archive_guarded_pipeline"(str archive_path, str dest_dir) -> Result[usize, SystemError] {
+    $var: ExtractSecurityPolicy policy <- ExtractSecurityPolicy {
+        max_total_uncompressed_bytes: 1073741824u,
+        max_expansion_ratio: 100u32,
+        max_entry_count: 10000u,
+        symlink_policy: SymlinkPolicy::RejectSymlinks,
+        enforce_zipslip_canonical_jail: true
+    };
+    $var: ArchiveReader reader <- ArchiveReader::open(archive_path, ArchiveFormat::TarZst).unwrap();
+    $ret reader.extract_all_guarded(dest_dir, policy);
+}
+
+$fn: "entry_archive_bundle_worked_example"() -> i32 {
+    $var: String safe_path <- canonical_safe_join("/var/sandbox/unpack", "subdir/config.toml").unwrap();
+    $ret 0;
+}
+```

@@ -261,6 +261,34 @@ $cls: "ZTransformSolver" {
 
 ---
 
+```vetra
+$cls: "DiscreteCosineSolver" {
+    $mtd: "dct_1d"(&$arr[float64] x, u8 dct_type <- 2) -> $arr[float64];
+    $mtd: "idct_1d"(&$arr[float64] X, u8 dct_type <- 2) -> $arr[float64];
+    $mtd: "mdct_frame"(&$arr[float64] pcm_2n) -> $arr[float64];
+    $mtd: "imdct_frame"(&$arr[float64] spec_n) -> $arr[float64];
+}
+
+$cls: "WaveletEngine" {
+    $mtd: "dwt_1d"(&$arr[float64] x, str wavelet_family, u32 levels) -> $list[$arr[float64]];
+    $mtd: "idwt_1d"(&$list[$arr[float64]] coeffs, str wavelet_family) -> $arr[float64];
+    $mtd: "cwt_morlet"(&$arr[float64] x, &$arr[float64] scales) -> $arr[$arr[cmplx-float64]];
+}
+
+$cls: "RadonHoughEngine" {
+    $mtd: "radon_forward"(&$arr[float64] img_2d, &$arr[float64] angles_deg) -> $arr[float64];
+    $mtd: "iradon_fbp"(&$arr[float64] sinogram, &$arr[float64] angles_deg, str filter_name) -> $arr[float64];
+}
+
+$cls: "OverlapSaveConvolver" {
+    $attr: $block_size: usize;
+    $mtd: "new"(&$arr[float64] impulse_ir, usize block_size) -> Result[OverlapSaveConvolver, str];
+    $mtd: "process_block"($self_mut, &$arr[float64] input_chunk) -> $arr[float64];
+}
+```
+
+---
+
 # 8. FORMAL TRANSFORM PIPELINE STATE MACHINE (`$stmac`)
 
 - **Strict Invariant**: Every state inside **`transform_engine_pipeline_fsm`** MUST strictly be declared as an individual **`$struct: $state_*`**.

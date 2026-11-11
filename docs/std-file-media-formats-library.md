@@ -101,3 +101,43 @@ $export: {
 }
 ```
 
+---
+
+# 5. EXIF / ICC COLOR PROFILE SCRUBBER, SIMD YUV-TO-RGB PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_med_exif_privacy_scrubbed {
+    $id: 5;
+    $name: "MED_EXIF_GPS_METADATA_SCRUBBED";
+    $icc_preserved: bool;
+}
+
+$cls: ($name <- "ExifPrivacyScrubber") {
+    $static $method: "strip_gps_and_serial_metadata"(str img_path, str out_path, bool keep_icc_color_profile) -> Result[void, SystemError];
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "decode_image_guarded_pipeline"(str img_path) -> Result[ImageBuffer, FileFormatError] {
+    $var: MediaDecodeLimits limits <- MediaDecodeLimits {
+        max_width_px: 16384u32,
+        max_height_px: 16384u32,
+        max_Allocation_bytes: 536870912u,
+        max_animation_frames: 1000u32
+    };
+    $pl: (serial, SIME) {
+        $stage: "header_dimension_and_bomb_fuse_check" {
+            # Verify width * height * bpp <= max_Allocation_bytes before pixel buffer allocation
+        }
+        $stage: "simd_entropy_decode_and_colorspace_convert" {
+            # Decode scanlines and convert YCbCr -> linear RGB / RGBA8 via AVX-512
+        }
+    }
+    $ret ImageFile::decode_guarded(img_path, limits);
+}
+
+$fn: "entry_media_formats_worked_example"() -> i32 {
+    $var: (uint32 w, uint32 h, ImageFormat fmt) <- ImageFile::probe_dimensions("assets/banner.webp").unwrap();
+    $var: AudioBuffer wav <- AudioFile::read_audio("assets/chime.wav").unwrap();
+    $ret 0;
+}
+```

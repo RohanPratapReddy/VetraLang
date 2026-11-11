@@ -600,15 +600,37 @@ $@ TimedTrace(label <- "PARSE_FN")
 $@ async_routine(MicroRoutine)
 $fn:"parse_one"(PacketItem p) -> uint32 { ret p.$len; }
 
-$struct: $state_fsm_ready  { $id: 0; $name: "READY"; }
-$struct: $state_fsm_active { $id: 1; $name: "ACTIVE"; }
+$struct: $state_fsm_uninit   { $id: 0; $name: "UNINIT";   $boot_seed: uint64; }
+$struct: $state_fsm_ready    { $id: 1; $name: "READY";    $queue_len: uint32; }
+$struct: $state_fsm_active   { $id: 2; $name: "ACTIVE";   $worker_id: uint16; $ticks: uint64; }
+$struct: $state_fsm_stalled  { $id: 3; $name: "STALLED";  $hazard_stage: uint8; }
+$struct: $state_fsm_draining { $id: 4; $name: "DRAINING"; $inflight_ops: uint32; }
+$struct: $state_fsm_faulted  { $id: 5; $name: "FAULTED";  $err_code: int32; }
 
 $@ AuditTransitions
 $@ stmac_tc_watermark_orchestrator_fsm
 $stmac: ($name <- "engine_fsm"; $model <- "finite-state-machines") {
-    $current_state: &$state_fsm_ready;
+    $current_state: &$state_fsm_uninit;
+    $transition: ($from <- &$state_fsm_uninit, $to <- &$state_fsm_ready, $guard <- (initialized == true)) {
+        $current_state <- &$state_fsm_ready;
+    }
     $transition: ($from <- &$state_fsm_ready, $to <- &$state_fsm_active, $guard <- (go == true)) {
         $current_state <- &$state_fsm_active;
+    }
+    $transition: ($from <- &$state_fsm_active, $to <- &$state_fsm_stalled, $guard <- (raw_hazard == true)) {
+        $current_state <- &$state_fsm_stalled;
+    }
+    $transition: ($from <- &$state_fsm_stalled, $to <- &$state_fsm_active, $guard <- (bypass_ready == true)) {
+        $current_state <- &$state_fsm_active;
+    }
+    $transition: ($from <- &$state_fsm_active, $to <- &$state_fsm_draining, $guard <- (stop_requested == true)) {
+        $current_state <- &$state_fsm_draining;
+    }
+    $transition: ($from <- &$state_fsm_draining, $to <- &$state_fsm_ready, $guard <- (inflight_zero == true)) {
+        $current_state <- &$state_fsm_ready;
+    }
+    $transition: ($from <- &$state_fsm_active, $to <- &$state_fsm_faulted, $guard <- (trap_detected == true)) {
+        $current_state <- &$state_fsm_faulted;
     }
 }
 

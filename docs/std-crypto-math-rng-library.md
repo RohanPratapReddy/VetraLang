@@ -139,3 +139,40 @@ $test: "crypto_math_montgomery_and_ntt_smoke" {
 }
 ```
 
+---
+
+# 3. EXTENDED DRBG STATES, CONSTANT-TIME MONTGOMERY PIPELINE & `$export` MANIFEST
+
+```vetra
+$struct: $state_rng_kat_self_testing {
+    u32 nist_kat_vector_index;
+    bool kat_passed;
+}
+
+$struct: $state_rng_zeroized_shutdown {
+    bool state_v_and_key_k_wiped;
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_ct_montgomery_ntt_pipeline"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64> poly_b) -> $list<u64> {
+    $pl: (serial, SIME) {
+        $stage: "cooley_tukey_forward_ntt" {
+            plan.forward_ntt(poly_a);
+            plan.forward_ntt(poly_b);
+        }
+        $stage: "gentleman_sande_pointwise_and_intt" {
+            # Pointwise modular multiplication in NTT domain
+        }
+    }
+    $ret plan.pointwise_poly_mul(poly_a, poly_b);
+}
+
+$export: {
+    CtBigUint, PrimeField, Fp2, Fp6, Fp12, GaloisBinaryField,
+    NttPlan, PrimeGen, OsCsprng, CtrDrbgAes256, HmacDrbgSha512,
+    ChaCha20Rng, EntropyHealthMonitor, crypto_drbg_health_fsm,
+    $state_rng_unseeded, $state_rng_seeded_ready, $state_rng_reseed_needed,
+    $state_rng_health_fault, $state_rng_kat_self_testing, $state_rng_zeroized_shutdown,
+    execute_ct_montgomery_ntt_pipeline
+};
+```

@@ -271,6 +271,19 @@ $stmac: ($name <- "edge_traffic_ingress_fsm"; $model <- "traffic-gateway") {
 
 ---
 
+# 7A. PIPELINED EDGE INGRESS & HARDWARE DECORATORS (`$pl` / `$tc`)
+
+```vetra
+$pl: EdgeIngressPipeline ($mode: $serial, $topology: $SIME, $tc: "edge_ingress_tc") {
+    $stage: FirewallStage ($routine: $nano_routine) -> FirewallAction;
+    $stage: RateLimitStage ($routine: $nano_routine) -> bool;
+    $stage: GatewayRouteStage ($routine: $micro_routine) -> GatewayRoute;
+    $stage: UpstreamProxyStage ($routine: $routine) -> $std::net::HttpResponse;
+}
+```
+
+---
+
 # 8. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
@@ -282,7 +295,8 @@ $export: {
         LoadBalancer,
         ApiGateway,
         RateLimiter,
-        EdgeGatewayController
+        EdgeGatewayController,
+        EdgeIngressPipeline
     };
     $struct: {
         DnsRecord,

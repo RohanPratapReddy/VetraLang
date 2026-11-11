@@ -338,3 +338,25 @@ $test: "webui_island_a11y_and_ssr_smoke" {
 }
 ```
 
+---
+
+# 8. HMR SYNTAX/TYPE ERROR OVERLAY STATE & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_hmr_error_overlay {
+    Diagnostic compile_diagnostic;
+    string source_frame_html;
+}
+
+$export: {
+    Signal, Derived, Effect, batch_updates, HydrationMode, EncapsulationMode,
+    VAttr, VNode, DomPatchOp, KeyedReconciler, StreamingSsrRenderer,
+    WebComponentSpec, CssSpecificity, OklchColor, DesignToken, DesignTokenCompiler,
+    BoxRect, ComputedLayoutBox, LayoutBoxInspector, RouteNode, FlipSnapshot,
+    RadixRouter, FormFieldError, FormStore, IcuFormatter, ContrastLevel,
+    ContrastMetrics, A11yAuditor, CoreWebVitalsReport, SourceMapV3, HmrServer,
+    HeadlessDomHarness, webui_hmr_fsm,
+    $state_hmr_cold, $state_hmr_graph_ready, $state_hmr_invalidating,
+    $state_hmr_pushing_ws, $state_hmr_full_reload, $state_hmr_error_overlay
+};
+```

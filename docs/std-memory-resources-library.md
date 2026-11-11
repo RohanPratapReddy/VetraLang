@@ -1,6 +1,6 @@
 # MEMORY RESOURCES, LOW-LEVEL NEW & SCOPED ALLOCATORS LIBRARY ($std::memory)
 
-- **NOTE**: This specification defines the complete Standard Memory Management & PMR Library (`$std::memory`, aliased as `$std::pmr`), covering `<memory>` (allocator traits, `UniquePtr`, `SharedPtr`, `WeakPtr`, `construct_at`, `destroy_at`, `uninitialized_*`, `assume_aligned`), `<new>` (aligned/nothrow `new` primitives, `AlignVal`, `NewHandler`, `launder`, hardware cache interference sizes), `<memory_resource>` (PMR `MemoryResource`, `PolymorphicAllocator`, `SynchronizedPoolResource`, `UnsynchronizedPoolResource`, `MonotonicBufferResource`), and `<scoped_allocator>` (`ScopedAllocatorAdaptor`) — integrated directly with `$vmem` tiers and [`std-mem-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-mem-library.md).
+- **NOTE**: This specification defines the complete Standard Memory Management & PMR Library (`$std::memory`, aliased as `$std::pmr`), covering `<memory>` (allocator traits, `UniquePtr`, `SharedPtr`, `WeakPtr`, `construct_at`, `destroy_at`, `uninitialized_*`, `assume_aligned`), `<new>` (aligned/nothrow `new` primitives, `AlignVal`, `NewHandler`, `launder`, hardware cache interference sizes), `<memory_resource>` (PMR `MemoryResource`, `PolymorphicAllocator`, `SynchronizedPoolResource`, `UnsynchronizedPoolResource`, `MonotonicBufferResource`), and `<scoped_allocator>` (`ScopedAllocatorAdaptor`) — integrated directly with `$vmem` tiers and [`std-mem-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-mem-library.md).
 - **NOTE**: For exhaustive bulk/uninitialized memory intrinsics (`MaybeUninit`, `ManuallyDrop`, `Layout`, `Pin`, `secure_zero`) and all safety type castings (`bit_cast`, `Pod`, `$dyn_cast`, `checked_cast`, `$transmute`), see [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) (`$std::memops` / `$std::cast`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
@@ -179,6 +179,7 @@ $struct: $state_pmr_bumping         { $id: 1; $name: "PMR_FAST_CURSOR_BUMPING"; 
 $struct: $state_pmr_upstream_spill  { $id: 2; $name: "PMR_UPSTREAM_GEOMETRIC_SPILL"; }
 $struct: $state_pmr_bulk_released   { $id: 3; $name: "PMR_MONOTONIC_BULK_RELEASED"; }
 $struct: $state_pmr_null_trap       { $id: 4; $name: "PMR_NULL_RESOURCE_BAD_ALLOC"; }
+$struct: $state_pmr_pool_recycled   { $id: 5; $name: "PMR_FREELIST_SLAB_RECYCLED"; }
 
 $stmac: ($name <- "pmr_monotonic_pool_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_pmr_primed;
@@ -195,6 +196,9 @@ $stmac: ($name <- "pmr_monotonic_pool_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_pmr_bumping, $to <- &$state_pmr_bulk_released, $guard <- (release_called == true)) {
         $current_state <- &$state_pmr_bulk_released;
     }
+    $transition: ($from <- &$state_pmr_bumping, $to <- &$state_pmr_pool_recycled, $guard <- (block_deallocated_to_pool == true)) {
+        $current_state <- &$state_pmr_pool_recycled;
+    }
 }
 ```
 
@@ -205,10 +209,25 @@ $stmac: ($name <- "pmr_monotonic_pool_fsm"; $model <- "finite-state-machines") {
 ```vetra
 $export: {
     $const: { hardware_destructive_interference_size, hardware_constructive_interference_size, nothrow },
-    $struct: { AllocatorTraits, PointerTraits, AlignVal, NoThrow, BadAlloc, BadArrayNewLength, PoolOptions, $state_pmr_primed, $state_pmr_bumping, $state_pmr_upstream_spill, $state_pmr_bulk_released, $state_pmr_null_trap },
+    $struct: { AllocatorTraits, PointerTraits, AlignVal, NoThrow, BadAlloc, BadArrayNewLength, PoolOptions, $state_pmr_primed, $state_pmr_bumping, $state_pmr_upstream_spill, $state_pmr_bulk_released, $state_pmr_null_trap, $state_pmr_pool_recycled },
     $obj:   { Allocator, UniquePtr, SharedPtr, WeakPtr, EnableSharedFromThis, MemoryResource, PolymorphicAllocator, MonotonicBufferResource, UnsynchronizedPoolResource, SynchronizedPoolResource, ScopedAllocatorAdaptor },
     $fn:    { make_unique, make_shared, allocate_shared, construct_at, destroy_at, uninitialized_copy, uninitialized_move, assume_aligned, allocate_raw, allocate_raw_nothrow, deallocate_raw, set_new_handler, get_new_handler, launder, new_delete_resource, null_memory_resource, get_default_resource, set_default_resource },
     $stmac: { pmr_monotonic_pool_fsm }
 }
 ```
 
+---
+
+# 7. PRACTICAL PMR MONOTONIC ARENA EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.memory" get { "MonotonicBufferResource", "PolymorphicAllocator", "null_memory_resource" }
+
+$fn:"parse_frame_with_stack_pmr"() -> void {
+    $var: $arr[u8, 4096] stack_slab;
+    $var: MonotonicBufferResource arena <- MonotonicBufferResource.new(&stack_slab[0], 4096, null_memory_resource());
+    $var: PolymorphicAllocator[u64] alloc <- PolymorphicAllocator[u64].new(&arena);
+    $var: *mut u64 scratch <- alloc.allocate(64);
+    arena.release();
+}
+```

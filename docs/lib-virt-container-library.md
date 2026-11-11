@@ -268,3 +268,24 @@ $export: {
     }
 }
 ````
+
+---
+
+## 6. Pipelined Container Provisioning & Runnable Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.container" get {
+    "NamespaceController", "OverlayFsMount", "NamespaceMask"
+}
+
+$fn: launch_isolated_rootfs() -> $bool {
+    $let mut overlay = OverlayFsMount::new("/var/lib/vetra/upper", "/var/lib/vetra/work", "/var/lib/vetra/merged");
+    overlay.mount_overlay();
+    $let ns = NamespaceController::new();
+    $let mask = NamespaceMask {
+        new_pid: $true, new_net: $true, new_mount: $true,
+        new_user: $true, new_ipc: $true, new_uts: $true, new_cgroup: $true
+    };
+    $return ns.unshare_namespaces(mask);
+}
+````

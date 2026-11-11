@@ -763,3 +763,15 @@ $stmac: ($name <- "decorated_worker_fsm"; $model <- "finite-state-machines") {
 }
 ```
 
+## 1. Lock-Free Hierarchical State Machine Event Dispatch Pipeline (`$pl`)
+
+```vetra
+$pl: ($name <- "stmac_event_dispatch_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "stmac_tc_governor";
+    $stage: "IF"  <- $nano_routine:"pop_event_ring"()            |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"lookup_jump_table_slot"()    |> $latch[ID_EX];
+    $stage: "EX"  <- $nano_routine:"evaluate_transition_guard"() |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"run_exit_entry_actions"()   |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"commit_active_state_tag"();
+}
+```

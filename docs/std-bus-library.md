@@ -140,6 +140,25 @@ $class: "GpioPin" {
 
 ---
 
+## 2. I2S / TDM Digital Audio & Mixed-Signal Converter Bus (`$std::bus::i2s`)
+Bridges `$std::bus` directly with `$std::signals::converters` (`AdcModel` / `DacModel`) via DMA ping-pong circular buffers:
+```vetra
+$struct: I2sBusConfig {
+    u32 sample_rate_hz;
+    u8 bits_per_channel;
+    u8 channels;
+    bool master_clock_out;
+}
+
+$class: "I2sDmaStream" {
+    $fn:"open"(u32 port_idx, I2sBusConfig cfg) -> Result<I2sDmaStream, string>;
+    $fn:"read_dma_frame"(&mut $buf[i32] pcm_out) -> Result<u32, string>;
+    $fn:"write_dma_frame"(&$buf[i32] pcm_in) -> Result<u32, string>;
+}
+```
+
+---
+
 # 5. FORMAL STATE MACHINE: BUS TRANSACTION LIFECYCLE ($stmac)
 
 The lifecycle of a physical wire transaction is governed by **`bus_transaction_lifecycle_fsm`**.
@@ -234,13 +253,15 @@ $export: {
         SpiBus,
         UartChannel,
         CanBusController,
-        GpioPin
+        GpioPin,
+        I2sDmaStream
     };
     $struct: {
         I2cTransaction,
         SpiConfig,
         UartFrameConfig,
         CanFrame,
+        I2sBusConfig,
         $state_bus_idle,
         $state_bus_arbitration,
         $state_bus_transmitting,

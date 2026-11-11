@@ -135,9 +135,13 @@ $stmac: ($name <- "linalg_tensor_pipeline_fsm"; $model <- deterministic-finite-a
 }
 
 $export: {
-    StorageLayout, SparseFormat, PivotStrategy, NormKind, MatrixCondReport, linalg_tensor_pipeline_fsm,
-    $std::linalg::vectors, $std::linalg::matrices, $std::linalg::decompositions,
-    $std::linalg::systems, $std::linalg::tensors, $std::linalg::poly
+    StorageLayout, SparseFormat, PivotStrategy, NormKind,
+    MatrixCondReport, linalg_tensor_pipeline_fsm, $std::linalg::vectors, $std::linalg::matrices,
+    $std::linalg::decompositions, $std::linalg::systems, $std::linalg::tensors, $std::linalg::poly,
+    LinalgHardwareBackend, MixedPrecisionGemmConfig, BatchedLinalgDispatcher, LinalgPackageError,
+    $state_linalg_pkg_idle, $state_linalg_pkg_backend_probed, $state_linalg_pkg_workspace_pinned, $state_linalg_pkg_batched_executing,
+    $state_linalg_pkg_iterative_refining, $state_linalg_pkg_verified_complete, $state_linalg_pkg_nan_or_oom_fault, LinalgPackageCoordinatorStateMachine,
+    dispatch_mixed_precision_gemm
 };
 ```
 
@@ -195,3 +199,93 @@ $var: Poly[float64] char_p <- characteristic_poly(&A_4x4);
 $var: Mat[float64] zero_verify <- char_p.polyval_matrix(&A_4x4); # Cayley-Hamilton: p(A) == 0!
 ```
 
+---
+
+# 5. HARDWARE ACCELERATION BACKENDS, MIXED-PRECISION ITERATIVE REFINEMENT & BATCHED DISPATCH (`$std::linalg::dispatch`)
+
+## 1. Unified CPU SIMD (`AVX-512`/`AMX`/`SVE2`) & GPU Tensor Core (`WMMA`/`MMA`) Dispatch
+- **Mixed-Precision Iterative Refinement (`MixedPrecisionGemmConfig`)**: Factorizes $PA = LU$ or $A = LL^T$ in ultra-fast `fp16` / `bf16` / `tf32` on Tensor Cores ($8\times$ throughput) and performs residual calculation $r = b - Ax$ (`fp64`) + defect correction $A d = r$ to recover full IEEE-754 `float64` ($10^{-16}$) accuracy!
+- **Strided Batched Linear Algebra (`BatchedLinalgDispatcher`)**: Executes $10^4+$ independent small/medium `GEMM`, `LU`, `Cholesky`, `QR`, or `SVD` problems simultaneously in a single zero-launch-overhead GPU/SIME kernel (`gemm_strided_batched`, `solve_batched`, `svd_batched`).
+
+```vetra
+$enum: LinalgHardwareBackend { AutoDetectOptimal, CpuAvx512Fma, CpuAmxTile, ArmSve2sme, GpuTensorCoreWmma, DistributedScaLapack }
+$enum: LinalgPackageError    { WorkspaceAllocationFailed, NaNOrInfDetectedInOperand, MixedPrecisionRefinementDiverged }
+
+$struct: MixedPrecisionGemmConfig {
+    LinalgHardwareBackend backend <- LinalgHardwareBackend::AutoDetectOptimal;
+    bool use_fp16_tensor_core_accum_fp32 <- false;
+    bool enable_fp64_iterative_refinement <- true;
+    u32 max_refinement_steps <- 3u;
+}
+
+$cls: "BatchedLinalgDispatcher" {
+    $mtd: "gemm_strided_batched"(&Tensor[float64, 3u] A_batch, &Tensor[float64, 3u] B_batch, &MixedPrecisionGemmConfig cfg <- default) -> Result[Tensor[float64, 3u], LinalgPackageError];
+    $mtd: "lu_solve_batched"(&Tensor[float64, 3u] A_batch, &Tensor[float64, 3u] B_rhs_batch) -> Result[Tensor[float64, 3u], LinalgPackageError];
+    $mtd: "solve_mixed_precision_refined"(&Mat[float64] A, &Vec[float64] b, u32 max_refine_iters <- 4u) -> Result[Vec[float64], LinalgPackageError];
+}
+```
+
+---
+
+# 6. UNIFIED `std-linalg` COORDINATOR PIPELINE & FORMAL `$stmac` SPECIFICATION
+
+```vetra
+$struct: $state_linalg_pkg_idle {
+    u64 session_id;
+}
+
+$struct: $state_linalg_pkg_backend_probed {
+    LinalgHardwareBackend active_backend;
+    u64 l3_cache_bytes;
+}
+
+$struct: $state_linalg_pkg_workspace_pinned {
+    u64 scratchpad_bytes;
+    bool vram_resident;
+}
+
+$struct: $state_linalg_pkg_batched_executing {
+    u32 batch_count;
+    u64 total_flops;
+}
+
+$struct: $state_linalg_pkg_iterative_refining {
+    u32 refinement_step;
+    float64 backward_residual_norm;
+}
+
+$struct: $state_linalg_pkg_verified_complete {
+    float64 final_residual_norm;
+    float64 execution_time_ms;
+}
+
+$struct: $state_linalg_pkg_nan_or_oom_fault {
+    LinalgPackageError error_code;
+}
+
+$stmac: LinalgPackageCoordinatorStateMachine {
+    $states: {
+        $state_linalg_pkg_idle,
+        $state_linalg_pkg_backend_probed,
+        $state_linalg_pkg_workspace_pinned,
+        $state_linalg_pkg_batched_executing,
+        $state_linalg_pkg_iterative_refining,
+        $state_linalg_pkg_verified_complete,
+        $state_linalg_pkg_nan_or_oom_fault
+    };
+    $initial: $state_linalg_pkg_idle;
+    $terminal: { $state_linalg_pkg_verified_complete, $state_linalg_pkg_nan_or_oom_fault };
+
+    $trans: $state_linalg_pkg_idle -> $state_linalg_pkg_backend_probed : "probe_simd_amx_and_gpu_wmma";
+    $trans: $state_linalg_pkg_backend_probed -> $state_linalg_pkg_nan_or_oom_fault : "operand_contains_nan_or_workspace_oom";
+    $trans: $state_linalg_pkg_backend_probed -> $state_linalg_pkg_workspace_pinned : "pin_scratchpad_in_vmem_tier";
+    $trans: $state_linalg_pkg_workspace_pinned -> $state_linalg_pkg_batched_executing : "launch_tiled_kernel_or_batched_solve";
+    $trans: $state_linalg_pkg_batched_executing -> $state_linalg_pkg_iterative_refining : "compute_fp64_residual_defect";
+    $trans: $state_linalg_pkg_iterative_refining -> $state_linalg_pkg_verified_complete : "backward_error_at_machine_epsilon";
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "dispatch_mixed_precision_gemm"(&Mat[float64] A, &Mat[float64] B) -> Result[Mat[float64], LinalgPackageError] {
+    $ret Ok(A.matmul(B));
+}
+```

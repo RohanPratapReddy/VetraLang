@@ -131,3 +131,65 @@ $test: "crypto_x25519_hpke_and_ed25519_smoke" {
 }
 ```
 
+---
+
+# 4. CONSTANT-TIME ECC / FROST THRESHOLD STATE MACHINE (`$stmac`) & `$export` MANIFEST
+
+```vetra
+$struct: $state_ecc_session_idle {
+    EllipticCurveId curve;
+}
+
+$struct: $state_ecc_point_validated {
+    bool on_curve_certified;
+    bool torsion_free_subgroup_ok;
+}
+
+$struct: $state_ecc_montgomery_ladder_exec {
+    u32 bit_index;
+    bool constant_time_cswap_active;
+}
+
+$struct: $state_ecc_frost_dkg_committed {
+    u16 threshold_t;
+    u16 participants_n;
+    u16 commitments_collected;
+}
+
+$struct: $state_ecc_frost_shares_aggregated {
+    $buf[u8, 64]: schnorr_group_signature;
+    bool group_equation_verified;
+}
+
+$struct: $state_ecc_invalid_curve_fault {
+    string fault_reason;                    # Twist/small-subgroup/infinity point rejected
+}
+
+$stmac: ($name <- "EccAndFrostThresholdStateMachine"; $model <- deterministic-finite-automaton) {
+    $states: [
+        $struct:$state_ecc_session_idle,
+        $struct:$state_ecc_point_validated,
+        $struct:$state_ecc_montgomery_ladder_exec,
+        $struct:$state_ecc_frost_dkg_committed,
+        $struct:$state_ecc_frost_shares_aggregated,
+        $struct:$state_ecc_invalid_curve_fault
+    ];
+    $init: $struct:$state_ecc_session_idle;
+    $transition: (from: $state_ecc_session_idle,          to: $state_ecc_invalid_curve_fault,    on: point_not_on_curve_or_low_order);
+    $transition: (from: $state_ecc_session_idle,          to: $state_ecc_point_validated,        on: curve_and_cofactor_check_ok);
+    $transition: (from: $state_ecc_point_validated,       to: $state_ecc_montgomery_ladder_exec, on: start_fixed_bit_scalar_mul);
+    $transition: (from: $state_ecc_point_validated,       to: $state_ecc_frost_dkg_committed,    on: broadcast_feldman_vss_commitments);
+    $transition: (from: $state_ecc_frost_dkg_committed,   to: $state_ecc_frost_shares_aggregated,on: verify_and_sum_z_i_shares);
+}
+
+$export: {
+    FfdheGroupSize, FfdheGroup, X25519, X448, HpkeMode, HpkeContext,
+    EllipticCurveId, WeierstrassPoint, Ristretto255, BlsG1Point, BlsG2Point,
+    BlsSig, Bls12_381, Ecdsa, Ed25519Signer, SchnorrBip340, FrostThreshold,
+    VrfOutput, VrfProof, EcVrf,
+    $state_ecc_session_idle, $state_ecc_point_validated,
+    $state_ecc_montgomery_ladder_exec, $state_ecc_frost_dkg_committed,
+    $state_ecc_frost_shares_aggregated, $state_ecc_invalid_curve_fault,
+    EccAndFrostThresholdStateMachine
+};
+```

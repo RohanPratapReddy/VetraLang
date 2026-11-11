@@ -111,3 +111,42 @@ $export: {
 }
 ```
 
+---
+
+# 5. ARROW C DATA INTERFACE (`ArrowArray` / `ArrowSchema`), GPU DMA PIPELINE & WORKED EXAMPLE
+
+```vetra
+$struct: $state_pq_vram_dma_projected {
+    $id: 5;
+    $name: "PQ_ARROW_BATCH_PROJECTED_TO_TIER1_VRAM";
+    $device_id: uint32;
+}
+
+$struct: ArrowCDataInterface {
+    $field: uint64 arrow_schema_ptr;
+    $field: uint64 arrow_array_ptr;
+    $fn:"export_zero_copy"(const &RecordBatch batch) -> ArrowCDataInterface;
+}
+
+$@Hod: "vmem_tier"($tier1_vram)
+$fn: "scan_parquet_to_gpu_vram_pipeline"(str parquet_path, const &[str] cols, const &[ColumnPredicate] preds) -> Result[Option[RecordBatch], FileFormatError] {
+    $pl: (serial, SIME) {
+        $stage: "zonemap_and_bloom_rowgroup_pruning" {
+            # Skip row groups whose min/max statistics or split-block Bloom filters exclude predicates
+        }
+        $stage: "simd_rle_bitpack_decode_and_vram_dma" {
+            # Decode Zstd/RLE dictionary pages directly into pinned DMA buffers
+        }
+    }
+    $var: ParquetReader reader <- ParquetReader::open_mmap(parquet_path)?;
+    reader.with_column_projection(cols);
+    reader.with_row_group_filter(preds);
+    $ret reader.next_batch();
+}
+
+$fn: "entry_parquet_arrow_worked_example"() -> i32 {
+    $var: ColumnPredicate pred <- ColumnPredicate { col_name: "latency_ms", op: "<=", literal_value: "15.0" };
+    $var: Option[RecordBatch] batch <- scan_parquet_to_gpu_vram_pipeline("telemetry.parquet", ["req_id", "latency_ms"], [pred]).unwrap();
+    $ret 0;
+}
+```

@@ -175,3 +175,42 @@ $export: {
 }
 ```
 
+---
+
+# 7. FIXED-WIDTH (`FWF`) PARSER, AVX-512 QUOTE-MASK PIPELINE & END-TO-END WORKED EXAMPLE
+
+```vetra
+$struct: $state_csv_parallel_chunk_merged {
+    $id: 5;
+    $name: "CSV_PARALLEL_WORKER_CHUNKS_MERGED";
+    $total_rows: uint64;
+}
+
+$cls: ($name <- "FixedWidthReader") {
+    $attr: columns: Vec[FixedWidthColumn];
+    $static $method: "open"(str path, const &[FixedWidthColumn] cols) -> Result[FixedWidthReader, SystemError];
+    $method: "next_fwf_row"() -> Result[Option[Vec[String]], FileFormatError];
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "scan_csv_avx512_quote_parity_pipeline"($ref(&$vmem) mmap_slice, CsvDialect dialect) -> Result[uint64, FileFormatError] {
+    $pl: (serial, SIME) {
+        $stage: "prefix_xor_clmul_quote_mask" {
+            # Compute carry-less multiplication prefix-XOR quote parity over 64-byte ZMM blocks
+        }
+        $stage: "extract_unquoted_delimiters_and_lf" {
+            # Mask out commas/newlines inside quotes and materialize field span offsets
+        }
+    }
+    $ret Ok(0u64);
+}
+
+$fn: "entry_csv_tsv_worked_example"() -> i32 {
+    $var: CsvDialect cfg <- CsvDialect::preset(CsvPreset::Rfc4180Strict);
+    $var: CsvWriter writer <- CsvWriter::create("build/metrics.csv", cfg).unwrap();
+    writer.write_header(["epoch", "loss", "formula_note"]).unwrap();
+    writer.write_record(["1", "0.0234", &sanitize_csv_cell("=SUM(A1:B1)")]).unwrap();
+    writer.flush_atomic().unwrap();
+    $ret 0;
+}
+```

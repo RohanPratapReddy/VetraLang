@@ -210,16 +210,12 @@ $stmac: ($name <- "backend_server_lifecycle_fsm"; $model <- deterministic-finite
 }
 
 $export: {
-    HttpMethod, HttpVersion, TlsServerConfig, HttpRequest, HttpResponse,
-    HttpServer, CompressionAlg, DiLifetime, CorsPolicy, Middleware, DiContainer,
-    backend_server_lifecycle_fsm,
-    $std::backend::fullstack,
-    $std::backend::api,
-    $std::backend::orm,
-    $std::backend::auth,
-    $std::backend::admin,
-    $std::backend::workers,
-    $std::backend::desktop
+    HttpMethod, HttpVersion, TlsServerConfig, HttpRequest,
+    HttpResponse, HttpServer, CompressionAlg, DiLifetime,
+    CorsPolicy, Middleware, DiContainer, backend_server_lifecycle_fsm,
+    $std::backend::fullstack, $std::backend::api, $std::backend::orm, $std::backend::auth,
+    $std::backend::admin, $std::backend::workers, $std::backend::desktop, Http2FlowControlConfig,
+    ReverseProxyUpstream, ZeroCopySendfileHandler, $state_srv_tls_acme_renewing, $state_srv_overload_shedding
 };
 ```
 
@@ -286,3 +282,44 @@ $fn:"unlock_workspace_secret"(string key_name, KeychainVault &vault) -> Result<s
 }
 ```
 
+---
+
+# 5. ACME AUTOMATIC TLS RENEWAL, ADAPTIVE LOAD SHEDDING & ZERO-COPY `sendfile` PIPELINE (`$std::backend::http`)
+
+## 1. Automated RFC 8555 ACME TLS Provisioning & Little's Law Adaptive Concurrency Limiters
+- **Zero-Downtime ACME TLS-ALPN-01 / HTTP-01 (`$state_srv_tls_acme_renewing`)**: Automatically negotiates and hot-swaps X.509/Ed25519 certificates in `$tier0_cache` without dropping active HTTP/2 or HTTP/3 QUIC streams.
+- **Gradient2 / Little's Law Adaptive Load Shedding (`$state_srv_overload_shedding`)**: Monitors smoothed RTT queuing delay $L = \lambda W$ and sheds excess low-priority requests with `503 Service Unavailable` + `Retry-After` before thread/routine queues saturate.
+
+```vetra
+$struct: Http2FlowControlConfig {
+    u32 initial_stream_window_bytes <- 1048576u;
+    u32 initial_conn_window_bytes   <- 16777216u;
+    u32 max_concurrent_streams      <- 256u;
+    bool enable_adaptive_window     <- true;
+}
+
+$struct: $state_srv_tls_acme_renewing {
+    string domain_san;
+    u64 cert_expiry_unix;
+    bool alpn01_challenge_active;
+}
+
+$struct: $state_srv_overload_shedding {
+    float64 ewma_latency_ms;
+    u32 concurrency_limit;
+    u64 shed_requests_total;
+}
+
+$@Hod: "vmem_tier"($tier2_ram)
+$fn: "execute_http_middleware_pipeline"(HttpRequest req, $fn(HttpRequest) -> HttpResponse handler) -> HttpResponse {
+    $pl: (serial, SISE) {
+        $stage: "verify_tls_alpn_and_rate_limit" {
+            # Token-bucket rate limit + W3C traceparent extraction
+        }
+        $stage: "dispatch_di_scoped_handler" {
+            # Resolve scoped DiContainer dependencies and invoke route handler
+        }
+    }
+    $ret handler(req);
+}
+```

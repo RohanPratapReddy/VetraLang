@@ -106,6 +106,32 @@ $class: "VirtualSandboxCell" {
 
 ---
 
+# 3A. INTER-PROCESS TASK SIGNALS & DRAIN ARBITRATION ($lib::sys::proc::signals)
+
+```vetra
+$enum: TaskSignalKind {
+    SigGracefulDrain,
+    SigPreemptYield,
+    SigQuotaThrottle,
+    SigForceKill
+}
+
+$struct: TaskSignalEnvelope {
+    u64 target_process_id;
+    TaskSignalKind signal_kind;
+    u32 grace_period_ms;
+    u64 issued_at_ns;
+}
+
+$class: "ProcessSignalArbiter" {
+    $fn:"new"() -> ProcessSignalArbiter;
+    $fn:"dispatch_signal"(TaskSignalEnvelope sig) -> Result<bool, string>;
+    $fn:"drain_and_preempt"(u64 process_id, u32 grace_ms) -> Result<void, string>;
+}
+```
+
+---
+
 # 4. FORMAL STATE MACHINE: PROCESS EXECUTION LIFECYCLE ($stmac)
 
 The lifecycle of an executing process within a managed sandbox is governed by **`process_table_execution_fsm`**.
@@ -193,13 +219,15 @@ Public APIs conforming to the 22-category taxonomy:
 $export: {
     $obj: {
         UniversalProcessTable,
-        VirtualSandboxCell
+        VirtualSandboxCell,
+        ProcessSignalArbiter
     };
     $struct: {
         NodePortLocator,
         ResourceQuota,
         ProcessDescriptor,
         SandboxIsolationPolicy,
+        TaskSignalEnvelope,
         $state_proc_admitted,
         $state_proc_sandbox_provisioned,
         $state_proc_running,
@@ -209,7 +237,8 @@ $export: {
     };
     $enum: {
         ProcessExecutionState,
-        SandboxIsolationLevel
+        SandboxIsolationLevel,
+        TaskSignalKind
     };
     $stmac: {
         process_table_execution_fsm

@@ -1,6 +1,6 @@
 # I/O STREAMS, MANIPULATORS, SYNCSTREAMS & PRINT LIBRARY ($std::streams)
 
-- **NOTE**: This specification defines the complete Stream Input/Output Standard Library (`$std::streams`, aliased as `$std::iostream`) providing native equivalents for `<iosfwd>`, `<ios>`, `<streambuf>`, `<istream>`, `<ostream>`, `<iostream>`, `<fstream>`, `<sstream>`, `<iomanip>`, `<syncstream>`, and `<print>` — layered directly over zero-copy asynchronous `io_uring` / `IOCP` primitives from [`std-io-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-io-library.md).
+- **NOTE**: This specification defines the complete Stream Input/Output Standard Library (`$std::streams`, aliased as `$std::iostream`) providing native equivalents for `<iosfwd>`, `<ios>`, `<streambuf>`, `<istream>`, `<ostream>`, `<iostream>`, `<fstream>`, `<sstream>`, `<iomanip>`, `<syncstream>`, and `<print>` — layered directly over zero-copy asynchronous `io_uring` / `IOCP` primitives from [`std-io-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-io-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -244,6 +244,7 @@ $struct: $state_strm_buffering  { $id: 1; $name: "STREAM_STAGING_BUFFER"; $bytes
 $struct: $state_strm_sync_emit  { $id: 2; $name: "STREAM_ATOMIC_EMITTING"; }
 $struct: $state_strm_eof        { $id: 3; $name: "STREAM_EOF_REACHED"; }
 $struct: $state_strm_fault      { $id: 4; $name: "STREAM_BAD_FAIL_STATE"; }
+$struct: $state_strm_closed     { $id: 5; $name: "STREAM_DESCRIPTOR_CLOSED"; }
 
 $stmac: ($name <- "stream_buffer_flush_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_strm_uninit;
@@ -263,6 +264,9 @@ $stmac: ($name <- "stream_buffer_flush_fsm"; $model <- "finite-state-machines") 
     $transition: ($from <- &$state_strm_sync_emit, $to <- &$state_strm_fault, $guard <- (io_write_failed == true)) {
         $current_state <- &$state_strm_fault;
     }
+    $transition: ($from <- &$state_strm_eof, $to <- &$state_strm_closed, $guard <- (close_called == true)) {
+        $current_state <- &$state_strm_closed;
+    }
 }
 ```
 
@@ -274,10 +278,23 @@ $stmac: ($name <- "stream_buffer_flush_fsm"; $model <- "finite-state-machines") 
 $export: {
     $enum:  { IoStateFlags, OpenMode, SeekDir, FormatFlags },
     $var:   { cin, cout, cerr, clog },
-    $struct: { $state_strm_uninit, $state_strm_buffering, $state_strm_sync_emit, $state_strm_eof, $state_strm_fault },
+    $struct: { $state_strm_uninit, $state_strm_buffering, $state_strm_sync_emit, $state_strm_eof, $state_strm_fault, $state_strm_closed },
     $obj:   { BasicStreamBuf, IosBase, IStream, OStream, IOStream, IFStream, OFStream, FStream, StringStream, OSyncStream },
     $fn:    { sync_with_stdio, setw, setprecision, setfill, setbase, fixed, scientific, hex, dec, oct, boolalpha, noboolalpha, quoted, endl, print, println, vprint_unicode, vprint_nonunicode },
     $stmac: { stream_buffer_flush_fsm }
 }
 ```
 
+---
+
+# 8. PRACTICAL SYNCHRONIZED STREAM & PRINT EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.streams" get { "cout", "OSyncStream", "println" }
+
+$fn:"concurrent_worker_log"(u32 worker_id, f64 throughput_gbps) -> void {
+    $var: OSyncStream sync_out <- OSyncStream.new(&mut cout);
+    println("[worker={}] sustained_bw={:.2f} GB/s", worker_id, throughput_gbps);
+    sync_out.emit();
+}
+```

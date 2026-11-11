@@ -159,8 +159,38 @@ $struct: $state_match_error {
     $expected_char: 'R';
 }
 
+$struct: $state_utf8_lead_byte {
+    $id: 2;
+    $expected_len: uint8;
+}
+
+$struct: $state_utf8_continuation {
+    $id: 3;
+    $remaining_bytes: uint8;
+}
+
+$struct: $state_format_specifier_parsed {
+    $id: 4;
+    $specifier_code: char8;
+}
+
+$struct: $state_string_interned {
+    $id: 5;
+    $rodata_hash: uint64;
+}
+
 $stmac: ($name <- "error_regex_dfa"; $model <- "regular-expressions"){
     $current_state: &$state_match_start;
+
+    $transition: ($from <- &$state_match_start, $to <- &$state_utf8_lead_byte, $guard <- (byte_val >= 0x80)) {
+        $current_state <- &$state_utf8_lead_byte;
+    }
+    $transition: ($from <- &$state_utf8_lead_byte, $to <- &$state_utf8_continuation, $guard <- (cont_valid == true)) {
+        $current_state <- &$state_utf8_continuation;
+    }
+    $transition: ($from <- &$state_utf8_continuation, $to <- &$state_string_interned, $guard <- (codepoint_complete == true)) {
+        $current_state <- &$state_string_interned;
+    }
 }
 ```
 
@@ -178,3 +208,15 @@ $stmac: ($name <- "error_regex_dfa"; $model <- "regular-expressions"){
 - The runtime verifies UTF-8 byte sequences in parallel:
   - Validates leading byte masks (`110xxxxx`, `1110xxxx`, `11110xxx`) and continuation bytes (`10xxxxxx`).
   - Converts between `char8` (UTF-8), `char16` (UTF-16), and `char32` (UTF-32) with zero memory allocations when writing into pre-sized buffers.
+
+---
+
+# 6. PIPELINED SIMD UTF-8 VALIDATION & FORMATTER (`$pl` / `$tc`)
+
+```vetra
+$pl: SimdUtf8TranscodePipeline ($mode: $parallel, $topology: $SIME, $tc: "utf8_simd_tc") {
+    $stage: LeadMaskStage ($routine: $pico_routine) -> uint64;
+    $stage: SurrogateDecodeStage ($routine: $nano_routine) -> char32;
+    $stage: FormatInterpolateStage ($routine: $micro_routine) -> str;
+}
+```

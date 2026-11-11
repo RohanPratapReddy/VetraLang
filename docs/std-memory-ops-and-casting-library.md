@@ -570,7 +570,18 @@ $stmac: ($name <- "unsafe_borrow_escape_audit_fsm"; $model <- "finite-state-mach
 
 ---
 
-# 12. COMPLETE EXPORT DECLARATIONS (`$export`)
+# 12. NON-TEMPORAL DMA & PROVENANCE-CHECKED CAST PIPELINE (`$pl`)
+
+```vetra
+$pl: ($name <- "vmem_dma_cast_pipeline"; $pipelining <- "parallel"; $parallelism <- "SIME") {
+    $stage: "pod_layout_verify" { $nano_routine: "verify_alignment_and_provenance"() -> void {} }
+    $stage: "nt_stream_copy"    { $pico_routine: "avx512_stream_non_temporal"() -> void {} }
+}
+```
+
+---
+
+# 13. COMPLETE EXPORT DECLARATIONS (`$export`)
 
 ```vetra
 $export: {
@@ -578,7 +589,8 @@ $export: {
     $trait:  { Unpin, IntoVal, TryIntoVal, Zeroable, Pod },
     $struct: { MaybeUninit, ManuallyDrop, Layout, NonNull, Pin, Cell, RefCell, OnceCell, LazyCell, LeakSnapshot, CastError, AlignmentError, PodCastError, NetPacketHdr, OpaqueHandle, $state_mem_uninit, $state_mem_initialized, $state_mem_borrowed_shared, $state_mem_borrowed_excl, $state_mem_pinned_dma, $state_mem_scrubbed_zero, $state_mem_released, $state_cast_requested, $state_cast_layout_checked, $state_cast_prov_verified, $state_cast_succeeded, $state_cast_rejected_fault, $state_audit_safe_scope, $state_audit_unsafe_enter, $state_audit_align_alias, $state_audit_safe_restored, $state_audit_trap_violation },
     $fn:     { mem_copy, mem_move, mem_set, mem_fill, mem_zero, secure_zero, mem_cmp, mem_cmp_const_time, mem_chr, mem_search, mem_count_byte, copy_from_slice, copy_within, mem_swap, mem_swap_nonoverlapping, uninitialized_copy, uninitialized_move, uninitialized_fill, uninitialized_default_construct, destroy_range, size_of, size_of_val, align_of, align_of_val, stride_of, needs_drop, align_up, align_down, is_aligned_to, align_offset, assume_aligned, launder, offset_of, container_of, swap_bytes, to_be, to_le, from_be, from_le, read_unaligned, write_unaligned, addr, with_addr, map_addr, expose_provenance, from_exposed_addr, without_provenance, dangling_ptr, ptr_offset, ptr_add, ptr_sub, byte_offset, ptr_diff, read_volatile, write_volatile, tny_ptr_narrow, tny_ptr_widen, vmem_tier_of, vmem_mode, vmem_migrate, vmem_prefetch, vmem_pin_pages, vmem_unpin_pages, vmem_dma_copy, vmem_protect, pkey_set, mte_tag_set, vmem_flush_cache, stream_store_non_temporal, vmem_compact_arena, replace, take, swap, forget, split_at_mut, split_disjoint_mut, as_chunks, asan_poison_region, asan_unpoison_region, guard_page_probe, static_cast, lossless_into, checked_cast, saturating_cast, wrapping_cast, in_range, float_round_cast, enum_to_int, try_enum_from_int, upcast, dyn_cast, dyn_cast_mut, is_instance, bytes_of, bytes_of_mut, from_bytes, from_bytes_mut, cast_slice, cast_slice_mut, bit_cast, freeze_mut, unsafe_cast_const_mut, ptr_cast, ptr_cast_unchecked, transmute, transmute_copy, into_raw_handle, from_raw_handle },
-    $stmac:  { vmem_region_lifecycle_fsm, safe_cast_verification_fsm, unsafe_borrow_escape_audit_fsm }
+    $stmac:  { vmem_region_lifecycle_fsm, safe_cast_verification_fsm, unsafe_borrow_escape_audit_fsm },
+    $pl:     { vmem_dma_cast_pipeline }
 }
 ```
 

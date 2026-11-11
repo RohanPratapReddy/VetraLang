@@ -197,3 +197,27 @@ $test: "sysdev_driver_virt_pci_and_systemd_gen" {
 }
 ```
 
+---
+
+# 5. IOMMU / DMA FAULT ISOLATION STATE & UNIFIED `$export` MANIFEST
+
+```vetra
+$struct: $state_drv_verify_iommu_fault {
+    u64 offending_iova_addr;
+    u16 pcie_requester_bdf;
+    string fault_reason;
+}
+
+$export: {
+    DaemonManifestSpec, DaemonHealthSnapshot, ServiceManifestGen,
+    DaemonControlInspector, KernelUkiImage, KernelImagePacker,
+    PageTableAuditIssue, PageTableAuditor, CapTreeVerifier,
+    LockCycleEdge, LockdepReport, KernelTestHarness, JitTraceEvent,
+    EngineDevInspector, DeterministicRecordReplay, MmioTraceRecord,
+    MmioTraceLogger, DmaIommuVerifier, VirtPciEmulator,
+    sysdev_driver_compliance_fsm,
+    $state_drv_verify_bind, $state_drv_verify_dma_iommu,
+    $state_drv_verify_fuzz_ioctl, $state_drv_verify_hot_unplug,
+    $state_drv_verify_passed, $state_drv_verify_iommu_fault
+};
+```

@@ -773,3 +773,63 @@ $rob[ExecResult, capacity: 128]: "ooo_commit_rob" {
 
 Plain containers (`$arr`, `$buf`, `$list`, `$queue`, `$dict`) can be upgraded transparently at declaration or usage sites by stacking `$@` decorators from `$std::routines` (`BoundedMpmcChanRing`, `ChaseLevWorkStealingDeque`, `CachePaddedWorkerSlotArray`, `SuperscalarReorderBuffer`), preserving `$borrow_checker` ownership while enabling multi-worker lock-free access.
 
+---
+
+## 9. Formal Buffer, Register & Tiered `$vmem` Lifecycle State Machine (`$stmac`)
+
+Every hardware-bound buffer, register bank, and container slab managed by the Vetra memory controller obeys a deterministic `$stmac` where each state is explicitly modeled as an individual `$struct: $state_*`:
+
+```vetra
+# Explicit State Struct Definitions (1 $struct: $state_* per state)
+$struct: $state_buf_unallocated { $requested_bytes: u64; $alignment: u16; }
+$struct: $state_buf_reserved    { $vmem_base: u64; $tier_id: u8; $numa_node: u8; }
+$struct: $state_buf_pinned      { $phys_pfn: u64; $dma_iova: u64; $reg_bank_mask: u16; }
+$struct: $state_buf_streaming   { $head_idx: u64; $tail_idx: u64; $simd_width: u16; }
+$struct: $state_buf_migrating   { $src_tier: u8; $dst_tier: u8; $pages_copied: u32; }
+$struct: $state_buf_reclaimed   { $zeroized: bool; $epoch_retired: u64; }
+
+$stmac: $name <- "hardware_buffer_tier_fsm" {
+    $initial: $state_buf_unallocated;
+    $terminal: $state_buf_reclaimed;
+
+    $state: $state_buf_unallocated {
+        $on: $ev_reserve -> $state_buf_reserved {
+            $guard: $requested_bytes > 0;
+            $action: { reserve_vmem_slab(); }
+        }
+    }
+    $state: $state_buf_reserved {
+        $on: $ev_pin -> $state_buf_pinned {
+            $action: { lock_physical_pages(); }
+        }
+        $on: $ev_free -> $state_buf_reclaimed;
+    }
+    $state: $state_buf_pinned {
+        $on: $ev_stream_start -> $state_buf_streaming;
+        $on: $ev_tier_migrate -> $state_buf_migrating;
+        $on: $ev_unpin        -> $state_buf_reserved;
+    }
+    $state: $state_buf_streaming {
+        $on: $ev_tier_migrate -> $state_buf_migrating;
+        $on: $ev_stream_stop  -> $state_buf_pinned;
+    }
+    $state: $state_buf_migrating {
+        $on: $ev_migrate_done -> $state_buf_pinned {
+            $guard: $pages_copied > 0;
+        }
+    }
+    $state: $state_buf_reclaimed {
+        $entry: { scrub_and_release_tlb(); }
+    }
+}
+
+# Zero-Copy Register Spill & DMA Ring Transfer Pipeline
+$pl: ($name <- "register_dma_ring_pipeline"; $threading <- SIME; $pipelining <- serial; $issue_width <- 4) {
+    $tc: "dma_ring_tc_governor";
+    $stage: "IF"  <- $nano_routine:"read_ring_head_ptr"()      |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"validate_bounds_tag"()     |> $latch[ID_EX];
+    $stage: "EX"  <- $pico_routine:"simd_pack_reg_lanes"()     |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"submit_io_uring_dma"()    |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine:"advance_ring_tail_commit"();
+}
+```

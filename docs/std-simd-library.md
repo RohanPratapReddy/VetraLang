@@ -48,6 +48,55 @@ $struct: i64x8 {
 
 ---
 
+# 2B. 128-BIT & 256-BIT VECTOR REGISTER ABSTRACTIONS (`$std::simd::v128` & `$std::simd::v256`)
+
+Implements the 128-bit (`SSE4.2` / `ARM NEON`) and 256-bit (`AVX2` / `SVE`) vector register structs promised in Section 1:
+
+```vetra
+# 128-bit SIMD Register Types ($std::simd::v128)
+$struct: f32x4 {
+    $arr[f32, 4]: lanes;
+    $fn:"splat"(f32 val) -> f32x4;
+    $fn:"load_aligned"(*const f32 ptr) -> f32x4;
+    $fn:"store_aligned"(*mut f32 ptr) -> void;
+    $fn:"fma"(f32x4 b, f32x4 c) -> f32x4;
+}
+
+$struct: i32x4 {
+    $arr[i32, 4]: lanes;
+    $fn:"splat"(i32 val) -> i32x4;
+}
+
+$struct: u8x16 {
+    $arr[u8, 16]: lanes;
+    $fn:"cmpeq_mask"(u8x16 other) -> u16;
+}
+
+# 256-bit SIMD Register Types ($std::simd::v256)
+$struct: f32x8 {
+    $arr[f32, 8]: lanes;
+    $fn:"splat"(f32 val) -> f32x8;
+    $fn:"load_aligned"(*const f32 ptr) -> f32x8;
+    $fn:"store_aligned"(*mut f32 ptr) -> void;
+    $fn:"fma"(f32x8 b, f32x8 c) -> f32x8;
+    $fn:"reduce_add"() -> f32;
+}
+
+$struct: f64x4 {
+    $arr[f64, 4]: lanes;
+    $fn:"splat"(f64 val) -> f64x4;
+    $fn:"fma"(f64x4 b, f64x4 c) -> f64x4;
+    $fn:"reduce_add"() -> f64;
+}
+
+$struct: i64x4 {
+    $arr[i64, 4]: lanes;
+    $fn:"splat"(i64 val) -> i64x4;
+}
+```
+
+---
+
 # 3. SHUFFLE MASKS & CONDITIONAL VECTOR PREDICATION ($std::simd::mask)
 
 Branch-free algorithms utilizing vector masks:
@@ -99,6 +148,11 @@ $struct: $state_simd_drained {
     $name: "SIMD_PIPELINE_DRAINED";
 }
 
+$struct: $state_simd_vzeroupper {
+    $id: 5;
+    $name: "SIMD_AVX_VZEROUPPER_CLEAN";
+}
+
 # State machine declaration
 $stmac: ($name <- "simd_vector_pipeline_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_simd_unaligned;
@@ -117,6 +171,10 @@ $stmac: ($name <- "simd_vector_pipeline_fsm"; $model <- "finite-state-machines")
 
     $transition: ($from <- &$state_simd_masked_store, $to <- &$state_simd_drained, $guard <- (cache_lines_flushed == true)) {
         $current_state <- &$state_simd_drained;
+    }
+
+    $transition: ($from <- &$state_simd_drained, $to <- &$state_simd_vzeroupper, $guard <- (upper_lanes_zeroed == true)) {
+        $current_state <- &$state_simd_vzeroupper;
     }
 }
 ```
@@ -152,7 +210,7 @@ $pico_routine: "sime_predicated_saxpy"(f32x16 a, f32x16 x, f32x16 y, m32x16 mask
 ```vetra
 $export: {
     $fn: {vector_blend, vector_permute, sime_predicated_saxpy},
-    $struct: {f32x16, i64x8, m32x16, $state_simd_unaligned, $state_simd_aligned_load, $state_simd_fma_exec, $state_simd_masked_store, $state_simd_drained, SimdWarpRoutineBatch},
+    $struct: {f32x4, i32x4, u8x16, f32x8, f64x4, i64x4, f32x16, i64x8, m32x16, $state_simd_unaligned, $state_simd_aligned_load, $state_simd_fma_exec, $state_simd_masked_store, $state_simd_drained, $state_simd_vzeroupper, SimdWarpRoutineBatch},
     $stmac: { simd_vector_pipeline_fsm }
 }
 ```

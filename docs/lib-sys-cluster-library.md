@@ -167,6 +167,12 @@ $struct: $state_cluster_node_evicted {
     $desc: "Heartbeat failed; node evicted from hash ring and discovery pool";
 }
 
+$struct: $state_cluster_node_draining {
+    $id: 5;
+    $name: "NODE_DRAINING";
+    $desc: "Graceful maintenance drain; virtual nodes migrating to healthy peers";
+}
+
 # State machine declaration
 $stmac: ($name <- "cluster_node_membership_fsm"; $model <- "cluster-topology") {
     $current_state: &$state_cluster_node_registering;
@@ -183,9 +189,25 @@ $stmac: ($name <- "cluster_node_membership_fsm"; $model <- "cluster-topology") {
         $current_state <- &$state_cluster_heartbeat_healthy;
     }
 
+    $transition: ($from <- &$state_cluster_heartbeat_healthy, $to <- &$state_cluster_node_draining, $guard <- (drain_requested == true)) {
+        $current_state <- &$state_cluster_node_draining;
+    }
+
     $transition: ($from <- &$state_cluster_heartbeat_healthy, $to <- &$state_cluster_node_evicted, $guard <- (heartbeat_missed == true)) {
         $current_state <- &$state_cluster_node_evicted;
     }
+}
+```
+
+---
+
+# 6A. PIPELINED CONSISTENT HASH RING REBALANCING (`$pl` / `$tc`)
+
+```vetra
+$pl: ClusterRingRebalancePipeline ($mode: $parallel, $topology: $SIME, $tc: "cluster_ring_tc") {
+    $stage: LeaseVerifyStage ($routine: $nano_routine) -> ServiceLease;
+    $stage: KetamaVnodeStage ($routine: $micro_routine) -> $list<VirtualNode>;
+    $stage: GossipBroadcastStage ($routine: $routine) -> bool;
 }
 ```
 
@@ -201,7 +223,8 @@ $export: {
         OverlayAddressPlan,
         ScopeGraph,
         ConsistentHashRing,
-        ServiceDiscoveryClient
+        ServiceDiscoveryClient,
+        ClusterRingRebalancePipeline
     };
     $struct: {
         AddressBand,
@@ -213,7 +236,8 @@ $export: {
         $state_cluster_lease_granted,
         $state_cluster_ring_synchronized,
         $state_cluster_heartbeat_healthy,
-        $state_cluster_node_evicted
+        $state_cluster_node_evicted,
+        $state_cluster_node_draining
     };
     $enum: {
         ScopeKind

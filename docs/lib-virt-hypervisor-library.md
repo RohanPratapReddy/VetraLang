@@ -402,3 +402,25 @@ $export: {
     }
 }
 ````
+
+---
+
+## 6. VM-Exit Dispatch Pipeline & Runnable Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.hypervisor" get {
+    "HypervisorEngine", "VirtualCpu", "VmExitHandler"
+}
+
+$fn: boot_guest_vcpu_loop() -> $bool {
+    $let mut hv = HypervisorEngine::new();
+    $if !hv.enable_virtualization() {
+        $return $false;
+    }
+    $let mut vcpu = VirtualCpu::new(0, 0x200000);
+    vcpu.configure_vmcs();
+    $let mut exit_handler = VmExitHandler::new();
+    $let exit_info = vcpu.enter_guest_execution();
+    $return exit_handler.dispatch_exit(&mut vcpu, exit_info);
+}
+````

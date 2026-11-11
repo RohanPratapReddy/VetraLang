@@ -149,13 +149,12 @@ $stmac: ($name <- "advmath_solver_convergence_fsm"; $model <- deterministic-fini
 }
 
 $export: {
-    # Package Umbrella & Sub-Namespaces
-    SolverPrecision, ConvergenceStatus, SolverTolerance, SolverReport, advmath_solver_convergence_fsm,
-    $std::advmath::limits, $std::advmath::diff, $std::advmath::integrate,
-    $std::advmath::geometry_measure, $std::advmath::fields, $std::advmath::diff_eq,
-    $std::advmath::roots, $std::advmath::optimize,
-    $std::advmath::series_expansions, $std::advmath::sequences_series,
-    $std::advmath::approx, $std::advmath::special, $std::advmath::combinatorics_prob
+    SolverPrecision, ConvergenceStatus, SolverTolerance, SolverReport,
+    advmath_solver_convergence_fsm, $std::advmath::limits, $std::advmath::diff, $std::advmath::integrate,
+    $std::advmath::geometry_measure, $std::advmath::fields, $std::advmath::diff_eq, $std::advmath::roots,
+    $std::advmath::optimize, $std::advmath::series_expansions, $std::advmath::sequences_series, $std::advmath::approx,
+    $std::advmath::special, $std::advmath::combinatorics_prob, Interval64, AffineForm,
+    ValidatedNumericsEngine, MultiPrecisionContext, $state_math_interval_validated, $state_math_arbitrary_mp_promoted
 };
 ```
 
@@ -223,3 +222,48 @@ $var: OptResult cma <- optimize.GlobalOptimizer::cma_es(rosenbrock_nd, bounds_lo
 $var: AaaRational rat_fn <- approx.RationalApprox::aaa(&z_pts, &f_vals, tol <- 1e-13);
 ```
 
+---
+
+# 5. VALIDATED INTERVAL ARITHMETIC, AFFINE FORMS & ARBITRARY-PRECISION PROMOTION (`$std::advmath::validated`)
+
+## 1. IEEE-1788 Rigorous Interval Arithmetic (`Interval64`) & Affine Forms (`AffineForm`)
+- **Directed-Rounding Interval Enclosure (`Interval64`)**: Tracks guaranteed lower and upper bounds $[\underline{x}, \overline{x}]$ with hardware FPU directed rounding (`FE_DOWNWARD` / `FE_UPWARD`), Interval Newton–Krawczyk root existence/uniqueness verification, and dependency-free **Affine Arithmetic (`AffineForm`)** $\hat{x} = x_0 + \sum_{i=1}^m x_i \epsilon_i$ ($\epsilon_i \in [-1, 1]$) that eliminates the interval wrapping effect!
+- **Automatic Precision Promotion (`MultiPrecisionContext`)**: When `SolverReport.condition_number_est > 1e14`, `std-advmath` automatically promotes ill-conditioned inner products, polynomial roots, or stiff ODE steps from `Float64` to `Float128Quad` (double-double / IEEE quad) or arbitrary-mantissa `ArbitraryMpFloat`.
+
+```vetra
+$struct: Interval64 {
+    float64 inf_lo;
+    float64 sup_hi;
+
+    $mtd: "hull"(float64 a, float64 b) -> Interval64;
+    $mtd: "width"($self_ref) -> float64;
+    $mtd: "midpoint"($self_ref) -> float64;
+    $mtd: "contains"($self_ref, float64 x) -> bool;
+    $fn:"add"($self_ref, &Interval64 rhs) -> Interval64;
+    $fn:"sub"($self_ref, &Interval64 rhs) -> Interval64;
+    $fn:"mul"($self_ref, &Interval64 rhs) -> Interval64;
+    $fn:"div"($self_ref, &Interval64 rhs) -> Result[Interval64, $string];
+}
+
+$struct: AffineForm {
+    float64 central_x0;
+    $arr[(u32 noise_id, float64 coeff)] noise_terms;
+    float64 rounding_rad;
+    $mtd: "to_interval"($self_ref) -> Interval64;
+}
+
+$struct: $state_math_interval_validated {
+    Interval64 enclosure_box;
+    bool krawczyk_unique_root_certified;
+}
+
+$struct: $state_math_arbitrary_mp_promoted {
+    u32 mantissa_bits;
+    float64 achieved_residual;
+}
+
+$cls: "ValidatedNumericsEngine" {
+    $mtd: "krawczyk_root_enclosure"(Fn[Interval64(Interval64)] f_int, Fn[Interval64(Interval64)] df_int, Interval64 search_box) -> (bool unique_root_proven, Interval64 tight_enclosure);
+    $mtd: "quad_validated_rigorous"(Fn[Interval64(Interval64)] f_int, float64 a, float64 b, u32 subdivisions <- 256u) -> Interval64;
+}
+```

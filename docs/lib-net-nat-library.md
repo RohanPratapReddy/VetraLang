@@ -206,6 +206,18 @@ $stmac: ($name <- "nat_binding_lifecycle_fsm"; $model <- "network-nat") {
 
 ---
 
+# 6A. PIPELINED PACKET REWRITE & FLOW ROUTING (`$pl` / `$tc`)
+
+```vetra
+$pl: NatPacketRewritePipeline ($mode: $serial, $topology: $SISE, $tc: "nat_rewrite_tc") {
+    $stage: FlowLookupStage ($routine: $pico_routine) -> FlowKey;
+    $stage: HeaderRewriteStage ($routine: $nano_routine) -> bool;
+    $stage: ChecksumStage ($routine: $pico_routine) -> u16;
+}
+```
+
+---
+
 # 7. EXPORT DECLARATIONS ($export)
 
 Public APIs conforming to the 22-category taxonomy:
@@ -213,7 +225,8 @@ Public APIs conforming to the 22-category taxonomy:
 ```vetra
 $export: {
     $obj: {
-        StatefulNatEngine
+        StatefulNatEngine,
+        NatPacketRewritePipeline
     };
     $fn: {
         compute_effective_permissions

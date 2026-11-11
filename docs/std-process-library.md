@@ -38,6 +38,12 @@ $struct: ExitStatus {
     Option<i32> terminated_signal;
 }
 
+$struct: ProcessOutput {
+    ExitStatus status;
+    $buf[u8]: stdout_bytes;
+    $buf[u8]: stderr_bytes;
+}
+
 $class: "Command" {
     $field: string binary_path;
     $field: $list[string]: arguments;
@@ -89,6 +95,22 @@ $class: "SharedMemoryChannel"[T] {
     $fn:"send"(T message) -> bool;
     $fn:"recv"() -> Option<T>;
     $fn:"unlink"() -> void;
+}
+```
+
+---
+
+## 2. Unix Domain Sockets & Kernel Descriptor Passing (`$std::process::socket`)
+Implements the `$std::process::socket` sub-namespace promised in Section 1 for local stream/seqpacket IPC and `SCM_RIGHTS` file-descriptor passing across isolated processes:
+```vetra
+$class: "UnixDomainSocket" {
+    $field: string socket_path;
+    $field: i32 raw_fd;
+
+    $fn:"bind_listener"(string path) -> Result<UnixDomainSocket, string>;
+    $fn:"connect"(string path) -> Result<UnixDomainSocket, string>;
+    $fn:"send_with_fd"(&$buf[u8] payload, i32 passed_fd) -> Result<u64, string>;
+    $fn:"recv_with_fd"(&mut $buf[u8] buf) -> Result<(u64, Option<i32>), string>;
 }
 ```
 
@@ -239,6 +261,7 @@ $export: {
         Command,
         ChildProcess,
         SharedMemoryChannel,
+        UnixDomainSocket,
         ProcessAffinityManager
     };
     $fn: {
@@ -249,6 +272,7 @@ $export: {
     };
     $struct: {
         ExitStatus,
+        ProcessOutput,
         CpuMask,
         $state_proc_configured,
         $state_proc_spawned,

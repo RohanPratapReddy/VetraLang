@@ -117,6 +117,12 @@ $struct: $state_jail_violation_killed {
     $field: trap_timestamp: $u64;
 }
 
+$struct: $state_jail_landlock_enforced {
+    $field: profile_id: $str;
+    $field: ruleset_fd: $i32;
+    $field: restricted_paths_count: $u32;
+}
+
 $stmac: syscall_sandbox_jail_fsm {
     $initial: $state_jail_open;
 
@@ -265,7 +271,8 @@ $export: {
         $state_jail_bpf_compiled,
         $state_jail_caps_dropped,
         $state_jail_seccomp_locked,
-        $state_jail_violation_killed
+        $state_jail_violation_killed,
+        $state_jail_landlock_enforced
     },
     $stmac: {
         syscall_sandbox_jail_fsm
@@ -275,5 +282,24 @@ $export: {
         CapabilityDropper,
         SecuritySandbox
     }
+}
+````
+
+---
+
+## 6. Seccomp-BPF Compilation & Capability Drop Example
+
+````vetra
+at $env:$path::$installed <- "lib.virt.sandbox" get {
+    "SeccompFilterBuilder", "SeccompAction", "CapabilityDropper"
+}
+
+$fn: lock_worker_syscall_jail() -> $bool {
+    $let mut builder = SeccompFilterBuilder::new(SeccompAction::KillProcess);
+    builder.allow_syscall(0);   // sys_read
+    builder.allow_syscall(1);   // sys_write
+    builder.allow_syscall(60);  // sys_exit
+    CapabilityDropper::enforce_no_new_privs();
+    $return CapabilityDropper::drop_all_capabilities();
 }
 ````

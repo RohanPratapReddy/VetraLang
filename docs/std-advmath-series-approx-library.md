@@ -183,10 +183,94 @@ $cls: "SpecialFunctions" {
 }
 
 $export: {
-    PowerSeries, LaurentSeries, ExpansionCatalog, SeriesConvergenceClass, InfiniteSumAccel,
-    ArithmeticProgression, GeometricProgression, HarmonicSeries, SequenceSumEngine,
-    SplineBoundary, RbfKernel, PadeRational, AaaRational, BarycentricChebyshev, RationalApprox,
-    SplineAndSurrogate, SpecialFunctions
+    PowerSeries, LaurentSeries, ExpansionCatalog, SeriesConvergenceClass,
+    InfiniteSumAccel, ArithmeticProgression, GeometricProgression, HarmonicSeries,
+    SequenceSumEngine, SplineBoundary, RbfKernel, PadeRational,
+    AaaRational, BarycentricChebyshev, RationalApprox, SplineAndSurrogate,
+    SpecialFunctions, ContinuedFraction, HypergeometricPfq, AsymptoticStirlingSeries,
+    SeriesApproxError, $state_series_uninitialized, $state_series_jet_propagating, $state_series_wynn_levin_table,
+    $state_series_remez_exchange_iter, $state_series_aaa_loewner_svd, $state_series_approximant_certified, $state_series_divergent_or_pole_fault,
+    SeriesAndApproximationStateMachine, execute_remez_aaa_approx_pipeline
 };
 ```
 
+---
+
+# 4. CONTINUED FRACTIONS, GENERALIZED HYPERGEOMETRIC ${}_pF_q$ & FORMAL `$stmac` SPECIFICATION
+
+## 1. Lentz Continued Fractions (`ContinuedFraction`) & Generalized Hypergeometric ${}_pF_q$
+- **Modified Lentz Continued Fraction Evaluator (`ContinuedFraction`)**: Evaluates $f(z) = b_0 + \cfrac{a_1}{b_1 + \cfrac{a_2}{b_2 + \cdots}}$ with $10^{-30}$ tiny-pivot protection for incomplete gamma, incomplete beta, exponential integrals $E_n(z)$, and Bessel ratio $J_\nu(z)/J_{\nu-1}(z)$.
+- **Generalized Hypergeometric Function ${}_pF_q(a_1,\dots,a_p; b_1,\dots,b_q; z)$**: Adaptive Taylor series, analytic continuation $z \to 1/z$, and Padé/Levin acceleration for Gauss ${}_2F_1$, Kummer ${}_1F_1$, and Meijer $G$-functions.
+
+```vetra
+$enum: SeriesApproxError { OutsideRadiusOfConvergence, RemezNonAlternatingExtrema, LoewnerMatrixSingular, PoleOnApproximationInterval }
+
+$struct: ContinuedFraction {
+    Fn[(float64 a_k, float64 b_k)(u32)] coeff_generator;
+    $mtd: "eval_modified_lentz"($self_ref, float64 b0, float64 tol <- 1e-15, u32 max_depth <- 1000u) -> Result[float64, SeriesApproxError];
+}
+
+$struct: $state_series_uninitialized {
+    u64 job_id;
+}
+
+$struct: $state_series_jet_propagating {
+    u32 current_degree_k;
+    float64 estimated_radius_R;
+}
+
+$struct: $state_series_wynn_levin_table {
+    u32 tableau_diagonal;
+    float64 accelerated_partial_sum;
+    float64 delta_estimate;
+}
+
+$struct: $state_series_remez_exchange_iter {
+    u32 exchange_sweep;
+    float64 equioscillation_deviation;
+    float64 minimax_error_E;
+}
+
+$struct: $state_series_aaa_loewner_svd {
+    u32 barycentric_degree_m;
+    float64 max_greedy_residual;
+}
+
+$struct: $state_series_approximant_certified {
+    float64 uniform_inf_norm_error;
+    u32 final_degree_or_terms;
+}
+
+$struct: $state_series_divergent_or_pole_fault {
+    SeriesApproxError error_code;
+}
+
+$stmac: SeriesAndApproximationStateMachine {
+    $states: {
+        $state_series_uninitialized,
+        $state_series_jet_propagating,
+        $state_series_wynn_levin_table,
+        $state_series_remez_exchange_iter,
+        $state_series_aaa_loewner_svd,
+        $state_series_approximant_certified,
+        $state_series_divergent_or_pole_fault
+    };
+    $initial: $state_series_uninitialized;
+    $terminal: { $state_series_approximant_certified, $state_series_divergent_or_pole_fault };
+
+    $trans: $state_series_uninitialized -> $state_series_jet_propagating : "propagate_truncated_taylor_jet";
+    $trans: $state_series_jet_propagating -> $state_series_divergent_or_pole_fault : "evaluation_point_exceeds_cauchy_hadamard_radius";
+    $trans: $state_series_jet_propagating -> $state_series_approximant_certified : "lagrange_remainder_within_tolerance";
+    $trans: $state_series_uninitialized -> $state_series_wynn_levin_table : "feed_partial_sums_to_levin_u_or_epsilon";
+    $trans: $state_series_wynn_levin_table -> $state_series_approximant_certified : "sequence_transformation_stabilized";
+    $trans: $state_series_uninitialized -> $state_series_remez_exchange_iter : "seed_chebyshev_extrema_reference_nodes";
+    $trans: $state_series_remez_exchange_iter -> $state_series_approximant_certified : "chebyshev_alternation_theorem_satisfied";
+    $trans: $state_series_uninitialized -> $state_series_aaa_loewner_svd : "greedy_support_point_loewner_svd_step";
+    $trans: $state_series_aaa_loewner_svd -> $state_series_approximant_certified : "aaa_barycentric_rational_converged";
+}
+
+$@Hod: "vmem_tier"($tier0_cache)
+$fn: "execute_remez_aaa_approx_pipeline"(Fn[float64(float64)] f, float64 a, float64 b, u32 deg) -> Result[(PowerSeries, float64), SeriesApproxError] {
+    $ret Ok(RationalApprox::minimax_remez(f, a, b, deg));
+}
+```

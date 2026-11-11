@@ -168,6 +168,24 @@ $struct: $state_saturated {
     $name: "SATURATED";
 }
 
+$struct: $state_reashing_robin_hood {
+    $id: 3;
+    $name: "REHASHING_ROBIN_HOOD";
+    $load_factor_pct: uint8;
+}
+
+$struct: $state_work_stealing_active {
+    $id: 4;
+    $name: "WORK_STEALING_ACTIVE";
+    $stolen_batch: uint32;
+}
+
+$struct: $state_compacted_drained {
+    $id: 5;
+    $name: "COMPACTED_DRAINED";
+    $freed_slots: uint64;
+}
+
 # Queue management state machine
 $stmac: ($name <- "queue_controller_fsm"; $model <- "finite-state-machines"){
     $current_state: &$state_empty;
@@ -178,6 +196,18 @@ $stmac: ($name <- "queue_controller_fsm"; $model <- "finite-state-machines"){
 
     $transition: ($from <- &$state_buffering, $to <- &$state_saturated, $guard <- (queue_count >= max_capacity)){
         $current_state <- &$state_saturated;
+    }
+
+    $transition: ($from <- &$state_saturated, $to <- &$state_reashing_robin_hood, $guard <- (grow_needed == true)){
+        $current_state <- &$state_reashing_robin_hood;
+    }
+
+    $transition: ($from <- &$state_buffering, $to <- &$state_work_stealing_active, $guard <- (thief_arrived == true)){
+        $current_state <- &$state_work_stealing_active;
+    }
+
+    $transition: ($from <- &$state_work_stealing_active, $to <- &$state_compacted_drained, $guard <- (queue_count == 0)){
+        $current_state <- &$state_compacted_drained;
     }
 }
 ```
