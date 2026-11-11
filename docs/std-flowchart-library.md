@@ -1,0 +1,894 @@
+# STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
+
+- **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](flowchart-parser-engine.md) (`flowchart-parser-engine.md`).
+- **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate) **and** **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers.
+- **NOTE**: Includes **100% Mermaid Flowchart parity** (all classic shapes, all v11 `@{ shape: ... }` shapes, links, subgraphs, `&` chains, styling, click handlers, markdown strings, `dagre`/`elk` configs) via isolated `$mermaid` / `.mmd` ingestion, PLUS **strictly collision-free native inline flowchart operators** (`->>`, `-.->>`, `=>>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++`, `-:[label]->>`, `-?[guard]->>`, `-@[switch:variant]->>`, `-!>[Handler]->>`) that never collide with existing assignment (`->`, `-->`, `<-`), pointer (`<==>`), pipe (`|>`, `||>`), bitwise (`&`, `|`), prefix diff (`---`), spawn (`~>`), mutation (`@`), or modulo (`%`) syntax.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+
+---
+
+# 1. ARCHITECTURE, `$default` REGISTRATION & EXECUTABLE `$pipeline` MODEL
+
+```text
++---------------------------------------------------------------------------------------------------+
+|  Two Authoring Dialects -> Unified Typed Flowchart IR -> Compiled & Stored as Runnable $pl/$pipeline|
+|                                                                                                   |
+|  [1] Raw Mermaid (.mmd / $mermaid { ... }) ──┐                                                    |
+|      (100% copy-paste Mermaid v11 parity)    ├──> [FlowchartValidator: Tarjan SCC, Dominators,    |
+|  [2] Native Collision-Free DSL ($flowchart) ─┘     Port Types, $borrow_checker, RAII $defer]      |
+|      Inbuilt:  $if $for $while $loop $switch ──> [FlowchartCompilerBridge]                        |
+|                $jump $label $try $catch $saga       ├── Lowers nodes -> $stage ($fn/$routine/$nrtn)|
+|      Passed-In: $arr/$dict/$queue/$chan/$buf         ├── Lowers edges -> $latch / Vyukov $chan[T] |
+|                 $struct $cls/$obj $fn $stmac         ├── Lowers switches -> $cl + $tc + RCU Epoch |
+|                 $cl $tc $@ generics $std::*          └── Materializes runnable $pl / $pipeline    |
++---------------------------------------------------------------------------------------------------+
+```
+
+## 1. Sub-Namespace Layout Inside `$std::flowchart`
+| Sub-Namespace | Core Responsibilities | Compilation / Runtime Binding |
+| :--- | :--- | :--- |
+| **`$std::flowchart::ast`** | Graph IR: `FlowchartGraph`, `FlowNode`, `FlowEdge`, `FlowPort`, `FlowSubgraph`, `NodeStyle`, `EdgeStyle` | Compile-time AST / `$vmem.$tier2_dram` |
+| **`$std::flowchart::mermaid`** | Lossless Mermaid v11 parser (`from_mermaid`, `$mermaid` blocks, `.mmd` loader) & `.mmd` emitter (`to_mermaid`) | Compile-time / Stream Lexer |
+| **`$std::flowchart::dsl`** | Collision-free inline DSL operators (`->>`, `-?[guard]->>`, `-!>[Err]->>`, `<<-`, `++>>`, `>>++`) & builder macros | Native Compiler Frontend |
+| **`$std::flowchart::switch`** | `$switch_group`, `$variant`, A/B canary weights, `$mirror` taps, circuit breakers, atomic RCU epoch swap | `$tier0_cache` Lock-Free Epoch Table |
+| **`$std::flowchart::validate`** | Tarjan SCC cycle verifier, `$max_iters` loop guard prover, dominator/$borrow_checker scope verifier for `$jump` | Static Compile-Time Audit |
+| **`$std::flowchart::pipeline`** | **`$pipeline` / `$pl` dependency lowering bridge**: synthesizes `$stage`, `$latch`, `$chan`, `$rob`, `$worker_pool`, `$tc` | Zero-Overhead Lowered Native Code |
+| **`$std::flowchart::exec`** | Direct flowchart VM / step-by-step trace recorder, dry-run simulator, deterministic replay, `--dump-pipeline-graph` | `$routine` / Debug Trace Buffer |
+| **`$std::flowchart::render`** | Exporters & visualizers: `to_mermaid()`, `to_dot()`, `to_svg()`, `to_json_ir()`, `to_ansi_ascii()` (live heatmaps) | String / Buffered Output |
+| **`$std::flowchart::attach`** | `$@` decorator integration (`$@ flowchart_program`, `$@ flowchart_topology`, `$@ switchable_route`) via `$std::decorators` | Compile-Time AST Hook |
+| **`$std::flowchart::simple`** | Zero-boilerplate simple flowcharts (`$flow_simple`, `quick_flow`), display-only docs & `BoxStyle` / `display()` helpers | Stack / Zero-$rob Lightweight |
+
+## 2. `$default` Standard Library Ingestion & `$pipeline` Dependency Binding
+```vetra
+# Wildcard or selective ingestion from the built-in $default standard library
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.flowchart.switch" get { "SwitchPolicy", "CircuitBreakerSpec", "RcuEpochHandle" }
+at $env:$path::$default <- "std.flowchart.pipeline" get { "FlowchartProgram", "FlowchartCompilerBridge" }
+
+# Explicit dependency declaration inside a $pipeline / $pl container
+$pipeline: ($name <- "adaptive_router"; $deps <- [$std::flowchart]; $flowchart <- &routing_graph) {
+    $threading: MIME;
+    $pipelining: parallel;
+    $rob: ($capacity <- 128; $in_order_commit <- true);
+}
+```
+
+---
+
+# 1B. SIMPLE FLOWCHARTS AUTHORING & VISUAL DISPLAY SHOWCASE (`$flow_simple` & `display()`)
+
+While `$std::flowchart` scales up to superscalar MIME `$pipeline` applications, it also provides a **zero-boilerplate Simple Flowchart API** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly | LightweightExec`) for everyday diagrams, documentation flows, CLI wizards, and quick step-by-step scripts—requiring **no `$rob`, `$tc`, `$switch_group`, or `$pass` setup**.
+
+## 1. Visual Gallery of Simple Flowcharts (Displayed + Executable)
+
+### A. Simple Linear Sequential Flowchart
+```mermaid
+flowchart LR
+    Start([Start]) --> Validate[Validate Input] --> Transform(Normalize Data) --> Save[(Save Record)] --> End([Done])
+```
+```text
+╭───────╮     ┌────────────────┐     ╭────────────────╮     ╔═════════════╗     ╭──────╮
+│ Start │ ──▶ │ Validate Input │ ──▶ │ Normalize Data │ ──▶ ║ Save Record ║ ──▶ │ Done │
+╰───────╯     └────────────────┘     ╰────────────────╯     ╚═════════════╝     ╰──────╯
+```
+```vetra
+# 3-line Simple Sequential Flowchart (Display + Optional Run)
+$flow_simple: "etl_simple"(FlowDirection::LeftRight) {
+    @Start ->> @Validate("Validate Input") ->> @Transform("Normalize Data") ->> @Save("Save Record") ->> @End;
+}
+etl_simple.display(BoxStyle::UnicodeRounded);
+```
+
+### B. Simple Conditional Yes / No Decision Flowchart
+```mermaid
+flowchart TD
+    Req[/User Login Request/] --> Valid{Credentials Valid?}
+    Valid -- "Yes" --> Dash[Load Dashboard]
+    Valid -- "No" --> Err[Show Error Banner]
+```
+```text
+             ┌────────────────────┐
+             │ User Login Request │
+             └─────────┬──────────┘
+                       ▼
+             ◇ Credentials Valid? ◇
+              ╱                  ╲
+         Yes ╱                    ╲ No
+            ▼                      ▼
+    ┌────────────────┐     ┌───────────────────┐
+    │ Load Dashboard │     │ Show Error Banner │
+    └────────────────┘     └───────────────────┘
+```
+```vetra
+$flow_simple: "login_simple"(bool valid) -> str {
+    @Req("User Login Request") ->> $if(valid) {
+        true  ->> @Dash("Load Dashboard") ->> $ret("OK_DASHBOARD");
+        false ->> @Err("Show Error Banner") ->> $ret("ERR_LOGIN");
+    };
+}
+print_flowchart(login_simple, BoxStyle::UnicodeRounded);
+```
+
+### C. Simple Bounded Retry Loop Flowchart
+```mermaid
+flowchart LR
+    Call[HTTP Request] --> OK{Status 200?}
+    OK -- "Yes" --> Done([Return Body])
+    OK -- "No && attempts < 3" --> Backoff(Sleep 100ms) --> Call
+    OK -- "Max Retries" --> Fail([Raise Timeout])
+```
+```vetra
+$flow_simple: "http_retry_simple"() {
+    @Call("HTTP Request") ->> @OK{ "Status 200?" };
+    @OK -?[ok === true]->> @Done;
+    @OK -?[ok === false && attempts < 3]->> @Backoff("Sleep 100ms") <<- @Call;
+    @OK -?[attempts >= 3]->> @Fail;
+}
+```
+
+### D. Simple One-Line Array Quick-Flow (`quick_flow`)
+```vetra
+# Instant display-only flowchart from a plain list of stage titles
+quick_flow(["Parse CLI Args", "Load Config", "Run Task", "Print Summary"], dir <- FlowDirection::TopDown)
+    .display(BoxStyle::HeavyBold);
+```
+
+## 2. Simple Display Configuration & `FlowchartMode` Types
+```vetra
+$enum: FlowchartMode {
+    DisplayOnly,       # Pure diagram / documentation / layout solver (no codegen)
+    LightweightExec,   # Runs directly in single-routine VM without $rob/$tc overhead
+    FullPipeline       # Full compilation & storage as runnable $pl / $pipeline container
+}
+
+$enum: BoxStyle {
+    UnicodeRounded,    # ╭─╮│╰─╯ rounded clean terminal boxes
+    UnicodeSharp,      # ┌─┐│└─┘ sharp engineering boxes
+    DoubleLine,        # ╔═╗║╚═╝ emphasis / database boxes
+    HeavyBold,         # ┏━┓┃┗━┛ high-contrast boxes
+    AsciiPlain         # +--+|   7-bit ASCII portable rendering
+}
+
+$enum: AnsiTheme { Mono, DarkSlate, HighContrast, NeonPipeline }
+
+$struct: RenderConfig {
+    $box_style: BoxStyle;
+    $theme: AnsiTheme;
+    $padding_x: uint8;
+    $padding_y: uint8;
+    $max_label_width: uint16;
+    $show_edge_labels: bool;
+    $compact_mode: bool;
+}
+```
+
+---
+
+# 2. COMPLETE MERMAID FLOWCHART CONVENTIONS PARITY
+
+Inside isolated **`$mermaid { ... }`** blocks, **`from_mermaid(...)`** calls, or `.mmd` files loaded via `$std:$file:textdoc`, `$std::flowchart::mermaid` implements **100% syntactic parity** with Mermaid flowcharts (classic AND Mermaid v11 expanded syntax).
+
+## 1. Flowchart Orientations (`FlowDirection`)
+| Direction Token | Layout Axis | Native Mapping |
+| :--- | :--- | :--- |
+| **`TB`** / **`TD`** | Top-to-Bottom (Top-Down) | `FlowDirection::TopDown` (Vertical primary dataflow) |
+| **`BT`** | Bottom-to-Top | `FlowDirection::BottomUp` |
+| **`LR`** | Left-to-Right | `FlowDirection::LeftRight` (Default horizontal pipeline rendering) |
+| **`RL`** | Right-to-Left | `FlowDirection::RightLeft` |
+
+## 2. All 14 Classic Mermaid Node Shapes
+| Mermaid Syntax | Classic Shape Name | `FlowShape` Enum | Pipeline / Program Role |
+| :--- | :--- | :--- | :--- |
+| `id[text]` | Rectangle | `FlowShape::Rect` | Standard execution stage / statement node |
+| `id(text)` | Rounded Edges | `FlowShape::Rounded` | Soft transform / helper step |
+| `id([text])` | Stadium (Pill) | `FlowShape::Stadium` | Entrypoint / terminal `$ret` / endpoint |
+| `id[[text]]` | Subroutine | `FlowShape::Subroutine` | Nested `$subflow` call or `$fn`/`$routine` invocation |
+| `id[(text)]` | Cylindrical (Database) | `FlowShape::Cylinder` | Passed-in container / `$vmem` / SQLite / storage node |
+| `id((text))` | Circle | `FlowShape::Circle` | Connector / junction / state node |
+| `id>text]` | Asymmetric / Flag | `FlowShape::Asymmetric` | Event emission / signal / interrupt trigger |
+| `id{text}` | Rhombus / Diamond | `FlowShape::Diamond` | Inbuilt `$if` conditional / `$match` decision branch |
+| `id{{text}}` | Hexagon | `FlowShape::Hexagon` | Inbuilt `$for`/`$while`/`$loop` preparation or `$switch` |
+| `id[/text/]` | Parallelogram (Lean Right) | `FlowShape::ParallelogramRight` | Ingress Input (`$chan` receive / file read) |
+| `id[\text\]` | Parallelogram (Lean Left) | `FlowShape::ParallelogramLeft` | Egress Output (`$chan` send / file write) |
+| `id[/text\]` | Trapezoid | `FlowShape::TrapezoidTop` | Manual operation / human `$gate` pause checkpoint |
+| `id[\text/]` | Inverted Trapezoid | `FlowShape::TrapezoidBottom` | Fan-in convergence / teardown / `$defer` cleanup |
+| `id(((text)))` | Double Circle | `FlowShape::DoubleCircle` | Terminal halt / sink / `$dlq` final state |
+
+## 3. All Expanded Mermaid v11 `@{ shape: ... }` Semantics
+Every Mermaid v11 expanded shape declaration `nodeId@{ shape: <name>, label: "...", ... }` is supported natively:
+- **Process & General**: `rect` (Process), `rounded` (Event), `stadium` (Terminal), `subproc` (Subprocess), `div-rect` (Divided Process), `lin-rect` (Lined/Shaded Process), `notch-rect` (Card), `sl-rect` (Manual Input), `st-rect` (Multi-Process / `$worker_pool`), `tag-rect` (Tagged Process), `win-pane` (Internal Storage).
+- **Decisions, Loops & Gates**: `diam` (Decision), `hex` (Prepare/Loop), `tri` (Extract / `extract`), `flip-tri` (Merge / `merge`), `fork` (Fork/Join horizontal bar `join`), `hourglass` (Collate / Synchronize), `delay` (Half-Rounded Delay / `$stall`), `bolt` (Communication Link / Interrupt), `flag` (Flag / Display).
+- **Data, Documents & Storage**: `cyl` (Database), `lin-cyl` (Disk Storage), `h-cyl` (Direct Access Storage), `das` (Direct Access), `doc` (Document), `docs` (Multi-Document Stack), `lin-doc` (Lined Document), `tag-doc` (Tagged Document), `bow-rect` (Stored Data), `curv-trap` (Display), `lean-r` / `lean-l` (I/O), `trap-b` / `trap-t` (Manual/Collate), `odd` (Asymmetric), `brace` / `brace-r` / `braces` (Comment / Annotation), `circle`, `dbl-circ` (Stop), `sm-circ` (Start), `fr-circ` / `framed-circle` (Junction), `text`, `icon`, `image`.
+
+## 4. All Mermaid Link, Arrow, Text & Graph Composition Features
+- **All Edge & Head Styles**: `-->` (arrow), `---` (open line), `-.->` (dotted arrow), `-.-` (dotted line), `==>` (thick arrow), `===` (thick line), `~~~` (invisible link), `o--o` (circle heads), `x--x` (cross heads), `<-->` / `<==>` / `o-.-x` (any left/right head combination: `>`, `<`, `o`, `x`, none).
+- **Variable Link Length Scaling**: Extra dashes/dots/equals (`---->`, `-...->`, `=====>`) map to `LinkSpec::rank_span` layout hints for multi-rank pipeline alignment.
+- **Inline Link Text**: Both classic inline (`-- text -->`, `-. text .->`, `== text ==>`, `--- text ---`) and pipe label syntax (`-->|text|`, `-.->|text|`, `==>|text|`).
+- **Node Chaining & `&` Multiplexing**: `A --> B --> C` chains; `A & B --> C & D` fans out Cartesian edges cleanly.
+- **Subgraphs & Cross-Subgraph Routing**: Nested `subgraph id [Title] ... direction LR ... end`, plus edges targeting whole subgraphs (`SubA --> SubB`, `NodeX --> SubA`).
+- **Rich Text, Comments, Directives & Interaction**: Markdown strings (``A["`**Bold** _italic_`"]``), escaped HTML entities (`#quot;`, `#9829;`, `#lt;`), `%%` comments, `%%{init: {'flowchart': {'curve': 'basis', 'defaultRenderer': 'elk'}}}%%`, YAML frontmatter (`layout: elk` / `dagre`), `style`, `classDef`, `class`, `:::` shorthand, `linkStyle`, `click nodeId call fnName() "Tooltip"` / `href`, and FontAwesome (`fa:fa-spinner`, `fab:fa-git`).
+
+### Isolated Mermaid Block + Node Binding Bridge Example:
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+
+# 100% unmodified Mermaid v11 flowchart ingested in isolated lexer mode,
+# bound to real functions/containers, and compiled into a runnable $pipeline!
+$var: FlowchartGraph raw_merm <- $mermaid {
+    ---
+    config:
+      layout: elk
+    ---
+    flowchart LR
+        In[/PacketIngress/] --> Gate{Validate CRC?}
+        Gate -- "valid" ==> Proc[[ProcessBatch]]
+        Gate -. "corrupt" .-> Drop@{ shape: dbl-circ, label: "DeadLetterSink" }
+        Proc --> Pool@{ shape: st-rect, label: "WorkerPool" } & Audit[(AuditLog)]
+        %% End of Mermaid block
+};
+
+$pipeline: "mermaid_ingest_pl" <- compile_from_mermaid(raw_merm, $bind <- {
+    "In":    ingress_chan_read,
+    "Gate":  crc32_is_valid,
+    "Proc":  decode_and_enrich,
+    "Pool":  $worker_pool:"simd_pool",
+    "Audit": audit_ring_buf,
+    "Drop":  dead_letter_sink
+});
+```
+
+---
+
+# 3. COLLISION AUDIT MATRIX & COLLISION-FREE NATIVE CUSTOM CONVENTIONS
+
+Because operators such as `->`, `-->`, `<-`, `<--`, `---`, `<==>`, `==`, `|>`, `||>`, `&`, `|`, `@`, `~`, `~>`, `%`, `[...]`, `(...)`, and `{...}` already have first-class language semantics (assignments, pointers, pipes, bitwise/prefix ops, spawns, mutations, modulo), **writing raw Mermaid inline outside `$mermaid { ... }` would collide with executable code**. `$std::flowchart::dsl` defines strictly **non-colliding native conventions**:
+
+## 1. Exact Operator Collision Audit & Resolution Table
+| Raw Mermaid Token | Existing Language Meaning (Why It Collides) | Collision-Free Native Flowchart Token | Exact Graph Semantics |
+| :--- | :--- | :--- | :--- |
+| `-->` / `->` | Rightward group (`-->`) & single (`->`) assignment | **`->>`** | Standard directed control/data edge |
+| `---` | Prefix cumulative difference (`--- arr`) | **`-::-`** / **`o::o`** | Undirected structural / circle-terminated edge |
+| `<-` / `<-->` | Left assignment / `$chan` I/O | **`<<-`** (loop back) / **`<<->>`** | Backward feedback cycle / bidirectional sync edge |
+| `==>` / `<==>` | Approx equality `==` / mutual pointer `<==>` | **`=>>`** / **`<=>>`** | Thick critical-path / superscalar edge |
+| `-.->` | Dotted range/member collision | **`-.->>`** | Dotted async telemetry / shadow mirror edge |
+| `~~~` | Bitwise `~` / async routine spawn `~>` | **`~..~`** | Invisible rank/layout anchor edge |
+| `\|text\|` / `\|>` | Bitwise `\|` / serial pipe `\|>` / superscalar `\|\|>` | **`-:[text]->>`** | Edge with arbitrary string/expression label |
+| Conditional label | Would overload `\|text\|` | **`-?[cond_expr]->>`** | Guard-gated conditional transition edge |
+| Switch arm edge | Would collide with `$@` decorator / `@` mutation | **`-@[switch_id:variant]->>`** | Dynamic switch-group / variant-gated edge |
+| Error edge | No native Mermaid equivalent | **`-!>[ErrorPattern:Handler]->>`** | Fault/exception detour edge (`$std::errors`) |
+| `&` | Bitwise AND / address-of `&var` | **`++>>`** (fan-out) / **`>>++`** (fan-in) | Multicast scatter fan-out & barrier join fan-in |
+| `o--o` / `x--x` | `--` conflicts with decrement operator | **`o::o`** / **`x::x`** | Event endpoint / fault-cut termination link |
+| `id[text]` / `{text}` | Array indexing / dict/block delimiters | **`$node`**, **`$if`**, **`$for`**, **`$switch`**, **`$jump`**, **`$try`** | Explicit collision-free node declarations |
+
+## 2. Custom Pipeline & Systems Node Shapes Beyond Mermaid
+| Native Node Construct | Syntax Form | Compiled Hardware / Runtime Semantics |
+| :--- | :--- | :--- |
+| **Execution / Stage Node** | `$node: id @rect("Label") { ... }` | Compiles to a `$pipeline` `$stage` executing arbitrary inline statements + passed-in objects |
+| **Condition Branch Node** | `$if: id (expr) { ... } $elif ... $else ...` | Inbuilt conditional diamond generating mutually exclusive edge paths |
+| **Pattern Match Node** | `$match: id (val) { case Ok(x): ...; case Err(e): ... }` | Exhaustive algebraic branch (`Result`, `Option`, `$enum`, `$struct`) |
+| **Bounded Loop Node** | `$for` / `$while` / `$until` / `$loop` / `$par_for` | Iterative or parallel loop with `$max_iters`, `$backoff`, `$unroll`, `$fc_break`, `$fc_continue` |
+| **Switch & Variant Group** | `$switch` / `$switch_group` / `$variant` | Multi-way dispatch + runtime hot-swappable sub-topologies |
+| **Jump & Anchor Label** | `$label: "anchor"` / `$jump -> @anchor` | Dominator- & `$borrow_checker`-verified non-local transfer with automatic `$defer` unwind |
+| **Subflow Invocation** | `$subflow: id <- call_flow(args)` | Calls reusable modular sub-flowchart (inlined or coroutine-framed) |
+| **Human / Signal Gate** | `$gate: id ($wait_signal: ...)` | Suspends `$pipeline` via `pause` and awaits external `resume` / approval token |
+| **Scatter / Join Barrier** | `$scatter` (`++>>`) / `$join(mode)` (`>>++`) | Fans work across `$worker_pool` and joins via `WaitAll`, `WaitAny`, `WaitQuorum(K)`, or `FirstN(N)` |
+| **Latch & ROB Boundary** | `$latch_node` / `$rob_node` | Explicit hardware `$latch[A_B]` synchronization and `$rob` in-order retirement barrier |
+| **Fault / Retry / Saga / DLQ** | `$try`/`$catch`/`$retry`/`$saga`/`$dlq` | Native structured error capture, exponential backoff retry, reverse compensation, Dead-Letter Sink |
+| **Shadow Mirror Tap** | `$mirror_node(ratio <- 5%)` | Non-blocking side-channel copy via `-.->>` without stalling primary SLA path |
+
+---
+
+# 4. INBUILT CONTROL-FLOW FLOWCHART CONSTRUCTS (THE FLOWCHART AS CODE)
+
+In `$std::flowchart`, all control-flow primitives—**conditionals, loops, switches, jumps, and error handling**—are **inbuilt directly inside the flowchart language**. A developer writes complete program logic natively as a graph without needing external scaffolding functions for branching, looping, or error recovery.
+
+## 1. Inbuilt Conditionals (`$if`, `$elif`, `$else`, `$match`, `$comptime_if`)
+- Diamonds evaluate predicates directly over live payload variables, passed-in containers, or passed-in `$stmac` states:
+```vetra
+$if: "check_payload"(Packet pkt) {
+    pkt.len == 0           ->> @drop_empty;
+    pkt.priority >= 8      -:[high_prio]=>> @fast_lane;      # Thick critical path
+    else                   ->> @standard_lane;
+}
+
+$match: "decode_result"(Result[Order, ParseErr] res) {
+    case Ok(ord):   ->> @validate_order(ord);
+    case Err(e):    -!>[ParseErr: @malformed_dlq(e)]->> @sink;
+}
+
+# Compile-time graph pruning (zero runtime branch cost when false)
+$comptime_if: ($TARGET_HAS_AVX512 === true) {
+    true  ->> @avx512_simd_kernel;
+    false ->> @scalar_fallback_kernel;
+}
+```
+
+## 2. Inbuilt Loops (`$for`, `$while`, `$until`, `$loop`, `$par_for`, `$fc_break`, `$fc_continue`)
+- Cycles are expressed either through **structured loop nodes** or **explicit feedback back-edges (`<<-`)** guarded by `$max_iters` to guarantee termination and prevent livelock inside `$pipeline`:
+```vetra
+# 1. Structured $for node inside flowchart + break/continue flow nodes
+$for: "batch_loop"($var: u32 i <- 0; i < batch.len; i++) {
+    @rect("load_item") ->> $if: "skip_disabled"(batch[i].active === false) {
+        true  ->> $fc_continue("batch_loop");     # Skips cleanly to next iteration
+        false ->> @process_item(batch[i]) ->> $if: "early_stop"(quota == 0) {
+            true  ->> $fc_break("batch_loop");    # Exits loop cleanly
+            false ->> @loop_tail;
+        };
+    };
+} -:[loop_done]->> @finalize_batch;
+
+# 2. Explicit cyclic back-edge <<- with mandatory safety bounds
+$node: "refine" @hex("IterativeSolver") { err_delta <- solver.step(state); }
+@refine -?[err_delta > 1e-6 && iter < 64]->> @refine;    # Feedback cycle (compiled to bounded <<- edge)
+@refine -?[err_delta <= 1e-6]->> @converged;
+@refine -!>[MaxItersExceeded: @best_effort_fallback]->> @converged;
+```
+
+## 3. Inbuilt Jumps (`$label`, `$jump`) With Borrow-Checker & RAII Unwind Proof
+- Unlike unsafe C `goto`, every `$jump` across nodes or nested subgraphs is verified at compile time by the **Flowchart Dominator & Borrow Analyzer (`$std::flowchart::validate`)**:
+  1. **No Uninitialized Entries**: Jumping forward over a variable initialization into a node that reads that variable is rejected at compile time.
+  2. **RAII & `$defer` Auto-Unwinding**: When a `$jump` exits any `$subgraph`, `$for`, or `$try` scope, the compiler automatically injects destructors (`drop`) and registered `$defer` blocks along that specific jump edge in strict LIFO order.
+  3. **Aliasing XOR Mutability Preservation**: No two concurrently reachable `++>>` parallel branches may capture overlapping `$mut_ref` borrows; merges at `>>++` unify lifetimes cleanly.
+
+```vetra
+$label: "retry_ingress";
+@decrypt_step -?[auth_stale === true]->> $jump(@refresh_keys) ->> $jump(@retry_ingress);
+```
+
+## 4. Inbuilt Error Handling (`$try`, `$catch`, `$finally`, `$defer`, `$raise`, `$retry`, `$saga`, `$dlq`)
+- Fault paths are first-class visual and executable graph edges (`-!>`):
+```vetra
+$try: "payment_tx" {
+    $defer { ledger_lock.release(); }            # Guaranteed to run on Ok, -!> Err, or $jump exit!
+
+    @reserve_inventory ->> @charge_card ->> @emit_receipt;
+
+    # Inline exponential backoff retry on transient network error
+    @charge_card -!>[TransientNetErr] ->> $retry($attempts <- 4; $backoff_ms <- 25; $jitter <- true) {
+        $on_exhausted: $raise(PaymentErr::GatewayUnavailable);
+    };
+} $catch(PaymentErr e) {
+    # Reverse-topological Saga rollback of already completed forward steps (@reserve_inventory)
+    $saga_rollback("payment_tx") ->> @dlq_sink(e);
+} $finally {
+    metrics.inc("tx_completed");
+}
+```
+
+---
+
+# 5. PASSING LANGUAGE CONSTRUCTS INTO FLOWCHARTS (`$pass` & `$bind`)
+
+While control flow lives **inside** the flowchart, application data structures, OOP objects, helper routines, state machines, rules, and decorators are **passed into** the flowchart through its typed **`(...)` signature** and **`$pass { ... }` dependency injection block**:
+
+| Language Construct Passed In | How It Is Passed Into `$flowchart` | Operations Inside Flowchart Nodes |
+| :--- | :--- | :--- |
+| **Containers & Buffers** (`$arr`, `$list`, `$dict`, `$queue`, `$buf`, `$reg`, `$chan`, `$rob`, `$vmem`) | `$pass { $mut_ref $queue[Job] q; $ref $dict[str,u32] cfg; $buf[FIFO:f32:1024] ring; }` | Nodes enqueue/dequeue (`q.push`, `v <- ch`), index, shift-rotate, DMA-map; borrow checker splits disjoint borrows across `++>>` forks. |
+| **Structs & Classes** (`$struct`, `$cls` / `$obj`) | `$pass { $mut_ref BillingEngine eng; UserRecord usr; }` | Nodes call class methods (`eng.score(usr)`), read/mutate attributes (`eng.$last_code`), construct new `$struct`s. |
+| **Functions & Routines** (`$fn`, lambdas, `$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`, `$worker_pool`) | `$pass { $fn parse_fn; $nano_routine hash_nr; $worker_pool pool; }` | Bind directly to execution nodes (`$node: decode @subproc(fn <- parse_fn)` or `~> hash_nr(key)`), lowering to exact H-T-W-R tiers. |
+| **State Machines (`$stmac`)** | `$pass { $mut_ref $stmac:"session_fsm" fsm; }` | Nodes call `fsm.transition(evt)`, branch in `$if`/`$switch` directly on `fsm.is_state(&$state_active)` (each state an individual `$struct: $state_*`), or drive nested protocols. |
+| **Rule Tables (`$cl`) & Decorators (`$@`)** | `$pass { $cl policy_cl; }; $@ TimedTrace;` | `$cl` powers multi-way decision diamonds; `$@` wraps individual nodes, subgraphs, or the entire generated `$pipeline`. |
+| **Generics, Traits & Stdlibs** (`<T: Trait>`, `$std::*`, `$std:$file:*`) | `$flowchart: "etl"<T: CsvDeserialize>(...) { $pass { CsvReader[T] r; CryptoBox c; } }` | Full compile-time monomorphization + zero-copy access to all 52 `$std::*` / `$std:$file:*` libraries inside nodes. |
+
+---
+
+# 6. SWITCHABLE FLOWCHARTS, CANARY SPLITS, CIRCUIT BREAKERS & RCU HOT-SWAP
+
+Complicated production pipelines rarely remain static. `$std::flowchart::switch` introduces **`$switch_group`**—a named multi-variant subgraph slot inside a flowchart that swaps live topologies with zero packet loss:
+
+```vetra
+$switch_group: "inference_route" {
+    $default_variant: "gpu_fp16";
+    $drain_policy: DrainOnSwitchPolicy::QuiescentRobBarrier;   # Wait for in-flight $rob tags on old variant
+
+    $variant: "gpu_fp16" {
+        @tensor_pack =>> @gpu_matmul_kernel =>> @dequantize;
+    }
+
+    $variant: "cpu_quant_int8" {
+        @avx512_vnni_quant ->> @cpu_thread_pool;
+    }
+
+    $variant: "shadow_canary_v2" {
+        @gpu_matmul_v2 -.->> $mirror_node("telemetry_diff");
+    }
+
+    $switch_rules: {
+        # 1. Traffic-Controller backpressure trigger ($tc watermark)
+        $when($tc:"gpu_tc".load_pct > 85%):     $select_variant("cpu_quant_int8");
+        $when($tc:"gpu_tc".load_pct < 35%):     $select_variant("gpu_fp16");
+
+        # 2. Automatic Circuit Breaker on high error rate
+        $circuit_breaker(target: "gpu_fp16", err_rate_gt: 5%, window_ms: 5000, cooldown_ms: 15000)
+            -> $fallback_variant("cpu_quant_int8");
+
+        # 3. Weighted A/B Canary Split (traffic splitting)
+        $weights: { "gpu_fp16": 90%, "shadow_canary_v2": 10% };
+    }
+}
+```
+
+### Lock-Free Atomic RCU Epoch Switching (`switch_variant`)
+When runtime code executes `my_pipeline.switch_variant("inference_route", "cpu_quant_int8")`:
+1. The dispatcher atomically increments the 64-bit RCU epoch counter and updates the active variant slot pointer (`memory_order_release`).
+2. New ingress tokens immediately enter the new variant topology.
+3. Tokens tagged with prior epoch IDs complete cleanly through their remaining downstream stages and retire in-order via `$rob`, guaranteeing **zero dropped payloads** and **zero corrupt half-migrated state**.
+
+---
+
+# 7. LOWERING, STORING & RUNNING FLOWCHARTS AS `$pl` / `$pipeline` CONTAINERS
+
+A compiled `$flowchart` is **stored directly as a `$pl` / `$pipeline` container** (`$pipeline` is the canonical full keyword alias of `$pl`, both declaring `$deps: [$std::flowchart]` when backed by a graph topology):
+
+## 1. Materialization Matrix (Flowchart IR -> `$pl` / `$pipeline` Primitives)
+| Flowchart Element | Lowered `$pipeline` / `$pl` Target Construct |
+| :--- | :--- |
+| `$node` / `Rect` / `Subproc` | `$stage` backed by inline block, `$fn`, `$routine`, `$micro_routine`, `$nano_routine`, or `$pico_routine` |
+| Standard `->>` / Thick `=>>` edge | Clocked `$latch[StageA_StageB]` (in `serial`/`parallel` HW mode) or lock-free Vyukov `$chan[T]` |
+| `$if` / `$match` / `$cl` diamond | Compiled `$cl` branch table + speculative `$rob` branch tag (`$flush` on misprediction) |
+| `$for` / `$while` / `<<-` back-edge | Bounded loop controller stage with `$stall` on backpressure & `$forward` operand bypass |
+| `$scatter` (`++>>`) & `$join` (`>>++`) | `BulkTaskScatterBuffer` + `ChaseLevWorkStealingDeque` + `RoutineWaitGroup` / `$worker_pool` |
+| `$switch_group` / `$variant` | Lock-free RCU epoch dispatch table driven by `$tc` governor / `CircuitBreaker` |
+| `$try` / `-!>` / `$retry` / `$saga` | `$std::errors` unwind landing pads, backoff timer wheel, and reverse-order `$saga` stack |
+| Dotted `-.->>` / `$mirror_node` | Non-blocking async side-tap into `$std::profiler` or telemetry `$chan` |
+
+## 2. Three Equivalent Ways to Store & Execute Flowchart Code
+```vetra
+# Form A: Flowchart program compiled & stored directly into $pl / $pipeline
+$pl: "ingest_app" <- $flowchart(RawFrame frame) -> Result[CleanEvent, IngestErr] {
+    $pass { $mut_ref $dict[u64, Session] sessions; $stmac:"proto_fsm" fsm; }
+    ...
+};
+
+# Form B: Explicit $pipeline container referencing a named $flowchart dependency
+$pipeline: ($name <- "ingest_app_v2"; $deps <- [$std::flowchart]; $flowchart <- &my_graph) {
+    $pass: ($sessions <- &active_sessions; $fsm <- &proto_fsm);
+    $threading: MIME;
+    $pipelining: parallel;
+    $issue_width: 4;
+}
+
+# Form C: $@ decorator syntax wrapping a $pl / $pipeline declaration
+$@ flowchart_program(&my_graph, opt_level <- Aggressive)
+$pipeline: "decorated_app" { $pass { ... } }
+
+# Running, streaming, and controlling the stored $pl / $pipeline container:
+start ingest_app;
+$var: Result[CleanEvent, IngestErr] single_res <- frame |> ingest_app;
+$var: Arr[Result[CleanEvent, IngestErr]:64] bulk_res <- frame_batch ||> ingest_app;
+ingest_app.switch_variant("inference_route", "cpu_quant_int8");
+pause ingest_app;
+restart ingest_app;
+hlt ingest_app;
+```
+
+---
+
+# 8. CORE TYPES, GRAPH VALIDATION & BIDIRECTIONAL RENDERING
+
+## 1. Core Enumerations (`$enum`)
+```vetra
+$enum: FlowDirection { TopDown, BottomUp, LeftRight, RightLeft }
+
+$enum: FlowShape {
+    Rect, Rounded, Stadium, Subroutine, Cylinder, Circle, DoubleCircle,
+    SmallCircle, FramedCircle, Asymmetric, Flag, Diamond, Hexagon,
+    ParallelogramRight, ParallelogramLeft, TrapezoidTop, TrapezoidBottom,
+    Triangle, FlippedTriangle, ForkJoinBar, Hourglass, Bolt,
+    NotchedRect, LinedRect, DividedRect, StackedRect, TaggedRect, SlopedRect,
+    WindowPane, BowTieRect, LinedCylinder, HorizontalCylinder, DirectStorage,
+    Document, MultiDocument, LinedDocument, TaggedDocument, DelayHalfRound,
+    CurvedTrapezoid, BraceLeft, BraceRight, BracesBoth, TextOnly, Icon, Image
+}
+
+$enum: LinkKind { Standard, Thick, Dotted, Invisible, Open, EventCircle, FaultCross, ErrorDetour, LoopBackEdge }
+$enum: ArrowHead { None, Arrow, OpenCircle, Cross, ReverseArrow }
+$enum: DialectMode { MermaidStrict, NativeCollisionFree, Hybrid }
+
+$enum: SwitchTrigger {
+    ComptimeFeatureFlag, PerPacketPredicate, DecisionTableCl,
+    TrafficWatermark, CircuitBreaker, WeightedCanaryAB, RuntimeEpochSwap
+}
+
+$enum: CyclePolicy { DisallowCycles, RequireMaxItersGuard, ExplicitInfiniteDaemonLoop }
+$enum: JoinMode { WaitAll, WaitAnyRace, WaitFirstN, WaitQuorum }
+$enum: LayoutEngine { Auto, Dagre, Elk, OrthogonalHardware }
+$enum: RenderTarget { MermaidMmd, GraphvizDot, SvgVector, JsonIR, AnsiUnicodeAscii }
+```
+
+## 2. Core Data Structures & Engine API (`$struct`, `$cls`)
+```vetra
+$struct: FlowPort {
+    $name: str;
+    $type_name: str;
+    $ownership: str;            # "$own" | "$ref" | "$mut_ref" | "$value"
+    $is_required: bool;
+}
+
+$struct: FlowNode {
+    $id: str;
+    $label: str;
+    $shape: FlowShape;
+    $kind: str;                 # "exec" | "if" | "match" | "for" | "while" | "loop" | "par_for" | "switch" | "label" | "jump" | "subflow" | "gate" | "scatter" | "join" | "try" | "catch" | "retry" | "saga" | "dlq" | "mirror" | "ret"
+    $routine_tier: str;         # "fn" | "routine" | "micro_routine" | "nano_routine" | "pico_routine"
+    $max_iters: uint64;         # Non-zero for bounded loop / feedback cycle nodes
+    $in_ports: Arr[FlowPort:8];
+    $out_ports: Arr[FlowPort:8];
+    $classes: $list[str];
+}
+
+$struct: FlowEdge {
+    $id: uint64;
+    $from_node: str;
+    $to_node: str;
+    $kind: LinkKind;
+    $left_head: ArrowHead;
+    $right_head: ArrowHead;
+    $label: str;
+    $guard_expr: str;           # Optional conditional predicate (-?[guard]->>)
+    $switch_variant: str;       # Optional -@[switch:variant]->> binding
+    $error_type: str;           # Optional -!>[ErrType]->> binding
+    $rank_span: uint8;          # Link length hint (--> vs ---->)
+    $is_back_edge: bool;        # True for cycle feedback edge (<<-)
+}
+
+$struct: FlowSubgraph {
+    $id: str;
+    $title: str;
+    $direction: FlowDirection;
+    $node_ids: $list[str];
+    $child_subgraphs: $list[str];
+    $is_isolated_scope: bool;
+}
+
+$struct: SwitchVariant {
+    $name: str;
+    $subgraph_id: str;
+    $weight_pct: uint8;
+    $trigger: SwitchTrigger;
+    $is_mirror_shadow: bool;
+}
+
+$struct: SwitchGroup {
+    $group_id: str;
+    $default_variant: str;
+    $active_epoch: $atomic[uint64];
+    $variants: $list[SwitchVariant];
+    $err_trip_threshold_bps: uint16;
+    $cooldown_ms: uint32;
+}
+
+$struct: VariantStats {
+    $variant_name: str;
+    $epoch_id: uint64;
+    $invocations: $atomic[uint64];
+    $errors: $atomic[uint64];
+    $active_in_flight: $atomic[uint32];
+    $p99_latency_ns: uint64;
+}
+
+$struct: ValidationReport {
+    $is_valid: bool;
+    $scc_cycle_count: uint32;
+    $unguarded_cycles: $list[str];
+    $unreachable_nodes: $list[str];
+    $dead_end_nodes: $list[str];
+    $jump_borrow_errors: $list[str];
+    $port_type_mismatches: $list[str];
+    $diagnostics: $list[str];
+}
+
+$struct: FlowchartExecutionTrace {
+    $trace_id: uint64;
+    $visited_nodes: $list[str];
+    $taken_edges: $list[uint64];
+    $active_variants: $dict[str, str];
+    $loop_iterations: $dict[str, uint64];
+    $total_ns: uint64;
+    $terminated_by: str;        # "ret" | "error" | "dlq" | "saga_rollback" | "paused_gate"
+}
+
+$cls: "FlowchartGraph" {
+    $attr: $name: str;
+    $attr: $direction: FlowDirection;
+    $attr: $dialect: DialectMode;
+    $attr: $cycle_policy: CyclePolicy;
+    $attr: $layout_engine: LayoutEngine;
+
+    # Construction & Parsing
+    $mtd: "new"(str name, FlowDirection dir <- FlowDirection::LeftRight) -> FlowchartGraph;
+    $mtd: "from_mermaid"(str mmd_source, $dict[str, Any] node_bindings <- {}) -> Result[FlowchartGraph, FlowchartError];
+    $mtd: "load_mmd_file"(str path, $dict[str, Any] node_bindings <- {}) -> Result[FlowchartGraph, FlowchartError];
+
+    # Validation & Static Analysis (Tarjan SCC, Dominators, Borrow-Check, Port Types)
+    $mtd: "validate"($self_ref) -> ValidationReport;
+
+    # Compiling & Materializing directly into runnable $pl / $pipeline container
+    $mtd: "to_pipeline"($self_ref, $dict[str, Any] passed_bindings, str pipeline_mode <- "parallel") -> Result[$pipeline, FlowchartError];
+
+    # Live Switching, Telemetry & Exporters
+    $mtd: "to_mermaid"($self_ref, bool highlight_hot_path <- false) -> str;
+    $mtd: "to_dot"($self_ref) -> str;
+    $mtd: "to_svg"($self_ref, LayoutEngine engine <- LayoutEngine::Dagre) -> str;
+    $mtd: "to_json_ir"($self_ref) -> str;
+    $mtd: "to_ansi_ascii"($self_ref) -> str;
+    $mtd: "to_ansi_box"($self_ref, BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> str;
+    $mtd: "display"($self_ref, BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> void;
+}
+
+# Simple Flowchart Display & Compilation Helper Functions
+$fn: "quick_flow"($list[str] stage_titles, FlowDirection dir <- FlowDirection::LeftRight) -> FlowchartGraph;
+$fn: "print_flowchart"(FlowchartGraph graph, BoxStyle style <- BoxStyle::UnicodeRounded, RenderConfig cfg <- RenderConfig::default()) -> void;
+$fn: "compile_from_mermaid"(FlowchartGraph raw_mermaid, $dict[str, Any] $bind <- {}) -> Result[$pipeline, FlowchartError];
+
+$cls: "FlowchartPipelineHandle" {
+    $attr: $pipeline_ref: &$pl;
+    $mtd: "exec"($self_mut, Any input_payload) -> Result[Any, FlowchartError];
+    $mtd: "switch_variant"($self_mut, str switch_group_id, str target_variant) -> Result[uint64, SwitchError];
+    $mtd: "active_variant"($self_ref, str switch_group_id) -> Option[str];
+    $mtd: "resume_gate"($self_mut, str gate_node_id, Any approval_token) -> Result[void, FlowchartError];
+    $mtd: "last_trace"($self_ref) -> FlowchartExecutionTrace;
+    $mtd: "variant_metrics"($self_ref, str switch_group_id) -> $list[VariantStats];
+}
+
+$cls: "FlowchartBuilder" {
+    $attr: $graph: FlowchartGraph;
+    $mtd: "begin"(str name, FlowDirection dir <- FlowDirection::LeftRight) -> FlowchartBuilder;
+    $mtd: "add_node"($self_mut, FlowNode node) -> &mut FlowchartBuilder;
+    $mtd: "connect"($self_mut, str from_id, str to_id, LinkKind kind <- LinkKind::Standard, str guard <- "") -> &mut FlowchartBuilder;
+    $mtd: "add_switch_group"($self_mut, SwitchGroup sg) -> &mut FlowchartBuilder;
+    $mtd: "build"($self_own) -> Result[FlowchartGraph, FlowchartError];
+}
+
+$cls: "FlowchartCompilerBridge" {
+    $mtd: "lower_to_pipeline"(FlowchartGraph graph, $dict[str, Any] passed_bindings, str mode <- "parallel") -> Result[$pipeline, FlowchartError];
+    $mtd: "dump_pipeline_graph"($pipeline pipe, RenderTarget fmt <- RenderTarget::MermaidMmd) -> str;
+}
+
+# Built-in $@ Decorator Wrappers for Flowcharts & Pipelines
+$dec: "flowchart_program"(FlowchartGraph graph, str opt_level <- "Aggressive") for [Pipeline] {
+    $before: { pipeline.bind_flowchart_ir(&graph, opt_level); }
+}
+$dec: "flowchart_topology"(FlowchartGraph graph) for [Pipeline] {
+    $before: { pipeline.attach_routing_topology(&graph); }
+}
+$dec: "switchable_route"(str switch_group_id, str default_variant) for [Pipeline, UsageBlock] {
+    $before: { pipeline.register_switch_slot(switch_group_id, default_variant); }
+}
+$dec: "mermaid_diagram"(FlowDirection dir <- FlowDirection::LeftRight) for [Pipeline, StateMachine] {
+    $after($result): { log(target.export_mermaid(dir)); }
+}
+```
+
+---
+
+# 9. FORMAL LIFECYCLE STATE MACHINE (`$stmac`)
+
+- **Strict Invariant**: Every state inside `flowchart_program_orchestrator_fsm` is declared as an individual **`$struct: $state_*`**.
+
+```vetra
+$struct: $state_fc_drafting          { $id: 0; $name: "FC_DRAFTING";          $epoch: uint64; }
+$struct: $state_fc_validating_cfg    { $id: 1; $name: "FC_VALIDATING_CFG";    $scc_checked: bool; }
+$struct: $state_fc_borrow_checking   { $id: 2; $name: "FC_BORROW_CHECKING";   $jumps_verified: bool; }
+$struct: $state_fc_lowering_pipeline { $id: 3; $name: "FC_LOWERING_PIPELINE"; $stages_built: uint32; }
+$struct: $state_fc_running_active    { $id: 4; $name: "FC_RUNNING_ACTIVE";    $in_flight: uint32; }
+$struct: $state_fc_switching_epoch   { $id: 5; $name: "FC_SWITCHING_EPOCH";   $draining_rob: bool; }
+$struct: $state_fc_fault_recovering  { $id: 6; $name: "FC_FAULT_RECOVERING";  $saga_unwound: bool; }
+
+$stmac: ($name <- "flowchart_program_orchestrator_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_fc_drafting;
+
+    $transition: ($from <- &$state_fc_drafting, $to <- &$state_fc_validating_cfg, $guard <- (ast_complete == true)) {
+        $current_state <- &$state_fc_validating_cfg;
+    }
+    $transition: ($from <- &$state_fc_validating_cfg, $to <- &$state_fc_borrow_checking, $guard <- (report.$is_valid == true)) {
+        $current_state <- &$state_fc_borrow_checking;
+    }
+    $transition: ($from <- &$state_fc_borrow_checking, $to <- &$state_fc_lowering_pipeline, $guard <- (borrow_and_jumps_ok == true)) {
+        $current_state <- &$state_fc_lowering_pipeline;
+    }
+    $transition: ($from <- &$state_fc_lowering_pipeline, $to <- &$state_fc_running_active, $guard <- (pipeline_armed == true)) {
+        $current_state <- &$state_fc_running_active;
+    }
+    $transition: ($from <- &$state_fc_running_active, $to <- &$state_fc_switching_epoch, $guard <- (switch_requested == true)) {
+        $current_state <- &$state_fc_switching_epoch;
+    }
+    $transition: ($from <- &$state_fc_switching_epoch, $to <- &$state_fc_running_active, $guard <- (old_epoch_in_flight === 0)) {
+        $current_state <- &$state_fc_running_active;
+    }
+    $transition: ($from <- &$state_fc_running_active, $to <- &$state_fc_fault_recovering, $guard <- (unhandled_fault == true)) {
+        $current_state <- &$state_fc_fault_recovering;
+    }
+    $transition: ($from <- &$state_fc_fault_recovering, $to <- &$state_fc_running_active, $guard <- (recovery_settled == true)) {
+        $current_state <- &$state_fc_running_active;
+    }
+}
+```
+
+---
+
+# 10. COMPLETE `$export` SURFACE & END-TO-END EXAMPLES
+
+## 1. Module `$export` Table
+```vetra
+$export: {
+    $enum: {
+        FlowDirection, FlowShape, LinkKind, ArrowHead, DialectMode, FlowchartMode,
+        SwitchTrigger, CyclePolicy, JoinMode, LayoutEngine, RenderTarget, BoxStyle, AnsiTheme
+    },
+    $struct: {
+        FlowPort, FlowNode, FlowEdge, FlowSubgraph, SwitchGroup, SwitchVariant,
+        VariantStats, ValidationReport, FlowchartExecutionTrace, RenderConfig,
+        $state_fc_drafting, $state_fc_validating_cfg, $state_fc_borrow_checking,
+        $state_fc_lowering_pipeline, $state_fc_running_active,
+        $state_fc_switching_epoch, $state_fc_fault_recovering
+    },
+    $cls:    { FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, FlowchartCompilerBridge },
+    $fn:     { quick_flow, print_flowchart, compile_from_mermaid },
+    $stmac:  { flowchart_program_orchestrator_fsm },
+    $dec:    { flowchart_program, flowchart_topology, switchable_route, mermaid_diagram }
+}
+```
+
+## 2. Example 1 — Complete Application Written Inside `$flowchart` & Stored as `$pl` (Inbuilt Control Flow + Passed-In Language Constructs)
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.decorators" get .
+
+# External state machine passed INTO the flowchart (every state is an individual $struct)
+$struct: $state_auth_anon     { $id: 0; $name: "ANON"; }
+$struct: $state_auth_verified { $id: 1; $name: "VERIFIED"; }
+$struct: $state_auth_locked   { $id: 2; $name: "LOCKED"; }
+
+$stmac: ($name <- "session_auth_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_auth_anon;
+    $transition: ($from <- &$state_auth_anon, $to <- &$state_auth_verified, $guard <- (token_ok == true)) {
+        $current_state <- &$state_auth_verified;
+    }
+    $transition: ($from <- &$state_auth_verified, $to <- &$state_auth_locked, $guard <- (fail_strikes >= 3)) {
+        $current_state <- &$state_auth_locked;
+    }
+}
+
+# External class, container, and function passed INTO the flowchart
+$cls: "RateLimiter" {
+    $attr: $max_rps: u32;
+    $mtd: "allow"($self_mut, u64 client_id) -> bool { ret client_id != 0; }
+}
+
+$fn:"enrich_record"(OrderItem item, u32 tax_bps) -> CleanOrder {
+    ret CleanOrder { $id: item.id; $total_cents: item.price + ((item.price * tax_bps) // 10000); };
+}
+
+$var: RateLimiter global_limiter <- RateLimiter::new($max_rps <- 10000);
+$var: $queue[CleanOrder] egress_q;
+$var: $dict[str, u64] counters <- { "ok": 0, "rejected": 0 };
+
+# Entire executable program written using inbuilt flowchart constructs + passed-in constructs,
+# compiled and stored directly as a runnable $pl container!
+$@ TimedTrace(label <- "ORDER_FLOW_APP")
+$pl: "order_processor_pl" <- $flowchart(Arr[OrderItem:64] batch, u64 client_id) -> Result[u32, AppErr] {
+    $direction: FlowDirection::TopDown;
+
+    # Passed-in constructs bound cleanly with borrow guarantees
+    $pass {
+        $mut_ref RateLimiter limiter <- &mut global_limiter;
+        $mut_ref $queue[CleanOrder] out_q <- &mut egress_q;
+        $mut_ref $dict[str, u64] stats <- &mut counters;
+        $mut_ref $stmac:"session_auth_fsm" auth <- &mut session_auth_fsm;
+        $fn enrich <- enrich_record;
+    }
+
+    $var: u32 processed <- 0;
+
+    $try: "order_tx" {
+        $defer { auth.log_audit(client_id); }
+
+        # Inbuilt $label + $if over passed-in $cls & $stmac state
+        $label: "entry_gate";
+        $if: "check_auth_and_rate"(auth.is_state(&$state_auth_locked) || !limiter.allow(client_id)) {
+            true  ->> @reject_node { stats["rejected"]++; $raise(AppErr::Forbidden); };
+            false ->> @for_entry;
+        };
+
+        # Inbuilt $for loop with $fc_continue and $fc_break
+        $for: "for_entry"($var: u32 i <- 0; i < 64; i++) {
+            @inspect_item ->> $if: "empty_slot"(batch[i].id == 0) {
+                true  ->> $fc_continue("for_entry");
+                false ->> $switch: "tier_route"(batch[i].tier) {
+                    case 0:  ->> @fast_enrich {
+                        $var: CleanOrder c <- enrich(batch[i], 500);
+                        out_q.push(c);
+                        processed++;
+                    };
+                    case 99: ->> $fc_break("for_entry");       # Sentinel stops batch cleanly
+                    default: ->> @std_enrich {
+                        $var: CleanOrder c <- enrich(batch[i], 825);
+                        out_q.push(c);
+                        processed++;
+                    };
+                };
+            };
+        } -:[batch_complete]->> @commit_ok {
+            stats["ok"] += processed;
+        } ->> $ret(Ok(processed));
+
+    } $catch(AppErr err) {
+        @handle_err ->> $ret(Err(err));
+    }
+};
+
+# Execute the compiled flowchart directly as a $pl pipeline container!
+start order_processor_pl;
+$var: Result[u32, AppErr] res <- (my_batch, 42) |> order_processor_pl;
+```
+
+## 3. Example 2 — Switchable `$pipeline` Backed by `$tc` Congestion & Hot Runtime Swap
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.routines" get { "TrafficControllerGovernor", "HyperthreadWorkerPool" }
+
+$flowchart: "telemetry_fabric"(Packet p) -> ProcessedPkt {
+    $pass {
+        $tc:"fabric_tc" tc_gov;
+        $worker_pool:"simd_pool" simd_w;
+        $chan[ProcessedPkt] dlq_ch;
+    }
+
+    @ingress(p) =>> $switch_group: "compute_path" {
+        $default_variant: "simd_fast";
+        $drain_policy: DrainOnSwitchPolicy::QuiescentRobBarrier;
+
+        $variant: "simd_fast" {
+            @avx512_parse =>> @simd_score($pool <- simd_w);
+        }
+        $variant: "low_power_scalar" {
+            @scalar_parse ->> @scalar_score;
+        }
+        $variant: "canary_ml" {
+            @onnx_embed ->> @ml_score -.->> $mirror_node("ab_shadow_diff");
+        }
+
+        $switch_rules: {
+            $when(tc_gov.queue_fill_pct() > 85%): $select_variant("low_power_scalar");
+            $when(tc_gov.queue_fill_pct() < 30%): $select_variant("simd_fast");
+            $weights: { "simd_fast": 95%, "canary_ml": 5% };
+        }
+    } -!>[ScoreErr: @to_dlq { dlq_ch <- p.as_dead_letter(); }] ->> $ret;
+}
+
+# Store and run as a parallel superscalar $pipeline with $std::flowchart dependency
+$pipeline: ($name <- "telemetry_pl"; $deps <- [$std::flowchart]; $flowchart <- &telemetry_fabric) {
+    $threading: MIME;
+    $pipelining: parallel;
+    $issue_width: 8;
+    $rob: ($capacity <- 256; $in_order_commit <- true);
+}
+
+start telemetry_pl;
+telemetry_pl.switch_variant("compute_path", "canary_ml");    # Zero-drop atomic RCU epoch swap!
+$print(telemetry_fabric.to_mermaid(highlight_hot_path <- true));
+$print(telemetry_fabric.to_ansi_ascii());
+```
+
+## 4. Example 3 — Cross-Subgraph Jump, Human Approval `$gate`, & Parallel Fan-Out/Barrier Join
+```vetra
+$flowchart: "deploy_workflow"(ReleaseArtifact art) -> DeployStatus {
+    $pass { $cls:"KubeClient" k8s; $fn sign_verify; }
+
+    $subgraph: "security_checks" {
+        $direction: FlowDirection::LeftRight;
+        @verify_sig { sign_verify(art) } ++>> (@sast_scan, @sbom_audit) >>++ $join(JoinMode::WaitAll);
+    } -?[security_ok === false]->> $jump(@abort_deploy);
+
+    # Suspend execution cleanly until operator signals resume
+    @security_checks ->> $gate: "prod_approval"($timeout <- 30min) {
+        $on_approved: ->> @rollout_k8s { k8s.apply(art); } ->> $ret(DeployStatus::Succeeded);
+        $on_timeout:  ->> $jump(@abort_deploy);
+    };
+
+    $label: "abort_deploy";
+    @rollback_step ->> $saga_rollback("deploy_workflow") ->> $ret(DeployStatus::Aborted);
+}
+```

@@ -1,0 +1,333 @@
+# CONCURRENCY, THREADS, MUTEXES, FUTURES & COORDINATION LIBRARY ($std::concurrency)
+
+- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](file:///d:/MODEL%20PLATFORM/.SAP/registrar-node/language/std-sync-library.md) and `$std::routines`.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
+
+| Sub-Namespace | C++ Header Mapping | Core Components | Lowering Target |
+| :--- | :--- | :--- | :--- |
+| **`$std::concurrency::thread`** | `<thread>` | `Thread`, `JThread`, `StopSource`, `StopToken`, `StopCallback`, `ThreadId`, `this_thread` | `$thread` OS TCB or M:N `$routine` |
+| **`$std::concurrency::mutex`** | `<mutex>`, `<shared_mutex>` | `Mutex`, `RecursiveMutex`, `TimedMutex`, `RecursiveTimedMutex`, `LockGuard`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedTimedMutex`, `SharedLock`, `OnceFlag`, `call_once` | OS Futex + `$routine` Park Queue |
+| **`$std::concurrency::cv`** | `<condition_variable>` | `ConditionVariable`, `ConditionVariableAny`, `CvStatus` | Waiter Park List + Futex Wake |
+| **`$std::concurrency::atomic`** | `<atomic>` | `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, C++20 `wait`/`notify_*` | `lock cmpxchg` / `ldaxr`/`stlxr` |
+| **`$std::concurrency::future`** | `<future>` | `Future[T]`, `SharedFuture[T]`, `Promise[T]`, `PackagedTask`, `async`, `Launch` | Shared State Channel / `$worker_pool` |
+| **`$std::concurrency::coord`** | `<semaphore>`, `<latch>`, `<barrier>` | `CountingSemaphore`, `BinarySemaphore`, `SyncLatch`, `SyncBarrier` | `$vmem.$tier0_cache` Atomics |
+
+---
+
+# 2. THREADS, COOPERATIVE CANCELLATION & THIS_THREAD (`<thread>`)
+
+```vetra
+$struct: ThreadId {
+    $field: u64 raw_id;
+}
+
+$class: "StopToken" {
+    $field: *void stop_state;
+    $fn:"stop_requested"() -> bool;
+    $fn:"stop_possible"() -> bool;
+}
+
+$class: "StopSource" {
+    $fn:"new"() -> StopSource;
+    $fn:"get_token"() -> StopToken;
+    $fn:"request_stop"() -> bool;
+    $fn:"stop_requested"() -> bool;
+}
+
+$class: "StopCallback"[Fn] {
+    $fn:"new"(StopToken tok, Fn cb) -> StopCallback[Fn];
+}
+
+$class: "Thread" {
+    $field: ThreadId id;
+    $field: bool joinable_flag;
+
+    $fn:"spawn"[Fn](Fn entry, *args) -> Thread;
+    $fn:"joinable"() -> bool;
+    $fn:"join"() -> Result<void, string>;
+    $fn:"detach"() -> Result<void, string>;
+    $fn:"get_id"() -> ThreadId;
+    $fn:"hardware_concurrency"() -> u32;
+}
+
+# C++20 cooperative automatically-joining RAII thread
+$class: "JThread" {
+    $field: Thread inner_thread;
+    $field: StopSource stop_src;
+
+    $fn:"spawn"[Fn](Fn entry_with_stop_token, *args) -> JThread;
+    $fn:"request_stop"() -> bool;
+    $fn:"get_stop_token"() -> StopToken;
+    $fn:"join"() -> Result<void, string>;
+}
+
+# this_thread utilities
+$fn:"this_thread_get_id"() -> ThreadId;
+$fn:"this_thread_yield"() -> void;
+$fn:"this_thread_sleep_for"(Duration d) -> void;
+$fn:"this_thread_sleep_until"(Instant t) -> void;
+```
+
+---
+
+# 3. MUTEXES, SHARED MUTEXES & LOCK GUARDS (`<mutex>`, `<shared_mutex>`)
+
+```vetra
+$enum: LockTag : uint8 {
+    Default   = 0,
+    DeferLock = 1,
+    TryToLock = 2,
+    AdoptLock = 3
+}
+
+$class: "Mutex" {
+    $field: $atomic[u32] futex_word;
+    $fn:"new"() -> Mutex;
+    $fn:"lock"() -> void;
+    $fn:"try_lock"() -> bool;
+    $fn:"unlock"() -> void;
+}
+
+$class: "RecursiveMutex" {
+    $field: $atomic[u64] owner_tid;
+    $field: u32 recursion_depth;
+    $fn:"lock"() -> void;
+    $fn:"try_lock"() -> bool;
+    $fn:"unlock"() -> void;
+}
+
+$class: "TimedMutex" {
+    $fn:"lock"() -> void;
+    $fn:"try_lock"() -> bool;
+    $fn:"try_lock_for"(Duration timeout) -> bool;
+    $fn:"try_lock_until"(Instant deadline) -> bool;
+    $fn:"unlock"() -> void;
+}
+
+$class: "SharedMutex" {
+    $field: $atomic[i64] rw_state;       # >=0 reader count, -1 exclusive writer
+    $fn:"lock"() -> void;                # Exclusive write lock
+    $fn:"try_lock"() -> bool;
+    $fn:"unlock"() -> void;
+    $fn:"lock_shared"() -> void;         # Concurrent reader lock
+    $fn:"try_lock_shared"() -> bool;
+    $fn:"unlock_shared"() -> void;
+}
+
+$type: RecursiveTimedMutex <- TimedMutex;
+$type: SharedTimedMutex    <- SharedMutex;
+
+# RAII Lock Wrappers & Once Initialization
+$class: "LockGuard"[M]   { $field: *mut M mtx; $fn:"new"(&mut M m) -> LockGuard[M]; }
+$class: "ScopedLock"     { $fn:"acquire_all"(*mut_locks) -> ScopedLock; }  # Deadlock-free ordering
+$class: "UniqueLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"lock"() -> void; $fn:"unlock"() -> void; $fn:"owns_lock"() -> bool; }
+$class: "SharedLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"lock"() -> void; $fn:"unlock"() -> void; }
+
+$struct: OnceFlag {
+    $field: $atomic[u32] done_state;
+}
+$fn:"call_once"[Fn](&mut OnceFlag flag, Fn func, *args) -> void;
+```
+
+---
+
+# 4. CONDITION VARIABLES, FULL ATOMICS & FUTURES
+
+## 1. `<condition_variable>`
+```vetra
+$enum: CvStatus : uint8 {
+    NoTimeout = 0,
+    Timeout   = 1
+}
+
+$class: "ConditionVariable" {
+    $field: $atomic[u32] seq;
+    $fn:"new"() -> ConditionVariable;
+    $fn:"notify_one"() -> void;
+    $fn:"notify_all"() -> void;
+    $fn:"wait"(&mut UniqueLock[Mutex] lock) -> void;
+    $fn:"wait_pred"[Pred](&mut UniqueLock[Mutex] lock, Pred p) -> void;
+    $fn:"wait_for"(&mut UniqueLock[Mutex] lock, Duration d) -> CvStatus;
+    $fn:"wait_until"(&mut UniqueLock[Mutex] lock, Instant t) -> CvStatus;
+}
+
+$type: ConditionVariableAny <- ConditionVariable;
+```
+
+## 2. `<atomic>`: Generic `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`
+```vetra
+$struct: AtomicFlag {
+    $field: $atomic[bool] flag;
+    $fn:"test_and_set"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"clear"(MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"test"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+}
+
+$struct: AtomicBool {
+    $field: $atomic[bool] val;
+    $fn:"load"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"store"(bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"exchange"(bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"compare_exchange_strong"(&mut bool expected, bool desired) -> bool;
+    $fn:"wait"(bool old, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"notify_one"() -> void;
+    $fn:"notify_all"() -> void;
+}
+
+$class: "Atomic"[T] {
+    $field: $atomic[T] raw;
+    $fn:"is_lock_free"() -> bool;
+    $fn:"load"(MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"store"(T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"exchange"(T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"compare_exchange_weak"(&mut T expected, T desired) -> bool;
+    $fn:"compare_exchange_strong"(&mut T expected, T desired) -> bool;
+    $fn:"fetch_add"(T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"fetch_sub"(T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"wait"(T old, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"notify_one"() -> void;
+    $fn:"notify_all"() -> void;
+}
+
+$type: AtomicRef[T] <- Atomic[T];
+$fn:"atomic_thread_fence"(MemoryOrder ord) -> void;
+```
+
+## 3. `<future>`: Asynchronous `Promise[T]`, `Future[T]`, `SharedFuture[T]`, `PackagedTask`, `async`
+```vetra
+$enum: Launch : uint8 {
+    Async    = 0x01,  # Dedicated OS $thread or $worker_pool
+    Deferred = 0x02,  # Lazy evaluation upon .get()
+    Routine  = 0x04   # Asynchronous ~$routine spawn
+}
+
+$enum: FutureStatus : uint8 {
+    Ready    = 0,
+    Timeout  = 1,
+    Deferred = 2
+}
+
+$class: "Future"[T] {
+    $field: *void shared_state;
+    $fn:"get"() -> Result<T, string>;
+    $fn:"valid"() -> bool;
+    $fn:"wait"() -> void;
+    $fn:"wait_for"(Duration d) -> FutureStatus;
+    $fn:"share"() -> SharedFuture[T];
+}
+
+$class: "SharedFuture"[T] {
+    $field: *void shared_state;
+    $fn:"get"() -> Result<&T, string>;
+    $fn:"valid"() -> bool;
+    $fn:"wait"() -> void;
+}
+
+$class: "Promise"[T] {
+    $field: *void shared_state;
+    $fn:"new"() -> Promise[T];
+    $fn:"get_future"() -> Future[T];
+    $fn:"set_value"(T val) -> void;
+    $fn:"set_exception"(ExceptionPtr err) -> void;
+}
+
+$class: "PackagedTask"[R] {
+    $fn:"new"[Fn](Fn task) -> PackagedTask[R];
+    $fn:"get_future"() -> Future[R];
+    $fn:"invoke"(*args) -> void;
+}
+
+$fn:"async"[Fn, R](Launch policy, Fn func, *args) -> Future[R];
+```
+
+---
+
+# 5. C++20 COORDINATION PRIMITIVES (`<semaphore>`, `<latch>`, `<barrier>`)
+
+```vetra
+# 1. Counting & Binary Semaphores (<semaphore>)
+$class: "CountingSemaphore"[LeastMaxValue: i64 <- 65535] {
+    $field: $atomic[i64] counter;
+    $fn:"new"(i64 desired) -> CountingSemaphore[LeastMaxValue];
+    $fn:"release"(i64 update <- 1) -> void;
+    $fn:"acquire"() -> void;
+    $fn:"try_acquire"() -> bool;
+    $fn:"try_acquire_for"(Duration d) -> bool;
+    $fn:"max"() -> i64 { ret LeastMaxValue; }
+}
+
+$type: BinarySemaphore <- CountingSemaphore[1];
+
+# 2. Single-Use Countdown Latch (<latch>)
+$class: "SyncLatch" {
+    $field: $atomic[i64] counter;
+    $fn:"new"(i64 expected) -> SyncLatch;
+    $fn:"count_down"(i64 n <- 1) -> void;
+    $fn:"try_wait"() -> bool;
+    $fn:"wait"() -> void;
+    $fn:"arrive_and_wait"(i64 n <- 1) -> void;
+}
+
+# 3. Reusable Phase Barrier (<barrier>)
+$class: "SyncBarrier"[CompletionFn <- DefaultNoopCompletion] {
+    $field: $atomic[i64] expected_cnt;
+    $field: $atomic[u64] phase_epoch;
+    $field: CompletionFn on_complete;
+
+    $fn:"new"(i64 expected, CompletionFn cb <- CompletionFn::default()) -> SyncBarrier[CompletionFn];
+    $fn:"arrive"(i64 n <- 1) -> u64;    # Returns arrival token
+    $fn:"wait"(u64 arrival_token) -> void;
+    $fn:"arrive_and_wait"() -> void;
+    $fn:"arrive_and_drop"() -> void;
+}
+```
+
+---
+
+# 6. FORMAL STATE MACHINE: MUTEX CONTENTION & FUTEX WAKEUP ($stmac)
+
+- **Strict Invariant**: Every individual state is defined as an individual `$struct`.
+
+```vetra
+$struct: $state_mtx_unlocked      { $id: 0; $name: "MTX_UNLOCKED"; }
+$struct: $state_mtx_locked_no_w   { $id: 1; $name: "MTX_LOCKED_UNCONTENDED"; }
+$struct: $state_mtx_contended     { $id: 2; $name: "MTX_CONTENDED_FUTEX_WAITERS"; $waiters: uint32; }
+$struct: $state_mtx_waking        { $id: 3; $name: "MTX_FUTEX_WAKE_HANDOFF"; }
+
+$stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_mtx_unlocked;
+
+    $transition: ($from <- &$state_mtx_unlocked, $to <- &$state_mtx_locked_no_w, $guard <- (cas_0_to_1_ok == true)) {
+        $current_state <- &$state_mtx_locked_no_w;
+    }
+    $transition: ($from <- &$state_mtx_locked_no_w, $to <- &$state_mtx_contended, $guard <- (contender_parked == true)) {
+        $current_state <- &$state_mtx_contended;
+    }
+    $transition: ($from <- &$state_mtx_contended, $to <- &$state_mtx_waking, $guard <- (owner_unlocked == true)) {
+        $current_state <- &$state_mtx_waking;
+    }
+    $transition: ($from <- &$state_mtx_waking, $to <- &$state_mtx_unlocked, $guard <- (all_waiters_drained == true)) {
+        $current_state <- &$state_mtx_unlocked;
+    }
+}
+```
+
+---
+
+# 7. EXPORT DECLARATIONS ($export)
+
+```vetra
+$export: {
+    $enum:  { LockTag, CvStatus, Launch, FutureStatus },
+    $struct: { ThreadId, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking },
+    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier },
+    $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, call_once, atomic_thread_fence, async },
+    $stmac: { concurrent_mutex_futex_fsm }
+}
+```
+

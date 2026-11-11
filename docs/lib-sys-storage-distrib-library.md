@@ -1,0 +1,209 @@
+# UNIVERSAL DISTRIBUTED STORAGE, CACHING & DATABASE LIBRARY ($lib::sys::store)
+
+- **NOTE**: This specification defines the complete Universal Distributed Storage, Caching & Database Library (`$lib::sys::store`, aliased as `$lib::sys::db`). It encompasses multi-tier caching (hot memory & cold disk), S3-compatible chunked object stores, database sharding routers, multi-replica consensus, HNSW vector search, and Snowflake/UUIDv7 unique ID generators.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+- **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::store`, package `"lib.sys.store"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.store" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
+---
+
+# 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
+
+`$lib::sys::store` organizes high-durability persistence, distributed caching, and vector indexing:
+
+| Sub-Namespace | Core Responsibilities | Memory Tier Binding |
+| :--- | :--- | :--- |
+| **`$lib::sys::store::cache`** | Hot in-memory LRU cache and cold persistent disk cache | `$vmem.$tier0_cache` / `$vmem.$tier2_dram` |
+| **`$lib::sys::store::shard`** | Database sharding routers (range, hash, directory sharding) | `$vmem.$tier2_dram` |
+| **`$lib::sys::store::blob`**  | S3-compatible multipart chunked object store | `$vmem.$tier5_storage` |
+| **`$lib::sys::store::vector`**| HNSW multi-layer graph vector indexing and similarity search | `$vmem.$tier2_dram` |
+| **`$lib::sys::store::id`**    | Snowflake 64-bit and UUIDv7 time-ordered unique ID generators | CPU Registers |
+
+---
+
+# 2. TWO-TIER CACHING ENGINE ($lib::sys::store::cache)
+
+```vetra
+$struct: CacheEntry[V] {
+    string key;
+    V value;
+    u64 expires_at_ms;
+    u64 access_count;
+}
+
+$class: "DistributedCacheManager"[V] {
+    $fn:"new"(u64 hot_cache_capacity_bytes, u64 cold_cache_capacity_bytes) -> DistributedCacheManager[V];
+    $fn:"get"(string key) -> Option<V>;
+    $fn:"put"(string key, V value, u64 ttl_ms) -> void;
+    $fn:"invalidate"(string key) -> void;
+}
+```
+
+---
+
+# 3. DATABASE SHARDING ROUTER & UNIQUE IDS ($lib::sys::store::shard & id)
+
+## 1. Sharding Router
+```vetra
+$enum: ShardStrategy {
+    HashSharding,
+    RangeSharding,
+    DirectorySharding
+}
+
+$struct: ShardRoute {
+    u32 shard_id;
+    string connection_string;
+    bool is_primary;
+}
+
+$class: "ShardedStorageRouter" {
+    $fn:"new"(ShardStrategy strategy, $list<ShardRoute> shards) -> ShardedStorageRouter;
+    $fn:"route_key"(string routing_key) -> ShardRoute;
+    $fn:"execute_scatter_gather"(string sql_query) -> $list<$buf[u8]>;
+}
+```
+
+## 2. Snowflake & UUIDv7 ID Generators
+```vetra
+$struct: SnowflakeId {
+    u64 raw_bits;
+}
+
+$class: "DistributedIdGenerator" {
+    $fn:"generate_snowflake"(u16 worker_node_id) -> SnowflakeId;
+    $fn:"generate_uuidv7"() -> string;
+}
+```
+
+---
+
+# 4. HNSW VECTOR INDEXING FOR AGENTIC SEARCH ($lib::sys::store::vector)
+
+Provides Hierarchical Navigable Small World (HNSW) graphs for sub-millisecond approximate nearest neighbor searches:
+
+```vetra
+$struct: VectorEmbedding {
+    string document_id;
+    $buf[f32]: vector;
+}
+
+$class: "HnswVectorIndex" {
+    $fn:"new"(u32 vector_dimensions, u32 max_connections_m, u32 ef_construction) -> HnswVectorIndex;
+    $fn:"insert"(VectorEmbedding embedding) -> void;
+    $fn:"search_knn"(&$buf[f32] query_vector, u32 k) -> $list<(string, f32)>; # Returns (doc_id, distance)
+}
+```
+
+---
+
+# 5. FORMAL STATE MACHINE: STORAGE REPLICATION CONSENSUS ($stmac)
+
+The lifecycle of a replicated write achieving quorum consensus is governed by **`storage_replication_consensus_fsm`**.
+- **Strict Invariant**: In all state machine models, **every individual state MUST strictly be defined as an individual `$struct`**.
+
+```vetra
+# Definition of individual state structs
+$struct: $state_storage_write_proposed {
+    $id: 0;
+    $name: "WRITE_PROPOSED";
+    $desc: "Client write received by primary replica node; WAL entry assigned";
+}
+
+$struct: $state_storage_quorum_broadcasting {
+    $id: 1;
+    $name: "QUORUM_BROADCASTING";
+    $desc: "Broadcasting log entries to follower replicas across network";
+}
+
+$struct: $state_storage_quorum_acknowledged {
+    $id: 2;
+    $name: "QUORUM_ACKNOWLEDGED";
+    $desc: "Majority ($N/2 + 1$) replicas confirmed durable write to disk";
+}
+
+$struct: $state_storage_commit_applied {
+    $id: 3;
+    $name: "COMMIT_APPLIED";
+    $desc: "Transaction committed to state engine; success returned to client";
+}
+
+$struct: $state_storage_quorum_conflict {
+    $id: 4;
+    $name: "QUORUM_CONFLICT";
+    $desc: "Network partition or replica timeout; transaction aborted and rolled back";
+}
+
+# State machine declaration
+$stmac: ($name <- "storage_replication_consensus_fsm"; $model <- "distributed-storage") {
+    $current_state: &$state_storage_write_proposed;
+
+    $transition: ($from <- &$state_storage_write_proposed, $to <- &$state_storage_quorum_broadcasting, $guard <- (wal_written == true)) {
+        $current_state <- &$state_storage_quorum_broadcasting;
+    }
+
+    $transition: ($from <- &$state_storage_quorum_broadcasting, $to <- &$state_storage_quorum_acknowledged, $guard <- (majority_acked == true)) {
+        $current_state <- &$state_storage_quorum_acknowledged;
+    }
+
+    $transition: ($from <- &$state_storage_quorum_broadcasting, $to <- &$state_storage_quorum_conflict, $guard <- (quorum_timeout == true)) {
+        $current_state <- &$state_storage_quorum_conflict;
+    }
+
+    $transition: ($from <- &$state_storage_quorum_acknowledged, $to <- &$state_storage_commit_applied, $guard <- (commit_applied == true)) {
+        $current_state <- &$state_storage_commit_applied;
+    }
+}
+```
+
+---
+
+# 6. EXPORT DECLARATIONS ($export)
+
+Public APIs conforming to the 22-category taxonomy:
+
+```vetra
+$export: {
+    $obj: {
+        DistributedCacheManager,
+        ShardedStorageRouter,
+        DistributedIdGenerator,
+        HnswVectorIndex
+    };
+    $struct: {
+        CacheEntry,
+        ShardRoute,
+        SnowflakeId,
+        VectorEmbedding,
+        $state_storage_write_proposed,
+        $state_storage_quorum_broadcasting,
+        $state_storage_quorum_acknowledged,
+        $state_storage_commit_applied,
+        $state_storage_quorum_conflict
+    };
+    $enum: {
+        ShardStrategy
+    };
+    $stmac: {
+        storage_replication_consensus_fsm
+    }
+}
+```
+
+---
+
+# 7. PRACTICAL INGESTION & USAGE EXAMPLES
+
+## 1. High-Speed Approximate Nearest Neighbor Vector Search
+```vetra
+at $env:$path::$installed <- "lib.sys.store" get { "HnswVectorIndex", "VectorEmbedding" }
+
+$fn:"query_semantic_memory"(&$buf[f32] query_embedding) -> void {
+    $var: HnswVectorIndex index <- HnswVectorIndex.new(1536, 16, 200);
+
+    $var: $list<(string, f32)> top_results <- index.search_knn(query_embedding, 5);
+    for ((doc_id, dist) in top_results) {
+        $std::io::println("Match: {doc_id} (Cosine Distance: {dist})");
+    }
+}
+```

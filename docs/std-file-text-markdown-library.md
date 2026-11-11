@@ -1,0 +1,134 @@
+# PLAIN TEXT, LOG & MARKDOWN DOCUMENT FILES LIBRARY ($std:$file:textdoc)
+
+- **NOTE**: This specification defines the complete **Plain Text, Log Tailer & CommonMark/GFM Markdown File Handling Standard Library** (`$std:$file:textdoc`, `$default` scope), covering `.txt`, `.log`, `.md`, `.mdx`, `.markdown`, and `.rst` files with charset/BOM detection, CRLF/LF normalization, rotation-aware live log tailing, CommonMark + GFM full AST parsing, YAML/TOML frontmatter extraction, HTML/ANSI rendering, TOC slug generation, and unified diffs.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
+
+| Sub-Namespace | Formats & Capabilities | `$vmem` Tier Affinity |
+| :--- | :--- | :--- |
+| **`$std:$file:textdoc::text`** | `.txt`, `.log` buffered/mmap line readers, charset & BOM detection, CRLF/LF normalization | `$vmem.$tier2_dram` -> `$tier5_storage` |
+| **`$std:$file:textdoc::tail`** | Live `LogTailer` with inode-rotation detection & atomic line checkpoints | `$vmem.$tier0_cache` |
+| **`$std:$file:textdoc::markdown`** | `.md`, `.mdx`, `.markdown`, `.rst` CommonMark + GFM AST, Frontmatter, Tables, Callouts, LaTeX, HTML/ANSI | `$vmem.$tier2_dram` |
+| **`$std:$file:textdoc::diff`** | Myers / Patience line diffing (`UnifiedDiff`) & reversible patch application | Stack / `$tier2_dram` |
+
+---
+
+# 2. TEXT FILES, CHARSET NORMALIZATION & LOG TAILING (`$std:$file:textdoc::text` & `tail`)
+
+```vetra
+$enum: LineEnding : uint8 { LfUnix = 0, CrLfWindows = 1, CrClassic = 2, PreserveOriginal = 3 }
+$enum: TextCharset : uint8 { Utf8 = 0, Utf8Bom = 1, Utf16Le = 2, Utf16Be = 3, Ascii = 4, Latin1Iso8859 = 5 }
+
+$struct: TextEncodingReport {
+    $field: TextCharset charset;
+    $field: LineEnding dominant_eol;
+    $field: float32 confidence;
+}
+
+$cls: ($name <- "TextFile") {
+    $static $method: "read_all_utf8"(str path) -> Result[String, FileFormatError];
+    $static $method: "write_normalized"(str path, str content, LineEnding eol) -> Result[void, SystemError];
+    $static $method: "detect_encoding"(str path) -> Result[TextEncodingReport, SystemError];
+    $static $method: "lines"(str path) -> Result[TextLineIter, SystemError];
+}
+
+$cls: ($name <- "LogTailer") {
+    $static $method: "attach"(str log_path, bool start_at_end) -> Result[LogTailer, SystemError];
+    $method: "poll_new_lines"(uint64 timeout_ms) -> Result[Vec[String], IoFailure];   # Detects file truncation/rotation automatically
+}
+```
+
+---
+
+# 3. COMMONMARK / GFM MARKDOWN AST, FRONTMATTER & RENDERING (`$std:$file:textdoc::markdown` & `diff`)
+
+```vetra
+$enum: FrontmatterKind : uint8 { None = 0, YamlDash = 1, TomlPlus = 2, JsonObject = 3 }
+$enum: CalloutKind : uint8 { Note = 0, Tip = 1, Important = 2, Warning = 3, Caution = 4 }
+
+$enum: MarkdownNode {
+    Document(Vec[MarkdownNode]),
+    Heading(uint8, String, String),                  # level 1..6, text, URL slug
+    Paragraph(Vec[MarkdownNode]),
+    CodeFence(String, String, SourceSpan),           # lang_tag, body, span
+    Table(Vec[String], Vec[Vec[String]]),            # GFM headers + rows
+    TaskListItem(bool, String),                      # [x] / [ ]
+    CalloutAlert(CalloutKind, Vec[MarkdownNode]),    # > [!NOTE] ...
+    MathBlock(bool, String),                         # display=true $$...$$ or inline $...$
+    Link(String, String, Option[String]),
+    TextRun(String)
+}
+
+$struct: TocEntry {
+    $field: uint8 level;
+    $field: String title;
+    $field: String anchor_slug;
+    $field: uint32 line_number;
+}
+
+$cls: ($name <- "MarkdownDocument") {
+    $attr: frontmatter_kind: FrontmatterKind;
+    $attr: frontmatter_raw: Option[String];
+    $attr: ast_root: MarkdownNode;
+
+    $static $method: "parse_file"(str path, bool enable_gfm) -> Result[MarkdownDocument, FileFormatError];
+    $static $method: "parse_str"(str md_src, bool enable_gfm) -> Result[MarkdownDocument, FileFormatError];
+    $method: "extract_toc"() -> Vec[TocEntry];
+    $method: "render_html"(bool sanitize_xss) -> String;
+    $method: "render_ansi_terminal"(uint16 max_cols) -> String;
+    $method: "to_markdown_canonical"() -> String;
+}
+
+$fn:"compute_unified_diff"(str orig_label, str new_label, str orig_text, str new_text) -> String;
+$fn:"apply_unified_patch"(str orig_text, str unified_patch) -> Result[String, FileFormatError];
+```
+
+---
+
+# 4. FORMAL STATE MACHINE: MARKDOWN & LOG STREAMING (`markdown_ast_streaming_fsm`)
+
+- **Strict Invariant**: Every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+
+```vetra
+$struct: $state_txt_bom_normalized  { $id: 0; $name: "TXT_BOM_EOL_NORMALIZED"; }
+$struct: $state_md_frontmatter_read { $id: 1; $name: "MD_FRONTMATTER_EXTRACTED"; }
+$struct: $state_md_block_scanning   { $id: 2; $name: "MD_BLOCK_LEXER_ACTIVE"; $fence_open: bool; }
+$struct: $state_md_inline_resolved  { $id: 3; $name: "MD_GFM_INLINE_RESOLVED"; }
+$struct: $state_md_ast_ready        { $id: 4; $name: "MD_AST_AND_TOC_READY"; }
+
+$stmac: ($name <- "markdown_ast_streaming_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_txt_bom_normalized;
+
+    $transition: ($from <- &$state_txt_bom_normalized, $to <- &$state_md_frontmatter_read, $guard <- (frontmatter_scanned == true)) {
+        $current_state <- &$state_md_frontmatter_read;
+    }
+    $transition: ($from <- &$state_md_frontmatter_read, $to <- &$state_md_block_scanning, $guard <- (block_pass_started == true)) {
+        $current_state <- &$state_md_block_scanning;
+    }
+    $transition: ($from <- &$state_md_block_scanning, $to <- &$state_md_inline_resolved, $guard <- (eof_blocks_closed == true)) {
+        $current_state <- &$state_md_inline_resolved;
+    }
+    $transition: ($from <- &$state_md_inline_resolved, $to <- &$state_md_ast_ready, $guard <- (links_and_slugs_built == true)) {
+        $current_state <- &$state_md_ast_ready;
+    }
+}
+```
+
+---
+
+# 5. EXPORT DECLARATIONS ($export)
+
+```vetra
+$export: {
+    $enum:   { LineEnding, TextCharset, FrontmatterKind, CalloutKind, MarkdownNode },
+    $struct: { TextEncodingReport, TocEntry, $state_txt_bom_normalized, $state_md_frontmatter_read, $state_md_block_scanning, $state_md_inline_resolved, $state_md_ast_ready },
+    $obj:    { TextFile, LogTailer, MarkdownDocument },
+    $fn:     { compute_unified_diff, apply_unified_patch },
+    $stmac:  { markdown_ast_streaming_fsm }
+}
+```
+

@@ -1,0 +1,226 @@
+# END-TO-END ERROR HANDLING, DIAGNOSTICS & PANICS SPECIFICATION
+
+- **NOTE**: This specification defines the complete error handling conventions, algebraic result/option types, panic/recover subsystems, diagnostic compiler formatting, and zero-cost stack unwinding mechanics of **Vetra**.
+- **NOTE**: For the full Standard Library API surface covering `Result`/`Option`/`Expected`, standard exceptions, POSIX/`Errc`, hardware traps, resilience combinators, `$@` error decorators, and custom error/exception authoring, see [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (`$std::errors`).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. ALGEBRAIC RESULT & OPTION TYPES (Result[T, E], Option[T])
+
+Vetra prioritizes explicit, type-safe, non-throwing recoverable error handling via sum types.
+
+## 1. The Result[T, E] Type
+- `Result[T, E]`: An algebraic enum representing either success (`Ok(T)`) or failure (`Err(E)`).
+- Eliminates silent failures, unhandled return codes, and unexpected exceptions on the happy path.
+
+```vetra
+$enum: FileError : uint16 {
+    NOT_FOUND = 1,
+    PERMISSION_DENIED = 2,
+    DISK_FULL = 3
+}
+
+$fn:"open_telemetry_file"(str path) -> Result[FileHandle, FileError] {
+    if (!vfs.exists(path)){
+        ret Err(FileError::NOT_FOUND);
+    }
+    FileHandle handle = vfs.open(path);
+    ret Ok(handle);
+}
+```
+
+## 2. Monadic Error Propagation (? Operator & $try)
+- The `?` postfix operator (or `$try` prefix) unwraps an `Ok(T)` value or early-returns the `Err(E)` immediately to the calling function:
+
+```vetra
+$fn:"load_configuration"(str config_path) -> Result[Config, FileError] {
+    # If open fails, returns Err immediately; otherwise assigns FileHandle
+    FileHandle file = open_telemetry_file(config_path)?;
+    Config cfg = parse_config(file)?;
+    ret Ok(cfg);
+}
+```
+
+## 3. The Option[T] Null-Safety Type
+- `Option[T]`: Eliminates null pointer dereference bugs by wrapping an optional value in `Some(T)` or representing absence with `None`:
+
+```vetra
+$fn:"find_sensor"(uint32 sensor_id) -> Option[SensorRef] {
+    if (registry.contains(sensor_id)){
+        ret Some(registry.get(sensor_id));
+    }
+    ret None;
+}
+
+# Matching on Option[T]
+Option[SensorRef] opt_sensor = find_sensor(42);
+match (opt_sensor){
+    case Some(sensor): sensor.calibrate();
+    case None: log("Sensor 42 not detected.");
+}
+```
+
+---
+
+# 2. PANIC & RECOVERY SUBSYSTEM ($panic, $recover)
+
+For unrecoverable bugs, hardware anomalies, and contract violations, Vetra provides controlled panics.
+
+## 1. Triggering Panics ($panic)
+- `$panic`: Immediately aborts normal sequential execution, emits a source-correlated diagnostic backtrace, and initiates unwinding or immediate termination:
+
+```vetra
+$fn:"divide_exact"(int64 a, int64 b) -> int64 {
+    if (b == 0){
+        $panic("Fatal Division By Zero encountered in divide_exact() at cycle ", current_cycle());
+    }
+    ret a / b;
+}
+```
+
+## 2. Panic Strategies: Unwind vs. Abort
+The compilation engine supports two panic strategies configurable via build profiles:
+1. `-C panic=unwind` (Default): Executes two-phase stack unwinding, calling destructors (`$drop`) for all stack-allocated variables and returning memory to `$vmem`.
+2. `-C panic=abort`: Immediately executes a hardware halt instruction (`UD2` on x86-64, `UDF` on ARM64), generating a minidump with zero runtime unwinding binary overhead (ideal for avionics, medical devices, and embedded microcontrollers).
+
+## 3. Panic Trapping & Handle Recovery ($recover)
+- `$recover`: Creates a protective barrier around worker handles, async pipelines, and thread pools, preventing an individual thread's panic from crashing the entire process:
+
+```vetra
+$handle: "h_worker" <- $async $fn:"worker_job"(){
+    try {
+        risky_computation();
+    } catch ($panic_payload panic_err) {
+        # Trapping panic to keep worker handle alive
+        log("Recovered from panic in handle h_worker: ", panic_err.message);
+        $recover("h_worker");
+    }
+    ack "h_worker";
+};
+```
+
+---
+
+# 3. COMPILER DIAGNOSTIC FORMATTING & ERROR CATALOG (E0001–E9999)
+
+The compiler generates human-readable diagnostics with source code context, column spans, ANSI color formatting, and automated machine-readable suggestions.
+
+## 1. Diagnostic Report Layout
+```
+error[E0382]: use of moved value: `sensor_buffer`
+  --> src/compute/kernel.vtra:42:15
+   |
+40 |     $own Arr[float32:1024] sensor_buffer = allocate($vmem.$tier1_vram);
+   |                            ------------- value originated here
+41 |     consumer_handle.ingest($move(sensor_buffer));
+   |                            -------------------- value moved into `consumer_handle`
+42 |     float32 val = sensor_buffer[0];
+   |                   ^^^^^^^^^^^^^ value used here after move
+   |
+   = help: borrow `&sensor_buffer` instead of moving ownership if access is still required.
+   = note: see https://docs.registrar.org/errors/E0382
+```
+
+## 2. Diagnostic Category Catalog
+- **`E0001`–`E0999`**: Lexical scanning, token parsing, and syntax violations.
+- **`E1000`–`E1999`**: Type mismatches, invalid scalar widths, and conversion errors.
+- **`E2000`–`E2999`**: Borrow-checker violations, lifetime misalignments, and aliasing conflicts.
+- **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls.
+- **`E4000`–`E4999`**: State machine invalid transition guards and missing state `$struct` registrations.
+- **`E5000`–`E5999`**: Hardware architecture unsupported opcodes and memory tier violations.
+
+## 3. Warning & Error Suppression Directives (@warn, @error)
+- Configures compiler linter behavior per module, struct, or function:
+
+```vetra
+# Allow unused variables in test harness
+@warn.allow(unused_variables)
+$fn:"scratchpad_test"() {
+    int32 temp = 100;
+}
+
+# Deny unsafe casts globally
+@error.deny(unsafe_pointer_cast)
+```
+
+---
+
+# 4. TWO-PHASE ZERO-COST EXCEPTION UNWINDING
+
+When running with `-C panic=unwind`, the execution engine employs zero-cost Call Frame Information (CFI / `.eh_frame` on ELF, SEH on Windows).
+
+## 1. Zero-Cost Happy Path
+- In the absence of an error or panic, `try` blocks incur **zero CPU instruction overhead**. No setjmp/longjmp or exception stack pushes are executed.
+
+## 2. The Two-Phase Search and Cleanup Protocol
+1. **Phase 1 (Search Phase)**:
+   - The runtime walks the call stack backward from the panic site using `.eh_frame` CIE/FDE tables.
+   - Determines if any frame on the stack contains an active `$recover` or `catch` handler matching the error type.
+   - If no handler is found, the runtime invokes `std::terminate()` without running destructors, generating a clean core dump.
+2. **Phase 2 (Cleanup / Unwind Phase)**:
+   - The runtime walks the stack a second time from the leaf frame to the landing pad.
+   - Destructs local stack variables, returns uniquely owned `$vmem` allocations, updates register states, and jumps directly to the handler landing pad.
+
+---
+
+# 5. STATE MACHINE FAULT RECOVERY ($stmac)
+
+State machines handle errors and panics through deterministic fallback state transitions:
+- **Strict Invariant**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+```vetra
+# Definition of individual state structs
+$struct: $state_running {
+    $id: 0;
+    $name: "RUNNING";
+}
+
+$struct: $state_faulted {
+    $id: 1;
+    $name: "FAULTED";
+    $error_code: uint32;
+}
+
+# State machine fault recovery
+$stmac: ($name <- "mission_critical_fsm"; $model <- "finite-state-machines"){
+    $current_state: &$state_running;
+
+    $transition: ($from <- &$state_running, $to <- &$state_faulted, $guard <- (has_error == true)){
+        $current_state <- &$state_faulted;
+        log("State machine transitioned to FAULTED state.");
+    }
+}
+```
+
+---
+
+# 6. MULTI-SCALE ROUTINE WORKER PANIC ISOLATION & ROB EXCEPTION ROLLBACK
+
+Bulk workloads running millions of concurrent `$routine`/`$micro_routine`/`$nano_routine` tasks cannot allow one poisoned input item to crash the entire `$worker_pool` or leave pipeline latches in torn speculative state.
+
+## 1. Per-Routine Panic Isolation Boundaries (`$recover`)
+- Every worker invocation wraps child `$routine` and `$micro_routine` frames inside an isolated `$recover("worker_sandbox")` landing pad.
+- If a child routine triggers `$panic("corrupt_payload")`, the runtime:
+  1. Unwinds only that routine's `$routine_frame` or releases its `$micro_frame` back to the slab allocator.
+  2. Routes the failed task descriptor + diagnostic snapshot into `$tc.dead_letter_ch` (DLQ).
+  3. Respawns a clean replacement worker without interrupting sibling workers on the same hyperthread.
+
+```vetra
+$micro_routine: "isolated_worker_loop"($chan[Job] rx, $chan[FailedJob] dlq) {
+    $recover("routine_panic_fence") {
+        $var: Job item <- rx;
+        process_strict_job(item)?;
+    } except (PanicError err) {
+        dlq <- FailedJob { $job_id: item.id; $reason: err.$msg; };
+        $tc:"bulk_pool".notify_worker_recovered();
+    }
+}
+```
+
+## 2. Speculative Pipeline Reorder Buffer (`$rob`) Precise Exception Squashing
+- Inside `$pipelining: parallel` superscalar stages, out-of-order `$nano_routine` workers may execute past an unresolved branch or faulting memory load.
+- Exceptions raised in speculative stages are **never delivered immediately**; instead they tag the entry's `$rob` fault bit.
+- Only when that instruction reaches the `$rob` head for in-order retirement does the engine trigger `$flush(stages: ["IF", "ID", "EX", "MEM"], rob: &active_rob)`, squashing all younger speculative tokens cleanly and maintaining exact sequential exception semantics.
+

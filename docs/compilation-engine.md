@@ -1,0 +1,639 @@
+# END-TO-END COMPILATION ENGINE SPECIFICATION (CISC & RISC ARCHITECTURES)
+
+- **NOTE**: This specification defines the complete end-to-end compilation pipeline of Vetra, encompassing lexical analysis, AST parsing, target-independent SSA intermediate representation, domain-specific optimization passes, and native machine code generation across both CISC (x86-64 / AMD64) and RISC (ARM64 / AArch64 / Apple Silicon / Neoverse) hardware architectures.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. COMPILATION ENGINE ARCHITECTURAL OVERVIEW
+
+## 1. Front-End, Mid-End, and Target Back-End Separation
+The compilation engine is engineered as a three-tier modular pipeline:
+1. **Front-End**: Ingests UTF-8 source code files (`.vtra`, plus `.mmd` / `$flowchart` blocks parsed via [flowchart-parser-engine.md](flowchart-parser-engine.md)), performs lexical scanning, constructs the Abstract Syntax Tree (AST), conducts semantic analysis, resolves namespaces, and validates type safety.
+2. **Mid-End (Optimizer)**: Translates the AST into a target-independent Single Static Assignment (SSA) Intermediate Representation (IR). Executes machine-independent optimizations, auto-vectorization, cache-line scheduling, and domain-specific graph transformations (e.g. state machine reductions and traffic controller arbitration optimization).
+3. **Back-End (Code Generator & Emitter)**: Lowers the optimized SSA IR into target-specific machine instructions, performs register allocation, stack frame synthesis, and emits binary object files or machine code for CISC (x86-64), RISC (ARM64), or accelerator targets (GPU PTX / AMDGPU).
+
+## 2. Compilation Modes
+The engine operates across three primary execution modes:
+- **Ahead-Of-Time (AOT) Static Compilation**: Compiles native source files directly into standalone native executables or shared dynamic libraries (`.so`, `.dll`, `.dylib`) formatted in standard binary object containers (ELF, PE/COFF, Mach-O).
+- **Just-In-Time (JIT) Dynamic Compilation**: Compiles performance-critical functions, streaming pipelines (`$pl`), or foreign translational blocks (`$translate: true`) into machine code in memory at runtime with link-time optimization (LTO).
+- **Interactive REPL & Evaluation Engine**: Evaluates expressions interactively by compiling individual statements into JIT execution blocks.
+
+## 3. Intermediate Representation (SSA IR) Design Principles
+- Every variable is assigned exactly once.
+- First-class representation of native hardware primitives: streaming pipelines, execution handles (`"h0"`, `"h1"`), buffer shift/rotate operators, hardware registers, traffic controllers, and explicit memory fences.
+
+---
+
+# 2. FRONT-END: LEXING, PARSING & TYPE CHECKING
+
+## 1. Token Stream & Sigil Lexical Rules
+The lexer scans source streams into strongly typed tokens governed by sigil semantics:
+- **Declaration Sigil (`$`)**: Tokens prefixed with `$` identify first-time definitions and architectural declarations (`$struct`, `$cls`, `$fn`, `$var`, `$arr`, `$buf`, `$reg`, `$pl`, `$cl`, `$stmac`, `$tc`, `$cache`, `$pu`, `$mem`, `$store`).
+- **Modification Sigil (`@`)**: Tokens prefixed with `@` identify in-place modifications, structural mutations, overload versions, or namespace scopes (`@stmac.add`, `@cl.chg`, `@buf.rm`, `@namespace`, `@traffic_controller`).
+- **Scope Resolution (`::`)**: Used for explicit namespace traversal (`"{Namespace}"::"{Symbol}"`).
+- **Directional Assignment Tokens**: `<-`, `->`, `<--`, `-->`, `<---`, `--->`.
+- **Memory Pointer Tokens**: `<-=>`, `<=->`, `<==>`, `<&->`, `<-&>`.
+
+## 2. Abstract Syntax Tree (AST) Generation
+The parser generates strongly typed AST nodes preserving semantic hierarchy:
+- StructNode: Encapsulates ordered member types, explicit field offsets, and bit-packing directives.
+- FunctionNode / RoutineNode: Encapsulates parameter signatures, return types, and execution blocks.
+- PipelineNode (`$pl` / `$pipeline`): Encapsulates threading models (`SISE`, `SIME`, `MISE`, `MIME`), stage sequences, `$std::flowchart` executable graph lowering (inbuilt `$if`/`$for`/`$switch`/`$jump`/`$try` + passed-in constructs), resource bindings (`$pu`, `$tc`), and asynchronous acknowledgements (`ack`).
+- StateMachineNode (`$stmac`): Encapsulates model typology (all 11 models), transition lists, and explicit state `$struct` registrations.
+
+## 3. Semantic Analysis & Namespace Scoping (@namespace)
+- Validates variable initialization, mutability guarantees, pointer lifetimes, and memory bounds.
+- Resolves symbol visibility:
+  - Top-level namespace applies implicitly to file definitions.
+  - `@namespace: "{Name}"` scopes specific blocks.
+  - Cross-namespace symbol resolution verifies that external targets are explicitly declared in `$export`.
+
+## 4. Static Type Inference for Arbitrary Widths
+- The type checker validates operations across the scalar bit-width hierarchy:
+  - Signed integers: `int4` through `int8k`.
+  - Unsigned integers: `uint4` through `uint16k`.
+  - Custom micro-floats: `float4-2e1m`, `float8-3e4m`, `float8-4e3m` (validating exponent bias and mantissa bounds).
+  - Extended floats: `float16` through `float16k`.
+  - Complex numbers: `cmplx-int8` through `cmplx-float128` (validating real and imaginary parity).
+  - Hardware descriptors: `$pu`, `$mem`, `$store`.
+
+---
+
+# 3. HIGH-LEVEL & MID-LEVEL INTERMEDIATE REPRESENTATION (IR)
+
+## 1. Target-Independent SSA IR Representation
+The compiler lowers AST structures into an explicit SSA instruction format:
+- Instructions operate on infinite virtual registers (`%0`, `%1`, `%2`, ...).
+- Control flow is represented via basic blocks terminating with explicit conditional branches or jumps.
+
+```vetra
+# Example SSA IR lowering for scalar comparison and conditional branch:
+# Source: if (reading > threshold) { trigger alarm; } else { count++; }
+
+bb0:
+  %0 = load float32, float32* %reading_ptr
+  %1 = load float32, float32* %threshold_ptr
+  %2 = fcmp ogt float32 %0, %1
+  br i1 %2, label %bb_true, label %bb_false
+
+bb_true:
+  call void @trigger_event(i32 101)
+  br label %bb_join
+
+bb_false:
+  %3 = load int32, int32* %count_ptr
+  %4 = add int32 %3, 1
+  store int32 %4, int32* %count_ptr
+  br label %bb_join
+
+bb_join:
+  ret void
+```
+
+## 2. First-Class Domain Representations in IR
+The IR explicitly retains domain constructs:
+- Buffer Shifts: `buf.shift.left %buf, %elements` or `buf.rot.right %buf, %elements`.
+- Traffic Controller Queuing: `tc.route %tc_handle, %packet, priority 0`.
+- Memory Barriers: `fence.load`, `fence.store`, `fence.full`.
+- Cache Operations: `cache.prefetch %ptr, level 1, intent read`, `cache.clwb %ptr`, `cache.stream_store %ptr, %val`.
+
+## 3. State Machine Lowering (The State Struct Invariant)
+- Every state machine model lowers each state directly as a memory block typed by its individual `$struct`.
+- State transitions compile to atomic pointer/struct replacements of the active state pointer, ensuring zero allocation overhead during runtime state advancement.
+
+---
+
+# 4. TARGET-INDEPENDENT OPTIMIZATION PASSES
+
+The mid-end optimizer executes sequential optimization passes:
+
+## 1. Classical Reductions
+- **Dead Code Elimination (DCE)**: Prunes unreachable blocks and unused instruction values.
+- **Common Subexpression Elimination (CSE)**: Merges duplicate evaluations into shared SSA nodes.
+- **Loop-Invariant Code Motion (LICM)**: Hoists static calculations outside loop headers.
+- **Constant Folding & Propagation**: Evaluates compile-time expressions (e.g. bit-shifts, constants `pi`, `tau`, `e`).
+
+## 2. Auto-Vectorization & SIMD Broadening (SIME Optimization)
+- Scans `for` loops and SIME bulk blocks.
+- Identifies independent contiguous array operations and widens scalar instructions into SIMD vector operations:
+  - 128-bit vectors on basic architectures.
+  - 256-bit vectors on AVX2 / NEON.
+  - 512-bit vectors on AVX-512 / ARM SVE2.
+
+## 3. Cache-Topology Aware Optimization
+- Uses `$cache` topology metadata defined in the program to optimize memory access:
+  - Injects `prefetch` instructions ahead of compute loops at a distance matching memory bus latency ($distance = \text{latency} \times \text{bandwidth}$).
+  - Aligns critical `$struct` declarations to 64-byte or 128-byte cache line boundaries to prevent false sharing across concurrent threads.
+
+## 4. Non-Temporal Streaming Store Insertion
+- Detects large contiguous buffer writes that exceed L2/L3 cache capacities.
+- Converts standard stores into non-temporal streaming stores (`stream_store`), writing directly to RAM via Write-Combining (WC) buffers and preserving hot L1/L2 cache data.
+
+## 5. Traffic Controller Arbitration & Barrier Elision
+- Analyzes pipeline flow graphs. If two pipeline stages execute on the same thread without concurrent writers, intermediate memory barriers (`mfence` / `dmb`) are safely elided.
+
+## 6. Unified Virtual Memory ($vmem) Tier Placement & Borrow Optimization
+- **Static Tier Assignment**: The mid-end compiler analyzes variable access frequency, tensor dimensions, and compute kernel requirements, assigning allocations to optimal `$vmem` hardware tiers:
+  - Latency-critical matrix buffers are tagged for Tier 1 (GPU HBM3 VRAM).
+  - General streaming collections are tagged for Tier 2 (Host DDR5 DRAM).
+  - Cold archival data is tagged for Tier 4 (ZRAM Compressed Pool) or Tier 5 (Direct NVMe).
+- **Borrow-Check Elision**: Because the compile-time borrow-checker enforces exclusive ownership (`$own`) and single mutable borrows (`$mut_ref`), the optimizer safely eliminates mutex locks, atomic synchronization overhead, and redundant pointer defensive copies across threads.
+- **Cache-Bypass Non-Temporal Stores**: Emits streaming store instructions (`$stream_store`) directly targeting main memory or storage when writing large buffers, preserving Tier 0 CPU/GPU cache lines for hot code.
+
+---
+
+# 5. CISC ARCHITECTURE BACK-END CODE GENERATION (x86-64 / AMD64)
+
+- **Target Architecture**: Complex Instruction Set Computer (CISC).
+- **Key Characteristics**: Variable-length instruction encodings (1 to 15 bytes), register-to-memory and memory-to-register arithmetic, rich addressing modes (`[base + index * scale + displacement]`).
+
+## 1. Register Allocation Strategy
+The x86-64 backend allocates virtual registers across hardware registers using graph-coloring allocation:
+- **General-Purpose Registers (64-bit)**:
+  - `RAX`: Accumulator, arithmetic results, primary return register.
+  - `RBX`: Callee-saved base register.
+  - `RCX`: Counter for loops and shifts, 4th argument (System V) / 1st argument (Windows).
+  - `RDX`: Data register for mul/div, 3rd argument (System V) / 2nd argument (Windows).
+  - `RSI`: Source index, string/memory operations, 2nd argument (System V).
+  - `RDI`: Destination index, string/memory operations, 1st argument (System V).
+  - `RBP`: Stack frame base pointer (callee-saved).
+  - `RSP`: Stack pointer (strictly 16-byte aligned before function calls).
+  - `R8 - R15`: Extended general-purpose registers.
+- **Vector & Floating-Point Registers**:
+  - `XMM0 - XMM15`: 128-bit SSE/AVX registers (single/double float scalars and vectors).
+  - `YMM0 - YMM15`: 256-bit AVX2 vector registers.
+  - `ZMM0 - ZMM31`: 512-bit AVX-512 vector registers with opmask registers `K0 - K7`.
+
+## 2. Arithmetic & Memory Instruction Lowering
+CISC addressing modes allow complex memory dereferences in a single machine instruction:
+
+```vetra
+# Vetra:
+# dest_val = array_base[index * 4 + 32] + offset;
+
+# x86-64 Assembly Lowering:
+# Assuming RDI = array_base, RSI = index, EDX = offset
+mov eax, dword ptr [rdi + rsi*4 + 32]  # Memory-to-register load with scaled-index disp
+add eax, edx                          # Register-to-register addition
+```
+
+## 3. Comparison & Branch Lowering
+Vetra's comparison and jump keywords lower directly to x86 status flags (ZF, CF, SF, OF, PF):
+
+| Language Keyword | x86 Instruction | Condition Flag Checked | Operational Semantics |
+| :--- | :--- | :--- | :--- |
+| `cmp a, b` | `cmp rax, rbx` | Sets ZF, CF, SF, OF, PF | Evaluates `rax - rbx` |
+| `jz <label>` | `je .L_target` | `ZF == 1` | Jump if Equal / Zero |
+| `jnz <label>` | `jne .L_target` | `ZF == 0` | Jump if Not Equal / Not Zero |
+| `jc <label>` | `jb .L_target` | `CF == 1` | Jump if Below / Carry (unsigned) |
+| `jnc <label>` | `jae .L_target` | `CF == 0` | Jump if Above or Equal / Not Carry |
+| `jp <label>` | `jns .L_target` | `SF == 0` | Jump if Positive (Sign flag clear) |
+| `jn <label>` | `js .L_target` | `SF == 1` | Jump if Negative (Sign flag set) |
+| `jpe <label>` | `jp .L_target` | `PF == 1` | Jump if Parity Even |
+| `jpo <label>` | `jnp .L_target` | `PF == 0` | Jump if Parity Odd |
+| `jmp <label>` | `jmp .L_target` | None | Unconditional Jump |
+| `call <subroutine>` | `call target` | Pushes RIP onto stack | Transfers control to routine |
+| `ret` | `ret` | Pops RIP from stack | Returns to caller |
+| `hlt` | `hlt` | Privileged / Core Halt | Halts processor core |
+
+## 4. Shift & Rotate Micro-Operations Lowering
+| Language Operator | x86-64 Machine Instruction | Operational Mechanism |
+| :--- | :--- | :--- |
+| `LS reg, count` / `<&s` | `shl rax, cl` | Shift Left (zero-fill LSB) |
+| `RS reg, count` / `>&s` | `shr rax, cl` (or `sar` signed) | Shift Right (zero-fill / sign-extend MSB) |
+| `LR reg, count` / `<&r` | `rol rax, cl` | Rotate Left through circular bit cycle |
+| `RR reg, count` / `>&r` | `ror rax, cl` | Rotate Right through circular bit cycle |
+| Double Shift | `shld rax, rbx, cl` | 64-bit double register shift left |
+
+## 5. Memory Ordering, Fences & Cache Controls Lowering
+| Language Instruction | x86-64 Machine Instruction | Hardware Operational Mechanism |
+| :--- | :--- | :--- |
+| `lfence` | `lfence` | Serializes load pipeline; drains speculative reads |
+| `sfence` | `sfence` | Flushes store buffers and Write-Combining (WC) buffers |
+| `mfence` | `mfence` | Full memory barrier ordering both loads and stores |
+| `clflush(&ptr)` | `clflush byte ptr [rax]` | Evicts cache line from all cache levels back to RAM |
+| `clwb(&ptr)` | `clwb byte ptr [rax]` | Writes back dirty line to RAM while retaining it clean |
+| `stream_store` | `movntdq [rdi], zmm0` | Non-temporal streaming store bypassing L1/L2 caches |
+| `prefetch` | `prefetcht0 [rax]` | Prefetches cache line into L1 data cache |
+| `prefetch ($locality: $nta)`| `prefetchnta [rax]` | Prefetches into non-temporal buffer avoiding L1/L2 pollution |
+
+## 6. Calling Conventions & Stack Frame Synthesis
+- **System V AMD64 ABI (Linux, macOS, BSD)**:
+  - Integer arguments: `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9`.
+  - Floating-point arguments: `XMM0` through `XMM7`.
+  - Return values: `RAX` (integer), `XMM0` (float).
+  - Callee-saved: `RBX`, `RSP`, `RBP`, `R12`, `R13`, `R14`, `R15`.
+- **Stack Alignment**: The stack pointer `RSP` MUST be 16-byte aligned immediately before any `CALL` instruction.
+
+---
+
+# 6. RISC ARCHITECTURE BACK-END CODE GENERATION (ARM64 / AARCH64)
+
+- **Target Architecture**: Reduced Instruction Set Computer (RISC).
+- **Key Characteristics**: Fixed 32-bit instruction word length, strict **Load-Store architecture** (all data processing instructions operate exclusively on registers; memory access occurs solely via explicit `LDR` and `STR` instructions).
+
+## 1. Register Allocation Strategy
+The ARM64 backend allocates virtual registers across hardware registers:
+- **General-Purpose Registers (64-bit `X` / 32-bit `W`)**:
+  - `X0 - X7`: Parameter passing and return values (`X0 - X1`).
+  - `X8`: Indirect result location pointer (struct return).
+  - `X9 - X15`: Temporary caller-saved scratch registers.
+  - `X16 - X17`: Intra-procedure-call scratch registers (IP0, IP1).
+  - `X18`: Platform register (reserved on Apple platforms / TLS pointer).
+  - `X19 - X28`: Callee-saved registers.
+  - `X29 (FP)`: Frame Pointer.
+  - `X30 (LR)`: Link Register (stores return address for subroutine calls).
+  - `SP`: Stack Pointer (must be 16-byte aligned for all loads/stores).
+  - `XZR / WZR`: Zero Register (hardwired zero value).
+- **SIMD & Floating-Point Registers**:
+  - `V0 - V31`: 128-bit vector registers accessible as scalar floats (`S0 - S31` 32-bit, `D0 - D31` 64-bit, `Q0 - Q31` 128-bit quad-word).
+  - `P0 - P15`: Predicate mask registers for ARM Scalable Vector Extension (SVE / SVE2).
+
+## 2. Arithmetic & Load-Store Lowering
+Unlike CISC, arithmetic cannot dereference memory directly. Complex memory addressing is broken into explicit address calculation, load, arithmetic, and store:
+
+```vetra
+# Vetra:
+# dest_val = array_base[index * 4 + 32] + offset;
+
+# ARM64 Assembly Lowering:
+# Assuming X0 = array_base, X1 = index, W2 = offset
+add x3, x0, x1, lsl #2               # X3 = array_base + (index << 2)
+ldr w4, [x3, #32]                    # Load 32-bit word from calculated address + 32
+add w0, w4, w2                       # Register-to-register addition
+```
+
+## 3. Comparison & Branch Lowering
+ARM64 evaluates conditions via Condition Flags (N = Negative, Z = Zero, C = Carry, V = Overflow) and branches via conditional branch instructions (`B.<cond>`):
+
+| Language Keyword | ARM64 Instruction | Condition Flag Checked | Operational Semantics |
+| :--- | :--- | :--- | :--- |
+| `cmp a, b` | `cmp x0, x1` | Sets N, Z, C, V | Evaluates `x0 - x1` |
+| `jz <label>` | `b.eq .L_target` | `Z == 1` | Branch if Equal / Zero |
+| `jnz <label>` | `b.ne .L_target` | `Z == 0` | Branch if Not Equal / Not Zero |
+| `jc <label>` | `b.cs .L_target` (or `b.lo`) | `C == 1` (or `C == 0`) | Branch if Carry Set / Unsigned Lower |
+| `jnc <label>` | `b.cc .L_target` (or `b.hs`) | `C == 0` (or `C == 1`) | Branch if Carry Clear / Higher or Same |
+| `jp <label>` | `b.pl .L_target` | `N == 0` | Branch if Plus / Positive |
+| `jn <label>` | `b.mi .L_target` | `N == 1` | Branch if Minus / Negative |
+| `jmp <label>` | `b .L_target` | None | Unconditional Branch |
+| `call <subroutine>` | `bl target` | Stores return address in `LR` (`X30`) | Branch with Link |
+| `ret` | `ret` | Branches to address in `LR` (`X30`) | Return |
+| `hlt` | `wfi` (or `hlt #0`) | Wait For Interrupt / Core Halt | Halts core until interrupt |
+
+## 4. Shift & Rotate Micro-Operations Lowering
+| Language Operator | ARM64 Machine Instruction | Operational Mechanism |
+| :--- | :--- | :--- |
+| `LS reg, count` / `<&s` | `lsl x0, x0, #count` | Logical Shift Left |
+| `RS reg, count` / `>&s` | `lsr x0, x0, #count` (or `asr` signed) | Logical / Arithmetic Shift Right |
+| `LR reg, count` / `<&r` | `ror x0, x0, #(64 - count)` | Rotate Left (synthesized via right rotate) |
+| `RR reg, count` / `>&r` | `ror x0, x0, #count` | Rotate Right |
+| Bit Extraction | `ubfm` / `sbfm` / `extr` | Bitfield extraction and double register concatenation |
+
+## 5. Memory Barriers & Cache Maintenance Emission
+ARM utilizes a weakly ordered memory model requiring explicit barrier domains:
+
+| Language Instruction | ARM64 Machine Instruction | Hardware Operational Mechanism |
+| :--- | :--- | :--- |
+| `lfence` | `dmb ishld` | Data Memory Barrier (Inner Shareable Load-Load/Load-Store) |
+| `sfence` | `dmb ishst` | Data Memory Barrier (Inner Shareable Store-Store) |
+| `mfence` | `dmb ish` | Full Data Memory Barrier (Inner Shareable any-any) |
+| Pipeline Sync | `isb` | Instruction Synchronization Barrier (flushes pipeline) |
+| `clflush(&ptr)` | `dc civac, x0` | Data Cache Clean and Invalidate by VA to Point of Coherency |
+| `clwb(&ptr)` | `dc cvac, x0` | Data Cache Clean by VA to Point of Coherency |
+| `stream_store` | `stnp q0, q1, [x0]` | Store Pair Non-Temporal (hints cache bypass) |
+| Zero Cache Line | `dc zva, x0` | Clears entire 64-byte cache line to zero without memory fetch |
+| `prefetch` | `prfm pldl1keep, [x0]` | Prefetch memory into L1 data cache with temporal retention |
+| `prefetch ($locality: $nta)`| `prfm pldl1strm, [x0]` | Prefetch streaming data into L1 without polluting cache |
+
+## 6. Scalable Vector Extension (SVE / SVE2) for SIME Vectorization
+- On ARMv9 / Neoverse / Graviton processors, SIME vector loops are lowered to SVE2:
+  - Vector Length Agnostic (VLA): Code executes identically across 128-bit, 256-bit, 512-bit, or 2048-bit hardware vector registers without recompilation.
+  - Predicate Registers (`P0 - P7`): Direct hardware predication matching SIME lane masking.
+
+```vetra
+# SVE2 Vectorized Loop Lowering for SIME Array Addition:
+# while_lo calculates active lanes per hardware vector register
+.L_loop:
+  whilelo p0.s, x1, x2               # P0 = predicate mask for elements [index .. count]
+  ld1w    z0.s, p0/z, [x0, x1, lsl #2] # Vector load predicated on active lanes
+  ld1w    z1.s, p0/z, [x3, x1, lsl #2]
+  add     z0.s, p0/m, z0.s, z1.s     # Vector add active lanes
+  st1w    z0.s, p0, [x4, x1, lsl #2]   # Vector store predicated on active lanes
+  incw    x1                         # Increment index by vector element count
+  b.mi    .L_loop
+```
+
+## 7. Calling Convention & Frame Management (AAPCS64)
+- Arguments: `X0 - X7` (integers/pointers), `V0 - V7` (floats).
+- Return values: `X0` / `V0`.
+- Return Address: Stored in Link Register `X30`. Leaf functions do not need to push `X30` to the stack, eliminating stack push/pop overhead.
+
+---
+
+# 7. CROSS-ARCHITECTURAL COMPARATIVE INSTRUCTION MAPPING TABLE
+
+The following table provides the definitive side-by-side lowering from Vetra constructs through SSA IR down to x86-64 CISC and ARM64 RISC machine code:
+
+| Vetra Construct | Intermediate SSA IR | x86-64 CISC Lowering | ARM64 RISC Lowering |
+| :--- | :--- | :--- | :--- |
+| Single Assignment (`x <- y`) | `store %y, %x_ptr` | `mov [rbp-8], rax` | `str x0, [x29, #8]` |
+| Group Unpack (`(a,b) <-- (x,y)`) | `store %x, %a; store %y, %b`| `mov [rdi], rax`<br>`mov [rdi+8], rbx` | `stp x0, x1, [x2]` |
+| Comparison (`cmp a, b`) | `%f = cmp %a, %b` | `cmp rax, rbx` | `cmp x0, x1` |
+| Branch if Equal (`jz target`) | `br %f.eq, label` | `je .L_target` | `b.eq .L_target` |
+| Branch if Not Equal (`jnz target`) | `br %f.ne, label` | `jne .L_target` | `b.ne .L_target` |
+| Branch if Carry (`jc target`) | `br %f.c, label` | `jb .L_target` | `b.cs .L_target` |
+| Branch if Positive (`jp target`)| `br %f.pos, label` | `jns .L_target` | `b.pl .L_target` |
+| Subroutine Call (`call fn`) | `call @fn` | `call fn` (pushes RIP) | `bl fn` (stores to LR / X30) |
+| Subroutine Return (`ret`) | `ret %val` | `ret` (pops RIP) | `ret` (branches to LR) |
+| Left Shift (`LS r, 4`) | `shl %r, 4` | `shl eax, 4` | `lsl w0, w0, #4` |
+| Right Shift (`RS r, 2`) | `shr %r, 2` | `shr eax, 2` | `lsr w0, w0, #2` |
+| Left Rotate (`LR r, 8`) | `rotl %r, 8` | `rol eax, 8` | `ror w0, w0, #24` |
+| Load Barrier (`lfence`) | `fence.load` | `lfence` | `dmb ishld` |
+| Store Barrier (`sfence`) | `fence.store` | `sfence` | `dmb ishst` |
+| Full Barrier (`mfence`) | `fence.full` | `mfence` | `dmb ish` |
+| Cache Flush (`clflush`) | `cache.flush %ptr` | `clflush [rax]` | `dc civac, x0` |
+| Cache Writeback (`clwb`) | `cache.wb %ptr` | `clwb [rax]` | `dc cvac, x0` |
+| Streaming Store (`stream_store`)| `store.nt %vec, %ptr` | `movntdq [rdi], zmm0` | `stnp q0, q1, [x0]` |
+| Prefetch (`prefetch`) | `prefetch %ptr, L1` | `prefetcht0 [rax]` | `prfm pldl1keep, [x0]` |
+| Non-Temporal Prefetch | `prefetch %ptr, NTA` | `prefetchnta [rax]` | `prfm pldl1strm, [x0]` |
+| Atomic Swap (`x <==> y`) | `atomic.xchg %x, %y`| `xchg rax, [rdi]` | `swp x0, x1, [x2]` |
+
+---
+
+# 8. ACCELERATOR & GPU CODE GENERATION
+
+## 1. Lowering SIME Pipelines to GPU PTX / AMDGPU
+When a pipeline specifies `$pu: {$type: "gpu"}` and `$threading <- SIME`, the backend switches from CPU code emission to GPU intermediate code generation:
+- **NVIDIA GPU Targets**: Generates Parallel Thread Execution (PTX) virtual ISA.
+- **AMD GPU Targets**: Generates AMDGPU LLVM IR targeting CDNA / RDNA architectures.
+
+## 2. GPU Shared Memory ($l1_shared) Allocation
+- Local scratchpads map to `.shared` memory space in PTX.
+- The compiler lays out variables across 32 banks with 4-byte padding to guarantee zero-bank-conflict warp access.
+
+## 3. Multi-Level GPU Barrier Lowering
+- `barrier($scope <- $warp)`: Lowers to `bar.warp.sync 0xFFFFFFFF`.
+- `barrier($scope <- $block)`: Lowers to `bar.sync 0`.
+- `barrier($scope <- $cluster)`: Lowers to cooperative cluster barrier `barrier.cluster.sync`.
+- `barrier($scope <- $global)`: Lowers to device-wide memory fence `membar.gl`.
+
+---
+
+# 9. RUNTIME SYSTEM, LINKER & BINARY EMISSION
+
+## 1. Binary Object File Emission
+The back-end packages compiled machine code into target-native object containers:
+- **ELF (Executable and Linkable Format)**: Emitted for Linux, Android, and BSD. Generates `.text`, `.rodata`, `.data`, `.bss`, and `.symtab` sections.
+- **PE/COFF (Portable Executable / Common Object File Format)**: Emitted for Windows x86-64. Synthesizes structured exception handling tables (`.pdata`, `.xdata`) and export directories.
+- **Mach-O**: Emitted for macOS and iOS (Apple Silicon ARM64 and Intel x86-64).
+
+## 2. Memory System Integration (page, vpage, gc, dfrag)
+- **`page` & `vpage`**: Compiled directly to MMU translation tables and POSIX `mmap` / Windows `VirtualAlloc` calls with hugepage alignment flags (`MAP_HUGETLB`, `MEM_LARGE_PAGES`).
+- **`gc`**: Generates stack maps recording root pointer locations at every safe point.
+- **`dfrag`**: Emits compacting garbage collection routines for heap arenas.
+
+## 3. Run-Time Type Information (`.rodata.rtti`) Emission & DSO Folding
+- Unlike C compilation—which discards all source type names and hierarchy links during code generation—the compiler emits immutable `TypeInfo` and `BaseClassDesc` RTTI tables into `.rodata.rtti` whenever a polymorphic `$cls`, `dyn Trait` vtable (`vtable[-1]`), `$typeid`, or `Any` is referenced (unless `$rtti: false` / `--fno-rtti` is active).
+- Cross-DSO shared library boundaries (`.so` / `.dll` / `.dylib`) emit `TypeInfo` records in deduplicated `COMDAT` groups and compare canonical 64-bit `hash_id` signatures (`$typeid(A) == $typeid(B)`) so runtime type inspection remains exact across dynamically loaded modules.
+
+---
+
+# 10. CLI COMPILER DRIVER & TOOLCHAIN USAGE
+
+## 1. CLI Driver Command-Line Interface
+The compiler driver provides complete command-line control over target architectures, optimization levels, and emission formats:
+
+```vetra
+# 1. Compile native executable for host architecture with full optimization
+# $ vetrac build main.vtra -O3 -o my_app
+
+# 2. Cross-compile for ARM64 Linux (AArch64) from x86-64 host
+# $ vetrac build main.vtra --target=aarch64-unknown-linux-gnu -O3 -o my_app_arm64
+
+# 3. Cross-compile for Apple Silicon (macOS AArch64)
+# $ vetrac build main.vtra --target=aarch64-apple-darwin -O3 -o my_app_mac
+
+# 4. Emit intermediate representations for inspection
+# $ vetrac emit-ir main.vtra -o main.ll       # Target-independent SSA IR
+# $ vetrac emit-asm main.vtra --target=x86_64 # Emit x86-64 assembly (.s)
+# $ vetrac emit-asm main.vtra --target=aarch64# Emit ARM64 assembly (.s)
+```
+
+## 2. Target Tuning Flags (--mcpu, --mattr)
+- `--mcpu=znver4`: Optimizes for AMD Zen 4 architecture (enables AVX-512, BMI2).
+- `--mcpu=neoverse-v2`: Optimizes for AWS Graviton 4 / ARM Neoverse V2 (enables SVE2).
+- `--mcpu=apple-m3`: Optimizes for Apple Silicon M3/M4 cores.
+
+## 3. Disassembly & Profiling Inspection
+- `--dump-pipeline-graph`: Visualizes `$pl` / `$pipeline` stages, lowered `$std::flowchart` topologies (Mermaid/DOT/SVG/ASCII), and traffic controller routing matrices.
+- `--dump-state-machine`: Outputs graphical dot diagrams of state machine `$struct` transitions.---
+
+# 11. MULTI-STAGE SELF-HOSTING COMPILER BOOTSTRAPPING PIPELINE
+
+## 1. Multi-Stage Self-Hosting Pipeline Architecture (Stages 0–3)
+The Vetra compiler (`vetrac`) is self-hosting: the compiler front-end, mid-end SSA optimizer, and back-end code generators are written entirely in Vetra itself. To establish a self-contained compiler toolchain from scratch on any host, the compilation engine implements a four-stage bootstrapping pipeline:
+
+```
+[Stage 0: Seed Host Compiler / Interpreter]
+                  |
+        Compiles Compiler Source (.vtra)
+                  v
+[Stage 1: Minimal Native Bootstrap Compiler]
+                  |
+        Compiles Compiler Source (.vtra) (with full optimizations)
+                  v
+[Stage 2: Optimizing Self-Hosted Compiler Binary]
+                  |
+        Compiles Compiler Source (.vtra) (second pass)
+                  v
+[Stage 3: Validation Compiler Binary]
+                  |
+         SHA-256 Hash Comparison:
+    hash(Stage 2 Binary) == hash(Stage 3 Binary)
+                  |
+           [Bit-for-Bit Verified]
+```
+
+- **Stage 0 (Seed Host Compiler / Interpreter)**: A minimal portable interpreter (see `$std::interpreter`) or legacy C-based seed compiler that ingests the core compiler source code and emits an unoptimized native binary.
+- **Stage 1 (Minimal Self-Hosting Compiler)**: The first native binary executing natively on the host architecture. It compiles Vetra's full compiler codebase, generating the Stage 2 binary.
+- **Stage 2 (Optimizing Self-Hosted Compiler)**: The production compiler binary. Built by Stage 1, Stage 2 incorporates all target-specific vectorizers, cache-line allocators, and dead-code eliminators.
+- **Stage 3 (Bit-for-Bit Reproducible Validation)**: Stage 2 compiles the identical source code to produce Stage 3. Stage 2 and Stage 3 binaries are cryptographically compared. If `SHA-256(Stage 2) == SHA-256(Stage 3)`, the compiler is proven to be bit-for-bit deterministic and self-hosting is sound.
+
+## 2. Tombstone Diagrams (T-Diagrams) for Bootstrapping Formalisms
+Bootstrapping transformations are formally verified using Tombstone Diagrams (T-Diagrams), mapping input language ($I$), implementation language ($M$), and output language ($O$):
+
+```
+       Stage 0 Seed Pass:                   Stage 1 Bootstrap Pass:
+   +-----------+   +-----------+        +-----------+   +-----------+
+   |   .vtra   |   |   .vtra   |        |   .vtra   |   |   .vtra   |
+   |  Source   |   |  Source   |        |  Source   |   |  Source   |
+   +-----+-----+---+-----+-----+        +-----+-----+---+-----+-----+
+         |   Stage 0     |                    |   Stage 1     |
+         | Interpreter   |                    | Native Binary |
+         +-------+-------+                    +-------+-------+
+                 |                                    |
+                 v                                    v
+          Stage 1 Binary                       Stage 2 Binary
+          (Native Executable)                  (Optimized Executable)
+```
+
+## 3. Bootstrap Language Dialect (Circular Dependency Elimination)
+To prevent circular dependency locks during early bootstrapping, the compiler defines a strict **Bootstrap Dialect**:
+- Excludes complex runtime dependencies: No JIT dynamic linking, no distributed traffic controller schedulers, and no runtime garbage collection.
+- Enforces strict linear memory allocations via pre-sized arena buffers (`$buf`) and deterministic stack allocation.
+- Uses basic scalar types (`int32`, `int64`, `uint8`, `float64`) and plain structs (`$struct`).
+- The lexer, parser, AST builder, and SSA code generator are written strictly within this dialect, guaranteeing they can be compiled by any basic Stage 0 seed.
+
+## 4. Diverse Double-Compiling (DDC) & Trust Verification
+To eliminate the classic "Trusting Trust" (Ken Thompson) compiler backdoor attack, the engine supports Diverse Double-Compiling (DDC):
+1. Compiler source $S$ is compiled with trusted foreign compiler $A$ (e.g., C seed) to produce binary $B_A$.
+2. Source $S$ is compiled with self-hosted compiler $T$ to produce binary $B_T$.
+3. Source $S$ is compiled again using $B_A$ to produce $B_{AA}$, and with $B_T$ to produce $B_{TA}$.
+4. Bitwise comparison of $B_{AA}$ and $B_{TA}$ mathematically proves that compiler $T$ contains no stealth self-propagating backdoors.
+
+## 5. Compiler Bootstrap State Machine
+
+Every state in the compiler bootstrap pipeline is defined strictly as an individual `$struct`.
+
+````vetra
+$package: $std::compiler::bootstrap;
+
+$struct: $state_bootstrap_stage0_seeding {
+    $field: seed_version: $str;
+    $field: source_manifest_hash: $bin;
+    $field: start_timestamp: $u64;
+}
+
+$struct: $state_bootstrap_stage1_building {
+    $field: stage0_compiler_id: $str;
+    $field: target_arch: $str;
+    $field: emitted_stage1_bytes: $u64;
+}
+
+$struct: $state_bootstrap_stage2_optimizing {
+    $field: stage1_compiler_id: $str;
+    $field: optimization_passes_enabled: $u32;
+    $field: emitted_stage2_bytes: $u64;
+}
+
+$struct: $state_bootstrap_stage3_verifying {
+    $field: stage2_binary_hash: [$u8; 32];
+    $field: stage3_emitted_bytes: $u64;
+    $field: verification_pass: $u32;
+}
+
+$struct: $state_bootstrap_verified_reproducible {
+    $field: stage2_sha256: [$u8; 32];
+    $field: stage3_sha256: [$u8; 32];
+    $field: is_bit_identical: $bool;
+    $field: verification_timestamp: $u64;
+}
+
+$struct: $state_bootstrap_hash_mismatch_failed {
+    $field: stage2_sha256: [$u8; 32];
+    $field: stage3_sha256: [$u8; 32];
+    $field: first_differing_byte_offset: $u64;
+    $field: failure_reason: $str;
+}
+
+$stmac: compiler_bootstrap_stage_fsm {
+    $initial: $state_bootstrap_stage0_seeding;
+
+    $transition: $state_bootstrap_stage0_seeding -> $state_bootstrap_stage1_building;
+    $transition: $state_bootstrap_stage1_building -> $state_bootstrap_stage2_optimizing;
+    $transition: $state_bootstrap_stage2_optimizing -> $state_bootstrap_stage3_verifying;
+    $transition: $state_bootstrap_stage3_verifying -> $state_bootstrap_verified_reproducible;
+    $transition: $state_bootstrap_stage3_verifying -> $state_bootstrap_hash_mismatch_failed;
+    $transition: $state_bootstrap_hash_mismatch_failed -> $state_bootstrap_stage1_building;
+}
+````
+
+## 6. Bootstrap Architecture Classes & Implementations
+
+````vetra
+$package: $std::compiler::bootstrap;
+
+$struct: StageDescriptor {
+    $field: stage_number: $u8;       // 0, 1, 2, or 3
+    $field: compiler_executable: $str;
+    $field: output_binary: $str;
+    $field: binary_sha256: [$u8; 32];
+    $field: build_duration_ms: $u64;
+}
+
+$class: CompilerBootstrapper {
+    $field: workspace_root: $str;
+    $field: current_stage: $u8;
+    $field: stages: [StageDescriptor; 4];
+    $field: is_verified: $bool;
+
+    $fn: new(root: $str) -> CompilerBootstrapper {
+        $return CompilerBootstrapper {
+            workspace_root: root,
+            current_stage: 0,
+            stages: [StageDescriptor { stage_number: 0, compiler_executable: "", output_binary: "", binary_sha256: [0; 32], build_duration_ms: 0 }; 4],
+            is_verified: $false
+        };
+    }
+
+    $fn: run_full_bootstrap_cycle(&mut self) -> $bool {
+        // Step 1: Stage 0 compiles Stage 1
+        self.compile_stage(0, 1);
+        // Step 2: Stage 1 compiles Stage 2 (optimizing)
+        self.compile_stage(1, 2);
+        // Step 3: Stage 2 compiles Stage 3 (validation)
+        self.compile_stage(2, 3);
+        // Step 4: Compare hashes of Stage 2 and Stage 3
+        $return self.verify_reproducibility();
+    }
+
+    $fn: compile_stage(&mut self, source_stage: $u8, target_stage: $u8) -> $bool {
+        self.current_stage = target_stage;
+        // Invocations: stage[N-1] compiler build --source=src/ -O3 -o bin/stageN
+        $return $true;
+    }
+
+    $fn: verify_reproducibility(&mut self) -> $bool {
+        $let hash2 = self.stages[2].binary_sha256;
+        $let hash3 = self.stages[3].binary_sha256;
+        $let mut match_ok = $true;
+        $for i in 0..32 {
+            $if hash2[i as $usize] != hash3[i as $usize] {
+                match_ok = $false;
+                $break;
+            }
+        }
+        self.is_verified = match_ok;
+        $return match_ok;
+    }
+}
+````
+
+---
+
+# 12. MULTI-SCALE ROUTINE LOWERING & SOFTWARE MODULO PIPELINING
+
+The compiler lowers all four software/hardware routine scales (`$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`) and microprocessor pipelines (`none`, `serial`, `parallel`) during SSA IR lowering and register allocation:
+
+## 1. Tiered Routine Frame Lowering
+- **Tier 3 `$routine` (Split / Growable Stack)**: Emits compact stack-overflow prologue checks (`CMP RSP, [TLS:g_stackguard]; JB $runtime_morestack` -> `$tc_morestack`) allowing thousands of routines to start at `2 KB` and expand seamlessly.
+- **Tier 2 `$micro_routine` (`$mrtn`) Stackless Coroutine Transform**: Performs SSA live-variable analysis across every `$await` / `$select` suspension point, rewriting local control flow into an explicit state-transition `$struct` (`$micro_frame`) addressed by 16-bit `$tny-ptr` indices.
+- **Tier 1 `$nano_routine` (`$nrtn`) Zero-Stack Reg-Window Inlining**: Prohibits heap/stack frames; lowers directly into inline ALU/SIMD instruction sequences or `$tc` ring-dispatched micro-ops using caller-saved GPRs (`RAX..R11` / `X0..X15`).
+- **Tier 0 `$pico_routine` (`$warp_routine`) Predicated Lane Vectorization**: Lowers element bodies directly into masked `AVX-512` (`k0-k7`), `ARM SVE2` (`P0-P15`), or `PTX` warp lanes.
+
+## 2. DAG Stage Scheduling & Software Modulo Pipelining
+- When `@pipeline(mode = serial | parallel)` is active:
+  1. Inserts `$latch` structural boundaries separating producer/consumer SSA clusters (`IF/ID/EX/MEM/WB`).
+  2. Performs **Software Modulo Pipelining** on loop nests to overlap iteration `i`'s `WB` with iteration `i+1`'s `MEM`, `i+2`'s `EX`, and `i+3`'s `IF`.
+  3. Synthesizes `$forward` bypass edges when loop-carried RAW distance is 1 cycle, or emits `$stall` / `$rob` sequence tags when out-of-order speculation (`width = W`) requires in-order retirement.
+  4. Inserts asynchronous preemption safepoint checks at loop backedges and function prologues so `$tc` can preempt long-running CPU loops within `< 50 us`.
+
+---
+
+# 13. PYTHON-STYLE `$@` DECORATOR DESUGARING & MONOMORPHIZATION PASS
+
+1. **Bottom-Up AST Desugaring**: Stacked `$@ D_outer` / `$@ D_inner(args)` decorators desugar identically to Python (`target = D_outer.$wrap(D_inner(args).$wrap(target))`), resolving unqualified symbols against `$std::routines` (`$default`) automatically.
+2. **Release/Realtime Monomorphization**: Constant-parameter `$@` decorator chains are folded and inlined directly into SSA IR prior to modulo pipelining and `$borrow_checker` `Send`/`Sync` verification—incurring zero dynamic wrapper closure overhead.
+

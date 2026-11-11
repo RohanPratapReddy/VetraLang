@@ -1,0 +1,171 @@
+# C-COMPATIBILITY STANDARD HEADERS & SAFE FFI LIBRARY ($std::clib)
+
+- **NOTE**: This specification defines the complete C-Compatibility Standard Library (`$std::clib`, aliased as `$std::c`), providing type-safe, `$vmem`-bounded, `$borrow_checker`-verified bindings for all standard C headers exposed in C++: `<cstdint>`, `<cstddef>`, `<climits>`, `<cfloat>`, `<cstdbool>`, `<cstdarg>`, `<cstdio>`, `<cstdlib>`, `<cstring>`, `<cctype>`, `<cwchar>`, `<cuchar>`, `<ctime>`, `<cassert>`, `<cerrno>`, and `<csignal>`.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form (e.g., `$bool_true_false_are_defined`, `$source_location`).
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. ARCHITECTURE & HEADER COVERAGE MATRIX
+
+| Sub-Namespace | C / C++ Headers Mapped | Exposed Types, Constants & Functions | Safety & Memory Bridge |
+| :--- | :--- | :--- | :--- |
+| **`$std::clib::types`** | `<cstdint>`, `<cstddef>`, `<climits>`, `<cfloat>`, `<cstdbool>`, `<cstdarg>` | Fixed-width ints `int8_t..uint64_t`, `size_t`, `ptrdiff_t`, `FLT_*`/`DBL_*`, `INT_*`, `$bool_true_false_are_defined`, `*args` | Maps directly to native scalars & `bool` |
+| **`$std::clib::stdio`** | `<cstdio>` | `FILE`, `stdin`, `stdout`, `stderr`, `EOF`, `fopen`, `fclose`, `fread`, `fwrite`, `fseek`, `ftell`, `printf`, `snprintf`, `fflush` | `$vmem` buffer bounds check |
+| **`$std::clib::stdlib`** | `<cstdlib>` | `abort`, `exit`, `atexit`, `quick_exit`, `abs`/`llabs`, `div`/`ldiv`, `strtol`, `strtod`, `qsort`, `bsearch`, `getenv`, `c_malloc`/`c_free` | `$vmem` FFI Arena |
+| **`$std::clib::string`** | `<cstring>`, `<cctype>`, `<cwchar>`, `<cuchar>` | `c_memcpy`, `c_memmove`, `c_memset`, `c_memcmp`, `c_strlen`, `c_strcmp`, `c_strchr`, `isalnum..isxdigit`, `tolower`, `toupper`, UTF-8/16/32 | Bounds-checked slices |
+| **`$std::clib::time`** | `<ctime>` | `time_t`, `clock_t`, `Timespec`, `Tm`, `time`, `clock`, `difftime`, `mktime`, `gmtime`, `localtime`, `strftime` | Bridges `$std::time` / `<chrono>` |
+| **`$std::clib::diag`** | `<cassert>`, `<cerrno>`, `<csignal>` | `c_assert`, `c_errno()`, `EDOM`, `ERANGE`, `EILSEQ`, `SIGINT`, `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSEGV`, `SIGTERM`, `raise`, `signal` | Maps to `$panic` & `Errc` |
+
+---
+
+# 2. FIXED-WIDTH TYPES, LIMITS & BOOLEAN COMPATIBILITY (`<cstdint>`, `<cstddef>`, `<climits>`, `<cfloat>`, `<cstdbool>`)
+
+```vetra
+# 1. Fixed-width integer aliases (<cstdint> / <cstddef>)
+$type: int8_t    <- int8;
+$type: int16_t   <- int16;
+$type: int32_t   <- int32;
+$type: int64_t   <- int64;
+$type: uint8_t   <- uint8;
+$type: uint16_t  <- uint16;
+$type: uint32_t  <- uint32;
+$type: uint64_t  <- uint64;
+$type: intptr_t  <- int64;
+$type: uintptr_t <- uint64;
+$type: size_t    <- uint64;
+$type: ptrdiff_t <- int64;
+$type: byte_t    <- uint8;
+
+# 2. Integer & Floating-Point Bounds (<climits> / <cfloat>)
+$const: u32 CHAR_BIT     <- 8;
+$const: i32 INT32_MIN    <- -2147483648;
+$const: i32 INT32_MAX    <- 2147483647;
+$const: u64 SIZE_MAX     <- 0xFFFFFFFF_FFFFFFFF;
+$const: i32 FLT_RADIX    <- 2;
+$const: f32 FLT_EPSILON  <- 1.19209290e-07;
+$const: f64 DBL_EPSILON  <- 2.2204460492503131e-16;
+$const: f64 DBL_MAX      <- 1.7976931348623157e+308;
+
+# 3. C Boolean Compatibility (<cstdbool>)
+$type: c_bool <- bool;
+$const: bool $bool_true_false_are_defined <- true;
+```
+
+---
+
+# 3. STANDARD C I/O, MEMORY, STRING, CHAR & TIME FUNCTIONS
+
+```vetra
+# 1. <cstdio>
+$const: i32 C_EOF <- -1;
+$struct: CFileStream { $field: *void raw_file_handle; }
+$var: *mut CFileStream c_stdin;
+$var: *mut CFileStream c_stdout;
+$var: *mut CFileStream c_stderr;
+
+$fn:"c_fopen"(str path, str mode) -> Result<*mut CFileStream, i32>;
+$fn:"c_fclose"(*mut CFileStream fp) -> i32;
+$fn:"c_fread"(*mut void ptr, size_t size, size_t count, *mut CFileStream fp) -> size_t;
+$fn:"c_fwrite"(*const void ptr, size_t size, size_t count, *mut CFileStream fp) -> size_t;
+$fn:"c_fflush"(*mut CFileStream fp) -> i32;
+$fn:"c_printf"(str fmt, *args) -> i32;
+$fn:"c_snprintf"(*mut u8 buf, size_t buf_sz, str fmt, *args) -> i32;
+
+# 2. <cstdlib>
+$struct: DivT { $field: i32 quot; $field: i32 rem; }
+$fn:"c_abs"(i32 n) -> i32;
+$fn:"c_llabs"(i64 n) -> i64;
+$fn:"c_div"(i32 num, i32 den) -> DivT;
+$fn:"c_strtol"(str s, i32 base <- 10) -> Result<i64, i32>;
+$fn:"c_strtod"(str s) -> Result<f64, i32>;
+$fn:"c_getenv"(str name) -> Option<StringView>;
+$fn:"c_abort"() -> void;
+$fn:"c_exit"(i32 code) -> void;
+$fn:"c_malloc"(size_t sz) -> *mut void;
+$fn:"c_calloc"(size_t num, size_t sz) -> *mut void;
+$fn:"c_free"(*mut void ptr) -> void;
+
+# 3. <cstring> & <cctype>
+$fn:"c_memcpy"(*mut void dst, *const void src, size_t n) -> *mut void;
+$fn:"c_memmove"(*mut void dst, *const void src, size_t n) -> *mut void;
+$fn:"c_memset"(*mut void dst, i32 ch, size_t n) -> *mut void;
+$fn:"c_memcmp"(*const void lhs, *const void rhs, size_t n) -> i32;
+$fn:"c_strlen"(*const u8 s) -> size_t;
+$fn:"c_strcmp"(*const u8 lhs, *const u8 rhs) -> i32;
+$fn:"c_isalnum"(i32 ch) -> bool;
+$fn:"c_isalpha"(i32 ch) -> bool;
+$fn:"c_isdigit"(i32 ch) -> bool;
+$fn:"c_isspace"(i32 ch) -> bool;
+$fn:"c_isxdigit"(i32 ch) -> bool;
+$fn:"c_tolower"(i32 ch) -> i32;
+$fn:"c_toupper"(i32 ch) -> i32;
+
+# 4. <ctime>, <cassert>, <cerrno> & <csignal>
+$struct: CTimeTm {
+    $field: i32 tm_sec; $field: i32 tm_min; $field: i32 tm_hour;
+    $field: i32 tm_mday; $field: i32 tm_mon; $field: i32 tm_year;
+}
+$struct: CTimespec { $field: i64 tv_sec; $field: i64 tv_nsec; }
+
+$const: i32 C_EDOM    <- 33;
+$const: i32 C_ERANGE  <- 34;
+$const: i32 C_EILSEQ  <- 84;
+$const: i32 C_SIGINT  <- 2;
+$const: i32 C_SIGABRT <- 6;
+$const: i32 C_SIGFPE  <- 8;
+$const: i32 C_SIGSEGV <- 11;
+$const: i32 C_SIGTERM <- 15;
+
+$fn:"c_time"(*mut i64 tloc) -> i64;
+$fn:"c_clock"() -> i64;
+$fn:"c_difftime"(i64 t1, i64 t0) -> f64;
+$fn:"c_assert"(bool cond, str msg) -> void;
+$fn:"c_errno"() -> i32;
+$fn:"c_raise"(i32 sig) -> i32;
+```
+
+---
+
+# 4. FORMAL STATE MACHINE: C-FFI BOUNDARY SAFETY & ERRNO PROPAGATION ($stmac)
+
+- **Strict Invariant**: Every individual state is defined as an individual `$struct`.
+
+```vetra
+$struct: $state_clib_ready        { $id: 0; $name: "CLIB_FFI_READY"; }
+$struct: $state_clib_vmem_checked { $id: 1; $name: "CLIB_SLICE_BOUNDS_VERIFIED"; $bytes: size_t; }
+$struct: $state_clib_calling_c    { $id: 2; $name: "CLIB_EXECUTING_C_ABI"; }
+$struct: $state_clib_errno_trap   { $id: 3; $name: "CLIB_ERRNO_OR_ASSERT_FAULT"; $errno_val: i32; }
+
+$stmac: ($name <- "clib_ffi_boundary_safety_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_clib_ready;
+
+    $transition: ($from <- &$state_clib_ready, $to <- &$state_clib_vmem_checked, $guard <- (ptr_span_validated == true)) {
+        $current_state <- &$state_clib_vmem_checked;
+    }
+    $transition: ($from <- &$state_clib_vmem_checked, $to <- &$state_clib_calling_c, $guard <- (abi_marshaled == true)) {
+        $current_state <- &$state_clib_calling_c;
+    }
+    $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_errno_trap, $guard <- (errno_nonzero_or_assert_fail == true)) {
+        $current_state <- &$state_clib_errno_trap;
+    }
+    $transition: ($from <- &$state_clib_calling_c, $to <- &$state_clib_ready, $guard <- (c_call_ok == true)) {
+        $current_state <- &$state_clib_ready;
+    }
+}
+```
+
+---
+
+# 5. EXPORT DECLARATIONS ($export)
+
+```vetra
+$export: {
+    $const: { CHAR_BIT, INT32_MIN, INT32_MAX, SIZE_MAX, FLT_RADIX, FLT_EPSILON, DBL_EPSILON, DBL_MAX, $bool_true_false_are_defined, C_EOF, C_EDOM, C_ERANGE, C_EILSEQ, C_SIGINT, C_SIGABRT, C_SIGFPE, C_SIGSEGV, C_SIGTERM },
+    $var:   { c_stdin, c_stdout, c_stderr },
+    $struct: { CFileStream, DivT, CTimeTm, CTimespec, $state_clib_ready, $state_clib_vmem_checked, $state_clib_calling_c, $state_clib_errno_trap },
+    $fn:    { c_fopen, c_fclose, c_fread, c_fwrite, c_fflush, c_printf, c_snprintf, c_abs, c_llabs, c_div, c_strtol, c_strtod, c_getenv, c_abort, c_exit, c_malloc, c_calloc, c_free, c_memcpy, c_memmove, c_memset, c_memcmp, c_strlen, c_strcmp, c_isalnum, c_isalpha, c_isdigit, c_isspace, c_isxdigit, c_tolower, c_toupper, c_time, c_clock, c_difftime, c_assert, c_errno, c_raise },
+    $stmac: { clib_ffi_boundary_safety_fsm }
+}
+```
+

@@ -1,0 +1,297 @@
+# END-TO-END OOP, META-PROGRAMMING & LIFECYCLE CONVENTIONS SPECIFICATION
+
+- **NOTE**: This specification defines the complete object-oriented programming (OOP) conventions, instance mechanics, member attributes, methods, generalized meta-programming builders, declarative initialization, scoped enumerations, and static/void typing.
+- **NOTE**: For exhaustive generics and templates creation (`[T, N: usize, Container[_]]`), specialization, variadics, `$template` AST blueprints, CRTP, `dyn Trait` dispatch, and `TypeList` metaprogramming, see [`std-generics-and-templates-library.md`](std-generics-and-templates-library.md) (`$std::generics` / `$std::templates`).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. CLASS INSTANCES & ENCAPSULATION ($cls, $ins, $attr, $method)
+
+Vetra provides high-performance, zero-overhead object-oriented programming compiled directly to static dispatch tables and inline methods.
+
+## 1. Instance Reference ($ins)
+- `$ins`: Serves as the explicit instance reference (equivalent to `self` or `this`) inside class methods and constructors.
+- All member access to encapsulated attributes and sibling methods is resolved through `$ins`.
+
+## 2. Attribute Declarations ($attr)
+- `$attr`: Declares encapsulated state fields within a class, supporting explicit type declarations, default initializers, and visibility scopes.
+
+## 3. Method Declarations ($method)
+- `$method`: Declares member functions bound to the class instance or static namespace.
+
+```vetra
+$cls: ($name <- "TelemetrySensor"){
+    # Member attributes
+    $attr: id: int32;
+    $attr: label: str;
+    $attr: calibration_factor: float64 = 1.0;
+    $attr: reading_cache: Arr[float64:128];
+
+    # Instance method using $ins
+    $method: "read"(float64 raw_voltage) -> float64 {
+        float64 calibrated = raw_voltage * $ins.calibration_factor;
+        $ins.reading_cache[0] = calibrated;
+        ret calibrated;
+    }
+
+    # Method mutating instance state
+    $method: "set_calibration"(float64 new_factor) {
+        $ins.calibration_factor = new_factor;
+    }
+}
+```
+
+---
+
+# 2. GENERALIZED CONSTRUCTORS & META-BUILDERS ($build)
+
+Vetra introduces the `$build` primitive for meta-programming, template expansion, and generalized construction.
+
+## 1. Generalized Builder Pattern ($build)
+- `$build`: A built-in metaprogramming construct that converts raw memory blocks, serialized schemas (JSON/Binary), or AST descriptors into strongly typed class or function instances:
+
+```vetra
+$cls: ($name <- "NetworkChannel"){
+    $attr: host: str;
+    $attr: port: uint16;
+    $attr: is_secure: bool;
+
+    # Generalized meta-builder constructor
+    $build: (str host_ip, uint16 port_num, bool tls_enabled) {
+        $ins.host = host_ip;
+        $ins.port = port_num;
+        $ins.is_secure = tls_enabled;
+        log("NetworkChannel built for: ", $ins.host, ":", $ins.port);
+    }
+}
+
+# Invoking the builder to instantiate an object
+NetworkChannel channel = NetworkChannel.$build("192.168.1.100", 8080, true);
+```
+
+## 2. Meta-Programming Type Synthesis
+- `$build` can be invoked at compile-time to synthesize specialized structures based on target hardware topologies:
+
+```vetra
+$build: "SynthesizeAcceleratorKernel"(type: float32, width: 512);
+```
+
+---
+
+# 3. DECLARATIVE INITIALIZATION & ASSIGNMENT CONVENTIONS ($assign)
+
+The `$assign` primitive establishes uniform, declarative assignment semantics across classes, structs, enums, functions, and state machines.
+
+## 1. Declarative Struct and Class Initialization
+- `$assign`: Explicitly binds initial configurations and parameters to an entity upon creation:
+
+```vetra
+$struct: $sensor_config {
+    $id: int32;
+    $rate_hz: uint32;
+    $gain: float32;
+}
+
+# Declarative initialization via $assign
+$sensor_config cfg = $assign({
+    $id: 101,
+    $rate_hz: 1000,
+    $gain: 2.5
+});
+```
+
+## 2. Assignment Across State Machines & Enums
+- `$assign` allows atomic parameter binding across complex structures:
+
+```vetra
+$assign(target: core_state_machine, initial_state: &$state_ready, timeout_ms: 5000);
+```
+
+---
+
+# 4. SCOPED ENUMERATIONS ($enum)
+
+Vetra provides strongly typed, scoped enumerations with explicit underlying bit-width specifications.
+
+## 1. Enumeration Syntax & Underlying Typing
+- `$enum`: Defines a named set of integral constants. By default, enums infer the smallest unsigned integer type capable of representing all variants (`uint8`, `uint16`, `uint32`):
+
+```vetra
+# Scoped enumeration with explicit uint8 underlying type
+$enum: MachineState : uint8 {
+    IDLE = 0,
+    INITIALIZING = 1,
+    PROCESSING = 2,
+    PAUSED = 3,
+    ERROR = 255
+}
+
+# Usage with scope resolution
+MachineState current = MachineState::INITIALIZING;
+
+if (current == MachineState::ERROR){
+    intr(0x01);
+}
+```
+
+## 2. Flag Enums & Bitmask Compositions
+- Enums can represent bitwise flags for hardware control registers:
+
+```vetra
+$enum: HardwareFlags : uint16 {
+    NONE        = 0x0000,
+    INTERRUPT_EN= 0x0001,
+    DMA_EN      = 0x0002,
+    PARITY_EVEN = 0x0004,
+    TURBO_MODE  = 0x0008
+}
+
+HardwareFlags config = HardwareFlags::INTERRUPT_EN | HardwareFlags::DMA_EN;
+```
+
+---
+
+# 5. STATIC MEMBERS & VOID TYPING ($static, $void)
+
+## 1. Static Methods & Attributes ($static)
+The `$static` keyword modifies attributes and methods based on context:
+1. **Inside a Class**: A `$static` method does not receive an `$ins` reference and can be invoked directly through the class namespace without allocating an instance.
+2. **Static Attributes**: Shared globally across all class instances in immutable `$vmem.$tier0_cache` or mutable `$vmem.$tier2_dram`.
+3. **Before a Global / Local Variable**: Declares the variable to be completely **immutable** after initialization.
+
+```vetra
+$cls: ($name <- "MathUtils"){
+    # Static shared attribute
+    $static $attr: call_counter: uint64 = 0;
+
+    # Static method callable without instantiating class
+    $static $method: "clamp"(float64 val, float64 min_val, float64 max_val) -> float64 {
+        MathUtils.call_counter++;
+        if (val < min_val) ret min_val;
+        if (val > max_val) ret max_val;
+        ret val;
+    }
+}
+
+# Direct static invocation
+float64 clamped = MathUtils.clamp(120.0, 0.0, 100.0);
+```
+
+## 2. Void Function Returns & Void Pointer Typing ($void)
+The `$void` keyword serves two distinct typing roles:
+1. **Function / Method Return Type**: Specifies that a function does not return a value.
+2. **Pointer Typing**: Specifies an untyped raw memory pointer (`void*` in `$vmem`) prior to downcasting.
+
+```vetra
+# Void return type
+$fn:"reset_hardware_bus"() -> $void {
+    dis-en intr;
+    en intr;
+    ret;
+}
+
+# Untyped memory reference in $vmem
+$ref(&$void) generic_ptr = &sensor_buffer;
+```
+
+---
+
+# 6. STATE MACHINE STRUCT-STATE INVARIANT ($stmac)
+
+In object-oriented architectures incorporating state machines:
+- **Strict Invariant**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+```vetra
+# Definition of individual state structs
+$struct: $state_standby {
+    $id: 0;
+    $name: "STANDBY";
+    $ins_owner: "TelemetrySensor";
+}
+
+$struct: $state_active {
+    $id: 1;
+    $name: "ACTIVE";
+    $ins_owner: "TelemetrySensor";
+}
+
+# State machine embedded in class (statemachine / $statemachine)
+$cls: ($name <- "ManagedDevice"){
+    $attr: active_state: &$vmem.void;
+
+    $build: () {
+        $ins.active_state = &$state_standby;
+    }
+
+    $method: "activate"() {
+        # Atomic transition to individual state struct
+        $ins.active_state = &$state_active;
+    }
+}
+```
+
+---
+
+# 7. ASYNC ROUTINE METHODS & COMPILE-TIME PIPELINED WORKER SYNTHESIS
+
+Classes (`$cls`) natively support asynchronous methods lowered to any routine tier (`$routine`, `$micro_routine`, or `$nano_routine`) and `$build` constructors capable of synthesizing dedicated `$worker_pool` & pipelined `$pl` dispatchers per object instance:
+
+```vetra
+$cls: ($name <- "StreamProcessor") {
+    $attr: pool_id: string;
+    $attr: out_ch: $chan[uint64];
+
+    $build: (string name, uint16 hyperthreads) {
+        $ins.pool_id = name;
+        $worker_pool: name { $hyperthreads: hyperthreads; $threads: hyperthreads / 2; };
+    }
+
+    # Async micro-routine method bound to instance worker pool
+    $async $micro_routine $method: "ingest_packet"($own $buf[PIPO:1500] frame) -> uint64 {
+        $var: uint64 digest <- ~> $nano_routine:"fast_hash"(frame);
+        $ins.out_ch <- digest;
+        ret digest;
+    }
+}
+```
+
+---
+
+# 8. CLASS & METHOD `$@` DECORATOR PROTOCOL (`$wrap` / `@preserve_meta`)
+
+Any `$cls` implementing `$method: "$wrap"[Target](Target target) -> Target` acts as a first-class `$@` decorator just like a callable Python decorator class, preserving original class/method metadata via `@preserve_meta` and enabling zero-boilerplate attachment of `$std::routines` worker pools, channels, and pipelines onto `$cls` definitions or instantiations.
+
+---
+
+# 9. RUN-TIME TYPE INFORMATION (RTTI) & `$typeid` ON `$cls` HIERARCHIES
+
+Unlike C—which erases variable and pointer types to raw sizes and `void*` after compilation—C++ and Vetra preserve **Run-Time Type Information (RTTI)** on polymorphic `$cls` objects so executing programs can inspect concrete object types safely at runtime via **`$typeid`**.
+
+## 1. `vtable[-1]` Descriptor Slot & Zero-Overhead Layout
+- Non-polymorphic `$struct` and `$cls` types (classes without virtual `$method` overrides) incur **zero RTTI per-object memory overhead**; `$typeid(obj)` resolves statically at compile time to `&TypeInfo` in `.rodata`.
+- Polymorphic `$cls` hierarchies store a hidden vtable pointer whose negative-index metadata header (`vtable[-1]`) points to an immutable `.rodata` `TypeInfo` descriptor (carrying canonical name, `hash_id`, byte size/alignment, and parent offset graph).
+
+## 2. Static vs Polymorphic `$typeid` Evaluation & Checked Downcasting
+```vetra
+$cls: ($name <- "SensorDevice") {
+    $method: "sample"() -> float64 { ret 0.0; }
+}
+$cls: ($name <- "LidarSensor"; $parent <- "SensorDevice") {
+    $attr: rpm: uint32 = 600;
+    $method: "sample"() -> float64 { ret 42.5; }
+}
+
+$fn:"inspect_sensor"(const &SensorDevice dev) -> void {
+    # Evaluates dev's vtable[-1] at runtime to identify concrete derived class:
+    if ($typeid(*dev) == $typeid(LidarSensor)) {
+        log("Active runtime type: ", $typeid(*dev).name());
+        # Safe RTTI-checked downcast via $dyn_cast (never C-style unchecked cast)
+        Result[&LidarSensor, BadCast] lidar = dyn_cast[LidarSensor](dev);
+        if (lidar.is_ok()) { log("Lidar RPM = ", lidar.unwrap().rpm); }
+    }
+}
+```
+- **Null Dereference Guard**: Calling `$typeid(*null_poly_ptr)` checks for null before loading `vtable[-1]` and throws `BadTypeId` cleanly rather than crashing with undefined behavior.
+

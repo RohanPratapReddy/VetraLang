@@ -1,0 +1,231 @@
+# END-TO-END PROCESS LIFECYCLE, HARDWARE TIMERS & CONTROL SIGNALS SPECIFICATION
+
+- **NOTE**: This specification defines the complete process control lifecycle, hardware clock and counter synchronization, peripheral enabling/disabling, interrupt vectors, and embedded tiny-pointer conventions of **Vetra**.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+---
+
+# 1. PROCESS LIFECYCLE MANAGEMENT ($process, start, pause, restart)
+
+Vetra provides direct operating system process orchestration and containerized execution controls through the `$process` primitive.
+
+## 1. Process Declaration & Resource Allocation
+- `$process` declares an isolated execution unit bound to dedicated system resources:
+
+```vetra
+$process: ($name <- "telemetry_daemon"){
+    $binary: "./telemetry_service.bin";
+    $priority: realtime;             # Options: idle, normal, high, realtime
+    $affinity: [0, 1, 2, 3];         # CPU cores 0-3
+    $memory_limit_mb: 1024;
+    $vmem_pool: "global_unified_vmem";
+}
+```
+
+## 2. Process Lifecycle Controls (start, pause, restart)
+- `start`: Initiates execution of a configured process, worker thread, or hardware timer.
+- `pause`: Suspends execution, preserving CPU/GPU register context and freezing memory state without killing the process.
+- `restart`: Gracefully terminates the active execution context, clears ephemeral state, and restarts execution from the entry point.
+
+```vetra
+# Process lifecycle commands
+start telemetry_daemon;
+
+# Yield CPU and suspend execution during low activity
+pause telemetry_daemon;
+
+# Re-initialize process state after configuration update
+restart telemetry_daemon;
+```
+
+---
+
+# 2. HARDWARE CLOCKS, TIMERS & COUNTERS ($counter, $count, clock, trigger)
+
+Vetra provides hardware-level timing and synchronization primitives designed for multi-instruction, multi-function, and multi-system synchronization.
+
+## 1. Hardware & Software Counters ($counter)
+- A `$counter` acts as an autonomic timing and control circuit that maintains state and triggers events when specific count thresholds or clock ticks are reached:
+
+```vetra
+$counter: ($name <- "watchdog_timer"){
+    $mode: down;                     # Options: up, down, continuous, one_shot
+    $start_val: 10000;
+    $step: 1;
+    $auto_reload: true;
+    $on_zero: $fn:"trigger_watchdog_reset"(){
+        log("Watchdog expired! Triggering hardware recovery.");
+        intr(0x01);                  # trigger debug interrupt
+    };
+}
+```
+
+## 2. Querying Counts ($count)
+- `count`: An intrinsic expression that queries the current value of a counter, the number of processed elements in a stream, or hardware loop iterations:
+
+```vetra
+uint64 current_ticks = count(watchdog_timer);
+uint64 queue_items   = count(telemetry_queue);
+```
+
+## 3. Synchronous Clock Pulses (clock)
+- `clock`: Emits a synchronous clock pulse that advances all attached counters, shift registers (`SISO`, `PIPO`), and synchronous state machines (`$stmac`) by exactly one cycle:
+
+```vetra
+# Advancing hardware units by one clock pulse
+clock watchdog_timer;
+clock core_state_machine;
+```
+
+## 4. Asynchronous Edge & Level Triggers (trigger)
+- `trigger`: Emits an asynchronous trigger signal across hardware peripherals, interrupt lines, or state machine event guards:
+
+```vetra
+# Triggering event across multiple synchronized subsystems
+trigger sensor_sampling_trigger;
+trigger core_state_machine(START_TRANSACTION);
+```
+
+---
+
+# 3. PERIPHERALS, INTERRUPTS & CPU SLEEP (en, dis-en, intr, hlt)
+
+## 1. Peripheral & Interrupt Line Enables (en, dis-en)
+- `en`: Enables a specified hardware peripheral, global interrupt line, or direct memory access (DMA) channel.
+- `dis-en`: Disables a specified hardware peripheral or globally masks interrupts to create an atomic, non-preemptible critical section.
+
+```vetra
+# Enter atomic critical section
+dis-en intr;                         # globally mask interrupts
+atomic_hardware_register_update();
+en intr;                             # re-enable interrupts
+
+# Peripheral control
+en dma_channel_0;
+dis-en uart_receiver;
+```
+
+## 2. Software & Hardware Interrupt Traps (intr)
+- `intr(code)` dispatches a direct software trap or defines the entry vector for hardware interrupt service routines (ISR):
+  - `intr(0x80)`: Native OS system call invocation.
+  - `intr(0x01)`: Debug single-step trap.
+  - `intr(0x03)`: Software breakpoint trap (`0xCC` / `BRK #0`).
+  - `intr(0x0E)`: Page fault exception.
+  - `intr(0xFA)`: MISE multi-core consensus voting disparity fault.
+
+```vetra
+$fn:"handle_hardware_fault"() {
+    if (voltage_critical){
+        intr(0xFA);                  # dispatch critical emergency trap
+    }
+}
+```
+
+## 3. Processor Halt & Low-Power States (hlt)
+- `hlt`: Suspends processor execution immediately, placing the core or hardware controller into a low-power sleep state until the next hardware interrupt or clock pulse awakens it:
+
+```vetra
+# Halting execution in embedded wait loop
+while (waiting_for_sensor_data){
+    hlt;                             # sleep until hardware IRQ wakes up core
+}
+```
+
+---
+
+# 4. EMBEDDED CONSTRAINED TINY POINTERS ($tny-ptr)
+
+For memory-constrained microcontrollers, digital signal processors (DSPs), and specialized hardware caches, Vetra introduces **Tiny Pointers** (`tny-ptr`).
+
+## 1. Tiny Pointer Architecture
+- Standard 64-bit pointers consume 8 bytes of storage, which creates unacceptable overhead in systems with only 16 KB–64 KB of total RAM.
+- `tny-ptr`: A compact 8-bit, 16-bit, or 32-bit offset-based pointer that references memory relative to an arena base address (`$vmem` arena anchor).
+
+| Pointer Type | Storage Size | Addressable Range | Typical Use Case |
+| :--- | :--- | :--- | :--- |
+| `tny-ptr:8` | 1 byte (8-bit) | 256 bytes relative to base | Local scratchpad registers, SIMD micro-structs |
+| `tny-ptr:16` | 2 bytes (16-bit) | 64 KB relative to base | Microcontrollers (ARM Cortex-M0, RISC-V RV32E) |
+| `tny-ptr:32` | 4 bytes (32-bit) | 4 GB relative to base | Embedded high-density cache arrays, GPU shared memory |
+
+## 2. Tiny Pointer Usage & Base Pointer Anchoring
+
+```vetra
+# Base arena anchored in $vmem
+$vmem_arena: ($name <- "embedded_sram"; $base <- 0x20000000; $size <- 64KB);
+
+# Declaring tiny pointer with 16-bit offset
+tny-ptr:16 sensor_reading_ptr = &embedded_sram[0x0400];
+
+# Dereferencing automatically computes: Base (0x20000000) + Offset (0x0400)
+int32 value = *sensor_reading_ptr;
+```
+
+---
+
+# 5. STATE MACHINE SYNCHRONIZATION INTEGRATION ($stmac)
+
+The hardware control primitives (`clock`, `trigger`, `counter`, `hlt`) drive state machine execution:
+- **Strict Invariant**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+
+```vetra
+# Definition of individual state structs
+$struct: $state_offline {
+    $id: 0;
+    $name: "OFFLINE";
+    $power_state: "sleep";
+}
+
+$struct: $state_active {
+    $id: 1;
+    $name: "ACTIVE";
+    $power_state: "full";
+}
+
+$stmac: ($name <- "hardware_power_fsm"; $model <- "finite-state-machines"){
+    $current_state: &$state_offline;
+
+    $transition: ($from <- &$state_offline, $to <- &$state_active, $guard <- (wakeup_signal == true)){
+        $current_state <- &$state_active;
+        en dma_channel_0;            # enable hardware peripheral on transition
+    }
+
+    $transition: ($from <- &$state_active, $to <- &$state_offline, $guard <- (sleep_signal == true)){
+        $current_state <- &$state_offline;
+        dis-en dma_channel_0;
+        hlt;                         # halt CPU into low-power sleep
+    }
+}
+```
+
+---
+
+# SMT HYPERTHREAD TOPOLOGY, PMU PIPELINE TELEMETRY & CLOCKED NANO-ROUTINES
+
+To ground multi-scale routines and microprocessor-style pipelines directly in silicon topology, hardware control exposes SMT sibling discovery, Performance Monitoring Unit (PMU) hazard counters, and clocked latch synchronization:
+
+## 1. SMT Hyperthread Sibling Discovery & Core Isolation
+- Enumerates physical cores and logical SMT sibling pairs (`thread_siblings_list` / CPUID `0x1F` / MPIDR affinity) so `$tc` steals cache-warm tasks between siblings sharing L1/L2 caches before touching remote cores.
+
+```vetra
+$struct: SmtCorePair {
+    $physical_core_id: uint16;
+    $primary_ht_id: uint16;
+    $sibling_ht_id: uint16;
+    $l2_cache_kb: uint32;
+}
+
+# Pin real-time $nano_routine $p0 worker exclusively to primary HT while sibling drains telemetry
+@smt_affinity(sibling = false)
+$nano_routine: "pinned_irq_poll"(HardwareRegister status_reg) -> uint32 {
+    dis-en intr;
+    $var: uint32 val <- status_reg.read_volatile();
+    en intr;
+    ret val;
+}
+```
+
+## 2. PMU Pipeline Stall & IPC Counters + Clocked `$latch` Synchronization
+- `$counter` binds directly to hardware PMU events (`INST_RETIRED`, `CPU_CLK_UNHALTED`, `IDQ_UOPS_NOT_DELIVERED`, `RESOURCE_STALLS`, `BR_MISP_RETIRED`), feeding `$tc` congestion governors and `$debug` timeline traces.
+- `$clock` pulses advance synchronous `$latch[IF_ID..MEM_WB]` registers and trigger lockstep `SIME` `$nano_routine` execution waves; 16-bit `$tny-ptr` indices compactly reference `$micro_frame` continuations inside L1-resident scratch slabs.
+

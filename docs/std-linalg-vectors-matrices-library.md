@@ -1,0 +1,129 @@
+# LINALG PACKAGE MEMBER: VECTORS & MATRICES — CREATION, SLICING & ALGEBRA ($std::linalg::vectors, matrices)
+
+- **NOTE**: Member #2 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::vectors` and `$std::linalg::matrices`.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+
+---
+
+# 1. VECTOR SPACES, PRODUCTS & ORTHONORMALIZATION (`$std::linalg::vectors`)
+
+- Covers dense, strided, and sparse real/complex vectors (`Vec[T]`, `SparseVec[T]`), with full Euclidean, weighted metric ($G$-inner product), exterior wedge, 3D/7D cross, outer dyadic product, projection, and orthogonalization algorithms:
+
+| Vector Operation | Mathematical Definition | Capabilities & Notes |
+| :--- | :--- | :--- |
+| **Dot Product (`dot_product`)** | $\mathbf{u}\cdot\mathbf{v} = \sum_i u_i v_i$ (or $\sum_i \overline{u_i} v_i$ conjugate `cdot`) | AVX-512 / SVE2 compensated FMA reduction |
+| **Generic Inner Product (`inner_product_metric`)**| $\langle \mathbf{u}, \mathbf{v} \rangle_G = \mathbf{u}^H G \mathbf{v}$ | Supports Riemannian metric tensor $G \succ 0$, diagonal weights, or Sobolev $H^1$ inner products |
+| **Cross Product (`cross_product`)** | 3D ($\mathbb{R}^3$), 7D octonionic ($\mathbb{R}^7$), & 2D scalar determinant ($u_x v_y - u_y v_x$) | Zero-branch SIMD 3-element shuffle + triple scalar/vector product |
+| **Outer / Dyadic Product (`outer_product`)** | $(\mathbf{u}\otimes\mathbf{v})_{ij} = u_i v_j$ (conjugate Hermitian $u_i \overline{v_j}$) | Materializes rank-1 $m\times n$ matrix or lazy rank-1 operator |
+| **Norms & Angles (`norm`, `angle_between`)** | $\|\mathbf{u}\|_1$, $\|\mathbf{u}\|_2$, $\|\mathbf{u}\|_\infty$, $\|\mathbf{u}\|_p$, $\|\mathbf{u}\|_G$ | Overflow-safe scaled hypot reduction |
+| **Orthogonalization (`gram_schmidt`)** | Classical GS, **Modified GS (MGS)**, **MGS with Reorthogonalization**, **Householder QR** | Returns orthonormal basis $Q$ spanning $\text{span}\{\mathbf{v}_1,\dots,\mathbf{v}_k\}$ |
+
+```vetra
+$cls: "Vec[T]" {
+    $mtd: "from"(&$arr[T] data) -> Vec[T];
+    $mtd: "zeros"(u64 len) -> Vec[T];
+    $mtd: "ones"(u64 len) -> Vec[T];
+    $mtd: "linspace"(float64 start, float64 stop, u64 count) -> Vec[float64];
+    $mtd: "basis_e"(u64 len, u64 unit_idx) -> Vec[T];
+    $mtd: "norm"($self_ref, float64 p <- 2.0) -> float64;
+    $mtd: "normalize"($self_ref) -> Vec[T];
+    $mtd: "slice"($self_ref, $range[i64] r, i64 step <- 1) -> VecView[T];
+}
+
+$fn:"dot_product"[T](&Vec[T] u, &Vec[T] v) -> T;
+$fn:"hermitian_dot"[T](&Vec[T] u, &Vec[T] v) -> T; # Conj(u)^T * v
+$fn:"inner_product_metric"[T](&Vec[T] u, &Vec[T] v, &Mat[T] metric_G) -> T;
+$fn:"cross_product"[T](&Vec[T] u, &Vec[T] v) -> Vec[T];
+$fn:"scalar_triple_product"[T](&Vec[T] a, &Vec[T] b, &Vec[T] c) -> T;
+$fn:"vector_triple_product"[T](&Vec[T] a, &Vec[T] b, &Vec[T] c) -> Vec[T];
+$fn:"outer_product"[T](&Vec[T] u, &Vec[T] v) -> Mat[T];
+$fn:"project_onto"[T](&Vec[T] v, &Vec[T] onto_u) -> Vec[T];
+$fn:"modified_gram_schmidt"[T](&$arr[Vec[T]] cols, bool reorthogonalize <- true) -> Mat[T];
+$fn:"householder_reflector"[T](&Vec[T] x) -> (Vec[T] v_house, T beta);
+$fn:"givens_rotation"(float64 a, float64 b) -> (float64 cos_c, float64 sin_s, float64 r);
+```
+
+---
+
+# 2. MATRIX CREATIONS, INDEXING, SLICING & FULL ARITHMETIC (`$std::linalg::matrices`)
+
+## 1. Special Matrix Constructors & Sparse Formats
+- **Structured Creations**: `zeros`, `ones`, `full`, `eye` / identity $I_n$, `diag` / `diag_offset(k)`, `tridiag`, `block_diag`, `from_rows`/`from_cols`, `vandermonde` ($V_{ij} = x_i^{N-1-j}$ or ascending), `toeplitz(col, row)`, `hankel(col, row)`, `circulant`, `hilbert` ($1/(i+j-1)$), `pascal`, `hadamard` (Sylvester $2^k$), `companion(poly_coeffs)`, `orthogonal_random` (Haar measure QR).
+- **Zero-Copy Indexing & Slicing**: Row/col single index `A[i, j]`, negative wrap `A[-1, :]`, strided range slicing `A.slice(r0..r1:sr, c0..c1:sc)`, boolean mask filtering `A.mask_rows(&bool_vec)`, fancy index arrays, non-owning mutable submatrix views `MatViewMut[T]`, `transpose` ($A^T$), conjugate `adjoint` ($A^H$), `reshape`, `triu`/`tril`, `hstack`/`vstack`/`tile`.
+
+## 2. Elementwise, Matrix & Exponential Matrix Operations
+- **Elementwise Arithmetic**: `add` ($A+B$), `sub` ($A-B$), `hadamard_mul` ($A \odot B$), `elem_div` ($A \oslash B$, guarded `safe_div`), scalar broadcast (`+`, `-`, `*`, `/`), `elem_pow`.
+- **Linear Matrix Operations**: **`matmul`** (`A @ B` BLAS GEMM), **`matpow(A, k)`** (binary exponentiation in $O(\log|k|)$, negative $k$ uses $A^{-1}$), **`inv(A)`** (exact $A^{-1}$ via LU/Cholesky), **`left_div(A, B)`** ($A \backslash B = A^{-1}B$ solved without explicitly inverting!), **`right_div(B, A)`** ($B / A = BA^{-1}$), `det`, `slogdet`, `trace`, `rank`, `nullity`, `cond_report`, **`kron` ($A \otimes B$ Kronecker Product)**, **`kronecker_sum` ($A \oplus B$)**, **`khatri_rao`** (column-wise Kronecker).
+- **Matrix Functions**: **`expm`** ($e^A$ Padé `[13/13]` Scaling & Squaring), **`logm`** ($\log A$ inverse Scaling & Squaring / Schur-Parlett), **`sqrtm`** ($A^{1/2}$ Denman–Beavers / Schur), **`signm`** ($\text{sign}(A)$), and Continuous **Sylvester (`A X + X B = Q`)** & **Lyapunov** solvers.
+
+```vetra
+$cls: "Mat[T]" {
+    # Creations
+    $mtd: "zeros"(u64 r, u64 c) -> Mat[T];
+    $mtd: "ones"(u64 r, u64 c) -> Mat[T];
+    $mtd: "eye"(u64 n, u64 m <- 0u) -> Mat[T];
+    $mtd: "full"(u64 r, u64 c, T val) -> Mat[T];
+    $mtd: "diag"(&Vec[T] d, i64 k_offset <- 0) -> Mat[T];
+    $mtd: "tridiag"(&Vec[T] sub, &Vec[T] main_d, &Vec[T] sup) -> Mat[T];
+    $mtd: "block_diag"(&$arr[Mat[T]] blocks) -> Mat[T];
+    $mtd: "vandermonde"(&Vec[T] x, u64 deg_N, bool increasing <- false) -> Mat[T];
+    $mtd: "toeplitz"(&Vec[T] first_col, &Vec[T] first_row) -> Mat[T];
+    $mtd: "hankel"(&Vec[T] first_col, &Vec[T] last_row) -> Mat[T];
+    $mtd: "circulant"(&Vec[T] first_col) -> Mat[T];
+    $mtd: "hilbert"(u64 n) -> Mat[float64];
+    $mtd: "hadamard"(u64 order_pow2) -> Mat[float64];
+    $mtd: "companion"(&$arr[T] monic_desc_coeffs) -> Mat[T];
+
+    # Indexing, Slicing & Structural Views
+    $fn:"at"($self_ref, i64 r, i64 c) -> T;
+    $fn:"slice"($self_ref, $range[i64] rows, $range[i64] cols, i64 row_step <- 1, i64 col_step <- 1) -> MatView[T];
+    $fn:"slice_mut"($mut self, $range[i64] rows, $range[i64] cols) -> MatViewMut[T];
+    $fn:"mask_rows"($self_ref, &$arr[bool] mask) -> Mat[T];
+    $fn:"transpose"($self_ref) -> Mat[T];
+    $fn:"adjoint_hermitian"($self_ref) -> Mat[T];
+    $fn:"triu"($self_ref, i64 k <- 0) -> Mat[T];
+    $fn:"tril"($self_ref, i64 k <- 0) -> Mat[T];
+
+    # Core Matrix Arithmetic & Properties
+    $fn:"add"($self_ref, &Mat[T] rhs) -> Mat[T];
+    $fn:"sub"($self_ref, &Mat[T] rhs) -> Mat[T];
+    $fn:"hadamard_mul"($self_ref, &Mat[T] rhs) -> Mat[T];
+    $fn:"elem_div"($self_ref, &Mat[T] rhs) -> Mat[T];
+    $fn:"matmul"($self_ref, &Mat[T] rhs) -> Mat[T];
+    $fn:"matpow"($self_ref, i64 power_k) -> Mat[T];
+    $fn:"inv"($self_ref) -> Result[Mat[T], $string];
+    $fn:"left_div"($self_ref, &Mat[T] rhs_b) -> Mat[T];   # Solves self * X = rhs_b
+    $fn:"right_div"($self_ref, &Mat[T] denom_A) -> Mat[T];# Solves X * denom_A = self
+    $fn:"det"($self_ref) -> T;
+    $fn:"trace"($self_ref) -> T;
+    $fn:"rank"($self_ref, float64 tol <- -1.0) -> u64;
+    $fn:"cond_report"($self_ref) -> MatrixCondReport;
+}
+
+$cls: "MatrixSpecialOps" {
+    $mtd: "kron"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
+    $mtd: "kronecker_sum"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
+    $mtd: "khatri_rao"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
+    $mtd: "expm"(&Mat[float64] A) -> Mat[float64];
+    $mtd: "logm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "sqrtm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "solve_sylvester"(&Mat[float64] A, &Mat[float64] B, &Mat[float64] Q) -> Mat[float64]; # AX + XB = Q
+}
+
+$cls: "SparseMat[T]" {
+    $field: SparseFormat fmt;
+    $field: u64 rows; $field: u64 cols;
+    $mtd: "from_coo"(u64 rows, u64 cols, &$arr[u64] r_idx, &$arr[u64] c_idx, &$arr[T] vals, SparseFormat target <- SparseFormat::CSR) -> SparseMat[T];
+    $mtd: "spmv"($self_ref, &Vec[T] x) -> Vec[T];
+    $mtd: "spmm"($self_ref, &Mat[T] B) -> Mat[T];
+    $mtd: "to_dense"($self_ref) -> Mat[T];
+}
+
+$export: {
+    Vec, dot_product, hermitian_dot, inner_product_metric, cross_product,
+    scalar_triple_product, vector_triple_product, outer_product, project_onto,
+    modified_gram_schmidt, householder_reflector, givens_rotation,
+    Mat, MatrixSpecialOps, SparseMat
+};
+```
+
