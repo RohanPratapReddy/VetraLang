@@ -222,6 +222,7 @@ field_types = out.$dtypes;
 # FUNCTIONS
 
 - **NOTE**: use `$` only when building function for first time and `@` for modifying that function.
+- **NOTE**: Engine-only Phase-0 dunder variables (`__xxx__`) are strictly forbidden inside `$fn` and routines with zero exceptions (`E0801`); see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 
 ## 1. Building a function for first time
 
@@ -315,8 +316,9 @@ out = func(&(*args, **kwargs))
 
 ## 1. Building a class for first time
 
-- **NOTE**: All the methods and attributes defined by names starting with `_` will be ignored by `$all` and needs to explicitly added if required and the ones starting with `__` will be completely ignored and is completely forbidden to be inherited and will throw an error if trying to include it as well.
-- **NOTE**: All the methods and attributes defined by names ending with `_` will be ignored while trying to copy an already instantiated class object and needs to be passed explicitly if required and the ones ending with `__` will be completely ignored and is completely forbidden to be used by class object and also in copy of instantiated class object as they are internal class methods and attributes and will throw an error if trying to call as well.
+- **NOTE**: All the methods and attributes defined by names starting with `_` will be ignored by `$all` and needs to explicitly added if required and the ones starting with `$_` will be completely ignored and is completely forbidden to be inherited and will throw an error if trying to include it as well.
+- **NOTE**: All the methods and attributes defined by names ending with `_` will be ignored while trying to copy an already instantiated class object and needs to be passed explicitly if required and the ones ending with `_$` will be completely ignored and is completely forbidden to be used by class object and also in copy of instantiated class object as they are internal class methods and attributes and will throw an error if trying to call as well.
+- **NOTE**: Because non-inheritable members start with **`$_`** and internal non-object-callable members end with **`_$`**, combining both yields **`$_name_$`** rather than `__name__`—completely avoiding accidental dunder methods or attributes in classes; Phase-0 engine-only `__xxx__` dunder variables remain strictly forbidden inside classes (`E0802`) and functions (`E0801`) with zero exceptions, as defined in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 
 ```vetra
 # a. Standalone or Parent class definition:

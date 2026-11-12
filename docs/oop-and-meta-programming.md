@@ -2,7 +2,7 @@
 
 - **NOTE**: This specification defines the complete object-oriented programming (OOP) conventions, instance mechanics, member attributes, methods, generalized meta-programming builders, declarative initialization, scoped enumerations, and static/void typing.
 - **NOTE**: For exhaustive generics and templates creation (`[T, N: usize, Container[_]]`), specialization, variadics, `$template` AST blueprints, CRTP, `dyn Trait` dispatch, and `TypeList` metaprogramming, see [`std-generics-and-templates-library.md`](std-generics-and-templates-library.md) (`$std::generics` / `$std::templates`).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. `__xxx__` variables are strictly banned inside classes and functions (engine-only Phase-0), while non-inheritable class members start with **`$_`** and internal non-object-callable/non-copyable members end with **`_$`** (combining as **`$_name_$`** to prevent accidental `__` dunders) per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -42,6 +42,13 @@ $cls: ($name <- "TelemetrySensor"){
     }
 }
 ```
+
+## 4. Inheritance & Object-Callout Anti-Dunder Visibility Rules (`$_`, `_$`, `$_..._$`)
+To prevent class methods and attributes from ever accidentally forming `__member__` dunder names, Vetra enforces asymmetric class privacy markers replacing double underscores (see [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321) and [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)):
+- **Single Leading `_` / Single Trailing `_`**: Skipped automatically by `$iht::$all` (inheritance) or object copy, respectively, unless explicitly included.
+- **Strict Non-Inheritable Prefix (`$_`, in place of `__`)**: Members starting with **`$_`** (e.g., `$_epoch_salt`) are completely ignored by `$all` and **strictly forbidden to be inherited** (`E0809` `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`).
+- **Internal Non-Object-Callable / Non-Copyable Suffix (`_$`, in place of `__`)**: Members ending with **`_$`** (e.g., `audit_kernel_$`) are internal class members completely ignored during instantiated object copy and **strictly forbidden to be called or accessed via an object** (`E0810` `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`).
+- **Combined Protection (`$_member_$`)**: Combining both yields **`$_member_$`**—never `__member__`—while Phase-0 engine-only `__xxx__` dunders remain 100% forbidden inside all classes and functions (`E0801` / `E0802`).
 
 ---
 

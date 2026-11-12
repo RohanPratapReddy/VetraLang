@@ -1,7 +1,7 @@
 # END-TO-END COMPILER DIRECTIVES, PRAGMAS & BUILD PROFILES SPECIFICATION
 
 - **NOTE**: This specification defines the complete conditional compilation syntax (`@cfg`), optimization pragmas, build profile configurations, target triples, and cross-compilation mechanics of **Vetra**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 compiler-modification `__xxx__` controls (`__comp_opt__`, `__comp_isa__`, `__comp_passes__`, `__comp_pass_schedule__`, etc.) execute *prior* to `@cfg` AST gating per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---

@@ -1,7 +1,7 @@
 # END-TO-END MODULES, PACKAGE MANAGER & STANDARD LIBRARY SPECIFICATION
 
 - **NOTE**: This specification defines the complete package management lifecycle, project manifest syntax, deterministic lockfiles, workspace monorepo management, dependency resolution algorithms, and Standard Library architecture (`$std::*`) of **Vetra**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` identifiers (`<=12`/`28`/`60` inner chars, zero function/class exceptions, non-exportable) and `$xxx` module metadata (`$name`, `$version`, `$file`, `$main`, `$all`) are governed by [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---

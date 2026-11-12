@@ -636,7 +636,11 @@ Vetra enforces strict encapsulation through identifier naming conventions.
 - **Behavior with `$all`**: Ignored completely.
 - **Explicit Export Behavior**: If a developer explicitly attempts to export any symbol starting with `__`, the compiler halts immediately with a fatal error:
   `[ERROR 501] E_FORBIDDEN_DUNDER_EXPORT: Fatal compilation error: Symbol '__reserved_symbol' uses forbidden double-underscore prefix and cannot be exported.`
-- **Compliance Guarantee**: This rule guarantees zero dunder pollution across the public APIs of Vetra.
+- **Compliance Guarantee**: This rule guarantees zero dunder pollution across the public APIs of Vetra. For the complete specification governing Phase-0 engine-only `__xxx__` identifiers (`12`/`28`/`60` inner char width law, closed compiler registry, zero function/class exceptions) and class anti-dunder visibility markers (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
+
+## 2.1 Class Member `$_` / `_$` Anti-Dunder Visibility & Export Interaction
+- Inside `$cls`, non-inheritable members start with **`$_`** (`$_member`, forbidden from `$iht` inheritance, `E0809`) and internal non-object-callable/non-copyable members end with **`_$`** (`member_$`, forbidden on object calls/copies, `E0810`)—combining as **`$_member_$`** rather than `__member__`.
+- Both `$export:$all` and explicit `$export` enforce that any internal `__xxx` or Phase-0 engine `__xxx__` symbol halts immediately with **`ERR_MOD_501` (`E_FORBIDDEN_DUNDER_EXPORT`)** or **`E0805`–`E0808`**.
 
 ## 3. Comprehensive Compiler Diagnostics Matrix
 

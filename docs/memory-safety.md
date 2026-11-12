@@ -2,7 +2,7 @@
 
 - **NOTE**: This specification defines the complete end-to-end architecture, 256-bit scalable unified virtual memory topology, compile-time borrow-checking, dynamic tier assignment, and memory safety mechanics of the native **`$vmem` Subsystem**.
 - **NOTE**: For the complete Standard Library API covering bulk/cryptographic memory operations, strict-provenance pointers, `Pin`, cross-tier `$vmem` DMA/protection ops, and all safety type castings (`checked_cast`, `Pod`, `bit_cast`, `$dyn_cast`, `$transmute`), see [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) (`$std::memops` / `$std::cast`).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 `$vmem` array & tier modification dunders (`__vmem_*__`) are governed by [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -90,6 +90,9 @@ $vmem: ($name <- "global_unified_vmem"){
     $policy: strict_safety;          # enforces borrow-checking, guard pages, and zero-leak tracking
 }
 ```
+
+### Phase-0 `$vmem` Unified Memory Array Updates (`__vmem_*__`)
+Before `$vmem` tier descriptors initialize for runtime execution, top-level Phase-0 engine dunders (`__vmem_tiers__`, `__vmem_addrs__`, `__vmem_slabs__`, `__vmem_numa__`, `__vmem_dfrag__`, `__vmem_addr_partition_map__`, and `__vmem_tier5_nvme_direct_io_partition_table__`) execute first in the compiler to mutate `$vmem` tier/slab/NUMA arrays directly; they are 1-to-1 unique, width-bounded (`<=12`/`28`/`60` inner chars), closed-registry verified, and strictly forbidden inside functions or classes ([`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)).
 
 ---
 

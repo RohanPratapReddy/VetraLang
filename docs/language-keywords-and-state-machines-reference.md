@@ -1,7 +1,7 @@
 # VETRA (`.vtra`) — CANONICAL LANGUAGE GRAMMAR, KEYWORDS & STATE MACHINES REFERENCE MANUAL
 
 - **NOTE**: This reference manual represents the canonical specification for the foundational building blocks of Vetra, including buffer/register topologies, execution threading architectures, data types, the complete 78 native keywords dictionary, escape sequences, all 11 computational state machine models, and the full operator matrix.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Special Phase-0 engine-only `__xxx__` identifiers (`12`/`28`/`60` char width law, closed registry, zero class/function exceptions) and class anti-dunder visibility markers (`$_` / `_$`) are defined in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---

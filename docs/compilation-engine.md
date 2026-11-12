@@ -1,7 +1,7 @@
 # END-TO-END COMPILATION ENGINE SPECIFICATION (CISC & RISC ARCHITECTURES)
 
 - **NOTE**: This specification defines the complete end-to-end compilation pipeline of Vetra, encompassing lexical analysis, AST parsing, target-independent SSA intermediate representation, domain-specific optimization passes, and native machine code generation across both CISC (x86-64 / AMD64) and RISC (ARM64 / AArch64 / Apple Silicon / Neoverse) hardware architectures.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 engine-only `__xxx__` controls (`12`/`28`/`60` inner char limit, closed registry, zero function/class exceptions) and class anti-dunder visibility markers (`$_` prefix / `_$` suffix) are specified in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -30,7 +30,9 @@ The engine operates across three primary execution modes:
 
 ## 1. Token Stream & Sigil Lexical Rules
 The lexer scans source streams into strongly typed tokens governed by sigil semantics:
-- **Declaration Sigil (`$`)**: Tokens prefixed with `$` identify first-time definitions and architectural declarations (`$struct`, `$cls`, `$fn`, `$var`, `$arr`, `$buf`, `$reg`, `$pl`, `$cl`, `$stmac`, `$tc`, `$cache`, `$pu`, `$mem`, `$store`).
+- **Declaration Sigil (`$`)**: Tokens prefixed with `$` identify first-time definitions, module metadata, and architectural declarations (`$struct`, `$cls`, `$fn`, `$var`, `$arr`, `$buf`, `$reg`, `$pl`, `$cl`, `$stmac`, `$tc`, `$cache`, `$pu`, `$mem`, `$store`, `$main`, `$name`, `$file`, `$init`, `$repr`, `$drop`).
+- **Anti-Dunder Class Visibility Sigils (`$_` Prefix & `_$` Suffix)**: In `$cls` members, leading **`$_`** (`$_member`) replaces legacy `__` to mark strictly non-inheritable members, while trailing **`_$`** (`member_$`) replaces trailing `__` to mark internal non-object-callable/non-copyable members; combining both produces **`$_member_$`** rather than `__member__` (see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321)).
+- **Phase-0 Engine-Only Dunder Token (`__xxx__`)**: Executed **first** by `vetrac` in Phase-0 prior to AST lowering, closed-registry validated, SIMD width-bounded (`<=12` chars for 128-bit, `<=28` chars for 256-bit, `<=60` chars for 512-bit), 1-to-1 unique, and **100% forbidden inside `$fn`, `$routine*`, `$cls`, `$struct`, `$trait`, or `$export`** (`E0801`–`E0808`).
 - **Modification Sigil (`@`)**: Tokens prefixed with `@` identify in-place modifications, structural mutations, overload versions, or namespace scopes (`@stmac.add`, `@cl.chg`, `@buf.rm`, `@namespace`, `@traffic_controller`).
 - **Scope Resolution (`::`)**: Used for explicit namespace traversal (`"{Namespace}"::"{Symbol}"`).
 - **Directional Assignment Tokens**: `<-`, `->`, `<--`, `-->`, `<---`, `--->`.

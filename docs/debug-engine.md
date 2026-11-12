@@ -1,7 +1,7 @@
 # END-TO-END CODE DEBUG ENGINE SPECIFICATION (RUNTIME & HARDWARE INTROSPECTION)
 
 - **NOTE**: This specification defines the complete end-to-end architecture, debug subsystems, hardware introspection interfaces, and diagnostic protocol of the native **Code Debug Engine**. For developer-facing inspectors across WebUI, TUI, CLI, Firmware (`SWD`/`RTT`/`defmt`), Daemons/Kernels/Engines/Drivers (`Lockdep`, `MMIO` diffs, `JIT` deopt traces), and GUI widget trees, see the [`$std::devtools`](std-devtools-library.md) package.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 debugger `__xxx__` controls (`__dbg_*__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---

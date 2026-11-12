@@ -199,7 +199,7 @@ The Translational Engine enforces strict, deterministic bi-directional type conv
 
 ## 3. Composite Structs, Classes & Memory Layouts
 - C `struct`: Mapped to native `$struct`. The translational engine matches exact field byte offsets, padding, and packing attributes (including `#pragma pack`).
-- C++ `class` / Python `class`: Mapped to native `$cls` with member methods translated to native `$mtd` functions.
+- C++ `class` / Python `class`: Mapped to native `$cls` with member methods translated to native `$mtd` functions. Foreign legacy dunder hooks (`__init__`, `__del__`, `__repr__`, `__str__`, `__call__`, `__len__`) automatically lower to native **`$`** hooks (`$init`, `$drop`, `$repr`, `$str`, `$call`, `$len`), while Python `__private` name-mangled members lower to anti-dunder Vetra class forms (`$_private` / `private_$` / `$_private_$`)—never emitting `__xxx__` inside translated `$cls` or `$fn` bodies (see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321)).
 
 ```vetra
 # Foreign C Struct:

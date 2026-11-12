@@ -2,7 +2,7 @@
 
 - **NOTE**: This specification defines the complete Standard Custom Decorators Library (`$std::decorators`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.decorators" get .`).
 - **NOTE**: `$std::decorators` makes authoring custom **`$@` decorators** from **functions, classes, structs, state machines, pipelines (`$pl`/`$pipeline` & `$std::flowchart` graphs), routines, and containers** effortless, flat, and intuitive—deliberately eliminating Python's nested 3-layer closures, manual `@functools.wraps`, `*args/**kwargs` forwarding boilerplate, dual factory signatures, and metaclass complexity.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form (preserving `$preserve_meta` on `$dec` targets without `__name__`/`__doc__`, and banning `__xxx__` inside decorator bodies/functions/classes per [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)).
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
 
 ---

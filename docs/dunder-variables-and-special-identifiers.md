@@ -1,0 +1,326 @@
+# SPECIAL ENGINE-ONLY DUNDER VARIABLES (`__xxx__`) & `$_` / `_$` CLASS ANTI-DUNDER RULES
+
+- **NOTE**: This specification defines Vetra's authoritative rules for **Phase-0 Special Engine-Only Dunder Variables (`__xxx__`)**, **class member visibility sigils `$_` (non-inheritable prefix) and `_$` (internal non-object-callable/non-copyable suffix)** that completely prevent accidentally producing dunder methods or attributes in classes, fixed-width SIMD symbol limits (`12` / `28` / `60` inner chars), closed compiler registry enforcement, and the complete ban on legacy Python/C-style dunders (replaced directly using **`$`**).
+- **NOTE**: **All `__xxx__` variables are very special Phase-0 compiler-first engine controls** executed **first** by the Compiler, Executor, Interpreter, Debugger, and `$vmem` Unified Memory controller—exclusively for **compilation updation/modification** and **Virtual Unified Memory (`$vmem`) array/table updates**, **NOT for normal program usage**.
+- **NOTE**: **`__xxx__` variables have ZERO exceptions inside functions, routines, classes, structs, traits, or normal user code.** To guarantee classes can never accidentally form `__member__` dunders, Vetra replaces leading `__` with **`$_`** (forbidden to inherit) and trailing `__` with **`_$`** (forbidden on class objects & object copies), so combining both produces **`$_member_$`** instead of `__member__`.
+- **NOTE**: Every valid `__xxx__` in the closed compiler registry represents a **strictly unique 1-to-1 singleton**—zero aliasing, zero overloading, zero duplicates, and hard compilation failure for any unregistered or oversized dunder.
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+
+---
+
+# 1. PHASE-0 ENGINE-ONLY PRECEDENCE & 6-TIER LEXICAL PARTITION
+
+## 1. Execution Priority: Why `__xxx__` Runs First
+In Vetra's compilation and runtime pipeline, top-level `__xxx__` directives are never lowered as ordinary runtime statements. Instead, **`vetrac` evaluates and applies all `__xxx__` engine mutations during Phase-0 (Pre-Frontend Bootstrap Control)**—*before* normal AST lowering of `$cls`, `$_` / `_$` class member checks, `$struct`, `$fn`, `$routine`, `$stmac`, `$main`, SSA IR generation, or `$vmem` array table emission begins:
+
+```
+Source (.vtra)
+  │
+  ▼  [PHASE 0 — Compiler-First Dunder Engine Pass (RUNS FIRST)]
+  ├─ Scan & length-check all `__xxx__` (<=12 / <=28 / <=60 inner chars)
+  ├─ Lookup in Closed Engine Registry (`Compilation`, `Execution`, `Interpreter`, `Debugger`, `$vmem`)
+  ├─ Enforce ZERO-exception ban inside `$fn`, `$routine*`, `$cls`, `$obj`, `$struct`, `$trait`, `$export`
+  └─ Apply Phase-0 updates to Compiler Pass Tables & `$vmem` Unified Memory Arrays
+  │
+  ▼  [PHASE 1+ — Standard Vetra Front-End, Borrow-Checker, SSA IR & Codegen]
+  └─ Lower `$cls` (enforcing `$_` non-inheritable & `_$` non-object-callable rules), `$struct`, `$fn`, `$main`
+```
+
+## 2. Complete 6-Tier Identifier Partition
+
+| Tier | Lexical Form | Regex Grammar | Governance & Permitted Scope |
+| :-: | :--- | :--- | :--- |
+| **1** | **Standard Identifier (`ident`)** | `^[a-zA-Z][a-zA-Z0-9_]*$` (no leading `_`) | General user symbols, local variables, normal methods, public exports. |
+| **2** | **Module/Object-Copy Soft Private (`_xxx` / `xxx_`)** | `^_[a-zA-Z0-9_]+$` or `^[a-zA-Z][a-zA-Z0-9_]*_$` (single `_`) | Leading `_` skipped by `$all`; trailing `_` skipped on instantiated object copy unless explicitly passed. |
+| **3** | **Internal Compiler Prefix (`__xxx`)** | `^__[a-zA-Z0-9_]+$` (no trailing `__`) | Internal compiler-synthesized symbols; **strictly forbidden from `$export`** (`E_FORBIDDEN_DUNDER_EXPORT` / `ERR_MOD_501`). |
+| **4** | **Vetra Canonical Sigil (`$xxx`)** | `^\$[a-zA-Z_][a-zA-Z0-9_-]*$` | **All language keywords, module metadata, entry points, and OOP/operator hooks** (`$main`, `$name`, `$file`, `$module`, `$package`, `$version`, `$repr`, `$init`, `$drop`, `$call`, `$len`, etc.). |
+| **5** | **Class Anti-Dunder Visibility Sigils (`$_xxx`, `xxx_$`, `$_xxx_$`)** | `^(\$_[a-zA-Z0-9_]+(\_\$)?|[a-zA-Z0-9_]+_\$)$` | Class method/attribute privacy sigils replacing legacy `__` prefix/suffix: **`$_`** = strictly non-inheritable; **`_$`** = internal & forbidden on class object/copy; **`$_..._$`** = both. Zero `__` dunder generation. |
+| **6** | **Special Phase-0 Engine Dunder (`__xxx__`)** | `^__[a-z][a-z0-9_]*__$` | **Phase-0 Compiler, Executor, Interpreter, Debugger & `$vmem` array singletons ONLY.** Zero exceptions inside functions or classes; closed registry + SIMD width-bounded. |
+
+---
+
+# 2. HARD FIXED-WIDTH CHARACTER LIMITS (`128` / `256` / `512`-BIT FORMAT LAW)
+
+Because Vetra packs registered Phase-0 dunder symbols directly into hardware SIMD register lanes and L1 cache-line slots for single-instruction comparison during compiler bootstrapping, every `__xxx__` identifier MUST respect strict inner character limits (**counting only the inner text `L` inside `__...__`, excluding the 4 wrapper underscores**):
+
+$$\text{total\_bytes} = 2\text{ (leading }\texttt{\_\_}\text{)} + L + 2\text{ (trailing }\texttt{\_\_}\text{)} = L + 4$$
+
+| Compiler Symbol Format | Hardware Slot Width | Max Total Identifier Bytes | Hard Max Inner Text Length (`L`) | Primary Engine Usage |
+| :--- | :-: | :-: | :-: | :--- |
+| **128-bit Format** | `16 Bytes` (`XMM` / `NEON`) | `16 B` | **`<= 12 chars`** | Fast Phase-0 compiler flags, `$vmem` tier/slab controls, executor/interpreter/debugger core switches |
+| **256-bit Format** | `32 Bytes` (`YMM` AVX2) | `32 B` | **`<= 28 chars`** | Extended compiler pass schedules, IR lowering descriptors, `$vmem` 256-bit address partition arrays, `$tc` topology tables |
+| **512-bit Format** | `64 Bytes` (`ZMM` / 1 Cache Line) | `64 B` | **`<= 60 chars`** | Full cache-line multi-field architecture & cross-tier NVMe/CXL descriptor tables |
+
+- **Enforcement Rule**:
+  - Under **128-bit** symbol table mode: `inner_len > 12` **MUST fail compilation immediately** (`E_DUNDER_LENGTH_EXCEEDED`).
+  - Under **256-bit** symbol table mode: `inner_len > 28` **MUST fail compilation immediately** (`E_DUNDER_LENGTH_EXCEEDED`).
+  - Under **512-bit** symbol table mode (and absolute hard architectural ceiling): `inner_len > 60` **MUST fail compilation immediately** (`E_DUNDER_LENGTH_EXCEEDED`).
+  - Furthermore, passing **any** syntactically sized `__xxx__` whose exact token is absent from the compiler's closed static registry triggers **`E_UNREGISTERED_DUNDER`** immediately, even if its character length is within `<= 12`, `<= 28`, or `<= 60`.
+
+---
+
+# 3. ZERO-EXCEPTION ENGINE-ONLY SCOPE LAW VS. CLASS `$_` / `_$` ANTI-DUNDER RULES
+
+## 1. Zero-Exception Scope Prohibition Matrix for `__xxx__`
+
+Dunder variables (`__xxx__`) are **engine-architecture controls** executed first in Phase-0. They are **not allowed inside functions, classes, or normal user expressions under any circumstances—with ZERO exceptions**:
+
+| AST Construct / Program Scope | `__xxx__` Permitted? | Compiler Behavior & Diagnostic | Required Alternative |
+| :--- | :-: | :--- | :--- |
+| **Top-Level Phase-0 Engine Control Scope** (outside `$fn`, `$cls`, `$struct`, `$trait`) | **YES (Registered Only)** | Executed first by `vetrac` / engine runtime to mutate compilation or `$vmem` arrays | — |
+| **Functions & Closures (`$fn`, lambdas)** | **FORBIDDEN (0 Exceptions)** | Hard compile error **`E_DUNDER_IN_FUNCTION` (`E0801`)** | Pass typed `$const` bound outside or use `$std::*` `$xxx` APIs |
+| **Multi-Scale Routines (`$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`)** | **FORBIDDEN (0 Exceptions)** | Hard compile error **`E_DUNDER_IN_FUNCTION` (`E0801`)** | Read `$tc` / `$env` `$xxx` runtime descriptors |
+| **Classes & Objects (`$cls`, `$obj`, fields, methods, `$init`, `$drop`)** | **FORBIDDEN (0 Exceptions)** | Hard compile error **`E_DUNDER_IN_CLASS` (`E0802`)** | Use **`$_xxx`** (non-inheritable), **`xxx_$`** (internal non-object-callable), **`$_xxx_$`** (both), or **`$xxx`** hooks (`$init`, `$repr`, `$drop`) |
+| **Structs & Traits (`$struct`, `$trait`)** | **FORBIDDEN (0 Exceptions)** | Hard compile error **`E_DUNDER_IN_STRUCT_OR_TRAIT` (`E0803`)** | Use `$xxx` fields/traits |
+| **State Machines (`$stmac`) & Pipelines (`$pl`) Runtime Stages** | **FORBIDDEN** | Hard compile error **`E_DUNDER_NORMAL_USAGE_VIOLATION` (`E0808`)** | Configure via `$pl` / `$stmac` `$xxx` attributes |
+| **Normal Application Expressions, Assignments, Captures** | **FORBIDDEN** | Hard compile error **`E_DUNDER_NORMAL_USAGE_VIOLATION` (`E0808`)** | Standard variables or `$const` |
+| **Module `$export` / Re-Export Blocks** | **FORBIDDEN** | Fatal compile error **`E_FORBIDDEN_DUNDER_EXPORT` (`ERR_MOD_501`)** | Never export compiler/`__xxx__` symbols |
+
+## 2. Why Classes Replace `__` With `$_` (Prefix) and `_$` (Suffix)
+
+In [`struct,classes-and-functions.md`](struct,classes-and-functions.md) (`# CLASSES`), Vetra defines two distinct class encapsulation boundaries without ever allowing `__` on either end of a method or attribute name:
+
+1. **Rule 1 — Non-Inheritable Prefix (`$_`, replacing leading `__`)**:
+   - `_member` (single leading `_`): Ignored by `$iht::$all`, but **may** be explicitly included in inheritance if desired.
+   - **`$_member` (leading `$_`)**: **Completely ignored by `$all`, completely forbidden to be inherited, and throws a hard compile error (`E0809` `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`) if any parent `$cls` or child `$cls` attempts to include it in `$iht`.**
+2. **Rule 2 — Internal Class-Object & Copy-Exclusion Suffix (`_$`, replacing trailing `__`)**:
+   - `member_` (single trailing `_`): Ignored while copying an already instantiated class object, unless explicitly passed.
+   - **`member_$` (trailing `_$`)**: Marks an **internal class method or attribute**. Completely ignored during instantiated object copy and **completely forbidden to be accessed or called via a class object (`obj.member_$`) or copied object (`E0810` `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`)**; valid only inside internal class methods (`$cslf.member_$`).
+3. **Zero Accidental Dunder Guarantee (`$_member_$`)**:
+   - Because non-inheritable uses **`$_`** and internal non-object-callable uses **`_$`**, a class member that requires **both** protections simultaneously is named **`$_member_$`**—**never `__member__`**. Classes can never generate a dunder identifier by mistake!
+
+```vetra
+$cls:$name <- "SecureLedgerAccount" {
+    $var: uint64 balance;
+    $var: uint64 $_epoch_key;     # Rule 1 ($_): strictly non-inheritable by child classes
+    $var: uint64 audit_salt_$;    # Rule 2 (_$): internal; forbidden on class objects & copies
+    $var: uint64 $_root_seed_$;   # Combined ($_ + _$): NEITHER inheritable NOR object-callable, zero __ dunder!
+
+    $mtd: $init(uint64 initial) {
+        $cslf.balance <- initial;
+        $cslf.$_epoch_key <- 0xAA01;
+        $cslf.audit_salt_$ <- 0xFF99;
+        $cslf.$_root_seed_$ <- 0x7777;
+    }
+
+    # Internal helper callable via $cslf inside class methods only (Rule 2 suffix _$):
+    $mtd: $name <- "verify_salt_$"() -> bool {
+        ret ($cslf.audit_salt_$ != 0) && ($cslf.$_root_seed_$ != 0);
+    }
+
+    $mtd: $name <- "is_valid"() -> bool {
+        ret $cslf.verify_salt_$();   # VALID: internal $cslf call inside owning class
+    }
+}
+```
+
+---
+
+# 4. CLOSED ENGINE REGISTRY, 1-TO-1 UNIQUENESS & `$xxx` LEGACY BAN
+
+## 1. The Strict Uniqueness Law ("They All Represent Unique Ones")
+Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants:
+1. **Closed Registry Check (`E_UNREGISTERED_DUNDER`)**: Only compiler-registered `__xxx__` symbols exist. User-defined `__my_custom__` or unknown names fail compilation immediately—zero fallback or dynamic lookup.
+2. **1-to-1 Unique Bijection (`E_DUNDER_DUPLICATE_OR_ALIAS`)**: Every registered `__xxx__` represents **one unique compiler, executor, interpreter, debugger, or `$vmem` target**. Two `__xxx__` variables can **never alias** the same subsystem knob or `$vmem` array, and one `__xxx__` can never be overloaded to serve multiple meanings.
+3. **Immutable Cross-Target Isolation**: Mutating `__vmem_tiers__` updates exclusively the unified memory tier array—never compiler pass ordering; mutating `__comp_passes__` updates exclusively compiler pass configuration.
+4. **Zero User Re-Declaration**: Even valid names like `__vmem_tiers__` cannot be redeclared with `$var`, shadowed in nested scopes, or re-exported via `$export`.
+
+## 2. Canonical Registered `__xxx__` Compiler, Executor, Interpreter, Debugger & `$vmem` Registry
+
+### A. 128-bit Format Registered Singletons (`L <= 12` inner chars, `<= 16 B` total)
+
+| Registered Dunder (`__xxx__`) | Inner Len | Engine / Subsystem | Unique 1-to-1 Architectural Target |
+| :--- | :-: | :--- | :--- |
+| **`__comp_opt__`** | `8` | Compiler (`compilation-engine`) | Phase-0 optimization level & inline-budget override register |
+| **`__comp_isa__`** | `8` | Compiler (`compilation-engine`) | Target CISC/RISC/SIMD ISA feature-bitmask update (`AVX-512`/`SVE2`/`AMX`) |
+| **`__comp_passes__`** | `11` | Compiler (`compilation-engine`) | Active SSA mid-end pass enable/disable bitvector |
+| **`__comp_gates__`** | `10` | Compiler (`compilation-engine`) | Phase-0 compile-time `$borrow_checker` / bounds gate ruleset |
+| **`__exec_sched__`** | `10` | Executor (`execution-engine`) | H-T-W-R work-stealing scheduler policy & preemption quantum (`us`) |
+| **`__exec_steal__`** | `10` | Executor (`execution-engine`) | Chase-Lev SMT-first / L3-sibling steal batch topology |
+| **`__tc_rings__`** | `8` | Executor (`$tc`) | Pre-boot `$traffic_controller` priority ring (`$p0`/`$p1`/`$p2`) slot sizing |
+| **`__hw_pu_map__`** | `9` | Executor / Hardware | Active `$pu` processing unit & superscalar `$rob` hardware descriptor array |
+| **`__vm_tierup__`** | `9` | Interpreter (`interpreter-engine`) | Tier-1 bytecode -> Tier-2/3 JIT OSR invocation threshold table |
+| **`__vm_icache__`** | `9` | Interpreter (`interpreter-engine`) | Bytecode dispatch inline-cache polymorphic width & slot count |
+| **`__vm_osr_map__`** | `10` | Interpreter (`interpreter-engine`) | On-Stack Replacement (OSR) safepoint deoptimization state table |
+| **`__dbg_ttd__`** | `7` | Debugger (`debug-engine`) | Time-Travel Debugging (TTD) Phase-0 trace ring capacity & stride |
+| **`__dbg_dwarf__`** | `9` | Debugger (`debug-engine`) | DWARF/DAP compiler-pass metadata emission & strip policy |
+| **`__dbg_watch__`** | `9` | Debugger (`debug-engine`) | Hardware debug-register watchpoint & miscompile bisection mask |
+| **`__vmem_tiers__`** | `10` | `$vmem` Unified Memory | Master 6-tier `$vmem` descriptor array (`$tier0_cache`..`$tier5_storage`) |
+| **`__vmem_addrs__`** | `10` | `$vmem` Unified Memory | Universal 256-bit addressing mode selector (`compact_64` / `medium_128` / `extended_256`) |
+| **`__vmem_slabs__`** | `10` | `$vmem` Unified Memory | Unified page-directory & slab allocator bucket geometry array |
+| **`__vmem_numa__`** | `9` | `$vmem` Unified Memory | NUMA host DDR5, HBM3 VRAM & CXL 3.0 far-memory affinity array |
+| **`__vmem_dfrag__`** | `10` | `$vmem` Unified Memory | Generational `$dfrag` defragmenter & dynamic page-migrator threshold array |
+
+### B. 256-bit Format Registered Singletons (`L <= 28` inner chars, `<= 32 B` total)
+
+| Registered Dunder (`__xxx__`) | Inner Len | Engine / Subsystem | Unique 1-to-1 Architectural Target |
+| :--- | :-: | :--- | :--- |
+| **`__comp_pass_schedule__`** | `18` | Compiler | Full ordered Phase-1..3 SSA/MIR optimization pass pipeline vector |
+| **`__comp_ir_lowering_flags__`** | `22` | Compiler | Granular AST-to-SSA-IR vectorization, modulo pipelining & tail-call flags |
+| **`__vmem_addr_partition_map__`** | `23` | `$vmem` | Exact bit-range split across Bits `[255:0]` Fabric / Node / Arena / Offset partitions |
+| **`__tc_ring_topology_table__`** | `22` | Executor (`$tc`) | Multi-socket H-T-W-R worker affinity & watermark throttle table |
+
+### C. 512-bit Format Registered Singletons (`L <= 60` inner chars, `<= 64 B` total)
+
+| Registered Dunder (`__xxx__`) | Inner Len | Engine / Subsystem | Unique 1-to-1 Architectural Target |
+| :--- | :-: | :--- | :--- |
+| **`__comp_target_isa_vector_extension_override__`** | `41` | Compiler | Full multi-target CISC/RISC/PTX vector lane predicate & ABI alignment descriptor |
+| **`__vmem_tier5_nvme_direct_io_partition_table__`** | `41` | `$vmem` | Direct NVMe kernel-bypass storage array partition & DMA queue-depth map |
+
+## 3. Strictly Forbidden Python / C-Style Dunders (Always Use `$` Instead)
+
+Legacy dunder variables for program entry, file metadata, or OOP object methods are **NOT valid at all in Vetra** and throw **`E_FORBIDDEN_LEGACY_DUNDER` (`E0807`)**. **Instead, Vetra uses `$` directly (`$main`, `$repr`, `$file`, etc.):**
+
+| Forbidden Legacy Dunder | Status in Vetra | Required `$`-Prefixed Vetra Form |
+| :--- | :-: | :--- |
+| `__main__` | **INVALID / FORBIDDEN** | **`$main`** (`$main { ... }`) |
+| `__name__` | **INVALID / FORBIDDEN** | **`$name`** (`$name` / `$cls: ($name <- "...")`) |
+| `__module__` | **INVALID / FORBIDDEN** | **`$module`** |
+| `__package__` | **INVALID / FORBIDDEN** | **`$package`** |
+| `__file__` / `__FILE__` | **INVALID / FORBIDDEN** | **`$file`** |
+| `__line__` / `__LINE__` | **INVALID / FORBIDDEN** | **`$line`** |
+| `__version__` | **INVALID / FORBIDDEN** | **`$version`** |
+| `__doc__`, `__dict__`, `__all__` | **INVALID / FORBIDDEN** | **`$doc`**, **`$dict`**, **`$all`** (`$export:$all`) |
+| `__init__`, `__del__` | **INVALID / FORBIDDEN** | **`$init`**, **`$drop`** |
+| `__repr__`, `__str__` | **INVALID / FORBIDDEN** | **`$repr`**, **`$str`** |
+| `__call__`, `__len__` | **INVALID / FORBIDDEN** | **`$call`**, **`$len`** |
+
+---
+
+# 5. PHASE-0 ENFORCEMENT PIPELINE (`$pl`) & HARD COMPILATION DIAGNOSTICS
+
+## 1. Phase-0 Compiler Verification Pipeline (`$pl`)
+```vetra
+$pl: ($name <- "dunder_phase0_enforcement_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "compiler_phase0_tc";
+    $stage: "IF"  <- $nano_routine:"scan_dunder_token_bytes"()        |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine:"check_simd_width_12_28_60"()      |> $latch[ID_EX];
+    $stage: "EX"  <- $micro_routine:"lookup_closed_engine_registry"() |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine:"audit_zero_fn_cls_and_anti_du"() |> $latch[MEM_WB];
+    $stage: "WB"  <- $micro_routine:"commit_phase0_comp_vmem_arrays"();
+}
+```
+
+## 2. Hard Compilation Error Matrix
+
+| Error Code | Diagnostic Identifier | Severity | Trigger Condition |
+| :--- | :--- | :-: | :--- |
+| **`E0801`** | `E_DUNDER_IN_FUNCTION` | **Fatal** | Any `__xxx__` declared, referenced, or captured inside `$fn`, lambda, `$routine`, `$micro_routine`, `$nano_routine`, or `$pico_routine`. |
+| **`E0802`** | `E_DUNDER_IN_CLASS` | **Fatal** | Any `__xxx__` placed inside `$cls` or `$obj` (zero class exceptions; use `$_xxx` for non-inheritable, `xxx_$` for internal non-object-callable, or `$_xxx_$` for both). |
+| **`E0803`** | `E_DUNDER_IN_STRUCT_OR_TRAIT` | **Fatal** | Any `__xxx__` placed inside `$struct` or `$trait` declarations/fields. |
+| **`E0804`** | `E_DUNDER_DUPLICATE_OR_ALIAS` | **Fatal** | Attempt to alias, overload, shadow, or bind two `__xxx__` variables to the same semantic role. |
+| **`E0805`** | `E_UNREGISTERED_DUNDER` | **Fatal** | Passing or referencing any `__xxx__` absent from the compiler's closed Phase-0 engine registry. |
+| **`E0806`** | `E_DUNDER_LENGTH_EXCEEDED` | **Fatal** | Inner text exceeds `12` chars (128-bit mode), `28` chars (256-bit mode), or `60` chars (512-bit / global hard limit). |
+| **`E0807`** | `E_FORBIDDEN_LEGACY_DUNDER` | **Fatal** | Use of banned Python/C dunders (`__main__`, `__name__`, `__file__`, `__repr__`, `__init__`, etc.); compiler suggests `$main`, `$name`, `$file`, `$repr`, `$init`. |
+| **`E0808`** | `E_DUNDER_NORMAL_USAGE_VIOLATION` | **Fatal** | Using a valid engine `__xxx__` in normal runtime arithmetic, user expressions, or application I/O instead of Phase-0 compilation/`$vmem` reconfiguration. |
+| **`E0809`** | `E_FORBIDDEN_DOLLAR_UNDER_INHERIT` | **Fatal** | Attempting to inherit or include any `$cls` method or attribute starting with **`$_`** (or `$_..._$`) inside `$iht` or child class override. |
+| **`E0810`** | `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL` | **Fatal** | Attempting to call, access, or copy any internal `$cls` method or attribute ending with **`_$`** (or `$_..._$`) through a class object (`obj.foo_$`) or copied instance. |
+| **`ERR_MOD_501`** | `E_FORBIDDEN_DUNDER_EXPORT` | **Fatal** | Attempt to include any `__xxx__` or `__xxx` symbol inside `$export` (defined in [`imports-and-exports.md`](imports-and-exports.md)). |
+
+---
+
+# 6. PHASE-0 DUNDER & `$_` / `_$` VERIFICATION STATE MACHINE (`$stmac`)
+
+- **Strict Invariant**: Every state below is strictly modeled as an individual `$struct: $state_*`.
+
+```vetra
+$struct: $state_p0_dunder_scanned      { $id: 0; $inner_len: uint16; $bit_mode: uint16; }
+$struct: $state_p0_width_verified       { $id: 1; $slot_bytes: uint8; $simd_fit_ok: bool; }
+$struct: $state_p0_registry_matched     { $id: 2; $engine_id: uint8; $unique_slot_idx: uint16; }
+$struct: $state_p0_scope_audited        { $id: 3; $is_phase0_top: bool; $in_fn_or_cls: bool; }
+$struct: $state_p0_cls_anti_du_audited  { $id: 4; $inherit_$__blocked: bool; $obj_$_callout_blocked: bool; }
+$struct: $state_p0_engine_vmem_applied  { $id: 5; $comp_updated: bool; $vmem_arrays_updated: bool; }
+$struct: $state_p0_compile_error_halted { $id: 6; $error_code: uint16; $aborted: bool; }
+
+$stmac: ($name <- "dunder_phase0_registry_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_p0_dunder_scanned;
+
+    $transition: ($from <- &$state_p0_dunder_scanned, $to <- &$state_p0_width_verified, $guard <- (inner_len <= max_for_mode)) {
+        $current_state <- &$state_p0_width_verified;
+    }
+    $transition: ($from <- &$state_p0_dunder_scanned, $to <- &$state_p0_compile_error_halted, $guard <- (inner_len > max_for_mode)) {
+        $current_state <- &$state_p0_compile_error_halted;
+    }
+    $transition: ($from <- &$state_p0_width_verified, $to <- &$state_p0_registry_matched, $guard <- (in_closed_registry == true)) {
+        $current_state <- &$state_p0_registry_matched;
+    }
+    $transition: ($from <- &$state_p0_width_verified, $to <- &$state_p0_compile_error_halted, $guard <- (in_closed_registry == false)) {
+        $current_state <- &$state_p0_compile_error_halted;
+    }
+    $transition: ($from <- &$state_p0_registry_matched, $to <- &$state_p0_scope_audited, $guard <- (in_fn == false && in_cls == false)) {
+        $current_state <- &$state_p0_scope_audited;
+    }
+    $transition: ($from <- &$state_p0_registry_matched, $to <- &$state_p0_compile_error_halted, $guard <- (in_fn == true || in_cls == true)) {
+        $current_state <- &$state_p0_compile_error_halted;
+    }
+    $transition: ($from <- &$state_p0_scope_audited, $to <- &$state_p0_engine_vmem_applied, $guard <- (phase0_mutated_ok == true)) {
+        $current_state <- &$state_p0_engine_vmem_applied;
+    }
+    $transition: ($from <- &$state_p0_cls_anti_du_audited, $to <- &$state_p0_compile_error_halted, $guard <- (inherit_$__attempted == true || obj_callout_$__attempted == true)) {
+        $current_state <- &$state_p0_compile_error_halted;
+    }
+}
+```
+
+---
+
+# 7. END-TO-END VALID VS. COMPILER-REJECTED `.vtra` EXAMPLES
+
+## 1. VALID: Top-Level Phase-0 Engine Modifications & Safe `$_` / `_$` Class Privacy
+```vetra
+# ==============================================================================
+# PHASE-0 ENGINE CONTROL BLOCK (Evaluated FIRST by vetrac before compilation)
+# ==============================================================================
+
+# 1. Compilation modification / updation (128-bit & 256-bit registered dunders)
+__comp_opt__           <- { $level: "O3"; $inline_budget: 256; };
+__comp_isa__           <- { $target: "x86_64"; $enable_avx512: true; };
+__comp_pass_schedule__ <- [ "sroa", "licm", "modulo_pipeline", "lsra_vec" ];
+
+# 2. Virtual Unified Memory ($vmem) unified arrays modification
+__vmem_addrs__         <- "extended_256";
+__vmem_tiers__[$tier1_vram] <- { $capacity: "64 GB"; $coherence: "NVLink5"; };
+__vmem_slabs__         <- { $page_bytes: 2097152; $guard_pages: true; $zero_on_free: true; };
+__vmem_numa__          <- [ (node: 0, tier: $tier2_dram, weight: 80), (node: 1, tier: $tier3_cxl, weight: 20) ];
+
+# 3. Executor ($tc), Interpreter & Debugger Phase-0 fabric updates
+__tc_rings__           <- { $p0_slots: 4096; $p1_slots: 16384; $p2_slots: 65536; };
+__vm_tierup__          <- { $t1_to_t2: 1000; $t2_to_t3_osr: 10000; };
+__dbg_ttd__            <- { $enable_reverse_step: true; $trace_ring_mb: 512; };
+
+# Normal application entry uses `$` (`$main`, `$file`), NEVER `__main__` or `__file__`
+$main {
+    log("Compiled and running from file:", $file);
+}
+```
+
+## 2. REJECTED: Hard Compilation Errors Caught in Phase-0 & Front-End Audits
+```vetra
+# [HARD ERROR E0805 E_UNREGISTERED_DUNDER] Not inside compiler registry:
+__my_custom_hook__ <- true;
+
+# [HARD ERROR E0806 E_DUNDER_LENGTH_EXCEEDED] >12 inner chars under 128-bit mode (or >60 always):
+__this_identifier_is_definitely_far_too_long_for_any_512_bit_register_slot__ <- 1;
+
+# [HARD ERROR E0807 E_FORBIDDEN_LEGACY_DUNDER] Python/C dunders banned; MUST use `$` instead:
+# Use `$name`, `$main`, `$file`, `$init`, `$repr`, `$drop` — NEVER `__name__`/`__main__`/`__init__`:
+# if (__name__ == __main__) { }   <-- FATAL ERROR E0807
+
+$fn:"bad_function"() {
+    # [HARD ERROR E0801 E_DUNDER_IN_FUNCTION] Zero exceptions inside functions:
+    __vmem_tiers__[$tier0_cache] <- { $flush: true; };
+}
+
+$cls:$name <- "ChildInvalid" inherits "SecureLedgerAccount" {
+    if $chcls {
+        # [HARD ERROR E0809 E_FORBIDDEN_DOLLAR_UNDER_INHERIT] Cannot inherit `$_*` member:
+        $iht:$attr { $_epoch_key; $_root_seed_$; };
+    }
+}
+
+$main {
+    $var: SecureLedgerAccount acc <- SecureLedgerAccount(500);
+    # [HARD ERROR E0810 E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL] Cannot call/read `*_$`:
+    $var: bool leaked <- acc.verify_salt_$();
+}
+```

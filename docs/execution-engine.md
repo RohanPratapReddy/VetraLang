@@ -1,7 +1,7 @@
 # END-TO-END EXECUTION ENGINE SPECIFICATION (RUNTIME & HARDWARE ORCHESTRATOR)
 
 - **NOTE**: This specification defines the complete end-to-end architecture, runtime subsystems, execution models, and hardware orchestration layer of the native **Execution Engine**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 executor/scheduler `__xxx__` controls (`__exec_*__`, `__tc_*__`, `__hw_*__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
