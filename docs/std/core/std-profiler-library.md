@@ -727,3 +727,22 @@ $export: {
 - **Safe Runaway Complexity Protection**: `AdaptiveTimeBudgeted` guards ensure sub-sampling an accidental $O(2^N)$ or $O(N^3)$ implementation never triggers runaway hang or host OOM.
 - **Zero Production Overhead Opt-Out**: Profiling hooks compile to zero instructions when disabled or built under stripped `realtime` telemetry-off profiles.
 
+---
+
+# 9. NON-INTRUSIVE PROFILING VIA `$std::hooks` (`HookProfilerBridge`)
+
+`$std::profiler` integrates directly with [`std-hooks-library.md`](std-hooks-library.md) (`$std::hooks`) so `FlopCounterMode`, `DlTraceProfiler`, and `$vmem` tier-migration tracers attach dynamically to any `Module`, `$fn`, loop, `$stmac`, or `$ppl` stage via `RemovableHandle` / `HookGuard` without modifying user source code:
+
+```vetra
+$cls: "HookProfilerBridge" {
+    $field: HookGuard active_probes;
+    $field: bool capture_flops;
+    $field: bool capture_vmem_migrations;
+
+    $mtd: "attach_module_probe"($mut self, &Module m) -> RemovableHandle;
+    $mtd: "attach_slab_migration_probe"($mut self, u64 slab_id) -> RemovableHandle;
+    $mtd: "detach_all"($mut self) -> u64;
+}
+```
+
+

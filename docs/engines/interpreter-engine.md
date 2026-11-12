@@ -1,6 +1,6 @@
 # END-TO-END CODE INTERPRETER & JUST-IN-TIME (JIT) ENGINE SPECIFICATION
 
-- **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**.
+- **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**. For deterministic `.vmar` VM bytecode, AST, and constant-pool cache persistence, see [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::marshal`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__wube_jit__` & `__wube_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -697,3 +697,95 @@ In long-running interactive REPL sessions, heavy-parameter DL model inference/tr
 6. **VM/JIT Bit-Flip ECC Scrubbing & Portable ISA-Neutral OSR Checkpointing (`E8312`–`E8314`)**:
    - Inline caches (`__vm_icache__`), bytecode slabs, and `__vm_osr_map__` safepoint tables are continuously CRC32C/ECC-scrubbed (`E8312` parity repair on bit-flips).
    - Periodically (and on `PWR_FAIL`/`NMI` catastrophic shutdown traps, `E8313`), the interpreter emits a compact ISA-neutral `__vm_osr_map__` + virtual-register (`v0..v255`) snapshot into the task's **single lossless hypercompressed, backend-AEAD-encrypted slot** in `$boot_hot_ckpt_zone`—deleted immediately on clean exit or retained `30m..7d` on fault before auto-reap—allowing paused/crashed scripts and REPLs to resume identically on reboot OR re-JIT cleanly onto completely different CPU/GPU hardware (`E8314`).
+
+
+---
+
+# 18. ASYNCHRONOUS BYTECODE VM, RING-0 `__pipeline__` QUEUING, LOOKAHEAD DISPATCH & SYNCHRONOUS DEOPT FALLBACK
+
+The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine.md)) evaluates bytecode and JIT-compiled native artifacts through an asynchronous, non-blocking execution loop ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Asynchronous Bytecode Dispatch & Coroutine Fibers
+- **Non-Blocking Evaluation Loop**: Bytecode instructions (`LOAD_MEM`, `STORE_MEM`, `CALL_INDIR`, `TENSOR_GEMM`, `POLY_DIV`) execute as cooperative, asynchronous fiber coroutines.
+- **Zero Thread Stalls**: Long-running bytecode operations yield asynchronously to the scheduler, allowing concurrent fibers and REPL evaluations to progress with zero blocking.
+
+## 2. Ring-0 `__pipeline__` Bytecode Instruction Waitlisting
+- During intense concurrency surges or recursive `$eval`/`$exec` bursts, pending bytecode instructions whose dependencies are incomplete are placed into the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Privilege**: `__pipeline__` operates within the Ring-0 supervisor boundary, strictly isolated from userland `$pl` and `$ppl`.
+- **PB-FCFE Execution**: Waitlisted bytecode instructions are dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as predecessor register handles become resolved.
+
+## 3. Asynchronous Multi-Step Lookahead Bytecode Decoding (`$spec_predict`)
+- An internal sliding lookahead window scans $K$ bytecode instructions in advance:
+  - **Operand Pre-Fetching**: Pre-stages constant pool items and variable handles from free `$vmem` into L1 register files.
+  - **JIT Inline Cache Pre-Warming**: Pre-compiles anticipated hot call targets into Tier-2 machine code before the instruction counter reaches the call site.
+  - **Zero-Loss Near-Miss Invariant**: If a dynamic conditional branch deviates from the prediction, pre-warmed inline caches and pre-fetched operands for adjacent branch targets are reused with near-zero flush penalty.
+
+## 4. Self-Sustaining Rate-Limited Evaluation Loop
+- The interpreter incorporates an asynchronous token-bucket rate limiter that meters bytecode execution speeds relative to CPU load and memory bus latency, preventing interpreter runaway loops from freezing host system services.
+
+## 5. Catastrophic Bytecode Traps & Synchronous Deoptimization Fallback
+- If a severe bytecode fault (stack corruption, unresolvable dynamic cast, or illegal instruction trap) occurs:
+  1. The VM intercepts the fault before process crash.
+  2. Degrades the faulted execution thread to a **deterministic synchronous deoptimization fallback mode**: pauses async JIT worker pipelines, captures an OSR safepoint snapshot, and serializes execution in a strict single-step lock-step interpreter.
+  3. Quarantines the offending instruction, safely surfaces a rich diagnostic report, and recovers the REPL or script context without crashing.
+
+## 6. Formal Asynchronous Interpreter State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Interpreter State Machine Phase (E4001 compliance)
+$struct: $state_ainterp_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_ainterp_waitlisted {
+    $field: fiber_id: u32,
+    $field: instruction_pc: u64,
+    $field: priority_tier: u8
+}
+
+$struct: $state_ainterp_lookahead_decoding {
+    $field: fiber_id: u32,
+    $field: lookahead_depth: u32
+}
+
+$struct: $state_ainterp_async_executing {
+    $field: fiber_id: u32,
+    $field: opcode: u16
+}
+
+$struct: $state_ainterp_near_miss_reused {
+    $field: fiber_id: u32,
+    $field: reused_icache_entries: u32
+}
+
+$struct: $state_ainterp_catastrophic_trap {
+    $field: fiber_id: u32,
+    $field: trap_reason_code: u32
+}
+
+$struct: $state_ainterp_sync_deopt_fallback {
+    $field: fiber_id: u32,
+    $field: osr_safepoint_pc: u64
+}
+
+$stmac: AsyncInterpreterVMStateFSM {
+    $states: [
+        $state_ainterp_idle,
+        $state_ainterp_waitlisted,
+        $state_ainterp_lookahead_decoding,
+        $state_ainterp_async_executing,
+        $state_ainterp_near_miss_reused,
+        $state_ainterp_catastrophic_trap,
+        $state_ainterp_sync_deopt_fallback
+    ]
+
+    $transition: ($state_ainterp_idle -> $state_ainterp_waitlisted) on "bytecode_surge"
+    $transition: ($state_ainterp_waitlisted -> $state_ainterp_lookahead_decoding) on "lookahead_decode"
+    $transition: ($state_ainterp_lookahead_decoding -> $state_ainterp_async_executing) on "dispatch_fiber"
+    $transition: ($state_ainterp_async_executing -> $state_ainterp_near_miss_reused) on "branch_diverged"
+    $transition: ($state_ainterp_near_miss_reused -> $state_ainterp_async_executing) on "adjacent_target_reused"
+    $transition: ($state_ainterp_async_executing -> $state_ainterp_catastrophic_trap) on "fatal_vm_trap"
+    $transition: ($state_ainterp_catastrophic_trap -> $state_ainterp_sync_deopt_fallback) on "engage_synchronous_deopt"
+    $transition: ($state_ainterp_sync_deopt_fallback -> $state_ainterp_idle) on "safepoint_restored"
+}
+```

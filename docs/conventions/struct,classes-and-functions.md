@@ -1835,3 +1835,83 @@ $stmac: $name <- "unified_construct_lifecycle_fsm" {
     }
 }
 ```
+
+---
+
+# 14. TENSOR FUNCTIONS, RECEIVERS & CONTRACTION METHODS
+
+Functions (`$fn`), classes (`$cls`), and structs (`$struct`) integrate seamlessly with the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+1. **Tensor Function Signatures & Operators**:
+   - Functions accept and return multi-dimensional tensors, evaluating `@` (matrix multiplication on 2D matrices or batched trailing 2 dimensions), `@*` / `*` (elementwise multiplication), `@@` (tensor product), `*@` (dot product), `$eigval`, `$eigvec`, `$diagconv` (virtual zero-memory diagonal view), and `$einsum` (parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md)):
+
+```vetra
+$fn:"linear_projection"(Tensor[float32:3] X, Mat[float32] W, Vec[float32] bias) -> Tensor[float32:3] {
+    # Batched GEMM on trailing 2 dimensions + elementwise bias broadcast
+    $var: Tensor[float32:3] Y <- (X @ W) @* bias;
+    ret Y;
+}
+
+$fn:"spectral_diagonal_decompose"(Mat[float32] covariance) -> (Vec[float32], Mat[float32], Mat[float32]) {
+    $var: Vec[float32] lams <- $eigval(covariance);   # Eigenvalues
+    $var: Mat[float32] vecs <- $eigvec(covariance);   # Eigenvector modal matrix
+    $var: Mat[float32] diag <- $diagconv(lams);       # Zero-memory virtual diagonal matrix
+    ret (lams, vecs, diag);
+}
+
+$fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[float32:4] V) -> Tensor[float32:4] {
+    # Einsum parsed via Regex Parser Engine and compiled into fused TensorCore micro-kernels
+    $var: Tensor[float32:4] attn <- $einsum("bhqd,bhkd->bhqk", Q, K);
+    $var: Tensor[float32:4] out  <- $einsum("bhqk,bhkd->bhqd", attn, V);
+    ret out;
+}
+```
+
+
+
+---
+
+# 15. FIRST-CLASS MATHEMATICAL CONTAINER GENERICS & RECEIVERS (`$vec`, `$mat`, `$tensor`, `$poly`)
+
+Functions, structs, and classes declare parameterized signatures and receiver methods for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+```vetra
+// 1. Vector Transformations & Projections
+$fn: "vector_orthogonal_projection"<T: Float, const N: usize>(
+    $vec<T, N> u,
+    $vec<T, N> v
+) -> ($vec<T, N>, $vec<T, N>) {
+    $var: proj <- (u *@ v / (v *@ v)) * v          // Projection of u onto v
+    $var: rej  <- u - proj                         // Orthogonal rejection (perpendicular)
+    $return: (proj, rej)
+}
+
+// 2. Matrix Linear System Solver & Inversion Receiver
+$fn: "solve_linear_system"<T: Float, const N: usize>(
+    $mat<T, N, N> A,
+    $vec<T, N> b
+) -> $vec<T, N> {
+    $return: $solve(A, b)                          // Solves A * x = b via LU/Cholesky
+}
+
+// 3. Matrix Polynomial Receiver Method
+$fn: "evaluate_matrix_poly"<T: Float, const N: usize>(
+    $mat<T, N, N> A,
+    $poly<T> P
+) -> $mat<T, N, N> {
+    $return: P(A)                                  // Evaluates P(A) -> $mat<T, N, N>
+}
+
+// 4. Tensor Multi-Head Attention Function
+$fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, const S: usize, const D: usize>(
+    $tensor<T, [B, H, S, D]> Q,
+    $tensor<T, [B, H, S, D]> K,
+    $tensor<T, [B, H, S, D]> V,
+    T scale
+) -> $tensor<T, [B, H, S, D]> {
+    $var: scores <- $einsum("bhqd,bhkd->bhqk", Q, K) * scale
+    $var: weights <- scores.softmax(axis: -1)
+    $var: context <- $einsum("bhqk,bhkd->bhqd", weights, V)
+    $return: context
+}
+```

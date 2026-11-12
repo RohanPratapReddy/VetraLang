@@ -268,3 +268,100 @@ $nano_routine: "pinned_irq_poll"(HardwareRegister status_reg) -> uint32 {
 - `$counter` binds directly to hardware PMU events (`INST_RETIRED`, `CPU_CLK_UNHALTED`, `IDQ_UOPS_NOT_DELIVERED`, `RESOURCE_STALLS`, `BR_MISP_RETIRED`), feeding `$tc` congestion governors and `$debug` timeline traces.
 - `$clock` pulses advance synchronous `$latch[IF_ID..MEM_WB]` registers and trigger lockstep `SIME` `$nano_routine` execution waves; 16-bit `$tny-ptr` indices compactly reference `$micro_frame` continuations inside L1-resident scratch slabs.
 
+
+
+---
+
+# 6. ASYNCHRONOUS PROCESS/THREAD LIFECYCLE, HARDWARE PRE-ARMING, OS GIVEAWAY & CATASTROPHIC RECOVERY
+
+Vetra unifies operating system process orchestration, hardware accelerators, and bare-metal execution units into a **100% asynchronous, non-blocking control plane** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Asynchronous Process & Thread Lifecycle Primitives
+- **Non-Blocking Control (`$process`, `$start`, `$pause`, `$restart`)**: Process instantiation, suspension, and resumption execute completely asynchronously without blocking the calling context or halting the OS scheduler.
+- **Ring-0 `__pipeline__` Waitlist Coordination**: High-volume asynchronous process and thread commands are sequenced inside the Ring-0 internal waitlist pipeline `__pipeline__` on a **Priority-Based First-Come-First-Executed (PB-FCFE)** basis, preventing thread explosion and resource exhaustion.
+
+## 2. Asynchronous Multi-Step Lookahead & Hardware Pipeline Pre-Arming
+- Coordinated through `$spec_predict`, the hardware controller monitors upcoming instruction sequences $K$ steps in advance:
+  - **MPU Systolic Arrays & Matrix Units**: Pre-configured with matrix tile dimensions, precision formats, and memory pointers before the calling thread reaches the dispatch boundary.
+  - **GPU Warps & Context Queues**: Pre-warmed and allocated in advance to eliminate launch latency.
+  - **Zero-Loss Near-Miss Locality Retention**: If a process branches or alters its trajectory, the pre-armed hardware configurations and staged registers are immediately repurposed for adjacent execution paths with zero cycle loss.
+
+## 3. Traffic Controller OS-Fairness Invariant ("Priority-Based Giveaway")
+- Vetra's hardware and process scheduling strictly enforces system friendliness: **Vetra tasks will never choke, starve, or freeze host OS background tasks, system services, or external applications**.
+- When the runtime senses OS CPU/GPU pressure or receives high-priority OS interrupts, it triggers **Cooperative Priority Giveaway**:
+  - Automatically yields CPU execution slices and reduces GPU kernel submission rates.
+  - Pauses background fibers and defers lower-priority `__pipeline__` waitlist instructions until host system load normalizes.
+
+## 4. Internal Interrupt Cycles (`$intr_cycle`) & Event Coordination
+- Process state changes, timer expirations (`$clock`, `$trigger`), and hardware DMA signals trigger internal interrupt cycles:
+  - **Top-half ISR (`$intr` / `$noexcept`)**: Latches status registers into zero-heap cache rings within sub-nanosecond intervals.
+  - **Bottom-half routines**: Dispatch process continuation routines immediately upon hardware readiness.
+
+## 5. Catastrophic Process Fault Recovery & Deterministic Synchronous Fallback
+- If a process encounters an unrecoverable kernel panic, illegal hardware instruction fault, or deadlocked interrupt cascade:
+  1. The system intercepts the panic via the Interrupt Supervisor and prevents an ungraceful system halt.
+  2. Degrades the faulted process domain to a **deterministic synchronous fallback mode**: pauses async pipelines, serializes active worker threads, and executes diagnostic checkpoints.
+  3. Safely terminates or resets the faulted process context, reclaims its unallocated `$vmem` resources, and restores overall system stability.
+
+## 6. Formal Process Lifecycle State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Process State Machine Phase (E4001 compliance)
+$struct: $state_proc_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_proc_pipeline_waitlist {
+    $field: process_id: u32,
+    $field: priority_tier: u8,
+    $field: queue_position: u32
+}
+
+$struct: $state_proc_hardware_prearmed {
+    $field: process_id: u32,
+    $field: mpu_tile_mask: u32,
+    $field: gpu_stream_id: u32
+}
+
+$struct: $state_proc_async_running {
+    $field: process_id: u32,
+    $field: active_fiber_count: u32
+}
+
+$struct: $state_proc_os_yielding {
+    $field: process_id: u32,
+    $field: os_load_level: u8,
+    $field: yield_cycles: u64
+}
+
+$struct: $state_proc_catastrophic_trap {
+    $field: process_id: u32,
+    $field: hardware_trap_code: u32
+}
+
+$struct: $state_proc_sync_fallback {
+    $field: process_id: u32,
+    $field: recovered_clean: bool
+}
+
+$stmac: AsyncProcessLifecycleFSM {
+    $states: [
+        $state_proc_idle,
+        $state_proc_pipeline_waitlist,
+        $state_proc_hardware_prearmed,
+        $state_proc_async_running,
+        $state_proc_os_yielding,
+        $state_proc_catastrophic_trap,
+        $state_proc_sync_fallback
+    ]
+
+    $transition: ($state_proc_idle -> $state_proc_pipeline_waitlist) on "process_spawn_surge"
+    $transition: ($state_proc_pipeline_waitlist -> $state_proc_hardware_prearmed) on "lookahead_prearm"
+    $transition: ($state_proc_hardware_prearmed -> $state_proc_async_running) on "dispatch_execution"
+    $transition: ($state_proc_async_running -> $state_proc_os_yielding) on "os_starvation_sensed"
+    $transition: ($state_proc_os_yielding -> $state_proc_async_running) on "os_starvation_cleared"
+    $transition: ($state_proc_async_running -> $state_proc_catastrophic_trap) on "fatal_process_fault"
+    $transition: ($state_proc_catastrophic_trap -> $state_proc_sync_fallback) on "engage_synchronous_recovery"
+    $transition: ($state_proc_sync_fallback -> $state_proc_idle) on "process_reset_complete"
+}
+```

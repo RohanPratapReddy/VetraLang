@@ -289,3 +289,54 @@ $else
 $endif
 ```
 
+---
+
+# 8. TENSOR ENGINE OPTIMIZATION DIRECTIVES & HARDWARE TILE GATING
+
+Vetra provides compiler directives and optimization pragmas specifically governing the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+| Directive / Pragma | Target Operations | Compiler Optimization & Hardware Action |
+| :--- | :--- | :--- |
+| **`@tensor_opt("fuse_graph")`** | `@`, `@*`, `@@`, `*@` | Fuses elementwise, reduction, and matrix multiplications into monolithic VIR SSA kernels. |
+| **`@tensor_opt("cuda_graph")`** | Loop streams | Automatically captures static accelerator kernel launches into non-blocking CUDA graphs. |
+| **`@tensor_opt("diagconv_virtual")`**| `$diagconv` | Enforces zero-physical-memory virtual strided view lowering ($\Delta \text{Bytes} = 0$). |
+| **`@tensor_opt("einsum_precompile")`**| `$einsum` | Invokes the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`) at compile time to freeze optimal contraction trees. |
+| **`@target_tile("tensorcore")`** | GEMM & contractions | Directs `@` and `$einsum` sub-graphs to NVIDIA TensorCore or Intel AMX systolic matrix engines. |
+
+```vetra
+@tensor_opt("fuse_graph", "diagconv_virtual", "einsum_precompile")
+$fn:"optimized_transformer_block"(Tensor[float32:3] X, Mat[float32] W, Vec[float32] diag_scales) -> Tensor[float32:3] {
+    $var: Tensor[float32:3] proj <- X @ W;                           # Fused matrix multiplication
+    $var: Mat[float32] S <- $diagconv(diag_scales);                  # Zero-memory virtual diagonal tensor
+    $var: Tensor[float32:3] out <- $einsum("bij,bjk->bik", proj, S); # Compile-time regex-parsed einsum
+    ret out;
+}
+```
+
+
+
+
+---
+
+# 9. LINEAR ALGEBRA & POLYNOMIAL OPTIMIZATION DIRECTIVES (`$vec`, `$mat`, `$tensor`, `$poly`)
+
+Vetra defines build directives and pragmas governing the execution of `$vec`, `$mat`, `$tensor`, and `$poly` operations ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+| Directive / Pragma | Target Construct | Compiler Action & Hardware Dispatch |
+| :--- | :--- | :--- |
+| **`@simd_align(64)`** | `$vec`, `$mat` | Aligns underlying memory buffers to 64-byte boundaries for AVX-512 and ARM SVE2 streaming load instructions. |
+| **`@poly_opt("fft_threshold: 128")`** | `$poly` multiplication (`*`) | Directs the compiler to switch from Karatsuba convolution to FFT/NTT polynomial convolution when degree $\ge 128$. |
+| **`@linalg_backend("accelerator")`** | `$mat`, `$solve`, `$eigval` | Routes matrix decompositions (LU, QR, SVD, Cholesky) to hardware matrix accelerator engines or optimized BLAS/LAPACK kernels. |
+| **`@tensor_layout("contiguous")`** | `$tensor` slices | Coalesces non-contiguous strided tensor slices into contiguous scratchpad memory prior to compute-intensive contraction passes. |
+
+```vetra
+@simd_align(64)
+@poly_opt("fft_threshold: 64")
+@linalg_backend("accelerator")
+$fn:"spectral_signal_analysis"($vec<f64, 1024> signal, $mat<f64, 1024, 1024> kernel_mat) -> $vec<f64, 1024> {
+    $var: filtered <- kernel_mat @ signal         # Accelerated matrix-vector product
+    $var: p_filt   <- $poly<f64>::from_vec(filtered)
+    $var: p_sq     <- p_filt * p_filt             # Dispatches to FFT polynomial convolution
+    $return: p_sq.to_vec()
+}
+```

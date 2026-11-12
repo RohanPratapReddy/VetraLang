@@ -413,4 +413,82 @@ $fn:"interactive_io_demo"() -> Result<void, IoError> {
 }
 ```
 
+---
 
+# 11. TENSOR, MATRIX & EINSTEIN LINEAR ALGEBRA OPERATORS
+
+Vetra provides dedicated mathematical operators and keywords for multidimensional array and tensor computation, executed natively through the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+| Operator / Keyword | Name | Mathematical Semantics | Supported Types & Dimension Rules |
+| :--- | :--- | :--- | :--- |
+| **`@`** or **`$matmul`** | Matrix Multiplication | $\mathbf{C} = \mathbf{A} @ \mathbf{B}$ | 2D matrices $(M \times K) @ (K \times N) \to (M \times N)$; $N$-D tensors evaluate batched GEMM on trailing 2 dimensions $(..., M, K) @ (..., K, N) \to (..., M, N)$. |
+| **`@*`** or **`*`** or **`$elemul`** | Elementwise Multiplication | $\mathbf{C}_{i...j} = \mathbf{A}_{i...j} \cdot \mathbf{B}_{i...j}$ | Multi-dimensional arrays/tensors with standard NumPy-style leading/singleton dimension broadcasting. |
+| **`@@`** or **`$tprod`** or **`$tensorproduct`** | Tensor Product | $\mathbf{C} = \mathbf{A} \otimes \mathbf{B}$ | Kronecker product / outer tensor product; rank expands to $\operatorname{rank}(A) + \operatorname{rank}(B)$. |
+| **`*@`** or **`$dotprod`** or **`$dotproduct`** | Dot Product / Inner Product | $\langle \mathbf{A}, \mathbf{B} \rangle = \sum A_{i...} B_{i...}$ | 1D vector dot product $\mathbf{u} \cdot \mathbf{v}$; 2D Frobenius inner product $\operatorname{Tr}(\mathbf{A}^T \mathbf{B})$; or total contraction over paired axes. |
+| **`$eigval`** | Eigenvalue Solver | $\det(\mathbf{A} - \lambda \mathbf{I}) = 0$ | Evaluates eigenvalues $\mathbf{\lambda}$ of square 2D matrices or batched square trailing matrices. |
+| **`$eigvec`** | Eigenvector Solver | $\mathbf{A} \mathbf{v}_i = \lambda_i \mathbf{v}_i$ | Evaluates modal matrix of eigenvectors $\mathbf{V}$ corresponding to eigenvalues of square matrices. |
+| **`$diagconv`** | Virtual Diagonal Conversion | $\text{diag}(X)$ | Converts an $n$-D tensor to an $(n+k)$-D diagonal tensor **without increasing physical memory size** ($\Delta \text{Bytes} = 0$) via backend virtual strided views. |
+| **`$einsum`** | Einstein Summation | $\mathbf{Y} = \sum_{\dots} \prod \mathbf{X}_k$ | Equation string parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md), compiled into optimal contraction trees and executed via fused micro-kernels. |
+
+```vetra
+# Matrix, elementwise, tensor product, and dot product operations
+$var: Mat[float32] C <- A @ B;                     # Matrix multiplication
+$var: Tensor[float32:3] Y <- $matmul(X, W);        # Batched matmul on trailing 2 dims
+$var: Tensor[float32:2] H <- A @* B;               # Elementwise Hadamard product
+$var: Tensor[float32:4] K <- A @@ B;               # Tensor / Kronecker product
+$var: float32 d <- u *@ v;                         # Vector dot product
+$var: float32 frob <- A *@ B;                      # Matrix Frobenius inner product
+
+# Eigensolvers & Virtual Zero-Memory Diagonal Conversion
+$var: Vec[float32] lams <- $eigval(A);             # Eigenvalues
+$var: Mat[float32] vecs <- $eigvec(A);             # Eigenvectors
+$var: Tensor[float32:2] D <- $diagconv(u);         # (N) -> (N, N) diagonal with ZERO physical memory growth!
+
+# Einstein summation convention via Regex Parser Engine
+$var: Tensor[float32:3] batched <- $einsum("bij,bjk->bik", A, B);
+$var: Tensor[float32:2] outer   <- $einsum("i,j->ij", u, v);
+$var: float32 trace             <- $einsum("ii->", A);
+```
+
+
+
+
+
+---
+
+# 12. FIRST-CLASS ALGEBRAIC CONTAINERS (`$vec`, `$mat`, `$tensor`, `$poly`) & POLYNOMIAL CONVENTIONS
+
+In addition to scalar arithmetic and matrix operators, Vetra defines native mathematical container types and polynomial algebra notations ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+| Container / Operator | Type Signature / Notation | Description & Algebraic Properties |
+| :--- | :--- | :--- |
+| **`$vec`** | `$vec<T, N>` (static) / `$vec<T>` (dynamic) | Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, norms, and prefix scans `+++`. |
+| **`$mat`** | `$mat<T, R, C>` (static) / `$mat<T>` (dynamic) | Rank-2 algebraic matrix with strided layout; supports matrix multiply `@`, Hadamard `@*`, Frobenius inner `*@`, Kronecker `@@`, matrix power `**`, and eigensolvers `$eigval`/`$eigvec`. |
+| **`$tensor`** | `$tensor<T, [Dims...]>` / `$tensor<T, Rank>` | Rank-$N$ tensor; supports multi-axis broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`. |
+| **`$poly`** | `$poly<T, Deg>` / `$poly<T>` | Polynomial container represented over coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, and calculus `$deriv`/`$integ`. |
+| **`%*`** or **`$cross`** | Vector Cross Product | $\mathbf{u} 	imes \mathbf{v} \in \mathbb{R}^3$ (or 7D octonionic cross product $\mathbb{R}^7$). |
+| **`/*`** (Polynomial) | Polynomial GCD | Greatest Common Divisor polynomial $P /* Q$ via Euclidean polynomial division algorithm. |
+| **`*/`** (Polynomial) | Polynomial LCM | Least Common Multiple polynomial $P */ Q = (P \cdot Q) / (P /* Q)$. |
+| **`$deriv`** / **`$integ`** | Formal Polynomial Calculus | Formal derivative $P'(x)$ and antiderivative $\int P(x) dx$ computed purely in coefficient space. |
+| **`$roots`** | Polynomial Root Solver | Solves roots of $P(x)$ via companion matrix eigenvalues: `$eigval($companion(P))`. |
+| **`P(A)`** | Matrix Polynomial Evaluation | Direct evaluation of polynomial on square matrix $A \in \$mat$ via Horner or Paterson-Stockmeyer algorithms. |
+
+```vetra
+# Vector cross product and dyadic outer product
+$var: u <- $vec<f64, 3>[1.0, 0.0, 0.0]
+$var: v <- $vec<f64, 3>[0.0, 1.0, 0.0]
+$var: w_cross <- u %* v                            # [0.0, 0.0, 1.0]
+$var: M_dyadic <- u @@ v                           # $mat<f64, 3, 3>
+
+# Polynomial Cauchy product, GCD, and formal calculus
+$var: p1 <- $poly<f64>[2.0, -3.0, 1.0]             # x^2 - 3x + 2 = (x-1)(x-2)
+$var: p2 <- $poly<f64>[-1.0, 1.0]                  # x - 1
+$var: p_gcd <- p1 /* p2                            # GCD yields x - 1
+$var: p_lcm <- p1 */ p2                            # LCM yields x^2 - 3x + 2
+$var: dp <- $deriv(p1)                             # 2x - 3
+$var: rts <- $roots(p1)                            # [1.0, 2.0]
+
+# Matrix functional calculus: P(A) on square matrix
+$var: A <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: poly_on_mat <- p1(A)                         # Evaluates A^2 - 3A + 2I -> $mat<f64, 2, 2>
+```

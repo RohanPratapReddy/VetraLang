@@ -243,3 +243,68 @@ $var: Option[RoutineHandle] stolen <- sibling_worker_dq.steal_top();
 | **`$chan_ring<T>`** | Sequence-Numbered MPMC Ring | N Producers / M Consumers | `O(1)` wait-free | Per-slot 64B sequence tags + padded `enq`/`deq` cursors |
 | **`$padded_array[T]`** | Cache-Line Padded Dense Slice | Per-Hyperthread Direct Index | `O(1)` zero-lock | Forced `@align(64)` stride per worker slot |
 
+---
+
+# 7. MULTIDIMENSIONAL TENSOR COLLECTIONS, OPERATORS & ZERO-MEMORY DIAGONAL VIEWS (`$diagconv`)
+
+Multi-dimensional matrices, tensors, and parametric arrays (`$parray`, `$preg`, `$pbuf`, `$param`, `Mat[T]`, `Tensor[T:N]`) natively support linear algebra and contraction operations managed by the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+1. **Matrix & Tensor Products**:
+   - `A @ B` or `$matmul(A, B)`: Matrix multiplication on 2D matrices and batched trailing 2 dimensions of $N$-D tensors.
+   - `A @* B` or `A * B` or `$elemul(A, B)`: Elementwise multiplication with multi-dimensional broadcasting across collection dimensions.
+   - `A @@ B` or `$tprod(A, B)` or `$tensorproduct(A, B)`: Tensor product expanding collection rank to $\operatorname{rank}(A) + \operatorname{rank}(B)$.
+   - `u *@ v` or `$dotprod(u, v)` or `$dotproduct(u, v)`: Vector dot product, Frobenius inner product, and full tensor contractions.
+2. **Eigenvalue and Eigenvector Decompositions**:
+   - `$eigval(A)` returns an eigenvalue vector $\mathbf{\lambda}$ from square matrix collections.
+   - `$eigvec(A)` returns a modal matrix $\mathbf{V}$ of eigenvectors.
+3. **Zero-Memory Virtual Diagonal Conversion (`$diagconv`)**:
+   - Converts an $n$-dimensional tensor or vector collection into an $(n+k)$-dimensional diagonal tensor view **without allocating additional physical storage** ($\Delta \text{Bytes} = 0$).
+   - Uses the Tensor Engine's virtual strided view mechanism where off-diagonal indices map to branchless hardware zero-registers, eliminating $O(N^2)$ memory bloat.
+4. **Einstein Summation on Tensor Collections (`$einsum`)**:
+   - Evaluates multi-tensor equations parsed through the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`), such as `$einsum("bij,bjk->bik", A, B)` for batched collection GEMM.
+
+```vetra
+# Declaring multidimensional tensor collections
+$var: Mat[float32] A <- Mat::from_shape([512, 256]);
+$var: Mat[float32] B <- Mat::from_shape([256, 128]);
+
+# Linear algebra & contraction operations
+$var: Mat[float32] C <- A @ B;                 # Matrix multiplication
+$var: Mat[float32] H <- A @* A;                # Elementwise Hadamard multiplication
+$var: float32 frob  <- A *@ A;                 # Frobenius inner product
+$var: Tensor[float32:4] K <- A @@ B;           # Tensor Kronecker product
+
+# Zero-memory virtual diagonal tensor
+$var: Vec[float32] diag_elements <- Vec::from([1.0, 2.0, 3.0, 4.0]);
+$var: Mat[float32] D <- $diagconv(diag_elements); # (4) -> (4, 4) diagonal view with ZERO extra memory!
+
+# Einstein summation over tensor collections
+$var: Tensor[float32:3] M_batched <- $einsum("bij,bjk->bik", T1, T2);
+```
+
+
+
+
+---
+
+# 8. FIRST-CLASS ALGEBRAIC & POLYNOMIAL CONTAINERS (`$vec`, `$mat`, `$tensor`, `$poly`)
+
+The core language grammar specifies native first-class container types for algebraic computation ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+| Container Token | Mathematical Concept | Collection Protocol & Slicing | Primary Operators |
+| :--- | :--- | :--- | :--- |
+| **`$vec<T, N>` / `$vec<T>`** | 1D Algebraic Vector | Random-access 1D indexing `v[i]`, range slicing `v[start..end:stride]`, SIMD contiguous iterator. | `*@` (dot), `%*` (cross), `@*` (Hadamard), `@@` (dyadic outer), `+++` (prefix sum), `<<&s` (shift), `<<&r` (roll) |
+| **`$mat<T, R, C>` / `$mat<T>`** | 2D Algebraic Matrix | 2D coordinate indexing `M[r, c]`, row/column slicing `M[r, ..]` or `M[.., c]`, sub-block tiling. | `@` (matmul), `@*` (Hadamard), `*@` (Frobenius inner), `@@` (Kronecker), `**` (power), `$eigval`, `$eigvec` |
+| **`$tensor<T, [Dims...]>`** | $N$-D Strided Tensor | Arbitrary multi-axis slicing `T[b, c, .., ..]`, Ellipsis expansion `T[..., 0]`, zero-copy strided views. | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv`, `$einsum` |
+| **`$poly<T, Deg>` / `$poly<T>`** | Algebraic Polynomial | Degree-indexed coefficient buffer `P[k]`, dual basis support (Monomial, Chebyshev, Legendre). | `+`, `-`, `*` (Cauchy/FFT product), `/` & `%` (Euclidean divmod), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
+
+```vetra
+# Vector, Matrix, and Tensor collection instantiation
+$var: v <- $vec<f64, 4>[1.0, 2.0, 3.0, 4.0]
+$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: T <- $tensor<f32, [4, 16, 64, 64]>::zeros()
+
+# Polynomial collection over coefficient vector
+$var: p <- $poly<f64>[2.0, -3.0, 1.0]          # Represents x^2 - 3x + 2
+$var: roots <- $roots(p)                       # [1.0, 2.0] via companion matrix eigensolver
+```

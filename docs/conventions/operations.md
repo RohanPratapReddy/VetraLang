@@ -1313,3 +1313,187 @@ $stmac: $name <- "alu_pipeline_operation_fsm" {
     }
 }
 ```
+
+---
+
+# 11. MATRIX, TENSOR & EINSTEIN MULTIDIMENSIONAL OPERATIONS
+
+Vetra provides first-class operators and built-in intrinsics for tensor algebra, executed with zero dispatch overhead by the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+## 1. Matrix Multiplication (`[@ or $matmul]`)
+- **2D Matrix Product**: Computes standard matrix product $\mathbf{C} = \mathbf{A} @ \mathbf{B}$ for $\mathbf{A} \in \mathbb{R}^{M \times K}, \mathbf{B} \in \mathbb{R}^{K \times N} \to \mathbf{C} \in \mathbb{R}^{M \times N}$.
+- **Batched $N$-D Tensor Product**: Evaluates on the **last 2 dimensions** of multi-dimensional tensors with NumPy-style leading batch dimension broadcasting:
+  $$(B_1, \dots, B_k, M, K) @ (B_1, \dots, B_k, K, N) \to (B_1, \dots, B_k, M, N)$$
+
+```vetra
+$var: Mat[float32] C <- A @ B;
+$var: Tensor[float32:3] Y <- $matmul(X, W); # Batched GEMM on trailing 2 dimensions
+```
+
+## 2. Elementwise Multiplication (`[@* or * or $elemul]`)
+- Computes elementwise Hadamard product $\mathbf{C}_{i...j} = \mathbf{A}_{i...j} \cdot \mathbf{B}_{i...j}$ across matching shapes or broadcastable shapes with zero intermediate allocation.
+- In Vetra, `@*`, `*`, and `$elemul` are functionally interchangeable for tensor elementwise multiplication.
+
+```vetra
+$var: Tensor[float32:2] H1 <- A @* B;       # Explicit elementwise matrix operator
+$var: Tensor[float32:2] H2 <- A * B;        # Symmetric multiplication
+$var: Tensor[float32:3] H3 <- $elemul(T1, T2); # Function keyword with multidimensional broadcasting
+```
+
+## 3. Tensor Product (`[@@ or $tprod or $tensorproduct]`)
+- Evaluates the Kronecker product or outer tensor product $\mathbf{C} = \mathbf{A} \otimes \mathbf{B}$.
+- The rank of the result equals the sum of the input ranks: $\operatorname{rank}(\mathbf{C}) = \operatorname{rank}(\mathbf{A}) + \operatorname{rank}(\mathbf{B})$.
+- Dimensions expand as $(M, N) \otimes (P, Q) \to (M \cdot P, N \cdot Q)$ for 2D matrices or $(D_1, \dots, D_p, E_1, \dots, E_q)$ for general tensors.
+
+```vetra
+$var: Tensor[float32:4] K1 <- A @@ B;       # Outer tensor product
+$var: Tensor[float32:4] K2 <- $tprod(A, B);
+$var: Tensor[float32:4] K3 <- $tensorproduct(A, B);
+```
+
+## 4. Dot Product & Inner Product (`[*@ or $dotprod or $dotproduct]`)
+- **1D Vectors**: Evaluates standard Euclidean dot product $\mathbf{u} \cdot \mathbf{v} = \sum_{i=0}^{n-1} u_i v_i$.
+- **2D Matrices**: Evaluates Frobenius inner product $\langle \mathbf{A}, \mathbf{B} \rangle = \operatorname{Tr}(\mathbf{A}^T \mathbf{B}) = \sum_{i, j} A_{ij} B_{ij}$.
+- **$N$-D Tensors**: Evaluates total tensor contraction over all corresponding indices, yielding a scalar or contracted sub-tensor.
+
+```vetra
+$var: float32 v_dot <- u *@ v;              # Vector dot product
+$var: float32 m_frob <- A *@ B;             # Frobenius matrix inner product
+$var: Tensor[float32:1] c <- $dotprod(X, Y);
+$var: Tensor[float32:1] c2 <- $dotproduct(X, Y);
+```
+
+## 5. Eigensolvers (`$eigval` & `$eigvec`)
+- **`$eigval(A)`**: Calculates eigenvalues $\mathbf{\lambda}$ of square matrix $\mathbf{A}$ (or batch of square matrices on trailing dimensions).
+- **`$eigvec(A)`**: Calculates modal matrix $\mathbf{V}$ whose columns are the eigenvectors satisfying $\mathbf{A} \mathbf{v}_i = \lambda_i \mathbf{v}_i$.
+- Hardware acceleration routes symmetric/Hermitian matrices to optimized Divide-and-Conquer (`syevd`/`heevd`) kernels.
+
+```vetra
+$var: Vec[float32] lams <- $eigval(cov_matrix);
+$var: Mat[float32] vecs <- $eigvec(cov_matrix);
+```
+
+## 6. Zero-Memory Virtual Diagonal Conversion (`$diagconv`)
+- Converts an $n$-dimensional tensor $\mathbf{X}$ to an $(n+k)$-dimensional diagonal tensor **without increasing physical memory size** ($\Delta \text{Bytes} = 0$).
+- Backed by the Tensor Engine's virtual strided view mechanism: diagonal coordinates $(i, \dots, i)$ map directly to original storage offsets, while off-diagonal elements evaluate to zero on-the-fly in registers/SRAM.
+
+```vetra
+$var: Tensor[float32:2] diag_mat <- $diagconv(vec_1d);    # (N) -> (N, N) diagonal matrix
+$var: Tensor[float32:4] diag_4d  <- $diagconv(mat_2d, 2); # (M, N) -> (M, N, M, N) virtual diagonal view
+```
+
+## 7. Einstein Summation (`$einsum`) via Regex Parser Engine
+- Expresses arbitrary multi-tensor contractions, traces, batched GEMMs, and outer products using standard Einstein notation.
+- Equation strings are parsed and validated through the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`), tokenized into input/output subscript sets, and compiled into an optimal contraction plan executed via fused TensorCore micro-kernels:
+
+```vetra
+# Batch matrix multiplication: (B, I, J) x (B, J, K) -> (B, I, K)
+$var: Tensor[float32:3] C_batch <- $einsum("bij,bjk->bik", A, B);
+
+# Outer vector product: (I) x (J) -> (I, J)
+$var: Tensor[float32:2] outer <- $einsum("i,j->ij", u, v);
+
+# Matrix trace: sum_i A_ii
+$var: float32 tr <- $einsum("ii->", A);
+
+# Multi-head attention query-key projection: (B, H, S, D) x (B, H, L, D) -> (B, H, S, L)
+$var: Tensor[float32:4] scores <- $einsum("bhsd,bhld->bhsl", Q, K);
+```
+
+
+
+---
+
+# 12. EXTRAPOLATED POLYNOMIAL, VECTOR, MATRIX & TENSOR OPERATIONS CONVENTIONS
+
+Building upon the basic language operational conventions (directional assignments, cumulative stream operators, number-theoretic operators, and bit/buffer shifts), Vetra extrapolates these primitives end-to-end to polynomials, vectors (`$vec`), matrices (`$mat`), and tensors (`$tensor`) as defined in [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md):
+
+## 1. Directional Assignments on Multidimensional Tensors & Slices
+- **Coordinate Assignment (`<-` / `->`)**: Assigns individual coordinates, vector elements, or tensor cells.
+- **Group Unpacking (`<--` / `-->`)**: Destructures vectors into scalars `(x, y, z) <-- v`, or slices a matrix into row vectors `(r0, r1) <-- M`.
+- **Collection of Groups Unpacking (`<---` / `--->`)**: Tensors and matrices unpack into sub-blocks (e.g. block matrices $egin{bmatrix} A_{11} & A_{12} \ A_{21} & A_{22} \end{bmatrix}$):
+
+```vetra
+$var: v <- $vec<f64, 3>[1.0, 2.0, 3.0]
+$var: (x, y, z) <-- v                      # Vector coordinate destructuring
+
+$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: (row0, row1) <-- M                   # Matrix row destructuring into $vec
+
+$var: T4 <- $tensor<f32, [2, 2, 4, 4]>::ones()
+$var: (batch0, batch1) <-- T4              # Tensor leading axis destructuring
+```
+
+## 2. Vector Geometric Operations (`$vec`)
+- **Dot Product (`*@` / `$dotprod`)**: Computes $\mathbf{u} \cdot \mathbf{v} = \sum_i u_i v_i$ using SIMD FMA reductions.
+- **Cross Product (`%*` / `$cross`)**: Evaluates Euclidean 3D cross product $\mathbf{u} 	imes \mathbf{v} \in \mathbb{R}^3$ or 7D octonionic cross product $\mathbb{R}^7$.
+- **Outer Product (`@@` / `$tprod`)**: Forms dyadic rank-2 matrix $\mathbf{u} \otimes \mathbf{v} \in \$mat<T, N, M>$.
+- **Vector Geometric Projections**:
+  $$	ext{proj}_{\mathbf{v}}(\mathbf{u}) = rac{\mathbf{u} *@ \mathbf{v}}{\mathbf{v} *@ \mathbf{v}} \mathbf{v}, \quad 	ext{rej}_{\mathbf{v}}(\mathbf{u}) = \mathbf{u} - 	ext{proj}_{\mathbf{v}}(\mathbf{u})$$
+- **Extrapolated Shifts & Rotates on Vectors**:
+  - `v <<&s k`: Zero-padded vector shift by $k$ positions.
+  - `v <<&r k`: Circular vector roll/rotation by $k$ positions.
+- **Extrapolated Prefix Streams on Vectors**:
+  - `+++v`: Computes cumulative prefix sum vector.
+  - `---v`: Computes cumulative prefix difference vector.
+
+```vetra
+$var: u <- $vec<f64, 3>[1.0, 0.0, 0.0]
+$var: v <- $vec<f64, 3>[0.0, 1.0, 0.0]
+$var: w <- u %* v                          # Cross product yields [0.0, 0.0, 1.0]
+$var: M_dyadic <- u @@ v                   # Outer product yields $mat<f64, 3, 3>
+
+$var: v_stream <- $vec<i32, 4>[1, 2, 3, 4]
+$var: v_scan   <- +++v_stream              # [1, 3, 6, 10]
+$var: v_roll   <- v_stream <<&r 1          # [2, 3, 4, 1]
+```
+
+## 3. Matrix Algebraic Solvers & Functional Calculus (`$mat`)
+- **Matrix Product (`@` / `$matmul`)**: Standard row-by-column matrix multiplication with tiling.
+- **Frobenius Inner Product (`*@` / `$dotprod`)**: $\langle A, B angle_F = 	ext{Tr}(A^T B)$.
+- **Kronecker Product (`@@` / `$tprod`)**: Block tensor matrix expansion $A \otimes B$.
+- **Matrix Powers & Exponential**: $A^k$ via repeated squaring (`A ** k`), and matrix exponential `$expm(A)$`.
+- **System Solving (`$solve`)**: Direct linear solving $A x = b$ using LU/Cholesky without computing explicit inverse.
+
+```vetra
+$var: A <- $mat<f64, 3, 3>[[4.0, 1.0, 0.0], [1.0, 4.0, 1.0], [0.0, 1.0, 4.0]]
+$var: b <- $vec<f64, 3>[1.0, 2.0, 3.0]
+$var: x <- $solve(A, b)                    # Exact solution vector
+$var: exp_A <- $expm(A)                    # Matrix exponential
+```
+
+## 4. Polynomial Algebraic Operations & Ring Conventions (`$poly`)
+- **Cauchy Convolution Multiplication (`*`)**: Discrete convolution of coefficient vectors accelerated via FFT/NTT ($O(N \log N)$).
+- **Euclidean Division (`/`, `%`, `divmod`)**: Polynomial quotient $Q(x)$ and remainder $R(x)$ satisfying $P = Q \cdot D + R$.
+- **Polynomial Number Theory Primitives (`/*` GCD, `*/` LCM)**:
+  - `P /* Q`: Greatest Common Divisor polynomial via Euclidean algorithm.
+  - `P */ Q`: Least Common Multiple polynomial via $(P \cdot Q) / (P /* Q)$.
+- **Polynomial Calculus**:
+  - `$deriv(P)`: Formal derivative $P'(x) = \sum_{k=1}^n k c_k x^{k-1}$.
+  - `$integ(P, const)`: Formal integral $\int P(x) dx = C + \sum_{k=0}^n rac{c_k}{k+1} x^{k+1}$.
+- **Root Solving via Companion Matrix Eigensolvers**:
+  - `$roots(P)`: Evaluates eigenvalues of the Frobenius companion matrix `$companion(P)` via `$eigval`.
+- **Matrix Functional Calculus ($P(A)$)**:
+  - Evaluates polynomial directly on a square matrix $A \in \$mat$: $P(A) = \sum_{k=0}^n c_k A^k$.
+  - Characteristic polynomial `$charpoly(A) = \det(\lambda I - A)` satisfies the Cayley-Hamilton theorem: `charpoly(A) == 0`.
+
+```vetra
+$var: p1 <- $poly<f64>[2.0, -3.0, 1.0]     # x^2 - 3x + 2
+$var: p2 <- $poly<f64>[-1.0, 1.0]          # x - 1
+
+// Polynomial Division & Number Theory
+$var: (q, r) <- $poly::divmod(p1, p2)      # q = x - 2, r = 0
+$var: p_gcd  <- p1 /* p2                   # GCD: x - 1
+$var: p_lcm  <- p1 */ p2                   # LCM: x^2 - 3x + 2
+
+// Roots & Calculus
+$var: rts   <- $roots(p1)                  # [1.0, 2.0]
+$var: dp    <- $deriv(p1)                  # 2x - 3
+$var: int_p <- $integ(p1, const: 0.0)      # 2x - 1.5x^2 + 0.3333x^3
+
+// Matrix Polynomial Evaluation & Cayley-Hamilton Verification
+$var: M2 <- $mat<f64, 2, 2>[[3.0, 1.0], [0.0, 2.0]]
+$var: p_M2 <- p1(M2)                       # Evaluates P(M2) -> $mat<f64, 2, 2>
+$var: char_M2 <- $charpoly(M2)             # Characteristic polynomial
+$var: ch_zero <- char_M2(M2)               # Yields zero matrix: [[0.0, 0.0], [0.0, 0.0]]
+```

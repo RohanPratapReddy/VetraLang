@@ -487,3 +487,104 @@ $export: {
   - Entry 1 moves to $s_1$ (`-`); $s_0$ immediately ingests Entry 2's `"2026"` (Pipelined concurrency).
   - Entry 2 at $s_0$: Hash lookup hits in $O(1)$! Bypasses character verification, advancing Entry 2 to $s_1$ instantly.
   - Overall throughput reaches memory bus bandwidth limit (~40 GB/s) with 100% stage saturation.
+
+
+---
+
+# 14. ASYNCHRONOUS STREAMING REGEX PARSING, RING-0 `__pipeline__`, PREDICTIVE TOKEN STAGING & RECURSION FALLBACK
+
+The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md)) compiles and matches regular expressions across an entirely asynchronous streaming architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Streaming Regex Execution
+- **Non-Blocking Match Streaming**: Text inputs stream asynchronously through NFA/DFA match graphs, yielding match offsets and captures as asynchronous stream iterators without blocking the caller.
+- **Immediate Async Future Handles**: Regex queries over multi-gigabyte logs return asynchronous match handles instantly while execution proceeds across SIMD vector lanes.
+
+## 2. Ring-0 `__pipeline__` Regex Scan Waitlist Coordination
+- Under massive concurrent text scanning requests or web crawling surges, pending pattern scans are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` operates within the Ring-0 supervisor boundary, strictly separated from userland `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as prerequisite buffer chunks are ingested.
+
+## 3. Asynchronous Multi-Step Lookahead Token Staging (`$spec_predict`)
+- Anticipates character stream patterns $K$ steps in advance:
+  - **DFA State Pre-Arming**: Pre-computes transitions for the next $K$ character classes into L1 cache tables.
+  - **Memory Pre-Staging in Free `$vmem`**: Streams upcoming text chunks from storage into verified-free physical RAM slabs.
+  - **Zero-Loss Near-Miss Locality Retention**: If a character mismatch occurs on an alternate branch, the pre-loaded DFA transition states and pre-fetched text chunks are immediately reused by subsequent alternation branches with zero cache eviction overhead.
+
+## 4. Autonomous Regex Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter monitors CPU utilization and string buffer backpressure.
+- It dynamically meters regex match thread allocations using non-blocking token buckets, avoiding CPU starvation of background system tasks.
+
+## 5. Catastrophic ReDoS Interception & Synchronous Linear-Time Fallback
+- If a pathological pattern with catastrophic backtracking or recursion explosion is encountered:
+  1. The Regex Engine intercepts the exponential step count before stack overflow occurs.
+  2. Degrades execution to a **deterministic synchronous linear-time fallback mode**: transitions from NFA backtracking to a strict PikeVM DFA simulation in lock-step.
+  3. Guarantees $O(N \cdot M)$ worst-case execution time, extracts matches safely, and prevents thread hangs.
+
+## 6. Formal Asynchronous Regex State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Regex State Machine Phase (E4001 compliance)
+$struct: $state_aregex_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_aregex_waitlisted {
+    $field: scan_job_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_aregex_lookahead_prearmed {
+    $field: scan_job_id: u64,
+    $field: dfa_cached_states: u32
+}
+
+$struct: $state_aregex_rate_throttled {
+    $field: cpu_load_pct: f32,
+    $field: throttle_tokens: u32
+}
+
+$struct: $state_aregex_async_matching {
+    $field: scan_job_id: u64,
+    $field: stream_offset: u64
+}
+
+$struct: $state_aregex_near_miss_reused {
+    $field: scan_job_id: u64,
+    $field: reused_dfa_transitions: u32
+}
+
+$struct: $state_aregex_catastrophic_redos_fault {
+    $field: scan_job_id: u64,
+    $field: backtrack_count: u64
+}
+
+$struct: $state_aregex_sync_pikevm_fallback {
+    $field: scan_job_id: u64,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncRegexEngineFSM {
+    $states: [
+        $state_aregex_idle,
+        $state_aregex_waitlisted,
+        $state_aregex_lookahead_prearmed,
+        $state_aregex_rate_throttled,
+        $state_aregex_async_matching,
+        $state_aregex_near_miss_reused,
+        $state_aregex_catastrophic_redos_fault,
+        $state_aregex_sync_pikevm_fallback
+    ]
+
+    $transition: ($state_aregex_idle -> $state_aregex_waitlisted) on "scan_surge"
+    $transition: ($state_aregex_waitlisted -> $state_aregex_lookahead_prearmed) on "lookahead_prearm"
+    $transition: ($state_aregex_lookahead_prearmed -> $state_aregex_rate_throttled) on "cpu_pressure_detected"
+    $transition: ($state_aregex_lookahead_prearmed -> $state_aregex_async_matching) on "tokens_available"
+    $transition: ($state_aregex_rate_throttled -> $state_aregex_async_matching) on "tokens_replenished"
+    $transition: ($state_aregex_async_matching -> $state_aregex_near_miss_reused) on "alternation_diverged"
+    $transition: ($state_aregex_near_miss_reused -> $state_aregex_async_matching) on "adjacent_state_reused"
+    $transition: ($state_aregex_async_matching -> $state_aregex_catastrophic_redos_fault) on "backtrack_threshold_tripped"
+    $transition: ($state_aregex_catastrophic_redos_fault -> $state_aregex_sync_pikevm_fallback) on "engage_sync_pikevm"
+    $transition: ($state_aregex_sync_pikevm_fallback -> $state_aregex_idle) on "linear_match_completed"
+}
+```

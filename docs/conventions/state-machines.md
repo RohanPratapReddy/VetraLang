@@ -1,6 +1,6 @@
 # STATE MACHINES AND CONTINUOUS DYNAMIC SYSTEMS SPECIFICATION
 
-- **NOTE**: This specification defines the syntax, operational semantics, transition matrices, continuous integration methods, and concurrency models for all 11 state machine models supported by Vetra.
+- **NOTE**: This specification defines the syntax, operational semantics, transition matrices, continuous integration methods, and concurrency models for all 11 state machine models supported by Vetra. For saving, loading, and transferring live `$stmac` FSMs (`.vsm`), see [`std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md).
 - **CRITICAL INVARIANT**: Across ALL 11 models, **every individual state MUST strictly be defined as an individual `$struct`**. There are no untyped or anonymous states.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
@@ -773,5 +773,111 @@ $pl: ($name <- "stmac_event_dispatch_pipeline"; $threading <- SISE; $pipelining 
     $stage: "EX"  <- $nano_routine:"evaluate_transition_guard"() |> $latch[EX_MEM];
     $stage: "MEM" <- $micro_routine:"run_exit_entry_actions"()   |> $latch[MEM_WB];
     $stage: "WB"  <- $nano_routine:"commit_active_state_tag"();
+}
+```
+
+---
+
+# 8. TENSOR GRAPH LOWERING & EINSTEIN CONTRACTION STATE MACHINES
+
+The [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`) models tensor computational graph capture, kernel fusion, zero-memory `$diagconv` virtual views, and `$einsum` contraction paths using formal `$stmac` state machines where **every state is strictly declared as an individual `$struct: $state_*`** (`E4001`):
+
+```vetra
+$struct: $state_tg_captured      { u64 graph_id; u32 op_count; }
+$struct: $state_tg_fusing        { u32 fused_clusters; bool has_matmul; }
+$struct: $state_tg_einsum_plan   { str equation; u64 flop_estimate; }
+$struct: $state_tg_diag_strided  { u64 tensor_id; usize added_rank; }
+$struct: $state_tg_dispatched    { u64 stream_id; u64 tc_coord; }
+$struct: $state_tg_reclaimed     { u64 freed_bytes; u64 got_epoch; }
+
+$stmac: ($name <- "tensor_graph_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_tg_captured;
+
+    $transition: ($from <- &$state_tg_captured, $to <- &$state_tg_fusing, $guard <- (ast_ready == true)) {
+        $current_state <- &$state_tg_fusing;
+    }
+    $transition: ($from <- &$state_tg_fusing, $to <- &$state_tg_diag_strided, $guard <- (has_diagconv == true)) {
+        $current_state <- &$state_tg_diag_strided;
+    }
+    $transition: ($from <- &$state_tg_fusing, $to <- &$state_tg_einsum_plan, $guard <- (has_einsum == true)) {
+        $current_state <- &$state_tg_einsum_plan;
+    }
+    $transition: ($from <- &$state_tg_fusing, $to <- &$state_tg_dispatched, $guard <- (kernels_fused == true)) {
+        $current_state <- &$state_tg_dispatched;
+    }
+    $transition: ($from <- &$state_tg_diag_strided, $to <- &$state_tg_dispatched, $guard <- (strides_bound == true)) {
+        $current_state <- &$state_tg_dispatched;
+    }
+    $transition: ($from <- &$state_tg_einsum_plan, $to <- &$state_tg_dispatched, $guard <- (contraction_tree_built == true)) {
+        $current_state <- &$state_tg_dispatched;
+    }
+    $transition: ($from <- &$state_tg_dispatched, $to <- &$state_tg_reclaimed, $guard <- (execution_complete == true)) {
+        $current_state <- &$state_tg_reclaimed;
+    }
+}
+```
+
+
+
+---
+
+# 9. POLYNOMIAL FACTORIZATION & SPECTRAL MATRIX SOLVER STATE MACHINES (`$stmac`)
+
+To maintain the fundamental state-machine struct invariant (`E4001`), the iterative decomposition and polynomial solving pipelines ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) define every lifecycle phase as an individual `$struct: $state_*`:
+
+```vetra
+// Explicit Structs for Each Individual Solver State (E4001 compliance)
+$struct: $state_solver_init {
+    $field: problem_dim: u32,
+    $field: tolerance: f64
+}
+
+$struct: $state_solver_triangularizing {
+    $field: householder_reflector_step: u32,
+    $field: norm_subdiag: f64
+}
+
+$struct: $state_solver_qr_sweeping {
+    $field: current_sweep: u32,
+    $field: wilkinson_shift: f64
+}
+
+$struct: $state_solver_companion_extracted {
+    $field: polynomial_degree: u32,
+    $field: trace_companion: f64
+}
+
+$struct: $state_solver_converged {
+    $field: total_iterations: u32,
+    $field: residual_error: f64
+}
+
+$struct: $state_solver_faulted {
+    $field: error_code: u32, // E9104 (ERR_MAT_SINGULAR) or E9108 (ERR_POLY_ZERO_DIVISOR)
+    $field: failure_reason: str
+}
+
+// Formal State Machine Orchestrating the Spectral / Polynomial Pipeline
+$stmac: ($name <- "spectral_polynomial_solver_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_solver_init;
+
+    $transition: ($from <- &$state_solver_init, $to <- &$state_solver_triangularizing, $guard <- (is_matrix == true)) {
+        $current_state <- &$state_solver_triangularizing;
+    }
+    $transition: ($from <- &$state_solver_init, $to <- &$state_solver_companion_extracted, $guard <- (is_polynomial == true)) {
+        $current_state <- &$state_solver_companion_extracted;
+    }
+    $transition: ($from <- &$state_solver_companion_extracted, $to <- &$state_solver_triangularizing, $guard <- (companion_matrix_built == true)) {
+        $current_state <- &$state_solver_triangularizing;
+    }
+    $transition: ($from <- &$state_solver_triangularizing, $to <- &$state_solver_qr_sweeping, $guard <- (hessenberg_form_ready == true)) {
+        $current_state <- &$state_solver_qr_sweeping;
+    }
+    $transition: ($from <- &$state_solver_qr_sweeping, $to <- &$state_solver_converged, $guard <- (residual < tolerance)) {
+        $current_state <- &$state_solver_converged;
+    }
+    $transition: ($from <- &$state_solver_qr_sweeping, $to <- &$state_solver_faulted, $guard <- (max_iterations_exceeded == true)) {
+        $current_state <- &$state_solver_faulted;
+    }
 }
 ```

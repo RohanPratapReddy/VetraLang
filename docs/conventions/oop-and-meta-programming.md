@@ -326,3 +326,94 @@ $fn:"inspect_sensor"(const &SensorDevice dev) -> void {
 ```
 - **Null Dereference Guard**: Calling `$typeid(*null_poly_ptr)` checks for null before loading `vtable[-1]` and throws `BadTypeId` cleanly rather than crashing with undefined behavior.
 
+---
+
+# 10. TENSOR OPERATOR OVERLOADING ON CLASSES & STRUCTS
+
+Custom mathematical objects, physical state representations, and domain-specific tensors can overload native linear algebra operators through the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+| Overloaded Operator | Syntax Form | Method Signature in `$cls` / `$struct` | Semantic Role |
+| :--- | :--- | :--- | :--- |
+| **Matrix Multiplication** | `a @ b` or `$matmul(a, b)` | `$operator: "@"($ref self, &Rhs other) -> Output` | 2D matrix multiplication or batched trailing GEMM. |
+| **Elementwise Multiplication** | `a @* b` or `$elemul(a, b)` | `$operator: "@*"($ref self, &Rhs other) -> Output` | Elementwise Hadamard product with broadcasting. |
+| **Tensor Product** | `a @@ b` or `$tprod(a, b)` | `$operator: "@@"($ref self, &Rhs other) -> Output` | Kronecker outer product expanding rank. |
+| **Dot Product / Contraction** | `a *@ b` or `$dotprod(a, b)` | `$operator: "*@"($ref self, &Rhs other) -> Output` | Inner product, Frobenius contraction, or vector dot. |
+
+```vetra
+$cls: ($name <- "CustomMatrix") {
+    $attr: rows: usize;
+    $attr: cols: usize;
+    $attr: buffer: Arr[float32:1024];
+
+    # Overloading matrix multiplication @
+    $operator: "@"($ref self, const &CustomMatrix other) -> CustomMatrix {
+        ret TensorEngine::dispatch_matmul(self, other);
+    }
+
+    # Overloading elementwise Hadamard product @*
+    $operator: "@*"($ref self, const &CustomMatrix other) -> CustomMatrix {
+        ret TensorEngine::dispatch_elemul(self, other);
+    }
+
+    # Overloading tensor / Kronecker product @@
+    $operator: "@@"($ref self, const &CustomMatrix other) -> CustomMatrix {
+        ret TensorEngine::dispatch_tprod(self, other);
+    }
+
+    # Overloading inner Frobenius product *@
+    $operator: "*@"($ref self, const &CustomMatrix other) -> float32 {
+        ret TensorEngine::dispatch_dotprod(self, other);
+    }
+}
+```
+
+
+
+
+---
+
+# 11. ALGEBRAIC TRAITS & METAPROGRAMMING FOR `$vec`, `$mat`, `$tensor`, `$poly`
+
+Vetra's type system provides algebraic traits and compile-time reflection for first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+```vetra
+# Defining the LinearSpace Trait
+$trait: LinearSpace<T> {
+    $fn: "zero"() -> Self;
+    $operator: "+"($ref self, &Self other) -> Self;
+    $operator: "-"($ref self, &Self other) -> Self;
+    $operator: "*"($ref self, T scalar) -> Self;
+}
+
+# Defining InnerProductSpace Trait
+$trait: InnerProductSpace<T>: LinearSpace<T> {
+    $operator: "*@"($ref self, &Self other) -> T; # Inner / Dot product
+    $fn: "norm"($ref self) -> T {
+        $return: (*@ self).sqrt();
+    }
+}
+
+# Defining CrossProductSpace Trait for 3D/7D Vectors
+$trait: CrossProductSpace {
+    $operator: "%*"($ref self, &Self other) -> Self; # Cross product
+}
+
+# Custom Quaternion Struct Overloading Linear Algebra Primitives
+$struct: Quaternion {
+    $field: w: f64,
+    $field: v: $vec<f64, 3>
+}
+
+$impl: Quaternion {
+    $fn: "new"(f64 w, $vec<f64, 3> v) -> Quaternion {
+        $return: Quaternion { w: w, v: v }
+    }
+
+    # Quaternion multiplication using vector dot and cross products
+    $operator: "*"($ref self, &Quaternion q2) -> Quaternion {
+        $var: scalar_part <- self.w * q2.w - (self.v *@ q2.v)
+        $var: vector_part <- (q2.v * self.w) + (self.v * q2.w) + (self.v %* q2.v)
+        $return: Quaternion::new(scalar_part, vector_part)
+    }
+}
+```

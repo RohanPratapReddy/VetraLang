@@ -211,3 +211,108 @@ $fn:"accept_loop"($socket listener, string worker_pool_name) {
 }
 ```
 
+
+
+---
+
+# 6. DISTRIBUTED ASYNCHRONOUS CONSENSUS, RING-0 `__pipeline__` REPLICATION, PREDICTIVE RPC STAGING & PARTITION FALLBACK
+
+The Vetra Distributed & Consensus Engine coordinates multi-node clusters, distributed shared memory, and consensus protocols through an entirely asynchronous runtime model ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Distributed Architecture
+- **Non-Blocking RPC & Gossip**: Remote procedure calls, consensus heartbeats, and vector clock synchronizations execute as non-blocking asynchronous message exchanges without thread blocking.
+- **Immediate Async Future Handles**: Cluster nodes initiate multi-node broadcasts and receive async promise handles instantly while state replication proceeds over high-speed networks.
+
+## 2. Ring-0 `__pipeline__` Cluster Waitlist Coordination
+- During massive distributed transaction spikes, pending state machine replication proposals are queued in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` sits strictly in the Ring-0 supervisor domain, distinct from physical network adapters and distinct from userland `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as predecessor log terms achieve distributed quorum.
+
+## 3. Asynchronous Multi-Step Lookahead Consensus Staging (`$spec_predict`)
+- Anticipates consensus transitions $K$ steps in advance:
+  - **Quorum Log Pre-Staging**: Predictively pre-allocates consensus log entries into free-only `$vmem.$tier0_cache` before remote voter ACKs arrive.
+  - **Network Socket Pre-Arming**: Pre-warms RDMA queue pairs and TLS handshakes to destination follower nodes.
+  - **Zero-Loss Near-Miss Locality Retention**: If a leader election or term change occurs, pre-allocated log slots are immediately repurposed for candidate term evaluations with zero re-allocation penalty.
+
+## 4. Self-Sustaining Distributed Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter senses cross-node RTT jitter, network packet drops, and receiver ring occupancies.
+- It dynamically meters distributed transaction proposals using non-blocking token buckets, avoiding broadcast storms and cluster thrashing.
+
+## 5. Network Priority Giveaway to Host Hypervisors & Cloud Daemons
+- Vetra distributed scheduling strictly ensures that cluster communication **never chokes host cloud hypervisors, VM management agents, or external node services**:
+- Senses host system network load and cooperatively throttles background gossip and log compaction whenever host node pressure spikes.
+
+## 6. Catastrophic Cluster Split-Brain / Partition Recovery & Synchronous Fallback
+- If a catastrophic network partition, dual-leader split-brain, or cluster quorum loss occurs:
+  1. The Distributed Engine catches the anomaly and freezes asynchronous replication queues.
+  2. Degrades to a **deterministic synchronous quorum fallback mode**: pauses asynchronous writes, transitions nodes to read-only lock-step consensus, and verifies term monotonically.
+  3. Re-establishes a single authoritative leader in lock-step mode, reconciles split logs cleanly, and safely restores normal asynchronous cluster throughput.
+
+## 7. Formal Asynchronous Distributed State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Distributed State Machine Phase (E4001 compliance)
+$struct: $state_adist_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_adist_waitlisted {
+    $field: proposal_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_adist_lookahead_prestaged {
+    $field: proposal_id: u64,
+    $field: prestaged_log_slots: u32
+}
+
+$struct: $state_adist_rate_throttled {
+    $field: rtt_jitter_ns: u64,
+    $field: tokens_remaining: u32
+}
+
+$struct: $state_adist_async_replicating {
+    $field: proposal_id: u64,
+    $field: acks_received: u32
+}
+
+$struct: $state_adist_near_miss_reused {
+    $field: proposal_id: u64,
+    $field: reused_log_bytes: u64
+}
+
+$struct: $state_adist_catastrophic_partition_fault {
+    $field: error_code: u32,
+    $field: missing_voters_mask: u64
+}
+
+$struct: $state_adist_sync_quorum_fallback {
+    $field: reconciled_term: u64,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncDistributedClusterFSM {
+    $states: [
+        $state_adist_idle,
+        $state_adist_waitlisted,
+        $state_adist_lookahead_prestaged,
+        $state_adist_rate_throttled,
+        $state_adist_async_replicating,
+        $state_adist_near_miss_reused,
+        $state_adist_catastrophic_partition_fault,
+        $state_adist_sync_quorum_fallback
+    ]
+
+    $transition: ($state_adist_idle -> $state_adist_waitlisted) on "transaction_surge"
+    $transition: ($state_adist_waitlisted -> $state_adist_lookahead_prestaged) on "lookahead_prestage"
+    $transition: ($state_adist_lookahead_prestaged -> $state_adist_rate_throttled) on "rtt_spike_detected"
+    $transition: ($state_adist_lookahead_prestaged -> $state_adist_async_replicating) on "tokens_available"
+    $transition: ($state_adist_rate_throttled -> $state_adist_async_replicating) on "network_cleared"
+    $transition: ($state_adist_async_replicating -> $state_adist_near_miss_reused) on "term_change_diverged"
+    $transition: ($state_adist_near_miss_reused -> $state_adist_async_replicating) on "candidate_reused"
+    $transition: ($state_adist_async_replicating -> $state_adist_catastrophic_partition_fault) on "quorum_lost"
+    $transition: ($state_adist_catastrophic_partition_fault -> $state_adist_sync_quorum_fallback) on "engage_sync_quorum_recovery"
+    $transition: ($state_adist_sync_quorum_fallback -> $state_adist_idle) on "quorum_restored_clean"
+}
+```

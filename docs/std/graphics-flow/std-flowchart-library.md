@@ -1,6 +1,6 @@
 # STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
 
-- **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](../../engines/flowchart-parser-engine.md) (`flowchart-parser-engine.md`).
+- **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](../../engines/flowchart-parser-engine.md) (`flowchart-parser-engine.md`). For saving, loading, and transferring compiled `$pl` / `$ppl` / `$flowchart` pipelines (`.vpl`), see [`std-model-format-and-serialization-library.md`](../ml-dl/std-model-format-and-serialization-library.md).
 - **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate), **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers, AND **(3) Differentiable Parametric Model Flowcharts (`$std::flowchart::parampipeline`, `FlowchartMode::ParamPipeline`)** lowered into runnable **`$ppl` / `$parampipeline`** containers for LLMs, Transformers, Mixture-of-Experts (`MoE`), and Pipeline-Parallel training, automatically **forcing all non-parametric containers inside `$ppl` to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`) so no gradients are ever cut off.
 - **NOTE**: Includes **100% Mermaid Flowchart parity** (all classic shapes, all v11 `@{ shape: ... }` shapes, links, subgraphs, `&` chains, styling, click handlers, markdown strings, `dagre`/`elk` configs) via isolated `$mermaid` / `.mmd` ingestion, PLUS **strictly collision-free native inline flowchart operators** (`->>`, `-.->>`, `=>>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++`, `-:[label]->>`, `-?[guard]->>`, `-@[switch:variant]->>`, `-!>[Handler]->>`) that never collide with existing assignment (`->`, `-->`, `<-`), pointer (`<==>`), pipe (`|>`, `||>`), bitwise (`&`, `|`), prefix diff (`---`), spawn (`~>`), mutation (`@`), or modulo (`%`) syntax.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
@@ -38,6 +38,7 @@
 | **`$std::flowchart::exec`** | Direct flowchart VM / step-by-step trace recorder, dry-run simulator, deterministic replay, `--dump-pipeline-graph` | `$routine` / Debug Trace Buffer |
 | **`$std::flowchart::render`** | Exporters & visualizers: `to_mermaid()`, `to_dot()`, `to_svg()`, `to_json_ir()`, `to_ansi_ascii()` (live heatmaps) | String / Buffered Output |
 | **`$std::flowchart::attach`** | `$@` decorator integration (`$@ flowchart_program`, `$@ flowchart_topology`, `$@ switchable_route`) via `$std::decorators` | Compile-Time AST Hook |
+| **`$std::flowchart::hooks`** | Dynamic runtime flowchart hooks (`FlowchartHookPoint`, `FlowchartHookBridge`, node/edge/guard/cycle/switch/fork-join/`$ppl` VJP & Sugiyama render hooks) via `$std::hooks` | `RemovableHandle` / `fastpath_bypass` |
 | **`$std::flowchart::simple`** | Zero-boilerplate simple flowcharts (`$flow_simple`, `quick_flow`), display-only docs & `BoxStyle` / `display()` helpers | Stack / Zero-$rob Lightweight |
 
 ## 2. `$default` Standard Library Ingestion & `$pipeline` Dependency Binding
@@ -1008,3 +1009,81 @@ $ppl: "hybrid_gbdt_transformer_moe" <- $flowchart($preg[float32] x_emb, &$static
     } ->> $ret((fused, loss));
 };
 ```
+
+---
+
+# 10. FLOWCHART, SWITCH-TOPOLOGY & `$ppl` RUNTIME HOOKS (`$std::hooks`)
+
+`$std::flowchart::hooks` integrates [`std-hooks-library.md`](../core/std-hooks-library.md) (`$std::hooks`) directly into every flowchart node, edge, guard, cycle, `$switch_group` variant, parallel `++>>` / `>>++` fork-join, differentiable `$ppl` VJP stage, and Mermaid/Sugiyama render pass—providing dynamic `RemovableHandle` & RAII `HookGuard` interception with zero-overhead `fastpath_bypass` when no hooks are armed.
+
+## 1. Complete Flowchart Hook Point Taxonomy
+
+| Category | Hook Registration API | Trigger & Interception Semantics |
+| :--- | :--- | :--- |
+| **Node & Subgraph** | `register_node_pre_hook`, `register_node_post_hook`, `register_node_error_hook`, `register_subgraph_enter_hook`, `register_subgraph_exit_hook` | Fires before/after `@node` execution, on `-!>[Err]->>` error edges, or on subgraph entry/exit; may inspect or transform port payloads. |
+| **Edge, Guard & Cycle** | `register_edge_transfer_hook`, `register_guard_eval_hook`, `register_cycle_iter_hook`, `register_jump_unwind_hook` | Fires on `->>` / `-.->>` / `=>>` edge handoffs, `-?[guard]->>` predicate evaluation, `<<-` loop iterations (`$max_iters` telemetry), and `$jump(@label)` RAII `$defer` unwinds. |
+| **Switchable Topology & RCU** | `register_switch_variant_hook`, `register_canary_route_hook`, `register_mirror_tap_hook`, `register_circuit_breaker_trip_hook` | Fires on `$switch_group` `$variant` selection, A/B canary weight shifts, `$mirror` shadow taps, circuit-breaker trips, and lock-free RCU epoch swaps. |
+| **Parallel Fork/Join & `$ppl` VJP** | `register_fork_scatter_hook`, `register_join_gather_hook`, `register_ppl_vjp_stage_hook`, `SavedTensorsHooksGuard` | Fires on `++>>` scatter, `>>++` gather, `$ppl` backward VJP stage rematerialization, and `$vmem` `FP8`/`INT8` saved-tensor compression across flowchart stages. |
+| **Parser, Layout & Render** | `register_mermaid_parse_hook`, `register_sugiyama_layout_hook`, `register_render_emit_hook` | Fires during `.mmd` / `$mermaid` ingestion, Sugiyama/Dagre/ELK coordinate solving, and `.svg` / `.dot` / ANSI box-art emission. |
+
+```vetra
+$struct: FlowchartHookPoint {
+    str kind; # "OnNodePre" | "OnNodePost" | "OnNodeError" | "OnSubgraphEnter" | "OnSubgraphExit" | "OnEdgeTransfer" | "OnGuardEval" | "OnCycleIter" | "OnJumpUnwind" | "OnSwitchVariant" | "OnCanaryRoute" | "OnMirrorTap" | "OnCircuitBreakerTrip" | "OnForkScatter" | "OnJoinGather" | "OnPplVjpStage" | "OnMermaidParse" | "OnSugiyamaLayout" | "OnRenderEmit"
+}
+
+$struct: FlowchartHookContext {
+    u64 hook_id;
+    str graph_name;
+    str node_or_edge_id;
+    u64 tc_coord;
+    u64 rcu_epoch;
+    u32 cycle_iter;
+    str active_variant;
+}
+
+$cls: "FlowchartHookBridge" {
+    $field: HookGuard guard;
+
+    $mtd: "new"() -> FlowchartHookBridge;
+    $mtd: "register_node_pre_hook"($mut self, str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_node_post_hook"($mut self, str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_node_error_hook"($mut self, str graph_name, str node_id, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_subgraph_enter_hook"($mut self, str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_subgraph_exit_hook"($mut self, str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_edge_transfer_hook"($mut self, str graph_name, str edge_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_guard_eval_hook"($mut self, str graph_name, str edge_id, Fn[void(&FlowchartHookContext, bool)] hook) -> RemovableHandle;
+    $mtd: "register_cycle_iter_hook"($mut self, str graph_name, str cycle_id, Fn[bool(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_jump_unwind_hook"($mut self, str graph_name, str label_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_switch_variant_hook"($mut self, str switch_group, Fn[void(&FlowchartHookContext, str, u64)] hook) -> RemovableHandle;
+    $mtd: "register_canary_route_hook"($mut self, str switch_group, Fn[void(&FlowchartHookContext, str, float64)] hook) -> RemovableHandle;
+    $mtd: "register_mirror_tap_hook"($mut self, str switch_group, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_circuit_breaker_trip_hook"($mut self, str switch_group, Fn[void(&FlowchartHookContext, str)] hook) -> RemovableHandle;
+    $mtd: "register_fork_scatter_hook"($mut self, str graph_name, str fork_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_join_gather_hook"($mut self, str graph_name, str join_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_ppl_vjp_stage_hook"($mut self, str ppl_name, str stage_id, Fn[void(&FlowchartHookContext, &$preg[Any])] hook) -> RemovableHandle;
+    $mtd: "register_mermaid_parse_hook"($mut self, Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
+    $mtd: "register_sugiyama_layout_hook"($mut self, Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
+    $mtd: "register_render_emit_hook"($mut self, Fn[Option[str](&FlowchartHookContext, str)] hook) -> RemovableHandle;
+}
+```
+
+## 2. Worked Example — Attaching Hooks to a Switchable `$flowchart` & `$ppl` MoE Graph
+
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.hooks" get { "HookGuard", "RemovableHandle", "SavedTensorsHooksGuard" }
+
+$var: FlowchartHookBridge fc_hooks <- FlowchartHookBridge::new();
+
+# 1. Trace MoE scatter/gather & switch-variant RCU swaps without editing the flowchart body
+$var: RemovableHandle h_fork <- fc_hooks.register_fork_scatter_hook("hybrid_gbdt_transformer_moe", "moe_gate", ($ref ctx, u32 fanout) => {
+    # Record active expert fanout at current $tc coordinate
+});
+$var: RemovableHandle h_vjp <- fc_hooks.register_ppl_vjp_stage_hook("hybrid_gbdt_transformer_moe", "gqa_stage", ($ref ctx, $ref grad_reg) => {
+    # Audit GQA backward gradient norm inside $ppl
+});
+$var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_router", ($ref ctx, str variant_name, u64 epoch) => {
+    # Log lock-free RCU epoch variant swap
+});
+```
+

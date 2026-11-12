@@ -484,6 +484,21 @@ Forces 64-byte cache-line alignment (`@align(64)`) per element so concurrent hyp
 
 ## 5. Accelerator & Polyglot Tensor Containers (`Mat4x4`, `Tensor`, `$dlpack_ptr`)
 Zero-copy GPU/AI tensor exchange across `$vmem.$tier1_vram` and foreign runtimes via `$to_dlpack` / `$dlpack_ptr`, `$py_tensor`, and `$torch_nn`.
+All tensor containers interoperate natively with the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+- **Matrix Multiplication**: `C <- A @ B` or `$matmul(A, B)` on matrices and trailing 2 dimensions of $N$-D tensors.
+- **Elementwise Multiplication**: `H <- A @* B` or `A * B` or `$elemul(A, B)` with automatic dimension broadcasting.
+- **Tensor Product**: `K <- A @@ B` or `$tprod(A, B)` or `$tensorproduct(A, B)` Kronecker rank expansion.
+- **Dot Product & Contraction**: `d <- u *@ v` or `$dotprod(u, v)` or `$dotproduct(u, v)`.
+- **Eigensolvers**: `$eigval(A)` eigenvalues and `$eigvec(A)` eigenvectors.
+- **Virtual Zero-Memory Diagonal Conversion**: `$diagconv(v)` produces higher-dimensional diagonal views with zero physical memory allocation ($\Delta \text{Bytes} = 0$).
+- **Einstein Summation**: `$einsum("bij,bjk->bik", A, B)` parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`) and executed through fused micro-kernels.
+
+## 6. First-Class Mathematical Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
+The language core directly defines four algebraic containers detailed in [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md):
+- **Vector Container (`$vec<T, N>` / `$vec<T>`)**: Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot product `*@`, cross product `%*`, dyadic outer product `@@`, Hadamard `@*`, Euclidean/Frobenius norms, and prefix scans `+++`.
+- **Matrix Container (`$mat<T, R, C>` / `$mat<T>`)**: Rank-2 algebraic matrix with strided layout; supports matrix multiplication `@`, Hadamard `@*`, Frobenius inner product `*@`, Kronecker `@@`, matrix power `**`, matrix exponential `$expm`, and eigensolvers `$eigval`/`$eigvec`.
+- **Tensor Container (`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`)**: Rank-$N$ tensor supporting zero-copy strided views, batch `@`, broadcasting `@*`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
+- **Polynomial Container (`$poly<T, Deg>` / `$poly<T>`)**: Dual-basis algebraic polynomial container backed by coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots` via companion matrix `$companion`, and matrix functional calculus $P(A)$.
 
 ---
 

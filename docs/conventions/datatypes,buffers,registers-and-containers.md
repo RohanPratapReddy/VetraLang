@@ -469,6 +469,27 @@ cumulative_sum = +++ values;         # returns [10, 30, 60, 100]
 cumulative_diff = --- values;        # returns [10, -10, -40, -80]
 ```
 
+## 4. Tensor Algebra, Operators & Zero-Memory Diagonal Conversion ($diagconv, $einsum)
+
+Tensors and multi-dimensional arrays interact directly with the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+- **Matrix Multiplication**: `C <- A @ B` or `$matmul(A, B)` (evaluated on trailing 2 dimensions of $N$-D tensors).
+- **Elementwise Multiplication**: `H <- A @* B` or `A * B` or `$elemul(A, B)` (multidimensional broadcasting).
+- **Tensor Product**: `K <- A @@ B` or `$tprod(A, B)` or `$tensorproduct(A, B)` (Kronecker rank sum $\operatorname{rank}(A) + \operatorname{rank}(B)$).
+- **Dot Product & Contraction**: `d <- u *@ v` or `$dotprod(u, v)` or `$dotproduct(u, v)`.
+- **Eigensolvers**: `$eigval(A)` and `$eigvec(A)` for square matrix spectral decomposition.
+- **Virtual Zero-Memory Diagonal Tensors (`$diagconv`)**:
+  - Converts an $n$-D tensor $\mathbf{X}$ to an $(n+k)$-D diagonal tensor without allocating additional backing storage ($\Delta \text{Bytes} = 0$).
+  - Implemented via the Tensor Engine's virtual strided view mapping: diagonal offsets map directly to the source buffer while off-diagonal elements evaluate branchlessly to zero in hardware.
+- **Einstein Summation (`$einsum`)**:
+  - Arbitrary index contractions parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`), such as `$einsum("bij,bjk->bik", A, B)`.
+
+## 5. First-Class Mathematical Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
+The language core defines native mathematical container types ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+- **`$vec<T, N>` / `$vec<T>`**: Contiguous SIMD-aligned buffer; maps directly to hardware vector registers (AVX-512/NEON/SVE2); supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, and prefix scans `+++`.
+- **`$mat<T, R, C>` / `$mat<T>`**: 2D strided array; supports row-major standard and column-major BLAS views; hardware tile acceleration on AMX/Tensor Cores; supports matrix product `@`, Hadamard `@*`, Frobenius inner `*@`, and decompositions.
+- **`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`**: Generalized $N$-D tensor with strided views, broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
+- **`$poly<T, Deg>` / `$poly<T>`**: Dual-basis polynomial container backed by coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots`, and matrix functional calculus $P(A)$.
+
 ---
 
 # 7. HIGH-LEVEL DATA CONTAINERS

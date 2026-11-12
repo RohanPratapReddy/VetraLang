@@ -112,25 +112,30 @@ $cls: "PolynomialCountSketch" { $mtd: "new"(float64 gamma <- 1.0, u32 degree <- 
 # 3. NEIGHBORS, NAIVE BAYES, LDA/QDA, GAUSSIAN PROCESSES & CROSS-DECOMPOSITION
 
 ```vetra
-# 1. Nearest Neighbors ($std::ml::neighbors — backed by KDTree, BallTree & KernelDensityKernel)
+# 1. Nearest Neighbors ($std::ml::neighbors — backed by $tree[SpatialNeighborLeaf] KDTree/BallTree & $graph[NeighborEdge] StaticCsrGraph)
+$struct: SpatialNeighborLeaf { $var: point_indices: $arr[usize]; $var: centroid: $arr[float64]; $var: radius: float64; }
+$struct: NeighborEdge { $var: distance: float64; }
+$struct: KernelEdge { $var: similarity: float64; }
+
 $cls: "NearestNeighbors" {
+    $field: $tree[SpatialNeighborLeaf] spatial_tree_; $field: $graph[NeighborEdge] knn_graph_;
     $mtd: "new"(u32 n_neighbors <- 5u, float64 radius <- 1.0, str algorithm <- "auto", str metric <- "minkowski", u32 p <- 2u) -> NearestNeighbors;
     $mtd: "fit"($self_mut, &Mat[float64] X) -> NearestNeighbors;
     $mtd: "kneighbors"($self_ref, Option[&Mat[float64]] X <- None, Option[u32] n_neighbors <- None, bool return_distance <- true) -> (Mat[float64] dist, Mat[usize] indices);
     $mtd: "radius_neighbors"($self_ref, Option[&Mat[float64]] X <- None, Option[float64] radius <- None) -> ($arr[$arr[float64]] dist, $arr[$arr[usize]] indices);
-    $mtd: "kneighbors_graph"($self_ref, Option[&Mat[float64]] X <- None, str mode <- "connectivity") -> SparseMat[float64];
+    $mtd: "kneighbors_graph"($self_ref, Option[&Mat[float64]] X <- None, str mode <- "connectivity") -> $graph[NeighborEdge];
 }
 
-$cls: "KNeighborsClassifier" { $mtd: "new"(u32 n_neighbors <- 5u, str weights <- "uniform", str metric <- "minkowski") -> KNeighborsClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> KNeighborsClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "KNeighborsRegressor" { $mtd: "new"(u32 n_neighbors <- 5u, str weights <- "uniform", str metric <- "minkowski") -> KNeighborsRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> KNeighborsRegressor; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64]; }
-$cls: "RadiusNeighborsClassifier" { $mtd: "new"(float64 radius <- 1.0, str weights <- "uniform") -> RadiusNeighborsClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> RadiusNeighborsClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
-$cls: "RadiusNeighborsRegressor" { $mtd: "new"(float64 radius <- 1.0, str weights <- "uniform") -> RadiusNeighborsRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> RadiusNeighborsRegressor; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64]; }
-$cls: "KNeighborsTransformer" { $mtd: "new"(str mode <- "distance", u32 n_neighbors <- 5u) -> KNeighborsTransformer; $mtd: "fit"($self_mut, &Mat[float64] X) -> KNeighborsTransformer; $mtd: "transform"($self_ref, &Mat[float64] X) -> SparseMat[float64]; }
-$cls: "RadiusNeighborsTransformer" { $mtd: "new"(str mode <- "distance", float64 radius <- 1.0) -> RadiusNeighborsTransformer; $mtd: "fit"($self_mut, &Mat[float64] X) -> RadiusNeighborsTransformer; $mtd: "transform"($self_ref, &Mat[float64] X) -> SparseMat[float64]; }
-$cls: "LocalOutlierFactor" { $field: $arr[float64] negative_outlier_factor_; $mtd: "new"(u32 n_neighbors <- 20u, str contamination <- "auto", bool novelty <- false) -> LocalOutlierFactor; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; $mtd: "score_samples"($self_ref, &Mat[float64] X) -> $arr[float64]; }
+$cls: "KNeighborsClassifier" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $mtd: "new"(u32 n_neighbors <- 5u, str weights <- "uniform", str metric <- "minkowski") -> KNeighborsClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> KNeighborsClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Mat[float64]; }
+$cls: "KNeighborsRegressor" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $mtd: "new"(u32 n_neighbors <- 5u, str weights <- "uniform", str metric <- "minkowski") -> KNeighborsRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> KNeighborsRegressor; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64]; }
+$cls: "RadiusNeighborsClassifier" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $mtd: "new"(float64 radius <- 1.0, str weights <- "uniform") -> RadiusNeighborsClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> RadiusNeighborsClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
+$cls: "RadiusNeighborsRegressor" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $mtd: "new"(float64 radius <- 1.0, str weights <- "uniform") -> RadiusNeighborsRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> RadiusNeighborsRegressor; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64]; }
+$cls: "KNeighborsTransformer" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $field: $graph[NeighborEdge] knn_graph_; $mtd: "new"(str mode <- "distance", u32 n_neighbors <- 5u) -> KNeighborsTransformer; $mtd: "fit"($self_mut, &Mat[float64] X) -> KNeighborsTransformer; $mtd: "transform"($self_ref, &Mat[float64] X) -> SparseMat[float64]; }
+$cls: "RadiusNeighborsTransformer" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $field: $graph[NeighborEdge] knn_graph_; $mtd: "new"(str mode <- "distance", float64 radius <- 1.0) -> RadiusNeighborsTransformer; $mtd: "fit"($self_mut, &Mat[float64] X) -> RadiusNeighborsTransformer; $mtd: "transform"($self_ref, &Mat[float64] X) -> SparseMat[float64]; }
+$cls: "LocalOutlierFactor" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $field: $arr[float64] negative_outlier_factor_; $mtd: "new"(u32 n_neighbors <- 20u, str contamination <- "auto", bool novelty <- false) -> LocalOutlierFactor; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; $mtd: "score_samples"($self_ref, &Mat[float64] X) -> $arr[float64]; }
 $cls: "NeighborhoodComponentsAnalysis" { $field: Mat[float64] components_; $mtd: "new"(Option[usize] n_components <- None, str init <- "auto", u32 max_iter <- 50u) -> NeighborhoodComponentsAnalysis; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> NeighborhoodComponentsAnalysis; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
 $cls: "NearestCentroid" { $field: Mat[float64] centroids_; $mtd: "new"(str metric <- "euclidean", Option[float64] shrink_threshold <- None) -> NearestCentroid; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> NearestCentroid; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
-$cls: "KernelDensity" { $mtd: "new"(float64 bandwidth <- 1.0, str algorithm <- "auto", str kernel <- "gaussian", str metric <- "euclidean") -> KernelDensity; $mtd: "fit"($self_mut, &Mat[float64] X) -> KernelDensity; $mtd: "score_samples"($self_ref, &Mat[float64] X) -> $arr[float64]; $mtd: "sample"($self_ref, usize n_samples <- 1u) -> Mat[float64]; }
+$cls: "KernelDensity" { $field: $tree[SpatialNeighborLeaf] spatial_tree_; $mtd: "new"(float64 bandwidth <- 1.0, str algorithm <- "auto", str kernel <- "gaussian", str metric <- "euclidean") -> KernelDensity; $mtd: "fit"($self_mut, &Mat[float64] X) -> KernelDensity; $mtd: "score_samples"($self_ref, &Mat[float64] X) -> $arr[float64]; $mtd: "sample"($self_ref, usize n_samples <- 1u) -> Mat[float64]; }
 
 # 2. Naive Bayes & Discriminant Analysis ($std::ml::naive_bayes, discriminant_analysis)
 $cls: "GaussianNB" { $field: Mat[float64] theta_; $field: Mat[float64] var_; $field: $arr[float64] class_prior_; $mtd: "new"(float64 var_smoothing <- 1e-9) -> GaussianNB; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> GaussianNB; $mtd: "partial_fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[i64]] classes <- None) -> GaussianNB; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Mat[float64]; }
@@ -188,7 +193,26 @@ $cls: "PLSCanonical" { $mtd: "new"(usize n_components <- 2u, str algorithm <- "n
 $cls: "PLSSVD" { $mtd: "new"(usize n_components <- 2u) -> PLSSVD; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[float64] Y) -> PLSSVD; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
 $cls: "CCA" { $mtd: "new"(usize n_components <- 2u, u32 max_iter <- 500u) -> CCA; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[float64] Y) -> CCA; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
 
+$struct: $state_sol_init          { $var: solver_kind: string; $var: tol: float64; }
+$struct: $state_sol_stepping      { $var: iter: u32; $var: dual_gap: float64; }
+$struct: $state_sol_line_search   { $var: step_size: float64; }
+$struct: $state_sol_converged     { $var: n_iter: u32; }
+$struct: $state_sol_max_iter_warn { $var: max_iter: u32; }
+
+$stmac: $IterativeSolverFSM {
+    $states: [ $state_sol_init, $state_sol_stepping, $state_sol_line_search, $state_sol_converged, $state_sol_max_iter_warn ];
+    $initial: $state_sol_init;
+    $transitions: [
+        $state_sol_init -> $state_sol_stepping,
+        $state_sol_stepping -> $state_sol_line_search,
+        $state_sol_line_search -> $state_sol_stepping,
+        $state_sol_stepping -> $state_sol_converged,
+        $state_sol_stepping -> $state_sol_max_iter_warn
+    ];
+}
+
 $export: {
+    SpatialNeighborLeaf, NeighborEdge, KernelEdge,
     LinearRegression, Ridge, RidgeCV, RidgeClassifier, RidgeClassifierCV, Lasso, LassoCV, ElasticNet, ElasticNetCV,
     Lars, LarsCV, LassoLars, LassoLarsCV, LassoLarsIC, OrthogonalMatchingPursuit, OrthogonalMatchingPursuitCV,
     MultiTaskLasso, MultiTaskLassoCV, MultiTaskElasticNet, MultiTaskElasticNetCV,
@@ -202,7 +226,8 @@ $export: {
     KNeighborsTransformer, RadiusNeighborsTransformer, LocalOutlierFactor, NeighborhoodComponentsAnalysis, NearestCentroid, KernelDensity,
     GaussianNB, MultinomialNB, ComplementNB, BernoulliNB, CategoricalNB, LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis,
     GpKernel, RBF, Matern, RationalQuadratic, ExpSineSquared, DotProduct, WhiteKernel, ConstantKernel,
-    GaussianProcessRegressor, GaussianProcessClassifier, PLSRegression, PLSCanonical, PLSSVD, CCA
+    GaussianProcessRegressor, GaussianProcessClassifier, PLSRegression, PLSCanonical, PLSSVD, CCA,
+    $IterativeSolverFSM, $state_sol_init, $state_sol_stepping, $state_sol_line_search, $state_sol_converged, $state_sol_max_iter_warn
 };
 ```
 

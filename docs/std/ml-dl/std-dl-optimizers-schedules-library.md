@@ -208,6 +208,15 @@ $cls: "R2Score"                       { $mtd: "new"(str class_aggregation <- "un
 $cls: "ConcordanceCorrelation"        { $mtd: "new"() -> ConcordanceCorrelation; }
 $cls: "Perplexity"                    { $mtd: "new"(bool from_logits <- false, Option[i64] mask_token_id <- None) -> Perplexity; }
 
+# Optimizer Runtime Hooks ($std::hooks::ml_dl parity)
+$cls: "OptimizerHookBridge" {
+    $field: bool with_kwargs;
+    $mtd: "register_step_pre_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_step_post_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_state_dict_pre_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
+    $mtd: "register_load_state_dict_post_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
+}
+
 $export: {
     Optimizer, ParamGroup, SGD, Adam, AdamW, SparseAdam, Adamax, ASGD, LBFGS, NAdam, RAdam, RMSprop, Rprop, Adadelta, Adagrad, Muon,
     AdaptiveGradClipper, SAMOptimizer, SophiaG, PerturbedSGD,
@@ -223,7 +232,8 @@ $export: {
     SensitivityAtSpecificity, SpecificityAtSensitivity, TruePositives, FalsePositives, TrueNegatives, FalseNegatives,
     IoU, BinaryIoU, MeanIoU, OneHotIoU, OneHotMeanIoU, RootMeanSquaredError, MeanAbsoluteErrorMetric, MeanAbsolutePercentageErrorMetric,
     MeanSquaredErrorMetric, MeanSquaredLogarithmicErrorMetric, LogCoshErrorMetric, MeanRelativeError, KLDivergenceMetric,
-    PoissonMetric, HingeMetric, SquaredHingeMetric, CategoricalHingeMetric, CosineSimilarityMetric, R2Score, ConcordanceCorrelation, Perplexity
+    PoissonMetric, HingeMetric, SquaredHingeMetric, CategoricalHingeMetric, CosineSimilarityMetric, R2Score, ConcordanceCorrelation, Perplexity,
+    OptimizerHookBridge
 };
 ```
 

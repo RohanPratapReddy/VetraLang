@@ -1,7 +1,7 @@
 # COMPILE-TIME TYPE TRAITS, TYPEINFO & CONCEPTS LIBRARY ($std::traits / $std::concepts)
 
 - **NOTE**: This specification defines the complete Compile-Time Metaprogramming, Reflection & Constraint Standard Library (`$std::traits` and `$std::concepts`), providing complete native equivalents for `<type_traits>`, `<typeinfo>`, and C++20 `<concepts>` (`$requires` clauses and zero-overhead `$comptime` constraint satisfaction).
-- **NOTE**: For the complete Standard Library specification covering generics/templates creation, parameter kinds, `$where`/`$requires` subsumption, specialization, variadic packs & fold expressions, `$template` AST synthesis, CRTP, `dyn Trait` dispatch, variance, and compile-time `TypeList` algorithms, see [`std-generics-and-templates-library.md`](std-generics-and-templates-library.md) (`$std::generics` / `$std::templates`).
+- **NOTE**: For the complete Standard Library specification covering generics/templates creation, parameter kinds, `$where`/`$requires` subsumption, specialization, variadic packs & fold expressions, `$template` AST synthesis, CRTP, `dyn Trait` dispatch, variance, and compile-time `TypeList` algorithms, see [`std-generics-and-templates-library.md`](std-generics-and-templates-library.md) (`$std::generics` / `$std::templates`). For `Serialize`, `Deserialize`, `Marshal`, and `ZeroCopyView` serialization traits, see [`std-serialization-and-marshal-library.md`](std-serialization-and-marshal-library.md) (`$std::serialize`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 

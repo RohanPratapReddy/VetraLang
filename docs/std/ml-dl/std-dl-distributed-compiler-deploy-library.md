@@ -195,7 +195,7 @@ $cls: "FxSubgraphRewriter" {
     $mtd: "fuse_conv_bn"(FxGraphModule gm) -> FxGraphModule;
 }
 
-# Quantization (torch.ao.quantization PTQ/QAT/PT2E using $pbuf min/max observers & $param weights)
+# Quantization (torch.ao.quantization PTQ/QAT/PT2E using $pbuf min/max observers & $param weights; for torchao, bitsandbytes, AutoAWQ, AutoGPTQ, ExLlamaV2, GGUF, PEFT/QLoRA, Optimum/Quanto, Intel Neural Compressor, NVIDIA ModelOpt & ORT Quantization, see std-quantization-compression-library.md)
 $cls: "QuantStub"                 { $mtd: "new"(Option[QConfig] qconfig <- None) -> QuantStub; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
 $cls: "DeQuantStub"               { $mtd: "new"() -> DeQuantStub; $mtd: "forward"($self_ref, TorchTensor[Any] x) -> TorchTensor[float32]; }
 $cls: "FakeQuantize"              { $field: $pbuf[float32] scale; $field: $pbuf[i32] zero_point; $mtd: "new"(i64 quant_min <- 0, i64 quant_max <- 255, str observer_kind <- "minmax") -> FakeQuantize; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
@@ -275,6 +275,15 @@ $cls: "HeteroMeshPartitioner" {
     $mtd: "enable_direct_cross_tier_fetch"($mut self, bool gpu_reads_cpu_dram <- true, bool cpu_reads_gpu_vram <- true) -> void;
 }
 
+# DDP/FSDP Communication Hooks & FX/Compiler Pass Hooks ($std::hooks)
+$cls: "DistributedCommHooks" {
+    $mtd: "register_comm_hook"($mut self, &mut DistributedDataParallel ddp, Any state, Fn[Any(Any, Any)] hook) -> RemovableHandle;
+    $mtd: "fp16_compress_hook"(Any state, Any bucket) -> Any;
+    $mtd: "bf16_compress_hook"(Any state, Any bucket) -> Any;
+    $mtd: "powerSGD_comm_hook"(Any state, Any bucket) -> Any;
+    $mtd: "register_fx_pass_hook"($mut self, str pass_name, Fn[void(&FxGraphModule)] hook) -> RemovableHandle;
+}
+
 $export: {
     ShardingStrategy, TensorPlacement, DeviceMesh, DTensorOps, DistributedDataParallel,
     FullyShardedDataParallel, ProcessGroupOps, Placement, Replicate, Shard, Partial,
@@ -288,7 +297,7 @@ $export: {
     QuantStub, DeQuantStub, FakeQuantize, MinMaxObserver, MovingAverageMinMaxObserver,
     PerChannelMinMaxObserver, HistogramObserver, PlaceholderObserver, QConfig, AoQuantization,
     OnnxExporter, SavedModelExporter, TFLiteOpt, TFLiteDelegate, TFLiteConverter, TFLiteInterpreter,
-    ElasticModelOffloadPolicy, KVCacheTierRouter, HeteroMeshPartitioner
+    ElasticModelOffloadPolicy, KVCacheTierRouter, HeteroMeshPartitioner, DistributedCommHooks
 };
 ```
 

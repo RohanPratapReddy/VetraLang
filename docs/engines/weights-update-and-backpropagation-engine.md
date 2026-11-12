@@ -449,6 +449,7 @@ Leveraging Vetra's 256-bit Unified Virtual Memory (`$vmem`, [`memory-safety.md`]
 | **E. `$tc` Traffic Controller QoS Arbitration** | Background checkpoint I/O & telemetry saturate PCIe/memory bandwidth and starve active backward GEMMs. | Pin active VJP GEMMs & `@param.chg` writes to `$tc` `$p0` (`weight: 60`, preemptive), checkpoint prefetch to `$p1`, and `$tier5_storage` (`NVMe direct_io`) checkpoint saves to `$p2` throttled at `$high_watermark: 0.85`. | Deterministically shields backward critical path from background spill stalls. |
 | **F. Near-Zero-Tape Modes (`DNI` & `FF`) + MPK Isolation** | Global backward graphs prevent streaming async training; stray bad gradients can corrupt frozen state. | **`DNI`** keeps only local `$tier0_cache`/small HBM3 slice + critic `$pbuf` (`$move` across `MIME`); **`FF`** ping-pongs $x^+/x^-$ inside a single double-buffered `$tier0_cache`/`$tier1_vram` slab (~`2x` inference mem); Intel MPK / ARM PKEY + guard pages isolate frozen `ml::*` experts from trainable `dl::*` slabs. | Unlocks parallel updates, slashes training memory to near-inference size, prevents `SIGSEGV`. |
 | **G. Host/VPS Singleton `$vmem`, Async `CPU + GPU + MPU`, `Origin ± Delta`, Exponential Clones, ECC Failover & Single-Slot Portable Checkpoints (`__stackpointer__` + `$tc` + `__vetragot__`)** | Legacy toolchains isolate CPU+RAM vs. GPU+VRAM, collide across concurrent scripts, suffer silent data corruption (`SDC`) from HBM3/DDR5 bit-flips, lose days of training on sudden power loss, bloat disks with multi-TB checkpoints, and fail to resume on different GPUs/nodes. | One host/VPS singleton `$vetra_host_ctrl` + unified `$vmem` isolates concurrent `.vtra` training/inference jobs (`task_namespace_id`, `E8310`). **GPU TensorCores, MPU/NPU tiles, and CPU AVX-512/AMX cores co-execute asynchronously** (`< 1 ns` fast-path) while wait-free `$async_shadow_ring` daemons overlap `got_epoch++` CSPRNG rotation (`<= 15%` `$bg_bw_cap_pct`), **cross-job `Origin ± Delta` dedup** + CoW, **`2^k` exponential clone spawning & minimal-load despawn** (`E8311`), and **hardware ECC `CE`/`DUE` parity reconstruction (`E8312`)** against HBM3/DDR5 bit-flips. Periodically (and within `5–20 ms` on `PWR_FAIL` `IST1`/`IST2`, `E8313`), full `$param`/`$preg`/optimizer/RNG/GPU state is **losslessly hypercompressed** (zero-RLE + `Origin ± Delta` + exponent-mantissa shuffle + `Zstd`/`FSE`), **backend-AEAD-encrypted**, and atomically overwritten into **1 ping-pong slot** in boot-adjacent `$boot_hot_ckpt_zone` (deleted immediately on clean finish; retained `30m..7d` on fault before auto-reap, `E8314`)—enabling seamless same-host revival or migration onto different GPUs/CPUs (`E8309` contained). | Bit-flip-safe multi-job training, `O(1)` encrypted hot checkpoints & cross-hardware resume. |
+| **H. Quantized Low-Bit & QLoRA Backprop + Time-Async `$vmem` Overlap (`$std::quant`)** | Full-precision weights, FP32 optimizer states, and FP16 activations still hit HBM3 capacity ceilings and stall on synchronous host-device paging during fine-tuning and QAT. | Bit-pack frozen base weights in `NF4`/`INT4`/`AWQ`/`GPTQ`/`EXL2`/`GGUF` `$pbuf` slabs protected by `MPK` `PKEY_FROZEN_QBASE` (`4x–8x` VRAM savings), train `BF16` `$param` LoRA/DoRA adapters (`PKEY_TRAINABLE_ADAPTER`), run `FP8 E4M3/E5M2` & `NVFP4` delayed-scaling + `FakeQuantize` STE, page `PagedAdamW8bit` states asynchronously via `$async_shadow_ring` + `$tc` + `got_epoch++` EBR, and compress saved activations/KV-cache to `FP8`/`INT8`. | Fits `65B–405B` fine-tuning & QAT on single-node GPUs with zero paging stalls. |
 
 ```vetra
 $cls: "VmemBackpropOptimizer" {
@@ -458,6 +459,135 @@ $cls: "VmemBackpropOptimizer" {
     $mtd: "compact_moe_grad_slabs"($mut self, float64 frag_threshold <- 0.25) -> bool;
     $mtd: "enable_elastic_compute_and_storage_routing"($mut self, float64 gpu_high_wm <- 0.85, float64 cpu_high_wm <- 0.85, bool spill_to_storage <- true) -> void;
     $mtd: "configure_hetero_coexec_mesh"($mut self, bool enable_cpu_amx <- true, bool enable_gpu_tensorcore <- true, bool enable_mpu_npu <- true, bool barrier_free_cross_fetch <- true) -> void;
+    $mtd: "bind_quantized_base_pbuf"($mut self, u64 slab_id, str quant_format, u32 bits, bool mpk_readonly) -> bool;
+    $mtd: "alloc_qlora_adapter_param"($mut self, u64 base_slab_id, u32 rank, str dtype <- "bf16") -> u64;
+    $mtd: "page_adamw8bit_async"($mut self, u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
+    $mtd: "advance_tc_shadow_ring"($mut self, u64 tc_step, bool dni_shield, bool ff_speculative) -> u64;
+}
+```
+
+---
+
+# 7A. QUANTIZED BACKPROPAGATION & COMPRESSION-AWARE WEIGHT UPDATES (`$std::quant` + `$vmem`)
+
+WUBE integrates directly with [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) (`$std::quant`) and [`memory-safety.md`](memory-safety.md#111-quantized-low-bit-vmem-slab-packing-mpk-isolation--pagedadamw8bit-tiering) so quantization is not merely an inference post-processing step, but a first-class memory-saving execution mode throughout forward, backward, and optimizer updates:
+
+1. **QLoRA & Frozen-Base Adapter Backprop (`QloraBackpropAdapter`)**:
+   - Base weights stay packed in `NF4` (NormalFloat4 with double quantization), `INT4`, `AWQ`, `GPTQ`, or `EXL2` `$pbuf` slabs pinned with `MPK`/`PKEY_FROZEN_QBASE` (read-only).
+   - During forward and backward matmuls, tiles stream through `$tier0_cache` SRAM via `dequantize_tile_sram` on-the-fly (`4x–8x` VRAM savings) without ever materializing full-precision base weights in `$tier1_vram`.
+   - Gradients flow only into trainable `BF16`/`FP16` `$param` low-rank adapters (`lora_a`, `lora_b`, optional `dora_mag`) isolated under `PKEY_TRAINABLE_ADAPTER`.
+2. **Quantization-Aware Training (QAT) & Straight-Through Estimator (`FakeQuantSteKernel`)**:
+   - Forward pass simulates `INT8`, `INT4`, or `INT2` quantization (`round(x / scale) + zero_point` clamped to `[qmin, qmax]`); backward pass applies the Straight-Through Estimator (`STE`), passing gradients unattenuated inside `[qmin, qmax]` and zeroing out-of-range outliers while computing `LSQ` / `PACT` learnable scale gradients.
+3. **FP8 & NVFP4 Delayed-Scaling Backprop (`Fp8DelayedScaleTracker`)**:
+   - Maintains a lock-free rolling `amax` history ring in `$vmem` for `fp8_e4m3` (forward activations & weights), `fp8_e5m2` (backward gradients), and `NVFP4`/`MXFP4` micro-block scaling—updating scales asynchronously at the next `$tc` boundary without host-device stalls.
+4. **Low-Bit & Paged Optimizers (`PagedQuantOptimizer`)**:
+   - `PagedAdamW8bit`, `Lion8bit`, and `AdamW4bit` compress first/second moments (`m_t`, `v_t`) into block-wise 8-bit/4-bit `$preg` slabs in `$tier2_dram` HugePages and prefetch/evict micro-tiles asynchronously via `page_migrate` overlapped behind backward GEMMs.
+5. **Quantized Activation Checkpointing & KV-Cache Compression (`QuantActivationCheckpoint`)**:
+   - Boundary `MUST_SAVE` activations and long-context KV-cache blocks compress to `FP8`/`INT8`/`NF4` in `$vmem` during forward and dequantize in `$tier0_cache` ahead of backward consumption.
+
+```vetra
+$cls: "QloraBackpropAdapter" {
+    $field: u64 base_pbuf_slab;
+    $field: u64 adapter_param_slab;
+    $field: str base_quant_fmt; # "nf4" | "awq" | "gptq" | "exl2" | "gguf_k"
+    $field: u32 lora_rank;
+    $field: float64 lora_alpha;
+    $field: bool enable_dora;
+
+    $mtd: "dequantize_tile_sram"($ref self, u64 tile_idx, bool double_quant <- true) -> &$tier0_cache;
+    $mtd: "backward_adapter_only"($mut self, &$pbuf grad_out, u64 tc_coord) -> bool;
+}
+
+$cls: "FakeQuantSteKernel" {
+    $field: u32 bit_width; # 8u | 4u | 2u
+    $field: i64 qmin;
+    $field: i64 qmax;
+    $field: bool learnable_lsq_scale;
+
+    $mtd: "forward_fake_quant"($ref self, &$pbuf x, float64 scale, i64 zp) -> &$pbuf;
+    $mtd: "backward_ste_clamp"($mut self, &$pbuf grad_out, &$pbuf x_saved, float64 scale) -> &$pbuf;
+}
+
+$cls: "Fp8DelayedScaleTracker" {
+    $field: u32 amax_history_len;
+    $field: float64 margin;
+    $field: bool nvfp4_micro_scale;
+
+    $mtd: "record_amax_async"($mut self, float64 tile_amax, u64 tc_coord) -> void;
+    $mtd: "compute_next_scale"($ref self, str fp8_dtype) -> float64; # "fp8_e4m3" | "fp8_e5m2" | "nvfp4"
+}
+
+$cls: "PagedQuantOptimizer" {
+    $field: str opt_kind; # "PagedAdamW8bit" | "Lion8bit" | "AdamW4bit"
+    $field: u32 block_size;
+    $field: float64 lr;
+    $field: float64 weight_decay;
+
+    $mtd: "prefetch_opt_tile_async"($mut self, u64 param_slab_id, u64 tc_coord) -> bool;
+    $mtd: "step_quantized_update"($mut self, u64 param_slab_id, &$pbuf grad_tile, u64 tc_coord) -> bool;
+}
+
+$cls: "QuantActivationCheckpoint" {
+    $field: str ckpt_quant_dtype; # "fp8_e4m3" | "int8" | "nf4"
+    $field: bool compress_kv_cache;
+
+    $mtd: "compress_and_evict"($mut self, &$pbuf act_tensor, u64 layer_id, u64 tc_coord) -> u64;
+    $mtd: "prefetch_and_dequant"($mut self, u64 ckpt_slab_id, u64 tc_coord) -> &$tier0_cache;
+}
+```
+
+---
+
+# 7B. TIME-ASYNCHRONOUS EXECUTION CONVENTIONS IN WUBE (`$tc`, `$async_shadow_ring`, `got_epoch++` EBR, `Origin ± Delta`, `2^k` Clones & `DNI`/`FF`)
+
+To prevent quantization dequantization, `amax` reduction, and `PagedAdamW8bit` paging from introducing synchronization bubbles, WUBE enforces Vetra's full time-asynchronous execution model:
+
+- **`$tc` Monotonic Time-Coordinate Ordering (`WubeTimeCoordScheduler`)**: Every forward tile, STE backward gradient, `amax` scale update, and optimizer commit carries an explicit `$tc` coordinate. Independent layers and `2^k` worker lanes advance without global barriers.
+- **`$async_shadow_ring` & `got_epoch++` EBR (`WubeAsyncShadowRing`)**: Gradient accumulation, `PagedAdamW8bit` CPU↔GPU `page_migrate`, and stale quantized tile reclamation run over wait-free multi-slot `$async_shadow_ring` buffers governed by `got_epoch++` Epoch-Based Reclamation (EBR).
+- **`Origin ± Delta` CoW & `2^k` Exponential Clones**: `2^k` data-parallel or speculative training clones share a single deduplicated quantized base (`Origin` registered at Phase-0 in the GOT table), writing only sparse `Origin ± Delta` adapter and scale deltas into private CoW `$param` slabs.
+- **Barrier-Free `CPU + GPU + MPU` Cross-Fetch & `DNI`/`FF` Modes**: MPU/NPU SRAM handles sub-byte tile unpacking, GPU TensorCores execute `FP8`/`BF16` GEMMs, and CPU AMX/AVX-512 updates paged 8-bit optimizer slabs concurrently. Unlocked `DNI` (Do-Not-Interrupt) protects active TensorCore micro-kernels while `FF` (Fast-Forward) speculatively advances independent `$tc` lanes.
+
+```vetra
+$cls: "WubeTimeCoordScheduler" {
+    $field: u64 current_tc;
+    $field: u32 active_clone_pow2; # 2^k exponential worker clones
+    $field: bool dni_critical_window;
+    $field: bool ff_speculative_enabled;
+
+    $mtd: "issue_async_tc_lane"($mut self, u64 layer_id, bool allow_ff) -> u64;
+    $mtd: "spawn_exp_clones_pow2"($mut self, u32 k, u64 origin_qbase_slab) -> u32;
+    $mtd: "record_origin_delta_cow"($mut self, u64 origin_slab, &$pbuf delta_adapter, u64 tc_coord) -> bool;
+}
+
+$cls: "WubeAsyncShadowRing" {
+    $field: u32 ring_depth;
+    $field: u64 got_epoch;
+    $field: float64 bg_bw_cap_pct; # <= 15% background cap for EBR & paging
+
+    $mtd: "enqueue_grad_and_page"($mut self, u64 grad_slab, u64 opt8_slab, u64 tc_coord) -> u32;
+    $mtd: "reclaim_stale_quant_ebr"($mut self, u64 safe_epoch) -> u64;
+}
+```
+
+---
+
+# 7C. WUBE HOOK INJECTION POINTS (`$std::hooks`)
+
+WUBE exposes deterministic, zero-overhead hook injection points backed by [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks`) so users and profilers can intercept any backpropagation or weight-update phase via `RemovableHandle`:
+
+| WUBE Hook Point | Trigger Phase | Typical Use Cases |
+| :--- | :--- | :--- |
+| `on_pre_vjp` / `on_post_vjp` | Before/after layer VJP rematerialization | Gradient norm logging, custom surrogate injection |
+| `on_ste_clip` | During `FakeQuantSteKernel` STE pass | `LSQ`/`PACT` scale telemetry, outlier clamping audit |
+| `on_grad_audit` | Inside `GradientFlowAuditor` check | Dead-neuron alerts, `AGC`/`SAM` perturbation inspection |
+| `on_pre_param_commit` / `on_post_param_commit` | Around `$tc` atomic `@param.chg` commit | `PagedAdamW8bit` verification, `Origin ± Delta` CoW logging |
+| `SavedTensorsHooksGuard` | Scoped around forward-to-backward saved tensors | Automatic `FP8`/`INT8` compression & `$tier2_dram` async offload |
+
+```vetra
+$cls: "WubeHookDispatcher" {
+    $field: HookGuard active_hooks;
+    $mtd: "attach_vjp_hook"($mut self, str phase, Fn[void(&HookContext, &$pbuf)] cb) -> RemovableHandle;
+    $mtd: "attach_saved_tensors_quant_offload"($mut self, str quant_dtype <- "fp8_e4m3") -> SavedTensorsHooksGuard;
 }
 ```
 
@@ -470,10 +600,14 @@ Every state in `WeightsUpdateEngineStateMachine` is strictly modeled as its own 
 ```vetra
 $struct: $state_wube_phase0_bootstrapped { u64 jit_kernel_count; bool vmem_slots_mapped; }
 $struct: $state_wube_forward_recording    { BackpropMode mode; u64 saved_ckpt_bytes; }
+$struct: $state_wube_quant_dequant        { str quant_format; u64 active_qslab_id; u64 tc_coord; }
 $struct: $state_wube_local_unlocked_step  { u32 unlocked_stage_id; float64 critic_mse; }
 $struct: $state_wube_ff_dual_forward      { float64 goodness_pos_mean; float64 goodness_neg_mean; }
 $struct: $state_wube_rematerialize_vjp    { u32 recomputed_blocks; u64 active_preg_count; }
+$struct: $state_wube_ste_clip             { u32 bit_width; float64 amax_scale; u64 clamped_elems; }
 $struct: $state_wube_grad_health_audit    { float64 total_grad_norm; float64 dead_ratio; bool grad_finite; }
+$struct: $state_wube_async_page           { u64 opt8_slab_id; u64 tc_coord; u64 got_epoch; }
+$struct: $state_wube_tc_commit            { u64 committed_tc; u32 shadow_ring_slot; bool origin_cow_merged; }
 $struct: $state_wube_atomic_param_commit  { u64 updated_params; float64 dfrag_ratio; }
 $struct: $state_wube_fault_quarantined    { u32 error_code; str fault_stage; }
 
@@ -481,6 +615,12 @@ $stmac: ($name <- "WeightsUpdateEngineStateMachine"; $model <- "finite-state-mac
     $current_state: &$state_wube_phase0_bootstrapped;
 
     $transition: ($from <- &$state_wube_phase0_bootstrapped, $to <- &$state_wube_forward_recording, $guard <- (mode_requires_tape == true)) {
+        $current_state <- &$state_wube_forward_recording;
+    }
+    $transition: ($from <- &$state_wube_phase0_bootstrapped, $to <- &$state_wube_quant_dequant, $guard <- (quantized_base_bound == true)) {
+        $current_state <- &$state_wube_quant_dequant;
+    }
+    $transition: ($from <- &$state_wube_quant_dequant, $to <- &$state_wube_forward_recording, $guard <- (sram_tile_ready == true)) {
         $current_state <- &$state_wube_forward_recording;
     }
     $transition: ($from <- &$state_wube_phase0_bootstrapped, $to <- &$state_wube_ff_dual_forward, $guard <- (mode_is_ff_dual == true)) {
@@ -492,6 +632,12 @@ $stmac: ($name <- "WeightsUpdateEngineStateMachine"; $model <- "finite-state-mac
     $transition: ($from <- &$state_wube_forward_recording, $to <- &$state_wube_rematerialize_vjp, $guard <- (loss_evaluated == true)) {
         $current_state <- &$state_wube_rematerialize_vjp;
     }
+    $transition: ($from <- &$state_wube_rematerialize_vjp, $to <- &$state_wube_ste_clip, $guard <- (qat_ste_enabled == true)) {
+        $current_state <- &$state_wube_ste_clip;
+    }
+    $transition: ($from <- &$state_wube_ste_clip, $to <- &$state_wube_grad_health_audit, $guard <- (ste_clamp_done == true)) {
+        $current_state <- &$state_wube_grad_health_audit;
+    }
     $transition: ($from <- &$state_wube_rematerialize_vjp, $to <- &$state_wube_grad_health_audit, $guard <- (vjp_completed == true)) {
         $current_state <- &$state_wube_grad_health_audit;
     }
@@ -501,7 +647,16 @@ $stmac: ($name <- "WeightsUpdateEngineStateMachine"; $model <- "finite-state-mac
     $transition: ($from <- &$state_wube_local_unlocked_step, $to <- &$state_wube_fault_quarantined, $guard <- (critic_mse_ok == false)) {
         $current_state <- &$state_wube_fault_quarantined;
     }
-    $transition: ($from <- &$state_wube_grad_health_audit, $to <- &$state_wube_atomic_param_commit, $guard <- (grad_finite == true)) {
+    $transition: ($from <- &$state_wube_grad_health_audit, $to <- &$state_wube_async_page, $guard <- (grad_finite == true && paged_opt8_enabled == true)) {
+        $current_state <- &$state_wube_async_page;
+    }
+    $transition: ($from <- &$state_wube_async_page, $to <- &$state_wube_tc_commit, $guard <- (shadow_ring_ready == true)) {
+        $current_state <- &$state_wube_tc_commit;
+    }
+    $transition: ($from <- &$state_wube_tc_commit, $to <- &$state_wube_atomic_param_commit, $guard <- (ebr_epoch_safe == true)) {
+        $current_state <- &$state_wube_atomic_param_commit;
+    }
+    $transition: ($from <- &$state_wube_grad_health_audit, $to <- &$state_wube_atomic_param_commit, $guard <- (grad_finite == true && paged_opt8_enabled == false)) {
         $current_state <- &$state_wube_atomic_param_commit;
     }
     $transition: ($from <- &$state_wube_grad_health_audit, $to <- &$state_wube_fault_quarantined, $guard <- (grad_finite == false)) {
@@ -525,17 +680,22 @@ $export: {
     GoodnessMetric, ForwardForwardLayer, ForwardForwardEngine,
     PredictiveCodingNetwork, EquilibriumPropEngine,
     VmemBackpropOptimizer,
-    $state_wube_phase0_bootstrapped, $state_wube_forward_recording, $state_wube_local_unlocked_step,
-    $state_wube_ff_dual_forward, $state_wube_rematerialize_vjp, $state_wube_grad_health_audit,
-    $state_wube_atomic_param_commit, $state_wube_fault_quarantined,
+    QloraBackpropAdapter, FakeQuantSteKernel, Fp8DelayedScaleTracker,
+    PagedQuantOptimizer, QuantActivationCheckpoint,
+    WubeTimeCoordScheduler, WubeAsyncShadowRing, WubeHookDispatcher,
+    $state_wube_phase0_bootstrapped, $state_wube_forward_recording, $state_wube_quant_dequant,
+    $state_wube_local_unlocked_step, $state_wube_ff_dual_forward, $state_wube_rematerialize_vjp,
+    $state_wube_ste_clip, $state_wube_grad_health_audit, $state_wube_async_page,
+    $state_wube_tc_commit, $state_wube_atomic_param_commit, $state_wube_fault_quarantined,
     WeightsUpdateEngineStateMachine
 };
 ```
 
-## 2. Multi-Paradigm Worked Examples (Checkpointed Transformer, Unlocked DNI, & Forward-Forward)
+## 2. Multi-Paradigm Worked Examples (Checkpointed Transformer, Unlocked DNI, Forward-Forward & Quantized QLoRA Async)
 
 ```vetra
 at $env:$path::$default <- "std.dl" get { "Sequential", "Linear", "RMSNorm", "AdamW", "Muon", "GradientFlowAuditor" }
+at $env:$path::$default <- "std.quant" get { "NF4Quantizer", "PagedAdamW8bit" }
 
 # Example A: Transformer $ppl with Selective Checkpointing + AGC + SAM + $vmem Offload
 $var: SelectiveCheckpointPlan ckpt_plan <- SelectiveCheckpointPlan::new(true, 0.70);
@@ -557,5 +717,116 @@ $var: ForwardForwardEngine ff <- ForwardForwardEngine::new([
     ForwardForwardLayer::new(512u, 512u, 2.0)
 ]);
 $var: float64 ff_loss <- ff.train_batch(mnist_images, mnist_labels, 10u, 0.03);
+
+# Example D: QLoRA NF4 + PagedAdamW8bit + FP8 Activations + Time-Async $tc Shadow-Ring Step
+$var: VmemBackpropOptimizer vopt <- VmemBackpropOptimizer::new("compact_64");
+vopt.bind_quantized_base_pbuf(101u, "nf4", 4u, true); # MPK PKEY_FROZEN_QBASE read-only
+$var: u64 adapter_slab <- vopt.alloc_qlora_adapter_param(101u, 16u, "bf16");
+$var: WubeTimeCoordScheduler tc_sched <- WubeTimeCoordScheduler::new(1u, 3u, true, true); # 2^3 = 8 clones, DNI + FF
+$var: WubeAsyncShadowRing ring <- WubeAsyncShadowRing::new(3u, 1u, 15.0);
+$var: u64 tc0 <- tc_sched.issue_async_tc_lane(0u, true);
+vopt.page_adamw8bit_async(201u, "$tier2_dram", "$tier1_vram", tc0);
+$var: u64 committed_tc <- vopt.advance_tc_shadow_ring(tc0, true, true);
 ```
 
+
+
+---
+
+# 9. ASYNCHRONOUS BACKPROPAGATION, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, GRADIENT RATE LIMITING & NUMERICAL DIVERGENCE CATASTROPHIC FALLBACK
+
+The Weights Update & Backpropagation Engine ([`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md)) implements a fully decoupled, asynchronous gradient evaluation and parameter optimization pipeline ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Decoupled Asynchronous Forward & Backward Passes
+- **Non-Blocking Gradient Invocations**: Forward activation passes and backward vector-Jacobian products (VJPs) execute as independent, asynchronous streams. Forward passes proceed to subsequent mini-batches without waiting for backward passes of previous batches to complete.
+- **Asynchronous Weight Updates**: Optimizers (SGD, AdamW, SAM) apply weight updates asynchronously in background worker pools as gradients become valid.
+
+## 2. Ring-0 `__pipeline__` Gradient Waitlist Coordination
+- When backward passes generate massive parallel gradient accumulation tasks across distributed accelerator ranks, pending backpropagation kernels are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` sits strictly in the Ring-0 supervisor domain, distinct from physical GPU warp queues and distinct from user-level `$pl` and `$ppl`.
+- **Scheduling Policy**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as prerequisite forward activations finish checkpointing.
+
+## 3. Asynchronous Multi-Step Lookahead & Optimizer Pre-Staging (`$spec_predict`)
+- The backpropagation scheduler anticipates backward computation graphs $K$ steps in advance:
+  - **MPU/GPU Pipeline Pre-Arming**: Backward matrix transpose kernels and fused AdamW update tiles are pre-configured on accelerator units.
+  - **Optimizer State Pre-Staging**: 8-bit or 16-bit optimizer momentums ($m_t, v_t$) are streamed asynchronously into free `$vmem.$tier1_vram` before gradients finish computing.
+  - **Zero-Loss Near-Miss Locality Retention**: In dynamic architectures with conditional routing (e.g. mixture-of-experts), pre-staged optimizer states for adjacent experts remain resident in cache/SRAM and are reused with zero flush penalty.
+
+## 4. Asynchronous Gradient Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter monitors VRAM memory consumption and gradient bus saturation.
+- It dynamically meters backward pass launches using a non-blocking token bucket algorithm to prevent CUDA Out-of-Memory (OOM) fragmentation and GPU thermal throttling.
+
+## 5. Catastrophic Numerical Divergence Recovery & Synchronous Fallback
+- If exploding gradients, catastrophic numerical instability (`NaN` or `Inf` cascade), or loss divergence occurs:
+  1. The gradient supervisor immediately catches the anomaly, halts asynchronous pipeline advancement, and quarantines corrupted gradient buffers.
+  2. Initiates **Deterministic Synchronous Fallback**: rolls back parameter weights to the most recent validated synchronous checkpoint.
+  3. Executes an emergency synchronous forward-backward step in lock-step mode with extreme precision (FP64 / FP32 clipping), restores numerical stability, and safely returns to asynchronous training.
+
+## 6. Formal Asynchronous Backpropagation State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Backprop State Machine Phase (E4001 compliance)
+$struct: $state_abackprop_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_abackprop_waitlisted {
+    $field: layer_id: u32,
+    $field: priority_tier: u8,
+    $field: batch_epoch: u64
+}
+
+$struct: $state_abackprop_lookahead_prearmed {
+    $field: layer_id: u32,
+    $field: optimizer_state_bytes_prestaged: u64
+}
+
+$struct: $state_abackprop_rate_throttled {
+    $field: vram_pressure_level: u8,
+    $field: backpressure_tokens: u32
+}
+
+$struct: $state_abackprop_async_computing {
+    $field: layer_id: u32,
+    $field: stream_id: u32
+}
+
+$struct: $state_abackprop_near_miss_reused {
+    $field: expert_id: u32,
+    $field: reused_momentum_bytes: u64
+}
+
+$struct: $state_abackprop_catastrophic_nan_fault {
+    $field: layer_id: u32,
+    $field: nan_count: u32
+}
+
+$struct: $state_abackprop_sync_recovery {
+    $field: restored_checkpoint_id: u64,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncBackpropCoordinatorFSM {
+    $states: [
+        $state_abackprop_idle,
+        $state_abackprop_waitlisted,
+        $state_abackprop_lookahead_prearmed,
+        $state_abackprop_rate_throttled,
+        $state_abackprop_async_computing,
+        $state_abackprop_near_miss_reused,
+        $state_abackprop_catastrophic_nan_fault,
+        $state_abackprop_sync_recovery
+    ]
+
+    $transition: ($state_abackprop_idle -> $state_abackprop_waitlisted) on "backward_pass_surge"
+    $transition: ($state_abackprop_waitlisted -> $state_abackprop_lookahead_prearmed) on "lookahead_prearm"
+    $transition: ($state_abackprop_lookahead_prearmed -> $state_abackprop_rate_throttled) on "vram_near_exhaustion"
+    $transition: ($state_abackprop_lookahead_prearmed -> $state_abackprop_async_computing) on "tokens_available"
+    $transition: ($state_abackprop_rate_throttled -> $state_abackprop_async_computing) on "vram_freed"
+    $transition: ($state_abackprop_async_computing -> $state_abackprop_near_miss_reused) on "moe_expert_skipped"
+    $transition: ($state_abackprop_near_miss_reused -> $state_abackprop_async_computing) on "adjacent_expert_bound"
+    $transition: ($state_abackprop_async_computing -> $state_abackprop_catastrophic_nan_fault) on "nan_inf_detected"
+    $transition: ($state_abackprop_catastrophic_nan_fault -> $state_abackprop_sync_recovery) on "engage_checkpoint_recovery"
+    $transition: ($state_abackprop_sync_recovery -> $state_abackprop_idle) on "synchronous_recovery_complete"
+}
+```

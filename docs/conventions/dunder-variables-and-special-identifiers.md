@@ -172,6 +172,14 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__dbe_mvcc__`** | `8` | Database Engine (`database-engine`) | Phase-0 wait-free Epoch-Based Reclamation (`EBR`) MVCC snapshot & SSI policy |
 | **`__dbe_jit__`** | `7` | Database Engine / JIT | Phase-0 fused 1024-row L1-resident vectorized SQL/Pony AST query JIT compiler |
 | **`__dbe_uow__`** | `7` | Database Engine (`database-engine`) | Phase-0 `u64` dirty-bitset ORM slab & Kahn `O(V+E)` topological DML batch flush |
+| **`__mk_jobs__`** | `7` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 `$worker_pool` build lane parallelism executed before `.vtramk` DAG load |
+| **`__mk_arch__`** | `7` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 default target ISA (`x86_64` / `aarch64` / `riscv64` / `nvptx64` / `spirv64` / `vetra-mpu-v1`) |
+| **`__mk_prof__`** | `7` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 active build profile (`$dev`, `$release`, `$bootstrap`, `$baremetal`) |
+| **`__mk_hash__`** | `7` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 content-addressed cache algorithm (`sha256` / `blake3` / `off`) |
+| **`__mk_cache__`** | `8` | `.vtramk` Build (`$vmem`) | Phase-0 build cache tier placement (`$vmem.$tier2_dram` / `$tier5_storage`) |
+| **`__mk_vmem__`** | `7` | `.vtramk` Build (`$vmem`) | Phase-0 `$vmem` page reservation for parallel `.vtramk` build workers |
+| **`__mk_ecc__`** | `6` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 ECC/CRC32C verification on cached `.vtramk` build artifacts |
+| **`__mk_strict__`** | `9` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 hermetic env, zero-warning & automatic `vetra check` pre-gate |
 
 ### B. 256-bit Format Registered Singletons (`L <= 28` inner chars, `<= 32 B` total)
 
@@ -189,6 +197,10 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__nete_jit_parser_table__`** | `21` | Network Engine (`interpreter-engine`) | Startup Tier-2/3 JIT HTTP/HPACK/CSS-DFA/Scapy/TextFSM parser dispatch table |
 | **`__dbe_vmem_tier_layout__`** | `20` | Database Engine (`$vmem`) | Multi-tier `$tier0_cache`/`$tier2_dram`/`$tier3_cxl`/`$tier4_zram`/`$tier5_storage` DB page placement map |
 | **`__dbe_jit_plan_cache__`** | `18` | Database Engine (`interpreter-engine`) | Startup Tier-2/3 JIT prepared SQL, Pony AST, CSR Cypher & BSON filter plan cache |
+| **`__mk_default_target__`** | `17` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 default `.vtramk` target when `vetra make` is invoked with no target arg |
+| **`__mk_shell_sandbox__`** | `16` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 hermetic sandbox policy blocking ambient `$PATH`/network during `$mk_rule` |
+| **`__mk_artifact_dir__`** | `15` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 canonical output directory (`./build`) resolved before `$mk_target` graph |
+| **`__mk_phase0_pass_env__`** | `18` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 forwarding of `__comp_*__` / `__vmem_*__` compiler flags to `vetrac` |
 
 ### C. 512-bit Format Registered Singletons (`L <= 60` inner chars, `<= 64 B` total)
 
@@ -196,6 +208,8 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | :--- | :-: | :--- | :--- |
 | **`__comp_target_isa_vector_extension_override__`** | `41` | Compiler | Full multi-target CISC/RISC/PTX vector lane predicate & ABI alignment descriptor |
 | **`__vmem_tier5_nvme_direct_io_partition_table__`** | `41` | `$vmem` | Direct NVMe kernel-bypass storage array partition & DMA queue-depth map |
+| **`__mk_vmem_build_tier_policy_descriptor__`** | `36` | `.vtramk` Build (`$vmem`) | Phase-0 full `$vmem` Tier 0..5 build-cache, hugepage & NVMe spill policy |
+| **`__mk_cross_target_toolchain_matrix_map__`** | `38` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 multi-arch (`x86_64` / `aarch64` / `gpu` / `mpu`) cross-compile matrix |
 
 ## 3. Strictly Forbidden Python / C-Style Dunders (Always Use `$` Instead)
 
@@ -214,6 +228,16 @@ Legacy dunder variables for program entry, file metadata, or OOP object methods 
 | `__init__`, `__del__` | **INVALID / FORBIDDEN** | **`$init`**, **`$drop`** |
 | `__repr__`, `__str__` | **INVALID / FORBIDDEN** | **`$repr`**, **`$str`** |
 | `__call__`, `__len__` | **INVALID / FORBIDDEN** | **`$call`**, **`$len`** |
+| `__matmul__`, `__rmatmul__` | **INVALID / FORBIDDEN** | **`@`** or **`$matmul`** (see [`tensor-engine.md`](../engines/tensor-engine.md)) |
+| `__mul__`, `__rmul__` | **INVALID / FORBIDDEN** | **`@*`**, **`*`**, or **`$elemul`** |
+| `__einsum__` | **INVALID / FORBIDDEN** | **`$einsum`** (parsed via [`regex-parser-engine.md`](../engines/regex-parser-engine.md)) |
+| `__diag__`, `__diag_embed__` | **INVALID / FORBIDDEN** | **`$diagconv`** (virtual zero-memory strided diagonal view) |
+| `__eig__, __eigvals__` | **INVALID / FORBIDDEN** | **`$eigval`**, **`$eigvec`** |
+| `__vec__, __mat__, __tensor__` | **INVALID / FORBIDDEN** | **`$vec`**, **`$mat`**, **`$tensor`** (native first-class containers; see [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) |
+| `__poly__` | **INVALID / FORBIDDEN** | **`$poly`** (native polynomial container; see [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) |
+| `__cross__` | **INVALID / FORBIDDEN** | **`%*`** or **`$cross`** (vector cross product) |
+| `__det__, __inv__, __trace__` | **INVALID / FORBIDDEN** | **`$det`**, **`$inv`**, **`$trace`** (linear algebra matrix intrinsics) |
+| `__deriv__, __integ__, __roots__` | **INVALID / FORBIDDEN** | **`$deriv`**, **`$integ`**, **`$roots`** (polynomial calculus and root solvers) |
 
 ---
 

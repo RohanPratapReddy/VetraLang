@@ -330,3 +330,122 @@ $pl: FlowchartEnginePipeline ($mode: $serial, $topology: $SIME, $tc: "flowchart_
 }
 ```
 
+---
+
+# 10. FLOWCHART HOOK COMPILATION, ZERO-OVERHEAD DISPATCH & PARSER-PASS HOOKS (`$std::hooks`)
+
+The Flowchart Parser Engine integrates natively with [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks`) and [`std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) (`$std::flowchart::hooks`) at both compile time and runtime:
+
+1. **Compile-Time Parser & Verifier Pass Hooks (`FlowchartParserPassHookPoint`)**:
+   - Exposes `OnSimdPrescan`, `OnDialectLex`, `OnAstBuild`, `OnTarjanScc`, `OnDominatorUnwind`, `OnBorrowForkJoin`, `OnPipelineLower`, and `OnSugiyamaLayout` via `RemovableHandle` so linters, IDE visualizers, and miscompilation bisectors can inspect `FlowchartGraph` IR at any compilation stage.
+2. **Zero-Overhead Runtime Lowering (`FlowchartCompilerBridge`)**:
+   - Every `@node`, `->>` edge, `-?[guard]->>` branch, `<<-` cycle, `$switch_group` RCU swap, `++>>` fork, `>>++` join, and `$ppl` VJP stage lowers with a branch-predicted `fastpath_bypass` guard—incurring zero runtime overhead when `active_count == 0` while supporting live dynamic attach/detach via `RemovableHandle` and `HookGuard`.
+
+```vetra
+$struct: FlowchartParserPassHookPoint { str pass_name; } # "OnSimdPrescan" | "OnDialectLex" | "OnAstBuild" | "OnTarjanScc" | "OnDominatorUnwind" | "OnBorrowForkJoin" | "OnPipelineLower" | "OnSugiyamaLayout"
+
+$fn:"register_flowchart_parser_pass_hook"(FlowchartParserPassHookPoint point, Fn[void(&HookContext, &FlowchartGraph)] hook) -> RemovableHandle;
+```
+
+
+
+
+---
+
+# 11. ASYNCHRONOUS GRAPH EXECUTION, RING-0 `__pipeline__`, PREDICTIVE BRANCH STAGING & GRAPH RECOVERY FALLBACK
+
+The Vetra Flowchart Parser & Execution Engine evaluates visual flowchart graphs, decision diamonds, and concurrency forks across a fully asynchronous runtime architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Flowchart Node Execution
+- **Non-Blocking Node Dispatches**: Every flowchart node (`@node`), decision diamond (`-?[guard]->>`), and sub-flow invocation dispatches asynchronously into fiber worker pools without thread sleep stalls.
+- **Immediate Edge Continuation Handles**: Graph transitions return asynchronous edge promises immediately, allowing concurrent graph branches (`++>>` fork) to execute in lock-free parallelism.
+
+## 2. Ring-0 `__pipeline__` Flowchart Waitlist Coordination
+- Under massive graph fan-out surges, pending sub-flow branches that exceed available compute slots are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` operates within the Ring-0 supervisor boundary, strictly separated from userland `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as predecessor join nodes (`>>++`) resolve dependencies.
+
+## 3. Asynchronous Multi-Step Lookahead Branch Staging (`$spec_predict`)
+- Anticipates downstream graph transitions $K$ steps in advance:
+  - **Sub-Graph Context Pre-Arming**: Pre-allocates execution frames and registers for anticipated decision diamond targets.
+  - **Memory Pre-Staging in Free `$vmem`**: Stages input payloads for downstream nodes into verified-free physical RAM slabs.
+  - **Zero-Loss Near-Miss Locality Retention**: If a decision diamond evaluates to `false` instead of `true`, the pre-staged memory payloads and pre-allocated frames are immediately repurposed for the alternate branch path with zero re-allocation penalty.
+
+## 4. Autonomous Flowchart Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter monitors active graph fork depths and worker pool queues.
+- Meters recursive or high-fanout graph evaluations dynamically using non-blocking token buckets, preventing fork explosion.
+
+## 5. Catastrophic Deadlock Interception & Synchronous Topological Fallback
+- If a circular cycle deadlock, orphan join condition, or unhandled graph trap occurs:
+  1. The Flowchart Engine intercepts the deadlock before thread starvation.
+  2. Degrades graph traversal to a **deterministic synchronous topological fallback mode**: pauses async edge dispatch, constructs a synchronous topological sort of remaining active nodes, and evaluates the graph in single-step lock-step.
+  3. Safely drains stuck join buffers, logs cycle diagnostic traces, and resumes normal asynchronous graph processing.
+
+## 6. Formal Asynchronous Flowchart State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Flowchart State Machine Phase (E4001 compliance)
+$struct: $state_aflow_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_aflow_waitlisted {
+    $field: node_id: u32,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_aflow_lookahead_prearmed {
+    $field: node_id: u32,
+    $field: downstream_branch_target: u32
+}
+
+$struct: $state_aflow_rate_throttled {
+    $field: active_fork_depth: u32,
+    $field: tokens_remaining: u32
+}
+
+$struct: $state_aflow_async_evaluating {
+    $field: node_id: u32,
+    $field: fiber_id: u32
+}
+
+$struct: $state_aflow_near_miss_reused {
+    $field: node_id: u32,
+    $field: reused_payload_bytes: u64
+}
+
+$struct: $state_aflow_catastrophic_deadlock_fault {
+    $field: graph_id: u32,
+    $field: deadlocked_node_mask: u64
+}
+
+$struct: $state_aflow_sync_topological_fallback {
+    $field: sorted_nodes_count: u32,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncFlowchartExecutionFSM {
+    $states: [
+        $state_aflow_idle,
+        $state_aflow_waitlisted,
+        $state_aflow_lookahead_prearmed,
+        $state_aflow_rate_throttled,
+        $state_aflow_async_evaluating,
+        $state_aflow_near_miss_reused,
+        $state_aflow_catastrophic_deadlock_fault,
+        $state_aflow_sync_topological_fallback
+    ]
+
+    $transition: ($state_aflow_idle -> $state_aflow_waitlisted) on "graph_fork_surge"
+    $transition: ($state_aflow_waitlisted -> $state_aflow_lookahead_prearmed) on "lookahead_prearm"
+    $transition: ($state_aflow_lookahead_prearmed -> $state_aflow_rate_throttled) on "fork_depth_saturated"
+    $transition: ($state_aflow_lookahead_prearmed -> $state_aflow_async_evaluating) on "tokens_available"
+    $transition: ($state_aflow_rate_throttled -> $state_aflow_async_evaluating) on "backpressure_cleared"
+    $transition: ($state_aflow_async_evaluating -> $state_aflow_near_miss_reused) on "decision_diamond_alternate"
+    $transition: ($state_aflow_near_miss_reused -> $state_aflow_async_evaluating) on "adjacent_node_reused"
+    $transition: ($state_aflow_async_evaluating -> $state_aflow_catastrophic_deadlock_fault) on "cycle_deadlock_trapped"
+    $transition: ($state_aflow_catastrophic_deadlock_fault -> $state_aflow_sync_topological_fallback) on "engage_sync_topological_recovery"
+    $transition: ($state_aflow_sync_topological_fallback -> $state_aflow_idle) on "graph_recovered_clean"
+}
+```

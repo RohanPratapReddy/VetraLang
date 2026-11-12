@@ -1,1 +1,345 @@
-# Vetra
+# Vetra Programming Language
+
+<div align="center">
+
+**The 100% Asynchronous-First, Trust-Minimized Systems & Deep Learning Programming Language**
+
+*Zero Host-Compiler Dependencies • Base Assembly-Rooted Self-Hosting • Ring-0 Supervisory `__pipeline__` • Unified 5-Tier Free-Only Memory (`$vmem`)*
+
+[![License](https://img.shields.io/badge/License-Apache_2.0%20%2F%20MIT-blue.svg)](#license)
+[![Edition](https://img.shields.io/badge/Vetra_Edition-2026-green.svg)](docs/conventions/directives-and-build-profiles.md)
+[![Bootstrap](https://img.shields.io/badge/Bootstrap-x86__64%20%7C%20ARM64%20ASM-orange.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
+[![Architectures](https://img.shields.io/badge/Targets-x86__64%20%7C%20ARM64%20%7C%20PTX%20%7C%20CDNA%20%7C%20Xe%20%7C%20TPU%20%7C%20SoC-purple.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
+[![Specs](https://img.shields.io/badge/Specifications-192%20Total%20Docs-brightgreen.svg)](docs/)
+
+</div>
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Core Architectural Invariants](#core-architectural-invariants)
+  - [1. 100% Asynchronous-First Paradigm](#1-100-asynchronous-first-paradigm)
+  - [2. Ring-0 Supervisory Waitlist Pipeline (`__pipeline__`)](#2-ring-0-supervisory-waitlist-pipeline-__pipeline__)
+  - [3. Multi-Step Lookahead Predictive Staging (`$spec_predict`)](#3-multi-step-lookahead-predictive-staging-spec_predict)
+  - [4. Self-Sustaining Hardware Rate Limiter & Elastic Worker Pools](#4-self-sustaining-hardware-rate-limiter--elastic-worker-pools)
+  - [5. Traffic Controller OS-Fairness Invariant ("Priority-Based Giveaway")](#5-traffic-controller-os-fairness-invariant-priority-based-giveaway)
+  - [6. Strict Free-Memory Invariant for `$vmem` (Zero Illegal Access Law)](#6-strict-free-memory-invariant-for-vmem-zero-illegal-access-law)
+  - [7. Catastrophic Failure Recovery & Deterministic Synchronous Fallback](#7-catastrophic-failure-recovery--deterministic-synchronous-fallback)
+  - [8. Unified First-Class Containers (`$vec`, `$mat`, `$tensor`, `$poly`)](#8-unified-first-class-containers-vec-mat-tensor-poly)
+- [Trust-Minimized 6-Stage Assembly Bootstrap](#trust-minimized-6-stage-assembly-bootstrap)
+- [Multi-Architecture Hardware Acceleration](#multi-architecture-hardware-acceleration)
+- [Code Examples](#code-examples)
+  - [Asynchronous Matrix Multiplication & Tile Contraction](#asynchronous-matrix-multiplication--tile-contraction)
+  - [Compliant State Machine Model (`$stmac` with `E4001`)](#compliant-state-machine-model-stmac-with-e4001)
+- [Vetra CLI Quickstart](#vetra-cli-quickstart)
+- [Complete 192-Specification Architecture Suite](#complete-192-specification-architecture-suite)
+- [License](#license)
+
+---
+
+## Overview
+
+**Vetra** is a high-performance, asynchronous-first programming language engineered from the silicon boundary up for systems engineering, micro-architectural hardware control, high-throughput networking, and massively parallel deep learning. 
+
+Unlike conventional languages that graft asynchronous runtimes or green-thread schedulers on top of legacy synchronous cores, Vetra is **100% asynchronous-first**: every memory transfer, cache line staging, container conversion, thread dispatch, I/O descriptor, and coprocessor invocation executes as a non-blocking primitive by default.
+
+### Key Highlights
+- **Zero Foreign Toolchain Dependency**: Bootstraps without C, C++, Rust, Python, LLVM, or CMake. The initial seed compiler (`Stage 0`) is authored directly in minimal, auditable base **x86-64 CISC** and **ARM64 RISC** assembly (~2,000 instructions per ISA).
+- **Strict `$xxx` Syntax Standard**: Eliminates double-underscore (`__xxx__`) pollution in userland. Traditional dunders are forbidden in user code (`E0801`–`E0810`), while internal privileged supervisor constructs (like the Ring-0 `__pipeline__`) are strictly isolated to the kernel boundary.
+- **Unified 5-Tier Memory Subsystem (`$vmem`)**: Seamlessly bridges Tier 0 (L1/L2 cache), Tier 1 (LLC), Tier 2 (HBM/DRAM), Tier 3 (NVMe storage), and Tier 4 (distributed RDMA) under a zero-illegal-access physical memory model.
+- **Hardware-Native ML & Autodiff**: Built-in Weights Update & Backpropagation Engine (WUBE), fused tensor operations (`@`, `@@`, `$einsum`, `$diagconv`), and direct systolic tile emission for modern NPUs, GPUs, and TPUs.
+
+---
+
+## Core Architectural Invariants
+
+```
+       ┌─────────────────────────────────────────────────────────────┐
+       │             Userland Applications & High-Level AST          │
+       │     ($fn, $cls, $vec, $mat, $tensor, $poly, $routine*)      │
+       └──────────────────────────────┬──────────────────────────────┘
+                                      │ Non-Blocking Dispatch
+                                      ▼
+       ┌─────────────────────────────────────────────────────────────┐
+       │        Userland Execution Pipelines (Ring 3 Execution)       │
+       │    $pl: Microprocessor Pipeline  │  $ppl: Autograd Pipeline │
+       └──────────────────────────────┬──────────────────────────────┘
+                                      │ Concurrency Surge
+                                      ▼
+       ┌─────────────────────────────────────────────────────────────┐
+       │     Vetra Internal Supervisory Pipeline (Ring 0 Level)      │
+       │               `__pipeline__` (Internal Ring 0)               │
+       │   - Priority-Based First-Come-First-Executed (PB-FCFE)       │
+       │   - Deadlock Avoidance Dependency Graph (DAG Scheduler)     │
+       │   - Independent of CPU/GPU Silicon & Userland $pl / $ppl    │
+       └──────────────┬──────────────────────────────┬───────────────┘
+                      │                              │
+         Predictive Dispatch             Rate-Controlled Dispatch
+                      │                              │
+                      ▼                              ▼
+       ┌──────────────────────────────┐┌──────────────────────────────┐
+       │ Multi-Step Lookahead Staging ││ Self-Sustaining Rate Limiter │
+       │       $spec_predict (K=4)    ││ Token-Bucket CPU/GPU Limiter │
+       │ - Pre-arms MPU/GPU/CPU tiles ││ Elastic Worker Pools         │
+       │ - Pre-fetches Cache/RAM/Disk ││ Internal Load Balancer       │
+       │ - Zero-Loss Near-Miss Cache  ││ Graceful Async Termination   │
+       └──────────────┬───────────────┘└──────────────┬───────────────┘
+                      │                              │
+                      └──────────────┬───────────────┘
+                                     │
+                                     ▼
+       ┌─────────────────────────────────────────────────────────────┐
+       │          Traffic Controller Cooperative Preemption           │
+       │          "Priority-Based Giveaway / Give-Up" Invariant       │
+       │  - Yields CPU/GPU time slices upon Host OS Pressure (P_os)   │
+       │  - Guarantees Host OS & External Tasks Never Choke or Freeze │
+       └─────────────────────────────┬───────────────────────────────┘
+                                     │
+                                     ▼
+       ┌─────────────────────────────────────────────────────────────┐
+       │             Unified Free-Only Memory ($vmem)                │
+       │   - Probes & maps EXCLUSIVELY unallocated / free physical   │
+       │     addresses across CPU Cache, RAM, GPU VRAM & Storage     │
+       │   - Rejects any OS/external allocated spaces (Zero-UB, E8309)│
+       └─────────────────────────────┬───────────────────────────────┘
+                                     │
+                 ┌───────────────────┴───────────────────┐
+                 │                                       │
+                 ▼ (Nominal Path)                        ▼ (Fatal Fault / Storm)
+   ┌───────────────────────────────┐     ┌───────────────────────────────┐
+   │ Internal Interrupt Cycles     │     │ Catastrophic Fallback Mode    │
+   │       ($intr_cycle / $intr)   │     │ - Immediate Synchronous Freeze│
+   │ - Top-Half Micro-ISR (<50ns)  │     │ - Serialized Step Execution   │
+   │ - Bottom-Half Async Deferral  │     │ - Single-Slot AEAD Checkpoint │
+   └───────────────────────────────┘     └───────────────────────────────┘
+```
+
+### 1. 100% Asynchronous-First Paradigm
+All memory operations, conversions, I/O channels, tensor contractions, thread contexts, and hardware handles return immediately as asynchronous handles (`$handle[T]`). Execution pipelines never stall waiting for memory; DMA controllers and non-blocking page-fault handlers stream cache lines concurrently through out-of-order execution channels.
+
+### 2. Ring-0 Supervisory Waitlist Pipeline (`__pipeline__`)
+When execution surges exceed physical hardware capacity, instructions are held in Vetra's internal privileged **`__pipeline__`**:
+- **Privilege Separation**: Resides strictly at **Ring 0** (the supervisor engine layer). It is fundamentally distinct from physical silicon CPU/GPU pipelines and userland microprocessor (`$pl`) or autograd (`$ppl`) pipelines operating at **Ring 3**.
+- **PB-FCFE Discipline**: Dispatches instructions on a **Priority-Based First-Come-First-Executed** schedule with cycle-detecting Tarjan DAG dependency tracking to prevent deadlocks.
+
+### 3. Multi-Step Lookahead Predictive Staging (`$spec_predict`)
+The runtime integrates an asynchronous multi-step lookahead engine that speculatively predicts execution $K$ steps ahead ($K \in [2, 8]$, default $K=4$). It pre-fetches memory into L1/L2 caches and pre-arms Matrix Processing Unit (MPU) systolic arrays. Under the **Zero-Loss Near-Miss Locality Retention** invariant, divergent branch data remains retained in scratchpads, ensuring 0% computational loss.
+
+### 4. Self-Sustaining Hardware Rate Limiter & Elastic Worker Pools
+- **Token-Bucket Kernel Pacing**: Governed by real-time hardware telemetry (bus saturation, die temperature, cache miss rates) to protect decoders and schedulers. Excess work non-destructively diverts into `__pipeline__`.
+- **Elastic Auto-Scaling**: Worker pools expand exponentially with demand ($\min(\text{Pool}_{\text{max}}, \text{Pool}_{\text{base}} \times 2^{\lceil \log_2(\text{Depth} / \theta) \rceil})$) and initiate graceful asynchronous termination when queues normalize.
+
+### 5. Traffic Controller OS-Fairness Invariant ("Priority-Based Giveaway")
+Vetra processes continuously monitor host operating system scheduler pressure ($P_{\text{os}}$). If background or external host load exceeds critical thresholds, Vetra voluntarily yields micro-quantums via cooperative preemption. Vetra applications **never starve, freeze, or choke host OS daemons or external tasks**.
+
+### 6. Strict Free-Memory Invariant for `$vmem` (Zero Illegal Access Law)
+`$vmem` maps address space across CPU caches, system RAM, GPU VRAM, and fast NVMe storage by probing **exclusively physical addresses that are unallocated and free**. Any attempt to alias or map space currently allocated to the host OS kernel or external processes triggers an immediate fatal halt (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8309`).
+
+### 7. Catastrophic Failure Recovery & Deterministic Synchronous Fallback
+Coordinated by fast internal interrupt cycles (`$intr_cycle` / `$intr`):
+- **Top-Half Micro-ISR**: Captures hardware vectors in `<50` nanoseconds.
+- **Deterministic Synchronous Fallback**: If fatal uncorrectable faults or interrupt storms occur, the runtime freezes asynchronous dispatch, switches to lock-step single-threaded execution, serializes state to the single-slot encrypted checkpoint in `$boot_hot_ckpt_zone` (`E8314`), and recovers gracefully without crashing.
+
+### 8. Unified First-Class Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
+Hardware-accelerated mathematical containers with first-class matrix and polynomial operators: `@` (dot/matmul), `@@` (matrix power), `@*` (Hadamard product), `*@` (outer product), `%*` (Kronecker product), `$diagconv`, `$einsum`, and root finders (`$roots`).
+
+---
+
+## Trust-Minimized 6-Stage Assembly Bootstrap
+
+Vetra eliminates compiler supply-chain vulnerabilities by bootstrapping from base assembly without external C/Rust/Python compilers:
+
+```
+[Step 1] Define Vetra-0: Minimal variables, arithmetic, loops, $struct, $fn, raw syscalls
+    │
+    ▼
+[Step 2] Write Stage-0 Host Compiler in Base Assembly (stage0_x86_64.asm & stage0_aarch64.s)
+    │    (Translates Vetra-0 directly to native ELF64 / PE32+ / Mach-O machine code)
+    ▼
+[Step 3] Write Stage-1 Bootstrap Compiler in Vetra-0 (stage1_boot.vtra)
+    │    (Implements Phase-0, Lexer, AST, $stmac, Anti-Dunder, VIR SSA, x86/ARM emitters)
+    ▼
+[Step 4] Compile stage1_boot.vtra using Stage-0 ASM Host -> standalone native `stage1_vetrac`
+    │
+    ▼
+[Step 5] Write Final Full Compiler in Vetra (vetra/compiler/ + engines/ + std/ + non_std/)
+    │    (Activates $cls, $trait, $stmac, 100% async runtime, Ring-0 __pipeline__, $vmem)
+    ▼
+[Step 6] Bit-Exact Self-Hosting Verification:
+         `stage1_vetrac` compiles Final Compiler -> `stage2_vetrac`
+         `stage2_vetrac` compiles Final Compiler -> `stage3_vetrac`
+         Verify sha256(stage2_vetrac) == sha256(stage3_vetrac) -> Retire Stage-0 ASM Seed!
+```
+
+---
+
+## Multi-Architecture Hardware Acceleration
+
+Vetra lowers to native assembly across 7 major hardware architectures:
+
+| Architecture | Specification | Native Assembly & Coprocessor Features |
+| :--- | :--- | :--- |
+| **x86-64 CISC** | [`docs/vetra/vetra-bootstrap-arch-x86-64.md`](docs/vetra/vetra-bootstrap-arch-x86-64.md) | SysV & Win64 dual-ABI, direct `syscall`, AVX-512 FMA, Intel AMX BF16 matrix tiles (`tdpbf16ps`), `cmpxchg16b` atomic queue. |
+| **ARM64 RISC** | [`docs/vetra/vetra-bootstrap-arch-aarch64.md`](docs/vetra/vetra-bootstrap-arch-aarch64.md) | AAPCS64 calling convention, fixed 32-bit instructions, direct `svc #0`, SVE2 vector predicates, ARM SME outer-product matrix accumulators (`bfmopa`). |
+| **NVIDIA GPU** | [`docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) | PTX ISA (`sm_80`..`sm_100`), Hopper TMA asynchronous bulk copy (`cp.async.bulk.tensor`), Tensor Cores (`mma.sync`). |
+| **AMD GPU** | [`docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) | CDNA 2/3 & RDNA 3 GCN ISA (`gfx90a`/`gfx1100`), Matrix Cores (`v_mfma_f32_32x32x8_bf16`), async LDS transfers (`ds_write_b64`). |
+| **Intel GPU** | [`docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) | Intel Xe ISA / Level Zero, XMX dot product accumulate systolic (`dpas.8.8`), Shared Local Memory (SLM) async streaming. |
+| **Google TPU** | [`docs/vetra/vetra-bootstrap-arch-tpu-soc.md`](docs/vetra/vetra-bootstrap-arch-tpu-soc.md) | TPU V4/V5/V6 ISA, Matrix Multiply Unit (MXU 128x128 `matmult`), Vector Processing Unit (VPU), Optical Switch Ring-AllReduce DMA. |
+| **Heterogeneous SoCs** | [`docs/vetra/vetra-bootstrap-arch-tpu-soc.md`](docs/vetra/vetra-bootstrap-arch-tpu-soc.md) | Apple Silicon AMX matrix coprocessor (`amx_fma32`) & Neural Engine (ANE); Qualcomm Hexagon HVX 1024-bit vector instructions (`vmpy`). |
+
+---
+
+## Code Examples
+
+### Asynchronous Matrix Multiplication & Tile Contraction
+```vetra
+// High-throughput asynchronous matrix multiplication using $mat and systolic tiles
+$import: $std::math::*;
+$import: $std::linalg_vm::*;
+
+$fn: async_gemm_contract(
+    $var: a: $mat[float32, 1024, 1024],
+    $var: b: $mat[float32, 1024, 1024]
+) -> $handle[$mat[float32, 1024, 1024]] {
+    // Lookahead predictive hint: pre-arms MPU/GPU tiles K=4 steps ahead
+    $spec_predict: {
+        $hint: "tile_systolic_contraction";
+        $horizon: 4;
+    }
+
+    // First-class matrix multiplication operator '@'
+    // Returns non-blocking asynchronous handle ($handle[T])
+    $var: result_handle: $handle[$mat[float32, 1024, 1024]] = a @ b;
+    $ret result_handle;
+}
+```
+
+### Compliant State Machine Model (`$stmac` with `E4001`)
+Every state machine in Vetra strictly enforces that every state must be defined as an individual `$struct: $state_*` (`E4001`):
+
+```vetra
+// Strict E4001 compliance: individual $struct per state
+$struct: $state_idle { $var: queue_len: uint64; }
+$struct: $state_dispatching { $var: active_workers: uint32; $var: tokens_available: uint64; }
+$struct: $state_executing { $var: tile_id: uint32; $var: start_ns: uint64; }
+$struct: $state_completed { $var: result_sha256: string; }
+$struct: $state_faulted { $var: err_code: string; $var: diag_span: uint64; }
+
+$stmac: $ExecutionPipelineFSM {
+    $states: [
+        $state_idle, $state_dispatching, $state_executing,
+        $state_completed, $state_faulted
+    ];
+    $initial: $state_idle;
+    $transitions: [
+        $state_idle -> $state_dispatching,
+        $state_dispatching -> $state_executing,
+        $state_executing -> $state_completed,
+        $state_dispatching -> $state_faulted,
+        $state_executing -> $state_faulted,
+        $state_completed -> $state_idle
+    ];
+}
+```
+
+---
+
+## Vetra CLI Quickstart
+
+The unified `vetra` / `vetrac` binary provides complete lifecycle management:
+
+```bash
+# Initialize a new pure-Vetra workspace
+$ vetra new my_neural_app --workspace
+$ cd my_neural_app
+
+# Build with declarative .vtramk DAG solver (SHA-256 target caching)
+$ vetra make -j8 --file=./build.vtramk
+
+# Compile release binary for target architecture
+$ vetrac build --profile=$release --target=x86_64
+$ vetrac build --profile=$release --target=aarch64
+
+# Run with host singleton $vmem, elastic worker pools & encrypted hot checkpointing
+$ vetra run ./src/main.vtra --clones=auto --ecc=secded+crc32c --ckpt-enable --ckpt-ttl=24h
+
+# Inspect Ring-0 supervisory __pipeline__ waitlist queue & PB-FCFE priority distribution
+$ vetra inspect --ring0-pipeline --show-waitlist --pb-fcfe-stats
+
+# Monitor Multi-Step Lookahead ($spec_predict) hit rates & zero-loss near-miss caching
+$ vetra profile ./src/main.vtra --spec-lookahead --horizon=4 --near-miss-cache
+
+# Audit Traffic Controller OS giveaway & cooperative preemption events
+$ vetra inspect --tc-giveaway --os-pressure-log
+
+# Validate Strict Free-Memory Invariant for $vmem (Zero Illegal Access Law, E8309)
+$ vetra check --vmem-free-only --audit-host-boundaries
+
+# Time-Travel Debugging (--ttd), hardware watchpoints & state machine trace
+$ vetra debug ./src/main.vtra --ttd --stmac-trace --vmem-inspect
+
+# Run full Stage 0 -> Stage 3 self-hosting bootstrap & bit-identical SHA-256 verification
+$ vetra bootstrap --workspace ./registrar.pkg.yml --verify-sha256
+
+# Run all test suites across conventions, engines, and stdlib
+$ vetra test --workspace ./registrar.pkg.yml --all
+```
+
+---
+
+## Complete 192-Specification Architecture Suite
+
+The Vetra architecture is comprehensively defined across **192 specification documents** inside [`docs/`](docs/):
+
+### 1. Language & Code Conventions (`docs/conventions/` — 17 Specs)
+- [`language-keywords-and-state-machines-reference.md`](docs/conventions/language-keywords-and-state-machines-reference.md) — 100% pure-Vetra keywords & state machine reference
+- [`containers-vector,matrix,tensor-and-polynomials.md`](docs/conventions/containers-vector,matrix,tensor-and-polynomials.md) — First-class `$vec`, `$mat`, `$tensor`, `$poly` operations
+- [`collections-and-data-structures.md`](docs/conventions/collections-and-data-structures.md) • [`conditional,control-and-loops.md`](docs/conventions/conditional,control-and-loops.md) • [`constants,notations-and-operators.md`](docs/conventions/constants,notations-and-operators.md) • [`containers-and-constants.md`](docs/conventions/containers-and-constants.md) • [`datatypes,buffers,registers-and-containers.md`](docs/conventions/datatypes,buffers,registers-and-containers.md) • [`directives-and-build-profiles.md`](docs/conventions/directives-and-build-profiles.md) • [`dunder-variables-and-special-identifiers.md`](docs/conventions/dunder-variables-and-special-identifiers.md) • [`error-handling-and-diagnostics.md`](docs/conventions/error-handling-and-diagnostics.md) • [`imports-and-exports.md`](docs/conventions/imports-and-exports.md) • [`modules-and-package-manager.md`](docs/conventions/modules-and-package-manager.md) • [`oop-and-meta-programming.md`](docs/conventions/oop-and-meta-programming.md) • [`operations.md`](docs/conventions/operations.md) • [`state-machines.md`](docs/conventions/state-machines.md) • [`strings-and-encoding.md`](docs/conventions/strings-and-encoding.md) • [`struct,classes-and-functions.md`](docs/conventions/struct,classes-and-functions.md)
+
+### 2. Runtime, Safety & Domain Engines (`docs/engines/` — 16 Specs)
+- [`execution-engine.md`](docs/engines/execution-engine.md) — Asynchronous execution engine, Ring-0 `__pipeline__`, rate limiter, OS giveaway, sync fallback
+- [`tensor-engine.md`](docs/engines/tensor-engine.md) — Fused tensor engine, `$diagconv`, `$einsum`, systolic tile DMA
+- [`memory-safety.md`](docs/engines/memory-safety.md) — 5-tier `$vmem`, free-only boundary guard (`E8309`), async borrow checker
+- [`compilation-engine.md`](docs/engines/compilation-engine.md) • [`database-engine.md`](docs/engines/database-engine.md) • [`debug-engine.md`](docs/engines/debug-engine.md) • [`flowchart-parser-engine.md`](docs/engines/flowchart-parser-engine.md) • [`interpreter-engine.md`](docs/engines/interpreter-engine.md) • [`network-engine.md`](docs/engines/network-engine.md) • [`networking-and-distributed.md`](docs/engines/networking-and-distributed.md) • [`process-and-hardware-control.md`](docs/engines/process-and-hardware-control.md) • [`regex-parser-engine.md`](docs/engines/regex-parser-engine.md) • [`security-and-cryptography.md`](docs/engines/security-and-cryptography.md) • [`testing-and-benchmarking.md`](docs/engines/testing-and-benchmarking.md) • [`translational-engine.md`](docs/engines/translational-engine.md) • [`weights-update-and-backpropagation-engine.md`](docs/engines/weights-update-and-backpropagation-engine.md)
+
+### 3. Pure-Vetra CLI & Build System (`docs/cli/` — 3 Specs)
+- [`vetra-cli-architecture-and-commands.md`](docs/cli/vetra-cli-architecture-and-commands.md) — Unified CLI dispatcher and subcommands
+- [`vetra-makefile-and-build-system.md`](docs/cli/vetra-makefile-and-build-system.md) — `.vtramk` DAG build system & rule evaluation
+- [`vetra-debug-execute-and-checkpoint-cli.md`](docs/cli/vetra-debug-execute-and-checkpoint-cli.md) — Time-Travel Debugging & encrypted checkpoint execution
+
+### 4. Codebase Scaffolding & Multi-Architecture Bootstrap (`docs/vetra/` — 11 Specs)
+- [`vetra-codebase-scaffolding.md`](docs/vetra/vetra-codebase-scaffolding.md) — Complete 100% pure-Vetra codebase scaffolding and directory layout
+- [`vetra-asm-self-hosting-bootstrap.md`](docs/vetra/vetra-asm-self-hosting-bootstrap.md) — Master 6-step assembly self-hosting bootstrap specification
+- **Architecture Specifications**:
+  - [`vetra-bootstrap-arch-x86-64.md`](docs/vetra/vetra-bootstrap-arch-x86-64.md) — x86-64 CISC assembly (AVX-512, AMX, SysV/Win64)
+  - [`vetra-bootstrap-arch-aarch64.md`](docs/vetra/vetra-bootstrap-arch-aarch64.md) — ARM64 / AArch64 RISC assembly (SVE2, SME, AAPCS64)
+  - [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) — GPU assembly (NVIDIA PTX, AMD CDNA/RDNA, Intel Xe)
+  - [`vetra-bootstrap-arch-tpu-soc.md`](docs/vetra/vetra-bootstrap-arch-tpu-soc.md) — Google TPU & Heterogeneous SoCs (TPU MXU/VPU, Apple ANE/AMX, Qualcomm HVX)
+- **Exhaustive Conversion Tables (All 181 Specs Mapped)**:
+  - [`vetra-bootstrap-tables-std-core-file.md`](docs/vetra/vetra-bootstrap-tables-std-core-file.md) — 44 specs (`std/core` [32] & `std/file` [12])
+  - [`vetra-bootstrap-tables-std-math-mldl.md`](docs/vetra/vetra-bootstrap-tables-std-math-mldl.md) — 32 specs (`std/math` [17] & `std/ml-dl` [15])
+  - [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](docs/vetra/vetra-bootstrap-tables-std-sys-net-db-sci.md) — 34 specs (`systems` [9], `net` [4], `db` [5], `crypto` [9], `science` [7])
+  - [`vetra-bootstrap-tables-std-backend-dev-graph.md`](docs/vetra/vetra-bootstrap-tables-std-backend-dev-graph.md) — 19 specs (`backend` [6], `devtools` [7], `graphics_flow` [3], `graphs` [3])
+  - [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](docs/vetra/vetra-bootstrap-tables-cli-conv-eng-nonstd.md) — 52 specs (`cli` [3], `conventions` [17], `engines` [16], `non-std` [16])
+
+### 5. Pure-Vetra Standard Library (`docs/std/` — 129 Specs across 13 Domains)
+- **`std/core/` (32 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `decorators`, `encoding`, `errors`, `exceptions`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `sync`, `time`, `utilities`.
+- **`std/file/` (12 Specs)**: `archive_bundle`, `csv_tsv`, `excel`, `external_store_formats`, `json_jsonl`, `media_formats`, `parquet_arrow`, `pdf_docx`, `sqlite_hdf5_binary`, `text_markdown`, `xml_html`, `yaml_toml_ini`.
+- **`std/crypto/` (9 Specs)**: `crypto_core`, `dh_ecc`, `hash_kdf`, `math_rng`, `pq_protocols`, `symmetric`, `x509_pki`, `zk_mpc_fhe`, `ssl_tls`.
+- **`std/net/` (4 Specs)** & **`std/db/` (5 Specs)**: `net`, `net_automation`, `http_client`, `browser_scraping`, `db_core`, `db_sqlalchemy`, `db_orm`, `db_nosql`, `dataframe`.
+- **`std/math/` (17 Specs)**: `math`, `numerics`, `advanced_math`, 6 `advmath_*`, 4 `linalg_*`, `matrix_tensor`, `signals`, `transforms`, `control`.
+- **`std/ml-dl/` (15 Specs)**: `ml_core`, 5 `ml_*`, `dl_core`, 5 `dl_*`, `dataloader_tensordata`, `model_format`, `quantization_compression`.
+- **`std/science/` (7 Specs)**, **`std/systems/` (9 Specs)**, **`std/backend/` (6 Specs)**, **`std/devtools/` (7 Specs)**, **`std/graphics_flow/` (3 Specs)**, **`std/graphs/` (3 Specs)**.
+
+### 6. Pure-Vetra Non-Standard Library (`docs/non-std/` — 16 Specs across 3 Domains)
+- **`non_std/net/` (2 Specs)**: `lib-net-edge-library.md`, `lib-net-nat-library.md`.
+- **`non_std/sys/` (6 Specs)**: `lib-sys-cluster-library.md`, `lib-sys-ipc-library.md`, `lib-sys-mq-streaming-library.md`, `lib-sys-observability-security-library.md`, `lib-sys-proc-sandbox-library.md`, `lib-sys-storage-distrib-library.md`.
+- **`non_std/virt/` (8 Specs)**: `lib-virt-cgroup-library.md`, `lib-virt-container-library.md`, `lib-virt-enclave-library.md`, `lib-virt-hypervisor-library.md`, `lib-virt-memory-library.md`, `lib-virt-sandbox-library.md`, `lib-virt-virtio-library.md`, `lib-virt-wasm-library.md`.
+
+---
+
+## License
+
+Vetra is open-source software dual-licensed under either the **Apache License, Version 2.0** or the **MIT License** at your option.

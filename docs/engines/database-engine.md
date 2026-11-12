@@ -222,3 +222,108 @@ $fn:"run_high_speed_db_engine_demo"() -> Result[u64, DbError] {
     $ret Ok(dirty_fields as u64);
 }
 ```
+
+
+---
+
+# 7. ASYNCHRONOUS STORAGE ENGINE, RING-0 `__pipeline__` QUEUING, PREDICTIVE QUERY STAGING & CATASTROPHIC DISK FALLBACK
+
+The Vetra Database Engine operates as a completely non-blocking, asynchronous storage, indexing, and transactional fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Storage & Transactions
+- **Non-Blocking WAL & MVCC**: Write-Ahead Logging (WAL) flushes and multi-version concurrency control (MVCC) snapshots commit asynchronously using kernel-bypass DirectStorage and GDS (GPU Direct Storage) without thread blocking.
+- **Immediate Transaction Handles**: Invoking queries or mutations returns asynchronous transaction handles immediately while indexing proceeds across background worker pools.
+
+## 2. Ring-0 `__pipeline__` Query Waitlist Coordination
+- Under exponential read/write surges, queries waiting on row locks, foreign key checks, or I/O channels are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` sits strictly in the Ring-0 supervisor domain, distinct from physical storage hardware queues and distinct from user-level `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as predecessor write locks release.
+
+## 3. Asynchronous Multi-Step Lookahead Query Staging (`$spec_predict`)
+- Anticipates query execution plans $K$ steps in advance:
+  - **Index Leaf Pre-Arming**: Predictive pre-fetching of B+Tree/ART index blocks into free `$vmem.$tier0_cache` / `$tier1_sram`.
+  - **Table Partition Pre-Staging**: Streams subsequent join partitions from NVMe into accelerator VRAM before the join phase executes.
+  - **Zero-Loss Near-Miss Locality Retention**: If a query filter branches to an adjacent range, pre-fetched B+Tree sibling leaves are retained and reused with zero cache eviction waste.
+
+## 4. Self-Sustaining Async Storage Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter senses NVMe queue depths, queue latencies, and storage controller backpressure.
+- Throttles bulk batch commits dynamically via non-blocking token buckets, preventing I/O controller saturation.
+
+## 5. Storage Priority Giveaway to Host OS Daemons
+- The database engine guarantees non-starvation of host OS filesystem flush daemons, paging mechanisms, and system logging services:
+- When OS disk queue pressure spikes, Vetra automatically yields I/O channels and pauses non-essential background compaction.
+
+## 6. Catastrophic Storage Controller Failure & Synchronous Recovery Fallback
+- If an unrecoverable NVMe controller reset, storage bus timeout, or filesystem metadata corruption occurs:
+  1. The Database Engine intercepts the failure and suspends asynchronous write queues.
+  2. Degrades to a **deterministic synchronous recovery mode**: serializes in-flight transactions into an in-memory synchronous WAL ring.
+  3. Replays transactions cleanly in lock-step, verifies page checksums, and safely resumes normal operation without database corruption.
+
+## 7. Formal Asynchronous Database State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Database State Machine Phase (E4001 compliance)
+$struct: $state_adb_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_adb_waitlisted {
+    $field: txn_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_adb_lookahead_prestaged {
+    $field: txn_id: u64,
+    $field: prestaged_pages_count: u32
+}
+
+$struct: $state_adb_rate_throttled {
+    $field: nvme_queue_depth: u32,
+    $field: throttle_tokens: u32
+}
+
+$struct: $state_adb_async_committing {
+    $field: txn_id: u64,
+    $field: lsn: u64
+}
+
+$struct: $state_adb_near_miss_reused {
+    $field: txn_id: u64,
+    $field: reused_index_leaves: u32
+}
+
+$struct: $state_adb_catastrophic_storage_fault {
+    $field: error_code: u32,
+    $field: controller_status_reg: u64
+}
+
+$struct: $state_adb_sync_wal_fallback {
+    $field: replayed_transactions: u32,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncDatabaseStorageFSM {
+    $states: [
+        $state_adb_idle,
+        $state_adb_waitlisted,
+        $state_adb_lookahead_prestaged,
+        $state_adb_rate_throttled,
+        $state_adb_async_committing,
+        $state_adb_near_miss_reused,
+        $state_adb_catastrophic_storage_fault,
+        $state_adb_sync_wal_fallback
+    ]
+
+    $transition: ($state_adb_idle -> $state_adb_waitlisted) on "transaction_surge"
+    $transition: ($state_adb_waitlisted -> $state_adb_lookahead_prestaged) on "lookahead_prestage"
+    $transition: ($state_adb_lookahead_prestaged -> $state_adb_rate_throttled) on "disk_bus_saturated"
+    $transition: ($state_adb_lookahead_prestaged -> $state_adb_async_committing) on "tokens_available"
+    $transition: ($state_adb_rate_throttled -> $state_adb_async_committing) on "bus_cleared"
+    $transition: ($state_adb_async_committing -> $state_adb_near_miss_reused) on "query_range_adjacent"
+    $transition: ($state_adb_near_miss_reused -> $state_adb_async_committing) on "adjacent_leaf_reused"
+    $transition: ($state_adb_async_committing -> $state_adb_catastrophic_storage_fault) on "controller_panic"
+    $transition: ($state_adb_catastrophic_storage_fault -> $state_adb_sync_wal_fallback) on "engage_sync_wal_recovery"
+    $transition: ($state_adb_sync_wal_fallback -> $state_adb_idle) on "wal_recovery_complete"
+}
+```

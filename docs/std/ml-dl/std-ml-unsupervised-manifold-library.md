@@ -31,17 +31,24 @@ $cls: "BisectingKMeans" {
     $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64];
 }
 
-$cls: "AffinityPropagation" { $field: Mat[float64] cluster_centers_; $field: $arr[usize] cluster_centers_indices_; $field: $arr[i64] labels_; $mtd: "new"(float64 damping <- 0.5, u32 max_iter <- 200u, str affinity <- "euclidean") -> AffinityPropagation; $mtd: "fit"($self_mut, &Mat[float64] X) -> AffinityPropagation; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
+$struct: DendrogramNode { $var: left_child: i64; $var: right_child: i64; $var: distance: float64; $var: sample_count: usize; }
+$struct: CfTreeNode { $var: n: usize; $var: linear_sum: $arr[float64]; $var: squared_sum: float64; }
+$struct: CondensedTreeNode { $var: parent: usize; $var: child: usize; $var: lambda_val: float64; $var: child_size: usize; }
+$struct: AffinityEdge { $var: weight: float64; }
+$struct: ReachabilityEdge { $var: distance: float64; }
+$struct: ManifoldEdge { $var: geodesic_weight: float64; }
+
+$cls: "AffinityPropagation" { $field: $graph[AffinityEdge] affinity_graph_; $field: Mat[float64] cluster_centers_; $field: $arr[usize] cluster_centers_indices_; $field: $arr[i64] labels_; $mtd: "new"(float64 damping <- 0.5, u32 max_iter <- 200u, str affinity <- "euclidean") -> AffinityPropagation; $mtd: "fit"($self_mut, &Mat[float64] X) -> AffinityPropagation; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
 $cls: "MeanShift" { $field: Mat[float64] cluster_centers_; $field: $arr[i64] labels_; $mtd: "new"(Option[float64] bandwidth <- None, bool bin_seeding <- false, bool cluster_all <- true) -> MeanShift; $mtd: "fit"($self_mut, &Mat[float64] X) -> MeanShift; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
-$cls: "SpectralClustering" { $field: $arr[i64] labels_; $field: Mat[float64] affinity_matrix_; $mtd: "new"(usize n_clusters <- 8u, str affinity <- "rbf", float64 gamma <- 1.0, str assign_labels <- "kmeans") -> SpectralClustering; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
-$cls: "SpectralBiclustering" { $field: $arr[i64] row_labels_; $field: $arr[i64] column_labels_; $mtd: "new"(usize n_clusters <- 3u, str method <- "bistochastic") -> SpectralBiclustering; $mtd: "fit"($self_mut, &Mat[float64] X) -> SpectralBiclustering; }
-$cls: "SpectralCoclustering" { $field: $arr[i64] row_labels_; $field: $arr[i64] column_labels_; $mtd: "new"(usize n_clusters <- 3u, str svd_method <- "randomized") -> SpectralCoclustering; $mtd: "fit"($self_mut, &Mat[float64] X) -> SpectralCoclustering; }
-$cls: "AgglomerativeClustering" { $field: $arr[i64] labels_; $field: Mat[i64] children_; $field: usize n_clusters_; $mtd: "new"(Option[usize] n_clusters <- Some(2u), str metric <- "euclidean", str linkage <- "ward", Option[float64] distance_threshold <- None) -> AgglomerativeClustering; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
-$cls: "FeatureAgglomeration" { $field: $arr[i64] labels_; $mtd: "new"(Option[usize] n_clusters <- Some(2u), str linkage <- "ward") -> FeatureAgglomeration; $mtd: "fit"($self_mut, &Mat[float64] X) -> FeatureAgglomeration; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "DBSCAN" { $field: $arr[i64] labels_; $field: $arr[usize] core_sample_indices_; $mtd: "new"(float64 eps <- 0.5, usize min_samples <- 5u, str metric <- "euclidean") -> DBSCAN; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
-$cls: "HDBSCAN" { $field: $arr[i64] labels_; $field: $arr[float64] probabilities_; $mtd: "new"(usize min_cluster_size <- 5u, Option[usize] min_samples <- None, str cluster_selection_method <- "eom") -> HDBSCAN; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
-$cls: "OPTICS" { $field: $arr[i64] labels_; $field: $arr[float64] reachability_; $field: $arr[usize] ordering_; $mtd: "new"(usize min_samples <- 5u, float64 max_eps <- 1e9, float64 xi <- 0.05) -> OPTICS; $mtd: "fit"($self_mut, &Mat[float64] X) -> OPTICS; }
-$cls: "Birch" { $field: Mat[float64] subcluster_centers_; $field: $arr[i64] labels_; $mtd: "new"(float64 threshold <- 0.5, usize branching_factor <- 50u, Option[usize] n_clusters <- Some(3u)) -> Birch; $mtd: "fit"($self_mut, &Mat[float64] X) -> Birch; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
+$cls: "SpectralClustering" { $field: $graph[AffinityEdge] affinity_graph_; $field: $arr[i64] labels_; $field: Mat[float64] affinity_matrix_; $mtd: "new"(usize n_clusters <- 8u, str affinity <- "rbf", float64 gamma <- 1.0, str assign_labels <- "kmeans") -> SpectralClustering; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
+$cls: "SpectralBiclustering" { $field: $graph[AffinityEdge] bipartite_graph_; $field: $arr[i64] row_labels_; $field: $arr[i64] column_labels_; $mtd: "new"(usize n_clusters <- 3u, str method <- "bistochastic") -> SpectralBiclustering; $mtd: "fit"($self_mut, &Mat[float64] X) -> SpectralBiclustering; }
+$cls: "SpectralCoclustering" { $field: $graph[AffinityEdge] bipartite_graph_; $field: $arr[i64] row_labels_; $field: $arr[i64] column_labels_; $mtd: "new"(usize n_clusters <- 3u, str svd_method <- "randomized") -> SpectralCoclustering; $mtd: "fit"($self_mut, &Mat[float64] X) -> SpectralCoclustering; }
+$cls: "AgglomerativeClustering" { $field: $tree[DendrogramNode] dendrogram_tree_; $field: $arr[i64] labels_; $field: Mat[i64] children_; $field: usize n_clusters_; $mtd: "new"(Option[usize] n_clusters <- Some(2u), str metric <- "euclidean", str linkage <- "ward", Option[float64] distance_threshold <- None) -> AgglomerativeClustering; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
+$cls: "FeatureAgglomeration" { $field: $tree[DendrogramNode] dendrogram_tree_; $field: $arr[i64] labels_; $mtd: "new"(Option[usize] n_clusters <- Some(2u), str linkage <- "ward") -> FeatureAgglomeration; $mtd: "fit"($self_mut, &Mat[float64] X) -> FeatureAgglomeration; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
+$cls: "DBSCAN" { $field: $graph[ReachabilityEdge] neighbor_graph_; $field: $arr[i64] labels_; $field: $arr[usize] core_sample_indices_; $mtd: "new"(float64 eps <- 0.5, usize min_samples <- 5u, str metric <- "euclidean") -> DBSCAN; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
+$cls: "HDBSCAN" { $field: $tree[CondensedTreeNode] condensed_tree_; $field: $graph[ReachabilityEdge] mst_graph_; $field: $arr[i64] labels_; $field: $arr[float64] probabilities_; $mtd: "new"(usize min_cluster_size <- 5u, Option[usize] min_samples <- None, str cluster_selection_method <- "eom") -> HDBSCAN; $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> $arr[i64]; }
+$cls: "OPTICS" { $field: $graph[ReachabilityEdge] reachability_graph_; $field: $arr[i64] labels_; $field: $arr[float64] reachability_; $field: $arr[usize] ordering_; $mtd: "new"(usize min_samples <- 5u, float64 max_eps <- 1e9, float64 xi <- 0.05) -> OPTICS; $mtd: "fit"($self_mut, &Mat[float64] X) -> OPTICS; }
+$cls: "Birch" { $field: $tree[CfTreeNode] cf_tree_; $field: Mat[float64] subcluster_centers_; $field: $arr[i64] labels_; $mtd: "new"(float64 threshold <- 0.5, usize branching_factor <- 50u, Option[usize] n_clusters <- Some(3u)) -> Birch; $mtd: "fit"($self_mut, &Mat[float64] X) -> Birch; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
 
 $cls: "ClusterFunctionalOps" {
     $mtd: "k_means"(&Mat[float64] X, usize n_clusters <- 8u, str init <- "k-means++") -> (Mat[float64] centroid, $arr[i64] label, float64 inertia);
@@ -114,11 +121,11 @@ $cls: "SparseCoder" { $mtd: "new"(&Mat[float64] dictionary, str transform_algori
 $cls: "LatentDirichletAllocation" { $field: Mat[float64] components_; $mtd: "new"(usize n_components <- 10u, str learning_method <- "batch", u32 max_iter <- 10u) -> LatentDirichletAllocation; $mtd: "fit"($self_mut, &Mat[float64] X) -> LatentDirichletAllocation; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; $mtd: "perplexity"($self_ref, &Mat[float64] X) -> float64; }
 
 # 3. Manifold Learning & Johnson-Lindenstrauss Random Projections ($std::ml::manifold, random_projection)
-$cls: "TSNE" { $field: Mat[float64] embedding_; $field: float64 kl_divergence_; $mtd: "new"(usize n_components <- 2u, float64 perplexity <- 30.0, str method <- "barnes_hut", u32 max_iter <- 1000u) -> TSNE; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
-$cls: "Isomap" { $field: Mat[float64] embedding_; $mtd: "new"(u32 n_neighbors <- 5u, usize n_components <- 2u) -> Isomap; $mtd: "fit"($self_mut, &Mat[float64] X) -> Isomap; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "LocallyLinearEmbedding" { $field: Mat[float64] embedding_; $mtd: "new"(u32 n_neighbors <- 5u, usize n_components <- 2u, str method <- "standard") -> LocallyLinearEmbedding; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
+$cls: "TSNE" { $field: $graph[ManifoldEdge] attraction_graph_; $field: Mat[float64] embedding_; $field: float64 kl_divergence_; $mtd: "new"(usize n_components <- 2u, float64 perplexity <- 30.0, str method <- "barnes_hut", u32 max_iter <- 1000u) -> TSNE; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
+$cls: "Isomap" { $field: $graph[ManifoldEdge] geodesic_graph_; $field: Mat[float64] embedding_; $mtd: "new"(u32 n_neighbors <- 5u, usize n_components <- 2u) -> Isomap; $mtd: "fit"($self_mut, &Mat[float64] X) -> Isomap; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
+$cls: "LocallyLinearEmbedding" { $field: $graph[ManifoldEdge] knn_graph_; $field: Mat[float64] embedding_; $mtd: "new"(u32 n_neighbors <- 5u, usize n_components <- 2u, str method <- "standard") -> LocallyLinearEmbedding; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
 $cls: "MDS" { $field: Mat[float64] embedding_; $field: float64 stress_; $mtd: "new"(usize n_components <- 2u, bool metric <- true) -> MDS; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
-$cls: "SpectralEmbedding" { $field: Mat[float64] embedding_; $mtd: "new"(usize n_components <- 2u, str affinity <- "nearest_neighbors") -> SpectralEmbedding; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
+$cls: "SpectralEmbedding" { $field: $graph[ManifoldEdge] affinity_graph_; $field: Mat[float64] embedding_; $mtd: "new"(usize n_components <- 2u, str affinity <- "nearest_neighbors") -> SpectralEmbedding; $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Mat[float64]; }
 $fn: "trustworthiness"(&Mat[float64] X, &Mat[float64] X_embedded, u32 n_neighbors <- 5u) -> float64;
 $fn: "smacof"(&Mat[float64] dissimilarities, usize n_components <- 2u) -> (Mat[float64] pos, float64 stress, u32 n_iter);
 
@@ -126,7 +133,25 @@ $cls: "GaussianRandomProjection" { $field: Mat[float64] components_; $mtd: "new"
 $cls: "SparseRandomProjection" { $field: SparseMat[float64] components_; $mtd: "new"(str n_components <- "auto", float64 eps <- 0.1) -> SparseRandomProjection; $mtd: "fit"($self_mut, &Mat[float64] X) -> SparseRandomProjection; $mtd: "transform"($self_ref, &Mat[float64] X) -> SparseMat[float64]; }
 $fn: "johnson_lindenstrauss_min_dim"(usize n_samples, float64 eps <- 0.1) -> usize;
 
+$struct: $state_clu_init        { $var: algo_kind: string; }
+$struct: $state_clu_graph_build { $var: nodes: uint64; $var: edges: uint64; }
+$struct: $state_clu_iterating   { $var: iter: u32; $var: inertia_or_elbo: float64; }
+$struct: $state_clu_converged   { $var: n_clusters: usize; }
+$struct: $state_clu_failed      { $var: err_msg: string; }
+
+$stmac: $ClusterManifoldFSM {
+    $states: [ $state_clu_init, $state_clu_graph_build, $state_clu_iterating, $state_clu_converged, $state_clu_failed ];
+    $initial: $state_clu_init;
+    $transitions: [
+        $state_clu_init -> $state_clu_graph_build,
+        $state_clu_graph_build -> $state_clu_iterating,
+        $state_clu_iterating -> $state_clu_converged,
+        $state_clu_iterating -> $state_clu_failed
+    ];
+}
+
 $export: {
+    DendrogramNode, CfTreeNode, CondensedTreeNode, AffinityEdge, ReachabilityEdge, ManifoldEdge,
     KMeans, MiniBatchKMeans, BisectingKMeans, AffinityPropagation, MeanShift,
     SpectralClustering, SpectralBiclustering, SpectralCoclustering, AgglomerativeClustering, FeatureAgglomeration,
     DBSCAN, HDBSCAN, OPTICS, Birch, ClusterFunctionalOps, GaussianMixture, BayesianGaussianMixture,
@@ -134,7 +159,8 @@ $export: {
     PCA, IncrementalPCA, KernelPCA, SparsePCA, MiniBatchSparsePCA, TruncatedSVD,
     NMF, MiniBatchNMF, FastICA, FactorAnalysis, DictionaryLearning, MiniBatchDictionaryLearning, SparseCoder, LatentDirichletAllocation,
     TSNE, Isomap, LocallyLinearEmbedding, MDS, SpectralEmbedding, trustworthiness, smacof,
-    GaussianRandomProjection, SparseRandomProjection, johnson_lindenstrauss_min_dim
+    GaussianRandomProjection, SparseRandomProjection, johnson_lindenstrauss_min_dim,
+    $ClusterManifoldFSM, $state_clu_init, $state_clu_graph_build, $state_clu_iterating, $state_clu_converged, $state_clu_failed
 };
 ```
 

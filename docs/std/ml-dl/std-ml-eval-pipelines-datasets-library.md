@@ -8,7 +8,11 @@
 # 1. PIPELINES, COMPOSITE TRANSFORMERS & FROZEN ESTIMATORS (`$std::ml::pipeline`, `compose`, `frozen`)
 
 ```vetra
+$struct: PipelineStepNode { $var: step_name: String; $var: is_fitted: bool; }
+$struct: CandidateBracketNode { $var: candidate_idx: usize; $var: mean_score: float64; $var: n_resources: usize; }
+
 $cls: "Pipeline" {
+    $field: $graph[PipelineStepNode] step_dag_;
     $field: $list[(String, BaseEstimator)] steps;
     $field: $dict[String, BaseEstimator] named_steps;
     $mtd: "new"(&$list[(String, BaseEstimator)] steps) -> Pipeline;
@@ -27,6 +31,7 @@ $cls: "FeatureUnion" {
 }
 
 $cls: "ColumnTransformer" {
+    $field: $graph[PipelineStepNode] route_dag_;
     $field: $list[(String, TransformerMixin, $list[String])] transformers;
     $mtd: "new"(&$list[(String, TransformerMixin, $list[String])] transformers, str remainder <- "drop", bool verbose_feature_names_out <- true) -> ColumnTransformer;
     $mtd: "fit"($self_mut, &DataFrame X, Option[&$arr[float64]] y <- None) -> ColumnTransformer;
@@ -110,8 +115,8 @@ $cls: "RandomizedSearchCV" {
     $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64];
 }
 
-$cls: "HalvingGridSearchCV" { $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, $list[Any]] param_grid, u32 factor <- 3u, u32 cv <- 5u) -> HalvingGridSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingGridSearchCV; }
-$cls: "HalvingRandomSearchCV" { $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, Any] param_distributions, u32 factor <- 3u, u32 cv <- 5u) -> HalvingRandomSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingRandomSearchCV; }
+$cls: "HalvingGridSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, $list[Any]] param_grid, u32 factor <- 3u, u32 cv <- 5u) -> HalvingGridSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingGridSearchCV; }
+$cls: "HalvingRandomSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, Any] param_distributions, u32 factor <- 3u, u32 cv <- 5u) -> HalvingRandomSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingRandomSearchCV; }
 $cls: "TunedThresholdClassifierCV" { $field: float64 best_threshold_; $mtd: "new"[E: ClassifierMixin](E estimator, str scoring <- "balanced_accuracy", u32 cv <- 5u) -> TunedThresholdClassifierCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> TunedThresholdClassifierCV; }
 $cls: "FixedThresholdClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, float64 threshold <- 0.5) -> FixedThresholdClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
 
@@ -245,7 +250,25 @@ $cls: "SklearnDatasets" {
     $mtd: "dump_svmlight_file"(&SparseMat[float64] X, &$arr[float64] y, str f) -> void;
 }
 
+$struct: $state_cv_splitting   { $var: n_splits: u32; }
+$struct: $state_cv_dispatching { $var: pl_workers: u32; }
+$struct: $state_cv_scoring     { $var: best_score: float64; }
+$struct: $state_cv_refitting   { $var: best_idx: usize; }
+$struct: $state_cv_ready       { $var: calibrated: bool; }
+
+$stmac: $CvSearchPipelineFSM {
+    $states: [ $state_cv_splitting, $state_cv_dispatching, $state_cv_scoring, $state_cv_refitting, $state_cv_ready ];
+    $initial: $state_cv_splitting;
+    $transitions: [
+        $state_cv_splitting -> $state_cv_dispatching,
+        $state_cv_dispatching -> $state_cv_scoring,
+        $state_cv_scoring -> $state_cv_refitting,
+        $state_cv_refitting -> $state_cv_ready
+    ];
+}
+
 $export: {
+    PipelineStepNode, CandidateBracketNode,
     Pipeline, FeatureUnion, ColumnTransformer, TransformedTargetRegressor, FrozenEstimator,
     FreezePipelineForPpl, HybridMlDlPipeline,
     make_pipeline, make_union, make_column_transformer,
@@ -256,6 +279,7 @@ $export: {
     TunedThresholdClassifierCV, FixedThresholdClassifier, ModelSelectionOps,
     MlMetrics, ConfusionMatrixDisplay, RocCurveDisplay, PrecisionRecallDisplay, DetCurveDisplay, PredictionErrorDisplay,
     CalibrationDisplay, DecisionBoundaryDisplay, PartialDependenceDisplay, LearningCurveDisplay, ValidationCurveDisplay,
-    CalibratedClassifierCV, InspectionOps, SklearnDatasets
+    CalibratedClassifierCV, InspectionOps, SklearnDatasets,
+    $CvSearchPipelineFSM, $state_cv_splitting, $state_cv_dispatching, $state_cv_scoring, $state_cv_refitting, $state_cv_ready
 };
 ```

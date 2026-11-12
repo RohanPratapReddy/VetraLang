@@ -665,3 +665,17 @@ $export: {
 - **Post-Expansion Borrow Safety**: Because `$borrow_checker` runs *after* `$@` expansion and `$mix_fields`/`$wrap_container` injections, custom decorators can never introduce use-after-move bugs, unaligned structs, or cross-hyperthread data races.
 - **State Struct Invariant Preservation**: `StmacSupervisionDecorator` and `$on_transition` hooks statically guarantee every state attached or inspected remains a valid individual `$struct: $state_...` descriptor.
 
+---
+
+# 12. INTEROPERABILITY WITH DYNAMIC RUNTIME HOOKS (`$std::hooks`)
+
+While `$std::decorators` (`$dec`) performs **compile-time static aspect injection** with zero runtime dispatch overhead, [`std-hooks-library.md`](std-hooks-library.md) (`$std::hooks`) provides **dynamic, attachable/detachable, priority-ordered runtime hooks** (`RemovableHandle`, `HookGuard`, `HookRegistry`) across PyTorch-parity ML/DL modules, `$vmem` slabs, loops, functions, and engine passes:
+
+| Dimension | `$std::decorators` (`$dec`) | `$std::hooks` (`HookRegistry` / `RemovableHandle`) |
+| :--- | :--- | :--- |
+| **Binding Time** | Compile-time AST/SSA expansion | Runtime dynamic attach/detach/suspend |
+| **Removal** | Permanent for the decorated symbol | Instant via `handle.remove()` or RAII `HookGuard` |
+| **Target Scope** | Annotated declarations (`$fn`, `$cls`, `$struct`, `$stmac`, `$pl`) | Any live instance, `Module`, `$param`, `$vmem` slab, loop, or engine pass |
+| **Interop** | `dec_to_hook($dec)` wraps a static decorator into a `RemovableHandle` callback | `hook_to_dec(hook_fn)` promotes a runtime hook into a zero-cost compile-time `$dec` |
+
+

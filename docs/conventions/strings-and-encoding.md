@@ -220,3 +220,52 @@ $pl: SimdUtf8TranscodePipeline ($mode: $parallel, $topology: $SIME, $tc: "utf8_s
     $stage: FormatInterpolateStage ($routine: $micro_routine) -> str;
 }
 ```
+
+---
+
+# 7. EINSTEIN EQUATION STRING PARSING (`$einsum`) & TENSOR STRING FORMATTING
+
+The string subsystem works closely with the [Regex Parser Engine](../engines/regex-parser-engine.md) (`regex-parser-engine.md`) and the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`) to parse algebraic equations and format multi-dimensional arrays:
+
+1. **Einstein Summation Equation Parsing (`$einsum`)**:
+   - Equation strings (e.g., `"bij,bjk->bik"`, `"i,j->ij"`, `"...ij,...jk->...ik"`) are scanned using a SIMD-accelerated regex pattern matching subscript tokens `[a-zA-Z]+|\.\.\.`, operand separators `,`, and the output projection arrow `->`.
+   - Whitespace is stripped zero-copy, and malformed equations emit `E9005` (`ERR_TENSOR_EINSUM_PARSE_ERROR`) with exact column error indicators.
+2. **Matrix, Tensor & Diagonal View Formatting**:
+   - Tensors, eigenvalues (`$eigval`), eigenvectors (`$eigvec`), and virtual diagonal tensors (`$diagconv`) support pretty-printing via `format()`, `$fmt`, `println()`, and LaTeX export:
+
+```vetra
+# Parsing einsum equation string
+$var: Tensor[float32:3] Y <- $einsum("bij,bjk->bik", A, B);
+
+# Formatting tensor matrices & virtual diagonal views
+$var: Mat[float32] D <- $diagconv(u);
+println("Virtual Diagonal Matrix:\n{}", D.to_string(precision: 4));
+println("LaTeX Export:\n{}", D.to_latex());
+```
+
+
+
+---
+
+# 8. MATHEMATICAL STRING PARSING & FORMATTING FOR `$vec`, `$mat`, `$tensor`, `$poly`
+
+The string subsystem provides native serialization, pretty-printing, and algebraic equation parsing for mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+
+```vetra
+// 1. Vector Formatting
+$var: v <- $vec<f64, 3>[1.5, -2.25, 0.0]
+$var: str_v <- v.to_string(precision: 2)           // "[1.50, -2.25, 0.00]"
+
+// 2. Matrix Formatting & LaTeX Generation
+$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: str_m <- M.to_string()                       // "[[1.0, 2.0], [3.0, 4.0]]"
+$var: ltx_m <- M.to_latex()                        // "\begin{bmatrix} 1.0 & 2.0 \\ 3.0 & 4.0 \end{bmatrix}"
+
+// 3. Polynomial Algebraic String Parsing & Formatting
+$var: p <- $poly<f64>[2.0, -3.0, 1.0]              // x^2 - 3x + 2
+$var: str_p <- p.to_algebraic_string()             // "x^2 - 3x + 2"
+
+// Parsing polynomial string representation into $poly container
+$var: parsed_p <- $poly<f64>::parse("3x^3 - 5x + 4")
+$var: deg <- parsed_p.degree()                     // 3
+```

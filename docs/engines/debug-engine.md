@@ -658,3 +658,107 @@ $pl: ($name <- "dap_telemetry_inspect_pipeline"; $threading <- SISE; $pipelining
 - **Worker 1 (`Debugger Lead Symbol & Relocation Indexer`, cursor $t + \Delta$)**: Runs slightly ahead of interactive stepping/inspection (`__dep_delta__`) to populate `ConcurrentFwdSymTable`, DWARF v5 DIE cross-references, and JIT symbol maps—ensuring that watch expressions, `$eval` probes, conditional breakpoints, and type previews referencing `$fn`/`$cls`/`$struct`/containers declared *further down in the file* resolve instantaneously even before execution reaches those source lines.
 - **Worker 2 (`Debugger Trailing Stepper & TTD Rewinder`, cursor $t$)**: Trails by $\Delta$ driving single-instruction/source stepping, `DR0`–`DR7`/`DBGBVR` hardware traps, and Time-Travel Debugging (`rewind`/`replay`) with zero dependency-order failures.
 - **Phase-0 Control & Best Practice**: Honors `__par_dep__` (`"on"`/`"off"`) and `__dep_delta__` ([dunder-variables-and-special-identifiers.md](../conventions/dunder-variables-and-special-identifiers.md)). Keeping independent types/helpers at the top and dependent logic below remains best practice so live watches and stack traces match natural reading order.
+
+---
+
+# 15. DYNAMIC DEBUG & WATCHPOINT HOOKS (`$std::hooks`)
+
+The Debug Engine connects directly to [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks::engines` & `$std::hooks::code_segments`) so live debugging sessions can attach and detach `RemovableHandle` watchpoints without recompiling:
+- **Compiler & Pass Introspection (`CompilerPassHookPoint`)**: Attach `OnAstParse`, `OnSsaLower`, `OnOptPass`, and `OnJitEmit` hooks to dump IR diffs or bisect miscompilations.
+- **Live Slab & State Machine Watchpoints (`DataSlabHookPoint`, `ObjectStateHookPoint`)**: Trap `OnWrite`, `OnPageMigrate`, `PreTransition`, and `PostTransition` events directly into Time-Travel Debugging (`rewind`/`replay`) and `dbg_tc_heatmap`.
+
+
+
+---
+
+# 16. ASYNCHRONOUS TELEMETRY, `__pipeline__` WAITLIST INSPECTION, LOOKAHEAD MONITORING & SYNCHRONOUS CRASH PAUSE
+
+The Vetra Debug Engine provides non-intrusive, zero-overhead introspection across the entire asynchronous execution fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Overhead Asynchronous Execution Probes
+- **Lock-Free Event Tap**: Debug probes and trace loggers write into cache-aligned circular ring buffers asynchronously via hardware performance counters and PMU registers without stalling execution units.
+- **Non-Blocking Telemetry**: Live variable sampling, stack unwinds, and DWARF v5 address translations operate asynchronously in background worker threads.
+
+## 2. Real-Time Inspection of Ring-0 `__pipeline__`
+- The Debug Engine provides real-time visibility into the Ring-0 internal waitlist pipeline: **`__pipeline__`**.
+- **Supervisory Telemetry**: Displays the current depth, priority tier distribution, and predecessor dependency graphs of waitlisted instructions without disturbing Ring-0 scheduler timings.
+- **PB-FCFE Latency Profiling**: Measures wait times from submission to dispatch to diagnose concurrency bottlenecks.
+
+## 3. Multi-Step Lookahead Telemetry (`$spec_predict`)
+- Monitors the efficiency of the predictive staging engine:
+  - **Prediction Hit-Rate Profiling**: Tracks whether anticipated $K$-step branch paths and kernel calls materialized accurately.
+  - **Near-Miss Locality Metrics**: Measures the percentage of pre-staged memory blocks and pre-armed MPU/GPU pipeline configurations successfully reused by adjacent execution branches (confirming zero-loss operation).
+
+## 4. Rate Limiter & Worker Pool Elasticity Diagnostics
+- Telemetry displays token-bucket depletion rates, kernel throttle events, and worker pool dynamic scale-up/scale-down cycles.
+- Logs Traffic Controller OS giveaway instances, showing when and how long Vetra yielded CPU/GPU resources to host background services.
+
+## 5. Free-Only `$vmem` Security & Boundary Audit
+- Continuously audits the `$vmem` physical page translation table to verify that **zero host OS or foreign allocated addresses are mapped**.
+- Alerts instantly if any attempt is made to reference unauthorized or allocated host memory (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`).
+
+## 6. Catastrophic Crash Interception & Deterministic Synchronous Pause
+- If an unhandled panic, fatal bus error, or hardware trap trips:
+  1. The Debug Engine intercepts the exception and suppresses immediate process termination.
+  2. Triggers **Deterministic Synchronous Crash Pause**: freezes all asynchronous pipelines, drains volatile hardware rings into non-volatile debug dumps, and exposes interactive post-mortem debugging.
+  3. Preserves the exact micro-architectural state for root-cause analysis without losing diagnostic context.
+
+## 7. Formal Asynchronous Debug State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Debug State Machine Phase (E4001 compliance)
+$struct: $state_adbg_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_adbg_sampling_probes {
+    $field: probe_id: u32,
+    $field: pmu_cycles: u64
+}
+
+$struct: $state_adbg_pipeline_inspecting {
+    $field: waitlist_depth: u32,
+    $field: highest_priority_tier: u8
+}
+
+$struct: $state_adbg_lookahead_evaluating {
+    $field: prediction_accuracy: f32,
+    $field: near_miss_reuse_ratio: f32
+}
+
+$struct: $state_adbg_vmem_auditing {
+    $field: verified_free_pages: u32,
+    $field: zero_foreign_overlap: bool
+}
+
+$struct: $state_adbg_catastrophic_trap_intercepted {
+    $field: fatal_error_code: u32,
+    $field: faulting_ip: u64
+}
+
+$struct: $state_adbg_sync_pause_active {
+    $field: frozen_fibers_count: u32,
+    $field: core_dump_bytes: u64
+}
+
+$stmac: AsyncDebugTelemetryFSM {
+    $states: [
+        $state_adbg_idle,
+        $state_adbg_sampling_probes,
+        $state_adbg_pipeline_inspecting,
+        $state_adbg_lookahead_evaluating,
+        $state_adbg_vmem_auditing,
+        $state_adbg_catastrophic_trap_intercepted,
+        $state_adbg_sync_pause_active
+    ]
+
+    $transition: ($state_adbg_idle -> $state_adbg_sampling_probes) on "sample_tick"
+    $transition: ($state_adbg_sampling_probes -> $state_adbg_pipeline_inspecting) on "inspect_ring0_pipeline"
+    $transition: ($state_adbg_pipeline_inspecting -> $state_adbg_lookahead_evaluating) on "profile_lookahead"
+    $transition: ($state_adbg_lookahead_evaluating -> $state_adbg_vmem_auditing) on "audit_vmem_bounds"
+    $transition: ($state_adbg_vmem_auditing -> $state_adbg_idle) on "telemetry_cycle_complete"
+    $transition: ($state_adbg_sampling_probes -> $state_adbg_catastrophic_trap_intercepted) on "hardware_trap_fired"
+    $transition: ($state_adbg_catastrophic_trap_intercepted -> $state_adbg_sync_pause_active) on "engage_synchronous_crash_pause"
+    $transition: ($state_adbg_sync_pause_active -> $state_adbg_idle) on "debugger_resumed_or_detached"
+}
+```

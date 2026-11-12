@@ -569,4 +569,257 @@ When `$translate: true` ingests Python source modules using **`__future__`**, **
 | `collections` & `collections.abc` (`Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `namedtuple`, `deque`, ABCs) | `$std::collections::*` & `$std::collections::abc::*` | Backed by `$std::collections` SwissTable/Deque (`std-collections-abc-library.md`) & `$vmem`; ABC dunders lower to `$trait` methods (`iter()`, `next()`, `len()`, `get_item()`) |
 | `dataclasses`, `enum`, `functools`, `itertools`, `contextlib`, `abc`, `copy`, `weakref`, `inspect` | `$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, `$std::inspect` | `@dataclass` synthesizes `$init`/`$repr`/`$eq`/`post_init`; `with`/`async with` lowers to `$with` + `$ExitStackFSM`; `@lru_cache` uses `$vmem` O(1) LRU (`std-functional-dataclasses-library.md`) |
 
+---
 
+# 13. INLINE POLYGLOT CODE BLOCKS INSIDE `.vtra` FILES (`$lang_block` / `$inline_lang`)
+
+Vetra `.vtra` source files natively support **first-class inline foreign language blocks** (`$lang_block` / `$inline_lang`), enabling developers to write, type-check, compile/JIT, and execute **14+ languages** directly inside `.vtra` files without external glue files or string-escaped `$run` literals.
+
+## 1. Syntax, Variable Capture (`$capture`, `$out`), & Borrow Safety
+```vetra
+$fn: process_signal_and_weights(mut &Arr[float32:1024] buf, const &string model_path) -> float64 {
+    $var: float64 norm_val <- 0.0;
+
+    # 1. Inline Rust block with zero-copy mutable borrow of Vetra array `buf`
+    $lang_block: ($lang <- "rust", $mode <- jit_compile, $opt <- 3, $capture <- [mut &buf], $out <- [norm_val]) {
+        let sum_sq: f64 = buf.iter().map(|&x| (x as f64) * (x as f64)).sum();
+        norm_val = sum_sq.sqrt();
+        for x in buf.iter_mut() { *x /= norm_val as f32; }
+    }
+
+    # 2. Inline Python block sharing `buf` via zero-copy DLPack + loading .safetensors
+    $var: float64 loss <- 0.0;
+    $lang_block: ($lang <- "python", $mode <- vm_bridge, $gil <- release, $capture <- [&buf, &model_path], $out <- [loss]) {
+        import torch
+        from safetensors.torch import load_file
+        weights = load_file(model_path)
+        t = torch.from_dlpack(buf)
+        loss = float((t @ weights["proj.weight"].T).pow(2).mean().item())
+    }
+
+    return loss;
+}
+```
+- **Borrow-Checker Integration**: Captured Vetra variables inside `$capture` obey Vetra's `$borrow_checker` (`&x` shared read-only, `mut &x` exclusive mutable borrow, `$move x` ownership transfer). Concurrent `$lang_block`s cannot alias `mut &x` (`E0382`).
+- **Inline `$pl` / `$ppl` Stage Embedding**: Any `$lang_block` can sit directly inside a `$pl` or differentiable `$ppl` stage, governed by `$tc` QoS (`p0`/`p1`/`p2`) and `$vmem` tier pinning.
+
+## 2. 14-Language Inline & Translation Matrix
+
+| `$lang` | Backend / Compiler | Modes Supported | Zero-Copy `$vmem` / `DLPack` | Sandbox / Isolation |
+| :--- | :--- | :--- | :--- | :--- |
+| **`"python"`** | AST Transpiler + CPython 3.12+ / PEP 684 Subinterpreters | `native_transpile`, `vm_bridge` | `DLPack` + `Py_buffer` | `StoreSandboxPolicy` + `PEP 684` |
+| **`"c"`** | Clang/LLVM-IR + `libffi` | `native_transpile`, `jit_compile`, `ffi_direct` | Direct `$vmem` ptr | `W^X` + `MPK`/`MTE` slab guard |
+| **`"cpp"`** | Clang++ C++20/23 + LLVM LTO | `jit_compile`, `ffi_direct` | Direct `$vmem` ptr + `std::span` | `W^X` + CFI unwind bridge |
+| **`"rust"`** | `rustc` LLVM Bitcode LTO | `native_transpile`, `jit_compile` | `&[T]` / `&mut [T]` zero-copy | Safe borrow bridge (`E0382`) |
+| **`"go"`** | Go AST -> `$routine`/`$chan` + `cgo` | `native_transpile`, `ffi_direct` | Slice header pin (`$vmem`) | `$routine` stack isolation |
+| **`"zig"`** | Zig comptime + LLVM-IR | `native_transpile`, `jit_compile` | `[]T` zero-copy slice | `W^X` + bounds-checked slice |
+| **`"cuda"`** | `nvcc`/NVPTX + CUDA Driver | `jit_compile` | `$tier1_vram` device ptr + `DLPack` | GPU context/stream isolation |
+| **`"triton"`** | Triton MLIR -> PTX/AMDGPU | `jit_compile` | `$tier1_vram` tile tensor | Warp-predicated `@lane_predicated` |
+| **`"asm"`** | Native `x86_64` / `aarch64` assembler | `jit_compile` | Register / `$vmem` operand binding | Privilege / `W^X` audit |
+| **`"js"` / `"ts"`** | V8 / QuickJS + TypeScript strip | `vm_bridge`, `sandbox_wasm` | `ArrayBuffer` / `SharedArrayBuffer` | Isolate heap + Wasm sandbox |
+| **`"julia"`** | `libjulia` LLVM JIT | `vm_bridge`, `jit_compile` | `UnsafeArray` / `DLPack` | Sub-runtime task lock |
+| **`"r"`** | `libR` + ALTREP zero-copy vector | `vm_bridge` | `ALTREP` `$vmem` backing | `R` sandboxed eval env |
+| **`"sql"`** | [`database-engine.md`](database-engine.md) + SQLite/DuckDB | `native_transpile`, `vm_bridge` | Arrow / `$df` zero-copy | Read-only / authorizer ACL |
+| **`"wasm"`** | Wasmtime / Cranelift AOT | `sandbox_wasm`, `jit_compile` | Linear memory `$vmem` view | Capability-gated enclave |
+
+---
+
+# 14. BIDIRECTIONAL & FOREIGN-TO-FOREIGN CROSS-LANGUAGE CONVERSION (`$std::translate`)
+
+The Translational Engine routes all supported languages through Vetra's unified **VIR (Vetra Intermediate Representation)** hub:
+
+$$\text{Source}(\text{Lang A}) \longrightarrow \text{PolyglotAST} \longrightarrow \text{VIR (SSA + } \$vmem \text{ Tiers)} \longrightarrow \text{TargetEmitter} \longrightarrow \text{Source}(\text{Lang B}) \;/\; \text{Binary}$$
+
+## 1. Three Cross-Conversion Pathways
+1. **Foreign $\rightarrow$ Pure Vetra (`.vtra`)**: Converts Python, C, C++20, Rust, Go, Zig, CUDA, JS/TS, Julia, or R modules into idiomatic `.vtra` (automatically lowering Python `__xxx__` dunders to `$` hooks or `$_`/`_$` anti-dunder rules, synthesizing `$stmac` `$struct: $state_*` machines, and lowering Go/Rust/CUDA concurrency to `$routine`/`$chan`/`$pl`).
+2. **Pure Vetra (`.vtra`) $\rightarrow$ Foreign**: Emits C23/C++20 `.h`/`.cpp`, standalone Rust crate (`Cargo.toml` + `src/lib.rs`), Python C-extension `.whl` + `.pyi` type stubs, Go `cgo` package, CUDA `.cu`/PTX, or `.wasm` + TypeScript `.d.ts` bindings.
+3. **Foreign $\rightarrow$ Foreign (via VIR)**: Cross-converts e.g. `Python -> Rust`, `Python -> C++/CUDA`, `C -> Rust`, `Go -> Rust`, or `CUDA -> SPIR-V` with automated differential equivalence testing.
+
+```vetra
+$enum: TranslateTargetLang : uint16 {
+    Vetra = 0, C23 = 1, Cpp20 = 2, Rust = 3, Go = 4, Zig = 5,
+    PythonExt = 6, Cuda = 7, Triton = 8, TypeScriptWasm = 9, LlvmBitcode = 10
+}
+
+$struct: CrossConvertOptions {
+    $var: src_lang: string;
+    $var: dst_lang: TranslateTargetLang;
+    $var: opt_level: uint8 <- 3u;
+    $var: emit_type_stubs: bool <- true;         # e.g. .pyi, .d.ts, .h
+    $var: preserve_vmem_tiers: bool <- true;
+    $var: verify_equivalence: bool <- true;      # Differential fuzz/test pass across VIR
+}
+
+$fn: translate_source(str code, const &CrossConvertOptions opts) -> Result[string, TranslateError];
+$fn: transpile_file(str src_path, str out_dir, const &CrossConvertOptions opts) -> Result[Vec[string], TranslateError];
+$fn: verify_translation_equivalence(str src_code, str dst_code, str src_lang, str dst_lang) -> Result[bool, TranslateError];
+```
+
+---
+
+# 15. FULL STORE INTEROPERABILITY & CROSS-LANGUAGE STORE BRIDGING
+
+Inline `$lang_block`s and cross-converted modules share direct, zero-copy `$vmem` access and bidirectional conversion across **all Vetra-native and external stores**:
+
+| Store Family | Formats | Cross-Language Bridge & Security Behavior | Spec Reference |
+| :--- | :--- | :--- | :--- |
+| **Vetra Model, Pipeline, Graph & FSM** | `.vts`, `.vtm`, `.vml`, `.vtg`, `.vckpt`, `.vtd`, `.vpl`, `.vgr`/`.vtr`, `.vsm` | Foreign blocks (`python`, `rust`, `cpp`, `cuda`) read `.vts`/`.vtm`/`.vgr` zero-copy via `DLPack` / `$vmem` `mmap`; Python `nn.Module` / `sklearn` objects created in `$lang_block` export directly to `.vts`/`.vtm`/`.vml` without pickle. | [`std-model-format-and-serialization-library.md`](../std/ml-dl/std-model-format-and-serialization-library.md) (`$std::model`) |
+| **Vetra Object, Marshal & Zero-Copy Arena** | `.vobj`, `.vmar`, `.vzbuf` + `VBW`/CBOR/MsgPack/BSON/Protobuf | Foreign structs/objects cross into `.vobj` via closed `TypeRegistry`; `.vzbuf` arenas expose `RelPtr` views directly to C/C++/Rust/Zig; `.vmar` caches compiled `$lang_block` VIR/bytecode. | [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::serialize` / `$std::marshal`) |
+| **External ML/DL, Schema & Sci Stores** | `.pt`/`.pth`, `.safetensors`, `.joblib`, `.pkl`/`.dill`/`.pyc`, `.gguf`, `.onnx`, `.keras`/`.tflite`, `.proto`/`.pb`/`.fbs`/`.capnp`/`.avro`, `.mat`/`.rds`/`.sst` | `.pt`/`.pkl`/`.joblib` always pass through `StoreSandboxPolicy` (`weights_only` + `SafeGlobals`, `ERR_EXT_003`); `.safetensors`/`.gguf`/`.fbs` map zero-copy into `$vmem`; one-call `convert_to_vetra()` / `export_from_vetra()`. | [`std-file-external-store-formats-library.md`](../std/file/std-file-external-store-formats-library.md) (`$std:$file:stores`) |
+
+---
+
+# 16. END-TO-END MULTI-LANGUAGE + STORE `.vtra` EXAMPLE & ERROR CODES (`ERR_TRN_001`–`ERR_TRN_024`)
+
+```vetra
+$import: { $std::translate; $std::model; $std::serialize; $std:$file:stores; }
+
+$fn: polyglot_pipeline(str pt_path, str proto_bytes_path) -> Result[void, TranslateError] {
+    # 1. Sandboxed import of external .pt weights -> Vetra zero-copy .vts
+    $std:$file:stores::convert_to_vetra(pt_path, "work/weights.vts")?;
+    $var: weights = $std::model::mmap_vts("work/weights.vts", vmem_tier: $vmem.$tier1_vram);
+
+    # 2. Inline C++20 block decoding Protobuf telemetry into a Vetra .vzbuf arena
+    $var: arena_path = "work/telemetry.vzbuf";
+    $lang_block: ($lang <- "cpp", $mode <- jit_compile, $opt <- 3, $capture <- [&proto_bytes_path, &arena_path]) {
+        // C++20 reads .pb record and writes 64-byte aligned .vzbuf directly in $vmem
+        vetra::stores::pb_to_vzbuf(proto_bytes_path, arena_path);
+    }
+
+    # 3. Inline Python + CUDA transform + save Vetra .vobj snapshot & cross-convert to Rust
+    $lang_block: ($lang <- "python", $mode <- vm_bridge, $gil <- release, $capture <- [&weights]) {
+        import torch
+        # Operate directly on $tier1_vram weights via DLPack without copying
+        summary = {"layer_count": len(weights), "status": "verified"}
+    }
+    $std::serialize::save_vobj(weights.metadata(), "work/run_meta.vobj")?;
+    $std::translate::transpile_file("src/kernel.py", "out_rust/", CrossConvertOptions{
+        src_lang: "python", dst_lang: TranslateTargetLang::Rust
+    })?;
+    return Ok(void);
+}
+```
+
+| Error Code | Condition |
+| :--- | :--- |
+| `ERR_TRN_001` | Unsupported `$lang` identifier or missing foreign toolchain (`clang`, `rustc`, `nvcc`, `python3`) |
+| `ERR_TRN_003` | Inline `$lang_block` syntax or type-checking error during AST introspection |
+| `ERR_TRN_005` | Borrow-checker violation across `$capture` / `$out` boundary (`mut &` aliasing, `E0382`) |
+| `ERR_TRN_008` | `DLPack` / `$vmem` device or stride mismatch across language boundary |
+| `ERR_TRN_011` | Foreign runtime exception (`PyErr`, `std::exception`, Rust `Err`) bridged to Vetra `catch` |
+| `ERR_TRN_014` | Security sandbox violation in `$lang_block` (`W^X`, Wasm enclave escape, or `ERR_EXT_003`) |
+| `ERR_TRN_018` | Cross-language conversion failure: unrepresentable construct for `dst_lang` |
+| `ERR_TRN_021` | `verify_translation_equivalence` differential output mismatch across VIR |
+| `ERR_TRN_024` | Translation cache `.cache/$translate/` SHA-256 or `.vmar` integrity mismatch |
+
+```vetra
+$export: {
+    TranslateTargetLang, CrossConvertOptions,
+    translate_source, transpile_file, verify_translation_equivalence,
+    $state_trans_idle, $state_trans_cache_probing, $state_trans_ast_introspecting,
+    $state_trans_llvm_jit_lowering, $state_trans_dlpack_marshaling, $state_trans_bound_ready
+}
+```
+
+
+
+
+
+---
+
+# 11. ASYNCHRONOUS POLYGLOT FFI, RING-0 `__pipeline__`, PREDICTIVE MARSHALING & FOREIGN SIGSEGV FALLBACK
+
+The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, CUDA) across a non-blocking asynchronous FFI and marshaling architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Polyglot Invocations
+- **Non-Blocking Foreign Dispatches**: Calls across C/C++, Rust, and Python bindings execute asynchronously via lightweight fiber trampolines without stalling the Vetra execution scheduler.
+- **Immediate Async Result Handles**: Foreign function calls return asynchronous future handles immediately, allowing parallel Vetra execution to proceed unhindered.
+
+## 2. Ring-0 `__pipeline__` Foreign Call Waitlist Coordination
+- Under massive concurrent FFI requests or multi-agent Python model invocations, foreign calls awaiting runtime handles or GIL locks are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` sits strictly in the Ring-0 supervisor boundary, distinct from foreign thread runtimes and distinct from userland `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as prerequisite argument conversions finish.
+
+## 3. Asynchronous Multi-Step Lookahead Marshaling Staging (`$spec_predict`)
+- Anticipates foreign language call sequences $K$ steps in advance:
+  - **ABI Layout Pre-Arming**: Pre-converts Vetra data structures into C-ABI, Rust repr(C), or DLPack tensor formats inside verified-free physical `$vmem` slabs.
+  - **Zero-Loss Near-Miss Locality Retention**: If a foreign function returns an unexpected type variant or takes an alternate branch, the pre-staged memory buffers and marshaled descriptors are retained and reused by adjacent foreign calls with zero re-allocation waste.
+
+## 4. Self-Sustaining Async FFI Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter tracks foreign memory lock contention and external runtime thread pool occupancies.
+- Meters foreign call invocations dynamically using non-blocking token buckets, preventing thread pool deadlocks.
+
+## 5. Catastrophic Foreign SIGSEGV Interception & Synchronous Sandboxed Fallback
+- If a foreign C/Rust/Python library triggers a segmentation fault (`SIGSEGV`), memory access violation, or foreign panic:
+  1. The Translational Engine intercepts the signal before host process crash via its hardware signal handler.
+  2. Degrades the faulted call context to a **deterministic synchronous sandboxed fallback mode**: isolates the foreign frame in an out-of-process synchronous worker or Wasm sandbox.
+  3. Replays the failed call in lock-step to extract diagnostic traces, returns a structured `ERR_TRN_011` exception to Vetra, and safely resumes normal asynchronous execution.
+
+## 6. Formal Asynchronous Translational State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Translational State Machine Phase (E4001 compliance)
+$struct: $state_atrn_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_atrn_waitlisted {
+    $field: ffi_call_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_atrn_lookahead_marshaled {
+    $field: ffi_call_id: u64,
+    $field: prestaged_abi_bytes: u64
+}
+
+$struct: $state_atrn_rate_throttled {
+    $field: foreign_lock_contention: f32,
+    $field: tokens_remaining: u32
+}
+
+$struct: $state_atrn_async_executing {
+    $field: ffi_call_id: u64,
+    $field: target_lang_id: u8
+}
+
+$struct: $state_atrn_near_miss_reused {
+    $field: ffi_call_id: u64,
+    $field: reused_descriptor_bytes: u64
+}
+
+$struct: $state_atrn_catastrophic_sigsegv_fault {
+    $field: ffi_call_id: u64,
+    $field: signal_code: u32
+}
+
+$struct: $state_atrn_sync_sandbox_fallback {
+    $field: ffi_call_id: u64,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncTranslationalEngineFSM {
+    $states: [
+        $state_atrn_idle,
+        $state_atrn_waitlisted,
+        $state_atrn_lookahead_marshaled,
+        $state_atrn_rate_throttled,
+        $state_atrn_async_executing,
+        $state_atrn_near_miss_reused,
+        $state_atrn_catastrophic_sigsegv_fault,
+        $state_atrn_sync_sandbox_fallback
+    ]
+
+    $transition: ($state_atrn_idle -> $state_atrn_waitlisted) on "ffi_surge"
+    $transition: ($state_atrn_waitlisted -> $state_atrn_lookahead_marshaled) on "lookahead_marshal"
+    $transition: ($state_atrn_lookahead_marshaled -> $state_atrn_rate_throttled) on "foreign_lock_busy"
+    $transition: ($state_atrn_lookahead_marshaled -> $state_atrn_async_executing) on "tokens_available"
+    $transition: ($state_atrn_rate_throttled -> $state_atrn_async_executing) on "lock_freed"
+    $transition: ($state_atrn_async_executing -> $state_atrn_near_miss_reused) on "return_type_diverged"
+    $transition: ($state_atrn_near_miss_reused -> $state_atrn_async_executing) on "adjacent_abi_reused"
+    $transition: ($state_atrn_async_executing -> $state_atrn_catastrophic_sigsegv_fault) on "foreign_sigsegv_trip"
+    $transition: ($state_atrn_catastrophic_sigsegv_fault -> $state_atrn_sync_sandbox_fallback) on "engage_sync_sandbox"
+    $transition: ($state_atrn_sync_sandbox_fallback -> $state_atrn_idle) on "sandboxed_execution_repaired"
+}
+```

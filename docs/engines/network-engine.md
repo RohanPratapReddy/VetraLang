@@ -241,3 +241,108 @@ $fn:"run_high_throughput_http_dom_engine"() -> Result[u32, RequestException] {
     $ret Ok(0u32);
 }
 ```
+
+
+---
+
+# 7. ASYNCHRONOUS KERNEL-BYPASS NETWORKING, RING-0 `__pipeline__`, LOOKAHEAD PACKET STAGING & NIC RESET FALLBACK
+
+The Vetra Network Engine operates as an inherently non-blocking, kernel-bypass asynchronous networking fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Zero-Wait Asynchronous Socket & Packet Processing
+- **Kernel-Bypass I/O**: Sockets, streams, and raw packet channels utilize io_uring SQPOLL, DPDK PMD, and hardware RDMA queues to achieve completely asynchronous RX/TX processing with zero syscall overhead.
+- **Immediate Async Connection Handles**: Connection establishment, TLS handshakes, and packet transmissions return asynchronous future handles immediately without thread sleeping.
+
+## 2. Ring-0 `__pipeline__` Network Inflow Waitlisting
+- During extreme packet floods, DDoS bursts, or distributed microservice surges, incoming requests that exceed socket processing capacity are queued in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` sits strictly in the Ring-0 supervisor domain, distinct from physical NIC ring buffers and distinct from userland `$pl` and `$ppl`.
+- **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as socket buffers become available.
+
+## 3. Asynchronous Multi-Step Lookahead Packet Staging (`$spec_predict`)
+- Anticipates incoming protocol sequences $K$ steps in advance:
+  - **Buffer Ring Pre-Allocation**: Pre-stages zero-copy DMA packet buffers into free-only `$vmem.$tier0_cache` before packets arrive off the wire.
+  - **Protocol State Pre-Arming**: Pre-configures HTTP/3 and QUIC state machines and TLS decryption keys in hardware accelerators.
+  - **Zero-Loss Near-Miss Locality Retention**: If incoming packets arrive with out-of-order sequence numbers, pre-staged packet headers and pre-allocated buffer rings are retained and reused directly with zero re-allocation penalty.
+
+## 4. Self-Sustaining Asynchronous Network Rate Limiter (`$rate_limiter`)
+- An autonomous rate limiter tracks NIC ring occupancies, TCP window congestion signals, and hardware queue latencies.
+- Meters packet submission rates dynamically using non-blocking token buckets, avoiding packet loss and socket buffer bloat.
+
+## 5. Network Priority Giveaway to Host OS Daemons
+- The Network Engine guarantees that Vetra network traffic **never starves host OS networking, SSH management sessions, DNS queries, or system VPNs**:
+- When host system network contention is detected, Vetra cooperatively throttles worker socket bandwidth and yields NIC queues until OS networking pressure normalizes.
+
+## 6. Catastrophic NIC Reset & Synchronous Fallback Recovery
+- If an unrecoverable hardware NIC reset, PCIe link drop, or driver DMA crash occurs:
+  1. The Network Engine catches the fault, freezes asynchronous socket queues, and halts ring polling.
+  2. Initiates **Deterministic Synchronous Network Fallback**: transitions active connections to synchronous in-memory socket queues and fallback OS loopback sockets.
+  3. Re-establishes physical links in lock-step mode, retransmits unacknowledged packets, and safely restores normal asynchronous throughput.
+
+## 7. Formal Asynchronous Network State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Network State Machine Phase (E4001 compliance)
+$struct: $state_anet_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_anet_waitlisted {
+    $field: connection_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32
+}
+
+$struct: $state_anet_lookahead_prestaged {
+    $field: connection_id: u64,
+    $field: prestaged_mbufs: u32
+}
+
+$struct: $state_anet_rate_throttled {
+    $field: link_congestion_tokens: u32,
+    $field: rtt_ns: u64
+}
+
+$struct: $state_anet_async_transmitting {
+    $field: connection_id: u64,
+    $field: packets_in_flight: u32
+}
+
+$struct: $state_anet_near_miss_reused {
+    $field: connection_id: u64,
+    $field: reused_mbuf_bytes: u64
+}
+
+$struct: $state_anet_catastrophic_nic_fault {
+    $field: error_code: u32,
+    $field: nic_status_reg: u64
+}
+
+$struct: $state_anet_sync_recovery {
+    $field: salvaged_connections: u32,
+    $field: lock_step_active: bool
+}
+
+$stmac: AsyncNetworkEngineFSM {
+    $states: [
+        $state_anet_idle,
+        $state_anet_waitlisted,
+        $state_anet_lookahead_prestaged,
+        $state_anet_rate_throttled,
+        $state_anet_async_transmitting,
+        $state_anet_near_miss_reused,
+        $state_anet_catastrophic_nic_fault,
+        $state_anet_sync_recovery
+    ]
+
+    $transition: ($state_anet_idle -> $state_anet_waitlisted) on "network_packet_surge"
+    $transition: ($state_anet_waitlisted -> $state_anet_lookahead_prestaged) on "lookahead_prestage"
+    $transition: ($state_anet_lookahead_prestaged -> $state_anet_rate_throttled) on "nic_ring_saturated"
+    $transition: ($state_anet_lookahead_prestaged -> $state_anet_async_transmitting) on "tokens_available"
+    $transition: ($state_anet_rate_throttled -> $state_anet_async_transmitting) on "backpressure_cleared"
+    $transition: ($state_anet_async_transmitting -> $state_anet_near_miss_reused) on "out_of_order_packet_adjacent"
+    $transition: ($state_anet_near_miss_reused -> $state_anet_async_transmitting) on "adjacent_packet_processed"
+    $transition: ($state_anet_async_transmitting -> $state_anet_catastrophic_nic_fault) on "nic_pcie_trip"
+    $transition: ($state_anet_catastrophic_nic_fault -> $state_anet_sync_recovery) on "engage_sync_socket_recovery"
+    $transition: ($state_anet_sync_recovery -> $state_anet_idle) on "link_reestablished_clean"
+}
+```

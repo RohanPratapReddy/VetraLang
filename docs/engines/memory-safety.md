@@ -682,7 +682,144 @@ $fn:"dispatch_zero_copy"($own $buf[PIPO:4096] tx_buf, $chan[$buf[PIPO:4096]] pip
 
 # 11. BACKPROPAGATION & WEIGHTS-UPDATE `$vmem` OPTIMIZATION SCENARIOS
 
-For complete integration between `$vmem` and differentiable deep learning training, see [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md):
+For complete integration between `$vmem`, differentiable deep learning training, and low-bit quantization, see [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) and [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) (`$std::quant`):
+
 - **Tiered `Checkpointing`, Combined `CPU + GPU + MPU` Co-Execution & Anti-`gpufull`/`cpufull`/`OOM` Routing**: Boundary activations stream asynchronously via `page_migrate` (`$tier1_vram` HBM3 <-> `$tier2_dram` HugePages / `$tier3_cxl` / `$tier4_zram` LZ4 / `$tier5_storage` NVMe), while recomputable elementwise ops die immediately in scope-bound `$own` RAII or `$tier0_cache` SRAM; FP32 `$preg` optimizer states ($m_t, v_t, h_t$) partition across tiers via Phase-0 `__wube_preg_slot_map__` and `__vmem_numa__`. Because `$vmem` is globally unified with barrier-free cross-fetch, heavy-parameter model training, inference, and concurrent tasks run **simultaneously across CPU cores + GPU SMs + NPU/MPU accelerators** (zero idle silicon and zero manual `cudaMemcpy` bottlenecks), while `__stackpointer__` + `$tc` transparently spill cold slabs to storage and rebalance compute so `OOM`, `cpufull`, or `gpufull` never terminate a job.
 - **Zero-Copy `$move`, Epoch `ArenaAllocator`, `$dfrag`, `$tc` & MPK Isolation**: Activation handoffs across async offload handles use zero-copy `$move`; per-step VJP tapes allocate in monotonic `ArenaAllocator` blocks compacted by `$dfrag` and `__stackpointer__`; `$tc` isolates backward GEMMs (`$p0`) from NVMe checkpoint dumps (`$p2`); `ForwardForwardEngine` reuses a double-buffered `$tier0_cache`/`$tier1_vram` ping-pong slab; and Intel MPK / ARM PKEY + guard pages isolate frozen `$std::ml` (`ml::*`) experts from trainable `$dl::*` `$param`/`$preg` arenas.
 
+## 11.1 Quantized Low-Bit `$vmem` Slab Packing, `MPK` Isolation & `PagedAdamW8bit` Tiering
+- **Sub-Byte & Low-Bit `$pbuf` Slab Packing (`4x–8x` VRAM Savings)**: Quantized base weights (`NF4`, `INT4`, `INT2`, `FP8 E4M3/E5M2`, `NVFP4/MXFP4`, `AWQ`, `GPTQ`, `EXL2` variable-bitrate, `GGUF K-quants`) are bit-packed directly inside 256-bit aligned `$vmem` `$pbuf` slabs (`$tier1_vram` or `$tier2_dram`) with companion `$qscale_slab` metadata sidecars (block scales, zero-points, and `amax` rolling histories). Tile dequantization executes zero-copy into `$tier0_cache` SRAM / TensorCore registers without ever materializing full FP16/BF16 weight tensors in `$tier1_vram`.
+- **`MPK` / `PKEY` Frozen-Base vs. Trainable-Adapter Isolation**: For `QLoRA` / `DoRA` fine-tuning, `$vmem` assigns hardware protection key `PKEY_FROZEN_QBASE` (read-only) to the quantized `$pbuf` base slabs and `PKEY_TRAINABLE_ADAPTER` (read-write) to the tiny `BF16`/`FP16` `$param` adapter matrices (`A`, `B`, `mag`). Any stray backward write targeting a frozen quantized slab faults deterministically (`E8315`) before corrupting shared weights.
+- **Paged Low-Bit Optimizer & Quantized Activation/KV Slabs**: `PagedAdamW8bit`, `Lion8bit`, and `AdamW4bit` store 8-bit/4-bit block-quantized momentum/variance states in `$tier2_dram` HugePages and migrate active micro-tiles asynchronously via `page_migrate` ahead of `@param.chg`. Saved forward activations and long-context KV caches compress to `FP8`/`INT8`/`NF4` slabs inside `$vmem`, cutting activation memory by an additional `50%–75%`.
+
+## 11.2 Time-Asynchronous `$vmem` Execution Conventions During Quantized Backprop
+- **Monotonic `$tc` (Time-Coordinate) Ordering**: Every quantized tile dequantization, `FakeQuantize` STE gradient pass, `amax` delayed-scale update, and `PagedAdamW8bit` commit is tagged with a monotonic `$tc` time-coordinate—eliminating global `cudaDeviceSynchronize`-style barriers.
+- **`$async_shadow_ring` & `got_epoch++` EBR**: Gradient reduction, `PagedAdamW8bit` host-device paging, and stale quantized tile reclamation execute on wait-free `$async_shadow_ring` slots governed by `got_epoch++` Epoch-Based Reclamation (EBR), guaranteeing zero read-after-free hazards while hiding PCIe/CXL latency behind backward GEMMs.
+- **`Origin ± Delta` CoW & `2^k` Exponential Clones**: Multiple `2^k` data-parallel or speculative worker clones share a single deduplicated read-only quantized `$pbuf` origin via `__vetragot__` (`Origin`), recording only sparse `Origin ± Delta` adapter and scale updates in private CoW `$param` slabs.
+- **Barrier-Free `CPU + GPU + MPU` Cross-Fetch & `DNI`/`FF` Modes**: Quantized tile dequantization on MPU/NPU SRAM, TensorCore backward matmuls on GPU, and `PagedAdamW8bit` state updates on CPU AMX/AVX-512 overlap barrier-free; unlocked `DNI` (Do-Not-Interrupt) windows shield active TensorCore micro-kernels while `FF` (Fast-Forward) advances independent `$tc` lanes speculatively.
+
+```vetra
+$struct: $vmem_qslab_descriptor {
+    u64 slab_id;
+    str quant_format;      # "nf4" | "int4" | "int2" | "fp8_e4m3" | "nvfp4" | "awq" | "gptq" | "exl2" | "gguf_k"
+    u32 bits_per_weight;
+    u32 group_size;
+    u32 pkey_domain;       # PKEY_FROZEN_QBASE (read-only) | PKEY_TRAINABLE_ADAPTER (rw)
+    u64 tc_epoch;          # monotonic $tc time-coordinate
+    bool origin_cow_dedup; # shared via Phase-0 GOT Origin ± Delta
+}
+
+$cls: "VmemQuantAsyncSlabController" {
+    $field: u64 current_tc;
+    $field: u64 got_epoch;
+    $field: u32 shadow_ring_slots;
+
+    $mtd: "pack_quant_pbuf_slab"($mut self, str fmt, u32 bits, u32 group_sz, bool mpk_readonly) -> $vmem_qslab_descriptor;
+    $mtd: "alloc_qlora_adapter_slab"($mut self, u64 bytes, u64 origin_slab_id) -> u64;
+    $mtd: "async_migrate_paged_opt8"($mut self, u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
+    $mtd: "advance_ebr_shadow_ring"($mut self, bool dni_locked, bool ff_speculative) -> u64;
+}
+
+$fn:"vmem_qlora_async_step"($mut VmemQuantAsyncSlabController ctrl, u64 base_slab_id, u64 adapter_slab_id, u64 opt8_slab_id) -> u64 {
+    # 1. Prefetch 8-bit paged optimizer slab asynchronously behind backward pass
+    $var: bool migrating <- ctrl.async_migrate_paged_opt8(opt8_slab_id, "$tier2_dram", "$tier1_vram", ctrl.current_tc + 1u);
+    # 2. Advance $async_shadow_ring + got_epoch++ EBR with DNI compute shielding & FF speculative $tc
+    $var: u64 next_tc <- ctrl.advance_ebr_shadow_ring(true, true);
+    $return next_tc;
+}
+```
+
+
+
+
+---
+
+# 15. ZERO-WAIT ASYNCHRONOUS MEMORY OPS, STRICT FREE-ONLY `$vmem` INVARIANT & CATASTROPHIC ECC/BUS FALLBACK
+
+The `$vmem` memory subsystem enforces mathematical guarantees of memory safety, zero-wait execution, and strict physical isolation across heterogeneous architectures ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+
+## 1. Strict Free-Memory Invariant (The Zero-Violation Law)
+To guarantee that cross-process memory corruption and illegal access can **never physically occur**, `$vmem` enforces an unbreachable hardware invariant:
+- **Exclusively Free, Unallocated Physical Spaces**: `$vmem` probes, converts, and maps **strictly and exclusively physical memory addresses that are unallocated, free, and untouched by the host operating system, host kernel, and external CPU/GPU processes**.
+- **Absolute Exclusion of Host/OS Allocated Memory**: Under no circumstances does `$vmem` reference, overlap with, or convert any memory page, register block, or storage sector that is currently claimed or allocated by an external process.
+- **MMU Boundary Guard Verification**: Every address translation pass runs through hardware boundary filters that verify free status before table insertion. Any attempt to touch an allocated address raises `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` (`E8309`) and halts the offending operation immediately without polluting foreign state.
+
+## 2. Zero-Wait-Time Asynchronous Memory, Cache & Storage Hierarchy
+- **Non-Blocking Asynchronous Migrations**: Page promotions and demotions between `$tier0_cache`, `$tier1_sram`/`$tier1_vram`, `$tier2_dram`, and `$tier3_nvme` occur fully asynchronously via hardware DMA and DirectStorage engines without halting active threads.
+- **Speculative Lookahead Pre-Staging**: Coordinated with the multi-step lookahead engine (`$spec_predict`), cache lines and memory slabs needed for the next $K$ instructions are streamed asynchronously into execution-adjacent tiers.
+- **Near-Miss Locality Retention Invariant**: If a speculative branch takes an alternate path, the pre-staged cache lines and tensor pages are retained in cache/SRAM due to spatial and temporal locality. They are seamlessly reused by subsequent or adjacent operations with zero flush penalty, ensuring speculative pre-staging is **never a loss-making operation**.
+
+## 3. Memory Coordination via Internal Interrupt Cycles (`$intr_cycle`)
+- **Top-Half Memory ISRs (`$noexcept`)**: When DMA engines or NVMe controllers complete a block transfer, hardware/virtual interrupt traps fire into zero-heap SPSC ring buffers in `$tier0_cache`.
+- **Bottom-Half Wakeup**: Memory workers immediately flip page valid bits, unfreeze dependent continuation handles, and advance execution without polling loops.
+
+## 4. Catastrophic Memory Failure Recovery & Synchronous Fallback
+- In the event of catastrophic physical faults (uncorrectable multi-bit ECC errors, memory bus deadlocks, or page table corruption), the memory supervisor **never allows the system to crash or freeze**.
+- It triggers an emergency **deterministic synchronous fallback**:
+  1. Freezes asynchronous DMA channels and drains in-flight write buffers synchronously.
+  2. Isolates the corrupted physical page bank into a quarantine list.
+  3. Re-routes execution through synchronous lock-step memory accesses from verified-clean backup arenas.
+  4. Recovers state from transaction checkpoints and safely restores normal asynchronous operation.
+
+## 5. Formal Memory Safety Lifecycle State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Memory State Machine Phase (E4001 compliance)
+$struct: $state_vmem_probing_free {
+    $field: physical_probe_base: u64,
+    $field: scanned_bytes: u64
+}
+
+$struct: $state_vmem_mapped_free {
+    $field: vmem_logical_base: u64,
+    $field: physical_page_count: u32,
+    $field: tier_id: u8
+}
+
+$struct: $state_vmem_async_prefetching {
+    $field: transfer_handle_id: u64,
+    $field: target_tier: u8,
+    $field: lookahead_step_origin: u32
+}
+
+$struct: $state_vmem_page_ready {
+    $field: transfer_handle_id: u64,
+    $field: latency_ns: u64
+}
+
+$struct: $state_vmem_near_miss_reused {
+    $field: retained_page_id: u64,
+    $field: reused_by_task_id: u64
+}
+
+$struct: $state_vmem_catastrophic_ecc_fault {
+    $field: faulty_physical_addr: u64,
+    $field: syndrome_bits: u32
+}
+
+$struct: $state_vmem_sync_recovery {
+    $field: quarantined_pages: u32,
+    $field: recovered_checkpoint_id: u64
+}
+
+$stmac: VmemAsyncMemorySafetyFSM {
+    $states: [
+        $state_vmem_probing_free,
+        $state_vmem_mapped_free,
+        $state_vmem_async_prefetching,
+        $state_vmem_page_ready,
+        $state_vmem_near_miss_reused,
+        $state_vmem_catastrophic_ecc_fault,
+        $state_vmem_sync_recovery
+    ]
+
+    $transition: ($state_vmem_probing_free -> $state_vmem_mapped_free) on "free_space_verified"
+    $transition: ($state_vmem_mapped_free -> $state_vmem_async_prefetching) on "lookahead_trigger_prefetch"
+    $transition: ($state_vmem_async_prefetching -> $state_vmem_page_ready) on "dma_irq_completed"
+    $transition: ($state_vmem_async_prefetching -> $state_vmem_near_miss_reused) on "speculative_branch_diverged"
+    $transition: ($state_vmem_near_miss_reused -> $state_vmem_page_ready) on "adjacent_task_consumed"
+    $transition: ($state_vmem_async_prefetching -> $state_vmem_catastrophic_ecc_fault) on "hardware_ecc_trip"
+    $transition: ($state_vmem_catastrophic_ecc_fault -> $state_vmem_sync_recovery) on "engage_synchronous_quarantine"
+    $transition: ($state_vmem_sync_recovery -> $state_vmem_mapped_free) on "quarantine_complete_resumed"
+}
+```

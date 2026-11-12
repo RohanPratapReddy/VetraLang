@@ -897,3 +897,185 @@ $pl: ($name <- "hetero_work_steal_pipeline"; $threading <- MIME; $pipelining <- 
     $stage: "WB"  <- $rob_retire(scheduler_telemetry_sink);
 }
 ```
+
+---
+
+# 15. UNIVERSAL CODE-SEGMENT HOOK DISPATCH (`$std::hooks`)
+
+The Execution Engine integrates [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks`) across every runtime segment with a branch-predicted `fastpath_bypass` (zero overhead when `active_count == 0`):
+- **Functions & Loops**: `FnHookPoint` (`PreCall`, `PostCall`, `AroundCall`, `OnReturn`, `OnRaise`) and `ControlFlowHookPoint` (`PreIter`, `PostIter`, `OnBreak`, `OnContinue`, `OnBranchSelect`, `OnMatchArm`).
+- **Variables, Containers & `$vmem` Slabs**: `DataSlabHookPoint` (`OnRead`, `OnWrite`, `OnMutate`, `OnMove`, `OnDrop`, `OnPageMigrate`, `OnQuantDequant`).
+- **`$stmac`, `$pl` & `$tc` Async**: `ObjectStateHookPoint` (`PreTransition`, `PostTransition`), `PipelineHookPoint` (`PreStage`, `PostStage`), and `AsyncRuntimeHookPoint` (`OnTcAdvance`, `OnEbrReclaim`) executing lock-free on `$async_shadow_ring`.
+
+
+
+---
+
+# 16. FULLY ASYNCHRONOUS RUNTIME, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, ADAPTIVE RATE LIMITING, ELASTIC WORKER POOLS & CATASTROPHIC SYNCHRONOUS FALLBACK
+
+Vetra is architected as an **inherently asynchronous-first programming language and execution runtime**. Rather than treating asynchronous execution as a secondary modifier (`async`/`await`), all CPU, GPU, and MPU instructions, worker handles, memory operations, cache line prefetches, and storage I/O are completely asynchronous, non-blocking primitives by default.
+
+## 1. Zero-Wait-Time Asynchronous Instruction & Fetch Model
+- **Non-Blocking Dispatch**: Every instruction dispatch or kernel launch returns an asynchronous execution handle immediately without thread sleep or busy-wait stalls.
+- **Zero-Wait Memory Hierarchy**: Cache misses and cross-tier memory transfers do not stall execution units. The runtime immediately switches to independent fiber contexts while streaming the requested data in the background.
+
+## 2. Ring-0 Privileged Internal Waitlist Pipeline (`__pipeline__`)
+When intense concurrency surges occur, Vetra maintains an internal, privileged supervisor pipeline: **`__pipeline__`**.
+- **Ring-0 Supervisory Isolation**: `__pipeline__` operates on **Ring 0** (bare-metal supervisor privilege). It is **strictly distinct from physical CPU/GPU silicon pipelines**, and **strictly distinct from userland `$pl` (standard pipelines) and `$ppl` (differentiable neural pipelines)**.
+- **Waitlist Semantics**: Holds all asynchronous instructions that must wait until predecessor instructions or prerequisite memory stages complete.
+- **Scheduling Policy**: Dispatched strictly on a **Priority-Based First-Come-First-Executed (PB-FCFE)** basis. Higher priority tiers take immediate precedence; within the same priority tier, strict FIFO arrival order is enforced.
+
+## 3. Asynchronous Multi-Step Lookahead Predictive Staging (`$spec_predict`)
+- **$K$-Step Forward Anticipation**: An internal sliding window predicts the next $K$ execution steps (branch trajectories, kernel invocations, and memory access patterns).
+- **MPU / GPU / CPU Pipeline Pre-Arming**: Systolic matrix tiles, GPU warps, and CPU vector ALUs are pre-configured, tiled, and pre-armed ahead of time.
+- **Zero-Loss Near-Miss Locality Retention**: If execution branches slightly away from the exact prediction, spatial and mathematical locality ensures that pre-staged memory blocks and pre-armed pipeline tiles are repurposed with near-zero flush overhead—ensuring predictive pre-staging is **never a net loss**.
+
+## 4. Self-Sustaining Asynchronous Kernel Rate Limiter (`$rate_limiter`)
+- An autonomous micro-architectural rate limiter prevents CPU/GPU queue exhaustion and thermal throttling.
+- Dynamic token-bucket algorithms track hardware queue depths and memory bandwidth pressure to throttle or admit kernel dispatches without blocking threads.
+
+## 5. Elastic Async Worker Pools, Load Balancing & Graceful Termination
+- **Dynamic Auto-Scaling**: Worker pools expand dynamically during traffic surges to absorb load without dropping requests.
+- **Internal Async Load Balancer**: Distributes tasks evenly across available CPU cores, NUMA nodes, and GPU SMs using lock-free work-stealing.
+- **Async Graceful Termination**: When traffic stabilizes below low watermarks, worker pools gracefully drain in-flight handles and terminate idle workers down to baseline capacity.
+
+## 6. Traffic Controller OS-Fairness & Priority-Based Giveaway (`$traffic_controller`)
+- Vetra scheduling **never chokes, starves, or freezes host OS processes, background system tasks, or external applications**.
+- When host OS or external high-priority tasks require resources, Vetra automatically yields execution slices and throttles internal pipelines via cooperative preemption until OS pressure subsides.
+
+## 7. Vetra Internal Interrupt Cycles (`$intr_cycle`)
+- All asynchronous completions, lookahead validations, and pipeline advancements are driven by Vetra's internal interrupt cycles:
+  - **Top-Half ISR (`$noexcept`)**: Zero-heap event trapping into cache-aligned SPSC lock-free ring buffers.
+  - **Bottom-Half Workers (`$nano_routine` / `$micro_routine`)**: Priority-driven event drain and continuation dispatch with sub-nanosecond latency.
+
+## 8. Catastrophic Failure Recovery & Deterministic Synchronous Fallback
+- If a fatal hardware fault, unrecoverable bus error, or interrupt storm occurs, the runtime **never crashes or halts ungracefully**.
+- The interrupt supervisor triggers a **deterministic synchronous fallback mode**: pauses async pipelines, flushes DMA queues, checkpoints state, and serializes execution in lock-step mode until stability is restored.
+
+## 9. Universal Asynchronous Interrupt Coordinator State Machine (`$stmac`)
+
+```vetra
+// Explicit Structs for Each Individual FSM State (E4001 compliance)
+$struct: $state_async_idle {
+    $field: timestamp: u64
+}
+
+$struct: $state_async_pipeline_waitlist {
+    $field: queued_instruction_id: u64,
+    $field: priority_tier: u8,
+    $field: waitlist_depth: u32,
+    $field: predecessor_handle_id: u64
+}
+
+$struct: $state_async_lookahead_predicting {
+    $field: current_pc: u64,
+    $field: lookahead_steps: u32,
+    $field: predicted_target_branch: u64
+}
+
+$struct: $state_async_pipeline_prearmed {
+    $field: mpu_tile_id: u32,
+    $field: gpu_warp_mask: u64,
+    $field: memory_prestage_bytes: u64
+}
+
+$struct: $state_async_rate_limited {
+    $field: queue_depth: u32,
+    $field: backpressure_tokens: u32,
+    $field: throttle_duration_ns: u64
+}
+
+$struct: $state_async_worker_scaling {
+    $field: current_workers: u32,
+    $field: target_workers: u32,
+    $field: is_scaling_up: bool
+}
+
+$struct: $state_async_os_giveaway_yielding {
+    $field: os_pressure_level: u8,
+    $field: yielded_time_slices: u32
+}
+
+$struct: $state_async_dispatched {
+    $field: handle_id: u64,
+    $field: target_device: u8 // 0: CPU, 1: GPU, 2: MPU, 3: DMA, 4: Storage
+}
+
+$struct: $state_async_in_flight {
+    $field: handle_id: u64,
+    $field: hardware_queue_slot: u32,
+    $field: speculative_epoch: u64
+}
+
+$struct: $state_async_intr_top_half {
+    $field: irq_vector: u32,
+    $field: raw_status_bits: u64
+}
+
+$struct: $state_async_intr_bottom_half {
+    $field: irq_vector: u32,
+    $field: continuation_fn_ptr: u64,
+    $field: execution_tier: u8
+}
+
+$struct: $state_async_near_miss_repurposed {
+    $field: repurposed_bytes: u64,
+    $field: pipeline_reuse_factor: f32
+}
+
+$struct: $state_async_completed {
+    $field: handle_id: u64,
+    $field: latency_cycles: u64
+}
+
+$struct: $state_async_catastrophic_fault {
+    $field: fault_code: u32,
+    $field: failing_pc: u64,
+    $field: hardware_error_reg: u64
+}
+
+$struct: $state_async_sync_fallback {
+    $field: fallback_epoch: u64,
+    $field: drained_handles_count: u32,
+    $field: lock_step_active: bool
+}
+
+// Formal State Machine Orchestrating the Asynchronous Lifecycle
+$stmac: UniversalAsyncInterruptCoordinatorFSM {
+    $states: [
+        $state_async_idle,
+        $state_async_pipeline_waitlist,
+        $state_async_lookahead_predicting,
+        $state_async_pipeline_prearmed,
+        $state_async_rate_limited,
+        $state_async_worker_scaling,
+        $state_async_os_giveaway_yielding,
+        $state_async_dispatched,
+        $state_async_in_flight,
+        $state_async_intr_top_half,
+        $state_async_intr_bottom_half,
+        $state_async_near_miss_repurposed,
+        $state_async_completed,
+        $state_async_catastrophic_fault,
+        $state_async_sync_fallback
+    ]
+
+    $transition: ($state_async_idle -> $state_async_pipeline_waitlist) on "enqueue_surge"
+    $transition: ($state_async_pipeline_waitlist -> $state_async_lookahead_predicting) on "predecessor_done"
+    $transition: ($state_async_lookahead_predicting -> $state_async_pipeline_prearmed) on "lookahead_armed"
+    $transition: ($state_async_pipeline_prearmed -> $state_async_rate_limited) on "backpressure_high"
+    $transition: ($state_async_pipeline_prearmed -> $state_async_dispatched) on "tokens_available"
+    $transition: ($state_async_rate_limited -> $state_async_dispatched) on "tokens_replenished"
+    $transition: ($state_async_dispatched -> $state_async_in_flight) on "hardware_accept"
+    $transition: ($state_async_in_flight -> $state_async_os_giveaway_yielding) on "os_pressure_detected"
+    $transition: ($state_async_os_giveaway_yielding -> $state_async_in_flight) on "os_pressure_eased"
+    $transition: ($state_async_in_flight -> $state_async_intr_top_half) on "hardware_irq_fired"
+    $transition: ($state_async_intr_top_half -> $state_async_intr_bottom_half) on "drain_ring_event"
+    $transition: ($state_async_intr_bottom_half -> $state_async_near_miss_repurposed) on "branch_diverged_adjacent"
+    $transition: ($state_async_intr_bottom_half -> $state_async_completed) on "exact_completion"
+    $transition: ($state_async_near_miss_repurposed -> $state_async_completed) on "reused_completion"
+    $transition: ($state_async_in_flight -> $state_async_catastrophic_fault) on "unrecoverable_hardware_trap"
+    $transition: ($state_async_catastrophic_fault -> $state_async_sync_fallback) on "engage_synchronous_recovery"
+    $transition: ($state_async_sync_fallback -> $state_async_idle) on "system_stabilized"
+}
+```

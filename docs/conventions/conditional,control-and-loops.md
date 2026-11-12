@@ -839,3 +839,79 @@ $stmac: $name <- "control_flow_speculation_fsm" {
     }
 }
 ```
+
+---
+
+# 11. VECTORIZED TENSOR CONTRACTIONS SUPERSEDING NESTED LOOPS
+
+In high-performance numerical routines, deeply nested scalar loops (`$for`, `$while`, `$loop`) are superseded by native tensor operations executed through the [Tensor Engine](../engines/tensor-engine.md) (`tensor-engine.md`):
+
+1. **Eliminating 3-Deep GEMM Loops via `[@ or $matmul]`**:
+   - Instead of writing 3 nested `$for` loops over $i, j, k$, writing `C <- A @ B` or `Y <- $matmul(X, W)` triggers hardware TensorCore/AMX systolic matrix tiles with fused memory streaming.
+2. **Eliminating Multi-Loop Elementwise Transformations via `[@* or * or $elemul]`**:
+   - `H <- A @* B` vectorizes elementwise products with automatic leading-dimension broadcasting across SIME lanes, removing loop counters and branch overhead.
+3. **Eliminating Rank-Expansion Loops via `[@@ or $tprod or $tensorproduct]` & `[*@ or $dotprod or $dotproduct]`**:
+   - Kronecker outer expansions (`A @@ B`) and inner product contractions (`u *@ v`) execute as single vector instructions without manual iteration.
+4. **Branch-Free Zero-Memory Diagonal Expansion (`$diagconv`)**:
+   - Replacing conditional diagonal initialization loops (`if (i == j) D[i][j] = v[i]; else D[i][j] = 0;`) with `$diagconv(v)` produces a higher-dimensional diagonal view with **zero loops, zero branching, and zero physical memory growth**.
+5. **Declarative Multi-Index Contractions (`$einsum`)**:
+   - Arbitrary multi-dimensional loops are replaced by `$einsum("bij,bjk->bik", A, B)`, parsed via the [Regex Parser Engine](../engines/regex-parser-engine.md) (`$std::regex`) and lowered into an optimal tree of fused matrix-multiply and reduction passes.
+
+
+
+---
+
+# 12. ITERATIVE CONVERGENCE LOOPS & POLYNOMIAL ROOT-FINDING ON `$vec`, `$mat`, `$tensor`, `$poly`
+
+Numerical algorithms across the first-class algebraic containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) utilize vectorized control flow and bounded convergence loops:
+
+## 1. Power Iteration Eigensolver Loop on `$mat` and `$vec`
+Instead of unoptimized elementwise iterations, matrix-vector multiplications (`@`) and Euclidean vector normalizations (`norm()`) execute directly in hardware registers:
+
+```vetra
+$fn: "power_iteration"( $mat<f64, 4, 4> A, u32 max_iters, f64 tol ) -> ($vec<f64, 4>, f64) {
+    $var: v <- $vec<f64, 4>::ones().normalized()
+    $var: lambda_prev <- 0.0
+
+    for ($var: u32 iter <- 0; iter < max_iters; iter++) {
+        $var: w <- A @ v                           # Matrix @ Vector product
+        $var: lambda <- w *@ v                     # Rayleigh quotient: w dot v
+        $var: v_next <- w.normalized()
+
+        if ((lambda - lambda_prev).abs() < tol) {
+            $return: (v_next, lambda)
+        }
+        v <- v_next
+        lambda_prev <- lambda
+    }
+    $return: (v, lambda_prev)
+}
+```
+
+## 2. Aberth-Ehrlich Polynomial Root Convergence Loop on `$poly` and `$vec`
+Iterative root refinement evaluates polynomial values $P(z_i)$ and formal derivatives $P'(z_i)$ ($`$deriv(P)`) simultaneously across all root candidates using vectorized SIMD updates:
+
+```vetra
+$fn: "solve_polynomial_roots"($poly<f64> P, u32 max_iters, f64 tol) -> $vec<cmplx-f64> {
+    $var: deg <- P.degree()
+    $var: dP  <- $deriv(P)                         # Formal polynomial derivative
+    $var: roots <- $vec<cmplx-f64>::initial_circular_guess(deg)
+
+    for ($var: u32 iter <- 0; iter < max_iters; iter++) {
+        $var: max_diff <- 0.0
+        for ($var: u32 i <- 0; i < deg; i++) {
+            $var: p_val  <- P(roots[i])            # Polynomial evaluation
+            $var: dp_val <- dP(roots[i])           # Derivative evaluation
+            $var: offset <- p_val / dp_val
+            roots[i] <- roots[i] - offset
+            if (offset.abs() > max_diff) {
+                max_diff <- offset.abs()
+            }
+        }
+        if (max_diff < tol) {
+            $break
+        }
+    }
+    $return: roots
+}
+```

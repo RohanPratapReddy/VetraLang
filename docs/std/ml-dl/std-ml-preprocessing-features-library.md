@@ -74,6 +74,7 @@ $cls: "PowerTransformer" { # Yeo-Johnson (supports negative values) & Box-Cox (p
 }
 
 $cls: "KBinsDiscretizer" {
+    $field: $tree[float64] bin_edge_tree_;        # BTree / OrderStatisticTree bin boundary lookup
     $field: $arr[$arr[float64]] bin_edges_;
     $mtd: "new"(usize n_bins <- 5u, str encode <- "onehot", str strategy <- "quantile") -> KBinsDiscretizer;
     $mtd: "fit"($self_mut, &Mat[float64] X) -> KBinsDiscretizer;
@@ -227,6 +228,7 @@ $cls: "FeatureHasher" { # MurmurHash3 feature hashing trick
 }
 
 $cls: "CountVectorizer" {
+    $field: $tree[u32] vocab_trie_;                # PrefixTrie / CompressedRadixTree token & n-gram index
     $field: $dict[String, usize] vocabulary_;
     $mtd: "new"(bool lowercase <- true, str analyzer <- "word", (u32, u32) ngram_range <- (1u, 1u), Option[usize] max_features <- None, float64 min_df <- 1.0, float64 max_df <- 1.0) -> CountVectorizer;
     $mtd: "fit"($self_mut, &$list[String] raw_documents) -> CountVectorizer;
@@ -241,7 +243,7 @@ $cls: "TfidfTransformer" {
 }
 
 $cls: "TfidfVectorizer" {
-    $field: $dict[String, usize] vocabulary_; $field: $arr[float64] idf_;
+    $field: $tree[u32] vocab_trie_; $field: $dict[String, usize] vocabulary_; $field: $arr[float64] idf_;
     $mtd: "new"(bool lowercase <- true, (u32, u32) ngram_range <- (1u, 1u), Option[usize] max_features <- None, bool sublinear_tf <- false) -> TfidfVectorizer;
     $mtd: "fit"($self_mut, &$list[String] raw_documents) -> TfidfVectorizer;
     $mtd: "fit_transform"($self_mut, &$list[String] raw_documents) -> SparseMat[float64];
@@ -327,6 +329,22 @@ $cls: "SequentialFeatureSelector" {
 # Re-exported statistical scorers backed by $std::advmath::FeatureStatScorer
 $fn: "chi2"(&Mat[float64] X, &$arr[i64] y) -> ($arr[float64] chi2_stats, $arr[float64] pvalues);
 
+$struct: $state_feat_unfitted     { $var: transformer_kind: string; }
+$struct: $state_feat_scanning     { $var: n_samples: usize; $var: simd_buf_bytes: usize; }
+$struct: $state_feat_fitted       { $var: n_features_out: usize; }
+$struct: $state_feat_transforming { $var: batch_rows: usize; }
+
+$stmac: $FeatureFitTransformFSM {
+    $states: [ $state_feat_unfitted, $state_feat_scanning, $state_feat_fitted, $state_feat_transforming ];
+    $initial: $state_feat_unfitted;
+    $transitions: [
+        $state_feat_unfitted -> $state_feat_scanning,
+        $state_feat_scanning -> $state_feat_fitted,
+        $state_feat_fitted -> $state_feat_transforming,
+        $state_feat_transforming -> $state_feat_fitted
+    ];
+}
+
 $export: {
     StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler, Normalizer, KernelCenterer,
     QuantileTransformer, PowerTransformer, KBinsDiscretizer, Binarizer, PolynomialFeatures, SplineTransformer, FunctionTransformer,
@@ -334,7 +352,8 @@ $export: {
     SimpleImputer, IterativeImputer, KNNImputer, MissingIndicator,
     DictVectorizer, FeatureHasher, CountVectorizer, TfidfTransformer, TfidfVectorizer, HashingVectorizer, PatchExtractor, ImageFeatureOps,
     SelectorMixin, VarianceThreshold, SelectKBest, SelectPercentile, SelectFpr, SelectFdr, SelectFwe, GenericUnivariateSelect,
-    RFE, RFECV, SelectFromModel, SequentialFeatureSelector, chi2
+    RFE, RFECV, SelectFromModel, SequentialFeatureSelector, chi2,
+    $FeatureFitTransformFSM, $state_feat_unfitted, $state_feat_scanning, $state_feat_fitted, $state_feat_transforming
 };
 ```
 

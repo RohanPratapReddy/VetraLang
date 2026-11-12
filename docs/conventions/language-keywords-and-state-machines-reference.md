@@ -1,6 +1,6 @@
 # VETRA (`.vtra`) — CANONICAL LANGUAGE GRAMMAR, KEYWORDS & STATE MACHINES REFERENCE MANUAL
 
-- **NOTE**: This reference manual represents the canonical specification for the foundational building blocks of Vetra, including buffer/register topologies, execution threading architectures, data types, the complete 88 native keywords dictionary, escape sequences, all 11 computational state machine models, and the full operator matrix.
+- **NOTE**: This reference manual represents the canonical specification for the foundational building blocks of Vetra, including buffer/register topologies, execution threading architectures, data types, the complete 89 native keywords dictionary, escape sequences, all 11 computational state machine models, and the full operator matrix.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Special Phase-0 engine-only `__xxx__` identifiers (`12`/`28`/`60` char width law, closed registry, zero class/function exceptions) and class anti-dunder visibility markers (`$_` / `_$`) are defined in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: Semicolons (`;`) are optional at balanced end-of-line (`EOL`) across Compiler, Interpreter, and Debugger (though explicit `;` remains Vetra's best practice; [`constants,notations-and-operators.md`](constants,notations-and-operators.md)). Furthermore, with Phase-0 **`__par_dep__ <- "on"`** (default), 2 pseudo-parallel-concurrent $\Delta$-offset workers allow `$fn`/`$cls`/`$struct`/containers in any top-to-bottom source order (while keeping independent definitions at the top and dependent ones below remains best practice). Hardware/software/customizable interrupts (`intr`, `$@ InterruptHandler`, `$@ CustomInterrupt`, `InterruptDisableGuard`, `IsrErrorBridge`) are specified in [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
@@ -121,9 +121,9 @@ $store: $nvme_tier <- store(type: "direct_nvme", level: 5, size: 2TB);
 
 ---
 
-# 4. THE CANONICAL 78 NATIVE KEYWORDS DICTIONARY (keywords)
+# 4. THE CANONICAL 89 NATIVE KEYWORDS DICTIONARY (keywords)
 
-The core language grammar is driven by an authoritative set of 78 native keywords:
+The core language grammar is driven by an authoritative set of native keywords (including the core 78 plus tensor & linear algebra keywords `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, `$einsum`, and containers `$vec`, `$mat`, `$tensor`):
 
 | Keyword Identifier                       | Functional Category | Semantic Description & Compiler Operation                                                                                                                                                                                                                                                                                                                          |
 | :--------------------------------------- | :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -215,6 +215,17 @@ The core language grammar is driven by an authoritative set of 78 native keyword
 | **`$pslice`** / **`pslice`**             | Native Keyword      | declares a sparse indexed-slice parametric container (`PSLICE[...]`, TF `tf.IndexedSlices`, PyTorch sparse embedding gradients/updates)                                                                                                                                                                                                                            |
 | **`$parray`** / **`parray`**             | Native Keyword      | declares a differentiable loop-unroll sequence array container (`PARRAY[...]`, TF `tf.TensorArray`, PyTorch compiled scan staging)                                                                                                                                                                                                                                 |
 | **`$ppl`** / **`$parampipeline`**        | Native Keyword      | declares a differentiable neural pipeline container (`PARAMPPL[...]`) for LLMs, Transformers, and MoE models; forces all non-parametric containers inside `$ppl` to `$static` (`ERR_PPL_NON_STATIC_CONTAINER` if mutated) so zero gradients cut off, while gradients for updation remain exclusive to the 9 `$p*` containers (`ERR_NON_PARAMETRIC_GRAD_CONTAINER`) |
+| **`$matmul`** / **`matmul`**             | Native Keyword      | matrix multiplication on 2D matrices and batched trailing 2 dimensions of $N$-D tensors (symbol alias: `@`)                                                                                                                                                                                                                                                         |
+| **`$elemul`** / **`elemul`**             | Native Keyword      | elementwise matrix/tensor multiplication with multi-dimensional broadcasting (symbol aliases: `@*`, `*`)                                                                                                                                                                                                                                                     |
+| **`$tprod`** / **`$tensorproduct`**      | Native Keyword      | tensor product / Kronecker outer product expanding tensor rank to $\operatorname{rank}(A) + \operatorname{rank}(B)$ (symbol alias: `@@`)                                                                                                                                                                                                                              |
+| **`$dotprod`** / **`$dotproduct`**        | Native Keyword      | vector dot product, matrix Frobenius inner product, and tensor contraction (symbol alias: `*@`)                                                                                                                                                                                                                                                                      |
+| **`$eigval`** / **`eigval`**             | Native Keyword      | intrinsic eigenvalue solver for square matrices and trailing matrix blocks                                                                                                                                                                                                                                                                                           |
+| **`$eigvec`** / **`eigvec`**             | Native Keyword      | intrinsic eigenvector modal matrix solver for square matrices and trailing matrix blocks                                                                                                                                                                                                                                                                             |
+| **`$diagconv`** / **`diagconv`**         | Native Keyword      | zero-memory virtual diagonal tensor conversion ($n$-D to $(n+k)$-D) via Tensor Engine virtual strided view mapping ($\Delta \text{Bytes} = 0$)                                                                                                                                                                                                                      |
+| **`$einsum`** / **`einsum`**             | Native Keyword      | Einstein summation convention over multi-tensor equations parsed via the native Regex Parser Engine and compiled into optimal contraction trees                                                                                                                                                                                                                     |
+| **`$vec`** / **`vec`**                   | Native Keyword      | rank-1 algebraic vector container (`$vec<T, N>` / `$vec<T>`) supporting SIMD alignment, geometric dot/cross products (`*@`, `%*`), Hadamard scaling (`@*`), and prefix scans (`containers-vector,matrix,tensor-and-polynomials.md`)                                                                                                                            |
+| **`$mat`** / **`mat`**                   | Native Keyword      | rank-2 algebraic matrix container (`$mat<T, R, C>` / `$mat<T>`) supporting strided layouts, matrix multiplication (`@`), Hadamard (`@*`), Frobenius inner (`*@`), decompositions, eigensolvers, and matrix calculus                                                                                                                                               |
+| **`$tensor`** / **`tensor`**             | Native Keyword      | rank-$N$ generalized multidimensional tensor container (`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`) supporting zero-copy strided views, batch `@`, broadcasting `@*`, outer `@@`, contraction `*@`, zero-memory diagonal `$diagconv`, and `$einsum`                                                                                                          |
 
 ### Concrete Keyword Ingestion Examples:
 
@@ -269,6 +280,13 @@ $stmac: ($name <- "pulse_fsm"; $model <- "finite-state-machines") {
         $current_state <- &$state_active;
     }
 }
+
+# Linear Algebra & Polynomial Containers ($vec, $mat, $tensor)
+$var: v3 <- $vec<f64, 3>[1.0, 2.0, 3.0]
+$var: M3 <- $mat<f64, 3, 3>::eye()
+$var: T4 <- $tensor<f32, [8, 3, 224, 224]>::zeros()
+$var: v_res <- M3 @ v3
+$var: v_dot <- v3 *@ v_res
 ```
 
 | `$@` | Universal Decorator Attachment Operator (applies bottom-up onto functions, classes, structs, containers, state machines, pipelines, usage blocks) |
