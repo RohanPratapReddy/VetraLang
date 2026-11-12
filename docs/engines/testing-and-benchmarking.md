@@ -223,11 +223,11 @@ For deep runtime resource measurement, `$bench` harnesses and `$test` suites int
 
 ---
 
-# 8. ASYNCHRONOUS TEST HARNESS, RATE LIMITER BENCHMARKING, LOOKAHEAD ACCURACY PROFILING & PANIC FALLBACK
+# 8. HYPER-ASYNC TEST HARNESS, MINIMAL SYNC GATES, RATE LIMITER BENCHMARKING & PANIC FALLBACK
 
-The Vetra Testing & Benchmarking Engine executes unit, property, and performance test suites across a fully asynchronous, concurrent harness ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Testing & Benchmarking Engine executes unit, property, fuzz, KAT, and performance test suites using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** harness ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (test-registry & deterministic seed commit, PMU hardware counter arming, `$panic` unwind/abort trap capture, and Ring-0 `__pipeline__` slot commits), while **everything else**—`$test`, `$bench`, `$fuzz`, `$kat`, `$verify`, `$spec_predict` profiling, and elastic worker scaling—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
-## 1. Zero-Wait Asynchronous Test Execution
+## 1. Non-Blocking Asynchronous Test Execution
 - **Concurrent Test Streams**: Tests evaluate asynchronously across distributed worker pools without sequential blocking.
 - **Asynchronous Property-Based Assertions**: Property checks stream thousands of randomized test vectors in non-blocking pipelines.
 
@@ -309,3 +309,146 @@ $stmac: AsyncTestHarnessFSM {
     $transition: ($state_atest_sync_report_fallback -> $state_atest_async_running) on "test_isolated_suite_continued"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Test-Registry & Seed Commit Gate** | **Minimal Internal Sync Gate** | Registers `$test`/`$bench`/`$fuzz` targets and commits deterministic PRNG schedule seeds before concurrent execution begins. |
+| **PMU Counter Arm & `$panic` Trap Capture** | **Minimal Backend Sync Gate** | Arms hardware PMU counters (`cycles`, `LLC-misses`) and captures `$panic` unwind/abort traps synchronously so register state is never lost. |
+| **Ring-0 `__pipeline__` Slot Commit** | **Minimal Internal Sync Gate** | Commits PB-FCFE test-fiber waitlist slots (`cmpxchg16b`/`ldaxp`) and isolates faulted test fibers before diagnostic dump. |
+| **`$test`, `$bench`, `$fuzz`, `$kat` & `$verify`** | **Hyper-Async (`$async`, `$handle[T]`)** | Unit suites, property vectors, coverage-guided fuzzers, and SMT proofs execute non-blockingly across elastic worker pools via `$handle[TestReport]`. |
+| **PMU Overflow & Elastic Pool Scaling** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | PMU counter overflows fire `$intr` sample aggregation; `$intr_cycle` drives `$spec_predict` hit-rate profiling and elastic worker scale-down. |
+
+```vetra
+// Hyper-Async Test & Benchmark Harness with Minimal Registry/Trap Sync Gates
+$intr:"on_pmu_bench_sample"(uint32 bench_id, uint64 cycles) -> $void {
+    __bench_hist__.record_sample_nonblocking(bench_id, cycles);
+}
+
+$intr_cycle:"harness_elastic_pool_tick"(uint64 tick_ns) -> $void {
+    __test_pool__.reclaim_idle_workers(tick_ns);
+}
+
+$async $fn:"run_suite_hyper_async"(TestRegistry reg, uint64 seed) -> Result[$handle[SuiteReport], TestError] {
+    // Minimal Internal Sync Gate: freeze registry & commit deterministic schedule seed
+    FrozenSuite suite = reg.freeze_and_seed_sync(seed)?;
+    // Hyper-Async: execute $test/$bench/$fuzz/$kat concurrently via $handle[T]
+    $handle[SuiteReport] report_fut <- suite.execute_all_async();
+    ret Ok(report_fut);
+}
+```
+
+**Failure & Stability Invariants**:
+1. A `$panic` or hardware exception inside one test fiber is isolated by the synchronous trap gate, preventing cross-suite corruption while preserving full register/memory diagnostics.
+2. Deterministic `$test_concurrent` schedule permutations remain reproducible because `freeze_and_seed_sync` commits the seed before any `$intr` or `$async` worker runs.
+
+---
+
+# 9. REFERENCE SUPPLEMENT: TEST RUNNER & BENCHMARK CONTRACTS, ASSERTION CATALOG, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Normative `$std::testing` & Engine Harness Contract (`ENG-API-SIG`, `GAP-ML-03`, `GAP-ML-06`)**: The `$std::testing` assertion primitives and `TestRunner` / `$bench` harness signatures below are normative and complement declarative `$test`, `$bench`, `$fuzz`, `$kat`, and `$verify` blocks.
+
+## 1. Cross-Language Testing, Benchmarking & Verification Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$test` / `$bench` / `$fuzz` / `$verify`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Unit & integration tests | CTest / Unity / Check | GoogleTest / Catch2 | `unittest` / `pytest` | `#[test]` / `cargo test` | JUnit 5 | `$test` + `$test_concurrent` (built-in) |
+| Micro-benchmarking | custom `rdtsc` | Google Benchmark | `timeit` / `pytest-benchmark` | `criterion` / `divan` | JMH | `$bench` (PMU IPC, cache misses, p50/p99/p99.9) |
+| Coverage-guided fuzzing | libFuzzer / AFL++ | libFuzzer | Atheris | `cargo-fuzz` / `bolero` | Jazzer | `$fuzz` (built-in sanitizers + `$vmem` leak check) |
+| Formal verification | CBMC / Frama-C | CBMC | CrossHair | Kani / Prusti / Verus | JML / KeY | `$verify` (`$requires`, `$invariant`, `$ensures` via SMT) |
+| Concurrency race test | TSan | TSan | n/a (GIL) | `loom` / TSan | JCStress | `$test_concurrent` deterministic schedule permutation |
+
+## 2. Testing & Benchmarking API Reference & Contracts
+
+| Symbol / Construct | Signature / Form | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `assert_eq` | `$fn:"assert_eq"[T: PartialEq + Debug](T left, T right, str msg = "") -> void` | `O(1)` / `O(n)` | Thread-safe panic capture | Borrows `left`, `right`, `msg`; prints diff & traps fiber on `!=` |
+| `assert_ne` | `$fn:"assert_ne"[T: PartialEq + Debug](T left, T right, str msg = "") -> void` | `O(1)` / `O(n)` | Thread-safe panic capture | Borrows operands; traps fiber on `==` |
+| `assert_true` | `$fn:"assert_true"(bool cond, str msg = "") -> void` | `O(1)` | Thread-safe panic capture | Borrows `msg`; traps fiber on `false` |
+| `assert_false` | `$fn:"assert_false"(bool cond, str msg = "") -> void` | `O(1)` | Thread-safe panic capture | Borrows `msg`; traps fiber on `true` |
+| `assert_close` | `$fn:"assert_close"[F: Float](F a, F b, F rtol = 1e-5, F atol = 1e-8, str msg = "") -> void` | `O(1)` | Thread-safe | IEEE-754 NaN/Inf-safe; checks `|a - b| <= atol + rtol * |b|` |
+| `$fail` | `$fail(str msg) -> !` | `O(1)` | Thread-safe panic capture | Diverging (`-> !`); immediately fails current `$test`/`$kat` fiber with source span |
+| `assert_exact` | `$fn:"assert_exact"(bool cond, str msg) -> void` | `O(1)` | Thread-safe panic capture | Borrows `msg`; traps fiber on `false` (alias of `assert_true`) |
+| `assert_approx` | `$fn:"assert_approx"(float64 a, float64 b, float64 abs_tol, float64 rel_tol) -> void` | `O(1)` | Thread-safe | IEEE-754 NaN-safe (NaN != NaN fails; legacy parameter order of `assert_close`) |
+| `black_box` | `$fn:"black_box"[T](T val) -> T` | `O(1)` | Pure compiler fence | Prevents DCE / constant-folding in `$bench` |
+| `fuzz_input_bytes` | `$fn:"fuzz_input_bytes"($ref FuzzCtx ctx) -> Slice[uint8]` | `O(1)` | Per-worker isolated | Borrows fuzzer-managed `$vmem` input page |
+| `smt_prove` | `$fn:"smt_prove"($ref VerifyGoal goal) -> Result[ProofCert, VerifyCounterexample]` | Decidable/bounded | Stateless solver process | Returns counterexample witness on failure |
+
+### Normative Assertion Rules & `$match` Test-Arm Semantics (`GAP-ML-03`, `GAP-ML-06`)
+1. **Floating-Point Tolerance (`assert_close(a, b, rtol, atol)`)**:
+   - Evaluates `abs(a - b) <= (atol + rtol * abs(b))`.
+   - **NaN**: Any `NaN` in `a` or `b` unconditionally fails the assertion (even `assert_close(NaN, NaN, ...)` fails).
+   - **Infinities**: `+Inf` matches `+Inf` and `-Inf` matches `-Inf`; mismatched signs or `Inf` vs finite fails (`|Inf - Inf|` is `NaN`, so equality of signed infinities is checked before subtraction).
+   - **Negative tolerances**: Passing `rtol < 0.0` or `atol < 0.0` fails immediately with engine error `E9201` (`ERR_TEST_INVALID_TOLERANCE`).
+2. **Unconditional Failure (`$fail`)**:
+   - `$fail("reason")` has return type `!` (`$never`), allowing it to appear in any `$match` arm, `if` branch, or `Result` unwrap without type-unification errors.
+   - Inside `$test` / `$kat`, `$fail` records the failure message, source `file:line:col`, and active test name, then unwinds only the isolated test fiber (`$state_atest_catastrophic_panic_trapped`).
+3. **`$match` Test-Arm Semantics**:
+   - `$match` inside `$test` / `$kat` is strictly exhaustive; any arm may evaluate an assertion (`assert_eq`, `assert_close`, etc.) or diverge via `$fail(...)`.
+   - When an unexpected variant is matched (e.g., `Err(e) -> $fail(f"unexpected error: {e}")`), the test runner preserves the arm's source location and formatted payload `e` in both text and `--diag-format=json` test reports.
+
+```vetra
+$import: { $std::testing; }
+
+$test: "quantization_dequant_close_and_match" {
+    $var: Result[float64, ModelFormatError] res <- dequantize_scalar_q8(42);
+    $match (res) {
+        Ok(val) -> $std::testing::assert_close(val, 0.330708, 1e-4, 1e-6, "Q8 dequant drift"),
+        Err(e) -> $fail(f"dequantize_scalar_q8 failed unexpectedly: {e}")
+    }
+    $std::testing::assert_ne(42, 0, "non-zero token check");
+    $std::testing::assert_false(false);
+}
+```
+
+## 3. Edge Cases, Failure Modes & Required Behavior
+
+1. **Test panic isolation**: A `$panic` or `assert_exact(false)` inside one `$test` fiber is trapped by `AsyncTestHarnessFSM` (`$state_atest_catastrophic_panic_trapped`), records the backtrace, frees the fiber's `$vmem` arena, and continues remaining tests.
+2. **Timeout / infinite loop in `$test` or `$fuzz`**: Watchdog timer preempts hung fibers after `--test-timeout-ms` (default `10_000 ms`) and marks the test failed without hanging CI.
+3. **Flaky `$bench` timer noise**: `$bench` runs automatic warmup iterations, rejects outliers via MAD/IQR filtering, and verifies `RDTSC` invariant-TSC / `CNTVCT_EL0` monotonicity.
+4. **Dead-code elimination in `$bench`**: Values passed to `black_box(x)` are treated as opaque volatile side-effects so `-O3` never optimizes away the benchmarked kernel.
+5. **SMT solver timeout in `$verify`**: Bounded unrolling emits `VerifyResult::Unknown` (treated as CI failure in `--strict-verify` mode) with the exact unverified `$invariant` line.
+
+## 4. Pure-Vetra Worked Example: `$test`, `$bench` & `$verify` Together
+
+```vetra
+$struct: $state_ring_empty {
+    $var: uint32 cap;
+}
+
+$struct: $state_ring_active {
+    $var: uint32 head;
+    $var: uint32 tail;
+}
+
+$stmac: ($name <- "test_ring_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_ring_empty;
+    $transition: ($from <- &$state_ring_empty, $to <- &$state_ring_active, $guard <- (pushed == true)) {
+        $current_state <- &$state_ring_active;
+    }
+}
+
+$test: "ring_index_wrap_exact" {
+    uint32 cap = 16;
+    uint32 next = (15 + 1) & (cap - 1);
+    assert_exact(next == 0, "power-of-two ring wrap must land at 0");
+}
+
+$bench: ($name <- "ring_step_latency"; $measure <- ["cycles", "ipc"]) {
+    uint32 idx = 0;
+    for (uint32 i = 0; i < 1024; i++) {
+        idx = black_box((idx + 1) & 15);
+    }
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Always compile `$bench` targets with `-O3` and CPU pinning (`--pin-core`); keep `$test` unit suites fast (`< 5 s` total) by gating heavy `$fuzz` and `$verify` runs behind `--suite=exhaustive`.
+- **Platform notes**: x86-64 uses `RDTSC`/`RDPMC` for cycle-accurate `$bench`; ARM64 uses `CNTVCT_EL0`/`PMCCNTR_EL0`; Windows uses `QueryPerformanceCounter` when PMU ring-3 access is restricted.
+- **Test & benchmark guidance**: Run `$test_concurrent` on every `$chan_ring` / `$tc` lock-free structure; publish `--diag-format=json` and `--bench-format=json` artifacts in CI to catch regressions automatically.
+
+## 6. Cross-Links
+[`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) · [`../conventions/directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)
+

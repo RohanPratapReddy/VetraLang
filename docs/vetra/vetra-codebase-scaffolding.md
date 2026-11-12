@@ -425,9 +425,11 @@ $stmac: $ScaffoldingBuildFSM {
 
 ---
 
-# 5. ASYNC-FIRST ARCHITECTURE, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, ADAPTIVE RATE LIMITING, ELASTIC WORKER POOLS & CATASTROPHIC SYNCHRONOUS FALLBACK INVARIANTS
+# 5. HYPER-ASYNC ARCHITECTURE WITH MINIMAL INTERNAL/BACKEND SYNCHRONOUS GATES, RING-0 `__pipeline__`, LOOKAHEAD, RATE LIMITING & CATASTROPHIC FALLBACK INVARIANTS
 
-Vetra is architected from the silicon abstraction boundary up as a **100% Asynchronous-First Programming Language**. Every operation across memory tiers, cache controllers, storage fabrics, CPU/GPU/MPU kernels, thread contexts, and hardware handles executes as a non-blocking asynchronous primitive by default. Synchronous blocking is strictly prohibited during nominal runtime and exists exclusively as a deterministic, multi-tier fallback mechanism activated during catastrophic hardware failures.
+Vetra is architected from the silicon abstraction boundary up as a **Hyper-Async Programming Language with Minimal Internal/Backend Synchronous Gates**. Running literally 100% of every operation asynchronously breaks low-level hardware invariants (top-half trap handling, page-table/TLB commits, Ring-0 capability checks, cryptographic zeroization, and checkpoint barriers). Therefore:
+- **Minimal Synchronous Core (Strictly Vetra-Internal & Backend-Necessary Only):** Only required, necessary, and important Vetra-internal runtime and backend-necessary tasks execute synchronously—solely where asynchronous deferral would corrupt memory, race hardware interrupts, break ABI/FFI invariants, or destabilize recovery.
+- **Everything Else Runs Asynchronously:** All userland code, stdlib I/O, memory tier migrations, tensor/WUBE compute, compilation passes, DB/network/file operations, worker scheduling, and bottom-half interrupt handlers execute **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability. Synchronous blocking in userland is prohibited; deterministic full-system synchronous serialization is reserved exclusively as a fallback during catastrophic hardware failures.
 
 ```
        ┌─────────────────────────────────────────────────────────────┐
@@ -445,9 +447,10 @@ Vetra is architected from the silicon abstraction boundary up as a **100% Asynch
        ┌─────────────────────────────────────────────────────────────┐
        │     Vetra Internal Supervisory Pipeline (Ring 0 Level)      │
        │               `__pipeline__` (Internal Ring 0)               │
-       │   - Priority-Based First-Come-First-Executed (PB-FCFE)       │
-       │   - Deadlock Avoidance Dependency Graph (DAG Scheduler)     │
-       │   - Independent of CPU/GPU Silicon & Userland $pl / $ppl    │
+       │   - Minimal Sync Gates: atomic waitlist slot commit,        │
+       │     capability/bounds traps, TLB commit, top-half ISR       │
+       │   - Async Everything Else: PB-FCFE dequeue, DAG scheduler,  │
+       │     bottom-half $intr deferral & $intr_cycle dispatch       │
        └──────────────┬──────────────────────────────┬───────────────┘
                       │                              │
          Predictive Dispatch             Rate-Controlled Dispatch
@@ -490,11 +493,12 @@ Vetra is architected from the silicon abstraction boundary up as a **100% Asynch
    └───────────────────────────────┘     └───────────────────────────────┘
 ```
 
-## 5.1 The 100% Asynchronous-First Language Paradigm & Ring-0 `__pipeline__` Waitlist
+## 5.1 The Hyper-Async Language Paradigm, Minimal Sync Gates & Ring-0 `__pipeline__` Waitlist
 
-1. **Universal Non-Blocking Semantics**:
-   - In Vetra, all memory allocations, memory tier migrations (Tier 0 L1/L2 $\leftrightarrow$ Tier 1 LLC $\leftrightarrow$ Tier 2 HBM/DRAM $\leftrightarrow$ Tier 3 NVMe/PCIe), type conversions, container transformations (`$mat`, `$vec`, `$tensor`, `$poly`), and I/O descriptors return immediately via asynchronous handles (`$handle[T]`).
-   - Silicon execution pipelines never stall waiting for memory. Memory and storage DMA controllers stream cache-lines concurrently through out-of-order non-blocking page-fault handlers and direct peer-to-peer PCIe/NVLink channels.
+1. **Selective-Sync / Hyper-Async Boundary**:
+   - **Minimal Internal/Backend Synchronous Gates**: Only non-deferrable Ring-0/backend invariants execute synchronously: top-half ISR vector acknowledgment (`<50ns`), atomic waitlist slot commit (`cmpxchg16b`/`ldaxp`), shadow stack bounds/capability traps, ECC uncorrectable bitflip traps, page-table/TLB shootdown commits, FFI borrow barriers, CSPRNG entropy seed checks, constant-time key zeroization on drop, Ring-0 MMIO barriers (`mfence`/`dsb sy`), and catastrophic `$boot_hot_ckpt_zone` (`E8314`) flushes.
+   - **Universal Non-Blocking Semantics for Everything Else**: All userland memory allocations, memory tier migrations (Tier 0 L1/L2 $\leftrightarrow$ Tier 1 LLC $\leftrightarrow$ Tier 2 HBM/DRAM $\leftrightarrow$ Tier 3 NVMe/PCIe), type conversions, container transformations (`$mat`, `$vec`, `$tensor`, `$poly`), and I/O descriptors return immediately via asynchronous handles (`$handle[T]`) or `$async` calls and complete via `$intr` / `$intr_cycle`.
+   - Silicon execution pipelines never stall waiting for userland memory or I/O. Memory and storage DMA controllers stream cache-lines concurrently through out-of-order non-blocking page-fault handlers and direct peer-to-peer PCIe/NVLink channels.
 
 2. **Ring-0 Internal Waitlist Pipeline (`__pipeline__`)**:
    - When workload concurrency exceeds silicon execution capacity, incoming asynchronous instructions are not dropped, nor do they block the calling thread. Instead, they are enqueued into Vetra's internal supervisory pipeline, designated at the engine level as `__pipeline__`.
@@ -753,3 +757,46 @@ $stmac: $AsyncScaffoldingArchitectureFSM {
 # Simulate catastrophic hardware failure and verify deterministic synchronous fallback
 # $ vetra test ./tests/resilience --simulate-irq-storm --verify-sync-fallback
 ```
+
+---
+
+# 6. REFERENCE SUPPLEMENT: WORKSPACE CONTRACT, CRATE BOUNDARIES, EDGE CASES & CROSS-LANGUAGE PARITY
+
+## 1. Cross-Language Workspace & Monorepo Scaffolding Parity
+
+| Capability | C (`CMake`) | C++ (`Bazel`/`CMake`) | Python (`pyproject`) | Rust (`Cargo` workspace) | Java (`Maven`/`Gradle`) | Vetra (`registrar.pkg.yml` + `.vtramk`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Workspace manifest | `CMakeLists.txt` | `MODULE.bazel` | `pyproject.toml` | `Cargo.toml` `[workspace]` | `settings.gradle` | `registrar.pkg.yml` + `build.vtramk` |
+| Content-addressed cache | ccache | Bazel CAS | `.pyc` | `target/` + sccache | Gradle build cache | `__mk_hash__` (`blake3`/`sha256`) in `$vmem.$tier2_dram` |
+| Hermetic sandbox | none | Bazel sandbox | venv | `--locked` | Gradle toolchain | `__mk_shell_sandbox__` + `__mk_strict__` |
+| 1-to-1 spec traceability | manual | manual | manual | crate docs | Javadoc | Exhaustive 178-spec -> `vetra/` crate mapping (Section 3) |
+
+## 2. Workspace Contracts, Edge Cases & Failure Modes
+
+1. **Workspace DAG cycle**: Cyclic crate dependencies in `registrar.pkg.yml` fail before compilation (`ERR_MOD_CYCLE` / exit code `2`) and print the full cycle.
+2. **Hermetic path leakage**: Absolute host paths (`d:\...` or `/home/...`) in emitted objects are stripped via `--remap-path-prefix` so `Stage 2 == Stage 3` holds across machines.
+3. **Orphaned spec vs. crate drift**: `vetra check --verify-scaffolding` validates 1-to-1 correspondence between `docs/**/*.md` and `vetra/**/src/*.vtra` targets.
+4. **Cross-platform path separators**: Manifests use forward `/` internally; Windows hosts normalize drive prefixes cleanly in `.vtramk`.
+
+## 3. Pure-Vetra Workspace Gate Example
+
+```vetra
+$fn:"verify_workspace_crate_dag"(uint32 total_specs, uint32 mapped_crates, bool cycle_found) -> Result[bool, str] {
+    if (cycle_found) {
+        ret Err("workspace_dag_cycle_detected");
+    }
+    if (mapped_crates < total_specs) {
+        ret Err("missing_spec_to_crate_mapping");
+    }
+    ret Ok(true);
+}
+```
+
+## 4. Performance, Platform & Test Guidance
+
+- **Performance notes**: Use `__mk_jobs__` matched to physical cores and `__mk_cache__ <- $vmem.$tier2_dram` for incremental `.vtramk` rebuilds.
+- **Test & verification**: Run `vetra test --workspace ./vetra/registrar.pkg.yml --all` and `vetra bootstrap --verify-sha256` on Linux, macOS, and Windows CI runners.
+
+## 5. Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+

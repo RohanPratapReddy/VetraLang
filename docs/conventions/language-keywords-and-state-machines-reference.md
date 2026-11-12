@@ -693,3 +693,106 @@ $fn:"entry"(Arr[PacketItem:1024] batch) {
     }
 }
 ```
+
+
+---
+
+# 15. CONCURRENCY MEMORY MODEL, `$vmem` COHERENCE & ASYNC CANCELLATION (`GAP-CONV-14`, `GAP-SD-04`)
+
+## 1. `MemoryOrder`, `$fence` & Happens-Before Axioms (`GAP-CONV-14`)
+Vetra adopts the C++20/Rust sequentially-consistent data-race-free (SC-DRF) memory model extended with explicit `$vmem` tier/device scopes:
+
+| `MemoryOrder` Variant | Ordering Guarantee | Valid Operations |
+| :--- | :--- | :--- |
+| `MemoryOrder::Relaxed` | Atomicity only; no cross-thread ordering | `load`, `store`, `rmw`, `$fence` |
+| `MemoryOrder::Acquire` | Prevents subsequent reads/writes from reordering before this op | `load`, `rmw`, `$fence` |
+| `MemoryOrder::Release` | Prevents prior reads/writes from reordering after this op | `store`, `rmw`, `$fence` |
+| `MemoryOrder::AcqRel` | Combined `Acquire` + `Release` | `rmw`, `$fence` |
+| `MemoryOrder::SeqCst` | Total global modification order across all `SeqCst` ops | `load`, `store`, `rmw`, `$fence` |
+
+- **Fence Intrinsics**:
+  - `$fence(order: MemoryOrder, scope: MemScope <- MemScope::ThreadGroup)`: Emits hardware barrier (`MFENCE`/`DMB ISH`/`fence rw,rw` or GPU `__threadfence_system()`) establishing a synchronizes-with edge between matching `Release` and `Acquire` fences.
+  - `$compiler_fence(order: MemoryOrder)`: Emits zero CPU instructions; prevents compiler reordering across the barrier (used with signal handlers / ISR).
+- **Happens-Before ($A \prec B$) Axioms**:
+  1. **Sequenced-Before**: Within a single routine, statement $A$ before $B$ implies $A \prec B$.
+  2. **Atomic Release-Acquire**: An atomic `store(Release | AcqRel | SeqCst)` on `X` synchronizes-with an atomic `load(Acquire | AcqRel | SeqCst)` on `X` that reads the stored value (or a later value in the release sequence).
+  3. **Channel Synchronization (`$chan`)**: Sending message `m` on `$chan<T>` happens-before receiving `m` from `$chan<T>`.
+  4. **Routine Spawn & Join (`$routine`)**: Spawning `$spawn` / `~>` happens-before the child routine's entry; child routine termination happens-before `$await` / `join()` returning.
+- **`$vmem` Cross-Device Coherence Axioms (CPU $\leftrightarrow$ GPU $\leftrightarrow$ MPU $\leftrightarrow$ CXL 3.0)**:
+  - Within `$tier0_cache` / `$tier2_dram` (CPU SMP), hardware MESI/MOESI maintains cache coherence; `MemScope::Process` suffices.
+  - Across heterogeneous tiers (`$tier1_vram` GPU VRAM, `$tier3_cxl` CXL 3.0, MPU scratchpads), **caches are not implicitly coherent across PCIe/DMA** unless hardware CXL.cache is active:
+    1. Producer must flush/release with `$fence(MemoryOrder::Release, MemScope::System)` (or `$dma_commit()`).
+    2. Consumer must invalidate/acquire with `$fence(MemoryOrder::Acquire, MemScope::System)` (or `$dma_wait()`) before reading.
+- **Error Codes**:
+  - `E3000`-range (`InvalidMemoryOrder`): `load` with `Release`/`AcqRel` or `store` with `Acquire`/`AcqRel` is a compile-time error.
+  - `E3000`-range (`DataRaceViolation`): Unsynchronized shared mutable access without `$atomic` or `$borrow_checker` exclusivity.
+  - `E5000`-range (`CrossTierCoherenceFault`): Reading/writing a cross-device `$vmem` mapping (`$tier1_vram` / `$tier3_cxl`) without a matching `MemScope::System` fence or DMA barrier.
+
+## 2. Standard `Deadline` & `CancelToken` Trailing Parameter Convention (`GAP-SD-04`)
+All blocking or asynchronous I/O, network, database, and file operations in `$std::*` follow the **trailing optional parameter convention**:
+- **Canonical Signature**:
+  `$fn: "op"(..., deadline: Option[$std::time::Deadline] <- Option::None, cancel: Option[$std::sync::CancelToken] <- Option::None) -> Result[T, E]`
+- **Semantics**:
+  1. `Deadline` (`Deadline::after(Duration)`, `Deadline::at(Instant)`) bounds absolute wall-clock completion; expiry returns `TimeoutError` (`E7800`-range / `E3000`-range).
+  2. `CancelToken` (created via `CancelSource::new()`, cancelled via `source.cancel()`, derivable via `token.child()`) enables structured cooperative cancellation; cancellation returns `CancelledError` (`E3000`-range).
+  3. Passing `Option::None` for either parameter incurs **zero allocation** and zero timer registration overhead. Raw `f64 timeout_s` parameters are deprecated for new `$std` APIs.
+
+```vetra
+$use: $std::sync::{AtomicU64, MemoryOrder, MemScope, CancelSource, CancelToken};
+$use: $std::time::{Deadline, Duration};
+
+$fn: "publish_vram_frame"(
+    $atomic[uint64] &mut ready_flag,
+    Arr[float32:1024] &mut vram_buf,
+    CancelToken cancel
+) -> Result[$void, str] {
+    if (cancel.is_cancelled()) {
+        $return: Result::Err("cancelled before publish");
+    }
+    vram_buf[0] <- 1.0;
+    $fence(MemoryOrder::Release, MemScope::System);   # Cross-tier CPU -> GPU visibility
+    ready_flag.store(1, MemoryOrder::Release);
+    $return: Result::Ok(());
+}
+
+$fn: "poll_with_deadline"(
+    $chan[uint64] rx,
+    deadline: Option[Deadline] <- Option::Some(Deadline::after(Duration::from_millis(250))),
+    cancel: Option[CancelToken] <- Option::None
+) -> Result[uint64, str] {
+    $select {
+        $case: val <- rx.recv() => $return: Result::Ok(val),
+        $case: _ <- deadline_wait(deadline) => $return: Result::Err("deadline expired"),
+        $case: _ <- cancel_wait(cancel)     => $return: Result::Err("cancelled"),
+    }
+}
+```
+
+---
+
+# 16. SUPPLEMENTAL REFERENCE: CROSS-LANGUAGE KEYWORD, MEMORY-MODEL & DECORATOR COMPARISON
+
+## 1. Cross-Language Keyword & Concurrency Memory-Model Comparison
+
+| Aspect | Vetra | C (C23) | C++ (C++23) | Python (3.12+) | Rust | Java (21+) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Keyword sigil | `$xxx` (canonical, unshadowable) | bare ASCII (`_Alignas`, etc.) | bare ASCII | bare ASCII (35) + soft keywords | bare ASCII + `r#` raw idents | bare ASCII |
+| Concurrency model | H-T-W-R multi-scale routines + `$chan` + `$borrow_checker` | `<threads.h>` + `<stdatomic.h>` | `std::thread` / `jthread` + `std::atomic` | `asyncio` / `threading` (GIL / PEP 703) | `Send`/`Sync` + `std::sync::atomic` | Virtual threads + JMM |
+| Memory ordering & fences | `MemoryOrder::{Relaxed..SeqCst}` + `$fence` + `$vmem` `MemScope` | `memory_order_*` + `atomic_thread_fence` | `std::memory_order` + `atomic_thread_fence` | GIL / atomic locks | `Ordering::{Relaxed..SeqCst}` + `fence` | `VarHandle` opaque/acquire/release/volatile |
+| Cancellation & deadlines | Trailing `Deadline` + `CancelToken` | manual | `std::stop_token` | `asyncio.timeout` | `tokio_util::CancellationToken` | `Future.cancel` / structured concurrency |
+| Data-race guarantee | Compile-time `$borrow_checker` + `$atomic` | UB on data race | UB on data race | Runtime GIL / locks | Compile-time UB-free in safe Rust | No tearing (except non-volatile `long`/`double` legacy), racy visibility |
+| Decorator syntax | `$@` (bottom-up composition on any construct) | None | Attributes `[[...]]` | `@decorator` (functions/classes) | `#[attr]` / proc macros | `@Annotation` |
+
+## 2. `$@` Decorator Composition & Keyword Edge Cases
+1. **Bottom-Up `$@` Evaluation**: When multiple `$@` decorators are stacked, the nearest decorator wraps the target first (`$@ A \n $@ B \n target` evaluates as `A(B(target))`), matching Python `@` semantics.
+2. **Target Kind Check**: Applying a `$dec: "..." for [Struct]` decorator to a `$fn` or `$stmac` fails at compile time with a target-kind mismatch error.
+3. **Unshadowable `$xxx` Keywords**: User variables cannot shadow `$`-prefixed keywords (`$if`, `$for`, `$main`, `$var`); bare aliases (`if`, `for`, `while`) are also reserved in statement position.
+4. **H-T-W-R Tier Safety**: `$pico_routine` and `$nano_routine` bodies must be non-blocking and stack-free (no heap allocation or blocking I/O); violating this triggers a `E3000`-range concurrency diagnostic.
+
+## 3. Platform, Testing & Cross-Links
+- **Hardware Memory Ordering**: On `x86_64` (TSO), `Acquire`/`Release` emit zero fence instructions (`MOV` + compiler barrier) and `SeqCst` stores emit `MFENCE` or `XCHG`; on `aarch64` and `riscv64` (weakly ordered), `Acquire`/`Release` lower to `LDAR`/`STLR` or `fence rw,rw`.
+- **Testing**: Run `vetra check --strict-phase0 --strict-stmac` and `vetra test --deadlock-check` on all `$stmac` and multi-scale routine suites.
+- **Cross-Links**:
+  - State-machine deep dive: [`state-machines.md`](state-machines.md)
+  - Operators & precedence: [`constants,notations-and-operators.md`](constants,notations-and-operators.md)
+  - Concurrency & atomics stdlib: [`std-concurrency-library.md`](../std/core/std-concurrency-library.md)

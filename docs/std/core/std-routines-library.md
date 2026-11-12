@@ -843,7 +843,7 @@ $stmac: ($name <- "user_stream_fsm"; $model <- "finite-state-machines") {
 
 # 11. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-routines-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-routines-library.md) conforming to the 22-category `$export` taxonomy (and available globally under `$default` via `at $env:$path::$default <- "std.routines" get .`):
+Public APIs exported by [`std-routines-library.md`](std-routines-library.md) conforming to the 22-category `$export` taxonomy (and available globally under `$default` via `at $env:$path::$default <- "std.routines" get .`):
 
 ```vetra
 $export: {
@@ -982,3 +982,40 @@ $export: {
 - **Zero-Cost Decorator Release Lowering**: Under `release` and `realtime` build profiles, `$@` chains resolve and inline at compile time with zero dynamic wrapper indirection.
 - **Borrow & ROB Safety**: Static `$borrow_checker` verification runs post-`$@`-expansion to guarantee `Send`/`Sync` channel moves and `$rob` strict in-order exception squashing across all worker tiers.
 
+---
+
+# 13. EXTENDED API REFERENCE: TIER COMPARISON, ERROR CODES & PARITY (`$std::routines`)
+
+## 1. Multi-Scale Routine Tier Comparison
+
+| Tier | Stack / Frame Size | Spawn Latency | Context-Switch | Heap Alloc Allowed? | Target Hardware |
+| :--- | :--- | :-: | :-: | :-: | :--- |
+| `$routine` | Growable (4 KiB initial) | ~40 ns | ~15 ns | Yes | M:N OS `$worker_pool` |
+| `$micro_routine` | Fixed stackless `$struct` (<= 256 B) | ~8 ns | ~3 ns | Opt-in (`$tier2_dram`) | L2/L3 work-stealing deque |
+| `$nano_routine` | Register-only (<= 64 B) | ~2 ns | < 1 ns | No | L1/SMT sibling core |
+| `$pico_routine` | Vector lane registers | 0 ns (fused) | 0 ns (lockstep) | Forbidden (`E_RTN_PICO_ALLOC_FORBIDDEN`) | AVX-512 / GPU warp / NPU |
+
+## 2. Edge Cases & Error Codes (`ERR_RTN_001`–`ERR_RTN_006`)
+
+- **Closed `$chan` semantics**: sending to a closed channel returns `Err(ERR_RTN_002)`; receiving from a closed, non-empty channel drains remaining buffered items before returning `None` / `Err(ERR_RTN_003)`.
+- **`$select` fairness**: when multiple `$select` channel arms are simultaneously ready, the runtime selects uniformly at random to prevent starvation.
+- **Structured cancellation**: cancelling a parent `$routine` scope propagates `$StopToken` to all child routines and drains them before the parent scope exits.
+
+| Code | Alias | Trigger |
+| :--- | :--- | :--- |
+| `ERR_RTN_001` | `E_RTN_NON_SEND_CAPTURE` | Non-`Send` capture moved across hyperthread `$routine` boundary |
+| `ERR_RTN_002` | `CHANNEL_CLOSED_SEND` | Send attempted on a closed `$chan` |
+| `ERR_RTN_003` | `CHANNEL_CLOSED_EMPTY` | Receive attempted on a closed and drained `$chan` |
+| `ERR_RTN_004` | `E_RTN_PICO_ALLOC_FORBIDDEN` | Dynamic heap allocation inside `$pico_routine` |
+| `ERR_RTN_005` | `E_TC_WATERMARK_INVERTED` | `low_watermark >= high_watermark` in `TrafficControllerPolicy` |
+| `ERR_RTN_006` | `ROB_SPECULATION_SQUASHED` | Speculative `$rob` micro-op squashed due to misprediction or hazard |
+
+## 3. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C++20 | Go | Rust | Java 21 | Vetra (`$std::routines`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Lightweight tasks | `std::coroutine` | `goroutine` | `tokio::spawn` | Virtual Threads | `$routine`, `$micro_routine`, `$nano_routine` |
+| Typed channels | – | `chan T` | `crossbeam` / `mpsc` | `BlockingQueue` | `$chan[T]`, `LockFreeChannelRing` |
+| Work-stealing pool | – | GMP scheduler | `rayon` / `tokio` | `ForkJoinPool` | `HyperthreadWorkerPool`, `ChaseLevWorkStealingDeque` |
+
+- **Test guidance**: stress-test 10⁵ concurrent `$micro_routine` spawns over `$chan` fan-in/fan-out under `vetra test --sched-fuzz`; verify `$tc` `$p0` shielding keeps `p99` latency bounded under 95% background `$p2` saturation.

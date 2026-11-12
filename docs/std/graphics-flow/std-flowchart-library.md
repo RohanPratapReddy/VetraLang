@@ -1087,3 +1087,45 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
 });
 ```
 
+---
+
+# 11. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 11.1 Cross-Language Parity Map
+
+| Capability | C / C++ (Taskflow / Boost.Graph) | Python (LangGraph / Prefect / Mermaid) | Rust (`petgraph` / `dagrs`) | Java (CompletableFuture DAG / Camunda) | Vetra `$std::flowchart` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Flowchart-as-code & Mermaid | Graphviz DOT (non-exec) | Mermaid v11 (render only), LangGraph | `mermaid-rs` (render only) | BPMN | `$flowchart`, `$flow_simple`, `$mermaid` (executable + bidirectional render) |
+| Parallel fork/join DAG | `tf::Taskflow` | `asyncio.gather` / Ray | `dagrs`, `rayon` | `ForkJoinPool` | `++>>` / `>>++`, `$pl` / `$pipeline` |
+| Switchable / canary / RCU | custom | feature flags | `arc-swap` | custom | `$switch_group`, `$variant`, `$canary`, `$mirror`, RCU hot-swap |
+| Differentiable pipelines | custom | `torch.distributed.pipelining`, `nn.Sequential` | custom | custom | `$ppl` / `$parampipeline` (`$static` coercion + `FPE-E009..E011`) |
+| Runtime hooks | custom | PyTorch hooks | callbacks | interceptors | `FlowchartHookBridge` (`RemovableHandle`, `HookGuard`) |
+
+## 11.2 Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `$flow_simple` / `display()` | `O(V + E)` Sugiyama layout | Allocates render string / SVG / ANSI buffer | Pure; thread-safe | `FlowchartParseError` |
+| `$mermaid` isolated lexer | `O(bytes)` | Produces `FlowchartGraph` IR | Pure; thread-safe | `FlowchartParseError` |
+| `$pl` / `$pipeline` lowering | `O(V + E)` compile; `O(stages)` run | Stage latches in `$tier0_cache`/`$tier2_dram` | Stage-parallel (`MIME`) on `$tc` | `CycleDetectedError` (unbounded `<<-`) |
+| `$ppl` / `$parampipeline` | `O(V + E)` VJP audit; `O(microbatches · stages)` | `$param`/`$preg` + `$static` non-`$p*` captures | Stage-parallel (`1f1b` / `zero_bubble`) | `FPE-E009`, `FPE-E010` (`E6004`), `FPE-E011` (`E6005`) |
+| `$switch_group` RCU swap | `O(1)` atomic epoch pointer flip | Old variant reclaimed after EBR grace period | Lock-free concurrent readers; single writer swap | — |
+| `FlowchartHookBridge` | `O(1)` bypass when unarmed; `O(hooks)` when armed | `RemovableHandle` RAII unregister | Thread-safe hook registry | — |
+
+## 11.3 Edge Cases & Error Invariants
+
+1. **Unbounded cyclic back-edges (`<<-`)**: every `<<-` back-edge in a `$flowchart` must declare `$max_iters` or a provable termination guard; unbounded cycles without `$max_iters` fail compilation.
+2. **Broken VJP path in `$ppl` (`FPE-E009`)**: calling `.detach()` or routing a differentiable `$preg` through a non-parametric mutable container inside `$ppl` severs backpropagation and fails Stage 5 verification with `FPE-E009`.
+3. **Hybrid ML+DL lane collision (`FPE-E010` / `E6004`) & unfrozen ML (`FPE-E011` / `E6005`)**: `ml::*` and `dl::*` slot ranges must be strictly disjoint, and every `$std::ml` estimator entering `$ppl` must be frozen as `$static` via `FreezePipelineForPpl`.
+4. **Canary weights sum**: `$switch_group` canary weights are normalized or validated to sum to `1.0` (`100%`); a circuit-breaker trip routes `100%` traffic to the fallback `$variant`.
+5. **`$jump(@label)` RAII unwind**: jumping out of a nested subgraph unwinds all active `$defer` guards and fires `register_jump_unwind_hook` in reverse construction order.
+
+## 11.4 Performance, Platform & Test Guidance
+
+- **Zero-Overhead Hook Bypass**: when no hooks are registered on `FlowchartHookBridge`, `fastpath_bypass` emits zero indirect calls in compiled `$pl`/`$ppl` stages.
+- **Testing & Benchmarks**:
+  - **Mermaid round-trip**: ingest `.mmd` via `$mermaid`, compile to `$pl`, execute, and re-export `.mmd`/`.svg` verifying node/edge isomorphism.
+  - **`$ppl` negative tests**: assert `FPE-E009`, `FPE-E010`/`E6004`, and `FPE-E011`/`E6005` fail at compile/registration time.
+  - **Benchmarks**: measure RCU `$switch_group` variant-swap latency (`ns`), `++>>` / `>>++` fork-join dispatch overhead, and Sugiyama layout time on 1,000-node graphs.
+- **Cross-links**: [`std-dl-library.md`](../ml-dl/std-dl-library.md), [`std-ml-eval-pipelines-datasets-library.md`](../ml-dl/std-ml-eval-pipelines-datasets-library.md), [`std-hooks-library.md`](../core/std-hooks-library.md).
+

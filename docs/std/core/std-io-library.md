@@ -445,3 +445,67 @@ $fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result<u64, IoErro
     ret ring.wait_completion();
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: ERROR CODES, SAFETY, PLATFORM NOTES & PARITY (`$std::io`)
+
+## 1. Missing `Seeker` & `BufferedRandom` Signatures
+
+```vetra
+$interface: Seeker {
+    $fn:"seek"(i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result<u64, IoError>;
+    $fn:"stream_position"() -> Result<u64, IoError>;
+}
+
+$class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
+    $fn:"with_capacity"(u64 cap_bytes, RW inner) -> BufferedRandom[RW];
+    $fn:"read"(&mut self, &mut $buf[u8] dst) -> Result<u64, IoError>;
+    $fn:"write"(&mut self, &$buf[u8] src) -> Result<u64, IoError>;
+    $fn:"seek"(&mut self, i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result<u64, IoError>;
+    $fn:"flush"(&mut self) -> Result<void, IoError>;
+}
+```
+
+## 2. Edge Cases & Buffering Contracts
+
+- **`EINTR` handling**: `read_exact`, `write_all`, `flush`, and `BufReader.fill_buf` automatically retry on `EINTR` (interrupted system call). Raw `Reader.read` / `Writer.write` may return short counts or `Err(EINTR)`.
+- **`BufWriter.$drop` flush**: dropping a `BufWriter` flushes buffered bytes to `inner` automatically, but silently discards any flush error; callers requiring guaranteed error detection MUST call `writer.flush()?` before drop.
+- **`Stdin` / `Stdout` tie**: when `stdin.tied_to_stdout == true`, reading from `stdin` flushes `stdout` before blocking on `fd 0`, preventing prompt-lost deadlocks.
+- **`MmapRegion` bounds**: accessing a memory-mapped file truncated externally triggers a `SIGBUS` trap caught by Vetra's alt-stack signal bridge and translated to `ERR_IO_009`.
+- **`read_password` security**: disables TTY `ECHO` via `termios` (POSIX) / `SetConsoleMode` (Windows), restores terminal flags in `$defer` even on `SIGINT`, and zeroes `$tier1_secure_sram` on `$drop`.
+
+## 3. Error Codes (`ERR_IO_001`–`ERR_IO_012`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_IO_001` | `EOF_UNEXPECTED` | `read_exact` reached EOF before `length` bytes were read |
+| `ERR_IO_002` | `BROKEN_PIPE` | Write attempted on pipe/socket with closed read end (`EPIPE`) |
+| `ERR_IO_003` | `WOULD_BLOCK` | Non-blocking descriptor has no data/space ready (`EAGAIN` / `EWOULDBLOCK`) |
+| `ERR_IO_004` | `INTERRUPTED` | Raw I/O interrupted by signal (`EINTR`) |
+| `ERR_IO_005` | `INVALID_INPUT_OR_FMT` | Malformed `printf`/`scanf` format or invalid `SeekWhence` offset |
+| `ERR_IO_006` | `STREAM_CLOSED` | Read/write/seek attempted after `close()` |
+| `ERR_IO_007` | `NOT_SEEKABLE` | `seek()` / `tell()` called on pipe, TTY, or socket (`ESPIPE`) |
+| `ERR_IO_008` | `ENCODING_DECODE_ERROR` | `TextIOWrapper` encountered invalid byte sequence under `"strict"` policy |
+| `ERR_IO_009` | `MMAP_SIGBUS_TRUNCATED` | `MmapRegion` faulted due to externally truncated backing file |
+| `ERR_IO_010` | `SELECTOR_FD_INVALID` | `DefaultSelector.register` given closed or duplicate file descriptor |
+| `ERR_IO_011` | `ASYNC_RING_FULL` | `AsyncIoRing` submission queue full (backpressure) |
+| `ERR_IO_012` | `TTY_UNAVAILABLE` | `read_password` / `terminal_size` called on non-TTY without fallback |
+
+## 4. Thread-Safety, Platform Notes & Parity
+
+- **Thread-safety**: global `stdin`, `stdout`, and `stderr` are `Send + Sync` (internally locked per call; acquire `stdout.lock()` for multi-line atomic output). `BufReader`, `BufWriter`, `BytesIO`, `StringIO`, and `AsyncIoRing` are `Send` only.
+- **Platform notes**: `AsyncIoRing` binds to `io_uring` (Linux >= 5.10), `IOCP` (Windows), and `kqueue` (macOS/BSD). `Stdout` defaults to `LineBuffered` on a TTY and `BlockBuffered` (64 KiB) when piped/redirected.
+
+| Feature | C | C++23 | Python | Rust | Java | Vetra (`$std::io`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Console I/O | `printf` / `scanf` | `std::print` / `cin` | `print` / `input` | `println!` / `stdin` | `System.out` / `Scanner` | `print`, `printf`, `scanf`, `input` |
+| Buffered stream | `FILE*` (`setvbuf`) | `streambuf` | `BufferedReader`/`Writer` | `BufReader`/`BufWriter` | `BufferedInputStream` | `BufReader`, `BufWriter`, `BufferMode` |
+| In-memory stream | `fmemopen` | `stringstream` | `BytesIO`, `StringIO` | `Cursor<Vec<u8>>` | `ByteArrayOutputStream` | `BytesIO`, `StringIO` |
+| Memory-mapped I/O | `mmap` | Boost `mapped_file` | `mmap.mmap` | `memmap2` | `MappedByteBuffer` | `MmapRegion` |
+| Event selector | `epoll`/`kqueue` | Boost.Asio | `selectors.DefaultSelector` | `mio` | `Selector` | `DefaultSelector`, `AsyncIoRing` |
+
+## 5. Test & Benchmark Guidance
+
+- **Short-read/EINTR fault injection**: wrap `BytesIO` in a mock `Reader` returning 1–3 bytes per `read()` + sporadic `EINTR` and verify `BufReader.read_until` and `read_exact` reassemble payloads identically.
+- **Throughput benchmark**: measure `BufWriter` (64 KiB) vs unbuffered `Writer` on 10⁶ small writes, and `AsyncIoRing` `sq_poll_enabled=true` IOPS.

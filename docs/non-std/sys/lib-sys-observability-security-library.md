@@ -248,3 +248,77 @@ $fn:"handle_runtime_fault"(string error_msg, string actor_id) -> void {
     }
 }
 ```
+
+---
+
+# 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::sec`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SysSecError {
+    ErrCertExpired,
+    ErrCertChainUntrusted(string),
+    ErrCertHostnameMismatch(string),
+    ErrCaRenewalFailed(string),
+    ErrAuditLedgerWriteFailed,
+    ErrTelemetryDropOverflow,
+    ErrQuarantineFailed(string)
+}
+
+$fn:"sys_sec_error_message"(SysSecError err) -> string;
+```
+
+**Edge cases**:
+- `FaultTriageGatekeeper.can_auto_remediate` returns `true` **only** for `FaultCategory.UserFixableInput` and `FaultCategory.SystemTransientError`; `SecurityIntegrityViolation` and `SandboxEscapeAttempt` are non-bypassable and always transition `security_fault_triage_fsm` through `$state_sec_security_escalated` -> `$state_sec_audited_sealed` -> `$state_sec_sandbox_quarantined`.
+- `PkiClient.verify_peer_certificate` validates X.509 `notBefore`/`notAfter`, SAN/CN matching, and OCSP/CRL revocation before returning `Ok(true)`.
+- `MetricsCollector` and `StructuredLogger` write to lock-free per-core ring buffers so logging inside hot paths never blocks on disk or network I/O.
+
+---
+
+# 9. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `MetricsCollector` | yes | yes (lock-free atomic counters/histograms) | Process-global metric registry | `O(1)` counter/gauge/histogram |
+| `DistributedTracer` | yes | yes (lock-free span ring) | Owns active span exporter | `O(1)` start/end span |
+| `StructuredLogger` | yes | yes (per-thread MPSC ring) | Owns JSON log buffer | `O(L)` format (`L` fields) |
+| `PkiClient` | yes | yes | Owns root CA & Step-CA client | `O(C)` chain verify (`C` certs) |
+| `FaultTriageGatekeeper` | yes | yes | Owns append-only audit ledger handle | `O(1)` triage + Ed25519 seal |
+
+---
+
+# 10. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Prometheus + OTel | `opentelemetry-cpp` | `opentelemetry-sdk` | `tracing` + `metrics` | Micrometer + OTel | `MetricsCollector`, `DistributedTracer` |
+| Structured Logging | `spdlog` | `structlog` | `tracing-subscriber` | Log4j2 / SLF4J | `StructuredLogger` |
+| mTLS / Step-CA PKI | OpenSSL `X509_verify_cert` | `cryptography.x509` | `rustls-webpki` | `PKIXCertPathValidator` | `PkiClient` |
+
+---
+
+# 11. PERFORMANCE & PLATFORM NOTES
+
+- **Logarithmic Histograms**: `MetricsCollector.record_histogram` uses HDR-style power-of-two sub-bucket indexing with atomic `u64` increments (`< 15 ns` per sample, zero heap allocation).
+- **Audit Seal**: `SecurityFaultRecord.cryptographic_seal` is a 64-byte Ed25519 signature chained over the previous ledger entry hash to prevent silent log truncation.
+
+---
+
+# 12. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) `SandboxEscapeAttempt` non-bypassable escalation & `can_auto_remediate == false`, (2) expired/wrong-SAN X.509 rejection, (3) concurrent `MetricsCollector` increments across 16 `$routine`s.
+- Benchmark `StructuredLogger.log` throughput (events/s) and `MetricsCollector.record_histogram` p99 latency (ns).
+
+---
+
+# 13. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { SysSecError };
+    $fn: { sys_sec_error_message }
+}
+```

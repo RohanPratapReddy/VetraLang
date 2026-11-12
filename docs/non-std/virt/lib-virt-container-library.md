@@ -289,3 +289,74 @@ $fn: launch_isolated_rootfs() -> $bool {
     $return ns.unshare_namespaces(mask);
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases (`$lib::virt::container`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: ContainerError {
+    ErrUnshareFailed($i32),     // sys_unshare / clone3 OS errno
+    ErrUserMapDenied,           // /proc/<pid>/uid_map write rejected (setgroups not "deny"?)
+    ErrOverlayMountFailed($str),
+    ErrPivotRootFailed($str),
+    ErrRootfsNotFound($str),
+    ErrContainerAlreadyRunning,
+    ErrVethSetupFailed($str)
+}
+
+$fn: container_error_message(err: ContainerError) -> $str;
+````
+
+**Edge cases**:
+- Rootless `CLONE_NEWUSER`: Before writing `/proc/<pid>/gid_map` as an unprivileged user, the kernel requires writing `"deny"` to `/proc/<pid>/setgroups`; `configure_user_mappings` handles this automatically.
+- `pivot_rootfs(new_root, put_old)` requires `new_root` to be a mount point (bind-mount onto itself if needed) and `put_old` to be a subdirectory of `new_root`, then detaches `put_old` with `umount2(..., MNT_DETACH)`.
+- Container PID 1 must reap orphaned zombie grandchildren (`waitpid(-1, WNOHANG)`) and forward `SIGTERM` to child process groups.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `NamespaceController` | yes | no | Stateless syscall wrapper | `O(1)` unshare; `O(M)` uid/gid maps |
+| `OverlayFsMount` | yes | no | Owns overlay mount lifecycle (`Drop` unmounts) | `O(1)` mount/unmount |
+| `ContainerInstance` | yes | no | Owns container PID & config | `O(1)` spawn/terminate |
+
+---
+
+## 9. Equivalent Features in Other Standard Libraries
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Linux Namespaces + `pivot_root` | `libcontainer` / `runc` | `os.unshare` (3.12+) | `youki` / `nix::sched` | none | `NamespaceController`, `ContainerInstance` |
+| OverlayFS mount | `mount(2)` | `ctypes` | `nix::mount` | none | `OverlayFsMount` |
+
+---
+
+## 10. Performance & Platform Notes
+
+- **Linux Only**: Kernel namespaces, `pivot_root`, and `OverlayFS` require Linux; `OverlayFsMount` uses `metacopy=on,index=off` when supported for fast copy-up.
+- **Rootless Networking**: Pair `VethPair` with `slirp4netns` or `passt` when `CAP_NET_ADMIN` is only available inside the user namespace.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+- Mandatory test matrix: (1) rootless `CLONE_NEWUSER` + `uid_map` + `setgroups=deny`, (2) `OverlayFsMount` copy-up & lowerdir immutability, (3) `pivot_rootfs` isolation verifying host `/` is unreachable, (4) `SIGTERM` -> `SIGKILL` reap.
+- Benchmark container cold-start spawn-to-exit time (ms).
+
+---
+
+## 12. Addendum Export Declarations (`$export`)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export: {
+    $enum: { ContainerError };
+    $fn: { container_error_message }
+}
+````

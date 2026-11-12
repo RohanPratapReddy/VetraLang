@@ -128,3 +128,50 @@ $stmac: $TpuSocBootstrapFSM {
 }
 ```
 
+---
+
+# 5. REFERENCE SUPPLEMENT: TPU & SOC ACCELERATOR CONTRACTS, DMA ALIGNMENT, EDGE CASES & VERIFICATION
+
+## 1. Accelerator Target Contract
+
+| Target | Compute Unit | Memory Hierarchy | Alignment / Tile Mandate |
+| :--- | :--- | :--- | :--- |
+| Google TPU (`v4`/`v5e`/`v5p`) | 128x128 / 256x256 MXU + VPU | HBM <-> VMEM <-> CMEM + Optical ICI | 128-element lane alignment; async DMA descriptors |
+| Apple Silicon (`M1`–`M4`) | AMX Coprocessor + ANE | Unified LPDDR5X / SLC | 64-byte cache-line & 16x16 BF16/FP16 tile alignment |
+| Qualcomm Snapdragon (`V66`–`V75`) | Hexagon HVX 1024-bit + NPU | VTCM <-> DDR5 | 128-byte (1024-bit) vector alignment (`vmem(...)`) |
+
+## 2. Edge Cases & Failure Modes
+
+1. **Unaligned HVX / MXU DMA**: Attempting a 1024-bit `vmem` load on a non-128-byte aligned pointer triggers a hardware alignment fault; compiler inserts prologue peel loops or enforces `align(128)`.
+2. **Apple AMX privilege / OS version**: Undocumented AMX instructions require macOS `pthread_jit_write_protect_np` / Accelerate parity fallback on restricted sandboxes.
+3. **TPU HBM capacity overflow**: Large activations exceeding per-chip HBM are automatically paged to host `$vmem.$tier2_dram` via async ICI/PCIe DMA descriptors.
+
+## 3. Pure-Vetra SoC Target Selection Example
+
+```vetra
+$fn:"select_soc_coprocessor"(bool has_tpu, bool has_amx, bool has_hvx) -> str {
+    if (has_tpu) { ret "tpu_mxu"; }
+    if (has_amx) { ret "apple_amx_ane"; }
+    if (has_hvx) { ret "hexagon_hvx_1024"; }
+    ret "cpu_neon_fallback";
+}
+```
+
+## 4. Performance, Platform & Test Guidance
+
+- **Performance notes**: Double-buffer VTCM/VMEM/SLC scratchpads so DMA fills overlap 100% with systolic `bfmopa`/`vmpy`/MXU compute.
+- **Test & verification**: Verify tile boundary padding (non-multiple-of-16/128 dimensions) and numerical accuracy (`BF16` -> `FP32` accumulation) against host CPU `$test` suites.
+
+## 4.1 Hyper-Async vs. Minimal TPU & SoC Synchronous Gates
+
+Only required, necessary, and important Vetra-internal and TPU/SoC backend-necessary primitives execute synchronously; everything else executes asynchronously via DMA descriptors and completion `$intr` interrupts:
+
+| Execution Mode | TPU / Apple Silicon / Hexagon Operations |
+| :--- | :--- |
+| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | HBM/MXU/VTCM DMA descriptor validation & 128-byte alignment fence, Ring-0 `__pipeline__` slot commit, `dsb sy` MMIO barrier, and fatal ECC/alignment trap handling |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Optical ICI Ring-AllReduce DMA, TPU MXU/VPU systolic execution, Apple ANE/AMX & Hexagon HVX batch dispatch, `$vmem` tier paging, and completion `$intr` callbacks |
+
+## 5. Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md)
+
+

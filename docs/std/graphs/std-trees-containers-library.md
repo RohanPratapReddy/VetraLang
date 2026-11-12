@@ -601,3 +601,74 @@ $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
 }
 ```
 
+---
+
+# 12. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 12.1 Cross-Language Parity Map
+
+| Capability | C / C++ (STL / Abseil / Boost.Intrusive) | Python (`sortedcontainers` / `bisect` / `heapq`) | Rust (`BTreeMap` / `rstar` / `rs_merkle`) | Java (`TreeMap` / `PriorityQueue`) | Vetra `$std::tree::*` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Balanced & order-stat BSTs | `std::map` (RB), `__gnu_pbds::tree` | `SortedDict`, `SortedList` | `BTreeMap` | `TreeMap`, `TreeSet` | `AVLTree`, `RedBlackTree`, `SplayTree`, `Treap`, `OrderStatisticTree` |
+| Cache-conscious B-Trees & succinct | `absl::btree_map`, `sdsl::wt_huff` | custom | `BTreeMap` | custom | `BTree`, `BPlusTree`, `BStarTree`, `VanEmdeBoasTree`, `WaveletTree`, `WaveletMatrix` |
+| Tries & Suffix trees | `marisa-trie`, `sdsl::cst_sct3` | `pygtrie` | `radix_trie`, `suffix` | `PatriciaTrie` | `PrefixTrie`, `CompressedRadixTree`, `SuffixTree` (Ukkonen), `SuffixArrayLcpTree` (SA-IS) |
+| Heaps & priority queues | `std::priority_queue`, `boost::heap::fibonacci_heap` | `heapq` | `BinaryHeap` | `PriorityQueue` | `DAryHeap`, `FibonacciHeap`, `PairingHeap`, `MinMaxHeap`, `RadixHeap` |
+| Range & dynamic trees | custom | custom | custom | custom | `SegmentTreeBeats`, `PersistentSegmentTree`, `FenwickTree1D/2D`, `LinkCutTree`, `HeavyLightDecomposition` |
+| Spatial & cryptographic | `boost::geometry::rtree`, `CGAL` | `scipy.spatial.KDTree`, `rtree` | `rstar`, `kiddo`, `rs_merkle` | `KDTree` | `BallTree`, `VPTree`, `RStarTree`, `BvhTree`, `MerkleTree`, `SparseMerkleTree`, `VerkleTree` |
+
+## 12.2 Tree Family Contract Matrix
+
+| Container | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `AVLTree` / `RedBlackTree` / `OrderStatisticTree` | `O(log N)` insert/remove/select/rank | Owns balanced nodes in `$tier2_dram` | Concurrent `&self` reads; `&mut self` exclusive | `TreeBalanceViolation` |
+| `BPlusTree` (`order_m = 128`) | `O(log_B N)` lookup; `O(log_B N + k)` range scan | Cache-line packed leaf pages; bridges `SimdBPlusPageIndex` | Concurrent reads safe | — |
+| `WaveletTree` / `WaveletMatrix` | `O(N log sigma)` build; `O(log sigma)` rank/select/quantile | `O(N log sigma)` bits (succinct) | Immutable after `build`; concurrent reads safe | — |
+| `SuffixTree` / `SuffixArrayLcpTree` | `O(N)` Ukkonen / SA-IS build; `O(\|P\|)` query | `O(N)` contiguous `$arr[u32]` | Immutable after `build`; concurrent reads safe | — |
+| `FibonacciHeap` / `RadixHeap` | `O(1)` amortized insert/meld/decrease-key; `O(log N)` pop | Owns handle-indexed nodes | Exclusive `&mut self` | `HeapUnderflowError` |
+| `PersistentSegmentTree` | `O(log N)` per version update/query | Path-copied nodes (`O(Q log N)`) | Old versions immutable; `update_version` `&mut self` | — |
+| `LinkCutTree` | `O(log N)` amortized `link`/`cut`/`path_aggregate` | Splay-forest nodes | Exclusive `&mut self` (even queries splay) | `CycleDetectedError`, `EdgeNotFound` |
+| `MerkleTree::verify_proof` | `O(log N)` hashes | Pure verification over `&MerkleInclusionProof` | Pure; thread-safe | `MerkleProofVerificationError` |
+| `DisjointSetForest` | `O(alpha(N))` amortized `find`/`union_sets` | Flat parent/rank arrays in `$tier0_cache`/`$tier2_dram` | Exclusive `&mut self` (`find` path-compresses) | `DisjointSetOutOfBounds` |
+
+## 12.3 Edge Cases & Invariants
+
+1. **`RadixHeap` monotonicity**: `RadixHeap::push(key, val)` requires `key >= last_popped_key`; pushing a smaller key violates the monotone bucket invariant and fails—use `DAryHeap` or `FibonacciHeap` for non-monotone priorities.
+2. **`LinkCutTree::link(u, v)` cycle guard**: linking two vertices already in the same tree returns `Err(CycleDetectedError)`; always check `connected(u, v)` or handle the `Result`.
+3. **`LinkCutTree` `&mut self` on queries**: `connected`, `lca_rooted`, and `path_aggregate` take `&mut self` because Sleator–Tarjan `access()` restructures preferred splay paths.
+4. **`DisjointSetForest` vs `RollbackDisjointSet`**: `DisjointSetForest` uses path compression (`O(alpha(N))`), which is incompatible with `O(1)` undo; use `RollbackDisjointSet` (union-by-rank without path compression, `O(log N)`) when `snapshot()`/`rollback_to()` is needed.
+5. **`MerkleTree` empty leaf list & odd leaf count**: building a `MerkleTree` with `0` leaves or verifying a tampered `sibling_path` returns `Err(MerkleProofVerificationError)`; odd-sized layers duplicate or promote the trailing node deterministically per spec.
+6. **`ImplicitTreap::reverse_range(l, r)`**: lazy reversal tags are pushed down on `split_at` and element access; `l >= r` is a no-op.
+
+## 12.4 Worked Example — `PersistentSegmentTree` + `MerkleTree` + `DisjointSetForest`
+
+```vetra
+$import: { $std::tree::range; $std::tree::immutable; }
+
+$fn: persistent_and_crypto_tree_demo() -> Result[void, MerkleProofVerificationError] {
+    # 1. Persistent Segment Tree: k-th smallest in subarray [1, 4)
+    $var: u32 kth <- PersistentSegmentTree[u32]::kth_smallest_in_subarray(&[40u32, 10u32, 30u32, 20u32, 50u32], 1u64, 4u64, 1u64);
+    assert_eq(kth, 20u32);
+
+    # 2. MerkleTree SHA-256 inclusion proof
+    $var: $list[$buf[u8]] leaves <- [b"tx0", b"tx1", b"tx2", b"tx3"];
+    $var: MerkleTree mt <- MerkleTree::build_sha256(&leaves);
+    $var: MerkleInclusionProof proof <- mt.generate_proof(2u64);
+    MerkleTree::verify_proof(&b"tx2", &proof)?;
+
+    # 3. Disjoint-Set Forest
+    $var: DisjointSetForest dsu <- DisjointSetForest::with_size(4u64);
+    dsu.union_sets(0u64, 1u64).unwrap();
+    assert_eq(dsu.num_components(), 3u64);
+    ret Ok(());
+}
+```
+
+## 12.5 Performance, Platform & Test Guidance
+
+- **Cache-Line & HugePage Placement**: `BPlusTree` (`order_m = 128`) aligns internal nodes to 64B cache lines; `DisjointSetForest` and `FenwickTree1D` pin hot prefix arrays in `$vmem.$tier0_cache` when sizes fit.
+- **Testing & Benchmarks**:
+  - **BST invariant checks**: run `AVLTree::verify_avl_invariant()` and `OrderStatisticTree::select_kth`/`rank_of` randomized fuzzing against a sorted reference list.
+  - **Dynamic forest stress test**: fuzz `LinkCutTree` `link`/`cut`/`path_aggregate` against naive DFS on small trees (`N <= 50`).
+  - **Benchmarks**: measure `BPlusTree::range_scan` vs `AVLTree`, `WaveletTree::range_quantile` latency, and `MerkleTree::build_blake3` throughput (`MB/s`).
+- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md), [`database-engine.md`](../../engines/database-engine.md).
+

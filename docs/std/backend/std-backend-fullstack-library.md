@@ -187,3 +187,113 @@ $export: {
     stream_ppr_shell_and_holes_pipeline
 };
 ```
+
+---
+
+# 5. TYPED ERROR MODEL, STREAMING SSR & EDGE CASES (`$std::backend::fullstack`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: FullstackError {
+    ErrRouteConflict(string),   # Ambiguous dynamic/catch-all segments at same specificity
+    ErrInvalidActionId,         # Unknown or tampered $@ServerAction cryptographic ID
+    ErrCsrfOriginMismatch,      # Origin/Host header mismatch on ServerAction POST
+    ErrSuspenseTimeout(u32),    # Streaming Suspense boundary exceeded render deadline
+    ErrIsrRevalidationFailed(string),
+    ErrAssetOptimizeFailed(string),
+    ErrDraftModeUnauthorized
+}
+
+$struct: MetadataHead {
+    string title;
+    Option<string> description;
+    Option<string> canonical_url;
+    $map<string, string> open_graph_tags;
+}
+
+$class: "StaticSiteGenerator" {
+    $fn:"build_all_static_routes"(AppRouter &router, string out_dir) -> Result<u32, FullstackError>;
+    $fn:"render_metadata_head"(MetadataHead &meta) -> string;
+}
+
+$fn:"fullstack_error_message"(FullstackError err) -> string;
+```
+
+**Edge cases**:
+- Route specificity precedence in `AppRouter.resolve_request`: `Static` > `Dynamic` (`[id]`) > `CatchAll` (`[...slug]`) > `OptionalCatchAll` (`[[...slug]]`); two sibling `[a]` and `[b]` dynamic folders under the same parent fail `scan_app_directory` with `ErrRouteConflict`.
+- `RouteGroup` (`(marketing)`) affects layout nesting (`layout_chain`) without appearing in `url_pattern`.
+- `ServerActionRegistry.dispatch` rejects requests where `Origin` does not match `Host` (or `X-Forwarded-Host` when trusted) with `403` / `ErrCsrfOriginMismatch`.
+- `PartialPrerenderPpr` flushes the static edge shell immediately (`TTFB < 10 ms`) and streams `<template>` + inline `<script>` swap chunks for each `stream_suspense_boundary` slot as async futures complete.
+
+---
+
+# 6. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `AppRouter` | yes | yes (immutable radix tree) | Owns compiled route table | `O(L)` URL segment match (`L` segments) |
+| `RscFlightStream` | yes | no (per-request stream) | Owns serialized Flight chunks | `O(N)` nodes streamed |
+| `ServerActionRegistry` | yes | yes (immutable hash map) | Owns action ID -> handler table | `O(1)` dispatch |
+| `EdgeMiddleware` | yes | yes | Shared across edge workers | `O(M)` matcher evaluation |
+| `WebAssetOptimizer` | yes | yes (content-addressed cache) | Owns encoded AVIF/WebP/WOFF2 cache | `O(P)` pixels on cache miss; `O(1)` hit |
+
+---
+
+# 7. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| File-system App Router | none | Next-like custom / Django URLs | Leptos / Dioxus / Axum | Spring MVC | `AppRouter` |
+| RSC / Streaming SSR | none | none | Leptos / Dioxus SSR | JTE / Thymeleaf | `RscFlightStream`, `stream_ppr_shell_and_holes_pipeline` |
+| Server Actions RPC | none | HTMX / FastHTML | Leptos `#[server]` | Vaadin / HTMX | `$@ServerAction`, `ServerActionRegistry` |
+| ISR / PPR cache | Varnish VCL | custom cache | custom | Spring Cache | `fullstack_isr_ppr_fsm`, `RevalidateTag` |
+
+---
+
+# 8. PERFORMANCE & PLATFORM NOTES
+
+- **Edge vs. Node/Native**: `EdgeRuntime` routes compile to lightweight `$micro_routine` handlers with zero filesystem access; `StaticSsg` and `IncrementalIsr` share an atomic lock-free cache tier (`$vmem.$tier2_dram` + disk).
+- **Compression**: Always pair `RscFlightStream` with `Brotli` or `Gzip` streaming compression in [`$std::backend::middleware`](std-backend-library.md) and set `X-Accel-Buffering: no` when behind reverse proxies so Suspense chunks flush immediately.
+
+---
+
+# 9. TESTING & BENCHMARK GUIDANCE
+
+- Test `AppRouter` specificity, `(routeGroups)`, `@parallelSlots`, and `(.)intercept` resolution against a fixture directory tree.
+- Verify `fullstack_isr_ppr_fsm` transitions: cache hit -> TTL expiry -> background stale-while-revalidate -> atomic swap -> `RevalidateTag.purge()`.
+- Benchmark TTFB (ms) for `PartialPrerenderPpr` static shell vs. full `DynamicSsr` and RSC Flight payload size (KiB).
+
+---
+
+# 10. PRACTICAL EXAMPLE: PPR ROUTE WITH SERVER ACTION & REVALIDATION
+
+```vetra
+at $env:$path::$default <- "std.backend.fullstack" get {
+    "AppRouter", "RscFlightStream", "RevalidateTag", "ServerRequestContext"
+}
+
+$fn:"render_dashboard_page"(ServerRequestContext ctx) -> HttpResponse {
+    $var: RscFlightStream flight <- RscFlightStream::new();
+    $if (ctx.is_draft_mode()) {
+        flight.push_client_island("DraftBanner", "{}");
+    }
+    flight.push_client_island("MetricsChart", "{\"range\":\"7d\"}");
+    ret flight.to_http_response();
+}
+```
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { FullstackError };
+    $struct: { MetadataHead };
+    $obj: { StaticSiteGenerator };
+    $fn: { fullstack_error_message }
+}
+```

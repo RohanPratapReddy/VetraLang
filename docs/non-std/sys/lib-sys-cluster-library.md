@@ -265,3 +265,75 @@ $fn:"route_user_to_shard"(string user_id) -> string {
     ret ring.lookup_node(user_id).unwrap();
 }
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::cluster`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ClusterError {
+    ErrAddressBandExhausted(u32), # node_type_id exhausted stride capacity
+    ErrDuplicateScopeId(string),
+    ErrUnknownParentScope(string),
+    ErrRouteDeniedByScope(string, string),
+    ErrRingEmpty,
+    ErrLeaseExpired(string),
+    ErrDiscoveryQuorumLost
+}
+
+$fn:"cluster_error_message"(ClusterError err) -> string;
+```
+
+**Edge cases**:
+- `ConsistentHashRing.lookup_n_replicas(key, n)` skips duplicate virtual nodes belonging to the *same* `physical_node_id` so the `n` returned replicas are always `n` distinct physical nodes (or `min(n, physical_node_count)`).
+- `ScopeGraph.is_route_permitted` enforces isolation: `GlobalIsolated` and `ClusterIsolated` scopes deny cross-scope routing even to `Neutral` or sibling `Cluster` nodes unless an explicit parent-child hierarchy permits it.
+- `ServiceDiscoveryClient.renew_lease` must be called at `<= lease_ttl_ms / 3` to tolerate transient gossip/Raft leader election pauses without triggering `$state_cluster_node_evicted`.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `OverlayAddressPlan` | yes | yes (mutex-guarded bitmap) | Owns allocated IP bands | `O(1)` allocate/release |
+| `ScopeGraph` | yes | yes (RwLock graph) | Owns scope & instance maps | `O(H)` hierarchy check (`H` depth) |
+| `ConsistentHashRing` | yes | yes (immutable sorted ring + RwLock) | Owns sorted `VirtualNode` ring | `O(log(N * V))` lookup (`N` nodes, `V` vnodes) |
+| `ServiceDiscoveryClient` | yes | yes | Owns Raft/gossip RPC client | Network RTT |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Ketama Consistent Hash | `libketama` | `uhashring` | `consistent-hash` | Guava `consistentHash` | `ConsistentHashRing` |
+| Service Discovery + Lease | `etcd-cpp` / Consul | `python-etcd3` | `etcd-client` | Curator / Consul | `ServiceDiscoveryClient` |
+| Scope Topology Graph | custom | `networkx` | `petgraph` | JGraphT | `ScopeGraph` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Virtual Nodes**: `vnodes_per_host = 160..256` balances key distribution (`std_dev < 5%`) while keeping `ConsistentHashRing` binary search (`O(log(N * V))`) under `~150 ns` for 100 nodes in L2 cache.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) `lookup_n_replicas` distinct-node guarantee, (2) `GlobalIsolated` / `ClusterIsolated` cross-route denial, (3) `OverlayAddressPlan` exhaustion + release reuse, (4) `cluster_node_membership_fsm` heartbeat expiry -> eviction.
+- Benchmark `ConsistentHashRing.lookup_node` latency (ns) at `10`, `100`, and `1_000` physical nodes.
+
+---
+
+# 14. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { ClusterError };
+    $fn: { cluster_error_message }
+}
+```

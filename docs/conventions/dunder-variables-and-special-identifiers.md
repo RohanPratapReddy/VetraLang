@@ -390,3 +390,64 @@ $main {
     $var: bool leaked <- acc.verify_salt_$();
 }
 ```
+
+
+---
+
+# 8. SUPPLEMENTAL REFERENCE: CROSS-LANGUAGE COMPARISON, EDGE CASES & TESTING
+
+## 1. Cross-Language Special Identifier & Dunder Comparison
+
+| Concept | Vetra | C (C23) | C++ (C++20/23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Entry point | `$main { ... }` | `int main(...)` | `int main(...)` | `if __name__ == "__main__":` | `fn main()` | `public static void main` |
+| Source file / line | `$file`, `$line` | `__FILE__`, `__LINE__` | `std::source_location` / `__FILE__` | `__file__`, `inspect` | `file!()`, `line!()` | `StackWalker` / stack trace |
+| Constructor / destructor | `$init`, `$drop` | manual | `T()`, `~T()` | `__init__`, `__del__` | `new()`, `Drop::drop` | `T()`, `AutoCloseable` |
+| Class private / non-inheritable | `$_member`, `member_$`, `$_member_$` | `static` (file) | `private:` | `_x`, `__x` (name-mangled) | private by default (`pub`) | `private` |
+| Reserved `__xxx__` scope | Phase-0 engine-only (closed registry) | Reserved to implementation (UB if user-defined) | Reserved to implementation (UB) | User-extensible protocol dunders | None | None |
+| Raw identifier escape | `r#ident` (strips `r#` at FFI/ABI) | None | None | None | `r#ident` | None |
+
+### Phase-0 `__xxx__` Precedence Across Package & Modules (`DUND-MOD-001` / `GAP-CONV-07`)
+
+1. **Package-Root-Only Global Singletons**:
+   - Process-wide memory, security, and runtime fabric dunders — `__vmem_*__`, `__stackpointer__`, `__vetragot__`, `__addr_trans_table__`, `__addr_ref_table__`, `__tc_rings__`, `__vm_tierup__`, `__dbg_ttd__`, and `__wube_*__` — are **only permitted in the package root entry file** (`src/main.vtra` or `src/lib.vtra`).
+   - Declaring or mutating any global singleton dunder in a non-root submodule raises a Phase-0 compile error (`E0804` `E_DUNDER_DUPLICATE_OR_ALIAS`).
+2. **Module-Local Compiler Directives**:
+   - Translation-unit optimization dunders (`__comp_opt__`, `__comp_isa__`, `__comp_pass_schedule__`, `__par_dep__`, `__dep_delta__`) MAY be declared in any `.vtra` module and apply **strictly to that module**, overriding the package-root default without affecting sibling or dependent modules.
+3. **Same-Scope Duplicate Ban**: Declaring the same `__xxx__` token more than once in the same file/scope raises `E0804`.
+
+### Raw Identifier Syntax (`r#ident`) (`DUND-RAW-002` / `GAP-CONV-07`)
+
+1. **Purpose & Lexing**: `r#<ident>` escapes a Vetra keyword (e.g., `r#type`, `r#match`, `r#in`, `r#async`) so it can be used as a `$struct` field name, `$fn` parameter, or `$extern: "C"` FFI symbol. The `r#` prefix is stripped in ABI symbol names and serialization keys (`r#type` -> `"type"`).
+2. **Forbidden Forms**:
+   - `r#self`, `r#Self`, `r#super`, and `r#_` are rejected by the lexer (`E0001`–`E0999`).
+   - `r#` cannot prefix `$`-sigils (`r#$fn`) or bypass dunder bans (`r#__init__` still triggers `E0805`/`E0807`).
+
+```vetra
+# File: src/net/fast_path.vtra (module-local __comp_opt__ is valid; __vmem_tiers__ here would raise E0804)
+__comp_opt__ <- { $level: "O3"; $inline_budget: 512; };
+
+$struct: CEventHeader {
+    $field: r#type: uint16;      # Escapes keyword `type`; C ABI field name is `type`
+    $field: r#match: uint32;     # Escapes keyword `match`
+}
+
+$fn: "classify"(hdr: &CEventHeader) -> uint16 {
+    $return: hdr.r#type;
+}
+```
+
+## 2. Edge Cases & Registry Rules
+1. **Strict Lowercase ASCII**: Registered `__xxx__` tokens match `^__[a-z][a-z0-9_]*__$`. Uppercase letters, hyphens, or non-ASCII characters fail Phase-0 scanning (`E0805`).
+2. **Exact Byte-Width Checking**: Length is measured in UTF-8 bytes excluding the 4 wrapper underscores (`__` + `__`), checked *before* registry lookup so oversized tokens fail with `E0806` in $O(1)$ SIMD register width.
+3. **Triple-Underscore Rejection**: `___foo___` is not a valid Tier-6 dunder and is rejected by the lexer.
+4. **Anti-Dunder Composition**: On `$cls`, `$_foo` blocks inheritance (`E0809`), `foo_$` blocks external object access and copying (`E0810`), and `$_foo_$` enforces both without ever forming `__foo__`.
+
+## 3. Performance, Platform & Testing Guidance
+- **SIMD Registry Lookup**: Because `L <= 12`, `28`, or `60`, each registered dunder fits in a single `XMM` (16B), `YMM` (32B), or `ZMM` (64B) register, enabling branchless single-instruction equality checks during Phase-0 scanning on `x86_64` and `NEON`/`SVE` on `aarch64`.
+- **Testing**: Golden-test every error code `E0801`–`E0810` and `ERR_MOD_501` with `vetra check --strict-phase0 --json`, including boundary lengths `12` vs `13`, `28` vs `29`, and `60` vs `61`.
+
+## 4. Cross-Links
+- `.vtramk` Phase-0 `__mk_*__` dunders: [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)
+- Diagnostic catalog: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
+- Class visibility rules (`$_` / `_$`): [`struct,classes-and-functions.md`](struct,classes-and-functions.md)

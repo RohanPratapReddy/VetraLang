@@ -323,3 +323,74 @@ $fn: "execute_remez_aaa_approx_pipeline"(Fn[float64(float64)] f, float64 a, floa
     $ret Ok(RationalApprox::minimax_remez(f, a, b, deg));
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — INTERPOLATORS, SPECIAL FUNCTIONS, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs, `scipy.interpolate` Classes & `scipy.special` Signatures
+
+```vetra
+$struct: HypergeometricPfq {
+    $arr[float64] upper_a;
+    $arr[float64] lower_b;
+    $mtd: "eval"($self_ref, cmplx-float64 z, float64 tol <- 1e-14) -> Result[cmplx-float64, SeriesApproxError];
+}
+
+$struct: AsymptoticStirlingSeries {
+    u32 max_terms;
+    $mtd: "log_gamma_asymp"($self_ref, float64 x) -> float64;
+    $mtd: "factorial_ratio"($self_ref, u64 n, u64 k) -> float64;
+}
+
+# Core scipy.interpolate classes
+$cls: ($name <- "CubicSpline") {
+    $attr: c: Mat[float64]; $attr: x: $arr[float64];
+    $static $method: "new"(&$arr[float64] x, &$arr[float64] y, SplineBoundary bc <- SplineBoundary::NotAKnot, bool extrapolate <- true) -> Result[CubicSpline, SeriesApproxError];
+    $mtd: "eval"($self_ref, &$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64];
+    $mtd: "integrate"($self_ref, float64 a, float64 b) -> float64;
+}
+$cls: ($name <- "PchipInterpolator")   { $static $method: "new"(&$arr[float64] x, &$arr[float64] y, bool extrapolate <- true) -> PchipInterpolator; $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64]; }
+$cls: ($name <- "Akima1DInterpolator") { $static $method: "new"(&$arr[float64] x, &$arr[float64] y) -> Akima1DInterpolator; $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64]; }
+$cls: ($name <- "RegularGridInterpolator") { $static $method: "new"(&$arr[$arr[float64]] points, &Tensor[float64, 0u] values, str method <- "linear") -> RegularGridInterpolator; $mtd: "eval"($self_ref, &Mat[float64] xi) -> $arr[float64]; }
+$cls: ($name <- "RBFInterpolator")     { $static $method: "new"(&Mat[float64] y, &$arr[float64] d, RbfKernel kernel <- RbfKernel::ThinPlateSpline, float64 smoothing <- 0.0) -> RBFInterpolator; $mtd: "eval"($self_ref, &Mat[float64] x) -> $arr[float64]; }
+$cls: ($name <- "PPoly")               { $attr: c: Mat[float64]; $attr: x: $arr[float64]; $mtd: "eval"($self_ref, &$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64]; }
+
+# Key scipy.special typed signatures
+$fn:"gammainc"(float64 a, float64 x) -> float64;
+$fn:"gammaincc"(float64 a, float64 x) -> float64;
+$fn:"betainc"(float64 a, float64 b, float64 x) -> float64;
+$fn:"erfinv"(float64 y) -> float64;
+$fn:"erfcinv"(float64 y) -> float64;
+$fn:"fresnel"(float64 x) -> (float64 ssa, float64 csa);
+$fn:"hyp2f1"(float64 a, float64 b, float64 c, float64 z) -> float64;
+$fn:"hyp1f1"(float64 a, float64 b, float64 x) -> float64;
+$fn:"expit"(float64 x) -> float64;
+$fn:"logit"(float64 p) -> float64;
+$fn:"logsumexp"(&$arr[float64] a) -> float64;
+$fn:"voigt_profile"(float64 x, float64 sigma, float64 gamma) -> float64;
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour | Notes |
+| :--- | :--- | :--- |
+| `PowerSeries::invert_revert` with `c[1] == 0.0` | Returns empty `PowerSeries` / `SeriesApproxError` | Lagrange inversion requires `f'(x0) != 0` |
+| `CubicSpline` with non-strictly-increasing `x` | `Err(SeriesApproxError::PoleOnApproximationInterval)` | Knots must satisfy `x[0] < x[1] < ... < x[n-1]` |
+| `logsumexp` on empty array | Returns `-f64::INFINITY` | Uses max-shift trick to prevent overflow/underflow |
+| `expit(x)` for `x < -709` or `x > 709` | Smoothly saturates to `0.0` / `1.0` without `exp` overflow | Branch-free SIMD kernel |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `PowerSeries`, `AaaRational`, `CubicSpline`, and `BSpline` own their coefficient arrays in `$vmem.$tier0_cache` / `$tier2_dram`; all `.eval()` and `SpecialFunctions` calls are pure and `$sync`-safe.
+
+```vetra
+$test: "advmath_series_approx_and_special_smoke" {
+    $var: PowerSeries s <- ExpansionCatalog::maclaurin_sin(7u);
+    assert_true(abs(s.eval_horner(0.5) - sin(0.5)) < 1e-8);
+    assert_eq(SequenceSumEngine::sum_cubes(10u), 3025u128);
+    assert_true(abs(erfinv(erf(0.75)) - 0.75) < 1e-12);
+    assert_true(abs(logsumexp(&[0.0, 0.0]) - ln2_v) < 1e-12);
+}
+```
+

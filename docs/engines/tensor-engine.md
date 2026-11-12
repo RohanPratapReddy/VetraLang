@@ -263,9 +263,9 @@ $export: {
 
 ---
 
-# 6. ASYNCHRONOUS TENSOR CORE, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, KERNEL RATE LIMITING & GPU CATASTROPHIC FALLBACK
+# 6. HYPER-ASYNC TENSOR CORE WITH MINIMAL SYNC GATES, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, KERNEL RATE LIMITING & GPU CATASTROPHIC FALLBACK
 
-The Vetra Unified Tensor Engine ([`tensor-engine.md`](tensor-engine.md)) operates as a completely non-blocking, asynchronous mathematical acceleration fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Unified Tensor Engine ([`tensor-engine.md`](tensor-engine.md)) operates as a **Hyper-Async mathematical acceleration fabric with Minimal Internal/Backend Synchronous Gates** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary gates—shape/broadcasting/capability validation, kernel launch descriptor verification, and operand `PinGuard` acquisition—execute synchronously so hardware queues never fault on malformed descriptors or relocated slabs. **Everything else**—TensorCore/AMX/systolic execution, DirectStorage/GDS pre-staging, `$einsum` contractions, and completion wakeups—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 1. Zero-Wait Asynchronous Tensor Kernel Dispatch
 - **Non-Blocking Invocations**: All tensor operations—including matrix multiplication (`@`), Hadamard products (`@*`), Kronecker expansions (`@@`), Frobenius contractions (`*@`), zero-memory diagonal conversions (`$diagconv`), and Einstein summations (`$einsum`)—dispatch asynchronously into non-blocking hardware streams.
@@ -365,3 +365,107 @@ $stmac: AsyncTensorCoreLifecycleFSM {
     $transition: ($state_atensor_cpu_sync_fallback -> $state_atensor_idle) on "cpu_fallback_complete"
 }
 ```
+
+## 8. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Tensor Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Kernel launch descriptor & shape/capability validation | **Sync Gate (Vetra-Internal)** | Compile/dispatch shape guard | Rejects mismatched ranks, invalid strides, or bad `$vmem` capabilities before hardware submit |
+| Operand tensor `PinGuard[T]` & `__pipeline__` slot commit | **Sync Gate (Backend-Necessary)** | Atomic pin + slot CAS | Fixes physical PFNs and reserves dependency slot so GPU/MPU DMA never faults |
+| GPU TDR / MMU bus fault trap & CPU fallback switch | **Sync Gate (Backend-Necessary)** | Top-half `$intr` + fallback switch | Halts async GPU stream immediately and routes in-flight work to CPU AVX-512/AMX |
+| TensorCore / systolic array / AVX-512 kernel execution | **Async Call & Interrupt** | `$async` + `$intr_cycle` GPU IRQ | Launches kernels non-blockingly and wakes dependent fibers on completion interrupt |
+| `$spec_predict` DirectStorage/GDS operand pre-staging | **Async Background** | `$intr_cycle` + async DMA | Streams upcoming weights/activations into `$tier1_vram` ahead of kernel dispatch |
+| `$rate_limiter` token-bucket metering & OS GPU giveaway | **Async Background** | `$tc` periodic tick | Prevents VRAM/bus saturation and GUI starvation without blocking host threads |
+
+### Pure-Vetra Sync-Gate + Async-Tensor Kernel Example
+
+```vetra
+$fn:"matmul_hyper_async"($ref Tensor[float32] a, $ref Tensor[float32] b, $mut_ref Tensor[float32] out) -> Result[$handle[void], TensorError] {
+    // 1. Minimal Internal Sync Gate: validate shapes & pin physical operand slabs
+    __tensor_validate_matmul_shapes_sync__(&a, &b, &out)?;
+    PinGuard[float32] pin_out <- vmem_pin[float32](out.buffer_mut())?;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_gemm" <- $async $fn:"async_gemm_dispatch"($ref Tensor[float32] x, $ref Tensor[float32] y, PinGuard[float32] p) -> void {
+        u64 stream_slot = __tensor_submit_gemm_async__(x, y, p.ptr());
+        $intr_cycle.await_gpu_stream(stream_slot);
+    }(a, b, pin_out);
+
+    ret Ok("h_gemm");
+}
+```
+
+### Failure & Stability Invariants
+- **Zero Invalid Hardware Submissions**: No tensor kernel reaches a GPU/MPU ring without passing the synchronous descriptor & shape gate.
+- **Deterministic TDR Survival**: On GPU reset (`gpu_tdr_trip`), `AsyncTensorCoreLifecycleFSM` transitions synchronously to `$state_atensor_cpu_sync_fallback` so active models complete without crashing.
+
+---
+
+# 7. REFERENCE SUPPLEMENT: TENSOR ENGINE API CONTRACTS, BROADCASTING & SHAPE RULES, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Tensor Engine Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`TensorEngine`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| N-D tensor container | BLAS/cuBLAS raw ptrs | Eigen / xtensor / libtorch | NumPy / PyTorch | `ndarray` / `candle` / `burn` | ND4J / DJL | native `$tensor` / `$mat` / `$vec` in `$vmem` |
+| Matrix multiply | `cblas_sgemm` / `cublasGemmEx` | `torch::matmul` | `@` (`__matmul__`) | `.dot()` / `matmul` | `INDArray.mmul` | `@` / `$matmul` (compiled systolic/TensorCore fusion) |
+| Einstein summation | `cutensor` | `torch::einsum` | `np.einsum` / `torch.einsum` | `einsum` crates | manual | `$einsum` compiled via `regex-parser-engine.md` |
+| Zero-memory diagonal | strided BLAS | `Eigen::DiagonalWrapper` | `np.diag` (copy or view) | `ArrayBase::diag` | `Nd4j.diag` | `$diagconv` (0-byte virtual strided view) |
+| Mixed-precision / FP8 | `cublasLt` | `at::autocast` | `torch.amp.autocast` | `half::f16` / `bf16` | manual | `float4-2e1m`, `float8-3e4m`, `float8-4e3m`, `float16`, `bfloat16` |
+| Kernel fusion | manual CUDA | `torch.compile` (Inductor) | `torch.compile` | `burn-fusion` | ONNX Runtime | Compile-time SSA IR + `$ppl` operator fusion (zero Python overhead) |
+
+## 2. Tensor Engine API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `tensor_matmul` | `$fn:"tensor_matmul"[T]($ref Tensor[T] a, $ref Tensor[T] b) -> Result[$own Tensor[T], TensorError]` | `O(M*N*K)` | Immutable `$ref` borrows; async GPU stream | Allocates output in `$tier1_vram` (or `$tier2_dram` fallback) |
+| `tensor_einsum` | `$fn:"tensor_einsum"[T](str spec, $ref Slice[$ref Tensor[T]] ops) -> Result[$own Tensor[T], TensorError]` | Contraction-tree opt. | Immutable borrows; compile-time parsed when `$const` | Returns owned result `$tensor` |
+| `tensor_diagconv` | `$fn:"tensor_diagconv"[T]($ref Tensor[T] v, int32 offset) -> Result[DiagView[T], TensorError]` | `O(1)` metadata | Zero-allocation view | Borrows `v` lifetime; 0 bytes copied |
+| `tensor_eig` | `$fn:"tensor_eig"[T]($ref Mat[T] a) -> Result[Tuple[$own Vec[T], $own Mat[T]], TensorError]` | `O(N^3)` | Stateless workspace in `$vmem` | Returns owned eigenvalues + eigenvectors |
+| `tensor_to_tier` | `$async $fn:"tensor_to_tier"[T]($mut_ref Tensor[T] t, $VmemTier tier) -> Result[void, TensorError]` | `O(bytes)` async DMA | Exclusive `$mut_ref` | In-place logical `$vmem` address preserved |
+
+## 3. Broadcasting, Shape Invariants & Edge Cases
+
+1. **Shape mismatch (`TensorError::ShapeMismatch`)**: Non-broadcastable dimensions in `@*` or incompatible inner dimensions `(M, K) @ (K2, N)` where `K != K2` fail at compile time when shapes are static, or return `Err(TensorError::ShapeMismatch)` at runtime.
+2. **Zero-element / empty tensor**: Operations on a `[0, N]` tensor produce a valid `[0, ...]` output without launching GPU kernels or dividing by zero.
+3. **Non-contiguous / transposed views**: `$diagconv` and transposed `$mat` views preserve stride metadata; kernels either fuse strides directly or materialize once into `$tier0_cache` / `$l1_shared`.
+4. **NaN / Inf propagation & IEEE-754 parity**: FP16/BF16/FP8 TensorCore accumulations use FP32 accumulators by default (`TensorAccumMode::F32`); `NaN` payloads propagate deterministically across CPU fallback and GPU kernels.
+5. **GPU TDR / VRAM exhaustion**: On `gpu_tdr_trip` or OOM, `AsyncTensorCoreLifecycleFSM` transitions to `$state_atensor_cpu_sync_fallback` and completes the op on AVX-512/AMX without crashing.
+
+## 4. Pure-Vetra Worked Example: Fused Attention Score With `$diagconv` Mask
+
+```vetra
+$struct: $state_attn_ready {
+    $var: uint32 batch_size;
+    $var: uint32 seq_len;
+}
+
+$struct: $state_attn_scored {
+    $var: uint32 batch_size;
+    $var: float32 max_logit;
+}
+
+$stmac: ($name <- "tensor_attn_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_attn_ready;
+    $transition: ($from <- &$state_attn_ready, $to <- &$state_attn_scored, $guard <- (gemm_done == true)) {
+        $current_state <- &$state_attn_scored;
+    }
+}
+
+$fn:"compute_scaled_scores"($ref Tensor[float16] q, $ref Tensor[float16] k_t, float32 inv_sqrt_d) -> Result[$own Tensor[float16], TensorError] {
+    $own Tensor[float16] logits <- (q @ k_t) @* inv_sqrt_d;
+    ret Ok($move(logits));
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Prefer `$ppl` + `@` / `$einsum` over element-by-element loops so the compiler fuses epilogues into registers/shared memory; keep `K` and `N` multiples of 16 (FP16) or 32 (FP8) for TensorCore/AMX alignment.
+- **Platform notes**: NVIDIA uses PTX `mma.sync` / `wgmma`; AMD CDNA uses `v_mfma`; x86-64 CPU fallback uses AMX (`TDPBF16PS`) or AVX-512; ARM64 uses SME/NEON `FMMLA`.
+- **Test & benchmark guidance**: Verify numerical parity (`max_abs_diff < 1e-3` for FP16, `< 1e-6` for FP32) between GPU and CPU fallback paths; benchmark TFLOP/s and HBM3 bandwidth with `$bench` (`$measure: ["tflops", "hbm_bw_gbps", "occupancy"]`).
+
+## 6. Cross-Links
+[`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)
+

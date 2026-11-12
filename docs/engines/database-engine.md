@@ -226,13 +226,13 @@ $fn:"run_high_speed_db_engine_demo"() -> Result[u64, DbError] {
 
 ---
 
-# 7. ASYNCHRONOUS STORAGE ENGINE, RING-0 `__pipeline__` QUEUING, PREDICTIVE QUERY STAGING & CATASTROPHIC DISK FALLBACK
+# 7. HYPER-ASYNC STORAGE ENGINE, MINIMAL INTERNAL/BACKEND SYNC GATES, RING-0 `__pipeline__` & CATASTROPHIC FALLBACK
 
-The Vetra Database Engine operates as a completely non-blocking, asynchronous storage, indexing, and transactional fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Database Engine uses a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (so transactional durability, page latches, and recovery invariants never break), while **everything else**—queries, index scans, MVCC snapshots, lookahead staging, compaction, and WAL ring streaming—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
 
-## 1. Zero-Wait Asynchronous Storage & Transactions
-- **Non-Blocking WAL & MVCC**: Write-Ahead Logging (WAL) flushes and multi-version concurrency control (MVCC) snapshots commit asynchronously using kernel-bypass DirectStorage and GDS (GPU Direct Storage) without thread blocking.
-- **Immediate Transaction Handles**: Invoking queries or mutations returns asynchronous transaction handles immediately while indexing proceeds across background worker pools.
+## 1. Non-Blocking Asynchronous Storage & Transactions
+- **Async WAL & MVCC (with Strict-Mode Sync Gate)**: Write-Ahead Logging (WAL) appends and multi-version concurrency control (MVCC) snapshots execute asynchronously using kernel-bypass DirectStorage, `io_uring`, and GDS (GPU Direct Storage) without user-thread blocking; only the final `Strict`-durability `fsync` barrier and page-latch commit execute as minimal backend synchronous gates.
+- **Immediate `$handle[T]` Transaction Futures**: Invoking queries or mutations via `$async` returns `$handle[T]` transaction handles immediately while indexing and B+Tree/ART traversal proceed across background worker pools driven by `$intr` completion interrupts.
 
 ## 2. Ring-0 `__pipeline__` Query Waitlist Coordination
 - Under exponential read/write surges, queries waiting on row locks, foreign key checks, or I/O channels are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
@@ -327,3 +327,109 @@ $stmac: AsyncDatabaseStorageFSM {
     $transition: ($state_adb_sync_wal_fallback -> $state_adb_idle) on "wal_recovery_complete"
 }
 ```
+
+## 8. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Strict-Durability WAL `fsync` Barrier** | **Minimal Backend Sync Gate** | Flushes `O_DIRECT` WAL tail (`__dbe_wal__`) and advances durable LSN only when `durability == Strict` so committed transactions are never lost on power loss. |
+| **Page-Latch & B+Tree Split Atomic Commit** | **Minimal Internal Sync Gate** | Acquires/releases short-lived page latches and updates B+Tree/ART node pointers atomically to prevent torn structural splits. |
+| **Ring-0 `__pipeline__` Slot Commit & Torn-Page Fence** | **Minimal Internal Sync Gate** | Commits PB-FCFE waitlist slot (`cmpxchg16b`/`ldaxp`), quarantines CRC32C-corrupted pages, and drives lock-step recovery on controller panic. |
+| **Query Execution, Joins & Index Scans** | **Hyper-Async (`$async`, `$handle[T]`)** | Vectorized SQL operators, hash joins, and range scans execute non-blockingly across worker pools without stalling caller threads. |
+| **NVMe/GDS CQE & Epoch GC** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | `io_uring`/DirectStorage completions fire `$intr` bottom-half callbacks; `$intr_cycle` drives MVCC version GC, `$spec_predict` lookahead, and `$rate_limiter` token replenishment. |
+
+```vetra
+// Hyper-Async DB Pipeline with Minimal Strict-WAL Synchronous Gate
+$intr:"on_nvme_cqe"(uint64 lsn, uint32 status) -> $void {
+    if (status != 0) {
+        __dbe_wal__.quarantine_lsn(lsn);
+        ret;
+    }
+    __dbe_wal__.mark_durable(lsn);
+}
+
+$intr_cycle:"mvcc_epoch_gc"(uint64 tick_ns) -> $void {
+    __dbe_mvcc__.reclaim_expired_epochs(tick_ns);
+}
+
+$async $fn:"commit_order_async"(DbHandle db, uint64 order_id, int64 cents) -> Result[$handle[uint64], DbError] {
+    Transaction tx = db.begin(isolation <- "serializable")?;
+    $await tx.exec_async("INSERT INTO orders(id, cents) VALUES (?, ?)", [order_id, cents])?;
+    // Minimal Backend Sync Gate: only Strict WAL fsync barrier blocks the commit tail
+    $handle[uint64] lsn_handle <- tx.commit_async(durability <- "Strict")?;
+    ret Ok(lsn_handle);
+}
+```
+
+**Failure & Stability Invariants**:
+1. No user query or background compaction may hold a synchronous page latch across an I/O wait; latches are strictly bounded to in-memory pointer swaps.
+2. Any NVMe controller fault (`$state_adb_catastrophic_storage_fault`) immediately freezes async write submission via the Ring-0 sync gate and replays in-flight WAL entries in lock-step before resuming `$intr` dispatch.
+
+
+---
+
+# 8. REFERENCE SUPPLEMENT: API CONTRACTS, ISOLATION LEVELS, FAILURE MODES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra `DbEngine` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Embedded SQL engine | SQLite C API | SOCI / sqlite3pp | `sqlite3` | `rusqlite` | JDBC + H2 | native vectorized SQL (`__dbe_jit__`) |
+| Prepared statements | `sqlite3_prepare_v2` | same | `cursor.execute(?, ...)` | `prepare` | `PreparedStatement` | prepared plan cache (`__dbe_jit_plan_cache__`) |
+| Transactions | `BEGIN/COMMIT` | same | `conn.commit()` | `Transaction` (RAII) | `Connection.setAutoCommit` | MVCC snapshot transactions with RAII `$drop` rollback |
+| Isolation levels | SQL std | SQL std | driver-defined | driver-defined | `TRANSACTION_*` constants | `read_committed`, `snapshot`, `serializable` (SSI) |
+| Connection pooling | external | external | `sqlalchemy.pool` | `r2d2`/`deadpool` | HikariCP | built-in `$worker_pool` |
+| ORM unit-of-work | none | ODB | SQLAlchemy `Session` | Diesel/SeaORM | JPA `EntityManager` | `__dbe_uow__` dirty-bitset flush |
+| WAL / durability | `PRAGMA journal_mode` | same | via sqlite3 | via driver | via driver | group-commit WAL (`__dbe_wal__`, `O_DIRECT`) |
+| Parameter binding (anti-injection) | `?` placeholders | same | `?` / `%s` | typed binds | `?` | typed binds only; string-concatenated SQL is rejected at compile time when the text is not a `$const` |
+
+## 2. Contracts
+
+| Operation | Time | Space | Thread-safety | Ownership |
+| :--- | :-: | :-: | :--- | :--- |
+| Point lookup (B+Tree/ART) | `O(log n)` / `O(k)` | `O(1)` | lock-free readers (epoch-based) | returned row view borrows the snapshot; released at snapshot end |
+| Range scan | `O(log n + m)` | `O(1)` streaming | lock-free readers | cursor owns a snapshot pin |
+| Insert | amortized `O(log n)` | `O(1)` + WAL record | single-writer per page latch, many writers per table | engine owns stored bytes; caller keeps its input |
+| Commit | `O(1)` amortized (group commit) | `O(w)` write-set | serialized at WAL tail only | WAL ring owned by engine |
+| Hash join | `O(n + m)` | `O(min(n, m))` build side | build single-threaded per partition, probe parallel | build table freed at operator close |
+
+## 3. Failure Modes & Edge Cases
+
+1. **Serialization failure (SSI)**: the later committer aborts with a retryable error; callers MUST wrap the transaction in a retry loop with bounded attempts.
+2. **Torn page write**: detected by page CRC32C on read; the page is rebuilt from the WAL; if the WAL is also damaged the table is marked `quarantined` and reads fail closed.
+3. **Disk full during commit**: commit fails before the WAL fsync completes; no partial transaction is ever visible.
+4. **Long-running snapshot**: pins the epoch and blocks version GC; the engine MUST expose a configurable maximum snapshot age and abort offenders.
+5. **NULL semantics**: three-valued logic as in SQL; `NULL = NULL` is unknown, `IS NULL` is the only test.
+6. **Integer overflow in aggregates**: `SUM` over `int64` widens to `int128`; overflow beyond that is an error, never wraparound.
+7. **Cancellation**: dropping a query handle cancels the pipeline at the next 1024-row vector boundary.
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+
+## 4. Pure-Vetra Example: Retrying Serializable Transaction
+
+```vetra
+$fn:"transfer_funds"(DbHandle db, uint64 from_id, uint64 to_id, int64 amount) -> Result[bool, DbError] {
+    $var: uint32 attempt <- 0;
+    while (attempt < 5) {
+        Transaction tx = db.begin(isolation <- "serializable")?;
+        Result[bool, DbError] step = tx.exec("UPDATE acct SET bal = bal - ? WHERE id = ?", [amount, from_id]);
+        if (step.is_ok()) {
+            tx.exec("UPDATE acct SET bal = bal + ? WHERE id = ?", [amount, to_id])?;
+            Result[bool, DbError] done = tx.commit();
+            if (done.is_ok()) { ret Ok(true); }
+        }
+        attempt <- attempt + 1;   # tx dropped here => automatic rollback via $drop
+    }
+    ret Err(DbError::SERIALIZATION_RETRY_EXHAUSTED);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Platform**: Linux uses `io_uring` + `O_DIRECT`; macOS uses `F_NOCACHE` + `F_FULLFSYNC`; Windows uses `FILE_FLAG_NO_BUFFERING` + `FlushFileBuffers`. Durability semantics MUST be equivalent on all three.
+- **Benchmarks** (`$bench`): point-lookup latency p50/p99/p99.9, group-commit throughput versus batch window, TPC-C-style mixed workloads, scan bandwidth versus NVMe peak.
+- **Tests**: crash-consistency tests that kill the process at every WAL write boundary (`$test_concurrent` for interleavings), property tests that compare against an in-memory model, fuzzing SQL text with `$fuzz`.
+
+## 6. Cross-Links
+[`network-engine.md`](network-engine.md) · [`memory-safety.md`](memory-safety.md) · [`execution-engine.md`](execution-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../std/db`](../std/db)

@@ -955,3 +955,97 @@ $export: [
     $poly
 ]
 ```
+
+
+---
+
+# 11. SUPPLEMENTAL REFERENCE: FFI BOUNDARIES, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language Module Import/Export Comparison
+
+| Feature | Vetra | C | C++ (C++20) | Python | Rust | Java (JPMS) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Standard import | `$import: $std::io;` / `at $env:$path::$default` | `#include <stdio.h>` | `import std;` | `import sys` | `use std::io;` | `import java.io.*;` |
+| Aliased import | `$import: ... as Alias;` | None (`typedef`) | namespace alias | `import x as y` | `use x as y;` | None (FQCN) |
+| Selective / glob export | `$export: { ... }` / `$export:$all` | non-`static` symbols | `export { ... }` | `__all__ = [...]` | `pub` / `pub use` | `exports pkg;` |
+| Re-export | `$reexport` / `@export` | transitive `#include` | `export import` | `from .a import X` | `pub use a::X;` | `requires transitive` |
+| Lazy / dynamic loading | `$lazy`, `$dynamic` | `dlopen` / `dlsym` | `dlopen` / `LoadLibrary` | `importlib.import_module` | `libloading` | `Class.forName` / `ServiceLoader` |
+| Foreign interop | `$lang:$properties` + `$translate: true`, `$extern: "C"` + `$unsafe` | native ABI | `extern "C"` | `ctypes` / `cffi` | `extern "C"` + `unsafe` | JNI / Foreign Function & Memory API |
+
+### Unsafe Blocks & Raw C ABI FFI Declarations (`GAP-CONV-13`)
+
+While `$lang:$properties` + `$translate: true` handles high-level polyglot ingestion, low-level systems and FFI interop use explicit `$unsafe` boundaries and `$extern` ABI blocks:
+
+1. **`$unsafe { ... }` Block & `$unsafe $fn`**:
+   - An `$unsafe { ... }` block (or `$unsafe $fn` body) is **required** for:
+     - Dereferencing raw pointers (`*const T`, `*mut T`) or performing pointer offset arithmetic.
+     - Calling any `$extern` foreign function or `$unsafe $fn`.
+     - Invoking `$transmute[Src, Dst](val)` or reading an untagged `$union` field.
+     - Executing inline assembly (`$asm { ... }`) or accessing `$static $mut` globals.
+   - Attempting any of these operations outside an `$unsafe` context is rejected at compile time (`E2000`-range safety violation).
+2. **`$extern: "C" { ... }` & `@abi(...)` Declarations**:
+   - `$extern: "<abi>" { ... }` (defaulting to `"C"`) declares foreign symbols linked via `@link(name = "<lib>")`.
+   - `@abi("C" | "stdcall" | "sysv64")` overrides the calling convention on individual `$extern` or exported Vetra `$fn` declarations (`@abi("C")` is the default when omitted).
+   - C variadic functions are declared with trailing `...` (e.g., `$fn: "snprintf"(buf: *mut char8, n: uint64, fmt: *const char8, ...) -> int32;`).
+   - **Edge Cases**: Passing a Vetra `str` directly to `*const char8` fails type checking (`E1000`-range) because `str` is length-prefixed, not NUL-terminated; use `c"..."` (`&CStr`) with `.as_ptr()`.
+
+```vetra
+@link(name = "c")
+$extern: "C" {
+    $fn: "strlen"(s: *const char8) -> uint64;
+    $fn: "printf"(fmt: *const char8, ...) -> int32;
+}
+
+@abi("sysv64")
+$extern: "sysv64" {
+    $fn: "fast_crc32c"(ptr: *const uint8, len: uint64) -> uint32;
+}
+
+$fn: "log_c_length"(msg: &CStr) -> uint64 {
+    $var: uint64 n <- 0u;
+    $unsafe {
+        n <- strlen(msg.as_ptr());
+        printf(c"len=%llu\n".as_ptr(), n);
+    }
+    $return: n;
+}
+```
+
+## 2. Edge Cases & Resolution Guarantees
+1. **Circular Imports**: Inter-module circular `$import` graphs are rejected at compile time (unlike `__par_dep__`, which only resolves forward declarations *within* a single module).
+2. **`$export:$all` Filtering**: `$export:$all` exports all top-level user symbols except `_single_underscore` private symbols, `__xxx` internal compiler prefixes, and `__xxx__` Phase-0 engine dunders (attempting to explicitly export `__xxx__` raises `ERR_MOD_501`).
+3. **`$lazy` Thread-Safety**: First invocation of a `$lazy` trampoline uses lock-free atomic once-initialization (`OnceLock` semantics) so concurrent `$routine`s never double-load or observe half-initialized module state.
+4. **ABI & Signature Mismatch on `$dynamic`**: Dynamic module loading verifies the embedded `vetra_obj` ABI layout hash before binding symbols, returning a structured `Result` error rather than UB on mismatch.
+
+### Additive `$export` Blocks per Module (`GAP-CONV-06` / `GAP-EXPORT-002`)
+
+1. **Additive Semantics**: A single `.vtra` module MAY declare multiple top-level `$export: { ... }` (or `$export: [ ... ]`) blocks. The effective export surface of the module is the **union** of all `$export` blocks in that file.
+2. **Duplicate Export Rejection (`ERR_MOD_501`)**: Exporting the same symbol name more than once across multiple `$export` blocks (or twice within one block, or combining `$export:$all` with an explicit `$export` of an already-exported symbol) is a compile-time error **`ERR_MOD_501`** unless given a distinct alias (`$reexport: sym as Alias`).
+3. **Uniform Visibility & Dunder Filtering**: Every additive `$export` block is subject to the dunder/anti-dunder ban (`__xxx__`, `__xxx`, `_private`) and `$pub(pkg)`/`$pub(super)` leak checks (`ERR_MOD_501`).
+
+```vetra
+$module: telemetry_hub;
+
+$fn: "emit_metric"(name: &str, val: f64) -> void { }
+$struct: MetricSample { $field: ts_ns: uint64; $field: value: f64; }
+
+# Primary export block
+$export: {
+    emit_metric,
+    MetricSample
+}
+
+# Additive addendum export block at end of module (valid; disjoint symbol set)
+$fn: "flush_metrics"() -> void { }
+$export: {
+    flush_metrics
+}
+# Re-exporting `emit_metric` again here would raise ERR_MOD_501.
+```
+
+## 3. Testing & Cross-Links
+- **Testing**: Test `ERR_MOD_501` on `__xxx__` export, `$export:$all` exclusion of `_private`, cyclic import rejection, and `$lazy` concurrent first-call initialization.
+- **Cross-Links**:
+  - Package manager & `registrar.pkg.yml`: [`modules-and-package-manager.md`](modules-and-package-manager.md)
+  - Dunder & anti-dunder export rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
+  - Translational polyglot engine: [`translational-engine.md`](../engines/translational-engine.md)

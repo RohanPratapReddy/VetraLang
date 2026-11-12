@@ -28,7 +28,7 @@
 | **1** | [`std-dl-library.md`](std-dl-library.md) | Package Umbrella (`$std::dl` / `$std::tf` / `$std::keras`), `containers`, `autograd`, `nn.Module`, `tf.GradientTape`, `keras.Model` | `$pkg: "std-dl"`, 9 parametric wrappers (`$param`..`$parray`, `$ppl`/`$parampipeline`), `ParametricGradGuard`, `PplStaticCoercionGuard`, `AutogradFunction`/`vjp`/`jvp`/`NoGradGuard`, `Module`/`Sequential`/`KerasModel`/`GradientTape`, `$stmac`, `$ppl` |
 | **2** | [`std-dl-layers-functional-library.md`](std-dl-layers-functional-library.md) | `nn`, `nn.functional`, `nn.init`, `nn.utils`, `keras.layers`, `keras.losses`, `keras.initializers`, `keras.regularizers`, `keras.constraints` | Every PyTorch & Keras layer (Linear, Conv1d..3d, Pool, Norm, RNN/LSTM/GRU, MultiheadAttention/Transformer, Embedding, Dropout), all activations, all 41 losses, initializers, regularizers, constraints, clipping & pruning |
 | **3** | [`std-dl-optimizers-schedules-library.md`](std-dl-optimizers-schedules-library.md) | `torch.optim`, `lr_scheduler`, `swa_utils`, `keras.optimizers`, `schedules`, `callbacks`, `metrics` | All PyTorch optimizers + 15 LR schedulers + SWA/EMA + all Keras optimizers/schedules + all 16 callbacks + all 23 stateful streaming metrics |
-| **4** | [`std-dl-data-amp-distributions-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/ml-dl/std-dl-data-amp-distributions-library.md) | `torch.utils.data`, `tf.data`, `torch.amp`, `keras.mixed_precision`, `torch.utils.checkpoint`, `torch.distributions` | `DataLoader`/`Dataset`/Samplers, complete `tf.data.Dataset` pipeline, `AutocastGuard`/`GradScaler`/`PrecisionPolicy`, `checkpoint`, and reparameterized neural distributions |
+| **4** | [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md) | `torch.utils.data`, `tf.data`, `torch.amp`, `keras.mixed_precision`, `torch.utils.checkpoint`, `torch.distributions` | `DataLoader`/`Dataset`/Samplers, complete `tf.data.Dataset` pipeline, `AutocastGuard`/`GradScaler`/`PrecisionPolicy`, `checkpoint`, and reparameterized neural distributions |
 | **5** | [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md) | `torch.distributed` (`DDP`/`FSDP`/`DTensor`/`TP`/`PP`), `tf.distribute`, `torch.compile`/`fx`/`export`/`jit`, `torch.ao.quantization`, `onnx`, `saved_model`, `tflite` | Distributed training on `$pshard`, `CUDAGraph`, `FxTracer`/`ExportedProgram`, `TfFunctionXla`, PTQ/QAT/PT2E quantization, ONNX, `SavedModel`, and `TFLite` |
 | **6** | [`std-dl-domains-vision-text-audio-library.md`](std-dl-domains-vision-text-audio-library.md) | `torchvision`, `torchaudio`, `torchtext`, `keras.applications`, `DlTrainer` | Vision transforms v2 & detection ops (`nms`/`roi_align`/`focal_loss`), Audio spectrograms/MFCC/Resample, Text tokenization/BPE/RoPE, Backbones (`ResNet`/`ViT`/`ConvNeXt`), high-level `DlTrainer` |
 
@@ -569,3 +569,105 @@ opt.zero_grad(true);
 loss.backward();            # Populates $preg .grad slots for net.$param leaves ONLY
 opt.step();                 # Mutates $param weights in-place; $pbuf stats stay non-grad
 ```
+
+---
+
+# 6. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 6.1 Cross-Language Parity Map
+
+| Capability | C / C++ (LibTorch / ONNX Runtime) | Python (PyTorch / TF / Keras) | Rust (`burn` / `candle`) | Java (DL4J / DJL) | Vetra `$std::dl` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Trainable parameter | `torch::Tensor` (`requires_grad=true`) | `nn.Parameter`, `tf.Variable(trainable=True)` | `Param<Tensor>` | `INDArray` + `ParameterServer` | `$param[T]` (`ParamContainer[T]`) |
+| Non-trainable state buffer | `register_buffer` | `nn.Module.register_buffer`, `tf.Variable(trainable=False)` | `Ignored<Tensor>` / `RunningState` | `Layer` state map | `$pbuf[T]` (`ParamBufferContainer[T]`) |
+| Gradient / activation tape slot | `AutogradMeta` | `.grad`, `tf.GradientTape` | `Gradients` map | `Gradient` workspace | `$preg[T]` (`ParamRegisterContainer[T]`) |
+| Parameter collections | `ModuleList` / `ModuleDict` | `nn.ParameterList` / `ParameterDict` | `Vec<Module>` | `ComputationGraph` | `$plist[T]`, `$pdict[str, V]` |
+| Sharded / sparse / loop tape | `DTensor` / `DistributedDataParallel` | `DTensor`, `tf.IndexedSlices`, `tf.TensorArray` | `ShardedParam` | `ParallelWrapper` | `$pshard[T]`, `$pslice[T]`, `$parray[T]` |
+| Differentiable pipeline | `torch::distributed::pipeline` | `GPipe` / `1F1B` / `keras.Model` | `Pipeline` | `MultiLayerNetwork` | `$ppl[T]` / `$parampipeline[T]` |
+| Functional AD | `torch::autograd::grad` | `torch.func.vjp` / `jvp` / `jacrev` | `AutodiffBackend` | `SameDiff` | `AutogradFunctional::vjp`, `jvp`, `jacobian`, `hessian`, `hvp`, `vhp` |
+| Grad context guards | `torch::NoGradGuard`, `InferenceMode` | `with torch.no_grad():`, `tf.stop_gradient` | `Autodiff::inner()` | `Nd4j.getExecutioner()` | `NoGradGuard`, `EnableGradGuard`, `InferenceModeGuard`, `SetGradEnabled`, `DetectAnomalyGuard` |
+
+## 6.2 Parametric Container & Module Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `$param[T]` / `ParamContainer` | `O(1)` metadata; `O(N)` materialize/zero | Owns logical `$vmem` weight slab via `__vetragot__` | Concurrent reads safe; optimizer `step` requires exclusive `$mut self` | `NonParametricContainerError`, `UninitializedLazyParameterError` |
+| `$pbuf[T]` / `ParamBufferContainer` | `O(N)` `ema_update` / `copy_from` | Owns non-grad `$vmem` buffer; excluded from VJP tape | Concurrent reads safe in `eval()`; `train()` mutates running stats | `NonParametricContainerError` |
+| `$preg[T]` / `ParamRegisterContainer` | `O(1)` slot bind; `O(N)` zero | Ephemeral `$vmem` register/HBM3 slot; freed after `step()` | Thread/stream-local during backward; reduction across ranks | `GradientOverflowNanError` (`E6006`) |
+| `$pshard[T]` / `ShardedParamContainer` | `O(N / world_size)` local; `O(N)` `full_tensor()` | Owns local shard; `full_tensor()` allocates temporary gather | Collective sync via `VariableSynchronization` | `StateDictKeyMismatchError` |
+| `$pslice[T]` / `SparseSliceContainer` | `O(nnz log nnz)` `coalesce()`; `O(nnz)` scatter | Owns sparse `(values, indices)` | Immutable once built; `scatter_into_param` mutates target `$param` | `ShapeMismatchForwardError` |
+| `$parray[T]` / `DiffTensorArray` | `O(1)` read/write; `O(T · N)` `stack()`/`concat()` | Owns step slots; `clear_after_read: true` frees on VJP consume | Single-stream sequential scan | `GradientPathCutError` |
+| `$ppl[T]` / `ParamPipelineContainer` | `O(microbatches · stages)` | Owns stage activations + `$static` frozen non-`$p*` captures | Stage-parallel (`1f1b` / `zero_bubble`); disjoint `ml::`/`dl::` lanes | `PplStaticViolationError`, `PplMlDlCollisionError` (`E6004`), `UnfrozenMlInPplError` (`E6005`) |
+| `GradientTape` | `O(ops)` record; `O(ops)` reverse | Holds `$plist` references to watched `$p*` slots | Single-tape thread; `persistent: true` allows multiple `gradient()` calls | `GradientTapeAlreadyConsumedError`, `NonParametricContainerError` |
+| `Module::load_state_dict` | `O(params + buffers)` | Copies tensors or assigns `$vmem` handles (`assign: true`) | Exclusive `&mut self` required | `StateDictKeyMismatchError` |
+
+## 6.3 Error Code & Diagnostic Matrix
+
+| Code / Variant | Condition | Recovery / Prevention |
+| :--- | :--- | :--- |
+| `ERR_NON_PARAMETRIC_GRAD_CONTAINER` | Gradient or optimizer update targeted `$var`, `$buf`, `$reg`, `$arr`, or raw `TorchTensor`. | Wrap weights in `$param[T]` and state in `$pbuf[T]`; validate with `ParametricGradGuard`. |
+| `ERR_PPL_NON_STATIC_CONTAINER` | Mutable non-parametric container captured inside `$ppl` / `$parampipeline`. | Mark non-trainable metadata `$static` or freeze with `PplStaticCoercionGuard::freeze_non_parametric_captures`. |
+| `ERR_PPL_GRADIENT_PATH_CUT` | Severed VJP/tape path inside `$ppl` stage graph. | Avoid `detach()` or non-differentiable casts inside differentiable stages; audit with `verify_zero_gradient_cutoff`. |
+| `ERR_PPL_ML_DL_LANE_COLLISION` (`E6004`) | Overlapping `ml::*` and `dl::*` keys or expert slot indices in `HybridPipelineRegistry`. | Reserve disjoint ranges via `ExpertSlotRegistry::reserve_ml_range` / `reserve_dl_range`. |
+| `ERR_PPL_UNFROZEN_ML_ESTIMATOR` (`E6005`) | Unfitted or unfrozen `$std::ml` estimator entered a `$ppl` stage. | Fit and freeze into `$static` via `MlStaticExpertAdapter::new` before pipeline registration. |
+| `ERR_GRAD_OVERFLOW_NAN` (`E6006`) | `NaN` or `Inf` detected in `$preg` gradient or loss during `DlTrainingLifecycleStateMachine`. | Enable `DetectAnomalyGuard`, use `GradScaler` dynamic backoff, or clip gradients. |
+| `ERR_SYNTHETIC_GRAD_DIVERGENCE` (`E6007`) | Unlocked `SyntheticGradientCritic` MSE exceeded `max_mse_threshold`. | Increase `warmup_vjp_steps` or fall back to `BackpropMode::CheckpointedVJP`. |
+| `E8309`–`E8314` | Host `$vmem` L1–L5 crash fallback (`E8309`), split-brain (`E8310`), shard failover (`E8311`), ECC `CE`/`DUE` (`E8312`), `PWR_FAIL` flush (`E8313`), `$boot_hot_ckpt_zone` (`E8314`). | Handled transparently by `$vetra_host_ctrl` + `__vetragot__` + `__stackpointer__`. |
+
+## 6.4 Edge Cases & Behavioral Invariants
+
+1. **Lazy parameter materialization**: `ParamContainer::uninitialized` leaves storage unallocated until `materialize(shape)` or `LazyModuleMixin::initialize_parameters(input)`. Calling `parameters()` or `state_dict()` before materialization raises `UninitializedLazyParameterError`.
+2. **Non-persistent `GradientTape`**: calling `tape.gradient(...)` a second time when `persistent == false` raises `GradientTapeAlreadyConsumedError`; set `persistent: true` for higher-order or multi-target differentiation.
+3. **`zero_grad(set_to_none: true)` vs `false`**: `set_to_none: true` releases `$preg` slots back to the `$vmem` slab immediately; `false` zeroes existing `$preg` memory in-place.
+4. **Hook ordering**: `prepend: true` inserts the hook at the front of the hook list; backward hooks on a `Module` receive `$preg` gradients in reverse topological order and may return `Some(modified_grads)` to replace them.
+5. **Hybrid ML+DL `ml::` / `dl::` isolation**: `HybridPipelineRegistry` enforces `ml::*` prefixes for frozen `$std::ml` adapters and `dl::*` prefixes for differentiable `Module` stages; any key collision fails at registration with `PplMlDlCollisionError`.
+6. **Inference mode vs NoGrad**: `InferenceModeGuard` disables both autograd tape recording and version-counter tracking, yielding lower overhead than `NoGradGuard`, but tensors created under `InferenceModeGuard` cannot later participate in autograd even inside `EnableGradGuard`.
+
+## 6.5 Worked Example — Custom `AutogradFunction` & `GradientTape` With Parametric Guard
+
+```vetra
+$import: { $std::dl; }
+
+$cls: "ScaleAndShiftFn" implements AutogradFunction {
+    $fn:"forward"($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any] {
+        $var: &$preg[Any] x <- inputs[0];
+        $var: &$preg[Any] scale <- inputs[1];
+        ctx.save_for_backward([x, scale]);
+        ret x * scale;
+    }
+
+    $fn:"backward"(&AutogradContext ctx, &$preg[Any] grad_output) -> $arr[Option[$preg[Any]]] {
+        $var: &$preg[Any] x <- ctx.saved_tensors.read(0u);
+        $var: &$preg[Any] scale <- ctx.saved_tensors.read(1u);
+        ret [Some(grad_output * scale), Some(grad_output * x)];
+    }
+}
+
+$fn: verify_parametric_tape(&$param[float32] w, &TorchTensor[float32] x) -> Result[void, DlError] {
+    $var: GradientTape tape <- GradientTape::new(persistent: false, watch_accessed_variables: true);
+    tape.watch(w)?;
+
+    # Non-parametric $var / TorchTensor must be rejected by ParametricGradGuard:
+    $var: $arr[float32] raw <- [1.0f32, 2.0f32];
+    $match: ParametricGradGuard::assert_parametric_target(raw) {
+        Err(e) => assert_eq(e.code(), DlError::ERR_NON_PARAMETRIC_GRAD_CONTAINER),
+        Ok(_)  => $fail("non-parametric container must not accept gradients"),
+    }
+
+    $var: $preg[float32] y <- x @ w;
+    $var: $preg[float32] loss <- (y * y).sum();
+    $var: $arr[Option[$preg[Any]]] grads <- tape.gradient(loss, [w])?;
+    assert_true(grads[0].is_some());
+    ret Ok(());
+}
+```
+
+## 6.6 Performance, Platform & Test Guidance
+
+- **Heterogeneous Silicon Mesh (`HeteroComputeCoordinator`)**: `partition_model_across_all_silicon` splits layers across CPU AVX-512/AMX, GPU TensorCores/WMMA, and MPU/NPU tiles over barrier-free `$vmem` cross-fetch without explicit host-device copies.
+- **Platform Notes**: On GPU-only targets (`feature: "gpu_accel"`), `$preg` slots default to `$tier1_vram` HBM3; on CPU-only or MPU-constrained hosts, `__stackpointer__` transparently spills cold `$preg` activations to `$tier2_dram` or `$tier3_cxl`.
+- **Testing & Benchmarks**:
+  - **Finite-difference gradcheck**: verify custom `AutogradFunction` implementations against central finite differences (`eps = 1e-4` for `f64`, `1e-2` for `f32`) via `AutogradFunctional::vjp` / `jvp`.
+  - **Guardrail tests**: verify `ERR_NON_PARAMETRIC_GRAD_CONTAINER`, `ERR_PPL_NON_STATIC_CONTAINER`, `E6004`, `E6005`, and `E6006` trigger deterministically.
+  - **Benchmarks**: measure forward+backward step latency, peak `$vmem` `$preg` allocation, and `GradientFlowAuditor::mean_gradient_snr` across `ReverseAutodiffVJP`, `CheckpointedVJP`, and `ReversibleO1`.
+- **Cross-links**: [`std-dl-layers-functional-library.md`](std-dl-layers-functional-library.md), [`std-dl-optimizers-schedules-library.md`](std-dl-optimizers-schedules-library.md), [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md), [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md), [`std-dl-domains-vision-text-audio-library.md`](std-dl-domains-vision-text-audio-library.md).

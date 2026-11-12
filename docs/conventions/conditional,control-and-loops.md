@@ -915,3 +915,128 @@ $fn: "solve_polynomial_roots"($poly<f64> P, u32 max_iters, f64 tol) -> $vec<cmpl
     $return: roots
 }
 ```
+
+
+---
+
+# 13. LABELED LOOPS, EXPRESSION-VALUED CONTROL FLOW & `if let` / `while let` (`GAP-CONV-11`)
+
+## 1. Labeled Loops (`'label:`) with `break 'label` & `continue 'label`
+Any `loop`, `for`, `while`, or `while ... do` construct may be prefixed with a lifetime-style loop label `'label:` (apostrophe + identifier, distinct from `$xxx` keywords):
+- **Syntax**: `'outer: loop { ... }`, `'row: for (...) { ... }`, `'poll: while (cond) { ... }`.
+- **Targeting**:
+  - `break 'label` (or `$break 'label`) immediately exits the enclosing loop named `'label`, skipping any inner loops and skipping any trailing `do { ... }` exhaustion block on `'label`.
+  - `continue 'label` (or `$continue 'label`) jumps directly to the next iteration header/step of `'label`.
+  - `break 'label expr` (allowed only on `'label: loop { ... }`) exits `'label` and yields `expr` as the value of that `loop` expression.
+- **Formal Rules & Error Codes**:
+  1. Labels are lexically scoped to the loop they annotate; jumping to an undeclared or out-of-scope label is a compile-time error (`E0001`-range `UndeclaredLabel`).
+  2. Crossing a `$fn`, closure, or `$routine` boundary with `break 'label` or `continue 'label` is forbidden (`E0001`-range).
+  3. Shadowing an outer loop label with the same `'label` name in an inner loop is a compiler warning (or error under `--strict-phase0`).
+
+## 2. Value-Returning `if`, `match`, and `loop` Expressions
+Control-flow blocks act as expressions when placed on the RHS of an assignment (`<-`, `=`), inside `$return:`, or as a sub-expression:
+- **`if` / `else` Expression**:
+  - Every branch (`if`, `else if`, `else`) must evaluate to the same type `T` (or diverge via `$return`, `$break`, `$panic`, which have bottom type `!` / `$never` and unify with any `T`).
+  - Omitting `else` when a non-`$void` value is expected is a type error (`E1000`-range).
+- **`match` / `switch` Expression**:
+  - All arms must unify to a common type `T` (or diverge `!`), and the `match` must be exhaustive (checked statically; missing variants trigger `E1000`-range `NonExhaustiveMatch`).
+- **`loop` Expression**:
+  - `loop { ... break val; }` evaluates to `T` where every `break` targeting that `loop` yields a value of type `T`.
+  - An infinite `loop { ... }` with **no** reachable `break` has type `!` (`$never`).
+  - `for` and `while` loops evaluate to `$void` (`()`), and `break val` on `for`/`while` is a compile-time error (`E1000`-range) because their bodies may execute 0 times.
+
+## 3. Pattern-Binding Guards (`if let` & `while let`)
+Vetra supports irrefutable/refutable pattern matching directly in conditional headers:
+- **`if let <pattern> <- <expr> { ... } else { ... }`**:
+  - Evaluates `<expr>` once; if it matches `<pattern>`, binds the pattern variables in the `if` scope and executes the body; otherwise executes the optional `else` branch.
+  - Supports chained boolean guards: `if let Option::Some(x) <- opt && x > 0 { ... }`.
+- **`while let <pattern> <- <expr> { ... } [do { ... }]`**:
+  - Repeatedly evaluates `<expr>` and executes the loop body while `<pattern>` matches.
+  - If an optional trailing `do { ... }` block is attached, it executes **only** when `<expr>` fails to match `<pattern>` (normal exhaustion), and is skipped on `break` or `$return`.
+- **Borrow-Checker Rule**: Pattern bindings in `if let` / `while let` follow `$borrow_checker` ownership rules; moving a value out of `<expr>` in `while let` when `<expr>` is a non-`Copy` variable outside the header is rejected (`E0382` / `E2000`-range) unless matched by reference (`&x` / `&mut x`).
+
+```vetra
+$fn: "find_first_positive_pair"(Arr[Option[int32]:16] grid, Arr[int32:4] keys) -> Option[(uint32, int32)] {
+    # 1. Labeled loop + value-returning loop expression
+    $var: int32 threshold <- 'search: loop {
+        $var: uint32 idx <- 0;
+        while (idx < 4) {
+            if (keys[idx] > 10) {
+                $break 'search keys[idx];        # Yields int32 from 'search loop
+            }
+            idx += 1;
+        }
+        $break 'search 10;
+    };
+
+    # 2. Value-returning if / match expressions
+    $var: int32 scaled <- if (threshold > 50) {
+        threshold * 2
+    } else {
+        threshold + 5
+    };
+
+    # 3. Labeled nested loop with continue 'outer / break 'outer + if let
+    $var: Option[(uint32, int32)] found <- Option::None;
+    'outer: for ($var: uint32 i in 0..4) {
+        for ($var: uint32 j in 0..4) {
+            $var: uint32 flat <- (i * 4) + j;
+            if let Option::Some(val) <- grid[flat] && val > scaled {
+                found <- Option::Some((flat, val));
+                $break 'outer;
+            }
+            if (val_skip_check(flat)) {
+                $continue 'outer;
+            }
+        }
+    }
+
+    # 4. while let draining an iterator/queue
+    $var: $queue[int32] q <- $queue[int32]::from([1, 2, 3]);
+    while let Option::Some(item) <- q.try_pop() {
+        process_item(item);
+    } do {
+        log_queue_drained();
+    }
+
+    $return: found;
+}
+```
+
+---
+
+# 14. SUPPLEMENTAL REFERENCE: CONTROL-FLOW SEMANTICS, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language Control Flow & Loop Comparison
+
+| Construct | Vetra | C / C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Conditional branch | `if` / `else if` / `else` (`$if`, expr) | `if` / `else if` / `else` | `if` / `elif` / `else` | `if` / `else if` / `else` (expr) | `if` / `else if` / `else` |
+| Multi-way match | `switch` / `case` / `match` (expr) | `switch` (fallthrough default) | `match` / `case` | `match` (exhaustive, no fallthrough) | `switch` expr (Java 21) |
+| Infinite & labeled loop | `'lbl: loop { break 'lbl val; }` | `for (;;)` / `while (1)` | `while True:` | `'lbl: loop { break 'lbl val; }` | `'lbl:` `break lbl;` / `continue lbl;` |
+| Pattern-binding guard | `if let` / `while let` | C++17 `if (init; cond)` | `:=` walrus | `if let` / `while let` | `instanceof` pattern |
+| Bounded range loop | `for i from A to B [step S]` / `in A..=B` | `for (i = A; i < B; i += S)` | `for i in range(A, B, S):` | `for i in (A..B).step_by(S)` | `for (int i = A; i < B; i += S)` |
+| Post-exhaustion block | `while (c) { ... } do { ... }` | None (flag variable) | `while c: ... else: ...` | None | None |
+| Guarded cleanup | `try` / `catch` / `$defer` | `goto cleanup` / RAII | `try` / `except` / `finally` / `with` | `Drop` / `catch_unwind` | `try` / `catch` / `finally` |
+| Parallel loop | `$par_for` | OpenMP `#pragma omp parallel for` | `multiprocessing` | `rayon::par_iter` | `IntStream.parallel()` |
+
+## 2. Edge Cases & Exact Semantics
+1. **Bounded `for ... from A to B step S`**:
+   - If `step == 0`, compilation fails (or traps in dynamic step) to prevent silent infinite loops.
+   - If `A >= B` with positive `step > 0` (or `A <= B` with negative `step < 0`), the loop body executes **0 times**.
+2. **`while (cond) { ... } do { ... }` Exhaustion Rule**:
+   - The trailing `do { ... }` completion block executes **only** when `cond` evaluates to `false` (normal loop exhaustion); exiting via `break` or `ret` skips the `do` block (matching Python `while ... else`).
+3. **`switch` / `match` Exhaustiveness**:
+   - Matching on an `$enum`, `Result[T, E]`, or `Option[T]` without covering all variants or providing a `$default` / `else` branch triggers a lint/compile error (`vetra lint`).
+4. **SIME Vectorized Branching (`m16`)**:
+   - Under `$topology: $SIME`, `if`/`else` inside vector lanes lowers to predicated mask execution (`k0`–`k7` on AVX-512, predicate `p0`–`p7` on SVE2) so divergent lanes do not serialize unless `@pipeline` explicitly requests scalar fallback.
+5. **Parallel Loop Safety (`$par_for`)**:
+   - `$borrow_checker` rejects shared mutable (`&mut`) captures across `$par_for` iterations unless wrapped in `$atomic` or disjoint slice indexing.
+
+## 3. Performance, Testing & Cross-Links
+- **Performance**: Prefer tensor contractions (`@`, `$einsum`) over 3-deep nested scalar loops (§11), and use `@unroll(N)` only when loop bounds are small compile-time constants to avoid I-cache pressure.
+- **Testing**: Test loop boundaries (`0`, `1`, `N-1`, `N`), `break` vs normal exhaustion in `while ... do`, and speculative `$rob` rollback on mispredicted branches.
+- **Cross-Links**:
+  - Multi-scale routines & `$select`: [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md)
+  - Exception unwinding & `$recover`: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
+  - Operators & precedence: [`constants,notations-and-operators.md`](constants,notations-and-operators.md)

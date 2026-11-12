@@ -189,3 +189,91 @@ $export: {
 }
 ```
 
+---
+
+# 6. EXTENDED API REFERENCE: SIGNATURES, COMPLEXITY, SAFETY & PARITY
+
+## 1. High-Level Container Signature & Complexity Matrix
+
+| Type / Method | Signature | Returns | Errors | Complexity |
+| :--- | :--- | :--- | :--- | :-: |
+| `Counter.new` | `Counter[K].new()` / `.from_iter(Iterable[K])` / `.from_map(Mapping[K, int64])` | `Counter[K]` | `ERR_COL_005` | O(n) |
+| `Counter.elements` | `elements(&self) -> Iterator[K]` | `Iterator[K]` | – | O(1) per step; O(total) full |
+| `Counter.most_common` | `most_common(&self, n: Option[int64] = None) -> $list[Tuple[K, int64]]` | `$list[Tuple[K, int64]]` | – | O(N log n) / O(N log N) if `None` |
+| `Counter.update` / `subtract` | `update(&mut self, src)` / `subtract(&mut self, src)` | `void` | `ERR_COL_005` | O(m) |
+| `Counter.total` | `total(&self) -> int64` | `int64` | – | O(N) |
+| `OrderedDict.move_to_end` | `move_to_end(&mut self, key: K, last: bool = true) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COL_003` | O(1) |
+| `OrderedDict.popitem` | `popitem(&mut self, last: bool = true) -> Result[Tuple[K, V], CollectionError]` | `Result[Tuple[K, V], CollectionError]` | `ERR_COL_003` | O(1) |
+| `OrderedDict.reversed` | `reversed(&self) -> Iterator[K]` | `Iterator[K]` | `ERR_COL_008` | O(1) per step |
+| `defaultdict.get_or_insert` | `get_item(&mut self, key: K) -> Result[&mut V, CollectionError]` | `Result[&mut V, CollectionError]` | `ERR_COL_003`, `ERR_COL_005` | O(1) avg |
+| `ChainMap.new_child` | `new_child(&self, m: Option[MutableMapping[K, V]] = None) -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) (L = number of maps) |
+| `ChainMap.parents` | `parents(&self) -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) |
+| `BoundedDeque.append` / `appendleft` | `append(&mut self, x: T)` / `appendleft(&mut self, x: T)` | `void` | – | O(1) |
+| `BoundedDeque.pop` / `popleft` | `pop(&mut self) -> Result[T, CollectionError]` / `popleft(...)` | `Result[T, CollectionError]` | `ERR_COL_006` | O(1) |
+| `BoundedDeque.rotate` | `rotate(&mut self, n: int64 = 1) -> void` | `void` | – | O(min(\|n\|, len)) |
+| `BoundedDeque.insert` | `insert(&mut self, i: int64, x: T) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COL_006` | O(n) |
+| `ABC.register` | `Trait.register[ImplT]() -> void` | `void` | `ERR_COL_011` | O(1) compile/init |
+
+## 2. Edge Cases & Behavioral Invariants
+
+- **`Counter` arithmetic vs. `subtract`**: binary `+`, `-`, `&`, `|` drop entries whose resulting count is `<= 0`; unary `+c` drops non-positive counts; unary `-c` keeps negated negative counts as positive. `subtract()` and `update()` mutate in-place and preserve zero and negative counts.
+- **`OrderedDict` equality**: `od1 == od2` compares `(key, value)` pairs in exact insertion order (`O(N)`); comparing an `OrderedDict` against an unordered `Dict` ignores order.
+- **`ChainMap` empty-map guard**: if `ChainMap.maps` is empty, `get_item` raises `ERR_COL_003`, while `set_item` / `del_item` raise `ERR_COL_013` (`EMPTY_CHAINMAP_WRITE`).
+- **`BoundedDeque(maxlen=0)`**: valid configuration; every `append` / `appendleft` immediately discards the pushed element so `len() == 0` always. Negative `maxlen` fails with `ERR_COL_007`.
+- **`namedtuple` field sanitization**: when `rename=true`, invalid identifiers, Vetra keywords, duplicate names, or leading-underscore names are deterministically renamed to `field_<index>` (`_0`, `_1`, … in Python becomes `f_0`, `f_1` in Vetra to obey Tier-1 identifier rules).
+- **Virtual ABC registration (`register`)**: registering a `$cls` with an ABC `$trait` records structural conformance in the static `$dyn` vtable registry; failing to implement a required abstract method triggers `ERR_COL_011` (`ABC_ABSTRACT_MISSING`) at compile time (or `ERR_COL_015` on dynamic dispatch).
+- **Iterator invalidation**: `OrderedDict`, `BoundedDeque`, and `ChainMap` maintain a 64-bit structural `mod_epoch` counter; mutating the underlying container during active iteration raises `ERR_COL_008` on the next `next()` step.
+
+## 3. Additional Error Codes (`ERR_COL_011`, `ERR_COL_013`, `ERR_COL_015`, `ERR_COL_017`)
+
+| Error Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_COL_011` | `ABC_ABSTRACT_MISSING` | `$cls` registered to an ABC `$trait` lacks a required abstract method |
+| `ERR_COL_013` | `EMPTY_CHAINMAP_WRITE` | Write or delete attempted on a `ChainMap` with `maps.len() == 0` |
+| `ERR_COL_015` | `BUFFER_LOCKED` | `Buffer.release_buffer` called with invalid/double-released view or active export pin |
+| `ERR_COL_017` | `DEQUE_SLICE_OUT_OF_RANGE` | `BoundedDeque.index(x, start, stop)` or `remove(val)` invalid bounds |
+
+## 4. Thread-Safety & Memory Ownership
+
+- **Single-writer / shared-reader**: `Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `BoundedDeque`, `UserDict`, `UserList`, and `UserString` are `Send` when their `K`/`V`/`T` elements are `Send`, and `Sync` for shared `&self` reads only. Concurrent mutation requires `$std::sync::Mutex` or `$std::sync::RwLock` (see [`std-sync-library.md`](std-sync-library.md)).
+- **`$vmem` arena placement**: all backing nodes and ring buffers are allocated in `$vmem.$tier2_dram` via the thread-local slab allocator; `BoundedDeque` with `maxlen != None` pre-allocates a single contiguous circular buffer of `maxlen * sizeof(T)` bytes with zero heap reallocations after construction.
+- **Ownership**: `namedtuple` records are immutable value types (`Copy` if all fields are `Copy`); `ChainMap` holds borrowed or reference-counted handles to underlying `MutableMapping` layers without cloning their entries.
+
+## 5. Parity with Other Standard Libraries
+
+| Feature | C | C++ (STL) | Python (`collections`) | Rust (`std::collections`) | Java (`java.util`) | Vetra (`$std::collections`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Multiset / Tally | – | `std::multiset` | `collections.Counter` | `HashMap<K, usize>` | Guava `Multiset` | `Counter[K]` |
+| Insertion-ordered map | – | `boost::multi_index` | `collections.OrderedDict` | `indexmap::IndexMap` | `LinkedHashMap` | `OrderedDict[K, V]` |
+| Default-on-miss map | – | `operator[]` default | `collections.defaultdict` | `entry().or_insert_with()` | `computeIfAbsent` | `defaultdict[K, V]` |
+| Layered scope map | – | – | `collections.ChainMap` | – | – | `ChainMap[K, V]` |
+| Bounded ring deque | – | `std::deque` (unbounded) | `collections.deque(maxlen=N)` | `VecDeque` (unbounded) | `ArrayDeque` | `BoundedDeque[T]` |
+| Collection ABCs | – | C++20 Ranges concepts | `collections.abc` (26 ABCs) | `Iterator`, `IntoIterator` | `Collection`, `Map`, `Set` | `$std::collections::abc` |
+
+## 6. Performance, Platform Notes & Test Guidance
+
+- **Performance**: `OrderedDict` stores its SwissTable control bytes (`16B` SIMD group) alongside `prev`/`next` 32-bit arena indices in `$vmem.$tier2_dram`, avoiding pointer-chasing cache misses during `move_to_end` and iteration. `BoundedDeque` uses power-of-two masking when `maxlen` is a power of two.
+- **Platform notes**: 64-bit platforms use 64-bit `int64` counts in `Counter`; on 32-bit embedded targets, `total()` checks for overflow and saturates or raises `ERR_COL_006` in `debug` profile.
+- **Test guidance**: verify `OrderedDict` insertion-order equality vs `Dict` unordered equality; fuzz `BoundedDeque` with `maxlen = 0, 1, 7, 64` across interleaved `append`/`appendleft`/`pop`/`popleft`/`rotate`; test `ChainMap` write-isolation so mutations never leak into `parents`.
+
+```vetra
+at $env:$path::$default <- "std.collections" get { "ChainMap", "BoundedDeque" }
+at $env:$path::$default <- "std.collections.abc" get { "Sequence" }
+
+$cls: $name <- "RingWindow" impl Sequence[f64] {
+    $var: BoundedDeque[f64] buf;
+    $mtd: $init(int64 cap) { $cslf.buf <- BoundedDeque[f64].new(maxlen: cap); }
+    $mtd: "push"(f64 v) -> void { $cslf.buf.append(v); }
+    $mtd: "get_item"(int64 idx) -> f64 { ret $cslf.buf.get_item(idx); }
+    $mtd: "len"() -> int64 { ret $cslf.buf.len(); }
+}
+
+$fn: "test_chain_and_window"() -> void {
+    $var: $dict[string, string] defaults <- {"host": "localhost", "port": "8080"};
+    $var: $dict[string, string] cli_overrides <- {"port": "9090"};
+    $var: ChainMap[string, string] cfg <- ChainMap.new([cli_overrides, defaults]);
+    $assert(cfg.get_item("port") == "9090");
+    $assert(cfg.get_item("host") == "localhost");
+}
+```
+

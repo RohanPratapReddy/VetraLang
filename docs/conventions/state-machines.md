@@ -881,3 +881,33 @@ $stmac: ($name <- "spectral_polynomial_solver_fsm"; $model <- "finite-state-mach
     }
 }
 ```
+
+
+---
+
+# 10. SUPPLEMENTAL REFERENCE: CROSS-LANGUAGE COMPARISON, INVARIANTS & TESTING
+
+## 1. Cross-Language State Machine Comparison
+
+| Concept | Vetra | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| State machine construct | First-class `$stmac` | `enum` + `switch` | `std::variant` + `std::visit` / Boost.SML | `transitions` / `enum` + `match` | Typestate structs / `enum` + `match` | `Enum` state pattern / Spring Statemachine |
+| Per-state payload | Mandatory `$struct: $state_*` (`E4001`) | `union` in `struct` | `std::variant<States...>` | Dataclass per state | `enum` tuple/struct variants | Sealed interface + `record`s |
+| Transition guards | First-class `$guard` | `if` inside `case` | `if` / Boost.SML guards | Guard callbacks | `match` `if` guards | Guard predicates |
+| Stochastic / Continuous | Built-in `markov-chain`, continuous, chaotic | Manual ODE/RNG | Boost.Odeint | SciPy `solve_ivp` | `ode_solvers` crates | Apache Commons Math |
+| Live trace / dump | `vetra debug --stmac-trace`, `--dump-state-machine` | Manual logging | Manual / Graphviz | Graphviz export | Manual | JMX / Graphviz |
+
+## 2. Invariants, Edge Cases & Thread-Safety
+1. **`E4001` State-Struct Invariant**: Every state referenced in `$states`, `$initial`, `$terminal`, or `$transition` MUST be an individual `$struct: $state_*`. Using raw integers, strings, or inline anonymous structs triggers `E4001`.
+2. **Guard Determinism**: In `finite-state-machines` and `DFA` models, overlapping `$guard` predicates from the same source state without explicit priority order are flagged by `vetra check --strict-stmac`.
+3. **Concurrent Transitions & `@stmac.*` Mutation**: Concurrent `$stmac` event dispatch uses atomic compare-and-swap on the active state pointer; dynamic `@stmac.add` / `@stmac.chg` / `@stmac.rm` updates synchronize via Epoch-Based Reclamation (EBR) / RCU so in-flight transitions never observe torn transition tables.
+4. **Numerical Stability in Continuous/Chaotic `$stmac`**: Continuous ODE/PDE state machines track step-size error and trigger Lyapunov divergence guards (`>>>`) before `NaN`/`Inf` propagation.
+
+## 3. Testing, Visualization & Cross-Links
+- **Visualization**: Emit DOT/Mermaid graphs of all `$stmac` machines via `vetrac compile --dump-state-machine`.
+- **Runtime Trace**: Inspect live transitions and `$state_*` payloads via `vetra debug --stmac-trace` (`stmac list`, `stmac history <id>`).
+- **Testing**: Assert every reachable state, every `$guard` boundary (true/false), invalid transition rejection, and `$state_*` payload preservation across transitions.
+- **Cross-Links**:
+  - Keywords & state-machine reference: [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md)
+  - Debug CLI (`--stmac-trace`): [`vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md)
+  - Fault recovery `$stmac`: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)

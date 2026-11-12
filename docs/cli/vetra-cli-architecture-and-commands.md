@@ -187,3 +187,113 @@ $export: {
 }
 ```
 
+
+---
+
+# 5. FLAG RESOLUTION, OUTPUT CONTRACT & COMMAND REFERENCE SUPPLEMENT
+
+## 5.1 Flag Resolution Order
+Global flags (Section 1.1) are resolved by `$std::devtools::cli::CliParser` using a single, deterministic precedence chain (highest wins):
+
+| Rank | Source | Notes |
+| :-: | :--- | :--- |
+| 1 | Explicit command-line flag | `--profile=$release` overrides everything below |
+| 2 | `__mk_*__` Phase-0 dunder inside the active `*.vtramk` | Only for `vetra make` / `vetra build`; see [`vetra-makefile-and-build-system.md`](vetra-makefile-and-build-system.md) |
+| 3 | `VETRA_*` / `VETRAC_FLAGS` environment variables | Overridden by CLI flags and Phase-0 `__mk_*__`; ignored under `__mk_shell_sandbox__` unless allowlisted |
+| 4 | `$profiles` entry in `registrar.pkg.yml` | Selected by `--profile` or `VETRA_PROFILE` |
+| 5 | Built-in default (Section 1.1) | e.g. `$dev`, `auto` threads |
+
+- A flag given twice is a parse error (`ERR_CLI_001`, exit `2`) except `-v` / `-vv` (cumulative verbosity) and repeatable list flags (`--cross-arch=a,b`).
+- Unknown flags are never silently ignored (parity with `cargo`/`gcc -Werror=unknown-option`, unlike Python `argparse` default prefix-matching which Vetra forbids): they raise `ERR_CLI_001`.
+- `--` terminates flag parsing; every following token is forwarded verbatim as `APP_ARGS` (`vetra run`, `vetra debug`, `vetra profile`).
+
+### Normative Environment-Variable Overrides (`GAP-CLI-01`)
+| Variable | Equivalent CLI Flag | Semantics & Edge Cases |
+| :--- | :--- | :--- |
+| `VETRA_PROFILE` | `--profile=<name>` | Selects active build profile (`$dev`, `$release`, `$realtime`, `$size_opt`); invalid name raises `ERR_CLI_001` |
+| `VETRA_TARGET` | `--target=<triple>` | Overrides host/default target triple (e.g. `aarch64-unknown-linux-gnu`, `nvptx64-nvidia-cuda`) |
+| `VETRA_THREADS` | `-j <N>` / `--threads=<N>` | Positive integer or `auto`; `0` or non-numeric raises `ERR_CLI_001` |
+| `VETRAC_FLAGS` | Extra `vetrac` flags | Space-separated flags prepended before explicit CLI flags (quoted tokens supported); disallowed inside `__mk_shell_sandbox__` without `$mk_allow_env("VETRAC_FLAGS")` (`ERR_MK_006`) |
+
+## 5.2 Output Contract (`stdout` / `stderr` / `--json` / `--sarif`)
+| Stream | Content | Rule |
+| :--- | :--- | :--- |
+| `stdout` | Command result data (`vetra pkg tree`, `vetra doc --open` URL, `vetra completions` script, `vetra translate -o -`) | Machine-parsable; never mixed with diagnostics |
+| `stderr` | Diagnostics, progress, `[ERR_CLI_xxx]` lines, `-v` telemetry | Rendered per `--color` |
+| `--json` | One JSON object per line (JSON Lines) on `stdout` for every diagnostic | Schema: `code`, `severity`, `message`, `file`, `line`, `col`, `help` |
+| `--sarif` | One SARIF v2.1.0 document written at command end | Mutually composable with `--json`; SARIF goes to `--sarif-out` path or `stdout` if omitted |
+
+```vetra
+$fn: emit_diagnostic_line(opts: GlobalCliOpts, code: string, message: string) -> void {
+    $if (opts.json_out) {
+        $std::io::println(f"{{\"code\":\"{code}\",\"severity\":\"error\",\"message\":\"{message}\"}}");
+    } $else {
+        $std::io::eprintln(f"[{code}] {message}");
+    }
+}
+```
+
+## 5.3 Exit-Code Mapping by Command Group
+| Command Group | Possible Exit Codes | Typical Triggering Diagnostic |
+| :--- | :--- | :--- |
+| `vetra make` / `build` / `vetrac compile` | `0`, `1`, `2`, `3`, `7` | `E0801`–`E0810`, `ERR_MK_*`, `ERR_CLI_004` |
+| `vetra check` / `lint` / `fmt --check` | `0`, `1`, `2` | `E4001`, `ERR_MOD_501`, `E0382` |
+| `vetra test` / `bench` / `fuzz` | `0`, `2`, `4`, `5` | Assertion failure, baseline regression, `$vmem` ECC trap |
+| `vetra run` / `exec` | `0`, application exit code, `5`, `6` | Forwarded from the program's `$main` return value, else runtime trap |
+| `vetra load_from checkpoint` / `checkpoint` | `0`, `6` | `ERR_CLI_019`–`ERR_CLI_030` |
+| `vetra bootstrap` | `0`, `1`, `7` | `ERR_BOOT_012` |
+| `vetra pkg *` | `0`, `2`, `3` | Missing `registrar.pkg.yml`, lockfile mismatch (`--frozen-lockfile`) |
+
+- Exit code of `vetra run` is the `int32` returned by the user's `$main` / `main` truncated to `0`–`127`; values `128`+ are reserved for POSIX signal termination (`128 + signo`), identical to the C/`bash` convention.
+- **Abort-Panic & Hardware-Trap Exit Status (`GAP-CLI-02`)**: A `$panic` compiled with `-C panic=abort` (`UD2` on x86-64, `UDF` on ARM64) is bridged by `$std::errors` / `$std::interrupts` (`IsrErrorBridge`) to `SIGABRT` (`signo = 6`), producing exit code **`134`** (`128 + SIGABRT`). Other fatal hardware traps follow `128 + signo` (`SIGILL` -> `132`, `SIGFPE` -> `136`, `SIGSEGV` -> `139`).
+
+## 5.4 Command Reference Supplement
+| Command | Purpose | Closest Analogue (C / C++ / Python / Rust / Java) |
+| :--- | :--- | :--- |
+| `vetra make` | Evaluate `.vtramk` DAG | `make` / `cmake --build` / `python -m build` / `cargo build` / `mvn package` |
+| `vetra build` / `vetrac compile` | Compile sources to artifacts | `cc` / `c++` / `py_compile` / `rustc` / `javac` |
+| `vetrac emit-ir` / `emit-asm` | Dump SSA IR / assembly | `cc -S` / `-emit-llvm` / `dis` / `--emit=asm,llvm-ir` / `javap -c` |
+| `vetra check` | Front-end + borrow-check, no codegen | `cc -fsyntax-only` / `clang-tidy` / `mypy` / `cargo check` / `javac -proc:none` |
+| `vetra fmt` | Canonical formatter | `clang-format` / `clang-format` / `black` / `rustfmt` / `google-java-format` |
+| `vetra lint` | Static linter | `cppcheck` / `clang-tidy` / `ruff` / `clippy` / `checkstyle` |
+| `vetra doc` | API documentation | `doxygen` / `doxygen` / `pydoc` / `rustdoc` / `javadoc` |
+| `vetra test` / `bench` / `fuzz` | Test, benchmark, fuzz | `ctest` / `gtest`, `benchmark` / `pytest` / `cargo test/bench/fuzz` / `junit`, `jmh` |
+| `vetra pkg *` | Dependency management | `vcpkg`, `conan` / same / `pip` / `cargo` / `maven`, `gradle` |
+| `vetra completions` | Shell completion scripts | — / — / `argcomplete` / `cargo completions` / — |
+| `vetra translate` | Foreign source → `.vtra` | `c2rust` style tools |
+
+## 5.5 Worked Example: Strict CI Gate (pure Vetra build script)
+```vetra
+$pkg: "ci-gate";
+$import: {
+    $std::io;
+    $std::process;
+}
+
+$fn: main(args: List[string]) -> int32 {
+    $var: steps: List[string] = ["check --all --strict-phase0 --strict-stmac", "lint --deny-warnings", "fmt --check", "test --all --coverage", "bench --baseline=main"];
+    for ($var: u32 i <- 0; i < steps.len(); i++) {
+        $var: int32 rc = $std::process::run(f"vetra --json {steps[i]}");
+        $if (rc != 0) {
+            $std::io::eprintln(f"[CI] step failed (exit {rc}): vetra {steps[i]}");
+            $ret rc;
+        }
+    }
+    $ret 0;
+}
+
+$export: { main }
+```
+
+- **Process-Spawn Signature Alignment (`GAP-CLI-05`)**: `$std::process::run(cmd: string) -> int32` and `$std::process::run_capture(cmd: string) -> Result[ProcessOutput, ProcessError]` are canonically specified in [`std-process-library.md`](../std/systems/std-process-library.md) (§2).
+
+## 5.6 Testing the CLI
+- **Argument-parser tests**: table-driven cases for every flag in 1.1, including duplicate, unknown, and `--` forwarding (`ERR_CLI_001`, exit `2`).
+- **Exit-code tests**: each row of 1.2 must have at least one `vetra test` case asserting the exact status.
+- **Golden diagnostics**: `--json` output for `E0801`–`E0810` fixtures is compared byte-for-byte; `--sarif` output validated against the SARIF 2.1.0 schema.
+- **Completions tests**: `vetra completions <shell>` output must be idempotent and must list every command in Section 2.
+
+## 5.7 Cross-Platform Notes
+- Paths in flags accept `/` on all platforms; on Windows `\` is accepted and normalized before workspace resolution.
+- ANSI color falls back to `never` automatically when `stderr` is not a TTY and `--color auto` is in effect.
+- `-j auto` resolves to hardware concurrency reported by `$tc`; in containers it honors cgroup CPU quotas.

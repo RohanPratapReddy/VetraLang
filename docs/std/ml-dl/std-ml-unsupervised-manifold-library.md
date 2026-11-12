@@ -164,3 +164,70 @@ $export: {
 };
 ```
 
+---
+
+# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 3.1 Cross-Language Parity Map
+
+| Capability | C / C++ (mlpack / Armadillo) | Python (scikit-learn) | Rust (`linfa-clustering` / `linfa-reduction`) | Java (Smile / ELKI) | Vetra `$std::ml::cluster` / `decomposition` / `manifold` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Centroid & density clustering | `mlpack::KMeans`, `DBSCAN` | `KMeans`, `DBSCAN`, `HDBSCAN`, `OPTICS`, `Birch` | `KMeans`, `Dbscan` | `KMeans`, `DBSCAN` | `KMeans`, `BisectingKMeans`, `DBSCAN`, `HDBSCAN`, `OPTICS`, `Birch` |
+| Hierarchical & spectral | `mlpack::MeanShift` | `AgglomerativeClustering`, `SpectralClustering` | custom | `HierarchicalClustering` | `AgglomerativeClustering` (`$tree`), `SpectralClustering` (`$graph`) |
+| Mixture models | `mlpack::GMM` | `GaussianMixture`, `BayesianGaussianMixture` | `GaussianMixtureModel` | `ExponentialFamilyMixture` | `GaussianMixture`, `BayesianGaussianMixture` |
+| Covariance & precision | custom | `LedoitWolf`, `MinCovDet`, `GraphicalLasso` | custom | custom | `EmpiricalCovariance`..`ShrunkCovariance`, `GraphicalLasso` |
+| Decomposition | `mlpack::PCA`, `NMF` | `PCA`, `TruncatedSVD`, `NMF`, `FastICA`, `LDA` | `Pca`, `Svd` | `PCA`, `ICA` | `PCA`, `IncrementalPCA`, `KernelPCA`, `TruncatedSVD`, `NMF`, `FastICA` |
+| Manifold & random proj | custom | `TSNE`, `Isomap`, `MDS`, `GaussianRandomProjection` | `TSne` | `TSNE`, `Isomap`, `MDS` | `TSNE`, `Isomap`, `LocallyLinearEmbedding`, `MDS`, `SpectralEmbedding` |
+
+## 3.2 Contract Matrix
+
+| Component | Fit Complexity | Transform / Predict Complexity | Ownership (`$tree` / `$graph`) | Thread-Safety |
+| :--- | :--- | :--- | :--- | :--- |
+| `KMeans` / `MiniBatchKMeans` | `O(n_init · iters · n k d)` | `O(m k d)` | Owns `cluster_centers_`, `labels_` | `partial_fit` `&mut self`; `predict` concurrent-safe |
+| `DBSCAN` / `HDBSCAN` | `O(n log n)` (spatial index) / `O(n²)` | `fit_predict` only (transductive) | Owns `$graph[ReachabilityEdge]` / `$tree[CondensedTreeNode]` | `fit_predict` `&mut self` |
+| `AgglomerativeClustering` | `O(n² log n)` (or `O(n²)` Ward) | `fit_predict` only | Owns `$tree[DendrogramNode]` | `fit_predict` `&mut self` |
+| `GaussianMixture` (EM) | `O(iters · n k d²)` (full cov) | `O(m k d²)` | Owns `weights_`, `means_`, `covariances_` | `predict_proba` / `bic` concurrent-safe |
+| `PCA` / `TruncatedSVD` | `O(min(n d², d n²))` or `O(n d k)` (randomized) | `O(m d k)` | Owns `components_`, `singular_values_` | `transform` / `inverse_transform` concurrent-safe |
+| `TSNE` (`barnes_hut`) | `O(max_iter · n log n)` | `fit_transform` only (no out-of-sample `transform`) | Owns `$graph[ManifoldEdge]` `attraction_graph_` | `fit_transform` `&mut self` |
+
+## 3.3 Edge Cases & Numerical Stability
+
+1. **Out-of-sample `transform` vs transductive `fit_predict`**: `DBSCAN`, `HDBSCAN`, `OPTICS`, `AgglomerativeClustering`, `SpectralClustering`, `TSNE`, and `MDS` are transductive and do not expose `transform` / `predict` on unseen points; use `Isomap`, `PCA`, `KMeans`, or `GaussianMixture` when out-of-sample projection is needed.
+2. **`DBSCAN` / `HDBSCAN` noise label `-1`**: points not belonging to any dense cluster receive label `-1` (`labels_[i] == -1`); downstream metrics or indexing must handle `-1` explicitly.
+3. **`GaussianMixture` singular covariance**: when a component collapses onto a single point or collinear subspace, add `reg_covar >= 1e-6` to covariance diagonals to keep Cholesky positive-definite.
+4. **`NMF` non-negativity**: `NMF` and `MiniBatchNMF` strictly require `X >= 0`; negative values raise `MlError`.
+5. **`TruncatedSVD` vs `PCA`**: `TruncatedSVD` accepts `SparseMat[float64]` directly without centering (preserving sparsity), whereas `PCA` centers dense `Mat[float64]`.
+6. **`johnson_lindenstrauss_min_dim`**: when `n_components: "auto"`, if `eps` is small relative to `log(n_samples)`, the required dimension may exceed `X.cols()`, raising `MlError`.
+
+## 3.4 Worked Example — `PCA` + `KMeans` + `HDBSCAN` + `TSNE` & `trustworthiness`
+
+```vetra
+$import: { $std::ml; }
+
+$fn: cluster_and_embed(&Mat[float64] X) -> Result[(Mat[float64], float64), MlError] {
+    # 1. Dimensionality reduction via PCA (whiten=false)
+    $var: PCA pca <- PCA::new(Some(10u), false, "auto");
+    $var: Mat[float64] X_10 <- pca.fit(&X).transform(&X);
+
+    # 2. Density clustering with HDBSCAN ($tree condensed tree + $graph MST)
+    $var: HDBSCAN hdb <- HDBSCAN::new(15u, None, "eom");
+    $var: $arr[i64] labels <- hdb.fit_predict(&X_10);
+    assert_eq(labels.len(), X.rows());
+
+    # 3. 2D Barnes-Hut t-SNE embedding + neighborhood trustworthiness
+    $var: TSNE tsne <- TSNE::new(2u, 30.0, "barnes_hut", 500u);
+    $var: Mat[float64] emb <- tsne.fit_transform(&X_10);
+    $var: float64 tw <- trustworthiness(&X_10, &emb, 5u);
+    ret Ok((emb, tw));
+}
+```
+
+## 3.5 Performance, Platform & Test Guidance
+
+- **Spatial & Spectral Acceleration**: `HDBSCAN` and `OPTICS` build `$graph[ReachabilityEdge]` MSTs and `$tree[CondensedTreeNode]` hierarchies over `$vmem`; `PCA` and `TruncatedSVD` use randomized SVD for `n_components << min(n, d)`.
+- **Testing & Benchmarks**:
+  - **Cluster recovery**: verify `KMeans` and `GaussianMixture` achieve `adjusted_rand_score > 0.9` on `SklearnDatasets::make_blobs`, and `HDBSCAN` separates `make_moons`.
+  - **Orthogonality & reconstruction**: verify `PCA::components_` rows are orthonormal (`C @ C^T ≈ I`) and `NMF` reconstruction error decreases monotonically.
+  - **Benchmarks**: measure `TSNE(method="barnes_hut")` vs `Isomap` runtime on `n = 10^3..10^4` samples.
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-graphs-algorithms-library.md`](../graphs/std-graphs-algorithms-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+

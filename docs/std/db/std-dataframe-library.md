@@ -1681,3 +1681,63 @@ $fn:"make_column_selector"(const &DataFrame df, Option[String] pattern <- None, 
 $fn:"wrap_transformer_output"(const &Mat[float64] X_transformed, const &$list[String] feature_names_out, Option[&Index] index <- None) -> DataFrame;
 ```
 
+---
+
+## §17. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::dataframe`)
+
+### 1. Error Taxonomy (`DataFrameError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DataFrameError : u16 {
+    KeyError             = 0,   # Missing column or index label
+    IndexOutOfBounds     = 1,   # iloc / iat positional index >= len
+    ShapeMismatch        = 2,   # Column length mismatch or incompatible merge/concat shape
+    DTypeCastError       = 3,   # astype() overflow or unparseable string-to-numeric/timestamp
+    DuplicateIndexError  = 4,   # Reindex or verify_integrity failed on duplicate labels
+    LazyPlanError        = 5    # Polars-style LazyFrame optimizer rejected invalid expression or missing column
+}
+```
+
+### 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `DataFrame` / `Series` | Columnar Arrow-aligned buffers in `$vmem.$tier2_dram` (or `$tier1_vram` for GPU) with Copy-on-Write (`Arc`) | `Send + Sync` (immutable views); `&mut self` for `inplace` | Column select O(1); `groupby` O(N) hash; `join` O(N + M) | Zero-copy slice & Arrow C Data export |
+| `LazyFrame` | Owns logical query plan DAG; executes via predicate/projection pushdown on `collect()` | `Send + Sync` | Plan build O(1); `collect()` parallelized across `$routine`s | Streams out-of-core datasets larger than RAM |
+| `IanaTzDatabase` | Immutable embedded TZDB compiled into binary | `Send + Sync` | O(1) zone lookup | Powers Big-Endian `WALL-CLOCK-STAMP` `.dt` ops |
+
+### 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `NaN` vs `None`/`NA` vs `NaT` | IEEE `NaN != NaN` in arithmetic, but `groupby(dropna=true)` and `isna()` treat `NaN`, `None`, and `NaT` uniformly as missing |
+| Chained indexing (`df[mask]["col"] = val`) | Copy-on-Write semantics guarantee predictable behavior (never mutates a temporary copy silently); use `df.loc.set(...)` |
+| Empty `DataFrame` aggregation (`sum`, `mean`, `min`, `max`) | `sum` returns `0` (numeric); `mean`/`min`/`max` return `NA`/`NaN` |
+| `join` with duplicate join keys | Produces Cartesian product of matching rows (standard relational join); validate with `validate="one_to_one"` |
+
+### 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::dataframe`) | C++ (`Apache Arrow` / `DataFrame`) | Python (`pandas` / `polars`) | Rust (`polars` / `datafusion`) | Java (`Tablesaw` / `Spark Dataset`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Eager table | `DataFrame`, `Series` | `arrow::Table` | `pandas.DataFrame`, `polars.DataFrame` | `polars::prelude::DataFrame` | `tech.tablesaw.api.Table` |
+| Lazy query DAG | `LazyFrame` | `acero::Declaration` | `polars.LazyFrame` | `polars::lazy::LazyFrame` | `Dataset<Row>` |
+| GroupBy / Rolling | `groupby`, `rolling`, `ewm` | `acero` aggregate | `df.groupby`, `df.rolling` | `df.group_by` | `Table.summarize` |
+| ML bridge | `SklearnDataFrameBridge` | N/A | `sklearn` (`set_output`) | `linfa` | `Smile DataFrame` |
+
+### 5. Test & Benchmark Guidance
+
+```vetra
+$test: "dataframe_cow_and_ml_bridge_smoke" {
+    $var: DataFrame df <- DataFrame::new({ "x": [1.0, 2.0, 3.0], "y": [0i64, 1i64, 0i64] }, None, None, None, false);
+    $var: MlFeatureTargetSplit split <- to_feature_matrix_target(&df, "y", false)?;
+    assert_eq(split.feature_names_in.len(), 1usize);
+}
+
+$bench: "dataframe_groupby_sum_1m_rows" {
+    $var: DataFrame df <- DataFrame::new({ "k": [1i64, 2i64, 1i64, 2i64], "v": [10.0, 20.0, 30.0, 40.0] }, None, None, None, false);
+    $var: DataFrame _ <- df.groupby(["k"]).sum()?;
+}
+```
+

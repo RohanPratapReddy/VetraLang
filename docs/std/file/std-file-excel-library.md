@@ -276,3 +276,67 @@ $fn: "entry_excel_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::excel`)
+
+## 1. Error Taxonomy (`ExcelError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ExcelError : u16 {
+    InvalidWorkbook     = 0,   # Corrupt OOXML ZIP, missing [Content_Types].xml, or legacy BIFF mismatch
+    SheetNotFound       = 1,   # Requested worksheet name or index does not exist
+    DuplicateSheetName  = 2,   # Sheet name already exists or exceeds 31-char Excel limit
+    InvalidCellCoord    = 3,   # Out-of-bounds row (>1,048,576) or column (>16,384 / XFD)
+    CircularFormula     = 4,   # Topological DAG detected cycle during formula recalculation
+    EncryptedWorkbook   = 5    # Password-protected OOXML Agile Encryption without password
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `Workbook` | In-memory DOM of all sheets, styles, SST, charts | `&mut self` for edits; `&self` read-only | O(cells) RAM | Use `XlsxStreamWriter` for >100k rows |
+| `XlsxStreamWriter` | Constant-memory streaming ZIP64 + inline/SST writer | `&mut self`; sequential row append only | O(1) RAM, O(cells) I/O | `finish()` emits styles, rels, and ZIP64 EOCD |
+| `XlsxStreamReader` | Streaming XML pull parser over sheet XML + sharedStrings | `&mut self` | O(SST) + O(row_width) RAM | Avoids loading full DOM |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Sheet name `> 31` chars or containing `[]*?:/\` | Rejected with `DuplicateSheetName` / `InvalidWorkbook` per Excel OOXML limits |
+| Excel 1900 leap-year bug (`1900-02-29`, serial `60`) | Preserved on `.xlsx` read/write round-trip for 100% Excel compatibility |
+| Shared Strings Table (`SST`) deduplication | `XlsxStreamWriter(use_sst = true)` interns repeated strings in O(1) hash table |
+| Formula injection (`=`, `+`, `-`, `@` in text cell) | Stored as XML `<t>` string type (not `<f>` formula) so Excel does not evaluate text as formula |
+| Circular formula in `recalculate_all_formulas()` | Returns `Err(CircularFormula)` unless iterative calculation is explicitly enabled |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::excel`) | C (`libxlsxwriter`) | C++ (`OpenXLSX` / `xlnt`) | Python (`openpyxl` / `xlsxwriter`) | Rust (`calamine` / `rust_xlsxwriter`) | Java (`Apache POI`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DOM Workbook | `Workbook`, `Worksheet` | `lxw_workbook` | `xlnt::workbook` | `openpyxl.Workbook` | `umya_spreadsheet` | `XSSFWorkbook` |
+| Streaming Writer | `XlsxStreamWriter` | `workbook_new_opt(constant_memory)` | N/A | `xlsxwriter` (`constant_memory`) | `rust_xlsxwriter` | `SXSSFWorkbook` |
+| Streaming Reader | `XlsxStreamReader` | N/A | N/A | `openpyxl(read_only=True)` | `calamine::Xlsx` | `XSSFReader` (SAX) |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "excel_column_coord_roundtrip" {
+    assert_eq(get_column_letter(1u32), "A");
+    assert_eq(get_column_letter(16384u32), "XFD");
+    assert_eq(column_index_from_string("XFD")?, 16384u32);
+}
+
+$bench: "xlsx_stream_write_100k_rows" {
+    $var: XlsxStreamWriter w <- XlsxStreamWriter::create("build/bench.xlsx", true)?;
+    w.start_sheet("Data")?;
+    for i from 0 to 100000 {
+        w.append_row([CellValue::Number(i as f64), CellValue::Text("ok")])?;
+    }
+    w.finish()?;
+}
+```

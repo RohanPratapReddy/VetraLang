@@ -286,3 +286,127 @@ $export: {
     $state_mig_rolledback, $state_mig_shadow_online_copy, $state_mig_verified_locked
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL, WEBAUTHN PASSKEYS, SESSIONS & EDGE CASES (`$std::backend::orm`, `auth`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: OrmAuthError {
+    ErrNoResultFound,           # QuerySet.get() matched 0 rows
+    ErrMultipleObjectsReturned, # QuerySet.get() matched > 1 row
+    ErrIntegrityViolation(string), # UNIQUE or FOREIGN KEY constraint failure
+    ErrLockTimeout,             # Migration or SELECT FOR UPDATE exceeded lock_timeout_ms
+    ErrUnsafeDropRejected,      # orm_migration_fsm blocked destructive drop
+    ErrInvalidCredentials,      # PasswordHasher.verify_password failed
+    ErrTokenExpired,            # JWT exp_unix < now
+    ErrTokenSignatureInvalid,   # JWKS / HMAC / EdDSA signature mismatch
+    ErrTotpCodeInvalid,
+    ErrPasskeyChallengeFailed,
+    ErrAccessDenied             # RbacPolicy.authorize() returned false
+}
+
+$struct: SessionConfig {
+    string cookie_name <- "vtra_sid";
+    u64 ttl_secs <- 86400u64;
+    bool http_only <- true;
+    bool secure <- true;
+    bool rotate_on_privilege_change <- true;
+}
+
+$class: "SessionStore" {
+    $fn:"create_session"(SessionConfig &cfg, string subject_id, $map<string, string> data) -> Result<string, OrmAuthError>;
+    $fn:"load_session"(string session_id) -> Result<Option<$map<string, string>>, OrmAuthError>;
+    $fn:"invalidate_session"(string session_id) -> Result<void, OrmAuthError>;
+}
+
+$class: "WebAuthnPasskey" {
+    $fn:"begin_registration"(string rp_id, string user_id, string user_name) -> Result<string, OrmAuthError>;
+    $fn:"finish_registration"(string challenge_json, string client_attestation_json) -> Result<$buf[u8], OrmAuthError>;
+    $fn:"verify_assertion"(string challenge_json, &$buf[u8] stored_pubkey, string assertion_json) -> Result<bool, OrmAuthError>;
+}
+
+$fn:"orm_auth_error_message"(OrmAuthError err) -> string;
+```
+
+**Edge cases**:
+- `QuerySet<M>.get()` returns `ErrNoResultFound` on 0 rows and `ErrMultipleObjectsReturned` on >= 2 rows (matching Django's `DoesNotExist` / `MultipleObjectsReturned`).
+- `QuerySet<M>.paginate_keyset()` requires a deterministic unique tie-breaker column (typically `-id` or `created_at, id`) to avoid skipped or duplicated rows under concurrent inserts.
+- `JwtCodec.verify_with_jwks()` rejects `alg: "none"` and enforces `aud` + `exp` + `nbf` validation with a configurable 30 s clock-skew tolerance.
+- `PasswordHasher.verify_password` runs in constant time and transparently handles PHC-formatted `$argon2id$`, `$scrypt$`, and `$2b$` hashes.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `QuerySet<M>` | yes | yes (immutable builder value) | Owns AST predicate tree | `O(1)` builder chain; DB-bound on `fetch_all()` |
+| `DbTransaction` | yes | no | Owns checked-out pool connection (`Drop` rolls back if uncommitted) | `O(1)` savepoint/commit |
+| `PasswordHasher` | yes | yes | Stateless crypto wrapper | `O(m * t)` Argon2id memory-hard |
+| `JwtCodec` | yes | yes (cached JWKS) | Owns JWKS key cache | `O(1)` EdDSA/ES256 verify |
+| `RbacPolicy` | yes | yes (immutable post-setup) | Owns role-permission & ABAC maps | `O(1)` role check + `O(A)` ABAC rules |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| ORM + QuerySet | ODB / SQLite C | Django ORM / SQLAlchemy | Diesel / SeaORM | Hibernate / JPA / jOOQ | `$@Model`, `QuerySet<M>` |
+| Migrations | custom SQL | Django `makemigrations` / Alembic | `sqlx migrate` / Refinery | Flyway / Liquibase | `MigrationRunner`, `orm_migration_fsm` |
+| Auth / JWT / OIDC | `libargon2` + `libjwt` | `Django Auth` / `Authlib` | `argon2` + `jsonwebtoken` | Spring Security | `PasswordHasher`, `JwtCodec`, `OidcClient` |
+| Auto-Admin | none | Django Admin | none | Spring Data REST / Admin | `$@AdminModel`, `AdminSite` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **N+1 Elimination**: Use `.select_related(["account"])` for single-valued `ForeignKey`/`OneToOneField` (`SQL LEFT JOIN`) and `.prefetch_related(["tags"])` for `ManyToManyField` / reverse FKs (2 queries using `WHERE id IN (...)`).
+- **Connection Pooling**: `DbPoolConfig` routes `.using("replica")` / read-only `QuerySet`s to `read_replica_dsns` while pinning active `DbTransaction` blocks to `primary_dsn`.
+- **SQLite WAL**: `DbBackendKind.SqliteWal` enables `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;` automatically.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Run ORM and Auth tests against an in-memory `SqliteWal` (`":memory:"`) or ephemeral Postgres container wrapped in `DbTransaction.begin_atomic()` that rolls back at test teardown.
+- Mandatory test matrix: (1) `get()` 0 rows & >1 row errors, (2) `select_related` / `prefetch_related` query-count assertions (`<= 2` queries), (3) `savepoint` + `rollback_to`, (4) `Argon2id` verify + expired JWT rejection + RBAC/ABAC denial, (5) `MigrationRunner` `unsafe_drop_detected` gate.
+
+---
+
+# 11. PRACTICAL EXAMPLE: TRANSACTIONAL SAVEPOINT + KEYSET PAGINATION
+
+```vetra
+at $env:$path::$default <- "std.backend.orm" get {
+    "DbTransaction", "DbBackendKind", "QuerySet", "Q", "PageResult"
+}
+
+$fn:"transfer_and_list"(QuerySet<Invoice> qs, Option<string> cursor) -> Result<PageResult<Invoice>, string> {
+    $var: DbTransaction tx <- DbTransaction::begin_atomic(DbBackendKind::Postgres)?;
+    tx.savepoint("before_batch")?;
+    $var: PageResult<Invoice> page <- qs
+        .filter(Q::eq("status", "OPEN"))
+        .order_by("-id")
+        .paginate_keyset(cursor, 25u32)?;
+    tx.commit()?;
+    ret Ok(page);
+}
+```
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { OrmAuthError };
+    $struct: { SessionConfig };
+    $obj: { SessionStore, WebAuthnPasskey };
+    $fn: { orm_auth_error_message }
+}
+```

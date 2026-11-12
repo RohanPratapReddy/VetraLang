@@ -978,3 +978,30 @@ $var: DisturbanceObserver eso <- DisturbanceObserver::design_adrc_eso(2u, 25.0, 
 $var: ($arr[float64] u_opt, $arr[float64] traj) <-- mpc.compute_control(&x_curr, &u_prev, &y_ref_horizon).unwrap();
 ```
 
+---
+
+# 12. EDGE CASES, REAL-TIME OWNERSHIP, DETERMINISM & BENCHMARK GUIDANCE
+
+## 1. Edge Cases & Real-Time Guarantees
+
+| Condition / Operation | Behaviour | Notes |
+| :--- | :--- | :--- |
+| Improper `TransferFunction` (`deg(num) > deg(den)`) | Rejected by `tf2ss` (`ControlError::ImproperTransferFunction`) | Frequency-response (`bode`/`nyquist`) remains valid |
+| Unstabilizable `(A, B)` or undetectable `(A, C)` in `lqr`/`lqe` | `Err(ControlError::RiccatiSolutionFailed)` | Audited via `StructuralEngine::kalman_decompose` |
+| Infeasible `MpcController` hard constraints | Relaxes output bounds via `soft_slack_rho` penalty | Guarantees bounded control output on real-time plant |
+| `PidController::step` / `StateSpaceSystem::step` | `O(1)` / `O(n^2)` deterministic, **zero heap allocation** | Safe inside hard-real-time `$pl` sampled-data loops |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: `TransferFunction` and `StateSpaceSystem` own their coefficient matrices in `$vmem.$tier0_cache` / `$tier2_dram` and are `$sync`-safe when read-only; `PidController` and `MpcController` hold per-loop integrator/horizon state (`&mut self`).
+
+```vetra
+$test: "control_routh_and_pid_smoke" {
+    $var: RouthHurwitzResult r <- StabilityEngine::routh_hurwitz([1.0, 3.0, 2.0], 1e-7);
+    assert_true(r.is_strictly_stable);
+    $var: RouthHurwitzResult r_unstable <- StabilityEngine::routh_hurwitz([1.0, -1.0, 2.0], 1e-7);
+    assert_true(!r_unstable.is_strictly_stable);
+}
+```
+
+

@@ -4,7 +4,7 @@
 - **NOTE**: Package Members:
   1. **Member #1 (`std-graph-tree-library.md` — this doc)**: Graph/Property-Graph/Dynamic-CSR containers, Zero-Copy Graph Views, Graph & Tree Store/Wire/File Formats (`.vgr`, Arrow/Parquet Graph, Matrix Market `.mtx`, DIMACS, LGF, EdgeList/AdjList, GraphML, GEXF, GML, DOT, Pajek NET, LEDA, Node-Link/Cytoscape/Tree JSON, Newick/NHX, NEXUS, PhyloXML, Merkle Proof CBOR), `$vmem` Tier Topology, and `graph_storage_lifecycle_fsm`.
   2. **Member #2 ([`std-trees-containers-library.md`](std-trees-containers-library.md))**: Exhaustive Tree Containers & Algorithms (`AVL`, `RedBlack`, `Splay`, `Treap`, `ImplicitTreap`, `Scapegoat`, `AA`, `OrderStatistic`, `BTree`, `BPlusTree`, `BStarTree`, `VanEmdeBoas`, `XFastTrie`, `YFastTrie`, `WaveletTree`/`Matrix`, `PrefixTrie`, `CompressedRadixTree`, `TernarySearchTree`, `BurstTrie`, Ukkonen `SuffixTree`, `SA-IS` `SuffixArrayLcpTree`, `DAry`/`Binomial`/`Fibonacci`/`Pairing`/`Leftist`/`Skew`/`MinMax`/`Radix` heaps, `SegmentTree`/`Beats`/`PersistentSegmentTree`, `FenwickTree1D/2D`, `LinkCutTree`, `EulerTourTree`, `HLD`, `CentroidDecomposition`, `SparseTableRmq`, `CartesianTree`, `KDTree`, `BallTree`, `VPTree`, `CoverTree`, `QuadTree`, `Octree`, `RStarTree`, `BspTree`, `BvhTree`, `IntervalTree`, `FractionalCascadingRangeTree2D`, `MerkleTree`, `SparseMerkleTree`, `VerkleTree`, `MerklePatriciaTrie`, `RopeTree`, `FingerTree`, `RoseTree`, `DisjointSetForest`, `RollbackDisjointSet`, plus all classical tree algorithms).
-  3. **Member #3 ([`std-graphs-algorithms-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/graphs/std-graphs-algorithms-library.md))**: Exhaustive Graph Algorithms & Generators (BFS/DFS/Bidirectional/IDDFS/Beam/LexBFS, Dijkstra/A*/0-1/Dial/Bellman-Ford/SPFA/Floyd-Warshall/Johnson/Yen/Eppstein/Contraction Hierarchies/ALT, Kruskal/Prim/Boruvka/Chu-Liu Edmonds Directed MST, Kahn/All-Topo/SimpleCycles/CycleBasis/TransitiveReduction, Tarjan/Kosaraju SCC/Articulation/Bridges/BlockCut/SPQR/KCore/KTruss/StoerWagner/KargerStein/GomoryHu/LengauerTarjan Dominators/Treewidth, EdmondsKarp/Dinic/HLPP PushRelabel/BoykovKolmogorov/MCMF/NetworkSimplex/HopcroftKarp/Edmonds Blossom/Hungarian/JonkerVolgenant/GaleShapley, PageRank/PPR/HITS/Brandes/Closeness/Harmonic/Eigenvector/Katz/Wiener, Louvain/Leiden/GirvanNewman/LPA/Infomap/MCL, DSATUR Coloring/BoyerMyrvold Planarity/VF2/Bliss/WL-Hash/GED/BronKerbosch/HeldKarp/Christofides/Hierholzer/ChinesePostman/LinkPrediction, and Synthetic Graph/Tree Generators).
+  3. **Member #3 ([`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md))**: Exhaustive Graph Algorithms & Generators (BFS/DFS/Bidirectional/IDDFS/Beam/LexBFS, Dijkstra/A*/0-1/Dial/Bellman-Ford/SPFA/Floyd-Warshall/Johnson/Yen/Eppstein/Contraction Hierarchies/ALT, Kruskal/Prim/Boruvka/Chu-Liu Edmonds Directed MST, Kahn/All-Topo/SimpleCycles/CycleBasis/TransitiveReduction, Tarjan/Kosaraju SCC/Articulation/Bridges/BlockCut/SPQR/KCore/KTruss/StoerWagner/KargerStein/GomoryHu/LengauerTarjan Dominators/Treewidth, EdmondsKarp/Dinic/HLPP PushRelabel/BoykovKolmogorov/MCMF/NetworkSimplex/HopcroftKarp/Edmonds Blossom/Hungarian/JonkerVolgenant/GaleShapley, PageRank/PPR/HITS/Brandes/Closeness/Harmonic/Eigenvector/Katz/Wiener, Louvain/Leiden/GirvanNewman/LPA/Infomap/MCL, DSATUR Coloring/BoyerMyrvold Planarity/VF2/Bliss/WL-Hash/GED/BronKerbosch/HeldKarp/Christofides/Hierholzer/ChinesePostman/LinkPrediction, and Synthetic Graph/Tree Generators).
 - **NOTE**: Non-duplicating delegation: Dense/sparse linear-algebraic `scipy.sparse.csgraph` matrices live in [`$std::linalg::csgraph`](../math/std-linalg-vectors-matrices-library.md); kernel-level CSR `$vmem` HugePage paging lives in `CsrGraphEngine` ([`database-engine.md`](../../engines/database-engine.md)); XML/JSON/Parquet low-level codecs delegate to [`$std::$file::markup`](../file/std-file-xml-html-library.md), [`$std::$file::json`](../file/std-file-json-jsonl-library.md), and [`$std::$file::columnar`](../file/std-file-parquet-arrow-library.md); unified `$std::model` save/load/transfer for `.vgr`/`.vtr` bridges [`std-model-format-and-serialization-library.md`](../ml-dl/std-model-format-and-serialization-library.md); and graph/tree exceptions `E8101..E8116` live in [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is strictly forbidden in runtime scopes.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
@@ -401,4 +401,76 @@ $fn:"build_freeze_and_persist_graph"() -> Result[u64, GraphFormatParseError] {
     $ret Ok(bytes_written);
 }
 ```
+
+---
+
+# 9. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 9.1 Cross-Language Parity Map
+
+| Capability | C / C++ (Boost Graph / LEMON / igraph) | Python (NetworkX / graph-tool / Bio.Phylo) | Rust (`petgraph` / `graph_builder`) | Java (JGraphT / Guava `Graph`) | Vetra `$std::graph` / `store` / `io` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Mutable graphs & multigraphs | `adjacency_list`, `ListDigraph` | `nx.Graph`, `DiGraph`, `MultiGraph`, `MultiDiGraph` | `UnGraph`, `DiGraph`, `GraphMap` | `SimpleGraph`, `DirectedMultigraph` | `Graph`, `DiGraph`, `MultiGraph`, `MultiDiGraph`, `DAG`, `BipartiteGraph`, `HyperGraph` |
+| High-speed CSR / PMA | `compressed_sparse_row_graph` | `scipy.sparse.csgraph`, `graph-tool` | `Csr` (`petgraph`), `graph_builder` | `CSRGraph` | `StaticCsrGraph`, `DirectedCsrGraph`, `PackedMemoryGraph`, `BitPackedAdjGraph` |
+| Lazy zero-copy views | `filtered_graph`, `reverse_graph` | `nx.subgraph`, `reverse`, `ego_graph` | `Reversed`, `EdgeFiltered` | `AsSubgraph`, `EdgeReversedGraph` | `SubgraphView`, `EdgeSubgraphView`, `ReversedDiGraphView`, `EgoGraphView` |
+| Graph interchange I/O | `read_graphviz`, `read_graphml` | `read_graphml`, `read_gexf`, `read_gml`, `read_edgelist` | `dot`, `graphml` crates | `GraphMLExporter`, `DOTImporter` | `GraphIo` (`.vgr`, Parquet, GraphML, GEXF, GML, DOT, Pajek, MTX, DIMACS, JSON) |
+| Phylogenetic / tree I/O | custom | `Bio.Phylo` Newick / NEXUS / PhyloXML | `newick` | `Forester` | `TreeIo` (Newick, NHX, NEXUS, PhyloXML, S-Expr, Merkle CBOR) |
+
+## 9.2 Container & I/O Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `Graph` / `DiGraph` | `O(1)` avg `add_node`/`add_edge`; `O(deg(v))` `remove_node` | Owns adjacency hash tables in `$tier2_dram` | Concurrent `&self` reads safe; `&mut self` exclusive | `NodeNotFound`, `EdgeNotFound` |
+| `DAG::add_edge_checked` | `O(1)` avg, `O(V + E)` worst (Pearce–Kelly) | Owns `DiGraph` + topological order | Exclusive `&mut self` | `CycleDetectedError` |
+| `StaticCsrGraph::neighbors_slice` | `O(1)` slice borrow | Returns zero-copy `Span[u32]` into `$tier2_dram`/`$tier3_cxl` | Concurrent reads safe (`&self`) | — |
+| `PackedMemoryGraph::insert_edge_pma` | `O(log² E)` amortized | Gapped sorted `$vmem` slabs (~1.4× CSR) | Exclusive `&mut self` | `GraphError` |
+| `BitPackedAdjGraph::common_neighbors_popcnt` | `O(V / 64)` (`POPCNT`) | `V² / 8` bytes aligned to 64B cache lines | Concurrent reads safe | — |
+| `GraphIo::mmap_read_vgr` | `O(1)` mount (`mmap`) + CRC32C header check | Read-only `$tier5_storage` `$vmem` map | Concurrent reads safe across processes | `GraphFormatParseError` |
+| `TreeIo::parse_newick` | `O(N)` linear stack parser | Owns `RoseTree[str]` | Pure; thread-safe | `TreeSerializationError` |
+
+## 9.3 Edge Cases & Security Invariants
+
+1. **XXE & entity-expansion lockout**: `GraphIo::read_graphml`, `read_gexf`, and `TreeIo::parse_phyloxml` disable external DTDs and entity expansion (`$std::$file::markup`), rejecting XML bombs with `GraphFormatParseError` / `TreeSerializationError`.
+2. **Corrupt `.vgr` header (`CRC32C`)**: `GraphIo::mmap_read_vgr` verifies `VgrFileHeader::header_crc32c` and bounds-checks `row_ptr_offset`, `col_idx_offset`, and `weight_offset` against file length before mapping, transitioning `graph_storage_lifecycle_fsm` to `$state_graph_corrupted` on mismatch.
+3. **Self-loops in `DAG` and `BipartiteGraph`**: `DAG::add_edge_checked(u, u, w)` always fails with `CycleDetectedError`; `BipartiteGraph` enforces disjoint left/right vertex sets.
+4. **View lifetime safety**: `SubgraphView`, `ReversedDiGraphView`, and `Span[u32]` from `neighbors_slice` borrow the underlying graph via `$borrow_checker`—mutating the parent graph while a view is live is rejected at compile time.
+5. **Duplicate edges in `CsrBuilder::build_sorted_dedup`**: sorts neighbor lists per vertex and deduplicates parallel `(u, v)` edges deterministically.
+
+## 9.4 Worked Example — `DAG` Cycle Guard + `PackedMemoryGraph` + `.vgr` Mmap + `TreeIo`
+
+```vetra
+$import: { $std::graph; $std::graph::store; $std::graph::io; $std::tree::io; }
+
+$fn: dag_pma_and_tree_io_demo() -> Result[void, GraphError] {
+    # 1. Cycle-enforced DAG
+    $var: DAG[str, f64] dag <- DAG[str, f64]::new();
+    dag.add_edge_checked("a", "b", 1.0)?;
+    $match: dag.add_edge_checked("b", "a", 1.0) {
+        Err(_cyc) => { /* CycleDetectedError caught deterministically */ },
+        Ok(_)     => $fail("back-edge in DAG must fail"),
+    }
+
+    # 2. Streaming PMA -> StaticCsrGraph -> .vgr mmap
+    $var: PackedMemoryGraph[u32, f64] pma <- PackedMemoryGraph[u32, f64]::with_vertex_count(4u64);
+    pma.insert_edge_pma(0u32, 1u32, 2.5)?;
+    $var: StaticCsrGraph[u32, f64] csr <- pma.compact_to_static_csr();
+    GraphIo::write_vgr(&csr, "./tmp_pma.vgr")?;
+    $var: StaticCsrGraph[u32, f64] mapped <- GraphIo::mmap_read_vgr("./tmp_pma.vgr")?;
+    assert_eq(mapped.degree_u32(0u32), 1u32);
+
+    # 3. Newick phylogenetic tree round-trip
+    $var: RoseTree[str] phylo <- TreeIo::parse_newick("(A:0.1,B:0.2)Root;")?;
+    assert_true(TreeIo::to_newick(&phylo, true, false).len() > 0u);
+    ret Ok(());
+}
+```
+
+## 9.5 Performance, Platform & Test Guidance
+
+- **2MB HugePages & `$tier0_cache`**: `StaticCsrGraph` and `DirectedCsrGraph` allocate `row_offsets` and `col_indices` on 2MB HugePages in `$tier2_dram` to avoid 4KB TLB misses on large random-access graph traversals.
+- **Testing & Benchmarks**:
+  - **Format round-trips**: test `GraphIo` write→read round-trips for `.vgr`, GraphML, GEXF, GML, DOT, Pajek, and JSON schemas, plus fuzzing malformed headers for `GraphFormatParseError`.
+  - **PMA vs CSR equivalence**: insert/erase random edges in `PackedMemoryGraph`, compact to `StaticCsrGraph`, and assert identical sorted adjacency lists.
+  - **Benchmarks**: measure `mmap_read_vgr` startup latency (`us`), `CsrBuilder::build_sorted_dedup` throughput (`M edges/s`), and `BitPackedAdjGraph::common_neighbors_popcnt` speed.
+- **Cross-links**: [`std-trees-containers-library.md`](std-trees-containers-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md), [`database-engine.md`](../../engines/database-engine.md).
 

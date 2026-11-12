@@ -218,3 +218,97 @@ $fn: "entry_optics_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+## 5. Missing Exported Specifications, Edge Cases & Smoke Tests
+
+### 5.1 Exported Structs, Aliases & Waveguide/Nonlinear Extensions
+
+```vetra
+# Convenience alias matching example-section imports
+$type: GeometricWaveOptics <- GeometricalOptics;
+
+# Optical fiber modal/chromatic dispersion and attenuation channel descriptor
+$struct: FiberOpticChannel {
+    float64 core_radius_m,
+    float64 n_core,
+    float64 n_cladding,
+    float64 numerical_aperture,
+    float64 attenuation_db_per_km,
+    float64 chromatic_dispersion_ps_per_nm_km,
+    float64 length_m
+}
+
+# Nonlinear optical susceptibility tensor summary (chi^(2), chi^(3), Kerr n2)
+$struct: NonlinearSusceptibility {
+    float64 chi2_pm_per_v,
+    float64 chi3_m2_per_v2,
+    float64 kerr_n2_m2_per_w,
+    float64 two_photon_beta_m_per_w
+}
+
+$cls: FiberAndNonlinearOptics {
+    # V-number: V = (2 * pi * a / lambda) * NA; single-mode iff V < 2.4048
+    $fn: v_number(float64 core_radius_m, float64 na, float64 wavelength_m) -> (float64 v, $err? err) {
+        $if (core_radius_m <= 0.0 || na <= 0.0 || wavelength_m <= 0.0) {
+            $ret (0.0, OpticsError::NonPositiveWavelengthOrAperture);
+        }
+        $ret ((2.0 * 3.141592653589793 * core_radius_m / wavelength_m) * na, $none);
+    }
+
+    # Self-phase modulation nonlinear phase shift: phi_NL = (2 * pi / lambda) * n2 * I * L_eff
+    $fn: spm_nonlinear_phase(
+        NonlinearSusceptibility& chi,
+        float64 intensity_w_per_m2,
+        float64 effective_length_m,
+        float64 wavelength_m
+    ) -> (float64 phi_nl_rad, $err? err) {
+        $if (wavelength_m <= 0.0 || effective_length_m < 0.0) {
+            $ret (0.0, OpticsError::NonPositiveWavelengthOrAperture);
+        }
+        $ret ((2.0 * 3.141592653589793 / wavelength_m) * chi.kerr_n2_m2_per_w * intensity_w_per_m2 * effective_length_m, $none);
+    }
+}
+```
+
+### 5.2 Error Semantics, Edge Cases, Thread-Safety & Memory Ownership
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+| Condition / Edge Case | Behaviour / Error Variant | Complexity & Notes |
+|---|---|---|
+| `n1 * sin(theta_i) > n2` in `snell_refraction` or `thin_film_reflectance_transmittance` | `OpticsError::TotalInternalReflectionTrap` | `O(1)`; transition into `$state_optics_tir_evanescent_fault` |
+| `lambda_um^2 == C_k` in `sellmeier_refractive_index` | `OpticsError::SellmeierResonancePole` | `O(K)` over `B_k, C_k` terms; guards division by zero at absorption band |
+| `do == f` in `thin_lens_image` (collimated output at infinity) | `OpticsError::CollimatedObjectAtFocus` or `di <- +inf` per strict/permissive mode | `O(1)`; avoids silent NaN |
+| `wavelength <= 0.0` or `waist_w0 <= 0.0` or `f_number <= 0.0` | `OpticsError::NonPositiveWavelengthOrAperture` | `O(1)` |
+| `FresnelDiffraction` 2D FFT propagation | `O(N^2 log N)` | Stack/arena-backed scratch in `$vmem.$tier0_ram` or `$tier1_vram` |
+
+- **Thread-Safety & Ownership**: `AbcdRayMatrix`, `GaussianBeam`, `SellmeierMaterial`, `FiberOpticChannel`, and `NonlinearSusceptibility` are immutable value structs safe to share across `$pl` threads. `ThinFilmMultilayer.layers` (`$span<ThinFilmLayer>`) and `ZernikeWavefront.c_nm` (`$vec<float64>`) are caller-owned; `PhotonicsWavefrontEngine` transfer-matrix and Zernike evaluations do not retain references beyond the call.
+
+### 5.3 Smoke Tests (`$test`)
+
+```vetra
+$import: {
+    GeometricalOptics, PhotonicsWavefrontEngine, FiberAndNonlinearOptics,
+    FiberOpticChannel, NonlinearSusceptibility
+} $from "$std::science::optics";
+
+$test: test_optics_snell_strehl_and_fiber_v_number() {
+    (float64 theta_t, $err? err_snell) <- GeometricalOptics::snell_refraction(1.0, 1.5, 0.5);
+    $assert(err_snell == $none);
+    $assert(theta_t > 0.3 && theta_t < 0.34);
+
+    # Total internal reflection: n1=1.5 -> n2=1.0 at 1.0 rad (~57.3 deg > critical ~41.8 deg)
+    (float64 _, $err? err_tir) <- GeometricalOptics::snell_refraction(1.5, 1.0, 1.0);
+    $assert(err_tir != $none);
+
+    float64 strehl <- PhotonicsWavefrontEngine::marechal_strehl_ratio(1.0 / 14.0);
+    $assert(strehl > 0.79 && strehl < 0.85);
+
+    (float64 v, $err? err_v) <- FiberAndNonlinearOptics::v_number(4.1e-6, 0.14, 1550.0e-9);
+    $assert(err_v == $none);
+    $assert(v > 2.2 && v < 2.4048); # Single-mode SMF-28 regime
+}
+```
+

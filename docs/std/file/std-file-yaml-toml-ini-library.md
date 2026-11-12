@@ -220,3 +220,62 @@ $fn: "entry_config_files_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::yaml`, `toml`, `ini`)
+
+## 1. Error Taxonomy (`ConfigFormatError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ConfigFormatError : u16 {
+    YamlSyntaxError     = 0,   # Indentation, tab-in-indent, or scanner error with YamlMark line/col
+    YamlAliasBomb       = 1,   # Anchor/alias expansion exceeded YamlSafetyLimits.max_alias_expansions
+    YamlUnsafeTag       = 2,   # Non-YAML-1.2 tag (e.g. !!python/object) rejected by SafeLoader
+    TomlParseError      = 3,   # TOML v1.0.0 syntax error, duplicate key, or mixed-type array in strict mode
+    IniInterpolationErr = 4,   # Missing key or cycle in %(key)s / ${section:key} interpolation
+    DotEnvParseError    = 5    # Unterminated quote in .env file
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `YamlCodec` | Stateless parser/serializer; returns `YamlNode` tree | `Send + Sync` | Parse O(bytes + alias_budget) | SafeLoader only (never instantiates arbitrary classes) |
+| `Tomllib` / `TomlEditDoc` | `TomlEditDoc` owns lossless CST preserving comments, key order, and whitespace | `&self` read; `&mut self` edit | O(bytes) | `to_string_roundtrip()` preserves untouched formatting |
+| `ConfigParser` / `DotEnvFile` | Owns section/key map | `&mut self` write; `&self` read | O(1) lookup | Supports `BasicInterpolation` and `ExtendedInterpolation` |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| YAML Billion Laughs (`&a [*a, *a, ...]`) | Enforces `max_alias_expansions` (default 100) and `max_depth` (default 64); aborts with `YamlAliasBomb` |
+| YAML 1.1 `yes`/`no`/`on`/`off` ("Norway problem") | `YamlCodec` defaults to **YAML 1.2 Core Schema**: `no`, `off`, `on` are strings, only `true`/`false` are booleans |
+| YAML `!!python/object` or custom executable tags | Rejected unconditionally with `YamlUnsafeTag` |
+| TOML v1.0.0 duplicate keys or redefining inline table | Rejected with `TomlParseError` |
+| `.env` secret values | Marked `$secret` when loaded via `load_and_validate_config_pipeline` so debuggers/logs redact them |
+
+## 4. Cross-Language Equivalence Map
+
+| Format | Vetra (`$std::$file::yaml`, `toml`, `ini`) | C (`libyaml` / `tomlc99`) | C++ (`yaml-cpp` / `toml++`) | Python (`PyYAML` / `tomllib` / `tomlkit` / `configparser`) | Rust (`serde_yaml` / `toml` / `toml_edit`) | Java (`SnakeYAML` / `tomlj`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| YAML | `YamlCodec`, `YamlNode` | `yaml_parser_t` | `YAML::Node` | `yaml.safe_load` | `serde_saphyr` / `yaml_rust2` | `LoaderOptions` + `Yaml` |
+| TOML (read / CST) | `Tomllib`, `TomlEditDoc` | `toml_parse` | `toml::parse` | `tomllib`, `tomlkit` | `toml`, `toml_edit` | `Toml.parse` |
+| INI / .env | `ConfigParser`, `DotEnvFile` | `inih` | `simpleini` | `configparser`, `python-dotenv` | `rust-ini`, `dotenvy` | `ini4j` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "yaml_norway_problem_and_alias_bomb" {
+    $var: YamlNode n <- YamlCodec::load_str("country: NO\n")?;
+    assert_eq(n.get("country")?.as_str()?, "NO");
+    assert_true(YamlCodec::load_str("a: &a [*a, *a]\n").is_err());
+}
+
+$bench: "toml_cst_roundtrip_parse" {
+    $var: TomlEditDoc _ <- ConfigDocument::load_toml_preserving("Vetra.toml")?;
+}
+```

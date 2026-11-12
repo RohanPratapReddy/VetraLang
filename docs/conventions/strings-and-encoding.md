@@ -269,3 +269,83 @@ $var: str_p <- p.to_algebraic_string()             // "x^2 - 3x + 2"
 $var: parsed_p <- $poly<f64>::parse("3x^3 - 5x + 4")
 $var: deg <- parsed_p.degree()                     // 3
 ```
+
+
+---
+
+# 9. SUPPLEMENTAL REFERENCE: STRING API, CROSS-LANGUAGE COMPARISON & UNICODE EDGE CASES
+
+## 1. Core `str` Method & Function Surface
+
+| Operation | Signature | Return / Error Behavior | Complexity | Ownership & Thread-Safety |
+| :--- | :--- | :--- | :--- | :--- |
+| **Byte length / emptiness** | `len(s: &str) -> uint64`, `is_empty(s: &str) -> bool` | Exact UTF-8 byte count (never scans for NUL) | $O(1)$ | Read-only borrow `&str`; thread-safe |
+| **Code-point count** | `char_count(s: &str) -> uint64` | Counts valid Unicode scalar values (`char32`) | $O(N)$ SIMD | Read-only borrow `&str`; thread-safe |
+| **Validated construction** | `from_utf8(bytes: &[uint8]) -> Result[&str, Utf8Error]` | Returns `Err(Utf8Error)` with failing byte offset on invalid UTF-8 | $O(N)$ SIMD | Zero-copy borrow over `bytes` |
+| **Checked slicing** | `get_slice(s: &str, start: uint64, end: uint64) -> Option[&str]` | `None` if `start`/`end` out of bounds or not on a UTF-8 code-point boundary; `s[start..end]` traps with `$panic` | $O(1)$ | Zero-copy sub-slice in `$vmem` |
+| **Search & predicates** | `contains(s: &str, pat: &str) -> bool`, `starts_with(...)`, `ends_with(...)`, `find(...) -> Option[uint64]` | Byte index of first match or `None` | $O(N)$ SIMD Two-Way / `vpcmpeqb` | Read-only borrow |
+| **Splitting & trimming** | `split(s: &str, sep: &str) -> Iter[&str]`, `trim(s: &str) -> &str` | Lazy zero-copy slice iterator; `trim` strips Unicode `White_Space` | $O(1)$ init, $O(N)$ iter | Zero-copy borrows |
+| **Mutation & allocation** | `push_str(s: &mut str, rhs: &str)`, `replace(s: &str, old: &str, new: &str) -> $own str`, `to_upper()` / `to_lower() -> $own str` | Amortized growth in `$vmem.$tier2_dram`; panics only on OOM | Amortized $O(\|\text{rhs}\|)$ / $O(N)$ | Requires `$mut` or allocates new `$own str` |
+| **Transcoding** | `to_utf16(s: &str) -> $list[char16]`, `to_utf32(s: &str) -> $list[char32]` | Emits U+FFFD replacement or `Result` error on unpaired surrogates | $O(N)$ SIMD | Allocates target container in `$vmem` |
+
+### Specialized String & Byte Literal Forms (`GAP-CONV-03`)
+
+In addition to standard UTF-8 literals (`"..."`), raw strings (`r"..."`), and multi-line strings (`'''...'''`), Vetra defines three specialized literal prefixes:
+
+| Literal Form | Resulting Type | Storage & Lifetime | Encoding & Escape Rules | Primary Use Case |
+| :--- | :--- | :--- | :--- | :--- |
+| **`f"..."`** | `$own str` (or static `&str` if `$comptime`-pure) | `$vmem.$tier2_dram` (or `$rodata` if folded) | Full UTF-8; `{expr}` and `{expr:fmt}` interpolation; `{{`/`}}` literal braces | Compile-time checked formatting & CLI/log output |
+| **`b"..."` / `br"..."`** | `&[uint8]` (coerces to `[uint8; N]`) | `$rodata` (`'static`) | ASCII (`0x00`–`0x7F`) + `\xNN` byte escapes only; `br"..."` disables escapes | Binary protocols, magic headers, SIMD byte tables |
+| **`c"..."` / `cr"..."`** | `&CStr` (`$std::ffi::CStr`) | `$rodata` (`'static`, auto-appended `\0`) | Valid UTF-8 or non-zero `\xNN`; **interior `\0` forbidden** | Zero-copy NUL-terminated C FFI (`*const char8`) |
+
+1. **Compile-Time Checked `f"..."` Interpolation**:
+   - Every `{expr}` placeholder inside `f"..."` is type-checked at compile time: `{expr}` requires `Display`, `{expr:?}` requires `Debug`, and numeric format specifiers (`:08x`, `:.4f`, `:b`) are validated against the expression's type.
+   - Unbalanced braces, invalid format specifiers, or missing `Display`/`Debug` implementations fail compilation (`E0001`–`E0999` syntax / `E1000`-range type error).
+2. **Byte-String `b"..."` Edge Cases**:
+   - Non-ASCII scalar values (`> 0x7F`) written directly inside `b"..."` are rejected by the lexer (`E0001`–`E0999`); arbitrary raw bytes MUST use `\xNN` (e.g., `b"\xFF\x00"`).
+3. **C-String `c"..."` Edge Cases**:
+   - The compiler appends a single trailing `0x00` byte in `$rodata` without allocating at runtime. Any explicit `\0` or `\x00` inside the literal body triggers a compile-time interior-NUL error (`E0001`–`E0999`) to prevent silent truncation across C FFI boundaries.
+
+```vetra
+$import: $std::ffi::CStr;
+
+# 1. Compile-time checked f-string interpolation
+$var: str host <- "node-07";
+$var: uint16 port <- 9000u16;
+$var: $own str endpoint <- f"tcp://{host}:{port:04}";
+$var: $own str escaped  <- f"literal braces: {{ok}} -> {endpoint}";
+
+# 2. Byte-string literals (&[uint8] in $rodata)
+$var: &[uint8] elf_magic <- b"\x7FELF\x02\x01\x01\x00";
+$var: &[uint8] raw_regex <- br"\d+\.\d+";
+
+# 3. NUL-terminated C-string literal (&CStr in $rodata)
+$var: &CStr lib_name <- c"libvetra_rt.so";
+$var: *const char8 c_ptr <- lib_name.as_ptr();
+```
+
+## 2. Cross-Language String Model Comparison
+
+| Feature | Vetra | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Default encoding | UTF-8 (`char8` / `str`) | Encoding-agnostic `char*` | `char` / `char8_t` (UTF-8) | Unicode (UCS-1/2/4) | UTF-8 (`String`/`&str`) | UTF-16 / Compact Latin-1 |
+| Mutability | `$own str` mutable; `&str` immutable view | Mutable `char*` | `std::string` mutable; `string_view` immutable | Immutable `str` | `String` mutable; `&str` immutable | Immutable `String`; mutable `StringBuilder` |
+| NUL termination | Length-prefixed (`$length`), not NUL-terminated | NUL-terminated (`\0`) | Length-prefixed + `\0` | Length-prefixed | Length-prefixed (separate `CStr`) | Length-prefixed |
+| Indexing unit | Byte-range slice on code-point boundaries; `char32` for code points | Byte (`char`) | Byte (`char`) | Code point (`O(1)`) | Byte (`u8`), must be char boundary | UTF-16 code unit (`char`) |
+| Literal storage | `$rodata` / `$vmem.$tier0_cache` | `.rodata` | `.rodata` | Interned constants | `.rodata` (`&'static str`) | String pool |
+
+## 3. Unicode, Encoding & Memory Edge Cases
+1. **Mid-Codepoint Slicing**: Indexing or slicing `s[i..j]` where `i` or `j` falls inside a multi-byte UTF-8 sequence (continuation byte `10xxxxxx`) is a runtime contract violation (`$panic` in debug/release); use `get_slice()` for fallible slicing or `as_bytes()` for raw byte access.
+2. **Surrogate Code Points (`U+D800`–`U+DFFF`)**: Valid in `char16` (UTF-16 surrogate pairs) for Windows/JVM interop, **forbidden** in UTF-8 `str` and `char32` scalar values (rejected by `from_utf8` with `Utf8Error`).
+3. **Grapheme Clusters vs. Code Points**: `char32` represents a single Unicode scalar value, not a user-perceived grapheme cluster (e.g., `"e\u{0301}"` or ZWJ emoji sequences have multiple `char32` values). Use `$std::text` / `$std::unicode` for grapheme segmentation.
+4. **Empty String & SSO**: An empty `$own str` has `$length == 0` and `$capacity == 0` with zero heap allocation; `$rodata` literals have immutable lifetime for the entire program duration.
+
+## 4. Platform, Performance & Testing Guidance
+- **Platform Interop**: POSIX/Linux syscalls consume UTF-8 `char8` directly; Windows Win32 `*W` APIs require UTF-16 `char16` transcoding at the FFI boundary.
+- **SIMD Acceleration**: AVX-512 (`VPTERNLOG` / `VPCMPEQB` with `k0`–`k7` 64-byte masks) on `x86_64`, NEON 16-byte vector loads on `aarch64`, and RVV on `riscv64` accelerate `from_utf8`, `strlen`, `find`, and ASCII case folding.
+- **Testing**: Include empty strings, 1-byte ASCII, 2/3/4-byte UTF-8 (`Ω`, `🚀`), 63/64/65-byte SIMD boundary strings, invalid UTF-8 (`0xFF`, overlong encodings, truncated sequences), and mid-codepoint slice panic tests.
+
+## 5. Cross-Links
+- Escape sequences & literal matrix: [`containers-and-constants.md`](containers-and-constants.md) (§2)
+- Regex DFA & `$einsum` parsing: [`regex-parser-engine.md`](../engines/regex-parser-engine.md)
+- Character & string standard library: [`std-io-library.md`](../std/core/std-io-library.md)

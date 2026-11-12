@@ -88,3 +88,33 @@ $stmac: $SysNetDbSciBootstrapFSM {
 }
 ```
 
+---
+
+# REFERENCE SUPPLEMENT: LOWERING ORDER CONTRACT, EDGE CASES & VERIFICATION
+
+## 1. Topological Lowering Order Contract
+- **Phase A (Systems & Interrupts)**: `$std::interrupts`, `$std::sys`, and `$std::hooks` lower directly on top of `process-and-hardware-control.md` and `memory-safety.md`.
+- **Phase B (Net, Crypto, DB, Science)**: `$std::crypto`, `$std::net`, `$std::db`, and `$std::science` compile in Stage-2+ once `network-engine.md`, `database-engine.md`, and `security-and-cryptography.md` are active.
+
+## 2. Edge Cases & Failure Modes
+1. **Constant-time verification in `$std::crypto`**: `$const_time` blocks MUST NOT be weakened by Stage-2 `-O3` optimizations; compiler preserves branchless `CMOV`/`CSEL` sequences.
+2. **ISR `$noexcept` violation in `$std::interrupts`**: Top-half handlers calling heap/async `$std::net` or `$std::db` APIs are rejected at compile time.
+
+## 3. Pure-Vetra Lowering Gate Example
+
+```vetra
+$fn:"verify_snds_bootstrap"(bool intr_ok, bool crypto_ct_ok) -> Result[bool, str] {
+    if (!intr_ok) { ret Err("interrupts_must_lower_before_net_db"); }
+    ret Ok(crypto_ct_ok);
+}
+```
+
+## 3.1 Hyper-Async vs. Minimal Synchronous Gates
+
+Across `std/systems`, `net`, `db`, `crypto`, and `science`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—top-half `<50ns` ISR `$noexcept` handlers, `CR3`/`TTBR0` page-table/TLB commits, `$const_time` key zeroization, hardware entropy seed checks (`rdrand`/`rdseed`/`rndr`), and strict-mode WAL fsync barriers. **Everything else** (bottom-half `$intr` deferral, non-blocking sockets/HTTP/QUIC, DB queries, bulk AEAD/PQ/PKI/ZK/FHE pipelines, and physics/quantum simulations) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+
+## 4. Verification & Cross-Links
+- **Verification**: Validate constant-time assembly output on `$std::crypto`, WAL crash-recovery on `$std::db`, and ISR `$noexcept` invariants on `$std::interrupts`.
+- **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`../engines/network-engine.md`](../engines/network-engine.md) · [`../engines/database-engine.md`](../engines/database-engine.md) · [`../engines/security-and-cryptography.md`](../engines/security-and-cryptography.md)
+
+

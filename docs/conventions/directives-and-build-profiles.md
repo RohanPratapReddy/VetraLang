@@ -340,3 +340,135 @@ $fn:"spectral_signal_analysis"($vec<f64, 1024> signal, $mat<f64, 1024, 1024> ker
     $return: p_sq.to_vec()
 }
 ```
+
+
+---
+
+# 10. SUPPLEMENTAL REFERENCE: ATTRIBUTE CATALOG, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. `@cfg` Predicate Keys & Boolean Combinators
+`@cfg(...)` accepts atomic predicates and nested combinators `all(...)`, `any(...)`, `not(...)`:
+
+| Predicate Key | Example Values | Meaning |
+| :--- | :--- | :--- |
+| `target_arch` | `"x86_64"`, `"aarch64"`, `"riscv64"`, `"nvptx64"`, `"spirv64"`, `"vetra-mpu-v1"` | Target CPU/GPU/MPU ISA |
+| `target_os` | `"linux"`, `"windows"`, `"macos"`, `"none"` (bare-metal) | Target OS |
+| `target_env` | `"gnu"`, `"musl"`, `"msvc"`, `""` | Target C/ABI runtime |
+| `target_endian` | `"little"`, `"big"` | Byte order |
+| `target_pointer_width` | `"32"`, `"64"` | Native pointer bit-width |
+| `target_feature` | `"avx512f"`, `"sve2"`, `"neon"`, `"rvv"` | Enabled ISA extension |
+| `profile` | `"dev"`, `"release"`, `"realtime"`, `"size_opt"` | Active build profile |
+| `feature` | `"gpu_accel"`, ... | Cargo/pkg feature flag in `registrar.pkg.yml` |
+| `test` | bare `@cfg(test)` | Active only during `vetra test` |
+
+```vetra
+@cfg(all(target_arch = "x86_64", any(target_feature = "avx512f", target_feature = "avx2"), not(profile = "size_opt")))
+$fn:"simd_fast_path"(Arr[float32:64] buf) -> float32 {
+    ret buf[0];
+}
+```
+
+## 2. Cross-Language Directives, Attributes & Preprocessing Comparison
+
+| Capability | Vetra | C (C23) | C++ (C++20/23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Conditional compilation | `@cfg(...)`, `$iffn`/`$ifdef`..`$endif` | `#ifdef`, `#if` | `#ifdef`, `if constexpr` | `sys.platform` runtime / `TYPE_CHECKING` | `#[cfg(...)]` | None (runtime `if`) |
+| Inlining hint | `@inline(always \| never)` | `inline` / `__attribute__` | `inline` / `[[gnu::always_inline]]` | None | `#[inline(always \| never)]` | JIT automatic |
+| Hot / cold hints | `@hot`, `@cold` | `__attribute__((hot/cold))` | `[[likely]]` / `[[unlikely]]` | None | `#[cold]` / `likely` | JVM profile |
+| Loop unrolling | `@unroll(N)` | `#pragma GCC unroll N` | `#pragma unroll` | None | LLVM auto | JIT automatic |
+| Symbol-kind existence | `$iffn`, `$ifcls`, `$ifstruct`, `$ifstmac` | `#ifdef` (macros only) | `requires` / SFINAE | `hasattr` (runtime) | `#[cfg(accessible)]` (unstable) | Reflection |
+| Layout / ABI / safety attrs | `@must_use`, `@deprecated`, `@noreturn`, `@repr`, `@align`, `@no_mangle` | `[[nodiscard]]`, `_Alignas`, `[[deprecated]]` | `[[nodiscard]]`, `[[noreturn]]`, `[[deprecated]]`, `alignas` | `@deprecated` (PEP 702) | `#[must_use]`, `#[repr(C)]`, `#[deprecated]`, `#[no_mangle]` | `@Deprecated`, `@SuppressWarnings` |
+
+- **Standard Safety, ABI & Diagnostic Attributes (`DIR-ATTR-001`)**: Vetra recognizes `@deprecated(since, note)`, `@must_use`, `@noreturn` (paired with `-> !`), `@likely` / `@unlikely`, `@repr(C)` / `@repr(packed)` / `@align(N)`, and `@no_mangle` / `@link_name("sym")` on `$fn`, `$struct`, and `$enum` declarations.
+
+## 3. Edge Cases & Diagnostic Rules
+1. **Conflicting Pragmas**: Applying both `@inline(always)` and `@inline(never)` on the same `$fn` is a compile-time error (`E0001`–`E0999` range).
+2. **Unclosed `$if*` Block**: Missing `$endif` (or `endif`) before EOF or mismatched `$else`/`$elif` fails Phase-0/preprocessor scanning immediately.
+3. **`$rtti: false` Enforcement**: In `realtime` and `size_opt` profiles (`$rtti: false`), any dynamic `$typeid(*poly_ref)` or `$dyn_cast` triggers `E1488`; compile-time `$type_traits` and `type_name_of[T]()` remain valid.
+4. **Zero-Allocation Enforcement**: Under `$zero_allocation: true`, any call that lowers to dynamic `$vmem` heap allocation (instead of stack, `$rodata`, or pre-allocated arena) fails compilation.
+5. **Untaken `@cfg` vs `$if*`**: Tokens inside an untaken `$if*`..`$endif` block are skipped lexically (allowing references to platform-specific types that do not exist on the host); tokens inside `@cfg(...)` must still parse syntactically.
+
+## 4. Platform, Performance & Testing Guidance
+- **Cross-Compilation**: Use `vetra build --target=<triple> --profile=<name>`; test all supported triples (`x86_64`, `aarch64`, `nvptx64`) in CI.
+- **LTO & Binary Size**: `size_opt` (`-Oz` + full LTO + `$rtti: false` + `-C panic=abort`) minimizes flash/ROM footprint for embedded targets.
+- **Testing**: Verify `@cfg` branches with `vetra check --target=...` for each target triple, and test `$iffn`/`$ifcls` with both `__par_dep__ <- "on"` and `__par_dep__ <- "off"`.
+
+## 5. Cross-Links
+- Phase-0 `__comp_*__` & `__mk_*__` controls: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
+- Build profiles & `.vtramk` integration: [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)
+- Diagnostic suppression (`@warn.allow`, `@error.deny`): [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
+- Normative `$std::testing` assertions (`assert_eq`, `assert_ne`, `assert_true`, `assert_false`, `assert_close`, `$fail`, `$match`): [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md)
+
+---
+
+# 11. FLOATING-POINT ENVIRONMENT (`$fenv`) & VERIFICATION DIRECTIVES (`$fuzz`, `$kat`)
+
+## 1. Scope-Local IEEE 754 Rounding & Exception Control (`MATH-GAP-2`)
+
+By default, all `float32` and `float64` operations execute in IEEE 754 **round-to-nearest-even** (`FE_TONEAREST`) mode. When interval arithmetic, certified numerical bounds, or hardware-accurate rounding control is required, Vetra provides:
+1. **Declarative Scope Directive (`$fenv`)**: `$fenv: ($round <- FE_DOWNWARD | FE_UPWARD | FE_TOWARDZERO | FE_TONEAREST) { ... }` sets the hardware rounding mode (MXCSR on x86-64, FPCR on ARM64) for the lexical block and emits a compiler barrier preventing constant-folding or FMA reordering across the boundary.
+2. **RAII Guard (`$std::numerics::fenv::RoundingGuard`)**: Programmatic guard that saves the caller's MXCSR/FPCR control word on construction and restores it deterministically in `$drop` (on normal return, `?`, or `$panic` unwind).
+3. **Sticky Exception Inspection**: `$std::numerics::fenv::fetestexcept(mask)` and `feclearexcept(mask)` inspect/clear `FE_INVALID`, `FE_DIVBYZERO`, `FE_OVERFLOW`, `FE_UNDERFLOW`, and `FE_INEXACT` per thread.
+
+### Rules & Edge Cases (`MATH-GAP-2`)
+- **Thread-Local Isolation**: `$fenv` and `RoundingGuard` mutate only the calling OS thread / `$routine` FPU state; they never leak across `$routine` suspension points (the scheduler saves/restores FPU control words on context switch).
+- **Constant-Folding Barrier**: Compile-time `$const` evaluation inside a non-default `$fenv` block is forbidden (`E5000`-range diagnostic) unless evaluated with explicit `FE_TONEAREST`.
+- **Nested Scopes**: Nested `$fenv` blocks stack cleanly; exiting the inner block restores the outer block's mode, not the global default.
+
+```vetra
+$import: { $std::numerics::fenv; $std::testing; }
+
+$fn:"interval_add"(float64 a, float64 b) -> (float64, float64) {
+    $var: float64 lo <- 0.0;
+    $var: float64 hi <- 0.0;
+
+    $fenv: ($round <- fenv::FE_DOWNWARD) {
+        lo = a + b;
+    }
+    {
+        $var: fenv::RoundingGuard _g <- fenv::RoundingGuard::new(fenv::FE_UPWARD);
+        hi = a + b;
+    } # _g.$drop() restores FE_TONEAREST here
+    $ret (lo, hi);
+}
+```
+
+## 2. Fuzzing (`$fuzz`) & Known-Answer-Test (`$kat`) Directives (`GAP-SD-03`)
+
+Complementing `$test` and `$bench`, Vetra provides two built-in verification directives executed by `vetra fuzz` and `vetra test`:
+
+1. **`$fuzz: "name"(max_len: N) { |Slice[uint8] data| ... }`**:
+   - Invokes the coverage-guided libFuzzer/Sanitizer engine (`testing-and-benchmarking.md`) with bounded input length `max_len` (default `4096` bytes if omitted).
+   - Enforces `$vmem` leak checking, AddressSanitizer/UBSan bounds checks, and panic isolation per iteration.
+   - Crashing or panicking inputs are minimized and persisted to `tests/fuzz/artifacts/<name>/`.
+2. **`$kat: "name"(vectors: "path.rsp") { |KatRecord rec| ... }`**:
+   - Parses NIST CAVP (`.rsp`), Wycheproof (`.json`), or hex-encoded known-answer test vector files relative to the package root at test time.
+   - Streams each `KatRecord` into the body; any assertion failure via `$std::testing` (`assert_eq`, `assert_true`, `assert_close`, `$fail`) reports the exact vector `id` / line number and aborts that test case.
+
+### Rules & Edge Cases (`GAP-SD-03`)
+- **Profile Gating**: Both `$fuzz` and `$kat` are stripped from `release`, `realtime`, and `size_opt` binaries unless `--cfg test` is active (zero binary footprint in production).
+- **Missing Vector File**: If `vectors: "path.rsp"` cannot be resolved or fails schema parsing, `vetra test` fails with `ERR_CLI_004` / `E7400`-range file-format diagnostic rather than silently skipping the suite.
+- **Pure-Vetra Example**:
+
+```vetra
+$import: { $std::crypto::aead; $std::testing; }
+
+$fuzz: "aead_decrypt_no_panic"(max_len: 2048) { |Slice[uint8] data|
+    $if (data.len() >= 28) {
+        $var: Slice[uint8] key <- data[0..16];
+        $var: Slice[uint8] nonce <- data[16..28];
+        $var: Slice[uint8] ct <- data[28..data.len()];
+        $var: _ <- aead::aes_gcm_open(key, nonce, ct);
+    }
+}
+
+$kat: "nist_cavp_aes128_gcm"(vectors: "tests/vectors/gcmDecrypt128.rsp") { |KatRecord rec|
+    $var: Result[Bytes, CryptoError] pt <- aead::aes_gcm_open(
+        rec.bytes("Key"), rec.bytes("IV"), rec.bytes("CT")
+    );
+    $match (pt) {
+        Ok(plain) -> $std::testing::assert_eq(plain, rec.bytes("PT"), "CAVP plaintext mismatch"),
+        Err(_) -> $std::testing::assert_true(rec.expect_fail(), "Unexpected CAVP failure")
+    }
+}
+```

@@ -267,3 +267,58 @@ $cls: "ValidatedNumericsEngine" {
     $mtd: "quad_validated_rigorous"(Fn[Interval64(Interval64)] f_int, float64 a, float64 b, u32 subdivisions <- 256u) -> Interval64;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — MULTIPRECISION CONTEXT, INTERVAL TRANSCENDENTALS & BENCHMARKS
+
+## 1. `MultiPrecisionContext`, `AdvMathError` & Interval Transcendentals
+
+```vetra
+$enum: AdvMathError {
+    InvalidTolerance,              # abs_tol < 0, rel_tol < 0, or max_iters == 0
+    IntervalDivisionByZero,        # Interval64::div where rhs.contains(0.0)
+    IntervalEmptyOrNaN,            # inf_lo > sup_hi or NaN endpoint
+    MpPrecisionOutOfRange,         # mantissa_bits < 64 or > 1_048_576
+    ConvergenceFailed              # solver exhausted max_iters / max_evals
+}
+
+$cls: "MultiPrecisionContext" {
+    $attr: mantissa_bits: u32;     # e.g. 128, 256, 512, 1024
+    $attr: auto_promote_cond: float64; # condition_number_est threshold (default: 1e14)
+
+    $mtd: "new"(u32 mantissa_bits <- 256u) -> Result[MultiPrecisionContext, AdvMathError];
+    $mtd: "from_f64"($self_ref, float64 x) -> ArbitraryMpFloat;
+    $mtd: "to_f64"($self_ref, &ArbitraryMpFloat x) -> float64;
+    $mtd: "dot_exact"($self_ref, &$arr[float64] a, &$arr[float64] b) -> float64;
+}
+
+# Directed-rounding IEEE-1788 Interval64 transcendentals
+$fn:"interval_sqrt"(Interval64 x) -> Result[Interval64, AdvMathError];
+$fn:"interval_exp"(Interval64 x) -> Interval64;
+$fn:"interval_log"(Interval64 x) -> Result[Interval64, AdvMathError];
+$fn:"interval_sin"(Interval64 x) -> Interval64;
+$fn:"interval_cos"(Interval64 x) -> Interval64;
+```
+
+> **Convention (`ERR-RANGE` & `MATH-GAP-2`)**: Runtime math errors map to the `R1000–R3999` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md), and scope-local IEEE 754 rounding control uses `$fenv: ($round <- ...)` / `RoundingGuard` in [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md).
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+- **Interval Division & NaN**: `Interval64::div` with `0.0 in [rhs.inf_lo, rhs.sup_hi]` returns `Err(AdvMathError::IntervalDivisionByZero)` (extended Kaucher/two-interval splitting is opt-in via `div_extended`).
+- **Thread-Safety & Ownership**: `SolverTolerance`, `SolverReport`, `Interval64`, and `AffineForm` are value/owned types; `MultiPrecisionContext` is immutable after construction and `$sync`-safe across `$worker_pool` threads. Temporary `ArbitraryMpFloat` limbs are arena-allocated in `$vmem.$tier0_cache` / `$tier2_dram`.
+- **Complexity**: `Interval64` ops are `O(1)` (~2–4x scalar `f64`); `MultiPrecisionContext` arithmetic is `O(w^2)` schoolbook for `<= 2048` bits and `O(w log w)` NTT-based above that.
+
+```vetra
+$test: "advmath_interval_and_multiprecision_smoke" {
+    $var: Interval64 a <- Interval64::hull(1.0, 2.0);
+    $var: Interval64 b <- Interval64::hull(-1.0, 1.0);
+    assert_true(a.contains(1.5));
+    assert_true(a.div(&b).is_err());
+
+    $var: MultiPrecisionContext mp <- MultiPrecisionContext::new(256u).unwrap();
+    $var: float64 cancelled <- mp.dot_exact(&[1e16, 1.0, -1e16], &[1.0, 1.0, 1.0]);
+    assert_true(abs(cancelled - 1.0) < 1e-15);
+}
+```
+

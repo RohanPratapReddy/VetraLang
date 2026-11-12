@@ -606,3 +606,45 @@ $export: [
 ]
 ```
 
+
+---
+
+# 10. SUPPLEMENTAL REFERENCE: COMPLEXITY, OWNERSHIP, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language Algebraic Container Comparison
+
+| Concept | Vetra | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1D vector | `$vec<T, N>` / `$vec<T>` | `T[N]` / `T*` | `std::valarray` / `Eigen::Vector` | `numpy.ndarray` (1D) | `nalgebra::SVector` | `double[]` / EJML |
+| 2D matrix | `$mat<T, R, C>` / `$mat<T>` | `T[R][C]` | `Eigen::Matrix` / `std::mdspan` | `numpy.ndarray` (2D) | `nalgebra::Matrix` / `ndarray` | EJML `SimpleMatrix` |
+| $N$-D tensor | `$tensor<T, [Dims...]>` | manual strided | `xtensor` / `Eigen::Tensor` | `torch.Tensor` / `numpy` | `ndarray::ArrayD` / `burn` | ND4J / DJL |
+| Polynomial | `$poly<T, Deg>` / `$poly<T>` | manual array | `boost::math::polynomial` | `numpy.polynomial` | third-party crates | Apache Commons Math |
+| Matrix multiply | `@` / `$matmul` | BLAS `cblas_sgemm` | `A * B` (Eigen) | `@` | `.dot()` | `.mult()` |
+| Einstein sum | `$einsum("...", ...)` | manual loops | `Eigen::einsum` | `np.einsum` / `torch.einsum` | `einsum` crates | manual |
+
+## 2. Operation Complexity, Ownership & Thread-Safety
+
+| Operation | Time Complexity | Space / Allocation | Ownership & Thread-Safety |
+| :--- | :--- | :--- | :--- |
+| `$vec` `+`, `-`, `@*`, `*@`, `+++` | $O(N)$ SIMD | New `$vec` or scalar (`*@` = $O(1)$ extra) | Immutable `&` inputs; `Send`+`Sync` for read views |
+| `$mat` `A @ B` ($M\times K @ K\times N$) | $O(M K N)$ tiled | New `$mat<T, M, N>` in `$vmem` | Read-only borrows of `A`, `B`; accelerator stream-safe |
+| `decomp_lu` / `qr` / `svd` / `$inv` / `$eigval` | $O(N^3)$ | Output factor matrices / vectors | Allocates factor buffers; pure functional |
+| `$diagconv(v)` | $O(1)$ | **$0$ bytes** (virtual strided view) | Borrows `v`; lifetime tied to `v` |
+| `$tensor` slicing `T[...]` | $O(\text{rank})$ | **$0$ bytes** (zero-copy view) | Borrow-checked against mutation of `T` |
+| `$poly` `*` (degree $N$) | $O(N^2)$ / $O(N^{1.585})$ / $O(N \log N)$ | $O(N)$ coefficients | Value/owned; FFT scratchpad in `$tier0_cache` |
+
+## 3. Edge Cases & Diagnostic Guarantees
+1. **0-D Scalar Tensor**: `$tensor<T, []>` has rank 0 and 1 element; broadcasting aligns trailing dimensions with `1`.
+2. **Singular & Near-Singular Matrices**: `$inv(A)` raises `E9104` (`ERR_MAT_SINGULAR`) when $\det(A) = 0$; use `$pinv(A)` for rank-deficient least-squares solutions.
+3. **Cross Product Dimension**: `%*` / `$cross` is defined strictly for $\mathbb{R}^3$ and $\mathbb{R}^7$ (`E9109` otherwise).
+4. **Complex Inner Product**: For `cmplx-*` vectors, `u *@ v` conjugates the first operand ($\sum \overline{u_i} v_i$) to preserve positive-definiteness of $\|u\|_2^2 = u *@ u$.
+5. **Leading Zero Coefficients in `$poly`**: Trailing high-degree zeros are trimmed during degree normalization (`deg(0)` treated as $-\infty$ / sentinel `0` with `E9108` on division).
+
+## 4. Platform, Performance & Testing Guidance
+- **Hardware Dispatch**: `$mat` and `$tensor` contractions lower to NVIDIA TensorCore / AMD MFMA / Intel AMX when `@target_tile("tensorcore")` is active, and to AVX-512 / SVE2 / NEON on CPU.
+- **Testing & Benchmarking**: Verify algebraic identities ($A @ A^{-1} \approx I$, Cayley–Hamilton $p_A(A) \approx 0$, `(p / q) * q + (p % q) == p`), `$diagconv` $\Delta\text{Bytes} = 0$, and `E9101`–`E9109` error paths via `vetra test` and `vetra bench --big-o`.
+
+## 5. Cross-Links
+- Tensor Engine lowering: [`tensor-engine.md`](../engines/tensor-engine.md)
+- Linear algebra stdlib: [`std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md)
+- Diagnostic catalog: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)

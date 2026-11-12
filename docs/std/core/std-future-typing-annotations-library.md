@@ -257,3 +257,59 @@ $export: {
 }
 ```
 
+---
+
+# 8. EXTENDED API REFERENCE: SIGNATURES, EDGE CASES, SAFETY & PARITY
+
+## 1. Core Introspection & Dynamic Class Signatures
+
+```vetra
+$fn:"get_type_hints"(obj: Any, globalns: Optional[Dict[string, Any]] = $none, localns: Optional[Dict[string, Any]] = $none, include_extras: bool = false) -> Result[Dict[string, Any], TypeError];
+$fn:"get_origin"(tp: Any) -> Optional[Any];
+$fn:"get_args"(tp: Any) -> Tuple[Any, ...];
+$fn:"cast"[T](tp: Type[T], val: Any) -> T;                       # Zero-cost compile-time cast; identity at runtime
+$fn:"assert_type"[T](val: T, tp: Type[T]) -> T;                  # Static-only check; erased in release codegen
+$fn:"assert_never"(arg: Never) -> NoReturn;                      # Exhaustiveness check; panics if reached at runtime
+$fn:"reveal_type"[T](obj: T) -> T;                               # Emits compiler diagnostic note with inferred type
+$fn:"new_class"(name: string, bases: Tuple = (), kwds: Optional[Dict[string, Any]] = $none, exec_body: Optional[Callable] = $none) -> Type;
+$fn:"resolve_bases"(bases: Tuple) -> Tuple;
+```
+
+## 2. Edge Cases & Behavioral Invariants
+
+- **`TypeGuard[T]` vs `TypeIs[T]`**: `TypeGuard[T]` narrows only the `true` branch of an `if` statement and does not require `T` to be a subtype of the input type. `TypeIs[T]` (PEP 742 parity) requires `T <: InputType` and narrows **both** the `true` branch (to `T`) and the `false` branch (to `InputType \ T`).
+- **Cyclic `ForwardRef` & `AnnotationFormat::ForwardRef`**: self-referential classes (`Node.next: Optional[Node[T]]`) evaluate lazily via `$annotate` thunks; `AnnotationFormat::Value` raises `ERR_TYPE_001` if a referenced symbol is not yet defined, whereas `AnnotationFormat::ForwardRef` synthesizes a `ForwardRef` placeholder for later resolution.
+- **`MappingProxyType` live view**: `MappingProxyType(m)` is read-only (`ERR_TYPE_018` on `set_item` / `del_item`), but still reflects subsequent mutations made through the original mutable `m`.
+- **`NewType` vs `TypeAliasType`**: `NewType("UserId", i64)` is erased to `i64` at runtime (zero wrapper allocation) while remaining nominally distinct during `$comptime` type-checking. `TypeAliasType` supports recursive type aliases (`type Json = None | bool | i64 | str | List[Json]`).
+- **`@runtime_checkable` `Protocol` scope**: runtime `isinstance(x, MyProto)` verifies attribute/method *presence*, not full parameter/return type signatures; full signature checking occurs at `$comptime`.
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `AnnotationFormat` lazy thunk evaluation is synchronized per owner via an atomic `OnceFlag` so concurrent `get_annotations()` calls never double-evaluate or race. `GenericAlias`, `UnionType`, and `TypeVar` descriptors are immutable (`Send + Sync`).
+- **Zero-cost erasure**: `TYPE_CHECKING` is folded to `false` at runtime, `cast()` / `assert_type()` / `reveal_type()` emit 0 instructions in `release` profile.
+
+| Feature | C++ | Python 3.14 | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Feature flags | `-std=c++20` | `__future__` | `#![feature(...)]` | `--enable-preview` | `$std::future` |
+| Deferred annotations | – | `annotationlib` (PEP 649/749) | – | – | `$std::annotations` |
+| Structural protocols | C++20 `concept` | `typing.Protocol` | `trait` | `interface` | `Protocol`, `$trait` |
+| Type narrowing | `if constexpr` | `TypeGuard` / `TypeIs` | `match` / `if let` | `instanceof` pattern | `TypeGuard[T]`, `TypeIs[T]` |
+| Read-only map view | `std::span` / const ref | `types.MappingProxyType` | `&HashMap` | `Collections.unmodifiableMap` | `MappingProxyType` |
+
+## 4. Test & Benchmark Guidance
+
+- **Static + runtime parity**: run `vetra check` to verify `assert_type`, `assert_never`, `Final[T]`, `ReadOnly[T]`, and `@override` errors (`ERR_TYPE_004`–`ERR_TYPE_014`), and run runtime tests for `get_annotations(..., format: ForwardRef)` on mutually recursive classes.
+
+```vetra
+at $env:$path::$default <- "std.typing" get { "Protocol", "runtime_checkable", "TypeIs" }
+
+$@ runtime_checkable
+$cls: Closeable $extends (Protocol) {
+    $fn: close(&mut $self) -> void {}
+}
+
+$fn: is_str(val: Union[string, int64]) -> TypeIs[string] {
+    ret typeof(val) == string;
+}
+```
+

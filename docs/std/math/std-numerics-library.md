@@ -1,6 +1,6 @@
 # NUMERICS, RANDOM, COMPLEX, VALARRAY, RATIO & NUMBERS LIBRARY ($std::numerics)
 
-- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/math/std-math-library.md), [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/conventions/containers-and-constants.md), the 7-file [`$std::advmath`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/math/std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](../crypto/std-crypto-math-rng-library.md).
+- **NOTE**: This specification defines the complete Numerics & Special Math Standard Library (`$std::numerics`), covering `<cmath>` elementary/special math and FP classification, `<complex>` complex arithmetic, `<random>` PRNG engines and probability distributions, `<valarray>` vectorized value arrays and slices, `<ratio>` compile-time rational arithmetic, and `<numbers>` mathematical constants — complementing [`std-math-library.md`](std-math-library.md), [`containers-and-constants.md`](../../conventions/containers-and-constants.md), the 7-file [`$std::advmath`](std-advanced-math-library.md) package, and NIST SP 800-90A/B CSPRNGs + constant-time `CtBigUint` / finite-field math in [`$std::crypto::rng`](../crypto/std-crypto-math-rng-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -290,3 +290,138 @@ $fn:"simulate_gaussian_phasor"(u64 seed) -> Complex[f64] {
     ret cexp(Complex[f64]::new(0.0, phase));
 }
 ```
+
+---
+
+# 9. COMPLETE API REFERENCE, SPECIAL FUNCTIONS, ERROR MODEL & BENCHMARKS
+
+This section completes `$std::numerics` against C `<cmath>`/`<fenv.h>`, C++17/20 `<cmath>` (mathematical special functions), `<complex>`, `<random>`, `<valarray>`, `<ratio>`, `<numbers>`, Python `cmath`/`random`, Rust `num`, and Java `StrictMath`/`Random`.
+
+## 1. Error Model (`NumericsError`) & Edge Cases
+
+```vetra
+$enum: NumericsError {
+    DomainError,          # e.g. acosh(x < 1.0), atanh(|x| >= 1.0), beta(-1, 2)
+    PoleError,            # e.g. tgamma(0.0), tgamma(-n), atanh(+-1.0)
+    RangeOverflow,        # e.g. tgamma(172.0), ratio_mul overflow
+    InvalidParameter,     # e.g. NormalDist(stddev <= 0), UniformIntDist(a > b), BinomialDist(p < 0 || p > 1)
+    ZeroDenominator,      # Ratio[N, 0] or ratio_div by zero
+    EmptyWeights,         # DiscreteDist with empty or all-zero weights
+    LengthMismatch,       # ValArray binary op / mask / indirect index length mismatch
+    EntropyExhausted      # RandomDevice hardware RDSEED/OS CSPRNG failure
+}
+```
+
+> **Convention (`ERR-RANGE` & `MATH-GAP-2`)**: Runtime math errors map to the `R1000–R3999` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md), and scope-local IEEE 754 rounding control uses `$fenv: ($round <- ...)` / `RoundingGuard` in [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md).
+
+## 2. C++17 Special Functions & Remaining `<cmath>` Surface
+
+```vetra
+# Rounding, remainder & exponent manipulation
+$fn:"nearbyint"(f64 x) -> f64;
+$fn:"rint"(f64 x) -> f64;
+$fn:"lrint"(f64 x) -> Result<i64, NumericsError>;
+$fn:"lround"(f64 x) -> Result<i64, NumericsError>;
+$fn:"fdim"(f64 x, f64 y) -> f64;                          # max(x - y, 0.0)
+$fn:"fmax"(f64 x, f64 y) -> f64;
+$fn:"fmin"(f64 x, f64 y) -> f64;
+$fn:"remquo"(f64 x, f64 y) -> (f64 rem, i32 quo);
+$fn:"scalbn"(f64 x, i32 n) -> f64;
+$fn:"ilogb"(f64 x) -> Result<i32, NumericsError>;
+$fn:"logb"(f64 x) -> f64;
+$fn:"isnormal"(f64 x) -> bool;
+$fn:"isunordered"(f64 x, f64 y) -> bool;
+
+# C++17 Mathematical Special Functions (generic over f32 / f64)
+$fn:"beta"[F](F x, F y) -> F;
+$fn:"riemann_zeta"[F](F x) -> F;
+$fn:"expint"[F](F x) -> F;
+$fn:"cyl_bessel_j"[F](F nu, F x) -> F;
+$fn:"cyl_bessel_i"[F](F nu, F x) -> F;
+$fn:"cyl_bessel_k"[F](F nu, F x) -> F;
+$fn:"cyl_neumann"[F](F nu, F x) -> F;
+$fn:"sph_bessel"[F](u32 n, F x) -> F;
+$fn:"sph_neumann"[F](u32 n, F x) -> F;
+$fn:"ellint_1"[F](F k, F phi) -> F;
+$fn:"ellint_2"[F](F k, F phi) -> F;
+$fn:"ellint_3"[F](F k, F nu, F phi) -> F;
+$fn:"comp_ellint_1"[F](F k) -> F;
+$fn:"comp_ellint_2"[F](F k) -> F;
+$fn:"comp_ellint_3"[F](F k, F nu) -> F;
+$fn:"legendre"[F](u32 l, F x) -> F;
+$fn:"assoc_legendre"[F](u32 l, u32 m, F x) -> F;
+$fn:"sph_legendre"[F](u32 l, u32 m, F theta) -> F;
+$fn:"hermite"[F](u32 n, F x) -> F;
+$fn:"laguerre"[F](u32 n, F x) -> F;
+$fn:"assoc_laguerre"[F](u32 n, u32 m, F x) -> F;
+```
+
+## 3. Complete `<complex>`, `<random>`, `<valarray>` & `<ratio>` Extensions
+
+```vetra
+# Remaining complex transcendentals (branch cuts match C99 Annex G / C++ <complex>)
+$fn:"ctan"[T](Complex[T] z) -> Complex[T];
+$fn:"csinh"[T](Complex[T] z) -> Complex[T];
+$fn:"ccosh"[T](Complex[T] z) -> Complex[T];
+$fn:"ctanh"[T](Complex[T] z) -> Complex[T];
+$fn:"casin"[T](Complex[T] z) -> Complex[T];
+$fn:"cacos"[T](Complex[T] z) -> Complex[T];
+$fn:"catan"[T](Complex[T] z) -> Complex[T];
+$fn:"casinh"[T](Complex[T] z) -> Complex[T];
+$fn:"cacosh"[T](Complex[T] z) -> Complex[T];
+$fn:"catanh"[T](Complex[T] z) -> Complex[T];
+$fn:"clog10"[T](Complex[T] z) -> Complex[T];
+
+# Counter-based parallel PRNG & additional C++ <random> distributions
+$class: "Philox4x32_10" { $field: $arr[u32, 4] ctr; $field: $arr[u32, 2] key; $fn:"next_u32x4"() -> $arr[u32, 4]; $fn:"seek"(u128 offset) -> void; }
+$class: "SplitMix64"    { $field: u64 state; $fn:"seed"(u64 s) -> void; $fn:"next"() -> u64; }
+$class: "StudentTDist"[FltT <- f64]        { $field: FltT n; $fn:"sample"[Gen](&mut Gen g) -> FltT; }
+$class: "FisherFDist"[FltT <- f64]         { $field: FltT m; $field: FltT n; $fn:"sample"[Gen](&mut Gen g) -> FltT; }
+$class: "WeibullDist"[FltT <- f64]         { $field: FltT a; $field: FltT b; $fn:"sample"[Gen](&mut Gen g) -> FltT; }
+$class: "ExtremeValueDist"[FltT <- f64]    { $field: FltT a; $field: FltT b; $fn:"sample"[Gen](&mut Gen g) -> FltT; }
+$class: "GeometricDist"[IntT <- i64]       { $field: f64 p; $fn:"sample"[Gen](&mut Gen g) -> IntT; }
+$class: "NegativeBinomialDist"[IntT <- i64]{ $field: IntT k; $field: f64 p; $fn:"sample"[Gen](&mut Gen g) -> IntT; }
+$class: "PiecewiseLinearDist"[FltT <- f64] { $field: Vector[FltT] intervals; $field: Vector[FltT] densities; $fn:"sample"[Gen](&mut Gen g) -> FltT; }
+
+# Python random-style sequence helpers
+$fn:"shuffle"[T, Gen](&mut $arr[T, [any]] seq, &mut Gen rng) -> void;
+$fn:"sample_without_replacement"[T, Gen](&$arr[T, [any]] pop, u64 k, &mut Gen rng) -> Result[Vector[T], NumericsError];
+
+# Compile-time Ratio arithmetic ($comptime)
+$fn:"$comptime ratio_add"[N1: i64, D1: i64, N2: i64, D2: i64]() -> (i64, i64);
+$fn:"$comptime ratio_sub"[N1: i64, D1: i64, N2: i64, D2: i64]() -> (i64, i64);
+$fn:"$comptime ratio_mul"[N1: i64, D1: i64, N2: i64, D2: i64]() -> (i64, i64);
+$fn:"$comptime ratio_div"[N1: i64, D1: i64, N2: i64, D2: i64]() -> (i64, i64);
+```
+
+## 4. Thread-Safety, Memory Ownership, Performance & Testing
+
+- **Thread-safety & RNG isolation**: All `cmath`, `complex`, `ratio`, and `numbers` functions are pure, reentrant, and `$sync`-safe. PRNG engines (`Mt19937`, `Xoshiro256StarStar`, `Pcg64`) are stateful and NOT shared without synchronization; for multi-threaded Monte Carlo, give each worker a jumped stream (`rng.jump()`, `2^128` period separation) or a `Philox4x32_10` counter keyed by `worker_id`.
+- **Memory ownership**: `ValArray[T]` owns a contiguous `$buf[T]` in `$vmem.$tier0_cache` / `$tier2_dram` and frees it on `$drop`; `ValSlice` and `GSlice` are lightweight descriptors; `DiscreteDist` and `PiecewiseConstantDist` own their CDF tables.
+- **Complexity & Performance**:
+  - `Xoshiro256StarStar::next()`: `O(1)`, ~1.1 ns/op (unrolled SIMD batches reach < 0.3 ns/u64).
+  - `NormalDist::sample()`: Ziggurat method (`O(1)` average, 98.4% fast-path branch).
+  - `ValArray` element-wise ops fuse into single-pass AVX-512 / NEON loops with zero temporary allocations when chained.
+- **Warning**: `$std::numerics::random` PRNGs (`Mt19937`, `Xoshiro256StarStar`, `Pcg64`, `Philox4x32_10`) are **NOT cryptographically secure**. Use [`$std::crypto::rng`](../crypto/std-crypto-math-rng-library.md) for keys, nonces, or tokens.
+
+```vetra
+$test: "numerics_special_complex_and_rng_smoke" {
+    assert_true(abs(cyl_bessel_j(0.0, 0.0) - 1.0) < 1e-12);
+    assert_true(abs(erf(0.0)) < 1e-15);
+    $var: Complex[f64] i_unit <- Complex[f64]::new(0.0, 1.0);
+    $var: Complex[f64] euler <- cexp(Complex[f64]::new(0.0, pi_v));
+    assert_true(abs(euler.real() + 1.0) < 1e-12);
+    assert_true(abs(euler.imag()) < 1e-12);
+
+    $var: Xoshiro256StarStar rng;
+    rng.seed(42u64);
+    $var: u64 a <- rng.next();
+    rng.seed(42u64);
+    assert_eq(a, rng.next());
+
+    $var: $arr[i32, [4]] xs <- [1, 2, 3, 4];
+    shuffle(&mut xs, &mut rng);
+    assert_eq(xs.len(), 4);
+}
+```
+

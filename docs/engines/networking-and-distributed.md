@@ -194,7 +194,7 @@ $stmac: ($name <- "raft_consensus_fsm"; $model <- "finite-state-machines"){
 Combines Go's non-blocking **routine-per-connection** developer ergonomics with hardware NIC queue affinity, zero-stack `$nano_routine` L2/L3 parsing, and `$tc` congestion throttling:
 
 ## 1. Integrated Netpoller (`epoll` / `io_uring` / `kqueue` / DPDK PMD)
-- Every `$socket` integrates directly with the runtime netpoller (`$netpoller`), converting blocking `read()`/`write()` calls in `$routine` or `$micro_routine` handlers into `$chan`-like continuation parks (`~10 ns` wake latency) while keeping underlying OS threads and SMT hyperthreads 100% non-blocking.
+- Every `$socket` integrates directly with the runtime netpoller (`$netpoller`), converting blocking `read()`/`write()` calls in `$routine` or `$micro_routine` handlers into `$chan`-like continuation parks (`~10 ns` wake latency) while keeping underlying OS threads and SMT hyperthreads non-blocking for user I/O (only minimal backend descriptor-registration and quorum-fence gates execute synchronously).
 - **Line-Rate `$nano_routine` Packet Stage**: NIC RSS receive queues feed batched packet descriptors through `$pipelining: parallel` stages:
   - `IF` (`$nano_routine`): RSS poll & L2/L3 header checksum verify (`$p0`).
   - `ID` (`$nano_routine`): 5-tuple flow hash & session lookup.
@@ -215,11 +215,11 @@ $fn:"accept_loop"($socket listener, string worker_pool_name) {
 
 ---
 
-# 6. DISTRIBUTED ASYNCHRONOUS CONSENSUS, RING-0 `__pipeline__` REPLICATION, PREDICTIVE RPC STAGING & PARTITION FALLBACK
+# 6. HYPER-ASYNC DISTRIBUTED CONSENSUS, MINIMAL SYNC GATES, RING-0 `__pipeline__` & PARTITION FALLBACK
 
-The Vetra Distributed & Consensus Engine coordinates multi-node clusters, distributed shared memory, and consensus protocols through an entirely asynchronous runtime model ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Distributed & Consensus Engine coordinates multi-node clusters, distributed shared memory, and consensus protocols using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (socket/RDMA MR descriptor registration, Raft/Paxos term-fence & quorum-commit barriers, Ring-0 `__pipeline__` slot commits, and split-brain synchronous quorum recovery), while **everything else**—RPCs, heartbeats, gossip, log replication, `$spec_predict` staging, and `$rate_limiter` pacing—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
 
-## 1. Zero-Wait Asynchronous Distributed Architecture
+## 1. Non-Blocking Asynchronous Distributed Architecture
 - **Non-Blocking RPC & Gossip**: Remote procedure calls, consensus heartbeats, and vector clock synchronizations execute as non-blocking asynchronous message exchanges without thread blocking.
 - **Immediate Async Future Handles**: Cluster nodes initiate multi-node broadcasts and receive async promise handles instantly while state replication proceeds over high-speed networks.
 
@@ -316,3 +316,120 @@ $stmac: AsyncDistributedClusterFSM {
     $transition: ($state_adist_sync_quorum_fallback -> $state_adist_idle) on "quorum_restored_clean"
 }
 ```
+
+## 8. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Socket & RDMA MR Descriptor Registration** | **Minimal Backend Sync Gate** | Registers `$socket` handles, `ibv_reg_mr` RDMA memory regions into `$vmem`, and NIC RSS queue bindings before async traffic begins. |
+| **Raft/Paxos Term-Fence & Quorum-Commit Barrier** | **Minimal Internal Sync Gate** | Atomically commits Raft `currentTerm` / `votedFor` and advances `commitIndex` on majority quorum so split-brain stale leaders cannot commit. |
+| **Ring-0 `__pipeline__` & Partition Freeze Gate** | **Minimal Internal Sync Gate** | Commits PB-FCFE cluster waitlist slots (`cmpxchg16b`/`ldaxp`) and freezes stale replication on `quorum_lost` before lock-step recovery. |
+| **RPC, Gossip, Replication & `$micro_routine` I/O** | **Hyper-Async (`$async`, `$handle[T]`)** | Non-blocking `$socket` / RDMA RoCEv2 transfers, Raft `AppendEntries` broadcasts, and `$netpoller` continuations return `$handle[T]` without OS thread blocking. |
+| **NIC/RDMA CQE & Heartbeat Tick** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | RDMA/NIC completion queues fire `$intr` bottom-half handlers; `$intr_cycle` drives Raft election timers, `$spec_predict` log staging, and `$rate_limiter` pacing. |
+
+```vetra
+// Hyper-Async Distributed Consensus with Minimal Quorum-Fence Sync Gate
+$intr:"on_rdma_cqe"(uint64 wr_id, uint32 imm_term) -> $void {
+    __raft_log__.record_follower_ack(wr_id, imm_term);
+}
+
+$intr_cycle:"raft_heartbeat_tick"(uint64 tick_ns) -> $void {
+    __raft_node__.emit_async_heartbeats(tick_ns);
+}
+
+$async $fn:"replicate_and_commit"(ClusterHandle cl, bytes payload) -> Result[$handle[uint64], NetError] {
+    // Async broadcast across followers via $handle[T]
+    $handle[bool] quorum_fut <- cl.broadcast_append_entries_async(payload);
+    $await quorum_fut?;
+    // Minimal Internal Sync Gate: atomic term-fence & commitIndex advance
+    $var: uint64 committed_idx <- cl.commit_quorum_fence_sync()?;
+    ret Ok(committed_idx);
+}
+```
+
+**Failure & Stability Invariants**:
+1. A node never advances `commitIndex` or answers linearizable reads without passing the synchronous term-fence gate for the current epoch.
+2. On network partition (`$state_adist_catastrophic_partition_fault`), the Ring-0 sync gate halts speculative log commits immediately so divergent terms cannot corrupt replicated state.
+
+---
+
+# 7. REFERENCE SUPPLEMENT: DISTRIBUTED API CONTRACTS, CONSENSUS INVARIANTS, FAILURE MODES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Networking & Distributed Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$socket` / `$stream` / RDMA / `$tc`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| POSIX / raw sockets | `<sys/socket.h>` | `Boost.Asio` | `socket` | `std::net` / `socket2` | `java.net.Socket` / NIO | native `$socket` + `$stream` + `$packet` |
+| Multiplexing netpoller | `epoll` / `kqueue` / `io_uring` | `Asio` | `selectors` / `asyncio` | `mio` / `tokio` | `Selector` / Virtual Threads | Go-style netpoller + `$routine` per connection |
+| Kernel bypass | DPDK / XDP / `libibverbs` | DPDK / Seastar | bindings only | `aya` (eBPF) / `ibverbs` | JNI wrappers | native DPDK, XDP/eBPF, and RDMA RoCEv2 into `$vmem` |
+| QUIC / multiplexed RPC | `ngtcp2` / `gRPC-C` | `gRPC` / `msquic` | `aioquic` / `grpcio` | `quinn` / `tonic` | Netty QUIC / `gRPC-Java` | native QUIC `$stream` + `$channel` over `$tc` |
+| Distributed consensus | `libraft` | `NuRaft` | `pysyncobj` | `raft-rs` / `openraft` | `Apache Ratis` | `$stmac` Raft/Paxos + Ring-0 `__pipeline__` replication |
+
+## 2. Distributed & RDMA API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `socket_open` | `$fn:"socket_open"(NetProto proto, SocketAddr bind_addr) -> Result[$own $socket, DistError]` | `O(1)` | Thread-safe netpoller registration | Caller owns `$socket`; closed on `$drop` |
+| `rdma_register_vmem` | `$fn:"rdma_register_vmem"($ref Buffer[uint8] buf, RdmaAccess flags) -> Result[$own RdmaMr, DistError]` | `O(pages)` | Epoch-pinned in `__addr_ref_table__` | Pins `$vmem` pages until `RdmaMr` drops |
+| `rdma_read_remote` | `$async $fn:"rdma_read_remote"($ref RdmaQp qp, uint256 remote_vaddr, $mut_ref Buffer[uint8] dst) -> Result[usize, DistError]` | `O(1)` post | Exclusive `$mut_ref` on `dst` | Writes directly into pinned local `$vmem` |
+| `raft_propose` | `$async $fn:"raft_propose"($mut_ref RaftNode node, $own Buffer[uint8] entry) -> Result[uint64, DistError]` | `O(quorum)` | Serialized per Raft term/leader | Moves `entry` into WAL + replication ring |
+| `tc_route_packet` | `$fn:"tc_route_packet"($ref $tc ctrl, $own $packet pkt, uint8 prio) -> Result[void, DistError]` | `O(1)` | Wait-free `$tc` ring push | Transfers packet ownership to `$tc` |
+
+## 3. Consensus Invariants, Failure Modes & Edge Cases
+
+1. **Split-brain prevention**: A Raft leader MUST hold a valid monotonic quorum lease (`lease_expiry > monotonic_now()`); on lease loss, `AsyncDistributedClusterFSM` transitions to `$state_adist_catastrophic_partition_fault` and rejects linearizable reads with `DistError::StaleLeader`.
+2. **Byzantine / corrupted RDMA payload**: Every remote RDMA write is validated with CRC32C/AEAD tag before flipping the local `__addr_ref_table__` valid bit.
+3. **Asymmetric network partition**: Heartbeats failing in one direction trigger pre-vote (`PreVote` phase) to avoid spurious term inflation.
+4. **Slow follower log lag**: Leader switches lagging followers from `__pipeline__` streaming append to snapshot transfer (`vmem_checkpoint` chunked stream) without blocking the fast quorum.
+5. **Ephemeral port exhaustion**: `socket_open` returns `DistError::AddrNotAvailable` cleanly and supports `SO_REUSEADDR` / `SO_REUSEPORT` pooling.
+
+## 4. Pure-Vetra Worked Example: RDMA Remote Fetch With Quorum Commit
+
+```vetra
+$struct: $state_rdma_idle {
+    $var: uint64 wr_id;
+}
+
+$struct: $state_rdma_posted {
+    $var: uint64 wr_id;
+    $var: uint64 byte_len;
+}
+
+$struct: $state_rdma_acked {
+    $var: uint64 wr_id;
+    $var: uint64 commit_index;
+}
+
+$stmac: ($name <- "rdma_quorum_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_rdma_idle;
+    $transition: ($from <- &$state_rdma_idle, $to <- &$state_rdma_posted, $guard <- (wr_posted == true)) {
+        $current_state <- &$state_rdma_posted;
+    }
+    $transition: ($from <- &$state_rdma_posted, $to <- &$state_rdma_acked, $guard <- (cqe_ok == true)) {
+        $current_state <- &$state_rdma_acked;
+    }
+}
+
+$async $fn:"replicate_rdma_block"($mut_ref RaftNode node, $ref RdmaQp qp, uint256 remote_addr) -> Result[uint64, DistError] {
+    $own Buffer[uint8] staging <- vmem_alloc[uint8](4096, $tier2_dram, 64)
+        .map_err(|_| DistError::AllocFailed)?;
+    usize n = $await rdma_read_remote(&qp, remote_addr, &mut staging)?;
+    if (n == 0) {
+        ret Err(DistError::EmptyPayload);
+    }
+    uint64 idx = $await raft_propose(&mut node, $move(staging))?;
+    ret Ok(idx);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Co-locate RDMA NICs and `$vmem` buffers on the same NUMA socket; batch Raft `AppendEntries` via Ring-0 `__pipeline__` group commit to amortize NVMe fsync latency.
+- **Platform notes**: Linux supports XDP/eBPF + `libibverbs` RoCEv2 + `io_uring`; Windows supports WinSock RIO + NetworkDirect RDMA; macOS supports `kqueue` + userspace QUIC.
+- **Test & benchmark guidance**: Inject packet drops, reordering, asymmetric partitions, and node crashes using Jepsen-style `$test` harnesses; benchmark quorum commit p99 latency and RDMA Gbps with `$bench`.
+
+## 6. Cross-Links
+[`network-engine.md`](network-engine.md) · [`memory-safety.md`](memory-safety.md) · [`execution-engine.md`](execution-engine.md) · [`security-and-cryptography.md`](security-and-cryptography.md)
+

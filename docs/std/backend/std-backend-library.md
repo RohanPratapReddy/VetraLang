@@ -325,3 +325,111 @@ $fn: "execute_http_middleware_pipeline"(HttpRequest req, $fn(HttpRequest) -> Htt
     $ret handler(req);
 }
 ```
+
+---
+
+# 6. TYPED ERROR MODEL, REVERSE PROXY & ZERO-COPY SENDFILE (`$std::backend::http`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 1. Typed `BackendError` Enum & Helpers
+
+```vetra
+$enum: BackendError {
+    ErrBindFailed(string),      # Port in use (EADDRINUSE) or permission denied (EACCES)
+    ErrTlsConfigInvalid(string),# Invalid PEM cert/key, expired cert, or ALPN mismatch
+    ErrHeaderTooLarge,          # Request headers exceeded max_header_bytes
+    ErrBodyTooLarge,            # Payload exceeded max_body_bytes (HTTP 413)
+    ErrRequestTimeout,          # Handler or client read exceeded deadline (HTTP 408/504)
+    ErrCircuitOpen(string),     # Circuit breaker open for upstream/dependency
+    ErrRateLimited(u64),        # Token bucket exhausted; carries retry_after_ms (HTTP 429)
+    ErrDiCycleDetected(string), # DiContainer.verify_acyclic() found dependency cycle
+    ErrDiMissingProvider(string),# Requested type T not registered in DiContainer
+    ErrUpstreamUnreachable(string), # ReverseProxyUpstream connection refused/reset
+    ErrDrainTimeout             # Graceful shutdown exceeded drain_timeout_ms
+}
+
+$fn:"backend_error_message"(BackendError err) -> string;
+$fn:"backend_error_http_status"(BackendError err) -> u16;
+```
+
+## 2. Reverse Proxy, Zero-Copy `sendfile` & Server Limits APIs
+
+```vetra
+$struct: ServerLimits {
+    u32 max_header_bytes <- 32768u;
+    u64 max_body_bytes   <- 10485760u; # 10 MiB default
+    u64 keepalive_idle_ms <- 60000u;
+    u64 header_read_timeout_ms <- 5000u;
+    u32 max_connections <- 100000u;
+}
+
+$class: "ReverseProxyUpstream" {
+    $fn:"new"(string upstream_base_url, u64 timeout_ms) -> Result<ReverseProxyUpstream, BackendError>;
+    $fn:"forward"(&ReverseProxyUpstream self, HttpRequest req) -> Result<HttpResponse, BackendError>;
+    $fn:"with_health_check"(&mut ReverseProxyUpstream self, string path, u64 interval_ms) -> void;
+}
+
+$class: "ZeroCopySendfileHandler" {
+    $fn:"serve_file"(string file_path, &HttpRequest req, bool enable_range_requests) -> Result<HttpResponse, BackendError>;
+    $fn:"serve_static_dir"(string url_prefix, string root_dir, u32 cache_max_age_secs) -> $fn(HttpRequest) -> HttpResponse;
+}
+```
+
+**Edge cases**:
+- `ZeroCopySendfileHandler.serve_file` canonicalizes `file_path` and rejects `..` path traversal outside `root_dir` with `403 Forbidden`; supports `If-None-Match` (`ETag`) returning `304 Not Modified` and `Range: bytes=start-end` returning `206 Partial Content`.
+- `HttpServer.serve` runs `DiContainer.verify_acyclic()` before binding the socket, failing fast at startup on circular `Singleton`/`ScopedPerRequest` graphs rather than panicking on the first request.
+- `Middleware.csrf_double_submit` skips safe idempotent methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`) and enforces constant-time comparison (`$std::crypto`) between cookie and header on `POST`/`PUT`/`PATCH`/`DELETE`.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `HttpServer` | yes | no (builder) | Owns listener socket & TLS ctx | `O(1)` per accepted connection |
+| `HttpRequest` / `HttpResponse` | yes | no | Owns header map & `body_bytes` | `O(1)` header/cookie lookup |
+| `Middleware` | yes | yes (immutable config + atomics) | Shared across worker `$routine`s | `O(1)` per middleware layer |
+| `DiContainer` | yes | yes (lock-free singleton cache) | Owns singleton instances | `O(1)` cached resolve; `O(V + E)` cycle check |
+| `ReverseProxyUpstream` | yes | yes (pooled HTTP/2 client) | Owns upstream connection pool | `O(1)` pool checkout |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| HTTP/1.1–3 Server | `libmicrohttpd` / `nghttp2` | Boost.Beast | `uvicorn` / `hypercorn` | `hyper` / `axum` / `actix-web` | Netty / Jetty / `HttpServer` | `HttpServer` |
+| Middleware pipeline | nginx modules | Boost.Beast | ASGI / Starlette middleware | `tower::Layer` | Servlet `Filter` | `Middleware` |
+| DI container | none | `Boost.DI` | `FastAPI Depends` | `axum::State` / `shaku` | Spring IoC / Guice | `DiContainer` |
+| Static `sendfile` | `sendfile(2)` | `asio` + `sendfile` | `os.sendfile` | `tower_http::ServeDir` | `FileChannel.transferTo` | `ZeroCopySendfileHandler` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **Zero-Copy `sendfile` / `io_uring`**: On Linux, `ZeroCopySendfileHandler` uses `sendfile(2)` (or `SPLICE` / `io_uring` over TLS kTLS) to stream large static assets without copying file pages into userspace.
+- **HTTP/3 QUIC**: Uses `$std::net::quic` UDP GSO/GRO batching on Linux and supports `0-RTT` resumption when `enable_0rtt_quic == true` (disable on non-idempotent routes to prevent replay).
+- **Graceful Drain**: On `SIGTERM`, `HttpServer` transitions `backend_server_lifecycle_fsm` to `$state_srv_draining`, sends `GOAWAY` on HTTP/2 & HTTP/3, and waits up to `drain_timeout_ms` for in-flight requests.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Test middleware chains, DI overrides (`DiContainer.override_for_test`), and route handlers without opening TCP sockets using `BackendTestClient` in [`std-backend-workers-library.md`](std-backend-workers-library.md).
+- Mandatory test matrix: (1) DI cycle detection at startup, (2) `413` body-size enforcement, (3) `429` rate-limit + `Retry-After`, (4) `503` circuit-breaker open/half-open recovery, (5) `sendfile` path-traversal rejection & `206` Range responses, (6) `SIGTERM` graceful drain.
+- Benchmark requests/sec, p50/p99 latency (µs), and tail memory footprint under `wrk`/`oha` across HTTP/1.1, HTTP/2, and HTTP/3.
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { BackendError };
+    $struct: { ServerLimits };
+    $fn: { backend_error_message, backend_error_http_status }
+}
+```

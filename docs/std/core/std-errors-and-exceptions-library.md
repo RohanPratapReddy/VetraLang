@@ -1268,3 +1268,31 @@ $struct: HardwareEccUncorrectableError            { u32 code <- 8312u; str error
 $struct: CatastrophicShutdownCheckpointError      { u32 code <- 8313u; str error_id <- "E8313"; str trigger_reason; u8 ping_pong_slot; bool boot_zone_fua_ok; str message; }
 $struct: CheckpointRestoreCorruptOrIncompatibleError { u32 code <- 8314u; str error_id <- "E8314"; u64 task_namespace_id; bool aead_auth_failed; str target_arch; str message; }
 ```
+
+
+---
+
+# 14. THREAD-SAFETY, MEMORY OWNERSHIP, PARITY & TEST GUIDANCE (`$std::errors`)
+
+## 1. Thread-Safety & Memory Ownership
+
+- **`Result[T, E]` / `Option[T]` / `Expected[T, E]`**: value types (`Copy` when `T` and `E` are `Copy`); zero heap allocation, zero synchronization overhead.
+- **`ErrorBox` (`$dyn Error`)**: `Send + Sync` when constructed from thread-safe errors; causal chain nodes are reference-counted (`Arc`-backed in `$vmem.$tier2_dram`) so cloning an `ExceptionPtr` across threads (`Promise.set_exception` -> `Future.get`) is `O(1)` and lock-free.
+- **`ErrorCategory` singletons**: immutable `.rodata` descriptors (`'static`, `Send + Sync`); identity comparison is pointer-equal (`O(1)`).
+- **`CircuitBreaker` & `Bulkhead`**: lock-free `Atomic[u64]` state transitions (`Closed` / `Open` / `HalfOpen`) and semaphore counters; safe for concurrent use across `$worker_pool` threads without external locks.
+
+## 2. Performance & Platform Notes
+
+- **Zero-cost happy path**: `Result[T, E]` + `?` uses register return + branch-predicted flag check (0 heap allocations, 0 unwind table lookups). Two-phase `$unwind` uses zero-cost `.eh_frame` (Itanium ABI on Linux/macOS) or `.pdata`/SEH (Windows x64) tables so non-throwing `$try` blocks execute with 0 instructions of setup overhead.
+- **No-unwind baremetal profile (`-baremetal`)**: `$panic` aborts or jumps to the registered `$interrupt` trap vector; `Result[T, E]` remains 100% functional with zero runtime dependency.
+
+## 3. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C | C++23 | Python | Rust | Java | Vetra (`$std::errors`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Algebraic error | `errno` / return code | `std::expected<T, E>` | `None` / union | `Result<T, E>` | `Optional<T>` | `Result[T, E]`, `Expected[T, E]` |
+| Error propagation | `if (err) goto cleanup;` | `co_return` / throw | `raise` / `try-except` | `?` operator | `throws` / `try-catch` | `?` / `$try` + `$defer` |
+| System error codes | `<errno.h>` | `<system_error>` | `OSError` | `std::io::Error` | `IOException` | `Errc`, `ErrorCode`, `ErrorCategory` |
+| Cross-thread exception | – | `std::exception_ptr` | `Future.exception()` | `Box<dyn Error + Send>` | `ExecutionException` | `ExceptionPtr`, `ErrorBox` |
+
+- **Test guidance**: verify `$defer` LIFO execution order under normal return, `?` early return, and `$panic` unwind; test `Promise.set_exception` transferring `ExceptionPtr` across OS threads; inject `Errc::EINTR` / `EAGAIN` in retry-backoff tests to validate jittered exponential backoff.

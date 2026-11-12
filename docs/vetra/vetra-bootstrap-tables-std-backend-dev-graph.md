@@ -73,3 +73,33 @@ $stmac: $BackendDevGraphBootstrapFSM {
 }
 ```
 
+---
+
+# REFERENCE SUPPLEMENT: LOWERING ORDER CONTRACT, EDGE CASES & VERIFICATION
+
+## 1. Topological Lowering Order Contract
+- **Dependency Prerequisite**: All modules in `$std::backend`, `$std::dev`, `$std::graphics`, and `$std::graph` compile in Stage-2+ after `$std::core`, `$std::net`, and `tensor-engine` are verified.
+- **Accelerator Stubs**: Graphics/GPU shader lowering (`$std::graphics`) emits PTX/SPIR-V/Metal blobs offline during Stage-2 without requiring a live GPU on headless CI builders.
+
+## 2. Edge Cases & Failure Modes
+1. **Cyclic graph/flowchart lowering**: `$std::graph` and `$std::flowchart` reject cyclic `$pl` latch edges at compile time (`ERR_GRAPH_CYCLE`).
+2. **Headless CI without Vulkan/DX12/Metal ICD**: Graphics runtime probes return `GraphicsError::NoHardwareAdapter` cleanly and fall back to software rasterization/compute in `$test` suites.
+
+## 3. Pure-Vetra Lowering Gate Example
+
+```vetra
+$fn:"verify_bdg_stage_ready"(bool core_ready, bool net_ready, bool gpu_stub_ok) -> Result[bool, str] {
+    if (!core_ready || !net_ready) { ret Err("missing_core_or_net_stage1"); }
+    ret Ok(gpu_stub_ok);
+}
+```
+
+## 3.1 Hyper-Async vs. Minimal Synchronous Gates
+
+Across `std/backend`, `devtools`, `graphics_flow`, and `graphs`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—compile-time cycle checks (`ERR_GRAPH_CYCLE`), constant-time auth token comparisons, and DRM/KMS scanout fences. **Everything else** (web/API/SSR/WebSocket servers, background workers, LSP/DAP telemetry, GUI/GPU rasterization, and graph algorithms) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+
+## 4. Verification & Cross-Links
+- **Verification**: Cross-check all `$std::backend` / `$std::dev` / `$std::graphics` / `$std::graph` exports against `vetra-codebase-scaffolding.md` and run headless `$test` suites.
+- **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) · [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md)
+
+

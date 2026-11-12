@@ -222,3 +222,61 @@ $fn: "solve_ac_grid_power_flow_pipeline"(&Mat[cmplx-float64] Y_bus, &$arr[PowerF
     $ret GridAndControlSystemsEngine::solve_newton_raphson_power_flow(Y_bus, buses, 1e-8, 50u);
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — MISSING STRUCTS, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs (`PowerGridModel`, `BreakerSpec`, `ParkDq0Transform`, `BodeFrequencyResponse`)
+
+```vetra
+$struct: PowerGridModel {
+    Mat[cmplx-float64] y_bus;
+    $arr[PowerFlowBusSpec] buses;
+    float64 base_mva <- 100.0;
+}
+
+$struct: BreakerSpec {
+    BreakerMedium medium;
+    float64 rated_kv;
+    float64 rated_interrupt_ka;
+    float64 cassie_tau_s;
+    float64 mayr_power_loss_w;
+}
+
+$struct: ParkDq0Transform {
+    bool power_invariant <- true;
+    $mtd: "forward"($self_ref, Arr[float64:3] abc, float64 theta_rad) -> Arr[float64:3];
+    $mtd: "inverse"($self_ref, Arr[float64:3] dq0, float64 theta_rad) -> Arr[float64:3];
+}
+
+$struct: BodeFrequencyResponse {
+    $arr[float64] omega_rad_s;
+    $arr[float64] mag_db;
+    $arr[float64] phase_deg;
+}
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `PowerSystemsError` | Notes |
+| :--- | :--- | :--- |
+| `solve_newton_raphson_power_flow` at voltage collapse | `Err(PowerSystemsError::JacobianSingularVoltageCollapse)` | Transitions `$stmac` to `$state_grid_voltage_collapse_fault` |
+| `idmt_relay_trip_time` with `i_fault_a <= i_pickup_a` | Returns `+Inf` (no trip) | IEC 60255 inverse-time curve asymptotic at `I / Is == 1` |
+| `PowerTransforms::fortescue_to_012` / `park_abc_to_dq0` | `O(1)` register-only arithmetic | Zero heap allocation; safe for real-time `$pl` motor drives |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: `PowerTransforms`, `PowerGridSolver`, and `GridAndControlSystemsEngine` are stateless & `$sync`-safe; `Y_bus` and Jacobian factorizations reside in `$vmem.$tier2_dram`.
+
+```vetra
+$test: "science_powersystems_fortescue_and_idmt_smoke" {
+    # Balanced positive-sequence 3-phase phasors (1, a^2, a) -> V0=0, V1=1, V2=0
+    $var: Arr[cmplx-float64:3] abc <- [1.0 + 0.0j, -0.5 - 0.86602540378j, -0.5 + 0.86602540378j];
+    $var: SymmetricalComponents3Phase seq <- GridAndControlSystemsEngine::fortescue_abc_to_012(abc);
+    assert_true(seq.positive_seq_v1.abs() > 0.99);
+    assert_true(seq.zero_seq_v0.abs() < 1e-9);
+    assert_true(seq.negative_seq_v2.abs() < 1e-9);
+}
+```
+

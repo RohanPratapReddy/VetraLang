@@ -701,9 +701,9 @@ In long-running interactive REPL sessions, heavy-parameter DL model inference/tr
 
 ---
 
-# 18. ASYNCHRONOUS BYTECODE VM, RING-0 `__pipeline__` QUEUING, LOOKAHEAD DISPATCH & SYNCHRONOUS DEOPT FALLBACK
+# 18. HYPER-ASYNC BYTECODE VM, MINIMAL INTERNAL/BACKEND SYNC GATES, RING-0 `__pipeline__` & DEOPT FALLBACK
 
-The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine.md)) evaluates bytecode and JIT-compiled native artifacts through an asynchronous, non-blocking execution loop ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine.md)) uses a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (frame/opcode trap dispatch, W^X `mprotect` + hardware I-cache coherence sync, OSR safepoint/deoptimization commits, and Ring-0 `__pipeline__` slot commits), while **everything else**—bytecode fiber dispatch, REPL `$eval`/`$exec`, Tier-2/3 JIT compilation, `$spec_predict` lookahead decoding, and `$vmem` relocation—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
 ## 1. Asynchronous Bytecode Dispatch & Coroutine Fibers
 - **Non-Blocking Evaluation Loop**: Bytecode instructions (`LOAD_MEM`, `STORE_MEM`, `CALL_INDIR`, `TENSOR_GEMM`, `POLY_DIV`) execute as cooperative, asynchronous fiber coroutines.
@@ -789,3 +789,102 @@ $stmac: AsyncInterpreterVMStateFSM {
     $transition: ($state_ainterp_sync_deopt_fallback -> $state_ainterp_idle) on "safepoint_restored"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Frame/Opcode Trap & OSR Safepoint Commit** | **Minimal Internal Sync Gate** | Dispatches illegal-instruction/stack-overflow traps, captures OSR safepoint frames, and commits `$deopt` register state atomically before fallback. |
+| **W^X Code-Page `mprotect` & I-Cache Sync** | **Minimal Backend Sync Gate** | Transitions JIT code pages from `RW` to `RX` and executes `__clear_cache` / `ISBs` synchronously so stale instructions are never fetched. |
+| **Ring-0 `__pipeline__` Slot Commit** | **Minimal Internal Sync Gate** | Commits PB-FCFE waitlist slots (`cmpxchg16b`/`ldaxp`) and freezes async JIT workers on catastrophic VM traps. |
+| **Bytecode Fibers, `$eval`/`$exec` & Tier-2/3 JIT** | **Hyper-Async (`$async`, `$handle[T]`)** | Cooperative bytecode fibers, interactive REPL evaluations, and background Tier-2/3 Sea-of-Nodes JIT compilation execute non-blockingly via `$handle[T]`. |
+| **Hot-Path Profiling & `$spec_predict` Decode** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | Safepoint/PMU counters fire `$intr` tier-up triggers; `$intr_cycle` drives `$spec_predict` operand pre-fetch and token-bucket rate metering. |
+
+```vetra
+// Hyper-Async Interpreter & JIT Pipeline with Minimal W^X/Deopt Sync Gates
+$intr:"on_jit_tierup_threshold"(uint32 fn_id, uint64 hot_count) -> $void {
+    __interp_jit__.enqueue_tier3_compile_async(fn_id, hot_count);
+}
+
+$intr_cycle:"vm_rate_and_icache_tick"(uint64 tick_ns) -> $void {
+    __interp_vm__.replenish_eval_tokens(tick_ns);
+}
+
+$async $fn:"eval_with_jit_async"(VmSession vm, string expr) -> Result[$handle[Value], VmError] {
+    // Hyper-Async: parse and run Tier-1/2 evaluation non-blockingly
+    $handle[Value] res_fut <- vm.eval_async(expr);
+    // Minimal Backend Sync Gate occurs only inside JIT code-page seal (W^X + I-cache sync)
+    ret Ok(res_fut);
+}
+```
+
+**Failure & Stability Invariants**:
+1. Newly emitted Tier-2/3 native code is never executable until the synchronous W^X `mprotect(RX)` + I-cache coherence barrier completes.
+2. Any fatal bytecode trap (`$state_ainterp_catastrophic_trap`) triggers the synchronous OSR safepoint gate so no partially deoptimized frame is ever resumed by an async worker.
+
+
+---
+
+# 19. REFERENCE SUPPLEMENT: VM CONTRACTS, TIERING GUARANTEES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Parity Matrix
+
+| Capability | C | C++ | Python (CPython) | Rust | Java (HotSpot) | Vetra interpreter engine |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Execution model | native | native | bytecode eval loop | native (+ Miri interpreter) | bytecode + tiered JIT | Tier-1 bytecode, Tier-2/3 JIT with OSR |
+| Dispatch | n/a | n/a | computed goto | n/a | template interpreter | threaded dispatch with inline caches (`__vm_icache__`) |
+| Tier-up trigger | n/a | n/a | adaptive specialization (3.11+) | n/a | invocation/back-edge counters | thresholds from `__vm_tierup__` |
+| Deoptimization | n/a | n/a | specialization miss | n/a | uncommon traps | OSR safepoint deopt table (`__vm_osr_map__`) |
+| Garbage collection | none | none | refcount + cycle GC | none (ownership) | generational GC | ownership + `$gc` safe-points for managed regions |
+| REPL | `cling`-like | `cling` | `python -i` | `evcxr` | `jshell` | interpreter REPL with `$vmem`-backed session state |
+| Embedding API | n/a | n/a | C API | `pyo3`-like | JNI/JVMTI | polyglot bridge via `$translate` (see [`translational-engine.md`](translational-engine.md)) |
+
+## 2. Contracts
+
+| Property | Guarantee |
+| :--- | :--- |
+| Semantic equivalence | All tiers MUST produce bit-identical observable results (including floating-point rounding mode and NaN payload propagation) |
+| Safepoints | Polled at loop back-edges and calls; maximum time between polls is bounded (configurable, default 1 ms of work) |
+| Tier-up | Never blocks the executing routine; compilation happens on a background worker and the entry point is swapped atomically |
+| Deopt | Reconstructs the Tier-1 frame from the OSR map exactly; no state is lost, including pending `$defer` blocks |
+| Inline-cache invalidation | Triggered by type-layout changes; invalidation is epoch-based (readers never lock) |
+| Memory | Bytecode and JIT code live in a W^X-managed region; pages are never simultaneously writable and executable |
+| Thread-safety | Interpreter state is per-routine; shared heap objects follow the ownership rules in [`memory-safety.md`](memory-safety.md) |
+
+## 3. Edge Cases
+
+1. **Stack depth**: bytecode frames are heap-allocated segments; exceeding the configured depth raises a recoverable `error`, not a native stack overflow.
+2. **Integer overflow**: checked in debug profiles (panic), wrapping only through explicit wrapping operators.
+3. **Float determinism across tiers**: fused multiply-add is only used in a tier if the others are guaranteed to fuse identically, otherwise it is disabled.
+4. **Self-modifying code / `eval`-like paths**: compiled code is invalidated and the cache flushed with the required instruction-cache barrier per architecture (`ISB`/`IC IVAU` on AArch64).
+5. **Recursion in JIT-compiled code during OSR**: handled by compiling an OSR entry per loop header only once per tier.
+6. **Debugger attach**: forces Tier-1 for the affected functions so breakpoints map to bytecode offsets.
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+
+## 4. Pure-Vetra Example: Tier-Up Equivalence Test
+
+```vetra
+$fn:"fib"(uint64 n) -> uint64 {
+    if (n < 2) { ret n; }
+    ret fib(n - 1) + fib(n - 2);
+}
+
+$test: "tier_equivalence_fib" {
+    uint64 cold = fib(25);              # runs in Tier-1
+    warm_up(fib, iterations <- 100000); # forces Tier-2/3 compilation
+    uint64 hot = fib(25);               # runs in JIT-compiled tier
+    assert_exact(cold == hot);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Targets**: Tier-1 dispatch under ~5 cycles per simple bytecode; JIT code within 1.5x of AOT `-O2` on numeric kernels after warmup.
+- **Platform**: W^X handled via `mprotect` (Linux), `MAP_JIT` + `pthread_jit_write_protect_np` (macOS arm64), `VirtualProtect` (Windows).
+- **Tests**: differential testing across tiers (random programs, compare outputs), deopt-storm stress tests, fuzzing the bytecode verifier.
+- **Benchmarks**: startup latency, warmup curve (time to peak throughput), steady-state throughput.
+
+## 6. Cross-Links
+[`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`translational-engine.md`](translational-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md)

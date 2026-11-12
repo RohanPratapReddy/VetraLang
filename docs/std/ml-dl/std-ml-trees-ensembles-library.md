@@ -237,3 +237,64 @@ $export: {
 };
 ```
 
+---
+
+# 4. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 4.1 Cross-Language Parity Map
+
+| Capability | C / C++ (XGBoost / LightGBM / Ranger) | Python (scikit-learn) | Rust (`smartcore` / `linfa-trees`) | Java (Smile / Tribuo / XGBoost4J) | Vetra `$std::ml::tree` / `ensemble` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Decision trees & pruning | `mlpack::DecisionTree` | `DecisionTreeClassifier`, `ExtraTree*`, `ccp_alpha` | `linfa_trees::DecisionTree` | `DecisionTree` | `DecisionTreeClassifier`, `DecisionTreeRegressor`, `ExtraTree*` (`$tree`) |
+| Bagging & Random Forests | `ranger` | `RandomForest*`, `ExtraTrees*`, `Bagging*` | `RandomForestClassifier` | `RandomForest` | `RandomForest*`, `ExtraTrees*`, `Bagging*` (`$trees`) |
+| Histogram GBDT | `LightGBM` (256-bin) | `HistGradientBoostingClassifier`, `Regressor` | custom | `GradientTreeBoost` | `HistGradientBoostingClassifier`, `Regressor` (`$buf[uint64:256]`) |
+| Meta-ensembles & chains | custom | `Voting*`, `Stacking*`, `ClassifierChain` | custom | `Ensemble` | `Voting*`, `Stacking*` (`$graph`), `ClassifierChain`, `OneVsRestClassifier` |
+| Semi-supervised & MLP | custom | `LabelPropagation`, `MLPClassifier`, `BernoulliRBM` | custom | `MLP` | `LabelPropagation`, `LabelSpreading`, `MLPClassifier`, `SklearnDlBridge` |
+
+## 4.2 Contract Matrix
+
+| Component | Fit Complexity | Predict Complexity | Ownership (`$vmem` / `$tree`) | Thread-Safety |
+| :--- | :--- | :--- | :--- | :--- |
+| `DecisionTreeClassifier` / `Regressor` | `O(n d log n)` | `O(m · depth)` | Owns `$tree[DecisionNodePayload]` | `fit` `&mut self`; `predict` concurrent-safe |
+| `RandomForest*` / `ExtraTrees*` | `O(T · n_sub · d_sub log n)` | `O(m · T · depth)` | Owns `$trees[DecisionTree*]` | Trees built in parallel on `$worker_pool`; `predict` concurrent-safe |
+| `HistGradientBoosting*` | `O(max_iter · n · d)` (256-bin `$buf`) | `O(m · max_iter · depth)` | Owns `$trees[HistNodePayload]` + `$tier0_cache` `$buf[uint64:256]` | Histogram accumulation parallelized across `$worker_pool` |
+| `StackingClassifier` / `Regressor` | `O(cv · sum(base_fit) + final_fit)` | `O(sum(base_pred) + final_pred)` | Owns `$graph[EnsembleStageEdge]` | Base estimators fit in parallel; `predict` concurrent-safe |
+| `IsolationForest` | `O(T · psi log psi)` (`psi = 256`) | `O(m · T · log psi)` | Owns `$trees[ExtraTreeRegressor]` | `predict` / `score_samples` concurrent-safe |
+| `MLPClassifier` / `Regressor` | `O(epochs · n · sum(layer_ops))` | `O(m · sum(layer_ops))` | Owns `coefs_`, `intercepts_` | `partial_fit` `&mut self`; `predict` concurrent-safe |
+
+## 4.3 Edge Cases & Invariants
+
+1. **OOB score requires `bootstrap: true`**: setting `oob_score: true` with `bootstrap: false` on `RandomForest*` raises `MlError`; with small `n_estimators` (`< 10`), some samples may never be out-of-bag, producing a warning.
+2. **Missing values (`NaN`)**: `HistGradientBoosting*` natively handles `NaN` via `HistNodePayload::missing_go_left` learned per split; classic `DecisionTree*` and `RandomForest*` reject `NaN` unless imputed first.
+3. **Monotonic constraints (`monotonic_cst`)**: length of `monotonic_cst` (`-1`, `0`, `+1`) must equal `X.cols()`; mismatch raises `MlError`.
+4. **Tree serialization (`.vtr` / `.vml`)**: `$tree[DecisionNodePayload]` and `$trees[*]` serialize deterministically without Python `pickle` or unsafe pointers.
+5. **Hybrid ML+DL Bridge (`SklearnDlBridge`)**: `wrap_frozen_ml_as_ppl_expert` freezes fitted GBDT/RF ensembles as `$static` `"ml::*"` experts so `$ppl` MoE graphs never backpropagate through non-differentiable tree splits.
+
+## 4.4 Worked Example — `RandomForestClassifier` (OOB) + `HistGradientBoostingClassifier` + `export_text`
+
+```vetra
+$import: { $std::ml; }
+
+$fn: train_tree_ensembles(&Mat[float64] X_tr, &$arr[i64] y_tr, &Mat[float64] X_te) -> Result[void, MlError] {
+    # 1. Random Forest with OOB validation
+    $var: RandomForestClassifier rf <- RandomForestClassifier::new(100u, "gini", Some(12u), "sqrt", true, true);
+    rf.fit(&X_tr, &y_tr, None);
+    assert_true(rf.oob_score_.is_some());
+
+    # 2. Histogram GBDT with L2 regularization and monotonic constraint
+    $var: HistGradientBoostingClassifier hgb <- HistGradientBoostingClassifier::new("log_loss", 0.1, 100u, 31u, 1.0, None);
+    hgb.fit(&X_tr, &y_tr);
+    $var: Mat[float64] probs <- hgb.predict_proba(&X_te);
+    assert_eq(probs.rows(), X_te.rows());
+    ret Ok(());
+}
+```
+
+## 4.5 Performance, Platform & Test Guidance
+
+- **L1/Cache-Resident Histograms**: `HistGradientBoosting*` pins 256-bin gradient/hessian histograms (`$buf[uint64:256]`) in `$vmem.$tier0_cache` and subtracts sibling histograms (`parent - left = right`) to halve bin-building work.
+- **Testing & Benchmarks**:
+  - **Invariants**: verify `feature_importances_.sum() ≈ 1.0` (when tree has splits), `predict_proba` rows sum to `1.0`, and `monotonic_cst = [+1, ...]` yields non-decreasing predictions when feature 0 increases.
+  - **Benchmarks**: measure `HistGradientBoostingClassifier` vs `RandomForestClassifier` fit/predict throughput across `n = 10^4..10^6` rows.
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md).
+

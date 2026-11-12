@@ -347,3 +347,79 @@ $var: Pipeline clf_pipe <- make_pipeline([pre, LogisticRegression::new("l2", 1.0
 $var: GridSearchCV gs <- GridSearchCV::new(clf_pipe, { "logisticregression__C": [0.01, 0.1, 1.0, 10.0] }, "roc_auc", StratifiedKFold::new(5u, true, Some(42u)));
 gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None).unwrap();
 ```
+
+---
+
+# 5. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 5.1 Cross-Language Parity Map (scikit-learn core API → Vetra `$std::ml`)
+
+| Concept | C / C++ | Python (scikit-learn) | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Estimator protocol | hand-written `fit`/`predict` | `BaseEstimator`, `fit`/`predict`/`transform` | `linfa::Fit`, `Predict` traits | Weka `Classifier`, Smile `Classifier` | `BaseEstimator` + `ClassifierMixin` / `RegressorMixin` / `TransformerMixin` |
+| Hyperparameter introspection | none | `get_params`, `set_params`, `clone` | derive macros | JavaBeans | `get_params`, `set_params`, `clone_unfitted` |
+| Fitted-state check | none | `check_is_fitted` | typestate (`Fit` returns new type) | boolean flags | `$state_ml_unfitted` → `$state_ml_fitted_ready` (typestate via `$stmac`) |
+| Global config | none | `sklearn.set_config` | none | `System.setProperty` | `SklearnGlobalConfig` |
+| Result containers | `struct` | `Bunch` | `struct` | `Map` | `Bunch` |
+| Tags / capabilities | none | `__sklearn_tags__` | trait bounds | annotations | `EstimatorTags`, `InputTags`, `TargetTags` |
+
+## 5.2 Lifecycle Contract
+
+| Method | Precondition | Postcondition | Complexity | Thread-safety |
+| :--- | :--- | :--- | :--- | :--- |
+| `fit(X, y, sample_weight)` | `X` finite (unless tag `allow_nan`), `X.rows == y.len`, state `unfitted` or refit allowed | State `fitted_ready`; learned attributes set | estimator specific, documented per module | Mutates `self`; **not** safe concurrently with any other call on the same object |
+| `predict(X)` | State `fitted_ready`, `X.cols == n_features_in` | Pure; no state change | `O(n·model_size)` | Safe from many threads (shared `&self`) |
+| `transform(X)` | Same as `predict` | Pure | `O(n·d)` | Safe from many threads |
+| `partial_fit` | Estimator tag `supports_partial_fit` | Incremental update | per-batch | Not safe concurrently |
+| `clone_unfitted()` | any state | Fresh object with identical hyperparameters, no learned state | `O(params)` | Safe |
+| `score(X, y)` | `fitted_ready` | Default metric (accuracy / R²) | `O(predict)` | Safe |
+
+## 5.3 Edge Cases
+
+1. **Calling `predict` before `fit`** transitions to `$state_ml_convergence_fault`-free error `E6005` (unfitted use) rather than returning garbage.
+2. **Feature-count mismatch** between `fit` and `predict` fails with a typed `MlError` reporting expected and actual `n_features_in`.
+3. **NaN / Inf in `X`** is rejected during `$state_ml_validating_schema` unless the estimator advertises `allow_nan`.
+4. **Single-class targets** are rejected by classifiers that need at least two classes; `DummyClassifier` is the documented exception.
+5. **Zero-variance features** are legal; scalers set the scale to `1.0` for them.
+6. **`sample_weight` of all zeros** is an error; negative weights are rejected unless the tag `allow_negative_weight` is set.
+7. **`random_state`**: `Some(seed)` makes fitting reproducible; `None` draws from the environment RNG. Pass the same seed through `clone_unfitted()` for repeatable experiments.
+8. **Fit non-convergence** emits a warning state (`$state_ml_convergence_fault` is terminal only when `strict_convergence: true`).
+9. **Hybrid ML+DL pipelines**: an unfitted ML component entering a `$ppl` is rejected with `E6005` / `FPE-E011` (see [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md)); freeze via `FreezePipelineForPpl` first.
+
+## 5.4 Worked Example — Typestate-Checked Fit/Predict With Clone and Persistence
+
+```vetra
+$import: { $std::ml; $std::model; }
+
+$fn: train_and_persist(&Matrix[f64] x, &$arr[i64] y) -> Result[void, MlError] {
+    $var: LogisticRegression proto <- LogisticRegression::new("l2", 1.0, "lbfgs", 500u);
+    $var: LogisticRegression a <- proto.clone_unfitted();
+    $var: LogisticRegression b <- proto.clone_unfitted();
+
+    a.fit(x, y, None)?;
+    b.fit(x, y, None)?;
+
+    # Same seed + same data ⇒ identical coefficients.
+    assert_eq(a.coef(), b.coef());
+
+    $std::model::save_vml(a, "artifacts/logreg.vml", compress: "zstd")?;
+    ret Ok(());
+}
+
+$test: "predict_before_fit_is_rejected" {
+    $var: LogisticRegression m <- LogisticRegression::new("l2", 1.0, "lbfgs", 10u);
+    $match: m.predict(&x_small) {
+        Err(e) => assert_eq(e.code, "E6005"),
+        Ok(_)  => $fail("unfitted predict must fail"),
+    }
+}
+```
+
+## 5.5 Test & Benchmark Guidance
+
+- **Estimator conformance suite** (analogue of `check_estimator`): run every exported estimator through clone/refit idempotence, `n_features_in` checks, NaN handling, determinism under fixed seed, and `predict` thread-safety.
+- **Numerical parity**: compare against reference datasets with documented tolerances per estimator family.
+- **Benchmarks**: fit and predict wall time against rows × features grids; report scaling exponent; record peak `$vmem` usage.
+- **Cross-links**: [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
+
+> **Convention (`ERR-RANGE`)**: ML/DataLoader numeric codes (`E6004`/`E6005`, `E8401–E8408`, and `E9500–E9699`) and struct-to-code mapping are normatively defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).

@@ -196,3 +196,158 @@ $export: {
     execute_ct_montgomery_ntt_pipeline
 };
 ```
+
+---
+
+# 4. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, EDGE CASES, RNG TRAITS, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::math`, `rng`)
+
+## 1. Error Taxonomy (`MathRngError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: MathRngError : u16 {
+    InvalidLength       = 0,   # from_be_bytes input longer than LIMBS*8 bytes
+    NonCanonical        = 1,   # value >= modulus where a reduced value is required
+    NotInvertible       = 2,   # gcd(a, m) != 1 in inv_mod_divstep / PrimeField::inv
+    EvenModulus         = 3,   # Montgomery requires odd modulus (n0_inv undefined)
+    BadNttParams        = 4,   # degree not power of two, or q != 1 (mod 2N), or root order wrong
+    EntropyUnavailable  = 5,   # getrandom / BCryptGenRandom / RDSEED all failed
+    HealthTestFailed    = 6,   # SP 800-90B RCT/APT tripped; generator halted
+    ReseedRequired      = 7,   # DRBG generate() past reseed_interval (2^48 calls CTR_DRBG, 2^48 HMAC_DRBG)
+    RequestTooLarge     = 8,   # single generate() > 2^19 bits per SP 800-90A (65536 bytes)
+    BoundZero           = 9    # randbelow(0) / uniform_range with low >= high
+}
+
+$struct: MathRngFault { MathRngError kind; string where_fn; Option[u64] detail; }
+```
+
+## 2. Ownership, Thread-Safety & Complexity Matrix
+
+| Type | Ownership / Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `CtBigUint<LIMBS>` | Stack value (`LIMBS*8` bytes), `Copy`; zeroed by `$secure_zero` when wrapped in `Zeroizing` | Immutable value type, `Send + Sync` | `adc`/`sbb`/`ct_eq` O(L); `mul_wide` O(L²); `montgomery_mul` O(L²) | Never heap-allocates; safe to hold in `$tier1_secure_sram` |
+| `PrimeField<MOD>` | Stack, Montgomery form | `Send + Sync` | `add`/`sub` O(L); `mul` O(L²); `inv` O(L² · bits) via divstep | `sqrt_tonelli_shanks` is **variable-time** (public inputs only) |
+| `NttPlan` | Heap twiddle tables (`N` u64), shared via `Shared<NttPlan>` | `forward_ntt` takes `&self`: concurrent use of one plan is safe; polynomial buffer is exclusive `&mut` | O(N log N) | Plan construction O(N) |
+| `PrimeGen` | Stateless static methods | Safe; RNG argument is `&mut` exclusive | `generate_safe_prime(2048)` ≈ seconds; parallelizes across `$routine` workers | Not constant time (public output) |
+| `OsCsprng` | Zero-sized handle; kernel holds state | `Send + Sync`; each call is atomic w.r.t. the kernel pool | O(n) bytes | Falls back RDSEED → `getrandom(2)` → `/dev/urandom` (never blocks after boot seeding) |
+| `CtrDrbgAes256` / `HmacDrbgSha512` | Owns key `K` and value `V` in locked memory; zeroized on `$drop` | `&mut self`: one owner; wrap in `Mutex` to share, or use per-`$routine` clones seeded via `reseed` | O(n) | Fork/clone safety: a cloned DRBG **must** reseed before use (`E_RNG_FORK_UNSAFE` is returned as `ReseedRequired`) |
+| `ChaCha20Rng` | Owns 32-byte seed + 64-byte block counter state | `&mut self` | O(n) | Deterministic: **not** for secrets unless seeded from `OsCsprng` |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required behavior |
+| :--- | :--- |
+| `from_be_bytes` with leading zero bytes | Accepted; value left-padded; length `<= LIMBS*8` required, else `InvalidLength` |
+| `montgomery_mul` with even `modulus` | Compile-time `const` check when modulus is literal; otherwise `Err(EvenModulus)` from `ModCtx::new` |
+| `inv_mod_divstep(0, m)` | `None` (never panics); runs full fixed iteration count `ceil((49*bits+57)/17)` regardless |
+| `pow_mod_ladder` with `exp == 0` | Returns `1 mod m`; loop still executes `bits(exp_width)` iterations |
+| `uniform_range_u64(lo, hi)` where `hi <= lo` | `Err(BoundZero)` on the `Result` variants; the `u64`-returning form `$panic`s with `BoundZero` |
+| `Secrets::randbelow(1)` | Returns `0` without consuming entropy |
+| NTT length 1 | Identity transform |
+| `shuffle` of 0 or 1 items | No-op, consumes no entropy |
+| DRBG output after `$drop` | Impossible (move semantics); state buffers overwritten with `0x00` then `0xFF` then `0x00` |
+
+## 4. Additional APIs (Rust `rand_core`, Java `SecureRandom`, C++ `<random>`, Python `random.SystemRandom` Mapping)
+
+```vetra
+# Rust rand_core::{RngCore, CryptoRng, SeedableRng, TryRngCore} / C++ UniformRandomBitGenerator
+$trait: CryptoRngCore {
+    $fn:"fill_bytes"(&mut $self, &mut $buf[u8] dest) -> void;
+    $fn:"try_fill_bytes"(&mut $self, &mut $buf[u8] dest) -> Result[void, MathRngError];
+    $fn:"next_u32"(&mut $self) -> u32;
+    $fn:"next_u64"(&mut $self) -> u64;
+}
+
+# Marker: only types certified for secret generation implement CryptoRngCore (ChaCha20Rng does only via ReseedingCsprng)
+$class: "ReseedingCsprng" {
+    # rand::rngs::ReseedingRng analogue: wraps any CryptoRngCore core and reseeds from OsCsprng every `threshold` bytes
+    $fn:"new"(ChaCha20Rng core, u64 threshold_bytes) -> ReseedingCsprng;
+    $fn:"fill_bytes"(&mut $self, &mut $buf[u8] dest) -> void;
+    $fn:"force_reseed"(&mut $self) -> Result[void, MathRngError];
+}
+
+$class: "CtOps" {
+    # subtle::{Choice, ConditionallySelectable, ConstantTimeLess} analogue
+    $static $fn:"ct_select"[$const_time](bool choice, &CtBigUint[4] a, &CtBigUint[4] b) -> CtBigUint[4];
+    $static $fn:"ct_is_zero"[$const_time](&CtBigUint[4] a) -> bool;
+    $static $fn:"ct_lt"[$const_time](&CtBigUint[4] a, &CtBigUint[4] b) -> bool;
+    $static $fn:"ct_gt"[$const_time](&CtBigUint[4] a, &CtBigUint[4] b) -> bool;
+    $static $fn:"constant_time_eq"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;  # length is public; contents are not leaked
+}
+
+$class: "CtBigUintText" {
+    $static $fn:"from_hex"(string hex) -> Result[CtBigUint[8], MathRngError];   # variable-time parse: public input only
+    $static $fn:"to_hex"[$const_time](&CtBigUint[8] v) -> Zeroizing[string];
+    $static $fn:"shl_ct"[$const_time](&CtBigUint[8] v, u32 bits) -> CtBigUint[8];
+    $static $fn:"shr_ct"[$const_time](&CtBigUint[8] v, u32 bits) -> CtBigUint[8];
+}
+
+$class: "ModCtx" {
+    # Precomputed Montgomery context: n0_inv, R^2 mod m, so callers need not pass n0_inv manually
+    $fn:"new"(CtBigUint[8] modulus) -> Result[ModCtx, MathRngError];
+    $fn:"to_mont"[$const_time](&$self, &CtBigUint[8] x) -> CtBigUint[8];
+    $fn:"from_mont"[$const_time](&$self, &CtBigUint[8] x) -> CtBigUint[8];
+    $fn:"mul"[$const_time](&$self, &CtBigUint[8] a, &CtBigUint[8] b) -> CtBigUint[8];
+    $fn:"pow"[$const_time](&$self, &CtBigUint[8] base, &CtBigUint[8] exp) -> CtBigUint[8];
+}
+```
+
+## 5. Cross-Language Mapping
+
+| Vetra | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `OsCsprng::fill_bytes` | `getrandom(2)`, `BCryptGenRandom` | `std::random_device` (entropy only) | `os.urandom`, `secrets.token_bytes` | `getrandom::fill`, `OsRng` | `SecureRandom.nextBytes` |
+| `CryptoRngCore` | — | `UniformRandomBitGenerator` concept | `random.SystemRandom` | `RngCore + CryptoRng` | `java.util.Random` (non-crypto) / `SecureRandom` |
+| `ReseedingCsprng` | — | — | — | `rand::rngs::ReseedingRng` | `SecureRandom.reseed` |
+| `CtOps::constant_time_eq` | `CRYPTO_memcmp` | — | `hmac.compare_digest` | `subtle::ConstantTimeEq` | `MessageDigest.isEqual` |
+| `CtBigUint` | GMP `mpz` / OpenSSL `BN` (variable-time) | Boost.Multiprecision | `int` (variable-time) | `crypto-bigint::Uint` | `BigInteger` (variable-time) |
+| `NttPlan` | — | — | `numpy.fft` (float) | `ark-poly`/`concrete-ntt` | — |
+
+> **NOTE**: `uniform_range_u64` uses Lemire's nearly-divisionless rejection; unlike `rand() % n` (C), `std::uniform_int_distribution` implementations that fold, or `random.randrange` fast paths, it has **zero modulo bias**. Never use `next_u64() % n` for secrets.
+
+## 6. Known-Answer, Property & Benchmark Guidance
+
+```vetra
+$test: "crypto_math_ct_ops_and_ctx_properties" {
+    $var: CtBigUint[4] a <- CtBigUint[4]::zero();
+    assert(CtOps::ct_is_zero(&a));
+    $var: ModCtx ctx <- ModCtx::new(CtBigUintText::from_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f")?.widen())?;
+    $var: CtBigUint[8] two <- CtBigUint[8]::from_u64(2u64);
+    $var: CtBigUint[8] inv <- two.inv_mod_divstep(&ctx.modulus).unwrap();
+    $var: CtBigUint[8] one_m <- ctx.mul(&ctx.to_mont(&two), &ctx.to_mont(&inv));
+    assert_eq(ctx.from_mont(&one_m), CtBigUint[8]::from_u64(1u64));      # 2 * 2^-1 == 1 (mod p)
+}
+
+$test: "rng_lemire_has_no_bias_for_small_bounds" {
+    $var: OsCsprng rng <- OsCsprng::default();
+    $var: $arr[u32, 6] hist <- [0, 0, 0, 0, 0, 0];
+    $for: i in 0u32..600_000u32 { hist[rng.uniform_range_u64(0u64, 6u64) as u32] += 1u32; }
+    $for: c in hist { assert(c > 98_000u32 && c < 102_000u32); }          # chi-square window, p > 1e-6
+}
+
+$test: "ctr_drbg_kat_nist_cavp_no_pr" {
+    # NIST CAVP CTR_DRBG vectors (AES-256, df, no prediction resistance) are loaded as ordinary $test loops (GAP-SD-03)
+    $for: v in KatFile::load("kat/ctr_drbg_aes256_df.rsp")? {
+        $var: CtrDrbgAes256 d <- CtrDrbgAes256::from_entropy_kat(&v.entropy, &v.nonce, &v.personalization)?;
+        $var: $buf[u8] out <- $buf[u8]::zeroed(v.expected.len());
+        d.generate(&mut out, &v.add1)?; d.generate(&mut out, &v.add2)?;
+        assert_eq(out, v.expected);
+    }
+}
+
+$bench: "montgomery_mul_256_bit"(iterations: 5_000_000, warmup: 50_000) {
+    $measure: [ "ipc", "cycles", "branch_misses" ];     # branch_misses MUST be 0 for $const_time kernels
+    black_box(ctx_p256.mul(&bench_a, &bench_b));
+}
+```
+
+- **Timing-leak verification**: run `$bench` under the `dudect`-style harness in [`../../engines/testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md) with two input classes (fixed vs random); a Welch t-statistic `|t| > 4.5` fails the build for any `[$const_time]` function.
+- **Platform notes**: x86-64 uses `MULX`/`ADCX`/`ADOX` for `mul_wide`; AArch64 uses `UMULH`/`ADCS`; RISC-V without `Zbkb` falls back to portable 32×32 limb schedule (same results, slower). `GaloisBinaryField::gf128_mul_clmul` uses `PCLMULQDQ`/`PMULL`, with a bit-sliced constant-time fallback when neither exists.
+- See also: [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md), [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md), [`std-crypto-library.md`](std-crypto-library.md).
+
+```vetra
+$export: {
+    MathRngError, MathRngFault, CryptoRngCore, ReseedingCsprng, CtOps, CtBigUintText, ModCtx
+};
+```

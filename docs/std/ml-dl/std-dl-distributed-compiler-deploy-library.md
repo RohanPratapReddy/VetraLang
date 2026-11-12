@@ -301,3 +301,71 @@ $export: {
 };
 ```
 
+---
+
+# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 3.1 Cross-Language Parity Map
+
+| Capability | C / C++ (c10d / TensorRT / ORT) | Python (PyTorch / TF) | Rust (`burn` / `ort`) | Java (DJL / ONNX Java) | Vetra `$std::dl::distributed` / `compile` / `deploy` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Data & Sharded Parallel | `c10d::ProcessGroup`, NCCL | `DDP`, `FSDP`, `fully_shard`, `DTensor` | `burn::train` multi-GPU | `ParallelWrapper` | `DistributedDataParallel`, `FullyShardedDataParallel`, `DTensorOps`, `ZeroRedundancyOptimizer` |
+| Tensor & Pipeline Parallel | Megatron-LM | `parallelize_module`, `Schedule1F1B`, `ScheduleZBVZeroBubble` | custom | custom | `ColwiseParallel`, `RowwiseParallel`, `SequenceParallel`, `PipelineStage`, `Schedule*` |
+| Graph capture & compile | TorchInductor / XLA / CUDA Graphs | `torch.compile`, `torch.fx`, `torch.export`, `tf.function(jit_compile=True)` | `burn-jit` | `SavedModelBundle` | `DlCompiler`, `CUDAGraph`, `FxTracer`, `ExportedProgram`, `TorchScriptModule` |
+| PTQ / QAT / PT2E | `torch::ao`, TensorRT INT8 | `torch.ao.quantization`, `prepare_pt2e` | custom | ORT quantization | `AoQuantization`, `FakeQuantize`, `MinMaxObserver`..`HistogramObserver` |
+| Edge & interchange export | `onnxruntime`, `tflite` C++ | `torch.onnx.export`, `tf.saved_model`, `TFLiteConverter` | `ort`, `tract` | `OrtSession`, `SavedModel` | `OnnxExporter`, `SavedModelExporter`, `TFLiteConverter`, `TFLiteInterpreter` |
+
+## 3.2 Contract Matrix
+
+| Component | Complexity / Comm Volume | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `DistributedDataParallel` | `2(N-1)/N · P` ring all-reduce per step | Replicated `$param` + bucketed `$preg` | One process/rank per GPU; `no_sync()` skips collective | `DlError` |
+| `FullyShardedDataParallel` (`fully_shard`) | `3P · (N-1)/N` (all-gather + reduce-scatter) | `$pshard` local shard (`1/N` `$param`); temporary unshard in `$preg` | Rank-synchronized; `reshard_after_forward` frees gathered weights | `DlError` |
+| `Schedule1F1B` / `ScheduleZBVZeroBubble` | `O(microbatches + stages)` | Stage-local `$param` + `$static` non-`$p*` captures in `$ppl` | Rank-synchronized send/recv across `pp_mesh` | `PplStaticViolationError` |
+| `CUDAGraph::capture_begin` / `replay` | `O(ops)` capture; `O(1)` host launch on replay | Static `$vmem` addresses required during capture | Single stream; no dynamic allocation inside capture | `DlError` |
+| `ExportedProgram::export_model` | `O(graph_nodes)` | Bundles `FxGraphModule` + `$pdict` `state_dict` | Pure export; model should be in `eval()` | `DlError` |
+| `OnnxExporter::export` / `TFLiteConverter::convert` | `O(graph_nodes + weights)` | Serializes weights to disk or `$buf[u8]` | Exclusive read of model | `DlError` |
+| `KVCacheTierRouter` | `O(blocks)` | Deduplicates prefix blocks via `__vetragot__` `Origin ± delta` | Lock-free EBR read; `$mut` on eviction/spill | `E8309`–`E8314` (tier faults) |
+
+## 3.3 Edge Cases & Collective Semantics
+
+1. **`ProcessGroupOps::init_process_group` & cleanup**: every rank must call `init_process_group` with matching `world_size` and distinct `rank` before collectives; always call `destroy_process_group()` before exit to avoid NCCL/TCP hangs.
+2. **Deadlocks in `DDP` (`find_unused_parameters`)**: if conditional control flow skips a `$param` during `forward()`, `DDP` with `find_unused_parameters: false` hangs waiting for its gradient bucket; set `find_unused_parameters: true` only when branches are genuinely dynamic.
+3. **`CUDAGraph` address invariance**: `__stackpointer__` must not relocate buffers captured inside a `CUDAGraph` region; pin the graph's `$vmem` arena before `capture_begin()`.
+4. **`ExportDynamicDim` bounds**: `ExportedProgram::export_model` enforces `min_val <= dim <= max_val` at runtime; `0/1` specialization occurs automatically if `min_val == max_val == 1`.
+5. **TFLite integer quantization**: `TFLiteConverter::convert` with `OPTIMIZE_FOR_SIZE` and a `set_representative_dataset` generator calibrates activation ranges; omitting the representative dataset falls back to dynamic-range (weights-only) quantization.
+6. **Elastic KV-cache spill (`KVCacheTierRouter`)**: when `gpu_high_watermark` (`0.85`) is exceeded, cold KV blocks spill to `$tier2_dram` or `$tier5_storage` without changing logical `$vmem` pointers.
+
+## 3.4 Worked Example — 2D Mesh (`FSDP2` + `TP`) & `ExportedProgram` / `OnnxExporter`
+
+```vetra
+$import: { $std::dl; }
+
+$fn: train_fsdp_and_export($mut Module model, &TorchTensor[float32] sample_x) -> Result[void, DlError] {
+    ProcessGroupOps::init_process_group("nccl", None, -1, -1, 1800u);
+    $var: DeviceMesh mesh <- DeviceMesh::init_device_mesh("cuda", [2u, 4u], Some(["dp", "tp"]));
+
+    # Apply FSDP2 per-parameter $pshard sharding across the mesh
+    FullyShardedDataParallel::fully_shard(&mut model, &mesh, true);
+
+    # Compile with Inductor + fullgraph
+    $var: DlCompileConfig cfg <- DlCompileConfig { mode: "max-autotune", fullgraph: true, dynamic: false, backend: "inductor" };
+    $var: Module compiled <- DlCompiler::torch_compile(model, &cfg);
+
+    compiled.eval();
+    $var: ExportedProgram ep <- ExportedProgram::export_model(compiled, [sample_x], None);
+    OnnxExporter::export(compiled, [sample_x], "artifacts/model.onnx", 18u, true, None)?;
+    ProcessGroupOps::destroy_process_group();
+    ret Ok(());
+}
+```
+
+## 3.5 Performance, Platform & Test Guidance
+
+- **Collective Compression**: attach `DistributedCommHooks::bf16_compress_hook` or `powerSGD_comm_hook` on bandwidth-bound Ethernet/PCIe clusters to cut all-reduce traffic by 2×–16×.
+- **Testing & Benchmarks**:
+  - **Multi-rank equivalence**: assert single-GPU loss/gradients match 2-rank and 4-rank `DDP` / `FSDP` within `1e-5` (`f32`) when seeded identically.
+  - **Export numerical parity**: compare `ExportedProgram`, `OnnxExporter`, and `TFLiteInterpreter` outputs against eager `Module::forward` across dynamic batch sizes.
+  - **Benchmarks**: measure scaling efficiency (`tokens/s` across 1..8 GPUs), `CUDAGraph` replay speedup on small-batch inference, and `KVCacheTierRouter` spill/recall latency.
+- **Cross-links**: [`std-dl-library.md`](std-dl-library.md), [`std-quantization-compression-library.md`](std-quantization-compression-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
+

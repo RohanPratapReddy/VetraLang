@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Iterator & Algorithm Standard Library covering `<iterator>` categories/adaptors/sentinels, `<algorithm>` (non-modifying, modifying, partitioning, sorting, binary search, merge, set, heap, min/max, permutations), `<numeric>` (`accumulate`, `reduce`, `inclusive_scan`/`+++`, `exclusive_scan`, `transform_reduce`, `adjacent_difference`/`---`, `iota`, `gcd`/`/*`, `lcm`/`*/`, `midpoint`), and `<execution>` (`seq`, `unseq`, `par`, `par_unseq` mapped natively to `SISE`, `SIME`, `MIME`, `$par_for`, and `$tc`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: Complements domain graph/spatial algorithms in [`std-algo-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-algo-library.md).
+- **NOTE**: Complements domain graph/spatial algorithms in [`std-algo-library.md`](std-algo-library.md).
 
 ---
 
@@ -235,4 +235,44 @@ $fn:"parallel_prefix_pipeline"() -> i64 {
     ret reduce(par, prefix.begin(), prefix.end(), 0);
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: EDGE CASES, ERRORS, SAFETY & PARITY (`$std::iter` / `$std::algorithms`)
+
+## 1. Mathematical & Iterator Edge Cases
+
+- **`accumulate` vs `reduce`**: `accumulate` evaluates strictly left-to-right (`O(N)` sequential), preserving floating-point non-associativity. `reduce(par, ...)` may reorder and tree-reduce chunks in any order; the binary operator MUST be associative and commutative.
+- **`midpoint(a, b)`**: never overflows `T::MAX` or underflows `T::MIN`; rounds half-way cases toward `a` (integers) and avoids overflow/underflow near `DBL_MAX`/`DBL_MIN` (floats).
+- **`gcd` / `lcm`**: `gcd(0, 0) == 0`; `lcm(0, x) == 0`; negative signed inputs take absolute value in wider unsigned arithmetic (`ERR_ITER_003` if result overflows `T`).
+- **`unique` / `remove_if`**: compacts surviving elements to the front and returns the new logical `end` iterator without shrinking container capacity; callers must call `vec.truncate(new_end)` to drop trailing elements.
+- **`advance` / `next` / `prev`**: `O(1)` for `RandomAccessIteratorTag` / `ContiguousIteratorTag`, `O(|n|)` for `Forward` / `Bidirectional`; passing negative `n` to a `ForwardIteratorTag` is a compile-time concept error (`ERR_ITER_001`).
+
+## 2. Error Codes (`ERR_ITER_001`–`ERR_ITER_006`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_ITER_001` | `ITERATOR_CATEGORY_UNSUPPORTED` | Negative `advance`/`prev` on forward-only iterator, or `sort` on non-random-access iterator |
+| `ERR_ITER_002` | `UNSORTED_OR_INVALID_RANGE` | `first > last` or unsorted input to `binary_search` / `merge` / `set_*` (debug profile) |
+| `ERR_ITER_003` | `NUMERIC_LCM_OVERFLOW` | `lcm(a, b)` result cannot be represented in `T` |
+| `ERR_ITER_004` | `CLAMP_INVALID_BOUNDS` | `clamp(v, lo, hi)` called with `lo > hi` |
+| `ERR_ITER_005` | `PARALLEL_WORKER_FAULT` | Worker `$routine` panicked during `par` / `par_unseq` execution |
+| `ERR_ITER_006` | `DANGLING_ITERATOR_ACCESS` | Iterator dereferenced after underlying container reallocation (debug profile) |
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `seq` / `unseq` run on the calling thread; `par` / `par_unseq` require element access and user predicates/operators to be `Sync` and free of data races across disjoint subranges.
+- **`MoveIterator`**: dereferencing moves ownership out of the source range; source elements are left in a moved-from state and not double-dropped.
+
+| Feature | C | C++20 | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Iterator adaptors | – | `<iterator>` | `itertools` | `Iterator` adaptors | `Iterator` | `$std::iter` |
+| Sequence algorithms | `qsort` / `bsearch` | `<algorithm>` | `sorted`, `bisect` | `slice` / `Iterator` | `Collections`, `Arrays` | `$std::algorithms::ops` |
+| Prefix scans / gcd | – | `<numeric>` | `itertools.accumulate`, `math.gcd` | `scan`, `num::integer` | `Arrays.parallelPrefix` | `inclusive_scan` (`+++`), `gcd` (`/*`) |
+| Execution policies | – | `<execution>` (`par_unseq`) | `multiprocessing` | `rayon` | `parallelStream` | `seq`, `unseq`, `par`, `par_unseq` |
+
+## 4. Test & Benchmark Guidance
+
+- **Differential policy tests**: assert `sort(seq, ...)` == `sort(par_unseq, ...)` and `inclusive_scan(seq, ...)` == `inclusive_scan(par_unseq, ...)` across sizes `0, 1, 15, 16, 17, 4096, 1_000_000`.
+- **Edge-value tests**: test `midpoint(i64::MAX, i64::MAX - 2)` and `gcd(0, 0)` for zero overflow.
 

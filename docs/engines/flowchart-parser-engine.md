@@ -352,11 +352,11 @@ $fn:"register_flowchart_parser_pass_hook"(FlowchartParserPassHookPoint point, Fn
 
 ---
 
-# 11. ASYNCHRONOUS GRAPH EXECUTION, RING-0 `__pipeline__`, PREDICTIVE BRANCH STAGING & GRAPH RECOVERY FALLBACK
+# 11. HYPER-ASYNC GRAPH EXECUTION, MINIMAL SYNC GATES, RING-0 `__pipeline__` & RECOVERY FALLBACK
 
-The Vetra Flowchart Parser & Execution Engine evaluates visual flowchart graphs, decision diamonds, and concurrency forks across a fully asynchronous runtime architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Flowchart Parser & Execution Engine evaluates visual flowchart graphs, decision diamonds, and concurrency forks using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (Tarjan SCC cycle verification, Lengauer-Tarjan dominator/RAII `$defer` unwind gates, Ring-0 `__pipeline__` slot commits, and catastrophic deadlock topological recovery), while **everything else**—node evaluation, `++>>` / `>>++` parallel forks, `$spec_predict` branch pre-arming, and Sugiyama visual layout solving—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
-## 1. Zero-Wait Asynchronous Flowchart Node Execution
+## 1. Non-Blocking Asynchronous Flowchart Node Execution
 - **Non-Blocking Node Dispatches**: Every flowchart node (`@node`), decision diamond (`-?[guard]->>`), and sub-flow invocation dispatches asynchronously into fiber worker pools without thread sleep stalls.
 - **Immediate Edge Continuation Handles**: Graph transitions return asynchronous edge promises immediately, allowing concurrent graph branches (`++>>` fork) to execute in lock-free parallelism.
 
@@ -449,3 +449,102 @@ $stmac: AsyncFlowchartExecutionFSM {
     $transition: ($state_aflow_sync_topological_fallback -> $state_aflow_idle) on "graph_recovered_clean"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Tarjan SCC Cycle & Dominator Unwind Gate** | **Minimal Internal Sync Gate** | Validates acyclic invariants, disjoint borrow ownership across `++>>`/`>>++` forks, and RAII `$defer` unwind paths before graph dispatch. |
+| **Ring-0 `__pipeline__` Slot Commit & Deadlock Freeze** | **Minimal Internal Sync Gate** | Commits PB-FCFE join waitlist slots (`cmpxchg16b`/`ldaxp`) and freezes async edge dispatch on `cycle_deadlock_trapped` for lock-step topological recovery. |
+| **Node Evaluation, Forks & Sugiyama Layout** | **Hyper-Async (`$async`, `$handle[T]`)** | `@node` execution, decision diamond guards, `++>>` parallel forks, and Sugiyama visual layout rendering run non-blockingly via `$handle[T]` edge promises. |
+| **Join Completion & Branch Pre-Arming** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | Forked branch completions fire `$intr` join-barrier wakeups; `$intr_cycle` drives `$spec_predict` downstream context pre-arming and `$rate_limiter` depth metering. |
+
+```vetra
+// Hyper-Async Flowchart Engine with Minimal Graph-Validation Sync Gate
+$intr:"on_fork_branch_done"(uint32 join_node_id, uint32 branch_mask) -> $void {
+    __flow_rt__.notify_join_barrier(join_node_id, branch_mask);
+}
+
+$intr_cycle:"flow_fork_rate_tick"(uint64 tick_ns) -> $void {
+    __flow_rt__.replenish_fork_tokens(tick_ns);
+}
+
+$async $fn:"compile_and_run_flow"(FlowchartIR graph) -> Result[$handle[FlowResult], FlowError] {
+    // Minimal Internal Sync Gate: verify Tarjan SCCs, dominators, and borrow disjointness
+    VerifiedGraph verified = graph.verify_cfg_and_borrows_sync()?;
+    // Hyper-Async: dispatch root node and parallel forks via $handle[T]
+    $handle[FlowResult] run_fut <- verified.execute_async();
+    ret Ok(run_fut);
+}
+```
+
+**Failure & Stability Invariants**:
+1. No flowchart with an unverified cycle or conflicting `++>>` mutable borrow can enter async execution because `verify_cfg_and_borrows_sync` gates dispatch.
+2. On runtime deadlock (`$state_aflow_catastrophic_deadlock_fault`), the Ring-0 sync gate pauses edge scheduling before deterministic topological fallback drains stuck join buffers.
+
+
+---
+
+# 12. REFERENCE SUPPLEMENT: PARSER API CONTRACTS, ERROR RECOVERY GUARANTEES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra flowchart engine |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Parser generator | `yacc`/`bison` | Boost.Spirit, ANTLR | `lark`, `pyparsing` | `nom`, `pest`, `lalrpop` | ANTLR, JavaCC | SIMD structural indexer + hand-tuned recursive descent |
+| Diagram text | Graphviz DOT (`libcgraph`) | same | `graphviz`, `mermaid-py` | `petgraph` + dot | JGraphT | `.mmd`, `$mermaid {}`, `$flow_simple {}`, `$flowchart {}` |
+| Graph algorithms | custom | Boost.Graph | `networkx` | `petgraph` | JGraphT | Tarjan SCC, Lengauer-Tarjan dominators (Section 4 of this doc) |
+| Layout | `dot` | same | `networkx.layout` | `layout-rs` | JGraphX | Sugiyama / Dagre / ELK |
+| Error recovery | bison `error` token | custom | exceptions | `Result` + recovery | ANTLR strategies | panic-mode recovery, IDE-safe |
+| Incremental reparse | none | tree-sitter | tree-sitter | tree-sitter | none | subtree reuse keyed by line range |
+
+## 2. Contracts
+
+| Stage | Time | Space | Notes |
+| :--- | :-: | :-: | :--- |
+| Structural indexing | `O(n)` bytes, SIMD-width parallel | `O(n/8)` bitmaps | AVX-512 / SVE2 with scalar fallback |
+| Tokenization | `O(n)` | `O(tokens)` | longest-match with k-token lookahead |
+| Parsing | `O(n)` | `O(depth)` stack | no backtracking beyond k tokens |
+| Cycle verification (Tarjan) | `O(V + E)` | `O(V)` | cycles are legal only through loop constructs |
+| Dominator tree (Lengauer-Tarjan) | `O(E α(E, V))` | `O(V)` | validates `$jump` and RAII `$defer` unwinding |
+| Layout (Sugiyama) | `O(V · E)` typical | `O(V + E)` | crossing minimization is heuristic |
+
+Thread-safety: a parsed graph is immutable and shareable; mutation goes through copy-on-write edit transactions. Memory ownership: the graph arena owns nodes and edges; lowered `$pl` containers take ownership of node payloads by move.
+
+## 3. Edge Cases
+
+1. **Unicode node labels**: UTF-8 validated; invalid sequences produce a diagnostic with byte offset, never mojibake.
+2. **Self-loop edge**: allowed only with a guard that references mutable state; otherwise rejected as a trivially infinite loop.
+3. **Disconnected subgraphs**: allowed; each component with no entry node yields a warning.
+4. **Duplicate node ids with different labels**: error unless labels match exactly.
+5. **Very large diagrams** (>= 100 k nodes): streaming parse with bounded memory; layout switches to a linear-time heuristic.
+6. **Island code with unbalanced delimiters**: recovery resynchronizes on the next node terminator; the broken node is kept as an error node so tooling still sees the graph.
+7. **Parallel fork borrow conflict** across `++>>` / `>>++`: compile-time error naming both branches.
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+
+## 4. Pure-Vetra Example: Parse-Verify-Run Gate
+
+```vetra
+$fn:"load_diagram"(str source) -> Result[Graph, ParseError] {
+    Graph g = flowchart_parse(source)?;
+    verify_acyclic_or_loop_guarded(g)?;
+    verify_dominators(g)?;
+    ret Ok(g);
+}
+
+$test: "reject_unguarded_self_loop" {
+    Result[Graph, ParseError] r = load_diagram("flowchart TD\n A --> A");
+    assert_exact(r.is_err());
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Targets**: >= 1 GB/s structural indexing on AVX-512 hosts; >= 200 MB/s end-to-end tokenize+parse.
+- **Platform**: SVE2 vector length is queried at runtime (never assumed); WebAssembly builds use scalar paths.
+- **Tests**: round-trip (`parse -> print -> parse` equality), corpus of malformed inputs with golden diagnostics, `$fuzz` on the tokenizer, differential tests against Mermaid reference rendering for supported syntax.
+
+## 6. Cross-Links
+[`regex-parser-engine.md`](regex-parser-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`compilation-engine.md`](compilation-engine.md) · [`../std/graphics-flow/std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md)

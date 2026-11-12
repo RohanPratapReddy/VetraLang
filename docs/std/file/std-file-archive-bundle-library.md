@@ -212,3 +212,64 @@ $fn: "entry_archive_bundle_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::archive`)
+
+## 1. Error Taxonomy (`ArchiveError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ArchiveError : u16 {
+    CorruptHeader       = 0,   # Invalid ZIP EOCD, tar checksum, or zstd/gzip frame magic
+    ZipSlipAttempt      = 1,   # Entry path contains '..' escaping dest_dir or absolute root
+    ZipBombExceeded     = 2,   # Uncompressed bytes > max_total_uncompressed_bytes or ratio > max_expansion_ratio
+    SymlinkRejected     = 3,   # Entry is symlink/hardlink under SymlinkPolicy::RejectSymlinks
+    EntryLimitExceeded  = 4,   # Entry count > max_entry_count
+    CrcMismatch         = 5,   # CRC32 / BLAKE3 verification failed on entry payload
+    UnsupportedCodec    = 6,   # Unsupported compression method (e.g. legacy Shrink/Implode)
+    EncryptedEntry      = 7    # Password-protected ZIP entry without key
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `ZipFile` / `TarFile` / `ArchiveReader` | Owns open file handle & decompression ring buffer; closes on `$drop` | `&mut self` for sequential read; `ZipFile` random-access entries can be read concurrently if cloned handle | Central dir O(entries); stream O(bytes) | Streaming extraction uses O(1) RAM |
+| `ArchiveWriter` | Owns buffered compressor + staging temp file; `finish()` commits central dir | `&mut self` | O(bytes) | Deterministic mode sorts paths & pins `mtime = 0` |
+| `ContentDefinedChunker` | Stateless FastCDC rolling Gear hash | `Send + Sync` | O(file_size) | Average chunk size `avg_kb`, bounded `[min_kb, max_kb]` |
+
+## 3. Security & Edge-Case Rules
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Path traversal (`../../etc/passwd`, `C:\...`, NUL bytes) | `canonical_safe_join` & `extract_all_guarded` reject immediately with `ZipSlipAttempt` before creating any parent directory |
+| Zip bomb (nested or high-ratio deflate) | Streaming decompressor tracks cumulative output bytes & ratio per chunk; aborts immediately on threshold breach |
+| Symlink / hardlink in untrusted archive | `RejectSymlinks` skips/errors; `ResolveInsideJail` verifies link target stays inside `dest_dir` |
+| Duplicate entry names in ZIP | Last-entry-wins is disabled in strict mode; `extract_all_guarded` rejects duplicate paths |
+| ZIP64 (> 4 GiB or > 65,535 entries) | Enabled automatically by `ArchiveWriter` when thresholds are exceeded |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::archive`) | C (`libarchive` / `zlib`) | C++ (`libzip` / `minizip-ng`) | Python (`zipfile` / `tarfile` / `shutil`) | Rust (`zip` / `tar` / `flate2`) | Java (`java.util.zip`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ZIP archive | `ZipFile` | `zip_open` (`libzip`) | `mz_zip_*` | `zipfile.ZipFile` | `zip::ZipArchive` | `ZipFile` / `ZipInputStream` |
+| TAR + zstd/gz | `TarFile`, `ArchiveReader` | `archive_read_new` | `libarchive` | `tarfile.TarFile` | `tar::Archive` | `TarArchiveInputStream` (Commons) |
+| High-level pack/unpack | `make_archive`, `unpack_archive` | Custom | Custom | `shutil.make_archive` / `unpack_archive` | Custom | Custom |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "canonical_safe_join_blocks_zipslip" {
+    assert_true(canonical_safe_join("/var/sandbox", "a/b.txt").is_ok());
+    assert_true(canonical_safe_join("/var/sandbox", "../../etc/passwd").is_err());
+    assert_true(canonical_safe_join("/var/sandbox", "/abs/path").is_err());
+}
+
+$bench: "fastcdc_chunking_throughput" {
+    $var: Vec[FastCdcChunk] _ <- ContentDefinedChunker::chunk_file_fastcdc("testdata/sample.bin", 16u32, 64u32, 256u32)?;
+}
+```

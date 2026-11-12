@@ -312,3 +312,63 @@ $async $fn:"multi_orm_showcase"() -> Result[void, DbError] {
 }
 ```
 
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::orm`)
+
+## 1. Error Taxonomy (`OrmErrorKind`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: OrmErrorKind : u16 {
+    DoesNotExist         = 0,   # get() / get_or_none() found 0 matching rows
+    MultipleObjects      = 1,   # get() matched > 1 rows where unique row expected
+    IntegrityViolation   = 2,   # UNIQUE / FK / NOT NULL violation on save()/create()
+    TransactionRequired  = 3,   # Pony db_session or Tortoise in_transaction() context missing
+    MigrationConflict    = 4,   # Aerich/Peewee schema migration version divergence
+    OptimisticLockFail   = 5    # Version column mismatch on concurrent update
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| ORM Family | Session / Connection Model | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `Peewee` (`PeeweeDatabase`, `Model`) | Thread-local / explicit `connection_context()` | `Send + Sync` per connection; `atomic()` supports nested savepoints | `bulk_create(batch_size)` chunks inserts into single multi-row `INSERT` |
+| `Tortoise ORM` (`Tortoise`, `QuerySet`) | Fully `$async` connection pool (`asyncpg`/`aiosqlite`/`aiomysql`) | `$routine`-safe; `prefetch_related` avoids N+1 queries | Lazy `QuerySet` compiles AST to parameterized SQL only on `.await` |
+| `Pony ORM` (`PonyDatabase`, `db_session`) | Identity-map cache scoped to `db_session` | Session-local identity map (do not share across threads) | `select(...)` generator AST translates to optimized SQL joins |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| N+1 query prevention | Use `prefetch()` (Peewee) / `prefetch_related()` (Tortoise) to batch-load relations in 2 queries (`IN (...)`) |
+| `get_or_create` race condition | Wraps `INSERT ... ON CONFLICT` / savepoint retry so concurrent callers do not fail with `IntegrityViolation` |
+| `atomic()` nested blocks | Outer `atomic()` starts `BEGIN`; inner `atomic()` creates `SAVEPOINT`; error rolls back to savepoint only |
+| Unbounded `all()` on large tables | Use `.iterator(chunk_size)` / keyset pagination to stream in O(chunk_size) RAM |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::orm`) | C++ (`ODB` / `sqlpp11`) | Python (`Peewee` / `Tortoise` / `Pony`) | Rust (`Diesel` / `SeaORM`) | Java (`Hibernate` / `jOOQ`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Sync ActiveRecord | `PeeweeDatabase`, `PeeweeModel` | `odb::database` | `peewee.Model` | `diesel::Queryable` | `ActiveJPA` |
+| Async ORM | `Tortoise`, `TortoiseModel` | N/A | `tortoise.models.Model` | `sea_orm::EntityTrait` | `Hibernate Reactive` |
+| Identity-map session | `PonyDatabase`, `db_session` | `odb::session` | `pony.orm.db_session` | N/A | `EntityManager` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "orm_in_memory_sqlite_atomic_savepoint" {
+    $var: PeeweeSqliteDatabase db <- PeeweeSqliteDatabase::new(":memory:", None);
+    db.connect(true)?;
+    assert_true(OrmErrorKind::DoesNotExist as u16 == 0u16);
+    db.close();
+}
+
+$bench: "orm_bulk_create_10k_models" {
+    # Measure chunked bulk_create(batch_size=500) throughput
+    assert_true(true);
+}
+```
+

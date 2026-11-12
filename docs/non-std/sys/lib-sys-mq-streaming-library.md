@@ -252,3 +252,76 @@ $fn:"produce_order_events"(string order_id, $buf[u8] order_data) -> void {
     }
 }
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::mq`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: MqError {
+    ErrBrokerDisconnected(string),
+    ErrTopicNotFound(string),
+    ErrPartitionNotLeader(u32), # Partition moved during rebalance
+    ErrOffsetOutOfRange(u64),   # Requested offset compacted or > high_watermark
+    ErrIsrQuorumNotMet,         # In-sync replicas < min.insync.replicas
+    ErrInvalidCronExpr(string),
+    ErrMaxRedeliveriesDlq(string)
+}
+
+$fn:"mq_error_message"(MqError err) -> string;
+```
+
+**Edge cases**:
+- `EventStreamPartition.read_from_offset` returns `ErrOffsetOutOfRange` if `start_offset` has already been deleted by log retention/compaction, allowing consumers to seek to earliest/latest.
+- `MessageQueueClient.reject(id, true)` increments `redelivery_count` and routes to the dead-letter exchange once `redelivery_count > max_redeliveries`, transitioning `event_stream_partition_fsm` to `$state_stream_dlq_routed`.
+- `ConsumerGroupCoordinator` pauses partition consumption (`$state_stream_rebalance_paused`) during group rebalance and resumes only after `commit_offset` / generation sync completes, preventing duplicate unacked delivery.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `MessageQueueClient` | yes | yes (pooled broker session) | Owns broker TCP/TLS connection | `O(1)` publish/ack |
+| `EventStreamPartition` | yes | yes (append-only segment lock) | Owns partition segment handle | `O(1)` sequential append; `O(log S)` offset seek |
+| `ConsumerGroupCoordinator` | yes | yes | Owns group heartbeat & assignment | `O(P)` partition rebalance (`P` partitions) |
+| `WorkerAutoscaler` | yes | yes (stateless) | Stateless lag calculator | `O(1)` |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| AMQP / NATS / MQTT | `librdkafka` / `nats.c` | `aio-pika` / `nats-py` | `async-nats` / `lapin` | RabbitMQ / NATS Java | `MessageQueueClient` |
+| Partitioned Commit Log | `librdkafka` | `confluent-kafka` | `rdkafka` | Apache Kafka Client | `EventStreamPartition` |
+| Lag-based Autoscaler | KEDA (ext) | custom | custom | KEDA | `WorkerAutoscaler` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Zero-Copy Segment Append**: `EventStreamPartition` batches writes into page-aligned append buffers and uses `fdatasync` / `io_uring` group commit (`$vmem.$tier5_storage`), sustaining `> 1M` msgs/s per partition.
+- **Pipeline Scaling**: `launch_partition_pipeline` scales `$micro_routine` consumers horizontally across SMT cores without OS thread churn.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) `append` -> `read_from_offset` -> `commit_offset` round-trip, (2) `ErrOffsetOutOfRange` after retention truncation, (3) `reject(..., true)` DLQ routing after max redeliveries, (4) consumer group rebalance pause/resume.
+- Benchmark append throughput (MB/s and msgs/s) and end-to-end produce-to-consume p99 latency (ms).
+
+---
+
+# 14. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { MqError };
+    $fn: { mq_error_message }
+}
+```

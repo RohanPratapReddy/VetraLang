@@ -278,3 +278,41 @@ $export: {
 }
 ```
 
+---
+
+# 8. EXTENDED API REFERENCE: SECURITY, SCHEMA EVOLUTION, SAFETY & PARITY (`$std::serialize`)
+
+## 1. `SerializeError` & Schema Evolution Rules
+
+```vetra
+$struct: SerializeError {
+    $field: u32 code;
+    $field: string error_id;
+    $field: u64 byte_offset;
+    $field: string field_path;
+    $field: string message;
+}
+```
+
+- **Forward/backward compatibility (`ForwardCompatibleSkipUnknown`)**: fields carry explicit `id: uint16` tags (`$@ser(id: N)`). Readers skip unknown field IDs using wire length prefixes; missing optional/defaulted fields (`$@ser(default)`) populate their default value without error.
+- **`.vzbuf` `validate_arena()` guarantees**: before `mmap_vzbuf[T]` returns `&T`, `validate_arena()` verifies in a single linear pass that every `RelPtr[U]` and `RelSlice[U]` resolves within `[0, arena_bytes)`, satisfies `align_of[U]()`, and contains no overlapping or cyclic relative offsets (`ERR_SER_018`).
+- **Canonical deterministic mode (`canonical: true`)**: sorts `$dict`/`Map` keys by UTF-8/numeric order, canonicalizes IEEE-754 `-0.0` to `+0.0` and all NaNs to quiet `0x7FF8000000000000`, and strips debug line tables in `.vmar` so identical inputs produce bit-for-bit identical SHA-256 digests.
+- **Secret redaction (`$@ser(redact)`)**: replaces annotated fields with empty/zeroed wire values on serialize, preventing accidental credential leakage in `.vobj` snapshots or wire logs.
+
+## 2. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: a sealed `TypeRegistry` (`registry.seal()`) is immutable and `Send + Sync`. `mmap_vzbuf` mappings are `Send + Sync` for shared `&T` reads across `$worker_pool` threads. `ArenaBuilder` is `Send` (single-writer).
+- **Zero-arbitrary-code-exec guarantee**: unlike Python `pickle`, `.vobj` and `.vmar` contain zero executable constructors (`__reduce__`-style gadgets do not exist); `.vmar` bytecode runs only after stack-effect & opcode verification (`verify_vmar_bytecode`).
+
+| Feature | C++ | Python | Rust | Java | Vetra (`$std::serialize`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Object graph | `Boost.Serialization` | `pickle` (unsafe) | `serde` + `bincode` | `ObjectOutputStream` | `.vobj` (`TypeRegistry`-safe) |
+| Code / bytecode marshal | – | `marshal` / `.pyc` | – | `.class` | `.vmar` (`marshal_fn`) |
+| Zero-copy arena | `FlatBuffers` / `Cap'n Proto` | – | `rkyv` | `FlatBuffers` | `.vzbuf` (`RelPtr`, `ZeroCopyView`) |
+| Wire formats | `protobuf` | `json`, `cbor2` | `serde_json`, `ciborium` | Jackson | `VbwCodec`, `CborCodec`, `MsgPackCodec` |
+
+## 3. Test & Benchmark Guidance
+
+- **Fuzzing untrusted inputs**: fuzz `load_vobj`, `unmarshal_fn`, and `mmap_vzbuf` with truncated headers, forged `RelPtr` offsets, and unregistered type IDs; assert every invalid input returns `Err(ERR_SER_*)` with zero panics or OOB reads.
+- **Zero-copy benchmark**: compare `load_vobj` vs `mmap_vzbuf` cold-read latency on a 100 MB struct array (`mmap_vzbuf` must be `O(1)` `< 1 us`).
+

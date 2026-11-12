@@ -326,3 +326,44 @@ guard.track(h_slab);
 guard.track(h_fsm);
 ```
 
+---
+
+# 7. EXTENDED API REFERENCE: REENTRANCY, ERRORS, THREAD-SAFETY & PARITY (`$std::hooks`)
+
+## 1. Reentrancy, Self-Removal & Fast-Path Guarantees
+
+- **Zero-cost disabled fast path**: when `HookChain.fastpath_bypass == true` (`active_count == 0`), the call site executes a single statically-predicted branch (`< 1 ns`, zero heap allocation, zero `HookContext` construction).
+- **Safe mutation during dispatch**: `HookChain` iteration snapshots the active hook list under Epoch-Based Reclamation (`got_epoch`); a hook may call `handle.remove()`, `handle.suspend()`, or register new hooks during `dispatch_sync` without invalidating the active traversal (newly registered hooks take effect on the next invocation).
+- **Reentrancy / Cycle guard**: if a hook triggers the same `(target_id, hook_point)` recursively beyond `MAX_HOOK_REENTRANCY` (default `16`), `HookRegistry` aborts the cycle with `ERR_HOOK_003` (`HookCycleError`).
+- **Idempotent `RemovableHandle.remove()`**: first call returns `true` and transitions the handle to `$state_hook_detached`; subsequent calls return `false` without error. If `auto_detach_on_drop == true`, `$drop` calls `remove()` automatically.
+
+## 2. Error Codes (`ERR_HOOK_001`–`ERR_HOOK_008`)
+
+| Code | Name | Struct / Condition |
+| :--- | :--- | :--- |
+| `ERR_HOOK_001` | `HOOK_REGISTRATION_FAILED` | `HookRegistrationError`: unknown `target_id` or immutable/sealed target |
+| `ERR_HOOK_002` | `HOOK_SIGNATURE_MISMATCH` | `HookSignatureMismatchError`: callback arity or payload type mismatch |
+| `ERR_HOOK_003` | `HOOK_CYCLE_DETECTED` | `HookCycleError`: recursive hook reentrancy exceeded depth limit (16) |
+| `ERR_HOOK_004` | `HOOK_DETACHED_HANDLE` | `HookDetachedHandleError`: `suspend()`/`resume()` called on an already removed handle |
+| `ERR_HOOK_005` | `HOOK_MUTATION_FORBIDDEN` | Hook attempted payload mutation with `HookMode.allow_mutate == false` |
+| `ERR_HOOK_006` | `HOOK_DNI_UNSAFE` | Non-`dni_safe` hook invoked inside an unlocked DNI compute window |
+| `ERR_HOOK_007` | `HOOK_SHADOW_RING_FULL` | `AsyncShadowRing` overflowed during non-blocking async hook dispatch |
+| `ERR_HOOK_008` | `SAVED_TENSORS_UNBALANCED` | `SavedTensorsHooksGuard.exit()` called without matching `enter()` |
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `HookRegistry` and `HookChain` are `Send + Sync`. `dispatch_sync` is wait-free on read-mostly paths via RCU/EBR; `register` and `remove` serialize on a per-chain spinlock/mutex. `AsyncShadowRing` dispatches (`dispatch_async_ring`) copy fixed-size event descriptors into a lock-free ring buffer drained by `$tc` background workers.
+- **Ownership**: `HookGuard` owns its tracked `RemovableHandle`s and detaches all of them in reverse registration order on `$drop` (panic-safe).
+
+| Feature | C++ | Python / PyTorch | Rust | Java | Vetra (`$std::hooks`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Module forward/backward hooks | LibTorch `register_*_hook` | `nn.Module.register_*_hook` | `burn` / custom traits | – | `register_forward_*` / `register_full_backward_*` |
+| Saved tensor offload | `SavedVariableHooks` | `saved_tensors_hooks` | – | – | `SavedTensorsHooksGuard` (`$vmem` / FP8) |
+| RAII scope hook guard | RAII handle | `with` context | `Drop` guard | `AutoCloseable` | `HookGuard` / `RemovableHandle` |
+| Universal code-segment hooks | – | `sys.settrace` (slow) | `tracing` spans | JVMTI / ByteBuddy | `FnHookPoint`, `ControlFlowHookPoint`, `DataSlabHookPoint` |
+
+## 4. Test & Benchmark Guidance
+
+- **Zero-overhead unarmed benchmark**: measure tight-loop `fn` / `Module.forward` throughput with 0 hooks armed vs `--no-hooks` baseline (must be within `< 1%` noise).
+- **Self-detaching & panic-unwind tests**: register a `OneShot` hook and a hook that calls `handle.remove()` mid-dispatch; verify `HookGuard` cleans up all handles when an inner call returns `Err(...)`.
+

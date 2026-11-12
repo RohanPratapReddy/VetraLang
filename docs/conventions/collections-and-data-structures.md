@@ -308,3 +308,140 @@ $var: T <- $tensor<f32, [4, 16, 64, 64]>::zeros()
 $var: p <- $poly<f64>[2.0, -3.0, 1.0]          # Represents x^2 - 3x + 2
 $var: roots <- $roots(p)                       # [1.0, 2.0] via companion matrix eigensolver
 ```
+
+---
+
+# 9. SUPPLEMENTAL REFERENCE: API SURFACE, CROSS-LANGUAGE COMPARISON & GUARANTEES
+
+## 1. Core Collection API Reference
+
+| Type | Key Methods & Signatures | Return / Error Behavior | Complexity | Thread-Safety & Ownership |
+| :--- | :--- | :--- | :--- | :--- |
+| **`$list[T]`** | `new() -> $list[T]`, `with_capacity(n: uint64) -> $list[T]`, `push(v: T) -> void`, `pop() -> Option[T]`, `get(i: uint64) -> Option[&T]`, `len() -> uint64`, `capacity() -> uint64`, `clear() -> void`, `reserve(n: uint64) -> void`, `slice(s: uint64, e: uint64) -> &[T]` | `[]` traps with `$panic` on out-of-bounds; `get()` returns `None`; `pop()` returns `None` when empty | `get`/`push` amortized $O(1)$, `insert`/`remove` $O(N)$ | Single-owner (`$own`); `Send`-safe if `T` is `Send`; `$drop` drops elements `0..len-1` |
+| **`$tuple[Ts...]`** | Positional `.0`, `.1`, ...; destructuring `(a, b) = t` | Compile-time bounds check (`E1000`-range if index $\ge$ arity) | $O(1)$ zero-overhead offset | Value/copy if all `Ts` are Copy, else moved; dropped in reverse field order |
+| **`$linked_list[T]`** | `new() -> $linked_list[T]`, `push_front(v: T)`, `push_back(v: T)`, `pop_front() -> Option[T]`, `pop_back() -> Option[T]`, `split_at(idx: uint64) -> $linked_list[T]`, `splice(other: $linked_list[T]) -> void` | `pop_*` returns `None` if empty; `split_at` panics if `idx > len` | `push_*`/`pop_*`/`splice` $O(1)$; `split_at` $O(N/\text{chunk})$ | Single-owner (`$own`); 64B unrolled chunk nodes in `$vmem` |
+| **`$queue[T]`** | `new(capacity: uint64) -> $queue[T]`, `try_enqueue(v: T) -> bool`, `try_dequeue(out: &mut T) -> bool`, `peek() -> Option[&T]`, `len() -> uint64`, `is_full() -> bool` | `try_enqueue` returns `false` on full ring; `try_dequeue` returns `false` on empty | Wait-free / lock-free $O(1)$ | Multi-producer / multi-consumer safe via atomic CAS |
+| **`$hash_table[K, V]`** | `new() -> $hash_table[K, V]`, `insert(k: K, v: V) -> Option[V]`, `get(k: &K) -> Option[&V]`, `get_mut(k: &K) -> Option[&mut V]`, `remove(k: &K) -> Option[V]`, `contains(k: &K) -> bool`, `len() -> uint64` | `insert` returns previous `Some(V)` if key existed; direct `get` panics if missing unless `Option` form used | Average $O(1)$, worst-case $O(N)$ | Single-owner; requires `K` to be hashable and equality-comparable |
+| **`$dict[K, V]`** | Literal `{ k: v, ... }`, `get_or_default(k: &K, default: V) -> V`, `insert(k: K, v: V)`, `remove(k: &K) -> Option[V]`, `keys() -> Iter[&K]`, `values() -> Iter[&V]` | `d[k]` panics on missing key; `get_or_default` returns fallback | Average $O(1)$ | Single-owner; backed by `$vmem` dynamic table |
+| **`$set[T]`** | Literal `[a, b, ...]` (typed `$set[T]`), `insert(v: T) -> bool`, `remove(v: &T) -> bool`, `contains(v: &T) -> bool`, `\|`, `&`, `-`, `^` | `insert` returns `true` if newly inserted; set algebra allocates a new `$set[T]` | Average $O(1)$ lookup/insert; $O(N+M)$ set algebra | Single-owner; switches to dense bitset when `T` is small integral |
+| **`$deque[work_steal, T]`** | `push_bottom(v: T)`, `pop_bottom() -> Option[T]`, `steal_top() -> Option[T]` | Returns `None` on empty or lost CAS race | $O(1)$ owner, amortized $O(1)$ thief | 1 owner + $N$ thieves; 64B cache-line separated indices |
+| **`$chan_ring[T]`** | `try_send(v: T) -> bool`, `try_recv() -> Option[T]` | Bounded sequence-stamped Vyukov ring | $O(1)$ wait-free | MPMC safe across `$routine` / `$micro_routine` |
+
+### Key-Constraint & Comparison Traits (`GAP-CONV-01`)
+
+Associative and ordered collections enforce compile-time key and element constraints via standard traits in `$std::core`:
+
+| Trait | Required Methods / Supertraits | Invariant | Primary Consumers |
+| :--- | :--- | :--- | :--- |
+| **`$trait: PartialEq`** | `eq(&self, other: &Self) -> bool`, default `ne(&self, other: &Self) -> bool` | Symmetry and transitivity (reflexivity not required; e.g., `float32`/`float64` `NaN != NaN`) | `==`, `!=` operators |
+| **`$trait: Eq`** | Supertrait: `PartialEq` (marker trait) | Total equivalence: `a == a` MUST hold for all `a` | `$hash_table`, `$dict`, `$set`, `Ord` |
+| **`$trait: PartialOrd`** | Supertrait: `PartialEq`; `partial_cmp(&self, other: &Self) -> Option[Ordering]` | Partial order (`Less \| Equal \| Greater \| None`) | `<`, `<=`, `>`, `>=` operators |
+| **`$trait: Ord`** | Supertraits: `Eq + PartialOrd`; `cmp(&self, other: &Self) -> Ordering` | Total strict weak ordering; `cmp` MUST agree with `Eq` | `$btree_map`, `BTreeSet`, `$heap`, `sort()` |
+| **`$trait: Hash`** | `hash[H: Hasher](&self, state: &mut H) -> void` | Hash-Eq contract: `a == b` MUST imply `a.hash(s) == b.hash(s)` | `$hash_table[K, V]`, `$dict[K, V]`, `$set[T]` |
+
+1. **Collection Trait Bounds**:
+   - `$hash_table[K, V]`, `$dict[K, V]`, and `$set[T]` require `K: Eq + Hash` (and `T: Eq + Hash`). Passing a key type that does not implement both `Eq` and `Hash` is rejected at compile time with an `E1000`-range trait-bound error.
+   - `$btree_map[K, V]` (`$std::collections::BTreeMap`), `BTreeSet[T]`, and `$heap[T]` (`$std::collections::BinaryHeap`) require `K: Ord` / `T: Ord`.
+2. **`$derive(...)` Protocol**:
+   - `$@derive(PartialEq, Eq, PartialOrd, Ord, Hash)` (shorthand `$derive(Eq, Hash, Ord)` when supertraits are implied) synthesizes structural field-by-field implementations at `$comptime` in declaration order.
+   - Attempting to `$derive(Eq)` or `$derive(Ord)` on a `$struct` containing `float32` or `float64` fields without an `OrderedFloat` wrapper fails at compile time (`E1000`-range) because IEEE-754 `NaN` violates reflexivity.
+
+```vetra
+$import: $std::core::{Eq, PartialEq, Ord, PartialOrd, Hash, Hasher};
+
+$@derive(PartialEq, Eq, PartialOrd, Ord, Hash)
+$struct: EndpointKey {
+    $field: host_id: uint64;
+    $field: port: uint16;
+}
+
+# Manual Hash implementation when custom normalization is needed
+$struct: CaseInsensitiveTag {
+    $field: raw: str;
+}
+
+$impl: PartialEq for CaseInsensitiveTag {
+    $fn: "eq"(&self, other: &CaseInsensitiveTag) -> bool {
+        $return: self.raw.to_lower() == other.raw.to_lower();
+    }
+}
+$impl: Eq for CaseInsensitiveTag {}
+
+$impl: Hash for CaseInsensitiveTag {
+    $fn: "hash"[H: Hasher](&self, state: &mut H) -> void {
+        self.raw.to_lower().hash(state);
+    }
+}
+
+$var: $hash_table[EndpointKey, str] routes <- $hash_table::new();
+routes.insert(EndpointKey { host_id: 42u, port: 8443u16 }, "edge-01");
+```
+
+## 2. Cross-Language Collection Comparison
+
+| Collection Concept | Vetra | C | C++ (STL) | Python | Rust (`std`) | Java (`java.util`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Dynamic array | `$list[T]` | `malloc`/`realloc` array | `std::vector<T>` | `list` | `Vec<T>` | `ArrayList<T>` |
+| Fixed heterogeneous tuple | `$tuple[Ts...]` | `struct` | `std::tuple<Ts...>` | `tuple` | `(A, B, ...)` | `record` / `Pair` |
+| Doubly-linked list | `$linked_list[T]` (chunked) | manual `struct node*` | `std::list<T>` | `collections.deque` (block-linked) | `LinkedList<T>` | `LinkedList<T>` |
+| Hash map | `$hash_table[K, V]` / `$dict[K, V]` | manual | `std::unordered_map` | `dict` | `HashMap<K, V>` | `HashMap<K, V>` |
+| Hash set | `$set[T]` | manual | `std::unordered_set` | `set` | `HashSet<T>` | `HashSet<T>` |
+| Concurrent lock-free queue | `$queue[T]` / `$chan_ring[T]` | atomics + ring | `std::atomic` ring (manual) | `queue.Queue` (locked) | `crossbeam::ArrayQueue` | `ConcurrentLinkedQueue` |
+| Ordered map / B-tree | `$btree_map[K, V]` / `$std::collections::BTreeMap` | manual | `std::map` (RB-tree) | `bisect` / `sortedcontainers` | `BTreeMap<K, V>` | `TreeMap<K, V>` |
+| Priority queue / heap | `$heap[T]` / `$std::collections::BinaryHeap` | manual | `std::priority_queue` | `heapq` | `BinaryHeap<T>` | `PriorityQueue<T>` |
+| Immutable / frozen collection | `$frozen $list[T]`, `$frozen $dict[K, V]`, `$frozen_set[T]` | `const` array | `const` container | `frozenset`, `MappingProxyType` | immutable binding / `Arc<[T]>` | `List.of`, `Set.of`, `Map.of` |
+
+### Ordered Maps, Heaps & Frozen Collections (`GAP-CONV-02`)
+
+1. **Ordered B-Tree Map & Set (`$btree_map`, `$std::collections::BTreeMap`, `BTreeSet`)**:
+   - `$btree_map[K, V]` (canonical alias for `$std::collections::BTreeMap[K, V]`) and `$std::collections::BTreeSet[T]` maintain keys in ascending total order (`K: Ord`, `T: Ord`).
+   - Operations `get`, `insert`, `remove`, and `contains` run in $O(\log N)$ time; `range(lo..hi)` yields sorted slices in $O(\log N + k)$ using cache-aligned B-tree nodes ($B = 6$ or $12$).
+2. **Binary Heap / Priority Queue (`$heap`, `$std::collections::BinaryHeap`)**:
+   - `$heap[T]` (canonical alias for `$std::collections::BinaryHeap[T]`) implements an array-backed max-heap requiring `T: Ord`.
+   - `peek() -> Option[&T]` is $O(1)$; `push(v: T)` and `pop() -> Option[T]` are $O(\log N)$; `from_list(xs: $list[T])` constructs the heap in-place in $O(N)$ Floyd's heapify time.
+3. **Immutable / Frozen Qualifier (`$frozen`, `$frozen_set`)**:
+   - `$frozen` is a collection type/value modifier (`$frozen $list[T]`, `$frozen $dict[K, V]`, `$frozen $set[T]`, `$frozen $btree_map[K, V]`) that produces a deeply immutable, thread-safe (`Send + Sync`) collection.
+   - `$frozen_set[T]` is the canonical shorthand for `$frozen $set[T]`. Unlike mutable `$set[T]`, `$frozen_set[T]` implements `Eq + Hash` (when `T: Eq + Hash`) and may be used directly as a key in `$hash_table` or `$dict`.
+   - Static `$frozen` literals are placed in `$rodata`; runtime-frozen collections (`col.freeze()`) seal their `$vmem` backing slab read-only and reject any `&mut self` mutation (`push`, `insert`, `remove`, `clear`) at compile time with an `E2000`-range immutability diagnostic.
+   - **Edge Cases**:
+     - Attempting to instantiate `$btree_map` or `$heap` with `float32`/`float64` keys directly fails the `Ord` bound (`E1000`-range); wrap with `OrderedFloat[f64]`.
+     - Calling `freeze()` on a collection with active `&mut` borrows fails `$borrow_checker` (`E0382` / `E2000`-range).
+
+```vetra
+$import: $std::collections::{BTreeMap, BinaryHeap};
+
+# Ordered B-tree map and binary max-heap
+$var: $btree_map[str, uint32] scores <- $btree_map::new();
+scores.insert("alpha", 10u);
+scores.insert("beta", 25u);
+$var: Option[&uint32] top <- scores.get(&"beta");
+
+$var: $heap[uint32] pq <- $heap::from_list([4u, 1u, 9u, 2u]);
+$var: Option[uint32] max_item <- pq.pop();        # Some(9u)
+
+# Frozen immutable collections & $frozen_set as a map key
+$var: $frozen_set[str] perm_read <- $frozen_set::of(["read", "list"]);
+$var: $frozen $dict[str, uint16] ports <- $frozen { "http": 80u16, "https": 443u16 };
+$var: $hash_table[$frozen_set[str], str] role_map <- $hash_table::new();
+role_map.insert(perm_read, "viewer");
+```
+
+## 3. Edge Cases, Iteration & Ownership Rules
+1. **Iterator Invalidation**: Mutating a `$list`, `$hash_table`, `$dict`, or `$set` while holding an active immutable or mutable borrow (`&T` / `&mut T`) from iteration is rejected at compile time by `$borrow_checker` (`E0382` / `E2000`-range).
+2. **Capacity Growth & Rehash**: `$list` grows geometrically (typically $2\times$); `$hash_table` rehashes at load factor $\ge 0.875$ (SwissTable/Robin-Hood 16-slot group threshold), invalidating existing element references.
+3. **Zero-Capacity `$queue` / `$chan_ring`**: Constructing `$queue:new(capacity <- 0)` or non-power-of-two capacity when hardware ring mode is requested fails with a runtime/compile diagnostic (`E1000`–`E3000` range); power-of-two capacities enable bitmask wraparound (`idx & (cap - 1)`).
+4. **Floating-Point Keys**: `NaN` keys violate reflexivity (`NaN != NaN`); inserting `NaN` into `$hash_table`/`$set` is either rejected or canonicalized per `$std::collections` total-order wrapper.
+5. **Memory Ownership (`$vmem`)**: Collections tagged `$own` are freed deterministically on scope exit via `$drop` (including phase-2 unwind). `$vmem` tier hints route cold/large `$list` or `$hash_table` backing buffers to `$tier2_dram` or `$tier3_cxl` transparently.
+
+## 4. Platform, Performance & Testing Guidance
+- **SIMD Probing**: `$hash_table` uses 16-byte control groups via AVX2 (`_mm_cmpeq_epi8` / `vpcmpeqb`) on `x86_64` and NEON (`vceqq_u8`) on `aarch64`, falling back to SWAR 64-bit bit-parallel probing on `riscv64`.
+- **Cache-Line Padding**: `$padded_array[T, align: 64]` uses 64B alignment on x86-64; on Apple Silicon (`aarch64` M-series) where L1/L2 spatial prefetchers operate on 128B lines, use `align: 128` for contended per-worker counters.
+- **Testing & Benchmarking**:
+  - Test empty, 1-element, power-of-two boundary (`15`, `16`, `17`), and rehash-triggering sizes for `$list`, `$hash_table`, and `$queue`.
+  - Run `vetra test --vmem-ecc-inject` and `vetra bench --big-o` to verify $O(1)$ lookup scaling and zero memory leaks on `$drop`.
+
+## 5. Cross-Links
+- Exhaustive container & constant catalog: [`containers-and-constants.md`](containers-and-constants.md)
+- Algebraic containers (`$vec`, `$mat`, `$tensor`, `$poly`): [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)
+- Standard collections library: [`std-collections-library.md`](../std/core/std-collections-library.md)
+- Error & borrow-checker diagnostics: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)

@@ -329,3 +329,65 @@ $fn: "entry_sqlite_safetensors_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::sqlite`, `hdf5`, `binary`)
+
+## 1. Error Taxonomy (`BinaryStoreError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: BinaryStoreError : u16 {
+    SqliteBusy           = 0,   # SQLITE_BUSY / database locked past busy_timeout
+    SqliteConstraint     = 1,   # UNIQUE / FOREIGN KEY / CHECK constraint violation
+    SqliteCorrupt        = 2,   # Malformed B-tree page or WAL checksum mismatch
+    Hdf5GroupNotFound    = 3,   # Dataset or group path missing in HDF5 file
+    SafeTensorOverlap    = 4,   # Overlapping or out-of-bounds tensor byte offsets
+    NpyHeaderInvalid     = 5,   # Invalid NumPy magic/descr or Fortran-order mismatch
+    TfRecordCrcMismatch  = 6    # Masked CRC32C check failed on TFRecord length or payload
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `SqliteFile` / `SqliteCursor` | Owns `sqlite3*` connection + WAL handle; checkpoints & closes on `$drop` | Serialized/Multi-thread mode; `SqliteCursor` borrows `&mut SqliteFile` | Index lookup O(log N); WAL append O(pages) | Prepared statements cached in LRU |
+| `SafeTensorsFile` / `NpyFile` | `mmap`-backed zero-copy view into `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (read-only) | Header parse O(tensors); slice O(1) | Never allocates host copy on GPUDirect DMA |
+| `Hdf5File` / `Hdf5Dataset` | Owns HDF5 file handle & chunk cache | Library-level global lock unless thread-safe HDF5 build | Hyperslab read O(chunks) | Supports gzip/lzf/zstd chunked datasets |
+| `DbmDatabase` / `ShelfStore` | Owns key-value file handle; flushes on `$drop` | `&mut self` for writes | O(1) hash / O(log N) B-tree | Supports `ndbm`, `gdbm`, `sqlite3` backends |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `SqliteFile::open_wal` concurrent readers + 1 writer | Readers never block writers; `PRAGMA busy_timeout` retries before returning `SqliteBusy` |
+| `SafeTensorsFile` header > 100 MiB or overlapping offsets | Rejected before `mmap` slice access (`$state_st_bounds_rejected`) |
+| `PickleCodec` on untrusted `.pkl` | Runs non-executing opcode allowlist; `GLOBAL`/`REDUCE` outside allowlist rejected |
+| `TfRecordReader` truncated tail or bad CRC32C | Returns `Err(TfRecordCrcMismatch)` immediately |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::sqlite`, `hdf5`, `binary`) | C (`sqlite3` / `libhdf5`) | C++ (`SQLiteCpp` / `HighFive`) | Python (`sqlite3` / `h5py` / `dbm` / `struct`) | Rust (`rusqlite` / `hdf5` / `safetensors`) | Java (`sqlite-jdbc` / `JHDF5`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| SQLite | `SqliteFile`, `SqliteCursor` | `sqlite3`, `sqlite3_stmt` | `SQLite::Database` | `sqlite3.Connection` | `rusqlite::Connection` | `java.sql.Connection` |
+| HDF5 | `Hdf5File`, `Hdf5Dataset` | `H5Fopen`, `H5Dread` | `HighFive::File` | `h5py.File` | `hdf5::File` | `H5File` |
+| Safetensors / NPY | `SafeTensorsFile`, `NpyFile` | `safetensors.h` | `cnpy` | `safetensors`, `numpy.load` | `safetensors`, `ndarray_npy` | `nd4j` |
+| DBM / Struct | `DbmDatabase`, `StructCodec` | `gdbm_open` | `struct` | `dbm`, `shelve`, `struct` | `byteorder` | `ByteBuffer` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "sqlite_wal_transaction_and_safetensors_bounds" {
+    $var: SqliteFile db <- SqliteFile::open_wal(":memory:", false)?;
+    db.execute("CREATE TABLE kv(k TEXT PRIMARY KEY, v INT);")?;
+    db.execute("INSERT INTO kv VALUES ('a', 1);")?;
+}
+
+$bench: "tfrecord_crc32c_stream_100k_records" {
+    $var: TfRecordReader r <- TfRecordReader::open("testdata/train.tfrecord", TFRecordCompression::None)?;
+    while (r.next_record()?.is_some()) {}
+}
+```

@@ -833,3 +833,33 @@ $pl: ($name <- "container_compaction_pipeline"; $threading <- SIME; $pipelining 
     $stage: "WB"  <- $nano_routine:"update_epoch_generation"();
 }
 ```
+
+
+---
+
+# 14. SUPPLEMENTAL REFERENCE: CROSS-LANGUAGE COMPARISON, EDGE CASES & TESTING
+
+## 1. Cross-Language Constants & Compile-Time Evaluation Comparison
+
+| Concept | Vetra | C (C23) | C++ (C++20/23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Compile-time constant | `$const` | `constexpr` (C23) / `#define` | `constexpr` | `typing.Final` (no enforcement) | `const` | `static final` (primitives/String) |
+| Static storage binding | `$static` | `static` | `static` / `constinit` | module global | `static` / `static mut` | `static` |
+| Compile-time evaluation | `$comptime` / `$eval` | constant expr | `consteval` / `if consteval` | None | `const fn` / `const { }` | None |
+| Scoped enumeration | `$enum: E : uint8` | `enum` (unscoped) | `enum class E : uint8_t` | `enum.Enum` / `IntEnum` | `enum E` | `enum E` |
+| Numeric literal separators | `_` (e.g., `1_000_000`) | `'` (C23) | `'` | `_` | `_` | `_` |
+
+## 2. Edge Cases & Evaluation Guarantees
+1. **`$const` vs. `$static` Addressability**: `$const` values are folded at compile time and inlined at use sites (no guaranteed unique memory address); `$static` bindings occupy a single fixed slot in `$vmem` (`.rodata` or `.data`) and always have a stable address.
+2. **Literal Range & Suffix Overflow**: Assigning an integer literal outside the target bit-width (e.g., `256` to `uint8`) is a compile-time error (`E1000`-range).
+3. **`$comptime` Resource Limits**: Compile-time loops/recursion inside `$comptime` / `$eval` are bounded by the compiler's step-limit budget to prevent non-terminating compilation.
+4. **Duplicate `$enum` Discriminants**: Explicit discriminants in `$enum` must be unique unless the enum is explicitly tagged as an alias/flag mask.
+5. **Constant-Time Crypto Constants**: Secrets tagged `$const_time` must never be folded into branch-predictable jump tables or leaked into error messages.
+
+## 3. Performance, Testing & Cross-Links
+- **Performance**: Constant folding eliminates runtime arithmetic; `$rodata` placement in `$vmem.$tier0_cache` keeps lookup tables hot in L1/L2.
+- **Testing**: Test `$comptime` boundary values (`MIN`/`MAX` for `int4`..`int8k`, `uint4`..`uint16k`, `float4`..`float16k`), `$enum` bitmask algebra, and `$borrow_checker` immutability on `$static`.
+- **Cross-Links**:
+  - Collections & data structures: [`collections-and-data-structures.md`](collections-and-data-structures.md)
+  - Datatypes, buffers & registers: [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md)
+  - Phase-0 engine dunders: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)

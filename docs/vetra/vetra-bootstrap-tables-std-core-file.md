@@ -98,3 +98,33 @@ $stmac: $CoreFileBootstrapFSM {
 }
 ```
 
+---
+
+# REFERENCE SUPPLEMENT: LOWERING ORDER CONTRACT, EDGE CASES & VERIFICATION
+
+## 1. Topological Lowering Order Contract
+- **Stage-1 Core (`Vetra-0` subset)**: `$std::errors`, `$std::mem`, `$std::str`, `$std::io`, and `$std::fs` (minimal sync POSIX/Win32 syscalls) MUST compile under Stage-0 ASM so Stage-1 can read `.vtra` files and emit binaries.
+- **Stage-2+ Full Core & File Formats**: `$std::collections`, `$std::serialize`, `$std::profiler`, and `$std:$file:*` (Arrow/Parquet/HDF5/ZIP/SQLite) compile once Stage-1 is self-hosted.
+
+## 2. Edge Cases & Failure Modes
+1. **Allocation in `$std::errors` during OOM**: `Result[T, E]` and `OutOfMemory` error structs are strictly stack/value-allocated (`0` heap allocations) so OOM never triggers recursive allocation.
+2. **Untrusted external store deserialization (`.pt`/`.pkl`)**: `StoreSandboxPolicy` (`ERR_EXT_003`) is enforced even during Stage-2 tooling builds.
+
+## 3. Pure-Vetra Lowering Gate Example
+
+```vetra
+$fn:"verify_core_file_bootstrap"(bool stage0_io_ok, bool stage1_fs_ok) -> Result[bool, str] {
+    if (!stage0_io_ok) { ret Err("stage0_io_syscall_bridge_missing"); }
+    ret Ok(stage1_fs_ok);
+}
+```
+
+## 3.1 Hyper-Async vs. Minimal Synchronous Gates
+
+Across `std/core` and `std/file`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—Stage-0/1 seed syscalls, `$std::sync` atomic CAS/fence primitives, stack-allocated OOM `Result[T, E]` traps, and `StoreSandboxPolicy` (`ERR_EXT_003`) validation. **Everything else** (`$std::fs`, `$std::io`, `$std::streams`, `$std::routines`, compression, and Arrow/Parquet/HDF5/SQLite I/O) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+
+## 4. Verification & Cross-Links
+- **Verification**: Validate `$std::core` and `$std:$file:*` symbol tables against Stage-2 == Stage-3 deterministic builds and run roundtrip serialization `$test`s.
+- **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) · [`../engines/memory-safety.md`](../engines/memory-safety.md)
+
+

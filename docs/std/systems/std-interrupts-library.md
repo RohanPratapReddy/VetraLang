@@ -699,3 +699,45 @@ $fn:"safe_mmio_probe"(u64 probe_addr) -> Result<u64, HardwareFault> {
     }
 }
 ```
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `InterruptDisableGuard` | no | no | RAII per-CPU RFLAGS/DAIF/mstatus guard (`!Send`) | `O(1)` (`cli`/`sti`, `msr daifset`) |
+| `IdtBuilder` / `IvtBuilder` | yes | no | Owns descriptor table until `install()` | `O(1)` per gate entry (`256` max) |
+| `LocalApic` / `GicV3Controller` | yes | yes (per-CPU MMIO/MSR) | Platform interrupt controller handle | `O(1)` EOI / IPI send |
+| `SharedIrqChain` | yes | yes (RCU / ISR spinlock) | Owns ordered handler list | `O(H)` where `H` = shared handlers |
+| `SoftIrqDispatcher` / `ThreadedIrqWorker` | yes | yes (lock-free MPSC ring) | Owns bottom-half `$routine` queue | `O(1)` enqueue/dequeue |
+| `CustomInterrupt` | yes | yes | Owns allocated dynamic vector slot | `O(1)` arm/mask/trigger |
+
+Memory ownership: `InterruptFrame` is borrowed (`const &`) directly from the hardware exception stack and must never escape the ISR; `IrqEventPayload` is moved by value into the bottom-half ring without heap allocation.
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (Linux Kernel / OSDev) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Critical section guard | `local_irq_save` / `restore` | RAII lock guard | none | `x86_64::instructions::interrupts::without_interrupts` | none | `InterruptDisableGuard` |
+| IDT / IVT / GIC / PLIC | `idt_table` / `gic_chip` | none in STL | none | `x86_64::idt` / `cortex-m` / `riscv` | none | `IdtBuilder`, `GicV3Controller`, `RiscvPlic`, `ArmNvic` |
+| Top/bottom-half IRQ | `request_threaded_irq` / `tasklet` | none | `signal` (user space) | `embassy` / RTIC | none | `CustomInterruptBuilder`, `ThreadedIrqWorker` |
+| Trap-to-error bridge | `ex_table` / `copy_from_user` | SEH (`__try`) | `faulthandler` | custom panic/trap | JVM implicit null/NPE | `IsrErrorBridge::run_trap_guarded` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Top-Half Budget**: Top-half handlers (`$@ IrqNoAllocGuard`) must execute in `< 1 µs` with zero heap allocation and zero sleeping locks; defer heavy work to `ThreadedIrqWorker` or `SoftIrqDispatcher`.
+- **APIC / GIC EOI**: x2APIC MSR EOI (`WRMSR 0x80B`) takes ~10–20 ns vs. ~100+ ns for xAPIC MMIO; GICv3 `ICC_EOIR1_EL1` system-register EOI is similarly single-cycle.
+- **Interrupt Coalescing & Storm Breaker**: Use `coalesce_budget` + `storm_limit_hz` on high-rate NVMe/NIC MSI-X vectors to prevent livelock under 100G+ packet bursts.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Use `InterruptSimulator` + `VirtualIrqLine` in unit tests to inject synthetic vectors, test `SharedIrqChain` ordering, and trigger `InterruptStormBreaker` cooldown transitions without hardware.
+- Verify `$@ IrqNoAllocGuard` compile-time rejection by adding a negative test that attempts heap allocation inside a top-half handler.
+- Benchmark top-half latency (p50/p99 cycles) and `SoftIrqDispatcher` wake-to-run latency under QEMU/KVM and bare-metal targets.

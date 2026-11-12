@@ -545,3 +545,77 @@ $fn:"fetch_with_chrome_tls_fp"(str url) -> Result<Any, RequestException> {
     ret resp.json();
 }
 ```
+
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::requests`, `httpx`, `urllib3`, `curl_cffi`)
+
+## 1. Error Taxonomy (`HttpClientError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: HttpClientError : u16 {
+    InvalidUrl            = 0,   # Missing scheme, malformed host/port, or invalid percent-encoding
+    ConnectTimeout        = 1,   # TCP/QUIC connect exceeded HttpxTimeout.connect
+    ReadTimeout           = 2,   # Socket read stalled past HttpxTimeout.read
+    WriteTimeout          = 3,   # Socket write stalled past HttpxTimeout.write
+    PoolTimeout           = 4,   # Connection pool exhausted past HttpxTimeout.pool
+    TooManyRedirects      = 5,   # Redirect hops > max_redirects (default 30)
+    HttpStatusError       = 6,   # 4xx/5xx raised by raise_for_status()
+    TlsVerifyError        = 7,   # Certificate or hostname verification failed
+    ProxyError            = 8,   # CONNECT tunnel or SOCKS5 handshake failed
+    DecodeError           = 9,   # Invalid gzip/br/zstd stream or UTF-8/JSON parse failure
+    FingerprintMismatch   = 10   # Requested JA3/HTTP2 profile unsupported by TLS backend
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Pool Lifecycle | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `Session` / `HttpxClient` | Owns `PoolManager` / `HTTPTransport` + `Cookies`; closes idle sockets on `$drop` | Thread-safe connection pool; cookie jar synchronized internally | Reuses TCP+TLS+HTTP/2 sessions (amortized 0-RTT/1-RTT) |
+| `AsyncClient` / `CurlCffiAsyncSession` | Owns async `$netpoller` pool (`max_clients` / `HttpxLimits`) | `Send`; multiplexes HTTP/2 streams over 1 TLS conn | O(1) stream open on warm H2 connection |
+| `RequestsResponse` / `HttpxResponse` | Owns body buffer (or streaming `SyncByteStream` / `AsyncByteStream`) | Immutable once buffered; streaming reader is `&mut self` | Streaming mode is O(1) memory for arbitrary payload sizes |
+| `MockTransport` | Owns closure handler; zero network I/O | `Send + Sync` | Deterministic unit testing |
+
+## 3. HTTP Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Cross-origin `3xx` redirect | Strips `Authorization`, `Proxy-Authorization`, and `Cookie` headers unless explicitly preserved |
+| `301`/`302`/`303` vs `307`/`308` | `303` (and `301`/`302` for `POST`) rewrites method to `GET` and drops body; `307`/`308` preserve method and body |
+| `Retry` backoff | Retries only idempotent methods (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`) by default; `POST` requires explicit `allowed_methods` |
+| `raise_for_status()` | Returns `Ok(())` for `1xx..3xx`, `Err(HttpStatusError)` for `400..599` |
+| `stream = true` | Defers body read until `.iter_bytes()` / `.iter_lines()` / `.read()`; caller must `.close()` or `$drop` to return socket to pool |
+| `verify = false` | Disables X.509 verification and emits `$warn(insecure_tls_request)` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::requests` / `httpx` / `curl_cffi`) | C (`libcurl`) | C++ (`cpr` / `Beast`) | Python (`requests` / `httpx`) | Rust (`reqwest`) | Java (`java.net.http` / `OkHttp`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Pooled client | `Session`, `HttpxClient` | `CURLM*` + `CURLSH*` | `cpr::Session` | `requests.Session`, `httpx.Client` | `reqwest::blocking::Client` | `HttpClient` / `OkHttpClient` |
+| Async client | `AsyncClient`, `CurlCffiAsyncSession` | `curl_multi_socket_action` | `Beast` async | `httpx.AsyncClient` | `reqwest::Client` | `HttpClient.sendAsync` |
+| Retry & pool | `Retry`, `PoolManager` | Custom / `CURLOPT_MAXCONNECTS` | Custom | `urllib3.Retry`, `PoolManager` | `tower::retry` | `OkHttp` `RetryAndFollowUp` |
+| TLS fingerprint | `CurlCffiSession(impersonate)` | `curl-impersonate` | N/A | `curl_cffi.Session` | `rquest` | N/A |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "httpx_mock_transport_redirect_and_json" {
+    $var: MockTransport mock <- MockTransport::new(|&HttpxRequest req| -> HttpxResponse {
+        ret HttpxResponse::json(200u16, { "ok": true, "path": req.url.path });
+    });
+    $var: HttpxClient client <- HttpxClient::with_transport(mock);
+    $var: HttpxResponse resp <- client.get("https://api.vetra.local/v1/health")?;
+    assert_eq(resp.status_code, 200u16);
+}
+
+$bench: "httpx_mock_throughput" {
+    $var: MockTransport mock <- MockTransport::new(|&_req| -> HttpxResponse {
+        ret HttpxResponse::bytes(200u16, b"pong");
+    });
+    $var: HttpxClient client <- HttpxClient::with_transport(mock);
+    $var: HttpxResponse _ <- client.get("https://bench.local/ping")?;
+}
+```

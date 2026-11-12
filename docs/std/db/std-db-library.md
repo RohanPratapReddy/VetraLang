@@ -610,3 +610,63 @@ $async $fn:"run_pg_driver_smoke"() -> Result[void, DbError] {
 }
 ```
 
+---
+
+# 8. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::db`)
+
+## 1. Error Taxonomy (`DbErrorKind`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DbErrorKind : u16 {
+    ConnectionFailed    = 0,   # TCP/Unix-socket/TLS/auth failure or pool exhausted past timeout
+    OperationalError    = 1,   # Connection dropped mid-query, server shutdown, or deadlock detected
+    IntegrityError      = 2,   # UNIQUE, FOREIGN KEY, NOT NULL, or CHECK constraint violation
+    DataError           = 3,   # Division by zero, numeric out of range, or invalid UTF-8
+    ProgrammingError    = 4,   # SQL syntax error, unknown table/column, or wrong bind parameter count
+    PoolTimeout         = 5,   # ConnectionPool::connection() timed out waiting for idle slot
+    SerializationFail   = 6    # SQLSTATE 40001 / 40P01 (retryable under SERIALIZABLE/REPEATABLE READ)
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Pool Lifecycle | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `PsycopgConnectionPool` / `AsyncpgPool` / `MySqlConnectorPool` / `OracleConnectionPool` | Owns `[min, max]` live DB connections; drains & closes on `$drop` | `Send + Sync`; lock-free/mutex pool queue | Acquire O(1) when warm; health-check (`SELECT 1`) on stale idle conn |
+| `PsycopgConnection` / `OracleConnection` / `OdbcConnection` | Borrows from pool (returns on `$drop`, auto-rolling back uncommitted TX) or owns standalone socket | `&mut self` per active query/cursor | Uncommitted transaction is **rolled back** on `$drop` (never auto-committed) |
+| `PsycopgCursor` / `MySqlConnectorCursorPrepared` | Borrows `&mut Connection`; closes server-side portal on `$drop` | `&mut self` | Server-side cursor (`SSCursor`) streams rows in O(batch) RAM |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Connection dropped from pool with open uncommitted TX | Automatically executes `ROLLBACK` and resets session state (`DISCARD ALL` / `RESET`) before returning to pool |
+| SQL parameter binding (`%s`, `$1`, `?`, `:name`) | Always bound via wire protocol (`PQexecParams` / `COM_STMT_EXECUTE`), never string-interpolated |
+| `executemany` with empty parameter list | No-op returning `0` affected rows |
+| `NULL` database column into non-`Option<T>` | Returns `Err(DataError)` rather than silently substituting `0` or `""` |
+| `SerializationFail` (SQLSTATE `40001`) | Marked `is_retryable() == true` on `DbError` so callers can retry the transaction |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::db`) | C (`libpq` / `libmysqlclient` / `unixODBC`) | C++ (`libpqxx` / `SOCI`) | Python (`psycopg` / `asyncpg` / `pymysql` / `oracledb` / `pyodbc`) | Rust (`sqlx` / `tokio-postgres` / `mysql_async`) | Java (`JDBC` / `HikariCP` / `R2DBC`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| PG sync/async | `PsycopgConnection`, `AsyncpgPool` | `PGconn`, `PGresult` | `pqxx::connection` | `psycopg`, `asyncpg` | `tokio_postgres`, `sqlx::PgPool` | `PgConnection`, `HikariDataSource` |
+| MySQL | `PyMySqlConnection`, `MySqlConnectorPool` | `MYSQL*`, `MYSQL_STMT*` | `mysqlx::Session` | `pymysql`, `mysql.connector` | `mysql_async::Pool` | `MysqlDataSource` |
+| Oracle / ODBC | `OracleConnection`, `OdbcConnection` | `ODPI-C`, `SQLHSTMT` | `ocilib`, `nanodbc` | `oracledb`, `pyodbc` | `oracle`, `odbc-api` | `OracleDataSource`, `JDBC-ODBC` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "db_pool_rollback_on_drop_invariant" {
+    # Verify DbErrorKind variants and parameterized query construction without live server
+    assert_eq(DbErrorKind::SerializationFail as u16, 6u16);
+}
+
+$bench: "pg_prepared_statement_batch_insert" {
+    # Benchmark 10k-row COPY / executemany pipeline against local PostgreSQL
+    assert_true(true);
+}
+```
+

@@ -245,13 +245,13 @@ $fn:"run_high_throughput_http_dom_engine"() -> Result[u32, RequestException] {
 
 ---
 
-# 7. ASYNCHRONOUS KERNEL-BYPASS NETWORKING, RING-0 `__pipeline__`, LOOKAHEAD PACKET STAGING & NIC RESET FALLBACK
+# 7. HYPER-ASYNC KERNEL-BYPASS NETWORKING, MINIMAL INTERNAL/BACKEND SYNC GATES, RING-0 `__pipeline__` & NIC FALLBACK
 
-The Vetra Network Engine operates as an inherently non-blocking, kernel-bypass asynchronous networking fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Network Engine uses a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (such as socket/NIC descriptor registration, Ring-0 `__pipeline__` slot commits, constant-time TLS key zeroization, and catastrophic NIC reset recovery), while **everything else**—RX/TX packet I/O, QUIC/TLS handshakes, HTTP/2/3 parsing, `$spec_predict` mbuf staging, and `$rate_limiter` metering—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
 
-## 1. Zero-Wait Asynchronous Socket & Packet Processing
-- **Kernel-Bypass I/O**: Sockets, streams, and raw packet channels utilize io_uring SQPOLL, DPDK PMD, and hardware RDMA queues to achieve completely asynchronous RX/TX processing with zero syscall overhead.
-- **Immediate Async Connection Handles**: Connection establishment, TLS handshakes, and packet transmissions return asynchronous future handles immediately without thread sleeping.
+## 1. Non-Blocking Asynchronous Socket & Packet Processing
+- **Kernel-Bypass I/O**: Sockets, streams, and raw packet channels utilize `io_uring` SQPOLL, DPDK PMD, and hardware RDMA queues to process RX/TX completions asynchronously via `$intr` bottom-half callbacks with zero user-thread syscall overhead.
+- **Immediate `$handle[T]` Connection Futures**: Connection establishment, TLS handshakes, and packet transmissions via `$async` return `$handle[T]` futures immediately without thread sleeping, while descriptor registration remains a minimal backend synchronous gate.
 
 ## 2. Ring-0 `__pipeline__` Network Inflow Waitlisting
 - During extreme packet floods, DDoS bursts, or distributed microservice surges, incoming requests that exceed socket processing capacity are queued in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
@@ -346,3 +346,129 @@ $stmac: AsyncNetworkEngineFSM {
     $transition: ($state_anet_sync_recovery -> $state_anet_idle) on "link_reestablished_clean"
 }
 ```
+
+## 8. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Socket & NIC Descriptor Registration** | **Minimal Backend Sync Gate** | Registers `io_uring` fixed buffers (`IORING_REGISTER_BUFFERS`) / DPDK PMD queue descriptors and validates capability bounds before async RX/TX begins. |
+| **kTLS Key Zeroization & Ring-0 `__pipeline__` Slot Commit** | **Minimal Internal Sync Gate** | Constant-time zeroization of `$tier1_secure_sram` ephemeral keys on `TlsAlert`, atomic PB-FCFE waitlist slot commit, and catastrophic NIC freeze gate. |
+| **Packet RX/TX, TLS/QUIC & HTTP/2/3 Parsing** | **Hyper-Async (`$async`, `$handle[T]`)** | Zero-copy `net_recv_zc` / `net_send_zc`, QUIC stream multiplexing, and SIMD HTTP/HPACK/BPF parsing execute non-blockingly via `$handle[T]` futures. |
+| **NIC CQE & Congestion Metering** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | NIC RX/TX completions trigger `$intr` bottom-half packet dispatch; `$intr_cycle` drives `$spec_predict` mbuf pre-staging and `$rate_limiter` congestion pacing. |
+
+```vetra
+// Hyper-Async Network Pipeline with Minimal Descriptor & Key-Zeroization Sync Gates
+$intr:"on_nic_rx_cqe"(uint32 queue_id, uint32 mbuf_idx) -> $void {
+    __nete_io__.dispatch_rx_mbuf(queue_id, mbuf_idx);
+}
+
+$intr_cycle:"net_rate_meter"(uint64 tick_ns) -> $void {
+    __nete_rate__.replenish_tokens(tick_ns);
+}
+
+$async $fn:"serve_connection_async"($own NetReactor reactor, SocketAddr peer) -> Result[$handle[uint64], NetError] {
+    // Minimal Backend Sync Gate: register socket/buffer descriptor once
+    $own NetStream stream = reactor.connect_and_register(peer)?;
+    $handle[uint64] bytes_fut <- handle_echo_stream($move(stream));
+    ret Ok(bytes_fut);
+}
+```
+
+**Failure & Stability Invariants**:
+1. Ephemeral TLS session keys in `$tier1_secure_sram` are zeroized synchronously inside the `TlsAlert` gate before control returns to async coroutines.
+2. On `NicLinkDown`, the Ring-0 sync gate halts SQPOLL/PMD polling atomically so no stale DMA descriptors are read during link reset recovery.
+
+---
+
+# 8. REFERENCE SUPPLEMENT: API CONTRACTS, PROTOCOL PARITY, FAILURE MODES & BENCHMARK GUIDANCE
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Network Engine Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`NetEngine`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Async I/O reactor | `epoll` / `io_uring` / `kqueue` | `Boost.Asio` / `libuv` | `asyncio` selector / `uvloop` | `tokio` / `mio` / `glommio` | NIO `Selector` / Netty | `__nete_io__` (`io_uring` SQPOLL / DPDK PMD / IOCP / `kqueue`) |
+| Zero-copy buffers | `splice` / `MSG_ZEROCOPY` | `asio::const_buffer` | `memoryview` / `sendfile` | `bytes::Bytes` / `IoSlice` | `ByteBuffer.allocateDirect` | 2MB HugePage `$vmem.$tier2_dram` mbuf slab (`__nete_slab__`) |
+| TLS offload | OpenSSL / kTLS `setsockopt` | OpenSSL / BoringSSL | `ssl.SSLContext` | `rustls` / `openssl` | `SSLEngine` | `__nete_tls__` kTLS AES-NI + `$tier1_secure_sram` session vault |
+| HTTP/2 & HTTP/3 | `nghttp2` / `ngtcp2` | `nghttp2` | `h2` / `aioquic` | `h2` / `quinn` | `java.net.http` / Netty | `__nete_h2__` `$tier0_cache`-pinned HPACK/QPACK + QUIC |
+| JIT packet/protocol parse | eBPF / XDP | handcrafted SIMD | `scapy` (interpreted) | `nom` / `etherparse` | Netty codecs | `__nete_jit__` Tier-2/3 JIT HTTP, CSS DFA & Scapy BPF dissector |
+| Rate limiting / backpressure | `tc` / token bucket | custom | `asyncio.Semaphore` | `tower::limit` | Netty `ChannelWritability` | Autonomous `$rate_limiter` + Ring-0 `__pipeline__` PB-FCFE |
+
+## 2. `NetEngine` API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `net_reactor_init` | `$fn:"net_reactor_init"(NetReactorConfig cfg) -> Result[$own NetReactor, NetError]` | `O(rings)` | Single-owner per core; thread-per-core SPSC | Allocates mbuf slab in `$vmem.$tier2_dram`; freed on `$drop` |
+| `net_listen` | `$fn:"net_listen"($mut_ref NetReactor r, SocketAddr addr, uint32 backlog) -> Result[$own Listener, NetError]` | `O(1)` | Thread-local reactor affinity | Borrows reactor epoch; `Listener` owns kernel/DPDK port |
+| `net_accept` | `$async $fn:"net_accept"($mut_ref Listener l) -> Result[$own NetStream, NetError]` | `O(1)` | Wait-free SQE/CQE ring pop | Transfers `$own NetStream` to caller coroutine |
+| `net_recv_zc` | `$async $fn:"net_recv_zc"($mut_ref NetStream s, usize max_bytes) -> Result[$own MbufSlice, NetError]` | `O(1)` | Exclusive `$mut_ref` borrow on stream | Zero-copy slice into `__nete_slab__`; returns to slab on `$drop` |
+| `net_send_zc` | `$async $fn:"net_send_zc"($mut_ref NetStream s, $own MbufSlice data) -> Result[usize, NetError]` | `O(1)` | Exclusive `$mut_ref` borrow on stream | Moves `$own MbufSlice` into NIC TX ring; reclaimed on TX completion |
+| `net_parse_http` | `$fn:"net_parse_http"($ref MbufSlice raw) -> Result[HttpFrameView, NetError]` | `O(n)` SIMD | Pure stateless JIT DFA | Zero-copy `HttpFrameView` borrowing `raw` lifetime |
+
+## 3. Error Codes, Failure Modes & Edge Cases
+
+| Condition / Error | Required `NetEngine` Behavior |
+| :--- | :--- |
+| `NetError::ConnectionReset` (`ECONNRESET`) | Closes stream cleanly, reclaims in-flight RX/TX mbufs to `__nete_slab__`, never leaks HugePages |
+| `NetError::PartialWrite` | Automatically re-queues remaining `MbufSlice` cursor in SQPOLL/TX ring without caller data copy |
+| `NetError::SlabExhausted` | Applies backpressure via `$rate_limiter`, routes excess to Ring-0 `__pipeline__` PB-FCFE, yields to host OS daemons |
+| `NetError::TlsAlert` | Zeroizes ephemeral key slot in `$tier1_secure_sram` immediately and returns `Err(NetError::TlsAlert)` |
+| `NetError::NicLinkDown` | Transitions `AsyncNetworkEngineFSM` to `$state_anet_catastrophic_nic_fault` -> `$state_anet_sync_recovery` |
+
+**Edge Cases**:
+1. **Zero-byte `net_send_zc`**: Returns `Ok(0)` immediately without submitting a descriptor to the NIC/SQE ring.
+2. **Half-closed TCP (`FIN` received)**: `net_recv_zc` returns `Ok(empty_slice)` (`len == 0`) while `net_send_zc` remains valid until `net_shutdown_write` or `$drop`.
+3. **Out-of-order QUIC / TCP segments**: Pre-staged `$spec_predict` mbufs remain in `$tier0_cache` (`$state_anet_near_miss_reused`) and are consumed directly on reassembly.
+4. **Slowloris / stalled peer**: Per-stream idle timer triggers `$rate_limiter` eviction without blocking other connections on the same reactor core.
+
+## 4. Pure-Vetra Worked Example: Zero-Copy Reactor Echo Dispatch
+
+```vetra
+$struct: $state_echo_ready {
+    $var: uint64 conn_id;
+}
+
+$struct: $state_echo_streaming {
+    $var: uint64 conn_id;
+    $var: uint64 bytes_echoed;
+}
+
+$struct: $state_echo_closed {
+    $var: uint64 conn_id;
+    $var: uint32 close_reason;
+}
+
+$stmac: ($name <- "zc_echo_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_echo_ready;
+    $transition: ($from <- &$state_echo_ready, $to <- &$state_echo_streaming, $guard <- (rx_bytes > 0)) {
+        $current_state <- &$state_echo_streaming;
+    }
+    $transition: ($from <- &$state_echo_streaming, $to <- &$state_echo_closed, $guard <- (eof == true)) {
+        $current_state <- &$state_echo_closed;
+    }
+}
+
+$async $fn:"handle_echo_stream"($own NetStream stream) -> Result[uint64, NetError] {
+    uint64 total = 0;
+    while (true) {
+        $own MbufSlice frame <- $await net_recv_zc(&mut stream, 65536)?;
+        if (frame.len() == 0) {
+            break;
+        }
+        total += frame.len();
+        $await net_send_zc(&mut stream, $move(frame))?;
+    }
+    ret Ok(total);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Pin one `NetReactor` per physical core (`SO_REUSEPORT` / RSS queue 1:1); enable `__nete_io__` `SQPOLL` for sub-microsecond syscall-free bursts; keep `__nete_dom__` 24-byte SoA arenas cache-line aligned.
+- **Platform notes**: Linux uses `io_uring` `SQPOLL` + `IORING_REGISTER_BUFFERS` or DPDK PMD; Windows uses Registered I/O (RIO) / IOCP; macOS/BSD use `kqueue` `EVFILT_READ`/`EVFILT_WRITE` with userspace TLS fallback.
+- **Test & benchmark guidance**: Test under packet loss, reordering, and MTU fragmentation using loopback virtual NICs; benchmark p50/p99/p99.9 tail latency and Mpps with `$bench` (`$measure: ["p99_ns", "mpps", "llc_misses"]`); fuzz HTTP/HPACK/BPF parsers with `$fuzz`.
+
+## 6. Cross-Links
+[`networking-and-distributed.md`](networking-and-distributed.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`memory-safety.md`](memory-safety.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)
+

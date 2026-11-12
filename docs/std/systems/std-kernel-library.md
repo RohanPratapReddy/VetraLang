@@ -308,3 +308,172 @@ $fn:"delegate_device_access"(Capability master_device_cap) -> void {
     port.send_rendezvous(msg);
 }
 ```
+
+---
+
+# 10. TYPED ERROR MODEL & EXTENDED KERNEL APIS
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 1. Typed `KernelError` Enum & Helpers
+
+```vetra
+$enum: KernelError {
+    ErrCapabilityRevoked,       # Capability node or ancestor was revoked
+    ErrInsufficientRights,      # Capability lacks required Read/Write/Execute/Grant bit
+    ErrGrantDenied,             # Attempted mint() without CapabilityRights.Grant
+    ErrDerivationDepthExceeded, # CDT (Capability Derivation Tree) max depth reached
+    ErrPageAlreadyMapped,       # map_page() called on an already-present virtual page
+    ErrPageNotMapped,           # unmap_page() or translate() on unmapped virtual page
+    ErrWxPolicyViolation,       # Attempted Write + Execute simultaneous mapping
+    ErrOutOfPhysicalFrames,     # Physical page frame allocator exhausted
+    ErrIpcPortClosed,           # Target IpcPort closed or endpoint destroyed
+    ErrIpcTimeout,              # Rendezvous or call() exceeded timeout_ns
+    ErrIpcPayloadTooLarge,      # extended_payload exceeded kernel IPC MTU
+    ErrInvalidTcbState          # Scheduler operation invalid for current ThreadState
+}
+
+$fn:"kernel_error_message"(KernelError err) -> string;
+$fn:"kernel_error_is_retryable"(KernelError err) -> bool;
+```
+
+## 2. Extended Capability, Page-Table, IPC & EDF Scheduler APIs
+
+```vetra
+$enum: PageSize {
+    Size4KiB,
+    Size2MiB,
+    Size1GiB
+}
+
+$struct: VmMappingInfo {
+    u64 virtual_addr;
+    u64 physical_addr;
+    PageSize page_size;
+    CapabilityRights rights;
+    bool dirty;
+    bool accessed;
+}
+
+$struct: CNodeSlotStats {
+    u32 total_slots;
+    u32 occupied_slots;
+    u32 max_derivation_depth;
+}
+
+$class: "CapabilityManagerExt" {
+    $fn:"derive_badge"(Capability parent, u32 new_badge, CapabilityRights mask) -> Result<Capability, KernelError>;
+    $fn:"move_cap"(u64 src_cnode, u32 src_slot, u64 dst_cnode, u32 dst_slot) -> Result<void, KernelError>;
+    $fn:"delete_cap"(u64 cnode, u32 slot) -> Result<void, KernelError>; # Deletes single slot without revoking siblings
+    $fn:"cnode_stats"(u64 cnode) -> CNodeSlotStats;
+}
+
+$class: "AddressSpaceManagerExt" {
+    $fn:"map_huge_page"(&mut AddressSpaceManager self, u64 virt, u64 phys, PageSize size, CapabilityRights rights) -> Result<void, KernelError>;
+    $fn:"protect_range"(&mut AddressSpaceManager self, u64 virt_start, u64 page_count, CapabilityRights new_rights) -> Result<void, KernelError>;
+    $fn:"translate"(&AddressSpaceManager self, u64 virt_addr) -> Result<VmMappingInfo, KernelError>;
+}
+
+$class: "IpcPortExt" {
+    $fn:"send_timeout"(&IpcPort self, IpcMessage msg, u64 timeout_ns) -> Result<void, KernelError>;
+    $fn:"receive_timeout"(&IpcPort self, u64 timeout_ns) -> Result<IpcMessage, KernelError>;
+    $fn:"try_send"(&IpcPort self, IpcMessage msg) -> Result<bool, KernelError>;
+    $fn:"reply_and_wait"(&IpcPort self, IpcMessage reply) -> Result<IpcMessage, KernelError>; # seL4-style ReplyRecv
+}
+
+$class: "ThreadSchedulerExt" {
+    $fn:"set_edf_deadline"(&mut ThreadScheduler self, u64 thread_id, u64 deadline_ns, u64 wcet_ns) -> Result<void, KernelError>;
+    $fn:"pin_to_core"(&mut ThreadScheduler self, u64 thread_id, u32 core_id) -> Result<void, KernelError>;
+    $fn:"preempt_now"(&mut ThreadScheduler self) -> void;
+}
+```
+
+**Edge cases**:
+- `AddressSpaceManager.map_page` and `protect_range` enforce **W^X** (`Write` and `Execute` cannot both be set unless an explicit kernel JIT capability is presented), returning `ErrWxPolicyViolation` otherwise.
+- `CapabilityManager.mint` can only **attenuate** (`child_rights = parent.rights & attenuated_rights`); attempting to escalate rights or mint without `Grant` returns `ErrGrantDenied`.
+- `CapabilityManager.revoke(root_cap)` walks the Capability Derivation Tree (CDT) in `O(D)` where `D` is the number of derived descendants and invalidates every child capability atomically.
+- `IpcPort.call` combines `send_rendezvous` + `receive_rendezvous` with a single-use reply capability so the server cannot spoof or replay the reply channel.
+
+---
+
+# 11. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `Capability` | yes | yes (value token) | Non-forgeable kernel handle | `O(1)` verify (`rights & req == req`) |
+| `CapabilityManager` | yes | yes (CDT spinlock/RCU) | Kernel CDT subsystem | `O(1)` mint; `O(D)` revoke |
+| `AddressSpaceManager` | yes | yes (page-table lock) | Owns CR3/TTBR0/SATP root | `O(L)` walk (`L = 4` or `5` levels) |
+| `IpcPort` | yes | yes (wait-queue lock) | Kernel IPC endpoint | `O(1)` fastpath register transfer |
+| `ThreadScheduler` | yes | yes (per-core runqueue) | Kernel scheduler state | `O(log N)` EDF heap push/pop |
+
+---
+
+# 12. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (seL4 / Zircon / POSIX) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Capability CDT | `seL4_CNode_Mint` / `Revoke` | none in STL | none | `sel4` / `cap-std` | none | `CapabilityManager` |
+| Page tables & TLB | `seL4_X86_Page_Map` / `mmu` | none | none | `x86_64::structures::paging` | none | `AddressSpaceManager` |
+| Fast register IPC | `seL4_Call` / `ReplyRecv` | none | none | `sel4` IPC | none | `IpcPort`, `NanoRegWindowFastpath` |
+| EDF / RT scheduler | `SCHED_DEADLINE` (`sched_setattr`) | none | none | `embassy` / OS-dev | `RTSJ` | `ThreadScheduler`, `ThreadSchedulerExt` |
+
+---
+
+# 13. PERFORMANCE & PLATFORM NOTES
+
+- **Fastpath IPC**: `NanoRegWindowFastpath.ipc_transfer_6regs` and `IpcPort.call` with empty `extended_payload` bypass heap allocation and copy registers `x0–x5` / `rdi, rsi, rdx, rcx, r8, r9` directly in ~150–400 ns on modern x86_64/ARM64.
+- **TLB Shootdown**: `broadcast_tlb_shootdown` uses `INVLPGB` (AMD) or IPI-based `INVLPG` (Intel) / `TLBI VAE1IS` (ARM64) via `LocalApic` in [`$std::interrupts`](std-interrupts-library.md); batch unmaps before issuing a single range shootdown.
+- **Platforms**: Supports x86_64 (`PML4`/`PML5`), ARM64 (`4-level 48-bit VA`), and RISC-V (`Sv39`/`Sv48`).
+
+---
+
+# 14. TESTING & BENCHMARK GUIDANCE
+
+- Boot and test microkernel primitives headlessly using `KernelTestHarness` (QEMU/KVM serial + GDB) and the `W^X` / capability derivation auditor in [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md).
+- Mandatory test matrix: (1) capability attenuation + transitive `revoke()` invalidation, (2) `W^X` violation rejection, (3) `IpcPort.call` + `reply_and_wait` ping-pong across 2 threads, (4) EDF deadline admission & preemption, (5) `SchedulerActivationUpcall` on simulated blocking I/O.
+- Benchmark IPC round-trip latency (ns), `AddressSpaceManager.map_page` throughput (pages/s), and `ThreadScheduler.schedule_next` jitter (p99 ns).
+
+---
+
+# 15. ADDITIONAL PRACTICAL EXAMPLES
+
+## 2. W^X Page Mapping & Reply-Wait IPC Server Loop
+```vetra
+at $env:$path::$default <- "std.kernel" get {
+    "AddressSpaceManager", "AddressSpaceManagerExt", "IpcPort", "IpcPortExt",
+    "IpcMessage", "CapabilityRights", "KernelError"
+}
+
+$fn:"run_pager_server"(AddressSpaceManager &mut vm, IpcPort &port) -> Result<void, KernelError> {
+    $var: IpcMessage reply <- IpcMessage(
+        label: 0,
+        fast_registers: [0, 0, 0, 0],
+        extended_payload: $buf[u8].new(0),
+        transferred_capability: None
+    );
+    $loop {
+        $var: IpcMessage req <- IpcPortExt.reply_and_wait(&port, reply)?;
+        $var: u64 fault_va <- req.fast_registers[0];
+        $var: u64 phys_frame <- 0x0020_0000; # From physical frame allocator
+        vm.map_page(fault_va, phys_frame, CapabilityRights.Read | CapabilityRights.Write)
+            .map_err(($fn(string _) -> KernelError { ret KernelError.ErrPageAlreadyMapped; }))?;
+        reply.label <- 1;
+    }
+    ret Ok(());
+}
+```
+
+---
+
+# 16. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $obj: { CapabilityManagerExt, AddressSpaceManagerExt, IpcPortExt, ThreadSchedulerExt };
+    $struct: { VmMappingInfo, CNodeSlotStats };
+    $enum: { KernelError, PageSize };
+    $fn: { kernel_error_message, kernel_error_is_retryable }
+}
+```

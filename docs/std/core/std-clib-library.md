@@ -259,3 +259,97 @@ $fn:"checked_c_scratch_buffer"(u64 bytes) -> Result<i32, i32> {
     ret Ok(0);
 }
 ```
+
+---
+
+# 7. EXTENDED API REFERENCE: SAFETY CONTRACTS, ERRORS & PARITY (`$std::clib`)
+
+## 1. Safe-Wrapper Contract
+
+Every `c_*` function is a **thin, bounds-checked wrapper** over the platform C runtime. The wrapper never changes C semantics, but it adds three guarantees:
+
+1. **Pointer/length pairing**: functions taking `(ptr, len)` in C take a Vetra slice `&[u8]` / `&mut [u8]`; the length cannot be forgotten.
+2. **`errno` capture**: after each call the thread-local `errno` is read and converted to `Result[T, ClibError]` where the C function signals failure (`NULL`, `-1`, `EOF`, short count).
+3. **Lifetime-checked handles**: `CFileStream` owns its `FILE*`; dropping it calls `c_fclose` exactly once (`$drop`), and use-after-close is a compile-time borrow error.
+
+```vetra
+$struct: ClibError {
+    $field: i32 errno_value;
+    $field: u32 code;
+    $field: string error_id;
+    $field: string function_name;
+}
+```
+
+## 2. Error Codes (`ERR_CLIB_001`–`ERR_CLIB_012`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_CLIB_001` | `NULL_RETURN` | C function returned `NULL` and set `errno` |
+| `ERR_CLIB_002` | `EOF_OR_SHORT_COUNT` | `fread`/`fwrite` transferred fewer items than requested |
+| `ERR_CLIB_003` | `BUFFER_TOO_SMALL` | `c_snprintf` would truncate (returned length ≥ capacity) |
+| `ERR_CLIB_004` | `FORMAT_ARGUMENT_MISMATCH` | format specifiers do not match the typed argument pack |
+| `ERR_CLIB_005` | `STRTOX_RANGE` | `c_strtol`/`c_strtod` set `ERANGE` |
+| `ERR_CLIB_006` | `STRTOX_NO_DIGITS` | no conversion performed (`end == start`) |
+| `ERR_CLIB_007` | `USE_AFTER_CLOSE` | runtime-detected stale `CFileStream` (debug profile) |
+| `ERR_CLIB_008` | `UNSAFE_STRING_API_BLOCKED` | caller used `gets`-class API that is not exported (see §3) |
+| `ERR_CLIB_009` | `ALLOC_FAILED` | `c_malloc`/`c_calloc` returned `NULL` |
+| `ERR_CLIB_010` | `ALLOC_SIZE_OVERFLOW` | `c_calloc(n, size)` multiplication overflow |
+| `ERR_CLIB_011` | `ENVIRONMENT_UNSET` | `c_getenv` name absent (returns `None`, code only for `?` conversion) |
+| `ERR_CLIB_012` | `SIGNAL_INVALID` | `c_raise` with unsupported signal number |
+
+## 3. Deliberately Omitted C APIs
+
+| C API | Reason | Replacement |
+| :--- | :--- | :--- |
+| `gets` | removed from C11; unbounded write | `c_fgets` / `c_getline` |
+| `strcpy`, `strcat`, `sprintf` | no bounds | `c_snprintf`, `$std::strings` owned `string` |
+| `strtok` | hidden global state, not thread-safe | `$std::strings::view` split iterators |
+| `rand`, `srand` | poor quality, global state | [`$std::math::random`](../math/) generators |
+| `setjmp` / `longjmp` | skips `$drop`, breaks borrow checker | `$panic` / `$recover` |
+| `atoi`, `atof` | no error reporting | `c_strtol`, `c_strtod` |
+| `asctime`, `ctime` | static buffers | `DateTimeUtc.format` in [`$std::time`](std-time-library.md) |
+
+## 4. Thread-Safety & Ownership
+
+| API group | Thread-safety | Ownership |
+| :--- | :--- | :--- |
+| `c_printf` family on one `CFileStream` | locked per call (POSIX `flockfile` semantics) | caller owns the stream |
+| `c_getenv` | safe unless another thread calls `setenv`; returns an **owned copy** | owned `string` |
+| `c_malloc` / `c_free` | thread-safe; the pointer is **raw** and must only be used inside `$unsafe` | caller frees |
+| `c_strtok`-style APIs | not exported | – |
+| `c_errno` | thread-local | n/a |
+
+## 5. Platform Notes
+
+- **`long` width**: `CLong` is 64-bit on LP64 (Linux/macOS) and 32-bit on LLP64 (Windows); always use the fixed-width aliases of §2 in portable code.
+- **`wchar_t`**: 16-bit on Windows, 32-bit elsewhere; `$std::strings` uses UTF-8 and converts at the FFI boundary.
+- **Line endings**: text-mode `c_fopen("r")` translates CRLF on Windows only.
+- **`c_clock`** wraps `ProcessCpuClock` semantics and wraps around on 32-bit `clock_t` platforms after ≈ 72 minutes.
+
+## 6. Cross-Language Mapping
+
+| Task | C | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Open file | `fopen` | `std::fopen` / `fstream` | `open` | `File::open` | `FileInputStream` | `c_fopen` → `CFileStream` |
+| Bounded format | `snprintf` | `std::format_to_n` | `str.format` | `format!` | `String.format` | `c_snprintf` |
+| Parse integer | `strtol` | `std::from_chars` | `int()` | `str::parse` | `Integer.parseInt` | `c_strtol` |
+| Raw alloc | `malloc` | `operator new` | – | `alloc::alloc` | – | `c_malloc` (`$unsafe`) |
+
+## 7. Test Guidance
+
+- Run every wrapper under AddressSanitizer-equivalent `$std::mem` guard pages in `debug` profile.
+- Fuzz `c_snprintf` and `c_sscanf` with random format strings; the typed-argument pack must reject mismatches at compile time when the format is a literal and at runtime (`ERR_CLIB_004`) otherwise.
+- Round-trip test: `c_strtod(c_snprintf("%.17g", x)) == x` for 10⁷ random finite doubles.
+
+```vetra
+at $env:$path::$default <- "std.clib" get { "c_fopen", "c_fgets", "c_fclose" }
+
+$fn:"count_lines"(string path) -> Result[u64, ClibError] {
+    $var: CFileStream f <- c_fopen(path, "r")?;
+    $var: u64 lines <- 0u;
+    $var: $list<u8> buf <- $list<u8>.with_capacity(4096u);
+    while (c_fgets(&mut buf, &f).is_some()) { lines <- lines + 1u; }
+    ret Ok(lines);          # f is closed by $drop here
+}
+```

@@ -445,3 +445,119 @@ $export: {
     CryptoHashKdfStateMachine
 };
 ```
+
+---
+
+# 5. SUPPLEMENTAL REFERENCE: ERRORS, ADDITIONAL HASH/MAC/KDF APIs, PARAMETER POLICY, CROSS-LANGUAGE MAP & KAT/BENCH GUIDANCE (`$std::crypto::hash`, `mac`, `kdf`)
+
+## 1. Error Taxonomy (`HashKdfError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: HashKdfError : u16 {
+    OutputTooLong      = 0,   # HKDF-Expand > 255*HashLen; XOF reader past configured cap
+    OutputTooShort     = 1,   # truncated tag below policy minimum (< 8 bytes MAC, < 16 bytes KDF key)
+    InvalidParams      = 2,   # Argon2 m < 8*p, t == 0, scrypt N not power of two, PBKDF2 iterations == 0
+    SaltTooShort       = 3,   # salt < 8 bytes for password KDFs (RFC 9106 recommends 16)
+    VerifyFailed       = 4,   # constant-time tag / PHC-string mismatch
+    PhcParse           = 5,   # malformed `$argon2id$v=19$m=...` string
+    ThresholdInvalid   = 6,   # Shamir: k == 0, k > n, n > 255
+    ShareInconsistent  = 7,   # Shamir: duplicate x-coordinate or length mismatch
+    ProofInvalid       = 8,   # Merkle inclusion/consistency proof does not reconstruct root
+    ReusedAfterFinal   = 9    # update() after finalize() on a one-shot hasher
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type family | Ownership | Thread-safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Streaming hashers (`Sha256`, `Sha3_256`, `Blake3`, ...) | Owns fixed internal state (≤ 1.6 KiB); `finalize(self)` **consumes** the hasher (cannot be reused: compile error, not runtime) | `&mut self` exclusive; `clone()` is O(1) state copy | O(n); SHA-NI/ARMv8-SHA2/AVX2/AVX-512 selected at startup | `Blake3::update_rayon` splits ≥ 128 KiB inputs across `$routine` workers |
+| MAC (`Hmac<H>`, `Poly1305`, `Cmac`, `Kmac`) | Key copied into locked memory, zeroed on `$drop` | `&mut self` | O(n) | `verify` is `[$const_time]` |
+| `Argon2id` / `Scrypt` / `Pbkdf2` | Allocates `m` KiB working memory in `$vmem.$tier2_dram` (non-swappable, zeroed on release) | Stateless; `p` lanes run as parallel `$routine` | Time `O(t·m)`; memory `O(m)` | Allocation failure → `Err(InvalidParams)` before any work |
+| `MerkleTree` | Heap nodes; append-only | Reads `&self` concurrently; append `&mut self` | Append O(log n), proof O(log n) | RFC 6962 domain-separation (`0x00` leaf, `0x01` node) mandatory |
+
+## 3. Parameter Policy & Edge Cases
+
+| Case | Behavior |
+| :--- | :--- |
+| Empty input hash | Valid; returns the standard empty-message digest (SHA-256 = `e3b0c442…b855`) |
+| `hkdf_expand(len = 0)` | Returns empty buffer (not an error) |
+| `hkdf_extract` with empty salt | Uses `HashLen` zero bytes per RFC 5869 §2.2 |
+| Argon2id minimum policy | `m >= 19 MiB, t >= 2, p = 1` (OWASP floor) via `Argon2Policy::owasp_min()`; weaker params require `Argon2Policy::unsafe_override()` and emit `$warn` |
+| PBKDF2 floor | `iterations >= 600_000` for HMAC-SHA256 (OWASP 2023); lower is `InvalidParams` unless `unsafe_override` |
+| Tag comparison | Always through `constant_time_eq`; `==` on `$buf[u8]` tags is a **lint error** `@deny(non_ct_secret_compare)` |
+| Hash length extension | Raw `Sha256(key‖msg)` as MAC is not offered; use `Hmac`/`Kmac`/`Blake3::keyed` |
+| `Shamir::split` secret length 0 | `Err(ThresholdInvalid)` |
+
+## 4. Additional APIs
+
+```vetra
+$class: "PhcString" {
+    # PHC string format (Python passlib / argon2-cffi, Rust password-hash, Java Spring Security)
+    $static $fn:"parse"(&string s) -> Result[PhcString, HashKdfError];
+    $fn:"algorithm"(&$self) -> string;                 # "argon2id" | "scrypt" | "pbkdf2-sha256"
+    $fn:"params"(&$self) -> $map[string, string];
+    $fn:"needs_rehash"(&$self, &Argon2Policy policy) -> bool;    # upgrade-on-login workflow
+}
+
+$class: "PasswordHasher" {
+    $static $fn:"hash_argon2id"(&$buf[u8] password, &Argon2Policy policy, &mut OsCsprng rng) -> Result[string, HashKdfError];
+    $static $fn:"verify"(&$buf[u8] password, &string phc) -> Result[bool, HashKdfError];   # dispatches on PHC algorithm id
+}
+
+$class: "HashReader" {
+    # std::io::Read analogue / Java DigestInputStream / Python hashlib file_digest
+    $static $fn:"file_digest"(&string path, string algorithm) -> Result[$buf[u8], HashKdfError | IoError];
+    $static $fn:"digest_reader"(&mut Reader r, string algorithm, u64 chunk) -> Result[$buf[u8], IoError];
+}
+
+$class: "TruncatedMac" {
+    $static $fn:"truncate"(&$buf[u8] tag, u32 bytes) -> Result[$buf[u8], HashKdfError];  # enforces >= 8 bytes (NIST SP 800-107)
+}
+```
+
+## 5. Cross-Language Mapping
+
+| Vetra | C (OpenSSL/libsodium) | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Sha256::update/finalize` | `SHA256_Update/Final`, `EVP_Digest*` | Crypto++/Botan `SHA256` | `hashlib.sha256` | `sha2::Sha256` (`Digest`) | `MessageDigest.getInstance("SHA-256")` |
+| `Hmac<H>` | `HMAC()` | Botan `HMAC` | `hmac.new` | `hmac::Hmac` | `javax.crypto.Mac` |
+| `HashReader::file_digest` | — | — | `hashlib.file_digest` (3.11) | `io::copy` into hasher | `DigestInputStream` |
+| `Argon2id` | `crypto_pwhash` | — | `argon2-cffi` | `argon2` crate | Bouncy Castle `Argon2BytesGenerator` |
+| `PhcString` | — | — | `passlib`, `argon2.PasswordHasher` | `password-hash` | Spring `Argon2PasswordEncoder` |
+| `Shamir` | `ssss` (CLI) | — | `secretsharing` | `vsss-rs` | `com.codahale.shamir` |
+
+## 6. KAT, Property & Benchmark Guidance
+
+```vetra
+$test: "hash_kdf_rfc_vectors" {
+    assert_eq(Sha256::digest(b"abc").to_hex(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    # RFC 5869 A.1
+    $var: $buf[u8] prk <- Hkdf::extract_sha256(&hex("000102030405060708090a0b0c"), &hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"));
+    $var: $buf[u8] okm <- Hkdf::expand_sha256(&prk, &hex("f0f1f2f3f4f5f6f7f8f9"), 42u32)?;
+    assert_eq(okm.to_hex(), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+}
+
+$test: "password_hash_roundtrip_and_rehash" {
+    $var: OsCsprng rng <- OsCsprng::default();
+    $var: string phc <- PasswordHasher::hash_argon2id(b"correct horse", &Argon2Policy::owasp_min(), &mut rng)?;
+    assert(PasswordHasher::verify(b"correct horse", &phc)?);
+    assert(!PasswordHasher::verify(b"wrong", &phc)?);
+    assert(!PhcString::parse(&phc)?.needs_rehash(&Argon2Policy::owasp_min()));
+}
+
+$bench: "blake3_1mib"(iterations: 20_000, warmup: 500) {
+    $measure: [ "cycles_per_byte", "ipc" ];
+    black_box(Blake3::digest(&bench_1mib));
+}
+```
+
+- Run NIST CAVP/SHAVS and Project Wycheproof vectors as `$test` loops (GAP-SD-03).
+- Argon2 benchmarks must pin `m` and `t` and record memory bandwidth (`$measure: ["dram_gbps"]`); never tune parameters from a debug build.
+- See also: [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md), [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md), [`std-crypto-library.md`](std-crypto-library.md).
+
+```vetra
+$export: { HashKdfError, PhcString, PasswordHasher, HashReader, TruncatedMac };
+```

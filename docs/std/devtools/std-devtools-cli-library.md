@@ -262,3 +262,90 @@ $export: {
     $state_repl_executing, $state_repl_multiline_cont, $state_repl_eof_exit
 };
 ```
+
+---
+
+# 7. TYPED ERROR MODEL, TREE RENDERER & EDGE CASES (`$std::devtools::cli`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: CliError {
+    ErrUnknownFlag(string),     # Includes optional Damerau-Levenshtein suggestion
+    ErrMissingRequiredArg(string),
+    ErrArgGroupConflict(string, string),
+    ErrInvalidValue(string, string), # (arg_id, reason)
+    ErrPromptCancelled,         # User pressed Ctrl+C / Esc in Prompt
+    ErrReplEof,                 # Ctrl+D on empty line
+    ErrConfigParseFailed(string),
+    ErrPagerSpawnFailed(string)
+}
+
+$struct: TreeNode {
+    string label;
+    $list<TreeNode> children;
+}
+
+$class: "CliTree" {
+    $fn:"render_unicode"(TreeNode &root, bool color_enabled) -> string;
+}
+
+$fn:"cli_error_to_exit_code"(CliError err) -> ExitCode;
+```
+
+**Edge cases**:
+- `CommandBuilder.parse_args` stops flag parsing at `--` and places all subsequent tokens verbatim into `ParsedMatches.trailing_passthrough` (so `-v` after `--` is passed to the child tool, not consumed).
+- `TerminalEnv.detect()` disables ANSI color whenever `NO_COLOR` is non-empty, `TERM == "dumb"`, or `!is_stdout_tty` (unless `CLICOLOR_FORCE` is set).
+- `Prompt.password` disables terminal echo via raw `termios` / Windows Console mode and restores echo unconditionally on `Drop` even if the user cancels with `Ctrl+C`.
+- `ProgressBar.inc` uses lock-free atomics and throttles terminal redraws (default ~15–20 Hz) so calling `inc(1)` inside a tight loop across `$tc` workers never bottlenecks on stdout writes.
+
+---
+
+# 8. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `CommandBuilder` | yes | yes (immutable post-build) | Owns `ArgDef` & subcommand tree | `O(N)` parse (`N` argv tokens) |
+| `ParsedMatches` | yes | yes | Owns parsed value map | `O(1)` `get_one` / `get_flag` |
+| `ProgressBar` / `MultiProgress` | yes | yes (atomic counter + render mutex) | Shared across worker `$routine`s | `O(1)` lock-free `inc()` |
+| `ReplEditor` | yes | no | Owns terminal state & history buffer | `O(L)` line highlight/complete |
+
+---
+
+# 9. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| CLI Parser + Derive | `getopt_long` / `CLI11` | `argparse` / `typer` / `click` | `clap` (`#[derive(Parser)]`) | `picocli` | `$@Cli`, `CommandBuilder` |
+| Rich Tables / Progress | none | `rich` / `tqdm` | `indicatif` / `comfy-table` | `jline` / progressbar | `CliTable`, `ProgressBar`, `MultiProgress` |
+| Interactive Prompts | none | `questionary` / `InquirerPy` | `dialoguer` / `inquire` | `JLine` | `Prompt` |
+| Line Editor / REPL | `readline` / `linenoise` | `prompt_toolkit` | `rustyline` / `reedline` | `JLine 3` | `ReplEditor`, `cli_repl_fsm` |
+
+---
+
+# 10. PERFORMANCE & PLATFORM NOTES
+
+- **Completion Generation**: `CliDocGen.generate_shell_completion` emits static shell scripts at build time (`0 ms` runtime overhead) or dynamic `--complete` callbacks for large subcommand trees.
+- **Windows Console**: `TerminalEnv.detect()` automatically enables `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on Windows 10+ consoles so ANSI colors, spinners, and `DiffPrinter` render identically to POSIX terminals.
+
+---
+
+# 11. TESTING & BENCHMARK GUIDANCE
+
+- Test `CommandBuilder.parse_args` with synthetic `argv` lists covering `--`, `-vvv` count flags, `--no-dry-run` negation, `ArgGroup` mutual exclusion, and `LayeredConfig` precedence (`CLI > Env > Local > User > Default`).
+- Test `ReplEditor` and `Prompt` via pseudo-TTY / `MockTerminalBackend` without requiring an interactive user.
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { CliError };
+    $struct: { TreeNode };
+    $obj: { CliTree };
+    $fn: { cli_error_to_exit_code }
+}
+```

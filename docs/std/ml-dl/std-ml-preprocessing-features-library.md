@@ -357,3 +357,71 @@ $export: {
 };
 ```
 
+---
+
+# 4. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 4.1 Cross-Language Parity Map
+
+| Capability | C / C++ (mlpack / Dlib) | Python (scikit-learn) | Rust (`linfa-preprocessing` / `tfidf`) | Java (Smile / Weka) | Vetra `$std::ml::preprocessing` / `impute` / `feature_*` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Scalers & normalizers | `mlpack::StandardScaler` | `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `Normalizer` | `linfa_preprocessing::linear_scaling` | `Standardizer`, `Scaler` | `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`, `RobustScaler`, `Normalizer` |
+| Non-linear & splines | custom | `QuantileTransformer`, `PowerTransformer`, `SplineTransformer` | custom | `BoxCox` | `QuantileTransformer`, `PowerTransformer`, `KBinsDiscretizer`, `SplineTransformer` |
+| Categorical & target enc | custom | `OneHotEncoder`, `OrdinalEncoder`, `TargetEncoder` | `OneHotEncoder` | `OneHotEncoder` | `OneHotEncoder`, `OrdinalEncoder`, `LabelEncoder`, `TargetEncoder` |
+| Imputation | custom | `SimpleImputer`, `IterativeImputer`, `KNNImputer` | custom | `MissingValueImputation` | `SimpleImputer`, `IterativeImputer`, `KNNImputer`, `MissingIndicator` |
+| Text & feature hashing | custom | `CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer` | `CountVectorizer`, `TfIdf` | `BagOfWords`, `TFIDF` | `CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer` (`$tree` trie) |
+| Feature selection | custom | `VarianceThreshold`, `SelectKBest`, `RFE`, `SelectFromModel` | custom | `InformationGain` | `VarianceThreshold`, `SelectKBest`, `RFE`, `RFECV`, `SequentialFeatureSelector` |
+
+## 4.2 Contract Matrix
+
+| Component | Fit Complexity | Transform Complexity | Ownership & State | Thread-Safety |
+| :--- | :--- | :--- | :--- | :--- |
+| `StandardScaler` / `MinMaxScaler` | `O(n d)` (Welford / SIMD) | `O(m d)` | Owns `mean_`, `scale_`, `var_` | `partial_fit` `&mut self`; `transform` concurrent-safe |
+| `QuantileTransformer` | `O(n log n · d)` | `O(m d log n_quantiles)` | Owns `quantiles_`, `references_` | `transform` concurrent-safe |
+| `OneHotEncoder` | `O(n d)` | `O(m d)` (sparse or dense) | Owns `categories_` | `transform` concurrent-safe |
+| `TargetEncoder` | `O(cv · n d)` (out-of-fold) | `O(m d)` | Owns smoothed `encodings_` | `fit_transform` uses internal CV; `transform` concurrent-safe |
+| `IterativeImputer` (MICE) | `O(max_iter · d · reg_fit)` | `O(max_iter · d · reg_pred)` | Owns per-feature regressors & `initial_imputer_stats_` | `transform` concurrent-safe |
+| `TfidfVectorizer` (`$tree`) | `O(total_tokens)` | `O(query_tokens)` | Owns `$tree[u32]` `vocab_trie_`, `vocabulary_`, `idf_` | `transform` concurrent-safe |
+| `RFE` / `RFECV` | `O((d / step) · est_fit)` | `O(m · k)` | Owns `support_`, `ranking_` | `transform` concurrent-safe |
+
+## 4.3 Edge Cases & Invariants
+
+1. **Zero-variance columns in `StandardScaler` / `MinMaxScaler`**: when a feature has `std == 0` or `data_max == data_min`, `scale_` is set to `1.0` so `transform` produces `0.0` rather than `NaN` from `0 / 0`.
+2. **Unknown categories in `OneHotEncoder` / `OrdinalEncoder`**: `handle_unknown: "error"` fails at `transform` on unseen categories; set `handle_unknown: "ignore"` (all-zero row for one-hot) or `"use_encoded_value"` (`unknown_value`) for production inference.
+3. **`PowerTransformer(method: "box-cox")`**: strictly requires `X > 0`; negative or zero entries raise `MlError`—use `"yeo-johnson"` when zero or negative values are possible.
+4. **`TargetEncoder` leakage**: always use `fit_transform(X_train, y_train)` (which performs internal `cv`-fold out-of-fold encoding) rather than `fit(X_train, y_train)` followed by `transform(X_train)`.
+5. **`CountVectorizer` / `TfidfVectorizer` `min_df` / `max_df` pruning**: if `min_df > max_df` or all tokens are pruned, `fit` raises `MlError` (empty vocabulary).
+6. **`chi2` non-negativity**: `chi2(X, y)` requires non-negative features (`X >= 0`); negative entries raise `MlError`.
+
+## 4.4 Worked Example — Imputation + Scaling + `SelectKBest` & `TfidfVectorizer`
+
+```vetra
+$import: { $std::ml; }
+
+$fn: preprocess_tabular_and_text(
+    &Mat[float64] X_num,
+    &$arr[f64] y_num,
+    &$list[String] docs
+) -> Result[(Mat[float64], SparseMat[float64]), MlError] {
+    # 1. Numeric pipeline: Median impute -> StandardScale -> Top-5 chi2/f_classif
+    $var: SimpleImputer imp <- SimpleImputer::new("median", None, false);
+    $var: Mat[float64] X_imp <- imp.fit(&X_num).transform(&X_num);
+    $var: StandardScaler scaler <- StandardScaler::new(true, true);
+    $var: Mat[float64] X_scaled <- scaler.fit(&X_imp).transform(&X_imp);
+
+    # 2. Text pipeline: 1-2 gram TF-IDF backed by $tree[u32] radix trie
+    $var: TfidfVectorizer tfidf <- TfidfVectorizer::new(true, (1u, 2u), Some(10000u), true);
+    $var: SparseMat[float64] X_text <- tfidf.fit_transform(&docs);
+    ret Ok((X_scaled, X_text));
+}
+```
+
+## 4.5 Performance, Platform & Test Guidance
+
+- **SIMD & Radix-Trie Acceleration**: `StandardScaler`, `MinMaxScaler`, and `Normalizer` execute in streaming `$std::simd` AVX-512/NEON loops; `CountVectorizer` and `TfidfVectorizer` index n-grams in cache-friendly `$tree[u32]` radix tries.
+- **Testing & Benchmarks**:
+  - **Invertibility tests**: verify `scaler.inverse_transform(scaler.transform(X))` recovers `X` within `1e-12` (`f64`) for all invertible scalers and encoders.
+  - **Streaming `partial_fit`**: verify `StandardScaler::partial_fit` over mini-batches matches batch `fit` within `1e-12`.
+  - **Benchmarks**: measure `TfidfVectorizer` throughput (`MB/s` of raw UTF-8 documents) and `KNNImputer` vs `IterativeImputer` wall time on 20% missingness matrices.
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+

@@ -354,3 +354,57 @@ $fn: "execute_nuts_hmc_posterior_pipeline"(Fn[float64(&$arr[float64])] log_prob,
     $ret StatisticalInferenceEngine::sample_mcmc_nuts(log_prob, init_theta, 1000u, 500u);
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — COPULAS, HMM, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs (`CopulaModel`, `HiddenMarkovModel`) & Checked Combinatorics
+
+```vetra
+$cls: "CopulaModel" {
+    $attr: family: CopulaFamily;
+    $attr: dim: u32;
+    $attr: theta_or_corr: Mat[float64];
+    $mtd: "fit"(&Mat[float64] u_uniform, CopulaFamily family) -> Result[CopulaModel, CombinatoricsProbError];
+    $mtd: "pdf"($self_ref, &Mat[float64] u) -> $arr[float64];
+    $mtd: "sample"($self_ref, u64 n_samples, u64 seed <- 0u) -> Mat[float64];
+}
+
+$cls: "HiddenMarkovModel" {
+    $attr: start_prob: $arr[float64];
+    $attr: trans_mat: Mat[float64];
+    $attr: emission_params: Mat[float64];
+    $mtd: "viterbi"($self_ref, &$arr[u32] obs) -> ($arr[u32] state_seq, float64 log_prob);
+    $mtd: "forward_backward"($self_ref, &$arr[u32] obs) -> (Mat[float64] gamma_posteriors, float64 log_likelihood);
+}
+
+$fn:"factorial_checked"(u64 n) -> Result[u128, CombinatoricsProbError]; # Err(FactorialOverflowU128) for n > 34
+$fn:"combinations_checked"(u64 n, u64 k) -> Result[u128, CombinatoricsProbError];
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / `CombinatoricsProbError` | Notes |
+| :--- | :--- | :--- |
+| `factorial_checked(n > 34)` | `Err(FactorialOverflowU128)` | `34! < 2^128 < 35!`; use `lgamma(n + 1.0)` for `n > 34` |
+| `MarkovChain` row sum `!= 1.0 +- 1e-9` or `< 0` | `NonStochasticTransitionRow` | Audited on construction |
+| `kl_divergence(P, Q)` where `P[i] > 0 && Q[i] == 0` | `+Inf` | `0 * log(0 / q) == 0` by convention |
+| `Combinatorics::comb_mod_prime` | `O(p_digits * log p)` via Lucas theorem | Exact for arbitrarily large `n, k` |
+| `ClusterVQ::kmeans` | `O(N * K * D * iter)` | SIMD-accelerated Euclidean distance in `$vmem.$tier0_cache` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `Combinatorics`, `ProbabilitySuite`, `SciPyStatsSuite`, and `ClusterHierarchy` are stateless & `$sync`-safe; `QmcEngine` (`Sobol`, `Halton`) mutates its internal counter (`&mut self`) and should be cloned/fast-forwarded per `$worker_pool` lane.
+
+```vetra
+$test: "advmath_combinatorics_and_stats_smoke" {
+    assert_eq(Combinatorics::combinations_count(52u, 5u), 2598960u128);
+    assert_eq(Combinatorics::catalan_number(5u), 42u128);
+    $var: BetaDist post <- BayesUpdater::beta_binomial(BetaDist { alpha: 1.0, beta: 1.0 }, 7u, 10u);
+    assert_true(abs(post.alpha - 8.0) < 1e-12 && abs(post.beta - 4.0) < 1e-12);
+    $var: HypothesisTestReport ks <- SciPyStatsSuite::ks_2samp(&[1.0, 2.0, 3.0], &[1.1, 2.1, 3.1]);
+    assert_true(ks.p_value > 0.5);
+}
+```
+

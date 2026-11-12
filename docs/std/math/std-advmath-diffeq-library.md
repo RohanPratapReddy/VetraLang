@@ -210,3 +210,83 @@ $fn: "entry_diffeq_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 4. COMPLETE API REFERENCE ADDENDUM — STRUCT DEFINITIONS, ERROR SEMANTICS & BENCHMARKS
+
+## 1. Referenced Structs & Solver Configuration (`SolverTolerance`, `StiffnessDetector`, `ImexRungeKuttaSpec`, `FemMesh2D`)
+
+```vetra
+$struct: SolverTolerance {
+    float64 rtol;                  # Relative tolerance (default: 1e-6)
+    float64 atol;                  # Absolute tolerance (default: 1e-9)
+    float64 first_step;            # 0.0 = automatic Hairer-Norsett-Wanner initial step estimator
+    float64 max_step;              # inf = unbounded
+    float64 min_step;              # default: 16.0 * machine_eps
+    u64 max_steps;                 # hard step budget (default: 1_000_000)
+}
+
+$struct: StiffnessDetector {
+    float64 spectral_radius_limit; # Hairer dominant-eigenvalue * h threshold (default: 3.3 for RK45)
+    u32 consecutive_hits;          # steps above threshold before switching to RadauIIA5/BDF (default: 15)
+    bool allow_switch_back;        # LSODA-style return to Adams/RK when stiffness subsides
+}
+
+$struct: ImexRungeKuttaSpec {
+    ButcherTableau explicit_tableau;
+    ButcherTableau implicit_tableau;
+    bool stiffly_accurate;
+}
+
+$struct: FemMesh2D {
+    $arr[Arr[float64:2]] vertices;
+    $arr[Arr[u32:3]] triangles;
+    $arr[u32] dirichlet_nodes;
+    $arr[u32] neumann_edges;
+}
+
+$struct: LSODAOptions {
+    u32 max_adams_order;           # up to 12
+    u32 max_bdf_order;             # up to 5
+    StiffnessDetector detector;
+}
+```
+
+## 2. Edge Cases, Error Semantics & Complexity
+
+| Failure / Edge Case | Behaviour / `DiffEqError` | Notes |
+| :--- | :--- | :--- |
+| `t_span[0] == t_span[1]` | Immediate `OdeResult` with 1 point `(t0, y0)` | Matches `scipy.integrate.solve_ivp` |
+| `t_span[1] < t_span[0]` | Backward integration (`dt < 0`) | Supported by all explicit, symplectic, and BDF/Radau solvers |
+| Step size `|h| < min_step` or `NaN` in RHS | `DiffEqError::StepSizeUnderflowMinH` | Halts via `$state_ode_step_underflow_or_blowup` |
+| Newton fails to converge after `max_iters` | `DiffEqError::StiffNewtonDivergence` | Halves `h` up to 8 times before failing |
+| Index >= 2 DAE passed to `solve_dae_mass_matrix` | `DiffEqError::DaeIndexExceedsOne` | Detected via singular `(M - h*gamma*J)` pencil |
+| Explicit hyperbolic PDE violates CFL | `DiffEqError::CflHyperbolicInstability` | Guarded by `compute_cfl_limit` |
+| Singular BVP collocation Jacobian | `DiffEqError::BoundaryValueSingularJacobian` | Suggests better initial `y_guess` or continuation |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Complexity & Scaling**:
+  - Explicit RK (`RK45`, `DOP853`): `O(s * N)` per step (`s = 6` or `12` stages, `N` = state dimension).
+  - Stiff `BDF` / `RadauIIA5`: `O(N^3)` dense LU per Jacobian refresh, or `O(nnz)` with `jac_sparsity` + sparse LU / GMRES Krylov.
+  - Spectral Chebyshev-FFT Poisson 2D: `O(nx * ny * log(nx * ny))` using [`$std::transforms`](std-transforms-library.md).
+- **Thread-Safety & Memory Ownership**: `OdeSolver` and `PdeSolver` methods are reentrant and `$sync`-safe; each invocation allocates its workspace and `OdeResult` dense Hermite segments in `$vmem.$tier0_cache` / `$tier2_dram` and frees temporary stage buffers on return. Parallel parameter sweeps can run across `$worker_pool` lanes with zero shared mutable state. SDE integration uses `Philox4x32_10` / `Xoshiro256StarStar` seeded deterministically via `seed`.
+
+## 3. Testing & Benchmark Guidance
+
+```vetra
+$test: "advmath_diffeq_rk45_and_symplectic_smoke" {
+    # Harmonic oscillator y'' = -y, y(0)=1, y'(0)=0 -> y(2*pi) == 1
+    OdeResult res <- OdeSolver::solve_ivp(
+        fn(float64 t, &$arr[float64] y) -> $arr[float64] { $ret [y[1], -y[0]]; },
+        [0.0, 6.283185307179586], [1.0, 0.0], OdeMethod::DOP853
+    );
+    $var: $arr[float64] y_end <- res.y[res.y.len() - 1];
+    assert_true(abs(y_end[0] - 1.0) < 1e-7);
+    assert_true(abs(y_end[1]) < 1e-7);
+}
+```
+
+- **Benchmark**: measure `solve_ivp` on Robertson stiff chemical kinetics (`[0, 1e5]`) comparing `BDF1to5` vs `RadauIIA5` with `nfev`, `njev`, `nlu`, and wall-clock time via [`$std::profiler`](../core/std-profiler-library.md).
+

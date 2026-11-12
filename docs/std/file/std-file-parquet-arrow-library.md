@@ -232,3 +232,62 @@ $fn: "entry_parquet_arrow_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::parquet`, `arrow`)
+
+## 1. Error Taxonomy (`ParquetArrowError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ParquetArrowError : u16 {
+    InvalidMagic         = 0,   # Missing PAR1 header/footer magic or Arrow IPC continuation marker
+    ThriftFooterCorrupt  = 1,   # Malformed Parquet Thrift FileMetaData or out-of-bounds page offset
+    SchemaMismatch       = 2,   # Partitioned dataset files have incompatible column types
+    UnsupportedEncoding  = 3,   # Unknown Parquet PageEncoding or compression codec
+    ColumnNotFound       = 4,   # Projected or predicate column missing from schema
+    DictionaryOverflow   = 5,   # Dictionary page exceeded max indices
+    CDataInterfaceNull   = 6    # Null release callback in imported ArrowArray / ArrowSchema
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `ArrowTable` / `RecordBatch` | Owns 64-byte aligned validity bitmaps + data buffers in `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (immutable buffers; zero-copy slice) | O(1) slice/project; O(rows) filter | Compatible with Arrow C Data Interface (`ArrowArray`/`ArrowSchema`) |
+| `ParquetReader` | Owns `mmap` or async range reader + decoded footer metadata | Row-group readers can run in parallel across `$routine` | Footer O(cols · row_groups); page decode O(bytes) | Predicate pushdown skips entire row groups via min/max + Bloom filters |
+| `ParquetWriter` | Owns row-group staging buffers + dictionary encoders | `&mut self` | O(rows) | Default row-group size 128 MiB uncompressed / 1M rows |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Empty Parquet file (0 row groups, valid schema) | `next_batch()` returns `Ok(None)`; `ArrowTable` has 0 rows and preserves full `ArrowSchema` |
+| Null values in `min`/`max` statistics | `all_null_pages` handled accurately; `IS NULL` / `IS NOT NULL` predicates use `null_count` |
+| Hive partitioning (`year=2026/month=11/part-0.parquet`) | `DatasetScanner` injects partition columns virtually without reading data pages when pruned |
+| Arrow C Data Interface lifetime | `ArrowCDataInterface::export_zero_copy` increments refcount and sets `release` callback to drop when consumer finishes |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::parquet`, `arrow`) | C (`arrow-glib` / `nanoarrow`) | C++ (`Apache Arrow C++`) | Python (`pyarrow`) | Rust (`arrow` / `parquet`) | Java (`org.apache.arrow` / `parquet-mr`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Table / Batch | `ArrowTable`, `RecordBatch` | `GArrowTable` | `arrow::Table`, `RecordBatch` | `pyarrow.Table`, `RecordBatch` | `arrow::array::RecordBatch` | `VectorSchemaRoot` |
+| Parquet R/W | `ParquetReader`, `ParquetWriter` | `GParquetArrowFileReader` | `parquet::arrow::FileReader` | `pyarrow.parquet` | `parquet::arrow::ArrowReader` | `ParquetReader` / `ParquetWriter` |
+| C Data ABI | `ArrowCDataInterface` | `ArrowArray` / `ArrowSchema` | `arrow::ExportRecordBatch` | `pa.Array._export_to_c` | `arrow::ffi::FFI_ArrowArray` | `org.apache.arrow.c.Data` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "parquet_predicate_pushdown_prunes_rowgroups" {
+    $var: ColumnPredicate pred <- ColumnPredicate { col_name: "id", op: ">", literal_value: "99999999" };
+    $var: Option[RecordBatch] b <- scan_parquet_to_gpu_vram_pipeline("testdata/ids_1_to_1000.parquet", ["id"], [pred])?;
+    assert_true(b.is_none());
+}
+
+$bench: "parquet_zstd_scan_10m_rows" {
+    $var: ArrowTable _ <- read_parquet_table("testdata/events_10m.parquet", ["ts", "user_id"])?;
+}
+```

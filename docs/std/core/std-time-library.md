@@ -199,3 +199,181 @@ $fn:"benchmark_nanosecond_jitter"() -> void {
     $std::io::println("[{ts.to_iso8601()}] Spin wait elapsed: {elapsed.nanoseconds} ns");
 }
 ```
+
+---
+
+# 7. EXTENDED API REFERENCE (`$std::time`)
+
+This section completes the API surface of `$std::time` with every type, signature, parameter, return value, error, complexity bound, thread-safety guarantee and memory-ownership rule. All declarations follow the `$xxx` standard; no `__xxx__` dunders appear anywhere in user-visible API.
+
+## 1. Clock Sources (`$std::time::clock`)
+
+| Clock | Monotonic | Adjustable by NTP/PTP | Survives suspend | Typical resolution | Analogue |
+| :--- | :-: | :-: | :-: | :-: | :--- |
+| **`SteadyClock`** | Yes | No (slew-free view) | Platform-dependent (see §7.8) | 1 ns (TSC) / 41 ns (`CNTVCT_EL0` @ 24 MHz) | C++ `std::chrono::steady_clock`, Rust `std::time::Instant`, Python `time.monotonic_ns`, Java `System.nanoTime` |
+| **`SystemClock`** | No | Yes | Yes | 1 ns nominal | C++ `system_clock`, Rust `SystemTime`, Python `time.time_ns`, Java `Instant.now()` |
+| **`HighResClock`** | Yes | No | No | 1 cycle | C++ `high_resolution_clock`, Python `time.perf_counter_ns` |
+| **`ProcessCpuClock`** | Yes | No | n/a | 1 ns | C `clock()`, Python `time.process_time_ns`, Rust (no std equivalent) |
+| **`ThreadCpuClock`** | Yes | No | n/a | 1 ns | C `CLOCK_THREAD_CPUTIME_ID`, Python `time.thread_time_ns` |
+
+```vetra
+$trait: $Clock {
+    $fn:"now_ns"() -> u64;                 # raw nanoseconds since the clock's epoch; O(1), wait-free
+    $fn:"resolution_ns"() -> u64;          # smallest observable tick; O(1)
+    $fn:"is_monotonic"() -> bool;          # compile-time constant per implementation
+}
+
+$struct: SteadyClock      { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u64; $fn:"is_monotonic"() -> bool; }
+$struct: SystemClock      { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u64; $fn:"is_monotonic"() -> bool; }
+$struct: ProcessCpuClock  { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u64; $fn:"is_monotonic"() -> bool; }
+$struct: ThreadCpuClock   { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u64; $fn:"is_monotonic"() -> bool; }
+```
+
+## 2. `Duration` Full Signature Table
+
+| Signature | Returns | Errors | Complexity |
+| :--- | :--- | :--- | :-: |
+| `Duration.zero()` / `Duration.max()` | `Duration` | none | O(1) |
+| `Duration.from_secs(u64)` / `from_micros(u64)` / `from_nanos(u64)` / `from_millis(u64)` | `Duration` | none (secs saturate at `u64::MAX`) | O(1) |
+| `Duration.from_secs_f64(f64)` | `Result[Duration, TimeError]` | `ERR_TIME_003` (negative, NaN, or overflow) | O(1) |
+| `as_secs()` / `subsec_nanos()` / `subsec_micros()` / `subsec_millis()` | `u64` / `u32` | none | O(1) |
+| `as_secs_f64()` / `as_secs_f32()` | `f64` / `f32` | none (rounding to nearest-even) | O(1) |
+| `checked_add(Duration)` / `checked_sub(Duration)` | `Option[Duration]` | `None` on overflow/underflow | O(1) |
+| `saturating_add(Duration)` / `saturating_sub(Duration)` | `Duration` | none | O(1) |
+| `mul_u32(u32)` / `div_u32(u32)` | `Result[Duration, TimeError]` | `ERR_TIME_004` (overflow / divide by zero) | O(1) |
+| `is_zero()` | `bool` | none | O(1) |
+| `abs_diff(Duration)` | `Duration` | none | O(1) |
+
+- **Invariant**: `nanos < 1_000_000_000` always; every constructor normalises carry from nanoseconds into seconds.
+- **Ordering**: `Duration` is totally ordered (`$cmp`), hashable and `Copy` (16 bytes, register-passed).
+- The existing `as_nanos()` returns `u64` and therefore saturates at roughly 584 years; use `as_nanos_u128()` for lossless conversion.
+
+```vetra
+$struct: TimeError {
+    $field: u32 code;
+    $field: string error_id;
+    $field: string message;
+}
+```
+
+## 3. `Instant` Full Signature Table
+
+| Signature | Returns | Errors | Notes |
+| :--- | :--- | :--- | :--- |
+| `Instant.now()` | `Instant` | none | Backed by `SteadyClock`; never decreases across threads (global fence-ordered `RDTSCP`) |
+| `elapsed()` | `Duration` | none | `now() - self`, saturating at zero |
+| `duration_since(&Instant)` | `Duration` | none | Saturates to zero if `earlier` is later (Rust ≥ 1.60 semantics) |
+| `checked_duration_since(&Instant)` | `Option[Duration]` | `None` if `earlier` is later | |
+| `checked_add(Duration)` / `checked_sub(Duration)` | `Option[Instant]` | `None` on overflow | |
+| `saturating_duration_since(&Instant)` | `Duration` | none | |
+
+## 4. Sleeping, Deadlines & Timeouts
+
+```vetra
+$fn:"sleep_until"(Instant deadline) -> void;                  # absolute-deadline sleep; immune to cumulative drift
+$fn:"sleep_precise"(Duration d) -> void;                      # sleep to ~50 us, then spin the remainder
+$fn:"yield_now"() -> void;                                    # relinquish the scheduler quantum
+
+$struct: Deadline {
+    $field: Instant at;
+    $fn:"after"(Duration d) -> Deadline;
+    $fn:"expired"() -> bool;
+    $fn:"remaining"() -> Duration;                            # zero once expired
+}
+```
+
+- **Rule**: loops that wake periodically MUST use `sleep_until(next += period)` rather than `sleep(period)` to avoid drift accumulation (analogue: Go `time.Ticker`, Java `ScheduledExecutorService.scheduleAtFixedRate`).
+- `sleep(Duration)` may wake early only when the executing thread receives a cancellation `$interrupt`; it never wakes early spuriously.
+
+## 5. Calendar, Formatting & Parsing
+
+| API | Description | Analogue |
+| :--- | :--- | :--- |
+| `DateTimeUtc.to_rfc3339()` | `2026-11-12T19:42:26.000000000Z` | Rust `chrono::DateTime::to_rfc3339`, Java `Instant.toString` |
+| `DateTimeUtc.format(string pattern)` | strftime-style pattern (`%Y %m %d %H %M %S %f %z`) → `Result[string, TimeError]` (`ERR_TIME_005` on unknown specifier) | C `strftime`, Python `datetime.strftime` |
+| `DateTimeUtc.parse(string text, string pattern)` | `Result[DateTimeUtc, TimeError]` (`ERR_TIME_006` on mismatch) | Python `strptime` |
+| `DateTimeUtc.weekday()` / `ordinal_day()` / `is_leap_year()` | `u8` / `u16` / `bool` | C `tm_wday`, `tm_yday` |
+| `DateTimeUtc.add_days(i64)` / `add_months(i32)` | `DateTimeUtc` (month overflow clamps to end of month) | Java `plusMonths` |
+| `DateTimeUtc.to_unix_nanos()` | `i64` | Python `datetime.timestamp` |
+
+## 6. Error Codes (`ERR_TIME_001`–`ERR_TIME_008`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_TIME_001` | `TSC_NOT_INVARIANT` | CPU lacks invariant TSC; `calibrate_tsc_frequency` falls back to the OS clock |
+| `ERR_TIME_002` | `CLOCK_UNAVAILABLE` | Requested clock not exposed by the platform |
+| `ERR_TIME_003` | `DURATION_INVALID_FLOAT` | negative / NaN / overflowing seconds |
+| `ERR_TIME_004` | `DURATION_ARITH_OVERFLOW` | multiplication or division failure |
+| `ERR_TIME_005` | `FORMAT_UNKNOWN_SPECIFIER` | bad `format` pattern |
+| `ERR_TIME_006` | `PARSE_MISMATCH` | input does not match pattern |
+| `ERR_TIME_007` | `DATETIME_OUT_OF_RANGE` | year outside `[-262143, 262142]` or invalid month/day/hour |
+| `ERR_TIME_008` | `TZ_OFFSET_INVALID` | `offset_minutes` outside `[-1439, 1439]` |
+
+## 7. Thread-Safety & Memory Ownership
+
+- All clock reads are **wait-free and thread-safe**; no allocation occurs.
+- `Duration`, `Instant`, `Deadline`, `CpuCycles`, `TimeZoneOffset` are plain-old-data `Copy` values with no ownership.
+- `DateTimeUtc.to_iso8601`, `format` return **owned** `string` values allocated from the caller's current `$std::mem` allocator.
+- `HierarchicalTimerWheel` is **not** internally synchronised: `Send` but not `Sync`. Wrap in `$std::sync::Mutex` or drive from a single owning `$routine`.
+
+## 8. Platform Notes
+
+| Platform | `SteadyClock` source | Suspend behaviour | Notes |
+| :--- | :--- | :--- | :--- |
+| Linux x86_64 | `CLOCK_MONOTONIC` / invariant `RDTSCP` | stops during suspend (use `CLOCK_BOOTTIME` via `BootClock`) | vDSO call ≈ 20 ns |
+| Linux aarch64 | `CNTVCT_EL0` | stops | frequency from `CNTFRQ_EL0` |
+| macOS | `mach_continuous_time` | continues | |
+| Windows | `QueryPerformanceCounter` | continues | |
+| Bare-metal / `$baremetal` profile | `RDTSC`/`CNTVCT_EL0` only, no `SystemClock` unless an RTC driver is bound | n/a | `SystemClock.now_ns` returns `Err(ERR_TIME_002)` |
+
+## 9. Performance Notes
+
+- `Instant.now()` ≈ 8–25 ns on x86_64 with invariant TSC; batch measurements using `$std::time::cycle::read_tsc` and convert once at the end.
+- Prefer `Instant` over `DateTimeUtc` for interval measurement; calendar conversion costs ≈ 60–120 ns (civil-from-days algorithm, branch-free).
+- Avoid `spin_wait_ns` above 100 µs; use `sleep_precise`.
+
+## 10. Testing & Benchmark Guidance
+
+- Inject a `MockClock` (implements `$Clock`) with `advance(Duration)` so time-dependent logic is deterministic.
+- Benchmark clock overhead by calling `Instant.now()` in a 1 000 000-iteration loop and dividing the total elapsed `CpuCycles`.
+- Property tests: `a.checked_add(b).unwrap().checked_sub(b) == Some(a)`; `Duration.from_secs_f64(d.as_secs_f64())` round-trips within 1 ns for `d < 2^53 ns`.
+
+```vetra
+$struct: MockClock {
+    $field: u64 current_ns;
+    $fn:"advance"(Duration d) -> void { $cslf.current_ns <- $cslf.current_ns + d.as_nanos(); }
+    $fn:"now_ns"() -> u64 { ret $cslf.current_ns; }
+    $fn:"resolution_ns"() -> u64 { ret 1u; }
+    $fn:"is_monotonic"() -> bool { ret true; }
+}
+```
+
+## 11. Cross-Language Mapping
+
+| Concept | C | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Monotonic instant | `clock_gettime(CLOCK_MONOTONIC)` | `steady_clock::now` | `time.monotonic_ns` | `Instant::now` | `System.nanoTime` | `Instant.now()` |
+| Wall clock | `time`, `clock_gettime(REALTIME)` | `system_clock::now` | `time.time_ns` | `SystemTime::now` | `Instant.now` | `SystemClock.now_ns()` |
+| Duration | `struct timespec` | `chrono::duration` | `timedelta` | `Duration` | `java.time.Duration` | `Duration` |
+| Sleep | `nanosleep` | `this_thread::sleep_for` | `time.sleep` | `thread::sleep` | `Thread.sleep` | `sleep` |
+| Cycle counter | `__rdtsc` | `__rdtsc` | – | `core::arch::x86_64::_rdtsc` | – | `read_tsc` |
+| Formatting | `strftime` | `std::format("{:%F}")` | `strftime` | `chrono` (external) | `DateTimeFormatter` | `DateTimeUtc.format` |
+
+## 12. Worked Example: Drift-Free Periodic Task with Deadline
+
+```vetra
+at $env:$path::$default <- "std.time" get { "Instant", "Duration", "Deadline", "sleep_until" }
+
+$fn:"run_every_10ms"(u32 iterations) -> void {
+    $var: Duration period <- Duration.from_millis(10u);
+    $var: Instant next <- Instant.now();
+    $var: u32 i <- 0u;
+    while (i < iterations) {
+        next <- next.checked_add(period).unwrap();
+        sleep_until(next);
+        $var: Duration late <- Instant.now().duration_since(&next);
+        $std::io::println("tick {i} late by {late.as_micros()} us");
+        i <- i + 1u;
+    }
+}
+```

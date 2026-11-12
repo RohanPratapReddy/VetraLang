@@ -270,3 +270,81 @@ $export: {
 };
 ```
 
+---
+
+# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 3.1 Cross-Language Parity Map
+
+| Capability | C / C++ (LibTorch / TF C++) | Python (PyTorch / TF / TFP) | Rust (`burn` / `rand_distr`) | Java (DL4J / DJL) | Vetra `$std::dl::data` / `amp` / `distributions` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| DataLoader & Samplers | `torch::data::DataLoader` | `torch.utils.data.DataLoader`, `Sampler` | `burn::data::DataLoader` | `DataSetIterator` | `DataLoader`, `Dataset`, `IterableDataset`, `DistributedSampler` |
+| Streaming `tf.data` | `tf::data::Dataset` | `tf.data.Dataset` (`map`, `interleave`, `prefetch`) | `futures::Stream` | `java.util.stream.Stream` | `TfDataset[T]` (`AUTOTUNE`, `DatasetOptions`) |
+| Mixed precision (AMP) | `at::autocast` | `torch.amp.autocast`, `GradScaler`, `keras.mixed_precision` | `half::bf16` / `f16` | `Float16` workspace | `AutocastGuard`, `GradScaler`, `PrecisionPolicy`, `PplAutocastScope` |
+| Activation checkpointing | `torch::checkpoint` | `torch.utils.checkpoint` | custom | gradient checkpointing | `ActivationCheckpoint`, `SelectiveCheckpointPlan`, `ReversibleCheckpoint` |
+| Reparameterized distributions | custom | `torch.distributions.*`, `tfp.distributions.*` | `rand_distr` (non-AD) | `Apache Commons Math` | 37 `TorchDistribution` classes + `rsample()` on `$preg` |
+| Bijectors & KL | custom | `torch.distributions.transforms`, `kl_divergence` | custom | custom | 19 `Transform` bijectors, `TransformedDistribution`, `DistOps::kl_divergence` |
+
+## 3.2 Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `AutocastGuard` / `PplAutocastScope` | `O(1)` enter/exit | Thread-local autocast stack; casts activations in `$preg` | Thread-local; safe per stream/worker | — |
+| `GradScaler::unscale_` / `step` | `O(P)` unscale + inf check | Reads/scales `$preg` grad slots in-place | Single optimizer thread | `NonParametricContainerError` |
+| `ActivationCheckpoint::checkpoint` | `O(ops)` forward + `O(ops)` recompute | Discards intermediate `$preg`; retains inputs in `$parray` | Same stream as model forward/backward | `GradientPathCutError` |
+| `ReversibleCheckpoint` | `O(ops)` forward/reconstruct | `O(1)` activation memory across depth | Same stream | `GradientPathCutError` |
+| `TorchDistribution::rsample` | `O(sample_shape · event_shape)` | Returns `$preg` sample connected to `$param`/`$preg` | Safe across threads with independent RNG state | `ShapeMismatchForwardError` |
+| `Transform::log_abs_det_jacobian` | `O(numel)` (or `O(1)` cached) | Caches `(x, y)` in `$preg` when `cache_size > 0` | Immutable if `cache_size == 0` | `ShapeMismatchForwardError` |
+| `DistOps::kl_divergence` | `O(batch_shape)` closed-form | Returns `$preg[float64]` | Pure; thread-safe | — |
+
+## 3.3 Edge Cases & Numerical Stability
+
+1. **`GradScaler` with `float16` vs `bfloat16`**: `bfloat16` shares `float32`'s 8-bit exponent range, so `GradScaler` is typically `enabled: false` for `bfloat16`; under `float16`, if `unscale_` detects `Inf`/`NaN` in any `$preg`, `step()` skips the optimizer update and halves the scale (`backoff_factor = 0.5`).
+2. **Non-reentrant checkpointing (`use_reentrant: false`)**: preferred over `use_reentrant: true` because it preserves `AutogradContext` hooks, supports `NoGradGuard` inside checkpointed blocks, and avoids hanging on unused inputs.
+3. **Distribution support validation**: `DistributionConstraint::check` validates domain invariants (e.g., `positive` for `Gamma`/`Exponential` scale, `simplex` for `Dirichlet`, `corr_cholesky` for `LKJCholesky`); invalid parameters produce `NaN` `log_prob` unless strict validation is enabled.
+4. **`rsample` vs `sample`**: `rsample` uses pathwise reparameterization and returns `$preg[float64]` with VJP intact; discrete distributions (`Categorical`, `Bernoulli`, `Poisson`) only support `sample()` (or `Relaxed*` / `OneHotCategoricalStraightThrough` for differentiable approximations).
+5. **`Transform::with_cache(1)`**: caching `(x, y)` avoids recomputing expensive bijector inverses (e.g., `StickBreakingTransform`, `LowerCholeskyTransform`) during `log_prob(y)` after `rsample()`.
+6. **`TfDataset::shard` & `DistributedSampler`**: always call `DistributedSampler::set_epoch(epoch)` before each epoch so the deterministic permutation seed advances; otherwise every epoch repeats the exact same shard order.
+
+## 3.4 Worked Example — AMP `GradScaler` + `SelectiveCheckpointPlan` + Reparameterized VAE
+
+```vetra
+$import: { $std::dl; }
+
+$fn: vae_amp_step(
+    $mut Sequential encoder,
+    $mut Sequential decoder,
+    Optimizer opt,
+    &TorchTensor[float32] x
+) -> Result[float64, DlError] {
+    $var: AutocastGuard amp <- AutocastGuard::enter("cuda", TensorDType::Float16, true);
+    $var: GradScaler scaler <- GradScaler::new("cuda", 65536.0, 2.0, 0.5, 2000u, true);
+    $var: SelectiveCheckpointPlan ckpt_plan <- SelectiveCheckpointPlan::new(true, 0.70);
+
+    $var: $preg[float32] h <- ckpt_plan.wrap_ppl_stage("enc", |inp| encoder.forward(inp), x);
+    $var: Normal prior <- Normal::new(&TorchTensor::zeros_like(&h), &TorchTensor::ones_like(&h));
+    $var: Normal post <- Normal::new(&h, &TorchTensor::ones_like(&h) * 0.1);
+    $var: $preg[float64] z <- post.rsample([]);
+    $var: $preg[float64] kl <- DistOps::kl_divergence(&post, &prior).sum();
+    $var: $preg[float32] recon <- decoder.forward(z.to_f32());
+    $var: $preg[float32] loss <- ((recon - x) * (recon - x)).mean() + kl.to_f32();
+
+    opt.zero_grad(true);
+    scaler.scale(&loss).backward();
+    scaler.unscale_(opt)?;
+    scaler.step(opt);
+    scaler.update(None);
+    amp.$exit();
+    ret Ok(loss.item());
+}
+```
+
+## 3.5 Performance, Platform & Test Guidance
+
+- **Selective Checkpointing**: `SelectiveCheckpointPlan` with `binomial_sqrt_schedule: true` bounds peak `$preg` VRAM to $O(\sqrt{L})$ across $L$ transformer layers while keeping compute overhead under ~25% by saving `CheckpointPolicy::MUST_SAVE` attention outputs.
+- **Testing & Benchmarks**:
+  - **AMP overflow recovery**: inject `1e5` into a `$preg` gradient slot and verify `GradScaler::step` skips `opt.step()` and halves `scale`.
+  - **VAE / reparameterization gradcheck**: verify `Normal::rsample`, `Beta::rsample`, and `TransformedDistribution::rsample` propagate finite gradients to `$param` `loc`/`scale`.
+  - **Bijector round-trip**: assert `t.inv().call(t.call(x))` recovers `x` within `1e-6` and `log_abs_det_jacobian` matches numerical Jacobian determinants.
+- **Cross-links**: [`std-dataloader-and-tensordata-library.md`](std-dataloader-and-tensordata-library.md), [`std-dl-library.md`](std-dl-library.md), [`std-dl-optimizers-schedules-library.md`](std-dl-optimizers-schedules-library.md).
+

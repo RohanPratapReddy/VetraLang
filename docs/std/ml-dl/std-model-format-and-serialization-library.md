@@ -194,3 +194,93 @@ $export: {
 }
 ```
 
+
+---
+
+# 5. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 5.1 Cross-Language Parity Map (what each ecosystem offers → Vetra `$std::model`)
+
+| Capability | C / C++ | Python | Rust | Java | Vetra `$std::model` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Raw tensor blob + header | `fwrite` / `std::ofstream` + hand-rolled struct | `numpy.save`, `safetensors.torch.save_file` | `safetensors` crate, `memmap2` | `java.nio.MappedByteBuffer` | `save_vts` / `mmap_vts` (64-byte header, 4 KiB-aligned payload) |
+| Full model pickle | n/a (cereal / Boost.Serialization) | `pickle`, `torch.save`, `joblib.dump` | `serde` + `bincode` | `java.io.ObjectOutputStream` | `save_vtm` / `save_vml` — **no opcode execution on load** (`ERR_MDL_007`) |
+| Streaming checksum | `crc32c` intrinsics, OpenSSL `SHA256_*` | `hashlib`, `zlib.crc32` | `crc32c`, `sha2` crates | `java.util.zip.CRC32C`, `MessageDigest` | header `CRC32C` + payload `SHA-256` + optional `SECDED` (`verify_model_integrity`) |
+| Authenticated encryption | libsodium / OpenSSL EVP | `cryptography.hazmat` | `aes-gcm`, `chacha20poly1305` | `javax.crypto.Cipher` (`AES/GCM`) | header `flags[3:2]` AEAD selector; `ERR_MDL_006` on tag mismatch |
+| Sharded checkpoints | manual | `model-0000x-of-N.safetensors` + index json | manual | manual | `ModelShardWriter` / `ModelShardReader` + `model.vts.index.vjson` |
+| Foreign-format import | none | `onnx.load`, `torch.load`, `joblib.load` | `tract-onnx`, `tch` | `onnxruntime-java` | `from_safetensors`, `from_pt`, `from_joblib`, `from_onnx` (sandboxed, see 5.4) |
+
+## 5.2 Per-Function Contract Matrix
+
+| Function | Complexity | Ownership / Memory | Thread-safety | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `save_vts(params, path, shard_max_gb)` | `O(total_bytes)`, one sequential pass, page-aligned writes | Borrows tensors (`&`); never copies slabs above `$tier2_dram` staging window | Safe concurrently on **distinct** paths; same path ⇒ serialized by an advisory file lock | `ERR_MDL_021`, `ERR_MDL_002` |
+| `mmap_vts(path, vmem_tier)` | `O(tensor_count)` header parse; payload faulted lazily | Returns a read-only view that **owns the mapping**; dropping the view unmaps | Shared immutable view: any number of readers | `ERR_MDL_001`, `ERR_MDL_004`, `ERR_MDL_021` |
+| `save_vtm` / `load_vtm` | `O(total_bytes)` | `load_vtm` returns owned module; `$param` slabs may alias an mmap if `zero_copy: true` | Not thread-safe on the same module being trained; snapshot via `$ckpt` first | `ERR_MDL_001`, `ERR_MDL_006` |
+| `save_vml` / `load_vml[T]` | `O(nodes + coefficients)` | Owned result; type tag `T` verified against `estimator_registry_id` | Safe on distinct artifacts | `ERR_MDL_007`, `ERR_MDL_002` |
+| `export_vtg` / `load_vtg` | `O(graph + weights)` | Kernel cache section is optional and ISA-filtered | Safe | `ERR_MDL_001`, `ERR_MDL_002` |
+| `save_vckpt` / `load_vckpt` | `O(live_pages)` after pre-trim | Key material is wrapped in `Zeroizing`; plaintext pages zeroed after seal | Single writer per `task_namespace_id` | `ERR_MDL_006`, `ERR_MDL_002` |
+| `save_vtd` / `apply_vtd` | `O(rank·(m+n))` per target layer | `apply_vtd` mutates the base in place only after hash verification | Not safe concurrently with inference on the same base | `ERR_MDL_009` |
+| `save_pipeline` / `load_pipeline` / `mmap_pipeline` | `O(stages + static captures)` | Static captures are owned by the restored `$ppl` | Restored pipeline is a fresh RCU epoch | `ERR_MDL_012` |
+| `save_graph` / `mmap_graph` / `save_tree` / `load_tree` | `O(V+E)`; mmap `O(1)` | mmap view is read-only | Shared immutable | `ERR_MDL_018` |
+| `save_stmac` / `load_stmac[T]` | `O(states + live payload)` | Owned FSM; history ring optional | Not safe while FSM is stepping | `ERR_MDL_015` |
+| `transfer_artifact(src, uri)` | `O(bytes)` streaming, resumable by offset | Does not load the artifact into memory | One transfer per `(src, uri)` pair | `ERR_MDL_024` |
+| `verify_model_integrity(path)` | `O(bytes)` hashing | Read-only | Safe | `ERR_MDL_002`, `ERR_MDL_006` |
+
+## 5.3 Edge Cases & Normative Behavior
+
+1. **Empty containers**: `save_vts` of zero tensors is legal; `tensor_count = 0`, `payload_len = 0`, and `payload_offset` is still 4 KiB aligned (points at end-of-file rounded up). `mmap_vts` of such a file returns an empty view, never an error.
+2. **Zero-length tensors** (`shape` contains `0`) occupy `data_nbytes = 0`, keep their `VtsTensorEntry`, and are skipped by the slab CRC.
+3. **`ndim > 8`** is rejected at save time (`shape[8]` is fixed-stride); the caller must reshape or flatten first.
+4. **Duplicate tensor names** in one `.vts` shard fail at save time with `ERR_MDL_021`; across shards the index file is authoritative and must also be unique.
+5. **Endianness**: every multi-byte field is little-endian. On big-endian hosts `mmap_vts` returns a *byte-swapped copy* rather than a zero-copy view and sets the view's `is_zero_copy` to `false`.
+6. **Truncated file**: any read whose `payload_offset + payload_len` exceeds file length yields `ERR_MDL_001` (header) or `ERR_MDL_002` (payload), never a partial load.
+7. **Unknown `format_ver`**: a higher *major* is rejected; a higher *minor* is accepted and unknown trailing metadata keys in `custom_kv` are preserved verbatim on re-save (forward-compatible round trip).
+8. **Atomic publish**: writers emit `<path>.tmp`, `fsync`, then rename; a crash never leaves a half-written file at the final name.
+9. **Decompression bombs**: `load_*` bounds decompressed size by `header.payload_len × max_expansion_ratio` (default `64`); exceeding it fails with `ERR_MDL_002`.
+10. **Encrypted artifacts and `mmap`**: `mmap_*` of an AEAD artifact is refused for zero-copy; the loader decrypts into `$vmem` pages and returns an owned view.
+
+## 5.4 Foreign-Format Import Safety
+
+`from_pt` and `from_joblib` never run a pickle VM. They parse the container, accept only the closed set of tensor/array reconstruction opcodes defined by the bridge allow-list, and reject everything else with `ERR_MDL_007`. `from_onnx` validates the graph, converts supported operators into `.vtg` VIR, and fails on custom-domain operators unless the caller supplies an explicit `OperatorRegistry`.
+
+## 5.5 Worked Example — Verify, Shard, Apply Adapter, Round-Trip
+
+```vetra
+$import: { $std::model; $std::dl; }
+
+$fn: publish_and_restore() -> Result[void, MdlError] {
+    $var: $arr[$param] weights <- build_model().named_parameters();
+
+    # 1. Write a sharded .vts, then verify every shard before publishing.
+    $std::model::save_vts(weights, "out/base.vts", shard_max_gb: 2.0)?;
+    $std::model::verify_model_integrity("out/base.vts")?;
+
+    # 2. Apply a LoRA delta; ERR_MDL_009 is raised if the base hash differs.
+    $std::model::apply_vtd("out/base.vts", "out/support_bot.vtd")?;
+
+    # 3. Read back through a zero-copy view and compare logical shapes.
+    $var: view <- $std::model::mmap_vts("out/base.vts", vmem_tier: $vmem.$tier2_dram)?;
+    assert_eq(view.tensor_count(), weights.len());
+    ret Ok(());
+}
+
+$test: "model_format_roundtrip_detects_bitflip" {
+    $var: $arr[u8] bytes <- read_all("out/base.vts")?;
+    bytes[bytes.len() - 1u] <- bytes[bytes.len() - 1u] ^ 0x01u8;      # flip one payload bit
+    write_all("out/corrupt.vts", bytes)?;
+    $match: $std::model::verify_model_integrity("out/corrupt.vts") {
+        Err(e) => assert_eq(e.code, "ERR_MDL_002"),
+        Ok(_)  => $fail("bit flip was not detected"),
+    }
+}
+```
+
+## 5.6 Test & Benchmark Guidance
+
+- **Golden files**: keep one minimal artifact per format under `tests/golden/` and assert byte-identical output from `save_*` (writers are deterministic: sorted tensor names, zeroed padding, no timestamps unless `embed_time: true`).
+- **Fuzzing**: mutate each header byte and each metadata length; the only permitted outcomes are `ERR_MDL_001`, `ERR_MDL_002`, or `ERR_MDL_004`—never a crash or an out-of-bounds read.
+- **Benchmarks**: report `GB/s` for `save_vts`, `mmap_vts` first-touch latency, and `verify_model_integrity` throughput on cold and warm page cache; compare Zstd levels against `LZ4` at equal payload.
+- **Cross-links**: [`std-quantization-compression-library.md`](std-quantization-compression-library.md) (packed slabs), [`std-dl-library.md`](std-dl-library.md) (`$param`/`$pbuf`/`$preg`), [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md) (`.vpl`).
+
+> **Convention (`GAP-ML-03`)**: `$test` assertion helpers (`assert_eq`, `assert_ne`, `assert_true`, `assert_false`, `$fail`) and `$match` test-arm semantics are normatively specified in [`testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md).

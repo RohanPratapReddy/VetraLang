@@ -195,3 +195,77 @@ $export: {
     execute_fri_stark_prover_pipeline
 };
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::zk`, `mpc`, `fhe`)
+
+## 1. Error Taxonomy (`ZkMpcFheError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ZkMpcFheError : u16 {
+    InvalidProof           = 0,   # Schnorr/Bulletproof/KZG/Groth16/Plonk/STARK verification failed
+    InvalidBitWidth        = 1,   # Bulletproof n_bits not in {8, 16, 32, 64}
+    SrsLoadFailed          = 2,   # KZG/Plonk SRS file missing, corrupt, or degree too small
+    FieldElementOverflow   = 3,   # Public input >= scalar field modulus r
+    NoiseBudgetExhausted   = 4,   # BFV/CKKS multiplicative depth exceeded before bootstrap_refresh
+    InvalidPolyParams      = 5,   # poly_mod_degree_n not power of two in [1024..65536]
+    MpcProtocolAbort       = 6,   # Party equivocation, missing commitment, or blame check triggered
+    NetlistParseError      = 7    # YaoGarbledCircuit netlist_ir syntax or cycle error
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `FiatShamirTranscript` | Owns 200-byte Strobe/Keccak sponge | `&mut self` | O(len) | Deterministic; cloneable for forkable transcripts |
+| `BulletproofRangeProof` | Owns compressed curve points & IPA scalars | `Send + Sync` | Prove O(n log n); Verify O(n) via single MSM | Proof size ~672 B for 64-bit range |
+| `KzgCommitment` / `PlonkCircuitBuilder` | SRS cached in `$tier1_vram` or `$tier2_dram` | `verify*` is `&self` (`Send + Sync`) | KZG open O(d) MSM; verify O(1) (2 pairings) | Batch-verifies multiple openings |
+| `FriStarkProver` | Uses `$tier1_vram` for LDE & Merkle layers | `prove_air_trace` parallelizes across `$routine` / GPU | O(T · B log(T · B)) | Post-quantum, transparent (no SRS) |
+| `Groth16Verifier` | Holds prepared `vk` (`alpha, beta, gamma, delta`) | `Send + Sync`; `&self` | O(|pub_inputs| + 3 pairings) | Constant proof size (192 B on BN254) |
+| `BfvContext` / `CkksContext` | Owns NTT plans + relinearization/Galois keys | `&self` for `eval_add`/`eval_mul_relinearize` | O(N log N) per homomorphic op | `bootstrap_refresh` resets noise budget |
+| `TfheBoolGate` | Stateless over `server_key` (bootstrapping key) | `Send + Sync` | ~10–25 ms per programmable-bootstrap gate | Exact arbitrary-depth boolean circuits |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `BulletproofRangeProof::prove_u64` with `n_bits` not in `{8, 16, 32, 64}` | Returns `Err(InvalidBitWidth)` |
+| `Groth16Verifier::verify` with `public_input >= r` | Rejected as `Err(InvalidSignature)` / `FieldElementOverflow` (prevents modular aliasing) |
+| `CkksContext::eval_mul_relinearize` past depth budget | Emits `$warn` and degrades precision unless `bootstrap_refresh` is called; `BfvContext` returns `Err(NoiseBudgetExhausted)` |
+| `PaillierCipher::keygen` with `modulus_bits < 2048` | Rejected unless `$unsafe_legacy` is enabled |
+| `MpcThresholdSigner` with `threshold > total_parties` or `threshold == 0` | `new()` returns `Err(InvalidKey)` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::crypto::zk`, `mpc`, `fhe`) | C / C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Transcript / Bulletproofs | `FiatShamirTranscript`, `BulletproofRangeProof` | `secp256k1-zkp` | `zksk` | `merlin`, `bulletproofs` | JNI wrappers |
+| Groth16 / Plonk / KZG | `Groth16Verifier`, `PlonkCircuitBuilder`, `KzgCommitment` | `libsnark` / `gnark` (CGO) | `py_ecc` | `arkworks` (`ark-groth16`, `ark-poly-commit`) | `hermez` / JNI |
+| STARK / FRI | `FriStarkProver` | `winterfell` (FFI) | `starkware` | `winterfell` / `plonky3` | N/A |
+| BFV / CKKS / TFHE | `BfvContext`, `CkksContext`, `TfheBoolGate` | `Microsoft SEAL` / `OpenFHE` | `TenSEAL` / `Concrete` | `tfhe` / `fhe.rs` | `SEAL-Java` |
+
+## 5. Platform Notes & Test / Benchmark Guidance
+
+- **GPU / SIMD Acceleration**: `FriStarkProver`, `KzgCommitment`, and `CkksContext` automatically offload large NTTs and MSMs to `$tier1_vram` (`$@Hod: "vmem_tier"($tier1_vram)`) when a GPU/NPU `$pu` is present, falling back to AVX-512 IFMA / NEON on CPU.
+
+```vetra
+$test: "groth16_and_bfv_roundtrip_smoke" {
+    $var: BfvContext bfv <- BfvContext::new(4096u, 65537u64)?;
+    $var: $buf[u8] ct_a <- bfv.encrypt_i64([10i64, 20i64]);
+    $var: $buf[u8] ct_b <- bfv.encrypt_i64([32i64, 22i64]);
+    $var: $buf[u8] ct_sum <- bfv.add_ct(&ct_a, &ct_b);
+    $var: $list[i64] out <- bfv.decrypt_i64(&ct_sum);
+    assert_eq(out[0], 42i64);
+    assert_eq(out[1], 42i64);
+}
+
+$bench: "bulletproof_64bit_prove_and_verify" {
+    $var: $buf[u8, 32] blind <- [0x33u8; 32];
+    $var: (PedersenCommitment com, BulletproofRangeProof p) <-- BulletproofRangeProof::prove_u64(12345u64, &blind, 64u8)?;
+    assert_true(p.verify(&com, 64u8));
+}
+```

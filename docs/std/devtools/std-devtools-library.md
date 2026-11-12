@@ -379,3 +379,77 @@ $class: "SarifReportAggregator" {
     $fn:"merge_runs"(&$list<$list<Diagnostic>> tool_runs) -> string;
 }
 ```
+
+---
+
+# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::core`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DevtoolsError {
+    ErrWatchRootMissing(string),    # Root directory does not exist or permission denied
+    ErrWatchLimitExceeded,          # Linux inotify max_user_watches exhausted
+    ErrTelemetryRingFull,           # TelemetryStream non-blocking publish dropped frame
+    ErrTelemetryEndpointClosed,     # Remote unix/ws TelemetryStream disconnected
+    ErrBuildGraphCycle(string),     # Cyclic dependency detected in WorkbenchBuildGraph
+    ErrBuildStepFailed(u32),        # N tasks failed during execute_topological_parallel
+    ErrSarifSerializeFailed
+}
+
+$fn:"devtools_error_message"(DevtoolsError err) -> string;
+```
+
+**Edge cases**:
+- `FileWatcher.poll_batch` coalesces rapid editor save-rename-truncate bursts within `debounce_ms` so downstream rebuilds trigger once per logical save.
+- `TelemetryStream.publish` never blocks real-time producers (`FirmwareRtt`, `DriverMmioTrace`); when the shared-memory ring is full, it drops the oldest/newest frame according to ring policy and increments a dropped-frame counter.
+- `Diagnostic.render_ansi` degrades gracefully when `color_enabled == false` (or `NO_COLOR` is set) using ASCII box-drawing (`|`, `^`, `-`) instead of ANSI escape sequences.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `FileWatcher` | yes | no | Owns OS `inotify`/`kqueue`/`ReadDirectoryChangesW` handle | `O(E)` per `poll_batch` (`E` events) |
+| `Diagnostic` / `SourceSpan` | yes | yes (value data) | Owns spans & fix strings | `O(S)` render (`S` spans) |
+| `TelemetryStream` | yes | yes (lock-free SPSC/MPMC ring) | Owns ring mapping or socket | `O(1)` publish/subscribe |
+| `WorkbenchBuildGraph` | yes | yes (atomic DAG scheduler) | Owns task DAG & BLAKE3 cache | `O(V + E)` topological exec |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Cross-OS FileWatcher | `libuv` (`uv_fs_event`) | `watchdog` | `notify` crate | `java.nio.file.WatchService` | `FileWatcher` |
+| Annotated Diagnostics | Clang `DiagnosticsEngine` | `rich.traceback` | `miette` / `ariadne` | `javac` Diagnostic | `Diagnostic`, `SourceSpan` |
+| SARIF v2.1.0 / LSP | custom | `sarif-om` | `serde-sarif` | `sarif4j` | `to_sarif_json`, `LspDiagnosticBridge` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **OS Watchers**: Linux uses `inotify` (watch recursive subtrees; watch out for `/proc/sys/fs/inotify/max_user_watches`); macOS uses `FSEvents` (kernel-coalesced per directory); Windows uses `ReadDirectoryChangesW` with `FILE_NOTIFY_CHANGE_*` overlap buffers.
+- **Content-Addressed Caching**: `WorkbenchBuildGraph` hashes inputs with BLAKE3 (`~3–6 GiB/s` SIMD) to skip unchanged build/lint/audit stages.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Test `FileWatcher` debounce coalescing by writing 10 rapid modifications within `< debounce_ms` and asserting `poll_batch` emits a single `Modified` event.
+- Validate `Diagnostic.to_sarif_json()` against the OASIS SARIF v2.1.0 schema in CI.
+- Benchmark `TelemetryStream` throughput (frames/s) at 64-byte and 4 KiB payloads over `mem://ring0` vs. `unix://` sockets.
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { DevtoolsError };
+    $fn: { devtools_error_message }
+}
+```

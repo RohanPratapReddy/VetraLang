@@ -244,3 +244,53 @@ $stmac: $X86BootstrapFSM {
 }
 ```
 
+---
+
+# 6. REFERENCE SUPPLEMENT: x86-64 ABI CONTRACTS, CPUID GATING, EDGE CASES & VERIFICATION
+
+## 1. x86-64 ABI, Alignment & Memory-Ordering Contract
+
+| Property | Specification |
+| :--- | :--- |
+| System V AMD64 ABI | `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9` int args; `XMM0..7` float args; `RAX`/`RDX` return; `RBX, RBP, R12..R15` callee-saved |
+| Windows x64 ABI | `RCX`, `RDX`, `R8`, `R9` int args + 32-byte shadow space; `XMM6..15` callee-saved |
+| Stack alignment | `RSP` MUST be 16-byte aligned immediately before `CALL` (`RSP % 16 == 8` on callee entry) |
+| Atomic / Ring-0 CAS | `LOCK CMPXCHG16B` requires 16-byte aligned descriptor (`RDX:RAX` expected, `RCX:RBX` desired) |
+| Feature probing | `CPUID` leaf `0x07` (`AVX-512F`, `AMX-BF16`, `AMX-TILE`) + `XGETBV(0)` OS XSAVE mask check |
+
+## 2. Edge Cases & Failure Modes
+
+1. **Missing `OSXSAVE` for AVX-512 / AMX**: Checking `CPUID` alone without `XGETBV(0)` (`ZMM`/`TILE` XCR0 bits) causes `#UD` on VMs/OSes that disable XSAVE; `vetrac` emits both checks.
+2. **AMX `TILERELEASE` omission**: Exiting a function without `tilerelease` leaves `TMM` state dirty, penalizing subsequent `XSAVE` context switches; compiler inserts `tilerelease` on every exit/unwind path.
+3. **Unaligned `CMPXCHG16B`**: Passing a non-16-byte aligned pointer triggers `#GP(0)`; Ring-0 `__pipeline__` descriptors enforce `align(64)` at compile time.
+4. **AVX-512 frequency throttling**: On older Intel cores, heavy `ZMM` usage may downclock; `--mcpu` tuning selects `YMM` (256-bit) when throughput-per-watt favors AVX2.
+
+## 3. Pure-Vetra CPUID Feature Gate Example
+
+```vetra
+$fn:"select_x86_matmul_isa"(bool has_amx_bf16, bool has_avx512, bool has_avx2) -> str {
+    if (has_amx_bf16) { ret "amx_tdpbf16ps"; }
+    if (has_avx512)   { ret "avx512_vnni"; }
+    if (has_avx2)     { ret "avx2_fma"; }
+    ret "sse2_baseline";
+}
+```
+
+## 4. Performance, Platform & Test Guidance
+
+- **Performance notes**: Use `VMOVDQU64`/`MOVNTDQ` for 64-byte Ring-0 `__pipeline__` transfers; keep hot `__stackpointer__` loops free of `MFENCE` where TSO store-load order suffices.
+- **Test & verification**: Verify Stage-0 `stage0_x86_64.asm` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on Linux ELF64 and Windows PE32+, and test AMX/AVX-512 under Intel SDE (`sde64`).
+
+## 4.1 Hyper-Async vs. Minimal x86-64 Synchronous Gates
+
+Only required, necessary, and important Vetra-internal and x86-64 backend-necessary primitives execute synchronously; everything else executes asynchronously via `$intr`, `$intr_cycle`, `$async`, and `$handle[T]`:
+
+| Execution Mode | x86-64 Operations |
+| :--- | :--- |
+| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | Top-half ISR vector ack (`<50ns`), `SYSCALL` / `SYSENTER` trap entry, `LOCK CMPXCHG16B` Ring-0 `__pipeline__` slot commit, `INVLPG` / TLB shootdown commit, `MFENCE` MMIO barrier, `DR0–DR7` breakpoint arm, and catastrophic `$boot_hot_ckpt_zone` (`E8314`) flush |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Bottom-half `$intr` deferral, PB-FCFE worker dequeue, AVX-512/AMX batch dispatch, `$vmem` DMA tier migrations, `$spec_predict` tile pre-arming, and all userland/stdlib I/O |
+
+## 5. Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+
+

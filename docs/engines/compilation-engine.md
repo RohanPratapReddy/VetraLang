@@ -718,7 +718,7 @@ $stmac: ($name <- "compiler_dual_delta_fsm"; $model <- "finite-state-machines") 
 
 # 12. ASYNCHRONOUS COMPILER PIPELINE, LOOKAHEAD INSTRUCTION EMISSION & RING-0 `__pipeline__` LOWERING
 
-The Vetra Compilation Engine operates as a completely non-blocking, multi-stage asynchronous pipeline that compiles source modules into hardware-optimized VIR SSA nodes and native binaries ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Compilation Engine operates as a **Hyper-Async multi-stage compilation pipeline with Minimal Internal/Backend Synchronous Gates** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important compiler-internal and backend-necessary tasks—module-DAG cycle detection, global symbol-table lock commits, and final ELF/PE/Mach-O link-edit emission—execute synchronously so dependency order and binary integrity never break. **Everything else**—lexing, parsing, per-module type/borrow checking, VIR/MIR optimization passes, and incremental cache writes—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 1. Asynchronous Multi-Stage Compilation
 - **Non-Blocking AST-to-VIR Pipeline**: Lexing, parsing, semantic type-checking, optimization, and machine-code emission execute concurrently across elastic compiler worker pools.
@@ -800,3 +800,149 @@ $stmac: AsyncCompilerPipelineFSM {
     $transition: ($state_acomp_trampoline_emitting -> $state_acomp_completed) on "binary_emitted"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Compiler Stage | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Module dependency DAG cycle check | **Sync Gate (Vetra-Internal)** | Tarjan SCC topological barrier | Rejects cyclic `$import` graphs before parallel worker dispatch |
+| Global symbol-table & relocation lock commit | **Sync Gate (Backend-Necessary)** | Atomic epoch table commit | Prevents duplicate or torn symbol definitions across concurrent modules |
+| Final native ELF/PE/Mach-O link-edit emit | **Sync Gate (Backend-Necessary)** | Deterministic linker barrier | Guarantees bit-exact reproducible binary layout and checksums |
+| Lexing, parsing & per-module type/borrow check | **Async Call (`$async`, `$handle[T]`)** | Dual-worker / `$pl` pool | Compiles independent modules in parallel without blocking driver |
+| VIR/MIR lowering, auto-vectorization & `$spec_predict` | **Async Call & Interrupt** | `$async` + `$intr_cycle` | Runs optimization passes and notifies dependent stages on completion |
+| Incremental `.cache/` artifact & debug-info writes | **Async Background** | `$async` + DMA/NVMe IRQ | Flushes object caches asynchronously without stalling codegen |
+
+### Pure-Vetra Sync-Gate + Async-Compiler Pipeline Example
+
+```vetra
+$fn:"compile_module_graph_hyper_async"($ref ModuleGraph dag) -> Result[$handle[BinaryArtifact], CompileError] {
+    // 1. Minimal Internal Sync Gate: verify acyclic module DAG before parallel dispatch
+    __comp_verify_dag_acyclic_sync__(&dag)?;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_build" <- $async $fn:"async_parallel_compile"($ref ModuleGraph g) -> Result[BinaryArtifact, CompileError] {
+        Vec[$handle[ObjectUnit]] units <- __comp_dispatch_modules_async__(g);
+        Vec[ObjectUnit] linked <- $intr_cycle.await_all(units)?;
+        // 3. Minimal Backend-Necessary Sync Gate: deterministic final link-edit emit
+        ret Ok(__comp_link_emit_sync__(&linked)?);
+    }(dag);
+
+    ret Ok("h_build");
+}
+```
+
+### Failure & Stability Invariants
+- **No Cyclic Deadlocks**: `__comp_verify_dag_acyclic_sync__` runs synchronously before any `$async` module worker is spawned.
+- **Reproducible Emission**: Final link-edit runs behind a deterministic synchronous barrier so parallel worker scheduling order never alters output binary hashes.
+
+
+---
+
+# 15. REFERENCE SUPPLEMENT: DRIVER API, DIAGNOSTICS, REPRODUCIBILITY & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Feature Parity Matrix
+
+| Capability | C (gcc/clang) | C++ | Python | Rust (`rustc`) | Java (`javac`) | Vetra (`vetrac`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Optimization levels | `-O0..-O3,-Os,-Ofast` | same | none (`compile(..., optimize=0/1/2)`) | `-C opt-level=0..3,s,z` | none (JIT decides) | `-O0 -O1 -O2 -O3 -Os`; Phase-0 override `__comp_opt__` |
+| Link-time optimization | `-flto` | `-flto` | n/a | `-C lto=thin/fat` | n/a | `--lto=thin` / `--lto=fat` (whole-program SSA merge) |
+| Profile-guided opt. | `-fprofile-generate/use` | same | n/a | `-C profile-generate/use` | JIT profile | `--pgo-gen` / `--pgo-use=<file>` |
+| Sanitizers | `-fsanitize=*` | same | n/a | `-Zsanitizer` | n/a | `$asan`, `$msan`, `$ubsan` (see [`debug-engine.md`](debug-engine.md)) |
+| Conditional compilation | `#if` | `#if`, `constexpr if` | `sys.platform` checks | `#[cfg]` | n/a | `$directive` build profiles (see [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md)) |
+| Incremental build | make/ninja | same | `.pyc` | incremental dir | class files | content-addressed `.vtramk` cache (`__mk_hash__`) |
+| Cross-compile | `--target`, sysroot | same | n/a | `--target` | n/a | `--target=<triple>` (Section 10) |
+| Debug info | `-g` DWARF | same | tracebacks | `-C debuginfo` | `-g` | `-g` DWARF/DAP (`__dbg_dwarf__`) |
+| Machine-readable diagnostics | `-fdiagnostics-format=json` | same | `ast`/`warnings` | `--error-format=json` | `-Xdiags` | `--diag-format=json` |
+| Reproducible output | `-ffile-prefix-map` | same | `PYTHONHASHSEED` | `--remap-path-prefix` | `-Xlint`/reproducible jars | `--remap-path-prefix`, deterministic pass order, SHA-256 bit identity (bootstrap Stage 2 == Stage 3) |
+
+## 2. Driver Contract (Reference)
+
+| Property | Specification |
+| :--- | :--- |
+| Entry | `vetrac <subcommand> <inputs> [flags]`; subcommands: `build`, `emit-ir`, `emit-asm`, `check`, `bootstrap` |
+| Exit status | `0` success; `1` diagnostics with at least one `error`; `2` driver/usage error; `70` internal compiler error (ICE) |
+| Complexity | Lex/parse `O(n)` in source bytes; type inference `O(n * α(n))` with union-find; SSA construction `O(n)` (dominance-frontier based); register allocation `O(n log n)` (linear-scan) |
+| Thread-safety | Front-end is data-parallel per translation unit; the shared symbol table is append-only and published via epoch swap; mid-end passes run per-function in parallel, module-level passes are serialized |
+| Memory ownership | Each pass owns its output arena; the arena is released to `$vmem` in bulk when the next pass commits (no per-node frees) |
+| Determinism | Given identical inputs, flags and `__comp_passes__`, the emitted object bytes MUST be identical on every host (no timestamps, no absolute paths, no hash-map iteration order dependence) |
+
+## 3. Edge Cases & Required Behavior
+
+1. **Empty translation unit**: compiles to an object with an empty `.text`; no `$main` is an error only for `build` of an executable.
+2. **Self-import cycle**: fatal diagnostic that prints the full import cycle; compilation of dependent units halts.
+3. **Integer literal wider than target register**: promoted through arbitrary-width inference (Section 2.4); lowering to a narrower target emits multi-limb sequences, never silent truncation.
+4. **Dead code after `ret`**: removed in the mid-end, but still type-checked and borrow-checked so errors are never hidden by DCE.
+5. **ICE handling**: on internal failure the driver writes a reproducer bundle (sources, flags, pass bitvector) and exits `70`; it MUST NOT emit a partial object file.
+6. **Phase-0 dunder misuse** (`__comp_opt__` inside `$fn`): rejected with `E0801` before any lowering.
+7. **Mixed-ISA features**: requesting AVX-512 lowering on a target without the feature bit falls back to the widest supported width and emits a `warning`, never an illegal instruction.
+
+## 4. Diagnostic Catalog (Driver-Level)
+
+| Condition | Severity | Required content |
+| :--- | :-: | :--- |
+| Unknown flag | error | flag text + nearest valid flag suggestion |
+| Unsupported `--target` triple | error | list of supported triples |
+| Phase-0 length/registry violation | error | `E_DUNDER_LENGTH_EXCEEDED` / `E_UNREGISTERED_DUNDER` |
+| Pass pipeline conflict | error | both pass names, bitvector index |
+| Reproducibility violation detected in CI (`--verify-repro`) | error | first differing section + byte offset |
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+
+## 5. Worked Example: Bootstrap Reproducibility Gate (Pure Vetra)
+
+```vetra
+$struct: $state_repro_build {
+    $id: 0;
+    $name: "REPRO_BUILD";
+    $stage: uint8;
+}
+
+$struct: $state_repro_compare {
+    $id: 1;
+    $name: "REPRO_COMPARE";
+    $digest_a: uint256;
+    $digest_b: uint256;
+}
+
+$struct: $state_repro_ok {
+    $id: 2;
+    $name: "REPRO_OK";
+}
+
+$struct: $state_repro_mismatch {
+    $id: 3;
+    $name: "REPRO_MISMATCH";
+    $first_diff_offset: uint64;
+}
+
+$stmac: ($name <- "repro_gate_fsm"; $model <- "finite-state-machines"){
+    $current_state: &$state_repro_build;
+
+    $transition: ($from <- &$state_repro_build, $to <- &$state_repro_compare, $guard <- (stage3_done == true)){
+        $current_state <- &$state_repro_compare;
+    }
+    $transition: ($from <- &$state_repro_compare, $to <- &$state_repro_ok, $guard <- (digests_equal == true)){
+        $current_state <- &$state_repro_ok;
+    }
+    $transition: ($from <- &$state_repro_compare, $to <- &$state_repro_mismatch, $guard <- (digests_equal == false)){
+        $current_state <- &$state_repro_mismatch;
+    }
+}
+
+$test: "stage2_equals_stage3_bit_identity" {
+    uint256 d2 = sha256_file("build/stage2/vetrac");
+    uint256 d3 = sha256_file("build/stage3/vetrac");
+    assert_exact(d2 == d3);
+}
+```
+
+## 6. Performance, Platform & Benchmark Guidance
+
+- **Throughput targets** (guidance, not guarantees): front-end >= 1 M lines/s/core; SSA construction and `-O2` mid-end >= 200 k lines/s/core on a 3 GHz x86-64 core.
+- **Platform notes**: AArch64 hosts use `CNTVCT_EL0` for pass timing, x86-64 uses `RDTSC` with invariant-TSC check; Windows/macOS/Linux differ only in the linker driver and object format (PE/COFF, Mach-O, ELF).
+- **Benchmark**: use `$bench` (see [`testing-and-benchmarking.md`](testing-and-benchmarking.md)) with `$measure: ["ipc","stall_cycles"]` around `vetrac build` of the self-hosting corpus; record per-pass time to detect superlinear passes.
+- **Test guidance**: golden-file tests for every diagnostic (`--diag-format=json`), differential tests of Stage 1 vs Stage 2 output, and fuzzing of the lexer with `$fuzz`.
+
+## 7. Cross-Links
+[`interpreter-engine.md`](interpreter-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) · [`../vetra/vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md)

@@ -299,3 +299,109 @@ $fn: map_guest_vram_and_sriov() -> $bool {
     $return iommu.assign_pci_device(0x0100, 1, ept.ept_root_physical);
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: VirtMemoryError {
+    UnalignedAddress($u64),
+    GuestPhysicalOutOfRange($u64),
+    PageAlreadyMapped($u64),
+    PageNotMapped($u64),
+    IommuGroupBusy($u64),
+    InvalidPciBdf($u64),
+    HugepagePoolExhausted($u64),
+    BalloonTargetInvalid($u64),
+    InvalidDirtyBitmapRange($u64),
+    TlbShootdownTimeout($u64),
+}
+````
+
+### Key Edge Cases
+- **Alignment Enforcement**: 4 KiB pages require 12-bit zero low bits, 2 MiB large pages require 21-bit zero low bits (`address & 0x1FFFFF == 0`), and 1 GiB hugepages require 30-bit alignment (`address & 0x3FFFFFFF == 0`); unaligned `gpa` or `hpa` values fail with `VirtMemoryError::UnalignedAddress`.
+- **EPT / NPT Split & Coalesce**: Unmapping or changing permissions on a 4 KiB sub-region inside a 2 MiB EPT leaf requires splitting the 2 MiB page into 512 4 KiB PTEs before invalidation (`INVEPT` single-context or all-context), preventing stale TLB entries across vCPUs.
+- **IOMMU Group Isolation**: Assigning a PCIe device via VFIO/IOMMU binds the entire IOMMU group; attempting to assign one function in a multi-function group without ACS isolation returns `VirtMemoryError::IommuGroupBusy`.
+- **Dirty Page Tracking & Ballooning**: Balloon inflation must never reclaim pinned DMA/SR-IOV guest pages; dirty-bit harvesting (`PML` / EPT A/D bits) clears dirty bits atomically before returning the bitmap to live-migration callers.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Component | Thread-Safety | Ownership / Lifetime | Time Complexity |
+| :--- | :--- | :--- | :--- |
+| `ExtendedPageTable` | External lock (`Mutex`) for concurrent map/unmap; lock-free hardware walk | Owns EPT/NPT page-table hierarchy; frees intermediate tables on drop | $O(1)$ (4-level walk, max 4 steps) |
+| `IommuDeviceManager` | Synchronized per-IOMMU-domain spinlock | Holds VFIO container/group handles; detaches devices on drop | $O(1)$ per device bind / DMA map |
+| `MemoryBalloonController` | Atomic target-page counter; serialized inflate/deflate queue | Borrows guest GPA allocator; releases host pages on deflate | $O(k)$ for $k$ reclaimed 4 KiB pages |
+| `DirtyBitmapTracker` | Lock-free atomic bit-test-and-clear per 64-page word | Owns host dirty bitmap buffer | $O(N / 64)$ for $N$ tracked pages |
+
+---
+
+## 9. Equivalent Features in Other Languages
+
+| Concept | Vetra (`lib::virt::memory`) | C / Linux KVM | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Second-stage paging | `ExtendedPageTable` | `KVM_SET_USER_MEMORY_REGION` | `libkvm` / QEMU `MemoryRegion` | `ctypes` + `ioctl` | `kvm_ioctls::VmFd::set_user_memory_region` | JNI over `libkvm` |
+| PCIe DMA passthrough | `IommuDeviceManager` | `VFIO_IOMMU_MAP_DMA` | `vfio-cpp` wrappers | `pyvfio` / `ioctl` | `vfio-ioctls` | Project Panama FFM |
+| Guest ballooning | `MemoryBalloonController` | `virtio_balloon` kernel driver | QEMU `VirtIOBalloon` | `libvirt.setMemory` | `virtio-balloon` (`rust-vmm`) | `libvirt-java` |
+| Dirty-page logging | `KVM_GET_DIRTY_LOG` equivalent | `KVM_GET_DIRTY_LOG` / PML | QEMU `MemoryListener` | `libvirt` migration stats | `kvm_ioctls::get_dirty_log` | N/A (external VMM) |
+
+---
+
+## 10. Performance & Platform Notes
+- **2 MiB / 1 GiB Hugepages**: Mapping guest RAM with 2 MiB EPT pages cuts 4-level EPT walk depth from 4 memory references to 3 and dramatically reduces EPT TLB misses; 1 GiB pages cut walks to 2 levels on x86_64 (`PDPE.PS=1`) and ARM64 (`VTCR_EL2` 4 KiB granule).
+- **Hardware A/D & PML**: On Intel Haswell+ with Page Modification Logging (PML), dirty GPAs are appended to a 4 KiB hardware buffer without VM exits until buffer full, cutting live-migration tracking overhead by >10x vs write-protecting guest pages.
+- **NUMA & Cache Coherency**: IOMMU page-table walks on non-coherent ARM SMMUv3 implementations require explicit cache clean (`DC CVAC`) after modifying `STE`/`CD` or IOVA PTEs; x86 VT-d with `ECAP.C=1` is hardware-coherent.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+````vetra
+$@test
+$fn: test_ept_alignment_and_2m_mapping() -> $bool {
+    $let mut ept = ExtendedPageTable::new();
+    $let gpa = GuestPhysicalAddress { address: 0x0000000200000000 };
+    $let hpa = HostPhysicalAddress { address: 0x0000000400000000 };
+    ept.map_large_page_2m(gpa, hpa, $true, $true, $false);
+    $return ept.ept_root_physical != 0;
+}
+
+$@bench
+$fn: bench_ept_4k_map_unmap() -> $u64 {
+    $let mut ept = ExtendedPageTable::new();
+    $let mut i: $u64 = 0;
+    $while i < 1000 {
+        $let addr = 0x10000000 + (i * 4096);
+        ept.map_page_4k(
+            GuestPhysicalAddress { address: addr },
+            HostPhysicalAddress { address: addr + 0x80000000 },
+            $true, $true, $false
+        );
+        i = i + 1;
+    }
+    $return i;
+}
+````
+
+---
+
+## 12. Addendum: Module `$export` Surface
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export {
+    GuestPhysicalAddress,
+    HostPhysicalAddress,
+    ExtendedPageTable,
+    IommuDeviceManager,
+    MemoryBalloonController,
+    DirtyBitmapTracker,
+    VirtMemoryError,
+    map_guest_vram_and_sriov,
+}
+````

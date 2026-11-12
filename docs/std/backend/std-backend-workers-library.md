@@ -153,3 +153,110 @@ $export: {
     relay_transactional_outbox_pipeline
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL, WORKER POOL & EDGE CASES (`$std::backend::workers`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: WorkersError {
+    ErrBrokerUnreachable(string),
+    ErrTaskSerializationFailed(string),
+    ErrTaskMovedToDlq(string),  # Exhausted max_retries
+    ErrAdvisoryLockHeld(string),# Another replica holds CronScheduler lease
+    ErrOutboxRelayFailed(string),
+    ErrSingleflightLoaderFailed(string),
+    ErrSearchIndexCorrupt(string),
+    ErrSmtpDeliveryFailed(string)
+}
+
+$class: "WorkerPool" {
+    $fn:"new"(TaskQueue &queue, u32 concurrency) -> WorkerPool;
+    $fn:"register_handler"(&mut WorkerPool self, string task_name, $fn(string) -> Result<void, string> handler) -> void;
+    $fn:"run_until_shutdown"(&mut WorkerPool self, u64 drain_timeout_ms) -> Result<void, WorkersError>;
+}
+
+$fn:"workers_error_message"(WorkersError err) -> string;
+```
+
+**Edge cases**:
+- `SingleflightCache.get_or_compute` coalesces concurrent in-flight misses for the same `key` onto a single `loader()` invocation; if `loader()` returns `Err`, the error is propagated to all waiting callers without caching the failure.
+- `CronScheduler` acquires a TTL-bounded distributed lease (`RedisLock` or Postgres advisory lock) before invoking `job_fn`; if `prevent_overlap == true` and the previous run still holds the lease, the tick is skipped rather than queued.
+- `TransactionalOutbox.stage_event` must be called inside the *same* `DbTransaction` as the domain mutation so the event is never lost or published without its DB commit.
+- `BackendTestClient` supports cookie persistence across requests (`Set-Cookie` -> `Cookie`) and `with_bearer_jwt` overrides without binding any OS port.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `TaskQueue` | yes | yes (pooled broker client) | Owns broker connection pool | `O(1)` enqueue; `O(V + E)` DAG chain |
+| `SingleflightCache<V>` | yes | yes (sharded mutex + atomic waiters) | Owns LRU/LFU entries + Bloom filter | `O(1)` lookup/coalesce |
+| `Bm25SearchIndex` | yes | yes (reader-writer index lock) | Owns inverted index segments | `O(Q * log D)` BM25 top-k |
+| `BackendTestClient` | yes | no | Owns in-memory cookie jar & router | `O(1)` route dispatch |
+| `OtelTelemetry` | yes | yes (lock-free metrics/spans) | Process-global OTel provider | `O(1)` span/counter record |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Distributed Task Queue | none | Celery / Dramatiq / RQ | `apalis` / `fang` | Spring Batch / JobRunr | `TaskQueue`, `WorkerPool` |
+| Durable Workflows | Temporal C++ SDK | Temporal Python SDK | Temporal / Restate | Temporal Java SDK | `workflow_execution_fsm` |
+| Singleflight Cache | none | `cachetools` + lock | `moka` / `singleflight` | Caffeine `LoadingCache` | `SingleflightCache<V>` |
+| BM25 Full-Text Search | Xapian / Lucene++ | Whoosh / Tantivy-py | `tantivy` | Apache Lucene | `Bm25SearchIndex` |
+| In-memory TestClient | none | FastAPI `TestClient` | `axum::test` / `tower::ServiceExt` | `MockMvc` | `BackendTestClient` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **`PostgresSkipLocked`**: Uses `SELECT ... FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` wakeup for zero-polling latency (`< 2 ms`) when Redis/NATS are not deployed.
+- **Negative Bloom Filter**: `enable_negative_bloom: true` in `SingleflightCache` absorbs cache-penetration attacks (random non-existent IDs) in `< 50 ns` without touching the backing DB.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Test `workflow_execution_fsm` crash recovery by killing a `WorkerPool` mid-step and verifying the replacement worker resumes from `active_step_idx` without duplicating committed steps.
+- Test `SingleflightCache` under 100 concurrent `$routine`s requesting an uncached key and assert `loader_calls == 1`.
+- Benchmark `TaskQueue.enqueue_json` throughput (tasks/s) across `InMemory`, `RedisStreams`, and `PostgresSkipLocked`.
+
+---
+
+# 11. PRACTICAL EXAMPLE: DURABLE WORKFLOW + OTEL + K8s PROBES
+
+```vetra
+at $env:$path::$default <- "std.backend.workers" get {
+    "TaskQueue", "QueueBrokerKind", "RetryPolicy", "OtelTelemetry"
+}
+
+$fn:"setup_workers_and_probes"(ApiRouter &mut router) -> Result<TaskQueue, string> {
+    $var: TaskQueue q <- TaskQueue::connect(QueueBrokerKind::PostgresSkipLocked, "postgres://localhost/app")?;
+    OtelTelemetry::mount_k8s_health_probes(router, ($fn() -> bool { ret true; }));
+    $var: RetryPolicy retry <- RetryPolicy(
+        max_retries: 5, initial_delay_ms: 250u64,
+        backoff_multiplier: 2.0, jitter: true, send_to_dlq_on_exhaustion: true
+    );
+    q.enqueue_json("emails", "send_welcome", "{\"user_id\":42}", 10u8, retry)?;
+    ret Ok(q);
+}
+```
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { WorkersError };
+    $obj: { WorkerPool };
+    $fn: { workers_error_message }
+}
+```

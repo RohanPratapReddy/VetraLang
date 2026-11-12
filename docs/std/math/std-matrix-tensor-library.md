@@ -773,3 +773,38 @@ $cls: ($name <- "TensorAutograd") {               # Pure mathematical differenti
     $static $method: "vmap"(Fn[TorchTensor[Any](&$arr[TorchTensor[Any]])] func, const &$arr[Option[i32]] in_dims <- [], i32 out_dim <- 0) -> Fn[TorchTensor[Any](&$arr[TorchTensor[Any]])];
 }
 ```
+
+---
+
+# 9. EDGE CASES, MEMORY OWNERSHIP, DETERMINISM & BENCHMARK GUIDANCE
+
+## 1. Error Semantics & Edge Cases
+
+| Condition / Operation | Behaviour / `LinalgPackageError` | Notes |
+| :--- | :--- | :--- |
+| `TorchTensor::view(shape)` on non-contiguous tensor | `Err(LinalgPackageError::WorkspaceAllocationFailed)` | Call `.contiguous()` or `.reshape(shape)` first |
+| `TensorDevice::parse("cuda:99")` when unavailable | `Err(LinalgPackageError::WorkspaceAllocationFailed)` | Check device count before dispatch |
+| `NDArray` / `TorchTensor` NaN/Inf operand in strict mode | `Err(LinalgPackageError::NaNOrInfDetectedInOperand)` | Audited by `AnomalyDetectionMode` during autograd |
+| `solve_mixed_precision_refined` fails to converge | `Err(LinalgPackageError::MixedPrecisionRefinementDiverged)` | Occurs when `cond_2 > 1 / sqrt(eps_fp16)` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 2. Memory Ownership, DLPack & Determinism
+
+- **Storage & `$vmem` Ownership**: `UntypedStorage` and `TypedStorage[T]` reference-count their `$vmem` backing (`$tier2_dram` for CPU, `$tier1_vram` for GPU). Views (`view`, `slice`, `transpose`, `to_numpy`, `to_dlpack`) share the underlying storage with zero copy; `DLPackCapsule` transfers ownership safely across Python/C++ FFI boundaries.
+- **Thread-Safety & Streams**: `AcceleratorStream` operations are asynchronous on the device queue and must be synchronized (`stream.synchronize()` or `wait_event`) before host readback. `NoGradGuard` / `InferenceModeGuard` are thread-local RAII guards.
+- **Determinism**: `AcceleratorMemPool::use_deterministic_algorithms(true)` disables non-deterministic atomic-add scatter/reductions and selects bit-reproducible GEMM tile schedules.
+
+```vetra
+$test: "linalg_torch_tensor_and_autograd_smoke" {
+    $var: TorchTensor[float64] x <- TorchCreate::tensor([[1.0, 2.0], [3.0, 4.0]], Some(TensorDType::Float64), None, true);
+    $var: TorchTensor[float64] y <- x.matmul(&x.t());
+    assert_eq(y.shape.dims, [2u, 2u]);
+    $var: bool ok <- TensorAutograd::gradcheck(
+        fn(&$arr[TorchTensor[float64]] ins) -> $arr[TorchTensor[float64]] { $ret [ins[0].matmul(&ins[0].t())]; },
+        &[x]
+    );
+    assert_true(ok);
+}
+```
+

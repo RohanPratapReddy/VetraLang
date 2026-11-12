@@ -223,3 +223,56 @@ $stmac: $Aarch64BootstrapFSM {
 }
 ```
 
+---
+
+# 6. REFERENCE SUPPLEMENT: AAPCS64 ABI CONTRACTS, MEMORY ORDERING, EDGE CASES & VERIFICATION
+
+## 1. AAPCS64 Register, Alignment & Memory-Ordering Contract
+
+| Property | Specification |
+| :--- | :--- |
+| Calling convention | `X0..X7` integer/pointer args, `V0..V7` float/vector args, `X8` indirect struct return, `X19..X28` callee-saved, `X29` FP, `X30` LR |
+| Stack alignment | `SP` MUST remain 16-byte aligned at all `BL`/`BLR` and load/store boundaries (`E_ABI_MISALIGN`) |
+| Memory ordering | Weakly ordered: Ring-0 `__pipeline__` uses `LDAXP`/`STLXP` load-acquire/store-release; explicit `DMB ISH` / `DMB ISHLD` / `DMB ISHST` + `ISB` |
+| Feature probing | Runtime `MIDR_EL1` / `ID_AA64ISAR0_EL1` / `ID_AA64PFR0_EL1` (or `getauxval(AT_HWCAP2)`) gates NEON, SVE2, and SME `SMSTART SM` |
+| Binary formats | ELF64 (`aarch64-unknown-linux-gnu`), Mach-O (`aarch64-apple-darwin`, `X18` platform-reserved) |
+
+## 2. Edge Cases & Failure Modes
+
+1. **`X18` reservation on Apple Silicon**: `vetrac` MUST never allocate `X18` on `aarch64-apple-darwin` or Windows-on-ARM64; violating this corrupts TLS/kernel state.
+2. **SME `SMSTART SM` register clobbering**: Entering Streaming SVE mode zeros `Z0..Z31`, `P0..P15`, and `ZA`; caller-saved vector state MUST be spilled before `smstart sm`.
+3. **Cache-line `LDAXP`/`STLXP` livelock**: Contended `__pipeline__` enqueues cap retry loops with `YIELD` backoff before escalating to `$state_arm_boot_failure`.
+4. **Missing SVE2/SME silicon**: Stage-2 probes `HWCAP2_SVE2`/`HWCAP2_SME` and falls back to 128-bit NEON (`ASIMD`) transparently.
+
+## 3. Pure-Vetra Target Feature Gate Example
+
+```vetra
+$fn:"select_arm64_matmul_isa"(uint64 hwcap2) -> str {
+    if ((hwcap2 & 0x0080_0000) != 0) {
+        ret "sme_bfmopa";
+    }
+    if ((hwcap2 & 0x0000_0002) != 0) {
+        ret "sve2";
+    }
+    ret "neon_asimd";
+}
+```
+
+## 4. Performance, Platform & Test Guidance
+
+- **Performance notes**: Align Ring-0 `__pipeline__` slots to 64 bytes (`stp q0..q3`) and use `DC ZVA` for zero-initializing large `$vmem` slabs.
+- **Test & verification**: Verify Stage-0 `stage0_aarch64.s` -> Stage-1 -> Stage-2 == Stage-3 SHA-256 bit-identity on both Linux (`aarch64-linux-gnu`) and macOS (`aarch64-apple-darwin`), and test SME/SVE2 under QEMU user-mode (`qemu-aarch64 -cpu max`).
+
+## 4.1 Hyper-Async vs. Minimal AArch64 Synchronous Gates
+
+Only required, necessary, and important Vetra-internal and AArch64 backend-necessary primitives execute synchronously; everything else executes asynchronously via `$intr`, `$intr_cycle`, `$async`, and `$handle[T]`:
+
+| Execution Mode | AArch64 Operations |
+| :--- | :--- |
+| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | `SVC #0x2A` / `EL1` trap entry & top-half ISR ack (`<50ns`), `LDAXP`/`STLXP` Ring-0 `__pipeline__` slot commit, `DSB SY` / `DMB ISH` / `ISB` memory & MMIO barriers, `TLBI` shootdown commit, and catastrophic `$boot_hot_ckpt_zone` (`E8314`) flush |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Bottom-half `$intr` deferral, PB-FCFE worker scheduling, SVE2/SME batch dispatch, `$vmem` DMA tier migrations, `$spec_predict` pre-arming, and all userland/stdlib I/O |
+
+## 5. Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+
+

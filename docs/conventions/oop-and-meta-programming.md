@@ -417,3 +417,96 @@ $impl: Quaternion {
     }
 }
 ```
+
+
+---
+
+# 12. SUPPLEMENTAL REFERENCE: OOP SEMANTICS, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language OOP & Metaprogramming Comparison
+
+| Feature | Vetra | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Value aggregate | `$struct` | `struct` | `struct` | `@dataclass` | `struct` | `record` / class |
+| Polymorphic class | `$cls` (`$attr`, `$method`, `$ins`) | manual vtable | `class` (`virtual`) | `class` | `struct` + `impl` + `dyn Trait` | `class` |
+| Interface / contract | `$trait` + `$impl` | function-ptr struct | concepts / pure virtual | `Protocol` / `ABC` | `trait` + `impl` | `interface` |
+| Self reference | `$ins` (in `$cls`), `self` (in `$impl`) | explicit `T* self` | `this` | `self` | `self` / `&self` / `&mut self` | `this` |
+| Constructor / Destructor | `$init` / `$build` & `$drop` | manual | `T()` / `~T()` | `__init__` / `__del__` | `new()` / `Drop::drop` | `T()` / `AutoCloseable` |
+| Privacy / Encapsulation | `$_` (non-inheritable), `_$` (internal) | `static` / opaque ptr | `public`/`protected`/`private` | `_x` / `__x` | `pub` / `pub(crate)` / private | `public`/`protected`/`private` |
+| RTTI & downcast | `$typeid`, `dyn_cast[T]` (`vtable[-1]`) | None | `typeid`, `dynamic_cast` | `type()`, `isinstance()` | `Any::type_id`, `downcast_ref` | `getClass()`, `instanceof` |
+| Generics / Templates | `[T, N]`, `$template`, `$spec` | `_Generic` / macros | `template<...>` | `Generic[T]` | `<T: Trait>` | `<T extends ...>` (erased) |
+| Compile-time reflection | `$comptime` + `$fields_of[T]()` / `$methods_of[T]()` + `$@derive(...)` | `_Generic` | `std::meta` (C++26) / type traits | Runtime `inspect` | Proc macros | Annotation processors |
+| Inheritance control | `$abstract`, `$override`, `$final`, `$sealed ... $permits` | None | `virtual = 0`, `override`, `final` | `@abstractmethod`, `@override`, `@final` | Trait bounds / sealed pattern | `abstract`, `@Override`, `final`, `sealed` |
+
+### Virtuality & Inheritance Modifiers (`$abstract`, `$override`, `$final`, `$sealed`) (`GAP-CONV-08`)
+
+1. **`$abstract`**:
+   - `$abstract $cls` cannot be instantiated directly (`E1000`-range error on direct construction).
+   - `$abstract $method` omits its body (`;`) and MUST be implemented by every concrete subclass; declaring an `$abstract $method` on a non-`$abstract` `$cls` is a compile error.
+2. **`$override`**:
+   - Marks a child `$method` as overriding an inherited virtual or `$abstract` method. If no matching base signature exists (or the base method is `$final`), compilation fails (`E1000`-range), preventing silent signature mismatches.
+3. **`$final`**:
+   - `$final $cls` forbids subclassing entirely (enabling unconditional devirtualization); `$final $method` forbids subclasses from overriding that method.
+4. **`$sealed` (`$permits`)**:
+   - `$sealed $cls: Base $permits [SubA, SubB]` restricts inheritance strictly to the listed subclasses within the same `$pkg`, enabling exhaustive `match` checks.
+
+```vetra
+$sealed $cls: Codec $permits [JsonCodec, CborCodec] {
+    $abstract $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8];
+    $final $method: "version"($ins) -> uint32 { $return: 1u; }
+}
+
+$final $cls: JsonCodec inherits "Codec" {
+    $override $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8] {
+        $return: serialize_json(payload);
+    }
+}
+```
+
+### Compile-Time Structural Reflection & `$derive` Protocol (`GAP-CONV-09`)
+
+1. **`$fields_of[T]()` and `$methods_of[T]()`**:
+   - `$comptime`-only intrinsics returning `&'static [FieldInfo]` and `&'static [MethodInfo]` for any `$struct` or `$cls` `T`.
+   - `FieldInfo` exposes `{ name: &'static str, type_id: TypeId, offset_bytes: uint64, is_public: bool, is_mutable: bool }`; `MethodInfo` exposes `{ name: &'static str, arity: uint32, is_virtual: bool, is_abstract: bool, is_final: bool }`.
+   - Calling `$fields_of[T]()` or `$methods_of[T]()` outside a `$comptime` context fails compilation (`E1000`-range); `$_` / `_$` private members remain hidden from external packages.
+2. **`$derive(...)` / `$@derive(...)` Macro Protocol**:
+   - `$@derive(Eq, Hash, Debug)` (or `$derive(...)`) invokes compile-time derive generators that inspect `T` via `$fields_of[T]()` and emit `$impl: Trait for T { ... }` prior to type-checking and monomorphization.
+
+```vetra
+$@derive(Eq, Hash)
+$struct: PacketMeta {
+    $field: seq_id: uint64;
+    $field: flags: uint16;
+}
+
+$comptime $fn: "field_count"[T]() -> uint64 {
+    $var: fields <- $fields_of[T]();
+    $var: methods <- $methods_of[T]();
+    $return: fields.len() + (methods.len() * 0u);
+}
+```
+
+## 2. Lifecycle, `$drop` & Operator Overloading Rules
+1. **Construction & `$drop` Order**:
+   - Construction runs parent `$init` / `$build` before child fields and child body.
+   - `$drop` runs in exact reverse order: child `$drop` body first, then child fields in reverse declaration order, then parent `$drop`.
+2. **Overloadable vs. Non-Overloadable Operators**:
+   - Overloadable via `$operator`: arithmetic (`+`, `-`, `*`, `/`, `%`, `**`), bitwise (`&`, `|`, `^`, `~`, `<<`, `>>`), comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), indexing (`[]`), call (`$call`), and tensor/algebraic (`@`, `@*`, `@@`, `*@`, `%*`).
+   - **Never overloadable**: short-circuit logical `&&` / `||`, member access `.`, scope resolution `::`, assignment `<-` / `=`, and address-of `&`.
+3. **Anti-Dunder Enforcement**: Inheriting `$_member` raises `E0809`; calling `obj.member_$` or copying `_$` members raises `E0810`.
+
+## 3. Edge Cases & Performance Notes
+- **Null Polymorphic `$typeid`**: `$typeid(*ptr)` checks for null before reading `vtable[-1]` and raises `BadTypeId` cleanly (never UB).
+- **Zero-Overhead Non-Polymorphic `$cls`**: Classes without virtual/overridden methods emit no vtable pointer and resolve `$typeid(obj)` statically in `.rodata`.
+- **Devirtualization**: Under `$profile: release` (`-O3` + full LTO), monomorphic call sites are devirtualized and inlined automatically.
+- **RTTI Stripping**: Under `$rtti: false` (`realtime` / `size_opt`), dynamic `$typeid` and `dyn_cast` fail at compile time with `E1488`.
+
+## 4. Testing Guidance
+- Test `$drop` ordering under both normal return and `$panic` phase-2 unwind.
+- Test `dyn_cast[Derived](base_ref)` for matching, non-matching (`Err(BadCast)`), and null-checked cases.
+- Test `$cls` inheritance with `$_` and `_$` members to verify `E0809` and `E0810` are triggered as expected.
+
+## 5. Cross-Links
+- Classes, structs & functions syntax: [`struct,classes-and-functions.md`](struct,classes-and-functions.md)
+- Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)
+- Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)

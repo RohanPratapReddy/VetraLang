@@ -237,3 +237,78 @@ $export: {
 };
 ```
 
+---
+
+# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 3.1 Cross-Language Parity Map
+
+| Capability | C / C++ (LibTorch) | Python (PyTorch / Keras) | Rust (`burn` / `candle-nn`) | Java (DL4J / DJL) | Vetra `$std::dl::optim` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| First-order optimizers | `torch::optim::SGD`, `Adam`, `AdamW` | `torch.optim.*`, `keras.optimizers.*` | `burn::optim::AdamW`, `Sgd` | `Adam`, `Sgd`, `AdaGrad` | `SGD`, `Adam`, `AdamW`, `Muon`, `Lion`, `Adafactor`, `Ftrl` |
+| Second-order / curvature | `torch::optim::LBFGS` | `LBFGS`, `SAM`, `SophiaG` | custom | `LBFGS` | `LBFGS`, `SAMOptimizer`, `SophiaG`, `PerturbedSGD` |
+| LR schedulers | `StepLR`, `CosineAnnealingLR` | `lr_scheduler.*`, `keras.optimizers.schedules.*` | `LrScheduler` | `ISchedule` | `StepLR`..`OneCycleLR`, `ExponentialDecay`..`CosineDecayRestarts` |
+| SWA / EMA | custom | `torch.optim.swa_utils.AveragedModel` | custom | custom | `AveragedModel`, `SWALR`, `SwapEMAWeights` |
+| Callbacks & streaming metrics | custom | `keras.callbacks.*`, `keras.metrics.*` | `Metric` trait | `ScoreIterationListener` | `Callback` (16 impls), `Metric` (23+ stateful `$pbuf` impls) |
+
+## 3.2 Contract Matrix
+
+| Component | Complexity (per step) | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `SGD` / `Momentum` | `O(P)` | `$param` weights + optional `$preg` momentum buffer | Exclusive `&mut self` | `NonParametricContainerError` |
+| `Adam` / `AdamW` / `NAdam` / `RAdam` | `O(P)` | `$param` + 2×`$preg` (`m_t`, `v_t`, optional `v_max`) | Exclusive `&mut self`; fused `@param.chg` kernel | `NonParametricContainerError`, `NanOrInfGradientOverflowError` |
+| `SparseAdam` | `O(nnz)` | Consumes `$pslice` sparse grads; updates active rows only | Exclusive `&mut self` | `NonParametricContainerError` |
+| `Muon` | `O(P + ns_steps · d²)` | Newton–Schulz orthogonalization scratch in `$preg` | Exclusive `&mut self` | `NonParametricContainerError` |
+| `LBFGS` | `O(history_size · P)` | `$preg` history ring `(s_k, y_k)` | Single-thread closure evaluation | `NonParametricContainerError` |
+| `LRScheduler::step` | `O(num_param_groups)` | Mutates `ParamGroup::lr` in-place | Same thread as optimizer `step()` | — |
+| `AveragedModel::update_parameters` | `O(P)` | Shadow weights in `$pbuf` (non-grad) | Exclusive `&mut self` | — |
+| `Metric::update_state` / `result` | `O(batch)` / `O(1)` | Accumulators in `$pbuf` | Thread-local or rank-synchronized | `ShapeMismatchForwardError` |
+
+## 3.3 Edge Cases & Invariants
+
+1. **Decoupled vs L2 weight decay**: `Adam` applies `weight_decay` to the gradient (`g + wd * w`), whereas `AdamW` and `KerasAdamW` apply decoupled decay directly to `$param` (`w *= 1 - lr * wd`), avoiding scaling by adaptive second moments.
+2. **Sparse gradients in `SparseAdam`**: passing dense `$preg` gradients or non-`$param` weights raises `NonParametricContainerError`; dense layers should live in a separate `AdamW` optimizer.
+3. **`LBFGS` closure requirement**: `LBFGS::step(Some(closure))` evaluates the closure multiple times per step for strong-Wolfe line search; passing `None` is rejected.
+4. **`ReduceLROnPlateau`**: unlike epoch-based schedulers, `step_metric(val_loss)` must be called after validation evaluation; `patience` counts consecutive non-improving epochs beyond `threshold`.
+5. **`OneCycleLR` total_steps**: calling `step()` more than `total_steps` times clamps or raises a step-budget fault rather than wrapping `lr` negative.
+6. **`AveragedModel` BatchNorm refresh**: after SWA weight averaging finishes, `AveragedModel::update_bn(loader, &mut model)` must be run in `train()` mode with `NoGradGuard` so `$pbuf` running statistics match averaged weights.
+7. **`Metric::reset_state()`**: stateful metrics accumulate across batches in `$pbuf`; failing to call `reset_state()` at epoch boundaries leaks prior epoch counts into `result()`.
+
+## 3.4 Worked Example — `AdamW` + `OneCycleLR` + `AveragedModel` + `EarlyStopping`
+
+```vetra
+$import: { $std::dl; }
+
+$fn: run_optimized_step(
+    $mut Sequential net,
+    &TorchTensor[float32] x,
+    &TorchTensor[i64] y,
+    u64 total_steps
+) -> Result[void, DlError] {
+    $var: $plist[$param[float32]] params <- $plist::from(net.parameters(true));
+    $var: AdamW opt <- AdamW::new(&params, 3e-4, (0.9, 0.999), 1e-8, 0.01, false);
+    $var: OneCycleLR sched <- OneCycleLR::new(opt, 1e-3, total_steps, 0.3, "cos");
+    $var: AveragedModel ema <- AveragedModel::new(net, Some(0.999), false);
+    $var: CrossEntropyLoss loss_fn <- CrossEntropyLoss::new("mean", 0.0);
+
+    opt.zero_grad(true);
+    $var: $preg[float32] logits <- net.forward(x);
+    $var: $preg[float32] loss <- loss_fn.call(logits, y);
+    loss.backward();
+
+    opt.step(None)?;
+    sched.step(None);
+    ema.update_parameters(&net);
+    ret Ok(());
+}
+```
+
+## 3.5 Performance, Platform & Test Guidance
+
+- **Fused Multi-Tensor Kernels**: `SGD`, `Adam`, `AdamW`, and `Lion` dispatch to fused multi-tensor `@param.chg` kernels that update all `$param` slabs in a single launch, reducing kernel-launch overhead on GPU and maximizing AVX-512/AMX cache locality on CPU.
+- **Testing & Benchmarks**:
+  - **Quadratic convergence test**: verify `AdamW`, `SGD(nesterov=true)`, `Muon`, and `LBFGS` minimize a convex quadratic $f(w) = \frac{1}{2} \|Aw - b\|^2$ to `< 1e-6` within expected step budgets.
+  - **Scheduler golden curves**: compare `CosineAnnealingLR`, `OneCycleLR`, and `CosineDecayRestarts` `get_last_lr()` values against closed-form analytical formulas.
+  - **Metric parity**: verify `AUC(ROC)`, `F1Score`, `MeanIoU`, and `Perplexity` against `reset_state()` + multi-batch accumulation vs single-batch evaluation.
+- **Cross-links**: [`std-dl-library.md`](std-dl-library.md), [`std-dl-layers-functional-library.md`](std-dl-layers-functional-library.md), [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md).
+

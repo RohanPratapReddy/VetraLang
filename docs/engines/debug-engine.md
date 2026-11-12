@@ -671,9 +671,9 @@ The Debug Engine connects directly to [`std-hooks-library.md`](../std/core/std-h
 
 ---
 
-# 16. ASYNCHRONOUS TELEMETRY, `__pipeline__` WAITLIST INSPECTION, LOOKAHEAD MONITORING & SYNCHRONOUS CRASH PAUSE
+# 16. HYPER-ASYNC TELEMETRY, MINIMAL INTERNAL/BACKEND SYNC GATES, `__pipeline__` INSPECTION & CRASH PAUSE
 
-The Vetra Debug Engine provides non-intrusive, zero-overhead introspection across the entire asynchronous execution fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Debug Engine provides non-intrusive introspection across Vetra's **Hyper-Async with Minimal Internal/Backend Synchronous Gates** execution fabric ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary operations execute synchronously (hardware breakpoint/watchpoint register arming `DR0–DR7`/`DBGBVR`, `$panic` unwind/abort trap entry, `$vmem` fault quarantine, and catastrophic crash freeze), while **everything else**—PMU probe sampling, trace streaming, DWARF v5 unwinding, `$spec_predict` telemetry, and DAP host protocol I/O—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
 ## 1. Zero-Overhead Asynchronous Execution Probes
 - **Lock-Free Event Tap**: Debug probes and trace loggers write into cache-aligned circular ring buffers asynchronously via hardware performance counters and PMU registers without stalling execution units.
@@ -762,3 +762,101 @@ $stmac: AsyncDebugTelemetryFSM {
     $transition: ($state_adbg_sync_pause_active -> $state_adbg_idle) on "debugger_resumed_or_detached"
 }
 ```
+
+## 8. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **Hardware Breakpoint/Watchpoint Register Arm** | **Minimal Backend Sync Gate** | Programs `DR0–DR7` (x86-64) / `DBGBVR` (ARM64) / GPU trap registers synchronously under core barrier so watchpoints never miss an immediate write. |
+| **`$panic` Unwind/Abort Trap & Crash Freeze** | **Minimal Internal Sync Gate** | Intercepts fatal hardware traps (`SIGSEGV`/`#PF`/`ECC`), freezes all async pipelines atomically, and flushes volatile rings before post-mortem inspection. |
+| **`$vmem` Bounds Audit Gate** | **Minimal Internal Sync Gate** | Rejects unauthorized host-allocated address mappings (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`) synchronously at translation-table commit. |
+| **Trace Streaming, DWARF & TTD Replay** | **Hyper-Async (`$async`, `$handle[T]`)** | Lock-free event ring drains, DWARF v5 CFA resolution, DAP host responses, and Time-Travel Debugging (`__dbg_ttd__`) deltas stream non-blockingly. |
+| **PMU Sampling & `$spec_predict` Telemetry** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | PMU overflow counters trigger `$intr` sample capture; `$intr_cycle` drives Ring-0 `__pipeline__` depth snapshots and `$rate_limiter` diagnostics. |
+
+```vetra
+// Hyper-Async Debug Telemetry with Minimal Hardware-Trap Sync Gate
+$intr:"on_pmu_overflow"(uint32 core_id, uint64 ip) -> $void {
+    __dbg_ring__.push_sample_nonblocking(core_id, ip);
+}
+
+$intr_cycle:"pipeline_telemetry_tick"(uint64 tick_ns) -> $void {
+    __dbg_telemetry__.sample_ring0_waitlist(tick_ns);
+}
+
+$async $fn:"arm_watchpoint_and_stream"(DebugSession sess, uint64 vmem_addr) -> Result[$handle[TraceStream], DebugError] {
+    // Minimal Backend Sync Gate: arm DR0-DR7 / DBGBVR synchronously before resuming target
+    sess.arm_hw_watchpoint_sync(vmem_addr, size <- 8)?;
+    // Hyper-Async: stream hit events and DWARF unwinds without blocking target execution
+    $handle[TraceStream] stream <- sess.stream_watchpoint_events_async(vmem_addr);
+    ret Ok(stream);
+}
+```
+
+**Failure & Stability Invariants**:
+1. Target threads never observe a half-armed watchpoint or torn `__addr_trans_table__` entry because register programming and address-table rebinding cross a synchronous barrier.
+2. On catastrophic trap (`$state_adbg_catastrophic_trap_intercepted`), the sync pause gate freezes all async `$intr` trace workers before draining volatile hardware rings.
+
+
+---
+
+# 17. REFERENCE SUPPLEMENT: DEBUGGER COMMAND CONTRACTS, PROTOCOL PARITY & SAFETY RULES
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Debugger Parity Matrix
+
+| Capability | C/C++ (gdb/lldb) | Python (`pdb`) | Rust (`rust-gdb`/`rust-lldb`) | Java (`jdb`/JDWP) | Vetra debug engine |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Software breakpoint | `break f` (INT3) | `b file:line` | `break` | `stop at` | `$breakpoint` |
+| Conditional breakpoint | `break ... if c` | `b ..., cond` | same | `stop at ... if` | `$breakpoint` with condition compiled to in-process fast evaluator |
+| Hardware watchpoint | `watch x` (DR0-DR3) | none | `watch` | field watch | `$watchpoint` (debug registers, max 4 per core on x86-64) |
+| Reverse execution | `rr`, gdb record | none | `rr` | none | TTD record/replay (`__dbg_ttd__`) |
+| Step in/over/out | `step/next/finish` | `s/n/r` | same | `step/next/step up` | `$step_in`, `$step_over`, `$step_out`, `$stepi` |
+| Remote protocol | GDB RSP | none | GDB RSP | JDWP | DAP + native session channel |
+| Core dump analysis | `gdb core` | `pdb.post_mortem` | same | heap dump (hprof) | minidump from `-C panic=abort`, TTD trace tail |
+| Memory sanitizers | ASan/MSan/UBSan | none | Miri/ASan | none | `$asan`, `$msan`, `$ubsan` |
+| Thread inspection | `info threads` | `threading` | same | `threads` | per-handle stepping isolation, worker-pool and `$tc` views |
+
+## 2. Contracts
+
+| Facility | Guarantee | Cost model |
+| :--- | :--- | :--- |
+| Breakpoint insertion | Original instruction byte(s) restored on removal; single-step over a breakpoint uses an out-of-line copy so other cores never miss it | `O(1)` per breakpoint |
+| Hardware watchpoint | Length 1/2/4/8 bytes, naturally aligned; unaligned or larger regions are split or rejected with a diagnostic | zero overhead until trigger |
+| Software watchpoint fallback | Page-protection based when debug registers are exhausted | one fault per access to the page |
+| TTD recording | Deterministic replay of all non-deterministic inputs (syscalls, timers, RDTSC, interrupts, thread schedule) | bounded by trace ring capacity (`__dbg_ttd__`) |
+| Session isolation | Debugger never mutates debuggee memory except by explicit `set`/`patch` commands, which are logged in the TTD trace | n/a |
+
+## 3. Edge Cases
+
+1. **Breakpoint in code being JIT-recompiled**: the interpreter engine deoptimizes the frame (OSR table, `__vm_osr_map__`) before the trap is armed.
+2. **Watchpoint on `$vmem` logical address**: resolved through `__addr_trans_table__` at every compaction epoch; when the backing physical slot moves, the debug register is re-armed atomically with the move.
+3. **Optimized-out variables**: shown as `<optimized out>` with the DWARF location list that was elided; never fabricated.
+4. **Stripped binaries**: `__dbg_dwarf__` strip policy decides whether symbols exist; frame unwinding still works through `.eh_frame` CFI.
+5. **Attach to a process under `$recover`**: panic trapping is suspended while the debugger holds the stop event, so the first-chance panic is visible.
+6. **Multiple debuggers**: second attach is refused (single tracer), reported with the owner's identity.
+7. **Security**: attaching to a process using `$tier1_secure_sram` secrets or `__vetragot__` tables requires the elevated debug capability; reads of those regions return a redaction marker.
+
+## 4. Pure-Vetra Example: Conditional Breakpoint With Safe Logging
+
+```vetra
+$fn:"drain_queue"(Queue q) -> uint32 {
+    $var: uint32 drained <- 0;
+    while (!q.empty()) {
+        Item it = q.pop();
+        $breakpoint(condition <- (it.priority > 200 && drained > 1000));
+        process(it);
+        drained <- drained + 1;
+    }
+    ret drained;
+}
+```
+
+## 5. Platform, Performance & Test Guidance
+
+- **Platform**: Linux uses `ptrace`/`PTRACE_SEIZE`; macOS uses Mach exception ports; Windows uses the Win32 Debug API. All three expose the same command semantics.
+- **Perf**: fast-condition evaluation must stay below ~100 ns per hit; if a condition cannot be compiled to the in-process evaluator it falls back to a debugger round-trip and is flagged in the session log.
+- **Tests**: scripted sessions (golden transcripts) for every stepping command on x86-64 and AArch64; TTD record/replay equivalence test (replay reaches identical register state at every recorded event).
+
+## 6. Cross-Links
+[`execution-engine.md`](execution-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md)

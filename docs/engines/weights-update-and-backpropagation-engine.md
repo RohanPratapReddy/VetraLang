@@ -733,9 +733,9 @@ $var: u64 committed_tc <- vopt.advance_tc_shadow_ring(tc0, true, true);
 
 ---
 
-# 9. ASYNCHRONOUS BACKPROPAGATION, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, GRADIENT RATE LIMITING & NUMERICAL DIVERGENCE CATASTROPHIC FALLBACK
+# 9. HYPER-ASYNC BACKPROPAGATION WITH MINIMAL SYNC GATES, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, GRADIENT RATE LIMITING & NUMERICAL DIVERGENCE CATASTROPHIC FALLBACK
 
-The Weights Update & Backpropagation Engine ([`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md)) implements a fully decoupled, asynchronous gradient evaluation and parameter optimization pipeline ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Weights Update & Backpropagation Engine ([`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md)) implements a **Hyper-Async gradient evaluation and parameter optimization pipeline with Minimal Internal/Backend Synchronous Gates** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary tasks—gradient-buffer ownership lock acquisition, selective checkpoint boundary commits, and catastrophic `NaN`/`Inf` rollback—run synchronously; **everything else** (forward/backward autograd streams, FP8/INT4/NF4 quantization, AllReduce collectives, and optimizer weight updates) executes asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls.
 
 ## 1. Decoupled Asynchronous Forward & Backward Passes
 - **Non-Blocking Gradient Invocations**: Forward activation passes and backward vector-Jacobian products (VJPs) execute as independent, asynchronous streams. Forward passes proceed to subsequent mini-batches without waiting for backward passes of previous batches to complete.
@@ -830,3 +830,119 @@ $stmac: AsyncBackpropCoordinatorFSM {
     $transition: ($state_abackprop_sync_recovery -> $state_abackprop_idle) on "synchronous_recovery_complete"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| WUBE Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Gradient-buffer ownership & `$mut_ref` lock acquisition | **Sync Gate (Vetra-Internal)** | `$borrow_checker` + `PinGuard` | Prevents concurrent backward kernels from aliasing or racing the same weight/grad slab |
+| Selective checkpoint boundary & `got_epoch++` commit | **Sync Gate (Backend-Necessary)** | Atomic epoch swap + EBR | Ensures activation snapshots are coherent before backward recomputation reads them |
+| Catastrophic `NaN` / `Inf` divergence trap & rollback | **Sync Gate (Vetra-Internal)** | `$intr` trap + lock-step restore | Halts async optimizer steps and restores last clean FP64/FP32 checkpoint |
+| Forward/backward VJP & DNI synthetic gradient passes | **Async Call (`$async`, `$handle[T]`)** | `$ppl` + `__pipeline__` | Runs layer-parallel forward, backward, and DNI updates without blocking caller |
+| `FP8` / `INT4` / `NF4` quantization & dequantization | **Async Call & Interrupt** | `$async` + `$intr_cycle` | Streams quantized activations/weights across `$vmem` tiers asynchronously |
+| Distributed AllReduce / collective comms & AdamW step | **Async Call & Interrupt** | `$async` + RDMA `$intr` | Overlaps gradient collectives with backward compute and updates weights on completion |
+
+### Pure-Vetra Sync-Gate + Async-Backward Pipeline Example
+
+```vetra
+$fn:"step_layer_backward_hyper_async"(u32 layer_id, $mut_ref Buffer[float32] grad_buf) -> Result[$handle[void], WubeError] {
+    // 1. Minimal Internal Sync Gate: acquire exclusive gradient-buffer PinGuard
+    PinGuard[float32] grad_pin <- vmem_pin[float32](&grad_buf)?;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_bwd" <- $async $fn:"async_vjp_and_adamw"(u32 lid, PinGuard[float32] gp) -> void {
+        __wube_launch_vjp__(lid, gp.ptr());
+        $intr_cycle.await_kernel_irq(lid);
+        __wube_launch_adamw_async__(lid, gp.ptr());
+    }(layer_id, grad_pin);
+
+    ret Ok("h_bwd");
+}
+```
+
+### Failure & Stability Invariants
+- **No Unpinned Backward Writes**: Every GPU/MPU backward kernel receives a synchronously pinned `PinGuard[T]` so `__stackpointer__` compaction cannot relocate a gradient slab mid-VJP.
+- **Zero Silent Divergence**: `NaN`/`Inf` detection traps synchronously into `$state_abackprop_sync_recovery`, quarantining bad gradients before any optimizer step commits.
+
+---
+
+# 10. REFERENCE SUPPLEMENT: WUBE API CONTRACTS, NUMERICAL STABILITY GUARANTEES, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Autograd & Optimizer Parity Matrix
+
+| Capability | C / C++ | Python | Rust | Java | Vetra (`$ppl` + `WeightsUpdateEngine`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Reverse-mode AD | libtorch `autograd` / Enzyme | PyTorch `autograd` / JAX `grad` | `candle` / `burn` | DJL / DL4J | Compile-time SSA VJP tape + `$ppl` unbroken gradient proof (`E6003`) |
+| Activation checkpointing | `torch::utils::checkpoint` | `checkpoint` / `remat` | `burn` checkpointing | manual | `SelectiveCheckpointPlan` (`sqrt_l` / `selective` / `reversible`) |
+| Optimizers & clipping | `torch::optim::AdamW` | `AdamW` / `GradScaler` / AGC | `candle_nn::optim` | ND4J updaters | Fused `$preg` AdamW / `PagedAdamW8bit` / SAM / AGC + AMP `GradScaler` |
+| Non-backprop alternatives | research C++ | custom PyTorch hooks | experimental | n/a | First-class `DNI`, `FA`/`DFA`, and Hinton Forward-Forward (`FF`) |
+| Quantized backprop | `bitsandbytes` | `bitsandbytes` / QLoRA | `candle` Q4/Q8 | n/a | `$std::quant` NF4 + FP8 activations + `$vmem` tier offload |
+
+## 2. `WeightsUpdateEngine` API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `wube_backward` | `$async $fn:"wube_backward"($mut_ref ParamGraph g, $ref Tensor[float32] loss) -> Result[GradStats, WubeError]` | `O(ops)` / `O(sqrt(L))` mem | Exclusive `$mut_ref` on `$preg` gradients | Accumulates grads into `__wube_preg_slot_map__` |
+| `wube_clip_grads` | `$fn:"wube_clip_grads"($mut_ref ParamGroup params, ClipPolicy pol) -> Result[float32, WubeError]` | `O(params)` SIMD | Data-parallel reduction | In-place scale on `$preg`; returns pre-clip norm |
+| `wube_step` | `$async $fn:"wube_step"($mut_ref ParamGroup params, $ref OptimizerCfg cfg) -> Result[StepTelemetry, WubeError]` | `O(params)` fused | Epoch-synced (`got_epoch++`) | Updates `$param` + `$preg` moments in-place |
+| `wube_rollback_ckpt` | `$fn:"wube_rollback_ckpt"($mut_ref ParamGraph g, uint64 ckpt_id) -> Result[void, WubeError]` | `O(dirty_pages)` | Synchronous stop-the-step | Restores `$param` + `$preg` from `$vmem` checkpoint |
+
+## 3. Numerical Stability Invariants, Failure Modes & Edge Cases
+
+1. **Gradient tape cut (`E6003`)**: Any non-differentiable cast or detached `$static` container on a `$param` -> loss edge is rejected statically by `verify_ppl_gradient_continuity`.
+2. **NaN / Inf gradient spike**: `GradScaler` / `wube_clip_grads` detects non-finite norms before `wube_step` mutates weights; `AsyncBackpropCoordinatorFSM` skips the update, halves loss scale, or enters `$state_abackprop_sync_recovery` (`wube_rollback_ckpt`).
+3. **Zero-gradient / unused parameter**: Unused `$param` slots receive `0` gradient safely without NaN in AdamW `v_t` (`eps` denominator floor enforced).
+4. **AMP underflow**: If dynamic `GradScaler` scale drops below `1e-8` consecutively, emits `WubeError::ScaleUnderflow` (`E6006`) instead of silently stalling training.
+5. **DNI critic divergence**: If synthetic gradient cosine similarity drops below threshold, `__wube_dni__` falls back to exact `ckpt_vjp` for one warmup window.
+
+## 4. Pure-Vetra Worked Example: Guarded Backward + Clip + Step
+
+```vetra
+$struct: $state_step_ready {
+    $var: uint64 step_idx;
+    $var: float32 loss_scale;
+}
+
+$struct: $state_step_applied {
+    $var: uint64 step_idx;
+    $var: float32 grad_norm;
+}
+
+$struct: $state_step_nan_rolled_back {
+    $var: uint64 step_idx;
+    $var: uint64 ckpt_id;
+}
+
+$stmac: ($name <- "wube_step_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_step_ready;
+    $transition: ($from <- &$state_step_ready, $to <- &$state_step_applied, $guard <- (finite_grads == true)) {
+        $current_state <- &$state_step_applied;
+    }
+    $transition: ($from <- &$state_step_ready, $to <- &$state_step_nan_rolled_back, $guard <- (finite_grads == false)) {
+        $current_state <- &$state_step_nan_rolled_back;
+    }
+}
+
+$async $fn:"train_micro_step"($mut_ref ParamGraph g, $mut_ref ParamGroup p, $ref Tensor[float32] loss, $ref OptimizerCfg cfg) -> Result[float32, WubeError] {
+    GradStats gs = $await wube_backward(&mut g, loss)?;
+    if (!gs.all_finite) {
+        wube_rollback_ckpt(&mut g, gs.last_good_ckpt)?;
+        ret Err(WubeError::NonFiniteGradient);
+    }
+    float32 norm = wube_clip_grads(&mut p, cfg.clip_policy)?;
+    $await wube_step(&mut p, cfg)?;
+    ret Ok(norm);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Enable `__wube_jit__` to fuse backward VJP + `@param.chg` optimizer updates into a single HBM3 pass; use `PagedAdamW8bit` to offload cold optimizer states to `$vmem.$tier2_dram` / `$tier3_cxl`.
+- **Platform notes**: NVIDIA Hopper/Blackwell uses FP8 `wgmma` + NVLink P2P all-reduce; AMD CDNA3 uses `MFMA`; CPU fallback uses AMX/AVX-512.
+- **Test & benchmark guidance**: Run finite-difference gradient checks (`eps = 1e-4`) in `$test` for every custom `@param` op; benchmark tokens/sec and HBM3 peak bytes with `$bench` + `$std::profiler`.
+
+## 6. Cross-Links
+[`tensor-engine.md`](tensor-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)
+

@@ -76,7 +76,14 @@ $class: "ChildProcess" {
     $fn:"try_wait"() -> Result<Option<ExitStatus>, string>;
     $fn:"kill"() -> Result<void, string>;
 }
+
+# Canonical top-level convenience subprocess helpers (aligned with vetra-cli-architecture-and-commands.md, GAP-CLI-05)
+$fn:"run"(string cmd) -> int32;
+$fn:"run_capture"(string cmd) -> Result<ProcessOutput, ProcessError>;
 ```
+
+- **`run(cmd: string) -> int32`**: Executes `cmd` via the host shell/process launcher inheriting `stdin`/`stdout`/`stderr`, returning the child's exit status (`0`–`127`, or `128 + signo` on signal termination; returns `-1` if process creation itself fails).
+- **`run_capture(cmd: string) -> Result<ProcessOutput, ProcessError>`**: Executes `cmd` with piped `stdout`/`stderr` drained concurrently, returning structured `ProcessOutput` on spawn/wait completion or typed `ProcessError` on failure.
 
 ---
 
@@ -333,5 +340,126 @@ $fn:"run_git_status"() -> void {
         },
         Err(e) -> $std::io::println("Spawn failed: {e}")
     }
+}
+```
+
+---
+
+# 10. TYPED ERROR MODEL & EXTENDED PROCESS / IPC APIS
+
+- **Error Band Alignment (`ERR-RANGE` / `GAP-SYS-ERR` / `GAP-BUS-001`)**: `ProcessError` is formally registered under the **`E10000`–`E10999`** Systems, Process/IPC & `non-std` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) (§8), using module-local symbolic variants (`ERR_PROC_*` / `Err*`) mapped 1-to-1 to `E10101`–`E10112`.
+
+## 1. Typed `ProcessError` Enum & Helpers
+
+```vetra
+$enum: ProcessError {
+    ErrBinaryNotFound,          # ENOENT on PATH or explicit binary_path
+    ErrPermissionDenied,        # EACCES / non-executable binary or socket path
+    ErrSpawnFailed(i32),        # fork/posix_spawn/CreateProcess OS errno
+    ErrWaitTimeout,             # ChildProcess did not exit within timeout_ms
+    ErrPipeBroken,              # EPIPE writing to closed child stdin
+    ErrShmExists,               # SharedMemoryChannel.create() on existing segment
+    ErrShmNotFound,             # SharedMemoryChannel.open() on missing segment
+    ErrShmFull,                 # Ring buffer capacity exhausted
+    ErrSocketBindFailed,        # UDS path already bound or > 107 bytes (sun_path limit)
+    ErrInvalidAffinityMask,     # CpuMask contains offline/non-existent CPU ID
+    ErrResourceLimitDenied,     # Raising hard RLIMIT without CAP_SYS_RESOURCE
+    ErrNotSupported
+}
+
+$fn:"process_error_message"(ProcessError err) -> string;
+$fn:"process_error_is_retryable"(ProcessError err) -> bool;
+```
+
+## 2. Extended `Command`, `ChildProcess`, `SharedMemoryChannel` & `UnixDomainSocket` APIs
+
+```vetra
+$struct: ResourceUsage {
+    u64 user_time_us;
+    u64 system_time_us;
+    u64 max_rss_kb;
+    u64 voluntary_ctx_switches;
+    u64 involuntary_ctx_switches;
+}
+
+$class: "CommandExt" {
+    $fn:"current_dir"(&mut Command self, string dir) -> &mut Command;
+    $fn:"env_clear"(&mut Command self) -> &mut Command;
+    $fn:"env_remove"(&mut Command self, string key) -> &mut Command;
+    $fn:"pre_exec"(&mut Command self, fn() -> Result<void, ProcessError> hook) -> &mut Command; # Runs after fork, before exec
+    $fn:"spawn_in_new_pgid"(&mut Command self) -> Result<ChildProcess, ProcessError>;
+}
+
+$class: "ChildProcessExt" {
+    $fn:"wait_timeout"(&mut ChildProcess self, u32 timeout_ms) -> Result<Option<ExitStatus>, ProcessError>;
+    $fn:"wait_with_rusage"(&mut ChildProcess self) -> Result<(ExitStatus, ResourceUsage), ProcessError>;
+    $fn:"send_signal"(&ChildProcess self, SignalType sig) -> Result<void, ProcessError>;
+    $fn:"kill_process_group"(&ChildProcess self) -> Result<void, ProcessError>;
+}
+
+$class: "ProcessAffinityManagerExt" {
+    $fn:"available_cpus"() -> CpuMask;
+    $fn:"numa_node_count"() -> u32;
+    $fn:"set_process_affinity"(u32 pid, CpuMask mask) -> Result<void, ProcessError>;
+    $fn:"get_smt_topology"() -> SmtTopology;
+}
+```
+
+**Edge cases**:
+- `Command.output()` drains `stdout` and `stderr` concurrently via non-blocking poll/select to prevent pipe-buffer deadlock when a child writes > 64 KiB to `stderr` while the parent blocks reading `stdout`.
+- `UnixDomainSocket.bind_listener` rejects paths exceeding OS `sun_path` (`107` bytes on Linux, `103` on macOS/BSD) with `ErrSocketBindFailed`.
+- `SharedMemoryChannel.send` is lock-free SPSC (single-producer, single-consumer) with acquire/release ordering on `write_head` and `read_head`; for MPMC across >2 processes, wrap with an external futex/spinlock.
+- `ChildProcess.wait()` must always be called (or `kill()` + `wait()`) to reap the kernel zombie entry (`$state_proc_zombie_reaped`).
+
+---
+
+# 11. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `Command` | yes | no | Owns arg list & env map | `O(A + E)` spawn (`A` args, `E` env vars) |
+| `ChildProcess` | yes | no | Owns OS PID & stdio pipe fds | `O(1)` wait/kill |
+| `SharedMemoryChannel[T]` | yes | yes (SPSC atomic heads) | Owns mmap region (`Drop` munmaps) | `O(1)` send/recv |
+| `UnixDomainSocket` | yes | no | Owns UDS fd (`Drop` closes) | `O(n)` payload + `O(1)` `SCM_RIGHTS` |
+| `ProcessAffinityManager` | yes | yes (stateless OS wrapper) | Stateless | `O(1)` `sched_setaffinity` |
+
+---
+
+# 12. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (POSIX) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Subprocess builder | `posix_spawn` / `fork`+`execve` | Boost.Process (non-std) | `subprocess.Popen` | `std::process::Command` | `ProcessBuilder` | `Command`, `ChildProcess` |
+| Shared memory ring | `shm_open` + `mmap` | Boost.Interprocess | `multiprocessing.shared_memory` | `shared_memory` crate | `MappedByteBuffer` | `SharedMemoryChannel[T]` |
+| Unix domain + FD pass | `socket(AF_UNIX)` + `SCM_RIGHTS` | none | `socket.AF_UNIX` + `sendmsg` | `std::os::unix::net::UnixStream` | `UnixDomainSocketAddress` (JDK 16) | `UnixDomainSocket` |
+| CPU/NUMA affinity | `sched_setaffinity` / `libnuma` | none | `os.sched_setaffinity` | `core_affinity` crate | none | `ProcessAffinityManager` |
+
+---
+
+# 13. PERFORMANCE & PLATFORM NOTES
+
+- **Spawn**: On Linux/macOS, `Command.spawn()` uses `posix_spawn` (or `vfork`+`execve`) when no `pre_exec` hook is set, avoiding page-table duplication overhead on multi-gigabyte parent processes (`< 150 µs` vs. `> 5 ms` with `fork()`).
+- **SharedMemoryChannel**: Pad `write_head` and `read_head` to separate 64-byte cache lines to eliminate false sharing between producer and consumer cores (`> 50M` msgs/s for 64-byte structs).
+- **Windows**: `UnixDomainSocket` maps to Win32 `AF_UNIX` (Windows 10 1803+) without `SCM_RIGHTS`; `send_with_fd` returns `ErrNotSupported` (use `WSADuplicateSocket` / handle inheritance instead).
+
+---
+
+# 14. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) >1 MiB interleaved `stdout`/`stderr` output without pipe deadlock, (2) `wait_timeout` expiry + `kill_process_group`, (3) `SharedMemoryChannel` ring wrap-around & `ErrShmFull`, (4) `UnixDomainSocket.send_with_fd` passing a pipe fd across processes, (5) `CpuMask` pin + `get_current_cpu()` verification.
+- Benchmark `SharedMemoryChannel` throughput (msgs/s and p99 latency in ns) vs. `UnixDomainSocket` across 64 B and 4 KiB payloads.
+
+---
+
+# 15. ADDENDUM EXPORT DECLARATIONS ($export)
+
+Additive `$export` blocks within a single module file are merged by the compiler symbol table:
+
+```vetra
+$export: {
+    $obj: { CommandExt, ChildProcessExt, ProcessAffinityManagerExt };
+    $struct: { ResourceUsage };
+    $enum: { ProcessError };
+    $fn: { run, run_capture, process_error_message, process_error_is_retryable }
 }
 ```

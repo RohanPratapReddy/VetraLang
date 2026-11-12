@@ -430,3 +430,62 @@ $async $fn:"sqlalchemy_core_and_orm_demo"() -> Result[void, DbError] {
 }
 ```
 
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::sqlalchemy`)
+
+## 1. Error Taxonomy (`SqlAlchemyError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SqlAlchemyError : u16 {
+    NoResultFound        = 0,   # scalar_one() / one() found 0 rows
+    MultipleResultsFound = 1,   # scalar_one() / one() / scalar_one_or_none() found > 1 rows
+    DetachedInstance     = 2,   # Accessing unloaded relationship after SaSession closed
+    StaleDataError       = 3,   # Optimistic concurrency version_id_col or rowcount mismatch on flush
+    CircularDependency   = 4,   # Unit-of-work topological flush detected unresolvable FK cycle
+    MissingGreenlet      = 5,   # Implicit lazy-load attempted on AsyncSaSession without eager loader
+    AlembicRevisionError = 6    # Migration head conflict or missing revision script
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Unit-of-Work | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `SaEngine` / `AsyncSaEngine` | Owns dialect + `QueuePool` (`pool_size`, `max_overflow`); `dispose()` closes all sockets | `Send + Sync`; 1 engine per DB per process | Compiled SQL plan LRU cache O(1) |
+| `SaSession` / `AsyncSaSession` | Owns Identity Map + dirty/new/deleted sets; `commit()` flushes topological DAG | **Not** thread-safe; 1 session per request / `$routine` | `expire_on_commit = false` avoids post-commit re-fetch |
+| `SaLoaderOption` (`selectinload`, `joinedload`, `raiseload`) | Attached to `SaSelect` AST | Immutable value | `raiseload("*")` guarantees zero accidental N+1 queries |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Lazy-load on `AsyncSaSession` | Always fails with `MissingGreenlet` unless `selectinload`/`joinedload` or `awaitable_attrs` is used |
+| `scalar_one_or_none()` on 2 rows | Returns `Err(MultipleResultsFound)` (only 0 or 1 row allowed) |
+| `begin_nested()` savepoint rollback | Rolls back only the savepoint while keeping outer `SaSessionTransaction` intact |
+| `AlembicOperations` autogenerate | Diffs `DeclarativeBase` metadata against live DB `Inspector` and emits deterministic `upgrade()`/`downgrade()` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::sqlalchemy`) | C++ (`sqlpp11` / `ODB`) | Python (`SQLAlchemy 2.0` + `Alembic`) | Rust (`Diesel` / `SeaORM`) | Java (`JPA/Hibernate` + `Flyway`/`Liquibase`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Engine + Pool | `SaEngine`, `AsyncSaEngine` | `soci::connection_pool` | `create_engine`, `create_async_engine` | `sqlx::Pool` | `EntityManagerFactory` |
+| SQL AST | `sa_select`, `sa_insert`, `sa_func` | `sqlpp::select` | `sqlalchemy.select` | `diesel::dsl`, `sea_query` | `CriteriaBuilder` / `jOOQ` |
+| Unit of Work | `SaSession`, `AsyncSaSession` | `odb::transaction` | `Session`, `AsyncSession` | Explicit repository | `EntityManager` |
+| Migrations | `AlembicConfig`, `AlembicOperations` | N/A | `alembic` | `diesel_migrations` / `sea-orm-migration` | `Flyway` / `Liquibase` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "sqlalchemy_select_ast_and_loader_options" {
+    $var: SaSelect q <- sa_select(["User"]).options([selectinload("orders"), raiseload("*")]).limit(10u64);
+    assert_true(SqlAlchemyError::MissingGreenlet as u16 == 5u16);
+}
+
+$bench: "sqlalchemy_core_compiled_cache_hit" {
+    $var: SaSelect _ <- sa_select(["Account"]).limit(1u64);
+}
+```
+

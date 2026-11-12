@@ -506,3 +506,48 @@ $fn: "entry_tensor_algebra_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — CSF SPARSE, MPO, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs (`BlockSparseCsfTensor`, `TensorNetworkMpo`)
+
+```vetra
+$struct: BlockSparseCsfTensor[T <- float64] { # Compressed Sparse Fiber (CSF) N-D sparse tensor
+    $arr[u64] shape;
+    $arr[$arr[u64]] fptr;          # fiber pointer arrays per mode
+    $arr[$arr[u64]] fids;          # fiber index arrays per mode
+    $arr[T] vals;
+    $mtd: "to_dense"($self_ref) -> Tensor[T, 0u];
+}
+
+$cls: "TensorNetworkMpo" {         # Matrix Product Operator / DMRG sweep engine
+    $attr: sites_w: $arr[Tensor[float64, 4u]];
+    $mtd: "apply_to_mps"($self_ref, &TensorTrainResult mps, float64 rel_eps <- 1e-10) -> TensorTrainResult;
+    $mtd: "dmrg_two_site_ground_state"($self_ref, u32 max_bond_dim <- 64u, u32 sweeps <- 10u) -> (float64 energy, TensorTrainResult mps);
+}
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / Error | Notes |
+| :--- | :--- | :--- |
+| `Broadcast::new` / binary op incompatible shapes | `Err(TensorAlgebraError::BroadcastShapeIncompatible)` | Right-aligned dimension check (`d_a == d_b || d_a == 1 || d_b == 1`) |
+| `einsum` invalid subscript or mismatched contracted dim | `Err(TensorAlgebraError::EinsumSubscriptSyntaxError)` | Checked during `plan_einsum_path` before allocation |
+| `tensor_inv(A, ind)` where `prod(shape[..ind]) != prod(shape[ind..])` | `Err(TensorAlgebraError::NonSquareMatricizedInverse)` | Requires square matricization |
+| `tensor_train_svd` storage & time | `O(d * n * r^2)` storage, `O(d * n * r^3)` SVD sweeps | Avoids exponential `O(n^d)` blowup |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `Tensor` and `TorchTensor` own their `$vmem` buffers (`$tier1_vram` for GPU, `$tier2_dram` for host); `slice` / `permute` / `reshape` return zero-copy strided views when contiguous. Read-only tensor contractions are `$sync`-safe.
+
+```vetra
+$test: "linalg_tensors_einsum_and_tt_smoke" {
+    $var: Tensor[float64, 2u] A <- Tensor::eye_order2(3u);
+    $var: Tensor[float64, 2u] B <- Tensor::ones([3u, 3u]);
+    $var: Tensor[float64, 0u] C <- TensorAlgebra::einsum("ij,jk->ik", &[A, B], true);
+    assert_true(abs(C.frobenius_norm() - 3.0) < 1e-12);
+}
+```
+

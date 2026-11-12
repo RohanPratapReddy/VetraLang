@@ -272,3 +272,111 @@ $stmac: AsyncCryptoEngineFSM {
     $transition: ($state_acrypto_sync_zeroization_fallback -> $state_acrypto_idle) on "zeroization_complete_isolated"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+Vetra's cryptographic runtime follows the **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture: **only** required, necessary, and important Vetra-internal and backend-necessary security gates execute synchronously so key material and enclave invariants never leak or corrupt, while **everything else** executes asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls.
+
+| Cryptographic Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Hardware CSPRNG entropy seed & `got_epoch` fork check | **Sync Gate (Backend-Necessary)** | `RDSEED`/`RNDR` + epoch verify | Guarantees fresh entropy before any DRBG or keygen output is emitted |
+| Constant-time key zeroization (`$secure_zero`) on `$drop`/tamper | **Sync Gate (Vetra-Internal)** | Volatile `$const_time` scrub | Ensures key slots in `$tier1_secure_sram` are wiped before memory is freed |
+| AEAD single-slot `$boot_hot_ckpt_zone` (`E8314`) emergency flush | **Sync Gate (Vetra-Internal)** | Lock-step enclave flush | Preserves authenticated checkpoint state on catastrophic fault |
+| Constant-time AEAD tag verification (`ct_eq`) | **Sync Gate (Vetra-Internal)** | Branchless `CMOV`/`CSEL` | Zeroizes plaintext immediately if tag fails; never leaks partial bytes |
+| Bulk AEAD / PQ (`ML-KEM`, `ML-DSA`) encryption pipelines | **Async Call & Interrupt** | `$async` + `$intr_cycle` AES/SHA | Offloads bulk cipher streams to AES-NI/VAES/crypto engines via `$handle[T]` |
+| X.509 / OCSP chain verification & TLS 1.3 handshakes | **Async Call (`$async`, `$handle[T]`)** | `$micro_routine` + `$netpoller` | Executes network-bound PKI & handshake state machines non-blockingly |
+| ZK / MPC / FHE coprocessor offload | **Async Call & Interrupt** | `$async` + `$intr` completion | Streams polynomial/NTT workloads to accelerators without blocking CPU |
+
+### Pure-Vetra Sync-Gate + Async-Crypto Pipeline Example
+
+```vetra
+$fn:"encrypt_bulk_with_sync_seed_gate"($ref SecretKey key, $ref Slice[uint8] nonce, $mut_ref Buffer[uint8] buf) -> Result[$handle[Tag16], CryptoError] {
+    // 1. Minimal Backend-Necessary Sync Gate: verify CSPRNG entropy & fork epoch
+    __crypto_verify_entropy_epoch_sync__();
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle coprocessor completion
+    $handle: "h_aead" <- $async $fn:"async_aead_worker"($ref SecretKey k, $ref Slice[uint8] n, $mut_ref Buffer[uint8] b) -> Result[Tag16, CryptoError] {
+        Slice[uint8] empty_aad = Slice[uint8]::empty();
+        Tag16 tag = aead_seal(AeadAlg::AES_256_GCM, k, n, &empty_aad, &mut b)?;
+        $intr_cycle.notify_crypto_done(tag);
+        ret Ok(tag);
+    }(key, nonce, buf);
+
+    ret Ok("h_aead");
+}
+```
+
+### Failure & Stability Invariants
+- **Zero Plaintext Exposure on Tag Failure**: `aead_open` synchronously runs `$secure_zero` on the output buffer before returning `Err(CryptoError::AuthFailed)`.
+- **Immediate Tamper Quarantine**: Any enclave/side-channel trap transitions `AsyncCryptoEngineFSM` to `$state_acrypto_sync_zeroization_fallback` synchronously, wiping `$tier1_secure_sram` before resuming async work.
+
+---
+
+# 8. REFERENCE SUPPLEMENT: CRYPTOGRAPHIC API CONTRACTS, SIDE-CHANNEL INVARIANTS, FAILURE MODES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Security & Cryptography Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$const_time` / `$secure_zero`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Constant-time compare | `CRYPTO_memcmp` | `CryptoPP::VerifyBufsEqual` | `hmac.compare_digest` | `subtle::ConstantTimeEq` | `MessageDigest.isEqual` | `$const_time` block + `ct_eq` (compiler-verified branchless) |
+| Secure zeroization | `explicit_bzero` / `memset_s` | `OPENSSL_cleanse` | `ctypes.memset` (fragile) | `zeroize::ZeroizeOnDrop` | `Arrays.fill` (not guaranteed) | `$secure_zero` + automatic `$drop` zeroization on `Secret[T]` |
+| Non-swappable keys | `mlock` / `VirtualLock` | same | `ctypes` `mlock` | `memsec::mlock` | off-heap native | `mlock` + `$tier1_secure_sram` + MPK (`PKRU`) |
+| AEAD & hashing | OpenSSL / libsodium | Crypto++ / Botan | `cryptography` | `ring` / `aes-gcm` / `blake3` | `javax.crypto.Cipher` | AES-NI / SHA-NI / ARMv8 Crypto hardware intrinsics |
+| CSPRNG | `getrandom` / `BCryptGenRandom` | `RAND_bytes` | `secrets` | `rand_core` / `getrandom` | `SecureRandom` | Hardware `RDSEED`/`RNDR` + OS CSPRNG seeded ChaCha20 |
+| Hardware enclaves | SGX SDK / SEV | SGX SDK | bindings | Fortanix EDP / Sev | Confidential JVM | Native SGX, AMD SEV-SNP, ARM TrustZone & WASM/eBPF sandbox |
+
+## 2. Cryptographic & Enclave API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `csprng_fill` | `$fn:"csprng_fill"($mut_ref Slice[uint8] out) -> Result[void, CryptoError]` | `O(N)` | Lock-free per-core ChaCha20 DRBG | Writes in-place into caller `out`; rekeys on fork |
+| `ct_eq` | `$const_time $fn:"ct_eq"($ref Slice[uint8] a, $ref Slice[uint8] b) -> bool` | `O(N)` | Pure stateless | Reads only; zero secret-dependent branches or cache loads |
+| `aead_seal` | `$fn:"aead_seal"(AeadAlg alg, $ref SecretKey key, $ref Slice[uint8] nonce, $ref Slice[uint8] aad, $mut_ref Buffer[uint8] pt_ct) -> Result[Tag16, CryptoError]` | `O(N)` | Stateless; nonce uniqueness caller-enforced | Encrypts in-place; `SecretKey` pinned in `$tier1_secure_sram` |
+| `aead_open` | `$fn:"aead_open"(AeadAlg alg, $ref SecretKey key, $ref Slice[uint8] nonce, $ref Slice[uint8] aad, $mut_ref Buffer[uint8] ct_pt, Tag16 tag) -> Result[void, CryptoError]` | `O(N)` | Stateless | Zeroizes output buffer on tag mismatch (`CryptoError::AuthFailed`) |
+| `secure_zero` | `$fn:"secure_zero"($mut_ref Slice[uint8] buf) -> void` | `O(N)` | Volatile compiler barrier | Guaranteed not elided by DCE (`-O3` safe) |
+
+## 3. Side-Channel Invariants, Failure Modes & Edge Cases
+
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+2. **AEAD tag verification failure**: `aead_open` MUST verify the 128-bit GHASH/Poly1305 tag in constant time AND `$secure_zero` the plaintext slice before returning `Err(CryptoError::AuthFailed)` so unauthenticated bytes are never exposed.
+3. **Nonce reuse / counter wrap**: `NonceCounter` rejects wraparound at `2^64 - 1` (`CryptoError::NonceExhausted`) and forces key rotation.
+4. **Fork / VM snapshot rollback**: `csprng_fill` checks `getpid` / VM generation counter (`__vetragot__` `got_epoch`) and mixes fresh `RDSEED`/`RNDR` entropy before emitting bytes.
+5. **Tamper / speculative fault**: `AsyncCryptoEngineFSM` transitions immediately to `$state_acrypto_sync_zeroization_fallback` and clears all `$tier1_secure_sram` key slots.
+
+## 4. Pure-Vetra Worked Example: Constant-Time AEAD Seal & Verify
+
+```vetra
+$struct: $state_aead_sealed {
+    $var: uint64 seq_no;
+    $var: bool tag_valid;
+}
+
+$struct: $state_aead_zeroized {
+    $var: uint64 seq_no;
+}
+
+$stmac: ($name <- "aead_session_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_aead_sealed;
+    $transition: ($from <- &$state_aead_sealed, $to <- &$state_aead_zeroized, $guard <- (tamper_or_drop == true)) {
+        $current_state <- &$state_aead_zeroized;
+    }
+}
+
+$fn:"seal_and_verify_frame"($ref SecretKey key, $ref Slice[uint8] nonce, $mut_ref Buffer[uint8] payload) -> Result[Tag16, CryptoError] {
+    Slice[uint8] empty_aad = Slice[uint8]::empty();
+    Tag16 tag = aead_seal(AeadAlg::AES_256_GCM, key, nonce, &empty_aad, &mut payload)?;
+    ret Ok(tag);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Use AES-256-GCM with AES-NI + PCLMULQDQ (`> 10 GB/s/core`) or ChaCha20-Poly1305 on CPUs without AES-NI; keep `SecretKey` objects in `mlock`ed `$tier1_secure_sram` to avoid page-fault timing spikes.
+- **Platform notes**: x86-64 lowers to `VAES`/`VPCLMULQDQ`/`SHA256RNDS2`; ARM64 lowers to `AESE`/`PMULL`/`SHA256H`; SGX/SEV-SNP enclaves use hardware-encrypted EPC/C-bit pages.
+- **Test & benchmark guidance**: Validate constant-time execution with Dudect-style statistical timing tests in `$bench`; run NIST CAVP / Wycheproof test vectors in `$test` (including tampered tags, zero-length AAD, and truncated ciphertexts).
+
+## 6. Cross-Links
+[`memory-safety.md`](memory-safety.md) · [`network-engine.md`](network-engine.md) · [`compilation-engine.md`](compilation-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+

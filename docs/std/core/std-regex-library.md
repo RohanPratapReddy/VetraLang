@@ -456,3 +456,43 @@ $fn:"audit_server_logs"(string log_file_path) -> void {
     }
 }
 ```
+
+---
+
+# 13. EXTENDED API REFERENCE: REDOS IMMUNITY, ERRORS, SAFETY & PARITY (`$std::regex`)
+
+## 1. Complexity & ReDoS Immunity Guarantees
+
+- **Linear-time D-FSA guarantee**: pure regular expressions (without backreferences) compile to a lazy/cached D-FSA guaranteeing **`O(n)` worst-case matching time** in input length `n`—completely immune to catastrophic backtracking (ReDoS) on adversarial inputs like `(a+)+b`.
+- **Zero-width match advancement**: `findall`, `finditer`, `split`, and `sub` advance by at least 1 UTF-8 scalar value after a zero-width match (`""`) to guarantee termination.
+- **UTF-8 boundary safety**: all `Match.span()` offsets `(start_byte, end_byte)` are guaranteed to lie on valid UTF-8 codepoint boundaries.
+
+## 2. Error Codes (`ERR_RE_001`–`ERR_RE_008`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_RE_001` | `PATTERN_SYNTAX_ERROR` | Unmatched `(`, `[`, invalid quantifier `{5,2}`, or trailing `\` |
+| `ERR_RE_002` | `CONFLICTING_FLAGS` | Both `RegexFlags.AsciiOnly` and `RegexFlags.Unicode` set simultaneously |
+| `ERR_RE_003` | `DFA_STATE_LIMIT_EXCEEDED` | Compiled D-FSA exceeded `comemsz` memory budget |
+| `ERR_RE_004` | `INVALID_CAPTURE_GROUP` | Unknown group index or `(?P<name>)` reference in `sub` replacement |
+| `ERR_RE_005` | `BACKREF_DEPTH_EXCEEDED` | Backreference/lookaround recursion exceeded `recmemdep` limit |
+| `ERR_RE_006` | `INVALID_UTF8_INPUT` | Non-UTF-8 byte sequence passed to string regex matcher |
+| `ERR_RE_007` | `QUANTIFIER_OVERFLOW` | Repetition count `{n,m}` exceeds `u32::MAX` or `10_000` compiled state cap |
+| `ERR_RE_008` | `GREP_FILE_OR_MMAP_ERROR` | `GrepEngine.search_file` / `search_directory` encountered OS I/O error |
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: compiled `Pattern` instances are immutable and **`Send + Sync`**; a single `Pattern` can be shared across all `$worker_pool` threads with zero locking (per-thread scratch state lives on the stack or thread-local `$tier0_cache`). `MatchIterator` and `GrepEngine` are `Send` only.
+- **Pattern cache (`purge()`)**: top-level `search`/`match_prefix`/`findall` cache recently compiled patterns in a bounded thread-safe LRU; `purge()` clears this cache to reclaim memory.
+
+| Feature | C (POSIX) | C++ | Python | Rust (`regex`) | Java | Vetra (`$std::regex`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ReDoS-safe linear DFA | – | No (backtracking) | No (backtracking) | Yes (`O(n)`) | No (backtracking) | Yes (D-FSA `O(n)`) |
+| Named captures | – | – | `(?P<name>...)` | `(?P<name>...)` | `(?<name>...)` | `(?P<name>...)` |
+| Streaming / mmap grep | `grep` (CLI) | – | – | `grep-searcher` | – | `GrepEngine`, `vgrep`, `igrep` |
+| Callback substitution | – | – | `re.sub(fn, text)` | `Captures` closure | `Matcher.replaceAll` | `Pattern.sub_func` |
+
+## 4. Test & Benchmark Guidance
+
+- **ReDoS adversarial test**: match `Pattern.compile("(a+)+b", ...)` against `"a" * 100_000 + "c"` and assert completion in `< 5 ms`.
+- **Throughput benchmark**: measure `GrepEngine.search_file` on a 1 GiB log file with `MemoryMapped` flag vs `ripgrep`.

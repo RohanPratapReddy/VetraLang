@@ -245,3 +245,77 @@ $fn:"query_semantic_memory"(&$buf[f32] query_embedding) -> void {
     }
 }
 ```
+
+---
+
+# 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::store`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SysStoreError {
+    ErrShardNotFound(string),
+    ErrQuorumNotReached(u32, u32), # (acked_replicas, required_majority)
+    ErrMultipartUploadAborted(string),
+    ErrObjectNotFound(string),
+    ErrRangeInvalid(u64, u64),
+    ErrVectorDimensionMismatch(u32, u32),
+    ErrSnowflakeClockRollback    # System clock moved backward before last timestamp
+}
+
+$fn:"sys_store_error_message"(SysStoreError err) -> string;
+```
+
+**Edge cases**:
+- `DistributedIdGenerator.generate_snowflake` embeds a 41-bit millisecond epoch, 10-bit `worker_node_id`, and 12-bit sequence counter (`4096` IDs/ms/node); if the sequence overflows within a single ms, it spins until the next ms, and if NTP steps the clock backward, it guards monotonicity.
+- `BlobObjectStore.complete_multipart` verifies every `S3MultipartChunk.etag_sha256` and part ordering before committing the object atomically.
+- `HnswVectorIndex.insert` requires `embedding.vector.len() == vector_dimensions`; mismatched dimensions are rejected cleanly rather than corrupting distance calculations.
+
+---
+
+# 9. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `DistributedCacheManager[V]` | yes | yes (sharded LRU + disk lock) | Owns hot/cold cache tiers | `O(1)` get/put/invalidate |
+| `ShardedStorageRouter` | yes | yes (immutable shard map) | Owns shard route table | `O(1)` hash/range route; `O(S)` scatter-gather |
+| `DistributedIdGenerator` | yes | yes (atomic CAS state) | Owns last-ms + sequence atomic | `O(1)` |
+| `HnswVectorIndex` | yes | yes (coarse/node RwLock) | Owns multi-layer HNSW graph | `O(log N)` approximate k-NN |
+| `BlobObjectStore` | yes | yes (HTTP/S3 client pool) | Owns S3 endpoint pool | Network/chunk-size bound |
+
+---
+
+# 10. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| HNSW Vector Index | `hnswlib` / `faiss` | `hnswlib` / `faiss` | `hnsw_rs` / `instant-distance` | `jvector` / Lucene HNSW | `HnswVectorIndex` |
+| S3 Multipart Store | `aws-sdk-cpp` | `boto3` | `aws-sdk-s3` / `object_store` | AWS SDK S3 | `BlobObjectStore` |
+| Snowflake / UUIDv7 | custom | `uuid6` | `uuid` (v7) / `snowflake` | `uuid-creator` | `DistributedIdGenerator` |
+
+---
+
+# 11. PERFORMANCE & PLATFORM NOTES
+
+- **HNSW Tuning**: `max_connections_m = 16..32` and `ef_construction = 200` achieve `> 98%` recall@10 at `< 1 ms` query latency on 1M 1536-dim `f32` vectors using `$std::simd` AVX-512 / NEON dot-product kernels.
+- **Hot/Cold Cache**: Hot tier resides in `$vmem.$tier0_cache` / `$tier2_dram` while cold evicted entries spill to `$tier5_storage` NVMe.
+
+---
+
+# 12. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) Snowflake monotonicity & uniqueness under 16 concurrent `$routine`s, (2) HNSW recall@10 vs. brute-force exact k-NN, (3) `BlobObjectStore` multipart upload + `get_object_range` byte accuracy, (4) `storage_replication_consensus_fsm` quorum timeout -> conflict rollback.
+- Benchmark HNSW QPS & recall@10, and cache hit/miss throughput (ops/s).
+
+---
+
+# 13. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { SysStoreError };
+    $fn: { sys_store_error_message }
+}
+```

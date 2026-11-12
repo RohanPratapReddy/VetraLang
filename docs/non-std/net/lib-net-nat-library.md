@@ -282,3 +282,75 @@ $fn:"setup_cluster_egress_nat"() -> void {
     }
 }
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EDGE CASES (`$lib::net::nat`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: NatError {
+    ErrBindingTableFull,        # Active bindings == max_bindings
+    ErrBindingCollision,        # Duplicate 5-tuple ForwardKey or ReverseKey
+    ErrBindingNotFound(u64),    # Unknown binding_id
+    ErrMalformedPacketHeader,   # Packet shorter than IPv4/IPv6 + L4 header
+    ErrChecksumInvalid,         # L3/L4 checksum verification failed before rewrite
+    ErrElevationDenied,         # PermissionMask gate rejected nat-elevate
+    ErrSessionRevoked(u64)      # Critical nat-revoke interrupt already tore down session
+}
+
+$fn:"nat_error_message"(NatError err) -> string;
+```
+
+**Edge cases**:
+- `translate_forward` and `translate_reverse` incrementally update the IPv4 header checksum and TCP/UDP pseudo-header checksum using RFC 1624 incremental checksum adjustment (`O(1)`) rather than recomputing over the entire payload.
+- `revoke_session` (`0xF4030A06`, `Interrupt Flag = True`) atomically marks the binding `$state_nat_revoking_critical`, raises the kernel interrupt, and drops any in-flight packets matching `FlowKey` before returning the slot to the free pool.
+- `reap_expired_sessions` scans the timing-wheel / LRU tail in `O(E)` expired entries rather than `O(max_bindings)` full-table scan.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `StatefulNatEngine` | yes | yes (lock-free partitioned hash table) | Owns pre-allocated `NatBinding` slab | `O(1)` create/translate/lookup/revoke |
+| `NatBinding` | yes | yes (value/atomic timestamps) | Owned by engine slab | `O(1)` |
+| `PermissionMask` | yes | yes (`Copy` value) | Plain value | `O(1)` bitwise intersection |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (Linux Netfilter / DPDK) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Stateful NAT + conntrack | `nf_conntrack` / `nft_nat` | none in STL | `scapy` (offline) | `etherparse` + custom table | none | `StatefulNatEngine` |
+| Incremental L3/L4 csum | `inet_proto_csum_replace4` | none | none | `internet_checksum` | none | `ChecksumStage` |
+| Permission mask gate | `secmark` / `ctmark` | none | none | custom | none | `compute_effective_permissions` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Cache-Line Slab**: Pre-allocating `max_bindings` `NatBinding` entries in `$vmem.$tier2_dram` at `StatefulNatEngine.new()` eliminates malloc/free jitter on the packet fastpath (`< 80 ns` per `NatPacketRewritePipeline` traversal).
+- **RSS Sharding**: Partition `StatefulNatEngine` tables per NIC RX queue (Receive-Side Scaling) for linear multi-core scaling with zero cross-core lock contention.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) TCP/UDP/ICMP forward + reverse translation with RFC 1624 checksum verification, (2) `ErrBindingTableFull` at `max_bindings`, (3) `nat-revoke` critical interrupt teardown, (4) `compute_effective_permissions` bitwise intersection, (5) `reap_expired_sessions` timing-wheel expiry.
+- Benchmark Mpps (million packets per second) and p99 per-packet rewrite latency (ns) on 64-byte and 1500-byte frames.
+
+---
+
+# 14. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { NatError };
+    $fn: { nat_error_message }
+}
+```

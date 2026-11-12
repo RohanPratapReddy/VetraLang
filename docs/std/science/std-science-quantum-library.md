@@ -218,3 +218,96 @@ $fn: "entry_quantum_relativity_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+## 6. Missing Exported Specifications, Edge Cases & Smoke Tests
+
+### 6.1 Exported Structs, Enums & Engine Aliases
+
+```vetra
+$type: LindbladMasterSolver <- OpenQuantumAndRelativityEngine;
+$type: KerrMetricSpinningBH <- KerrBlackHoleProps;
+
+$enum: QuantumCircuitGate {
+    GateI, GateX, GateY, GateZ, GateH, GateS, GateT,
+    GateRx, GateRy, GateRz, GateCNOT, GateCZ, GateSWAP, GateCCNOT
+}
+
+$struct: VariationalQaoaAnsatz {
+    u32 num_qubits,
+    u32 depth_p,
+    $vec<float64> gamma_angles,
+    $vec<float64> beta_angles
+}
+
+$struct: RelativisticEventCone {
+    $arr<float64, 4> origin_ct_xyz,
+    $arr<float64, 4> target_ct_xyz,
+    float64 minkowski_interval_ds2
+}
+
+$cls: QuantumWaveEngine {
+    # Bohr energy level E_n = -13.605693122994 eV * Z^2 / n^2 in Joules
+    $fn: hydrogen_bohr_energy_J(u32 n, u32 atomic_number_z) -> float64 {
+        $if (n == 0u) { $ret 0.0; }
+        float64 rydberg_J <- 2.1798723611035e-18;
+        float64 zf <- atomic_number_z as float64;
+        float64 nf <- n as float64;
+        $ret -rydberg_J * (zf * zf) / (nf * nf);
+    }
+}
+
+$cls: RelativisticMechanics {
+    # Minkowski spacetime interval ds^2 = (c*dt)^2 - dx^2 - dy^2 - dz^2 (+--- signature)
+    $fn: spacetime_interval_sq($arr<float64, 4> a, $arr<float64, 4> b) -> float64 {
+        float64 d0 <- b[0] - a[0];
+        float64 d1 <- b[1] - a[1];
+        float64 d2 <- b[2] - a[2];
+        float64 d3 <- b[3] - a[3];
+        $ret d0 * d0 - (d1 * d1 + d2 * d2 + d3 * d3);
+    }
+}
+```
+
+### 6.2 Error Semantics, Edge Cases, Thread-Safety & Memory Ownership
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+| Condition / Edge Case | Behaviour / Error Variant | Complexity & Notes |
+|---|---|---|
+| `|chi| > 1.0` or `mass_kg <= 0.0` in `kerr_black_hole_horizons` | `QuantumPhysicsError::NakedSingularitySpinExceedsMass` | `O(1)`; extremal limit `|chi| == 1.0` returns `r_+ = GM/c^2` |
+| `||H - H^\dagger||_F > eps` in Hamiltonian assembly/Lindblad | `QuantumPhysicsError::NonHermitianHamiltonian` | `O(d^2)` check |
+| `|Tr(rho) - 1.0| > tol` or negative eigenvalue `< -tol` during Lindblad RK4 | `QuantumPhysicsError::TraceNormDeviation` | Transitions to `$state_qm_norm_violation_fault` |
+| `ds^2 < 0` for timelike causal query | `QuantumPhysicsError::SpacelikeCausalViolation` | `O(1)` |
+| `QuantumCircuit` statevector allocation (`n` qubits) | `2^n * 16` bytes (`cmplx-float64`) | `O(2^n)` gate application; `n >= 28` requires `$vmem.$tier1_vram` or distributed slicing |
+
+- **Thread-Safety & Ownership**: `QuantumCircuit` owns its `statevec` (`$vec<cmplx-float64>`); gate methods mutate `$self` in place and are not concurrently callable without external synchronization. `DensityMatrix` and `OpenQuantumAndRelativityEngine` pure functions are thread-safe over immutable `&Mat<cmplx-float64>` inputs.
+
+### 6.3 Smoke Tests (`$test`)
+
+```vetra
+$import: {
+    QuantumWaveEngine, RelativisticMechanics,
+    OpenQuantumAndRelativityEngine, KerrBlackHoleProps, QuantumPhysicsError
+} $from "$std::science::quantum";
+
+$test: test_quantum_bohr_and_kerr_limits() {
+    float64 e1 <- QuantumWaveEngine::hydrogen_bohr_energy_J(1u, 1u);
+    float64 e2 <- QuantumWaveEngine::hydrogen_bohr_energy_J(2u, 1u);
+    $assert(e1 < e2 && e1 < -2.1e-18 && e2 > -6.0e-19);
+
+    # Valid sub-extremal Kerr black hole
+    Result<KerrBlackHoleProps, QuantumPhysicsError> ok_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 0.9);
+    $assert(ok_bh.is_ok());
+
+    # Super-extremal spin |chi| > 1.0 must fail with NakedSingularitySpinExceedsMass
+    Result<KerrBlackHoleProps, QuantumPhysicsError> bad_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 1.05);
+    $assert(bad_bh.is_err());
+
+    $arr<float64, 4> p0 <- [0.0, 0.0, 0.0, 0.0];
+    $arr<float64, 4> p1 <- [5.0, 3.0, 4.0, 0.0];
+    $assert(RelativisticMechanics::spacetime_interval_sq(p0, p1) == 0.0); # Null lightlike interval
+}
+```
+

@@ -308,3 +308,63 @@ $fn: "entry_csv_tsv_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 8. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::csv`)
+
+## 1. Error Taxonomy (`CsvErrorKind`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: CsvErrorKind : u16 {
+    InvalidUtf8         = 0,   # Non-UTF-8 byte sequence in strict UTF-8 mode
+    UnterminatedQuote   = 1,   # EOF reached inside an open quoted field
+    RaggedRow           = 2,   # Field count != header column count under RaggedPolicy::StrictError
+    FieldTooLarge       = 3,   # Single field exceeds max_field_bytes (default 10 MiB)
+    SniffFailed         = 4,   # Sniffer could not unambiguously detect delimiter/quotechar
+    DeserializeType     = 5    # CsvDeserialize field failed integer/float/date conversion
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `CsvReader` / `DictReader` | Owns mmap/buffered reader + scratch line buffer; `CsvRecordRef` borrows into scratch until next `next_row()` | `&mut self` (single cursor) | O(bytes) via SIMD quote-parity scan | Zero-allocation per-row iteration with `CsvRecordRef` |
+| `CsvWriter` / `DictWriter` | Owns temp-file + buffered writer; `flush_atomic()` fsyncs & renames | `&mut self` | O(bytes) | Writes `.tmp` then atomic `rename` |
+| `DialectRegistry` | Global thread-safe registry (`RwLock`) | `Send + Sync` | O(1) lookup | Built-in presets: `Rfc4180Strict`, `Excel`, `ExcelTab`, `Unix` |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| UTF-8 BOM (`\xEF\xBB\xBF`) | Stripped automatically when `BomKind::AutoStrip`; preserved when `BomKind::Preserve` |
+| Formula injection (`=`, `+`, `-`, `@`, `\t`, `\r` prefix) | `sanitize_csv_cell` prepends `'` and quotes field when `ExcelSafe` mode is active |
+| Empty file vs header-only file | Empty file yields 0 rows (`infer_csv_schema` returns empty schema); header-only yields 0 data rows |
+| `RaggedPolicy` | `StrictError` fails on mismatched column count; `PadNull` pads short rows; `CaptureBadRow` routes to sink |
+| Embedded `\r\n` inside quotes | Preserved as part of field value; never treated as record separator |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::csv`) | C (`libcsv`) | C++ (`fast-cpp-csv-parser`) | Python (`csv`) | Rust (`csv` crate) | Java (`Apache Commons CSV`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Reader / DictReader | `CsvReader`, `DictReader` | `csv_parse` | `io::CSVReader` | `csv.reader`, `csv.DictReader` | `csv::Reader` | `CSVParser` |
+| Writer / DictWriter | `CsvWriter`, `DictWriter` | `csv_fwrite` | Custom | `csv.writer`, `csv.DictWriter` | `csv::Writer` | `CSVPrinter` |
+| Dialect sniffer | `Sniffer`, `CsvDialect` | N/A | N/A | `csv.Sniffer`, `csv.Dialect` | `csv_sniffer` | `CSVFormat` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "csv_formula_sanitization_and_rfc4180" {
+    assert_eq(sanitize_csv_cell("=CMD()"), "'=CMD()");
+    assert_eq(sanitize_csv_cell("normal"), "normal");
+}
+
+$bench: "csv_simd_parse_1m_rows" {
+    $var: CsvDialect cfg <- CsvDialect::preset(CsvPreset::Rfc4180Strict);
+    $var: CsvReader r <- CsvReader::open("testdata/1m_rows.csv", cfg)?;
+    while (r.next_record()?.is_some()) {}
+}
+```

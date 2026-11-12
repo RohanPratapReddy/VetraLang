@@ -442,3 +442,61 @@ $var: $arr[float64] sinogram <- radon(&phantom_256x256, &theta_180_deg);
 $var: $arr[float64] reconstructed_ct <- iradon(&sinogram, &theta_180_deg, "RamLak");
 ```
 
+---
+
+# 10. COMPLETE API REFERENCE ADDENDUM — `scipy.fft` PARITY, ERROR MODEL & BENCHMARKS
+
+## 1. `TransformError` & `scipy.fft` Functional Parity
+
+```vetra
+$enum: TransformError {
+    EmptyInputSignal,              # N == 0
+    NonFiniteInput,                # NaN or Inf in time/frequency domain operand
+    InvalidPrewarpFrequency,       # prewarp_hz >= 1.0 / (2.0 * Ts) (exceeds Nyquist)
+    RocExcludesUnitCircle,         # Z-transform ROC does not contain |z| = 1
+    ContradictoryWaveletFilter,    # unknown wavelet name or signal shorter than filter support
+    NolaConstraintViolated         # ISTFT window overlap-add fails NOLA > 0
+}
+
+# scipy.fft / numpy.fft typed helpers
+$fn:"fftfreq"(u64 n, float64 d <- 1.0) -> $arr[float64];
+$fn:"rfftfreq"(u64 n, float64 d <- 1.0) -> $arr[float64];
+$fn:"fftshift"[T](&$arr[T] x) -> $arr[T];
+$fn:"ifftshift"[T](&$arr[T] x) -> $arr[T];
+$fn:"next_fast_len"(u64 target, bool real <- false) -> u64; # 2^a * 3^b * 5^c * 7^d smooth length
+$fn:"rfft"(&$arr[float64] x, FftNormMode norm <- FftNormMode::Backward) -> Result[$arr[cmplx-float64], TransformError];
+$fn:"irfft"(&$arr[cmplx-float64] X, Option[u64] n <- None, FftNormMode norm <- FftNormMode::Backward) -> Result[$arr[float64], TransformError];
+$fn:"hfft"(&$arr[cmplx-float64] x, Option[u64] n <- None) -> Result[$arr[float64], TransformError];
+$fn:"ihfft"(&$arr[float64] x, Option[u64] n <- None) -> Result[$arr[cmplx-float64], TransformError];
+$fn:"dct"(&$arr[float64] x, u8 type_id <- 2u, bool ortho <- true) -> Result[$arr[float64], TransformError];
+$fn:"idct"(&$arr[float64] X, u8 type_id <- 2u, bool ortho <- true) -> Result[$arr[float64], TransformError];
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `TransformError` | Notes |
+| :--- | :--- | :--- |
+| `fft` / `rfft` with `N == 0` | `Err(TransformError::EmptyInputSignal)` | `N == 1` returns `[x[0]]` in `O(1)` |
+| `NaN` / `Inf` in strict mode | `Err(TransformError::NonFiniteInput)` | Propagates `NaN` in unchecked `fft_raw` |
+| `next_fast_len(n)` | `O(log n)` 7-smooth search | Avoids `O(N log N)` Bluestein overhead for large prime `N` |
+| `istft` with zero-sum window overlap | `Err(TransformError::NolaConstraintViolated)` | Check NOLA (`Nonzero Overlap Add`) before synthesis |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `FftPlan` is immutable after twiddle-factor precomputation and `$sync`-safe; each worker supplies its own scratch buffer or uses thread-local `$vmem.$tier0_cache` arenas. Out-of-place transforms return owned `$arr` buffers; in-place transforms mutate `&mut $arr` with zero heap allocation.
+
+```vetra
+$test: "transforms_fft_dct_and_parseval_smoke" {
+    $var: $arr[float64] x <- [1.0, 2.0, 3.0, 4.0];
+    $var: $arr[cmplx-float64] X <- rfft(&x, FftNormMode::Backward).unwrap();
+    $var: $arr[float64] x_rec <- irfft(&X, Some(4u), FftNormMode::Backward).unwrap();
+    for (u64 i <- 0u; i < 4u; i <- i + 1u) {
+        assert_true(abs(x[i] - x_rec[i]) < 1e-12);
+    }
+    $var: $arr[float64] c <- dct(&x, 2u, true).unwrap();
+    $var: $arr[float64] x_dct <- idct(&c, 2u, true).unwrap();
+    assert_true(abs(x[0] - x_dct[0]) < 1e-12);
+}
+```
+
+

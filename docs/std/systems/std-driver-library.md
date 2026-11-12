@@ -264,3 +264,166 @@ $fn:"initialize_ethernet_nic"() -> void {
     }
 }
 ```
+
+---
+
+# 10. TYPED ERROR MODEL & EXTENDED DRIVER APIS
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 1. Typed `DriverError` Enum & Helpers
+
+```vetra
+$enum: DriverError {
+    ErrDeviceNotFound,          # PCI BDF or MMIO physical range absent
+    ErrBarUnmapped,             # BAR index unused or I/O-space BAR mapped as MMIO
+    ErrBarSizeZero,             # BAR length_bytes == 0
+    ErrInvalidOffset,           # MMIO offset + width > size_bytes or unaligned
+    ErrDmaAllocFailed,          # Coherent DMA page allocation failed
+    ErrDmaRingFull,             # DmaRingBuffer head/tail capacity exhausted
+    ErrDmaTimeout,              # Hardware failed to set completion status within deadline
+    ErrIommuFault,              # VT-d / SMMU IOVA mapping rejected or page-table fault
+    ErrIrqRegisterFailed,       # MSI-X vector exhausted or IRQ line conflict
+    ErrDeviceRemoved,           # PCIe surprise hot-unplug (all-ones 0xFFFF_FFFF read)
+    ErrNotSupported
+}
+
+$fn:"driver_error_message"(DriverError err) -> string;
+$fn:"driver_error_is_fatal"(DriverError err) -> bool;
+```
+
+## 2. Extended MMIO, PCIe, DMA & Scatter-Gather APIs
+
+```vetra
+$enum: MemoryBarrierKind {
+    Full,                       # x86 mfence / ARM dmb sy
+    Read,                       # x86 lfence / ARM dmb ld
+    Write                       # x86 sfence / ARM dmb st
+}
+
+$enum: DmaDirection {
+    ToDevice,
+    FromDevice,
+    Bidirectional
+}
+
+$struct: ScatterGatherEntry {
+    u64 dma_iova_addr;
+    u32 byte_length;
+    u32 flags;
+}
+
+$struct: CoherentDmaBuffer {
+    *mut u8 virtual_addr;
+    u64 physical_addr;
+    u64 iova_addr;
+    u64 size_bytes;
+}
+
+$class: "MmioRegionExt" {
+    $fn:"read_u32_checked"(u64 offset) -> Result<u32, DriverError>;
+    $fn:"write_u32_checked"(u64 offset, u32 val) -> Result<void, DriverError>;
+    $fn:"fence"(MemoryBarrierKind kind) -> void;
+    $fn:"unmap"(&mut MmioRegion self) -> void;
+    $fn:"is_hot_unplugged"(&MmioRegion self, u64 vendor_reg_offset) -> bool; # Checks 0xFFFF_FFFF
+}
+
+$class: "PciDeviceExt" {
+    $fn:"read_config_u16"(u16 offset) -> Result<u16, DriverError>;
+    $fn:"write_config_u16"(u16 offset, u16 val) -> Result<void, DriverError>;
+    $fn:"find_capability"(u8 cap_id) -> Option<u8>;
+    $fn:"set_power_state_d0"(&mut PciDevice self) -> Result<void, DriverError>;
+    $fn:"reset_flr"(&mut PciDevice self) -> Result<void, DriverError>; # Function-Level Reset
+}
+
+$class: "DmaAllocator" {
+    $fn:"alloc_coherent"(u64 size_bytes, u64 align_bytes) -> Result<CoherentDmaBuffer, DriverError>;
+    $fn:"free_coherent"(CoherentDmaBuffer buf) -> void;
+    $fn:"sync_for_device"(CoherentDmaBuffer &buf, DmaDirection dir) -> void;
+    $fn:"sync_for_cpu"(CoherentDmaBuffer &buf, DmaDirection dir) -> void;
+    $fn:"map_scatter_gather"(IommuDomain &dom, &$buf[u8] host_buf, DmaDirection dir) -> Result<$list<ScatterGatherEntry>, DriverError>;
+}
+```
+
+**Edge cases**:
+- Unaligned MMIO access (e.g. `read_u32` at `offset % 4 != 0`) or `offset + width > size_bytes` returns `ErrInvalidOffset` in checked mode and traps in unchecked mode.
+- Reading `0xFFFF_FFFF` from a PCIe Vendor ID or status register indicates surprise hot-unplug or PCIe link down; drivers must transition `hardware_device_driver_fsm` to `$state_device_error_halted` and stop submitting DMA descriptors.
+- `DmaRingBuffer.submit_transfer` returns `ErrDmaRingFull` when `(head + 1) % ring_capacity == tail`; callers must call `reap_completions()` before retrying.
+- Non-cache-coherent architectures (ARM64 without CCI) require `sync_for_device` before doorbell write and `sync_for_cpu` after completion reap.
+
+---
+
+# 11. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `MmioRegion` | yes | yes (atomic volatile ops) | Exclusive BAR mapping (`Drop` unmaps) | `O(1)` per register access |
+| `PciDevice` | yes | no | Exclusive BDF driver handle | `O(1)` config/BAR ops |
+| `DmaRingBuffer` | yes | yes (lock-free atomic head/tail) | Owns pinned descriptor ring | `O(1)` submit; `O(k)` reap (`k` completions) |
+| `CoherentDmaBuffer` | yes | no | Owns DMA-coherent pages | `O(1)` alloc/free; `O(n)` cache sync on non-coherent ARM |
+| `IommuDomain` | yes | yes (page-table spinlock) | Owns hardware IOVA page tables | `O(log P)` map/unmap |
+| `InterruptController` | yes | yes | Platform APIC/GIC/PLIC handle | `O(1)` mask/unmask/ack |
+
+---
+
+# 12. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (Linux Kernel) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| MMIO volatile access | `ioremap` / `readl` / `writel` | `volatile` / none in STL | `mmap` (user space) | `volatile` / `tock-registers` | `VarHandle` / FFM | `MmioRegion` |
+| PCIe BAR & config | `pci_iomap` / `pci_enable_msix` | none | none | `pci` / OS-dev crates | none | `PciDevice` |
+| Coherent DMA & rings | `dma_alloc_coherent` | none | none | `dma-api` | none | `DmaAllocator`, `DmaRingBuffer` |
+| IOMMU isolation | `iommu_map` | none | none | `iommu` | none | `IommuDomain` |
+| Top/bottom-half IRQ | `request_threaded_irq` | none | none | custom ISR + waker | none | `InterruptController`, `pcie_dma_isr_pipeline` |
+
+---
+
+# 13. PERFORMANCE & PLATFORM NOTES
+
+- **Memory Ordering**: `MmioRegion.write_u32` uses volatile store without full barrier; always issue `memory_barrier()` (`MemoryBarrierKind.Write`) after populating `DmaDescriptor` entries and before writing the hardware doorbell register.
+- **Posted Writes**: PCIe MMIO writes are posted; to ensure a device has actually observed a register write (e.g. before enabling interrupts or sleeping), perform a dummy `read_u32` on the same BAR.
+- **Platforms**: Linux kernel-mode / VFIO user-space (`vfio-pci`) maps `MmioRegion` via `/dev/vfio/*` with IOMMU `IommuDomain` enforced by hardware. Bare-metal targets map physical BARs directly.
+
+---
+
+# 14. TESTING & BENCHMARK GUIDANCE
+
+- Test drivers without physical silicon using `VirtPciDevice`, `MockNvmeQueue`, and the IOMMU descriptor bounds verifier in [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md).
+- Mandatory test matrix: (1) out-of-bounds MMIO offset, (2) DMA ring wrap-around at `ring_capacity`, (3) IOMMU unmapped IOVA fault, (4) `0xFFFF_FFFF` surprise hot-unplug detection, (5) MSI-X top-half ack + `$micro_routine` reap latency.
+- Benchmark DMA throughput (GiB/s) and p99 interrupt-to-reap latency across 64 B, 4 KiB, and 64 KiB scatter-gather transfers.
+
+---
+
+# 15. ADDITIONAL PRACTICAL EXAMPLES
+
+## 2. Coherent DMA Descriptor Submission with Write Barrier
+```vetra
+at $env:$path::$default <- "std.driver" get {
+    "MmioRegion", "MmioRegionExt", "DmaRingBuffer", "DmaAllocator",
+    "CoherentDmaBuffer", "MemoryBarrierKind", "DmaDirection"
+}
+
+$fn:"submit_tx_packet"(MmioRegion &regs, DmaRingBuffer &mut ring) -> Result<u32, DriverError> {
+    $var: CoherentDmaBuffer pkt <- DmaAllocator.alloc_coherent(4096, 4096)?;
+    DmaAllocator.sync_for_device(&pkt, DmaDirection.ToDevice);
+    $var: u32 slot <- ring.submit_transfer(pkt.iova_addr, 1500, true)?;
+    MmioRegionExt.fence(MemoryBarrierKind.Write);
+    regs.write_u32(0x0400, slot); # Ring hardware TX doorbell
+    ret Ok(slot);
+}
+```
+
+---
+
+# 16. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $obj: { MmioRegionExt, PciDeviceExt, DmaAllocator };
+    $struct: { ScatterGatherEntry, CoherentDmaBuffer };
+    $enum: { DriverError, MemoryBarrierKind, DmaDirection };
+    $fn: { driver_error_message, driver_error_is_fatal }
+}
+```

@@ -1,6 +1,6 @@
 # I/O STREAMS, MANIPULATORS, SYNCSTREAMS & PRINT LIBRARY ($std::streams)
 
-- **NOTE**: This specification defines the complete Stream Input/Output Standard Library (`$std::streams`, aliased as `$std::iostream`) providing native equivalents for `<iosfwd>`, `<ios>`, `<streambuf>`, `<istream>`, `<ostream>`, `<iostream>`, `<fstream>`, `<sstream>`, `<iomanip>`, `<syncstream>`, and `<print>` — layered directly over zero-copy asynchronous `io_uring` / `IOCP` primitives from [`std-io-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-io-library.md).
+- **NOTE**: This specification defines the complete Stream Input/Output Standard Library (`$std::streams`, aliased as `$std::iostream`) providing native equivalents for `<iosfwd>`, `<ios>`, `<streambuf>`, `<istream>`, `<ostream>`, `<iostream>`, `<fstream>`, `<sstream>`, `<iomanip>`, `<syncstream>`, and `<print>` — layered directly over zero-copy asynchronous `io_uring` / `IOCP` primitives from [`std-io-library.md`](std-io-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -305,3 +305,39 @@ $fn:"concurrent_worker_log"(u32 worker_id, f64 throughput_gbps) -> void {
     sync_out.emit();
 }
 ```
+
+---
+
+# 9. EXTENDED API REFERENCE: MANIPULATORS, ERRORS, SAFETY & PARITY (`$std::streams`)
+
+## 1. Manipulator Stickiness & Stream State Rules
+
+- **Non-sticky `setw(n)`**: applies **only** to the next formatted output field and automatically resets `field_width <- 0` afterward.
+- **Sticky manipulators**: `setprecision`, `setfill`, `setbase`, `hex`/`dec`/`oct`, `fixed`/`scientific`, `boolalpha`/`noboolalpha`, and `left`/`right`/`internal` persist on `IosBase` until explicitly altered.
+- **`endl` vs `'\n'`**: `endl` writes `'\n'` **and** flushes the underlying `BasicStreamBuf` (`pubsync()`), incurring a syscall on every line; prefer `'\n'` or `println` in hot loops.
+- **`sync_with_stdio(false)`**: decouples `cin`/`cout`/`cerr`/`clog` from `$std::clib::stdio` synchronization locks, enabling large internal `$vmem.$tier2_dram` buffering (~5×–10× higher throughput).
+- **`IoStateFlags` recovery**: once `FailBit` or `EofBit` is set, subsequent reads no-op until `stream.clear()` resets `IoStateFlags::GoodBit`.
+
+## 2. Error Codes (`ERR_STRM_001`–`ERR_STRM_006`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_STRM_001` | `FILE_OPEN_FAILED` | `IFStream`/`OFStream`/`FStream.open()` failed (not found, permissions, `NoReplace` exists) |
+| `ERR_STRM_002` | `STREAM_FAIL_OR_EOF` | Extraction failed (`FailBit`) or EOF reached before reading (`EofBit`) |
+| `ERR_STRM_003` | `STREAM_BAD_IO` | Underlying `BasicStreamBuf` write/sync returned hardware or OS I/O error (`BadBit`) |
+| `ERR_STRM_004` | `INVALID_SEEK_DIR` | `seekp` / `pubseekoff` target offset < 0 or unseekable stream |
+| `ERR_STRM_005` | `SYNCSTREAM_EMIT_FAILED` | `OSyncStream.emit()` failed writing to wrapped `BasicStreamBuf` |
+| `ERR_STRM_006` | `INVALID_FORMAT_STRING` | Runtime format string mismatch in `vprint_unicode` / `vprint_nonunicode` |
+
+## 3. Thread-Safety, Parity & Test Guidance
+
+- **Thread-safety**: concurrent writes to `cout`/`cerr` without `OSyncStream` are data-race-free at the character/call level when `sync_with_stdio(true)`, but may interleave across calls; `OSyncStream` buffers per-thread in `local_staging` and emits atomically on `emit()` or `$drop`. `IFStream`, `OFStream`, `FStream`, and `StringStream` are `Send` only.
+
+| Feature | C++23 | Python | Rust | Java | Vetra (`$std::streams`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Standard streams | `cin`, `cout`, `cerr`, `clog` | `sys.stdin`/`stdout`/`stderr` | `std::io::stdin`/`stdout` | `System.in`/`out`/`err` | `cin`, `cout`, `cerr`, `clog` |
+| File / String streams | `<fstream>`, `<sstream>` | `open()`, `io.StringIO` | `BufReader<File>`, `Cursor` | `FileReader`, `StringWriter` | `IFStream`, `OFStream`, `StringStream` |
+| Atomic thread stream | `std::osyncstream` | – | – | – | `OSyncStream` |
+| Fast print | `<print>` (`std::println`) | `print()` | `println!` | `PrintStream.printf` | `print`, `println`, `vprint_unicode` |
+
+- **Test guidance**: spawn 16 threads writing 1,000 multi-part lines via `OSyncStream` to a shared `StringStream` and assert zero interleaved lines; test `setw` non-stickiness vs `setprecision` stickiness.

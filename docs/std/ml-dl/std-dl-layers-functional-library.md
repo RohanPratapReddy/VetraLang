@@ -435,3 +435,85 @@ $export: {
 };
 ```
 
+---
+
+# 4. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 4.1 Cross-Language Parity Map
+
+| Capability | C / C++ (LibTorch / cuDNN) | Python (PyTorch / Keras) | Rust (`burn` / `candle`) | Java (DL4J / DJL) | Vetra `$std::dl::nn` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Linear / Conv layers | `torch::nn::Linear`, `Conv2d` | `nn.Linear`, `nn.Conv2d`, `keras.layers.Dense` | `burn::nn::Linear`, `Conv2d` | `DenseLayer`, `ConvolutionLayer` | `Linear`, `Dense`, `Conv1d`–`Conv3d`, `LazyConv*` |
+| Normalization | `BatchNorm2d`, `LayerNorm` | `nn.BatchNorm2d`, `nn.RMSNorm` | `BatchNorm`, `LayerNorm` | `BatchNormalization` | `BatchNorm1d`–`3d`, `SyncBatchNorm`, `LayerNorm`, `RMSNorm`, `GroupNorm` |
+| Attention & Transformers | `nn::MultiheadAttention`, FlashAttn | `nn.MultiheadAttention`, `F.scaled_dot_product_attention` | `MultiHeadAttention` | `MultiHeadAttentionLayer` | `MultiheadAttention`, `GroupedQueryAttention`, `MultiHeadLatentAttention`, `NNFunctional::scaled_dot_product_attention` |
+| MoE & Hybrid ML/DL | Megatron-Core MoE | `MixtralSparseMoeBlock` | custom | custom | `MixtureOfExpertsLayer`, `HybridMixtureOfExpertsLayer` (`dl::*` + `ml::*`) |
+| Losses | `CrossEntropyLoss`, `MSELoss` | `nn.CrossEntropyLoss`, `keras.losses.*` | `CrossEntropyLoss`, `MseLoss` | `LossMCXENT`, `LossMSE` | All 22 PyTorch + 19 Keras losses (`CrossEntropyLoss`, `CTCLoss`, `DiceLoss`, etc.) |
+| Init / Utils / Pruning | `torch::nn::init`, `clip_grad_norm_` | `nn.init.*`, `nn.utils.*` | `Initializer` | `WeightInit` | `NNInit`, `KerasInitializer`, `NNUtils` |
+
+## 4.2 Layer & Functional Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `Linear` / `Dense` | `O(B · in · out)` | `weight` / `kernel` & `bias` in `$param` | Concurrent `forward` safe; `init` mutates `$param` | `ShapeMismatchForwardError` |
+| `Conv1d`–`Conv3d` / `SeparableConv*` | `O(B · C_out · C_in/g · K · spatial)` | `$param` weights; `$preg` im2col/Winograd scratch | Concurrent `forward` safe | `ShapeMismatchForwardError` |
+| `BatchNorm*` / `SyncBatchNorm` | `O(N)` per forward/backward | `$param` (`gamma`/`beta`) + `$pbuf` (`running_mean`/`var`) | `eval()` thread-safe; `train()` mutates `$pbuf`; `SyncBatchNorm` all-reduces across ranks | `ShapeMismatchForwardError` |
+| `MultiheadAttention` / `GroupedQueryAttention` | `O(B · H · S² · D)` (Flash SDPA `O(S)` memory) | `$param` projections; optional `StaticKVCache` in `$pbuf` | `forward` safe without KV cache; `&mut StaticKVCache` requires exclusive stream | `ShapeMismatchForwardError` |
+| `Embedding` / `EmbeddingBag` | `O(B · L · D)` | `$param` table; `sparse: true` emits `$pslice` gradients | Concurrent `forward` safe; sparse scatter mutates `$param` | `ShapeMismatchForwardError` |
+| `NNInit::*` | `O(numel(tensor))` | Mutates `$mut $param[float32]` in-place | Exclusive `&mut` required | `NonParametricContainerError` |
+| `NNUtils::clip_grad_norm_` | `O(total_params)` | Reads/scales `$preg` slots of `$plist[$mut $param]` | Exclusive optimizer/step thread | `NonParametricContainerError`, `NanOrInfGradientOverflowError` |
+| `NNUtils::fuse_conv_bn_eval` | `O(C_out · C_in · K)` | Produces a new `Conv2d` with folded `$param` | Requires `eval()` mode; not concurrent with `train()` | `ShapeMismatchForwardError` |
+
+## 4.3 Edge Cases & Numerical Stability
+
+1. **`Conv*` padding modes & groups**: `in_channels % groups == 0` and `out_channels % groups == 0` are checked at construction; invalid `padding` strings other than `"valid"` / `"same"` / numeric tuples fail immediately.
+2. **`BatchNorm*` in `eval()` vs `train()` with `batch_size == 1`**: during `train()`, `BatchNorm*` with `batch_size == 1` cannot compute unbiased variance (`N - 1 = 0`) and raises a shape/stat error unless `eval()` is active.
+3. **`scaled_dot_product_attention` backend selection**: `SdpaBackend::FLASH_ATTENTION` requires `float16`/`bfloat16` and `head_dim <= 256`; otherwise it falls back to `EFFICIENT_ATTENTION` or `MATH` without changing numerical semantics.
+4. **`CrossEntropyLoss` & `BCEWithLogitsLoss` log-sum-exp stability**: both compute log-sum-exp in `float32` accumulation internally even when activations are `float16`/`bfloat16`, preventing underflow/overflow.
+5. **`CTCLoss` with `zero_infinity: true`**: sequences where `input_length < target_length` produce `+inf` loss; `zero_infinity: true` zeroes both the infinite loss and its gradients instead of propagating `NaN`.
+6. **`clip_grad_norm_` with `error_if_nonfinite: true`**: if total norm is `NaN` or `Inf`, returns `Err` instead of scaling parameters by `NaN`.
+7. **Hybrid MoE (`HybridMixtureOfExpertsLayer`)**: `ml::*` expert slots are `$static` and excluded from `named_parameters()`; gradients flow only through `dl::*` experts and `HybridExpertRouter` via `StraightThroughBridge`.
+
+## 4.4 Worked Example — GQA + SwiGLU Transformer Block With Init & Grad Clipping
+
+```vetra
+$import: { $std::dl; }
+
+$cls: "TransformerBlock" implements Module {
+    $field: RMSNorm attn_norm;
+    $field: GroupedQueryAttention attn;
+    $field: RMSNorm ffn_norm;
+    $field: SwiGLUFFN ffn;
+
+    $mtd: "new"(usize d_model, usize n_heads, usize n_kv_heads, usize hidden_dim) -> TransformerBlock {
+        $var: TransformerBlock blk <- TransformerBlock {
+            attn_norm: RMSNorm::new([d_model], Some(1e-6)),
+            attn: GroupedQueryAttention::new(d_model, n_heads, n_kv_heads, false),
+            ffn_norm: RMSNorm::new([d_model], Some(1e-6)),
+            ffn: SwiGLUFFN::new(d_model, hidden_dim)
+        };
+        NNInit::kaiming_uniform_(blk.ffn.gate_proj.weight, 0.0, "fan_in", "silu");
+        ret blk;
+    }
+
+    $mtd: "forward"($self_ref, &$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
+        $var: $preg[float16] h <- x + $cslf.attn.forward($cslf.attn_norm.forward(x), kv_cache);
+        ret h + $cslf.ffn.forward($cslf.ffn_norm.forward(h));
+    }
+}
+
+$fn: clip_and_check(&$plist[$mut $param[float32]] params) -> Result[float64, DlError] {
+    $var: float64 norm <- NNUtils::clip_grad_norm_(params, 1.0, 2.0, true)?;
+    ret Ok(norm);
+}
+```
+
+## 4.5 Performance, Platform & Test Guidance
+
+- **Flash SDPA & TensorCore Fusion**: `GroupedQueryAttention`, `MultiHeadLatentAttention`, and `NNFunctional::scaled_dot_product_attention` dispatch to fused FlashAttention-style kernels in `$tier1_vram` SRAM on GPU and tiled AMX/AVX-512 on CPU.
+- **Conv-BN Folding**: call `NNUtils::fuse_conv_bn_eval(conv, bn)` before exporting to `.vts`/ONNX/TFLite to eliminate batch-norm memory traffic during inference.
+- **Testing & Benchmarks**:
+  - **Shape & parity tests**: test every `Conv*`/`Pool*`/`Pad*` layer on boundary kernel sizes, dilations, and odd spatial dimensions; verify `fuse_conv_bn_eval` output matches `conv -> bn` within `1e-5` (`f32`).
+  - **Gradient checks**: verify `SwiGLUFFN`, `RMSNorm`, `HuberLoss`, and `CTCLoss` backward passes via `AutogradFunctional::vjp`.
+  - **Benchmarks**: report TFLOP/s for `Linear`/`Conv2d`/`scaled_dot_product_attention` across `f32`, `bf16`, and `f16` on target CPU/GPU/MPU backends.
+- **Cross-links**: [`std-dl-library.md`](std-dl-library.md), [`std-dl-optimizers-schedules-library.md`](std-dl-optimizers-schedules-library.md), [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md).
+

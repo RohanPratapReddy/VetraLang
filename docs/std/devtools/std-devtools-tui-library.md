@@ -324,3 +324,75 @@ $export: {
     $state_tui_palette, $state_tui_modal, $state_tui_visual_select
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::tui`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: TuiError {
+    ErrNotATty,                 # Stdin/stdout is not an interactive terminal
+    ErrRawModeFailed(string),   # termios / ConPTY SetConsoleMode failed
+    ErrIoWriteFailed,
+    ErrImageProtocolUnsupported,
+    ErrSnapshotMismatch(string) # MockTerminalBackend golden diff failed
+}
+
+$fn:"tui_error_message"(TuiError err) -> string;
+```
+
+**Edge cases**:
+- `CellBuffer.set_string` checks `display_width` (`wcwidth`) of every UAX #29 grapheme cluster: if a 2-column CJK/emoji character would straddle the right edge of `Rect` or overwrite half of an existing wide char, it cleanly replaces the orphaned cell with a space rather than corrupting terminal cursor alignment.
+- `TerminalSession.restore()` runs unconditionally on `Drop` (including panic unwind) to exit Alternate Screen (`CSI ?1049l`), disable SGR mouse (`CSI ?1006l`), disable bracketed paste (`CSI ?2004l`), and restore original `termios`/ConPTY flags.
+- `TerminalSession.flush_diff` wraps updates in `CSI ?2026h` ... `CSI ?2026l` (Synchronized Output) when supported, eliminating tearing and flicker on 60–120 Hz redraws.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `TerminalSession` | yes | no | Owns raw TTY handle (`Drop` restores) | `O(C)` diff flush (`C` changed cells) |
+| `CellBuffer` | yes | no | Owns `cols * rows` `Cell` vec | `O(W * H)` diff; `O(1)` swap |
+| `Layout` | yes | yes | Stateless constraint solver | `O(N)` Simplex/Cassowary linear split |
+| `KeymapTrie` | yes | no | Owns chord prefix trie | `O(1)` per key feed |
+| `MockTerminalBackend` | yes | no | Owns virtual `CellBuffer` | `O(W * H)` snapshot |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| TUI Diff Grid + Widgets | `ncurses` / `FTXUI` | `textual` / `rich` | `ratatui` + `crossterm` | `lanterna` | `TerminalSession`, `CellBuffer`, `Layout` |
+| Kitty `CSI u` + Sync 2026 | `notcurses` | `textual` | `crossterm` / `termwiz` | none | `TerminalCapabilities`, `begin_sync_frame` |
+| Braille / Quadrant Canvas | `notcurses` | `drawille` | `ratatui::widgets::Canvas` | none | `TuiCanvas` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **Zero-Flicker Diffing**: `CellBuffer.diff_to_ansi` emits SGR attributes only when `Style` changes from the previous cell (RLE SGR compression) and skips identical cells between `prev` and `next`, keeping typical frame payloads `< 2 KiB` even on `200x60` terminals.
+- **Windows ConPTY**: `TerminalSession.enter_raw` enables `ENABLE_VIRTUAL_TERMINAL_INPUT` and `ENABLE_VIRTUAL_TERMINAL_PROCESSING` and reads `WINDOW_BUFFER_SIZE_EVENT` natively.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Drive all widget, layout, and `tui_mode_fsm` tests headlessly via `MockTerminalBackend` with `assert_tui_snapshot`, testing narrow (`40x12`), wide (`160x48`), and CJK/ZWJ-emoji truncation cases.
+- Benchmark `CellBuffer.diff_to_ansi` throughput (frames/s) on a `200x60` grid with 10% and 100% dirty cells.
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { TuiError };
+    $fn: { tui_error_message }
+}
+```

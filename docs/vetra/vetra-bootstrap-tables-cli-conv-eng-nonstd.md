@@ -53,7 +53,7 @@
 | **21** | [`compilation-engine.md`](../engines/compilation-engine.md) | Stage 0/1 | Single-pass AST-less Stage-0 ASM machine-code emitter | 4-stage Phase-0..3 VIR SSA compiler with async pipeline | Direct binary emission into ELF64/PE32+/Mach-O | Native PTX / SPIR-V bytecode emitter |
 | **22** | [`database-engine.md`](../engines/database-engine.md) | Stage 2 | Flat TSV file I/O via direct syscalls | B+Tree/LSM storage engine, async MVCC transactions | Memory-mapped page cache over unallocated `$vmem` | GPU parallel query filter offload |
 | **23** | [`debug-engine.md`](../engines/debug-engine.md) | Stage 1 | Stderr trace dumps + exit status | Time-Travel Debugging (TTD), Ring-0 `__pipeline__` inspector | Hardware debug registers (`DR0..DR7` / `DBGBVR`) | GPU warp debugger & instruction trace |
-| **24** | [`execution-engine.md`](../engines/execution-engine.md) | Stage 0/1 | Direct OS `_start` sequential execution | 100% async-first runtime: Ring-0 waitlist, rate limiter, fallback | Lock-free PB-FCFE `cmpxchg16b` / `ldaxp` waitlist | Multi-stream non-blocking GPU queue |
+| **24** | [`execution-engine.md`](../engines/execution-engine.md) | Stage 0/1 | Direct OS `_start` sequential execution | Hyper-Async runtime with minimal internal/backend sync gates: Ring-0 waitlist, rate limiter, fallback | Lock-free PB-FCFE `cmpxchg16b` / `ldaxp` waitlist | Multi-stream non-blocking GPU queue |
 | **25** | [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | Stage 2 | Manual `$if`/`$else` control flow | SIMD Mermaid DSL parser, async DAG routing, Sugiyama solver | Fast topological sort over adjacency matrix | GPU parallel graph layout physics simulation |
 | **26** | [`interpreter-engine.md`](../engines/interpreter-engine.md) | Stage 2 | Not needed (AOT compilation used for bootstrap) | Tier-0/1/2 bytecode VM with non-blocking OSR JIT | Direct threaded-code indirect dispatch (`jmp [rax]`) | Device-side bytecode execution kernel |
 | **27** | [`memory-safety.md`](../engines/memory-safety.md) | Stage 1 | Monotonic `$sys_mmap` bump arena | 5-tier `$vmem` (free-only addresses, `E8309`), async borrow checker | Hardware MPK/PKEY memory protection keys | GPU memory isolation via virtual addressing |
@@ -119,4 +119,37 @@ $stmac: $CliConvEngNonstdBootstrapFSM {
     ];
 }
 ```
+
+---
+
+# REFERENCE SUPPLEMENT: LOWERING ORDER CONTRACT, CYCLE GUARDS, EDGE CASES & VERIFICATION
+
+## 1. Topological Lowering Order Contract
+- **Phase A (Conventions & Phase-0 Dunders)**: `dunder-variables-and-special-identifiers.md` and `error-handling-and-diagnostics.md` lower first so `E0801..E0810` and `E4001` (`$struct: $state_*`) are enforced before any engine or CLI module compiles.
+- **Phase B (Core Engines)**: `memory-safety.md` (`$vmem`) -> `execution-engine.md` (`$tc`) -> `compilation-engine.md` (`vetrac`) -> domain engines (`tensor-engine.md`, `network-engine.md`, `database-engine.md`, `debug-engine.md`).
+- **Phase C (CLI & Non-Standard Suites)**: Compiled in Stage-2+ once all 16 engines and `$std::core` are bit-identical (`Stage 2 == Stage 3`).
+
+## 2. Edge Cases & Circular Dependency Guards
+1. **Mutual dependency between `compilation-engine` and `execution-engine`**: Broken strictly by `Vetra-0` header/interface separation (`Stage-1` uses synchronous `SISE` stub before `Stage-2` enables `$tc` work-stealing).
+2. **Unregistered `__xxx__` in non-std modules**: Rejected in Phase-0 (`E_UNREGISTERED_DUNDER`) before Stage-1 AST lowering.
+3. **Missing CLI subcommand target**: Emits exit code `2` with nearest-match suggestion.
+
+## 3. Pure-Vetra Lowering Gate Example
+
+```vetra
+$fn:"verify_ccen_lowering_order"(bool conv_ok, bool eng_ok, bool cli_ok) -> Result[bool, str] {
+    if (!conv_ok) { ret Err("conventions_must_lower_before_engines"); }
+    if (!eng_ok)  { ret Err("engines_must_lower_before_cli"); }
+    ret Ok(cli_ok);
+}
+```
+
+## 3.1 Hyper-Async vs. Minimal Synchronous Gates
+
+Across `cli`, `conventions`, `engines`, and `non-std`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—Phase-0 dunder/`E4001` validation, `$stmac` atomic `ActiveStatePointer` swaps, Ring-0 `__pipeline__` slot commits, capability/FFI barriers, strict WAL fsync, and hardware `DR0–DR7` breakpoint arming. **Everything else** (CLI DAG builds, parallel compiler passes, DB/network/virtio I/O, tensor/WUBE compute, and bottom-half handlers) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+
+## 4. Verification & Cross-Links
+- **Verification**: Validate every table row against `docs/conventions/`, `docs/engines/`, `docs/cli/`, and `docs/non-std/` on each bootstrap CI run; assert zero broken links and `Stage 2 == Stage 3`.
+- **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+
 

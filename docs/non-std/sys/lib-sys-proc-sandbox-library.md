@@ -276,3 +276,74 @@ $fn:"spawn_managed_task"() -> void {
     }
 }
 ```
+
+---
+
+# 7. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::proc`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SysProcError {
+    ErrProcessNotFound(u64),
+    ErrQuotaExceeded(string),   # Exceeded CPU/RAM/VRAM/IOPS/disk budget
+    ErrSandboxProvisionFailed(string),
+    ErrSyscallBlocked(string),
+    ErrCgroupSetupFailed(string),
+    ErrDrainTimeout(u64)
+}
+
+$fn:"sys_proc_error_message"(SysProcError err) -> string;
+```
+
+**Edge cases**:
+- `UniversalProcessTable.update_resource_usage` transitions `process_table_execution_fsm` to `$state_proc_quota_throttled` when `current_ram` approaches `quota.max_ram_bytes` (soft limit) and terminates with OOM (`$state_proc_terminated`) when hard limit is breached.
+- `VirtualSandboxCell` mounts `bound_directories` with `MS_NOSUID | MS_NODEV` and applies `seccomp-bpf` allowlists (`allowed_syscalls`) before `execve`.
+- `ProcessSignalArbiter.drain_and_preempt` sends `SigGracefulDrain`, waits `grace_ms`, and escalates to `SigForceKill` (`SIGKILL`) if the task has not exited.
+
+---
+
+# 8. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `UniversalProcessTable` | yes | yes (sharded RwLock table) | Owns `ProcessDescriptor` map | `O(1)` admit/get/update; `O(N)` list |
+| `VirtualSandboxCell` | yes | no | Owns OCI/KVM/WASM sandbox (`Drop` destroys) | `O(1)` pause/resume |
+| `ProcessSignalArbiter` | yes | yes | Stateless signal router | `O(1)` dispatch |
+
+---
+
+# 9. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| OCI / KVM / WASM Sandbox | `libcontainer` / `libkrun` | `docker-py` | `youki` / `firecracker` | none | `VirtualSandboxCell` |
+| Multi-resource Quota | `libcgroup` | none | `cgroups-rs` | none | `ResourceQuota` |
+| Distributed Process Table | Slurm / Nomad | Ray / Dask | custom | `ProcessHandle` | `UniversalProcessTable` |
+
+---
+
+# 10. PERFORMANCE & PLATFORM NOTES
+
+- **Isolation Latency**: `WasmIsolation` boots in `< 1 ms`, `ContainerOci` (namespaces + cgroups v2) in `~10–30 ms`, and `MicroVmKvm` in `~125 ms`.
+- **Platforms**: Full `ContainerOci` + `MicroVmKvm` requires Linux (`cgroups v2`, `seccomp`, `/dev/kvm`); `WasmIsolation` runs portably across Linux, macOS, and Windows.
+
+---
+
+# 11. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) quota throttle + OOM kill state transitions, (2) disallowed syscall trap in `VirtualSandboxCell`, (3) `drain_and_preempt` escalation to `SigForceKill`, (4) `destroy()` cgroup cleanup with zero leaked processes.
+- Benchmark sandbox cold-start latency (ms) across `WasmIsolation`, `ContainerOci`, and `MicroVmKvm`.
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { SysProcError };
+    $fn: { sys_proc_error_message }
+}
+```

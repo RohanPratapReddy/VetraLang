@@ -297,3 +297,159 @@ $fn:"run_vector_computation"() -> void {
     $std::io::println("Executed in {elapsed_cycles} CPU cycles.");
 }
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EXTENDED VPU / JIT / TRAP APIS
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 1. Typed `EngineError` Enum & Helpers
+
+```vetra
+$enum: EngineError {
+    ErrInvalidOpcode(u16),      # Unregistered or privileged opcode in current ring
+    ErrRegisterOutOfRange(u8),  # Register index >= 32
+    ErrStackOverflow,           # VPU call_stack depth exceeded max_stack_depth
+    ErrStackUnderflow,          # pop_frame() on empty call_stack
+    ErrDivisionByZero,          # Integer divide/modulo by zero trap
+    ErrMemoryBoundsFault(u64),  # Unmapped or non-readable/writable VPU guest address
+    ErrJitAllocFailed,          # W^X executable page mmap / VirtualAlloc failed
+    ErrJitCompileFailed(string),# Bytecode verification or SSA lowering failed
+    ErrDeoptSafepointMissing,   # OSR/deoptimization safepoint ID not found
+    ErrPipelineHazardTimeout    # ROB commit stalled beyond watchdog cycle limit
+}
+
+$fn:"engine_error_message"(EngineError err) -> string;
+$fn:"engine_error_is_recoverable"(EngineError err) -> bool;
+```
+
+## 2. Extended VPU, Trap, Inline-Cache & JIT Memory APIs
+
+```vetra
+$enum: TrapKind {
+    IllegalInstruction,
+    DivideByZero,
+    BoundsViolation,
+    Breakpoint,
+    OsrDeoptimize,
+    Halt
+}
+
+$struct: TrapContext {
+    TrapKind kind;
+    u64 faulting_pc;
+    u64 faulting_address;
+    u64 safepoint_id;
+}
+
+$struct: InlineCacheSlot {
+    u64 site_pc;
+    u64 expected_shape_id;
+    u64 cached_target_addr;
+    u64 hit_count;
+    bool is_megamorphic;
+}
+
+$class: "VirtualProcessorExt" {
+    $fn:"step_one"(&mut VirtualProcessor self, InstructionDispatcher &disp) -> Result<bool, EngineError>;
+    $fn:"read_gpr"(&VirtualProcessor self, u8 reg_idx) -> Result<u64, EngineError>;
+    $fn:"write_gpr"(&mut VirtualProcessor self, u8 reg_idx, u64 val) -> Result<void, EngineError>;
+    $fn:"set_max_stack_depth"(&mut VirtualProcessor self, u32 max_depth) -> void;
+    $fn:"snapshot_registers"(&VirtualProcessor self) -> RegisterBank;
+    $fn:"restore_registers"(&mut VirtualProcessor self, RegisterBank bank) -> void;
+}
+
+$class: "JitCodeAllocator" {
+    $fn:"alloc_rx"(u64 size_bytes) -> Result<*mut u8, EngineError>; # Allocates RW, writes code, flips to RX (W^X)
+    $fn:"seal_executable"(*mut u8 ptr, u64 size_bytes) -> Result<void, EngineError>;
+    $fn:"flush_icache"(*const u8 ptr, u64 size_bytes) -> void;     # Required on ARM64 / RISC-V after JIT emit
+    $fn:"free_rx"(*mut u8 ptr, u64 size_bytes) -> void;
+}
+
+$class: "InlineCacheTable" {
+    $fn:"new"(u32 capacity) -> InlineCacheSlot;
+    $fn:"lookup"(u64 site_pc, u64 shape_id) -> Option<u64>;
+    $fn:"update"(u64 site_pc, u64 shape_id, u64 target_addr) -> void;
+    $fn:"invalidate_site"(u64 site_pc) -> void;
+}
+```
+
+**Edge cases**:
+- `JitCodeAllocator` strictly enforces **W^X** (Write XOR Execute): pages are never simultaneously writable and executable (`E_VPU_WX_VIOLATION` on violation). On ARM64/RISC-V, `flush_icache()` must be called after `seal_executable()` before jumping to `entry_point_address` to synchronize split I/D caches.
+- `trigger_osr_deopt` reconstructs interpreter `StackFrame` locals from the safepoint's register-to-slot map and transfers control back to Tier 0 without dropping live values.
+- `InstructionDispatcher.register_opcode` on an already-registered opcode overwrites the jump-table slot; `execute_block` with an unregistered opcode jumps to the default trap stub returning `ErrInvalidOpcode(opcode)`.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `VirtualProcessor` | yes | no | Owns `RegisterBank` + `call_stack` | `O(1)` per instruction step |
+| `InstructionDispatcher` | yes | yes (immutable post-init jump table) | Owns 64K-entry jump table (`512 KiB`) | `O(1)` direct-threaded dispatch |
+| `JitCompiler` | yes | yes (thread-safe compilation queue) | Borrows bytecode; returns owned `JitCompilationUnit` | `O(N)` Tier-1; `O(N log N)` Tier-2 SSA |
+| `JitCompilationUnit` | yes | yes (sealed RX pages) | Owns executable code buffer | `O(1)` call entry |
+| `ReorderBuffer` | yes | no | Owns circular ROB ring | `O(1)` dispatch/commit |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Direct-threaded dispatch | GCC computed-goto (`&&label`) | computed-goto ext | CPython `ceval.c` | `tailcall` / loop match | HotSpot template interp | `InstructionDispatcher` |
+| Multi-tier JIT | `libgccjit` / LLVM C | LLVM OrcJIT | `PyPy` / CPython 3.13 JIT | `cranelift` / `inkwell` | Graal / HotSpot C1+C2 | `JitCompiler` |
+| W^X code alloc + icache | `mmap(PROT_EXEC)` + `__builtin___clear_cache` | OS-specific | `ctypes` + `mmap` | `memmap2` + icache | JVM internal `CodeCache` | `JitCodeAllocator` |
+| OSR & deoptimization | custom | custom | PyPy/V8 internal | `wasmtime` / custom | HotSpot OSR | `trigger_osr_deopt` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Direct-Threaded Dispatch**: `InstructionDispatcher` keeps the `65536`-entry jump table (`512 KiB` on 64-bit) aligned to 64-byte cache lines; hot opcodes (`0..255`) fit in `2 KiB` (`32` cache lines) inside L1D.
+- **ARM64 / Apple Silicon**: `MAP_JIT` + `pthread_jit_write_protect_np` is handled transparently by `JitCodeAllocator.alloc_rx` and `seal_executable`.
+- **x86_64**: Hardware I/D cache coherency is automatic, making `flush_icache()` a zero-cost no-op while preserving portable source code.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Test Tier-0 vs. Tier-1 vs. Tier-2 equivalence by running the same bytecode corpus across all 3 `ExecutionTier` modes and asserting bit-identical `RegisterBank` states and `TrapContext` outputs.
+- Mandatory test matrix: (1) stack overflow/underflow traps, (2) `ErrInvalidOpcode`, (3) OSR mid-loop promotion & deoptimization bailout, (4) `PipelinedVpuExecutor` `RAW`/`WAR`/`WAW` hazard & `$flush` correctness, (5) W^X `JitCodeAllocator` seal + `flush_icache`.
+- Benchmark instructions-per-second (MIPS) on tight integer loops, inline-cache polymorphic call sites, and 512-bit vector register workloads.
+
+---
+
+# 14. ADDITIONAL PRACTICAL EXAMPLES
+
+## 2. Tier-2 JIT Compilation with OSR Safepoints & W^X Seal
+```vetra
+at $env:$path::$default <- "std.engine" get {
+    "JitCompiler", "JitCompilationUnit", "JitCodeAllocator", "InstructionCell"
+}
+
+$fn:"compile_hot_kernel"(&$buf[InstructionCell] bytecode) -> Result<JitCompilationUnit, EngineError> {
+    $var: $dict<u32, u64> profile <- $dict<u32, u64>.new();
+    profile.insert(0, 100_000); # Hot loop at PC 0
+    $var: JitCompilationUnit unit <- JitCompiler.compile_tier2_optimized(bytecode, profile)
+        .map_err(($fn(string e) -> EngineError { ret EngineError.ErrJitCompileFailed(e); }))?;
+    JitCodeAllocator.flush_icache(unit.entry_point_address as *const u8, unit.machine_code_bytes.len() as u64);
+    ret Ok(unit);
+}
+```
+
+---
+
+# 15. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $obj: { VirtualProcessorExt, JitCodeAllocator, InlineCacheTable };
+    $struct: { TrapContext, InlineCacheSlot };
+    $enum: { EngineError, TrapKind };
+    $fn: { engine_error_message, engine_error_is_recoverable }
+}
+```

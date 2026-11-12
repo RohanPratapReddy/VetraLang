@@ -277,3 +277,155 @@ $fn:"start_critical_runtime_loop"() -> void {
     }
 }
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EXTENDED FIRMWARE APIS
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 1. Typed `FirmwareError` Enum & Helpers
+
+```vetra
+$enum: FirmwareError {
+    ErrInvalidBootMagic,        # Multiboot2 / UEFI magic or checksum mismatch
+    ErrRsdpNotFound,            # ACPI RSDP signature "RSD PTR " missing
+    ErrAcpiChecksumInvalid,     # ACPI table 8-bit sum != 0
+    ErrAcpiTableMissing,        # Requested signature (e.g. MADT/FADT/DMAR) absent
+    ErrSleepStateUnsupported,   # Platform does not advertise S3/S4 in FADT/\\_S3
+    ErrWatchdogInitFailed,      # Hardware WDT (iTCO/SP805/ACPI WDAT) absent or locked
+    ErrTpmLocalityBusy,         # TPM 2.0 CRB/TIS locality request timed out
+    ErrTpmPcrExtendFailed,      # TPM2_PCR_Extend returned non-zero RC
+    ErrUefiVarNotFound,         # UEFI Runtime Variable absent
+    ErrUefiVarAuthFailed        # Authenticated variable signature rejected
+}
+
+$fn:"firmware_error_message"(FirmwareError err) -> string;
+$fn:"firmware_error_is_fatal"(FirmwareError err) -> bool;
+```
+
+## 2. Extended UEFI Runtime, ACPI FADT/DMAR & MSR Power APIs
+
+```vetra
+$enum: CpuCState {
+    C0Active,
+    C1Halt,
+    C1E,
+    C3Sleep,
+    C6DeepPowerDown
+}
+
+$struct: UefiVariableAttr {
+    bool non_volatile;
+    bool bootservice_access;
+    bool runtime_access;
+    bool time_based_auth;
+}
+
+$struct: ThermalZoneReading {
+    u32 zone_id;
+    i32 temp_millicelsius;
+    i32 critical_trip_millicelsius;
+}
+
+$class: "UefiRuntimeServices" {
+    $fn:"get_variable"(string name, $arr[u8, 16] vendor_guid) -> Result<$buf[u8], FirmwareError>;
+    $fn:"set_variable"(string name, $arr[u8, 16] vendor_guid, UefiVariableAttr attr, &$buf[u8] data) -> Result<void, FirmwareError>;
+    $fn:"query_capsule_capabilities"() -> Result<u64, FirmwareError>;
+}
+
+$class: "AcpiParserExt" {
+    $fn:"verify_table_checksum"(u64 table_phys_addr) -> bool;
+    $fn:"parse_fadt_pm1a_control"(&AcpiParser self) -> Result<u16, FirmwareError>;
+    $fn:"parse_hpet_base_addr"(&AcpiParser self) -> Option<u64>;
+    $fn:"parse_dmar_iommu_units"(&AcpiParser self) -> $list<u64>; # VT-d DRHD register bases
+}
+
+$class: "PowerStateManagerExt" {
+    $fn:"enter_c_state"(CpuCState cstate) -> void; # Executes MWAIT / HLT / WFI
+    $fn:"read_package_thermal_zone"(u32 zone_id) -> Result<ThermalZoneReading, FirmwareError>;
+    $fn:"set_turbo_boost_enabled"(bool enabled) -> Result<void, FirmwareError>;
+}
+```
+
+**Edge cases**:
+- `AcpiParser.new` validates both the 20-byte ACPI 1.0 checksum and the 36-byte ACPI 2.0+ extended checksum on `RSDP`; if `XSDT` is null, it falls back to 32-bit `RSDT` when `revision == 0`.
+- `BootInfoDescriptor.parse_multiboot2_tags` rejects unaligned pointers (`multiboot_info_addr % 8 != 0`) or truncated tag lists with `ErrInvalidBootMagic`.
+- `transition_to_sleep(S3SuspendToRam)` must flush CPU caches (`WBINVD` on x86, clean+invalidate on ARM) and save waking vector in FACS before writing `SLP_TYP | SLP_EN` to `PM1a_CNT`.
+- `TpmMeasuredBoot.extend_pcr_sha256` with `pcr_index > 23` returns `ErrTpmPcrExtendFailed`.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `BootInfoDescriptor` | yes | yes (immutable post-parse) | Owns parsed `memory_map` list | `O(T)` where `T` = Multiboot2 tags |
+| `AcpiParser` | yes | yes (read-only firmware tables) | Borrows physical ACPI tables | `O(N)` table scan (`N <= 64`) |
+| `PowerStateManager` | yes | no (per-core MSR / global PM1) | Singleton hardware power handle | `O(1)` MSR/port write |
+| `HardwareWatchdog` | yes | yes (atomic MMIO/port kick) | Exclusive WDT hardware claim | `O(1)` kick |
+| `TpmMeasuredBoot` | yes | no (serialized TPM locality) | Exclusive TPM CRB/TIS handle | `O(1)` PCR extend (~1–5 ms HW) |
+| `UefiRuntimeServices` | yes | no (UEFI runtime lock required) | Borrows UEFI `RT` table | `O(1)` NVRAM access |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (EDK2 / Linux) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Multiboot2 / UEFI boot | `multiboot2.h` / `efi.h` | none in STL | none | `multiboot2` / `uefi` crates | none | `BootInfoDescriptor`, `UefiRuntimeServices` |
+| ACPI table parsing | `ACPICA` (`AcpiGetTable`) | none | none | `acpi` crate | none | `AcpiParser`, `AcpiParserExt` |
+| Sleep states / DVFS | `acpi_enter_sleep_state` / `cpufreq` | none | none | OS-specific | none | `PowerStateManager` |
+| Hardware Watchdog | Linux `/dev/watchdog` `ioctl` | none | none | `watchdog` / HAL | none | `HardwareWatchdog` |
+| TPM 2.0 PCR extend | `tpm2-tss` (`Esys_PCR_Extend`) | none | `tpm2-pytss` | `tss-esapi` | none | `TpmMeasuredBoot` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **x86_64**: `enter_c_state` uses `MONITOR`/`MWAIT` when `CPUID.05H` is supported, falling back to `HLT`; `HardwareWatchdog` binds to Intel `iTCO_wdt`, AMD `sp5100_tco`, or ACPI `WDAT`.
+- **ARM64 / Embedded**: `enter_c_state` uses `WFI` / PSCI `CPU_SUSPEND`; firmware tables may come from DeviceTree (`/chosen`, `/reserved-memory`) via [`$std::devtools::firmware`](../devtools/std-devtools-firmware-library.md) when ACPI is absent.
+- **TPM Latency**: Hardware TPM 2.0 `extend_pcr_sha256` takes ~1–5 ms due to SPI/LPC bus and internal SHA-256 engine; never call from an ISR top-half.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Test `AcpiParser` and `BootInfoDescriptor` in unit tests using synthetic in-memory Multiboot2 tag buffers and valid-checksum ACPI `RSDP`/`XSDT`/`MADT` byte fixtures.
+- Run QEMU/OVMF + `swtpm` integration tests via [`$std::devtools::firmware`](../devtools/std-devtools-firmware-library.md) `HilHarness` to verify UEFI NVRAM writes, TPM PCR extensions, and S3 suspend/resume cycles.
+- Mandatory test matrix: (1) corrupted ACPI checksum, (2) truncated Multiboot2 tag, (3) watchdog timeout expiry -> NMI panic dump, (4) TPM PCR index out-of-bounds (`> 23`).
+
+---
+
+# 14. ADDITIONAL PRACTICAL EXAMPLES
+
+## 2. ACPI MADT Discovery & Measured Boot PCR Extension
+```vetra
+at $env:$path::$default <- "std.firmware" get {
+    "AcpiParser", "AcpiParserExt", "TpmMeasuredBoot", "FirmwareError"
+}
+
+$fn:"verify_platform_firmware"(u64 rsdp_addr, &$arr[u8, 32] kernel_hash) -> Result<u32, FirmwareError> {
+    $var: AcpiParser acpi <- AcpiParser.new(rsdp_addr)
+        .map_err(($fn(string _) -> FirmwareError { ret FirmwareError.ErrRsdpNotFound; }))?;
+    $var: $list<u8> lapics <- acpi.parse_madt_lapic_ids();
+    TpmMeasuredBoot.extend_pcr_sha256(8, kernel_hash)
+        .map_err(($fn(string _) -> FirmwareError { ret FirmwareError.ErrTpmPcrExtendFailed; }))?;
+    ret Ok(lapics.len() as u32);
+}
+```
+
+---
+
+# 15. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $obj: { UefiRuntimeServices, AcpiParserExt, PowerStateManagerExt };
+    $struct: { UefiVariableAttr, ThermalZoneReading };
+    $enum: { FirmwareError, CpuCState };
+    $fn: { firmware_error_message, firmware_error_is_fatal }
+}
+```

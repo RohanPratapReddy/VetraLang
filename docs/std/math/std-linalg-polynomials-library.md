@@ -270,3 +270,78 @@ $fn: "entry_polynomials_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — SUBMODULE SIGNATURES, EDGE CASES & BENCHMARKS
+
+## 1. Concrete Orthogonal Polynomial Classes & Functional Submodules
+
+```vetra
+# Concrete ABCPolyBase[T] classes (same interface as Polynomial[T])
+$cls: ($name <- "Chebyshev[T]"; $impl <- "ABCPolyBase[T]") { $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); }
+$cls: ($name <- "Legendre[T]";  $impl <- "ABCPolyBase[T]") { $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); }
+$cls: ($name <- "Laguerre[T]";  $impl <- "ABCPolyBase[T]") { $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); }
+$cls: ($name <- "Hermite[T]";   $impl <- "ABCPolyBase[T]") { $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); }
+$cls: ($name <- "HermiteE[T]";  $impl <- "ABCPolyBase[T]") { $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); }
+$type: SturmRootIsolator <- SturmAndPadeEngine;
+
+# PolyUtils ($std::linalg::poly::polyutils)
+$fn:"as_series"(&$arr[$arr[float64]] alist, bool trim <- true) -> Result[$arr[$arr[float64]], PolyDomainError];
+$fn:"trimseq"(&$arr[float64] seq) -> $arr[float64];
+$fn:"trimcoef"(&$arr[float64] c, float64 tol <- 0.0) -> $arr[float64];
+$fn:"getdomain"(&$arr[float64] x) -> (float64, float64);
+$fn:"mapdomain"(&$arr[float64] x, (float64, float64) old_dom, (float64, float64) new_dom) -> $arr[float64];
+$fn:"mapparms"((float64, float64) old_dom, (float64, float64) new_dom) -> (float64 offset, float64 scale);
+
+# PolyModuleFn ($std::linalg::poly::polynomial)
+$fn:"polyadd"(&$arr[float64] c1, &$arr[float64] c2) -> $arr[float64];
+$fn:"polysub"(&$arr[float64] c1, &$arr[float64] c2) -> $arr[float64];
+$fn:"polymul"(&$arr[float64] c1, &$arr[float64] c2) -> $arr[float64];
+$fn:"polydiv"(&$arr[float64] c1, &$arr[float64] c2) -> Result[($arr[float64] quo, $arr[float64] rem), PolyAlgebraError];
+$fn:"polypow"(&$arr[float64] c, u32 pow, u32 maxpower <- 16u) -> $arr[float64];
+$fn:"polyder"(&$arr[float64] c, u32 m <- 1u, float64 scl <- 1.0) -> $arr[float64];
+$fn:"polyint"(&$arr[float64] c, u32 m <- 1u, &$arr[float64] k <- [], float64 lbnd <- 0.0, float64 scl <- 1.0) -> $arr[float64];
+$fn:"polyval"(float64 x, &$arr[float64] c) -> float64;
+$fn:"polyvander"(&$arr[float64] x, u32 deg) -> Mat[float64];
+$fn:"polycompanion"(&$arr[float64] c) -> Result[Mat[float64], PolyAlgebraError];
+
+# Orthogonal Quadrature & Basis Conversion ($std::linalg::poly::{chebyshev,legendre,laguerre,hermite,hermite_e})
+$fn:"chebgauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
+$fn:"chebpts1"(u32 npts) -> $arr[float64];
+$fn:"chebpts2"(u32 npts) -> $arr[float64];
+$fn:"cheb2poly"(&$arr[float64] c) -> $arr[float64];
+$fn:"poly2cheb"(&$arr[float64] c) -> $arr[float64];
+$fn:"leggauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
+$fn:"laggauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
+$fn:"hermgauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
+$fn:"hermegauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / Complexity | Notes |
+| :--- | :--- | :--- |
+| Zero polynomial `Poly::from_coeffs([0.0])` | `degree() == -1` (or `0` for `ABCPolyBase` trimmed to `[0.0]`) | Division by zero polynomial returns `Err(PolyAlgebraError::DivisionByZeroPolynomial)` |
+| `domain != other.domain` or `window != other.window` | `Err(PolyDomainError::DomainWindowMismatch)` | Use `.convert[Target](...)` to align domains before arithmetic |
+| `FiniteFieldPoly` with composite modulus `p` | `Err(PolyAlgebraError::NonPrimeModulusField)` | Verified via deterministic Miller–Rabin from [`$std::math`](std-math-library.md) |
+| `mul` dispatch threshold | Direct `O(d^2)` for `d < 32`, Karatsuba `O(d^1.585)` for `32 <= d < 512`, FFT/NTT `O(d log d)` for `d >= 512` | Exact NTT avoids floating-point rounding for `i128` / `FiniteFieldPoly` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Memory ownership**: `Poly[T]`, `PolyRational[T]`, and `FiniteFieldPoly` own their coefficient `$arr` buffers in `$vmem.$tier0_cache` / `$tier2_dram`. All evaluation and algebra functions are pure and `$sync`-safe.
+
+```vetra
+$test: "linalg_poly_arithmetic_and_quadrature_smoke" {
+    $var: $arr[float64] p <- [-1.0, 0.0, 1.0]; # x^2 - 1
+    $var: $arr[float64] q <- [-1.0, 1.0];      # x - 1
+    ($arr[float64] quo, $arr[float64] rem) <- polydiv(&p, &q).unwrap();
+    assert_true(abs(quo[0] - 1.0) < 1e-12 && abs(quo[1] - 1.0) < 1e-12);
+    assert_true(abs(rem[0]) < 1e-12);
+
+    ($arr[float64] x, $arr[float64] w) <- leggauss(5u);
+    assert_eq(x.len(), 5u);
+    assert_true(abs(w.sum() - 2.0) < 1e-12);
+}
+```
+

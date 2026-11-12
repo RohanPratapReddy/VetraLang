@@ -504,3 +504,59 @@ $export: {
 }
 ```
 
+---
+
+# 14. EXTENDED API REFERENCE: OBJECT SAFETY, ERRORS, MONOMORPHIZATION & PARITY (`$std::generics`)
+
+## 1. `dyn Trait` Object-Safety Rules & `$spec` Precedence
+
+- **Object-safety (`dyn Trait`)**: a `$trait` is object-safe iff:
+  1. All supertraits are object-safe and `$trait` does not require `Self: Sized` on the trait itself.
+  2. Every dynamically dispatched method takes `&self`, `&mut self`, or `Box[Self]`, has no generic type parameters on the method, and does not return `Self` by value (methods marked `$where (Self: Sized)` are excluded from the vtable and remain callable on concrete types).
+  3. Every vtable reserves slot `vtable[-1]` for `&'static TypeInfo` enabling `$typeid` and `dyn_cast`.
+- **Specialization (`$spec`) ordering**: full specialization > partial specialization (more constrained pattern) > primary template. If two partial `$spec` declarations overlap with neither strictly more specialized, compilation fails with `ERR_GEN_003`.
+- **Instantiation depth limit**: recursive template/pack expansion defaults to max depth `256` (configurable via `__comp_ir_lowering_flags__`), failing with `ERR_GEN_002` instead of hanging `vetrac`.
+
+## 2. Error Codes (`ERR_GEN_001`–`ERR_GEN_008`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_GEN_001` | `CONSTRAINT_UNSATISFIED` | Type/NTTP argument violates `$where` or `$requires` bound |
+| `ERR_GEN_002` | `RECURSIVE_INSTANTIATION_LIMIT` | Template or `TypeList` recursion exceeded max depth (default 256) |
+| `ERR_GEN_003` | `AMBIGUOUS_PARTIAL_SPEC` | Two `$spec` patterns match equally with no subsumption winner |
+| `ERR_GEN_004` | `NOT_OBJECT_SAFE` | `dyn Trait` formed for a trait with generic methods or `Self`-by-value returns |
+| `ERR_GEN_005` | `PACK_ARITY_MISMATCH` | Parallel pack expansion `...` zips two packs of unequal length |
+| `ERR_GEN_006` | `HYGIENE_CAPTURE_CONFLICT` | `$template` expansion attempted unhygienic identifier collision |
+| `ERR_GEN_007` | `MISSING_EXTERN_INSTANTIATION` | `$extern_template` declared without matching `$instantiate` in linked unit |
+| `ERR_GEN_008` | `VARIANCE_VIOLATION` | Covariant/contravariant position used with invariant `&mut T` / `Cell[T]` |
+
+## 3. Thread-Safety, Memory Ownership & Binary-Size Notes
+
+- **`PhantomData[T]` & drop-check**: embedding `PhantomData[T]` inside a raw-pointer wrapper informs the borrow checker that dropping the wrapper may drop `T`, preventing dangling borrows in `$drop`. `PhantomPinned` opts out of `Unpin` for self-referential futures/coroutines.
+- **Binary size**: use `$@ PolymorphThin` on large generic wrappers whose inner operations depend only on `(size, align, drop_fn)`, and `$instantiate` / `$extern_template` for ubiquitous instantiations like `Vector[u8]` and `HashMap[string, JsonValue]`.
+- **Thread-safety**: generic containers inherit `Send` / `Sync` conditionally (`$impl[T: Send]: Send for Vector[T]`) with zero runtime cost.
+
+## 4. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C++20 | Python | Rust | Java | Vetra (`$std::generics`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Parametric generics | `template<typename T>` | `class Box[T]:` (3.12+) | `struct Box<T>` | `class Box<T>` (erased) | `$struct: Box[T]` (monomorphized) |
+| Const generics (NTTP) | `template<size_t N>` | – | `const N: usize` | – | `[N: usize]` |
+| Variadic packs & folds | `Args...`, `(args + ...)` | `TypeVarTuple` / `Unpack` | Declarative macros | Varargs (boxed) | `[Args...]`, `(args + ...)` |
+| Compile-time branch | `if constexpr` | `if TYPE_CHECKING:` | – | – | `if $comptime (...)` |
+| Dynamic dispatch | `virtual` vtable | Duck typing | `dyn Trait` | `interface` | `dyn Trait` (`vtable[-1]` RTTI) |
+
+- **Test guidance**: test `if $comptime` dead-branch pruning with types that lack methods used in the untaken branch; verify `ERR_GEN_004` on non-object-safe `dyn Trait`; benchmark binary size before/after `$@ PolymorphThin` on `HashMap` wrappers.
+
+```vetra
+at $env:$path::$default <- "std.generics" get { "PhantomData", "TypeList", "TypeListSortByAlign" }
+
+$trait: Serializable { $fn:"byte_size"(&self) -> usize; }
+
+$fn:"total_wire_bytes"(items: &[&dyn Serializable]) -> usize {
+    $var: usize acc <- 0u;
+    for (item in items) { acc <- acc + item.byte_size(); }
+    ret acc;
+}
+```
+

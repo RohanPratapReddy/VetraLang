@@ -409,3 +409,60 @@ $fn: "execute_tiled_gemm_pipeline"(&Mat[float64] A, &Mat[float64] B) -> Result[M
     $ret Ok(A.matmul(B));
 }
 ```
+
+---
+
+# 7. COMPLETE API REFERENCE ADDENDUM — SPARSE FORMATS, BLOCK MATRICES, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Enums (`SparseFormat`, `BlockMatrix2x2`, `MatrixPencil`, `MatrixCondReport`)
+
+```vetra
+$enum: SparseFormat { CSR, CSC, COO, BSR, DIA, DOK, LIL }
+
+$type: MatrixCondReport <- MatrixConditionReport;
+
+$struct: BlockMatrix2x2[T <- float64] {
+    Mat[T] A11; Mat[T] A12;
+    Mat[T] A21; Mat[T] A22;
+    $mtd: "schur_complement_11"($self_ref) -> Result[Mat[T], LinalgMatrixError]; # A22 - A21 * A11^-1 * A12
+    $mtd: "to_dense"($self_ref) -> Mat[T];
+}
+
+$struct: MatrixPencil[T <- float64] {
+    Mat[T] A;
+    Mat[T] B;                      # Generalized pencil A - lambda * B
+    $mtd: "eval_at"($self_ref, T lambda) -> Mat[T];
+}
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / Error | Notes |
+| :--- | :--- | :--- |
+| `A.matmul(B)` with `A.cols != B.rows` | `LinalgMatrixError::DimensionMismatchFault` | Audited before packing BLAS-3 panels |
+| `A.inv()` on singular / rank-deficient matrix | `Err("SingularMatrixFault")` | `rcond < eps * max(m, n)` |
+| `cross_product(u, v)` with `len != 3 && len != 7` | `DimensionMismatchFault` | 2D returns scalar determinant `u[0]*v[1] - u[1]*v[0]` via `cross_2d` |
+| `bellman_ford` / `johnson` with negative cycle | `Err(SparseWarning::NegativeCycleError)` | `dijkstra` requires non-negative edge weights |
+| `Mat::slice` / `Vec::slice` | `O(1)` zero-copy view (`MatView[T]`) | Lifetime tied to parent `Mat[T]` by `$borrow_checker` |
+| `Mat::matmul` (`GEMM`) | `O(M * N * K)` with BLIS `MC x KC x NC` blocking | L1/L2/L3 resident micro-kernels (`6x16` AVX-512 / AMX tiles) |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `Vec[T]`, `Mat[T]`, and `SparseMat[T]` own their `$vmem` buffers; `MatView[T]`/`VecView[T]` are non-owning immutable borrows (`$sync`-safe). Multi-threaded BLAS-3 (`gemm`) parallelizes outer `NC`/`MC` loops across `$worker_pool`.
+
+```vetra
+$test: "linalg_vectors_matrices_and_sparse_smoke" {
+    $var: Vec[float64] u <- Vec::from([1.0, 0.0, 0.0]);
+    $var: Vec[float64] v <- Vec::from([0.0, 1.0, 0.0]);
+    $var: Vec[float64] w <- cross_product(&u, &v);
+    assert_true(abs(w.norm() - 1.0) < 1e-12);
+
+    $var: Mat[float64] I <- Mat::eye(3u);
+    assert_true(abs(I.det() - 1.0) < 1e-12);
+    assert_true(abs(I.trace() - 3.0) < 1e-12);
+
+    $var: SparseMat[float64] sp <- SparseBuilders::identity(4u, SparseFormat::CSR);
+    assert_eq(sp.spmv(&Vec::from([1.0, 2.0, 3.0, 4.0])).norm(), sqrt(30.0));
+}
+```
+

@@ -201,3 +201,68 @@ $export: {
 };
 ```
 
+---
+
+# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 3.1 Cross-Language Parity Map
+
+| Capability | C / C++ (LibTorch / OpenCV / Kaldi) | Python (torchvision / torchaudio / torchtext / Lightning) | Rust (`image` / `rustfft` / `tokenizers`) | Java (DJL / DeepLearning4J) | Vetra `$std::dl::vision` / `audio` / `text` / `trainer` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Detection & RoI ops | `torchvision::ops::nms`, `roi_align` | `torchvision.ops.*`, `box_convert` | custom | `BoundingBox` utils | `VisionOps::nms`, `batched_nms`, `roi_align`, `generalized_box_iou`, `box_convert` |
+| Image augmentation | OpenCV / DALI | `torchvision.transforms.v2`, `MixUp`, `CutMix` | `imageproc` | `ImageTransform` | `ImageTransformsV2`, `RandomResizedCrop`, `RandAugment`, `MixUp`, `CutMix` |
+| Vision backbones | ONNX / TorchScript models | `torchvision.models.*`, `keras.applications.*` | `candle-transformers` | `ZooModel` | `VisionBackbones`, `ResNetModel`, `ConvNeXtModel`, `VisionTransformerModel`, `DetectionModels` |
+| Audio DSP & ASR loss | Kaldi / torchaudio C++ | `torchaudio.transforms.*`, `rnnt_loss` | `rustfft` | custom | `Spectrogram`, `MelSpectrogram`, `MFCC`, `ResampleAudio`, `ConformerBlock`, `RNNTLoss` |
+| Tokenizers & LLM decode | `sentencepiece`, `tiktoken` | `SentencePiece`, `tiktoken`, `TextVectorization` | `tokenizers`, `tiktoken-rs` | `HuggingFaceTokenizer` | `BytePairEncoder`, `WordPieceTokenizer`, `SentencePieceTokenizer`, `TiktokenAdapter`, `TopPTopKSampler` |
+| High-level trainer | custom | PyTorch Lightning `Trainer`, `keras.Model.fit` | `burn::train::Learner` | `Trainer` (DJL) | `DlTrainer`, `TrainerConfig` |
+
+## 3.2 Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `VisionOps::nms` / `batched_nms` | `O(N²)` worst-case (`N` boxes) | Returns new `TorchTensor[i64]` keep-indices | Pure; thread-safe | `ShapeMismatchForwardError` |
+| `VisionOps::roi_align` | `O(R · C · H_out · W_out · S²)` | Returns `$preg[float32]` connected to input feature map | Pure; thread-safe | `ShapeMismatchForwardError` |
+| `MelSpectrogram` / `MFCC` | `O(T · n_fft log n_fft)` | Caches Hann window & mel filterbank in `$pbuf` | Thread-safe in `eval()` | `ShapeMismatchForwardError` |
+| `SentencePieceTokenizer` / `TiktokenAdapter` | `O(len(text))` | Returns `$static $arr[i64]` token IDs | Thread-safe read-only after load | `DlError` (invalid model path / UTF-8) |
+| `KVCacheManager::update` | `O(B · H_kv · new_tok · D)` | Mutates layer `(k_cache, v_cache)` in `$pbuf`/`$vmem` | Exclusive `&mut self` per sequence batch | `ShapeMismatchForwardError` |
+| `DlTrainer::fit` / `fit_parampipeline` | `O(epochs · steps)` | Orchestrates `$param`, `$preg`, `$pbuf`, `$ppl` | Single coordinator; multi-worker `DataLoader` + DDP/FSDP | `DlError`, `NonParametricContainerError` |
+
+## 3.3 Edge Cases & Invariants
+
+1. **`VisionOps::nms` empty boxes**: if `boxes` has shape `[0, 4]`, `nms` returns an empty `TorchTensor[i64]` of shape `[0]` without indexing faults; `boxes` must be in `XYXY` format (`x1 <= x2`, `y1 <= y2`)—convert first with `box_convert` if needed.
+2. **`roi_align(aligned: true)`**: shifts sampling coordinates by `-0.5` pixel for sub-pixel alignment (Mask R-CNN / Detectron2 parity); mismatching `aligned` between training and inference degrades mAP.
+3. **`MixUp` / `CutMix` label format**: outputs soft one-hot float targets `[B, num_classes]`; pair with soft-target `CrossEntropyLoss` rather than hard `i64` class indices.
+4. **`RNNTLoss` blank index & lengths**: `logit_lengths` must match the time dimension of `logits`, and `targets` must be `1`-indexed or exclude `blank` (`0` or `-1` depending on convention); invalid lengths return `NaN` unless validated.
+5. **`SentencePieceTokenizer` & `TiktokenAdapter` inside `$ppl`**: token IDs are returned as `$static $arr[i64]` because tokenization is discrete and non-differentiable, satisfying `$ppl` static-capture rules.
+
+## 3.4 Worked Example — Vision Detection Ops + Audio Mel Feature + `DlTrainer`
+
+```vetra
+$import: { $std::dl; }
+
+$fn: run_domain_pipeline(
+    &TorchTensor[float32] raw_boxes_xywh,
+    &TorchTensor[float32] scores,
+    &TorchTensor[float32] waveform
+) -> Result[TorchTensor[i64], DlError] {
+    # 1. Convert boxes XYWH -> XYXY and run NMS
+    $var: TorchTensor[float32] boxes_xyxy <- VisionOps::box_convert(raw_boxes_xywh, BoxFormat::XYWH, BoxFormat::XYXY);
+    $var: TorchTensor[i64] keep_idx <- VisionOps::nms(&boxes_xyxy, scores, 0.5);
+
+    # 2. Extract 128-bin MelSpectrogram features (16 kHz)
+    $var: MelSpectrogram mel <- MelSpectrogram::new(16000u, 400u, 128u);
+    $var: TorchTensor[float32] spec <- mel.forward(waveform);
+    assert_true(spec.ndim() >= 2);
+    ret Ok(keep_idx);
+}
+```
+
+## 3.5 Performance, Platform & Test Guidance
+
+- **Fused Vision & Audio Kernels**: `ImageTransformsV2` runs batched GPU tensor augmentations when inputs reside in `$tier1_vram`; `MelSpectrogram` and `MFCC` reuse `$std::transforms::STFT` batched FFT plans.
+- **Testing & Benchmarks**:
+  - **Box & NMS tests**: verify `box_convert` round-trips (`XYXY -> CXCYWH -> XYXY`) and `nms` suppression on overlapping vs disjoint boxes.
+  - **Audio parity**: compare `MelSpectrogram` and `MFCC` against reference `librosa`/`torchaudio` outputs within `1e-4` (`f32`).
+  - **Tokenizer round-trip**: verify `decode(encode(text)) == text` on ASCII, Unicode, and edge whitespace inputs.
+- **Cross-links**: [`std-dl-library.md`](std-dl-library.md), [`std-dl-layers-functional-library.md`](std-dl-layers-functional-library.md), [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md).
+

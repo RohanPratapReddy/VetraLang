@@ -221,3 +221,80 @@ $export: {
     $state_drv_verify_passed, $state_drv_verify_iommu_fault
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::sysdev`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SysdevError {
+    ErrControlSocketUnreachable(string),
+    ErrConfigDryRunFailed(u32), # Diagnostic count
+    ErrQemuSpawnFailed(string),
+    ErrQemuMarkerTimeout(u64),
+    ErrLockdepCycleDetected(u32),
+    ErrPageTableWxViolation(u64),
+    ErrIommuBoundsViolation(u64),
+    ErrRecordReplayDiverged(u64), # Sequence number of divergence
+    ErrFuzzerCrashFound(u64)      # Seed / iteration that triggered panic
+}
+
+$fn:"sysdev_error_message"(SysdevError err) -> string;
+```
+
+**Edge cases**:
+- `PageTableAuditor.audit_root_table` flags any leaf PTE with both `Writable` and `Execute` (`!NX`) bits set, or any `UserAccessible` mapping in kernel half (`>= 0xFFFF_8000_0000_0000` on x86_64), even on intermediate directory entries.
+- `DeterministicRecordReplay.replay_and_verify_identical` intercepts `RDTSC`, PRNG, and syscall results; any non-deterministic branch or divergent memory write halts immediately with `ErrRecordReplayDiverged(seq)`.
+- `VirtPciEmulator.run_surprise_hot_unplug_suite` switches all BAR reads to `0xFFFF_FFFF` mid-DMA and asserts the driver stops submitting descriptors and exits cleanly without kernel panic.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `ServiceManifestGen` | yes | yes (stateless generator) | Returns owned unit/plist/BPF bytes | `O(S)` (`S` syscalls) |
+| `KernelTestHarness` | yes | no | Owns QEMU child process + serial/GDB pipes | Boot-time + timeout bound |
+| `PageTableAuditor` | yes | yes | Borrows physical memory dump | `O(P)` mapped pages |
+| `EngineDevInspector` | yes | yes | Borrows bytecode/trace buffers | `O(N)` disasm / CFG |
+| `VirtPciEmulator` | yes | no | Owns emulated BARs & MSI-X state | `O(1)` BAR R/W; `O(I)` fuzz |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Lockdep & ftrace | Linux `lockdep` / `trace-cmd` | `bcc` / `bpftrace` | `loom` (userspace) | none | `LockdepReport`, `KernelTestHarness` |
+| QEMU kernel harness | custom scripts | `avocado` / `qemu.qmp` | `bootimage` / `cargo-xtask` | none | `KernelTestHarness` |
+| Record-Replay | `rr` | `rr` | `rr` | Chronon (ext) | `DeterministicRecordReplay` |
+| Virtual PCIe / NVMe | QEMU `ivshmem` / `vfio-user` | none | `vm-virtio` | none | `VirtPciEmulator` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **`seccomp-bpf`**: `ServiceManifestGen.emit_seccomp_bpf_filter` compiles a compact classic BPF (`sock_fprog`) allowlist ordered by syscall frequency so hot-path syscalls (`read`, `write`, `epoll_wait`, `futex`) match in the first 4 BPF instructions.
+- **KVM Acceleration**: `KernelTestHarness.spawn_qemu_x86_64` auto-enables `-enable-kvm` on Linux `/dev/kvm` and falls back to TCG in nested CI containers.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Run `sysdev_driver_compliance_fsm` in CI on every driver PR using `VirtPciEmulator` + `DmaIommuVerifier`.
+- Benchmark `MmioTraceLogger` overhead and `DeterministicRecordReplay` trace-compression ratio across 1M-instruction engine runs.
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { SysdevError };
+    $fn: { sysdev_error_message }
+}
+```

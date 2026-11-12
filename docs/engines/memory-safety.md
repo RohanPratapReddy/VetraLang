@@ -734,9 +734,9 @@ $fn:"vmem_qlora_async_step"($mut VmemQuantAsyncSlabController ctrl, u64 base_sla
 
 ---
 
-# 15. ZERO-WAIT ASYNCHRONOUS MEMORY OPS, STRICT FREE-ONLY `$vmem` INVARIANT & CATASTROPHIC ECC/BUS FALLBACK
+# 15. HYPER-ASYNC MEMORY OPS WITH MINIMAL SYNC GATES, STRICT FREE-ONLY `$vmem` INVARIANT & CATASTROPHIC ECC/BUS FALLBACK
 
-The `$vmem` memory subsystem enforces mathematical guarantees of memory safety, zero-wait execution, and strict physical isolation across heterogeneous architectures ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The `$vmem` memory subsystem enforces mathematical guarantees of memory safety, **Hyper-Async execution with Minimal Internal/Backend Synchronous Gates**, and strict physical isolation across heterogeneous architectures ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary memory gates (shadow stackpointer bounds/capability traps, uncorrectable ECC traps, page-table/TLB shootdown commits, and unsafe FFI borrow barriers) execute synchronously; everything else—tier migrations, Merkle deduplication, ASLR offset shuffling, and background scrubbing—executes asynchronously via `$intr` / `$intr_cycle` interrupts and `$async` / `$handle[T]` calls.
 
 ## 1. Strict Free-Memory Invariant (The Zero-Violation Law)
 To guarantee that cross-process memory corruption and illegal access can **never physically occur**, `$vmem` enforces an unbreachable hardware invariant:
@@ -745,7 +745,7 @@ To guarantee that cross-process memory corruption and illegal access can **never
 - **MMU Boundary Guard Verification**: Every address translation pass runs through hardware boundary filters that verify free status before table insertion. Any attempt to touch an allocated address raises `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` (`E8309`) and halts the offending operation immediately without polluting foreign state.
 
 ## 2. Zero-Wait-Time Asynchronous Memory, Cache & Storage Hierarchy
-- **Non-Blocking Asynchronous Migrations**: Page promotions and demotions between `$tier0_cache`, `$tier1_sram`/`$tier1_vram`, `$tier2_dram`, and `$tier3_nvme` occur fully asynchronously via hardware DMA and DirectStorage engines without halting active threads.
+- **Non-Blocking Asynchronous Migrations**: Page promotions and demotions between `$tier0_cache`, `$tier1_sram`/`$tier1_vram`, `$tier2_dram`, and `$tier3_nvme` occur asynchronously via hardware DMA and DirectStorage engines with `$intr`/`$intr_cycle` completion interrupts, without halting active threads.
 - **Speculative Lookahead Pre-Staging**: Coordinated with the multi-step lookahead engine (`$spec_predict`), cache lines and memory slabs needed for the next $K$ instructions are streamed asynchronously into execution-adjacent tiers.
 - **Near-Miss Locality Retention Invariant**: If a speculative branch takes an alternate path, the pre-staged cache lines and tensor pages are retained in cache/SRAM due to spatial and temporal locality. They are seamlessly reused by subsequent or adjacent operations with zero flush penalty, ensuring speculative pre-staging is **never a loss-making operation**.
 
@@ -823,3 +823,132 @@ $stmac: VmemAsyncMemorySafetyFSM {
     $transition: ($state_vmem_sync_recovery -> $state_vmem_mapped_free) on "quarantine_complete_resumed"
 }
 ```
+
+## 6. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Memory Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Shadow `__stackpointer__` bounds & MPK/PKEY capability trap | **Sync Gate (Vetra-Internal)** | Hardware fault / `WRPKRU` | Prevents out-of-bounds or unauthorized tier access before any load/store commits |
+| Uncorrectable ECC (`DUE`, `E8312`) & bus fault trap | **Sync Gate (Backend-Necessary)** | Top-half `$intr` + bank quarantine | Halts corrupted DMA/read path immediately and fails over to TMR/parity replica |
+| Page-table / TLB shootdown & `__addr_trans_table__` commit | **Sync Gate (Backend-Necessary)** | `invlpg` / `tlbi` + EBR barrier | Guarantees no stale physical mapping survives across cores after compaction or remap |
+| Ownership / `$borrow_checker` barrier at `$unsafe` FFI boundary | **Sync Gate (Vetra-Internal)** | `PinGuard[T]` refcount lock | Fixes physical PFN in `__addr_ref_table__` for the exact duration of foreign DMA |
+| Tiered DDR5/VRAM/CXL/ZRAM/NVMe DMA promotions & demotions | **Async Call & Interrupt** | `$async` + `$intr_cycle` DMA IRQ | Moves cold/hot slabs in the background while logical `$vmem` handles remain live |
+| `__vetragot__` Merkle dedup & 4-stage hypercompression | **Async Background** | `$nano_routine` worker + `$intr` | Deduplicates `Origin ± Delta` pages without stalling mutator threads |
+| Periodic CSPRNG ASLR offset re-randomization (`got_epoch++`) | **Async Background** | `$intr_cycle` timer + EBR | Rotates physical offsets behind an epoch barrier without blocking active `$vmem` handles |
+
+### Pure-Vetra Sync-Gate + Async-DMA Migration Example
+
+```vetra
+$fn:"migrate_slab_hyper_async"(Buffer[float32] $mut_ref buf, $VmemTier target) -> Result[$handle[void], VmemError] {
+    // 1. Minimal Internal Sync Gate: pin physical PFN & verify free-only boundary
+    PinGuard[float32] pin <- vmem_pin[float32](&buf)?;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle DMA completion
+    $handle: "h_mig" <- $async $fn:"dma_transfer_and_flip"(PinGuard[float32] p, $VmemTier dst) -> void {
+        vmem_migrate_dma_submit(p, dst);
+        $intr_cycle.await_dma_irq(p.slot_id());
+        // PinGuard drops automatically here, releasing __addr_ref_table__
+    }(pin, target);
+
+    ret Ok("h_mig");
+}
+```
+
+### Failure & Stability Invariants
+- **Strict Free-Only Gate**: No async DMA or `$vmem` mapping may bypass the synchronous MMU boundary filter (`E8309`).
+- **Epoch-Safe Relocation**: `__stackpointer__` compaction never moves a slab while `PinGuard[T]` is active; TLB shootdown commits synchronously before the old physical frame is recycled.
+
+---
+
+# 16. REFERENCE SUPPLEMENT: `$vmem` API CONTRACTS, ERROR CODES, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Memory Safety & Virtual Memory Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$vmem` + `$borrow_checker`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Ownership & lifetimes | manual (`malloc`/`free`) | RAII (`unique_ptr`, `shared_ptr`) | refcount + cyclic `gc` | compile-time affine ownership + lifetimes (`'a`) | tracing GC (`G1`/`ZGC`) | compile-time `$own`/`$move`/`$ref`/`$mut_ref`/`$lifetime` + generational `$gc`/`$dfrag` |
+| Polymorphic allocators | custom `malloc` wrappers | `std::pmr::memory_resource` | `PyMemAllocatorEx` | `GlobalAlloc` / `Allocator` | off-heap `Arena` (FFM API) | `$vmem` 6-tier arenas (`$tier0_cache`..`$tier5_storage`) + `$tier_hint` |
+| Virtual memory mapping | `mmap` / `VirtualAlloc` | same | `mmap` module | `libc::mmap` / `memmap2` | `FileChannel.map` / `MemorySegment` | 256-bit universal `$vmem` addressing (`compact_64` / `medium_128` / `extended_256`) |
+| Hardware isolation | `mprotect` | `mprotect` | n/a | `mprotect` | `MemorySegment` scope | hardware guard pages + Intel MPK (`PKRU`) / ARM PKEY / MTE |
+| Compaction / defrag | none (`jemalloc` arenas) | none | none (arena pools) | none | ZGC/G1 relocating GC | wait-free `__stackpointer__` + `$dfrag` with invariant logical `$vmem` addresses |
+| Deduplication | KSM (OS-level) | n/a | string interning | n/a | G1 string dedup | `__vetragot__` canonical `Origin` + `±delta` CoW deduplication |
+| ECC / fault survival | `SIGBUS` / crash | `SIGBUS` / crash | crash | `SIGBUS` / crash | JVM `hs_err` crash | `CE`/`DUE` ECC quarantine + TMR parity + synchronous fallback (`E8312`) |
+
+## 2. `$vmem` & `$borrow_checker` API Reference & Contracts
+
+| Symbol / Intrinsic | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `vmem_alloc` | `$fn:"vmem_alloc"[T](usize count, $VmemTier tier, usize align) -> Result[$own Buffer[T], VmemError]` | `O(1)` slab / `O(log P)` page | Lock-free per-core slab; epoch-synced | Transfers `$own` to caller; auto-reclaimed on `$drop` |
+| `vmem_pin` | `$fn:"vmem_pin"[T]($ref Buffer[T] buf) -> Result[PinGuard[T], VmemError]` | `O(1)` | Atomic refcount increment on `__addr_ref_table__` | Prevents `$dfrag` / `__stackpointer__` relocation until `PinGuard` drops |
+| `vmem_migrate` | `$fn:"vmem_migrate"[T]($mut_ref Buffer[T] buf, $VmemTier target) -> Result[void, VmemError]` | `O(N)` async DMA | Wait-free logical pointer; serialized per-page migration | Logical `$vmem` address remains 100% invariant |
+| `vmem_prefetch` | `$fn:"vmem_prefetch"[T]($ref Buffer[T] buf, $VmemTier target, uint32 lookahead) -> void` | `O(1)` enqueue | Wait-free SPSC ring enqueue | Non-owning hint; near-miss retained by locality |
+| `vmem_checkpoint` | `$fn:"vmem_checkpoint"(str slot_id) -> Result[uint64, VmemError]` | `O(dirty_pages)` | Quiescent epoch snapshot (`got_epoch++`) | Writes hypercompressed snapshot to `$boot_hot_ckpt_zone` |
+| `vmem_stats` | `$fn:"vmem_stats"($VmemTier tier) -> VmemTierStats` | `O(1)` | Atomic relaxed snapshot | Value copy; zero allocation |
+
+## 3. Error Codes, Edge Cases & Required Behavior
+
+| Code | Name | Trigger Condition | Required Engine Behavior |
+| :--- | :--- | :--- | :--- |
+| `E0382` | `UseAfterMove` | Reading or borrowing a `$own` value after `$move` | Compile-time rejection in `$borrow_checker`; zero runtime overhead |
+| `E0502` | `AliasingXorMutability` | Creating `$mut_ref` while `$ref` or another `$mut_ref` is live | Compile-time rejection; suggests scope split |
+| `E8306` | `VetraGotUserAccessViolation` | User/runtime code attempts to read/mutate `__vetragot__` | Hardware trap (`PROT_NONE` / `PKRU=0`) + compile-time reject (`E0801..E0808`) |
+| `E8309` | `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` | Mapping touches OS/foreign-allocated physical memory | MMU boundary filter rejects insertion; halts offending op cleanly |
+| `E8312` | `VmemEccUncorrectableFault` | `DUE` multi-bit ECC error during DMA or slab read | Quarantines physical bank, fails over to TMR/parity replica, enters sync fallback |
+| `E8313` | `VmemCheckpointCorrupt` | AEAD tag or CRC32C mismatch on `$boot_hot_ckpt_zone` restore | Falls back to prior verified epoch slot; never loads partial state |
+| `E8314` | `VmemCheckpointQuotaExceeded` | Single-slot hypercompressed checkpoint exceeds reserved boot zone | Compacts dead gaps via `__stackpointer__` and retries once before returning `Err` |
+
+**Edge Cases**:
+1. **Zero-byte allocation (`count == 0`)**: Returns a valid non-null sentinel `$own Buffer[T]` aligned to `align`; dereferencing index `0` is a compile/runtime bounds error (`E0401`), never UB.
+2. **Non-power-of-two alignment**: Rejected immediately with `VmemError::InvalidAlignment` (must be power of two `>= align_of[T]`).
+3. **DMA while pinned vs. unpinned**: Unpinned buffers may be relocated transparently by `__stackpointer__`; hardware DMA engines MUST acquire `PinGuard[T]` so physical PFN stays fixed for the transfer duration.
+4. **Fork / child process isolation**: `__vetragot__` and `MPK` keys are not inherited across `fork` without explicit re-keying (`got_epoch++`), preventing cross-process offset leakage.
+5. **ABA problem on lock-free slab reuse**: Mitigated by 64-bit `epoch_gen` tags inside `__addr_trans_table__` and `__addr_ref_table__`.
+
+## 4. Pure-Vetra Worked Example: Pinned Zero-Copy DMA Staging
+
+```vetra
+$struct: $state_dma_idle {
+    $var: uint64 slot_id;
+}
+
+$struct: $state_dma_pinned {
+    $var: uint64 slot_id;
+    $var: uint64 byte_len;
+}
+
+$struct: $state_dma_completed {
+    $var: uint64 slot_id;
+    $var: uint64 crc32c;
+}
+
+$stmac: ($name <- "vmem_dma_stage_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_dma_idle;
+    $transition: ($from <- &$state_dma_idle, $to <- &$state_dma_pinned, $guard <- (pin_ok == true)) {
+        $current_state <- &$state_dma_pinned;
+    }
+    $transition: ($from <- &$state_dma_pinned, $to <- &$state_dma_completed, $guard <- (irq_done == true)) {
+        $current_state <- &$state_dma_completed;
+    }
+}
+
+$fn:"stage_tensor_dma"(usize elems) -> Result[uint64, VmemError] {
+    $own Buffer[float32] buf <- vmem_alloc[float32](elems, $tier2_dram, 64)?;
+    PinGuard[float32] pinned <- vmem_pin[float32](&buf)?;
+    vmem_prefetch[float32](&buf, $tier1_vram, 2);
+    uint64 stats_bytes = elems * 4;
+    # PinGuard drops automatically at scope exit, releasing __addr_ref_table__ pin
+    ret Ok(stats_bytes);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Keep hot working sets in `$tier0_cache` / `$tier1_vram`; avoid cross-NUMA `vmem_migrate` inside tight loops; batch `vmem_prefetch` with lookahead `K >= 2` so DMA latency hides behind compute.
+- **Platform notes**: x86-64 uses Intel MPK (`WRPKRU` < 20 cycles) for zero-syscall domain switches; ARM64 uses PKEY/MTE tag checks; GPU/MPU targets rely on `__addr_trans_table__` P2P BAR mappings.
+- **Test & benchmark guidance**: Run `$asan`, `$msan`, and `$ubsan` builds on all `$unsafe`/DMA boundaries; use `$bench` with `$measure: ["tlb_misses", "page_faults", "dma_bw_gbps"]`; fuzz `vmem_alloc`/`vmem_migrate` interleavings under `$tc` stress with `$fuzz`.
+
+## 6. Cross-Links
+[`compilation-engine.md`](compilation-engine.md) · [`execution-engine.md`](execution-engine.md) · [`process-and-hardware-control.md`](process-and-hardware-control.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)
+

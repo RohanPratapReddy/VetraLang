@@ -331,3 +331,101 @@ $fn: process_virtio_tx_and_blk(frame: $bin) -> $bool {
     $return tx_ok && blk_dev.sector_size == 512;
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: VirtioError {
+    QueueFull($u64),
+    DescriptorOutOfBounds($u64),
+    DescriptorChainLoop($u64),
+    InvalidQueueSize($u64),
+    FeatureNegotiationFailed($u64),
+    GuestAddressTranslationFailed($u64),
+    SectorOutOfRange($u64),
+    UnalignedBlockBuffer($u64),
+    VhostUserSocketClosed($u64),
+    DeviceResetRequired($u64),
+}
+````
+
+### Key Edge Cases
+- **Descriptor Ring Wrap & Loops**: A malicious guest can craft a circular `next` index chain in the Virtqueue descriptor table (`VRING_DESC_F_NEXT`); `Virtqueue` traversal must bound chain length to `queue_size` and return `VirtioError::DescriptorChainLoop` instead of looping infinitely.
+- **Power-of-Two Queue Size**: VirtIO split and packed rings require `queue_size` to be a power of two (typically `<= 32768`); non-power-of-two sizes fail with `VirtioError::InvalidQueueSize`.
+- **Memory Barriers on Weakly-Ordered CPUs**: On ARM64/RISC-V, updating `used.ring[idx]` before incrementing `used.idx` requires a store-release barrier (`DMB ISHST` / `fence w,w`) so the guest driver never observes an incremented index pointing to uninitialized descriptor metadata.
+- **Feature Bit Downgrade**: If `FEATURES_OK` is cleared by the device during negotiation (e.g., guest requests `VIRTIO_F_VERSION_1` mismatch), the driver must reset and re-negotiate without proceeding to `DRIVER_OK`.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Component | Thread-Safety | Ownership / Lifetime | Time Complexity |
+| :--- | :--- | :--- | :--- |
+| `SplitVirtqueue` | Single-producer / single-consumer per queue pair without extra locks | Borrows guest GPA memory region | $O(1)$ per descriptor pop/push |
+| `VirtioNetDevice` | Independent TX and RX queue locks (supports multiqueue RSS) | Owns TAP/AF_XDP backend handle | $O(1)$ per packet descriptor |
+| `VirtioBlockDevice` | Per-request-queue mutex + async completion ring (`io_uring`) | Owns backing image FD / block device | $O(1)$ submission; I/O bound |
+| `VhostUserClient` | Serialized control-plane Unix socket; lock-free dataplane kick/call eventfds | Owns Unix stream + memfd region table | $O(1)$ per vring kick |
+
+---
+
+## 9. Equivalent Features in Other Languages
+
+| Concept | Vetra (`lib::virt::virtio`) | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Split Virtqueue | `SplitVirtqueue` | QEMU `hw/virtio/virtio.c` | `cloud-hypervisor` C++ FFI | Prototype only | `virtio-queue` (`rust-vmm`) | N/A |
+| VirtIO-Net device | `VirtioNetDevice` | QEMU `virtio-net.c` | DPDK `librte_vhost` | `scapy` TAP | `vhost-user-net` | N/A |
+| VirtIO-Blk device | `VirtioBlockDevice` | QEMU `virtio-blk.c` | SPDK `vhost_blk` | N/A | `block` (`rust-vmm`) | N/A |
+| vhost-user backend | `VhostUserClient` | `libvhost-user` | DPDK `rte_vhost_driver` | `vhost_user` scripts | `vhost` / `vhost-user-backend` | N/A |
+
+---
+
+## 10. Performance & Platform Notes
+- **Event Index Suppression (`VIRTIO_RING_F_EVENT_IDX`)**: Enabling `EVENT_IDX` suppresses unnecessary `eventfd` kick/call interrupts while a ring is actively draining, reducing VM exits by 5x–20x under high-throughput network/block workloads.
+- **Packed Virtqueues (`VIRTIO_F_RING_PACKED`)**: VirtIO 1.1 packed rings consolidate `desc`, `avail`, and `used` into a single 16-byte descriptor array, improving L1 cache locality on both x86_64 and ARM64.
+- **Zero-Copy `vhost-user` + Hugepages**: Sharing guest RAM via `memfd` backed by 2 MiB hugepages lets external DPDK/SPDK backends DMA directly into guest buffers with zero VMM process copies.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+````vetra
+$@test
+$fn: test_virtio_block_sector_geometry() -> $bool {
+    $let blk = VirtioBlockDevice::new(4096);
+    $return blk.sector_size == 512 && blk.total_sectors == 4096;
+}
+
+$@bench
+$fn: bench_virtio_net_frame_tx() -> $u64 {
+    $let mut net_dev = VirtioNetDevice::new([0x52, 0x54, 0x00, 0x00, 0x00, 0x01]);
+    $let frame: $bin = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+    $let mut sent: $u64 = 0;
+    $while sent < 1000 {
+        net_dev.transmit_frame(frame);
+        sent = sent + 1;
+    }
+    $return sent;
+}
+````
+
+---
+
+## 12. Addendum: Module `$export` Surface
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export {
+    SplitVirtqueue,
+    VirtioNetDevice,
+    VirtioBlockDevice,
+    VirtioConsoleDevice,
+    VhostUserClient,
+    VirtioError,
+    process_virtio_tx_and_blk,
+}
+````

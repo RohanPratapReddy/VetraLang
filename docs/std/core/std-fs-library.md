@@ -273,3 +273,81 @@ $fn:"transactional_checkpoint_commit"(string dir) -> Result<void, string> {
     ret atomic_swap(staging.raw_path, target.raw_path);
 }
 ```
+
+---
+
+# 7. EXTENDED API REFERENCE: FILE MODES, ERRORS, SAFETY & PARITY (`$std::fs`)
+
+## 1. Extended `File` Signatures & Open Modes
+
+```vetra
+$enum: SeekFrom : u8 { Start = 0, Current = 1, End = 2 }
+
+# Additional methods on File:
+$fn:"read_exact"(&mut self, &mut $buf[u8] buf) -> Result<void, FsError>;
+$fn:"write_all"(&mut self, &$buf[u8] buf) -> Result<void, FsError>;
+$fn:"seek"(&mut self, SeekFrom pos, i64 offset) -> Result<u64, FsError>;
+$fn:"metadata"(&self) -> Result<FileMetadata, FsError>;
+$fn:"set_len"(&mut self, u64 size) -> Result<void, FsError>;
+$fn:"try_clone"(&self) -> Result<File, FsError>;
+```
+
+- **Mode strings**: `"r"` (read), `"w"` (truncate/create write), `"a"` (append), `"x"` (exclusive create `O_CREAT | O_EXCL`), `"+"` (read+write), `"b"` (binary).
+
+## 2. Edge Cases & Crash-Consistency Guarantees
+
+- **`atomic_swap` durability**: writes to `temp_file_path` MUST be flushed via `sync_all()` before `atomic_swap`; on POSIX `atomic_swap` performs `rename(2)` followed by `fsync` on the parent directory fd; on Windows it uses `ReplaceFileW` / `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Both files must reside on the same mount/volume (`ERR_FS_008` on `EXDEV`).
+- **`PathBuf.join` absolute segment**: joining an absolute segment (e.g. `"/etc"`) replaces the preceding path, matching Python `pathlib.Path` and Rust `PathBuf`.
+- **Symlink loops & Windows long paths**: `resolve(strict: true)` detects symlink cycles (`ELOOP` -> `ERR_FS_007`); Windows paths `>= 260` chars automatically use `\\?\` extended-length prefixes.
+- **Temporary file security**: `NamedTemporaryFile.create` and `mkstemp` open with `O_CREAT | O_EXCL | O_NOFOLLOW` and mode `0o600` (owner read/write only) to prevent symlink/TOCTOU races.
+- **NVMe DMA alignment**: `NvmeDirectController` requires `dest`/`src` buffers to be 4 KiB page-aligned and pinned in `$vmem`; unaligned buffers fail with `ERR_FS_011`.
+
+## 3. Error Codes (`ERR_FS_001`–`ERR_FS_012`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_FS_001` | `NOT_FOUND` | File or directory does not exist (`ENOENT`) |
+| `ERR_FS_002` | `PERMISSION_DENIED` | Insufficient privileges (`EACCES` / `EPERM`) |
+| `ERR_FS_003` | `ALREADY_EXISTS` | `"x"` exclusive create or `mkdir(exist_ok: false)` on existing path (`EEXIST`) |
+| `ERR_FS_004` | `IS_A_DIRECTORY` | File read/write attempted on directory (`EISDIR`) |
+| `ERR_FS_005` | `NOT_A_DIRECTORY` | `DirIterator.open` or path traversal through non-directory (`ENOTDIR`) |
+| `ERR_FS_006` | `UNEXPECTED_EOF` | `File.read_exact` hit EOF before filling buffer |
+| `ERR_FS_007` | `SYMLINK_LOOP` | Too many levels of symbolic links (`ELOOP`) |
+| `ERR_FS_008` | `CROSS_DEVICE_LINK` | `atomic_swap` or `rename` across different filesystems (`EXDEV`) |
+| `ERR_FS_009` | `STORAGE_FULL` | Disk quota or device space exhausted (`ENOSPC` / `EDQUOT`) |
+| `ERR_FS_010` | `INVALID_PATH_ENCODING` | Non-UTF-8 OS path or interior NUL byte |
+| `ERR_FS_011` | `NVME_DMA_UNALIGNED` | SPDK NVMe PRP buffer not 4 KiB-aligned or not DMA-pinned |
+| `ERR_FS_012` | `NVME_IO_TIMEOUT` | NVMe completion queue poll timed out or controller reported media error |
+
+## 4. Thread-Safety, Ownership & Parity
+
+- **Thread-safety**: `File` is `Send`; concurrent `read`/`write` on the same `File` shares the OS kernel file offset (use `try_clone()` or external `Mutex` for independent or serialized access). `File.$drop` closes the underlying fd/HANDLE automatically. `PathBuf` is an owned, immutable-value-like buffer (`Send + Sync`).
+
+| Feature | C | C++17 | Python | Rust | Java | Vetra (`$std::fs`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| File handle | `FILE*` / `fd` | `std::fstream` | `open()` | `std::fs::File` | `FileChannel` | `File` |
+| Path manipulation | – | `std::filesystem::path` | `pathlib.Path` | `std::path::PathBuf` | `java.nio.file.Path` | `PathBuf` / `Path` |
+| Tree copy / delete | – | `fs::copy` / `remove_all` | `shutil.copytree` / `rmtree` | `fs::remove_dir_all` | `Files.walkFileTree` | `ShutilOps` |
+| Temp files | `tmpfile` / `mkstemp` | – | `tempfile` | `tempfile` crate | `Files.createTempFile` | `NamedTemporaryFile` |
+| Advisory locks | `flock` / `fcntl` | – | `fcntl.flock` | `fs2` / `File::lock` | `FileLock` | `FileLock` |
+
+## 5. Test & Benchmark Guidance
+
+- **Crash-consistency test**: simulate power-loss interruption before vs after `atomic_swap` and assert the target file is always either the complete old version or the complete new version (never 0-byte or half-written).
+- **Throughput benchmark**: compare `File.read` (buffered page cache) vs `NvmeDirectController.submit_read_blocks` (QD=64, 4 KiB random IOPS).
+
+```vetra
+at $env:$path::$default <- "std.fs" get { "File", "FileLock", "DirIterator", "PathBuf" }
+
+$fn:"count_regular_files"(PathBuf root) -> Result[u64, string] {
+    $var: DirIterator it <- DirIterator.open(root)?;
+    $var: u64 total <- 0u;
+    while ($true) {
+        $match (it.next_entry()) {
+            Some(entry) -> { if (!entry.meta.is_directory) { total <- total + 1u; } },
+            None -> { break; }
+        }
+    }
+    ret Ok(total);
+}
+```

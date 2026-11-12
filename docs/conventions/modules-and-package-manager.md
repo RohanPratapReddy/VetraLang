@@ -267,3 +267,118 @@ $stmac: ($name <- "package_builder_fsm"; $model <- "finite-state-machines"){
     }
 }
 ```
+
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: MODULE RESOLUTION, MVS SEMANTICS & CROSS-LANGUAGE COMPARISON
+
+## 1. Cross-Language Module & Package Comparison
+
+| Feature | Vetra | C | C++ (C++20) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Manifest file | `registrar.pkg.yml` | None (`Makefile`/`meson`) | `CMakeLists.txt`/`vcpkg.json` | `pyproject.toml` | `Cargo.toml` | `pom.xml` / `build.gradle` |
+| Lockfile | `pkg.lock` (SHA-256) | None | `conan.lock` | `uv.lock` / `poetry.lock` | `Cargo.lock` | `gradle.lockfile` |
+| Resolution algorithm | Minimal Version Selection (MVS) | Manual | SAT / version ranges | Backtracking (`resolvelib`) | PubGrub / SemVer | Nearest-wins (Maven) / highest (Gradle) |
+| Module declaration | `$pkg` / `$module` + `$export` / `$import` | `#include` text inclusion | `export module` / `import` | File/dir + `__init__.py` | `mod` / `use` / `pub` | `package` + `module-info.java` |
+| Standard library prefix | `$std::*` (`$default`) | `<stdio.h>` | `std::*` | built-in stdlib | `std::*` / `core::*` | `java.*` |
+| Monorepo support | `$workspace` | Subprojects | CMake subdirs | uv/pdm workspaces | `[workspace]` | Multi-module Maven/Gradle |
+
+## 2. SemVer Constraints & MVS Resolution Rules
+1. **Constraint Operators**:
+   - `^X.Y.Z` (caret): compatible with `>= X.Y.Z, < (X+1).0.0` (or `< 0.(Y+1).0` when `X == 0`).
+   - `~X.Y.Z` (tilde): patch-level updates `>= X.Y.Z, < X.(Y+1).0`.
+   - `=X.Y.Z`: exact pin.
+   - `path: "../..."`: local workspace/filesystem dependency (bypasses registry lookup; still recorded in `pkg.lock` with directory content hash).
+2. **Additive Features**: Feature flags in `$features` MUST be strictly additive so unifying features requested by two dependents never disables functionality needed by either.
+3. **Cyclic Dependencies**: Package-level dependency cycles in `registrar.pkg.yml` are rejected before compilation (`ERR_MOD_*`).
+4. **Frozen Builds**: `vetra pkg sync --frozen-lockfile` fails with exit `3` if `pkg.lock` is missing or out of sync with `registrar.pkg.yml`.
+
+### Filesystem-to-Module Tree Mapping & Scoped Visibility (`GAP-CONV-04`)
+
+1. **Directory & File Resolution**:
+   - Package entry points are `src/lib.vtra` (library) and `src/main.vtra` (binary).
+   - A submodule `a::b` resolves to either `src/a/b.vtra` OR `src/a/b/mod.vtra` (never both simultaneously; having both `b.vtra` and `b/mod.vtra` is a fatal ambiguity error in `ERR_MOD_*`).
+   - Parent modules declare child modules explicitly with `$module: b;` (or `$pub $module: b;`).
+2. **Scoped Visibility Modifiers**:
+   - **Unqualified / `_name`**: Private to the defining module file (and its inline child modules).
+   - **`$pub`**: Public across package boundaries (exported when surfaced via `$export`).
+   - **`$pub(pkg)`**: Package-private — visible to all modules within the same `registrar.pkg.yml` package, invisible to external consumers.
+   - **`$pub(super)`**: Parent-scoped — visible only to the immediate parent module (`super`) and its sibling submodules.
+   - **Visibility Leak Guard**: Attempting to re-export a `$pub(pkg)` or `$pub(super)` symbol through a public `$export: { ... }` block raises `ERR_MOD_501`.
+
+```vetra
+# File: src/net/mod.vtra
+$pkg: my_service;
+$module: codec;          # Resolves to src/net/codec.vtra or src/net/codec/mod.vtra
+
+# File: src/net/codec.vtra
+$pub(pkg) $fn: "decode_frame"(bytes: &[uint8]) -> Result[Frame, CodecError] {
+    $return: parse_header(bytes);
+}
+
+$pub(super) $fn: "reset_decoder_ring"() -> void {
+    # Callable only from src/net/mod.vtra and sibling src/net/* modules
+}
+```
+
+### Dev-Dependencies & Build-Dependencies in `registrar.pkg.yml` (`GAP-CONV-05`)
+
+`registrar.pkg.yml` separates normal runtime/library dependencies from test-only and host-build-only dependencies:
+
+| Manifest Section | Scope & Target | Transitive to Consumers? | Linked into `vetra build`? |
+| :--- | :--- | :--- | :--- |
+| **`$dependencies`** | Library & binary runtime (`src/`) | Yes | Yes |
+| **`$dev_dependencies`** | `$test`, `$bench`, `$fuzz`, `$kat` targets only | No (strictly local) | No (only `vetra test` / `vetra bench`) |
+| **`$build_dependencies`** | `.vtramk` scripts & `$comptime` / `$@derive` host plugins | No | Host-only during Phase-0 / codegen |
+
+- **Edge Cases**: Referencing a `$dev_dependencies` package from production `src/` code outside `$test`/`$bench` blocks fails module resolution (`ERR_MOD_*`). Under cross-compilation (`--target aarch64-unknown-linux`), `$build_dependencies` are always compiled for the **host** triple.
+
+```yaml
+$package:
+  $name: "vetra_edge_router"
+  $version: "0.4.0"
+
+$dependencies:
+  std_net: "^1.2.0"
+
+$dev_dependencies:
+  test_fixtures: "^0.3.1"
+  criterion_bench: "~0.8.0"
+
+$build_dependencies:
+  protobuf_codegen: "=2.1.0"
+```
+
+### Canonical Engine Driver Module Paths (`ENG-API-SIG`)
+
+Programmatic compiler, memory, runtime, debugger, and testing driver APIs are exposed through five canonical `$std::*` module paths (while Phase-0 `__xxx__` singletons remain strictly top-level declarative configuration):
+
+| Canonical Module Path | Engine Domain | Representative Exported Surface |
+| :--- | :--- | :--- |
+| **`$std::compiler`** | Compiler & `$comptime` driver | Target ISA queries, diagnostic emission, JIT/AOT pass hooks |
+| **`$std::vmem`** | Unified Virtual Memory (`$vmem`) | Tier telemetry, NUMA node pinning, slab/ECC/checkpoint queries |
+| **`$std::runtime`** | Executor (`$tc`) & `$routine` scheduler | Worker pool metrics, cooperative yield, panic/unwind hooks |
+| **`$std::debug`** | Debugger & Time-Travel (`__dbg_ttd__`) | Trace ring snapshots, reverse-step control, symbolication |
+| **`$std::testing`** | Test & benchmark harness | `assert_eq`, `assert_ne`, `assert_true`, `assert_close`, `$fail` |
+
+```vetra
+$import: $std::vmem::{tier_stats, current_numa_node};
+$import: $std::runtime::{active_routines, yield_now};
+$import: $std::testing::{assert_eq, assert_close};
+```
+
+## 3. Edge Cases & Security Guarantees
+- **Checksum Mismatch**: Any downloaded or cached crate whose SHA-256 differs from `pkg.lock` aborts the build immediately (`vetra pkg audit --strict-hashes`).
+- **Pre-release Isolation**: Pre-release versions (`1.2.0-rc.1`) are never selected by `^1.0.0` unless explicitly opted into.
+- **Dunder Export Ban**: Exporting any `__xxx__` Phase-0 dunder or `__xxx` internal symbol across a module boundary is a fatal error (`ERR_MOD_501`).
+
+## 4. Performance, Platform & Testing Guidance
+- **Performance**: MVS runs in $O(V + E)$ without backtracking; resolved packages are cached in `$vmem.$tier5_storage` and indexed by SHA-256.
+- **Platform Targets**: Target-conditional dependencies use `@cfg(target_os = "linux")` / `@cfg(target_arch = "aarch64")` guards in `registrar.pkg.yml`.
+- **Testing**: Test `pkg.lock` determinism across clean machines (`vetra pkg sync --frozen-lockfile`), diamond-dependency MVS selection, and feature-unification builds.
+
+## 5. Cross-Links
+- Module `$import` & `$export` syntax: [`imports-and-exports.md`](imports-and-exports.md)
+- CLI package commands (`vetra pkg`): [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)
+- Build system (`.vtramk`): [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)

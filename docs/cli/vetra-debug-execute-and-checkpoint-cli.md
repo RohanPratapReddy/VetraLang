@@ -161,3 +161,58 @@ $export: {
     $state_ckpt_decompressing, $state_ckpt_remapping, $state_ckpt_resumed, $state_ckpt_failed
 }
 ```
+
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: EXECUTION, DEBUG, PROFILE & CHECKPOINT
+
+## 6.1 `vetra run` vs `vetra exec`
+| Aspect | `vetra run` | `vetra exec` |
+| :--- | :--- | :--- |
+| Input | `.vtra` source (JIT/AOT-on-demand) or built binary | Prebuilt binary only |
+| Compile step | Implicit `vetra build --profile=$dev` unless a binary is given | None |
+| Analogue | `python script.py`, `cargo run`, `java Main.java` | `./a.out`, `java -jar` |
+| Exit status | Forwarded from `$main` (see [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) §5.3) | Same |
+
+## 6.2 Debugger Capability Matrix (vs. gdb / lldb / pdb / rust-gdb / jdb)
+| Capability | `vetra debug` | gdb/lldb | pdb | jdb |
+| :--- | :--- | :--- | :--- | :--- |
+| Forward step / next / continue | `step` / `next` / `cont` | yes | yes | yes |
+| Reverse execution | `rstep` / `rcont` with `--ttd` | `rr` / `reverse-step` | no | no |
+| Hardware watchpoints | `--watch` (DR0..DR3 / ARM64) | yes | no | field watch |
+| State-machine introspection | `stmac list` / `stmac history <id>` | — | — | — |
+| Unified memory inspection | `vmem map` / `vmem tier <0..5>` | `info proc mappings` | — | `heap` tools |
+| IDE protocol | `--dap` | MI / DAP adapters | DAP via debugpy | JDWP |
+
+- Breakpoints accept `<fn>` or `<file>:<line>`; multiple `--break` flags may be given.
+- `--ttd` requires the `__dbg_ttd__` trace ring; on `--profile=$baremetal` it fails with `ERR_CLI_032`.
+
+## 6.3 Profiling Output Contract
+| Flag | Output | Stream |
+| :--- | :--- | :--- |
+| `--big-o` | Fitted time/space complexity class per `$fn` | `stdout` |
+| `--vmem-heatmap` | Tier 0..5 residency over time | `stdout` (text) |
+| `--flamegraph=out.svg` | Folded-stack SVG | file |
+- Profiling never changes program semantics; when `--profile=$release` inlining hides frames, profile data is attributed to the outermost non-inlined `$fn`.
+
+## 6.4 Checkpoint Command Quick Reference
+| Subcommand | Effect | Error Codes |
+| :--- | :--- | :--- |
+| `vetra checkpoint list` | Enumerate live slots and TTL remaining | `ERR_CLI_020` |
+| `vetra checkpoint inspect <id>` | Show header metadata (never plaintext state) | `ERR_CLI_019`, `ERR_CLI_020` |
+| `vetra checkpoint verify <id>` | AEAD + ECC/CRC32C verification | `ERR_CLI_024`, `ERR_CLI_026` |
+| `vetra checkpoint prune` | Reap TTL-expired slots | `ERR_CLI_022` |
+| `vetra checkpoint export` / `import` | Move sealed checkpoints across hosts | `ERR_CLI_028` |
+
+- Clean exit securely deletes the slot immediately; a fault retains it for the `--ckpt-ttl` window (`30m`–`7d`).
+- **Reserved Checkpoint/Debug CLI Error Slots (`GAP-CLI-03`)**: Error codes `ERR_CLI_021`, `ERR_CLI_023`, `ERR_CLI_025`, `ERR_CLI_027`, `ERR_CLI_029`, and `ERR_CLI_031` are explicitly **`RESERVED`** by the Vetra registrar for future checkpoint/TTD diagnostics and MUST NOT be assigned to unrelated CLI subcommands.
+
+## 6.5 Test & Benchmark Guidance
+- `vetra test --vmem-ecc-inject --ckpt-roundtrip` must: start an app with `--ckpt-enable`, kill it, run `vetra load_from checkpoint`, and assert identical logical `$vmem` addresses.
+- Benchmark `vetra debug --ttd` overhead with `vetra bench --iters=1000 --baseline=main`; regressions beyond the baseline threshold exit `4`.
+- Debug sessions under `--dap` must emit only DAP JSON-RPC on `stdout`; all other text goes to `stderr`.
+
+## 6.6 Platform Notes
+- Hardware watchpoints are limited to 4 concurrent on x86-64 (DR0..DR3); extra `--watch` flags fall back to software single-stepping and are marked `slow` in the REPL.
+- GPU/MPU co-execution flags (`--coexec`) on hosts without such devices degrade to `cpus` only unless `--strict` semantics are requested by the profile.

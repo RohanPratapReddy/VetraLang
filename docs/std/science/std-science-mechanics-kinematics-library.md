@@ -216,3 +216,62 @@ $fn: "entry_mechanics_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — MISSING STRUCTS, ORBITAL/ROCKET APIS, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Orbital / Rocket Methods
+
+```vetra
+$struct: ContinuumElasticityTensor {
+    Mat[float64] stiffness_voigt_6x6;
+    float64 density_kg_m3;
+}
+
+$struct: NavierStokesSimConfig {
+    float64 viscosity_nu;
+    float64 density_rho;
+    float64 cfl_safety <- 0.5;
+    Arr[u32:3] grid_dims;
+}
+
+$struct: AerodynamicPolar {
+    $arr[float64] alpha_deg;
+    $arr[float64] cl_lift;
+    $arr[float64] cd_drag;
+    $arr[float64] cm_pitch;
+}
+
+$struct: FractureMechanicsSpec {
+    float64 fracture_toughness_KIc;
+    float64 paris_C;
+    float64 paris_m;
+}
+
+# Orbital & Rocketry helpers on KinematicsEngine
+$fn:"hohmann_transfer_delta_v"(float64 r1_m, float64 r2_m, float64 mu_gm) -> (float64 dv1, float64 dv2, float64 t_transfer_s);
+$fn:"rocket_delta_v"(float64 ve_m_s, float64 m0_kg, float64 mf_kg) -> Result[float64, MechanicsError];
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `MechanicsError` | Notes |
+| :--- | :--- | :--- |
+| `normal_shock_jump(M1 < 1.0)` | `Err(MechanicsError::SubsonicShockDetachment)` | Normal shocks require supersonic upstream `M1 >= 1.0` |
+| `lorentz_factor(v >= C_LIGHT)` | Returns `+Inf` (for `v == c`) or `NaN` (superluminal) | Physical domain is `0 <= v < C_LIGHT` |
+| `euler_rigid_angular_accel` with non-SPD `I_body` | `MechanicsError::SingularInertiaMatrix` | Inertia tensor must be symmetric positive-definite |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: `KinematicsEngine`, `RotationalMechanics`, and `ContinuumAndCompressibleSolver` are stateless & `$sync`-safe; symplectic integration buffers live in `$vmem.$tier0_cache`.
+
+```vetra
+$test: "science_mechanics_suvat_and_shock_smoke" {
+    $var: SuvatResult s <- KinematicsEngine::suvat_solve(None, Some(0.0), None, Some(2.0), Some(5.0));
+    assert_true(abs(s.v_final - 10.0) < 1e-12);
+    assert_true(abs(s.s_disp - 25.0) < 1e-12);
+    assert_true(ContinuumAndCompressibleSolver::normal_shock_jump(0.8, 1.4).is_err());
+}
+```
+

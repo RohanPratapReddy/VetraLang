@@ -423,3 +423,80 @@ $export: {
     EccAndFrostThresholdStateMachine
 };
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::dh`, `ecc`)
+
+## 1. Error Taxonomy (`DhEccError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DhEccError : u16 {
+    InvalidKey           = 0,   # wrong length, scalar == 0 or >= order, or off-curve / small-subgroup point
+    InvalidSignature     = 1,   # DER/raw signature malformed, non-canonical S, or verification failed
+    SmallSubgroup        = 2,   # X25519/X448 all-zero shared secret or BLS12-381 point not in prime-order G1/G2
+    UnsupportedCurve     = 3,   # unknown OID or curve disabled by fips_only profile (e.g. SECP256K1/Ed25519 under strict FIPS)
+    HpkeSeqOverflow      = 4,   # HPKE AEAD sequence counter reached 2^64 - 1
+    FrostThresholdFault  = 5,   # duplicate participant_id, < t shares, or invalid Feldman VSS commitment
+    MuSig2NonceFault     = 6    # zero aggregate nonce or partial signature verification failure
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Zeroization | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `DHParameters` / `FfdheGroup` | Immutable safe-prime `(p, g, q)` | `Send + Sync`; share across threads | `dh_generate_parameters` O(bits³); `exchange` O(bits³) | Prefer `GroupDh::rfc7919` over ad-hoc generation |
+| `X25519PrivateKey` / `X448PrivateKey` | Locked 32B/56B scalar, `$secure_zero` on `$drop` | `&self` for `exchange`/`public_key`: safe to share | O(1) fixed-time Montgomery ladder (~45 µs X25519) | Clamping & all-zero shared-secret check mandatory |
+| `HpkeContext` | Owns AEAD key + 64-bit sequence counter in locked memory | `&mut self` for `seal`/`open` (strictly sequential nonce) | O(len) per message + O(1) setup | `setup_sender`/`setup_receiver` zeroize ephemeral KEM secret |
+| `EllipticCurvePrivateKey` | Locked scalar; no `Copy` | `&self` for `sign`/`exchange` | P-256 ~50 µs; P-384 ~180 µs; P-521 ~400 µs | `sign` uses RFC 6979 deterministic nonce by default |
+| `Ed25519PrivateKey` / `Ed448PrivateKey` | Locked seed + derived prefix; zeroed on `$drop` | `&self` for `sign` | Ed25519 sign ~25 µs, verify ~65 µs | `verify_strict` enforces canonical `S < L` and cofactor clearing |
+| `Bls12_381` | Stateless static methods over compressed G1 (48B) / G2 (96B) | `Send + Sync` | Pairing ~1.2 ms; multi-pairing amortizes final exponentiation | Proofs-of-Possession (`sign_pop`) prevent rogue-key attacks |
+| `FrostThreshold` / `MuSig2` | Round state owned per signer; secret nonces **single-use** | `&mut` per round | O(n) in participants | `MuSig2::partial_sign` consumes/zeroes `sec_nonce` to prevent reuse |
+
+## 3. Normative Security & Edge-Case Rules
+
+| Case | Required Behavior |
+| :--- | :--- |
+| X25519 / X448 all-zero shared secret | Always rejected with `Err(InvalidKey)` / `Err(SmallSubgroup)` per RFC 7748 §6.1 |
+| Weierstrass SEC1 point decoding (`from_encoded_point`) | Validates prefix (`0x02`/`0x03`/`0x04`), field bounds `< p`, curve equation $y^2 = x^3 + ax + b$, and non-infinity; rejects invalid points |
+| ECDSA signature malleability | `sign_rfc6979` normalizes $s \le n/2$ (low-S); `verify` accepts standard DER and checks $0 < r, s < n$ |
+| `Ed25519Signer::verify_strict` | Rejects small-order public keys/R, non-canonical $S \ge \ell$, and trailing bytes |
+| `DHParameters` validation | Rejects `p` composite, `g < 2`, or `key_size < 2048` in default profile |
+| `Bls12_381::aggregate_signatures([])` | Empty signature list returns `Err(InvalidKey)` |
+| `HpkeContext::seal` after $2^{64}-1$ messages | Returns `Err(HpkeSeqOverflow)` and refuses to encrypt |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::crypto::dh`, `ecc`) | C (`OpenSSL 3`) | C++ (`Botan 3`) | Python (`cryptography`) | Rust (`ring` / `Dalek` / `RustCrypto`) | Java (`JCA` / `BouncyCastle`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| X25519 / X448 | `X25519PrivateKey`, `X448PrivateKey` | `EVP_PKEY_X25519` | `Curve25519_PrivateKey` | `asymmetric.x25519` | `x25519_dalek` / `ring::agreement` | `XECPrivateKey` (`X25519`) |
+| Ed25519 / Ed448 | `Ed25519PrivateKey`, `Ed448PrivateKey` | `EVP_PKEY_ED25519` | `Ed25519_PrivateKey` | `asymmetric.ed25519` | `ed25519_dalek` | `EdECPrivateKey` (`Ed25519`) |
+| ECDSA / ECDH | `ECDSA`, `ECDH`, `EllipticCurve*` | `EVP_PKEY_EC` | `ECDSA_PrivateKey` | `asymmetric.ec` | `p256` / `k256` / `ring::signature` | `ECPrivateKey` / `Signature` |
+| HPKE (RFC 9180) | `HpkeContext` | `OSSL_HPKE_CTX` | `HPKE` | `hpke` (3rd-party) | `hpke` crate | `HPKE` (BC) |
+| BLS12-381 | `Bls12_381` | `blst` (C) | N/A | `py_ecc` / `blspy` | `blst` / `bls12_381` | `jblst` |
+
+## 5. Platform Notes & Test / Benchmark Guidance
+
+- **ISA Acceleration**: x86-64 uses `BMI2`/`ADX` (`mulx`, `adcx`, `adox`) for Curve25519/P-256/secp256k1/BLS12-381 field arithmetic; ARM64 uses `UMULH`/NEON 4-way parallel Edwards; portable constant-time 64-bit limbs otherwise.
+- **Wycheproof & RFC KATs**: Run Project Wycheproof ECDH, ECDSA, and EdDSA edge-case test vectors (small-order points, twist points, high-S, non-canonical DER) in `$test`.
+
+```vetra
+$test: "x25519_rejects_all_zero_peer_key" {
+    $var: Ed25519PrivateKey ed_sk <- Ed25519PrivateKey::generate();
+    $var: X25519PrivateKey sk <- X25519PrivateKey::generate();
+    $var: X25519PublicKey zero_pk <- X25519PublicKey::from_public_bytes(&[0u8; 32])?;
+    assert_true(sk.exchange(&zero_pk).is_err());
+    $var: $buf[u8] sig <- ed_sk.sign(b"vetra-test");
+    assert_true(ed_sk.public_key().verify(&sig, b"vetra-test").is_ok());
+}
+
+$bench: "ed25519_sign_and_verify" {
+    $var: Ed25519PrivateKey sk <- Ed25519PrivateKey::generate();
+    $var: Ed25519PublicKey pk <- sk.public_key();
+    $var: $buf[u8] sig <- sk.sign(b"benchmark-payload-64-bytes");
+    pk.verify(&sig, b"benchmark-payload-64-bytes")?;
+}
+```

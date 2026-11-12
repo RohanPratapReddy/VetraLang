@@ -309,3 +309,89 @@ $fn:"compress_network_packet"(mut $buf[u8] packet_data) -> $buf[u8] {
     }
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: CODEC BOUNDS, ERRORS, SAFETY & PARITY (`$std::compress`)
+
+## 1. Codec Bounds, Checksums & Throughput Matrix
+
+| Codec | Level Range | Window Log | Bound Formula (`max_compressed_length(n)`) | Built-in Checksum | Typical Speed (1 core) |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| `Lz4Codec` | 1..12 (HC) | 64 KiB (`16`) | `n + (n / 255) + 16` | xxHash32 (frame) | ~4.5 GB/s dec, ~800 MB/s enc |
+| `ZstdCodec` | -7..22 | 10..31 | `n + (n >> 8) + 128` | xxHash64 | ~1.8 GB/s dec, ~500 MB/s enc (L3) |
+| `DeflateCodec` / `ZlibCodec` | 0..9 (-1=6) | 8..15 (`wbits`) | `n + (n >> 12) + (n >> 14) + 11` | Adler-32 / CRC-32 | ~350 MB/s dec, ~120 MB/s enc |
+| `SnappyCodec` | fixed | 64 KiB | `32 + n + n / 6` | Masked CRC-32C | ~2.5 GB/s dec, ~1.2 GB/s enc |
+| `BrotliCodec` | 0..11 | 10..24 | `n + (n >> 14) + 64` | – (stream framing) | ~450 MB/s dec, ~80 MB/s enc (Q5) |
+| `Bz2File` | 1..9 | 100–900 KiB | `n + (n / 100) + 600` | CRC-32 | ~40 MB/s dec, ~15 MB/s enc |
+| `LzmaFile` | 0..9 | 4 KiB..1.5 GiB | `n + (n >> 10) + 128` | CRC-32 / CRC-64 / SHA-256 | ~80 MB/s dec, ~8 MB/s enc |
+
+## 2. Edge Cases & Archive Security Contracts
+
+- **Empty input (`n == 0`)**: every codec produces a valid minimal frame header + trailer (e.g., Zstd 9 B, Gzip 20 B) and decompresses cleanly back to 0 bytes.
+- **`ZlibCodec` `wbits` modes**: `+8..+15` = zlib wrapper; `-8..-15` = raw DEFLATE (no header/Adler-32); `+24..+31` = gzip wrapper; `+40..+47` = auto-detect zlib or gzip on decompress.
+- **Zip-bomb & decompression-ratio protection**: `DecompressStream` and `ZipArchive.extract_entry` enforce an optional `max_output_bytes` cap (default 1 GiB) and raise `ERR_COMP_008` before allocating unbounded `$vmem` buffers.
+- **Path-traversal (`ZipSlip`) prevention**: `TarArchive.extract_all` and `ZipArchive.extract_entry` reject entries containing `..`, leading `/`, or symlink escapes outside `destination_directory` with `ERR_COMP_009`.
+- **Concatenated streams**: `GzipFile`, `Bz2File`, `LzmaFile`, and `ZstdFile` transparently decode multi-member concatenated streams until EOF.
+
+## 3. Error Codes (`ERR_COMP_001`–`ERR_COMP_010`)
+
+```vetra
+$struct: CompressError {
+    $field: u32 code;
+    $field: string error_id;
+    $field: string message;
+}
+```
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_COMP_001` | `INVALID_LEVEL_OR_WBITS` | Compression level or `window_log_size` / `wbits` outside codec range |
+| `ERR_COMP_002` | `DST_BUFFER_TOO_SMALL` | Destination `$buf[u8]` smaller than required output / bound |
+| `ERR_COMP_003` | `CORRUPT_HEADER_OR_MAGIC` | Unrecognized frame magic bytes or unsupported format version |
+| `ERR_COMP_004` | `CHECKSUM_MISMATCH` | Adler-32, CRC-32, CRC-64, xxHash, or SHA-256 verification failed |
+| `ERR_COMP_005` | `TRUNCATED_STREAM` | Unexpected EOF before frame end-mark / trailer |
+| `ERR_COMP_006` | `DICTIONARY_MISMATCH` | Frame `dict_id` does not match the supplied Zstd/Zlib dictionary |
+| `ERR_COMP_007` | `STREAM_ALREADY_FINISHED` | `write_chunk` / `flush` called after `finish()` or `close()` |
+| `ERR_COMP_008` | `DECOMPRESSION_LIMIT_EXCEEDED` | Output exceeded configured `max_output_bytes` (zip-bomb guard) |
+| `ERR_COMP_009` | `ARCHIVE_PATH_TRAVERSAL` | `TarArchive` / `ZipArchive` entry escapes destination root |
+| `ERR_COMP_010` | `UNSUPPORTED_ARCHIVE_METHOD` | Unsupported Zip compression method or encrypted entry without key |
+
+## 4. Thread-Safety & Memory Ownership
+
+- **Immutable dictionaries**: a pre-trained Zstd dictionary (`$buf[u8]`) or compiled `ZstdCDict` is `Send + Sync` and can be shared read-only across worker threads without copying.
+- **Stateful streams**: `CompressStream`, `DecompressStream`, `GzipFile`, `Bz2File`, `LzmaFile`, and `ZstdFile` are `Send` (movable between threads) but NOT `Sync`; concurrent writes require external synchronization.
+- **`$vmem` scratch buffers**: block codecs (`Lz4Codec`, `SnappyCodec`) allocate hash tables in `$vmem.$tier0_cache` (64 KiB) to stay L1/L2 resident; Zstd/LZMA large windows use `$vmem.$tier2_dram`.
+
+## 5. Parity with Other Standard Libraries
+
+| Feature | C | C++ | Python | Rust | Java | Vetra (`$std::compress`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Zlib / Gzip / DEFLATE | `zlib` | `boost::iostreams` | `zlib`, `gzip` | `flate2` | `java.util.zip` | `ZlibCodec`, `GzipFile`, `DeflateCodec` |
+| Zstandard | `libzstd` | `libzstd` | `compression.zstd` (3.14) | `zstd` | `zstd-jni` | `ZstdCodec`, `ZstdFile` |
+| LZ4 / Snappy / Brotli | `liblz4`, `libbrotli` | `snappy` | `lz4`, `brotli` | `lz4_flex`, `snap` | – | `Lz4Codec`, `SnappyCodec`, `BrotliCodec` |
+| Bzip2 / LZMA (XZ) | `libbz2`, `liblzma` | – | `bz2`, `lzma` | `bzip2`, `xz2` | Apache Commons | `Bz2File`, `LzmaFile` |
+| Tar / Zip archives | `libarchive` | – | `tarfile`, `zipfile` | `tar`, `zip` | `ZipFile` | `TarArchive`, `ZipArchive` |
+
+## 6. Test & Benchmark Guidance
+
+- **Round-trip invariant**: `decompress(compress(payload)) == payload` across sizes `0, 1, 63, 64, 65, 65536, 1048576` for all codecs and levels.
+- **Bit-flip fuzzing**: flip single bits in compressed frames and assert deterministic `Err(ERR_COMP_003 | ERR_COMP_004 | ERR_COMP_005)` with zero panics or out-of-bounds reads.
+- **Benchmarking**: measure Silesia-corpus throughput in MB/s and compression ratio (`uncompressed / compressed`) pinned to a single core.
+
+```vetra
+at $env:$path::$default <- "std.compress" get { "ZstdCodec", "CompressionConfig" }
+
+$fn:"zstd_roundtrip_check"(&$buf[u8] payload) -> Result[bool, string] {
+    $var: CompressionConfig cfg <- CompressionConfig {
+        compression_level: 3, window_log_size: 20u, use_dictionary: false,
+        dictionary_ptr: $null, dictionary_size: 0u
+    };
+    $var: ZstdCodec codec <- ZstdCodec.new(cfg);
+    $var: $buf[u8] compressed <- $buf[u8].new(payload.len() + (payload.len() >> 8u) + 128u);
+    $var: u64 c_len <- codec.compress(payload, &mut compressed)?;
+    $var: $buf[u8] restored <- $buf[u8].new(payload.len());
+    $var: u64 d_len <- codec.decompress(compressed.slice(0u, c_len), &mut restored)?;
+    ret Ok(d_len == payload.len());
+}
+```

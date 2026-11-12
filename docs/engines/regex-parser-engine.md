@@ -491,11 +491,11 @@ $export: {
 
 ---
 
-# 14. ASYNCHRONOUS STREAMING REGEX PARSING, RING-0 `__pipeline__`, PREDICTIVE TOKEN STAGING & RECURSION FALLBACK
+# 14. HYPER-ASYNC STREAMING REGEX PARSING, MINIMAL SYNC GATES, RING-0 `__pipeline__` & RECURSION FALLBACK
 
-The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md)) compiles and matches regular expressions across an entirely asynchronous streaming architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md)) compiles and matches regular expressions using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (DFA state-table compile & lock commit, `is_div` divergence validation, Ring-0 `__pipeline__` slot commits, and ReDoS PikeVM linear-time fallback), while **everything else**—streaming NFA/DFA match evaluation, SIMD chunk scanning, `$spec_predict` token staging, and `$rate_limiter` pacing—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
-## 1. Zero-Wait Asynchronous Streaming Regex Execution
+## 1. Non-Blocking Asynchronous Streaming Regex Execution
 - **Non-Blocking Match Streaming**: Text inputs stream asynchronously through NFA/DFA match graphs, yielding match offsets and captures as asynchronous stream iterators without blocking the caller.
 - **Immediate Async Future Handles**: Regex queries over multi-gigabyte logs return asynchronous match handles instantly while execution proceeds across SIMD vector lanes.
 
@@ -588,3 +588,112 @@ $stmac: AsyncRegexEngineFSM {
     $transition: ($state_aregex_sync_pikevm_fallback -> $state_aregex_idle) on "linear_match_completed"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Operations & Rationale |
+| :--- | :--- | :--- |
+| **DFA State-Table Compile & Lock Commit** | **Minimal Internal Sync Gate** | Compiles D-FSA transition tables, validates `is_div` bounds, and publishes immutable table pointers atomically before worker lanes read them. |
+| **Ring-0 `__pipeline__` Slot Commit & ReDoS Freeze** | **Minimal Internal Sync Gate** | Commits PB-FCFE scan waitlist slots (`cmpxchg16b`/`ldaxp`) and freezes backtracking NFA lanes on `backtrack_threshold_tripped` for lock-step PikeVM simulation. |
+| **Streaming Match Evaluation & SIMD Scanning** | **Hyper-Async (`$async`, `$handle[T]`)** | Chunked log scanning, divergent fork wavefronts, and recurrent-memory (`recmemdep`) captures stream non-blockingly via `$handle[MatchStream]`. |
+| **Chunk Ingestion & Lookahead Pre-Arming** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | `$vmem`/NVMe chunk completions fire `$intr` DFA continuation callbacks; `$intr_cycle` drives `$spec_predict` L1 transition pre-arming and `$rate_limiter` pacing. |
+
+```vetra
+// Hyper-Async Regex Engine with Minimal DFA-Compile Sync Gate
+$intr:"on_chunk_ready"(uint64 scan_job_id, uint32 chunk_idx) -> $void {
+    __regex_rt__.dispatch_simd_dfa_chunk(scan_job_id, chunk_idx);
+}
+
+$intr_cycle:"regex_rate_and_prearm_tick"(uint64 tick_ns) -> $void {
+    __regex_rt__.prearm_next_dfa_classes(tick_ns);
+}
+
+$async $fn:"scan_stream_async"(string pattern, $ref ByteStream input) -> Result[$handle[MatchStream], RegexError] {
+    // Minimal Internal Sync Gate: compile & atomically publish immutable D-FSA table
+    CompiledDfa dfa = RegexCompiler::compile_and_lock_sync(pattern)?;
+    // Hyper-Async: stream matches non-blockingly across SIMD worker lanes
+    $handle[MatchStream] matches <- dfa.match_stream_async(input);
+    ret Ok(matches);
+}
+```
+
+**Failure & Stability Invariants**:
+1. Worker lanes never observe a partially constructed D-FSA transition table because `compile_and_lock_sync` gates publication.
+2. When `backtrack_threshold_tripped` fires, the synchronous PikeVM fallback gate bounds worst-case execution to $O(N \cdot M)$ without stack overflow.
+
+---
+
+# 15. REFERENCE SUPPLEMENT: REGEX API CONTRACTS, SYNTAX PARITY, EDGE CASES & BENCHMARK GUIDANCE
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Regex Engine Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`RegexEngine`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Standard regex | POSIX `regcomp`/`regexec` | `std::regex` (ECMAScript) | `re` / `regex` | `regex` crate (DFA/PikeVM) | `java.util.regex.Pattern` | Registrar D-FSA + PikeVM fallback |
+| ReDoS immunity | NFA/DFA (varies) | backtracking (vulnerable) | backtracking (vulnerable) | linear-time `O(N*M)` | backtracking (vulnerable) | `O(N*M)` guaranteed via PikeVM fallback + SIME fork |
+| SIMD / vector scan | PCRE2 JIT / Hyperscan | Hyperscan / RE2 | none | `regex-automata` + `memchr` | none | SIME / AVX-512 / SVE2 wavefront + `$einsum` parser |
+| Streaming / chunked | Hyperscan stream | RE2 / Hyperscan | `re.finditer` (buffer) | `regex-automata` Stream | `Scanner` | Zero-wait async stream iterator + Ring-0 `__pipeline__` |
+| Capture groups | `regmatch_t` | `std::smatch` | `Match.group()` | `Captures` | `Matcher.group()` | Zero-copy `MatchSpan` / `CaptureSet` borrowing input |
+| Unicode properties | PCRE2 UCP | Boost.Regex | `regex` `\p{L}` | `unicode-case` / `\p{L}` | `\p{IsAlphabetic}` | Full UTF-8 + Unicode UCD category tables (`\p{...}`) |
+
+## 2. Regex Engine API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `regex_compile` | `$fn:"regex_compile"(str pattern, RegexFlags flags) -> Result[$own CompiledRegex, RegexError]` | `O(M)` compile | Immutable & `Send` + `Sync` once built | Owns D-FSA tables in `$vmem.$tier2_dram` |
+| `regex_is_match` | `$fn:"regex_is_match"($ref CompiledRegex re, $ref str text) -> bool` | `O(N)` worst-case | Lock-free concurrent reads | Zero heap allocation (stack/register PikeVM) |
+| `regex_find` | `$fn:"regex_find"($ref CompiledRegex re, $ref str text) -> Option[MatchSpan]` | `O(N)` worst-case | Lock-free concurrent reads | `MatchSpan` borrows `text` offsets `[start, end)` |
+| `regex_captures` | `$fn:"regex_captures"($ref CompiledRegex re, $ref str text) -> Option[CaptureSet]` | `O(N * G)` | Thread-local scratch `CaptureSet` | Borrows `text`; zero string copies |
+| `regex_find_stream` | `$async $fn:"regex_find_stream"($ref CompiledRegex re, $ref Stream[uint8] chunks) -> Result[MatchStream, RegexError]` | `O(N)` streaming | Async coroutine safe | Retains only `persistancedepth` boundary window |
+
+## 3. Error Codes, Edge Cases & Required Behavior
+
+1. **Invalid syntax (`RegexError::SyntaxError`)**: Unclosed `(`, `[`, invalid quantifier `{5,2}`, or dangling `\`, returns exact byte offset and diagnostic snippet at compile time (for `$const` patterns) or `Err` at runtime.
+2. **Empty pattern `""` or empty match**: Matches at index `0` (`[0, 0)`); `find_all` / `find_stream` MUST advance by at least 1 UTF-8 codepoint after a zero-width match to avoid infinite loops.
+3. **Catastrophic backtracking (`a+a+b`)**: Divergent greedy forks resolve in SIME parallel lanes; if divergence exceeds threshold, `AsyncRegexEngineFSM` engages `$state_aregex_sync_pikevm_fallback` (`O(N*M)` guaranteed).
+4. **Invalid UTF-8 in byte mode vs. text mode**: Text mode (`$str`) validates UTF-8 boundaries and never splits multi-byte codepoints; `RegexFlags::BYTES` allows arbitrary binary scanning.
+5. **Pattern size / DFA state explosion**: Caps compiled DFA cache at `comemsz`; excess states evict LRU cleanly without OOM.
+
+## 4. Pure-Vetra Worked Example: Streaming Log Timestamp Extractor
+
+```vetra
+$struct: $state_scan_ready {
+    $var: uint64 bytes_scanned;
+}
+
+$struct: $state_scan_matched {
+    $var: uint64 match_start;
+    $var: uint64 match_end;
+}
+
+$stmac: ($name <- "log_scan_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_scan_ready;
+    $transition: ($from <- &$state_scan_ready, $to <- &$state_scan_matched, $guard <- (found == true)) {
+        $current_state <- &$state_scan_matched;
+    }
+    $transition: ($from <- &$state_scan_matched, $to <- &$state_scan_ready, $guard <- (next_chunk == true)) {
+        $current_state <- &$state_scan_ready;
+    }
+}
+
+$fn:"extract_iso_timestamps"($ref str log_chunk) -> Result[uint64, RegexError] {
+    $own CompiledRegex re <- regex_compile("\\d{4}-\\d{2}-\\d{2}T\\w+", RegexFlags::DEFAULT)?;
+    Option[MatchSpan] hit = regex_find(&re, log_chunk);
+    match (hit) {
+        case Some(span): ret Ok(span.end - span.start);
+        case None: ret Ok(0);
+    }
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Compile patterns once and share `&CompiledRegex` across worker threads; tune `recmemdep` / `comemsz` for repetitive log prefixes; use `regex_is_match` instead of `regex_captures` when capture offsets are not needed.
+- **Platform notes**: x86-64 lowers character-class prefilters to AVX2/AVX-512 `VPCMPESTRI`/`VPTESTMB`; ARM64 uses NEON/SVE2 `CMEQ`/`MATCH`; fallback scalar PikeVM runs identically on all targets.
+- **Test & benchmark guidance**: Include ReDoS pathological inputs (`(a+)+$`, `a?^30 a^30`) in `$test` suites with strict `< 1 ms` timeouts; benchmark GB/s throughput with `$bench`; fuzz pattern compiler with `$fuzz`.
+
+## 6. Cross-Links
+[`compilation-engine.md`](compilation-engine.md) · [`network-engine.md`](network-engine.md) · [`../conventions/strings-and-encoding.md`](../conventions/strings-and-encoding.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md)
+

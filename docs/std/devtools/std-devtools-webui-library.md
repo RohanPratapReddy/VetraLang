@@ -360,3 +360,79 @@ $export: {
     $state_hmr_pushing_ws, $state_hmr_full_reload, $state_hmr_error_overlay
 };
 ```
+
+---
+
+# 9. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::webui`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: WebuiError {
+    ErrSignalCycleDetected(u64), # Effect/Derived read its own upstream Signal in a cycle
+    ErrTokenParseFailed(string),
+    ErrContrastBelowThreshold(float64, float64), # (actual_ratio, required_ratio)
+    ErrA11yViolationCount(u32),
+    ErrRouterPatternConflict(string),
+    ErrHmrPortInUse(u16),
+    ErrDomSelectorNotFound(string)
+}
+
+$fn:"webui_error_message"(WebuiError err) -> string;
+```
+
+**Edge cases**:
+- `Signal<T>` / `Derived<T>` enforce glitch-free topological propagation inside `batch_updates`: a `Derived` node whose two dependencies both change in one batch evaluates **once**, never twice with a stale intermediate state.
+- `KeyedReconciler.diff` requires unique `key` strings among sibling `VNode`s; duplicate keys emit a `Warning` diagnostic and fall back to positional diffing.
+- `OklchColor.gamut_map_srgb` reduces chroma `c` via binary search at fixed lightness `l` and hue `h_deg` until `is_inside_srgb_gamut() == true` (matching CSS Color Module Level 4).
+- `A11yAuditor.check_wcag_target_size` enforces `>= 24x24 CSS px` (WCAG 2.2 SC 2.5.8) for interactive elements unless inline within a sentence of text.
+
+---
+
+# 10. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `Signal<T>` / `Derived<T>` | no | no (UI/render thread) | Owns reactive value & subscriber set | `O(1)` read; `O(S)` topological notify |
+| `KeyedReconciler` | yes | yes | Stateless VDOM differ | `O(N log N)` LIS move minimization |
+| `DesignTokenCompiler` | yes | yes | Owns parsed W3C token graph | `O(T)` emit (`T` tokens) |
+| `RadixRouter` | yes | yes (immutable trie) | Owns compiled route trie | `O(L)` URL match (`L` segments) |
+| `HeadlessDomHarness` | no | no | Owns simulated DOM + layout tree | `O(N)` query/audit |
+
+---
+
+# 11. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Signals + Keyed VDOM | none | `Reflex` / `NiceGUI` | `leptos` / `sycamore` / `dioxus` | Vaadin | `Signal<T>`, `KeyedReconciler` |
+| Design Tokens + OKLCH | none | `colormath` | `palette` / `style-dictionary` | none | `DesignTokenCompiler`, `OklchColor` |
+| WCAG / APCA / ARIA Audit | `axe-core` (JS) | `axe-selenium` | custom | `axe-core-java` | `A11yAuditor` |
+| ESM HMR + SourceMap v3 | `esbuild` (Go) | none | `rolldown` / `parcel_sourcemap` | none | `HmrServer`, `SourceMapV3` |
+
+---
+
+# 12. PERFORMANCE & PLATFORM NOTES
+
+- **Streaming SSR**: `StreamingSsrRenderer.stream_with_suspense` flushes the synchronous shell immediately and emits `<template id="S:n">` + inline `<script>` swap chunks as async islands resolve, keeping `TTFB` and `FCP` minimal.
+- **Core Web Vitals Targets**: `CoreWebVitalsReport` flags `lcp_ms > 2500`, `inp_ms > 200`, or `cls_score > 0.1` as performance regressions in CI.
+
+---
+
+# 13. TESTING & BENCHMARK GUIDANCE
+
+- Run `HeadlessDomHarness.assert_no_a11y_violations()` and `A11yAuditor.verify_keyboard_focus_order` in every component unit test; use [`$std::browser`](../net/std-browser-scraping-library.md) for real-browser Chromium/WebKit/Firefox E2E tests.
+- Benchmark `KeyedReconciler.diff` on `1_000`-row shuffled lists (`< 0.5 ms`) and `Signal` diamond graphs (`10_000` derived nodes).
+
+---
+
+# 14. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { WebuiError };
+    $fn: { webui_error_message }
+}
+```

@@ -231,3 +231,69 @@ $export: {
 };
 ```
 
+---
+
+# 4. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 4.1 Cross-Language Parity Map
+
+| Capability | C / C++ (libsvm / liblinear / mlpack) | Python (scikit-learn) | Rust (`linfa` / `smartcore`) | Java (LIBSVM / Smile / Tribuo) | Vetra `$std::ml::linear_model` / `svm` / `neighbors` / `gp` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Linear & GLM | `mlpack::LinearRegression`, `LARS` | `LinearRegression`, `Ridge`, `Lasso`, `LogisticRegression`, `TweedieRegressor` | `linfa-linear`, `linfa-logistic`, `elasticnet` | `OLS`, `RidgeRegression`, `LogisticRegression` | `LinearRegression`..`TweedieRegressor`, `IsotonicRegression` |
+| SVM & Kernel Ridge | `libsvm`, `liblinear` | `SVC`, `LinearSVC`, `SVR`, `KernelRidge`, `Nystroem` | `linfa-svm` | `SVM`, `KernelMachine` | `SVC`, `NuSVC`, `LinearSVC`, `SVR`, `OneClassSVM`, `KernelRidge`, `RBFSampler`, `Nystroem` |
+| Nearest Neighbors | `mlpack::KNN`, FLANN | `NearestNeighbors`, `KNeighbors*`, `LocalOutlierFactor`, `KernelDensity` | `linfa-nn` (`KdTree`, `BallTree`) | `KDTree`, `KNN` | `NearestNeighbors`, `KNeighbors*`, `LocalOutlierFactor`, `KernelDensity` (`$tree` + `$graph`) |
+| Naive Bayes & LDA/QDA | `mlpack::NaiveBayes` | `GaussianNB`..`CategoricalNB`, `LinearDiscriminantAnalysis` | `linfa-bayes` | `NaiveBayes`, `LDA`, `QDA` | `GaussianNB`..`CategoricalNB`, `LinearDiscriminantAnalysis`, `QuadraticDiscriminantAnalysis` |
+| Gaussian Processes & PLS | `libgp` | `GaussianProcessRegressor`, `PLSRegression`, `CCA` | `friedrich` | `GaussianProcessRegression` | `GaussianProcessRegressor`, `GaussianProcessClassifier`, `PLSRegression`, `CCA` |
+
+## 4.2 Contract Matrix
+
+| Component | Fit Complexity | Predict Complexity | Ownership & State | Thread-Safety |
+| :--- | :--- | :--- | :--- | :--- |
+| `LinearRegression` / `Ridge` | `O(n d²)` (SVD/Cholesky) or `O(k · nnz)` (CG) | `O(m d)` | Owns `coef_`, `intercept_` | `fit` `&mut self`; `predict` concurrent-safe |
+| `Lasso` / `ElasticNet` | `O(iters · n d)` (coordinate descent) | `O(m d)` | Owns sparse/dense `coef_` | `fit` `&mut self`; `predict` concurrent-safe |
+| `LogisticRegression` (`lbfgs`) | `O(iters · n d · C)` | `O(m d C)` | Owns `coef_`, `classes_` | `fit` `&mut self`; `predict_proba` concurrent-safe |
+| `SVC` / `SVR` (SMO) | `O(n² d)` to `O(n³ d)` | `O(n_sv · d)` | Owns `support_vectors_`, `dual_coef_` | `fit` `&mut self`; `predict` concurrent-safe |
+| `NearestNeighbors` (`$tree`) | `O(n log n)` (`KDTree`/`BallTree` build) | `O(m log n)` (low `d`); `O(m n d)` (high `d`) | Owns `$tree[SpatialNeighborLeaf]` & `$graph[NeighborEdge]` | Concurrent `kneighbors` safe |
+| `GaussianProcessRegressor` | `O(n³)` (Cholesky of `K + alpha I`) | `O(m n)` mean, `O(m n²)` std/cov | Owns Cholesky factor `L_`, `alpha_` | Concurrent `predict` safe |
+
+## 4.3 Edge Cases & Numerical Stability
+
+1. **Feature scaling for SVM, Ridge, Lasso, SGD & KNN**: unscaled features with differing magnitudes distort `rbf` kernels (`gamma="scale"`), L1/L2 penalties, and Euclidean neighbor distances; always precede with `StandardScaler` inside a `Pipeline`.
+2. **`SVC(probability: true)`**: fits internal 5-fold Platt sigmoid calibration on `decision_function`, adding ~5× fit cost and requiring at least 2 samples per class; `predict_proba` can slightly disagree with `predict` on boundary points.
+3. **`GaussianProcessRegressor` Cholesky jitter**: ill-conditioned kernels (e.g., duplicate `X` rows with `alpha = 0`) cause non-SPD kernel matrices; keep `alpha >= 1e-10` or include `WhiteKernel` in `GpKernel`.
+4. **`MultinomialNB` & `ComplementNB` non-negativity**: negative feature values in `X` are invalid for multinomial counts/TF-IDF and raise `MlError`.
+5. **`RadiusNeighborsClassifier` empty neighborhood**: if a test point has zero neighbors within `radius`, `predict` raises `MlError` unless an outlier label fallback is configured.
+6. **`$IterativeSolverFSM` convergence**: when `max_iter` is reached before `dual_gap <= tol`, the FSM transitions to `$state_sol_max_iter_warn` (`E6005` only if `strict_convergence: true`).
+
+## 4.4 Worked Example — `NearestNeighbors` (`$tree` + `$graph`) & `SVC` Pipeline
+
+```vetra
+$import: { $std::ml; }
+
+$fn: knn_and_svc_demo(&Mat[float64] X_tr, &$arr[i64] y_tr, &Mat[float64] X_te) -> Result[$arr[i64], MlError] {
+    # 1. Build spatial $tree and k-NN $graph
+    $var: NearestNeighbors nn <- NearestNeighbors::new(5u, 1.0, "auto", "minkowski", 2u);
+    nn.fit(&X_tr);
+    $var: (Mat[float64] dists, Mat[usize] idxs) <- nn.kneighbors(Some(&X_te), Some(3u), true);
+    $var: $graph[NeighborEdge] g <- nn.kneighbors_graph(None, "distance");
+    assert_eq(dists.cols(), 3u);
+
+    # 2. Scale + RBF SVC in a Pipeline
+    $var: Pipeline clf <- make_pipeline([
+        StandardScaler::new(),
+        SVC::new(1.0, "rbf", 3u, "scale", 0.0, false)
+    ]);
+    clf.fit(&X_tr, Some(&y_tr));
+    ret Ok(clf.predict(&X_te));
+}
+```
+
+## 4.5 Performance, Platform & Test Guidance
+
+- **BLAS/LAPACK & SIMD Acceleration**: `LinearRegression`, `Ridge`, `LDA`, and `GaussianProcessRegressor` Cholesky factorizations dispatch to SIMD/BLAS GEMM + LAPACK `dgesdd`/`dpotrf`; `NearestNeighbors` uses `$tree[SpatialNeighborLeaf]` (`KDTree` for `d <= 15`, `BallTree` for `d > 15`).
+- **Testing & Benchmarks**:
+  - **Solver parity**: verify `Ridge(solver="svd")` vs `Ridge(solver="cholesky")` and `Lasso` vs `LassoLars` agree within `1e-5` on `make_regression`.
+  - **SMO & KKT check**: verify `SVC` support vector dual coefficients satisfy $0 \le \alpha_i \le C$ and $\sum y_i \alpha_i = 0$.
+  - **Benchmarks**: measure `NearestNeighbors` query latency (`kd_tree` vs `ball_tree` vs `brute`) across `n = 10^3..10^5` and `d = 4..128`.
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+

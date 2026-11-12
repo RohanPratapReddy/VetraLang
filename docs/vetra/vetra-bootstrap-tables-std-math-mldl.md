@@ -86,3 +86,33 @@ $stmac: $MathMldlBootstrapFSM {
 }
 ```
 
+---
+
+# REFERENCE SUPPLEMENT: LOWERING ORDER CONTRACT, EDGE CASES & VERIFICATION
+
+## 1. Topological Lowering Order Contract
+- **Phase A (Scalar & Linear Algebra)**: `$std::math`, `$std::advmath`, `$std::linalg`, and `$std::transforms` lower on top of `tensor-engine.md` and CPU SIMD (`AVX-512` / `SVE2`) before ML/DL crates.
+- **Phase B (ML/DL & Quantization)**: `$std::quant`, `$std::ml`, `$std::dl`, `$std::dataloader`, and `$std::model` compile in Stage-2+ with `$ppl` static-coercion and gradient-continuity verification (`E6002`–`E6005`).
+
+## 2. Edge Cases & Failure Modes
+1. **Non-finite FP8/BF16 constants in Stage-1**: Stage-1 software float emitter MUST preserve exact IEEE-754 signaling/quiet `NaN` and `-0.0` bit patterns (`Stage 2 == Stage 3`).
+2. **Unfrozen ML estimator inside `$ppl` (`E6005`)**: Rejected at compile time before WUBE tape synthesis.
+
+## 3. Pure-Vetra Lowering Gate Example
+
+```vetra
+$fn:"verify_math_mldl_bootstrap"(bool tensor_eng_ok, bool wube_ok) -> Result[bool, str] {
+    if (!tensor_eng_ok || !wube_ok) { ret Err("math_mldl_requires_tensor_and_wube"); }
+    ret Ok(true);
+}
+```
+
+## 3.1 Hyper-Async vs. Minimal Synchronous Gates
+
+Across `std/math` and `std/ml-dl`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—kernel launch descriptor validation, tensor shape/capability checks, and `$ppl` gradient-continuity/ownership locks (`E6002`–`E6005`). **Everything else** (BLAS/FFT/ODE/signal compute, ML/DL forward/backward passes, WUBE updates, FP8/INT4 quantization, and prefetch dataloaders) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+
+## 4. Verification & Cross-Links
+- **Verification**: Run finite-difference gradient tests, IEEE-754 special-value tests (`NaN`, `Inf`, subnormals), and `.vts`/`.vtm` zero-copy mmap roundtrips in CI.
+- **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md) · [`../engines/weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md)
+
+

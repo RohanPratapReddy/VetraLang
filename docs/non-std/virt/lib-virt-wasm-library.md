@@ -286,3 +286,102 @@ $fn: execute_metered_wasm_plugin() -> $u64 {
     $return sandbox.invoke_export("handle_event", [1, 2, 0, 0]);
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: VirtWasmError {
+    InvalidMagicOrVersion($u64),
+    TypeCheckFailed($u64),
+    FuelExhausted($u64),
+    EpochDeadlineExceeded($u64),
+    LinearMemoryOutOfBounds($u64),
+    CallStackOverflow($u64),
+    UnreachableExecuted($u64),
+    ExportNotFound($u64),
+    WasiCapabilityDenied($u64),
+    TableIndirectCallMismatch($u64),
+}
+````
+
+### Key Edge Cases
+- **Linear Memory Guard Pages**: 64-bit hosts can reserve 4 GiB + 2 GiB guard virtual address space for Wasm32 memories (`memory.grow` capped at 65,536 pages = 4 GiB), allowing bounds checks to be elided to `SIGSEGV` trap handlers; 32-bit or guardless targets must emit explicit `addr + size <= memory_len` checks.
+- **Fuel & Epoch Interruption**: Long-running guest loops trap cleanly via `VirtWasmError::FuelExhausted` (instruction metering) or `VirtWasmError::EpochDeadlineExceeded` (async epoch tick), without corrupting host state.
+- **WASI Path Traversal**: Preopened directory descriptors (`fd_prestat_get`) must canonicalize relative paths and enforce `O_RESOLVE_BENEATH` / `..` escape checks so guest modules cannot escape their preopen root.
+- **NaN Canonicalization**: Determinism-sensitive plugins (e.g., blockchain / consensus workloads) must canonicalize quiet/signaling NaN bit patterns across x86_64 and ARM64 FPU instructions.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Component | Thread-Safety | Ownership / Lifetime | Time Complexity |
+| :--- | :--- | :--- | :--- |
+| `WasmModule` | Immutable & `Send + Sync` after AOT/JIT compilation | Owns compiled machine code & read-only data | $O(N)$ compile for $N$ bytecode bytes |
+| `WasmSandbox` (Instance) | Single-threaded execution per instance (use instance pooling for concurrency) | Owns linear memory, globals, tables, fuel counter | $O(1)$ per export call setup |
+| `WasiContext` | Internal FD table lock if shared; usually 1-to-1 with `WasmSandbox` | Owns preopened directory FDs & env vars | $O(1)$ FD lookup |
+| `FuelMeter` | Atomic or thread-local decrement per basic block | Owned by `WasmSandbox` | $O(1)$ per loop/branch backedge |
+
+---
+
+## 9. Equivalent Features in Other Languages
+
+| Concept | Vetra (`lib::virt::wasm`) | C | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Wasm runtime | `WasmSandbox` | `wasmtime-c-api` / `wasm3` | `wasmtime-cpp` / `WAVM` | `wasmtime-py` | `wasmtime` / `wasmer` | `chicory` / `wasmtime-java` |
+| Fuel metering | `FuelMeter` | `wasmtime_store_set_fuel` | `Config::consume_fuel` | `Store.set_fuel` | `Store::set_fuel` | Runtime-specific |
+| WASI preopens | `WasiContext::preopen_dir` | `wasi_config_preopen_dir` | `WasiCtxBuilder` | `WasiConfig.preopen_dir` | `wasmtime_wasi::WasiCtx` | `chicory-wasi` |
+| Linear memory | `LinearMemory` | `wasm_memory_t` | `wasmtime::Memory` | `Memory.read/write` | `wasmtime::Memory` | `Memory` buffer |
+
+---
+
+## 10. Performance & Platform Notes
+- **AOT vs Interpreter**: Cranelift/LLVM AOT compilation achieves ~1.1x–1.5x native speed on compute kernels, whereas portable bytecode interpreters run ~10x–30x slower but start in microseconds with zero `WX` JIT memory requirement.
+- **Instance Pooling (`mmap` CoW)**: Pooling pre-allocated 4 GiB virtual-memory slots with copy-on-write data segments cuts per-request cold-start instantiation from ~500 µs to <10 µs for serverless/edge plugins.
+- **Spectre Mitigations**: Untrusted multi-tenant Wasm on shared cores should enable index-masking (`addr &= mask`) in addition to guard pages to prevent speculative out-of-bounds loads across adjacent sandboxes.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+````vetra
+$@test
+$fn: test_wasm_sandbox_fuel_limit() -> $bool {
+    $let mut sandbox = WasmSandbox::new(10000);
+    sandbox.wasi.preopen_dir(3, 10);
+    $return sandbox.fuel_remaining() <= 10000;
+}
+
+$@bench
+$fn: bench_wasm_export_invocation() -> $u64 {
+    $let mut sandbox = WasmSandbox::new(1000000);
+    $let mut total: $u64 = 0;
+    $let mut i: $u64 = 0;
+    $while i < 1000 {
+        total = total + sandbox.invoke_export("handle_event", [i, 1, 0, 0]);
+        i = i + 1;
+    }
+    $return total;
+}
+````
+
+---
+
+## 12. Addendum: Module `$export` Surface
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export {
+    WasmModule,
+    WasmSandbox,
+    WasiContext,
+    LinearMemory,
+    FuelMeter,
+    VirtWasmError,
+    execute_metered_wasm_plugin,
+}
+````

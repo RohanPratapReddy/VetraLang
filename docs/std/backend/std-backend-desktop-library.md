@@ -138,3 +138,101 @@ $export: {
     $state_upd_verifying_sig, $state_upd_ready_restart, $state_upd_failed
 };
 ```
+
+---
+
+# 5. TYPED ERROR MODEL, WINDOW/TRAY CONTROLS & EDGE CASES (`$std::backend::desktop`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DesktopError {
+    ErrCapabilityDenied(string, string), # (capability_id, target_resource)
+    ErrCommandNotFound(string),
+    ErrKeychainLocked,
+    ErrKeychainNotFound,
+    ErrSqlCipherInvalidKey,
+    ErrSidecarSpawnFailed(string),
+    ErrUpdateSignatureInvalid,           # Ed25519 signature verification failed
+    ErrSecondaryInstanceForwarded        # Non-primary instance handed argv to primary and should exit
+}
+
+$fn:"desktop_error_message"(DesktopError err) -> string;
+```
+
+**Edge cases**:
+- `CapabilityManifest.check_access` evaluates `deny_patterns` **before** `allow_patterns` and canonicalizes paths (`..` resolution) so `fs:read` scopes cannot be escaped via symlink or traversal tricks.
+- `EncryptedLocalDb.open_sqlcipher` derives the 256-bit AES-GCM key via Argon2id/PBKDF2 or reads a 32-byte raw key from `KeychainVault.get_secret`; an incorrect key fails immediately on page-1 header verification with `ErrSqlCipherInvalidKey`.
+- `AutoUpdater.check_download_and_verify` verifies the Ed25519 signature over the SHA-512 digest of the downloaded installer *before* transitioning `desktop_updater_fsm` to `$state_upd_ready_restart`; unsigned or tampered artifacts are deleted immediately.
+- `SingleInstanceRouter.acquire_or_forward_argv` returns `Ok(false)` on secondary launches after forwarding `argv` (including `myapp://` deep links) over UDS/named pipe to the primary instance.
+
+---
+
+# 6. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `CapabilityManifest` | yes | yes (immutable glob/trie rules) | Owns compiled ACL rules | `O(R)` rule check (`R` rules) |
+| `DesktopApp` | yes | yes (thread-safe IPC router) | Owns Webview/GUI bridge & `$tc` pool | `O(1)` command dispatch |
+| `EncryptedLocalDb` | yes | no (serialized SQLite writer) | Owns SQLCipher connection | Query-dependent |
+| `KeychainVault` | yes | yes | OS credential store handle | `O(1)` OS IPC call |
+| `OfflineCrdtSync` | yes | no | Owns HLC clock & op log | `O(K)` delta sync (`K` ops) |
+| `SharedMemIpcChannel` | yes | yes (SPSC/MPMC ring) | Owns shared memory mapping | `O(N)` frame copy (`N` bytes) |
+
+---
+
+# 7. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Webview IPC + ACL | WebView2 / WebKitGTK | `pywebview` | `tauri` (`#[tauri::command]`) | JCEF / JavaFX WebView | `$@DesktopCommand`, `CapabilityManifest` |
+| OS Keyring | `libsecret` / CredWrite | `keyring` | `keyring` crate | `java-keyring` | `KeychainVault` |
+| Encrypted SQLite | SQLCipher C API | `sqlcipher3` | `rusqlite` + `bundled-sqlcipher` | SQLCipher Android/JDBC | `EncryptedLocalDb` |
+| Signed Auto-Updater | Sparkle / WinSparkle | `tuf` / custom | `tauri-plugin-updater` | Update4j | `AutoUpdater`, `desktop_updater_fsm` |
+
+---
+
+# 8. PERFORMANCE & PLATFORM NOTES
+
+- **Zero-Copy IPC**: Use `SharedMemIpcChannel` for large binary frames (e.g. 4K video/audio buffers or CAD meshes) instead of base64-encoding JSON over `invoke_raw`.
+- **Sidecar Cleanup**: On Windows, `SidecarSupervisor` attaches child processes to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object; on Linux, it uses `PR_SET_PDEATHSIG` + cgroup v2; on macOS, `kqueue` `EVFILT_PROC` monitor ensures no orphan sidecars survive a parent crash.
+
+---
+
+# 9. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) `CapabilityManifest` deny-overrides-allow and `..` traversal rejection, (2) `EncryptedLocalDb` wrong-key rejection, (3) `AutoUpdater` tampered Ed25519 signature rejection, (4) `SingleInstanceRouter` secondary launch forwarding `myapp://open?id=1`, (5) `OfflineCrdtSync` concurrent edit merge convergence.
+- Benchmark `SharedMemIpcChannel.write_frame` throughput (GiB/s) vs. `invoke_raw` JSON IPC across 1 KiB, 64 KiB, and 4 MiB payloads.
+
+---
+
+# 10. PRACTICAL EXAMPLE: KEYCHAIN-UNLOCKED SQLCIPHER + OFFLINE SYNC
+
+```vetra
+at $env:$path::$default <- "std.backend.desktop" get {
+    "AppDirs", "AppDirKind", "KeychainVault", "EncryptedLocalDb", "OfflineCrdtSync"
+}
+
+$fn:"open_local_workspace"() -> Result<EncryptedLocalDb, string> {
+    $var: string data_dir <- AppDirs::resolve("com.vetra", "studio", AppDirKind::DataLocal)?;
+    $var: KeychainVault vault <- KeychainVault::open_system_vault()?;
+    $var: string db_key <- vault.get_secret("com.vetra.studio", "sqlcipher_master_key")?;
+    $var: EncryptedLocalDb db <- EncryptedLocalDb::open_sqlcipher("{data_dir}/workspace.db", db_key)?;
+    $var: OfflineCrdtSync sync <- OfflineCrdtSync::new("laptop-01", "https://sync.example.com");
+    sync.sync_delta_bidirectional()?;
+    ret Ok(db);
+}
+```
+
+---
+
+# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { DesktopError };
+    $fn: { desktop_error_message }
+}
+```

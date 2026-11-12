@@ -267,3 +267,65 @@ $export: {
 }
 ```
 
+
+---
+
+# 7. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 7.1 Cross-Language Parity Map
+
+| Capability | C / C++ | Python | Rust | Java | Vetra `$std::quant` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Integer cast with saturation | `std::clamp` + `static_cast` | `numpy.clip(...).astype` | `i8::saturating_from` / `clamp` | `Math.max/min` + cast | `quantize(x, scale, zero_point, dtype)` saturates to the dtype range |
+| Rounding modes | `std::nearbyint`, `fesetround` | `numpy.rint` (half-even) | `f32::round_ties_even` | `Math.rint` | `RoundMode::{NearestEven, NearestAway, Floor, Ceil, Stochastic}` |
+| Block-wise 4-bit (GGUF-style) | `ggml` | `bitsandbytes`, `llama.cpp` bindings | `candle` | none in `java.*` | `q4_k`, `q8_0`, NF4/FP4 group-wise packing via `$state_qnt_packing` |
+| Post-training calibration | TensorRT calibrator | `torch.ao.quantization`, `onnxruntime.quantization` | `burn` quant | DJL | `MinMaxObserver`, `HistogramObserver`, `PerChannelMinMaxObserver` |
+| Lossless codecs | `zlib`, `zstd`, `lz4` C APIs | `zlib`, `lzma`, `bz2`, `zstandard` | `flate2`, `zstd` | `java.util.zip.Deflater` | `$std::compress` bridge with `Origin ± Delta`, byte-shuffle + Zstd/FSE |
+
+## 7.2 Contract Matrix
+
+| Operation | Complexity | Ownership | Thread-safety | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| Observer `update(x)` | `O(n)` per batch, SIMD min/max | Observer owns running `min`/`max` in `$pbuf` | Not thread-safe; use one observer per stream and `merge()` | `ERR_QNT_*` (see section 5 table) |
+| Observer `merge(other)` | `O(channels)` | Consumes `other` | Safe when both are quiescent | — |
+| `quantize` / `dequantize` | `O(n)` | Output is a new buffer unless `in_place: true` | Pure; safe concurrently | dtype/shape errors |
+| GPTQ/AWQ/SmoothQuant solve | `O(layers · d³)` worst case (Hessian solve) | Holds calibration activations in `$vmem`; released at `$state_qnt_ready` | One solver per layer; layers may run in parallel | solver divergence ⇒ `$state_qnt_failed` |
+| Pack / unpack | `O(n)` | Packed slab is 64-byte aligned | Safe | misaligned group size |
+
+## 7.3 Edge Cases
+
+1. **Constant tensor** (`max == min`): scale is set to `1.0` and zero-point to the constant's quantized value so dequantization is exact; no division by zero.
+2. **NaN / Inf inputs**: observers ignore non-finite values and count them in `nonfinite_seen`; `quantize` maps NaN to the zero-point and ±Inf to the dtype extremes (documented, never UB).
+3. **Group size not dividing the last dimension**: the last group is shorter and carries its own scale; `group_size` must be a power of two between `16` and `1024`.
+4. **Symmetric vs. asymmetric**: symmetric int4 uses range `[-7, 7]` (the value `-8` is reserved), asymmetric uses `[0, 15]` with a zero-point.
+5. **Stochastic rounding** requires an explicit seed; without one the call fails rather than silently using a global RNG.
+6. **KV-cache quantization** keeps the most recent `residual_len` tokens in higher precision so decode quality does not degrade at the sequence tail.
+7. **Round trip**: for every supported dtype, `dequantize(quantize(x))` error is bounded by `scale / 2` (nearest rounding) and this bound is a testable invariant.
+
+## 7.4 Worked Example — Per-Channel Observer, Quantize, Verify Bound
+
+```vetra
+$import: { $std::quant; $std::linalg; }
+
+$fn: calibrate_and_check(&Tensor[f32] w) -> Result[void, QuantError] {
+    $var: PerChannelMinMaxObserver obs <- PerChannelMinMaxObserver::new(axis: 0u, dtype: QuantDType::Int8);
+    obs.update(w);
+    $var: QParams qp <- obs.calculate_qparams()?;
+
+    $var: Tensor[i8]  q <- quantize(w, qp, RoundMode::NearestEven);
+    $var: Tensor[f32] r <- dequantize(q, qp);
+
+    $var: f32 max_err <- (w - r).abs().max();
+    assert_true(max_err <= qp.max_scale() * 0.5f32 + 1e-6f32);
+    ret Ok(());
+}
+```
+
+## 7.5 Test & Benchmark Guidance
+
+- **Property tests**: random tensors across dtypes verify the `scale / 2` bound, idempotence (`quantize(dequantize(q)) == q`), and pack/unpack identity.
+- **Accuracy gates**: compare task metric (perplexity, top-1) before/after; fail CI on a regression beyond a configured delta.
+- **Benchmarks**: GB/s for quantize, pack, unpack; tokens/s for quantized decode; compression ratio and wall time per codec level.
+- **Cross-links**: [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md) (`.vtg` / `.vts` storage of packed slabs), [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md) (`torch.ao` observers).
+
+> **Convention (`GAP-ML-06`)**: Floating-point tolerance assertions use `assert_close(a, b, rtol, atol)` as normatively specified in [`testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md).

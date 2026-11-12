@@ -169,3 +169,51 @@ $stmac: $GpuBootstrapFSM {
 }
 ```
 
+---
+
+# 5. REFERENCE SUPPLEMENT: GPU KERNEL ABI CONTRACTS, SHARED MEMORY BANKING, EDGE CASES & VERIFICATION
+
+## 1. Cross-Vendor GPU Target Contract
+
+| Target | ISA / IR | Matrix Unit | Shared Memory | Barrier / Fence |
+| :--- | :--- | :--- | :--- | :--- |
+| NVIDIA (`sm_80`–`sm_100`) | PTX 8.x / SASS | `mma.sync` / `wgmma` | `.shared` (32 banks, 4B stride) | `bar.warp.sync` / `bar.sync 0` / `membar.gl` |
+| AMD CDNA (`gfx90a`/`gfx942`) | AMDGPU LLVM IR / GCN | `v_mfma_f32_*` | LDS (`ds_write_b64`) | `s_waitcnt vmcnt(0)` / `lgkmcnt(0)` / `s_barrier` |
+| Intel Xe (`Xe-HPC`/`Xe2`) | SPIR-V / Xe ISA | `dpas.8.8` (XMX) | SLM (`send.slm`) | `sync.bar null` |
+
+## 2. Edge Cases & Failure Modes
+
+1. **Shared-memory bank conflicts**: Padding 2D tiles by `+4` bytes (`[32][32 + 4]`) eliminates 32-way bank conflicts on `.shared`/LDS loads.
+2. **Warp / wavefront divergence**: Predicated `$pico_routine` lanes MUST NOT execute `bar.sync` inside divergent branches (deadlocks GPU SIMT scheduler); compiler enforces uniform barrier reachability.
+3. **Register spilling to local VRAM**: Exceeding 255 VGPRs/registers per thread triggers severe occupancy drop; compiler warns and tiles `$l1_shared` accordingly.
+4. **Driver JIT / TDR timeout**: Kernels exceeding OS TDR (`2 s` default on desktop) trip `gpu_tdr_trip` and fall back cleanly to CPU AVX-512/AMX via `AsyncTensorCoreLifecycleFSM`.
+
+## 3. Pure-Vetra GPU Target Dispatch Example
+
+```vetra
+$fn:"select_gpu_backend"(uint32 vendor_id) -> Result[str, str] {
+    if (vendor_id == 0x10DE) { ret Ok("nvptx64"); }
+    if (vendor_id == 0x1002) { ret Ok("amdgcn_cdna"); }
+    if (vendor_id == 0x8086) { ret Ok("spirv64_xe"); }
+    ret Err("unsupported_gpu_vendor");
+}
+```
+
+## 4. Performance, Platform & Test Guidance
+
+- **Performance notes**: Overlap TMA/LDS async copies with `mma`/`mfma`/`dpas` compute; target `>= 50%` SM/CU occupancy and zero bank conflicts.
+- **Test & verification**: Validate PTX with `ptxas --warn-on-spills`, AMDGPU via `hsa_code_object_deserialize`, and SPIR-V via `spirv-val`, plus numerical parity against CPU reference `$test`s.
+
+## 4.1 Hyper-Async vs. Minimal GPU Synchronous Gates
+
+Only required, necessary, and important Vetra-internal and GPU backend-necessary primitives execute synchronously; everything else executes asynchronously via streams, hardware DMA, and completion `$intr` interrupts:
+
+| Execution Mode | GPU (PTX / CDNA / Xe) Operations |
+| :--- | :--- |
+| **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | Host-side kernel launch descriptor & capability validation, Ring-0 `__pipeline__` command-ring slot commit, and intra-kernel SIMT synchronization fences (`bar.sync 0`/`membar.gl`, `s_waitcnt`/`s_barrier`, `sync.bar`) |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Non-blocking kernel stream dispatch, Hopper TMA (`cp.async.bulk.tensor`), CDNA async LDS (`ds_write_b64`), Xe SLM streaming, tensor/WUBE compute, and GPU-to-host completion `$intr` callbacks |
+
+## 5. Cross-Links
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+
+

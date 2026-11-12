@@ -181,3 +181,92 @@ $export: {
 }
 ```
 
+---
+
+# 7. EXTENDED API REFERENCE: SIGNATURES, SUBSUMPTION, ERRORS & PARITY (`$std::traits` / `$std::concepts`)
+
+## 1. Complete Compile-Time Trait & Transformation Signatures
+
+```vetra
+# Additional Property & Introspection Queries ($comptime)
+$comptime $fn:"is_const"[T]() -> bool;
+$comptime $fn:"is_trivial"[T]() -> bool;
+$comptime $fn:"is_standard_layout"[T]() -> bool;
+$comptime $fn:"is_signed"[T]() -> bool;
+$comptime $fn:"is_unsigned"[T]() -> bool;
+$comptime $fn:"is_constructible"[T, Args...]() -> bool;
+$comptime $fn:"is_copy_constructible"[T]() -> bool;
+$comptime $fn:"is_move_constructible"[T]() -> bool;
+$comptime $fn:"is_assignable"[T, U]() -> bool;
+$comptime $fn:"is_destructible"[T]() -> bool;
+$comptime $fn:"alignment_of"[T]() -> u64;
+$comptime $fn:"size_of"[T]() -> u64;
+
+# Type Transformations ($type aliases resolved during Phase-1 monomorphization)
+$type: remove_const[T]          <- ...;
+$type: add_const[T]             <- const T;
+$type: remove_reference[T]      <- ...;
+$type: decay[T]                 <- ...;
+$type: conditional[B: bool, T, F] <- ...;
+$type: common_type[Ts...]       <- ...;
+$type: underlying_type[E]       <- ...;
+$type: invoke_result[Fn, Args...] <- ...;
+```
+
+## 2. Concept Subsumption & Constraint Normalization Rules
+
+1. **Atomic constraint identity**: two constraints subsume only if they refer to the same named `$concept` or `$comptime` predicate with identical normalized parameter mapping (unexpanded boolean expressions do not subsume).
+2. **Conjunction / Disjunction ordering**: `P && Q` subsumes `P` and `Q` individually; `P` subsumes `P || Q`.
+3. **Most-constrained overload selection**: when two `$fn` overloads match a call, the compiler picks the one whose normalized `$requires` clause strictly subsumes the other; otherwise it emits `ERR_TRAIT_002` (`AMBIGUOUS_CONCEPT_OVERLOAD`).
+4. **Short-circuit `$comptime` evaluation**: `A && B` does not instantiate `B` if `A` evaluates to `false` (preventing hard errors on invalid member accesses).
+
+## 3. Error Codes (`ERR_TRAIT_001`–`ERR_TRAIT_007`)
+
+| Code | Name | Stage | Trigger |
+| :--- | :--- | :---: | :--- |
+| `ERR_TRAIT_001` | `CONCEPT_NOT_SATISFIED` | Compile | Type argument fails `$requires` or concept bound (prints failing atomic constraint) |
+| `ERR_TRAIT_002` | `AMBIGUOUS_CONCEPT_OVERLOAD` | Compile | Neither candidate overload strictly subsumes the other |
+| `ERR_TRAIT_003` | `INVALID_UNDERLYING_TYPE` | Compile | `underlying_type[T]` invoked on a non-`$enum` type |
+| `ERR_TRAIT_004` | `NON_CONSTANT_TRAIT_EVAL` | Compile | Trait predicate depends on a runtime-only value |
+| `ERR_TRAIT_005` | `BAD_TYPEID_NULL_DEREF` | Runtime | `$typeid(*poly_ptr)` evaluated on a null polymorphic pointer (`BadTypeid`) |
+| `ERR_TRAIT_006` | `BAD_DYNAMIC_CAST` | Runtime | Checked `$dyn_cast[Target](&base)` failed type check (`BadCast`) |
+| `ERR_TRAIT_007` | `RTTI_STRIPPED_TARGET` | Compile | `$typeid` or `typeid_of` called under `-baremetal` with `--no-rtti` |
+
+## 4. Thread-Safety, Memory Ownership & Platform Notes
+
+- **`.rodata` RTTI immutability**: every `TypeInfo` descriptor is emitted once per canonical type into read-only `.rodata`, never heap-allocated and never freed (`'static` lifetime).
+- **Thread-safety**: `TypeInfo` and `TypeIndex` are `Copy + Send + Sync + Hash + Ord`; comparing two `TypeInfo` pointers or `hash_id` values is lock-free and wait-free (`O(1)`).
+- **Cross-DSO / shared library identity**: `TypeInfo.hash_id` is a 64-bit FNV-1a / SipHash of the canonical mangled module+type path, ensuring `equals()` remains valid across dynamically loaded `.so`/`.dll` plugins even if `.rodata` addresses differ.
+- **Zero-cost `$comptime`**: all `$std::traits` and `$std::concepts` predicates are completely erased before SSA codegen (0 bytes, 0 instructions).
+
+## 5. Parity with Other Standard Libraries
+
+| Feature | C | C++20 | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Type predicates | `_Generic` | `<type_traits>` | `typing.get_origin` | Marker traits (`Copy`, `Sized`) | `Class<T>` | `$std::traits` |
+| Generic constraints | – | `<concepts>` (`requires`) | `typing.Protocol` | Trait bounds (`T: Ord`) | `<T extends Comparable>` | `$std::concepts` (`$requires`) |
+| Runtime type ID | – | `std::type_info` / `type_index` | `type(x)` / `isinstance` | `std::any::TypeId` | `Object.getClass()` | `TypeInfo` / `TypeIndex` / `$typeid` |
+| Type transformations | – | `std::remove_const_t`, `decay_t` | `Annotated` | Associated types | – | `remove_const`, `decay`, `common_type` |
+
+## 6. Test & Benchmark Guidance
+
+- **Negative compilation tests (`vetra test --compile-fail`)**: verify each concept violation emits `ERR_TRAIT_001` pointing to the exact failing atomic predicate, and ambiguous overloads emit `ERR_TRAIT_002`.
+- **RTTI stress**: test `$typeid(*null_ptr)` returns `Err(BadTypeid)` without crashing, and verify `TypeIndex` works as a `HashMap` key across threads.
+
+```vetra
+at $env:$path::$default <- "std.concepts" get { "Integral", "TotallyOrdered" }
+
+$concept: HashableKey[T] <- TotallyOrdered[T] && is_trivially_copyable[T]();
+
+$fn:"clamp_val"[T: TotallyOrdered](T v, T lo, T hi) -> T {
+    if (v < lo) { ret lo; }
+    if (v > hi) { ret hi; }
+    ret v;
+}
+
+$fn:"clamp_val"[T: Integral](T v, T lo, T hi) -> T {
+    # Subsumes TotallyOrdered[T] when T is Integral
+    ret (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+```
+

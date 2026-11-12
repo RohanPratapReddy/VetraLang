@@ -771,3 +771,32 @@ $export: {
 }
 ```
 
+
+---
+
+# 14. EXTENDED API REFERENCE: EDGE CASES, THREAD-SAFETY, PARITY & TEST GUIDANCE
+
+## 1. Edge Cases & Safety Invariants
+
+- **Overlapping `mem_copy` vs `mem_move`**: `mem_copy` requires strictly disjoint source and destination ranges (traps with `CastErrorKind::OverlapFault` in `debug` profile); `mem_move` handles arbitrary overlap safely.
+- **Dead-store elimination immunity (`secure_zero`)**: `secure_zero` lowers to `explicit_bzero` / `memset_explicit` / volatile byte barrier so the optimizer never elides zeroing of key material before `$drop`.
+- **Constant-time comparison (`mem_cmp_const_time`)**: executes in time independent of byte contents (no early exit on mismatch) for MAC/signature verification.
+- **`Pod` & `bit_cast` constraints**: `Pod` is rejected at compile time for types containing padding bytes, `bool`, references, or niche-carrying enums; `bit_cast[Dst, Src]` requires `size_of[Src]() == size_of[Dst]()` and `$comptime` evaluability.
+- **Strict Provenance**: `without_provenance` pointers cannot be dereferenced even if their integer address happens to match a live allocation; `expose_provenance` / `from_exposed_addr` is required for FFI integer-to-pointer round-trips.
+
+## 2. Thread-Safety & Memory Ownership
+
+- **`Cell` / `RefCell` / `OnceCell` / `LazyCell`**: `Send` when `T: Send`, strictly `!Sync` (single-thread interior mutability; `RefCell` panics/errors on simultaneous `&` + `&mut` borrows). Use `$std::concurrency::Mutex` or `OnceFlag` for cross-thread sharing.
+- **`$vmem` & `__addr_trans_table__` bridges**: `vmem_translate_addr`, `vmem_verify_ref_epoch`, and `vmem_cross_fetch_coherent` are lock-free, EBR-synchronized, and `Send + Sync`.
+- **`MaybeUninit[T]` & `ManuallyDrop[T]`**: neither runs `$drop` automatically; dropping uninitialized `MaybeUninit[T]` is safe, while dropping initialized `MaybeUninit[T]` without `assume_init_drop()` leaks `T`'s resources.
+
+## 3. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C | C++20 | Rust | Java | Vetra (`$std::memops`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Bulk copy / secure zero | `memcpy` / `memset_explicit` | `std::copy` / `bit_cast` | `ptr::copy` / `zeroize` | `MemorySegment.copy` | `mem_copy`, `mem_move`, `secure_zero` |
+| Strict provenance | – | `std::launder` | Strict Provenance (`addr`/`with_addr`) | – | `addr`, `with_addr`, `expose_provenance` |
+| Zero-copy POD cast | `memcpy` type-punning | `std::bit_cast` | `bytemuck::cast_slice` | `ByteBuffer.asIntBuffer` | `bit_cast`, `bytes_of`, `cast_slice` |
+| Checked numeric cast | manual range check | `std::in_range` | `TryInto` | `Math.toIntExact` | `checked_cast`, `in_range`, `saturating_cast` |
+
+- **Test guidance**: run `vetra test --miri` / ASan shadow-byte checks on `MaybeUninit`, `split_at_mut`, `Pod` slice casts, and overlapping `mem_move`; verify `secure_zero` emits actual store instructions in `release` assembly.

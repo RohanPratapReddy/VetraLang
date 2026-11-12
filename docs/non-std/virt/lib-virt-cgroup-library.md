@@ -278,3 +278,72 @@ $fn: enforce_vm_slice_quota(vm_pid: $u32) -> $bool {
     $return mem_stats.oom_kill_count == 0;
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases (`$lib::virt::cgroup`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: CgroupError {
+    ErrCgroupV2NotMounted,      // /sys/fs/cgroup is not cgroup2 unified hierarchy
+    ErrPermissionDenied,        // Missing root or delegated cgroup subtree ownership
+    ErrControllerUnavailable($str), // Controller not in parent cgroup.controllers
+    ErrInvalidLimit($str),      // e.g. memory_high > memory_max or cpu_weight outside 1..10000
+    ErrProcessNotFound($u32),
+    ErrCgroupNotEmpty           // rmdir failed because tasks remain in cgroup.procs
+}
+
+$fn: cgroup_error_message(err: CgroupError) -> $str;
+````
+
+**Edge cases**:
+- Linux cgroups v2 enforces the **no internal process constraint**: a cgroup with active processes in `cgroup.procs` cannot enable controllers in `cgroup.subtree_control`; `CgroupV2Manager.create_cgroup` creates leaf slices so controller delegation succeeds cleanly.
+- `cpu_weight` must be in `1..=10000` (default `100`); `memory_high_bytes` triggers kernel reclaim/throttling before `memory_max_bytes` triggers OOM kill (`$state_cg_oom_terminating`).
+- `destroy()` sends `SIGKILL` to `cgroup.kill` (Linux 5.14+) or iterates `cgroup.procs` until empty before calling `rmdir`.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `CgroupV2Manager` | yes | no | Owns `/sys/fs/cgroup/<name>` handle | `O(1)` sysfs read/write |
+| `CgroupLimitConfig` / `CpuUsageStats` / `MemoryUsageStats` | yes | yes | Value structs | `O(1)` |
+
+---
+
+## 9. Equivalent Features in Other Standard Libraries
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Cgroups v2 controllers | `libcgroup` | `cgroupspy` | `cgroups-rs` | `jdk.internal.platform.CgroupV2Subsystem` | `CgroupV2Manager` |
+| Resource telemetry | `/sys/fs/cgroup/*.stat` | `psutil` | `procfs` | MXBean | `CpuUsageStats`, `MemoryUsageStats` |
+
+---
+
+## 10. Performance & Platform Notes
+
+- **Linux Only**: Requires Linux kernel >= 4.15 with cgroups v2 unified hierarchy mounted at `/sys/fs/cgroup` (and >= 5.14 for atomic `cgroup.kill`); on non-Linux hosts, `create_cgroup()` returns `ErrCgroupV2NotMounted`.
+- **PSI (Pressure Stall Information)**: Pair `memory.high` throttling checks with `/sys/fs/cgroup/<name>/memory.pressure` for early overload detection.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+- Run integration tests in a delegated user-namespace cgroup (`systemd-run --user --scope`) so CI requires no root privileges.
+- Mandatory test matrix: (1) `cpu.max` throttling verification (`nr_throttled > 0`), (2) `memory.high` soft throttle vs. `memory.max` OOM trigger, (3) `pids.max` fork bomb rejection, (4) clean `destroy()` with zero leftover directories.
+
+---
+
+## 12. Addendum Export Declarations (`$export`)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export: {
+    $enum: { CgroupError };
+    $fn: { cgroup_error_message }
+}
+````

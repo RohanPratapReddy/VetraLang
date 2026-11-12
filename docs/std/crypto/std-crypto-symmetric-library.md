@@ -352,3 +352,134 @@ $export: {
     seal_vaes_pclmul_pipeline
 };
 ```
+
+---
+
+# 5. SUPPLEMENTAL REFERENCE: ERRORS, NONCE POLICY, PADDING MODES, FERNET/SIV APIs, CROSS-LANGUAGE MAP & KAT/BENCH GUIDANCE (`$std::crypto::cipher`)
+
+## 1. Error Taxonomy (`CipherError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: CipherError : u16 {
+    BadKeyLength        = 0,   # not 16/24/32 (AES) or 32 (ChaCha20) bytes
+    BadNonceLength      = 1,   # GCM 12 B (other lengths only via GHASH path), XChaCha 24 B, CCM 7..13 B
+    TagMismatch         = 2,   # AEAD authentication failure: NO plaintext is released
+    NonceReuse          = 3,   # NonceGuard detected repeated (key, nonce) pair
+    CounterExhausted    = 4,   # GCM 2^32-2 blocks per nonce / ChaCha20 2^32 blocks exceeded
+    InputTooLong        = 5,   # GCM plaintext > 2^36-32 bytes; CCM length field overflow
+    BadPadding          = 6,   # PKCS#7/ISO 7816-4/ANSI X9.23 invalid (returned as TagMismatch-equivalent on the wire)
+    BlockMisaligned     = 7,   # ECB/CBC/XTS input not multiple of block size (XTS needs >= 16 B)
+    KeyWrapIntegrity    = 8,   # RFC 3394 IV check failed
+    FpeDomainViolation  = 9,   # symbol outside radix, or length outside [min,max]
+    TokenExpired        = 10,  # Fernet TTL exceeded
+    TokenMalformed      = 11
+}
+```
+
+## 2. Normative Safety Rules
+
+1. **Release-after-verify**: every `open`/`decrypt` AEAD function authenticates before writing a single plaintext byte to the caller buffer; on failure the output buffer is zeroed and `CipherError::TagMismatch` is returned. There is no "unauthenticated decrypt" API for AEAD ciphers (cf. Java `Cipher.update()` streaming-before-tag, CVE class in C APIs).
+2. **Padding-oracle resistance**: unauthenticated CBC (`AesCbc`) is exposed only under `$std::crypto::cipher::legacy` and requires `$unsafe_legacy`; `BadPadding` and MAC failure must be indistinguishable by timing and by error variant at the protocol boundary.
+3. **Nonce discipline**: `NonceGuard` (see §3) is mandatory for random-nonce AES-GCM beyond 2^32 messages per key; prefer `XChaCha20Poly1305`/`AesGcmSiv` for random nonces.
+4. **Keys** are held as `Zeroizing[$buf[u8]]` in locked memory; `AeadKey` has no `Clone`, no `Display`, and `$repr` prints `AeadKey(<redacted>)`.
+
+## 3. Ownership, Thread-Safety & Complexity
+
+| Type | Ownership | Thread-safety | Complexity |
+| :--- | :--- | :--- | :--- |
+| AEAD context (`AesGcm`, `ChaCha20Poly1305`, ...) | Owns expanded round keys (AES-256: 240 B) in locked memory | `seal`/`open` take `&self` → safe to share across routines if nonces are unique per call | O(n); AES-NI/VAES+VPCLMULQDQ/ARMv8-CE selected at startup, bitsliced constant-time fallback |
+| Streaming sealer (`StreamSealer`) | Owns running GHASH/Poly1305 state | `&mut self` exclusive | O(n), constant memory |
+| `AesXts` | Two expanded keys | `&self` | O(n); sector number is the tweak |
+| `Fpe` (FF1/FF3-1) | Owns key + radix | `&self` | O(rounds · len) |
+
+## 4. Additional APIs
+
+```vetra
+$enum: Padding : u8 { Pkcs7 = 0, Iso7816 = 1, AnsiX923 = 2, None = 3 }
+
+$class: "PaddingScheme" {
+    # Python cryptography.hazmat.primitives.padding / Java PKCS5Padding / C++ Crypto++ BlockPaddingScheme
+    $static $fn:"pad"(Padding mode, &$buf[u8] data, u32 block) -> $buf[u8];
+    $static $fn:"unpad"[$const_time](Padding mode, &$buf[u8] data, u32 block) -> Result[$buf[u8], CipherError];
+}
+
+$class: "Fernet" {
+    # Python cryptography.fernet: AES-128-CBC + HMAC-SHA256, urlsafe-base64 token with timestamp
+    $static $fn:"generate_key"(&mut OsCsprng rng) -> Zeroizing[string];
+    $fn:"new"(&string key_b64) -> Result[Fernet, CipherError];
+    $fn:"encrypt"(&$self, &$buf[u8] plaintext) -> string;
+    $fn:"encrypt_at_time"(&$self, &$buf[u8] plaintext, u64 unix_seconds) -> string;
+    $fn:"decrypt"(&$self, &string token, Option[u64] ttl_seconds <- None) -> Result[$buf[u8], CipherError];
+    $fn:"extract_timestamp"(&$self, &string token) -> Result[u64, CipherError];
+}
+$class: "MultiFernet" {
+    $fn:"new"($list[Fernet] fernets) -> MultiFernet;           # first key encrypts; all keys may decrypt
+    $fn:"rotate"(&$self, &string token) -> Result[string, CipherError];
+}
+
+$class: "StreamSealer" {
+    # Tink / libsodium secretstream / Java AEAD streaming
+    $static $fn:"new"(&AeadKey key, u32 segment_size) -> (StreamSealer, $buf[u8]);   # returns header (nonce prefix)
+    $fn:"seal_segment"(&mut $self, &$buf[u8] pt, &$buf[u8] aad, bool last) -> Result[$buf[u8], CipherError];
+}
+$class: "StreamOpener" {
+    $static $fn:"new"(&AeadKey key, &$buf[u8] header) -> Result[StreamOpener, CipherError];
+    $fn:"open_segment"(&mut $self, &$buf[u8] ct, &$buf[u8] aad) -> Result[($buf[u8], bool), CipherError];  # truncation detected via `last` flag
+}
+```
+
+## 5. Edge Cases
+
+| Case | Behavior |
+| :--- | :--- |
+| Empty plaintext AEAD | Valid; output is exactly the tag (16 B) |
+| Ciphertext shorter than tag | `TagMismatch` (not a panic, no length oracle) |
+| AAD only (empty plaintext) | Valid (GMAC / Poly1305-only authentication) |
+| GCM with 96-bit nonce reused | `NonceGuard` returns `NonceReuse` on the second `seal` for the same key within the guard's window; the guard is per-process and does not replace unique-nonce design |
+| `AesXts` data unit < 16 B | `BlockMisaligned`; ciphertext stealing handles non-multiples ≥ 16 B |
+| Key wrap input not multiple of 8 | RFC 3394: `BlockMisaligned`; use `KeyWrapPadded` (RFC 5649) |
+| Stream truncation | `open_segment` never returns `last == true` without an authenticated final segment; callers must check |
+
+## 6. Cross-Language Mapping
+
+| Vetra | C (OpenSSL/libsodium) | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `AesGcm::seal/open` | `EVP_aead_*`, `crypto_aead_aes256gcm_*` | Botan `AEAD_Mode` | `AESGCM.encrypt` | `aes-gcm::Aead` | `Cipher("AES/GCM/NoPadding")` |
+| `XChaCha20Poly1305` | `crypto_aead_xchacha20poly1305_ietf_*` | — | `ChaCha20Poly1305` (12 B) / PyNaCl `SecretBox` | `chacha20poly1305::XChaCha20Poly1305` | Bouncy Castle |
+| `Fernet` | — | — | `cryptography.fernet.Fernet` | `fernet` crate | `com.macasaet.fernet` |
+| `StreamSealer` | `crypto_secretstream_xchacha20poly1305` | — | PyNaCl | `aead::stream` | Tink `StreamingAead` |
+| `PaddingScheme` | `EVP_PKCS7` | Crypto++ | `padding.PKCS7` | `block-padding` | `PKCS5Padding` |
+
+## 7. KAT, Property & Benchmark Guidance
+
+```vetra
+$test: "aead_roundtrip_tamper_and_empty" {
+    $var: AeadKey key <- AeadKey::generate(&mut OsCsprng::default());
+    $var: ChaCha20Poly1305 c <- ChaCha20Poly1305::new(&key);
+    $var: $buf[u8] nonce <- OsCsprng::default().bytes(12u32);
+    $var: $buf[u8] ct <- c.seal(&nonce, b"", b"hdr")?;
+    assert_eq(ct.len(), 16u32);                                  # empty plaintext → tag only
+    ct[0] ^= 1u8;
+    assert_eq(c.open(&nonce, &ct, b"hdr").unwrap_err(), CipherError::TagMismatch);
+}
+
+$test: "fernet_ttl_and_rotation" {
+    $var: Fernet f1 <- Fernet::new(&Fernet::generate_key(&mut OsCsprng::default()))?;
+    $var: string tok <- f1.encrypt_at_time(b"x", 1_000u64);
+    assert_eq(f1.decrypt(&tok, Some(10u64)).unwrap_err(), CipherError::TokenExpired);
+}
+
+$bench: "aes256_gcm_seal_16kib"(iterations: 200_000, warmup: 2_000) {
+    $measure: [ "cycles_per_byte", "ipc" ];
+    black_box(gcm.seal(&bench_nonce, &bench_16kib, b""));
+}
+```
+
+- Validate against NIST CAVP (GCM, CCM, XTS), RFC 8439, RFC 8452 (GCM-SIV), RFC 3394/5649 vectors and Project Wycheproof (invalid-tag/edge-IV cases) as `$test` loops (GAP-SD-03).
+- See also: [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md), [`std-crypto-library.md`](std-crypto-library.md), [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md).
+
+```vetra
+$export: { CipherError, Padding, PaddingScheme, Fernet, MultiFernet, StreamSealer, StreamOpener };
+```

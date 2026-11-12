@@ -573,3 +573,75 @@ $async $fn:"crawl_spa_catalog"(str seed_url) -> Result<void, CrawlError> {
     ret crawler.run([seed_url]);
 }
 ```
+
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::playwright`, `selenium`, `scrapy`, `crawlee`)
+
+## 1. Error Taxonomy (`BrowserCrawlError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: BrowserCrawlError : u16 {
+    TimeoutError         = 0,   # wait_for_selector / goto / WebDriverWait exceeded timeout_ms
+    StrictModeViolation  = 1,   # Locator matched > 1 elements where single element required
+    ElementDetached      = 2,   # StaleElementReferenceException: DOM node removed before action
+    NavigationFailed     = 3,   # DNS/TLS/HTTP error or aborted navigation
+    BrowserCrashed       = 4,   # Renderer or WebDriver process exited unexpectedly
+    RobotsDisallowed     = 5,   # Blocked by robots.txt policy when ROBOTSTXT_OBEY = true
+    DropItem             = 6,   # Scrapy ItemPipeline intentionally dropped item
+    IgnoreRequest        = 7,   # DownloaderMiddleware skipped request
+    StorageIoError       = 8    # RequestQueue / CrawleeDataset disk persistence failure
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Process Lifecycle | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `Browser` / `WebDriver` | Owns browser/driver child process; sends graceful close + SIGKILL fallback on `$drop` | Async-safe via single CDP/BiDi multiplexed pipe | Launch ~200–600 ms; reuse one `Browser` with many `BrowserContext`s |
+| `BrowserContext` | Isolated incognito profile (cookies, localStorage, proxy) | Context-affine; pages within context share cookies | ~5–15 ms to create |
+| `Page` / `Locator` | `Locator` is a lazy selector recipe (zero DOM handle leak) | Not thread-safe; bind 1 `Page` per `$routine` | Auto-waits for visibility, stability, and enabled state |
+| `RequestQueue` / `CrawleeDataset` | Disk-backed WAL + in-memory index under `storage_dir` | Concurrent `$routine` safe (internal async lock) | `add_request` O(1) hash dedup by `unique_key` |
+| `AutoscaledPool` | Dynamically scales `$routine` concurrency based on CPU/RAM pressure | Internal work-stealing scheduler | Bounded by `[min_concurrency, max_concurrency]` |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `Locator` matching multiple elements | Action methods (`click`, `fill`, `inner_text`) fail with `StrictModeViolation` unless `.first()` / `.nth(i)` is selected |
+| DOM re-render during interaction | `Locator` re-evaluates selector automatically; `WebElement` fails with `ElementDetached` |
+| `RequestQueue::add_request` with duplicate `unique_key` | Returns `false` (`was_already_present`) and does not re-enqueue |
+| HTTP `403` / `429` in `Crawlee` | `SessionPool::retire_session` marks session bad and rotates proxy/cookies on retry |
+| `PlaywrightCrawler` with `headless = false` without `$DISPLAY` | Fails fast with `BrowserCrashed` (Linux requires X11/Wayland or Xvfb) |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::playwright`, `selenium`, `scrapy`, `crawlee`) | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Browser automation | `Playwright`, `Page`, `Locator` | `cdp` | `playwright.sync_api` / `async_api` | `chromiumoxide` / `playwright-rs` | `com.microsoft.playwright` |
+| WebDriver | `WebDriver`, `WebElement` | `webdriverxx` | `selenium.webdriver` | `thirtyfour` / `fantoccini` | `org.openqa.selenium` |
+| Spider / Crawler | `Spider`, `CrawlerProcess` | N/A | `scrapy.Spider` | `spider` | `webmagic` / `crawler4j` |
+| Autoscaled queue | `AutoscaledPool`, `RequestQueue` | N/A | `crawlee` | custom `tokio` + `sled` | N/A |
+
+## 5. Platform Notes & Test / Benchmark Guidance
+
+- **Linux Containers**: Set `--disable-dev-shm-usage` or mount `/dev/shm >= 1 GiB` for Chromium tabs; `Browser` cleans up zombie processes on `$drop`.
+
+```vetra
+$test: "scrapy_selector_and_rfp_dupefilter" {
+    $var: HtmlResponse resp <- HtmlResponse::from_html("https://vetra.local", "<html><body><a href='/p/1'>One</a></body></html>");
+    $var: $list[str] links <- resp.css("a::attr(href)").getall();
+    assert_eq(links.len(), 1usize);
+    $var: RFPDupeFilter df <- RFPDupeFilter::new();
+    $var: ScrapyRequest req <- ScrapyRequest::new("https://vetra.local/p/1");
+    assert_false(df.request_seen(&req));
+    assert_true(df.request_seen(&req));
+}
+
+$bench: "parsel_css_extract_100_nodes" {
+    $var: HtmlResponse resp <- HtmlResponse::from_html("https://vetra.local", "<ul><li>1</li><li>2</li></ul>");
+    $var: $list[str] _ <- resp.css("li::text").getall();
+}
+```

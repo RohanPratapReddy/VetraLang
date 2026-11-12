@@ -347,3 +347,65 @@ $fn: "entry_xml_html_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::xml`, `html`)
+
+## 1. Error Taxonomy (`XmlHtmlError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: XmlHtmlError : u16 {
+    MalformedXml         = 0,   # Unclosed tag, mismatched end tag, or invalid XML 1.0 character
+    XxeBlocked           = 1,   # External DTD/ENTITY rejected by XmlSecurityPolicy
+    EntityExpansionLimit = 2,   # Billion Laughs expansion count exceeded budget
+    TreeDepthExceeded    = 3,   # Nesting depth > max_tree_depth (default 128)
+    InvalidCssSelector   = 4,   # Malformed CSS3/4 selector in SelectolaxParser::css()
+    XPathEvalError       = 5    # Invalid XPath 1.0 expression
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `XmlDocument` / `SelectolaxParser` | Owns arena-allocated DOM tree (`Modest`/`Lexbor` C-speed engine) | `&self` read/query is thread-safe; `&mut self` for `strip_tags`/`decompose` | Parse O(bytes); CSS query O(nodes) | Arena frees entire DOM in O(1) on `$drop` |
+| `Trafilatura` | Stateless extractor over HTML string | `Send + Sync` | O(nodes) | Extracts main article text, metadata, feeds, sitemaps |
+| `PlistDocument` | Owns typed plist tree (`dict`/`array`/`data`/`uid`) | `&self` read; `&mut self` write | O(bytes) | Supports both XML and Apple binary `bplist00` |
+
+## 3. Security & Edge-Case Rules
+
+| Case | Required Behavior |
+| :--- | :--- |
+| XXE (`<!ENTITY xxe SYSTEM "file:///etc/passwd">`) | Blocked by default (`allow_external_dtd = false`, `allow_entity_expansion = false`); returns `Err(XxeBlocked)` |
+| Billion Laughs (`&lol9;` exponential entity) | Blocked with `Err(EntityExpansionLimit)` |
+| HTML5 malformed tags (`<p><b>text</p></b>`) | Repaired deterministically per WHATWG HTML5 adoption-agency algorithm |
+| `sanitize_xss_allowlist` | Strips disallowed tags, `on*` attributes, `<svg><script>`, and `javascript:`/`vbscript:` URIs |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::xml`, `html`) | C (`libxml2` / `lexbor`) | C++ (`pugixml` / `gumbo`) | Python (`lxml` / `selectolax` / `trafilatura` / `plistlib`) | Rust (`roxmltree` / `scraper` / `plist`) | Java (`DOM` / `Jsoup`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Fast HTML5 + CSS | `SelectolaxParser`, `LexborHTMLParser` | `lxb_html_document` | `gumbo_parse` | `selectolax.lexbor` | `scraper::Html` | `Jsoup.parse` |
+| Secure XML | `XmlDocument`, `XmlSecurityPolicy` | `xmlReadMemory` | `pugi::xml_document` | `defusedxml` / `lxml` | `roxmltree` | `DocumentBuilderFactory` |
+| Article extract | `Trafilatura` | N/A | N/A | `trafilatura` | `readability` | `boilerpipe` |
+| Apple Plist | `PlistDocument` | `libplist` | `plistcpp` | `plistlib` | `plist` | `dd-plist` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "xml_security_policy_blocks_xxe" {
+    $var: XmlSecurityPolicy sec <- XmlSecurityPolicy {
+        allow_external_dtd: false, allow_entity_expansion: false,
+        max_tree_depth: 64u, max_attributes_per_tag: 32u
+    };
+    assert_true(XmlDocument::parse_str("<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><a>&x;</a>", sec).is_err());
+}
+
+$bench: "lexbor_css_query_10k_nodes" {
+    $var: LexborHTMLParser p <- LexborHTMLParser::new("<div>" + "<p class='x'>hi</p>".repeat(2000usize) + "</div>");
+    $var: $list[SelectolaxNode] _ <- p.css("p.x");
+}
+```

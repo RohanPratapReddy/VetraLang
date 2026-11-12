@@ -212,3 +212,54 @@ $fn: "entry_thermodynamics_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — STEAM TABLES, HEAT EQUATION, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Classes (`SteamTableIapws97`, `CombustionReactionSpec`, `ThermodynamicsAndHeat`)
+
+```vetra
+$struct: CombustionReactionSpec {
+    $arr[$string] reactants;
+    $arr[$string] products;
+    $arr[float64] stoich_coeffs;
+    float64 equivalence_ratio_phi;
+    float64 std_enthalpy_comb_J_mol;
+}
+
+$cls: "SteamTableIapws97" {
+    $mtd: "region_properties_pt"(float64 pressure_Pa, float64 temp_K) -> Result[ThermoState, ThermodynamicsError];
+    $mtd: "saturation_pressure_t"(float64 temp_K) -> Result[float64, ThermodynamicsError]; # 273.16 K .. 647.096 K
+    $mtd: "saturation_temperature_p"(float64 pressure_Pa) -> Result[float64, ThermodynamicsError];
+    $mtd: "two_phase_quality"(float64 pressure_Pa, float64 enthalpy_h_J_kg) -> Result[(float64 quality_x, float64 entropy_s), ThermodynamicsError];
+}
+
+$cls: "ThermodynamicsAndHeat" {
+    $mtd: "solve_heat_equation_1d"(&$arr[float64] u0_K, float64 alpha_m2_s, float64 dx_m, float64 dt_s, u32 steps) -> $arr[float64];
+    $mtd: "fourier_conduction_flux"(float64 k_W_mK, &$arr[float64] grad_T) -> $arr[float64];
+    $mtd: "wien_peak_wavelength_m"(float64 temp_K) -> Result[float64, ThermodynamicsError];
+}
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `ThermodynamicsError` | Notes |
+| :--- | :--- | :--- |
+| `T_K <= 0.0` in any EOS, Carnot, or statistical function | `Err(ThermodynamicsError::NegativeAbsoluteTemperature)` | Third Law / Kelvin scale boundary |
+| `carnot_efficiency(T_cold, T_hot)` with `T_cold > T_hot` | Clamped or `Err(SecondLawEntropyDecrease)` | Physical heat engine requires `0 < T_cold < T_hot` |
+| `bose_einstein_occ(E, mu, T)` with `E <= mu` | Returns `+Inf` at `E == mu` (BEC onset) | Boson chemical potential satisfies `mu <= E_ground` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: `EquationOfState`, `GibbsHelmholtz`, `SteamTableIapws97`, and `PowerCycleAndEosSolver` are stateless & `$sync`-safe; 1D heat equation workspaces reside in `$vmem.$tier0_cache`.
+
+```vetra
+$test: "science_thermo_carnot_and_gibbs_smoke" {
+    assert_true(abs(EquationOfState::carnot_efficiency(300.0, 600.0) - 0.5) < 1e-12);
+    $var: float64 dg <- GibbsHelmholtz::delta_g(-10000.0, 300.0, -20.0);
+    assert_true(abs(dg - (-4000.0)) < 1e-12);
+    assert_true(simulate_rankine_brayton_cycle(-10.0, 500.0, 10.0).is_err());
+}
+```
+

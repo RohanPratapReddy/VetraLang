@@ -381,3 +381,52 @@ $fn: "entry_geometry_fields_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — DEC EXTERIOR FORMS, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs (`DifferentialFormExterior`, `PoissonHelmholtzEllipticSolver`, `cKDTree`)
+
+```vetra
+$type: cKDTree <- KDTree;
+
+$cls: "DifferentialFormExterior" {
+    $attr: degree_k: u8;           # 0-form (vertex), 1-form (edge), 2-form (face), 3-form (cell)
+    $attr: cochains: $arr[float64];
+    $mtd: "exterior_derivative"($self_ref) -> DifferentialFormExterior;  # d(d(omega)) == 0 identically
+    $mtd: "hodge_star"($self_ref) -> DifferentialFormExterior;
+    $mtd: "wedge"($self_ref, &DifferentialFormExterior rhs) -> DifferentialFormExterior;
+}
+
+$cls: "PoissonHelmholtzEllipticSolver" {
+    $mtd: "solve_poisson_3d"(&ScalarField[3u] rhs, $string bc <- "Dirichlet") -> Result[ScalarField[3u], GeometryFieldError];
+    $mtd: "solve_helmholtz_3d"(&ScalarField[3u] rhs, float64 k_wave) -> Result[ScalarField[3u], GeometryFieldError];
+}
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / Error | Notes |
+| :--- | :--- | :--- |
+| `mesh_signed_volume_area` on open/non-manifold mesh | `is_watertight_manifold = false` (or `GeometryFieldError::OpenNonWatertightMesh`) | Checks every edge has exactly 2 oppositely oriented half-edges |
+| `CylindricalRhoPhiZ` at `rho == 0` / `SphericalRThetaPhi` at `sin(theta) == 0` | `GeometryFieldError::SingularCoordinateJacobian` | Guarded via `min_jacobian_det > 1e-15` |
+| `Delaunay` / `ConvexHull` on collinear/coplanar points | `Err(QhullError::PointsCollinearOrCoplanar)` | Pass `QJ` joggle option if degenerate input is expected |
+| `KDTree::new` / `query` | `O(N log N)` build, `O(log N)` query (low `d`) | Falls back to brute-force SIMD scan for `d > 20` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `KDTree`, `BallTree`, `Delaunay`, `Voronoi`, `ConvexHull`, and `Rotation` are immutable after construction and `$sync`-safe for concurrent queries across `$worker_pool` threads.
+
+```vetra
+$test: "advmath_geometry_fields_and_spatial_smoke" {
+    $var: PlanarMoments2D sq <- GeometryMeasure::polygon_shoelace_area([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+    assert_true(abs(sq.area - 4.0) < 1e-12);
+    assert_true(abs(sq.centroid[0] - 1.0) < 1e-12 && abs(sq.centroid[1] - 1.0) < 1e-12);
+
+    $var: Rotation r <- Rotation::from_euler("z", [1.5707963267948966]);
+    $var: Mat[float64] v_out <- r.apply(&Mat::from_rows([[1.0, 0.0, 0.0]]));
+    assert_true(abs(v_out[0, 1] - 1.0) < 1e-12);
+}
+```
+

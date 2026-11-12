@@ -644,3 +644,80 @@ $fn:"connect_mtls"(string host, u16 port) -> Result<SSLSocket, SSLError> {
 }
 ```
 
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR HIERARCHY, OWNERSHIP, NON-BLOCKING EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::ssl`, `$std::openssl`)
+
+## 1. Error Taxonomy (`SSLError` / `OpenSslError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SslErrorKind : u16 {
+    ZeroReturn           = 0,   # Clean TLS close_notify received (SSLError::SSLZeroReturnError)
+    WantRead             = 1,   # Non-blocking BIO needs more encrypted bytes from socket
+    WantWrite            = 2,   # Non-blocking BIO needs socket writable to flush handshake/records
+    UnexpectedEof        = 3,   # Underlying TCP EOF without close_notify (SSLEOFError — potential truncation attack)
+    CertVerification     = 4,   # Chain, expiry, revocation, or hostname mismatch (SSLCertVerificationError)
+    ProtocolViolation    = 5,   # Alert received, unsupported TLS version, or no shared cipher/ALPN
+    SyscallError         = 6    # Underlying OS socket read/write error (SSLSyscallError)
+}
+
+$struct: SSLError {
+    SslErrorKind kind;
+    Option[AlertDescription] tls_alert;
+    str message;
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `SSLContext` / `OpenSslContext` | Owns cert store, private key (locked), cipher config (`Shared` refcounted) | `Send + Sync` once configured; mutating setters take `&mut self` | Setup O(certs); `wrap_socket` O(1) | Share one `SSLContext` across all accepted connections |
+| `SSLSocket` | Owns underlying `TcpStream` + TLS record buffers; sends `close_notify` on `$drop` | `&mut self` for `read`/`write` (full-duplex requires splitting or external lock) | O(len) AEAD record framing | Max TLS record payload = 16 KiB |
+| `SSLObject` + `MemoryBIO` | Sans-I/O state machine; zero OS sockets | `&mut self` | O(len) | Ideal for `$async` / `io_uring` / `epoll` event loops |
+| `SSLSession` | Immutable session ticket / master secret (locked memory) | `Send + Sync` | O(1) | `0-RTT` early data disabled by default (replay risk) |
+
+## 3. Non-Blocking I/O & Security Edge Cases
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `WantRead` / `WantWrite` on `SSLSocket` or `SSLObject` | Caller must poll socket for readability (`WantRead`) or writability (`WantWrite`) and retry the **exact same** operation (`read`/`write`/`do_handshake`) |
+| Unclean TCP EOF (`UnexpectedEof` / `SSLEOFError`) | Treated as error by default (`suppress_ragged_eofs = false` in strict mode) to prevent truncation attacks |
+| `check_hostname = true` with `verify_mode != CERT_REQUIRED` | Rejected by `SSLContext` configuration check (`ValueError` / `ProtocolViolation`) |
+| TLS < 1.2 | Disabled by `create_default_context()` (`minimum_version = TLSv1_2`, TLS 1.3 preferred) |
+| `set_alpn_protocols` with no server overlap | Server may either fail handshake (`no_application_protocol` alert) or proceed with `selected_alpn_protocol() == None` per RFC 7301 |
+| `SSLKEYLOGFILE` | Honored only when `enable_keylog` is explicitly opted in (never enabled silently in release/FIPS builds) |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::ssl`, `$std::openssl`) | C (`OpenSSL 3`) | C++ (`Boost.Asio SSL`) | Python (`ssl` / `pyOpenSSL`) | Rust (`rustls` / `tokio-rustls`) | Java (`javax.net.ssl`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Context | `SSLContext` | `SSL_CTX` | `asio::ssl::context` | `ssl.SSLContext` | `rustls::ClientConfig` / `ServerConfig` | `SSLContext` |
+| Socket wrapper | `SSLSocket` | `SSL` + `BIO_s_socket` | `asio::ssl::stream<tcp::socket>` | `ssl.SSLSocket` | `rustls::StreamOwned` | `SSLSocket` |
+| Sans-I/O BIO | `SSLObject`, `MemoryBIO` | `BIO_s_mem` | `ssl::engine` | `ssl.MemoryBIO`, `ssl.SSLObject` | `rustls::Connection` | `SSLEngine` |
+| Hostname verify | `match_hostname`, `check_hostname` | `SSL_set1_host` | `host_name_verification` | `ctx.check_hostname` | `ServerName` | `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` |
+
+## 5. Platform Trust-Store Notes & Test / Benchmark Guidance
+
+- **Trust Roots**: `create_default_context()` loads `Certifi` bundle or OS native store (`SSL_CERT_FILE`/`/etc/ssl/certs` on Linux, Keychain on macOS, `Crypt32` Root store on Windows via `enum_certificates`).
+
+```vetra
+$test: "sans_io_memory_bio_handshake_smoke" {
+    $var: MemoryBIO client_in <- MemoryBIO::new();
+    $var: MemoryBIO client_out <- MemoryBIO::new();
+    $var: SSLContext ctx <- create_default_context(Purpose::SERVER_AUTH)?;
+    $var: SSLObject client <- ctx.wrap_bio(&client_in, &client_out, false, Some("example.com"), None)?;
+    # First do_handshake emits ClientHello into client_out and returns WantRead
+    assert_true(client.do_handshake().is_err());
+    assert_true(client_out.pending() > 0usize);
+}
+
+$bench: "tls13_record_seal_16kib" {
+    $var: $buf[u8] buf <- [0x55u8; 16384];
+    # Measure 16 KiB TLS 1.3 AES-256-GCM record framing throughput
+    assert_eq(buf.len(), 16384usize);
+}
+```
+

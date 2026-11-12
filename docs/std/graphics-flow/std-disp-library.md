@@ -535,3 +535,45 @@ $fn:"main"() -> void {
     $window.close();
 }
 ```
+
+---
+
+# 11. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 11.1 Cross-Language Parity Map
+
+| Capability | C / C++ (SDL3 / GLFW / Skia / Vulkan WSI) | Python (`pygame` / `pyglet` / `skia-python`) | Rust (`winit` / `wgpu` / `vello`) | Java (AWT / JavaFX / LWJGL) | Vetra `$std::disp` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Multi-monitor & windowing | `SDL_CreateWindow`, `glfwCreateWindow` | `pygame.display`, `pyglet.window` | `winit::Window`, `MonitorHandle` | `GraphicsEnvironment`, `Stage` | `enumerate_monitors`, `create_window`, `WindowHandle` |
+| Swapchain & VRR pacing | `VkSwapchainKHR`, `IDXGISwapChain` | `glSwapBuffers` | `wgpu::Surface`, `PresentMode` | `BufferStrategy` | `Swapchain`, `PresentMode::VrrAdaptive`, `present_frame_paced` |
+| 2D vector canvas & text | `SkCanvas`, `SkPath`, Cairo | `skia.Canvas`, `cairo.Context` | `vello::Scene`, `tiny-skia` | `Graphics2D`, `Canvas` | `Canvas2D`, `Path2D`, `FontDescriptor`, `Paint` |
+| Input event loop | `SDL_PollEvent`, `glfwPollEvents` | `pygame.event.get()` | `EventLoop::run` | `EventQueue` | `EventDispatcher::poll_next_event`, `wait_for_event` |
+| Retained UI damage tree | `SkSurface` dirty regions | custom | `egui` / `taffy` + damage | `DirtyRegionManager` | `CompositorEngine`, `UiNode`, `dirty_rectangles` |
+
+## 11.2 Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `create_window` / `WindowHandle` | `O(1)` OS handle alloc | `$tier2_dram` window state + OS `HWND`/`wl_surface` | Main/UI thread (OS window-system requirement) | `Result<WindowHandle, string>` |
+| `Swapchain::acquire_next_frame` | `O(1)` (blocks up to `timeout_ns` on `Fifo`) | Framebuffer backed by `$tier3_gpuram` (`$buf[u8]`) | Single presentation thread per swapchain | `Result<Framebuffer, string>` (timeout / out-of-date) |
+| `Swapchain::resize_buffers` | `O(buffer_count)` VRAM realloc | Reallocates `$tier3_gpuram` backing | Must wait for in-flight GPU fences | `Result<void, string>` |
+| `Canvas2D::draw_path` / `draw_text` | `O(segments + pixels)` | Records GPU commands into `target_framebuffer` | Single canvas context per frame | — |
+| `EventDispatcher::poll_next_event` | `O(1)` lock-free ring pop | Zero-allocation ring buffer in `$tier2_dram` | SPSC (OS event thread → app loop) | — |
+| `CompositorEngine::composite_frame` | `O(damaged_nodes)` | Culled against `dirty_rectangles` | Single UI/compositor thread | — |
+
+## 11.3 Edge Cases & Surface Lifecycle Invariants
+
+1. **Swapchain out-of-date / `WindowResize`**: when `EventType::WindowResize` arrives or `acquire_next_frame`/`present_frame` reports an out-of-date surface, wait for GPU idle and call `Swapchain::resize_buffers(new_w, new_h)` before acquiring the next frame; if minimized (`width == 0 || height == 0`), skip acquisition until restored.
+2. **High-DPI (`dpi_scale_factor`)**: logical layout coordinates (`UiNode::layout_bounds`) are in DIPs (device-independent pixels); multiply by `MonitorDescriptor::dpi_scale_factor` when sizing `Swapchain` physical pixels.
+3. **Timeout on `acquire_next_frame(timeout_ns)`**: under `PresentMode::Fifo` or `VrrAdaptive`, `acquire_next_frame` may time out if the display is occluded or sleeping; handle `Err` gracefully instead of panicking.
+4. **Device loss (`$state_disp_device_lost`)**: GPU driver resets transition `disp_swapchain_render_fsm` to `$state_disp_device_lost`; recreate the `Swapchain` and re-upload atlas/glyph caches.
+5. **`Mailbox` vs `Fifo` vs `VrrAdaptive`**: `Mailbox` drops stale queued frames for minimal input latency; `VrrAdaptive` pairs with `present_frame_paced` and `query_vrr_bounds()` to avoid judder inside the monitor's VRR window.
+
+## 11.4 Performance, Platform & Test Guidance
+
+- **Platform Notes**: Linux Wayland uses `xdg_shell` + `wp_tearing_control` for `Immediate`; headless CI servers without a display server use `DRM/KMS` or offscreen `$std::graphics` software/compute targets.
+- **Testing & Benchmarks**:
+  - **Headless damage-cull test**: verify `CompositorEngine::composite_frame` redraws only nodes intersecting `dirty_rectangles` (`returned count < total nodes`).
+  - **Swapchain resize fuzz**: issue rapid `resize_buffers` calls and verify zero `$tier3_gpuram` leaks or fence deadlocks.
+  - **Benchmarks**: measure `Canvas2D::draw_text` glyphs/ms, `Path2D` cubic Bézier rasterization throughput, and end-to-end input-to-scanout latency under `Mailbox` vs `VrrAdaptive`.
+- **Cross-links**: [`std-graphics-library.md`](std-graphics-library.md), [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md), [`std-flowchart-library.md`](std-flowchart-library.md).

@@ -492,3 +492,135 @@ $var: rts <- $roots(p1)                            # [1.0, 2.0]
 $var: A <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
 $var: poly_on_mat <- p1(A)                         # Evaluates A^2 - 3A + 2I -> $mat<f64, 2, 2>
 ```
+
+
+---
+
+# 13. STRICT NON-IDENTITY (`!==`), INCLUSIVE RANGES (`..=`), THREE-WAY COMPARISON (`<=>`) & COMPOUND-ASSIGNMENT MATRIX (`GAP-CONV-10`)
+
+## 1. Strict Non-Identity (`!==`)
+- **`!==`** is the exact logical complement of **`===`** (`a !== b` $\equiv$ `!(a === b)`), distinct from approximate inequality `!=` (`!(a == b)`):
+  - **Bitwise exactness**: Returns `true` if `a` and `b` differ in any bit of their representation (including sign bit `-0.0 !== +0.0` or distinct `NaN` payloads), and `false` if and only if every bit matches.
+  - **Floating-point `NaN` rule**: Two canonical quiet `NaN` values with identical bit patterns yield `NaN !== NaN` $\to$ `false` (whereas `NaN != NaN` yields `true` because `NaN == NaN` is `false`).
+  - **Type rule**: Both operands must share an identical or comparable representation; mismatched incompatible types trigger `E1000`-range compile-time type error.
+
+## 2. Inclusive & Half-Open Range Operators (`..`, `..=`)
+Vetra provides two range-construction operators usable in `for` loops, slice indexing, `match` / `switch` case patterns, and `$std::core::Range` / `RangeInclusive` values:
+
+| Operator | Syntax | Mathematical Interval | Type Produced | Empty Condition |
+| :--- | :--- | :--- | :--- | :--- |
+| **`..`** | `a..b` | $[a, b)$ (half-open, excludes `b`) | `Range[T]` | `a >= b` |
+| **`..=`** | `a..=b` | $[a, b]$ (inclusive, includes `b`) | `RangeInclusive[T]` | `a > b` |
+| **`..=`** (prefix) | `..=b` | $(-\infty, b]$ (inclusive upper bound) | `RangeToInclusive[T]` | Never (bounded at `T::MIN`) |
+
+- **Formal Rules**:
+  1. `a` and `b` must share an ordered integer or character type (`Ord` / `Step`); floating-point ranges in `for` loops are rejected (`E1000`-range) unless stepped explicitly via `$std::iter::linspace`.
+  2. In slice indexing `buf[i..=j]`, if `j >= buf.len()` or `i > j + 1`, runtime bounds checking traps with an out-of-bounds panic (`E5000`-range / `IndexOutOfBounds`).
+  3. In `match` / `switch` patterns, `0..=255` includes `255` and satisfies exhaustiveness checks for `uint8`.
+
+## 3. Three-Way Comparison (`<=>`)
+- **`<=>`** (spaceship operator) performs a single-pass three-way comparison between two operands of compatible ordered type `T`:
+  - Returns `$std::core::Ordering` (`Ordering::Less` $= -1$, `Ordering::Equal` $= 0$, `Ordering::Greater` $= +1$) for total-ordered types (`$trait: Ord`).
+  - For IEEE-754 floating-point types (`float16`..`float128`), `a <=> b` returns `Option[Ordering]` (`None` when either operand is `NaN`), or raises `E1000`-range if used where total `Ordering` is required without unwrapping.
+  - **Exactness**: `<=>` uses exact value comparison (not epsilon-approximate `==`), except `-0.0 <=> +0.0` evaluates to `Ordering::Equal` per IEEE-754 total/partial order conventions (use `===` / `!==` to distinguish `-0.0` from `+0.0`).
+
+## 4. Full Compound-Assignment Operator Matrix
+Every binary arithmetic, scalar/buffer bitwise-shift, and tensor/algebraic operator has a corresponding compound-assignment form `lhs <op>= rhs`:
+
+| Category | Compound Operators | Desugaring / Semantics | Constraints & Diagnostics |
+| :--- | :--- | :--- | :--- |
+| **Arithmetic** | `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=` | `lhs = lhs <op> rhs` (with single LHS evaluation) | Integer `/=`, `//=`, `%=` by `0` traps; overflow obeys `$overflow_checks` |
+| **Bitwise Logic** | `&=`, `\|=`, `^=` | `lhs = lhs <bitop> rhs` | Integral, `bool`, or `$set` operands only (`E1000`-range otherwise) |
+| **Scalar Shift & Rotate** | `<&s=`, `>&s=`, `<&r=`, `>&r=` | `lhs = lhs <shift_op> rhs` | Shift count $\ge$ bit-width masks/traps per profile |
+| **Buffer Shift & Rotate** | `<<&s=`, `>>&s=`, `<<&r=`, `>>&r=` | In-place `$buf` / `$arr` element shift/rotate | Requires `$mut` buffer in `$vmem` (`E2000`-range if borrowed) |
+| **Tensor / Matrix** | `@=`, `@*=`, `@@=` | In-place matmul (`@`), Hadamard (`@*`), Kronecker (`@@`) | `@=` requires conformable square/compatible shape (`E9001`/`E9102`) |
+
+- **Formal Rules**:
+  1. **Single Evaluation of LHS**: In `place_expr <op>= rhs`, `place_expr` (e.g., `arr[idx()]`) is evaluated **exactly once** before applying `<op>` and storing back.
+  2. **Precedence & Associativity**: All compound-assignment operators sit at **Precedence Level 18** (lowest, alongside `<-` and `=`) with **Right-to-Left** associativity.
+  3. **Borrow & Mutability**: `lhs` must be a mutable binding (`$var`, `&mut`, or non-`$const`); mutating a `$const` or immutably borrowed place triggers `E2000`-range borrow-checker failure.
+
+```vetra
+$use: $std::core::Ordering;
+
+$fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> Ordering {
+    # 1. Strict non-identity (!==) vs approximate inequality (!=)
+    $var: bool bit_diff <- ((-0.0) !== (+0.0));     # true (sign bit differs)
+    $var: bool approx_eq <- ((0.1 + 0.2) != 0.3);    # false (within epsilon)
+
+    # 2. Inclusive range (..=) in loop, slice, and match
+    $var: uint32 acc <- 0;
+    for ($var: uint8 i in 1..=5) {                   # iterates 1, 2, 3, 4, 5
+        acc += (i as uint32);
+    }
+    $var: &[uint8] sub <- buf[0..=3];                # 4-element inclusive slice
+
+    # 3. Compound-assignment matrix (arithmetic + scalar/buffer shift)
+    $var: uint32 mask <- 0b0000_1111;
+    mask <&s= 4;                                     # 0b1111_0000
+    mask >&r= 2;                                     # circular rotate right by 2
+    mask *= 2;
+    buf <<&s= 1;                                     # in-place buffer element shift left by 1
+
+    # 4. Three-way comparison (<=>)
+    $var: uint32 x <- 42;
+    $var: uint32 y <- 99;
+    $return: (x <=> y);                              # Ordering::Less
+}
+```
+
+---
+
+# 14. SUPPLEMENTAL REFERENCE: OPERATOR PRECEDENCE, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Unified Operator Precedence & Associativity Table (Highest to Lowest)
+
+| Precedence | Operators | Category | Associativity |
+| :---: | :--- | :--- | :---: |
+| **1** | `::`, `.`, `()`, `[]`, `?` | Scope, member, call, index, error-propagate | Left-to-Right |
+| **2** | `++`, `--` (postfix), `!`, `~`, `-`, `+`, `*{var}`, `&{var}`, `+++`, `---` | Unary & prefix-scan operators | Right-to-Left |
+| **3** | `**` | Exponentiation | Right-to-Left |
+| **4** | `*`, `/`, `//`, `%`, `*/`, `/*`, `@`, `@*`, `@@`, `*@`, `%*` | Multiplicative, LCM/GCF, & Tensor/Vector products | Left-to-Right |
+| **5** | `+`, `-` | Additive | Left-to-Right |
+| **6** | `<&s`, `>&s`, `<&r`, `>&r`, `<<&s`, `>>&s`, `<<&r`, `>>&r` | Scalar & in-buffer bit/element shifts & rotates | Left-to-Right |
+| **7** | `>>\|` | Pipeline data forwarding | Left-to-Right |
+| **8** | `\|>`, `\|\|>` | Serial & parallel superscalar pipeline stages | Left-to-Right |
+| **9** | `<`, `<<`, `<<<`, `>`, `>>`, `>>>`, `<=`, `<==`, `>=`, `>==`, `<=>` | Relational, multi-scale & three-way comparisons | Left-to-Right |
+| **10** | `==`, `===`, `!=`, `!==` | Similarity, bitwise identity, & non-identity | Left-to-Right |
+| **11** | `&` | Bitwise AND / Set intersection | Left-to-Right |
+| **12** | `^` | Bitwise XOR / Set symmetric difference | Left-to-Right |
+| **13** | `\|` | Bitwise OR / Set union | Left-to-Right |
+| **14** | `&&` | Logical short-circuit AND | Left-to-Right |
+| **15** | `^^` | Logical XOR | Left-to-Right |
+| **16** | `\|\|` | Logical short-circuit OR | Left-to-Right |
+| **17** | `..`, `..=`, `~>` | Half-open/inclusive ranges & async routine spawn | Right-to-Left |
+| **18** | `<-`, `=`, `<--`, `<---`, `->`, `-->`, `--->`, `<-=>`, `<=->`, `<==>`, `<&->`, `<-&>`, `<&>`, `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<&s=`, `>&s=`, `<&r=`, `>&r=`, `<<&s=`, `>>&s=`, `<<&r=`, `>>&r=`, `@=`, `@*=`, `@@=` | Assignments, compound assignments, pointer/ref bindings, & work-steal | Right-to-Left |
+
+## 2. Cross-Language Operator Pitfalls & Comparison
+
+| Feature / Token | Vetra Meaning | C / C++ / Rust / Java Meaning | Python Meaning |
+| :--- | :--- | :--- | :--- |
+| `<<` / `>>` | Way Lesser (`< b/10`) / Way Greater (`> b*10`) | Bitwise shift left / right | Bitwise shift left / right |
+| `<&s` / `>&s` | Scalar bitwise shift left / right | N/A (`<<` / `>>`) | N/A (`<<` / `>>`) |
+| `/*` / `*/` | GCF (GCD) / LCM (or Poly GCD / LCM) | Block comment delimiters (`/* ... */`) | N/A |
+| `#` | Line comment | Preprocessor directive (C/C++) | Line comment |
+| `==` vs `===` | Approximate (`\|a-b\| <= eps`) vs Bitwise exact | `==` is exact (C/C++/Rust/Java) | `==` value vs `is` identity |
+| `//` | Floor division | Line comment (C/C++/Rust/Java) | Floor division |
+| `@` | Matrix multiplication (`$matmul`) | N/A (Java annotation) | Matrix multiplication (`__matmul__`) |
+
+## 3. Edge Cases & Evaluation Rules
+1. **Short-Circuiting**: `&&` and `||` strictly short-circuit left-to-right; `^^` (logical XOR) always evaluates both operands.
+2. **Division & Modulo by Zero**: Integer `/`, `//`, `%` with divisor `0` triggers `$panic` (or hardware `#DE` trap); IEEE-754 float division by `0.0` yields `±Inf` or `NaN` per IEEE-754-2019.
+3. **NaN under `==` vs `===`**: For floating-point `NaN`, `NaN == x` is `false` (including `NaN == NaN`); `NaN === NaN` compares raw bit patterns (same canonical quiet NaN bits yield `true`).
+4. **Shift Count Bounds**: Scalar shifts `<&s` / `>&s` by `>= bit_width` mask or trap per safe-arithmetic profile (`$overflow_checks: true` in `$dev` traps; wrapping in `$release`).
+5. **No C-Style Block Comments**: Because `/*` and `*/` are GCF/LCM operators, Vetra uses `#` for comments (and `'''...'''` for multi-line strings/docstrings).
+6. **Three-Way Comparison (`<=>`) on Floats & Chaining**: `<=>` is non-associative/non-chainable (`a <=> b <=> c` is a compile-time `E0001`-range syntax/type error); for IEEE-754 floats, `NaN <=> x` yields `Option::None` (use `.unwrap()` or `match` rather than assuming total order).
+7. **Inclusive Range (`..=`) Bounds**: For unsigned integers, `0u8..=255u8` is valid and iterates all 256 values without overflow; reversed bounds (`5..=1`) produce an empty range (0 iterations).
+8. **Compound-Assignment Single Evaluation**: In `a[f()] += 1`, `f()` is invoked once; if `a` is a `$const` or immutably borrowed, compilation fails with `E2000`-range borrow-checker error.
+
+## 4. Testing & Cross-Links
+- **Testing**: Golden-test operator precedence pairs (`a + b * c`, `a ** b ** c`, `A @ B + C`, `x <<< y && z >== 0`) and edge cases (`0` divisor, `NaN`, `INT_MIN // -1`).
+- **Cross-Links**:
+  - Control-flow & `match` operators: [`conditional,control-and-loops.md`](conditional,control-and-loops.md)
+  - Exhaustive constants & literals: [`containers-and-constants.md`](containers-and-constants.md)
+  - Full operations reference: [`operations.md`](operations.md)

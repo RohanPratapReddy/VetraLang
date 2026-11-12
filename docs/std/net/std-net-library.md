@@ -421,3 +421,81 @@ $fn:"start_edge_ingress"() -> Result<void, string> {
     ret Ok(());
 }
 ```
+
+---
+
+# 8. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::net`)
+
+## 1. Error Taxonomy (`NetError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: NetError : u16 {
+    ConnectionRefused   = 0,   # ECONNREFUSED
+    ConnectionReset     = 1,   # ECONNRESET / EPIPE
+    ConnectionAborted   = 2,   # ECONNABORTED
+    TimedOut            = 3,   # ETIMEDOUT / SocketTimeoutError
+    AddrInUse           = 4,   # EADDRINUSE
+    AddrNotAvailable    = 5,   # EADDRNOTAVAIL
+    WouldBlock          = 6,   # EAGAIN / EWOULDBLOCK on non-blocking socket
+    HostUnreachable     = 7,   # EHOSTUNREACH / ENETUNREACH
+    DnsResolveFailed    = 8,   # gaierror / EAI_NONAME / EAI_AGAIN
+    PermissionDenied    = 9,   # EACCES / EPERM (privileged port <1024, raw socket, DPDK VFIO)
+    UnexpectedEof       = 10   # 0-byte read before expected framing end
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Resources | Thread-Safety | Complexity / Cost | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `TcpStream` / `Socket` | Owns OS file descriptor / handle; closes on `$drop` | Concurrent `read` + `write` from 2 threads is safe; concurrent same-direction requires `&mut` or lock | O(len) syscall or `io_uring` SQE | `SIGPIPE` disabled (`MSG_NOSIGNAL` / `SO_NOSIGPIPE`) |
+| `TcpListener` | Owns listening FD; closes on `$drop` | `accept` safe across workers (`SO_REUSEPORT` supported) | O(1) per accept | Default backlog 128 |
+| `UdpSocket` | Owns datagram FD | `Send + Sync`; `send_to`/`recv_from` atomic per datagram | O(len) | Max UDP payload 65507 B (IPv4) |
+| `TlsStream` | Owns `TcpStream` + TLS session state; `close_notify` on `$drop` | `&mut self` for `read`/`write` | O(len) | Backed by `$std::ssl` |
+| `Deferred<T>` | Single-assignment async callback chain | Reactor-thread affine (`$routine` safe) | O(callbacks) | Cancelling fires `CancelledError` errback |
+| `DpdkPort` | Owns NIC RX/TX descriptor rings & DMA mempool | One lcore / `$nano_routine` per `(port, queue_id)` (lock-free) | O(burst_size), zero syscalls | Requires hugepages + VFIO/UIO |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `EINTR` during `read`/`write`/`accept`/`connect` | Automatically retried internally by `$std::net`; never surfaced as transient failure |
+| Partial `write()` vs `sendall()` | `TcpStream::write` may write `< buf.len()` bytes and returns count written; `Socket::sendall` loops until all bytes written or error |
+| `read()` returning `0` | Clean EOF (peer closed write half); does **not** return `WouldBlock` |
+| `connect()` with `setblocking(false)` | Returns `Err(WouldBlock)` / `EINPROGRESS`; poll writability + `getsockopt(SOL_SOCKET, SO_ERROR)` |
+| `getaddrinfo` IPv4/IPv6 dual-stack | Returns IPv6 + IPv4 `AddrInfo` in RFC 6724 order; `create_connection` attempts Happy Eyeballs |
+| `SocketAddr` port `0` on `bind` | OS assigns an ephemeral port; readable via `getsockname()` |
+| `scapy_sniff` / `DpdkPort` without `CAP_NET_RAW` | Fails immediately with `Err(PermissionDenied)` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::net`) | C (`POSIX` / `liburing`) | C++ (`Boost.Asio`) | Python (`socket` / `Twisted`) | Rust (`std::net` / `tokio`) | Java (`java.net` / `nio`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| TCP client/server | `TcpStream`, `TcpListener` | `socket`/`connect`/`accept` | `ip::tcp::socket`/`acceptor` | `socket.socket` | `TcpStream`, `TcpListener` | `Socket`, `ServerSocket` |
+| UDP socket | `UdpSocket` | `SOCK_DGRAM`, `sendto`/`recvfrom` | `ip::udp::socket` | `socket(AF_INET, SOCK_DGRAM)` | `UdpSocket` | `DatagramSocket` |
+| DNS resolution | `getaddrinfo`, `getnameinfo` | `getaddrinfo(3)` | `ip::tcp::resolver` | `socket.getaddrinfo` | `ToSocketAddrs` / `dns-lookup` | `InetAddress.getAllByName` |
+| Async poller | `AsyncNetPoller`, `Reactor` | `epoll` / `io_uring` | `io_context` | `selectors` / `twisted.internet.reactor` | `mio` / `tokio::runtime` | `Selector` |
+| Packet crafting | `$std::net::scapy` | `libpcap` / `AF_PACKET` | `libtins` | `scapy` | `pnet` | `pcap4j` |
+
+## 5. Platform Notes & Test / Benchmark Guidance
+
+- **Linux**: `AsyncNetPoller` defaults to `io_uring` (kernel >= 5.10) with `epoll` fallback; `SO_REUSEPORT` distributes accepts across `$routine` workers.
+- **macOS / BSD**: uses `kqueue` and `SO_NOSIGPIPE`.
+- **Windows**: uses Winsock2 (`WSAStartup` managed automatically by runtime) and `IOCPReactor`.
+
+```vetra
+$test: "tcp_loopback_echo_smoke" {
+    $var: SocketAddr addr <- SocketAddr { ip_address: "127.0.0.1", port: 0u16 };
+    $var: TcpListener srv <- TcpListener::bind(addr)?;
+    assert_true(srv.local_port() > 0u16);
+}
+
+$bench: "udp_loopback_64b_datagram" {
+    $var: UdpSocket sock <- UdpSocket::bind(SocketAddr { ip_address: "127.0.0.1", port: 0u16 })?;
+    $var: $buf[u8, 64] pkt <- [0x42u8; 64];
+    $var: u64 sent <- sock.send_to(&pkt, sock.local_addr())?;
+    assert_eq(sent, 64u64);
+}
+```

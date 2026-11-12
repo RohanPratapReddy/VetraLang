@@ -264,3 +264,92 @@ $fn:"process_telemetry_payload"(string json_payload) -> void {
     }
 }
 ```
+
+---
+
+# 9. EXTENDED API REFERENCE: BOM CONSTANTS, EDGE CASES, ERRORS & PARITY (`$std::encoding`)
+
+## 1. BOM Constants & Incremental Streaming Codecs
+
+```vetra
+$const: $arr[u8:3] BOM_UTF8     <- [0xEF, 0xBB, 0xBF];
+$const: $arr[u8:2] BOM_UTF16_LE <- [0xFF, 0xFE];
+$const: $arr[u8:2] BOM_UTF16_BE <- [0xFE, 0xFF];
+$const: $arr[u8:4] BOM_UTF32_LE <- [0xFF, 0xFE, 0x00, 0x00];
+$const: $arr[u8:4] BOM_UTF32_BE <- [0x00, 0x00, 0xFE, 0xFF];
+
+$class: "IncrementalEncoder" {
+    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result<IncrementalEncoder, EncodingError>;
+    $fn:"encode"(string chunk, bool final <- false) -> Result<$buf[u8], EncodingError>;
+    $fn:"reset"() -> void;
+}
+
+$class: "IncrementalDecoder" {
+    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result<IncrementalDecoder, EncodingError>;
+    $fn:"decode"(&$buf[u8] chunk, bool final <- false) -> Result<string, EncodingError>;
+    $fn:"reset"() -> void;
+}
+```
+
+## 2. Edge Cases & RFC Compliance
+
+- **JSON (RFC 8259)**: `JsonParser` rejects trailing commas, comments, `NaN`/`Infinity`, and unescaped control bytes `< 0x20`. Maximum nesting depth defaults to `1024` (`ERR_ENC_003` on overflow) to prevent stack exhaustion. Surrogate pairs (`\uD800`..`\uDFFF`) are validated and combined into UTF-8; lone surrogates fail with `ERR_ENC_002`.
+- **Protobuf Varint**: `decode_varint_u64` reads at most 10 bytes; an 11th byte or premature EOF fails with `ERR_ENC_005` (`VARINT_OVERFLOW_OR_TRUNCATED`).
+- **Base64 / Base32 / Hex**: `Base64Codec.decode` accepts standard (`+/`) and URL-safe (`-_`) alphabets; invalid padding or non-alphabet bytes fail with `ERR_ENC_006`. `Z85Codec` requires input length divisible by 4 (encode) and 5 (decode).
+- **UTF-8 Validation**: `UnicodeTranscoder.validate_utf8` rejects overlong encodings, UTF-16 surrogates (`U+D800..U+DFFF`), and code points `> U+10FFFF` in a single SIMD pass.
+
+## 3. Error Codes (`ERR_ENC_001`–`ERR_ENC_010`)
+
+```vetra
+$struct: EncodingError {
+    $field: u32 code;
+    $field: string error_id;
+    $field: u64 byte_offset;
+    $field: string message;
+}
+```
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_ENC_001` | `JSON_SYNTAX_ERROR` | Malformed token, unclosed string/array/object, or trailing garbage |
+| `ERR_ENC_002` | `JSON_INVALID_ESCAPE_OR_SURROGATE` | Invalid `\uXXXX` escape or unpaired UTF-16 surrogate |
+| `ERR_ENC_003` | `JSON_DEPTH_EXCEEDED` | Nesting depth exceeded configured limit (default 1024) |
+| `ERR_ENC_004` | `INVALID_UTF8_SEQUENCE` | Truncated multi-byte sequence, overlong encoding, or code point `> U+10FFFF` |
+| `ERR_ENC_005` | `VARINT_OVERFLOW_OR_TRUNCATED` | Protobuf varint exceeds 10 bytes or hits EOF mid-varint |
+| `ERR_ENC_006` | `INVALID_BASE64_OR_HEX` | Non-alphabet character or invalid length/padding |
+| `ERR_ENC_007` | `MSGPACK_OR_CBOR_TYPE_MISMATCH` | Deserialized tag does not match target type `T` |
+| `ERR_ENC_008` | `UNKNOWN_CHARSET_ENCODING` | Unsupported encoding name passed to `UnicodeTranscoder` |
+| `ERR_ENC_009` | `INCOMPLETE_MULTIBYTE_EOF` | `IncrementalDecoder.decode(chunk, final: true)` ends mid-codepoint |
+| `ERR_ENC_010` | `OUTPUT_BUFFER_TOO_SMALL` | Caller-supplied destination buffer cannot hold encoded output |
+
+## 4. Thread-Safety, Ownership & Platform Notes
+
+- **Stateless codecs**: `JsonParser`, `ProtobufCodec`, `MsgPackCodec`, `Base64Codec`, `HexCodec`, `CborCodec`, and `UnicodeTranscoder` static methods are stateless, re-entrant, and `Send + Sync`.
+- **Stateful incremental codecs**: `IncrementalEncoder` / `IncrementalDecoder` are `Send` only (hold internal partial-sequence buffer).
+- **SIMD dispatch**: `JsonParser.parse_simd` and `Base64Codec` dynamically select AVX-512, AVX2, or AArch64 NEON via `__comp_isa__` / CPUID, falling back to 64-bit SWAR on scalar targets.
+
+## 5. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C | C++ | Python | Rust | Java | Vetra (`$std::encoding`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| SIMD JSON | `yyjson` | `simdjson` | `json` / `orjson` | `serde_json` | `Jackson` | `JsonParser` (2-stage SIMD) |
+| Protobuf / MsgPack / CBOR | `protobuf-c` | `protobuf` | `cbor2`, `msgpack` | `prost`, `rmp`, `ciborium` | `protobuf-java` | `ProtobufCodec`, `MsgPackCodec`, `CborCodec` |
+| Base64 / Base32 / Base85 | `libb64` | Boost.Beast | `base64` | `base64` | `java.util.Base64` | `Base64Codec` |
+| Hex / CRC32 | – | – | `binascii`, `quopri` | `hex`, `crc32fast` | `HexFormat` | `HexCodec` |
+| Unicode / Incremental | `iconv` | `<codecvt>` (depr.) | `codecs` | `encoding_rs` | `StandardCharsets` | `UnicodeTranscoder`, `Incremental*` |
+
+- **Test guidance**: run the JSONTestSuite (`y_` / `n_` / `i_` corpus), fuzz `ProtobufCodec.decode_varint_u64` on 1..12-byte random inputs, and verify `IncrementalDecoder` fed 1 byte at a time matches one-shot `decode_with_policy`.
+
+```vetra
+at $env:$path::$default <- "std.encoding" get { "Base64Codec", "ProtobufCodec", "UnicodeTranscoder" }
+
+$fn:"verify_varint_and_b64"() -> Result[bool, string] {
+    $var: $buf[u8] raw <- $buf[u8].new(16u);
+    $var: u32 written <- ProtobufCodec.encode_varint_u64(300u, &mut raw);
+    $var: u64 cursor <- 0u;
+    $var: u64 decoded <- ProtobufCodec.decode_varint_u64(&raw.slice(0u, written), &mut cursor)?;
+    $var: string b64 <- Base64Codec.encode(&raw.slice(0u, written), true);
+    $var: $buf[u8] unb64 <- Base64Codec.decode(b64)?;
+    ret Ok(decoded == 300u && unb64.len() == written);
+}
+```

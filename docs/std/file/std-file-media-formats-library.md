@@ -193,3 +193,63 @@ $fn: "entry_media_formats_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::media`)
+
+## 1. Error Taxonomy (`MediaError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: MediaError : u16 {
+    InvalidMagic        = 0,   # Unrecognized image/audio/container header signature
+    DecodeBombBlocked   = 1,   # width * height * bpp > max_Allocation_bytes or frames > max_animation_frames
+    CorruptStream       = 2,   # Truncated PNG IDAT, bad JPEG Huffman marker, or corrupt MP4 moov atom
+    UnsupportedCodec    = 3,   # Unsupported pixel format, bit depth, or audio/video codec
+    OutOfBoundsRegion   = 4    # Crop/blit rectangle outside image dimensions
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `ImageBuffer` | Owns pixel plane in `$vmem.$tier2_dram` or `$tier1_vram` | `&self` read; `&mut self` draw/filter | Decode O(W·H); resize Lanczos O(W·H·k²) | Enforces `MediaDecodeLimits` before allocating pixel buffer |
+| `WaveFileCodec` / `AudioStreamReader` | Owns PCM ring buffer & OS file handle | `&mut self` | O(samples) | Streaming PCM avoids loading multi-GB WAVs |
+| `MediaContainerReader` | Owns demuxer state + moov/cues index | `&mut self` | Seek O(log keyframes); demux O(packets) | Supports MP4/MKV/WebM/OGG |
+
+## 3. Security & Edge-Case Rules
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Image decompression bomb (e.g. 65535×65535 1-bit PNG) | `decode_guarded` checks `width * height * bpp <= max_Allocation_bytes` from header **before** allocating pixel buffer |
+| Animated GIF/WebP/APNG with 100k frames | Capped at `max_animation_frames` (default 1000) |
+| EXIF orientation tag & GPS privacy | `ExifPrivacyScrubber` strips GPS/serial/camera IFDs while optionally preserving ICC color profile |
+| Zero-width or zero-height image | Rejected with `InvalidMagic` / `CorruptStream` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::media`) | C (`libpng` / `libjpeg` / `FFmpeg`) | C++ (`OpenCV` / `stb_image`) | Python (`Pillow` / `wave` / `PyAV`) | Rust (`image` / `hound` / `symphonia`) | Java (`ImageIO` / `JavaCV`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Image I/O & draw | `ImageBuffer`, `ImageDraw` | `libpng`, `libjpeg-turbo` | `cv::Mat`, `stbi_load` | `PIL.Image`, `PIL.ImageDraw` | `image::DynamicImage` | `BufferedImage`, `ImageIO` |
+| WAV / PCM audio | `WaveFileCodec` | `libsndfile` | `dr_wav` | `wave` | `hound::WavReader` | `AudioSystem` |
+| Container demux | `MediaContainerReader` | `libavformat` | `FFmpeg` | `av.open` | `symphonia` | `FFmpegFrameGrabber` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "image_bomb_limit_rejected_before_alloc" {
+    $var: MediaDecodeLimits tiny <- MediaDecodeLimits {
+        max_width_px: 100u32, max_height_px: 100u32,
+        max_Allocation_bytes: 40000u, max_animation_frames: 10u32
+    };
+    assert_true(ImageFile::decode_guarded("testdata/huge_4k.png", tiny).is_err());
+}
+
+$bench: "simd_rgba_resize_1080p_to_720p" {
+    $var: ImageBuffer img <- ImageBuffer::new(1920u32, 1080u32, PixelFormat::Rgba8);
+    $var: ImageBuffer _ <- img.resize(1280u32, 720u32, ResamplingKind::Lanczos);
+}
+```

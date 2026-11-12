@@ -569,7 +569,7 @@ $dec: "hybrid_ste_bridge"(str bridge_policy <- "StraightThrough") for [Function,
 
 # 10. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-decorators-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-decorators-library.md) conforming to the 22-category `$export` taxonomy (available under `$default` via `at $env:$path::$default <- "std.decorators" get .`):
+Public APIs exported by [`std-decorators-library.md`](std-decorators-library.md) conforming to the 22-category `$export` taxonomy (available under `$default` via `at $env:$path::$default <- "std.decorators" get .`):
 
 ```vetra
 $export: {
@@ -677,5 +677,69 @@ While `$std::decorators` (`$dec`) performs **compile-time static aspect injectio
 | **Removal** | Permanent for the decorated symbol | Instant via `handle.remove()` or RAII `HookGuard` |
 | **Target Scope** | Annotated declarations (`$fn`, `$cls`, `$struct`, `$stmac`, `$pl`) | Any live instance, `Module`, `$param`, `$vmem` slab, loop, or engine pass |
 | **Interop** | `dec_to_hook($dec)` wraps a static decorator into a `RemovableHandle` callback | `hook_to_dec(hook_fn)` promotes a runtime hook into a zero-cost compile-time `$dec` |
+
+---
+
+# 13. EXTENDED API REFERENCE: COMBINATORS, EDGE CASES, ERRORS & PARITY (`$std::decorators`)
+
+## 1. Ready Combinator Signatures (`$std::decorators::compose`)
+
+```vetra
+$fn:"dec_retry"(u32 max_tries <- 3u, u32 backoff_ms <- 10u) -> DecoratorSpec;
+$fn:"dec_memoize"(u32 max_entries <- 1024u, bool thread_safe <- true) -> DecoratorSpec;
+$fn:"dec_timed"(string unit <- "us") -> DecoratorSpec;
+$fn:"dec_rate_limit"(u32 ops_per_sec <- 10_000u) -> DecoratorSpec;
+$fn:"dec_to_hook"(DecoratorSpec spec) -> $std::hooks::HookCallback;
+$fn:"hook_to_dec"($std::hooks::HookCallback cb) -> DecoratorSpec;
+```
+
+## 2. Stacking Order, `$proceed()` Semantics & Edge Cases
+
+- **Stacking order**: when multiple `$@` decorators are stacked above a declaration (`$@ A` above `$@ B` above `fn`), `BottomUpStack` wraps `B` around `fn` first and `A` around `B(fn)` (identical to Python `@A` / `@B` execution order: `A.$before` -> `B.$before` -> `fn` -> `B.$after` -> `A.$after`). Use `CompositionOrder::PipelineOrdered` in `dec_chain` for left-to-right `A |> B |> C`.
+- **`$around($proceed)` call multiplicity**: `$proceed()` may be called `0` times (short-circuit / cache hit in `Memoize`), `1` time (normal pass-through), or `N` times (`Retry`). Calling `$proceed()` without forwarding arguments reuses the original call's argument tuple with zero copy.
+- **`$finally` guarantee**: `$finally` executes on normal return, `$err` propagation, and `$panic` unwinding; it may NOT suppress a `$panic` or overwrite a non-error return value.
+- **`$mix_fields` collision policy**: if an injected field already exists on the target `$struct` or `$cls`, `StructMixinSpec.override_mode` (`"reject"` default, `"wrap"`, `"replace"`) governs resolution (`ERR_DEC_004` on `"reject"`).
+- **Generic targets**: decorating a generic `$fn[T]` or `$cls[T]` expands the `$dec` body *before* monomorphization so `$borrow_checker` and `$requires` constraints are verified per concrete `T`.
+- **Cycle detection**: a `$dec` body that directly or indirectly triggers itself at compile-time expansion fails with `ERR_DEC_005` (`E_DEC_CYCLE_DETECTED`).
+
+## 3. Error Codes (`ERR_DEC_001`–`ERR_DEC_007`)
+
+| Code | Alias | Trigger |
+| :--- | :--- | :--- |
+| `ERR_DEC_001` | `E_DEC_TARGET_MISMATCH` | `$@` applied to construct outside declared `for [...]` `DecoratorTargetScope` |
+| `ERR_DEC_002` | `E_DEC_BORROW_CONFLICT` | `$before`/`$after` hook aliases a `&mut` borrow held by `$proceed` |
+| `ERR_DEC_003` | `E_DEC_STMAC_INVALID` | State machine decorator references non-`$struct` state |
+| `ERR_DEC_004` | `E_DEC_MIXIN_COLLISION` | `$mix_fields` / `$mix_methods` collides with existing member under `"reject"` mode |
+| `ERR_DEC_005` | `E_DEC_CYCLE_DETECTED` | Recursive compile-time `$dec` expansion cycle |
+| `ERR_DEC_006` | `E_DEC_INVALID_HOOK_PHASE` | Hook clause (e.g. `$on_stage`) used in a `$dec` whose scope excludes that target |
+| `ERR_DEC_007` | `E_DEC_MEMO_UNHASHABLE` | `@Memoize` applied to a function whose parameters do not satisfy `Hashable + Equatable` |
+
+## 4. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: stateless `$dec` wrappers (`Timed`, `Retry`) add zero shared state and are `Send + Sync`. `Memoize(thread_safe: true)` backs its LRU table in `$vmem.$tier2_dram` guarded by a sharded `SharedMutex`; `RateLimit` uses a lock-free `Atomic[u64]` token bucket.
+- **Ownership**: `InvocationContext` is stack-allocated with call-scoped borrow lifetime; strings inside `$ctx` are `.rodata` slices (`&'static str`) with zero heap allocation.
+
+| Feature | C++ | Python | Rust | Java | Vetra (`$std::decorators`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Function wrapping | Templates / lambdas | `@decorator` (nested closures) | `#[proc_macro_attribute]` | `@Aspect` / dynamic proxy | Flat `$dec` (`$before`/`$after`/`$around`) |
+| Metadata preservation | n/a | `@functools.wraps` | Preserved by macro | Reflection `@Retention` | Automatic (`$preserve_meta: true`) |
+| Struct/Class mixins | CRTP / inheritance | Metaclasses / `__init_subclass__` | `#[derive(...)]` | Annotation processors | `$mix_fields`, `$mix_methods`, `dec_from_class` |
+| Call-site block wrap | RAII scope guard | `with contextmanager:` | Macro block | Try-with-resources | Usage-site `$@ Dec { ... }` |
+
+## 5. Test & Benchmark Guidance
+
+- **Zero-cost verification**: inspect emitted MIR/assembly in `release` profile for `$@ Timed` / `$@ Retry` to confirm closure elimination and inline expansion.
+- **Stacking order test**: stack `$@ LogA` over `$@ LogB` and assert exact `A_before -> B_before -> body -> B_after -> A_after` trace order.
+
+```vetra
+at $env:$path::$default <- "std.decorators" get { "dec_compose", "Timed", "Memoize" }
+
+$@ Memoize(max_entries <- 256u)
+$@ Timed(unit <- "ns")
+$fn:"fib_fast"(u64 n) -> u64 {
+    if (n <= 1u) { ret n; }
+    ret fib_fast(n - 1u) + fib_fast(n - 2u);
+}
+```
 
 

@@ -287,3 +287,71 @@ $fn:"analyze_social_and_flow_networks"() -> Result[f64, NetworkXUnfeasible] {
 }
 ```
 
+---
+
+# 9. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 9.1 Cross-Language Parity Map
+
+| Capability | C / C++ (Boost Graph / igraph / LEMON) | Python (NetworkX / NetworKit) | Rust (`petgraph` / `pathfinding`) | Java (JGraphT / Guava Graph) | Vetra `$std::graph::algo` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Traversals & SSSP | `boost::breadth_first_search`, `dijkstra_shortest_paths` | `nx.bfs_edges`, `dijkstra_path`, `astar_path`, `bellman_ford_path` | `petgraph::algo::dijkstra`, `astar`, `bellman_ford` | `DijkstraShortestPath`, `BellmanFordShortestPath` | `bfs_edges`, `dijkstra_path`, `a_star_path`, `zero_one_bfs`, `bellman_ford_path`, `ContractionHierarchies` |
+| MST & DAG | `kruskal_minimum_spanning_tree`, `topological_sort` | `minimum_spanning_tree`, `topological_sort`, `simple_cycles` | `min_spanning_tree`, `toposort` | `KruskalMinimumSpanningTree`, `TopologicalOrderIterator` | `kruskal_mst`, `prim_mst`, `boruvka_mst`, `edmonds_chu_liu_directed_mst`, `topological_sort_kahn`, `johnson_simple_cycles` |
+| Connectivity & Cuts | `strong_components`, `stoer_wagner_min_cut` | `strongly_connected_components`, `stoer_wagner`, `gomory_hu_tree` | `tarjan_scc`, `kosaraju_scc` | `TarjanStrongConnectivityInspector`, `StoerWagnerMinimumCut` | `tarjan_scc`, `articulation_points`, `spqr_tree_decomposition`, `stoer_wagner_global_min_cut`, `gomory_hu_cut_tree` |
+| Flows & Matchings | `edmonds_karp_max_flow`, `edmonds_maximum_cardinality_matching` | `maximum_flow`, `min_cost_flow`, `max_weight_matching` | `ford_fulkerson` | `DinicMFImpl`, `EdmondsMaximumCardinalityMatching` | `dinic_max_flow`, `push_relabel_hlpp`, `network_simplex_min_cost_flow`, `edmonds_blossom_general_matching`, `hungarian_assignment` |
+| Centrality & Community | `igraph_pagerank`, `igraph_community_leiden` | `pagerank`, `betweenness_centrality`, `louvain_communities` | custom | `PageRank`, `BetweennessCentrality` | `pagerank`, `personalized_pagerank`, `brandes_betweenness_centrality`, `louvain_communities`, `leiden_communities` |
+| Planarity & Isomorphism | `boyer_myrvold_planarity_test`, `vf2_subgraph_iso` | `check_planarity`, `is_isomorphic` (`VF2`) | custom | `BoyerMyrvoldPlanarityInspector`, `VF2GraphIsomorphismInspector` | `boyer_myrvold_planarity`, `vf2_are_isomorphic`, `bliss_canonical_labeling`, `christofides_tsp` |
+
+## 9.2 Contract Matrix
+
+| Algorithm Group | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `dijkstra_*` / `a_star_path` | `O((V + E) log V)` | Allocates `dist` & `parent` maps; graph borrowed `&` | Pure; concurrent queries safe | `NetworkXNoPath`, `NodeNotFound` |
+| `ContractionHierarchies::shortest_path_query` | `O(h²)` (`< 1 ms` on continental road graphs) | Owns shortcut CSR in `$vmem` | Concurrent queries safe (`&self`) | `None` if unreachable |
+| `bellman_ford_path` / `floyd_warshall` | `O(VE)` / `O(V³)` | `floyd_warshall` returns `DenseAdjMatrixGraph` (`O(V²)`) | Pure; concurrent reads safe | `NegativeCycleError` |
+| `dinic_max_flow` / `push_relabel_hlpp` | `O(E sqrt(V))` unit / `O(V² sqrt(E))` | Allocates residual level/excess arrays | Pure over `&DiGraph` | `NetworkXUnfeasible` (`s == t` or invalid capacity) |
+| `brandes_betweenness_centrality` | `O(VE)` unweighted / `O(VE + V² log V)` weighted | Parallel per-source BFS/Dijkstra stacks on `$tc` | Parallel across sources when `parallel: true` | — |
+| `boyer_myrvold_planarity` | `O(V)` | Returns embedding or Kuratowski `K_5`/`K_{3,3}` witness | Pure; thread-safe | `NonPlanarGraphError` |
+
+## 9.3 Edge Cases & Error Invariants (`E8101`–`E8116`)
+
+1. **Negative edge weights in Dijkstra**: `dijkstra_path` and `dijkstra_bidirectional` assume non-negative edge weights; negative weights violate the greedy invariant—use `bellman_ford_path` or `spfa_shortest_paths`, which detect and return `NegativeCycleError`.
+2. **Disconnected graphs & `diameter_and_radius`**: an undirected graph with `> 1` connected component has infinite diameter and returns `Err(NetworkXUnfeasible)`.
+3. **Self-loops & parallel edges**: `boyer_myrvold_planarity` ignores self-loops and parallel edges for planarity testing; `dinic_max_flow` sums parallel edge capacities unless `s == t` (which returns `NetworkXUnfeasible`).
+4. **Empty graph (`V == 0`)**: `connected_components`, `tarjan_scc`, and `bron_kerbosch_max_cliques` return empty lists `[]`; `stoer_wagner_global_min_cut` requires `V >= 2` and returns `NetworkXUnfeasible` otherwise.
+5. **Non-metric graphs in `christofides_tsp`**: `christofides_tsp` requires a complete metric graph satisfying the triangle inequality; non-metric inputs void the `1.5×` approximation guarantee.
+6. **Determinism**: `louvain_communities`, `karger_stein_min_cut`, and `erdos_renyi_gnp` accept an explicit `seed` (`u64`) for bit-reproducible communities and random graphs.
+
+## 9.4 Worked Example — Negative Cycle Detection, Planarity Witness & Contraction Hierarchies
+
+```vetra
+$import: { $std::graph::algo; }
+
+$fn: routing_and_planarity_checks(&DiGraph[u32, f64] g, &Graph[u32, f64] ug) -> Result[void, NetworkXUnfeasible] {
+    # 1. Negative-cycle-safe shortest paths
+    $match: bellman_ford_path(g, &0u32) {
+        Ok((dists, _parents)) => assert_true(dists.len() > 0u),
+        Err(_neg_cyc) => {
+            $var: $list[u32] cyc <- find_negative_cycle(g, &0u32).unwrap_or([]);
+            assert_true(cyc.len() >= 2u);
+        }
+    }
+
+    # 2. O(V) Boyer-Myrvold planarity test with Kuratowski witness
+    $match: boyer_myrvold_planarity(ug) {
+        Ok(res) => assert_true(res.is_planar),
+        Err(_non_planar) => { /* K_5 or K_3,3 witness available in PlanarityResult */ }
+    }
+    ret Ok(());
+}
+```
+
+## 9.5 Performance, Platform & Test Guidance
+
+- **CSR Frontier Pinning**: for graphs with `V > 10^5`, freeze mutable `Graph`/`DiGraph` into `StaticCsrGraph` (`freeze_to_csr()`); `pagerank`, `leiden_communities`, `ContractionHierarchies`, and `brandes_betweenness_centrality` pin active frontiers in `$vmem.$tier0_cache` for SIMD/cache-line locality.
+- **Testing & Benchmarks**:
+  - **Max-flow / min-cut duality**: verify `dinic_max_flow` `max_flow_value` equals the sum of capacities crossing `min_cut_partition` and matches `push_relabel_hlpp` and `edmonds_karp`.
+  - **Matching & TSP**: verify `edmonds_blossom_general_matching` on Petersen's graph (`5` edges, perfect matching) and `held_karp_exact_tsp` vs `christofides_tsp` (`<= 1.5 × opt`) on random Euclidean instances.
+  - **Benchmarks**: measure `leiden_communities` modularity/sec, `ContractionHierarchies` preprocess + query latency (`us`), and `brandes_betweenness_centrality` multi-core scaling.
+- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-trees-containers-library.md`](std-trees-containers-library.md), [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md).
+

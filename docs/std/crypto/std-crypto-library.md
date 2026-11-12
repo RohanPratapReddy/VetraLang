@@ -326,3 +326,94 @@ $class: "Tpm2EnclaveQuote" {
     $fn:"attest_pcr_bank"(u32 pcr_mask, &$buf[u8, 32] qualifying_nonce) -> Result<$buf[u8], string>;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR CATALOG, MEMORY LOCKING, THREAD-SAFETY, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto`)
+
+## 1. Error Catalog & Exception Mapping (`E7001`–`E7011`)
+
+| Code | Struct / Variant | Trigger Condition | Equivalent in Python / Rust / Java |
+| :--- | :--- | :--- | :--- |
+| **`E7001`** | `UnsupportedAlgorithm` | Requested cipher, hash, curve, KDF, or padding is unavailable in current build profile (e.g. `fips_only` rejects RC4/MD5/SHA-1 signing) | PyCA `UnsupportedAlgorithm`; Java `NoSuchAlgorithmException` |
+| **`E7002`** | `InvalidTag` | AEAD authentication tag mismatch; plaintext buffer is zeroed before return | PyCA `InvalidTag`; Rust `aead::Error`; Java `AEADBadTagException` |
+| **`E7003`** | `InvalidSignature` | Asymmetric signature verification failed (`RSA`, `ECDSA`, `EdDSA`, `ML-DSA`, `SLH-DSA`) | PyCA `InvalidSignature`; Java `SignatureException` |
+| **`E7004`** | `InvalidToken` | Fernet token malformed, bad HMAC, or TTL expired | PyCA `InvalidToken` |
+| **`E7005`** | `InvalidKey` | Malformed key bytes, wrong length, or failed curve point validation | PyCA `ValueError` / `InvalidKey`; Java `InvalidKeyException` |
+| **`E7006`** | `InvalidUnwrap` | RFC 3394/5649 AES key unwrap integrity check failed | PyCA `InvalidUnwrap` |
+| **`E7007`** | `AlreadyFinalized` | `update()` or `finalize()` called on an already-finalized streaming context | PyCA `AlreadyFinalized`; Rust compile-time move |
+| **`E7008`** | `AlreadyUpdated` | `authenticate_additional_data()` called after `update()` on AEAD stream | PyCA `AlreadyUpdated` |
+| **`E7009`** | `NotYetFinalized` | `tag` read before `finalize()` on AEAD encryptor | PyCA `NotYetFinalized` |
+| **`E7010`** | `X509VerificationError` | Certificate chain, signature, hostname, or policy verification failed | PyCA `VerificationError`; Java `CertPathValidatorException` |
+| **`E7011`** | `InternalError` | OS CSPRNG failure, `mlock` failure under strict policy, PKCS#11 driver fault, or FIPS KAT failure | PyCA `InternalError`; OpenSSL `ERR_get_error()` |
+
+## 2. Ownership, Thread-Safety, Memory Locking & Complexity
+
+| Type / Primitive | Ownership & Memory Tier | Thread-Safety | Complexity / Cost | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `HardwareCryptoCaps` | Stack value (`Copy`); probed once via `cpuid` / `getauxval` | `Send + Sync`; immutable snapshot | O(1) cached after first call | Also exposes `riscv_zk`, `sm3_sm4_ni` via `has_feature(str name)` |
+| `Zeroizing<T>` | Owns `T` in `mlock`-ed `$tier1_secure_sram` or `$tier2_dram` (`MADV_DONTDUMP`); `$secure_zero` on `$drop` | `Send` if `T: Send`; `Sync` if `T: Sync`; `borrow_mut` requires `&mut` | `new`/`drop` O(sizeof(T)) | No `Copy`, no `Display`; `$repr` emits `Zeroizing(<redacted>)` |
+| `SecretKey<BYTES>` | Fixed-size `Zeroizing<$buf[u8, BYTES]>` | `Send + Sync` (read-only borrow) | O(BYTES) on drop | Compile-time length checked |
+| `Aes256GcmContext` / `ChaCha20Poly1305Context` | Owns expanded key schedule in locked memory; zeroed on `$drop` | `&self` for `encrypt`/`decrypt` with distinct nonces; **not** safe to reuse `(key, nonce)` | O(n) payload + O(1) key expansion | Prefer `AESGCM`/`ChaCha20Poly1305` in `::cipher` for new code |
+| `Sha256Hasher` | Owns 104-byte compression state on stack | `&mut self` for `update` | O(n) | `finalize()` consumes or resets state |
+| `HsmPkcs11Session` | Owns native PKCS#11 session handle; logs out & closes on `$drop` | Synchronized per session handle (`&mut self` or internal mutex) | IPC / USB / PCIe latency | Private key material never enters host DRAM |
+| `Tpm2EnclaveQuote` | Stateless wrapper over `/dev/tpmrm0` or TBS handle | Thread-safe per command | ~5–50 ms hardware TPM round-trip | Attests PCR bank with 32-byte nonce |
+
+## 3. Additional Core Vault APIs
+
+```vetra
+$fn:"fips_mode_enabled"() -> bool;
+$fn:"fips_run_kat"() -> Result<Fips140SelfTestStatus, InternalError>;
+$fn:"ct_select_u64"[$const_time](u64 mask_all_ones_or_zero, u64 if_one, u64 if_zero) -> u64;
+$fn:"secure_zero_slice"(&mut $buf[u8] target) -> void; # Non-elidable memory barrier + volatile wipe
+```
+
+## 4. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `constant_time_compare(a, b)` with `a.len() != b.len()` | Returns `false` immediately; length mismatch is public metadata, **contents** of same-length slices are compared in constant time |
+| `constant_time_compare(&[], &[])` | Returns `true` |
+| `Zeroizing::new(val)` when `RLIMIT_MEMLOCK` is exhausted | Under `fips_only` profile returns `Err(InternalError)`; under `default` profile emits `$warn` and falls back to unlocked DRAM with `MADV_DONTDUMP` + `$secure_zero` on `$drop` (`mlocked_in_ram == false`) |
+| Calling `zeroize_now()` multiple times | Idempotent; subsequent `$drop` performs a second safe wipe |
+| `fips_only` feature active | Attempting to instantiate `MD5`, `SHA1` (signing), `ARC4`, `Blowfish`, `CAST5`, `ECB`, or unauthenticated `CBC` returns `Err(UnsupportedAlgorithm { reason: UNSUPPORTED_CIPHER / UNSUPPORTED_HASH })` |
+| `Aes256GcmContext::decrypt` with invalid tag | Zeroes `plaintext` output buffer before returning `Err` |
+| `HsmPkcs11Session` token removed mid-session | Returns `Err` (`CKR_DEVICE_REMOVED`) and transitions session to closed; does not panic |
+
+## 5. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::crypto`) | C (`OpenSSL 3` / `libsodium`) | C++ (`Botan` / `Crypto++`) | Python (`cryptography` / `secrets`) | Rust (`ring` / `zeroize` / `subtle`) | Java (`JCA` / `javax.crypto`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Locked zero-on-drop | `Zeroizing<T>` | `OPENSSL_cleanse` / `sodium_malloc` | `Botan::secure_vector<u8>` | `bytearray` (no mlock) | `zeroize::Zeroizing<T>` | `Arrays.fill` / `Destroyable` |
+| Constant-time eq | `constant_time_compare` / `ConstantTime::bytes_eq` | `CRYPTO_memcmp` / `sodium_memcmp` | `Botan::constant_time_compare` | `hmac.compare_digest` / `constant_time.bytes_eq` | `subtle::ConstantTimeEq` | `MessageDigest.isEqual` |
+| OS CSPRNG | `secure_random_bytes` | `RAND_bytes` / `randombytes_buf` | `System_RNG` | `os.urandom` / `secrets.token_bytes` | `getrandom::getrandom` | `SecureRandom.getInstanceStrong()` |
+| CPU feature probe | `HardwareCryptoCaps::detect()` | `OPENSSL_ia32cap` | `CPUID::check` | N/A | `is_x86_feature_detected!` | `HotSpotIntrinsicCandidate` |
+| FIPS self-test | `fips_run_kat()` | `EVP_default_properties_is_fips_enabled` | `self_tests()` | OpenSSL FIPS provider | FIPS validated module | `Provider` FIPS mode |
+
+## 6. Platform Notes & Test / Benchmark Guidance
+
+- **Linux**: `secure_random_bytes` uses `getrandom(2)` (no FD exhaustion); `Zeroizing<T>` uses `mlock(2)` + `madvise(MADV_DONTDUMP)` to exclude secrets from core dumps.
+- **Windows**: uses `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)` and `VirtualLock`; `RtlSecureZeroMemory` semantics for `$secure_zero`.
+- **macOS / BSD**: uses `SecRandomCopyBytes` / `arc4random_buf` and `mlock(2)`.
+- **Testing & Benchmarking**:
+  - Run FIPS 140-3 KATs and constant-time Dudect-style timing checks inside `$test` blocks; never use `==` on secret tags or keys.
+
+```vetra
+$test: "constant_time_compare_and_zeroizing" {
+    $var: Zeroizing<$buf[u8, 32]> key <- Zeroizing::new([0xA5u8; 32]);
+    $var: $buf[u8, 32] other <- [0xA5u8; 32];
+    assert_true(constant_time_compare(key.borrow(), &other));
+    key.zeroize_now();
+    assert_false(constant_time_compare(key.borrow(), &other));
+}
+
+$bench: "aes256_gcm_1mib_throughput" {
+    $var: $buf[u8, 32] k <- [0x11u8; 32];
+    $var: $buf[u8, 12] n <- [0x22u8; 12];
+    $var: Aes256GcmContext ctx <- Aes256GcmContext::init(&k, &n);
+    $var: $buf[u8] pt <- [0u8; 1048576];
+    $var: $buf[u8] ct <- [0u8; 1048576];
+    $var: $buf[u8, 16] tag <- [0u8; 16];
+    ctx.encrypt(&pt, b"", &mut ct, &mut tag)?;
+}
+```

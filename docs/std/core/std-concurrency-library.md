@@ -1,6 +1,6 @@
 # CONCURRENCY, THREADS, MUTEXES, FUTURES & COORDINATION LIBRARY ($std::concurrency)
 
-- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-sync-library.md) and `$std::routines`.
+- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](std-sync-library.md) and `$std::routines`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -386,5 +386,75 @@ $fn:"spawn_cooperative_workers"() -> void {
     });
     ready_latch.wait();
     worker.request_stop();
+}
+```
+
+---
+
+# 9. EXTENDED API REFERENCE: MEMORY ORDER, ERRORS, SAFETY & PARITY (`$std::concurrency`)
+
+## 1. `MemoryOrder` & Atomic Guarantees
+
+```vetra
+$enum: MemoryOrder : uint8 {
+    Relaxed = 0,   # Atomicity only; no cross-thread happens-before ordering
+    Consume = 1,   # Data-dependency ordering (promoted to Acquire on most targets)
+    Acquire = 2,   # Prevents subsequent reads/writes from reordering before this load
+    Release = 3,   # Prevents prior reads/writes from reordering after this store
+    AcqRel  = 4,   # Combined Acquire + Release for read-modify-write ops
+    SeqCst  = 5    # Total sequential consistency across all threads
+}
+```
+
+- **Lock-free guarantee**: `Atomic[T].is_lock_free()` is `$comptime`-evaluable; 1/2/4/8-byte aligned primitives are lock-free on all 64-bit targets, and 16-byte `Atomic[u128]` uses `cmpxchg16b` (x86_64) / `ldxp+stxp` (AArch64) or falls back to a sharded spinlock table when unsupported.
+
+## 2. Edge Cases & Deadlock-Avoidance Contracts
+
+- **`Thread` vs `JThread` drop behavior**: dropping a `Thread` while `joinable() == true` triggers `$panic("Thread dropped without join or detach")`. `JThread.$drop` automatically calls `request_stop()` and `join()`.
+- **Spurious wakeups**: `ConditionVariable.wait` and `Atomic.wait` may wake spuriously; callers MUST re-check the predicate in a `while` loop or use `wait_pred`.
+- **`ScopedLock` deadlock freedom**: `ScopedLock.acquire_all(...)` uses a try-and-backoff + canonical address ordering algorithm (C++ `std::lock`) so acquiring `[m1, m2]` and `[m2, m1]` concurrently can never deadlock.
+- **`Promise` / `Future` single-shot vs shared**: calling `Future.get()` transfers ownership and invalidates `valid()`; use `future.share()` to obtain a `SharedFuture[T]` for multiple readers. Dropping an unfulfilled `Promise` sets `ERR_CONC_003` (`BROKEN_PROMISE`) on the `Future`.
+- **`SyncBarrier` phase drop**: `arrive_and_drop()` decrements both the current phase counter and the expected count for all future phases; calling `wait()` after `arrive_and_drop()` is invalid (`ERR_CONC_008`).
+
+## 3. Error Codes (`ERR_CONC_001`–`ERR_CONC_010`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_CONC_001` | `NOT_JOINABLE` | `Thread.join()` or `detach()` on already joined/detached/moved `Thread` |
+| `ERR_CONC_002` | `RESOURCE_DEADLOCK_WOULD_OCCUR` | `Thread.join()` called on self (`this_thread_get_id() == self.id`) |
+| `ERR_CONC_003` | `BROKEN_PROMISE` | `Promise` dropped before `set_value` or `set_exception` |
+| `ERR_CONC_004` | `FUTURE_ALREADY_RETRIEVED` | `Promise.get_future()` called more than once |
+| `ERR_CONC_005` | `NO_STATE` | `Future.get()` / `wait()` called on invalid (`valid() == false`) `Future` |
+| `ERR_CONC_006` | `SEMAPHORE_COUNT_INVALID` | `CountingSemaphore` initialized `< 0` or `release()` exceeds `LeastMaxValue` |
+| `ERR_CONC_007` | `LATCH_COUNT_NEGATIVE` | `SyncLatch.new(n)` or `count_down(n)` with `n < 0` or underflow |
+| `ERR_CONC_008` | `BARRIER_ARRIVE_OVERFLOW` | More arrivals than `expected_cnt` or `wait()` after `arrive_and_drop()` |
+| `ERR_CONC_009` | `THREAD_SPAWN_FAILED` | OS thread creation failed (`EAGAIN` / `ENOMEM`) |
+| `ERR_CONC_010` | `OPERATION_TIMED_OUT` | `try_lock_for`, `wait_for`, or `try_acquire_for` deadline elapsed |
+
+## 4. Thread-Safety, Platform Notes & Parity
+
+- **Platform primitives**: Linux uses `futex(FUTEX_WAIT_BITSET / FUTEX_WAKE)` + `clone3`/`pthread`; Windows uses `WaitOnAddress` + `SRWLOCK`; macOS uses `os_unfair_lock` / `__ulock_wait`. When executing inside an M:N `$routine`, blocking calls yield cooperatively to the `$tc` scheduler instead of blocking the OS carrier thread.
+- **Memory ownership**: `Thread.spawn` moves captured arguments into the new thread's stack frame; all captures must satisfy `Send`.
+
+| Feature | C11 | C++20 | Python | Rust | Java | Vetra (`$std::concurrency`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Auto-joining thread | – | `std::jthread` | `Thread` | `std::thread::scope` | `Thread` / `ExecutorService` | `JThread` + `StopToken` |
+| Mutex / RWLock | `mtx_t` | `std::mutex`, `shared_mutex` | `threading.Lock`, `RLock` | `std::sync::Mutex`, `RwLock` | `ReentrantLock`, `ReadWriteLock` | `Mutex`, `SharedMutex`, `ScopedLock` |
+| Atomics + wait | `<stdatomic.h>` | `std::atomic::wait` | – | `std::sync::atomic` | `java.util.concurrent.atomic` | `Atomic[T]` + `wait`/`notify_*` |
+| Future / Promise | – | `std::future`, `promise` | `concurrent.futures.Future` | `Future` (`async`) | `CompletableFuture` | `Future[T]`, `Promise[T]` |
+| Latch / Barrier / Sem | – | `<latch>`, `<barrier>`, `<semaphore>` | `threading.Barrier`, `Semaphore` | `tokio::sync::Semaphore` | `CountDownLatch`, `CyclicBarrier` | `SyncLatch`, `SyncBarrier`, `CountingSemaphore` |
+
+## 5. Test & Benchmark Guidance
+
+- **TSan / Loom-style model checking**: run `Mutex`, `SharedMutex`, `RingBuffer`, and `SyncBarrier` tests under Vetra's deterministic scheduler permutation harness (`vetra test --sched-fuzz`) to catch missing `Acquire`/`Release` fences.
+- **Contention benchmark**: measure uncontended `Mutex.lock`/`unlock` (< 15 ns) and 8-thread `SharedMutex` read-heavy (99% read / 1% write) scaling.
+
+```vetra
+at $env:$path::$default <- "std.concurrency" get { "Mutex", "ScopedLock", "Promise", "Future", "Thread" }
+
+$fn:"transfer_with_scoped_lock"(&mut Mutex from_mtx, &mut Mutex to_mtx, &mut i64 a, &mut i64 b, i64 amt) -> void {
+    $var: ScopedLock guard <- ScopedLock.acquire_all(from_mtx, to_mtx);
+    a <- a - amt;
+    b <- b + amt;
 }
 ```

@@ -1497,3 +1497,30 @@ $var: p_M2 <- p1(M2)                       # Evaluates P(M2) -> $mat<f64, 2, 2>
 $var: char_M2 <- $charpoly(M2)             # Characteristic polynomial
 $var: ch_zero <- char_M2(M2)               # Yields zero matrix: [[0.0, 0.0], [0.0, 0.0]]
 ```
+
+
+---
+
+# 13. SUPPLEMENTAL REFERENCE: CROSS-LANGUAGE OPERATION SEMANTICS, SAFETY & TESTING
+
+## 1. Cross-Language Arithmetic, Overflow & Barrier Comparison
+
+| Operation / Concept | Vetra | C (C23) | C++ (C++23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Signed integer overflow | Traps in `$dev`; wraps in `$release` (`checked_*`/`saturating_*` explicit) | Undefined Behavior (UB) | Undefined Behavior (UB) | Arbitrary-precision (no overflow) | Panics in debug; wraps in release | Two's-complement wrap (`Math.*Exact` throws) |
+| Floor division (`//`) | Floors toward $-\infty$ | `/` truncates toward $0$ | `/` truncates toward $0$ | `//` floors toward $-\infty$ | `/` truncates (`div_euclid` explicit) | `/` truncates (`Math.floorDiv`) |
+| Cache / NT store ops | `prefetch`, `clflush`, `clwb`, `stream_store`, `cohere` | `_mm_prefetch`, `_mm_clflush` | intrinsics | N/A | `core::arch` intrinsics | `VarHandle` fences |
+| GPU barrier / fence | Warp / block / cluster / device barriers | CUDA `__syncthreads()` | SYCL / CUDA | CuPy / Triton | `cuda_std` | TornadoVM |
+
+## 2. Safety, Edge Cases & Performance Notes
+1. **Overflow & `INT_MIN // -1`**: Under `$overflow_checks: true` (`$dev`), integer overflow and `INT_MIN // -1` (or `INT_MIN % -1`) trap with `$panic`; use `checked_*`, `saturating_*`, or `wrapping_*` methods for explicit behavior across all profiles.
+2. **Cache-Line Operations**: `clflush` invalidates and writes back (evicts); `clwb` writes back while retaining the line in cache (preferred for persistent CXL/PMEM); `clinv` discards dirty data and requires privileged/unsafe context.
+3. **Heterogeneous `cohere`**: Host-to-device and device-to-device `cohere` operations are asynchronous on accelerator streams unless followed by an explicit stream barrier.
+4. **DMA Alignment**: `dma_copy` requires 64-byte or 4 KiB page alignment on `$tier1_vram` / `$tier2_dram` buffers for zero-copy PCIe/NVLink/CXL transfers.
+
+## 3. Testing & Cross-Links
+- **Testing**: Test `checked_*`/`saturating_*`/`wrapping_*` under both `$dev` and `$release`, `//` vs `/` on negative operands (`-7 // 2 == -4`), and `cohere` round-trips between CPU and GPU/MPU.
+- **Cross-Links**:
+  - Precedence & operator matrix: [`constants,notations-and-operators.md`](constants,notations-and-operators.md)
+  - Control flow & branching: [`conditional,control-and-loops.md`](conditional,control-and-loops.md)
+  - Memory ops & casting stdlib: [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md)

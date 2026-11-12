@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete STL-aligned Standard Containers Library (`$std::stl`, aliased as `$std::containers::stl`) providing idiomatic native equivalents of C++ Standard Library sequence containers (`<vector>`, `<list>`, `<forward_list>`, `<deque>`, `<array>`), ordered associative containers (`<map>`, `<set>`, `multimap`, `multiset`), unordered associative containers (`<unordered_map>`, `<unordered_set>`), container adaptors (`<stack>`, `<queue>`, `priority_queue`), and specialized bit/view containers (`<bitset>`, `<span>`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: Bridges cleanly with hardware-native containers in [`std-collections-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-collections-library.md) and [`containers-and-constants.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/conventions/containers-and-constants.md), adding full iterator/allocator/comparator generics, `$borrow_checker` safety, and `$@` decorator compatibility. For specialized **graphs, CSR stores, dynamic/persistent/spatial/cryptographic trees, and graph/tree file formats**, see [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md) and [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+- **NOTE**: Bridges cleanly with hardware-native containers in [`std-collections-library.md`](std-collections-library.md) and [`containers-and-constants.md`](../../conventions/containers-and-constants.md), adding full iterator/allocator/comparator generics, `$borrow_checker` safety, and `$@` decorator compatibility. For specialized **graphs, CSR stores, dynamic/persistent/spatial/cryptographic trees, and graph/tree file formats**, see [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md) and [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
 
 ---
 
@@ -423,4 +423,48 @@ $fn:"stl_containers_demo"() -> void {
     routes.insert("/health", 200);
 }
 ```
+
+---
+
+# 9. EXTENDED API REFERENCE: INVALIDATION MATRIX, ERRORS, SAFETY & PARITY (`$std::stl`)
+
+## 1. Iterator & Reference Invalidation Matrix
+
+| Container | On Insert / Push (no rehash/realloc) | On Realloc / Rehash | On Erase | Pointer Stability? |
+| :--- | :--- | :--- | :--- | :---: |
+| `Vector[T]` | Iterators `>= pos` invalidated | All iterators & refs invalidated | Iterators `>= pos` invalidated | No |
+| `StaticArray[T, N]` | Never reallocates | n/a | n/a | Yes |
+| `DoublyList[T]` / `ForwardList[T]` | None invalidated | n/a | Only erased element | Yes |
+| `ChunkedDeque[T]` | End push: iterators invalidated, **refs valid** | n/a | Middle erase invalidates all | Yes (ends) |
+| `OrderedMap` / `OrderedSet` | None invalidated | n/a | Only erased element | Yes |
+| `UnorderedMap` / `UnorderedSet` | None invalidated | All iterators invalidated (**refs invalidated on flat SwissTable**) | Only erased element | No (flat) |
+
+## 2. Edge Cases & Error Codes (`ERR_STL_001`–`ERR_STL_006`)
+
+- **`BitSet[N].to_u64()`**: returns `Err(ERR_STL_003)` if `N > 64` and any bit at index `>= 64` is `1`.
+- **`Span[T, Extent]`**: `at(idx)` and `subspan(offset, count)` validate `offset <= size()` and `offset + count <= size()` (`ERR_STL_001` on OOB); `$borrow_checker` statically forbids mutating the owning `Vector` while a `Span` borrow is live.
+- **`DoublyList.splice`**: `O(1)` pointer relink when `self` and `other` share an equal allocator (`is_equal == true`); falls back to element-wise move or `ERR_STL_005` if allocators differ.
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_STL_001` | `OUT_OF_RANGE` | `at(idx)` or `Span.subspan` exceeds container `size()` |
+| `ERR_STL_002` | `LENGTH_ERROR` | `reserve()` / `resize()` exceeds `max_size()` |
+| `ERR_STL_003` | `BITSET_OVERFLOW` | `BitSet[N].to_u64()` called with high bits set (`>= 64`) |
+| `ERR_STL_004` | `INVALID_ITERATOR_RANGE` | `erase_range(first, last)` with `first > last` or foreign iterator |
+| `ERR_STL_005` | `ALLOCATOR_MISMATCH` | `DoublyList.splice` / `merge` with unequal stateful allocators |
+| `ERR_STL_006` | `EMPTY_ADAPTOR_POP` | Checked access on empty `StackAdaptor` / `FifoQueue` / `PriorityQueue` |
+
+## 3. Thread-Safety, Parity & Test Guidance
+
+- **Thread-safety**: all `$std::stl` containers are `Send` (when `T`/`K`/`V`/`Alloc` are `Send`) and `Sync` for shared `&self` reads; concurrent mutation requires external synchronization.
+
+| Feature | C++ STL | Python | Rust | Java | Vetra (`$std::stl`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Dynamic array | `std::vector` | `list` | `Vec<T>` | `ArrayList` | `Vector[T, A]` |
+| Node list / Deque | `std::list`, `std::deque` | `collections.deque` | `LinkedList`, `VecDeque` | `LinkedList`, `ArrayDeque` | `DoublyList`, `ChunkedDeque` |
+| Ordered tree map | `std::map`, `std::set` | `sortedcontainers` | `BTreeMap`, `BTreeSet` | `TreeMap`, `TreeSet` | `OrderedMap`, `OrderedSet` |
+| Hash map | `std::unordered_map` | `dict`, `set` | `HashMap`, `HashSet` | `HashMap`, `HashSet` | `UnorderedMap`, `UnorderedSet` |
+| Bitset & Span | `std::bitset`, `std::span` | `int` bitmask | `bitvec`, `&[T]` | `BitSet`, `MemorySegment` | `BitSet[N]`, `Span[T]` |
+
+- **Test guidance**: verify `OrderedMap` lower/upper_bound/equal_range on duplicate-adjacent keys and `OrderedMultiMap`; test `BitSet[256]` `count()` (`POPCNT`) and `to_u64()` overflow boundary at bit 64.
 

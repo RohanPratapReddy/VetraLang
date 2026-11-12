@@ -283,3 +283,68 @@ $export: {
     $CvSearchPipelineFSM, $state_cv_splitting, $state_cv_dispatching, $state_cv_scoring, $state_cv_refitting, $state_cv_ready
 };
 ```
+
+---
+
+# 4. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 4.1 Cross-Language Parity Map
+
+| Capability | C / C++ (mlpack / Shark) | Python (scikit-learn) | Rust (`linfa` / `smartcore`) | Java (Weka / Tribuo) | Vetra `$std::ml::pipeline` / `model_selection` / `metrics` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Composite pipelines | custom | `Pipeline`, `ColumnTransformer`, `FeatureUnion` | `linfa::Pipeline` | `Pipeline` (Spark/Tribuo) | `Pipeline`, `ColumnTransformer`, `FeatureUnion`, `FrozenEstimator` |
+| CV splitters & search | `KFold` | `KFold`, `StratifiedKFold`, `GridSearchCV`, `HalvingGridSearchCV` | `KFold` | `CrossValidation` | All 15 `BaseCrossValidator` splitters, `GridSearchCV`, `Halving*SearchCV` |
+| Classification & regression metrics | `Accuracy`, `MSE` | `sklearn.metrics.*` | `ConfusionMatrix` | `Evaluation` | `MlMetrics` (classification, ranking, regression, deviance) |
+| Calibration & inspection | Platt scaling | `CalibratedClassifierCV`, `permutation_importance` | custom | `Calibrator` | `CalibratedClassifierCV`, `InspectionOps` |
+| Synthetic & benchmark datasets | `data::Load` | `sklearn.datasets.*` | `linfa-datasets` | `DatasetFactory` | `SklearnDatasets` (`load_*`, `fetch_*`, `make_*`) |
+
+## 4.2 Contract Matrix
+
+| Component | Complexity | Ownership & State | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `Pipeline::fit` / `predict` | Sum of step complexities | Owns `step_dag_` (`$graph[PipelineStepNode]`) | `fit` mutates `&mut self`; `predict`/`transform` concurrent-safe | `MlError` (`E6005` if unfitted) |
+| `ColumnTransformer::transform` | `O(sum(transformer_cost))` | Routes column slices via `route_dag_` | Concurrent-safe after `fit` | `MlError` (missing column) |
+| `GridSearchCV::fit` | `O(\|grid\| · n_splits · fit_cost)` | Clones unfitted estimator per `(candidate, fold)` via `$pl` | Parallel across folds/candidates on `$tc`; `$mut self` at root | `MlError` |
+| `HalvingGridSearchCV::fit` | `O(log_factor(N) · fit_cost)` | Tracks brackets in `$tree[CandidateBracketNode]` | Parallel within each resource rung | `MlError` |
+| `MlMetrics::roc_auc_score` | `O(n log n)` | Pure; allocates sorted score buffer | Thread-safe | `MlError` (single-class `y_true`) |
+| `InspectionOps::permutation_importance` | `O(n_repeats · d · predict_cost)` | Pure over `&estimator` | Parallel across features/repeats | `MlError` |
+
+## 4.3 Edge Cases & Leakage Invariants
+
+1. **Leak-free preprocessing in CV**: always wrap `StandardScaler` / `SimpleImputer` / `TargetEncoder` inside `Pipeline` before passing to `cross_val_score` or `GridSearchCV`; fitting a scaler on full `X` before splitting leaks test statistics.
+2. **`TimeSeriesSplit` ordering**: never set `shuffle: true` with temporal data; `gap > 0` skips `gap` samples between train end and test start to prevent autocorrelation leakage.
+3. **`StratifiedKFold` minimum class count**: `n_splits` cannot exceed the smallest class count in `y`; otherwise construction/split fails with `MlError`.
+4. **`roc_auc_score` on single-class fold**: if a CV fold contains only one class in `y_true`, `roc_auc_score` is undefined and raises `MlError`; use `StratifiedKFold` for imbalanced binary targets.
+5. **`FrozenEstimator` & `FreezePipelineForPpl`**: wrapping a fitted `Pipeline` in `FreezePipelineForPpl::freeze` coerces it to `$static` with `"ml::"` lane prefix so `$ppl` hybrid DL+ML models never accidentally mutate or differentiate through classical steps.
+
+## 4.4 Worked Example — Leak-Free `Pipeline` + `StratifiedKFold` + `GridSearchCV` + `MlMetrics`
+
+```vetra
+$import: { $std::ml; }
+
+$fn: tune_and_evaluate() -> Result[float64, MlError] {
+    $var: (Mat[float64] X, $arr[i64] y) <- SklearnDatasets::make_classification(500u, 20u, 8u, 2u, Some(42u));
+    $var: (Mat[float64] X_tr, Mat[float64] X_te, $arr[i64] y_tr, $arr[i64] y_te) <-
+        ModelSelectionOps::train_test_split(&X, &y, 0.25, true, Some(&y), Some(42u));
+
+    $var: Pipeline pipe <- make_pipeline([StandardScaler::new(), LogisticRegression::new("l2", 1.0, "lbfgs", 300u)]);
+    $var: StratifiedKFold cv <- StratifiedKFold::new(5u, true, Some(42u));
+    $var: $dict[String, $list[Any]] grid <- { "logisticregression__C": [0.1, 1.0, 10.0] };
+
+    $var: GridSearchCV gs <- GridSearchCV::new(pipe, grid, "roc_auc", cv);
+    gs.fit(&X_tr, &y_tr, None);
+
+    $var: $arr[i64] preds <- gs.predict(&X_te);
+    $var: float64 acc <- MlMetrics::accuracy_score(&y_te, &preds, true);
+    ret Ok(acc);
+}
+```
+
+## 4.5 Performance, Platform & Test Guidance
+
+- **Parallel CV Dispatch**: `GridSearchCV`, `RandomizedSearchCV`, and `cross_validate` dispatch independent `(fold, candidate)` fits across `$tc` `$p1` worker lanes using `clone_unfitted()`.
+- **Testing & Benchmarks**:
+  - **Stratification & group disjointness**: assert train/test index intersections are empty for all 15 splitters, and group IDs never cross folds in `GroupKFold`/`StratifiedGroupKFold`.
+  - **Metric edge cases**: test `precision_score`/`f1_score` with zero positive predictions, `log_loss` with extreme probabilities `[0.0, 1.0]` clipping, and `roc_auc_score` vs `average_precision_score`.
+  - **Benchmarks**: measure `GridSearchCV` speedup from 1 to $N$ `$tc` workers and `ColumnTransformer` throughput on mixed numeric+categorical `DataFrame`s.
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-ml-linear-svm-neighbors-library.md`](std-ml-linear-svm-neighbors-library.md).

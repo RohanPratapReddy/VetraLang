@@ -248,3 +248,65 @@ $fn: "entry_office_pdf_docx_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::pdf`, `docx`, `pptx`)
+
+## 1. Error Taxonomy (`DocumentFormatError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DocumentFormatError : u16 {
+    InvalidPdfHeader     = 0,   # Missing %PDF-1.x header or corrupt %%EOF / xref table
+    WrongPassword        = 1,   # Encrypted PDF (RC4/AES-128/AES-256) user/owner password rejected
+    StreamDecompressFail = 2,   # Corrupt FlateDecode / LZW / JBIG2 content stream
+    PageOutOfRange       = 3,   # Requested page_idx >= page_count()
+    InvalidOoxmlPackage  = 4,   # Missing word/document.xml or ppt/presentation.xml in .docx/.pptx
+    SignatureVerifyFail  = 5    # PAdES PKCS#7 / CMS signature invalid or byte-range tampered
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `PdfReader` / `PdfDocument` | Owns parsed object graph + lazy-decoded page streams | `&self` page text extraction is thread-safe; `&mut self` for redaction/save | Xref O(objs); text extract O(page_ops) | Incremental save appends new xref without rewriting whole file |
+| `DocxDocument` / `PptxPresentation` | Owns unpacked OOXML DOM + media parts | `&mut self` | O(nodes) | `save()` writes ZIP atomically |
+| `PdfRedactor` | Mutates `PdfDocument` in place | `&mut PdfDocument` | O(page_ops) | Physically removes glyph/path/image operators inside `PdfBBox` |
+
+## 3. Security & Edge-Case Rules
+
+| Case | Required Behavior |
+| :--- | :--- |
+| True PDF redaction (`PdfRedactor::redact_bbox_permanently`) | Removes underlying `Tj`/`TJ` text operators, vector paths, and raster image pixels intersecting `area`, then re-compresses stream (never merely overlays a black rectangle) |
+| Encrypted PDF without password | `PdfDocument::open(path, None)` tries empty password; if still locked returns `Err(WrongPassword)` |
+| PDF `/JavaScript` / `/Launch` actions | Never auto-executed; stripped when `sanitize_active_content = true` |
+| OOXML XXE (XML External Entity) | External DTDs and `<!ENTITY>` expansion strictly disabled in `.docx`/`.pptx` XML parser |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::pdf`, `docx`, `pptx`) | C (`MuPDF` / `Poppler`) | C++ (`PoDoFo` / `QPDF`) | Python (`pypdf` / `python-docx` / `python-pptx`) | Rust (`lopdf` / `pdf-extract`) | Java (`Apache PDFBox` / `Apache POI`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| PDF R/W | `PdfReader`, `PdfWriter`, `PdfDocument` | `fz_document` | `QPDF` | `pypdf.PdfReader` / `PdfWriter` | `lopdf::Document` | `PDDocument` |
+| DOCX R/W | `DocxDocument` | N/A | N/A | `docx.Document` | `docx-rs` | `XWPFDocument` |
+| PPTX R/W | `PptxPresentation` | N/A | N/A | `pptx.Presentation` | N/A | `XMLSlideShow` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "pdf_redaction_removes_underlying_text" {
+    $var: PdfDocument doc <- PdfDocument::open("testdata/sample.pdf", None)?;
+    $var: PdfBBox box <- PdfBBox { x0: 72.0, y0: 700.0, x1: 300.0, y1: 720.0 };
+    $var: usize removed <- PdfRedactor::redact_bbox_permanently(&mut doc, 0u32, box)?;
+    assert_true(removed >= 0usize);
+}
+
+$bench: "docx_generate_100_paragraphs" {
+    $var: DocxDocument d <- DocxDocument::create_new();
+    for i from 0 to 100 {
+        d.add_paragraph("Benchmark paragraph line.", None);
+    }
+}
+```

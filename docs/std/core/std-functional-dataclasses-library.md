@@ -154,3 +154,65 @@ $export: {
 }
 ```
 
+---
+
+# 9. EXTENDED API REFERENCE: SIGNATURES, COMPLEXITY, SAFETY & PARITY
+
+## 1. Core Signatures & Complexity Matrix
+
+| API | Signature | Returns | Errors | Complexity |
+| :--- | :--- | :--- | :--- | :-: |
+| `lru_cache` | `lru_cache(maxsize: Option[u64] = Some(128u), typed: bool = false)` | `$dec` wrapper | `ERR_STD_006` | O(1) lookup / evict |
+| `reduce` | `reduce[T, Acc](fn: Fn(Acc, T) -> Acc, it: Iterable[T], initial: Option[Acc] = None)` | `Result[Acc, StdError]` | `ERR_STD_003` (empty, no initial) | O(n) |
+| `itertools.groupby` | `groupby[T, K](it: Iterable[T], key: Option[Fn(T) -> K] = None)` | `Iterator[(K, Iterator[T])]` | – | O(n) time, O(1) space |
+| `itertools.tee` | `tee[T](it: Iterable[T], n: u64 = 2u)` | `$list[Iterator[T]]` | `ERR_STD_005` (`n < 0`) | O(1) per step; O(lag) space |
+| `itertools.product` | `product(*iters, repeat: u64 = 1u)` | `Iterator[Tuple]` | – | O(1) per step |
+| `itertools.permutations` | `permutations[T](it: Iterable[T], r: Option[u64] = None)` | `Iterator[Tuple[T...]]` | `ERR_STD_005` | O(1) amortized/step |
+| `itertools.combinations` | `combinations[T](it: Iterable[T], r: u64)` | `Iterator[Tuple[T...]]` | `ERR_STD_005` | O(1) amortized/step |
+| `copy.deepcopy` | `deepcopy[T](&x: T, memo: Option[&mut Dict[u64, Any]] = None)` | `Result[T, CopyError]` | `ERR_STD_014` | O(V + E) graph |
+| `weakref.WeakRef` | `WeakRef.new[T](&obj: T, cb: Option[Fn(WeakRef[T])] = None)` | `Result[WeakRef[T], StdError]` | `ERR_STD_018` | O(1) |
+| `contextlib.ExitStack` | `enter_context(&mut self, cm)` / `callback(&mut self, fn)` / `pop_all(&mut self)` | `Result[T, Any]` | `ERR_STD_024` | O(1) push, O(k) unwind |
+| `inspect.signature` | `signature(callable: Any, follow_wrapped: bool = true)` | `Result[Signature, StdError]` | `ERR_STD_020` | O(params) |
+
+## 2. Edge Cases & Behavioral Invariants
+
+- **`itertools.groupby` consecutive-only grouping**: `groupby` yields a new group whenever the key changes; unsorted inputs produce multiple groups for the same key unless sorted first.
+- **`itertools.tee` lag & thread-safety**: `tee` shares a `$vmem` FIFO ring buffer across its `n` child iterators; if one child advances `K` items ahead of another, `K` items remain buffered. Child `tee` iterators are `Send` but NOT `Sync` without locking.
+- **`copy.deepcopy` cyclic graphs**: tracks visited object addresses in `memo` (`Dict[u64, Any]`) so self-referential graphs terminate in `O(V + E)` without stack overflow.
+- **`weakref` zero-cycle reclamation**: `WeakRef[T]` and `WeakKeyDictionary` / `WeakValueDictionary` automatically purge expired entries when the strong refcount reaches 0; calling `WeakRef.upgrade()` returns `Option[Rc/Arc[T]]` (`None` if dead), whereas `weakref.proxy` raises `ERR_STD_016` (`ReferenceError`).
+- **`ExitStack` multi-exception unwinding**: callbacks execute strictly LIFO; if multiple callbacks raise exceptions during `$with` exit, each subsequent exception chains the previous via `NestedException` (`__context__` equivalent).
+- **`@dataclass(frozen=true, slots=true)`**: eliminates per-instance dynamic attribute dict (`$dict`), packs fields into a contiguous `$struct`-equivalent layout, and enforces compile-time immutability (`ERR_STD_001` on dynamic mutation).
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `@lru_cache` / `@cache` are thread-safe (protected by an internal `$std::sync::Mutex` around the `$vmem.$tier2_dram` LRU ring). `@cached_property` uses a per-slot atomic once-guard. `WeakRef` control blocks use atomic strong/weak reference counts (`Atomic[u32]`).
+- **Memory ownership**: `ExitStack.pop_all()` transfers all registered cleanup callbacks to a fresh `ExitStack`, leaving the original stack empty (essential for rollback-on-error / commit-on-success ownership transfer).
+
+| Feature | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Data records | `struct` + `std::tie` | `@dataclass` | `#[derive(Debug, Clone, PartialEq)]` | `record` | `$@ dataclass` |
+| Memoization | – | `@functools.lru_cache` | `cached` crate | Caffeine / Guava | `$@ lru_cache` / `$@ cache` |
+| Lazy combinators | C++20 `<ranges>` | `itertools` | `itertools` crate | `Stream` | `$std::itertools` |
+| Scope guards | RAII / `scope_exit` | `contextlib.ExitStack` | `Drop` / `scopeguard` | `AutoCloseable` | `$with` + `ExitStack` |
+| Weak references | `std::weak_ptr` | `weakref` | `std::rc::Weak` / `sync::Weak` | `WeakReference<T>` | `$std::weakref` |
+
+## 4. Test & Benchmark Guidance
+
+- **Cycle & leak tests**: build a cyclic doubly-linked graph, `deepcopy` it, verify distinct object IDs and preserved cycle topology, then drop strong refs and assert `WeakRef.upgrade().is_none()`.
+- **LRU eviction test**: verify `@lru_cache(maxsize=2)` evicts the least-recently-used key on 3rd distinct call and reports exact `CacheInfo(hits, misses, maxsize, currsize)`.
+
+```vetra
+at $env:$path::$default <- "std.functional" get { "dataclass", "lru_cache", "groupby", "WeakRef" }
+
+$@ dataclass(frozen <- true, slots <- true)
+$cls: $name <- "Point2D" {
+    $var: f64 x;
+    $var: f64 y;
+}
+
+$@ lru_cache(maxsize <- 64u)
+$fn:"norm_sq"(Point2D p) -> f64 {
+    ret (p.x * p.x) + (p.y * p.y);
+}
+```
+

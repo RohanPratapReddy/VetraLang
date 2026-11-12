@@ -236,9 +236,13 @@ $fn: run_make(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
 | :--- | :--- |
 | `ERR_MK_001` | Phase-0 `__mk_*__` dunder appeared after `$mk_include`, `$mk_var`, `$mk_target`, or `$mk_pattern` |
 | `ERR_MK_002` | Forbidden `__xxx__` dunder placed inside `$mk_target`, `$mk_pattern`, `$mk_rule`, `$mk_pre`, or `$mk_post` |
+| `ERR_MK_003` | **`RESERVED`** (future Phase-0 `.vtramk` include-graph diagnostic) |
 | `ERR_MK_004` | Unregistered `__mk_*__` dunder or inner-length violation (`12`/`28`/`60` law, `E0806`) |
-| `ERR_MK_006` | Hermetic violation: ambient env var accessed without `$mk_allow_env` under `__mk_shell_sandbox__` |
+| `ERR_MK_005` | **`RESERVED`** (future `$mk_pattern` wildcards/stem conflict diagnostic) |
+| `ERR_MK_006` | Hermetic violation: ambient env var (`VETRAC_FLAGS`, etc.) accessed without `$mk_allow_env` under `__mk_shell_sandbox__` |
+| `ERR_MK_007` | **`RESERVED`** (future cache-tier ECC/content-hash mismatch diagnostic) |
 | `ERR_MK_008` | `$mk_verify` pre-build `vetra check` failed (Phase-0 / `$stmac` / anti-dunder / `$export`) |
+| `ERR_MK_009`–`016` | **`RESERVED`** (reserved by the Vetra registrar for future `.vtramk` DAG/toolchain diagnostics; MUST NOT be reused) |
 | `ERR_CLI_001`–`003` | Invalid CLI flag, unknown command, or malformed `registrar.pkg.yml` |
 | `ERR_CLI_004` | Missing `.vtramk` file, non-`.vtramk` extension on `-f`, ambiguous `*.vtramk`, or unknown `$mk_target` |
 | `ERR_CLI_006`–`018` | Cyclic `$mk_depends`/`$mk_include`, rule failure, bad `--target`/`--emit`, or bootstrap mismatch |
@@ -249,3 +253,35 @@ $export: {
     $BuildGraphFSM, $state_mk_phase0, $state_dag_loading, $state_dag_hashing, $state_dag_executing, $state_dag_succeeded, $state_dag_failed
 }
 ```
+
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: BUILD SYSTEM COMPARISON, INCREMENTAL RULES & TESTING
+
+## 6.1 `.vtramk` vs. Other Build Systems
+| Concern | `.vtramk` | C / C++ (`make`, `cmake`) | Python (`setuptools`, `pip`) | Rust (`cargo`) | Java (`maven`, `gradle`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Build file | `build.vtramk` / `*.vtramk` | `Makefile`, `CMakeLists.txt` | `pyproject.toml` | `Cargo.toml`, `build.rs` | `pom.xml`, `build.gradle` |
+| Language of build file | Pure Vetra DSL (`$mk_*`) | Make/CMake script | TOML + Python | TOML + Rust | XML / Groovy / Kotlin |
+| Early global config | Phase-0 `__mk_*__` dunders | `CFLAGS`, `-D` | `[build-system]` | `[profile.*]` | properties |
+| Cache key | Content hash (`__mk_hash__`: `sha256`/`blake3`/`off`) | mtime | none/wheels | fingerprint | task inputs hash |
+| Hermeticity | `__mk_shell_sandbox__`, `__mk_strict__` | none | `--no-build-isolation` off by default | `--locked` | toolchains |
+| Cross-compile | `__mk_arch__`, `--target`, toolchain matrix | toolchain files | cibuildwheel | `--target` | n/a |
+
+## 6.2 Incremental Rebuild Semantics
+1. Each `$mk_target` computes a content hash of its declared inputs and the active Phase-0 settings (`__mk_arch__`, `__mk_prof__`, forwarded `__comp_*__`/`__vmem_*__`).
+2. If the hash exists in the cache tier (`__mk_cache__`) and, when `__mk_ecc__` is on, passes CRC32C verification, the rule is skipped.
+3. A failed ECC check invalidates the cached entry and re-runs the rule; it never silently reuses the artifact.
+4. Changing any Phase-0 dunder value invalidates every target that depends on it.
+
+## 6.3 Testing the Build System
+- **Cycle test**: a `$mk_depends` cycle must exit with `ERR_CLI_006`–`018` family diagnostics and zero artifacts.
+- **Ordering test**: any `__mk_*__` dunder after `$mk_include`/`$mk_var`/`$mk_target`/`$mk_pattern` must fail with `ERR_MK_001`.
+- **Hermetic test**: reading an ambient env var without `$mk_allow_env` under `__mk_shell_sandbox__` must fail with `ERR_MK_006`.
+- **Reproducibility test**: two clean builds with `__mk_hash__ = sha256` must produce byte-identical artifacts.
+
+## 6.4 Performance Notes
+- DAG loading is `O(V+E)`; scheduling uses the `$worker_pool` sized by `__mk_jobs__` (or `-j` / `VETRA_THREADS`).
+- Cache lookup is `O(1)` per target; placing the cache in `$vmem.$tier2_dram` (`__mk_cache__`) trades persistence for latency.
+- All reserved `ERR_MK_*` slots (`ERR_MK_003`, `005`, `007`, `009`–`016`) are tracked in Section 5 (`GAP-CLI-04`).

@@ -300,3 +300,70 @@ $fn:"safe_bgp_rollout"(str switch_ip, str user, str pass, str snippet) -> Result
 }
 ```
 
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::paramiko`, `netmiko`, `napalm`, `nornir`)
+
+## 1. Error Taxonomy (`NetAutoError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: NetAutoError : u16 {
+    AuthFailed           = 0,   # SSH password/pubkey/keyboard-interactive authentication failed
+    HostKeyMismatch      = 1,   # RejectPolicy triggered: server key absent or changed in known_hosts
+    ChannelClosed        = 2,   # Remote closed SSH/NETCONF channel mid-command
+    ReadTimeout          = 3,   # Netmiko/Scrapli prompt regex not seen within read_timeout_secs
+    EnableModeFailed     = 4,   # Privilege escalation (enable secret) rejected
+    CommitFailed         = 5,   # NAPALM/NETCONF candidate commit failed; rollback attempted
+    NetconfRpcError      = 6,   # <rpc-error> returned by NETCONF server
+    SftpError            = 7,   # SFTP ENOENT / EACCES / transfer checksum mismatch
+    TextFsmParseError    = 8    # Template syntax invalid or FSM EOF without record
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Lifecycle | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `SSHClient` / `SSHTransport` | Owns TCP socket + encrypted SSH session; sends `SSH_MSG_DISCONNECT` on `$drop` | `SSHTransport` multiplexes channels across threads; single `SSHChannel` is `&mut self` | KEX O(1); stream O(len) |
+| `ParamikoPKey` | Private key material in `Zeroizing` memory; wiped on `$drop` | `Send + Sync` (immutable) | Ed25519/ECDSA/RSA signing |
+| `BaseConnection` / `NetworkDriver` | Owns persistent CLI/NETCONF session + candidate lock | `&mut self` per device connection | `NornirRunner` runs 1 `$routine` per host |
+| `NornirRunner` | Fan-out worker pool over `NornirInventory` | Collects per-host `NornirResult` into `AggregatedResult` | O(hosts / num_workers) |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Default `MissingHostKeyPolicy` | `RejectPolicy` (strict MITM protection); `AutoAddPolicy` emits `$warn` |
+| Netmiko `send_command` pagination | Automatically disables terminal paging (`terminal length 0` / `set cli screen-length 0`) on connect |
+| `commit_config` failure | Automatically invokes `rollback()` / `discard_config()` and returns `Err(CommitFailed)` |
+| `NornirRunner` partial host failure | Records `failed = true` in `AggregatedResult[host]` and continues remaining hosts |
+| `SSHAgent` when `SSH_AUTH_SOCK` unset | Returns empty key list (does not panic) |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::paramiko`, `netmiko`, `napalm`, `nornir`) | C (`libssh2`) | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| SSH2 / SFTP | `SSHClient`, `SFTPClient` | `libssh2_session` / `sftp` | `libssh` | `paramiko` | `russh` / `ssh2` | `Apache MINA SSHD` / `JSch` |
+| Device CLI | `ConnectHandler`, `ScrapliDriver` | N/A | N/A | `netmiko` / `scrapli` | `rexpect` | `ExpectJ` |
+| Vendor-neutral config | `NetworkDriver`, `NAPALM` | `libnetconf2` | `libyang-cpp` | `napalm` / `ncclient` | `netconf-rs` | `ncclient4j` |
+| Fleet runner | `NornirRunner` | N/A | N/A | `nornir` | `rayon` + `russh` | `ExecutorService` |
+
+## 5. Platform Notes & Test / Benchmark Guidance
+
+- **SSH Config & Agent**: Reads `~/.ssh/config` (`ProxyJump`, `IdentityFile`) and `SSH_AUTH_SOCK` on POSIX or Pageant/OpenSSH named pipe on Windows.
+
+```vetra
+$test: "textfsm_and_ipnetwork_parsing" {
+    $var: IpNetwork net <- IpNetwork::parse("10.20.0.0/16")?;
+    assert_true(net.contains("10.20.42.1"));
+    assert_false(net.contains("10.21.0.1"));
+}
+
+$bench: "textfsm_parse_1000_cli_lines" {
+    $var: TextFsmTemplate tpl <- TextFsmTemplate::from_str("Value IFACE (\\S+)\nStart\n  ^${IFACE} is up -> Record\n")?;
+    $var: $list[$dict[str, str]] _ <- tpl.parse_text("Eth1/1 is up\nEth1/2 is up\n");
+}
+```
+

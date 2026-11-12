@@ -319,3 +319,57 @@ $fn: "execute_multiphysics_coupled_step"(float64 dt_s, &DimensionedScalar energy
     $ret energy_in.add(energy_out);
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — `UncertaintyValue`, `MultiPhysicsCouplingSpec`, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Additional CODATA-2022 / `scipy.constants` Parity
+
+```vetra
+$const: float64 STANDARD_GRAVITY_G0 <- 9.80665;          # m/s^2 exact
+$const: float64 STANDARD_ATM_PA     <- 101325.0;         # Pa exact
+$const: float64 ZERO_CELSIUS_K      <- 273.15;           # K exact
+$const: float64 ELECTRON_VOLT_J     <- 1.602176634e-19;  # J exact
+
+$struct: UncertaintyValue {
+    float64 nominal;
+    float64 std_uncertainty;
+    float64 coverage_k <- 2.0;     # k=2 -> ~95.45% confidence interval
+    $mtd: "ci_bounds"($self_ref) -> (float64 lo, float64 hi);
+}
+
+$struct: MultiPhysicsCouplingSpec {
+    $arr[$string] active_domains;  # e.g. ["electrodynamics", "thermodynamics", "kinematics"]
+    float64 coupling_dt_s;
+    bool strang_split <- true;
+    float64 conservation_rel_tol <- 1e-9;
+}
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `ScienceSimError` | Notes |
+| :--- | :--- | :--- |
+| `DimensionedScalar::add` with `lhs.dims != rhs.dims` | `Err(ScienceSimError::DimensionalMismatchFault)` | Prevents adding incompatible units (e.g. meters + seconds) |
+| `DimensionedScalar::div` by `0.0` | `Err(ScienceSimError::NonPhysicalNegativeQuantity)` or `Inf` | Checked via `div_checked` |
+| `Quantity[...]` compile-time mismatch | Compile-time type error | Zero runtime overhead for static SI quantities |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: All constants, `Quantity`, `DimensionedScalar`, and `UncertaintyValue` are immutable value types (`$sync`-safe).
+
+```vetra
+$test: "science_constants_and_dimensional_smoke" {
+    $var: SiDimensionExponents len_dim <- SiDimensionExponents { length_m: 1, mass_kg: 0, time_s: 0, current_A: 0, temperature_K: 0, amount_mol: 0, luminous_cd: 0 };
+    $var: SiDimensionExponents time_dim <- SiDimensionExponents { length_m: 0, mass_kg: 0, time_s: 1, current_A: 0, temperature_K: 0, amount_mol: 0, luminous_cd: 0 };
+    $var: DimensionedScalar d <- DimensionedScalar { value_si: 100.0, std_uncertainty_si: 0.1, dims: len_dim };
+    $var: DimensionedScalar t <- DimensionedScalar { value_si: 10.0, std_uncertainty_si: 0.01, dims: time_dim };
+    assert_true(d.add(&t).is_err());
+    $var: DimensionedScalar v <- d.div(&t);
+    assert_true(abs(v.value_si - 10.0) < 1e-12);
+    assert_eq(v.dims.length_m, 1);
+    assert_eq(v.dims.time_s, -1);
+}
+```
+

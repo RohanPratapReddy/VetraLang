@@ -1,6 +1,6 @@
 # GENERAL UTILITIES, VOCABULARY SUM TYPES, CHRONO, FUNCTIONAL & SOURCE LOCATION ($std::util)
 
-- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`), `<functional>` (`Function`, `MoveOnlyFunction`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata). For **`$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, and `$std::inspect`**, see [`std-functional-dataclasses-library.md`](std-functional-dataclasses-library.md).
+- **NOTE**: This specification defines the complete General Utilities Standard Library (`$std::util`), covering `<utility>` (`Pair`, `exchange`, `swap`, `move`, `forward`, `IntegerSequence`, integer comparisons), `<tuple>` (`Tuple`, `tie`, `apply`, `tuple_cat`), vocabulary sum/type-erased types (`<optional>`, `<variant>`, `<any>`, `<expected>`), `<functional>` (`Function`, `MoveOnlyFunction`, `ReferenceWrapper`, `invoke`, `bind`, `Hash`, functors), `<chrono>` (clocks, durations, time points, calendars, timezones bridging [`std-time-library.md`](std-time-library.md)), and `<source_location>` (`SourceLocation` replacing legacy C file/line macros with safe `$comptime` metadata). For **`$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, and `$std::inspect`**, see [`std-functional-dataclasses-library.md`](std-functional-dataclasses-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -265,3 +265,72 @@ $fn:"trace_timed_call"(SourceLocation loc <- SourceLocation::current()) -> u32 {
     ret loc.line();
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: MISSING SIGNATURES, ERRORS, SAFETY & PARITY ($std::util)
+
+## 8.1 Missing Core, Tuple & Functional Signatures
+
+The overview tables in §1 reference `cmp_not_equal`, `cmp_greater`, `cmp_less_equal`, `cmp_greater_equal`, `make_from_tuple`, `TupleSize`, `bind`, and `UtcClock`, which complete `$std::util`:
+
+```vetra
+$fn:"cmp_not_equal"[T: Integral, U: Integral](T a, U b) -> bool;
+$fn:"cmp_greater"[T: Integral, U: Integral](T a, U b) -> bool;
+$fn:"cmp_less_equal"[T: Integral, U: Integral](T a, U b) -> bool;
+$fn:"cmp_greater_equal"[T: Integral, U: Integral](T a, U b) -> bool;
+
+$struct: TupleSize[Tup] {
+    $const: u64 value;
+}
+
+$fn:"make_from_tuple"[T, Tup](Tup t) -> T;
+$fn:"bind"[Fn](Fn f, *bound_or_placeholders) -> auto;
+
+$cls: ($name <- "UtcClock") {
+    $static $method: "now"() -> TimePoint[UtcClock, Nanoseconds];
+}
+```
+
+## 8.2 Error Codes & Edge-Case Semantics
+
+| Code | Type / Error | Trigger Condition | Recovery |
+| :--- | :--- | :--- | :--- |
+| `ERR_UTIL_001` | `BadOptionalAccess` | Calling `Optional::value()` when `has_value() == false` | Use `value_or(default)` or pattern-match `Result` |
+| `ERR_UTIL_002` | `BadVariantAccess` | Calling `variant_get[T]()` when active index != `T` or valueless | Check `holds_alternative[T]()` or use `variant_visit()` |
+| `ERR_UTIL_003` | `BadAnyCast` | Calling `any_cast[T]()` when `operand.type() != $typeid[T]` | Inspect `operand.type()` before casting |
+| `ERR_UTIL_004` | `BadExpectedAccess` | Calling `Expected::value()` on an unexpected/error state | Inspect `has_value()` or convert via `to_result()` |
+| `ERR_UTIL_005` | `BadFunctionCall` | Invoking an unbound `Function` or `MoveOnlyFunction` (`!is_bound()`) | Check `is_bound()` prior to `call()` |
+
+* **Safe Integer Comparisons**: `cmp_equal`..`cmp_greater_equal` and `in_range[R, T]` never suffer from C/C++ signed-to-unsigned implicit promotion bugs (e.g., `cmp_less(-1_i32, 1_u32)` returns `true`).
+* **`Any` SBO & RTTI**: Small trivially-relocatable payloads (`<= 24` bytes) are stored inline in `Any` without heap allocation; larger payloads heap-allocate and free deterministically on `reset()` or drop.
+
+## 8.3 Thread-Safety, Memory Ownership & Language Parity
+
+* **Ownership**: `Optional[T]`, `Variant[Types...]`, `Expected[T, E]`, and `Tuple[Types...]` own their payload inline with zero heap allocation. `MoveOnlyFunction[Sig]` enforces unique ownership of non-copyable captures.
+* **Thread-Safety**: Immutable reads on `Optional`, `Variant`, `Any`, `Expected`, and `SourceLocation` are thread-safe (`Sync` when `T`/`E` are `Sync`); `SteadyClock::now()` and `UtcClock::now()` are lock-free and thread-safe.
+
+| Vetra Construct | C++20 / C++23 | Rust | Go | Python |
+| :--- | :--- | :--- | :--- | :--- |
+| `Optional[T]` | `std::optional<T>` | `Option<T>` | `*T` / `(T, bool)` | `Optional[T]` |
+| `Variant[Types...]` | `std::variant<Ts...>` | `enum` | `any` + type switch | `Union[...]` |
+| `Expected[T, E]` | `std::expected<T, E>` | `Result<T, E>` | `(T, error)` | `Result` / exceptions |
+| `Any` | `std::any` | `Box<dyn Any>` | `any` (`interface{}`) | `object` |
+| `SourceLocation` | `std::source_location` | `file!()` / `line!()` | `runtime.Caller` | `inspect.currentframe()` |
+
+## 8.4 Pure Vetra Test & Verification Example
+
+```vetra
+at $env:$path::$default <- "std.util" get { "Optional", "Any", "any_cast", "cmp_less", "in_range" }
+
+$fn:"verify_util_vocab_and_cmp"() -> $void {
+    $assert(cmp_less(-5_i32, 2_u32));
+    $assert(!in_range[u8, i32](-1_i32));
+
+    Any boxed <- make_any[i64](42_i64);
+    $assert(boxed.has_value());
+    $var: Result[&i64, BadAnyCast] unboxed <- any_cast[i64](&boxed);
+    $assert(unboxed.is_ok());
+}
+```
+

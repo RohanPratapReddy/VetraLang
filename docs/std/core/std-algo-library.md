@@ -428,3 +428,95 @@ $fn:"calculate_fastest_route"() -> void {
     }
 }
 ```
+
+---
+
+# 11. EXTENDED API REFERENCE: COMPLEXITY, ERRORS, SAFETY & PARITY (`$std::algo`)
+
+## 1. Complexity & Stability Matrix
+
+| API | Time (avg / worst) | Extra space | Stable | Notes |
+| :--- | :--- | :-: | :-: | :--- |
+| `Sorter.timsort` | O(n log n) / O(n log n) | O(n/2) | Yes | Run-detecting merge sort; O(n) on presorted input (C++ `std::stable_sort`, Python `list.sort`, Java `Arrays.sort(Object[])`) |
+| `Sorter.quicksort` | O(n log n) / O(n log n) (introsort fallback to `heapsort` at depth 2·⌊log₂ n⌋) | O(log n) | No | C++ `std::sort` |
+| `Sorter.heapsort` | O(n log n) / O(n log n) | O(1) | No | |
+| `Sorter.radix_sort` | O(w·n) | O(n) | Yes | LSD, 8-bit digits |
+| `Sorter.simd_sort_f32` | O(n log n) | O(1) | No | NaNs ordered last (total order) |
+| `Searcher.binary_search` / `lower_bound` / `upper_bound` | O(log n) | O(1) | – | C++ `std::lower_bound`, Rust `slice::binary_search`, Java `Arrays.binarySearch` |
+| `Searcher.quickselect` | O(n) / O(n²) (median-of-medians fallback gives O(n)) | O(1) | No | C++ `std::nth_element` |
+| `Graph.dijkstra` | O((V+E) log V) | O(V) | – | requires non-negative weights |
+| `Graph.bellman_ford` | O(V·E) | O(V) | – | detects negative cycles |
+| `Graph.tarjan_scc` / `topological_sort` | O(V+E) | O(V) | – | |
+| `Graph.kruskal_mst` | O(E log E) | O(V) | – | |
+| `Graph.hopcroft_karp` | O(E √V) | O(V) | – | |
+| `KDTree.build` / `nearest_neighbor` | O(n log n) / O(log n) avg | O(n) | – | degrades toward O(n) in high D |
+| `SegmentTree.range_query` / `range_update` | O(log n) | O(n) | – | lazy propagation |
+| `FenwickTree.add` / `prefix_sum` | O(log n) | O(n) | – | |
+| `AhoCorasick.compile` / `find_all` | O(Σ\|pattern\|) / O(\|text\| + matches) | O(Σ\|pattern\|) | – | |
+| `kmp_search` / `boyer_moore` | O(n+m) / O(n/m) best, O(nm) worst | O(m) | – | |
+| `levenshtein_distance` / `longest_common_subsequence` | O(n·m) | O(min(n,m)) | – | two-row DP |
+| `graham_scan` | O(n log n) | O(n) | – | |
+
+## 2. Preconditions & Edge Cases
+
+- **Comparator contract**: a user comparator MUST define a strict weak ordering. A violating comparator produces a deterministic but unspecified permutation and, in `debug` profile, raises `ERR_ALGO_002`.
+- **Empty and single-element input**: every sort and search returns immediately; `binary_search` on an empty slice returns `Err(insertion_point = 0)`.
+- **`lower_bound` / `upper_bound`** return indices in `[0, len]`; `len` means "past the end".
+- **NaN handling**: floating-point keys use IEEE-754 `totalOrder`; `-0.0 < +0.0`, NaN sorts last.
+- **Graphs**: `dijkstra` on a graph with a negative edge returns `Err(ERR_ALGO_003)`; unreachable vertices report `PathResult.reachable == false` rather than an infinite sentinel; self-loops are permitted and parallel edges keep the minimum weight for shortest paths.
+- **Overflow**: path sums use saturating arithmetic for integer weights and raise `ERR_ALGO_004` instead of wrapping.
+- **Cancellation**: all `par_*` entry points observe the enclosing `$routine` stop token between chunks; a cancelled call returns `Err(ERR_ALGO_007)` and leaves the output range in a valid-but-unspecified order.
+
+## 3. Error Codes (`ERR_ALGO_001`–`ERR_ALGO_010`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_ALGO_001` | `RANGE_OUT_OF_BOUNDS` | query range exceeds container length or `lo > hi` |
+| `ERR_ALGO_002` | `COMPARATOR_INCONSISTENT` | detected non-strict-weak ordering (debug profile) |
+| `ERR_ALGO_003` | `NEGATIVE_EDGE_WEIGHT` | `dijkstra` / `a_star` / `kruskal` with invalid weights |
+| `ERR_ALGO_004` | `PATH_COST_OVERFLOW` | integer path accumulation overflow |
+| `ERR_ALGO_005` | `NEGATIVE_CYCLE` | `bellman_ford` found a reachable negative cycle |
+| `ERR_ALGO_006` | `GRAPH_HAS_CYCLE` | `topological_sort` on a cyclic graph |
+| `ERR_ALGO_007` | `CANCELLED` | cooperative cancellation of a parallel algorithm |
+| `ERR_ALGO_008` | `DIMENSION_MISMATCH` | `KDTree` query point dimension ≠ `D` |
+| `ERR_ALGO_009` | `PATTERN_SET_EMPTY` | `AhoCorasick.compile` given no patterns |
+| `ERR_ALGO_010` | `LP_INFEASIBLE_OR_UNBOUNDED` | `simplex_optimize` has no finite optimum |
+
+## 4. Thread-Safety & Memory Ownership
+
+- Free functions (`kmp_search`, `levenshtein_distance`, …) are pure and re-entrant.
+- Immutable structures after `build` / `compile` (`KDTree`, `AhoCorasick`) are `Send + Sync`; mutating structures (`SegmentTree.range_update`, `FenwickTree.add`, `Graph.add_edge`) are `Send` only and require external synchronisation (`$std::sync::RwLock`).
+- Sorting is **in-place** over a `&mut` slice borrow; scratch buffers are taken from the thread-local `$std::mem` arena and released before return.
+- Result types (`PathResult`, `ConvexHullResult`, `MatchSpan` vectors) are **owned** by the caller.
+
+## 5. Parity with Other Standard Libraries
+
+| Feature | C | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Sort | `qsort` | `std::sort`, `stable_sort`, `partial_sort` | `sorted`, `list.sort` | `sort`, `sort_unstable` | `Arrays.sort`, `Collections.sort` | `Sorter.*` |
+| Binary search | `bsearch` | `lower_bound`, `binary_search` | `bisect` | `binary_search` | `Arrays.binarySearch` | `Searcher.*` |
+| n-th element | – | `nth_element` | `heapq.nsmallest` | `select_nth_unstable` | – | `Searcher.quickselect` |
+| Heap ops | – | `make_heap`, `push_heap` | `heapq` | `BinaryHeap` | `PriorityQueue` | [`BinaryHeap`](std-collections-library.md) |
+| Shortest path | – | Boost.Graph | `networkx` (3rd-party) | `petgraph` (3rd-party) | JGraphT (3rd-party) | `Graph.dijkstra` |
+| Parallel algorithms | – | `std::execution::par` | `multiprocessing.Pool.map` | `rayon` (3rd-party) | `parallelStream` | `par_*` |
+
+## 6. Test & Benchmark Guidance
+
+- **Differential testing**: compare `timsort`, `quicksort`, `heapsort`, `radix_sort` outputs on 10⁶ random keys; stable sorts must preserve original index order for equal keys.
+- **Adversarial inputs**: sorted, reverse-sorted, all-equal, organ-pipe, and median-of-3 killer sequences must stay within 2× the random-input time for `quicksort` (introsort guard).
+- **Benchmark protocol**: warm up 3 iterations, report the median of 11; pin to one core with `$std::concurrency` affinity; report cycles/element using [`$std::time::cycle`](std-time-library.md).
+
+```vetra
+at $env:$path::$default <- "std.algo" get { "Sorter", "Searcher" }
+
+$fn:"verify_sorted_and_searchable"(&mut $list<i64> data) -> Result[bool, string] {
+    Sorter.timsort[i64](data);
+    $var: u64 i <- 1u;
+    while (i < data.len()) {
+        if (data[i - 1u] > data[i]) { ret Err("order violated at index {i}"); }
+        i <- i + 1u;
+    }
+    $var: Result[u64, u64] hit <- Searcher.binary_search[i64](data, data[data.len() / 2u]);
+    ret Ok(hit.is_ok());
+}
+```

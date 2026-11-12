@@ -276,3 +276,76 @@ $fn: "entry_calculus_limits_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — DUAL128, ORTHOGONAL QUADRATURE, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs, `Dual64` Algebra & Orthogonal Quadrature Rules
+
+```vetra
+$struct: Dual128 {
+    float128 val;
+    float128 deriv;
+    $fn:"constant"(float128 c) -> Dual128;
+    $fn:"variable"(float128 x) -> Dual128;
+}
+
+$struct: KronrodNodeTable {
+    u32 order_n;                   # e.g. 15, 21, 61
+    $arr[float64] abscissas_x;
+    $arr[float64] kronrod_weights;
+    $arr[float64] gauss_weights;
+}
+
+# Dual64 elementary & transcendental overloads (chain rule: f(a+b*eps) = f(a) + f'(a)*b*eps)
+$fn:"dual_sin"(Dual64 x) -> Dual64;
+$fn:"dual_cos"(Dual64 x) -> Dual64;
+$fn:"dual_exp"(Dual64 x) -> Dual64;
+$fn:"dual_log"(Dual64 x) -> Dual64;
+$fn:"dual_sqrt"(Dual64 x) -> Dual64;
+$fn:"dual_pow"(Dual64 base, float64 exp) -> Dual64;
+
+# Orthogonal quadrature nodes & weights (scipy.special.roots_* parity)
+$fn:"roots_legendre"(u32 n) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_chebyt"(u32 n) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_chebyu"(u32 n) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_jacobi"(u32 n, float64 alpha, float64 beta) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_laguerre"(u32 n) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_hermite"(u32 n) -> ($arr[float64] x, $arr[float64] w);
+$fn:"roots_gegenbauer"(u32 n, float64 alpha) -> ($arr[float64] x, $arr[float64] w);
+$fn:"lebedev_rule"(u32 order) -> ($arr[Arr[float64:3]] unit_pts, $arr[float64] weights);
+$fn:"newton_cotes"(u32 rn, i32 equal <- 0) -> ($arr[float64] weights, float64 error_coeff);
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour | Notes |
+| :--- | :--- | :--- |
+| `quad_gk(f, a, b)` with `a == b` | Returns `0.0` with `0.0` error in `O(1)` | Zero function evaluations |
+| `quad_gk(f, a, b)` with `a > b` | Returns `-quad_gk(f, b, a)` | Signed Riemann orientation |
+| Infinite bounds `(-inf, +inf)` or `[a, +inf)` | Automatic algebraic / `tanh-sinh` coordinate map | No manual substitution required |
+| Integrand returns `NaN` or non-integrable pole | `CalculusError::NonIntegrablePoleDetected` | Halts via `$state_calc_singularity_or_nan_fault` |
+| `RevTape` exceeds `$vmem` arena budget | `CalculusError::TapeMemoryExhausted` | Call `tape.clear()` between optimization steps |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Complexity**: `Dual64` forward mode is `O(1)` per scalar input (`O(N)` for full gradient); `RevTape` reverse mode is `O(1)` backward sweeps for scalar outputs regardless of `N`; `GK21` is `O(21 * subdivisions)`.
+- **Thread-safety & Memory ownership**: `LimitsEngine`, `DiffEngine`, and `IntegrateEngine` methods are reentrant and `$sync`-safe; `RevTape` is thread-local / single-owner (`&mut self`).
+
+```vetra
+$test: "advmath_calculus_dual_and_quad_smoke" {
+    # d/dx (sin(x^2)) at x = 1.0 == 2 * cos(1.0)
+    (float64 v, float64 dv) <- DiffEngine::deriv_forward_dual(
+        fn(Dual64 x) -> Dual64 { $ret dual_sin(x * x); }, 1.0
+    );
+    assert_true(abs(dv - 2.0 * cos(1.0)) < 1e-13);
+
+    # int_0^pi sin(x) dx == 2.0
+    SolverReport[float64] q <- IntegrateEngine::quad_gk(
+        fn(float64 x) -> float64 { $ret sin(x); }, 0.0, 3.141592653589793, QuadRule1D::GK21
+    );
+    assert_true(abs(q.value - 2.0) < 1e-12);
+}
+```
+

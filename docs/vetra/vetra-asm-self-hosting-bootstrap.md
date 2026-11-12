@@ -110,8 +110,8 @@ $fn: hash_fnv1a(buf: ptr, n: int64) -> int64 {
 }
 ```
 
-## 2.4 Synchronous Seed Execution vs. Asynchronous Runtime Invariant
-Stage 0 (`stage0_x86_64.asm` / `stage0_aarch64.s`) and Stage 1 (`stage1_boot.vtra`) operate strictly as **single-threaded, synchronous execution environments** with serialized instruction retirement. This synchronous foundation is an indispensable invariant for bootstrap correctness: it guarantees that initial tokenization, symbol resolution, and binary generation produce bit-identical, race-free binaries (`stage1_vetrac` and `stage2_vetrac`). The entire 100% asynchronous runtime—including the Ring-0 `__pipeline__` waitlist, internal interrupt cycles, multi-step lookahead predictive staging, and adaptive rate limiters—is constructed and activated only upon reaching Stage 2+, where `stage1_vetrac` compiles the full asynchronous execution engine (`vetra/engines/execution/`).
+## 2.4 Synchronous Seed Execution vs. Hyper-Async Runtime Invariant
+Stage 0 (`stage0_x86_64.asm` / `stage0_aarch64.s`) and Stage 1 (`stage1_boot.vtra`) operate strictly as **single-threaded, synchronous execution environments** with serialized instruction retirement. This synchronous foundation is an indispensable invariant for bootstrap correctness: it guarantees that initial tokenization, symbol resolution, and binary generation produce bit-identical, race-free binaries (`stage1_vetrac` and `stage2_vetrac`). Upon reaching Stage 2+, `stage1_vetrac` compiles the full **Hyper-Async Execution Engine** (`vetra/engines/execution/`), which retains **only** minimal Vetra-internal and backend-necessary synchronous gates (top-half ISR ack, atomic `__pipeline__` waitlist slot commit, TLB/page-table commits, capability traps, key zeroization, and strict checkpoint/WAL barriers) while running everything else asynchronously via `$intr`, `$intr_cycle`, `$async`, and `$handle[T]`.
 
 ---
 
@@ -299,7 +299,7 @@ Every engine in `docs/engines/` maps across bootstrap availability, `Vetra-0` se
 | **1** | [`compilation-engine.md`](../engines/compilation-engine.md) | **Stage 0 (Minimal) / Stage 1 (Full)** | Stage-0 ASM single-pass AST-less synchronous emitter (`Vetra-0` -> machine code) | Full 4-stage Phase-0..3 VIR SSA compiler with asynchronous pipeline passes & non-blocking codegen |
 | **2** | [`database-engine.md`](../engines/database-engine.md) | **Stage 2+** | Flat binary/TSV file read/write via `$sys_open`/`$sys_read`/`$sys_write` | Full B+Tree/LSM, SQL/MVCC/WAL engine over free-only `$vmem` with non-blocking async I/O |
 | **3** | [`debug-engine.md`](../engines/debug-engine.md) | **Stage 1 (Basic) / Stage 2+ (TTD/DAP)** | `$sys_write(stderr, ...)` trace dumps + `$sys_exit(code)` | DWARF v5 / DAP, hardware `DR0..DR7`, TTD, Ring-0 `__pipeline__` inspector & async trace |
-| **4** | [`execution-engine.md`](../engines/execution-engine.md) | **Stage 0 (OS) / Stage 2+ (`$tc`/`$pl`)** | Direct OS process entry `_start` -> `$fn: main` sequential synchronous execution | 100% async-first runtime: Ring-0 `__pipeline__` PB-FCFE waitlist, rate limiter, elastic pools, OS giveaway, sync fallback |
+| **4** | [`execution-engine.md`](../engines/execution-engine.md) | **Stage 0 (OS) / Stage 2+ (`$tc`/`$pl`)** | Direct OS process entry `_start` -> `$fn: main` sequential synchronous execution | Hyper-Async runtime with minimal internal/backend sync gates: Ring-0 `__pipeline__` PB-FCFE waitlist, rate limiter, elastic pools, OS giveaway, sync fallback |
 | **5** | [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | **Stage 2+** | Manual `$if`/`$while` control flow in `stage1_boot.vtra` | SIMD Mermaid + native `$flowchart` -> `$pl`/`$ppl` async DAG execution & Sugiyama layout |
 | **6** | [`interpreter-engine.md`](../engines/interpreter-engine.md) | **Stage 2+** | Not needed in bootstrap (Stage-0 & Stage-1 emit native AOT binaries) | Tier-0/1/2 bytecode VM with asynchronous dispatch, non-blocking OSR JIT & REPL |
 | **7** | [`memory-safety.md`](../engines/memory-safety.md) | **Stage 1 (Borrow-lite) / Stage 2+ (`$vmem`)** | Static `.bss` + `$sys_mmap` bump arena; manual bounds checks | 5-tier `$vmem` (free-only addresses, `E8309`), `__vetragot__`, async `$borrow_checker`, ECC, `MPK`/`PKEY` |
@@ -356,9 +356,9 @@ Every library in `docs/std/core/` maps from its pre-bootstrap `Vetra-0` seed equ
 
 ---
 
-# 12. ASYNC-FIRST SELF-HOSTING BOOTSTRAP & RING-0 `__pipeline__` INVARIANTS
+# 12. HYPER-ASYNC SELF-HOSTING BOOTSTRAP, MINIMAL SYNC GATES & RING-0 `__pipeline__` INVARIANTS
 
-The self-hosting bootstrap pipeline transitions Vetra from a minimal, auditable, synchronous assembly seed into a state-of-the-art, fully asynchronous-first programming language with zero host-compiler dependencies.
+The self-hosting bootstrap pipeline transitions Vetra from a minimal, auditable, synchronous assembly seed into a **Hyper-Async programming language with Minimal Internal/Backend Synchronous Gates** and zero host-compiler dependencies. Only required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously so the system never breaks; everything else executes asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`).
 
 ```
  [Stage 0]: Base ASM Host (x86-64 / ARM64)
@@ -404,7 +404,12 @@ The self-hosting bootstrap pipeline transitions Vetra from a minimal, auditable,
      - `sync_fallback_engine.vtra`: Catastrophic synchronous fallback recovery engine.
      - `vmem_boundary_guard.vtra`: Strict free-only memory validator (`E8309`).
      - `mpu_prearm_controller.vtra`: Multi-step predictive lookahead `$spec_predict`.
-   - Once compiled into `stage2_vetrac`, the runtime transitions into **100% Asynchronous-First Mode**. All subsequent executions—including the Stage 3 compilation—execute through non-blocking asynchronous dispatch.
+   - Once compiled into `stage2_vetrac`, the runtime transitions into **Hyper-Async Mode with Minimal Internal/Backend Synchronous Gates**. Only non-deferrable internal/backend invariants execute synchronously, while all subsequent userland, compiler-pass, I/O, and Stage 3 compilation tasks execute through non-blocking asynchronous dispatch and `$intr`/`$intr_cycle` completions.
+
+| Bootstrap / Runtime Phase | Minimal Synchronous Gates (**Vetra-Internal & Backend-Necessary Only**) | Asynchronous Execution (**`$intr`/`$intr_cycle` & `$async`/`$handle[T]`**) |
+| :--- | :--- | :--- |
+| **Stage 0 & Stage 1** | `_start`, stack/BSS init, CPUID/feature probe, deterministic `stage1_boot.vtra` seed | None (strictly sequential seed for bit-identical `stage1_vetrac` reproducibility) |
+| **Stage 2+ Runtime** | Top-half ISR ack, atomic `__pipeline__` slot commit (`cmpxchg16b`/`ldaxp`), TLB/page-table commit, capability/FFI traps, key zeroization, catastrophic freeze | Parallel Stage 2/3 AST/IR passes, multi-target codegen, `$vmem` DMA tiering, worker pools, `$spec_predict`, bottom-half `$intr` deferral |
 
 ## 12.2 Ring-0 `__pipeline__` Bootstrap Lowering & Assembly Hooks
 
@@ -479,7 +484,7 @@ The Vetra self-hosting architecture enables seamless cross-compilation across CP
                   ┌────────────────────────────────────────┐
                   │ Stage-2 Production Self-Hosted Compiler│
                   │       (build/stage2_vetrac)            │
-                  │   - 100% Asynchronous First Runtime    │
+                  │   - Hyper-Async Runtime + Minimal Sync │
                   │   - Ring-0 Supervisory __pipeline__    │
                   └───────┬───────────┬────────────┬───────┘
                           │           │            │
@@ -533,5 +538,81 @@ $stmac: $MultiArchBootstrapFSM {
     ];
 }
 ```
+
+---
+
+# 14. REFERENCE SUPPLEMENT: BOOTSTRAP DRIVER CONTRACTS, REPRODUCIBILITY INVARIANTS, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Self-Hosting & Bootstrap Parity Matrix
+
+| Capability | C (`gcc` / `clang`) | C++ | Python (`CPython`) | Rust (`rustc`) | Java (`javac`) | Vetra (`Stage-0 ASM -> Stage-3`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Seed root | C89 / Mes / Stage0-hex0 | C++17 host | C compiler | `mrustc` / prior `rustc` | prior JDK | Zero-external-compiler `stage0_x86_64.asm` / `stage0_aarch64.s` |
+| Bootstrap dialect | C subset | C++ subset | Python + C | Rust subset | Java N-1 | Strict `Vetra-0` (`Language-0`) linear bump-arena subset |
+| Bit-exact verification | `compare-debug` / Stage2==3 | same | n/a | `stage1 == stage2` | reproducible-builds | `SHA-256(stage2_vetrac) == SHA-256(stage3_vetrac)` |
+| Trusting-trust defense | Diverse Double-Compiling | DDC | source audit | `mrustc` + `rustc` DDC | JDK source build | Native DDC + Stage-0 ASM byte-auditable seed |
+| Cross-arch emission | `--target` | `--target` | n/a | `--target` | bytecode | Single-binary VIR SSA emitting x86-64, ARM64, PTX, CDNA, Xe, TPU |
+
+## 2. Bootstrap Pipeline Contracts & Invariants
+
+| Stage / Symbol | Contract & Complexity | Thread-Safety & Memory Ownership |
+| :--- | :--- | :--- |
+| `Stage-0 ASM` (`Vetra-0` -> `Stage-1`) | Single-pass `O(N)` lexer/codegen; deterministic bump arena (`4 MB`–`64 MB`); zero heap `free` | Single-threaded synchronous (`SISE`); exits `0` or `ERR_BOOT_001..016` |
+| `Stage-1` (`Language-1` -> `Stage-2`) | Compiles full `vetrac` in `Vetra-0` dialect; `O(N log N)` register alloc | Deterministic symbol table order; zero timestamps or host-path leaks |
+| `Stage-2` -> `Stage-3` | Full optimizing self-hosted compiler; must produce bit-identical ELF/PE/Mach-O | Epoch-locked arena release; `SHA-256` verified before retiring Stage-0 ASM |
+| `verify_repro_sha256` | `$fn:"verify_repro_sha256"(str path_a, str path_b) -> Result[bool, BootError]` (`O(bytes)`) | Streams both binaries in 64 KB `$vmem` slabs; returns exact first-diff offset on mismatch |
+
+## 3. Edge Cases & Failure Modes (`ERR_BOOT_001`–`ERR_BOOT_016`)
+
+1. **Non-deterministic section ordering**: Hash-map iteration order or ASLR pointer values leaking into `.rodata`/`.symtab` causes `Stage-2 != Stage-3` (`ERR_BOOT_012`); all compiler tables MUST sort by canonical `(module_id, symbol_id)`.
+2. **Bump arena exhaustion in Stage-0**: If `stage1_boot.vtra` exceeds the fixed Stage-0 bump slab, Stage-0 aborts cleanly with `ERR_BOOT_004` (`ArenaOverflow`) and prints required `--arena-mb` flag.
+3. **Forbidden `Language-1` construct in `Vetra-0`**: Using `$async`, `$gc`, or `$ppl` inside `stage1_boot.vtra` triggers `ERR_BOOT_002` at Stage-0 parse time.
+4. **Cross-endian / cross-ABI host-to-target**: Stage-1 targeting AArch64 from x86-64 MUST emit 16-byte stack-aligned AAPCS64 frames and little-endian ELF64 headers identically to native AArch64 Stage-1.
+
+## 4. Pure-Vetra Worked Example: Stage-2 vs Stage-3 Hash Gate
+
+```vetra
+$struct: $state_gate_hashing {
+    $var: uint64 bytes_hashed;
+}
+
+$struct: $state_gate_passed {
+    $var: uint256 digest;
+}
+
+$struct: $state_gate_failed {
+    $var: uint64 first_diff_byte;
+}
+
+$stmac: ($name <- "boot_hash_gate_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_gate_hashing;
+    $transition: ($from <- &$state_gate_hashing, $to <- &$state_gate_passed, $guard <- (matched == true)) {
+        $current_state <- &$state_gate_passed;
+    }
+    $transition: ($from <- &$state_gate_hashing, $to <- &$state_gate_failed, $guard <- (matched == false)) {
+        $current_state <- &$state_gate_failed;
+    }
+}
+
+$fn:"run_bootstrap_gate"(str stage2_bin, str stage3_bin) -> Result[bool, BootError] {
+    bool identical = verify_repro_sha256(stage2_bin, stage3_bin)?;
+    if (!identical) {
+        ret Err(BootError::ReproHashMismatch);
+    }
+    ret Ok(true);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Stage-0 ASM compiles `stage1_boot.vtra` in `< 50 ms`; Stage-1 -> Stage-2 -> Stage-3 full self-host completes in `< 5 s` on 8 cores.
+- **Platform notes**: Linux uses ELF64 (`x86_64` / `aarch64`); macOS uses Mach-O ARM64 with ad-hoc code signing (`codesign -s -`); Windows uses PE32+ `.pdata`/`.xdata` unwinding.
+- **Test & benchmark guidance**: CI MUST run the full Stage-0 -> Stage-1 -> Stage-2 -> Stage-3 pipeline on both `x86_64` and `aarch64` runners on every compiler PR, plus DDC cross-verification.
+
+## 6. Cross-Links
+[`vetra-bootstrap-arch-x86-64.md`](vetra-bootstrap-arch-x86-64.md) · [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) · [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) · [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md)
+
 
 

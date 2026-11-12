@@ -2,11 +2,11 @@
 
 <div align="center">
 
-**The 100% Asynchronous-First, Trust-Minimized Systems & Deep Learning Programming Language**
+**The Hyper-Async (Minimal Internal-Sync), Trust-Minimized Systems & Deep Learning Programming Language**
 
 *Zero Host-Compiler Dependencies • Base Assembly-Rooted Self-Hosting • Ring-0 Supervisory `__pipeline__` • Unified 5-Tier Free-Only Memory (`$vmem`)*
 
-[![License](https://img.shields.io/badge/License-Apache_2.0%20%2F%20MIT-blue.svg)](#license)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](#license)
 [![Edition](https://img.shields.io/badge/Vetra_Edition-2026-green.svg)](docs/conventions/directives-and-build-profiles.md)
 [![Bootstrap](https://img.shields.io/badge/Bootstrap-x86__64%20%7C%20ARM64%20ASM-orange.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
 [![Architectures](https://img.shields.io/badge/Targets-x86__64%20%7C%20ARM64%20%7C%20PTX%20%7C%20CDNA%20%7C%20Xe%20%7C%20TPU%20%7C%20SoC-purple.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
@@ -20,7 +20,7 @@
 
 - [Overview](#overview)
 - [Core Architectural Invariants](#core-architectural-invariants)
-  - [1. 100% Asynchronous-First Paradigm](#1-100-asynchronous-first-paradigm)
+  - [1. Hyper-Async Paradigm with Minimal Internal/Backend Synchronous Gates](#1-hyper-async-paradigm-with-minimal-internalbackend-synchronous-gates)
   - [2. Ring-0 Supervisory Waitlist Pipeline (`__pipeline__`)](#2-ring-0-supervisory-waitlist-pipeline-__pipeline__)
   - [3. Multi-Step Lookahead Predictive Staging (`$spec_predict`)](#3-multi-step-lookahead-predictive-staging-spec_predict)
   - [4. Self-Sustaining Hardware Rate Limiter & Elastic Worker Pools](#4-self-sustaining-hardware-rate-limiter--elastic-worker-pools)
@@ -41,9 +41,9 @@
 
 ## Overview
 
-**Vetra** is a high-performance, asynchronous-first programming language engineered from the silicon boundary up for systems engineering, micro-architectural hardware control, high-throughput networking, and massively parallel deep learning. 
+**Vetra** is a high-performance, **Hyper-Async** programming language engineered from the silicon boundary up for systems engineering, micro-architectural hardware control, high-throughput networking, and massively parallel deep learning.
 
-Unlike conventional languages that graft asynchronous runtimes or green-thread schedulers on top of legacy synchronous cores, Vetra is **100% asynchronous-first**: every memory transfer, cache line staging, container conversion, thread dispatch, I/O descriptor, and coprocessor invocation executes as a non-blocking primitive by default.
+Unlike conventional languages that graft async runtimes onto blocking cores—or naive all-async designs that break low-level hardware invariants—Vetra enforces **Hyper-Async with Minimal Internal/Backend Synchronous Gates**: **only** required, necessary, and important Vetra-internal runtime and backend-necessary tasks (such as hardware trap/ISR acknowledgment, page-table/TLB commits, Ring-0 capability checks, cryptographic zeroization, and strict durability/checkpoint barriers) run synchronously so the system never breaks. **Everything else**—all userland code, stdlib I/O, DMA/tier migrations, tensor/WUBE compute, compilation passes, DB/network/file operations, and bottom-half handlers—runs **asynchronously via hardware/software interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
 
 ### Key Highlights
 - **Zero Foreign Toolchain Dependency**: Bootstraps without C, C++, Rust, Python, LLVM, or CMake. The initial seed compiler (`Stage 0`) is authored directly in minimal, auditable base **x86-64 CISC** and **ARM64 RISC** assembly (~2,000 instructions per ISA).
@@ -60,20 +60,22 @@ Unlike conventional languages that graft asynchronous runtimes or green-thread s
        │             Userland Applications & High-Level AST          │
        │     ($fn, $cls, $vec, $mat, $tensor, $poly, $routine*)      │
        └──────────────────────────────┬──────────────────────────────┘
-                                      │ Non-Blocking Dispatch
+                                      │ Non-Blocking $async / $handle[T]
                                       ▼
        ┌─────────────────────────────────────────────────────────────┐
        │        Userland Execution Pipelines (Ring 3 Execution)       │
        │    $pl: Microprocessor Pipeline  │  $ppl: Autograd Pipeline │
+       │       (100% Non-Blocking Calls & $intr Completions)         │
        └──────────────────────────────┬──────────────────────────────┘
-                                      │ Concurrency Surge
+                                      │ Concurrency Surge / Gate Check
                                       ▼
        ┌─────────────────────────────────────────────────────────────┐
        │     Vetra Internal Supervisory Pipeline (Ring 0 Level)      │
        │               `__pipeline__` (Internal Ring 0)               │
-       │   - Priority-Based First-Come-First-Executed (PB-FCFE)       │
-       │   - Deadlock Avoidance Dependency Graph (DAG Scheduler)     │
-       │   - Independent of CPU/GPU Silicon & Userland $pl / $ppl    │
+       │   - Minimal Sync Gates: atomic waitlist commit, capability  │
+       │     checks, TLB/page-table commit, top-half ISR (<50ns)     │
+       │   - Async Everything Else: PB-FCFE dequeue, DAG scheduling, │
+       │     bottom-half $intr deferral, $intr_cycle dispatch        │
        └──────────────┬──────────────────────────────┬───────────────┘
                       │                              │
          Predictive Dispatch             Rate-Controlled Dispatch
@@ -116,8 +118,17 @@ Unlike conventional languages that graft asynchronous runtimes or green-thread s
    └───────────────────────────────┘     └───────────────────────────────┘
 ```
 
-### 1. 100% Asynchronous-First Paradigm
-All memory operations, conversions, I/O channels, tensor contractions, thread contexts, and hardware handles return immediately as asynchronous handles (`$handle[T]`). Execution pipelines never stall waiting for memory; DMA controllers and non-blocking page-fault handlers stream cache lines concurrently through out-of-order execution channels.
+### 1. Hyper-Async Paradigm with Minimal Internal/Backend Synchronous Gates
+Running literally 100% of every operation asynchronously breaks low-level system invariants (hardware trap handling, page-table/TLB commits, Ring-0 capability checks, cryptographic zeroization, and checkpoint barriers). Vetra solves this with a strict **Selective-Sync / Hyper-Async** boundary:
+- **Minimal Synchronous Core (Strictly Vetra-Internal & Backend-Necessary Only):** Only critical, non-deferrable internal runtime and backend tasks execute synchronously—solely where asynchronous deferral would corrupt memory, race hardware interrupts, break ABI/FFI invariants, or destabilize recovery.
+- **Everything Else Runs Asynchronously:** All userland operations, stdlib I/O, DMA/tier migrations, tensor/WUBE compute, compilation passes, DB/network/file operations, and bottom-half interrupt handlers execute **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
+
+| Domain | Minimal Synchronous Gates (**Vetra-Internal & Backend-Necessary Only**) | Asynchronous Execution (**`$intr`/`$intr_cycle` & `$async`/`$handle[T]`**) |
+| :--- | :--- | :--- |
+| **Ring-0 & Scheduler** | Top-half ISR vector ack (`<50ns`), atomic waitlist slot commit (`cmpxchg16b`/`ldaxp`), catastrophic freeze switch | Bottom-half `$intr` deferral, PB-FCFE dequeue/stealing, elastic pool scaling, `$spec_predict` ($K \in [2,8]$) |
+| **Memory & `$vmem`** | Shadow stack bounds/capability trap, ECC uncorrectable trap, page-table/TLB shootdown commit, FFI borrow barrier | Tiered DDR5/VRAM/NVMe DMA promotions & demotions, Merkle dedup/delta compression, periodic ASLR shuffling |
+| **Security & Hardware** | Hardware CSPRNG entropy seed check, constant-time key zeroization on drop, Ring-0 MMIO barrier (`mfence`/`dsb sy`), AEAD `$boot_hot_ckpt_zone` (`E8314`) flush | Bulk AEAD/PQ crypto, TLS/X.509, ZK/MPC/FHE offload, GPU/TPU/NPU kernel launches, DMA ring submissions |
+| **Compute, I/O & Compiler** | Kernel descriptor validation, gradient-buffer ownership lock, module DAG cycle check, strict WAL fsync barrier | Forward/backward autograd, FP8/INT4 quantization, AST/IR passes, DB/QUIC/HTTP I/O, `$test`/`$bench`/`$fuzz` |
 
 ### 2. Ring-0 Supervisory Waitlist Pipeline (`__pipeline__`)
 When execution surges exceed physical hardware capacity, instructions are held in Vetra's internal privileged **`__pipeline__`**:
@@ -165,7 +176,7 @@ Vetra eliminates compiler supply-chain vulnerabilities by bootstrapping from bas
     │
     ▼
 [Step 5] Write Final Full Compiler in Vetra (vetra/compiler/ + engines/ + std/ + non_std/)
-    │    (Activates $cls, $trait, $stmac, 100% async runtime, Ring-0 __pipeline__, $vmem)
+    │    (Activates $cls, $trait, $stmac, Hyper-Async runtime + minimal sync gates, Ring-0 __pipeline__, $vmem)
     ▼
 [Step 6] Bit-Exact Self-Hosting Verification:
          `stage1_vetrac` compiles Final Compiler -> `stage2_vetrac`
@@ -299,7 +310,7 @@ The Vetra architecture is comprehensively defined across **192 specification doc
 - [`collections-and-data-structures.md`](docs/conventions/collections-and-data-structures.md) • [`conditional,control-and-loops.md`](docs/conventions/conditional,control-and-loops.md) • [`constants,notations-and-operators.md`](docs/conventions/constants,notations-and-operators.md) • [`containers-and-constants.md`](docs/conventions/containers-and-constants.md) • [`datatypes,buffers,registers-and-containers.md`](docs/conventions/datatypes,buffers,registers-and-containers.md) • [`directives-and-build-profiles.md`](docs/conventions/directives-and-build-profiles.md) • [`dunder-variables-and-special-identifiers.md`](docs/conventions/dunder-variables-and-special-identifiers.md) • [`error-handling-and-diagnostics.md`](docs/conventions/error-handling-and-diagnostics.md) • [`imports-and-exports.md`](docs/conventions/imports-and-exports.md) • [`modules-and-package-manager.md`](docs/conventions/modules-and-package-manager.md) • [`oop-and-meta-programming.md`](docs/conventions/oop-and-meta-programming.md) • [`operations.md`](docs/conventions/operations.md) • [`state-machines.md`](docs/conventions/state-machines.md) • [`strings-and-encoding.md`](docs/conventions/strings-and-encoding.md) • [`struct,classes-and-functions.md`](docs/conventions/struct,classes-and-functions.md)
 
 ### 2. Runtime, Safety & Domain Engines (`docs/engines/` — 16 Specs)
-- [`execution-engine.md`](docs/engines/execution-engine.md) — Asynchronous execution engine, Ring-0 `__pipeline__`, rate limiter, OS giveaway, sync fallback
+- [`execution-engine.md`](docs/engines/execution-engine.md) — Hyper-Async execution engine with minimal internal/backend sync gates, Ring-0 `__pipeline__`, rate limiter, OS giveaway, sync fallback
 - [`tensor-engine.md`](docs/engines/tensor-engine.md) — Fused tensor engine, `$diagconv`, `$einsum`, systolic tile DMA
 - [`memory-safety.md`](docs/engines/memory-safety.md) — 5-tier `$vmem`, free-only boundary guard (`E8309`), async borrow checker
 - [`compilation-engine.md`](docs/engines/compilation-engine.md) • [`database-engine.md`](docs/engines/database-engine.md) • [`debug-engine.md`](docs/engines/debug-engine.md) • [`flowchart-parser-engine.md`](docs/engines/flowchart-parser-engine.md) • [`interpreter-engine.md`](docs/engines/interpreter-engine.md) • [`network-engine.md`](docs/engines/network-engine.md) • [`networking-and-distributed.md`](docs/engines/networking-and-distributed.md) • [`process-and-hardware-control.md`](docs/engines/process-and-hardware-control.md) • [`regex-parser-engine.md`](docs/engines/regex-parser-engine.md) • [`security-and-cryptography.md`](docs/engines/security-and-cryptography.md) • [`testing-and-benchmarking.md`](docs/engines/testing-and-benchmarking.md) • [`translational-engine.md`](docs/engines/translational-engine.md) • [`weights-update-and-backpropagation-engine.md`](docs/engines/weights-update-and-backpropagation-engine.md)
@@ -342,4 +353,4 @@ The Vetra architecture is comprehensively defined across **192 specification doc
 
 ## License
 
-Vetra is open-source software dual-licensed under either the **Apache License, Version 2.0** or the **MIT License** at your option.
+Vetra is open-source software licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) for the full license text and [`NOTICE`](NOTICE) for copyright and attribution notices.

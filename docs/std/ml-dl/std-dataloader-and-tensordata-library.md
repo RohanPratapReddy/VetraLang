@@ -555,3 +555,74 @@ $export: {
 }
 ```
 
+
+---
+
+# 10. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 10.1 Cross-Language Parity Map
+
+| Capability | C / C++ | Python | Rust | Java | Vetra `$std::data` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Indexed dataset | user array / `std::vector` | `torch.utils.data.Dataset` | `burn::data::dataset::Dataset` | `java.util.List` | `Dataset[T]` trait (`len`, `get`) |
+| Streaming dataset | `std::istream` iterator | `IterableDataset`, generators | `Iterator` | `java.util.stream.Stream` | `IterableDataset[T]`, `SizedIterableDataset[T]` |
+| Worker pool | `std::thread` / TBB | `DataLoader(num_workers=...)` | `rayon`, `crossbeam` | `ExecutorService` | `DataLoader` workers on `$tc` `$p1`, `WorkerInfo` |
+| Batch collation | manual | `default_collate` | manual | manual | `default_collate`, `pad_sequence_collate`, `ragged_nested_collate`, `packed_llm_sequence_collate` |
+| Memory-mapped data | `mmap` | `numpy.memmap` | `memmap2` | `MappedByteBuffer` | `MemoryMappedTensorStore`, `NumpyNpyMemmapDataset` |
+| tf.data options | n/a | `tf.data.Options` | n/a | n/a | `DatasetOptions`, `AutotuneOptions`, `ThreadingOptions` |
+
+## 10.2 Contract Matrix
+
+| Component | Complexity | Ownership | Thread-safety | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `Dataset::get(i)` | `O(1)` for in-memory / mmap, `O(read)` for file-backed | Returns an owned sample; large buffers may be borrowed `$vmem` views if `zero_copy: true` | Must be safe for concurrent `get` from all workers (trait requirement) | `DatasetIndexOutOfBoundsError` |
+| `RandomSampler` | `O(n)` per epoch (Fisher–Yates), `O(1)` per index | Owns permutation buffer | Single consumer (the loader's main thread) | — |
+| `WeightedRandomSampler` | `O(log n)` per draw (alias table build `O(n)`) | Owns alias table | Single consumer | `SamplerWeightInvalidError` |
+| `DistributedSampler` | `O(n / world_size)` | Owns index slice | One per rank | rank/world mismatch ⇒ construction error |
+| `DataLoader::next()` | `O(batch · sample_cost / workers)` | Batch is owned by the caller; staging buffers are recycled | `next()` must be called from one thread | `WorkerTimeoutOrCrashError`, `CollateShapeMismatchError` |
+| `EpochResumeSampler` | `O(1)` state | State is serialized in the hot checkpoint | Snapshot while quiescent | `DataLoaderCheckpointResumeError` |
+| Shard readers (TFRecord/WebDataset/Parquet) | `O(record)` | Record buffers owned per reader | One reader per shard per worker | `CorruptShardRecordError`, `TfRecordCrcMismatchError` |
+
+## 10.3 Edge Cases
+
+1. **`drop_last = false` with a short final batch**: the final batch has `len < batch_size`; downstream code must not assume a fixed leading dimension (this is the most common source of shape errors under `torch.compile`-style tracing).
+2. **`num_workers = 0`**: sampling, loading and collation run inline in the caller; `WorkerInfo` is `None` and `get_worker_info()` returns the absent value.
+3. **Worker death**: a crashed worker is detected by heartbeat timeout and surfaces `WorkerTimeoutOrCrashError`; with `restart_workers: true` the loader re-issues only the lost batch indices so no sample is duplicated or skipped.
+4. **Iterable datasets and sharding**: without `ShardableDataset` support every worker would yield the same stream; the loader refuses `num_workers > 1` on an unsharded `IterableDataset` instead of silently duplicating.
+5. **Zero-length dataset**: `DataLoader` constructs but yields zero batches; `len(loader)` is `0`.
+6. **Determinism**: with `DeterministicMode::Strict`, sample order, augmentation seeds (derived per `(epoch, index)`) and worker scheduling are reproducible regardless of worker count.
+7. **Collation of ragged inputs**: `default_collate` fails with `CollateShapeMismatchError` and reports the first mismatching key and shapes; use `pad_sequence_collate` or `ragged_nested_collate` explicitly.
+8. **Resume after `PWR_FAIL`**: sampler cursor, shuffle seed and the in-flight batch index are part of the hot checkpoint, so the first batch after restore equals the first unconsumed batch.
+9. **Epoch boundary with `InfiniteSampler`**: epoch counter increments on wrap; reshuffle happens with `seed + epoch`.
+
+## 10.4 Worked Example — Deterministic Weighted Loader With Resume
+
+```vetra
+$import: { $std::data; }
+
+$fn: build_loader(&Dataset[Sample] ds, &$arr[f64] weights, u64 seed) -> Result[DataLoader[Batch], DataLoaderCheckpointResumeError] {
+    $var: WeightedRandomSampler sampler <- WeightedRandomSampler::new(weights, num_samples: ds.len(), replacement: true, seed: seed);
+    $var: DataLoaderConfig cfg <- DataLoaderConfig {
+        batch_size: 64u, num_workers: 4u, prefetch_factor: 2u,
+        drop_last: true, pin_to_vmem: true, deterministic: DeterministicMode::Strict
+    };
+    ret Ok(DataLoader::new(ds, sampler, cfg));
+}
+
+$test: "loader_is_deterministic_across_worker_counts" {
+    $var: loader_a <- build_loader(&ds, &w, 7u)?;
+    $var: loader_b <- build_loader_with_workers(&ds, &w, 7u, 1u)?;
+    $for: (a, b) $in loader_a.iter().zip(loader_b.iter()) {
+        assert_eq(a.indices, b.indices);
+    }
+}
+```
+
+## 10.5 Test & Benchmark Guidance
+
+- **Correctness**: every sampler gets a test that the multiset of yielded indices per epoch matches expectation (`permutation` for `RandomSampler`, disjoint cover for `DistributedSampler` across ranks).
+- **Fault injection**: kill a worker mid-epoch, truncate a shard, flip a TFRecord CRC; assert the corresponding typed error (`E8401..E8408` family) and that resume yields no duplicates.
+- **Benchmarks**: samples/s versus `num_workers`, `prefetch_factor` and storage backend; report p50/p99 batch latency and GPU idle fraction; compare mmap vs `io_uring` vs buffered reads.
+- **Cross-links**: [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md) (`.vckpt` carries loader offsets).
+
+> **Convention (`ERR-RANGE`)**: ML/DataLoader numeric codes (`E6004`/`E6005`, `E8401–E8408`, and `E9500–E9699`) and struct-to-code mapping are normatively defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).

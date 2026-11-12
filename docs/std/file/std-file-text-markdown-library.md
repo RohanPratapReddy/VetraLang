@@ -202,3 +202,60 @@ $fn: "entry_text_markdown_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::text`, `markdown`)
+
+## 1. Error Taxonomy (`TextMarkdownError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: TextMarkdownError : u16 {
+    InvalidCharset      = 0,   # Malformed UTF-8/UTF-16 byte sequence under strict decoding
+    FrontmatterSyntax   = 1,   # Unclosed YAML/TOML frontmatter fence ('---' / '+++')
+    PatchHunkMismatch   = 2,   # apply_unified_patch context lines do not match target file
+    NestingLimit        = 3    # Markdown blockquote/list nesting > max_nesting (default 64)
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `TextFile` / `LogTailer` | Owns OS file handle + line buffer; closes on `$drop` | `&mut self` | O(bytes) | `LogTailer` detects inode rotation (`logrotate`) |
+| `SequenceMatcher` / `Differ` | Owns line/token slices + Myers/Patience DP state | `&self` after `set_seqs` | O(N·D) Myers / O(N log N) Patience | `get_close_matches` uses Gestalt ratio |
+| `MarkdownDocument` | Owns arena-allocated CommonMark/GFM AST | `Send + Sync` (immutable read) | Parse O(bytes) linear-time; render O(nodes) | No quadratic backtracking on pathological inputs |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| CRLF vs LF (`LineEnding`) | `TextFile` normalizes `\r\n` -> `\n` by default (`universal_newlines`); `raw` mode preserves exact bytes |
+| XSS in Markdown raw HTML (`render_html(sanitize=true)`) | Strips `<script>`, `<iframe>`, `on*` event attributes, and `javascript:` / `data:text/html` URIs |
+| Pathological `***...` or `[[[...` Markdown | Linear-time delimiter stack with `max_nesting = 64` cap (immune to ReDoS / O(n²) blowup) |
+| `LogTailer` file truncation | Detects `file_size < cursor` and resets cursor to `0` automatically |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::text`, `markdown`) | C (`cmark-gfm`) | C++ (`md4c`) | Python (`difflib` / `fileinput` / `markdown-it-py`) | Rust (`pulldown-cmark` / `similar`) | Java (`commonmark-java` / `java-diff-utils`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Diff / Similarity | `SequenceMatcher`, `unified_diff` | `libxdiff` | `dtl` | `difflib.SequenceMatcher` | `similar::TextDiff` | `DiffUtils.diff` |
+| GFM Markdown | `MarkdownDocument` | `cmark_parse_document` | `md_parse` | `markdown_it.MarkdownIt` | `pulldown_cmark::Parser` | `Parser.builder()` |
+| Multi-file stream | `FileInput` | `fopen` loop | `std::ifstream` | `fileinput.input` | `BufRead` chain | `SequenceInputStream` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "markdown_xss_sanitizer_strips_script" {
+    $var: MarkdownDocument doc <- MarkdownDocument::parse_str("Hello <script>alert(1)</script>", true)?;
+    $var: String html <- doc.render_html(true);
+    assert_false(html.contains("<script>"));
+}
+
+$bench: "gfm_markdown_parse_100kib" {
+    $var: String md <- "# Heading\n\n- item\n".repeat(4000usize);
+    $var: (String _, Vec[TocEntry] _) <-- compile_gfm_markdown_pipeline(&md)?;
+}
+```

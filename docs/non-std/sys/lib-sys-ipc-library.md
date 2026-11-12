@@ -253,3 +253,78 @@ $fn:"invoke_worker_task"() -> void {
     }
 }
 ```
+
+---
+
+# 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::ipc`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: SysIpcError {
+    ErrInvalidMagic,            # FrameHeader.magic_bytes != 0x5349
+    ErrProtocolMismatch(u16),
+    ErrChecksumMismatch,        # CRC32-C verification failed
+    ErrFrameTooLarge(u32),
+    ErrPeerCredDenied(u32),     # Unauthorized UID/PID
+    ErrTicketExpired,
+    ErrTicketSignatureInvalid,
+    ErrBackpressureFull,        # IpcProxyRoute exceeded max_inflight_frames
+    ErrLaneNotBound(string)
+}
+
+$fn:"sys_ipc_error_message"(SysIpcError err) -> string;
+```
+
+**Edge cases**:
+- `WireCodec.decode_frame` validates `magic_bytes == 0x5349`, `protocol_version == 0x0100`, `payload_length <= max_frame_bytes`, and hardware-accelerated `CRC32-C` *before* allocating payload buffers, preventing memory-exhaustion DoS from malformed frames.
+- `PeerCredentialValidator.verify_ticket` checks `expires_at_timestamp > now` and verifies the 64-byte Ed25519 signature in constant time before checking `permitted_operations`.
+- `IpcRoutingProxy.forward_with_backpressure` transitions `ipc_frame_exchange_fsm` to `$state_ipc_backpressure_throttled` when `inflight >= max_inflight_frames`, applying socket read pause until drained.
+
+---
+
+# 9. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `WireCodec` | yes | yes (stateless) | Writes into caller `$buf[u8]` | `O(N)` CRC32-C (`N` payload bytes) |
+| `PeerCredentialValidator` | yes | yes | Stateless OS socket opt + Ed25519 verify | `O(1)` `SO_PEERCRED` + Ed25519 |
+| `MultiLaneIpcBroker` | yes | yes (lane map + UDS pool) | Owns bound lane sockets | `O(1)` lane dispatch |
+| `IpcRoutingProxy` | yes | yes | Owns route table & watermark atomics | `O(R)` route match |
+
+---
+
+# 10. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Binary framing + CRC32-C | custom / Cap'n Proto | `struct` + `zlib` | `bytes` + `crc32c` | Netty `ByteBuf` | `WireCodec`, `FrameHeader` |
+| Kernel `SO_PEERCRED` | `getsockopt(SO_PEERCRED)` | `socket.getsockopt` | `nix::sys::socket::PeerCredentials` | `UnixDomainSocket` | `PeerCredentialValidator` |
+| Multi-lane UDS broker | D-Bus / `libuv` | `asyncio` UDS | `tokio::net::UnixListener` | Netty Epoll | `MultiLaneIpcBroker` |
+
+---
+
+# 11. PERFORMANCE & PLATFORM NOTES
+
+- **Hardware CRC32-C**: `WireCodec` uses x86 SSE4.2 `CRC32` and ARMv8 `CRC32CX` instructions (`> 20 GiB/s` single-core), making frame integrity verification virtually free.
+- **Platforms**: `SO_PEERCRED` maps to `getsockopt(SO_PEERCRED)` on Linux, `getpeereid()` / `LOCAL_PEERCRED` on macOS/BSD, and `GetNamedPipeClientProcessId` on Windows.
+
+---
+
+# 12. TESTING & BENCHMARK GUIDANCE
+
+- Mandatory test matrix: (1) corrupted CRC32-C bit-flip rejection, (2) wrong `magic_bytes` rejection, (3) expired `CapabilityTicket` rejection, (4) `IpcRoutingProxy` backpressure watermark pause & resume.
+- Benchmark `WireCodec.encode_frame` / `decode_frame` throughput (GiB/s) and UDS round-trip latency (µs) across 64 B and 64 KiB payloads.
+
+---
+
+# 13. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { SysIpcError };
+    $fn: { sys_ipc_error_message }
+}
+```

@@ -1915,3 +1915,114 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
     $return: context
 }
 ```
+
+
+---
+
+# 16. CLOSURES (`|args| -> Ret`), CAPTURE MODES & EXPLICIT LIFETIMES (`'a`, `'static`) (`GAP-CONV-15`, `GAP-CONV-16`)
+
+## 1. Canonical Closure / Lambda Syntax & `$move` Capture (`GAP-CONV-15`)
+- **Canonical Syntax**:
+  - Full form: `[$capture_list] [$move] |param1: T1, param2: T2| -> Ret { body }`
+  - Inferred / concise forms: `|x, y| { x + y }` or `|x| x * 2`
+- **Capture Modes**:
+  1. **Inferred Minimal Capture (Default)**: The compiler captures each free variable by the least-restrictive mode needed by `body`: `&T` (shared borrow) if only read, `&mut T` (exclusive borrow) if mutated, or `$move` if consumed/moved out.
+  2. **`$move` Prefix**: `$move |args| -> Ret { ... }` forces all referenced outer bindings to be moved (or copied for `Copy` types) into the closure environment—required when the closure outlives the current stack frame (e.g., `$spawn` / `~>` or returned from a `$fn`).
+  3. **Explicit Per-Variable Capture List**: `[&cfg, &mut acc, $move buf] |x| -> ...` explicitly pins capture mode per variable (`E2000`-range if a variable is used inconsistently with its declared capture mode).
+- **Callable Trait Hierarchy (`$std::core`)**:
+  - `FnOnce(Args...) -> R`: Consumes the closure (`self`) on invocation; implemented by **all** closures.
+  - `FnMut(Args...) -> R`: Borrows `&mut self`; supertrait `FnOnce`; implemented by closures that do not move out of captured state.
+  - `Fn(Args...) -> R`: Borrows `&self`; supertraits `FnMut + FnOnce`; implemented by read-only or non-capturing closures. Non-capturing closures also coerce to function pointers `$fn(Args...) -> R`.
+- **Error Codes**: `E0382` (use of outer binding after `$move` capture), `E2000`-range (calling an `FnOnce` closure more than once; conflicting `&mut` borrow while closure is live), `E1000`-range (callable trait bound mismatch).
+
+## 2. Explicit Lifetime Parameters (`'a`, `'static`) & Elision Rules (`GAP-CONV-16`)
+- **Syntax**:
+  - On functions: `$fn: "name"<'a, 'b: 'a>(&'a str x, &'b str y) -> &'a str { ... }` (`'b: 'a` means `'b` outlives `'a`).
+  - On structs/classes: `$struct: SpanView<'a, T> { &'a [T] slice; uint32 tag; }`.
+  - **`'static`**: Special lifetime spanning the entire program duration (string literals `"..."`, `$const` statics, and required by detached `$routine` / thread spawns).
+- **Lifetime Elision Rules** (applied automatically when `'a` is omitted):
+  1. Each elided input reference parameter receives a distinct fresh lifetime (`'0`, `'1`, ...).
+  2. If there is **exactly one** input lifetime parameter, it is assigned to **all** elided output reference lifetimes.
+  3. In `$mtd` methods, if `&self` or `&mut self` is present, its lifetime is assigned to all elided output reference lifetimes.
+  - If an output reference lifetime remains ambiguous after Rules 1–3, compilation fails with `E2000`-range (`AmbiguousLifetimeElision`), requiring explicit `'a` annotations.
+- **Dangling Reference Prevention**: Returning a reference to a local variable or passing a non-`'static` borrow into a `'static` bound is rejected at compile time with `E2000`-range (`DanglingLifetimeBorrow`).
+
+```vetra
+$use: $std::core::{Fn, FnMut, FnOnce};
+
+# 1. Explicit lifetime on struct & function (GAP-CONV-16)
+$struct: TextWindow<'a> {
+    &'a str head;
+    &'a str tail;
+}
+
+$fn: "pick_longer"<'a>(&'a str lhs, &'a str rhs) -> &'a str {
+    if (lhs.len() >= rhs.len()) { $return: lhs; }
+    $return: rhs;
+}
+
+# Elision Rule 2 applies automatically (single input ref -> output ref)
+$fn: "first_line"(str &s) -> str & {
+    $return: s.split_once("\n").0;
+}
+
+# 2. Closures, $move capture, and Fn/FnMut/FnOnce traits (GAP-CONV-15)
+$fn: "apply_twice"<F: FnMut(int32) -> int32>(int32 init, F &mut step) -> int32 {
+    $var: int32 v <- step(init);
+    $return: step(v);
+}
+
+$fn: "closure_showcase"() -> int32 {
+    $var: int32 factor <- 3;
+    $var: int32 total  <- 0;
+
+    # Fn closure (shared &factor borrow)
+    $var: auto mul <- |int32 x| -> int32 { $return: x * factor; };
+
+    # FnMut closure (exclusive &mut total borrow)
+    $var: auto accum <- |int32 x| -> int32 {
+        total += mul(x);
+        $return: total;
+    };
+
+    $var: int32 res <- apply_twice(2, &mut accum);   # (2*3) + (6*3) = 24
+
+    # $move closure owning a heap buffer for async/detached execution
+    $var: str owned_tag <- str::from("worker-1");
+    $var: auto printer <- $move || -> $void {
+        println(owned_tag);                          # owned_tag moved into closure
+    };
+    printer();                                       # FnOnce / Fn invocation
+    $return: res;
+}
+```
+
+---
+
+# 17. SUPPLEMENTAL REFERENCE: CLOSURES, ABI LAYOUT, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language Struct, Class & Function Comparison
+
+| Feature | Vetra | C (C23) | C++ (C++23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Value struct | `$struct` | `struct` | `struct` | `@dataclass` | `struct` | `record` |
+| Polymorphic class | `$cls` (`$attr`, `$mtd`, `$cslf`/`$ins`) | manual | `class` | `class` | `struct` + `dyn Trait` | `class` |
+| Function / method | `$fn` / `$mtd` | function | function / method | `def` | `fn` | method |
+| Anonymous closure | `\|args\| -> Ret { ... }` (`$move`, `Fn`/`FnMut`/`FnOnce`) | None (func ptr) | `[=]` / `[&]` lambda | `lambda` / nested `def` | `\|x\| ...` / `move \|x\|` | `(x) -> ...` |
+| Lifetime parameters | `'a`, `'static` + elision rules | None (manual) | C++26 `lifetimebound` | None (GC) | `'a`, `'static` + elision | None (GC) |
+| Default & named args | `param <- default`, `name: val` | None | default args only | default + kwargs | None | None |
+| Variadic args | `...any args` / typed pack | `<stdarg.h>` `...` | parameter pack `Args...` | `*args`, `**kwargs` | macros (`vec![]`) | `T... args` |
+| Privacy / anti-dunder | `_` / `$_` (no inherit) / `_$` (internal) | `static` | `private` / `protected` | `_` / `__` | `pub` / private | `private` / `protected` |
+
+## 2. Edge Cases, ABI Layout & Memory Rules
+1. **Zero-Sized `$struct` (ZST)**: A `$struct` with zero fields (e.g., marker states `$struct: $state_empty {}`) has size `0` bytes and alignment `1`; arrays of ZSTs consume `0` bytes in `$vmem`.
+2. **Closure Capture & `$borrow_checker`**: Capturing a `$own` value by move into a closure or `$async` routine makes the outer binding inaccessible (`E0382`); capturing `&mut` prevents concurrent borrows until the closure drops.
+3. **Anti-Dunder Class Copy & Inheritance**: Instantiated object copy skips trailing `_$` members and raises `E0810` if accessed externally (`obj.foo_$`); child `$cls` inheritance blocks leading `$_` members with `E0809`.
+4. **Tail-Call Optimization (TCO)**: Self-recursive tail calls in `$fn` and `$nano_routine` are lowered to jumps in `-O2`/`-O3` (`release`) when no `$drop` destructors remain active in the frame.
+
+## 3. Testing & Cross-Links
+- **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$`, default/named arguments, and `$borrow_checker` diagnostics on moved captures.
+- **Cross-Links**:
+  - OOP & RTTI (`$typeid`, `vtable[-1]`): [`oop-and-meta-programming.md`](oop-and-meta-programming.md)
+  - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
+  - Generics & templates: [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md)

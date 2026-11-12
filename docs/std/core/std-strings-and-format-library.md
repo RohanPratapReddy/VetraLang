@@ -1,6 +1,6 @@
 # STRINGS, NON-OWNING VIEWS, CHARCONV & FORMATTING STANDARD LIBRARY ($std::strings / $std::format)
 
-- **NOTE**: This specification defines the complete Strings & Formatting Standard Library providing C++ Standard Library equivalents for `<string>` (`String` with 23-byte SSO, `WString`, `U8String`, `U16String`, `U32String`), `<string_view>` (`StringView` / `BasicStringView`), `<charconv>` (`to_chars` / `from_chars`), `<format>` (`format`, `format_to`, `vformat`, `Formatter`), and seamless integration with `<regex>` ([`std-regex-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-regex-library.md)) and [`strings-and-encoding.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/conventions/strings-and-encoding.md).
+- **NOTE**: This specification defines the complete Strings & Formatting Standard Library providing C++ Standard Library equivalents for `<string>` (`String` with 23-byte SSO, `WString`, `U8String`, `U16String`, `U32String`), `<string_view>` (`StringView` / `BasicStringView`), `<charconv>` (`to_chars` / `from_chars`), `<format>` (`format`, `format_to`, `vformat`, `Formatter`), and seamless integration with `<regex>` ([`std-regex-library.md`](std-regex-library.md)) and [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -253,4 +253,43 @@ $fn:"format_telemetry_line"(i64 node_id, f64 ratio) -> String {
     ret format("[{}] latency_ratio={:.4f}", id_view, ratio);
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: SSO INVARIANTS, ERRORS, SAFETY & PARITY (`$std::strings`)
+
+## 1. UTF-8, SSO & `charconv` Edge Cases
+
+- **23-byte SSO layout**: `String` (`24 B`) stores strings with `len <= 23` inline in stack/struct memory (`is_sso_inline() == true`), incurring zero `$vmem` heap allocations. Calling `shrink_to_fit()` on a heap-allocated `String` whose `len() <= 23` demotes it back to inline SSO.
+- **Byte vs Codepoint indexing**: `len()` and `substr(pos, count)` operate in `CharT` units (bytes for `String`); `String` maintains valid UTF-8 invariant on `format` / `from_literal` and traps on mid-codepoint slicing in `debug` profile (`ERR_STR_005`).
+- **`charconv` (`to_chars_*` / `from_chars_*`)**:
+  - `base` must be in `[2, 36]` (`ERR_STR_003` otherwise).
+  - `from_chars` does **NOT** skip leading whitespace and stops at the first non-digit character, setting `next_ptr` to the unconsumed suffix.
+  - `to_chars_float` (Ryū) produces the shortest decimal string that round-trips back to the exact IEEE-754 bit pattern under `from_chars_float` (Eisel-Lemire).
+- **`stoi` / `stoll` / `stod`**: skip leading whitespace, accept `base == 0` auto-detection (`0x`, `0`), and return `Err` on overflow or unparsed trailing characters.
+
+## 2. Error Codes (`ERR_STR_001`–`ERR_STR_007`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_STR_001` | `INDEX_OUT_OF_BOUNDS` | `StringView.at(idx)` or `substr(pos, ...)` with `pos > len` |
+| `ERR_STR_002` | `BUFFER_TOO_SMALL` | `to_chars_*` destination `[first, last)` cannot hold output |
+| `ERR_STR_003` | `INVALID_BASE` | `base < 2` or `base > 36` in `to_chars_int` / `from_chars_int` |
+| `ERR_STR_004` | `PARSE_OVERFLOW_OR_SYNTAX` | `from_chars_*` or `stoi`/`stod` invalid digits or numeric out-of-range |
+| `ERR_STR_005` | `INVALID_UTF8_BOUNDARY` | Slice/insert splits a multi-byte UTF-8 scalar value |
+| `ERR_STR_006` | `FORMAT_SPEC_INVALID` | Malformed `{...}` or `%` format specifier or argument type mismatch |
+| `ERR_STR_007` | `ALLOCATION_FAILED` | `$vmem.$tier2_dram` string buffer growth exceeded available memory |
+
+## 3. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `String` and `StringView` are `Send + Sync` for shared `&self` reads; `StringView` borrows its backing buffer under `$borrow_checker` lifetime `'a` so dangling views after `String` mutation/drop are rejected at compile time.
+
+| Feature | C | C++20 | Python | Rust | Java | Vetra (`$std::strings`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Owned SSO string | `char*` | `std::string` | `str` (imm.) | `String` | `StringBuilder` | `String` (23B SSO) |
+| Non-owning view | – | `std::string_view` | `memoryview` | `&str` | `CharSequence` | `StringView` |
+| Locale-free numconv | `strtol` (locale) | `<charconv>` | `int()` / `float()` | `parse()` / `ryu` | `Integer.parseInt` | `to_chars_*`, `from_chars_*` |
+| Brace formatting | `snprintf` | `std::format` | `str.format` / f-string | `format!` | `String.format` | `format`, `format_to` |
+
+- **Test guidance**: round-trip test `from_chars_float(to_chars_float(x)) == x` across 10⁶ finite `f32`/`f64` values including subnormals, `-0.0`, `Inf`, and `NaN`; test SSO boundary at lengths `22, 23, 24, 25`.
 

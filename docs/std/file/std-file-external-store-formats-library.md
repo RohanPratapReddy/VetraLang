@@ -257,3 +257,49 @@ $export: {
 }
 ```
 
+---
+
+# 7. SUPPLEMENTAL REFERENCE: OWNERSHIP, THREAD-SAFETY, SECURITY INVARIANTS, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::stores`)
+
+## 1. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `ShardedSafetensorsStore` | Memory-maps (`mmap`) shard files zero-copy into `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (read-only tensor views) | Header parse O(tensors); tensor slice O(1) | Validates JSON header size & non-overlapping offsets before mapping |
+| `PyTorchArchive` / `JoblibStore` | Opens ZIP/pickle stream inside **non-executing** opcode VM | `&mut self` during audit/decode | O(opcodes) | Never invokes Python `eval`, `os.system`, or arbitrary `__reduce__` |
+| `GgufStore` / `OnnxStore` / `TfliteStore` | `mmap`-backed tensor/graph reader | `Send + Sync` | O(tensors) | Validates quantization block alignment & external `.onnx_data` bounds |
+| `ProtoSchema` / `AvroContainerFile` | Owns compiled `.proto`/Avro schema | `ProtoSchema` is `Send + Sync`; `AvroContainerFile` reader is `&mut self` | O(wire_bytes) | Enforces recursion depth cap (`<= 100`) on nested messages |
+
+## 2. Security & Edge-Case Invariants
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Untrusted `.pt` / `.pkl` with `GLOBAL` / `REDUCE` outside allowlist | Blocked with `ERR_EXT_003` before any object instantiation |
+| `.safetensors` integer overflow or overlapping `data_offsets` | Rejected with `ERR_EXT_004` before returning any slice |
+| `.onnx` path-traversal in `external_data.location` | Canonicalized inside model directory; escapes rejected |
+| `.pb` / `.fbs` cyclic vtable or varint > 64 bits | Rejected with `ERR_EXT_014` |
+| Endianness on `.mat` / `.rds` / `.safetensors` | `.safetensors` & `.gguf` are little-endian; `.rds` XDR is big-endian; `.mat` honors `MI` endian indicator |
+
+## 3. Cross-Language Equivalence Map
+
+| Format | Vetra (`$std::$file::stores`) | C / C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Safetensors | `ShardedSafetensorsStore` | `safetensors.h` | `safetensors` | `safetensors` | `safetensors-java` |
+| GGUF | `GgufStore` | `llama.cpp` (`gguf_init_from_file`) | `gguf` | `candle-core::quantized::gguf_file` | `llama.cpp` JNI |
+| ONNX / TFLite | `OnnxStore`, `TfliteStore` | `onnxruntime`, `tflite` | `onnx` | `ort` / `tract` | `onnxruntime-java` |
+| Protobuf / FlatBuffers / Avro | `ProtoSchema`, `FlatBufStore`, `AvroContainerFile` | `protobuf`, `flatbuffers`, `avro-c` | `protobuf`, `fastavro` | `prost`, `flatbuffers`, `apache-avro` | `protobuf-java`, `avro` |
+
+## 4. Test & Benchmark Guidance
+
+```vetra
+$test: "pickle_sandbox_blocks_reduce_exploit" {
+    $var: StoreInspectionReport rep <- $std:$file:stores::inspect_store("testdata/malicious_reduce.pt")?;
+    assert_false(rep.safety_audit_passed);
+}
+
+$bench: "safetensors_mmap_zero_copy_open" {
+    $var: ShardedSafetensorsStore s <- ShardedSafetensorsStore::open("testdata/model.safetensors")?;
+    assert_true(s.tensor_count() > 0usize);
+}
+```
+

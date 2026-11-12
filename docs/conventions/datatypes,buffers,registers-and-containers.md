@@ -947,3 +947,129 @@ $pl: ($name <- "register_dma_ring_pipeline"; $threading <- SIME; $pipelining <- 
 ### Canonical `Origin` Deduplication & `±Delta` Storage Across All Containers & Types
 
 Every buffer, register bank, array (`$arr`, `$buf`), dynamic collection (`$list`, `$dict`, `$tuple`, `$set`), and user `$struct` keeps its **own distinct, independent logical `$vmem` address**, while [`__vetragot__`](dunder-variables-and-special-identifiers.md) (`memory-safety.md`) automatically deduplicates identical values into a **single shared physical `Origin`** and encodes similar values as **`Origin ± delta`** across `$tier0_cache` (CPU/GPU cache), `$tier1_vram` (GPU VRAM), `$tier2_dram` (Host RAM), `$tier3_cxl`, `$tier4_zram`, and `$tier5_storage` (NVMe Storage)—executing atomic Copy-on-Write / Re-Delta updates on writes so sibling containers/variables never alias or break.
+
+
+---
+
+# 13. TYPE ALIASES, NOMINAL NEWTYPES, UNIONS, NEVER TYPE & PAYLOAD ENUMS (`GAP-CONV-12`, `GAP-SD-02`)
+
+## 1. Transparent Type Aliases (`$type`)
+- **Syntax**: `$type: Alias = Target;` (or generic `$type: StringMap<V> = $dict[str, V];`).
+- **Semantics**: `Alias` is **transparently identical** to `Target`—values of `Alias` and `Target` are freely interchangeable without casting, and `$typeid(Alias) == $typeid(Target)`.
+- **Rules & Error Codes**:
+  1. Recursive/cyclic `$type` definitions without indirection (e.g., `$type: Bad = (Bad, int32);`) are rejected at compile time with `E1000`-range `CyclicTypeAlias`.
+  2. Generic parameters on `$type` are not checked for trait bounds until instantiation unless explicit constraints are attached.
+
+## 2. Nominal Newtypes (`$newtype` / Tuple `$struct`)
+- **Syntax**: `$newtype: Meter = float64;` or single-field tuple struct `$struct: Meter(float64);` (with optional `$derive(Eq, Ord, Hash, Copy)`).
+- **Semantics**: Creates a **distinct nominal type** with **zero runtime overhead** (ABI-identical to the wrapped inner type).
+- **Rules & Error Codes**:
+  1. Implicit coercion between `Meter`, `Second`, and `float64` is forbidden (`E1000`-range `TypeMismatch`), preventing unit/domain confusion at compile time.
+  2. Construction uses `Meter(12.5)` and unwrapping uses `.0` (or pattern matching `let Meter(v) <- m;`).
+
+## 3. C-ABI Untagged `$union` (Unsafe-Gated Reads)
+- **Syntax**: `$union: Name { FieldType1 f1; FieldType2 f2; ... }` (with optional `$@ repr(C)`).
+- **Layout**: All fields share byte offset `0`; `sizeof(Name) == max(sizeof(f_i))` rounded up to `alignof(Name) == max(alignof(f_i))`.
+- **Safety & Error Codes**:
+  1. Field **writes** to `Copy` fields are safe; **reading** any `$union` field requires an explicit `$unsafe { ... }` block because the compiler does not track the active variant. Reading a `$union` field outside `$unsafe` triggers `E2000`-range `UnsafeUnionFieldAccess`.
+  2. Non-`Copy` types with `$drop` destructors cannot be stored directly in a `$union` unless wrapped in `$ManuallyDrop[T]` (`E1000`-range).
+
+## 4. Diverging Never Type (`!` / `$never`)
+- **Syntax**: `!` (shorthand) or `$never` (canonical sigil).
+- **Semantics**: The uninhabited bottom type ($\bot$) representing computations that never return normally (`$panic(...)`, `process::exit(...)`, infinite `loop {}` without `break`, or `return`/`break`/`continue` expressions).
+- **Rules & Error Codes**:
+  1. `!` coerces implicitly to **any** type `T`, enabling `$var: int32 x <- match opt { Some(v) => v, None => $panic("missing") };`.
+  2. Attempting to construct or allocate a value of type `!` directly, or storing it in a non-diverging field without uninhabited enum optimization, is rejected (`E1000`-range).
+
+## 5. Data-Carrying `$enum` Payloads & `ErrorKind` / `kind()` Pairing (`GAP-SD-02`)
+Vetra formally supports **two** complementary `$enum` error/variant patterns:
+1. **Algebraic Data-Carrying `$enum` Variants (`Variant(T)` / `Variant { ... }`)**:
+   - Variants may carry tuple payloads `Timeout(uint64)` or struct payloads `InvalidHeader { str field; uint16 code; }` alongside unit variants `Closed`.
+   - Represented as a tagged union (discriminant + aligned payload); `match` / `if let` must be exhaustive (`E1000`-range `NonExhaustiveMatch`).
+2. **C-ABI `u16` Code `$enum` + Paired `$struct` with `.kind()`**:
+   - Used across `$std::db`, `$std::file`, `$std::net`, and `$std::crypto` where fixed `u16` error codes and flat ABI structs are required:
+     - Define `$enum: FooErrorKind : uint16 { NotFound = 1, Timeout = 2, ... }`.
+     - Define `$struct: FooError { FooErrorKind kind; uint16 code; str message; }` with `$mtd: kind(&self) -> FooErrorKind { $return: self.kind; }`.
+
+```vetra
+# 1. Transparent type alias & nominal newtype
+$type: ByteSlice = &[uint8];
+$newtype: Milliseconds = uint64;
+$newtype: Seconds      = uint64;
+
+# 2. C-ABI untagged $union (unsafe-gated field reads)
+$union: RegisterWord {
+    uint64 raw;
+    float64 f64_view;
+    Arr[uint8:8] bytes;
+}
+
+# 3. Data-carrying $enum (GAP-SD-02)
+$enum: TransportError {
+    TimedOut(Milliseconds),
+    ProtocolFault { uint16 code; str detail; },
+    Disconnected
+}
+
+# 4. Paired u16 $enum + $struct with kind() (GAP-SD-02)
+$enum: StorageErrorKind : uint16 {
+    NotFound   = 1,
+    Permission = 2,
+    Corrupted  = 3
+}
+
+$struct: StorageError {
+    StorageErrorKind _kind;
+    str message;
+    $mtd: kind(&self) -> StorageErrorKind { $return: self._kind; }
+}
+
+# 5. Diverging never type (!) / $never
+$fn: "abort_with"(str msg) -> ! {
+    $panic(msg);
+}
+
+$fn: "decode_and_check"(RegisterWord w, Option[uint64] limit) -> uint64 {
+    $var: uint64 max_val <- match (limit) {
+        Option::Some(v) => v,
+        Option::None    => abort_with("limit required"),  # ! coerces to uint64
+    };
+    $var: uint64 bits <- $unsafe { w.raw };               # $union read inside $unsafe
+    $return: if (bits > max_val) { max_val } else { bits };
+}
+```
+
+---
+
+# 14. SUPPLEMENTAL REFERENCE: TYPE CONVERSIONS, CROSS-LANGUAGE COMPARISON & EDGE CASES
+
+## 1. Cross-Language Scalar, Register & Buffer Comparison
+
+| Concept | Vetra | C (C23) | C++ (C++23) | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Fixed-width integers | `int4`..`int8k`, `uint4`..`uint16k` | `int8_t`..`int64_t`, `_BitInt(N)` | `std::int8_t`..`uint64_t` | Arbitrary-precision `int` | `i8`..`i128`, `u8`..`u128` | `byte`..`long`, `BigInteger` |
+| Micro-floats & extended floats | `float4`..`float16k` (E4M3, E5M2, bf16, fp128) | `float`, `double`, `_Float16` | `std::float16_t`..`float128_t` | `float` (64-bit) | `f32`, `f64` (`f16`/`f128` nightly) | `float`, `double` |
+| Complex numbers | `cmplx-int*`, `cmplx-float*` | `_Complex` | `std::complex<T>` | `complex` (f64) | `num_complex::Complex` | library |
+| Bitfields / HW registers | `REG[size]` (`$reg`) | `struct { unsigned x:4; }` | `std::bitset<N>` | `int` bitmasks | `bitflags!` / packed structs | `BitSet` |
+| Streaming buffers | `BUF[topology:dtype:size]` (9 topologies) | ring buffer (manual) | `boost::circular_buffer` | `collections.deque(maxlen=N)` | `VecDeque` / ringbuf | `ArrayBlockingQueue` |
+| Compressed pointers | `$tny-ptr` | pointer compression (JVM/V8) | offset_ptr | N/A | `NonZeroU32` index | CompressedOops |
+| Type alias / Newtype | `$type` / `$newtype` | `typedef` | `using` | `type` / `NewType` | `type` / tuple `struct` | None |
+| Untagged union / Never | `$union` (`$unsafe` read) / `!` (`$never`) | `union` / `_Noreturn` | `union` / `[[noreturn]]` | `NoReturn` / `Never` | `union` / `!` | None |
+| Payload `$enum` | `$enum` `Variant(T)` & `u16`+`$struct` | tagged `struct`+`union` | `std::variant` | `Union` / `@dataclass` | `enum` `Variant(T)` | `sealed interface` + `record` |
+
+## 2. Type Conversion & Promotion Rules
+1. **No Implicit Narrowing**: Assigning a wider integer or float (`int64` -> `int32`, `float64` -> `float32`) or mixing signed and unsigned operands implicitly is a compile-time type error (`E1000`-range); use explicit checked or bit-exact casts (`$std::cast` / `(T)expr` / `expr as T`).
+2. **Sub-Byte & Multi-Limb Integers**:
+   - `int4`/`uint4` pack 2 elements per byte inside arrays/buffers (`Arr[uint4:N]`, `$buf`), or widen to 8/32-bit GPRs during scalar ALU ops.
+   - `int128`..`int8k` lower to multi-limb arithmetic or wide vector registers (AVX-512 / SVE2) with constant-time carry propagation when tagged `$const_time`.
+3. **Buffer Overflow/Underflow Semantics**: Bounded `BUF[FIFO:N]` / `LIFO` / `SISO` return `bool` / `Result` on non-blocking `try_push`/`try_pop` and trap or overwrite-oldest only when configured with `$ring_overwrite: true`.
+
+## 3. Edge Cases, Performance & Testing Guidance
+- **Micro-Float Saturation (`float4`, `float8` E4M3)**: E4M3 has no `Inf` representation (saturates or encodes `NaN` at `0x7F`/`0xFF`); E5M2 preserves IEEE `Inf`/`NaN` semantics.
+- **`$tny-ptr` Bounds**: Tiny pointers encode offsets relative to an arena base in `$vmem`; exceeding the arena span traps at compile/runtime rather than wrapping silently.
+- **Testing**: Test `int4`/`uint4` packing boundaries, multi-limb carry/borrow at 64/128/256/512-bit boundaries, all 9 `$buf` topologies under concurrent producers/consumers, and `$tny-ptr` arena boundary checks.
+
+## 4. Cross-Links
+- Constants & literals matrix: [`containers-and-constants.md`](containers-and-constants.md)
+- Memory ops & safe casting: [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md)
+- Collections & data structures: [`collections-and-data-structures.md`](collections-and-data-structures.md)

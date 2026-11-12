@@ -425,3 +425,74 @@ $fn: boot_guest_vcpu_loop() -> $bool {
     $return exit_handler.dispatch_exit(&mut vcpu, exit_info);
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases (`$lib::virt::hypervisor`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: HypervisorError {
+    ErrVmxNotSupported,         // CPUID.1:ECX.VMX == 0 or BIOS locked IA32_FEATURE_CONTROL
+    ErrVmxonFailed,             // VMXON failed (non-4KiB-aligned or CR4.VMXE unset)
+    ErrVmcsInvalidPointer,      // VMPTRLD / VMCLEAR failed
+    ErrVmEntryInvalidState($u32), // VM-entry failed due to invalid guest/host VMCS field
+    ErrEptViolation($u64),      // Unhandled guest physical address fault
+    ErrTripleFault,             // Guest triple-faulted; vCPU halted
+    ErrUnhandledVmExit($u32)
+}
+
+$fn: hypervisor_error_message(err: HypervisorError) -> $str;
+````
+
+**Edge cases**:
+- `VMXON` and `VMCS` physical regions MUST be 4 KiB-aligned (`phys & 0xFFF == 0`), write-back cacheable (`IA32_VMX_BASIC[53:50]`), and stamped with `vmcs_revision_id` at byte offset `0` before `VMPTRLD`.
+- On `EXIT_REASON_CPUID` (`10`) and `EXIT_REASON_IO_INSTRUCTION` (`30`), `VmExitHandler.dispatch_exit` MUST advance `vcpu.guest_state.rip += exit_info.instruction_length` before `VMRESUME`; failing to advance `RIP` causes an infinite VM-exit loop.
+- On `EXIT_REASON_EPT_VIOLATION` (`48`), do **not** advance `RIP`—map the backing host physical frame in EPT and re-execute the faulting guest instruction.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `HypervisorEngine` | yes | yes | Owns `VMXON` per-CPU regions | `O(1)` probe/enable |
+| `VirtualCpu` | yes (only when VMCS `VMCLEAR`ed) | no (pinned to executing pCPU) | Owns 4 KiB VMCS & register state | `O(1)` `VMLAUNCH`/`VMRESUME` |
+| `VmExitHandler` | yes | no | Owns exit counters & device map | `O(1)` exit dispatch |
+
+---
+
+## 9. Equivalent Features in Other Standard Libraries
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| VT-x / SVM / KVM vCPU | Linux KVM (`ioctl(KVM_RUN)`) | none | `kvm-ioctls` / `x86::vmx` | none | `HypervisorEngine`, `VirtualCpu` |
+| VM-Exit dispatch | QEMU/KVM `kvm_cpu_exec` | none | `rust-vmm` | none | `VmExitHandler` |
+
+---
+
+## 10. Performance & Platform Notes
+
+- **VPID & EPT**: Enabling `enable_vpid: true` and `enable_ept: true` eliminates full TLB flushes on `VMRESUME` / `VM-Exit`, cutting vCPU exit round-trip overhead to `~400–900` cycles on modern Intel/AMD silicon.
+- **Migrating vCPUs**: Before migrating a `VirtualCpu` to a different physical core, execute `VMCLEAR` on the source pCPU so cached VMCS state is flushed to DRAM.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+- Test `VmExitHandler` unit logic (`CPUID` leaves `0x0`, `0x40000000`, `IO` port decode, `EPT` violation) in userspace without ring-0 hardware, and run full `VMLAUNCH` boot tests under nested KVM (`-cpu host,+vmx`).
+- Benchmark VM-exit round-trip cycles (`CPUID` microbenchmark) and `EPT` page-fault resolution latency.
+
+---
+
+## 12. Addendum Export Declarations (`$export`)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export: {
+    $enum: { HypervisorError };
+    $fn: { hypervisor_error_message }
+}
+````

@@ -349,3 +349,56 @@ $fn:"setup_nic_ring_buffer"() -> void {
     }
 }
 ```
+
+---
+
+# 9. EXTENDED API REFERENCE: ALLOCATOR MATRIX, ERRORS, SAFETY & PARITY (`$std::mem`)
+
+## 1. Allocator Complexity & Alignment Matrix
+
+| Allocator | Alloc Time | Free Time | Fragmentation | Thread-Safety | `$vmem` Backing |
+| :--- | :-: | :-: | :--- | :--- | :--- |
+| `ArenaAllocator` | O(1) bump | O(1) bulk `reset()` | 0% external | `Send` (single-writer) | `$tier2_dram` |
+| `SlabAllocator[T]` | O(1) freelist | O(1) freelist | 0% internal | `Send` (sharded per-core optional) | `$tier1_sram` / `$tier2_dram` |
+| `BuddyAllocator` | O(log(max/min)) | O(log(max/min)) coalesce | Internal power-of-2 rounding | `Send` (external lock for MT) | `$tier2_dram` |
+| `PoolAllocator` | O(1) | O(1) | Fixed chunk size | `Send` | `$tier2_dram` |
+| `StackAllocator` | O(1) | O(1) `pop_to_marker` | 0% (strict LIFO) | `Send` | `$tier1_sram` / `$tier2_dram` |
+
+## 2. Edge Cases & Ownership Contracts
+
+- **Zero-sized & zero-count allocations**: `ArenaAllocator.alloc[T](0)` returns a valid, `align_of[T]()`-aligned non-null sentinel pointer without advancing `current_offset`.
+- **Alignment rounding**: all allocators honor `align_of[T]()` (or explicit `align` in `StackAllocator.push_alloc`, which must be a power of two, else `ERR_MEM_002`).
+- **`BuddyAllocator` power-of-two invariant**: `min_size >= 64` and `max_size >= min_size` MUST both be powers of two (`ERR_MEM_001` otherwise).
+- **`Shared[T]` reference cycles**: `Shared[T]` uses atomic strong/weak refcounts (`Arc` semantics); cyclic `Shared` graphs leak unless broken with `Weak[T]`.
+- **`Pinned[T]` & `__stackpointer__`**: `Pinned[T]` marks the underlying `$vmem` slot non-relocatable in `__addr_trans_table__` so background compaction never moves the physical address during active DMA.
+- **`PageLockedBuffer` privileges**: if `mlock` / `VirtualLock` exceeds `RLIMIT_MEMLOCK` or 2 MiB HugePages are unavailable, `alloc` returns `Err(ERR_MEM_004)` without leaking virtual mappings.
+
+## 3. Error Codes (`ERR_MEM_001`–`ERR_MEM_008`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_MEM_001` | `INVALID_BUDDY_BOUNDS` | `min_size` / `max_size` not power of two or `min_size > max_size` |
+| `ERR_MEM_002` | `INVALID_ALIGNMENT` | `align` is 0 or not a power of two |
+| `ERR_MEM_003` | `ALLOCATOR_OUT_OF_MEMORY` | Arena, slab, buddy, pool, or stack capacity exhausted |
+| `ERR_MEM_004` | `DMA_PAGE_LOCK_FAILED` | `mlock` / `VirtualLock` / HugePage reservation denied (`ENOMEM` / `EPERM`) |
+| `ERR_MEM_005` | `INVALID_STACK_MARKER` | `StackAllocator.pop_to_marker` passed marker `> current_offset` |
+| `ERR_MEM_006` | `DOUBLE_FREE_OR_FOREIGN_PTR` | `deallocate` / `free_chunk` given pointer outside allocator range (debug profile) |
+| `ERR_MEM_007` | `SHARED_REFCOUNT_OVERFLOW` | `Shared[T]` clone exceeded `u64::MAX / 2` references |
+| `ERR_MEM_008` | `DMA_BUS_ADDR_UNAVAILABLE` | Unprivileged process lacks `/proc/self/pagemap` or IOMMU bus address mapping |
+
+## 4. Thread-Safety, Platform Notes & Parity
+
+- **Smart pointers**: `Unique[T]` is `Send` if `T: Send` and `Sync` if `T: Sync`. `Shared[T]` and `Weak[T]` are `Send + Sync` when `T: Send + Sync` (atomic `fetch_add`/`fetch_sub` with `Release`/`Acquire` fence on drop).
+- **Barriers & cache ops**: `memory_fence_acquire/release/full` lower to `dmb ish` (AArch64) or compiler barrier + `mfence` (x86_64). `cache_line_flush` lowers to `clflushopt` (x86_64) or `dc cvac` (AArch64).
+
+| Feature | C | C++ | Python | Rust | Java | Vetra (`$std::mem`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Arena / Pool | – | `std::pmr::monotonic_buffer_resource` | – | `bumpalo` | `Arena` (FFM) | `ArenaAllocator`, `PoolAllocator` |
+| Exclusive pointer | `malloc` / `free` | `std::unique_ptr` | – | `Box<T>` | – | `Unique[T]` |
+| Atomic ref-count | – | `std::shared_ptr` / `weak_ptr` | refcount + GC | `Arc<T>` / `Weak<T>` | GC | `Shared[T]`, `Weak[T]` |
+| Pinned / DMA memory | `mlock` | – | `mmap.mlock` | `Pin<Box<T>>` | `MemorySegment` | `Pinned[T]`, `PageLockedBuffer` |
+
+## 5. Test & Benchmark Guidance
+
+- **Leak & cycle tests**: allocate 10⁵ `Unique[T]` and `Shared[T]` objects across threads; verify `strong_count() == 1` after worker join and `Weak.upgrade().is_none()` after last `Shared` drop.
+- **Allocator benchmark**: measure `ArenaAllocator.alloc` (< 2 ns) and `SlabAllocator.allocate`/`deallocate` (< 5 ns) vs general-purpose heap.

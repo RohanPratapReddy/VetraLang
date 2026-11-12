@@ -263,3 +263,67 @@ $fn: "entry_json_jsonl_worked_example"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 8. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::json`)
+
+## 1. Error Taxonomy (`JsonError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: JsonError : u16 {
+    SyntaxError         = 0,   # Unexpected token, trailing comma in strict RFC 8259, or unclosed string
+    InvalidUtf8         = 1,   # Non-UTF-8 byte or unpaired UTF-16 surrogate (\uD800..\uDFFF)
+    DepthExceeded       = 2,   # Nesting depth > max_depth (default 128)
+    DuplicateKey        = 3,   # Repeated object key under DupKeyPolicy::RejectError
+    InvalidNumber       = 4,   # NaN/Infinity in strict RFC 8259 or integer overflow
+    PointerNotFound     = 5,   # RFC 6901 JsonPointer target missing
+    PatchTestFailed     = 6,   # RFC 6902 "test" operation mismatch
+    SchemaViolation     = 7    # Instance failed JsonSchemaValidator draft 2020-12 check
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `JsonDocument` | Owns SIMD structural tape + string arena in `$vmem.$tier2_dram` | `Send + Sync` (immutable read); `&mut self` for patch | Parse O(bytes) (~2–4 GB/s AVX-512); lookup O(1) array / O(keys) object | Eisel-Lemire fast float64 parsing |
+| `IJsonParser` | Streaming pull parser over bounded ring buffer | `&mut self` | O(1) RAM, O(bytes) I/O | Suitable for multi-GB JSON files |
+| `JsonlStreamReader` / `JsonlAppender` | Owns file descriptor + checkpoint inode/offset | `&mut self` | O(line_bytes) | Truncates torn trailing line on crash recovery |
+| `JsonSchemaValidator` | Compiled DFA/AST schema | `Send + Sync`; `validate` takes `&self` | O(instance_nodes) | Share across worker threads |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Duplicate object keys | `DupKeyPolicy::LastWins` (RFC 8259 default), `FirstWins`, or `RejectError` |
+| `NaN` / `Infinity` floats | Rejected in `Rfc8259Strict`; allowed only in `Json5` / `AllowNan` dialect |
+| Deeply nested `[[[[...` | Aborts at `max_depth` (default 128) with `DepthExceeded` (prevents stack overflow) |
+| `JsonlAppender` torn write after power loss | `jsonl_stream_appender_fsm` truncates incomplete trailing line to last `\n` before appending |
+| RFC 6901 `~0` and `~1` escapes | Decoded in order: `~1` -> `/`, then `~0` -> `~` |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::$file::json`) | C (`yyjson` / `cJSON`) | C++ (`simdjson` / `nlohmann::json`) | Python (`json` / `orjson` / `ijson`) | Rust (`serde_json` / `simd-json`) | Java (`Jackson` / `Gson`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DOM / Tape | `JsonDocument` | `yyjson_doc` | `simdjson::ondemand::document` | `orjson.loads` | `serde_json::Value` | `JsonNode` |
+| Streaming SAX/pull | `IJsonParser` | `yajl` | `simdjson::ondemand` | `ijson.parse` | `serde_json::Deserializer` | `JsonParser` |
+| JSON Pointer / Patch | `JsonPointer`, `apply_patch` | `yyjson_ptr_get` | `nlohmann::json_pointer` | `jsonpointer` / `jsonpatch` | `json_patch` | `JsonPointer` |
+| JSON Schema | `JsonSchemaValidator` | N/A | `json-schema-validator` | `jsonschema` | `jsonschema` | `networknt/json-schema-validator` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "json_pointer_and_rfc6902_patch" {
+    $var: JsonDocument doc <- JSONDecoder::decode_str("{\"a\":{\"b\":1}}")?;
+    $var: JsonPointer ptr <- JsonPointer::parse("/a/b")?;
+    assert_true(ptr.resolve(&doc.root())?.as_i64() == Some(1i64));
+}
+
+$bench: "simd_json_parse_1mib" {
+    $var: $buf[u8] payload <- read_file_bytes("testdata/1mib.json")?;
+    $var: JsonDocument _ <- parse_simd_json_tape_pipeline(&payload, JsonReadOptions::default())?;
+}
+```

@@ -780,3 +780,42 @@ $pipeline: ($name <- "realtime_audio_dsp"; $mode <- streaming) {
 }
 ```
 
+---
+
+# 12. ERROR MODEL, EDGE CASES, REAL-TIME OWNERSHIP & BENCHMARK GUIDANCE
+
+## 1. `SignalsError` & Edge Cases
+
+```vetra
+$enum: SignalsError {
+    NonPositiveSampleRate,         # fs <= 0.0
+    NyquistFrequencyExceeded,      # cutoff_hz >= fs / 2.0 or negative cutoff
+    UnstableIirPole,               # discrete pole |z| >= 1.0 or continuous Re(s) >= 0.0
+    InvalidFilterOrder,            # order == 0 or odd order for bandpass/bandstop
+    LengthMismatch,                # input/reference signal length mismatch in adaptive/convolve
+    NonConvergentTrimPoint         # NonlinearLocalizer::find_operating_point failed to trim
+}
+```
+
+| Condition / Operation | Behaviour | Notes |
+| :--- | :--- | :--- |
+| `IirDesigner` with `cutoff >= fs / 2.0` | `Err(SignalsError::NyquistFrequencyExceeded)` | Pre-warping `tan(pi * fc / fs)` blows up at `fs/2` |
+| `filtfilt` on short signal (`len < 3 * padlen`) | `Err(SignalsError::LengthMismatch)` | Gustafsson initial condition requires `len > max(na, nb) * 3` |
+| `StateVariableFilter::process_sample` | `O(1)` lock-free, **zero heap allocation** | Safe on hard-real-time `$pl` audio threads |
+| `PartitionedConvolverPl` (`NUPOLS`) | `O(log N)` FFT per partition block | Pre-allocates ring buffers in `$vmem.$tier0_cache` on construction |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+## 2. Thread-Safety, Memory Ownership & Testing
+
+- **Thread-Safety & Ownership**: `DiscreteSignal[T]` owns its sample `$arr[T]` in `$vmem.$tier0_cache` / `$tier2_dram`. Filter designs (`SosCascade`, `FirFilter`) are immutable and `$sync`-safe; filter *delay states* (`StateVariableFilter`, `nlms_w`) are per-channel mutable state (`&mut self`).
+
+```vetra
+$test: "signals_filter_and_nyquist_smoke" {
+    $var: DiscreteSignal[float64] imp <- SignalGen::unit_impulse(64u, 0, 1000.0);
+    assert_true(abs(imp.energy() - 1.0) < 1e-12);
+    assert_true(abs(imp.duration_sec() - 0.064) < 1e-12);
+}
+```
+
+

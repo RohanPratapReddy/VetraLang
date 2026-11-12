@@ -436,3 +436,47 @@ $fn: "entry_decompositions_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 6. COMPLETE API REFERENCE ADDENDUM — SKETCHING, PIVOT STRATEGY, EDGE CASES & BENCHMARKS
+
+## 1. Missing Enum & Class (`PivotStrategy`, `RandomizedSketchEngine`)
+
+```vetra
+$enum: PivotStrategy { NoPivot, PartialRowPivot, CompleteFullPivot, RookPivot }
+
+$cls: "RandomizedSketchEngine" {
+    $mtd: "gaussian_sketch"(&Mat[float64] A, u64 sketch_dim, Option[u64] seed <- None) -> Mat[float64];
+    $mtd: "srht_sketch"(&Mat[float64] A, u64 sketch_dim, Option[u64] seed <- None) -> Mat[float64]; # Subsampled Randomized Hadamard Transform O(mn log m)
+    $mtd: "count_sketch"(&Mat[float64] A, u64 sketch_dim, Option[u64] seed <- None) -> Mat[float64];
+}
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / Error | Notes |
+| :--- | :--- | :--- |
+| `cholesky(A)` on indefinite / non-SPD matrix | `DecompositionError::NotSymmetricPositiveDefinite` | Use `ldlt_bunch_kaufman` for symmetric indefinite matrices |
+| `solve_sylvester(A, B, C)` with common eigenvalue `lambda_i(A) + lambda_j(B) == 0` | `Err(DecompositionError::SylvesterCommonEigenvalueSingular)` | Detected in Bartels–Stewart triangular back-substitution |
+| `cholesky_rank1_update(..., downdate: true)` breaks SPD | `Err(DecompositionError::NotSymmetricPositiveDefinite)` | Hyperbolic Householder / Linpack `dchdd` guard |
+| `TorchLinAlg::cholesky_ex` / `lu_factor_ex` (`check_errors: false`) | Returns `info[b] > 0` for singular batch slice `b` | Zero host-device sync overhead on GPU (`$tier1_vram`) |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `Decompositions`, `LinearSystemSolvers`, `SparseLinalgSolvers`, and `TorchLinAlg` are stateless & `$sync`-safe; outputs (`LuResult`, `SvdResult`, `SuperLU`) own their `$vmem` buffers.
+
+```vetra
+$test: "linalg_decompositions_cholesky_svd_smoke" {
+    $var: Mat[float64] A <- Mat::from_rows([[4.0, 2.0], [2.0, 3.0]]);
+    $var: Mat[float64] L <- Decompositions::cholesky(&A, true);
+    $var: Mat[float64] recon <- L.matmul(&L.transpose());
+    assert_true((recon.sub(&A)).cond_report().norm_frobenius < 1e-12);
+
+    $var: Vec[float64] x <- LinearSystemSolvers::thomas_tdma(
+        &Vec::from([-1.0, -1.0]), &Vec::from([2.0, 2.0, 2.0]), &Vec::from([-1.0, -1.0]), &Vec::from([1.0, 0.0, 1.0])
+    );
+    assert_true(abs(x[0] - 1.0) < 1e-12 && abs(x[1] - 1.0) < 1e-12 && abs(x[2] - 1.0) < 1e-12);
+}
+```
+

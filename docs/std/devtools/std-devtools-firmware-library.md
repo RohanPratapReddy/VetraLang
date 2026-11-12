@@ -229,3 +229,106 @@ $export: {
     $state_ota_rolled_back, $state_ota_crypto_sig_fault
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::firmware`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DevtoolsFirmwareError {
+    ErrElfParseFailed(string),
+    ErrBudgetExceeded(string, u64, u64), # (region_name, used_bytes, capacity_bytes)
+    ErrSvdMalformed(string),
+    ErrPinmuxConflict(string, string),   # (pin_name, conflicting_peripherals)
+    ErrPllNoValidSolution,
+    ErrProbeNotFound(string),
+    ErrProbeSwdProtocolFault,
+    ErrMcubootSignFailed(string),
+    ErrUnboundedRecursionDetected(string),
+    ErrWcetDeadlineExceeded(string, float64)
+}
+
+$fn:"devtools_firmware_error_message"(DevtoolsFirmwareError err) -> string;
+```
+
+**Edge cases**:
+- `WcetAnalyzer.analyze_worst_case_stack` flags indirect function pointers (`fn_ptr`) with a `SafetyHazard` diagnostic unless annotated with bounded call targets; `has_unbounded_recursion == true` fails CI gates immediately.
+- `DeviceTreeAndClockValidator.solve_pll_dividers` enforces hardware VCO frequency bounds and USB 48 MHz tolerance (`usb_48mhz_tol` in ppm) before returning a solution.
+- `FirmwareImageTool.sign_mcuboot` pads the image to `slot_align_bytes` and computes the SHA-256 TLV before signing with Ed25519 or ECDSA-P256; `verify_signed_image` rejects any trailing unauthenticated bytes.
+- `SwdProbe.rtt_read_channel` scans SRAM for the `_SEGGER_RTT` control block magic string and reads locklessly without halting the target CPU.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `LinkerScriptBuilder` | yes | no | Owns memory region list | `O(R)` emit (`R` regions) |
+| `ElfAnalyzer` | yes | yes (stateless parser) | Returns owned `ElfReport` | `O(S)` where `S` = ELF sections/symbols |
+| `SvdCodegen` | yes | yes | Parses XML -> emits `.vtra` | `O(P * R)` (`P` peripherals, `R` regs) |
+| `SwdProbe` | yes | no | Exclusive USB HID/WinUSB probe handle | USB-FS/HS bounded (~1–12 MB/s SWD) |
+| `WcetAnalyzer` | yes | yes | Static call-graph & CFG analyzer | `O(V + E)` call-graph DAG |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| ELF bloat / stack | `arm-none-eabi-size` / `bloaty` | `pyelftools` | `cargo-bloat` / `flip-link` | none | `ElfAnalyzer`, `WcetAnalyzer` |
+| SVD -> MMIO codegen | `svdconv` | `cmsis-svd` | `svd2rust` | none | `SvdCodegen` |
+| SWD / RTT / `defmt` | OpenOCD / J-Link SDK | `pyocd` | `probe-rs` / `defmt` | none | `SwdProbe`, `DefmtFrame` |
+| MCUboot / UF2 | `imgtool.py` / `uf2conv.py` | `imgtool` | `uf2` / `mcuboot` | none | `FirmwareImageTool` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **`defmt` Wire Efficiency**: `DefmtFrame` transmits only a 32-bit string index + raw binary arguments over RTT (~10x smaller and >20x faster than `snprintf` on Cortex-M0/M4), decoding format strings on the host using `.elf` DWARF/string tables.
+- **Platforms**: Linux requires `udev` rules for non-root USB access to CMSIS-DAP / ST-Link / J-Link probes; Windows uses WinUSB/HID; macOS uses IOKit USB.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Run `HilHarness.boot_renode` in headless CI to test flash-to-RTT boot, GPIO fault injection, and `firmware_ota_ab_fsm` A/B rollback on watchdog timeout without physical boards.
+- Mandatory test matrix: (1) ELF Flash/RAM budget overflow detection, (2) SVD codegen round-trip compile, (3) pin-mux conflict detection, (4) MCUboot tampered-byte verification failure, (5) static stack recursion hazard.
+
+---
+
+# 11. PRACTICAL EXAMPLE: BUILD BUDGET + MCUBOOT SIGN + HIL VERIFY
+
+```vetra
+at $env:$path::$default <- "std.devtools.firmware" get {
+    "ElfAnalyzer", "ElfReport", "FirmwareImageTool", "FirmwareImageFormat",
+    "McubootSignConfig", "BootSignatureAlg", "WcetAnalyzer"
+}
+
+$fn:"ci_firmware_release_gate"(string elf_path, string key_pem) -> Result<string, string> {
+    $var: ElfReport rep <- ElfAnalyzer::analyze(elf_path)?;
+    $var: WcetReport wcet <- WcetAnalyzer::analyze_isr_wcet(elf_path, "SysTick_Handler", 168.0, 20.0)?;
+    $if (wcet.exceeds_deadline) { ret Err("SysTick ISR exceeded 20us WCET budget"); }
+    FirmwareImageTool::convert_from_elf(elf_path, FirmwareImageFormat::RawBin, None, "build/app.bin")?;
+    $var: McubootSignConfig cfg <- McubootSignConfig(
+        version_semver: "1.0.0+1", slot_align_bytes: 4096u64,
+        header_size_bytes: 512u32, sig_alg: BootSignatureAlg::Ed25519,
+        private_key_pem_path: key_pem
+    );
+    ret FirmwareImageTool::sign_mcuboot("build/app.bin", cfg, "build/app.signed.bin");
+}
+```
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { DevtoolsFirmwareError };
+    $fn: { devtools_firmware_error_message }
+}
+```

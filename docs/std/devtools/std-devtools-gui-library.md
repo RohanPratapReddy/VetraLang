@@ -200,3 +200,98 @@ $export: {
     audit_gui_frame_pipeline
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::gui`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: DevtoolsGuiError {
+    ErrWindowCreateFailed(string),
+    ErrInspectorAttachFailed,
+    ErrA11yBridgeUnavailable,   # AT-SPI2 D-Bus or UIA provider not running
+    ErrSnapshotMismatch(float64, string), # (actual_ssim, diff_heatmap_png)
+    ErrBundlePackagingFailed(string),
+    ErrHotkeyConflict(string)
+}
+
+$fn:"devtools_gui_error_message"(DevtoolsGuiError err) -> string;
+```
+
+**Edge cases**:
+- `BoxLayoutDebugger.find_clipped_or_overlapping` flags zero-size interactive targets (`width < 24.0 || height < 24.0` at `1.0x` logical px) and siblings whose `computed_bounds` overlap without an explicit overlay/modal layer.
+- `ColorAndFontStudio.convert_color_gamut` clamps or perceptually tone-maps out-of-gamut `DisplayP3` / `Rec2020` coordinates when targeting `Srgb` and emits a gamut-clipping diagnostic.
+- `SnapshotHarness.assert_gui_snapshot` forces software/deterministic rasterization or fixed GPU driver flags in CI and writes `diff_heatmap_png` whenever `ssim_score < min_ssim`.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `RetainedApp` | no | no (UI thread bound) | Owns widget tree & OS window | `O(N)` layout/paint (`N` dirty nodes) |
+| `ImmediateUiFrame` | no | no | Owns per-frame command buffer | `O(W)` widgets emitted per frame |
+| `WidgetInspector` | yes | no | Attaches to `RetainedApp` telemetry | `O(N)` hit-test / tree diff |
+| `A11yTreeBridge` | no | no (OS UIA/AT-SPI2 thread) | Bridges `GuiWidgetNode` -> OS tree | `O(N)` tree sync/audit |
+| `SnapshotHarness` | no | no | Drives synthetic events + GPU readback | `O(W * H)` SSIM pixel compare |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Immediate / Retained UI | Dear ImGui / Qt | PySide6 / DearPyGui | `egui` / `iced` / `slint` | JavaFX / Swing | `ImmediateUiFrame`, `RetainedApp` |
+| Native Tray / Dialogs | `NFD` / Qt | `pystray` / tkinter | `tray-icon` / `rfd` | `java.awt.SystemTray` | `NativeShell`, `NativeTray` |
+| OS A11y Bridge | UIA / AT-SPI2 C | `pyatspi` | `accesskit` | Java Access Bridge | `A11yTreeBridge` |
+| Visual SSIM Snapshot | custom | `scikit-image` SSIM | `image-compare` | custom | `SnapshotHarness`, `gui_snapshot_harness_fsm` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **HiDPI & Subpixel**: `GuiRect` coordinates are always in **logical points**; `RetainedApp` scales by the monitor's `scale_factor` (`1.0x..4.0x`) at rasterization time so layouts remain resolution-independent.
+- **Overdraw Target**: Aim for `OverlayHudMetrics.avg_pixel_overdraw <= 1.5` and `frame_time_ms <= 8.33 ms` (120 Hz) / `16.67 ms` (60 Hz) by culling occluded widgets in `ScrollArea`.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Run `A11yTreeBridge.audit_tree` on every dialog/screen in unit tests to catch `MISSING_LABEL`, `ZERO_FOCUS_RING`, and `CONTRAST_BELOW_AA` before visual snapshot tests.
+- Benchmark `ImmediateUiFrame` command-buffer build time (µs) at `1_000` and `10_000` widgets per frame.
+
+---
+
+# 11. PRACTICAL EXAMPLE: IMMEDIATE-MODE OVERLAY + LIVE A11Y AUDIT
+
+```vetra
+at $env:$path::$default <- "std.devtools.gui" get {
+    "ImmediateUiFrame", "GuiRect", "A11yTreeBridge", "RetainedApp"
+}
+
+$fn:"draw_perf_overlay"(&mut ImmediateUiFrame ui, $list<float32> frame_times) -> void {
+    $var: GuiRect rect <- GuiRect(x: 16.0f32, y: 16.0f32, width: 280.0f32, height: 140.0f32);
+    $if (ui.begin_window("Frame Telemetry", &mut rect)) {
+        ui.plot_sparkline("Frame ms", frame_times);
+        $if (ui.button("Reset Stats")) {
+            # Trigger stats reset
+        }
+    }
+    ui.end_window();
+}
+```
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { DevtoolsGuiError };
+    $fn: { devtools_gui_error_message }
+}
+```

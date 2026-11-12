@@ -359,3 +359,86 @@ $fn:"enforce_client_rate_limit"(string client_ip) -> bool {
     ret limiter.acquire(client_ip, 1);
 }
 ```
+
+---
+
+# 10. TYPED ERROR MODEL & EXTENDED EDGE APIS (`$lib::net::edge`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: EdgeError {
+    ErrDnsNxDomain(string),
+    ErrDnsTimeout(string),
+    ErrNoHealthyUpstreams(string), # Cluster has 0 healthy targets
+    ErrRateLimitExceeded(u64),    # retry_after_ms
+    ErrFirewallRuleConflict(u32),
+    ErrWireguardKeyInvalid,
+    ErrGatewayRouteNotFound(string),
+    ErrUpstreamTimeout(string)
+}
+
+$class: "LoadBalancerExt" {
+    $fn:"active_health_check_loop"(&mut LoadBalancer self, string path, u32 interval_ms) -> void;
+    $fn:"healthy_target_count"(&LoadBalancer self) -> u32;
+}
+
+$fn:"edge_error_message"(EdgeError err) -> string;
+```
+
+**Edge cases**:
+- `LoadBalancer.select_target` with `Maglev` skips unhealthy targets (`is_healthy == false`) by probing the next slot in the prime-sized `M` permutation table without rebuilding the entire table; returns `None` if all targets are unhealthy.
+- `RateLimiter.acquire` uses atomic compare-and-swap (`CAS`) on `$atomic[u64]` buckets so concurrent `$nano_routine`s never drop or double-count tokens.
+- `DnsResolver` respects negative-caching SOA `MINIMUM` TTL on `NXDOMAIN` responses and serves stale records briefly if upstream nameservers time out.
+
+---
+
+# 11. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `DnsResolver` | yes | yes (thread-safe TTL cache) | Owns UDP/DoH socket pool & cache | `O(1)` cache hit; network-bound miss |
+| `LoadBalancer` | yes | yes (atomic target stats) | Owns target list & Maglev table | `O(1)` Maglev/RR; `O(T)` LeastConn (`T` targets) |
+| `ApiGateway` | yes | yes | Owns route table & cluster map | `O(R)` route match |
+| `RateLimiter` | yes | yes (lock-free atomic buckets) | Owns sharded key bucket map | `O(1)` `acquire()` |
+| `EdgeGatewayController` | yes | no | OS netlink / nftables / WireGuard handle | `O(F)` rule apply (`F` rules) |
+
+---
+
+# 12. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Async DNS + DoH | `c-ares` / `unbound` | `dnspython` | `hickory-dns` | `dnsjava` | `DnsResolver` |
+| Maglev / L4-L7 LB | Envoy / IPVS | none | `pingora` | Netty | `LoadBalancer` |
+| Lock-free RateLimiter | nginx `limit_req` | `limits` | `governor` | Bucket4j | `RateLimiter` |
+| WireGuard / nftables | `libnftnl` / `wireguard-tools` | `pyroute2` | `boringtun` | none | `EdgeGatewayController` |
+
+---
+
+# 13. PERFORMANCE & PLATFORM NOTES
+
+- **Maglev Table Size**: Choose prime `M = 65537` for <= 500 backends to keep disruption `< 0.5%` on node churn while fitting the lookup table in `256 KiB` L2 cache.
+- **Platforms**: `EdgeGatewayController` binds to Linux `nftables` netlink and kernel WireGuard (`AF_NETLINK` `wg`); on non-Linux hosts, `apply_firewall_rules` returns an OS-unsupported error.
+
+---
+
+# 14. TESTING & BENCHMARK GUIDANCE
+
+- Test `LoadBalancer` Maglev key distribution uniformity (`chi-squared`) and minimal key movement (`< 2%`) when removing 1 of 10 targets.
+- Test `RateLimiter` burst + steady refill under 16 concurrent `$routine`s.
+- Benchmark `EdgeIngressPipeline` p99 latency (µs) and RPS across `FirewallStage -> RateLimitStage -> GatewayRouteStage`.
+
+---
+
+# 15. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { EdgeError };
+    $obj: { LoadBalancerExt };
+    $fn: { edge_error_message }
+}
+```

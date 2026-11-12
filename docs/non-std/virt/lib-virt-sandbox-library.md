@@ -303,3 +303,105 @@ $fn: lock_worker_syscall_jail() -> $bool {
     $return CapabilityDropper::drop_all_capabilities();
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: VirtSandboxError {
+    NoNewPrivsFailed($u64),
+    SeccompCompileFailed($u64),
+    SeccompLoadRejected($u64),
+    CapabilityDropFailed($u64),
+    LandlockUnsupportedKernel($u64),
+    LandlockPathOpenFailed($u64),
+    PivotRootFailed($u64),
+    MountNamespaceDenied($u64),
+    FilterTooLarge($u64),
+    InvalidSyscallNumber($u64),
+}
+````
+
+### Key Edge Cases
+- **Architecture Syscall Number Mismatch**: Seccomp BPF filters validate `seccomp_data.arch` (`AUDIT_ARCH_X86_64` vs `AUDIT_ARCH_AARCH64`) before matching syscall numbers; omitting the arch check allows x32 or compat-mode (`int 0x80`) syscalls to bypass number-based allowlists.
+- **No-New-Privs Ordering**: `PR_SET_NO_NEW_PRIVS` must be committed before `seccomp(SECCOMP_SET_MODE_FILTER)` in unprivileged processes; otherwise the kernel returns `EACCES`.
+- **Landlock ABI Fallback**: Older kernels (< 5.13) lack Landlock ABI v1–v4; callers must inspect the negotiated ABI bitmask and degrade gracefully or fail closed depending on policy.
+- **Pointer Dereference Caveat (TOCTOU)**: Classic seccomp-BPF cannot dereference user-space pointer arguments (e.g., pathname strings in `openat`); combine seccomp with Landlock or `seccomp_unotify` / `openat2(RESOLVE_BENEATH)` for path-level enforcement.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Component | Thread-Safety | Ownership / Lifetime | Time Complexity |
+| :--- | :--- | :--- | :--- |
+| `SeccompFilterBuilder` | Single-threaded builder; immutable BPF program after `build()` | Owns BPF instruction vector | $O(R)$ to compile $R$ rules; $O(R)$ worst-case filter eval (or $O(1)$ with BPF bitmap) |
+| `CapabilityDropper` | Per-thread / per-process credential mutation (`prctl` / `capset`) | Stateless utility | $O(1)$ (fixed 64-bit capability sets) |
+| `LandlockRuleset` | Thread-safe after `restrict_self()` (inherited by new threads) | Owns ruleset FD until closed or applied | $O(D)$ path depth during `open` |
+| `MountJail` | Must execute single-threaded before spawning worker threads | Owns chroot/pivot_root FD state | $O(M)$ for $M$ bind mounts |
+
+---
+
+## 9. Equivalent Features in Other Languages
+
+| Concept | Vetra (`lib::virt::sandbox`) | C / Linux | C++ | Python | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Syscall filtering | `SeccompFilterBuilder` | `libseccomp` (`seccomp_rule_add`) | `sandbox2` (Google) | `pyseccomp` / `prctl` | `seccompiler` / `libseccomp-rs` | JNI + `libseccomp` |
+| Capability dropping | `CapabilityDropper` | `libcap` (`cap_set_proc`) | `libcap` wrappers | `python-prctl` | `caps` crate | `prctl` via FFM |
+| Path confinement | `LandlockRuleset` | `landlock_create_ruleset` | `landlock_hpp` | `landlock` PyPI | `landlock` crate | FFM `syscall` |
+| Rootfs pivot | `MountJail` | `pivot_root(2)` | `nsjail` | `os.chroot` / `ctypes` | `nix::unistd::pivot_root` | External wrapper (`bwrap`) |
+
+---
+
+## 10. Performance & Platform Notes
+- **Seccomp Kernel Cache & JIT**: Linux 5.11+ maintains a constant-time syscall bitmap cache for simple allow/deny filters without argument inspection; keeping `SeccompFilterBuilder` rules argument-free where possible reduces syscall overhead from ~35 ns to <5 ns.
+- **BPF Instruction Limit**: Classic cBPF programs loaded via `SECCOMP_SET_MODE_FILTER` are capped at 4,096 instructions (`BPF_MAXINSNS`); large allowlists should sort syscall numbers and emit binary-search trees rather than linear chains.
+- **Cross-Platform Behavior**: Seccomp-BPF and Landlock are Linux-only (`x86_64`, `aarch64`, `riscv64`); on macOS (`sandbox_init`) and FreeBSD (`cap_enter` / Capsicum), `lib::virt::sandbox` maps to the closest OS capability-mode primitive or returns `LandlockUnsupportedKernel`.
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+````vetra
+$@test
+$fn: test_seccomp_builder_accepts_basic_io() -> $bool {
+    $let mut builder = SeccompFilterBuilder::new(SeccompAction::KillProcess);
+    builder.allow_syscall(0);
+    builder.allow_syscall(1);
+    builder.allow_syscall(60);
+    $return builder.rule_count() == 3;
+}
+
+$@bench
+$fn: bench_seccomp_filter_build() -> $u64 {
+    $let mut i: $u64 = 0;
+    $while i < 500 {
+        $let mut builder = SeccompFilterBuilder::new(SeccompAction::Errno(1));
+        builder.allow_syscall(0);
+        builder.allow_syscall(1);
+        builder.allow_syscall(60);
+        i = i + 1;
+    }
+    $return i;
+}
+````
+
+---
+
+## 12. Addendum: Module `$export` Surface
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export {
+    SeccompAction,
+    SeccompFilterBuilder,
+    CapabilityDropper,
+    LandlockRuleset,
+    MountJail,
+    VirtSandboxError,
+    lock_worker_syscall_jail,
+}
+````

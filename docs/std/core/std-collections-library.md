@@ -369,3 +369,117 @@ $fn:"producer_consumer_stream"() -> void {
     }
 }
 ```
+
+---
+
+# 10. EXTENDED API REFERENCE: MISSING TYPES, COMPLEXITY, ERRORS & PARITY (`$std::collections`)
+
+## 1. Complete `Vector<T>`, `LockFreeQueue<T>` & Extended Container Signatures
+
+```vetra
+$class: "Vector"[T] {
+    $field: $buf[T]: data;
+    $field: u64 length;
+    $field: u64 capacity;
+
+    $fn:"new"() -> Vector[T];
+    $fn:"with_capacity"(u64 cap) -> Vector[T];
+    $fn:"push"(T item) -> void;
+    $fn:"pop"() -> Option<T>;
+    $fn:"insert"(u64 index, T item) -> Result[void, CollectionError];
+    $fn:"remove"(u64 index) -> Result[T, CollectionError];
+    $fn:"swap_remove"(u64 index) -> Result[T, CollectionError];
+    $fn:"reserve"(u64 additional) -> void;
+    $fn:"shrink_to_fit"() -> void;
+    $fn:"as_slice"() -> &[T];
+    $fn:"as_mut_slice"() -> &mut [T];
+    $fn:"len"() -> u64;
+    $fn:"clear"() -> void;
+}
+
+$class: "LockFreeQueue"[T] {
+    $field: *void head;
+    $field: *void tail;
+    $field: $atomic[u64]: approx_len;
+
+    $fn:"new"() -> LockFreeQueue[T];
+    $fn:"enqueue"(T item) -> void;             # Michael-Scott lock-free CAS push; wait-free on MPSC mode
+    $fn:"try_dequeue"() -> Option<T>;          # Atomic CAS pop with EBR hazard-pointer reclamation
+    $fn:"is_empty"() -> bool;
+}
+```
+
+- **Additional `HashMap` / `BTreeMap` / `HashSet` / `BinaryHeap` methods**:
+  - `HashMap`: `reserve(u64 additional)`, `shrink_to_fit()`, `entry(K key) -> Entry[K, V]` (`or_insert`, `or_insert_with`, `and_modify`), `iter() -> Iterator[(&K, &V)]`.
+  - `BTreeMap`: `remove(&K key) -> Option<V>`, `split_off(&K key) -> BTreeMap[K, V]`, `first_key_value()`, `last_key_value()`.
+  - `HashSet` / `BTreeSet`: `union(&Self)`, `intersection(&Self)`, `difference(&Self)`, `symmetric_difference(&Self)`, `is_subset(&Self)`.
+  - `BinaryHeap`: `from_vec(Vector[T]) -> BinaryHeap[T]` (O(n) Floyd heapify), `into_sorted_vec() -> Vector[T]` (O(n log n)).
+
+## 2. Complexity & Memory Overhead Matrix
+
+| Container | Lookup | Insert (avg / worst) | Delete | Space Overhead | `$vmem` Backing |
+| :--- | :-: | :-: | :-: | :--- | :--- |
+| `Vector[T]` | O(1) | O(1) amort / O(n) | O(n) / O(1) `swap_remove` | `24 B` header | `$tier2_dram` |
+| `SmallVec[T, N]` | O(1) | O(1) amort / O(n) | O(n) | `N*sizeof(T) + 24 B` inline | Stack → `$tier2_dram` |
+| `Deque[T]` | O(1) | O(1) amort ends | O(1) ends | `32 B` header | `$tier2_dram` |
+| `HashMap[K, V]` | O(1) avg | O(1) amort / O(n) | O(1) avg | `1 B` ctrl + slot per bucket (~87.5% max LF) | `$tier2_dram` |
+| `BTreeMap[K, V]` | O(log n) | O(log n) | O(log n) | ~1.3× payload (cache-line nodes `B=11`) | `$tier2_dram` |
+| `BinaryHeap[T]` | O(1) peek | O(log n) | O(log n) pop | `0 B` per element (4-ary array) | `$tier0_cache` / `$tier2_dram` |
+| `RingBuffer[T]` | – | O(1) wait-free (SPSC) / CAS (MPMC) | O(1) | `64 B` cache-padded cursors | `$tier0_cache` |
+| `ChaseLevWorkStealingDeque[T]` | – | O(1) wait-free owner | O(1) CAS thief | `128 B` padded `top`/`bottom` | `$tier0_cache` |
+| `ConcurrentHashMap[K, V]` | O(1) avg | O(1) sharded | O(1) sharded | `64 * shard_count` B | `$tier2_dram` |
+
+## 3. Error Codes (`ERR_COL_101`–`ERR_COL_108`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_COL_101` | `INDEX_OUT_OF_BOUNDS` | `Vector.insert` / `remove` / `swap_remove` with `index >= len` |
+| `ERR_COL_102` | `CAPACITY_NOT_POWER_OF_TWO` | `RingBuffer.new(cap)` or `ChaseLevWorkStealingDeque` with non-power-of-two capacity |
+| `ERR_COL_103` | `CAPACITY_OVERFLOW` | `reserve()` or geometric growth exceeds `isize::MAX` bytes |
+| `ERR_COL_104` | `ALLOCATION_FAILED` | `$vmem.$tier2_dram` slab/page allocation failure |
+| `ERR_COL_105` | `HASH_DOS_SEED_ERROR` | CSPRNG SipHash-1-3 / FoldHash per-table seed initialization fault |
+| `ERR_COL_106` | `INVALID_RANGE_BOUNDS` | `BTreeMap.range_query(lo, hi)` with `lo > hi` |
+| `ERR_COL_107` | `CONCURRENT_MODIFICATION` | Structural mutation detected while holding an active borrow/iterator |
+| `ERR_COL_108` | `FULL_RING_BUFFER` | `RingBuffer.try_push` on full buffer (returns `false` normally; error on checked variant) |
+
+## 4. Thread-Safety, Memory Ownership & Platform Notes
+
+- **Ownership**: all containers own their elements and invoke `$drop` on each element in reverse/slot order when cleared or dropped. `get(&K)` returns a borrow-checked `Option<&V>` tied to `&self` lifetime.
+- **Thread-safety**: `Vector`, `SmallVec`, `Deque`, `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet`, and `BinaryHeap` are `Send` (if `T`/`K`/`V` are `Send`) and `Sync` for immutable `&self` reads. `RingBuffer`, `LockFreeQueue`, and `ConcurrentHashMap` are `Send + Sync` for concurrent mutation. `ChaseLevWorkStealingDeque` requires single-owner `push_bottom`/`pop_bottom` and allows multi-thread `steal_top`.
+- **SIMD & Cache-Line Notes**: `HashMap` uses AVX2 (`_mm256_cmpeq_epi8` / 32-slot) or SSE2/NEON (`16`-slot) group probing; on scalar targets it falls back to SWAR 8-byte bit-twiddling (`0x80` high-bit mask). `RingBuffer` aligns `write_cursor` and `read_cursor` to 64-byte (`@align(64)`) boundaries to prevent false sharing.
+
+## 5. Parity with Other Standard Libraries
+
+| Feature | C | C++ (STL) | Python | Rust (`std`) | Java (`java.util`) | Vetra (`$std::collections`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Growable array | – | `std::vector` | `list` | `Vec<T>` | `ArrayList<E>` | `Vector[T]` |
+| Small-buffer vector | – | `llvm::SmallVector` | – | `smallvec::SmallVec` | – | `SmallVec[T, N]` |
+| Double-ended queue | – | `std::deque` | `collections.deque` | `VecDeque<T>` | `ArrayDeque<E>` | `Deque[T]` |
+| SwissTable / Hash map | – | `absl::flat_hash_map` | `dict` | `hashbrown::HashMap` | `HashMap<K, V>` | `HashMap[K, V]` |
+| Ordered B-Tree map | – | `std::map` (RB-Tree) | – | `BTreeMap<K, V>` | `TreeMap<K, V>` | `BTreeMap[K, V]` |
+| Priority queue | – | `std::priority_queue` | `heapq` | `BinaryHeap<T>` | `PriorityQueue<E>` | `BinaryHeap[T]` |
+| Concurrent map | – | `tbb::concurrent_hash_map` | – | `dashmap::DashMap` | `ConcurrentHashMap` | `ConcurrentHashMap[K, V]` |
+
+## 6. Test & Benchmark Guidance
+
+- **Differential & property tests**: compare `HashMap` and `BTreeMap` against a reference associative array across 10⁵ random `insert`/`remove`/`get` sequences including high-collision keys (`hash % 16 == 0`) to exercise tombstone (`0xFE`) recycling.
+- **Concurrency stress**: run `RingBuffer` and `LockFreeQueue` under 8 producers + 8 consumers verifying strict FIFO per-producer ordering and zero lost or duplicated items.
+- **Benchmarking**: measure L1-resident `SmallVec[u64, 8]` vs heap `Vector[u64]` allocation latency and SwissTable probe throughput at 85% load factor.
+
+```vetra
+at $env:$path::$default <- "std.collections" get { "HashMap", "BTreeMap", "BinaryHeap" }
+
+$fn:"ordered_top_k"() -> void {
+    $var: HashMap[string, u64] scores <- HashMap[string, u64].with_capacity(16u);
+    scores.insert("alpha", 42u);
+    scores.insert("beta", 99u);
+    scores.insert("gamma", 17u);
+
+    $var: BTreeMap[u64, string] by_score <- BTreeMap[u64, string].new();
+    $var: BinaryHeap[u64] max_heap <- BinaryHeap[u64].new_max();
+    max_heap.push(42u);
+    max_heap.push(99u);
+    max_heap.push(17u);
+    $assert(max_heap.pop() == Some(99u));
+}
+```

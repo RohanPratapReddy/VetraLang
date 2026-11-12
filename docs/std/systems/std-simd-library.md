@@ -214,3 +214,143 @@ $export: {
     $stmac: { simd_vector_pipeline_fsm }
 }
 ```
+
+---
+
+# 7. EXTENDED SIMD OPERATIONS, FEATURE DETECTION & EDGE CASES
+
+```vetra
+$enum: SimdIsaFeature {
+    Sse42,
+    Avx2,
+    Fma3,
+    Avx512F,
+    Avx512Bw,
+    ArmNeon,
+    ArmSve,
+    ArmSve2,
+    RiscvV
+}
+
+$struct: i32x16 {
+    $arr[i32, 16]: lanes;
+    $fn:"splat"(i32 val) -> i32x16;
+    $fn:"add"(i32x16 other) -> i32x16;
+    $fn:"cmp_gt"(i32x16 other) -> m32x16;
+}
+
+$struct: f64x8 {
+    $arr[f64, 8]: lanes;
+    $fn:"splat"(f64 val) -> f64x8;
+    $fn:"fma"(f64x8 mult, f64x8 acc) -> f64x8;
+    $fn:"reduce_sum"() -> f64;
+}
+
+$struct: m64x8 {
+    u8 bitmask;
+    $fn:"select"(f64x8 if_true, f64x8 if_false) -> f64x8;
+    $fn:"any"() -> bool;
+    $fn:"all"() -> bool;
+}
+
+$fn:"cpu_has_simd_feature"(SimdIsaFeature feat) -> bool;
+$fn:"active_vector_width_bits"() -> u32; # Returns 128, 256, 512, or SVE VL
+$fn:"load_unaligned_f32x16"(*const f32 ptr) -> f32x16;
+$fn:"store_unaligned_f32x16"(*mut f32 ptr, f32x16 vec) -> void;
+$fn:"masked_load_f32x16"(*const f32 ptr, m32x16 mask, f32x16 fallback) -> f32x16;
+$fn:"masked_store_f32x16"(*mut f32 ptr, m32x16 mask, f32x16 vec) -> void;
+$fn:"vzeroupper_if_needed"() -> void;
+```
+
+**Edge cases**:
+- Calling `load_aligned` or `store_aligned` with a pointer not aligned to `16` bytes (`v128`), `32` bytes (`v256`), or `64` bytes (`v512`) triggers `#GP` on x86 SSE/AVX or alignment fault on strict ARM targets; use `load_unaligned_*` or `masked_load_*` for tail elements.
+- `masked_load_f32x16` and `masked_store_f32x16` suppress page faults on masked-off (`0`) lanes (`VMOVUPS k1`), making tail-loop processing safe right up to page boundaries.
+- Floating-point `reduce_sum()` performs tree-reduction (`log2(N)` steps), which is **not** bit-identical to left-to-right scalar summation due to IEEE-754 non-associativity; use `reduce_sum_ordered` (if strict reproducibility is required) at higher latency.
+
+---
+
+# 8. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `f32x4` / `i32x4` / `u8x16` | yes | yes | Plain value (16-byte register) | `O(1)` per vector op |
+| `f32x8` / `f64x4` / `i64x4` | yes | yes | Plain value (32-byte register) | `O(1)` per vector op |
+| `f32x16` / `i64x8` / `f64x8` / `i32x16` | yes | yes | Plain value (64-byte register) | `O(1)` op; `O(log L)` horizontal reduce (`L` lanes) |
+| `m32x16` / `m64x8` | yes | yes | Plain value (opmask/predicate) | `O(1)` |
+
+All SIMD types are `Copy` value types with zero heap allocation and zero destructor overhead.
+
+---
+
+# 9. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C (Intrinsics) | C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Portable SIMD vectors | `<immintrin.h>` / `<arm_neon.h>` | `std::experimental::simd` (P0214) | `numpy` vectorized ops | `std::simd` (`portable_simd`) | `jdk.incubator.vector` | `f32x4`, `f32x8`, `f32x16`, `f64x8` |
+| Predicated masks | `__mmask16` / `svbool_t` | `simd_mask<T>` | boolean ndarray mask | `Mask<T, N>` | `VectorMask<E>` | `m32x16`, `m64x8` |
+| FMA | `_mm512_fmadd_ps` | `std::fma` | `numpy` ufunc | `SimdFloat::mul_add` | `FloatVector.fma` | `.fma(mult, acc)` |
+| CPU feature dispatch | `__builtin_cpu_supports` | `<immintrin.h>` + cpuid | `cpuinfo` | `is_x86_feature_detected!` | `VectorSpecies.ofPreferred` | `cpu_has_simd_feature` |
+
+---
+
+# 10. PERFORMANCE & PLATFORM NOTES
+
+- **AVX-512 Frequency & `vzeroupper`**: On older Intel cores, heavy 512-bit execution can down-clock turbo frequency; transitioning from AVX-256/512 back to legacy SSE requires `vzeroupper_if_needed()` (automatically inserted by `vetrac` at ABI boundaries, or explicitly via `$state_simd_vzeroupper`).
+- **ARM SVE / SVE2**: When targeting scalable vectors (`ArmSve`), `f32x16` maps to `512-bit` SVE when `VL == 512`, or transparently unrolls across `4 x 128-bit` NEON/SVE-128 registers when `VL == 128` without changing source code.
+- **Alignment**: Allocate buffers with 64-byte alignment (`$vmem` / `DmaAllocator`) to maximize L1D cache-line utilization and avoid split-line loads.
+
+---
+
+# 11. TESTING & BENCHMARK GUIDANCE
+
+- Test every SIMD kernel against a scalar reference implementation across lengths `0`, `1`, `15`, `16`, `17`, `63`, `64`, `65`, and non-aligned pointers (`+1` element offset) to catch tail-mask bugs.
+- Use `cpu_has_simd_feature` runtime dispatch tests under QEMU (`-cpu max` vs. `-cpu IvyBridge` / `-cpu cortex-a53`) to verify fallback paths.
+- Benchmark in GFLOP/s and memory bandwidth (GiB/s) using `$std::profiler` hardware PMC counters (vector FMA retired vs. cache misses).
+
+---
+
+# 12. PRACTICAL USAGE EXAMPLE
+
+```vetra
+at $env:$path::$default <- "std.simd" get {
+    "f32x16", "m32x16", "cpu_has_simd_feature", "SimdIsaFeature",
+    "masked_load_f32x16", "masked_store_f32x16"
+}
+
+$fn:"saxpy_512"(f32 a, *const f32 x, *mut f32 y, u64 len) -> void {
+    $var: f32x16 va <- f32x16.splat(a);
+    $var: u64 i <- 0;
+    while (i + 16 <= len) {
+        $var: f32x16 vx <- f32x16.load_aligned(x, i);
+        $var: f32x16 vy <- f32x16.load_aligned(y, i);
+        $var: f32x16 res <- va.fma(vx, vy);
+        res.store_aligned(y, i);
+        i <- i + 16;
+    }
+    $if (i < len) {
+        $var: u16 rem_mask <- ((1u32 << (len - i)) - 1u32) as u16;
+        $var: m32x16 tail <- m32x16(bitmask: rem_mask);
+        $var: f32x16 vx <- masked_load_f32x16(x + i, tail, f32x16.splat(0.0));
+        $var: f32x16 vy <- masked_load_f32x16(y + i, tail, f32x16.splat(0.0));
+        masked_store_f32x16(y + i, tail, va.fma(vx, vy));
+    }
+}
+```
+
+---
+
+# 13. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $struct: { i32x16, f64x8, m64x8 };
+    $enum: { SimdIsaFeature };
+    $fn: {
+        cpu_has_simd_feature, active_vector_width_bits,
+        load_unaligned_f32x16, store_unaligned_f32x16,
+        masked_load_f32x16, masked_store_f32x16, vzeroupper_if_needed
+    }
+}
+```

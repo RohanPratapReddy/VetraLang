@@ -215,3 +215,64 @@ $fn:"validate_socket_descriptor"(i32 fd) -> Result<i32, ErrorCode> {
     ret Ok(fd);
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: NESTED EXCEPTIONS, ERRORS, SAFETY & PARITY (`$std::except`)
+
+## 1. Additional `<exception>` & `<system_error>` Signatures
+
+```vetra
+$fn:"throw_with_nested"[E](E outer_err) -> void;             # Wraps current_exception() inside NestedException
+$fn:"rethrow_if_nested"(const &Exception ex) -> void;        # Re-throws inner ExceptionPtr if ex implements NestedException
+$fn:"error_code_equiv"(&ErrorCode ec, &ErrorCondition cond) -> bool;  # Cross-category equivalence check
+```
+
+## 2. Edge Cases & Behavioral Contracts
+
+- **`generic_category()` vs `system_category()`**: `generic_category()` represents portable POSIX `Errc` values; `system_category()` wraps raw OS error codes (`errno` on POSIX, `GetLastError()` on Windows). Comparing `ErrorCode == ErrorCondition` invokes `default_error_condition()` so `system_category()` OS codes match portable `Errc` conditions cross-platform.
+- **Null `ExceptionPtr`**: calling `rethrow_exception(p)` when `p.is_null() == true` raises `ERR_EXC_001` (`NULL_EXCEPTION_PTR`) or invokes `terminate()` in `$noexcept` contexts.
+- **`uncaught_exceptions()` in RAII destructors (`$drop`)**: returns the per-thread count of active in-flight exceptions, allowing `$drop` guards to distinguish normal scope exit (`uncaught_exceptions() == entry_count`) from exception unwind (`uncaught_exceptions() > entry_count`).
+- **Two-exception abort rule**: throwing a new unhandled exception out of a `$drop` destructor while another exception is already unwinding immediately calls `terminate()`.
+
+## 3. Error Codes (`ERR_EXC_001`–`ERR_EXC_006`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_EXC_001` | `NULL_EXCEPTION_PTR` | `rethrow_exception` called with a null `ExceptionPtr` |
+| `ERR_EXC_002` | `BAD_EXCEPTION` | Unexpected exception type during dynamic exception translation |
+| `ERR_EXC_003` | `DOUBLE_FAULT_IN_UNWIND` | Unhandled exception escaped `$drop` during active stack unwind |
+| `ERR_EXC_004` | `TERMINATE_HANDLER_NULL` | `set_terminate` passed a null handler pointer |
+| `ERR_EXC_005` | `UNKNOWN_SYSTEM_ERRNO` | OS error code has no mapping in `system_category()` |
+| `ERR_EXC_006` | `UNWIND_DISABLED_BAREMETAL` | `$throw` / `rethrow_exception` called under `--no-exceptions` / `-baremetal` |
+
+## 4. Thread-Safety, Memory Ownership & Parity
+
+- **Thread-safety**: `ExceptionPtr` uses atomic reference counting (`Arc`) so an exception caught on one thread can be safely transferred to another via `Promise.set_exception` and rethrown. `set_terminate` / `get_terminate` use an atomic global function pointer.
+- **Category singletons**: `generic_category()` and `system_category()` return `&'static ErrorCategory` in `.rodata` (`Send + Sync`, zero allocation).
+
+| Feature | C++ | Python | Rust | Java | Vetra (`$std::except`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Base hierarchy | `std::exception`, `<stdexcept>` | `Exception`, `ValueError`, `RuntimeError` | `std::error::Error` | `Exception`, `RuntimeException` | `Exception`, `LogicError`, `RuntimeError` |
+| Cross-thread capture | `std::exception_ptr` | `sys.exc_info()` | `Box<dyn Error + Send>` | `Throwable` | `ExceptionPtr` |
+| Chained / nested | `std::nested_exception` | `raise ... from ...` | `Error::source()` | `Throwable.getCause()` | `NestedException`, `throw_with_nested` |
+| Portable OS error | `std::error_code` / `Errc` | `OSError` (`errno`) | `std::io::ErrorKind` | `IOException` | `ErrorCode`, `ErrorCondition`, `Errc` |
+
+## 5. Test & Benchmark Guidance
+
+- **Cross-thread exception test**: capture an `OutOfRange` inside `$try`/`$catch` via `current_exception()`, send the `ExceptionPtr` over a `$chan`, and verify `rethrow_exception` preserves `.what()` and `.location()`.
+- **RAII unwind test**: record `uncaught_exceptions()` in `$init` vs `$drop` to verify `TransactionGuard` rolls back on unwind and commits on normal exit.
+
+```vetra
+at $env:$path::$default <- "std.exceptions" get { "uncaught_exceptions", "LogicError" }
+
+$cls: ($name <- "RollbackGuard") {
+    $attr: entry_uncaught: i32;
+    $mtd: $init() { $cslf.entry_uncaught <- uncaught_exceptions(); }
+    $mtd: $drop() {
+        if (uncaught_exceptions() > $cslf.entry_uncaught) {
+            $std::io::println("Unwinding: rolling back transaction");
+        }
+    }
+}
+```

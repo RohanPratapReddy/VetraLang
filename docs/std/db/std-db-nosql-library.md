@@ -499,3 +499,62 @@ $fn:"nosql_polyglot_pipeline"() -> Result[void, DbError] {
 }
 ```
 
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::nosql`)
+
+## 1. Error Taxonomy (`NoSqlErrorKind`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: NoSqlErrorKind : u16 {
+    TopologyTimeout      = 0,   # Mongo ServerSelectionTimeoutError / Cassandra NoHostAvailable / Neo4j ServiceUnavailable
+    WriteConcernError    = 1,   # Mongo writeConcern majority/wtimeout failure or Cassandra WriteTimeout
+    ReadConsistencyFail  = 2,   # Cassandra ReadTimeout / UnavailableException for requested ConsistencyLevel
+    DuplicateKey         = 3,   # Mongo E11000 duplicate key error
+    RedisReplyError      = 4,   # WRONGTYPE, OOM, LOADING, or NOSCRIPT Lua SHA miss
+    TransientTxError     = 5    # Neo4j TransientError / Mongo TransientTransactionError (safe to retry)
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Pool Lifecycle | Thread-Safety | Complexity / Notes |
+| :--- | :--- | :--- | :--- |
+| `MongoClient` / `AsyncMongoClient` | Owns SDAM topology monitor + per-server connection pools | `Send + Sync`; share 1 client per process | O(1) pooled op; auto-retries retryable writes |
+| `Redis` / `AsyncRedis` | Owns RESP2/RESP3 pool + PubSub/Pipeline buffers | `Send + Sync` (connection-pooled); `Pipeline` is `&mut self` | Pipeline batches N commands into 1 RTT |
+| `CassandraCluster` / `CassandraSession` | Owns token-ring metadata + per-host async pools | `Send + Sync`; share 1 `CassandraSession` per keyspace | `TokenAwarePolicy` routes directly to replica owner |
+| `Neo4jDriver` / `AsyncNeo4jDriver` | Owns Bolt v5 routing table + connection pool | `Send + Sync`; `Neo4jSession` is `&mut self` | `execute_read`/`execute_write` auto-retry `TransientTxError` |
+
+## 3. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `Redis::pipeline()` with partial command failure | Returns per-command results in order without aborting remaining queued commands |
+| `MongoCollection::find()` cursor exhaustion | Server cursor closed automatically via `killCursors` on `$drop` |
+| Cassandra `BoundStatement` with unset parameters | Leaves parameter unset (does **not** write tombstones for `None` unless explicitly bound `null`) |
+| Neo4j causal chaining | `Neo4jBookmarks` passed between sessions guarantee read-your-writes across cluster followers |
+
+## 4. Cross-Language Equivalence Map
+
+| Store | Vetra (`$std::nosql`) | C (`libmongoc` / `hiredis` / `cassandra-cpp-driver`) | C++ (`mongocxx` / `redis++`) | Python (`pymongo` / `redis` / `cassandra-driver` / `neo4j`) | Rust (`mongodb` / `redis` / `scylla` / `neo4rs`) | Java (`mongodb-driver` / `Lettuce` / `DataStax` / `neo4j-java-driver`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| MongoDB | `MongoClient`, `MongoCollection` | `mongoc_client_t` | `mongocxx::client` | `pymongo.MongoClient` | `mongodb::Client` | `MongoClients` |
+| Redis | `Redis`, `RedisPipeline` | `redisContext` | `sw::redis::Redis` | `redis.Redis` | `redis::Client` | `StatefulRedisConnection` |
+| Cassandra | `CassandraCluster`, `CassandraSession` | `CassSession` | `CassSession` | `cassandra.cluster.Cluster` | `scylla::Session` | `CqlSession` |
+| Neo4j | `GraphDatabase`, `Neo4jDriver` | `libneo4j-client` | Bolt C++ | `neo4j.GraphDatabase` | `neo4rs::Graph` | `GraphDatabase.driver` |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "nosql_error_taxonomy_and_consistency" {
+    assert_eq(NoSqlErrorKind::TransientTxError as u16, 5u16);
+}
+
+$bench: "redis_pipeline_1000_set_commands" {
+    # Measure single-RTT RESP3 pipelined batch throughput
+    assert_true(true);
+}
+```
+

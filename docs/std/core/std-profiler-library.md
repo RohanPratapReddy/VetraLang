@@ -624,7 +624,7 @@ $cls: "SummaryWriter" {
 
 # 12. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
-Public APIs exported by [`std-profiler-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-profiler-library.md) conforming to the 22-category `$export` taxonomy (available globally under `$default` via `at $env:$path::$default <- "std.profiler" get .`):
+Public APIs exported by [`std-profiler-library.md`](std-profiler-library.md) conforming to the 22-category `$export` taxonomy (available globally under `$default` via `at $env:$path::$default <- "std.profiler" get .`):
 
 ```vetra
 $export: {
@@ -746,3 +746,33 @@ $cls: "HookProfilerBridge" {
 ```
 
 
+---
+
+# 14. EXTENDED API REFERENCE: ERROR CODES, THREAD-SAFETY, PLATFORM PMU & PARITY (`$std::profiler`)
+
+## 1. Error Codes (`ERR_PROF_001`–`ERR_PROF_006`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_PROF_001` | `PMU_PERMISSION_DENIED` | Hardware PMU counter access denied (`perf_event_paranoid > 1`; falls back to wall-clock TSC) |
+| `ERR_PROF_002` | `SESSION_ALREADY_ACTIVE` | Starting a second overlapping `ProfilerSession` on the same exclusive PMU group |
+| `ERR_PROF_003` | `INSUFFICIENT_SAMPLES_FOR_FIT` | Fewer than 3 distinct `N` points collected before timeout in complexity estimator |
+| `ERR_PROF_004` | `LEAK_ASSERTION_FAILED` | Non-zero leaked bytes detected with `fail_on_leak == true` (`PROF_LEAK_DETECTED`) |
+| `ERR_PROF_005` | `TRACE_EXPORT_FAILED` | Failed writing Chrome Trace / Perfetto JSON or SummaryWriter event file |
+| `ERR_PROF_006` | `GPU_CUPTI_UNAVAILABLE` | GPU kernel hardware trace requested without CUDA/ROCm profiling runtime |
+
+## 2. Thread-Safety, Memory Ownership & Platform Notes
+
+- **Thread-safety**: hot-path sample recording writes into thread-local `$vmem.$tier0_cache` SPSC ring buffers (`< 12 ns` per span, zero mutex contention); the background collector drains and merges spans on `stop()` or `flush()`.
+- **Platform PMU notes**: Linux uses `perf_event_open` (falls back to `CLOCK_MONOTONIC_RAW` + `RDTSCP` when unprivileged); macOS uses `mach_absolute_time` + `kdebug`; Windows uses `QueryPerformanceCounter` + ETW.
+
+## 3. Parity with Other Standard Libraries & Test Guidance
+
+| Feature | C / C++ | Python | Rust | Java | Vetra (`$std::profiler`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Sampling / span profiler | Tracy / `perf` | `cProfile` | `pprof` / `tracing` | JFR / async-profiler | `ProfilerSession`, `$@ Profile` |
+| Big-O complexity fit | Google Benchmark | `big-O` | `criterion` | JMH | `ComplexityEstimator` |
+| Memory leak tracking | ASan / Valgrind | `tracemalloc` | `dhat` | Heap dump | `LeakDetector`, `$@ LeakCheck` |
+| DL FLOP / GPU trace | NSight / CUPTI | `torch.profiler` | – | – | `FlopCounterMode`, `DlTraceProfiler` |
+
+- **Test guidance**: verify complexity estimator classifies `O(1)`, `O(n)`, `O(n log n)`, and `O(n^2)` kernels within `R^2 > 0.95` on synthetic workloads; verify `HookProfilerBridge.detach_all()` leaves zero active hooks.

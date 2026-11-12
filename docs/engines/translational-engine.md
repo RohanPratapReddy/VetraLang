@@ -727,9 +727,9 @@ $export: {
 
 ---
 
-# 11. ASYNCHRONOUS POLYGLOT FFI, RING-0 `__pipeline__`, PREDICTIVE MARSHALING & FOREIGN SIGSEGV FALLBACK
+# 11. HYPER-ASYNC POLYGLOT FFI WITH MINIMAL SYNC GATES, RING-0 `__pipeline__`, PREDICTIVE MARSHALING & FOREIGN SIGSEGV FALLBACK
 
-The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, CUDA) across a non-blocking asynchronous FFI and marshaling architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, CUDA) under the **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary boundary tasks—C-ABI/FFI borrow & `PinGuard` fences, `$gil` acquire/release state gates, and foreign `SIGSEGV`/trap signal interception—execute synchronously so foreign runtimes never corrupt `$vmem` or race GIL ownership. **Everything else**—polyglot AST/IR translation, `.cache/$translate/` binary persistence, `$spec_predict` marshaling, and non-blocking foreign calls—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 1. Zero-Wait Asynchronous Polyglot Invocations
 - **Non-Blocking Foreign Dispatches**: Calls across C/C++, Rust, and Python bindings execute asynchronously via lightweight fiber trampolines without stalling the Vetra execution scheduler.
@@ -823,3 +823,107 @@ $stmac: AsyncTranslationalEngineFSM {
     $transition: ($state_atrn_sync_sandbox_fallback -> $state_atrn_idle) on "sandboxed_execution_repaired"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Translational Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| FFI/ABI boundary `$vmem` `PinGuard` & borrow fence | **Sync Gate (Vetra-Internal)** | `PinGuard[T]` + `$borrow_checker` | Locks physical PFN and enforces exclusive/shared borrow rules across C/Rust/CUDA ABI |
+| Python `$gil` acquire / release / isolate state gate | **Sync Gate (Backend-Necessary)** | CPython GIL atomic gate | Prevents borrowed `PyObject` access while `$gil: release` is active (compile + runtime check) |
+| Foreign `SIGSEGV` / trap interception & sandbox switch | **Sync Gate (Backend-Necessary)** | Top-half `$intr` signal handler | Captures foreign memory faults before process crash and switches to sandboxed fallback |
+| Polyglot AST/IR transpilation & LLVM-IR JIT | **Async Call (`$async`, `$handle[T]`)** | Compiler worker pool | Translates C/C++/Rust/Python/CUDA modules concurrently without blocking caller |
+| Foreign C/Rust/Python/CUDA call execution & DLPack DMA | **Async Call & Interrupt** | `$async` + `$intr_cycle` | Dispatches foreign calls on standby/offload threads and wakes Vetra fibers via `$intr_cycle` |
+| `.cache/$translate/` persistence & `$spec_predict` staging | **Async Background** | `$nano_routine` + NVMe IRQ | Writes compiled `.so`/IR caches and pre-stages ABI buffers asynchronously |
+
+### Pure-Vetra Sync-Gate + Async-FFI Callout Example
+
+```vetra
+$fn:"ffi_cblas_gemm_hyper_async"($ref Slice[float32] a, $ref Slice[float32] b, $mut_ref Buffer[float32] out) -> Result[$handle[void], TranslateError] {
+    // 1. Minimal Internal Sync Gate: pin $vmem buffer & verify ABI alignment
+    PinGuard[float32] pin_out <- vmem_pin[float32](&out)?;
+    __ffi_verify_c_abi_fence_sync__(a.ptr(), b.ptr(), pin_out.ptr())?;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_ffi" <- $async $fn:"async_ffi_trampoline"($ref Slice[float32] x, $ref Slice[float32] y, PinGuard[float32] p) -> void {
+        u64 call_id = __ffi_submit_openblas_async__(x.ptr(), y.ptr(), p.ptr());
+        $intr_cycle.await_ffi_completion(call_id);
+    }(a, b, pin_out);
+
+    ret Ok("h_ffi");
+}
+```
+
+### Failure & Stability Invariants
+- **Zero Unpinned Foreign Pointers**: No foreign C/CUDA pointer may outlive its synchronous `PinGuard[T]` scope.
+- **Fault Containment**: Foreign `SIGSEGV` traps synchronously into `$state_atrn_sync_sandbox_fallback`, isolating the faulted library and returning `ERR_TRN_011` without crashing the Vetra host.
+
+---
+
+# 17. REFERENCE SUPPLEMENT: FFI/POLYGLOT CONTRACTS, ABI SAFETY, EDGE CASES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language FFI & Polyglot Interop Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$translate` / `$lang_block`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| C ABI callout | native | `extern "C"` | `ctypes` / `cffi` | `extern "C" fn` | Panama FFM (`Linker`) | `ffi_direct` + `jit_compile` (`$lang_block`) |
+| Embedded Python | `Py_Initialize` | `pybind11` | native | `PyO3` | GraalPy / JEP | `vm_bridge` + `$gil: release / acquire / isolate` |
+| Zero-copy tensors | DLPack C struct | DLPack | `__dlpack__` / Buffer | `dlpack` / `pyo3` | FFM `MemorySegment` | Native DLPack + `$vmem` unified pointer sharing |
+| Exception marshaling | `errno` | `catch (...)` | `PyErr_*` | `catch_unwind` | JNI `ExceptionCheck` | `ERR_TRN_011` mapped into Vetra `try`/`catch`/`Result` |
+| Sandboxed foreign calls | `seccomp` / Wasm | Wasm / RLBox | subprocess | Wasmtime | SecurityManager (deprecated) | `StoreSandboxPolicy` + out-of-process/Wasm fallback |
+
+## 2. Translational Engine API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `translate_source` | `$fn:"translate_source"(str code, $ref CrossConvertOptions opts) -> Result[str, TranslateError]` | `O(AST)` | Pure stateless | Returns owned Vetra/target source string |
+| `transpile_file` | `$fn:"transpile_file"(str src_path, str out_dir, $ref CrossConvertOptions opts) -> Result[Vec[str], TranslateError]` | `O(AST)` | File-level parallel | Writes to `out_dir`; returns emitted paths |
+| `verify_translation_equivalence` | `$fn:"verify_translation_equivalence"(str src, str dst, str src_lang, str dst_lang) -> Result[bool, TranslateError]` | `O(cases * VIR)` | Isolated worker per run | No persistent state; cleans temp `.vmar` |
+| `dlpack_borrow_vmem` | `$fn:"dlpack_borrow_vmem"[T]($ref Tensor[T] t) -> Result[$own DLManagedTensor, TranslateError]` | `O(1)` | Pins `__addr_ref_table__` | Foreign consumer borrows `$vmem` until `deleter` fires |
+
+## 3. ABI Safety, Failure Modes & Edge Cases
+
+1. **Foreign `SIGSEGV` / `SIGABRT`**: Caught by the Translational Engine signal trampoline (`AsyncTranslationalEngineFSM` -> `$state_atrn_sync_sandbox_fallback`); isolates the faulted foreign library in a Wasm/subprocess sandbox and returns `ERR_TRN_011` instead of crashing the Vetra host.
+2. **Python GIL deadlock**: Calling back into Vetra from a Python thread that still holds the GIL while Vetra awaits a Python worker raises `TranslateError::GilDeadlockAvoided`; always use `$gil: release` on blocking/parallel blocks.
+3. **Struct padding / endianness mismatch**: Foreign `struct`s with `#pragma pack(1)` or non-native endianness are lowered with explicit byte-offset loads (`ERR_TRN_008` if stride is unaligned for SIMD).
+4. **C++ name mangling & templates**: `ffi_direct` requires `extern "C"` or explicit Itanium/MSVC symbol signatures; `jit_compile` (`$lang <- "cpp"`) instantiates C++ templates directly from AST.
+5. **Stale `.cache/$translate/` artifact**: SHA-256 mismatch (`ERR_TRN_024`) invalidates the cached `bridge.so`/`.vmar` and triggers a clean recompile.
+
+## 4. Pure-Vetra Worked Example: Safe FFI Callout With Borrowed `$vmem` Slice
+
+```vetra
+$struct: $state_ffi_ready {
+    $var: uint64 call_id;
+}
+
+$struct: $state_ffi_completed {
+    $var: uint64 call_id;
+    $var: uint32 checksum;
+}
+
+$stmac: ($name <- "ffi_callout_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_ffi_ready;
+    $transition: ($from <- &$state_ffi_ready, $to <- &$state_ffi_completed, $guard <- (ret_ok == true)) {
+        $current_state <- &$state_ffi_completed;
+    }
+}
+
+$fn:"run_native_crc32"($ref Buffer[uint8] data) -> Result[uint32, TranslateError] {
+    uint32 crc = 0;
+    $lang_block: ($lang <- "c", $mode <- ffi_direct, $capture <- [&data, &crc]) {
+        crc = vetra_c_crc32(data.ptr, data.len);
+    }
+    ret Ok(crc);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Prefer `native_transpile` or `jit_compile` over `vm_bridge` for hot inner loops to eliminate CPython/V8 marshaling; reuse `.cache/$translate/` across builds.
+- **Platform notes**: Linux emits ELF `.so` bridges; Windows emits PE/COFF `.dll`; macOS emits Mach-O `.dylib`; CUDA `DLPack` sharing requires unified virtual addressing (UVA) or NVLink P2P.
+- **Test & benchmark guidance**: Always run `verify_translation_equivalence` differential tests on transpiled kernels; benchmark FFI call overhead (`< 5 ns` for `ffi_direct`) with `$bench`; test `SIGSEGV` isolation with fault-injection `$test`s.
+
+## 6. Cross-Links
+[`compilation-engine.md`](compilation-engine.md) · [`memory-safety.md`](memory-safety.md) · [`tensor-engine.md`](tensor-engine.md) · [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md)
+

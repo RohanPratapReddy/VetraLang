@@ -237,3 +237,53 @@ $fn: "entry_electrodynamics_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — ANTENNA PATTERN, PLASMA DISPERSION, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Aliases (`AntennaPattern`, `PlasmaDispersionSolver`, `ElectrostaticsMagnetostatics`, `ElectrodynamicsWaves`)
+
+```vetra
+$type: ElectrostaticsMagnetostatics <- MagnetostaticsAndInduction;
+$type: ElectrodynamicsWaves         <- MaxwellFdtdSolver;
+
+$struct: AntennaPattern {
+    $arr[float64] theta_rad;
+    $arr[float64] phi_rad;
+    $arr[float64] gain_dbi;
+    float64 directivity_dbi;
+    float64 half_power_beamwidth_rad;
+}
+
+$cls: "PlasmaDispersionSolver" {
+    $mtd: "appleton_hartree_n_sq"(float64 omega_rad_s, float64 omega_pe, float64 omega_ce, float64 nu_coll, float64 theta_B_rad, bool o_mode <- true) -> cmplx-float64;
+    $mtd: "fried_conte_z"(cmplx-float64 zeta) -> cmplx-float64;
+}
+```
+
+## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
+
+| Condition / Operation | Behaviour / `ElectrodynamicsError` | Notes |
+| :--- | :--- | :--- |
+| `lorentz_boost_four_vector` with `|v| >= C_LIGHT` | `Err(ElectrodynamicsError::SuperluminalBetaError)` | Requires `beta^2 < 1.0` |
+| `solve_rectangular_mode` with `freq_Hz < fc` | `Err(ElectrodynamicsError::EvanescentCutoffMode)` | Or returns attenuated `alpha > 0` in `solve_mode_evanescent` |
+| `electric_field_and_potential` at `eval_r == q.pos` | Returns `Inf` / `SingularGreenKernel` | Use regularized Plummer/softening radius in particle-in-cell |
+| `MaxwellFdtdSolver` memory | `O(Nx * Ny * Nz)` in `$vmem.$tier1_vram` / `$tier2_dram` | 6 field components (`Ex, Ey, Ez, Hx, Hy, Hz`) |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-Safety & Ownership**: `Electrostatics`, `MagnetostaticsAndInduction`, `WaveguideModeSolver`, and `MagnetohydrodynamicsEngine` are stateless & `$sync`-safe; `MaxwellFdtdSolver` owns its Yee lattice arrays (`&mut self` for `step_yee_curl_eh`).
+
+```vetra
+$test: "science_electrodynamics_waveguide_and_lorentz_smoke" {
+    $var: WaveguideModeResult wr90 <- WaveguideModeSolver::solve_rectangular_mode(0.02286, 0.01016, 1u, 0u, 10.0e9).unwrap();
+    # WR-90 TE10 cutoff is ~6.557 GHz
+    assert_true(abs(wr90.cutoff_freq_Hz - 6.557e9) < 5.0e6);
+    assert_true(WaveguideModeSolver::solve_rectangular_mode(0.02286, 0.01016, 1u, 0u, 5.0e9).is_err());
+
+    $var: RelativisticFourVector x4 <- RelativisticFourVector { ct0: 10.0, spatial_xyz: [3.0, 4.0, 0.0] };
+    assert_true(MagnetohydrodynamicsEngine::lorentz_boost_four_vector(&x4, [C_LIGHT * 1.1, 0.0, 0.0]).is_err());
+}
+```
+

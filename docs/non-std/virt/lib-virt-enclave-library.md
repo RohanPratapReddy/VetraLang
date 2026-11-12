@@ -290,3 +290,74 @@ $fn: attest_and_seal_secret(secret_payload: $bin) -> $bool {
     $return env.ciphertext_bytes > 0 && quote.quote_version == 4;
 }
 ````
+
+---
+
+## 7. Typed Error Model & Edge Cases (`$lib::virt::enclave`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+````vetra
+$enum: EnclaveError {
+    ErrTeeNotSupported,         // CPU lacks SGX/TDX/SEV-SNP hardware support
+    ErrMeasurementAlreadyLocked,// load_enclave_page called after finalize_measurement
+    ErrQuoteGenerationFailed,
+    ErrQuoteSignatureInvalid,   // ECDSA P-384 or PCS/KDS root chain verification failed
+    ErrMeasurementMismatch,     // Remote MRENCLAVE/MRTD != expected digest
+    ErrSealAuthTagInvalid,      // AES-256-GCM tag verification failed (tampered or wrong signer)
+    ErrEpcOutOfMemory
+}
+
+$fn: enclave_error_message(err: EnclaveError) -> $str;
+````
+
+**Edge cases**:
+- `load_enclave_page` strictly rejects any call once `is_locked == true` (`$state_enclave_measurement_locked`), guaranteeing the measured `MRENCLAVE`/`MRTD` digest cannot be mutated post-initialization.
+- `generate_quote` binds `report_data` (64 bytes, typically a TLS ephemeral public key hash + verifier nonce) directly into the hardware-signed quote to prevent replay and relay attacks.
+- `SealingKeyEngine.unseal_data` checks the 16-byte AES-256-GCM `auth_tag` in constant time and zeroes plaintext buffers on failure; `key_policy = 0` (`ByMeasurement`) invalidates sealed blobs across enclave upgrades, whereas `key_policy = 1` (`BySigner`) preserves them across versions signed by the same `MRSIGNER`.
+
+---
+
+## 8. Thread-Safety, Ownership & Complexity Summary
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `ConfidentialEnclaveManager` | yes | no | Owns EPC/SEV-SNP enclave handle | `O(1)` page load; `O(1)` finalize |
+| `AttestationClient` | yes | yes (stateless PSP/QE channel) | Owns `/dev/sev-guest` or `/dev/tdx_guest` fd | Hardware PSP/QE latency (~1–10 ms) |
+| `SealingKeyEngine` | yes | yes | Stateless `EGETKEY` + AES-GCM | `O(N)` (`N` payload bytes) |
+
+---
+
+## 9. Equivalent Features in Other Standard Libraries
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| SGX / TDX / SEV-SNP | Intel SGX SDK / `libtdx-attest` | `snpguest` | `sev` / `tdx-guest` / `fortanix-sgx` | none | `ConfidentialEnclaveManager`, `AttestationClient` |
+| Hardware Key Sealing | `sgx_seal_data` (`EGETKEY`) | none | `sgx_isa` | none | `SealingKeyEngine` |
+
+---
+
+## 10. Performance & Platform Notes
+
+- **EPC / RMP Paging**: Keep hot enclave working sets inside hardware EPC (Intel SGX2) or pre-validated SEV-SNP private memory to avoid costly `#PF` / RMP page-validation VM-exits.
+- **Simulation Mode**: When running on non-TEE CI runners (`enable_debug_mode: true`), `AttestationClient` uses a software-emulated test root key clearly marked non-production (`quote_version` debug flag).
+
+---
+
+## 11. Testing & Benchmark Guidance
+
+- Mandatory test matrix: (1) `load_enclave_page` rejected after `finalize_measurement`, (2) `verify_quote` tampered `report_data` rejection, (3) `unseal_data` tampered `auth_tag` rejection, (4) `ByMeasurement` vs. `BySigner` key derivation isolation.
+- Benchmark `generate_quote` latency (ms) and `SealingKeyEngine.seal_data` throughput (GiB/s).
+
+---
+
+## 12. Addendum Export Declarations (`$export`)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+````vetra
+$export: {
+    $enum: { EnclaveError };
+    $fn: { enclave_error_message }
+}
+````

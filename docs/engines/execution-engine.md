@@ -911,13 +911,13 @@ The Execution Engine integrates [`std-hooks-library.md`](../std/core/std-hooks-l
 
 ---
 
-# 16. FULLY ASYNCHRONOUS RUNTIME, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, ADAPTIVE RATE LIMITING, ELASTIC WORKER POOLS & CATASTROPHIC SYNCHRONOUS FALLBACK
+# 16. HYPER-ASYNC RUNTIME WITH MINIMAL INTERNAL/BACKEND SYNCHRONOUS GATES, RING-0 `__pipeline__`, MULTI-STEP LOOKAHEAD, ADAPTIVE RATE LIMITING, ELASTIC WORKER POOLS & CATASTROPHIC SYNCHRONOUS FALLBACK
 
-Vetra is architected as an **inherently asynchronous-first programming language and execution runtime**. Rather than treating asynchronous execution as a secondary modifier (`async`/`await`), all CPU, GPU, and MPU instructions, worker handles, memory operations, cache line prefetches, and storage I/O are completely asynchronous, non-blocking primitives by default.
+Vetra is architected as a **Hyper-Async Runtime with Minimal Internal/Backend Synchronous Gates**. Running literally every low-level operation asynchronously breaks hardware trap semantics, Ring-0 capability checks, and memory/TLB invariants. Accordingly, **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously—solely where asynchronous deferral would corrupt state, race hardware interrupts, or destabilize recovery. **Everything else**—user-space routines, CPU/GPU/MPU kernel dispatches, memory tier migrations, lookahead pre-staging, bottom-half interrupt handlers, and storage/network I/O—executes **asynchronously via hardware/software interrupts (`$intr`, `$intr_cycle`) and non-blocking calls (`$async`, `$handle[T]`)** for super hyperspeed, memory safety, and stability.
 
-## 1. Zero-Wait-Time Asynchronous Instruction & Fetch Model
-- **Non-Blocking Dispatch**: Every instruction dispatch or kernel launch returns an asynchronous execution handle immediately without thread sleep or busy-wait stalls.
-- **Zero-Wait Memory Hierarchy**: Cache misses and cross-tier memory transfers do not stall execution units. The runtime immediately switches to independent fiber contexts while streaming the requested data in the background.
+## 1. Non-Blocking Async Instruction & Fetch Model (With Minimal Sync Gates)
+- **Non-Blocking Dispatch**: Every user-space instruction dispatch, compute kernel launch, and I/O request returns an asynchronous execution handle (`$handle[T]`) immediately without thread sleep or busy-wait stalls; only internal/backend gate commits (such as Ring-0 waitlist slot CAS and trap vector acks) execute synchronously.
+- **Zero-Wait Memory Hierarchy**: Cache misses and cross-tier memory transfers do not stall execution units. The runtime immediately switches to independent fiber contexts while streaming the requested data asynchronously in the background via DMA completion interrupts.
 
 ## 2. Ring-0 Privileged Internal Waitlist Pipeline (`__pipeline__`)
 When intense concurrency surges occur, Vetra maintains an internal, privileged supervisor pipeline: **`__pipeline__`**.
@@ -1079,3 +1079,125 @@ $stmac: UniversalAsyncInterruptCoordinatorFSM {
     $transition: ($state_async_sync_fallback -> $state_async_idle) on "system_stabilized"
 }
 ```
+
+## 10. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Execution Path | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Top-half hardware/software ISR vector acknowledgment | **Sync Gate (Vetra-Internal)** | `$intr` `$noexcept` top-half | Acknowledges IRQ/trap vector and appends event to cache-aligned SPSC ring without heap allocation or preemption race |
+| Ring-0 `__pipeline__` waitlist slot commit | **Sync Gate (Backend-Necessary)** | Atomic `cmpxchg16b` / `ldaxp` | Serializes dependency-slot reservation so predecessor-successor DAG edges never tear |
+| Memory fence & TLB/MMIO commit barrier | **Sync Gate (Backend-Necessary)** | `mfence` / `dsb sy` | Guarantees hardware visibility before device doorbell write or page-table swap |
+| Catastrophic fault freeze & checkpoint flush | **Sync Gate (Vetra-Internal)** | `$boot_hot_ckpt_zone` lock-step | Pauses async dispatch and flushes in-flight state on unrecoverable bus/ECC fault |
+| Bottom-half event drain & continuation dispatch | **Async Interrupt (`$intr_cycle`)** | `$nano_routine` / `$micro_routine` | Drains SPSC ring and resumes continuations with sub-nanosecond latency |
+| User compute, kernel launches & I/O | **Async Call (`$async`, `$handle[T]`)** | `$tc` + Chase-Lev deque | Non-blocking dispatch returning `$handle[T]`; zero thread parking |
+| `$spec_predict` lookahead, `$rate_limiter` & worker scaling | **Async Background** | `$intr_cycle` periodic tick | Pre-arms tiles, adjusts token buckets, and scales worker pools without stalling active fibers |
+
+### Pure-Vetra Sync-Gate + Async-Interrupt Pipeline Example
+
+```vetra
+$struct: $exec_gate_token {
+    $field: slot_id: u64,
+    $field: epoch: u64
+}
+
+$fn:"dispatch_with_internal_sync_gate"(u64 task_id, u64 pred_handle) -> $handle[u64] {
+    // 1. Minimal Backend-Necessary Sync Gate: atomic Ring-0 __pipeline__ waitlist slot commit
+    $var: $exec_gate_token gate <- __pipeline_commit_slot_sync__(task_id, pred_handle);
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_exec" <- $async $fn:"run_async_stage"($exec_gate_token g) -> u64 {
+        $var: u64 res <- $intr_cycle.await_completion(g.slot_id, g.epoch);
+        ret res;
+    }(gate);
+
+    ret "h_exec";
+}
+```
+
+### Failure & Stability Invariants
+- **Bounded Sync Duration**: Every Vetra-internal synchronous gate is strictly $O(1)$, non-allocating, and bounded to sub-microsecond hardware primitives; no user callback or I/O wait may ever execute inside a synchronous gate.
+- **No Unhandled Interrupt Storms**: If `$intr_cycle` ring saturation exceeds watermark thresholds, `$rate_limiter` throttles new `$async` admissions while the top-half sync gate preserves existing completions.
+- **Deterministic Recovery**: Catastrophic hardware traps engage `$state_async_sync_fallback` atomically, draining active DMA rings before returning control to the Hyper-Async scheduler.
+
+
+---
+
+# 17. REFERENCE SUPPLEMENT: RUNTIME CONTRACTS, SCHEDULING GUARANTEES & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Runtime Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra execution engine |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Threads | `pthread_create` | `std::thread` | `threading.Thread` | `std::thread::spawn` | `Thread` | `$routine` on H-T-W-R workers |
+| Lightweight tasks | none | coroutines | `asyncio` tasks | `async`/tokio tasks | virtual threads | `$micro_routine`, `$nano_routine`, `$pico_routine` |
+| Work stealing | none | TBB | none | rayon | `ForkJoinPool` | Chase-Lev deque (`__exec_steal__`) |
+| Channels | none | none (libs) | `queue.Queue` | `mpsc` | `BlockingQueue` | `$chan[T, cap: N]` |
+| Atomics + orderings | `<stdatomic.h>` | `std::atomic` | none (GIL) | `std::sync::atomic` | `VarHandle`/`Atomic*` | `atomic[T]` with explicit orderings |
+| Thread affinity | `sched_setaffinity` | same | `os.sched_setaffinity` | `core_affinity` | none | `$pu` binding |
+| Signals/interrupts | `signal`/`sigaction` | same | `signal` | `signal-hook` | `Signal` (internal) | `intr` dispatcher, critical sections `en`/`dis-en` |
+| Exceptions | `setjmp` | `try/catch` | `try/except` | `Result`/`panic` | `try/catch` | `try/catch/except/error` + `Result` |
+| Memory ordering model | by arch | `memory_order_*` | n/a | `Ordering::*` | JMM | TSO on x86-64, weak on AArch64; ordering lowered per target |
+| Dynamic loading | `dlopen` | same | `ctypes` | `libloading` | `System.load` | trampoline dispatch (Section on shared-library execution) |
+
+## 2. Scheduler & Runtime Contracts
+
+| Property | Guarantee |
+| :--- | :--- |
+| Fairness | Per-priority-ring FIFO; starvation bounded by the preemption quantum from `__exec_sched__` |
+| Steal protocol | Victim chosen SMT-sibling first, then L3-sibling, then remote NUMA; steal batch size from `__exec_steal__` |
+| Routine switch cost | `$pico_routine` register-only switch (tens of cycles); `$nano_routine` stackless; `$micro_routine` small stack; `$routine` full stack |
+| Stack overflow | Guard page; overflow raises a deterministic fault routed to `error` handlers, never silent corruption |
+| Blocking calls | Blocking inside a `$micro_routine` must be declared; otherwise the runtime parks the carrier worker and spawns a replacement (bounded) |
+| Shutdown | Ordered: stop intake, drain rings, join workers, flush `$vmem`, run `$drop` for remaining owners |
+| Determinism | Under `$test_concurrent` with a fixed seed, scheduling decisions are reproducible |
+
+## 3. Edge Cases
+
+1. **Oversubscription** (`routines > workers * cap`): backpressure through `$tc` watermarks; spawn fails with a retryable error rather than unbounded growth.
+2. **Priority inversion**: mitigated by priority inheritance on runtime mutexes.
+3. **Fork in multithreaded process**: only the forking routine survives in the child; the runtime re-initializes workers lazily.
+4. **Signal arrival inside a critical section**: deferred until the section exits unless it is non-maskable.
+5. **GIL interplay** (`$gil` release/acquire/isolate): releasing while holding a borrowed Python object is a compile-time error in the translational engine.
+6. **Clock skew**: monotonic clocks only for timeouts; wall-clock changes never alter deadlines.
+> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+
+## 4. Pure-Vetra Example: Bounded Producer/Consumer
+
+```vetra
+$fn:"run_pipeline"() -> uint64 {
+    $chan[uint64, cap: 64] ch;
+    $var: atomic[uint64] total <- 0;
+
+    $handle: "h_prod" <- $async $fn:"producer"() {
+        for (uint64 i = 0; i < 100000; i <- i + 1) { ch.send(i); }
+        ch.close();
+        ack "h_prod";
+    };
+
+    $handle: "h_cons" <- $async $fn:"consumer"() {
+        while (true) {
+            Option[uint64] v = ch.recv();
+            match (v) {
+                case Some(x): total.fetch_add(x);
+                case None: ack "h_cons"; ret;
+            }
+        }
+    };
+
+    await "h_prod";
+    await "h_cons";
+    ret total.load();
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Targets**: `$pico_routine` spawn + switch under 50 ns; steal-latency under 1 us intra-socket; channel send/recv under 100 ns uncontended.
+- **Platform**: Linux `futex`, macOS `os_unfair_lock`/`ulock`, Windows `WaitOnAddress` underlie parking; all hidden behind one park/unpark interface.
+- **Benchmarks**: `$bench` with PMU `$measure: ["ipc","stall_cycles","tc_steal_count"]`; scaling curves from 1 to N workers.
+- **Tests**: `$test_concurrent` permutations over `$chan` and steal edges; formal `$verify` of ring invariants; chaos tests injecting interrupts in critical sections.
+
+## 6. Cross-Links
+[`debug-engine.md`](debug-engine.md) · [`memory-safety.md`](memory-safety.md) · [`process-and-hardware-control.md`](process-and-hardware-control.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md)

@@ -1,6 +1,6 @@
 # MEMORY RESOURCES, LOW-LEVEL NEW & SCOPED ALLOCATORS LIBRARY ($std::memory)
 
-- **NOTE**: This specification defines the complete Standard Memory Management & PMR Library (`$std::memory`, aliased as `$std::pmr`), covering `<memory>` (allocator traits, `UniquePtr`, `SharedPtr`, `WeakPtr`, `construct_at`, `destroy_at`, `uninitialized_*`, `assume_aligned`), `<new>` (aligned/nothrow `new` primitives, `AlignVal`, `NewHandler`, `launder`, hardware cache interference sizes), `<memory_resource>` (PMR `MemoryResource`, `PolymorphicAllocator`, `SynchronizedPoolResource`, `UnsynchronizedPoolResource`, `MonotonicBufferResource`), and `<scoped_allocator>` (`ScopedAllocatorAdaptor`) — integrated directly with `$vmem` tiers and [`std-mem-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std/core/std-mem-library.md).
+- **NOTE**: This specification defines the complete Standard Memory Management & PMR Library (`$std::memory`, aliased as `$std::pmr`), covering `<memory>` (allocator traits, `UniquePtr`, `SharedPtr`, `WeakPtr`, `construct_at`, `destroy_at`, `uninitialized_*`, `assume_aligned`), `<new>` (aligned/nothrow `new` primitives, `AlignVal`, `NewHandler`, `launder`, hardware cache interference sizes), `<memory_resource>` (PMR `MemoryResource`, `PolymorphicAllocator`, `SynchronizedPoolResource`, `UnsynchronizedPoolResource`, `MonotonicBufferResource`), and `<scoped_allocator>` (`ScopedAllocatorAdaptor`) — integrated directly with `$vmem` tiers and [`std-mem-library.md`](std-mem-library.md).
 - **NOTE**: For exhaustive bulk/uninitialized memory intrinsics (`MaybeUninit`, `ManuallyDrop`, `Layout`, `Pin`, `secure_zero`) and all safety type castings (`bit_cast`, `Pod`, `$dyn_cast`, `checked_cast`, `$transmute`), see [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) (`$std::memops` / `$std::cast`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
@@ -231,3 +231,43 @@ $fn:"parse_frame_with_stack_pmr"() -> void {
     arena.release();
 }
 ```
+
+---
+
+# 8. EXTENDED API REFERENCE: PMR CONTRACTS, ERRORS, SAFETY & PARITY (`$std::memory`)
+
+## 1. PMR Ownership, Propagation & Edge Cases
+
+- **Allocator equality (`is_equal`)**: deallocating a pointer `p` through `res_b` when allocated by `res_a` is valid **only** if `res_a.is_equal(&res_b) == true`; otherwise `ERR_PMR_003` is raised in `debug` profile.
+- **`PolymorphicAllocator` copy propagation**: `PolymorphicAllocator` does NOT propagate on container copy/move/swap; copying a PMR container uses `get_default_resource()` so a heap-escaping copy never dangles onto a caller's stack-local `MonotonicBufferResource`.
+- **`MonotonicBufferResource` no-op `deallocate`**: individual `deallocate()` calls are O(1) no-ops; all upstream chunks are freed in bulk on `release()` or `$drop`.
+- **`make_shared` vs `SharedPtr` control block**: `make_shared[T]` fuses object + control block into one allocation; if `WeakPtr`s outlive all `SharedPtr`s, `T.$drop` runs immediately when strong count hits 0, while the fused memory slab is freed only when weak count also hits 0.
+- **`null_memory_resource()`**: every `allocate()` call returns `Err(BadAlloc)` immediately—ideal as the upstream resource for fixed stack buffers to catch unexpected spills deterministically.
+
+## 2. Error Codes (`ERR_PMR_001`–`ERR_PMR_006`)
+
+| Code | Name | Trigger |
+| :--- | :--- | :--- |
+| `ERR_PMR_001` | `BAD_ALLOC` | `allocate_raw` or `MemoryResource.allocate` failed (OOM or `null_memory_resource`) |
+| `ERR_PMR_002` | `BAD_ARRAY_NEW_LENGTH` | Requested element count * `sizeof(T)` overflows `u64` |
+| `ERR_PMR_003` | `RESOURCE_MISMATCH_DEALLOC` | Pointer deallocated on a `MemoryResource` where `is_equal == false` |
+| `ERR_PMR_004` | `ALIGNMENT_NOT_POWER_OF_TWO` | `AlignVal` or `assume_aligned[N]` has `N == 0` or non-power-of-two |
+| `ERR_PMR_005` | `ENABLE_SHARED_FROM_UNOWNED` | `EnableSharedFromThis.shared_from_this()` called before `SharedPtr` owns `self` |
+| `ERR_PMR_006` | `DANGLING_UPSTREAM_RESOURCE` | Pool or monotonic resource outlived its `upstream` `MemoryResource` |
+
+## 3. Thread-Safety, Platform Notes & Parity
+
+- **Thread-safety**: `new_delete_resource()`, `null_memory_resource()`, and `SynchronizedPoolResource` are `Send + Sync`. `set_default_resource` / `get_default_resource` use `SeqCst` atomic pointer exchange. `UnsynchronizedPoolResource` and `MonotonicBufferResource` are `Send` only (zero locking overhead).
+- **Cache interference constants**: `hardware_destructive_interference_size` (`64` B on x86_64/AArch64; `128` B on Apple M-series L1/L2 prefetch pairs when targeting `apple-darwin`).
+
+| Feature | C++17/20 | Rust | Java | Vetra (`$std::memory`) |
+| :--- | :--- | :--- | :--- | :--- |
+| PMR interface | `std::pmr::memory_resource` | `allocator_api::Allocator` | `SegmentAllocator` | `MemoryResource`, `PolymorphicAllocator` |
+| Monotonic / Pool | `monotonic_buffer_resource`, `synchronized_pool_resource` | `bumpalo` / `typed-arena` | `Arena.ofConfined` / `ofShared` | `MonotonicBufferResource`, `SynchronizedPoolResource` |
+| Smart pointers | `unique_ptr`, `shared_ptr`, `weak_ptr` | `Box`, `Arc`, `Weak` | GC | `UniquePtr`, `SharedPtr`, `WeakPtr` |
+| Cache-line padding | `hardware_destructive_interference_size` | `crossbeam_utils::CachePadded` | `@Contended` | `hardware_destructive_interference_size` |
+
+## 4. Test & Benchmark Guidance
+
+- **Zero-spill verification**: back `MonotonicBufferResource` with `null_memory_resource()` and assert `BadAlloc` (`ERR_PMR_001`) triggers at exact capacity boundary without leaking prior constructions (`uninitialized_copy` rolls back constructed elements on error).
+- **MT pool benchmark**: compare `SynchronizedPoolResource` vs `UnsynchronizedPoolResource` (thread-local) vs `new_delete_resource()` on 64 B..4 KiB mixed allocations across 8 threads.

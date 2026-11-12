@@ -316,3 +316,59 @@ $fn: "entry_roots_optimize_demo"() -> i32 {
     $ret 0;
 }
 ```
+
+---
+
+# 5. COMPLETE API REFERENCE ADDENDUM — TRUST-REGION, MILP, EDGE CASES & BENCHMARKS
+
+## 1. Missing Structs & Elementwise Vectorized Root/Minimum Finders
+
+```vetra
+$struct: TrustRegionSubproblem {
+    float64 trust_radius_delta;
+    float64 max_radius;
+    float64 eta_accept;            # step acceptance ratio threshold (default: 0.1)
+    u32 max_cg_iters;              # Steihaug-Toint CG iteration cap
+}
+
+$struct: MilpBranchAndBoundSpec {
+    $arr[uint8] integrality;       # 0 = continuous, 1 = integer, 2 = semi-continuous
+    float64 mip_rel_gap;           # default: 1e-4
+    float64 time_limit_sec;
+    u64 max_nodes;
+}
+
+# scipy.optimize.elementwise vectorized SIMD/batch finders
+$fn:"elementwise_find_root"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float64] a, &$arr[float64] b, float64 rtol <- 1e-12) -> ($arr[float64] x, $arr[bool] success);
+$fn:"elementwise_find_minimum"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float64] a, &$arr[float64] b, float64 tol <- 1e-8) -> ($arr[float64] x, $arr[float64] f_val, $arr[bool] success);
+$fn:"elementwise_bracket_root"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float64] xl, &$arr[float64] xr) -> ($arr[float64] a, $arr[float64] b, $arr[bool] valid);
+```
+
+## 2. Edge Cases, Complexity, Ownership & Testing
+
+| Condition / Operation | Behaviour / `RootsOptimizeError` | Notes |
+| :--- | :--- | :--- |
+| `solve_bracket(f, a, b)` with `f(a)*f(b) > 0` | `BracketSameSignError` | If `f(a) == 0` or `f(b) == 0`, returns endpoint immediately in 2 evals |
+| `linprog` with unbounded objective | `UnboundedObjectiveBelow` (`status = 3`) | Dual infeasibility detected by HiGHS/Mehrotra presolve |
+| `Bounds.lb[i] > Bounds.ub[i]` | `InfeasibleConstraintSet` (`status = 2`) | Audited before first iteration |
+| `L-BFGS(m)` memory & time | `O(m * n)` per iteration (`m = 10` default) | Two-loop recursion in `$vmem.$tier0_cache` |
+
+> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+- **Thread-safety & Ownership**: `RootFinder1D`, `LocalOptimizer`, and `GlobalOptimizer` are stateless & `$sync`-safe; `GlobalOptimizer` parallelizes population evaluations (`cma_es`, `differential_evolution`, `nsga2_multiobjective`) across `$worker_pool`. `OptResult` and `OptimizeResult` own their output arrays.
+
+```vetra
+$test: "advmath_roots_and_lbfgs_smoke" {
+    SolverReport[float64] r <- RootFinder1D::solve_bracket(
+        fn(float64 x) -> float64 { $ret x * x - 2.0; }, 1.0, 2.0, RootMethod1D::BrentQ
+    );
+    assert_true(abs(r.result - 1.4142135623730951) < 1e-12);
+
+    OptResult opt <- LocalOptimizer::minimize(
+        fn(&$arr[float64] x) -> float64 { $ret (x[0] - 3.0) * (x[0] - 3.0) + (x[1] + 2.0) * (x[1] + 2.0); },
+        [0.0, 0.0], LocalOptMethod::LBFGS
+    );
+    assert_true(abs(opt.x_opt[0] - 3.0) < 1e-6 && abs(opt.x_opt[1] + 2.0) < 1e-6);
+}
+```
+

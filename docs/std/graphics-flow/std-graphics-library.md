@@ -625,3 +625,46 @@ $pipeline: ($name <- "adaptive_vfg_render_pl"; $threading <- MIME; $pipelining <
 }
 ```
 
+---
+
+# 11. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 11.1 Cross-Language Parity Map
+
+| Capability | C / C++ (GLM / Embree / PBRT / OptiX) | Python (`trimesh` / `taichi` / `mitsuba`) | Rust (`glam` / `parry` / `nannou`) | Java (JOML / LWJGL) | Vetra `$std::graphics` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Graphics math & colorimetry | `glm::vec3`, `quat`, `sRGB` | `numpy`, `colour-science` | `glam`, `palette` | `joml` | `Vec2`..`Vec4`, `Quat`, `Ray`, `AABB`/`OBB`, `LinearRgb`, `Oklab`, `SpectralSample` |
+| Curves, splines & NURBS | `tinynurbs` | `geomdl`, `scipy.interpolate` | `kurbo`, `lyon` | `java.awt.geom` | `CubicBezier2/3`, `RationalBezier3`, `NurbsCurve3/Surface3`, `Clothoid2`, `ArcLengthTable` |
+| Isosurface & CSG | `libigl`, OpenVDB | `skimage.measure.marching_cubes`, `trimesh` | `isosurface` | custom | `SdfField3D`, `MarchingSquares2D`, `MarchingCubes3D`, `DualContouringQef` |
+| BVH & Path Tracing | Intel `Embree`, `pbrt-v4` | `mitsuba3` | `bvh`, `tray_tracer` | `Sunflow` | `BvhTree`, `PacketMbvh8`, `PathTracerPipeline`, `DisneyPrincipledMaterial`, `SvgfDenoiser` |
+| Neural upscaling & VFG | NVIDIA Streamline / AMD FidelityFX | custom | custom | custom | `GpuCapsDetector`, `DlssUpscaler`, `DlssRayReconstruction`, `FsrUpscaler`, `VariableFrameGenerator` |
+| Rigging, IK & Cloth | `ozz-animation`, PhysX | `pybullet` | `fyrox-animation` | custom | `SkeletonRig` (DQS), `FabrikIkSolver`, `SpringSolver`, `XpbdClothSolver` |
+
+## 11.2 Contract Matrix
+
+| Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| `BvhTree::build_sah_binned` / `pack_mbvh8` | `O(N log N)` build; `O(log N)` 8-wide SIMD ray | Contiguous 64B-aligned `$arr` in `$tier1_vram` / `$tier2_dram` | Concurrent ray queries safe (`&self`) | `Result<..., string>` (empty mesh) |
+| `MarchingCubes3D::extract` | `O(V_x · V_y · V_z)` cells | Returns owned `IndexedMesh` (`weld_vertices: true` hashes corners) | Parallel cell evaluation on `$tc` | — |
+| `PathTracerPipeline::render_tiles` | `O(pixels · spp · bounces · log N)` | Mutates `&mut FrameBufferHdr` in `$tier3_gpuram` | Tile-parallel (`MIME`) across GPU SMs / CPU SIMD | — |
+| `SvgfDenoiser::filter_atrous` | `O(iterations · pixels)` | Ping-pong `$pbuf` / `$tier3_gpuram` history buffers | Single pipeline stream | — |
+| `VariableFrameGenerator::generate_and_present` | `O(pixels)` optical flow + synthesis | Reads `prev_hudless` & `upscaled_hdr`; presents to `&mut Swapchain` | Presentation thread | `Result<VfgFrameDecision, string>` |
+| `SkeletonRig::solve_ik_fabrik` | `O(iters · chain_len)` | Mutates joint transforms in-place | Exclusive `&mut self` | — |
+
+## 11.3 Edge Cases & Rendering Invariants
+
+1. **Scene-cut bypass in `VariableFrameGenerator`**: when optical-flow motion vectors exceed the disocclusion threshold (hard camera cut), `VFG` sets `N_t = 0` and presents the native frame directly to prevent ghosting artifacts.
+2. **Ray-epsilon & self-intersection**: `WhittedRayTracer` and `PathTracerPipeline` offset shadow/bounce ray origins by `1e-4` along the geometric normal to prevent shadow acne on grazing triangles.
+3. **Degenerate Bézier / zero-length tangents**: `ArcLengthTable::t_at_fraction` clamps `fraction` to `[0.0, 1.0]` and handles zero-length control polygons without division by zero.
+4. **Quaternion antipodal hemisphere in DQS**: `SkeletonRig::skin_mesh_dqs` aligns dual-quaternion signs (`dot(q_0, q_i) >= 0`) before blending to prevent candy-wrapper collapse at `180°` joint twists.
+5. **`MarchingCubes3D` empty bounds / too-coarse `voxel_size`**: if no isosurface zero-crossing exists inside `bounds`, `extract` returns an empty `IndexedMesh` (`0` triangles) cleanly.
+
+## 11.4 Performance, Platform & Test Guidance
+
+- **Vendor Backend Dispatch**: `GpuCapsDetector::query_primary()` selects `DlssUpscaler` / `DlssRayReconstruction` on NVIDIA Tensor/RT/OFA hardware and `FsrUpscaler` (WMMA/AsyncFlow) on AMD RDNA3/4, falling back to spatial Lanczos/RCAS on software/CPU targets.
+- **Testing & Benchmarks**:
+  - **Watertightness & Euler characteristic**: verify `MarchingCubes3D::extract(..., weld_vertices: true)` on a closed `SdfField3D::sphere` yields a manifold `HalfEdgeMesh` with zero boundary edges.
+  - **Energy conservation & furnace test**: verify `DisneyPrincipledMaterial` with unit white albedo under a uniform white environment passes the white-furnace energy conservation test within `1e-3`.
+  - **Benchmarks**: measure Mrays/s for `PacketMbvh8` traversal, ms/frame for `SvgfDenoiser::filter_atrous(5)`, and frame-pacing jitter (`us`) under `VfgGenerationMode::AdaptiveVrrTarget`.
+- **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+

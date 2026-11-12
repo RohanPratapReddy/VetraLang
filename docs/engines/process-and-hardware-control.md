@@ -272,9 +272,9 @@ $nano_routine: "pinned_irq_poll"(HardwareRegister status_reg) -> uint32 {
 
 ---
 
-# 6. ASYNCHRONOUS PROCESS/THREAD LIFECYCLE, HARDWARE PRE-ARMING, OS GIVEAWAY & CATASTROPHIC RECOVERY
+# 6. HYPER-ASYNC PROCESS/THREAD LIFECYCLE WITH MINIMAL SYNC GATES, HARDWARE PRE-ARMING, OS GIVEAWAY & CATASTROPHIC RECOVERY
 
-Vetra unifies operating system process orchestration, hardware accelerators, and bare-metal execution units into a **100% asynchronous, non-blocking control plane** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)).
+Vetra unifies operating system process orchestration, hardware accelerators, and bare-metal execution units into a **Hyper-Async Control Plane with Minimal Internal/Backend Synchronous Gates** ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)). Only required, necessary, and important Vetra-internal and backend-necessary control tasks—critical signal/trap masking (`dis-en intr`), Ring-0 MMIO memory barriers (`mfence`/`dsb sy`), and bare-metal hardware watchdog kicks—execute synchronously so hardware and ABI invariants never break. **Everything else**—process spawning, IPC/RPC, GPU/TPU/NPU kernel launches, DMA ring submissions, and completion callbacks—executes **asynchronously via `$intr` / `$intr_cycle` interrupts and non-blocking `$async` / `$handle[T]` calls**.
 
 ## 1. Asynchronous Process & Thread Lifecycle Primitives
 - **Non-Blocking Control (`$process`, `$start`, `$pause`, `$restart`)**: Process instantiation, suspension, and resumption execute completely asynchronously without blocking the calling context or halting the OS scheduler.
@@ -365,3 +365,119 @@ $stmac: AsyncProcessLifecycleFSM {
     $transition: ($state_proc_sync_fallback -> $state_proc_idle) on "process_reset_complete"
 }
 ```
+
+## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+
+| Control Operation | Classification | Mechanism | Purpose & Invariant |
+| :--- | :--- | :--- | :--- |
+| Critical signal/trap masking & nesting counter | **Sync Gate (Vetra-Internal)** | `dis-en intr` / `en intr` | Prevents re-entrant interrupt corruption on per-core status structures |
+| Ring-0 MMIO doorbell & DMA descriptor barrier | **Sync Gate (Backend-Necessary)** | `mfence` / `dsb sy` | Orders descriptor writes in RAM before MMIO register kick |
+| Bare-metal hardware watchdog kick & panic trap | **Sync Gate (Backend-Necessary)** | Watchdog MMIO write + `$noexcept` | Guarantees hardware timer reset and deterministic fault capture |
+| Process spawn, pause, restart & IPC/RPC | **Async Call (`$async`, `$handle[T]`)** | `__pipeline__` PB-FCFE submit | Non-blocking process orchestration without stalling caller fibers |
+| GPU/TPU/NPU kernel launch & DMA ring submit | **Async Call & Interrupt** | `$async` + `$intr_cycle` | Submits hardware work and resumes continuation on completion IRQ |
+| Bottom-half timer (`$clock`/`$trigger`) & PMU dispatch | **Async Interrupt (`$intr_cycle`)** | `$nano_routine` drain | Delivers timer/PMU events to worker fibers without polling |
+
+### Pure-Vetra Sync-Gate + Async-Hardware Control Example
+
+```vetra
+$fn:"launch_accelerator_with_mmio_gate"(u64 desc_addr, u32 device_id) -> Result[$handle[u64], ProcError] {
+    // 1. Minimal Backend-Necessary Sync Gate: mask local IRQ + MMIO memory barrier
+    dis-en intr;
+    __mmio_barrier_sync__(desc_addr);
+    en intr;
+
+    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    $handle: "h_dev" <- $async $fn:"await_device_irq"(u32 dev, u64 desc) -> u64 {
+        $var: u64 status <- $intr_cycle.await_hw_completion(dev, desc);
+        ret status;
+    }(device_id, desc_addr);
+
+    ret Ok("h_dev");
+}
+```
+
+### Failure & Stability Invariants
+- **Strict Top-Half `$noexcept`**: Synchronous top-half `$intr` handlers cannot allocate, lock, or `$await`; all heavy work is deferred to bottom-half `$nano_routine` / `$micro_routine` workers.
+- **OS Fairness Under Load**: Cooperative Priority Giveaway (`$state_proc_os_yielding`) throttles async submissions whenever host OS pressure rises, without touching synchronous trap gates.
+
+---
+
+# 7. REFERENCE SUPPLEMENT: PROCESS & HARDWARE CONTROL API CONTRACTS, INTERRUPT SAFETY & CROSS-LANGUAGE PARITY
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+
+## 1. Cross-Language Process & Hardware Control Parity Matrix
+
+| Capability | C | C++ | Python | Rust | Java | Vetra (`$process` / `$clock` / `$intr`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Process spawn / control | `fork` / `exec` / `posix_spawn` | `std::process` (none; OS API) | `subprocess.Popen` | `std::process::Command` | `ProcessBuilder` | `$process` + `start` / `pause` / `restart` / `checkpoint` |
+| Signals & interrupts | `signal` / `sigaction` | `<csignal>` | `signal` | `signal-hook` / `nix` | `sun.misc.Signal` | `$intr` / `$intr_cycle` + `en` / `dis-en` |
+| High-res clocks & timers | `clock_gettime` / `timerfd` | `std::chrono` | `time.monotonic_ns` | `std::time::Instant` | `System.nanoTime` | `$counter` / `$count` / `clock` / `trigger` |
+| CPU affinity / SMT | `sched_setaffinity` | `pthread_setaffinity_np` | `os.sched_setaffinity` | `core_affinity` | JNI | `@smt_affinity` + `$hw_pu_map` |
+| PMU / perf counters | `perf_event_open` | same | `perf` bindings | `perf-event` | JFR | `$counter` bound to hardware PMU events |
+| Compact pointers | `uint16_t` offset | `offset_ptr` | n/a | `NonZeroU16` index | compressed oops | `$tny-ptr` (16-bit base-anchored `$vmem` offset) |
+
+## 2. Process & Hardware Control API Reference & Contracts
+
+| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
+| :--- | :--- | :---: | :--- | :--- |
+| `proc_spawn` | `$async $fn:"proc_spawn"(ProcSpec spec) -> Result[$own $process, ProcError]` | `O(1)` enqueue | Thread-safe `__pipeline__` submit | Caller owns `$process` handle; reaps on `$drop` |
+| `proc_checkpoint` | `$async $fn:"proc_checkpoint"($ref $process p, str slot) -> Result[uint64, ProcError]` | `O(dirty_pages)` | Quiescent epoch barrier | Writes to `$boot_hot_ckpt_zone`; non-destructive |
+| `proc_migrate_hw` | `$async $fn:"proc_migrate_hw"($mut_ref $process p, TargetArch dst) -> Result[void, ProcError]` | `O(state)` | Exclusive `$mut_ref` on `$process` | Preserves invariant `$vmem` addresses across hosts |
+| `pmu_read` | `$nano_routine:"pmu_read"($ref $counter c) -> uint64` | `O(1)` (`RDPMC`/`MRS`) | Lock-free per-core | Value return; zero heap allocation |
+| `tny_ptr_deref` | `$nano_routine:"tny_ptr_deref"[T]($ref ArenaBase base, $tny-ptr off) -> Result[$ref T, ProcError]` | `O(1)` (`base + off`) | Safe under `$borrow_checker` | Borrows `base` lifetime; bounds-checked |
+
+## 3. Interrupt Safety, Failure Modes & Edge Cases
+
+1. **Nested `dis-en intr` critical sections**: Maintain a per-core nesting depth counter; `en intr` only re-enables hardware interrupts when depth reaches `0`, preventing premature unlock.
+2. **ISR allocation prohibition (`$noexcept`)**: Top-half `$intr` handlers MUST NOT allocate heap memory, acquire blocking mutexes, or call `$await` (enforced statically at compile time).
+3. **Zombie / orphan process prevention**: Dropping `$own $process` without explicit `detach()` automatically reaps or terminates the child process and releases its `$vmem` pages.
+4. **`$tny-ptr` 64 KB window overflow**: Computing an offset `>= 65536` raises `ProcError::TinyPtrOutOfRange` (`E0401`) at compile time (when constant) or runtime trap.
+5. **OS priority starvation**: If host CPU load exceeds threshold, `AsyncProcessLifecycleFSM` transitions to `$state_proc_os_yielding` so host OS daemons and SSH remain responsive.
+
+## 4. Pure-Vetra Worked Example: PMU-Monitored Process Checkpoint
+
+```vetra
+$struct: $state_pmu_sampling {
+    $var: uint32 proc_id;
+    $var: uint64 cycles;
+}
+
+$struct: $state_pmu_checkpointing {
+    $var: uint32 proc_id;
+    $var: uint64 ckpt_epoch;
+}
+
+$struct: $state_pmu_resumed {
+    $var: uint32 proc_id;
+}
+
+$stmac: ($name <- "pmu_ckpt_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_pmu_sampling;
+    $transition: ($from <- &$state_pmu_sampling, $to <- &$state_pmu_checkpointing, $guard <- (cycles >= 1000000)) {
+        $current_state <- &$state_pmu_checkpointing;
+    }
+    $transition: ($from <- &$state_pmu_checkpointing, $to <- &$state_pmu_resumed, $guard <- (ckpt_ok == true)) {
+        $current_state <- &$state_pmu_resumed;
+    }
+}
+
+$async $fn:"monitor_and_checkpoint"($ref $process p, $ref $counter clk_ctr) -> Result[uint64, ProcError] {
+    uint64 cycles = pmu_read(&clk_ctr);
+    if (cycles >= 1000000) {
+        uint64 epoch = $await proc_checkpoint(&p, "periodic_slot")?;
+        ret Ok(epoch);
+    }
+    ret Ok(0);
+}
+```
+
+## 5. Performance, Platform & Test Guidance
+
+- **Performance notes**: Use `$nano_routine` for ISR top-halves and PMU reads (`RDPMC` on x86-64, `MRS PMCCNTR_EL0` on ARM64); anchor `$micro_frame` continuations with `$tny-ptr` inside L1-resident 64 KB slabs.
+- **Platform notes**: Linux uses `clone3`/`pidfd`/`perf_event_open`; Windows uses `CreateProcess`/Job Objects/ETW; bare-metal targets use direct APIC/GICv3 interrupt controllers and `WFI`/`HLT`.
+- **Test & benchmark guidance**: Verify ISR `$noexcept` rules with static compiler checks; benchmark `clock` + `trigger` jitter (`< 50 ns` p99) using `$bench`; test `proc_checkpoint`/`resume_ckpt` across simulated power-loss traps.
+
+## 6. Cross-Links
+[`execution-engine.md`](execution-engine.md) · [`memory-safety.md`](memory-safety.md) · [`debug-engine.md`](debug-engine.md) · [`../conventions/conditional,control-and-loops.md`](../conventions/conditional,control-and-loops.md)
+

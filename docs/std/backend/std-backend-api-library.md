@@ -216,3 +216,115 @@ $export: {
     $state_api_response_serializing, $state_api_problem_422_rejected
 };
 ```
+
+---
+
+# 6. TYPED ERROR MODEL, OPENAPI SCHEMA EXTENSIONS & EDGE CASES (`$std::backend::api`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: ApiError {
+    ErrValidationFailed(ProblemDetails), # HTTP 422 RFC 9457
+    ErrUnsupportedMediaType,             # HTTP 415 (non-JSON/multipart)
+    ErrPayloadTooLarge,                  # HTTP 413
+    ErrGraphQlDepthExceeded(u16),        # Query exceeded GraphQlBudget.max_depth
+    ErrGraphQlComplexityExceeded(u32),   # Query exceeded GraphQlBudget.max_complexity
+    ErrGrpcStatus(GrpcStatusCode, string),
+    ErrWebhookSignatureInvalid,
+    ErrWebhookReplayTimestampSkew,       # Timestamp outside max_skew_secs
+    ErrRouteNotFound                     # HTTP 404
+}
+
+$class: "OpenApiBuilderExt" {
+    $fn:"add_api_key_header"(&mut OpenApiBuilder self, string scheme_name, string header_name) -> void;
+    $fn:"add_oauth2_pkce"(&mut OpenApiBuilder self, string scheme_name, string auth_url, string token_url) -> void;
+    $fn:"mount_scalar_ui"(&mut ApiRouter router, string scalar_path) -> void;
+}
+
+$fn:"api_error_to_problem"(ApiError err) -> ProblemDetails;
+```
+
+**Edge cases**:
+- `JsonBody<T>` requires `Content-Type: application/json` (or `+json` suffix); missing/mismatched `Content-Type` returns `415 Unsupported Media Type` before parsing.
+- `DataLoader<K, V>.load(key)` coalesces keys within a single GraphQL execution tick and preserves 1-to-1 ordering; missing keys from `batch_fn` resolve to `None` rather than failing the entire batch.
+- `WebhookDispatcher.verify_incoming` checks `abs(now - timestamp_unix) <= max_skew_secs` *before* verifying HMAC-SHA256 in constant time, preventing replay attacks.
+- `SseStream` sets `Cache-Control: no-cache` and `Content-Type: text/event-stream` and honours `Last-Event-ID` on reconnect.
+
+---
+
+# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+
+| Type | Send | Sync | Ownership | Time Complexity |
+| :--- | :-: | :-: | :--- | :--- |
+| `ApiRouter` | yes | yes (immutable radix trie post-build) | Owns route tree | `O(L)` path match (`L` = URL length) |
+| `OpenApiBuilder` | yes | no | Owns OpenAPI AST | `O(R)` where `R` = registered routes |
+| `DataLoader<K, V>` | yes | no (per-request batcher) | Owns per-request memo map | `O(1)` amortized per `load()` |
+| `GraphQlEngine` | yes | yes (immutable parsed SDL) | Owns executable schema | `O(Q)` query AST walk |
+| `GrpcRouter` | yes | yes | Owns service dispatch map | `O(1)` method lookup |
+| `WsHub` | yes | yes (sharded RwLock room map) | Owns active room memberships | `O(M)` broadcast (`M` = room members) |
+
+---
+
+# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+
+| Capability | C / C++ | Python | Rust | Java | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Typed extractors + OpenAPI | `oatpp` / `drogon` | `FastAPI` + `Pydantic` | `axum` + `utoipa` | Spring Boot + SpringDoc | `ApiRouter`, `$@Schema`, `OpenApiBuilder` |
+| RFC 9457 ProblemDetails | custom | `fastapi-problem` | `problem_details` | `ProblemDetail` (Spring 6) | `ProblemDetails` |
+| GraphQL + DataLoader | `cppgraphqlgen` | `Strawberry` / `Ariadne` | `async-graphql` | `graphql-java` | `GraphQlEngine`, `DataLoader<K, V>` |
+| gRPC HTTP/2 | `grpc` C++ | `grpcio` | `tonic` | `grpc-java` | `GrpcRouter` |
+
+---
+
+# 9. PERFORMANCE & PLATFORM NOTES
+
+- **Radix Router**: `ApiRouter` compiles static and `:param` routes into a compressed radix trie with zero heap allocations on route match.
+- **gRPC & HTTP/2**: `GrpcRouter` streams length-prefixed 5-byte Protobuf frames directly over `HttpServer` HTTP/2 `DATA` frames with optional `application/grpc-web` base64 translation for browsers.
+
+---
+
+# 10. TESTING & BENCHMARK GUIDANCE
+
+- Validate generated OpenAPI 3.1 JSON against the OpenAPI 3.1 JSON Schema in CI; assert every `$@Schema` constraint (`min_len`, `ge`, `regex`) produces a `422` `ProblemDetails` with accurate `json_pointer`.
+- Test `DataLoader` N+1 batching by asserting `batch_fn` is called exactly once for 50 nested GraphQL items.
+- Benchmark `ApiRouter.dispatch` throughput (req/s) and `GraphQlEngine.execute` p99 latency under `BackendTestClient`.
+
+---
+
+# 11. PRACTICAL EXAMPLE: TYPED REST + OPENAPI + BACKGROUND TASK
+
+```vetra
+at $env:$path::$default <- "std.backend.api" get {
+    "ApiRouter", "OpenApiBuilder", "OpenApiInfo", "BackgroundTasks", "ProblemDetails"
+}
+
+$fn:"mount_orders_api"() -> ApiRouter {
+    $var: ApiRouter api <- ApiRouter::new()
+        .route(HttpMethod::POST, "/orders", ($fn(HttpRequest req) -> HttpResponse {
+            $var: BackgroundTasks bg <- BackgroundTasks();
+            bg.spawn("send_receipt_email", ($fn() -> void { }));
+            ret HttpResponse::status(202, "{\"queued\":true}");
+        }));
+    $var: OpenApiBuilder spec <- OpenApiBuilder::from_router(
+        OpenApiInfo(title: "Orders", version: "1.0.0", description: "Order API", servers: ["/"]),
+        &api
+    );
+    spec.mount_swagger_ui(&mut api, "/docs");
+    ret api;
+}
+```
+
+---
+
+# 12. ADDENDUM EXPORT DECLARATIONS ($export)
+
+> **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
+
+```vetra
+$export: {
+    $enum: { ApiError };
+    $obj: { OpenApiBuilderExt };
+    $fn: { api_error_to_problem }
+}
+```

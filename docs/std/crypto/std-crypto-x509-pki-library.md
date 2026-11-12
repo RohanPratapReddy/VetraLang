@@ -712,3 +712,85 @@ $export: {
     X509PathValidationStateMachine
 };
 ```
+
+---
+
+# 5. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, RFC 5280 EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::x509`, `serialization`)
+
+## 1. Error Taxonomy (`X509PkiError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: X509PkiError : u16 {
+    DerParseError            = 0,   # malformed ASN.1 TLV, non-canonical DER length, or trailing bytes
+    PemFramingError          = 1,   # missing BEGIN/END armor or invalid base64
+    BadPassword              = 2,   # encrypted PEM/PKCS#8/PKCS#12 MAC or decryption failed
+    ChainNotFound            = 3,   # no path to any trust anchor in Store
+    ExpiredOrNotYetValid     = 4,   # validation_time outside [not_valid_before, not_valid_after]
+    SubjectMismatch          = 5,   # leaf SAN does not match requested DNSName / IPAddress
+    ConstraintViolation      = 6,   # BasicConstraints CA=false, pathlen exceeded, or NameConstraints violation
+    UnsupportedCriticalExt   = 7,   # critical extension OID not permitted by ExtensionPolicy
+    Revoked                  = 8,   # certificate present on CRL or OCSP status == REVOKED
+    WeakKeyOrSignature       = 9    # RSA < 2048 bits or SHA-1/MD5 signature in WebPKI profile
+}
+```
+
+## 2. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `Certificate` / `CertificateRevocationList` | Immutable parsed ASN.1 + raw TBS bytes (`Shared` internally) | `Send + Sync`; cheap `clone()` | Parse O(n); `public_bytes` O(n) | Retains exact original DER for signature verification |
+| `Store` | Immutable trust-anchor index (hashed by `Subject` + `SKI`) | `Send + Sync` | Build O(anchors); lookup O(1) | Share one `Store` across all TLS/verifier workers |
+| `ServerVerifier` / `ClientVerifier` | Holds `Store` + `Policy` | `Send + Sync`; `verify()` takes `&self` | O(depth · sig_verify), bounded by `max_chain_depth` (default 6) | Exponential path-search capped against chain-bomb DoS |
+| `PKCS12Bundle` | Owns decrypted `PrivateKeyTypes` (zeroized on `$drop`) + certs | `Send` | O(certs + PBKDF2_iters) | Validates PKCS#12 HMAC before returning key |
+| `SSHCertificate` | Immutable OpenSSH wire cert | `Send + Sync` | O(1) verify | Checks `valid_after <= now < valid_before` |
+
+## 3. RFC 5280 & Serialization Edge Cases
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Wildcard DNS SAN (`*.example.com`) | Matches `a.example.com`; **never** matches `a.b.example.com` or bare `example.com`; partial wildcards (`f*.example.com`) rejected |
+| Common Name (`CN`) fallback | **Disabled** in `webpki_defaults_ee`; subject matching requires `SubjectAlternativeName` extension |
+| Unrecognized `critical = true` extension | Rejected with `UnsupportedCriticalExt` unless explicitly registered via `ExtensionPolicy::may_be_present` |
+| `load_pem_x509_certificates` on bundle | Parses all `-----BEGIN CERTIFICATE-----` blocks, ignores comments/whitespace between blocks; empty bundle returns `Err` |
+| Negative or zero `serial_number` in builder | `CertificateBuilder` rejects non-positive serials per RFC 5280 §4.1.2.2 |
+| `OCSPResponse` with `response_status != SUCCESSFUL` | `responses()` is empty; caller must inspect `response_status()` first |
+| `BestAvailableEncryption` | Uses PBES2 (`PBKDF2-HMAC-SHA256` + `AES-256-CBC`) for PKCS#8 and AES-256-CBC/GCM for PKCS#12 |
+
+## 4. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::crypto::x509`, `serialization`) | C (`OpenSSL 3`) | C++ (`Botan 3`) | Python (`cryptography`) | Rust (`rustls-webpki` / `x509-cert`) | Java (`java.security.cert`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Cert / Builder | `Certificate`, `CertificateBuilder` | `X509`, `X509_set_*` | `X509_Certificate` | `x509.CertificateBuilder` | `rcgen` / `x509_cert` | `X509Certificate` |
+| Path Verifier | `PolicyBuilder`, `ServerVerifier` | `X509_STORE_CTX` | `x509_path_validate` | `x509.verification.PolicyBuilder` | `webpki::EndEntityCert` | `CertPathValidator` (`PKIX`) |
+| OCSP | `OCSPRequestBuilder`, `OCSPResponse` | `OCSP_REQUEST`, `OCSP_RESPONSE` | `OCSP::Request` | `x509.ocsp` | `x509_ocsp` | `PKIXRevocationChecker` |
+| PKCS#12 | `load_pkcs12`, `serialize_key_and_certificates` | `PKCS12_parse` | `PKCS12_Container` | `serialization.pkcs12` | `p12` | `KeyStore.getInstance("PKCS12")` |
+| PEM / DER Key | `load_pem_private_key`, `load_der_private_key` | `PEM_read_bio_PrivateKey` | `PKCS8::load_key` | `serialization.load_pem_private_key` | `pkcs8::DecodePrivateKey` | `KeyFactory` (`PKCS8EncodedKeySpec`) |
+
+## 5. Test & Benchmark Guidance
+
+```vetra
+$test: "x509_self_signed_and_server_verifier" {
+    $var: X509CertSpec spec <- X509CertSpec {
+        common_name: "api.vetra.local",
+        san_dns_names: ["api.vetra.local"],
+        san_ip_addrs: [],
+        is_ca: true,
+        validity_days: 30u
+    };
+    $var: (str cert_pem, Zeroizing[str] _key_pem) <-- X509CertTool::create_self_signed_ed25519(spec)?;
+    $var: Certificate cert <- load_pem_x509_certificate(cert_pem.as_bytes())?;
+    $var: Store store <- Store::new(&[cert.clone()]);
+    $var: ServerVerifier verifier <- PolicyBuilder::new()
+        .store(store)
+        .build_server_verifier(&Subject::from_dns("api.vetra.local"));
+    $var: $list[Certificate] chain <- verifier.verify(&cert, &[])?;
+    assert_true(chain.len() == 1usize);
+}
+
+$bench: "x509_pem_parse_and_verify" {
+    $var: Certificate cert <- load_pem_x509_certificate(&SAMPLE_CERT_PEM)?;
+    assert_true(cert.serial_number() > 0u128);
+}
+```

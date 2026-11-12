@@ -213,3 +213,86 @@ $fn:"read_shared_clock_calibration"(&SeqLock[u64] cal_lock) -> u64 {
     ret cal_lock.read_optimistic();
 }
 ```
+
+---
+
+# 7. EXTENDED API REFERENCE: BARRIERS, ERRORS, SAFETY & PARITY ($std::sync)
+
+## 7.1 Missing Barrier & Atomic Pointer Signatures
+
+`TrafficControllerBarrier` (exported in §6) coordinates cyclic multi-phase barriers with optional leader-election callbacks and timeout cancellation. `AtomicPtr[T]` and `CountingSemaphore` complete `$std::sync::atomic` and `$std::sync::barrier`.
+
+```vetra
+$struct:"AtomicPtr[T]" {
+    $priv *T _ptr;
+    $fn:"load"(&self, MemoryOrder order) -> *T;
+    $fn:"store"(&mut self, *T val, MemoryOrder order) -> $void;
+    $fn:"compare_exchange"(&mut self, *T expected, *T desired, MemoryOrder success, MemoryOrder failure) -> Result[*T, *T];
+}
+
+$obj:"TrafficControllerBarrier" {
+    $priv AtomicU64 _generation;
+    $priv AtomicU64 _arrived;
+    $priv u64 _party_count;
+
+    $fn:"new"(u64 parties) -> Result[TrafficControllerBarrier, SyncError];
+    $fn:"arrive_and_wait"(&mut self) -> Result[u64, SyncError];
+    $fn:"arrive_and_wait_timeout"(&mut self, u64 timeout_ns) -> Result[u64, SyncError];
+    $fn:"arrive_and_drop"(&mut self) -> Result[$void, SyncError];
+    $fn:"reset"(&mut self) -> $void;
+    $fn:"generation"(&self) -> u64;
+}
+
+$obj:"CountingSemaphore" {
+    $fn:"new"(u64 initial_permits, u64 max_permits) -> Result[CountingSemaphore, SyncError];
+    $fn:"acquire"(&mut self, u64 permits) -> Result[$void, SyncError];
+    $fn:"try_acquire"(&mut self, u64 permits) -> bool;
+    $fn:"release"(&mut self, u64 permits) -> Result[$void, SyncError];
+}
+```
+
+## 7.2 Error Codes & Edge-Case Semantics
+
+| Code | Variant | Trigger Condition | Recovery |
+| :--- | :--- | :--- | :--- |
+| `ERR_SYNC_001` | `ChannelClosed` | `send()` or `recv()` on closed `UnbufferedChannel` / `BoundedChannel` / `PriorityChannel` | Drain remaining buffered items or exit worker loop |
+| `ERR_SYNC_002` | `ChannelFull` | `try_send()` when `BoundedChannel` capacity is reached | Apply backpressure or retry with exponential backoff |
+| `ERR_SYNC_003` | `WaitTimeout` | `arrive_and_wait_timeout()` or `select_timeout()` deadline elapsed | Inspect barrier generation or cancel pending branch |
+| `ERR_SYNC_004` | `InvalidPartyCount` | `TrafficControllerBarrier::new(0)` or `arrive_and_drop()` below 1 party | Validate `parties >= 1` before initialization |
+| `ERR_SYNC_005` | `SemaphoreOverflow` | `CountingSemaphore::release()` exceeds `max_permits` | Clamp released permits to `max_permits` |
+| `ERR_SYNC_006` | `HazardDomainExhausted` | Thread exceeds `HazardDomain` slot limit without `retire()`/`reclaim()` | Retire stale pointers or widen domain slot table |
+
+* **`SeqLock[T]` Tearing & Retry**: `T` must be trivially copyable (`Copy`) and free of interior pointers. `read_optimistic()` spins if the sequence counter is odd (writer active) or changes between pre-read and post-read acquire fences.
+* **`HazardDomain` Reclamation**: Deferred nodes are only freed once no active thread holds a matching hazard pointer; calling `reclaim()` from a pinned reader is safe and skips protected addresses.
+
+## 7.3 Memory Ordering, Thread-Safety & Language Parity
+
+* **Memory Ordering**: `MemoryOrder::Relaxed` provides atomicity only; `Acquire`/`Release` pairs establish happens-before edges across threads; `SeqCst` enforces a single total modification order across all `SeqCst` operations and `memory_fence(MemoryOrder::SeqCst)`.
+* **Thread-Safety**: `AtomicU64`, `AtomicPtr[T]`, `MpmcRingBuffer`, `BoundedChannel`, `TrafficControllerBarrier`, `CountingSemaphore`, and `HazardDomain` are thread-safe (`Send + Sync`). `SelectMultiplexer` is thread-local per polling routine.
+
+| Vetra Primitive | C11 / C++20 | Go | Rust | Java |
+| :--- | :--- | :--- | :--- | :--- |
+| `AtomicU64` / `MemoryOrder` | `std::atomic<uint64_t>` / `std::memory_order` | `sync/atomic.Uint64` | `std::sync::atomic::AtomicU64` | `AtomicLong` / `VarHandle` |
+| `TrafficControllerBarrier` | `std::barrier` (C++20) | `sync.WaitGroup` + phase | `std::sync::Barrier` | `CyclicBarrier` |
+| `CountingSemaphore` | `std::counting_semaphore` (C++20) | `golang.org/x/sync/semaphore` | `tokio::sync::Semaphore` | `java.util.concurrent.Semaphore` |
+| `BoundedChannel[T]` | N/A (custom / TBB) | `make(chan T, n)` | `crossbeam_channel::bounded` | `ArrayBlockingQueue<T>` |
+
+## 7.4 Pure Vetra Test & Verification Example
+
+```vetra
+at $env:$path::$default <- "std.sync" get { "TrafficControllerBarrier", "CountingSemaphore" }
+
+$fn:"verify_barrier_and_semaphore"() -> Result[$void, SyncError] {
+    TrafficControllerBarrier barrier = TrafficControllerBarrier::new(1)?;
+    u64 gen = barrier.arrive_and_wait()?;
+    $assert(gen == 1);
+
+    CountingSemaphore sem = CountingSemaphore::new(2, 4)?;
+    $assert(sem.try_acquire(2));
+    $assert(!sem.try_acquire(1));
+    sem.release(1)?;
+    $assert(sem.try_acquire(1));
+    ret Ok($void);
+}
+```
+

@@ -321,3 +321,88 @@ $export: {
     $state_dr_dh_step, $state_dr_pq_kem_rekey, $state_dr_tamper_rejected
 };
 ```
+
+---
+
+# 6. SUPPLEMENTAL REFERENCE: ERRORS, FIPS 203/204/205 SIZES, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::pq`, `rsa`, `dsa`, `protocols`)
+
+## 1. Error Taxonomy (`PqProtoError`)
+
+> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+
+```vetra
+$enum: PqProtoError : u16 {
+    InvalidParamSize      = 0,   # ek/dk/ct/pk/sk/sig byte length mismatch for selected PQ level
+    ContextTooLong        = 1,   # ML-DSA / SLH-DSA context string > 255 bytes (FIPS 204/205 limit)
+    ImplicitReject        = 2,   # ML-KEM ciphertext failed FO re-encryption check (returns pseudorandom ss)
+    RsaKeyTooSmall        = 3,   # RSA key_size < 2048 or odd/even exponent < 65537 in default profile
+    RsaFaultDetected      = 4,   # RSA-CRT verification caught fault injection (Bellcore defense)
+    NoiseStateError       = 5,   # write_message / read_message called out of turn or post-handshake
+    RatchetSkipExceeded   = 6,   # Double Ratchet skipped-message-key gap > MAX_SKIP (default 1000)
+    RatchetReplay         = 7,   # Duplicate (dh_pk, msg_num) in Double Ratchet
+    AgeNoMatchingIdentity = 8    # None of the provided Age identities decrypted any stanza
+}
+```
+
+## 2. NIST Post-Quantum Parameter Byte Sizes (Normative)
+
+| Algorithm & Level | Public / Encap Key (B) | Secret / Decap Key (B) | Ciphertext / Signature (B) | Shared Secret (B) | Standard |
+| :--- | :-: | :-: | :-: | :-: | :--- |
+| `MlKem512` | 800 | 1632 | 768 | 32 | FIPS 203 |
+| `MlKem768` | 1184 | 2400 | 1088 | 32 | FIPS 203 |
+| `MlKem1024` | 1568 | 3168 | 1568 | 32 | FIPS 203 |
+| `MlDsa44` | 1312 | 2560 | 2420 | — | FIPS 204 |
+| `MlDsa65` | 1952 | 4032 | 3309 | — | FIPS 204 |
+| `MlDsa87` | 2592 | 4896 | 4627 | — | FIPS 204 |
+| `SlhDsa::Sha2_128s` / `128f` | 32 | 64 | 7856 / 17088 | — | FIPS 205 |
+| `SlhDsa::Shake_256f` | 64 | 128 | 49856 | — | FIPS 205 |
+| `FnDsa` (512 / 1024 bits) | 897 / 1793 | 1281 / 2305 | <= 666 / <= 1280 | — | FIPS 206 (draft) |
+
+## 3. Ownership, Thread-Safety & Complexity
+
+| Type / Class | Ownership & Zeroization | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `MlKem` / `MlDsa` / `SlhDsa` / `FnDsa` | Stateless static ops; secret keys in `Zeroizing<$buf[u8]>` | `Send + Sync` | ML-KEM/DSA O(k²·N log N) via NTT; SLH-DSA O(h·2^(h/d)) hashes | AVX2/NEON NTT kernels selected at runtime |
+| `RSAPrivateKey` / `DSAPrivateKey` | Locked CRT components (`p, q, dmp1, dmq1, iqmp`), zeroed on `$drop` | `&self` for `sign`/`decrypt` (blinding per call) | RSA-2048 sign ~1.2 ms, verify ~0.04 ms | `sign` always re-verifies CRT output against `public_key()` |
+| `NoiseHandshake` | Owns symmetric chaining key `ck`, hash `h`, ephemeral keys; zeroed on `into_transport()` | `&mut self` | O(1) per handshake message | `into_transport` consumes handshake state |
+| `DoubleRatchetSession` | Owns root key, chain keys, bounded skipped-key cache in locked memory | `&mut self` | O(1) per message + O(skipped) | Evicts oldest skipped keys past `MAX_SKIP` |
+| `Tls13Session` | Owns traffic keys + stream cipher state; zeroed on `$drop` | `&mut self` for record encrypt/decrypt | O(len) | Supports `key_update()` without re-handshake |
+
+## 4. Edge Cases & Normative Behaviors
+
+| Case | Required Behavior |
+| :--- | :--- |
+| `MlKem::decapsulate` with tampered `ciphertext` | Performs **implicit rejection** (FIPS 203 §7.3): returns pseudorandom `H(z ‖ ct)` in constant time; never leaks validity via timing or error |
+| `MlDsa::sign` / `verify` with `context.len() > 255` | Returns `Err` (`ContextTooLong` / `false`) before signing or verifying |
+| `RSAPrivateKey::decrypt` with PKCS#1 v1.5 (legacy) | Requires explicit `OAEP` for new protocols; `PKCS1v15` decryption uses constant-time Bleichenbacher countermeasure |
+| `rsa_generate_private_key` with `key_size < 2048` | Rejected with `Err(InvalidKey)` unless `$unsafe_legacy` feature enabled |
+| `NoiseHandshake::into_transport` called before handshake complete | Returns `Err` (`NoiseStateError`) |
+| `DoubleRatchetSession::ratchet_decrypt` with out-of-order `msg_num` > `MAX_SKIP` | Returns `Err` (`RatchetSkipExceeded`) to prevent DoS memory exhaustion |
+
+## 5. Cross-Language Equivalence Map
+
+| Concept | Vetra (`$std::crypto::pq`, `rsa`, `protocols`) | C (`OpenSSL 3.5` / `liboqs`) | C++ (`Botan 3`) | Python (`cryptography` / `liboqs`) | Rust (`ml-kem` / `rsa` / `snow`) | Java (`JDK 24` / `BouncyCastle`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ML-KEM (FIPS 203) | `MlKem` | `EVP_PKEY_ML_KEM_768` / `OQS_KEM` | `ML_KEM` | `oqs.KeyEncapsulation` | `ml_kem::MlKem768` | `KEM.getInstance("ML-KEM")` |
+| ML-DSA (FIPS 204) | `MlDsa` | `EVP_PKEY_ML_DSA_65` / `OQS_SIG` | `ML_DSA` | `oqs.Signature` | `ml_dsa::MlDsa65` | `Signature.getInstance("ML-DSA")` |
+| RSA-PSS / OAEP | `RSAPrivateKey`, `PSS`, `OAEP` | `EVP_PKEY_RSA` | `RSA_PrivateKey` | `asymmetric.rsa` / `padding` | `rsa::RsaPrivateKey` | `Cipher` (`OAEP`) / `Signature` (`RSASSA-PSS`) |
+| Noise Protocol | `NoiseHandshake` | `noise-c` | `Noise` (3rd-party) | `noiseprotocol` | `snow::Builder` | `noise-java` |
+| age encryption | `AgeFileVault` | `rage` (FFI) | N/A | `pyrage` | `age::Encryptor` | `age-java` |
+
+## 6. Test & Benchmark Guidance
+
+```vetra
+$test: "mldsa65_sign_verify_and_context_limit" {
+    $var: OsCsprng rng <- OsCsprng {};
+    $var: ($buf[u8] pk, Zeroizing<$buf[u8]> sk) <-- MlDsa::keygen(MlDsaLevel::MlDsa65, &mut rng)?;
+    $var: $buf[u8] sig <- MlDsa::sign(MlDsaLevel::MlDsa65, sk.borrow(), b"attestation", b"vetra-v1")?;
+    assert_true(MlDsa::verify(MlDsaLevel::MlDsa65, &pk, b"attestation", b"vetra-v1", &sig));
+    assert_false(MlDsa::verify(MlDsaLevel::MlDsa65, &pk, b"attestation", b"wrong-ctx", &sig));
+}
+
+$bench: "x25519_mlkem768_hybrid_encapsulate" {
+    $var: (HybridPk pk, Zeroizing<HybridSk> sk) <-- X25519MlKem768::keygen()?;
+    $var: (HybridCt ct, Zeroizing<$buf[u8, 32]> ss) <-- X25519MlKem768::encapsulate(&pk)?;
+    $var: Zeroizing<$buf[u8, 32]> _ <- X25519MlKem768::decapsulate(sk.borrow(), &ct)?;
+}
+```
