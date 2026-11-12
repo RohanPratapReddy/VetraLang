@@ -329,7 +329,7 @@ $export: {
 
 # 5. MASTER LANGUAGE CONTAINER TAXONOMY
 
-Every storage, structural, concurrent, memory, functional, and isolation container in Vetra falls into one of **7 unified tiers**:
+Every storage, structural, concurrent, memory, functional, isolation, and differentiable parametric container in Vetra falls into one of **8 unified tiers**:
 
 | Tier | Family | All Container Constructs / Types | Backing Layout | Default `$vmem` Tier | Thread Safety |
 | :-: | :--- | :--- | :--- | :--- | :--- |
@@ -340,6 +340,7 @@ Every storage, structural, concurrent, memory, functional, and isolation contain
 | **5** | **Concurrency, Routines & Pipeline Containers** | `$routine_frame`, `$micro_frame`, `$nano_reg_ctx`, `MicroFrameSlabArena`, `$chan[T]`, `UnbufferedChannel`/`UnbufferedRendezvousChan`, `BoundedChannel`/`BoundedMpmcChanRing`, `PriorityChannel`/`PriorityTieredChan`, `$chan_ring`/`LockFreeChannelRing`, `$deque[work_steal]`/`ChaseLevWorkStealingDeque`, `$worker_pool`/`HyperthreadWorkerPool`, `$latch`/`StageLatchBuffer`, `$rob`/`SuperscalarReorderBuffer`, `BulkTaskScatterBuffer`, `SelectMultiplexer`, `RoutineWaitGroup` | Split stack / 128B `$struct` slab / Vyukov seq ring / Chase-Lev circular array / clocked double-latch / circular ROB | `$tier0_cache` / `$tier1_hbm` / `$tier2_dram` | Wait-free / Lock-free CAS / Single-owner |
 | **6** | **Memory, Allocators, Smart Ptrs & Ownership** | `$vmem` (6 tiers), `$page`, `$vpage`, `$tny-ptr`, `ArenaAllocator`, `SlabAllocator`, `BuddyAllocator`, `PoolAllocator`, `StackAllocator`, `Unique<T>`, `Shared<T>`, `Weak<T>`, `Pinned<T>`, `$atomic[T]`/`AtomicU64`/`AtomicBool`, `$own`, `$ref`, `$mut_ref` | Arena / slab free-list / power-of-2 buddy / atomic RC block / MMU page table | `$tier0_cache`–`$tier5_storage` | `Shared` & `$atomic` lock-free; `$own`/`$mut_ref` exclusive |
 | **7** | **Composite, Algebraic, Decorator & System Containers** | `$struct`, `$cls`/`$obj`, `$pl`, `$stmac`, `$dec` (`ContainerWrapperSpec`, `ContainerBehaviorWrapper`), `Result[T,E]`, `Option[T]`, `Promise<T>`, `$pu`/`$mem`/`$store`, `$lib::virt::container` (`ContainerConfig`, `NamespaceMask`, `MountEntry`, `UidMapping`, cgroups, enclaves) | Aligned record / tagged union / AST wrapper / OS kernel namespace | Stack / `$vmem` / Kernel | Per-type borrow / OS isolation |
+| **8** | **Parametric Differentiable Training Containers (`$std::dl`)** | `$param` / `PARAM[T:d...]`, `$pbuf` / `PBUF[T:d...]`, `$preg` / `PREG[T:d...]`, `$plist` / `PLIST[T]`, `$pdict` / `PDICT[K,T]`, `$pshard` / `PSHARD[mesh:T:d...]`, `$pslice` / `PSLICE[T:idx]`, `$parray` / `PARRAY[T:steps:d...]`, `$ppl` / `$parampipeline` / `PARAMPPL[stages:sched:mb]` | Autograd tape leaves / persistent buffers / `$tier0_cache`+`$tier1_vram` SRAM grad & moment slots / trackable lists & dicts / sharded `DTensor` / `IndexedSlices` / loop `TensorArray` / static-coerced differentiable model pipeline | `$tier1_vram` / `$tier0_cache` / `$tier2_dram` | Exclusive `$param`/`$preg` grad-tape tracked; Collective/Sharded sync on `$pshard`; `$ppl` forces all non-parametric containers `$static` so zero gradients cut off |
 
 ---
 
@@ -401,6 +402,55 @@ trigger uart_tx_ser;
 
 ## 3. Page-Locked DMA Buffer (`PageLockedBuffer` — `$std::mem::dma`)
 Pins physical frames in `$vmem.$tier2_dram` (4 KB or 2 MB hugepages) and exposes direct PCIe/NVMe physical bus addresses (`get_bus_address() -> u64`) with zero kernel copy.
+
+---
+
+# 6A. PARAMETRIC DIFFERENTIABLE TRAINING CONTAINERS (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl` / `$parampipeline`)
+
+Every deep-learning model, Transformer/LLM/MoE topology, autograd tape, distributed parameter shard, and optimizer in [`$std::dl`](std-dl-library.md) uses Vetra's **9-member Parametric Container Family** modeled after Python's **PyTorch** and **TensorFlow / Keras** training containers:
+
+| Container | Typed Bracket Form | PyTorch / TensorFlow Counterpart | Memory Placement & Gradient / Updation Role |
+| :--- | :--- | :--- | :--- |
+| **`$param`** | `PARAM[dtype:dims...]` | `nn.Parameter` / `UninitializedParameter`; `tf.Variable(trainable=true)` | Learnable parameter container (`requires_grad = true`); auto-registers in `named_parameters()`, receives `.grad` in `$preg`, and updated via `@param.chg` optimizer steps |
+| **`$pbuf`** | `PBUF[dtype:dims...]` | `nn.Buffer` / `register_buffer(persistent=...)`; `tf.Variable(trainable=false)` | Stateful parametric buffer (BatchNorm `running_mean`/`running_var`/`num_batches_tracked`, causal masks, RoPE tables, static KV caches, quantization scales, EMA shadows, Keras metrics); synced across `.to()`/DDP and mutated via `@pbuf.chg` |
+| **`$preg`** | `PREG[dtype:dims...]` | `GradientTape` intermediates, `ctx.save_for_backward`, `.grad` / `exp_avg` / `exp_avg_sq` / FP32 master shadows | Hardware-bound `$tier0_cache`/`$tier1_vram` SRAM parametric register staging reverse-mode VJP/JVP accumulators, grad-clip/unscaling slots, and optimizer state |
+| **`$plist`** | `PLIST[T]` | `nn.ParameterList` / `nn.ModuleList`; TF Trackable `ListWrapper` | Ordered parametric collection recursively registering nested `$param`/`$pbuf`/`Module` leaves (unlike non-parametric `$list`) |
+| **`$pdict`** | `PDICT[K, T]` | `nn.ParameterDict` / `nn.ModuleDict` / `param_groups`; TF `_DictWrapper` | Keyed parametric map exposing nested parameters and binding per-group optimizer hyperparameters (`lr`, `weight_decay`, `betas`) |
+| **`$pshard`** | `PSHARD[mesh:place:T:dims...]` | `DTensor` / `FSDP FlatParameter`; `MirroredVariable` / `SyncOnReadVariable` / `ShardedVariable` | Distributed/sharded parametric container bound to `DeviceMesh` (`Shard`/`Replicate`/`Partial`) triggering collective gradient all-reduce / reduce-scatter before updation |
+| **`$pslice`** | `PSLICE[dtype:idx_dtype]` | `tf.IndexedSlices`; PyTorch sparse `Embedding` / `SparseAdam` / `Adagrad` / `Ftrl` slices | Sparse `(indices, values, dense_shape)` slice container allowing exact sparse gradient computation & row updates without dense allocation (embeddings & MoE token dispatch) |
+| **`$parray`** | `PARRAY[dtype:steps:elem_shape]` | `tf.TensorArray`; PyTorch compiled `scan`/`while_loop` differentiable step array | Loop-unroll differentiable sequence array (`dynamic_size`, `clear_after_read`) preserving VJP tape across variable-length RNN/Mamba/Diffusion/ODE loops |
+| **`$ppl`** / **`$parampipeline`** | `PARAMPPL[stages:sched:mb]` | `torch.compile(fullgraph=True)` / `PipelineStage` (`GPipe`/`1F1B`/`ZeroBubble`) / `@tf.function(jit_compile=True)` / Keras Functional Graph | Differentiable neural architecture pipeline container for complex models (**LLMs, Transformers, MoE, Diffusion, Multimodal**) compilable from [`$std::flowchart`](std-flowchart-library.md); forces all non-parametric captures `$static` so **no gradients are cut off** |
+
+## 1. Strict Parametric-Only Gradient, `$ppl` Static-Coercion & Updation Invariants
+- **Compiler & Runtime Gradient Exclusivity (`ERR_NON_PARAMETRIC_GRAD_CONTAINER`)**: Gradients **CAN ONLY** be calculated for backpropagation and parameter/state updation when variables and state belong to the **9 Parametric Training Containers** above (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`/`$parampipeline`). Plain `$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`, and plain structs cannot accumulate leaf `.grad` or participate in `Optimizer.step()` / `GradientTape.watch()`. Any attempt raises **`ERR_NON_PARAMETRIC_GRAD_CONTAINER` (`NonParametricContainerError`)**.
+- **`$ppl` / `$parampipeline` Forced-Static Law (`ERR_PPL_NON_STATIC_CONTAINER`)**: When building or training complicated models (LLMs, Transformers, MoE routers/experts, residual multi-branch blocks, or pipeline-parallel stages) inside **`$ppl` / `$parampipeline`**, **every non-parametric container** (`$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`) declared locally or captured via `$pass` is **automatically forced `$static`** (immutable compile-time hyperparameters/shapes/topology metadata). Dynamic mutation of non-parametric containers inside `$ppl` is rejected at compile time with **`ERR_PPL_NON_STATIC_CONTAINER` (`PplStaticViolationError`)**—guaranteeing zero graph breaks, zero tape detachments, and unbroken end-to-end VJP gradient propagation (`GradientPathCutError` otherwise).
+- **Hybrid ML (`$std::ml`) + DL (`$std::dl`) Non-Collision & Lane-Isolation Law (`ERR_PPL_ML_DL_LANE_COLLISION` / `E6004`, `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `E6005`)**: When combining classical ML pipelines/estimators (`$std::ml::Pipeline`, `ColumnTransformer`, `FeatureUnion`, fitted GBDT/RF/SVM/GMM/PCA) with differentiable DL models (`$std::dl` `Module`, `SwiGLUFFN`, `MixtureOfExpertsLayer`) inside a **`$ppl`** container (such as a Hybrid MoE), the compiler partitions all components into disjoint typed lanes—**`dl::*`** (parametric `$param`/`$pbuf`/`$preg`), **`ml::*`** (pre-fitted, frozen `$static` host SIMD state excluded from `named_parameters()` & optimizer updates), and **`bridge::*`** (`StraightThrough`, `GumbelSoftmaxRouter`, `ParametricLift`, or `FeatureConditionerStopGrad` residual spine)—rejecting overlapping expert/step IDs or `$pdict` keys with **`ERR_PPL_ML_DL_LANE_COLLISION` (`E6004`)** and rejecting unfitted/unfrozen mutable ML `.fit()` calls inside `$ppl` with **`ERR_PPL_UNFROZEN_ML_ESTIMATOR` (`E6005`)**.
+
+| Pipeline Container | Primary Domain | Non-Parametric Captures (`$var`, `$list`, `$dict`, `$arr`, `$queue`) | Autograd / Backprop Support |
+| :--- | :--- | :--- | :--- |
+| **`$pl` / `$pipeline`** | General systems, ETL, networking, I/O (`std.flowchart`) | Mutable runtime state (`$own`, `$mut_ref`) | Non-differentiable systems execution |
+| **`$ppl` / `$parampipeline`** | LLMs, Transformers, MoE, SSM, Diffusion, 1F1B DL (`std.dl` + `std.flowchart`) | **Forced `$static` (immutable config/topology)** | **Full end-to-end continuous VJP/backward across `$param`..`$parray`** |
+
+```vetra
+$param:  PARAM[float32:128, 64] proj_w <- init_xavier_uniform([128u, 64u]);
+$pbuf:   PBUF[float32:64] ema_shadow { persistent <- true };
+$preg:   PREG[float32:128, 64] proj_w_grad_slot;
+$plist:  PLIST[$param] layer_weights;
+$pdict:  PDICT[str, $param] named_heads;
+$pslice: PSLICE[float32:int64] sparse_emb_update;
+$parray: PARRAY[float32:32:64] rollout_states { clear_after_read <- true };
+
+# In-place parametric lifecycle mutations follow vetra's $ vs @ rule:
+@proj_w.chg(sub_scaled(proj_w_grad_slot, 0.001));
+@ema_shadow.chg(lerp(proj_w, 0.999));
+
+# Complex LLM / MoE Transformer wrapped in $ppl so all config containers are forced $static
+$ppl: ($name <- "decoder_moe_ppl"; $deps <- [$std::dl, $std::flowchart]) {
+    $static $dict[str, usize] moe_cfg <- { "experts": 16u, "top_k": 2u };
+    $stage: "attn" <- $fn:"gqa_sdpa_stage"(&$preg[float16] x, &$pbuf[float16] rope_cos);
+    $stage: "moe"  <- $fn:"topk_moe_dispatch"(&$preg[float16] h, moe_cfg); # Zero gradient cut-off!
+}
+```
 
 ---
 
@@ -532,7 +582,8 @@ $rob[ExecResult, capacity: 128]: "ooo_commit_rob" {
 - **`$struct`**: Aligned memory record, hardware register layout, resource descriptor, OR individual state-machine state (`$struct: $state_*`). Supports direct field access, bracket lookup `s["k"]`, metadata reflection (`s.$keys`, `s.$dtypes`), tuple/dict unpacking (`(*vals) = s;`, `{*kvs} = s;`), and inline `.add`/`.chg`/`.rm`.
 - **`$cls` / `$obj`**: Object-oriented container composed of structs + methods (`$attr`, `$mtd`/`$method`, `$init`, `$ins` / `$cslf`, `$super`, `$pcls`, `$chcls`, `$idep`, `$iht`), plus `$build` meta-builders and `$assign` initializers.
 - **`$pl` / `$pipeline` (Pipeline Container)**: Holds serial (`|>`) or parallel superscalar (`||>`) computation stages, `$latch` boundaries, and `$rob` commit queues. For complicated, branching, cyclic, fault-tolerant, and runtime-switchable topologies—or entire executable programs written graphically—`$pl` / `$pipeline` declares **`$std::flowchart`** (`$deps <- [$std::flowchart]`) as its foundational dependency, compiling `$flowchart` graphs (with inbuilt `$if`/`$for`/`$while`/`$switch`/`$jump`/`$try` and passed-in containers, classes, functions, routines, and `$stmac` state machines) directly into runnable `$pl` / `$pipeline` containers.
-- **`$flowchart` (Executable Flowchart Container — `$std::flowchart`)**: Self-contained executable graph program supporting both 100% isolated Mermaid v11 syntax (`$mermaid`) and collision-free native operators (`->>`, `-?[guard]->>`, `-!>`, `<<-`, `++>>`, `>>++`) that compiles and materializes into a runnable `$pl` / `$pipeline` container.
+- **`$ppl` / `$parampipeline` (Parametric Differentiable Pipeline Container — `$std::dl`)**: Differentiable counterpart to `$pl` built for LLMs, Transformers, Mixture-of-Experts (`MoE`), Mamba/SSM, Diffusion DiTs, and GPipe/1F1B pipeline-parallel training (`$deps <- [$std::dl, $std::flowchart]`). Unlike `$pl`, **`$ppl` forces every non-parametric container inside or passed into it to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`), ensuring zero graph breaks or gradient cut-offs across forward and reverse-mode VJP passes.
+- **`$flowchart` (Executable Flowchart Container — `$std::flowchart`)**: Self-contained executable graph program supporting both 100% isolated Mermaid v11 syntax (`$mermaid`) and collision-free native operators (`->>`, `-?[guard]->>`, `-!>`, `<<-`, `++>>`, `>>++`) that compiles and materializes into either a runnable `$pl` / `$pipeline` container OR a differentiable **`$ppl` / `$parampipeline`** container (`FlowchartMode::ParamPipeline`).
 - **`$stmac` / `$statemachine` (State Machine Container)**: Executes any of the **11 computational models** (`finite-state-machines`, `finite-state-automaton`, `mealy-machine`, `moore-machine`, `markov-chain`, `regular-expressions`, plus the 5 continuous/chaotic models) where **every state MUST be an individual `$struct`**.
 - **`$dec` (Decorator Container — `$std::decorators`)**: Flat custom decorator containers (`DecoratorSpec`, `ContainerWrapperSpec`, `ContainerBehaviorWrapper`, `dec_from_container`) wrapping functions, classes, structs, state machines, pipelines, routines, or data containers via `$@`.
 

@@ -17,6 +17,8 @@
 | **`$std::firmware::power`** | ACPI Sleep States (S0–S5), CPU C-states (idle), P-states (DVFS frequency scaling) | CPU Model Specific Registers (MSR) |
 | **`$std::firmware::wdt`**   | Hardware Watchdog Timer refresh registers, panic crash-dump triggering            | Hardware Watchdog Registers        |
 
+- **Interrupt Controller & Watchdog NMI Bridge**: ACPI `MADT` LAPIC/IOAPIC discovery (`parse_madt_lapic_ids`), hardware Watchdog NMI crash-dump triggers (`NonMaskableFault` `E8208`), and S0–S5 wake IRQs integrate directly with `LocalApic`, `IoApic`, `IdtBuilder`, and `cpu_halt_until_irq` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. BOOT SERVICES & MEMORY MAPS ($std::firmware::boot)

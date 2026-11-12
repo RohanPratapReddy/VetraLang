@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: DIFFERENTIAL EQUATIONS — ODE, STIFF, DAE, BVP, PDE & SDE ($std::advmath::diff_eq)
 
-- **NOTE**: Member #4 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::diff_eq`, directly powering continuous state-space dynamics in [`state-machines.md`](state-machines.md) and [`$std::signals`](std-signals-library.md).
+- **NOTE**: Member #4 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::diff_eq` (with complete **`scipy.integrate` ODE/IVP/BVP** parity: `solve_ivp`, `OdeSolver`, `RK23`, `RK45`, `DOP853`, `Radau`, `BDF`, `LSODA`, `DenseOutput`, `OdeSolution`, `odeint`, `solve_bvp`), directly powering continuous state-space dynamics in [`state-machines.md`](state-machines.md) and [`$std::signals`](std-signals-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -66,12 +66,22 @@ $cls: "PdeSolver" {
 
 $export: {
     OdeMethod, PdeClass, PdeDiscretize, SdeFormulation,
-    ZeroCrossingEvent, OdeResult, BvpResult, OdeSolver,
+    ZeroCrossingEvent, OdeResult, BvpResult, OdeSolver, DenseOutput, OdeSolution, SciPyIntegrateOdeParity,
     PdeSolver, ButcherTableau, StiffnessDetector, ImexRungeKuttaSpec,
     FemMesh2D, DiffEqError, $state_ode_ivp_uninitialized, $state_ode_explicit_rk_stepping,
     $state_ode_stiff_bdf_newton, $state_ode_event_root_locating, $state_ode_bvp_collocation_relax, $state_ode_trajectory_converged,
     $state_ode_step_underflow_or_blowup, DifferentialEquationStateMachine, execute_stiff_imex_pde_pipeline
 };
+
+# Complete scipy.integrate IVP/BVP Wrapper Parity:
+$trait: DenseOutput { $fn:"eval"(&self, float64 t) -> $arr[float64]; }
+$cls: ($name <- "OdeSolution") { $attr: t_min: float64; $attr: t_max: float64; $mtd: "eval"($self_ref, float64 t) -> $arr[float64]; }
+$cls: "SciPyIntegrateOdeParity" {
+    # Stepper classes: RK23, RK45, DOP853, Radau, BDF, LSODA
+    $mtd: "solve_ivp"(Fn[$arr[float64](float64, &$arr[float64])] fun, (float64, float64) t_span, &$arr[float64] y0, str method <- "RK45", bool dense_output <- false) -> OdeResult;
+    $mtd: "odeint"(Fn[$arr[float64](&$arr[float64], float64)] func, &$arr[float64] y0, &$arr[float64] t) -> Mat[float64];
+    $mtd: "solve_bvp"(Fn[$arr[float64](&$arr[float64], &$arr[float64])] fun, Fn[$arr[float64](&$arr[float64], &$arr[float64])] bc, &$arr[float64] x, &Mat[float64] y) -> BvpResult;
+}
 ```
 
 ---

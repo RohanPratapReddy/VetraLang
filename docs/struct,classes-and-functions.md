@@ -1,5 +1,7 @@
 # NAMESPACE
 
+- **NOTE**: Semicolons (`;`) at line endings are optional (`EOL` segments balanced statements across compiler/interpreter/debugger), though explicit `;` remains Vetra's best practice ([constants,notations-and-operators.md](constants,notations-and-operators.md)). Furthermore, with Phase-0 **`__par_dep__ <- "on"`** (2 pseudo-parallel-concurrent $\Delta$-offset workers), `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers may appear in **any top-to-bottom source order** without forward-declaration failures—though placing **independent declarations at the top and dependent declarations at the bottom remains strongly recommended as Best Practice** ([compilation-engine.md](compilation-engine.md)).
+
 ## 1. Defining a namespace
 
 - **NOTE**: Namespace will always be defined at the top the code just after the imports.

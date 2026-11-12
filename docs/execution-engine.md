@@ -1,7 +1,7 @@
 # END-TO-END EXECUTION ENGINE SPECIFICATION (RUNTIME & HARDWARE ORCHESTRATOR)
 
 - **NOTE**: This specification defines the complete end-to-end architecture, runtime subsystems, execution models, and hardware orchestration layer of the native **Execution Engine**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 executor/scheduler `__xxx__` controls (`__exec_*__`, `__tc_*__`, `__hw_*__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 executor/scheduler `__xxx__` controls (`__exec_*__`, `__tc_*__`, `__hw_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -14,10 +14,13 @@ The **Execution Engine** is the native runtime system and hardware orchestration
 2. **Hardware Resource Binding**: Pinning execution handles and worker threads to physical CPU cores, NUMA nodes, GPU contexts, and storage channels.
 3. **Execution Model Dispatch**: Driving the 4 native concurrency engines (`SISE`, `SIME`, `MISE`, `MIME`).
 4. **Traffic Controller Scheduling**: Real-time packet routing, priority queuing, and backpressure enforcement.
-5. **Memory & Cache Hierarchy Orchestration**: Managing two-stage page tables (`$page`, `$vpage`), Cache Allocation Technology (CAT), hardware cache lines (`$clflush`, `$clwb`, `$stream_store`), garbage collection (`$gc`), and memory compaction (`$dfrag`).
+5. **Memory & Cache Hierarchy Orchestration**: Managing two-stage page tables (`$page`, `$vpage`), Cache Allocation Technology (CAT), hardware cache lines (`$clflush`, `$clwb`, `$stream_store`), garbage collection (`$gc`), contiguous **`__stackpointer__`** dead-variable flushing & compaction (`$dfrag`), and lock-free **`__addr_trans_table__`** / **`__addr_ref_table__`** relocation across all CPU/GPU/VRAM/DRAM/ZRAM/NVMe tiers to prevent fragmentation, illegal accesses, and OOM.
 6. **Asynchronous Pipeline & State Machine Drivers**: Driving continuous streaming pipelines (`$pl` / `$pipeline`, including executable graphs compiled by [flowchart-parser-engine.md](flowchart-parser-engine.md) & [std-flowchart-library.md](std-flowchart-library.md)) and synchronous/event-driven state machines (`$stmac`).
 7. **Foreign Polyglot Bridge**: Coordinating JIT-compiled translational bridges (`$translate: true`), Python GIL states, and zero-copy DLPack tensor memory sharing.
-8. **Fault & Interrupt Trapping**: Handling hardware IRQs, software traps (`intr`), and structured exception unwinding.
+8. **Fault & Interrupt Trapping**: Handling hardware IRQs, software traps (`intr`), and structured exception unwinding via [`$std::interrupts`](std-interrupts-library.md) (`InterruptFrame`, `IdtBuilder`/`IvtBuilder`, `SoftIrqDispatcher`, `IsrErrorBridge`).
+9. **Weights Update & Backpropagation Runtime (`weights-update-and-backpropagation-engine.md`)**: Driving Phase-0 `__wube_*__` pre-initialized `$preg` slots, selective `$vmem` activation checkpointing & `page_migrate`, async `DNI` critic updates (`UpdateUnlocked`), dual-pass `ForwardForward` training, `GradScaler` overflow checks (`E6006`), and atomic `@param.chg` commits inside `$ppl`.
+10. **High-Speed Network Execution Engine (`network-engine.md`)**: Driving Phase-0 `__nete_*__` `io_uring` SQPOLL / DPDK PMD zero-copy rings, $O(1)$ `HierarchicalTimingWheel` timers & `SwissConnPool` SIMD probes, $O(N/W)$ `SimdHttpFrameScanner`, compact `24 B/node` `FlatDomNodeArena`, `10-bit/URL` `CuckooUrlFilter`, and zero-copy `Scapy`/SSH2 channels for `$std::net`, `$std::ssl`, `$std::http`, `$std::browser`, and `$std::net::automation`.
+11. **High-Speed Database Storage, Query & Transaction Engine (`database-engine.md`)**: Driving Phase-0 `__dbe_*__` HugePage `S3FifoBufferPool` ($O(1)$ eviction), $O(\log_B N)$ `SimdBPlusPageIndex`, $O(k)$ `AdaptiveRadixTree`, `LsmRibbonStore`, pipelined `ZeroCopyWireFramer` ($O(1 \cdot \text{RTT} + N/B)$), fused 1024-row `JitVectorizedExecutor`, `u64` `BitsetUnitOfWork` + $O(V+E)$ Kahn DML sort, wait-free `EpochMvccStore`, and `CsrGraphEngine` across `$std::db`, `$std::sqlalchemy`, `$std::orm`, `$std::nosql`, and `$std::$file:binaryfmt`.
 
 ## 2. Bootstrapping & Binary Loading Lifecycle
 When an executable artifact (ELF, PE/COFF, Mach-O, or in-memory JIT execution block) is launched, the engine bootstrap proceeds as follows:
@@ -44,10 +47,12 @@ graph TD
 
 # 2. HARDWARE TOPOLOGY BINDING & RESOURCE ORCHESTRATION ($pu, $mem, $store)
 
-## 1. Processing Unit Binding ($pu)
-- The execution engine binds runtime tasks directly to physical hardware compute units:
+## 1. Processing Unit Binding ($pu) & Combined Heterogeneous Co-Execution
+- Unlike traditional languages/runtimes that silo execution strictly onto CPU-only (`RAM`) or GPU-only (`VRAM`), the Vetra execution engine binds runtime tasks either individually OR **simultaneously across combined heterogeneous processing units** (`CPU cores + GPU SMs + NPU/MPU/TPU tiles`):
   - **CPU Pinning**: Worker handles bind to dedicated physical core affinity masks to eliminate context-switching overhead and OS thread migration latency.
   - **GPU Compute Contexts**: Sets up hardware command queues and memory streams across physical GPUs.
+  - **MPU / NPU / TPU Accelerator Contexts**: Binds neural/matrix processing units (`$type: "mpu"` / `"npu"`) alongside CPU and GPU on the same `$vmem` fabric.
+  - **Combined Heterogeneous Mesh (`$type: "hetero_mesh"`)**: Co-schedules a single heavy DL training/inference graph or high-traffic parallel job across `CPU + GPU + MPU` at the exact same time (`AllSiliconMesh`) with **zero host-device copy barriers**.
   - **vCPU / vGPU Multi-Tenant Isolation**: Enforces hardware time-slice allocations and compute quotas.
 
 ```vetra
@@ -65,6 +70,13 @@ $pu: ($name <- "runtime_accel_binding"){
     $threads: 8192;
     $handles: ["h_cuda_0", "h_cuda_1"];
     $affinity: dynamic;
+}
+
+$pu: ($name <- "combined_hetero_mesh"){
+    $type: "hetero_mesh";            # Mixed simultaneous CPU + GPU + NPU/MPU execution
+    $units: ["cpu", "gpu", "mpu", "npu"];
+    $cross_fetch: barrier_free;      # GPU/MPU read CPU DDR5 & CPU reads GPU HBM3 directly over $vmem
+    $affinity: adaptive_coexec;
 }
 ```
 
@@ -108,11 +120,13 @@ page_migrate(from: $mem.$main, to: $mem.$vram, pages: 8192);
 page_migrate(from: $mem.$main, to: $store.$high_throughput_store, pages: 32768);
 ```
 
-## 5. Unified Virtual Memory Runtime Integration ($vmem)
-- **Universal Address Space**: All tiers managed by `$mem` and `$store` are mapped directly into the cohesive 64-bit / 128-bit `$vmem` virtual address space.
-- **Cross-Engine Pointer Consistency**: A reference allocated in `$vmem` is universally dereferenceable by CPU threads, GPU warp vector lanes (`SIME`), voting consensus arbiters (`MISE`), and multi-handle scatter-gather channels (`MIME`).
-- **Collision & Mismatch Elimination**: Zero address overlaps between CPU host virtual memory, GPU device addresses, and PCIe DMA buffers.
-- **Zero-Leak Invariant**: The execution engine works with the compile-time borrow-checker (`$borrow_checker`) and precise generational compaction (`$dfrag`) to ensure all blocks in `$vmem` are reclaimed with zero segmentation faults.
+## 5. Unified Virtual Memory Runtime Integration ($vmem) & Barrier-Free Cross-Fetch
+- **Universal Address Space**: All tiers managed by `$mem` and `$store` (`$tier0_cache`, `$tier1_vram` GPU RAM, `$tier2_dram` CPU Host RAM, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage`) are mapped directly into the cohesive 64-bit / 128-bit / 256-bit `$vmem` virtual address space.
+- **Barrier-Free Cross-Reference & Cross-Fetch (`CPU RAM <-> GPU VRAM <-> MPU SRAM`)**: Whereas legacy toolchains block GPU kernels from touching CPU RAM or CPU cores from touching GPU VRAM without explicit `cudaMemcpy` bounce barriers, `$vmem` lets **GPU SMs/MPUs directly cross-fetch CPU DDR5/CXL memory** and **CPU AVX-512/AMX cores directly cross-fetch GPU HBM3 VRAM** via CXL 3.0, NVLink-C2C, PCIe P2P DMA, and hardware UVM/HMM using the exact same invariant `$vmem` pointer.
+- **Simultaneous Mixed Co-Execution (`CPU + GPU + Other MPUs`)**: CPU threads, GPU warp vector lanes (`SIME`), MPU/NPU matrix tiles, voting consensus arbiters (`MISE`), and multi-handle scatter-gather channels (`MIME`) execute concurrently over shared `$vmem` handles with zero manual marshalling.
+- **Zero Physical Address Exposure & `__vetragot__` Sealing**: All CPU, GPU, MPU, and DMA pointers reference ONLY logical `$vmem` array indices; direct/indirect resolution of raw physical RAM/VRAM/Cache/Storage addresses (`E8307`) or probing Ring-0/MPK-sealed [`__vetragot__`](dunder-variables-and-special-identifiers.md) (`E8306`) is hardware-blocked.
+- **Collision & Mismatch Elimination**: Zero address overlaps between CPU host virtual memory, GPU device addresses, MPU scratchpads, and PCIe DMA buffers (`__vetragot__` + `__addr_trans_table__` + `__addr_ref_table__`).
+- **Zero-Leak Invariant**: The execution engine works with the compile-time borrow-checker (`$borrow_checker`) and precise generational compaction (`$dfrag` + `__stackpointer__`) to ensure all blocks in `$vmem` are reclaimed with zero segmentation faults.
 
 ---
 
@@ -185,30 +199,38 @@ $bulk: ($name <- "mise_flight_actuator"; $model <- MISE){
 }
 ```
 
-## 4. MIME Runtime (Multiple Instruction Multiple Execution)
-- **Execution Profile**: Massively distributed, heterogeneous computing distributing multiple distinct instruction streams across multiple hardware handles, thread pools, NUMA memory nodes, and NVMe channels.
-- **Scatter-Gather Coordination**: Partitioning workloads across handles via `scatter()` and consolidating outputs via `gather()`.
+## 4. MIME Runtime (Multiple Instruction Multiple Execution — Combined CPU + GPU + MPU Mesh)
+- **Execution Profile**: Massively distributed, heterogeneous computing distributing multiple distinct instruction streams simultaneously across **CPU cores, GPU SMs, NPU/MPU matrix tiles**, thread pools, NUMA memory nodes, and NVMe channels over barrier-free `$vmem` cross-fetch.
+- **Scatter-Gather Coordination**: Partitioning workloads across mixed processor handles via `scatter()` and consolidating outputs via `gather()` without host-device `cudaMemcpy` stalls.
 
 ```vetra
-$bulk: ($name <- "mime_distributed_grid"; $model <- MIME){
+$bulk: ($name <- "mime_hetero_combined_grid"; $model <- MIME){
     $pu: {
-        $type: "gpu";
-        $cores: 4096;
-        $handles: ["h_ingest", "h_compute", "h_egress"];
+        $type: "hetero_mesh";        # Combines CPU + GPU + MPU/NPU on the same live workload
+        $units: ["cpu", "gpu", "mpu"];
+        $handles: ["h_cpu_ingest", "h_gpu_matmul", "h_mpu_quant", "h_egress"];
     };
 
-    $handle: "h_ingest" <- $async $fn:"ingest_worker"(){
-        dma_copy(from: stream_src, to: &staging_buf, size: 67108864);
-        ack "h_ingest";
+    $handle: "h_cpu_ingest" <- $async $fn:"ingest_and_sparse_embed"(){
+        # Writes directly into shared $vmem; GPU & MPU cross-fetch immediately with zero copy barrier
+        dma_copy(from: stream_src, to: &shared_vmem_buf, size: 67108864);
+        ack "h_cpu_ingest";
     };
 
-    $handle: "h_compute" <- $async $fn:"compute_worker"(){
-        processed = staging_buf |> spectral_transform_pipeline;
-        ack "h_compute";
+    $handle: "h_gpu_matmul" <- $async $fn:"gpu_attention_worker"(){
+        # GPU directly reads shared_vmem_buf (CPU DDR5/CXL) & writes GPU VRAM slice concurrently
+        processed_attn = shared_vmem_buf |> gpu_flash_attention;
+        ack "h_gpu_matmul";
+    };
+
+    $handle: "h_mpu_quant" <- $async $fn:"mpu_ffn_tile_worker"(){
+        # MPU/NPU co-executes in parallel on unified $vmem handles alongside CPU & GPU
+        processed_mlp = shared_vmem_buf |> mpu_quantized_ffn;
+        ack "h_mpu_quant";
     };
 
     $handle: "h_egress" <- $async $fn:"egress_worker"(){
-        storage_pool.write(processed);
+        storage_pool.write(processed_attn, processed_mlp);
         ack "h_egress";
     };
 }
@@ -264,7 +286,7 @@ tc_core.route(bulk_analytics,     priority <- $p2);
   - If multiple pipelines request simultaneous transfer to GPU VRAM, `$tc` guarantees round-robin channel allocation without starvation.
 
 ## 5. Real-Time Telemetry & Metric Sampling
-- Telemetry daemon samples performance metrics asynchronously:
+- Telemetry daemon samples performance & backend saturation metrics asynchronously:
 
 ```vetra
 stats = tc_core.$telemetry;
@@ -272,6 +294,13 @@ current_throughput = stats.throughput;
 dropped_packets = stats.drop_rate;
 memory_saturation = stats.memory_saturation;
 ```
+
+## 6. Simultaneous Combined (`CPU + GPU + MPU`) Co-Execution, Elastic Routing & Anti-`cpufull`/`gpufull`/`OOM`
+- Whereas legacy languages force programs into either CPU-only/RAM-only or GPU-only/VRAM-only silos separated by copy barriers, Vetra's **`$tc`** + [`__stackpointer__`](dunder-variables-and-special-identifiers.md) + **`__addr_trans_table__`** + **`__addr_ref_table__`** ([`memory-safety.md`](memory-safety.md)) treat **every available CPU core, GPU SM, and MPU/NPU accelerator** as one unified co-executing silicon mesh over invariant logical **`$vmem`**, combining **proactive simultaneous co-execution** with **reactive saturation failover**:
+  1. **Proactive Mixed CPU + GPU + MPU Co-Execution (Heavy-Duty Throughput)**: Even at nominal utilization (`< 0.85`), `$tc` splits a single heavy job, DL training/inference step, or parallel `$pl` across all present silicon simultaneously—e.g., running GPU TensorCores on dense attention/GEMMs, NPU/MPU tiles on quantized FFN/convolution blocks, and CPU AVX-512/AMX cores on sparse embeddings, sampling, optimizer `@param.chg` writes, and pre/post-processing **in parallel without `cudaMemcpy` or pointer-translation barriers** (`GPU -> CPU DDR5`, `CPU -> GPU HBM3`, `MPU -> DRAM/VRAM` via direct `$vmem` cross-fetch).
+  2. **Heavy-Parameter DL Model Training & Inference Failover**: Multi-billion/trillion-parameter weights (`$param`), optimizer states (`$preg`), activation checkpoints (`$pbuf`), and long-context KV caches stream continuously across `GPU HBM3 ($tier1_vram) <-> Host DDR5 ($tier2_dram) <-> ZRAM ($tier4_zram) <-> NVMe Storage ($tier5_storage)`. When **`gpufull`** hits (`>= $high_watermark: 0.85`), `$tc` + `__stackpointer__` flush dead activations, compact surviving tensors, spill cold layers/KV pages downward, and rebalance overflow MoE experts, attention heads, or optimizer updates onto CPU/MPU lanes.
+  3. **High-Traffic Concurrent & Parallel Workloads**: Under heavy `$routine` / `$worker_pool` / `$par_for` request storms, when **`cpufull`** hits (`>= 0.85` CPU cores/cache/DRAM), `$tc` + `__stackpointer__` compact live containers, stream dormant worker states/queues to `$tier4_zram` / `$tier5_storage`, burst parallelizable batches onto free GPU `SIME` warps and MPU engines, and apply `$tc` queue pacing—**never dropping or aborting live tasks**.
+  4. **Atomic Coherence & Hysteresis Recovery**: Every relocation and cross-device fetch commits atomically into `__addr_trans_table__` (`compute_node`, `coherence_domain`, `phys_tier`, `phys_ptr`, `epoch_gen`) and `__addr_ref_table__` (lock-step reference backpatch). Once pressure drops below `$low_watermark` (`0.40`), `$tc` schedules non-blocking DMA prefetch (`$p1`/`$p2`) back to fast `$tier1_vram` / `$tier0_cache`.
 
 ---
 
@@ -318,14 +347,36 @@ $page: ($name <- "matrix_hugepage"; $size <- 2MB){
 }
 ```
 
-## 5. Garbage Collection ($gc) Safe-Points & Memory Compaction ($dfrag)
-- **Safe-Point Polling**: The compiler inserts zero-cost safe-point checks at loop headers. During a `$gc` sweep, all worker handles pause briefly at safe-points while the garbage collector scans roots.
-- **Heap Arena Compaction (`$dfrag`)**: Coalesces fragmented free blocks in persistent arenas and resets memory pointers.
+## 5. Garbage Collection ($gc) Safe-Points, `__stackpointer__` Compaction ($dfrag) & Address Tables
+- **Safe-Point Polling**: The compiler inserts zero-cost safe-point checks at loop headers. During a `$gc` sweep or anti-OOM threshold trigger, worker handles pause at safe-points (via Epoch-Based Reclamation) while unused variables and finished containers are flushed.
+- **Contiguous `__stackpointer__` Compaction (`$dfrag`)**: Flushes completed variables from CPU/GPU cache, DDR5 RAM, GPU HBM3 VRAM, CXL, storage-converted ZRAM, and NVMe arenas, slides persisting/live objects and containers into those freed contiguous slots, resets `__stackpointer__` to the compacted boundary, and reclaims full hugepages to prevent OOM.
+- **Lockstep `__addr_trans_table__` & `__addr_ref_table__` Update**: Every relocated object updates `old_vaddr -> new_vaddr` inside `__addr_trans_table__` (`CLWB` + TLB shootdown IPI when crossing page boundaries) and atomically backpatches all active borrows/handles listed in `__addr_ref_table__`, while incrementing epoch generations (`epoch_gen += 1`) and clearing `valid_bit` on flushed slots so no stale pointer can read or corrupt newly moved occupants.
 
 ```vetra
 $gc: sweep_roots;                    # triggers safe-point garbage collection
-$dfrag: persistent_heap_arena;       # compacts heap arena memory
+$dfrag: persistent_heap_arena;       # compacts surviving objects via __stackpointer__ + updates trans/ref tables
 ```
+
+## 6. Physical Address Isolation & Periodic `__vetragot__` Offset Re-Randomization
+- **Sealed Hardware Boundary**: The Execution Engine configures MMU/IOMMU, Intel MPK (`PKRU=0` to user domains), and ARM MPAM so application code can only address logical `$vmem` coordinates and never physically touch Host DDR5 RAM, GPU VRAM, CPU/GPU caches, CXL, or NVMe Storage addresses (`ForbiddenPhysicalAddressError` `E8307`) or sealed [`__vetragot__`](dunder-variables-and-special-identifiers.md) (`ForbiddenVetraGotAccessError` `E8306`).
+- **Periodic Offset Rotation Timer**: Alongside background compaction and `page_migrate`, the runtime triggers hardware CSPRNG offset rotation in `__vetragot__` every `$rekey_interval_ms` (plus jitter), atomically syncing `__addr_trans_table__` & `__addr_ref_table__` and trapping any pre-rotation leaked offsets (`GotEpochExpiredError` `E8308`) without interrupting `CPU + GPU + MPU` combined workloads.
+
+## 7. Vectorized Canonical `Origin ± Delta` Materialization & CoW Mutation Pipeline
+- Across CPU (`AVX-512` / `AMX`), GPU (`TensorCores` / warps), and MPU/NPU DMA engines, identical values across distinct `$vmem` containers, tasks, and types map in `__vetragot__` to a **single physical canonical `Origin`** (`$tier0_cache` / `$tier1_vram` / `$tier2_dram` / `$tier3_cxl` / `$tier4_zram` / `$tier5_storage`), while similar values attach only a compact signed/sparse `±delta`.
+- **Fused Register Materialization & Zero-Alias Writes**: Hardware load units fuse `origin + (±delta)` directly into vector registers (`ZMM` / GPU warp registers / MPU tiles) at memory bandwidth speed, while store instructions consult `__vetragot__` (`Re-Delta`, `CoW Re-Anchor`, `Convergent Re-Link`, or `Standalone Promotion`) so mutating one container/variable updates `__vetragot__` and `±delta`/CoW slabs cleanly without corrupting sibling logical `$vmem` locations.
+
+## 8. Asynchronous Wait-Free `$vmem` / Ring-0 `__vetragot__` Fast-Path, Stability & Catastrophic Failover
+- **Zero-Syscall Hardware Fast-Path & Wait-Free Background Overlap**: Hot reads/writes resolve via L1 TLB + `PKRU` + L1 shadow `got_epoch` checks in `< 1 ns` with **zero `SYSCALL` overhead or STW pauses**; async Ring-0 `__vetragot__` shadow offset rotation (1-cycle `LOCK CMPXCHG16B` EBR flip), background `__stackpointer__` compaction, `Origin ± delta` scans, and `pre_staged_cow_pool` refills stream over wait-free `$chan_ring` & `io_uring` `SQPOLL` DMA engines bounded at `$bg_bw_cap_pct <= 15%` with `$anti_thrash_cooldown_us: 250` hysteresis so `$p0` compute suffers zero interference.
+- **L1–L5 Catastrophic Crash Fallback Ladder**: On `$chan_ring` saturation (`L1` -> `$p1` inline drain), CoW pool exhaustion (`L2` -> standalone emergency DRAM/ZRAM/Storage bypass), failed shadow flip (`L3` -> atomic rollback to active `got_epoch`), GPU TDR / CXL / NVLink drop (`L4` -> invariant-`$vmem` CPU + Storage failover), or `#DF`/`#MC` (`L5` -> `IST1` `$tier5_storage` WAL flush + `E8309` containment), active jobs recover cleanly without total system crash or data loss.
+
+## 9. VPS-Wide Singleton `$vmem` Attachment & Asynchronous Exponential Subsystem Cloning (`__vetragot__`, `$tc`, `__stackpointer__`)
+- **Single Host Controller Across All `.vtra` Tasks**: Every `.vtra` process on a host/VPS attaches to the single `$vetra_host_ctrl` and unified `$vmem` array using an isolated `task_namespace_id` + `PKRU`/`PKEY` domain (`E8310` blocks split-brain controllers), eliminating inter-task memory/GPU collisions while allowing safe cross-file `Origin ± Delta` deduplication.
+- **Exponential Async Clone Spawn & Minimal-Traffic Despawn**: During exponential surges (`dq_dt` spike / `ring_fill_pct >= 75%`), `__vetragot__` (`$got_shard_clone`), `$tc` (`$tc_worker_clone`), `__stackpointer__` (`$sp_mover_clone`), and delta/cross-fetch workers spawn `2^k` sharded clones asynchronously with zero STW pauses; when traffic stays below `$clone_despawn_solo_wm` (`25%`) over `$clone_despawn_cooldown_ms` (`500 ms`), clones drain zero-drop, merge EBR ownership, and despawn back to solo (`1`). Faulty or exhausted clones trigger `< 50 us` lease revocation + sibling/singleton work-stealing (`E8311` + `E8309` containment).
+
+## 10. Hardware Bit-Flip Guarding, ECC Failover, Catastrophic Shutdown Flush & Single-Slot Portable Checkpointing
+- **Compute & Memory Bit-Flip Protection (`DMR`/`TMR` + `CE`/`DUE` ECC Failover)**: Safety-critical `MISE` lanes run lockstep `DMR`/`TMR` register-digest checks (`< 10 us` rollback on ALU/FPU upset), while `$p2` scrubbers retire `CE`-degraded pages and reconstruct `DUE` faults live from `Origin ± Delta` replicas or Reed-Solomon parity shards (`E8312`).
+- **PLP Catastrophic Shutdown Quiesce (`E8313`)**: On `PWR_FAIL` / `NMI` / thermal `PROCHOT#`, `IST1`/`IST2` handlers freeze GPU/MPU DMA rings and flush dirty CPU/SIMD/AMX registers, `$stmac` atomic struct state pointers, `$tc` queues, and `__vm_osr_map__` frames via `$stream_store` / `O_DIRECT` + `FUA` into the boot-adjacent `$boot_hot_ckpt_zone`.
+- **Single-Slot Lossless Hypercompressed Checkpointing & Cross-Hardware Resume (`E8314`)**: Every `$ckpt_interval_ms` (`250 ms`), `$vetra_host_ctrl` captures all CPU (`ZMM`/`TMM`), GPU warp, MPU tile, `$process`, and `$vmem` state, runs 4-stage bit-exact lossless hypercompression (`__stackpointer__` trim + zero RLE -> `Origin ± Delta` -> byte-shuffle/XOR-stride -> dictionary `Zstd`/`FSE`), seals it with backend-only `AES-256-GCM` (`$vetra_host_ctrl`-exclusive decryption), and atomically overwrites **1** ping-pong slot (`Slot A ↔ Slot B`) per task. Clean completion deletes & `TRIM`s the slot immediately; faulted/interrupted tasks retain it for **`30 min`–`7 days`** (user-configured) before auto-reaping, enabling seamless revival on rebooted hardware or migration across different CPU/GPU architectures (`x86_64 <-> ARM64`) via invariant `$vmem` + portable `__vm_osr_map__`.
 
 ---
 
@@ -407,10 +458,11 @@ trigger core_engine_fsm(START);      # processes event guard
 
 ---
 
-# 7. STREAMING PIPELINE & GRAPH EXECUTION ($pl)
+# 7. STREAMING PIPELINE, PARAMETRIC MODEL PIPELINE ($pl & $ppl) & GRAPH EXECUTION
 
 ## 1. Stage Queue Management & Piped Sequential Execution (|>)
-- The pipeline driver manages continuous data streaming across sequential stages linked via the `|>` pipe operator, superscalar `||>` lanes, and complicated/switchable executable `$flowchart` programs (`$std::flowchart`, lowered and stored directly inside `$pl` / `$pipeline`):
+- The pipeline driver manages continuous data streaming across sequential stages linked via the `|>` pipe operator, superscalar `||>` lanes, and complicated/switchable executable `$flowchart` programs (`$std::flowchart`, lowered and stored directly inside `$pl` / `$pipeline`).
+- For deep learning architectures (LLMs, Transformers, Mixture-of-Experts, Hybrid ML+DL MoEs, Mamba/SSMs, and pipeline-parallel stages), the **`$ppl` / `$parampipeline` Differentiable Execution Driver** (backed by [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md)) pins `$param` weights and `$pshard` slices in `$tier1_vram` HBM3, stages forward activations in `$preg` / `$parray` with zero non-parametric dynamic allocations (`$static`-coerced `$pass` metadata), orchestrates `GPipe` / `1F1B` / `Interleaved1F1B` / `ZeroBubble` microbatch forward-backward schedules alongside `Checkpointing` (`SelectiveCheckpointPlan` / `ReversibleResidualBlock` via `$vmem` `page_migrate`), async `DNI` unlocked updates, dual-pass `ForwardForward`, and `GradScaler` overflow checks (`E6006`/`E6007`), dispatches any `ml::*` frozen `$std::ml` expert slots onto isolated read-only `$tier0_cache` host SIMD lanes joined cleanly via `$bridge_lane` (`StraightThrough`, `GumbelSoftmaxRouter`, or `FeatureConditionerStopGrad`) without stalling HBM3 VJP backward stages, and commits optimizer updates atomically via `$param` / `$preg` / `$pslice` / `$pbuf`.
 
 ```vetra
 $pl: ($name <- "data_ingest_pipeline"){

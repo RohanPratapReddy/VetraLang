@@ -1,6 +1,7 @@
 # CONDITIONAL, CONTROL FLOW AND LOOPS SPECIFICATION
 
 - **NOTE**: This specification formally defines all conditional operators, relational evaluations, structured branching statements, pattern matching constructs, iterative loop primitives, low-level jump/call instructions, hardware interrupts, exception handling, and first-class conditional logic containers (`$cl`).
+- **NOTE**: Semicolons (`;`) at line endings are optional (`EOL` terminates balanced statements identically in compiler, interpreter, and debugger), though explicit `;` remains strongly recommended best practice ([constants,notations-and-operators.md](constants,notations-and-operators.md)). For compile-time symbol-existence conditional directives (`$iffn`, `$ifcls`, `$ifstruct`, ..., `$elif`, `$else`, `$endif` — distinct from runtime `$if`/`else`), see [`directives-and-build-profiles.md`](directives-and-build-profiles.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: All state representations in state machines and conditional state transitions must strictly be individual `$struct` definitions.
 

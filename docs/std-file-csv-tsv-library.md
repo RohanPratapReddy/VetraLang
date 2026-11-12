@@ -1,6 +1,6 @@
 # CSV, TSV, DSV & FIXED-WIDTH TABULAR FILES LIBRARY ($std:$file:csv)
 
-- **NOTE**: This specification defines the complete, exhaustive **CSV, TSV, DSV & Fixed-Width Tabular File Handling Standard Library** (`$std:$file:csv`, `$default` scope), supporting `.csv`, `.tsv`, `.dsv`, and `.fwf` formats with zero-copy AVX-512/SVE2 SIMD boundary indexing, RFC 4180 dialect negotiation, schema inference & struct serde, multi-GB parallel range splitting, CSV formula-injection neutralization, and atomic file commit via `$std::fs`.
+- **NOTE**: This specification defines the complete, exhaustive **CSV, TSV, DSV & Fixed-Width Tabular File Handling Standard Library** (`$std:$file:csv`, `$default` scope), supporting `.csv`, `.tsv`, `.dsv`, and `.fwf` formats with zero-copy AVX-512/SVE2 SIMD boundary indexing, RFC 4180 dialect negotiation, schema inference & struct serde, multi-GB parallel range splitting, CSV formula-injection neutralization, and atomic file commit via `$std::fs`. For full Pandas-compatible `DataFrame`/`Series` manipulation and `$std::dataframe::io::read_csv` / `DataFrame.to_csv` pipelines, see [`std-dataframe-library.md`](std-dataframe-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -10,42 +10,66 @@
 
 | Sub-Namespace | Formats & Responsibility | Hardware / `$vmem` Affinity |
 | :--- | :--- | :--- |
-| **`$std:$file:csv::dialect`** | RFC 4180 / Excel / TSV / Pipe-DSV / FWF column slice specs, BOM & EOL detection | Compile-time / `$vmem.$tier0_cache` |
-| **`$std:$file:csv::reader`** | Streaming `CsvReader`, `TsvReader`, zero-copy `CsvRecordRef`, parallel mmap splitter | `$vmem.$tier0_cache` + `$tier2_dram` |
-| **`$std:$file:csv::writer`** | Buffered `CsvWriter`, `TsvWriter`, atomic swap, RFC quoting & formula-injection sanitizer | `$vmem.$tier2_dram` -> `$tier5_storage` |
-| **`$std:$file:csv::serde`** | Typed `$trait: CsvDeserialize` / `CsvSerialize`, auto schema inference (`SchemaInfer`) | Stack / Zero-alloc field borrows |
+| **`$std:$file:csv::dialect`** | Python `csv` Dialect parity (`excel`, `excel_tab`, `unix_dialect`, `Sniffer`, `DialectRegistry`, `QUOTE_*`), FWF column specs, BOM/EOL | Compile-time / `$vmem.$tier0_cache` |
+| **`$std:$file:csv::reader`** | Streaming `CsvReader`, `DictReader`, `TsvReader`, `FixedWidthReader`, zero-copy `CsvRecordRef`, parallel mmap splitter | `$vmem.$tier0_cache` + `$tier2_dram` |
+| **`$std:$file:csv::writer`** | Buffered `CsvWriter`, `DictWriter`, `TsvWriter`, `FixedWidthWriter`, `writerow`/`writerows`, atomic swap, formula sanitizer | `$vmem.$tier2_dram` -> `$tier5_storage` |
+| **`$std:$file:csv::serde`** | Typed `$trait: CsvDeserialize` / `CsvSerialize`, auto schema inference (`SchemaInfer`, `infer_csv_schema`) | Stack / Zero-alloc field borrows |
 
 ---
 
-# 2. DIALECTS, RAGGED-ROW POLICIES & FORMULA SANITIZATION (`$std:$file:csv::dialect`)
+# 2. DIALECTS, QUOTING MODES, REGISTRY & SNIFFER (`$std:$file:csv::dialect`)
+
+Full parity with Python's `csv` module (`Dialect`, `excel`, `excel_tab`, `unix_dialect`, `Sniffer`, `register_dialect`, `unregister_dialect`, `get_dialect`, `list_dialects`, `field_size_limit`, `QUOTE_*` flags, `Error`) extended with Vetra's `RaggedPolicy`, `BomKind`, and formula-injection protection:
 
 ```vetra
 $enum: CsvPreset : uint8 {
-    Rfc4180Strict = 0,   # ',' delimiter, '"' quote, CRLF, uniform column count
-    TsvTab        = 1,   # '\t' delimiter, optional raw/backslash escaping
-    ExcelCsvBom   = 2,   # ',' delimiter + UTF-8 BOM (0xEF 0xBB 0xBF)
-    PipeDelimited = 3,   # '|' delimiter
-    SemicolonEu   = 4,   # ';' delimiter (European decimal locale)
-    FixedWidthFwf = 5    # Byte/rune column offsets without delimiter
+    Rfc4180Strict = 0,   # ',' delimiter, '"' quote, CRLF, uniform column count (csv.excel / RFC 4180)
+    Excel         = 1,   # Alias matching Python csv.excel (',' / '"' / doublequote=true / lineterminator="\r\n")
+    ExcelTab      = 2,   # Alias matching Python csv.excel_tab ('\t' delimiter / Excel rules)
+    UnixDialect   = 3,   # Alias matching Python csv.unix_dialect (',' / '"' / QUOTE_ALL / lineterminator="\n")
+    TsvTab        = 4,   # '\t' delimiter, optional raw/backslash escaping
+    ExcelCsvBom   = 5,   # ',' delimiter + UTF-8 BOM (0xEF 0xBB 0xBF)
+    PipeDelimited = 6,   # '|' delimiter
+    SemicolonEu   = 7,   # ';' delimiter (European decimal locale)
+    FixedWidthFwf = 8    # Byte/rune column offsets without delimiter
+}
+
+$enum: QuotingMode : uint8 {
+    QuoteMinimal    = 0, # QUOTE_MINIMAL (quote only fields with delimiter, quotechar, or lineterminator)
+    QuoteAll        = 1, # QUOTE_ALL (quote every emitted field)
+    QuoteNonNumeric = 2, # QUOTE_NONNUMERIC (quote non-numeric fields; parse unquoted as float64)
+    QuoteNone       = 3, # QUOTE_NONE (never quote; escapechar required on special chars)
+    QuoteStrings    = 4, # QUOTE_STRINGS (Python 3.12+: always quote string fields, preserve None as unquoted)
+    QuoteNotNull    = 5  # QUOTE_NOTNULL (Python 3.12+: quote all non-None values, empty unquoted for None)
 }
 
 $enum: RaggedPolicy : uint8 {
-    RejectError   = 0,   # Strict RFC column count enforcement
-    PadNullEmpty  = 1,   # Pad short rows with empty slice
-    TruncateExtra = 2,   # Trim trailing cells beyond header count
+    RejectError   = 0,   # Strict RFC column count enforcement (csv.Dialect.strict = true)
+    PadNullEmpty  = 1,   # Pad short rows with empty/restval slice
+    TruncateExtra = 2,   # Trim trailing cells beyond header count (or collect into restkey)
     CaptureBadRow = 3    # Route malformed rows to ErrorSink without halting stream
 }
 
 $enum: BomKind : uint8 { None = 0, Utf8Bom = 1, Utf16LeBom = 2, Utf16BeBom = 3 }
 
+$struct: CsvError {
+    $field: uint64 line_num;
+    $field: Option[usize] column_idx;
+    $field: String message;
+}
+
 $struct: CsvDialect {
     $field: uint8 delimiter;
     $field: uint8 quote_char;
-    $field: uint8 escape_char;
-    $field: bool double_quote_escape;
+    $field: Option[uint8] escape_char;
+    $field: bool double_quote_escape;            # Python dialect.doublequote
+    $field: bool skip_initial_space;             # Python dialect.skipinitialspace
+    $field: String line_terminator;              # Python dialect.lineterminator ("\r\n" or "\n")
+    $field: QuotingMode quoting;                 # Python dialect.quoting
+    $field: bool strict;                         # Python dialect.strict (raise CsvError on bad CSV input)
     $field: bool has_header;
     $field: bool trim_whitespace;
-    $field: bool neutralize_formula_injection;   # Prefixes leading '=', '+', '-', '@' with "'" on export
+    $field: bool neutralize_formula_injection;   # Prefixes leading '=', '+', '-', '@', '\t', '\r' with "'" on export
     $field: RaggedPolicy ragged_policy;
     $field: Option[uint8] comment_prefix;
 
@@ -53,41 +77,80 @@ $struct: CsvDialect {
     $fn:"sniff_from_sample"(const &[uint8] sample_bytes) -> Result[CsvDialect, FileFormatError];
 }
 
+$cls: ($name <- "DialectRegistry") {
+    $static $method: "register_dialect"(str name, CsvDialect dialect) -> Result[void, CsvError];
+    $static $method: "unregister_dialect"(str name) -> Result[void, CsvError];
+    $static $method: "get_dialect"(str name) -> Result[CsvDialect, CsvError];
+    $static $method: "list_dialects"() -> Vec[String];
+    $static $method: "field_size_limit"(Option[usize] new_limit) -> usize;  # Default 131072 bytes (128 KiB)
+}
+
+$cls: ($name <- "Sniffer") {
+    $attr: preferred_delimiters: Vec[uint8];     # Default [',', '\t', ' ', ';', ':']
+    $static $method: "new"() -> Sniffer;
+    $method: "sniff"(str sample, Option[const &[uint8]] delimiters) -> Result[CsvDialect, CsvError];
+    $method: "has_header"(str sample) -> Result[bool, CsvError];
+}
+
 $struct: FixedWidthColumn {
     $field: String name;
     $field: usize byte_start;
     $field: usize byte_len;
+    $field: Option[uint8] pad_char;
+    $field: bool align_right;
 }
 ```
 
 ---
 
-# 3. STREAMING SIMD READER, PARALLEL CHUNKER & WRITER (`$std:$file:csv::reader` & `writer`)
+# 3. STREAMING SIMD READER, `DictReader`, `DictWriter` & WRITER (`$std:$file:csv::reader` & `writer`)
 
 1. **Stage-1 SIMD Quote-Parity Prefix XOR**: Scans 64 bytes/cycle to compute inside-quote bitmasks so embedded delimiters and newlines inside `"quoted\nfield"` never cause false splits.
 2. **Parallel Multi-GB Splitting**: Splits memory-mapped files along safe non-quoted newline boundaries across `$std::routines` worker pools for linear multi-core throughput.
+3. **Python `DictReader` / `DictWriter` Parity**: Dictionary row iteration with `fieldnames`, `restkey`, `restval`, `extrasaction` (`"raise"` / `"ignore"`), `writeheader()`, `writerow()`, and `writerows()`.
 
 ```vetra
+$enum: ExtrasAction : uint8 { RaiseError = 0, IgnoreExtra = 1 }
+
 $struct: CsvRecordRef['a] {
     $field: uint64 row_index;
+    $field: uint64 line_num;
     $field: &'a [uint8] raw_line;
     $field: Vec[Range[usize]] field_spans;
 
     $fn:"len"(&self) -> usize;
     $fn:"get_str"(&self, usize col_idx) -> Result[&'a str, OutOfRange];
     $fn:"get_parsed"[T: FromStr](&self, usize col_idx) -> Result[T, FileFormatError];
+    $fn:"to_vec"(&self) -> Vec[String];
 }
 
 $cls: ($name <- "CsvReader") {
     $attr: dialect: CsvDialect;
     $attr: detected_bom: BomKind;
     $attr: headers: Vec[String];
+    $attr: line_num: uint64;
 
     $static $method: "open"(str path, CsvDialect cfg) -> Result[CsvReader, SystemError];
+    $static $method: "from_reader"[R: Reader](R stream, CsvDialect cfg) -> Result[CsvReader, FileFormatError];
     $static $method: "from_mmap"($ref(&$vmem) slice, CsvDialect cfg) -> Result[CsvReader, FileFormatError];
     $method: "headers"() -> &[String];
     $method: "next_record"() -> Result[Option[CsvRecordRef], FileFormatError];
+    $method: "$iter"() -> CsvRecordIter;
     $method: "split_parallel_chunks"(usize num_workers) -> Vec[Range[uint64]];
+    $method: "close"() -> void;
+}
+
+$cls: ($name <- "DictReader") {
+    $attr: fieldnames: Option[Vec[String]];
+    $attr: restkey: Option[String];
+    $attr: restval: Option[String];
+    $attr: dialect: CsvDialect;
+    $attr: line_num: uint64;
+
+    $static $method: "open"(str path, Option[Vec[String]] fieldnames, Option[String] restkey, Option[String] restval, CsvDialect cfg) -> Result[DictReader, SystemError];
+    $method: "next_row"() -> Result[Option[Map[String, String]], FileFormatError];
+    $method: "next_row_with_extra"() -> Result[Option[Map[String, CsvCellOrExtra]], FileFormatError];
+    $method: "$iter"() -> DictRowIter;
     $method: "close"() -> void;
 }
 
@@ -99,19 +162,43 @@ $cls: ($name <- "CsvWriter") {
     $attr: dialect: CsvDialect;
 
     $static $method: "create"(str path, CsvDialect cfg) -> Result[CsvWriter, SystemError];
+    $static $method: "from_writer"[W: Writer](W stream, CsvDialect cfg) -> CsvWriter;
     $method: "write_header"(const &[&str] cols) -> Result[void, IoFailure];
     $method: "write_record"(const &[&str] fields) -> Result[void, IoFailure];
+    $method: "writerow"(const &[CsvCellValue] fields) -> Result[void, IoFailure];
+    $method: "writerows"(const &[Vec[CsvCellValue]] rows) -> Result[usize, IoFailure];
     $method: "write_serialized"[T: CsvSerialize](const &T row) -> Result[void, FileFormatError];
     $method: "flush_atomic"() -> Result[void, SystemError];   # fsync + atomic rename
+}
+
+$cls: ($name <- "DictWriter") {
+    $attr: fieldnames: Vec[String];
+    $attr: restval: String;
+    $attr: extrasaction: ExtrasAction;
+    $attr: dialect: CsvDialect;
+
+    $static $method: "create"(str path, Vec[String] fieldnames, String restval, ExtrasAction extrasaction, CsvDialect cfg) -> Result[DictWriter, SystemError];
+    $method: "writeheader"() -> Result[void, IoFailure];
+    $method: "writerow"(const &Map[String, CsvCellValue] rowdict) -> Result[void, FileFormatError];
+    $method: "writerows"(const &[Map[String, CsvCellValue]] rowdicts) -> Result[usize, FileFormatError];
+    $method: "flush_atomic"() -> Result[void, SystemError];
 }
 ```
 
 ---
 
-# 4. SCHEMA INFERENCE & TYPED STRUCT SERDE (`$std:$file:csv::serde`)
+# 4. SCHEMA INFERENCE, FIXED-WIDTH WRITER & TYPED STRUCT SERDE (`$std:$file:csv::serde`)
 
 ```vetra
 $enum: InferredColType : uint8 { Null = 0, Bool = 1, Int64 = 2, Float64 = 3, IsoDate = 4, Utf8Text = 5 }
+
+$enum: CsvCellValue {
+    Null,
+    Bool(bool),
+    Int(int64),
+    Float(float64),
+    Text(String)
+}
 
 $struct: ColumnSchema {
     $field: String name;
@@ -122,8 +209,15 @@ $struct: ColumnSchema {
 $trait: CsvDeserialize { $fn:"from_csv_record"(const &CsvRecordRef rec) -> Result[Self, FileFormatError]; }
 $trait: CsvSerialize   { $fn:"to_csv_fields"(&self, mut &CsvWriter out) -> Result[void, FileFormatError]; }
 
+$cls: ($name <- "FixedWidthWriter") {
+    $attr: columns: Vec[FixedWidthColumn];
+    $static $method: "create"(str path, Vec[FixedWidthColumn] cols) -> Result[FixedWidthWriter, SystemError];
+    $method: "write_fwf_row"(const &[&str] fields) -> Result[void, FileFormatError];
+    $method: "flush_atomic"() -> Result[void, SystemError];
+}
+
 $fn:"infer_csv_schema"(str path, CsvDialect cfg, usize sample_rows) -> Result[Vec[ColumnSchema], FileFormatError];
-$fn:"sanitize_csv_cell"(str raw_cell) -> String;   # Neutralizes '=cmd', '+1', '-1', '@SUM' spreadsheet execution
+$fn:"sanitize_csv_cell"(str raw_cell) -> String;   # Neutralizes '=cmd', '+1', '-1', '@SUM', leading '\t'/'\r' spreadsheet execution
 ```
 
 ---
@@ -166,10 +260,10 @@ $stmac: ($name <- "csv_streaming_parser_fsm"; $model <- "finite-state-machines")
 
 ```vetra
 $export: {
-    $enum:   { CsvPreset, RaggedPolicy, BomKind, InferredColType },
+    $enum:   { CsvPreset, QuotingMode, RaggedPolicy, BomKind, ExtrasAction, InferredColType, CsvCellValue },
     $trait:  { CsvDeserialize, CsvSerialize },
-    $struct: { CsvDialect, FixedWidthColumn, CsvRecordRef, ColumnSchema, $state_csv_init_bom, $state_csv_header_parsed, $state_csv_simd_scanning, $state_csv_bad_row_captured, $state_csv_eof_flushed },
-    $obj:    { CsvReader, TsvReader, CsvWriter },
+    $struct: { CsvError, CsvDialect, FixedWidthColumn, CsvRecordRef, ColumnSchema, $state_csv_init_bom, $state_csv_header_parsed, $state_csv_simd_scanning, $state_csv_bad_row_captured, $state_csv_eof_flushed },
+    $obj:    { DialectRegistry, Sniffer, CsvReader, DictReader, TsvReader, CsvWriter, DictWriter, FixedWidthWriter },
     $fn:     { infer_csv_schema, sanitize_csv_cell },
     $stmac:  { csv_streaming_parser_fsm }
 }

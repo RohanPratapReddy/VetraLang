@@ -17,6 +17,8 @@
 | **`$std::time::duration`** | High-precision time intervals, arithmetic, and unit conversions | Registers |
 | **`$std::time::datetime`** | Human-readable wall-clock calendar timestamps, ISO 8601 formatting | `$vmem.$tier2_dram` |
 
+- **Hardware Timer Interrupt Bridge**: Hardware timestamp counters (`RDTSC`, `CNTVCT_EL0`) pair directly with `LocalApic::start_tsc_deadline_timer`, `RiscvClint::set_timer_cmp`, and programmable `TimerInterrupt` (`oneshot` / `periodic`) in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. HARDWARE CYCLE CLOCK & CALIBRATION ($std::time::cycle)

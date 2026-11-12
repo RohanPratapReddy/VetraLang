@@ -135,6 +135,8 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__comp_isa__`** | `8` | Compiler (`compilation-engine`) | Target CISC/RISC/SIMD ISA feature-bitmask update (`AVX-512`/`SVE2`/`AMX`) |
 | **`__comp_passes__`** | `11` | Compiler (`compilation-engine`) | Active SSA mid-end pass enable/disable bitvector |
 | **`__comp_gates__`** | `10` | Compiler (`compilation-engine`) | Phase-0 compile-time `$borrow_checker` / bounds gate ruleset |
+| **`__par_dep__`** | `7` | Compiler / Interpreter / Debugger | Phase-0 toggle (`"on"`/`true` default vs `"off"`/`false`) for 2-worker pseudo-parallel-concurrent $\Delta$-offset forward symbol resolution allowing order-independent declarations |
+| **`__dep_delta__`** | `9` | Compiler / Interpreter / Debugger | Phase-0 slight lookahead delta $\Delta$ (`"auto"` / `64u` tokens / `2ms`) separating Worker 1 (lead forward indexer) and Worker 2 (trailing resolver/executor/stepper) |
 | **`__exec_sched__`** | `10` | Executor (`execution-engine`) | H-T-W-R work-stealing scheduler policy & preemption quantum (`us`) |
 | **`__exec_steal__`** | `10` | Executor (`execution-engine`) | Chase-Lev SMT-first / L3-sibling steal batch topology |
 | **`__tc_rings__`** | `8` | Executor (`$tc`) | Pre-boot `$traffic_controller` priority ring (`$p0`/`$p1`/`$p2`) slot sizing |
@@ -150,6 +152,26 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__vmem_slabs__`** | `10` | `$vmem` Unified Memory | Unified page-directory & slab allocator bucket geometry array |
 | **`__vmem_numa__`** | `9` | `$vmem` Unified Memory | NUMA host DDR5, HBM3 VRAM & CXL 3.0 far-memory affinity array |
 | **`__vmem_dfrag__`** | `10` | `$vmem` Unified Memory | Generational `$dfrag` defragmenter & dynamic page-migrator threshold array |
+| **`__stackpointer__`** | `12` | `$vmem` / Exec / VM / Dbg | Asynchronous wait-free stack/arena compaction, VPS-wide singleton `$vmem` coordination, heterogeneous `CPU + GPU + MPU` mesh & elastic tier cursor: flushes finished variables, compacts surviving objects contiguously off the critical path, spills/recalls data across CPU/GPU cache, VRAM, DRAM, CXL, ZRAM & NVMe Storage, spawns/despawns parallel mover clones on exponential bursts, cooperates with `CE`/`DUE` ECC page retirement + parity failover (`E8312`), pre-trims dead gaps for single-slot lossless hypercompressed checkpoints (`O(1)` atomic overwrite in boot-adjacent `$boot_hot_ckpt_zone`, `E8313`/`E8314`), and co-schedules/fails over compute kernels across CPU + GPU + NPU/MPU with zero copy barriers while keeping logical `$vmem` addresses 100% invariant |
+| **`__vetragot__`** | `8` | `$vmem` / Sec / Exec / VM | Sealed **Vetra Global Offset Table** linking independent logical `$vmem` array indices across all `.vtra` tasks on a host/VPS to physical RAM/CPU/GPU/MPU/Storage slots—compressing identical/similar values into a single physical `Origin` (`delta = 0`) + compact `±delta` with pre-staged CoW mutation, running asynchronous double-buffered shadow CSPRNG offset rotation (`got_epoch++` EBR flip + rollback fallback) on a zero-syscall `< 1 ns` fast path, **asynchronously spawning/despawning sharded Ring-0 clones (`$got_shard_clone`)**, and guarding Ring-0 tables via **CRC32C + TMR parity against hardware bit-flips** while sealing backend-only AEAD recovery manifests for same-host or cross-hardware resume; hardware-locked (`PROT_NONE` / `PKRU=0`) & **strictly forbidden** to user/runtime reads or mutations (`E0801..E0803`, `E0808`, `E8306`) |
+| **`__wube_mode__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 active credit-assignment paradigm (`ckpt_vjp` / `dni_unlock` / `dfa` / `ff_dual`) |
+| **`__wube_clip__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 gradient clipping policy (`l2_norm` / `agc` / `value`) & AMP `GradScaler` init scale |
+| **`__wube_ckpt__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 selective checkpointing (`sqrt_l` / `selective` / `reversible`) & `$vmem` offload policy |
+| **`__wube_dni__`** | `8` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 Synthetic Gradient (`DNI`) critic warmup steps, EMA decay & `UpdateUnlocked` mode |
+| **`__wube_ff__`** | `7` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 Forward-Forward (`FF`) goodness threshold $\theta$, dual-pass pairing & L2 strip-norm |
+| **`__wube_jit__`** | `8` | Weights & Backprop / JIT | Phase-0 Tier-2/3 JIT pre-compilation & OSR bypass for fused VJP + `@param.chg` kernels |
+| **`__nete_io__`** | `7` | Network Engine (`network-engine`) | Phase-0 wait-free `io_uring` SQPOLL / `DPDK` PMD reactor backend & syscall batch threshold |
+| **`__nete_slab__`** | `9` | Network Engine (`$vmem`) | Phase-0 2MB HugePage RX/TX mbuf slab ring allocation in `$vmem.$tier2_dram` |
+| **`__nete_h2__`** | `7` | Network Engine (`$tier0_cache`) | Phase-0 HTTP/2 & HTTP/3 HPACK/QPACK static+dynamic Huffman table pin |
+| **`__nete_tls__`** | `8` | Network Engine (`$tier1_secure_sram`) | Phase-0 kTLS AES-NI offload & `$tier1_secure_sram` session ticket/JA3 vault |
+| **`__nete_jit__`** | `8` | Network Engine / JIT | Phase-0 Tier-2/3 JIT HTTP/1.1–3, CSS selector DFA & Scapy BPF dissector compile |
+| **`__nete_dom__`** | `8` | Network Engine (`network-engine`) | Phase-0 compact 24-byte Structure-of-Arrays (`SoA`) DOM arena layout |
+| **`__dbe_bpool__`** | `9` | Database Engine (`database-engine`) | Phase-0 lock-free `S3FifoBufferPool` HugePage allocation in `$tier2_dram` |
+| **`__dbe_wal__`** | `7` | Database Engine (`$tier5_storage`) | Phase-0 NVMe `O_DIRECT` group-commit WAL ring buffer & batch sync window |
+| **`__dbe_idx__`** | `7` | Database Engine (`database-engine`) | Phase-0 SIMD B+Tree + `ART` + Ribbon SSTable default index topology |
+| **`__dbe_mvcc__`** | `8` | Database Engine (`database-engine`) | Phase-0 wait-free Epoch-Based Reclamation (`EBR`) MVCC snapshot & SSI policy |
+| **`__dbe_jit__`** | `7` | Database Engine / JIT | Phase-0 fused 1024-row L1-resident vectorized SQL/Pony AST query JIT compiler |
+| **`__dbe_uow__`** | `7` | Database Engine (`database-engine`) | Phase-0 `u64` dirty-bitset ORM slab & Kahn `O(V+E)` topological DML batch flush |
 
 ### B. 256-bit Format Registered Singletons (`L <= 28` inner chars, `<= 32 B` total)
 
@@ -158,7 +180,15 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__comp_pass_schedule__`** | `18` | Compiler | Full ordered Phase-1..3 SSA/MIR optimization pass pipeline vector |
 | **`__comp_ir_lowering_flags__`** | `22` | Compiler | Granular AST-to-SSA-IR vectorization, modulo pipelining & tail-call flags |
 | **`__vmem_addr_partition_map__`** | `23` | `$vmem` | Exact bit-range split across Bits `[255:0]` Fabric / Node / Arena / Offset partitions |
+| **`__addr_trans_table__`** | `16` | `$vmem` / Exec / VM / Dbg | Live Address Translation Table (`invariant_logical_vaddr -> phys_tier + compute_node + coherence_domain + phys_ptr + size + epoch_gen`) enabling barrier-free cross-fetch (`GPU↔CPU RAM`, `CPU↔GPU VRAM`, `MPU↔DRAM/VRAM`) and coherent compaction across all devices |
+| **`__addr_ref_table__`** | `14` | `$vmem` / Exec / VM / Dbg | Live Address Reference Table (`ref_slot -> logical_vaddr, owner_scope, compute_affinity, coherence_domain, epoch_gen, valid_bit`) keeping concurrent CPU+GPU+MPU cross-references synchronized lock-step & trapping stale/illegal accesses |
 | **`__tc_ring_topology_table__`** | `22` | Executor (`$tc`) | Multi-socket H-T-W-R worker affinity & watermark throttle table |
+| **`__wube_preg_slot_map__`** | `18` | Weights & Backprop (`$vmem`) | Pre-partitioned `$vmem` HBM3/DRAM/CXL `$preg` gradient, moment & checkpoint arena map |
+| **`__wube_jit_kernel_table__`** | `21` | Weights & Backprop (`interpreter-engine`) | Startup Tier-2/3 JIT-compiled fused VJP backward + `@param.chg` update kernel dispatch table |
+| **`__nete_vmem_ring_map__`** | `18` | Network Engine (`$vmem`) | Pre-partitioned NUMA SPSC/MPSC NIC RX/TX descriptor & Cuckoo/SwissTable `$vmem` arena map |
+| **`__nete_jit_parser_table__`** | `21` | Network Engine (`interpreter-engine`) | Startup Tier-2/3 JIT HTTP/HPACK/CSS-DFA/Scapy/TextFSM parser dispatch table |
+| **`__dbe_vmem_tier_layout__`** | `20` | Database Engine (`$vmem`) | Multi-tier `$tier0_cache`/`$tier2_dram`/`$tier3_cxl`/`$tier4_zram`/`$tier5_storage` DB page placement map |
+| **`__dbe_jit_plan_cache__`** | `18` | Database Engine (`interpreter-engine`) | Startup Tier-2/3 JIT prepared SQL, Pony AST, CSR Cypher & BSON filter plan cache |
 
 ### C. 512-bit Format Registered Singletons (`L <= 60` inner chars, `<= 64 B` total)
 
@@ -276,17 +306,29 @@ $stmac: ($name <- "dunder_phase0_registry_fsm"; $model <- "finite-state-machines
 __comp_opt__           <- { $level: "O3"; $inline_budget: 256; };
 __comp_isa__           <- { $target: "x86_64"; $enable_avx512: true; };
 __comp_pass_schedule__ <- [ "sroa", "licm", "modulo_pipeline", "lsra_vec" ];
+__par_dep__            <- "on";    # Enable 2-worker pseudo-parallel-concurrent Delta order-independence across compiler/VM/dbg
+__dep_delta__          <- 64u;     # Worker 1 leads Worker 2 by Delta = 64 tokens (on-demand full lookahead on forward hit)
 
 # 2. Virtual Unified Memory ($vmem) unified arrays modification
 __vmem_addrs__         <- "extended_256";
 __vmem_tiers__[$tier1_vram] <- { $capacity: "64 GB"; $coherence: "NVLink5"; };
 __vmem_slabs__         <- { $page_bytes: 2097152; $guard_pages: true; $zero_on_free: true; };
 __vmem_numa__          <- [ (node: 0, tier: $tier2_dram, weight: 80), (node: 1, tier: $tier3_cxl, weight: 20) ];
+__stackpointer__       <- { $compact_on_scope_flush: true; $contiguity_policy: "sliding_zero_gap"; $anti_oom_watermark: 0.85; $anti_cpufull_watermark: 0.85; $anti_gpufull_watermark: 0.85; $elastic_compute_route: "cpu_gpu_auto"; $coexec_units: ["cpu", "gpu", "mpu", "npu"]; $cross_fetch_barrier_free: true; $anti_oom_emergency_tier: $tier5_storage; $keep_vmem_logical_invariant: true; $async_shadow_ring: true; $bg_bw_cap_pct: 15; $anti_thrash_cooldown_us: 250; $catastrophic_fallback_wal: true; $host_vmem_singleton: true; $task_namespace_isolation: true; $clone_scale_mode: "async_exponential"; $clone_spawn_high_wm: 0.75; $clone_despawn_solo_wm: 0.25; $clone_despawn_cooldown_ms: 500; $ecc_mode: "chipkill_crc_parity"; $ecc_scrub_interval_ms: 100; $ecc_retire_ce_threshold: 8; $ckpt_enable: true; $ckpt_interval_ms: 250; $ckpt_single_atomic_overwrite: true; $ckpt_lossless_hypercompress: true; $ckpt_boot_adjacent_hot_zone: true; $ckpt_delete_on_success: true; $ckpt_fault_retention_sec: 86400; $ckpt_auto_reap_expired: true; $catastrophic_shutdown_flush: true; };
+__vetragot__           <- { $periodic_rotate: true; $rekey_interval_ms: 50; $csprng_jitter_us: 500; $lock_mpk_ring0: true; $forbid_phys_addr: true; $forbid_user_access: true; $dedup_canonical_origin: true; $delta_encode_similar: true; $delta_threshold_ratio: 0.25; $cow_reanchor_on_write: true; $zero_stw_ebr: true; $hw_fastpath_no_syscall: true; $shadow_cow_prestage: true; $shadow_rollback_on_abort: true; $clone_warm_pool_min: 1; $clone_max_per_host: 64; $clone_scale_mode: "async_exponential"; $clone_despawn_cooldown_ms: 500; $tmr_control_tables: true; $ckpt_aead_backend_only: true; $ckpt_portable_isa_neutral: true; };
+__addr_trans_table__   <- { $slots: 65536; $epoch_barrier: "ebr_lockfree"; $tlb_sync: true; $batched_ipi_coalesce: true; $track_compute_node: true; $coherence_fabric: "cxl3_nvlink_c2c_uvm"; };
+__addr_ref_table__     <- { $slots: 131072; $trap_stale_ref: true; $backpatch_mode: "atomic_lockstep"; $sync_on_compute_offload: true; $allow_cross_device_ref: true; };
 
-# 3. Executor ($tc), Interpreter & Debugger Phase-0 fabric updates
+# 3. Executor ($tc), Interpreter, Debugger & Weights-Update Phase-0 fabric updates
 __tc_rings__           <- { $p0_slots: 4096; $p1_slots: 16384; $p2_slots: 65536; };
 __vm_tierup__          <- { $t1_to_t2: 1000; $t2_to_t3_osr: 10000; };
 __dbg_ttd__            <- { $enable_reverse_step: true; $trace_ring_mb: 512; };
+__wube_mode__          <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
+__wube_clip__          <- { $policy: "agc"; $lambda: 0.01; $init_scale: 65536.0; };
+__wube_ckpt__          <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
+__wube_jit__           <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; };
+__wube_preg_slot_map__ <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram) ];
+__wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg" ];
 
 # Normal application entry uses `$` (`$main`, `$file`), NEVER `__main__` or `__file__`
 $main {

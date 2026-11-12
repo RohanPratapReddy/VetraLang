@@ -17,6 +17,8 @@
 | **`$std::sync::barrier`** | Thread barriers, counting semaphores, reader-writer locks | `$vmem.$tier0_cache` |
 | **`$std::sync::channel`** | High-performance asynchronous bounded and unbounded channels | `$vmem.$tier2_dram` |
 
+- **ISR Lock-Free Ring & Memory Barrier Bridge**: Top-half/bottom-half lock-free SPSC rings, `MemoryOrder` fences, and IRQ-safe spinlock critical sections integrate directly with `InterruptDisableGuard`, `SoftIrqDispatcher`, and `ThreadedIrqWorker` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. HARDWARE ATOMICS & MEMORY ORDERING ($std::sync::atomic)

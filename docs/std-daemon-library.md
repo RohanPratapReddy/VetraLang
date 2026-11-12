@@ -17,6 +17,8 @@
 | **`$std::daemon::notify`** | UNIX domain datagram notification protocol (`READY=1`, `WATCHDOG=1`, `STATUS=...`) | Host OS Datagram Sockets |
 | **`$std::daemon::signals`**| Signal bus dispatch (`SIGHUP` reload, `SIGTERM` graceful drain), privilege dropping | Host OS Signal Handlers |
 
+- **Signal & Custom Interrupt Bridge**: OS signal bus traps (`SIGHUP`/`SIGTERM`/`SIGINT`), watchdog notifications, and graceful-drain event loops bridge directly to `SoftIrqDispatcher`, `CustomInterrupt`, and `IsrErrorBridge` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. DAEMON DETACHMENT & PID LOCKING ($std::daemon::detach & lock)

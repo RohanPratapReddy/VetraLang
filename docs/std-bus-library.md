@@ -18,6 +18,8 @@
 | **`$std::bus::can`**  | CAN Bus 2.0A/B and CAN-FD frames, arbitration IDs, error frame detection | Hardware CAN Controller |
 | **`$std::bus::gpio`** | GPIO pin direction, pull-up/down resistors, edge-triggered interrupt handlers | Hardware GPIO Register Bank |
 
+- **Interrupt & Fault Bridge**: Edge-triggered GPIO IRQs (`TriggerMode::EdgeRising`/`EdgeFalling`), UART RX/TX FIFO IRQs, SPI/I2C transfer-complete IRQs, and CAN error-frame interrupts bind cleanly to `CustomInterruptBuilder`, `$@ InterruptHandler`, `SharedIrqChain`, `ThreadedIrqWorker`, and `HardwareIrqFault` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. I2C & SPI SERIAL BUSES ($std::bus::i2c & spi)

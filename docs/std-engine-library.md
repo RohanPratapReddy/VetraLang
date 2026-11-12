@@ -17,6 +17,8 @@
 | **`$std::engine::jit`**  | Multi-tier JIT compiler (Tier 0 interpreter, Tier 1 baseline, Tier 2 SSA optimizing) | `$vmem.$tier1_sram` / Executable RAM |
 | **`$std::engine::traps`**| Deoptimization bailouts, On-Stack Replacement (OSR), and hardware fault traps | `$vmem.$tier0_cache` |
 
+- **Hardware Trap & Interrupt Bridge**: VPU CSR traps, JIT OSR/deoptimization traps, and hardware execution faults interoperate with `InterruptFrame`, `InterruptDisableGuard`, and `IsrErrorBridge::run_trap_guarded` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. VIRTUAL PROCESSING UNIT (`VPU`) ARCHITECTURE ($std::engine::vpu)

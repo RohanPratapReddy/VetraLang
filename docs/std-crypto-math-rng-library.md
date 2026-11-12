@@ -66,6 +66,26 @@ $class: "NttPlan" {
 $class: "PrimeGen" {
     $fn:"is_probable_prime_bpsw"(CtBigUint<16> &n) -> bool; # Baillie-PSW (Miller-Rabin + strong Lucas)
     $fn:"generate_safe_prime"(u32 bit_length, &mut OsCsprng rng) -> Result<CtBigUint<32>, string>;
+    $fn:"next_prime"(CtBigUint<16> &start) -> CtBigUint<16>;
+    $fn:"gcd_ct"[$const_time](CtBigUint<16> &a, CtBigUint<16> &b) -> CtBigUint<16>;
+    $fn:"lcm"(CtBigUint<16> &a, CtBigUint<16> &b) -> CtBigUint<32>;
+    $fn:"mod_exp_crt"[$const_time](CtBigUint<16> &base, CtBigUint<16> &dp, CtBigUint<16> &dq, CtBigUint<16> &p, CtBigUint<16> &q, CtBigUint<16> &qinv) -> Result<CtBigUint<32>, string>; # Garner CRT + fault verify
+    $fn:"jacobi_symbol"(CtBigUint<16> &a, CtBigUint<16> &n) -> i8;
+}
+```
+
+## 3. Python `secrets` Stdlib CSPRNG Parity (`$std::crypto::rng` / `Secrets`)
+
+```vetra
+$cls: "Secrets" {
+    $static $field: u32 DEFAULT_ENTROPY; # 32 bytes
+    $static $method: "token_bytes"(Option[u32] nbytes <- None) -> Zeroizing[$buf[u8]];
+    $static $method: "token_hex"(Option[u32] nbytes <- None) -> str;
+    $static $method: "token_urlsafe"(Option[u32] nbytes <- None) -> str;
+    $static $method: "randbelow"(u64 exclusive_upper_bound) -> u64;
+    $static $method: "randbits"(u32 k) -> CtBigUint[4];
+    $static $method: "choice"[T](&$list[T] sequence) -> Result[&T, str];
+    $static $method: "compare_digest"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;
 }
 ```
 
@@ -170,7 +190,7 @@ $fn: "execute_ct_montgomery_ntt_pipeline"(&mut NttPlan plan, &mut $list<u64> pol
 $export: {
     CtBigUint, PrimeField, Fp2, Fp6, Fp12, GaloisBinaryField,
     NttPlan, PrimeGen, OsCsprng, CtrDrbgAes256, HmacDrbgSha512,
-    ChaCha20Rng, EntropyHealthMonitor, crypto_drbg_health_fsm,
+    ChaCha20Rng, EntropyHealthMonitor, Secrets, crypto_drbg_health_fsm,
     $state_rng_unseeded, $state_rng_seeded_ready, $state_rng_reseed_needed,
     $state_rng_health_fault, $state_rng_kat_self_testing, $state_rng_zeroized_shutdown,
     execute_ct_montgomery_ntt_pipeline

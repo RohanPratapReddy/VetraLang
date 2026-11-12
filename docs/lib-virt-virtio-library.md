@@ -18,6 +18,7 @@ The `$lib::virt::virtio` standard library implements the VirtIO v1.2 paravirtual
 ```
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::virt::virtio`, package `"lib.virt.virtio"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.virt.virtio" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
+- **VirtIO `irqfd` / MSI-X Doorbell Bridge**: Guest `irqfd` and `ioeventfd` interrupt delivery bridges directly to `VirtualIrqLine`, `MsiXTable`, and `SoftIrqDispatcher` in [`$std::interrupts`](std-interrupts-library.md).
 ---
 
 ## 2. Core Struct Definitions

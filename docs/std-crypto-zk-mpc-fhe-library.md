@@ -145,10 +145,50 @@ $fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> t
     $ret FriStarkProver::prove_air_trace(blowup_factor, trace);
 }
 
+```
+
+---
+
+## 5. Groth16 Verifier, BFV/TFHE Exact FHE, Yao Garbled Circuits & Threshold MPC
+
+```vetra
+$cls: "Groth16Verifier" {
+    $static $method: "from_vk_bytes"(&$buf[u8] vk_bytes) -> Result<Groth16Verifier, InvalidKey>;
+    $mtd:"verify"(&self, &$buf[u8] proof_bytes, Vec<Vec<u8>> public_inputs) -> Result<bool, InvalidSignature>;
+}
+
+$cls: "BfvContext" {
+    $static $method: "new"(u32 poly_mod_degree, u64 plain_modulus) -> Result<BfvContext, InvalidKey>;
+    $mtd:"encrypt_i64"(&self, Vec<i64> values) -> Vec<u8>;
+    $mtd:"add_ct"(&self, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
+    $mtd:"mul_ct"(&self, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
+    $mtd:"decrypt_i64"(&self, &$buf[u8] ct) -> Vec<i64>;
+}
+
+$cls: "TfheBoolGate" {
+    $static $method: "keygen"() -> (Vec<u8>, Vec<u8>);
+    $static $method: "nand"(&$buf[u8] server_key, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
+    $static $method: "xor"(&$buf[u8] server_key, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
+    $static $method: "mux"(&$buf[u8] server_key, &$buf[u8] sel, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
+}
+
+$cls: "YaoGarbledCircuit" {
+    $static $method: "garble"(str netlist_ir) -> (Vec<u8>, Vec<u8>);
+    $static $method: "evaluate"(&$buf[u8] garbled_tables, Vec<Vec<u8>> active_labels) -> Vec<u8>;
+}
+
+$cls: "MpcThresholdSigner" {
+    $static $method: "new"(u32 threshold, u32 total_parties, u32 party_id) -> Result<MpcThresholdSigner, InvalidKey>;
+    $mtd:"round1_commit"(&mut self, &$buf[u8] msg) -> Vec<u8>;
+    $mtd:"round2_share"(&mut self, Vec<Vec<u8>> commits) -> Vec<u8>;
+    $mtd:"combine_signature"(&self, Vec<Vec<u8>> shares) -> Result<Vec<u8>, InvalidSignature>;
+}
+
 $export: {
     FiatShamirTranscript, PedersenCommitment, SchnorrSigmaProof,
     BulletproofRangeProof, KzgCommitment, PlonkCircuitBuilder,
     FriStarkProver, BaseObliviousTransfer, PaillierCipher, CkksContext,
+    Groth16Verifier, BfvContext, TfheBoolGate, YaoGarbledCircuit, MpcThresholdSigner,
     mpc_threshold_sign_fsm,
     $state_mpc_keygen_r1, $state_mpc_nonce_r2, $state_mpc_partial_r3,
     $state_mpc_sig_ready, $state_mpc_aborted, $state_fhe_bootstrapping_refresh,

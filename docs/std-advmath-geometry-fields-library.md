@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: MENSURATION (AREA / VOLUME) & SCALAR/VECTOR FIELDS ($std::advmath::geometry_measure, fields)
 
-- **NOTE**: Member #3 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::geometry_measure` and `$std::advmath::fields`, integrating natively with [`$std::graphics`](std-graphics-library.md) meshes/SDFs and [`$std::advmath::integrate`](std-advmath-calculus-limits-library.md).
+- **NOTE**: Member #3 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::geometry_measure`, `$std::advmath::fields`, and `$std::advmath::spatial` (complete **`scipy.spatial`** parity: `KDTree`/`cKDTree`, `Delaunay`/`Voronoi`/`ConvexHull`/`HalfspaceIntersection`, `distance`, and `Rotation`/`Slerp`/`RigidTransform`), integrating natively with [`$std::linalg`](std-matrix-tensor-library.md), [`$std::graphics`](std-graphics-library.md) meshes/SDFs, and [`$std::advmath::integrate`](std-advmath-calculus-limits-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -136,10 +136,138 @@ $export: {
     RevolutionAxis, FrenetFrame3D, PlanarMoments2D, MeshVolumeMoments3D,
     GeometryMeasure, CoordSystem, CriticalPointType, ScalarField,
     VectorField, HelmholtzResult, FieldOperators, CurvilinearMetricTensor,
+    KDTree, cKDTree, BallTree, PairwiseKernelOps, Rectangle, Delaunay, Voronoi, SphericalVoronoi, ConvexHull, HalfspaceIntersection,
+    SpatialDistanceOps, Rotation, Slerp, RotationSpline, RigidTransform, QhullError,
     DifferentialFormExterior, PoissonHelmholtzEllipticSolver, GeometryFieldError, $state_field_grid_uninitialized,
     $state_field_metric_christoffel_ready, $state_field_stencil_diff_evaluating, $state_field_poisson_fft_solving, $state_field_helmholtz_hodge_split,
     $state_field_theorem_verified, $state_field_non_manifold_or_singular_fault, GeometryAndFieldsStateMachine, execute_helmholtz_hodge_pipeline
 };
+```
+
+## 2A. Complete `scipy.spatial` Parity (`$std::advmath::spatial`, `distance` & `transform`)
+
+```vetra
+$enum: QhullError { QhullTopologyError, PointsCollinearOrCoplanar, PrecisionDegeneracy }
+
+$struct: Rectangle {
+    $arr[float64] mins; $arr[float64] maxes;
+    $mtd: "volume"($self_ref) -> float64;
+    $mtd: "min_distance_point"($self_ref, &$arr[float64] x, float64 p <- 2.0) -> float64;
+    $mtd: "max_distance_point"($self_ref, &$arr[float64] x, float64 p <- 2.0) -> float64;
+}
+
+$cls: ($name <- "KDTree") { # Also aliased as cKDTree (O(log N) balanced spatial tree)
+    $attr: data: Mat[float64]; $attr: n: usize; $attr: m: usize; $attr: leafsize: usize;
+    $static $method: "new"(&Mat[float64] data, usize leafsize <- 10u) -> KDTree;
+    $mtd: "query"($self_ref, &Mat[float64] x, usize k <- 1u, float64 eps <- 0.0, float64 p <- 2.0) -> ($arr[float64] dd, $arr[i64] ii);
+    $mtd: "query_ball_point"($self_ref, &Mat[float64] x, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
+    $mtd: "query_ball_tree"($self_ref, &KDTree other, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
+    $mtd: "query_pairs"($self_ref, float64 r, float64 p <- 2.0) -> $arr[(usize, usize)];
+    $mtd: "count_neighbors"($self_ref, &KDTree other, &$arr[float64] r, float64 p <- 2.0) -> $arr[usize];
+    $mtd: "sparse_distance_matrix"($self_ref, &KDTree other, float64 max_distance, float64 p <- 2.0) -> SparseMat[float64];
+}
+# Alias: cKDTree = KDTree
+
+$cls: ($name <- "BallTree") { # Metric-tree N-D spatial indexing backing $std::ml::neighbors & KDE
+    $attr: data: Mat[float64]; $attr: leaf_size: usize; $attr: metric_name: str;
+    $static $method: "new"(&Mat[float64] X, usize leaf_size <- 40u, str metric <- "minkowski", float64 p <- 2.0) -> BallTree;
+    $mtd: "query"($self_ref, &Mat[float64] X, usize k <- 1u, bool return_distance <- true, bool dualtree <- false) -> ($arr[float64] dist, $arr[i64] ind);
+    $mtd: "query_radius"($self_ref, &Mat[float64] X, &$arr[float64] r, bool return_distance <- false, bool count_only <- false) -> ($arr[$arr[usize]] ind, Option[$arr[$arr[float64]]] dist);
+    $mtd: "kernel_density"($self_ref, &Mat[float64] X, float64 h, str kernel <- "gaussian", float64 atol <- 0.0, float64 rtol <- 0.0) -> $arr[float64];
+    $mtd: "two_point_correlation"($self_ref, &Mat[float64] X, &$arr[float64] r, bool dualtree <- false) -> $arr[usize];
+}
+
+$cls: "PairwiseKernelOps" { # Mercer kernels & chunked pairwise distances for SVM/KernelPCA/GP
+    $mtd: "rbf_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None, Option[float64] gamma <- None) -> Mat[float64];
+    $mtd: "poly_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None, u32 degree <- 3u, Option[float64] gamma <- None, float64 coef0 <- 1.0) -> Mat[float64];
+    $mtd: "sigmoid_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None, Option[float64] gamma <- None, float64 coef0 <- 1.0) -> Mat[float64];
+    $mtd: "linear_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None) -> Mat[float64];
+    $mtd: "laplacian_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None, Option[float64] gamma <- None) -> Mat[float64];
+    $mtd: "cosine_similarity"(&Mat[float64] X, Option[&Mat[float64]] Y <- None) -> Mat[float64];
+    $mtd: "chi2_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None, float64 gamma <- 1.0) -> Mat[float64];
+    $mtd: "additive_chi2_kernel"(&Mat[float64] X, Option[&Mat[float64]] Y <- None) -> Mat[float64];
+    $mtd: "pairwise_distances_argmin_min"(&Mat[float64] X, &Mat[float64] Y, str metric <- "euclidean") -> ($arr[usize] argmin, $arr[float64] min_dist);
+}
+
+$cls: ($name <- "Delaunay") {
+    $attr: points: Mat[float64]; $attr: simplices: Mat[i32]; $attr: neighbors: Mat[i32]; $attr: convex_hull: Mat[i32];
+    $static $method: "new"(&Mat[float64] points) -> Result[Delaunay, QhullError];
+    $mtd: "find_simplex"($self_ref, &Mat[float64] xi) -> $arr[i32];
+}
+
+$cls: ($name <- "ConvexHull") {
+    $attr: points: Mat[float64]; $attr: vertices: $arr[i32]; $attr: simplices: Mat[i32]; $attr: volume: float64; $attr: area: float64;
+    $static $method: "new"(&Mat[float64] points) -> Result[ConvexHull, QhullError];
+}
+
+$cls: ($name <- "Voronoi") {
+    $attr: points: Mat[float64]; $attr: vertices: Mat[float64]; $attr: ridge_points: Mat[i32]; $attr: regions: $arr[$arr[i32]];
+    $static $method: "new"(&Mat[float64] points) -> Result[Voronoi, QhullError];
+}
+
+$cls: ($name <- "SphericalVoronoi") {
+    $attr: points: Mat[float64]; $attr: radius: float64; $attr: vertices: Mat[float64]; $attr: regions: $arr[$arr[i32]];
+    $static $method: "new"(&Mat[float64] points, float64 radius <- 1.0, $arr[float64] center <- [0.0, 0.0, 0.0]) -> Result[SphericalVoronoi, QhullError];
+    $mtd: "calculate_areas"($self_ref) -> $arr[float64];
+}
+
+$cls: ($name <- "HalfspaceIntersection") {
+    $attr: halfspaces: Mat[float64]; $attr: interior_point: $arr[float64]; $attr: intersections: Mat[float64];
+    $static $method: "new"(&Mat[float64] halfspaces, &$arr[float64] interior_point) -> Result[HalfspaceIntersection, QhullError];
+}
+
+$cls: ($name <- "SpatialDistanceOps") { # Complete scipy.spatial & scipy.spatial.distance
+    $mtd: "distance_matrix"(&Mat[float64] x, &Mat[float64] y, float64 p <- 2.0) -> Mat[float64];
+    $mtd: "minkowski_distance"(&Mat[float64] x, &Mat[float64] y, float64 p <- 2.0) -> $arr[float64];
+    $mtd: "minkowski_distance_p"(&Mat[float64] x, &Mat[float64] y, float64 p <- 2.0) -> $arr[float64];
+    $mtd: "procrustes"(&Mat[float64] data1, &Mat[float64] data2) -> (Mat[float64] mtx1, Mat[float64] mtx2, float64 disparity);
+    $mtd: "tsearch"(&Delaunay tri, &Mat[float64] xi) -> $arr[i32];
+    $mtd: "pdist"(&Mat[float64] X, str metric <- "euclidean", float64 p <- 2.0) -> $arr[float64];
+    $mtd: "cdist"(&Mat[float64] XA, &Mat[float64] XB, str metric <- "euclidean", float64 p <- 2.0) -> Mat[float64];
+    $mtd: "squareform"(&$arr[float64] X) -> Mat[float64];
+    $mtd: "directed_hausdorff"(&Mat[float64] u, &Mat[float64] v) -> (float64 dist, usize idx_u, usize idx_v);
+    $mtd: "is_valid_dm"(&Mat[float64] D) -> bool;
+    $mtd: "is_valid_y"(&$arr[float64] y) -> bool;
+    # Supported distance metrics: euclidean, minkowski, cityblock, sqeuclidean, cosine, correlation,
+    # hamming, jaccard, jensenshannon, chebyshev, canberra, braycurtis, mahalanobis, seuclidean,
+    # yule, matching, dice, kulczynski1, rogerstanimoto, russellrao, sokalmichener, sokalsneath
+}
+
+# $std::advmath::spatial::transform — Rotation, Slerp, RotationSpline & RigidTransform
+$cls: ($name <- "Rotation") {
+    $static $method: "from_quat"(&$arr[float64] quat, bool scalar_first <- false) -> Rotation;
+    $static $method: "from_matrix"(&Mat[float64] matrix) -> Rotation;
+    $static $method: "from_rotvec"(&$arr[float64] rotvec) -> Rotation;
+    $static $method: "from_euler"(str seq, &$arr[float64] angles, bool degrees <- false) -> Rotation;
+    $static $method: "identity"(usize num <- 1u) -> Rotation;
+    $static $method: "random"(Option[u64] num <- None) -> Rotation;
+    $mtd: "as_quat"($self_ref, bool scalar_first <- false) -> $arr[float64];
+    $mtd: "as_matrix"($self_ref) -> Mat[float64];
+    $mtd: "as_rotvec"($self_ref) -> $arr[float64];
+    $mtd: "as_euler"($self_ref, str seq, bool degrees <- false) -> $arr[float64];
+    $mtd: "apply"($self_ref, &Mat[float64] vectors, bool inverse <- false) -> Mat[float64];
+    $mtd: "inv"($self_ref) -> Rotation;
+    $mtd: "magnitude"($self_ref) -> float64;
+    $mtd: "mean"($self_ref) -> Rotation;
+}
+
+$cls: ($name <- "Slerp") {
+    $static $method: "new"(&$arr[float64] times, &$arr[Rotation] rotations) -> Slerp;
+    $mtd: "eval"($self_ref, &$arr[float64] times) -> $arr[Rotation];
+}
+
+$cls: ($name <- "RotationSpline") {
+    $static $method: "new"(&$arr[float64] times, &$arr[Rotation] rotations) -> RotationSpline;
+    $mtd: "eval"($self_ref, &$arr[float64] times, u32 order <- 0u) -> $arr[Rotation];
+}
+
+$cls: ($name <- "RigidTransform") {
+    $static $method: "from_matrix"(&Mat[float64] matrix_4x4) -> RigidTransform;
+    $static $method: "from_components"(&$arr[float64] translation, &Rotation rotation) -> RigidTransform;
+    $mtd: "as_matrix"($self_ref) -> Mat[float64];
+    $mtd: "inv"($self_ref) -> RigidTransform;
+    $mtd: "apply"($self_ref, &Mat[float64] vectors) -> Mat[float64];
+}
 ```
 
 ---

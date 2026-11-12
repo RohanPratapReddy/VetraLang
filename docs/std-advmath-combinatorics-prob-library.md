@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: PERMUTATIONS, COMBINATIONS & PROBABILITY THEORY ($std::advmath::combinatorics_prob)
 
-- **NOTE**: Member #7 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::combinatorics_prob`, pairing directly with `<random>` PRNG hardware engines in [`$std::numerics`](std-numerics-library.md).
+- **NOTE**: Member #7 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::combinatorics_prob` (complete **`scipy.stats`** parity) and `$std::advmath::cluster` (complete **`scipy.cluster`** `vq` & `hierarchy` parity), pairing directly with `<random>` PRNG hardware engines in [`$std::numerics`](std-numerics-library.md) and [`$std::linalg::random`](std-matrix-tensor-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -97,11 +97,155 @@ $cls: "ProbabilitySuite" {
 $export: {
     Combinatorics, Distribution, BetaDist, NormalDist,
     BinomialDist, PoissonDist, BayesUpdater, MarkovChain,
+    RvContinuous, RvDiscrete, RvHistogram, CensoredData, QmcEngine, Sobol, Halton, LatinHypercube, PoissonDisk,
+    GaussianKDE, SciPyStatsSuite, ClusterVQ, ClusterHierarchy, ClusterNode, DisjointSet,
+    GaussianMixtureKernel, ClusteringEvalMetrics, FeatureStatScorer, KernelDensityKernel,
+    TorchDistributionEngine, BijectorTransform, KlRegistry,
     ProbabilitySuite, CopulaModel, McmcSamplerMethod, HypothesisTestReport,
     HiddenMarkovModel, CombinatoricsProbError, $state_prob_model_uninitialized, $state_prob_combinatorial_enumerating,
     $state_prob_bayesian_conjugate_updating, $state_prob_mcmc_hmc_leapfrog, $state_prob_markov_ergodic_power, $state_prob_posterior_converged,
     $state_prob_improper_distribution_fault, ProbabilityAndMcmcStateMachine, execute_nuts_hmc_posterior_pipeline
 };
+```
+
+## 2A. Complete `scipy.stats` (`$std::advmath::combinatorics_prob`) & `scipy.cluster` (`$std::advmath::cluster`) Parity
+
+```vetra
+$trait: RvContinuous { $fn:"pdf"(&self, float64 x) -> float64; $fn:"logpdf"(&self, float64 x) -> float64; $fn:"cdf"(&self, float64 x) -> float64; $fn:"sf"(&self, float64 x) -> float64; $fn:"ppf"(&self, float64 q) -> float64; $fn:"isf"(&self, float64 q) -> float64; $fn:"moment"(&self, u32 n) -> float64; $fn:"stats"(&self, str moments <- "mv") -> $arr[float64]; $fn:"fit"(&self, &$arr[float64] data) -> $arr[float64]; }
+$trait: RvDiscrete   { $fn:"pmf"(&self, i64 k) -> float64; $fn:"logpmf"(&self, i64 k) -> float64; $fn:"cdf"(&self, i64 k) -> float64; $fn:"ppf"(&self, float64 q) -> i64; $fn:"expect"(&self) -> float64; }
+$struct: RvHistogram { $arr[float64] hist; $arr[float64] bin_edges; } # Empirical distribution over binned histogram
+$struct: CensoredData { $arr[float64] uncensored; $arr[float64] left; $arr[float64] right; $arr[(float64, float64)] interval; }
+
+# Full scipy.stats Distribution Families:
+# - Continuous (100+): norm, t, chi2, f, gamma, beta, expon, lognorm, weibull_min/max, pareto, cauchy, laplace, logistic,
+#   gumbel_l/r, genextreme, skewnorm, studentized_range, dirichlet, wishart, invwishart, multivariate_normal, multivariate_t, matrix_normal
+# - Discrete (20+): binom, poisson, geom, nbinom, hypergeom, randint, bernoulli, boltzmann, planck, skellam, zipf, multinomial
+
+$trait: QmcEngine { $fn:"random"(&mut self, usize n <- 1u) -> Mat[float64]; $fn:"fast_forward"(&mut self, usize n) -> &mut Self; $fn:"reset"(&mut self) -> &mut Self; }
+$cls: ($name <- "Sobol"; $impl <- "QmcEngine") { $mtd: "random_base2"($mut self, u32 m) -> Mat[float64]; }
+$cls: ($name <- "Halton"; $impl <- "QmcEngine") {}
+$cls: ($name <- "LatinHypercube"; $impl <- "QmcEngine") {}
+$cls: ($name <- "PoissonDisk"; $impl <- "QmcEngine") { $mtd: "fill_space"($mut self) -> Mat[float64]; }
+
+$cls: ($name <- "GaussianKDE") {
+    $static $method: "new"(&Mat[float64] dataset, Option[float64] bw_method <- None) -> GaussianKDE;
+    $mtd: "evaluate"($self_ref, &Mat[float64] points) -> $arr[float64];
+    $mtd: "resample"($self_ref, usize size) -> Mat[float64];
+}
+
+$cls: "SciPyStatsSuite" {
+    # Summary & Distances: describe, gmean, hmean, pmean, tmean, tvar, tstd, tsem, trimboth, trim1, mode, moment,
+    # skew, kurtosis, kstat, zscore, gzscore, iqr, sem, median_abs_deviation, variation, entropy, differential_entropy,
+    # wasserstein_distance, wasserstein_distance_nd, energy_distance, rankdata, binned_statistic, binned_statistic_2d, binned_statistic_dd
+    $mtd: "describe"(&$arr[float64] a) -> (usize nobs, (float64 min, float64 max), float64 mean, float64 variance, float64 skewness, float64 kurtosis);
+    $mtd: "wasserstein_distance"(&$arr[float64] u_values, &$arr[float64] v_values) -> float64;
+    $mtd: "energy_distance"(&$arr[float64] u_values, &$arr[float64] v_values) -> float64;
+    # Correlation & Hypothesis Tests: pearsonr, spearmanr, kendalltau, pointbiserialr, somersd, linregress, theilslopes, siegelslopes,
+    # ttest_1samp, ttest_ind, ttest_ind_from_stats, ttest_rel, chisquare, power_divergence, mannwhitneyu, wilcoxon, kruskal, friedmanchisquare,
+    # f_oneway, alexandergovern, tukey_hsd, dunnett, ks_1samp, ks_2samp, anderson, anderson_ksamp, cramervonmises, epps_singleton_2samp,
+    # shapiro, normaltest, jarque_bera, levene, bartlett, fligner, ansari, mood, brunnermunzel, fisher_exact, barnard_exact, boschloo_exact, chi2_contingency
+    $mtd: "pearsonr"(&$arr[float64] x, &$arr[float64] y, str alternative <- "two-sided") -> (float64 statistic, float64 pvalue);
+    $mtd: "spearmanr"(&$arr[float64] a, &$arr[float64] b) -> (float64 statistic, float64 pvalue);
+    $mtd: "ttest_ind"(&$arr[float64] a, &$arr[float64] b, bool equal_var <- true) -> HypothesisTestReport;
+    $mtd: "ks_2samp"(&$arr[float64] data1, &$arr[float64] data2, str alternative <- "two-sided") -> HypothesisTestReport;
+    $mtd: "mannwhitneyu"(&$arr[float64] x, &$arr[float64] y) -> HypothesisTestReport;
+    $mtd: "chi2_contingency"(&Mat[float64] observed, bool correction <- true) -> (float64 chi2, float64 p, u64 dof, Mat[float64] expected_freq);
+    # Resampling & Goodness-of-Fit: ecdf, bootstrap, permutation_test, monte_carlo_test, fit, goodness_of_fit, qmc.discrepancy
+    $mtd: "bootstrap"(&$arr[float64] data, Fn[float64(&$arr[float64])] statistic, u32 n_resamples <- 9999u, float64 confidence_level <- 0.95) -> (float64 low, float64 high, float64 standard_error);
+    $mtd: "permutation_test"(&$arr[float64] x, &$arr[float64] y, Fn[float64(&$arr[float64], &$arr[float64])] statistic, u32 n_resamples <- 9999u) -> HypothesisTestReport;
+}
+
+# $std::advmath::cluster — Complete scipy.cluster.vq & scipy.cluster.hierarchy Parity
+$cls: "ClusterVQ" {
+    $mtd: "whiten"(&Mat[float64] obs, bool check_finite <- true) -> Mat[float64];
+    $mtd: "vq"(&Mat[float64] obs, &Mat[float64] code_book) -> ($arr[usize] code, $arr[float64] dist);
+    $mtd: "kmeans"(&Mat[float64] obs, usize k_or_guess, u32 iter <- 20u, float64 thresh <- 1e-5) -> (Mat[float64] codebook, float64 distortion);
+    $mtd: "kmeans2"(&Mat[float64] data, usize k, u32 iter <- 10u, str minit <- "random") -> (Mat[float64] centroid, $arr[usize] label);
+}
+
+$cls: ($name <- "ClusterNode") {
+    $attr: id: usize; $attr: left: Option[Box[ClusterNode]]; $attr: right: Option[Box[ClusterNode]]; $attr: dist: float64; $attr: count: usize;
+    $mtd: "is_leaf"($self_ref) -> bool;
+    $mtd: "pre_order"($self_ref) -> $arr[usize];
+}
+
+$cls: ($name <- "DisjointSet") {
+    $mtd: "add"($mut self, usize x) -> void;
+    $mtd: "merge"($mut self, usize x, usize y) -> bool;
+    $mtd: "connected"($self_ref, usize x, usize y) -> bool;
+    $mtd: "subsets"($self_ref) -> $arr[$arr[usize]];
+}
+
+$cls: "ClusterHierarchy" {
+    $mtd: "linkage"(&Mat[float64] y, str method <- "single", str metric <- "euclidean") -> Mat[float64];
+    # Specialized shortcuts: single, complete, average, weighted, centroid, median, ward
+    $mtd: "fcluster"(&Mat[float64] Z, float64 t, str criterion <- "inconsistent") -> $arr[i32];
+    $mtd: "fclusterdata"(&Mat[float64] X, float64 t, str criterion <- "inconsistent", str metric <- "euclidean", str method <- "single") -> $arr[i32];
+    $mtd: "leaders"(&Mat[float64] Z, &$arr[i32] T) -> ($arr[usize] L, $arr[i32] M);
+    $mtd: "dendrogram"(&Mat[float64] Z, u32 p <- 30u, Option[str] truncate_mode <- None, bool no_plot <- true) -> $dict;
+    $mtd: "to_tree"(&Mat[float64] Z) -> ClusterNode;
+    $mtd: "leaves_list"(&Mat[float64] Z) -> $arr[usize];
+    $mtd: "cut_tree"(&Mat[float64] Z, Option[&$arr[usize]] n_clusters <- None, Option[&$arr[float64]] height <- None) -> Mat[i32];
+    $mtd: "optimal_leaf_ordering"(&Mat[float64] Z, &$arr[float64] y) -> Mat[float64];
+    $mtd: "cophenet"(&Mat[float64] Z, &$arr[float64] Y) -> (float64 c, $arr[float64] coph_dists);
+    $mtd: "inconsistent"(&Mat[float64] Z, u32 d <- 2u) -> Mat[float64];
+    $mtd: "is_valid_linkage"(&Mat[float64] Z) -> bool;
+    $mtd: "is_monotonic"(&Mat[float64] Z) -> bool;
+    $mtd: "correspond"(&Mat[float64] Z, &$arr[float64] Y) -> bool;
+}
+
+# Machine Learning Probabilistic, Feature Scoring & Cluster Validity Extensions (backing $std::ml)
+$cls: "GaussianMixtureKernel" {
+    $mtd: "em_step"(&Mat[float64] X, &$arr[float64] weights, &Mat[float64] means, &$arr[Mat[float64]] covs, str cov_type <- "full", float64 reg_covar <- 1e-6) -> (Mat[float64] log_resp, float64 lower_bound);
+    $mtd: "variational_dirichlet_process_step"(&Mat[float64] X, float64 weight_concentration_prior, str prior_type <- "dirichlet_process") -> ($arr[float64] weights, Mat[float64] means, float64 lower_bound);
+}
+
+$cls: "KernelDensityKernel" {
+    $mtd: "evaluate_log_density"(&Mat[float64] train_X, &Mat[float64] eval_X, float64 bandwidth, str kernel <- "gaussian") -> $arr[float64];
+}
+
+$cls: "FeatureStatScorer" {
+    $mtd: "f_classif"(&Mat[float64] X, &$arr[i64] y) -> ($arr[float64] f_stat, $arr[float64] pvalues);
+    $mtd: "f_regression"(&Mat[float64] X, &$arr[float64] y, bool center <- true) -> ($arr[float64] f_stat, $arr[float64] pvalues);
+    $mtd: "r_regression"(&Mat[float64] X, &$arr[float64] y, bool center <- true) -> $arr[float64];
+    $mtd: "mutual_info_classif"(&Mat[float64] X, &$arr[i64] y, u32 n_neighbors <- 3u) -> $arr[float64];
+    $mtd: "mutual_info_regression"(&Mat[float64] X, &$arr[float64] y, u32 n_neighbors <- 3u) -> $arr[float64];
+}
+
+$cls: "ClusteringEvalMetrics" {
+    $mtd: "silhouette_samples"(&Mat[float64] X, &$arr[i64] labels, str metric <- "euclidean") -> $arr[float64];
+    $mtd: "silhouette_score"(&Mat[float64] X, &$arr[i64] labels, str metric <- "euclidean") -> float64;
+    $mtd: "calinski_harabasz_score"(&Mat[float64] X, &$arr[i64] labels) -> float64;
+    $mtd: "davies_bouldin_score"(&Mat[float64] X, &$arr[i64] labels) -> float64;
+    $mtd: "adjusted_rand_score"(&$arr[i64] labels_true, &$arr[i64] labels_pred) -> float64;
+    $mtd: "adjusted_mutual_info_score"(&$arr[i64] labels_true, &$arr[i64] labels_pred, str average_method <- "arithmetic") -> float64;
+    $mtd: "normalized_mutual_info_score"(&$arr[i64] labels_true, &$arr[i64] labels_pred, str average_method <- "arithmetic") -> float64;
+    $mtd: "homogeneity_completeness_v_measure"(&$arr[i64] labels_true, &$arr[i64] labels_pred, float64 beta <- 1.0) -> (float64 homogeneity, float64 completeness, float64 v_measure);
+    $mtd: "fowlkes_mallows_score"(&$arr[i64] labels_true, &$arr[i64] labels_pred) -> float64;
+    $mtd: "contingency_matrix"(&$arr[i64] labels_true, &$arr[i64] labels_pred) -> Mat[usize];
+}
+
+# Reparameterized Deep Learning Distribution & Bijector Kernels ($std::advmath::dl_distributions — torch.distributions & TFP parity)
+$trait: BijectorTransform {
+    $fn:"forward"(&self, &Mat[float64] x) -> Mat[float64];
+    $fn:"inverse"(&self, &Mat[float64] y) -> Mat[float64];
+    $fn:"log_abs_det_jacobian"(&self, &Mat[float64] x, &Mat[float64] y) -> $arr[float64]; # Exp, Sigmoid, Affine, StickBreaking, Tanh, Softplus, LowerCholesky, ComposeTransform
+}
+
+$cls: "TorchDistributionEngine" {
+    # Supports: Bernoulli, Categorical, OneHotCategorical, Multinomial, Dirichlet, Beta, Gamma, Normal, MultivariateNormal,
+    # LowRankMultivariateNormal, StudentT, Laplace, Cauchy, Exponential, Poisson, RelaxedBernoulli/GumbelSoftmax, ContinuousBernoulli,
+    # VonMises, Wishart, LKJCholesky, HalfNormal, HalfCauchy, LogNormal, Uniform, Gumbel, Independent, MixtureSameFamily, TransformedDistribution
+    $mtd: "rsample_reparameterized"(str family, &$preg[float64] params, &$arr[usize] sample_shape) -> $preg[float64];
+    $mtd: "log_prob"(str family, &$arr[float64] params, &Mat[float64] value) -> $arr[float64];
+    $mtd: "entropy"(str family, &$arr[float64] params) -> $arr[float64];
+    $mtd: "gumbel_softmax_sample"(&$preg[float64] logits, float64 tau <- 1.0, bool hard <- false) -> $preg[float64];
+}
+
+$cls: "KlRegistry" {
+    $mtd: "kl_divergence"(str family_p, &$arr[float64] params_p, str family_q, &$arr[float64] params_q) -> $arr[float64];
+    $mtd: "register_kl"(str family_p, str family_q, Fn[$arr[float64](&$arr[float64], &$arr[float64])] formula) -> void;
+}
 ```
 
 ---

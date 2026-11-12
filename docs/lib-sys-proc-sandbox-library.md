@@ -18,6 +18,8 @@
 | **`$lib::sys::proc::sandbox`**| MicroVM / OCI container sandboxing, restricted capability masks, cgroups v2 | Host Kernel Virtualization |
 | **`$lib::sys::proc::signals`**| Inter-process task signals, graceful drain arbitration, priority preemption | Host Kernel Signal Queue |
 
+- **Task Preemption & Software Trap Bridge**: Sandboxed task signal dispatch (`$lib::sys::proc::signals`) and priority preemption integrate with `InterruptKind::SoftwareTrap`, `TimerInterrupt`, and `IsrErrorBridge` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. UNIVERSAL PROCESS TABLE ($lib::sys::proc::table)

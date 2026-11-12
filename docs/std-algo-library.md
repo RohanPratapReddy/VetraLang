@@ -1,6 +1,6 @@
 # STANDARD ALGORITHMS & COMPUTATIONAL GEOMETRY LIBRARY SPECIFICATION ($std::algo)
 
-- **NOTE**: This specification defines the complete Standard Algorithms Library (`$std::algo`, aliased as `$std::algorithm`). It encompasses high-throughput sorting, searching, selection, graph routing, tree indexing, multi-pattern string automata, dynamic programming, and computational geometry.
+- **NOTE**: This specification defines the complete Standard Algorithms Library (`$std::algo`, aliased as `$std::algorithm`). It encompasses high-throughput sorting, searching, selection, graph routing, tree indexing, multi-pattern string automata, dynamic programming, and computational geometry. For the full **NetworkX/igraph/Boost-parity graph & tree containers, advanced algorithms (Dinic, Edmonds Blossom, Boykov-Kolmogorov, Louvain/Leiden, Boyer-Myrvold planarity, VF2/Bliss, Link-Cut/Persistent/Merkle/Suffix/vEB/Wavelet trees), and store formats** (`.vgr`, `GraphML`, `DOT`, `Newick`), see the [`std-graph-tree`](std-graph-tree-library.md) package ([`std-trees-containers-library.md`](std-trees-containers-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md)).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -209,6 +209,19 @@ $struct: ConvexHullResult {
 
 $fn:"graham_scan"($list[Point2D] points) -> ConvexHullResult;
 $fn:"simplex_optimize"(mut $buf[f64] objective, mut $buf[f64] constraints_matrix, mut $buf[f64] rhs) -> Result<$list<f64>, string>;
+
+# Decision-Tree Histogram Split & Manifold Affinity Graph Kernels (backing $std::ml)
+$cls: "FeatureHistogramSplitter" {
+    $mtd: "quantize_bins_256"(&Mat[f64] X, u32 max_bins <- 256u) -> (Mat[u8] X_binned, $list[$arr[f64]] bin_thresholds);
+    $mtd: "find_best_split_histogram"(&$arr[f64] gradients, &$arr[f64] hessians, &Mat[u8] X_binned, &$arr[u64] sample_indices, f64 l2_reg <- 1.0) -> (u32 best_feat, u8 best_bin, f64 best_gain);
+    $mtd: "find_best_split_exact"(&$arr[f64] col_sorted, &$arr[f64] y_target, str criterion <- "gini") -> (f64 threshold, f64 impurity_decrease);
+}
+
+$cls: "AffinityGraphBuilder" {
+    $mtd: "kneighbors_graph"(&Mat[f64] X, u32 n_neighbors, str mode <- "connectivity", str metric <- "minkowski") -> SparseMat[f64];
+    $mtd: "radius_neighbors_graph"(&Mat[f64] X, f64 radius, str mode <- "connectivity") -> SparseMat[f64];
+    $mtd: "floyd_warshall_geodesic"(&Mat[f64] dist_graph) -> Mat[f64];
+}
 ```
 
 ---
@@ -345,7 +358,9 @@ $export: {
         par_map,
         par_reduce,
         par_scan,
-        par_filter
+        par_filter,
+        FeatureHistogramSplitter,
+        AffinityGraphBuilder
     };
     $struct: {
         SortMetrics,

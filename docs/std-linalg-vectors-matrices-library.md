@@ -1,6 +1,6 @@
 # LINALG PACKAGE MEMBER: VECTORS & MATRICES — CREATION, SLICING & ALGEBRA ($std::linalg::vectors, matrices)
 
-- **NOTE**: Member #2 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::vectors` and `$std::linalg::matrices`.
+- **NOTE**: Member #2 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::vectors`, `$std::linalg::matrices`, `$std::linalg::structured`, `$std::linalg::sparse` (full `scipy.sparse` 7-format parity), `$std::linalg::csgraph` (full `scipy.sparse.csgraph` parity), and low-level BLAS/LAPACK bridges. For high-level property graphs, DAG/flow/community/matching algorithms, specialized trees, and graph/tree store formats, see [`std-graph-tree-library.md`](std-graph-tree-library.md) and [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -104,26 +104,172 @@ $cls: "MatrixSpecialOps" {
     $mtd: "kron"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
     $mtd: "kronecker_sum"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
     $mtd: "khatri_rao"[T](&Mat[T] A, &Mat[T] B) -> Mat[T];
+    $mtd: "multi_dot"(&$arr[Mat[float64]] arrays) -> Mat[float64];
+    $mtd: "vector_norm"(&Vec[float64] x, float64 ord <- 2.0) -> float64;
+    $mtd: "matrix_norm"(&Mat[float64] A, str ord <- "fro") -> float64; # "fro", "nuc", "1", "-1", "2", "-2", "inf", "-inf"
+    $mtd: "slogdet"(&Mat[float64] A) -> (float64 sign, float64 logabsdet);
+    # Complete SciPy Matrix Functions (Padé / Schur-Parlett / Denman-Beavers)
     $mtd: "expm"(&Mat[float64] A) -> Mat[float64];
     $mtd: "logm"(&Mat[float64] A) -> Mat[cmplx-float64];
-    $mtd: "sqrtm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "sqrtm"(&Mat[float64] A, bool blocksize <- false) -> Mat[cmplx-float64];
+    $mtd: "cosm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "sinm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "tanm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "coshm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "sinhm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "tanhm"(&Mat[float64] A) -> Mat[cmplx-float64];
+    $mtd: "signm"(&Mat[float64] A) -> Mat[float64];
+    $mtd: "funm"(&Mat[float64] A, Fn[cmplx-float64(cmplx-float64)] scalar_fn) -> (Mat[cmplx-float64] res, float64 errest);
+    $mtd: "fractional_matrix_power"(&Mat[float64] A, float64 t) -> Mat[cmplx-float64];
+    $mtd: "expm_frechet"(&Mat[float64] A, &Mat[float64] E, str method <- "SPS") -> (Mat[float64] expm_A, Mat[float64] frechet_E);
+    $mtd: "expm_cond"(&Mat[float64] A) -> float64;
     $mtd: "solve_sylvester"(&Mat[float64] A, &Mat[float64] B, &Mat[float64] Q) -> Mat[float64]; # AX + XB = Q
+    # Full SciPy Special Matrix Builders
+    $mtd: "convolution_matrix"(&Vec[float64] a, u64 n, str mode <- "full") -> Mat[float64];
+    $mtd: "dft"(u64 n, Option[str] scale <- None) -> Mat[cmplx-float64];
+    $mtd: "fiedler"(&Vec[float64] a) -> Mat[float64];
+    $mtd: "fiedler_companion"(&Vec[float64] a) -> Mat[float64];
+    $mtd: "helmert"(u64 n, bool full <- false) -> Mat[float64];
+    $mtd: "invhilbert"(u64 n, bool exact <- false) -> Mat[float64];
+    $mtd: "leslie"(&Vec[float64] f, &Vec[float64] s) -> Mat[float64];
+    $mtd: "pascal"(u64 n, str kind <- "symmetric", bool exact <- true) -> Mat[float64];
+    $mtd: "invpascal"(u64 n, str kind <- "symmetric", bool exact <- true) -> Mat[float64];
+    $mtd: "orthogonal_random"(u64 dim) -> Mat[float64];
 }
 
+# Complete scipy.sparse ($std::linalg::sparse) — All 7 Formats & Graph Algorithms ($std::linalg::csgraph)
+$enum: SparseWarning { SparseEfficiencyWarning, NegativeCycleError }
+
+# Canonical 7 Sparse Formats (both modern `*_array` and matrix `*_matrix` views):
+# BsrArray / BsrMatrix (Block Sparse Row), CooArray / CooMatrix (Coordinate),
+# CscArray / CscMatrix (Compressed Sparse Column), CsrArray / CsrMatrix (Compressed Sparse Row),
+# DiaArray / DiaMatrix (Diagonal), DokArray / DokMatrix (Dictionary Of Keys), LilArray / LilMatrix (List of Lists)
 $cls: "SparseMat[T]" {
     $field: SparseFormat fmt;
     $field: u64 rows; $field: u64 cols;
     $mtd: "from_coo"(u64 rows, u64 cols, &$arr[u64] r_idx, &$arr[u64] c_idx, &$arr[T] vals, SparseFormat target <- SparseFormat::CSR) -> SparseMat[T];
+    $mtd: "tocsr"($self_ref) -> SparseMat[T];    $mtd: "tocsc"($self_ref) -> SparseMat[T];
+    $mtd: "tocoo"($self_ref) -> SparseMat[T];    $mtd: "tobsr"($self_ref, Option[(u64, u64)] blocksize) -> SparseMat[T];
+    $mtd: "todia"($self_ref) -> SparseMat[T];    $mtd: "todok"($self_ref) -> SparseMat[T];
+    $mtd: "tolil"($self_ref) -> SparseMat[T];
+    $mtd: "toarray"($self_ref) -> Mat[T];        $mtd: "todense"($self_ref) -> Mat[T];
+    $mtd: "diagonal"($self_ref, i64 k <- 0) -> Vec[T];
+    $mtd: "setdiag"($mut self, &Vec[T] values, i64 k <- 0) -> void;
+    $mtd: "sum_duplicates"($mut self) -> void;    $mtd: "eliminate_zeros"($mut self) -> void;
+    $mtd: "sort_indices"($mut self) -> void;      $mtd: "prune"($mut self) -> void;
+    $mtd: "multiply"($self_ref, &SparseMat[T] other) -> SparseMat[T];
+    $mtd: "power"($self_ref, u64 n) -> SparseMat[T];
     $mtd: "spmv"($self_ref, &Vec[T] x) -> Vec[T];
     $mtd: "spmm"($self_ref, &Mat[T] B) -> Mat[T];
     $mtd: "to_dense"($self_ref) -> Mat[T];
+}
+
+$cls: "SparseBuilders" {
+    $mtd: "eye_array"(u64 m, Option[u64] n, i64 k <- 0, SparseFormat fmt <- SparseFormat::CSR) -> SparseMat[float64];
+    $mtd: "identity"(u64 n, SparseFormat fmt <- SparseFormat::CSR) -> SparseMat[float64];
+    $mtd: "diags_array"(&$arr[Vec[float64]] diagonals, &$arr[i64] offsets <- [0], Option[(u64, u64)] shape <- None) -> SparseMat[float64];
+    $mtd: "spdiags"(&Mat[float64] data, &$arr[i64] diags, u64 m, u64 n) -> SparseMat[float64];
+    $mtd: "kron"(&SparseMat[float64] A, &SparseMat[float64] B, Option[SparseFormat] fmt <- None) -> SparseMat[float64];
+    $mtd: "kronsum"(&SparseMat[float64] A, &SparseMat[float64] B) -> SparseMat[float64];
+    $mtd: "block_array"(&$arr[$arr[Option[SparseMat[float64]]]] blocks) -> SparseMat[float64];
+    $mtd: "block_diag"(&$arr[SparseMat[float64]] mats) -> SparseMat[float64];
+    $mtd: "bmat"(&$arr[$arr[Option[SparseMat[float64]]]] blocks) -> SparseMat[float64];
+    $mtd: "hstack"(&$arr[SparseMat[float64]] blocks) -> SparseMat[float64];
+    $mtd: "vstack"(&$arr[SparseMat[float64]] blocks) -> SparseMat[float64];
+    $mtd: "random_array"((u64, u64) shape, float64 density <- 0.01, Option[u64] rng <- None) -> SparseMat[float64];
+    $mtd: "tril"(&SparseMat[float64] A, i64 k <- 0) -> SparseMat[float64];
+    $mtd: "triu"(&SparseMat[float64] A, i64 k <- 0) -> SparseMat[float64];
+    $mtd: "find"(&SparseMat[float64] A) -> ($arr[u64] row, $arr[u64] col, $arr[float64] val);
+    $mtd: "save_npz"(str file, &SparseMat[float64] matrix, bool compressed <- true) -> Result[void, LinalgMatrixError];
+    $mtd: "load_npz"(str file) -> Result[SparseMat[float64], LinalgMatrixError];
+    $mtd: "issparse"(const &Any obj) -> bool;
+}
+
+# $std::linalg::csgraph — Complete scipy.sparse.csgraph Parity
+$cls: "SparseCSGraph" {
+    $mtd: "connected_components"(&SparseMat[float64] csgraph, bool directed <- true, str connection <- "weak", bool return_labels <- true) -> (u64 n_components, $arr[i32] labels);
+    $mtd: "laplacian"(&SparseMat[float64] csgraph, bool normed <- false, bool return_diag <- false) -> (SparseMat[float64] L, Option[Vec[float64]] diag);
+    $mtd: "shortest_path"(&SparseMat[float64] csgraph, str method <- "auto", bool directed <- true, bool return_predecessors <- false, Option[&$arr[u64]] indices <- None) -> (Mat[float64] dist_matrix, Option[Mat[i32]] predecessors);
+    $mtd: "dijkstra"(&SparseMat[float64] csgraph, bool directed <- true, Option[&$arr[u64]] indices <- None, bool return_predecessors <- false) -> (Mat[float64] dist, Option[Mat[i32]] pred);
+    $mtd: "floyd_warshall"(&SparseMat[float64] csgraph, bool directed <- true, bool return_predecessors <- false) -> Result[(Mat[float64] dist, Option[Mat[i32]] pred), SparseWarning];
+    $mtd: "bellman_ford"(&SparseMat[float64] csgraph, bool directed <- true, Option[&$arr[u64]] indices <- None) -> Result[Mat[float64], SparseWarning];
+    $mtd: "johnson"(&SparseMat[float64] csgraph, bool directed <- true, Option[&$arr[u64]] indices <- None) -> Result[Mat[float64], SparseWarning];
+    $mtd: "breadth_first_order"(&SparseMat[float64] csgraph, u64 i_start, bool directed <- true) -> ($arr[u64] order, $arr[i32] predecessors);
+    $mtd: "depth_first_order"(&SparseMat[float64] csgraph, u64 i_start, bool directed <- true) -> ($arr[u64] order, $arr[i32] predecessors);
+    $mtd: "breadth_first_tree"(&SparseMat[float64] csgraph, u64 i_start, bool directed <- true) -> SparseMat[float64];
+    $mtd: "depth_first_tree"(&SparseMat[float64] csgraph, u64 i_start, bool directed <- true) -> SparseMat[float64];
+    $mtd: "minimum_spanning_tree"(&SparseMat[float64] csgraph, bool overwrite <- false) -> SparseMat[float64];
+    $mtd: "reverse_cuthill_mckee"(&SparseMat[float64] graph, bool symmetric_mode <- false) -> $arr[u64];
+    $mtd: "structural_rank"(&SparseMat[float64] graph) -> u64;
+    $mtd: "maximum_flow"(&SparseMat[i64] graph, u64 source, u64 sink) -> (i64 flow_value, SparseMat[i64] flow_mat);
+    $mtd: "maximum_bipartite_matching"(&SparseMat[float64] graph, str perm_type <- "column") -> $arr[i64];
+    $mtd: "min_weight_full_bipartite_matching"(&SparseMat[float64] biadjacency, bool maximize <- false) -> ($arr[u64] row_ind, $arr[u64] col_ind);
+}
+
+# Low-Level BLAS & LAPACK Introspection ($std::linalg::blas / lapack)
+$fn:"get_blas_funcs"(const &$arr[str] names, const &$arr[Any] arrays <- [], Option[NdDType] dtype <- None) -> $arr[FnPtr];
+$fn:"get_lapack_funcs"(const &$arr[str] names, const &$arr[Any] arrays <- [], Option[NdDType] dtype <- None) -> $arr[FnPtr];
+
+# PyTorch Batched Matrix Products, Distance Matrices & Sparse Tensors ($std::linalg::matrices & sparse)
+$cls: "TorchMatrixOps" {
+    $mtd: "mm"[T](&TorchTensor[T] mat1, &TorchTensor[T] mat2) -> TorchTensor[T];
+    $mtd: "bmm"[T](&TorchTensor[T] batch1, &TorchTensor[T] batch2) -> TorchTensor[T];              # (B, n, m) @ (B, m, p)
+    $mtd: "mv"[T](&TorchTensor[T] mat, &TorchTensor[T] vec) -> TorchTensor[T];
+    $mtd: "dot"[T](&TorchTensor[T] input, &TorchTensor[T] other) -> TorchTensor[T];
+    $mtd: "vdot"[T](&TorchTensor[T] input, &TorchTensor[T] other) -> TorchTensor[T];
+    $mtd: "vecdot"[T](&TorchTensor[T] x, &TorchTensor[T] y, i32 dim <- -1) -> TorchTensor[T];
+    $mtd: "outer"[T](&TorchTensor[T] input, &TorchTensor[T] vec2) -> TorchTensor[T];
+    $mtd: "ger"[T](&TorchTensor[T] input, &TorchTensor[T] vec2) -> TorchTensor[T];
+    $mtd: "addr"[T](&TorchTensor[T] input, &TorchTensor[T] vec1, &TorchTensor[T] vec2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "addmm"[T](&TorchTensor[T] input, &TorchTensor[T] mat1, &TorchTensor[T] mat2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "addmv"[T](&TorchTensor[T] input, &TorchTensor[T] mat, &TorchTensor[T] vec, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "baddbmm"[T](&TorchTensor[T] input, &TorchTensor[T] batch1, &TorchTensor[T] batch2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "addbmm"[T](&TorchTensor[T] input, &TorchTensor[T] batch1, &TorchTensor[T] batch2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "tensordot"[T](&TorchTensor[T] a, &TorchTensor[T] b, $arr[(i64, i64)] dims) -> TorchTensor[T];
+    $mtd: "einsum"[T](str equation, &$arr[TorchTensor[T]] operands) -> TorchTensor[T];
+    $mtd: "bilinear_form"[T](&TorchTensor[T] x1, &TorchTensor[T] A, &TorchTensor[T] x2) -> TorchTensor[T]; # pure matrix/tensor contraction x1^T A x2
+    $mtd: "chain_matmul"(&$arr[TorchTensor[float64]] matrices) -> TorchTensor[float64];
+    $mtd: "cdist"(&TorchTensor[float64] x1, &TorchTensor[float64] x2, float64 p <- 2.0) -> TorchTensor[float64];
+    $mtd: "pdist"(&TorchTensor[float64] input, float64 p <- 2.0) -> TorchTensor[float64];
+    $mtd: "diag_embed"[T](&TorchTensor[T] input, i64 offset <- 0, i32 dim1 <- -2, i32 dim2 <- -1) -> TorchTensor[T];
+    $mtd: "diagflat"[T](&TorchTensor[T] input, i64 offset <- 0) -> TorchTensor[T];
+    $mtd: "diagonal_copy"[T](&TorchTensor[T] input, i64 offset <- 0, i32 dim1 <- 0, i32 dim2 <- 1) -> TorchTensor[T];
+    $mtd: "diagonal_scatter"[T](&TorchTensor[T] input, &TorchTensor[T] src, i64 offset <- 0, i32 dim1 <- 0, i32 dim2 <- 1) -> TorchTensor[T];
+    $mtd: "tril_indices"(usize row, usize col, i64 offset <- 0) -> TorchTensor[i64];
+    $mtd: "triu_indices"(usize row, usize col, i64 offset <- 0) -> TorchTensor[i64];
+    $mtd: "block_diag"[T](&$arr[TorchTensor[T]] tensors) -> TorchTensor[T];
+    $mtd: "vander"[T](&TorchTensor[T] x, Option[usize] N <- None, bool increasing <- false) -> TorchTensor[T];
+    $mtd: "renorm"(&TorchTensor[float64] input, float64 p, i32 dim, float64 maxnorm) -> TorchTensor[float64];
+    $mtd: "cross"[T](&TorchTensor[T] input, &TorchTensor[T] other, Option[i32] dim <- None) -> TorchTensor[T];
+    $mtd: "kron"[T](&TorchTensor[T] input, &TorchTensor[T] other) -> TorchTensor[T];
+}
+
+$cls: "TorchSparseTensorOps" {                   # PyTorch torch.sparse COO/CSR/CSC/BSR/BSC Tensor parity
+    $mtd: "sparse_coo_tensor"[T](&TorchTensor[i64] indices, &TorchTensor[T] values, &$arr[usize] size, bool is_coalesced <- false) -> TorchTensor[T];
+    $mtd: "sparse_csr_tensor"[T](&TorchTensor[i64] crow_indices, &TorchTensor[i64] col_indices, &TorchTensor[T] values, &$arr[usize] size) -> TorchTensor[T];
+    $mtd: "sparse_csc_tensor"[T](&TorchTensor[i64] ccol_indices, &TorchTensor[i64] row_indices, &TorchTensor[T] values, &$arr[usize] size) -> TorchTensor[T];
+    $mtd: "sparse_bsr_tensor"[T](&TorchTensor[i64] crow_indices, &TorchTensor[i64] col_indices, &TorchTensor[T] values, &$arr[usize] size) -> TorchTensor[T];
+    $mtd: "sparse_bsc_tensor"[T](&TorchTensor[i64] ccol_indices, &TorchTensor[i64] row_indices, &TorchTensor[T] values, &$arr[usize] size) -> TorchTensor[T];
+    $mtd: "to_sparse"[T](&TorchTensor[T] dense, Option[usize] sparse_dim <- None, TensorLayout layout <- TensorLayout::SparseCoo) -> TorchTensor[T];
+    $mtd: "to_sparse_csr"[T](&TorchTensor[T] t) -> TorchTensor[T];
+    $mtd: "to_sparse_csc"[T](&TorchTensor[T] t) -> TorchTensor[T];
+    $mtd: "to_sparse_bsr"[T](&TorchTensor[T] t, (usize, usize) blocksize) -> TorchTensor[T];
+    $mtd: "to_sparse_bsc"[T](&TorchTensor[T] t, (usize, usize) blocksize) -> TorchTensor[T];
+    $mtd: "to_dense"[T](&TorchTensor[T] sparse_t) -> TorchTensor[T];
+    $mtd: "coalesce"[T](&TorchTensor[T] coo_t) -> TorchTensor[T];
+    $mtd: "sparse_mm"[T](&TorchTensor[T] mat1, &TorchTensor[T] mat2) -> TorchTensor[T];
+    $mtd: "sparse_addmm"[T](&TorchTensor[T] mat, &TorchTensor[T] mat1, &TorchTensor[T] mat2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "sparse_sampled_addmm"[T](&TorchTensor[T] input, &TorchTensor[T] mat1, &TorchTensor[T] mat2, T beta, T alpha) -> TorchTensor[T];
+    $mtd: "sparse_sum"[T](&TorchTensor[T] input, Option[&$arr[i32]] dim <- None) -> TorchTensor[T];
+    $mtd: "sparse_spsolve"(&TorchTensor[float64] A_csr, &TorchTensor[float64] B) -> TorchTensor[float64];
 }
 
 $export: {
     Vec, dot_product, hermitian_dot, inner_product_metric,
     cross_product, scalar_triple_product, vector_triple_product, outer_product,
     project_onto, modified_gram_schmidt, householder_reflector, givens_rotation,
-    Mat, MatrixSpecialOps, SparseMat, BlockMatrix2x2,
+    Mat, MatrixSpecialOps, SparseMat, SparseBuilders, SparseCSGraph, SparseWarning,
+    TorchMatrixOps, TorchSparseTensorOps, get_blas_funcs, get_lapack_funcs, BlockMatrix2x2,
     BandMatrix, ToeplitzCirculantMat, MatrixPencil, MatrixConditionReport,
     LinalgMatrixError, $state_mat_alloc_uninitialized, $state_mat_layout_tiled, $state_mat_blas3_gemm_panel,
     $state_mat_strassen_recursive, $state_mat_sparse_spmm_accum, $state_mat_operation_complete, $state_mat_singular_or_dim_fault,

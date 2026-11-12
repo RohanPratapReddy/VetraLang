@@ -11,7 +11,7 @@
 ## 1. Front-End, Mid-End, and Target Back-End Separation
 The compilation engine is engineered as a three-tier modular pipeline:
 1. **Front-End**: Ingests UTF-8 source code files (`.vtra`, plus `.mmd` / `$flowchart` blocks parsed via [flowchart-parser-engine.md](flowchart-parser-engine.md)), performs lexical scanning, constructs the Abstract Syntax Tree (AST), conducts semantic analysis, resolves namespaces, and validates type safety.
-2. **Mid-End (Optimizer)**: Translates the AST into a target-independent Single Static Assignment (SSA) Intermediate Representation (IR). Executes machine-independent optimizations, auto-vectorization, cache-line scheduling, and domain-specific graph transformations (e.g. state machine reductions and traffic controller arbitration optimization).
+2. **Mid-End (Optimizer)**: Translates the AST into a target-independent Single Static Assignment (SSA) Intermediate Representation (IR). Executes machine-independent optimizations, auto-vectorization, cache-line scheduling, Phase-0 `__nete_*__` / `__dbe_*__` JIT table lowering ([network-engine.md](network-engine.md), [database-engine.md](database-engine.md)), and domain-specific graph transformations (e.g. state machine reductions and traffic controller arbitration optimization).
 3. **Back-End (Code Generator & Emitter)**: Lowers the optimized SSA IR into target-specific machine instructions, performs register allocation, stack frame synthesis, and emits binary object files or machine code for CISC (x86-64), RISC (ARM64), or accelerator targets (GPU PTX / AMDGPU).
 
 ## 2. Compilation Modes
@@ -29,7 +29,9 @@ The engine operates across three primary execution modes:
 # 2. FRONT-END: LEXING, PARSING & TYPE CHECKING
 
 ## 1. Token Stream & Sigil Lexical Rules
-The lexer scans source streams into strongly typed tokens governed by sigil semantics:
+The lexer scans source streams into strongly typed tokens governed by sigil semantics and optional-semicolon EOL segmentation:
+- **Optional Semicolon & EOL Segmentation (Best-Practice `;`)**: Semicolons (`;`) are optional at line endings—when `\n`/`\r\n` is encountered at balanced `( ) / [ ] / { }` depth without a trailing binary/continuation operator (`+`, `-`, `<-`, `->`, `|>`, `||>`, `&&`, `||`, `.`, `::`, `,`, `\`), the lexer emits a virtual `$TOK_SEMI` and begins the next statement cleanly (while explicit `;` remains required for multi-statement single-line packing and is **strongly recommended as Vetra Best Practice**; see [`constants,notations-and-operators.md`](constants,notations-and-operators.md)).
+- **Conditional Symbol-Existence Directives (`$iffn`, `$ifcls`, `$ifstruct`, ... `$endif`)**: Pre-AST lexer/parser directive evaluator strips disabled branches after matching kind-aware symbols against Worker 1's `ConcurrentFwdSymTable` (see [`directives-and-build-profiles.md`](directives-and-build-profiles.md)).
 - **Declaration Sigil (`$`)**: Tokens prefixed with `$` identify first-time definitions, module metadata, and architectural declarations (`$struct`, `$cls`, `$fn`, `$var`, `$arr`, `$buf`, `$reg`, `$pl`, `$cl`, `$stmac`, `$tc`, `$cache`, `$pu`, `$mem`, `$store`, `$main`, `$name`, `$file`, `$init`, `$repr`, `$drop`).
 - **Anti-Dunder Class Visibility Sigils (`$_` Prefix & `_$` Suffix)**: In `$cls` members, leading **`$_`** (`$_member`) replaces legacy `__` to mark strictly non-inheritable members, while trailing **`_$`** (`member_$`) replaces trailing `__` to mark internal non-object-callable/non-copyable members; combining both produces **`$_member_$`** rather than `__member__` (see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321)).
 - **Phase-0 Engine-Only Dunder Token (`__xxx__`)**: Executed **first** by `vetrac` in Phase-0 prior to AST lowering, closed-registry validated, SIMD width-bounded (`<=12` chars for 128-bit, `<=28` chars for 256-bit, `<=60` chars for 512-bit), 1-to-1 unique, and **100% forbidden inside `$fn`, `$routine*`, `$cls`, `$struct`, `$trait`, or `$export`** (`E0801`–`E0808`).
@@ -43,6 +45,7 @@ The parser generates strongly typed AST nodes preserving semantic hierarchy:
 - StructNode: Encapsulates ordered member types, explicit field offsets, and bit-packing directives.
 - FunctionNode / RoutineNode: Encapsulates parameter signatures, return types, and execution blocks.
 - PipelineNode (`$pl` / `$pipeline`): Encapsulates threading models (`SISE`, `SIME`, `MISE`, `MIME`), stage sequences, `$std::flowchart` executable graph lowering (inbuilt `$if`/`$for`/`$switch`/`$jump`/`$try` + passed-in constructs), resource bindings (`$pu`, `$tc`), and asynchronous acknowledgements (`ack`).
+- ParamPipelineNode (`$ppl` / `$parampipeline`): Differentiable model pipeline node (`$deps <- [$std::dl, $std::flowchart, weights-update-and-backpropagation-engine.md]`) for LLMs, Transformers, MoE, and Hybrid ML+DL MoE topologies. The compiler runs `verify_ppl_static_coercion` (forcing all captured or local non-parametric containers `$var`, `$buf`, `$reg`, `$arr`, `$list`, `$dict`, `$queue`, `$set` to immutable `$static`, emitting `E6002` `ERR_PPL_NON_STATIC_CONTAINER` on mutation), `verify_ppl_gradient_continuity` (proving every edge between parametric `$param`/`$pbuf`/`$preg`/`$plist`/`$pdict`/`$pshard`/`$pslice`/`$parray` nodes maintains unbroken VJP backward tape flow, emitting `E6003` `GradientPathCutError` otherwise), and `verify_ppl_ml_dl_disjointness` (partitioning `ml::*` frozen `$static` `$std::ml` lanes from `dl::*` differentiable `$param` lanes and `bridge::*` surrogate-gradient boundaries so step names, expert slots, `$pdict` keys, and `$pl` vs `$ppl` schedulers never collide, emitting `E6004` `ERR_PPL_ML_DL_LANE_COLLISION` on overlap or `E6005` `ERR_PPL_UNFROZEN_ML_ESTIMATOR` on unfitted/mutable ML state), and lowers Phase-0 `__wube_*__` toggles (`weights-update-and-backpropagation-engine.md`) into reverse/forward AD tapes, `SelectiveCheckpointPlan` rematerialization subgraphs, or unlocked `DNI`/`FF` local update kernels.
 - StateMachineNode (`$stmac`): Encapsulates model typology (all 11 models), transition lists, and explicit state `$struct` registrations.
 
 ## 3. Semantic Analysis & Namespace Scoping (@namespace)
@@ -650,5 +653,62 @@ $pl: ($name <- "vir_mir_lowering_pipeline"; $threading <- MIME; $pipelining <- p
     $stage: "EX"  <- $worker_pool:"opt_pass_workers"            ||> $latch[EX_MEM];
     $stage: "MEM" <- $micro_routine:"allocate_registers_lsra"() |> $latch[MEM_WB];
     $stage: "WB"  <- $rob_retire(object_artifact_sink);
+}
+```
+
+---
+
+# 14. DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) COMPILER FRONT-END (`__par_dep__` / `__dep_delta__`)
+
+Unlike single-pass top-down compilers (such as traditional C) that fail unless every independent `$struct`, `$cls`, `$fn`, or type is declared above its callers/dependents, Vetra's Compilation, Interpreter, and Debug Engines default to **`__par_dep__ <- "on"`**, spawning **2 pseudo-parallel-concurrent workers separated by a slight delta $\Delta$**:
+
+| Worker | Cursor Position | Responsibility & Lock-Free Coordination |
+| :--- | :---: | :--- |
+| **Worker 1 (`Lead Forward Discovery Indexer`)** | $t + \Delta$ | Scans ahead by `delta = __dep_delta__` tokens (or completes the enclosing module lookahead window immediately upon an unresolved forward hit) to populate **`ConcurrentFwdSymTable`** with prototypes, field layouts, trait bounds, `$stmac` states, `$cls`, `$fn`, `$struct`, `$enum`, `$pl`/`$ppl`, and container descriptors—AND evaluates `$iffn` / `$ifcls` / `$ifstruct`...`$endif` visibility across the full translation unit. |
+| **Worker 2 (`Trailing Semantic Resolver & SSA Emitter`)** | $t$ | Trails $\Delta$ behind Worker 1 performing type inference, `$borrow_checker` proofs, SSA lowering, and Tier-0..3 / AOT emission. If Worker 2 references a symbol whose header Worker 1 is still finishing, it waits $\le \Delta$ on a per-symbol atomic readiness flag rather than failing on declaration order. |
+
+1. **Toggling Off Strict Ordering (`__par_dep__ <- "off"`)**: Setting top-level Phase-0 **`__par_dep__ <- "off"`** (or `false`) disables Worker 1 and reverts `vetrac`, the interpreter, and the debugger to strict top-down single-pass declaration checking (requiring manual forward declarations or strict top-to-bottom ordering).
+2. **Hard Guards Still Enforced**: Order-independence resolves **declaration ordering**, never infinite by-value self-recursion (`$struct A { B b; }`, `$struct B { A a; }` emits cycle diagnostic) or truly missing symbols (`UndeclaredSymbol`).
+3. **Best-Practice Declaration Convention**: Even when `__par_dep__ <- "on"`, **placing independent definitions (`$const`, `$enum`, `$struct`, base `$trait`/`$cls`, leaf `$fn`) at the top and dependent functions/entrypoints at the bottom remains Vetra's strongly recommended Best Practice**—yielding zero Worker-2 synchronization stalls, cleaner architectural readability, and 100% compatibility with strict `__par_dep__ <- "off"` profiles.
+
+```vetra
+// Top-level Phase-0 Toggle (default: "on", slight Delta: 64 tokens)
+__par_dep__   <- "on"
+__dep_delta__ <- 64u
+
+// Dependent function at TOP calling dependent class/struct/fn defined at BOTTOM (Valid!)
+$fn:"dispatch_top"(SensorNode n) -> u64 {
+    $var: MetricAccumulator acc <- MetricAccumulator::new()
+    $ret acc.accumulate_helper(n.reading_id)
+}
+
+$cls: "MetricAccumulator" {
+    $static $method: "new"() -> MetricAccumulator { ret MetricAccumulator {}; }
+    $mtd:"accumulate_helper"($self_ref, u64 v) -> u64 { ret leaf_hash(v); }
+}
+
+$struct: SensorNode { u64 reading_id; }
+$fn:"leaf_hash"(u64 x) -> u64 { ret x ^ 0x9E37_79B9u64; }
+```
+
+## 1. Formal Dual-Worker Scheduler State Machine (`compiler_dual_delta_fsm`)
+
+```vetra
+$struct: $state_pdep_idle             { $id: 0; bool par_dep_enabled; u32 delta_tokens; }
+$struct: $state_pdep_lead_scanning    { $id: 1; u64 lead_token_pos; u64 indexed_symbols; }
+$struct: $state_pdep_trailing_resolve { $id: 2; u64 trail_token_pos; u64 resolved_asts; }
+$struct: $state_pdep_fwd_sync_wait    { $id: 3; str pending_symbol; bool burst_lookahead; }
+$struct: $state_pdep_strict_topdown   { $id: 4; u64 line_cursor; }
+$struct: $state_pdep_converged        { $id: 5; u64 total_symbols; u64 ssa_modules; }
+
+$stmac: ($name <- "compiler_dual_delta_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_pdep_idle;
+
+    $transition: ($from <- &$state_pdep_idle,             $to <- &$state_pdep_lead_scanning,    $guard <- (par_dep_enabled == true))  { $current_state <- &$state_pdep_lead_scanning; }
+    $transition: ($from <- &$state_pdep_idle,             $to <- &$state_pdep_strict_topdown,   $guard <- (par_dep_enabled == false)) { $current_state <- &$state_pdep_strict_topdown; }
+    $transition: ($from <- &$state_pdep_lead_scanning,    $to <- &$state_pdep_trailing_resolve, $guard <- (lead_minus_trail >= delta_tokens)) { $current_state <- &$state_pdep_trailing_resolve; }
+    $transition: ($from <- &$state_pdep_trailing_resolve, $to <- &$state_pdep_fwd_sync_wait,    $guard <- (forward_symbol_not_yet_ready == true)) { $current_state <- &$state_pdep_fwd_sync_wait; }
+    $transition: ($from <- &$state_pdep_fwd_sync_wait,    $to <- &$state_pdep_trailing_resolve, $guard <- (symbol_published_by_worker1 == true))  { $current_state <- &$state_pdep_trailing_resolve; }
+    $transition: ($from <- &$state_pdep_trailing_resolve, $to <- &$state_pdep_converged,        $guard <- (all_eof_resolved == true)) { $current_state <- &$state_pdep_converged; }
 }
 ```

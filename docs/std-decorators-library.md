@@ -71,6 +71,7 @@ $enum: DecoratorTargetScope {
     Struct,          # $struct value layouts
     Container,       # $buf, $arr, $list, $queue, $dict, $set, $chan, $deque
     Pipeline,        # $pl hardware/software staged pipelines
+    ParamPipeline,   # $ppl / $parampipeline differentiable DL pipelines (LLMs, Transformers, MoE)
     StateMachine,    # $stmac state machines (with individual $struct states)
     UsageBlock       # Call-site expressions, loops, or scoped { ... } blocks
 }
@@ -534,6 +535,38 @@ $fn:"run_workload"(Arr[Packet:2048] pkts) {
 
 ---
 
+## 3. Deep Learning & `$ppl` / `$parampipeline` Built-In Decorators (`$std::dl` / `$std::flowchart`)
+```vetra
+$dec: "flowchart_parampipeline"(str schedule <- "1f1b", bool force_static <- true) for [ParamPipeline] {
+    $before: { $target.enforce_static_non_parametric(force_static, schedule); }
+}
+$dec: "torch_compile"(str backend <- "inductor", str mode <- "default", bool fullgraph <- true) for [Function, Class, ParamPipeline] {
+    $around($proceed): { ret DlCompiler::compile_callable($proceed, backend, mode, fullgraph); }
+}
+$dec: "tf_function"(bool jit_compile <- true, bool reduce_retracing <- true) for [Function, ParamPipeline] {
+    $around($proceed): { ret TfFunction::trace_callable($proceed, jit_compile, reduce_retracing); }
+}
+$dec: "no_grad"() for [Function, UsageBlock] {
+    $around($proceed): { $var: NoGradGuard g <- NoGradGuard::enter(); ret $proceed(); }
+}
+$dec: "custom_gradient"(str vjp_rule_name) for [Function, Routine] {
+    $around($proceed): { ret AutogradFunction::bind_custom_vjp($proceed, vjp_rule_name); }
+}
+$dec: "ml_static_lane"(str lane_prefix <- "ml::") for [Class, Struct, ParamPipeline] {
+    $before: { $target.freeze_for_ppl_static_lane(lane_prefix); }
+}
+$dec: "dl_diff_lane"(str lane_prefix <- "dl::") for [Class, ParamPipeline] {
+    $before: { $target.bind_differentiable_lane(lane_prefix); }
+}
+$dec: "hybrid_ste_bridge"(str bridge_policy <- "StraightThrough") for [Function, ParamPipeline] {
+    $around($proceed): { ret $proceed.with_surrogate_jacobian(bridge_policy); }
+}
+```
+
+- **Standard Library `$@` Interrupt Decorators (`$std::interrupts`)**: Declarative interrupt decorators `$@ InterruptHandler(vector, priority, ist, auto_eoi)`, `$@ CustomInterrupt(name, trigger, storm_hz)`, `$@ IrqCriticalSection`, and `$@ IrqNoAllocGuard` are defined via the same `$dec` hook model in [`std-interrupts-library.md`](std-interrupts-library.md).
+
+---
+
 # 10. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
 Public APIs exported by [`std-decorators-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-decorators-library.md) conforming to the 22-category `$export` taxonomy (available under `$default` via `at $env:$path::$default <- "std.decorators" get .`):
@@ -568,7 +601,15 @@ $export: {
         RateLimit,
         BoundedTelemetryQueue,
         StageLatencyMonitor,
-        AuditTransitions
+        AuditTransitions,
+        flowchart_parampipeline,
+        torch_compile,
+        tf_function,
+        no_grad,
+        custom_gradient,
+        ml_static_lane,
+        dl_diff_lane,
+        hybrid_ste_bridge
     };
     $pl: {
         pl_decorator_lowering_4stage

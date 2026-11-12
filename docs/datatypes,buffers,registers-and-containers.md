@@ -10,6 +10,7 @@
 # 1. SCALAR & ARBITRARY-PRECISION NUMERIC DATA TYPES
 
 ## 1. Signed Integer Types (int4 through int8k)
+
 - Signed integers use two's complement binary representation.
 - Bounded scalar integers range from 4-bit sub-byte quantities to 8192-bit arbitrary-precision integers:
   - `int4`: Nibble signed integer (Range: -8 to +7). Optimal for packed neural network weights.
@@ -35,6 +36,7 @@ int1k rsa_modulus_chunk <- 0xABCDEF...;
 ```
 
 ## 2. Unsigned Integer Types (uint4 through uint16k)
+
 - Pure positive binary representation without sign bit overhead:
   - `uint4`: Nibble unsigned integer (Range: 0 to 15).
   - `uint8`: 1-byte unsigned integer / raw byte (Range: 0 to 255).
@@ -55,9 +57,11 @@ uint16k post_quantum_lattice <- 0xDEADBEEF...;
 ```
 
 ## 3. Floating-Point Formats & Custom Micro-Floats
+
 - Supports IEEE 754 standards, extended quad/octal floats, and specialized micro-floats designed for deep learning inference and hardware accelerators.
 
 ### a. Custom Exponent-Mantissa Micro-Floats (AI & Quantization)
+
 - `float4-2e1m`: 4-bit float composed of 1 sign bit, 2 exponent bits (bias = 1), and 1 mantissa bit.
 - `float8-3e4m`: 8-bit FP8 composed of 1 sign bit, 3 exponent bits (bias = 3), and 4 mantissa bits (High Precision Mantissa).
 - `float8-4e3m`: 8-bit FP8 composed of 1 sign bit, 4 exponent bits (bias = 7), and 3 mantissa bits (High Dynamic Range).
@@ -69,6 +73,7 @@ float8-4e3m fp8_backward_gradient <- 12.0;
 ```
 
 ### b. Standard and Extended Floating-Point Types
+
 - `float16`: 16-bit half-precision float (1 sign, 5 exponent, 10 mantissa).
 - `float32` / `float`: 32-bit single-precision float (1 sign, 8 exponent, 23 mantissa).
 - `float64` / `double`: 64-bit double-precision float (1 sign, 11 exponent, 52 mantissa).
@@ -83,6 +88,7 @@ float128 quad_precision <- 3.14159265358979323846264338327950288;
 ```
 
 ## 4. Complex Number Data Types (cmplx) & Notations
+
 - Complex numbers are formed by pairing an underlying real and imaginary component type.
 - Formats:
   - Integer-based: `cmplx-int8`, `cmplx-int16`, `cmplx-int32`, `cmplx-int64`, ...
@@ -105,9 +111,10 @@ conjugate = z1.conj();               # 3.5 - 4.2i
 ```
 
 ## 5. Universal Mathematical Constants
+
 - Built-in universal constants accessible directly in arithmetic expressions:
   - `pi`: Ratio of circumference to diameter (~ 3.1415926535).
-  - `tau`: Full turn constant (2 * pi ~ 6.2831853071).
+  - `tau`: Full turn constant (2 \* pi ~ 6.2831853071).
   - `e`: Euler's number (~ 2.7182818284).
   - `phi`: Golden ratio (~ 1.6180339887).
   - `inf`: Positive infinity.
@@ -129,6 +136,7 @@ if (measurement === inf || measurement === nan){
 # 2. CHARACTERS, STRINGS & ESCAPE SEQUENCES
 
 ## 1. Character Encodings (char8, char16, char32)
+
 - `char8` / `utf-8`: 1-byte character unit supporting standard ASCII and multi-byte UTF-8 streams.
 - `char16` / `utf-16`: 2-byte UTF-16 code unit.
 - `char32` / `utf-32`: 4-byte UTF-32 unicode code point representing any valid Unicode scalar value.
@@ -140,6 +148,7 @@ char32 unicode_scalar <- '🚀';
 ```
 
 ## 2. String Data Type (str)
+
 - `str`: Dynamically sized, length-prefixed UTF-8 string container.
 - Supports indexing, slicing, concatenation (`+`), formatted interpolation, and comparison operators (`==`, `===`).
 
@@ -153,27 +162,28 @@ str prefix = service_name[0:4];      # returns "auth"
 ```
 
 ## 3. Complete Escape Sequences Reference
+
 - Vetra formally recognizes the following 17 escape characters across strings and regex patterns:
 
-| Escape Sequence | Name / Representation | Operational Meaning |
-| :--- | :--- | :--- |
-| `\n` | Line Feed | Moves cursor to the next line (ASCII 0x0A) |
-| `\t` | Horizontal Tab | Advances cursor to the next horizontal tab stop (ASCII 0x09) |
-| `\r` | Carriage Return | Returns cursor to the beginning of the line (ASCII 0x0D) |
-| `\b` | Backspace | Moves cursor back one position (ASCII 0x08) |
-| `\f` | Form Feed | Advances printer/terminal to the next page/form (ASCII 0x0C) |
-| `\v` | Vertical Tab | Advances cursor to the next vertical tab stop (ASCII 0x0B) |
-| `\a` | Alert / Bell | Emits an audio beep or visual bell signal (ASCII 0x07) |
-| `\\` | Backslash | Literal backslash character (`\`) |
-| `\'` | Single Quote | Literal single quote character (`'`) |
-| `\"` | Double Quote | Literal double quote character (`"`) |
-| `\0` | Null Character | Zero-byte byte terminator (ASCII 0x00) |
-| `\s` | Whitespace | Matches any whitespace character (` `, `\t`, `\n`, `\r`, `\f`) |
-| `\S` | Non-Whitespace | Matches any non-whitespace character |
-| `\d` | Digit | Matches any decimal digit (`0` through `9`) |
-| `\D` | Non-Digit | Matches any character that is not a decimal digit |
-| `\w` | Word Character | Matches alphanumeric characters and underscore (`[a-zA-Z0-9_]`) |
-| `\W` | Non-Word Character | Matches any character not in `\w` |
+| Escape Sequence | Name / Representation | Operational Meaning                                             |
+| :-------------- | :-------------------- | :-------------------------------------------------------------- |
+| `\n`            | Line Feed             | Moves cursor to the next line (ASCII 0x0A)                      |
+| `\t`            | Horizontal Tab        | Advances cursor to the next horizontal tab stop (ASCII 0x09)    |
+| `\r`            | Carriage Return       | Returns cursor to the beginning of the line (ASCII 0x0D)        |
+| `\b`            | Backspace             | Moves cursor back one position (ASCII 0x08)                     |
+| `\f`            | Form Feed             | Advances printer/terminal to the next page/form (ASCII 0x0C)    |
+| `\v`            | Vertical Tab          | Advances cursor to the next vertical tab stop (ASCII 0x0B)      |
+| `\a`            | Alert / Bell          | Emits an audio beep or visual bell signal (ASCII 0x07)          |
+| `\\`            | Backslash             | Literal backslash character (`\`)                               |
+| `\'`            | Single Quote          | Literal single quote character (`'`)                            |
+| `\"`            | Double Quote          | Literal double quote character (`"`)                            |
+| `\0`            | Null Character        | Zero-byte byte terminator (ASCII 0x00)                          |
+| `\s`            | Whitespace            | Matches any whitespace character (` `, `\t`, `\n`, `\r`, `\f`)  |
+| `\S`            | Non-Whitespace        | Matches any non-whitespace character                            |
+| `\d`            | Digit                 | Matches any decimal digit (`0` through `9`)                     |
+| `\D`            | Non-Digit             | Matches any character that is not a decimal digit               |
+| `\w`            | Word Character        | Matches alphanumeric characters and underscore (`[a-zA-Z0-9_]`) |
+| `\W`            | Non-Word Character    | Matches any character not in `\w`                               |
 
 ```vetra
 # Control escape usage
@@ -196,6 +206,7 @@ if (raw_token =~ "\\d+\\s+\\w+"){
 - **NOTE**: `pu`, `mem`, and `store` are first-class hardware architectural types used to bind execution contexts, memory allocations, and storage tiers. They are declared using `$` prefix (`$pu`, `$mem`, `$store`).
 
 ## 1. Processing Unit Descriptor ($pu)
+
 - Defines compute execution resources:
   - `type`: Target processor architecture (`"cpu"`, `"gpu"`, `"vcpu"`, `"vgpu"`, `"dsp"`, `"fpga"`).
   - `cores`: Number of physical/compute cores.
@@ -212,6 +223,7 @@ $pu: ($name <- "compute_engine_alpha"){
 ```
 
 ## 2. Memory Unit Descriptor ($mem)
+
 - Defines memory tiers, hierarchy sizes, bandwidth, and channel widths:
 
 ```vetra
@@ -224,6 +236,7 @@ $mem: ($name <- "unified_vram"){
 ```
 
 ## 3. Storage Unit Descriptor ($store)
+
 - Defines storage persistence tiers, capacity, and IOPS characteristics:
 
 ```vetra
@@ -240,6 +253,7 @@ $store: ($name <- "high_speed_tier"){
 # 4. REGISTERS ($reg / REG[size]) & REGISTER MICRO-OPERATIONS
 
 ## 1. Register Declarations (REG[size])
+
 - Hardware registers represent fast, fixed-width silicon storage cells directly addressable at clock cycles:
 - Syntax: `REG[size] <name>;` where `size` denotes bit width (8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192).
 
@@ -252,6 +266,7 @@ REG[512] r_vector_zmm0;
 ```
 
 ## 2. Shift & Rotate Micro-Instructions (LS, RS, LR, RR)
+
 - Low-level instruction-set style operations modifying registers directly:
   - `LS reg, count`: **Left Shift**. Shifts bits left by `count` positions, inserting 0s on the right.
   - `RS reg, count`: **Right Shift**. Shifts bits right by `count` positions, inserting 0s on the left.
@@ -266,6 +281,7 @@ RR r_vector_zmm0, 16;                # Circular right rotate by 16 bits
 ```
 
 ## 3. Bitwise Shift & Rotate Operators (<&s, >&s, <&r, >&r)
+
 - Dedicated hardware-level operators for inline arithmetic and register manipulation:
   - `<&s`: Bitwise Left Shift operator.
   - `>&s`: Bitwise Right Shift operator.
@@ -281,6 +297,7 @@ r_control = r_control >&r 4;         # Rotate control right by 4
 ```
 
 ## 4. Bit Slicing, Masking, and Testing
+
 - Registers support bit indexing and slicing syntax: `reg[start:end]`.
 
 ```vetra
@@ -294,38 +311,48 @@ REG[4] mode = r_control[7:4];        # Extract 4-bit nibble slice
 # 5. BUFFERS ($buf / BUF[type:size]) & BUFFER TOPOLOGIES
 
 ## 1. The 9 Shift and I/O Buffer Topologies
+
 - Buffers (`$buf` / `BUF[type:size]`) are hardware-oriented streaming data channels.
 - Vetra formally supports **9 distinct structural topologies**:
 
 ### 1. SISO (Serial In Serial Out)
+
 - Data enters one element at a time on one end and exits one element at a time on the other end.
 - Functions as a synchronous hardware delay line or pipeline stage.
 
 ### 2. SIPO (Serial In Parallel Out)
+
 - Data enters sequentially item-by-item until the buffer is loaded, after which the entire contents can be read simultaneously across parallel lines.
 - Used in serial-to-parallel communications (e.g. UART/SPI deserializers).
 
 ### 3. PIPO (Parallel In Parallel Out)
+
 - Entire buffer contents are loaded simultaneously in a single clock cycle and read simultaneously on the output bus.
 - Functions as a bus staging register or latch barrier.
 
 ### 4. PISO (Parallel In Serial Out)
+
 - Data is loaded in bulk across a parallel bus in one clock cycle, and then shifted out sequentially one element at a time.
 - Used in serializers and network transmitters.
 
 ### 5. LILO (Last In Last Out)
+
 - The last item written into the buffer is guaranteed to be the last item drained from the buffer. Preserves sequential tail-anchored order.
 
 ### 6. LIFO (Last In First Out)
+
 - Operates as a hardware-level stack buffer. The most recently written item is the first to be popped.
 
 ### 7. FIFO (First In First Out)
+
 - Operates as a standard decoupled queue streaming buffer. The earliest written item is the first to be dequeued.
 
 ### 8. FILO (First In Last Out)
+
 - The first element written into the buffer remains at the bottom until all subsequent items are drained, exiting last.
 
 ### 9. Universal
+
 - Bidirectional universal buffer supporting runtime mode switching (serial left/right shifts, parallel load, parallel read, and circular rotations).
 
 ```vetra
@@ -340,6 +367,7 @@ BUF[Universal:uint32:32] universal_shifter;
 ```
 
 ## 2. Buffer Shift & Rotate Operators (<<&s, >>&s, <<&r, >>&r)
+
 - Specialized multi-element operators shifting or rotating entire value elements inside a buffer:
   - `<<&s`: **Value Left Shift**. Shifts entire buffer contents left by N elements; rightmost N slots filled with defaults.
   - `>>&s`: **Value Right Shift**. Shifts entire buffer contents right by N elements; leftmost N slots filled with defaults.
@@ -354,6 +382,7 @@ bus_latch >>&r 2;                    # Circularly rotate elements right by 2
 ```
 
 ## 3. Synchronous Clocking & Triggering (clock, trigger)
+
 - `clock <buf>`: Advances buffer internal pointer or shifts elements by one clock cycle.
 - `trigger <buf>`: Forces buffer latching, flush, or event read.
 
@@ -364,9 +393,46 @@ trigger uart_serializer;             # trigger serializer transmission
 
 ---
 
+# 5A. PARAMETRIC TRAINING CONTAINERS (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl` / `$parampipeline`)
+
+- **Hard Compile-Time & Runtime Gradient Exclusivity Law**: Gradients for backpropagation and parameter/state updation can **ONLY** be calculated when targets and differentiable state reside inside Vetra's **9 Parametric Training Containers** (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`/`$parampipeline`). Plain containers (`$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`) are **strictly non-parametric**; invoking `.backward()`, `GradientTape.gradient()`, `GradientTape.watch()`, or `Optimizer.step()` on non-parametric containers raises **`ERR_NON_PARAMETRIC_GRAD_CONTAINER` (`NonParametricContainerError`)**.
+- **Mandatory `$ppl` Static-Coercion Law (`ERR_PPL_NON_STATIC_CONTAINER`)**: Inside any **`$ppl` / `$parampipeline`** container (used to build LLMs, Transformers, MoE, Mamba/SSM, and pipeline-parallel topologies), **all non-parametric containers** (`$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`) captured via `$pass` or declared locally are **automatically forced `$static`** (immutable compile-time metadata/hyperparameters) so zero graph breaks or tape disconnects cut off gradients; mutating them raises **`ERR_PPL_NON_STATIC_CONTAINER` (`PplStaticViolationError`)**.
+
+| Container Keyword                 | Bracket Form                                                                                                       | PyTorch / TensorFlow Parity                                                                                                                                    | Differentiable / Updation Semantics                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| :-------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`$param`**                      | `PARAM[dtype:dims...]`                                                                                             | `torch.nn.Parameter` / `UninitializedParameter`; `tf.Variable(trainable=true)`                                                                                 | Auto-registered learnable leaf weight; `requires_grad = true` by default; accumulates `.grad` into `$preg` and updated in-place by optimizers (`@param.chg`)                                                                                                                                                                                                                                                                                                         |
+| **`$pbuf`**                       | `PBUF[dtype:dims...]`                                                                                              | `torch.nn.Buffer` / `register_buffer(persistent=...)`; `tf.Variable(trainable=false)`                                                                          | Stateful module buffer (BatchNorm `running_mean`/`running_var`/`num_batches_tracked`, RoPE tables, causal masks, EMA shadows, Keras metric accumulators); updated via forward/EMA (`@pbuf.chg`)                                                                                                                                                                                                                                                                      |
+| **`$preg`**                       | `PREG[dtype:dims...]`                                                                                              | `GradientTape` intermediates, `ctx.save_for_backward`, `.grad` / `exp_avg` / `exp_avg_sq` / FP32 AMP master weights                                            | `$tier0_cache` / `$tier1_vram` SRAM parametric register staging VJP/JVP accumulators, clipping/unscaling registers, and optimizer moments                                                                                                                                                                                                                                                                                                                            |
+| **`$plist`**                      | `PLIST[ElemType]`                                                                                                  | `torch.nn.ParameterList` / `ModuleList`; TF Trackable `ListWrapper`                                                                                            | Ordered indexed parametric sequence recursively exposing nested `$param`/`$pbuf`/`Module` leaves (unlike `$list`, which is non-parametric)                                                                                                                                                                                                                                                                                                                           |
+| **`$pdict`**                      | `PDICT[KeyType, ValType]`                                                                                          | `torch.nn.ParameterDict` / `ModuleDict` / Optimizer `param_groups`; TF Trackable `_DictWrapper`                                                                | Keyed associative parametric container preserving leaf discovery and per-group optimizer hyperparameters (`lr`, `weight_decay`)                                                                                                                                                                                                                                                                                                                                      |
+| **`$pshard`**                     | `PSHARD[mesh:place:dtype:dims...]`                                                                                 | `torch.distributed.tensor.DTensor` / `FSDP FlatParameter`; `tf.distribute.MirroredVariable` / `ShardedVariable`                                                | Distributed/sharded parameter synced via NCCL/Gloo collective all-reduce / reduce-scatter across `DeviceMesh` ranks                                                                                                                                                                                                                                                                                                                                                  |
+| **`$pslice`**                     | `PSLICE[dtype:idx_dtype]`                                                                                          | `tf.IndexedSlices`; PyTorch sparse `Embedding` / `SparseAdam` / `Adagrad` / `Ftrl` slices                                                                      | Sparse `(indices, values, dense_shape)` slice container allowing exact sparse gradient computation & row-wise updates without dense materialization                                                                                                                                                                                                                                                                                                                  |
+| **`$parray`**                     | `PARRAY[dtype:steps:elem_shape]`                                                                                   | `tf.TensorArray`; PyTorch compiled `scan`/`while_loop` sequence staging                                                                                        | Differentiable dynamic-step array preserving reverse-mode VJP tape across variable-length RNN, Mamba, diffusion, and Neural-ODE loops                                                                                                                                                                                                                                                                                                                                |
+| **`$ppl`** / **`$parampipeline`** | `PARAMPPL[stages:sched:mb]` (`ml_static_slots` + `dl_param_slots` disjoint offset table + `HybridGradPolicy` tags) | `torch.compile(fullgraph=True)` / `PipelineStage` (`GPipe`/`1F1B`/`ZeroBubble`) / `@tf.function(jit_compile=True)` / Keras Functional Graph / Hybrid ML+DL MoE | Differentiable neural architecture pipeline container (LLM, Transformer, MoE, Hybrid ML+DL MoE, SSM, DiT) compilable from [`$std::flowchart`](std-flowchart-library.md); forces all non-parametric containers & fitted ML lanes inside `$ppl` to `$static` (`ERR_PPL_NON_STATIC_CONTAINER` / `E6002`) and enforces disjoint `ml::*` vs `dl::*` slots (`ERR_PPL_ML_DL_LANE_COLLISION` / `E6004`, `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `E6005`) so zero gradients cut off |
+
+```vetra
+$param:  PARAM[float32:512, 128] linear_w <- init_kaiming([512u, 128u]);
+$pbuf:   PBUF[float32:128] running_var { persistent <- true };
+$preg:   PREG[float32:512, 128] linear_w_grad_m1;
+$plist:  PLIST[Linear] decoder_blocks;
+$pdict:  PDICT[str, $param] lora_adapters;
+$pslice: PSLICE[float16:int64] sparse_vocab_grad;
+$parray: PARRAY[float32:64:128] hidden_trace { clear_after_read <- true };
+
+# $ppl forces non-parametric config $dict to $static so gradients across MoE + GQA never cut off
+$ppl: ($name <- "moe_block_pipeline"; $deps <- [$std::dl, $std::flowchart]) {
+    $static $dict[str, usize] cfg <- { "num_experts": 8u, "top_k": 2u };
+    $stage: "gqa_attn" <- $fn:"flash_gqa"(&$preg[float16] h, &$pbuf[float16] kv_cache);
+    $stage: "moe_ffn"  <- $fn:"sparse_topk_moe"(&$preg[float16] h, cfg); # Continuous backward VJP
+}
+```
+
+---
+
 # 6. ARRAYS ($arr / Arr[dtype:size]) & TENSOR MEMORY
 
 ## 1. Fixed-Size & Bounded Arrays
+
 - Syntax: `Arr[dtype:size] <name>;`
 - Statically allocated contiguous memory buffer guarantee zero heap indirection and zero boundary reallocation overhead.
 
@@ -376,6 +442,7 @@ Arr[float64:1024] audio_samples;
 ```
 
 ## 2. Multi-Dimensional & Tensor Layouts
+
 - High-performance multi-dimensional array declaration with row-major memory mapping:
 
 ```vetra
@@ -392,6 +459,7 @@ Arr[uint8:3, 1080, 1920] video_frame;
 ```
 
 ## 3. Cumulative Stream Operators (+++, ---) on Arrays
+
 - `+++`: Cumulative streaming sum across array elements.
 - `---`: Cumulative streaming difference across array elements.
 
@@ -406,6 +474,7 @@ cumulative_diff = --- values;        # returns [10, -10, -40, -80]
 # 7. HIGH-LEVEL DATA CONTAINERS
 
 ## 1. Variables ($var) & Directional Assignments
+
 - Variables support untyped type-inference or explicit typed declarations:
 - Directional assignment operators:
   - `<-` / `=`: Left single assignment.
@@ -427,6 +496,7 @@ calculate_metric() -> result_val;
 ```
 
 ## 2. Lists ($list)
+
 - Dynamic ordered sequence supporting appending, popping, and slicing:
 
 ```vetra
@@ -441,6 +511,7 @@ session = active_sessions.pop();
 ```
 
 ## 3. Tuples ($tuple) & Destructuring
+
 - Immutable fixed-length heterogeneous collection:
 
 ```vetra
@@ -449,6 +520,7 @@ $tuple: point_3d <- (10, 25, -4);
 ```
 
 ## 4. Dictionaries ($dict)
+
 - Hash-map key-value container:
 
 ```vetra
@@ -463,6 +535,7 @@ str current_host = config_map["host"];
 ```
 
 ## 5. Sets ($set) & Set Algebra
+
 - Unique element container supporting mathematical set operations:
   - `|`: Set union
   - `&`: Set intersection
@@ -480,6 +553,7 @@ $set: symm_diff = group_a ^ group_b;         # {1, 2, 5, 6}
 ```
 
 ## 6. Queues ($queue)
+
 - FIFO and Priority queues with bounded capacity and preemption controls:
 
 ```vetra
@@ -491,6 +565,7 @@ next_peek = priority_rx_queue.peek();
 ```
 
 ## 7. Linked Lists ($ll / linked_list)
+
 - Node chains linked via pointers:
 
 ```vetra
@@ -502,6 +577,7 @@ $ll: $name <- "kernel_event_chain"{
 ```
 
 ## 8. Trees ($tree)
+
 - Hierarchical binary, multi-branch, and decision trees:
 
 ```vetra
@@ -518,6 +594,7 @@ $tree: $name <- "routing_decision_tree"{
 ```
 
 ## 9. Hash Tables ($ht / hash_table)
+
 - High-performance key-value mapping with customizable bucket counts:
 
 ```vetra
@@ -528,6 +605,7 @@ $ht: ($name <- "symbol_lookup"; $buckets <- 1024; $hash_fn <- "murmur3"){
 ```
 
 ## 10. Counters ($counter / counter)
+
 - Hardware and virtual cycle counters supporting clocking, triggers, and count evaluation:
 
 ```vetra
@@ -543,6 +621,7 @@ int64 cycles = clock_cycle_counter.count;
 # 8. POINTERS, VIRTUAL MEMORY & ALLOCATION PRIMITIVES
 
 ## 1. Pointer Relationship Operators
+
 - Direct hardware pointer semantics for safe and explicit memory linking:
   - `<-=>`: **Left points to Right**. Variable on left is declared as a pointer to the variable on right.
   - `<=->`: **Right points to Left**. Variable on right is declared as a pointer to the variable on left.
@@ -567,6 +646,7 @@ mem_addr <-&> node_a;                # mem_addr stores the physical address of n
 ```
 
 ## 2. Constrained Tiny Pointers (tny-ptr)
+
 - `tny-ptr`: An 8-bit or 16-bit offset pointer relative to a base register or local scratchpad, eliminating 64-bit pointer overhead in constrained embedded registers and GPU shared memory.
 
 ```vetra
@@ -574,6 +654,7 @@ tny-ptr offset_ptr <- 0x1F;          # 8-bit offset relative to base segment
 ```
 
 ## 3. Physical & Virtual Page Table Mapping (page, vpage)
+
 - `page`: Configures physical hardware page frames in the memory management unit (MMU).
 - `vpage`: Configures two-stage virtual memory page mappings and hugepage tables (4 KB, 2 MB, 1 GB).
 
@@ -593,6 +674,7 @@ vpage virtual_mapping <- {
 ```
 
 ## 4. Memory Allocators
+
 - Comprehensive memory allocation primitives:
   - `alloc(size)` / `dealloc(&ptr)`: High-level heap allocator with type safety.
   - `malloc(size)`: Raw uninitialized memory allocation.
@@ -618,6 +700,7 @@ vdealloc(&aligned_page);
 ```
 
 ## 5. Garbage Collection & Memory Defragmentation (gc, dfrag)
+
 - `gc`: Triggers a synchronous or asynchronous garbage collection sweep.
 - `dfrag`: Compacts fragmented heap arenas and coalesces free memory chunks.
 
@@ -678,6 +761,7 @@ $overload <- "0.0.1"
 # 10. CONCURRENCY, DMA TRANSFERS & HARDWARE INTEGRATION
 
 ## 1. SIME Vectorized Containers across GPU Lanes
+
 - Containers can be allocated in contiguous vector batches and processed across GPU warps without boundary divergence:
 
 ```vetra
@@ -695,6 +779,7 @@ $bulk: ($name <- "vector_container_ops"; $model <- SIME){
 ```
 
 ## 2. Direct Memory Access (DMA) Block Transfers (dma_copy)
+
 - Performs asynchronous hardware memory transfers between buffers and devices without CPU intervention:
 
 ```vetra
@@ -707,6 +792,7 @@ dma_copy(
 ```
 
 ## 3. Critical Section Protection (en, dis-en)
+
 - Hardware register or container locking:
 
 ```vetra
@@ -723,13 +809,15 @@ en intr;                             # restore interrupts
 To support Go-style concurrency alongside microprocessor-style execution at zero abstraction cost, the type system natively exposes five first-class runtime container/descriptor primitives:
 
 ## 1. Routine Context Descriptors (`$routine_frame`, `$micro_frame`, `$nano_reg_ctx`)
-| Descriptor Type | Size | `$vmem` Tier Placement | Contents |
-| :--- | :--- | :--- | :--- |
-| **`$routine_frame`** | `2 KB - 8 KB` (dynamic) | `$tier2_dram` | Saved GPR/FPU callee registers, stack base/limit pointers, panic unwind landing pad, `$worker_pool` backlink. |
-| **`$micro_frame`** | `128 B - 512 B` (fixed `$struct`) | `$tier0_cache` / `$tier1_hbm` | Compact 16-bit `$tny-ptr` continuation state ID, live local variables, `$chan` wait node. |
-| **`$nano_reg_ctx`** | `64 B` (1 cache line / reg file) | Hardware GPR / SIMD regs | Immediate operands, predicate mask bits (`k0-k7`), and 64-bit return slot; zero heap allocation. |
+
+| Descriptor Type      | Size                              | `$vmem` Tier Placement        | Contents                                                                                                      |
+| :------------------- | :-------------------------------- | :---------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **`$routine_frame`** | `2 KB - 8 KB` (dynamic)           | `$tier2_dram`                 | Saved GPR/FPU callee registers, stack base/limit pointers, panic unwind landing pad, `$worker_pool` backlink. |
+| **`$micro_frame`**   | `128 B - 512 B` (fixed `$struct`) | `$tier0_cache` / `$tier1_hbm` | Compact 16-bit `$tny-ptr` continuation state ID, live local variables, `$chan` wait node.                     |
+| **`$nano_reg_ctx`**  | `64 B` (1 cache line / reg file)  | Hardware GPR / SIMD regs      | Immediate operands, predicate mask bits (`k0-k7`), and 64-bit return slot; zero heap allocation.              |
 
 ## 2. Typed Lock-Free Channels (`$chan<T>`) & Worker Pools (`$worker_pool`)
+
 ```vetra
 # Unbuffered synchronous rendezvous channel (cap: 0)
 $var: $chan[Signal, cap: 0] sync_handoff;
@@ -747,6 +835,7 @@ $worker_pool: "compute_swarm_pool" {
 ```
 
 ## 3. Hardware-Style Pipeline Latches (`$latch`) & Reorder Buffer (`$rob`)
+
 - **`$latch[STAGE_A_STAGE_B]`**: Clocked/triggered double-buffered register container (`IF_ID`, `ID_EX`, `EX_MEM`, `MEM_WB`) holding instruction word, valid/bubble bit, branch prediction epoch, and forwarding tags.
 - **`$rob[T, capacity: N]`**: Circular superscalar Reorder Buffer backed by `$vmem.$tier0_cache` allocating sequence IDs (`rob_idx`) at dispatch, tracking out-of-order completion flags (`completed = true`), and retiring contiguous committed entries strictly in program order (squashing speculative faults instantaneously).
 
@@ -833,3 +922,7 @@ $pl: ($name <- "register_dma_ring_pipeline"; $threading <- SIME; $pipelining <- 
     $stage: "WB"  <- $nano_routine:"advance_ring_tail_commit"();
 }
 ```
+
+### Canonical `Origin` Deduplication & `±Delta` Storage Across All Containers & Types
+
+Every buffer, register bank, array (`$arr`, `$buf`), dynamic collection (`$list`, `$dict`, `$tuple`, `$set`), and user `$struct` keeps its **own distinct, independent logical `$vmem` address**, while [`__vetragot__`](dunder-variables-and-special-identifiers.md) (`memory-safety.md`) automatically deduplicates identical values into a **single shared physical `Origin`** and encodes similar values as **`Origin ± delta`** across `$tier0_cache` (CPU/GPU cache), `$tier1_vram` (GPU VRAM), `$tier2_dram` (Host RAM), `$tier3_cxl`, `$tier4_zram`, and `$tier5_storage` (NVMe Storage)—executing atomic Copy-on-Write / Re-Delta updates on writes so sibling containers/variables never alias or break.

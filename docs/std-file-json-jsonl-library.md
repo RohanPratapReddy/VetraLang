@@ -1,6 +1,6 @@
 # JSON, JSONL, JSON5, GEOJSON & SCHEMA FILES LIBRARY ($std:$file:json)
 
-- **NOTE**: This specification defines the complete **JSON, JSON Lines (NDJSON), JSON5/JSONC, GeoJSON, Pointer, Patch & Schema Validation File Library** (`$std:$file:json`, `$default` scope), extending core SIMD codecs in [`std-encoding-library.md`](std-encoding-library.md) for file-backed streaming, mmap DOM navigation, transactional log tailing, RFC 6901 Pointer, RFC 6902 Patch, and Draft-2020-12 Schema validation.
+- **NOTE**: This specification defines the complete **JSON, JSON Lines (NDJSON), JSON5/JSONC, GeoJSON, Pointer, Patch & Schema Validation File Library** (`$std:$file:json`, `$default` scope), extending core SIMD codecs in [`std-encoding-library.md`](std-encoding-library.md) for file-backed streaming, mmap DOM navigation, transactional log tailing, RFC 6901 Pointer, RFC 6902 Patch, and Draft-2020-12 Schema validation. For `DataFrame`/`Series` JSON ingestion (`read_json`, `json_normalize`) and orientation exports (`to_json`), see [`$std::dataframe`](std-dataframe-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -10,15 +10,17 @@
 
 | Sub-Namespace | Formats & Standards | `$vmem` Tier Affinity |
 | :--- | :--- | :--- |
-| **`$std:$file:json::dom`** | `.json`, `.geojson`, On-Demand SIMD tape DOM, `Decimal128`/`BigInt` numbers, `DupKeyPolicy` | `$vmem.$tier0_cache` / `$tier2_dram` |
-| **`$std:$file:json::jsonl`** | `.jsonl`, `.ndjson` streaming line reader, byte-offset checkpointed tailer & append journal | `$vmem.$tier2_dram` -> `$tier5_storage` |
+| **`$std:$file:json::dom`** | `.json`, `.geojson`, Python `json` parity (`load`/`loads`, `dump`/`dumps`, `JSONDecoder`, `JSONEncoder`, `JSONDecodeError`), SIMD tape DOM | `$vmem.$tier0_cache` / `$tier2_dram` |
+| **`$std:$file:json::jsonl`** | `.jsonl`, `.ndjson` streaming reader (`jsonlines`), `ijson` SAX event parser (`IJsonParser`), byte-offset checkpointed tailer & appender | `$vmem.$tier2_dram` -> `$tier5_storage` |
 | **`$std:$file:json::config`** | `.json5`, `.jsonc` comment-, trailing-comma- & span-preserving editor | `$vmem.$tier2_dram` |
-| **`$std:$file:json::query`** | RFC 6901 Pointer (`/a/b/0`), RFC 6902 JSON Patch (`add`/`remove`/`replace`/`test`), Merge Patch (RFC 7396) | Stack / Zero-copy views |
-| **`$std:$file:json::schema`** | JSON Schema Draft-2020-12 compiled validator + `$std::generics` Serde derives | `.rodata` / Compiled matcher |
+| **`$std:$file:json::query`** | RFC 6901 Pointer (`/a/b/0`), RFC 6902 JSON Patch (`add`/`remove`/`replace`/`test`), Merge Patch (RFC 7396), JSONPath | Stack / Zero-copy views |
+| **`$std:$file:json::schema`** | JSON Schema Draft-2020-12 compiled validator (`Draft202012Validator`, `FormatChecker`, `ValidationError`) + Serde derives | `.rodata` / Compiled matcher |
 
 ---
 
-# 2. FILE DOM, NUMBER PRECISION & JSON5/JSONC COMMENTS (`$std:$file:json::dom` & `config`)
+# 2. PYTHON `json` STDLIB PARITY, FILE DOM, PRECISION & JSON5/JSONC (`$std:$file:json::dom` & `config`)
+
+Full parity with Python's `json` stdlib (`load`, `loads`, `dump`, `dumps`, `JSONDecoder`, `JSONEncoder`, `raw_decode`, `JSONDecodeError`, hooks) plus SIMD memory-mapped tape DOM (`orjson` / `simdjson` speed), `Decimal128` / `BigInt` arbitrary precision, `Json5Extended`, and GeoJSON RFC 7946:
 
 ```vetra
 $enum: JsonDialect : uint8 {
@@ -31,15 +33,58 @@ $enum: JsonDialect : uint8 {
 
 $enum: DupKeyPolicy : uint8 { RejectError = 0, KeepFirst = 1, KeepLast = 2 }
 
+$struct: JSONDecodeError {
+    $field: String msg;
+    $field: String doc;
+    $field: usize pos;
+    $field: usize lineno;
+    $field: usize colno;
+}
+
 $struct: JsonReadOptions {
     $field: JsonDialect dialect;
     $field: usize max_nesting_depth;          # Default 256 (stack/DoS bomb protection)
     $field: DupKeyPolicy duplicate_keys;
     $field: bool preserve_comments_and_spans; # Enables lossless round-trip on tsconfig/settings files
     $field: bool arbitrary_precision_numbers;
+    $field: bool allow_nan;                   # Python json allow_nan (NaN, Infinity, -Infinity)
+    $field: bool strict_control_chars;        # Python JSONDecoder strict flag (reject unescaped control chars)
+}
+
+$struct: JsonEncoderOptions {
+    $field: bool skipkeys;                    # Python json skipkeys
+    $field: bool ensure_ascii;                # Python json ensure_ascii (default true / configurable false)
+    $field: bool check_circular;              # Python json check_circular cycle guard
+    $field: bool allow_nan;
+    $field: bool sort_keys;
+    $field: Option[usize] indent;
+    $field: (String, String) separators;      # Default (", ", ": ") or compact (",", ":")
+}
+
+$cls: ($name <- "JSONDecoder") {
+    $attr: strict: bool;
+    $attr: opts: JsonReadOptions;
+
+    $static $method: "new"(JsonReadOptions opts) -> JSONDecoder;
+    $method: "decode"(str s) -> Result[JsonValue, JSONDecodeError];
+    $method: "raw_decode"(str s, usize idx) -> Result[(JsonValue, usize), JSONDecodeError];
+    $method: "decode_with_hooks"(str s, Fn[(Map[String, JsonValue]) -> JsonValue] object_hook, Fn[(str) -> JsonValue] parse_float, Fn[(str) -> JsonValue] parse_int, Fn[(str) -> JsonValue] parse_constant) -> Result[JsonValue, JSONDecodeError];
+}
+
+$cls: ($name <- "JSONEncoder") {
+    $attr: opts: JsonEncoderOptions;
+
+    $static $method: "new"(JsonEncoderOptions opts) -> JSONEncoder;
+    $method: "encode"(const &JsonValue obj) -> Result[String, FileFormatError];
+    $method: "iterencode"(const &JsonValue obj) -> JsonTokenChunkIter;
+    $method: "default_fallback"(const &Any obj) -> Result[JsonValue, FileFormatError];
 }
 
 $cls: ($name <- "JsonFile") {
+    $static $method: "load"[R: Reader](R fp, JsonReadOptions opts) -> Result[JsonValue, JSONDecodeError];
+    $static $method: "loads"(str s, JsonReadOptions opts) -> Result[JsonValue, JSONDecodeError];
+    $static $method: "dump"[W: Writer](const &JsonValue obj, W fp, JsonEncoderOptions opts) -> Result[void, IoFailure];
+    $static $method: "dumps"(const &JsonValue obj, JsonEncoderOptions opts) -> Result[String, FileFormatError];
     $static $method: "open_mmap"(str path, JsonReadOptions opts) -> Result[JsonDocument, FileFormatError];
     $static $method: "parse_typed"[T: JsonDeserialize](str path, JsonReadOptions opts) -> Result[T, FileFormatError];
     $static $method: "write_pretty"[T: JsonSerialize](str path, const &T obj, uint8 indent_spaces) -> Result[void, SystemError];
@@ -49,21 +94,36 @@ $cls: ($name <- "JsonFile") {
 
 ---
 
-# 3. STREAMING `.jsonl` READER, TAILER & CHECKPOINTED APPENDER (`$std:$file:json::jsonl`)
+# 3. STREAMING `.jsonl` & `ijson` SAX EVENT PARSER (`$std:$file:json::jsonl`)
 
-Designed for multi-gigabyte ML training corpora, audit trails, and structured log streams without loading the whole file into memory:
+Designed for multi-gigabyte ML training corpora, audit trails, and incremental SAX event streaming without loading the whole document into memory:
 
 ```vetra
+$enum: IJsonEventKind : uint8 { StartMap = 0, EndMap = 1, MapKey = 2, StartArray = 3, EndArray = 4, Null = 5, Boolean = 6, Number = 7, StringVal = 8 }
+
+$struct: IJsonEvent {
+    $field: String prefix;
+    $field: IJsonEventKind event;
+    $field: JsonValue value;
+}
+
 $struct: JsonlCheckpoint {
     $field: uint64 file_inode;
     $field: uint64 byte_offset;
     $field: uint64 line_number;
 }
 
+$cls: ($name <- "IJsonParser") {
+    $static $method: "parse"[R: Reader](R stream) -> IJsonEventIter;                    # ijson.parse(f)
+    $static $method: "items"[R: Reader](R stream, str prefix) -> IJsonItemIter;         # ijson.items(f, "rows.item")
+    $static $method: "kvitems"[R: Reader](R stream, str prefix) -> IJsonKvIter;         # ijson.kvitems(f, "meta")
+}
+
 $cls: ($name <- "JsonlStreamReader") {
     $static $method: "open"(str path, JsonReadOptions opts) -> Result[JsonlStreamReader, SystemError];
     $static $method: "resume_from"(str path, JsonlCheckpoint ckpt) -> Result[JsonlStreamReader, SystemError];
     $method: "next_line"[T: JsonDeserialize]() -> Result[Option[T], FileFormatError];
+    $method: "next_value"() -> Result[Option[JsonValue], FileFormatError];
     $method: "checkpoint"() -> JsonlCheckpoint;
 }
 
@@ -77,7 +137,7 @@ $cls: ($name <- "JsonlAppender") {
 
 ---
 
-# 4. JSON POINTER (RFC 6901), PATCH (RFC 6902) & SCHEMA VALIDATION (`$std:$file:json::query` & `schema`)
+# 4. JSON POINTER (RFC 6901), PATCH (RFC 6902), JSONPATH & DRAFT-2020-12 SCHEMA (`$std:$file:json::query` & `schema`)
 
 ```vetra
 $enum: JsonPatchOpKind : uint8 { Add = 0, Remove = 1, Replace = 2, Move = 3, Copy = 4, Test = 5 }
@@ -89,15 +149,33 @@ $struct: JsonPatchOp {
     $field: Option[JsonValue] value;
 }
 
+$struct: SchemaValidationError {
+    $field: String message;
+    $field: Vec[String] instance_path;
+    $field: Vec[String] schema_path;
+    $field: String validator;
+}
+
+$cls: ($name <- "JsonPointer") {
+    $static $method: "parse"(str rfc6901_ptr) -> Result[JsonPointer, FileFormatError];
+    $method: "resolve"(const &JsonValue doc) -> Result[&JsonValue, FileFormatError];
+    $method: "set"(mut &JsonValue doc, JsonValue val) -> Result[void, FileFormatError];
+}
+
 $cls: ($name <- "JsonDocument") {
     $method: "pointer"(str rfc6901_ptr) -> Option[&JsonValue];
+    $method: "jsonpath"(str jsonpath_expr) -> Result[Vec[&JsonValue], FileFormatError];
     $method: "apply_patch"(const &[JsonPatchOp] ops) -> Result[void, FileFormatError];
+    $static $method: "make_diff"(const &JsonValue src, const &JsonValue dst) -> Vec[JsonPatchOp];
     $method: "merge_patch"(const &JsonValue rfc7396_patch) -> void;
 }
 
 $cls: ($name <- "JsonSchemaValidator") {
     $static $method: "compile_from_file"(str schema_path) -> Result[JsonSchemaValidator, FileFormatError];
-    $method: "validate"(const &JsonDocument doc) -> Result[void, Vec[DiagnosticReport]];
+    $static $method: "from_schema_value"(const &JsonValue schema) -> Result[JsonSchemaValidator, FileFormatError];
+    $method: "is_valid"(const &JsonValue instance) -> bool;
+    $method: "validate"(const &JsonDocument doc) -> Result[void, Vec[SchemaValidationError]];
+    $method: "iter_errors"(const &JsonValue instance) -> Vec[SchemaValidationError];
 }
 ```
 
@@ -141,9 +219,9 @@ $stmac: ($name <- "jsonl_stream_appender_fsm"; $model <- "finite-state-machines"
 
 ```vetra
 $export: {
-    $enum:   { JsonDialect, DupKeyPolicy, JsonPatchOpKind },
-    $struct: { JsonReadOptions, JsonlCheckpoint, JsonPatchOp, $state_jsonl_closed, $state_jsonl_ready, $state_jsonl_simd_valid, $state_jsonl_synced, $state_jsonl_corrupt_eol },
-    $obj:    { JsonFile, JsonlStreamReader, JsonlAppender, JsonDocument, JsonSchemaValidator },
+    $enum:   { JsonDialect, DupKeyPolicy, IJsonEventKind, JsonPatchOpKind },
+    $struct: { JSONDecodeError, JsonReadOptions, JsonEncoderOptions, IJsonEvent, JsonlCheckpoint, JsonPatchOp, SchemaValidationError, GeoJsonFeatureCollection, $state_jsonl_closed, $state_jsonl_ready, $state_jsonl_simd_valid, $state_jsonl_synced, $state_jsonl_corrupt_eol },
+    $obj:    { JSONDecoder, JSONEncoder, JsonFile, IJsonParser, JsonlStreamReader, JsonlAppender, JsonPointer, JsonDocument, JsonSchemaValidator },
     $stmac:  { jsonl_stream_appender_fsm }
 }
 ```

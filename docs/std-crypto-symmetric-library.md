@@ -142,9 +142,211 @@ $fn: "seal_vaes_pclmul_pipeline"(&$buf[u8, 32] key, &$buf[u8] aad, &$buf[u8] pla
     $ret Aes256GcmSiv::seal_envelope(key, aad, plaintext);
 }
 
+```
+
+---
+
+## 5. PyCA `Fernet`, Streaming `Cipher` / `Mode`, Full AEAD Suite, `Padding` & `KeyWrap`
+
+> Complete Python `cryptography` (`fernet`, `hazmat.primitives.ciphers`, `ciphers.aead`, `ciphers.modes`, `padding`, `keywrap`, and `decrepit.ciphers`) surface in `$std::crypto::fernet` and `$std::crypto::cipher`. Note: `XChaCha20Poly1305` and `AesXts` / `AesKeyWrap` / `AesCbc` in Sections 1–2 complement the PyCA streaming and one-shot types below.
+
+```vetra
+// ==========================================
+// A. High-Level Symmetric Authenticated Encryption (Fernet & MultiFernet)
+// ==========================================
+$cls: "Fernet" {
+    $static $method: "generate_key"() -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<Fernet, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] data) -> Vec<u8>;
+    $mtd:"encrypt_at_time"(&self, &$buf[u8] data, u64 current_time) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] token, Option<u64> ttl <- None) -> Result<Vec<u8>, InvalidToken>;
+    $mtd:"decrypt_at_time"(&self, &$buf[u8] token, Option<u64> ttl, u64 current_time) -> Result<Vec<u8>, InvalidToken>;
+    $mtd:"extract_timestamp"(&self, &$buf[u8] token) -> Result<u64, InvalidToken>;
+}
+
+$cls: "MultiFernet" {
+    $static $method: "new"(Vec<Fernet> fernets) -> Result<MultiFernet, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] msg) -> Vec<u8>;
+    $mtd:"encrypt_at_time"(&self, &$buf[u8] msg, u64 current_time) -> Vec<u8>;
+    $mtd:"rotate"(&self, &$buf[u8] msg) -> Result<Vec<u8>, InvalidToken>;
+    $mtd:"decrypt"(&self, &$buf[u8] msg, Option<u64> ttl <- None) -> Result<Vec<u8>, InvalidToken>;
+    $mtd:"decrypt_at_time"(&self, &$buf[u8] msg, Option<u64> ttl, u64 current_time) -> Result<Vec<u8>, InvalidToken>;
+    $mtd:"extract_timestamp"(&self, &$buf[u8] msg) -> Result<u64, InvalidToken>;
+}
+
+// ==========================================
+// B. PyCA Cipher Traits, Algorithms & Modes (ciphers / ciphers.modes)
+// ==========================================
+$trait: CipherAlgorithm {
+    $fn:"name"(&self) -> str;
+    $fn:"key_sizes"(&self) -> Vec<usize>;
+    $fn:"key_size"(&self) -> usize;
+}
+
+$trait: BlockCipherAlgorithm : CipherAlgorithm {
+    $fn:"block_size"(&self) -> usize;
+}
+
+$trait: Mode {
+    $fn:"name"(&self) -> str;
+    $fn:"validate_for_algorithm"(&self, &dyn CipherAlgorithm algorithm) -> Result<void, UnsupportedAlgorithm>;
+}
+
+$trait: ModeWithInitializationVector : Mode { $fn:"initialization_vector"(&self) -> Vec<u8>; }
+$trait: ModeWithTweak                : Mode { $fn:"tweak"(&self) -> Vec<u8>; }
+$trait: ModeWithNonce                : Mode { $fn:"nonce"(&self) -> Vec<u8>; }
+$trait: ModeWithAuthenticationTag    : ModeWithInitializationVector { $fn:"tag"(&self) -> Option<Vec<u8>>; $fn:"min_tag_length"(&self) -> usize; }
+
+$trait: CipherContext {
+    $fn:"update"(&mut self, &$buf[u8] data) -> Result<Vec<u8>, AlreadyFinalized>;
+    $fn:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result<usize, AlreadyFinalized>;
+    $fn:"finalize"(&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
+}
+
+$trait: AEADCipherContext {
+    $fn:"authenticate_additional_data"(&mut self, &$buf[u8] data) -> Result<void, AlreadyUpdated>;
+}
+
+$trait: AEADEncryptionContext : CipherContext, AEADCipherContext {
+    $fn:"tag"(&self) -> Result<Vec<u8>, NotYetFinalized>;
+}
+
+$trait: AEADDecryptionContext : CipherContext, AEADCipherContext {
+    $fn:"finalize_with_tag"(&mut self, &$buf[u8] tag) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "AES"       $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<AES, InvalidKey>;       $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "AES128"    $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<AES128, InvalidKey>;    $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "AES256"    $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<AES256, InvalidKey>;    $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "Camellia"  $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<Camellia, InvalidKey>;  $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "ChaCha20"  $impl CipherAlgorithm      { $static $method: "new"(&$buf[u8] key, &$buf[u8, 16] nonce) -> Result<ChaCha20, InvalidKey>; $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"nonce"() -> Vec<u8>; }
+$cls: "SM4"       $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<SM4, InvalidKey>;       $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "TripleDES" $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<TripleDES, InvalidKey>; $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+// Decrepit / legacy ciphers (hazmat.decrepit.ciphers.algorithms) — retain strictly for legacy protocol interop
+$cls: "CAST5"     $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<CAST5, InvalidKey>;     $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "SEED"      $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<SEED, InvalidKey>;      $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "Blowfish"  $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<Blowfish, InvalidKey>;  $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+$cls: "ARC4"      $impl CipherAlgorithm      { $static $method: "new"(&$buf[u8] key) -> Result<ARC4, InvalidKey>;      $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; }
+$cls: "IDEA"      $impl BlockCipherAlgorithm { $static $method: "new"(&$buf[u8] key) -> Result<IDEA, InvalidKey>;      $mtd:"name"() -> str; $mtd:"key_sizes"() -> Vec<usize>; $mtd:"key_size"() -> usize; $mtd:"block_size"() -> usize; }
+
+$cls: "CBC"  $impl ModeWithInitializationVector { $static $method: "new"(&$buf[u8] iv) -> CBC;  $mtd:"name"() -> str; $mtd:"initialization_vector"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "CTR"  $impl ModeWithNonce                { $static $method: "new"(&$buf[u8] nonce) -> CTR; $mtd:"name"() -> str; $mtd:"nonce"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "OFB"  $impl ModeWithInitializationVector { $static $method: "new"(&$buf[u8] iv) -> OFB;  $mtd:"name"() -> str; $mtd:"initialization_vector"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "CFB"  $impl ModeWithInitializationVector { $static $method: "new"(&$buf[u8] iv) -> CFB;  $mtd:"name"() -> str; $mtd:"initialization_vector"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "CFB8" $impl ModeWithInitializationVector { $static $method: "new"(&$buf[u8] iv) -> CFB8; $mtd:"name"() -> str; $mtd:"initialization_vector"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "XTS"  $impl ModeWithTweak                { $static $method: "new"(&$buf[u8, 16] tweak) -> XTS; $mtd:"name"() -> str; $mtd:"tweak"() -> Vec<u8>; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "ECB"  $impl Mode                         { $static $method: "new"() -> ECB; $mtd:"name"() -> str; $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>; }
+$cls: "GCM"  $impl ModeWithAuthenticationTag {
+    $static $method: "new"(&$buf[u8] iv, Option<Vec<u8>> tag <- None, usize min_tag_length <- 16usize) -> GCM;
+    $mtd:"name"() -> str;
+    $mtd:"initialization_vector"() -> Vec<u8>;
+    $mtd:"tag"() -> Option<Vec<u8>>;
+    $mtd:"min_tag_length"() -> usize;
+    $mtd:"validate_for_algorithm"(&&dyn CipherAlgorithm a) -> Result<void, UnsupportedAlgorithm>;
+}
+
+$cls: "Cipher" {
+    $static $method: "new"(&dyn CipherAlgorithm algorithm, Option<&dyn Mode> mode) -> Result<Cipher, UnsupportedAlgorithm>;
+    $mtd:"encryptor"(&self) -> Result<Box<dyn CipherContext>, UnsupportedAlgorithm>;
+    $mtd:"decryptor"(&self) -> Result<Box<dyn CipherContext>, UnsupportedAlgorithm>;
+    $mtd:"aead_encryptor"(&self) -> Result<Box<dyn AEADEncryptionContext>, UnsupportedAlgorithm>;
+    $mtd:"aead_decryptor"(&self) -> Result<Box<dyn AEADDecryptionContext>, UnsupportedAlgorithm>;
+}
+
+// ==========================================
+// C. One-Shot AEAD Suite (ciphers.aead + Stream Primitives)
+// ==========================================
+$cls: "AESGCM" {
+    $static $method: "generate_key"(u32 bit_length) -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<AESGCM, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "AESGCMSIV" {
+    $static $method: "generate_key"(u32 bit_length) -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<AESGCMSIV, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "AESOCB3" {
+    $static $method: "generate_key"(u32 bit_length) -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<AESOCB3, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "AESSIV" {
+    $static $method: "generate_key"(u32 bit_length) -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<AESSIV, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] data, Option<Vec<Vec<u8>>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] data, Option<Vec<Vec<u8>>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "AESCCM" {
+    $static $method: "generate_key"(u32 bit_length) -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key, usize tag_length <- 16usize) -> Result<AESCCM, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "ChaCha20Poly1305" {
+    $static $method: "generate_key"() -> Vec<u8>;
+    $static $method: "new"(&$buf[u8] key) -> Result<ChaCha20Poly1305, InvalidKey>;
+    $mtd:"encrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Vec<u8>;
+    $mtd:"decrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] data, Option<Vec<u8>> associated_data) -> Result<Vec<u8>, InvalidTag>;
+}
+
+$cls: "XSalsa20" {
+    $static $method: "new"(&$buf[u8, 32] key, &$buf[u8, 24] nonce) -> XSalsa20;
+    $mtd:"xor_keystream"(&mut self, &$buf[u8] input) -> Vec<u8>;
+}
+
+$cls: "AesCtr"     { $static $method: "new"(&$buf[u8] key, &$buf[u8, 16] nonce) -> Result<AesCtr, InvalidKey>; $mtd:"process"(&mut self, &$buf[u8] data) -> Vec<u8>; }
+$cls: "Aes128Gcm"  { $static $method: "new"(&$buf[u8, 16] key) -> Aes128Gcm; $mtd:"encrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] pt, &$buf[u8] aad) -> Vec<u8>; $mtd:"decrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] ct, &$buf[u8] aad) -> Result<Vec<u8>, InvalidTag>; }
+$cls: "Aes256Gcm"  { $static $method: "new"(&$buf[u8, 32] key) -> Aes256Gcm; $mtd:"encrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] pt, &$buf[u8] aad) -> Vec<u8>; $mtd:"decrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] ct, &$buf[u8] aad) -> Result<Vec<u8>, InvalidTag>; }
+$cls: "Aes256Ccm"  { $static $method: "new"(&$buf[u8, 32] key, usize tag_len <- 16usize) -> Aes256Ccm; $mtd:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] pt, &$buf[u8] aad) -> Vec<u8>; $mtd:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] ct, &$buf[u8] aad) -> Result<Vec<u8>, InvalidTag>; }
+
+// ==========================================
+// D. Symmetric Padding & RFC 3394 / 5649 KeyWrap
+// ==========================================
+$trait: PaddingContext {
+    $fn:"update"(&mut self, &$buf[u8] data) -> Result<Vec<u8>, AlreadyFinalized>;
+    $fn:"finalize"(&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
+}
+
+$cls: "PKCS7" {
+    $static $method: "new"(usize block_size) -> Result<PKCS7, InvalidKey>;
+    $mtd:"padder"(&self) -> Box<dyn PaddingContext>;
+    $mtd:"unpadder"(&self) -> Box<dyn PaddingContext>;
+}
+
+$cls: "ANSIX923" {
+    $static $method: "new"(usize block_size) -> Result<ANSIX923, InvalidKey>;
+    $mtd:"padder"(&self) -> Box<dyn PaddingContext>;
+    $mtd:"unpadder"(&self) -> Box<dyn PaddingContext>;
+}
+
+$fn:"aes_key_wrap"(&$buf[u8] wrapping_key, &$buf[u8] key_to_wrap) -> Result<Vec<u8>, InvalidKey>;
+$fn:"aes_key_unwrap"(&$buf[u8] wrapping_key, &$buf[u8] wrapped_key) -> Result<Vec<u8>, InvalidUnwrap>;
+$fn:"aes_key_wrap_with_padding"(&$buf[u8] wrapping_key, &$buf[u8] key_to_wrap) -> Result<Vec<u8>, InvalidKey>;
+$fn:"aes_key_unwrap_with_padding"(&$buf[u8] wrapping_key, &$buf[u8] wrapped_key) -> Result<Vec<u8>, InvalidUnwrap>;
+
 $export: {
     AeadAlg, CiphertextEnvelope, Aes256GcmSiv, XChaCha20Poly1305, Ascon128a,
     AesXts, AesKeyWrap, FpeFf1, AesCbc, NonceGuard, symmetric_key_rotation_fsm,
+    Fernet, MultiFernet,
+    CipherAlgorithm, BlockCipherAlgorithm, Mode, ModeWithInitializationVector,
+    ModeWithTweak, ModeWithNonce, ModeWithAuthenticationTag,
+    CipherContext, AEADCipherContext, AEADEncryptionContext, AEADDecryptionContext,
+    AES, AES128, AES256, Camellia, ChaCha20, SM4, TripleDES,
+    CAST5, SEED, Blowfish, ARC4, IDEA,
+    CBC, CTR, OFB, CFB, CFB8, XTS, ECB, GCM, Cipher,
+    AESGCM, AESGCMSIV, AESOCB3, AESSIV, AESCCM, ChaCha20Poly1305,
+    XSalsa20, AesCtr, Aes128Gcm, Aes256Gcm, Aes256Ccm,
+    PaddingContext, PKCS7, ANSIX923,
+    aes_key_wrap, aes_key_unwrap, aes_key_wrap_with_padding, aes_key_unwrap_with_padding,
     $state_sym_key_active, $state_sym_soft_limit, $state_sym_rotating,
     $state_sym_decrypt_only, $state_sym_shredded, $state_sym_tag_tamper_fault,
     seal_vaes_pclmul_pipeline

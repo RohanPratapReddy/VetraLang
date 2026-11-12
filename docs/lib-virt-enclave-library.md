@@ -27,6 +27,7 @@ The `$lib::virt::enclave` non-standard package library (`$installed`) provides a
 ```
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::virt::enclave`, package `"lib.virt.enclave"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.virt.enclave" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
+- **Enclave AEX & `#VC` / `#VE` Trap Bridge**: SGX Asynchronous Enclave Exit (`AEX`) interrupts, SEV-SNP `#VC`, and TDX `#VE` (`X86Vector::VirtualizationExc`) sanitization coordinate with `PrivilegeViolationError` (`E8203`), `InterruptFrame`, and `IsrErrorBridge` in [`$std::interrupts`](std-interrupts-library.md).
 ---
 
 ## 2. Core Struct Definitions

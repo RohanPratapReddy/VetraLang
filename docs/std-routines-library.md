@@ -4,6 +4,7 @@
 - **NOTE**: Every container, buffer, pipeline (`$pl` / `$pipeline` — including complicated/switchable topologies backed by `$std::flowchart` in `std-flowchart-library.md`), state machine (`$stmac`), struct (`$struct`), function/routine (`$fn`/`$routine`/`$micro_routine`/`$nano_routine`/`$pico_routine`), and class (`$cls`/`$obj`) exported by `$std::routines` implements the **`$@` Python-style decorator & capability-attachment protocol**, allowing developers to attach them directly atop definitions or usage sites via `$@`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
+- **Interrupt & Bottom-Half Bridge**: Hardware top-half ISRs (`IrqReturn::WakeBottomHalf`) defer execution onto `$routine` / `$micro_routine` / `$nano_routine` `$worker_pool` queues (`ThreadedIrqWorker`) governed by `$tc` watermark backpressure and `$rob` `$flush` squashing via [`$std::interrupts`](std-interrupts-library.md).
 
 ---
 
@@ -243,6 +244,31 @@ $struct: TrafficControllerPolicy {
     $preempt_quantum_us: uint32;
 }
 
+$struct: ElasticComputeMemPolicy {
+    $keep_vmem_logical_invariant: bool;
+    $anti_cpufull_wm_pct: uint8;
+    $anti_gpufull_wm_pct: uint8;
+    $anti_oom_spill_to_storage: bool;
+    $allow_cpu_gpu_compute_offload: bool;
+}
+
+$struct: HeteroCoExecMeshPolicy {
+    $cpu_weight_pct: uint8;
+    $gpu_weight_pct: uint8;
+    $mpu_npu_weight_pct: uint8;
+    $barrier_free_cross_fetch: bool;
+    $allow_cross_tier_vmem_read: bool;
+}
+
+$struct: SaturationTelemetrySnapshot {
+    $cpu_util_pct: uint8;
+    $gpu_util_pct: uint8;
+    $vram_util_pct: uint8;
+    $dram_util_pct: uint8;
+    $storage_spill_bytes: uint64;
+    $rerouted_compute_ops: uint64;
+}
+
 $struct: TcWatermarkMetrics {
     $p0_depth: uint32;
     $p1_depth: uint32;
@@ -351,7 +377,7 @@ Every orchestrator class below supports standalone construction **AND** Python-s
 
 1. **`MultiScaleRoutineEngine`**: Unified runtime spawning and lowering tasks across Tier 4 (`$hyperthread`/`$thread`), Tier 3 (`$routine`), Tier 2 (`$micro_routine`), Tier 1 (`$nano_routine`), and Tier 0 (`$pico_routine`).
 2. **`HyperthreadWorkerPool`**: Elastic H-T-W-R pool mapping SMT siblings (`H`) and OS threads (`T`) to workers (`W`) running Chase-Lev work-stealing deques and `sysmon` syscall handoffs.
-3. **`TrafficControllerGovernor` (`$tc`)**: Enforces `$p0/$p1/$p2` priority lanes, watermark backpressure (`$stall` on `$high_watermark`, `$resume` below `$low_watermark`), locality-ordered `$steal`, and dynamic worker autoscaling.
+3. **`TrafficControllerGovernor` (`$tc`)**: Enforces `$p0/$p1/$p2` priority lanes, watermark backpressure (`$stall` on `$high_watermark`, `$resume` below `$low_watermark`), locality-ordered `$steal`, dynamic worker autoscaling, and elastic `CPU ↔ GPU` compute + `RAM/VRAM ↔ ZRAM/Storage` movement (via [`__stackpointer__`](dunder-variables-and-special-identifiers.md)) so heavy-parameter DL workloads and high-traffic bursts never halt from `oom`, `cpufull`, or `gpufull`.
 4. **`SerialPipelineController`**: Drives scalar in-order `IF -> ID -> EX -> MEM -> WB` stages separated by `$latch` registers with RAW `$forward` bypasses, `$stall` hazard bubbles, and `$flush` recovery.
 5. **`ParallelSuperscalarPipeline`**: Drives `W`-wide multi-issue reservation stations (`||>`), out-of-order `MIME`/`SIME` worker dispatch, and strict in-order `$rob` retirement.
 6. **`UnpipelinedMonolithicRunner`**: Executes sequential `SISE` tasks with `$pipelining: none` (zero latch/hazard overhead, deterministic latency).
@@ -372,12 +398,38 @@ $cls: ($name <- "TrafficControllerGovernor") {
     $method: "admit_task"(NanoRegQuantum q) -> bool { ret true; }
     $method: "balance_smt_steals"() -> uint32 { ret 0; }
     $method: "check_watermarks"() -> BackpressureAction { ret BackpressureAction.InjectStall; }
+    $method: "route_heavy_workload"(ElasticComputeMemPolicy elastic_cfg) -> SaturationTelemetrySnapshot {
+        # Enforces host/VPS singleton arbitration across all attached .vtra task namespaces (prevents E8310 collisions)
+        # Spawns 2^k async $tc_worker_clone / GOT / mover clones when ring pressure >= 75%, despawns after cooldown <= 25%
+        # Enforces $p0 preemptive compute shielding (bg_bw_cap_pct <= 15%) and anti-thrash cooldown hysteresis
+        # Runs $p2 ECC scrubbing (E8312), periodic single-slot lossless AEAD checkpointing in $boot_hot_ckpt_zone (E8314),
+        # immediate delete on clean exit or 30m..7d fault retention, and PWR_FAIL IST1/IST2 drain (E8313)
+        # On L1 async ring overflow / clone fault (E8311) -> sibling steal or $p1 inline drain; on L4 GPU/link loss -> zero-drop CPU/DRAM remigration
+        ret SaturationTelemetrySnapshot {
+            $cpu_util_pct: 40; $gpu_util_pct: 40; $vram_util_pct: 40; $dram_util_pct: 40;
+            $storage_spill_bytes: 0; $rerouted_compute_ops: 0;
+        };
+    }
 
     # Python-style Decorator Entrypoint for $@ TrafficControllerGovernor(...)
     $method: "$wrap"[Target](Target target) -> Target {
         @preserve_meta;
         ret target;
     }
+}
+
+$fn:"tc_route_heavy_workload"(ElasticComputeMemPolicy elastic_cfg) -> SaturationTelemetrySnapshot {
+    ret SaturationTelemetrySnapshot {
+        $cpu_util_pct: 40; $gpu_util_pct: 40; $vram_util_pct: 40; $dram_util_pct: 40;
+        $storage_spill_bytes: 0; $rerouted_compute_ops: 0;
+    };
+}
+$fn:"tc_avoid_halt_on_pressure"(uint8 high_wm_pct <- 85) -> bool { ret true; }
+$fn:"tc_dispatch_hetero_coexec"(BulkTaskBatchHeader batch, HeteroCoExecMeshPolicy mesh_cfg) -> SaturationTelemetrySnapshot {
+    ret SaturationTelemetrySnapshot {
+        $cpu_util_pct: 65; $gpu_util_pct: 75; $vram_util_pct: 60; $dram_util_pct: 55;
+        $storage_spill_bytes: 0; $rerouted_compute_ops: batch.item_count;
+    };
 }
 
 $cls: ($name <- "ParallelSuperscalarPipeline") {
@@ -827,6 +879,9 @@ $export: {
         chan_select,
         tc_register_pool,
         tc_steal_from_sibling,
+        tc_route_heavy_workload,
+        tc_avoid_halt_on_pressure,
+        tc_dispatch_hetero_coexec,
         pipeline_forward_bypass,
         pipeline_inject_stall,
         pipeline_flush_rob,
@@ -857,6 +912,9 @@ $export: {
         HazardStallSignal,
         RobReorderEntry,
         TrafficControllerPolicy,
+        ElasticComputeMemPolicy,
+        HeteroCoExecMeshPolicy,
+        SaturationTelemetrySnapshot,
         TcWatermarkMetrics,
         WorkerStealStats,
         BulkTaskBatchHeader,
@@ -920,7 +978,7 @@ $export: {
 | `E_RTN_PICO_ALLOC_FORBIDDEN` | Heap allocation attempted inside `$pico_routine` (`$warp_routine`) | Rejected at compile time; use register-resident `$tier0_cache` |
 | `E_TC_WATERMARK_INVERTED` | `low_watermark >= high_watermark` in `TrafficControllerPolicy` | Rejected by `$comptime` validator |
 
-- **Theoretical Speedup**: Attaching `pl_parallel_superscalar_rob_8w` + `HyperthreadWorkerPool` via `$@` scales independent bulk work up to `W x K` (`issue_width x pipeline_stages`) over unpipelined scalar loops while `$tc` prevents queue overflow via `$high_watermark` `$stall` signals.
+- **Theoretical Speedup**: Attaching `pl_parallel_superscalar_rob_8w` + `HyperthreadWorkerPool` via `$@` scales independent bulk work up to `W x K` (`issue_width x pipeline_stages`) over unpipelined scalar loops while a **VPS/host-wide singleton `$tc` governor** arbitrates all concurrent `.vtra` files and task namespaces on the unified `$vmem` array (`E8310` collision prevention), prevents queue overflow via `$high_watermark` `$stall` signals, enforces **`$p0` preemptive compute shielding (`$bg_bw_cap_pct: 15%`) + `$anti_thrash_cooldown_us` (`250us`) hysteresis**, dynamically **spawns `2^k` asynchronous worker/shard clones (`$tc_worker_clone`, `$got_shard_clone`, `$sp_mover_clone`) under exponential bursts and despawns them back to solo once load returns to minimal (`E8311` work-steal protected)**, drives asynchronous wait-free **combined `CPU + GPU + MPU` co-execution** with hardware fast-path `$vmem` cross-fetch (`< 1 ns`, `$hw_fastpath_no_syscall: true`), and cooperates with [`__stackpointer__`](dunder-variables-and-special-identifiers.md) (`memory-safety.md`) to elastically spill cold data (`RAM/VRAM ↔ ZRAM/Storage`) under `cpufull` / `gpufull` / `oom`, scrub ECC bit-flips (`E8312`), flush `PWR_FAIL` traps (`E8313`), and emit **single-slot lossless hypercompressed backend-AEAD checkpoints** in `$boot_hot_ckpt_zone` (deleted immediately on clean exit; `30m..7d` TTL on fault before auto-reap, `E8314`)—surviving **L1 async ring saturation (`$p1` inline drain)** and **L4 GPU/CXL/NPU link failure (zero-drop CPU+DRAM remigration + `$tier5_storage` WAL, `E8309`)**.
 - **Zero-Cost Decorator Release Lowering**: Under `release` and `realtime` build profiles, `$@` chains resolve and inline at compile time with zero dynamic wrapper indirection.
 - **Borrow & ROB Safety**: Static `$borrow_checker` verification runs post-`$@`-expansion to guarantee `Send`/`Sync` channel moves and `$rob` strict in-order exception squashing across all worker tiers.
 

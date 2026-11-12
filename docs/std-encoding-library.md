@@ -80,20 +80,41 @@ $class: "MsgPackCodec" {
 
 ---
 
-# 4. TRANSCODING & UNICODE VALIDATION ($std::encoding::base64 & unicode)
+# 4. TRANSCODING, `base64`/`binascii`/`quopri`/`codecs` & UNICODE VALIDATION ($std::encoding::base64, codec, cbor & unicode)
+
+Full parity with Python's `base64` (`b64`, `b32`, `b32hex`, `b16`, `b85`, `a85`, `z85`), `binascii` (`hexlify`/`unhexlify`, `crc32`, `crc_hqx`), `quopri`, `codecs` (`Codec`, `IncrementalEncoder`, `IncrementalDecoder`, error handlers `strict`/`ignore`/`replace`/`backslashreplace`/`surrogateescape`, BOM constants), plus RFC 8949 `CborCodec` and `BsonCodec`:
 
 ```vetra
+$enum: CodecErrorPolicy : u8 { Strict = 0, Ignore = 1, Replace = 2, BackslashReplace = 3, SurrogateEscape = 4 }
+
 $class: "Base64Codec" {
     $fn:"encode"(&$buf[u8] data, bool url_safe) -> string;
     $fn:"decode"(string base64_str) -> Result<$buf[u8], string>;
+    $fn:"b32encode"(&$buf[u8] data, bool hex_alphabet <- false) -> string;
+    $fn:"b32decode"(string s, bool casefold <- false) -> Result<$buf[u8], string>;
+    $fn:"b85encode"(&$buf[u8] data, bool adobe_a85 <- false) -> string;
+    $fn:"b85decode"(string s, bool adobe_a85 <- false) -> Result<$buf[u8], string>;
+    $fn:"z85encode"(&$buf[u8] data) -> string;
+    $fn:"z85decode"(string s) -> Result<$buf[u8], string>;
 }
 
 $class: "HexCodec" {
     $fn:"encode"(&$buf[u8] data) -> string;
     $fn:"decode"(string hex_str) -> Result<$buf[u8], string>;
+    $fn:"crc32"(&$buf[u8] data, u32 value <- 0) -> u32;
+    $fn:"crc_hqx"(&$buf[u8] data, u16 init_crc <- 0) -> u16;
+    $fn:"quopri_encode"(&$buf[u8] data, bool quotetabs <- false) -> $buf[u8];
+    $fn:"quopri_decode"(&$buf[u8] data) -> $buf[u8];
 }
 
-$class: "UnicodeTranscoder" {
+$class: "CborCodec" {                          # RFC 8949 Concise Binary Object Representation (cbor2 parity)
+    $fn:"dumps"[T](&T value) -> Result<$buf[u8], string>;
+    $fn:"loads"[T](&$buf[u8] data) -> Result<T, string>;
+}
+
+$class: "UnicodeTranscoder" {                  # Python codecs module parity + BOM constants
+    $fn:"encode_with_policy"(string text, string encoding, CodecErrorPolicy errors) -> Result<$buf[u8], string>;
+    $fn:"decode_with_policy"(&$buf[u8] bytes, string encoding, CodecErrorPolicy errors) -> Result<string, string>;
     $fn:"validate_utf8"(&$buf[u8] bytes) -> bool;
     $fn:"utf8_to_utf16"(string utf8_str) -> $list<u16>;
     $fn:"utf16_to_utf8"(&$list<u16> utf16_words) -> string;
@@ -198,6 +219,7 @@ $export: {
         MsgPackCodec,
         Base64Codec,
         HexCodec,
+        CborCodec,
         UnicodeTranscoder
     };
     $struct: {
@@ -209,7 +231,8 @@ $export: {
         $state_json_syntax_error
     };
     $enum: {
-        JsonType
+        JsonType,
+        CodecErrorPolicy
     };
     $stmac: {
         json_simd_parser_fsm

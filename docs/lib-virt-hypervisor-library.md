@@ -8,6 +8,7 @@ The `$lib::virt::hypervisor` non-standard package library (`$installed`) provide
 - **Virtual CPU Register State & VmExit Descriptors**: `$vmem.$tier1_sram` / fast DRAM
 - **Guest Execution Page Buffers & MSR Intercept Bitmaps**: `$vmem.$tier2_dram`
 - **Addressing Model**: Universal 256-bit memory addressing running in compact 64-bit physical pointer mode.
+- **Interrupt & Virtual IRQ Bridge**: VMX/SVM VM-exit external-interrupt/NMI interception and `vAPIC`/`vGIC` guest IRQ injection integrate with `InterruptKind::VirtualIrq`, `VirtualIrqLine`, `InterruptFrame`, and `NestedExceptionTrap` (`E8215`) in [`$std::interrupts`](std-interrupts-library.md).
 
 ```
        +---------------------------------------------------------+

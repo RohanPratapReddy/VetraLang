@@ -18,6 +18,8 @@
 | **`$std::process::affinity`** | CPU core affinity masks (`sched_setaffinity`), NUMA domain memory binding | CPU Hardware Core Mask |
 | **`$std::process::signals`** | Signal trapping (`SIGINT`, `SIGTERM`, `SIGHUP`), graceful shutdown arbiters | Host OS Signal Queue |
 
+- **Software Trap & Affinity Bridge**: `$std::process::signals` traps (`SIGINT`/`SIGTERM`/`SIGHUP`) and `$std::process::affinity` CPU masks align with `InterruptKind::SoftwareTrap`, `IrqControllerChip::set_affinity`, and `IsrErrorBridge` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. SUBPROCESS CREATION & STREAM PIPELINING ($std::process::exec)

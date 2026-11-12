@@ -1,6 +1,6 @@
 # END-TO-END SECURITY, CRYPTOGRAPHY & HARDWARE ENCLAVES SPECIFICATION
 
-- **NOTE**: This specification defines the complete cryptographic primitives, side-channel attack mitigations, constant-time arithmetic (`$const_time`), secure memory zeroization (`$secure_zero`), and hardware security enclave integration of **Vetra**. For the full 7-file standard library APIs (hashes/XOF/KDF, AEAD/XTS/FPE, Diffie–Hellman/ECC/BLS, Post-Quantum `ML-KEM`/`ML-DSA`/Noise/Double-Ratchet, and ZK/MPC/FHE), see [`$std::crypto`](std-crypto-library.md).
+- **NOTE**: This specification defines the complete cryptographic primitives, side-channel attack mitigations, constant-time arithmetic (`$const_time`), secure memory zeroization (`$secure_zero`), and hardware security enclave integration of **Vetra**. For the full 8-file `$std::crypto` APIs (hashes/`hashlib`/XOF/KDF/`HOTP`/`TOTP`, Fernet/AEAD/Cipher/Modes/KeyWrap, Diffie–Hellman/ECC/BLS, Post-Quantum `ML-KEM`/`ML-DSA`/`FN-DSA`/RSA/DSA/Noise/TLS 1.3, X.509/PKI/OCSP/PKCS#12/Verification, and ZK/MPC/FHE) see [`$std::crypto`](std-crypto-library.md), and for Python `ssl` (`SSLContext`/`SSLSocket`/`MemoryBIO`), `pyOpenSSL`, and CA trust stores see [`$std::ssl`](std-ssl-tls-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 

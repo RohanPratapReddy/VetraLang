@@ -1,7 +1,7 @@
 # END-TO-END UNIFIED VIRTUAL MEMORY ($vmem) & MEMORY SAFETY SPECIFICATION
 
 - **NOTE**: This specification defines the complete end-to-end architecture, 256-bit scalable unified virtual memory topology, compile-time borrow-checking, dynamic tier assignment, and memory safety mechanics of the native **`$vmem` Subsystem**.
-- **NOTE**: For the complete Standard Library API covering bulk/cryptographic memory operations, strict-provenance pointers, `Pin`, cross-tier `$vmem` DMA/protection ops, and all safety type castings (`checked_cast`, `Pod`, `bit_cast`, `$dyn_cast`, `$transmute`), see [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) (`$std::memops` / `$std::cast`).
+- **NOTE**: For the complete Standard Library API covering bulk/cryptographic memory operations, strict-provenance pointers, `Pin`, cross-tier `$vmem` DMA/protection ops, and all safety type castings (`checked_cast`, `Pod`, `bit_cast`, `$dyn_cast`, `$transmute`), see [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md) (`$std::memops` / `$std::cast`). For hardware `#PF` page-fault traps, dedicated `IST` interrupt stack slots, and SMP TLB shootdown IPIs, see [`std-interrupts-library.md`](std-interrupts-library.md) (`$std::interrupts`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Phase-0 `$vmem` array & tier modification dunders (`__vmem_*__`) are governed by [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -9,19 +9,21 @@
 
 # 1. ARCHITECTURAL OVERVIEW & THE 256-BIT UNIFIED VIRTUAL MEMORY CONCEPT ($vmem)
 
-## 1. Engine Core Philosophy & The Unified Memory Space
-The **`$vmem` Subsystem** establishes a single, cohesive, Vetra-owned unified virtual memory space that spans all physical and virtual memory resources across the entire computing fabric:
-- **CPU L1/L2/L3 Caches & GPU Caches**: Transparently mapped as ultra-low-latency cache tiers ($<1\text{ ns} - 10\text{ ns}$).
-- **GPU High-Bandwidth Video RAM (HBM3 / GDDR6)**: High-throughput accelerator memory ($2.4\text{ TB/s}$).
+## 1. Engine Core Philosophy, Unified Memory Space & Zero-Barrier Cross-Fetch
+The **`$vmem` Subsystem** establishes a single, cohesive, Vetra-owned unified virtual memory space that spans all physical and virtual memory resources across the entire heterogeneous computing fabric (**CPU cores + GPU SMs + NPU/MPU/TPU accelerators**):
+- **Breaking Single-Device Silos (Combined `CPU + GPU + MPU` Memory Access)**: Unlike conventional languages that segregate CPU Host RAM from GPU VRAM behind manual `cudaMemcpy` barriers and bounce buffers, `$vmem` allows **GPU SMs & MPUs/NPUs to directly cross-reference and cross-fetch data in CPU Host DDR5 / CXL**, and **CPU cores to directly cross-reference and cross-fetch data in GPU HBM3 VRAM / MPU SRAM**, using the identical logical `$vmem` address with zero serialization barriers—powering simultaneous mixed CPU+GPU+MPU execution on heavy workloads, DL training, and inference.
+- **CPU L1/L2/L3 Caches & GPU/MPU Caches**: Transparently mapped as ultra-low-latency cache tiers ($<1\text{ ns} - 10\text{ ns}$).
+- **GPU High-Bandwidth Video RAM (HBM3 / GDDR6) & MPU Scratchpads**: High-throughput accelerator memory ($2.4\text{ TB/s}$).
 - **System Host Memory (DDR5 DRAM)**: Low-latency general system memory ($100\text{ GB/s}$).
-- **CXL 3.0 Coherent Memory Fabric**: Cache-coherent disaggregated expansion memory pools.
+- **CXL 3.0 Coherent Memory Fabric**: Cache-coherent disaggregated expansion memory pools (`CXL.mem` / `CXL.cache`).
 - **Storage-Converted RAM (ZRAM / Compressed Paging)**: Compressed high-speed volatile storage memory tiers.
 - **Direct NVMe Solid-State Storage**: Ultra-high-capacity kernel-bypass persistent storage arrays.
 
-## 2. Complete Language Ownership & Zero-Leak Invariant
-- **Total Memory Control**: Every byte of memory allocated by the program is owned, tracked, and managed exclusively by the Vetra runtime inside `$vmem`.
-- **Elimination of Raw Unmanaged Pointers**: Vetra completely abstracts raw physical memory addresses and OS virtual addresses behind verified `$vmem` unified references.
-- **Zero Memory Leaks Guarantee**: Combining compile-time ownership semantics, non-lexical lifetimes, and precise generational heap compaction ensures that no allocated block escapes reclamation or remains uncollected.
+## 2. Strict `$vmem`-Only Addressing, Host/VPS Singleton Controller & Zero Physical-Address Access
+- **VPS/Host-Wide Singleton Backend Controller & Single `$vmem` Array**: On any physical host, VM, or VPS, **exactly one** `$vetra_host_ctrl` singleton backend controller governs **one single unified `$vmem` global memory array** shared across *all* concurrent `.vtra` code files, processes, and task executions. Independent `.vtra` tasks attach as `PKEY`/`MPK`-isolated `task_namespace_id` tenants (`Bits [255:64]` in `__vmem_addr_partition_map__`) instead of booting competing memory managers—preventing inter-file VRAM/DRAM/Storage/queue collisions (`HostSingletonCollisionError` `E8310`) while enabling secure cross-file `Origin ± Delta` deduplication.
+- **Total Memory Control**: Every byte of memory allocated by any program on the host is owned, tracked, and managed exclusively inside that unified **`$vmem`** array.
+- **Strict `$vmem`-Only Pointer Invariant (Zero Physical RAM/CPU/GPU/Storage Access)**: Every pointer, reference, `$ref`, `$tny-ptr`, `*const T`, `*mut T`, FFI handle, and container cursor accesses **ONLY** Vetra's logical `$vmem` global array—**NEVER**, directly or indirectly, actual raw physical addresses in Host DDR5 RAM, CPU/GPU caches, GPU HBM3 VRAM, CXL, ZRAM, or NVMe Storage (`ForbiddenPhysicalAddressError` `E8307`).
+- **Sealed `__vetragot__` Indirection & Zero-Leak Guarantee**: Logical `$vmem` handles link to physical tiers solely through Ring-0/MPK-sealed **`__vetragot__`** (*Vetra Global Offset Table*, forbidden to user code: `E8306`) with periodic CSPRNG offset rotation (`got_epoch++`), paired with compile-time ownership, non-lexical lifetimes, and precise compaction so no leaked address can ever be exploited and no block escapes reclamation.
 
 ## 3. 256-Bit Universal Addressing Architecture & Dual-Mode Active Footprint
 To ensure future-proof scaling for planetary-scale distributed fabrics, exascale supercomputing, and disaggregated CXL memory grids, `$vmem` standardizes on a **256-bit universal address format** (`uint256`), while defaulting to a **lower 64-bit active footprint** (`compact_64`) to conserve memory and preserve CPU/GPU cache line density.
@@ -282,22 +284,23 @@ $bulk: ($name <- "vmem_mime_pipeline"; $model <- MIME){
 - Address collisions, duplicate physical page mappings, and invalid pointer casts between architectures are mathematically impossible.
 
 ## 2. Direct Peer-to-Peer (P2P) Memory Routing & Upper 192-Bit Decoding
-- The **Traffic Controller** (`$tc`) orchestrates data movements across `$vmem` tiers:
-  - In `extended_256` mode, the `$tc` inspects `Bits [255:128]` to identify cluster fabrics and hardware tiers, routing packets over InfiniBand/RoCEv2 or PCIe P2P without host CPU bounce buffers.
-  - In `compact_64` mode, routing is handled entirely within local MMU/DMA channels at wire speed.
+- The **Traffic Controller** (`$tc`) orchestrates both **data tier movements** across `$vmem` physical tiers (`$tier0_cache` ↔ `$tier1_vram` ↔ `$tier2_dram` ↔ `$tier3_cxl` ↔ `$tier4_zram` ↔ `$tier5_storage`) AND **elastic compute routing (`CPU ↔ GPU`)**:
+  - In `extended_256` mode, `$tc` inspects `Bits [255:128]` to identify cluster fabrics, compute affinity (`CPU`/`GPU`/`NPU`), and hardware tiers, routing packets over InfiniBand/RoCEv2 or PCIe P2P without host CPU bounce buffers.
+  - In `compact_64` mode, routing is handled within local MMU/DMA channels at wire speed.
+  - Under `oom`, `cpufull` (CPU core/L1-L3/RAM saturation), or `gpufull` (GPU VRAM/SM saturation), `$tc` works lock-step with `__stackpointer__`, `__addr_trans_table__`, and `__addr_ref_table__` to throttle, compact, spill cold blocks to ZRAM/NVMe storage, and migrate compute shards across CPU ↔ GPU so **no running task halts due to full usage**.
 
 ```vetra
 $traffic_controller: ($name <- "vmem_tc_arbiter"){
     $priority_queues: {
-        $p0: (weight: 60, preemptive: true);   # Low-latency cache / VRAM transactions
-        $p1: (weight: 30, preemptive: false);  # System DRAM streaming
-        $p2: (weight: 10, preemptive: false);  # Background storage migration
+        $p0: (weight: 60, preemptive: true);   # Low-latency hot compute / VRAM / L1-L3 cache transactions
+        $p1: (weight: 30, preemptive: false);  # Host DRAM / CPU<->GPU elastic compute spillover
+        $p2: (weight: 10, preemptive: false);  # Background ZRAM & NVMe storage page-out / prefetch
     };
 
     $backpressure: {
-        $high_watermark: 0.85;                # 85% bandwidth saturation triggers throttle
+        $high_watermark: 0.85;                # 85% mem / cpufull / gpufull saturation triggers elastic route
         $low_watermark: 0.40;
-        $action: throttle;
+        $action: reroute;                     # Elastic CPU<->GPU + RAM/VRAM<->Storage movement before throttle/pause
     };
 }
 ```
@@ -329,6 +332,207 @@ $dfrag: ($target_arena <- $vmem.$tier2_dram){
     $coalesce_hugepages: true;       # merges free pages into 2 MB / 1 GB hugepages
 }
 ```
+
+## 3. `__stackpointer__` Invariant Logical `$vmem` + Elastic Backend Movement (`CPU ↔ GPU` & `RAM/VRAM ↔ Storage`)
+While Vetra's **`$vmem` logical global unified memory array** and program addresses remain **100% invariant** to user code and DL/concurrent kernels, **`__stackpointer__`** continuously drives both **backend memory movement** and **backend compute migration** under [`$tc`](execution-engine.md) arbitration across CPU/GPU caches (`$tier0_cache`), GPU VRAM (`$tier1_vram`), Host DDR5 RAM (`$tier2_dram`), CXL (`$tier3_cxl`), storage-converted ZRAM (`$tier4_zram`), and NVMe Storage (`$tier5_storage`):
+
+| Logical Plane (`$vmem` Invariant) | Physical Backend Action Driven by `__stackpointer__` + `$tc` | Workload Trigger |
+| :--- | :--- | :--- |
+| Same logical `$arr`/`$param`/`$preg` coordinates | **1. Flush & Contiguous Compaction**: Immediately flush finished variables/containers (`$zero_on_free`) and slide active surviving & new variables into contiguous lower offsets (`$dfrag`). | Scope exit, `$gc` sweep, fragmentation $> 25\%$ |
+| Same logical tensor / KV-cache handle | **2. Anti-`gpufull` Spill & GPU→CPU Reroute**: Stream cold model weights, optimizer moments (`$preg`), activations, and paged KV caches `$tier1_vram -> $tier2_dram / $tier4_zram / $tier5_storage`; offload overflowing matrix/expert/inference micro-batches onto CPU AVX-512/AMX `MIME` lanes. | Heavy-parameter LLM/MoE training or long-context inference (`gpufull >= 0.85`) |
+| Same logical `$routine` / `$buf` queue coordinate | **3. Anti-`cpufull` Spill & CPU→GPU Burst**: Compact live task containers, stream dormant worker states/queues to `$tier4_zram / $tier5_storage`, and burst data-parallel / SIMD compute slices onto free GPU `SIME` warps with `$tc` shaping. | High-traffic concurrent/parallel requests (`cpufull >= 0.85`) |
+| Same logical `$vmem` address read/write | **4. Predictive Storage↔RAM/VRAM Recall**: Ahead of the next Transformer layer, backward VJP block, or awakened `$routine`, prefetch pages from `$tier5_storage / $tier4_zram -> $tier2_dram / $tier1_vram` without blocking the task. | Hysteresis recovery (`<= 0.40`) or next-layer prefetch |
+
+```text
+LOGICAL $vmem VIEW (100% UNCHANGED TO USER PROGRAM / DL KERNELS):
+[ Handle A @ 0x0010 | Handle B @ 0x2000 | Handle C @ 0x8000 ]  <-- Addresses NEVER break or drift
+         |                   |                   |
+  =====  __addr_trans_table__  +  __addr_ref_table__ (Atomic Lock-Step Remap + Epoch Check)  =====
+         v                   v                   v
+PHYSICAL BACKEND (MOVED BY __stackpointer__ + $tc TO PREVENT OOM / CPUFULL / GPUFULL HALT):
+- Compute Nodes : GPU SM/Warp <==== $tc Elastic Compute Route ====> CPU Core (AVX-512 / AMX)
+- Memory Tiers  : [Live A + B Contiguous in VRAM/DRAM] <==> [ZRAM / NVMe Storage ($tier5_storage)]
+```
+
+## 4. `__addr_trans_table__` & `__addr_ref_table__` Coherent Relocation & Illegal-Access Blocking
+Because live variables, containers, model shards, and compute kernels physically relocate between CPU/GPU and Cache/VRAM/RAM/ZRAM/Storage during execution while `$vmem` logical addresses stay constant, Vetra enforces hardware-assisted reference integrity through two closed Phase-0 engine tables (never addressable inside user `$fn`/`$cls` — exposed read-only via [`$std::memops::vmem`](std-memory-ops-and-casting-library.md)):
+
+| Phase-0 Engine Table | Tracked Record Tuple | Exact Runtime Guarantee |
+| :--- | :--- | :--- |
+| **`__addr_trans_table__`** *(Address Translation Table)* | `(handle_id, logical_vaddr, phys_ptr, byte_len, phys_tier, compute_node, coherence_domain, epoch_gen, flags)` | Maps the **invariant logical `$vmem` address** to the live physical address (`CPU`/`GPU`/`MPU`/`NPU` + `$tier0_cache..$tier5_storage`) across compaction, barrier-free `GPU↔CPU↔MPU` cross-fetch (`MESI`/`CXL.cache`/`NVLink-C2C`/`HMM`), compute swaps, and storage spills (`CLWB` + [`$std::interrupts`](std-interrupts-library.md) TLB shootdown IPI). |
+| **`__addr_ref_table__`** *(Address Reference Table)* | `(ref_slot_id, referent_id, ref_site_addr, borrow_kind, compute_affinity, coherence_domain, epoch_gen, valid_bit)` | Registers every active `&`, `&mut`, `$ref`, `$tny-ptr`, tensor slice, cross-device `CPU↔GPU↔MPU` pointer, container cursor, and closure capture. Atomically backpatches pointers during relocation AND **invalidates (`valid_bit <- 0`, `epoch_gen += 1`) refs to flushed objects**. |
+
+- **Zero Forbidden / Cross-Object Corruption**: If buggy FFI code, a deferred callback, or a stale handle attempts to dereference a flushed address—or reads an operand mid-flight after CPU↔GPU / Storage migration—the epoch/reference check verifies `ref.epoch_gen == trans.epoch_gen`, `valid_bit == 1`, and matching MPK/MTE keys, trapping any mismatch (`StaleAddrRefError` `E8301` / `IllegalRelocatedAccessError` `E8302`).
+
+## 5. Compaction, Elastic Routing & Address Translation State Machine (`vmem_compaction_reloc_fsm`)
+
+```vetra
+$struct: $state_cmp_idle                 { $id: 0;  $name: "CMP_IDLE_CONTIGUOUS"; $sp_offset: uint64; }
+$struct: $state_cmp_flushing_dead        { $id: 1;  $name: "CMP_FLUSHING_COMPLETED_VARS"; $reclaimed_bytes: uint64; }
+$struct: $state_cmp_sliding_live         { $id: 2;  $name: "CMP_SLIDING_SURVIVING_DATA"; $moved_bytes: uint64; }
+$struct: $state_cmp_storage_stream       { $id: 3;  $name: "CMP_STREAMING_RAM_VRAM_STORAGE"; $spilled_bytes: uint64; }
+$struct: $state_cmp_compute_reroute      { $id: 4;  $name: "CMP_REROUTING_CPU_GPU_COMPUTE"; $rerouted_tasks: uint32; }
+$struct: $state_cmp_got_rekey_rotate     { $id: 5;  $name: "CMP_ROTATING_VETRAGOT_OFFSETS"; $got_epoch: uint64; }
+$struct: $state_cmp_got_dedup_delta_cow  { $id: 6;  $name: "CMP_GOT_DEDUP_DELTA_COW"; $origin_slot: uint64; $delta_bytes: uint32; $cow_promoted: bool; }
+$struct: $state_cmp_async_shadow_stage   { $id: 7;  $name: "CMP_ASYNC_SHADOW_PRESTAGE"; $shadow_slot: uint64; $bg_bw_pct: uint8; }
+$struct: $state_cmp_backpatch_refs       { $id: 8;  $name: "CMP_BACKPATCHING_ADDR_REF_TABLE"; $refs_updated: uint32; }
+$struct: $state_cmp_commit_trans         { $id: 9;  $name: "CMP_COMMITTED_TRANS_EPOCH"; $epoch_gen: uint64; }
+$struct: $state_cmp_illegal_trapped       { $id: 10; $name: "CMP_STALE_OR_ILLEGAL_ACCESS_TRAP"; $err_code: uint32; }
+$struct: $state_cmp_catastrophic_fallback  { $id: 11; $name: "CMP_CATASTROPHIC_FALLBACK_SURVIVE"; $fallback_level: uint8; $wal_flushed: bool; }
+$struct: $state_cmp_clone_spawn_shard      { $id: 12; $name: "CMP_ASYNC_EXPONENTIAL_CLONE_SPAWN"; $active_clones: uint32; $shard_bits: uint8; }
+$struct: $state_cmp_clone_drain_despawn    { $id: 13; $name: "CMP_ASYNC_MIN_TRAFFIC_CLONE_DESPAWN"; $drained_entries: uint64; $remaining_clones: uint32; }
+$struct: $state_cmp_ecc_failover_repair    { $id: 14; $name: "CMP_ECC_FAILOVER_RECONSTRUCT"; $retired_pages: uint32; $reconstructed_blocks: uint64; }
+$struct: $state_cmp_periodic_hw_ckpt       { $id: 15; $name: "CMP_PERIODIC_AEAD_HOT_CKPT"; $ping_pong_slot: uint8; $compressed_bytes: uint64; }
+
+$stmac: ($name <- "vmem_compaction_reloc_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_cmp_idle;
+
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_flushing_dead, $guard <- (var_usage_completed == true || oom_pressure_high == true || cpufull_high == true || gpufull_high == true)) {
+        $current_state <- &$state_cmp_flushing_dead;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_async_shadow_stage, $guard <- (bg_shadow_prestage_ready == true)) {
+        $current_state <- &$state_cmp_async_shadow_stage;
+    }
+    $transition: ($from <- &$state_cmp_async_shadow_stage, $to <- &$state_cmp_got_rekey_rotate, $guard <- (got_periodic_timer_fired == true)) {
+        $current_state <- &$state_cmp_got_rekey_rotate;
+    }
+    $transition: ($from <- &$state_cmp_async_shadow_stage, $to <- &$state_cmp_got_dedup_delta_cow, $guard <- (shared_origin_write_or_redelta == true)) {
+        $current_state <- &$state_cmp_got_dedup_delta_cow;
+    }
+    $transition: ($from <- &$state_cmp_async_shadow_stage, $to <- &$state_cmp_catastrophic_fallback, $guard <- (shadow_build_failed_or_pool_empty == true)) {
+        $current_state <- &$state_cmp_catastrophic_fallback;
+    }
+    $transition: ($from <- &$state_cmp_flushing_dead, $to <- &$state_cmp_sliding_live, $guard <- (live_gaps_detected == true)) {
+        $current_state <- &$state_cmp_sliding_live;
+    }
+    $transition: ($from <- &$state_cmp_sliding_live, $to <- &$state_cmp_storage_stream, $guard <- (tier_headroom_low == true)) {
+        $current_state <- &$state_cmp_storage_stream;
+    }
+    $transition: ($from <- &$state_cmp_storage_stream, $to <- &$state_cmp_compute_reroute, $guard <- (cpufull_or_gpufull == true)) {
+        $current_state <- &$state_cmp_compute_reroute;
+    }
+    $transition: ($from <- &$state_cmp_sliding_live, $to <- &$state_cmp_backpatch_refs, $guard <- (contiguous_slide_ok == true && compute_or_tier_spill_not_needed == true)) {
+        $current_state <- &$state_cmp_backpatch_refs;
+    }
+    $transition: ($from <- &$state_cmp_storage_stream, $to <- &$state_cmp_backpatch_refs, $guard <- (tier_spill_done == true && cpufull_or_gpufull == false)) {
+        $current_state <- &$state_cmp_backpatch_refs;
+    }
+    $transition: ($from <- &$state_cmp_compute_reroute, $to <- &$state_cmp_backpatch_refs, $guard <- (compute_handoff_ready == true)) {
+        $current_state <- &$state_cmp_backpatch_refs;
+    }
+    $transition: ($from <- &$state_cmp_got_rekey_rotate, $to <- &$state_cmp_backpatch_refs, $guard <- (got_offsets_rerandomized == true)) {
+        $current_state <- &$state_cmp_backpatch_refs;
+    }
+    $transition: ($from <- &$state_cmp_got_dedup_delta_cow, $to <- &$state_cmp_backpatch_refs, $guard <- (cow_or_redelta_committed == true)) {
+        $current_state <- &$state_cmp_backpatch_refs;
+    }
+    $transition: ($from <- &$state_cmp_backpatch_refs, $to <- &$state_cmp_commit_trans, $guard <- (all_refs_updated == true)) {
+        $current_state <- &$state_cmp_commit_trans;
+    }
+    $transition: ($from <- &$state_cmp_commit_trans, $to <- &$state_cmp_idle, $guard <- (epoch_barrier_cleared == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_catastrophic_fallback, $to <- &$state_cmp_idle, $guard <- (fallback_contained_ok == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_catastrophic_fallback, $guard <- (ring_overflow_or_hw_link_drop == true)) {
+        $current_state <- &$state_cmp_catastrophic_fallback;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_clone_spawn_shard, $guard <- (exp_traffic_burst_detected == true && clone_count < clone_max_per_host)) {
+        $current_state <- &$state_cmp_clone_spawn_shard;
+    }
+    $transition: ($from <- &$state_cmp_clone_spawn_shard, $to <- &$state_cmp_idle, $guard <- (ebr_shard_flip_done == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_clone_spawn_shard, $to <- &$state_cmp_catastrophic_fallback, $guard <- (clone_pool_exhausted_or_fault == true)) {
+        $current_state <- &$state_cmp_catastrophic_fallback;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_clone_drain_despawn, $guard <- (solo_load_cooldown_elapsed == true && clone_count > 1)) {
+        $current_state <- &$state_cmp_clone_drain_despawn;
+    }
+    $transition: ($from <- &$state_cmp_clone_drain_despawn, $to <- &$state_cmp_idle, $guard <- (clone_ring_drained_zero_drop == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_ecc_failover_repair, $guard <- (ecc_ce_retire_or_due_trap == true)) {
+        $current_state <- &$state_cmp_ecc_failover_repair;
+    }
+    $transition: ($from <- &$state_cmp_ecc_failover_repair, $to <- &$state_cmp_idle, $guard <- (ecc_page_retired_or_parity_restored == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_periodic_hw_ckpt, $guard <- (ckpt_timer_or_pwr_fail_fired == true)) {
+        $current_state <- &$state_cmp_periodic_hw_ckpt;
+    }
+    $transition: ($from <- &$state_cmp_periodic_hw_ckpt, $to <- &$state_cmp_idle, $guard <- (atomic_slot_superblock_flipped == true)) {
+        $current_state <- &$state_cmp_idle;
+    }
+    $transition: ($from <- &$state_cmp_idle, $to <- &$state_cmp_illegal_trapped, $guard <- (epoch_mismatch_or_stale_ref == true || got_tamper_or_phys_addr == true)) {
+        $current_state <- &$state_cmp_illegal_trapped;
+    }
+}
+```
+
+## 6. Sealed `__vetragot__` *(Vetra Global Offset Table)* & Periodic CSPRNG Offset Rotation
+Every pointer and address dereference in Vetra operates **strictly over `$vmem` logical coordinates**—direct or indirect access to physical RAM, CPU caches, GPU VRAM, CXL, or NVMe Storage addresses is completely blocked:
+1. **Ring-0 / MPK Sealed `__vetragot__` (`vetragot` = 8 chars, Phase-0 Engine-Only)**: `__vetragot__` is the sole internal linkage table mapping logical `$vmem` handles to hidden physical backend offsets across `__addr_trans_table__` + `__addr_ref_table__`. It resides in enclave/Ring-0-locked pages (`PROT_NONE`, `PKRU=0` to user code); any attempt by `$fn`, `$cls`, FFI, reflection, or inline asm to inspect, dereference, scan, or modify `__vetragot__` fails at compile time (`E0801..E0803`, `E0808`) or traps immediately (`ForbiddenVetraGotAccessError` `E8306`).
+2. **Physical Address Forgery & Leak Prevention**: Trying to fabricate, cast, or dereference a raw physical DDR5/VRAM/Cache/Storage pointer outside `$vmem` traps immediately via `#PF`/`#GP` (`$std::interrupts`) into `ForbiddenPhysicalAddressError` (`E8307`).
+3. **Periodic Stochastic CSPRNG Offset Re-Randomization (Moving-Target ASLR)**: Every `$rekey_interval_ms` (jittered by `$csprng_jitter_us`), the hardware CSPRNG rotates all internal physical linking offsets inside `__vetragot__`, scrubs superseded slots, increments `got_epoch`, and updates `__addr_trans_table__` + `__addr_ref_table__` lock-step behind an EBR barrier. Valid user `$vmem` handles stay 100% seamless, while any attacker-harvested/cached old offset immediately expires (`GotEpochExpiredError` `E8308`), neutralizing ROP/JOP, heap spray, and cross-device ASLR bypasses.
+
+## 7. Canonical `Origin` Deduplication & `±Delta` Compression via `__vetragot__` (Zero-Alias Mutation)
+Across variables, containers (`$arr`, `$buf`, `$list`, `$dict`, `$struct`, `$reg`), types, and DL tensors (`$param`, `$preg`, `$pbuf`), identical or near-identical values keep **completely independent logical `$vmem` coordinates**, while **`__vetragot__`** eliminates redundant physical storage across `$tier0_cache` (CPU/GPU cache), `$tier1_vram` (GPU HBM3), `$tier2_dram` (Host DDR5), `$tier3_cxl`, `$tier4_zram`, and `$tier5_storage` (NVMe):
+
+```text
+LOGICAL $vmem ARRAY (Independent Per-Variable / Per-Container / Per-Type Coordinates):
+  $arr A @ 0x1000 == [1000, 2000, 3000]
+  $buf B @ 0x4000 == [1000, 2000, 3000]    (Exact duplicate across container & type)
+  $arr C @ 0x7000 == [1000, 2005, 2997]    (Similar: diff is idx1:+5, idx2:-3)
+         |                  |                  |
+  ======= __vetragot__ Linker (Origin Slot + Delta Mode + +-Delta Ref + Refcount + got_epoch) =======
+         |                  |                  |
+         v                  v                  v
+PHYSICAL BACKEND (CPU/GPU Cache + RAM + GPU VRAM + CXL + ZRAM + NVMe Storage):
+  Canonical Origin #1 (refcount=3) : [1000, 2000, 3000]   <-- Stored ONCE physically!
+  Compact +-Delta Slot (for C)     : { +5 @ 1, -3 @ 2 }   <-- Tiny residual; independent CoW on write!
+```
+
+1. **Read Semantics (`Origin ± Delta` Reconstruction)**:
+   - On `ExactOriginRef` (`delta = 0`), reads fetch directly from the single canonical `Origin` block across CPU/GPU/MPU without duplicating memory.
+   - On `SignedNumericDelta` or `SparsePatchDelta`, hardware/JIT reconstructs `canonical_origin ± delta` directly into active registers on load (`$borrow_checker` sees independent logical ownership—zero observable difference to code).
+2. **Zero-Alias Mutation & Copy-on-Write (`CoW` / Re-Delta Rules)**: When any variable or container at logical address $V$ changes value, `__vetragot__` updates linkage atomically in `$state_cmp_got_dedup_delta_cow` so sibling variables/containers are **never** altered:
+   - **In-Threshold Re-Delta**: Computes `new_delta = new_val - origin`; updates only `$V`'s small `±delta` slot in-place when $|\Delta| \le \text{delta\_threshold\_ratio}$.
+   - **Shared-Origin CoW Re-Anchor (`origin_refcount > 1`)**: Forks/promotes a clean writable origin (or re-anchors siblings to a replica) before mutating `$V`, leaving all sibling containers untouched.
+   - **Convergent Match**: If `$V`'s new value matches another existing physical `Origin`, `__vetragot__` re-links `$V` (`delta = 0`) to that canonical slot and decrements/reclaims the old slot via `__stackpointer__`.
+   - **Divergent Standalone Promotion**: If the delta grows larger than `$delta_threshold_ratio`, promotes `$V` cleanly to `StandaloneUnique` (or seeds a new `Origin` cluster).
+
+## 8. Asynchronous Zero-STW Ring-0 Control Plane, Anti-Thrash Stability & L1–L5 Catastrophic Crash Fallback
+To deliver both **hyperfast bare-metal speed** and **unbreakable survival under catastrophic faults**, all `$vmem`, Ring-0 `__vetragot__`, `__stackpointer__`, `Origin ± delta`, and `CPU + GPU + MPU` operations split into a `< 1 ns` hardware fast-path plus an asynchronous background plane with a 5-level survival ladder:
+1. **Zero-Syscall Hardware Fast-Path (`< 1 ns`) & Async `$chan_ring` / `io_uring` SQPOLL**: Normal `$vmem` reads/writes resolve via L1 TLB + `PKRU`/MPAM + inline L1 shadow `got_epoch` checks with zero `SYSCALL` or Stop-The-World (`STW`) pauses; hardware Ring-0 traps fire **only** on real security faults (`E8306`–`E8308`). Mutations, dedup scans, compaction, and tier spills communicate over cache-padded wait-free `$chan_ring` rings and `io_uring` `SQPOLL` DMA queues.
+2. **Double-Buffered Shadow `__vetragot__` Flip & Pre-Staged CoW Pool**: CSPRNG offset rotation builds `got_epoch + 1` in shadow pages asynchronously, flips in 1 cycle via atomic EBR pointer exchange (`LOCK CMPXCHG16B`), coalesces SMP TLB IPIs, and maintains a `pre_staged_cow_pool` so writes never block on allocation.
+3. **Anti-Thrash Hysteresis & `$p0` Bandwidth Shielding**: Background `$p2` daemons respect `$high_watermark: 0.85` / `$low_watermark: 0.40`, `$anti_thrash_cooldown_us: 250`, and `$bg_bw_cap_pct: 15`, guaranteeing zero compute starvation or ping-pong thrashing.
+4. **5-Level Catastrophic Crash Fallback Ladder (`L1`–`L5`, Zero Total Crash)**:
+   - **L1 (`$chan_ring` Full / Async Stall)**: Drain overflowing slots inline on spare `$p1` CPU cores while shedding `$p2` dedup/rotation scans (`bg_bw -> 0%`).
+   - **L2 (`pre_staged_cow_pool` Empty / `±Delta` Fault)**: Bypass `±delta`/dedup compression immediately into unshared standalone emergency pages in `$tier2_dram` / `$tier4_zram` / `$tier5_storage`, preserving all shared `Origin` siblings safely.
+   - **L3 (`Shadow __vetragot__` Flip Abort / CSPRNG Timeout)**: Atomic rollback keeps the verified active `got_epoch` live with zero downtime (`shadow_rollback_on_abort: true`) and quarantines only faulty domains (`E8306`–`E8308`).
+   - **L4 (`GPU Hang / TDR / MPU or CXL/NVLink Drop`)**: Freeze only the faulted accelerator queue, keep logical `$vmem` handles invariant, and seamlessly drain remaining compute on surviving CPU cores (+ healthy MPUs) from mirrored `$tier2_dram` / `$tier5_storage` state.
+   - **L5 (`#DF` / `#MC` / `DualSaturation` Emergency Journal)**: Dedicated `IST1` interrupt stack (`$std::interrupts`) commits an epoch-consistent `$vmem` WAL to `$tier5_storage`, contains the fault into recoverable `CatastrophicVmemFallbackError` (`E8309`) instead of silent panic/`SIGSEGV`, and supports instant resume.
+
+## 9. Host/VPS Singleton Controller, Multi-Task Collision Elimination & Asynchronous Exponential Clone Spawn/Despawn
+To keep every `.vtra` execution on a machine/VPS collision-free while scaling elastically from tiny scripts to extreme exponential traffic spikes:
+1. **System / VPS-Wide Singleton Backend Controller (`$vetra_host_ctrl`)**: A single host-wide Ring-0 lease + supervisor daemon owns **one unified `$vmem` array** across all `.vtra` files and processes on the VPS (`$host_vmem_singleton: true`). Each task attaches via a unique 256-bit `task_namespace_id` + `PKRU`/`PKEY` domain so concurrent jobs never collide on logical addresses, HBM3/DDR5/NVMe allocations, or device queues (`E8310` split-brain blocked). Shared immutable/CoW objects across *different* `.vtra` files still deduplicate to 1 physical `Origin` + per-task `±delta` under strict tenant ACL isolation.
+2. **Asynchronous Exponential Clone Spawning (`__vetragot__`, `$tc`, `__stackpointer__`, Dedup/Cross-Fetch)**: When lock-free EWMA + burst-derivative telemetry (`dq_dt`, `ring_fill_pct >= 0.75`) detects an exponential workload surge and existing workers' hands are full, subsystems spawn `2^k` asynchronous clones (`$got_shard_clone` Ring-0 shadow replicas partitioned by `LogicalSlotRange`, `$tc_worker_clone`, `$sp_mover_clone`, `$delta_worker_clone`) from `$clone_warm_pool` with **zero STW pauses**, syncing Ring-0 `__vetragot__` tables via 1-cycle EBR flips (`got_epoch++`).
+3. **Minimal-Traffic Despawn & Anti-Thrash Hysteresis**: When load drops below `$clone_despawn_solo_wm` (`0.25`) continuously across `$clone_despawn_cooldown_ms` (`500 ms`), excess clones drain all `$async_shadow_ring` entries with zero loss, merge shard ownership back to the primary singleton behind an EBR flip, `secure_zero` transient buffers, and despawn back to solo (`1`).
+4. **Catastrophic Clone & Split-Brain Failover (`E8310` / `E8311` + `L1`–`L5`)**: Duplicate-controller split-brain attempts fail cleanly (`HostSingletonCollisionError` `E8310`). If a spawned clone stalls/crashes or clone capacity saturates (`ClonePoolExhaustedOrFaultError` `E8311`), a `< 50 us` heartbeat watchdog revokes its shard lease and sibling clones or the primary host singleton work-steal its ring (`L1`–`L5` containment via `E8309`) with zero dropped work.
+
+## 10. Hardware Bit-Flip Protection, ECC Failover, Catastrophic Shutdown Survival & Periodic Checkpointing / Cross-Hardware Resume
+Vetra protects every byte of `$vmem`, control metadata, and live hardware execution state against cosmic-ray/rowhammer bit-flips, silicon ECC failures, sudden power loss, and machine replacement:
+1. **Bit-Flip Guarding & Multi-Layer Hardware ECC Failover (`E8312`)**:
+   - **TMR / CRC32C Ring-0 Control Tables**: Ring-0 `__vetragot__`, `__addr_trans_table__`, `__addr_ref_table__`, and `__stackpointer__` headers maintain CRC32C + Triple-Modular Redundancy (`$tmr_control_tables: true`), scrubbed asynchronously by `$p2` daemons every `$ecc_scrub_interval_ms` (`100 ms`).
+   - **CE Page Retirement & DUE Parity Reconstruction**: Correctable Errors (`CE`) exceeding `$ecc_retire_ce_threshold` (`8`) trigger non-blocking relocation via `$async_shadow_ring` and permanent bad-page retirement. Uncorrectable Errors (`DUE` / `#MC` / `SError`) reconstruct lost cache lines/pages live from healthy `Canonical Origin ± Delta` replicas, cross-DIMM/cross-tier Reed-Solomon/XOR parity shards, or the latest verified checkpoint (`HardwareEccUncorrectableError` `E8312` raised only if all replicas fail).
+2. **Catastrophic Shutdown Survival (`PWR_FAIL` / `NMI` / Thermal Trip, `E8313`)**: On `PWR_FAIL`, UPS low-battery, `PROCHOT#`, or `NMI`, `$std::interrupts` jumps immediately to `IST1`/`IST2` within the `5–20 ms` capacitor/PLP window, quiesces GPU/MPU DMA rings, and flushes dirty registers + VM `__vm_osr_map__` + tail `$vmem` deltas via non-temporal `$stream_store` / `O_DIRECT` + `FUA` into the task's hot checkpoint slot (`E8313`).
+3. **Single-Slot Lossless Hypercompressed & Backend-Encrypted Periodic Checkpointing (`O(1)` Footprint, `E8314`)**:
+   - **4-Stage Bit-Exact Lossless Hypercompression (*Compress-Then-Encrypt*)**: (i) `__stackpointer__` pre-trim + sparse zero-page RLE (`0 B` zero pages), (ii) `Canonical Origin ± Delta` dedup, (iii) exponent-mantissa byte-shuffle + XOR-stride transpose, and (iv) dictionary `Zstd`/`FSE` (`zstd -19` background, SIMD `LZ4-HC` on `PWR_FAIL`), achieving maximum space reduction with 100% bit-exact recovery.
+   - **Backend-Only AEAD Encryption in Boot-Adjacent Hot Storage (`$boot_hot_ckpt_zone`)**: Sealed via `AES-256-GCM` / `XChaCha20-Poly1305` under a Ring-0 / TPM-HKDF backend-only key so **only `$vetra_host_ctrl` can decrypt it**, stored in a dedicated raw NVMe/flash partition sitting adjacent to OS firmware/boot (`O_DIRECT` + `FUA`, zero OS filesystem/swap slowdown).
+   - **Single Checkpoint per Task (`Slot A ↔ Slot B` Atomic Overwrite) & Auto-Cleanup**: Strictly **ONE** logical checkpoint exists per `task_namespace_id`, atomically overwriting alternating ping-pong halves (`atomic_superblock_flip`) every `$ckpt_interval_ms` (`250 ms`) so disk usage stays `O(1)`. Upon **clean completion**, `$vetra_host_ctrl` immediately `secure_zero`s, crypto-shreds the key, and NVMe-`TRIM`s both halves (`$ckpt_delete_on_success: true`). Upon **error/interrupt/exception/shutdown**, the checkpoint is retained for a user-chosen **`30 min` to `7 days` (`$ckpt_fault_retention_sec` clamped `[1800, 604800]`)** for restart/migration, then automatically reaped and `TRIM`med when expired (`$ckpt_auto_reap_expired: true`).
+4. **Same-Host Revival & Cross-Hardware Migration (`x86_64 <-> ARM64` / Heterogeneous GPU)**: On reboot or migration to completely different silicon, `$vetra_host_ctrl` decrypts and verifies the checkpoint (`E8314` on tamper), scrubs ECC, mints fresh CSPRNG `__vetragot__` offsets (`got_epoch++`), re-tiers `$vmem` slabs (`HBM3 <-> DDR5 <-> CXL <-> Storage`), re-hydrates native JIT frames through portable ISA-neutral `__vm_osr_map__` IR, and resumes execution with invariant logical `$vmem` addresses.
 
 ---
 
@@ -438,18 +642,18 @@ $stmac: ($name <- "vmem_safe_fsm"; $model <- "finite-state-machines"){
 
 ---
 
-# 9. CROSS-ARCHITECTURAL HARDWARE MATRIX (CISC, RISC, GPU)
+# 9. CROSS-ARCHITECTURAL HARDWARE MATRIX (CISC, RISC, GPU & MPU/NPU ACCELERATORS)
 
-| Feature | x86-64 CISC Architecture | ARM64 RISC Architecture | GPU Accelerator Runtime |
-| :--- | :--- | :--- | :--- |
-| **Universal Addressing** | 256-bit architectural format (lower 64-bit active mode default) | 256-bit architectural format (lower 64-bit active mode default) | Uniform 256-bit Unified Virtual Addressing (UVA) with 64-bit compact default |
-| **Hardware MMU Translation** | 5-level Page Tables (PML5 - 57-bit), IOMMU | 4-level Translation Tables (VMSAv8-64 - 52-bit), SMMU | GPU Page Migration Engine / Heterogeneous Memory Management (HMM) |
-| **Hardware Pointer Tagging** | Linear Address Masking (LAM - 57-bit) | Top-Byte Ignore (TBI - bits 63:56) | Uniform Pointer Model with hardware boundary traps |
-| **Hardware Memory Tagging** | N/A (software shadow bytes) | Memory Tagging Extension (MTE - 4-bit keys) | Warp-level out-of-bounds trap checkers |
-| **Memory Protection Keys** | Intel MPK (`WRPKRU` / `RDPKRU`) | ARM Memory Partitioning & Monitoring (MPAM) | Hardware Compute Partitioning / Green Contexts |
-| **Direct Peer-to-Peer DMA** | PCIe Direct P2P / CXL 3.0 Type 3 | PCIe P2P / AXI Coherent Fabric | NVIDIA NVLink / AMD Infinity Fabric P2P |
-| **Cache Line Invalidation** | `CLFLUSH` / `CLWB` instructions | `DC CIVAC` / `DC CVAC` instructions | Cache flush / invalidation driver primitives |
-| **Streaming Direct Store** | `MOVNTDQ [rdi], zmm` | `STNP q0, q1, [x0]` | Surface store with `.cs` cache bypass |
+| Feature | x86-64 CISC Architecture | ARM64 RISC Architecture | GPU Accelerator Runtime | MPU / NPU / Matrix Accelerator |
+| :--- | :--- | :--- | :--- | :--- |
+| **Universal Addressing** | 256-bit architectural format (lower 64-bit active mode default) | 256-bit architectural format (lower 64-bit active mode default) | Uniform 256-bit Unified Virtual Addressing (UVA) with 64-bit compact default | Uniform 256-bit `$vmem` UVA aperture directly referencing CPU DDR5 & GPU VRAM |
+| **Hardware MMU Translation** | 5-level Page Tables (PML5 - 57-bit), IOMMU | 4-level Translation Tables (VMSAv8-64 - 52-bit), SMMU | GPU Page Migration Engine / Heterogeneous Memory Management (HMM) | ATS/PRI IOMMU + CXL 3.0 Type 1/2 coherent device MMU |
+| **Hardware Pointer Tagging** | Linear Address Masking (LAM - 57-bit) | Top-Byte Ignore (TBI - bits 63:56) | Uniform Pointer Model with hardware boundary traps | Descriptor/tile capability tags validated against `__addr_ref_table__` |
+| **Hardware Memory Tagging** | N/A (software shadow bytes) | Memory Tagging Extension (MTE - 4-bit keys) | Warp-level out-of-bounds trap checkers | Hardware tile scratchpad bounds & parity scrubbers |
+| **Memory Protection Keys** | Intel MPK (`WRPKRU` / `RDPKRU`) | ARM Memory Partitioning & Monitoring (MPAM) | Hardware Compute Partitioning / Green Contexts | Per-tenant MPU/NPU command queue & SRAM isolation keys |
+| **Direct Cross-Fetch & P2P** | PCIe Direct P2P / CXL 3.0 Type 3 / NVLink-C2C | PCIe P2P / AXI-ACE Coherent Fabric | NVLink-C2C / Infinity Fabric P2P (zero-barrier CPU RAM cross-fetch) | CXL.cache / AXI-ACE / Direct DMA fetching CPU DRAM & GPU VRAM natively |
+| **Cache Line Invalidation** | `CLFLUSH` / `CLWB` instructions | `DC CIVAC` / `DC CVAC` instructions | Cache flush / invalidation driver primitives | Tile scratchpad writeback & CXL.cache snoop invalidation |
+| **Streaming Direct Store** | `MOVNTDQ [rdi], zmm` | `STNP q0, q1, [x0]` | Surface store with `.cs` cache bypass | Systolic/tensor DMA non-temporal writeback to `$tier1_vram` or `$tier2_dram` |
 
 ---
 
@@ -473,4 +677,12 @@ $fn:"dispatch_zero_copy"($own $buf[PIPO:4096] tx_buf, $chan[$buf[PIPO:4096]] pip
 ## 2. Compact `$tny-ptr` Micro-Routine Frame Safety & Tier-0 Latch Pinning
 - **`$micro_routine` 16-Bit `$tny-ptr` Verification**: Stackless micro-routine `$micro_frame` structs are arena-allocated inside page-aligned 64 KB slabs, ensuring 16-bit `$tny-ptr` continuations never suffer aliasing or out-of-slab indexing (hardware guard page + compile-time offset verification).
 - **`$tier0_cache` Pinning for `$latch` & `$rob`**: Microprocessor pipeline latches (`$latch[IF_ID..MEM_WB]`) and active `$rob` entries are pinned in `$vmem.$tier0_cache` / DMA-coherent memory with non-preemptible ownership tokens across each clock cycle so background OS page swaps cannot corrupt in-flight speculative state.
+
+---
+
+# 11. BACKPROPAGATION & WEIGHTS-UPDATE `$vmem` OPTIMIZATION SCENARIOS
+
+For complete integration between `$vmem` and differentiable deep learning training, see [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md):
+- **Tiered `Checkpointing`, Combined `CPU + GPU + MPU` Co-Execution & Anti-`gpufull`/`cpufull`/`OOM` Routing**: Boundary activations stream asynchronously via `page_migrate` (`$tier1_vram` HBM3 <-> `$tier2_dram` HugePages / `$tier3_cxl` / `$tier4_zram` LZ4 / `$tier5_storage` NVMe), while recomputable elementwise ops die immediately in scope-bound `$own` RAII or `$tier0_cache` SRAM; FP32 `$preg` optimizer states ($m_t, v_t, h_t$) partition across tiers via Phase-0 `__wube_preg_slot_map__` and `__vmem_numa__`. Because `$vmem` is globally unified with barrier-free cross-fetch, heavy-parameter model training, inference, and concurrent tasks run **simultaneously across CPU cores + GPU SMs + NPU/MPU accelerators** (zero idle silicon and zero manual `cudaMemcpy` bottlenecks), while `__stackpointer__` + `$tc` transparently spill cold slabs to storage and rebalance compute so `OOM`, `cpufull`, or `gpufull` never terminate a job.
+- **Zero-Copy `$move`, Epoch `ArenaAllocator`, `$dfrag`, `$tc` & MPK Isolation**: Activation handoffs across async offload handles use zero-copy `$move`; per-step VJP tapes allocate in monotonic `ArenaAllocator` blocks compacted by `$dfrag` and `__stackpointer__`; `$tc` isolates backward GEMMs (`$p0`) from NVMe checkpoint dumps (`$p2`); `ForwardForwardEngine` reuses a double-buffered `$tier0_cache`/`$tier1_vram` ping-pong slab; and Intel MPK / ARM PKEY + guard pages isolate frozen `$std::ml` (`ml::*`) experts from trainable `$dl::*` `$param`/`$preg` arenas.
 

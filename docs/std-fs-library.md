@@ -146,22 +146,61 @@ $stmac: ($name <- "nvme_direct_io_fsm"; $model <- "finite-state-machines") {
 
 ---
 
-# 5. PATH MANIPULATION, DIRECTORY ITERATION & GLOBBING (`$std::fs::path`)
+# 5. PYTHON `pathlib`, `glob`, `shutil`, `tempfile` & FILE LOCKING (`$std::fs::path`, `shutil`, `temp`)
 
-Implements the `$std::fs::path` sub-namespace promised in Section 1 for cross-platform path canonicalization, component splitting, directory walking, advisory/mandatory file locking, and glob matching:
+Full parity with Python's `pathlib` (`PurePath`, `PurePosixPath`, `PureWindowsPath`, `Path`), `os.path` / `os.scandir`, `glob` / `fnmatch`, `shutil` (`copy`, `copy2`, `copyfile`, `copytree`, `rmtree`, `move`, `disk_usage`, `which`), `tempfile` (`TemporaryFile`, `NamedTemporaryFile`, `SpooledTemporaryFile`, `TemporaryDirectory`, `mkstemp`, `mkdtemp`), and `fcntl`/`flock` advisory locking:
 
 ```vetra
 $struct: PathBuf {
     $field: string raw_path;
 
     $fn:"from_str"(string p) -> PathBuf;
+    $fn:"cwd"() -> Result<PathBuf, string>;
+    $fn:"home"() -> Result<PathBuf, string>;
     $fn:"join"(string segment) -> PathBuf;
+    $fn:"parts"() -> $list<string>;
     $fn:"parent"() -> Option<PathBuf>;
+    $fn:"parents"() -> $list<PathBuf>;
     $fn:"file_name"() -> Option<string>;
+    $fn:"stem"() -> Option<string>;
     $fn:"extension"() -> Option<string>;
+    $fn:"suffixes"() -> $list<string>;
+    $fn:"with_name"(string name) -> Result<PathBuf, string>;
+    $fn:"with_stem"(string stem) -> Result<PathBuf, string>;
+    $fn:"with_suffix"(string suffix) -> Result<PathBuf, string>;
+    $fn:"as_posix"() -> string;
+    $fn:"as_uri"() -> Result<string, string>;
+    $fn:"is_absolute"() -> bool;
+    $fn:"is_relative_to"(const &PathBuf other) -> bool;
     $fn:"canonicalize"() -> Result<PathBuf, string>;
-    $fn:"exists"() -> bool;
+    $fn:"resolve"(bool strict <- false) -> Result<PathBuf, string>;
+    $fn:"exists"(bool follow_symlinks <- true) -> bool;
+    $fn:"is_file"() -> bool;
+    $fn:"is_dir"() -> bool;
+    $fn:"is_symlink"() -> bool;
+    $fn:"stat"() -> Result<FileMetadata, string>;
+    $fn:"mkdir"(bool parents <- false, bool exist_ok <- false) -> Result<void, string>;
+    $fn:"unlink"(bool missing_ok <- false) -> Result<void, string>;
+    $fn:"rmdir"() -> Result<void, string>;
+    $fn:"rename"(const &PathBuf target) -> Result<PathBuf, string>;
+    $fn:"replace"(const &PathBuf target) -> Result<PathBuf, string>;
+    $fn:"touch"(u32 mode <- 0o666, bool exist_ok <- true) -> Result<void, string>;
+    $fn:"symlink_to"(const &PathBuf target) -> Result<void, string>;
+    $fn:"hardlink_to"(const &PathBuf target) -> Result<void, string>;
+    $fn:"readlink"() -> Result<PathBuf, string>;
+    $fn:"read_bytes"() -> Result<$buf[u8], string>;
+    $fn:"read_text"(string encoding <- "utf-8") -> Result<string, string>;
+    $fn:"write_bytes"(&$buf[u8] data) -> Result<u64, string>;
+    $fn:"write_text"(string data, string encoding <- "utf-8") -> Result<u64, string>;
+    $fn:"glob"(string pattern) -> Result<$list<PathBuf>, string>;
+    $fn:"rglob"(string pattern) -> Result<$list<PathBuf>, string>;
+    $fn:"samefile"(const &PathBuf other) -> Result<bool, string>;
 }
+
+$type: Path <- PathBuf;
+$type: PurePath <- PathBuf;
+
+$struct: DiskUsage { $field: u64 total; $field: u64 used; $field: u64 free; }
 
 $struct: DirEntry {
     $field: PathBuf path;
@@ -177,6 +216,32 @@ $class: "GlobMatcher" {
     $field: string pattern;
     $fn:"compile"(string glob_pat) -> Result<GlobMatcher, string>;
     $fn:"matches"(PathBuf candidate) -> bool;
+    $fn:"fnmatch"(string name, string pat) -> bool;
+}
+
+$class: "ShutilOps" {                          # Python shutil file/tree/disk operations parity
+    $fn:"copy"(string src, string dst) -> Result<string, string>;
+    $fn:"copy2"(string src, string dst) -> Result<string, string>;
+    $fn:"copytree"(string src, string dst, bool dirs_exist_ok <- false) -> Result<string, string>;
+    $fn:"rmtree"(string path, bool ignore_errors <- false) -> Result<void, string>;
+    $fn:"move"(string src, string dst) -> Result<string, string>;
+    $fn:"disk_usage"(string path) -> Result<DiskUsage, string>;
+    $fn:"which"(string cmd) -> Option<string>;
+}
+
+$class: "NamedTemporaryFile" {                 # Python tempfile parity
+    $field: string name;
+    $fn:"create"(string mode <- "w+b", Option<string> suffix <- None, Option<string> prefix <- None, Option<string> dir <- None, bool delete <- true) -> Result<NamedTemporaryFile, string>;
+    $fn:"mkstemp"(Option<string> suffix <- None, Option<string> prefix <- None, Option<string> dir <- None) -> Result<(i32, string), string>;
+    $fn:"mkdtemp"(Option<string> suffix <- None, Option<string> prefix <- None, Option<string> dir <- None) -> Result<string, string>;
+    $fn:"gettempdir"() -> string;
+    $fn:"close"() -> void;
+}
+
+$class: "FileLock" {
+    $fn:"acquire_shared"(const &File f) -> Result<void, string>;
+    $fn:"acquire_exclusive"(const &File f) -> Result<void, string>;
+    $fn:"release"(const &File f) -> Result<void, string>;
 }
 
 $pl: ($name <- "nvme_direct_dma_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
@@ -191,9 +256,9 @@ $pl: ($name <- "nvme_direct_dma_pipeline"; $pipelining <- "parallel"; $paralleli
 
 ```vetra
 $export: {
-    $obj: { File, NvmeDirectController, DirIterator, GlobMatcher },
+    $obj: { File, NvmeDirectController, DirIterator, GlobMatcher, ShutilOps, NamedTemporaryFile, FileLock },
     $fn: { atomic_swap },
-    $struct: { NvmeSubmissionQueueEntry, NvmeCompletionQueueEntry, FileMetadata, PathBuf, DirEntry, $state_nvme_idle, $state_nvme_sq_submitted, $state_nvme_dma_transfer, $state_nvme_cq_polled, $state_nvme_completed, $state_nvme_error },
+    $struct: { NvmeSubmissionQueueEntry, NvmeCompletionQueueEntry, FileMetadata, PathBuf, DiskUsage, DirEntry, $state_nvme_idle, $state_nvme_sq_submitted, $state_nvme_dma_transfer, $state_nvme_cq_polled, $state_nvme_completed, $state_nvme_error },
     $stmac: { nvme_direct_io_fsm },
     $pl: { nvme_direct_dma_pipeline }
 }

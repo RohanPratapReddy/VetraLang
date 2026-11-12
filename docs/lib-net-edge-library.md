@@ -15,9 +15,9 @@
 | :--- | :--- | :--- |
 | **`$lib::net::edge::dns`** | Recursive DNS queries, DNS-over-HTTPS (DoH), round-robin record rotation, TTL cache | `$vmem.$tier0_cache` / `$vmem.$tier2_dram` |
 | **`$lib::net::edge::lb`** | Layer 4 / Layer 7 load balancing (Round-Robin, Maglev Hash, Least-Connections) | `$vmem.$tier0_cache` |
-| **`$lib::net::edge::gateway`** | API Gateway reverse proxying, regex route matching, header rewrite, TLS termination | `$vmem.$tier2_dram` |
+| **`$lib::net::edge::gateway`** | API Gateway reverse proxying, regex route matching, header rewrite, TLS termination via [`$std::ssl`](std-ssl-tls-library.md) & [`$std::openssl`](std-ssl-tls-library.md), upstream pooling via [`$std::http`](std-http-client-library.md) | `$vmem.$tier2_dram` |
 | **`$lib::net::edge::ratelimit`** | Token Bucket, Leaky Bucket, and Sliding Window Counter rate limiters | `$vmem.$tier0_cache` (Atomic Registers) |
-| **`$lib::net::edge::firewall`** | Packet filtering firewalls, NAT masquerading, and WireGuard mesh VPN tunnels | Network Interface Kernel Rings |
+| **`$lib::net::edge::firewall`** | Packet filtering firewalls, NAT masquerading, WireGuard mesh VPN tunnels, and L2-L4 packet inspection/crafting via [`$std::net`](std-net-library.md) (`Scapy`) | Network Interface Kernel Rings |
 
 ---
 

@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: POWER SERIES, SUMMATIONS, APPROXIMATIONS & SPECIAL FUNCTIONS ($std::advmath::series_expansions, sequences_series, approx, special)
 
-- **NOTE**: Member #6 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::series_expansions`, `$std::advmath::sequences_series`, `$std::advmath::approx`, and `$std::advmath::special`.
+- **NOTE**: Member #6 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::series_expansions`, `$std::advmath::sequences_series`, `$std::advmath::approx` (with full **`scipy.interpolate`** parity), and `$std::advmath::special` (with full **`scipy.special`** parity).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -180,6 +180,16 @@ $cls: "SpecialFunctions" {
     $mtd: "elliptic_k_e"(float64 m) -> (float64 K_first, float64 E_second);
     $mtd: "lambert_w"(cmplx-float64 z, i32 branch_k <- 0) -> cmplx-float64;
     $mtd: "faddeeva_w"(cmplx-float64 z) -> cmplx-float64;
+    # Complete scipy.special Parity Coverage:
+    # - Airy & Bessel/Hankel/Struve/Kelvin/Mathieu: airy, airye, ai_zeros, bi_zeros, itairy, jv, yv, iv, kv,
+    #   hankel1, hankel2, spherical_jn/yn/in/kn, riccati_jn/yn, struve, modstruve, mathieu_a/b/cem/sem, kelvin, ber, bei
+    # - Elliptic Integrals & Jacobian Functions: ellipj, ellipk, ellipkm1, ellipkinc, ellipe, ellipeinc, elliprc, elliprd, elliprf, elliprg, elliprj
+    # - Gamma, Beta & Psi/Pochhammer: gamma, gammaln, loggamma, rgamma, gammainc, gammaincinv, gammaincc, gammainccinv, beta, betaln, betainc, betaincinv, psi, digamma, polygamma, poch
+    # - Error, Dawson, Fresnel & Voigt: erf, erfc, erfcx, erfi, erfinv, erfcinv, dawsn, fresnel, voigt_profile, wofz
+    # - Orthogonal Polynomial Evaluators: eval_legendre, eval_chebyt, eval_chebyu, eval_jacobi, eval_laguerre, eval_genlaguerre, eval_hermite, eval_hermitenorm, eval_gegenbauer
+    # - Hypergeometric, Parabolic, Zeta & Logistic/Entropy/CDF: hyp2f1, hyp1f1, hyperu, hyp0f1, pbdv, pbvv, zeta, zetac, spence, wrightomega,
+    #   expit, logit, log_expit, softmax, log_softmax, logsumexp, entr, rel_entr, kl_div, huber, pseudo_huber, boxcox, boxcox1p, inv_boxcox,
+    #   ndtr, ndtri, stdtr, chdtr, fdtr, gdtr, pdtr, bdtr, nbdtr, kolmogorov, kolmogi, smirnov, smirnovi, comb, perm, stirling2
 }
 
 $export: {
@@ -187,11 +197,50 @@ $export: {
     InfiniteSumAccel, ArithmeticProgression, GeometricProgression, HarmonicSeries,
     SequenceSumEngine, SplineBoundary, RbfKernel, PadeRational,
     AaaRational, BarycentricChebyshev, RationalApprox, SplineAndSurrogate,
-    SpecialFunctions, ContinuedFraction, HypergeometricPfq, AsymptoticStirlingSeries,
+    Interp1d, BarycentricInterpolator, KroghInterpolator, CubicSpline, PchipInterpolator, Akima1DInterpolator,
+    CubicHermiteSpline, BSpline, NdBSpline, BPoly, PPoly, NdPPoly, RegularGridInterpolator,
+    LinearNDInterpolator, NearestNDInterpolator, CloughTocher2DInterpolator, RBFInterpolator,
+    UnivariateSpline, LSQUnivariateSpline, BivariateSpline, RectBivariateSpline, SmoothBivariateSpline,
+    InterpolateOps, SpecialFunctions, ContinuedFraction, HypergeometricPfq, AsymptoticStirlingSeries,
     SeriesApproxError, $state_series_uninitialized, $state_series_jet_propagating, $state_series_wynn_levin_table,
     $state_series_remez_exchange_iter, $state_series_aaa_loewner_svd, $state_series_approximant_certified, $state_series_divergent_or_pole_fault,
     SeriesAndApproximationStateMachine, execute_remez_aaa_approx_pipeline
 };
+```
+
+## 3A. Complete `scipy.interpolate` Suite (`$std::advmath::approx`)
+
+```vetra
+$cls: ($name <- "Interp1d") {
+    $mtd: "new"(&$arr[float64] x, &$arr[float64] y, str kind <- "linear", bool bounds_error <- true) -> Interp1d;
+    $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64];
+}
+
+$cls: ($name <- "BSpline") {
+    $attr: t: $arr[float64]; $attr: c: $arr[float64]; $attr: k: u32;
+    $static $method: "new"(&$arr[float64] knots_t, &$arr[float64] coef_c, u32 k, bool extrapolate <- true) -> BSpline;
+    $static $method: "make_interp_spline"(&$arr[float64] x, &$arr[float64] y, u32 k <- 3u) -> BSpline;
+    $static $method: "make_lsq_spline"(&$arr[float64] x, &$arr[float64] y, &$arr[float64] t, u32 k <- 3u) -> BSpline;
+    $static $method: "make_smoothing_spline"(&$arr[float64] x, &$arr[float64] y, Option[float64] lam <- None) -> BSpline;
+    $mtd: "eval"($self_ref, &$arr[float64] x, u32 nu <- 0u) -> $arr[float64];
+    $mtd: "derivative"($self_ref, u32 nu <- 1u) -> BSpline;
+    $mtd: "antiderivative"($self_ref, u32 nu <- 1u) -> BSpline;
+    $mtd: "integrate"($self_ref, float64 a, float64 b) -> float64;
+}
+
+# Full scipy.interpolate Classes & Functions:
+# - 1D Piecewise & Polynomial Interpolators: CubicSpline, PchipInterpolator, Akima1DInterpolator,
+#   CubicHermiteSpline, BarycentricInterpolator, KroghInterpolator, BPoly, PPoly, FloaterHormannInterpolator
+# - N-D Grid & Scattered Interpolators: RegularGridInterpolator, NdBSpline, NdPPoly,
+#   LinearNDInterpolator, NearestNDInterpolator, CloughTocher2DInterpolator, RBFInterpolator
+# - FITPACK Splines: UnivariateSpline, InterpolatedUnivariateSpline, LSQUnivariateSpline,
+#   BivariateSpline, SmoothBivariateSpline, LSQBivariateSpline, RectBivariateSpline, RectSphereBivariateSpline
+$cls: "InterpolateOps" {
+    $mtd: "interpn"(&$arr[$arr[float64]] points, &Tensor[float64, 0u] values, &Mat[float64] xi, str method <- "linear") -> $arr[float64];
+    $mtd: "griddata"(&Mat[float64] points, &$arr[float64] values, &Mat[float64] xi, str method <- "linear") -> $arr[float64];
+    $mtd: "lagrange"(&$arr[float64] x, &$arr[float64] w) -> Polynomial[float64];
+    $mtd: "pade"(&$arr[float64] an, usize m, Option[usize] n <- None) -> (Polynomial[float64] p, Polynomial[float64] q);
+}
 ```
 
 ---

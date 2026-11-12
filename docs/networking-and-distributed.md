@@ -1,6 +1,6 @@
 # END-TO-END NETWORKING, SOCKETS & DISTRIBUTED SYSTEMS SPECIFICATION
 
-- **NOTE**: This specification defines the complete socket I/O architecture, kernel-bypass networking protocols (DPDK, XDP/eBPF, RDMA RoCEv2), transport layer integration, and distributed consensus state machines of **Vetra**. For application-layer HTTP/1.1–3, REST/GraphQL/gRPC routers, and full-stack web/worker backends, see [`$std::backend`](std-backend-library.md).
+- **NOTE**: This specification defines the complete socket I/O architecture, kernel-bypass networking protocols (DPDK, XDP/eBPF, RDMA RoCEv2), transport layer integration, and distributed consensus state machines of **Vetra**, backed by the dedicated lock-free / `$vmem`-aware runtime primitives in [`network-engine.md`](network-engine.md). For Python `socket`/`socketserver`, `Twisted` reactors, and `Scapy` packet manipulation see [`$std::net`](std-net-library.md); for `ssl`/`pyOpenSSL` see [`$std::ssl`](std-ssl-tls-library.md); for HTTP clients (`Requests`/`HTTPX`/`urllib3`/`curl_cffi`) see [`$std::http`](std-http-client-library.md); for headless browsers/crawlers (`Playwright`/`Selenium`/`Scrapy`/`Crawlee`) see [`$std::browser`](std-browser-scraping-library.md); for SSH2/SFTP/Netmiko/NAPALM/Nornir/NETCONF see [`$std::net::automation`](std-net-automation-library.md); and for application-layer HTTP/1.1–3, REST/GraphQL/gRPC routers, and full-stack web/worker backends, see [`$std::backend`](std-backend-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -84,7 +84,7 @@ rdma_read(remote_node: "10.0.0.5",
 Vetra provides native zero-overhead drivers for standard transport protocols:
 1. **TCP (Transmission Control Protocol)**: Byte-stream reliability with congestion control.
 2. **UDP (User Datagram Protocol)**: Low-latency datagram transmission with zero handshake delay.
-3. **QUIC (HTTP/3)**: Multiplexed, TLS-1.3 encrypted streams over UDP with zero head-of-line blocking.
+3. **QUIC (HTTP/3) & TLS 1.2/1.3 (`$std::ssl`, `$std::openssl`)**: Multiplexed, TLS-1.3 encrypted streams over UDP with zero head-of-line blocking, plus complete Python `ssl` (`SSLContext`/`SSLSocket`/`MemoryBIO`) and `pyOpenSSL` (`OpenSslContext`/`OpenSslConnection`/`DTLS`) socket transport in [`std-ssl-tls-library.md`](std-ssl-tls-library.md) and [`$std::net::tls`](std-net-library.md).
 
 ```vetra
 $quic_stream: ($name <- "mesh_quic_channel"){

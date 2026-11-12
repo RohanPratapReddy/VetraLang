@@ -1,7 +1,7 @@
 # EXCEPTIONS, STANDARD ERROR HIERARCHY & SYSTEM ERRORS LIBRARY ($std::except)
 
 - **NOTE**: This specification defines the C++ `<exception>`, `<stdexcept>`, and `<system_error>` Exceptions & System Error Standard Library subset (`$std::except`, aliased as `$std::error`) — seamlessly interoperable with algebraic `Result[T, E]`, `?` propagation, `$try`/`$catch`, `$panic`, `$recover`, and zero-cost stack unwinding (`$unwind`).
-- **NOTE**: For the complete, exhaustive end-to-end Standard Library specification covering all errors, exceptions, handling primitives, hardware traps, resilience patterns, and custom error/exception authoring, see [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (`$std::errors`).
+- **NOTE**: For the complete, exhaustive end-to-end Standard Library specification covering all errors, exceptions, handling primitives, hardware traps, resilience patterns, and custom error/exception authoring, see [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) (`$std::errors`). Hardware/software interrupts (`InterruptError` `E8201..E8218`, `#DE`/`#PF`/`#GP`/`#UD`/`#AC` -> `HardwareFault` & `Exception`, and `IsrErrorBridge`) integrate seamlessly via [`std-interrupts-library.md`](std-interrupts-library.md) (`$std::interrupts`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 

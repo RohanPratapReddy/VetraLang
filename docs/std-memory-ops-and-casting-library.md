@@ -155,12 +155,12 @@ $struct: NonNull[T] {
     $fn:"cast"[U](&self) -> NonNull[U];
 }
 
-# Strict Provenance pointer manipulation (does NOT detach hardware capability tag)
+# Strict Provenance pointer manipulation over logical $vmem ONLY (never exposes raw physical RAM/CPU/GPU/Storage addresses; E8307 if raw physical probed)
 $fn:"addr"[T](*const T ptr) -> usize;
 $fn:"with_addr"[T](*const T ptr, usize new_addr) -> *const T;
 $fn:"map_addr"[T, F](*const T ptr, F addr_xform) -> *const T;
 $fn:"expose_provenance"[T](*const T ptr) -> usize;
-$unsafe $fn:"from_exposed_addr"[T](usize exposed) -> *const T;
+$unsafe $fn:"from_exposed_addr"[T](usize exposed) -> *const T; # Validates exposed fits logical $vmem & active got_epoch (E8307/E8308 otherwise)
 $fn:"without_provenance"[T](usize raw_int_addr) -> *const T;
 $fn:"dangling_ptr"[T]() -> *mut T;
 
@@ -232,6 +232,183 @@ $fn:"mte_tag_set"(*mut uint8 gran16_ptr, usize bytes, uint8 tag_4bit) -> *mut ui
 $fn:"vmem_flush_cache"(const &[uint8] region, bool persist_wb) -> void;
 $fn:"stream_store_non_temporal"(mut &[uint64] aligned_dst, const &[uint64] src) -> Result[void, AlignmentError];
 $fn:"vmem_compact_arena"(VmemTier target_tier) -> usize;                                        # Returns reclaimed bytes
+
+# Runtime Introspection Bridges Over Phase-0 __stackpointer__, __addr_trans_table__ & __addr_ref_table__
+$enum: CompactionRelocState : uint8 { Active = 0, Sliding = 1, Backpatched = 2, FlushedTombstone = 3, ElasticRerouted = 4, AsyncShadowStaged = 5, CatastrophicFallback = 6 }
+$enum: ComputeTarget        : uint8 { CpuCore = 0, GpuSmWarp = 1, NpuTile = 2, HeterogeneousSplit = 3, MpuAccelerator = 4, AllSiliconMesh = 5 }
+$enum: BackendPressureKind  : uint8 { Nominal = 0, OomPressure = 1, CpuFullPressure = 2, GpuFullPressure = 3, DualSaturation = 4 }
+$enum: DedupDeltaMode       : uint8 { StandaloneUnique = 0, ExactOriginRef = 1, SignedNumericDelta = 2, SparsePatchDelta = 3 }
+$enum: CatastrophicFallbackStage : uint8 { HealthyNominal = 0, L1RingInlineDrain = 1, L2CowStandaloneBypass = 2, L3ShadowGotRollback = 3, L4AccelCpuFailover = 4, L5EmergencyWalContained = 5 }
+$enum: CloneScaleState      : uint8 { SoloSingleton = 0, ExponentialScalingUp = 1, ShardedActive = 2, DrainingForDespawn = 3 }
+$enum: EccFailoverMode      : uint8 { SecdedOnly = 0, ChipkillCrcParity = 1, TmrLockstepAndParity = 2 }
+$enum: CheckpointTargetKind : uint8 { SameHostBootRevival = 0, CrossHardwarePortable = 1 }
+
+$struct: StackPointerSnapshot {
+    $field: VmemTier tier;
+    $field: uint64   sp_top_addr;
+    $field: uint64   live_bytes;
+    $field: uint64   reclaimable_dead_bytes;
+    $field: uint64   contiguous_headroom_bytes;
+    $field: uint64   compaction_epoch;
+}
+
+$struct: AddrTransEntry {
+    $field: uint64        handle_id;
+    $field: uint64        old_vaddr;              # Remains invariant logical $vmem address to user code
+    $field: uint64        new_vaddr;              # Live physical/mapped backend address across tiers
+    $field: uint64        byte_len;
+    $field: VmemTier      tier_id;
+    $field: ComputeTarget compute_node;
+    $field: uint64        epoch_gen;
+    $field: CompactionRelocState state;
+}
+
+$struct: AddrRefEntry {
+    $field: uint64        ref_slot_id;
+    $field: uint64        referent_handle_id;
+    $field: uint64        ref_site_addr;
+    $field: uint64        epoch_gen;
+    $field: ComputeTarget compute_affinity;
+    $field: bool          is_mutable;
+    $field: bool          valid_bit;
+}
+
+$struct: CompactionReport {
+    $field: uint64   flushed_var_bytes;
+    $field: uint64   moved_live_bytes;
+    $field: uint32   refs_backpatched;
+    $field: uint32   tombstoned_stale_refs;
+    $field: uint64   reclaimed_hugepages;
+    $field: uint64   post_oom_headroom_bytes;
+}
+
+$struct: ElasticRoutePolicy {
+    $field: bool     keep_vmem_logical_invariant;
+    $field: float64  cpu_high_watermark;
+    $field: float64  gpu_high_watermark;
+    $field: float64  mem_high_watermark;
+    $field: bool     enable_cpu_gpu_compute_spill;
+    $field: bool     enable_storage_tier_spill;
+    $field: bool     never_halt_while_storage_avail;
+}
+
+$struct: ElasticRouteDecision {
+    $field: uint64              logical_vmem_addr;
+    $field: ComputeTarget       src_compute;
+    $field: ComputeTarget       dst_compute;
+    $field: VmemTier            src_tier;
+    $field: VmemTier            dst_tier;
+    $field: BackendPressureKind trigger;
+    $field: uint64              bytes_moved;
+    $field: uint64              new_epoch;
+}
+
+$struct: HeteroCoExecSpec {
+    $field: bool   cpu_active;
+    $field: bool   gpu_active;
+    $field: bool   mpu_npu_active;
+    $field: bool   zero_barrier_cross_fetch;
+    $field: uint8  cpu_share_pct;
+    $field: uint8  gpu_share_pct;
+    $field: uint8  mpu_share_pct;
+}
+
+$struct: VmemGotRotationStatus {
+    $field: uint64 current_got_epoch;
+    $field: uint64 rotation_interval_ms;
+    $field: uint64 total_rotations;
+    $field: bool   vetragot_sealed;
+    $field: bool   phys_addr_blocked;
+}
+
+$struct: VmemDedupDeltaStats {
+    $field: uint64 logical_allocated_bytes;
+    $field: uint64 physical_origin_bytes;
+    $field: uint64 physical_delta_bytes;
+    $field: uint64 saved_bytes;
+    $field: uint64 shared_origin_count;
+    $field: uint64 delta_linked_count;
+    $field: uint64 cow_splits_total;
+}
+
+$struct: VmemAsyncPerfPolicy {
+    $field: uint8  bg_bw_cap_pct;
+    $field: uint32 anti_thrash_cooldown_us;
+    $field: bool   zero_stw_ebr;
+    $field: bool   hw_fastpath_no_syscall;
+    $field: bool   shadow_cow_prestage;
+    $field: bool   catastrophic_wal_enable;
+    $field: CatastrophicFallbackStage active_fallback_stage;
+}
+
+$struct: HostVmemSingletonStatus {
+    $field: uint64 host_ctrl_id;
+    $field: uint64 task_namespace_id;
+    $field: uint32 attached_tasks_count;
+    $field: bool   singleton_lease_active;
+    $field: bool   cross_file_dedup_enabled;
+    $field: uint64 cross_task_saved_bytes;
+}
+
+$struct: SubsystemClonePolicy {
+    $field: bool   async_exponential_spawn;
+    $field: float64 spawn_high_wm;
+    $field: float64 despawn_solo_wm;
+    $field: uint32 despawn_cooldown_ms;
+    $field: uint32 warm_pool_min;
+    $field: uint32 max_clones_per_host;
+}
+
+$struct: HwExecutionCheckpointPolicy {
+    $field: EccFailoverMode ecc_mode;
+    $field: uint32 ecc_scrub_interval_ms;
+    $field: uint32 ecc_retire_ce_threshold;
+    $field: bool   tmr_control_tables;
+    $field: bool   ckpt_enable;
+    $field: uint32 ckpt_interval_ms;
+    $field: bool   single_atomic_overwrite;
+    $field: bool   lossless_hypercompress;
+    $field: bool   aead_backend_only;
+    $field: bool   boot_adjacent_hot_zone;
+    $field: bool   delete_on_success;
+    $field: uint32 fault_retention_sec;     # User-chosen [1800..604800] (30 min to 7 days)
+    $field: bool   auto_reap_expired;
+    $field: bool   portable_isa_neutral;
+}
+
+$struct: HwCheckpointManifest {
+    $field: uint64 task_namespace_id;
+    $field: uint8  active_ping_pong_slot;   # 0 = Slot A, 1 = Slot B (1 logical ckpt per task)
+    $field: uint64 raw_logical_bytes;
+    $field: uint64 hypercompressed_bytes;
+    $field: bool   aead_verified;
+    $field: uint64 expires_at_unix_sec;     # 0 while running; deleted immediately on clean exit
+}
+
+$fn:"vmem_stack_snapshot"(VmemTier tier) -> StackPointerSnapshot;
+$fn:"vmem_flush_completed_vars"(VmemTier tier, bool scrub_zero <- true) -> uint64;
+$fn:"vmem_compact_contiguous"(VmemTier tier, bool coalesce_hugepages <- true) -> Result[CompactionReport, AnyError];
+$fn:"vmem_translate_addr"(uint64 old_or_logical_vaddr) -> Result[AddrTransEntry, AnyError];
+$fn:"vmem_verify_ref_epoch"(uint64 ref_slot_id, uint64 expected_epoch) -> Result[AddrRefEntry, AnyError];
+$fn:"vmem_oom_headroom_bytes"(VmemTier tier) -> uint64;
+$fn:"vmem_set_elastic_policy"(ElasticRoutePolicy policy) -> Result[void, AnyError];
+$fn:"vmem_route_compute_and_tier"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget target_compute, VmemTier target_tier) -> Result[ElasticRouteDecision, AnyError];
+$fn:"vmem_sample_saturation"() -> $tuple[BackendPressureKind, float64, float64, float64];
+$fn:"vmem_enable_hetero_mesh_coexec"(HeteroCoExecSpec spec) -> Result[void, AnyError];
+$fn:"vmem_cross_fetch_coherent"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget requester, VmemTier resident_tier) -> Result[AddrTransEntry, AnyError];
+# Sanitized epoch health only; NEVER reveals sealed __vetragot__ linking offsets
+$fn:"vmem_got_rotation_status"() -> VmemGotRotationStatus;
+$fn:"vmem_dedup_delta_stats"(VmemTier tier) -> VmemDedupDeltaStats;
+$fn:"vmem_configure_delta_dedup"(bool enable_exact_dedup <- true, bool enable_pm_delta <- true, float64 max_delta_ratio <- 0.25) -> Result[void, AnyError];
+$fn:"vmem_set_async_perf_policy"(VmemAsyncPerfPolicy policy) -> Result[void, AnyError];
+$fn:"vmem_catastrophic_fallback_status"() -> CatastrophicFallbackStage;
+$fn:"vmem_host_singleton_status"() -> HostVmemSingletonStatus;
+$fn:"vmem_configure_async_clones"(SubsystemClonePolicy policy) -> Result[void, AnyError];
+$fn:"vmem_active_clone_counts"() -> $tuple[CloneScaleState, uint32, uint32, uint32];
+$fn:"vmem_configure_ecc_and_checkpoint"(HwExecutionCheckpointPolicy policy) -> Result[void, AnyError];
+$fn:"vmem_trigger_hw_checkpoint"(uint64 task_namespace_id) -> Result[HwCheckpointManifest, AnyError];
+$fn:"vmem_resume_hw_checkpoint"(uint64 task_namespace_id, CheckpointTargetKind target) -> Result[HwCheckpointManifest, AnyError];
+$fn:"vmem_ecc_failover_stats"() -> $tuple[uint64, uint64, uint32, uint64];
 ```
 
 ---
@@ -585,10 +762,10 @@ $pl: ($name <- "vmem_dma_cast_pipeline"; $pipelining <- "parallel"; $parallelism
 
 ```vetra
 $export: {
-    $enum:   { VmemAddressMode, VmemTier, PagePerm, CastErrorKind, RoundingMode },
+    $enum:   { VmemAddressMode, VmemTier, PagePerm, CastErrorKind, RoundingMode, CompactionRelocState, ComputeTarget, BackendPressureKind, DedupDeltaMode, CatastrophicFallbackStage, CloneScaleState, EccFailoverMode, CheckpointTargetKind },
     $trait:  { Unpin, IntoVal, TryIntoVal, Zeroable, Pod },
-    $struct: { MaybeUninit, ManuallyDrop, Layout, NonNull, Pin, Cell, RefCell, OnceCell, LazyCell, LeakSnapshot, CastError, AlignmentError, PodCastError, NetPacketHdr, OpaqueHandle, $state_mem_uninit, $state_mem_initialized, $state_mem_borrowed_shared, $state_mem_borrowed_excl, $state_mem_pinned_dma, $state_mem_scrubbed_zero, $state_mem_released, $state_cast_requested, $state_cast_layout_checked, $state_cast_prov_verified, $state_cast_succeeded, $state_cast_rejected_fault, $state_audit_safe_scope, $state_audit_unsafe_enter, $state_audit_align_alias, $state_audit_safe_restored, $state_audit_trap_violation },
-    $fn:     { mem_copy, mem_move, mem_set, mem_fill, mem_zero, secure_zero, mem_cmp, mem_cmp_const_time, mem_chr, mem_search, mem_count_byte, copy_from_slice, copy_within, mem_swap, mem_swap_nonoverlapping, uninitialized_copy, uninitialized_move, uninitialized_fill, uninitialized_default_construct, destroy_range, size_of, size_of_val, align_of, align_of_val, stride_of, needs_drop, align_up, align_down, is_aligned_to, align_offset, assume_aligned, launder, offset_of, container_of, swap_bytes, to_be, to_le, from_be, from_le, read_unaligned, write_unaligned, addr, with_addr, map_addr, expose_provenance, from_exposed_addr, without_provenance, dangling_ptr, ptr_offset, ptr_add, ptr_sub, byte_offset, ptr_diff, read_volatile, write_volatile, tny_ptr_narrow, tny_ptr_widen, vmem_tier_of, vmem_mode, vmem_migrate, vmem_prefetch, vmem_pin_pages, vmem_unpin_pages, vmem_dma_copy, vmem_protect, pkey_set, mte_tag_set, vmem_flush_cache, stream_store_non_temporal, vmem_compact_arena, replace, take, swap, forget, split_at_mut, split_disjoint_mut, as_chunks, asan_poison_region, asan_unpoison_region, guard_page_probe, static_cast, lossless_into, checked_cast, saturating_cast, wrapping_cast, in_range, float_round_cast, enum_to_int, try_enum_from_int, upcast, dyn_cast, dyn_cast_mut, is_instance, bytes_of, bytes_of_mut, from_bytes, from_bytes_mut, cast_slice, cast_slice_mut, bit_cast, freeze_mut, unsafe_cast_const_mut, ptr_cast, ptr_cast_unchecked, transmute, transmute_copy, into_raw_handle, from_raw_handle },
+    $struct: { MaybeUninit, ManuallyDrop, Layout, NonNull, Pin, Cell, RefCell, OnceCell, LazyCell, LeakSnapshot, StackPointerSnapshot, AddrTransEntry, AddrRefEntry, CompactionReport, ElasticRoutePolicy, ElasticRouteDecision, HeteroCoExecSpec, VmemGotRotationStatus, VmemDedupDeltaStats, VmemAsyncPerfPolicy, HostVmemSingletonStatus, SubsystemClonePolicy, HwExecutionCheckpointPolicy, HwCheckpointManifest, CastError, AlignmentError, PodCastError, NetPacketHdr, OpaqueHandle, $state_mem_uninit, $state_mem_initialized, $state_mem_borrowed_shared, $state_mem_borrowed_excl, $state_mem_pinned_dma, $state_mem_scrubbed_zero, $state_mem_released, $state_cast_requested, $state_cast_layout_checked, $state_cast_prov_verified, $state_cast_succeeded, $state_cast_rejected_fault, $state_audit_safe_scope, $state_audit_unsafe_enter, $state_audit_align_alias, $state_audit_safe_restored, $state_audit_trap_violation },
+    $fn:     { mem_copy, mem_move, mem_set, mem_fill, mem_zero, secure_zero, mem_cmp, mem_cmp_const_time, mem_chr, mem_search, mem_count_byte, copy_from_slice, copy_within, mem_swap, mem_swap_nonoverlapping, uninitialized_copy, uninitialized_move, uninitialized_fill, uninitialized_default_construct, destroy_range, size_of, size_of_val, align_of, align_of_val, stride_of, needs_drop, align_up, align_down, is_aligned_to, align_offset, assume_aligned, launder, offset_of, container_of, swap_bytes, to_be, to_le, from_be, from_le, read_unaligned, write_unaligned, addr, with_addr, map_addr, expose_provenance, from_exposed_addr, without_provenance, dangling_ptr, ptr_offset, ptr_add, ptr_sub, byte_offset, ptr_diff, read_volatile, write_volatile, tny_ptr_narrow, tny_ptr_widen, vmem_tier_of, vmem_mode, vmem_migrate, vmem_prefetch, vmem_pin_pages, vmem_unpin_pages, vmem_dma_copy, vmem_protect, pkey_set, mte_tag_set, vmem_flush_cache, stream_store_non_temporal, vmem_compact_arena, vmem_stack_snapshot, vmem_flush_completed_vars, vmem_compact_contiguous, vmem_translate_addr, vmem_verify_ref_epoch, vmem_oom_headroom_bytes, vmem_set_elastic_policy, vmem_route_compute_and_tier, vmem_sample_saturation, vmem_enable_hetero_mesh_coexec, vmem_cross_fetch_coherent, vmem_got_rotation_status, vmem_dedup_delta_stats, vmem_configure_delta_dedup, vmem_set_async_perf_policy, vmem_catastrophic_fallback_status, vmem_host_singleton_status, vmem_configure_async_clones, vmem_active_clone_counts, vmem_configure_ecc_and_checkpoint, vmem_trigger_hw_checkpoint, vmem_resume_hw_checkpoint, vmem_ecc_failover_stats, replace, take, swap, forget, split_at_mut, split_disjoint_mut, as_chunks, asan_poison_region, asan_unpoison_region, guard_page_probe, static_cast, lossless_into, checked_cast, saturating_cast, wrapping_cast, in_range, float_round_cast, enum_to_int, try_enum_from_int, upcast, dyn_cast, dyn_cast_mut, is_instance, bytes_of, bytes_of_mut, from_bytes, from_bytes_mut, cast_slice, cast_slice_mut, bit_cast, freeze_mut, unsafe_cast_const_mut, ptr_cast, ptr_cast_unchecked, transmute, transmute_copy, into_raw_handle, from_raw_handle },
     $stmac:  { vmem_region_lifecycle_fsm, safe_cast_verification_fsm, unsafe_borrow_escape_audit_fsm },
     $pl:     { vmem_dma_cast_pipeline }
 }

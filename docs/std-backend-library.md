@@ -2,7 +2,7 @@
 
 - **NOTE**: This specification defines the **`std-backend` (`$std::backend`) Standard Library Package**, registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.backend" get .` or `$import: $std::backend;`).
 - **NOTE**: **`std-backend`** is structured as a modular **6-file Standard Library Package Collection** delivering complete web application servers, React/Next.js-style RSC/SSR meta-framework tooling, FastAPI-style typed OpenAPI/GraphQL/gRPC/WebSocket routers, Django-style ORM/Migrations/Auth/Auto-Admin, Celery/Temporal-style durable background workers/cache/OTel, and Tauri/Electron-class Desktop Application Backend bridges.
-- **NOTE**: Integrates seamlessly with [`$std::net`](std-net-library.md), [`$std::devtools::webui`](std-devtools-webui-library.md), [`$std::devtools::gui`](std-devtools-gui-library.md), [`$std::daemon`](std-daemon-library.md), [`$std::crypto`](std-crypto-library.md) (7-file TLS 1.3, AEAD, JWT/EdDSA/ES256, Argon2id, PQ KEMs), [`$std::$file::json`](std-file-json-jsonl-library.md), and [`$std::$file::binaryfmt`](std-file-sqlite-hdf5-binary-library.md).
+- **NOTE**: Integrates seamlessly with [`$std::net`](std-net-library.md), [`$std::http`](std-http-client-library.md) (`Requests`/`HTTPX`/`urllib3`/`curl_cffi` client & `ASGITransport`/`WSGITransport` testing), [`$std::browser`](std-browser-scraping-library.md) (`Playwright`/`Selenium` E2E verification), [`$std::db`](std-db-library.md) (`Psycopg2/3`, `asyncpg`, `PyMySQL`, `mysqlclient`, `oracledb`, `pyodbc`), [`$std::sqlalchemy`](std-db-sqlalchemy-library.md), [`$std::orm`](std-db-orm-library.md) (`Peewee`/`Tortoise`/`Pony`/`SQLObject`), [`$std::nosql`](std-db-nosql-library.md) (`PyMongo`/`MongoEngine`/`Redis`/`Cassandra`/`Neo4j`), [`$std::devtools::webui`](std-devtools-webui-library.md), [`$std::devtools::gui`](std-devtools-gui-library.md), [`$std::daemon`](std-daemon-library.md), [`$std::crypto`](std-crypto-library.md) (7-file TLS 1.3, AEAD, JWT/EdDSA/ES256, Argon2id, PQ KEMs), [`$std::$file::json`](std-file-json-jsonl-library.md), and [`$std::$file::binaryfmt`](std-file-sqlite-hdf5-binary-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -105,6 +105,8 @@ $struct: TlsServerConfig {
     $list<string> alpn_protocols; # ["h3", "h2", "http/1.1"]
     bool enable_0rtt_quic;
     bool enable_hot_cert_reload;
+    Option<SSLContext> ssl_context;       # Python stdlib `ssl.SSLContext` bridge ($std::ssl)
+    Option<OpenSslContext> openssl_ctx;   # `pyOpenSSL` SNI/OCSP/ALPN callback bridge ($std::openssl)
 }
 
 $struct: HttpRequest {

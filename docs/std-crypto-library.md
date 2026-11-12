@@ -1,8 +1,8 @@
 # CRYPTOGRAPHIC PRIMITIVES, INTRINSICS & SECURE VAULT PACKAGE ($std::crypto / pkg: std-crypto)
 
 - **NOTE**: This specification defines the **`std-crypto` (`$std::crypto`) Standard Library Package**, registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.crypto" get .` or `$import: $std::crypto;`).
-- **NOTE**: **`std-crypto`** is structured as a modular **7-file Standard Library Package Collection** covering constant-time hardware-accelerated (`AES-NI`, `VAES`, `SHA-NI`, `CLMUL`, `RDSEED`) cryptography, number-theoretic math & NIST CSPRNGs, SHA-2/SHA-3/XOF/BLAKE3/Poseidon hashes & KDFs, AEAD & disk/FPE ciphertext modes, Diffie–Hellman / HPKE & Elliptic Curve Cryptography (including Pairing & FROST), Post-Quantum Cryptography (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `FN-DSA`), PKI/X.509/Noise/Double-Ratchet channels, and Zero-Knowledge Proofs/MPC/FHE.
-- **NOTE**: Preserves full backward compatibility with core primitives (`Aes256GcmContext`, `ChaCha20Poly1305Context`, `Sha256Hasher`, `constant_time_compare`, `secure_random_bytes`, `crypto_cipher_session_fsm`).
+- **NOTE**: **`std-crypto`** is structured as a modular **8-file Standard Library Package Collection** providing complete end-to-end parity with Python's **`cryptography` (PyCA)** and stdlib **`secrets`/`hashlib`/`hmac`** alongside constant-time hardware-accelerated (`AES-NI`, `VAES`, `SHA-NI`, `CLMUL`, `RDSEED`) cryptography, number-theoretic math & NIST CSPRNGs, SHA-2/SHA-3/XOF/BLAKE3/Poseidon hashes, KDFs & `HOTP`/`TOTP`, Fernet & AEAD/block/padding/keywrap modes, Diffie–Hellman / HPKE & Elliptic Curve Cryptography (all 18 named curves + Pairing & FROST), RSA/DSA & Post-Quantum (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `FN-DSA`), full X.509 v3 PKI / OCSP / CT / Serialization (`PEM`/`DER`/`OpenSSH`/`PKCS12`/`PKCS7`), Noise/Double-Ratchet channels, and Zero-Knowledge Proofs/MPC/FHE.
+- **NOTE**: Preserves full backward compatibility with core primitives (`Aes256GcmContext`, `ChaCha20Poly1305Context`, `Sha256Hasher`, `constant_time_compare`, `secure_random_bytes`, `crypto_cipher_session_fsm`) and exposes complete PyCA `cryptography.exceptions` (`UnsupportedAlgorithm`, `InvalidTag`, `InvalidSignature`, `InvalidToken`, `InvalidUnwrap`, `AlreadyFinalized`, `AlreadyUpdated`, `NotYetFinalized`, `InvalidKey`, `X509VerificationError`, `InternalError`) mapped cleanly to `$std::errors` (`E7001..E7011`). For socket TLS/DTLS, Python `ssl`, and `pyOpenSSL` wrappers built on `$std::crypto::x509`, see [`std-ssl-tls-library.md`](std-ssl-tls-library.md) (`$std::ssl`, `$std::openssl`, `$std::net::tls`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -12,16 +12,17 @@
 
 ```text
 +-------------------------------------------------------------------------------------------------------------+
-|  std-crypto Package ($default Scope -> Vault/Intrinsics + 6 Specialized Cryptographic Specs)                |
+|  std-crypto Package ($default Scope -> Vault/Intrinsics + 7 Specialized Cryptographic Specs = 8 Files)      |
 |                                                                                                             |
 |  [std-crypto-library.md]                      Umbrella $pkg: "std-crypto", HardwareCryptoCaps, Zeroizing<T>,|
-|   │                                           $const_time/$secure_zero, crypto_cipher_session_fsm, $export  |
-|   ├── std-crypto-math-rng-library.md          ::math & ::rng (CtBigUint, F_p/F_p^k/F_2^m, NTT, CSPRNG/DRBG) |
-|   ├── std-crypto-hash-kdf-library.md          ::hash/::mac/::kdf (SHA2/SHA3/SHAKE/BLAKE3/Poseidon, Argon2id)|
-|   ├── std-crypto-symmetric-library.md         ::cipher (AES-GCM-SIV, XChaCha20, Ascon, XTS, FPE, Envelope)  |
-|   ├── std-crypto-dh-ecc-library.md            ::dh & ::ecc (FFDHE/X25519/HPKE, Ed25519/Ristretto/BLS/FROST) |
-|   ├── std-crypto-pq-protocols-library.md      ::pq/::pki/::protocols (ML-KEM/ML-DSA, X.509, Noise, Ratchet) |
-|   └── std-crypto-zk-mpc-fhe-library.md        ::zk/::mpc/::fhe (Bulletproofs/KZG/STARK, OT/MPC, Paillier/HE)|
+|   │                                           PyCA exceptions, ConstantTime, Fernet, crypto_cipher_session  |
+|   ├── std-crypto-math-rng-library.md          ::math & ::rng (CtBigUint, F_p, NTT, DRBGs, Secrets)          |
+|   ├── std-crypto-hash-kdf-library.md          ::hash/::mac/::kdf/::twofactor (PyCA Hash/XOF, HMAC/CMAC, TOTP)|
+|   ├── std-crypto-symmetric-library.md         ::cipher/::fernet (Cipher/Modes/AEADs, Padding, KeyWrap, FPE) |
+|   ├── std-crypto-dh-ecc-library.md            ::dh & ::ecc (DH/ECDH/Curves/Ed25519/448/X25519/448/BLS/FROST)|
+|   ├── std-crypto-pq-protocols-library.md      ::pq/::rsa/::dsa/::protocols (RSA/DSA/Padding, ML-KEM/DSA,TLS)|
+|   ├── std-crypto-x509-pki-library.md          ::x509/::pki/::serialization (PEM/DER/SSH/PKCS12/PKCS7/OCSP)  |
+|   └── std-crypto-zk-mpc-fhe-library.md        ::zk/::mpc/::fhe (Bulletproofs/KZG/Groth16/STARK, OT, BFV/TFHE)|
 +-------------------------------------------------------------------------------------------------------------+
 ```
 
@@ -29,13 +30,14 @@
 
 | # | Member Spec File | Sub-Namespaces Exported | Primary Domain Coverage |
 | :-: | :--- | :--- | :--- |
-| **1** | [`std-crypto-library.md`](std-crypto-library.md) | Umbrella (`$std::crypto`), `hw`, `secure_mem` | `$pkg: "std-crypto"`, `HardwareCryptoCaps`, `Zeroizing<T>` / `SecretKey<N>` / `mlock`, `$const_time` (`constant_time_compare`, `ct_select_u8`, `Base64`/`Bech32`), backward-compatible top-level AEAD/SHA/RNG exports, `$stmac: crypto_cipher_session_fsm`, `$export`, 4 examples |
-| **2** | [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md) | `math`, `rng` | `CtBigUint<LIMBS>` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `BailliePswPrimality`, Tonelli–Shanks; `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Lemire unbiased sampling & `FisherYatesShuffle` |
-| **3** | [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md) | `hash`, `mac`, `kdf` | `SHA-2` (`224/256/384/512/512-256`), `SHA-3` / `Keccak256`, XOFs (`SHAKE128/256`, `cSHAKE`, `KangarooTwelve`), `BLAKE2b/s`, SIMD Merkle **`BLAKE3`**, ZK `Poseidon2` / `MiMC`, `MerkleTree` proofs; `HMAC`, `KMAC`, `Poly1305`, `GHASH`, `AesCmac`, `SipHash24`; `HKDF`, `PBKDF2`, `scrypt`, `Argon2id`, `bcrypt`, `BalloonHash`, `ShamirSecretShare` |
-| **4** | [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md) | `cipher` | AEAD (`Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Aes256Ccm`, `Ascon128a`), Ciphertext Modes (`AesCtr`, `AesCbc` constant-time PKCS#7, `AesXts` IEEE 1619 disk encryption, `AesKeyWrap` KW/KWP, `FpeFf1` format-preserving), Stream (`ChaCha20`, `XSalsa20`), `NonceGuard`, `CiphertextEnvelope`, `symmetric_key_rotation_fsm` |
-| **5** | [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md) | `dh`, `ecc` | Classical `FfdheGroup` (`2048`/`3072`/`4096`), `ECDH` (`X25519`, `X448`, `P-256`, `P-384`, `secp256k1`), `GroupDh`, `HpkeContext` (RFC 9180); Weierstrass/Montgomery/Edwards/`Ristretto255` & Pairing Curves (`Bls12_381`, `Bn254` Optimal Ate + Pippenger MSM), Hash-to-Curve (`RFC 9380`), `Ecdsa` (RFC 6979), `Ed25519Signer`, `SchnorrBip340`, `MuSig2`, `FrostThreshold`, `BlsAggregateSig`, `EcVrf` |
-| **6** | [`std-crypto-pq-protocols-library.md`](std-crypto-pq-protocols-library.md) | `pq`, `pki`, `protocols` | Classical `RsaOaep`/`RsaPss` (CRT check), NIST Post-Quantum `MlKem` (`512`/`768`/`1024`), `MlDsa` (`44`/`65`/`87`), `SlhDsa` (`SPHINCS+`), `FnDsa` (`FALCON`), Hybrid `X25519MlKem768`; `Asn1DerCodec`, `X509CertBuilder` / `X509ChainVerifier` (OCSP/CT); **Noise Protocol** (`XX`/`IK`/`NK`), **Signal X3DH + Double Ratchet** (`double_ratchet_fsm`), **TLS 1.3** (`crypto_tls13_fsm`), `AgeFileVault` |
-| **7** | [`std-crypto-zk-mpc-fhe-library.md`](std-crypto-zk-mpc-fhe-library.md) | `zk`, `mpc`, `fhe` | `PedersenCommitment`, `FiatShamirTranscript`, `SchnorrSigmaProof`, `BulletproofRangeProof`, `KzgCommitment`, `Groth16Verifier`, `PlonkCircuitBuilder`, `FriStarkProver`; Yao Garbled Circuits & `BaseObliviousTransfer`, `MpcThresholdSigner` (`mpc_threshold_sign_fsm`); `PaillierCipher`, `BfvContext`, `CkksContext`, `TfheBoolGate` |
+| **1** | [`std-crypto-library.md`](std-crypto-library.md) | Umbrella (`$std::crypto`), `hw`, `secure_mem`, `exceptions` | `$pkg: "std-crypto"`, `HardwareCryptoCaps`, `Zeroizing<T>` / `SecretKey<N>` / `mlock`, PyCA `UnsupportedAlgorithm` / `_Reasons` / `InvalidTag` / `InvalidSignature` / `InvalidToken` (`E7001..E7010`), `ConstantTime` (`bytes_eq`), `Fernet` / `MultiFernet`, FIPS 140-3 `KAT`, HSM `PKCS#11`, TPM `2.0`, `$stmac: crypto_cipher_session_fsm` |
+| **2** | [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md) | `math`, `rng`, `secrets` | `CtBigUint<LIMBS>` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `PrimeGen` (`generate_safe_prime`/`next_prime`/`gcd_ct`/`mod_exp_crt`); `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Python `Secrets` parity |
+| **3** | [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md) | `hash`, `mac`, `kdf`, `twofactor` | Complete PyCA `Hash` / `XOFHash` / `HashAlgorithm` (`SHA1`..`SHA512_256`, `SHA3_*`, `SHAKE128/256`, `BLAKE2b/s`, `SM3`, `MD5`), `Hashlib` (`file_digest`/`pbkdf2_hmac`), **`BLAKE3`**, `Poseidon2Hash`, `MerkleTree`; `HMAC`, `CMAC`, `Poly1305`, `Kmac128/256`, `GHASH`, `SipHash24`; `PBKDF2HMAC`, `Scrypt`, `Argon2id`, `HKDF`, `HKDFExpand`, `ConcatKDFHash`/`HMAC`, `KBKDFHMAC`/`CMAC`, `X963KDF`, `BcryptKdf`, `BalloonHash`, `ShamirSecretShare`; **`HOTP` & `TOTP`** |
+| **4** | [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md) | `cipher`, `fernet`, `padding`, `keywrap` | `Fernet`/`MultiFernet`, streaming PyCA `Cipher` / `CipherContext` / `AEADCipherContext`, algorithms (`AES`, `AES128`, `AES256`, `Camellia`, `ChaCha20`, `SM4`, `TripleDES`, decrepit `CAST5`/`SEED`/`Blowfish`/`ARC4`/`IDEA`), modes (`CBC`/`CTR`/`OFB`/`CFB`/`CFB8`/`GCM`/`XTS`/`ECB`), one-shot AEADs (`AESGCM`, `AESGCMSIV`, `AESOCB3`, `AESSIV`, `AESCCM`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Ascon128a`), `PKCS7`/`ANSIX923`, `aes_key_wrap*`, `AesXts`, `FpeFf1`, `NonceGuard`, `CiphertextEnvelope` |
+| **5** | [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md) | `dh`, `ecc`, `asymmetric::utils` | PyCA `dh` (`generate_parameters`/`DHParameters`/`DHPrivateKey`/`DHPublicKey`/Numbers), `FfdheGroup`, `HpkeContext`; PyCA `ec` (all 18 named curves `SECP192R1..521R1`, `SECP256K1`, `SECT*`, `BrainpoolP*`, `ECDSA`, `ECDH`, `EllipticCurvePrivateKey`/`PublicKey`), `Prehashed`, `encode_dss_signature`/`decode_dss_signature`; `Ed25519PrivateKey`/`448`, `X25519PrivateKey`/`448`; `Ristretto255`, `Bls12_381`, `Bn254`, `MuSig2`, `FrostThreshold`, `EcVrf` |
+| **6** | [`std-crypto-pq-protocols-library.md`](std-crypto-pq-protocols-library.md) | `pq`, `rsa`, `dsa`, `padding`, `protocols` | PyCA `RSAPrivateKey`/`RSAPublicKey`/`RSAPrivateNumbers`/`RSAPublicNumbers`/`rsa_crt_*`/`rsa_recover_prime_factors`, `DSAParameters`/`DSAPrivateKey`/`DSAPublicKey`, `AsymmetricPadding` (`PKCS1v15`/`PSS`/`OAEP`/`MGF1`); NIST PQ `MlKem` (`512/768/1024`), `MlDsa` (`44/65/87`), `SlhDsa`, `FnDsa`, `X25519MlKem768`; Noise Protocol (`XX`/`IK`/`NK`), Signal Double Ratchet, TLS 1.3 (`Tls13Session`), `AgeFileVault` |
+| **7** | [`std-crypto-x509-pki-library.md`](std-crypto-x509-pki-library.md) | `x509`, `pki`, `serialization`, `pkcs12`, `pkcs7` | Complete PyCA `serialization` (`PEM`/`DER`/`OpenSSH`/`Raw`/`X962`/`SMIME`, `SSHCertificate*`, `pkcs12`, `pkcs7`), full `x509` (`Certificate*`, `CSR*`, `CRL*`, OID catalogs, `Name*`, 8 `GeneralName`s, 25+ extensions), CT SCTs, `x509.ocsp`, `x509.verification` (`Store`/`PolicyBuilder`/`ServerVerifier`/`ClientVerifier`), `X509PathValidationStateMachine` |
+| **8** | [`std-crypto-zk-mpc-fhe-library.md`](std-crypto-zk-mpc-fhe-library.md) | `zk`, `mpc`, `fhe` | `PedersenCommitment`, `FiatShamirTranscript`, `SchnorrSigmaProof`, `BulletproofRangeProof`, `KzgCommitment`, `Groth16Verifier`, `PlonkCircuitBuilder`, `FriStarkProver`; `YaoGarbledCircuit`, `BaseObliviousTransfer`, `MpcThresholdSigner` (`mpc_threshold_sign_fsm`); `PaillierCipher`, `BfvContext`, `CkksContext`, `TfheBoolGate` |
 
 ## 2. Declarative `$pkg` Manifest & Prelude Registration
 
@@ -55,6 +57,7 @@ $pkg: {
             "std-crypto-symmetric-library.md",
             "std-crypto-dh-ecc-library.md",
             "std-crypto-pq-protocols-library.md",
+            "std-crypto-x509-pki-library.md",
             "std-crypto-zk-mpc-fhe-library.md"
         ]
     },
@@ -65,28 +68,35 @@ $pkg: {
         "std-linalg":   "$default",
         "std-advmath":  "$default",
         "std-numerics": "$default",
+        "std-errors":   "$default",
         "std-io":       "$default",
         "std-fs":       "$default",
         "std-net":      "$default"
     },
 
     $features: {
-        "default":   ["hw", "secure_mem", "math", "rng", "hash", "mac", "kdf", "cipher", "dh", "ecc", "pq", "pki", "protocols"],
+        "default":   ["hw", "secure_mem", "math", "rng", "secrets", "hash", "mac", "kdf", "twofactor", "cipher", "fernet", "padding", "keywrap", "dh", "ecc", "rsa", "dsa", "pq", "x509", "serialization", "protocols"],
         "zk_mpc_he": ["zk", "mpc", "fhe"],
-        "fips_only": ["sha2", "sha3", "aes_gcm", "ctr_drbg", "ecdsa_p256_p384", "ml_kem", "ml_dsa"]
+        "fips_only": ["sha2", "sha3", "aes_gcm", "ctr_drbg", "ecdsa_p256_p384", "rsa_pss_oaep", "ml_kem", "ml_dsa"]
     }
 }
 
 at $env:$path::$default <- "std.crypto" get .
 at $env:$path::$default <- "std.crypto.math" get { "CtBigUint", "PrimeField", "NttPlan" }
-at $env:$path::$default <- "std.crypto.rng" get { "OsCsprng", "CtrDrbgAes256", "ChaCha20Rng" }
-at $env:$path::$default <- "std.crypto.hash" get { "Sha256Hasher", "Sha3_256Hasher", "Blake3Hasher", "Shake256Xof", "MerkleTree" }
-at $env:$path::$default <- "std.crypto.kdf" get { "Hkdf", "Argon2", "ShamirSecretShare" }
-at $env:$path::$default <- "std.crypto.cipher" get { "Aes256GcmContext", "Aes256GcmSiv", "ChaCha20Poly1305Context", "XChaCha20Poly1305", "AesXts", "CiphertextEnvelope" }
-at $env:$path::$default <- "std.crypto.dh" get { "FfdheGroup", "X25519", "X448", "HpkeContext" }
-at $env:$path::$default <- "std.crypto.ecc" get { "Ed25519Signer", "Ecdsa", "Ristretto255", "Bls12_381", "FrostThreshold", "EcVrf" }
-at $env:$path::$default <- "std.crypto.pq" get { "MlKem", "MlDsa", "SlhDsa", "X25519MlKem768" }
-at $env:$path::$default <- "std.crypto.zk" get { "PedersenCommitment", "BulletproofRangeProof", "KzgCommitment", "FriStarkProver" }
+at $env:$path::$default <- "std.crypto.rng" get { "OsCsprng", "CtrDrbgAes256", "ChaCha20Rng", "Secrets" }
+at $env:$path::$default <- "std.crypto.hash" get { "Hash", "XOFHash", "SHA256", "SHA3_256", "Shake256Xof", "Blake3Hasher", "Hashlib", "MerkleTree" }
+at $env:$path::$default <- "std.crypto.mac" get { "HMAC", "CMAC", "Poly1305", "Kmac128", "Kmac256" }
+at $env:$path::$default <- "std.crypto.kdf" get { "PBKDF2HMAC", "Scrypt", "Argon2id", "HKDF", "KBKDFHMAC", "ConcatKDFHash", "X963KDF", "ShamirSecretShare" }
+at $env:$path::$default <- "std.crypto.twofactor" get { "HOTP", "TOTP" }
+at $env:$path::$default <- "std.crypto.fernet" get { "Fernet", "MultiFernet" }
+at $env:$path::$default <- "std.crypto.cipher" get { "Cipher", "AESGCM", "AESGCMSIV", "AESOCB3", "AESSIV", "ChaCha20Poly1305", "XChaCha20Poly1305", "AesXts", "CiphertextEnvelope" }
+at $env:$path::$default <- "std.crypto.dh" get { "DHParameters", "FfdheGroup", "X25519PrivateKey", "X448PrivateKey", "HpkeContext" }
+at $env:$path::$default <- "std.crypto.ecc" get { "SECP256R1", "SECP384R1", "SECP256K1", "Ed25519PrivateKey", "Ed448PrivateKey", "Ristretto255", "Bls12_381", "FrostThreshold", "EcVrf" }
+at $env:$path::$default <- "std.crypto.rsa" get { "RSAPrivateKey", "RSAPublicKey", "PSS", "OAEP", "MGF1" }
+at $env:$path::$default <- "std.crypto.x509" get { "Certificate", "CertificateBuilder", "PolicyBuilder", "ServerVerifier", "OCSPRequestBuilder", "load_pem_x509_certificate" }
+at $env:$path::$default <- "std.crypto.serialization" get { "Encoding", "PrivateFormat", "PublicFormat", "load_pem_private_key", "load_pkcs12", "PKCS7SignatureBuilder" }
+at $env:$path::$default <- "std.crypto.pq" get { "MlKem", "MlDsa", "SlhDsa", "FnDsa", "X25519MlKem768" }
+at $env:$path::$default <- "std.crypto.zk" get { "PedersenCommitment", "BulletproofRangeProof", "KzgCommitment", "Groth16Verifier", "FriStarkProver" }
 ```
 
 ---
@@ -187,15 +197,51 @@ $stmac: ($name <- "crypto_cipher_session_fsm"; $model <- "finite-state-machines"
 
 $export: {
     HardwareCryptoCaps, Zeroizing, SecretKey, constant_time_compare,
-    ct_select_u8, ct_conditional_copy, secure_random_bytes, Aes256GcmContext,
-    ChaCha20Poly1305Context, Sha256Digest, Sha256Hasher, $state_cipher_key_initialized,
-    $state_cipher_aad_processed, $state_cipher_encrypting, $state_cipher_tag_computed, $state_cipher_keys_zeroed,
-    crypto_cipher_session_fsm, $std::crypto::math, $std::crypto::rng, $std::crypto::hash,
-    $std::crypto::mac, $std::crypto::kdf, $std::crypto::cipher, $std::crypto::dh,
-    $std::crypto::ecc, $std::crypto::pq, $std::crypto::pki, $std::crypto::protocols,
-    $std::crypto::zk, $std::crypto::mpc, $std::crypto::fhe, Fips140SelfTestStatus,
+    ct_select_u8, ct_conditional_copy, secure_random_bytes, bytes_eq, ConstantTime,
+    _Reasons, UnsupportedAlgorithm, AlreadyFinalized, AlreadyUpdated, NotYetFinalized,
+    InvalidTag, InvalidSignature, InternalError, InvalidKey, InvalidToken, InvalidUnwrap,
+    X509VerificationError, CryptoError,
+    Aes256GcmContext, ChaCha20Poly1305Context, Sha256Digest, Sha256Hasher,
+    $state_cipher_key_initialized, $state_cipher_aad_processed, $state_cipher_encrypting,
+    $state_cipher_tag_computed, $state_cipher_keys_zeroed, crypto_cipher_session_fsm,
+    $std::crypto::math, $std::crypto::rng, $std::crypto::hash, $std::crypto::mac,
+    $std::crypto::kdf, $std::crypto::twofactor, $std::crypto::cipher, $std::crypto::fernet,
+    $std::crypto::dh, $std::crypto::ecc, $std::crypto::pq, $std::crypto::x509,
+    $std::crypto::serialization, $std::crypto::protocols, $std::crypto::zk,
+    $std::crypto::mpc, $std::crypto::fhe, Fips140SelfTestStatus,
     HsmPkcs11Session, Tpm2EnclaveQuote, $state_cipher_fips_kat_verified, $state_cipher_nonce_exhausted_fault
 };
+```
+
+---
+
+# 2B. PyCA `cryptography.exceptions` & `ConstantTime` PRIMITIVES (`E7001`–`E7011`)
+
+```vetra
+$enum: _Reasons {
+    UNSUPPORTED_HASH, UNSUPPORTED_CIPHER, UNSUPPORTED_PADDING, UNSUPPORTED_MGF,
+    UNSUPPORTED_PUBLIC_KEY_ALGORITHM, UNSUPPORTED_ELLIPTIC_CURVE, UNSUPPORTED_SERIALIZATION,
+    UNSUPPORTED_X509, UNSUPPORTED_EXCHANGE_ALGORITHM, UNSUPPORTED_DIFFIE_HELLMAN, UNSUPPORTED_MAC
+}
+
+$struct: UnsupportedAlgorithm  { u32 code <- 7001u; str error_id <- "E7001"; _Reasons reason; str message; }
+$struct: InvalidTag            { u32 code <- 7002u; str error_id <- "E7002"; str message; }
+$struct: InvalidSignature      { u32 code <- 7003u; str error_id <- "E7003"; str message; }
+$struct: InvalidToken          { u32 code <- 7004u; str error_id <- "E7004"; str message; }
+$struct: InvalidKey            { u32 code <- 7005u; str error_id <- "E7005"; str message; }
+$struct: InvalidUnwrap         { u32 code <- 7006u; str error_id <- "E7006"; str message; }
+$struct: AlreadyFinalized      { u32 code <- 7007u; str error_id <- "E7007"; str message; }
+$struct: AlreadyUpdated        { u32 code <- 7008u; str error_id <- "E7008"; str message; }
+$struct: NotYetFinalized       { u32 code <- 7009u; str error_id <- "E7009"; str message; }
+$struct: X509VerificationError { u32 code <- 7010u; str error_id <- "E7010"; str message; }
+$struct: InternalError         { u32 code <- 7011u; str error_id <- "E7011"; str message; }
+$enum: CryptoError { UnderlyingError, VerificationFailed }
+
+$fn:"bytes_eq"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;
+
+$cls: "ConstantTime" {
+    $static $method: "bytes_eq"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;
+}
 ```
 
 ---

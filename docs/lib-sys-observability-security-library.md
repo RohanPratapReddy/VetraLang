@@ -19,6 +19,8 @@
 | **`$lib::sys::sec::pki`**     | mTLS certificate validation, Step-CA client, dynamic secret lease renewal | `$vmem.$tier1_sram` (Secure Memory) |
 | **`$lib::sys::sec::triage`**  | Diagnostic fault triage (user repairable vs. admin security audit gates) | `$vmem.$tier0_cache` |
 
+- **Interrupt Telemetry & Security Triage Bridge**: Lockdep IRQ-off latency histograms, runaway IRQ storm circuit-breaking, and admin fault-triage gates integrate with `IrqTelemetryStats`, `InterruptStormBreaker`, `IsrErrorBridge`, and `DeadLetterEnvelope` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. OBSERVABILITY & DISTRIBUTED TRACING ($lib::sys::sec::metrics & tracing)

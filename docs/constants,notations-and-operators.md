@@ -329,3 +329,88 @@ $@ async_routine(MicroRoutine)
 $fn:"worker_step"(Packet p) -> void { ret process(p); }
 ```
 
+---
+
+# 9. OPTIONAL SEMICOLON, END-OF-LINE (`EOL`) STATEMENT SEGMENTATION & BEST PRACTICE CONVENTION
+
+Across Vetra's **Compiler** ([compilation-engine.md](compilation-engine.md)), **Interpreter/JIT** ([interpreter-engine.md](interpreter-engine.md)), and **Debugger** ([debug-engine.md](debug-engine.md)), **semicolons (`;`) are optional at line endings**:
+
+1. **Deterministic End-of-Line (`EOL`) Segment Rule**: Whenever a line ends (`\n` / `\r\n`), all grouping delimiters `( )`, `[ ]`, `{ }` are balanced (`depth == 0`), and the final non-comment token on that line is NOT an explicit continuation/infix operator (`+`, `-`, `*`, `/`, `<-`, `->`, `<--`, `-->`, `|>`, `||>`, `&&`, `||`, `.`, `::`, `,`, `\`), the lexer emits a virtual statement terminator **`$TOK_SEMI`** automatically—treating the next non-empty line as the next independent statement or segment.
+2. **Multi-Line Span Continuation**: Parenthesized conditions, slice/index chains, argument lists, and lines trailing with a binary/pipeline operator continue cleanly onto subsequent lines without emitting a premature `$TOK_SEMI`.
+3. **Single-Line Multiple Statements**: Explicit `;` remains required when packing two or more statements onto the same physical line (`$var: i32 a <- 1; $var: i32 b <- 2;`).
+4. **Best-Practice Style Law**: Although omitting trailing `;` is 100% valid everywhere (compiler, REPL/interpreter, and debugger), **ending every standalone statement with an explicit semicolon (`;`) remains Vetra's strongly recommended Best Practice** for unambiguous visual diffs, strict industrial lint profiles (`--pedantic-semi` / `$pedantic_semi: true`), and polyglot C/Rust readability.
+
+```vetra
+# Valid in Compiler, Interpreter & Debugger (EOL acts as implicit statement boundary):
+$fn:"compute_sum"(i32 x, i32 y) -> i32 {
+    $var: i32 total <- x +
+                       y        # Continues across newline due to trailing `+`, terminates cleanly at EOL
+    ret total                   # Optional semicolon omitted cleanly
+}
+
+# Best Practice (explicit trailing semicolons recommended across all production code):
+$fn:"compute_sum_recommended"(i32 x, i32 y) -> i32 {
+    $var: i32 total <- x + y;
+    ret total;
+}
+```
+
+---
+
+# 10. STANDARD INPUT/OUTPUT, `printf`/`scanf`, `print`/`input` & STREAM FLUSH CONVENTIONS
+
+Vetra standardizes **first-class dual-idiomatic console and formatted I/O** directly into the `$default` prelude ([`std-io-library.md`](std-io-library.md), [`std-streams-library.md`](std-streams-library.md), [`std-clib-library.md`](std-clib-library.md), [`std-strings-and-format-library.md`](std-strings-and-format-library.md)), supporting both **Python-ergonomic** (`print`, `println`, `eprint`, `eprintln`, `input`, `read_password`, `flush`, `flush_all`, `stdin`/`stdout`/`stderr`) and **C/POSIX `<cstdio>`-ergonomic** (`printf`, `fprintf`, `sprintf`, `snprintf`, `dprintf`, `v*printf`, `scanf`, `fscanf`, `sscanf`, `v*scanf`, `getchar`, `putchar`, `puts`, `fputs`, `fgets`, `getline`, `getdelim`, `ungetc`, `fflush`, `perror`, `setvbuf`) idioms—alongside unshadowable **`$`-prefixed intrinsic forms** (`$print`, `$println`, `$input`, `$printf`, `$scanf`, `$flush`, `$fflush`, `$stdin`, `$stdout`, `$stderr`).
+
+## 1. Python-Ergonomic Builtins (`print`, `println`, `input`, `flush`)
+
+| Convention / Function | Canonical Signature & Semantics | Python Parity Notes |
+| :--- | :--- | :--- |
+| **`print(...)`** / **`$print(...)`** | `print(string fmt <- "", ...any args, string sep <- " ", string end <- "", &mut Writer file <- &mut stdout, bool flush <- false) -> void` | Positional brace (`{}` / `{name}`) or variadic args joined by `sep`; default `end <- ""` preserves Rust/Vetra inline prompting, while `end <- "\n"` matches Python `print()`. |
+| **`println(...)`** / **`$println(...)`** | `println(string fmt <- "", ...any args, string sep <- " ", string end <- "\n", &mut Writer file <- &mut stdout, bool flush <- false) -> void` | Always terminates with `end` (default `"\n"`). |
+| **`eprint(...)`** / **`eprintln(...)`** | Same parameters, defaulting `file <- &mut stderr` | Writes unbuffered diagnostics directly to `stderr`. |
+| **`input(...)`** / **`$input(...)`** | `input(Option[string] prompt <- None, bool strip_newline <- true) -> Result<string, IoError>` | Writes optional `prompt` (if present), **automatically flushes `stdout`** before blocking on `stdin`, reads UTF-8 line, and strips trailing `\r\n` / `\n`. |
+| **`read_password(...)`** | `read_password(string prompt <- "Password: ") -> Result<$tier1_secure_sram[string], IoError>` | Python `getpass.getpass()` parity: disables terminal echo (`ECHO=off`), reads secret into `$vmem.$tier1_secure_sram`, and restores TTY flags atomically. |
+| **`flush()`** / **`$flush()`** | `flush() -> Result<void, IoError>`; `flush_stream(&mut Writer s)`; `flush_all()` | Forces immediate OS writeback of staged stream buffers (`_IOLBF` / `_IOFBF` -> kernel `write()`). |
+
+## 2. C-Ergonomic Formatted I/O (`printf`, `scanf`, `fflush`, Char/Line)
+
+- **Formatted Output Family**: `printf`, `fprintf`, `sprintf`, `snprintf`, `asprintf`, `dprintf`, `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` (plus raw FFI `c_*` counterparts in `$std::clib::stdio`).
+- **Formatted Input Family**: `scanf`, `fscanf`, `sscanf`, `vscanf`, `vfscanf`, `vsscanf` returning `Result<u32, ScanError>` (the exact matched/assigned field count or structured `ScanError { kind, items_matched, byte_offset, message }`).
+- **Unformatted Character, Line & Pushback Family**: `getchar`, `putchar`, `puts`, `fputs`, `fgets`, `gets_s` (bounds-checked replacement for unsafe C `gets`), `ungetc_byte`, `getline`, `getdelim`, `perror`, `set_buffer_mode` / `c_setvbuf`.
+- **Compile-Time Format & Bounds Safety**: Format literals in `printf` / `scanf` / `print` / `println` are statically checked against argument arity and types at compile time. In Vetra, `%n` write-back counters are disallowed on non-literal format strings (and require explicit `@unsafe_allow_pct_n` on verified fixed literals) to eliminate format-string memory-corruption vulnerabilities.
+
+| Format Specifier | Output (`printf` / `{}`) Role | Input (`scanf`) Target Type | Length / Modifiers |
+| :--- | :--- | :--- | :--- |
+| **`%d` / `%i`** (`{}` / `\d`) | Signed decimal integer (`i32` / `i64`) | `&mut i32` / `&mut i64` / `&mut i16` / `&mut i8` | `hh`, `h`, `l`, `ll`, `z`, `t`, `j` |
+| **`%u`, `%o`, `%x`, `%X`** (`\u`) | Unsigned decimal, octal, hex (`u32` / `u64`) | `&mut u32` / `&mut u64` | `hh`, `h`, `l`, `ll`, `z`, `j` |
+| **`%f`, `%F`, `%e`, `%E`, `%g`, `%G`, `%a`** (`\f`) | IEEE-754 decimal, scientific, shortest, hex-float | `&mut f32` / `&mut f64` | Optional precision `.p`, width `w`, `l`/`L` |
+| **`%c`** (`\c`) / **`%s`** (`\s`) | Scalar character / UTF-8 string slice | `&mut char8`/`&mut char32` / `&mut string` or `&mut $buf[u8]` | **Best Practice**: always bound buffer scans (`%63s`) or scan directly into `&mut string`. |
+| **`%p`** / **`%[...]`** / **`%[^...]`** | Pointer address hex (`*void`) / Scanset match | `&mut usize` / `&mut string` | `%*` suppresses assignment (reads & discards token). |
+| **`%%`** | Literal `%` character | Matches literal `%` in input stream | — |
+
+## 3. Buffering Tiers, Auto-Tie (`stdin -> stdout`) & Optional-Semicolon Rules
+
+1. **Default Stream Buffering Modes**:
+   - `stdin`: Line-buffered on interactive TTYs, automatically **tied to `stdout`** (`tie_stdin_to_stdout <- true`) so calling `input()`, `scanf()`, `read_line()`, `getchar()`, or `cin >> x` automatically invokes `flush(&mut stdout)` before blocking for keyboard input.
+   - `stdout`: **`BufferMode::LineBuffered` (`_IOLBF`)** when attached to an interactive TTY (`is_tty(1) == true`); **`BufferMode::BlockBuffered(65536)` (`_IOFBF`)** when piped/redirected to a file.
+   - `stderr`: **`BufferMode::Unbuffered` (`_IONBF`)** — every `eprint`, `eprintln`, `fprintf(&mut stderr, ...)`, or `perror()` flushes immediately without staging delay.
+2. **Deterministic Flush Triggers**: Explicit `flush()`, `fflush(null)`, `print(..., flush <- true)`, `cout << endl`, buffer capacity saturation, `stdin` tied input call, clean return from `main()`, and panic/trap emergency unwind flush.
+3. **Optional Semicolon Compatibility**: Console and formatted I/O calls (`print(...)`, `printf(...)`, `scanf(...)`, `input(...)`, `flush()`) follow the standard `EOL` segmentation rule (§9)—valid with or without trailing `;` in Compiler, Interpreter/REPL, and Debugger, with trailing `;` strongly recommended as Best Practice.
+
+```vetra
+# Python-idiomatic & C-idiomatic I/O unified seamlessly with best-practice semicolons:
+$fn:"interactive_io_demo"() -> Result<void, IoError> {
+    $var: string user <- input(Some("Operator ID: "))?;              # Prompts + auto-flushes stdout + reads line
+    print("Connecting", user, sep <- ":", end <- " ... ", flush <- true);
+
+    $var: i32 port <- 0;
+    $var: f64 gain <- 0.0;
+    printf("Enter port & gain: ");
+    fflush(null);                                                     # Explicit flush before C-style scanf
+    $var: u32 matched <- scanf("%d %lf", &mut port, &mut gain)?;
+    println(" -> OK (matched={}, port={}, gain={:.2f})", matched, port, gain);
+    ret Ok(());
+}
+```
+
+

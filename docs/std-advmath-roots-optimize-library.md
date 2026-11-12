@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: ROOT FINDING, SEARCHING & OPTIMIZATION ($std::advmath::roots, optimize)
 
-- **NOTE**: Member #5 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::roots` and `$std::advmath::optimize`.
+- **NOTE**: Member #5 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::roots`, `$std::advmath::optimize` (complete **`scipy.optimize`** parity), and `$std::advmath::odr` (complete **`scipy.odr`** orthogonal distance regression).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -93,11 +93,107 @@ $export: {
     RootMethod1D, PolyRootMethod, RootMethodND, RootFinder1D,
     PolyRootSolver, RootFinderND, LocalOptMethod, RobustLossKind,
     GlobalOptMethod, OptConstraints, OptResult, LocalOptimizer,
+    OptimizeResult, Bounds, LinearConstraint, NonlinearConstraint, HessianUpdateStrategy, SR1,
+    SciPyOptimizeSuite, ODR, OdrModel, OdrData, OdrRealData, OdrOutput, OdrError,
+    CoordinateDescentMl, StochasticGradientSolver, LiblinearDualCd, SmoQuadraticSolver,
+    FirstOrderDlOptimizerKernels, LrScheduleMathKernels,
     GlobalOptimizer, LineSearchStrategy, TrustRegionSubproblem, KktOptimalityCertificate,
     MilpBranchAndBoundSpec, RootsOptimizeError, $state_opt_uninitialized, $state_opt_bracket_narrowing,
     $state_opt_wolfe_line_searching, $state_opt_quasi_newton_lbfgs, $state_opt_sqp_kkt_active_set, $state_opt_kkt_stationary_converged,
     $state_opt_infeasible_or_unbounded_fault, RootAndOptimizationStateMachine, execute_constrained_slsqp_pipeline
 };
+```
+
+## 2A. Canonical `scipy.optimize` & `scipy.odr` Parity (`$std::advmath::optimize`, `$std::advmath::odr`)
+
+```vetra
+$struct: OptimizeResult { $arr[float64] x; bool success; i32 status; str message; float64 fun; $arr[float64] jac; usize nfev; usize nit; }
+$struct: Bounds { $arr[float64] lb; $arr[float64] ub; bool keep_feasible <- false; }
+$struct: LinearConstraint { Mat[float64] A; $arr[float64] lb; $arr[float64] ub; }
+$struct: NonlinearConstraint { Fn[$arr[float64](&$arr[float64])] fun; $arr[float64] lb; $arr[float64] ub; }
+$trait: HessianUpdateStrategy { $fn:"initialize"(&mut self, usize n, str approx_type) -> void; $fn:"update"(&mut self, &$arr[float64] delta_x, &$arr[float64] delta_grad) -> void; }
+$struct: SR1 { bool min_denominator <- true; }
+
+$cls: "SciPyOptimizeSuite" {
+    # All 14 minimize methods: Nelder-Mead, Powell, CG, BFGS, Newton-CG, L-BFGS-B, TNC, COBYLA, COBYQA, SLSQP, trust-constr, dogleg, trust-ncg, trust-exact, trust-krylov
+    $mtd: "minimize"(Fn[float64(&$arr[float64])] fun, &$arr[float64] x0, str method <- "BFGS", Option[&Bounds] bounds <- None, float64 tol <- 1e-8) -> OptimizeResult;
+    $mtd: "minimize_scalar"(Fn[float64(float64)] fun, Option[(float64, float64)] bounds <- None, str method <- "brent") -> OptimizeResult;
+    $mtd: "root"(Fn[$arr[float64](&$arr[float64])] fun, &$arr[float64] x0, str method <- "hybr") -> OptimizeResult;
+    $mtd: "root_scalar"(Fn[float64(float64)] f, (float64, float64) bracket, str method <- "brentq") -> OptimizeResult;
+    $mtd: "least_squares"(Fn[$arr[float64](&$arr[float64])] fun, &$arr[float64] x0, str loss <- "linear") -> OptimizeResult;
+    $mtd: "nnls"(&Mat[float64] A, &$arr[float64] b) -> ($arr[float64] x, float64 rnorm);
+    $mtd: "lsq_linear"(&Mat[float64] A, &$arr[float64] b, &Bounds bounds) -> OptimizeResult;
+    $mtd: "curve_fit"(Fn[float64(float64, &$arr[float64])] f, &$arr[float64] xdata, &$arr[float64] ydata, &$arr[float64] p0) -> ($arr[float64] popt, Mat[float64] pcov);
+    $mtd: "linprog"(&$arr[float64] c, Option[&Mat[float64]] A_ub <- None, Option[&$arr[float64]] b_ub <- None, str method <- "highs") -> OptimizeResult;
+    $mtd: "milp"(&$arr[float64] c, &$arr[uint8] integrality, Option[&Bounds] bounds <- None) -> OptimizeResult;
+    $mtd: "linear_sum_assignment"(&Mat[float64] cost_matrix, bool maximize <- false) -> ($arr[usize] row_ind, $arr[usize] col_ind);
+    $mtd: "quadratic_assignment"(&Mat[float64] A, &Mat[float64] B, str method <- "faq") -> OptimizeResult;
+    $mtd: "isotonic_regression"(&$arr[float64] y, bool increasing <- true) -> OptimizeResult;
+    $mtd: "basinhopping"(Fn[float64(&$arr[float64])] func, &$arr[float64] x0, u32 niter <- 100u) -> OptimizeResult;
+    $mtd: "shgo"(Fn[float64(&$arr[float64])] func, &$arr[(float64, float64)] bounds) -> OptimizeResult;
+    $mtd: "dual_annealing"(Fn[float64(&$arr[float64])] func, &$arr[(float64, float64)] bounds) -> OptimizeResult;
+    $mtd: "direct"(Fn[float64(&$arr[float64])] func, &$arr[(float64, float64)] bounds) -> OptimizeResult;
+    $mtd: "check_grad"(Fn[float64(&$arr[float64])] func, Fn[$arr[float64](&$arr[float64])] grad, &$arr[float64] x0) -> float64;
+    $mtd: "approx_fprime"(&$arr[float64] xk, Fn[float64(&$arr[float64])] f, float64 eps <- 1.49e-8) -> $arr[float64];
+    # Vectorized elementwise root/minimum finders: elementwise.find_minimum, find_root, bracket_root, bracket_minimum
+}
+
+# $std::advmath::odr — Complete scipy.odr (Orthogonal Distance Regression)
+$enum: OdrError { OdrInputError, OdrStop, OdrWarning }
+$struct: OdrModel { Fn[float64(&$arr[float64], &$arr[float64])] fcn; bool implicit <- false; } # Built-ins: polynomial, exponential, multilinear, quadratic, unilinear
+$struct: OdrData  { $arr[float64] x; $arr[float64] y; Option[$arr[float64]] we; Option[$arr[float64]] wd; }
+$struct: OdrRealData { $arr[float64] x; $arr[float64] y; $arr[float64] sx; $arr[float64] sy; }
+$struct: OdrOutput { $arr[float64] beta; $arr[float64] sd_beta; Mat[float64] cov_beta; $arr[float64] delta; $arr[float64] eps; float64 res_var; }
+
+$cls: ($name <- "ODR") {
+    $static $method: "new"(&OdrData data, &OdrModel model, &$arr[float64] beta0) -> ODR;
+    $mtd: "run"($mut self) -> Result[OdrOutput, OdrError];
+    $mtd: "restart"($mut self, u32 iter <- 10u) -> Result[OdrOutput, OdrError];
+}
+
+# Large-Scale Machine Learning Convex, Coordinate-Descent, SGD/SAGA & SMO QP Solvers (backing $std::ml)
+$cls: "CoordinateDescentMl" {
+    $mtd: "solve_elastic_net"(&Mat[float64] X, &$arr[float64] y, float64 l1_reg, float64 l2_reg, u32 max_iter <- 1000u, float64 tol <- 1e-4, bool positive <- false) -> ($arr[float64] w, float64 dual_gap, u32 n_iter);
+    $mtd: "solve_multitask_enet"(&Mat[float64] X, &Mat[float64] Y, float64 l1_reg, float64 l2_reg, u32 max_iter <- 1000u, float64 tol <- 1e-4) -> (Mat[float64] W, float64 dual_gap, u32 n_iter);
+}
+
+$cls: "StochasticGradientSolver" {
+    $mtd: "fit_sgd_epoch"(&Mat[float64] X, &$arr[float64] y, str loss <- "hinge", str penalty <- "l2", float64 alpha <- 0.0001, str learning_rate <- "optimal", float64 eta0 <- 0.01) -> ($arr[float64] w, float64 intercept);
+    $mtd: "fit_sag_saga"(&Mat[float64] X, &$arr[float64] y, str solver <- "saga", float64 C <- 1.0, float64 l1_ratio <- 0.0, u32 max_iter <- 100u) -> (Mat[float64] coef, $arr[float64] intercept);
+}
+
+$cls: "LiblinearDualCd" {
+    $mtd: "solve_l1_l2_linear"(&Mat[float64] X, &$arr[i64] y, str loss <- "squared_hinge", str penalty <- "l2", float64 C <- 1.0, bool dual <- true, float64 tol <- 1e-4) -> (Mat[float64] w, $arr[float64] b);
+}
+
+$cls: "SmoQuadraticSolver" {
+    # Platt Sequential Minimal Optimization for C-SVC, Nu-SVC, Epsilon-SVR & OneClassSVM
+    $mtd: "solve_svc_dual"(&Mat[float64] K_gram, &$arr[float64] y_pm1, float64 C <- 1.0, float64 tol <- 1e-3) -> ($arr[float64] dual_coef, float64 bias_b, $arr[usize] support_idx);
+    $mtd: "solve_svr_dual"(&Mat[float64] K_gram, &$arr[float64] y, float64 C <- 1.0, float64 epsilon <- 0.1, float64 tol <- 1e-3) -> ($arr[float64] dual_coef, float64 bias_b, $arr[usize] support_idx);
+}
+
+# Deep Learning First-Order Optimizer & LR Schedule Numerical Kernels (backing $std::dl::optim over $param/$preg/$pslice/$pbuf)
+$cls: "FirstOrderDlOptimizerKernels" {
+    # Decoupled & adaptive parameter update kernels operating ONLY on $param/$preg/$pslice/$pbuf containers
+    $mtd: "sgd_momentum_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] momentum_buf, float64 lr, float64 momentum <- 0.0, float64 dampening <- 0.0, float64 weight_decay <- 0.0, bool nesterov <- false) -> void;
+    $mtd: "adam_adamw_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] exp_avg, $mut $preg[float32] exp_avg_sq, Option[$mut $preg[float32]] max_exp_avg_sq, u64 step_t, float64 lr, float64 beta1 <- 0.9, float64 beta2 <- 0.999, float64 eps <- 1e-8, float64 weight_decay <- 0.01, bool decoupled <- true, bool amsgrad <- false) -> void;
+    $mtd: "nadam_radam_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] exp_avg, $mut $preg[float32] exp_avg_sq, u64 step_t, float64 lr, float64 beta1 <- 0.9, float64 beta2 <- 0.999, float64 eps <- 1e-8, bool rectified <- false) -> void;
+    $mtd: "rmsprop_adagrad_adadelta_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] sq_avg, $mut $preg[float32] acc_delta, float64 lr, float64 alpha <- 0.99, float64 eps <- 1e-8, str variant <- "rmsprop") -> void;
+    $mtd: "lion_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] exp_avg, float64 lr, float64 beta1 <- 0.9, float64 beta2 <- 0.99, float64 weight_decay <- 0.0) -> void;
+    $mtd: "sophia_hutchinson_step"($mut $param[float32] w, &$preg[float32] grad, $mut $preg[float32] m_t, $mut $preg[float32] hessian_diag, u64 step_t, float64 lr, float64 rho <- 0.04, float64 beta1 <- 0.965, float64 beta2 <- 0.99) -> void;
+    $mtd: "muon_newton_schulz_step"($mut $param[float32] w_2d, &$preg[float32] grad_2d, $mut $preg[float32] momentum_buf, float64 lr, float64 momentum <- 0.95, u32 ns_steps <- 5u) -> void;
+    $mtd: "lamb_lars_trust_ratio"(&$param[float32] w, &$preg[float32] update, float64 min_trust <- 0.0) -> float64;
+    $mtd: "ftrl_proximal_step"($mut $param[float32] w, &$pslice[float32] sparse_grad, $mut $preg[float32] accum, $mut $preg[float32] linear, float64 lr, float64 lr_power <- -0.5, float64 l1 <- 0.0, float64 l2 <- 0.0) -> void;
+    $mtd: "clip_grad_norm_preg"(&$arr[$mut $preg[float32]] grads, float64 max_norm, float64 norm_type <- 2.0) -> float64;
+    $mtd: "polyak_ema_update"($mut $pbuf[float32] shadow, &$param[float32] current_w, float64 decay <- 0.999) -> void;
+}
+
+$cls: "LrScheduleMathKernels" {
+    $mtd: "cosine_annealing_lr"(float64 base_lr, float64 eta_min, u64 step_t, u64 t_max) -> float64;
+    $mtd: "one_cycle_lr"(float64 max_lr, u64 step_t, u64 total_steps, float64 pct_start <- 0.3, float64 div_factor <- 25.0, float64 final_div_factor <- 1e4) -> float64;
+    $mtd: "polynomial_decay_lr"(float64 base_lr, float64 end_lr, u64 step_t, u64 total_iters, float64 power <- 1.0) -> float64;
+    $mtd: "linear_warmup_cosine_lr"(float64 base_lr, u64 step_t, u64 warmup_steps, u64 total_steps, float64 min_lr <- 0.0) -> float64;
+}
 ```
 
 ---

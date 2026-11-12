@@ -8,19 +8,22 @@
 
 # 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
 
-| Sub-Namespace | Formats Covered | Security & Runtime Protections |
+| Sub-Namespace | Formats Covered | Python Stdlib Parity & Security Protections |
 | :--- | :--- | :--- |
-| **`$std:$file:archive::zip`** | `.zip` (Deflate / Zstd / Store), ZIP64 (`>4 GB`), `.jar`, `.whl` | CRC-32 verify, Zip-Slip canonical jail, max uncompressed size budget |
-| **`$std:$file:archive::tar`** | `.tar` (POSIX ustar & PAX extended headers), `.tar.gz`, `.tar.zst`, `.tar.xz` | Hardlink/symlink escape checks, reproducible UID/GID/mtime clamps |
-| **`$std:$file:archive::stream`** | `.gz`, `.zst`, `.lz4`, `.xz` single-file streaming wrappers (`$std::compress` bridge) | Expansion-ratio bomb fuse (`MaxExpansionRatio`, default `100:1`) |
+| **`$std:$file:archive::zip`** | `.zip` (Store / Deflate / BZip2 / LZMA / Zstd), ZIP64 (`>4 GB`), `.jar`, `.whl` | Python `zipfile` (`ZipFile`, `ZipInfo`, `PyZipFile`, `ZipPath`, `is_zipfile`, `ZIP_*` modes, `testzip`, `setpassword`) + Zip-Slip canonical jail |
+| **`$std:$file:archive::tar`** | `.tar` (POSIX ustar, PAX, GNU), `.tar.gz`, `.tar.bz2`, `.tar.zst`, `.tar.xz` | Python `tarfile` (`TarFile`, `TarInfo`, `open`, `is_tarfile`, PEP 706 `data_filter` / `tar_filter` / `fully_trusted_filter`) + symlink escape checks |
+| **`$std:$file:archive::stream`** | `.gz`, `.zst`, `.lz4`, `.xz` single-file streaming + high-level bundle helpers | Python `shutil` (`make_archive`, `unpack_archive`, `register_archive_format`, `get_archive_formats`) + `MaxExpansionRatio` bomb fuse |
 
 ---
 
-# 2. ZIP64, TAR, ZIP-SLIP CANONICAL JAIL & BOMB FUSE (`$std:$file:archive`)
+# 2. PYTHON `zipfile` & `tarfile` PARITY, ZIP-SLIP JAIL & BOMB FUSE (`$std:$file:archive`)
 
 ```vetra
-$enum: ArchiveFormat : uint8 { Zip64 = 0, TarPax = 1, TarGz = 2, TarZst = 3, TarXz = 4 }
-$enum: SymlinkPolicy : uint8 { RejectSymlinks = 0, AllowInternalRelativeOnly = 1, PreserveUnsafeExplicit = 2 }
+$enum: ArchiveFormat : uint8 { Zip64 = 0, TarPax = 1, TarGz = 2, TarZst = 3, TarXz = 4, TarBz2 = 5 }
+$enum: ZipCompression : uint16 { ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_BZIP2 = 12, ZIP_LZMA = 14, ZIP_ZSTANDARD = 93 }
+$enum: TarFormatKind  : uint8 { USTAR_FORMAT = 0, GNU_FORMAT = 1, PAX_FORMAT = 2 }
+$enum: TarFilterKind  : uint8 { DataFilter = 0, TarFilter = 1, FullyTrustedFilter = 2 }   # PEP 706 extraction filters
+$enum: SymlinkPolicy  : uint8 { RejectSymlinks = 0, AllowInternalRelativeOnly = 1, PreserveUnsafeExplicit = 2 }
 
 $struct: ExtractSecurityPolicy {
     $field: usize max_total_uncompressed_bytes;   # Default 4 GB cap per unpack
@@ -28,6 +31,67 @@ $struct: ExtractSecurityPolicy {
     $field: usize max_entry_count;
     $field: SymlinkPolicy symlink_policy;
     $field: bool enforce_zipslip_canonical_jail;  # Rejects '../', drive letters, and root escapes
+    $field: TarFilterKind pep706_filter;          # Default DataFilter (Python 3.14 default)
+}
+
+$struct: ZipInfo {                                # Python zipfile.ZipInfo parity
+    $field: String filename;
+    $field: (uint16, uint8, uint8, uint8, uint8, uint8) date_time;
+    $field: ZipCompression compress_type;
+    $field: uint64 file_size;
+    $field: uint64 compress_size;
+    $field: uint32 crc;
+    $field: bool is_dir_flag;
+    $field: Option[String] comment;
+    $method: "is_dir"() -> bool;
+}
+
+$struct: TarInfo {                                # Python tarfile.TarInfo parity
+    $field: String name;
+    $field: uint64 size;
+    $field: uint64 mtime;
+    $field: uint32 mode;
+    $field: uint32 uid;
+    $field: uint32 gid;
+    $field: String linkname;
+    $field: Map[String, String] pax_headers;
+    $method: "isreg"() -> bool;
+    $method: "isdir"() -> bool;
+    $method: "issym"() -> bool;
+    $method: "islnk"() -> bool;
+}
+
+$cls: ($name <- "ZipFile") {                      # Python zipfile.ZipFile parity
+    $static $method: "open"(str file_path, str mode, ZipCompression compression, bool allow_zip64) -> Result[ZipFile, FileFormatError];
+    $static $method: "is_zipfile"(str path) -> bool;
+    $method: "namelist"() -> Vec[String];
+    $method: "infolist"() -> Vec[ZipInfo];
+    $method: "getinfo"(str name) -> Result[ZipInfo, FileFormatError];
+    $method: "setpassword"(const &[uint8] pwd) -> void;
+    $method: "read"(str name, Option[const &[uint8]] pwd) -> Result[Vec[uint8], FileFormatError];
+    $method: "write"(str filename, Option[str] arcname, Option[ZipCompression] compress_type) -> Result[void, SystemError];
+    $method: "writestr"(str zinfo_or_arcname, const &[uint8] data) -> Result[void, SystemError];
+    $method: "extract"(str member, Option[str] path, ExtractSecurityPolicy sec) -> Result[String, SystemError];
+    $method: "extractall"(Option[str] path, Option[const &[str]] members, ExtractSecurityPolicy sec) -> Result[usize, SystemError];
+    $method: "testzip"() -> Result[Option[String], FileFormatError];
+    $method: "close"() -> Result[void, SystemError];
+}
+
+$cls: ($name <- "TarFile") {                      # Python tarfile.TarFile parity
+    $attr: extraction_filter: TarFilterKind;
+    $attr: format: TarFormatKind;
+
+    $static $method: "open"(str name, str mode) -> Result[TarFile, FileFormatError];   # "r:gz", "r:xz", "r:bz2", "r:zst", "w:gz", etc.
+    $static $method: "is_tarfile"(str name) -> bool;
+    $method: "getmembers"() -> Vec[TarInfo];
+    $method: "getnames"() -> Vec[String];
+    $method: "getmember"(str name) -> Result[TarInfo, FileFormatError];
+    $method: "extractfile"(str member) -> Result[Option[Vec[uint8]], FileFormatError];
+    $method: "add"(str name, Option[str] arcname, bool recursive) -> Result[void, SystemError];
+    $method: "addfile"(TarInfo tarinfo, Option[const &[uint8]] fileobj) -> Result[void, IoFailure];
+    $method: "extract"(str member, str path, TarFilterKind filter) -> Result[void, SystemError];
+    $method: "extractall"(str path, Option[const &[TarInfo]] members, TarFilterKind filter) -> Result[usize, SystemError];
+    $method: "close"() -> Result[void, SystemError];
 }
 
 $struct: ArchiveEntryMeta {
@@ -55,6 +119,9 @@ $cls: ($name <- "ArchiveWriter") {
     $method: "finish"() -> Result[void, SystemError];
 }
 
+$fn:"make_archive"(str base_name, str format, Option[str] root_dir, Option[str] base_dir) -> Result[String, SystemError];
+$fn:"unpack_archive"(str filename, Option[str] extract_dir, Option[str] format, TarFilterKind filter) -> Result[void, SystemError];
+$fn:"get_archive_formats"() -> Vec[(String, String)];
 $fn:"canonical_safe_join"(str extract_root_dir, str untrusted_entry_path) -> Result[String, FileFormatError];
 ```
 
@@ -98,10 +165,10 @@ $stmac: ($name <- "archive_zipslip_guarded_extract_fsm"; $model <- "finite-state
 
 ```vetra
 $export: {
-    $enum:   { ArchiveFormat, SymlinkPolicy },
-    $struct: { ExtractSecurityPolicy, ArchiveEntryMeta, $state_arc_dir_indexed, $state_arc_path_sanitizing, $state_arc_ratio_streaming, $state_arc_bomb_or_escape, $state_arc_extract_complete },
-    $obj:    { ArchiveReader, ArchiveWriter },
-    $fn:     { canonical_safe_join },
+    $enum:   { ArchiveFormat, ZipCompression, TarFormatKind, TarFilterKind, SymlinkPolicy },
+    $struct: { ExtractSecurityPolicy, ZipInfo, TarInfo, ArchiveEntryMeta, FastCdcChunk, $state_arc_dir_indexed, $state_arc_path_sanitizing, $state_arc_ratio_streaming, $state_arc_bomb_or_escape, $state_arc_extract_complete },
+    $obj:    { ZipFile, TarFile, ArchiveReader, ArchiveWriter, ContentDefinedChunker },
+    $fn:     { make_archive, unpack_archive, get_archive_formats, canonical_safe_join },
     $stmac:  { archive_zipslip_guarded_extract_fsm }
 }
 ```

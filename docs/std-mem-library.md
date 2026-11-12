@@ -18,6 +18,8 @@
 | **`$std::mem::dma`** | Zero-copy kernel bypass, DMA page locking (`PageLockedBuffer`), HugePages (2MB/1GB) | `$vmem.$tier2_dram` (Pinned RAM) |
 | **`$std::mem::barrier`** | CPU memory fences (`mfence`, `sfence`, `lfence`), cache-line flushing (`clflushopt`) | CPU Memory Bus / L1 Cache |
 
+- **ISR Zero-Heap & IST Stack Bridge**: Hard top-half ISRs enforce zero-heap allocation (`$@ IrqNoAllocGuard`, `IsrHeapAllocForbidden` `E8210`) using `$vmem.$tier1_sram` / dedicated `IST` stacks (`IdtBuilder::bind_ist_stack`), DMA `PageLockedBuffer` completion IRQs, and SMP TLB shootdown barriers via [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. CUSTOM ALLOCATOR ARCHITECTURE ($std::mem::alloc)

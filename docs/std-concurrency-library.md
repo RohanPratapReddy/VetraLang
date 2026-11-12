@@ -17,6 +17,8 @@
 | **`$std::concurrency::future`** | `<future>` | `Future[T]`, `SharedFuture[T]`, `Promise[T]`, `PackagedTask`, `async`, `Launch` | Shared State Channel / `$worker_pool` |
 | **`$std::concurrency::coord`** | `<semaphore>`, `<latch>`, `<barrier>` | `CountingSemaphore`, `BinarySemaphore`, `SyncLatch`, `SyncBarrier` | `$vmem.$tier0_cache` Atomics |
 
+- **IRQ-Safe Critical Sections & IPI Wakeup**: Spinlocks, atomic `wait`/`notify_*` cross-core wakeups, and non-preemptible critical sections interoperate with `InterruptDisableGuard`, `$@ IrqCriticalSection`, `LocalApic::send_ipi`, and `ThreadedIrqWorker` in [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. THREADS, COOPERATIVE CANCELLATION & THIS_THREAD (`<thread>`)
@@ -285,6 +287,34 @@ $class: "SyncBarrier"[CompletionFn <- DefaultNoopCompletion] {
     $fn:"arrive_and_wait"() -> void;
     $fn:"arrive_and_drop"() -> void;
 }
+
+# Deep Learning Collective All-Reduce & Async DataLoader Prefetch Workers (backing $std::dl::distributed & DataLoader over $pshard/$preg/$pbuf)
+$enum: CollectiveBackendKind : uint8 { NCCL = 0, GLOO = 1, MPI = 2, UCC = 3 }
+$enum: ReduceOp : uint8 { SUM = 0, AVG = 1, PRODUCT = 2, MIN = 3, MAX = 4 }
+
+$class: "CollectiveCommBackend" {
+    $field: CollectiveBackendKind backend;
+    $field: i32 world_size;
+    $field: i32 rank;
+
+    $fn:"init_process_group"(CollectiveBackendKind backend <- CollectiveBackendKind::NCCL, i32 rank <- 0, i32 world_size <- 1) -> CollectiveCommBackend;
+    $fn:"all_reduce_preg"(&$self, $mut $preg[float32] grad_bucket, ReduceOp op <- ReduceOp::SUM, bool async_op <- false) -> Option[Future[void]];
+    $fn:"all_reduce_pshard"(&$self, $mut $pshard[float32] sharded_tensor, ReduceOp op <- ReduceOp::SUM) -> void;
+    $fn:"broadcast_pbuf"(&$self, $mut $pbuf[float32] buf, i32 src_rank <- 0) -> void;
+    $fn:"all_gather_pshard"(&$self, $mut $plist[$preg[float32]] out_list, &$pshard[float32] shard) -> void;
+    $fn:"reduce_scatter_pshard"(&$self, $mut $pshard[float32] out_shard, &$plist[$preg[float32]] in_list, ReduceOp op <- ReduceOp::SUM) -> void;
+    $fn:"barrier"(&$self) -> void;
+}
+
+$class: "AsyncPrefetchWorkerPool"[T] {
+    $field: u32 num_workers;
+    $field: u32 prefetch_factor;
+    $field: bool pin_memory;
+
+    $fn:"new"(u32 num_workers <- 4u, u32 prefetch_factor <- 2u, bool pin_memory <- true) -> AsyncPrefetchWorkerPool[T];
+    $fn:"submit_batch_task"($mut self, Fn[T(u64)] producer, u64 batch_idx) -> Future[T];
+    $fn:"shutdown"($mut self) -> void;
+}
 ```
 
 ---
@@ -331,9 +361,9 @@ $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines
 
 ```vetra
 $export: {
-    $enum:  { LockTag, CvStatus, Launch, FutureStatus },
+    $enum:  { LockTag, CvStatus, Launch, FutureStatus, CollectiveBackendKind, ReduceOp },
     $struct: { ThreadId, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking, $state_mtx_shared_read, $state_mtx_timed_out },
-    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier },
+    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier, CollectiveCommBackend, AsyncPrefetchWorkerPool },
     $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, call_once, atomic_thread_fence, async },
     $stmac: { concurrent_mutex_futex_fsm }
 }

@@ -191,7 +191,17 @@ $stmac: ($name <- "bloom_filter_lifecycle_fsm"; $model <- "probabilistic-filter"
         $current_state <- &$state_bloom_cleared_reset;
     }
 }
+
+$obj: CityHash {
+    $fn:"hash32"(&$buf[u8] data) -> u32;
+    $fn:"hash64"(&$buf[u8] data) -> u64;
+    $fn:"hash64_with_seed"(&$buf[u8] data, u64 seed) -> u64;
+    $fn:"hash128"(&$buf[u8] data) -> Hash128;
+    $fn:"hash128_with_seed"(&$buf[u8] data, Hash128 seed) -> Hash128;
+}
 ```
+
+> **Cryptographic Hashing & `hashlib` Parity**: `std-hash-library.md` provides fast non-cryptographic hashes (`XxHash3`, `MurmurHash3`, `CityHash`, `Crc32c`) and probabilistic sketches. For cryptographic digests (`SHA-2`, `SHA-3`, `BLAKE2`, `BLAKE3`, `SM3`), XOFs (`SHAKE128`/`256`), Python `hashlib` parity (`Hashlib`), streaming PyCA `Hash` / `XOFHash`, MACs, KDFs, and `HOTP`/`TOTP`, see [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md) (`$std::crypto::hash`).
 
 ---
 
@@ -204,6 +214,7 @@ $export: {
     $obj: {
         XxHash3,
         MurmurHash3,
+        CityHash,
         Crc32c,
         BloomFilter,
         CuckooFilter,

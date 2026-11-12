@@ -200,8 +200,15 @@ $fn:"right"(&mut OStream os) -> &mut OStream;
 $fn:"internal"(&mut OStream os) -> &mut OStream;
 $fn:"quoted"(StringView s, char8 delim <- '"', char8 escape <- '\\') -> String;
 $fn:"endl"(&mut OStream os) -> &mut OStream;
+$fn:"flush"(&mut OStream os) -> &mut OStream;
 $fn:"flush_manip"(&mut OStream os) -> &mut OStream;
+$fn:"ends"(&mut OStream os) -> &mut OStream;
+$fn:"ws"(&mut IStream is) -> &mut IStream;
+$fn:"skipws"(&mut IosBase ios) -> &mut IosBase;
+$fn:"noskipws"(&mut IosBase ios) -> &mut IosBase;
 ```
+
+- **Stream Tie & Interop (`$std::io::console` + `$std::clib::stdio`)**: By default `cin.tie(&mut cout)` is active and `sync_with_stdio(true)` synchronizes `cout`/`cin`/`cerr` with `$std::io::console` (`print`, `println`, `input`, `printf`, `scanf`, `flush`) and `$std::clib::stdio` (`c_printf`, `c_scanf`, `c_fflush`), ensuring `cin`/`scanf`/`input` flush `cout`/`stdout` automatically without interleaving.
 
 ---
 
@@ -280,7 +287,7 @@ $export: {
     $var:   { cin, cout, cerr, clog },
     $struct: { $state_strm_uninit, $state_strm_buffering, $state_strm_sync_emit, $state_strm_eof, $state_strm_fault, $state_strm_closed },
     $obj:   { BasicStreamBuf, IosBase, IStream, OStream, IOStream, IFStream, OFStream, FStream, StringStream, OSyncStream },
-    $fn:    { sync_with_stdio, setw, setprecision, setfill, setbase, fixed, scientific, hex, dec, oct, boolalpha, noboolalpha, quoted, endl, print, println, vprint_unicode, vprint_nonunicode },
+    $fn:    { sync_with_stdio, setw, setprecision, setfill, setbase, fixed, scientific, hex, dec, oct, boolalpha, noboolalpha, left, right, internal, quoted, endl, flush, flush_manip, ends, ws, skipws, noskipws, print, println, fprint_stream, vprint_unicode, vprint_nonunicode },
     $stmac: { stream_buffer_flush_fsm }
 }
 ```

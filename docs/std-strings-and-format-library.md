@@ -168,6 +168,26 @@ $fn:"format"(str fmt, *args) -> String;
 $fn:"format_to"[OutIter](OutIter dst, str fmt, *args) -> OutIter;
 $fn:"formatted_size"(str fmt, *args) -> u64;
 $fn:"vformat"(StringView fmt, *args) -> String;
+
+# Unified C '%'-specifier / Brace '{}' / Typed-Escape Compile-Time Parser & Scan Bridge
+$struct: PrintfFormatSpec {
+    $field: u8     flags_mask;         # '-', '+', ' ', '#', '0'
+    $field: i32    width;              # -1 unset, >=0 width, -2 dynamic '*'
+    $field: i32    precision;          # -1 unset, >=0 prec, -2 dynamic '.*'
+    $field: char8  length_mod;         # 'l', 'L', 'z', 'h', 'j', 't', '\0'
+    $field: char8  conv_spec;          # 'd','i','u','o','x','X','f','F','e','E','g','G','a','c','s','p'
+}
+
+$struct: ScanSpec {
+    $field: bool   suppress_assign;    # '%*' assignment suppression
+    $field: i32    max_width;          # Max bytes/chars (required best practice for '%s' / '%[...]')
+    $field: String scanset_chars;      # Charset for '%[...]' / '%[^...]'
+    $field: char8  conv_spec;          # 'd','i','u','o','x','f','e','g','c','s','['
+}
+
+$fn:"parse_printf_spec"(StringView spec_str) -> Result<PrintfFormatSpec, string>;
+$fn:"parse_scan_spec"(StringView spec_str) -> Result<ScanSpec, string>;
+$fn:"sscan"(StringView input_src, str fmt, ...&mut any targets) -> Result<u32, string>;
 ```
 
 ---
@@ -216,9 +236,9 @@ $stmac: ($name <- "string_sso_and_format_fsm"; $model <- "finite-state-machines"
 $export: {
     $const: { npos },
     $enum:  { CharsFormat },
-    $struct: { BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error, $state_str_charconv_ok, $state_str_shrunk_sso },
+    $struct: { BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, PrintfFormatSpec, ScanSpec, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error, $state_str_charconv_ok, $state_str_shrunk_sso },
     $obj:   { BasicString, String, U8String, U16String, U32String, WString, Formatter },
-    $fn:    { stoi, stoll, stoul, stod, to_chars_int, to_chars_float, from_chars_int, from_chars_float, format, format_to, formatted_size, vformat },
+    $fn:    { stoi, stoll, stoul, stod, to_chars_int, to_chars_float, from_chars_int, from_chars_float, format, format_to, formatted_size, vformat, parse_printf_spec, parse_scan_spec, sscan },
     $stmac: { string_sso_and_format_fsm }
 }
 ```

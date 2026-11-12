@@ -1,7 +1,7 @@
 # STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
 
 - **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](flowchart-parser-engine.md) (`flowchart-parser-engine.md`).
-- **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate) **and** **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers.
+- **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate), **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers, AND **(3) Differentiable Parametric Model Flowcharts (`$std::flowchart::parampipeline`, `FlowchartMode::ParamPipeline`)** lowered into runnable **`$ppl` / `$parampipeline`** containers for LLMs, Transformers, Mixture-of-Experts (`MoE`), and Pipeline-Parallel training, automatically **forcing all non-parametric containers inside `$ppl` to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`) so no gradients are ever cut off.
 - **NOTE**: Includes **100% Mermaid Flowchart parity** (all classic shapes, all v11 `@{ shape: ... }` shapes, links, subgraphs, `&` chains, styling, click handlers, markdown strings, `dagre`/`elk` configs) via isolated `$mermaid` / `.mmd` ingestion, PLUS **strictly collision-free native inline flowchart operators** (`->>`, `-.->>`, `=>>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++`, `-:[label]->>`, `-?[guard]->>`, `-@[switch:variant]->>`, `-!>[Handler]->>`) that never collide with existing assignment (`->`, `-->`, `<-`), pointer (`<==>`), pipe (`|>`, `||>`), bitwise (`&`, `|`), prefix diff (`---`), spawn (`~>`), mutation (`@`), or modulo (`%`) syntax.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
@@ -34,6 +34,7 @@
 | **`$std::flowchart::switch`** | `$switch_group`, `$variant`, A/B canary weights, `$mirror` taps, circuit breakers, atomic RCU epoch swap | `$tier0_cache` Lock-Free Epoch Table |
 | **`$std::flowchart::validate`** | Tarjan SCC cycle verifier, `$max_iters` loop guard prover, dominator/$borrow_checker scope verifier for `$jump` | Static Compile-Time Audit |
 | **`$std::flowchart::pipeline`** | **`$pipeline` / `$pl` dependency lowering bridge**: synthesizes `$stage`, `$latch`, `$chan`, `$rob`, `$worker_pool`, `$tc` | Zero-Overhead Lowered Native Code |
+| **`$std::flowchart::parampipeline`** | **`$ppl` / `$parampipeline` differentiable lowering bridge**: lowers Transformer/LLM/MoE/1F1B flowcharts to unbroken VJP `$ppl` pipelines & forces non-parametric captures `$static` | Static-Coerced Differentiable IR (`$tier1_vram`) |
 | **`$std::flowchart::exec`** | Direct flowchart VM / step-by-step trace recorder, dry-run simulator, deterministic replay, `--dump-pipeline-graph` | `$routine` / Debug Trace Buffer |
 | **`$std::flowchart::render`** | Exporters & visualizers: `to_mermaid()`, `to_dot()`, `to_svg()`, `to_json_ir()`, `to_ansi_ascii()` (live heatmaps) | String / Buffered Output |
 | **`$std::flowchart::attach`** | `$@` decorator integration (`$@ flowchart_program`, `$@ flowchart_topology`, `$@ switchable_route`) via `$std::decorators` | Compile-Time AST Hook |
@@ -139,7 +140,8 @@ quick_flow(["Parse CLI Args", "Load Config", "Run Task", "Print Summary"], dir <
 $enum: FlowchartMode {
     DisplayOnly,       # Pure diagram / documentation / layout solver (no codegen)
     LightweightExec,   # Runs directly in single-routine VM without $rob/$tc overhead
-    FullPipeline       # Full compilation & storage as runnable $pl / $pipeline container
+    FullPipeline,      # Full compilation & storage as runnable $pl / $pipeline container
+    ParamPipeline      # Differentiable lowering into runnable $ppl / $parampipeline (forces non-$p* $static!)
 }
 
 $enum: BoxStyle {
@@ -465,6 +467,37 @@ hlt ingest_app;
 
 ---
 
+# 7A. DIFFERENTIABLE PARAMETRIC PIPELINES (`$ppl` / `$parampipeline`) & FORCED-STATIC LAW (`$std::flowchart::parampipeline`)
+
+While `$pl` / `$pipeline` executes general systems workflows over mutable non-parametric state, complex deep-learning architectures (**LLMs, Decoder/Encoder-Decoder Transformers, Mixture-of-Experts (`MoE`), Mamba/SSMs, Diffusion DiTs, and `GPipe` / `1F1B` / `ZeroBubble` pipeline-parallel graphs**) compile from `$flowchart` directly into a **`$ppl` / `$parampipeline`** container (`$deps <- [$std::flowchart, $std::dl]`):
+
+1. **Forced `$static` Coercion on Non-Parametric Containers (`ERR_PPL_NON_STATIC_CONTAINER`)**: Inside any `$ppl` / `$parampipeline` block (and every `$pass` capture passed into a `$flowchart` targeting `FlowchartMode::ParamPipeline`), **ALL non-parametric containers** (`$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`) are **automatically promoted/coerced to immutable `$static` compile-time constants/metadata**. Mutating a non-parametric container dynamically inside `$ppl` is rejected (`PplStaticViolationError`) **so no graph break or dynamic host-sync detachment can EVER cut off gradients**.
+2. **Unbroken VJP / Gradient Continuity Across Complex Topologies (`GradientPathCutError`)**: Residual skips, Multi-Head / Grouped-Query Attention (`$pbuf` KV-cache + `$param` QKV/O projections), MoE Top-K expert fan-out (`++>>` + `$pslice` token dispatch) and combine fan-in (`>>++` + weighted merge), and recurrent `$parray` loops preserve full reverse-mode backward tape connectivity exclusively across the 9 Parametric Training Containers (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`/`$parampipeline`).
+3. **Hybrid ML (`$std::ml`) + DL (`$std::dl`) Non-Collision & Lane Partitioning (`FPE-E010` / `FPE-E011`)**: When a `$flowchart` mixes `$std::ml` pipelines/estimators with `$std::dl` neural modules inside `$ppl`, nodes are explicitly tagged into disjoint lanes (`$ml_lane` / `ml::*` frozen `$static` vs `$dl_lane` / `dl::*` differentiable `$param` vs `$bridge_lane` / `bridge::*` surrogate bridge). Compiler Stage 5d (`verify_ppl_ml_dl_disjointness`) guarantees zero overlapping step names, `$pdict` keys, or MoE expert slot ranges (`PplMlDlCollisionError` / `E6004`), and rejects unfitted/unfrozen mutable `$std::ml` objects (`UnfrozenMlInPplError` / `E6005`).
+
+```vetra
+$enum: PplLaneTag { DlDiff, MlStatic, HybridBridge }
+
+$struct: PplLoweringConfig {
+    bool force_non_parametric_static <- true; # Enforces $static on all non-$p* captures ($pass/local)
+    bool verify_continuous_vjp_paths <- true; # Rejects accidental .detach() / severed edges (FPE-E009)
+    bool verify_ml_dl_disjointness   <- true; # Enforces disjoint ml::* / dl::* / bridge::* lanes (FPE-E010/E011)
+    str  pipeline_schedule           <- "1f1b"; # "gpipe" | "1f1b" | "interleaved_1f1b" | "zero_bubble"
+    u32  num_microbatches            <- 8u;
+    bool activation_checkpointing    <- true;
+}
+
+$cls: "PplPipelineHandle" {
+    $attr: $ppl_ref: &$ppl;
+    $mtd: "forward_backward_microbatches"($self_mut, Any input_tokens, Any target_labels) -> Result[float64, FlowchartError];
+    $mtd: "assert_all_non_param_static"($self_ref) -> Result[void, FlowchartError];
+    $mtd: "parameters"($self_ref) -> $plist[$param[Any]];
+    $mtd: "buffers"($self_ref) -> $plist[$pbuf[Any]];
+}
+```
+
+---
+
 # 8. CORE TYPES, GRAPH VALIDATION & BIDIRECTIONAL RENDERING
 
 ## 1. Core Enumerations (`$enum`)
@@ -643,14 +676,18 @@ $cls: "FlowchartBuilder" {
 
 $cls: "FlowchartCompilerBridge" {
     $mtd: "lower_to_pipeline"(FlowchartGraph graph, $dict[str, Any] passed_bindings, str mode <- "parallel") -> Result[$pipeline, FlowchartError];
+    $mtd: "compile_parampipeline"(FlowchartGraph graph, $dict[str, Any] passed_bindings, &PplLoweringConfig config) -> Result[PplPipelineHandle, FlowchartError];
     $mtd: "dump_pipeline_graph"($pipeline pipe, RenderTarget fmt <- RenderTarget::MermaidMmd) -> str;
 }
 
-# Built-in $@ Decorator Wrappers for Flowcharts & Pipelines
+# Built-in $@ Decorator Wrappers for Flowcharts, $pl & $ppl Pipelines
 $dec: "flowchart_program"(FlowchartGraph graph, str opt_level <- "Aggressive") for [Pipeline] {
     $before: { pipeline.bind_flowchart_ir(&graph, opt_level); }
 }
-$dec: "flowchart_topology"(FlowchartGraph graph) for [Pipeline] {
+$dec: "flowchart_parampipeline"(FlowchartGraph graph, PplLoweringConfig config <- PplLoweringConfig()) for [ParamPipeline] {
+    $before: { parampipeline.bind_differentiable_ir(&graph, &config); }
+}
+$dec: "flowchart_topology"(FlowchartGraph graph) for [Pipeline, ParamPipeline] {
     $before: { pipeline.attach_routing_topology(&graph); }
 }
 $dec: "switchable_route"(str switch_group_id, str default_variant) for [Pipeline, UsageBlock] {
@@ -714,21 +751,21 @@ $stmac: ($name <- "flowchart_program_orchestrator_fsm"; $model <- "finite-state-
 ```vetra
 $export: {
     $enum: {
-        FlowDirection, FlowShape, LinkKind, ArrowHead, DialectMode, FlowchartMode,
+        FlowDirection, FlowShape, LinkKind, ArrowHead, DialectMode, FlowchartMode, PplLaneTag,
         SwitchTrigger, CyclePolicy, JoinMode, LayoutEngine, RenderTarget, BoxStyle, AnsiTheme
     },
     $struct: {
         FlowPort, FlowNode, FlowEdge, FlowSubgraph, SwitchGroup, SwitchVariant,
-        VariantStats, ValidationReport, FlowchartExecutionTrace, RenderConfig,
+        VariantStats, ValidationReport, FlowchartExecutionTrace, RenderConfig, PplLoweringConfig,
         $state_fc_drafting, $state_fc_validating_cfg, $state_fc_borrow_checking,
         $state_fc_lowering_pipeline, $state_fc_running_active,
         $state_fc_switching_epoch, $state_fc_fault_recovering,
         $state_auth_anon, $state_auth_verified, $state_auth_locked
     },
-    $cls:    { FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, FlowchartCompilerBridge },
+    $cls:    { FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, PplPipelineHandle, FlowchartCompilerBridge },
     $fn:     { quick_flow, print_flowchart, compile_from_mermaid },
     $stmac:  { flowchart_program_orchestrator_fsm },
-    $dec:    { flowchart_program, flowchart_topology, switchable_route, mermaid_diagram }
+    $dec:    { flowchart_program, flowchart_parampipeline, flowchart_topology, switchable_route, mermaid_diagram }
 }
 ```
 
@@ -892,4 +929,82 @@ $flowchart: "deploy_workflow"(ReleaseArtifact art) -> DeployStatus {
     $label: "abort_deploy";
     @rollback_step ->> $saga_rollback("deploy_workflow") ->> $ret(DeployStatus::Aborted);
 }
+```
+
+## 5. Example 4 — Transformer + Mixture-of-Experts (`MoE`) LLM Flowchart Compiled Into `$ppl` / `$parampipeline`
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.dl" get {
+    "GroupedQueryAttention", "TopKRouter", "MoEExpertGroup", "RMSNorm", "RotaryEmbeddingYaRN", "CrossEntropyLoss"
+}
+
+# Compiled as a differentiable $ppl / $parampipeline container:
+# ALL non-parametric containers in $pass/locals (cfg $dict, expert_ids $arr) are FORCED $static,
+# guaranteeing unbroken gradient flow from CrossEntropyLoss back through MoE experts & GQA to embeddings!
+$ppl: "llama_moe_8x7b_block" <- $flowchart($preg[float16] tokens_h, TorchTensor[i64] targets) -> ($preg[float16] logits, $preg[float32] total_loss) {
+    $direction: FlowDirection::LeftRight;
+
+    $pass {
+        $param[float16] tok_emb_w;                # Learnable embedding weight ($param)
+        $pbuf[float16]  kv_cache;                 # Stateful non-grad KV cache buffer ($pbuf)
+        RMSNorm         attn_norm;                # RMSNorm weight ($param)
+        GroupedQueryAttention gqa;                # Q/K/V/O projections ($param) + YaRN RoPE ($pbuf)
+        TopKRouter      router;                   # Router gate projection ($param) -> $pslice dispatch
+        $plist[MoEExpertGroup] experts;           # SwiGLU experts ($param) tracked via $plist
+        $dict[str, usize] static_cfg;             # Non-parametric -> FORCED $static by $ppl!
+    }
+
+    @tok_lookup {
+        $var: $preg[float16] h0 <- embed_lookup(tok_emb_w, tokens_h);
+    } ->> @norm1 {
+        $var: $preg[float16] h1 <- attn_norm.forward(h0);
+    } ->> @gqa_stage {
+        $var: $preg[float16] attn_out <- gqa.forward(h1, kv_cache);
+    } ->> @res_add1 {
+        # Residual skip preserves unbroken VJP gradient sum h0 + attn_out
+        $var: $preg[float16] h2 <- h0 + attn_out;
+    } ->> @moe_gate {
+        # Top-K MoE scatter (++>>) -> active experts -> gather join (>>++) with sparse $pslice grads
+        ($var: $pslice[float16] dispatch_idx, $var: $preg[float32] aux_lb_loss) <- router.forward(h2, static_cfg["top_k"]);
+    } ++>> (@expert_dispatch_0..static_cfg["num_experts"]) >>++ @moe_combine {
+        $var: $preg[float16] h3 <- h2 + combine_experts(experts, dispatch_idx);
+    } ->> @loss_head {
+        $var: $preg[float32] total_loss <- cross_entropy(h3, targets) + (0.01 * aux_lb_loss);
+    } ->> $ret((h3, total_loss));
+};
+```
+
+## 6. Example 5 — Collision-Free Hybrid ML (`$std::ml`) + DL (`$std::dl`) Mixture-of-Experts (`$ppl`)
+```vetra
+at $env:$path::$default <- "std.flowchart" get .
+at $env:$path::$default <- "std.ml" get { "ColumnTransformer", "HistGradientBoostingClassifier", "FreezePipelineForPpl", "HybridGradPolicy" }
+at $env:$path::$default <- "std.dl" get { "GroupedQueryAttention", "SwiGLUFFN", "HybridExpertRouter", "HybridMixtureOfExpertsLayer", "CrossEntropyLoss" }
+
+# Pre-fitted ML components are frozen BEFORE entering $ppl (rejects $state_ml_unfitted via E6005 / FPE-E011):
+$ppl: "hybrid_gbdt_transformer_moe" <- $flowchart($preg[float32] x_emb, &$static Mat[float64] x_tab, TorchTensor[i64] targets) -> ($preg[float32] logits, $preg[float32] loss) {
+    $direction: FlowDirection::LeftRight;
+
+    $pass {
+        $static ColumnTransformer              ml_tab_ct;      # $ml_lane ("ml::tab_ct") — immutable $static
+        $static HistGradientBoostingClassifier ml_gbdt_expert; # $ml_lane ("ml::gbdt_0") — excluded from named_parameters()
+        GroupedQueryAttention                  dl_gqa;         # $dl_lane ("dl::gqa")
+        HybridExpertRouter                     hybrid_router;  # Routes disjointly to ml::* slots [0..2) & dl::* slots [2..10)
+        $plist[SwiGLUFFN]                      dl_experts;     # $dl_lane ("dl::exp_*")
+    }
+
+    @ml_static_lane {
+        # Runs in isolated host $tier0_cache lane; excluded from optimizer param_groups
+        $var: $static Mat[float64] tab_feats <- ml_tab_ct.transform(x_tab);
+    } ->> @bridge_residual_spine {
+        # Continuous residual bridge guarantees x_emb keeps unbroken VJP backward flow
+        $var: $preg[float32] backbone_in <- dl_gqa.forward_with_stop_grad_cond(x_emb, tab_feats);
+    } ->> @hybrid_router_dispatch {
+        # Disjoint slot ranges prevent ML/DL expert ID or $pdict collisions (FPE-E010 / E6004)
+        ($var: $pslice[float32] dispatch, $var: $preg[float32] router_probs) <- hybrid_router.route(backbone_in);
+    } ++>> (@ml_expert_gbdt_ste, @dl_experts_swiglu) >>++ @hybrid_combine {
+        $var: $preg[float32] fused <- StraightThroughBridge::combine(router_probs, ml_gbdt_expert, dl_experts, dispatch);
+    } ->> @loss_stage {
+        $var: $preg[float32] loss <- cross_entropy(fused, targets);
+    } ->> $ret((fused, loss));
+};
 ```

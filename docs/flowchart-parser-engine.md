@@ -72,7 +72,7 @@ Before scalar tokenization runs, a 64-byte SIMD kernel indexes all structural de
 ## 2. Token Taxonomy (`ParserTokenKind`)
 | Category | Token Variants | Example Lexemes |
 | :--- | :--- | :--- |
-| **Header & Layout** | `KW_FLOWCHART`, `KW_GRAPH`, `DIR_TOKEN`, `YAML_CONFIG`, `INIT_DIRECTIVE` | `flowchart`, `TD`, `TB`, `BT`, `RL`, `LR`, `layout: elk` |
+| **Header & Layout** | `KW_FLOWCHART`, `KW_GRAPH`, `KW_PPL`, `KW_PARAMPIPELINE`, `DIR_TOKEN`, `YAML_CONFIG`, `INIT_DIRECTIVE` | `flowchart`, `TD`, `TB`, `BT`, `RL`, `LR`, `$ppl`, `$parampipeline`, `layout: elk` |
 | **Mermaid Shapes** | `M_RECT`, `M_ROUND`, `M_STADIUM`, `M_SUBPROC`, `M_CYL`, `M_CIRCLE`, `M_DBLCIRC`, `M_DIAM`, `M_HEX`, `M_PARA_R`, `M_PARA_L`, `M_TRAP`, `M_INV_TRAP`, `M_FLAG`, `M_V11_ATTR` | `[...]`, `([...])`, `[[...]]`, `[(...)]`, `((...))`, `@{ shape: hex }` |
 | **Mermaid Links** | `M_ARROW`, `M_OPEN`, `M_DOTTED_ARROW`, `M_THICK_ARROW`, `M_INVIS`, `M_CIRCLE_LINK`, `M_CROSS_LINK`, `M_BIDIR`, `M_PIPE_LABEL` | `-->`, `---->`, `---`, `-.->`, `==>`, `~~~`, `o--o`, `\|yes\|` |
 | **Collision-Free Native Edges** | `N_ARROW`, `N_THICK`, `N_DOTTED`, `N_INVIS`, `N_BIDIR`, `N_CIRCLE`, `N_CROSS`, `N_BACK_EDGE`, `N_SCATTER`, `N_JOIN` | `->>`, `=>>`, `-.->>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++` |
@@ -109,7 +109,7 @@ SimpleFlowDecl  ::= "$flow_simple" "(" IDENT? ("," DirOpt)? ")" "{" SimpleStmt* 
 SimpleStmt      ::= NodeExpr ( NativeEdgeOp SimpleExpr )* ";" ;
 
 FlowchartProgramDecl
-                ::= ("$pl" | "$pipeline") ":" StringLit "<-"
+                ::= ("$pl" | "$pipeline" | "$ppl" | "$parampipeline") ":" StringLit "<-"
                     "$flowchart" ParamList? ("->" TypeExpr)? "{"
                         HeaderMeta*
                         PassBlock?
@@ -181,15 +181,25 @@ After AST construction and `$pass` symbol binding, the analyzer constructs a typ
 ## 4. Bidirectional Port Type & Switch Variant Unification
 - Every node exposes typed `in_ports` and `out_ports`. Across every `u -> v` edge (including `-!>` fault detours and `$switch_group` variant exits), the engine unifies `(OutT_u <: InT_v)` and verifies all `$variant` branches converge to compatible downstream types before lowering.
 
+## 5. Stage 5d — `$ppl` / `$parampipeline` Forced-Static & Continuous-Gradient Verifier
+When lowering a `$flowchart` with `FlowchartMode::ParamPipeline` into a **`$ppl` / `$parampipeline`** container (for LLMs, Transformers, MoE routers/experts, Mamba/SSMs, or 1F1B stages):
+1. **`verify_ppl_static_coercion`**: Every non-parametric container (`$var`, `$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$ll`, `$queue`, `$tree`, `$ht`) captured in `$pass` or declared inside nodes is promoted to immutable `$static` compile-time metadata; any write/push/pop/mutation on it emits **`FPE-E008` (`PplStaticViolationError` / `ERR_PPL_NON_STATIC_CONTAINER`)**.
+2. **`verify_ppl_gradient_continuity`**: Traces VJP dataflow across every differentiable node edge, residual skip, `$scatter` (`++>>`) / `$join` (`>>++`) MoE dispatch-combine, and `$parray` loop unroll—guaranteeing zero accidental gradient cut-offs (`FPE-E009` `GradientPathCutError`) and enforcing that gradients/updation strictly target the 9 Parametric Training Containers (`$param`..`$parray`, `$ppl`).
+3. **`verify_ppl_ml_dl_disjointness`**: Partitions every node into disjoint typed lanes (`$ml_lane` / `ml::*` frozen `$static` vs `$dl_lane` / `dl::*` differentiable `$param` vs `$bridge_lane` / `bridge::*` surrogate bridge), asserting zero expert-slot/step-name/`$pdict` collisions (`FPE-E010` `PplMlDlCollisionError` / `E6004`), rejecting unfitted/unfrozen mutable `$std::ml` estimators inside `$ppl` (`FPE-E011` `UnfrozenMlInPplError` / `E6005`), and validating an explicit `$bridge_lane` (`StraightThrough`, `GumbelSoftmaxRouter`, `ParametricLift`, `FeatureConditionerStopGrad`) whenever `ml::*` flows into `dl::*`.
+
 ---
 
-# 6. DUAL BACKEND: `$pipeline` (`$pl`) LOWERING & SUGIYAMA VISUAL LAYOUT SOLVER
+# 6. DUAL/TRI BACKEND: `$pl`, `$ppl` (`$parampipeline`) LOWERING & SUGIYAMA VISUAL LAYOUT SOLVER
 
 ## 1. Backend A — Executable `$pipeline` (`$pl`) Lowering (`FlowchartIR` -> Native Code / Bytecode)
 1. **Basic-Block & Stage Coalescing**: Linear zero-branch chains (`A ->> B ->> C`) in `SISE` or tight CPU loops can coalesce into fused `$nano_routine` blocks or stay stage-decoupled behind `$latch[A_B]` registers for parallel throughput pipelining (`$pipelining: parallel`).
 2. **Branch Speculation & `$rob` Emission**: `$if` / `$match` / `$cl` diamonds emit branch tags allocated in `$rob`; mispredictions invoke `$flush` cleanly.
 3. **RCU Epoch `$switch_group` Tables**: Compiles each `$switch_group` into an array of variant function/stage tables indexed by an atomic 64-bit epoch word in `$tier0_cache`, with `$tc` congestion hooks and `CircuitBreaker` sliding-window counters wired automatically.
 4. **Fault & Saga Tables**: `$try` / `-!>` regions emit zero-cost DWARF/eh-table landing pads (`$std::errors`) plus a reverse-topological Saga undo cursor bitmask tracking which forward nodes succeeded before failure.
+
+## 1B. Backend C — Differentiable `$ppl` (`$parampipeline`) Lowering (`FlowchartIR` -> Unbroken VJP Model Graph)
+1. **Static-Metadata Folding**: Folds all coerced `$static` non-parametric `$pass` containers (shapes, head counts, expert indices, layer schedules) into compile-time constants—eliminating dynamic graph breaks.
+2. **Reverse-Mode Tape & Microbatch Scheduler**: Pairs each forward `$stage` with its adjoint VJP kernel storing boundary activations in `$preg` / `$parray`, MoE sparse routing gradients in `$pslice`, KV/RMSNorm/RoPE state in `$pbuf`, sharded parameters in `$pshard`, and coordinates `GPipe` / `1F1B` / `ZeroBubble` schedules across pipeline stages.
 
 ## 2. Backend B — Sugiyama / Dagre / ELK Hierarchical Visual Layout Solver
 When `to_ansi_ascii()`, `display()`, `to_svg()`, `to_dot()`, or `--dump-pipeline-graph` runs (including for **`$flow_simple`** display-only diagrams):
@@ -283,6 +293,10 @@ $stmac: ($name <- "flowchart_parser_engine_fsm"; $model <- "finite-state-machine
 | **`FPE-E005`** | `BorrowConflictAcrossForkError` | Overlapping `$mut_ref` captured by concurrent `++>>` branches |
 | **`FPE-E006`** | `PortMismatchError` | Upstream node output type incompatible with downstream input port |
 | **`FPE-E007`** | `VariantTypeDivergence` | Two `$variant` blocks inside one `$switch_group` emit mismatched exit types |
+| **`FPE-E008`** | `PplStaticViolationError` | Non-parametric container mutated inside `$ppl` / `$parampipeline` (`ERR_PPL_NON_STATIC_CONTAINER`); mark `$static` or move mutable training state into `$param`/`$pbuf`/`$preg` |
+| **`FPE-E009`** | `GradientPathCutError` | Backward VJP graph severed inside `$ppl` due to detached node or un-tracked container (`ERR_PPL_GRADIENT_PATH_CUT`) |
+| **`FPE-E010`** | `PplMlDlCollisionError` | Overlapping `ml::*` and `dl::*` expert slot, `$std::ml::Pipeline` step name, `$pdict` key, or `$pl`/`$ppl` scheduler inside `$ppl` (`ERR_PPL_ML_DL_LANE_COLLISION` / `E6004`) |
+| **`FPE-E011`** | `UnfrozenMlInPplError` | Unfitted (`$state_ml_unfitted`) or unfrozen mutable `$std::ml` estimator entered a `$ppl` stage without `FrozenEstimator` / `$ml_lane` freeze (`ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `E6005`) |
 
 ## 3. End-to-End Parser Trace Example
 ```vetra

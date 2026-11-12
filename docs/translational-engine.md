@@ -555,3 +555,18 @@ $stmac: ($name <- "polyglot_translation_engine_fsm"; $model <- "finite-state-mac
 }
 ```
 
+---
+
+# PYTHON `__future__`, `annotationlib`, `typing`, `collections` & COMPANION STDLIB LOWERING
+
+When `$translate: true` ingests Python source modules using **`__future__`**, **`annotationlib`**, **`typing`**, **`types`**, **`collections`**, **`collections.abc`**, **`dataclasses`**, **`enum`**, **`functools`**, **`itertools`**, **`contextlib`**, **`abc`**, **`copy`**, **`weakref`**, or **`inspect`**, the Translational Engine lowers them deterministically to Vetra's native Python-parity standard libraries without emitting any forbidden `__xxx__` tokens in Vetra IR/source:
+
+| Python Source Construct | Translated Vetra Target | Lowering Notes |
+| :--- | :--- | :--- |
+| `from __future__ import annotations` / `division` / etc. | `$std::future::enable_future_feature(...)` | Maps `__future__` flags cleanly to `$std::future` (`std-future-typing-annotations-library.md`); never emits `__future__` in Vetra code |
+| `annotationlib` (`Format`, `get_annotations`, `ForwardRef`) | `$std::annotations::*` | Deferred `$annotate` thunks lower to `$AnnotationEvalFSM` in `$vmem.$tier2_dram` |
+| `typing` (`TypeVar`, `ParamSpec`, `Protocol`, `TypedDict`, `TypeAliasType`, `type X[T] = ...`) | `$std::typing::*` & `$std::types::*` | Compile-time generic parameters + `@runtime_checkable` `$trait` dispatch |
+| `collections` & `collections.abc` (`Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `namedtuple`, `deque`, ABCs) | `$std::collections::*` & `$std::collections::abc::*` | Backed by `$std::collections` SwissTable/Deque (`std-collections-abc-library.md`) & `$vmem`; ABC dunders lower to `$trait` methods (`iter()`, `next()`, `len()`, `get_item()`) |
+| `dataclasses`, `enum`, `functools`, `itertools`, `contextlib`, `abc`, `copy`, `weakref`, `inspect` | `$std::dataclasses`, `$std::enum`, `$std::functools`, `$std::itertools`, `$std::contextlib`, `$std::abc`, `$std::copy`, `$std::weakref`, `$std::inspect` | `@dataclass` synthesizes `$init`/`$repr`/`$eq`/`post_init`; `with`/`async with` lowers to `$with` + `$ExitStackFSM`; `@lru_cache` uses `$vmem` O(1) LRU (`std-functional-dataclasses-library.md`) |
+
+

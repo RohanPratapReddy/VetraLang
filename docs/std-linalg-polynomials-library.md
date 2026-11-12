@@ -1,6 +1,6 @@
 # LINALG PACKAGE MEMBER: UNIVARIATE & MULTIVARIATE POLYNOMIALS & ALGEBRAIC IDEALS ($std::linalg::poly)
 
-- **NOTE**: Member #5 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::poly`, connecting seamlessly with [`$std::transforms`](std-transforms-library.md) (`FFT`/`NTT` fast polynomial multiplication) and [`$std::advmath::roots`](std-advmath-roots-optimize-library.md) (`AberthEhrlich`/Sturm root finding).
+- **NOTE**: Member #5 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::poly` (complete **`numpy.polynomial`** parity across `ABCPolyBase`, `Polynomial`, `Chebyshev`, `Legendre`, `Laguerre`, `Hermite`, `HermiteE`, and all 7 functional submodules `polyutils`, `polynomial`, `chebyshev`, `legendre`, `laguerre`, `hermite`, `hermite_e`, plus legacy `poly1d` & multivariate Groebner ideals), connecting seamlessly with [`$std::transforms`](std-transforms-library.md) (`FFT`/`NTT` fast polynomial multiplication) and [`$std::advmath::roots`](std-advmath-roots-optimize-library.md) (`AberthEhrlich`/Sturm root finding).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -71,12 +71,73 @@ $cls: "PolyAlgebra" {
 }
 
 $export: {
-    PolyBasis, MonomialOrder, Poly, PartialFractionTerm,
-    MultiPoly, PolyAlgebra, PolyRational, PadeApproximantSpec,
-    SturmRootIsolator, FiniteFieldPoly, PolyAlgebraError, $state_poly_uninitialized,
+    PolyBasis, MonomialOrder, Poly, ABCPolyBase, Polynomial, Chebyshev, Legendre, Laguerre, Hermite, HermiteE,
+    Poly1d, PolyUtils, PolyModuleFn, ChebModuleFn, LegModuleFn, LagModuleFn, HermModuleFn, HermeModuleFn,
+    PartialFractionTerm, MultiPoly, PolyAlgebra, PolyRational, PadeApproximantSpec,
+    SturmRootIsolator, FiniteFieldPoly, PolyAlgebraError, PolyDomainError, $state_poly_uninitialized,
     $state_poly_degree_normalized, $state_poly_fft_ntt_convolution, $state_poly_euclidean_prs_reduction, $state_poly_buchberger_spoly_loop,
     $state_poly_algebra_converged, $state_poly_zero_divisor_fault, PolynomialAlgebraStateMachine, execute_groebner_buchberger_pipeline
 };
+```
+
+## 2A. Complete `numpy.polynomial` Parity (`ABCPolyBase`, 6 Classes, 7 Submodules & `poly1d`)
+
+```vetra
+$enum: PolyDomainError { DomainWindowMismatch, RankWarning }
+
+$trait: ABCPolyBase[T] {
+    $fn:"basis_name"() -> str;
+    $fn:"domain"(&self) -> (float64, float64);
+    $fn:"window"(&self) -> (float64, float64);
+    $fn:"symbol"(&self) -> str;
+    $fn:"mapparms"(&self) -> (float64 offset, float64 scale);
+    $fn:"has_samecoef"(&self, &Self other) -> bool;
+    $fn:"has_samedomain"(&self, &Self other) -> bool;
+    $fn:"has_sametype"(&self, &Any other) -> bool;
+    $fn:"has_samewindow"(&self, &Self other) -> bool;
+    $fn:"degree"(&self) -> usize;
+    $fn:"trim"(&self, float64 tol <- 0.0) -> Self;
+    $fn:"truncate"(&self, usize size) -> Self;
+    $fn:"cutdeg"(&self, usize deg) -> Self;
+    $fn:"deriv"(&self, usize m <- 1u) -> Self;
+    $fn:"integ"(&self, usize m <- 1u, &$arr[T] k <- [], Option[T] lbnd <- None) -> Self;
+    $fn:"roots"(&self) -> $arr[cmplx-float64];
+    $fn:"linspace"(&self, usize n <- 100u, Option[(float64, float64)] domain <- None) -> ($arr[float64] x, $arr[T] y);
+    $fn:"convert"[Target](&self, Option[(float64, float64)] domain <- None, Option[(float64, float64)] window <- None) -> Target;
+    $fn:"copy"(&self) -> Self;
+}
+
+# Concrete ABCPolyBase Implementations (exact numpy.polynomial.* classes):
+# - Polynomial[T]   (Power series 1, x, x^2, ...; default domain [-1, 1], window [-1, 1])
+# - Chebyshev[T]    (First-kind Chebyshev T_k(x); fit, basis, fromroots, cast, interpolate, chebpts1/2)
+# - Legendre[T]     (Legendre P_k(x); leggauss quadrature nodes/weights)
+# - Laguerre[T]     (Laguerre L_k(x); laggauss on [0, +inf))
+# - Hermite[T]      (Physicists' Hermite H_k(x); hermgauss on (-inf, +inf))
+# - HermiteE[T]     (Probabilists' Hermite He_k(x); hermegauss)
+$cls: ($name <- "Polynomial[T]"; $impl <- "ABCPolyBase[T]") {
+    $attr: coef: $arr[T]; $attr: domain: (float64, float64); $attr: window: (float64, float64); $attr: symbol: str;
+    $static $method: "basis"(usize deg, Option[(float64, float64)] domain <- None) -> Polynomial[T];
+    $static $method: "identity"(Option[(float64, float64)] domain <- None) -> Polynomial[T];
+    $static $method: "fromroots"(&$arr[cmplx-float64] roots) -> Polynomial[cmplx-float64];
+    $static $method: "fit"(&$arr[float64] x, &$arr[float64] y, usize deg, Option[&$arr[float64]] w <- None) -> Polynomial[float64];
+    $static $method: "cast"[Src](&Src series) -> Polynomial[T];
+}
+
+# Functional Submodules (`$std::linalg::poly::*`):
+# 1. PolyUtils (`numpy.polynomial.polyutils`): as_series, trimseq, trimcoef, getdomain, mapdomain, mapparms, format_float
+# 2. PolyModuleFn (`polynomial`): polyadd, polysub, polymulx, polymul, polydiv, polypow, polyder, polyint, polyval, polyval2d, polyval3d, polygrid2d, polygrid3d, polyvander, polyvander2d, polyvander3d, polyfit, polycompanion, polyroots, polyfromroots, polyvalfromroots, polyline, polytrim
+# 3. ChebModuleFn (`chebyshev`): chebadd..chebvander3d, chebpts1, chebpts2, chebinterpolate, chebgauss, chebweight, cheb2poly, poly2cheb
+# 4. LegModuleFn  (`legendre`):  legadd..legvander3d, leggauss, legweight, leg2poly, poly2leg
+# 5. LagModuleFn  (`laguerre`):  lagadd..lagvander3d, laggauss, lagweight, lag2poly, poly2lag
+# 6. HermModuleFn (`hermite`):   hermadd..hermvander3d, hermgauss, hermweight, herm2poly, poly2herm
+# 7. HermeModuleFn(`hermite_e`): hermeadd..hermevander3d, hermegauss, hermeweight, herme2poly, poly2herme
+# Legacy NumPy API (`Poly1d`): coeffs, order, variable, r (roots), integ, deriv, poly, roots, polyint, polyder, polyadd, polysub, polymul, polydiv, polyfit, polyval
+$cls: ($name <- "Poly1d") {
+    $attr: coeffs: $arr[float64]; $attr: order: usize; $attr: variable: str; $attr: r: $arr[cmplx-float64];
+    $mtd: "new"(&$arr[float64] c_or_r, bool r <- false, str variable <- "x") -> Poly1d;
+    $mtd: "deriv"($self_ref, usize m <- 1u) -> Poly1d;
+    $mtd: "integ"($self_ref, usize m <- 1u, float64 k <- 0.0) -> Poly1d;
+}
 ```
 
 ---

@@ -17,6 +17,8 @@
 | **`$std::kernel::ipc`** | Microkernel fast register IPC rendezvous, synchronous message endpoints | CPU Registers (`x0–x7` / `rax–rdx`) |
 | **`$std::kernel::sched`**| Thread Control Blocks (TCB), Earliest Deadline First (EDF) real-time scheduling | `$vmem.$tier0_cache` |
 
+- For low-level hardware exceptions (`#PF`, `#GP`, `#UD`, `#DF`), programmable IDT/IVT/APIC/GIC/PLIC/NVIC controllers (`IdtBuilder`, `LocalApic::broadcast_tlb_shootdown`), `$std::kernel::ipc` syscall trap gates, `$std::kernel::sched` `TimerInterrupt` preemption, custom interrupt builders, and trap-to-exception bridges, see [`$std::interrupts`](std-interrupts-library.md).
+
 ---
 
 # 2. CAPABILITY-BASED ACCESS CONTROL ($std::kernel::cap)

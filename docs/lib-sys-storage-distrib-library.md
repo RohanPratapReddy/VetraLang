@@ -1,6 +1,6 @@
 # UNIVERSAL DISTRIBUTED STORAGE, CACHING & DATABASE LIBRARY ($lib::sys::store)
 
-- **NOTE**: This specification defines the complete Universal Distributed Storage, Caching & Database Library (`$lib::sys::store`, aliased as `$lib::sys::db`). It encompasses multi-tier caching (hot memory & cold disk), S3-compatible chunked object stores, database sharding routers, multi-replica consensus, HNSW vector search, and Snowflake/UUIDv7 unique ID generators.
+- **NOTE**: This specification defines the complete Universal Distributed Storage, Caching & Database Library (`$lib::sys::store`, aliased as `$lib::sys::db`). It encompasses multi-tier caching (hot memory & cold disk), S3-compatible chunked object stores, database sharding routers, multi-replica consensus, HNSW vector search, and Snowflake/UUIDv7 unique ID generators. Pairs cleanly with compiler-embedded client drivers and ORMs in [`$std::db`](std-db-library.md), [`$std::sqlalchemy`](std-db-sqlalchemy-library.md), [`$std::orm`](std-db-orm-library.md), and [`$std::nosql`](std-db-nosql-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 

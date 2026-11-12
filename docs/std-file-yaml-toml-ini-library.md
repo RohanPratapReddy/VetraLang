@@ -8,19 +8,21 @@
 
 # 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
 
-| Sub-Namespace | Formats Covered | Safety & Editing Features |
+| Sub-Namespace | Formats Covered | Python Stdlib & Ecosystem Parity |
 | :--- | :--- | :--- |
-| **`$std:$file:config::yaml`** | `.yaml`, `.yml` (YAML 1.2 Core Schema) | Multi-doc iterator (`---`), safe loader (disables unsafe code-exec tags), Billion-Laughs alias budget |
-| **`$std:$file:config::toml`** | `.toml` (TOML v1.0) | Lossless CST round-trip editor preserving comments, key ordering, dotted keys, inline tables |
-| **`$std:$file:config::ini`** | `.ini`, `.cfg`, `.conf`, `.properties` | Sectioned key/value parser, ISO-8859/UTF-8 `.properties` unicode escapes, duplicate section merge rules |
-| **`$std:$file:config::dotenv`** | `.env`, `.env.local`, `.env.production` | Variable interpolation (`${VAR:-default}`), `$secret` log redaction, isolated process-env injection |
+| **`$std:$file:config::yaml`** | `.yaml`, `.yml` (YAML 1.2 Core Schema) | `PyYAML` (`SafeLoader`, `BaseLoader`, `SafeDumper`, `safe_load`/`safe_load_all`, `safe_dump`/`safe_dump_all`, `Node` graph, `add_constructor`/`add_representer`) + `ruamel.yaml` round-trip (`YAML`) + Billion-Laughs cap |
+| **`$std:$file:config::toml`** | `.toml` (TOML v1.0) | Python 3.11+ `tomllib` (`load`/`loads`, `TOMLDecodeError`, `parse_float`) + `tomli_w` / `tomlkit` lossless CST round-trip editor |
+| **`$std:$file:config::ini`** | `.ini`, `.cfg`, `.conf`, `.properties` | Python `configparser` (`ConfigParser`, `RawConfigParser`, `BasicInterpolation`, `ExtendedInterpolation`, `SectionProxy`, error hierarchy) + Java `.properties` |
+| **`$std:$file:config::dotenv`** | `.env`, `.env.local`, `.env.production` | `python-dotenv` (`load_dotenv`, `dotenv_values`, `find_dotenv`, `set_key`, `unset_key`), `${VAR:-default}`, `$secret` log redaction |
 
 ---
 
-# 2. YAML 1.2 SAFETY, ANCHOR BUDGETS & TOML/INI CST ROUND-TRIP EDITING (`$std:$file:config`)
+# 2. PYTHON `PyYAML` / `ruamel.yaml`, `tomllib` / `tomlkit`, `configparser` & `dotenv` APIs (`$std:$file:config`)
 
 ```vetra
 $enum: ConfigFormat : uint8 { Yaml12 = 0, Toml10 = 1, IniSectioned = 2, DotEnv = 3, JavaProperties = 4 }
+$enum: YamlFlowStyle : uint8 { Auto = 0, Block = 1, Flow = 2 }
+$enum: YamlNodeKind : uint8 { Scalar = 0, Sequence = 1, Mapping = 2 }
 
 $struct: YamlSafetyLimits {
     $field: usize max_nesting_depth;        # Default 128
@@ -29,26 +31,113 @@ $struct: YamlSafetyLimits {
     $field: bool allow_custom_tags;         # Default false (safe schema only)
 }
 
+$struct: YamlMark {
+    $field: String name;
+    $field: usize index;
+    $field: usize line;
+    $field: usize column;
+}
+
+$struct: YAMLError {
+    $field: String context;
+    $field: Option[YamlMark] context_mark;
+    $field: String problem;
+    $field: Option[YamlMark] problem_mark;
+}
+
+$struct: YamlNode {
+    $field: YamlNodeKind kind;
+    $field: String tag;
+    $field: Option[String] anchor;
+    $field: Option[String] comment_before;
+    $field: Option[String] comment_inline;
+    $field: YamlFlowStyle flow_style;
+}
+
+$struct: TomlDumpOptions {
+    $field: bool multiline_strings;
+    $field: uint8 indent_spaces;
+}
+
+$cls: ($name <- "YamlCodec") {
+    $attr: safety: YamlSafetyLimits;
+    $attr: typ: String;                      # "rt" (ruamel round-trip) | "safe" | "unsafe"
+    $attr: preserve_quotes: bool;
+    $attr: explicit_start: bool;
+
+    $static $method: "safe_load"(str yaml_src, YamlSafetyLimits limits) -> Result[ConfigValue, YAMLError];
+    $static $method: "safe_load_all"(str yaml_src, YamlSafetyLimits limits) -> Result[Vec[ConfigValue], YAMLError];
+    $static $method: "safe_dump"(const &ConfigValue data, bool default_flow_style, bool sort_keys, uint8 indent, bool allow_unicode) -> Result[String, YAMLError];
+    $static $method: "safe_dump_all"(const &[ConfigValue] docs, bool default_flow_style, bool sort_keys) -> Result[String, YAMLError];
+    $static $method: "compose"(str yaml_src, YamlSafetyLimits limits) -> Result[YamlNode, YAMLError];
+    $static $method: "compose_all"(str yaml_src, YamlSafetyLimits limits) -> Result[Vec[YamlNode], YAMLError];
+    $static $method: "add_constructor"(str yaml_tag, Fn[(const &YamlNode) -> Result[ConfigValue, YAMLError]] ctor) -> void;
+    $static $method: "add_representer"(str type_name, Fn[(const &ConfigValue) -> YamlNode] repr) -> void;
+    $static $method: "add_implicit_resolver"(str tag, str regex_pat, Option[str] first_chars) -> void;
+}
+
+$cls: ($name <- "Tomllib") {
+    $static $method: "load"[R: Reader](R fp) -> Result[ConfigValue, FileFormatError];
+    $static $method: "loads"(str s) -> Result[ConfigValue, FileFormatError];
+    $static $method: "dumps"(const &ConfigValue obj, TomlDumpOptions opts) -> Result[String, FileFormatError];
+}
+
+$cls: ($name <- "TomlEditDoc") {
+    $method: "get"(str table_dotted_key) -> Option[&ConfigValue];
+    $method: "set_with_comment"(str table_dotted_key, ConfigValue val, str inline_comment) -> void;
+    $method: "add_array_of_tables"(str key, Vec[ConfigValue] tables) -> Result[void, FileFormatError];
+    $method: "to_string_roundtrip"() -> String;
+}
+
+$enum: IniInterpolationKind : uint8 { NoneRaw = 0, BasicPercent = 1, ExtendedDollarBrace = 2 }
+
+$cls: ($name <- "ConfigParser") {
+    $attr: default_section: String;          # Python DEFAULTSECT = "DEFAULT"
+    $attr: allow_no_value: bool;
+    $attr: strict: bool;                     # Reject duplicate sections/options
+    $attr: delimiters: Vec[String];          # Default ["=", ":"]
+    $attr: comment_prefixes: Vec[String];    # Default ["#", ";"]
+    $attr: interpolation: IniInterpolationKind;
+
+    $static $method: "new"(IniInterpolationKind interp, bool allow_no_value, bool strict) -> ConfigParser;
+    $method: "read"(const &[str] filenames) -> Result[Vec[String], SystemError];
+    $method: "read_file"[R: Reader](R fp, str source_name) -> Result[void, FileFormatError];
+    $method: "read_string"(str ini_text, str source_name) -> Result[void, FileFormatError];
+    $method: "read_dict"(const &Map[String, Map[String, String]] dictionary) -> Result[void, FileFormatError];
+    $method: "sections"() -> Vec[String];
+    $method: "has_section"(str section) -> bool;
+    $method: "add_section"(str section) -> Result[void, FileFormatError];
+    $method: "remove_section"(str section) -> bool;
+    $method: "options"(str section) -> Result[Vec[String], FileFormatError];
+    $method: "has_option"(str section, str option) -> bool;
+    $method: "get"(str section, str option, bool raw, Option[String] fallback) -> Result[String, FileFormatError];
+    $method: "getint"(str section, str option, bool raw, Option[int64] fallback) -> Result[int64, FileFormatError];
+    $method: "getfloat"(str section, str option, bool raw, Option[float64] fallback) -> Result[float64, FileFormatError];
+    $method: "getboolean"(str section, str option, bool raw, Option[bool] fallback) -> Result[bool, FileFormatError];
+    $method: "set"(str section, str option, Option[str] value) -> Result[void, FileFormatError];
+    $method: "remove_option"(str section, str option) -> Result[bool, FileFormatError];
+    $method: "write"[W: Writer](mut &W fp, bool space_around_delimiters) -> Result[void, IoFailure];
+}
+
 $cls: ($name <- "ConfigDocument") {
     $attr: format: ConfigFormat;
 
     $static $method: "load_yaml_stream"(str path, YamlSafetyLimits limits) -> Result[Vec[YamlDoc], FileFormatError];
     $static $method: "load_toml_preserving"(str path) -> Result[TomlEditDoc, FileFormatError];
     $static $method: "load_ini"(str path, bool case_sensitive_keys) -> Result[IniDoc, FileFormatError];
+    $static $method: "load_properties"(str path) -> Result[Map[String, String], FileFormatError];
     $static $method: "load_typed"[T: ConfigDeserialize](str path, ConfigFormat fmt) -> Result[T, FileFormatError];
 
     $method: "set_preserving_comments"(str dotted_key, ConfigValue val) -> Result[void, FileFormatError];
     $method: "save_atomic"(str path) -> Result[void, SystemError];
 }
 
-$cls: ($name <- "TomlEditDoc") {
-    $method: "get"(str table_dotted_key) -> Option[&ConfigValue];
-    $method: "set_with_comment"(str table_dotted_key, ConfigValue val, str inline_comment) -> void;
-    $method: "to_string_roundtrip"() -> String;
-}
-
 $cls: ($name <- "DotEnvFile") {
     $static $method: "parse_file"(str path, bool expand_vars) -> Result[DotEnvFile, FileFormatError];
+    $static $method: "find_dotenv"(Option[str] starting_dir) -> Option[String];
+    $static $method: "dotenv_values"(str path) -> Result[Map[String, Option[String]], FileFormatError];
+    $static $method: "set_key"(str path, str key, str value) -> Result[void, SystemError];
+    $static $method: "unset_key"(str path, str key) -> Result[bool, SystemError];
     $method: "get_secret"(str key) -> Option[$secret String];
     $method: "export_into_process"(bool overwrite_existing) -> usize;
 }
@@ -94,9 +183,9 @@ $stmac: ($name <- "config_multi_doc_loader_fsm"; $model <- "finite-state-machine
 
 ```vetra
 $export: {
-    $enum:   { ConfigFormat },
-    $struct: { YamlSafetyLimits, $state_cfg_stream_open, $state_cfg_doc_tokenizing, $state_cfg_alias_resolving, $state_cfg_bomb_rejected, $state_cfg_doc_validated },
-    $obj:    { ConfigDocument, TomlEditDoc, DotEnvFile },
+    $enum:   { ConfigFormat, YamlFlowStyle, YamlNodeKind, IniInterpolationKind },
+    $struct: { YamlSafetyLimits, YamlMark, YAMLError, YamlNode, TomlDumpOptions, $state_cfg_stream_open, $state_cfg_doc_tokenizing, $state_cfg_alias_resolving, $state_cfg_bomb_rejected, $state_cfg_doc_validated },
+    $obj:    { YamlCodec, Tomllib, TomlEditDoc, ConfigParser, ConfigDocument, DotEnvFile },
     $stmac:  { config_multi_doc_loader_fsm }
 }
 ```
@@ -113,7 +202,7 @@ $struct: $state_cfg_roundtrip_saved {
 }
 
 $@Hod: "vmem_tier"($tier0_cache)
-$fn: "load_and_validate_config_pipeline"(str toml_path) -> Result[TomlEditDoc, FileFormatError> {
+$fn: "load_and_validate_config_pipeline"(str toml_path) -> Result[TomlEditDoc, FileFormatError] {
     $pl: (serial, SISE) {
         $stage: "parse_lossless_cst_tokens" {
             # Parse comments, whitespace trivia, and dotted table keys into CST

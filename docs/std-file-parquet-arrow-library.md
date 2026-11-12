@@ -1,6 +1,6 @@
 # PARQUET, APACHE ARROW, FEATHER & ORC COLUMNAR FILES LIBRARY ($std:$file:columnar)
 
-- **NOTE**: This specification defines the complete **Apache Parquet, Arrow IPC/Feather v2, and ORC Columnar Data File Library** (`$std:$file:columnar`, `$default` scope), providing zero-copy `$vmem` mmap `RecordBatch` ingestion, RowGroup/DataPage v2 metadata decoding, predicate pushdown & Min/Max statistics skipping, Bloom filter pruning, DICT/RLE/Delta codecs, Zstd/Snappy/LZ4 compression (`$std::compress`), and direct DMA projection into `$vmem.$tier1_vram` GPU tensors.
+- **NOTE**: This specification defines the complete **Apache Parquet, Arrow IPC/Feather v2, and ORC Columnar Data File Library** (`$std:$file:columnar`, `$default` scope), providing zero-copy `$vmem` mmap `RecordBatch` ingestion, RowGroup/DataPage v2 metadata decoding, predicate pushdown & Min/Max statistics skipping, Bloom filter pruning, DICT/RLE/Delta codecs, Zstd/Snappy/LZ4 compression (`$std::compress`), and direct DMA projection into `$vmem.$tier1_vram` GPU tensors. For high-level Pandas-compatible `DataFrame`/`Series` analytics, Arrow-backed nullable DTypes, and `read_parquet` / `read_feather` / `read_orc`, see [`$std::dataframe`](std-dataframe-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
@@ -8,36 +8,91 @@
 
 # 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
 
-| Sub-Namespace | Formats Covered | Hardware / `$vmem` Affinity |
+| Sub-Namespace | Formats Covered | Python `pyarrow` Ecosystem Parity & `$vmem` Affinity |
 | :--- | :--- | :--- |
-| **`$std:$file:columnar::parquet`** | `.parquet` RowGroups, ColumnChunks, DataPage v2, Footer Thrift metadata | `$vmem.$tier5_storage` -> `$tier2_dram` |
-| **`$std:$file:columnar::arrow`** | `.arrow`, `.feather` zero-copy IPC RecordBatch & Arrow C Data Interface (`ArrowArray`/`ArrowSchema`) | `$vmem.$tier2_dram` / `$tier1_vram` |
-| **`$std:$file:columnar::orc`** | `.orc` Stripe/RowIndex columnar bridge | `$vmem.$tier2_dram` |
-| **`$std:$file:columnar::pushdown`** | Column projection, Min/Max ZoneMap stats pruning & Split-Block Bloom filters | `$vmem.$tier0_cache` / SIMD |
+| **`$std:$file:columnar::parquet`** | `.parquet` RowGroups, ColumnChunks, DataPage v2, Footer Thrift | `pyarrow.parquet` (`ParquetFile`, `ParquetWriter`, `ParquetDataset`, `FileMetaData`, `RowGroupMetaData`, `ColumnChunkMetaData`, `Statistics`, `read_table`, `write_table`, `write_to_dataset`, DNF `filters`) |
+| **`$std:$file:columnar::arrow`** | `.arrow`, `.feather` zero-copy IPC & C Data Interface | `pyarrow` (`Schema`, `Field`, `DataType`, `RecordBatch`, `ArrowTable`, `ChunkedArray`, `MemoryPool`, `ipc` file/stream, `pyarrow.feather`) |
+| **`$std:$file:columnar::orc`** | `.orc` Stripe/RowIndex columnar bridge | `pyarrow.orc` (`OrcFile`, `read`, `write`) |
+| **`$std:$file:columnar::dataset`** | Partitioned Parquet/IPC/CSV datasets (`HivePartitioning`) | `pyarrow.dataset` (`DatasetScanner`, `PartitioningSpec`, `write_dataset`) + Min/Max & Split-Block Bloom filters |
 
 ---
 
-# 2. SCHEMA, ZERO-COPY `RecordBatch` & PREDICATE PUSHDOWN (`$std:$file:columnar`)
+# 2. `pyarrow`, `pyarrow.parquet`, `feather`, `orc` & `dataset` APIs (`$std:$file:columnar`)
 
 ```vetra
 $enum: ArrowDataType : uint8 {
-    Null = 0, Bool = 1, Int32 = 2, Int64 = 3, Float32 = 4, Float64 = 5,
-    Utf8String = 6, Binary = 7, TimestampNs = 8, Decimal128 = 9, List = 10, Struct = 11
+    Null = 0, Bool = 1, Int8 = 2, Int16 = 3, Int32 = 4, Int64 = 5,
+    UInt8 = 6, UInt16 = 7, UInt32 = 8, UInt64 = 9,
+    Float16 = 10, Float32 = 11, Float64 = 12,
+    Utf8String = 13, LargeUtf8 = 14, Binary = 15, Date32 = 16, TimestampNs = 17,
+    Decimal128 = 18, List = 19, Struct = 20, Dictionary = 21, Map = 22
 }
 
-$enum: ParquetCompression : uint8 { Uncompressed = 0, Snappy = 1, Zstd = 2, Lz4Raw = 3, Gzip = 4 }
+$enum: ParquetCompression : uint8 { Uncompressed = 0, Snappy = 1, Zstd = 2, Lz4Raw = 3, Gzip = 4, Brotli = 5 }
 $enum: PageEncoding : uint8 { Plain = 0, RleDictionary = 1, DeltaBinaryPacked = 2, ByteStreamSplit = 3 }
+$enum: PartitionFlavor : uint8 { Directory = 0, Hive = 1 }
 
 $struct: ArrowField {
     $field: String name;
     $field: ArrowDataType dtype;
     $field: bool nullable;
+    $field: Map[String, String] metadata;
+}
+
+$struct: ArrowSchema {
+    $field: Vec[ArrowField] fields;
+    $field: Map[String, String] metadata;
+    $fn:"field_by_name"(str name) -> Option[&ArrowField];
+    $fn:"with_metadata"(Map[String, String] meta) -> ArrowSchema;
+}
+
+$struct: ParquetStatistics {
+    $field: bool has_min_max;
+    $field: uint64 null_count;
+    $field: Option[uint64] distinct_count;
+    $field: String min_repr;
+    $field: String max_repr;
+}
+
+$struct: ColumnChunkMetaData {
+    $field: String path_in_schema;
+    $field: uint64 num_values;
+    $field: ParquetCompression compression;
+    $field: uint64 total_compressed_size;
+    $field: uint64 total_uncompressed_size;
+    $field: Option[ParquetStatistics] statistics;
+}
+
+$struct: RowGroupMetaData {
+    $field: uint64 num_rows;
+    $field: uint64 total_byte_size;
+    $field: Vec[ColumnChunkMetaData] columns;
+}
+
+$struct: FileMetaData {
+    $field: uint64 num_rows;
+    $field: usize num_row_groups;
+    $field: usize num_columns;
+    $field: String created_by;
+    $field: Vec[RowGroupMetaData] row_groups;
 }
 
 $struct: ColumnPredicate {
     $field: String col_name;
     $field: String op;               # "==", "!=", "<", "<=", ">", ">=", "IN"
     $field: String literal_value;
+}
+
+$cls: ($name <- "ArrowTable") {                # pyarrow.Table parity
+    $attr: schema: ArrowSchema;
+    $attr: num_rows: usize;
+    $attr: num_columns: usize;
+
+    $static $method: "from_batches"(ArrowSchema schema, const &[RecordBatch] batches) -> Result[ArrowTable, FileFormatError];
+    $method: "select"(const &[str] column_names) -> Result[ArrowTable, FileFormatError];
+    $method: "to_batches"(Option[usize] max_chunksize) -> Vec[RecordBatch];
+    $method: "combine_chunks"() -> ArrowTable;
+    $method: "slice"(usize offset, Option[usize] length) -> ArrowTable;
 }
 
 $cls: ($name <- "RecordBatch") {
@@ -51,6 +106,9 @@ $cls: ($name <- "RecordBatch") {
 $cls: ($name <- "ParquetReader") {
     $static $method: "open_mmap"(str path) -> Result[ParquetReader, FileFormatError];
     $method: "schema"() -> &[ArrowField];
+    $method: "metadata"() -> &FileMetaData;
+    $method: "read_row_group"(usize row_group_idx, Option[const &[str]] cols) -> Result[ArrowTable, FileFormatError];
+    $method: "read_all"() -> Result[ArrowTable, FileFormatError];
     $method: "with_column_projection"(mut &self, const &[str] col_names) -> mut &ParquetReader;
     $method: "with_row_group_filter"(mut &self, const &[ColumnPredicate] filters) -> mut &ParquetReader;
     $method: "next_batch"() -> Result[Option[RecordBatch], FileFormatError];
@@ -59,9 +117,32 @@ $cls: ($name <- "ParquetReader") {
 $cls: ($name <- "ParquetWriter") {
     $static $method: "create"(str path, const &[ArrowField] schema, ParquetCompression codec, usize row_group_rows) -> Result[ParquetWriter, SystemError];
     $method: "write_batch"(const &RecordBatch batch) -> Result[void, FileFormatError];
+    $method: "write_table"(const &ArrowTable table, Option[usize] row_group_size) -> Result[void, FileFormatError];
     $method: "write_bloom_filters"(bool enable) -> void;
     $method: "close_with_footer"() -> Result[void, SystemError];
 }
+
+$cls: ($name <- "ArrowIpcFile") {              # pyarrow.ipc + feather + orc parity
+    $static $method: "new_file"(str path, const &ArrowSchema schema) -> Result[ArrowIpcFile, SystemError];
+    $static $method: "open_file"(str path) -> Result[ArrowIpcFile, FileFormatError];
+    $static $method: "read_feather"(str path, Option[const &[str]] columns, bool memory_map) -> Result[ArrowTable, FileFormatError];
+    $static $method: "write_feather"(const &ArrowTable table, str path, ParquetCompression compression) -> Result[void, SystemError];
+    $static $method: "read_orc"(str path, Option[const &[str]] columns) -> Result[ArrowTable, FileFormatError];
+    $static $method: "write_orc"(const &ArrowTable table, str path) -> Result[void, SystemError];
+    $method: "num_record_batches"() -> usize;
+    $method: "get_batch"(usize i) -> Result[RecordBatch, OutOfRange];
+}
+
+$cls: ($name <- "DatasetScanner") {            # pyarrow.dataset parity
+    $static $method: "open_dataset"(str base_dir, PartitionFlavor partitioning, Option[ArrowSchema] schema) -> Result[DatasetScanner, FileFormatError];
+    $method: "filter"(const &[ColumnPredicate] predicates) -> mut &DatasetScanner;
+    $method: "project"(const &[str] columns) -> mut &DatasetScanner;
+    $method: "to_table"() -> Result[ArrowTable, FileFormatError];
+    $static $method: "write_to_dataset"(const &ArrowTable table, str root_path, const &[str] partition_cols, ParquetCompression codec) -> Result[void, SystemError];
+}
+
+$fn:"read_parquet_table"(str path, Option[const &[str]] columns, Option[const &[ColumnPredicate]] filters, bool memory_map) -> Result[ArrowTable, FileFormatError];
+$fn:"write_parquet_table"(const &ArrowTable table, str path, ParquetCompression compression, Option[usize] row_group_size) -> Result[void, SystemError];
 ```
 
 ---
@@ -104,9 +185,10 @@ $stmac: ($name <- "parquet_rowgroup_scan_fsm"; $model <- "finite-state-machines"
 
 ```vetra
 $export: {
-    $enum:   { ArrowDataType, ParquetCompression, PageEncoding },
-    $struct: { ArrowField, ColumnPredicate, $state_pq_footer_decoded, $state_pq_stats_pruned, $state_pq_page_decoding, $state_pq_batch_emitted, $state_pq_eof_done },
-    $obj:    { RecordBatch, ParquetReader, ParquetWriter },
+    $enum:   { ArrowDataType, ParquetCompression, PageEncoding, PartitionFlavor },
+    $struct: { ArrowField, ArrowSchema, ParquetStatistics, ColumnChunkMetaData, RowGroupMetaData, FileMetaData, ColumnPredicate, ArrowCDataInterface, $state_pq_footer_decoded, $state_pq_stats_pruned, $state_pq_page_decoding, $state_pq_batch_emitted, $state_pq_eof_done },
+    $obj:    { ArrowTable, RecordBatch, ParquetReader, ParquetWriter, ArrowIpcFile, DatasetScanner },
+    $fn:     { read_parquet_table, write_parquet_table },
     $stmac:  { parquet_rowgroup_scan_fsm }
 }
 ```

@@ -1,7 +1,7 @@
 # STANDARD DJANGO-CLASS ORM, MIGRATIONS, AUTH & AUTO-ADMIN LIBRARY ($std::backend::orm, auth, admin)
 
 - **NOTE**: This specification defines **`$std::backend::orm`**, **`$std::backend::auth`**, and **`$std::backend::admin`** (member modules of the [`std-backend`](std-backend-library.md) package, registered in **`$default`**).
-- **NOTE**: Delivers Django-style batteries-included data & security tooling: declarative `$@Model` schemas, async composable `QuerySet<M>` (`select_related`, `prefetch_related`, `annotate`, `F`, `Q`, keyset/offset pagination, `SAVEPOINT` transactions, read-replica routing) across PostgreSQL, MySQL, and SQLite ([`$std::$file::binaryfmt`](std-file-sqlite-hdf5-binary-library.md)), AST `makemigrations` + lock-safe `MigrationRunner`, `Argon2id`/`scrypt`/`JWT`/`JWKS`/`OAuth2`+`OIDC` PKCE/Passkeys/Sessions/TOTP/**RBAC + Row-Level ABAC** (backed by [`$std::crypto::kdf`](std-crypto-hash-kdf-library.md) & [`$std::crypto::ecc`](std-crypto-dh-ecc-library.md)), and `$@AdminModel` auto-generated CRUD admin endpoints + immutable Audit Logs.
+- **NOTE**: Delivers Django-style batteries-included data & security tooling: declarative `$@Model`/`Model`/`ModelManager`/all `Field`s/`Window`/`Subquery`/`DjangoOrmSignalBus`/`DbRouter`, async composable `QuerySet<M>` (`select_related`, `prefetch_related`, `annotate`, `aggregate`, `F`, `Q`, `Case`/`When`, keyset/offset pagination, `SAVEPOINT` transactions, read-replica routing) across PostgreSQL, MySQL, and SQLite ([`$std::$file::binaryfmt`](std-file-sqlite-hdf5-binary-library.md) & [`$std::db`](std-db-library.md); pairs with [`$std::sqlalchemy`](std-db-sqlalchemy-library.md) & [`$std::orm`](std-db-orm-library.md), powered at runtime by [`database-engine.md`](database-engine.md)), AST `makemigrations` + lock-safe `MigrationRunner`, `Argon2id`/`scrypt`/`JWT`/`JWKS`/`OAuth2`+`OIDC` PKCE/Passkeys/Sessions/TOTP/**RBAC + Row-Level ABAC** (backed by [`$std::crypto::kdf`](std-crypto-hash-kdf-library.md) & [`$std::crypto::ecc`](std-crypto-dh-ecc-library.md)), and `$@AdminModel` auto-generated CRUD admin endpoints + immutable Audit Logs.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -22,19 +22,59 @@ $struct: DbPoolConfig {
     u64 lock_timeout_ms;
 }
 
-# Boolean predicate tree (Django Q-objects) & column expression (Django F-objects)
+# Declarative Model base & Manager (Django ORM parity; pairs with $std::sqlalchemy & $std::orm)
+$trait: Model {
+    $fn:"save"(&mut $self, Option<$list<string>> update_fields <- None) -> Result<void, DbError>;
+    $fn:"delete"(&mut $self) -> Result<u64, DbError>;
+    $fn:"refresh_from_db"(&mut $self, Option<$list<string>> fields <- None) -> Result<void, DbError>;
+    $fn:"full_clean"($self_ref) -> Result<void, ValidationError>;
+}
+
+$cls: "ModelField"       { $field: string db_column; $field: bool null; $field: bool blank; $field: bool db_index; $field: bool unique; }
+$cls: "CharField"        { $field: ModelField base; $field: u32 max_length; }
+$cls: "TextField"        { $field: ModelField base; }
+$cls: "IntegerField"     { $field: ModelField base; }
+$cls: "BigAutoField"     { $field: ModelField base; }
+$cls: "DecimalField"     { $field: ModelField base; $field: u8 max_digits; $field: u8 decimal_places; }
+$cls: "BooleanField"     { $field: ModelField base; $field: bool default_val; }
+$cls: "DateTimeField"    { $field: ModelField base; $field: bool auto_now; $field: bool auto_now_add; }
+$cls: "UUIDField"        { $field: ModelField base; }
+$cls: "JSONField"        { $field: ModelField base; }
+$cls: "ForeignKey"       { $field: string to_model; $field: OnDeleteRule on_delete; $field: Option<string> related_name; }
+$cls: "OneToOneField"    { $field: string to_model; $field: OnDeleteRule on_delete; }
+$cls: "ManyToManyField"  { $field: string to_model; $field: Option<string> through; }
+
+# Boolean predicate tree (Django Q-objects) & Expressions (F, Value, Case/When, Subquery, Window, Aggregates)
 $class: "Q" {
     $fn:"eq"(string field, string val) -> Q;
     $fn:"gt"(string field, i64 val) -> Q;
     $fn:"icontains"(string field, string substr) -> Q;
     $fn:"is_null"(string field) -> Q;
+    $fn:"and"($self, Q other) -> Q;
+    $fn:"or"($self, Q other) -> Q;
     $fn:"not"($self) -> Q;
 }
 
 $class: "F" {
     $fn:"col"(string field_name) -> F;
     $fn:"add"($self, i64 delta) -> F;
+    $fn:"sub"($self, i64 delta) -> F;
 }
+
+$cls: "Value"             { $static $method: "new"(Any value) -> Value; }
+$cls: "When"              { $static $method: "new"(Q condition, Any then) -> When; }
+$cls: "Case"              { $static $method: "new"(&$list<When> cases, Option<Any> default <- None) -> Case; }
+$cls: "ExpressionWrapper" { $static $method: "new"(Any expression, ModelField output_field) -> ExpressionWrapper; }
+$cls: "OuterRef"          { $static $method: "new"(string name) -> OuterRef; }
+$cls: "Subquery"          { $static $method: "new"(Any queryset) -> Subquery; }
+$cls: "Exists"            { $static $method: "new"(Any queryset) -> Exists; }
+$cls: "Window"            { $static $method: "new"(Any expression, Option<&$list<string>> partition_by <- None, Option<&$list<string>> order_by <- None) -> Window; }
+$cls: "FuncExpr"          { $static $method: "new"(string function_name, &$list<Any> expressions) -> FuncExpr; }
+$cls: "Count"             { $static $method: "new"(string expression, bool distinct <- false) -> Count; }
+$cls: "Sum"               { $static $method: "new"(string expression) -> Sum; }
+$cls: "Avg"               { $static $method: "new"(string expression) -> Avg; }
+$cls: "Min"               { $static $method: "new"(string expression) -> Min; }
+$cls: "Max"               { $static $method: "new"(string expression) -> Max; }
 
 $struct: PageResult<M> {
     $list<M> items;
@@ -48,11 +88,51 @@ $class: "QuerySet<M>" {
     $fn:"order_by"($self, string col_expr) -> QuerySet<M>;          # "-created_at" for DESC
     $fn:"select_related"($self, $list<string> fk_paths) -> QuerySet<M>;   # Emits SQL LEFT JOIN
     $fn:"prefetch_related"($self, $list<string> m2m_paths) -> QuerySet<M>;# Batched IN(...) eliminating N+1
-    $fn:"annotate"($self, string alias, string agg_expr) -> QuerySet<M>;
+    $fn:"annotate"($self, string alias, Any agg_expr) -> QuerySet<M>;
+    $fn:"aggregate"($self, &$dict<string, Any> kwargs) -> Result<$dict<string, Any>, DbError>;
+    $fn:"only"($self, &$list<string> fields) -> QuerySet<M>;
+    $fn:"defer"($self, &$list<string> fields) -> QuerySet<M>;
+    $fn:"distinct"($self) -> QuerySet<M>;
+    $fn:"union"($self, &$list<QuerySet<M>> other_qs, bool all <- false) -> QuerySet<M>;
+    $fn:"select_for_update"($self, bool nowait <- false, bool skip_locked <- false) -> QuerySet<M>;
+    $fn:"using"($self, string alias) -> QuerySet<M>;
     $fn:"limit"($self, u64 count) -> QuerySet<M>;
     $fn:"paginate_keyset"($self, Option<string> cursor, u32 page_size) -> Result<PageResult<M>, string>;
     $fn:"fetch_all"($self) -> Result<$list<M>, string>;
+    $fn:"get"($self, Q predicate) -> Result<M, NoResultFound>;
+    $fn:"create"($self, &$dict<string, Any> fields) -> Result<M, DbError>;
+    $fn:"get_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result<(M, bool), DbError>;
+    $fn:"update_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result<(M, bool), DbError>;
+    $fn:"bulk_create"($self, &$list<M> objs, Option<u32> batch_size <- None, bool ignore_conflicts <- false) -> Result<$list<M>, DbError>;
+    $fn:"bulk_update"($self, &$list<M> objs, &$list<string> fields, Option<u32> batch_size <- None) -> Result<u64, DbError>;
+    $fn:"values"($self, &$list<string> fields) -> Result<$list<$dict<string, Any>>, DbError>;
+    $fn:"values_list"($self, &$list<string> fields, bool flat <- false) -> Result<$list<Any>, DbError>;
+    $fn:"in_bulk"($self, &$list<Any> id_list) -> Result<$dict<Any, M>, DbError>;
+    $fn:"exists"($self) -> Result<bool, DbError>;
+    $fn:"count"($self) -> Result<u64, DbError>;
+    $fn:"delete"($self) -> Result<u64, DbError>;
     $fn:"update_f"($self, string field, F expr) -> Result<u64, string>;
+}
+
+$class: "ModelManager<M>" {
+    $fn:"get_queryset"($self_ref) -> QuerySet<M>;
+    $fn:"create"(&mut $self, &$dict<string, Any> fields) -> Result<M, DbError>;
+    $fn:"using"($self_ref, string alias) -> QuerySet<M>;
+}
+
+$trait: DbRouter {
+    $fn:"db_for_read"($self_ref, string model_name) -> Option<string>;
+    $fn:"db_for_write"($self_ref, string model_name) -> Option<string>;
+    $fn:"allow_relation"($self_ref, string model_a, string model_b) -> Option<bool>;
+    $fn:"allow_migrate"($self_ref, string db_alias, string app_label, string model_name) -> Option<bool>;
+}
+
+$cls: "DjangoOrmSignalBus" {
+    $static $method: "pre_save"(string model_name, fn(Any) -> void receiver) -> void;
+    $static $method: "post_save"(string model_name, fn(Any, bool) -> void receiver) -> void;
+    $static $method: "pre_delete"(string model_name, fn(Any) -> void receiver) -> void;
+    $static $method: "post_delete"(string model_name, fn(Any) -> void receiver) -> void;
+    $static $method: "m2m_changed"(string model_name, fn(Any, string) -> void receiver) -> void;
 }
 
 $class: "DbTransaction" {
@@ -192,8 +272,13 @@ $struct: $state_mig_verified_locked {
 }
 
 $export: {
-    DbBackendKind, OnDeleteRule, DbPoolConfig, Q, F, PageResult,
-    QuerySet, DbTransaction, MigrationStep, MigrationRunner,
+    DbBackendKind, OnDeleteRule, DbPoolConfig,
+    Model, ModelField, CharField, TextField, IntegerField, BigAutoField, DecimalField,
+    BooleanField, DateTimeField, UUIDField, JSONField, ForeignKey, OneToOneField, ManyToManyField,
+    Q, F, Value, When, Case, ExpressionWrapper, OuterRef, Subquery, Exists, Window, FuncExpr,
+    Count, Sum, Avg, Min, Max,
+    PageResult, QuerySet, ModelManager, DbRouter, DjangoOrmSignalBus, DbTransaction,
+    MigrationStep, MigrationRunner,
     PasswordAlg, JwtAlg, PasswordHasher, JwtClaims, JwtCodec,
     OidcClient, RbacPolicy, TotpMfa, AdminModelConfig, AdminSite,
     orm_migration_fsm,

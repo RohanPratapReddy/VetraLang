@@ -1,7 +1,7 @@
 # END-TO-END CODE INTERPRETER & JUST-IN-TIME (JIT) ENGINE SPECIFICATION
 
 - **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__wube_jit__` & `__wube_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md) and [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -644,3 +644,56 @@ $pl: ($name <- "vbc_dispatch_pipeline"; $threading <- SISE; $pipelining <- seria
     $stage: "WB"  <- $nano_routine:"retire_vreg_writeback"();
 }
 ```
+
+---
+
+# 15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__wube_jit__` & `__wube_jit_kernel_table__`)
+
+When [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) activates Phase-0 controls (`__wube_jit__`, `__wube_jit_kernel_table__`, `__wube_mode__`, `__wube_clip__`), the Interpreter/JIT engine **bypasses Tier-0/Tier-1 warmup heat thresholds** (`__vm_tierup__`) and directly pre-compiles fused VJP backward + `@param.chg` weight-update micro-kernels (`fused_rms_vjp`, `fused_swiglu_vjp`, `fused_adamw_param_chg`, `agc_norm_reduce`) into executable code caches *before* step `0` executes, mapping `$preg` optimizer slots pre-bound by `__wube_preg_slot_map__`.
+
+```vetra
+# Top-level Phase-0 Interpreter/JIT startup binding for Weights Update Engine
+__wube_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; $fuse_param_chg: true; };
+__wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg", "agc_norm_reduce" ];
+```
+
+---
+
+# 16. OPTIONAL SEMICOLONS, DIRECTIVES & DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) INTERPRETER EXECUTION
+
+## 1. EOL Segment Parsing in REPL, `$eval`, and `$exec`
+- **Optional Semicolon Rule**: Interactive REPL lines, `$eval("...")`, and `$exec('''...''')` chunks apply the exact same EOL statement-termination rule as the AOT compiler (`$TOK_SEMI` inserted automatically at balanced newlines when no continuation operator trails). Explicit trailing `;` allows chaining multiple statements on one REPL line (`$var: i32 x <- 10; x * 2;`) and remains **strongly recommended Best Practice** in saved scripts.
+- **Directive Filtering**: `$iffn` / `$ifcls` / `$ifstruct` / ... `$endif` blocks execute cleanly inside interpreted chunks against live interpreter symbol tables + Worker 1's ahead-of-line scan.
+
+## 2. Two Pseudo-Parallel-Concurrent Interpreter Workers with Slight Delta ($\Delta$) (`__par_dep__` / `__dep_delta__`)
+To prevent script and dynamic execution errors when callers or dependent classes/functions precede their dependencies in source text:
+1. **Worker 1 (`VM Lead Forward Scanner`, cursor $t + \Delta$)**: Runs ahead of active evaluation by $\Delta$ tokens/blocks (`__dep_delta__`, expanding across the loaded buffer on forward reference) to populate **`ConcurrentFwdSymTable`** with stub signatures and type layouts for `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers (`$var`, `$buf`, `$arr`, `$list`, `$dict`, `$tree`, `$graph`, `$pl`, `$ppl`).
+2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes AST nodes (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$exec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
+3. **Phase-0 Toggle & Canonical Best Practice**: Controlled globally at Phase-0 via **`__par_dep__ <- "on"`** (default; `"off"` enforces strict single-pass top-down script evaluation) and **`__dep_delta__ <- 64u`** (`dunder-variables-and-special-identifiers.md`). **Best Practice**: Keep independent declarations (`$const`, `$enum`, `$struct`, helper `$fn`, base `$cls`) at the top and dependent entry/caller blocks below so Worker 2 incurs zero lookahead wait stalls and remains portable to strict `__par_dep__ <- "off"` environments.
+
+---
+
+# 17. INTERPRETER / JIT `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__` & ELASTIC `CPU↔GPU` / `STORAGE` RELOCATION
+
+In long-running interactive REPL sessions, heavy-parameter DL model inference/training scripts, high-traffic concurrent `$eval`/`$exec` workers, and multi-tier JIT execution, dead temporaries and short-lived containers accumulate rapidly while GPU/CPU/RAM capacity fluctuates. The Interpreter & JIT Engine keeps logical **`$vmem` global array coordinates 100% invariant** while eliminating `OOM`, `cpufull`, and `gpufull` halts:
+
+1. **Per-Frame Temporary Flush & Contiguous Slide (`__stackpointer__`)**:
+   - After each `$eval`, `$exec`, loop epoch, model forward/backward micro-step, or Tier 1 Bytecode VM frame return, completed temporaries in the AST evaluation arena and virtual register window (`v0`–`v255`) are flushed and zeroed.
+   - Surviving REPL bindings, model weights/KV blocks, and active containers are compacted contiguously via `__stackpointer__` + `$dfrag`, freeing tail arenas before `$sandbox.$max_memory_mb` or physical RAM/VRAM saturates.
+2. **Combined `CPU + GPU + MPU` JIT Co-Execution & Barrier-Free Cross-Fetch (`$vmem`)**:
+   - Unlike legacy interpreters that silo Python/C code onto CPU-only (`RAM`) vs. GPU-only (`VRAM`), Tier 1 Bytecode VM and Tier 2/3 JIT simultaneously dispatch mixed kernels across **CPU cores + GPU SMs + NPU/MPU tiles** on one live `$vmem` graph—letting GPU kernels cross-fetch CPU DDR5/CXL directly and CPU cores cross-fetch GPU HBM3 VRAM directly without `cudaMemcpy` stalls.
+   - When [`$tc`](execution-engine.md) signals `gpufull`, `cpufull`, or `oom` (`>= 0.85` watermark), Tier 1–3 execution pauses cleanly at the next safepoint (`< 1 us`), lets `__stackpointer__` stream cold tensors/worker states to `$tier2_dram` / `$tier4_zram` / `$tier5_storage`, rebalances compute across CPU/GPU/MPU JIT kernels, and resumes transparently without halting the REPL or service task.
+3. **Dynamic Handle Resolution & OSR Backpatching (`__addr_trans_table__`, `__addr_ref_table__`)**:
+   - Tier 1 `LOAD_MEM`/`STORE_MEM`, Tier 2/3 JIT inline caches (`__vm_icache__`), and OSR/`$deopt` frame reconstruction tables (`__vm_osr_map__`) stay coherent across compactions and compute/storage relocations: updated `(phys_tier, compute_node, phys_ptr, epoch_gen)` mappings live inside **`__addr_trans_table__`**, while every VM stack slot, closure capture, and `$eval` context handle in **`__addr_ref_table__`** is rewritten atomically before resuming execution.
+   - Any stale REPL variable handle or invalid dynamic cast referencing a flushed object fails cleanly with `StaleAddrRefError` (`E8301`) rather than crashing the interpreter or accessing neighboring live containers.
+4. **Strict `$vmem`-Only Operands, Periodic `__vetragot__` Rotation & Canonical `Origin ± Delta` Evaluation (`E8306`–`E8308`)**:
+   - The Interpreter VM and Tier 2/3 JIT inline caches (`__vm_icache__`) store and evaluate **only logical `$vmem` array indices** linked through Ring-0-sealed [`__vetragot__`](dunder-variables-and-special-identifiers.md)—never caching raw physical RAM, GPU VRAM, or Storage addresses.
+   - Any interpreted expression, `$eval` probe, or FFI call attempting to inspect `__vetragot__` (`E8306`) or forge/dereference a physical address (`E8307`) traps immediately. When periodic CSPRNG rotation increments `got_epoch`, JIT inline caches rebind transparently via `__addr_trans_table__` while any leaked/spoofed pre-rotation offset raises `GotEpochExpiredError` (`E8308`).
+   - Across long-running REPLs and large scripts, identical values share 1 physical canonical `Origin` and similar variables/containers store compact `±delta` patches in backend RAM/VRAM/Storage: Tier 1 `LOAD_MEM` & JIT loads materialize `origin ± delta` transparently without altering container semantics, while `STORE_MEM` / container writes execute `__vetragot__` CoW / re-delta so unrelated variables never alias.
+   - **Zero-Syscall Fast-Path & Catastrophic Interpreter Fallback**: Hot Tier 1–3 inline caches (`__vm_icache__`) run lock-free off the Ring-0 background rotation/compaction/dedup plane (`< 1 ns`, zero REPL jitter). If Tier 2/3 JIT, GPU/MPU context, shadow `__vetragot__` build, or CoW staging encounters a catastrophic fault, the interpreter cleanly deoptimizes via `__vm_osr_map__` into standalone Tier 1 CPU execution (`L1`–`L4`) and `IST1` WAL containment (`L5` / `E8309`) without terminating the REPL or active script.
+5. **Host/VPS Singleton `$vmem` Attachment & Sharded `__vetragot__` Clone Dispatch**:
+   - Multiple concurrent `.vtra` scripts, REPL sessions, and `$eval`/`$exec` jobs on the same host/VPS attach as isolated `task_namespace_id` tenants to the **single host-wide `$vetra_host_ctrl` + unified `$vmem` array** (`E8310` split-brain blocked)—preventing cross-script memory/GPU collisions while deduplicating common immutable/CoW values across sessions.
+   - Under exponential `$eval`/`$exec` bursts, Tier 1–3 VM dispatch routes lock-free across dynamically spawned `__vetragot__` (`$got_shard_clone`) and `$tc`/`__stackpointer__` clones with zero VM pause or re-JITting, automatically draining and collapsing back to the solo singleton once traffic subsides (with `E8311` sibling work-stealing if any clone faults).
+6. **VM/JIT Bit-Flip ECC Scrubbing & Portable ISA-Neutral OSR Checkpointing (`E8312`–`E8314`)**:
+   - Inline caches (`__vm_icache__`), bytecode slabs, and `__vm_osr_map__` safepoint tables are continuously CRC32C/ECC-scrubbed (`E8312` parity repair on bit-flips).
+   - Periodically (and on `PWR_FAIL`/`NMI` catastrophic shutdown traps, `E8313`), the interpreter emits a compact ISA-neutral `__vm_osr_map__` + virtual-register (`v0..v255`) snapshot into the task's **single lossless hypercompressed, backend-AEAD-encrypted slot** in `$boot_hot_ckpt_zone`—deleted immediately on clean exit or retained `30m..7d` on fault before auto-reap—allowing paused/crashed scripts and REPLs to resume identically on reboot OR re-JIT cleanly onto completely different CPU/GPU hardware (`E8314`).

@@ -98,8 +98,7 @@ $class: "DmaRingBuffer" {
 
 # 5. COMPACT ISR VECTORS & INTERRUPT SPLITTING ($std::driver::irq)
 
-Encodes hardware interrupts into the standard 24-bit compact ISR vector format:
-`u32 ISR = MASK[4] | ID[20]`
+Encodes hardware interrupts into the standard 24-bit compact ISR vector format (`u32 ISR = MASK[4] | ID[20]`). For PCIe MSI-X vector tables (`PciDevice::enable_msix` -> `MsiXTable`), DMA completion IRQ chains (`SharedIrqChain`, `ThreadedIrqWorker`), MMIO fault traps (`IsrErrorBridge::run_trap_guarded`), multi-architecture IDT/IVT/APIC/GIC/PLIC/NVIC controllers, customizable `CustomInterruptBuilder` pipelines, `$@ InterruptHandler` decorators, and `$std::errors` fault bridges, see [`$std::interrupts`](std-interrupts-library.md):
 
 ```vetra
 $struct: IsrVector {

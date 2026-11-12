@@ -1,7 +1,7 @@
 # END-TO-END CODE DEBUG ENGINE SPECIFICATION (RUNTIME & HARDWARE INTROSPECTION)
 
 - **NOTE**: This specification defines the complete end-to-end architecture, debug subsystems, hardware introspection interfaces, and diagnostic protocol of the native **Code Debug Engine**. For developer-facing inspectors across WebUI, TUI, CLI, Firmware (`SWD`/`RTT`/`defmt`), Daemons/Kernels/Engines/Drivers (`Lockdep`, `MMIO` diffs, `JIT` deopt traces), and GUI widget trees, see the [`$std::devtools`](std-devtools-library.md) package.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 debugger `__xxx__` controls (`__dbg_*__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 debugger `__xxx__` controls (`__dbg_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
 ---
@@ -11,7 +11,7 @@
 ## 1. Engine Core Architecture & Introspection Layers
 The **Code Debug Engine** is the native runtime diagnostic subsystem designed to inspect, trace, pause, rewind, and profile compiled native code across heterogeneous hardware (x86-64 CISC, ARM64 RISC, GPUs, and virtualized vCPU/vGPU environments). Its responsibilities include:
 1. **Symbol Table & Relocation Indexing**: Reading and mapping native DWARF v5, CodeView / PDB, and dynamic JIT execution symbols to source line coordinates.
-2. **Hardware & Software Trapping**: Interfacing with CPU hardware debug registers, patching software trap opcodes, and intercepting hardware interrupts (`intr`).
+2. **Hardware & Software Trapping**: Interfacing with CPU hardware debug registers (`DR0..DR7` / `DBGBVR`), patching software trap opcodes (`#BP` / `INT3` / `BRK`), and intercepting hardware/software interrupts (`intr`) via [`$std::interrupts`](std-interrupts-library.md) (`X86Vector::DebugTrap`, `X86Vector::BreakpointTrap`, `IdtGateType::UserTrapGate64`, `RiscVExceptionCause::Breakpoint`, `InterruptSimulator`).
 3. **Execution Control & Stepping**: Driving single-instruction, source-line, per-handle, and synchronized multi-core stepping.
 4. **Time-Travel Debugging (TTD)**: Recording non-deterministic inputs, managing execution checkpoints, and rewinding CPU/GPU state via instruction traces.
 5. **Call Stack Unwinding**: Reconstructing frame-pointerless call stacks using Call Frame Information (CFI / `.eh_frame`).
@@ -224,7 +224,19 @@ $asan: ($name <- "runtime_memory_sanitizer"){
 ```vetra
 report = dbg.audit_heap(arena <- persistent_heap_arena);
 log("Leaked bytes: ", report.leaked_bytes, " Fragmentation index: ", report.frag_ratio);
+
+# Inspecting __stackpointer__, __addr_trans_table__ & __addr_ref_table__ relocation telemetry
+# Includes invariant logical $vmem addr -> backend (compute_node, coherence_domain, phys_tier, phys_ptr, route_reason, epoch)
+dbg_dump_trans_table(tier <- VmemTier::Tier2Dram, limit <- 64u);
+dbg_dump_ref_table(show_tombstoned <- true);
+dbg_audit_compaction();
+dbg_trace_elastic_route(window_ms <- 500u);
+dbg_dedup_delta_summary(tier <- VmemTier::Tier2Dram);
 ```
+
+- **Lock-Free Async Ring Snapshot Inspection, Host-Singleton Namespaces, Clone, ECC & Checkpoint Telemetry**: `dbg_audit_compaction()`, `dbg_trace_elastic_route(...)`, and `dbg_dedup_delta_summary(...)` consume lock-free SPSC/MPSC `$async_shadow_ring` snapshots (`$zero_stw_ebr: true`) across the host/VPS-wide singleton `$vmem` controller with **zero target-thread pauses** or STW barriers, surfacing per-`task_namespace_id` allocation boundaries (`E8310` guard), live async `__vetragot__` / `$tc` / `__stackpointer__` clone counts (`CloneScaleState`: `2^k` burst spawns vs. minimal-traffic despawns), clone failover work-steals (`E8311`), **`CE`/`DUE` bit-flip scrub rates & retired pages (`E8312`), `PWR_FAIL` flush logs (`E8313`), and single-slot lossless hypercompressed AEAD checkpoint status + `[30m..7d]` TTL countdown (`E8314`, zero plaintext key exposure)**, async daemon queue latency, shadow EBR flip duration (`ns`), anti-thrash `$anti_thrash_cooldown_us` (`250us`) stability windows, and **`L1`–`L5` catastrophic fallback / `$tier5_storage` WAL provenance (`E8309`)** alongside live compaction states (`$state_cmp_async_shadow_stage`, `$state_cmp_catastrophic_fallback`, `$state_cmp_clone_spawn_shard`, `$state_cmp_clone_drain_despawn`, `$state_cmp_ecc_failover_repair`, `$state_cmp_periodic_hw_ckpt`).
+- **Relocation-, Cross-Fetch- & Co-Execution-Aware Watchpoints & TTD Reverse-Stepping**: Even as logical `$vmem` addresses stay 100% invariant in source watch expressions, Vetra simultaneously co-executes across **CPU + GPU + NPU/MPU** with barrier-free `$vmem` cross-fetch (`GPU -> CPU DRAM`, `CPU -> GPU VRAM`, `MPU -> DRAM/VRAM`), while `__stackpointer__` + `$tc` move physical backing (`VRAM ↔ DRAM ↔ ZRAM ↔ Storage`) asynchronously (`bg_bw_cap_pct <= 15%`) and rebalance compute to defeat `oom` / `cpufull` / `gpufull`. The Debug Engine transparently rebinds active hardware watchpoints (`DR0`–`DR7` / `DBGBVR`), `$asan`/`$msan` shadow bytes, DWARF CFA location expressions, and Time-Travel Debugging (`__dbg_ttd__`) replay deltas through **`__addr_trans_table__`** (`compute_node`, `coherence_domain`, `phys_tier`, `routing_reason`) and **`__addr_ref_table__`**, while catching any stale-epoch dereference (`StaleAddrRefError` `E8301`) with exact pre-flush provenance.
+- **Redacted `$vmem`-Only Security, `Origin ± Delta` Materialization & `__vetragot__` Isolation**: `dbg_dump_trans_table`, `dbg_dump_ref_table`, `dbg_dedup_delta_summary`, DAP memory views, and TTD traces expose **only logical `$vmem` coordinates, materialized `origin ± delta` variable values per logical address, saved-byte totals, sanitized tier/compute tags, and `got_epoch` counters**—never revealing raw physical RAM/CPU/GPU/Storage addresses (`E8307`) or sealed [`__vetragot__`](dunder-variables-and-special-identifiers.md) linking offsets (`E8306`), which rotate asynchronously via shadow EBR CSPRNG without breaking debugger stepping or CoW variable inspection.
 
 ## 4. Cache Line Snooping & Coherence Verification
 - Inspects cache line state (`Modified`, `Exclusive`, `Shared`, `Invalid`) across physical cores.
@@ -619,7 +631,7 @@ C06   | [FLUSH]  | [FLUSH]  | pkt#104        | -        | pkt#102         | ROB 
 
 ## 3. `$chan` / `$select` Wait-For Deadlock Detector & `$tc` Work-Steal Heatmaps
 - **Wait-For Cycle Graph**: Periodically traverses blocked `$routine` and `$micro_routine` wait nodes across `$chan<T>` queues and `$select` arms, flagging circular waits (`R_a -> ch1 -> R_b -> ch2 -> R_a`) immediately with exact line attribution.
-- **`dbg_tc_heatmap`**: Visualizes per-SMT-hyperthread Chase-Lev deque depths, sibling vs. cross-socket `$steal` frequencies, and watermark stall durations.
+- **`dbg_tc_heatmap`**: Visualizes per-SMT-hyperthread Chase-Lev deque depths, sibling vs. cross-socket `$steal` frequencies, `$tc` watermark stall durations, **simultaneous `CPU + GPU + MPU` co-execution utilization lanes**, live **`CPU ↔ GPU ↔ MPU` compute-offload / `RAM/VRAM ↔ Storage` spill events** (`anti_oom`, `anti_cpufull`, `anti_gpufull`), barrier-free cross-fetch traffic (`GPU -> CPU DRAM`, `CPU -> GPU VRAM`, `MPU -> DRAM/VRAM`), **host/VPS-wide multi-`.vtra` `task_namespace_id` occupancy, `2^k` exponential clone spawn / minimal-traffic despawn timelines (`$got_shard_clone`, `$tc_worker_clone`, `$sp_mover_clone`), clone heartbeat failover (`E8311`), hardware ECC `CE`/`DUE` scrub & page-retirement counters (`E8312`), `PWR_FAIL` flush telemetry (`E8313`), single-slot lossless AEAD checkpoint compression ratios / `$boot_hot_ckpt_zone` TTLs (`E8314`), async `$async_shadow_ring` queue latency, shadow EBR flip duration (`ns`), `$anti_thrash_cooldown_us` hysteresis windows, `bg_bw_cap_pct <= 15%` bandwidth enforcement, and any `L1`–`L5` catastrophic fallback / `$tier5_storage` WAL activations (`E8309`)** emitted lock-free by `dbg_trace_elastic_route(...)`.
 
 ## 4. Hardware-Assisted DWARF/DAP Telemetry & Reverse-Execution Pipeline (`$pl`)
 
@@ -633,3 +645,16 @@ $pl: ($name <- "dap_telemetry_inspect_pipeline"; $threading <- SISE; $pipelining
     $stage: "WB"  <- $nano_routine:"emit_dap_event"();
 }
 ```
+
+---
+
+# 14. OPTIONAL SEMICOLON LINE MAPPING & DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) DEBUGGER INTROSPECTION
+
+## 1. EOL Optional-Semicolon Line & Sub-Segment Mapping
+- **Line-Table Alignment**: Because `;` is optional at line endings (`compilation-engine.md`), the Debug Engine maps each EOL virtual `$TOK_SEMI` directly to a DWARF v5 / DAP source coordinate `(line, stmt_col_span)` so `$step_over` / `$step_in` advance cleanly line-by-line without requiring trailing semicolons. When multiple `;`-separated statements share one physical line (or when Best-Practice `;` terminators are present), sub-statement column spans remain individually steppable.
+- **Directive Filtering**: Watch expressions and `$breakpoint` resolvers inspect the active `$iffn`/`$ifcls`/`$ifstruct`...`$endif` state from DWARF compile-unit tables so disabled branches are grayed out / unbreakable with explicit `BreakpointUnverified_InactiveDirective` status.
+
+## 2. Two Pseudo-Parallel-Concurrent Debugger Workers with Slight Delta ($\Delta$) (`__par_dep__` / `__dep_delta__`)
+- **Worker 1 (`Debugger Lead Symbol & Relocation Indexer`, cursor $t + \Delta$)**: Runs slightly ahead of interactive stepping/inspection (`__dep_delta__`) to populate `ConcurrentFwdSymTable`, DWARF v5 DIE cross-references, and JIT symbol maps—ensuring that watch expressions, `$eval` probes, conditional breakpoints, and type previews referencing `$fn`/`$cls`/`$struct`/containers declared *further down in the file* resolve instantaneously even before execution reaches those source lines.
+- **Worker 2 (`Debugger Trailing Stepper & TTD Rewinder`, cursor $t$)**: Trails by $\Delta$ driving single-instruction/source stepping, `DR0`–`DR7`/`DBGBVR` hardware traps, and Time-Travel Debugging (`rewind`/`replay`) with zero dependency-order failures.
+- **Phase-0 Control & Best Practice**: Honors `__par_dep__` (`"on"`/`"off"`) and `__dep_delta__` ([dunder-variables-and-special-identifiers.md](dunder-variables-and-special-identifiers.md)). Keeping independent types/helpers at the top and dependent logic below remains best practice so live watches and stack traces match natural reading order.

@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete syntax, memory allocation, API interfaces, and performance characteristics of high-level dynamic collections in Vetra: dynamic arrays (`$list`), heterogeneous tuples (`$tuple`), linked lists (`$linked_list`), concurrent queues (`$queue`), Robin Hood hash tables (`$hash_table`), associative dictionaries (`$dict`), and unique sets (`$set`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: For the unified, exhaustive catalog of **every** container construct (hardware registers/buffers, built-in collections, `$std::collections`, concurrency/pipeline primitives, allocators, smart pointers) and **all** constants (including `bool`/`$bool`), see `containers-and-constants.md`.
+- **NOTE**: For the unified, exhaustive catalog of **every** container construct (hardware registers/buffers, built-in collections, `$std::collections`, concurrency/pipeline primitives, allocators, smart pointers) and **all** constants (including `bool`/`$bool`), see `containers-and-constants.md`. For dedicated **graph & tree containers, algorithms, and store formats** (`Graph`, `DiGraph`, `DAG`, `StaticCsrGraph`, `AVL`/`RB`/`Treap`/`B+`/`LinkCutTree`/`SuffixTree`/`MerkleTree`, `.vgr`/`GraphML`/`DOT`/`Newick`), see [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-trees-containers-library.md`](std-trees-containers-library.md), and [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md).
 
 ---
 

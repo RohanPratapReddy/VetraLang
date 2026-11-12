@@ -1,6 +1,6 @@
 # ADVMATH PACKAGE MEMBER: LIMITS, CONTINUITY, DIFFERENTIATION & INTEGRATION ($std::advmath::limits, diff, integrate)
 
-- **NOTE**: Member #2 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::limits`, `$std::advmath::diff`, and `$std::advmath::integrate`.
+- **NOTE**: Member #2 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::limits`, `$std::advmath::diff` (with **`scipy.differentiate`** parity), and `$std::advmath::integrate` (with full **`scipy.integrate`** quadrature parity).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -129,13 +129,36 @@ $cls: "IntegrateEngine" {
 $export: {
     LimitDirection, ContinuityClass, LimitMethod, LimitReport,
     AsymptoteReport, LimitsEngine, FiniteDiffScheme, FractionalDef,
-    Dual64, HyperDual, RevTape, DiffEngine,
+    Dual64, HyperDual, RevTape, DiffEngine, SciPyIntegrateDifferentiateParity,
     QuadRule1D, OscWeight, McEngineKind, IntegrateEngine,
     TaylorJet, SparseJacobianColoring, KronrodNodeTable, CalculusError,
     $state_calc_expr_uninitialized, $state_calc_limit_extrapolating, $state_calc_autodiff_forward_sweep, $state_calc_autodiff_reverse_adjoint,
     $state_calc_quad_adaptive_bisect, $state_calc_converged_certified, $state_calc_singularity_or_nan_fault, CalculusQuadStateMachine,
     execute_adaptive_gk_pipeline
 };
+
+# Complete scipy.integrate & scipy.differentiate Functional Parity:
+$cls: "SciPyIntegrateDifferentiateParity" {
+    # Integration: quad, quad_vec, dblquad, tplquad, nquad, fixed_quad, trapezoid, simpson, romb,
+    # cumulative_trapezoid, cumulative_simpson, tanhsinh, cubature, qmc_quad, lebedev_rule, newton_cotes,
+    # roots_legendre, roots_chebyt, roots_chebyu, roots_jacobi, roots_laguerre, roots_hermite, roots_gegenbauer
+    $mtd: "quad"(Fn[float64(float64)] func, float64 a, float64 b, float64 epsabs <- 1.49e-8, float64 epsrel <- 1.49e-8) -> (float64 y, float64 abserr);
+    $mtd: "quad_vec"(Fn[$arr[float64](float64)] f, float64 a, float64 b, float64 epsabs <- 1e-200, float64 epsrel <- 1e-8) -> ($arr[float64] res, float64 err);
+    $mtd: "nquad"(Fn[float64(&$arr[float64])] func, &$arr[(float64, float64)] ranges) -> (float64 y, float64 abserr);
+    $mtd: "fixed_quad"(Fn[float64(float64)] func, float64 a, float64 b, usize n <- 5u) -> (float64 val, Option[float64] none);
+    $mtd: "trapezoid"(&$arr[float64] y, Option[&$arr[float64]] x <- None, float64 dx <- 1.0) -> float64;
+    $mtd: "simpson"(&$arr[float64] y, Option[&$arr[float64]] x <- None, float64 dx <- 1.0) -> float64;
+    $mtd: "romb"(&$arr[float64] y, float64 dx <- 1.0) -> float64;
+    $mtd: "cumulative_trapezoid"(&$arr[float64] y, Option[&$arr[float64]] x <- None, float64 dx <- 1.0, Option[float64] initial <- None) -> $arr[float64];
+    $mtd: "cumulative_simpson"(&$arr[float64] y, Option[&$arr[float64]] x <- None, float64 dx <- 1.0, Option[float64] initial <- None) -> $arr[float64];
+    $mtd: "tanhsinh"(Fn[float64(float64)] f, float64 a, float64 b) -> SolverReport[float64];
+    $mtd: "cubature"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float64] a, &$arr[float64] b, str rule <- "gk21") -> SolverReport[$arr[float64]];
+    $mtd: "qmc_quad"(Fn[float64(&$arr[float64])] func, &$arr[float64] a, &$arr[float64] b, u32 n_estimates <- 8u, u32 n_points <- 1024u) -> (float64 integral, float64 standard_error);
+    # scipy.differentiate: derivative, jacobian, hessian
+    $mtd: "derivative"(Fn[float64(float64)] f, float64 x, float64 initial_step <- 0.5) -> SolverReport[float64];
+    $mtd: "jacobian"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float64] x) -> SolverReport[Mat[float64]];
+    $mtd: "hessian"(Fn[float64(&$arr[float64])] f, &$arr[float64] x) -> SolverReport[Mat[float64]];
+}
 ```
 
 ---

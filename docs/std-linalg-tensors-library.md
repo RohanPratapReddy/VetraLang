@@ -1,6 +1,6 @@
 # LINALG PACKAGE MEMBER: ARBITRARY-RANK TENSORS, OPERATIONS, INVERSES & DECOMPOSITIONS ($std::linalg::tensors)
 
-- **NOTE**: Member #4 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::tensors` with dense, strided, and sparse (`COO`/`CSF` HiCOO) arbitrary-rank tensors mapped to AVX-512/AMX and GPU Tensor/WMMA cores (`$tier1_vram`).
+- **NOTE**: Member #4 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::tensors`, `$std::linalg::tensors::networks`, `$std::linalg::ndarray_ops` (full NumPy array manipulation, stride tricks, `nditer`, sorting/searching/counting, set routines, statistics & histograms), `$std::linalg::ndimage` (complete `scipy.ndimage` N-D filtering, Fourier filters, morphology, distance transforms, interpolation & measurements), and `$std::linalg::torch_tensor_ops` (exhaustive PyTorch `TorchTensorOps` joining/splitting/scatter/gather/pointwise/special/reductions/cumulative/histograms + `NestedTensor`/`MaskedTensor`/`NamedTensor`/`TensorQuantOps`) mapped to AVX-512/AMX and GPU Tensor/WMMA cores (`$tier1_vram`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 
 ---
@@ -78,11 +78,293 @@ $cls: "TensorAlgebra" {
 
 $export: {
     Tensor, CpParafacResult, TuckerResult, TensorTrainResult,
-    TensorAlgebra, EinsumContractionPlan, BlockSparseCsfTensor, TensorNetworkMpo,
+    TensorAlgebra, Broadcast, NdIter, TensorArrayOps, NdImageOps,
+    TorchTensorOps, QuantScheme, NestedTensor, MaskedTensor, NamedTensor, TensorQuantOps,
+    EinsumContractionPlan, BlockSparseCsfTensor, TensorNetworkMpo,
     RiemannCurvatureTensor, TensorAlgebraError, $state_tensor_unallocated, $state_tensor_einsum_path_planned,
     $state_tensor_mode_unfolding, $state_tensor_tt_als_sweeping, $state_tensor_fft_tproduct_domain, $state_tensor_contraction_complete,
     $state_tensor_shape_broadcast_fault, TensorContractionStateMachine, execute_einsum_contraction_pipeline
 };
+```
+
+## 1. Full NumPy N-D Manipulation, Iteration, Stride Tricks, Sorting, Sets & Statistics (`$std::linalg::ndarray_ops`)
+
+```vetra
+$cls: "Broadcast" {
+    $attr: shape: $arr[usize]; $attr: ndim: usize; $attr: size: usize; $attr: numiter: usize;
+    $mtd: "new"(const &$arr[Tensor[Any, 0u]] arrays) -> Result[Broadcast, TensorAlgebraError];
+}
+
+$cls: "NdIter" {
+    $attr: multi_index: Option[$arr[usize]]; $attr: itersize: usize; $attr: finished: bool;
+    $mtd: "new"(const &$arr[Tensor[Any, 0u]] op, &$arr[str] flags <- ["buffered"], str order <- "K") -> NdIter;
+    $mtd: "iternext"($mut self) -> bool;
+}
+
+$cls: "TensorArrayOps" {
+    # Shape, Axes, Stacking, Splitting & Tiling (Full NumPy Parity)
+    $mtd: "ravel"[T](&Tensor[T, 0u] a, str order <- "C") -> Tensor[T, 1u];
+    $mtd: "moveaxis"[T](&Tensor[T, 0u] a, &$arr[i32] source, &$arr[i32] destination) -> Tensor[T, 0u];
+    $mtd: "rollaxis"[T](&Tensor[T, 0u] a, i32 axis, i32 start <- 0) -> Tensor[T, 0u];
+    $mtd: "swapaxes"[T](&Tensor[T, 0u] a, i32 axis1, i32 axis2) -> Tensor[T, 0u];
+    $mtd: "squeeze"[T](&Tensor[T, 0u] a, Option[&$arr[i32]] axis <- None) -> Tensor[T, 0u];
+    $mtd: "expand_dims"[T](&Tensor[T, 0u] a, &$arr[i32] axis) -> Tensor[T, 0u];
+    $mtd: "atleast_1d"[T](&Tensor[T, 0u] a) -> Tensor[T, 0u];
+    $mtd: "atleast_2d"[T](&Tensor[T, 0u] a) -> Tensor[T, 0u];
+    $mtd: "atleast_3d"[T](&Tensor[T, 0u] a) -> Tensor[T, 0u];
+    $mtd: "broadcast_to"[T](&Tensor[T, 0u] array, &$arr[usize] shape) -> Result[Tensor[T, 0u], TensorAlgebraError];
+    $mtd: "broadcast_arrays"(const &$arr[Tensor[Any, 0u]] args) -> Result[$arr[Tensor[Any, 0u]], TensorAlgebraError];
+    $mtd: "broadcast_shapes"(const &$arr[$arr[usize]] shapes) -> Result[$arr[usize], TensorAlgebraError];
+    $mtd: "as_strided"[T](&Tensor[T, 0u] x, &$arr[usize] shape, &$arr[i64] strides, bool writeable <- true) -> Tensor[T, 0u];
+    $mtd: "sliding_window_view"[T](&Tensor[T, 0u] x, &$arr[usize] window_shape, Option[&$arr[i32]] axis <- None) -> Tensor[T, 0u];
+    $mtd: "concatenate"[T](&$arr[Tensor[T, 0u]] arrays, Option[i32] axis <- Some(0)) -> Tensor[T, 0u];
+    $mtd: "stack"[T](&$arr[Tensor[T, 0u]] arrays, i32 axis <- 0) -> Tensor[T, 0u];
+    $mtd: "block"[T](&$arr[Any] nested_arrays) -> Tensor[T, 0u];
+    $mtd: "vstack"[T](&$arr[Tensor[T, 0u]] tup) -> Tensor[T, 0u];
+    $mtd: "hstack"[T](&$arr[Tensor[T, 0u]] tup) -> Tensor[T, 0u];
+    $mtd: "dstack"[T](&$arr[Tensor[T, 0u]] tup) -> Tensor[T, 0u];
+    $mtd: "column_stack"[T](&$arr[Tensor[T, 0u]] tup) -> Tensor[T, 2u];
+    $mtd: "split"[T](&Tensor[T, 0u] ary, u64 sections, i32 axis <- 0) -> $arr[Tensor[T, 0u]];
+    $mtd: "array_split"[T](&Tensor[T, 0u] ary, u64 sections, i32 axis <- 0) -> $arr[Tensor[T, 0u]];
+    $mtd: "hsplit"[T](&Tensor[T, 0u] ary, u64 sections) -> $arr[Tensor[T, 0u]];
+    $mtd: "vsplit"[T](&Tensor[T, 0u] ary, u64 sections) -> $arr[Tensor[T, 0u]];
+    $mtd: "dsplit"[T](&Tensor[T, 0u] ary, u64 sections) -> $arr[Tensor[T, 0u]];
+    $mtd: "unstack"[T](&Tensor[T, 0u] x, i32 axis <- 0) -> $arr[Tensor[T, 0u]];
+    $mtd: "tile"[T](&Tensor[T, 0u] A, &$arr[usize] reps) -> Tensor[T, 0u];
+    $mtd: "repeat"[T](&Tensor[T, 0u] a, &$arr[usize] repeats, Option[i32] axis <- None) -> Tensor[T, 0u];
+    $mtd: "delete"[T](&Tensor[T, 0u] arr, &$arr[i64] obj, Option[i32] axis <- None) -> Tensor[T, 0u];
+    $mtd: "insert"[T](&Tensor[T, 0u] arr, i64 obj, &Tensor[T, 0u] values, Option[i32] axis <- None) -> Tensor[T, 0u];
+    $mtd: "append"[T](&Tensor[T, 0u] arr, &Tensor[T, 0u] values, Option[i32] axis <- None) -> Tensor[T, 0u];
+    $mtd: "resize"[T](&Tensor[T, 0u] a, &$arr[usize] new_shape) -> Tensor[T, 0u];
+    $mtd: "trim_zeros"[T](&Tensor[T, 1u] filt, str trim <- "fb") -> Tensor[T, 1u];
+    $mtd: "flip"[T](&Tensor[T, 0u] m, Option[&$arr[i32]] axis <- None) -> Tensor[T, 0u];
+    $mtd: "fliplr"[T](&Tensor[T, 0u] m) -> Tensor[T, 0u];
+    $mtd: "flipud"[T](&Tensor[T, 0u] m) -> Tensor[T, 0u];
+    $mtd: "roll"[T](&Tensor[T, 0u] a, &$arr[i64] shift, Option[&$arr[i32]] axis <- None) -> Tensor[T, 0u];
+    $mtd: "rot90"[T](&Tensor[T, 0u] m, i32 k <- 1, (i32, i32) axes <- (0, 1)) -> Tensor[T, 0u];
+    $mtd: "pad"[T](&Tensor[T, 0u] array, &$arr[(usize, usize)] pad_width, str mode <- "constant") -> Tensor[T, 0u];
+
+    # Indexing, Search, Sort, Unique Sets & Statistics
+    $mtd: "where"[T](&Tensor[bool, 0u] condition, &Tensor[T, 0u] x, &Tensor[T, 0u] y) -> Tensor[T, 0u];
+    $mtd: "select"[T](&$arr[Tensor[bool, 0u]] condlist, &$arr[Tensor[T, 0u]] choicelist, T default_val) -> Tensor[T, 0u];
+    $mtd: "nonzero"[T](&Tensor[T, 0u] a) -> $arr[Tensor[i64, 1u]];
+    $mtd: "argwhere"[T](&Tensor[T, 0u] a) -> Tensor[i64, 2u];
+    $mtd: "flatnonzero"[T](&Tensor[T, 0u] a) -> Tensor[i64, 1u];
+    $mtd: "ravel_multi_index"(&$arr[Tensor[i64, 1u]] multi_index, &$arr[usize] dims, str mode <- "raise") -> Tensor[i64, 1u];
+    $mtd: "unravel_index"(&Tensor[i64, 1u] indices, &$arr[usize] shape) -> $arr[Tensor[i64, 1u]];
+    $mtd: "take_along_axis"[T](&Tensor[T, 0u] arr, &Tensor[i64, 0u] indices, Option[i32] axis) -> Tensor[T, 0u];
+    $mtd: "put_along_axis"[T](&mut Tensor[T, 0u] arr, &Tensor[i64, 0u] indices, &Tensor[T, 0u] values, i32 axis) -> void;
+    $mtd: "sort"[T](&Tensor[T, 0u] a, i32 axis <- -1, str kind <- "quicksort") -> Tensor[T, 0u];
+    $mtd: "argsort"[T](&Tensor[T, 0u] a, i32 axis <- -1, str kind <- "quicksort") -> Tensor[i64, 0u];
+    $mtd: "lexsort"(&$arr[Tensor[Any, 1u]] keys) -> Tensor[i64, 1u];
+    $mtd: "partition"[T](&Tensor[T, 0u] a, usize kth, i32 axis <- -1) -> Tensor[T, 0u];
+    $mtd: "searchsorted"[T](&Tensor[T, 1u] a, &Tensor[T, 0u] v, str side <- "left") -> Tensor[i64, 0u];
+    $mtd: "unique"[T](&Tensor[T, 0u] ar, bool return_index <- false, bool return_inverse <- false, bool return_counts <- false, Option[i32] axis <- None) -> Tensor[T, 0u];
+    $mtd: "isin"[T](&Tensor[T, 0u] element, &Tensor[T, 0u] test_elements, bool invert <- false) -> Tensor[bool, 0u];
+    $mtd: "intersect1d"[T](&Tensor[T, 1u] ar1, &Tensor[T, 1u] ar2) -> Tensor[T, 1u];
+    $mtd: "setdiff1d"[T](&Tensor[T, 1u] ar1, &Tensor[T, 1u] ar2) -> Tensor[T, 1u];
+    $mtd: "setxor1d"[T](&Tensor[T, 1u] ar1, &Tensor[T, 1u] ar2) -> Tensor[T, 1u];
+    $mtd: "union1d"[T](&Tensor[T, 1u] ar1, &Tensor[T, 1u] ar2) -> Tensor[T, 1u];
+    $mtd: "percentile"(&Tensor[float64, 0u] a, &Tensor[float64, 1u] q, Option[i32] axis <- None, str method <- "linear") -> Tensor[float64, 0u];
+    $mtd: "quantile"(&Tensor[float64, 0u] a, &Tensor[float64, 1u] q, Option[i32] axis <- None, str method <- "linear") -> Tensor[float64, 0u];
+    $mtd: "nanmedian"(&Tensor[float64, 0u] a, Option[i32] axis <- None) -> Tensor[float64, 0u];
+    $mtd: "nanmean"(&Tensor[float64, 0u] a, Option[i32] axis <- None) -> Tensor[float64, 0u];
+    $mtd: "nanstd"(&Tensor[float64, 0u] a, Option[i32] axis <- None, usize ddof <- 0u) -> Tensor[float64, 0u];
+    $mtd: "nanvar"(&Tensor[float64, 0u] a, Option[i32] axis <- None, usize ddof <- 0u) -> Tensor[float64, 0u];
+    $mtd: "cov"(&Tensor[float64, 0u] m, Option[&Tensor[float64, 0u]] y <- None, bool rowvar <- true, usize ddof <- 1u) -> Mat[float64];
+    $mtd: "corrcoef"(&Tensor[float64, 0u] x, Option[&Tensor[float64, 0u]] y <- None, bool rowvar <- true) -> Mat[float64];
+    $mtd: "histogram"(&Tensor[float64, 0u] a, u64 bins <- 10u, Option[(float64, float64)] range <- None, bool density <- false) -> (Tensor[float64, 1u] hist, Tensor[float64, 1u] bin_edges);
+    $mtd: "histogram2d"(&Tensor[float64, 1u] x, &Tensor[float64, 1u] y, u64 bins <- 10u) -> (Mat[float64] H, Tensor[float64, 1u] xedges, Tensor[float64, 1u] yedges);
+    $mtd: "histogramdd"(&Mat[float64] sample, &$arr[u64] bins) -> (Tensor[float64, 0u] H, $arr[Tensor[float64, 1u]] edges);
+    $mtd: "bincount"(&Tensor[i64, 1u] x, Option[&Tensor[float64, 1u]] weights <- None, u64 minlength <- 0u) -> Tensor[float64, 1u];
+    $mtd: "digitize"(&Tensor[float64, 0u] x, &Tensor[float64, 1u] bins, bool right <- false) -> Tensor[i64, 0u];
+}
+
+# Complete scipy.ndimage ($std::linalg::ndimage) — Multidimensional Filtering, Morphology & Interpolation
+$cls: "NdImageOps" {
+    # Filters & Fourier Filters: convolve, correlate, convolve1d, correlate1d, gaussian_filter,
+    # gaussian_filter1d, gaussian_gradient_magnitude, gaussian_laplace, laplace, sobel, prewitt,
+    # generic_filter, maximum_filter, minimum_filter, median_filter, percentile_filter, rank_filter,
+    # uniform_filter, fourier_ellipsoid, fourier_gaussian, fourier_shift, fourier_uniform
+    $mtd: "convolve"(&Tensor[float64, 0u] input, &Tensor[float64, 0u] weights, str mode <- "reflect", float64 cval <- 0.0) -> Tensor[float64, 0u];
+    $mtd: "gaussian_filter"(&Tensor[float64, 0u] input, &$arr[float64] sigma, u32 order <- 0u, str mode <- "reflect") -> Tensor[float64, 0u];
+    $mtd: "median_filter"(&Tensor[float64, 0u] input, Option[&$arr[usize]] size <- None, str mode <- "reflect") -> Tensor[float64, 0u];
+    $mtd: "sobel"(&Tensor[float64, 0u] input, i32 axis <- -1, str mode <- "reflect") -> Tensor[float64, 0u];
+    $mtd: "laplace"(&Tensor[float64, 0u] input, str mode <- "reflect") -> Tensor[float64, 0u];
+    $mtd: "fourier_gaussian"(&Tensor[float64, 0u] input, &$arr[float64] sigma) -> Tensor[float64, 0u];
+    # Interpolation: affine_transform, geometric_transform, map_coordinates, rotate, shift, zoom, spline_filter
+    $mtd: "affine_transform"(&Tensor[float64, 0u] input, &Mat[float64] matrix, &$arr[float64] offset <- [], u32 order <- 3u) -> Tensor[float64, 0u];
+    $mtd: "map_coordinates"(&Tensor[float64, 0u] input, &Tensor[float64, 0u] coordinates, u32 order <- 3u, str mode <- "constant") -> Tensor[float64, 0u];
+    $mtd: "rotate"(&Tensor[float64, 0u] input, float64 angle, (i32, i32) axes <- (1, 0), bool reshape <- true, u32 order <- 3u) -> Tensor[float64, 0u];
+    $mtd: "shift"(&Tensor[float64, 0u] input, &$arr[float64] shift, u32 order <- 3u) -> Tensor[float64, 0u];
+    $mtd: "zoom"(&Tensor[float64, 0u] input, &$arr[float64] zoom, u32 order <- 3u) -> Tensor[float64, 0u];
+    # Binary & Grey Morphology + Distance Transforms: binary_dilation/erosion/opening/closing/hit_or_miss/fill_holes/propagation,
+    # grey_dilation/erosion/opening/closing, morphological_gradient/laplace, white_tophat/black_tophat,
+    # distance_transform_edt, distance_transform_cdt, distance_transform_bf, generate_binary_structure, iterate_structure
+    $mtd: "binary_dilation"(&Tensor[bool, 0u] input, Option[&Tensor[bool, 0u]] structure <- None, u32 iterations <- 1u) -> Tensor[bool, 0u];
+    $mtd: "binary_erosion"(&Tensor[bool, 0u] input, Option[&Tensor[bool, 0u]] structure <- None, u32 iterations <- 1u) -> Tensor[bool, 0u];
+    $mtd: "binary_fill_holes"(&Tensor[bool, 0u] input) -> Tensor[bool, 0u];
+    $mtd: "grey_opening"(&Tensor[float64, 0u] input, &$arr[usize] size) -> Tensor[float64, 0u];
+    $mtd: "distance_transform_edt"(&Tensor[bool, 0u] input, Option[&$arr[float64]] sampling <- None) -> Tensor[float64, 0u];
+    # Measurements: label, find_objects, center_of_mass, extrema, histogram, labeled_comprehension,
+    # mean, median, minimum_position, maximum_position, standard_deviation, sum_labels, variance, watershed_ift, value_indices
+    $mtd: "label"(&Tensor[bool, 0u] input, Option[&Tensor[bool, 0u]] structure <- None) -> (Tensor[i32, 0u] labeled_array, u64 num_features);
+    $mtd: "center_of_mass"(&Tensor[float64, 0u] input, Option[&Tensor[i32]] labels <- None) -> $arr[$arr[float64]];
+    $mtd: "watershed_ift"(&Tensor[uint8, 0u] input, &Tensor[i32, 0u] markers) -> Tensor[i32, 0u];
+}
+
+# ==============================================================================
+# PYTORCH TENSOR OPERATIONS, SPECIALIZED TENSORS & QUANTIZATION OPS ($std::linalg::torch_tensor_ops)
+# ==============================================================================
+
+$cls: "TorchTensorOps" {
+    # Joining, Splitting & Shape Transforms (`torch.*` pure tensor structural functions)
+    $mtd: "cat"(&$arr[TorchTensor[float64]] tensors, i64 dim <- 0) -> TorchTensor[float64];
+    $mtd: "concat"(&$arr[TorchTensor[float64]] tensors, i64 dim <- 0) -> TorchTensor[float64];
+    $mtd: "concatenate"(&$arr[TorchTensor[float64]] tensors, i64 dim <- 0) -> TorchTensor[float64];
+    $mtd: "stack"(&$arr[TorchTensor[float64]] tensors, i64 dim <- 0) -> TorchTensor[float64];
+    $mtd: "hstack"(&$arr[TorchTensor[float64]] tensors) -> TorchTensor[float64];
+    $mtd: "vstack"(&$arr[TorchTensor[float64]] tensors) -> TorchTensor[float64];
+    $mtd: "dstack"(&$arr[TorchTensor[float64]] tensors) -> TorchTensor[float64];
+    $mtd: "column_stack"(&$arr[TorchTensor[float64]] tensors) -> TorchTensor[float64];
+    $mtd: "row_stack"(&$arr[TorchTensor[float64]] tensors) -> TorchTensor[float64];
+    $mtd: "split"(&TorchTensor[float64] tensor, $arr[i64] split_size_or_sections, i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "vsplit"(&TorchTensor[float64] input, $arr[i64] indices_or_sections) -> $arr[TorchTensor[float64]];
+    $mtd: "hsplit"(&TorchTensor[float64] input, $arr[i64] indices_or_sections) -> $arr[TorchTensor[float64]];
+    $mtd: "dsplit"(&TorchTensor[float64] input, $arr[i64] indices_or_sections) -> $arr[TorchTensor[float64]];
+    $mtd: "tensor_split"(&TorchTensor[float64] input, $arr[i64] indices_or_sections, i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "chunk"(&TorchTensor[float64] input, i64 chunks, i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "unbind"(&TorchTensor[float64] input, i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "atleast_1d"(&$arr[TorchTensor[float64]] tensors) -> $arr[TorchTensor[float64]];
+    $mtd: "atleast_2d"(&$arr[TorchTensor[float64]] tensors) -> $arr[TorchTensor[float64]];
+    $mtd: "atleast_3d"(&$arr[TorchTensor[float64]] tensors) -> $arr[TorchTensor[float64]];
+    $mtd: "broadcast_tensors"(&$arr[TorchTensor[float64]] tensors) -> $arr[TorchTensor[float64]];
+    $mtd: "broadcast_shapes"(&$arr[$arr[i64]] shapes) -> $arr[i64];
+
+    # Indexing, Scatter & Gather Operations
+    $mtd: "index_select"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index) -> TorchTensor[float64];
+    $mtd: "masked_select"(&TorchTensor[float64] input, &TorchTensor[bool] mask) -> TorchTensor[float64];
+    $mtd: "take"(&TorchTensor[float64] input, &TorchTensor[i64] index) -> TorchTensor[float64];
+    $mtd: "take_along_dim"(&TorchTensor[float64] input, &TorchTensor[i64] indices, Option[i64] dim <- None) -> TorchTensor[float64];
+    $mtd: "gather"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, bool sparse_grad <- false) -> TorchTensor[float64];
+    $mtd: "scatter"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] src) -> TorchTensor[float64];
+    $mtd: "scatter_add"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] src) -> TorchTensor[float64];
+    $mtd: "scatter_reduce"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] src, str reduce, bool include_self <- true) -> TorchTensor[float64];
+    $mtd: "index_add"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] source, float64 alpha <- 1.0) -> TorchTensor[float64];
+    $mtd: "index_copy"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] source) -> TorchTensor[float64];
+    $mtd: "index_fill"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, float64 value) -> TorchTensor[float64];
+    $mtd: "index_put"(&TorchTensor[float64] input, &$arr[TorchTensor[i64]] indices, &TorchTensor[float64] values, bool accumulate <- false) -> TorchTensor[float64];
+    $mtd: "index_reduce"(&TorchTensor[float64] input, i64 dim, &TorchTensor[i64] index, &TorchTensor[float64] source, str reduce, bool include_self <- true) -> TorchTensor[float64];
+    $mtd: "masked_fill"(&TorchTensor[float64] input, &TorchTensor[bool] mask, float64 value) -> TorchTensor[float64];
+    $mtd: "masked_scatter"(&TorchTensor[float64] input, &TorchTensor[bool] mask, &TorchTensor[float64] source) -> TorchTensor[float64];
+    $mtd: "select_scatter"(&TorchTensor[float64] input, &TorchTensor[float64] src, i64 dim, i64 index) -> TorchTensor[float64];
+    $mtd: "slice_scatter"(&TorchTensor[float64] input, &TorchTensor[float64] src, i64 dim <- 0, Option[i64] start <- None, Option[i64] end <- None, i64 step <- 1) -> TorchTensor[float64];
+    $mtd: "diagonal_scatter"(&TorchTensor[float64] input, &TorchTensor[float64] src, i64 offset <- 0, i64 dim1 <- 0, i64 dim2 <- 1) -> TorchTensor[float64];
+    $mtd: "argwhere"(&TorchTensor[float64] input) -> TorchTensor[i64];
+    $mtd: "nonzero"(&TorchTensor[float64] input, bool as_tuple <- false) -> TorchTensor[i64];
+
+    # Pointwise Math, Special Functions & Floating-Point/Bitwise Kernel Ops
+    $mtd: "clamp"(&TorchTensor[float64] input, Option[float64] min <- None, Option[float64] max <- None) -> TorchTensor[float64];
+    $mtd: "lerp"(&TorchTensor[float64] input, &TorchTensor[float64] end, float64 weight) -> TorchTensor[float64];
+    $mtd: "addcmul"(&TorchTensor[float64] input, &TorchTensor[float64] tensor1, &TorchTensor[float64] tensor2, float64 value <- 1.0) -> TorchTensor[float64];
+    $mtd: "addcdiv"(&TorchTensor[float64] input, &TorchTensor[float64] tensor1, &TorchTensor[float64] tensor2, float64 value <- 1.0) -> TorchTensor[float64];
+    $mtd: "xlogy"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "i0"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "erf"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "erfc"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "erfinv"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "digamma"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "lgamma"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "mvlgamma"(&TorchTensor[float64] input, i64 p) -> TorchTensor[float64];
+    $mtd: "polygamma"(&TorchTensor[float64] input, i64 n) -> TorchTensor[float64];
+    $mtd: "igamma"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "igammac"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "logaddexp"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "logaddexp2"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "nextafter"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "copysign"(&TorchTensor[float64] input, &TorchTensor[float64] other) -> TorchTensor[float64];
+    $mtd: "frexp"(&TorchTensor[float64] input) -> (TorchTensor[float64], TorchTensor[i32]);
+    $mtd: "ldexp"(&TorchTensor[float64] input, &TorchTensor[i32] other) -> TorchTensor[float64];
+    $mtd: "nan_to_num"(&TorchTensor[float64] input, Option[float64] nan <- None, Option[float64] posinf <- None, Option[float64] neginf <- None) -> TorchTensor[float64];
+
+    # Reductions, Comparisons, Cumulative, Histograms & Correlations
+    $mtd: "amax"(&TorchTensor[float64] input, &$arr[i64] dim, bool keepdim <- false) -> TorchTensor[float64];
+    $mtd: "amin"(&TorchTensor[float64] input, &$arr[i64] dim, bool keepdim <- false) -> TorchTensor[float64];
+    $mtd: "aminmax"(&TorchTensor[float64] input, Option[i64] dim <- None, bool keepdim <- false) -> (TorchTensor[float64], TorchTensor[float64]);
+    $mtd: "logsumexp"(&TorchTensor[float64] input, &$arr[i64] dim, bool keepdim <- false) -> TorchTensor[float64];
+    $mtd: "nansum"(&TorchTensor[float64] input, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> TorchTensor[float64];
+    $mtd: "nanmean"(&TorchTensor[float64] input, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> TorchTensor[float64];
+    $mtd: "nanmedian"(&TorchTensor[float64] input, Option[i64] dim <- None, bool keepdim <- false) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "mode"(&TorchTensor[float64] input, i64 dim <- -1, bool keepdim <- false) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "quantile"(&TorchTensor[float64] input, &TorchTensor[float64] q, Option[i64] dim <- None, bool keepdim <- false, str interpolation <- "linear") -> TorchTensor[float64];
+    $mtd: "nanquantile"(&TorchTensor[float64] input, &TorchTensor[float64] q, Option[i64] dim <- None, bool keepdim <- false, str interpolation <- "linear") -> TorchTensor[float64];
+    $mtd: "topk"(&TorchTensor[float64] input, i64 k, i64 dim <- -1, bool largest <- true, bool sorted <- true) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "kthvalue"(&TorchTensor[float64] input, i64 k, i64 dim <- -1, bool keepdim <- false) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "msort"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "unique_consecutive"(&TorchTensor[float64] input, bool return_inverse <- false, bool return_counts <- false, Option[i64] dim <- None) -> (TorchTensor[float64], TorchTensor[i64], TorchTensor[i64]);
+    $mtd: "bucketize"(&TorchTensor[float64] input, &TorchTensor[float64] boundaries, bool out_int32 <- false, bool right <- false) -> TorchTensor[i64];
+    $mtd: "searchsorted"(&TorchTensor[float64] sorted_sequence, &TorchTensor[float64] values, bool out_int32 <- false, bool right <- false, str side <- "left") -> TorchTensor[i64];
+    $mtd: "cumsum"(&TorchTensor[float64] input, i64 dim, Option[TensorDType] dtype <- None) -> TorchTensor[float64];
+    $mtd: "cumprod"(&TorchTensor[float64] input, i64 dim, Option[TensorDType] dtype <- None) -> TorchTensor[float64];
+    $mtd: "cummax"(&TorchTensor[float64] input, i64 dim) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "cummin"(&TorchTensor[float64] input, i64 dim) -> (TorchTensor[float64], TorchTensor[i64]);
+    $mtd: "bincount"(&TorchTensor[i64] input, Option[&TorchTensor[float64]] weights <- None, usize minlength <- 0u) -> TorchTensor[float64];
+    $mtd: "histc"(&TorchTensor[float64] input, usize bins <- 100u, float64 min <- 0.0, float64 max <- 0.0) -> TorchTensor[float64];
+    $mtd: "histogram"(&TorchTensor[float64] input, usize bins <- 100u, Option[(float64, float64)] range <- None, Option[&TorchTensor[float64]] weight <- None, bool density <- false) -> (TorchTensor[float64], TorchTensor[float64]);
+    $mtd: "histogramdd"(&TorchTensor[float64] input, &$arr[usize] bins, Option[$arr[float64]] range <- None, Option[&TorchTensor[float64]] weight <- None, bool density <- false) -> (TorchTensor[float64], $arr[TorchTensor[float64]]);
+    $mtd: "corrcoef"(&TorchTensor[float64] input) -> TorchTensor[float64];
+    $mtd: "cov"(&TorchTensor[float64] input, i64 correction <- 1, Option[&TorchTensor[float64]] fweights <- None, Option[&TorchTensor[float64]] aweights <- None) -> TorchTensor[float64];
+}
+
+$enum: QuantScheme { PerTensorAffine, PerChannelAffine, PerTensorSymmetric, PerChannelSymmetric }
+
+$cls: "NestedTensor" {
+    # Jagged / ragged dimension tensor (`torch.nested`)
+    $mtd: "nested_tensor"(&$arr[TorchTensor[float64]] tensor_list, Option[TensorDType] dtype <- None, Option[TensorDevice] device <- None, bool requires_grad <- false) -> NestedTensor;
+    $mtd: "as_nested_tensor"(&$arr[TorchTensor[float64]] tensor_list, Option[TensorDType] dtype <- None) -> NestedTensor;
+    $mtd: "to_padded_tensor"(&$self, float64 padding, Option[$arr[i64]] output_size <- None) -> TorchTensor[float64];
+    $mtd: "unbind"(&$self, i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "offsets"(&$self) -> TorchTensor[i64];
+    $mtd: "lengths"(&$self) -> TorchTensor[i64];
+}
+
+$cls: "MaskedTensor" {
+    # Explicitly masked numeric tensor (`torch.masked`)
+    $mtd: "masked_tensor"(&TorchTensor[float64] data, &TorchTensor[bool] mask, bool requires_grad <- false) -> MaskedTensor;
+    $mtd: "get_data"(&$self) -> TorchTensor[float64];
+    $mtd: "get_mask"(&$self) -> TorchTensor[bool];
+    $mtd: "to_tensor"(&$self, float64 value) -> TorchTensor[float64];
+    $mtd: "sum"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "mean"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "prod"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "std"(&$self, Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "var"(&$self, Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "amax"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "amin"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+}
+
+$cls: "NamedTensor" {
+    # Dimension-labeled tensor view (`names=("batch", "row", "col")`)
+    $mtd: "refine_names"(&TorchTensor[float64] input, &$arr[Option[str]] names) -> NamedTensor;
+    $mtd: "rename"(&$self, &$arr[Option[str]] names) -> NamedTensor;
+    $mtd: "align_to"(&$self, &$arr[str] order) -> NamedTensor;
+    $mtd: "align_as"(&$self, &NamedTensor other) -> NamedTensor;
+    $mtd: "flatten_dims"(&$self, &$arr[str] dims, str out_dim) -> NamedTensor;
+    $mtd: "unflatten_dim"(&$self, str dim, &$arr[(str, usize)] namedshape) -> NamedTensor;
+    $mtd: "names"(&$self) -> $arr[Option[str]];
+}
+
+$cls: "TensorQuantOps" {
+    # Pure tensor affine/symmetric quantization primitives (non-NN)
+    $mtd: "quantize_per_tensor"(&TorchTensor[float64] input, float64 scale, i64 zero_point, TensorDType dtype <- TensorDType.QInt8) -> TorchTensor[i8];
+    $mtd: "quantize_per_channel"(&TorchTensor[float64] input, &TorchTensor[float64] scales, &TorchTensor[i64] zero_points, i64 axis, TensorDType dtype <- TensorDType.QInt8) -> TorchTensor[i8];
+    $mtd: "dequantize"(&TorchTensor[i8] qtensor) -> TorchTensor[float64];
+    $mtd: "int_repr"(&TorchTensor[i8] qtensor) -> TorchTensor[i8];
+    $mtd: "q_scale"(&TorchTensor[i8] qtensor) -> float64;
+    $mtd: "q_zero_point"(&TorchTensor[i8] qtensor) -> i64;
+    $mtd: "q_per_channel_scales"(&TorchTensor[i8] qtensor) -> TorchTensor[float64];
+    $mtd: "q_per_channel_zero_points"(&TorchTensor[i8] qtensor) -> TorchTensor[i64];
+}
 ```
 
 ---

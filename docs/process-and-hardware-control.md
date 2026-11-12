@@ -23,10 +23,11 @@ $process: ($name <- "telemetry_daemon"){
 }
 ```
 
-## 2. Process Lifecycle Controls (start, pause, restart)
+## 2. Process Lifecycle Controls (`start`, `pause`, `restart`, `checkpoint`, `resume_ckpt`, `migrate_hw`)
 - `start`: Initiates execution of a configured process, worker thread, or hardware timer.
-- `pause`: Suspends execution, preserving CPU/GPU register context and freezing memory state without killing the process.
+- `pause`: Suspends execution, preserving CPU/GPU/MPU register context and freezing `$vmem` state without killing the process.
 - `restart`: Gracefully terminates the active execution context, clears ephemeral state, and restarts execution from the entry point.
+- `checkpoint` / `resume_ckpt` / `migrate_hw`: Triggers or restores the task's **single lossless hypercompressed, backend-AEAD-encrypted checkpoint** in `$boot_hot_ckpt_zone` (updated via periodic ping-pong atomic overwrite with `E8312` ECC scrubbing and `PWR_FAIL` `IST1`/`IST2` emergency flush `E8313`)—deleting immediately upon clean exit or retaining **`30 min`–`7 days`** on fault/interrupt before auto-reaping so the process can revive after reboot or migrate cleanly onto different hardware (`E8314`).
 
 ```vetra
 # Process lifecycle commands
@@ -90,6 +91,8 @@ trigger core_state_machine(START_TRANSACTION);
 ---
 
 # 3. PERIPHERALS, INTERRUPTS & CPU SLEEP (en, dis-en, intr, hlt)
+
+- **Full Standard Library Interrupts & Controllers**: For the complete multi-architecture vector tables (`x86-64`, `ARM64`, `RISC-V`, `Cortex-M NVIC`), programmable controllers (`IdtBuilder`, `LocalApic`, `IoApic`, `MsiXTable`, `GicV3Controller`, `RiscvPlic`, `ArmNvic`), RAII `InterruptDisableGuard`, `TimerInterrupt`, `CustomInterruptBuilder`, `$@ InterruptHandler` decorators, and `$std::errors` fault bridges, see [`$std::interrupts`](std-interrupts-library.md).
 
 ## 1. Peripheral & Interrupt Line Enables (en, dis-en)
 - `en`: Enables a specified hardware peripheral, global interrupt line, or direct memory access (DMA) channel.

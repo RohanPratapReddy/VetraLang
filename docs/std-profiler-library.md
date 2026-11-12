@@ -580,6 +580,48 @@ $fn:"hybrid_matrix_kernel"(Arr[float32:65536] a, Arr[float32:65536] b) -> float3
 
 ---
 
+# 11A. DEEP LEARNING TRACE PROFILER, FLOP COUNTER & TENSORBOARD SUMMARY WRITER (`$std::profiler::dl`)
+
+Provides complete **`torch.profiler` (`ProfilerActivity`, `schedule`, `record_function`, `FlopCounterMode`)** and **`tf.summary` / `torch.utils.tensorboard.SummaryWriter`** parity integrated cleanly with [`$std::dl`](std-dl-library.md):
+
+```vetra
+$enum: ProfilerActivity { CPU, CUDA, XPU, MTIA }
+
+$struct: ProfilerSchedule { u32 wait <- 0u; u32 warmup <- 1u; u32 active <- 3u; u32 repeat <- 0u; u32 skip_first <- 0u; }
+
+$cls: "DlTraceProfiler" {
+    $mtd: "new"(&$arr[ProfilerActivity] activities, &ProfilerSchedule schedule, bool record_shapes <- false, bool profile_memory <- false, bool with_stack <- false, bool with_flops <- false) -> DlTraceProfiler;
+    $mtd: "start"($mut self) -> void;
+    $mtd: "step"($mut self) -> void;
+    $mtd: "stop"($mut self) -> void;
+    $mtd: "record_function"(str name, Fn[void()] body) -> void;
+    $mtd: "export_chrome_trace"($self_ref, str path) -> void;
+    $mtd: "export_stacks"($self_ref, str path, str metric <- "self_cuda_time_total") -> void;
+    $mtd: "key_averages"($self_ref, bool group_by_input_shape <- false, bool group_by_stack_n <- 0u) -> $list[$dict];
+}
+
+$cls: "FlopCounterMode" {
+    $mtd: "new"(bool display <- true, u32 depth <- 2u) -> FlopCounterMode;
+    $mtd: "get_total_flops"($self_ref) -> u64;
+    $mtd: "get_flop_counts"($self_ref) -> $dict;
+}
+
+$cls: "SummaryWriter" {
+    $mtd: "new"(str log_dir <- "runs/", u64 flush_secs <- 120u) -> SummaryWriter;
+    $mtd: "add_scalar"($mut self, str tag, float64 scalar_value, u64 global_step) -> void;
+    $mtd: "add_scalars"($mut self, str main_tag, $dict tag_scalar_dict, u64 global_step) -> void;
+    $mtd: "add_histogram"($mut self, str tag, &$param[float32] values, u64 global_step) -> void;
+    $mtd: "add_image"($mut self, str tag, &TorchTensor[uint8] img_tensor, u64 global_step) -> void;
+    $mtd: "add_hparams"($mut self, $dict hparam_dict, $dict metric_dict) -> void;
+    $mtd: "add_text"($mut self, str tag, str text_string, u64 global_step) -> void;
+    $mtd: "add_embedding"($mut self, &TorchTensor[float32] mat, Option[$list[str]] metadata <- None, u64 global_step <- 0u) -> void;
+    $mtd: "flush"($mut self) -> void;
+    $mtd: "close"($mut self) -> void;
+}
+```
+
+---
+
 # 12. EXPORT DECLARATIONS (`$export`) & `$default` PRELUDE MANIFEST
 
 Public APIs exported by [`std-profiler-library.md`](file:///d:/MODEL%20PLATFORM/Vetra/docs/std-profiler-library.md) conforming to the 22-category `$export` taxonomy (available globally under `$default` via `at $env:$path::$default <- "std.profiler" get .`):
@@ -594,7 +636,10 @@ $export: {
         LeakDetector,
         EfficiencyAnalyzer,
         CodeProfiler,
-        ProfileReportExporter
+        ProfileReportExporter,
+        DlTraceProfiler,
+        FlopCounterMode,
+        SummaryWriter
     };
     $fn: {
         profile_code,
@@ -631,6 +676,7 @@ $export: {
         LeakReport,
         EfficiencyScorecard,
         FullProfileBundle,
+        ProfilerSchedule,
         $state_prof_idle,
         $state_prof_warmup,
         $state_prof_sampling,
@@ -656,7 +702,8 @@ $export: {
         MemoryDomain,
         LeakKind,
         BottleneckBound,
-        ReportFormat
+        ReportFormat,
+        ProfilerActivity
     };
     $stmac: {
         stmac_profiler_session_fsm,

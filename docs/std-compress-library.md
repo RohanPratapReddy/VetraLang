@@ -79,8 +79,8 @@ $class: "ZstdCodec" {
 
 ---
 
-## 3. RFC 1951 DEFLATE / Gzip, Google Snappy & Brotli Codecs (`$std::compress::deflate`, `snappy`, `brotli`)
-Implements the `deflate`, `snappy`, and `brotli` sub-namespaces promised in Section 1:
+## 3. RFC 1951 DEFLATE / Gzip, Google Snappy, Brotli, `zlib`, `gzip`, `bz2`, `lzma` & Python 3.14 `zstd` (`$std::compress::*`)
+Implements the `deflate`, `snappy`, and `brotli` sub-namespaces alongside full Python stdlib compression parity (`zlib`, `gzip`, `bz2`, `lzma`, `compression.zstd`):
 ```vetra
 $class: "DeflateCodec" {
     $fn:"compress_gzip"(&$buf[u8] src, u8 level) -> Result<$buf[u8], string>;
@@ -96,6 +96,47 @@ $class: "SnappyCodec" {
 $class: "BrotliCodec" {
     $fn:"compress_web"(&$buf[u8] src, u32 quality, u32 lgwin) -> Result<$buf[u8], string>;
     $fn:"decompress_web"(&$buf[u8] src) -> Result<$buf[u8], string>;
+}
+
+$class: "ZlibCodec" {                          # Python zlib parity
+    $fn:"compress"(&$buf[u8] data, i32 level <- -1, i32 wbits <- 15) -> Result<$buf[u8], string>;
+    $fn:"decompress"(&$buf[u8] data, i32 wbits <- 15) -> Result<$buf[u8], string>;
+    $fn:"compressobj"(i32 level <- -1, i32 wbits <- 15) -> CompressStream;
+    $fn:"decompressobj"(i32 wbits <- 15) -> DecompressStream;
+    $fn:"adler32"(&$buf[u8] data, u32 value <- 1) -> u32;
+    $fn:"crc32"(&$buf[u8] data, u32 value <- 0) -> u32;
+}
+
+$class: "GzipFile" {                           # Python gzip.GzipFile / gzip.open parity
+    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result<GzipFile, string>;
+    $fn:"read"(i64 size <- -1) -> Result<$buf[u8], string>;
+    $fn:"write"(&$buf[u8] data) -> Result<u64, string>;
+    $fn:"flush"() -> Result<void, string>;
+    $fn:"close"() -> void;
+}
+
+$class: "Bz2File" {                            # Python bz2.BZ2File / BZ2Compressor / BZ2Decompressor parity
+    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result<Bz2File, string>;
+    $fn:"compress"(&$buf[u8] data, u8 compresslevel <- 9) -> Result<$buf[u8], string>;
+    $fn:"decompress"(&$buf[u8] data) -> Result<$buf[u8], string>;
+    $fn:"close"() -> void;
+}
+
+$enum: LzmaFormat : u8 { FORMAT_AUTO = 0, FORMAT_XZ = 1, FORMAT_ALONE = 2, FORMAT_RAW = 3 }
+$enum: LzmaCheck  : u8 { CHECK_NONE = 0, CHECK_CRC32 = 1, CHECK_CRC64 = 4, CHECK_SHA256 = 10 }
+
+$class: "LzmaFile" {                           # Python lzma.LZMAFile / LZMACompressor / LZMADecompressor parity
+    $fn:"open"(string filename, string mode <- "rb", LzmaFormat format <- LzmaFormat::FORMAT_AUTO, LzmaCheck check <- LzmaCheck::CHECK_CRC64) -> Result<LzmaFile, string>;
+    $fn:"compress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_XZ, i32 preset <- 6) -> Result<$buf[u8], string>;
+    $fn:"decompress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_AUTO) -> Result<$buf[u8], string>;
+    $fn:"close"() -> void;
+}
+
+$class: "ZstdFile" {                           # Python 3.14 compression.zstd.ZstdFile parity
+    $fn:"open"(string filename, string mode <- "rb", i32 level <- 3, Option<&$buf[u8]> zstd_dict <- None) -> Result<ZstdFile, string>;
+    $fn:"read"(i64 size <- -1) -> Result<$buf[u8], string>;
+    $fn:"write"(&$buf[u8] data) -> Result<u64, string>;
+    $fn:"close"() -> void;
 }
 ```
 
@@ -209,12 +250,21 @@ Public APIs conforming to the 22-category taxonomy:
 
 ```vetra
 $export: {
+    $enum: {
+        LzmaFormat,
+        LzmaCheck
+    };
     $obj: {
         Lz4Codec,
         ZstdCodec,
         DeflateCodec,
         SnappyCodec,
         BrotliCodec,
+        ZlibCodec,
+        GzipFile,
+        Bz2File,
+        LzmaFile,
+        ZstdFile,
         TarArchive,
         ZipArchive
     };

@@ -235,3 +235,57 @@ $nano_routine: "fast_transform_batch"(Arr[float32:1024] in_vec, Arr[float32:1024
 }
 ```
 
+---
+
+# 7. CONDITIONAL SYMBOL-EXISTENCE DIRECTIVES (`$iffn`, `$ifcls`, `$ifstruct`, ... & `$endif`)
+
+Complementing `@cfg(...)` architectural/feature gating, Vetra provides a complete C `#ifdef`/`#ifndef`/`#endif`-style **kind-aware symbol-existence conditional compilation family**. Every directive supports both the canonical `$`-prefixed form (`$iffn`, `$ifcls`, `$ifstruct`, ..., `$endif`) and bare/preprocessor keyword aliases (`iffn`, `ifcls`, `ifstruct`, ..., `endif`).
+
+## 1. Exhaustive Symbol-Existence Directive Matrix
+
+| Positive Directive (`Exists & Kind Matches`) | Negated Form (`Absent`) | Target Construct Checked in `ConcurrentFwdSymTable` / `$export` |
+| :--- | :--- | :--- |
+| **`$iffn(sym)`** / `iffn(sym)` | **`$ifnfn(sym)`** | Any callable function (`$fn`), `$async $fn`, or generic function |
+| **`$ifroutine(sym)`** / `ifroutine(sym)` | **`$ifnroutine(sym)`** | Multi-scale `$routine`, `$micro_routine`, `$nano_routine`, or `$pico_routine` (specific variants: `$ifmicro_routine`, `$ifnano_routine`, `$ifpico_routine`) |
+| **`$ifcls(sym)`** / `ifcls(sym)` | **`$ifncls(sym)`** | Any class or object (`$cls` / `$class` / `$obj`) visible in active or `$namespace` scope |
+| **`$ifstruct(sym)`** / `ifstruct(sym)` | **`$ifnstruct(sym)`** | Any `$struct` (including state-machine `$state_*` structs) |
+| **`$iftrait(sym)`** / `iftrait(sym)` | **`$ifntrait(sym)`** | Any `$trait` interface contract |
+| **`$ifenum(sym)`** / `ifenum(sym)` | **`$ifnenum(sym)`** | Any `$enum` algebraic or flag type |
+| **`$ifstmac(sym)`** / `ifstmac(sym)` | **`$ifnstmac(sym)`** | Any state machine (`$stmac` / `$statemachine`) |
+| **`$ifvar(sym)`** / `ifvar(sym)` | **`$ifnvar(sym)`** | Any variable binding (`$var` / `let`) in module/local scope |
+| **`$ifconst(sym)`** / `ifconst(sym)` | **`$ifnconst(sym)`** | Any compile-time `$const` symbol or enum constant |
+| **`$ifstatic(sym)`** / `ifstatic(sym)` | **`$ifnstatic(sym)`** | Any `$static` binding |
+| **`$ifdec(sym)`** / `ifdec(sym)` | **`$ifndec(sym)`** | Any `$dec` custom decorator or `$@`-attachable target |
+| **`$ifpl(sym)`** / `$ifpipe(sym)` | **`$ifnpl(sym)`** | Any `$pl` / `$pipeline` workflow |
+| **`$ifppl(sym)`** / `ifppl(sym)` | **`$ifnppl(sym)`** | Any differentiable `$ppl` / `$parampipeline` |
+| **`$ifcl(sym)`** / `$ifrule(sym)` | **`$ifncl(sym)`** | Any `$cl` conditional logic rule table |
+| **`$ifbuf`**, **`$ifreg`**, **`$ifarr`**, **`$iflist`**, **`$iftuple`**, **`$ifdict`**, **`$ifset`**, **`$iftree`**, **`$ifgraph`**, **`$ifht`**, **`$ifqueue`**, **`$ifll`** | **`$ifnbuf`** .. **`$ifnll`** | Any named built-in container instance/alias (`$buf`, `$reg`, `$arr`, `$list`, `$tuple`, `$dict`, `$set`, `$tree`, `$graph`, `$ht`, `$queue`, `$ll`) |
+| **`$ifparam`**, **`$ifpbuf`**, **`$ifpreg`**, **`$ifplist`**, **`$ifpdict`**, **`$ifpshard`**, **`$ifpslice`**, **`$ifparray`** | **`$ifnparam`** .. **`$ifnparray`** | Any named parametric training container (`$param`..`$parray`) |
+| **`$ifmod(sym)`**, **`$ifpkg(sym)`**, **`$ifns(sym)`**, **`$ifexport(sym)`** | **`$ifnmod`** .. **`$ifnexport`** | Loaded module, installed `$pkg`, active `$namespace`, or `$export` symbol |
+| **`$ifdef(sym)`** / `ifdef(sym)` | **`$ifndef(sym)`** / `ifndef(sym)` | General kind-agnostic symbol/macro/profile flag existence (strict C `#ifdef`/`#ifndef` parity) |
+
+- **Branch Combinators & Termination**: Every `$if*` block supports optional chained **`$elif <cond_directive>`** (e.g. `$elifcls(BackupEngine)` or `$elif(FEATURE_V2)`), optional **`$else`** (or bare `else`), and MUST close with **`$endif`** (or bare `endif`).
+- **Boolean Composition**: Inside `$iffn(...)` / `$ifdef(...)` / `$elif(...)`, boolean `&&`, `||`, `!` compose multiple checks on one guard (e.g. `$ifcls(CudaKernel) && $iffn(launch_cuda_fft)`).
+
+## 2. Interaction with Worker-1 ($\Delta$-Ahead `__par_dep__`) & Dead-Branch Stripping
+1. **Ahead-of-Line Discovery**: When Phase-0 `__par_dep__` is enabled (default `"on"`), Worker 1 scans ahead by $\Delta$ (or completes the current module pass on directive fence hit) so `$iffn(helper_later)` / `$ifcls(DriverImpl)` evaluates to **`true` even if `helper_later` or `DriverImpl` is declared further down in the file**. When `__par_dep__ <- "off"`, only symbols defined strictly *above* the directive evaluate `true`.
+2. **Zero AST Leakage in Untaken Branches**: Tokens inside an untaken `$if*` branch are skipped at lexical/pre-AST level after brace/directive matching—referencing missing types/headers inside the disabled branch emits **zero compilation errors**, zero interpreter overhead, and zero binary bloat.
+
+```vetra
+# Kind-aware symbol-existence conditional blocks ($iffn, $ifcls, $ifstruct, $elif, $else, $endif)
+$iffn(fast_avx512_matmul) {
+    $var: bool has_fast_gemm <- true;
+} $elifcls(FallbackCpuMatmul) {
+    $var: FallbackCpuMatmul fallback <- FallbackCpuMatmul::new();
+} $else {
+    log("No MatMul backend compiled; running scalar path");
+}
+$endif
+
+$ifstruct(TelemetryPacketV2)
+    $fn:"decode_packet"(TelemetryPacketV2 pkt) -> u64 { ret pkt.seq_id; }
+$else
+    $fn:"decode_packet_legacy"(u64 raw_id) -> u64 { ret raw_id; }
+$endif
+```
+
