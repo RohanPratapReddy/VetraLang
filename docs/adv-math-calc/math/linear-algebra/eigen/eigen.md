@@ -1,0 +1,851 @@
+Scope: Exhaustive catalog of eigenvalues, eigenvectors and spectral theory: definitions (eigenpairs, left/right, multiplicities, generalized eigenvectors, Jordan chains, spectral radius, numerical range), characteristic and minimal polynomials with Cayley-Hamilton and closed forms, spectra of structured families (diagonal/triangular/block, Jordan, companion, circulant, Toeplitz and tridiagonal, Hadamard, DFT, Hilbert, Pascal, Cauchy, Kac-Murdock-Szego, rank-one/arrowhead, reflections/rotations/projections, permutations, stochastic/Markov, graph adjacency and Laplacian spectra, Kronecker products and sums, Pauli/Gell-Mann/angular momentum, harmonic oscillator, hydrogen), spectral theorems and canonical forms (Schur, Jordan, rational, SVD/polar relations, simultaneous diagonalization, inertia and definiteness criteria), variational principles and inequalities (Rayleigh, Courant-Fischer, Cauchy interlacing, Weyl, Ky Fan, Lidskii, Schur-Horn, Hoffman-Wielandt, Golden-Thompson), localization (Gershgorin, Brauer, Perron-Frobenius, Collatz-Wielandt), perturbation theory (Hellmann-Feynman, Bauer-Fike, Davis-Kahan, pseudospectra, non-normality), eigen-algorithms with costs and rates (power, inverse, RQI, QR with shifts, Jacobi, bisection, divide-and-conquer, MRRR, Lanczos, Arnoldi, Krylov-Schur, Davidson, LOBPCG, randomized, FEAST), generalized/quadratic/nonlinear/tensor eigenproblems, operator spectra (compact, self-adjoint, Sturm-Liouville, Fredholm, Schrodinger, Weyl law), random matrix theory (semicircle, Marchenko-Pastur, Tracy-Widom, circular laws, Dyson), and applications in ML, graphs, dynamics, control and physics (PCA, spectral clustering, Cheeger, PageRank, Hessian and NTK spectra, spectral normalization, mixing times, vibration modes, quantum levels).
+
+Eigenvalue Definition: A*v = lambda*v (v != 0) <=> (A - lambda*I)*v = 0 <=> det(A - lambda*I) = 0
+Characteristic Polynomial Invariants: det(A - lambda*I) = (-1)**n*(lambda**n - tr(A)*lambda**(n-1) + ... + (-1)**n*det(A)); sum lambda_i = tr(A), prod lambda_i = det(A)
+Algebraic vs Geometric Multiplicity: 1 <= dim(N(A - lambda*I)) = mu_g(lambda) <= mu_a(lambda); diagonalizable <=> sum mu_g = n
+Cayley-Hamilton Theorem: every square matrix satisfies its own characteristic polynomial p(A) = 0
+Spectral Theorem (Normal & Hermitian): A*A^H = A^H*A <=> A = U*Lambda*U^H (unitary U); real symmetric => real eigenvalues & orthogonal eigenvectors
+Jordan Canonical Form: every A in C**(n x n) is similar to diag(J_1, ..., J_k) of Jordan blocks (ones on superdiagonal)
+Perron-Frobenius Theorem: irreducible nonnegative (or positive) matrix has simple positive spectral radius rho(A) with strictly positive eigenvector
+Gershgorin Circle Theorem: every eigenvalue lies in union_i {z : abs(z - A_(ii)) <= sum_(j!=i) abs(A_(ij))}
+Rayleigh Quotient & Courant-Fischer Min-Max: R(x) = (x^H*A*x)/(x^H*x) in [lambda_min, lambda_max]; lambda_k = min_(dim V=k) max_(x in V\{0}) R(x)
+Bauer-Fike Perturbation Theorem: for diagonalizable A = V*Lambda*V^(-1), any eigenvalue mu of A+E satisfies min_i abs(mu - lambda_i) <= kappa_p(V)*norm(E)_p
+Matrix Function Spectrum: if A*v = lambda*v then f(A)*v = f(lambda)*v for any analytic f (including A**k, A**(-1), exp(A))
+
+
+Eigenvalues & Eigenvectors Table:
+
+| matrix / operator class | eigenvalues, eigenvectors & spectral structure |
+|---|---|
+| **Explicit & Structured Matrices** | |
+| 2x2 Matrix A = [a, b; c, d] | lambda = (tr(A) +- sqrt(tr(A)**2 - 4*det(A))) / 2; v = (b, lambda - a) or (lambda - d, c) |
+| Triangular / Diagonal matrix | eigenvalues equal diagonal entries A_(ii) |
+| Rank-1 outer product u * v^T | lambda_1 = v^T*u (eigenvector u); lambda_(2..n) = 0 (hyperplane v^T*x = 0) |
+| Orthogonal projection P (P**2 = P) | eigenvalues in {0, 1}; eigenspaces N(P) and C(P) |
+| Householder reflector I - 2*u*u^T (norm(u)=1) | lambda_1 = -1 (v = u), lambda_(2..n) = +1 (u^perp) |
+| 2D Rotation matrix [cos t, -sin t; sin t, cos t] | lambda = e**(+- i*t), eigenvectors (1, -+ i) |
+| Circulant matrix C(c) | lambda_k = sum_(j=0..n-1) c_j * omega**(j*k), v_k = (1, omega**k, ..., omega**((n-1)*k))/sqrt(n) |
+| Companion matrix C(p) of monic p(x) | eigenvalues = roots of p(x); eigenvector for lambda is Vandermonde (1, lambda, ..., lambda**(n-1))^T |
+| Graph Laplacian L = D - W (undirected) | 0 = lambda_1 <= lambda_2 <= ... <= lambda_n; multiplicity of 0 = connected components; lambda_2 = Fiedler value |
+| Stochastic / Markov transition matrix P | spectral radius 1; Perron eigenvalue lambda_1 = 1 with stationary distribution pi^T*P = pi^T |
+| Pauli matrices sigma_x, sigma_y, sigma_z | eigenvalues +-1; traceless, Hermitian, unitary |
+| Defective Jordan block J_m(lambda) | single eigenvalue lambda of mu_a = m, mu_g = 1; generalized chain (J - lambda*I)**k * e_k = e_1 |
+
+==================== NUMERICAL QR/KRYLOV ALGORITHMS, GENERALIZED/NONLINEAR EIGENPROBLEMS & OPERATOR THEORY ====================
+
+Advanced Spectral Theorems:
+
+Singular Value / Eigenvalue Relation: singular values of A equal sqrt(lambda_i(A^H*A)) and eigenvalues of Jordan-Wielandt [0, A; A^H, 0] are +-sigma_i
+Spectral Theorem for Compact Self-Adjoint Operators: compact self-adjoint T on Hilbert space has countable real eigenvalues -> 0 and orthonormal eigenbasis
+Weyl's Asymptotic Law (Laplacian): eigenvalues of -Delta on bounded domain Omega satisfy N(lambda) ~ C_n * vol(Omega) * lambda**(n/2)
+Pseudospectrum Definition: sigma_eps(A) = {z in C : norm((z*I - A)**(-1)) >= 1/eps}, reveals transient growth for non-normal matrices
+
+Advanced Eigenproblem Table:
+
+| advanced eigenproblem / algorithm | formulation / convergence / property |
+|---|---|
+| Power Iteration | v_(k+1) = A*v_k / norm(A*v_k); converges to dominant lambda_1 at rate abs(lambda_2 / lambda_1)**k |
+| Inverse & Shifted Inverse Iteration | solve (A - sigma*I)*w = v_k; converges rapidly to eigenvalue nearest shift sigma |
+| Rayleigh Quotient Iteration (RQI) | updates shift sigma_k = R(v_k) each step; cubic convergence for Hermitian/symmetric A |
+| QR Algorithm (Francis / Wilkinson shift) | A_k = Q_k*R_k, A_(k+1) = R_k*Q_k via Hessenberg reduction; O(n**3) for full spectrum |
+| Lanczos (symmetric) & Arnoldi (general) | Krylov projection onto tridiagonal T_m / upper Hessenberg H_m for large sparse extreme eigenvalues |
+| Generalized Eigenproblem A*x = lambda*B*x | QZ algorithm (generalized Schur) or Cholesky transform L**(-1)*A*L**(-T)*y = lambda*y (SPD B) |
+| Quadratic Eigenproblem (lambda**2*M + lambda*C + K)*x = 0 | linearize to 2n x 2n companion pencil [0, I; -K, -C] x = lambda*[I, 0; 0, M] x |
+
+
+==================== DEFINITIONS, MULTIPLICITIES & CHARACTERISTIC POLYNOMIAL ====================
+
+Definitions and Basic Facts (A in C**(n x n) unless stated):
+
+Eigenpair (right): A*x = lambda*x with x != 0; lambda in C is an eigenvalue, x a (right) eigenvector; eigenvectors for distinct eigenvalues are linearly independent
+Left Eigenvector: y^H*A = lambda*y^H (y != 0); left and right eigenvectors for the same simple eigenvalue satisfy y^H*x != 0; left eigenvectors of A are right eigenvectors of A^H for conj(lambda)
+Eigenspace: E_lambda = N(A - lambda*I) = {x : A*x = lambda*x}; dim E_lambda = mu_g(lambda) = n - rank(A - lambda*I)
+Spectrum: sigma(A) = {lambda in C : det(A - lambda*I) = 0}, a nonempty set of at most n points; sigma(A^T) = sigma(A); sigma(A^H) = conj(sigma(A))
+Algebraic Multiplicity: mu_a(lambda) = multiplicity of lambda as a root of det(lambda*I - A); sum_lambda mu_a(lambda) = n
+Geometric Multiplicity: mu_g(lambda) = dim N(A - lambda*I); 1 <= mu_g <= mu_a; semisimple eigenvalue <=> mu_g = mu_a; simple eigenvalue <=> mu_a = 1
+Index of an Eigenvalue: ind(lambda) = smallest k with N((A - lambda*I)**k) = N((A - lambda*I)**(k+1)); equals size of the largest Jordan block for lambda; 1 <= ind <= mu_a
+Generalized Eigenvector: x with (A - lambda*I)**k * x = 0 for some k >= 1 (x != 0); generalized eigenspace G_lambda = N((A - lambda*I)**n) has dimension mu_a(lambda)
+Primary Decomposition: C**n = direct sum over lambda in sigma(A) of G_lambda; each G_lambda is A-invariant
+Jordan Chain: x_1, ..., x_m with (A - lambda*I)*x_1 = 0 and (A - lambda*I)*x_(j+1) = x_j; a chain of length m gives a Jordan block J_m(lambda)
+Spectral Radius: rho(A) = max abs(lambda) over sigma(A); rho(A) <= norm(A) for every induced (and every consistent) norm
+Gelfand Formula: rho(A) = lim_(k->inf) norm(A**k)**(1/k) for any matrix norm
+Convergent Matrix: A**k -> 0 as k -> inf <=> rho(A) < 1; sum_(k>=0) A**k converges (to (I - A)**(-1)) <=> rho(A) < 1
+Numerical Range: W(A) = {x^H*A*x : norm(x)_2 = 1}; convex (Toeplitz-Hausdorff), contains sigma(A), equals the convex hull of sigma(A) when A is normal
+Numerical Radius: w(A) = max abs(W(A)); rho(A) <= w(A) <= norm(A)_2 and norm(A)_2/2 <= w(A); w(A) = norm(A)_2 if A is normal
+Similarity Invariance: B = S**(-1)*A*S has the same characteristic polynomial, spectrum, multiplicities, trace, determinant and rank as A; eigenvectors map x -> S**(-1)*x
+Eigenvalues of Transpose and Inverse: A**(-1) has eigenvalues 1/lambda (same eigenvectors); A**T has the same eigenvalues with the same multiplicities
+Eigenvalues of Polynomials (Spectral Mapping): sigma(p(A)) = {p(lambda) : lambda in sigma(A)} for any polynomial p, with multiplicities counted accordingly (eigenvalues of p(A) are p(lambda_i) listed with multiplicity)
+Eigenvalues of Shifts and Scalings: sigma(a*A + b*I) = a*sigma(A) + b; eigenvectors unchanged
+Eigenvalues of Conjugate and Adjoint: sigma(conj(A)) = conj(sigma(A)); real A has eigenvalues in conjugate pairs with conjugate eigenvectors
+Product Spectrum: sigma(A*B) and sigma(B*A) agree except possibly for 0; same nonzero eigenvalues with the same algebraic multiplicities; if A and B are both square the full spectra agree
+Sylvester Determinant Identity: det(I_m + A*B) = det(I_n + B*A) for A in C**(m x n), B in C**(n x m)
+Diagonalizability Criterion: A diagonalizable <=> C**n has a basis of eigenvectors <=> mu_g = mu_a for all eigenvalues <=> minimal polynomial has only simple roots
+Distinct Eigenvalues Sufficient: n distinct eigenvalues => A diagonalizable (converse false: A = I)
+Defective Matrix: not diagonalizable, i.e. mu_g(lambda) < mu_a(lambda) for some lambda; the set of diagonalizable matrices is dense in C**(n x n)
+Eigenvalue Continuity: eigenvalues depend continuously on entries (as an unordered multiset); simple eigenvalues depend analytically on entries
+Eigenvector Orthogonality (Normal): for normal A, eigenvectors for distinct eigenvalues are orthogonal; left eigenvectors equal right eigenvectors (conjugated eigenvalue for A^H)
+Trace as Eigenvalue Sum: tr(A) = sum_i lambda_i (with algebraic multiplicity); tr(A**k) = sum_i lambda_i**k for every integer k >= 0
+Determinant as Eigenvalue Product: det(A) = prod_i lambda_i; A singular <=> 0 in sigma(A)
+Eigenvalue Bounds by Norms: abs(lambda) <= norm(A) for every induced norm; abs(lambda) <= sqrt(norm(A)_1 * norm(A)_inf)
+Hirsch Bounds: abs(lambda) <= n * max_(ij) abs(A_(ij)); Re(lambda) in [lambda_min(H), lambda_max(H)] and Im(lambda) in [lambda_min(K/i), lambda_max(K/i)] where H = (A + A^H)/2, K = (A - A^H)/2 (Bendixson/Hirsch)
+Schur Inequality (Frobenius): sum_i abs(lambda_i)**2 <= norm(A)_F**2 with equality <=> A normal
+Eigenvalue Sum of Squares: sum_i lambda_i**2 = tr(A**2) = sum_(ij) A_(ij)*A_(ji)
+Trace Inequality for Real Spectrum: if all lambda_i real then (tr A)**2 <= n * tr(A**2)
+Laguerre-Samuelson Bound: for real symmetric A with mean m = tr(A)/n and s**2 = (1/n)*sum (lambda_i - m)**2, every eigenvalue lies in [m - s*sqrt(n-1), m + s*sqrt(n-1)]
+
+Characteristic Polynomial and Cayley-Hamilton:
+
+Characteristic Polynomial Definition: p_A(t) = det(t*I - A) = t**n - c_1*t**(n-1) + c_2*t**(n-2) - ... + (-1)**n * c_n, monic of degree n
+Coefficients via Principal Minors: c_k = E_k(lambda_1, ..., lambda_n) = sum of all k x k principal minors of A (elementary symmetric polynomial of the eigenvalues); c_1 = tr(A), c_n = det(A)
+Vieta for Eigenvalues: p_A(t) = prod_i (t - lambda_i); sum lambda_i = c_1, sum_(i<j) lambda_i*lambda_j = c_2, prod lambda_i = c_n
+Newton Identities: k*c_k = sum_(j=1..k) (-1)**(j-1) * c_(k-j) * s_j with c_0 = 1 and power sums s_j = tr(A**j)
+Faddeev-LeVerrier Algorithm: M_0 = 0, c_0 = 1; M_k = A*M_(k-1) + c_(k-1)*I, c_k = -tr(A*M_k)/k (for p_A(t) = sum_k c_k * t**(n-k)); O(n**4) flops; det(A) = (-1)**n * c_n and A**(-1) = -M_n/c_n
+2x2 Characteristic Polynomial: p_A(t) = t**2 - tr(A)*t + det(A); discriminant tr(A)**2 - 4*det(A) (real A: >0 two real, =0 repeated, <0 complex conjugate pair)
+3x3 Characteristic Polynomial: p_A(t) = t**3 - tr(A)*t**2 + c_2*t - det(A), c_2 = (tr(A)**2 - tr(A**2))/2 = sum of the three 2x2 principal minors
+4x4 Characteristic Polynomial: p_A(t) = t**4 - c_1*t**3 + c_2*t**2 - c_3*t + c_4, c_2 = (tr(A)**2 - tr(A**2))/2, c_3 = (tr(A)**3 - 3*tr(A)*tr(A**2) + 2*tr(A**3))/6
+Characteristic Polynomial of AB and BA: for A in C**(m x n), B in C**(n x m), t**n * p_(A*B)(t) = t**m * p_(B*A)(t) (m <= n gives p_(B*A)(t) = t**(n-m) * p_(A*B)(t))
+Characteristic Polynomial of Block Triangular: p_([A, B; 0, D])(t) = p_A(t)*p_D(t)
+Characteristic Polynomial of Transpose: p_(A^T) = p_A; p_(A^H)(t) = conj(p_A(conj(t)))
+Characteristic Polynomial of Inverse: p_(A**(-1))(t) = (-t)**n / det(A) * p_A(1/t) (A invertible)
+Characteristic Polynomial of Power: p_(A**k)(t**k) = prod_(j=0..k-1) p_A(omega_k**j * t) up to sign, omega_k = e**(2*pi*i/k); eigenvalues of A**k are lambda_i**k
+Cayley-Hamilton: p_A(A) = 0; hence A**n is a linear combination of I, A, ..., A**(n-1); for invertible A, A**(-1) is a polynomial in A of degree n-1 (obtained by solving p_A(A) = 0 for I)
+Cayley-Hamilton 2x2 Consequence: A**2 = tr(A)*A - det(A)*I and A**(-1) = (tr(A)*I - A)/det(A)
+Cayley-Hamilton 3x3 Consequence: A**3 - tr(A)*A**2 + c_2*A - det(A)*I = 0
+Minimal Polynomial: m_A = unique monic polynomial of least degree with m_A(A) = 0; m_A divides every polynomial annihilating A, in particular p_A
+Minimal Polynomial from Jordan Form: m_A(t) = prod_lambda (t - lambda)**(ind(lambda)); same roots as p_A; deg m_A <= n
+Minimal Polynomial Characterizations: A diagonalizable <=> m_A has distinct roots; A = c*I <=> deg m_A = 1; deg m_A = n <=> A nonderogatory (cyclic) <=> every eigenvalue has mu_g = 1 <=> A is similar to a companion matrix
+Derogatory Matrix: mu_g(lambda) > 1 for some lambda; then m_A strictly divides p_A (e.g. A = I has m_A = t - 1, p_A = (t - 1)**n)
+Krylov Minimal Polynomial: for a vector b, the monic polynomial of least degree with m_(A,b)(A)*b = 0 divides m_A; its degree is the Krylov dimension dim span{b, A*b, A**2*b, ...}
+Resultant Characterization: lambda is an eigenvalue of A <=> rank-deficiency of (A - lambda*I); two matrices share an eigenvalue <=> Res(p_A, p_B) = 0 <=> the Sylvester operator X -> A*X - X*B has nontrivial kernel
+Eigenvalue Locus via Resolvent: (t*I - A)**(-1) = adj(t*I - A)/p_A(t) has poles exactly at sigma(A); residue at a semisimple lambda is the spectral projector P_lambda
+Resolvent Expansion: (t*I - A)**(-1) = sum_(k>=0) A**k / t**(k+1) for abs(t) > rho(A)
+Spectral Projector (Riesz): P_lambda = (1/(2*pi*i)) * contour integral over a small circle around lambda of (z*I - A)**(-1) dz; P_lambda**2 = P_lambda, sum_lambda P_lambda = I, A*P_lambda = P_lambda*A
+Spectral Decomposition (General): A = sum_lambda (lambda*P_lambda + D_lambda) with D_lambda = (A - lambda*I)*P_lambda nilpotent, D_lambda**ind = 0; A diagonalizable <=> all D_lambda = 0
+Eigenvector via Adjugate: if lambda is a simple eigenvalue then adj(lambda*I - A) = c * x*y^H with x right and y left eigenvector, c != 0, and any nonzero column of adj(lambda*I - A) is a right eigenvector
+Rank of Adjugate at Eigenvalue: rank adj(A - lambda*I) = 1 if mu_g(lambda) = 1 and mu_a >= 1, and 0 if mu_g(lambda) >= 2
+Derivative of Characteristic Polynomial: p_A'(t) = sum_i p_(A_i)(t) = tr(adj(t*I - A)), A_i = A with row and column i removed; p_A'(lambda) = prod_(j != i) (lambda - lambda_j) at a simple root
+Eigenvalue Multiplicity from Derivatives: lambda has mu_a(lambda) = m <=> p_A(lambda) = p_A'(lambda) = ... = p_A^(m-1)(lambda) = 0 and p_A^(m)(lambda) != 0
+Discriminant of Characteristic Polynomial: disc(p_A) = prod_(i<j) (lambda_i - lambda_j)**2 = 0 <=> repeated eigenvalue; for real symmetric A it is a sum of squares of polynomials in the entries (Ilyushechkin)
+Integer Matrices: p_A has integer coefficients; eigenvalues are algebraic integers; rational eigenvalues of an integer matrix are integers (rational root theorem)
+Companion Characteristic Link: every monic polynomial p is the characteristic and minimal polynomial of its companion matrix, so every algebraic number is an eigenvalue of an integer matrix
+
+
+==================== EIGENVALUES OF STRUCTURED MATRIX FAMILIES (CLOSED FORMS) ====================
+
+Structured Families Table 1 (elementary, block, Toeplitz and circulant):
+
+| matrix family (size n unless stated) | eigenvalues / eigenvectors (closed form, conditions) |
+|---|---|
+| **Diagonal, triangular and block** | |
+| diag(d_1, ..., d_n) | eigenvalues d_i with eigenvectors e_i; mu_g = mu_a |
+| Upper or lower triangular T | eigenvalues T_(ii) with multiplicity = number of repeats on the diagonal; diagonalizable iff mu_g = mu_a for each |
+| Block diagonal diag(A_1, ..., A_k) | sigma = union of sigma(A_i); eigenvectors padded with zeros; p_A = prod p_(A_i) |
+| Block triangular [A, B; 0, D] | sigma = sigma(A) union sigma(D) with multiplicities added (B arbitrary) |
+| Scalar matrix c*I | single eigenvalue c, mu_a = mu_g = n; every vector is an eigenvector |
+| Zero matrix | eigenvalue 0 with mu_a = mu_g = n |
+| Jordan block J_m(lambda) = lambda*I + N (N superdiagonal ones) | single eigenvalue lambda, mu_a = m, mu_g = 1, eigenvector e_1; minimal polynomial (t - lambda)**m |
+| Power of Jordan block J_m(lambda)**k | single eigenvalue lambda**k; J_m(lambda)**k has entries C(k, j)*lambda**(k-j) on the j-th superdiagonal; for lambda != 0 and k >= 1 still one Jordan block |
+| Direct sum of Jordan blocks diag(J_(m_1)(lambda), ..., J_(m_r)(lambda)) | eigenvalue lambda, mu_a = sum m_i, mu_g = r, index = max m_i |
+| Companion matrix C(p), p(t) = t**n + a_(n-1)*t**(n-1) + ... + a_0 (last column -a_i or last row, either convention) | p_C = p, m_C = p (nonderogatory); mu_g = 1 for every eigenvalue; eigenvector (1, lambda, ..., lambda**(n-1))^T for the transposed/last-row convention |
+| Bidiagonal with diagonal a and superdiagonal b != 0 | eigenvalue a, mu_a = n, mu_g = 1 (single Jordan block) |
+| Rank-one matrix u*v^T | eigenvalues v^T*u and 0 (multiplicity n-1); diagonalizable iff v^T*u != 0; if v^T*u = 0 it is nilpotent with N**2 = 0 |
+| Nilpotent matrix N (N**k = 0) | all eigenvalues 0, p_N(t) = t**n, index of nilpotency <= n; Jordan blocks of sizes <= k |
+| Idempotent matrix E (E**2 = E) | eigenvalues in {0, 1}; always diagonalizable; mu_a(1) = rank(E) = tr(E) |
+| Involutory matrix S (S**2 = I) | eigenvalues in {+1, -1}; diagonalizable; tr(S) = (mult of +1) - (mult of -1) |
+| Matrix with A**k = I | eigenvalues are k-th roots of unity, diagonalizable (minimal polynomial divides t**k - 1 with distinct roots) |
+| Matrix with A**2 = -I | eigenvalues +-i; real such A has even n and is a complex structure (similar to [0, -I; I, 0]) |
+| Matrix with all row sums equal to r | r is an eigenvalue with eigenvector 1 = (1, ..., 1)^T |
+| Matrix with all column sums equal to c | c is an eigenvalue with left eigenvector 1^T |
+| All-ones matrix J = 1*1^T | eigenvalues n (eigenvector 1) and 0 (multiplicity n-1) |
+| a*I + b*J | eigenvalues a + n*b (once, eigenvector 1) and a (n-1 times) |
+| Matrix (a - b)*I + b*J (equicorrelation, a on diagonal, b off diagonal) | eigenvalues a + (n-1)*b once and a - b with multiplicity n-1; positive definite iff -1/(n-1) < b/a < 1 for a > 0 |
+| **Tridiagonal Toeplitz families** | |
+| Symmetric tridiagonal Toeplitz tridiag(b, a, b) | lambda_k = a + 2*b*cos(k*pi/(n+1)), k = 1..n; eigenvector v_j = sin(j*k*pi/(n+1)) |
+| Nonsymmetric tridiagonal Toeplitz (subdiagonal c, diagonal a, superdiagonal b), b*c != 0 | lambda_k = a + 2*sqrt(b*c)*cos(k*pi/(n+1)), k = 1..n; eigenvector v_j = (c/b)**(j/2) * sin(j*k*pi/(n+1)); real iff b*c > 0 |
+| 1D discrete Laplacian (Dirichlet) tridiag(-1, 2, -1) | lambda_k = 2 - 2*cos(k*pi/(n+1)) = 4*sin**2(k*pi/(2*(n+1))), k = 1..n; in (0, 4); cond_2 ~ 4*(n+1)**2/pi**2 |
+| Discrete Laplacian with Neumann ends (corner diagonal entries 1) | lambda_k = 2 - 2*cos(k*pi/n), k = 0..n-1; eigenvector cos((j - 1/2)*k*pi/n); zero eigenvalue with eigenvector 1 |
+| tridiag(1, 0, 1) with A_(11) = 1 (one modified corner) | lambda_k = 2*cos((2*k - 1)*pi/(2*n + 1)), k = 1..n |
+| tridiag(1, 0, 1) with A_(11) = A_(nn) = 1 | lambda_k = 2*cos((k - 1)*pi/n), k = 1..n |
+| Periodic tridiagonal circulant (corners b, entries b, a, b) | lambda_k = a + 2*b*cos(2*pi*k/n), k = 0..n-1; eigenvectors Fourier modes; double eigenvalues for 0 < k < n/2 |
+| Antiperiodic tridiagonal (corner entries -b) | lambda_k = a + 2*b*cos((2*k + 1)*pi/n), k = 0..n-1 |
+| Second-difference with Dirichlet-Neumann ends tridiag(-1, 2, -1) with A_(nn) = 1 | lambda_k = 2 - 2*cos((2*k - 1)*pi/(2*n + 1)), k = 1..n |
+| 2D discrete Laplacian (5-point, Dirichlet, n x n grid, N = n**2) | lambda_(jk) = 4 - 2*cos(j*pi/(n+1)) - 2*cos(k*pi/(n+1)), j, k = 1..n; eigenvector sin(j*pi*x)*sin(k*pi*y) sampled on the grid; Kronecker sum T kron I + I kron T |
+| 3D discrete Laplacian (7-point, Dirichlet, n**3 grid) | lambda_(ijk) = 6 - 2*cos(i*pi/(n+1)) - 2*cos(j*pi/(n+1)) - 2*cos(k*pi/(n+1)) |
+| **Circulant, Toeplitz, Hankel** | |
+| Circulant C(c_0, ..., c_(n-1)) (C_(jk) = c_((k-j) mod n)) | lambda_k = sum_(j=0..n-1) c_j * w**(j*k), w = e**(2*pi*i/n), k = 0..n-1; eigenvector v_k = (1, w**k, ..., w**((n-1)*k))^T / sqrt(n); C normal |
+| Cyclic shift (forward) S: S*e_j = e_(j+1 mod n) | eigenvalues w**k, k = 0..n-1 (all n-th roots of unity, simple), eigenvectors Fourier modes; characteristic polynomial t**n - 1 |
+| Symmetric circulant (c_j = c_(n-j)) | lambda_k = c_0 + sum_(j=1..n-1) c_j*cos(2*pi*j*k/n), real; lambda_k = lambda_(n-k) |
+| Anticirculant / negacirculant (corner entries -c) | eigenvalues sum_j c_j*(e**(i*pi*(2*k+1)/n))**j, k = 0..n-1; roots-of-(-1) analog of circulant |
+| Block circulant with blocks A_0, ..., A_(m-1) | sigma = union over k of sigma(sum_j A_j * w**(j*k)), w = e**(2*pi*i/m) |
+| Circulant matrix of (1, 1, 0, ..., 0) = I + S | eigenvalues 1 + w**k, with abs value 2*abs(cos(pi*k/n)); singular iff n even |
+| Toeplitz matrix T_n(f) with symbol f(theta) = sum_k t_k e**(i*k*theta) real | Hermitian T_n; eigenvalues in (ess inf f, ess sup f) (Szego); distribution of eigenvalues follows f (first Szego theorem: (1/n)*sum F(lambda_j) -> (1/(2*pi))*integral(0..2*pi) F(f(theta)) dtheta) |
+| Hankel matrix H = (h_(i+j)) real symmetric | real eigenvalues; Hankel operators are compact when the symbol is continuous (Hartman); singular values of Hilbert Hankel operator fill [0, pi] |
+| Exchange (flip) matrix J_n (ones on antidiagonal) | J**2 = I, eigenvalues +1 with multiplicity ceil(n/2) and -1 with multiplicity floor(n/2); eigenvectors symmetric / antisymmetric vectors |
+| Persymmetric and centrosymmetric matrices | spectrum splits into eigenvalues of two half-size blocks (symmetric and skew-symmetric modes) |
+| **Unitary and orthogonal families** | |
+| Hadamard matrix (Sylvester construction, symmetric, size n = 2**k, k >= 1) | eigenvalues +sqrt(n) and -sqrt(n), each with multiplicity n/2; H**2 = n*I |
+| General real Hadamard matrix H (H*H^T = n*I) | singular values all sqrt(n); eigenvalues have abs value sqrt(n) |
+| Unitary DFT matrix F_n = (w**(j*k))/sqrt(n), w = e**(-2*pi*i/n) | F**4 = I, eigenvalues in {1, -1, -i, i}; multiplicities of (1, -1, -i, i) are (floor(n/4) + 1, floor((n+2)/4), floor((n+1)/4), floor((n-1)/4)); Hermite functions are eigenfunctions of the continuous transform |
+| Permutation matrix with cycle lengths l_1, ..., l_r | eigenvalues = union over cycles of the l_i-th roots of unity; eigenvalue 1 has multiplicity r (number of cycles); always diagonalizable; p(t) = prod (t**(l_i) - 1) |
+| Transposition (swap) permutation | eigenvalues +1 (n - 1 times) and -1 (once) |
+| Rotation R(theta) in the plane | eigenvalues e**(+-i*theta) with eigenvectors (1, -+i)^T/sqrt(2); real-diagonalizable only for theta in {0, pi} |
+| Rotation in R**3 about unit axis u by angle theta | eigenvalues 1 (eigenvector u), e**(+-i*theta); tr = 1 + 2*cos(theta) so theta = arccos((tr(R) - 1)/2) |
+| General orthogonal Q in R**(n x n) | eigenvalues come in conjugate pairs on the unit circle plus +-1; det(Q) = (-1)**(mult of -1); real normal form blockdiag(R(theta_1), ..., R(theta_k), +-1) |
+| Givens rotation G(i, j, theta) | eigenvalues e**(+-i*theta) (block on the i, j plane) and 1 with multiplicity n - 2 |
+| Householder reflector H = I - 2*v*v^H/(v^H*v) | eigenvalue -1 (eigenvector v) once and +1 (n - 1 times, eigenspace v perp); det(H) = -1 |
+| Generalized Householder I - (1 - tau)*v*v^H/(v^H*v), abs(tau) = 1 | eigenvalue tau (eigenvector v) and 1 (n - 1 times); unitary |
+| Reflection through a subspace (2P - I, P orthogonal projection) | eigenvalue +1 on range(P), -1 on its orthogonal complement |
+| Orthogonal projection P onto subspace of dimension r | eigenvalues 1 (multiplicity r) and 0 (multiplicity n - r); eigenspaces range(P) and null(P); tr(P) = r |
+| Oblique projection E (E**2 = E, E != E^H) | eigenvalues 0 and 1, diagonalizable, but eigenvectors not orthogonal; norm(E)_2 = 1/sin(theta) with theta the minimal angle between range(E) and null(E) (E != 0, I) |
+| Quaternion left-multiplication matrix of unit quaternion q = a + b*i + c*j + d*k (4x4 real) | eigenvalues a +- i*sqrt(b**2 + c**2 + d**2), each double (a = cos(theta), so e**(+-i*theta)) |
+| Cayley transform (I - S)*(I + S)**(-1) of real skew S | orthogonal, eigenvalues (1 - i*b)/(1 + i*b) = e**(-2*i*arctan(b)) for eigenvalues i*b of S |
+| Matrix exponential e**A | eigenvalues e**(lambda_i); eigenvectors of A; det = e**(tr A); e**A is normal iff A is normal |
+
+
+Structured Families Table 2 (named matrices, updates, Markov, graphs, products):
+
+| matrix family | eigenvalues / spectral structure (closed form, conditions) |
+|---|---|
+| **Named dense matrices** | |
+| Hilbert matrix H_n = (1/(i + j - 1)) | symmetric positive definite, all eigenvalues in (0, pi) with lambda_max -> pi (Hilbert inequality, infinite Hilbert matrix has spectrum [0, pi], norm pi); lambda_min decays like (1 + sqrt(2))**(-4*n) up to polynomial factors |
+| Hilbert matrix condition number | kappa_2(H_n) ~ (1 + sqrt(2))**(4*n + 4) / (2**(15/4) * sqrt(pi*n)) as n -> inf (about e**(3.525*n)); H_n**(-1) has integer entries |
+| Pascal matrix P_n = (C(i + j - 2, i - 1)) symmetric | det = 1, P = L*L^T with L lower triangular Pascal; spectrum closed under lambda -> 1/lambda (P similar to P**(-1)); p_P palindromic (reciprocal) |
+| Lower triangular Pascal matrix L (C(i - 1, j - 1)) | all eigenvalues 1, single Jordan block (nonderogatory); L**(-1) has entries (-1)**(i-j)*C(i - 1, j - 1) |
+| Cauchy matrix C_(ij) = 1/(x_i + y_j) with x_i = y_i > 0 distinct | symmetric positive definite (all eigenvalues > 0) ; det = prod_(i<j) (x_j - x_i)*(y_j - y_i) / prod_(i,j) (x_i + y_j) |
+| Vandermonde matrix V = (x_i**(j-1)) | nonsingular iff x_i distinct; for nodes on the unit circle (roots of unity) V/sqrt(n) = DFT is unitary; real node Vandermonde matrices are exponentially ill-conditioned |
+| Kac-Murdock-Szego matrix K_(ij) = rho**abs(i - j), abs(rho) < 1 | SPD, det = (1 - rho**2)**(n-1); K**(-1) = (1/(1 - rho**2))*tridiag(-rho, 1 + rho**2, -rho) with corner diagonal entries 1; eigenvalues lambda_k = (1 - rho**2)/(1 - 2*rho*cos(theta_k) + rho**2) with theta_k the n roots in (0, pi) of sin((n+1)*theta) - 2*rho*sin(n*theta) + rho**2*sin((n-1)*theta) = 0; all in ((1 - abs(rho))/(1 + abs(rho)), (1 + abs(rho))/(1 - abs(rho))) |
+| Min matrix M_(ij) = min(i, j) | eigenvalues lambda_k = 1/(4*sin**2((2*k - 1)*pi/(2*(2*n + 1)))) = 1/(2 - 2*cos((2*k - 1)*pi/(2*n + 1))), k = 1..n (inverse of tridiag(-1, 2, -1) with last corner 1) |
+| Matrix min(i, j) inverse | tridiag(-1, 2, -1) with A_(nn) = 1; this is the covariance of Brownian motion at integer times |
+| Brownian bridge covariance C_(ij) = (min(i, j) - i*j/(n+1))/(n+1) (times s_i = i/(n+1)) | C = T**(-1)/(n+1) with T = tridiag(-1, 2, -1); eigenvalues 1/((n+1)*(2 - 2*cos(k*pi/(n+1)))), k = 1..n |
+| Frank matrix | eigenvalues come in reciprocal pairs and are real positive; the smallest are ill-conditioned (standard test for eigensolvers) |
+| Wilkinson W_n^+ (symmetric tridiagonal, off-diagonals 1, diagonal abs(i - (n+1)/2)) | eigenvalues occur in extremely close pairs at the top of the spectrum, a standard test case for tridiagonal eigensolvers |
+| Jordan-Wielandt matrix [0, A; A^H, 0] | eigenvalues +-sigma_i(A) and 0 with multiplicity abs(m - n); links SVD to Hermitian eigenproblem |
+| Gram matrix G = X^H*X | Hermitian PSD, eigenvalues sigma_i(X)**2 (plus zeros); nonzero eigenvalues equal those of X*X^H |
+| Normal-equation matrix A^T*A | SPD iff A has full column rank; kappa_2(A^T*A) = kappa_2(A)**2 |
+| **Rank-one updates, arrowhead, bordered** | |
+| Identity plus rank one I + u*v^H | eigenvalues 1 + v^H*u (eigenvector u) and 1 (multiplicity n - 1); det = 1 + v^H*u |
+| Diagonal plus rank-one D + rho*z*z^T (rho != 0, d_i distinct, z_i != 0) | eigenvalues are the n roots of the secular equation 1 + rho*sum_i z_i**2/(d_i - lambda) = 0; eigenvector (D - lambda*I)**(-1)*z; for rho > 0 they strictly interlace d_1 < lambda_1 < d_2 < ... < d_n < lambda_n |
+| Rank-one update A + rho*u*u^T (A symmetric, rho > 0) | eigenvalues interlace: lambda_k(A) <= lambda_k(A + rho*u*u^T) <= lambda_(k+1)(A) (k < n, ascending order); sum of shifts = rho*norm(u)**2 |
+| Arrowhead matrix [diag(d), z; z^T, alpha] (d_i distinct, z_i != 0) | eigenvalues are the n + 1 roots of alpha - lambda - sum_i z_i**2/(d_i - lambda) = 0, which interlace the d_i |
+| Bordered matrix [A, b; b^T, c] (A symmetric n x n) | eigenvalues interlace those of A (Cauchy); roots of c - lambda - b^T*(A - lambda*I)**(-1)*b = 0 outside sigma(A) |
+| Block matrix [0, B; B^H, 0] | eigenvalues +-sigma_i(B), 0 with multiplicity abs(m - n) |
+| Block matrix [A, B; B, A] | sigma = sigma(A + B) union sigma(A - B) |
+| Block matrix [A, B; -B, A] (real A, B) | sigma = sigma(A + i*B) union sigma(A - i*B) |
+| Schur complement determinant criterion | lambda in sigma([A, B; C, D]) off sigma(A) iff det(D - lambda*I - C*(A - lambda*I)**(-1)*B) = 0 |
+| Matrix I - 2*P with P orthogonal projection | eigenvalues -1 (on range P) and +1 (on null P); a reflection |
+| Fixed-rank structure: A = B*C with B in C**(n x r), C in C**(r x n) | at most r nonzero eigenvalues, equal to eigenvalues of C*B (r x r) |
+| Eigenvalues of A + t*I and exponentials | e**(t*A) has eigenvalues e**(t*lambda_i); (I - t*A)**(-1) has 1/(1 - t*lambda_i) when t*lambda_i != 1 |
+| **Stochastic and nonnegative matrices** | |
+| Row-stochastic matrix P (P >= 0, P*1 = 1) | rho(P) = 1, eigenvalue 1 with eigenvector 1; all eigenvalues lie in the closed unit disc; left Perron vector pi (stationary distribution) |
+| Irreducible stochastic matrix | eigenvalue 1 is simple; unique stationary distribution pi > 0; the peripheral eigenvalues are the h-th roots of unity where h is the period |
+| Primitive stochastic matrix (irreducible, aperiodic) | 1 is the unique eigenvalue of modulus 1; P**k -> 1*pi^T geometrically with rate abs(lambda_2)**k |
+| Reducible stochastic matrix | eigenvalue 1 has multiplicity equal to the number of closed communicating classes; spectrum is the union over classes (Frobenius normal form) |
+| Doubly stochastic matrix | eigenvalues in the unit disc with 1 having eigenvector 1; uniform distribution is stationary; Birkhoff: convex hull of permutation matrices |
+| Reversible Markov chain (pi_i*P_ij = pi_j*P_ji) | P is similar to the symmetric matrix D**(1/2)*P*D**(-1/2) (D = diag(pi)), so all eigenvalues are real in [-1, 1] |
+| Lazy chain (I + P)/2 | eigenvalues (1 + lambda_i)/2 in [0, 1] for reversible P; no negative eigenvalues |
+| Random walk on d-regular graph P = A/d | eigenvalues lambda_i(A)/d; spectral gap 1 - lambda_2(A)/d |
+| Birth-death chain (tridiagonal P with positive off-diagonals) | reversible; eigenvalues real and simple, in [-1, 1] |
+| Two-state chain [1 - a, a; b, 1 - b] | eigenvalues 1 and 1 - a - b; stationary distribution (b, a)/(a + b); P**k -> 1*pi^T at rate abs(1 - a - b)**k |
+| Random walk on cycle C_n (steps +-1 with prob 1/2) | eigenvalues cos(2*pi*k/n), k = 0..n-1; relaxation time ~ n**2/(2*pi**2) |
+| Ehrenfest urn / random walk on hypercube (d bits) | eigenvalues 1 - 2*j/d with multiplicity C(d, j), j = 0..d (for the simple hypercube walk with one coordinate flip per step) |
+| Top-to-random shuffle chain | eigenvalues j/n for j = 0..n-2 and 1, with multiplicity of j/n equal to the number of permutations of n with exactly j fixed points |
+| Generator (rate) matrix Q of a CTMC (Q*1 = 0, off-diagonal >= 0) | eigenvalues have Re(lambda) <= 0; 0 is an eigenvalue with eigenvector 1; e**(t*Q) is stochastic |
+| Metzler matrix (off-diagonal >= 0) | spectral abscissa alpha(A) = max Re(lambda) is itself a real eigenvalue with a nonnegative eigenvector |
+| Nonnegative irreducible matrix A | Perron root rho(A) > 0 is a simple eigenvalue with a positive eigenvector; the only eigenvector that is nonnegative (up to scale) |
+| Nonnegative matrix with period h | spectrum is invariant under rotation by 2*pi/h; exactly h eigenvalues of modulus rho(A), namely rho(A)*e**(2*pi*i*k/h) |
+| M-matrix A = s*I - B (B >= 0, s >= rho(B)) | eigenvalues have Re(lambda) >= s - rho(B) >= 0; nonsingular M-matrix iff s > rho(B) iff all eigenvalues have positive real part iff A**(-1) >= 0 |
+| **Graph spectra: adjacency A and Laplacian L = D - A** | |
+| Path P_n adjacency | lambda_k = 2*cos(k*pi/(n+1)), k = 1..n; eigenvector sin(j*k*pi/(n+1)); bipartite, spectrum symmetric about 0 |
+| Path P_n Laplacian | mu_k = 2 - 2*cos(k*pi/n), k = 0..n-1; Fiedler value 2 - 2*cos(pi/n) ~ pi**2/n**2 |
+| Cycle C_n adjacency | lambda_k = 2*cos(2*pi*k/n), k = 0..n-1 |
+| Cycle C_n Laplacian | mu_k = 2 - 2*cos(2*pi*k/n) = 4*sin**2(pi*k/n), k = 0..n-1; algebraic connectivity 2 - 2*cos(2*pi/n) |
+| Complete graph K_n adjacency | n - 1 (once) and -1 (multiplicity n - 1) |
+| Complete graph K_n Laplacian | 0 (once) and n (multiplicity n - 1) |
+| Star K_(1, n-1) adjacency | +-sqrt(n - 1) and 0 (multiplicity n - 2) |
+| Star K_(1, n-1) Laplacian | 0, 1 (multiplicity n - 2), n |
+| Complete bipartite K_(a, b) adjacency | +-sqrt(a*b) and 0 (multiplicity a + b - 2) |
+| Complete bipartite K_(a, b) Laplacian | 0, a (multiplicity b - 1), b (multiplicity a - 1), a + b |
+| Complete multipartite / Turan-type regular K_(m*s) with m parts of size s | adjacency (m - 1)*s (once), 0 (m*(s - 1) times), -s (m - 1 times) |
+| Hypercube Q_d adjacency | d - 2*j with multiplicity C(d, j), j = 0..d; eigenvector (-1)**(x . S) indexed by subsets S |
+| Hypercube Q_d Laplacian | 2*j with multiplicity C(d, j), j = 0..d; algebraic connectivity 2 |
+| Petersen graph adjacency | 3 (mult 1), 1 (mult 5), -2 (mult 4); strongly regular srg(10, 3, 0, 1) |
+| Petersen graph Laplacian | 0 (mult 1), 2 (mult 5), 5 (mult 4) |
+| Cartesian product G square H | adjacency eigenvalues lambda_i(G) + mu_j(H); Laplacian eigenvalues likewise; A = A_G kron I + I kron A_H |
+| Grid graph P_m square P_n | adjacency 2*cos(j*pi/(m+1)) + 2*cos(k*pi/(n+1)); Laplacian (2 - 2*cos(j*pi/m)) + (2 - 2*cos(k*pi/n)), j = 0..m-1, k = 0..n-1 |
+| Torus graph C_m square C_n | adjacency 2*cos(2*pi*j/m) + 2*cos(2*pi*k/n); Laplacian 4 - 2*cos(2*pi*j/m) - 2*cos(2*pi*k/n) |
+| Tensor (categorical) product G x H | adjacency eigenvalues lambda_i(G)*mu_j(H) |
+| Strong product G boxtimes H | adjacency (lambda_i + 1)*(mu_j + 1) - 1 |
+| Complement of regular graph G (degree k, n vertices) | adjacency eigenvalues n - k - 1 (eigenvector 1) and -1 - lambda_i(G) for the other eigenvalues |
+| Line graph of d-regular graph G (n vertices) | adjacency eigenvalues lambda_i(G) + d - 2 and -2 (multiplicity m - n for m edges, if m > n) |
+| Cayley graph of abelian group with generating set S = -S | eigenvalues sum_(s in S) chi(s) over the characters chi of the group; cycle (Z_n, S = {+-1}) gives 2*cos(2*pi*k/n); hypercube (Z_2**d, S = unit vectors) gives d - 2*abs(x) for x of Hamming weight abs(x) |
+| Strongly regular graph srg(n, k, a, c) | adjacency eigenvalues k and the two roots theta of theta**2 - (a - c)*theta - (k - c) = 0 |
+| Paley graph on q = 1 mod 4 prime power vertices | srg(q, (q-1)/2, (q-5)/4, (q-1)/4), eigenvalues (q - 1)/2 (once) and (-1 +- sqrt(q))/2 each with multiplicity (q - 1)/2 |
+| Regular graph, Laplacian vs adjacency | for d-regular G, L = d*I - A so mu_i = d - lambda_i with the same eigenvectors; normalized Laplacian eigenvalues 1 - lambda_i/d |
+| Graph Laplacian general facts | L PSD, 0 = mu_1 <= ... <= mu_n <= 2*d_max; multiplicity of 0 = number of connected components; mu_n <= n; sum mu_i = 2*abs(E) |
+| Matrix-tree theorem | number of spanning trees tau(G) = (1/n)*prod_(i=2..n) mu_i = det of any (n-1)x(n-1) principal minor of L |
+| Normalized Laplacian L_sym = I - D**(-1/2)*A*D**(-1/2) | eigenvalues in [0, 2]; 2 attained iff a bipartite component; same spectrum as I - D**(-1)*A (random-walk Laplacian) |
+| Bipartite graph adjacency | spectrum symmetric about 0 (A = [0, B; B^T, 0]); eigenvalues +-sigma_i(B) |
+| Largest adjacency eigenvalue bounds | average degree <= lambda_1 <= d_max; for connected G, lambda_1 = d_max iff G regular; lambda_1 >= sqrt(d_max) |
+| Number of closed walks | tr(A**k) = sum_i lambda_i**k; tr(A**3) = 6*(number of triangles) |
+| Hoffman chromatic bound | chi(G) >= 1 - lambda_1/lambda_n for graphs with at least one edge |
+| Hoffman ratio (independence) bound for d-regular G | alpha(G) <= n*(-lambda_n)/(d - lambda_n) |
+| Expander mixing lemma (d-regular, lambda = max(abs(lambda_2), abs(lambda_n))) | abs(e(S, T) - d*abs(S)*abs(T)/n) <= lambda*sqrt(abs(S)*abs(T)) |
+| Alon-Boppana / Ramanujan | lambda_2 >= 2*sqrt(d - 1) - o(1) for d-regular graphs of growing size; Ramanujan graph has abs(lambda) <= 2*sqrt(d - 1) for all nontrivial lambda |
+| **Kronecker product and sum** | |
+| Kronecker product A kron B | eigenvalues lambda_i(A)*mu_j(B), eigenvectors x_i kron y_j (A is m x m, B is n x n); tr = tr(A)*tr(B), det = det(A)**n*det(B)**m |
+| Kronecker sum A kron I_n + I_m kron B | eigenvalues lambda_i + mu_j with eigenvectors x_i kron y_j; e**(A kron I + I kron B) = e**A kron e**B |
+| Kronecker product of unitary / Hermitian | stays unitary / Hermitian; singular values multiply |
+| Hadamard (entrywise) product A o B, A and B Hermitian PSD | A o B is PSD (Schur product); lambda_min(A o B) >= lambda_min(A)*min_i B_(ii) and lambda_max(A o B) <= lambda_max(A)*max_i B_(ii) |
+| Sylvester operator X -> A*X + X*B | eigenvalues lambda_i(A) + mu_j(B) (it is the Kronecker sum I kron A + B^T kron I on vec(X)) |
+| Lyapunov operator X -> A*X + X*A^H | eigenvalues lambda_i + conj(lambda_j); invertible iff no pair with lambda_i + conj(lambda_j) = 0 |
+| Commutator operator ad_A: X -> A*X - X*A | eigenvalues lambda_i - lambda_j (n**2 of them); 0 has multiplicity at least n; kernel is the centralizer of A |
+| Symmetric square (second compound / Sym**2) | eigenvalues lambda_i*lambda_j, i <= j (n*(n+1)/2 of them) |
+| k-th compound matrix C_k(A) | eigenvalues prod_(i in I) lambda_i over k-subsets I (C(n, k) of them); det(C_k(A)) = det(A)**C(n-1, k-1); C_2(A) is the exterior square |
+| Adjugate matrix | eigenvalues prod_(j != i) lambda_j = det(A)/lambda_i (when lambda_i != 0) |
+
+
+==================== SPECTRAL THEOREMS, CANONICAL FORMS & DEFINITENESS ====================
+
+Spectral Theorems and Normal Matrices:
+
+Normal Matrix Characterizations: A*A^H = A^H*A <=> A = U*Lambda*U^H with U unitary <=> A has an orthonormal eigenbasis <=> norm(A*x)_2 = norm(A^H*x)_2 for all x <=> sum abs(lambda_i)**2 = norm(A)_F**2 <=> A^H = p(A) for some polynomial p
+Real Symmetric Spectral Theorem: A = A^T in R**(n x n) => A = Q*Lambda*Q^T, Q orthogonal, Lambda = diag of real eigenvalues; A = sum_i lambda_i*q_i*q_i^T (spectral resolution)
+Hermitian Spectral Theorem: A = A^H => real eigenvalues, A = U*Lambda*U^H; eigenvectors for distinct eigenvalues are orthogonal
+Unitary Spectral Theorem: U^H*U = I => abs(lambda) = 1, U = V*diag(e**(i*theta_k))*V^H
+Real Orthogonal Normal Form: Q orthogonal => Q = P*blockdiag(R(theta_1), ..., R(theta_k), I_p, -I_q)*P^T with P orthogonal
+Skew-Hermitian Spectral Theorem: A^H = -A => eigenvalues purely imaginary, A = U*diag(i*b_k)*U^H
+Real Skew-Symmetric Normal Form: A = -A^T real => A = Q*blockdiag([0, b_1; -b_1, 0], ..., [0, b_k; -b_k, 0], 0, ..., 0)*Q^T; nonzero eigenvalues +-i*b_j; rank is even; det(A) = 0 for odd n and det(A) = Pf(A)**2
+Real Normal Matrix Normal Form: real normal A = Q*blockdiag(a_1*I + b_1*J_2, ..., real scalars)*Q^T, blocks [a, b; -b, a] with eigenvalues a +- i*b
+Positive (Semi)Definite Spectral Characterization: A = A^H is PSD <=> all lambda_i >= 0 <=> A = B^H*B; PD <=> all lambda_i > 0
+Spectral Resolution: A = sum_k lambda_k*P_k with orthogonal projectors P_k P_j = delta_(kj)*P_k, sum P_k = I (distinct eigenvalues lambda_k)
+Functional Calculus (Normal): f(A) = U*f(Lambda)*U^H = sum_k f(lambda_k)*P_k; norm(f(A))_2 = max_i abs(f(lambda_i))
+Square Root of PSD: unique PSD B with B**2 = A given by B = U*Lambda**(1/2)*U^H
+Simultaneous Diagonalization (Commuting): diagonalizable A, B commute <=> simultaneously diagonalizable by one similarity; commuting normal matrices are simultaneously unitarily diagonalizable
+Commuting Family: any commuting family of matrices has a common eigenvector and is simultaneously unitarily triangularizable (Schur); hermitian commuting family is simultaneously diagonalizable
+Simultaneous Diagonalization by Congruence: if A is Hermitian and B is Hermitian positive definite, there is invertible X with X^H*A*X = Lambda and X^H*B*X = I (generalized eigenvectors)
+Two Quadratic Forms: for A, B Hermitian with some combination alpha*A + beta*B positive definite, A and B are simultaneously diagonalizable by congruence
+Exponential of Commuting Hermitian Sum: A*B = B*A and A, B Hermitian => e**(i*A)*e**(i*B) = e**(i*(A + B)); conversely Lie-Trotter product formula lim (e**(A/k)*e**(B/k))**k = e**(A+B) holds for all A, B
+Schur Decomposition: every A has A = U*T*U^H, U unitary, T upper triangular with eigenvalues of A on diagonal in any prescribed order; normal <=> T diagonal
+Real Schur Decomposition: real A has A = Q*T*Q^T, T quasi-upper-triangular with 1x1 and 2x2 diagonal blocks; 2x2 blocks carry complex conjugate pairs
+Jordan Decomposition Existence and Uniqueness: A = S*J*S**(-1) with J a direct sum of Jordan blocks, unique up to block order; for eigenvalue lambda with r_k = rank((A - lambda*I)**k) the number of blocks of size exactly k is r_(k-1) - 2*r_k + r_(k+1)
+Real Jordan Form: complex pair a +- i*b is realized by block [a, b; -b, a] on the diagonal and I_2 on the superdiagonal of the block structure
+Jordan Form of Nilpotent: sizes of blocks form a partition of n; number of blocks = dim N(N); N**k = 0 <=> largest block <= k
+Jordan Form and Similarity: A ~ B <=> same Jordan form <=> same ranks of (A - lambda*I)**k for all lambda, k; A ~ A^T always (every matrix is similar to its transpose)
+Rational (Frobenius) Canonical Form: A is similar to a unique block diagonal of companion matrices of invariant factors d_1 | d_2 | ... | d_r (rational canonical form), sum deg d_i = n, d_r = m_A, prod d_i = p_A
+Smith Normal Form Link: invariant factors of A are the nonconstant diagonal entries of the Smith form of t*I - A over F[t]
+Cyclic Decomposition: F**n = direct sum of A-cyclic subspaces, one per invariant factor; A cyclic <=> m_A = p_A
+Polar Decomposition and Eigenvalues: A = U*P, P = (A^H*A)**(1/2) has eigenvalues sigma_i(A); for normal A, eigenvalues of A are sigma_i*e**(i*phi_i) with U having the phases
+Singular Values vs Eigenvalues: sigma_i(A)**2 = lambda_i(A^H*A) = lambda_i(A*A^H); abs(lambda_i(A)) = sigma_i(A) for all i iff A normal
+Weyl Product Inequalities: prod_(i<=k) abs(lambda_i(A)) <= prod_(i<=k) sigma_i(A) for k = 1..n (eigenvalues ordered by decreasing modulus) with equality at k = n
+Weyl Majorant Theorem: for any increasing f with f(e**t) convex in t, sum_(i<=k) f(abs(lambda_i)) <= sum_(i<=k) f(sigma_i); in particular sum abs(lambda_i)**p <= sum sigma_i**p for p > 0
+Takagi Factorization: complex symmetric A = A^T = U*Sigma*U^T with U unitary and Sigma = diag(singular values); eigenvalues of A are not directly the singular values
+Spectral Radius vs Singular Values: for Hermitian A singular values equal abs(lambda_i(A)); for general A, rho(A) <= sigma_1(A) = norm(A)_2
+Jordan-Chevalley Decomposition: A = S + N with S diagonalizable, N nilpotent, S*N = N*S, uniquely; S = sum_lambda lambda*P_lambda
+Eigenvalue-Eigenvector Perturbation of Simple Eigenvalue (Condition): condition number of a simple eigenvalue is 1/abs(y^H*x) for unit left/right eigenvectors y, x
+Orthogonal Invariants of Normal Matrices: two normal matrices are unitarily similar iff they have the same eigenvalues (multiplicities included); general unitary similarity classification is via Specht's trace conditions (words in A, A^H)
+Hermitian Matrix Inertia: In(A) = (n_+, n_-, n_0) numbers of positive, negative, zero eigenvalues; Sylvester's Law of Inertia: In(X^H*A*X) = In(A) for invertible X
+Haynsworth Inertia Additivity: In([A, B; B^H, D]) = In(A) + In(D - B^H*A**(-1)*B) for A Hermitian invertible
+Ostrowski Theorem: for invertible X, lambda_k(X*A*X^H) = theta_k*lambda_k(A) with theta_k in [sigma_min(X)**2, sigma_max(X)**2]
+
+Definiteness Criteria and Quadratic Forms:
+
+Sylvester Criterion (Positive Definite): Hermitian A is positive definite <=> all leading principal minors det(A_k) > 0 for k = 1..n
+Positive Semidefinite Criterion: Hermitian A is PSD <=> all principal minors (not only leading) are >= 0 (leading minors >= 0 is insufficient)
+Negative Definite Criterion: Hermitian A is negative definite <=> (-1)**k*det(A_k) > 0 for k = 1..n
+Cholesky Criterion: Hermitian A is positive definite <=> Cholesky factorization A = L*L^H exists with positive diagonal; breakdown (nonpositive pivot) <=> not PD
+Pivot Criterion: symmetric A is PD <=> Gaussian elimination without pivoting yields n positive pivots; the number of positive/negative pivots of LDL^T equals n_+ / n_-
+Diagonal Dominance Criterion: Hermitian with A_(ii) > sum_(j != i) abs(A_(ij)) for all i is positive definite; weak dominance with irreducibility and strict inequality in one row also gives PD
+Schur Complement Criterion: [A, B; B^H, D] > 0 <=> A > 0 and D - B^H*A**(-1)*B > 0 <=> D > 0 and A - B*D**(-1)*B^H > 0
+Gram Matrix Criterion: G is PSD <=> G = X^H*X for some X; PD iff X has independent columns
+Quadratic Form Classification: x^T*A*x > 0 for x != 0 (PD), >= 0 (PSD), <= 0 (NSD), < 0 (ND), indefinite if both signs occur; for real A only the symmetric part (A + A^T)/2 matters
+Principal Axes Theorem: x^T*A*x = sum_i lambda_i*y_i**2 in the coordinates y = Q^T*x; level sets {x^T*A*x = 1} are ellipsoids with semi-axes 1/sqrt(lambda_i) when A is PD
+Conic Classification (2x2): [a, b; b, c] is PD iff a > 0 and a*c - b**2 > 0; hyperbolic iff det < 0; parabolic iff det = 0
+Hessian Test: critical point is a strict local min if the Hessian is PD, local max if ND, saddle if indefinite; semidefinite case inconclusive
+Eigenvalue Positivity of Nonsymmetric Matrices: x^T*A*x > 0 for all x != 0 (A real) => all eigenvalues have positive real part (converse false)
+Positive Stable Matrix: all eigenvalues have Re(lambda) > 0; Lyapunov: A positive stable <=> exists H > 0 with A*H + H*A^H > 0
+Hurwitz Stable Matrix: all eigenvalues have Re(lambda) < 0 <=> exists P > 0 with A^T*P + P*A < 0 (Lyapunov equation A^T*P + P*A = -Q has a unique solution P > 0 for every Q > 0)
+Schur Stable Matrix (discrete time): rho(A) < 1 <=> exists P > 0 with A^T*P*A - P < 0 (Stein equation)
+Routh-Hurwitz Criterion: real polynomial t**n + a_1*t**(n-1) + ... + a_n has all roots with Re < 0 <=> all leading principal minors of the Hurwitz matrix are positive; necessary: all a_i > 0
+Hurwitz Conditions n = 2 and n = 3: t**2 + a*t + b is stable iff a > 0, b > 0; t**3 + a*t**2 + b*t + c is stable iff a > 0, c > 0, a*b > c
+Schur-Cohn / Jury Criterion: polynomial has all roots in the open unit disc iff the Schur-Cohn determinants (Jury table) satisfy the sign conditions; n = 2: t**2 + a*t + b with abs(b) < 1 and abs(a) < 1 + b
+Orthogonal Matrix Eigenvalue Test: Q real orthogonal and det(Q) = 1 in odd dimension => eigenvalue 1 (axis of rotation, Euler's theorem)
+Matrix with Positive Entries: all-positive A has a positive Perron eigenvalue and the corresponding eigenvector is positive; any other eigenvalue has strictly smaller modulus
+
+
+Physics Operators and Quantum Spectra:
+
+Physics Operator Spectra Table:
+
+| operator / matrix | eigenvalues and eigenvectors / spectrum |
+|---|---|
+| **Pauli and spin matrices** | |
+| sigma_x = [0, 1; 1, 0] | eigenvalues +1, -1; eigenvectors (1, 1)/sqrt(2), (1, -1)/sqrt(2) |
+| sigma_y = [0, -i; i, 0] | eigenvalues +1, -1; eigenvectors (1, i)/sqrt(2), (1, -i)/sqrt(2) |
+| sigma_z = [1, 0; 0, -1] | eigenvalues +1, -1; eigenvectors e_1, e_2 |
+| n . sigma = n_x*sigma_x + n_y*sigma_y + n_z*sigma_z (unit n) | eigenvalues +-1; (n . sigma)**2 = I; projectors (I +- n . sigma)/2 |
+| Spin-1/2 operators S = (hbar/2)*sigma | eigenvalues +-hbar/2 for each component; S**2 = (3/4)*hbar**2*I |
+| Pauli algebra | sigma_j*sigma_k = delta_(jk)*I + i*eps_(jkl)*sigma_l; products of Paulis are unitary with eigenvalues in {+-1, +-i} |
+| e**(i*theta*(n . sigma)) | = cos(theta)*I + i*sin(theta)*(n . sigma); eigenvalues e**(+-i*theta); SU(2) rotation by angle 2*theta |
+| Dirac gamma matrices (4x4, (gamma_0)**2 = I, (gamma_k)**2 = -I) | gamma_0 has eigenvalues +-1 (each double); gamma_k has eigenvalues +-i (each double) |
+| **Gell-Mann matrices (SU(3))** | |
+| lambda_3 = diag(1, -1, 0) | eigenvalues 1, -1, 0 |
+| lambda_8 = diag(1, 1, -2)/sqrt(3) | eigenvalues 1/sqrt(3) (double) and -2/sqrt(3) |
+| lambda_1, lambda_2, lambda_4, lambda_5, lambda_6, lambda_7 | each is a Pauli matrix embedded in a 2x2 block: eigenvalues +1, -1, 0 |
+| Gell-Mann normalization | tr(lambda_a*lambda_b) = 2*delta_(ab); [lambda_a, lambda_b] = 2*i*f_(abc)*lambda_c with structure constants f_(abc) |
+| Generalized Gell-Mann / SU(N) generators | N**2 - 1 traceless Hermitian matrices; diagonal Cartan generators have N - 1 independent members; eigenvalue spectra from embedded Pauli blocks |
+| **Angular momentum and ladder operators** | |
+| J_z in spin j | eigenvalues m*hbar, m = -j, -j+1, ..., j (2*j + 1 values, j integer or half-integer) |
+| J_x, J_y in spin j | same spectrum {m*hbar}, since rotations map J_z to J_x, J_y |
+| J**2 = J_x**2 + J_y**2 + J_z**2 | eigenvalue j*(j+1)*hbar**2 with multiplicity 2*j + 1 |
+| Ladder operators J_+- = J_x +- i*J_y | J_+- \|j, m> = hbar*sqrt(j*(j+1) - m*(m +- 1)) \|j, m +- 1>; J_+ is nilpotent of index 2*j + 1 (no nonzero eigenvalues) |
+| Commutators | [J_x, J_y] = i*hbar*J_z (cyclic); [J_z, J_+-] = +-hbar*J_+-; [J_+, J_-] = 2*hbar*J_z |
+| Addition of angular momenta j_1 + j_2 | total J takes values \|j_1 - j_2\|, ..., j_1 + j_2; spectrum of J_z total is the sumset of spectra; Clebsch-Gordan decomposition of Kronecker sum |
+| Orbital angular momentum L**2 on sphere | eigenvalues l*(l+1)*hbar**2, l = 0, 1, 2, ..., multiplicity 2*l + 1 (spherical harmonics Y_l^m) |
+| Spherical Laplacian (Laplace-Beltrami on S**2) | eigenvalues -l*(l+1), multiplicity 2*l + 1, eigenfunctions Y_l^m |
+| Laplace-Beltrami on S**(d-1) | eigenvalues -l*(l + d - 2) with multiplicity dim of degree-l harmonic polynomials in d variables |
+| Rigid rotor H = L**2/(2*I) | E_l = hbar**2*l*(l+1)/(2*I), degeneracy 2*l + 1 |
+| **Harmonic oscillator and hydrogen** | |
+| Number operator N = a^dagger*a | eigenvalues n = 0, 1, 2, ... (simple), eigenvectors \|n> = (a^dagger)**n \|0> / sqrt(n!) |
+| Harmonic oscillator H = hbar*omega*(N + 1/2) | E_n = hbar*omega*(n + 1/2), eigenfunctions Hermite functions psi_n(x) = (m*omega/(pi*hbar))**(1/4) / sqrt(2**n * n!) * H_n(x*sqrt(m*omega/hbar)) * e**(-m*omega*x**2/(2*hbar)) |
+| d-dimensional isotropic oscillator | E = hbar*omega*(n_1 + ... + n_d + d/2), degeneracy C(N + d - 1, d - 1) at level N = sum n_i |
+| Annihilation operator a | on l**2 every complex alpha is an eigenvalue: a \|alpha> = alpha \|alpha>, \|alpha> = e**(-abs(alpha)**2/2) * sum_n alpha**n/sqrt(n!) \|n> (coherent states) |
+| Creation operator a^dagger | has no eigenvalues on l**2 (point spectrum empty); a^dagger \|n> = sqrt(n + 1) \|n + 1> |
+| Truncated a_N (N x N) | nilpotent, a_N**N = 0, single Jordan block; truncated N-matrix diag(0, ..., N - 1) |
+| Position operator on tridiagonal Jacobi truncation of Hermite recurrence | eigenvalues = zeros of Hermite polynomial H_N (Golub-Welsch), giving Gauss-Hermite nodes |
+| Hydrogen atom H = -hbar**2*Laplacian/(2*m) - e**2/(4*pi*eps_0*r) | E_n = -13.6057 eV / n**2 (= -1/(2*n**2) Hartree), n = 1, 2, ...; degeneracy n**2 (2*n**2 with spin); l = 0..n-1, m = -l..l; continuum [0, inf) |
+| Hydrogen with Coulomb/Runge-Lenz symmetry | SO(4) symmetry explains the n**2 degeneracy (accidental degeneracy in l) |
+| Particle in 1D box [0, L] | E_n = n**2*pi**2*hbar**2/(2*m*L**2), eigenfunctions sqrt(2/L)*sin(n*pi*x/L), n = 1, 2, ... |
+| Particle in a periodic box of length L | E_n = (2*pi*hbar*n)**2/(2*m*L**2), n in Z, doubly degenerate for n != 0 |
+| Dirichlet Laplacian on interval (0, L) | eigenvalues (n*pi/L)**2, n >= 1, eigenfunctions sin(n*pi*x/L) |
+| Neumann Laplacian on interval (0, L) | eigenvalues (n*pi/L)**2, n >= 0, eigenfunctions cos(n*pi*x/L) |
+| Dirichlet Laplacian on rectangle (0, a) x (0, b) | eigenvalues pi**2*(m**2/a**2 + n**2/b**2), m, n >= 1 |
+| Dirichlet Laplacian on disc of radius R | eigenvalues (j_(m,k)/R)**2 where j_(m,k) is the k-th positive zero of Bessel J_m; m = 0 simple, m >= 1 double |
+| Dirichlet Laplacian on d-cube | sum of d one-dimensional eigenvalues (Kronecker sum structure) |
+| Morse and Poschl-Teller potentials | finite discrete spectra; Morse E_n = hbar*omega*(n + 1/2) - (hbar*omega)**2*(n + 1/2)**2/(4*D_e) for n < number of bound states |
+| Dirac delta well | single bound state E = -m*alpha**2/(2*hbar**2) for V = -alpha*delta(x) |
+| Tight-binding chain (ring of N sites, hopping t) | E_k = -2*t*cos(2*pi*k/N), k = 0..N-1; open chain E_k = -2*t*cos(k*pi/(N+1)) |
+| Two-level system (Hubbard dimer) H = [a, b; b, d] | E = (a + d)/2 +- sqrt(((a - d)/2)**2 + b**2); avoided crossing gap 2*abs(b) |
+| Landau levels | E_n = hbar*omega_c*(n + 1/2), degeneracy per unit area eB/h |
+| Density matrix rho | Hermitian, rho >= 0, tr(rho) = 1; eigenvalues are probabilities p_i; pure iff rho**2 = rho iff one eigenvalue is 1 |
+| Von Neumann entropy | S(rho) = -tr(rho*ln(rho)) = -sum_i p_i*ln(p_i) over eigenvalues of rho; 0 <= S <= ln(d) |
+| Schmidt decomposition and reduced density matrix | for pure bipartite state with singular values s_i, reduced states have eigenvalues s_i**2; entanglement entropy -sum s_i**2*ln(s_i**2) |
+
+
+==================== VARIATIONAL PRINCIPLES, INEQUALITIES & LOCALIZATION ====================
+
+Variational Characterizations (A Hermitian, eigenvalues lambda_1 <= ... <= lambda_n unless stated):
+
+Rayleigh Quotient Definition: R_A(x) = x^H*A*x / x^H*x for x != 0; real for Hermitian A; homogeneous of degree 0; stationary exactly at eigenvectors with value the eigenvalue
+Extreme Eigenvalues: lambda_min = min_(x != 0) R_A(x), lambda_max = max_(x != 0) R_A(x); gradient grad R = 2*(A*x - R*x)/(x^H*x)
+Rayleigh Quotient Error: for unit x with R(x) = rho, lambda_i the eigenvalue nearest rho and g the distance from rho to the other eigenvalues, abs(rho - lambda_i) <= norm(A*x - rho*x)**2 / g; also R(x) - lambda_k = O(norm(x - q_k)**2), quadratic in the eigenvector error
+Residual Bound (Kato/Temple): there is an eigenvalue with abs(lambda - rho) <= norm(A*x - rho*x)_2 for unit x (Hermitian A)
+Courant-Fischer (min-max): lambda_k = min_(dim V = k) max_(x in V, x != 0) R_A(x) = max_(dim V = n-k+1) min_(x in V, x != 0) R_A(x)
+Courant-Fischer (Orthogonality Form): lambda_k = min over x perp {q_1, ..., q_(k-1)} (true eigenvectors) of R_A(x) (Rayleigh-Ritz successive minima)
+Ky Fan Maximum Principle: sum_(i=1..k) lambda_(n-i+1)(A) = max over orthonormal X in C**(n x k) of tr(X^H*A*X)
+Ky Fan Minimum Principle: sum_(i=1..k) lambda_i(A) = min over orthonormal X in C**(n x k) of tr(X^H*A*X)
+Ky Fan Norm Duality: sum of k largest singular values = max over orthonormal U, V of abs(tr(U^H*A*V))
+Cauchy Interlacing Theorem: for compression B = V^H*A*V (V in C**(n x m), V^H*V = I) lambda_k(A) <= lambda_k(B) <= lambda_(k+n-m)(A), k = 1..m
+Principal Submatrix Interlacing: for A_(n-1) obtained by deleting a row and column, lambda_k(A) <= lambda_k(A_(n-1)) <= lambda_(k+1)(A)
+Interlacing Converse: any sequence mu_1..mu_(n-1) interlacing lambda_1..lambda_n is the spectrum of a principal submatrix of some Hermitian matrix with spectrum lambda (and of a bordered matrix)
+Weyl Inequality (Sum): ascending order, lambda_(i+j-n)(A + B) <= lambda_i(A) + lambda_j(B) (needs i + j - n >= 1) and lambda_i(A) + lambda_j(B) <= lambda_(i+j-1)(A + B) (needs i + j - 1 <= n); e.g. lambda_min is superadditive, lambda_max subadditive
+Weyl Perturbation Bound: abs(lambda_k(A + E) - lambda_k(A)) <= norm(E)_2 for all k (Hermitian A, E); each eigenvalue is 1-Lipschitz in the spectral norm
+Weyl Monotonicity: B PSD => lambda_k(A + B) >= lambda_k(A) for all k
+Rank-Perturbation Interlacing: rank(E) <= r => lambda_(k-r)(A) <= lambda_k(A + E) <= lambda_(k+r)(A) (indices within 1..n)
+Hoffman-Wielandt: for normal A, B there is a permutation pi with sum_i abs(lambda_i(A) - lambda_(pi(i))(B))**2 <= norm(A - B)_F**2; for Hermitian A, B with eigenvalues sorted the same way, sum_k (lambda_k(A) - lambda_k(B))**2 <= norm(A - B)_F**2
+Lidskii-Wielandt Theorem: for Hermitian A, B and indices i_1 < ... < i_k, sum_j (lambda_(i_j)(A + B) - lambda_(i_j)(A)) <= sum_(j=1..k) lambda_(n-k+j)(B) (largest k of B); equivalently lambda(A + B) - lambda(A) is majorized by lambda(B)
+Lidskii Majorization: vector (lambda_i^down(A) - lambda_i^down(B)) is majorized by vector lambda^down(A - B) (components sorted decreasingly)
+Schur-Horn Theorem: a vector d is the diagonal of a Hermitian matrix with eigenvalues lambda iff d is majorized by lambda (d precedes lambda); diagonal d of Hermitian A is majorized by eigenvalues
+Majorization Definition: x precedes y iff sum of the k largest entries of x <= sum of k largest of y for all k with equality at k = n
+Von Neumann Trace Inequality: abs(tr(A*B)) <= sum_i sigma_i(A)*sigma_i(B) for any square A, B
+Rearrangement Form: sum_i lambda_i^down(A)*lambda_(n+1-i)^down(B) <= tr(A*B) <= sum_i lambda_i^down(A)*lambda_i^down(B) for Hermitian A, B
+Convexity of Spectral Functions: x -> sum_(i<=k) lambda_i^down(A) (sum of largest k eigenvalues) is convex on Hermitian matrices; lambda_max is convex, lambda_min concave
+Spectral Function Convexity: F(A) = f(lambda(A)) with f symmetric and convex is convex on Hermitian matrices (Davis); includes tr(A**p) for p >= 1 on PSD, Schatten norms and -log(det(A)) on PD
+Courant-Fischer for Singular Values: sigma_k(A) = max_(dim V = k) min_(x in V) norm(A*x)/norm(x) = min_(dim W = n-k+1) max_(x in W) norm(A*x)/norm(x)
+Generalized Rayleigh Quotient: for A Hermitian, B Hermitian PD, R(x) = x^H*A*x / x^H*B*x; lambda_k = min-max of R over k-dimensional subspaces; eigenvalues of B**(-1)*A
+Rayleigh-Ritz Method: for orthonormal V, eigenvalues (Ritz values) of V^H*A*V approximate eigenvalues of A from within [lambda_min, lambda_max]; Ritz value theta_k >= lambda_k (ascending order)
+Temple Inequality: if rho = R(x) and lambda_1 < rho < gap bound b <= lambda_2, then rho - norm(r)**2/(b - rho) <= lambda_1 <= rho (r = A*x - rho*x)
+Poincare Separation: for orthonormal V in C**(n x m), lambda_k(A) <= lambda_k(V^H*A*V) <= lambda_(k+n-m)(A) (equivalent to Cauchy interlacing)
+Fischer Determinant Inequality: A PD, 2x2 block form: det(A) <= det(A_11)*det(A_22)
+Hadamard Determinant Inequality: A PD => det(A) <= prod_i A_(ii); general A: abs(det(A)) <= prod_i norm(a_i)_2 (columns)
+Hadamard Maximal Determinant: abs(det(A)) <= n**(n/2) for entries in [-1, 1] with equality iff Hadamard matrix
+Koteljanskii Inequality: A PD, index sets alpha, beta: det(A_(alpha u beta))*det(A_(alpha n beta)) <= det(A_alpha)*det(A_beta)
+Minkowski Determinant Inequality: A, B PSD n x n: det(A + B)**(1/n) >= det(A)**(1/n) + det(B)**(1/n)
+Oppenheim Inequality: A, B PSD => det(A o B) >= det(A)*prod_i B_(ii)
+Gelfand-Naimark Product Majorization: for PD A, B, log lambda^down(A*B) is majorized by log lambda^down(A) + log lambda^down(B)
+Weyl-Horn: eigenvalues and singular values of the same matrix satisfy sum_(i<=k) log abs(lambda_i) <= sum_(i<=k) log sigma_i (Weyl) and conversely any such pair arises (Horn)
+Golden-Thompson: tr(e**(A + B)) <= tr(e**A * e**B) for Hermitian A, B
+Lieb Concavity Theorem: (A, B) -> tr(K^H*A**p*K*B**(1-p)) is jointly concave on PSD pairs for 0 <= p <= 1; also A -> tr(exp(H + ln A)) is concave on PD A
+Araki-Lieb-Thirring: for PSD A, B and q >= 0, r >= 1: tr((B**(1/2)*A*B**(1/2))**(r*q)) <= tr((B**(r/2)*A**r*B**(r/2))**q)
+Loewner Order: A >= B <=> A - B PSD; partial order; A >= B > 0 => B**(-1) >= A**(-1) and A**s >= B**s for 0 <= s <= 1 (Loewner-Heinz) but not for s = 2 in general
+Operator Monotone Functions: x**s (0 < s <= 1), log(x), -1/x and x/(x + t) (t > 0) are operator monotone on (0, inf); x**2 and exp are not; Loewner: f operator monotone on an interval iff it extends to a Pick (Nevanlinna) function
+Jensen Operator Inequality: f operator convex on I, U isometry => f(U^H*A*U) <= U^H*f(A)*U for Hermitian A with spectrum in I
+Kantorovich Inequality: A PD with eigenvalues in [m, M]: (x^H*A*x)*(x^H*A**(-1)*x) <= ((m + M)**2/(4*m*M))*(x^H*x)**2
+Wielandt Inequality: for PD A with condition number kappa and orthogonal x, y: abs(x^H*A*y)**2 <= ((kappa - 1)/(kappa + 1))**2 * (x^H*A*x)*(y^H*A*y)
+Schur Product Theorem: A, B PSD => A o B PSD; A o B PD if A PD and B has positive diagonal
+Weyl Inequality for Singular Values: sigma_(i+j-1)(A + B) <= sigma_i(A) + sigma_j(B); sigma_(i+j-1)(A*B) <= sigma_i(A)*sigma_j(B)
+Eckart-Young-Mirsky: min over rank(B) <= k of norm(A - B)_2 = sigma_(k+1), min of norm(A - B)_F = sqrt(sum_(i>k) sigma_i**2)
+
+Localization Theorems (Gershgorin, Brauer, Perron-Frobenius):
+
+Gershgorin Disc Theorem (Rows): sigma(A) is contained in union_i D_i with D_i = {z : abs(z - A_(ii)) <= R_i}, R_i = sum_(j != i) abs(A_(ij))
+Gershgorin (Columns): applying the theorem to A^T gives discs of radius C_j = sum_(i != j) abs(A_(ij)); sigma(A) lies in the intersection of the row-union and the column-union
+Gershgorin Disjoint Components: if a union of k discs is disjoint from the other n - k discs, it contains exactly k eigenvalues (counted with algebraic multiplicity)
+Gershgorin with Diagonal Scaling: for any positive weights w_i, sigma(A) lies in union_i {z : abs(z - A_(ii)) <= (1/w_i) * sum_(j != i) w_j*abs(A_(ij))}; tightens isolated discs
+Levy-Desplanques Theorem: strictly diagonally dominant matrices (abs(A_(ii)) > R_i for all i) are nonsingular; Hermitian with positive diagonal => PD
+Taussky Theorem: irreducible weakly diagonally dominant matrices with strict dominance in at least one row are nonsingular; an eigenvalue on the boundary of the Gershgorin union lies on the boundary of every disc
+Brauer Ovals of Cassini: sigma(A) is contained in union_(i != j) {z : abs(z - A_(ii))*abs(z - A_(jj)) <= R_i*R_j}, contained in the Gershgorin union
+Ostrowski Discs: for p in [0, 1], sigma(A) lies in union_i {z : abs(z - A_(ii)) <= R_i**p * C_i**(1-p)}
+Brualdi Cycle Sets: for A with strongly connected digraph, sigma(A) lies in union over directed cycles gamma of {z : prod_(i in gamma) abs(z - A_(ii)) <= prod_(i in gamma) R_i}
+Real Eigenvalue Bounds from Discs: if A is Hermitian then lambda_i in the real interval union [A_(ii) - R_i, A_(ii) + R_i]
+Perron-Frobenius (Positive Matrix): A > 0 entrywise => rho(A) > 0 is a simple eigenvalue with a positive eigenvector, and abs(lambda) < rho(A) for all other eigenvalues; no other eigenvector is nonnegative
+Perron-Frobenius (Irreducible Nonnegative): rho(A) > 0 is a simple eigenvalue with positive right and left eigenvectors; if A has h eigenvalues of modulus rho then they are rho*e**(2*pi*i*k/h)
+Perron-Frobenius (Nonnegative): rho(A) is an eigenvalue with a nonnegative eigenvector (possibly not simple, possibly zero e.g. nilpotent)
+Collatz-Wielandt Formula: for irreducible A >= 0, rho(A) = max_(x >= 0, x != 0) min_(i : x_i > 0) (A*x)_i / x_i = min_(x > 0) max_i (A*x)_i / x_i
+Collatz-Wielandt Bounds: for x > 0, min_i (A*x)_i/x_i <= rho(A) <= max_i (A*x)_i/x_i; row sums give min_i r_i <= rho(A) <= max_i r_i
+Perron Root Monotonicity: 0 <= A <= B entrywise => rho(A) <= rho(B); strict if A irreducible and A != B
+Perron Root Derivative: d(rho)/dA_(ij) = y_i*x_j/(y^T*x) for positive right/left Perron vectors x, y
+Wielandt Comparison: if abs(B) <= A entrywise (A >= 0) then rho(B) <= rho(A); equality with abs(B) = A and irreducible A iff B = e**(i*phi)*D*A*D**(-1) with unimodular diagonal D
+Primitive Matrix: A >= 0 primitive <=> A**k > 0 for some k <= (n-1)**2 + 1 (Wielandt bound) <=> irreducible with a unique eigenvalue of modulus rho
+Varah Bound: for strictly row diagonally dominant A, sigma_min(A) >= min_i (abs(A_(ii)) - R_i) and norm(A**(-1))_inf <= 1/min_i (abs(A_(ii)) - R_i)
+Logarithmic Norm Bound: spectral abscissa alpha(A) <= mu_2(A) = lambda_max((A + A^H)/2) and norm(e**(t*A))_2 <= e**(t*mu_2(A)) for t >= 0
+Lozinskii Logarithmic Norm: mu(A) = lim_(h->0+) (norm(I + h*A) - 1)/h; alpha(A) <= mu(A); mu_1(A) = max_j (Re(A_(jj)) + sum_(i != j) abs(A_(ij))), mu_inf row analog
+
+
+==================== PERTURBATION THEORY & CONDITIONING ====================
+
+Perturbation Theory of Eigenvalues and Eigenvectors:
+
+Simple Eigenvalue First-Order Perturbation: A(t) = A + t*E, simple lambda with right x and left y: d lambda/dt at 0 = y^H*E*x / y^H*x
+Hellmann-Feynman Theorem: for Hermitian A(t) with normalized eigenvector x(t), d lambda/dt = x^H*(dA/dt)*x
+First-Order Eigenvector Perturbation (Hermitian, nondegenerate): d x_k = sum_(j != k) (x_j^H*E*x_k / (lambda_k - lambda_j)) * x_j
+Second-Order Eigenvalue (Hermitian): lambda_k(t) = lambda_k + t*E_kk + t**2 * sum_(j != k) abs(E_jk)**2/(lambda_k - lambda_j) + O(t**3), E_jk = x_j^H*E*x_k
+Concavity of the Lowest Eigenvalue: t -> lambda_min(A + t*E) is concave (a minimum of linear functions of t), so lambda_min(A + t*E) <= lambda_min(A) + t*E_11 and the second-order correction is nonpositive
+Rayleigh-Schrodinger Series: lambda(t) = lambda^(0) + t*lambda^(1) + t**2*lambda^(2) + ... with lambda^(1) = E_kk, lambda^(2) = sum_(j != k) abs(E_jk)**2/(lambda_k - lambda_j), lambda^(3) = sum_(j,l != k) E_kj*E_jl*E_lk/((lambda_k - lambda_j)*(lambda_k - lambda_l)) - E_kk * sum_(j != k) abs(E_jk)**2/(lambda_k - lambda_j)**2
+Degenerate Perturbation Theory: for an eigenvalue with multiplicity m the first-order corrections are the eigenvalues of the m x m compression X^H*E*X onto the eigenspace; splitting of level
+Non-Hermitian Simple Eigenvalue Condition Number: kappa(lambda) = 1/abs(y^H*x) = 1/cos(theta(x, y)) for unit right and left eigenvectors; eigenvalue change <= kappa(lambda)*norm(E)_2 + O(norm(E)**2)
+Normal Matrices Condition: for normal A every eigenvalue has kappa = 1; Hermitian eigenvalues are perfectly conditioned (Weyl)
+Defective Eigenvalue Sensitivity: eigenvalue of multiplicity m in a single Jordan block of size m moves by O(eps**(1/m)); example J_m(0) + eps*e_m*e_1^T has eigenvalues eps**(1/m)*e**(2*pi*i*k/m)
+Wilkinson Polynomial Sensitivity: roots of prod_(k=1..20) (x - k) perturbed at the x**19 coefficient by 2**(-23) move by O(1) (up to complex), illustrating ill-conditioned eigenproblems of companion matrices
+Bauer-Fike Theorem: diagonalizable A = V*Lambda*V**(-1), any eigenvalue mu of A + E satisfies min_i abs(mu - lambda_i) <= kappa_p(V)*norm(E)_p for p = 1, 2, inf, F
+Bauer-Fike Normal Case: normal A has kappa_2(V) = 1 so min_i abs(mu - lambda_i) <= norm(E)_2
+Elsner Theorem: matching distance between sigma(A) and sigma(B) is at most (norm(A)_2 + norm(B)_2)**(1 - 1/n)*norm(A - B)_2**(1/n)
+Henrici Departure from Normality: dep(A) = sqrt(norm(A)_F**2 - sum_i abs(lambda_i)**2) >= 0, zero iff A normal; unitarily invariant, equals norm(N)_F in any Schur form
+Davis-Kahan sin(Theta) Theorem: for Hermitian A, orthonormal Y with M = Y^H*A*Y and residual R = A*Y - Y*M, if the eigenvalues of A belonging to the complementary invariant subspace are separated by delta > 0 from the spectrum of M then norm(sin Theta(X, Y))_(2,F) <= norm(R)_(2,F)/delta
+Davis-Kahan Eigenvector Form (Yu-Wang-Samworth): for unit leading eigenvectors v of A and v~ of A + E (Hermitian) with gap delta = lambda_1(A) - lambda_2(A) (in terms of A only), sin theta(v, v~) <= 2*norm(E)_2/delta
+Wedin sin(theta) Theorem (SVD): left and right singular subspace perturbation: max(norm(sin Phi), norm(sin Theta)) <= max(norm(R), norm(S))/delta with residuals R, S and singular value gap delta
+Subspace Distance: for orthonormal bases X, Y, norm(sin Theta(X, Y))_2 = norm(X X^H - Y Y^H)_2 when the subspaces have equal dimension; singular values of X^H*Y are cos(theta_i)
+Invariant Subspace Perturbation (Stewart-Sun): sep(A_11, A_22) = min_(norm(X)_F = 1) norm(A_11*X - X*A_22)_F governs sensitivity of an invariant subspace; condition number ~ norm(E)/sep
+Eigenvector Sensitivity (Hermitian, simple): sin theta(x_k, x~_k) <~ norm(E)_2 / min_(j != k) abs(lambda_k - lambda_j) to first order
+Spectral Projector Condition: norm(P_lambda)_2 = kappa(lambda) = 1/cos theta for simple lambda; norm(P) >= 1 with equality iff P orthogonal (normal case)
+Backward Stability of Eigen Algorithms: computed eigenpairs (lambda~, x~) satisfy (A + E)*x~ = lambda~*x~ with norm(E)_2 <= c(n)*u*norm(A)_2 (u = unit roundoff) for QR algorithm; forward error ~ kappa(lambda)*u*norm(A)
+Pseudospectrum (Resolvent Definition): sigma_eps(A) = {z : norm((z*I - A)**(-1))_2 >= 1/eps}
+Pseudospectrum (Perturbation Definition): sigma_eps(A) = {z : z in sigma(A + E) for some norm(E)_2 <= eps} = {z : sigma_min(z*I - A) <= eps}
+Pseudospectrum (Pseudomode Definition): z in sigma_eps(A) iff exists unit x with norm((A - z*I)*x)_2 <= eps
+Pseudospectrum Inclusions: for normal A, sigma_eps(A) = union of closed eps-discs around the eigenvalues; for diagonalizable A = V*Lambda*V**(-1), sigma(A) + B_eps subset sigma_eps(A) subset sigma(A) + B_(eps*kappa_2(V)) (Bauer-Fike)
+Kreiss Matrix Theorem: K(A) <= sup_(k >= 0) norm(A**k) <= e*n*K(A) with K(A) = sup_(abs(z) > 1) (abs(z) - 1)*norm((z*I - A)**(-1)); a continuous-time analog bounds sup_t norm(e**(t*A)) by e*n times sup_(Re z > 0) Re(z)*norm((z*I - A)**(-1))
+Transient Growth Lower Bound: sup_t norm(e**(t*A)) >= alpha_eps/eps where alpha_eps = sup{Re(z) : z in sigma_eps(A)} is the eps-pseudospectral abscissa (when alpha(A) <= 0)
+Non-Normality Measures: departure from normality dep(A); Kreiss constant; numerical abscissa omega(A) = lambda_max((A + A^H)/2); condition number of eigenvector matrix kappa(V); all are 1 or 0 for normal A
+Schur-form Growth Bound (Henrici/Van Loan): with Schur form A = U*(D + N)*U^H (D diagonal, N strictly upper triangular), norm(e**(t*A))_2 <= e**(t*alpha(A)) * sum_(k=0..n-1) (t*norm(N)_2)**k/k! for t >= 0
+Numerical Abscissa vs Spectral Abscissa: omega(A) >= alpha(A); initial growth d/dt norm(e**(t*A)) at t = 0 equals omega(A); e**(t*A) can grow transiently if omega(A) > 0 > alpha(A)
+Pseudospectral Abscissa and Radius: alpha_eps(A) = sup Re sigma_eps(A), rho_eps(A) = sup abs sigma_eps(A); rho_eps(A) <= rho(A) + eps*kappa(V)
+
+
+==================== EIGENVALUE ALGORITHMS ====================
+
+Eigenvalue Algorithms Table (n x n matrix, flops leading order, u = unit roundoff):
+
+| algorithm | method / cost / convergence |
+|---|---|
+| **Single-vector and subspace iterations** | |
+| Power method | x_(k+1) = A*x_k/norm(A*x_k); converges to dominant eigenvector if abs(lambda_1) > abs(lambda_2) and x_0 has a component along it; error ratio (abs(lambda_2)/abs(lambda_1))**k; cost O(nnz) per step |
+| Power method eigenvalue error (symmetric) | Rayleigh quotient error decays like (lambda_2/lambda_1)**(2*k) (twice the rate of the vector) |
+| Power method with shift | apply the power method to A - sigma*I; for real spectrum lambda_1 > lambda_2 >= ... >= lambda_n the ratio max(abs(lambda_2 - sigma), abs(lambda_n - sigma))/abs(lambda_1 - sigma) is minimized by sigma = (lambda_2 + lambda_n)/2 |
+| Inverse iteration | solve (A - sigma*I)*y_(k+1) = x_k, normalize; converges to eigenvalue nearest sigma with ratio abs(lambda_c - sigma)/abs(lambda_next - sigma); one LU factorization O(n**3) reused (O(n) for tridiagonal) |
+| Rayleigh quotient iteration (RQI) | sigma_k = R(x_k) each step; local convergence cubic for Hermitian A, quadratic for non-Hermitian; global convergence not guaranteed (may converge to unintended eigenpair) |
+| Subspace (simultaneous / orthogonal) iteration | Q_0 in R**(n x p); Z = A*Q_k; Q_(k+1)*R = Z (QR); converges to dominant invariant subspace at rate abs(lambda_(p+1)/lambda_p)**k |
+| Block power with Rayleigh-Ritz | add a small projected eigenproblem each iteration; Ritz values converge at rate (lambda_(p+1)/lambda_k)**(2*k) for symmetric |
+| Deflation (Hotelling / Wielandt) | Hotelling A - lambda_1*x_1*x_1^T for symmetric A; Wielandt A - x_1*v^H with v^H*x_1 = lambda_1 removes one eigenvalue; numerically unstable in repeated use |
+| Chebyshev-accelerated power / polynomial filtering | iterate with p(A), p a Chebyshev polynomial that damps the unwanted part of the spectrum; convergence factor about exp(-2*sqrt(gap/spread)) per matvec instead of 1 - gap/spread |
+| **Dense QR algorithm** | |
+| Hessenberg reduction | A = Q*H*Q^H by Householder reflectors, about (10/3)*n**3 flops (Q not formed; another (4/3)*n**3-type cost to accumulate Q), backward stable; makes each QR step O(n**2) |
+| Symmetric tridiagonal reduction | A = Q*T*Q^T with T tridiagonal, about (4/3)*n**3 flops without Q; accumulating Q costs another (4/3)*n**3 |
+| Basic QR algorithm | A_k = Q_k*R_k, A_(k+1) = R_k*Q_k = Q_k^H*A_k*Q_k; unitarily similar iterates; converges to Schur form with rate abs(lambda_(i+1)/lambda_i) on subdiagonal entries |
+| QR with Rayleigh shift | shift sigma = (A_k)_(nn); local quadratic convergence (cubic for symmetric) but can stagnate (e.g. on [0, 1; 1, 0]) |
+| Wilkinson shift | shift = eigenvalue of trailing 2x2 block closer to (A_k)_(nn); guarantees global convergence for symmetric tridiagonal; cubic local convergence; ~2 iterations per eigenvalue |
+| Francis double-shift step | implicit QR step with shifts s_1, s_2 (complex conjugate pair from trailing 2x2) in real arithmetic by chasing a bulge, O(n**2) per sweep on Hessenberg |
+| Multishift / small-bulge QR with aggressive early deflation | Braman-Byers-Mathias: O(n**3) with large constants reduced, level-3 BLAS; standard in LAPACK xHSEQR |
+| Implicit Q theorem | if Q*H = A*Q with H unreduced Hessenberg and Q's first column fixed, Q (and H) are unique up to signs; justifies implicit shifts |
+| Deflation criterion | set h_(i+1,i) = 0 when abs(h_(i+1,i)) <= u*(abs(h_(ii)) + abs(h_(i+1,i+1))) |
+| Balancing | diagonal similarity D**(-1)*A*D to equalize row and column norms before the eigenproblem (xGEBAL); permutes to isolate eigenvalues |
+| Real Schur via QR | converges to quasi-triangular form; eigenvectors by back-substitution on T then multiplied by Q (xTREVC) |
+| Reordering of Schur form | swap adjacent diagonal blocks via Sylvester equation / Givens rotations (xTRSEN) to get an invariant subspace for chosen eigenvalues |
+| **Symmetric tridiagonal and special solvers** | |
+| Jacobi eigenvalue algorithm | sequence of plane (Givens) rotations that annihilate off-diagonal entries (classical: largest entry; cyclic sweeps); asymptotically quadratically convergent; several times slower than tridiagonal QR but highly accurate in the relative sense for positive definite matrices after scaling |
+| Jacobi rotation angle | tan(2*theta) = 2*A_(pq)/(A_(qq) - A_(pp)); off-diagonal norm decreases by 2*A_(pq)**2 each rotation (Frobenius) |
+| One-sided Jacobi (Hestenes) SVD | orthogonalize columns of A by plane rotations; high relative accuracy for scaled graded matrices |
+| Bisection with Sturm sequence | number of eigenvalues of symmetric tridiagonal T below x equals the number of negative pivots in LDL^T of T - x*I; bisection to accuracy tol costs O(n*log(1/tol)) per eigenvalue |
+| Sturm sequence recurrence | d_1 = a_1 - x, d_i = a_i - x - b_(i-1)**2/d_(i-1); count of negative d_i = number of eigenvalues < x |
+| Tridiagonal QL/QR implicit | O(n**2) for all eigenvalues, O(n**3) for eigenvectors; (EISPACK tql2, LAPACK xSTEQR) |
+| Divide and conquer (Cuppen) | split T = diag(T_1, T_2) + rho*v*v^T, solve the two halves recursively, merge via the secular equation 1 + rho*sum z_i**2/(d_i - lambda) = 0; O(n**3) worst case, empirically about O(n**2.3) with deflation; LAPACK xSTEDC |
+| Gu-Eisenstat stable D&C | recompute z via Lowner formula to guarantee orthogonality of computed eigenvectors |
+| MRRR (Multiple Relatively Robust Representations) | Dhillon-Parlett: O(n) per eigenvector for symmetric tridiagonal, O(n**2) for all; xSTEMR; uses LDL^T representations and twisted factorizations |
+| dqds algorithm | differential quotient-difference with shifts for bidiagonal SVD / positive definite tridiagonal eigenvalues to high relative accuracy |
+| Twisted factorization eigenvector | for eigenvalue approximation lambda~ choose twist index r minimizing abs(gamma_r) to compute eigenvector in O(n) |
+| Spectrum slicing | LDL^T factorizations of A - sigma*I count eigenvalues in intervals (inertia/Sylvester) to partition work |
+| **Krylov and large sparse methods** | |
+| Krylov subspace | K_m(A, b) = span{b, A*b, ..., A**(m-1)*b}; dimension equals the degree of the minimal polynomial of b w.r.t. A at most |
+| Arnoldi process | A*V_m = V_m*H_m + h_(m+1,m)*v_(m+1)*e_m^T, V_m orthonormal, H_m upper Hessenberg; Ritz values = eig(H_m); cost O(m**2*n) plus m matvecs |
+| Lanczos process (Hermitian) | A*V_m = V_m*T_m + beta_m*v_(m+1)*e_m^T, T_m = tridiag(beta, alpha, beta); three-term recurrence; O(m*n) storage if no reorthogonalization |
+| Lanczos loss of orthogonality | Paige: loss of orthogonality occurs exactly when a Ritz value converges; remedies: full, selective (Parlett-Scott) or periodic reorthogonalization |
+| Lanczos convergence (Kaniel-Paige-Saad) | tan theta(q_1, K_m) bound for extreme eigenvalue: lambda_1 error <= (lambda_n - lambda_1)*(tan theta_1/T_(m-1)(1 + 2*gamma_1))**2 with gamma_1 = (lambda_2 - lambda_1)/(lambda_n - lambda_2), T Chebyshev polynomial of the first kind |
+| Lanczos rate | extreme eigenvalue converges with factor ~ exp(-2*m*sqrt(gamma)) where gamma is the relative gap; interior eigenvalues converge much slower |
+| Implicitly restarted Arnoldi (IRAM, ARPACK) | restart with polynomial filter using unwanted Ritz values as shifts via implicit QR; fixed memory O(n*k); eigs in MATLAB/SciPy |
+| Krylov-Schur (Stewart) | restart by truncating the Krylov decomposition in Schur form, easier deflation/locking than IRAM; SLEPc default |
+| Thick-restart Lanczos | keep k Ritz vectors and restart; equivalent to implicit restart for symmetric case (TRLan, PRIMME) |
+| Shift-and-invert Krylov | apply Lanczos/Arnoldi to (A - sigma*I)**(-1) to find eigenvalues near sigma; needs sparse factorization; transforms interior into extreme spectrum |
+| Jacobi-Davidson | expand subspace with correction t solving (I - u*u^H)*(A - theta*I)*(I - u*u^H)*t = -r approximately; locally quadratic with exact solves, cubic for symmetric |
+| Davidson method | expands subspace with preconditioned residual t = (D - theta*I)**(-1)*r for diagonally dominant A (quantum chemistry); Olsen/Liu variants |
+| LOBPCG | locally optimal block preconditioned CG for symmetric (generalized) problems; x_(k+1) in span{x_k, x_(k-1), T*r_k}, Rayleigh-Ritz on the 3-block basis; no factorization required |
+| Subspace iteration with Chebyshev filter (CheFSI) | dense Chebyshev polynomial filter of degree m with Rayleigh-Ritz; popular in electronic structure |
+| Lanczos for SVD (Golub-Kahan bidiagonalization) | A*V = U*B, A^H*U = V*B^H with B bidiagonal; Ritz singular values; LSQR/LSMR rely on it |
+| Randomized range finder (Halko-Martinsson-Tropp) | Y = A*Omega with Gaussian Omega (n x (k + p), oversampling p >= 2), Q = orth(Y); then E*norm(A - Q*Q^H*A)_F <= sqrt(1 + k/(p - 1)) * sqrt(sum_(j>k) sigma_j**2) |
+| Randomized SVD spectral-norm bound | E*norm(A - Q*Q^H*A)_2 <= (1 + sqrt(k/(p - 1)))*sigma_(k+1) + (e*sqrt(k + p)/p)*sqrt(sum_(j>k) sigma_j**2); B = Q^H*A then SVD of the small B gives A ~ (Q*U_B)*Sigma_B*V_B^H; cost O(m*n*(k + p)) |
+| Randomized power iteration | use Y = (A*A^H)**q * A * Omega with reorthogonalization between multiplications; E*norm(A - Q*Q^H*A)_2 <= [(1 + sqrt(k/(p - 1)))*sigma_(k+1)**(2*q+1) + (e*sqrt(k + p)/p)*(sum_(j>k) sigma_j**(2*(2*q+1)))**(1/2)]**(1/(2*q+1)) |
+| Nystrom approximation (PSD) | A ~ (A*Omega)*(Omega^H*A*Omega)**(+)*(A*Omega)^H; rank-k approximation from sketch; error bound in nuclear norm relative to best rank-k |
+| Hutchinson trace estimator | tr(A) ~ (1/m)*sum_i z_i^T*A*z_i with Rademacher z_i; unbiased with variance 2*(norm(A)_F**2 - sum_j A_(jj)**2)/m for symmetric A; Hutch++ attains relative error eps with O(1/eps) matvecs for PSD A |
+| Stochastic Lanczos quadrature | tr(f(A)) ~ (n/m)*sum_i e_1^T*f(T_i)*e_1 using Lanczos from random vectors; used for log-det, spectral density estimation |
+| Kernel polynomial method | expands spectral density in Chebyshev polynomials with Jackson damping; moments mu_k = tr(T_k(A~))/n estimated stochastically |
+| FEAST algorithm | approximate the spectral projector P = (1/(2*pi*i))*contour integral over a contour enclosing the target interval of (z*I - A)**(-1) dz by quadrature; subspace iteration with the filtered subspace and Rayleigh-Ritz; finds all eigenvalues inside the contour; linear convergence, rate set by the rational filter |
+| Sakurai-Sugiura / contour Hankel methods | block moments of the resolvent on contours form Hankel pencil whose eigenvalues are the interior eigenvalues |
+| Harmonic Ritz values | Ritz values of (A - sigma*I)**(-1) computed from a Krylov space of A without factorization (Petrov-Galerkin with test space (A - sigma*I)*K); good approximations to interior eigenvalues near sigma |
+| Refined Ritz vectors | minimize norm(A*x - theta*x) over the Krylov subspace; guaranteed residual convergence |
+| Residual norms in Lanczos | for Ritz pair (theta_i, y_i = V_m*s_i): norm(A*y_i - theta_i*y_i) = abs(beta_m*e_m^T*s_i) computed from T_m without forming y_i |
+| **Cost and convergence summary** | |
+| Dense nonsymmetric eigenvalues (QR) | O(n**3), ~10*n**3 flops; eigenvectors ~25*n**3 |
+| Dense symmetric eigenvalues | (4/3)*n**3 for tridiagonal reduction plus O(n**2) for eigenvalues; with vectors add (4/3)*n**3 to form Q and about 6*n**3 for QR iteration vectors (about 9*n**3 total); divide-and-conquer and MRRR lower the last term |
+| Dense SVD (Golub-Kahan-Reinsch, m >= n) | singular values only about 4*m*n**2 - (4/3)*n**3 flops; all of U, Sigma, V for square matrices about 21*n**3 (4*m**2*n + 8*m*n**2 + 9*n**3); R-SVD (QR first) is cheaper when m >> n |
+| Power iteration vs Lanczos | power rate ratio rho vs Lanczos rate ~ exp(-2*sqrt(gap/spread)): square-root speedup, analogous to CG vs steepest descent |
+| QZ algorithm | generalized Schur A = Q*S*Z^H, B = Q*T*Z^H (S upper (quasi-)triangular, T upper triangular); generalized eigenvalues s_ii/t_ii; about 30*n**3 flops for values only and 66*n**3 with Q and Z |
+| Cost of matrix-vector based eigen solvers | m Lanczos/Arnoldi steps cost m matvecs + O(n*m) (Lanczos) / O(n*m**2) (Arnoldi) flops; storage O(n*m) |
+
+
+==================== GENERALIZED, QUADRATIC, NONLINEAR & TENSOR EIGENPROBLEMS ====================
+
+Generalized and Nonlinear Eigenproblems:
+
+Generalized Eigenproblem Definition: A*x = lambda*B*x with x != 0; eigenvalues are roots of det(A - lambda*B); pencil (A, B) regular if det(A - lambda*B) is not identically zero
+Infinite and Indeterminate Eigenvalues: B singular gives infinite eigenvalues (lambda = inf, B*x = 0 with A*x != 0 in the 1/lambda formulation); singular pencil if det(A - lambda*B) = 0 for all lambda
+Generalized Eigenvalue Count: regular pencil of size n has n eigenvalues counting infinite ones; degree of det(A - lambda*B) = n - (number of infinite eigenvalues)
+Weierstrass Canonical Form: regular pencil is equivalent via P*(A - lambda*B)*Q to diag(J - lambda*I, I - lambda*N) with J Jordan (finite eigenvalues) and N nilpotent (infinite eigenvalues)
+Kronecker Canonical Form: general (singular) pencil decomposes into Jordan blocks (finite), nilpotent blocks (infinite), and left/right minimal-index singular blocks L_k, L_k^T
+Symmetric-Definite Pencil: A Hermitian, B Hermitian positive definite => real eigenvalues, B-orthogonal eigenvectors x_i^H*B*x_j = delta_(ij), diagonalizable by congruence X^H*A*X = Lambda, X^H*B*X = I
+Cholesky Reduction: B = L*L^H, C = L**(-1)*A*L**(-H) Hermitian; eigenvalues of C equal those of the pencil, x = L**(-H)*y; accuracy degrades with kappa(B)
+Generalized Rayleigh Quotient Bounds: lambda_min <= x^H*A*x/x^H*B*x <= lambda_max; Courant-Fischer holds for the pencil
+Generalized Eigenvalue Equivalent Forms: A*x = lambda*B*x <=> B**(-1)*A*x = lambda*x (B invertible) <=> (A - sigma*B)**(-1)*B*x = (lambda - sigma)**(-1)*x (shift-and-invert)
+Generalized Schur (QZ) Theorem: for any square A, B there are unitary Q, Z with Q^H*A*Z = S, Q^H*B*Z = T upper triangular; eigenvalues are s_ii/t_ii (with t_ii = 0 meaning infinite)
+Real QZ: for real pencils, real orthogonal Q, Z with S quasi-triangular and T triangular
+Moler-Stewart QZ Cost and Stability: backward stable, about 30*n**3 flops for eigenvalues, 66*n**3 with vectors; Hessenberg-triangular reduction first costs about 8*n**3
+Chordal Metric for Pencils: chi(lambda, mu) = abs(lambda - mu)/(sqrt(1 + abs(lambda)**2)*sqrt(1 + abs(mu)**2)) is the natural distance between generalized eigenvalues (treats lambda = inf as an ordinary point on the Riemann sphere); perturbation theory of pencils is stated in chi (Stewart-Sun)
+Hermitian Pencil with Indefinite B: eigenvalues occur as real or complex conjugate pairs; may be non-diagonalizable; Krein signature of real eigenvalues
+Definite Pencil: A, B Hermitian with min over unit x of sqrt((x^H*A*x)**2 + (x^H*B*x)**2) > 0 (Crawford number); then simultaneously diagonalizable by congruence, eigenvalues real
+Generalized Eigenproblem Orthogonality: x_i^H*B*x_j = 0 for i != j and x_i^H*A*x_j = 0 for i != j (distinct eigenvalues)
+Vibration Modes: M*q'' + K*q = 0 with M SPD, K symmetric PSD: q = x*e**(i*omega*t), K*x = omega**2*M*x; natural frequencies omega_k = sqrt(lambda_k) with M-orthogonal mode shapes
+Generalized Eigenproblem for Buckling: K*x = lambda*K_G*x critical load factors lambda; smallest positive eigenvalue is the buckling load
+Rayleigh Quotient for Vibration: omega**2 = (x^T*K*x)/(x^T*M*x); Rayleigh principle: omega_1**2 = min R; upper bound for fundamental frequency from any trial shape
+Quadratic Eigenvalue Problem: (lambda**2*M + lambda*C + K)*x = 0, 2n eigenvalues (if M nonsingular); damped vibrations, gyroscopic systems
+Linearization of QEP (first companion): [0, I; -K, -C] [x; lambda*x] = lambda [I, 0; 0, M] [x; lambda*x]; other linearizations (second companion, symmetric linearizations of Mackey-Mackey-Mehl-Mehrmann) preserve structure
+Polynomial Eigenvalue Problem: P(lambda)*x = (sum_(k=0..d) lambda**k*A_k)*x = 0; n*d eigenvalues for regular P with nonsingular A_d; linearized to nd x nd pencil (companion form)
+Hyperbolic QEP: M, C, K Hermitian, M > 0, (x^H*C*x)**2 > 4*(x^H*M*x)*(x^H*K*x) for all x != 0 => all 2n eigenvalues are real, n primary and n secondary separated by a gap, with n linearly independent eigenvectors in each group (Duffin); if also C > 0, K > 0 the system is overdamped and all eigenvalues are negative
+Gyroscopic QEP: M, K symmetric, G skew-symmetric: eigenvalues symmetric about both axes (come in quadruples lambda, -lambda, conj, -conj); stable iff all eigenvalues purely imaginary
+Palindromic and T-Palindromic QEP: (lambda**2*A^T + lambda*B + A)*x = 0 with B = B^T: eigenvalues come in pairs (lambda, 1/lambda); arises in rail track and crack models
+Quadratic Residual Bound (Backward Error): eta(x, lambda) = norm(P(lambda)*x)/((sum abs(lambda)**k*norm(A_k))*norm(x)) is the normwise backward error of an approximate eigenpair
+Nonlinear Eigenvalue Problem: T(lambda)*x = 0 with T an analytic matrix-valued function; Newton's method on (T(lambda)*x, v^H*x - 1) = 0 converges locally quadratically; applications: delay equations, fluid-structure, photonics
+Rational Eigenvalue Problem: T(lambda) = A_0 - lambda*B_0 + sum_j (lambda/(s_j - lambda))*C_j with low-rank C_j; solved by linearization after partial fractions
+Delay Eigenvalue Problem: (-lambda*I + A_0 + A_1*e**(-tau*lambda))*x = 0, infinitely many eigenvalues; stability iff all roots have Re(lambda) < 0
+Residual Inverse Iteration: x_(k+1) = T(sigma)**(-1)*T(lambda_k)*x_k; Beyn contour integral method and NLEIGS (rational Krylov) for nonlinear eigenproblems
+Eigenvalue Problem for Matrix Pencils in Control: Hamiltonian eigenproblem [A, -G; -Q, -A^T] has eigenvalues symmetric about the imaginary axis (lambda, -conj(lambda)); stable invariant subspace gives the CARE solution X (see Riccati)
+Symplectic Eigenvalues: symplectic matrices have spectrum closed under lambda -> 1/lambda and conj; Hamiltonian matrices closed under lambda -> -lambda and conj
+Williamson Theorem: any real symmetric PD M has M = S^T*diag(D, D)*S with S symplectic and symplectic eigenvalues d_i > 0 (d_i = positive eigenvalues of i*J*M); used in quantum optics
+
+Tensor Eigenvalues (symmetric order-m tensors A, vector x in R**n):
+
+Tensor Apply Notation: (A*x**(m-1))_i = sum_(i_2..i_m) A_(i,i_2,...,i_m)*x_(i_2)*...*x_(i_m); A*x**m = x^T*(A*x**(m-1)) = sum A_(i_1..i_m)*x_(i_1)*...*x_(i_m)
+Z-eigenvalue (Qi, Lim l**2): A*x**(m-1) = lambda*x with norm(x)_2 = 1; real Z-eigenpairs are critical points of A*x**m on the unit sphere; lambda = A*x**m
+H-eigenvalue (Qi, Lim l**m): A*x**(m-1) = lambda*x**[m-1] (entrywise power x_i**(m-1)); for even m with symmetric A, lambda = A*x**m/ norm(x)_m**m at critical points on the l**m sphere
+E-eigenvalue (Qi): A*x**(m-1) = lambda*x, x^T*x = 1 over C (complex eigenpairs); Z-eigenvalues are real E-eigenvalues with real x
+Number of Eigenvectors (Cartwright-Sturmfels): a generic tensor of order m > 2 in C**(n x ... x n) has ((m-1)**n - 1)/(m - 2) eigenvectors up to scale (E-eigenpairs, counted over C); for m = 3, n = 2 there are 3
+Characteristic Polynomial Degree (Qi): the eigenvalue (H-type) characteristic polynomial of an order-m, dimension-n tensor has degree n*(m-1)**(n-1)
+Perron-Frobenius for Tensors (Chang-Pearson-Zhang): nonnegative irreducible tensor has a positive H-eigenvalue rho(A) = spectral radius with positive eigenvector; Collatz-Wielandt analog holds
+Z-eigenvalue Power Method (SS-HOPM): x_(k+1) = (A*x_k**(m-1) + alpha*x_k)/norm(...) with shift alpha large enough converges to a local Z-eigenpair of symmetric A (Kolda-Mayo)
+Best Rank-One Approximation: for symmetric tensor A the maximizer of abs(A*x**m) over unit x gives the largest-magnitude Z-eigenvalue lambda_max, with best rank-one approx lambda*x**(tensor m); lambda_max equals the spectral norm of A
+Matrix Case Consistency: for m = 2, H-, Z-, and E-eigenvalues reduce to the usual eigenvalues of the symmetric matrix A
+Singular Values of Tensors (Lim): critical values of A(x, y, z) = sum a_(ijk)*x_i*y_j*z_k on the product of unit spheres (l**2 case); the largest is the spectral norm of A
+Orthogonally Decomposable Tensors: A = sum_i lambda_i*v_i**(tensor m) with orthonormal v_i: Z-eigenpairs (lambda_i, v_i) exactly (plus others), power iteration + deflation recovers the decomposition (used in tensor methods for latent-variable models)
+Tensor Gershgorin Row Bound: every H-eigenvalue satisfies abs(lambda) <= max_i sum_(i_2..i_m) abs(A_(i,i_2,...,i_m)) (Qi)
+Multilinear PageRank: x = alpha*R*(x tensor x) + (1 - alpha)*v with R a stochastic transition tensor; Z-eigenvector-like fixed point of a quadratic map; unique solution for alpha < 1/(m - 1)
+
+Operator Spectra:
+
+Spectrum of a Bounded Operator: sigma(T) = {lambda in C : T - lambda*I not invertible} compact, nonempty subset of C, rho(T) = max abs(sigma(T)) = lim norm(T**k)**(1/k) <= norm(T) (complex Banach space)
+Point, Continuous and Residual Spectrum: sigma_p (eigenvalues), sigma_c (T - lambda*I injective with dense range but unbounded inverse), sigma_r (injective, range not dense); for self-adjoint T the residual spectrum is empty
+Approximate Point Spectrum: lambda in sigma_ap(T) iff exists unit x_n with norm((T - lambda*I)*x_n) -> 0 (Weyl sequence); contains boundary of sigma(T)
+Essential Spectrum and Weyl's Theorem: sigma_ess(T + K) = sigma_ess(T) for compact K (Weyl); discrete spectrum = isolated eigenvalues of finite multiplicity outside sigma_ess for self-adjoint T
+Compact Operator Spectrum (Riesz-Schauder): sigma(K) is at most countable with 0 the only possible accumulation point; nonzero lambda in sigma(K) are eigenvalues of finite multiplicity
+Fredholm Alternative: for compact K and lambda != 0, either (K - lambda*I)*x = f has a unique solution for every f, or K*x = lambda*x has a nontrivial solution; in the latter case (K - lambda*I)*x = f is solvable iff f is orthogonal to N(K^* - conj(lambda)*I)
+Fredholm Index: operator T with finite-dimensional kernel and cokernel has index dim N(T) - dim N(T^*); index(T + K) = index(T) for compact K
+Hilbert-Schmidt Theorem: compact self-adjoint T on separable Hilbert space has orthonormal eigenvectors e_n with T*x = sum_n lambda_n*<x, e_n>*e_n and lambda_n -> 0
+Hilbert-Schmidt Integral Operator: kernel k in L**2 gives a compact operator; singular values satisfy sum sigma_n**2 = integral integral abs(k(x, y))**2 dx dy
+Mercer's Theorem: continuous symmetric positive semidefinite kernel k on [a, b]**2: k(x, y) = sum_n lambda_n*phi_n(x)*phi_n(y), uniform and absolute convergence; sum lambda_n = integral(a..b) k(x, x) dx (trace class)
+Karhunen-Loeve Expansion: process X(t) with covariance k: X(t) = sum_n sqrt(lambda_n)*Z_n*phi_n(t) with uncorrelated unit-variance Z_n; mean-squared truncation error = sum_(n>N) lambda_n
+Kernel Eigenvalue Decay: Matern-nu kernel in R**d has eigenvalues lambda_n ~ n**(-(2*nu + d)/d); the Gaussian kernel has faster-than-polynomial (exponential-type, exp(-c*n**(1/d))) decay
+Brownian Motion Covariance Operator: kernel min(s, t) on [0, 1] has eigenvalues 1/((k - 1/2)**2*pi**2) = 4/((2*k - 1)**2*pi**2), eigenfunctions sqrt(2)*sin((k - 1/2)*pi*t), k = 1, 2, ...
+Brownian Bridge Operator: kernel min(s, t) - s*t has eigenvalues 1/(k**2*pi**2), eigenfunctions sqrt(2)*sin(k*pi*t)
+Volterra Operator (V*f)(x) = integral(0..x) f(t) dt on L**2(0, 1): compact, quasinilpotent, sigma(V) = {0} with no eigenvalues; singular values 1/((k - 1/2)*pi)
+Shift Operators: unilateral shift S on l**2 has sigma(S) = closed unit disc, point spectrum empty, S^* has every abs(lambda) < 1 as an eigenvalue; bilateral shift unitary with spectrum the unit circle (continuous)
+Multiplication Operator: (M_f g)(x) = f(x)*g(x) on L**2 has spectrum the essential range of f; no eigenvalues unless f is constant on a positive-measure set
+Differentiation Operator: -i*d/dx on L**2(R) is self-adjoint on H**1 with purely continuous spectrum R; on L**2(0, 2*pi) with periodic conditions its eigenvalues are n in Z with eigenfunctions e**(i*n*x)
+Free Laplacian on R**d: -Laplacian on L**2(R**d) is self-adjoint with purely absolutely continuous spectrum [0, inf)
+Sturm-Liouville Problem: -(p*y')' + q*y = lambda*w*y on [a, b] with separated boundary conditions, p, w > 0: eigenvalues real, simple, lambda_1 < lambda_2 < ... -> inf, eigenfunction y_n has exactly n - 1 interior zeros, orthogonal w.r.t. weight w
+Sturm Oscillation and Comparison: eigenfunctions of consecutive eigenvalues interlace their zeros; larger lambda gives more oscillation; Weyl asymptotics lambda_n ~ (n*pi/integral(a..b) sqrt(w/p) dx)**2
+Weyl's Law for Laplacian: N(lambda) = number of Dirichlet eigenvalues <= lambda ~ (omega_d/(2*pi)**d)*vol(Omega)*lambda**(d/2) with omega_d volume of the unit ball in R**d
+Courant Nodal Domain Theorem: the k-th Dirichlet Laplace eigenfunction has at most k nodal domains
+Faber-Krahn Inequality: among domains of given volume the ball minimizes the first Dirichlet eigenvalue
+Rayleigh-Faber-Krahn Constant: lambda_1(Omega) >= lambda_1(ball with same volume) = (omega_d/vol(Omega))**(2/d)*j_(d/2-1,1)**2
+Szego-Weinberger Inequality: among domains of given volume the ball maximizes the first nonzero Neumann eigenvalue
+Payne-Polya-Weinberger Ratio: lambda_2/lambda_1 <= 3 for Dirichlet problems on planar domains (PPW); the sharp bound lambda_2/lambda_1 <= value for the ball was proved by Ashbaugh-Benguria in all dimensions
+Weyl Two-Term Law (Ivrii): N(lambda) = (omega_d/(2*pi)**d)*vol(Omega)*lambda**(d/2) -+ (omega_(d-1)/(4*(2*pi)**(d-1)))*vol_(d-1)(boundary)*lambda**((d-1)/2) + o(lambda**((d-1)/2)), minus for Dirichlet and plus for Neumann (proved by Ivrii under a billiard non-periodicity condition)
+Kac Question (Hear the Shape of a Drum): the spectrum determines dimension, volume and boundary area through the small-t heat trace, but not the domain: Gordon-Webb-Wolpert constructed isospectral non-congruent planar polygons
+Heat Trace for Planar Dirichlet Domain: sum_n e**(-t*lambda_n) = A/(4*pi*t) - L/(8*sqrt(pi*t)) + (1 - h)/6 + o(1) as t -> 0+, with area A, perimeter L and h holes (Kac)
+Spectral Mapping for Self-Adjoint Operators: sigma(f(T)) = f(sigma(T)) for continuous f; spectral theorem T = integral lambda dE(lambda) with projection-valued measure E
+Stone's Theorem: strongly continuous unitary group U(t) = e**(i*t*A) <-> self-adjoint generator A; Schrodinger evolution e**(-i*t*H/hbar)
+Schrodinger Operator Spectrum: H = -Laplacian + V on L**2(R**d) with V -> infinity has purely discrete spectrum; V in L**(d/2) decaying: sigma_ess = [0, inf); bound states negative; Lieb-Thirring inequality sum abs(E_j)**gamma <= L_(gamma,d)*integral V_-**(gamma + d/2)
+Cwikel-Lieb-Rozenblum Bound: number of negative eigenvalues N(V) <= C_d*integral V_-(x)**(d/2) dx for d >= 3
+Hardy Inequality: integral abs(grad u)**2 dx >= ((d - 2)**2/4)*integral abs(u)**2/abs(x)**2 dx on R**d, d >= 3, sharp constant (spectral lower bound of -Laplacian - c/abs(x)**2)
+
+
+==================== RANDOM MATRIX THEORY ====================
+
+Random Matrix Spectra Table:
+
+| ensemble / statement | spectral law / result (conditions) |
+|---|---|
+| **Wigner matrices** | |
+| Wigner semicircle law | Hermitian n x n with iid entries (mean 0, variance sigma**2/n off-diagonal, finite moments): empirical spectral distribution -> density (1/(2*pi*sigma**2))*sqrt(4*sigma**2 - x**2) on [-2*sigma, 2*sigma] |
+| Semicircle moments | even moments m_(2k) = sigma**(2k)*C_k with Catalan numbers C_k = C(2k, k)/(k+1); odd moments 0 |
+| Semicircle Stieltjes transform | m(z) = (-z + sqrt(z**2 - 4))/2 satisfies m**2 + z*m + 1 = 0 (sigma = 1) |
+| Edge of the semicircle | largest eigenvalue -> 2*sigma almost surely (Bai-Yin, finite fourth moment) with fluctuations of order n**(-2/3) |
+| GOE | real symmetric, orthogonally invariant, density proportional to exp(-n*tr(H**2)/4) (off-diagonal variance 1/n, diagonal variance 2/n), beta = 1 |
+| GUE | Hermitian with density proportional to exp(-n*tr(H**2)/2) (variance 1/n), beta = 2; unitarily invariant |
+| GSE | quaternion self-dual, beta = 4 |
+| Dyson index beta | joint eigenvalue density proportional to prod_(i<j) abs(x_i - x_j)**beta * exp(-(beta*n/4)*sum x_i**2) for G-beta-E (beta = 1, 2, 4) |
+| Dumitriu-Edelman beta-Hermite model | H_beta = (1/sqrt(2))*tridiag with N(0, 2) diagonal and chi_((n-1)*beta), ..., chi_beta off-diagonals has joint eigenvalue density proportional to prod_(i<j) abs(x_i - x_j)**beta * exp(-sum x_i**2/2) for every beta > 0 |
+| Wigner surmise (beta = 1, 2, 4) | nearest-neighbor spacing density p(s) = (pi/2)*s*e**(-pi*s**2/4) (GOE), (32/pi**2)*s**2*e**(-4*s**2/pi) (GUE), with level repulsion s**beta at small s |
+| Poisson spacing | uncorrelated levels: p(s) = e**(-s); no level repulsion (integrable systems, Berry-Tabor) |
+| Bohigas-Giannoni-Schmit | quantum chaotic systems follow GOE / GUE spacing statistics |
+| Dyson Brownian motion | d lambda_i = sqrt(2/(beta*n))*dB_i + (1/n)*sum_(j != i) dt/(lambda_i - lambda_j); adding the Ornstein-Uhlenbeck drift -lambda_i/2*dt makes the beta-ensemble the stationary law |
+| Sine kernel (bulk universality, GUE) | local correlation K(x, y) = sin(pi*(x - y))/(pi*(x - y)); gap probability E(0; s) is a Fredholm determinant, Painleve V |
+| Tracy-Widom law | scaled largest eigenvalue (lambda_max - 2)*n**(2/3) -> F_beta (beta = 1, 2, 4), F_2(s) = exp(-integral(s..inf) (x - s)*q(x)**2 dx), q'' = s*q + 2*q**3 (Painleve II, Hastings-McLeod q ~ Ai(s)) |
+| Tracy-Widom F_2 as Fredholm determinant | F_2(s) = det(I - K_Ai) on L**2(s, inf) with Airy kernel K_Ai(x, y) = (Ai(x)*Ai'(y) - Ai'(x)*Ai(y))/(x - y) |
+| Tracy-Widom means | mean of F_1 approx -1.2065, F_2 approx -1.7711, F_4 approx -2.3069 (standard deviations 1.2680, 0.9018, 0.7195) |
+| Global level density (GUE, finite n) | one-point density from Hermite functions: rho_n(x) = sum_(k=0..n-1) psi_k(x)**2 (Christoffel-Darboux) |
+| Eigenvector delocalization | Haar/GUE eigenvectors are uniformly distributed on the sphere; entries ~ N(0, 1/n); max entry O(sqrt(log n / n)) |
+| Circular ensembles (CUE/COE/CSE) | eigenvalues of Haar unitary: density proportional to prod_(j<k) abs(e**(i*theta_j) - e**(i*theta_k))**beta on the unit circle |
+| CUE spacing and Montgomery-Odlyzko | Riemann zeta zeros normalized spacing follow GUE statistics (Montgomery pair correlation 1 - (sin(pi*u)/(pi*u))**2) |
+| Haar unitary traces | tr(U**k) -> sqrt(k)*Z_k with Z_k iid complex normal (Diaconis-Shahshahani) for k <= n; E abs(tr U)**2 = 1 for n >= 1 |
+| Keating-Snaith | moments of abs(det(I - U)) give conjectured moments of zeta on the critical line |
+| **Wishart / sample covariance** | |
+| Marchenko-Pastur law | S = X^T*X/n for X in R**(n x p) with iid N(0, sigma**2) entries, p/n -> gamma in (0, inf): spectral density (1/(2*pi*sigma**2*gamma*x))*sqrt((b - x)*(x - a)) on [a, b], a, b = sigma**2*(1 -+ sqrt(gamma))**2, plus atom (1 - 1/gamma) at 0 if gamma > 1 |
+| MP moments | mean sigma**2, variance gamma*sigma**4; first moments of MP: m_1 = 1, m_2 = 1 + gamma (sigma = 1) |
+| MP Stieltjes transform | m(z) solves gamma*z*m**2 + (z + gamma - 1)*m + 1 = 0 (sigma = 1) |
+| Bai-Yin edge | largest eigenvalue -> (1 + sqrt(gamma))**2, smallest nonzero eigenvalue -> (1 - sqrt(gamma))**2 (sigma = 1) |
+| Tracy-Widom for Wishart (Johnstone) | for W = X^T*X (X real n x p, unnormalized): (lambda_max(W) - mu)/s -> F_1 with mu = (sqrt(n - 1) + sqrt(p))**2 and s = (sqrt(n - 1) + sqrt(p))*(1/sqrt(n - 1) + 1/sqrt(p))**(1/3) |
+| Spiked covariance (BBP transition) | population covariance I + ell*v*v^T: top sample eigenvalue -> (1 + ell)*(1 + gamma/ell) if ell > sqrt(gamma), else (1 + sqrt(gamma))**2; eigenvector overlap squared -> (1 - gamma/ell**2)/(1 + gamma/ell) above threshold, 0 below |
+| Baik-Ben Arous-Peche transition | phase transition at ell = sqrt(gamma) between Tracy-Widom (sticking to bulk edge) and Gaussian fluctuations of outlier |
+| Wishart eigenvalue density | joint density of eigenvalues of W = X^T*X (X n x p real Gaussian): proportional to prod x_i**((n - p - 1)/2) * e**(-x_i/2) * prod_(i<j) abs(x_i - x_j) |
+| Condition number of Gaussian matrices (Edelman) | square n x n Gaussian: kappa/n converges in law to a limit with density 2*(x + 2)/x**3*e**(-2/x - 2/x**2); P(sigma_min < eps/sqrt(n)) ~ eps |
+| Smallest singular value of square Gaussian | n*sigma_min**2 -> Exponential-type (real: density (1 + sqrt(x))/(2*sqrt(x))*e**(-(x/2 + sqrt(x))) ) |
+| Free probability: free convolution | spectral distribution of A + B for asymptotically free A, B is the free additive convolution mu_A boxplus mu_B; R-transforms add; semicircle is free analog of Gaussian |
+| Free multiplicative convolution | spectrum of A*B (or A**(1/2)*B*A**(1/2)) for free PSD A, B: S-transforms multiply; MP is the free Poisson law |
+| Circular law (Ginibre) | n x n with iid entries mean 0 variance 1/n: eigenvalue distribution -> uniform on the unit disc (Girko, Tao-Vu universality) |
+| Ginibre ensemble density | complex Ginibre eigenvalue joint density proportional to prod_(i<j) abs(z_i - z_j)**2 * e**(-n*sum abs(z_i)**2) (determinantal, Kostlan: moduli are independent Gamma) |
+| Elliptic law | matrices with correlation tau between X_(ij) and X_(ji): eigenvalues uniform on ellipse with semi-axes 1 + tau and 1 - tau |
+| Single ring theorem (Guionnet-Krishnapur-Zeitouni) | bi-unitarily invariant random matrix with limiting singular value law mu: eigenvalues fill the annulus with inner radius (integral x**(-2) dmu)**(-1/2) and outer radius (integral x**2 dmu)**(1/2) |
+| Girko Hermitization / Brown measure | non-Hermitian eigenvalue density from log-potential of Hermitian dilations, mu = (1/(2*pi))*Laplacian of integral log abs(z - w) |
+| Random walk / sparse graph: Kesten-McKay law | adjacency of random d-regular graph has limiting spectral density (d*sqrt(4*(d - 1) - x**2))/(2*pi*(d**2 - x**2)) on abs(x) <= 2*sqrt(d - 1) |
+| Friedman Theorem | random d-regular graphs are nearly Ramanujan: second eigenvalue <= 2*sqrt(d - 1) + eps with high probability |
+| Erdos-Renyi G(n, p) | adjacency eigenvalues: top ~ n*p, rest in semicircle of radius 2*sqrt(n*p*(1 - p)); Laplacian spectrum concentrates near np +- 2*sqrt(np) |
+| Band matrices (Anderson-type transition) | random band matrices of width W: delocalization for W >> sqrt(n) and localization for W << sqrt(n) (conjectured crossover; proved in parts) |
+| Anderson localization (1D) | -d**2/dx**2 + V(x) with iid random V: pure point spectrum, exponentially localized eigenfunctions with positive Lyapunov exponent (Furstenberg, Kunz-Souillard) |
+| Matrix concentration (Tropp) | for sum of independent random Hermitian X_k with E X_k = 0 and norm(X_k) <= R: P(lambda_max(sum X_k) >= t) <= n*exp(-t**2/(2*sigma**2 + 2*R*t/3)) with sigma**2 = norm(sum E X_k**2) |
+| Gaussian matrix norm | for G in R**(n x m) iid N(0, 1): E*norm(G)_2 <= sqrt(n) + sqrt(m) (Gordon), concentration with sub-Gaussian tail e**(-t**2/2) |
+| Marchenko-Pastur singular values | singular values of X/sqrt(n) (X n x p, iid N(0, 1)) concentrate in [1 - sqrt(gamma), 1 + sqrt(gamma)] for gamma = p/n <= 1 |
+| Random projection (JL) spectrum | Gaussian k x n matrix G/sqrt(k) has singular values in [1 - sqrt(n/k) - t, 1 + sqrt(n/k) + t] w.h.p. (n <= k) |
+| Free semicircular / Catalan connection | Catalan numbers count non-crossing pair partitions giving even moments; Wigner moments E*tr(H**(2k))/n -> C_k |
+
+==================== EIGENVALUES IN MACHINE LEARNING, GRAPHS, DYNAMICS & PHYSICS ====================
+
+Spectral Applications:
+
+PCA via Eigendecomposition: covariance C = X^T*X/(n - 1) = V*Lambda*V^T; principal components are eigenvectors, explained variance of component k is lambda_k/sum lambda_i; equals SVD of centered X with lambda_k = sigma_k**2/(n - 1)
+PCA Optimality: top-k eigenvectors maximize retained variance tr(W^T*C*W) over orthonormal W (Ky Fan) and minimize reconstruction error sum_(i>k) lambda_i (Eckart-Young)
+Whitening: x -> Lambda**(-1/2)*V^T*(x - mean) (PCA whitening) or V*Lambda**(-1/2)*V^T (ZCA) gives identity covariance
+Spectral Clustering: cluster by the k smallest eigenvectors of the graph Laplacian L = D - W (unnormalized), L_sym or L_rw (Shi-Malik, Ng-Jordan-Weiss); relaxes RatioCut / Ncut
+RatioCut and Ncut Relaxation: min over indicator vectors h of h^T*L*h/(h^T*h) relaxes to Fiedler vector; Ncut relaxes to generalized problem L*v = lambda*D*v
+Fiedler Vector: eigenvector for lambda_2(L); its sign pattern gives a bisection; nodal domain theorem: at most two nodal domains (connected graphs)
+Cheeger Inequality (d-regular graphs): h(G)**2/(2*d) <= lambda_2(L) <= 2*h(G) with edge expansion h(G) = min over abs(S) <= n/2 of e(S, S^c)/abs(S) and L = d*I - A
+Cheeger Inequality (normalized): lambda_2(L_sym)/2 <= phi(G) <= sqrt(2*lambda_2(L_sym)) for conductance phi(G) = min_S cut(S)/min(vol S, vol S^c) (Alon-Milman, Jerrum-Sinclair)
+Higher-Order Cheeger (Lee-Oveis Gharan-Trevisan): lambda_k/2 <= rho_k(G) <= O(k**2)*sqrt(lambda_k) for k-way expansion constant rho_k
+Cheeger Constant of Manifolds: h(M) = inf area(boundary A)/vol(A) over vol(A) <= vol(M)/2; Cheeger lambda_1 >= h**2/4; Buser (Ric >= -(n-1)*K): lambda_1 <= 2*sqrt((n-1)*K)*h + 10*h**2
+Mixing Time and Spectral Gap: for reversible ergodic chain with absolute spectral gap gamma_* = 1 - max(abs(lambda_2), abs(lambda_n)): (t_rel - 1)*ln(1/(2*eps)) <= t_mix(eps) <= t_rel*ln(1/(eps*pi_min)) with t_rel = 1/gamma_*
+Mixing Time Total Variation Bound: for reversible ergodic P with lambda_* = max(abs(lambda_2), abs(lambda_n)), norm(P**t(x, .) - pi)_TV <= (1/2)*lambda_*(P)**t/sqrt(pi(x))
+Cutoff Phenomenon: the lazy walk on the hypercube {0, 1}**d (pick a coordinate, resample it uniformly) mixes in total variation with a sharp cutoff at (1/2)*d*ln(d) steps with window O(d)
+PageRank: G = alpha*P + (1 - alpha)*(1/n)*1*1^T (damping alpha = 0.85), stationary vector is the dominant left eigenvector with eigenvalue 1; second eigenvalue satisfies abs(lambda_2(G)) <= alpha (Haveliwala-Kamvar), so power iteration converges as alpha**k
+Google Matrix Spectrum: if P has eigenvalues 1, mu_2, ..., mu_n then G has eigenvalues 1, alpha*mu_2, ..., alpha*mu_n (rank-one teleportation shifts the nonunit eigenvalues by factor alpha)
+HITS Algorithm: authority scores = dominant eigenvector of A^T*A, hub scores = dominant eigenvector of A*A^T (SVD of adjacency)
+Eigenvector Centrality: x = lambda_1**(-1)*A*x with positive Perron vector of the adjacency matrix; Katz centrality (I - alpha*A)**(-1)*1 for alpha < 1/lambda_1
+Network Epidemic Threshold: in the mean-field (NIMFA) SIS model on a graph the epidemic persists when beta/delta > 1/lambda_1(A), tau_c = 1/lambda_1
+Consensus Dynamics: x' = -L*x converges to the mean (connected graph) at rate lambda_2(L); discrete x_(k+1) = W*x_k with doubly stochastic W: rate abs(lambda_2(W))**k
+Laplacian Embedding / Eigenmaps: embed using eigenvectors of lambda_2, ..., lambda_(k+1) of the normalized Laplacian; converges to Laplace-Beltrami eigenfunctions (Belkin-Niyogi)
+Linear Dynamical System x' = A*x: solution x(t) = e**(t*A)*x(0); asymptotically stable iff Re(lambda_i) < 0 for all i; marginal stability iff Re <= 0 with semisimple eigenvalues on the axis
+Discrete System x_(k+1) = A*x_k: x_k = A**k*x_0; stable iff rho(A) < 1; growth rate rho(A)**k * k**(ind - 1) with index ind of the dominant eigenvalue
+Fibonacci via Eigenvalues: [1, 1; 1, 0]**n = [F_(n+1), F_n; F_n, F_(n-1)] with eigenvalues phi = (1 + sqrt(5))/2 and -1/phi; F_n = (phi**n - (-1/phi)**n)/sqrt(5) (Binet)
+Normal Modes: system M*x'' = -K*x has modes x_k(t) = v_k*cos(omega_k*t + phi_k) with omega_k**2 eigenvalues of M**(-1)*K; general motion is superposition
+Quantum Energy Levels: H*psi = E*psi; time-independent Schrodinger equation is an eigenproblem for the Hermitian Hamiltonian H; time evolution psi(t) = sum_k c_k*e**(-i*E_k*t/hbar)*phi_k
+Hessian Spectrum at Critical Points: local min iff all Hessian eigenvalues >= 0 (second-order necessary), > 0 sufficient; saddles have negative eigenvalues; strict-saddle property (all saddles have a negative curvature direction) ensures gradient descent escapes
+Gradient Descent and Hessian Eigenvalues: for quadratic f = x^T*H*x/2, GD step eta converges iff eta < 2/lambda_max(H); error component along eigenvector i contracts by abs(1 - eta*lambda_i) per step; optimal eta = 2/(lambda_min + lambda_max), rate (kappa - 1)/(kappa + 1)
+Edge of Stability: full-batch gradient descent on neural nets drives sharpness lambda_max(Hessian) up to about 2/eta and hovers there (Cohen et al.); stability threshold of GD is 2/eta
+Sharpness-Aware Notions: sharpness = lambda_max(Hessian); trace of Hessian and Hessian spectral density (outliers plus bulk) are used to characterize loss landscapes; Lanczos/stochastic Lanczos quadrature compute them for large nets
+Hessian Spectrum Structure in Deep Nets: bulk near zero plus few outliers whose number ~ number of classes (Papyan, Sagun et al.); Gauss-Newton term G = J^T*H_loss*J dominates, PSD
+Gauss-Newton and Fisher: G = J^T*(d**2 L/d z**2)*J is PSD; for log-loss with softmax the Fisher information F = E*[g*g^T] equals the GGN matrix (exact for exponential-family outputs); eigenvalues of F bound natural gradient conditioning
+Neural Tangent Kernel Spectrum: NTK Theta(x, x') = <grad_theta f(x), grad_theta f(x')>; gradient flow on squared loss in function space decays along kernel eigenfunctions with rates lambda_k (training error component k ~ e**(-lambda_k*t)); spectral bias: low-frequency (large eigenvalue) components learned first
+NTK Eigenvalue Decay on Sphere: for ReLU NTK on S**(d-1), eigenvalues for degree-k spherical harmonics decay like k**(-d) (Bietti-Mairal), same polynomial rate as the Laplace kernel
+Kernel Matrix Spectrum: K_(ij) = k(x_i, x_j) PSD; eigenvalues/n approximate integral operator eigenvalues; effective dimension d_eff(lambda) = sum_i lambda_i/(lambda_i + lambda) for kernel ridge regression
+Spectral Normalization: replace W by W/sigma_1(W) (sigma_1 via power iteration) to enforce 1-Lipschitz layers (Miyato et al.); Lipschitz constant of a network with 1-Lipschitz activations <= prod_l sigma_1(W_l)
+Orthogonal Weight Initialization: W with W^T*W = I preserves norms; all singular values 1, eigenvalues on unit circle; dynamical isometry keeps Jacobian singular values near 1 (Pennington et al.)
+Signal Propagation in Deep Linear Nets: gradient or activation norm scales like sigma_i(W)**L along singular directions; stability near sigma = 1
+Weight Matrix Spectra (Heavy-Tailed Self-Regularization): empirical spectral density of trained weight matrices deviates from Marchenko-Pastur by heavy tails, power-law exponent alpha used as quality metric (Martin-Mahoney)
+Low-Rank Adapters (LoRA): W + B*A with B in R**(d x r), A in R**(r x k): rank <= r; spectral content of update limited to r nonzero singular values
+Attention Matrix Spectrum: softmax attention A = softmax(Q*K^T/sqrt(d)) is row-stochastic, so its spectral radius is 1 with right eigenvector 1; all eigenvalues lie in the closed unit disc
+Rank Collapse in Transformers: pure self-attention output converges doubly exponentially to a rank-one matrix with depth (Dong et al.), residual connections preserve rank
+Jacobian Spectrum of RNN: gradient vanishing / explosion governed by spectral radius of recurrent Jacobian: rho(W_h*diag(phi')) < 1 vanishes, > 1 may explode (Pascanu); echo state property needs rho(W) < 1
+Echo State Reservoir: spectral radius of reservoir matrix scaled to rho < 1 (sufficient: norm(W)_2 < 1) for fading memory
+Covariance Eigenvalue Decay and Intrinsic Dimension: effective rank exp(-sum p_i*ln(p_i)) with p_i = lambda_i/sum lambda, stable rank sum lambda_i/lambda_1; participation ratio (sum lambda)**2/sum lambda**2
+Fisher Information Eigenvalues: eigenvalues of Fisher matrix quantify parameter identifiability; sloppy models have eigenvalues spread over many orders of magnitude; Cramer-Rao bound covariance >= F**(-1)
+Hotelling T2 and Mahalanobis: Mahalanobis distance squared (x - mu)^T*Sigma**(-1)*(x - mu) = sum_k (v_k^T*(x - mu))**2/lambda_k; ellipsoid axes sqrt(lambda_k)
+Linear Discriminant Analysis: directions are eigenvectors of S_W**(-1)*S_B (generalized symmetric-definite problem S_B*v = lambda*S_W*v), at most C - 1 nonzero eigenvalues for C classes
+Canonical Correlation Analysis: canonical correlations rho_i are the singular values of Sigma_xx**(-1/2)*Sigma_xy*Sigma_yy**(-1/2); squared values are eigenvalues of Sigma_xx**(-1)*Sigma_xy*Sigma_yy**(-1)*Sigma_yx
+Diffusion Maps and Heat Kernel: eigenvalues lambda_k of Markov operator give diffusion distance D_t(x, y)**2 = sum_k lambda_k**(2*t)*(psi_k(x) - psi_k(y))**2
+Quantum Chemistry: Hartree-Fock Roothaan equation F*C = S*C*eps is a symmetric-definite generalized eigenproblem; Kohn-Sham equations likewise; Hueckel theory uses adjacency eigenvalues (pi-electron energies E = alpha + x_k*beta with x_k eigenvalues of the molecular graph)
+Hueckel Benzene: cycle graph C_6 adjacency eigenvalues 2, 1, 1, -1, -1, -2, so orbital energies alpha + 2*beta, alpha + beta (x2), alpha - beta (x2), alpha - 2*beta
+Bloch Theorem Band Structure: crystal Hamiltonian block-diagonalizes by quasi-momentum k; band energies E_n(k) are eigenvalues of Bloch Hamiltonian H(k); circulant/Toeplitz structure in one dimension gives E(k) = -2*t*cos(k*a)
+Vibrational Spectra of Molecules: Hessian of potential in mass-weighted coordinates has eigenvalues omega**2; six (five) zero modes for translations/rotations of a nonlinear (linear) molecule
+Stability of Fixed Points of Maps: Jacobian eigenvalues inside the unit circle => attracting; Hartman-Grobman: hyperbolic fixed point has local flow conjugate to the linearization; Floquet multipliers = eigenvalues of the monodromy matrix
+Lyapunov Exponents Linearization: exponents of x' = A(t)*x for constant A are Re(lambda_i); for products of random matrices given by Oseledets multiplicative ergodic theorem
+Controllability and Eigenvalue Placement: (A, B) controllable iff rank [B, A*B, ..., A**(n-1)*B] = n iff no left eigenvector of A is orthogonal to range(B); pole placement assigns eigenvalues of A - B*K arbitrarily (conjugate-symmetric set)
+Observability / PBH Test: (A, C) observable iff no eigenvector x of A has C*x = 0; (A, B) controllable iff rank [A - lambda*I, B] = n for all lambda in sigma(A)
+Kalman-Yakubovich-Popov and Riccati Spectra: Hamiltonian matrix [A, -B*B^T; -Q, -A^T] has spectrum symmetric about the imaginary axis; stabilizing CARE solution from its stable invariant subspace
+Gershgorin in Dynamics (Diagonal Dominance): strictly row diagonally dominant matrix with negative diagonal is Hurwitz stable (all eigenvalues in left half-plane)
+Stationary Distribution via Eigenvector: solve pi^T*(P - I) = 0, pi^T*1 = 1; for irreducible chain the unique left Perron eigenvector; computed by power iteration or GTH algorithm
+Spectral Graph Sparsification: graph Laplacian approximation (1 - eps)*L_G <= L_H <= (1 + eps)*L_G (Loewner) preserves cuts and eigenvalues up to 1 +- eps (Spielman-Teng, Batson-Spielman-Srivastava O(n/eps**2) edges)
+Effective Resistance and Laplacian Pseudoinverse: R_eff(u, v) = (e_u - e_v)^T*L^+*(e_u - e_v) = sum_(k>=2) ((phi_k(u) - phi_k(v))**2)/mu_k
+Kirchhoff Index: Kf(G) = n*sum_(k=2..n) 1/mu_k = sum over pairs of effective resistances

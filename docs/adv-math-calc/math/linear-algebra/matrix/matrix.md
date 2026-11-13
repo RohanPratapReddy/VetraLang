@@ -1,0 +1,933 @@
+Scope: Exhaustive catalog of matrix theory and matrix computation: operations (product, transpose/adjoint, trace, determinant, rank, four fundamental subspaces), matrix types and classes with defining properties (triangular, banded, sparse, symmetric, Hermitian, normal, orthogonal/unitary, PSD, M/Z-matrices, stochastic, nilpotent, idempotent, permutation, circulant, Toeplitz, Hankel, Vandermonde, Cauchy, Hilbert, Pascal, Hadamard, DFT, Householder, Givens, symplectic, Hamiltonian, Lorentz, Pauli, Gell-Mann, companion, Jordan, adjacency/Laplacian), determinant properties and closed forms, trace and rank identities, inverse formulas (adjugate, block, Woodbury, Sherman-Morrison, Neumann, Schur complement), Moore-Penrose pseudoinverse and least squares, decompositions with existence/uniqueness/cost (LU, Cholesky, LDL, QR, rank-revealing QR, SVD, eigendecomposition, Schur, Jordan, polar, Hessenberg, Takagi, CUR/ID, NMF, tensor pointers, Smith/Hermite normal forms), matrix functions (exp, log, sqrt, sign, powers, trigonometric, Cayley transform, Pade, scaling and squaring, Cauchy integral, Sylvester formula), norms and their equivalences, inequalities (Hadamard, Fischer, Minkowski, Oppenheim, Weyl, Golden-Thompson, Lieb, Araki-Lieb-Thirring, von Neumann, Young, Kantorovich, Schur product, Loewner order), Kronecker/Hadamard/Khatri-Rao products and vec identities, matrix equations (Sylvester, Lyapunov, Stein, Riccati, LMIs), matrix groups and Lie algebras (GL, SL, O, SO, U, SU, Sp, exponential map, BCH, Killing form), conditioning, floating-point error, sparse formats, iterative solvers (CG, MINRES, GMRES, BiCGSTAB) and preconditioning, complexity of matrix multiplication and factorizations, randomized numerical linear algebra, statistics and quantum matrices (covariance, precision, Wishart, Gaussian processes, density matrices, partial trace, channels), and machine-learning matrices (attention, LoRA, spectral norm, Jacobian/Hessian structure, K-FAC, Shampoo, Fisher, NTK).
+
+Matrix Multiplication: (A * B)_(ij) = sum_(k=1..p) A_(ik) * B_(kj); associative, distributive, non-commutative; (A*B)^T = B^T * A^T
+Conjugate Transpose (Hermitian Adjoint): (A^H)_(ij) = conj(A_(ji)); (A*B)^H = B^H * A^H; (A^H)^(-1) = (A^(-1))^H
+Trace Properties: tr(A) = sum A_(ii); linear; cyclic invariance tr(A*B*C) = tr(C*A*B) = tr(B*C*A)
+Determinant Properties: det(A*B) = det(A)*det(B); det(A^T) = det(A); det(c*A) = c**n * det(A); det(A^(-1)) = 1/det(A)
+Rank-Nullity Theorem: for m x n matrix A, rank(A) + nullity(A) = n; row rank = column rank
+Four Fundamental Subspaces (Strang): C(A^T) perp N(A) in R**n; C(A) perp N(A^T) in R**m
+Invertibility Equivalence: A^(-1) exists <=> det(A) != 0 <=> rank(A) = n <=> N(A) = {0} <=> 0 not an eigenvalue
+Adjugate Inverse Formula: A^(-1) = adj(A) / det(A) where adj(A)_(ij) = (-1)**(i+j) * det(M_(ji))
+Cramer's Rule: solution of A*x = b (det A != 0) is x_i = det(A_i(b)) / det(A)
+Sherman-Morrison Rank-1 Inverse Update: (A + u*v^T)^(-1) = A^(-1) - (A^(-1)*u*v^T*A^(-1)) / (1 + v^T*A^(-1)*u)
+Woodbury Matrix Identity: (A + U*C*V)^(-1) = A^(-1) - A^(-1)*U*(C^(-1) + V*A^(-1)*U)^(-1)*V*A^(-1)
+Block Matrix Inversion (Schur Complement): [A, B; C, D]^(-1) uses S = D - C*A^(-1)*B; det([A,B;C,D]) = det(A)*det(S)
+
+
+Matrix Operations & Decompositions Table:
+
+| matrix / operation | result / inverse / decomposition |
+|---|---|
+| **Explicit Inverses & Special Classes** | |
+| 2x2 Matrix [a, b; c, d] inverse | (1 / (a*d - b*c)) * [d, -b; -c, a] |
+| Diagonal diag(d_1, ..., d_n) inverse | diag(1/d_1, ..., 1/d_n) (all d_i != 0) |
+| Orthogonal / Unitary Q (Q^T*Q = I or Q^H*Q = I) | Q^(-1) = Q^T (real) or Q^H (complex); norm-preserving, det = +-1 or abs(det)=1 |
+| Symmetric Positive Definite (SPD) A = A^T > 0 | x^T*A*x > 0 for x != 0; all pivots > 0, all eigenvalues > 0 |
+| Nilpotent N (N**k = 0) | (I - N)^(-1) = I + N + N**2 + ... + N**(k-1) (Neumann series terminates) |
+| Projection P (P**2 = P) | orthogonal projection onto C(A): P = A*(A^T*A)^(-1)*A^T |
+| Householder Reflector H = I - 2*v*v^T/(v^T*v) | symmetric, orthogonal, involutory: H = H^T = H^(-1), det(H) = -1 |
+| Circulant matrix C (rows cyclic shifts of c) | diagonalized by DFT: C = F^(-1) * diag(F*c) * F; O(n log n) matvec & inverse |
+| Vandermonde matrix V_(ij) = x_i**(j-1) | det(V) = prod_(i<j) (x_j - x_i); invertible iff all x_i distinct |
+| **Fundamental Decompositions** | |
+| PLU Decomposition (Gaussian Elimination) | P*A = L*U (L unit lower, U upper triangular, P permutation); O((2/3)*n**3) |
+| Cholesky Decomposition (SPD A) | A = L*L^T (or L*D*L^T); unique lower triangular L with L_(ii) > 0; O((1/3)*n**3) |
+| QR Decomposition (Gram-Schmidt / Householder) | A = Q*R (Q orthogonal/unitary, R upper triangular); least-squares R*x = Q^T*b |
+| Singular Value Decomposition (SVD) | A = U * Sigma * V^H (U, V unitary; Sigma = diag(sigma_1 >= ... >= sigma_r > 0)) |
+| Moore-Penrose Pseudoinverse A^+ | A^+ = V * Sigma^+ * U^H (minimum-norm least-squares solution x = A^+ * b) |
+| Polar Decomposition | A = U * P (U unitary/orthogonal, P = sqrt(A^H*A) positive semidefinite) |
+
+==================== KRONECKER/HADAMARD PRODUCTS, MATRIX FUNCTIONS, KRYLOV SOLVERS & MATRIX CALCULUS ====================
+
+Advanced Matrix Theorems:
+
+Kronecker Product & Vec Identity: vec(A*X*B) = (B^T kron A)*vec(X); (A kron B)^(-1) = A^(-1) kron B^(-1); det(A kron B) = det(A)**m * det(B)**n
+Schur Product Theorem (Hadamard): A, B positive semidefinite => Hadamard elementwise product A o B is positive semidefinite
+Condition Number & Sensitivity: kappa(A) = norm(A)*norm(A^(-1)) = sigma_max / sigma_min; relative error bound kappa(A)*eps
+Strassen Fast Matrix Multiplication: recursive 7-subproduct block multiplication runs in O(n**(log_2 7)) ~ O(n**2.807)
+Matrix Exponential & Lie Algebra: exp(A) = sum A**k / k!; det(exp(A)) = exp(tr(A)); exp(A+B) = exp(A)*exp(B) iff [A, B] = 0
+
+Advanced Matrix Table:
+
+| advanced matrix operator / derivative | identity / complexity / condition |
+|---|---|
+| Matrix exponential differential d(exp(A)) | exp(A) * ((1 - e**(-ad_A)) / ad_A)(dA) (Duhamel / Lie derivative) |
+| Inverse matrix derivative d(A**(-1)) | -A**(-1) * (dA) * A**(-1) |
+| Jacobi's formula (determinant derivative) | d(det(A)) = tr(adj(A) * dA) = det(A) * tr(A**(-1) * dA) |
+| Log-determinant gradient (SPD X) | d/dX ln(det(X)) = X**(-1) |
+| Trace gradients d/dX tr(A*X), d/dX tr(X^T*A*X) | A^T; (A + A^T)*X |
+| Conjugate Gradient (CG) for SPD A*x = b | exact in <= n steps in exact arithmetic; O(sqrt(kappa)) iterations to tolerance |
+| GMRES / BiCGSTAB for general nonsymmetric A*x = b | Krylov subspace min norm(A*x - b)_2 via Arnoldi process |
+| Low-rank Eckart-Young-Mirsky best rank-k approx | argmin_(rank(B)<=k) norm(A - B)_(2,F) = sum_(i=1..k) sigma_i * u_i * v_i^H |
+
+
+==================== MATRIX TYPES & CLASSES ====================
+
+Matrix Types Table (A in F**(m x n) with F = R or C; square means m = n):
+
+| matrix class | defining property / key facts |
+|---|---|
+| **Shape and sparsity patterns** | |
+| Square / rectangular matrix | m = n square, m != n rectangular (tall m > n, wide m < n); a square matrix defines a linear operator on F**n |
+| Zero matrix 0 | all entries 0; additive identity; rank 0 |
+| Identity matrix I | I_(ij) = delta_(ij); A*I = I*A = A; det = 1; all eigenvalues 1 |
+| Diagonal matrix | A_(ij) = 0 for i != j; products and inverses diagonal; det = prod d_i; eigenvalues d_i |
+| Scalar matrix c*I | commutes with every matrix; center of the matrix algebra is the scalar matrices |
+| Upper (lower) triangular | A_(ij) = 0 for i > j (i < j); closed under product and inverse; det = prod A_(ii); eigenvalues = diagonal |
+| Unit triangular | triangular with unit diagonal; det = 1; forms a group (unipotent) |
+| Strictly triangular | triangular with zero diagonal; nilpotent, N**n = 0 |
+| Banded matrix (lower bandwidth p, upper bandwidth q) | A_(ij) = 0 if i - j > p or j - i > q; LU without pivoting preserves band; storage (p + q + 1)*n |
+| Tridiagonal / bidiagonal / Hessenberg | bandwidth (1, 1) / one nonzero off-diagonal / A_(ij) = 0 for i > j + 1 (upper Hessenberg); Thomas algorithm solves tridiagonal systems in O(n) |
+| Block diagonal / block triangular | diag(A_1, ..., A_k); det = prod det A_i; inverse blockwise |
+| Sparse matrix | nnz(A) << m*n; stored as COO, CSR, CSC, ELL, DIA or block formats; matvec costs O(nnz) |
+| Dense matrix | most entries nonzero; storage m*n |
+| Low-rank matrix | rank(A) = r << min(m, n); A = U*V^T with U in F**(m x r), V in F**(n x r); storage r*(m + n) |
+| Symmetric matrix | A = A^T (real); real eigenvalues, orthogonal eigenvectors; n*(n + 1)/2 free parameters |
+| Skew-symmetric matrix | A^T = -A; zero diagonal; n*(n - 1)/2 free parameters; x^T*A*x = 0; det = 0 for odd n; eigenvalues purely imaginary |
+| Hermitian matrix | A = A^H; real diagonal; real eigenvalues; n**2 real parameters |
+| Skew-Hermitian matrix | A^H = -A; imaginary diagonal; i*A is Hermitian; eigenvalues purely imaginary |
+| Normal matrix | A*A^H = A^H*A; unitarily diagonalizable; includes Hermitian, skew-Hermitian, unitary, circulant |
+| Orthogonal matrix | Q^T*Q = I (Q real); columns orthonormal; Q^(-1) = Q^T; det = +-1; preserves 2-norm and inner products; group O(n) |
+| Unitary matrix | U^H*U = I; abs(det) = 1; eigenvalues on the unit circle; group U(n) |
+| Special orthogonal / special unitary | det = 1: SO(n), SU(n); proper rotations |
+| Isometry / semi-unitary | Q^H*Q = I_n with m >= n; preserves norms; Q*Q^H is an orthogonal projector |
+| Positive definite (PD) | A = A^H, x^H*A*x > 0 for x != 0; equivalently all eigenvalues > 0, all leading minors > 0, A = B^H*B with B invertible, unique Cholesky |
+| Positive semidefinite (PSD) | A = A^H, x^H*A*x >= 0; eigenvalues >= 0; all principal minors >= 0; A = B^H*B; Gram matrices |
+| Negative (semi)definite / indefinite | -A is PD (PSD) / both signs of x^H*A*x occur; inertia (n_+, n_-, n_0) |
+| Positive matrix / nonnegative matrix | entrywise A > 0 / A >= 0 (not the same as PD); Perron-Frobenius applies |
+| Z-matrix | off-diagonal entries <= 0 (A_(ij) <= 0 for i != j) |
+| M-matrix | Z-matrix A = s*I - B with B >= 0 and s >= rho(B); nonsingular M-matrix iff s > rho(B) iff A**(-1) >= 0 iff all eigenvalues have positive real part; equivalently all principal minors positive |
+| Metzler matrix | off-diagonal entries >= 0 (negative of a Z-matrix); e**(t*A) >= 0 for t >= 0 |
+| Diagonally dominant (row) | abs(A_(ii)) >= sum_(j != i) abs(A_(ij)); strict dominance implies nonsingular (Levy-Desplanques) |
+| Stochastic (row-stochastic) matrix | A >= 0, A*1 = 1; every row a probability vector; product of stochastic is stochastic; rho = 1 |
+| Doubly stochastic matrix | A >= 0, A*1 = 1 and 1^T*A = 1^T; convex hull of permutation matrices (Birkhoff-von Neumann) |
+| Substochastic matrix | A >= 0 with row sums <= 1; I - A is an M-matrix if irreducible and some row sum < 1 |
+| Irreducible matrix | not permutation-similar to block upper triangular; strongly connected digraph; Perron root simple |
+| Primitive matrix | nonnegative and A**k > 0 for some k; irreducible and aperiodic; exponent at most (n - 1)**2 + 1 (Wielandt) |
+| Nilpotent matrix | N**k = 0 for some k; all eigenvalues 0; index <= n; I - N invertible with (I - N)**(-1) = I + N + ... + N**(k-1) |
+| Idempotent matrix | E**2 = E; eigenvalues 0, 1; rank(E) = tr(E); I - E also idempotent; projector (orthogonal iff E = E^H) |
+| Involutory matrix | S**2 = I; eigenvalues +-1; (I + S)/2 is idempotent; reflections |
+| Unipotent matrix | A - I nilpotent; all eigenvalues 1 |
+| Orthogonal projector | P = P^2 = P^H; eigenvalues 0, 1; P = Q*Q^H for orthonormal basis Q of range |
+| Permutation matrix | exactly one 1 in each row and column; orthogonal, P**(-1) = P^T; product of permutations; det = sign of the permutation |
+| Signed permutation / monomial matrix | one nonzero per row and column; product of permutation and diagonal |
+| Exchange (reversal) matrix J | ones on the antidiagonal; J**2 = I; J*A*J reverses rows and columns |
+| Cyclic shift matrix | permutation matrix of an n-cycle; generator of circulants; eigenvalues are n-th roots of unity |
+| Circulant matrix | each row a cyclic shift of the previous; C = sum c_k*S**k; diagonalized by the DFT; commutative algebra |
+| Toeplitz matrix | A_(ij) = t_(i-j) constant along diagonals; matvec in O(n log n) via embedding in a circulant; displacement rank 2 |
+| Hankel matrix | A_(ij) = h_(i+j) constant along antidiagonals; H = T*J for a Toeplitz T; moment matrices |
+| Vandermonde matrix | V_(ij) = x_i**(j-1); det = prod_(i<j) (x_j - x_i); polynomial interpolation |
+| Cauchy matrix | C_(ij) = 1/(x_i - y_j) (x_i != y_j); det = prod_(i<j) (x_j - x_i)*(y_i - y_j)/prod_(i,j) (x_i - y_j); displacement rank 1 |
+| Hilbert matrix | H_(ij) = 1/(i + j - 1); SPD, Hankel and Cauchy-like; ill-conditioned (kappa_2 ~ e**(3.5*n)) |
+| Pascal matrix | P_(ij) = C(i + j - 2, i - 1); P = L*L^T with lower Pascal L; det = 1 |
+| Hadamard matrix | entries +-1 with H*H^T = n*I; exists for n = 1, 2, 4k (Hadamard conjecture); Sylvester construction H_(2n) = [H, H; H, -H] |
+| Conference matrix | symmetric (or skew) with zero diagonal, +-1 off-diagonal, C*C^T = (n - 1)*I |
+| DFT matrix | F_(jk) = w**(j*k)/sqrt(n), w = e**(-2*pi*i/n); unitary, symmetric, F**4 = I; FFT multiplies in O(n log n) |
+| Householder reflector | H = I - 2*v*v^H/(v^H*v); Hermitian, unitary, involutory; reflects across hyperplane v perp; det = -1 |
+| Givens rotation | G(i, j, theta) = identity except [c, s; -s, c] in rows/columns i, j, c = cos(theta), s = sin(theta); orthogonal; zeroes one entry |
+| Elementary matrix | I + u*v^T (rank-one perturbation of I) or row-operation matrix (swap, scale, add); inverse by Sherman-Morrison |
+| Gauss transform (elementary lower) | I - l*e_k^T with l_i = 0 for i <= k; inverse I + l*e_k^T; product of Gauss transforms yields L |
+| Companion matrix | C(p) with 1's on subdiagonal and last column -a_0, ..., -a_(n-1); char poly p; Frobenius |
+| Jordan block | J_m(lambda) = lambda*I + N; single eigenvalue, one eigenvector |
+| Symplectic matrix | M**T*J*M = J with J = [0, I; -I, 0]; det = 1; spectrum closed under lambda -> 1/lambda; group Sp(2n) |
+| Hamiltonian matrix | (J*A)^T = J*A, equivalently A^T*J + J*A = 0; spectrum symmetric under lambda -> -lambda; Lie algebra sp(2n); A = [A, G; Q, -A^T] with G, Q symmetric |
+| Skew-Hamiltonian matrix | (J*W) skew-symmetric; eigenvalues have even multiplicity |
+| Lorentz matrix | L^T*eta*L = eta with eta = diag(-1, 1, 1, 1) (or diag(1, -1, -1, -1)); group O(3, 1); boosts have eigenvalues e**(+-phi), 1, 1 |
+| Pseudo-orthogonal matrix | M^T*G*M = G with signature G = diag(I_p, -I_q); group O(p, q) |
+| Pauli matrices | sigma_x, sigma_y, sigma_z Hermitian, unitary, traceless, squares I; sigma_x*sigma_y = i*sigma_z |
+| Gell-Mann matrices | eight traceless Hermitian 3x3 generators of su(3) with tr(lambda_a*lambda_b) = 2*delta_(ab) |
+| Dirac gamma matrices | 4x4 with {gamma_mu, gamma_nu} = 2*eta_(mu nu)*I (Clifford algebra) |
+| Adjacency matrix | A_(ij) = 1 if edge (i, j) else 0; symmetric for undirected graphs; (A**k)_(ij) counts walks of length k |
+| Degree matrix | D = diag(d_i) with d_i = sum_j A_(ij) (row sums of A) |
+| Laplacian matrix | L = D - A; symmetric PSD with L*1 = 0; x^T*L*x = sum_((i,j) in E) (x_i - x_j)**2 |
+| Incidence matrix | B in R**(n x m) oriented node-edge; L = B*B^T; rank n - c for c components |
+| Normalized Laplacian | L_sym = I - D**(-1/2)*A*D**(-1/2); eigenvalues in [0, 2] |
+| Gram matrix | G_(ij) = <x_i, x_j>; PSD; rank = dim span |
+| Covariance matrix | Sigma = E[(X - mu)*(X - mu)^T]; symmetric PSD |
+| Correlation matrix | unit diagonal PSD matrix with entries in [-1, 1] |
+| Precision (concentration) matrix | Theta = Sigma**(-1); zero entry <=> conditional independence for Gaussians |
+| Distance matrix (Euclidean) | D_(ij) = norm(x_i - x_j)**2; -J*D*J/2 is PSD (classical MDS) with J = I - 11^T/n |
+| Kernel / Mercer matrix | K_(ij) = k(x_i, x_j) with k positive definite kernel; PSD |
+| Density matrix | rho Hermitian PSD with tr(rho) = 1 |
+| Markov generator (rate matrix) | Q with non-negative off-diagonal, row sums 0; e**(t*Q) stochastic |
+| Moment matrix | M_(ij) = E[X**(i+j)]; Hankel PSD |
+| Fisher information matrix | I(theta) = E[grad log p * grad log p^T]; symmetric PSD |
+| Hessian matrix | H_(ij) = d**2 f/(dx_i dx_j); symmetric when f is C**2 |
+| Jacobian matrix | J_(ij) = d f_i/d x_j; derivative of a vector map; chain rule J_(g o f) = J_g*J_f |
+| Wronskian / Alternant matrices | entries f_j**(i-1) (derivatives) / g_j(x_i) generalizing Vandermonde |
+| Sylvester matrix of two polynomials | (m + n) x (m + n) coefficient matrix; det = resultant; zero iff common root |
+| Bezout matrix | symmetric matrix of the Bezoutian of two polynomials; det proportional to the resultant |
+| Totally positive matrix | all minors > 0; Vandermonde with 0 < x_1 < ... < x_n, Pascal, Cauchy with ordered positive nodes; eigenvalues positive and simple (Gantmacher-Krein) |
+| Stieltjes matrix | symmetric positive definite M-matrix; discrete Laplacians are Stieltjes |
+| P-matrix | all principal minors positive; includes PD and nonsingular M-matrices |
+| Hurwitz stable matrix | all eigenvalues have Re < 0; Schur stable if rho < 1 |
+| Block Toeplitz with Toeplitz blocks (BTTB) | 2D convolution matrices; matvec via 2D FFT in O(N log N) |
+| Kronecker-structured matrix | A kron B; matvec (A kron B)*vec(X) = vec(B*X*A^T) costs less than forming the product |
+| Arrowhead matrix | nonzero only on diagonal, last row and last column; LU/Cholesky have no fill with the right ordering |
+| Bordered matrix | [A, b; c^T, d]; block inverse via Schur complement |
+| Quaternion matrix representation | q = a + b*i + c*j + d*k maps to a 2x2 complex or 4x4 real matrix; unit quaternions form SU(2) |
+| Rotation matrix in 2D | R(theta) = [cos(theta), -sin(theta); sin(theta), cos(theta)]; SO(2); R(a)*R(b) = R(a + b) |
+| Rotation matrix in 3D (axis-angle, Rodrigues) | R = I + sin(theta)*K + (1 - cos(theta))*K**2 with K the cross-product matrix of the unit axis |
+| Cross-product matrix [u]_x | skew-symmetric with [u]_x*v = u x v; ([u]_x)**3 = -norm(u)**2*[u]_x |
+| Euler / elementary rotations | R_x(a), R_y(a), R_z(a) in SO(3); composition order matters (noncommutative) |
+| Reflection matrix | I - 2*n*n^T for unit normal n; symmetric, orthogonal, det = -1 |
+| Shear matrix | I + t*e_i*e_j^T (i != j); det = 1, unipotent, inverse I - t*e_i*e_j^T |
+| Weyl-Heisenberg clock and shift matrices | X = cyclic shift, Z = diag(1, w, ..., w**(n-1)), w = e**(2*pi*i/n): Z*X = w*X*Z, X**n = Z**n = I; unitary, generalize Pauli x and z |
+
+
+==================== DETERMINANTS ====================
+
+Determinant Properties and Formulas:
+
+Determinant Definition (Leibniz): det(A) = sum over permutations sigma in S_n of sgn(sigma)*prod_(i=1..n) A_(i,sigma(i)); n! terms
+Determinant Axioms: det is the unique function that is multilinear in rows, alternating (zero if two rows are equal) and normalized det(I) = 1
+Row Operations: swapping two rows multiplies det by -1; scaling a row by c multiplies det by c; adding a multiple of one row to another leaves det unchanged (same for columns)
+Multiplicativity: det(A*B) = det(A)*det(B) for square A, B of the same size; det(A**k) = det(A)**k; det(A**(-1)) = 1/det(A)
+Transpose and Adjoint: det(A^T) = det(A); det(A^H) = conj(det(A)); det(conj(A)) = conj(det(A))
+Scalar Multiple: det(c*A) = c**n*det(A) for A n x n
+Triangular and Block Triangular: det = product of diagonal entries; det([A, B; 0, D]) = det(A)*det(D) for square diagonal blocks
+Determinant and Invertibility: det(A) != 0 <=> A invertible <=> rows (columns) linearly independent <=> rank n <=> 0 not an eigenvalue
+Determinant as Volume: abs(det(A)) = volume of the parallelepiped spanned by the columns of A = prod_i sigma_i(A)
+Determinant and Eigenvalues: det(A) = prod lambda_i (with algebraic multiplicity); det(e**A) = e**(tr(A)); det(I + t*A) = prod (1 + t*lambda_i)
+Determinant of Orthogonal / Unitary: det(Q) = +-1 for orthogonal Q; abs(det(U)) = 1 for unitary U
+Laplace (Cofactor) Expansion: det(A) = sum_(j=1..n) (-1)**(i+j)*A_(ij)*M_(ij) along row i; likewise along any column; M_(ij) = minor (determinant after deleting row i and column j)
+Cofactor and Adjugate: C_(ij) = (-1)**(i+j)*M_(ij), adj(A) = C^T, A*adj(A) = adj(A)*A = det(A)*I
+Adjugate Properties: det(adj(A)) = det(A)**(n-1); adj(A*B) = adj(B)*adj(A); adj(adj(A)) = det(A)**(n-2)*A (n >= 2); adj(c*A) = c**(n-1)*adj(A)
+Rank of Adjugate: rank(adj(A)) = n if rank A = n, 1 if rank A = n - 1, 0 if rank A <= n - 2
+Cauchy-Binet Formula: for A in F**(m x n), B in F**(n x m), m <= n: det(A*B) = sum over m-subsets S of {1..n} of det(A[:, S])*det(B[S, :]); zero if m > n
+Cauchy-Binet Application (Gram): det(A^T*A) = sum over S of det(A[S, :])**2 (A is n x m, n >= m)
+Sylvester Determinant Identity: det(I_m + A*B) = det(I_n + B*A) for A m x n, B n x m
+Matrix Determinant Lemma: det(A + u*v^T) = det(A)*(1 + v^T*A**(-1)*u) for invertible A; generalized det(A + U*W*V^T) = det(W**(-1) + V^T*A**(-1)*U)*det(W)*det(A)
+Rank-One Update of Identity: det(I + u*v^T) = 1 + v^T*u; det(I - u*u^T) = 1 - norm(u)**2
+Schur Complement Determinant: det([A, B; C, D]) = det(A)*det(D - C*A**(-1)*B) if A invertible; = det(D)*det(A - B*D**(-1)*C) if D invertible
+Block Determinant with Commuting Blocks: if C*D = D*C then det([A, B; C, D]) = det(A*D - B*C); if A*C = C*A then det(A*D - C*B)
+Determinant of Block Anti-Diagonal: det([0, B; C, 0]) = (-1)**n*det(B)*det(C) for n x n blocks B, C
+Determinant of [A, B; -B, A] (real): det = det(A + i*B)*det(A - i*B) = abs(det(A + i*B))**2
+Determinant of Kronecker Product: det(A kron B) = det(A)**n*det(B)**m for A m x m, B n x n
+Determinant of Hadamard-type Bound: abs(det(A)) <= prod_i norm(a_i)_2 (columns a_i); equality iff columns orthogonal (or a zero column)
+Hadamard Inequality (PD): A Hermitian PD => det(A) <= prod_i A_(ii) with equality iff A diagonal
+Fischer Inequality: det([A, B; B^H, D]) <= det(A)*det(D) for PD block matrices
+Minkowski Determinant Inequality: A, B PSD n x n: det(A + B)**(1/n) >= det(A)**(1/n) + det(B)**(1/n)
+Determinant Concavity: A -> log(det(A)) is concave on PD matrices; A -> det(A)**(1/n) is concave on PSD matrices
+Oppenheim Inequality: A, B PSD => det(A o B) >= det(A)*prod_i B_(ii); in particular det(A o B) >= det(A)*det(B)
+Ostrowski-Taussky Inequality: if the Hermitian part H = (A + A^H)/2 of A is positive definite then det(H) <= abs(det(A))
+Characteristic Polynomial and Determinant: det(A - t*I) = (-1)**n*(t**n - tr(A)*t**(n-1) + ... + (-1)**n*det(A))
+Jacobi's Complementary Minor Theorem: minor of A**(-1) at rows I, columns J equals (-1)**(sum I + sum J)*det(A[J^c, I^c])/det(A)
+Sylvester's Determinant Identity (Desnanot-Jacobi): det(A)*det(A_(1n)^(1n)) = det(A_1^1)*det(A_n^n) - det(A_1^n)*det(A_n^1) (A_i^j = A with row i and column j deleted)
+Dodgson Condensation: compute determinant by repeatedly forming 2x2 connected minors and dividing by the interior of the previous step (from Desnanot-Jacobi); fails if interior entries vanish
+Gaussian Elimination Determinant: det(A) = (-1)**s*prod u_ii for P*A = L*U with s row swaps; O(n**3)
+Determinant via LU/Cholesky/QR: det(A) = det(P)*prod u_ii; det(A) = prod l_ii**2 for Cholesky A = L*L^T; abs(det(A)) = prod abs(r_ii) for QR; log-det = 2*sum log l_ii for numerical stability
+Determinant Complexity: same as matrix multiplication, O(n**omega) (Bunch-Hopcroft); division-free O(n**4) (Berkowitz) or O(n**(omega+1))
+Berkowitz / Samuelson Algorithm: division-free determinant via Toeplitz matrices of principal submatrices, O(n**4) ring operations
+Permanent: per(A) = sum over sigma of prod A_(i,sigma(i)) (no signs); not multiplicative; #P-complete (Valiant); per(A) = (1/2**(n-1))*sum over sign vectors delta with delta_1 = 1 of (prod_i delta_i)*prod_j sum_i delta_i*A_(ij) (Glynn), O(2**n * n)
+Van der Waerden Conjecture (Egorychev-Falikman): doubly stochastic A in R**(n x n) has per(A) >= n!/n**n with equality iff all entries 1/n
+Pfaffian: for skew-symmetric A of even order, Pf(A)**2 = det(A); Pf(B*A*B^T) = det(B)*Pf(A); Pf([0, a; -a, 0]) = a
+Vandermonde Determinant: det(x_i**(j-1))_(i,j=1..n) = prod_(1<=i<j<=n) (x_j - x_i)
+Generalized Vandermonde (Schur): det(x_i**(lambda_j + n - j)) / prod_(i<j) (x_i - x_j) = Schur polynomial s_lambda(x_1, ..., x_n)
+Confluent Vandermonde: for nodes x_i of multiplicity m_i with rows given by (1/k!)*d**k/dx**k of (1, x, ..., x**(n-1)) at x_i (k = 0..m_i - 1), det = prod_(i<j) (x_j - x_i)**(m_i*m_j)
+Cauchy Determinant: det(1/(x_i - y_j)) = prod_(i<j) (x_j - x_i)*(y_i - y_j) / prod_(i,j) (x_i - y_j)
+Cauchy Determinant (+): det(1/(x_i + y_j)) = prod_(i<j) (x_j - x_i)*(y_j - y_i) / prod_(i,j) (x_i + y_j)
+Hilbert Matrix Determinant: det(H_n) = c_n**4/c_(2n) with c_n = prod_(i=1..n-1) i!; e.g. det(H_2) = 1/12, det(H_3) = 1/2160; decays like 4**(-n**2)
+Circulant Determinant: det(C(c_0, ..., c_(n-1))) = prod_(k=0..n-1) sum_(j=0..n-1) c_j*w**(j*k), w = e**(2*pi*i/n)
+Circulant 2x2 and 3x3: det [a, b; b, a] = a**2 - b**2; det circ(a, b, c) = a**3 + b**3 + c**3 - 3*a*b*c
+Tridiagonal Toeplitz Determinant: D_n = a*D_(n-1) - b*c*D_(n-2), D_0 = 1, D_1 = a; D_n = (r_1**(n+1) - r_2**(n+1))/(r_1 - r_2) with r_(1,2) = (a +- sqrt(a**2 - 4*b*c))/2 (a**2 != 4*b*c); D_n = (n+1)*(a/2)**n if a**2 = 4*b*c
+Tridiagonal Toeplitz Closed Form: D_n = prod_(k=1..n) (a - 2*sqrt(b*c)*cos(k*pi/(n+1)))
+Discrete Laplacian Determinant: det(tridiag(-1, 2, -1)_n) = n + 1; det of the Neumann-type (corner entries 1) version = 0; det(tridiag(-1, 2, -1) with A_(nn) = 1) = 1
+Continuant: determinant of a tridiagonal matrix K(a_1, ..., a_n; b_i, c_i) satisfies D_n = a_n*D_(n-1) - b_(n-1)*c_(n-1)*D_(n-2); continued fractions
+Arrowhead Determinant: det([diag(d), z; z^T, alpha]) = prod_i d_i * (alpha - sum_i z_i**2/d_i) (d_i != 0)
+Determinant of I + diagonal + rank one: det(D + u*v^T) = prod d_i + sum_i u_i*v_i*prod_(j != i) d_j
+All-Ones Perturbation: det(a*I + b*J) = a**(n-1)*(a + n*b) with J = all-ones n x n
+Equicorrelation Determinant: det((1 - r)*I + r*J) = (1 - r)**(n-1)*(1 + (n-1)*r)
+Kac-Murdock-Szego Determinant: det(rho**abs(i-j)) = (1 - rho**2)**(n-1)
+Min Matrix Determinant: det(min(i, j))_(n x n) = 1
+Companion Matrix Determinant: det(C(p)) = (-1)**n*a_0 for p(t) = t**n + ... + a_0
+Pascal Determinant: det(C(i + j - 2, i - 1))_(n x n) = 1
+Hadamard Matrix Determinant: abs(det(H)) = n**(n/2) for a Hadamard matrix of order n (maximal)
+Determinant of Permutation Matrix: det(P_sigma) = sgn(sigma) = (-1)**(n - number of cycles)
+Determinant of Projection and Reflection: det(I - 2*v*v^H/(v^H*v)) = -1; det of an orthogonal projector of rank < n is 0
+Determinant of Exponential and Logarithm: det(e**A) = e**(tr A); log det(B) = tr(log B) for PD B
+Jacobi Formula: d det(A(t))/dt = tr(adj(A)*A') = det(A)*tr(A**(-1)*A') (derivative-side rules in derivatives.md)
+Determinant of Gram / Volume Formula: det(X^T*X)**(1/2) = volume of parallelepiped spanned by columns of X (n x m, n >= m)
+Determinant and Change of Variables: for linear map x -> A*x, integral over A(Omega) f dx = abs(det(A))*integral over Omega f(A*y) dy; Gaussian integral integral exp(-x^T*A*x/2) dx = (2*pi)**(n/2)/sqrt(det(A)) for A PD
+Hadamard Gaussian Entropy: differential entropy of N(mu, Sigma) = (1/2)*log((2*pi*e)**n*det(Sigma))
+Determinant Sign and Orientation: det(A) > 0 preserves orientation, < 0 reverses; GL(n, R) has two connected components
+Resultant and Discriminant via Determinant: Res(f, g) = det(Sylvester(f, g)); disc(f) = (-1)**(n(n-1)/2)*Res(f, f')/a_n
+
+
+==================== TRACE, RANK, SUBSPACES & INVERSE FORMULAS ====================
+
+Trace Identities:
+
+Trace Definition and Linearity: tr(A) = sum_i A_(ii); tr(a*A + b*B) = a*tr(A) + b*tr(B); tr(A^T) = tr(A); tr(A^H) = conj(tr(A)); tr(I_n) = n
+Cyclic Property: tr(A*B) = tr(B*A) for A m x n, B n x m; tr(A*B*C) = tr(B*C*A) = tr(C*A*B); not invariant under arbitrary permutations (tr(A*B*C) != tr(A*C*B) in general)
+Similarity Invariance: tr(S**(-1)*A*S) = tr(A); tr(A) = sum of eigenvalues; tr(A**k) = sum lambda_i**k
+Trace of Commutator: tr(A*B - B*A) = 0; hence [A, B] = c*I forces c = 0 in finite dimension (no canonical commutation relation)
+Trace Inner Product: <A, B> = tr(A^H*B) = sum_(ij) conj(A_(ij))*B_(ij) (Frobenius inner product); norm(A)_F**2 = tr(A^H*A)
+Trace and Hadamard Product: tr(A^T*B) = 1^T*(A o B)*1; tr(A*B^T) = sum_(ij) A_(ij)*B_(ij)
+Trace of Outer Product: tr(u*v^H) = v^H*u; x^H*A*x = tr(A*x*x^H)
+Trace of Kronecker Product: tr(A kron B) = tr(A)*tr(B)
+Trace and Exponential: tr(e**(A + B)) <= tr(e**A * e**B) for Hermitian A, B (Golden-Thompson); d/dt tr(e**(A + t*B)) = tr(B*e**A)
+Trace of Idempotent: tr(E) = rank(E) for E**2 = E
+Trace and Determinant (log): log det(A) = tr(log A) for A PD; det(e**A) = e**(tr A)
+Trace of Nilpotent: tr(N**k) = 0 for all k >= 1 if N nilpotent; conversely tr(A**k) = 0 for k = 1..n implies A nilpotent (characteristic 0)
+Trace Inequality (Cauchy-Schwarz): abs(tr(A^H*B))**2 <= tr(A^H*A)*tr(B^H*B)
+Trace Positivity: A PSD, B PSD => tr(A*B) >= 0 and tr(A*B) <= tr(A)*tr(B), tr(A*B) <= norm(A)_2*tr(B); tr(A*B) = 0 iff A*B = 0
+von Neumann Trace Inequality: abs(tr(A*B)) <= sum_i sigma_i(A)*sigma_i(B)
+Ky Fan Trace Maximum: max over orthonormal X (n x k) of tr(X^H*A*X) = sum of the k largest eigenvalues of Hermitian A
+Trace Bound by Eigenvalues: for A PSD, n*(det A)**(1/n) <= tr(A) (AM-GM on eigenvalues); tr(A)**2 <= rank(A)*tr(A**2)
+Trace Derivatives (algebraic form): d tr(A*X)/dX = A^T; d tr(X^T*A*X)/dX = (A + A^T)*X; d tr(X**(-1))/dX = -(X**(-2))^T (derivative-side rules in derivatives.md)
+Partial Trace: tr_B(A kron B) = tr(B)*A; tr_A(rho_AB) gives reduced density matrix; tr(tr_B(M)) = tr(M)
+Trace Class and Nuclear Norm: norm(A)_* = tr(sqrt(A^H*A)) = sum sigma_i; tr(A) <= norm(A)_*
+
+Rank Identities and Inequalities:
+
+Rank Definition: rank(A) = dim C(A) = dim C(A^T) = number of nonzero singular values = size of largest nonvanishing minor = number of pivots
+Rank-Nullity: rank(A) + dim N(A) = n for A in F**(m x n)
+Rank Bounds: rank(A) <= min(m, n); rank(A + B) <= rank(A) + rank(B); rank(A*B) <= min(rank A, rank B)
+Sylvester Rank Inequality: rank(A) + rank(B) - n <= rank(A*B) for A m x n, B n x p
+Frobenius Rank Inequality: rank(A*B) + rank(B*C) <= rank(B) + rank(A*B*C)
+Rank of Transpose and Adjoint: rank(A) = rank(A^T) = rank(A^H) = rank(conj(A))
+Rank and Gram Matrix: rank(A^H*A) = rank(A*A^H) = rank(A) (over R or C); rank(A^T*A) can drop over C
+Rank of Kronecker Product: rank(A kron B) = rank(A)*rank(B)
+Rank of Block Matrices: rank([A, 0; 0, B]) = rank(A) + rank(B); rank([A, B]) >= max(rank A, rank B); rank([A, B; C, D]) = rank(A) + rank(D - C*A**(-1)*B) when A is invertible (Schur complement)
+Rank of Rank-One Update: rank(A + u*v^T) in {rank(A) - 1, rank(A), rank(A) + 1}
+Rank of Matrix Powers: rank(A) >= rank(A**2) >= ...; stabilizes at the number of nonzero eigenvalues counted with algebraic multiplicity (from index onward)
+Rank Factorization: A = B*C with B in F**(m x r), C in F**(r x n), r = rank(A); unique up to B -> B*G, C -> G**(-1)*C
+Rank and Minors: rank(A) = r iff some r x r minor is nonzero and all (r+1) x (r+1) minors vanish
+Rank and Eigenvalues: rank(A) >= number of nonzero eigenvalues (counted with algebraic multiplicity); equality for diagonalizable A
+Full Rank and Conditioning: A in F**(m x n) has full column rank iff A^H*A is PD iff sigma_n(A) > 0
+Numerical Rank: eps-rank = number of singular values > eps; rank-revealing QR / SVD with threshold; sigma_(r+1) = distance to rank-r matrices (Eckart-Young)
+Low-Rank Approximation (Eckart-Young-Mirsky): min over rank(B) <= k of norm(A - B) = sigma_(k+1) (2-norm) or sqrt(sum_(i>k) sigma_i**2) (Frobenius), attained by truncated SVD
+Matrix Rank over Different Fields: rank can depend on the field (e.g. over GF(2) vs R); rank of a real matrix is the same over R and C
+Rank of Hankel / Toeplitz and Kronecker's Theorem: infinite Hankel matrix (h_(i+j)) has finite rank r iff the generating function is rational of degree r
+Rank of Vandermonde: m x n Vandermonde with k distinct nodes has rank min(k, n)
+Border Rank and Tensor Rank (pointer): matrix rank equals tensor rank for order 2; higher-order tensor rank differs from border rank (see tensor decompositions)
+Rank-Revealing Properties: rank(A) = rank(P*A*Q) for invertible P, Q; elementary operations preserve rank
+
+Subspaces:
+
+Four Fundamental Subspaces: C(A) (column space, dim r) in F**m, N(A^T) (left null, dim m - r) in F**m, C(A^T) (row space, dim r) in F**n, N(A) (null, dim n - r) in F**n
+Orthogonality Relations: C(A) perp N(A^H) and C(A^H) perp N(A) (orthogonal complements: F**m = C(A) + N(A^H), F**n = C(A^H) + N(A))
+Fundamental Theorem of Linear Algebra: A maps C(A^H) bijectively onto C(A); A^+ inverts it; N(A) is the kernel; best-fit solutions live in C(A^H)
+Solvability of A*x = b: consistent iff b in C(A) iff b perp N(A^H) iff rank([A, b]) = rank(A); solution set x_p + N(A)
+Range of Product and Sum: C(A*B) subset C(A); N(B) subset N(A*B); C(A + B) subset C(A) + C(B)
+Dimension Formula: dim(U + W) = dim U + dim W - dim(U intersect W); dim C([A, B]) = rank(A) + rank(B) - dim(C(A) intersect C(B))
+Orthogonal Projector onto C(A): P = A*(A^H*A)**(-1)*A^H (full column rank) = A*A^+; onto N(A^H): I - A*A^+; onto C(A^H): A^+*A; onto N(A): I - A^+*A
+Column Space and Null Space of A^H*A: N(A^H*A) = N(A); C(A^H*A) = C(A^H)
+Angles Between Subspaces: cos(theta_i) = singular values of Q_A^H*Q_B for orthonormal bases; largest principal angle theta_max = arccos(sigma_min); distance norm(P_A - P_B)_2 = sin(theta_max) for equal dimensions
+Invariant Subspace: S with A*S subset S; spanned by eigenvectors / Schur vectors; A*Q = Q*B for a basis Q
+Gaussian Elimination and Row Space: row reduction preserves row space and null space; pivot columns of A give a basis of C(A)
+Reduced Row Echelon Form: unique RREF R = E*A for invertible E; pivots identify rank; A and B are row-equivalent iff same RREF
+Equivalence Classes of Matrices: A ~ B (B = P*A*Q with invertible P, Q) iff same size and rank; Smith normal form diag(I_r, 0)
+Similarity vs Equivalence: B = S**(-1)*A*S requires equal Jordan forms (finer than equal rank)
+Congruence: B = X^T*A*X with invertible X; for symmetric A classified by inertia (Sylvester's law of inertia)
+
+Inverse Formulas and Updates:
+
+Inverse Definition and Uniqueness: A*B = I implies B*A = I for square A, B; A**(-1) unique; (A*B)**(-1) = B**(-1)*A**(-1); (A**T)**(-1) = (A**(-1))**T
+Inverse of 2x2 and 3x3: [a, b; c, d]**(-1) = (1/(a*d - b*c))*[d, -b; -c, a]; 3x3 via adjugate: adj has entries the signed 2x2 minors
+Cayley-Hamilton Inverse: from p_A(t) = t**n + a_(n-1)*t**(n-1) + ... + a_0 with a_0 = (-1)**n*det(A) != 0: A**(-1) = -(A**(n-1) + a_(n-1)*A**(n-2) + ... + a_1*I)/a_0; 2x2: A**(-1) = (tr(A)*I - A)/det(A)
+Neumann Series: if norm(B) < 1 (any consistent norm) or rho(B) < 1 then (I - B)**(-1) = sum_(k>=0) B**k; norm((I - B)**(-1)) <= 1/(1 - norm(B)); norm((I - B)**(-1) - I) <= norm(B)/(1 - norm(B))
+Perturbation of the Inverse: if norm(A**(-1)*E) < 1 then (A + E)**(-1) = sum_(k>=0) (-A**(-1)*E)**k*A**(-1); norm((A + E)**(-1) - A**(-1))/norm(A**(-1)) <= kappa(A)*(norm(E)/norm(A))/(1 - kappa(A)*norm(E)/norm(A))
+Inverse of Diagonal / Triangular: diagonal inverse diag(1/d_i); triangular inverse triangular with diagonal 1/T_(ii), O(n**3/3) flops by back-substitution
+Inverse of Orthogonal and Unitary: Q**(-1) = Q^T, U**(-1) = U^H
+Inverse of Permutation: P**(-1) = P^T
+Block Inverse (A invertible): [A, B; C, D]**(-1) = [A**(-1) + A**(-1)*B*S**(-1)*C*A**(-1), -A**(-1)*B*S**(-1); -S**(-1)*C*A**(-1), S**(-1)] with Schur complement S = D - C*A**(-1)*B
+Block Inverse (D invertible): [A, B; C, D]**(-1) = [T**(-1), -T**(-1)*B*D**(-1); -D**(-1)*C*T**(-1), D**(-1) + D**(-1)*C*T**(-1)*B*D**(-1)] with T = A - B*D**(-1)*C
+Block Triangular Inverse: [A, B; 0, D]**(-1) = [A**(-1), -A**(-1)*B*D**(-1); 0, D**(-1)]
+Banachiewicz Formula: same as the block inverse via the Schur complement; invertibility of the block matrix <=> invertibility of S when A is invertible
+Sherman-Morrison: (A + u*v^T)**(-1) = A**(-1) - (A**(-1)*u*v^T*A**(-1))/(1 + v^T*A**(-1)*u), valid iff 1 + v^T*A**(-1)*u != 0
+Woodbury Identity: (A + U*C*V)**(-1) = A**(-1) - A**(-1)*U*(C**(-1) + V*A**(-1)*U)**(-1)*V*A**(-1); useful when rank of U*C*V is small (k << n): cost O(n**2*k + k**3)
+Push-Through Identity: (I + A*B)**(-1)*A = A*(I + B*A)**(-1); (I + A*B)**(-1) = I - A*(I + B*A)**(-1)*B
+Hua Identity: A - A*(A + B)**(-1)*A = B - B*(A + B)**(-1)*B = (A**(-1) + B**(-1))**(-1) when A, B, A + B invertible (parallel sum)
+Matrix Inversion Lemma (Woodbury form for covariance): (R + H*P*H^T)**(-1) = R**(-1) - R**(-1)*H*(P**(-1) + H^T*R**(-1)*H)**(-1)*H^T*R**(-1) (Kalman filter update)
+Inverse of A^H*A + lambda*I: (A^H*A + lambda*I)**(-1)*A^H = A^H*(A*A^H + lambda*I)**(-1) (ridge regression dual form)
+Inverse via Adjugate and Cramer: A**(-1) = adj(A)/det(A); x_i = det(A_i(b))/det(A) (Cramer's rule), O(n*n!) naive, impractical beyond n = 3
+Inverse of Vandermonde: entries given by coefficients of Lagrange basis polynomials; (V**(-1))_(jk) = coefficient of x**(j-1) in L_k(x)
+Inverse of Hilbert Matrix: entries (H_n**(-1))_(ij) = (-1)**(i+j)*(i + j - 1)*C(n + i - 1, n - j)*C(n + j - 1, n - i)*C(i + j - 2, i - 1)**2; integers
+Inverse of Tridiagonal Toeplitz (Dirichlet Laplacian): (tridiag(-1, 2, -1)_n)**(-1)_(ij) = min(i, j)*(n + 1 - max(i, j))/(n + 1)
+Inverse of Circulant: circulant with eigenvalues lambda_k = sum c_j*w**(j*k): inverse circulant with eigenvalues 1/lambda_k (all nonzero)
+Inverse of Kac-Murdock-Szego: tridiagonal (1/(1 - rho**2))*tridiag(-rho, 1 + rho**2, -rho) with corner diagonal entries 1
+Inverse of I - N (nilpotent): I + N + ... + N**(k-1); of unit triangular via forward substitution
+Inverse of Rank-One Modification of Identity: (I + u*v^T)**(-1) = I - u*v^T/(1 + v^T*u)
+Inverse of Companion Matrix: C(p) is invertible iff a_0 != 0; eigenvalues of the inverse are 1/lambda_i and its characteristic polynomial is the reversed polynomial t**n*p(1/t)/a_0
+Pseudoinverse vs Inverse: for invertible A, A^+ = A**(-1); see Moore-Penrose chapter
+Left and Right Inverses: A in F**(m x n) has a left inverse iff rank = n (injective) and a right inverse iff rank = m (surjective); (A^H*A)**(-1)*A^H is a left inverse and A^H*(A*A^H)**(-1) a right inverse for full rank, both equal to A^+
+Drazin and Group Inverse: A^D is the unique matrix with A^D*A*A^D = A^D, A*A^D = A^D*A, A**(k+1)*A^D = A**k (k = index); group inverse A^# when index <= 1
+Inverse and Condition Number: kappa(A) = norm(A)*norm(A**(-1)); forming A**(-1) explicitly is rarely advisable, solve A*x = b by factorization
+
+
+==================== PSEUDOINVERSE & LEAST SQUARES ====================
+
+Moore-Penrose Pseudoinverse:
+
+Penrose Conditions: A^+ is the unique matrix X with (1) A*X*A = A, (2) X*A*X = X, (3) (A*X)^H = A*X, (4) (X*A)^H = X*A; exists and is unique for every matrix over R or C
+SVD Formula: A = U*Sigma*V^H (reduced: r = rank) => A^+ = V*Sigma^+*U^H with Sigma^+ = diag(1/sigma_1, ..., 1/sigma_r) (zeros elsewhere)
+Full Column Rank Formula: rank(A) = n => A^+ = (A^H*A)**(-1)*A^H (left inverse), A^+*A = I_n
+Full Row Rank Formula: rank(A) = m => A^+ = A^H*(A*A^H)**(-1) (right inverse), A*A^+ = I_m
+Rank Factorization Formula: A = B*C (full-rank factorization) => A^+ = C^H*(C*C^H)**(-1)*(B^H*B)**(-1)*B^H
+Limit Formula (Tikhonov): A^+ = lim_(delta->0+) (A^H*A + delta*I)**(-1)*A^H = lim_(delta->0+) A^H*(A*A^H + delta*I)**(-1)
+Projector Properties: A*A^+ = orthogonal projector onto C(A); A^+*A = orthogonal projector onto C(A^H); I - A*A^+ projects onto N(A^H); I - A^+*A onto N(A)
+Basic Properties: (A^+)^+ = A; (A^H)^+ = (A^+)^H; (A^T)^+ = (A^+)^T; (conj(A))^+ = conj(A^+); rank(A^+) = rank(A)
+Pseudoinverse and Scalars: (c*A)^+ = c**(-1)*A^+ for c != 0; for scalar c, c^+ = 1/c (c != 0) and 0^+ = 0
+Pseudoinverse of Special Matrices: diag(d_i)^+ = diag(d_i^+); nonzero vector x: x^+ = x^H/(x^H*x); orthogonal projector P: P^+ = P; unitary U: U^+ = U^H; 0_(m x n)^+ = 0_(n x m)
+Pseudoinverse of Outer Product: (u*v^H)^+ = (v*u^H)/(norm(u)**2*norm(v)**2) for nonzero u, v
+Product Rule: (A*B)^+ = B^+*A^+ holds if A has orthonormal columns, or B has orthonormal rows, or A has full column rank and B has full row rank; fails in general
+Reverse Order Law (Greville): (A*B)^+ = B^+*A^+ iff C(A^H*A*B) subset C(B) and C(B*B^H*A^H) subset C(A^H)
+Normal Equation Relations: A^+ = (A^H*A)^+*A^H = A^H*(A*A^H)^+; (A^H*A)^+ = A^+*(A^+)^H
+Block Pseudoinverse (orthogonal blocks): if C(A) is orthogonal to C(B) then [A, B]^+ = [A^+; B^+]; in general [A, B]^+ requires projecting B onto the complement of C(A) (Greville column-append formula)
+Least Squares Problem: min_x norm(A*x - b)_2 has solution set {A^+*b + (I - A^+*A)*z}; always consistent; x is a solution iff A^H*A*x = A^H*b (normal equations)
+Minimum Norm Least Squares: x = A^+*b is the unique solution of smallest 2-norm among all minimizers of norm(A*x - b)
+Minimum Norm Solution of Consistent System: if A*x = b is consistent, x = A^+*b is the solution of minimum 2-norm, lies in C(A^H)
+Least Squares Residual: r = b - A*A^+*b = (I - A*A^+)*b in N(A^H); norm(r)**2 = norm(b)**2 - norm(A*A^+*b)**2
+Underdetermined Systems: for m < n full row rank, solutions x = A^H*(A*A^H)**(-1)*b + N(A) component; minimum norm is the first term
+Sensitivity of Least Squares: for a perturbation of A of relative size eps, the relative change of the solution is bounded to first order by eps*(2*kappa(A) + kappa(A)**2*tan(theta)) with tan(theta) = norm(r)/norm(A*x) (Golub-Van Loan); the squared term is present only for nonzero residual
+Ridge (Tikhonov) Regression: min norm(A*x - b)**2 + lambda*norm(x)**2 has x_lambda = (A^H*A + lambda*I)**(-1)*A^H*b = V*diag(sigma_i/(sigma_i**2 + lambda))*U^H*b; x_lambda -> A^+*b as lambda -> 0
+Truncated SVD Regularization: x_k = sum_(i<=k) (u_i^H*b/sigma_i)*v_i, the pseudoinverse of the best rank-k approximation
+Weighted Least Squares: min (A*x - b)^T*W*(A*x - b), W PD: x = (A^T*W*A)**(-1)*A^T*W*b = (W**(1/2)*A)^+*W**(1/2)*b
+Generalized Least Squares and BLUE: for noise covariance Sigma, x = (A^T*Sigma**(-1)*A)**(-1)*A^T*Sigma**(-1)*b is the BLUE with covariance (A^T*Sigma**(-1)*A)**(-1) (Gauss-Markov)
+Total Least Squares: min over (E, r) norm([E, r])_F s.t. (A + E)*x = b + r solved by the smallest right singular vector of [A, b]
+Constrained Least Squares: min norm(A*x - b) s.t. C*x = d solved by KKT system [A^T*A, C^T; C, 0]*[x; mu] = [A^T*b; d] or null-space method
+Moore-Penrose of Hermitian: for Hermitian A = U*Lambda*U^H, A^+ = U*Lambda^+*U^H; A^+ = A**(-1) iff invertible; A*A^+ = A^+*A
+Classes of Generalized Inverses: A{1} (G with A*G*A = A), A{1,2} (reflexive), A{1,3} (least-squares), A{1,4} (minimum-norm), A{1,2,3,4} = {A^+}; for consistent A*x = b every G in A{1} gives a solution x = G*b
+Pseudoinverse Continuity: A -> A^+ is continuous on matrices of constant rank; rank jumps cause discontinuity; norm(A^+) = 1/sigma_r
+Perturbation of Pseudoinverse (Wedin): for rank(A + E) = rank(A) norm((A + E)^+ - A^+)_2 <= mu*norm(A^+)_2*norm((A + E)^+)_2*norm(E)_2 with mu <= (1 + sqrt(5))/2
+Rank-One Update of Pseudoinverse (Greville): column-append formula: for [A, a], k = (I - A*A^+)*a nonzero: [A, a]^+ = [A^+ - A^+*a*k^+; k^+]
+Pseudoinverse Computation Cost: via SVD on the order of 4*m*n**2 + 8*n**3 flops (m >= n); via QR for full column rank about 2*m*n**2 - (2/3)*n**3; rank-revealing QR with column pivoting for rank-deficient A
+Pseudoinverse and Orthogonal Procrustes: min over orthogonal Q of norm(A - B*Q)_F attained at Q = U*V^H where B^H*A = U*Sigma*V^H (polar factor of B^H*A)
+Pseudoinverse and Linear Maps: A^+ represents the map that sends b to its best preimage: orthogonal projection onto C(A), then inverse of A restricted from C(A^H) to C(A)
+Drazin versus Moore-Penrose: A^D = A^+ iff A is range-Hermitian (EP matrix: C(A) = C(A^H))
+
+
+==================== MATRIX DECOMPOSITIONS ====================
+
+Matrix Decompositions Table (existence / uniqueness / cost; m x n, n x n square as stated; flops leading order):
+
+| decomposition | form, existence, uniqueness and cost |
+|---|---|
+| **Gaussian elimination family** | |
+| LU decomposition | A = L*U, L unit lower, U upper triangular; exists without pivoting iff all leading principal minors det(A_k) != 0 (k < n), then unique; cost (2/3)*n**3 flops |
+| PLU (partial pivoting) | P*A = L*U with abs(L_(ij)) <= 1; exists for every square A (unique if A nonsingular and tie-free); cost (2/3)*n**3; growth factor up to 2**(n-1) (practically small) |
+| Complete pivoting | P*A*Q = L*U, pivot = largest entry of the trailing submatrix; Wilkinson growth bound about n**(1/2 + log(n)/4) (conjectured at most n); more stable and more costly than partial pivoting; rook pivoting is a cheaper compromise |
+| LDU decomposition | A = L*D*U with unit triangular L, U and diagonal D; unique when LU exists without pivoting |
+| LDL^T (symmetric) | A = L*D*L^T for symmetric A with nonzero leading minors; unique; (1/3)*n**3 flops |
+| Bunch-Kaufman (symmetric indefinite) | P*A*P^T = L*D*L^T with D block diagonal of 1x1 and 2x2 blocks; stable; (1/3)*n**3 flops |
+| Cholesky decomposition | A = L*L^H for Hermitian PD A; L lower triangular with positive diagonal, unique; exists iff A PD; (1/3)*n**3 flops; numerically stable without pivoting |
+| Pivoted Cholesky | P*A*P^T = L*L^T for PSD A (rank r: stops after r steps); basis for low-rank kernel approximations |
+| Incomplete LU / Cholesky (ILU, IC) | sparse approximate factors L*U ~ A used as preconditioners; ILU(0) keeps the sparsity pattern of A |
+| Band LU / Cholesky | bandwidth p, q: A = L*U with the same bands; cost O(n*p*q) (O(n*p**2) for SPD) |
+| Block LU / Schur complement | [A, B; C, D] = [I, 0; C*A**(-1), I]*[A, B; 0, S] with Schur complement S = D - C*A**(-1)*B (A invertible); recursive form underlies fast algorithms |
+| Crout / Doolittle | LU variants: Doolittle has unit L, Crout has unit U; same factors up to diagonal scaling |
+| **Orthogonal factorizations** | |
+| QR decomposition | A = Q*R, A in F**(m x n), m >= n: full (Q m x m unitary, R m x n upper trapezoidal) or reduced (Q m x n isometry, R n x n); exists for all A; unique with R_(ii) > 0 if A has full column rank |
+| QR via Householder | n reflectors; cost 2*m*n**2 - (2/3)*n**3 flops; backward stable; Q applied implicitly |
+| QR via Givens rotations | zero entries one at a time; cost 3*m*n**2 - n**3 flops; useful for sparse and Hessenberg updates |
+| QR via classical Gram-Schmidt (CGS) | orthogonality loss of order eps*kappa(A)**2; unstable |
+| QR via modified Gram-Schmidt (MGS) | orthogonality loss of order eps*kappa(A); 2*m*n**2 flops; backward stable as least squares solver when augmented |
+| Reorthogonalized Gram-Schmidt (twice is enough) | one extra pass gives orthogonality to working precision (Giraud et al.) |
+| Rank-revealing QR (column pivoting) | A*P = Q*R with abs(R_(kk)) >= norm of the trailing part of column k; for strong RRQR (Gu-Eisenstat) sigma_k(A)/sqrt(1 + f**2*k*(n - k)) <= sigma_k(R_11) <= sigma_k(A) and abs((R_11**(-1)*R_12)_(ij)) <= f |
+| TSQR / CAQR | tall-skinny QR via tree reduction of local R factors; communication-optimal |
+| QL / RQ / LQ decompositions | A = Q*L, A = R*Q, A = L*Q: QR applied to reversed or transposed matrices |
+| Complete orthogonal decomposition | A = Q*[T, 0; 0, 0]*Z^H with T nonsingular triangular; gives A^+ and minimum-norm solutions for rank-deficient A |
+| **Spectral and singular value decompositions** | |
+| Eigendecomposition | A = V*Lambda*V**(-1) exists iff A diagonalizable; Hermitian/normal A: A = U*Lambda*U^H with unitary U; (not unique for repeated eigenvalues) |
+| Spectral decomposition (symmetric) | A = Q*Lambda*Q^T = sum lambda_i*q_i*q_i^T; cost about (4/3)*n**3 (tridiag) + O(n**2) values, ~9*n**3 with vectors |
+| Singular value decomposition | A = U*Sigma*V^H, U (m x m), V (n x n) unitary, Sigma diagonal with sigma_1 >= ... >= sigma_p >= 0, p = min(m, n); exists for every matrix; sigma_i unique, U, V unique up to phases when singular values are distinct |
+| Reduced / compact / truncated SVD | A = U_r*Sigma_r*V_r^H with r = rank; rank-k truncation is the best rank-k approximation in every unitarily invariant norm |
+| SVD cost | about 4*m*n**2 - (4/3)*n**3 flops for singular values; about 21*n**3 for all vectors of a square matrix (Golub-Reinsch); R-SVD faster for m >> n |
+| Schur decomposition | A = U*T*U^H, U unitary, T upper triangular with eigenvalues on the diagonal in any prescribed order; exists for every square A; T diagonal iff A normal; cost about 25*n**3 |
+| Real Schur decomposition | real A = Q*T*Q^T with T quasi upper triangular (1x1 and 2x2 blocks), Q orthogonal |
+| Generalized Schur (QZ) | Q^H*A*Z = S, Q^H*B*Z = T triangular; exists for any pair (A, B) |
+| Jordan canonical form | A = S*J*S**(-1) with J direct sum of Jordan blocks; exists over C, J unique up to block order; numerically unstable to compute |
+| Rational / Frobenius canonical form | A similar to block diagonal of companion matrices of invariant factors; exists over any field, unique |
+| Polar decomposition | A = U*P with P = (A^H*A)**(1/2) PSD (unique) and U unitary (unique if A nonsingular); for rectangular A, U has orthonormal columns; A = P_L*U with P_L = (A*A^H)**(1/2); computed by Newton iteration U_(k+1) = (U_k + U_k**(-H))/2 or SVD U = W*V^H |
+| Takagi factorization | complex symmetric A = U*Sigma*U^T, U unitary, Sigma = diag(singular values) |
+| Hessenberg decomposition | A = Q*H*Q^H, H upper Hessenberg; Householder reduction (10/3)*n**3 flops; unique up to signs (implicit Q theorem) when H unreduced and first column of Q fixed |
+| Tridiagonalization (symmetric/Hermitian) | A = Q*T*Q^H with T real symmetric tridiagonal; (4/3)*n**3 flops; Lanczos is the Krylov version |
+| Bidiagonalization (Golub-Kahan) | A = U*B*V^H with B upper bidiagonal; first stage of SVD; (4/3)*n**2*(3*m - n) flops |
+| Hermitian square root / Cholesky root | A = B*B^H: B = A**(1/2) (unique PSD) or B = L (Cholesky); any B*Q with unitary Q also works |
+| Williamson / symplectic decomposition | PD real symmetric M = S^T*diag(D, D)*S with symplectic S; D = symplectic eigenvalues |
+| Youla decomposition | real skew-symmetric A = Q*blockdiag([0, b_j; -b_j, 0], ..., 0)*Q^T with Q orthogonal; companion canonical forms exist for orthogonal and general normal matrices |
+| Cartesian decomposition | A = H + i*K with H = (A + A^H)/2, K = (A - A^H)/(2*i) Hermitian; unique; A normal iff H*K = K*H |
+| Symmetric/skew decomposition | real A = (A + A^T)/2 + (A - A^T)/2 uniquely into symmetric plus skew parts |
+| **Low-rank and structured factorizations** | |
+| Rank factorization | A = B*C with B m x r, C r x n of full rank r = rank(A); unique up to invertible r x r factor |
+| CUR decomposition | A ~ C*U*R with C actual columns and R actual rows of A, U = C^+*A*R^+; relative-error guarantees norm(A - C*U*R)_F <= (1 + eps)*norm(A - A_k)_F exist with poly(k, 1/eps) sampled columns and rows (Drineas-Mahoney-Muthukrishnan); interpretable factors |
+| Interpolative decomposition (ID) | A ~ A[:, J]*X with J a set of k columns and X containing an identity block, abs(X_(ij)) <= 2 (strong RRQR bound); k-column skeleton |
+| Skeleton (pseudo-skeleton) decomposition | rank r matrix A = A[:, J]*A[I, J]**(-1)*A[I, :] for suitable r x r nonsingular submatrix A[I, J] |
+| Maxvol / cross approximation | choose the submatrix of maximal volume (abs(det)) to control error; ACA adaptive cross approximation for kernel matrices |
+| Nystrom approximation | PSD A ~ C*W**(+)*C^T with C = A[:, J], W = A[J, J]; error controlled by pivoted-Cholesky / leverage sampling |
+| Nonnegative matrix factorization (NMF) | A ~ W*H with W >= 0, H >= 0, rank k; NP-hard in general, non-unique; Lee-Seung multiplicative updates minimize Frobenius norm or KL divergence; unique under separability (Donoho-Stodden) |
+| Orthogonal NMF / Semi-NMF / Symmetric NMF | variants with orthogonality, mixed-sign, or A ~ W*W^T constraints (clustering) |
+| Sparse PCA / dictionary learning | A ~ D*X with sparse X or sparse loadings; K-SVD, LASSO-penalized |
+| Robust PCA (Candes-Li-Ma-Wright) | A = L + S low-rank plus sparse, by principal component pursuit min norm(L)_* + lambda*norm(S)_1 with lambda = 1/sqrt(max(m, n)) |
+| Matrix completion (nuclear norm) | recover a low-rank incoherent A from a random sample of entries by min norm(X)_* subject to X_(ij) = A_(ij) on the sample; exact recovery with about n*r*polylog(n) samples (Candes-Recht) |
+| Hierarchical (H-) matrices and HSS | off-diagonal blocks are low rank; storage and matvec O(n log n) or O(n); fast solvers for integral equations |
+| Butterfly and Monarch factorizations | product of sparse block permutation/butterfly factors representing DFT-like or learned structured matrices in O(n log n) |
+| Kronecker product decomposition (Van Loan-Pitsianis) | nearest Kronecker product A ~ B kron C by rank-one SVD of a rearrangement R(A) |
+| Displacement-rank structure (Gohberg-Kailath-Olshevsky) | Toeplitz, Hankel, Vandermonde, Cauchy have displacement rank 1-2; generalized Schur algorithm O(n**2) LU |
+| **Tensor decompositions (pointers)** | |
+| CP / CANDECOMP-PARAFAC | T = sum_(r=1..R) a_r o b_r o c_r; essentially unique under Kruskal's condition k_A + k_B + k_C >= 2*R + 2; best rank-R approximation may not exist |
+| Tucker / HOSVD | T = G x_1 U_1 x_2 U_2 x_3 U_3 with orthonormal U_i and core G; HOSVD from SVDs of unfoldings; quasi-optimal truncation within sqrt(d) factor |
+| Tensor Train (TT) / MPS | T(i_1, ..., i_d) = G_1(i_1)*G_2(i_2)*...*G_d(i_d) product of matrices; storage O(d*n*r**2); TT-SVD quasi-optimal (Oseledets) |
+| Hierarchical Tucker / tensor networks | tree-structured generalization; MERA, PEPS for quantum many-body states |
+| **Integer and ring decompositions** | |
+| Smith normal form | for an integer matrix A: U*A*V = diag(d_1, ..., d_r, 0, ..., 0) with unimodular U, V and d_i dividing d_(i+1); unique; gives the invariants of the abelian group Z**n/A*Z**n |
+| Hermite normal form | integer matrix A: U*A = H upper triangular (row-style) with U unimodular, pivots positive, entries above pivots reduced modulo pivot; unique; solves integer linear systems and lattice basis reduction support |
+| LLL lattice basis reduction | polynomial-time basis with b_i* nearly orthogonal: norm(b_1) <= 2**((n-1)/2)*lambda_1(L); approximate shortest vector |
+| Unimodular matrix | integer matrix with det = +-1; inverse integer; forms GL(n, Z) |
+| Matrix over a field: Bruhat and Iwasawa | Bruhat: GL(n) = union of B*w*B (B upper triangular); Iwasawa/QR: GL(n, R) = K*A*N with K = O(n), A positive diagonal, N unipotent upper (this is QR) |
+| Cartan (KAK) decomposition | A = K_1*diag(e**(a_i))*K_2 for real semisimple groups; SVD in GL(n, R) |
+
+
+==================== MATRIX FUNCTIONS ====================
+
+Matrix Function Definitions and Formulas (A in C**(n x n), f analytic on a neighbourhood of sigma(A) unless stated):
+
+Polynomial Definition: p(A) = sum c_k*A**k; f(A) via power series sum c_k*A**k when sigma(A) lies in the disc of convergence (radius of convergence > rho(A) suffices)
+Jordan Canonical Form Definition: A = S*J*S**(-1) => f(A) = S*f(J)*S**(-1) with f(J_m(lambda)) = sum_(k=0..m-1) f^(k)(lambda)/k! * N**k (upper triangular Toeplitz with entries f^(k)(lambda)/k! on the k-th superdiagonal)
+Hermite Interpolation Definition: f(A) = p(A) where p is the Hermite interpolating polynomial of f at sigma(A) with orders given by the index of each eigenvalue (degree < deg m_A)
+Cauchy Integral Definition: f(A) = (1/(2*pi*i))*contour integral over Gamma of f(z)*(z*I - A)**(-1) dz with Gamma enclosing sigma(A) in the domain of analyticity
+Diagonalizable Case: A = V*Lambda*V**(-1) => f(A) = V*f(Lambda)*V**(-1); Hermitian/normal: f(A) = U*f(Lambda)*U^H, norm(f(A))_2 = max abs(f(lambda_i))
+Sylvester Formula: for distinct eigenvalues lambda_1..lambda_k of a diagonalizable A, f(A) = sum_i f(lambda_i)*prod_(j != i) (A - lambda_j*I)/(lambda_i - lambda_j)
+Spectral Mapping: sigma(f(A)) = f(sigma(A)) with multiplicities; f(S**(-1)*A*S) = S**(-1)*f(A)*S; f(A)*A = A*f(A); f(A^T) = f(A)^T
+Composition and Products: (f o g)(A) = f(g(A)); (f + g)(A) = f(A) + g(A); (f*g)(A) = f(A)*g(A); f(A kron I) = f(A) kron I; f(diag(A_1, A_2)) = diag(f(A_1), f(A_2))
+Block Triangular Functions: f([A, B; 0, D]) = [f(A), X; 0, f(D)] where X solves the Sylvester-type equation A*X - X*D = f(A)*B - B*f(D); for f(t) = e**t, X = integral(0..1) e**((1-s)*A)*B*e**(s*D) ds
+Frechet Derivative Pointer: L_f(A, E) = d/dt f(A + t*E) at t = 0; f([A, E; 0, A]) = [f(A), L_f(A, E); 0, f(A)] (block triangular trick); derivative rules in derivatives.md
+Condition Number of f(A): kappa_f(A) = norm(L_f(A))*norm(A)/norm(f(A)) with norm(L_f(A)) = max over norm(E) = 1 of norm(L_f(A, E))
+Matrix Exponential Definition: exp(A) = sum_(k>=0) A**k/k!; converges for all A; exp(0) = I; exp(A)**(-1) = exp(-A)
+Exponential Properties: exp(A + B) = exp(A)*exp(B) if A*B = B*A; det(exp(A)) = exp(tr(A)); exp(A)^T = exp(A^T); exp(A)^H = exp(A^H); exp(S*A*S**(-1)) = S*exp(A)*S**(-1)
+Exponential Eigenvalues: eigenvalues of exp(A) are exp(lambda_i) with same eigenvectors; exp(A) is invertible, positive definite if A is Hermitian, unitary if A is skew-Hermitian, orthogonal if A is real skew-symmetric (SO(n)), in SL(n) if tr(A) = 0
+Exponential of Nilpotent: exp(N) = I + N + ... + N**(k-1)/(k-1)! (finite sum), exp of a Jordan block J_m(lambda) = e**lambda*sum_(k<m) N**k/k!
+Exponential of 2x2 Matrix: for A with eigenvalues lambda_1 != lambda_2, exp(A) = (e**(lambda_1)*(A - lambda_2*I) - e**(lambda_2)*(A - lambda_1*I))/(lambda_1 - lambda_2); for A = a*I + N with N**2 = 0, exp(A) = e**a*(I + N)
+Exponential of Rotation Generator: exp(theta*[0, -1; 1, 0]) = [cos(theta), -sin(theta); sin(theta), cos(theta)]; exp(theta*[0, 1; 1, 0]) = [cosh(theta), sinh(theta); sinh(theta), cosh(theta)]
+Rodrigues Formula (SO(3)): exp([w]_x) = I + (sin(theta)/theta)*[w]_x + ((1 - cos(theta))/theta**2)*[w]_x**2 with theta = norm(w)
+Exponential of Pauli Combination: exp(i*theta*(n . sigma)) = cos(theta)*I + i*sin(theta)*(n . sigma) for unit n; exp(t*sigma_z) = diag(e**t, e**(-t))
+Exponential of Rank-One and Projections: exp(c*P) = I + (e**c - 1)*P for P**2 = P; exp(u*v^T) = I + ((e**(v^T*u) - 1)/(v^T*u))*u*v^T if v^T*u != 0
+Exponential of Kronecker Sum: exp(A kron I + I kron B) = exp(A) kron exp(B); exp(A kron B) is not exp(A) kron exp(B)
+Exponential of Circulant / Companion: circulant exp via DFT: exp(C) is circulant with eigenvalues exp(lambda_k); exp(t*C(p)) solves the scalar ODE p(D)*y = 0 in the companion state
+Matrix Exponential ODE: x' = A*x, x(0) = x_0 has unique solution x(t) = exp(t*A)*x_0; inhomogeneous x' = A*x + b(t): x(t) = exp(t*A)*x_0 + integral(0..t) exp((t - s)*A)*b(s) ds (variation of constants)
+Exponential Derivative: d/dt exp(t*A) = A*exp(t*A) = exp(t*A)*A; d exp(A + t*E)/dt at 0 = integral(0..1) exp(s*A)*E*exp((1 - s)*A) ds
+Exponential Bounds: norm(exp(A)) <= exp(norm(A)); norm(exp(t*A)) <= exp(t*mu(A)) with logarithmic norm mu(A); norm(exp(A) - I) <= exp(norm(A)) - 1
+Lie-Trotter Product Formula: exp(A + B) = lim_(k->inf) (exp(A/k)*exp(B/k))**k for all A, B; error O(norm([A, B])/k)
+Strang Splitting: exp(h*(A + B)) = exp(h*A/2)*exp(h*B)*exp(h*A/2) + O(h**3) (second order)
+Zassenhaus Formula: exp(t*(X + Y)) = exp(t*X)*exp(t*Y)*exp(-t**2*[X, Y]/2)*exp(t**3*(2*[Y, [X, Y]] + [X, [X, Y]])/6)*...
+Golden-Thompson Inequality: tr(exp(A + B)) <= tr(exp(A)*exp(B)) for Hermitian A, B (fails for three matrices in the naive form)
+Scaling and Squaring (Higham): exp(A) = (exp(A/2**s))**(2**s) with s chosen so that norm(A/2**s) <= theta_m, then a diagonal Pade approximant r_(mm) of degree m <= 13 (Higham 2005/2009, backward error at unit roundoff level); cost on the order of (pi_m + s)*n**3 flops
+Pade Approximation of exp: r_(km)(z) = p_(km)(z)/q_(km)(z) with p_(km)(z) = sum_(j=0..k) ((k + m - j)!*k!)/((k + m)!*j!*(k - j)!)*z**j and q_(km)(z) = p_(mk)(-z); diagonal case exp(z) - r_(mm)(z) = (-1)**m*(m!)**2/((2*m)!*(2*m + 1)!)*z**(2*m+1) + O(z**(2*m+2))
+Taylor Truncation for exp: sum_(k<=m) A**k/k! with error <= norm(A)**(m+1)/(m + 1)! * exp(norm(A)); Paterson-Stockmeyer evaluates degree-m polynomial in about 2*sqrt(m) matrix products
+Krylov and Chebyshev Approximation of exp(t*A)*v: exp(t*A)*v ~ beta*V_m*exp(t*H_m)*e_1 with Arnoldi/Lanczos; Chebyshev: exp(t*A) ~ sum c_k(t)*T_k(A~) with Bessel coefficients I_k(.) for spectra in [-1, 1]; error decays superexponentially past m ~ t*norm(A)
+Matrix Logarithm Definition: log(A) = X such that exp(X) = A; principal logarithm exists uniquely if A has no eigenvalues on the closed negative real axis (-inf, 0], with eigenvalues of log(A) having imaginary parts in (-pi, pi)
+Logarithm Series: log(I + X) = sum_(k>=1) (-1)**(k+1)*X**k/k for rho(X) < 1 (norm(X) < 1 sufficient)
+Logarithm Existence: nonsingular A has a (nonprincipal) logarithm over C; a real A has a real logarithm iff it is nonsingular and every Jordan block for a negative real eigenvalue occurs an even number of times
+Logarithm Properties: exp(log A) = A; log(A**(-1)) = -log(A); log(S*A*S**(-1)) = S*log(A)*S**(-1); log(A**t) = t*log(A) for the principal branch when t is real and arg of the eigenvalues allows (A**t defined as exp(t*log A)); log(A*B) = log A + log B if A*B = B*A and the branches add
+Inverse Scaling and Squaring: log(A) = 2**k*log(A**(1/2**k)) with Pade approximant on A**(1/2**k) close to I (Higham, Cheng et al.)
+Logarithm of Determinant: log det(A) = tr(log A) for A PD
+Matrix Square Root Definition: X with X**2 = A; principal square root exists uniquely for A with no eigenvalues on (-inf, 0], with eigenvalues in the right half-plane; for A PSD the PSD root is unique
+Square Root Count: a nonsingular A whose s distinct eigenvalues each occupy a single Jordan block has exactly 2**s square roots; with repeated blocks there may be infinitely many (I_n for n >= 2 has infinitely many, e.g. all reflections)
+Square Root Formulas: 2x2 (Levinger): sqrt(A) = (A + sqrt(det A)*I)/sqrt(tr(A) + 2*sqrt(det A)) when the denominator is nonzero; diagonalizable: sqrt(A) = V*diag(sqrt(lambda_i))*V**(-1); a singular matrix may have no square root (e.g. the 2x2 nilpotent Jordan block)
+Newton Iteration for Square Root: X_(k+1) = (X_k + X_k**(-1)*A)/2 (unstable); stable coupled Denman-Beavers iteration Y_(k+1) = (Y_k + Z_k**(-1))/2, Z_(k+1) = (Z_k + Y_k**(-1))/2 with Y_0 = A, Z_0 = I gives Y_k -> A**(1/2), Z_k -> A**(-1/2); quadratic convergence
+Schur Method for Square Root: A = Q*T*Q^H, solve R**2 = T by r_(ii) = sqrt(t_(ii)), r_(ij) = (t_(ij) - sum_(k=i+1..j-1) r_(ik)*r_(kj))/(r_(ii) + r_(jj)) (Bjorck-Hammarling); O(n**3) flops
+Sign Function: sign(A) = A*(A**2)**(-1/2) for A with no purely imaginary eigenvalues; eigenvalues +-1; sign(A)**2 = I; Newton iteration X_(k+1) = (X_k + X_k**(-1))/2 with X_0 = A converges quadratically
+Sign Function Projections: P_+ = (I + sign(A))/2 and P_- = (I - sign(A))/2 are spectral projectors onto invariant subspaces for eigenvalues in the right and left half-planes; solves Lyapunov and Riccati equations
+Polar Factor Iteration: the Newton iteration X_(k+1) = (X_k + X_k**(-H))/2 with X_0 = A converges quadratically to the unitary polar factor of nonsingular A (compare X_k**(-1) for the sign function)
+Matrix Power A**t: A**t = exp(t*log A) for principal log (A with no eigenvalues in (-inf, 0]); integer powers by repeated squaring O(log k) products; A**(1/p) principal p-th root
+Principal p-th Root: unique X with X**p = A and spectrum in the sector abs(arg(z)) < pi/p; Newton, Schur-Newton and inverse Newton methods; condition depends on the sector
+Fractional Powers of PSD: A**s = U*Lambda**s*U^H for s >= 0; for s < 0 requires PD; (A**s)**t = A**(s*t); A -> A**s operator monotone for 0 <= s <= 1
+Matrix Sine and Cosine: cos(A) = sum (-1)**k*A**(2k)/(2*k)!, sin(A) = sum (-1)**k*A**(2k+1)/(2*k + 1)!; cos(A) = (exp(i*A) + exp(-i*A))/2, sin(A) = (exp(i*A) - exp(-i*A))/(2*i); sin(A)**2 + cos(A)**2 = I; second-order ODE x'' = -A*x has solution cos(t*sqrt(A))*x_0 + sqrt(A)**(-1)*sin(t*sqrt(A))*x_0'
+Matrix Hyperbolic Functions: cosh(A) = (exp(A) + exp(-A))/2, sinh(A) = (exp(A) - exp(-A))/2; cosh(A)**2 - sinh(A)**2 = I; tanh(A) = sinh(A)*cosh(A)**(-1)
+Inverse Trigonometric: arcsin, arccos, arctan(A) via power series for rho(A) < 1 or log formulas arctan(A) = (1/(2*i))*log((I + i*A)*(I - i*A)**(-1)) (principal, no eigenvalues on the branch cuts)
+Cayley Transform: C(A) = (I - A)*(I + A)**(-1) for A without eigenvalue -1; involutive C(C(A)) = A; maps skew-symmetric to orthogonal (no eigenvalue -1) and symmetric PD to contractions; eigenvalues (1 - lambda)/(1 + lambda); also (A - I)*(A + I)**(-1) variant
+Cayley Transform for Unitary: skew-Hermitian K => U = (I - K)*(I + K)**(-1) is unitary; conversely U (without eigenvalue -1) gives K = (I - U)*(I + U)**(-1) skew-Hermitian
+Resolvent and Neumann Functions: (z*I - A)**(-1) = sum_(k>=0) A**k/z**(k+1) for abs(z) > rho(A); (I - z*A)**(-1) = sum z**k*A**k for abs(z)*rho(A) < 1
+Matrix Geometric Series: sum_(k=0..N-1) A**k = (I - A**N)*(I - A)**(-1) when I - A is invertible; sum_(k>=0) (k + 1)*A**k = (I - A)**(-2) for rho(A) < 1
+Mittag-Leffler and phi-Functions: E_alpha(A) = sum_(k>=0) A**k/Gamma(alpha*k + 1); phi_k(A) = sum_(j>=0) A**j/(j + k)!, phi_0 = exp, phi_(k+1)(A)*A = phi_k(A) - I/k!
+Exponential Integrators (phi-functions): exp(h*A)*x_0 + h*phi_1(h*A)*b solves x' = A*x + b for constant b; Rosenbrock/ETD schemes use phi_1, phi_2
+Function Norm Bound (normal case): for normal A, norm(f(A))_2 = max over lambda in sigma(A) of abs(f(lambda)); for general A the bound requires the numerical range (see Crouzeix-Palencia)
+Crouzeix-Palencia Theorem: norm(f(A))_2 <= (1 + sqrt(2))*max_(z in W(A)) abs(f(z)) for f analytic on a neighbourhood of the numerical range W(A) (conjectured constant 2)
+Matrix Functions Computation: Schur-Parlett algorithm computes f(A) for general f via Schur form and blocking, O(n**3); direct Taylor, rational (Pade), polynomial (Chebyshev), contour-integral (trapezoid), and Krylov methods for f(A)*b
+Contour Integral Quadrature (Hale-Higham-Trefethen): f(A) ~ sum w_j*f(z_j)*(z_j*I - A)**(-1) with trapezoid rule and conformal maps for converging geometrically
+Function of Matrix and Trace: tr(f(A)) = sum f(lambda_i); stochastic Lanczos quadrature estimates tr(f(A)) for large sparse A
+
+
+==================== NORMS, INEQUALITIES & ORDER ====================
+
+Vector and Matrix Norms:
+
+Norm Axioms: norm(x) >= 0 with equality iff x = 0; norm(c*x) = abs(c)*norm(x); triangle inequality norm(x + y) <= norm(x) + norm(y); matrix norms additionally submultiplicative norm(A*B) <= norm(A)*norm(B) (consistent / matrix norm)
+Vector p-Norms: norm(x)_p = (sum abs(x_i)**p)**(1/p) for 1 <= p < inf; norm(x)_inf = max abs(x_i); norm(x)_1 = sum abs(x_i); not a norm for 0 < p < 1 (quasi-norm); norm(x)_0 = number of nonzeros (not a norm)
+Norm Equivalence Constants (vectors, x in C**n): norm(x)_inf <= norm(x)_2 <= norm(x)_1 <= sqrt(n)*norm(x)_2 <= n*norm(x)_inf; generally for 1 <= p <= q <= inf: norm(x)_q <= norm(x)_p <= n**(1/p - 1/q)*norm(x)_q
+Holder Inequality: abs(x^H*y) <= norm(x)_p*norm(y)_q for 1/p + 1/q = 1; Cauchy-Schwarz for p = q = 2: abs(x^H*y) <= norm(x)_2*norm(y)_2 with equality iff linearly dependent
+Minkowski Inequality: norm(x + y)_p <= norm(x)_p + norm(y)_p for p >= 1
+Dual Norm: norm(y)_D = max over norm(x) = 1 of abs(y^H*x); dual of l_p is l_q with 1/p + 1/q = 1; self-dual l_2; norm(x)_DD = norm(x); Holder generalization abs(y^H*x) <= norm(x)*norm(y)_D
+Unit Balls: l_1 ball is a cross-polytope, l_inf ball a cube, l_2 ball Euclidean; ball volumes in R**n: V_p(n) = (2*Gamma(1/p + 1))**n/Gamma(n/p + 1)
+Weighted and Mahalanobis Norm: norm(x)_A = sqrt(x^H*A*x) for A PD; unit ball is the ellipsoid; dual norm sqrt(y^H*A**(-1)*y)
+Frobenius Norm: norm(A)_F = sqrt(sum abs(A_(ij))**2) = sqrt(tr(A^H*A)) = sqrt(sum sigma_i**2); unitarily invariant, submultiplicative, norm(A*B)_F <= norm(A)_2*norm(B)_F
+Induced (Operator) p-Norm: norm(A)_p = max_(x != 0) norm(A*x)_p/norm(x)_p; submultiplicative; norm(A*x) <= norm(A)*norm(x)
+Induced 1-Norm: norm(A)_1 = max_j sum_i abs(A_(ij)) (maximum absolute column sum)
+Induced Infinity-Norm: norm(A)_inf = max_i sum_j abs(A_(ij)) (maximum absolute row sum); norm(A^H)_inf = norm(A)_1
+Spectral Norm: norm(A)_2 = sigma_max(A) = sqrt(lambda_max(A^H*A)); unitarily invariant; norm(A)_2 = max over unit x, y of abs(y^H*A*x); norm(A^H)_2 = norm(A)_2; norm(A)_2 = rho(A) for normal A
+Spectral Norm Bounds: norm(A)_2 <= sqrt(norm(A)_1*norm(A)_inf); norm(A)_2 <= norm(A)_F <= sqrt(rank(A))*norm(A)_2; norm(A^H*A)_2 = norm(A)_2**2 (C*-identity)
+Max-Norm and Entrywise Norms: norm(A)_max = max abs(A_(ij)) (not submultiplicative; n*norm(A)_max is); entrywise l_p norms (sum abs(A_(ij))**p)**(1/p) (p = 2 gives Frobenius, p = 1 the "sum" norm)
+Norm Equivalence Constants (matrices, m x n): norm(A)_2 <= norm(A)_F <= sqrt(min(m, n))*norm(A)_2; norm(A)_max <= norm(A)_2 <= sqrt(m*n)*norm(A)_max; norm(A)_1/sqrt(m) <= norm(A)_2 <= sqrt(n)*norm(A)_1; norm(A)_inf/sqrt(n) <= norm(A)_2 <= sqrt(m)*norm(A)_inf; norm(A)_F/sqrt(n) <= norm(A)_1 <= sqrt(m)*norm(A)_F
+Nuclear (Trace) Norm: norm(A)_* = sum sigma_i = tr(sqrt(A^H*A)); dual of the spectral norm; convex envelope of rank on the spectral-norm unit ball; norm(A)_* <= sqrt(rank)*norm(A)_F
+Schatten p-Norms: norm(A)_(S_p) = (sum sigma_i**p)**(1/p), p >= 1; S_1 nuclear, S_2 Frobenius, S_inf spectral; unitarily invariant; dual of S_p is S_q (1/p + 1/q = 1); Holder abs(tr(A^H*B)) <= norm(A)_(S_p)*norm(B)_(S_q)
+Ky Fan k-Norms: norm(A)_(k) = sum_(i<=k) sigma_i(A); k = 1 spectral, k = rank nuclear; unitarily invariant; dual is max(norm(.)_2, norm(.)_*/k)
+Unitarily Invariant Norms: norm(U*A*V) = norm(A); every such norm is a symmetric gauge function of the singular values (von Neumann); dominance: norm(A) <= norm(B) for all such norms iff Ky Fan norms are all <=
+Induced Norm of a Rank-One Matrix: norm(u*v^H)_2 = norm(u)_2*norm(v)_2 = norm(u*v^H)_F; norm(u*v^H)_1 = norm(u)_1*norm(v)_inf (column-sum form)
+Operator Norms Table p -> q: norm(A)_(p->q) = max norm(A*x)_q/norm(x)_p; (2->2) spectral; (1->1) max column l_1 sum; (inf->inf) max row l_1 sum; (1->2) max column 2-norm; (2->inf) max row 2-norm; (1->inf) max abs entry; (inf->1) cut norm related; (2->1), (inf->2) etc. via duality norm(A)_(p->q) = norm(A^H)_(q'->p')
+Grothendieck Inequality: for A real, max over unit vectors u_i, v_j in a Hilbert space of sum A_(ij)*<u_i, v_j> <= K_G*max over signs x_i, y_j of sum A_(ij)*x_i*y_j with 1.67 <= K_G <= 1.78 (Davie-Reeds; Braverman et al.)
+Spectral Radius and Norms: rho(A) <= norm(A) for every consistent norm; for each eps > 0 there is a norm with norm(A) <= rho(A) + eps; Gelfand: rho(A) = lim norm(A**k)**(1/k)
+Neumann Norm Bound: norm((I - A)**(-1)) <= 1/(1 - norm(A)) for norm(A) < 1
+Condition Number: kappa_p(A) = norm(A)_p*norm(A**(-1))_p >= 1; kappa_2(A) = sigma_max/sigma_min; kappa(A*B) <= kappa(A)*kappa(B); kappa_2(A^H*A) = kappa_2(A)**2
+Condition Number and Distance to Singularity: min norm(E)_2/norm(A)_2 over singular A + E equals 1/kappa_2(A) (Eckart-Young / Kahan); also for other norms (Gastinel-Kahan)
+Condition Number of Orthogonal / Normal: kappa_2(Q) = 1; normal A: kappa_2(A) = max abs(lambda)/min abs(lambda)
+Equilibration: scaling the columns of A to unit 2-norm gives kappa_2 within a factor sqrt(n) of the minimum over all column scalings (van der Sluis)
+Matrix Norm Inequalities (Submultiplicative): norm(A*B)_F <= norm(A)_F*norm(B)_F; norm(A*B)_F <= norm(A)_2*norm(B)_F; abs(tr(A*B)) <= norm(A)_F*norm(B)_F
+Mirsky Inequality: for unitarily invariant norm, norm(diag(sigma_i(A) - sigma_i(B))) <= norm(A - B) (singular value perturbation); in 2-norm: abs(sigma_i(A) - sigma_i(B)) <= norm(A - B)_2 (Weyl)
+Hoffman-Wielandt (Singular Values): sum (sigma_i(A) - sigma_i(B))**2 <= norm(A - B)_F**2
+Polar Factor Nearest Unitary: the unitary U minimizing norm(A - U) in any unitarily invariant norm is the polar factor of A (Fan-Hoffman); nearest PSD matrix to Hermitian A: clip negative eigenvalues (Frobenius); nearest correlation matrix by Higham alternating projections
+Cauchy-Schwarz and Gram Determinant: abs(<x, y>)**2 <= <x, x>*<y, y>; Gram matrix G of vectors is PSD with det(G) >= 0, = 0 iff linearly dependent
+Cauchy-Schwarz for Matrices: abs(tr(A^H*B))**2 <= tr(A^H*A)*tr(B^H*B); for PSD blocks [A, B; B^H, C] >= 0 implies B^H*A**(-1)*B <= C and abs(x^H*B*y)**2 <= (x^H*A*x)*(y^H*C*y)
+Bessel and Parseval: for orthonormal {q_i}, sum abs(<x, q_i>)**2 <= norm(x)**2 with equality for a complete basis; norm(A)_F**2 = sum_i norm(A*q_i)**2 for any orthonormal basis
+Young Inequality (scalars and matrices): ab <= a**p/p + b**q/q (1/p + 1/q = 1); matrix version: norm(A*B)_(unitarily invariant) <= norm(A**p/p + B**q/q) for PSD A, B (Ando)
+Arithmetic-Geometric Mean (Matrix, Bhatia-Kittaneh): norm(A**(1/2)*B**(1/2)) <= (1/2)*norm(A + B) for PSD A, B and every unitarily invariant norm; norm(A*B) <= (1/4)*norm((A + B)**2)-type inequalities
+Kantorovich Inequality: A PD with eigenvalues in [m, M]: (x^H*A*x)*(x^H*A**(-1)*x) <= ((M + m)**2/(4*M*m))*norm(x)_2**4; steepest descent rate ((kappa - 1)/(kappa + 1))**2 follows
+Schur Product Theorem: A, B PSD => A o B PSD; A PD and B PSD with positive diagonal => A o B PD; norm(A o B)_2 <= max_i A_(ii)*norm(B)_2 for PSD A
+PSD Entry Bound: PSD A has abs(A_(ij))**2 <= A_(ii)*A_(jj); every PSD matrix is a Gram matrix A_(ij) = <x_i, x_j>
+Weyl Eigenvalue Inequalities: A, B Hermitian: lambda_k(A) + lambda_min(B) <= lambda_k(A + B) <= lambda_k(A) + lambda_max(B); more generally lambda_(i+j-1)(A + B) <= lambda_i(A) + lambda_j(B) (decreasing order)
+Weyl Singular Value Inequalities: sigma_(i+j-1)(A + B) <= sigma_i(A) + sigma_j(B); sigma_(i+j-1)(A*B) <= sigma_i(A)*sigma_j(B); for square A, sigma_min(A)*sigma_i(B) <= sigma_i(A*B) <= sigma_max(A)*sigma_i(B)
+Cauchy Interlacing: eigenvalues of a Hermitian matrix interlace those of any principal submatrix of order n - 1: lambda_k(A) <= lambda_k(A_(n-1)) <= lambda_(k+1)(A) (increasing order)
+Courant-Fischer Min-Max: lambda_k(A) = min_(dim S = k) max_(x in S, norm(x) = 1) x^H*A*x for Hermitian A (increasing order); sigma_k via A^H*A
+Weyl Majorization (eigenvalues vs singular values): prod_(i<=k) abs(lambda_i(A)) <= prod_(i<=k) sigma_i(A) for all k, with equality at k = n; hence sum_(i<=k) abs(lambda_i) <= sum_(i<=k) sigma_i
+Horn Inequalities and Lidskii: eigenvalues of A + B (Hermitian) satisfy the Horn inequalities (conjecture proven by Klyachko, Knutson-Tao): lambda(A + B) in the polytope; Lidskii: lambda(A + B) - lambda(A) is majorized by lambda(B)
+Schur-Horn Theorem: diagonal of Hermitian A is majorized by its eigenvalues; any vector majorized by lambda is the diagonal of some Hermitian matrix with spectrum lambda
+Lieb Concavity: (A, B) -> tr(K^H*A**p*K*B**q) is jointly concave on PSD pairs for p, q >= 0, p + q <= 1; Lieb's theorem A -> tr(exp(H + log A)) concave on PD A
+Araki-Lieb-Thirring: for PSD A, B, q >= 0, r >= 1: tr((B**(1/2)*A*B**(1/2))**(r*q)) <= tr((B**(r/2)*A**r*B**(r/2))**q); for 0 <= r <= 1 reversed
+Von Neumann Trace Inequality: abs(tr(A*B)) <= sum_i sigma_i(A)*sigma_i(B); for Hermitian A, B: tr(A*B) <= sum_i lambda_i^down(A)*lambda_i^down(B)
+Peierls-Bogoliubov: tr(e**(A + B))/tr(e**A) >= e**(tr(B*e**A)/tr(e**A)) for Hermitian A, B (free energy variational bound)
+Jensen Trace Inequality: for convex f on an interval and Hermitian A with spectrum in it, f(<x, A*x>) <= <x, f(A)*x> for unit x; tr(f(A)) convex in A
+Klein Inequality: for convex f, tr(f(A) - f(B) - (A - B)*f'(B)) >= 0 for Hermitian A, B; relative entropy S(rho || sigma) = tr(rho*(log rho - log sigma)) >= 0 with equality iff rho = sigma
+Loewner Order: A >= B iff A - B PSD; A >= B > 0 implies B**(-1) >= A**(-1), det(A) >= det(B), tr(A) >= tr(B), lambda_k(A) >= lambda_k(B), A**(1/2) >= B**(1/2); but A**2 >= B**2 can fail
+Operator Monotone Functions (Loewner): f operator monotone on (0, inf) iff A >= B > 0 => f(A) >= f(B); examples: t**s (0 < s <= 1), log t, -1/t, t/(t + c); counterexample t**2, e**t
+Operator Convex Functions: t**2, t**(-1), t**s for 1 <= s <= 2 and -1 <= s <= 0, t*log(t), -t**s for 0 <= s <= 1 are operator convex on (0, inf); e**t is not
+Congruence and Order: A >= B => X^H*A*X >= X^H*B*X for any X; A >= B > 0 iff B**(-1/2)*A*B**(-1/2) >= I
+Schur Complement Order: [A, B; B^H, C] >= 0 iff A >= 0, C(B) subset C(A) and C - B^H*A^+*B >= 0; the Schur complement C - B^H*A**(-1)*B is jointly concave in (A, B, C) in the Loewner order
+Geometric Mean: A # B = A**(1/2)*(A**(-1/2)*B*A**(-1/2))**(1/2)*A**(1/2) for PD A, B; A # B = B # A; X = A # B is the unique PD solution of X*A**(-1)*X = B; det(A # B) = sqrt(det(A)*det(B)); harmonic <= geometric <= arithmetic: 2*(A**(-1) + B**(-1))**(-1) <= A # B <= (A + B)/2
+Parallel Sum and Harmonic Mean: A : B = (A**(-1) + B**(-1))**(-1) = A*(A + B)**(-1)*B for PD A, B; harmonic mean 2*(A : B); monotone and concave in each argument
+Positive Definite Cone Geometry: PD matrices form an open convex cone; geodesic distance (affine-invariant) d(A, B) = norm(log(A**(-1/2)*B*A**(-1/2)))_F; log-Euclidean distance norm(log A - log B)_F; Bures-Wasserstein distance W(A, B)**2 = tr(A + B - 2*(A**(1/2)*B*A**(1/2))**(1/2))
+Cone of PSD Matrices: self-dual under trace inner product (A PSD iff tr(A*B) >= 0 for all PSD B); extreme rays are rank-one x*x^H; face lattice by range
+Elliptope and Correlation Matrices: set of correlation matrices {A PSD, A_(ii) = 1} is a convex body (elliptope) of dimension n*(n - 1)/2; Grothendieck / max-cut SDP relaxation optimizes over it
+Doubly Stochastic and Birkhoff: set of doubly stochastic matrices is the convex hull of permutation matrices (Birkhoff-von Neumann); dimension (n - 1)**2; extreme points are permutation matrices
+Perron-Frobenius Summary: nonnegative irreducible A has rho(A) simple, positive eigenvector; rho(A) between min and max row sums; rho is monotone in entries
+Gershgorin: eigenvalues of A lie in union of discs centered A_(ii) with radius sum_(j != i) abs(A_(ij)); also for columns
+Bauer-Fike: diagonalizable A = V*Lambda*V**(-1): every eigenvalue mu of A + E has min_i abs(mu - lambda_i) <= kappa_p(V)*norm(E)_p
+
+
+==================== MATRIX PRODUCTS, VEC IDENTITIES & MATRIX EQUATIONS ====================
+
+Products and vec Identities:
+
+Kronecker Product Definition: A kron B = [A_(ij)*B] block matrix of size (m*p) x (n*q) for A m x n, B p x q; not commutative but A kron B = P*(B kron A)*Q for perfect-shuffle permutations P, Q
+Kronecker Mixed Product: (A kron B)*(C kron D) = (A*C) kron (B*D) when the products are defined
+Kronecker Transpose, Inverse, Adjoint: (A kron B)^T = A^T kron B^T; (A kron B)^H = A^H kron B^H; (A kron B)**(-1) = A**(-1) kron B**(-1)
+Kronecker Trace, Determinant, Rank: tr(A kron B) = tr(A)*tr(B); det(A kron B) = det(A)**p*det(B)**m (A m x m, B p x p); rank(A kron B) = rank(A)*rank(B)
+Kronecker Spectrum and Norms: eigenvalues lambda_i*mu_j; singular values sigma_i*tau_j; norm(A kron B)_2 = norm(A)_2*norm(B)_2; norm(A kron B)_F = norm(A)_F*norm(B)_F
+Kronecker Sum: A kron I + I kron B has eigenvalues lambda_i + mu_j and exp(A kron I + I kron B) = exp(A) kron exp(B); 2D Laplacian = T kron I + I kron T
+Vec Operator: vec(A) stacks columns of A into a vector of length m*n (column-major); vec is a linear isomorphism F**(m x n) -> F**(m*n)
+Vec of Product: vec(A*X*B) = (B^T kron A)*vec(X); vec(A*X) = (I kron A)*vec(X); vec(X*B) = (B^T kron I)*vec(X)
+Vec and Trace: tr(A^T*B) = vec(A)^T*vec(B); tr(A*B*C*D) = vec(A^T)^T*(D^T kron B)*vec(C)
+Vec of Hadamard Product: vec(A o B) = diag(vec(A))*vec(B)
+Vec of Transpose: vec(A^T) = K_(mn)*vec(A) with commutation matrix K_(mn)
+Commutation Matrix K_(mn): permutation matrix with K_(mn)*vec(A) = vec(A^T) for A m x n; K_(mn)**T = K_(mn)**(-1) = K_(nm); K_(nm)*(A kron B)*K_(pq) = B kron A for A m x p, B n x q; tr(K_(nn)) = n
+Duplication Matrix D_n: vec(A) = D_n*vech(A) for symmetric A (vech stacks the lower triangle, n*(n + 1)/2 entries); D_n^+ = (D_n^T*D_n)**(-1)*D_n^T
+Elimination Matrix L_n: vech(A) = L_n*vec(A); L_n*D_n = I
+Hadamard (Schur) Product: (A o B)_(ij) = A_(ij)*B_(ij); commutative, associative, distributive; identity matrix J of ones; A o B PSD for PSD A, B
+Hadamard Product Identities: (a*b^T) o (c*d^T) = (a o c)*(b o d)^T; diag(x)*A*diag(y) = A o (x*y^T); 1^T*(A o B)*1 = tr(A*B^T)
+Khatri-Rao Product (column-wise Kronecker): A odot B = [a_1 kron b_1, ..., a_k kron b_k] for A, B with k columns; (A odot B)^T*(A odot B) = (A^T*A) o (B^T*B)
+Face-Splitting Product (row-wise Khatri-Rao): row-wise Kronecker; (A bullet B)*(C kron D) = (A*C) bullet (B*D); used in tensor sketching
+Tracy-Singh Product: for partitioned A = [A_(ij)], B = [B_(kl)], A box B = [[A_(ij) kron B_(kl)]_(kl)]_(ij) (blockwise Kronecker); reduces to the Kronecker product for trivial partitions
+Direct Sum: A directsum B = diag(A, B); det = det(A)*det(B); rank additive; (A directsum B)*(C directsum D) = A*C directsum B*D; eigenvalues union
+Cross Product Matrix: [a]_x*b = a x b; [a]_x = -[a]_x^T; (a x b) x c = b*(a . c) - a*(b . c); [a]_x**2 = a*a^T - norm(a)**2*I
+Outer Product and Rank One: a*b^T has rank one, (a*b^T)*(c*d^T) = (b^T*c)*a*d^T, tr(a*b^T) = b^T*a, norm(a*b^T)_2 = norm(a)*norm(b)
+Matrix-Vector and Bilinear Forms: x^T*A*y = tr(A*y*x^T) = vec(x*y^T)^T*vec(A) = (y kron x)^T*vec(A)
+Block Matrix Multiplication: [A, B; C, D]*[E, F; G, H] = [A*E + B*G, A*F + B*H; C*E + D*G, C*F + D*H]
+Matrix Powers of Block Triangular: [A, B; 0, D]**k has (1,2) block sum_(j=0..k-1) A**j*B*D**(k-1-j)
+Matrix Polynomials and Commutation: matrices commute iff [A, B] = A*B - B*A = 0; commutes with all matrices iff scalar; centralizer of a nonderogatory A is the polynomials in A
+Binomial Theorem for Matrices: (A + B)**n = sum C(n, k)*A**k*B**(n-k) if A*B = B*A; in general expands into 2**n words
+Commutator Identities: [A, B] = -[B, A]; [A, B + C] = [A, B] + [A, C]; [A, B*C] = [A, B]*C + B*[A, C] (Leibniz); [A, [B, C]] + [B, [C, A]] + [C, [A, B]] = 0 (Jacobi)
+Anticommutator Identities: {A, B} = A*B + B*A; [A, B*C] = {A, B}*C - B*{A, C}; Pauli matrices satisfy {sigma_i, sigma_j} = 2*delta_(ij)*I
+Hadamard Lemma (Adjoint Action): e**A*B*e**(-A) = B + [A, B] + [A, [A, B]]/2! + ... = e**(ad_A)(B)
+Powers via Diagonalization: A**k = V*Lambda**k*V**(-1); high powers by repeated squaring O(log k) products; Fibonacci via [1, 1; 1, 0]**k
+
+Matrix Equations Table:
+
+| equation | solvability, solution formula and algorithms |
+|---|---|
+| **Linear matrix equations** | |
+| Sylvester equation A*X + X*B = C | A in C**(n x n), B in C**(m x m), X in C**(n x m); vectorized (I kron A + B^T kron I)*vec(X) = vec(C); unique solution for every C iff sigma(A) and sigma(-B) are disjoint (no lambda_i(A) + mu_j(B) = 0) |
+| Sylvester solution by integral | if all eigenvalues of A and B have Re > 0 then X = integral(0..inf) e**(-t*A)*C*e**(-t*B) dt; if Re(sigma(A)), Re(sigma(B)) < 0 then X = -integral(0..inf) e**(t*A)*C*e**(t*B) dt |
+| Bartels-Stewart algorithm | reduce A, B to (real) Schur form, solve the triangular Sylvester equation by back substitution, transform back; O(n**3 + m**3 + n*m*(n + m)) flops |
+| Hessenberg-Schur algorithm | Hessenberg form for the larger matrix and Schur for the other; cheaper variant of Bartels-Stewart |
+| Lyapunov equation A*X + X*A^H = -Q | unique Hermitian solution X for Hermitian Q when lambda_i + conj(lambda_j) != 0; if A is Hurwitz (Re lambda < 0) and Q PSD then X = integral(0..inf) e**(t*A)*Q*e**(t*A^H) dt is PSD (controllability Gramian) |
+| Lyapunov stability theorem | A is Hurwitz iff for every (some) Q > 0 the equation A^H*X + X*A = -Q has a solution X > 0 |
+| Stein (discrete Lyapunov) equation X - A*X*A^H = Q | unique solution iff lambda_i*conj(lambda_j) != 1; if rho(A) < 1, X = sum_(k>=0) A**k*Q*(A^H)**k (PSD if Q PSD); A is Schur stable iff Stein solution X > 0 for Q > 0 |
+| Discrete Sylvester (Stein) equation X - A*X*B = C | unique iff lambda_i(A)*mu_j(B) != 1; if rho(A)*rho(B) < 1, X = sum_(k>=0) A**k*C*B**k; Smith's doubling iteration for fast convergence |
+| Equation A*X = B | solvable iff C(B) subset C(A); general solution X = A^+*B + (I - A^+*A)*Z; unique iff A has full column rank |
+| Equation A*X*B = C | solvable iff A*A^+*C*B^+*B = C; general solution X = A^+*C*B^+ + Z - A^+*A*Z*B*B^+ |
+| Equation X*A = B | solution X = B*A^+ + Z*(I - A*A^+) when consistent |
+| Equation A*X + X*A = I and square root | for A with spectrum in the right half-plane, X = (1/2)*A**(-1) |
+| Polar and QR uniqueness | A = U*P: P unique, U unique iff A nonsingular; A = Q*R: unique with R_(ii) > 0 for full column rank; Cholesky L unique with positive diagonal |
+| Generalized Sylvester A*X*B + C*X*D = E | vectorized (B^T kron A + D^T kron C)*vec(X) = vec(E); unique solution iff this Kronecker matrix is nonsingular |
+| Coupled Sylvester (A*R - L*B = C, D*R - L*E = F) | generalized Sylvester pair; used in reordering generalized Schur forms; unique iff (A, D) and (B, E) have disjoint spectra |
+| Procrustes problem min norm(A*Q - B)_F over orthogonal Q | Q = U*V^H where A^H*B = U*Sigma*V^H (SVD); orthogonal Procrustes (Schonemann) |
+| Matrix nearness (Frobenius) | nearest symmetric: (A + A^T)/2; nearest PSD: clip negative eigenvalues of the symmetric part (Higham); nearest orthogonal: polar factor; nearest rank-k: truncated SVD |
+| **Riccati and quadratic matrix equations** | |
+| Continuous algebraic Riccati equation (CARE) | A^H*X + X*A - X*B*R**(-1)*B^H*X + Q = 0 (R > 0, Q >= 0); stabilizing solution X >= 0 exists iff (A, B) stabilizable and (Q, A) detectable; unique stabilizing solution |
+| CARE via Hamiltonian matrix | H = [A, -B*R**(-1)*B^H; -Q, -A^H]; stable invariant subspace span([X_1; X_2]) gives X = X_2*X_1**(-1); H has spectrum symmetric about the imaginary axis |
+| LQR optimal control | minimize integral(x^T*Q*x + u^T*R*u) dt for x' = A*x + B*u: u = -R**(-1)*B^T*X*x with X from CARE; closed loop A - B*R**(-1)*B^T*X Hurwitz |
+| Discrete algebraic Riccati equation (DARE) | X = A^H*X*A - A^H*X*B*(R + B^H*X*B)**(-1)*B^H*X*A + Q; stabilizing solution X >= 0 under stabilizability and detectability; gain K = (R + B^H*X*B)**(-1)*B^H*X*A |
+| DARE via symplectic pencil | generalized eigenproblem for the symplectic pencil [A, 0; -Q, I] - lambda*[I, B*R**(-1)*B^H; 0, A^H]; spectrum symmetric under lambda -> 1/conj(lambda) |
+| Kalman filter Riccati | P = A*P*A^T - A*P*C^T*(C*P*C^T + R_v)**(-1)*C*P*A^T + Q_w; steady-state gain from the dual DARE |
+| Matrix quadratic equation A*X**2 + B*X + C = 0 | solvents via linearization to a pencil; quadratic matrix equation arises in QBD Markov chains (minimal nonnegative solution via logarithmic reduction) |
+| Algebraic Riccati for H-infinity | indefinite quadratic term A^T*X + X*A + X*(gamma**(-2)*B_1*B_1^T - B_2*B_2^T)*X + C^T*C = 0; bounded-real lemma |
+| Linear matrix inequalities (LMIs) | F(x) = F_0 + sum x_i*F_i >= 0 (PSD); convex feasible set (spectrahedron); solved by interior-point SDP solvers |
+| Lyapunov LMI | P > 0, A^T*P + P*A < 0 certifies stability; for A(delta) in a polytope use common P at the vertices (quadratic stability) |
+| Schur complement lemma for LMIs | [A, B; B^T, C] > 0 iff C > 0 and A - B*C**(-1)*B^T > 0; converts quadratic matrix inequalities into LMIs |
+| Bounded Real Lemma | norm(C*(s*I - A)**(-1)*B + D)_inf < gamma iff exists P > 0 with [A^T*P + P*A, P*B, C^T; B^T*P, -gamma*I, D^T; C, D, -gamma*I] < 0 |
+| Semidefinite program (SDP) | min tr(C*X) s.t. tr(A_i*X) = b_i, X >= 0; dual max b^T*y s.t. C - sum y_i*A_i >= 0; strong duality under Slater |
+| Matrix pencil and linear differential-algebraic equations | E*x' = A*x solved via Weierstrass/Kronecker form of the pencil (A - lambda*E) |
+
+
+==================== MATRIX GROUPS, LIE ALGEBRAS & EXPONENTIAL MAP ====================
+
+Matrix Groups and Lie Algebras Table:
+
+| group / algebra | definition, dimension and key facts |
+|---|---|
+| **Classical matrix groups** | |
+| General linear group GL(n, F) | invertible n x n matrices over F; dimension n**2 (over R or C as a manifold); Lie algebra gl(n) = all matrices; GL(n, R) has two components (det > 0, det < 0), GL(n, C) connected |
+| Special linear group SL(n, F) | det = 1; dimension n**2 - 1; Lie algebra sl(n) = traceless matrices; connected (R, C); generated by elementary shears |
+| Orthogonal group O(n) | Q^T*Q = I; dimension n*(n - 1)/2; two components (det = +-1); compact; Lie algebra so(n) = skew-symmetric matrices |
+| Special orthogonal group SO(n) | O(n) with det = 1; connected, compact; dimension n*(n - 1)/2; SO(2) = circle, SO(3) rotations (fundamental group Z_2, double cover SU(2)) |
+| Unitary group U(n) | U^H*U = I; dimension n**2 (real); compact connected; Lie algebra u(n) = skew-Hermitian matrices |
+| Special unitary group SU(n) | U(n) with det = 1; dimension n**2 - 1; simply connected; su(n) = traceless skew-Hermitian; SU(2) = unit quaternions = S**3 |
+| Symplectic group Sp(2n, F) | M^T*J*M = J with J = [0, I; -I, 0]; dimension n*(2*n + 1); det = 1; Lie algebra sp(2n) = Hamiltonian matrices |
+| Compact symplectic group Sp(n) | Sp(2n, C) intersect U(2n) = quaternionic unitary group; dimension n*(2*n + 1) |
+| Indefinite orthogonal group O(p, q) | M^T*G*M = G with G = diag(I_p, -I_q); dimension n*(n - 1)/2 with n = p + q; O(3, 1) is the Lorentz group |
+| Lorentz group SO+(3, 1) | proper orthochronous Lorentz transformations; dimension 6 (3 rotations + 3 boosts); double cover SL(2, C) |
+| Poincare group | semidirect product R**4 with the Lorentz group; dimension 10 |
+| Special Euclidean group SE(n) | rigid motions [R, t; 0, 1] with R in SO(n); dimension n*(n + 1)/2; SE(3) has dimension 6 |
+| Affine group Aff(n) | [A, b; 0, 1] with A in GL(n); dimension n**2 + n |
+| Upper triangular, Borel, unipotent groups | B_n invertible upper triangular (dimension n*(n + 1)/2); N_n unit upper triangular (n*(n - 1)/2, nilpotent); torus T_n diagonal (dimension n); B = T*N |
+| Heisenberg group | upper unitriangular 3x3 matrices [1, a, c; 0, 1, b; 0, 0, 1]; nilpotent, center {c}; Lie algebra [X, Y] = Z |
+| Unimodular group SL(n, Z) | integer matrices with det 1; discrete; generated by elementary matrices; lattice in SL(n, R) |
+| Finite groups as matrices | permutation matrices S_n, signed permutations hyperoctahedral group (order 2**n*n!), GL(n, F_q) of order prod_(i=0..n-1) (q**n - q**i) |
+| Order of GL(n, F_q) and SL(n, F_q) | abs(GL(n, F_q)) = prod_(i=0..n-1) (q**n - q**i); abs(SL(n, F_q)) = abs(GL)/(q - 1) |
+| Spin and metaplectic groups (pointer) | double covers of SO(n) and Sp(2n); SU(2) -> SO(3) with kernel {+-I} |
+| **Lie algebra structure** | |
+| Lie bracket (commutator) | [X, Y] = X*Y - Y*X; bilinear, antisymmetric, Jacobi identity [X, [Y, Z]] + [Y, [Z, X]] + [Z, [X, Y]] = 0 |
+| Tangent space and Lie algebra | Lie(G) = {X : exp(t*X) in G for all t} = tangent space of G at I; so(n), u(n), sl(n), sp(2n) as above |
+| Lie algebra so(3) | basis L_x, L_y, L_z with [L_x, L_y] = L_z cyclic; isomorphic to (R**3, cross product); L_i = [e_i]_x |
+| Lie algebra su(2) | basis t_k = -i*sigma_k/2 (k = 1, 2, 3) with [t_j, t_k] = eps_(jkl)*t_l; isomorphic to so(3); su(2) = {i*(a . sigma)} traceless skew-Hermitian |
+| Lie algebra sl(2) | basis E = [0, 1; 0, 0], F = [0, 0; 1, 0], H = [1, 0; 0, -1] with [H, E] = 2*E, [H, F] = -2*F, [E, F] = H |
+| Lie algebra su(3) | eight Gell-Mann generators with structure constants f_(abc); rank 2 (Cartan subalgebra lambda_3, lambda_8) |
+| Cartan subalgebra and rank | maximal abelian subalgebra of diagonalizable elements; rank = dimension; so(2n) and so(2n + 1) rank n, sl(n) rank n - 1, su(n) rank n - 1, sp(2n) rank n |
+| Killing form | B(X, Y) = tr(ad_X*ad_Y); for gl(n)/sl(n): B(X, Y) = 2*n*tr(X*Y) - 2*tr(X)*tr(Y); semisimple iff B nondegenerate (Cartan criterion); so(n): B = (n - 2)*tr(X*Y); su(n) negative definite |
+| Adjoint representation | Ad_g(X) = g*X*g**(-1) (group), ad_X(Y) = [X, Y] (algebra); Ad_(exp X) = exp(ad_X) |
+| Simple and semisimple Lie algebras | sl(n, C) (A_(n-1)), so(2n + 1, C) (B_n), sp(2n, C) (C_n), so(2n, C) (D_n) plus exceptional G_2, F_4, E_6, E_7, E_8 |
+| Casimir operator | C = sum_a X_a*X^a (dual basis w.r.t. Killing form) commutes with the algebra; su(2): J**2 = j*(j + 1) |
+| Representations of su(2) | irreducible representations V_j of dimension 2*j + 1, j = 0, 1/2, 1, ...; tensor product V_j kron V_k = V_(j+k) + ... + V_(abs(j-k)) (Clebsch-Gordan) |
+| **Exponential map and BCH** | |
+| Exponential map exp: Lie(G) -> G | exp(X) = sum X**k/k!; local diffeomorphism near 0; onto for compact connected groups (SO(n), U(n), SU(n)); not onto for SL(2, R) or GL(n, R) (negative determinant) |
+| exp surjectivity facts | exp: so(n) -> SO(n), u(n) -> U(n), su(n) -> SU(n) and exp: gl(n, C) -> GL(n, C) are surjective; exp: sl(2, R) -> SL(2, R) is not surjective (for example [-1, 1; 0, -1] is not in the image) |
+| Differential of exp | d exp_X(Y) = exp(X)*((1 - exp(-ad_X))/ad_X)(Y) = integral(0..1) exp(s*X)*Y*exp((1 - s)*X) ds |
+| Baker-Campbell-Hausdorff formula | exp(X)*exp(Y) = exp(X + Y + [X, Y]/2 + ([X, [X, Y]] + [Y, [Y, X]])/12 - [Y, [X, [X, Y]]]/24 + ...); converges for small X, Y; terms are Lie polynomials |
+| BCH for Nilpotent Case | if all triple commutators vanish: exp(X)*exp(Y) = exp(X + Y + [X, Y]/2) (Heisenberg/Weyl form); exp(X)*exp(Y) = exp(Y)*exp(X)*exp([X, Y]) when [X, Y] central |
+| Hadamard Lemma | exp(X)*Y*exp(-X) = exp(ad_X)(Y) = Y + [X, Y] + [X, [X, Y]]/2! + ... |
+| Zassenhaus and Trotter | exp(t*(X + Y)) = exp(t*X)*exp(t*Y)*exp(-t**2*[X, Y]/2)*...; Lie-Trotter exp(X + Y) = lim (exp(X/k)*exp(Y/k))**k |
+| Group commutator | exp(s*X)*exp(t*Y)*exp(-s*X)*exp(-t*Y) = exp(s*t*[X, Y] + O((s + t)**3)) |
+| Rodrigues rotation formula | exp(theta*K) = I + sin(theta)*K + (1 - cos(theta))*K**2 for skew K = [u]_x, norm(u) = 1; angle recovered by tr(R) = 1 + 2*cos(theta) |
+| Logarithm on SO(3) | theta = arccos((tr(R) - 1)/2), log(R) = theta/(2*sin(theta))*(R - R^T) for 0 < theta < pi; singular at theta = pi |
+| Quaternion exponential | unit quaternion q = cos(theta/2) + sin(theta/2)*u represents rotation by angle theta about axis u; exp((theta/2)*(u_x*i + u_y*j + u_z*k)) |
+| Lorentz boost exponential | exp(phi*K_x) = [cosh(phi), sinh(phi); sinh(phi), cosh(phi)] in the (t, x) block; rapidity phi additive |
+| Polar decomposition of GL(n, R) | M = Q*P with Q in O(n), P = exp(S) positive definite, S symmetric; GL(n, R) is diffeomorphic to O(n) x R**(n*(n+1)/2) |
+| Cartan decomposition of sl(n) | sl(n, R) = so(n) + sym0(n); symmetric space SL(n, R)/SO(n) = PD matrices of unit determinant with geodesics t -> A**(1/2)*exp(t*S)*A**(1/2) |
+| Iwasawa decomposition | GL(n, R) = O(n)*A*N (QR: M = Q*R with R = diag * unipotent); unique |
+| Bruhat decomposition | GL(n, F) = disjoint union over permutations w of B*w*B; Gaussian elimination PA = LU |
+| Unitary/orthogonal Cayley and exponential parametrizations | Cayley (I - S)*(I + S)**(-1) rational, exp transcendental; both parametrize SO(n) from skew S |
+| Lie group-algebra homomorphism | smooth homomorphism phi: G -> H has differential dphi: Lie(G) -> Lie(H) with phi(exp X) = exp(dphi(X)); covering SU(2) -> SO(3) induces isomorphism su(2) = so(3) |
+| Schur's lemma and Maschke | irreducible representations of a group: intertwiners are scalars; finite group representations are completely reducible; character orthogonality |
+
+
+==================== NUMERICAL LINEAR ALGEBRA: CONDITIONING, SOLVERS, COMPLEXITY ====================
+
+Conditioning, Error Analysis and Sparse Formats:
+
+Linear System Condition Number Bound: for A*x = b and (A + dA)*(x + dx) = b + db with kappa(A)*norm(dA)/norm(A) < 1: norm(dx)/norm(x) <= kappa(A)/(1 - kappa(A)*norm(dA)/norm(A)) * (norm(dA)/norm(A) + norm(db)/norm(b))
+Backward Error (Rigal-Gaches): normwise backward error of an approximate solution y is eta = norm(b - A*y)/(norm(A)*norm(y) + norm(b)); forward error <= kappa(A)*eta to first order; algorithm is backward stable if eta = O(u)
+Residual and Forward Error: norm(x - y)/norm(x) <= kappa(A)*norm(r)/(norm(A)*norm(x)) with r = b - A*y; small residual does not imply small error when kappa is large
+Componentwise Condition Number (Skeel): cond(A, x) = norm(abs(A**(-1))*abs(A)*abs(x))_inf/norm(x)_inf; invariant under row scaling; Bauer-Skeel bound
+Floating-Point Model: fl(a op b) = (a op b)*(1 + delta) with abs(delta) <= u; unit roundoff u = 2**(-53) (double), 2**(-24) (single), 2**(-11) (fp16), 2**(-8) (bfloat16)
+Inner Product Error: fl(x^T*y) = x^T*y + E with abs(E) <= gamma_n*abs(x)^T*abs(y), gamma_n = n*u/(1 - n*u); matrix-matrix product abs(fl(A*B) - A*B) <= gamma_n*abs(A)*abs(B)
+Gaussian Elimination Backward Error: computed factors satisfy L~*U~ = A + dA with abs(dA) <= gamma_n*abs(L~)*abs(U~); with partial pivoting norm(dA)_inf <= p(n)*rho_n*u*norm(A)_inf for a low-degree polynomial p(n) and growth factor rho_n
+Growth Factor: rho_n = max abs(u_(ij))/max abs(a_(ij)); partial pivoting rho_n <= 2**(n-1) (attained by Wilkinson's example), complete pivoting rho_n <= n**(1/2)*(2*3**(1/2)*...*n**(1/(n-1)))**(1/2); average case modest
+Cholesky Backward Stability: Cholesky of a PD matrix runs to completion if 20*n**(3/2)*u*kappa_2(A) < 1 (roughly) and gives A + dA = R~^T*R~ with norm(dA) <= c*n*u*norm(A)
+QR (Householder) Backward Stability: computed R~ is the exact R of A + dA with norm(dA)_F <= c*m*n*u*norm(A)_F; Q~ orthogonal to O(u); least squares by Householder QR is backward stable
+Iterative Refinement: residual r = b - A*x in higher precision, solve A*d = r, x <- x + d; converges when kappa(A)*u < 1; mixed-precision refinement attains double-precision accuracy with single/half-precision factorization (kappa(A)*u_low < 1)
+Sparse Formats: COO stores (row, col, value) triples; CSR (compressed sparse row) stores row pointers, column indices, values with O(nnz + m) memory and O(nnz) matvec; CSC compressed by columns; ELL/ELLPACK fixed-width rows for GPUs; DIA diagonals for banded; BSR blocked; hybrid HYB
+CSR Matrix-Vector Product: y_i = sum_(k = ptr_i..ptr_(i+1)-1) val_k*x_(col_k); memory-bound, about 2*nnz flops per 12*nnz bytes (value + index) so arithmetic intensity ~ 1/6 flop/byte
+Fill-In: elimination of a sparse matrix creates nonzeros not in A; fill depends on ordering; elimination graph / chordal completion; Cholesky of a 2D grid (N = k**2) under nested dissection costs O(N**1.5) with O(N log N) fill versus O(N**2) for banded ordering
+Fill-Reducing Orderings: minimum degree / AMD (approximate minimum degree), nested dissection (METIS), reverse Cuthill-McKee for bandwidth; optimal ordering is NP-complete (Yannakakis)
+Sparse Direct Solvers: sparse Cholesky/LU with symbolic analysis (elimination tree, supernodes), numeric factorization, solve; multifrontal (MUMPS, UMFPACK), supernodal (SuperLU, CHOLMOD)
+Nested Dissection Complexity: 2D grid N unknowns: O(N log N) memory, O(N**1.5) flops; 3D grid: O(N**(4/3)) memory, O(N**2) flops (George; Lipton-Rose-Tarjan planar separator)
+Graph Colouring and Parallel Sparse: coloring the matrix graph enables parallel Gauss-Seidel and Jacobian compression (Curtis-Powell-Reid): number of function evaluations equals chromatic number of the column intersection graph
+
+Iterative Solvers and Preconditioning:
+
+Stationary Iterations: x_(k+1) = x_k + M**(-1)*(b - A*x_k) converges for every x_0 iff rho(I - M**(-1)*A) < 1; asymptotic rate rho(I - M**(-1)*A); Jacobi M = D, Gauss-Seidel M = D + L, SOR M = D/omega + L
+Jacobi Convergence: converges for strictly or irreducibly diagonally dominant A; for SPD A with 2D - A also SPD; for 2D Poisson rho_J = cos(pi/(n + 1)) so iterations ~ n**2 for fixed tolerance
+Gauss-Seidel and SOR: SOR iteration matrix G_omega = (D + omega*L)**(-1)*((1 - omega)*D - omega*U); converges only if 0 < omega < 2 (Kahan), for SPD A iff 0 < omega < 2 (Ostrowski-Reich); optimal omega_opt = 2/(1 + sqrt(1 - rho_J**2)) for consistently ordered matrices with rho(G_omega_opt) = omega_opt - 1
+Conjugate Gradient (CG): for SPD A, x_k minimizes the A-norm error over x_0 + K_k(A, r_0); finite termination in at most n steps (exact arithmetic) or number of distinct eigenvalues; cost per step one matvec plus 2 inner products
+CG Error Bound: norm(e_k)_A/norm(e_0)_A <= 2*((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k with kappa = kappa_2(A); iterations to reduce error by eps: about (sqrt(kappa)/2)*ln(2/eps)
+CG Polynomial View: e_k = p_k(A)*e_0 with p_k minimizing max over sigma(A) of abs(p(lambda)) subject to p(0) = 1; Chebyshev polynomials give the bound; clustered eigenvalues speed convergence (superlinear convergence)
+Steepest Descent Rate: norm(e_k)_A <= ((kappa - 1)/(kappa + 1))**k*norm(e_0)_A (Kantorovich); square-root speedup of CG over steepest descent
+CG Recurrences: r_0 = b - A*x_0, p_0 = r_0; alpha_k = r_k^T*r_k/(p_k^T*A*p_k), x_(k+1) = x_k + alpha_k*p_k, r_(k+1) = r_k - alpha_k*A*p_k, beta_k = r_(k+1)^T*r_(k+1)/(r_k^T*r_k), p_(k+1) = r_(k+1) + beta_k*p_k
+Preconditioned CG (PCG): apply CG to M**(-1)*A with M SPD; rate governed by kappa(M**(-1)*A); preconditioners: Jacobi (diagonal), SSOR, incomplete Cholesky, multigrid, algebraic multigrid, domain decomposition
+MINRES: for symmetric (possibly indefinite) A minimizes norm(r_k)_2 over x_0 + K_k(A, r_0) using the three-term Lanczos recurrence; for definite A the residual obeys the CG-type bound 2*((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k; indefinite spectra converge more slowly
+SYMMLQ and CR: variants for symmetric indefinite systems based on Lanczos; conjugate residuals minimizes the residual for symmetric A
+GMRES: for general A minimizes norm(b - A*x_k)_2 over x_0 + K_k(A, r_0) via Arnoldi with least squares on Hessenberg H_k; storage O(n*k) and work O(n*k**2); restarted GMRES(m) may stagnate
+GMRES Convergence Bound: for diagonalizable A = V*Lambda*V**(-1), norm(r_k)/norm(r_0) <= kappa(V)*min over p (deg <= k, p(0) = 1) of max over sigma(A) abs(p(lambda)); if H = (A + A^H)/2 is PD, norm(r_k)/norm(r_0) <= (1 - lambda_min(H)**2/norm(A)**2)**(k/2) (Elman); Greenbaum-Ptak-Strakos: any nonincreasing residual history is attainable for a matrix with any prescribed eigenvalues
+BiCG: Lanczos biorthogonalization with A and A^T using short recurrences; possible breakdown; irregular residual behavior
+CGS (Conjugate Gradient Squared): squares the BiCG polynomial, avoiding A^T but amplifying irregularities
+BiCGSTAB (van der Vorst): combines BiCG step with a local GMRES(1) residual minimization; smoother convergence; two matvecs per iteration
+QMR and TFQMR: quasi-minimal residual with look-ahead Lanczos; transpose-free variants
+LSQR and LSMR: Golub-Kahan bidiagonalization methods for min norm(A*x - b); LSQR minimizes the residual norm and is mathematically equivalent to CG on the normal equations but numerically superior; LSMR minimizes norm(A^T*r) and gives monotone residual of the normal equations
+CGNR and CGNE: CG on A^T*A*x = A^T*b (minimizes residual) or A*A^T*y = b with x = A^T*y (minimizes error); condition number squared
+Krylov Subspace Facts: K_k(A, b) = span{b, A*b, ..., A**(k-1)*b} = {p(A)*b : deg p < k}; dimension = degree of the minimal polynomial of b with respect to A
+Multigrid: V-cycle with smoothing and coarse-grid correction solves discretized elliptic PDEs in O(N) work with grid-independent convergence factor (about 0.1 per cycle for Poisson); full multigrid reaches truncation error in O(N)
+Algebraic Multigrid (AMG): coarse variables and interpolation derived from matrix entries (Ruge-Stuben, smoothed aggregation); effective for M-matrices and elliptic problems
+Domain Decomposition: additive Schwarz preconditioner with overlap and coarse space has condition number O(1 + H/delta) independent of the number of subdomains with coarse grid
+Preconditioner Quality: good preconditioner M ~ A with M**(-1)*A having clustered eigenvalues and cheap application; for CG, the eigenvalue spread (not only kappa) matters
+Spectral Equivalence: if c_1*x^T*M*x <= x^T*A*x <= c_2*x^T*M*x then kappa(M**(-1)*A) <= c_2/c_1; Poincare and Sobolev inequalities give mesh-independent bounds
+Newton-Krylov: solve F(x) = 0 with Newton steps and inexact Krylov solves (Dembo-Eisenstat-Steihaug: forcing term eta_k < 1 gives local linear, eta_k -> 0 superlinear convergence); Jacobian-free via finite differences
+Iterative Refinement with GMRES (GMRES-IR): use LU in low precision as preconditioner for GMRES in higher precision to handle kappa(A)*u_low >= 1
+
+Complexity of Matrix Operations:
+
+Matrix Multiplication Exponent: omega = inf{tau : n x n matrices can be multiplied in O(n**tau) arithmetic operations}; 2 <= omega < 2.372 (current best bounds, Alman-Duan-Vassilevska Williams-Xu-Xu-Zhou ~ 2.3716)
+Naive Multiplication: n**3 multiplications and n**2*(n - 1) additions (2*n**3 flops for n x n); BLAS-3 reaches near peak flops by blocking
+Strassen Algorithm: 7 multiplications for 2x2 blocks (instead of 8): M_1 = (A_11 + A_22)*(B_11 + B_22), M_2 = (A_21 + A_22)*B_11, M_3 = A_11*(B_12 - B_22), M_4 = A_22*(B_21 - B_11), M_5 = (A_11 + A_12)*B_22, M_6 = (A_21 - A_11)*(B_11 + B_12), M_7 = (A_12 - A_22)*(B_21 + B_22); C_11 = M_1 + M_4 - M_5 + M_7, C_12 = M_3 + M_5, C_21 = M_2 + M_4, C_22 = M_1 - M_2 + M_3 + M_6; O(n**(log_2 7)) = O(n**2.807)
+Winograd Variant: 7 multiplications and 15 additions (instead of 18) for the 2x2 block recursion; same exponent log_2 7
+Winograd Inner Product Trick: x^T*y = sum_(j=1..n/2) (x_(2j-1) + y_(2j))*(x_(2j) + y_(2j-1)) - sum x_(2j-1)*x_(2j) - sum y_(2j-1)*y_(2j); halves multiplications for matrix products (n**3/2 mults)
+Strassen Stability: componentwise error bound weaker than conventional (norm-wise only), norm(fl(C) - C) <= c*n**(log_2 12)*u*norm(A)*norm(B) roughly; practical for n above ~ 500-1000 with cutoff
+Coppersmith-Winograd Lineage: omega < 2.376 (Coppersmith-Winograd 1990), < 2.3728639 (Le Gall 2014), < 2.37286 (Alman-Vassilevska Williams 2021), < 2.371866 (Duan-Wu-Zhou 2023), < 2.371552 (Vassilevska Williams et al. 2024), tensor laser method; practical algorithms use Strassen-type
+Rank of Matrix Multiplication Tensor: the rank of the 2x2 multiplication tensor is 7 (Winograd, Hopcroft-Kerr); rank of <3, 3, 3> lies between 19 and 23 (best known 23, Laderman); AlphaTensor found 47 multiplications for 4x4 over F_2
+Matrix Inversion, Determinant, LU and QR Complexity: all O(n**omega) (Bunch-Hopcroft, Strassen); equivalent to multiplication up to constants for inversion and determinant
+Flop Counts (leading order, n x n): matrix multiply 2*n**3; LU (2/3)*n**3; Cholesky (1/3)*n**3; QR Householder (4/3)*n**3 (2*m*n**2 - (2/3)*n**3 for m x n); triangular solve n**2; matrix inverse 2*n**3; symmetric eigenproblem (4/3)*n**3 reduction; SVD about 4*n**3 values (21*n**3 with vectors; 22*n**3 R-SVD)
+Matrix Chain Multiplication: product A_1*A_2*...*A_k with dimensions p_0 x p_1, ..., p_(k-1) x p_k ordered optimally by dynamic programming in O(k**3) time (O(k log k) by Hu-Shing); cost of order (ij) = p_(i-1)*p_i*p_j
+Communication Lower Bounds: Hong-Kung / Irony-Toledo-Tiskin: moving words W >= Omega(n**3/sqrt(M)) between slow and fast memory of size M for classical matrix multiplication; 2.5D and CA algorithms attain it
+Parallel Matrix Multiplication: Cannon's algorithm and SUMMA on p processors with block distribution; communication O(n**2/sqrt(p)) words per processor
+Sparse Matrix Complexity: SpMV O(nnz); SpGEMM output-sensitive; Cholesky of 2D grid O(N**1.5); sparse LU depends on ordering; Strassen-type methods are not used for sparse
+Tensor Core / Mixed Precision: low-precision (FP16/BF16) multiply with FP32 accumulate; error bound gamma_n with accumulation precision, stochastic rounding variants
+
+
+==================== RANDOMIZED LINEAR ALGEBRA, STATISTICS, QUANTUM & MACHINE LEARNING MATRICES ====================
+
+Randomized Numerical Linear Algebra:
+
+Johnson-Lindenstrauss Lemma: for 0 < eps < 1 and n points in R**d there is a linear map f: R**d -> R**k with k = O(eps**(-2)*log(n)) (k >= 4*ln(n)/(eps**2/2 - eps**3/3)) such that (1 - eps)*norm(x - y)**2 <= norm(f(x) - f(y))**2 <= (1 + eps)*norm(x - y)**2 for all pairs; random Gaussian/sign/sparse maps work w.h.p.
+Subspace Embedding: S in R**(k x n) is an eps-subspace embedding for a d-dimensional subspace U if (1 - eps)*norm(x)**2 <= norm(S*x)**2 <= (1 + eps)*norm(x)**2 for all x in U; Gaussian S needs k = O(d/eps**2), SRHT k = O((d + log n)*log(d)/eps**2), CountSketch k = O(d**2/eps**2)
+Sketch-and-Solve Least Squares: x~ = argmin norm(S*(A*x - b)) satisfies norm(A*x~ - b) <= (1 + eps)*min norm(A*x - b) when S is a subspace embedding for [A, b] (Sarlos); sketch-and-precondition (Blendenpik, LSRN) achieves high accuracy
+Gaussian Sketch Singular Values: G in R**(k x d) with iid N(0, 1/k): singular values in [1 - sqrt(d/k) - t, 1 + sqrt(d/k) + t] with probability 1 - 2*exp(-k*t**2/2)
+Subsampled Randomized Hadamard Transform (SRHT): S = sqrt(n/k)*P*H*D with random signs D, Walsh-Hadamard H, row sampling P; applying costs O(n*log(n)) per vector
+CountSketch / Sparse Embedding: each column of S has a single nonzero +-1 in a random row; S*A costs O(nnz(A)) (Clarkson-Woodruff); OSNAP uses s nonzeros per column
+Randomized SVD (Halko-Martinsson-Tropp): Omega Gaussian n x (k + p), Y = A*Omega, Q = orth(Y), B = Q^H*A, SVD of B; E*norm(A - Q*Q^H*A)_2 <= (1 + sqrt(k/(p - 1)))*sigma_(k+1) + (e*sqrt(k + p)/p)*sqrt(sum_(j>k) sigma_j**2); with q power iterations the error factor is raised to 1/(2*q + 1)
+Randomized Range Finder Probability Bound: with oversampling p >= 4: norm(A - Q*Q^H*A)_2 <= (1 + 11*sqrt(k + p)*sqrt(min(m, n)))*sigma_(k+1) with probability at least 1 - 6*p**(-p)
+Leverage Scores: l_i = norm(U_(i,:))_2**2 = A_(i,:)*(A^T*A)**(-1)*A_(i,:)^T (row leverage with U an orthonormal basis of C(A)); sum_i l_i = rank; sampling rows with probability proportional to l_i gives subspace embeddings with O(d*log(d)/eps**2) rows
+Ridge Leverage Scores: l_i(lambda) = (A*(A^T*A + lambda*I)**(-1)*A^T)_(ii); sum = effective dimension d_eff(lambda) = sum sigma_i**2/(sigma_i**2 + lambda); Nystrom sampling with O(d_eff*log(d_eff)) landmarks (Alaoui-Mahoney)
+Approximate Matrix Multiplication: sampling columns of A and rows of B with probabilities proportional to norm(a_i)*norm(b_i): E*norm(A*B - C*R)_F**2 <= norm(A)_F**2*norm(B)_F**2/s (Drineas-Kannan-Mahoney)
+Randomized Trace Estimators: Hutchinson (Rademacher or Gaussian z): E*z^T*A*z = tr(A), Var = 2*(norm(A)_F**2 - sum_i A_(ii)**2) for Rademacher symmetric A; Hutch++ O(1/eps) matvecs for relative eps error on PSD A
+Column Subset Selection: pick k columns C with norm(A - C*C^+*A)_F <= sqrt(k + 1)*norm(A - A_k)_F (Deshpande-Rademacher, volume sampling); deterministic strong RRQR bound sqrt(1 + f**2*k*(n - k))
+Matrix Concentration (Bernstein): independent random Hermitian X_k with E*X_k = 0, norm(X_k) <= L: P(lambda_max(sum X_k) >= t) <= d*exp(-t**2/2/(sigma**2 + L*t/3)), sigma**2 = norm(sum E*X_k**2); governs sampling methods
+Random Projections and Preserving Distances: Gaussian random maps preserve the norm of any fixed vector with failure probability about exp(-c*eps**2*k); Achlioptas sparse maps (entries sqrt(3)*(+1, 0, -1) with probabilities 1/6, 2/3, 1/6, scaled by 1/sqrt(k)) satisfy the JL lemma
+Sketched Gram / Kernel Approximations: random Fourier features z(x) with E[z(x)^T*z(y)] = k(x - y) (Bochner, Rahimi-Recht); error O(1/sqrt(D)) uniformly with D features
+Streaming Low-Rank (Frequent Directions): deterministic sketch B with l rows satisfies 0 <= A^T*A - B^T*B in the Loewner order and norm(A^T*A - B^T*B)_2 <= norm(A - A_k)_F**2/(l - k) for k < l (Liberty)
+
+Statistics and Probability Matrices:
+
+Covariance Matrix: Sigma = E[(X - mu)*(X - mu)^T], symmetric PSD; Cov(A*X + b) = A*Sigma*A^T; sample covariance S = (1/(n - 1))*sum (x_i - xbar)*(x_i - xbar)^T = X_c^T*X_c/(n - 1)
+Correlation Matrix: R = D**(-1/2)*Sigma*D**(-1/2) with D = diag(Sigma); unit diagonal, PSD, entries in [-1, 1]
+Covariance Properties: Sigma PD iff no linear relation among components almost surely; Sigma_ij**2 <= Sigma_ii*Sigma_jj; Schur complement Sigma_(11) - Sigma_(12)*Sigma_(22)**(-1)*Sigma_(21) = conditional covariance
+Precision Matrix and Conditional Independence: for Gaussian X, (Sigma**(-1))_(ij) = 0 iff X_i and X_j are conditionally independent given the rest; partial correlation rho_(ij|rest) = -Theta_(ij)/sqrt(Theta_(ii)*Theta_(jj)) with Theta = Sigma**(-1)
+Multivariate Gaussian Density: N(mu, Sigma) has density (2*pi)**(-n/2)*det(Sigma)**(-1/2)*exp(-(x - mu)^T*Sigma**(-1)*(x - mu)/2); affine closure: A*X + b ~ N(A*mu + b, A*Sigma*A^T)
+Gaussian Conditioning: partition (X_1, X_2): X_1 | X_2 = x_2 ~ N(mu_1 + Sigma_12*Sigma_22**(-1)*(x_2 - mu_2), Sigma_11 - Sigma_12*Sigma_22**(-1)*Sigma_21)
+Mahalanobis Distance: d(x, y)**2 = (x - y)^T*Sigma**(-1)*(x - y); under N(mu, Sigma) d(X, mu)**2 ~ chi-squared with n degrees of freedom
+Gaussian Entropy and KL Divergence: h(N(mu, Sigma)) = (1/2)*log((2*pi*e)**n*det(Sigma)); KL(N_0 || N_1) = (1/2)*(tr(Sigma_1**(-1)*Sigma_0) + (mu_1 - mu_0)^T*Sigma_1**(-1)*(mu_1 - mu_0) - n + log(det(Sigma_1)/det(Sigma_0)))
+Gaussian Wasserstein-2 Distance: W_2**2(N(m_1, S_1), N(m_2, S_2)) = norm(m_1 - m_2)**2 + tr(S_1 + S_2 - 2*(S_2**(1/2)*S_1*S_2**(1/2))**(1/2)) (Bures metric)
+Wishart Distribution: W = sum_(i=1..n) x_i*x_i^T with x_i ~ N(0, Sigma) iid has Wishart W_p(n, Sigma); E*W = n*Sigma; for n >= p density proportional to det(W)**((n - p - 1)/2)*exp(-tr(Sigma**(-1)*W)/2)
+Inverse Wishart: if W ~ W_p(n, Sigma) then W**(-1) has inverse-Wishart with E*W**(-1) = Sigma**(-1)/(n - p - 1) for n > p + 1; conjugate prior for Gaussian covariance
+Wishart Properties: A*W*A^T ~ W_q(n, A*Sigma*A^T); tr(Sigma**(-1)*W) ~ chi-squared with n*p degrees of freedom; W_(11) block Wishart; Bartlett decomposition W = L*L^T with L_(ii)**2 ~ chi-squared(n - i + 1), L_(ij) ~ N(0, 1) (Sigma = I)
+Marchenko-Pastur Pointer: eigenvalues of sample covariance with p/n -> gamma have MP distribution on [(1 - sqrt(gamma))**2, (1 + sqrt(gamma))**2] (see eigen catalog)
+Sample Covariance Estimation: the (n - 1)-normalized S is unbiased for Sigma; shrinkage (Ledoit-Wolf) estimator (1 - rho)*S + rho*mu*I with data-driven rho reduces estimation error when p is comparable to n; graphical lasso minimizes -log det(Theta) + tr(S*Theta) + lambda*norm(Theta)_1
+Maximum Likelihood Gaussian: mu^ = xbar, Sigma^ = (1/n)*sum (x_i - xbar)*(x_i - xbar)^T; log-likelihood -n/2*(log det Sigma + tr(Sigma**(-1)*S_n)) + const; concave in Theta = Sigma**(-1)
+Fisher Information Matrix: I(theta) = E[grad log p*grad log p^T] = -E[Hessian of log p]; PSD; Cramer-Rao bound Cov(theta^) >= I(theta)**(-1) for unbiased estimators; Gaussian N(mu(theta), Sigma): I_(ij) = d mu^T/d theta_i*Sigma**(-1)*d mu/d theta_j (+ covariance term)
+Linear Regression Matrices: normal equations X^T*X*beta = X^T*y; beta^ = (X^T*X)**(-1)*X^T*y = X^+*y; hat matrix H = X*(X^T*X)**(-1)*X^T symmetric idempotent with tr(H) = p, leverages h_ii in [0, 1]; residual maker M = I - H; Cov(beta^) = sigma**2*(X^T*X)**(-1)
+Gauss-Markov Theorem: among linear unbiased estimators of beta (noise covariance sigma**2*I) OLS has minimal covariance in the Loewner order; for general Sigma use GLS
+Ridge and PCA Regression: beta_ridge = (X^T*X + lambda*I)**(-1)*X^T*y = V*diag(s_i/(s_i**2 + lambda))*U^T*y; principal component regression truncates small singular values
+Markov Chain Transition Matrix: row-stochastic P with P_(ij) = Pr(X_(t+1) = j | X_t = i); n-step P**n; stationary pi^T*P = pi^T; fundamental matrix Z = (I - P + 1*pi^T)**(-1); mean first passage time m_ij = (Z_jj - Z_ij)/pi_j
+Gaussian Process Kernel Matrix: K_(ij) = k(x_i, x_j) PSD; posterior mean K_*^T*(K + sigma**2*I)**(-1)*y, covariance K_** - K_*^T*(K + sigma**2*I)**(-1)*K_*; cost O(n**3) via Cholesky, log marginal likelihood -(1/2)*y^T*(K + sigma**2*I)**(-1)*y - (1/2)*log det(K + sigma**2*I) - (n/2)*log(2*pi)
+Common Kernels: RBF k = exp(-norm(x - y)**2/(2*l**2)); Matern-nu; linear x^T*y; polynomial (x^T*y + c)**d; Laplace exp(-norm(x - y)_1/l); each yields PSD Gram matrices (Bochner / Schoenberg characterization for stationary kernels)
+Kernel PCA and MDS: eigen-decomposition of centered kernel matrix H*K*H with H = I - 11^T/n; classical MDS from B = -H*D*H/2 where D squared distances; coordinates from top eigenvectors scaled by sqrt(lambda)
+Moment Matrices: M_(ij) = E[X**(i+j)] Hankel PSD; a sequence is a moment sequence iff Hankel matrices H_n >= 0 (Hamburger, Hausdorff variants)
+
+Quantum Information Matrices:
+
+Density Matrix Axioms: rho = rho^H, rho >= 0, tr(rho) = 1; pure iff tr(rho**2) = 1 iff rank 1; maximally mixed I/d with tr(rho**2) = 1/d
+Purity and Entropy: purity tr(rho**2) in [1/d, 1]; von Neumann entropy S(rho) = -tr(rho*log(rho)) = H(spectrum) in [0, log(d)]; Renyi entropies S_alpha = log(tr(rho**alpha))/(1 - alpha)
+Partial Trace (Reduced States): tr_B(A kron B) = A*tr(B); (tr_B M)_(ij) = sum_k M_((i,k),(j,k)); adjoint of X -> X kron I; reduced state rho_A = tr_B(rho_AB)
+Schmidt Decomposition: pure bipartite |psi> = sum_i s_i*|a_i>|b_i> with s_i singular values of the coefficient matrix; reduced states have spectrum s_i**2; entanglement entropy = H(s_i**2)
+Quantum Channels: completely positive trace-preserving map Phi(rho) = sum_k K_k*rho*K_k^H with sum K_k^H*K_k = I (Kraus); Choi matrix J(Phi) = sum_(ij) |i><j| kron Phi(|i><j|) PSD iff completely positive
+Unitary Evolution: rho(t) = U*rho*U^H with U = exp(-i*H*t/hbar); Heisenberg picture A(t) = U^H*A*U; von Neumann equation i*hbar*d rho/dt = [H, rho]
+Lindblad Equation: d rho/dt = -i[H, rho] + sum_k (L_k*rho*L_k^H - (1/2)*{L_k^H*L_k, rho}); generator of completely positive semigroups
+Fidelity and Trace Distance: F(rho, sigma) = (tr sqrt(sqrt(rho)*sigma*sqrt(rho)))**2; trace distance (1/2)*norm(rho - sigma)_1; Fuchs-van de Graaf: 1 - sqrt(F) <= T <= sqrt(1 - F)
+Quantum Relative Entropy: S(rho || sigma) = tr(rho*(log rho - log sigma)) >= 0, = 0 iff equal (Klein); jointly convex; monotone under quantum channels
+Positive Partial Transpose (Peres-Horodecki): separable bipartite states have PPT rho^(T_B) >= 0; sufficient for 2x2 and 2x3 systems; negativity N = (norm(rho^(T_B))_1 - 1)/2
+Pauli Basis: any 2x2 Hermitian matrix A = (a_0*I + a . sigma); Pauli strings P in {I, X, Y, Z}**(tensor n) form an orthogonal basis of 2**n x 2**n matrices with tr(P*Q) = 2**n*delta_(PQ)
+Bloch Sphere: rho = (I + r . sigma)/2 with norm(r) <= 1; pure states on the sphere; eigenvalues (1 +- norm(r))/2
+Unitary Designs and Haar Measure: Haar-random U in U(d) has E*U^(tensor t)*A*U^(dagger tensor t) given by Weingarten calculus; Haar moments E*abs(U_ij)**2 = 1/d; E*abs(tr U)**2 = 1
+Stabilizer and Clifford Matrices: Clifford group normalizes the Pauli group; generated by H, S, CNOT; Clifford unitaries map Pauli strings to Pauli strings
+Quantum Gates: Hadamard H = [1, 1; 1, -1]/sqrt(2), phase S = diag(1, i), T = diag(1, e**(i*pi/4)), CNOT = [1, 0, 0, 0; 0, 1, 0, 0; 0, 0, 0, 1; 0, 0, 1, 0]; all unitary; QFT_n = DFT matrix F_(2**n)
+Uncertainty and Commutators: for Hermitian A, B, Delta_A*Delta_B >= (1/2)*abs(<[A, B]>) (Robertson); Pauli matrices have [sigma_x, sigma_y] = 2*i*sigma_z
+
+Machine Learning Matrices:
+
+Linear Layer and Jacobian: y = W*x + b has Jacobian dy/dx = W; for batch Y = X*W^T + 1*b^T gradients dL/dW = (dL/dY)^T*X, dL/dX = (dL/dY)*W, dL/db = 1^T*(dL/dY)
+Gram and Kernel Matrices: K = X*X^T (n x n, Gram) vs X^T*X (d x d, covariance-like) share nonzero eigenvalues; dual form of ridge regression uses K
+Attention Matrix: A = softmax(Q*K^T/sqrt(d_k)) in R**(n x n), row-stochastic (rows sum to 1, entries > 0); output A*V; rank at most d_k; cost O(n**2*d) time and O(n**2) memory for full attention
+Attention Rank and Low-Rank Structure: Q*K^T has rank <= d_k; softmax(Q*K^T) can have full rank; Linformer/Performer approximate A by low-rank or random-feature factorizations (kernel feature map phi(q)^T*phi(k)); linear attention costs O(n*d**2)
+Low-Rank Adaptation (LoRA): W = W_0 + (alpha/r)*B*A with B in R**(d_out x r), A in R**(r x d_in); trainable parameters r*(d_in + d_out) versus d_in*d_out; update has rank <= r; B initialized to zero, A random
+Weight Orthogonality: orthogonal W (W^T*W = I) preserves norms, all singular values 1, kappa = 1; orthogonal initialization/regularization norm(W^T*W - I)_F**2; Cayley, matrix exponential and Householder parametrizations keep W orthogonal
+Spectral Norm and Lipschitz Bound: norm(W)_2 = sigma_max(W) = Lipschitz constant of x -> W*x in l_2; for a feedforward network with 1-Lipschitz activations Lip <= prod_l norm(W_l)_2; spectral normalization W/sigma_1(W) by power iteration
+Singular Value Bounds for Convolutions: for a circular convolution layer the singular values are the magnitudes of the 2D DFT of the kernel (per channel pair, a small matrix per frequency); norm(conv)_2 = max over frequencies of the spectral norm of the frequency-wise channel matrix (Sedghi et al.)
+Jacobian of Softmax: d softmax(z)/dz = diag(s) - s*s^T (symmetric PSD, rank n - 1, null vector 1); Hessian of log-sum-exp is diag(s) - s*s^T
+Hessian of Cross-Entropy Loss: for softmax logits z, d**2 L/dz**2 = diag(s) - s*s^T independent of the label; Gauss-Newton matrix G = J^T*(diag(s) - s*s^T)*J PSD
+Gauss-Newton and Fisher Matrices: GGN G = E[J^T*H_L*J] is PSD; for softmax cross-entropy G equals the empirical-free Fisher F = E_(x, y~model)[grad log p*grad log p^T]; natural gradient step F**(-1)*g
+Kronecker-Factored Approximate Curvature (K-FAC): for a linear layer with input a and backpropagated gradient g, F_layer = E[(a*a^T) kron (g*g^T)] ~ E[a*a^T] kron E[g*g^T] = A kron G; inverse (A kron G)**(-1) = A**(-1) kron G**(-1) costs O(d_in**3 + d_out**3) instead of O((d_in*d_out)**3)
+Shampoo Preconditioner: for matrix gradient G_t accumulate L_t = L_(t-1) + G*G^T, R_t = R_(t-1) + G^T*G; update W <- W - eta*L_t**(-1/4)*G*R_t**(-1/4) (Kronecker-factored AdaGrad with exponents -1/(2*order) per factor); L**(-1/4) via matrix roots / Newton iterations
+Muon and Orthogonalized Updates: update W <- W - eta*polar(G) (nearest orthogonal factor U*V^H of G = U*Sigma*V^H, approximated by Newton-Schulz iteration X_(k+1) = (3*X_k - X_k*X_k^T*X_k)/2 scaled by norm(G)_F)
+Newton-Schulz Iteration: X_(k+1) = X_k*(3*I - X_k^T*X_k)/2 converges quadratically to the orthogonal polar factor when singular values of X_0 are in (0, sqrt(3)); matrix multiplication only, GPU-friendly
+Adam/AdaGrad Preconditioners: diagonal preconditioner D = diag(sqrt(v) + eps) approximates diag(F)**(1/2); full-matrix AdaGrad uses (sum g*g^T)**(-1/2)
+Hessian Spectrum and Curvature: lambda_max(Hessian) (sharpness) controls the largest stable step size 2/lambda_max for gradient descent; bulk plus outlier structure of Hessian spectra; Hessian-vector products by double backprop in O(cost of gradient)
+Hutchinson/Lanczos Hessian Spectrum: stochastic Lanczos quadrature estimates the spectral density of the Hessian with O(m) Hessian-vector products
+Neural Tangent Kernel Matrix: Theta_(ij) = <grad_theta f(x_i), grad_theta f(x_j)> = J*J^T (n x n PSD); gradient flow on squared loss residuals decays as exp(-Theta*t); infinite-width limits constant kernels
+Jacobian Singular Values and Dynamical Isometry: end-to-end Jacobian J = prod_l D_l*W_l; trainability at depth requires singular values of J concentrated near 1 (orthogonal weights with suitable activation)
+Batch Normalization and Whitening Matrices: whitening transform W = Sigma**(-1/2) (ZCA) or Cholesky/PCA variants; decorrelated batch norm uses Newton iteration for Sigma**(-1/2)
+Embedding Matrices and PCA: embedding matrix E in R**(V x d); word2vec implicit factorization of shifted PMI matrix (Levy-Goldberg); SVD-based analysis of anisotropy
+Matrix Factorization for Recommender Systems: R ~ U*V^T with U in R**(m x r), V in R**(n x r) on observed entries; ALS alternates ridge regressions; nuclear norm relaxation; implicit feedback weighted ALS
+Graph Neural Network Matrices: normalized adjacency A~ = D~**(-1/2)*(A + I)*D~**(-1/2) (Kipf-Welling); layer H' = sigma(A~*H*W); spectral filters p(L) with Chebyshev polynomials T_k(L~); oversmoothing as powers A~**k -> rank-one
+Convolution as Toeplitz / Circulant Matrix: 1D convolution y = k * x equals multiplication by a Toeplitz matrix T(k) (banded), circulant for periodic padding; im2col turns convolutions into matrix products; FFT diagonalizes circulant convolution
+State-Space Models and Structured Matrices: linear recurrence x_t = A*x_(t-1) + B*u_t unrolled as a Toeplitz/Krylov structure y = K*u with kernel K_k = C*A**k*B; diagonal-plus-low-rank (S4) and diagonal (S4D, Mamba) parametrizations; stability iff rho(A) < 1
+Optimal Transport and Sinkhorn: Sinkhorn iteration scales exp(-C/eps) by diagonal matrices D_1*K*D_2 to a doubly stochastic coupling; converges linearly (Birkhoff contraction) for positive K
+Doubly Stochastic Attention and Sinkhorn Normalization: alternating row/column normalization of a positive matrix converges to the unique doubly stochastic matrix D_1*A*D_2 (Sinkhorn-Knopp)
+Stochastic Matrix in Mixture-of-Experts Routing: top-k gating matrix G in R**(tokens x experts) row-sparse with row sums 1; load balancing loss encourages column sums near uniform
+Matrix Calculus Pointers: gradients of tr, log det, inverse, quadratic forms and backpropagation rules are in derivatives.md; the algebraic facts here (vec/Kronecker, trace cyclicity, Woodbury) are what those rules use

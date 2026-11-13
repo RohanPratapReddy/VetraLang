@@ -1,0 +1,1171 @@
+# GRADIENT SHADOW TREE (`GST`) — AST-ALIGNED DERIVATIVE TRAVERSAL, REGEX-DRIVEN RULE MATCHING & ASYNC BACKPROPAGATION-PLAN COMPILATION
+
+- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 11082 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
+- **NOTE**: Everything is **asynchronous by default** (per-function `$async` queries, lane-sharded matching, no global barrier). The only synchronous gates are the ones that already exist in the host engines (module DAG gate, symbol-table epoch commit, the atomic publish of a finished plan, the WUBE `@param.chg` commit gate).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Phase-0 engine dunders (`__wube_*__`) appear only at top level and are only *consumed* here; **this specification introduces no new dunders**. In the state machine every individual state is an individual `$struct: $state_*`.
+- **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by the generator that built this file from `derivatives.md` (§18); *target* numbers are design budgets to be asserted by the benchmark plan (§17.4), **not measurements**.
+- **NOTE**: This is a design specification written for Vetra's compiler/runtime/ML-engine implementers. Nothing in it was compiled or run.
+
+---
+
+# 1. PURPOSE, GOALS & POSITION IN THE PIPELINE
+
+## 1.1 The problem
+
+A user writes ordinary Vetra: functions, classes (`$cls` with `$param` fields), assignments, expressions, tensor operators (`@`, `@*`, `@@`, `*@`, `$einsum`, `$eigval`, ...), control flow, calls. To train it, the engine needs the gradient of an output with respect to `$param` leaves. Doing that dynamically (tape recorded node by node at run time) costs time, memory and dispatch on every step. A **compile-time shadow tree** does the matching *once per function*, caches it, and lets every training step execute a precomputed plan.
+
+## 1.2 Goals (priority order)
+
+| # | Goal | Mechanism (section) |
+| :-: | :--- | :--- |
+| 1 | **Fast** gradient execution | match once, plan once, execute fused kernels from a cached plan (§8, §12) |
+| 2 | **Fast** matching | exact `O(1)` perfect-hash rule lookup first; regex only for fusion / textual / family patterns (§6) |
+| 3 | **Low memory** | activity analysis (only param-reachable, loss-reaching nodes get adjoints), minimal residual sets, interval-colored adjoint slots, sparse GST (§8) |
+| 4 | **Low compute** | hash-consed CSE, elementwise-chain fusion, fused composite rules (`softmax+xent -> s - y`), skip inactive branches (§8) |
+| 5 | **Async everywhere** | per-function query tasks, level-wavefront matching lanes, `$handle` data-flow between callee summaries (§11) |
+| 6 | **Exhaustive** | every AST construct class in §5 is handled; every catalog chapter is bound in §5.4 |
+| 7 | **Safe** | untrusted `$eval` text matched with the linear-time regex engine only; typed errors; gradient-path-cut detection reuses `E6003` (§13, §15) |
+| 8 | **Deterministic** | node numbering from AST ids, sorted sets, no completion-order dependence (§11.6) |
+
+## 1.3 Where the GST sits
+
+New compile phase **5.5 "Gradient Shadow"** between *borrow / lifetime checking* (phase 5) and *decorator expansion + monomorphization* (phase 6) of the pass pipeline map (compilation-engine §1.4). It runs on the **typed, checked AST** (types and shapes known) and runs again after monomorphization for generic functions (one GST per instantiation, like VIR).
+
+| # | Phase (compilation-engine §1.4) | GST involvement |
+| :-: | :--- | :--- |
+| 4 | Type inference + trait resolution + const-eval | provides node types, shapes, constants, `$const` values |
+| 5 | Borrow / lifetime / `Send`+`Sync` checking | provides ownership facts (no aliasing of `$param` writes) |
+| **5.5** | **Gradient Shadow (this spec)** | **build GST, match rules, activity analysis, plan** |
+| 6 | Decorator/macro expansion, monomorphization | re-key GST per instantiation |
+| 7 | VIR construction | consumes the plan: emits `grad.*` VIR group (§12.2) |
+| 8 | Optimization | existing fusion/vectorization passes run on emitted derivative code |
+| interp. | Tier-1 bytecode / Tier-2 stencil / Tier-3 sea-of-nodes | `GRAD_*` ops and fused kernels (§12.3) |
+
+```mermaid
+flowchart LR
+    SRC["Source / $eval text"]
+    AST["Typed AST<br/>(arena, u32 ids)"]
+    GST["Gradient Shadow Tree<br/>(SoA, same ids)"]
+    GT["Gradient Tree<br/>(rule catalog, PHF)"]
+    RX["$std::regex RegexSet<br/>(fusion + text + family)"]
+    PLAN["GradPlan<br/>(tape, adjoints, fused kernels)"]
+    VIR["VIR grad.* / Tier-1..3 JIT"]
+    WUBE["WeightsUpdateEngine<br/>@grad.acc / @param.chg"]
+
+    SRC --> AST --> GST
+    GT <--> GST
+    RX <--> GST
+    GST --> PLAN --> VIR --> WUBE
+```
+
+## 1.4 What "GST" adds on top of existing pieces
+
+| Existing piece | What it already provides | What the GST adds |
+| :--- | :--- | :--- |
+| AST (compilation-engine §2.2) | typed program structure | a parallel derivative-oriented annotation tree |
+| Gradient Tree (`gradient-tree-container.md`) | rule lookup by head/shape/name, rule programs, emitter | the **traversal that asks the right question for every node**, composition, activity, planning |
+| `verify_ppl_gradient_continuity` (compile §2.2) | proves param -> loss path is unbroken inside `$ppl` | implemented **as a reachability query on the GST** and extended to all `$fn`/`$cls` marked differentiable |
+| WUBE (backprop engine) | optimizers, checkpointing, DNI/FF/PC/EP, async commit | a precomputed per-function **plan** instead of a dynamically recorded tape |
+| Regex engine | linear-time multi-pattern matching, `RegexSet`, streaming | the compiled **rule-pattern automaton** and the `$eval` expression lexer |
+
+---
+
+# 2. TERMINOLOGY & DELIVERABLES
+
+| Term | Meaning |
+| :--- | :--- |
+| **GST** | Gradient Shadow Tree: SoA arrays indexed by `AstNodeId`, one annotation record per *differentiable-region* node |
+| **Region** | Set of AST nodes that depend on an *active input* (`$param` leaf or requested `wrt` variable) **and** can reach an *output* (loss / returned value). Only region nodes get adjoints |
+| **Class symbol** | The matched state of a node after bottom-up matching (a catalog leaf, a fusion state, or a placeholder `X/C/P/U/M/T`) |
+| **Flat line** | ASCII line describing one node for the regex matcher: head/arity + child class symbols (§6.3) |
+| **Fusion** | Recognition of a multi-node composite (e.g. `1/(1+exp(-z))`) as one catalog leaf (`Sigmoid`) |
+| **Plan (`GradPlan`)** | Execution-ready description: forward residual set, backward kernel schedule, adjoint slots, accumulation targets |
+| **Summary (`FunctionGradSummary`)** | Interprocedural abstraction of a function: which outputs depend on which inputs/params, residuals needed, plan handle |
+| **Mode** | `Reverse` (VJP), `Forward` (JVP), `ForwardOverReverse` (Hessian-vector), `Local` (DNI/FF/PC/EP per-layer plans) |
+
+**Deliverables per function / class method:** (1) `GST` annotation arrays, (2) `FunctionGradSummary`, (3) one `GradPlan` per requested `(wrt_set, mode)`, (4) emitted code (VIR / bytecode / fused kernels) cached by content hash.
+
+---
+
+# 3. DATA MODEL
+
+```vetra
+$enum: GstDiffKind : u8 {
+    Constant      = 0,   # no dependence on any active input: never gets an adjoint
+    Differentiable= 1,   # smooth (or piecewise smooth) in an active input
+    PiecewiseDiff = 2,   # differentiable a.e. (ReLU, abs, max): sub-gradient convention from the catalog
+    StopGrad      = 3,   # explicit @stop_grad / detach: value flows, gradient does not
+    Discrete      = 4,   # integer/boolean/comparison/index/argmax: no gradient (E6003 if it cuts a param->loss path)
+    Distributional= 5,   # delta/sign'/floor' type: symbolic only, never a numeric tensor
+    Opaque        = 6    # foreign / unknown callee without a rule: needs @grad_rule or numeric fallback
+}
+
+$enum: GstMatchSource : u8 {
+    None          = 0,
+    PhfExact      = 1,   # Gradient Tree perfect-hash hit on (head, shape)
+    RegexFusion   = 2,   # RegexSet fusion/family pattern, verified structurally
+    RegexText     = 3,   # matched from $eval / string / foreign snippet text via the regex lexer
+    NamedClass    = 4,   # class / factory reference resolved by registry name (activation library, layers)
+    Structural    = 5,   # catalog combinator rule (sum, product, chain, Faa di Bruno, implicit, ...)
+    UserRule      = 6,   # @grad_rule("...") custom rule bound by the user
+    NumericFallback = 7  # complex-step / finite-difference / CallIter fallback (flagged)
+}
+
+$enum: GstExprKind : u8 {
+    Literal = 0, Ident = 1, FieldAccess = 2, Index = 3, Slice = 4, Call = 5, MethodCall = 6,
+    Unary = 7, Binary = 8, Compare = 9, Logical = 10, Bitwise = 11, Shift = 12, Cast = 13,
+    Ternary = 14, MatchExpr = 15, Pipe = 16, Matmul = 17, Elemul = 18, Tprod = 19, DotProd = 20,
+    Einsum = 21, EigVal = 22, EigVec = 23, DiagConv = 24, Await = 25, AsyncCall = 26,
+    GroupTuple = 27, ClassNew = 28, EvalText = 29, Intrinsic = 30
+}
+
+$enum: GstStmtKind : u8 {
+    VarDecl = 0, Assign = 1, GroupAssign = 2, NestedAssign = 3, RightAssign = 4, CompoundAssign = 5, IncDec = 6, CumSum = 7,
+    If = 8, Switch = 9, Match = 10, Loop = 11, ForRange = 12, While = 13, DoWhile = 14, WhileDo = 15, ForEach = 16,
+    Break = 17, Continue = 18, Ret = 19, Yld = 20, Defer = 21, Try = 22, Jump = 23, Block = 24,
+    StmacStep = 25, PlStage = 26, PplStage = 27, Await = 28, Spawn = 29, Eval = 30, Exec = 31
+}
+
+$enum: GstFlag : u16 {
+    Active = 1, Varied = 2, Useful = 4, Fused = 8, Residual = 16, HasMask = 32,
+    Checkpoint = 64, Recompute = 128, Accumulates = 256, Broadcast = 512, FromText = 1024, Reserved = 32768
+}
+
+$enum: ResidualKind : u8 {        # what the backward kernel needs from the forward pass
+    None = 0, SaveInput = 1, SaveOutput = 2, SaveBoth = 3, SaveMask1b = 4, SaveStats = 5, Recompute = 6
+}
+
+$enum: GradMode : u8 { Reverse = 0, Forward = 1, ForwardOverReverse = 2, LocalDni = 3, LocalFf = 4, LocalPc = 5, LocalEp = 6 }
+
+# ---------------- per-node hot record: 16 bytes, SoA physical layout ----------------
+$struct: GstNodeHot {
+    u32 rule;            # Gradient Tree leaf ordinal (RuleRef.leaf) or 0xFFFFFFFF
+    u16 class_sym;       # matched class symbol (leaf class id / fusion state / placeholder id)
+    u8  diff_kind;       # GstDiffKind
+    u8  match_source;    # GstMatchSource
+    u32 adj_slot;        # adjoint slot id in the plan (0xFFFFFFFF = none)
+    u16 flags;           # GstFlag bitset
+    u8  residual;        # ResidualKind
+    u8  height;          # bottom-up height (matching wavefront level), saturating at 255
+}
+
+$struct: GstNodeCold {   # sparse, only for debugging / diagnostics
+    u32 fusion_root;     # for Fused nodes: id of the node that roots the fused composite
+    u32 operand0;        # operand node recorded by a fusion transition (the "arg" of Sigmoid, ...)
+    u32 operand1;
+    u16 guard_note;      # DomainGuard id from the Gradient Tree, if any
+    str note;            # human-readable match trace (--emit=grad-trace only)
+}
+
+$struct: GradPlanStep {  # one backward step (kernel) in schedule order
+    u32 node;            # GST/AST node id the step differentiates
+    u32 rule;            # Gradient Tree leaf ordinal
+    u32 in_slots_off;    # offset into plan slot table: residual / forward-value inputs
+    u16 n_in;
+    u32 out_slot;        # adjoint slot written/accumulated
+    u8  accumulate;      # 0 = overwrite (single consumer), 1 = += (fan-out)
+    u8  fused_chain_len; # >1: fused elementwise chain of Diagonal/Scalar leaves
+}
+
+$struct: GradPlan {
+    u64 plan_hash;                  # content hash of (def, wrt_set, mode, rules_sha, O-level)
+    u8  mode;                       # GradMode
+    u32 n_steps;
+    u32 n_adj_slots;
+    u64 residual_bytes;             # forward values/masks that must be kept (after minimization)
+    u64 adjoint_bytes;              # peak adjoint arena bytes (after interval coloring)
+    $arr[u32] forward_residual_nodes;
+    $arr[GradPlanStep] steps;       # reverse topological order
+    $arr[(u32, u32)] param_targets; # (param slot id, adjoint slot id) for @grad.acc
+}
+
+$struct: FunctionGradSummary {
+    u64 def_id;
+    $arr[u8] out_depends_on_in;     # bit matrix: output i depends on input j
+    $arr[u32] param_slots_touched;  # $param slots (class fields / globals) read by the function
+    u8  differentiable;             # 0/1; 0 means Discrete/Opaque on every path
+    u8  recursive;                  # participates in an SCC
+    u64 plan_handle_hash;           # key of the default Reverse plan
+    u64 residual_bytes;
+}
+```
+
+**Physical layout.** All GST arrays are *parallel arrays over region-dense indices*: the build step assigns each region node a dense index (`region_idx[ast_id]`, a single `u32` array over the AST, `0xFFFFFFFF` = not in region) so memory scales with the **region**, not with the AST. `GstNodeHot` is 16 bytes = 4 per cache line; the matcher reads only this array.
+
+---
+
+# 4. TRAVERSAL ENGINE
+
+## 4.1 The five stages
+
+| Stage | Name | Work | Parallel grain | Output |
+| :-: | :--- | :--- | :--- | :--- |
+| A | **Classify** | Walk the typed AST iteratively (explicit stack, post-order); assign `diff_kind` (constant / variable / param / discrete / opaque), `height`, hash-cons id | per function | GST skeleton, `ExprDag` view |
+| B | **Match** | For each region node: Gradient Tree PHF -> regex fusion -> structural -> named -> numeric (§6) | per function, **per height level** (wavefront) | `rule`, `class_sym`, `match_source` |
+| C | **Activity** | Forward bitset `Varied` (depends on active input), backward bitset `Useful` (reaches output); `Active = Varied & Useful` | per function (bit-parallel) | pruned region |
+| D | **Plan** | Residual minimization, CSE of adjoints, elementwise-chain fusion, adjoint slot coloring, schedule, checkpoint hints | per function/mode | `GradPlan` |
+| E | **Emit** | Instantiate rule programs through `GradEmitter` into VIR / bytecode / fused kernels | per function/target | code objects |
+
+## 4.2 Stage A — iterative post-order traversal
+
+```
+visit(root_fn_body):
+    stack <- [(root, state=Enter)]
+    while stack not empty:
+        (n, st) <- pop
+        if st == Enter:
+            push (n, Exit); push children of n in reverse order as Enter
+        else:                                     # Exit: all children classified
+            classify(n)                           # diff_kind, hash-cons id, height = 1 + max(child heights)
+```
+
+- **No recursion** (deep generated expressions cannot overflow the stack); work is `O(nodes)`.
+- **Hash-consing**: `hc_id(n) = intern(kind, op, [hc_id(children)], const_payload)`. Equal subexpressions get one id, which is the basis for CSE (§8.3) and for the equality marker `=` of the flat grammar (§6.3).
+- **SSA versioning**: Vetra assigns (`x <- ...`) re-bind a name. Stage A renames each assignment target to a fresh version `x#k` (the same renaming VIR construction performs later), so every use refers to exactly one definition. Reassignment inside loops uses *loop-carried versions* (§4.5).
+
+## 4.3 Statements and assignments (all six forms + compound)
+
+| Source form | GST handling |
+| :--- | :--- |
+| `x <- e;`, `x = e;`, `e -> x;`, chained `a <- b <- e;` | one definition `x#k := e`; adjoint of `x#k` flows to `e` |
+| `(a, b) <-- (e1, e2)`, `(e1, e2) --> (a, b)` | arity-checked parallel definitions; **atomic**: all right sides read old versions (so the swap `(a, b) <-- (b, a)` is correct) |
+| `((a, b), (c, d)) <--- ((e1, e2), (e3, e4))`, `---> ` | nested group: flattened to the same parallel definition set |
+| compound assignment and `++ / --` | desugared to `x#k+1 := x#k op e`; `++`/`--` on integers are `Discrete` |
+| `+++` cumulative sum | `Cumsum`: adjoint is the reverse cumulative sum (`Jacobian of cumulative sum` leaf, lower-triangular ones) |
+| assignment into a place (`a[i] <- e`, `self.f <- e`) | functional update `a#k+1 := scatter(a#k, i, e)`; adjoint: gather for `e`, masked pass-through for `a#k` |
+| `$const` / `$comptime` target | `Constant`; evaluated at compile time, no adjoint |
+
+## 4.4 Control flow
+
+| Construct | Forward | Backward |
+| :--- | :--- | :--- |
+| `$if / $elif / $else`, inline ternary | predicate is `Discrete` (never differentiated); record **1 bit** per execution (`taken`) on the tape when the predicate is data-dependent | adjoint is routed only to the taken branch; the untaken branch's adjoints are zero (no compute) |
+| `$switch` / `$match` | discriminant `Discrete`; record chosen arm index (`<= 8 bits`) | adjoint to the recorded arm only; destructured fields differentiate through the pattern bindings |
+| guard clauses / early `$ret` | desugared to `$if` + return merge | merge adjoint split by the recorded exit |
+| `$loop`, `$for ... from ... to [step]`, `$while`, `do...while`, `while...do`, for-each over arrays/buffers/dicts | static trip count: unrolled or looped with per-iteration residual slots; dynamic: **tape stack** of residuals per iteration | reverse iteration; loop-carried adjoints accumulate in registers across iterations (§4.5) |
+| `$break` / `$continue` / `pass` | desugared to control edges; recorded as exit iteration index | reverse loop runs from the recorded final iteration |
+| `$yld` generators | each yield point is a tape segment boundary | resumed in reverse |
+| `$try / $catch / $finally`, `$defer` | exceptional edges are `Discrete`; a gradient never flows through a thrown value | `$defer` blocks are scheduled in LIFO order in the backward pass only if they touch active values |
+| `$jump` (low-level) | unstructured: the region containing it is marked `Opaque`-to-fusion; plan uses the generic tape fallback | generic tape replay |
+| `$await` / `$async` calls | the awaited value is a normal value; the async boundary is a tape segment boundary | adjoint of an awaited value dispatches an async backward task on the same `$tc` lane |
+| `$stmac` step | state transition is `Discrete` (a gradient never crosses a transition) | state-output values differentiate; the transition itself is a `StopGrad` boundary |
+| `$pl` pipeline stage, `\|>` | stage composition = function composition (chain rule over the stage list) | stages replayed in reverse, can overlap with `$spec_predict` lookahead |
+| `$ppl` stage | differentiable pipeline: **GST of a stage = its own function GST**; edges between stages follow `verify_ppl_gradient_continuity` | consumed by WUBE as the backward graph |
+
+## 4.5 Loops and loop-carried adjoints
+
+For a loop with body `B(h_i, x_i) -> h_{i+1}`: the forward residuals of every iteration are stored in per-iteration slots (static count) or on a **residual stack** (dynamic count). Backward visits iterations in reverse, carrying `adj(h)` in a register: `adj(h_i) = J_h^T(i) adj(h_{i+1})`, `adj(x_i) = J_x^T(i) adj(h_{i+1})`, parameter adjoints accumulate (`+=`) into the `$preg` slot (`@grad.acc`). When the residual stack would exceed the checkpoint budget, the planner emits the **binomial/sqrt checkpoint** schedule of WUBE (`SelectiveCheckpointPlan`, `k + L/k` stored states) instead; the GST only supplies per-iteration cost (`CostClass` of the body) and activation bytes (`ResidualKind` sizes).
+
+## 4.6 Calls, functions, classes
+
+**Calls.** For `y <- f(a, b)`:
+1. *Intrinsic / library function* with a catalog leaf -> matched by §6 (`PhfExact` or `NamedClass`).
+2. *User function* -> use its `FunctionGradSummary`; inline its plan when `cost(callee) < inline_budget` (reuses the VIR inliner heuristics), otherwise emit a **call to the callee's backward entry** (`bwd_f`) with the residual handle.
+3. *Recursive function (SCC)* -> iterate summaries to a fixed point (`out_depends_on_in` is monotone, so it terminates); backward uses a residual stack.
+4. *Foreign (`$translate`) or unresolved callee* -> `Opaque`: require `@grad_rule` (**PENDING CONVENTION** spelling, as is `@stop_grad`), else numeric fallback (flagged `NumericFallback`) when the call is on an active path, else error `GstOpaqueOnActivePath`.
+
+**Classes (`$cls`).**
+- `$field: $param[...]`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray` fields are the **active input set** of every method that reads them. `self.W` resolves to a **param slot id** (the same ids as `__wube_preg_slot_map__`), so method GSTs from different classes address the same `$preg` arena without name lookups.
+- Each `$mtd` gets its own GST/summary keyed by `(impl, method, instantiation)`. A `ClassGradSummary` unions the param slots touched by all methods and records, per method, which slots receive adjoints.
+- **Virtual / trait dispatch**: if the compiler devirtualizes (compilation-engine §4.7) the call uses the concrete summary; otherwise the call site uses the **conservative union** of all overriding methods' `out_depends_on_in` and emits a dispatch on the tape (`vtable id`, 8 bits) to select the matching backward entry.
+- Non-parametric fields (`$var`, `$buf`, `$list`, ...) are `Constant`/`Discrete` for gradient purposes; inside `$ppl` they are forced `$static` (`E6002`), so GST treats them as frozen.
+- **Constructors / `ClassNew`**: parameter initialization is `Constant`; subsequent reads are `Differentiable`.
+
+## 4.7 Equations and implicit constructs
+
+| Construct | GST handling | Catalog rules used |
+| :--- | :--- | :--- |
+| **`$einsum(eq, ...)`** equation string | `eq` parsed by the regex-based equation parser (`E9005` on failure); backward equation derived symbolically (§7) | tensor chapter, `Einsum wrt operand` |
+| `A @ B`, `A @* B`, `A @@ B`, `A *@ B` | structural tensor rules: `dA = G @ B^T`, `dB = A^T @ G`, Hadamard, Kronecker, Frobenius | matrix / tensor chapters |
+| `$eigval`, `$eigvec`, decompositions | Daleckii-Krein / eigenvector derivative rows (requires distinct eigenvalues; guard from catalog) | matrix chapter |
+| `$diagconv` | zero-memory virtual diagonal: adjoint is the diagonal extraction view (no copy) | tensor chapter |
+| Root solves, fixed points `z* = f(z*, x)`, optimization argmin | **implicit differentiation**: `dz*/dx = (I - f_z)^{-1} f_x` (one linear solve in backward, no unrolling) | `Implicit Function Theorem`, `Fixed point`, `Hypergradient`, `KKT sensitivity` |
+| ODE integrators | continuous adjoint ODE (`Adjoint ODE (neural ODE)`) or discretize-then-differentiate per step | advanced rules / vector chapters |
+| Relational constraints `==`, `>`, `>>`, `>==`, ... | `Discrete` predicates; used only as branch conditions | none (no gradient) |
+| Stochastic nodes (`sample`, noise) | reparameterization (`Pathwise derivative`) when a reparameterized form exists, else score-function (`REINFORCE`); marked `StopGrad` on the sampled value otherwise | statistics / discrete-stochastic chapters |
+| Finite differences / `Jet` / `Dual` containers | `Dual` numbers pass through as forward-mode values; finite-difference *library* calls are `PiecewiseDiff` of their smooth surrogate or `StopGrad` per annotation | discrete chapter |
+
+---
+
+# 5. COVERAGE: EVERY CONSTRUCT CLASS & EVERY CATALOG CHAPTER
+
+## 5.1 Expression constructs
+
+| AST expression class | `GstExprKind` | `diff_kind` | Rule source |
+| :--- | :--- | :--- | :--- |
+| literal, `$const`, `$comptime` value | `Literal` | `Constant` | none |
+| identifier (local, SSA version) | `Ident` | by origin (param / input / constant) | none (leaf) |
+| `obj.field`, `self.W` | `FieldAccess` | param slot or `Constant` | none (param slot) |
+| `a[i]`, `a[i:j]` | `Index`, `Slice` | index is `Discrete`; value path differentiable | `Gather/scatter` structural; index adjoint = scatter-add |
+| `a + b`, `a - b`, `-a` | `Binary`, `Unary` | `Differentiable` | `Sum`, `Difference`, `Negation` |
+| `a * b`, `a / b`, `a ** b`, `a // b`, `a % b` | `Binary` | `**`, `/`, `*` differentiable; `//` and `%` `Discrete` (mod: derivative wrt first arg = 1) | `Product`, `Quotient`, `Power`, `Generalized Power` |
+| `<  <=  >  >=  ==  ===  >> >>> << <<< >== <==` | `Compare` | `Discrete` | none |
+| `&& \|\| !` | `Logical` | `Discrete` | none |
+| `& \| ^ ~ << >>` (bitwise/shift) | `Bitwise`, `Shift` | `Discrete` | none |
+| `x as T` | `Cast` | float->float `Differentiable` (identity or scale); float->int `Discrete`; int->float `Constant` wrt int | cast rule (identity with dtype change) |
+| inline ternary `c ? a : b` / `$if` expr | `Ternary` | branch-routed | §4.4 |
+| `$match` expression | `MatchExpr` | arm-routed | §4.4 |
+| `f(args)`, `obj.m(args)` | `Call`, `MethodCall` | by callee | §4.6, §6 |
+| `x \|> f \|> g` | `Pipe` | composition | `Chain Rule` |
+| `A @ B`, `A @* B`, `A @@ B`, `A *@ B` | `Matmul`, `Elemul`, `Tprod`, `DotProd` | `Differentiable` | matrix/tensor chapters |
+| `$einsum`, `$eigval`, `$eigvec`, `$diagconv` | `Einsum`, `EigVal`, `EigVec`, `DiagConv` | `Differentiable` (eigen: with guard) | §4.7 |
+| `(a, b, c)` tuple/group | `GroupTuple` | elementwise | structural |
+| `$await h`, async call | `Await`, `AsyncCall` | value passes through | §4.4 |
+| class construction | `ClassNew` | `Constant` init | §4.6 |
+| `$eval("...")` text | `EvalText` | from parsed text | §6.6 |
+| library intrinsics (`$std::math/advmath/linalg/dl/ml` calls) | `Call`/`Intrinsic` | per catalog | §6 |
+
+## 5.2 Statement constructs
+
+All members of `GstStmtKind` (§3) are handled as described in §4.3-§4.5: declarations and every assignment form (§4.3), all conditionals/switch/match/loops/flow modifiers (§4.4), calls and classes (§4.6), equations and implicit constructs (§4.7), and the Vetra-specific statements `$stmac` step, `$pl` / `$ppl` stage, `$await`/`$async` spawn, `$eval` / `$exec`.
+
+## 5.3 Expression *sources* the traversal accepts
+
+| Source | Path |
+| :--- | :--- |
+| Compiled function / method body | typed AST (phase 5.5) |
+| Tier-1 bytecode of an already-compiled function | bytecode -> expression DAG reconstruction (register SSA is already single-assignment) |
+| `$eval("expr")` / `$exec("stmts")` text | regex lexer -> parser -> AST -> same pipeline (§6.6) |
+| String-defined activations / custom expression strings (e.g. the activation library's custom-string layer) | regex lexer path |
+| Foreign snippets (`$translate: true`) | translated to VIR first; GST runs on the VIR-level expression DAG; failures -> `Opaque` |
+| `$flowchart` / `.mmd` executable graphs | lowered to AST by the flowchart engine first |
+
+## 5.4 Catalog binding: every chapter of `derivatives.md` / the Gradient Tree
+
+*Computed*: classification of the 11082 catalog leaves by the form of their *expression text* (a heuristic applied by the generator: `call` = starts with `name(`; `operator` = starts with an operand/operator form such as `x**n`, `1/x`, `-u`; `named` = Sentinel activation-library registry names; `rule` = rule lines; `descr` = remaining descriptive entries). `call + operator + named + rule` leaves are reachable by **automatic matching**; `descr` leaves are reachable through the **intrinsic binding table** (below) or by explicit rule name, never by guessing.
+
+| Class | Leaves (*computed*) | How the GST reaches them |
+| :--- | :-: | :--- |
+| `call` | 2407 | head/shape PHF lookup (`PhfExact`) |
+| `operator` | 2810 | operator head (`pow`, `div`, `neg`, ...) + shape PHF |
+| `named` | 305 | `lookup_name(registry name)` from a class / factory reference (`NamedClass`) |
+| `rule` | 138 | structural combinators invoked by the matcher/planner at operator, call, composition, loop, implicit and stochastic nodes (`Structural`) |
+| `descr` | 5422 | **intrinsic binding table** `GstBindingTable` (§6.7): language intrinsic / library function name -> leaf; otherwise explicit `@grad_rule("<leaf name>")` |
+
+Chapter-level binding (generated from the Gradient Tree outline; counts *computed*):
+
+| chapter | title | leaves | call | operator | named | rule | descr | families covered | how the GST reaches them |
+|:---|:---|---:|---:|---:|---:|---:|---:|:---|:---|
+| P01.C01 | Core Rules | 19 | 0 | 0 | 0 | 19 | 0 | Structural combinators: sum, difference, product, quotient, chain, power, implicit, parametric, Leibniz | every operator / call / composition node (`Structural`) |
+| P01.C02 | Derivatives Table | 117 | 85 | 28 | 0 | 0 | 4 | Elementary derivative table: constants, `x**n`, exp/log, trig, inverse trig, hyperbolic, `\|x\|`, `sign`, rounding, special functions, identities | call + operator heads: `PhfExact` |
+| P01.C03 | Higher-order patterns | 9 | 5 | 4 | 0 | 0 | 0 | n-th derivative patterns (`x**m`, `e**(kx)`, `ln`, `sin`, ...) | `GradEmitter::nth` via the `next_derivative` chain; requested by higher-order / Hessian plans |
+| P02.C01 | Advanced Rules | 32 | 0 | 0 | 0 | 32 | 0 | Faa di Bruno, Jacobian/Hessian of composition, implicit function theorem, Jacobi formula, matrix rules, Ito, AD forward/reverse, finite differences, complex step | planner-level: composition, implicit solves, second order, stochastic nodes, numeric fallback (`Structural`) |
+| P02.C02 | Activation Functions | 61 | 37 | 6 | 0 | 0 | 18 | Activations (sigmoid, tanh, softplus, SiLU, GELU, Mish, ReLU family, GLU family, ...) | calls + **fusion** of exp/log/div forms (`PhfExact`, `RegexFusion`) |
+| P02.C03 | Softmax Family | 15 | 2 | 4 | 0 | 0 | 9 | Softmax family: softmax, log-softmax, LogSumExp, sparsemax, attention | calls + fusion (`softmax`, `LogSumExp`, attention); Jacobian-vector form |
+| P02.C04 | Loss Functions | 47 | 3 | 12 | 0 | 0 | 32 | Loss functions: MSE/MAE/Huber, BCE, cross-entropy, KL, focal, contrastive, regularizers | calls + fusion (`SoftmaxXent`, `BCE with logits`, `MSE`, `Huber`) |
+| P02.C05 | Statistics and Probability | 51 | 0 | 18 | 0 | 0 | 33 | Statistics: normal PDF/CDF, distribution densities, MGF/CGF, exponential-family, Fisher information | `$std::dl` distribution / `$std::ml` calls via binding table; reparameterization rules |
+| P02.C06 | Special Functions | 148 | 46 | 20 | 0 | 0 | 82 | Special functions: Gamma/Beta family, erf, zeta, polylog, Lambert W, Bessel, elliptic, orthogonal polynomials, distributions (Heaviside/Dirac) | `$std::math` / `$std::advmath` calls via PHF + binding table |
+| P02.C07 | Vector and Matrix Calculus | 96 | 26 | 29 | 0 | 0 | 41 | Vector and matrix calculus: norms, trace/det/inverse, decompositions, normalization layers, RNN/attention gradients | operators `@ @* *@`, `$std::linalg` calls, normalization fusion |
+| P03.C01 | Core Differentiation Rules | 9 | 0 | 0 | 0 | 9 | 0 | Core differentiation rules (explicit forms) | structural combinators (`Structural`) |
+| P03.C02 | Basic and Algebraic | 42 | 13 | 22 | 0 | 0 | 7 | Basic and algebraic: powers, roots, abs, rational forms | operator + call heads (`PhfExact`) |
+| P03.C03 | Exponentials and Logarithms | 29 | 17 | 12 | 0 | 0 | 0 | Exponentials and logarithms (all bases) | calls (`PhfExact`) |
+| P03.C04 | Trigonometry | 28 | 25 | 3 | 0 | 0 | 0 | Trigonometry | calls (`PhfExact`) |
+| P03.C05 | Inverse Trigonometry | 22 | 20 | 2 | 0 | 0 | 0 | Inverse trigonometry | calls (`PhfExact`) |
+| P03.C06 | Hyperbolic | 20 | 18 | 2 | 0 | 0 | 0 | Hyperbolic | calls (`PhfExact`) |
+| P03.C07 | Inverse Hyperbolic | 19 | 19 | 0 | 0 | 0 | 0 | Inverse hyperbolic | calls (`PhfExact`) |
+| P03.C08 | Error Functions | 17 | 11 | 3 | 0 | 0 | 3 | Error functions | calls (`PhfExact`) |
+| P03.C09 | Gamma and Beta | 12 | 11 | 1 | 0 | 0 | 0 | Gamma and Beta | calls (`PhfExact`) |
+| P03.C10 | Lambert W, Polygamma | 17 | 16 | 1 | 0 | 0 | 0 | Lambert W, polygamma | calls (`PhfExact`) |
+| P03.C11 | Integral Functions | 36 | 29 | 2 | 0 | 0 | 5 | Fresnel, polylogarithm, Si/Ci/Shi/Chi | calls (`PhfExact`) |
+| P04.C01 | Activations: NonAdaptive ReLU / Sigmoid / Weighted-Sigmoid families | 87 | 5 | 5 | 77 | 0 | 0 | Sentinel activation library: ReLU / Sigmoid / weighted-sigmoid families | class / factory references `Activation("<name>")` -> `lookup_name` (`NamedClass`); fused expression forms via regex |
+| P04.C02 | Activations: NonAdaptive MaxSig / Misc / SoftMax / SquareBased familie | 63 | 3 | 0 | 60 | 0 | 0 | Sentinel: MaxSig / Misc / SoftMax / SquareBased families | `NamedClass`; softmax-type = Jacobian-vector form |
+| P04.C03 | Activations: Adaptive: complex, Eis, fractional, locally-adaptive, mis | 74 | 0 | 0 | 74 | 0 | 0 | Sentinel adaptive: spline, rational (Pade), Fourier, Chebyshev, fractional, lookup, mixtures | `NamedClass`; learnable parameters make the node `HasParamGrad` (adjoint wrt the activation's own `$param`) |
+| P04.C04 | Activations: Adaptive ReLU / Save / Sigmoid / Softmax / SquareRoot / W | 94 | 0 | 0 | 94 | 0 | 0 | Sentinel adaptive ReLU/Sigmoid/Softmax/SquareRoot, complex, convolution, GLU | `NamedClass`; complex-valued -> Wirtinger form; GLU -> gradients wrt both halves |
+| P05.C01 | Polynomial Space | 88 | 6 | 27 | 0 | 0 | 55 | Polynomial space: orthogonal families, splines/Bezier, roots, finite-field/Hasse derivatives | polynomial containers (`containers-vector,matrix,tensor-and-polynomials.md`) + `$std::linalg` polynomials via binding table |
+| P05.C02 | Vector Space and Vector Calculus | 157 | 5 | 24 | 0 | 0 | 128 | Vector space / vector calculus: norms, cross/dot, curves, coordinate systems, Jacobians, manifolds | vector operators and `$std::linalg` vectors via binding table |
+| P05.C03 | Function Spaces and Functional Derivatives | 92 | 3 | 28 | 0 | 0 | 61 | Function spaces: functional derivatives, calculus of variations, distributions, fractional derivatives | functional / distributional leaves: `Distributional` or `NumericOnly` (never silently numeric) |
+| P05.C04 | Tensors | 66 | 9 | 14 | 0 | 0 | 43 | Tensors: Kronecker/vec forms, decompositions, einsum, metric/curvature, continuum mechanics | `@@`, `$einsum` (regex-parsed equation, §7), `$diagconv`, `$tprod` |
+| P05.C05 | Matrices | 161 | 31 | 45 | 0 | 0 | 85 | Matrices: matrix functions, decompositions, eigen/SVD derivatives, matrix equations, Lie groups | `@`, `$eigval`, `$eigvec`, `$std::linalg` decompositions via binding table (guards from catalog) |
+| P05.C06 | Number Theory and Discrete Structures | 85 | 3 | 25 | 0 | 0 | 57 | Number theory and discrete structures | integer/arithmetic functions are `Discrete` (no gradient) unless explicitly bound; analytic continuations (Gamma, zeta) via calls |
+| P05.C07 | Discrete, q-, Time-Scale and Stochastic Calculus | 113 | 2 | 39 | 0 | 0 | 72 | Discrete, q-, time-scale and stochastic calculus; Ito; Malliavin; information geometry | stochastic nodes (reparameterization / score function), finite-difference and dual-number containers |
+| P06.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C02 | Powers, roots and rational forms | 31 | 8 | 23 | 0 | 0 | 0 | Powers, roots and rational forms (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C03 | Exponentials and logarithms | 61 | 33 | 28 | 0 | 0 | 0 | Exponentials and logarithms (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C04 | Trigonometric compositions | 81 | 62 | 18 | 0 | 0 | 1 | Trigonometric compositions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C05 | Inverse trigonometric compositions | 46 | 38 | 8 | 0 | 0 | 0 | Inverse trigonometric compositions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C06 | Hyperbolic compositions | 31 | 27 | 4 | 0 | 0 | 0 | Hyperbolic compositions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C07 | Inverse hyperbolic compositions | 35 | 27 | 8 | 0 | 0 | 0 | Inverse hyperbolic compositions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C08 | Inverse Rule applied to every inverse pair | 72 | 0 | 15 | 0 | 5 | 52 | Inverse Rule applied to every inverse pair (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C09 | Kinks, jumps and implementation conventions | 92 | 42 | 29 | 0 | 4 | 17 | Kinks, jumps and implementation conventions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C10 | Higher derivatives, closed forms | 117 | 47 | 65 | 0 | 0 | 5 | Higher derivatives, closed forms (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C11 | Gamma, beta, digamma and related functions | 97 | 58 | 13 | 0 | 0 | 26 | Gamma, beta, digamma and related functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C12 | Exponential, logarithmic, sine, cosine and Fresnel integrals | 52 | 36 | 9 | 0 | 0 | 7 | Exponential, logarithmic, sine, cosine and Fresnel integrals (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C13 | Error function family | 61 | 27 | 14 | 0 | 0 | 20 | Error function family (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C14 | Bessel, Hankel, modified, spherical and Kelvin functions | 125 | 83 | 28 | 0 | 0 | 14 | Bessel, Hankel, modified, spherical and Kelvin functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C15 | Struve, Lommel, Anger-Weber, Airy and Scorer functions | 65 | 53 | 7 | 0 | 0 | 5 | Struve, Lommel, Anger-Weber, Airy and Scorer functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C16 | Parabolic cylinder, confluent hypergeometric, Whittaker and Coulomb wa | 79 | 51 | 22 | 0 | 0 | 6 | Parabolic cylinder, confluent hypergeometric, Whittaker and Coulomb wave functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C17 | Legendre functions and orthogonal polynomials | 148 | 42 | 76 | 0 | 0 | 30 | Legendre functions and orthogonal polynomials (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C18 | Hypergeometric functions, Meijer G and Fox H | 84 | 8 | 67 | 0 | 0 | 9 | Hypergeometric functions, Meijer G and Fox H (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C19 | Elliptic integrals, Jacobi and Weierstrass elliptic functions, theta f | 126 | 85 | 11 | 0 | 0 | 30 | Elliptic integrals, Jacobi and Weierstrass elliptic functions, theta functions and modular (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C20 | Zeta, Dirichlet series, polylogarithm family, Barnes G and Lambert W | 125 | 82 | 17 | 0 | 0 | 26 | Zeta, Dirichlet series, polylogarithm family, Barnes G and Lambert W (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C21 | q-functions and q-derivatives | 42 | 13 | 13 | 0 | 0 | 16 | q-functions and q-derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C22 | Mathieu, Lame, Heun and spheroidal wave functions | 23 | 7 | 4 | 0 | 0 | 12 | Mathieu, Lame, Heun and spheroidal wave functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P06.C23 | Sigmoidal, growth, kernel and statistical-physics functions with param | 88 | 7 | 29 | 0 | 0 | 52 | Sigmoidal, growth, kernel and statistical-physics functions with parameter derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C02 | Elementary functions in the complex plane and generic-function rules | 67 | 27 | 13 | 0 | 0 | 27 | Elementary functions in the complex plane and generic-function rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C03 | Bessel, Kelvin and Airy relations from DLMF 9-10 | 85 | 31 | 32 | 0 | 0 | 22 | Bessel, Kelvin and Airy relations from DLMF 9-10 (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C04 | Elliptic integrals, Carlson forms and Jacobi/Weierstrass/theta relatio | 84 | 31 | 30 | 0 | 0 | 23 | Elliptic integrals, Carlson forms and Jacobi/Weierstrass/theta relations from DLMF 19-23 (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C05 | Gamma, zeta, error-function, Legendre and orthogonal-polynomial relati | 79 | 16 | 21 | 0 | 0 | 42 | Gamma, zeta, error-function, Legendre and orthogonal-polynomial relations from DLMF 5-8, 1 (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C06 | Wronskians and Abel identities | 43 | 0 | 8 | 0 | 0 | 35 | Wronskians and Abel identities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C07 | Special-function relations read from Wikipedia function pages and chec | 84 | 33 | 22 | 0 | 0 | 29 | Special-function relations read from Wikipedia function pages and checked numerically (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P07.C08 | Elementary composite derivatives with inverse trigonometric, hyperboli | 84 | 55 | 29 | 0 | 0 | 0 | Elementary composite derivatives with inverse trigonometric, hyperbolic, exponential and r (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P08.C01 | Pointwise unary | 59 | 56 | 0 | 0 | 0 | 3 | Pointwise unary (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P08.C02 | Pointwise binary and ternary | 41 | 39 | 1 | 0 | 0 | 1 | Pointwise binary and ternary (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P09.C01 | Reductions, scans, selection | 54 | 48 | 1 | 0 | 0 | 5 | Reductions, scans, selection (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P09.C02 | Indexing, gather and scatter | 36 | 29 | 1 | 0 | 0 | 6 | Indexing, gather and scatter (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P09.C03 | Shape, view and concatenation ops | 37 | 21 | 4 | 0 | 0 | 12 | Shape, view and concatenation ops (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P10.C01 | Matrix products and contractions | 98 | 52 | 10 | 0 | 0 | 36 | Matrix products and contractions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P11.C01 | FFT family | 28 | 17 | 0 | 0 | 0 | 11 | FFT family (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P11.C02 | Convolution | 22 | 2 | 2 | 0 | 0 | 18 | Convolution (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P11.C03 | Pooling and resampling | 38 | 8 | 1 | 0 | 0 | 29 | Pooling and resampling (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P11.C04 | Loss functions | 42 | 14 | 4 | 0 | 0 | 24 | Loss functions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P12.C01 | Normalization layers | 23 | 1 | 2 | 0 | 0 | 20 | Normalization layers (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P12.C02 | Activation functions not already listed | 52 | 30 | 3 | 0 | 0 | 19 | Activation functions not already listed (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P12.C03 | Dropout | 8 | 2 | 2 | 0 | 0 | 4 | Dropout (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P12.C04 | Attention and positional encodings | 30 | 0 | 11 | 0 | 0 | 19 | Attention and positional encodings (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P12.C05 | Recurrent cells | 26 | 0 | 3 | 0 | 0 | 23 | Recurrent cells (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C02 | Bessel, modified Bessel and Airy families | 27 | 19 | 2 | 0 | 0 | 6 | Bessel, modified Bessel and Airy families (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C03 | Error function, normal distribution and logistic maps | 19 | 9 | 1 | 0 | 0 | 9 | Error function, normal distribution and logistic maps (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C04 | Gamma family and related | 32 | 16 | 3 | 0 | 0 | 13 | Gamma family and related (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C05 | Orthogonal polynomials | 16 | 8 | 5 | 0 | 0 | 3 | Orthogonal polynomials (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P13.C06 | Elliptic, Lambert and other tabulated functions in framework libraries | 16 | 6 | 2 | 0 | 0 | 8 | Elliptic, Lambert and other tabulated functions in framework libraries (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P14.C01 | Log-density gradients and reparameterized samples | 85 | 33 | 11 | 0 | 0 | 41 | Log-density gradients and reparameterized samples (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P15.C01 | Complex autograd conventions | 28 | 4 | 11 | 0 | 0 | 13 | Complex autograd conventions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P15.C02 | JAX lax primitives: jvp rules | 73 | 16 | 4 | 0 | 0 | 53 | JAX lax primitives: jvp rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P15.C03 | TensorFlow gradient registry | 64 | 5 | 7 | 0 | 0 | 52 | TensorFlow gradient registry (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P15.C04 | ChainRules.jl rule families and conventions | 31 | 18 | 1 | 0 | 0 | 12 | ChainRules.jl rule families and conventions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P15.C05 | ONNX training operators | 31 | 0 | 7 | 0 | 0 | 24 | ONNX training operators (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P16.C01 | Reverse and forward mode theory | 68 | 2 | 22 | 0 | 0 | 44 | Reverse and forward mode theory (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P16.C02 | Straight-through estimators, quantizers and surrogate gradients | 41 | 2 | 12 | 0 | 0 | 27 | Straight-through estimators, quantizers and surrogate gradients (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P16.C03 | Mixed precision, gradient transforms and clipping | 19 | 0 | 6 | 0 | 0 | 13 | Mixed precision, gradient transforms and clipping (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P16.C04 | Optimizer update-rule Jacobians | 31 | 0 | 3 | 0 | 0 | 28 | Optimizer update-rule Jacobians (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P16.C05 | Meta-learning and hypergradients | 24 | 1 | 10 | 0 | 0 | 13 | Meta-learning and hypergradients (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P17.C01 | Differentiable sorting, ranking, sparse simplex maps and optimal trans | 40 | 1 | 16 | 0 | 0 | 23 | Differentiable sorting, ranking, sparse simplex maps and optimal transport (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P17.C02 | Differentiable rendering and volume rendering | 26 | 1 | 1 | 0 | 0 | 24 | Differentiable rendering and volume rendering (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P17.C03 | Differentiable simulation and geometry primitives | 26 | 1 | 8 | 0 | 0 | 17 | Differentiable simulation and geometry primitives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C01 | Forward-mode | 87 | 0 | 0 | 0 | 0 | 87 | Forward-mode (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C02 | Linear and structural PyTorch ops | 54 | 0 | 0 | 0 | 0 | 54 | Linear and structural PyTorch ops (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C03 | Explicit forward-mode | 92 | 0 | 0 | 0 | 0 | 92 | Explicit forward-mode (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C04 | Double-backward rules of PyTorch backward kernels | 45 | 0 | 0 | 0 | 0 | 45 | Double-backward rules of PyTorch backward kernels (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C05 | Sampling, non-differentiable, in-place and scalar-variant PyTorch ops | 46 | 0 | 0 | 0 | 0 | 46 | Sampling, non-differentiable, in-place and scalar-variant PyTorch ops (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C06 | ChainRules.jl and SpecialFunctions.jl scalar and special-function rule | 67 | 61 | 3 | 0 | 0 | 3 | ChainRules.jl and SpecialFunctions.jl scalar and special-function rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C07 | JAX special-function jvps and additional lax primitive rules | 70 | 45 | 2 | 0 | 0 | 23 | JAX special-function jvps and additional lax primitive rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C08 | Additional TensorFlow gradient registrations | 64 | 20 | 7 | 0 | 0 | 37 | Additional TensorFlow gradient registrations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C09 | ChainRules.jl array, statistics and linear algebra rules | 35 | 25 | 3 | 0 | 0 | 7 | ChainRules.jl array, statistics and linear algebra rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C10 | Fused, backend and layout-specific PyTorch kernels | 43 | 0 | 0 | 0 | 0 | 43 | Fused, backend and layout-specific PyTorch kernels (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P18.C11 | jax.nn and jax.numpy derivative conventions | 37 | 33 | 0 | 0 | 0 | 4 | jax.nn and jax.numpy derivative conventions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C02 | Differentiation Rules Inventory | 90 | 0 | 9 | 0 | 0 | 81 | Differentiation Rules Inventory (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C03 | Integrals, Parametric, Implicit, Polar, Schwarzian, Mean-Value and Tay | 101 | 1 | 15 | 0 | 0 | 85 | Integrals, Parametric, Implicit, Polar, Schwarzian, Mean-Value and Taylor Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C04 | Matrix Cookbook: Differentials, Determinants, Inverses, Traces, Quadra | 140 | 43 | 44 | 0 | 0 | 53 | Matrix Cookbook: Differentials, Determinants, Inverses, Traces, Quadratic Forms (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C05 | Matrix Cookbook: Norms, Eigenvalues, Matrix Functions, Structured Matr | 88 | 3 | 22 | 0 | 0 | 63 | Matrix Cookbook: Norms, Eigenvalues, Matrix Functions, Structured Matrices, Kronecker and  (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C06 | Matrix Cookbook: Structured Matrices, Kronecker, vec, Commutation, Dup | 88 | 0 | 25 | 0 | 0 | 63 | Matrix Cookbook: Structured Matrices, Kronecker, vec, Commutation, Duplication, Magnus-Neu (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C07 | Matrix Cookbook: Gaussian, Wishart, Inverse-Wishart, Dirichlet and Rel | 67 | 1 | 41 | 0 | 0 | 25 | Matrix Cookbook: Gaussian, Wishart, Inverse-Wishart, Dirichlet and Related Log-Density Der (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C08 | Matrix Factorization Differentials and Jacobian Determinants | 51 | 2 | 16 | 0 | 0 | 33 | Matrix Factorization Differentials and Jacobian Determinants (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C09 | Vector Calculus Identities | 118 | 40 | 17 | 0 | 0 | 61 | Vector Calculus Identities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C10 | Orthogonal Curvilinear Coordinates: Scale Factors and Operators | 48 | 4 | 2 | 0 | 0 | 42 | Orthogonal Curvilinear Coordinates: Scale Factors and Operators (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C11 | Tensor Calculus and Riemannian Geometry: Christoffel Symbols, Curvatur | 104 | 2 | 27 | 0 | 0 | 75 | Tensor Calculus and Riemannian Geometry: Christoffel Symbols, Curvature Identities, Lie an (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C12 | Differential Geometry of Curves and Surfaces | 68 | 6 | 13 | 0 | 0 | 49 | Differential Geometry of Curves and Surfaces (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C13 | Functional Derivatives and Euler-Lagrange Equations of Standard Functi | 104 | 0 | 19 | 0 | 0 | 85 | Functional Derivatives and Euler-Lagrange Equations of Standard Functionals (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C14 | Euler-Lagrange Equations, Hamilton-Jacobi, Noether Currents and Gradie | 106 | 4 | 36 | 0 | 0 | 66 | Euler-Lagrange Equations, Hamilton-Jacobi, Noether Currents and Gradient Flows (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C15 | Convex and Nonsmooth Analysis: Subdifferential Calculus, Conjugates an | 108 | 2 | 17 | 0 | 0 | 89 | Convex and Nonsmooth Analysis: Subdifferential Calculus, Conjugates and Normal Cones (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C16 | Proximal Operators, Moreau Envelopes, Clarke Generalized Gradients and | 123 | 5 | 22 | 0 | 0 | 96 | Proximal Operators, Moreau Envelopes, Clarke Generalized Gradients and Directional Derivat (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C17 | Fractional and Generalized Derivatives: Riemann-Liouville, Caputo, Gru | 189 | 5 | 69 | 0 | 0 | 115 | Fractional and Generalized Derivatives: Riemann-Liouville, Caputo, Grunwald-Letnikov, Ries (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C18 | Complex Derivatives: Cauchy-Riemann, Wirtinger Calculus, Conformal Map | 142 | 5 | 40 | 0 | 0 | 97 | Complex Derivatives: Cauchy-Riemann, Wirtinger Calculus, Conformal Maps and Holomorphic Fu (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C19 | Stochastic Calculus Rules, Greeks and Sensitivity Estimators | 119 | 7 | 34 | 0 | 0 | 78 | Stochastic Calculus Rules, Greeks and Sensitivity Estimators (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C20 | Finite-Difference Calculus, Umbral Calculus and Difference Tables of S | 92 | 3 | 35 | 0 | 0 | 54 | Finite-Difference Calculus, Umbral Calculus and Difference Tables of Sequences (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C21 | Thermodynamic Derivative Tables: Maxwell Relations, Bridgman Table, Ja | 139 | 2 | 40 | 0 | 0 | 97 | Thermodynamic Derivative Tables: Maxwell Relations, Bridgman Table, Jacobian Method, Euler (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P19.C22 | Numerical Differentiation: Interpolation, Splines, NURBS, Differentiat | 127 | 0 | 39 | 0 | 0 | 88 | Numerical Differentiation: Interpolation, Splines, NURBS, Differentiation Matrices and Err (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C01 | Finite-Difference and Savitzky-Golay Weight Tables | 101 | 0 | 33 | 0 | 0 | 68 | Finite-Difference and Savitzky-Golay Weight Tables (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C02 | Bridgman Thermodynamic Equations, Complete Table | 34 | 0 | 28 | 0 | 0 | 6 | Bridgman Thermodynamic Equations, Complete Table (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C03 | Option Sensitivities Beyond the First Pass | 40 | 4 | 14 | 0 | 0 | 22 | Option Sensitivities Beyond the First Pass (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C04 | Vector Calculus Identities, Complete Wikipedia List | 100 | 1 | 7 | 0 | 0 | 92 | Vector Calculus Identities, Complete Wikipedia List (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C05 | Matrix Cookbook Coverage Pass | 171 | 19 | 65 | 0 | 0 | 87 | Matrix Cookbook Coverage Pass (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C06 | Proximal Operators, Projections and Conjugates, Repository-Verified Ta | 107 | 7 | 39 | 0 | 0 | 61 | Proximal Operators, Projections and Conjugates, Repository-Verified Tables (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P20.C07 | Matrix Calculus, Functional Derivative, Faa di Bruno and Schwarzian Su | 127 | 31 | 29 | 0 | 0 | 67 | Matrix Calculus, Functional Derivative, Faa di Bruno and Schwarzian Supplements (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P21.C01 | Rules | 7 | 0 | 0 | 0 | 7 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P21.C02 | Central finite-difference stencils, exact weights | 30 | 0 | 30 | 0 | 0 | 0 | Central finite-difference stencils, exact weights (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P21.C03 | Forward and backward finite-difference stencils, exact weights | 52 | 0 | 52 | 0 | 0 | 0 | Forward and backward finite-difference stencils, exact weights (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P21.C04 | Biased | 30 | 0 | 25 | 0 | 0 | 5 | Biased (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P21.C05 | Elementary difference operators and interpolant derivatives | 45 | 0 | 10 | 0 | 0 | 35 | Elementary difference operators and interpolant derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P22.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P22.C02 | Laplacian stencils in two and three dimensions | 21 | 2 | 19 | 0 | 0 | 0 | Laplacian stencils in two and three dimensions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P22.C03 | Mixed partial derivative stencils | 11 | 0 | 1 | 0 | 0 | 10 | Mixed partial derivative stencils (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P22.C04 | Image-derivative kernels | 15 | 0 | 4 | 0 | 0 | 11 | Image-derivative kernels (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P23.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P23.C02 | Savitzky-Golay derivative filter coefficients | 77 | 0 | 0 | 0 | 6 | 71 | Savitzky-Golay derivative filter coefficients (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P23.C03 | Complex-step, multicomplex, hyper-dual and jet formulas | 32 | 0 | 23 | 0 | 0 | 9 | Complex-step, multicomplex, hyper-dual and jet formulas (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P24.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P24.C02 | Spectral differentiation matrices and orthogonal-polynomial derivative | 43 | 0 | 9 | 0 | 0 | 34 | Spectral differentiation matrices and orthogonal-polynomial derivative rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P25.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P25.C02 | B-spline, Bezier and NURBS derivatives | 29 | 2 | 12 | 0 | 0 | 15 | B-spline, Bezier and NURBS derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P25.C03 | Automatic-differentiation rules and complexity theory | 39 | 0 | 7 | 0 | 0 | 32 | Automatic-differentiation rules and complexity theory (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P25.C04 | Truncation-roundoff error and optimal finite-difference step sizes | 18 | 0 | 3 | 0 | 0 | 15 | Truncation-roundoff error and optimal finite-difference step sizes (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P26.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P26.C02 | Score functions, Hessians and Fisher information of standard distribut | 171 | 7 | 100 | 0 | 0 | 64 | Score functions, Hessians and Fisher information of standard distributions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P27.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P27.C02 | Exponential-family table - natural parameter, sufficient statistic, lo | 41 | 16 | 2 | 0 | 16 | 7 | Exponential-family table - natural parameter, sufficient statistic, log-partition A(theta) (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P27.C03 | Derivatives of distribution, quantile, survival and hazard functions w | 49 | 2 | 6 | 0 | 12 | 29 | Derivatives of distribution, quantile, survival and hazard functions with respect to param (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C02 | Delta-method variance and bias formulas | 35 | 4 | 17 | 0 | 0 | 14 | Delta-method variance and bias formulas (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C03 | Influence functions of statistical functionals | 25 | 0 | 4 | 0 | 5 | 16 | Influence functions of statistical functionals (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C04 | M-estimators, Z-estimators, Gmm and the sandwich variance | 31 | 3 | 9 | 0 | 0 | 19 | M-estimators, Z-estimators, Gmm and the sandwich variance (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C05 | Latent-variable likelihoods, EM and ELBO gradient identities | 31 | 0 | 9 | 0 | 0 | 22 | Latent-variable likelihoods, EM and ELBO gradient identities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C06 | Stein identities, Sure, score matching and Tweedie's formula | 30 | 1 | 3 | 0 | 0 | 26 | Stein identities, Sure, score matching and Tweedie's formula (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P28.C07 | Kernel density estimation - derivatives, bias, variance and bandwidth  | 22 | 0 | 10 | 0 | 0 | 12 | Kernel density estimation - derivatives, bias, variance and bandwidth derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C02 | GLM link functions - g, g', inverse link and its derivative | 13 | 0 | 3 | 0 | 0 | 10 | GLM link functions - g, g', inverse link and its derivative (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C03 | GLM variance functions, canonical links, score, Fisher information and | 22 | 2 | 2 | 0 | 0 | 18 | GLM variance functions, canonical links, score, Fisher information and IRLS (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C04 | Cox proportional hazards - partial likelihood, gradient, Hessian and r | 20 | 2 | 4 | 0 | 0 | 14 | Cox proportional hazards - partial likelihood, gradient, Hessian and related derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C05 | Linear mixed models - ML and REML likelihood derivatives | 20 | 0 | 6 | 0 | 0 | 14 | Linear mixed models - ML and REML likelihood derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C06 | Kalman filter, smoother and state-space likelihood sensitivities | 34 | 1 | 13 | 0 | 0 | 20 | Kalman filter, smoother and state-space likelihood sensitivities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C07 | Conditional random fields, structured prediction and softmax-type outp | 16 | 0 | 8 | 0 | 0 | 8 | Conditional random fields, structured prediction and softmax-type output layers (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C08 | Entropic optimal transport | 14 | 0 | 2 | 0 | 0 | 12 | Entropic optimal transport (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P29.C09 | Quantile and expectile regression, pinball and related losses - deriva | 14 | 1 | 2 | 0 | 0 | 11 | Quantile and expectile regression, pinball and related losses - derivatives and subgradien (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P30.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P30.C02 | Black-Scholes-Merton Greeks - first, second and third order | 34 | 5 | 9 | 0 | 0 | 20 | Black-Scholes-Merton Greeks - first, second and third order (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P30.C03 | Garman-Kohlhagen | 33 | 1 | 18 | 0 | 0 | 14 | Garman-Kohlhagen (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P30.C04 | Implied volatility, smile derivatives, Dupire local volatility and Bre | 26 | 0 | 10 | 0 | 0 | 16 | Implied volatility, smile derivatives, Dupire local volatility and Breeden-Litzenberger (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P30.C05 | Bonds, yield curves and short-rate models - duration, convexity, param | 52 | 3 | 14 | 0 | 0 | 35 | Bonds, yield curves and short-rate models - duration, convexity, parametric curves and sen (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P31.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P31.C02 | Thermodynamic derivative identities | 41 | 1 | 9 | 0 | 0 | 31 | Thermodynamic derivative identities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P31.C03 | Equations of state - derivatives of ideal gas, van der Waals, Redlich- | 27 | 0 | 9 | 0 | 0 | 18 | Equations of state - derivatives of ideal gas, van der Waals, Redlich-Kwong and Peng-Robin (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P31.C04 | Statistical mechanics - partition-function derivatives, fluctuations a | 38 | 2 | 10 | 0 | 0 | 26 | Statistical mechanics - partition-function derivatives, fluctuations and quantum distribut (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P31.C05 | Classical mechanics - Lagrangian and Hamiltonian derivative identities | 40 | 0 | 10 | 0 | 0 | 30 | Classical mechanics - Lagrangian and Hamiltonian derivative identities, Poisson brackets,  (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P32.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P32.C02 | Special relativity - Lorentz factor, boosts, velocity addition, four-v | 24 | 0 | 5 | 0 | 0 | 19 | Special relativity - Lorentz factor, boosts, velocity addition, four-vectors (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P32.C03 | Electromagnetism - potentials, fields, gauge, Lienard-Wiechert and rad | 30 | 1 | 6 | 0 | 0 | 23 | Electromagnetism - potentials, fields, gauge, Lienard-Wiechert and radiation (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P32.C04 | Quantum mechanics - Hellmann-Feynman, perturbation derivatives, commut | 37 | 0 | 10 | 0 | 0 | 27 | Quantum mechanics - Hellmann-Feynman, perturbation derivatives, commutators, Heisenberg an (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P32.C05 | Fluid dynamics - material derivative, conservation laws, vorticity, Be | 37 | 0 | 8 | 0 | 0 | 29 | Fluid dynamics - material derivative, conservation laws, vorticity, Bernoulli, hyperbolic  (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P33.C01 | Rules | 49 | 1 | 15 | 0 | 1 | 32 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P33.C02 | Control and signals - sensitivities, loop shaping, root and eigenvalue | 32 | 0 | 12 | 0 | 0 | 20 | Control and signals - sensitivities, loop shaping, root and eigenvalue derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P33.C03 | Chemical and enzyme kinetics, thermochemistry sensitivities | 34 | 0 | 11 | 0 | 0 | 23 | Chemical and enzyme kinetics, thermochemistry sensitivities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P33.C04 | Optics - refraction, Fresnel coefficients, lenses, dispersion and beam | 37 | 0 | 7 | 0 | 0 | 30 | Optics - refraction, Fresnel coefficients, lenses, dispersion and beams (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P34.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P34.C02 | Geodesy and navigation - great-circle, ellipsoidal coordinate and meas | 30 | 1 | 6 | 0 | 0 | 23 | Geodesy and navigation - great-circle, ellipsoidal coordinate and measurement Jacobians (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P35.C01 | Rules | 62 | 3 | 10 | 0 | 1 | 48 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P36.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P36.C02 | Explicit finite-difference weights from Lagrange polynomials | 24 | 1 | 2 | 0 | 0 | 21 | Explicit finite-difference weights from Lagrange polynomials (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P36.C03 | Savitzky-Golay algebra - power sums, closed-form coefficients and nois | 13 | 0 | 12 | 0 | 0 | 1 | Savitzky-Golay algebra - power sums, closed-form coefficients and noise gain (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P36.C04 | Sobel-Feldman and Prewitt kernels in n dimensions | 9 | 0 | 5 | 0 | 0 | 4 | Sobel-Feldman and Prewitt kernels in n dimensions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C02 | Further Black-Scholes-Merton Greeks and digital options | 25 | 3 | 8 | 0 | 0 | 14 | Further Black-Scholes-Merton Greeks and digital options (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C03 | Local volatility - Dupire derivation and parametric models | 11 | 1 | 1 | 0 | 0 | 9 | Local volatility - Dupire derivation and parametric models (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C04 | SABR model - parameters, implied-volatility ingredients and normal vol | 13 | 0 | 1 | 0 | 0 | 12 | SABR model - parameters, implied-volatility ingredients and normal volatility (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C05 | Heston model - parameters and variance moments | 7 | 0 | 1 | 0 | 0 | 6 | Heston model - parameters and variance moments (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P37.C06 | Nelson-Siegel and Svensson loadings | 6 | 1 | 4 | 0 | 0 | 1 | Nelson-Siegel and Svensson loadings (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C02 | Fisher information - structural results and reparametrisation | 15 | 3 | 1 | 0 | 0 | 11 | Fisher information - structural results and reparametrisation (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C03 | Reparametrised scores and Fisher information | 29 | 0 | 20 | 0 | 0 | 9 | Reparametrised scores and Fisher information (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C04 | Exponential-family table | 25 | 13 | 3 | 0 | 0 | 9 | Exponential-family table (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C05 | Generalised linear models - link and mean functions, ordinal and categ | 12 | 1 | 4 | 0 | 0 | 7 | Generalised linear models - link and mean functions, ordinal and categorical links (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P38.C06 | Cox partial likelihood with tied event times | 10 | 0 | 3 | 0 | 0 | 7 | Cox partial likelihood with tied event times (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P39.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P39.C02 | Bridgman's thermodynamic equations | 27 | 0 | 25 | 0 | 0 | 2 | Bridgman's thermodynamic equations (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P39.C03 | Complete first-derivative table | 72 | 0 | 72 | 0 | 0 | 0 | Complete first-derivative table (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P39.C04 | Named identities read off the full table | 12 | 0 | 6 | 0 | 0 | 6 | Named identities read off the full table (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P39.C05 | Van der Waals, Redlich-Kwong, Soave and Peng-Robinson - constants and  | 23 | 0 | 14 | 0 | 0 | 9 | Van der Waals, Redlich-Kwong, Soave and Peng-Robinson - constants and thermodynamic functi (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C01 | Rules | 1 | 0 | 0 | 0 | 1 | 0 | Rules (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C02 | Isochoric-split neo-Hookean, Mooney-Rivlin and Ogden stresses | 20 | 0 | 15 | 0 | 0 | 5 | Isochoric-split neo-Hookean, Mooney-Rivlin and Ogden stresses (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C03 | Lienard-Wiechert potentials - retarded-time derivatives | 11 | 0 | 4 | 0 | 0 | 7 | Lienard-Wiechert potentials - retarded-time derivatives (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C04 | Hellmann-Feynman theorem - statement and applications | 7 | 0 | 3 | 0 | 0 | 4 | Hellmann-Feynman theorem - statement and applications (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C05 | Rodrigues' formula and quaternion derivative | 9 | 0 | 0 | 0 | 0 | 9 | Rodrigues' formula and quaternion derivative (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C06 | Geodetic, ECEF, ENU and Ned frames; pinhole conventions | 8 | 0 | 1 | 0 | 0 | 7 | Geodetic, ECEF, ENU and Ned frames; pinhole conventions (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C07 | Automatic differentiation facts | 10 | 0 | 2 | 0 | 0 | 8 | Automatic differentiation facts (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+| P40.C08 | Sellmeier coefficients and derived quantities | 7 | 2 | 1 | 0 | 0 | 4 | Sellmeier coefficients and derived quantities (extension chapter) | call / operator heads via PHF (`PhfExact`); descriptive rows via the binding table or explicit rule name |
+
+---
+
+# 6. THE MATCHING ENGINE (GRADIENT TREE + `$std::regex`)
+
+## 6.1 Match ladder per node (cheapest first)
+
+| Step | Test | Cost | Result |
+| :-: | :--- | :--- | :--- |
+| 1 | `diff_kind` is `Constant` / `Discrete` / `StopGrad` | `O(1)` | no match needed |
+| 2 | **Gradient Tree PHF** on `(head_sym, shape, arity)` then canonical-hash verification | `O(1)`, <= 2 probes | `PhfExact` |
+| 3 | Node head is in the **fusion-trigger set** -> regex fusion transition (§6.4) | one `RegexSet.matches` on a short line | `RegexFusion` (verified) |
+| 4 | Class/factory reference -> `lookup_name` | `O(L)` cold | `NamedClass` |
+| 5 | Structural combinator by operator/composition kind | `O(1)` | `Structural` |
+| 6 | `@grad_rule` binding | `O(1)` | `UserRule` |
+| 7 | Numeric fallback (complex-step, finite difference) | `O(evals)` | `NumericFallback` (flagged, warned) |
+| 8 | none of the above on an **active** path | — | error `GstOpaqueOnActivePath` / `E6003` |
+
+Most nodes finish at step 1 or 2. **The regex engine runs only on nodes whose head can root a fusion/family/text pattern**, so its per-function cost is proportional to the number of such nodes, not to the AST size.
+
+## 6.2 Why a flat regex is sound for tree matching
+
+Regular expressions cannot match arbitrary nested parentheses. The GST therefore never runs a regex over source text with nesting (except in the lexer, §6.6). It uses the standard equivalence **regular tree languages = bottom-up tree automata**: nodes are processed in post-order, each child has already been reduced to a **class symbol**, and a parent is matched by a regex over the **flat line** `head/arity child_class...` of length `arity + 1`. Every transition of the automaton is therefore a *regular* string pattern, and **the entire automaton is one `RegexSet`** — the multi-pattern single-pass construct of the engine (`RegexSet::new`, `matches` is `O(len)` independent of the number of patterns on the DFA path).
+
+Consequences:
+- Composite recognition (`1/(1+exp(-z))`) is a **chain of small transitions**, each verified, not one giant pattern.
+- **No backreferences are needed** (they would force the backtracking mode and forfeit the linear-time guarantee, `ERR_RGX_UNSUPPORTED_FEATURE`): equality of two operands is encoded with the **equality marker `=`** in the flat line (§6.3).
+- **Untrusted text is safe**: the default linear-time engine has no catastrophic backtracking; `BACKTRACK_BOUNDED` is never enabled by the GST.
+
+## 6.3 The flat-line grammar (ASCII, one line per node)
+
+```
+line        := head "/" arity { " " child } "\n"
+head        := op-name | "call:" qualified-name | "field" | "idx" | "slice" | "cast:" type | "sel" | ...
+child       := class-sym | "="                       # "=" : this child is hash-cons-equal to the previous child
+class-sym   := placeholder | fusion-state | leaf-class
+placeholder := "X"        # active input (non-param) variable
+             | "P"        # $param leaf
+             | "C"        # constant (any)           | "C0" "C1" "C2" "C3" "Chalf"   # value-specialized constants
+             | "U"        # unclassified differentiable sub-expression
+             | "M" | "T"  # matrix-valued | tensor (rank >= 3) sub-expression
+             | "D"        # Discrete (index, predicate, integer)
+fusion-state:= "F" ident                              # intermediate state of a fusion chain (e.g. Fneg, Fexpneg)
+leaf-class  := "K" digits                             # class of catalog leaf ordinal n (n = Gradient Tree leaf)
+```
+
+Examples (post-order, one node per line; `#id` prefix omitted in the pattern, kept in the text for diagnostics):
+
+| Source subexpression | Flat lines (bottom-up) |
+| :--- | :--- |
+| `sin(x)` | `call:sin/1 X` |
+| `x * x` | `mul/2 X =` |
+| `x ** 2` | `pow/2 X C2` |
+| `1 / (1 + exp(-z))` | `neg/1 U` -> `Fneg`; `call:exp/1 Fneg` -> `Fexpneg`; `add/2 C1 Fexpneg` -> `Fonep`; `div/2 C1 Fonep` -> **`Sigmoid`** |
+| `W @ x + b` | `matmul/2 P X` -> `M`; `add/2 M P` -> **`Affine`** |
+| `-sum(y * log(softmax(z)))` | `call:softmax/1 U` -> `Ksoftmax`; `call:log/1 Ksoftmax` -> `Flogsm`; `mul/2 D Flogsm`; `call:sum/1 ...`; `neg/1 ...` -> **`SoftmaxXent`** |
+
+## 6.4 Compiling the rule automaton (`GstRuleAutomaton`)
+
+At build time the Gradient Tree catalog (and the built-in fusion table) is compiled into flat transition patterns:
+
+```
+transition := (id, pattern_regex, from_classes, to_class, leaf_or_state, priority, verify_kind)
+```
+
+- **Pattern regex** is anchored (`^...$`), ASCII, with `RegexFlags::ASCII_ONLY | MULTILINE`. A child position accepts a *set* of class symbols (alternation, e.g. `[XPUM]`); `U` accepts any differentiable class.
+- **Priority** = number of non-placeholder tokens (more specific pattern wins); ties by catalog order (deterministic). This mirrors the regex engine's leftmost-first / priority-ordered fork semantics.
+- **Verify** (`verify_kind`): after a regex candidate, an exact structural check runs against the hash-consed node: arity, constant values for `C<v>` tokens, equality marker truth, shape/dtype constraints, and the Gradient Tree `DomainGuard`. A regex hit alone never decides a match (prefilter + verify, per the engine's strategy ladder).
+- **Set size**: the hot `RegexSet` holds only the transitions for the *fusion-trigger* heads (tens to low hundreds of patterns). The full-catalog text automaton (§6.6) covers 5660 automatically matchable leaves, which exceeds the engine default `RegexLimits.max_set_patterns = 4096`, so it is built as `ceil(5660 / 4096)` = 2 shards partitioned by head family (each shard a separate `RegexSet`, each node line tested only against the shard of its head; `ERR_RGX_SET_TOO_LARGE` is reported if a single head family alone exceeds the limit, in which case the deployment raises `max_set_patterns` for that shard). Shard assignment is by `head_sym`, so it is deterministic and independent of lane count.
+- **Compile once, share**: `regex_compile` is `ASYNC`; the immutable program is published with one release store and is `Send + Sync`, so every function task uses the same automaton. The compiled bytes are stored next to the `.vgt` file and keyed by the Gradient Tree SHA-256.
+
+### Built-in fusion families (examples; each target is a catalog leaf)
+
+| Fusion | Prefix-form pattern (child classes abstracted) | Fused leaf (catalog) | Why fuse |
+| :--- | :--- | :--- | :--- |
+| Sigmoid | `div(C1, add(C1, exp(neg(U))))` | `sigmoid s(x)` | derivative `s(1-s)` from saved output; avoids `exp` in backward |
+| Softplus | `log(add(C1, exp(U)))` | `softplus(x)` | derivative `sigma(x)`; stable form |
+| tanh via exp | `div(sub(exp(U), exp(neg(U))), add(exp(U), exp(neg(U))))` | `tanh(x)` | derivative `1 - tanh^2` |
+| SiLU | `mul(U, Sigmoid(U))` with `=` operand | `SiLU` | single kernel `s(1 + x(1-s))` |
+| GELU (erf / tanh / sigmoid forms) | `mul(U, Phi(U))`, tanh-polynomial form | `GELU` | `Phi + x phi` |
+| Softmax | `div(exp(U), sum(exp(U)))` / max-shifted form | `softmax` | Jacobian-vector `s ⊙ (g - <s,g>)` without forming `J` |
+| LogSumExp / log-softmax | `log(sum(exp(U)))` | `LogSumExp`, `log-softmax` | gradient is softmax |
+| **Softmax cross-entropy** | `neg(sum(mul(D, log(softmax(U)))))` | softmax cross-entropy | `dL/dz = s - y` (numerically stable) |
+| **BCE with logits** | `-(y*log(sigma(z)) + (1-y)*log(1-sigma(z)))` | BCE with logits | `dL/dz = sigma(z) - y` |
+| MSE / Huber / log-cosh | `mean(pow(sub(U, U), C2))`, piecewise forms | `MSE`, `Huber`, `Log-cosh` | single elementwise kernel |
+| LayerNorm / RMSNorm | `div(sub(U, mean(U)), sqrt(add(var(U), Ceps)))` | `Layer norm`, `RMS norm` | closed-form Jacobian `(1/sigma)(I - 11^T/n - yy^T/n)` |
+| Affine | `add(matmul(P, U), P)` | linear layer rule | `dW = g x^T`, `dx = W^T g`, `db = g` |
+| Attention | `matmul(softmax(div(matmul(U, transpose(U)), sqrt(Cd))), U)` | attention backward | `dS = P ⊙ (dP - rowsum(dP ⊙ P))` |
+| Cosine similarity | `div(dot(U, U), mul(norm(U), norm(U)))` | cosine similarity | closed-form gradient |
+| `x * x`, `1/x`, `sqrt(x)**-1` | `mul(U, =)`, `div(C1, U)` | `x**2`, reciprocal, `x**(-1/2)` | strength-reduced derivatives |
+| `log(1 + x)`, `exp(x) - 1` | `log(add(C1, U))`, `sub(exp(U), C1)` | `log1p`, `expm1` forms | stable near 0 |
+
+## 6.5 Level-wavefront batching (async, lane-parallel)
+
+Nodes of equal `height` are independent, so stage B runs **one batch per height level**: all lines of level `h` are matched together (`RegexSet.matches` per line, sharded over `2^k` lanes), then level `h+1` starts. Across *functions* there is no ordering at all. Lane count follows the regex engine's rule `k = min(n - min + 1, MAX_PARALLEL_LANES)`; on wide targets the engine may select its divergent (`SIME`/`MIME`) execution for large batches; results are independent of lane count (the engine's determinism contract).
+
+## 6.6 Textual matching path (`$eval`, strings, custom expressions)
+
+For expression **text** there is no AST yet. The GST uses the regex engine as a **lexer**:
+
+```
+token regex (ASCII_ONLY, BYTES), one RegexSet over token classes:
+  NUMBER   ::= (?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?
+  IDENT    ::= [A-Za-z_][A-Za-z_0-9]*
+  OP       ::= \*\*|//|@\*|@@|\*@|<-{1,3}|-{1,3}>|[-+*/%@^<>=!&|(),\[\]:.]
+  STRING   ::= "(?:[^"\\]|\\.)*"
+```
+
+`regex_find_iter` yields tokens in `O(N)`; a Pratt parser (the compiler's own expression parser, operator table of `operations.md`) builds the AST; the result then follows stage A-E. The `$eval` path is capped: pattern/text length limits (`size_limit`), `nest_limit`, and a text-size limit (`GstError::TextTooLarge`); plans for `$eval` strings are cached by the **canonical hash** of the token stream so repeated REPL expressions pay nothing after the first run. Because only linear-time engines are used, **hostile input cannot trigger ReDoS** (engine contract §14.5 / §21.3).
+
+## 6.7 Intrinsic binding table (`GstBindingTable`)
+
+A static table mapping **language intrinsics and library functions** to Gradient Tree leaf names, used for leaves that cannot be recognized from expression shape alone (the `descr` class of §5.4):
+
+| Family | Bound intrinsics / modules |
+| :--- | :--- |
+| Matrix / tensor operators | `@`/`$matmul`, `@*`/`$elemul`, `@@`/`$tprod`/`$tensorproduct`, `*@`/`$dotprod`/`$dotproduct`, `$einsum`, `$eigval`, `$eigvec`, `$diagconv` |
+| Linear algebra | `$std::linalg` decompositions/solvers/vectors/matrices/tensors/polynomials libraries ([`std-linalg-*`](../../../std/math/)) |
+| Advanced math | `$std::advmath` calculus-limits, series-approx, roots-optimize, diffeq, geometry-fields, combinatorics-prob libraries |
+| Special functions / statistics | `$std::math`, `$std::numerics` special-function and distribution calls |
+| Layers / activations / losses / optimizers | `$std::dl` layer, functional, optimizer and distribution libraries; the Sentinel activation registry (`Activation("<name>")`) via `NamedClass` |
+| Frozen ML | `$std::ml` estimators are `StopGrad` (frozen `$static`) inside `$ppl` |
+
+An intrinsic with **no** binding and no shape match is `Opaque` (§4.6).
+
+---
+
+# 7. EINSUM EQUATIONS: REGEX-PARSED, SYMBOLICALLY DIFFERENTIATED
+
+`$einsum(eq, A, B, ...)` equations are already parsed by the regex engine (tensor-engine; `E9005` on parse error). The GST reuses that parse and derives backward equations **without numeric work**:
+
+```
+eq = "i1 i2 ..., j1 j2 ... -> o1 o2 ..."            # operand index lists and output list
+backward wrt operand A:   eq_A = "<out indices>, <other operands' indices> -> <A's indices>"
+                          grad_A = einsum(eq_A, G, B, ...)
+```
+
+Examples: `ij,jk->ik` (matmul): `grad_A = einsum("ik,jk->ij", G, B)`, `grad_B = einsum("ij,ik->jk", A, G)`. Indices that appear in `A` but in no other operand nor in the output (summed-out singletons) become **broadcast** dimensions in the adjoint (`GstFlag::Broadcast`). Repeated indices within one operand (diagonal/trace forms like `ii->i`) differentiate to the `$diagconv` view. The contraction order planner of the tensor engine is reused for the backward equation, so forward and backward share the same minimization of FLOPs then memory.
+
+---
+
+# 8. PLANNING: ACTIVITY, RESIDUALS, CSE, FUSION, MEMORY
+
+## 8.1 Activity analysis (the largest single saving)
+
+- **Varied**: forward pass over the GST — a node is `Varied` iff it depends on an active input (`$param` slot or requested `wrt`).
+- **Useful**: backward pass from the outputs — a node is `Useful` iff it can reach an output being differentiated.
+- **Active = Varied ∧ Useful**. Only active nodes get adjoint slots and backward steps; everything else (data preprocessing, masks, frozen-ML branches, label handling) runs forward-only. Both passes are bit-parallel over the region index array (`O(nodes / 64)` words) — one linear sweep each.
+
+## 8.2 Minimal residual sets
+
+Each Gradient Tree leaf's compiled `RuleProgram` declares which of `In(k)` (inputs) and the **output** it reads. The planner derives `ResidualKind` per node from that static usage (the table is built lazily and cached per leaf ordinal):
+
+| Rule family | Typical residual |
+| :--- | :--- |
+| sigmoid, tanh, exp, softmax | `SaveOutput` (derivative is a function of the output) |
+| ReLU, hard-clip, max-pool | `SaveMask1b` (1 bit per element) |
+| log, reciprocal, power, sin/cos | `SaveInput` |
+| matmul | `SaveBoth` (both operands) |
+| LayerNorm / RMSNorm | `SaveStats` (mean, inverse std, normalized output) |
+| cheap elementwise (C0/C1 cost) with expensive residual | `Recompute` (planner choice, §8.5) |
+
+The residual set is the union over active nodes, **deduplicated by hash-cons id** (an input saved for two consumers is stored once).
+
+## 8.3 CSE of adjoints and derivative expressions
+
+Because the GST is hash-consed, `f(u)` used twice has one node: its adjoint **accumulates once** (`accumulate = 1`, fan-out) and its derivative program is emitted once. The Gradient Tree's `GradMemoCache` memoizes `ExprId -> derivative ExprId` across functions in the same epoch.
+
+## 8.4 Elementwise-chain fusion
+
+A maximal chain of `Scalar`/`Diagonal` leaves (Jacobian kind from the Gradient Tree branch metadata) with single consumers is fused: the backward becomes **one kernel** computing `g * f1'(x1) * f2'(x2) * ...` with a single read of each residual and a single write. Dense/matrix leaves (`Dense`, `MatrixValued`) terminate a chain. This composes with existing vectorization passes (compilation-engine §4.2) and Tier-3 JIT auto-vectorization.
+
+## 8.5 Memory planning
+
+- **Adjoint slot coloring**: live ranges of adjoints in reverse schedule order form an interval graph; slots are assigned by greedy interval coloring so peak `adjoint_bytes` equals the maximum overlap, not the sum.
+- **In-place accumulation** when a node has a single consumer and the adjoint shape matches (`accumulate = 0`, overwrite).
+- **Checkpoint hints** from per-node `CostClass` and residual bytes: recompute cheap-but-large residuals (`C0`/`C1` cost) and save expensive-but-small ones; the decision feeds WUBE `SelectiveCheckpointPlan` rules (`SaveInVramTier1`, `RecomputeInTier0Sram`, `AsyncMigrateToDramTier2`, ...). Tier placement of tape slabs follows `__wube_preg_slot_map__`.
+- **Sparse GST**: arrays sized by region, not AST (§3).
+
+## 8.6 Compute savings summary
+
+| Technique | Saves |
+| :--- | :--- |
+| Activity analysis | all adjoints/kernels for non-param-reachable code |
+| Fused composite rules | extra kernels, unstable intermediates (`s - y`, normalization Jacobians) |
+| Chain fusion | memory traffic: one pass instead of one per op |
+| Minimal residuals + masks | forward memory (1 bit instead of 32 for ReLU-type) |
+| Hash-consed CSE | duplicate derivative work |
+| Branch recording (1 bit) | skip untaken-branch backward entirely |
+| Plan caching (`grad_plan` query) | all matching/planning work on every step after the first |
+
+---
+
+# 9. INTERPROCEDURAL ANALYSIS & INCREMENTALITY
+
+- **Summaries are queries**: `grad_summary(def_id, typed_ast_hash, gradient_tree_sha)`. A callee's summary is awaited through a `$handle` (data-flow dependency), never through a barrier. SCCs are processed in dependency order; recursion iterates `out_depends_on_in` to a fixed point (monotone, finite lattice).
+- **Invalidation granularity** follows compilation-engine §17.3: editing a function body invalidates that function's GST, summary, plans and emitted code; editing a *signature* invalidates callers' summaries; a **Gradient Tree epoch/SHA change** (new or patched rule) invalidates exactly the GSTs that used a changed leaf (the GST records `rule` ordinals; the patch lists retired ordinals).
+- **Cache keys** include the Gradient Tree SHA-256, so a cold and a warm build produce byte-identical plans (determinism contract).
+- **Generics**: one GST per instantiation; shared rule programs via the Gradient Tree hash-consing, so the cost of N instantiations is N small GST arrays, not N rule compilations.
+
+---
+
+# 10. CLASS-LEVEL & `$ppl`-LEVEL SYNTHESIS
+
+```
+for each $cls C:
+    active_inputs(C) = union of {param-kind fields}                      # $param/$pbuf/$preg/$plist/$pdict/$pshard/$pslice/$parray
+    for each $mtd m of C:
+        summary(m)  = build_function_summary(m, active_inputs(C))
+    ClassGradSummary(C) = { methods: summary(m), param_slots: union, forward_entry: m_fwd, backward_entries: m_bwd }
+for each $ppl P:
+    stages    = P.stage_list                                              # differentiable stages
+    for each edge between stages: verify param/pbuf flow with GST reachability  # E6003 if cut
+    plan(P)   = compose(stage plans) in reverse order with $spec_predict lookahead
+```
+
+`verify_ppl_gradient_continuity` is thus a **single reachability query** on the GST: for every `$param` slot reachable to the loss, there must exist a path whose every node has `diff_kind ∈ {Differentiable, PiecewiseDiff}`; otherwise the first `Discrete`/`Opaque` node on the path is reported as `GradientPathCutError (E6003)` with its source span.
+
+---
+
+# 11. ASYNC EXECUTION MODEL
+
+## 11.1 Task graph
+
+| Task | Key | Depends on | Sync? |
+| :--- | :--- | :--- | :--- |
+| `gst_build` | `(def_id, typed_ast_hash)` | typed AST | no |
+| `gst_match_level[h]` | `(def_id, h)` | level `h-1` | no (intra-function data-flow) |
+| `gst_summary` | `(def_id, tree_sha)` | callee summaries (`$handle`) | no |
+| `gst_plan` | `(def_id, wrt_hash, mode, O)` | summary | no |
+| `gst_emit` | `(def_id, target, mcpu, features)` | plan | no |
+| publish | atomic release store of the finished object into the query cache | task done | **commit point only** |
+
+## 11.2 Synchronization inventory
+
+| Point | Kind | Origin |
+| :--- | :--- | :--- |
+| Module DAG gate, symbol-table epoch commit | existing SYNC-GATEs | compilation-engine §1.4 |
+| Query-result publish | 1 atomic release store | per finished task |
+| Regex automaton publish | 1 atomic release store | once per Gradient Tree SHA |
+| Plan consumption by WUBE | existing `__pipeline__` slot commit gate for `@param.chg` | WUBE §9 |
+| Everything else | **none** (wait-free reads of immutable snapshots) | — |
+
+## 11.3 Ordering, lanes, backpressure
+
+- Every call carries a `$tc` coordinate; independent functions advance without global barriers. Matching lanes are `2^k` as in the regex engine; each lane owns a private regex `Cache` (checked out lock-free; at most `N` caches for `N` workers).
+- Compile-side work obeys the host engines' **background budget** convention (<= 15% for helper lanes) and the `$rate_limiter` token bucket when the plan cache is cold and a large module is compiled.
+- A bounded MPSC ring feeds the build lanes; when full, producers receive backpressure (`GstError::QueueFull`), never unbounded growth.
+
+## 11.4 Epoch-based reclamation
+
+Plans are referenced by in-flight training steps. Each step pins the epoch of the plan it uses (`got_epoch++` EBR as in WUBE's `$async_shadow_ring`); when a function is recompiled (hot reload, REPL redefinition, Gradient Tree patch), the **new plan is published immediately** and the **old one is reclaimed when no pin remains**. A step already running keeps its (consistent) old plan to completion.
+
+## 11.5 Interpreter / JIT specifics
+
+- **Lazy planning**: the first `backward()`/`$grad` request on a function creates its summary and plan on a worker lane; the requesting step either awaits the `$handle` or runs the **Tier-1 generic tape fallback** while the plan compiles — it never blocks the executing routine (same rule as JIT compilation requests).
+- **Tier-1 bytecode**: gradient plans lower to register bytecode with a reserved `GRAD_*` opcode group (PENDING CONVENTION: the sample ISA of interpreter-engine §3.2 lists opcodes `0x01..0x60`; this spec proposes `0x70..0x7F` for `GRAD_RULE`, `GRAD_ACC`, `GRAD_TAPE_PUSH`, `GRAD_TAPE_POP`, `GRAD_BRANCH_BIT`, `GRAD_FUSED_EW`, `GRAD_CKPT`, `GRAD_ADJ_ZERO`).
+- **Tier-2**: stencils for `GRAD_FUSED_EW` and `GRAD_ACC` (copy-and-patch of the fused elementwise kernel).
+- **Tier-3**: derivative nodes are inserted into the sea-of-nodes graph, so vectorization, LICM and escape analysis apply. Phase-0 `__wube_jit__` / `__wube_jit_kernel_table__` pre-compile the fused VJP + `@param.chg` kernels **from the same cached plan** (OSR bypass); no re-matching.
+- **Deopt**: a guard on shape/dtype/branch assumptions that fails raises `$deopt` back to Tier-1 with the generic tape; the plan is re-specialized in the background.
+
+## 11.6 Determinism
+
+GST node numbering is the AST id; region dense indices are assigned in post-order; sets (`Varied`, `Useful`, plan steps) are emitted in sorted order; regex candidate ties resolve by (priority, catalog ordinal); no map iteration order or completion order influences any output. A cold build and a warm (cached) build produce identical plans (`--verify-determinism`).
+
+---
+
+# 12. EMISSION: VIR, BYTECODE, FUSED KERNELS & THE WUBE HANDOFF
+
+## 12.1 What WUBE receives
+
+| WUBE input | GST output |
+| :--- | :--- |
+| `BackpropMode::ReverseAutodiffVJP` | `GradPlan` with `mode = Reverse`: residual set, backward step list, `param_targets` |
+| `ForwardAD_JVP` | `mode = Forward`: tangent steps from the same rule programs (`tangent`), dual-number kernels |
+| `CheckpointedVJP`, `ReversibleO1` | plan + checkpoint hints (§8.5); reversible blocks supply their own inverse |
+| `SyntheticGradientDNI`, `ForwardForwardFF`, `PredictiveCodingPC`, `EquilibriumPropEP`, `DFA/FA` | `Local*` modes: per-layer sub-plans (no global tape); `StopGrad` boundaries between layers |
+| `@grad.acc` / `@param.chg` | `param_targets`: `(param slot, adjoint slot)` pairs; accumulation order is deterministic |
+| `AdaptiveGradClipper`, `GradScaler`, grad audit | per-step `CostClass` and kernel boundaries; audit hooks attach at `GradPlanStep` boundaries (`on_pre_vjp` / `on_post_vjp` receive the `RuleRef`) |
+| `E6001`, `E6002`, `E6003` checks | implemented on the GST (§10) |
+
+## 12.2 VIR `grad.*` group (PENDING CONVENTION)
+
+The VIR instruction catalog (compilation-engine §3.4) lists `buf.*`, `tc.*`, `cache.*`, `async.*`, `vmem.*`, ... This spec proposes an additive group, all pure/inline except tape growth which is a `vmem` operation:
+
+| Instruction | Meaning |
+| :--- | :--- |
+| `grad.rule @leaf, args...` | apply catalog rule (inlined program) |
+| `grad.acc %slot, %val` | adjoint accumulate (`+=`) |
+| `grad.zero %slot` | clear an adjoint slot |
+| `grad.tape.push %stack, %val` / `grad.tape.pop` | dynamic residual stack |
+| `grad.branch.bit %bit` / `grad.branch.get` | record/read control-flow decision |
+| `grad.fused.ew @chain, args...` | fused elementwise backward chain |
+| `grad.ckpt %id, tier` | checkpoint boundary with `$vmem` tier |
+
+The binary VIR (`.virb`) carries the plan in a versioned section so LTO/caches keep it; textual `.vir` shows the group for `--emit=ir`.
+
+---
+
+# 13. PUBLIC API (`$std::tree::grad::shadow`)
+
+```vetra
+at $env:$path::$default <- "std.tree.grad" get { "GradientTree", "RuleRef", "GradEmitter", "GradMemoCache", "GradAsyncService", "ExprDag" }
+
+$struct: GstConfig {
+    $field: u32 max_region_nodes;          # safety cap, default 4_194_304
+    $field: u32 inline_budget;             # callee inline threshold (VIR cost units)
+    $field: u8  strict_domains;            # 1 = report E8122-type notes as errors
+    $field: u8  allow_numeric_fallback;    # complex-step / finite-difference on Opaque active nodes
+    $field: u32 lanes_pow2;                # 2^k matching lanes
+    $field: u32 max_eval_text_bytes;       # $eval text cap
+}
+
+$cls: "GstRuleAutomaton" {                 # compiled RegexSet of transitions
+    $static $method: "compile"(&GradientTree tree, &RegexLimits limits) -> $handle[Result[$own GstRuleAutomaton, GstMatchError]];   # ASYNC, shared immutable
+    $mtd:"candidates"($self_ref, &str flat_line) -> $list[u32];                                                                     # RegexSet.matches
+    $mtd:"transition"($self_ref, u32 id) -> (u16 to_class, u32 leaf_or_state, u16 priority, u8 verify_kind);
+    $mtd:"tree_sha"($self_ref) -> $arr[u8];
+}
+
+$cls: "GradShadowTree" {                   # one per function / method instantiation
+    $field: u64 $_def_id_$;
+    $field: u32 $_region_nodes_$;
+    $mtd:"hot"($self_ref, u32 ast_id) -> Option[GstNodeHot];
+    $mtd:"rule_of"($self_ref, u32 ast_id) -> Option[RuleRef];
+    $mtd:"is_active"($self_ref, u32 ast_id) -> bool;
+    $mtd:"path_cut"($self_ref, u32 param_slot, u32 output_node) -> Option[u32];                     # first Discrete/Opaque node on a param->loss path
+    $mtd:"summary"($self_ref) -> &FunctionGradSummary;
+}
+
+$cls: "GradShadowBuilder" {
+    $static $method: "new"(&GradientTree tree, &GstRuleAutomaton automaton, GstConfig cfg) -> GradShadowBuilder;
+    $async $mtd:"build"($self_ref, u64 def_id, &AstArena ast, u64 tc) -> $handle[Result[GradShadowTree, GstError]];      # stages A-C
+    $async $mtd:"build_text"($self_ref, &str expr_text, u64 tc) -> $handle[Result[GradShadowTree, GstError]];            # regex lexer path
+}
+
+$cls: "GstPlanner" {
+    $static $method: "new"(&GradientTree tree) -> GstPlanner;
+    $async $mtd:"plan"($self_ref, &GradShadowTree gst, &$arr[u32] wrt_slots, GradMode mode, u64 tc) -> $handle[Result[GradPlan, GstError]];   # stage D
+}
+
+$cls: "GstEmitter" {
+    $static $method: "new"(&GradEmitter emitter) -> GstEmitter;
+    $async $mtd:"emit_vir"($self_ref, &GradPlan plan, u64 tc) -> $handle[Result[$buf[u8], GstError]];                    # grad.* VIR / .virb section
+    $async $mtd:"emit_bytecode"($self_ref, &GradPlan plan, u64 tc) -> $handle[Result[$buf[u8], GstError]];               # Tier-1 GRAD_* ops
+    $async $mtd:"emit_fused_kernels"($self_ref, &GradPlan plan, u64 tc) -> $handle[Result[$arr[u32], GstError]];         # Tier-2/3 kernel ids
+}
+
+$cls: "GstAsyncService" {                  # query-cached async front
+    $static $method: "start"(&GradientTree tree, GstConfig cfg) -> GstAsyncService;
+    $async $mtd:"summary"($self_ref, u64 def_id, u64 tc) -> $handle[Result[FunctionGradSummary, GstError]];
+    $async $mtd:"plan"($self_ref, u64 def_id, &$arr[u32] wrt, GradMode mode, u64 tc) -> $handle[Result[GradPlan, GstError]];
+    $async $mtd:"eval_plan"($self_ref, &str expr_text, GradMode mode, u64 tc) -> $handle[Result[GradPlan, GstError]];    # $eval path, canonical-hash cached
+    $async $mtd:"invalidate"(&mut self, u64 def_id, u64 tc) -> $handle[u32];                                             # EBR-retire old plans
+    $mtd:"pin"($self_ref, u64 plan_hash) -> GradPlanGuard;                                                                # reader pin for an in-flight step
+    $mtd:"stats"($self_ref) -> GstStats;
+}
+
+$cls: "GradPlanGuard" {                 # RAII pin of a plan version (EBR)
+    $field: u64 $_plan_hash_$;
+    $field: u32 $_pinned_epoch_$;
+    $mtd:"plan"($self_ref) -> &GradPlan;
+}
+
+$struct: GstStats { u64 functions; u64 nodes; u64 active_nodes; u64 phf_hits; u64 regex_candidates; u64 regex_verified; u64 plan_cache_hits; u64 numeric_fallbacks; }
+```
+
+---
+
+# 14. FORMAL STATE MACHINE (`$stmac`): `gst_function_lifecycle_fsm`
+
+```vetra
+$struct: $state_gst_unseen          { $id: 0; u64 def_id; }
+$struct: $state_gst_classifying     { $id: 1; u32 visited; u32 total; }
+$struct: $state_gst_matching        { $id: 2; u32 level; u32 max_height; }
+$struct: $state_gst_activity        { $id: 3; u32 varied; u32 useful; }
+$struct: $state_gst_summarizing     { $id: 4; u32 awaiting_callees; }
+$struct: $state_gst_planned         { $id: 5; u32 n_steps; u64 residual_bytes; }
+$struct: $state_gst_emitted         { $id: 6; u64 plan_hash; }
+$struct: $state_gst_stale           { $id: 7; u64 old_plan_hash; u32 pins; }
+$struct: $state_gst_failed          { $id: 8; str error_code; u32 node; }
+
+$stmac: ($name <- "gst_function_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_gst_unseen;
+
+    $transition: ($from <- &$state_gst_unseen,      $to <- &$state_gst_classifying, $guard <- (build_requested == true))      { $current_state <- &$state_gst_classifying; }
+    $transition: ($from <- &$state_gst_classifying, $to <- &$state_gst_matching,    $guard <- (all_nodes_classified == true)) { $current_state <- &$state_gst_matching; }
+    $transition: ($from <- &$state_gst_matching,    $to <- &$state_gst_matching,    $guard <- (next_level_ready == true))     { $current_state <- &$state_gst_matching; }
+    $transition: ($from <- &$state_gst_matching,    $to <- &$state_gst_activity,    $guard <- (all_levels_matched == true))   { $current_state <- &$state_gst_activity; }
+    $transition: ($from <- &$state_gst_matching,    $to <- &$state_gst_failed,      $guard <- (opaque_on_active_path == true)){ $current_state <- &$state_gst_failed; }
+    $transition: ($from <- &$state_gst_activity,    $to <- &$state_gst_summarizing, $guard <- (activity_done == true))        { $current_state <- &$state_gst_summarizing; }
+    $transition: ($from <- &$state_gst_summarizing, $to <- &$state_gst_planned,     $guard <- (callee_summaries_ready == true)){ $current_state <- &$state_gst_planned; }
+    $transition: ($from <- &$state_gst_planned,     $to <- &$state_gst_emitted,     $guard <- (code_published == true))       { $current_state <- &$state_gst_emitted; }
+    $transition: ($from <- &$state_gst_emitted,     $to <- &$state_gst_stale,       $guard <- (source_or_rule_changed == true)){ $current_state <- &$state_gst_stale; }
+    $transition: ($from <- &$state_gst_stale,       $to <- &$state_gst_classifying, $guard <- (rebuild_requested == true))    { $current_state <- &$state_gst_classifying; }
+}
+```
+
+---
+
+# 15. ERRORS
+
+Reused: `E6001` `NonParametricContainerError`, `E6002` `PplStaticViolationError`, `E6003` `GradientPathCutError`, `E6006` `GradientOverflowNanError` (propagated from WUBE), regex `E9290..E9299` (carried inside `GstMatchError`), tensor `E9005` (einsum parse). New engine errors use the next free sub-band of the DL block (`E6000..E6499`; `WubeError` owns `E6100..E6129`):
+
+> **PENDING CONVENTION**: `GstError` -> `E6130..E6159` has no registry row yet. The band is proposed as the first free slot after `WubeError`.
+
+```vetra
+@error_band("E6130..E6159")
+$enum: GstError : u16 {
+    GstOpaqueOnActivePath,       # E6130: Opaque callee/intrinsic on a param->loss path, no @grad_rule, fallback disabled
+    GstNoRuleForNode,            # E6131: no catalog leaf and no structural rule for an active node
+    GstDomainViolation,          # E6132: static domain guard violated (e.g. asin(2.0)) in strict mode
+    GstNonDifferentiablePoint,   # E6133: kink/jump at a statically known point in strict mode
+    GstTextTooLarge,             # E6134: $eval text over max_eval_text_bytes
+    GstTextLexError,             # E6135: regex lexer could not tokenize (offset + snippet)
+    GstQueueFull,                # E6136: build queue backpressure
+    GstRegionTooLarge,           # E6137: region exceeds max_region_nodes
+    GstSummaryCycleDiverged,     # E6138: SCC summary iteration did not converge (internal)
+    GstPlanInvalidated,          # E6139: plan replaced while pinned (informational for stale guards)
+    GstBindingConflict,          # E6140: two @grad_rule bindings or binding vs catalog conflict
+    GstShapeMismatch,            # E6141: adjoint shape does not match primal shape after broadcast
+    GstEinsumBackwardFailed,     # E6142: backward einsum equation could not be derived
+    GstTreeShaMismatch           # E6143: plan cached against a different Gradient Tree SHA
+}
+
+$struct: GstMatchError { u32 code; str error_id; u32 regex_err; str pattern_snippet; str message; }   # wraps E9290..E9299
+```
+
+| Condition | Result |
+| :--- | :--- |
+| `$param` -> loss path crosses a `Discrete`/`Opaque` node | `E6003` with the first cut node's span (all modes) |
+| Non-parametric container receives a gradient | `E6001` |
+| Mutation of a captured non-parametric container inside `$ppl` | `E6002` |
+| Non-finite gradient at run time | `E6006` (WUBE divergence recovery; plan unaffected) |
+| Regex automaton build fails (size limit, set too large) | `GstMatchError` wrapping `ERR_RGX_SIZE_LIMIT` / `ERR_RGX_SET_TOO_LARGE`; matcher falls back to PHF + structural only (still correct, fewer fusions) |
+
+---
+
+# 16. EXPORTS & WORKED EXAMPLES
+
+```vetra
+$export: {
+    $enum:   { GstDiffKind, GstMatchSource, GstExprKind, GstStmtKind, GstFlag, ResidualKind, GradMode, GstError },
+    $struct: { GstNodeHot, GstNodeCold, GradPlanStep, GradPlan, FunctionGradSummary, GstConfig, GstStats, GstMatchError,
+               $state_gst_unseen, $state_gst_classifying, $state_gst_matching, $state_gst_activity, $state_gst_summarizing,
+               $state_gst_planned, $state_gst_emitted, $state_gst_stale, $state_gst_failed },
+    $obj:    { GstRuleAutomaton, GradShadowTree, GradShadowBuilder, GstPlanner, GstEmitter, GstAsyncService, GradPlanGuard },
+    $stmac:  { gst_function_lifecycle_fsm }
+};
+```
+
+## 16.1 Example A — a class with `$param` fields, fused matching and a branch
+
+Source:
+
+```vetra
+$cls: "TinyClassifier" {
+    $field: $param[float32] W;          # Mat (C x D)
+    $field: $param[float32] b;          # Vec (C)
+
+    $mtd:"loss"($self_ref, Mat[float32] x, Vec[float32] y_onehot, f32 lr_scale) -> f32 {
+        $var: Vec[float32] z <- self.W @ x + self.b;                 # Affine fusion
+        $var: f32 l <- -sum(y_onehot * log(softmax(z)));             # SoftmaxXent fusion
+        $if (lr_scale > 1.0) { l <- l * lr_scale; }                  # predicate Discrete, 1 bit on tape
+        $ret l;
+    }
+}
+```
+
+GST (bottom-up; `src` = match source; node ids illustrative):
+
+| id | Flat line | class | `diff_kind` | rule / fusion | `src` |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `field/1 P` (self.W) | `P` | Differentiable | param slot W | — |
+| 2 | `matmul/2 P X` | `M` | Differentiable | matmul rule | `PhfExact` |
+| 3 | `field/1 P` (self.b) | `P` | Differentiable | param slot b | — |
+| 4 | `add/2 M P` | **`Affine`** | Differentiable | Affine fusion (`dW = g x^T`, `dx = W^T g`, `db = g`) | `RegexFusion` |
+| 5 | `call:softmax/1 Affine` | `Ksoftmax` | Differentiable | softmax | `PhfExact` |
+| 6 | `call:log/1 Ksoftmax` | `Flogsm` | Differentiable | (intermediate) | `RegexFusion` |
+| 7 | `mul/2 D Flogsm` | `Fmulrow` | Differentiable | (intermediate; `y_onehot` is `Constant`) | `RegexFusion` |
+| 8 | `call:sum/1 Fmulrow`, `neg/1 ...` | **`SoftmaxXent`** | Differentiable | softmax cross-entropy: `dz = s - y` | `RegexFusion` |
+| 9 | `cmp:gt/2 D C` | `D` | Discrete | predicate (no gradient) | — |
+| 10 | `mul/2 SoftmaxXent D` (inside `$if`) | `U` | Differentiable | product rule; branch-gated | `PhfExact` |
+
+Activity: `Varied` = {1,2,3,4,5,...,8,10}; `Useful` = nodes reaching the returned `l`; `y_onehot`, `lr_scale`, node 9 are not active. Plan: residuals = `{x, softmax output s (SaveOutput)}` (the softmax output is also the cross-entropy residual: one slot), 1 branch bit; steps (reverse): `SoftmaxXent` (`dz = s - y`, **fused: replaces softmax + log + mul + sum + neg backward**), `Affine` (`dW`, `dx` not needed because `x` is not active, `db`), branch scale. `param_targets = {(slot W, adj dW), (slot b, adj db)}` feeding `@grad.acc` into `$preg`.
+
+## 16.2 Example B — build, plan, and consume asynchronously
+
+```vetra
+at $env:$path::$default <- "std.tree.grad" get { "GradShadowBuilder", "GstPlanner", "GstEmitter", "GstRuleAutomaton", "GstAsyncService" }
+
+$async $fn:"compile_gradient"(&GstAsyncService svc, u64 def_id, &$arr[u32] wrt_slots, u64 tc) -> Result[GradPlan, GstError] {
+    $var: $handle[Result[FunctionGradSummary, GstError]] hs <- svc.summary(def_id, tc);       # async, query-cached
+    $var: FunctionGradSummary sm <- $await hs?;
+    $if (sm.differentiable == 0u8) { $ret Err(GstError::GstNoRuleForNode); }
+    $var: $handle[Result[GradPlan, GstError]] hp <- svc.plan(def_id, wrt_slots, GradMode::Reverse, tc);
+    $ret $await hp;
+}
+```
+
+## 16.3 Example C — `$eval` text through the regex lexer
+
+```vetra
+$async $fn:"repl_grad"(&GstAsyncService svc, u64 tc) -> Result[GradPlan, GstError] {
+    $var: $handle[Result[GradPlan, GstError]] h <- svc.eval_plan("sum((W @ x - y) ** 2)", GradMode::Reverse, tc);   # lex -> parse -> match -> plan, cached by canonical token hash
+    $ret $await h;
+}
+```
+
+Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `PhfExact` leaves + MSE fusion (`mean(pow(sub(U,U),C2))` after `sum` -> scaled MSE). Backward: `2 (Wx - y)` then `dW = g x^T`.
+
+## 16.4 Example D — equality marker and strength reduction
+
+`x * x` yields the line `mul/2 X =`; the pattern `^mul/2 [XPUM] =$` (no backreference) selects the `x**2` leaf (derivative `2x`) instead of the generic product rule (`x' x + x x'`), and the verify step confirms hash-cons equality of the two operands.
+
+---
+
+# 17. REFERENCE ADDENDUM
+
+## 17.1 Complexity & contract matrix
+
+| Operation | Complexity | Memory | Concurrency | Errors |
+| :--- | :--- | :--- | :--- | :--- |
+| Stage A classify (iterative post-order) | `O(nodes)` | `O(depth)` stack + region arrays | per function, independent | `E6137` |
+| Stage B match | `O(region)` PHF probes + `O(F)` regex lines (`F` = fusion-trigger nodes), levelized | automaton shared, per-lane regex `Cache` | lane-parallel per level | `E6131`, `GstMatchError` |
+| Stage C activity | `O(region / 64)` words x 2 sweeps | 2 bitsets | per function | — |
+| Stage D plan | `O(region log region)` (coloring, scheduling) | adjoint arena = peak overlap | per function/mode | `E6141` |
+| Stage E emit | `O(program bytes)` | code cache | per function/target | — |
+| `$eval` path | `O(N)` lex + parse + above | text cap | per request, canonical-hash cached | `E6134`, `E6135` |
+| Plan lookup (warm) | `O(1)` hash | — | wait-free | — |
+
+## 17.2 Parity map
+
+| Capability | PyTorch autograd | JAX | Enzyme (LLVM-level) | Tapenade / source-to-source | **Vetra GST** |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| When differentiated | at run time (tape) | trace -> jaxpr transform | at IR compile time | at source compile time | **compile time (phase 5.5)** + interpreter lazy plans |
+| Rule registry | `derivatives.yaml` codegen | per-primitive JVP/VJP rules | built-in intrinsics rules | built-in | **Gradient Tree** (frozen, hash-indexed, mmap) |
+| Pattern fusion | limited (fused ops by hand) | XLA fusion after the fact | LLVM optimizations | manual | **regex/automaton fusion with verification** |
+| Activity analysis | implicit (`requires_grad`) | via `stop_gradient` / argnums | explicit activity annotations | explicit | **explicit, bit-parallel** |
+| Control flow | recorded dynamically | `lax.cond/scan` required | native | native | **native (branch bit, reverse loops, residual stack)** |
+| Async | stream-based | async dispatch | none | none | **query-level async, wait-free reads** |
+
+## 17.3 Edge cases & invariants
+
+1. **Regex never decides alone**: a regex candidate is always verified structurally; false positives are impossible by construction, false negatives only cost fusion (the node still matches via PHF/structural).
+2. **Non-regular constraints** (equal operands, constant values, shapes) are checked in *verify*, not encoded as backreferences.
+3. **`Discrete` on a param->loss path** is an error (`E6003`), never silently a zero gradient; an explicit `@stop_grad` (PENDING CONVENTION spelling) is the only way to cut a path on purpose.
+4. **`@grad_rule` (PENDING CONVENTION)** binds a user derivative to a function; it participates in plan keys (a changed rule invalidates dependents).
+5. **Sub-gradient conventions** (ReLU at 0, `|x|` at 0, max ties) come from the Gradient Tree catalog text; `strict_domains` turns them into errors.
+6. **Aliasing**: `$param` slots are unique ids; the borrow checker (phase 5) guarantees no aliasing writes, so adjoint accumulation into a slot is race-free per `$tc` lane and deterministic across lanes by fixed accumulation order.
+7. **Numeric fallback** nodes are flagged and counted in `GstStats.numeric_fallbacks`; production profiles may forbid them (`allow_numeric_fallback = 0`).
+8. **Catalog entries marked `NoClosedForm` / `Distributional`** keep that status in the GST (no numeric tensor is ever invented for them).
+9. **Regex automaton unavailable** (build failed): matching degrades to PHF + structural; plans stay correct.
+10. **Hot reload / REPL redefinition** publishes a new plan and retires the old one by EBR; running steps are unaffected.
+
+## 17.4 Test & benchmark plan
+
+| Test | Assertion |
+| :--- | :--- |
+| **Differential correctness** | for random expression DAGs over the catalog's elementary + special functions, GST reverse gradient == forward JVP == central finite difference (f64) within tolerance; second order vs Hessian-vector |
+| **Catalog coverage** | every automatically matchable catalog leaf (`call`/`operator`/`named`/`rule`) has at least one generated test expression that resolves to that leaf; every `descr` leaf is reachable through the binding table or an explicit `@grad_rule` test |
+| **Fusion soundness** | each fusion family: fused gradient == unfused gradient on random inputs including extremes (stability) |
+| **Regex determinism** | match results identical across lane counts, chunking and thread counts |
+| **Untrusted text** | adversarial `$eval` strings (deep nesting, huge repetition) terminate linearly; hit limits cleanly |
+| **Async ordering** | results independent of task completion order; `$tc`-ordered replays identical |
+| **Incrementality** | editing one function invalidates only its GST/summary/plan/code (and callers on signature change); Gradient Tree patch invalidates only dependents |
+| **Memory** | peak adjoint bytes == max live overlap (target); residual bytes <= naive tape (target) |
+| **Branch/loop** | gradient through data-dependent `$if`/`$while`/`$for` equals unrolled reference; dynamic trip counts use the residual stack |
+| **Classes** | multi-method class, virtual override, trait impl: param adjoints land in the right `$preg` slots |
+| **E6003** | a `Discrete` cut on a param->loss path is reported with the correct span |
+| **Latency (target)** | warm plan lookup `O(1)`; first-use planning off the executing routine; `$eval` repeats hit the canonical-hash cache |
+
+## 17.5 Cross-links
+
+- Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map §1.4, AST §2.2, VIR §3, queries §17)
+- Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode §3, JIT tiers §4, WUBE pre-compile §15)
+- Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md) (`RegexSet` §17.2, API §18, errors §19, ReDoS fallback §14.5)
+- Backprop engine: [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Tensor engine: [`tensor-engine.md`](../../../engines/tensor-engine.md) (einsum, fusion, memory planning)
+- Rule catalog: [`derivatives.md`](./derivatives.md), [`gradient-tree-container.md`](./gradient-tree-container.md)
+- Operators: [`operations.md`](../../../conventions/operations.md), [`conditional,control-and-loops.md`](../../../conventions/conditional,control-and-loops.md)
+
+---
+
+# 18. GENERATION RECORD (*computed*)
+
+| Item | Value |
+| :--- | :--- |
+| Catalog source | `derivatives.md`, SHA-256 `ec528d544db1b4f218a03cf74203de7f77c4a692731d05010f26e9e87469261b` |
+| Catalog leaves | 11082 (10944 rows + 138 rules), 228 chapters in 40 parts |
+| Auto-matchable leaves (`call`+`operator`+`named`+`rule`) | 5660 |
+| Binding-table / explicit-rule leaves (`descr`) | 5422 |
+| `RegexSet` capacity check | 5660 automatic leaves vs `max_set_patterns` 4096 -> 2 shards by head family |
+
+The `class` column of §5.4 is a **heuristic text classification**, not a semantic proof; it exists to make the automatic-vs-bound split explicit and reproducible. Regenerate this record whenever `derivatives.md` changes (its SHA-256 is embedded above).
