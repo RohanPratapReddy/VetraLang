@@ -2,7 +2,7 @@
 
 > A reference catalog of differentiation rules and derivative formulas: calculus rules, elementary and special functions, activations, losses, linear algebra and matrix calculus, vector and tensor calculus, automatic-differentiation framework rules (PyTorch, JAX, TensorFlow, ChainRules), numerical differentiation, statistics, finance and physics. It is the source of truth for the [Gradient Tree](./gradient-tree-container.md).
 
-**11,082 entries** in **40 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters.
+**14,930 entries** in **62 parts**. Every entry is one line: a rule (`Name: statement`) or an `expression -> derivative` row, with its domain or convention stated where it matters.
 
 ## How to read this catalog
 
@@ -43,26 +43,48 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | 18 | [Autodiff Framework Rules Source-Verified PyTorch, JAX, TensorFlow and ChainRules Entries](#part-18--autodiff-framework-rules-source-verified-pytorch-jax-tensorflow-and-chainrules-entries) | 11 | 640 |
 | 19 | [Differentiation Rules and Identities Across Mathematics](#part-19--differentiation-rules-and-identities-across-mathematics) | 22 | 2,213 |
 | 20 | [Differentiation Rules and Identities Across Mathematics, Web-Verified Second Pass](#part-20--differentiation-rules-and-identities-across-mathematics-web-verified-second-pass) | 7 | 680 |
-| 21 | [Numerical Differentiation and Spectral Methods](#part-21--numerical-differentiation-and-spectral-methods) | 5 | 164 |
-| 22 | [Multidimensional Stencils, Image Kernels, Savitzky-Golay and Complex-Step Formulas](#part-22--multidimensional-stencils-image-kernels-savitzky-golay-and-complex-step-formulas) | 4 | 48 |
-| 23 | [Savitzky-Golay, Complex-Step, Taylor-Mode, Spectral Matrices, Splines and AD Theory](#part-23--savitzky-golay-complex-step-taylor-mode-spectral-matrices-splines-and-ad-theory) | 3 | 110 |
-| 24 | [Spectral Differentiation, Spline Derivatives, AD Cost Theory and Optimal Step Sizes](#part-24--spectral-differentiation-spline-derivatives-ad-cost-theory-and-optimal-step-sizes) | 2 | 44 |
-| 25 | [B-Splines, AD Theory and Step-Size Analysis](#part-25--b-splines-ad-theory-and-step-size-analysis) | 4 | 87 |
-| 26 | [Statistics and Probability Derivatives](#part-26--statistics-and-probability-derivatives) | 2 | 172 |
-| 27 | [Exponential Families, Distribution Function Derivatives, Delta Method, Influence Functions and Estimating Equations](#part-27--exponential-families-distribution-function-derivatives-delta-method-influence-functions-and-estimating-equations) | 3 | 91 |
-| 28 | [Delta Method, Influence Functions, Estimating Equations, EM/ELBO, Stein and Score Matching, Kernel Density Derivatives](#part-28--delta-method-influence-functions-estimating-equations-emelbo-stein-and-score-matching-kernel-density-derivatives) | 7 | 175 |
-| 29 | [GLM Links, Cox, Mixed Models, State-Space, HMM, CRF, Optimal Transport and Quantile Regression Derivatives](#part-29--glm-links-cox-mixed-models-state-space-hmm-crf-optimal-transport-and-quantile-regression-derivatives) | 9 | 154 |
-| 30 | [Finance: Option Greeks, Implied Volatility, Curves, Rate Models and Portfolio Gradients](#part-30--finance-option-greeks-implied-volatility-curves-rate-models-and-portfolio-gradients) | 5 | 146 |
-| 31 | [Physics: Thermodynamics, Statistical Mechanics, Mechanics, Relativity, Electromagnetism, Quantum, Fluids, Elasticity](#part-31--physics-thermodynamics-statistical-mechanics-mechanics-relativity-electromagnetism-quantum-fluids-elasticity) | 5 | 147 |
-| 32 | [Physics II: Relativity, Electromagnetism, Quantum, Fluids, Elasticity, Control, Kinetics, Optics](#part-32--physics-ii-relativity-electromagnetism-quantum-fluids-elasticity-control-kinetics-optics) | 5 | 129 |
-| 33 | [Elasticity, Control, Kinetics and Optics Derivatives](#part-33--elasticity-control-kinetics-and-optics-derivatives) | 4 | 152 |
-| 34 | [Geodesy, Navigation, Computer Graphics and Robotics Derivatives](#part-34--geodesy-navigation-computer-graphics-and-robotics-derivatives) | 2 | 31 |
-| 35 | [Rotations, SE(3), Kinematics and Camera Geometry Derivatives](#part-35--rotations-se3-kinematics-and-camera-geometry-derivatives) | 1 | 62 |
-| 36 | [Source-Checked Additions: Finite-Difference Closed Forms, Savitzky-Golay Algebra, Sobel-Feldman and Prewitt Kernels](#part-36--source-checked-additions-finite-difference-closed-forms-savitzky-golay-algebra-sobel-feldman-and-prewitt-kernels) | 4 | 47 |
-| 37 | [Source-Checked Additions: Option Greeks, Digitals, Local Volatility, SABR, Heston, Yield Curves](#part-37--source-checked-additions-option-greeks-digitals-local-volatility-sabr-heston-yield-curves) | 6 | 63 |
-| 38 | [Source-Checked Additions: Fisher Information Reparametrisation, Exponential-Family Table, GLM Links, Cox Ties](#part-38--source-checked-additions-fisher-information-reparametrisation-exponential-family-table-glm-links-cox-ties) | 6 | 92 |
-| 39 | [Source-Checked Additions: Bridgman Table, Full Thermodynamic Derivative Table, Equation-of-State Constants and Joule-Thomson](#part-39--source-checked-additions-bridgman-table-full-thermodynamic-derivative-table-equation-of-state-constants-and-joule-thomson) | 5 | 135 |
-| 40 | [Source-Checked Additions: Hyperelasticity, Liénard-Wiechert, Hellmann-Feynman, Rotations, Geodetic Frames, Camera, Automatic Differentiation, Sellmeier](#part-40--source-checked-additions-hyperelasticity-liénard-wiechert-hellmann-feynman-rotations-geodetic-frames-camera-automatic-differentiation-sellmeier) | 8 | 73 |
+| 21 | [Numerical Differentiation and Spectral Methods](#part-21--numerical-differentiation-and-spectral-methods) | 5 | 163 |
+| 22 | [Multidimensional Stencils, Image Kernels, Savitzky-Golay and Complex-Step Formulas](#part-22--multidimensional-stencils-image-kernels-savitzky-golay-and-complex-step-formulas) | 3 | 47 |
+| 23 | [Savitzky-Golay, Complex-Step, Taylor-Mode, Spectral Matrices, Splines and AD Theory](#part-23--savitzky-golay-complex-step-taylor-mode-spectral-matrices-splines-and-ad-theory) | 2 | 109 |
+| 24 | [Spectral Differentiation, Spline Derivatives, AD Cost Theory and Optimal Step Sizes](#part-24--spectral-differentiation-spline-derivatives-ad-cost-theory-and-optimal-step-sizes) | 1 | 43 |
+| 25 | [B-Splines, AD Theory and Step-Size Analysis](#part-25--b-splines-ad-theory-and-step-size-analysis) | 3 | 86 |
+| 26 | [Statistics and Probability Derivatives](#part-26--statistics-and-probability-derivatives) | 1 | 171 |
+| 27 | [Exponential Families, Distribution Function Derivatives, Delta Method, Influence Functions and Estimating Equations](#part-27--exponential-families-distribution-function-derivatives-delta-method-influence-functions-and-estimating-equations) | 2 | 90 |
+| 28 | [Delta Method, Influence Functions, Estimating Equations, EM/ELBO, Stein and Score Matching, Kernel Density Derivatives](#part-28--delta-method-influence-functions-estimating-equations-emelbo-stein-and-score-matching-kernel-density-derivatives) | 6 | 174 |
+| 29 | [GLM Links, Cox, Mixed Models, State-Space, HMM, CRF, Optimal Transport and Quantile Regression Derivatives](#part-29--glm-links-cox-mixed-models-state-space-hmm-crf-optimal-transport-and-quantile-regression-derivatives) | 8 | 153 |
+| 30 | [Finance: Option Greeks, Implied Volatility, Curves, Rate Models and Portfolio Gradients](#part-30--finance-option-greeks-implied-volatility-curves-rate-models-and-portfolio-gradients) | 4 | 145 |
+| 31 | [Physics: Thermodynamics, Statistical Mechanics, Mechanics, Relativity, Electromagnetism, Quantum, Fluids, Elasticity](#part-31--physics-thermodynamics-statistical-mechanics-mechanics-relativity-electromagnetism-quantum-fluids-elasticity) | 4 | 146 |
+| 32 | [Physics II: Relativity, Electromagnetism, Quantum, Fluids, Elasticity, Control, Kinetics, Optics](#part-32--physics-ii-relativity-electromagnetism-quantum-fluids-elasticity-control-kinetics-optics) | 4 | 128 |
+| 33 | [Elasticity, Control, Kinetics and Optics Derivatives](#part-33--elasticity-control-kinetics-and-optics-derivatives) | 4 | 151 |
+| 34 | [Geodesy, Navigation, Computer Graphics and Robotics Derivatives](#part-34--geodesy-navigation-computer-graphics-and-robotics-derivatives) | 1 | 30 |
+| 35 | [Rotations, SE(3), Kinematics and Camera Geometry Derivatives](#part-35--rotations-se3-kinematics-and-camera-geometry-derivatives) | 1 | 61 |
+| 36 | [Source-Checked Additions: Finite-Difference Closed Forms, Savitzky-Golay Algebra, Sobel-Feldman and Prewitt Kernels](#part-36--source-checked-additions-finite-difference-closed-forms-savitzky-golay-algebra-sobel-feldman-and-prewitt-kernels) | 3 | 46 |
+| 37 | [Source-Checked Additions: Option Greeks, Digitals, Local Volatility, SABR, Heston, Yield Curves](#part-37--source-checked-additions-option-greeks-digitals-local-volatility-sabr-heston-yield-curves) | 5 | 62 |
+| 38 | [Source-Checked Additions: Fisher Information Reparametrisation, Exponential-Family Table, GLM Links, Cox Ties](#part-38--source-checked-additions-fisher-information-reparametrisation-exponential-family-table-glm-links-cox-ties) | 5 | 91 |
+| 39 | [Source-Checked Additions: Bridgman Table, Full Thermodynamic Derivative Table, Equation-of-State Constants and Joule-Thomson](#part-39--source-checked-additions-bridgman-table-full-thermodynamic-derivative-table-equation-of-state-constants-and-joule-thomson) | 4 | 134 |
+| 40 | [Source-Checked Additions: Hyperelasticity, Liénard-Wiechert, Hellmann-Feynman, Rotations, Geodetic Frames, Camera, Automatic Differentiation, Sellmeier](#part-40--source-checked-additions-hyperelasticity-liénard-wiechert-hellmann-feynman-rotations-geodetic-frames-camera-automatic-differentiation-sellmeier) | 7 | 72 |
+| 41 | [Multivariable Differentiation I: Partial Derivatives, Notation, Mixed Partials, Differentiability Classes](#part-41--multivariable-differentiation-i-partial-derivatives-notation-mixed-partials-differentiability-classes) | 2 | 112 |
+| 42 | [Table of Partial Derivatives of Standard Functions of Two Variables](#part-42--table-of-partial-derivatives-of-standard-functions-of-two-variables) | 5 | 753 |
+| 43 | [Table of Partial Derivatives of Standard Functions of Three Variables, Potentials, Economics and Thermodynamics](#part-43--table-of-partial-derivatives-of-standard-functions-of-three-variables-potentials-economics-and-thermodynamics) | 2 | 266 |
+| 44 | [Spherical Angles, Economics, Thermodynamics, Optimization Test Functions and Laplacian Partials](#part-44--spherical-angles-economics-thermodynamics-optimization-test-functions-and-laplacian-partials) | 7 | 243 |
+| 45 | [Partial Derivatives and Hessians of Standard Functions of n Variables](#part-45--partial-derivatives-and-hessians-of-standard-functions-of-n-variables) | 1 | 69 |
+| 46 | [Homogeneous Functions, Euler Theorem, Gradient, Directional Derivative](#part-46--homogeneous-functions-euler-theorem-gradient-directional-derivative) | 4 | 285 |
+| 47 | [Directional Derivatives, Tangent Planes and Normals, Linear Approximation, Differentials and Error Propagation](#part-47--directional-derivatives-tangent-planes-and-normals-linear-approximation-differentials-and-error-propagation) | 4 | 214 |
+| 48 | [Multivariable Chain Rule: All Cases, Second Order, Tree Diagrams, Worked Table](#part-48--multivariable-chain-rule-all-cases-second-order-tree-diagrams-worked-table) | 4 | 106 |
+| 49 | [Change of Variables for Partial Differential Equations: Orthogonal Coordinates, Rotations, Boosts, Scalings, Canonical Forms, Dependent-Variable Substitutions](#part-49--change-of-variables-for-partial-differential-equations-orthogonal-coordinates-rotations-boosts-scalings-canonical-forms-dependent-variable-substitutions) | 1 | 59 |
+| 50 | [Implicit Differentiation: Curves F(x,y)=0, Surfaces F(x,y,z)=0, Systems, Classic Implicit Curves and Surfaces](#part-50--implicit-differentiation-curves-fxy0-surfaces-fxyz0-systems-classic-implicit-curves-and-surfaces) | 2 | 173 |
+| 51 | [Implicit Surfaces, Polar and Parametric Curves, Bezier, Curvature, Envelopes, Inverse and Implicit Function Theorems](#part-51--implicit-surfaces-polar-and-parametric-curves-bezier-curvature-envelopes-inverse-and-implicit-function-theorems) | 1 | 37 |
+| 52 | [Polar and Parametric Curve Derivative Tables, Envelopes, Curvature of Graphs](#part-52--polar-and-parametric-curve-derivative-tables-envelopes-curvature-of-graphs) | 4 | 71 |
+| 53 | [Inverse Function Theorem, Implicit Function Theorem, Envelope Theory and Bezier Derivatives](#part-53--inverse-function-theorem-implicit-function-theorem-envelope-theory-and-bezier-derivatives) | 2 | 62 |
+| 54 | [Multivariable Extrema: Critical Points, Hessian Tests, Classification and Absolute Extrema](#part-54--multivariable-extrema-critical-points-hessian-tests-classification-and-absolute-extrema) | 5 | 201 |
+| 55 | [Standard Optimization Test Functions: Formulas, Gradients, Hessians, Minima](#part-55--standard-optimization-test-functions-formulas-gradients-hessians-minima) | 1 | 185 |
+| 56 | [Constrained Optimization: Lagrange Multipliers, Bordered Hessian, KKT, Sensitivity, Duality, Penalty and Projection Formulas](#part-56--constrained-optimization-lagrange-multipliers-bordered-hessian-kkt-sensitivity-duality-penalty-and-projection-formulas) | 7 | 211 |
+| 57 | [Vector-Valued Maps: Jacobians of Coordinate Changes, Normalizing Flows, Change of Variables for Densities, Hessians of Standard Functions](#part-57--vector-valued-maps-jacobians-of-coordinate-changes-normalizing-flows-change-of-variables-for-densities-hessians-of-standard-functions) | 6 | 189 |
+| 58 | [Multivariable Taylor Expansions, Mean-Value Theorems, Smoothness and Convexity Conditions](#part-58--multivariable-taylor-expansions-mean-value-theorems-smoothness-and-convexity-conditions) | 5 | 201 |
+| 59 | [Iterative Optimization Methods: Newton, Gauss-Newton, Levenberg-Marquardt, Trust Region, Quasi-Newton, Conjugate Gradient, Line-Search Conditions, Step Sizes, Natural Gradient and Gradient Flows](#part-59--iterative-optimization-methods-newton-gauss-newton-levenberg-marquardt-trust-region-quasi-newton-conjugate-gradient-line-search-conditions-step-sizes-natural-gradient-and-gradient-flows) | 2 | 106 |
+| 60 | [Exact Differentials, Conservative Fields, Potentials, Exact Odes and Integrating Factors, Pfaffian Forms, Thermodynamic Differentials](#part-60--exact-differentials-conservative-fields-potentials-exact-odes-and-integrating-factors-pfaffian-forms-thermodynamic-differentials) | 6 | 134 |
+| 61 | [Differential Geometry of Graphs and Level Sets: Monge Patch, Fundamental Forms, Gaussian and Mean Curvature, Implicit Surfaces, Minimal Surfaces and Curvature Flow](#part-61--differential-geometry-of-graphs-and-level-sets-monge-patch-fundamental-forms-gaussian-and-mean-curvature-implicit-surfaces-minimal-surfaces-and-curvature-flow) | 3 | 84 |
+| 62 | [Multivariable Limits, Continuity, Differentiability Criteria and Counterexamples, Implicit and Inverse Function Consequences](#part-62--multivariable-limits-continuity-differentiability-criteria-and-counterexamples-implicit-and-inverse-function-consequences) | 3 | 107 |
 
 ---
 
@@ -11268,11 +11290,12 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Fornberg, Savitzky-Golay, Trefethen, de Boor
 
+> **Scope.** finite-difference weights (exact rationals from Fornberg's algorithm, moment-checked), error constants, staggered and one-sided stencils, nonuniform-grid weights, multi-dimensional stencils (Laplacian, biharmonic, mixed), image-gradient kernels, Savitzky-Golay derivative filters, complex-step and hyper-dual formulas, Richardson/Romberg, spectral differentiation matrices, derivatives of interpolants and splines, AD cost theory and optimal step sizes. Notation: w_j = weight at offset j (node x+j*h), a stencil written [a, b, c]/D means weights a/D, b/D, c/D at consecutive offsets; f^(k) = k-th derivative; err = (approximation - exact) leading term; eps = unit roundoff (about 1.1e-16 in double).
+
 ### 21.1 Rules
 
 | Rule | Statement |
 |:---|:---|
-| **Scope G4-A** | `finite-difference weights (exact rationals from Fornberg's algorithm, moment-checked), error constants, staggered and one-sided stencils, nonuniform-grid weights, multi-dimensional stencils (Laplacian, biharmonic, mixed), image-gradient kernels, Savitzky-Golay derivative filters, complex-step and hyper-dual formulas, Richardson/Romberg, spectral differentiation matrices, derivatives of interpolants and splines, AD cost theory and optimal step sizes. Notation: w_j = weight at offset j (node x+j*h), a stencil written [a, b, c]/D means weights a/D, b/D, c/D at consecutive offsets; f^(k) = k-th derivative; err = (approximation - exact) leading term; eps = unit roundoff (about 1.1e-16 in double).` |
 | **Finite-difference rule** | `derivative of order m from a stencil -> f^(m)(x) ~ h**(-m) * sum_j w_j * f(x + j*h) with sum_j w_j * j**k = m! * delta_(k,m) for k = 0..(number of nodes - 1)` |
 | **Fornberg weights** | `for nodes x_0..x_(n-1) and evaluation point x_hat the weights of d**m/dx**m solve sum_i w_i (x_i - x_hat)**k = m! * delta_(k,m), k = 0..n-1 (Vandermonde system; Fornberg's recursion computes all orders 0..m in O(n**2 * m))` |
 | **Central stencil size** | `central difference for f^(m) with accuracy order p (even) uses 2*floor((m+1)/2) - 1 + p nodes at offsets symmetric about 0` |
@@ -11544,15 +11567,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Fornberg, Collatz, Jahne, Savitzky-Golay
 
-### 22.1 Rules
+> **Scope.** Laplacian/biharmonic/mixed-derivative stencils in 2D and 3D with leading error terms computed by exact moment expansion, Mehrstellen compact schemes, image-gradient kernels, Savitzky-Golay filters, complex-step / multicomplex / hyper-dual / Taylor-mode formulas, Richardson/Romberg extrapolation. Notation: f_xx = d**2 f/dx**2, f_xxyy = d**4 f/(dx**2 dy**2); an offset class (a,b[,c]) lists the sorted absolute offsets of all grid points sharing that weight (so (1,0) = the 4 axis neighbours in 2D, (1,1) = the 4 diagonal neighbours, (2,0) = the 4 neighbours at distance 2 on the axes); error = leading term of (approximation - exact), given as h**k * (sum of derivative terms).
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-B** | `Laplacian/biharmonic/mixed-derivative stencils in 2D and 3D with leading error terms computed by exact moment expansion, Mehrstellen compact schemes, image-gradient kernels, Savitzky-Golay filters, complex-step / multicomplex / hyper-dual / Taylor-mode formulas, Richardson/Romberg extrapolation. Notation: f_xx = d**2 f/dx**2, f_xxyy = d**4 f/(dx**2 dy**2); an offset class (a,b[,c]) lists the sorted absolute offsets of all grid points sharing that weight (so (1,0) = the 4 axis neighbours in 2D, (1,1) = the 4 diagonal neighbours, (2,0) = the 4 neighbours at distance 2 on the axes); error = leading term of (approximation - exact), given as h**k * (sum of derivative terms).` |
+### 22.1 Laplacian stencils in two and three dimensions (Collatz, Fornberg, Patra-Karttunen)
 
-### 22.2 Laplacian stencils in two and three dimensions (Collatz, Fornberg, Patra-Karttunen)
-
-#### 22.2.1 Two-dimensional Laplacian stencils
+#### 22.1.1 Two-dimensional Laplacian stencils
 
 | Expression | Weights, order and leading error |
 |:---|:---|
@@ -11570,7 +11589,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Mehrstellen (Collatz) compact fourth-order scheme in 2D` | `(1/(6h**2))(4 sum_axis u + sum_diag u - 20 u_0) = (1/12)(8 f_0 + sum_axis f) for f = Laplacian u, error O(h**4) (9-point left side, 5-point right side; checked numerically)` |
 | `Mehrstellen right-hand side as a Laplacian correction` | `(1/12)(8 f_0 + sum_axis f) = f_0 + (h**2/12) Laplacian f + O(h**4), the correction term of the Numerov/Collatz method` |
 
-#### 22.2.2 Three-dimensional Laplacian stencils
+#### 22.1.2 Three-dimensional Laplacian stencils
 
 | Expression | Weights, order and leading error |
 |:---|:---|
@@ -11580,7 +11599,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `27-point 3D Laplacian (isotropic to O(h**2), Patra-Karttunen)` | `weights (times h**-2): -64/15 at offset class (0,0,0); 7/15 at offset class (1,0,0); 1/10 at offset class (1,1,0); 1/30 at offset class (1,1,1); error = h**2 * (1/12 f_xxxx + 1/6 f_xxyy + 1/6 f_xxzz + 1/12 f_yyyy + 1/6 f_yyzz + 1/12 f_zzzz); centre -64/15, face 7/15, edge 1/10, corner 1/30; the error equals (h**2/12) Laplacian**2 f (rotation invariant)` |
 | `Mehrstellen (Collatz) compact fourth-order scheme in 3D` | `(1/(6h**2))(2 sum_faces u + sum_edges u - 24 u_0) = (1/12)(6 f_0 + sum_faces f) for f = Laplacian u, error O(h**4) (19-point left side, 7-point right side; checked numerically)` |
 
-#### 22.2.3 Biharmonic stencils
+#### 22.1.3 Biharmonic stencils
 
 | Expression | Weights, order and leading error |
 |:---|:---|
@@ -11588,9 +11607,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `25-point biharmonic (Laplacian of 7-point Laplacian), 3D` | `weights (times h**-4): 42 at offset class (0,0,0); -12 at offset class (1,0,0); 2 at offset class (1,1,0); 1 at offset class (2,0,0); error = h**2 * (1/6 f_xxxxxx + 1/6 f_xxxxyy + 1/6 f_xxxxzz + 1/6 f_xxyyyy + 1/6 f_xxzzzz + 1/6 f_yyyyyy + 1/6 f_yyyyzz + 1/6 f_yyzzzz + 1/6 f_zzzzzz); centre 42, face -12, edge 3, axis distance 2 is 1` |
 | `1D fourth difference (biharmonic in 1D)` | `(f(x+2h) - 4 f(x+h) + 6 f(x) - 4 f(x-h) + f(x-2h))/h**4 = f'''' + (h**2/6) f^(6) + ...` |
 
-### 22.3 Mixed partial derivative stencils (tensor products of 1D stencils)
+### 22.2 Mixed partial derivative stencils (tensor products of 1D stencils)
 
-#### 22.3.1 Two-dimensional mixed derivatives
+#### 22.2.1 Two-dimensional mixed derivatives
 
 | Expression | Derivative |
 |:---|:---|
@@ -11603,7 +11622,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `f_xy one-sided forward stencil` | `(f(x+h,y+h) - f(x+h,y) - f(x,y+h) + f(x,y))/h**2 = f_xy + (h/2)(f_xxy + f_xyy) + ...; first order` |
 | `Mixed derivative from the polarization identity` | `f_xy = [f_(x+h,y+h) - f_(x+h,y) - f_(x,y+h) + 2 f_(x,y) - f_(x-h,y) - f_(x,y-h) + f_(x-h,y-h)]/(2 h**2) (7-point, second order)` |
 
-#### 22.3.2 Three-dimensional mixed derivatives
+#### 22.2.2 Three-dimensional mixed derivatives
 
 | Expression | Derivative |
 |:---|:---|
@@ -11611,7 +11630,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `f_xxyz, 12-point central` | `weights (times h**-4): 1/4 at (-1,-1,-1); -1/4 at (-1,-1,1); -1/4 at (-1,1,-1); 1/4 at (-1,1,1); -1/2 at (0,-1,-1); 1/2 at (0,-1,1); 1/2 at (0,1,-1); -1/2 at (0,1,1); 1/4 at (1,-1,-1); -1/4 at (1,-1,1); -1/4 at (1,1,-1); 1/4 at (1,1,1); error = h**2 * (1/12 f_xxxxyz + 1/6 f_xxyyyz + 1/6 f_xxyzzz); outer product of [1,-2,1], [-1,0,1]/2, [-1,0,1]/2` |
 | `f_xy in 3D, 4-point central (z fixed)` | `weights (times h**-2): 1/4 at (-1,-1,0); -1/4 at (-1,1,0); -1/4 at (1,-1,0); 1/4 at (1,1,0); error = h**2 * (1/6 f_xxxy + 1/6 f_xyyy); same as the 2D stencil in the plane z = const` |
 
-### 22.4 Image-derivative kernels (Sobel, Prewitt, Scharr, Roberts, Jahne optimal)
+### 22.3 Image-derivative kernels (Sobel, Prewitt, Scharr, Roberts, Jahne optimal)
 
 | Expression | Definition and normalisation |
 |:---|:---|
@@ -11637,15 +11656,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Savitzky-Golay, Trefethen, de Boor, Griewank-Walther
 
-### 23.1 Rules
+> **Scope.** Savitzky-Golay derivative filters (exact least-squares weights for odd windows), complex-step and hyper-dual formulas, Taylor-mode recurrences, Richardson/Romberg extrapolation, optimal step sizes, spectral differentiation matrices (Fourier, Chebyshev, Legendre, Hermite, Laguerre, sinc) with explicit entries, B-spline/Bezier/NURBS derivatives, automatic-differentiation cost theory. Notation: a filter [a, b, c]/D applied at offset j = -M..M means d**k f/dx**k ~ h**(-k) * sum_j w_j f(x + j h); eps = unit roundoff.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-C** | `Savitzky-Golay derivative filters (exact least-squares weights for odd windows), complex-step and hyper-dual formulas, Taylor-mode recurrences, Richardson/Romberg extrapolation, optimal step sizes, spectral differentiation matrices (Fourier, Chebyshev, Legendre, Hermite, Laguerre, sinc) with explicit entries, B-spline/Bezier/NURBS derivatives, automatic-differentiation cost theory. Notation: a filter [a, b, c]/D applied at offset j = -M..M means d**k f/dx**k ~ h**(-k) * sum_j w_j f(x + j h); eps = unit roundoff.` |
+### 23.1 Savitzky-Golay derivative filter coefficients (exact least-squares, window N, polynomial order n)
 
-### 23.2 Savitzky-Golay derivative filter coefficients (exact least-squares, window N, polynomial order n)
-
-#### 23.2.1 Savitzky-Golay smoothing (value), polynomial order 2
+#### 23.1.1 Savitzky-Golay smoothing (value), polynomial order 2
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11659,7 +11674,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=0, N=21, poly order 2` | `w_j = [-171, -76, 9, 84, 149, 204, 249, 284, 309, 324, 329, 324, 309, 284, 249, 204, 149, 84, 9, -76, -171]/3059 (j = -10..10); smoothing filter (sum of weights 1)` |
 | `SG d=0, N=25, poly order 2` | `w_j = [-253, -138, -33, 62, 147, 222, 287, 342, 387, 422, 447, 462, 467, 462, 447, 422, 387, 342, 287, 222, 147, 62, -33, -138, -253]/5175 (j = -12..12); smoothing filter (sum of weights 1)` |
 
-#### 23.2.2 Savitzky-Golay smoothing (value), polynomial order 4
+#### 23.1.2 Savitzky-Golay smoothing (value), polynomial order 4
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11673,7 +11688,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=0, N=21, poly order 4` | `w_j = [11628, -6460, -13005, -11220, -3940, 6378, 17655, 28190, 36660, 42120, 44003, 42120, 36660, 28190, 17655, 6378, -3940, -11220, -13005, -6460, 11628]/260015 (j = -10..10); smoothing filter (sum of weights 1)` |
 | `SG d=0, N=25, poly order 4` | `w_j = [1265, -345, -1122, -1255, -915, -255, 590, 1503, 2385, 3155, 3750, 4125, 4253, 4125, 3750, 3155, 2385, 1503, 590, -255, -915, -1255, -1122, -345, 1265]/30015 (j = -12..12); smoothing filter (sum of weights 1)` |
 
-#### 23.2.3 Savitzky-Golay first derivative, polynomial order 2
+#### 23.1.3 Savitzky-Golay first derivative, polynomial order 2
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11687,7 +11702,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=1, N=21, poly order 2` | `w_j = [-10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]/770 (j = -10..10), multiply by h**(-1); identical to polynomial order 1` |
 | `SG d=1, N=25, poly order 2` | `w_j = [-12, -11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]/1300 (j = -12..12), multiply by h**(-1); identical to polynomial order 1` |
 
-#### 23.2.4 Savitzky-Golay first derivative, polynomial order 4
+#### 23.1.4 Savitzky-Golay first derivative, polynomial order 4
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11701,7 +11716,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=1, N=21, poly order 4` | `w_j = [84075, 10032, -43284, -78176, -96947, -101900, -95338, -79564, -56881, -29592, 0, 29592, 56881, 79564, 95338, 101900, 96947, 78176, 43284, -10032, -84075]/3634092 (j = -10..10), multiply by h**(-1); identical to polynomial order 3` |
 | `SG d=1, N=25, poly order 4` | `w_j = [30866, 8602, -8525, -20982, -29236, -33754, -35003, -33450, -29562, -23806, -16649, -8558, 0, 8558, 16649, 23806, 29562, 33450, 35003, 33754, 29236, 20982, 8525, -8602, -30866]/1776060 (j = -12..12), multiply by h**(-1); identical to polynomial order 3` |
 
-#### 23.2.5 Savitzky-Golay second derivative, polynomial order 2
+#### 23.1.5 Savitzky-Golay second derivative, polynomial order 2
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11715,7 +11730,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=2, N=21, poly order 2` | `w_j = [190, 133, 82, 37, -2, -35, -62, -83, -98, -107, -110, -107, -98, -83, -62, -35, -2, 37, 82, 133, 190]/33649 (j = -10..10), multiply by h**(-2); identical to polynomial order 3` |
 | `SG d=2, N=25, poly order 2` | `w_j = [92, 69, 48, 29, 12, -3, -16, -27, -36, -43, -48, -51, -52, -51, -48, -43, -36, -27, -16, -3, 12, 29, 48, 69, 92]/26910 (j = -12..12), multiply by h**(-2); identical to polynomial order 3` |
 
-#### 23.2.6 Savitzky-Golay second derivative, polynomial order 4
+#### 23.1.6 Savitzky-Golay second derivative, polynomial order 4
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11729,7 +11744,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=2, N=21, poly order 4` | `w_j = [-12597, 3876, 11934, 13804, 11451, 6578, 626, -5226, -10061, -13224, -14322, -13224, -10061, -5226, 626, 6578, 11451, 13804, 11934, 3876, -12597]/980628 (j = -10..10), multiply by h**(-2); identical to polynomial order 5` |
 | `SG d=2, N=25, poly order 4` | `w_j = [-143198, 10373, 99385, 137803, 138262, 112067, 69193, 18285, -33342, -79703, -116143, -139337, -147290, -139337, -116143, -79703, -33342, 18285, 69193, 112067, 138262, 137803, 99385, 10373, -143198]/17168580 (j = -12..12), multiply by h**(-2); identical to polynomial order 5` |
 
-#### 23.2.7 Savitzky-Golay third derivative, polynomial order 3
+#### 23.1.7 Savitzky-Golay third derivative, polynomial order 3
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11743,7 +11758,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=3, N=21, poly order 3` | `w_j = [-285, -114, 12, 98, 149, 170, 166, 142, 103, 54, 0, -54, -103, -142, -166, -170, -149, -98, -12, 114, 285]/86526 (j = -10..10), multiply by h**(-3); identical to polynomial order 4` |
 | `SG d=3, N=25, poly order 3` | `w_j = [-506, -253, -55, 93, 196, 259, 287, 285, 258, 211, 149, 77, 0, -77, -149, -211, -258, -285, -287, -259, -196, -93, 55, 253, 506]/296010 (j = -12..12), multiply by h**(-3); identical to polynomial order 4` |
 
-#### 23.2.8 Savitzky-Golay third derivative, polynomial order 5
+#### 23.1.8 Savitzky-Golay third derivative, polynomial order 5
 
 | Expression | Coefficients |
 |:---|:---|
@@ -11756,7 +11771,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `SG d=3, N=21, poly order 5` | `w_j = [748068, -625974, -908004, -598094, -62644, 448909, 787382, 887137, 749372, 425412, 0, -425412, -749372, -887137, -787382, -448909, 62644, 598094, 908004, 625974, -748068]/84987760 (j = -10..10), multiply by h**(-3); identical to polynomial order 6` |
 | `SG d=3, N=25, poly order 5` | `w_j = [284372, -144463, -293128, -266403, -146408, 5131, 144616, 244311, 290076, 279101, 217640, 118745, 0, -118745, -217640, -279101, -290076, -244311, -144616, -5131, 146408, 266403, 293128, 144463, -284372]/57228600 (j = -12..12), multiply by h**(-3); identical to polynomial order 6` |
 
-#### 23.2.9 Rules
+#### 23.1.9 Rules
 
 | Rule | Statement |
 |:---|:---|
@@ -11767,7 +11782,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | **Savitzky-Golay variance gain** | `white noise of variance s**2 gives derivative-estimate variance s**2 * sum_j w_j**2 / h**(2d); for d=1, n=1 or 2: 12/(N (N**2 - 1)) * s**2/h**2` |
 | **Savitzky-Golay n=1 first-derivative weights** | `w_j = j / sum_k k**2 = 3 j/(M (M+1)(2M+1)) (least-squares slope of a line fit through N = 2M+1 points)` |
 
-### 23.3 Complex-step, multicomplex, hyper-dual and jet formulas (Squire-Trapp, Lantoine, Fike-Alonso, Griewank)
+### 23.2 Complex-step, multicomplex, hyper-dual and jet formulas (Squire-Trapp, Lantoine, Fike-Alonso, Griewank)
 
 | Expression | Formula and error |
 |:---|:---|
@@ -11810,15 +11825,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Trefethen, Boyd, de Boor, Piegl-Tiller, Griewank-Walther, Baur-Strassen
 
-### 24.1 Rules
+> **Scope.** explicit entries of spectral differentiation matrices, derivative recurrences of orthogonal-polynomial expansions, B-spline / Bezier / NURBS derivative formulas, Wengert-list (elementary operation) forward and adjoint rules, automatic-differentiation complexity and checkpointing results, truncation/roundoff error analysis with optimal finite-difference step sizes. Notation: D = first-derivative matrix, D2 = second-derivative matrix, x_j = nodes, h = grid spacing, N = number of intervals, c_j = 2 for j = 0 or N and 1 otherwise.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-D** | `explicit entries of spectral differentiation matrices, derivative recurrences of orthogonal-polynomial expansions, B-spline / Bezier / NURBS derivative formulas, Wengert-list (elementary operation) forward and adjoint rules, automatic-differentiation complexity and checkpointing results, truncation/roundoff error analysis with optimal finite-difference step sizes. Notation: D = first-derivative matrix, D2 = second-derivative matrix, x_j = nodes, h = grid spacing, N = number of intervals, c_j = 2 for j = 0 or N and 1 otherwise.` |
+### 24.1 Spectral differentiation matrices and orthogonal-polynomial derivative rules (Trefethen, Boyd, Canuto-Hussaini-Quarteroni-Zang)
 
-### 24.2 Spectral differentiation matrices and orthogonal-polynomial derivative rules (Trefethen, Boyd, Canuto-Hussaini-Quarteroni-Zang)
-
-#### 24.2.1 Fourier (periodic grid x_j = j h, h = 2 pi/N, j = 0..N-1)
+#### 24.1.1 Fourier (periodic grid x_j = j h, h = 2 pi/N, j = 0..N-1)
 
 | Expression | Entries and formulas |
 |:---|:---|
@@ -11830,7 +11841,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Fourier D eigenvalues` | `D has eigenvalues i k, k = -N/2+1..N/2-1 (N even) with eigenvectors e**(i k x_j) and eigenvalue 0 for the Nyquist mode (convention)` |
 | `Fourier spectral accuracy` | `for f analytic in the strip \|Im x\| < a the error of the Fourier derivative is O(e**(-a N/2)); for f in C**p it is O(N**(-p+1))` |
 
-#### 24.2.2 Chebyshev-Gauss-Lobatto (x_j = cos(j pi/N), j = 0..N)
+#### 24.1.2 Chebyshev-Gauss-Lobatto (x_j = cos(j pi/N), j = 0..N)
 
 | Expression | Entries and formulas |
 |:---|:---|
@@ -11851,7 +11862,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Chebyshev ODE` | `(1 - x**2) T_n'' - x T_n' + n**2 T_n = 0` |
 | `Chebyshev-Gauss (interior) nodes x_j = cos((2j+1) pi/(2N+2)) barycentric weights` | `w_j = (-1)**j sin((2j+1) pi/(2N+2)); D_ij = (w_j/w_i)/(x_i - x_j) (i != j), D_ii = -sum_(j != i) D_ij` |
 
-#### 24.2.3 Legendre
+#### 24.1.3 Legendre
 
 | Expression | Entries and formulas |
 |:---|:---|
@@ -11865,7 +11876,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Legendre ODE` | `(1 - x**2) P_n'' - 2 x P_n' + n (n+1) P_n = 0` |
 | `Gegenbauer derivative` | `d/dx C_n^(a)(x) = 2 a C_(n-1)^(a+1)(x); d/dx P_n^(a,b)(x) = ((n + a + b + 1)/2) P_(n-1)^(a+1,b+1)(x)` |
 
-#### 24.2.4 Hermite, Laguerre, sinc
+#### 24.1.4 Hermite, Laguerre, sinc
 
 | Expression | Entries and formulas |
 |:---|:---|
@@ -11887,13 +11898,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** de Boor, Piegl-Tiller, Griewank-Walther, Baur-Strassen, Nocedal-Wright
 
-### 25.1 Rules
+> **Scope.** knot-vector spline derivatives, Bernstein/Bezier/NURBS derivatives, elementary-operation forward/adjoint rules (Wengert list), AD complexity theory and checkpointing, truncation-versus-roundoff optimal steps. Notation: t_i = knots, p = degree, B_(i,p) = B-spline basis, P_i = control points, w_i = NURBS weights, eps = unit roundoff, OPS = operation count.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-E** | `knot-vector spline derivatives, Bernstein/Bezier/NURBS derivatives, elementary-operation forward/adjoint rules (Wengert list), AD complexity theory and checkpointing, truncation-versus-roundoff optimal steps. Notation: t_i = knots, p = degree, B_(i,p) = B-spline basis, P_i = control points, w_i = NURBS weights, eps = unit roundoff, OPS = operation count.` |
-
-### 25.2 B-spline, Bezier and NURBS derivatives (de Boor, Piegl-Tiller)
+### 25.1 B-spline, Bezier and NURBS derivatives (de Boor, Piegl-Tiller)
 
 | Expression | Derivative |
 |:---|:---|
@@ -11927,7 +11934,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `B-spline smoothness at knots` | `at a knot of multiplicity m a B-spline of degree p is C**(p-m) continuous` |
 | `Uniform cubic B-spline segment derivative, ends` | `S'(0) = (P_2 - P_0)/2, S'(1) = (P_3 - P_1)/2` |
 
-### 25.3 Automatic-differentiation rules and complexity theory (Wengert list, Griewank-Walther, Baur-Strassen)
+### 25.2 Automatic-differentiation rules and complexity theory (Wengert list, Griewank-Walther, Baur-Strassen)
 
 | Expression | Statement |
 |:---|:---|
@@ -11971,7 +11978,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Tape / Wengert list size` | `number of entries equals the number of elementary operations; each stores operands or results needed by the local partials` |
 | `Reverse-mode derivative of an ODE solution (continuous adjoint)` | `dL/dtheta = -integral from t_1 to t_0 a(t)**T (df/dtheta) dt with a' = -a**T df/dz, a(t_1) = dL/dz(t_1) (Neural ODE adjoint)` |
 
-### 25.4 Truncation-roundoff error and optimal finite-difference step sizes (Nocedal-Wright, Gill-Murray-Wright, Press et al.)
+### 25.3 Truncation-roundoff error and optimal finite-difference step sizes (Nocedal-Wright, Gill-Murray-Wright, Press et al.)
 
 | Expression | Error model and optimal step |
 |:---|:---|
@@ -12000,15 +12007,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** scores, Fisher information, exponential families, GLMs
 
-### 26.1 Rules
+> **Scope.** score functions, Hessians of the log-likelihood and per-observation Fisher information for the standard distributions (every closed form here was checked against finite differences of the log-density and, for information matrices, against numerical expectation of score products), exponential-family identities, parameter derivatives of CDFs, delta-method formulas, influence functions, M-estimators, EM/ELBO identities, Stein and score-matching identities, kernel density derivatives, GLM/IRLS link tables, Cox partial likelihood, REML, Kalman, HMM, CRF, Sinkhorn and quantile-regression derivatives. Notation: f(x; theta) = density or mass function, s_theta = d ln f/d theta (score), I(theta) = E[s s**T] = -E[Hessian of ln f] (per observation; n iid observations give n I(theta)), psi = digamma, psi1 = trigamma, Phi/phi = standard normal CDF/PDF, gamma_E = Euler constant 0.5772156649..., I0/I1 = modified Bessel functions. Rows tagged convention choose a value at a non-differentiable point.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-F** | `score functions, Hessians of the log-likelihood and per-observation Fisher information for the standard distributions (every closed form here was checked against finite differences of the log-density and, for information matrices, against numerical expectation of score products), exponential-family identities, parameter derivatives of CDFs, delta-method formulas, influence functions, M-estimators, EM/ELBO identities, Stein and score-matching identities, kernel density derivatives, GLM/IRLS link tables, Cox partial likelihood, REML, Kalman, HMM, CRF, Sinkhorn and quantile-regression derivatives. Notation: f(x; theta) = density or mass function, s_theta = d ln f/d theta (score), I(theta) = E[s s**T] = -E[Hessian of ln f] (per observation; n iid observations give n I(theta)), psi = digamma, psi1 = trigamma, Phi/phi = standard normal CDF/PDF, gamma_E = Euler constant 0.5772156649..., I0/I1 = modified Bessel functions. Rows tagged convention choose a value at a non-differentiable point.` |
+### 26.1 Score functions, Hessians and Fisher information of standard distributions (per observation)
 
-### 26.2 Score functions, Hessians and Fisher information of standard distributions (per observation)
-
-#### 26.2.1 Normal and related location-scale families
+#### 26.1.1 Normal and related location-scale families
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12045,7 +12048,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/dnu ln f(x; nu, mu, sigma), Student t(nu, mu, sigma)` | `(psi((nu+1)/2) - psi(nu/2) - 1/nu - ln(1+((x-mu)/sigma)**2/nu) + (nu+1)*((x-mu)/sigma)**2/(nu*(nu+((x-mu)/sigma)**2)))/2` |
 | `Fisher information per observation I(nu, mu, sigma), Student t(nu, mu, sigma)` | `I_(mu,mu) = (nu+1)/((nu+3)*sigma**2); I_(sigma,sigma) = 2*nu/((nu+3)*sigma**2); I_(mu,sigma) = 0; I_(nu,nu) = (psi1(nu/2) - psi1((nu+1)/2))/4 - (nu+5)/(2*nu*(nu+1)*(nu+3)); I_(nu,sigma) = -2/(sigma*(nu+1)*(nu+3)); I_(nu,mu) = 0 (other entries 0 or symmetric)` |
 
-#### 26.2.2 Gamma-type and positive continuous families
+#### 26.1.2 Gamma-type and positive continuous families
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12098,7 +12101,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/dxi ln f(x; mu, sigma, xi), generalized extreme value(mu, sigma, xi)` | `ln(1+xi*(x-mu)/sigma)/xi**2 - (1+1/xi)*((x-mu)/sigma)/(1+xi*(x-mu)/sigma) - (1+xi*(x-mu)/sigma)**(-1/xi)*(ln(1+xi*(x-mu)/sigma)/xi**2 - ((x-mu)/sigma)/(xi*(1+xi*(x-mu)/sigma)))` |
 | `Fisher information per observation I(mu, sigma, xi), generalized extreme value(mu, sigma, xi)` | `I_(mu,mu) = (1+xi)**2*Gamma(1+2*xi)/sigma**2; I_(mu,sigma) = -((1+xi)**2*Gamma(1+2*xi) - Gamma(2+xi))/(sigma**2*xi); I_(sigma,sigma) = (1 - 2*Gamma(2+xi) + (1+xi)**2*Gamma(1+2*xi))/(sigma**2*xi**2) (other entries 0 or symmetric)` |
 
-#### 26.2.3 Bounded-support and ratio families
+#### 26.1.3 Bounded-support and ratio families
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12117,7 +12120,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/db ln f(x; a, b), Kumaraswamy(a, b) on (0,1)` | `1/b + ln(1-x**a)` |
 | `Fisher information per observation I(a, b), Kumaraswamy(a, b) on (0,1)` | `I_(b,b) = 1/b**2 (other entries 0 or symmetric)` |
 
-#### 26.2.4 von Mises and skew-normal
+#### 26.1.4 von Mises and skew-normal
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12128,7 +12131,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/domega ln f(x; xi, omega, alpha), skew-normal(xi, omega, alpha) (Azzalini)` | `(((x-xi)/omega)**2 - alpha*((x-xi)/omega)*phi(alpha*(x-xi)/omega)/Phi(alpha*(x-xi)/omega) - 1)/omega` |
 | `score d/dalpha ln f(x; xi, omega, alpha), skew-normal(xi, omega, alpha) (Azzalini)` | `((x-xi)/omega)*phi(alpha*(x-xi)/omega)/Phi(alpha*(x-xi)/omega)` |
 
-#### 26.2.5 Discrete distributions
+#### 26.1.5 Discrete distributions
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12154,7 +12157,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/dalpha ln f(x; mu, alpha), negative binomial NB2(mu, alpha) with variance mu + alpha*mu**2` | `(ln(1+alpha*mu) - psi(x+1/alpha) + psi(1/alpha))/alpha**2 + (x-mu)/(alpha*(1+alpha*mu))` |
 | `Fisher information per observation I(mu, alpha), negative binomial NB2(mu, alpha) with variance mu + alpha*mu**2` | `I_(mu,mu) = 1/(mu*(1+alpha*mu)); I_(mu,alpha) = 0 (other entries 0 or symmetric)` |
 
-#### 26.2.6 Zero-inflated Poisson
+#### 26.1.6 Zero-inflated Poisson
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12162,7 +12165,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/dlam ln f(x; pi, lam), zero-inflated Poisson(pi, lambda): P(0) = pi + (1-pi) e**(-lambda), P(k) = (1-pi) e**(-lambda) lambda**k/k! for k >= 1` | `-(x==0)*(1-pi)*exp(-lam)/(pi+(1-pi)*exp(-lam)) + (x>0)*(x/lam - 1)` |
 | `Fisher information per observation I(pi, lam), zero-inflated Poisson(pi, lambda): P(0) = pi + (1-pi) e**(-lambda), P(k) = (1-pi) e**(-lambda) lambda**k/k! for k >= 1` | `I_(pi,pi) = (1-exp(-lam))/((1-pi)*(pi+(1-pi)*exp(-lam))); I_(lam,lam) = (1-pi)**2*exp(-2*lam)/(pi+(1-pi)*exp(-lam)) + (1-pi)*(1/lam - exp(-lam)); I_(pi,lam) = -(1-exp(-lam))*(1-pi)*exp(-lam)/(pi+(1-pi)*exp(-lam)) - exp(-lam) (other entries 0 or symmetric)` |
 
-#### 26.2.7 Categorical, multinomial and Dirichlet (free parameters p_1, p_2 with p_3 = 1 - p_1 - p_2)
+#### 26.1.7 Categorical, multinomial and Dirichlet (free parameters p_1, p_2 with p_3 = 1 - p_1 - p_2)
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12184,7 +12187,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Uniform(0, theta) is not regular` | `ln f = -ln theta on 0 < x < theta: d/d theta ln f = -1/theta but the support depends on theta, so E[score] = -1/theta is nonzero and Fisher information does not exist; the MLE is max(x_i) with n(theta - MLE)/theta -> Exp(1)` |
 | `Uniform(a, b) derivatives of CDF` | `F(x) = (x - a)/(b - a): dF/dx = 1/(b-a), dF/da = (x - b)/(b-a)**2, dF/db = -(x - a)/(b-a)**2 on a < x < b` |
 
-#### 26.2.8 Multivariate normal, Student t, Wishart and inverse-Wishart (checked in dimension 2 by finite differences)
+#### 26.1.8 Multivariate normal, Student t, Wishart and inverse-Wishart (checked in dimension 2 by finite differences)
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -12223,15 +12226,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 27 — Exponential Families, Distribution Function Derivatives, Delta Method, Influence Functions and Estimating Equations
 
-### 27.1 Rules
+> **Scope.** exponential-family log-partition derivatives, parameter derivatives of CDFs / quantiles / survival / hazard functions, delta-method variance formulas, influence functions, M-/Z-estimator sandwich formulas, EM and ELBO gradient identities, Stein identities and score matching, kernel density derivative estimators. Notation: A(theta) = log-partition, T(x) = sufficient statistic, F = CDF, f = density, S = 1 - F = survival, h = f/S = hazard, H = -ln S = cumulative hazard, z = (x - mu)/sigma.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-G** | `exponential-family log-partition derivatives, parameter derivatives of CDFs / quantiles / survival / hazard functions, delta-method variance formulas, influence functions, M-/Z-estimator sandwich formulas, EM and ELBO gradient identities, Stein identities and score matching, kernel density derivative estimators. Notation: A(theta) = log-partition, T(x) = sufficient statistic, F = CDF, f = density, S = 1 - F = survival, h = f/S = hazard, H = -ln S = cumulative hazard, z = (x - mu)/sigma.` |
+### 27.1 Exponential-family table - natural parameter, sufficient statistic, log-partition A(theta) and its derivatives
 
-### 27.2 Exponential-family table - natural parameter, sufficient statistic, log-partition A(theta) and its derivatives
-
-#### 27.2.1 General
+#### 27.1.1 General
 
 | Expression | Natural parameter theta, T(x), A(theta), A'(theta) = E[T], A''(theta) = Var[T] |
 |:---|:---|
@@ -12261,7 +12260,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Multivariate normal, both unknown` | `theta_1 = Sigma**(-1) mu, theta_2 = -(1/2) Sigma**(-1); T = (x, x x**T); A = -(1/4) theta_1**T theta_2**(-1) theta_1 - (1/2) ln det(-2 theta_2)` |
 | `Wishart W_p(V, n), n known` | `theta = -(1/2) V**(-1); T = S (the matrix variate); A(theta) = -(n/2) ln det(-theta) + (n p/2) ln 2 + ln Gamma_p(n/2) (trace inner product); dA/dtheta = -(n/2) theta**(-1) = n V = E[S]` |
 
-#### 27.2.2 Rules
+#### 27.1.2 Rules
 
 | Rule | Statement |
 |:---|:---|
@@ -12282,9 +12281,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | **Jeffreys prior** | `pi(theta) proportional to sqrt(det I(theta)); invariant under reparametrisation; e.g. Bernoulli 1/sqrt(p (1-p)), Poisson 1/sqrt(lambda), normal scale 1/sigma` |
 | **Mixture score (Fisher identity for latent variables)** | `d ln p(x; theta)/d theta = E_(z \| x, theta)[d ln p(x, z; theta)/d theta]` |
 
-### 27.3 Derivatives of distribution, quantile, survival and hazard functions with respect to parameters
+### 27.2 Derivatives of distribution, quantile, survival and hazard functions with respect to parameters
 
-#### 27.3.1 Location-scale and normal
+#### 27.2.1 Location-scale and normal
 
 | Expression | Derivative |
 |:---|:---|
@@ -12301,7 +12300,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Lognormal CDF Phi((ln x - mu)/sigma)` | `dF/dmu = -phi(z)/sigma; dF/dsigma = -z phi(z)/sigma; dF/dx = phi(z)/(sigma x)` |
 | `Normal CDF of a linear predictor Phi(x**T beta) (probit)` | `d/dbeta = phi(x**T beta) x; d2/dbeta2 = -(x**T beta) phi(x**T beta) x x**T` |
 
-#### 27.3.2 Positive continuous families
+#### 27.2.2 Positive continuous families
 
 | Expression | Derivative |
 |:---|:---|
@@ -12320,7 +12319,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Student t CDF in x` | `dF/dx = f(x; nu) = Gamma((nu+1)/2)/(sqrt(nu pi) Gamma(nu/2)) (1 + x**2/nu)**(-(nu+1)/2)` |
 | `F distribution CDF in x` | `F(x; d1, d2) = I_(d1 x/(d1 x + d2))(d1/2, d2/2): dF/dx = f(x; d1, d2); beta-argument derivative d/dx [d1 x/(d1 x + d2)] = d1 d2/(d1 x + d2)**2` |
 
-#### 27.3.3 Location-scale families with explicit quantiles
+#### 27.2.3 Location-scale families with explicit quantiles
 
 | Expression | Derivative |
 |:---|:---|
@@ -12331,7 +12330,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Generalized Pareto survival S(x) = (1 + xi x/sigma)**(-1/xi)` | `dS/dsigma = (x/sigma**2) (1 + xi x/sigma)**(-1/xi - 1); dS/dxi = S (ln(1 + xi x/sigma)/xi**2 - x/(xi (sigma + xi x)))` |
 | `GEV CDF exp(-t(x)) with t = (1 + xi z)**(-1/xi)` | `dF/dmu = -F t**(1+xi)/sigma; dF/dsigma = -z F t**(1+xi)/sigma; dF/dxi = -F t (ln(1 + xi z)/xi**2 - z/(xi (1 + xi z)))` |
 
-#### 27.3.4 Discrete distributions
+#### 27.2.4 Discrete distributions
 
 | Expression | Derivative |
 |:---|:---|
@@ -12341,7 +12340,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Geometric CDF 1 - (1-p)**x (x trials)` | `dF/dp = x (1-p)**(x-1)` |
 | `Negative binomial CDF` | `P(X <= k; r, p) = I_p(r, k+1): d/dp = p**(r-1) (1-p)**k/B(r, k+1)` |
 
-#### 27.3.5 Rules
+#### 27.2.5 Rules
 
 | Rule | Statement |
 |:---|:---|
@@ -12362,13 +12361,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 28 — Delta Method, Influence Functions, Estimating Equations, EM/ELBO, Stein and Score Matching, Kernel Density Derivatives
 
-### 28.1 Rules
+> **Scope.** first- and second-order delta-method formulas, influence functions of common functionals, sandwich variance of M-/Z-estimators and GMM, latent-variable likelihood derivatives (Fisher/Louis/Oakes), ELBO gradient estimators, Stein identities, SURE, score matching objectives, Tweedie's formula and kernel density derivative estimators. Notation: mu = E X, sigma**2 = Var X, n = sample size, Sigma = covariance of the estimator inputs, psi(x; theta) = estimating function, IF(x) = influence function (asymptotic variance = E[IF**2]).
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-H** | `first- and second-order delta-method formulas, influence functions of common functionals, sandwich variance of M-/Z-estimators and GMM, latent-variable likelihood derivatives (Fisher/Louis/Oakes), ELBO gradient estimators, Stein identities, SURE, score matching objectives, Tweedie's formula and kernel density derivative estimators. Notation: mu = E X, sigma**2 = Var X, n = sample size, Sigma = covariance of the estimator inputs, psi(x; theta) = estimating function, IF(x) = influence function (asymptotic variance = E[IF**2]).` |
-
-### 28.2 Delta-method variance and bias formulas (asymptotic, first order unless stated)
+### 28.1 Delta-method variance and bias formulas (asymptotic, first order unless stated)
 
 | Expression | Asymptotic variance or bias |
 |:---|:---|
@@ -12408,9 +12403,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Entropy plug-in H = -sum p_i ln p_i (multinomial)` | `Var(H_hat) ~ (sum p_i ln(p_i)**2 - H**2)/n` |
 | `Geometric mean exp(mean ln X)` | `Var ~ GM**2 Var(ln X)/n` |
 
-### 28.3 Influence functions of statistical functionals (Hampel; Gateaux derivative of T((1 - eps) F + eps delta_x))
+### 28.2 Influence functions of statistical functionals (Hampel; Gateaux derivative of T((1 - eps) F + eps delta_x))
 
-#### 28.3.1 General
+#### 28.2.1 General
 
 | Expression | Influence function IF(x; T, F) |
 |:---|:---|
@@ -12435,7 +12430,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Cumulative distribution F(t) at a fixed point t` | `1[x <= t] - F(t)` |
 | `Probability P(X in A)` | `1[x in A] - P(A)` |
 
-#### 28.3.2 Rules
+#### 28.2.2 Rules
 
 | Rule | Statement |
 |:---|:---|
@@ -12445,7 +12440,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | **Delta-method link** | `if T = g(T_1..T_k) then IF_T = sum_j (dg/dT_j) IF_(T_j) (chain rule for influence functions)` |
 | **Von Mises expansion** | `T(G) = T(F) + integral IF(x; T, F) d(G - F)(x) + remainder of second order` |
 
-### 28.4 M-estimators, Z-estimators, Gmm and the sandwich variance
+### 28.3 M-estimators, Z-estimators, Gmm and the sandwich variance
 
 | Expression | Formula |
 |:---|:---|
@@ -12481,7 +12476,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Third Bartlett identity` | `E[d3 ln f] + 3 E[d2 ln f d ln f] + E[(d ln f)**3] = 0 (scalar parameter)` |
 | `Geman-McClure loss` | `rho(u) = u**2/(2 (1 + u**2/c**2)); psi(u) = u/(1 + u**2/c**2)**2` |
 
-### 28.5 Latent-variable likelihoods, EM and ELBO gradient identities
+### 28.4 Latent-variable likelihoods, EM and ELBO gradient identities
 
 | Expression | Identity / formula |
 |:---|:---|
@@ -12517,7 +12512,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Contrastive divergence / energy-based models` | `for p_theta(x) = e**(-E_theta(x))/Z: grad_theta ln p_theta(x) = -grad_theta E_theta(x) + E_(p_theta)[grad_theta E_theta(X)]` |
 | `Noise-contrastive estimation gradient` | `with u = sigma(ln p_theta(x) - ln (k q(x))): grad_theta J = E_data[(1 - u) grad ln p_theta] - k E_q[u grad ln p_theta]` |
 
-### 28.6 Stein identities, Sure, score matching and Tweedie's formula
+### 28.5 Stein identities, Sure, score matching and Tweedie's formula
 
 | Expression | Derivative |
 |:---|:---|
@@ -12552,7 +12547,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Fisher information of location` | `J(p) = E[(d ln p/dx)**2] = integral p'(x)**2/p(x) dx; Gaussian J = 1/sigma**2; Cramer-Rao and Stam inequality 1/J(X + Y) >= 1/J(X) + 1/J(Y)` |
 | `Stein's identity for Gamma(k, rate beta)` | `E[(beta X - k) g(X)] = E[X g'(X)] for g with x**k e**(-beta x) g(x) -> 0 at the boundary` |
 
-### 28.7 Kernel density estimation - derivatives, bias, variance and bandwidth derivatives
+### 28.6 Kernel density estimation - derivatives, bias, variance and bandwidth derivatives
 
 | Expression | Formula |
 |:---|:---|
@@ -12583,13 +12578,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 29 — GLM Links, Cox, Mixed Models, State-Space, HMM, CRF, Optimal Transport and Quantile Regression Derivatives
 
-### 29.1 Rules
+> **Scope.** generalised linear model link/variance tables and IRLS, Cox partial likelihood, REML and mixed-model likelihood derivatives, Kalman filter sensitivities, hidden Markov model forward-backward gradients, conditional random field gradients, Sinkhorn/entropic optimal-transport sensitivities, quantile and expectile regression subgradients. Notation: eta = x**T beta linear predictor, mu = g**(-1)(eta) mean, g = link, V = variance function, phi = dispersion, W = IRLS weight, y = response.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-I** | `generalised linear model link/variance tables and IRLS, Cox partial likelihood, REML and mixed-model likelihood derivatives, Kalman filter sensitivities, hidden Markov model forward-backward gradients, conditional random field gradients, Sinkhorn/entropic optimal-transport sensitivities, quantile and expectile regression subgradients. Notation: eta = x**T beta linear predictor, mu = g**(-1)(eta) mean, g = link, V = variance function, phi = dispersion, W = IRLS weight, y = response.` |
-
-### 29.2 GLM link functions - g, g', inverse link and its derivative
+### 29.1 GLM link functions - g, g', inverse link and its derivative
 
 | Expression | G(mu), g'(mu), inverse g**(-1)(eta) and d mu/d eta |
 |:---|:---|
@@ -12607,7 +12598,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `link logarithm of complement (log(1-mu))` | `g = ln(1 - mu); g' = -1/(1 - mu); mu = 1 - e**eta (eta < 0); d mu/d eta = -e**eta` |
 | `link odds-power / Aranda-Ordaz asymmetric link (lambda = 0.5)` | `g = ln(((1-mu)**(-0.5) - 1)/0.5); mu = 1 - (1 + 0.5 e**eta)**(-2)` |
 
-### 29.3 GLM variance functions, canonical links, score, Fisher information and IRLS
+### 29.2 GLM variance functions, canonical links, score, Fisher information and IRLS
 
 | Expression | Derivative |
 |:---|:---|
@@ -12634,7 +12625,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Gamma regression, log link: IRLS weights` | `w_i = 1/(V g'**2) = 1/(mu**2 (1/mu)**2) = 1 (constant), so beta_new = (X**T X)**(-1) X**T z` |
 | `Gamma regression, inverse link: IRLS weights` | `w_i = 1/(V g'**2) = 1/(mu_i**2 mu_i**(-4)) = mu_i**2 (g' = -1/mu**2, V = mu**2)` |
 
-### 29.4 Cox proportional hazards - partial likelihood, gradient, Hessian and related derivatives
+### 29.3 Cox proportional hazards - partial likelihood, gradient, Hessian and related derivatives
 
 | Expression | Derivative |
 |:---|:---|
@@ -12659,7 +12650,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Concordance (Harrell C) is not differentiable` | `smooth surrogates replace 1[eta_i > eta_j] by sigma((eta_i - eta_j)/tau); derivative sigma'(.)/tau (convention-free surrogate)` |
 | `Neural Cox (DeepSurv) gradient` | `l = sum_events [h_theta(x_i) - ln sum_(j in R_i) e**(h_theta(x_j))]: d l/d theta = sum_events [d h(x_i) - sum_(j in R_i) softmax_j d h(x_j)]` |
 
-### 29.5 Linear mixed models - ML and REML likelihood derivatives
+### 29.4 Linear mixed models - ML and REML likelihood derivatives
 
 | Expression | Derivative |
 |:---|:---|
@@ -12684,7 +12675,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Laplace approximation for GLMMs` | `l(theta) ~ l_c(theta, u_hat) - (1/2) ln det(-d2 l_c/d u2 at u_hat); gradient via the envelope theorem d l/d theta = d l_c/d theta - (1/2) tr(H**(-1) dH/d theta) with H the Hessian in u` |
 | `Cholesky parametrisation of G` | `G = L L**T: d G = dL L**T + L dL**T; d l/d L = 2 (d l/d G) L for symmetric d l/d G` |
 
-### 29.6 Kalman filter, smoother and state-space likelihood sensitivities
+### 29.5 Kalman filter, smoother and state-space likelihood sensitivities
 
 | Expression | Derivative |
 |:---|:---|
@@ -12723,7 +12714,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Scaled forward variables` | `c_t = 1/sum_i alpha_t(i), ln L = -sum_t ln c_t; gradients unchanged in terms of scaled gamma, xi` |
 | `Entropy of the posterior over paths (gradient identity)` | `H(q) = ln L - sum_t E[ln of local factors]; d H/d theta available via the second-order forward-backward (expectation semiring)` |
 
-### 29.7 Conditional random fields, structured prediction and softmax-type output layers
+### 29.6 Conditional random fields, structured prediction and softmax-type output layers
 
 | Expression | Derivative |
 |:---|:---|
@@ -12744,7 +12735,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Gumbel-max / perturb-and-MAP` | `argmax_i (z_i + g_i) has probabilities softmax(z); the argmax is piecewise constant (zero gradient a.e.), use E[onehot] = softmax for derivatives` |
 | `Partition function by matrix-tree theorem` | `d ln det(L)/d w_e = tr(L**(-1) dL/d w_e) = marginal probability of edge e (spanning-tree CRF)` |
 
-### 29.8 Entropic optimal transport (Sinkhorn) - sensitivities and gradients
+### 29.7 Entropic optimal transport (Sinkhorn) - sensitivities and gradients
 
 | Expression | Derivative |
 |:---|:---|
@@ -12763,7 +12754,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Wasserstein-2 between Gaussians N(m_1, S_1), N(m_2, S_2)` | `W_2**2 = \|m_1 - m_2\|**2 + tr(S_1 + S_2 - 2 (S_1**(1/2) S_2 S_1**(1/2))**(1/2)); gradient in S_1: I - T with T = S_1**(-1/2)(S_1**(1/2) S_2 S_1**(1/2))**(1/2) S_1**(-1/2) (optimal map matrix); gradient in m_1: 2 (m_1 - m_2)` |
 | `1D Wasserstein-p between samples` | `W_p**p = (1/n) sum_i \|x_(i) - y_(i)\|**p (sorted order); d/d x_(i) = (p/n) sign(x_(i) - y_(i)) \|x_(i) - y_(i)\|**(p-1) (convention at equality)` |
 
-### 29.9 Quantile and expectile regression, pinball and related losses - derivatives and subgradients
+### 29.8 Quantile and expectile regression, pinball and related losses - derivatives and subgradients
 
 | Expression | Derivative / subgradient |
 |:---|:---|
@@ -12786,15 +12777,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 30 — Finance: Option Greeks, Implied Volatility, Curves, Rate Models and Portfolio Gradients
 
-### 30.1 Rules
+> **Scope.** closed-form Black-Scholes-Merton, Black-76, Bachelier and Garman-Kohlhagen Greeks of first, second and third order (each formula is checked as a finite-difference derivative of a lower-order formula), implied volatility and smile derivatives, Dupire local volatility, Breeden-Litzenberger, bond duration/convexity, parametric yield curves, Vasicek/CIR/SABR/Heston sensitivities, Monte Carlo pathwise and likelihood-ratio Greeks, adjoint differentiation, and portfolio gradients. Notation: S = spot, F = forward, K = strike, T = time to expiry, r = domestic rate, q = dividend or foreign yield, sigma = volatility, N = standard normal CDF, n = standard normal PDF, d1 = (ln(S/K) + (r - q + sigma**2/2) T)/(sigma sqrt(T)), d2 = d1 - sigma sqrt(T). Time derivatives with respect to calendar time t are written theta (= -dV/dT) unless a row says dV/dT.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-J** | `closed-form Black-Scholes-Merton, Black-76, Bachelier and Garman-Kohlhagen Greeks of first, second and third order (each formula is checked as a finite-difference derivative of a lower-order formula), implied volatility and smile derivatives, Dupire local volatility, Breeden-Litzenberger, bond duration/convexity, parametric yield curves, Vasicek/CIR/SABR/Heston sensitivities, Monte Carlo pathwise and likelihood-ratio Greeks, adjoint differentiation, and portfolio gradients. Notation: S = spot, F = forward, K = strike, T = time to expiry, r = domestic rate, q = dividend or foreign yield, sigma = volatility, N = standard normal CDF, n = standard normal PDF, d1 = (ln(S/K) + (r - q + sigma**2/2) T)/(sigma sqrt(T)), d2 = d1 - sigma sqrt(T). Time derivatives with respect to calendar time t are written theta (= -dV/dT) unless a row says dV/dT.` |
+### 30.1 Black-Scholes-Merton Greeks - first, second and third order (call and put)
 
-### 30.2 Black-Scholes-Merton Greeks - first, second and third order (call and put)
-
-#### 30.2.1 Black-Scholes-Merton call and put
+#### 30.1.1 Black-Scholes-Merton call and put
 
 | Expression | Closed form (call; put where different) |
 |:---|:---|
@@ -12833,7 +12820,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Premium-adjusted delta (FX convention)` | `Delta_pa = Delta - V/S = (K/S) e**(-r T) N(d2) for calls (premium paid in the foreign currency)` |
 | `Forward delta` | `Delta_fwd = N(d1) (call) = e**(q T) Delta_spot` |
 
-### 30.3 Garman-Kohlhagen (Fx), Black-76 (futures/forwards) and Bachelier (normal) models
+### 30.2 Garman-Kohlhagen (Fx), Black-76 (futures/forwards) and Bachelier (normal) models
 
 | Expression | Closed form |
 |:---|:---|
@@ -12871,7 +12858,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Normal-lognormal vol conversion (ATM)` | `sigma_N ~ sigma_LN F (1 - sigma_LN**2 T/24 + ...) (leading order)` |
 | `Bachelier implied volatility (Choi-Kim-Kwak/Jaeckel) start` | `sigma_N ~ sqrt(2 pi/T) C e**(r T) for K = F; Newton with Vega = e**(-r T) sqrt(T) n(d)` |
 
-### 30.4 Implied volatility, smile derivatives, Dupire local volatility and Breeden-Litzenberger
+### 30.3 Implied volatility, smile derivatives, Dupire local volatility and Breeden-Litzenberger
 
 | Expression | Formula |
 |:---|:---|
@@ -12902,7 +12889,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Log-contract replication kernel` | `d2/dK2 of the log payoff -ln(K) is 1/K**2: payoff ln(S_T/S_*) = (S_T - S_*)/S_* - integral(0..S_*) (K - S_T)_+/K**2 dK - integral(S_*..inf) (S_T - K)_+/K**2 dK` |
 | `Static no-arbitrage conditions on calls` | `-e**(-r T) <= dC/dK <= 0 (monotone in strike), d2C/dK2 >= 0 (convex), and calendar condition dC/dT + q C + (r - q) K dC/dK >= 0` |
 
-### 30.5 Bonds, yield curves and short-rate models - duration, convexity, parametric curves and sensitivities
+### 30.4 Bonds, yield curves and short-rate models - duration, convexity, parametric curves and sensitivities
 
 | Expression | Derivative / formula |
 |:---|:---|
@@ -12963,13 +12950,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 31 — Physics: Thermodynamics, Statistical Mechanics, Mechanics, Relativity, Electromagnetism, Quantum, Fluids, Elasticity
 
-### 31.1 Rules
+> **Scope.** thermodynamic derivative identities (Maxwell, Bridgman/Jacobian method, heat capacities, Joule-Thomson), equation-of-state derivatives (ideal, van der Waals, Redlich-Kwong, Peng-Robinson), statistical-mechanics derivatives and fluctuation identities, Lagrangian/Hamiltonian derivative identities and Poisson brackets, rigid-body equations, special relativity, electromagnetic potentials/fields and Lienard-Wiechert pieces, quantum derivative rules (Hellmann-Feynman, perturbation theory, Heisenberg equation), fluid dynamics (material derivative, vorticity, Reynolds transport, Bernoulli, hyperbolic Jacobians), elasticity and hyperelastic stress derivatives. Notation: alpha = (1/V)(dV/dT)_P, kappa_T = -(1/V)(dV/dP)_T, kappa_S = -(1/V)(dV/dP)_S, C_v, C_p = heat capacities, gamma = C_p/C_v, beta = 1/(k_B T), k_B = Boltzmann constant, [A, B] = AB - BA, {f, g} = Poisson bracket, D/Dt = d/dt + u.grad.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-K** | `thermodynamic derivative identities (Maxwell, Bridgman/Jacobian method, heat capacities, Joule-Thomson), equation-of-state derivatives (ideal, van der Waals, Redlich-Kwong, Peng-Robinson), statistical-mechanics derivatives and fluctuation identities, Lagrangian/Hamiltonian derivative identities and Poisson brackets, rigid-body equations, special relativity, electromagnetic potentials/fields and Lienard-Wiechert pieces, quantum derivative rules (Hellmann-Feynman, perturbation theory, Heisenberg equation), fluid dynamics (material derivative, vorticity, Reynolds transport, Bernoulli, hyperbolic Jacobians), elasticity and hyperelastic stress derivatives. Notation: alpha = (1/V)(dV/dT)_P, kappa_T = -(1/V)(dV/dP)_T, kappa_S = -(1/V)(dV/dP)_S, C_v, C_p = heat capacities, gamma = C_p/C_v, beta = 1/(k_B T), k_B = Boltzmann constant, [A, B] = AB - BA, {f, g} = Poisson bracket, D/Dt = d/dt + u.grad.` |
-
-### 31.2 Thermodynamic derivative identities (Maxwell relations, heat capacities, Joule-Thomson)
+### 31.1 Thermodynamic derivative identities (Maxwell relations, heat capacities, Joule-Thomson)
 
 | Expression | Statement |
 |:---|:---|
@@ -13015,7 +12998,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Bridgman table, free energy entries` | `d(F, P)/d(T, P) = -S - P V alpha; d(F, T)/d(T, P) = -(dF/dP)_T = -P V kappa_T (using F = G - P V)` |
 | `Example from the Jacobian method` | `(dT/dV)_S = d(T, S)/d(V, S) = -T alpha/(kappa_T C_v) = -T (dP/dT)_V/C_v` |
 
-### 31.3 Equations of state - derivatives of ideal gas, van der Waals, Redlich-Kwong and Peng-Robinson
+### 31.2 Equations of state - derivatives of ideal gas, van der Waals, Redlich-Kwong and Peng-Robinson
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -13047,7 +13030,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Gruneisen parameter` | `gamma_G = V (dP/dU)_V = alpha K_T V/C_v = alpha K_S V/C_p` |
 | `Peng-Robinson d alpha/dT` | `d alpha/dT = -kappa sqrt(alpha/(T T_c))` |
 
-### 31.4 Statistical mechanics - partition-function derivatives, fluctuations and quantum distributions
+### 31.3 Statistical mechanics - partition-function derivatives, fluctuations and quantum distributions
 
 | Expression | Derivative |
 |:---|:---|
@@ -13090,7 +13073,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Gibbs entropy gradient` | `S = -k_B sum p_i ln p_i: dS/d p_i = -k_B (ln p_i + 1); maximum entropy gives p_i proportional to e**(-sum_k lambda_k f_k(i))` |
 | `Maximum entropy dual derivative` | `for p_i = e**(-lambda.f_i)/Z(lambda): d ln Z/d lambda_k = -<f_k>; d2 ln Z/d lambda_j d lambda_k = Cov(f_j, f_k)` |
 
-### 31.5 Classical mechanics - Lagrangian and Hamiltonian derivative identities, Poisson brackets, rigid bodies
+### 31.4 Classical mechanics - Lagrangian and Hamiltonian derivative identities, Poisson brackets, rigid bodies
 
 | Expression | Derivative |
 |:---|:---|
@@ -13139,13 +13122,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 32 — Physics II: Relativity, Electromagnetism, Quantum, Fluids, Elasticity, Control, Kinetics, Optics
 
-### 32.1 Rules
+> **Scope.** special-relativity derivative formulas, electromagnetic potentials and fields (Lienard-Wiechert), quantum derivative rules (Hellmann-Feynman, perturbation theory, commutators, Heisenberg and Ehrenfest equations), fluid-dynamics operators and conservation laws, linear and hyperelastic stress derivatives, control and signal sensitivities, chemical-kinetics and enzyme-kinetics sensitivities, geometric and dispersive optics. Notation: c = speed of light, beta = v/c, gamma = 1/sqrt(1 - beta**2), eps_ijk = Levi-Civita symbol, hbar = reduced Planck constant, nabla = gradient operator, u = flow velocity, sigma = Cauchy stress, F = deformation gradient, B = F F**T, C = F**T F, J = det F.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-L** | `special-relativity derivative formulas, electromagnetic potentials and fields (Lienard-Wiechert), quantum derivative rules (Hellmann-Feynman, perturbation theory, commutators, Heisenberg and Ehrenfest equations), fluid-dynamics operators and conservation laws, linear and hyperelastic stress derivatives, control and signal sensitivities, chemical-kinetics and enzyme-kinetics sensitivities, geometric and dispersive optics. Notation: c = speed of light, beta = v/c, gamma = 1/sqrt(1 - beta**2), eps_ijk = Levi-Civita symbol, hbar = reduced Planck constant, nabla = gradient operator, u = flow velocity, sigma = Cauchy stress, F = deformation gradient, B = F F**T, C = F**T F, J = det F.` |
-
-### 32.2 Special relativity - Lorentz factor, boosts, velocity addition, four-vectors
+### 32.1 Special relativity - Lorentz factor, boosts, velocity addition, four-vectors
 
 | Expression | Derivative / identity |
 |:---|:---|
@@ -13174,7 +13153,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Length contraction derivative` | `L = L_0 sqrt(1 - v**2/c**2): dL/dv = -L_0 v/(c**2 sqrt(1 - v**2/c**2)) = -L_0 gamma v/c**2` |
 | `Relativistic rocket equation (rapidity form)` | `d phi = -(v_e/c) dm/m, so Delta phi = (v_e/c) ln(m_0/m_f), v_f = c tanh((v_e/c) ln(m_0/m_f))` |
 
-### 32.3 Electromagnetism - potentials, fields, gauge, Lienard-Wiechert and radiation
+### 32.2 Electromagnetism - potentials, fields, gauge, Lienard-Wiechert and radiation
 
 | Expression | Derivative / identity |
 |:---|:---|
@@ -13209,7 +13188,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Charge in a constant field (equations of motion)` | `m dv/dt = q (E + v x B); cyclotron frequency w_c = q B/m; E x B drift v_d = E x B/B**2` |
 | `Field invariants` | `F_(mu nu) F**(mu nu) = 2 (B**2 - E**2/c**2); F_(mu nu) dual-F**(mu nu) = -4 E.B/c (invariants: E.B and E**2 - c**2 B**2)` |
 
-### 32.4 Quantum mechanics - Hellmann-Feynman, perturbation derivatives, commutators, Heisenberg and Ehrenfest equations
+### 32.3 Quantum mechanics - Hellmann-Feynman, perturbation derivatives, commutators, Heisenberg and Ehrenfest equations
 
 | Expression | Derivative |
 |:---|:---|
@@ -13251,7 +13230,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Trotter product formula` | `(e**(A/n) e**(B/n))**n -> e**(A + B) as n -> infinity; error O(1/n); symmetric (Strang) splitting e**(A/2n) e**(B/n) e**(A/2n) has error O(1/n**2)` |
 | `Hadamard-type identity (adjoint expansion, closed forms)` | `e**(i a L_z/hbar) x e**(-i a L_z/hbar) = x cos a - y sin a (rotation of the position operator)` |
 
-### 32.5 Fluid dynamics - material derivative, conservation laws, vorticity, Bernoulli, hyperbolic systems
+### 32.4 Fluid dynamics - material derivative, conservation laws, vorticity, Bernoulli, hyperbolic systems
 
 | Expression | Identity / derivative |
 |:---|:---|
@@ -13297,15 +13276,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 33 — Elasticity, Control, Kinetics and Optics Derivatives
 
+> **Scope.** linear elasticity relations, hyperelastic strain-energy derivatives (neo-Hookean, Mooney-Rivlin, Ogden; each stress formula checked as a finite-difference derivative of the energy), control-system and signal sensitivities, chemical and enzyme kinetics sensitivities, geometric and dispersive optics. Notation: lambda, mu = Lame constants, E = Young modulus, nu = Poisson ratio, K = bulk modulus, F = deformation gradient, J = det F, B = F F**T, C = F**T F, I_1 = tr C, I_2 = (I_1**2 - tr C**2)/2, I_3 = det C = J**2, Psi = strain-energy density, P = first Piola-Kirchhoff stress, S = second Piola-Kirchhoff stress, sigma = Cauchy stress, lambda_i = principal stretches.
+
 ### 33.1 Rules
-
-#### 33.1.1 Rules
-
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-M** | `linear elasticity relations, hyperelastic strain-energy derivatives (neo-Hookean, Mooney-Rivlin, Ogden; each stress formula checked as a finite-difference derivative of the energy), control-system and signal sensitivities, chemical and enzyme kinetics sensitivities, geometric and dispersive optics. Notation: lambda, mu = Lame constants, E = Young modulus, nu = Poisson ratio, K = bulk modulus, F = deformation gradient, J = det F, B = F F**T, C = F**T F, I_1 = tr C, I_2 = (I_1**2 - tr C**2)/2, I_3 = det C = J**2, Psi = strain-energy density, P = first Piola-Kirchhoff stress, S = second Piola-Kirchhoff stress, sigma = Cauchy stress, lambda_i = principal stretches.` |
-
-#### 33.1.2 General
 
 | Expression | Derivative |
 |:---|:---|
@@ -13480,13 +13453,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 ## Part 34 — Geodesy, Navigation, Computer Graphics and Robotics Derivatives
 
-### 34.1 Rules
+> **Scope.** great-circle and coordinate-conversion Jacobians (LLA, ECEF, ENU, map projections), navigation measurement Jacobians (range, bearing, pseudorange, DOP), rotation parameterisations (rotation matrix, axis-angle, Euler angles, quaternions) and their derivatives, SO(3)/SE(3) exponential/logarithm Jacobians, forward-kinematics Jacobians, camera projection Jacobians and distortion, and bundle-adjustment structure. Every formula in this part was checked numerically against finite differences. Notation: phi = latitude, lambda = longitude, h = ellipsoidal height, a = semi-major axis, e**2 = first eccentricity squared, N = a/sqrt(1 - e**2 sin**2 phi) prime-vertical radius, M = a (1 - e**2)/(1 - e**2 sin**2 phi)**(3/2) meridian radius, [w]x = skew-symmetric cross-product matrix, R in SO(3), q = (w, x, y, z) unit quaternion, J_l, J_r = left and right Jacobians of SO(3).
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-N** | `great-circle and coordinate-conversion Jacobians (LLA, ECEF, ENU, map projections), navigation measurement Jacobians (range, bearing, pseudorange, DOP), rotation parameterisations (rotation matrix, axis-angle, Euler angles, quaternions) and their derivatives, SO(3)/SE(3) exponential/logarithm Jacobians, forward-kinematics Jacobians, camera projection Jacobians and distortion, and bundle-adjustment structure. Every formula in this part was checked numerically against finite differences. Notation: phi = latitude, lambda = longitude, h = ellipsoidal height, a = semi-major axis, e**2 = first eccentricity squared, N = a/sqrt(1 - e**2 sin**2 phi) prime-vertical radius, M = a (1 - e**2)/(1 - e**2 sin**2 phi)**(3/2) meridian radius, [w]x = skew-symmetric cross-product matrix, R in SO(3), q = (w, x, y, z) unit quaternion, J_l, J_r = left and right Jacobians of SO(3).` |
-
-### 34.2 Geodesy and navigation - great-circle, ellipsoidal coordinate and measurement Jacobians
+### 34.1 Geodesy and navigation - great-circle, ellipsoidal coordinate and measurement Jacobians
 
 | Expression | Derivative / Jacobian |
 |:---|:---|
@@ -13527,15 +13496,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Sola, Barfoot, Siciliano, Hartley-Zisserman
 
+> **Scope.** derivatives of rotation parameterisations (axis-angle/rotation vector, Euler angles, unit quaternions, rotation matrices), SO(3) and SE(3) exponential, logarithm and Jacobians, quaternion kinematics, forward-kinematics Jacobians, camera projection and distortion Jacobians, and bundle-adjustment structure. Every formula was checked numerically (finite differences or exact identities). Notation: [w]x = skew matrix of w, theta = \|w\|, R = exp([w]x), q = (w_q, u) with scalar part w_q and vector part u, q (x) p = quaternion product, J_l/J_r = left/right Jacobian of SO(3), Ad_T = adjoint of T in SE(3), pi(X) = projection of a camera-frame point.
+
 ### 35.1 Rules
-
-#### 35.1.1 Rules
-
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-O** | `derivatives of rotation parameterisations (axis-angle/rotation vector, Euler angles, unit quaternions, rotation matrices), SO(3) and SE(3) exponential, logarithm and Jacobians, quaternion kinematics, forward-kinematics Jacobians, camera projection and distortion Jacobians, and bundle-adjustment structure. Every formula was checked numerically (finite differences or exact identities). Notation: [w]x = skew matrix of w, theta = \|w\|, R = exp([w]x), q = (w_q, u) with scalar part w_q and vector part u, q (x) p = quaternion product, J_l/J_r = left/right Jacobian of SO(3), Ad_T = adjoint of T in SE(3), pi(X) = projection of a camera-frame point.` |
-
-#### 35.1.2 General
 
 | Expression | Derivative |
 |:---|:---|
@@ -13607,13 +13570,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Wikipedia raw pages Finite difference coefficient, Savitzky-Golay filter, Sobel operator, Prewitt operator
 
-### 36.1 Rules
+> **Scope.** results restated from the cited pages (read in raw wikitext) and re-verified here in exact rational arithmetic or finite differences; H_(n,m) = sum_(k=1..n) 1/k**m (generalised harmonic number), m = number of window points, i = integer offset from the window centre, z = (x - xbar)/h.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-P** | `results restated from the cited pages (read in raw wikitext) and re-verified here in exact rational arithmetic or finite differences; H_(n,m) = sum_(k=1..n) 1/k**m (generalised harmonic number), m = number of window points, i = integer offset from the window centre, z = (x - xbar)/h.` |
-
-### 36.2 Explicit finite-difference weights from Lagrange polynomials (Fornberg 1988; harmonic-number closed forms)
+### 36.1 Explicit finite-difference weights from Lagrange polynomials (Fornberg 1988; harmonic-number closed forms)
 
 | Expression | Formula |
 |:---|:---|
@@ -13642,7 +13601,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Forward weights m = 1, accuracy 6 (as tabulated)` | `[-49/20, 6, -15/2, 20/3, -15/4, 6/5, -1/6] at offsets 0..6` |
 | `Forward weights m = 2, accuracy 6 (as tabulated)` | `[469/90, -223/10, 879/20, -949/18, 41, -201/10, 1019/180, -7/10] at offsets 0..7` |
 
-### 36.3 Savitzky-Golay algebra - power sums, closed-form coefficients and noise gain (Madden 1978, Gorry, Ziegler)
+### 36.2 Savitzky-Golay algebra - power sums, closed-form coefficients and noise gain (Madden 1978, Gorry, Ziegler)
 
 | Expression | Formula |
 |:---|:---|
@@ -13660,7 +13619,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Savitzky-Golay repeated passes (fourth derivative)` | `a fourth derivative can be obtained by two passes of the second-derivative filter; the combined filter is the convolution C_2 * C_2` |
 | `Savitzky-Golay m = 5 normal matrix inverse, even block (basis 1, z**2)` | `(J**T J)**(-1) = [[17/35, -1/7],[-1/7, 1/14]] (exact)` |
 
-### 36.4 Sobel-Feldman and Prewitt kernels in n dimensions (Sobel-Feldman 1968, Prewitt 1970)
+### 36.3 Sobel-Feldman and Prewitt kernels in n dimensions (Sobel-Feldman 1968, Prewitt 1970)
 
 | Expression | Definition |
 |:---|:---|
@@ -13680,13 +13639,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Wikipedia raw pages Greeks (finance), Black-Scholes model, Black model, Bachelier model, Local volatility, SABR volatility model, Heston model, Yield curve / Fixed-income attribution
 
-### 37.1 Rules
+> **Scope.** further Greeks and identities listed on the cited pages, digital-option price and Greeks, Dupire derivation steps and parametric local-volatility models, SABR implied-volatility ingredients (both lognormal and normal), Heston parameters and variance moments, Nelson-Siegel/Svensson loadings. Every formula was re-derived or finite-difference checked here. Notation as in G4-J: tau = time to expiry, N and n = normal CDF and PDF.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-Q** | `further Greeks and identities listed on the cited pages, digital-option price and Greeks, Dupire derivation steps and parametric local-volatility models, SABR implied-volatility ingredients (both lognormal and normal), Heston parameters and variance moments, Nelson-Siegel/Svensson loadings. Every formula was re-derived or finite-difference checked here. Notation as in G4-J: tau = time to expiry, N and n = normal CDF and PDF.` |
-
-### 37.2 Further Black-Scholes-Merton Greeks and digital options (Haug 2007; Hull; Gatheral)
+### 37.1 Further Black-Scholes-Merton Greeks and digital options (Haug 2007; Hull; Gatheral)
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -13716,7 +13671,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Black-76 key identity` | `F n(d1) = K n(d2) (proof: ln(F/K) = d1 x - x**2/2 with x = sigma sqrt(tau), then F n(d1)/(K n(d2)) = exp(d1 x - x**2/2 + (d2**2 - d1**2)/2) = 1)` |
 | `Black-76 Greeks (calls and puts)` | `Delta = e**(-r tau) N(d1) (call), -e**(-r tau) N(-d1) (put); Gamma = e**(-r tau) n(d1)/(F sigma sqrt(tau)); Vega = F e**(-r tau) n(d1) sqrt(tau); Rho = -tau V; Theta = -F e**(-r tau) n(d1) sigma/(2 sqrt(tau)) + r V; Vanna = -e**(-r tau) n(d1) d2/sigma; Vomma = Vega d1 d2/sigma` |
 
-### 37.3 Local volatility - Dupire derivation and parametric models (Dupire 1994; Brigo-Mercurio; Gatheral)
+### 37.2 Local volatility - Dupire derivation and parametric models (Dupire 1994; Brigo-Mercurio; Gatheral)
 
 | Expression | Formula |
 |:---|:---|
@@ -13732,7 +13687,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `CEV local volatility` | `dS_t = r S_t dt + sigma S_t**gamma dW_t corresponds to sigma(S, t) = sigma S**(gamma - 1) (gamma = 1 Black-Scholes, gamma = 0 Bachelier-type)` |
 | `Lognormal mixture local volatility` | `sigma_mix(t, y)**2 = sum_i lambda_i sigma_i**2 p_i(t, y)/sum_j lambda_j p_j(t, y) with p_i the lognormal density with volatility sigma_i and weights lambda_i summing to 1 (checked below for a single component)` |
 
-### 37.4 SABR model - parameters, implied-volatility ingredients and normal volatility (Hagan-Kumar-Lesniewski-Woodward 2002)
+### 37.3 SABR model - parameters, implied-volatility ingredients and normal volatility (Hagan-Kumar-Lesniewski-Woodward 2002)
 
 | Expression | Formula |
 |:---|:---|
@@ -13750,7 +13705,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Absolute-value SABR` | `dF_t = sigma_t \|F_t\|**beta dW_t, 0 <= beta <= 1/2, free boundary condition at F = 0` |
 | `SABR ATM implied volatility (page form, K = F_0)` | `sigma_ATM = sigma_0 F_0**(beta - 1) {1 + [((1 - beta)**2/24) sigma_0**2/F_0**(2 - 2 beta) + (rho beta alpha sigma_0)/(4 F_0**(1 - beta)) + (2 - 3 rho**2) alpha**2/24] T} (agrees with the G4-J form under the notation map; checked)` |
 
-### 37.5 Heston model - parameters and variance moments (Heston 1993)
+### 37.4 Heston model - parameters and variance moments (Heston 1993)
 
 | Expression | Formula |
 |:---|:---|
@@ -13762,7 +13717,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Heston stationary variance` | `nu_t -> Gamma(shape 2 kappa theta/xi**2, scale xi**2/(2 kappa)) as t -> infinity; mean theta, variance theta xi**2/(2 kappa)` |
 | `Heston characteristic function v0-derivative` | `d ln phi/d nu_0 = D(tau, u) (affine dependence on nu_0, see G4-J; checked)` |
 
-### 37.6 Nelson-Siegel and Svensson loadings (Nelson-Siegel 1987; Svensson 1994; fixed-income attribution)
+### 37.5 Nelson-Siegel and Svensson loadings (Nelson-Siegel 1987; Svensson 1994; fixed-income attribution)
 
 | Expression | Formula |
 |:---|:---|
@@ -13779,13 +13734,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Wikipedia raw pages Fisher information, Informant (score), Exponential family, Generalized linear model, Proportional hazards model
 
-### 38.1 Rules
+> **Scope.** Fisher-information properties (chain rule, reparametrisation, sufficiency, relative-entropy curvature), additional reparametrised score/information rows verified by quadrature, the remaining rows of the exponential-family table (inverse gamma, scaled inverse chi-squared, continuous Bernoulli, Dirichlet-type, categorical variants), GLM link tables and ordinal/baseline links, Efron-ties Cox score and Hessian. Notation as in G4-F/G.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-S** | `Fisher-information properties (chain rule, reparametrisation, sufficiency, relative-entropy curvature), additional reparametrised score/information rows verified by quadrature, the remaining rows of the exponential-family table (inverse gamma, scaled inverse chi-squared, continuous Bernoulli, Dirichlet-type, categorical variants), GLM link tables and ordinal/baseline links, Efron-ties Cox score and Hessian. Notation as in G4-F/G.` |
-
-### 38.2 Fisher information - structural results and reparametrisation (Lehmann-Casella; Cover-Thomas)
+### 38.1 Fisher information - structural results and reparametrisation (Lehmann-Casella; Cover-Thomas)
 
 | Expression | Statement |
 |:---|:---|
@@ -13805,9 +13756,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Fisher information of a statistic of the sample mean (scalar, normal)` | `I_Xbar(mu) = n/sigma**2 = I_X1..Xn(mu): the sample mean is sufficient for mu` |
 | `Isoperimetric (Costa-Cover) link` | `exp(H(X)) behaves like a volume and the Fisher information J(X) = E\|grad ln f\|**2 like its surface area: S(X) = lim_(eps -> 0)(e**(H(X + Z_eps)) - e**(H(X)))/eps with Z_eps ~ N(0, eps I)` |
 
-### 38.3 Reparametrised scores and Fisher information (each entry checked against finite differences and quadrature)
+### 38.2 Reparametrised scores and Fisher information (each entry checked against finite differences and quadrature)
 
-#### 38.3.1 Normal and positive-scale parametrisations
+#### 38.2.1 Normal and positive-scale parametrisations
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -13832,7 +13783,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `score d/dll ln f(x; lk, ll), Weibull with k = e**lk, lambda = e**ll` | `exp(lk)*((x/exp(ll))**exp(lk) - 1)` |
 | `Fisher information per observation I(lk, ll), Weibull with k = e**lk, lambda = e**ll` | `I_(lk,lk) = (pi**2/6 + (1-gamma_E)**2); I_(ll,ll) = exp(2*lk); I_(lk,ll) = -(1-gamma_E)*exp(lk) (other entries 0 or symmetric)` |
 
-#### 38.3.2 Bounded and discrete parametrisations
+#### 38.2.2 Bounded and discrete parametrisations
 
 | Expression | Derivative / value |
 |:---|:---|
@@ -13846,7 +13797,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Hessian d2/dp dp ln f(x; p), geometric(p) counting failures x = 0, 1, ...` | `-1/p**2 - x/(1-p)**2` |
 | `Fisher information per observation I(p), geometric(p) counting failures x = 0, 1, ...` | `I_(p,p) = 1/(p**2*(1-p)) (other entries 0 or symmetric)` |
 
-### 38.4 Exponential-family table (remaining rows of the cited table; A = log-partition, eta = natural parameter)
+### 38.3 Exponential-family table (remaining rows of the cited table; A = log-partition, eta = natural parameter)
 
 | Expression | Natural parameter, T(x), h(x), A(eta) and A in the source parameters |
 |:---|:---|
@@ -13876,7 +13827,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Binomial(p), known n` | `eta = ln(p/(1 - p)); T = x; h = C(n, x); A(eta) = n ln(1 + e**eta); A = -n ln(1 - p)` |
 | `Continuous Bernoulli mean and variance from A` | `A'(eta) = e**eta/(e**eta - 1) - 1/eta = E[X]; A''(eta) = 1/eta**2 - e**eta/(e**eta - 1)**2 = Var[X] (checked)` |
 
-### 38.5 Generalised linear models - link and mean functions, ordinal and categorical links (McCullagh-Nelder)
+### 38.4 Generalised linear models - link and mean functions, ordinal and categorical links (McCullagh-Nelder)
 
 | Expression | Formula |
 |:---|:---|
@@ -13893,7 +13844,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Quasi-binomial and quasi-Poisson variances` | `Var(Y_i) = tau mu_i (1 - mu_i) (quasi-binomial), Var(Y_i) = tau mu_i (quasi-Poisson), tau estimated from the Pearson statistic` |
 | `Generalised additive model` | `g(E y) = beta_0 + f_1(x_1) + f_2(x_2) + ...; backfitting and penalised IRLS use the same working response z and weights W` |
 
-### 38.6 Cox partial likelihood with tied event times (Breslow and Efron approximations; checked numerically)
+### 38.5 Cox partial likelihood with tied event times (Breslow and Efron approximations; checked numerically)
 
 | Expression | Formula |
 |:---|:---|
@@ -13914,15 +13865,11 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Wikipedia raw pages Bridgman's thermodynamic equations, Maxwell relations, Van der Waals equation, Redlich-Kwong, Cubic equations of state, Joule-Thomson effect
 
-### 39.1 Rules
+> **Scope.** Bridgman's 28 first-derivative equations (each checked numerically on a van der Waals fluid with explicit U, S, H, A, G), the complete table of (dX/dY)_Z quotients built from them, Maxwell-relation structure, van der Waals/Redlich-Kwong/Soave/Peng-Robinson constants and thermodynamic functions, Joule-Thomson identities. Notation: Va = (dV/dT)_P = V alpha, Vb = (dV/dP)_T = -V kappa_T, Cp = (dH/dT)_P, A = Helmholtz energy (the page uses A; G4-K uses F), (dX)_Y is the Bridgman symbol with (dT)_P = -(dP)_T = 1 and (dX)_Y = -(dY)_X.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-R** | `Bridgman's 28 first-derivative equations (each checked numerically on a van der Waals fluid with explicit U, S, H, A, G), the complete table of (dX/dY)_Z quotients built from them, Maxwell-relation structure, van der Waals/Redlich-Kwong/Soave/Peng-Robinson constants and thermodynamic functions, Joule-Thomson identities. Notation: Va = (dV/dT)_P = V alpha, Vb = (dV/dP)_T = -V kappa_T, Cp = (dH/dT)_P, A = Helmholtz energy (the page uses A; G4-K uses F), (dX)_Y is the Bridgman symbol with (dT)_P = -(dP)_T = 1 and (dX)_Y = -(dY)_X.` |
+### 39.1 Bridgman's thermodynamic equations (first derivatives (dX)_y of S, V, U, H, A, G; van der Waals check)
 
-### 39.2 Bridgman's thermodynamic equations (first derivatives (dX)_y of S, V, U, H, A, G; van der Waals check)
-
-#### 39.2.1 Equations with Y = P and Y = T
+#### 39.1.1 Equations with Y = P and Y = T
 
 | Expression | Expression in Cp, Va, Vb and the state variables |
 |:---|:---|
@@ -13937,7 +13884,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dH)_T = -(dT)_H` | `-V + T*Va` |
 | `(dA)_T = -(dT)_A` | `P*Vb` |
 
-#### 39.2.2 Equations with Y = V and Y = S
+#### 39.1.2 Equations with Y = V and Y = S
 
 | Expression | Expression in Cp, Va, Vb and the state variables |
 |:---|:---|
@@ -13951,7 +13898,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dG)_S = -(dS)_G` | `-V*Cp/T + S*Va` |
 | `(dA)_S = -(dS)_A` | `P*Cp*Vb/T + P*Va**2 + S*Va` |
 
-#### 39.2.3 Equations between potentials
+#### 39.1.3 Equations between potentials
 
 | Expression | Expression in Cp, Va, Vb and the state variables |
 |:---|:---|
@@ -13964,9 +13911,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Bridgman symbols (definitions)` | `(dV/dT)_P = alpha V = Va; (dV/dP)_T = -beta_T V = Vb; (dH/dT)_P = C_P = c_P N; method: (dX/dY)_Z = (dX)_Z/(dY)_Z` |
 | `Bridgman equations via Jacobians` | `with (dX)_Y := d(X, Y)/d(T, P) one has (dX/dY)_Z = d(X, Z)/d(Y, Z) = (dX)_Z/(dY)_Z, d(T, P) = 1 (all 28 equations above checked on a van der Waals fluid)` |
 
-### 39.3 Complete first-derivative table (dX/dY)_z as quotients of Bridgman symbols (van der Waals check)
+### 39.2 Complete first-derivative table (dX/dY)_z as quotients of Bridgman symbols (van der Waals check)
 
-#### 39.3.1 Derivatives of T
+#### 39.2.1 Derivatives of T
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -13977,7 +13924,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dT/dS)_P` | `(1)/(Cp/T)` |
 | `(dT/dS)_V` | `(-(-Vb))/(Cp*Vb/T + Va**2)` |
 
-#### 39.3.2 Derivatives of P
+#### 39.2.2 Derivatives of P
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -13988,7 +13935,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dP/dS)_T` | `(-(1))/(Va)` |
 | `(dP/dS)_V` | `(-(Va))/(Cp*Vb/T + Va**2)` |
 
-#### 39.3.3 Derivatives of V
+#### 39.2.3 Derivatives of V
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -13999,7 +13946,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dV/dS)_T` | `(-Vb)/(Va)` |
 | `(dV/dS)_P` | `(Va)/(Cp/T)` |
 
-#### 39.3.4 Derivatives of S
+#### 39.2.4 Derivatives of S
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -14010,7 +13957,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dS/dV)_T` | `(Va)/(-Vb)` |
 | `(dS/dV)_P` | `(Cp/T)/(Va)` |
 
-#### 39.3.5 Derivatives of U
+#### 39.2.5 Derivatives of U
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -14027,7 +13974,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dU/dS)_P` | `(Cp - P*Va)/(Cp/T)` |
 | `(dU/dS)_V` | `(Cp*Vb + T*Va**2)/(Cp*Vb/T + Va**2)` |
 
-#### 39.3.6 Derivatives of H
+#### 39.2.6 Derivatives of H
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -14044,7 +13991,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dH/dS)_P` | `(Cp)/(Cp/T)` |
 | `(dH/dS)_V` | `(Cp*Vb + T*Va**2 - V*Va)/(Cp*Vb/T + Va**2)` |
 
-#### 39.3.7 Derivatives of A
+#### 39.2.7 Derivatives of A
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -14061,7 +14008,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dA/dS)_P` | `(-S - P*Va)/(Cp/T)` |
 | `(dA/dS)_V` | `(-S*Vb)/(Cp*Vb/T + Va**2)` |
 
-#### 39.3.8 Derivatives of G
+#### 39.2.8 Derivatives of G
 
 | Expression | Quotient of Bridgman symbols |
 |:---|:---|
@@ -14078,7 +14025,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `(dG/dS)_P` | `(-S)/(Cp/T)` |
 | `(dG/dS)_V` | `(-V*Va - S*Vb)/(Cp*Vb/T + Va**2)` |
 
-### 39.4 Named identities read off the full table
+### 39.3 Named identities read off the full table
 
 | Expression | Statement (checked on van der Waals) |
 |:---|:---|
@@ -14095,7 +14042,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Maxwell relations (page form)` | `(dT/dV)_S = -(dP/dS)_V = d2U/dS dV; (dT/dP)_S = (dV/dS)_P = d2H/dS dP; (dS/dV)_T = (dP/dT)_V = -d2F/dT dV; (dS/dP)_T = -(dV/dT)_P = -d2G/dT dP` |
 | `Reciprocal relation` | `(dy/dx)_z = 1/(dx/dy)_z; chain rule (dw/dy)_z = (dw/dx)_z (dx/dy)_z; cyclic rule (dx/dy)_z (dy/dz)_x (dz/dx)_y = -1` |
 
-### 39.5 Van der Waals, Redlich-Kwong, Soave and Peng-Robinson - constants and thermodynamic functions (checked)
+### 39.4 Van der Waals, Redlich-Kwong, Soave and Peng-Robinson - constants and thermodynamic functions (checked)
 
 | Expression | Formula |
 |:---|:---|
@@ -14129,13 +14076,9 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 
 > **Sources.** Wikipedia raw pages Neo-Hookean solid, Mooney-Rivlin solid, Ogden model, Lienard-Wiechert potential, Hellmann-Feynman theorem, Rodrigues' rotation formula, Quaternions and spatial rotation, Geodetic coordinates, Local tangent plane coordinates, Pinhole camera model, Automatic differentiation, Sellmeier equation
 
-### 40.1 Rules
+> **Scope.** isochoric-split neo-Hookean and Mooney-Rivlin energies with Cauchy stress (checked against finite differences of the energy), Ogden stresses, Lienard-Wiechert derivative ingredients, Hellmann-Feynman applications, Rodrigues and quaternion-derivative facts, NED/ENU frames, pinhole conventions, automatic-differentiation facts, Sellmeier coefficients. Notation: Ibar_1 = I_1 J**(-2/3), Ibar_2 = I_2 J**(-4/3), B = F F**T, dev(.) = deviatoric part.
 
-| Rule | Statement |
-|:---|:---|
-| **Scope G4-T** | `isochoric-split neo-Hookean and Mooney-Rivlin energies with Cauchy stress (checked against finite differences of the energy), Ogden stresses, Lienard-Wiechert derivative ingredients, Hellmann-Feynman applications, Rodrigues and quaternion-derivative facts, NED/ENU frames, pinhole conventions, automatic-differentiation facts, Sellmeier coefficients. Notation: Ibar_1 = I_1 J**(-2/3), Ibar_2 = I_2 J**(-4/3), B = F F**T, dev(.) = deviatoric part.` |
-
-### 40.2 Isochoric-split neo-Hookean, Mooney-Rivlin and Ogden stresses (Ogden; Bonet-Wood; page forms, checked)
+### 40.1 Isochoric-split neo-Hookean, Mooney-Rivlin and Ogden stresses (Ogden; Bonet-Wood; page forms, checked)
 
 | Expression | Formula |
 |:---|:---|
@@ -14160,7 +14103,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Ogden equi-biaxial tension (incompressible, sigma_3 = 0)` | `sigma_1 = sigma_2 = sum_p mu_p (lambda**alpha_p - lambda**(-2 alpha_p)) (checked)` |
 | `Ogden special cases` | `N = 1, alpha_1 = 2 gives the neo-Hookean solid (mu_1 = mu); N = 2, alpha_1 = 2, alpha_2 = -2 gives Mooney-Rivlin` |
 
-### 40.3 Lienard-Wiechert potentials - retarded-time derivatives (Landau-Lifshitz; Gaussian units as on the page)
+### 40.2 Lienard-Wiechert potentials - retarded-time derivatives (Landau-Lifshitz; Gaussian units as on the page)
 
 | Expression | Formula |
 |:---|:---|
@@ -14176,7 +14119,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Wave equations for the potentials (Gaussian, Lorenz gauge)` | `nabla**2 phi - (1/c**2) d2 phi/dt2 = -4 pi rho; nabla**2 A - (1/c**2) d2 A/dt2 = -(4 pi/c) j` |
 | `Retarded Green-function integrals` | `phi(r, t) = integral rho(r', t_r)/\|r - r'\| d**3 r', A = (1/c) integral j(r', t_r)/\|r - r'\| d**3 r'; point charge: delta[F(t')] = delta(t' - t_r)/\|F'(t_r)\| with F = t' - t + \|r - r_0(t')\|/c` |
 
-### 40.4 Hellmann-Feynman theorem - statement and applications (Feynman 1939; page)
+### 40.3 Hellmann-Feynman theorem - statement and applications (Feynman 1939; page)
 
 | Expression | Formula |
 |:---|:---|
@@ -14188,7 +14131,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Continuous-parameter trick for a discrete quantum number` | `promote l to a continuous parameter in H_l = -(hbar**2/(2 mu r**2))(d/dr (r**2 d/dr) - l(l + 1)) - Z e**2/r: dH_l/dl = hbar**2 (2 l + 1)/(2 mu r**2), so <1/r**2> = (2 mu/(hbar**2 (2 l + 1))) dE/dl with n depending on l at fixed radial node number` |
 | `Hydrogen-like expectation values from the theorem` | `<1/r> = Z/(a_0 n**2) (from dE/dZ); <1/r**2> = Z**2/(a_0**2 n**3 (l + 1/2)) (from dE/dl at fixed n_r)` |
 
-### 40.5 Rodrigues' formula and quaternion derivative (Rodrigues 1840; Lee 1991; pages)
+### 40.4 Rodrigues' formula and quaternion derivative (Rodrigues 1840; Lee 1991; pages)
 
 | Expression | Formula |
 |:---|:---|
@@ -14202,7 +14145,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Quaternion product components` | `(a + b i + c j + d k)(e + f i + g j + h k) = (ae - bf - cg - dh) + (af + be + ch - dg) i + (ag - bh + ce + df) j + (ah + bg - cf + de) k` |
 | `Quaternion as scalar plus vector` | `q = s + v with v w = -v.w + v x w for pure quaternions; q_1 q_2 = (s_1 s_2 - v_1.v_2, s_1 v_2 + s_2 v_1 + v_1 x v_2)` |
 
-### 40.6 Geodetic, ECEF, ENU and Ned frames; pinhole conventions (pages)
+### 40.5 Geodetic, ECEF, ENU and Ned frames; pinhole conventions (pages)
 
 | Expression | Formula |
 |:---|:---|
@@ -14215,7 +14158,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Pinhole camera matrix` | `y ~ C x in homogeneous coordinates, C a 3x4 camera matrix; ~ denotes equality up to a nonzero scale` |
 | `Pinhole Jacobian of the 2D image point (page form)` | `d(y_1, y_2)/d(x_1, x_2, x_3) = (f/x_3)[[1, 0, -x_1/x_3],[0, 1, -x_2/x_3]] for the front-plane convention (negate for the inverted image)` |
 
-### 40.7 Automatic differentiation facts (Wengert 1964; Griewank; Naumann 2008; page)
+### 40.6 Automatic differentiation facts (Wengert 1964; Griewank; Naumann 2008; page)
 
 | Expression | Detail |
 |:---|:---|
@@ -14230,7 +14173,7 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Higher-order forward mode` | `complexity of the naive higher-order dual arithmetic is quadratic in the highest derivative degree; truncated Taylor polynomial algebra is used instead` |
 | `Memory in reverse mode` | `reverse accumulation stores the intermediate variables of the forward evaluation; storing a subset and recomputing the rest (checkpointing) reduces memory` |
 
-### 40.8 Sellmeier coefficients and derived quantities (Sellmeier 1872; page table)
+### 40.7 Sellmeier coefficients and derived quantities (Sellmeier 1872; page table)
 
 | Expression | Value |
 |:---|:---|
@@ -14241,3 +14184,4969 @@ Each part is divided into numbered **chapters** (`N.M`) and **groups** (`N.M.K`)
 | `Sapphire (extraordinary ray) coefficients` | `B = (1.5039759, 0.55069141, 6.5927379), C = (5.48041129e-3, 1.47994281e-2, 4.0289514e2) um**2` |
 | `BK7 dispersion slope at 1 um` | `dn/d lambda = -(lambda/n) sum_i B_i C_i/(lambda**2 - C_i)**2 = -0.013993 per um (checked against a finite difference)` |
 | `Kramers-Kronig origin of the Sellmeier form` | `n**2 = 1 + chi_Re with chi_Re(omega) = (2/pi) integral(0..inf) omega' chi_Im(omega')/(omega'**2 - omega**2) d omega'; chi_Im = sum_l A_l delta(omega - omega_l) gives n**2 = 1 + (2/pi) sum_l A_l omega_l/(omega_l**2 - omega**2)` |
+
+---
+
+## Part 41 — Multivariable Differentiation I: Partial Derivatives, Notation, Mixed Partials, Differentiability Classes
+
+> **Sources.** Wikipedia Partial derivative, Symmetry of second derivatives, Derivative (multivariable calculus); Paul's Online Math Notes Calculus III; Mit Ocw 18.02
+
+### 41.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Partial Derivative Definition** | `f_x(a,b) = df/dx (a,b) -> lim_(h->0) (f(a+h,b) - f(a,b))/h, other variables frozen; exists when the two-sided limit exists` |
+| **Partial Derivative Definition in n Variables** | `d f/d x_i (a) -> lim_(h->0) (f(a + h*e_i) - f(a))/h, e_i the i-th standard basis vector, a in R**n` |
+| **Partial Derivative Symmetric Quotient** | `d f/d x_i (a) = lim_(h->0) (f(a + h*e_i) - f(a - h*e_i))/(2*h) whenever the partial derivative exists; the converse fails (f = \|x\| at 0: symmetric quotient 0, no derivative)` |
+| **Partial Derivative Notation Leibniz** | `df/dx = partial f / partial x; the curly d marks that the other independent variables are held constant; (partial f/partial x)_y names the variable held fixed (thermodynamic notation)` |
+| **Partial Derivative Notation Subscript** | `f_x = df/dx, f_y = df/dy, f_xy = (f_x)_y = d2f/dydx (differentiate in x first, then y), f_yx = (f_y)_x = d2f/dxdy; the subscript order is the order of differentiation, the Leibniz order is reversed` |
+| **Partial Derivative Notation Operator** | `D_i f = d_i f = partial_i f = df/dx_i; D_x f = partial_x f = f_x; for f(x,y): D_1 f = f_x, D_2 f = f_y, and D_1 D_2 f = D_1(D_2 f) = f_yx (differentiate in the 2nd argument first)` |
+| **Partial Derivative Notation Index** | `f_,i = df/dx_i and f_,ij = d2f/dx_i dx_j (comma index notation); the Einstein summation f_,ii = sum_i d2f/dx_i**2 = Laplacian` |
+| **Partial Derivative Notation Multi-Index** | `alpha = (alpha_1,...,alpha_n) in N**n; \|alpha\| = alpha_1+...+alpha_n; alpha! = alpha_1!*...*alpha_n!; x**alpha = x_1**alpha_1*...*x_n**alpha_n; D**alpha f = d**\|alpha\| f/(dx_1**alpha_1 ... dx_n**alpha_n)` |
+| **Multi-Index Binomial Coefficient** | `C(alpha,beta) = alpha!/(beta!*(alpha-beta)!) = prod_i C(alpha_i,beta_i), beta <= alpha componentwise` |
+| **Multi-Index Multinomial Theorem** | `(x_1+...+x_n)**k = sum_(\|alpha\|=k) k!/alpha! * x**alpha` |
+| **Multi-Index Leibniz Rule** | `D**alpha (f*g) = sum_(beta <= alpha) C(alpha,beta) * D**beta f * D**(alpha-beta) g, f,g of class C**\|alpha\|` |
+| **Multi-Index Taylor Theorem** | `f(a+h) = sum_(\|alpha\|<=k) D**alpha f(a) * h**alpha/alpha! + R_k, with R_k = o(\|h\|**k) for f in C**k near a (Peano form)` |
+| **Directional Power Expansion** | `(h . grad)**k f = sum_(\|alpha\|=k) k!/alpha! * h**alpha * D**alpha f for f in C**k` |
+| **Derivative of Monomial Multi-Index** | `D**beta x**alpha = alpha!/(alpha-beta)! * x**(alpha-beta) for beta <= alpha, and 0 if some beta_i > alpha_i` |
+| **Number of Ordered Partials of Order k** | `a function of n variables has n**k ordered k-th order partials D_(i_1) ... D_(i_k) f` |
+| **Number of Distinct Mixed Partials of Order k** | `C(n+k-1,k) = (n+k-1)!/(k!*(n-1)!) distinct partials of order exactly k for f in C**k of n variables (number of monomials of degree k in n variables)` |
+| **Number of Distinct Partials up to Order k** | `C(n+k,k) partials of order <= k including f itself, for f in C**k of n variables` |
+| **Distinct Partials n=2** | `order k gives k+1 distinct partials (f_(x**k), f_(x**(k-1) y), ..., f_(y**k)); k=1: 2, k=2: 3, k=3: 4, k=4: 5` |
+| **Distinct Partials n=3** | `order k gives (k+1)*(k+2)/2 distinct partials; k=1: 3, k=2: 6, k=3: 10, k=4: 15` |
+| **Hessian Entry Count** | `a C**2 function of n variables has n(n+1)/2 independent second partials (symmetric Hessian)` |
+| **Third Derivative Tensor Count** | `a C**3 function of n variables has n(n+1)(n+2)/6 independent third partials` |
+| **Number of Orderings of a Mixed Partial** | `the partial D**alpha f has \|alpha\|!/alpha! orderings of the differentiations, all with the same value for f in C**\|alpha\|` |
+| **Second-Order Partial Notation** | `f_xx = d2f/dx2 = (f_x)_x; f_xy = d2f/dydx; f_yx = d2f/dxdy; f_yy = d2f/dy2` |
+| **Third-Order Partials of f(x,y)** | `f_xxx, f_xxy (= f_xyx = f_yxx), f_xyy (= f_yxy = f_yyx), f_yyy: four distinct third partials for f in C**3, eight ordered ones` |
+| **Fourth-Order Partials of f(x,y)** | `five distinct: f_xxxx, f_xxxy, f_xxyy, f_xyyy, f_yyyy for f in C**4, sixteen ordered ones` |
+| **Gradient Shorthand** | `grad f = (f_x, f_y) in R**2, (f_x,f_y,f_z) in R**3, (d_1 f,...,d_n f) in R**n; also nabla f; the row vector Df is the Jacobian of a scalar field` |
+| **Hessian Matrix Definition** | `H_f(a) = [d2f/dx_i dx_j (a)] for i,j = 1..n, equal to the Jacobian of grad f at a; symmetric when f in C**2` |
+| **Laplacian Definition** | `Laplace(f) = div(grad f) = sum_i d2f/dx_i**2 = tr(H_f)` |
+| **Biharmonic Operator** | `Laplace(Laplace(f)) = sum_(i,j) d4f/(dx_i**2 dx_j**2)` |
+| **Mixed Partial of Product Form** | `if f(x,y) = g(x)*h(y) then f_x = g'(x)*h(y), f_y = g(x)*h'(y), f_xy = g'(x)*h'(y) = f_yx, f_xx = g''(x)*h(y), f_yy = g(x)*h''(y)` |
+| **Mixed Partial of Sum Form** | `if f(x,y) = g(x) + h(y) then f_xy = f_yx = 0, f_xx = g''(x), f_yy = h''(y)` |
+| **Mixed Partial Zero Characterization** | `f_xy = 0 on a rectangle (f in C**2) iff f(x,y) = g(x) + h(y) there` |
+| **Partial Derivative of Composition One Variable** | `if f(x,y) = F(g(x,y)) then f_x = F'(g)*g_x, f_y = F'(g)*g_y, f_xy = F''(g)*g_x*g_y + F'(g)*g_xy` |
+| **Partial Derivative Sum Product Quotient Rules** | `(a*f+b*g)_x = a*f_x + b*g_x (a,b constants); (f*g)_x = f_x*g + f*g_x; (f/g)_x = (f_x*g - f*g_x)/g**2 (g != 0); same for every variable` |
+| **Partial Derivative Power Rule** | `(f**g)_x = f**g*(g_x*ln(f) + g*f_x/f) for f > 0, and (f**n)_x = n*f**(n-1)*f_x for constant n` |
+| **Partial Derivative of Integral Parameter** | `d/dx integral(a..b) f(x,t) dt = integral(a..b) f_x(x,t) dt for f, f_x continuous on the closed rectangle (Leibniz integral rule, constant limits)` |
+| **Partial Derivative of Integral Variable Limits** | `d/dx integral(a(x)..b(x)) f(x,t) dt = f(x,b(x))*b'(x) - f(x,a(x))*a'(x) + integral(a(x)..b(x)) f_x(x,t) dt` |
+| **Partial Derivative of Piecewise Function** | `at a boundary point partials may fail to exist even if f is continuous; compute the one-sided quotients from the definition` |
+| **Partial Derivative Geometric Meaning** | `f_x(a,b) is the slope at x = a of the curve z = f(x,b) (cross-section y = b); f_y(a,b) is the slope at y = b of z = f(a,y)` |
+| **Partial Derivative Rate Meaning** | `f_x(a,b) = instantaneous rate of change of f per unit x with y held fixed at b; units are units of f per unit of x` |
+| **Partial Derivative Tangent Vectors of Graph** | `tangent vectors to z = f(x,y) at (a,b): T_x = (1,0,f_x), T_y = (0,1,f_y); normal N = T_x cross T_y = (-f_x,-f_y,1)` |
+| **Partial Derivative Evaluation at a Point** | `f_x(a,b) is the derivative at x = a of the one-variable function g(x) = f(x,b): freeze y = b first, then differentiate (this is how limit-definition computations proceed)` |
+| **Schwarz Clairaut Theorem** | `if f_xy and f_yx exist and are continuous on an open neighborhood of (a,b) then f_xy(a,b) = f_yx(a,b); in particular f in C**2 gives equality of mixed partials` |
+| **Clairaut Theorem Weaker Form** | `if f_x, f_y and f_xy exist near (a,b) and f_xy is continuous at (a,b), then f_yx(a,b) exists and equals f_xy(a,b)` |
+| **Young Theorem** | `if f_x and f_y exist near a and both are differentiable (as functions) at a, then f_xy(a) = f_yx(a); no continuity of second derivatives is needed` |
+| **Mixed Partial Limit Formula** | `for f in C**2 near (a,b): f_xy(a,b) = lim_((h,k)->(0,0)) (f(a+h,b+k) - f(a+h,b) - f(a,b+k) + f(a,b))/(h*k)` |
+| **Mixed Difference Symmetry** | `the mixed difference f(a+h,b+k) - f(a+h,b) - f(a,b+k) + f(a,b) is symmetric in the roles of x and y and equals h*k*f_xy(xi,eta) for some (xi,eta) in the rectangle when f_xy exists and f_x is continuous (mean-value form)` |
+| **Clairaut Counterexample Function** | `f(x,y) = x*y*(x**2-y**2)/(x**2+y**2) for (x,y) != (0,0), f(0,0) = 0; f is C**1, f_xy(0,0) = -1 and f_yx(0,0) = +1 with f_xy = (f_x)_y` |
+| **Clairaut Counterexample First Partials** | `for f = x*y*(x**2-y**2)/(x**2+y**2): f_x = y*(x**4+4*x**2*y**2-y**4)/(x**2+y**2)**2 and f_y = x*(x**4-4*x**2*y**2-y**4)/(x**2+y**2)**2 away from 0; f_x(0,y) = -y and f_y(x,0) = x` |
+| **Clairaut Counterexample Mixed Partials Away from Origin** | `for f = x*y*(x**2-y**2)/(x**2+y**2): f_xy = f_yx = (x**6+9*x**4*y**2-9*x**2*y**4-y**6)/(x**2+y**2)**3 for (x,y) != 0; this has no limit at 0 (value depends on the direction), so f_xy is discontinuous at 0` |
+| **Mixed Partials Fail Condition** | `unequal mixed partials at a point require discontinuity of f_xy or f_yx there; f in C**2 near the point forbids it` |
+| **Distributional Mixed Partials** | `for every distribution T, d_x d_y T = d_y d_x T (distributional derivatives always commute); weak mixed partials of Sobolev functions agree` |
+| **Symmetry of Higher Partials** | `for f in C**k the partial D**alpha f of order \|alpha\| <= k does not depend on the order of differentiation` |
+| **Commuting Differential Operators** | `constant-coefficient operators P(D), Q(D) commute; with variable coefficients [P,Q] must be computed with the product rule` |
+| **Exactness Test Two Variables** | `P(x,y) dx + Q(x,y) dy is exact on a simply connected region iff P_y = Q_x (C**1 coefficients); necessity is Clairaut` |
+| **Exactness Test Three Variables** | `P dx + Q dy + R dz is exact on a simply connected region iff P_y = Q_x, P_z = R_x, Q_z = R_y (curl (P,Q,R) = 0)` |
+| **Potential Recovery Two Variables** | `if P_y = Q_x then f(x,y) = integral(x0..x) P(t,y0) dt + integral(y0..y) Q(x,s) ds satisfies f_x = P, f_y = Q on a star-shaped region about (x0,y0)` |
+| **Integrating Factor Condition** | `M dx + N dy has an integrating factor mu(x) iff (M_y - N_x)/N depends on x only, then mu = e**(integral (M_y-N_x)/N dx); mu(y) iff (N_x - M_y)/M depends on y only, mu = e**(integral (N_x-M_y)/M dy)` |
+| **Existence of Partials vs Continuity** | `existence of both partials at a point does NOT imply continuity there: f = x*y/(x**2+y**2), f(0,0) = 0 has f_x(0,0) = f_y(0,0) = 0 but is discontinuous at 0` |
+| **Continuity Does Not Give Partials** | `f(x,y) = \|x\| + \|y\| is continuous at 0 but f_x(0,0), f_y(0,0) do not exist` |
+| **Bounded Partials Imply Continuity** | `if f_x and f_y exist and are bounded on a ball around a then f is continuous (indeed Lipschitz) on that ball` |
+| **Differentiable Implies** | `f differentiable at a implies f continuous at a, all partials exist at a, all directional derivatives exist with D_v f(a) = grad f(a) . v` |
+| **Continuous Partials Imply Differentiable** | `if all partials exist near a and are continuous at a then f is Frechet differentiable at a (sufficient, not necessary); f in C**1 on an open set iff all partials exist and are continuous there` |
+| **Differentiability Not Implying Continuous Partials** | `f = (x**2+y**2)*sin(1/(x**2+y**2)), f(0,0) = 0 is differentiable at 0 with grad f(0,0) = 0, but f_x = 2x*sin(1/r**2) - (2x/r**2)*cos(1/r**2) is unbounded near 0, so f is not C**1` |
+| **Partials Exist Not Differentiable Example One** | `f = x*y/sqrt(x**2+y**2), f(0,0) = 0: continuous, f_x(0,0) = f_y(0,0) = 0, not differentiable at 0 (D_u f(0) = u1*u2 differs from grad f . u = 0 when u1*u2 != 0)` |
+| **Partials Exist Not Differentiable Example Two** | `f = sqrt(\|x*y\|): continuous, f_x(0,0) = f_y(0,0) = 0, D_u f(0) = sqrt(\|u1*u2\|) is not linear in u, so not differentiable at 0` |
+| **Directional Derivatives Exist Not Differentiable** | `f = x**2*y/(x**2+y**2), f(0,0) = 0: D_u f(0) = u1**2*u2 for every unit u (cubic, not linear in u), so f is continuous but not differentiable at 0` |
+| **Directional Derivatives Exist but Not Continuous** | `f = x**2*y/(x**4+y**2), f(0,0) = 0: every directional derivative at 0 exists and f is continuous along each line through 0, but f(t,t**2) = 1/2, so f is discontinuous at 0` |
+| **Linear Restriction Continuity Counterexample** | `f = x*y**2/(x**2+y**4), f(0,0) = 0: the limit along every line through 0 is 0, but f(t**2,t) = 1/2` |
+| **Frechet Differentiability Definition** | `f is differentiable at a if there is a linear map L with lim_(h->0) \|f(a+h) - f(a) - L h\|/\|h\| = 0; L = Df(a) is unique and L h = grad f(a) . h for scalar f` |
+| **Differentiability Criterion Two Variables** | `f(a+h,b+k) - f(a,b) = f_x(a,b) h + f_y(a,b) k + eps1*h + eps2*k with eps1, eps2 -> 0 as (h,k) -> 0, equivalent to differentiability at (a,b)` |
+| **Differentiability Via One Continuous Partial** | `if f_x exists near (a,b) and is continuous at (a,b), and f_y(a,b) exists, then f is differentiable at (a,b)` |
+| **Total Differential Definition** | `df = f_x dx + f_y dy (two variables), df = sum_i (df/dx_i) dx_i (n variables), for differentiable f` |
+| **Differentiability Gives Tangent Plane** | `z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b) is the tangent plane at (a,b) iff f is differentiable at (a,b)` |
+| **Class C0** | `f in C**0(U) iff f is continuous on U` |
+| **Class C1** | `f in C**1(U) iff all first partials exist and are continuous on U; then f is differentiable on U` |
+| **Class Ck** | `f in C**k(U) iff all partials of order <= k exist and are continuous on U` |
+| **Class C Infinity** | `f in C**inf(U) iff f in C**k(U) for every k; closed under sums, products, compositions, and quotients with nonvanishing denominator` |
+| **Class C Omega** | `f real analytic on U iff locally equal to its convergent multivariate Taylor series; analytic implies C**inf, converse false (e**(-1/x**2) with value 0 at 0)` |
+| **Polynomials and Rational Functions Smoothness** | `polynomials in n variables are C**inf on R**n; rational functions P/Q are C**inf (analytic) where Q != 0` |
+| **Elementary Function Smoothness** | `compositions of sin, cos, exp, ln, and powers with positive base are C**inf (analytic) on their natural open domains` |
+| **Norm Smoothness** | `\|x\| (Euclidean norm) is C**inf on R**n minus {0} and not differentiable at 0; \|x\|**2 is a polynomial; \|x\|**p is C**k at 0 if p > k (real p > 0), e.g. \|x\|**3 in C**2` |
+| **Product Form Smoothness** | `g(x)*h(y) in C**k(R**2) when g,h in C**k(R); g(x)+h(y) in C**k iff g,h in C**k` |
+| **Separately Differentiable Not Continuous** | `existence of f_x and f_y everywhere does not make f continuous or differentiable (f = x*y/(x**2+y**2), f(0,0) = 0)` |
+| **Separately Analytic Hartogs** | `in C**n (n >= 2), a function holomorphic in each variable separately is jointly holomorphic (Hartogs); false for separately real analytic functions` |
+| **Partials Along Rotated Axes** | `for orthonormal axes u = (c,s), v = (-s,c): f_u = c*f_x + s*f_y, f_v = -s*f_x + c*f_y, f_uu + f_vv = f_xx + f_yy` |
+| **Second Derivative Along Direction** | `d2/dt2 f(a + t*v) = v^T H_f(a+t*v) v = sum_(i,j) f_ij v_i v_j for f in C**2` |
+| **Mixed Partial via Polarization** | `f_xy = e1^T H e2 = (1/4)[(e1+e2)^T H (e1+e2) - (e1-e2)^T H (e1-e2)] for f in C**2; equivalently f_xy = (1/2)(d2/dt2 f(a+t*(1,1)) - f_xx - f_yy)` |
+| **Second Partial Test for Extrema** | `at a critical point (grad f = 0) with D = f_xx*f_yy - f_xy**2: D > 0 and f_xx > 0 local min; D > 0 and f_xx < 0 local max; D < 0 saddle; D = 0 inconclusive (f in C**2)` |
+| **Hessian Definiteness Test n Variables** | `grad f(a) = 0 and H positive definite (all leading principal minors > 0) gives a strict local min; negative definite (minors alternate in sign starting negative) gives a strict local max; indefinite gives a saddle` |
+| **Partial Derivatives of a Vector Field** | `for F = (F_1,...,F_m): dF/dx_j = (dF_1/dx_j,...,dF_m/dx_j) is the j-th column of the Jacobian J_F = [dF_i/dx_j]` |
+| **Divergence Curl via Partials** | `div F = d_x F_1 + d_y F_2 + d_z F_3; curl F = (d_y F_3 - d_z F_2, d_z F_1 - d_x F_3, d_x F_2 - d_y F_1)` |
+| **Curl of Gradient Zero** | `curl(grad f) = 0 for f in C**2 (Clairaut); div(curl F) = 0 for F in C**2` |
+| **Laplacian of Product** | `Laplace(f*g) = f*Laplace(g) + g*Laplace(f) + 2*(grad f . grad g)` |
+| **Laplacian of Composition** | `Laplace(F(f)) = F''(f)*\|grad f\|**2 + F'(f)*Laplace(f) for scalar F` |
+| **Gradient of Composition with Scalar Function** | `grad F(f) = F'(f)*grad f for scalar F` |
+
+### 41.2 Counterexample Checks and Counting
+
+#### 41.2.1 Clairaut counterexample f = x*y*(x**2-y**2)/(x**2+y**2), f(0,0) = 0
+
+| Expression | Value |
+|:---|:---|
+| `d/dx [x*y*(x**2-y**2)/(x**2+y**2)]` | `y*(x**4+4*x**2*y**2-y**4)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [x*y*(x**2-y**2)/(x**2+y**2)]` | `x*(x**4-4*x**2*y**2-y**4)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dxdy [x*y*(x**2-y**2)/(x**2+y**2)]` | `(x**6+9*x**4*y**2-9*x**2*y**4-y**6)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dydx [x*y*(x**2-y**2)/(x**2+y**2)]` | `(x**6+9*x**4*y**2-9*x**2*y**4-y**6)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `f_x(0,y) from the definition` | `-y (limit of f(h,y)/h as h -> 0)` |
+| `f_y(x,0) from the definition` | `x` |
+| `f_xy(0,0) = d/dy f_x(0,y) at y = 0` | `-1` |
+| `f_yx(0,0) = d/dx f_y(x,0) at x = 0` | `1` |
+| `number of distinct partials of order 3 for n=4 variables` | `C(6,3) = 20` |
+| `number of distinct partials of order 2 for n=5 variables` | `C(6,2) = 15 = 5*6/2` |
+| `number of distinct partials of order 4 for n=3 variables` | `C(6,4) = 15` |
+| `number of ordered partials of order 3 for n=3` | `27 ordered, 10 distinct` |
+| `number of Taylor coefficients of degree <= 2 in n=3 variables` | `C(5,2) = 10 (1 + 3 + 6)` |
+| `number of Taylor coefficients of degree <= 3 in n=2 variables` | `C(5,3) = 10 (1+2+3+4)` |
+| `number of orderings of f_xxy` | `3!/(2!*1!) = 3 (xxy, xyx, yxx)` |
+| `number of orderings of f_xxyz` | `4!/(2!*1!*1!) = 12` |
+
+---
+
+## Part 42 — Table of Partial Derivatives of Standard Functions of Two Variables
+
+> **Sources.** first and second order with mixed partials; Wikipedia Partial derivative, Paul's Online Math Notes, Mit Ocw 18.02; every row machine-checked by finite differences
+
+### 42.1 Partial derivatives of polynomials and monomials in two variables
+
+#### 42.1.1 Monomials and powers
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [x**2*y**3]` | `2*x*y**3` |
+| `d/dy [x**2*y**3]` | `3*x**2*y**2` |
+| `d2/dx2 [x**2*y**3]` | `2*y**3` |
+| `d2/dxdy [x**2*y**3]` | `6*x*y**2` |
+| `d2/dy2 [x**2*y**3]` | `6*x**2*y` |
+| `d/dx [x**a*y**b]` | `a*x**(a-1)*y**b, x>0, y>0` |
+| `d/dy [x**a*y**b]` | `b*x**a*y**(b-1), x>0, y>0` |
+| `d2/dx2 [x**a*y**b]` | `a*(a-1)*x**(a-2)*y**b, x>0, y>0` |
+| `d2/dxdy [x**a*y**b]` | `a*b*x**(a-1)*y**(b-1), x>0, y>0` |
+| `d2/dy2 [x**a*y**b]` | `b*(b-1)*x**a*y**(b-2), x>0, y>0` |
+| `d/dx [x**3*y**2]` | `3*x**2*y**2` |
+| `d/dy [x**3*y**2]` | `2*x**3*y` |
+| `d2/dx2 [x**3*y**2]` | `6*x*y**2` |
+| `d2/dxdy [x**3*y**2]` | `6*x**2*y` |
+| `d2/dy2 [x**3*y**2]` | `2*x**3` |
+| `d/dx [x*y]` | `y` |
+| `d/dy [x*y]` | `x` |
+| `d2/dx2 [x*y]` | `0` |
+| `d2/dxdy [x*y]` | `1` |
+| `d2/dy2 [x*y]` | `0` |
+| `d/dx [x**2*y]` | `2*x*y` |
+| `d/dy [x**2*y]` | `x**2` |
+| `d2/dx2 [x**2*y]` | `2*y` |
+| `d2/dxdy [x**2*y]` | `2*x` |
+| `d2/dy2 [x**2*y]` | `0` |
+| `d/dx [x*y**2]` | `y**2` |
+| `d/dy [x*y**2]` | `2*x*y` |
+| `d2/dx2 [x*y**2]` | `0` |
+| `d2/dxdy [x*y**2]` | `2*y` |
+| `d2/dy2 [x*y**2]` | `2*x` |
+| `d/dx [x**4*y**2]` | `4*x**3*y**2` |
+| `d/dy [x**4*y**2]` | `2*x**4*y` |
+| `d2/dx2 [x**4*y**2]` | `12*x**2*y**2` |
+| `d2/dxdy [x**4*y**2]` | `8*x**3*y` |
+| `d2/dy2 [x**4*y**2]` | `2*x**4` |
+| `d/dx [x**3*y**3]` | `3*x**2*y**3` |
+| `d/dy [x**3*y**3]` | `3*x**3*y**2` |
+| `d2/dx2 [x**3*y**3]` | `6*x*y**3` |
+| `d2/dxdy [x**3*y**3]` | `9*x**2*y**2` |
+| `d2/dy2 [x**3*y**3]` | `6*x**3*y` |
+| `d/dx [sqrt(x)*sqrt(y) = sqrt(x*y)]` | `sqrt(y)/(2*sqrt(x)), x>0, y>0` |
+| `d/dy [sqrt(x)*sqrt(y) = sqrt(x*y)]` | `sqrt(x)/(2*sqrt(y)), x>0, y>0` |
+| `d2/dx2 [sqrt(x)*sqrt(y) = sqrt(x*y)]` | `-sqrt(y)/(4*x**(3/2)), x>0, y>0` |
+| `d2/dxdy [sqrt(x)*sqrt(y) = sqrt(x*y)]` | `1/(4*sqrt(x*y)), x>0, y>0` |
+| `d2/dy2 [sqrt(x)*sqrt(y) = sqrt(x*y)]` | `-sqrt(x)/(4*y**(3/2)), x>0, y>0` |
+
+#### 42.1.2 Sums and quadratic forms
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [x**2+y**2]` | `2*x` |
+| `d/dy [x**2+y**2]` | `2*y` |
+| `d2/dx2 [x**2+y**2]` | `2` |
+| `d2/dxdy [x**2+y**2]` | `0` |
+| `d2/dy2 [x**2+y**2]` | `2` |
+| `d/dx [x**2-y**2]` | `2*x` |
+| `d/dy [x**2-y**2]` | `-2*y` |
+| `d2/dx2 [x**2-y**2]` | `2` |
+| `d2/dxdy [x**2-y**2]` | `0` |
+| `d2/dy2 [x**2-y**2]` | `-2` |
+| `d/dx [a*x**2+b*x*y+c*y**2]` | `2*a*x+b*y` |
+| `d/dy [a*x**2+b*x*y+c*y**2]` | `b*x+2*c*y` |
+| `d2/dx2 [a*x**2+b*x*y+c*y**2]` | `2*a` |
+| `d2/dxdy [a*x**2+b*x*y+c*y**2]` | `b` |
+| `d2/dy2 [a*x**2+b*x*y+c*y**2]` | `2*c` |
+| `d/dx [x**3+y**3-3*x*y]` | `3*x**2-3*y` |
+| `d/dy [x**3+y**3-3*x*y]` | `3*y**2-3*x` |
+| `d2/dx2 [x**3+y**3-3*x*y]` | `6*x` |
+| `d2/dxdy [x**3+y**3-3*x*y]` | `-3` |
+| `d2/dy2 [x**3+y**3-3*x*y]` | `6*y` |
+| `d/dx [x**3-3*x*y**2]` | `3*x**2-3*y**2` |
+| `d/dy [x**3-3*x*y**2]` | `-6*x*y` |
+| `d2/dx2 [x**3-3*x*y**2]` | `6*x` |
+| `d2/dxdy [x**3-3*x*y**2]` | `-6*y` |
+| `d2/dy2 [x**3-3*x*y**2]` | `-6*x` |
+| `d/dx [3*x**2*y-y**3]` | `6*x*y` |
+| `d/dy [3*x**2*y-y**3]` | `3*x**2-3*y**2` |
+| `d2/dx2 [3*x**2*y-y**3]` | `6*y` |
+| `d2/dxdy [3*x**2*y-y**3]` | `6*x` |
+| `d2/dy2 [3*x**2*y-y**3]` | `-6*y` |
+| `d/dx [x**4-6*x**2*y**2+y**4]` | `4*x**3-12*x*y**2` |
+| `d/dy [x**4-6*x**2*y**2+y**4]` | `-12*x**2*y+4*y**3` |
+| `d2/dx2 [x**4-6*x**2*y**2+y**4]` | `12*x**2-12*y**2` |
+| `d2/dxdy [x**4-6*x**2*y**2+y**4]` | `-24*x*y` |
+| `d2/dy2 [x**4-6*x**2*y**2+y**4]` | `-12*x**2+12*y**2` |
+| `d/dx [x**3*y-x*y**3]` | `3*x**2*y-y**3` |
+| `d/dy [x**3*y-x*y**3]` | `x**3-3*x*y**2` |
+| `d2/dx2 [x**3*y-x*y**3]` | `6*x*y` |
+| `d2/dxdy [x**3*y-x*y**3]` | `3*x**2-3*y**2` |
+| `d2/dy2 [x**3*y-x*y**3]` | `-6*x*y` |
+| `d/dx [(x+y)**3]` | `3*(x+y)**2` |
+| `d/dy [(x+y)**3]` | `3*(x+y)**2` |
+| `d2/dx2 [(x+y)**3]` | `6*(x+y)` |
+| `d2/dxdy [(x+y)**3]` | `6*(x+y)` |
+| `d2/dy2 [(x+y)**3]` | `6*(x+y)` |
+| `d/dx [(x-y)**2]` | `2*(x-y)` |
+| `d/dy [(x-y)**2]` | `-2*(x-y)` |
+| `d2/dx2 [(x-y)**2]` | `2` |
+| `d2/dxdy [(x-y)**2]` | `-2` |
+| `d2/dy2 [(x-y)**2]` | `2` |
+| `d/dx [(x*y)**2]` | `2*x*y**2` |
+| `d/dy [(x*y)**2]` | `2*x**2*y` |
+| `d2/dx2 [(x*y)**2]` | `2*y**2` |
+| `d2/dxdy [(x*y)**2]` | `4*x*y` |
+| `d2/dy2 [(x*y)**2]` | `2*x**2` |
+| `d/dx [(x**2+y**2)**2]` | `4*x*(x**2+y**2)` |
+| `d/dy [(x**2+y**2)**2]` | `4*y*(x**2+y**2)` |
+| `d2/dx2 [(x**2+y**2)**2]` | `12*x**2+4*y**2` |
+| `d2/dxdy [(x**2+y**2)**2]` | `8*x*y` |
+| `d2/dy2 [(x**2+y**2)**2]` | `4*x**2+12*y**2` |
+| `d/dx [x**2*y+x*y**2]` | `2*x*y+y**2` |
+| `d/dy [x**2*y+x*y**2]` | `x**2+2*x*y` |
+| `d2/dx2 [x**2*y+x*y**2]` | `2*y` |
+| `d2/dxdy [x**2*y+x*y**2]` | `2*x+2*y` |
+| `d2/dy2 [x**2*y+x*y**2]` | `2*x` |
+| `d/dx [x**3*y**2-x**2*y**3]` | `3*x**2*y**2-2*x*y**3` |
+| `d/dy [x**3*y**2-x**2*y**3]` | `2*x**3*y-3*x**2*y**2` |
+| `d2/dx2 [x**3*y**2-x**2*y**3]` | `6*x*y**2-2*y**3` |
+| `d2/dxdy [x**3*y**2-x**2*y**3]` | `6*x**2*y-6*x*y**2` |
+| `d2/dy2 [x**3*y**2-x**2*y**3]` | `2*x**3-6*x**2*y` |
+
+### 42.2 Partial derivatives of algebraic functions of two variables
+
+#### 42.2.1 Powers x**y and y**x
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [x**y]` | `y*x**(y-1), x>0` |
+| `d/dy [x**y]` | `x**y*ln(x), x>0` |
+| `d2/dx2 [x**y]` | `y*(y-1)*x**(y-2), x>0` |
+| `d2/dxdy [x**y]` | `x**(y-1)*(1+y*ln(x)), x>0` |
+| `d2/dy2 [x**y]` | `x**y*ln(x)**2, x>0` |
+| `d/dx [y**x]` | `y**x*ln(y), y>0` |
+| `d/dy [y**x]` | `x*y**(x-1), y>0` |
+| `d2/dx2 [y**x]` | `y**x*ln(y)**2, y>0` |
+| `d2/dxdy [y**x]` | `y**(x-1)*(1+x*ln(y)), y>0` |
+| `d2/dy2 [y**x]` | `x*(x-1)*y**(x-2), y>0` |
+| `d/dx [x**x*y]` | `y*x**x*(1+ln(x)), x>0` |
+| `d/dy [x**x*y]` | `x**x, x>0` |
+| `d2/dxdy [x**x*y]` | `x**x*(1+ln(x)), x>0` |
+| `d/dx [(1+x)**y]` | `y*(1+x)**(y-1), x>-1` |
+| `d/dy [(1+x)**y]` | `(1+x)**y*ln(1+x), x>-1` |
+| `d2/dx2 [(1+x)**y]` | `y*(y-1)*(1+x)**(y-2), x>-1` |
+| `d2/dxdy [(1+x)**y]` | `(1+x)**(y-1)*(1+y*ln(1+x)), x>-1` |
+| `d2/dy2 [(1+x)**y]` | `(1+x)**y*ln(1+x)**2, x>-1` |
+| `d/dx [x**(1/y)]` | `x**(1/y-1)/y, x>0, y!=0` |
+| `d/dy [x**(1/y)]` | `-x**(1/y)*ln(x)/y**2, x>0, y!=0` |
+| `d/dx [log_x(y) = ln(y)/ln(x)]` | `-ln(y)/(x*ln(x)**2), x>0, x!=1, y>0` |
+| `d/dy [log_x(y) = ln(y)/ln(x)]` | `1/(y*ln(x)), x>0, x!=1, y>0` |
+| `d2/dxdy [log_x(y) = ln(y)/ln(x)]` | `-1/(x*y*ln(x)**2), x>0, x!=1, y>0` |
+| `d2/dy2 [log_x(y) = ln(y)/ln(x)]` | `-1/(y**2*ln(x)), x>0, x!=1, y>0` |
+
+#### 42.2.2 Rational and quotient functions
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [x/y]` | `1/y, y!=0` |
+| `d/dy [x/y]` | `-x/y**2, y!=0` |
+| `d2/dx2 [x/y]` | `0, y!=0` |
+| `d2/dxdy [x/y]` | `-1/y**2, y!=0` |
+| `d2/dy2 [x/y]` | `2*x/y**3, y!=0` |
+| `d/dx [y/x]` | `-y/x**2, x!=0` |
+| `d/dy [y/x]` | `1/x, x!=0` |
+| `d2/dx2 [y/x]` | `2*y/x**3, x!=0` |
+| `d2/dxdy [y/x]` | `-1/x**2, x!=0` |
+| `d2/dy2 [y/x]` | `0, x!=0` |
+| `d/dx [x**2/y]` | `2*x/y, y!=0` |
+| `d/dy [x**2/y]` | `-x**2/y**2, y!=0` |
+| `d2/dx2 [x**2/y]` | `2/y, y!=0` |
+| `d2/dxdy [x**2/y]` | `-2*x/y**2, y!=0` |
+| `d2/dy2 [x**2/y]` | `2*x**2/y**3, y!=0` |
+| `d/dx [x/y**2]` | `1/y**2, y!=0` |
+| `d/dy [x/y**2]` | `-2*x/y**3, y!=0` |
+| `d2/dxdy [x/y**2]` | `-2/y**3, y!=0` |
+| `d2/dy2 [x/y**2]` | `6*x/y**4, y!=0` |
+| `d/dx [(x+y)/(x-y)]` | `-2*y/(x-y)**2, x!=y` |
+| `d/dy [(x+y)/(x-y)]` | `2*x/(x-y)**2, x!=y` |
+| `d2/dx2 [(x+y)/(x-y)]` | `4*y/(x-y)**3, x!=y` |
+| `d2/dxdy [(x+y)/(x-y)]` | `-2*(x+y)/(x-y)**3, x!=y` |
+| `d2/dy2 [(x+y)/(x-y)]` | `4*x/(x-y)**3, x!=y` |
+| `d/dx [(x-y)/(x+y)]` | `2*y/(x+y)**2, x+y!=0` |
+| `d/dy [(x-y)/(x+y)]` | `-2*x/(x+y)**2, x+y!=0` |
+| `d2/dx2 [(x-y)/(x+y)]` | `-4*y/(x+y)**3, x+y!=0` |
+| `d2/dxdy [(x-y)/(x+y)]` | `2*(x-y)/(x+y)**3, x+y!=0` |
+| `d2/dy2 [(x-y)/(x+y)]` | `4*x/(x+y)**3, x+y!=0` |
+| `d/dx [x/(x+y)]` | `y/(x+y)**2, x+y!=0` |
+| `d/dy [x/(x+y)]` | `-x/(x+y)**2, x+y!=0` |
+| `d2/dx2 [x/(x+y)]` | `-2*y/(x+y)**3, x+y!=0` |
+| `d2/dxdy [x/(x+y)]` | `(x-y)/(x+y)**3, x+y!=0` |
+| `d2/dy2 [x/(x+y)]` | `2*x/(x+y)**3, x+y!=0` |
+| `d/dx [x*y/(x+y)]` | `y**2/(x+y)**2, x+y!=0` |
+| `d/dy [x*y/(x+y)]` | `x**2/(x+y)**2, x+y!=0` |
+| `d2/dx2 [x*y/(x+y)]` | `-2*y**2/(x+y)**3, x+y!=0` |
+| `d2/dxdy [x*y/(x+y)]` | `2*x*y/(x+y)**3, x+y!=0` |
+| `d2/dy2 [x*y/(x+y)]` | `-2*x**2/(x+y)**3, x+y!=0` |
+| `d/dx [1/(x+y)]` | `-1/(x+y)**2, x+y!=0` |
+| `d/dy [1/(x+y)]` | `-1/(x+y)**2, x+y!=0` |
+| `d2/dx2 [1/(x+y)]` | `2/(x+y)**3, x+y!=0` |
+| `d2/dxdy [1/(x+y)]` | `2/(x+y)**3, x+y!=0` |
+| `d2/dy2 [1/(x+y)]` | `2/(x+y)**3, x+y!=0` |
+| `d/dx [1/(x*y)]` | `-1/(x**2*y), x*y!=0` |
+| `d/dy [1/(x*y)]` | `-1/(x*y**2), x*y!=0` |
+| `d2/dx2 [1/(x*y)]` | `2/(x**3*y), x*y!=0` |
+| `d2/dxdy [1/(x*y)]` | `1/(x**2*y**2), x*y!=0` |
+| `d2/dy2 [1/(x*y)]` | `2/(x*y**3), x*y!=0` |
+| `d/dx [1/(x**2+y**2)]` | `-2*x/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [1/(x**2+y**2)]` | `-2*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dx2 [1/(x**2+y**2)]` | `(6*x**2-2*y**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dxdy [1/(x**2+y**2)]` | `8*x*y/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dy2 [1/(x**2+y**2)]` | `(6*y**2-2*x**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d/dx [x/(x**2+y**2)]` | `(y**2-x**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [x/(x**2+y**2)]` | `-2*x*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dx2 [x/(x**2+y**2)]` | `2*x*(x**2-3*y**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dxdy [x/(x**2+y**2)]` | `2*y*(3*x**2-y**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dy2 [x/(x**2+y**2)]` | `2*x*(3*y**2-x**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d/dx [y/(x**2+y**2)]` | `-2*x*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [y/(x**2+y**2)]` | `(x**2-y**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dx2 [y/(x**2+y**2)]` | `2*y*(3*x**2-y**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dxdy [y/(x**2+y**2)]` | `-2*x*(x**2-3*y**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d2/dy2 [y/(x**2+y**2)]` | `2*y*(y**2-3*x**2)/(x**2+y**2)**3, (x,y) != (0,0)` |
+| `d/dx [1/(1+x**2+y**2)]` | `-2*x/(1+x**2+y**2)**2` |
+| `d/dy [1/(1+x**2+y**2)]` | `-2*y/(1+x**2+y**2)**2` |
+| `d2/dx2 [1/(1+x**2+y**2)]` | `(6*x**2-2*y**2-2)/(1+x**2+y**2)**3` |
+| `d2/dxdy [1/(1+x**2+y**2)]` | `8*x*y/(1+x**2+y**2)**3` |
+| `d2/dy2 [1/(1+x**2+y**2)]` | `(6*y**2-2*x**2-2)/(1+x**2+y**2)**3` |
+| `d/dx [x/(1+y**2)]` | `1/(1+y**2)` |
+| `d/dy [x/(1+y**2)]` | `-2*x*y/(1+y**2)**2` |
+| `d2/dxdy [x/(1+y**2)]` | `-2*y/(1+y**2)**2` |
+| `d2/dy2 [x/(1+y**2)]` | `2*x*(3*y**2-1)/(1+y**2)**3` |
+| `d/dx [x*y/(1+x**2+y**2)]` | `y*(1+y**2-x**2)/(1+x**2+y**2)**2` |
+| `d/dy [x*y/(1+x**2+y**2)]` | `x*(1+x**2-y**2)/(1+x**2+y**2)**2` |
+| `d/dx [(x**2-y**2)/(x**2+y**2)]` | `4*x*y**2/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [(x**2-y**2)/(x**2+y**2)]` | `-4*x**2*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dx [x*y/(x**2+y**2)]` | `y*(y**2-x**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dy [x*y/(x**2+y**2)]` | `x*(x**2-y**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+
+#### 42.2.3 Roots and radicals
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [sqrt(x**2+y**2) = hypot(x,y) = r]` | `x/sqrt(x**2+y**2), (x,y) != (0,0)` |
+| `d/dy [sqrt(x**2+y**2) = hypot(x,y) = r]` | `y/sqrt(x**2+y**2), (x,y) != (0,0)` |
+| `d2/dx2 [sqrt(x**2+y**2) = hypot(x,y) = r]` | `y**2/(x**2+y**2)**(3/2), (x,y) != (0,0)` |
+| `d2/dxdy [sqrt(x**2+y**2) = hypot(x,y) = r]` | `-x*y/(x**2+y**2)**(3/2), (x,y) != (0,0)` |
+| `d2/dy2 [sqrt(x**2+y**2) = hypot(x,y) = r]` | `x**2/(x**2+y**2)**(3/2), (x,y) != (0,0)` |
+| `d/dx [sqrt(x*y)]` | `sqrt(y/x)/2, x>0, y>0` |
+| `d/dy [sqrt(x*y)]` | `sqrt(x/y)/2, x>0, y>0` |
+| `d2/dx2 [sqrt(x*y)]` | `-sqrt(y)/(4*x**(3/2)), x>0, y>0` |
+| `d2/dxdy [sqrt(x*y)]` | `1/(4*sqrt(x*y)), x>0, y>0` |
+| `d2/dy2 [sqrt(x*y)]` | `-sqrt(x)/(4*y**(3/2)), x>0, y>0` |
+| `d/dx [sqrt(x/y)]` | `1/(2*sqrt(x*y)), x>0, y>0` |
+| `d/dy [sqrt(x/y)]` | `-sqrt(x)/(2*y**(3/2)), x>0, y>0` |
+| `d2/dx2 [sqrt(x/y)]` | `-1/(4*x**(3/2)*sqrt(y)), x>0, y>0` |
+| `d2/dxdy [sqrt(x/y)]` | `-1/(4*sqrt(x)*y**(3/2)), x>0, y>0` |
+| `d2/dy2 [sqrt(x/y)]` | `3*sqrt(x)/(4*y**(5/2)), x>0, y>0` |
+| `d/dx [sqrt(x+y)]` | `1/(2*sqrt(x+y)), x+y>0` |
+| `d/dy [sqrt(x+y)]` | `1/(2*sqrt(x+y)), x+y>0` |
+| `d2/dx2 [sqrt(x+y)]` | `-1/(4*(x+y)**(3/2)), x+y>0` |
+| `d2/dxdy [sqrt(x+y)]` | `-1/(4*(x+y)**(3/2)), x+y>0` |
+| `d2/dy2 [sqrt(x+y)]` | `-1/(4*(x+y)**(3/2)), x+y>0` |
+| `d/dx [sqrt(1-x**2-y**2)]` | `-x/sqrt(1-x**2-y**2), x**2+y**2<1` |
+| `d/dy [sqrt(1-x**2-y**2)]` | `-y/sqrt(1-x**2-y**2), x**2+y**2<1` |
+| `d2/dx2 [sqrt(1-x**2-y**2)]` | `-(1-y**2)/(1-x**2-y**2)**(3/2), x**2+y**2<1` |
+| `d2/dxdy [sqrt(1-x**2-y**2)]` | `-x*y/(1-x**2-y**2)**(3/2), x**2+y**2<1` |
+| `d2/dy2 [sqrt(1-x**2-y**2)]` | `-(1-x**2)/(1-x**2-y**2)**(3/2), x**2+y**2<1` |
+| `d/dx [sqrt(1+x**2+y**2)]` | `x/sqrt(1+x**2+y**2)` |
+| `d/dy [sqrt(1+x**2+y**2)]` | `y/sqrt(1+x**2+y**2)` |
+| `d2/dx2 [sqrt(1+x**2+y**2)]` | `(1+y**2)/(1+x**2+y**2)**(3/2)` |
+| `d2/dxdy [sqrt(1+x**2+y**2)]` | `-x*y/(1+x**2+y**2)**(3/2)` |
+| `d2/dy2 [sqrt(1+x**2+y**2)]` | `(1+x**2)/(1+x**2+y**2)**(3/2)` |
+| `d/dx [(x**2+y**2)**(3/2)]` | `3*x*sqrt(x**2+y**2)` |
+| `d/dy [(x**2+y**2)**(3/2)]` | `3*y*sqrt(x**2+y**2)` |
+| `d2/dx2 [(x**2+y**2)**(3/2)]` | `3*(2*x**2+y**2)/sqrt(x**2+y**2)` |
+| `d2/dxdy [(x**2+y**2)**(3/2)]` | `3*x*y/sqrt(x**2+y**2)` |
+| `d2/dy2 [(x**2+y**2)**(3/2)]` | `3*(x**2+2*y**2)/sqrt(x**2+y**2)` |
+| `d/dx [(x**3+y**3)**(1/3)]` | `x**2/(x**3+y**3)**(2/3), x>0, y>0` |
+| `d/dy [(x**3+y**3)**(1/3)]` | `y**2/(x**3+y**3)**(2/3), x>0, y>0` |
+| `d/dx [(x*y)**(1/3)]` | `(x*y)**(1/3)/(3*x), x>0, y>0` |
+| `d/dy [(x*y)**(1/3)]` | `(x*y)**(1/3)/(3*y), x>0, y>0` |
+| `d2/dx2 [(x*y)**(1/3)]` | `-2*(x*y)**(1/3)/(9*x**2), x>0, y>0` |
+| `d2/dxdy [(x*y)**(1/3)]` | `(x*y)**(1/3)/(9*x*y), x>0, y>0` |
+| `d2/dy2 [(x*y)**(1/3)]` | `-2*(x*y)**(1/3)/(9*y**2), x>0, y>0` |
+
+#### 42.2.4 Radial powers in two variables
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [(x**2+y**2)**p]` | `2*p*x*(x**2+y**2)**(p-1), (x,y) != (0,0)` |
+| `d/dy [(x**2+y**2)**p]` | `2*p*y*(x**2+y**2)**(p-1), (x,y) != (0,0)` |
+| `d2/dx2 [(x**2+y**2)**p]` | `2*p*(x**2+y**2)**(p-2)*(x**2+y**2+2*(p-1)*x**2), (x,y) != (0,0)` |
+| `d2/dxdy [(x**2+y**2)**p]` | `4*p*(p-1)*x*y*(x**2+y**2)**(p-2), (x,y) != (0,0)` |
+| `d2/dy2 [(x**2+y**2)**p]` | `2*p*(x**2+y**2)**(p-2)*(x**2+y**2+2*(p-1)*y**2), (x,y) != (0,0)` |
+
+### 42.3 Partial derivatives of exponential and logarithmic functions of two variables
+
+#### 42.3.1 Exponentials
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [e**(x*y)]` | `y*e**(x*y)` |
+| `d/dy [e**(x*y)]` | `x*e**(x*y)` |
+| `d2/dx2 [e**(x*y)]` | `y**2*e**(x*y)` |
+| `d2/dxdy [e**(x*y)]` | `(1+x*y)*e**(x*y)` |
+| `d2/dy2 [e**(x*y)]` | `x**2*e**(x*y)` |
+| `d/dx [e**(x+y)]` | `e**(x+y)` |
+| `d/dy [e**(x+y)]` | `e**(x+y)` |
+| `d2/dx2 [e**(x+y)]` | `e**(x+y)` |
+| `d2/dxdy [e**(x+y)]` | `e**(x+y)` |
+| `d2/dy2 [e**(x+y)]` | `e**(x+y)` |
+| `d/dx [e**(x-y)]` | `e**(x-y)` |
+| `d/dy [e**(x-y)]` | `-e**(x-y)` |
+| `d2/dx2 [e**(x-y)]` | `e**(x-y)` |
+| `d2/dxdy [e**(x-y)]` | `-e**(x-y)` |
+| `d2/dy2 [e**(x-y)]` | `e**(x-y)` |
+| `d/dx [e**(x**2+y**2)]` | `2*x*e**(x**2+y**2)` |
+| `d/dy [e**(x**2+y**2)]` | `2*y*e**(x**2+y**2)` |
+| `d2/dx2 [e**(x**2+y**2)]` | `(2+4*x**2)*e**(x**2+y**2)` |
+| `d2/dxdy [e**(x**2+y**2)]` | `4*x*y*e**(x**2+y**2)` |
+| `d2/dy2 [e**(x**2+y**2)]` | `(2+4*y**2)*e**(x**2+y**2)` |
+| `d/dx [e**(-x**2-y**2)]` | `-2*x*e**(-x**2-y**2)` |
+| `d/dy [e**(-x**2-y**2)]` | `-2*y*e**(-x**2-y**2)` |
+| `d2/dx2 [e**(-x**2-y**2)]` | `(4*x**2-2)*e**(-x**2-y**2)` |
+| `d2/dxdy [e**(-x**2-y**2)]` | `4*x*y*e**(-x**2-y**2)` |
+| `d2/dy2 [e**(-x**2-y**2)]` | `(4*y**2-2)*e**(-x**2-y**2)` |
+| `d/dx [e**(a*x+b*y)]` | `a*e**(a*x+b*y)` |
+| `d/dy [e**(a*x+b*y)]` | `b*e**(a*x+b*y)` |
+| `d2/dx2 [e**(a*x+b*y)]` | `a**2*e**(a*x+b*y)` |
+| `d2/dxdy [e**(a*x+b*y)]` | `a*b*e**(a*x+b*y)` |
+| `d2/dy2 [e**(a*x+b*y)]` | `b**2*e**(a*x+b*y)` |
+| `d/dx [e**(x/y)]` | `e**(x/y)/y, y!=0` |
+| `d/dy [e**(x/y)]` | `-x*e**(x/y)/y**2, y!=0` |
+| `d2/dx2 [e**(x/y)]` | `e**(x/y)/y**2, y!=0` |
+| `d2/dxdy [e**(x/y)]` | `-e**(x/y)*(y+x)/y**3, y!=0` |
+| `d2/dy2 [e**(x/y)]` | `x*e**(x/y)*(2*y+x)/y**4, y!=0` |
+| `d/dx [e**x*sin(y)]` | `e**x*sin(y)` |
+| `d/dy [e**x*sin(y)]` | `e**x*cos(y)` |
+| `d2/dx2 [e**x*sin(y)]` | `e**x*sin(y)` |
+| `d2/dxdy [e**x*sin(y)]` | `e**x*cos(y)` |
+| `d2/dy2 [e**x*sin(y)]` | `-e**x*sin(y)` |
+| `d/dx [e**x*cos(y)]` | `e**x*cos(y)` |
+| `d/dy [e**x*cos(y)]` | `-e**x*sin(y)` |
+| `d2/dx2 [e**x*cos(y)]` | `e**x*cos(y)` |
+| `d2/dxdy [e**x*cos(y)]` | `-e**x*sin(y)` |
+| `d2/dy2 [e**x*cos(y)]` | `-e**x*cos(y)` |
+| `d/dx [e**(x*y)*sin(x)]` | `e**(x*y)*(y*sin(x)+cos(x))` |
+| `d/dy [e**(x*y)*sin(x)]` | `x*e**(x*y)*sin(x)` |
+| `d/dx [x*y*e**(x+y)]` | `y*(1+x)*e**(x+y)` |
+| `d/dy [x*y*e**(x+y)]` | `x*(1+y)*e**(x+y)` |
+| `d2/dx2 [x*y*e**(x+y)]` | `y*(2+x)*e**(x+y)` |
+| `d2/dxdy [x*y*e**(x+y)]` | `(1+x)*(1+y)*e**(x+y)` |
+| `d2/dy2 [x*y*e**(x+y)]` | `x*(2+y)*e**(x+y)` |
+| `d/dx [x*e**y]` | `e**y` |
+| `d/dy [x*e**y]` | `x*e**y` |
+| `d2/dx2 [x*e**y]` | `0` |
+| `d2/dxdy [x*e**y]` | `e**y` |
+| `d2/dy2 [x*e**y]` | `x*e**y` |
+| `d/dx [y*e**x]` | `y*e**x` |
+| `d/dy [y*e**x]` | `e**x` |
+| `d2/dx2 [y*e**x]` | `y*e**x` |
+| `d2/dxdy [y*e**x]` | `e**x` |
+| `d2/dy2 [y*e**x]` | `0` |
+| `d/dx [x**2*e**(-y)]` | `2*x*e**(-y)` |
+| `d/dy [x**2*e**(-y)]` | `-x**2*e**(-y)` |
+| `d2/dx2 [x**2*e**(-y)]` | `2*e**(-y)` |
+| `d2/dxdy [x**2*e**(-y)]` | `-2*x*e**(-y)` |
+| `d2/dy2 [x**2*e**(-y)]` | `x**2*e**(-y)` |
+| `d/dx [e**(x**2-y**2)]` | `2*x*e**(x**2-y**2)` |
+| `d/dy [e**(x**2-y**2)]` | `-2*y*e**(x**2-y**2)` |
+| `d2/dxdy [e**(x**2-y**2)]` | `-4*x*y*e**(x**2-y**2)` |
+| `d/dx [e**(x*y**2)]` | `y**2*e**(x*y**2)` |
+| `d/dy [e**(x*y**2)]` | `2*x*y*e**(x*y**2)` |
+| `d2/dxdy [e**(x*y**2)]` | `2*y*(1+x*y**2)*e**(x*y**2)` |
+| `d/dx [e**(x**2*y)]` | `2*x*y*e**(x**2*y)` |
+| `d/dy [e**(x**2*y)]` | `x**2*e**(x**2*y)` |
+| `d2/dxdy [e**(x**2*y)]` | `2*x*(1+x**2*y)*e**(x**2*y)` |
+| `d/dx [2**(x*y)]` | `y*ln(2)*2**(x*y)` |
+| `d/dy [2**(x*y)]` | `x*ln(2)*2**(x*y)` |
+| `d/dx [a**(x+y)]` | `ln(a)*a**(x+y), a>0` |
+| `d/dy [a**(x+y)]` | `ln(a)*a**(x+y), a>0` |
+| `d2/dxdy [a**(x+y)]` | `ln(a)**2*a**(x+y), a>0` |
+
+#### 42.3.2 Gaussians in two variables
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [e**(-(x**2+y**2)/2)]` | `-x*e**(-(x**2+y**2)/2)` |
+| `d/dy [e**(-(x**2+y**2)/2)]` | `-y*e**(-(x**2+y**2)/2)` |
+| `d2/dx2 [e**(-(x**2+y**2)/2)]` | `(x**2-1)*e**(-(x**2+y**2)/2)` |
+| `d2/dxdy [e**(-(x**2+y**2)/2)]` | `x*y*e**(-(x**2+y**2)/2)` |
+| `d2/dy2 [e**(-(x**2+y**2)/2)]` | `(y**2-1)*e**(-(x**2+y**2)/2)` |
+| `d/dx [e**(-(x**2+y**2)/(2*s**2))]` | `-x*e**(-(x**2+y**2)/(2*s**2))/s**2, s>0` |
+| `d/dy [e**(-(x**2+y**2)/(2*s**2))]` | `-y*e**(-(x**2+y**2)/(2*s**2))/s**2, s>0` |
+| `d2/dx2 [e**(-(x**2+y**2)/(2*s**2))]` | `(x**2/s**4-1/s**2)*e**(-(x**2+y**2)/(2*s**2)), s>0` |
+| `d2/dxdy [e**(-(x**2+y**2)/(2*s**2))]` | `x*y*e**(-(x**2+y**2)/(2*s**2))/s**4, s>0` |
+| `d2/dy2 [e**(-(x**2+y**2)/(2*s**2))]` | `(y**2/s**4-1/s**2)*e**(-(x**2+y**2)/(2*s**2)), s>0` |
+| `d/dx [e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2)))]` | `-(x-r*y)/(1-r**2)*e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2))), -1<r<1` |
+| `d/dy [e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2)))]` | `-(y-r*x)/(1-r**2)*e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2))), -1<r<1` |
+| `d2/dx2 [e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2)))]` | `((x-r*y)**2/(1-r**2)**2-1/(1-r**2))*e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2))), -1<r<1` |
+| `d2/dxdy [e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2)))]` | `((x-r*y)*(y-r*x)/(1-r**2)**2+r/(1-r**2))*e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2))), -1<r<1` |
+| `d2/dy2 [e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2)))]` | `((y-r*x)**2/(1-r**2)**2-1/(1-r**2))*e**(-(x**2-2*r*x*y+y**2)/(2*(1-r**2))), -1<r<1` |
+| `d/dx [e**(-((x-a)**2+(y-b)**2)/(2*s**2))]` | `-(x-a)/s**2*e**(-((x-a)**2+(y-b)**2)/(2*s**2)), s>0` |
+| `d/dy [e**(-((x-a)**2+(y-b)**2)/(2*s**2))]` | `-(y-b)/s**2*e**(-((x-a)**2+(y-b)**2)/(2*s**2)), s>0` |
+| `d/da [e**(-((x-a)**2+(y-b)**2)/(2*s**2))]` | `(x-a)/s**2*e**(-((x-a)**2+(y-b)**2)/(2*s**2)), s>0` |
+| `d/ds [e**(-((x-a)**2+(y-b)**2)/(2*s**2))]` | `((x-a)**2+(y-b)**2)/s**3*e**(-((x-a)**2+(y-b)**2)/(2*s**2)), s>0` |
+| `d/dx [e**(-(x**2+y**2)/(2*s**2))/(2*pi*s**2)]` | `-x/s**2*e**(-(x**2+y**2)/(2*s**2))/(2*pi*s**2), s>0 (2D isotropic normal density)` |
+| `d/ds [e**(-(x**2+y**2)/(2*s**2))/(2*pi*s**2)]` | `(((x**2+y**2)/s**2)-2)/s*e**(-(x**2+y**2)/(2*s**2))/(2*pi*s**2), s>0 (2D isotropic normal density)` |
+| `d/dx [e**(-x**2/2-y**2/8)]` | `-x*e**(-x**2/2-y**2/8)` |
+| `d/dy [e**(-x**2/2-y**2/8)]` | `-y/4*e**(-x**2/2-y**2/8)` |
+| `d2/dxdy [e**(-x**2/2-y**2/8)]` | `x*y/4*e**(-x**2/2-y**2/8)` |
+| `d/dx [e**(-a*x**2-b*y**2)]` | `-2*a*x*e**(-a*x**2-b*y**2)` |
+| `d/dy [e**(-a*x**2-b*y**2)]` | `-2*b*y*e**(-a*x**2-b*y**2)` |
+| `d2/dx2 [e**(-a*x**2-b*y**2)]` | `(4*a**2*x**2-2*a)*e**(-a*x**2-b*y**2)` |
+| `d2/dxdy [e**(-a*x**2-b*y**2)]` | `4*a*b*x*y*e**(-a*x**2-b*y**2)` |
+| `d2/dy2 [e**(-a*x**2-b*y**2)]` | `(4*b**2*y**2-2*b)*e**(-a*x**2-b*y**2)` |
+| `d/dx [x*e**(-x**2-y**2)]` | `(1-2*x**2)*e**(-x**2-y**2)` |
+| `d/dy [x*e**(-x**2-y**2)]` | `-2*x*y*e**(-x**2-y**2)` |
+| `d2/dxdy [x*e**(-x**2-y**2)]` | `-2*y*(1-2*x**2)*e**(-x**2-y**2)` |
+
+#### 42.3.3 Logarithms
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [ln(x**2+y**2)]` | `2*x/(x**2+y**2), (x,y) != (0,0)` |
+| `d/dy [ln(x**2+y**2)]` | `2*y/(x**2+y**2), (x,y) != (0,0)` |
+| `d2/dx2 [ln(x**2+y**2)]` | `2*(y**2-x**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dxdy [ln(x**2+y**2)]` | `-4*x*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dy2 [ln(x**2+y**2)]` | `2*(x**2-y**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dx [ln(sqrt(x**2+y**2))]` | `x/(x**2+y**2), (x,y) != (0,0)` |
+| `d/dy [ln(sqrt(x**2+y**2))]` | `y/(x**2+y**2), (x,y) != (0,0)` |
+| `d2/dx2 [ln(sqrt(x**2+y**2))]` | `(y**2-x**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dxdy [ln(sqrt(x**2+y**2))]` | `-2*x*y/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d2/dy2 [ln(sqrt(x**2+y**2))]` | `(x**2-y**2)/(x**2+y**2)**2, (x,y) != (0,0)` |
+| `d/dx [ln(x*y)]` | `1/x, x*y>0` |
+| `d/dy [ln(x*y)]` | `1/y, x*y>0` |
+| `d2/dx2 [ln(x*y)]` | `-1/x**2, x*y>0` |
+| `d2/dxdy [ln(x*y)]` | `0, x*y>0` |
+| `d2/dy2 [ln(x*y)]` | `-1/y**2, x*y>0` |
+| `d/dx [ln(x/y)]` | `1/x, x/y>0` |
+| `d/dy [ln(x/y)]` | `-1/y, x/y>0` |
+| `d2/dx2 [ln(x/y)]` | `-1/x**2, x/y>0` |
+| `d2/dxdy [ln(x/y)]` | `0, x/y>0` |
+| `d2/dy2 [ln(x/y)]` | `1/y**2, x/y>0` |
+| `d/dx [ln(x+y)]` | `1/(x+y), x+y>0` |
+| `d/dy [ln(x+y)]` | `1/(x+y), x+y>0` |
+| `d2/dx2 [ln(x+y)]` | `-1/(x+y)**2, x+y>0` |
+| `d2/dxdy [ln(x+y)]` | `-1/(x+y)**2, x+y>0` |
+| `d2/dy2 [ln(x+y)]` | `-1/(x+y)**2, x+y>0` |
+| `d/dx [ln(x-y)]` | `1/(x-y), x>y` |
+| `d/dy [ln(x-y)]` | `-1/(x-y), x>y` |
+| `d2/dx2 [ln(x-y)]` | `-1/(x-y)**2, x>y` |
+| `d2/dxdy [ln(x-y)]` | `1/(x-y)**2, x>y` |
+| `d2/dy2 [ln(x-y)]` | `-1/(x-y)**2, x>y` |
+| `d/dx [ln(1+x**2+y**2)]` | `2*x/(1+x**2+y**2)` |
+| `d/dy [ln(1+x**2+y**2)]` | `2*y/(1+x**2+y**2)` |
+| `d2/dx2 [ln(1+x**2+y**2)]` | `2*(1+y**2-x**2)/(1+x**2+y**2)**2` |
+| `d2/dxdy [ln(1+x**2+y**2)]` | `-4*x*y/(1+x**2+y**2)**2` |
+| `d2/dy2 [ln(1+x**2+y**2)]` | `2*(1+x**2-y**2)/(1+x**2+y**2)**2` |
+| `d/dx [ln(1+x*y)]` | `y/(1+x*y), 1+x*y>0` |
+| `d/dy [ln(1+x*y)]` | `x/(1+x*y), 1+x*y>0` |
+| `d2/dx2 [ln(1+x*y)]` | `-y**2/(1+x*y)**2, 1+x*y>0` |
+| `d2/dxdy [ln(1+x*y)]` | `1/(1+x*y)**2, 1+x*y>0` |
+| `d2/dy2 [ln(1+x*y)]` | `-x**2/(1+x*y)**2, 1+x*y>0` |
+| `d/dx [ln(x**2*y)]` | `2/x, x!=0, y>0` |
+| `d/dy [ln(x**2*y)]` | `1/y, x!=0, y>0` |
+| `d2/dx2 [ln(x**2*y)]` | `-2/x**2, x!=0, y>0` |
+| `d2/dxdy [ln(x**2*y)]` | `0, x!=0, y>0` |
+| `d2/dy2 [ln(x**2*y)]` | `-1/y**2, x!=0, y>0` |
+| `d/dx [x*ln(y)]` | `ln(y), y>0` |
+| `d/dy [x*ln(y)]` | `x/y, y>0` |
+| `d2/dx2 [x*ln(y)]` | `0, y>0` |
+| `d2/dxdy [x*ln(y)]` | `1/y, y>0` |
+| `d2/dy2 [x*ln(y)]` | `-x/y**2, y>0` |
+| `d/dx [y*ln(x)]` | `y/x, x>0` |
+| `d/dy [y*ln(x)]` | `ln(x), x>0` |
+| `d2/dx2 [y*ln(x)]` | `-y/x**2, x>0` |
+| `d2/dxdy [y*ln(x)]` | `1/x, x>0` |
+| `d2/dy2 [y*ln(x)]` | `0, x>0` |
+| `d/dx [x*ln(x*y)]` | `ln(x*y)+1, x>0, y>0` |
+| `d/dy [x*ln(x*y)]` | `x/y, x>0, y>0` |
+| `d2/dx2 [x*ln(x*y)]` | `1/x, x>0, y>0` |
+| `d2/dxdy [x*ln(x*y)]` | `1/y, x>0, y>0` |
+| `d2/dy2 [x*ln(x*y)]` | `-x/y**2, x>0, y>0` |
+| `d/dx [x*ln(x/y)]` | `ln(x/y)+1, x>0, y>0` |
+| `d/dy [x*ln(x/y)]` | `-x/y, x>0, y>0` |
+| `d2/dx2 [x*ln(x/y)]` | `1/x, x>0, y>0` |
+| `d2/dxdy [x*ln(x/y)]` | `-1/y, x>0, y>0` |
+| `d2/dy2 [x*ln(x/y)]` | `x/y**2, x>0, y>0` |
+| `d/dx [ln(x)*ln(y)]` | `ln(y)/x, x>0, y>0` |
+| `d/dy [ln(x)*ln(y)]` | `ln(x)/y, x>0, y>0` |
+| `d2/dx2 [ln(x)*ln(y)]` | `-ln(y)/x**2, x>0, y>0` |
+| `d2/dxdy [ln(x)*ln(y)]` | `1/(x*y), x>0, y>0` |
+| `d2/dy2 [ln(x)*ln(y)]` | `-ln(x)/y**2, x>0, y>0` |
+| `d/dx [ln(e**x+e**y) (logsumexp of two)]` | `e**x/(e**x+e**y)` |
+| `d/dy [ln(e**x+e**y) (logsumexp of two)]` | `e**y/(e**x+e**y)` |
+| `d2/dx2 [ln(e**x+e**y) (logsumexp of two)]` | `e**(x+y)/(e**x+e**y)**2` |
+| `d2/dxdy [ln(e**x+e**y) (logsumexp of two)]` | `-e**(x+y)/(e**x+e**y)**2` |
+| `d2/dy2 [ln(e**x+e**y) (logsumexp of two)]` | `e**(x+y)/(e**x+e**y)**2` |
+| `d/dx [ln(1+e**(x*y))]` | `y*e**(x*y)/(1+e**(x*y))` |
+| `d/dy [ln(1+e**(x*y))]` | `x*e**(x*y)/(1+e**(x*y))` |
+| `d/dx [ln(sin(x)+cos(y))]` | `cos(x)/(sin(x)+cos(y)), sin(x)+cos(y)>0` |
+| `d/dy [ln(sin(x)+cos(y))]` | `-sin(y)/(sin(x)+cos(y)), sin(x)+cos(y)>0` |
+| `d/dx [ln(x**2+y**2)/2]` | `x/(x**2+y**2), x>0` |
+| `d/dy [ln(x**2+y**2)/2]` | `y/(x**2+y**2), x>0` |
+
+### 42.4 Partial derivatives of trigonometric and hyperbolic functions of two variables
+
+#### 42.4.1 Sine and cosine
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [sin(x*y)]` | `y*cos(x*y)` |
+| `d/dy [sin(x*y)]` | `x*cos(x*y)` |
+| `d2/dx2 [sin(x*y)]` | `-y**2*sin(x*y)` |
+| `d2/dxdy [sin(x*y)]` | `cos(x*y)-x*y*sin(x*y)` |
+| `d2/dy2 [sin(x*y)]` | `-x**2*sin(x*y)` |
+| `d/dx [cos(x*y)]` | `-y*sin(x*y)` |
+| `d/dy [cos(x*y)]` | `-x*sin(x*y)` |
+| `d2/dx2 [cos(x*y)]` | `-y**2*cos(x*y)` |
+| `d2/dxdy [cos(x*y)]` | `-sin(x*y)-x*y*cos(x*y)` |
+| `d2/dy2 [cos(x*y)]` | `-x**2*cos(x*y)` |
+| `d/dx [sin(x)*cos(y)]` | `cos(x)*cos(y)` |
+| `d/dy [sin(x)*cos(y)]` | `-sin(x)*sin(y)` |
+| `d2/dx2 [sin(x)*cos(y)]` | `-sin(x)*cos(y)` |
+| `d2/dxdy [sin(x)*cos(y)]` | `-cos(x)*sin(y)` |
+| `d2/dy2 [sin(x)*cos(y)]` | `-sin(x)*cos(y)` |
+| `d/dx [cos(x)*sin(y)]` | `-sin(x)*sin(y)` |
+| `d/dy [cos(x)*sin(y)]` | `cos(x)*cos(y)` |
+| `d2/dx2 [cos(x)*sin(y)]` | `-cos(x)*sin(y)` |
+| `d2/dxdy [cos(x)*sin(y)]` | `-sin(x)*cos(y)` |
+| `d2/dy2 [cos(x)*sin(y)]` | `-cos(x)*sin(y)` |
+| `d/dx [sin(x)*sin(y)]` | `cos(x)*sin(y)` |
+| `d/dy [sin(x)*sin(y)]` | `sin(x)*cos(y)` |
+| `d2/dx2 [sin(x)*sin(y)]` | `-sin(x)*sin(y)` |
+| `d2/dxdy [sin(x)*sin(y)]` | `cos(x)*cos(y)` |
+| `d2/dy2 [sin(x)*sin(y)]` | `-sin(x)*sin(y)` |
+| `d/dx [cos(x)*cos(y)]` | `-sin(x)*cos(y)` |
+| `d/dy [cos(x)*cos(y)]` | `-cos(x)*sin(y)` |
+| `d2/dx2 [cos(x)*cos(y)]` | `-cos(x)*cos(y)` |
+| `d2/dxdy [cos(x)*cos(y)]` | `sin(x)*sin(y)` |
+| `d2/dy2 [cos(x)*cos(y)]` | `-cos(x)*cos(y)` |
+| `d/dx [sin(x+y)]` | `cos(x+y)` |
+| `d/dy [sin(x+y)]` | `cos(x+y)` |
+| `d2/dx2 [sin(x+y)]` | `-sin(x+y)` |
+| `d2/dxdy [sin(x+y)]` | `-sin(x+y)` |
+| `d2/dy2 [sin(x+y)]` | `-sin(x+y)` |
+| `d/dx [cos(x+y)]` | `-sin(x+y)` |
+| `d/dy [cos(x+y)]` | `-sin(x+y)` |
+| `d2/dx2 [cos(x+y)]` | `-cos(x+y)` |
+| `d2/dxdy [cos(x+y)]` | `-cos(x+y)` |
+| `d2/dy2 [cos(x+y)]` | `-cos(x+y)` |
+| `d/dx [sin(x-y)]` | `cos(x-y)` |
+| `d/dy [sin(x-y)]` | `-cos(x-y)` |
+| `d2/dx2 [sin(x-y)]` | `-sin(x-y)` |
+| `d2/dxdy [sin(x-y)]` | `sin(x-y)` |
+| `d2/dy2 [sin(x-y)]` | `-sin(x-y)` |
+| `d/dx [cos(x-y)]` | `-sin(x-y)` |
+| `d/dy [cos(x-y)]` | `sin(x-y)` |
+| `d2/dx2 [cos(x-y)]` | `-cos(x-y)` |
+| `d2/dxdy [cos(x-y)]` | `cos(x-y)` |
+| `d2/dy2 [cos(x-y)]` | `-cos(x-y)` |
+| `d/dx [sin(x**2+y**2)]` | `2*x*cos(x**2+y**2)` |
+| `d/dy [sin(x**2+y**2)]` | `2*y*cos(x**2+y**2)` |
+| `d2/dx2 [sin(x**2+y**2)]` | `2*cos(x**2+y**2)-4*x**2*sin(x**2+y**2)` |
+| `d2/dxdy [sin(x**2+y**2)]` | `-4*x*y*sin(x**2+y**2)` |
+| `d2/dy2 [sin(x**2+y**2)]` | `2*cos(x**2+y**2)-4*y**2*sin(x**2+y**2)` |
+| `d/dx [cos(x**2+y**2)]` | `-2*x*sin(x**2+y**2)` |
+| `d/dy [cos(x**2+y**2)]` | `-2*y*sin(x**2+y**2)` |
+| `d2/dx2 [cos(x**2+y**2)]` | `-2*sin(x**2+y**2)-4*x**2*cos(x**2+y**2)` |
+| `d2/dxdy [cos(x**2+y**2)]` | `-4*x*y*cos(x**2+y**2)` |
+| `d2/dy2 [cos(x**2+y**2)]` | `-2*sin(x**2+y**2)-4*y**2*cos(x**2+y**2)` |
+| `d/dx [sin(sqrt(x**2+y**2))]` | `x*cos(sqrt(x**2+y**2))/sqrt(x**2+y**2), (x,y) != (0,0)` |
+| `d/dy [sin(sqrt(x**2+y**2))]` | `y*cos(sqrt(x**2+y**2))/sqrt(x**2+y**2), (x,y) != (0,0)` |
+| `d/dx [sin(x)/y]` | `cos(x)/y, y!=0` |
+| `d/dy [sin(x)/y]` | `-sin(x)/y**2, y!=0` |
+| `d2/dx2 [sin(x)/y]` | `-sin(x)/y, y!=0` |
+| `d2/dxdy [sin(x)/y]` | `-cos(x)/y**2, y!=0` |
+| `d2/dy2 [sin(x)/y]` | `2*sin(x)/y**3, y!=0` |
+| `d/dx [sin(x/y)]` | `cos(x/y)/y, y!=0` |
+| `d/dy [sin(x/y)]` | `-x*cos(x/y)/y**2, y!=0` |
+| `d2/dx2 [sin(x/y)]` | `-sin(x/y)/y**2, y!=0` |
+| `d2/dxdy [sin(x/y)]` | `(-y*cos(x/y)+x*sin(x/y))/y**3, y!=0` |
+| `d2/dy2 [sin(x/y)]` | `x*(2*y*cos(x/y)-x*sin(x/y))/y**4, y!=0` |
+| `d/dx [x*sin(y)]` | `sin(y)` |
+| `d/dy [x*sin(y)]` | `x*cos(y)` |
+| `d2/dx2 [x*sin(y)]` | `0` |
+| `d2/dxdy [x*sin(y)]` | `cos(y)` |
+| `d2/dy2 [x*sin(y)]` | `-x*sin(y)` |
+| `d/dx [y*cos(x)]` | `-y*sin(x)` |
+| `d/dy [y*cos(x)]` | `cos(x)` |
+| `d2/dx2 [y*cos(x)]` | `-y*cos(x)` |
+| `d2/dxdy [y*cos(x)]` | `-sin(x)` |
+| `d2/dy2 [y*cos(x)]` | `0` |
+| `d/dx [x**2*sin(y)]` | `2*x*sin(y)` |
+| `d/dy [x**2*sin(y)]` | `x**2*cos(y)` |
+| `d2/dx2 [x**2*sin(y)]` | `2*sin(y)` |
+| `d2/dxdy [x**2*sin(y)]` | `2*x*cos(y)` |
+| `d2/dy2 [x**2*sin(y)]` | `-x**2*sin(y)` |
+| `d/dx [sin(x)*e**y]` | `cos(x)*e**y` |
+| `d/dy [sin(x)*e**y]` | `sin(x)*e**y` |
+| `d2/dx2 [sin(x)*e**y]` | `-sin(x)*e**y` |
+| `d2/dxdy [sin(x)*e**y]` | `cos(x)*e**y` |
+| `d2/dy2 [sin(x)*e**y]` | `sin(x)*e**y` |
+| `d/dx [cos(x)*e**y]` | `-sin(x)*e**y` |
+| `d/dy [cos(x)*e**y]` | `cos(x)*e**y` |
+| `d2/dx2 [cos(x)*e**y]` | `-cos(x)*e**y` |
+| `d2/dxdy [cos(x)*e**y]` | `-sin(x)*e**y` |
+| `d2/dy2 [cos(x)*e**y]` | `cos(x)*e**y` |
+| `d/dx [sin(x)*sinh(y)]` | `cos(x)*sinh(y)` |
+| `d/dy [sin(x)*sinh(y)]` | `sin(x)*cosh(y)` |
+| `d2/dx2 [sin(x)*sinh(y)]` | `-sin(x)*sinh(y)` |
+| `d2/dxdy [sin(x)*sinh(y)]` | `cos(x)*cosh(y)` |
+| `d2/dy2 [sin(x)*sinh(y)]` | `sin(x)*sinh(y)` |
+| `d/dx [cos(x)*cosh(y)]` | `-sin(x)*cosh(y)` |
+| `d/dy [cos(x)*cosh(y)]` | `cos(x)*sinh(y)` |
+| `d2/dx2 [cos(x)*cosh(y)]` | `-cos(x)*cosh(y)` |
+| `d2/dxdy [cos(x)*cosh(y)]` | `-sin(x)*sinh(y)` |
+| `d2/dy2 [cos(x)*cosh(y)]` | `cos(x)*cosh(y)` |
+| `d/dx [sin(x)+cos(y)]` | `cos(x)` |
+| `d/dy [sin(x)+cos(y)]` | `-sin(y)` |
+| `d2/dx2 [sin(x)+cos(y)]` | `-sin(x)` |
+| `d2/dxdy [sin(x)+cos(y)]` | `0` |
+| `d2/dy2 [sin(x)+cos(y)]` | `-cos(y)` |
+| `d/dx [sin(x)*cos(y)+cos(x)*sin(y) = sin(x+y)]` | `cos(x)*cos(y)-sin(x)*sin(y)` |
+| `d/dy [sin(x)*cos(y)+cos(x)*sin(y) = sin(x+y)]` | `cos(x)*cos(y)-sin(x)*sin(y)` |
+| `d/dx [sin(x)**2+cos(y)**2]` | `sin(2*x)` |
+| `d/dy [sin(x)**2+cos(y)**2]` | `-sin(2*y)` |
+| `d2/dx2 [sin(x)**2+cos(y)**2]` | `2*cos(2*x)` |
+| `d2/dy2 [sin(x)**2+cos(y)**2]` | `-2*cos(2*y)` |
+| `d/dx [sin(x)**2*cos(y)]` | `sin(2*x)*cos(y)` |
+| `d/dy [sin(x)**2*cos(y)]` | `-sin(x)**2*sin(y)` |
+| `d2/dxdy [sin(x)**2*cos(y)]` | `-sin(2*x)*sin(y)` |
+
+#### 42.4.2 Tangent, secant and inverse trigonometric functions
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [tan(x/y)]` | `sec(x/y)**2/y, cos(x/y)!=0` |
+| `d/dy [tan(x/y)]` | `-x*sec(x/y)**2/y**2, cos(x/y)!=0` |
+| `d2/dx2 [tan(x/y)]` | `2*sec(x/y)**2*tan(x/y)/y**2, cos(x/y)!=0` |
+| `d2/dxdy [tan(x/y)]` | `-sec(x/y)**2*(1+2*(x/y)*tan(x/y))/y**2, cos(x/y)!=0` |
+| `d2/dy2 [tan(x/y)]` | `2*x*sec(x/y)**2*(y+x*tan(x/y))/y**4, cos(x/y)!=0` |
+| `d/dx [tan(x*y)]` | `y*sec(x*y)**2, cos(x*y)!=0` |
+| `d/dy [tan(x*y)]` | `x*sec(x*y)**2, cos(x*y)!=0` |
+| `d2/dx2 [tan(x*y)]` | `2*y**2*sec(x*y)**2*tan(x*y), cos(x*y)!=0` |
+| `d2/dxdy [tan(x*y)]` | `sec(x*y)**2*(1+2*x*y*tan(x*y)), cos(x*y)!=0` |
+| `d2/dy2 [tan(x*y)]` | `2*x**2*sec(x*y)**2*tan(x*y), cos(x*y)!=0` |
+| `d/dx [tan(x)*tan(y)]` | `sec(x)**2*tan(y)` |
+| `d/dy [tan(x)*tan(y)]` | `tan(x)*sec(y)**2` |
+| `d2/dxdy [tan(x)*tan(y)]` | `sec(x)**2*sec(y)**2` |
+| `d/dx [tan(x+y)]` | `sec(x+y)**2` |
+| `d/dy [tan(x+y)]` | `sec(x+y)**2` |
+| `d2/dx2 [tan(x+y)]` | `2*sec(x+y)**2*tan(x+y)` |
+| `d2/dxdy [tan(x+y)]` | `2*sec(x+y)**2*tan(x+y)` |
+| `d2/dy2 [tan(x+y)]` | `2*sec(x+y)**2*tan(x+y)` |
+| `d/dx [atan(y/x)]` | `-y/(x**2+y**2), x>0` |
+| `d/dy [atan(y/x)]` | `x/(x**2+y**2), x>0` |
+| `d2/dx2 [atan(y/x)]` | `2*x*y/(x**2+y**2)**2, x>0` |
+| `d2/dxdy [atan(y/x)]` | `(y**2-x**2)/(x**2+y**2)**2, x>0` |
+| `d2/dy2 [atan(y/x)]` | `-2*x*y/(x**2+y**2)**2, x>0` |
+| `d/dx [atan2(y,x) = polar angle theta]` | `-y/(x**2+y**2), (x,y) off the cut y=0, x<=0` |
+| `d/dy [atan2(y,x) = polar angle theta]` | `x/(x**2+y**2), (x,y) off the cut y=0, x<=0` |
+| `d2/dx2 [atan2(y,x) = polar angle theta]` | `2*x*y/(x**2+y**2)**2, (x,y) off the cut y=0, x<=0` |
+| `d2/dxdy [atan2(y,x) = polar angle theta]` | `(y**2-x**2)/(x**2+y**2)**2, (x,y) off the cut y=0, x<=0` |
+| `d2/dy2 [atan2(y,x) = polar angle theta]` | `-2*x*y/(x**2+y**2)**2, (x,y) off the cut y=0, x<=0` |
+| `d/dx [atan(x/y)]` | `y/(x**2+y**2), y!=0` |
+| `d/dy [atan(x/y)]` | `-x/(x**2+y**2), y!=0` |
+| `d2/dx2 [atan(x/y)]` | `-2*x*y/(x**2+y**2)**2, y!=0` |
+| `d2/dxdy [atan(x/y)]` | `(x**2-y**2)/(x**2+y**2)**2, y!=0` |
+| `d2/dy2 [atan(x/y)]` | `2*x*y/(x**2+y**2)**2, y!=0` |
+| `d/dx [atan(x*y)]` | `y/(1+x**2*y**2)` |
+| `d/dy [atan(x*y)]` | `x/(1+x**2*y**2)` |
+| `d2/dx2 [atan(x*y)]` | `-2*x*y**3/(1+x**2*y**2)**2` |
+| `d2/dxdy [atan(x*y)]` | `(1-x**2*y**2)/(1+x**2*y**2)**2` |
+| `d2/dy2 [atan(x*y)]` | `-2*x**3*y/(1+x**2*y**2)**2` |
+| `d/dx [atan(x+y)]` | `1/(1+(x+y)**2)` |
+| `d/dy [atan(x+y)]` | `1/(1+(x+y)**2)` |
+| `d2/dx2 [atan(x+y)]` | `-2*(x+y)/(1+(x+y)**2)**2` |
+| `d2/dxdy [atan(x+y)]` | `-2*(x+y)/(1+(x+y)**2)**2` |
+| `d2/dy2 [atan(x+y)]` | `-2*(x+y)/(1+(x+y)**2)**2` |
+| `d/dx [atan((x+y)/(1-x*y))]` | `1/(1+x**2), x*y!=1 (equals atan(x)+atan(y) for x*y<1)` |
+| `d/dy [atan((x+y)/(1-x*y))]` | `1/(1+y**2), x*y!=1 (equals atan(x)+atan(y) for x*y<1)` |
+| `d2/dxdy [atan((x+y)/(1-x*y))]` | `0, x*y!=1 (equals atan(x)+atan(y) for x*y<1)` |
+| `d/dx [atan(x)+atan(y)]` | `1/(1+x**2)` |
+| `d/dy [atan(x)+atan(y)]` | `1/(1+y**2)` |
+| `d2/dx2 [atan(x)+atan(y)]` | `-2*x/(1+x**2)**2` |
+| `d2/dxdy [atan(x)+atan(y)]` | `0` |
+| `d2/dy2 [atan(x)+atan(y)]` | `-2*y/(1+y**2)**2` |
+| `d/dx [x*atan(y)]` | `atan(y)` |
+| `d/dy [x*atan(y)]` | `x/(1+y**2)` |
+| `d2/dx2 [x*atan(y)]` | `0` |
+| `d2/dxdy [x*atan(y)]` | `1/(1+y**2)` |
+| `d2/dy2 [x*atan(y)]` | `-2*x*y/(1+y**2)**2` |
+| `d/dx [atan(y/x)*x]` | `atan(y/x)-x*y/(x**2+y**2), x>0` |
+| `d/dy [atan(y/x)*x]` | `x**2/(x**2+y**2), x>0` |
+| `d/dx [asin(x/y)]` | `1/sqrt(y**2-x**2), \|x\|<y` |
+| `d/dy [asin(x/y)]` | `-x/(y*sqrt(y**2-x**2)), \|x\|<y` |
+| `d2/dx2 [asin(x/y)]` | `x/(y**2-x**2)**(3/2), \|x\|<y` |
+| `d2/dxdy [asin(x/y)]` | `-y/(y**2-x**2)**(3/2), \|x\|<y` |
+| `d2/dy2 [asin(x/y)]` | `x*(2*y**2-x**2)/(y**2*(y**2-x**2)**(3/2)), \|x\|<y` |
+| `d/dx [acos(x/y)]` | `-1/sqrt(y**2-x**2), \|x\|<y` |
+| `d/dy [acos(x/y)]` | `x/(y*sqrt(y**2-x**2)), \|x\|<y` |
+| `d2/dx2 [acos(x/y)]` | `-x/(y**2-x**2)**(3/2), \|x\|<y` |
+| `d2/dxdy [acos(x/y)]` | `y/(y**2-x**2)**(3/2), \|x\|<y` |
+| `d/dx [asin(x*y)]` | `y/sqrt(1-x**2*y**2), \|x*y\|<1` |
+| `d/dy [asin(x*y)]` | `x/sqrt(1-x**2*y**2), \|x*y\|<1` |
+| `d2/dx2 [asin(x*y)]` | `x*y**3/(1-x**2*y**2)**(3/2), \|x*y\|<1` |
+| `d2/dxdy [asin(x*y)]` | `1/(1-x**2*y**2)**(3/2), \|x*y\|<1` |
+| `d2/dy2 [asin(x*y)]` | `x**3*y/(1-x**2*y**2)**(3/2), \|x*y\|<1` |
+| `d/dx [acos(x*y)]` | `-y/sqrt(1-x**2*y**2), \|x*y\|<1` |
+| `d/dy [acos(x*y)]` | `-x/sqrt(1-x**2*y**2), \|x*y\|<1` |
+| `d/dx [asin(x)*asin(y)]` | `asin(y)/sqrt(1-x**2)` |
+| `d/dy [asin(x)*asin(y)]` | `asin(x)/sqrt(1-y**2)` |
+| `d2/dxdy [asin(x)*asin(y)]` | `1/(sqrt(1-x**2)*sqrt(1-y**2))` |
+| `d/dx [atan(y/x) + atan(x/y)]` | `0, x>0, y>0 (constant pi/2)` |
+| `d/dy [atan(y/x) + atan(x/y)]` | `0, x>0, y>0 (constant pi/2)` |
+
+#### 42.4.3 Hyperbolic functions
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [sinh(x*y)]` | `y*cosh(x*y)` |
+| `d/dy [sinh(x*y)]` | `x*cosh(x*y)` |
+| `d2/dx2 [sinh(x*y)]` | `y**2*sinh(x*y)` |
+| `d2/dxdy [sinh(x*y)]` | `cosh(x*y)+x*y*sinh(x*y)` |
+| `d2/dy2 [sinh(x*y)]` | `x**2*sinh(x*y)` |
+| `d/dx [cosh(x*y)]` | `y*sinh(x*y)` |
+| `d/dy [cosh(x*y)]` | `x*sinh(x*y)` |
+| `d2/dx2 [cosh(x*y)]` | `y**2*cosh(x*y)` |
+| `d2/dxdy [cosh(x*y)]` | `sinh(x*y)+x*y*cosh(x*y)` |
+| `d2/dy2 [cosh(x*y)]` | `x**2*cosh(x*y)` |
+| `d/dx [tanh(x*y)]` | `y/cosh(x*y)**2` |
+| `d/dy [tanh(x*y)]` | `x/cosh(x*y)**2` |
+| `d2/dxdy [tanh(x*y)]` | `(1-2*x*y*tanh(x*y))/cosh(x*y)**2` |
+| `d/dx [sinh(x)*cosh(y)]` | `cosh(x)*cosh(y)` |
+| `d/dy [sinh(x)*cosh(y)]` | `sinh(x)*sinh(y)` |
+| `d2/dx2 [sinh(x)*cosh(y)]` | `sinh(x)*cosh(y)` |
+| `d2/dxdy [sinh(x)*cosh(y)]` | `cosh(x)*sinh(y)` |
+| `d2/dy2 [sinh(x)*cosh(y)]` | `sinh(x)*cosh(y)` |
+| `d/dx [cosh(x+y)]` | `sinh(x+y)` |
+| `d/dy [cosh(x+y)]` | `sinh(x+y)` |
+| `d2/dx2 [cosh(x+y)]` | `cosh(x+y)` |
+| `d2/dxdy [cosh(x+y)]` | `cosh(x+y)` |
+| `d2/dy2 [cosh(x+y)]` | `cosh(x+y)` |
+| `d/dx [sinh(x**2+y**2)]` | `2*x*cosh(x**2+y**2)` |
+| `d/dy [sinh(x**2+y**2)]` | `2*y*cosh(x**2+y**2)` |
+| `d2/dxdy [sinh(x**2+y**2)]` | `4*x*y*sinh(x**2+y**2)` |
+| `d/dx [cosh(x)*cosh(y)]` | `sinh(x)*cosh(y)` |
+| `d/dy [cosh(x)*cosh(y)]` | `cosh(x)*sinh(y)` |
+| `d2/dxdy [cosh(x)*cosh(y)]` | `sinh(x)*sinh(y)` |
+| `d/dx [tanh(x)+tanh(y)]` | `1/cosh(x)**2` |
+| `d/dy [tanh(x)+tanh(y)]` | `1/cosh(y)**2` |
+| `d2/dxdy [tanh(x)+tanh(y)]` | `0` |
+| `d/dx [atanh(x*y)]` | `y/(1-x**2*y**2), \|x*y\|<1` |
+| `d/dy [atanh(x*y)]` | `x/(1-x**2*y**2), \|x*y\|<1` |
+| `d/dx [asinh(x/y)]` | `1/sqrt(x**2+y**2), y>0` |
+| `d/dy [asinh(x/y)]` | `-x/(y*sqrt(x**2+y**2)), y>0` |
+| `d/dx [asinh(x*y)]` | `y/sqrt(1+x**2*y**2)` |
+| `d/dy [asinh(x*y)]` | `x/sqrt(1+x**2*y**2)` |
+| `d/dx [ln(x+sqrt(x**2+y**2))]` | `1/sqrt(x**2+y**2), x>0` |
+| `d/dy [ln(x+sqrt(x**2+y**2))]` | `y/(sqrt(x**2+y**2)*(x+sqrt(x**2+y**2))), x>0` |
+
+### 42.5 Partial derivatives of mixed, special and information-theoretic functions of two variables
+
+#### 42.5.1 Cross-entropy, Kullback-Leibler and divergences of two scalars
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dp [-p*ln(q)-(1-p)*ln(1-q) (binary cross-entropy H(p,q))]` | `ln((1-q)/q), 0<p,q<1` |
+| `d/dq [-p*ln(q)-(1-p)*ln(1-q) (binary cross-entropy H(p,q))]` | `-p/q+(1-p)/(1-q), 0<p,q<1` |
+| `d2/dp2 [-p*ln(q)-(1-p)*ln(1-q) (binary cross-entropy H(p,q))]` | `0, 0<p,q<1` |
+| `d2/dpdq [-p*ln(q)-(1-p)*ln(1-q) (binary cross-entropy H(p,q))]` | `-1/q-1/(1-q), 0<p,q<1` |
+| `d2/dq2 [-p*ln(q)-(1-p)*ln(1-q) (binary cross-entropy H(p,q))]` | `p/q**2+(1-p)/(1-q)**2, 0<p,q<1` |
+| `d/dp [p*ln(p/q)+(1-p)*ln((1-p)/(1-q)) (Bernoulli KL(p\|\|q))]` | `ln(p/q)-ln((1-p)/(1-q)), 0<p,q<1` |
+| `d/dq [p*ln(p/q)+(1-p)*ln((1-p)/(1-q)) (Bernoulli KL(p\|\|q))]` | `(q-p)/(q*(1-q)), 0<p,q<1` |
+| `d2/dp2 [p*ln(p/q)+(1-p)*ln((1-p)/(1-q)) (Bernoulli KL(p\|\|q))]` | `1/(p*(1-p)), 0<p,q<1` |
+| `d2/dpdq [p*ln(p/q)+(1-p)*ln((1-p)/(1-q)) (Bernoulli KL(p\|\|q))]` | `-1/(q*(1-q)), 0<p,q<1` |
+| `d2/dq2 [p*ln(p/q)+(1-p)*ln((1-p)/(1-q)) (Bernoulli KL(p\|\|q))]` | `p/q**2+(1-p)/(1-q)**2, 0<p,q<1` |
+| `d/dp [p*ln(p/q)-p+q (generalized KL)]` | `ln(p/q), p>0, q>0` |
+| `d/dq [p*ln(p/q)-p+q (generalized KL)]` | `1-p/q, p>0, q>0` |
+| `d2/dp2 [p*ln(p/q)-p+q (generalized KL)]` | `1/p, p>0, q>0` |
+| `d2/dpdq [p*ln(p/q)-p+q (generalized KL)]` | `-1/q, p>0, q>0` |
+| `d2/dq2 [p*ln(p/q)-p+q (generalized KL)]` | `p/q**2, p>0, q>0` |
+| `d/dp [p*ln(p/q)]` | `ln(p/q)+1, p>0, q>0` |
+| `d/dq [p*ln(p/q)]` | `-p/q, p>0, q>0` |
+| `d2/dp2 [p*ln(p/q)]` | `1/p, p>0, q>0` |
+| `d2/dpdq [p*ln(p/q)]` | `-1/q, p>0, q>0` |
+| `d2/dq2 [p*ln(p/q)]` | `p/q**2, p>0, q>0` |
+| `d/dp [-p*ln(q)]` | `-ln(q), q>0` |
+| `d/dq [-p*ln(q)]` | `-p/q, q>0` |
+| `d2/dpdq [-p*ln(q)]` | `-1/q, q>0` |
+| `d2/dq2 [-p*ln(q)]` | `p/q**2, q>0` |
+| `d/dp [p/q-ln(p/q)-1 (Itakura-Saito)]` | `1/q-1/p, p>0, q>0` |
+| `d/dq [p/q-ln(p/q)-1 (Itakura-Saito)]` | `-p/q**2+1/q, p>0, q>0` |
+| `d2/dp2 [p/q-ln(p/q)-1 (Itakura-Saito)]` | `1/p**2, p>0, q>0` |
+| `d2/dpdq [p/q-ln(p/q)-1 (Itakura-Saito)]` | `-1/q**2, p>0, q>0` |
+| `d2/dq2 [p/q-ln(p/q)-1 (Itakura-Saito)]` | `2*p/q**3-1/q**2, p>0, q>0` |
+| `d/dp [(p-q)**2]` | `2*(p-q)` |
+| `d/dq [(p-q)**2]` | `-2*(p-q)` |
+| `d2/dp2 [(p-q)**2]` | `2` |
+| `d2/dpdq [(p-q)**2]` | `-2` |
+| `d2/dq2 [(p-q)**2]` | `2` |
+| `d/dp [(sqrt(p)-sqrt(q))**2 (squared Hellinger term)]` | `1-sqrt(q/p), p>0, q>0` |
+| `d/dq [(sqrt(p)-sqrt(q))**2 (squared Hellinger term)]` | `1-sqrt(p/q), p>0, q>0` |
+| `d2/dp2 [(sqrt(p)-sqrt(q))**2 (squared Hellinger term)]` | `sqrt(q)/(2*p**(3/2)), p>0, q>0` |
+| `d2/dpdq [(sqrt(p)-sqrt(q))**2 (squared Hellinger term)]` | `-1/(2*sqrt(p*q)), p>0, q>0` |
+| `d2/dq2 [(sqrt(p)-sqrt(q))**2 (squared Hellinger term)]` | `sqrt(p)/(2*q**(3/2)), p>0, q>0` |
+| `d/dp [(p-q)**2/q (Pearson chi-square term)]` | `2*(p-q)/q, q>0` |
+| `d/dq [(p-q)**2/q (Pearson chi-square term)]` | `-(p-q)*(p+q)/q**2, q>0` |
+| `d2/dp2 [(p-q)**2/q (Pearson chi-square term)]` | `2/q, q>0` |
+| `d2/dpdq [(p-q)**2/q (Pearson chi-square term)]` | `-2*p/q**2, q>0` |
+| `d2/dq2 [(p-q)**2/q (Pearson chi-square term)]` | `2*p**2/q**3, q>0` |
+| `d/dp [(p-q)*ln(p/q) (Jeffreys term)]` | `ln(p/q)+1-q/p, p>0, q>0` |
+| `d/dq [(p-q)*ln(p/q) (Jeffreys term)]` | `-ln(p/q)+1-p/q, p>0, q>0` |
+| `d/dm [ln(u/s)+(s**2+(m-t)**2)/(2*u**2)-1/2 (KL(N(m,s**2) \|\| N(t,u**2)) as a function of m,s,t,u)]` | `(m-t)/u**2, s>0, u>0` |
+| `d/dt [ln(u/s)+(s**2+(m-t)**2)/(2*u**2)-1/2 (KL(N(m,s**2) \|\| N(t,u**2)) as a function of m,s,t,u)]` | `-(m-t)/u**2, s>0, u>0` |
+| `d/ds [ln(u/s)+(s**2+(m-t)**2)/(2*u**2)-1/2 (KL(N(m,s**2) \|\| N(t,u**2)) as a function of m,s,t,u)]` | `-1/s+s/u**2, s>0, u>0` |
+| `d/du [ln(u/s)+(s**2+(m-t)**2)/(2*u**2)-1/2 (KL(N(m,s**2) \|\| N(t,u**2)) as a function of m,s,t,u)]` | `1/u-(s**2+(m-t)**2)/u**3, s>0, u>0` |
+
+#### 42.5.2 Special functions of two variables
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [erf(x*y)]` | `2*y/sqrt(pi)*e**(-x**2*y**2)` |
+| `d/dy [erf(x*y)]` | `2*x/sqrt(pi)*e**(-x**2*y**2)` |
+| `d/dx [erf(x/y)]` | `2/(sqrt(pi)*y)*e**(-x**2/y**2), y!=0` |
+| `d/dy [erf(x/y)]` | `-2*x/(sqrt(pi)*y**2)*e**(-x**2/y**2), y!=0` |
+
+---
+
+## Part 43 — Table of Partial Derivatives of Standard Functions of Three Variables, Potentials, Economics and Thermodynamics
+
+> **Sources.** ; every row machine-checked by finite differences
+
+### 43.1 Partial derivatives of functions of three variables, first and second order
+
+#### 43.1.1 Polynomials and products in three variables
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [x*y*z]` | `y*z` |
+| `d/dy [x*y*z]` | `x*z` |
+| `d/dz [x*y*z]` | `x*y` |
+| `d2/dx2 [x*y*z]` | `0` |
+| `d2/dxdy [x*y*z]` | `z` |
+| `d2/dxdz [x*y*z]` | `y` |
+| `d2/dy2 [x*y*z]` | `0` |
+| `d2/dydz [x*y*z]` | `x` |
+| `d2/dz2 [x*y*z]` | `0` |
+| `d/dx [x**2+y**2+z**2]` | `2*x` |
+| `d/dy [x**2+y**2+z**2]` | `2*y` |
+| `d/dz [x**2+y**2+z**2]` | `2*z` |
+| `d2/dx2 [x**2+y**2+z**2]` | `2` |
+| `d2/dxdy [x**2+y**2+z**2]` | `0` |
+| `d2/dxdz [x**2+y**2+z**2]` | `0` |
+| `d2/dy2 [x**2+y**2+z**2]` | `2` |
+| `d2/dydz [x**2+y**2+z**2]` | `0` |
+| `d2/dz2 [x**2+y**2+z**2]` | `2` |
+| `d/dx [x**2+y**2-z**2]` | `2*x` |
+| `d/dy [x**2+y**2-z**2]` | `2*y` |
+| `d/dz [x**2+y**2-z**2]` | `-2*z` |
+| `d2/dx2 [x**2+y**2-z**2]` | `2` |
+| `d2/dz2 [x**2+y**2-z**2]` | `-2` |
+| `d2/dxdz [x**2+y**2-z**2]` | `0` |
+| `d/dx [x*y+y*z+z*x]` | `y+z` |
+| `d/dy [x*y+y*z+z*x]` | `x+z` |
+| `d/dz [x*y+y*z+z*x]` | `x+y` |
+| `d2/dx2 [x*y+y*z+z*x]` | `0` |
+| `d2/dxdy [x*y+y*z+z*x]` | `1` |
+| `d2/dxdz [x*y+y*z+z*x]` | `1` |
+| `d2/dy2 [x*y+y*z+z*x]` | `0` |
+| `d2/dydz [x*y+y*z+z*x]` | `1` |
+| `d2/dz2 [x*y+y*z+z*x]` | `0` |
+| `d/dx [x**2*y+y**2*z+z**2*x]` | `2*x*y+z**2` |
+| `d/dy [x**2*y+y**2*z+z**2*x]` | `x**2+2*y*z` |
+| `d/dz [x**2*y+y**2*z+z**2*x]` | `y**2+2*x*z` |
+| `d2/dx2 [x**2*y+y**2*z+z**2*x]` | `2*y` |
+| `d2/dxdy [x**2*y+y**2*z+z**2*x]` | `2*x` |
+| `d2/dxdz [x**2*y+y**2*z+z**2*x]` | `2*z` |
+| `d2/dy2 [x**2*y+y**2*z+z**2*x]` | `2*z` |
+| `d2/dydz [x**2*y+y**2*z+z**2*x]` | `2*y` |
+| `d2/dz2 [x**2*y+y**2*z+z**2*x]` | `2*x` |
+| `d/dx [x**3+y**3+z**3-3*x*y*z]` | `3*x**2-3*y*z` |
+| `d/dy [x**3+y**3+z**3-3*x*y*z]` | `3*y**2-3*x*z` |
+| `d/dz [x**3+y**3+z**3-3*x*y*z]` | `3*z**2-3*x*y` |
+| `d2/dx2 [x**3+y**3+z**3-3*x*y*z]` | `6*x` |
+| `d2/dxdy [x**3+y**3+z**3-3*x*y*z]` | `-3*z` |
+| `d2/dxdz [x**3+y**3+z**3-3*x*y*z]` | `-3*y` |
+| `d2/dy2 [x**3+y**3+z**3-3*x*y*z]` | `6*y` |
+| `d2/dydz [x**3+y**3+z**3-3*x*y*z]` | `-3*x` |
+| `d2/dz2 [x**3+y**3+z**3-3*x*y*z]` | `6*z` |
+| `d/dx [x**2*y**2*z**2]` | `2*x*y**2*z**2` |
+| `d/dy [x**2*y**2*z**2]` | `2*x**2*y*z**2` |
+| `d/dz [x**2*y**2*z**2]` | `2*x**2*y**2*z` |
+| `d2/dx2 [x**2*y**2*z**2]` | `2*y**2*z**2` |
+| `d2/dxdy [x**2*y**2*z**2]` | `4*x*y*z**2` |
+| `d2/dxdz [x**2*y**2*z**2]` | `4*x*y**2*z` |
+| `d2/dy2 [x**2*y**2*z**2]` | `2*x**2*z**2` |
+| `d2/dydz [x**2*y**2*z**2]` | `4*x**2*y*z` |
+| `d2/dz2 [x**2*y**2*z**2]` | `2*x**2*y**2` |
+| `d/dx [x**a*y**b*z**c]` | `a*x**(a-1)*y**b*z**c, x,y,z>0` |
+| `d/dy [x**a*y**b*z**c]` | `b*x**a*y**(b-1)*z**c, x,y,z>0` |
+| `d/dz [x**a*y**b*z**c]` | `c*x**a*y**b*z**(c-1), x,y,z>0` |
+| `d2/dxdy [x**a*y**b*z**c]` | `a*b*x**(a-1)*y**(b-1)*z**c, x,y,z>0` |
+| `d2/dxdz [x**a*y**b*z**c]` | `a*c*x**(a-1)*y**b*z**(c-1), x,y,z>0` |
+| `d2/dydz [x**a*y**b*z**c]` | `b*c*x**a*y**(b-1)*z**(c-1), x,y,z>0` |
+| `d2/dx2 [x**a*y**b*z**c]` | `a*(a-1)*x**(a-2)*y**b*z**c, x,y,z>0` |
+| `d/dx [(x+y+z)**3]` | `3*(x+y+z)**2` |
+| `d2/dx2 [(x+y+z)**3]` | `6*(x+y+z)` |
+| `d2/dxdy [(x+y+z)**3]` | `6*(x+y+z)` |
+| `d2/dydz [(x+y+z)**3]` | `6*(x+y+z)` |
+| `d/dx [(x+y+z)**2]` | `2*(x+y+z)` |
+| `d2/dx2 [(x+y+z)**2]` | `2` |
+| `d2/dxdy [(x+y+z)**2]` | `2` |
+| `d2/dydz [(x+y+z)**2]` | `2` |
+| `d/dx [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(3*x), x,y,z>0 (geometric mean)` |
+| `d/dy [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(3*y), x,y,z>0 (geometric mean)` |
+| `d/dz [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(3*z), x,y,z>0 (geometric mean)` |
+| `d2/dx2 [(x*y*z)**(1/3)]` | `-2*(x*y*z)**(1/3)/(9*x**2), x,y,z>0 (geometric mean)` |
+| `d2/dxdy [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(9*x*y), x,y,z>0 (geometric mean)` |
+| `d2/dxdz [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(9*x*z), x,y,z>0 (geometric mean)` |
+| `d2/dydz [(x*y*z)**(1/3)]` | `(x*y*z)**(1/3)/(9*y*z), x,y,z>0 (geometric mean)` |
+| `d/dx [x*y/z]` | `y/z, z!=0` |
+| `d/dy [x*y/z]` | `x/z, z!=0` |
+| `d/dz [x*y/z]` | `-x*y/z**2, z!=0` |
+| `d2/dx2 [x*y/z]` | `0, z!=0` |
+| `d2/dxdy [x*y/z]` | `1/z, z!=0` |
+| `d2/dxdz [x*y/z]` | `-y/z**2, z!=0` |
+| `d2/dy2 [x*y/z]` | `0, z!=0` |
+| `d2/dydz [x*y/z]` | `-x/z**2, z!=0` |
+| `d2/dz2 [x*y/z]` | `2*x*y/z**3, z!=0` |
+| `d/dx [x/y+y/z+z/x]` | `1/y-z/x**2, xyz!=0` |
+| `d/dy [x/y+y/z+z/x]` | `-x/y**2+1/z, xyz!=0` |
+| `d/dz [x/y+y/z+z/x]` | `-y/z**2+1/x, xyz!=0` |
+| `d2/dx2 [x/y+y/z+z/x]` | `2*z/x**3, xyz!=0` |
+| `d2/dxdy [x/y+y/z+z/x]` | `-1/y**2, xyz!=0` |
+| `d2/dxdz [x/y+y/z+z/x]` | `-1/x**2, xyz!=0` |
+| `d2/dy2 [x/y+y/z+z/x]` | `2*x/y**3, xyz!=0` |
+| `d2/dydz [x/y+y/z+z/x]` | `-1/z**2, xyz!=0` |
+| `d2/dz2 [x/y+y/z+z/x]` | `2*y/z**3, xyz!=0` |
+| `d/dx [(x**2+y**2)/z]` | `2*x/z, z!=0` |
+| `d/dy [(x**2+y**2)/z]` | `2*y/z, z!=0` |
+| `d/dz [(x**2+y**2)/z]` | `-(x**2+y**2)/z**2, z!=0` |
+| `d2/dx2 [(x**2+y**2)/z]` | `2/z, z!=0` |
+| `d2/dxdz [(x**2+y**2)/z]` | `-2*x/z**2, z!=0` |
+| `d2/dydz [(x**2+y**2)/z]` | `-2*y/z**2, z!=0` |
+| `d2/dz2 [(x**2+y**2)/z]` | `2*(x**2+y**2)/z**3, z!=0` |
+| `d/dx [1/(x+y+z)]` | `-1/(x+y+z)**2, x+y+z!=0` |
+| `d2/dx2 [1/(x+y+z)]` | `2/(x+y+z)**3, x+y+z!=0` |
+| `d2/dxdy [1/(x+y+z)]` | `2/(x+y+z)**3, x+y+z!=0` |
+| `d/dx [x**2/(y*z)]` | `2*x/(y*z), yz!=0` |
+| `d/dy [x**2/(y*z)]` | `-x**2/(y**2*z), yz!=0` |
+| `d/dz [x**2/(y*z)]` | `-x**2/(y*z**2), yz!=0` |
+| `d2/dydz [x**2/(y*z)]` | `x**2/(y**2*z**2), yz!=0` |
+
+#### 43.1.2 Exponential, logarithmic and trigonometric functions of three variables
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [e**(x*y*z)]` | `y*z*e**(x*y*z)` |
+| `d/dy [e**(x*y*z)]` | `x*z*e**(x*y*z)` |
+| `d/dz [e**(x*y*z)]` | `x*y*e**(x*y*z)` |
+| `d2/dx2 [e**(x*y*z)]` | `y**2*z**2*e**(x*y*z)` |
+| `d2/dxdy [e**(x*y*z)]` | `z*(1+x*y*z)*e**(x*y*z)` |
+| `d2/dxdz [e**(x*y*z)]` | `y*(1+x*y*z)*e**(x*y*z)` |
+| `d2/dy2 [e**(x*y*z)]` | `x**2*z**2*e**(x*y*z)` |
+| `d2/dydz [e**(x*y*z)]` | `x*(1+x*y*z)*e**(x*y*z)` |
+| `d2/dz2 [e**(x*y*z)]` | `x**2*y**2*e**(x*y*z)` |
+| `d/dx [e**(x+y+z)]` | `e**(x+y+z)` |
+| `d2/dx2 [e**(x+y+z)]` | `e**(x+y+z)` |
+| `d2/dxdy [e**(x+y+z)]` | `e**(x+y+z)` |
+| `d2/dydz [e**(x+y+z)]` | `e**(x+y+z)` |
+| `d/dx [x*e**(y*z)]` | `e**(y*z)` |
+| `d/dy [x*e**(y*z)]` | `x*z*e**(y*z)` |
+| `d/dz [x*e**(y*z)]` | `x*y*e**(y*z)` |
+| `d2/dx2 [x*e**(y*z)]` | `0` |
+| `d2/dxdy [x*e**(y*z)]` | `z*e**(y*z)` |
+| `d2/dxdz [x*e**(y*z)]` | `y*e**(y*z)` |
+| `d2/dy2 [x*e**(y*z)]` | `x*z**2*e**(y*z)` |
+| `d2/dydz [x*e**(y*z)]` | `x*(1+y*z)*e**(y*z)` |
+| `d2/dz2 [x*e**(y*z)]` | `x*y**2*e**(y*z)` |
+| `d/dx [e**(-(x**2+y**2+z**2)/2)]` | `-x*e**(-(x**2+y**2+z**2)/2)` |
+| `d/dy [e**(-(x**2+y**2+z**2)/2)]` | `-y*e**(-(x**2+y**2+z**2)/2)` |
+| `d/dz [e**(-(x**2+y**2+z**2)/2)]` | `-z*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dx2 [e**(-(x**2+y**2+z**2)/2)]` | `(x**2-1)*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dxdy [e**(-(x**2+y**2+z**2)/2)]` | `x*y*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dxdz [e**(-(x**2+y**2+z**2)/2)]` | `x*z*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dy2 [e**(-(x**2+y**2+z**2)/2)]` | `(y**2-1)*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dydz [e**(-(x**2+y**2+z**2)/2)]` | `y*z*e**(-(x**2+y**2+z**2)/2)` |
+| `d2/dz2 [e**(-(x**2+y**2+z**2)/2)]` | `(z**2-1)*e**(-(x**2+y**2+z**2)/2)` |
+| `d/dx [e**(-(x**2+y**2+z**2)/(2*s**2))]` | `-x/s**2*e**(-(x**2+y**2+z**2)/(2*s**2)), s>0` |
+| `d2/dx2 [e**(-(x**2+y**2+z**2)/(2*s**2))]` | `(x**2/s**4-1/s**2)*e**(-(x**2+y**2+z**2)/(2*s**2)), s>0` |
+| `d2/dxdy [e**(-(x**2+y**2+z**2)/(2*s**2))]` | `x*y/s**4*e**(-(x**2+y**2+z**2)/(2*s**2)), s>0` |
+| `d/ds [e**(-(x**2+y**2+z**2)/(2*s**2))]` | `(x**2+y**2+z**2)/s**3*e**(-(x**2+y**2+z**2)/(2*s**2)), s>0` |
+| `d/dx [ln(x**2+y**2+z**2)]` | `2*x/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d/dy [ln(x**2+y**2+z**2)]` | `2*y/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d/dz [ln(x**2+y**2+z**2)]` | `2*z/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d2/dx2 [ln(x**2+y**2+z**2)]` | `2*(y**2+z**2-x**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dxdy [ln(x**2+y**2+z**2)]` | `-4*x*y/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dxdz [ln(x**2+y**2+z**2)]` | `-4*x*z/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dy2 [ln(x**2+y**2+z**2)]` | `2*(x**2+z**2-y**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dydz [ln(x**2+y**2+z**2)]` | `-4*y*z/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dz2 [ln(x**2+y**2+z**2)]` | `2*(x**2+y**2-z**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d/dx [ln(x+y+z)]` | `1/(x+y+z), x+y+z>0` |
+| `d2/dx2 [ln(x+y+z)]` | `-1/(x+y+z)**2, x+y+z>0` |
+| `d2/dxdy [ln(x+y+z)]` | `-1/(x+y+z)**2, x+y+z>0` |
+| `d/dx [ln(x*y*z)]` | `1/x, x,y,z>0` |
+| `d/dy [ln(x*y*z)]` | `1/y, x,y,z>0` |
+| `d/dz [ln(x*y*z)]` | `1/z, x,y,z>0` |
+| `d2/dx2 [ln(x*y*z)]` | `-1/x**2, x,y,z>0` |
+| `d2/dxdy [ln(x*y*z)]` | `0, x,y,z>0` |
+| `d2/dz2 [ln(x*y*z)]` | `-1/z**2, x,y,z>0` |
+| `d/dx [sin(x*y*z)]` | `y*z*cos(x*y*z)` |
+| `d/dy [sin(x*y*z)]` | `x*z*cos(x*y*z)` |
+| `d/dz [sin(x*y*z)]` | `x*y*cos(x*y*z)` |
+| `d2/dx2 [sin(x*y*z)]` | `-y**2*z**2*sin(x*y*z)` |
+| `d2/dxdy [sin(x*y*z)]` | `z*(cos(x*y*z)-x*y*z*sin(x*y*z))` |
+| `d2/dxdz [sin(x*y*z)]` | `y*(cos(x*y*z)-x*y*z*sin(x*y*z))` |
+| `d2/dydz [sin(x*y*z)]` | `x*(cos(x*y*z)-x*y*z*sin(x*y*z))` |
+| `d/dx [sin(x)*sin(y)*sin(z)]` | `cos(x)*sin(y)*sin(z)` |
+| `d/dy [sin(x)*sin(y)*sin(z)]` | `sin(x)*cos(y)*sin(z)` |
+| `d/dz [sin(x)*sin(y)*sin(z)]` | `sin(x)*sin(y)*cos(z)` |
+| `d2/dx2 [sin(x)*sin(y)*sin(z)]` | `-sin(x)*sin(y)*sin(z)` |
+| `d2/dxdy [sin(x)*sin(y)*sin(z)]` | `cos(x)*cos(y)*sin(z)` |
+| `d2/dxdz [sin(x)*sin(y)*sin(z)]` | `cos(x)*sin(y)*cos(z)` |
+| `d2/dydz [sin(x)*sin(y)*sin(z)]` | `sin(x)*cos(y)*cos(z)` |
+| `d/dx [cos(x)*cos(y)*cos(z)]` | `-sin(x)*cos(y)*cos(z)` |
+| `d2/dx2 [cos(x)*cos(y)*cos(z)]` | `-cos(x)*cos(y)*cos(z)` |
+| `d2/dxdy [cos(x)*cos(y)*cos(z)]` | `sin(x)*sin(y)*cos(z)` |
+| `d2/dydz [cos(x)*cos(y)*cos(z)]` | `cos(x)*sin(y)*sin(z)` |
+| `d/dx [sin(x+y+z)]` | `cos(x+y+z)` |
+| `d2/dx2 [sin(x+y+z)]` | `-sin(x+y+z)` |
+| `d2/dxdy [sin(x+y+z)]` | `-sin(x+y+z)` |
+| `d/dx [sin(x)*cos(y)*e**z]` | `cos(x)*cos(y)*e**z` |
+| `d/dy [sin(x)*cos(y)*e**z]` | `-sin(x)*sin(y)*e**z` |
+| `d/dz [sin(x)*cos(y)*e**z]` | `sin(x)*cos(y)*e**z` |
+| `d2/dx2 [sin(x)*cos(y)*e**z]` | `-sin(x)*cos(y)*e**z` |
+| `d2/dxdy [sin(x)*cos(y)*e**z]` | `-cos(x)*sin(y)*e**z` |
+| `d2/dxdz [sin(x)*cos(y)*e**z]` | `cos(x)*cos(y)*e**z` |
+| `d2/dz2 [sin(x)*cos(y)*e**z]` | `sin(x)*cos(y)*e**z` |
+| `d/dx [x*y*z*e**(x+y+z)]` | `y*z*(1+x)*e**(x+y+z)` |
+| `d2/dxdy [x*y*z*e**(x+y+z)]` | `z*(1+x)*(1+y)*e**(x+y+z)` |
+| `d/dx [e**x/(e**x+e**y+e**z) (softmax component 1)]` | `e**x*(e**y+e**z)/(e**x+e**y+e**z)**2` |
+| `d/dy [e**x/(e**x+e**y+e**z) (softmax component 1)]` | `-e**(x+y)/(e**x+e**y+e**z)**2` |
+| `d/dz [e**x/(e**x+e**y+e**z) (softmax component 1)]` | `-e**(x+z)/(e**x+e**y+e**z)**2` |
+| `d/dx [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**x/(e**x+e**y+e**z)` |
+| `d/dy [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**y/(e**x+e**y+e**z)` |
+| `d/dz [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**z/(e**x+e**y+e**z)` |
+| `d2/dx2 [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**x*(e**y+e**z)/(e**x+e**y+e**z)**2` |
+| `d2/dxdy [ln(e**x+e**y+e**z) (logsumexp of three)]` | `-e**(x+y)/(e**x+e**y+e**z)**2` |
+| `d2/dxdz [ln(e**x+e**y+e**z) (logsumexp of three)]` | `-e**(x+z)/(e**x+e**y+e**z)**2` |
+| `d2/dydz [ln(e**x+e**y+e**z) (logsumexp of three)]` | `-e**(y+z)/(e**x+e**y+e**z)**2` |
+| `d2/dy2 [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**y*(e**x+e**z)/(e**x+e**y+e**z)**2` |
+| `d2/dz2 [ln(e**x+e**y+e**z) (logsumexp of three)]` | `e**z*(e**x+e**y)/(e**x+e**y+e**z)**2` |
+
+### 43.2 Radial functions in three dimensions, potentials and spherical angles
+
+#### 43.2.1 Powers of r
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [r = sqrt(x**2+y**2+z**2)]` | `x/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d/dy [r = sqrt(x**2+y**2+z**2)]` | `y/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d/dz [r = sqrt(x**2+y**2+z**2)]` | `z/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d2/dx2 [r = sqrt(x**2+y**2+z**2)]` | `(y**2+z**2)/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dxdy [r = sqrt(x**2+y**2+z**2)]` | `-x*y/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dxdz [r = sqrt(x**2+y**2+z**2)]` | `-x*z/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dy2 [r = sqrt(x**2+y**2+z**2)]` | `(x**2+z**2)/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dydz [r = sqrt(x**2+y**2+z**2)]` | `-y*z/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dz2 [r = sqrt(x**2+y**2+z**2)]` | `(x**2+y**2)/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dx [1/r (Newton and Coulomb potential)]` | `-x/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dy [1/r (Newton and Coulomb potential)]` | `-y/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dz [1/r (Newton and Coulomb potential)]` | `-z/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d2/dx2 [1/r (Newton and Coulomb potential)]` | `(2*x**2-y**2-z**2)/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d2/dxdy [1/r (Newton and Coulomb potential)]` | `3*x*y/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d2/dxdz [1/r (Newton and Coulomb potential)]` | `3*x*z/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d2/dy2 [1/r (Newton and Coulomb potential)]` | `(2*y**2-x**2-z**2)/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d2/dydz [1/r (Newton and Coulomb potential)]` | `3*y*z/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d2/dz2 [1/r (Newton and Coulomb potential)]` | `(2*z**2-x**2-y**2)/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0` |
+| `d/dx [r**n]` | `n*x*(x**2+y**2+z**2)**(n/2-1), (x,y,z) != 0` |
+| `d/dy [r**n]` | `n*y*(x**2+y**2+z**2)**(n/2-1), (x,y,z) != 0` |
+| `d/dz [r**n]` | `n*z*(x**2+y**2+z**2)**(n/2-1), (x,y,z) != 0` |
+| `d2/dx2 [r**n]` | `n*(x**2+y**2+z**2)**(n/2-1)+n*(n-2)*x**2*(x**2+y**2+z**2)**(n/2-2), (x,y,z) != 0` |
+| `d2/dxdy [r**n]` | `n*(n-2)*x*y*(x**2+y**2+z**2)**(n/2-2), (x,y,z) != 0` |
+| `d2/dxdz [r**n]` | `n*(n-2)*x*z*(x**2+y**2+z**2)**(n/2-2), (x,y,z) != 0` |
+| `d2/dydz [r**n]` | `n*(n-2)*y*z*(x**2+y**2+z**2)**(n/2-2), (x,y,z) != 0` |
+| `d2/dz2 [r**n]` | `n*(x**2+y**2+z**2)**(n/2-1)+n*(n-2)*z**2*(x**2+y**2+z**2)**(n/2-2), (x,y,z) != 0` |
+| `d/dx [1/r**2]` | `-2*x/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dx2 [1/r**2]` | `(6*x**2-2*(y**2+z**2))/(x**2+y**2+z**2)**3, (x,y,z) != 0` |
+| `d2/dxdy [1/r**2]` | `8*x*y/(x**2+y**2+z**2)**3, (x,y,z) != 0` |
+| `d/dx [r**3]` | `3*x*sqrt((x**2+y**2+z**2))` |
+| `d2/dx2 [r**3]` | `3*sqrt((x**2+y**2+z**2))+3*x**2/sqrt((x**2+y**2+z**2))` |
+| `d2/dxdy [r**3]` | `3*x*y/sqrt((x**2+y**2+z**2))` |
+| `d/dx [ln r]` | `x/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d/dy [ln r]` | `y/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d/dz [ln r]` | `z/(x**2+y**2+z**2), (x,y,z) != 0` |
+| `d2/dx2 [ln r]` | `(y**2+z**2-x**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dxdy [ln r]` | `-2*x*y/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dxdz [ln r]` | `-2*x*z/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dy2 [ln r]` | `(x**2+z**2-y**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dydz [ln r]` | `-2*y*z/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d2/dz2 [ln r]` | `(x**2+y**2-z**2)/(x**2+y**2+z**2)**2, (x,y,z) != 0` |
+| `d/dx [e**(-r)]` | `-x*e**(-sqrt((x**2+y**2+z**2)))/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d/dy [e**(-r)]` | `-y*e**(-sqrt((x**2+y**2+z**2)))/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d/dz [e**(-r)]` | `-z*e**(-sqrt((x**2+y**2+z**2)))/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d2/dx2 [e**(-r)]` | `e**(-sqrt((x**2+y**2+z**2)))*(x**2*(sqrt((x**2+y**2+z**2))+1)/(x**2+y**2+z**2)**(3/2)-1/sqrt((x**2+y**2+z**2))), (x,y,z) != 0` |
+| `d2/dxdy [e**(-r)]` | `x*y*e**(-sqrt((x**2+y**2+z**2)))*(sqrt((x**2+y**2+z**2))+1)/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dx [e**(-r)/r (Yukawa potential, m = 1)]` | `-x*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dy [e**(-r)/r (Yukawa potential, m = 1)]` | `-y*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dz [e**(-r)/r (Yukawa potential, m = 1)]` | `-z*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0` |
+| `d/dx [e**(-m*r)/r (Yukawa potential, screening mass m)]` | `-x*e**(-m*sqrt((x**2+y**2+z**2)))*(1+m*sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), (x,y,z) != 0, m>=0` |
+| `d2/dx2 [e**(-m*r)/r (Yukawa potential, screening mass m)]` | `e**(-m*sqrt((x**2+y**2+z**2)))*(x**2*(m**2*(x**2+y**2+z**2)+3*m*sqrt((x**2+y**2+z**2))+3)/(x**2+y**2+z**2)**(5/2)-(1+m*sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2)), (x,y,z) != 0, m>=0` |
+| `d2/dxdy [e**(-m*r)/r (Yukawa potential, screening mass m)]` | `x*y*e**(-m*sqrt((x**2+y**2+z**2)))*(m**2*(x**2+y**2+z**2)+3*m*sqrt((x**2+y**2+z**2))+3)/(x**2+y**2+z**2)**(5/2), (x,y,z) != 0, m>=0` |
+| `d/dm [e**(-m*r)/r (Yukawa potential, screening mass m)]` | `-e**(-m*sqrt((x**2+y**2+z**2))), (x,y,z) != 0, m>=0` |
+| `d/dx [r*e**(-r)]` | `x*(1-sqrt((x**2+y**2+z**2)))*e**(-sqrt((x**2+y**2+z**2)))/sqrt((x**2+y**2+z**2)), (x,y,z) != 0` |
+| `d/dx [1/\|X-A\| (potential of a point source at A=(a,b,c))]` | `-(x-a)/((x-a)**2+(y-b)**2+(z-c)**2)**(3/2), X != A` |
+| `d/da [1/\|X-A\| (potential of a point source at A=(a,b,c))]` | `(x-a)/((x-a)**2+(y-b)**2+(z-c)**2)**(3/2), X != A` |
+| `d2/dx2 [1/\|X-A\| (potential of a point source at A=(a,b,c))]` | `(2*(x-a)**2-(y-b)**2-(z-c)**2)/((x-a)**2+(y-b)**2+(z-c)**2)**(5/2), X != A` |
+
+---
+
+## Part 44 — Spherical Angles, Economics, Thermodynamics, Optimization Test Functions and Laplacian Partials
+
+> **Sources.** Cobb-Douglas, Ces, translog, quasi-linear utility, ideal gas, Laplacian of radial functions; Wikipedia Cobb-Douglas production function, Constant elasticity of substitution, Marginal rate of substitution, Slutsky equation; all rows machine-checked
+
+### 44.1 Spherical and cylindrical angle functions of Cartesian coordinates
+
+#### 44.1.1 Spherical and cylindrical coordinate functions of (x,y,z), rho = sqrt(x**2+y**2), r = sqrt(x**2+y**2+z**2)
+
+| Expression | Partial derivative |
+|:---|:---|
+| `d/dx [theta = acos(z/r) (polar angle)]` | `x*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), rho>0` |
+| `d/dy [theta = acos(z/r) (polar angle)]` | `y*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), rho>0` |
+| `d/dz [theta = acos(z/r) (polar angle)]` | `-sqrt(x**2+y**2)/(x**2+y**2+z**2), rho>0` |
+| `d/dx [theta = atan(rho/z), z>0]` | `x*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), z>0` |
+| `d/dy [theta = atan(rho/z), z>0]` | `y*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), z>0` |
+| `d/dz [theta = atan(rho/z), z>0]` | `-sqrt(x**2+y**2)/(x**2+y**2+z**2), z>0` |
+| `d/dx [latitude = atan(z/rho)]` | `-x*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), rho>0` |
+| `d/dy [latitude = atan(z/rho)]` | `-y*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), rho>0` |
+| `d/dz [latitude = atan(z/rho)]` | `sqrt(x**2+y**2)/(x**2+y**2+z**2), rho>0` |
+| `d/dx [phi = atan2(y,x) (azimuth, independent of z)]` | `-y/(x**2+y**2), (x,y) off the cut` |
+| `d/dy [phi = atan2(y,x) (azimuth, independent of z)]` | `x/(x**2+y**2), (x,y) off the cut` |
+| `d/dz [phi = atan2(y,x) (azimuth, independent of z)]` | `0, (x,y) off the cut` |
+| `d2/dx2 [phi = atan2(y,x) (azimuth, independent of z)]` | `2*x*y/(x**2+y**2)**2, (x,y) off the cut` |
+| `d2/dxdy [phi = atan2(y,x) (azimuth, independent of z)]` | `(y**2-x**2)/(x**2+y**2)**2, (x,y) off the cut` |
+| `d2/dy2 [phi = atan2(y,x) (azimuth, independent of z)]` | `-2*x*y/(x**2+y**2)**2, (x,y) off the cut` |
+| `d/dx [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `x/sqrt(x**2+y**2), rho>0` |
+| `d/dy [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `y/sqrt(x**2+y**2), rho>0` |
+| `d/dz [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `0, rho>0` |
+| `d2/dx2 [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `y**2/(x**2+y**2)**(3/2), rho>0` |
+| `d2/dxdy [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `-x*y/(x**2+y**2)**(3/2), rho>0` |
+| `d2/dy2 [rho = sqrt(x**2+y**2) (cylindrical radius)]` | `x**2/(x**2+y**2)**(3/2), rho>0` |
+| `d/dx [cos(theta) = z/r]` | `-x*z/(x**2+y**2+z**2)**(3/2), r>0` |
+| `d/dy [cos(theta) = z/r]` | `-y*z/(x**2+y**2+z**2)**(3/2), r>0` |
+| `d/dz [cos(theta) = z/r]` | `(x**2+y**2)/(x**2+y**2+z**2)**(3/2), r>0` |
+| `d/dx [sin(theta) = rho/r]` | `x*z**2/(sqrt(x**2+y**2)*(x**2+y**2+z**2)**(3/2)), rho>0` |
+| `d/dz [sin(theta) = rho/r]` | `-z*sqrt(x**2+y**2)/(x**2+y**2+z**2)**(3/2), rho>0` |
+| `d/dx [cos(phi) = x/rho]` | `y**2/(x**2+y**2)**(3/2), rho>0` |
+| `d/dy [cos(phi) = x/rho]` | `-x*y/(x**2+y**2)**(3/2), rho>0` |
+| `d/dz [cos(phi) = x/rho]` | `0, rho>0` |
+| `d/dx [sin(phi) = y/rho]` | `-x*y/(x**2+y**2)**(3/2), rho>0` |
+| `d/dy [sin(phi) = y/rho]` | `x**2/(x**2+y**2)**(3/2), rho>0` |
+| `d/dz [sin(phi) = y/rho]` | `0, rho>0` |
+
+### 44.2 Cobb-Douglas production function partial derivatives (Wikipedia Cobb-Douglas production function)
+
+#### 44.2.1 Cobb-Douglas Y = A*K**a*L**b, marginal products and second partials
+
+| Expression | Partial derivative or identity |
+|:---|:---|
+| `d/dK [A*K**a*L**b]` | `a*A*K**(a-1)*L**b, K,L>0 (a*Y/K = marginal product of capital)` |
+| `d/dL [A*K**a*L**b]` | `b*A*K**a*L**(b-1), K,L>0 (b*Y/L = marginal product of labor)` |
+| `d/dA [A*K**a*L**b]` | `K**a*L**b, K,L>0 (Y/A)` |
+| `d2/dK2 [A*K**a*L**b]` | `a*(a-1)*A*K**(a-2)*L**b, K,L>0 (a*(a-1)*Y/K**2, diminishing returns for a<1)` |
+| `d2/dKdL [A*K**a*L**b]` | `a*b*A*K**(a-1)*L**(b-1), K,L>0 (a*b*Y/(K*L), complementarity)` |
+| `d2/dL2 [A*K**a*L**b]` | `b*(b-1)*A*K**a*L**(b-2), K,L>0 (b*(b-1)*Y/L**2)` |
+| `d/da [A*K**a*L**b]` | `A*K**a*L**b*ln(K), K,L>0` |
+| `d/db [A*K**a*L**b]` | `A*K**a*L**b*ln(L), K,L>0` |
+
+#### 44.2.2 Cobb-Douglas identities (A, a, b general; checked at random parameters)
+
+| Expression | Partial derivative or identity |
+|:---|:---|
+| `output elasticity of capital (K/Y)*dY/dK for Y = A*K**a*L**b` | `a` |
+| `output elasticity of labor (L/Y)*dY/dL` | `b` |
+| `Euler identity K*Y_K + L*Y_L for Cobb-Douglas` | `(a+b)*Y (homogeneous of degree a+b)` |
+| `returns to scale: Y(t*K,t*L) for t = 2` | `t**(a+b)*Y(K,L): increasing if a+b>1, constant if a+b=1, decreasing if a+b<1` |
+| `marginal rate of technical substitution MRTS = MP_L/MP_K for Cobb-Douglas` | `(b/a)*K/L` |
+| `elasticity of scale = sum of output elasticities` | `a+b` |
+| `curvature measure K**2*Y_KK/Y` | `a*(a-1)` |
+| `cross-curvature measure K*L*Y_KL/Y` | `a*b` |
+| `per-worker form for constant returns (b = 1-a): y = Y/L` | `A*k**a with k = K/L, f'(k) = a*A*k**(a-1)` |
+| `isoquant K(L) from A*K**a*L**b = Y0: dK/dL` | `-(b/a)*K/L = -MRTS` |
+| `log-log mixed curvature d2 ln Y/(d ln K d ln L)` | `0 (ln Y = ln A + a ln K + b ln L is linear in logs)` |
+
+### 44.3 Constant elasticity of substitution (Ces) production function, Leontief limit and translog (Wikipedia Constant elasticity of substitution)
+
+#### 44.3.1 CES Y = A*(a*K**r+(1-a)*L**r)**(1/r), S = a*K**r+(1-a)*L**r
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dK [A*(a*K**r+(1-a)*L**r)**(1/r)]` | `a*A*K**(r-1)*(a*K**r+(1-a)*L**r)**(1/r-1), r!=0 (a*A**r*(Y/K)**(1-r))` |
+| `d/dL [A*(a*K**r+(1-a)*L**r)**(1/r)]` | `(1-a)*A*L**(r-1)*(a*K**r+(1-a)*L**r)**(1/r-1), r!=0 ((1-a)*A**r*(Y/L)**(1-r))` |
+| `d2/dKdL [A*(a*K**r+(1-a)*L**r)**(1/r)]` | `(1-r)*a*(1-a)*A*K**(r-1)*L**(r-1)*(a*K**r+(1-a)*L**r)**(1/r-2), r!=0` |
+| `CES marginal product of capital in terms of Y` | `a*A**r*(Y/K)**(1-r)` |
+| `CES marginal rate of technical substitution MP_L/MP_K` | `((1-a)/a)*(K/L)**(1-r)` |
+| `Euler identity for CES (homogeneous of degree 1)` | `K*Y_K + L*Y_L = Y` |
+| `constant returns to scale, Y(t*K,t*L) for t = 2` | `t*Y(K,L)` |
+| `CES with r = 1 (perfect substitutes): Y/A` | `a*K+(1-a)*L (linear, MRTS = (1-a)/a constant)` |
+| `CES limit r -> 0 is Cobb-Douglas (here r = 1e-7)` | `A*K**a*L**(1-a), elasticity of substitution sigma = 1/(1-r) -> 1` |
+| `CES limit r -> -inf (Leontief)` | `Y -> A*min(K,L) for 0<a<1 (limit of the CES aggregator as r -> -inf; elasticity of substitution sigma = 1/(1-r) -> 0)` |
+| `CES limit r -> 0` | `Y -> A*K**a*L**(1-a) (Cobb-Douglas, sigma = 1)` |
+| `CES limit r -> 1` | `Y = A*(a*K+(1-a)*L) (perfect substitutes, sigma -> inf)` |
+| `CES elasticity of substitution` | `sigma = 1/(1-r) = d ln(K/L)/d ln(MRTS), constant along and across isoquants` |
+| `Cobb-Douglas elasticity of substitution` | `sigma = 1 (d ln(K/L)/d ln(MRTS) = 1 since MRTS = (b/a)*K/L)` |
+| `Cobb-Douglas factor share of capital` | `K*Y_K/Y = a (share of output paid to capital under marginal-product pricing)` |
+| `Cobb-Douglas diminishing marginal returns` | `Y_KK = a*(a-1)*Y/K**2 < 0 iff 0<a<1; Y_LL < 0 iff 0<b<1` |
+
+#### 44.3.2 Smooth Leontief (soft minimum) m = -(1/b)*ln(e**(-b*x)+e**(-b*y)), b>0
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [-ln(e**(-b*x)+e**(-b*y))/b]` | `e**(-b*x)/(e**(-b*x)+e**(-b*y)), b>0` |
+| `d/dy [-ln(e**(-b*x)+e**(-b*y))/b]` | `e**(-b*y)/(e**(-b*x)+e**(-b*y)), b>0` |
+| `d2/dx2 [-ln(e**(-b*x)+e**(-b*y))/b]` | `-b*e**(-b*(x+y))/(e**(-b*x)+e**(-b*y))**2, b>0` |
+| `d2/dxdy [-ln(e**(-b*x)+e**(-b*y))/b]` | `b*e**(-b*(x+y))/(e**(-b*x)+e**(-b*y))**2, b>0` |
+| `d2/dy2 [-ln(e**(-b*x)+e**(-b*y))/b]` | `-b*e**(-b*(x+y))/(e**(-b*x)+e**(-b*y))**2, b>0` |
+
+#### 44.3.3 Translog production function ln Y = c + p*ln K + q*ln L + (u/2)*(ln K)**2 + v*ln K*ln L + (w/2)*(ln L)**2
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dK [e**(c+p*ln(K)+q*ln(L)+u*ln(K)**2/2+v*ln(K)*ln(L)+w*ln(L)**2/2)]` | `e**(c+p*ln(K)+q*ln(L)+u*ln(K)**2/2+v*ln(K)*ln(L)+w*ln(L)**2/2)*(p+u*ln(K)+v*ln(L))/K, K,L>0 ((Y/K)*(output elasticity of K))` |
+| `d/dL [e**(c+p*ln(K)+q*ln(L)+u*ln(K)**2/2+v*ln(K)*ln(L)+w*ln(L)**2/2)]` | `e**(c+p*ln(K)+q*ln(L)+u*ln(K)**2/2+v*ln(K)*ln(L)+w*ln(L)**2/2)*(q+v*ln(K)+w*ln(L))/L, K,L>0 ((Y/L)*(output elasticity of L))` |
+| `translog output elasticity of capital d ln Y/d ln K` | `p + u*ln(K) + v*ln(L)` |
+| `translog output elasticity of labor d ln Y/d ln L` | `q + v*ln(K) + w*ln(L)` |
+| `translog second partial Y_KK` | `(Y/K**2)*(e_K**2 - e_K + u) with e_K = p + u*ln(K) + v*ln(L)` |
+| `translog mixed partial Y_KL` | `(Y/(K*L))*(e_K*e_L + v), e_L = q + v*ln(K) + w*ln(L)` |
+| `translog MRTS = MP_L/MP_K` | `(e_L/e_K)*(K/L)` |
+| `translog with u = v = w = 0` | `reduces to Cobb-Douglas Y = e**c*K**p*L**q` |
+| `translog symmetry restriction` | `cross coefficients are equal, b_KL = b_LK = v (Young's theorem for ln Y)` |
+
+### 44.4 Utility functions, marginal rates of substitution and demand derivatives (Wikipedia Marginal rate of substitution, Slutsky equation)
+
+#### 44.4.1 Marginal utilities and marginal rates of substitution MRS = u_x/u_y
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [x**a*y**(1-a)]` | `a*x**(a-1)*y**(1-a), x,y>0 (a*u/x)` |
+| `d/dy [x**a*y**(1-a)]` | `(1-a)*x**a*y**(-a), x,y>0 ((1-a)*u/y)` |
+| `d2/dxdy [x**a*y**(1-a)]` | `a*(1-a)*x**(a-1)*y**(-a), x,y>0` |
+| `d2/dx2 [x**a*y**(1-a)]` | `a*(a-1)*x**(a-2)*y**(1-a), x,y>0` |
+| `d2/dy2 [x**a*y**(1-a)]` | `-a*(1-a)*x**a*y**(-a-1), x,y>0` |
+| `MRS = u_x/u_y for u = x**a*y**(1-a)` | `a*y/((1-a)*x), indifference-curve slope dy/dx = -MRS` |
+| `MRS for quasi-linear u = x + ln(y)` | `y (independent of x: no income effect for good y)` |
+| `MRS for quasi-linear u = x + 2*sqrt(y)` | `sqrt(y)` |
+| `MRS for quasi-linear u = x + y**a` | `y**(1-a)/a` |
+| `MRS for CES utility (a*x**r+(1-a)*y**r)**(1/r)` | `(a/(1-a))*(x/y)**(r-1), sigma = 1/(1-r)` |
+| `MRS for Stone-Geary u = (x-g)**a*(y-h)**b` | `a*(y-h)/(b*(x-g))` |
+| `MRS for u = x*y` | `y/x` |
+| `MRS for perfect substitutes u = x + b*y` | `1/b (constant)` |
+| `MRS for perfect complements u = min(x/a,y/b)` | `undefined at the kink; 0 or inf on the sides (u_x = 0 off the kink on one side)` |
+| `MRS for u = ln x + ln y` | `y/x` |
+| `diminishing MRS` | `along an indifference curve, d(MRS)/dx < 0 (strict quasi-concavity)` |
+| `marginal rate of transformation MRT` | `MRT = F_x/F_y = -dy/dx along the production possibility frontier F(x,y) = 0` |
+| `PPF x**2+y**2 = 9, y = sqrt(9-x**2): slope dy/dx` | `-x/y = -F_x/F_y = -MRT (F = x**2+y**2-9)` |
+
+#### 44.4.2 Demand functions and Slutsky decomposition for Cobb-Douglas utility u = x**a*y**(1-a)
+
+| Expression | Derivative |
+|:---|:---|
+| `own-price partial of Marshallian demand x = a*m/px` | `-a*m/px**2` |
+| `income partial of x = a*m/px` | `a/px (marginal propensity to consume good x)` |
+| `cross-price partial of x = a*m/px` | `0` |
+| `own-price elasticity of Cobb-Douglas demand` | `-1` |
+| `income elasticity of Cobb-Douglas demand` | `1` |
+| `Shephard's lemma: d e(p,u)/d px for expenditure function e = u*(px/a)**a*(py/(1-a))**(1-a)` | `hx = a*e/px (Hicksian demand)` |
+| `Hicksian own-price slope dh_x/dpx` | `-a*(1-a)*e/px**2 (negative: law of compensated demand)` |
+| `Slutsky equation dx/dpx = dh/dpx - x*dx/dm (evaluated with u chosen so that e(p,u) = m)` | `dx/dpx = dh_x/dpx - x*dx/dm` |
+| `Roy's identity x = -(dV/dpx)/(dV/dm) for indirect utility V = m*a**a*(1-a)**(1-a)*px**(-a)*py**(a-1)` | `a*m/px` |
+| `Slutsky equation` | `dx_i/dp_j = dh_i/dp_j - x_j * dx_i/dm (substitution effect minus income effect), h_i Hicksian demand` |
+| `Slutsky matrix symmetry and negativity` | `S_ij = dh_i/dp_j = S_ji, and S is negative semidefinite (Hessian of the expenditure function in prices)` |
+| `Shephard's lemma` | `h_i(p,u) = d e(p,u)/dp_i` |
+| `Roy's identity` | `x_i(p,m) = -(dV/dp_i)/(dV/dm)` |
+| `Hotelling's lemma` | `y(p) = d pi(p)/dp for the profit function pi(p) = max_y (p*y - c(y)); factor demands -dpi/dw_i` |
+
+#### 44.4.3 Quasi-linear demand u = x + ln y with budget px*x + py*y = m (interior solution y = px/py, x = m/px - 1)
+
+| Expression | Derivative |
+|:---|:---|
+| `income derivative of y for quasi-linear utility` | `0 (no income effect on y)` |
+| `income derivative of x for quasi-linear utility (interior)` | `1/px` |
+| `dy/dpx for quasi-linear utility` | `1/py` |
+| `dy/dpy for quasi-linear utility` | `-px/py**2` |
+
+#### 44.4.4 Elasticities and revenue
+
+| Expression | Derivative |
+|:---|:---|
+| `price elasticity of constant-elasticity demand q = A*p**(-e)` | `-e (constant)` |
+| `marginal revenue dR/dq for inverse demand p = (q/A)**(-1/e)` | `p*(1-1/e) = p*(1+1/epsilon) with epsilon = -e` |
+| `elasticity of y with respect to x` | `E_(y,x) = (x/y) dy/dx = d ln y/d ln x` |
+| `point elasticity of demand` | `epsilon = (p/q) dq/dp = d ln q/d ln p` |
+| `marginal revenue and elasticity` | `MR = dR/dq = p*(1 + 1/epsilon) with epsilon the price elasticity of demand` |
+| `revenue derivative in price` | `dR/dp = q*(1 + epsilon) for R = p*q(p)` |
+| `elasticity of a product` | `E_(f*g) = E_f + E_g; elasticity of a quotient E_(f/g) = E_f - E_g; E_(x**n) = n` |
+| `elasticity of a sum` | `E_(f+g) = (f*E_f + g*E_g)/(f+g)` |
+| `cross-price elasticity` | `epsilon_(ij) = (p_j/x_i) dx_i/dp_j; Cobb-Douglas demand has epsilon_(ij) = 0 for i != j` |
+| `income elasticity` | `eta = (m/x) dx/dm; eta = 1 for homothetic preferences (Cobb-Douglas)` |
+
+### 44.5 Thermodynamic partial derivatives of the ideal gas and exact differentials
+
+#### 44.5.1 Ideal gas P = n*R*T/V
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dT [n*R*T/V]` | `n*R/V, V>0` |
+| `d/dV [n*R*T/V]` | `-n*R*T/V**2, V>0` |
+| `d/dn [n*R*T/V]` | `R*T/V, V>0` |
+| `d/dR [n*R*T/V]` | `n*T/V, V>0` |
+| `d2/dV2 [n*R*T/V]` | `2*n*R*T/V**3, V>0` |
+| `d2/dTdV [n*R*T/V]` | `-n*R/V**2, V>0` |
+| `d2/dndV [n*R*T/V]` | `-R*T/V**2, V>0` |
+| `d2/dT2 [n*R*T/V]` | `0, V>0` |
+| `d2/dndT [n*R*T/V]` | `R/V, V>0` |
+| `d2/dRdT [n*R*T/V]` | `n/V, V>0` |
+| `d/dT [n*R*T/P]` | `n*R/P, P>0` |
+| `d/dP [n*R*T/P]` | `-n*R*T/P**2, P>0` |
+| `d/dn [n*R*T/P]` | `R*T/P, P>0` |
+| `d2/dP2 [n*R*T/P]` | `2*n*R*T/P**3, P>0` |
+| `d2/dPdT [n*R*T/P]` | `-n*R/P**2, P>0` |
+| `d/dP [P*V/(n*R)]` | `V/(n*R), n>0` |
+| `d/dV [P*V/(n*R)]` | `P/(n*R), n>0` |
+| `d/dn [P*V/(n*R)]` | `-P*V/(n**2*R), n>0` |
+| `d2/dPdV [P*V/(n*R)]` | `1/(n*R), n>0` |
+| `triple product rule (dP/dV)_T (dV/dT)_P (dT/dP)_V for the ideal gas` | `(-P/V)*(V/T)*(V/(n*R)) = -P*V/(n*R*T) = -1` |
+| `thermal expansion coefficient (ideal gas)` | `alpha = (1/V)(dV/dT)_P = 1/T` |
+| `isothermal compressibility (ideal gas)` | `kappa_T = -(1/V)(dV/dP)_T = 1/P` |
+| `isobaric partial (dV/dT)_P` | `n*R/P = V/T` |
+| `isothermal partial (dP/dV)_T` | `-n*R*T/V**2 = -P/V` |
+| `isochoric partial (dP/dT)_V` | `n*R/V = P/T` |
+| `cyclic relation (triple product rule)` | `(dP/dV)_T*(dV/dT)_P*(dT/dP)_V = -1 for any equation of state f(P,V,T) = 0 with f in C**1 and nonzero partials` |
+| `reciprocal relation` | `(dx/dy)_z = 1/(dy/dx)_z` |
+| `heat as an inexact differential` | `dQ = n*Cv*dT + (n*R*T/V) dV is not exact: d/dV(n*Cv) = 0 but d/dT(n*R*T/V) = n*R/V != 0` |
+| `entropy as an exact differential` | `dS = dQ/T = n*Cv dT/T + n*R dV/V is exact: d/dV(n*Cv/T) = 0 = d/dT(n*R/V); integrating factor 1/T; S = n*Cv*ln(T) + n*R*ln(V) + const` |
+| `d/dT [n*C*ln(T)+n*R*ln(V)]` | `n*C/T, T,V>0 (n*Cv/T)` |
+| `d/dV [n*C*ln(T)+n*R*ln(V)]` | `n*R/V, T,V>0` |
+| `d2/dTdV [n*C*ln(T)+n*R*ln(V)]` | `0, T,V>0` |
+| `d2/dT2 [n*C*ln(T)+n*R*ln(V)]` | `-n*C/T**2, T,V>0` |
+| `d2/dV2 [n*C*ln(T)+n*R*ln(V)]` | `-n*R/V**2, T,V>0` |
+| `work form of an exact differential` | `dW = F_x dx + F_y dy is path independent iff dF_x/dy = dF_y/dx; then F = -grad U` |
+| `d/dx [k*(x**2+y**2)/2]` | `k*x (force F_x = -U_x = -k*x)` |
+| `d/dy [k*(x**2+y**2)/2]` | `k*y` |
+| `d2/dx2 [k*(x**2+y**2)/2]` | `k` |
+| `d2/dy2 [k*(x**2+y**2)/2]` | `k` |
+| `d2/dxdy [k*(x**2+y**2)/2]` | `0` |
+| `d/ds [m*(s**2+t**2)/2]` | `m*s (momentum p_s = dT/ds)` |
+| `d/dt [m*(s**2+t**2)/2]` | `m*t` |
+| `d2/ds2 [m*(s**2+t**2)/2]` | `m` |
+| `d2/dsdt [m*(s**2+t**2)/2]` | `0` |
+| `d/dm [m*(s**2+t**2)/2]` | `(s**2+t**2)/2` |
+| `d/dy [m*g*y]` | `m*g (gravity force F_y = -m*g)` |
+| `d/dx [m*g*y]` | `0` |
+| `d/dm [m*g*y]` | `g*y` |
+| `d/dg [m*g*y]` | `m*y` |
+
+### 44.6 Optimization test functions of two variables
+
+#### 44.6.1 Standard two-variable benchmark functions
+
+| Expression | Derivative |
+|:---|:---|
+| `d/dx [Rosenbrock (1-x)**2+100*(y-x**2)**2]` | `-2*(1-x)-400*x*(y-x**2)` |
+| `d/dy [Rosenbrock (1-x)**2+100*(y-x**2)**2]` | `200*(y-x**2)` |
+| `d2/dx2 [Rosenbrock (1-x)**2+100*(y-x**2)**2]` | `2-400*y+1200*x**2` |
+| `d2/dxdy [Rosenbrock (1-x)**2+100*(y-x**2)**2]` | `-400*x` |
+| `d2/dy2 [Rosenbrock (1-x)**2+100*(y-x**2)**2]` | `200` |
+| `d/dx [Himmelblau]` | `4*x*(x**2+y-11)+2*(x+y**2-7)` |
+| `d/dy [Himmelblau]` | `2*(x**2+y-11)+4*y*(x+y**2-7)` |
+| `d2/dx2 [Himmelblau]` | `12*x**2+4*y-42` |
+| `d2/dxdy [Himmelblau]` | `4*x+4*y` |
+| `d2/dy2 [Himmelblau]` | `4*x+12*y**2-26` |
+| `d/dx [Booth]` | `10*x+8*y-34` |
+| `d/dy [Booth]` | `8*x+10*y-38` |
+| `d2/dx2 [Booth]` | `10` |
+| `d2/dxdy [Booth]` | `8` |
+| `d2/dy2 [Booth]` | `10` |
+| `d/dx [Matyas]` | `0.52*x-0.48*y` |
+| `d/dy [Matyas]` | `0.52*y-0.48*x` |
+| `d2/dx2 [Matyas]` | `0.52` |
+| `d2/dxdy [Matyas]` | `-0.48` |
+| `d2/dy2 [Matyas]` | `0.52` |
+| `d/dx [three-hump camel]` | `4*x-4.2*x**3+x**5+y` |
+| `d/dy [three-hump camel]` | `x+2*y` |
+| `d2/dx2 [three-hump camel]` | `4-12.6*x**2+5*x**4` |
+| `d2/dxdy [three-hump camel]` | `1` |
+| `d2/dy2 [three-hump camel]` | `2` |
+| `d/dx [Rastrigin (n = 2)]` | `2*x+20*pi*sin(2*pi*x)` |
+| `d/dy [Rastrigin (n = 2)]` | `2*y+20*pi*sin(2*pi*y)` |
+| `d2/dx2 [Rastrigin (n = 2)]` | `2+40*pi**2*cos(2*pi*x)` |
+| `d2/dxdy [Rastrigin (n = 2)]` | `0` |
+| `d2/dy2 [Rastrigin (n = 2)]` | `2+40*pi**2*cos(2*pi*y)` |
+| `d/dx [Beale]` | `2*(1.5-x+x*y)*(y-1)+2*(2.25-x+x*y**2)*(y**2-1)+2*(2.625-x+x*y**3)*(y**3-1)` |
+| `d/dy [Beale]` | `2*(1.5-x+x*y)*x+4*(2.25-x+x*y**2)*x*y+6*(2.625-x+x*y**3)*x*y**2` |
+| `d/dx [Ackley (n = 2)]` | `2*x*e**(-0.2*sqrt((x**2+y**2)/2))/sqrt((x**2+y**2)/2)+pi*sin(2*pi*x)*e**((cos(2*pi*x)+cos(2*pi*y))/2), (x,y) != (0,0)` |
+| `d/dy [Ackley (n = 2)]` | `2*y*e**(-0.2*sqrt((x**2+y**2)/2))/sqrt((x**2+y**2)/2)+pi*sin(2*pi*y)*e**((cos(2*pi*x)+cos(2*pi*y))/2), (x,y) != (0,0)` |
+| `d/dx [sphere-like quadratic x**2+x*y+y**2]` | `2*x+y` |
+| `d/dy [sphere-like quadratic x**2+x*y+y**2]` | `x+2*y` |
+| `d2/dx2 [sphere-like quadratic x**2+x*y+y**2]` | `2` |
+| `d2/dxdy [sphere-like quadratic x**2+x*y+y**2]` | `1` |
+| `d2/dy2 [sphere-like quadratic x**2+x*y+y**2]` | `2` |
+| `d/dx [separable sinc product]` | `(x*cos(x)-sin(x))*sin(y)/(x**2*y), x*y!=0` |
+| `d/dy [separable sinc product]` | `sin(x)*(y*cos(y)-sin(y))/(x*y**2), x*y!=0` |
+| `d/dx [quartic with two minima]` | `4*x**3-4*y` |
+| `d/dy [quartic with two minima]` | `4*y**3-4*x` |
+| `d2/dx2 [quartic with two minima]` | `12*x**2` |
+| `d2/dxdy [quartic with two minima]` | `-4` |
+| `d2/dy2 [quartic with two minima]` | `12*y**2` |
+| `d/dx [saddle-min cubic]` | `3*x**2-3` |
+| `d/dy [saddle-min cubic]` | `2*y` |
+| `d2/dx2 [saddle-min cubic]` | `6*x` |
+| `d2/dxdy [saddle-min cubic]` | `0` |
+| `d2/dy2 [saddle-min cubic]` | `2` |
+| `d/dx [maximization example x*y*(1-x-y)]` | `y*(1-2*x-y)` |
+| `d/dy [maximization example x*y*(1-x-y)]` | `x*(1-x-2*y)` |
+| `d2/dx2 [maximization example x*y*(1-x-y)]` | `-2*y` |
+| `d2/dxdy [maximization example x*y*(1-x-y)]` | `1-2*x-2*y` |
+| `d2/dy2 [maximization example x*y*(1-x-y)]` | `-2*x` |
+
+### 44.7 Laplacian of radial functions in 2, 3 and n dimensions verified by finite differences
+
+| Expression | Laplacian |
+|:---|:---|
+| `Laplacian of r**k in 2 dimensions` | `k**2*r**(k-2); zero for k = 0 (and ln r)` |
+| `Laplacian of r**k in 3 dimensions` | `k*(k+1)*r**(k-2); zero for k = 0 and k = -1 (1/r is harmonic away from 0)` |
+| `Laplacian of r**k in n = 4 dimensions` | `k*(k+n-2)*r**(k-2) = k*(k+2)*r**(k-2); r**(2-n) = r**(-2) is harmonic` |
+| `Laplacian of ln r in 2 dimensions (r > 0)` | `0 (fundamental solution up to 1/(2*pi); Laplace(ln r) = 2*pi*delta in D')` |
+| `Laplacian of the Yukawa potential e**(-m*r)/r (r > 0)` | `m**2*e**(-m*r)/r, i.e. (Laplace - m**2) u = 0 away from the origin` |
+| `Laplacian of e**(-r) in 3 dimensions` | `e**(-r)*(1-2/r)` |
+| `Laplacian of e**(-r**2/2) in n = 4 dimensions` | `(r**2 - n)*e**(-r**2/2)` |
+| `Laplacian of a radial function f(r) in n dimensions` | `f''(r) + (n-1)*f'(r)/r` |
+| `radial harmonic functions` | `r**(2-n) for n >= 3, ln r for n = 2, 1 and r for n = 1 (r > 0)` |
+| `fundamental solution of the Laplacian` | `Phi(x) = ln\|x\|/(2*pi) in 2D; -1/(4*pi*\|x\|) in 3D; -1/(n*(n-2)*omega_n*\|x\|**(n-2)) in n >= 3 with omega_n the volume of the unit ball; Laplace(Phi) = delta` |
+| `Laplacian of Gaussian (Mexican hat) in n dimensions` | `Laplace(e**(-r**2/(2*s**2))) = (r**2/s**4 - n/s**2)*e**(-r**2/(2*s**2))` |
+
+---
+
+## Part 45 — Partial Derivatives and Hessians of Standard Functions of n Variables
+
+> **Sources.** norms, forms, means, symmetric functions, softmax, Gaussians, Mahalanobis; verified at n = 3, 4, 5 by finite differences
+
+### 45.1 Partial derivatives and Hessians of standard functions of n variables, index notation
+
+#### 45.1.1 Linear, quadratic and polynomial forms
+
+| Expression | Gradient d f/d x_i and Hessian d2f/dx_i dx_j |
+|:---|:---|
+| `sum_k x_k` | `d/dx_i = 1; Hessian = 0` |
+| `a . x = sum_k a_k*x_k` | `d/dx_i = a_i; Hessian = 0` |
+| `sum_k x_k**2 = \|x\|**2` | `d/dx_i = 2*x_i; d2/dx_i dx_j = 2*delta_ij (Hessian 2*I)` |
+| `x^T A x = sum_(i,j) A_ij x_i x_j` | `d/dx_i = ((A + A^T) x)_i; Hessian = A + A^T (= 2*A for symmetric A)` |
+| `(1/2) x^T A x - b^T x` | `gradient = (1/2)(A + A^T) x - b = A x - b for symmetric A; Hessian = A (minimizer x = A**(-1) b if A positive definite)` |
+| `x^T A y (bilinear form) with respect to x` | `d/dx_i = (A y)_i; d2/dx_i dy_j = A_ij; gradient wrt x is A y` |
+| `x^T A y (bilinear form) with respect to y` | `d/dy_j = (A^T x)_j; Hessian wrt y is 0` |
+| `(a . x)*(b . x)` | `d/dx_i = a_i*(b . x) + b_i*(a . x); d2/dx_i dx_j = a_i*b_j + a_j*b_i` |
+| `(a . x)**2` | `d/dx_i = 2*a_i*(a . x); Hessian = 2*a*a^T (rank one)` |
+| `(a . x)**m` | `d/dx_i = m*a_i*(a . x)**(m-1); d2/dx_i dx_j = m*(m-1)*a_i*a_j*(a . x)**(m-2)` |
+| `F(a . x) for a scalar function F (ridge function)` | `d/dx_i = a_i*F'(a . x); d2/dx_i dx_j = a_i*a_j*F''(a . x) (Hessian = F'' * a*a^T)` |
+| `e**(a . x)` | `d/dx_i = a_i*e**(a . x); d2/dx_i dx_j = a_i*a_j*e**(a . x)` |
+| `ln(a . x) (a . x > 0)` | `d/dx_i = a_i/(a . x); d2/dx_i dx_j = -a_i*a_j/(a . x)**2` |
+| `sigma(a . x) = 1/(1+e**(-a . x)) (logistic regression unit)` | `d/dx_i = a_i*s*(1-s); d2/dx_i dx_j = a_i*a_j*s*(1-s)*(1-2*s), s = sigma(a . x)` |
+| `ln(1 + e**(-a . x)) (logistic loss, label +1)` | `d/dx_i = -a_i*sigma(-a . x) = -a_i/(1+e**(a . x)); d2/dx_i dx_j = a_i*a_j*sigma(a . x)*(1-sigma(a . x))` |
+| `ln(1 + e**(a . x)) (softplus ridge)` | `d/dx_i = a_i*sigma(a . x)` |
+
+#### 45.1.2 Products, powers and elementary symmetric functions
+
+| Expression | Gradient d f/d x_i and Hessian d2f/dx_i dx_j |
+|:---|:---|
+| `prod_k x_k = x_1*...*x_n` | `d/dx_i = P/x_i = prod_(k != i) x_k; d2/dx_i dx_j = P/(x_i*x_j) for i != j, 0 for i = j (P = prod x_k)` |
+| `sum_k ln(x_k) = ln(prod x_k) (x_k > 0)` | `d/dx_i = 1/x_i; Hessian = -diag(1/x_i**2)` |
+| `geometric mean G = (prod x_k)**(1/n) (x_k > 0)` | `d/dx_i = G/(n*x_i); d2/dx_i dx_j = G/(n**2*x_i*x_j) for i != j; d2/dx_i**2 = -(n-1)*G/(n**2*x_i**2)` |
+| `harmonic mean H = n/sum_k (1/x_k) (x_k > 0)` | `d/dx_i = H**2/(n*x_i**2)` |
+| `arithmetic mean A = (1/n) sum_k x_k` | `d/dx_i = 1/n` |
+| `power mean M_p = ((1/n) sum_k x_k**p)**(1/p) (x_k > 0, p != 0)` | `d/dx_i = (1/n)*(x_i/M_p)**(p-1); limits M_0 = G, M_(-1) = H, M_1 = A, M_2 = RMS, M_(+inf) = max, M_(-inf) = min` |
+| `elementary symmetric polynomial e_k(x) = sum_(i_1<...<i_k) x_(i_1)*...*x_(i_k)` | `d e_k/dx_i = e_(k-1)(x without x_i) (e_0 = 1); d2 e_k/dx_i dx_j = e_(k-2)(x without x_i,x_j) for i != j; d2 e_k/dx_i**2 = 0` |
+| `e_1(x) = sum x_k` | `d/dx_i = 1` |
+| `e_2(x) = sum_(i<j) x_i*x_j = ((sum x_k)**2 - sum x_k**2)/2` | `d/dx_i = (sum_(k != i) x_k) = e_1 - x_i; d2/dx_i dx_j = 1 for i != j, 0 for i = j` |
+| `e_3(x) for n = 4 variables` | `d/dx_1 = x_2*x_3 + x_2*x_4 + x_3*x_4; d2/dx_1 dx_2 = x_3 + x_4` |
+| `e_n(x) = x_1*...*x_n` | `d/dx_i = e_(n-1)(x without x_i) = prod_(k != i) x_k` |
+| `sum_k x_k**m (power sum p_m)` | `d/dx_i = m*x_i**(m-1); Hessian = m*(m-1)*diag(x_i**(m-2))` |
+| `ln(e_2(x)) (x_k > 0)` | `d/dx_i = (e_1 - x_i)/e_2` |
+| `prod_k (1 + x_k) = sum_(k=0..n) e_k(x)` | `d/dx_i = prod_(k != i) (1 + x_k)` |
+| `sum_(k=1..n-1) (x_(k+1) - x_k)**2 (chain energy)` | `d/dx_i = 2*(2*x_i - x_(i-1) - x_(i+1)) for 1 < i < n; d/dx_1 = 2*(x_1 - x_2); d/dx_n = 2*(x_n - x_(n-1)); Hessian = 2*(discrete 1-D Laplacian matrix tridiag(-1,2,-1) with free ends)` |
+| `Rosenbrock sum_(k=1..n-1) [100*(x_(k+1) - x_k**2)**2 + (1-x_k)**2]` | `d/dx_i = -400*x_i*(x_(i+1) - x_i**2) - 2*(1 - x_i) + 200*(x_i - x_(i-1)**2), dropping the first two terms for i = n and the last term for i = 1` |
+
+#### 45.1.3 Euclidean norm, p-norms, distances and Mahalanobis form
+
+| Expression | Gradient d f/d x_i and Hessian d2f/dx_i dx_j |
+|:---|:---|
+| `\|x\| = sqrt(sum_k x_k**2) (x != 0)` | `d/dx_i = x_i/\|x\|; d2/dx_i dx_j = (\|x\|**2*delta_ij - x_i*x_j)/\|x\|**3 (Hessian (I - u*u^T)/\|x\|, u = x/\|x\|, rank n-1, positive semidefinite)` |
+| `1/\|x\| (x != 0)` | `d/dx_i = -x_i/\|x\|**3; d2/dx_i dx_j = (3*x_i*x_j - \|x\|**2*delta_ij)/\|x\|**5 (trace = (3-n)/\|x\|**3: harmonic only for n = 3)` |
+| `\|x\|**3` | `d/dx_i = 3*\|x\|*x_i; d2/dx_i dx_j = 3*(\|x\|*delta_ij + x_i*x_j/\|x\|)` |
+| `\|x\|**k (x != 0)` | `d/dx_i = k*\|x\|**(k-2)*x_i; d2/dx_i dx_j = k*\|x\|**(k-2)*delta_ij + k*(k-2)*\|x\|**(k-4)*x_i*x_j; Laplacian = k*(k+n-2)*\|x\|**(k-2)` |
+| `ln\|x\| (x != 0)` | `d/dx_i = x_i/\|x\|**2; d2/dx_i dx_j = (\|x\|**2*delta_ij - 2*x_i*x_j)/\|x\|**4; Laplacian = (n-2)/\|x\|**2` |
+| `e**(-\|x\|)` | `d/dx_i = -e**(-\|x\|)*x_i/\|x\|` |
+| `e**(-\|x\|**2/2) (standard Gaussian profile)` | `d/dx_i = -x_i*e**(-\|x\|**2/2); d2/dx_i dx_j = (x_i*x_j - delta_ij)*e**(-\|x\|**2/2); Laplacian = (\|x\|**2 - n)*e**(-\|x\|**2/2)` |
+| `N(x; 0, s**2*I) = (2*pi*s**2)**(-n/2)*e**(-\|x\|**2/(2*s**2))` | `d/dx_i = -(x_i/s**2)*N; d/ds = ((\|x\|**2/s**2) - n)/s * N; d2/dx_i dx_j = (x_i*x_j/s**4 - delta_ij/s**2)*N` |
+| `\|x\|_p**p = sum_k \|x_k\|**p (p > 1)` | `d/dx_i = p*\|x_i\|**(p-1)*sign(x_i); d2/dx_i**2 = p*(p-1)*\|x_i\|**(p-2) (x_i != 0 unless p >= 2); mixed partials 0` |
+| `\|x\|_p = (sum_k \|x_k\|**p)**(1/p) (x_k > 0, p > 1)` | `d/dx_i = x_i**(p-1)/\|x\|_p**(p-1); d2/dx_i dx_j = (p-1)*[delta_ij*x_i**(p-2)/\|x\|_p**(p-1) - x_i**(p-1)*x_j**(p-1)/\|x\|_p**(2*p-1)]` |
+| `\|x\|_1 = sum_k \|x_k\|` | `d/dx_i = sign(x_i) for x_i != 0 (subgradient [-1,1] at 0; convention sign(0) = 0 in autodiff frameworks); Hessian = 0 off the coordinate hyperplanes` |
+| `\|x\|_inf = max_k \|x_k\|` | `d/dx_i = sign(x_i) if \|x_i\| is the unique maximum, 0 otherwise (a.e.); subgradient is the convex hull of sign(x_k)*e_k over the argmax set` |
+| `\|x - y\| (Euclidean distance)` | `d/dx_i = (x_i - y_i)/\|x - y\|, d/dy_i = -(x_i - y_i)/\|x - y\|; Hessian wrt x is (I - u*u^T)/\|x - y\|, u = (x-y)/\|x-y\|` |
+| `\|x - y\|**2 (squared distance)` | `d/dx_i = 2*(x_i - y_i); d/dy_i = -2*(x_i - y_i); Hessian wrt x = 2*I; mixed d2/dx_i dy_j = -2*delta_ij` |
+| `\|x - c\|**2 - R**2 (power of a point wrt a sphere)` | `d/dx_i = 2*(x_i - c_i); d/dc_i = -2*(x_i - c_i); d/dR = -2*R` |
+| `\|A x - b\|**2` | `gradient = 2*A^T*(A x - b); Hessian = 2*A^T*A (least squares)` |
+| `(1/2)*\|A x - b\|**2` | `gradient = A^T*(A x - b); Hessian = A^T*A (normal equations A^T A x = A^T b at the minimizer)` |
+| `(x - m)^T S**(-1) (x - m) (squared Mahalanobis distance, S symmetric positive definite)` | `gradient wrt x = 2*S**(-1)*(x - m); wrt m = -2*S**(-1)*(x - m); Hessian wrt x = 2*S**(-1); derivative wrt S (along symmetric E) = -(x-m)^T S**(-1) E S**(-1) (x-m), i.e. d/dS = -S**(-1)*(x-m)*(x-m)^T*S**(-1)` |
+| `d_M(x,m) = sqrt((x - m)^T S**(-1) (x - m)) (x != m)` | `gradient wrt x = S**(-1)*(x - m)/d_M; wrt m = -S**(-1)*(x - m)/d_M; Hessian wrt x = S**(-1)/d_M - S**(-1)*(x-m)*(x-m)^T*S**(-1)/d_M**3` |
+| `x^T S x with symmetric S` | `gradient = 2*S*x; derivative wrt S = x*x^T (S treated as unconstrained: d/dS_ij = x_i*x_j)` |
+| `ln det S (S symmetric positive definite)` | `d/dS_ij = (S**(-1))_ij (unconstrained S gives S**(-T) = S**(-1)); d2(ln det S)[E,E] = -tr(S**(-1) E S**(-1) E)` |
+| `tr(S**(-1) B)` | `d/dS = -S**(-1)*B*S**(-1) (for symmetric B and S; transpose in the nonsymmetric case: -S**(-T) B^T S**(-T))` |
+
+#### 45.1.4 Multivariate Gaussian density and log-density
+
+| Expression | Gradient d f/d x_i and Hessian d2f/dx_i dx_j |
+|:---|:---|
+| `N(x; m, S) = (2*pi)**(-n/2)*det(S)**(-1/2)*e**(-(1/2)(x-m)^T S**(-1)(x-m))` | `gradient wrt x = -N*S**(-1)*(x - m); wrt m = +N*S**(-1)*(x - m); Hessian wrt x = N*(S**(-1)*(x-m)*(x-m)^T*S**(-1) - S**(-1))` |
+| `ln N(x; m, S)` | `gradient wrt x = -S**(-1)*(x - m) (the score in x); wrt m = S**(-1)*(x - m); Hessian wrt x = -S**(-1); wrt S (symmetric) = -(1/2)*(S**(-1) - S**(-1)*(x-m)*(x-m)^T*S**(-1))` |
+| `ln N(x; m, S) wrt precision Lambda = S**(-1)` | `d/dLambda = (1/2)*(Lambda**(-1) - (x - m)*(x - m)^T) = (1/2)*(S - (x-m)*(x-m)^T); d/dm = Lambda*(x - m)` |
+| `ln N(x; m, s**2*I)` | `d/dx_i = -(x_i - m_i)/s**2; d/dm_i = (x_i - m_i)/s**2; d/ds = \|x - m\|**2/s**3 - n/s; d/d(s**2) = \|x-m\|**2/(2*s**4) - n/(2*s**2)` |
+| `ln N(x; m, diag(s_1**2,...,s_n**2))` | `d/dx_i = -(x_i - m_i)/s_i**2; d/dm_i = (x_i - m_i)/s_i**2; d/ds_i = (x_i - m_i)**2/s_i**3 - 1/s_i` |
+| `Fisher information of N(m, S) in the mean m` | `I(m) = S**(-1) (expected negative Hessian of ln N wrt m)` |
+
+#### 45.1.5 Softmax, logsumexp and temperature scaling (brief)
+
+| Expression | Gradient d f/d x_i and Hessian d2f/dx_i dx_j |
+|:---|:---|
+| `LSE(x) = ln sum_k e**(x_k)` | `d/dx_i = s_i = e**(x_i)/sum_k e**(x_k) (softmax); d2/dx_i dx_j = s_i*delta_ij - s_i*s_j (Hessian diag(s) - s*s^T, positive semidefinite, kernel = span(1))` |
+| `softmax s_i(x) = e**(x_i)/sum_k e**(x_k)` | `ds_i/dx_j = s_i*(delta_ij - s_j) (Jacobian diag(s) - s*s^T; rows sum to 0)` |
+| `T*LSE(x/T) (temperature-scaled soft maximum), T > 0` | `d/dx_i = softmax(x/T)_i; d/dT = LSE(x/T) - (1/T)*sum_k s_k(x/T)*x_k = entropy-type term (H(s) with s = softmax(x/T)); limits max(x) as T -> 0+` |
+| `softmax s_i(x/T) derivative in T` | `ds_i/dT = -(s_i/T**2)*(x_i - sum_k s_k*x_k) = -(s_i/T**2)*(x_i - <s,x>)` |
+| `-ln s_y(x) = LSE(x) - x_y (softmax cross-entropy with class y)` | `d/dx_i = s_i - delta_(iy) (softmax minus one-hot); Hessian = diag(s) - s*s^T (independent of y)` |
+| `ln sum_k w_k*e**(x_k), w_k > 0` | `d/dx_i = w_i*e**(x_i)/sum_k w_k*e**(x_k); LSE with log-weights b_k = ln w_k: LSE(x + b)` |
+| `log-softmax l_i(x) = x_i - LSE(x)` | `dl_i/dx_j = delta_ij - s_j (Jacobian I - 1*s^T, rows sum to 0)` |
+| `max(x) (argmax subgradient, convention)` | `d max(x)/dx_i = 1 for the (unique) argmax index i, 0 otherwise; the LSE gradient softmax(x/T) -> that one-hot as T -> 0+` |
+| `LSE(x) bounds` | `max(x) <= LSE(x) <= max(x) + ln(n); \|LSE(x) - LSE(y)\| <= max_k \|x_k - y_k\| (1-Lipschitz in the sup norm); gradient is a probability vector` |
+
+---
+
+## Part 46 — Homogeneous Functions, Euler Theorem, Gradient, Directional Derivative
+
+> **Sources.** Wikipedia Homogeneous function, Gradient, Directional derivative; Paul's Online Math Notes directional derivatives; Mit Ocw 18.02
+
+### 46.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Homogeneous Function Definition** | `f(t*x) = t**k * f(x) for all t > 0 (positive homogeneity) in the domain, k real; for all real t != 0 when the domain is symmetric (homogeneous in the algebraic sense, integer k)` |
+| **Euler Homogeneous Function Theorem** | `f in C**1 homogeneous of degree k iff sum_i x_i * df/dx_i = k*f(x) (on a cone domain)` |
+| **Euler Theorem Second Order** | `f in C**2 homogeneous of degree k: sum_(i,j) x_i*x_j*d2f/dx_i dx_j = k*(k-1)*f(x), i.e. x^T H_f x = k*(k-1)*f` |
+| **Euler Theorem Hessian Form** | `for f homogeneous of degree k and in C**2: H_f(x) x = (k-1) grad f(x), i.e. sum_j x_j * d2f/dx_i dx_j = (k-1) * df/dx_i` |
+| **Euler Theorem Higher Order** | `for f in C**m homogeneous of degree k: sum_(i_1,...,i_m) x_(i_1)*...*x_(i_m) * d**m f/(dx_(i_1)...dx_(i_m)) = k*(k-1)*...*(k-m+1)*f (falling factorial); the iterated operator (x . grad)**m f = k**m * f` |
+| **Derivative of Homogeneous Function Degree** | `if f is homogeneous of degree k and in C**1 then df/dx_i is homogeneous of degree k-1` |
+| **Homogeneous Degree Zero** | `degree 0 gives sum_i x_i * df/dx_i = 0 (f constant along rays from the origin, f = g(x/\|x\|))` |
+| **Homogeneous Degree One** | `degree 1 gives f(x) = x . grad f(x); the Hessian is singular with H x = 0; f convex iff sublinear (f(x+y) <= f(x)+f(y))` |
+| **Homogeneous Function in Polar Form** | `f homogeneous of degree k: f(r*u) = r**k * g(u) with u unit; then df/dr = k*f/r and f is determined by its restriction g to the unit sphere` |
+| **Homogeneous Function Radial Derivative** | `for f homogeneous of degree k: d/dr f(r*u) = k*r**(k-1)*g(u) = k*f/r (r = \|x\|)` |
+| **Homogeneous Product and Quotient Degrees** | `degrees add under products (k+m), subtract under quotients (k-m), multiply under powers (n*k for f**n); sums of homogeneous functions are homogeneous only when degrees agree` |
+| **Homogeneous Composition Degree** | `if F is homogeneous of degree m (one variable: F(s) = s**m) and f of degree k then F(f) is homogeneous of degree m*k; g(f_1,...,f_m) with g of degree p and all f_j of degree k has degree p*k` |
+| **Homogeneous Converse of Euler** | `if sum_i x_i f_i = k*f on a cone, then d/dt [t**(-k) f(t*x)] = 0, so f(t*x) = t**k f(x): the identity characterizes homogeneity` |
+| **Generalized Weighted Homogeneity** | `f(t**w_1 x_1,...,t**w_n x_n) = t**k f(x) iff sum_i w_i*x_i*df/dx_i = k*f (weighted Euler theorem)` |
+| **Positively Homogeneous Nondifferentiable Functions** | `\|x\|, max(x_1,...,x_n), min(x_1,...,x_n), \|x\|_p are homogeneous of degree 1; Euler's identity holds at every point of differentiability` |
+| **Homogeneous Polynomial of Degree k** | `p(x) = sum_(\|alpha\|=k) c_alpha x**alpha satisfies Euler with k; D**beta p is homogeneous of degree k - \|beta\| (zero when \|beta\| > k)` |
+| **Homogeneous Function Taylor Expansion** | `f homogeneous of positive integer degree k and in C**k near 0 is a homogeneous polynomial: f(x) = (1/k!) D**k f(0)[x,...,x]` |
+| **Homogeneity Economics Returns to Scale** | `production function homogeneous of degree k: k = 1 constant, k > 1 increasing, k < 1 decreasing returns to scale; Euler: sum_i x_i * MP_i = k*Y` |
+| **Homogeneity Product Exhaustion** | `constant returns (k = 1): sum_i x_i * (dY/dx_i) = Y, factors paid their marginal products exhaust output (product exhaustion theorem)` |
+| **Homogeneity Marginal Products Degree** | `marginal products of a degree-k production function are homogeneous of degree k-1; for k = 1 they depend only on input ratios` |
+| **Homogeneity Cost Function** | `cost c(w,y) is homogeneous of degree 1 in input prices w; Shephard: factor demands h_i = dc/dw_i are homogeneous of degree 0 in w` |
+| **Homogeneity Demand Functions** | `Marshallian demand x(p,m) is homogeneous of degree 0 in (p,m); Euler: sum_j p_j*dx_i/dp_j + m*dx_i/dm = 0` |
+| **Homogeneity Expenditure Function** | `e(p,u) is homogeneous of degree 1 in p; Hicksian demands h(p,u) of degree 0 in p` |
+| **Homogeneity Indirect Utility** | `V(p,m) is homogeneous of degree 0 in (p,m)` |
+| **Homogeneity Thermodynamic Extensive Variables** | `extensive U(S,V,N) is homogeneous of degree 1: S*U_S + V*U_V + N*U_N = U, i.e. U = T*S - P*V + mu*N (Euler relation)` |
+| **Homogeneity Gibbs-Duhem** | `differentiating the Euler relation U = T*S - P*V + mu*N and subtracting dU = T dS - P dV + mu dN gives S dT - V dP + N dmu = 0` |
+| **Homogeneity Intensive Variables** | `T = U_S, P = -U_V, mu = U_N are homogeneous of degree 0 in (S,V,N)` |
+| **Homogeneity Entropy Euler Form** | `S(U,V,N) of degree 1: S = U/T + P*V/T - mu*N/T` |
+| **Homogeneous Functions of the Ratio Form** | `f(x,y) of degree k equals x**k * g(y/x) (x > 0); then f_x = x**(k-1)*(k*g(t) - t*g'(t)), f_y = x**(k-1)*g'(t), t = y/x` |
+| **Homogeneous Degree Zero Function Form** | `f(x,y) = g(y/x): f_x = -(y/x**2)*g'(y/x), f_y = g'(y/x)/x` |
+| **Homogeneous ODE Substitution** | `y' = F(y/x) (first-order homogeneous ODE) becomes x*v' = F(v) - v with y = v*x; separable` |
+| **Homogeneous Coefficient Differential Form** | `M dx + N dy = 0 with M, N homogeneous of the same degree reduces by y = v*x to a separable equation; integrating factor 1/(M*x + N*y) when M*x + N*y != 0` |
+| **Homogeneous Distribution Euler** | `a distribution T homogeneous of degree k satisfies sum_i x_i d_i T = k T; delta(t*x) = t**(-n) delta(x) in R**n has degree -n` |
+| **Homogeneous Function and Fourier Transform** | `Fourier transform of a homogeneous distribution of degree k on R**n is homogeneous of degree -n-k` |
+
+### 46.2 Homogeneous functions with Euler identity verification
+
+#### 46.2.1 Algebraic functions of two variables
+
+| Expression | Degree and identities |
+|:---|:---|
+| `degree of homogeneity of x**2+y**2` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x**2+y**2` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x**2+y**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*y` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x*y` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x*y` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**3+y**3` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for x**3+y**3` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for x**3+y**3` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**3-3*x*y**2` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for x**3-3*x*y**2` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for x**3-3*x*y**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**2*y+x*y**2` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for x**2*y+x*y**2` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for x**2*y+x*y**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x/y` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for x/y` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for x/y` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of y/x` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for y/x` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for y/x` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**2/y` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x**2/y` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x**2/y` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**3/y**2` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x**3/y**2` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x**3/y**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x**3+y**3)/(x+y)` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for (x**3+y**3)/(x+y)` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for (x**3+y**3)/(x+y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*y/(x+y)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*y/(x+y)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*y/(x+y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x-y)/(x+y)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for (x-y)/(x+y)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for (x-y)/(x+y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of sqrt(x**2+y**2)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for sqrt(x**2+y**2)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for sqrt(x**2+y**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x**2+y**2)**(3/2)` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for (x**2+y**2)**(3/2)` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for (x**2+y**2)**(3/2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of 1/sqrt(x**2+y**2)` | `k = -1: f(t*x) = t**-1*f(x) for t > 0` |
+| `Euler identity for 1/sqrt(x**2+y**2)` | `sum_i x_i*df/dx_i = -1*f` |
+| `second-order Euler identity for 1/sqrt(x**2+y**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of 1/(x**2+y**2)` | `k = -2: f(t*x) = t**-2*f(x) for t > 0` |
+| `Euler identity for 1/(x**2+y**2)` | `sum_i x_i*df/dx_i = -2*f` |
+| `second-order Euler identity for 1/(x**2+y**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of sqrt(x*y)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for sqrt(x*y)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for sqrt(x*y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x*y)**(1/3)` | `k = 0.666667: f(t*x) = t**0.666667*f(x) for t > 0` |
+| `Euler identity for (x*y)**(1/3)` | `sum_i x_i*df/dx_i = 0.666667*f` |
+| `second-order Euler identity for (x*y)**(1/3)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0.222222*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**0.3*y**0.7` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x**0.3*y**0.7` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x**0.3*y**0.7` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**0.4*y**0.8` | `k = 1.2: f(t*x) = t**1.2*f(x) for t > 0` |
+| `Euler identity for x**0.4*y**0.8` | `sum_i x_i*df/dx_i = 1.2*f` |
+| `second-order Euler identity for x**0.4*y**0.8` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0.24*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x**4+y**4)**(1/4)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for (x**4+y**4)**(1/4)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for (x**4+y**4)**(1/4)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**2/(x**2+y**2)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for x**2/(x**2+y**2)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for x**2/(x**2+y**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x+y)**5` | `k = 5: f(t*x) = t**5*f(x) for t > 0` |
+| `Euler identity for (x+y)**5` | `sum_i x_i*df/dx_i = 5*f` |
+| `second-order Euler identity for (x+y)**5` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 20*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**4-6*x**2*y**2+y**4` | `k = 4: f(t*x) = t**4*f(x) for t > 0` |
+| `Euler identity for x**4-6*x**2*y**2+y**4` | `sum_i x_i*df/dx_i = 4*f` |
+| `second-order Euler identity for x**4-6*x**2*y**2+y**4` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 12*f (= k*(k-1)*f)` |
+| `degree of homogeneity of 1/(x**2+x*y+y**2)` | `k = -2: f(t*x) = t**-2*f(x) for t > 0` |
+| `Euler identity for 1/(x**2+x*y+y**2)` | `sum_i x_i*df/dx_i = -2*f` |
+| `second-order Euler identity for 1/(x**2+x*y+y**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+
+#### 46.2.2 Transcendental functions of ratios
+
+| Expression | Degree and identities |
+|:---|:---|
+| `degree of homogeneity of ln(x/y)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for ln(x/y)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for ln(x/y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of atan(y/x)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for atan(y/x)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for atan(y/x)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of e**(x/y)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for e**(x/y)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for e**(x/y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of sin(x/y)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for sin(x/y)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for sin(x/y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*ln(y/x)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*ln(y/x)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*ln(y/x)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*ln(x/y)+y*ln(y/x)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*ln(x/y)+y*ln(y/x)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*ln(x/y)+y*ln(y/x)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**2*e**(y/x)` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x**2*e**(y/x)` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x**2*e**(y/x)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*atan(y/x)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*atan(y/x)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*atan(y/x)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*sin(y/x)+y*cos(x/y)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*sin(y/x)+y*cos(x/y)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*sin(y/x)+y*cos(x/y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of sqrt(x**2+y**2)*sin(atan(y/x)) (equals y)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for sqrt(x**2+y**2)*sin(atan(y/x)) (equals y)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for sqrt(x**2+y**2)*sin(atan(y/x)) (equals y)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+
+#### 46.2.3 Three variables
+
+| Expression | Degree and identities |
+|:---|:---|
+| `degree of homogeneity of x*y*z` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for x*y*z` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for x*y*z` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**2+y**2+z**2` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x**2+y**2+z**2` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x**2+y**2+z**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of sqrt(x**2+y**2+z**2)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for sqrt(x**2+y**2+z**2)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for sqrt(x**2+y**2+z**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of 1/sqrt(x**2+y**2+z**2)` | `k = -1: f(t*x) = t**-1*f(x) for t > 0` |
+| `Euler identity for 1/sqrt(x**2+y**2+z**2)` | `sum_i x_i*df/dx_i = -1*f` |
+| `second-order Euler identity for 1/sqrt(x**2+y**2+z**2)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x/y+y/z+z/x` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for x/y+y/z+z/x` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for x/y+y/z+z/x` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x*y*z)**(1/3)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for (x*y*z)**(1/3)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for (x*y*z)**(1/3)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*y/z` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x*y/z` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x*y/z` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x**2+y**2)/z` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for (x**2+y**2)/z` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for (x**2+y**2)/z` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*y+y*z+z*x` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x*y+y*z+z*x` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x*y+y*z+z*x` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**3+y**3+z**3-3*x*y*z` | `k = 3: f(t*x) = t**3*f(x) for t > 0` |
+| `Euler identity for x**3+y**3+z**3-3*x*y*z` | `sum_i x_i*df/dx_i = 3*f` |
+| `second-order Euler identity for x**3+y**3+z**3-3*x*y*z` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 6*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x*y*z/(x+y+z)` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x*y*z/(x+y+z)` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x*y*z/(x+y+z)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of ln(x/z) written as ln(x/y)+ln(y/z)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for ln(x/z) written as ln(x/y)+ln(y/z)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for ln(x/z) written as ln(x/y)+ln(y/z)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of e**((x+y)/z)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for e**((x+y)/z)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for e**((x+y)/z)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**0.2*y**0.3*z**0.5 (Cobb-Douglas with exponents 0.2, 0.3, 0.5)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for x**0.2*y**0.3*z**0.5 (Cobb-Douglas with exponents 0.2, 0.3, 0.5)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for x**0.2*y**0.3*z**0.5 (Cobb-Douglas with exponents 0.2, 0.3, 0.5)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x**0.5*y**0.5*z**0.5` | `k = 1.5: f(t*x) = t**1.5*f(x) for t > 0` |
+| `Euler identity for x**0.5*y**0.5*z**0.5` | `sum_i x_i*df/dx_i = 1.5*f` |
+| `second-order Euler identity for x**0.5*y**0.5*z**0.5` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0.75*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x**2+y**2+z**2)**2` | `k = 4: f(t*x) = t**4*f(x) for t > 0` |
+| `Euler identity for (x**2+y**2+z**2)**2` | `sum_i x_i*df/dx_i = 4*f` |
+| `second-order Euler identity for (x**2+y**2+z**2)**2` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 12*f (= k*(k-1)*f)` |
+
+#### 46.2.4 Four and more variables
+
+| Expression | Degree and identities |
+|:---|:---|
+| `degree of homogeneity of x1*x2*x3*x4` | `k = 4: f(t*x) = t**4*f(x) for t > 0` |
+| `Euler identity for x1*x2*x3*x4` | `sum_i x_i*df/dx_i = 4*f` |
+| `second-order Euler identity for x1*x2*x3*x4` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 12*f (= k*(k-1)*f)` |
+| `degree of homogeneity of (x1*x2*x3*x4)**(1/4) (geometric mean)` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for (x1*x2*x3*x4)**(1/4) (geometric mean)` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for (x1*x2*x3*x4)**(1/4) (geometric mean)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of harmonic mean of four variables` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for harmonic mean of four variables` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for harmonic mean of four variables` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of root-mean-square of four variables` | `k = 1: f(t*x) = t**1*f(x) for t > 0` |
+| `Euler identity for root-mean-square of four variables` | `sum_i x_i*df/dx_i = 1*f` |
+| `second-order Euler identity for root-mean-square of four variables` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 0*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x1*x2+x3*x4` | `k = 2: f(t*x) = t**2*f(x) for t > 0` |
+| `Euler identity for x1*x2+x3*x4` | `sum_i x_i*df/dx_i = 2*f` |
+| `second-order Euler identity for x1*x2+x3*x4` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = 2*f (= k*(k-1)*f)` |
+| `degree of homogeneity of x1*x2/(x3*x4)` | `k = 0: f(t*x) = f(x) for t > 0 (invariant under scaling)` |
+| `Euler identity for x1*x2/(x3*x4)` | `sum_i x_i*df/dx_i = 0*f` |
+| `second-order Euler identity for x1*x2/(x3*x4)` | `sum_(i,j) x_i*x_j*d2f/dx_i dx_j = -0*f (= k*(k-1)*f)` |
+
+### 46.3 Non-homogeneous counterexamples and weighted homogeneity
+
+#### 46.3.1 Failures of Euler's identity and quasi-homogeneity
+
+| Expression | Result |
+|:---|:---|
+| `x + y**2` | `not homogeneous; x*f_x + y*f_y = x + 2*y**2 != k*(x + y**2) for any single k` |
+| `e**(x+y)` | `not homogeneous; x*f_x + y*f_y = (x+y)*e**(x+y), not a constant multiple of f` |
+| `x**2 + x` | `sum of degree 2 and degree 1 parts: Euler operator gives 2*x**2 + x; Euler operator acts as multiplication by the degree on each homogeneous component` |
+| `Euler operator on a sum of homogeneous parts` | `if f = sum_k f_k with f_k homogeneous of degree k then (x . grad) f = sum_k k*f_k` |
+| `x**3 + y quasi-homogeneous` | `weights (1,3), degree 3: f(t*x, t**3*y) = t**3 f; weighted Euler: x*f_x + 3*y*f_y = 3*(x**3 + y)` |
+| `x**2 + y quasi-homogeneous` | `weights (1,2), degree 2: x*f_x + 2*y*f_y = 2*(x**2 + y)` |
+| `x**a*y**b + c*x**(a+k)*y**(b-k)...` | `not homogeneous in general (illustration)` |
+| `x**2*y + y**5 quasi-homogeneous` | `weights (w_x,w_y) = (2,1): degrees 5 and 5; weighted Euler: 2*x*f_x + y*f_y = 5*f` |
+| `weighted Euler identity (weights 1 and 3) for f = x**3 + y` | `x*f_x + 3*y*f_y = 3*f` |
+| `weighted Euler identity (weights 2 and 1) for f = x**2*y + y**5` | `2*x*f_x + y*f_y = 5*f` |
+| `Euler operator on e**(x+y)` | `(x+y)*e**(x+y), not of the form k*f` |
+
+#### 46.3.2 Euler relations in economics and thermodynamics (degree one)
+
+| Expression | Result |
+|:---|:---|
+| `product exhaustion for Y = K**0.3*L**0.7` | `K*Y_K + L*Y_L = Y` |
+| `Euler relation S*U_S + V*U_V + N*U_N = U for the extensive function U = N*(S/N)**(3/2)*(N/V)**(1/2)` | `U = T*S - P*V + mu*N with T = U_S, P = -U_V, mu = U_N` |
+
+### 46.4 Gradient of standard scalar fields (Wikipedia Gradient; Paul's Online Math Notes)
+
+#### 46.4.1 Gradients in two variables
+
+| Expression | Gradient |
+|:---|:---|
+| `grad [x**2+y**2]` | `(2*x, 2*y)` |
+| `grad [x*y]` | `(y, x)` |
+| `grad [x**2*y]` | `(2*x*y, x**2)` |
+| `grad [x**3-3*x*y**2]` | `(3*x**2-3*y**2, -6*x*y)` |
+| `grad [ln(x**2+y**2)]` | `(2*x/(x**2+y**2), 2*y/(x**2+y**2)), (x,y) != (0,0)` |
+| `grad [sqrt(x**2+y**2)]` | `(x/sqrt(x**2+y**2), y/sqrt(x**2+y**2)), (x,y) != (0,0)` |
+| `grad [atan(y/x)]` | `(-y/(x**2+y**2), x/(x**2+y**2)), x>0` |
+| `grad [e**(x*y)]` | `(y*e**(x*y), x*e**(x*y))` |
+| `grad [e**(-(x**2+y**2))]` | `(-2*x*e**(-(x**2+y**2)), -2*y*e**(-(x**2+y**2)))` |
+| `grad [sin(x)*cos(y)]` | `(cos(x)*cos(y), -sin(x)*sin(y))` |
+| `grad [sin(x*y)]` | `(y*cos(x*y), x*cos(x*y))` |
+| `grad [x/y]` | `(1/y, -x/y**2), y!=0` |
+| `grad [x**y]` | `(y*x**(y-1), x**y*ln(x)), x>0` |
+| `grad [ln(x)+ln(y)]` | `(1/x, 1/y), x,y>0` |
+| `grad [x*e**y]` | `(e**y, x*e**y)` |
+| `grad [cos(x**2+y**2)]` | `(-2*x*sin(x**2+y**2), -2*y*sin(x**2+y**2))` |
+| `grad [x**2-y**2]` | `(2*x, -2*y)` |
+| `grad [1/sqrt(x**2+y**2)]` | `(-x/(x**2+y**2)**(3/2), -y/(x**2+y**2)**(3/2)), (x,y) != (0,0)` |
+| `grad [ln(sqrt(x**2+y**2))]` | `(x/(x**2+y**2), y/(x**2+y**2)), (x,y) != (0,0)` |
+| `grad [x*e**(-x**2-y**2)]` | `((1-2*x**2)*e**(-x**2-y**2), -2*x*y*e**(-x**2-y**2))` |
+| `grad [atan2(y,x)]` | `(-y/(x**2+y**2), x/(x**2+y**2)), off the branch cut` |
+| `grad [x**2+x*y+y**2]` | `(2*x+y, x+2*y)` |
+| `grad [ln(e**x+e**y)]` | `(e**x/(e**x+e**y), e**y/(e**x+e**y))` |
+| `grad [x*y/(x**2+y**2)]` | `(y*(y**2-x**2)/(x**2+y**2)**2, x*(x**2-y**2)/(x**2+y**2)**2), (x,y) != (0,0)` |
+
+#### 46.4.2 Gradients in three variables
+
+| Expression | Gradient |
+|:---|:---|
+| `grad [x*y*z]` | `(y*z, x*z, x*y)` |
+| `grad [x**2+y**2+z**2]` | `(2*x, 2*y, 2*z)` |
+| `grad [sqrt(x**2+y**2+z**2)]` | `(x/sqrt((x**2+y**2+z**2)), y/sqrt((x**2+y**2+z**2)), z/sqrt((x**2+y**2+z**2))), r != 0` |
+| `grad [1/sqrt(x**2+y**2+z**2)]` | `(-x/(x**2+y**2+z**2)**(3/2), -y/(x**2+y**2+z**2)**(3/2), -z/(x**2+y**2+z**2)**(3/2)), r != 0` |
+| `grad [ln(x**2+y**2+z**2)]` | `(2*x/(x**2+y**2+z**2), 2*y/(x**2+y**2+z**2), 2*z/(x**2+y**2+z**2)), r != 0` |
+| `grad [e**(-(x**2+y**2+z**2))]` | `(-2*x*e**(-(x**2+y**2+z**2)), -2*y*e**(-(x**2+y**2+z**2)), -2*z*e**(-(x**2+y**2+z**2)))` |
+| `grad [x*y+y*z+z*x]` | `(y+z, x+z, x+y)` |
+| `grad [e**(x+y+z)]` | `(e**(x+y+z), e**(x+y+z), e**(x+y+z))` |
+| `grad [sin(x)*sin(y)*sin(z)]` | `(cos(x)*sin(y)*sin(z), sin(x)*cos(y)*sin(z), sin(x)*sin(y)*cos(z))` |
+| `grad [x*e**(y*z)]` | `(e**(y*z), x*z*e**(y*z), x*y*e**(y*z))` |
+| `grad [x**2*y+y**2*z+z**2*x]` | `(2*x*y+z**2, x**2+2*y*z, y**2+2*z*x)` |
+| `grad [e**(-sqrt(x**2+y**2+z**2))/sqrt(x**2+y**2+z**2)]` | `(-x*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), -y*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2), -z*e**(-sqrt((x**2+y**2+z**2)))*(1+sqrt((x**2+y**2+z**2)))/(x**2+y**2+z**2)**(3/2)), r != 0` |
+| `grad [x**2+y**2-z**2]` | `(2*x, 2*y, -2*z)` |
+| `grad [ln(x)+ln(y)+ln(z)]` | `(1/x, 1/y, 1/z), x,y,z>0` |
+| `grad [(x+y+z)**3]` | `(3*(x+y+z)**2, 3*(x+y+z)**2, 3*(x+y+z)**2)` |
+| `grad [x**2+2*y**2+3*z**2]` | `(2*x, 4*y, 6*z)` |
+| `grad [x*y*z*e**(x+y+z)]` | `(y*z*(1+x)*e**(x+y+z), x*z*(1+y)*e**(x+y+z), x*y*(1+z)*e**(x+y+z))` |
+| `grad [acos(z/sqrt(x**2+y**2+z**2))]` | `(x*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), y*z/((x**2+y**2+z**2)*sqrt(x**2+y**2)), -sqrt(x**2+y**2)/(x**2+y**2+z**2)), rho>0` |
+| `grad [atan2(y,x)]` | `(-y/(x**2+y**2), x/(x**2+y**2), 0), off the cut` |
+
+#### 46.4.3 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Gradient Definition** | `grad f(a) = (d f/dx_1(a),...,d f/dx_n(a)) for f differentiable at a; the unique vector with f(a+h) = f(a) + grad f(a) . h + o(\|h\|)` |
+| **Gradient as Riesz Representation** | `df(a)[h] = <grad f(a), h> for all h; in a Hilbert space the gradient is the Riesz representative of the derivative functional` |
+| **Gradient Coordinate Dependence** | `in curvilinear orthogonal coordinates with scale factors h_i: grad f = sum_i (1/h_i) (df/dq_i) e_i` |
+| **Gradient Linearity and Product Rule** | `grad(a*f+b*g) = a*grad f + b*grad g; grad(f*g) = f*grad g + g*grad f; grad(f/g) = (g*grad f - f*grad g)/g**2` |
+| **Gradient of Scalar Composition Rule** | `grad(F(f)) = F'(f)*grad f; grad(f(g(x))) with g vector-valued = (J_g)^T grad f(g)` |
+| **Gradient of Linear Form** | `grad(a . x) = a; grad(x^T A x) = (A + A^T) x; grad(\|x\|**2) = 2x; grad \|x\| = x/\|x\| (x != 0)` |
+| **Gradient Steepest Ascent** | `among unit vectors u, D_u f(a) = grad f(a) . u is maximized at u = grad f/\|grad f\| with value \|grad f\|, minimized at u = -grad f/\|grad f\| with value -\|grad f\| (grad f(a) != 0)` |
+| **Gradient Orthogonal to Level Set** | `grad f(a) is perpendicular to the level set {f = f(a)} at a (when grad f(a) != 0): D_u f = 0 exactly for u perpendicular to grad f` |
+| **Gradient Direction of Zero Change** | `in R**2, the directions of zero rate of change are u = +-(-f_y, f_x)/\|grad f\| (tangent to the level curve)` |
+| **Gradient Descent Step** | `x_(k+1) = x_k - eta*grad f(x_k); first-order decrease f(x_(k+1)) = f(x_k) - eta*\|grad f(x_k)\|**2 + O(eta**2)` |
+| **Gradient Flow** | `dx/dt = -grad f(x); along the flow df/dt = -\|grad f\|**2 <= 0` |
+| **Gradient Lipschitz Smoothness** | `\|grad f(x) - grad f(y)\| <= L*\|x - y\| (L-smooth) implies f(y) <= f(x) + grad f(x) . (y-x) + (L/2)*\|y-x\|**2 (descent lemma)` |
+| **Gradient Zero Critical Point** | `local extrema of a differentiable f in the interior of the domain satisfy grad f = 0 (Fermat); classification by the Hessian` |
+| **Gradient Mean Value Theorem** | `f(b) - f(a) = grad f(c) . (b - a) for some c on the segment from a to b (f in C**1)` |
+| **Gradient of Distance Function** | `grad \|x - a\| = (x - a)/\|x - a\| (unit vector pointing away from a); \|grad d\| = 1 for the distance function d(x) = dist(x,S) where smooth (eikonal equation)` |
+| **Gradient of Squared Distance to Set** | `grad (1/2) dist(x,S)**2 = x - P_S(x) for convex closed S (projection P_S)` |
+| **Gradient of Convex Function Monotone** | `f convex differentiable iff (grad f(x) - grad f(y)) . (x - y) >= 0 for all x, y` |
+| **Gradient and Hessian Quadratic Model** | `f(x+h) ~ f(x) + grad f(x) . h + (1/2) h^T H_f(x) h; Newton step h = -H**(-1) grad f` |
+| **Gradient Chain Through Linear Maps** | `for g(x) = f(A x + b): grad g(x) = A^T grad f(A x + b), Hessian_g = A^T H_f A` |
+| **Gradient of Norm Squared of Mapping** | `for g(x) = \|F(x)\|**2: grad g = 2 J_F^T F(x) (Gauss-Newton Hessian approximation 2 J^T J)` |
+| **Gradient of Quotient Rayleigh** | `f(x) = x^T A x/(x^T x) for symmetric A: grad f = 2*(A x - f(x)*x)/(x^T x); critical points are eigenvectors, values eigenvalues` |
+| **Gradient of Rayleigh Generalized** | `f = x^T A x/(x^T B x), A, B symmetric, B positive definite: grad f = 2*(A x - f(x)*B x)/(x^T B x)` |
+| **Gradient of Determinant** | `grad_A det(A) = det(A)*A**(-T) for invertible A; grad_A ln\|det A\| = A**(-T)` |
+| **Gradient of Trace Forms** | `grad_A tr(A B) = B^T; grad_A tr(A^T A) = 2A; grad_A tr(A**(-1)) = -A**(-2T) (A**(-T) A**(-T))` |
+
+---
+
+## Part 47 — Directional Derivatives, Tangent Planes and Normals, Linear Approximation, Differentials and Error Propagation
+
+> **Sources.** Wikipedia Directional derivative, Gradient, Tangent space, Level set, Propagation of uncertainty, Jacobian matrix and determinant; Paul's Online Math Notes tangent planes and directional derivatives; Mit Ocw 18.02
+
+### 47.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Directional Derivative Definition** | `D_u f(a) = lim_(t->0) (f(a + t*u) - f(a))/t = d/dt f(a + t*u) at t = 0, for a unit vector u (\|u\| = 1); for non-unit v the derivative in direction v is D_v f(a) = d/dt f(a + t*v) (scaled by \|v\|)` |
+| **Directional Derivative Gradient Formula** | `D_u f(a) = grad f(a) . u = f_x(a) u_1 + f_y(a) u_2 + ... for f differentiable at a` |
+| **Directional Derivative Angle Form** | `D_u f = \|grad f\| * cos(theta), theta the angle between u and grad f; in R**2 with u = (cos alpha, sin alpha): D_u f = f_x cos(alpha) + f_y sin(alpha)` |
+| **Directional Derivative Maximum and Minimum** | `max_u D_u f = \|grad f\| attained at u = grad f/\|grad f\|; min = -\|grad f\| at u = -grad f/\|grad f\|; D_u f = 0 for u perpendicular to grad f (grad f != 0)` |
+| **Directional Derivative Non-Unit Vector Normalization** | `rate of change per unit length along v: D_(v/\|v\|) f = grad f . v/\|v\| (state which convention is used)` |
+| **Directional Derivative Opposite Direction** | `D_(-u) f = -D_u f for differentiable f (not for nondifferentiable f such as \|x\| at 0, where D_u \|x\| = 1 for every u)` |
+| **Directional Derivative Coordinate Directions** | `D_(e_i) f = df/dx_i: partial derivatives are directional derivatives along the coordinate axes` |
+| **Directional Derivative Linearity** | `D_u f(a) is linear in u when f is differentiable at a; existence of all D_u f(a) does not suffice (Gateaux vs Frechet)` |
+| **Directional Derivative Second Order** | `D_u D_v f = u^T H_f v; D_u**2 f = u^T H_f u = sum_(i,j) f_ij u_i u_j for f in C**2` |
+| **Directional Derivative Along a Curve** | `d/dt f(r(t)) = grad f(r(t)) . r'(t) for a differentiable curve r(t); rate along the unit-speed parametrization = D_T f with T the unit tangent` |
+| **Directional Derivative of a Product** | `D_u (f*g) = f*D_u g + g*D_u f; D_u (F(f)) = F'(f) D_u f` |
+| **Directional Derivative of a Vector Field** | `D_u F = J_F u = (u . grad) F, componentwise D_u F_i = grad F_i . u` |
+| **Directional Derivative Convective Form** | `(v . grad) f = v_1 f_x + v_2 f_y + v_3 f_z; material derivative Df/Dt = df/dt + (v . grad) f for a velocity field v` |
+| **Directional Derivative Level Curve Direction** | `f_x f_y plane: D_u f = 0 along u = (-f_y, f_x)/\|grad f\| and u = (f_y, -f_x)/\|grad f\|, tangent to the level curve` |
+| **Directional Derivative Zero Gradient Case** | `if grad f(a) = 0 then D_u f(a) = 0 for every u (differentiable f); a critical point` |
+| **Directional Derivative Existence Without Differentiability** | `f = x**2*y/(x**2+y**2): D_u f(0) = u_1**2*u_2 exists for all u but is not linear in u` |
+| **Directional Derivative Mean Value Form** | `f(a + h) - f(a) = D_h f(a + s*h) for some s in (0,1) (f in C**1, one-variable mean value theorem along the segment)` |
+| **Directional Derivative and Taylor** | `f(a + t*u) = f(a) + t*D_u f(a) + (t**2/2) D_u**2 f(a) + o(t**2) for f in C**2` |
+| **Directional Derivative Lie Derivative** | `the Lie derivative of a scalar f along a vector field X is L_X f = X . grad f = df(X)` |
+| **Directional Derivative on Manifold Level Set** | `D_u f for u tangent to the level set {f = c} is 0; D_n f = \|grad f\| for the unit normal n = grad f/\|grad f\|` |
+
+### 47.2 Directional derivatives of standard fields
+
+#### 47.2.1 Two variables, u = (u1,u2) a unit vector
+
+| Expression | D_u f |
+|:---|:---|
+| `D_u f for f = x**2+y**2, unit vector u = (u1,u2)` | `2*x*u1+2*y*u2` |
+| `D_u f for f = x*y, unit vector u = (u1,u2)` | `y*u1+x*u2` |
+| `D_u f for f = x**2*y, unit vector u = (u1,u2)` | `2*x*y*u1+x**2*u2` |
+| `D_u f for f = x*y**2, unit vector u = (u1,u2)` | `y**2*u1+2*x*y*u2` |
+| `D_u f for f = x**3-3*x*y**2, unit vector u = (u1,u2)` | `(3*x**2-3*y**2)*u1-6*x*y*u2` |
+| `D_u f for f = x**2-y**2, unit vector u = (u1,u2)` | `2*x*u1-2*y*u2` |
+| `D_u f for f = x**2+x*y+y**2, unit vector u = (u1,u2)` | `(2*x+y)*u1+(x+2*y)*u2` |
+| `D_u f for f = sqrt(x**2+y**2), (x,y) != 0, unit vector u = (u1,u2)` | `(x*u1+y*u2)/sqrt(x**2+y**2)` |
+| `D_u f for f = ln(x**2+y**2), (x,y) != 0, unit vector u = (u1,u2)` | `2*(x*u1+y*u2)/(x**2+y**2)` |
+| `D_u f for f = atan(y/x), x>0, unit vector u = (u1,u2)` | `(-y*u1+x*u2)/(x**2+y**2)` |
+| `D_u f for f = e**(x*y), unit vector u = (u1,u2)` | `e**(x*y)*(y*u1+x*u2)` |
+| `D_u f for f = e**(x+y), unit vector u = (u1,u2)` | `e**(x+y)*(u1+u2)` |
+| `D_u f for f = e**(x**2+y**2), unit vector u = (u1,u2)` | `2*e**(x**2+y**2)*(x*u1+y*u2)` |
+| `D_u f for f = e**(-(x**2+y**2)), unit vector u = (u1,u2)` | `-2*e**(-(x**2+y**2))*(x*u1+y*u2)` |
+| `D_u f for f = sin(x*y), unit vector u = (u1,u2)` | `cos(x*y)*(y*u1+x*u2)` |
+| `D_u f for f = cos(x*y), unit vector u = (u1,u2)` | `-sin(x*y)*(y*u1+x*u2)` |
+| `D_u f for f = sin(x)*cos(y), unit vector u = (u1,u2)` | `cos(x)*cos(y)*u1-sin(x)*sin(y)*u2` |
+| `D_u f for f = sin(x)*sin(y), unit vector u = (u1,u2)` | `cos(x)*sin(y)*u1+sin(x)*cos(y)*u2` |
+| `D_u f for f = sin(x**2+y**2), unit vector u = (u1,u2)` | `2*cos(x**2+y**2)*(x*u1+y*u2)` |
+| `D_u f for f = x/y, unit vector u = (u1,u2)` | `u1/y-x*u2/y**2` |
+| `D_u f for f = x**y, unit vector u = (u1,u2)` | `y*x**(y-1)*u1+x**y*ln(x)*u2` |
+| `D_u f for f = x*e**y, unit vector u = (u1,u2)` | `e**y*u1+x*e**y*u2` |
+| `D_u f for f = ln(x*y), x*y > 0, unit vector u = (u1,u2)` | `u1/x+u2/y` |
+| `D_u f for f = 1/sqrt(x**2+y**2), unit vector u = (u1,u2)` | `-(x*u1+y*u2)/(x**2+y**2)**(3/2)` |
+| `D_u f for f = x*y/(x**2+y**2), unit vector u = (u1,u2)` | `y*(y**2-x**2)/(x**2+y**2)**2*u1+x*(x**2-y**2)/(x**2+y**2)**2*u2` |
+| `D_u f for f = tan(x/y), unit vector u = (u1,u2)` | `sec(x/y)**2*(u1/y-x*u2/y**2)` |
+| `D_u f for f = atan(x*y), unit vector u = (u1,u2)` | `(y*u1+x*u2)/(1+x**2*y**2)` |
+| `D_u f for f = ln(x+y), unit vector u = (u1,u2)` | `(u1+u2)/(x+y)` |
+| `D_u f for f = x*e**(-x**2-y**2), unit vector u = (u1,u2)` | `(1-2*x**2)*e**(-x**2-y**2)*u1-2*x*y*e**(-x**2-y**2)*u2` |
+| `D_u f for f = (x**2+y**2)**2, unit vector u = (u1,u2)` | `4*(x**2+y**2)*(x*u1+y*u2)` |
+
+#### 47.2.2 Three variables, u = (u1,u2,u3) a unit vector
+
+| Expression | D_u f |
+|:---|:---|
+| `D_u f for f = x*y*z, unit vector u = (u1,u2,u3)` | `y*z*u1+x*z*u2+x*y*u3` |
+| `D_u f for f = x**2+y**2+z**2, unit vector u = (u1,u2,u3)` | `2*(x*u1+y*u2+z*u3)` |
+| `D_u f for f = r = sqrt(x**2+y**2+z**2) (derivative of the distance from the origin; equals cos of the angle between u and the radius vector), unit vector u = (u1,u2,u3)` | `(x*u1+y*u2+z*u3)/sqrt((x**2+y**2+z**2))` |
+| `D_u f for f = 1/r, unit vector u = (u1,u2,u3)` | `-(x*u1+y*u2+z*u3)/(x**2+y**2+z**2)**(3/2)` |
+| `D_u f for f = ln(x**2+y**2+z**2), unit vector u = (u1,u2,u3)` | `2*(x*u1+y*u2+z*u3)/(x**2+y**2+z**2)` |
+| `D_u f for f = e**(-r), unit vector u = (u1,u2,u3)` | `-e**(-sqrt((x**2+y**2+z**2)))*(x*u1+y*u2+z*u3)/sqrt((x**2+y**2+z**2))` |
+| `D_u f for f = x*y+y*z+z*x, unit vector u = (u1,u2,u3)` | `(y+z)*u1+(x+z)*u2+(x+y)*u3` |
+| `D_u f for f = x**2*y+y**2*z+z**2*x, unit vector u = (u1,u2,u3)` | `(2*x*y+z**2)*u1+(x**2+2*y*z)*u2+(y**2+2*x*z)*u3` |
+| `D_u f for f = e**(x*y*z), unit vector u = (u1,u2,u3)` | `e**(x*y*z)*(y*z*u1+x*z*u2+x*y*u3)` |
+| `D_u f for f = sin(x*y*z), unit vector u = (u1,u2,u3)` | `cos(x*y*z)*(y*z*u1+x*z*u2+x*y*u3)` |
+| `D_u f for f = sin(x)*sin(y)*sin(z), unit vector u = (u1,u2,u3)` | `cos(x)*sin(y)*sin(z)*u1+sin(x)*cos(y)*sin(z)*u2+sin(x)*sin(y)*cos(z)*u3` |
+| `D_u f for f = e**(x+y+z), unit vector u = (u1,u2,u3)` | `e**(x+y+z)*(u1+u2+u3)` |
+| `D_u f for f = x**2+y**2-z**2, unit vector u = (u1,u2,u3)` | `2*(x*u1+y*u2-z*u3)` |
+| `D_u f for f = ln(x*y*z), unit vector u = (u1,u2,u3)` | `u1/x+u2/y+u3/z` |
+| `D_u f for f = x/y+y/z+z/x, unit vector u = (u1,u2,u3)` | `(1/y-z/x**2)*u1+(1/z-x/y**2)*u2+(1/x-y/z**2)*u3` |
+| `D_u f for f = x1*x2*x3*x4 (four variables), unit vector u = (u1,u2,u3,u4)` | `x2*x3*x4*u1+x1*x3*x4*u2+x1*x2*x4*u3+x1*x2*x3*u4` |
+| `D_u f for f = \|x\|**2 (four variables), unit vector u = (u1,u2,u3,u4)` | `2*(x1*u1+x2*u2+x3*u3+x4*u4)` |
+| `D_u f for f = \|x\| (four variables), unit vector u = (u1,u2,u3,u4)` | `(x1*u1+x2*u2+x3*u3+x4*u4)/sqrt(x1**2+x2**2+x3**2+x4**2)` |
+| `D_u f for f = e**(a . x) with a = (1,2,3,4), unit vector u = (u1,u2,u3,u4)` | `e**(x1+2*x2+3*x3+4*x4)*(u1+2*u2+3*u3+4*u4)` |
+
+#### 47.2.3 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Tangent Plane Graph** | `surface z = f(x,y), f differentiable at (a,b): z - f(a,b) = f_x(a,b)*(x-a) + f_y(a,b)*(y-b)` |
+| **Normal Vector Graph** | `surface z = f(x,y): N = (f_x, f_y, -1) (or its negative (-f_x,-f_y,1)) at (a,b,f(a,b)); unit normal N/sqrt(1 + f_x**2 + f_y**2)` |
+| **Normal Line Graph** | `x = a + t*f_x(a,b), y = b + t*f_y(a,b), z = f(a,b) - t (parametric normal line to z = f(x,y))` |
+| **Tangent Plane Level Surface** | `surface F(x,y,z) = c with grad F(a,b,c0) != 0: F_x(a,b,c0)(x-a) + F_y(a,b,c0)(y-b) + F_z(a,b,c0)(z-c0) = 0` |
+| **Normal Line Level Surface** | `x = a + t*F_x, y = b + t*F_y, z = c0 + t*F_z evaluated at the point (parametric normal line to F = c)` |
+| **Tangent Line Level Curve** | `curve F(x,y) = c with grad F(a,b) != 0: F_x(a,b)(x-a) + F_y(a,b)(y-b) = 0; slope -F_x/F_y when F_y != 0` |
+| **Normal Line Level Curve** | `(x-a)/F_x(a,b) = (y-b)/F_y(a,b) (when F_x,F_y != 0); direction vector grad F(a,b)` |
+| **Tangent Hyperplane in n Dimensions** | `level set F(x) = c, grad F(a) != 0: grad F(a) . (x - a) = 0; tangent space T_a = ker dF(a) has dimension n-1` |
+| **Tangent Plane Parametric Surface** | `r(u,v), N = r_u x r_v != 0: (R - r(u0,v0)) . N = 0; tangent vectors r_u, r_v span the tangent plane` |
+| **Surface Area Element Graph** | `dS = sqrt(1 + f_x**2 + f_y**2) dx dy for z = f(x,y); area = double integral of this over the domain` |
+| **Surface Area Element Implicit** | `dS = \|grad F\|/\|F_z\| dx dy for F(x,y,z) = 0 projected on the xy-plane (F_z != 0)` |
+| **Surface Area Element Parametric** | `dS = \|r_u x r_v\| du dv` |
+| **Angle Between Tangent Plane and Horizontal** | `cos(gamma) = 1/sqrt(1 + f_x**2 + f_y**2) for the angle gamma between the normal of z = f(x,y) and the z-axis` |
+| **Angle Between Two Surfaces** | `cos(phi) = (grad F . grad G)/(\|grad F\| \|grad G\|) at an intersection point; surfaces orthogonal iff grad F . grad G = 0` |
+| **Tangent Line to Space Curve Intersection of Surfaces** | `curve F = 0, G = 0: direction grad F x grad G` |
+| **Tangent Plane to Quadric** | `for the quadric x^T A x + 2 b . x + c = 0 (A symmetric): tangent plane at a point p on it is (A p + b) . (x - p) = 0, equivalently p^T A x + b . (x + p) + c = 0 (polar plane)` |
+| **Linear Approximation Definition** | `f(x,y) ~ L(x,y) = f(a,b) + f_x(a,b)*(x-a) + f_y(a,b)*(y-b) near (a,b); error o(\|(x-a,y-b)\|) for f differentiable; for f in C**2 the error is at most (1/2) sup \|h^T H_f h\| over the segment, h = (x-a,y-b)` |
+| **Linear Approximation n Variables** | `f(x) ~ f(a) + grad f(a) . (x - a); in vector function case F(x) ~ F(a) + J_F(a)*(x - a)` |
+| **Total Differential Approximation** | `Delta f ~ df = f_x dx + f_y dy with dx = Delta x, dy = Delta y; Delta f - df = o(\|(dx,dy)\|)` |
+| **Differential of a Function of Three Variables** | `dw = w_x dx + w_y dy + w_z dz; for w = x*y*z: dw = y*z dx + x*z dy + x*y dz, relative form dw/w = dx/x + dy/y + dz/z` |
+| **Logarithmic Differential** | `d ln f = df/f; for f = x**a*y**b*z**c: df/f = a dx/x + b dy/y + c dz/z` |
+| **Second-Order Approximation** | `f(a+h,b+k) ~ f + f_x h + f_y k + (1/2)(f_xx h**2 + 2 f_xy h k + f_yy k**2), error O(\|(h,k)\|**3) for f in C**3` |
+| **Second Differential** | `d2f = f_xx dx**2 + 2 f_xy dx dy + f_yy dy**2 (dx, dy independent increments)` |
+| **Third Differential** | `d3f = f_xxx dx**3 + 3 f_xxy dx**2 dy + 3 f_xyy dx dy**2 + f_yyy dy**3` |
+| **Differential of nth Order** | `d**m f = sum_(j=0..m) C(m,j) d**m f/(dx**(m-j) dy**j) dx**(m-j) dy**j (f in C**m, independent increments)` |
+| **Exact Differential Condition** | `P dx + Q dy = df for some f iff P_y = Q_x (simply connected domain)` |
+
+### 47.3 Gradients of implicit surface functions (normals to quadrics and other surfaces)
+
+#### 47.3.1 Quadrics and cylinders F(x,y,z) = 0
+
+| Expression | Gradient = normal vector |
+|:---|:---|
+| `grad [x**2/a**2+y**2/b**2+z**2/c**2-1 (ellipsoid)]` | `(2*x/a**2, 2*y/b**2, 2*z/c**2)` |
+| `grad [x**2+y**2+z**2-R**2 with R = 1 (sphere)]` | `(2*x, 2*y, 2*z)` |
+| `grad [x**2/a**2+y**2/b**2-z**2/c**2-1 (hyperboloid of one sheet)]` | `(2*x/a**2, 2*y/b**2, -2*z/c**2)` |
+| `grad [-x**2/a**2-y**2/b**2+z**2/c**2-1 (hyperboloid of two sheets)]` | `(-2*x/a**2, -2*y/b**2, 2*z/c**2)` |
+| `grad [z-x**2/a**2-y**2/b**2 (elliptic paraboloid)]` | `(-2*x/a**2, -2*y/b**2, 1)` |
+| `grad [z-x**2/a**2+y**2/b**2 (hyperbolic paraboloid)]` | `(-2*x/a**2, 2*y/b**2, 1)` |
+| `grad [x**2/a**2+y**2/b**2-z**2/c**2 (elliptic cone)]` | `(2*x/a**2, 2*y/b**2, -2*z/c**2)` |
+| `grad [x**2+y**2-z**2 (circular cone)]` | `(2*x, 2*y, -2*z)` |
+| `grad [x**2/a**2+y**2/b**2-1 (elliptic cylinder)]` | `(2*x/a**2, 2*y/b**2, 0)` |
+| `grad [x**2/a**2-y**2/b**2-1 (hyperbolic cylinder)]` | `(2*x/a**2, -2*y/b**2, 0)` |
+| `grad [y**2-2*p*x (parabolic cylinder)]` | `(-2*p, 2*y, 0)` |
+| `grad [z-x*y (hyperbolic paraboloid z = x*y)]` | `(-y, -x, 1)` |
+| `grad [z-x**3+3*x*y**2 (monkey saddle)]` | `(-3*x**2+3*y**2, 6*x*y, 1)` |
+| `grad [z-e**(-(x**2+y**2)) (Gaussian bump)]` | `(2*x*e**(-(x**2+y**2)), 2*y*e**(-(x**2+y**2)), 1)` |
+| `grad [z-sin(x)*sin(y) (egg crate)]` | `(-cos(x)*sin(y), -sin(x)*cos(y), 1)` |
+| `grad [z-sqrt(x**2+y**2) (cone as a graph)]` | `(-x/sqrt(x**2+y**2), -y/sqrt(x**2+y**2), 1), rho>0` |
+| `grad [z-sqrt(1-x**2-y**2) (upper hemisphere)]` | `(x/sqrt(1-x**2-y**2), y/sqrt(1-x**2-y**2), 1), x**2+y**2<1` |
+
+#### 47.3.2 Torus, Steiner, Whitney, catenoid, helicoid and level surfaces of radial functions
+
+| Expression | Gradient = normal vector |
+|:---|:---|
+| `grad [(sqrt(x**2+y**2)-R)**2+z**2-r**2 (torus, radii R > r > 0)]` | `(2*x*(1-R/sqrt(x**2+y**2)), 2*y*(1-R/sqrt(x**2+y**2)), 2*z), rho>0` |
+| `grad [(x**2+y**2+z**2+R**2-r**2)**2-4*R**2*(x**2+y**2) (torus, quartic form)]` | `(4*x*(x**2+y**2+z**2+R**2-r**2)-8*R**2*x, 4*y*(x**2+y**2+z**2+R**2-r**2)-8*R**2*y, 4*z*(x**2+y**2+z**2+R**2-r**2))` |
+| `grad [x**2*y**2+y**2*z**2+z**2*x**2-x*y*z (Steiner Roman surface, implicit equation)]` | `(2*x*y**2+2*x*z**2-y*z, 2*x**2*y+2*y*z**2-x*z, 2*y**2*z+2*x**2*z-x*y)` |
+| `grad [x**2-y**2*z (Whitney umbrella)]` | `(2*x, -2*y*z, -y**2)` |
+| `grad [sqrt(x**2+y**2)-cosh(z) (catenoid with c = 1)]` | `(x/sqrt(x**2+y**2), y/sqrt(x**2+y**2), -sinh(z)), rho>0` |
+| `grad [x*sin(z/c)-y*cos(z/c) (helicoid)]` | `(sin(z/c), -cos(z/c), (x*cos(z/c)+y*sin(z/c))/c)` |
+| `grad [x**3+y**3+z**3-3*x*y*z (cubic form, factors as (x+y+z)(x**2+y**2+z**2-x*y-y*z-z*x))]` | `(3*x**2-3*y*z, 3*y**2-3*x*z, 3*z**2-3*x*y)` |
+| `grad [x**4+y**4+z**4-1 (Lame/superquadric surface, p = 4)]` | `(4*x**3, 4*y**3, 4*z**3)` |
+| `grad [x**p+y**p+z**p-1 (superellipsoid, x,y,z > 0)]` | `(p*x**(p-1), p*y**(p-1), p*z**(p-1))` |
+| `grad [x*y*z-1 (hyperbolic surface xyz = 1)]` | `(y*z, x*z, x*y)` |
+| `grad [x**2+y**2+z**2-2*x (sphere centered at (1,0,0))]` | `(2*x-2, 2*y, 2*z)` |
+| `grad [x**2+y**2-z (paraboloid of revolution z = x**2+y**2)]` | `(2*x, 2*y, -1)` |
+| `grad [x+y+z-1 (plane)]` | `(1, 1, 1)` |
+| `grad [e**(x+y+z)-3]` | `(e**(x+y+z), e**(x+y+z), e**(x+y+z))` |
+| `grad [ln(x)+ln(y)+ln(z) (level surfaces of ln(x*y*z))]` | `(1/x, 1/y, 1/z), x,y,z>0` |
+| `grad [sin(x)+sin(y)+sin(z)]` | `(cos(x), cos(y), cos(z))` |
+| `grad [cos(x)+cos(y)+cos(z) (Schwarz P-surface level surface)]` | `(-sin(x), -sin(y), -sin(z))` |
+| `grad [sin(x)*cos(y)+sin(y)*cos(z)+sin(z)*cos(x) (gyroid level function)]` | `(cos(x)*cos(y)-sin(z)*sin(x), -sin(x)*sin(y)+cos(y)*cos(z), -sin(y)*sin(z)+cos(z)*cos(x))` |
+
+### 47.4 Parametric surfaces: normal vectors and area elements
+
+#### 47.4.1 General
+
+| Expression | N = r_u x r_v or its length |
+|:---|:---|
+| `normal vector r_u x r_v of the surface sphere (R*sin(u)*cos(v), R*sin(u)*sin(v), R*cos(u))` | `(R**2*sin(u)**2*cos(v), R**2*sin(u)**2*sin(v), R**2*sin(u)*cos(u))` |
+| `area element \|r_u x r_v\| of the surface sphere (R*sin(u)*cos(v), R*sin(u)*sin(v), R*cos(u))` | `R**2*sin(u) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface cylinder (R*cos(u), R*sin(u), v)` | `(R*cos(u), R*sin(u), 0)` |
+| `area element \|r_u x r_v\| of the surface cylinder (R*cos(u), R*sin(u), v)` | `R (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface cone (v*cos(u), v*sin(u), v)` | `(v*cos(u), v*sin(u), -v)` |
+| `area element \|r_u x r_v\| of the surface cone (v*cos(u), v*sin(u), v)` | `sqrt(2)*v (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface torus ((R+r*cos(v))*cos(u), (R+r*cos(v))*sin(u), r*sin(v))` | `(r*(R+r*cos(v))*cos(u)*cos(v), r*(R+r*cos(v))*sin(u)*cos(v), r*(R+r*cos(v))*sin(v))` |
+| `area element \|r_u x r_v\| of the surface torus ((R+r*cos(v))*cos(u), (R+r*cos(v))*sin(u), r*sin(v))` | `r*(R+r*cos(v)) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface ellipsoid (a*sin(u)*cos(v), b*sin(u)*sin(v), c*cos(u))` | `(b*c*sin(u)**2*cos(v), a*c*sin(u)**2*sin(v), a*b*sin(u)*cos(u))` |
+| `area element \|r_u x r_v\| of the surface ellipsoid (a*sin(u)*cos(v), b*sin(u)*sin(v), c*cos(u))` | `sin(u)*sqrt(b**2*c**2*sin(u)**2*cos(v)**2+a**2*c**2*sin(u)**2*sin(v)**2+a**2*b**2*cos(u)**2) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface helicoid (u*cos(v), u*sin(v), c*v)` | `(c*sin(v), -c*cos(v), u)` |
+| `area element \|r_u x r_v\| of the surface helicoid (u*cos(v), u*sin(v), c*v)` | `sqrt(c**2+u**2) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface catenoid (c*cosh(v/c)*cos(u), c*cosh(v/c)*sin(u), v)` | `(c*cosh(v/c)*cos(u), c*cosh(v/c)*sin(u), -c*cosh(v/c)*sinh(v/c))` |
+| `area element \|r_u x r_v\| of the surface catenoid (c*cosh(v/c)*cos(u), c*cosh(v/c)*sin(u), v)` | `c*cosh(v/c)**2 (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface paraboloid of revolution (u*cos(v), u*sin(v), u**2)` | `(-2*u**2*cos(v), -2*u**2*sin(v), u)` |
+| `area element \|r_u x r_v\| of the surface paraboloid of revolution (u*cos(v), u*sin(v), u**2)` | `u*sqrt(1+4*u**2) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface Enneper surface (u-u**3/3+u*v**2, v-v**3/3+v*u**2, u**2-v**2)` | `(-2*u*(1+u**2+v**2), 2*v*(1+u**2+v**2), 1-(u**2+v**2)**2)` |
+| `area element \|r_u x r_v\| of the surface Enneper surface (u-u**3/3+u*v**2, v-v**3/3+v*u**2, u**2-v**2)` | `(1+u**2+v**2)**2 (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface graph z = u**2+v**2 as (u, v, u**2+v**2)` | `(-2*u, -2*v, 1)` |
+| `area element \|r_u x r_v\| of the surface graph z = u**2+v**2 as (u, v, u**2+v**2)` | `sqrt(1+4*u**2+4*v**2) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface graph z = u*v` | `(-v, -u, 1)` |
+| `area element \|r_u x r_v\| of the surface graph z = u*v` | `sqrt(1+u**2+v**2) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface monkey saddle graph z = u**3-3*u*v**2` | `(-3*u**2+3*v**2, 6*u*v, 1)` |
+| `normal vector r_u x r_v of the surface Gaussian bump graph z = e**(-(u**2+v**2))` | `(2*u*e**(-(u**2+v**2)), 2*v*e**(-(u**2+v**2)), 1)` |
+| `normal vector r_u x r_v of the surface plane graph z = a*u + b*v` | `(-a, -b, 1)` |
+| `normal vector r_u x r_v of the surface graph z = sin(u)*sin(v)` | `(-cos(u)*sin(v), -sin(u)*cos(v), 1)` |
+| `normal vector r_u x r_v of the surface graph z = e**(u*v)` | `(-v*e**(u*v), -u*e**(u*v), 1)` |
+| `normal vector r_u x r_v of the surface graph z = ln(u**2+v**2)` | `(-2*u/(u**2+v**2), -2*v/(u**2+v**2), 1)` |
+| `normal vector r_u x r_v of the surface helicoid with c = 1 (u*cos(v), u*sin(v), v)` | `(sin(v), -cos(v), u)` |
+| `normal vector r_u x r_v of the surface unit sphere by latitude u and longitude v` | `(-cos(u)**2*cos(v), -cos(u)**2*sin(v), -cos(u)*sin(u))` |
+| `area element \|r_u x r_v\| of the surface unit sphere by latitude u and longitude v` | `cos(u) (dS = \|r_u x r_v\| du dv)` |
+| `normal vector r_u x r_v of the surface cone z = 1 - sqrt(x**2+y**2) as (u*cos(v), u*sin(v), 1-u)` | `(u*cos(v), u*sin(v), u)` |
+
+#### 47.4.2 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Error Propagation General First Order** | `for y = f(x_1,...,x_n) with independent errors s_i: s_y = sqrt(sum_i (df/dx_i)**2 s_i**2) (first-order, evaluated at the measured values)` |
+| **Error Propagation Worst Case** | `maximal error bound: \|Delta y\| <= sum_i \|df/dx_i\| \|Delta x_i\| (linearization)` |
+| **Error Propagation with Correlation** | `s_y**2 = sum_i (df/dx_i)**2 s_i**2 + 2*sum_(i<j) (df/dx_i)(df/dx_j) cov(x_i,x_j) = grad f^T Sigma grad f` |
+| **Error Propagation Covariance Matrix** | `for y = f(x), Sigma_y = J Sigma_x J^T with J = [df_i/dx_j] the Jacobian at the mean (first order); scalar y: s_y**2 = grad f^T Sigma_x grad f` |
+| **Error Propagation Linear Map** | `for y = A x + b: Sigma_y = A Sigma_x A^T exactly (any distribution with the given covariance)` |
+| **Error Propagation Relative Error Product Quotient** | `for y = x_1**a_1 * ... * x_n**a_n with independent errors: (s_y/y)**2 = sum_i (a_i s_i/x_i)**2` |
+| **Error Propagation Relative Error of Sum** | `for y = x_1 + ... + x_n: s_y = sqrt(sum s_i**2) absolute; relative error s_y/\|y\| = sqrt(sum s_i**2)/\|sum x_i\|` |
+| **Error Propagation Second Order Bias** | `E[f(x)] ~ f(mu) + (1/2) tr(H_f Sigma): the bias of the mean of f(x) at second order; Var f ~ grad f^T Sigma grad f + (1/2) tr((H Sigma)**2) for Gaussian x` |
+| **Error Propagation Delta Method** | `sqrt(n)(f(X_n) - f(mu)) -> N(0, grad f^T Sigma grad f) when sqrt(n)(X_n - mu) -> N(0, Sigma) and grad f(mu) != 0` |
+| **Error Propagation Variance Stabilizing** | `choose g with g'(mu) = 1/s(mu): then Var g(X) ~ constant; for Poisson g = sqrt(x) (Var ~ 1/4), for variance mu**2 g = ln(x), for binomial proportion g = asin(sqrt(p))` |
+| **Error Propagation Weighted Mean** | `weighted mean m = sum w_i x_i/sum w_i with w_i = 1/s_i**2 has s_m = 1/sqrt(sum 1/s_i**2)` |
+| **Error Propagation Mean of n Measurements** | `standard error of the mean of n independent measurements with standard deviation s is s/sqrt(n); for errors s_i: sqrt(sum s_i**2)/n` |
+
+#### 47.4.3 Standard formulas, independent errors s_x, s_y (checked by finite-difference gradients)
+
+| Expression | N = r_u x r_v or its length |
+|:---|:---|
+| `s_f for f = x + y` | `sqrt(s_x**2 + s_y**2)` |
+| `s_f for f = x - y` | `sqrt(s_x**2 + s_y**2)` |
+| `s_f for f = a*x + b*y` | `sqrt(a**2*s_x**2 + b**2*s_y**2)` |
+| `s_f for f = x*y` | `\|x*y\|*sqrt((s_x/x)**2 + (s_y/y)**2); relative error sqrt((s_x/x)**2 + (s_y/y)**2)` |
+| `s_f for f = x/y` | `\|x/y\|*sqrt((s_x/x)**2 + (s_y/y)**2)` |
+| `s_f for f = x**a*y**b` | `\|f\|*sqrt((a*s_x/x)**2 + (b*s_y/y)**2)` |
+| `s_f for f = x**y (x > 0)` | `x**y*sqrt((y*s_x/x)**2 + (ln(x)*s_y)**2)` |
+| `s_f for f = sqrt(x**2+y**2)` | `sqrt(x**2*s_x**2 + y**2*s_y**2)/sqrt(x**2+y**2)` |
+| `s_f for f = atan2(y,x)` | `sqrt(y**2*s_x**2 + x**2*s_y**2)/(x**2+y**2)` |
+| `s_f for f = (x - y)/(x + y)` | `2*sqrt(y**2*s_x**2 + x**2*s_y**2)/(x+y)**2` |
+| `s_f for f = x*y/(x+y) (parallel resistors)` | `sqrt(y**4*s_x**2 + x**4*s_y**2)/(x+y)**2` |
+| `s_f for f = ln(x/y)` | `sqrt((s_x/x)**2 + (s_y/y)**2)` |
+| `s_f for f = e**(x - y)` | `e**(x-y)*sqrt(s_x**2 + s_y**2)` |
+| `s_f for f = x*sin(y)` | `sqrt(sin(y)**2*s_x**2 + x**2*cos(y)**2*s_y**2)` |
+| `s_f for f = x*cos(y)` | `sqrt(cos(y)**2*s_x**2 + x**2*sin(y)**2*s_y**2)` |
+| `s_f for the mean (x + y)/2` | `sqrt(s_x**2 + s_y**2)/2 (= s/sqrt(2) when s_x = s_y = s)` |
+| `s_f for the geometric mean sqrt(x*y)` | `(sqrt(x*y)/2)*sqrt((s_x/x)**2 + (s_y/y)**2)` |
+| `s_f for the harmonic mean 2*x*y/(x+y)` | `2*sqrt(y**4*s_x**2 + x**4*s_y**2)/(x+y)**2` |
+| `s_f for f = x**2 + y**2` | `2*sqrt(x**2*s_x**2 + y**2*s_y**2)` |
+| `s_f for f = x**2 - y**2` | `2*sqrt(x**2*s_x**2 + y**2*s_y**2)` |
+| `s_f for f = x*y*z (box volume)` | `\|x*y*z\|*sqrt((s_x/x)**2 + (s_y/y)**2 + (s_z/z)**2)` |
+| `s_f for f = x*y/z` | `\|x*y/z\|*sqrt((s_x/x)**2 + (s_y/y)**2 + (s_z/z)**2)` |
+| `s_f for the Euclidean norm of (x,y,z)` | `sqrt(x**2*s_x**2 + y**2*s_y**2 + z**2*s_z**2)/r` |
+| `s_f for f = x + y + z` | `sqrt(s_x**2 + s_y**2 + s_z**2)` |
+| `s_f for the mean of three measurements` | `sqrt(s_x**2 + s_y**2 + s_z**2)/3` |
+| `s_f for f = x**n with n = 3` | `\|n\|*\|x\|**(n-1)*s_x (relative error \|n\|*s_x/\|x\|)` |
+| `s_f for f = e**x` | `e**x*s_x (relative error s_x)` |
+| `s_f for f = ln x` | `s_x/x (absolute error of the logarithm = relative error of x)` |
+| `s_f for f = sqrt(x)` | `s_x/(2*sqrt(x)) (relative error half of that of x)` |
+| `s_f for f = 1/x` | `s_x/x**2 (relative error equal to that of x)` |
+| `s_f for f = sin x` | `\|cos(x)\|*s_x` |
+| `s_f for f = tan x` | `s_x/cos(x)**2` |
+| `s_f for f = atan x` | `s_x/(1+x**2)` |
+| `s_f for the logistic function` | `s_x*sigma(x)*(1-sigma(x))` |
+| `s_f for f = x + y with covariance s_xy` | `sqrt(s_x**2 + s_y**2 + 2*s_xy)` |
+| `s_f for f = x - y with covariance s_xy` | `sqrt(s_x**2 + s_y**2 - 2*s_xy)` |
+| `s_f for f = x*y with covariance s_xy` | `sqrt(y**2*s_x**2 + x**2*s_y**2 + 2*x*y*s_xy); relative: sqrt((s_x/x)**2+(s_y/y)**2+2*s_xy/(x*y))` |
+| `s_f for f = x/y with covariance s_xy` | `\|x/y\|*sqrt((s_x/x)**2 + (s_y/y)**2 - 2*s_xy/(x*y))` |
+| `s_f for f = sqrt(x**2+y**2) with covariance s_xy` | `sqrt(x**2*s_x**2 + y**2*s_y**2 + 2*x*y*s_xy)/sqrt(x**2+y**2)` |
+| `s_f for f = atan2(y,x) with covariance s_xy` | `sqrt(y**2*s_x**2 + x**2*s_y**2 - 2*x*y*s_xy)/(x**2+y**2)` |
+
+---
+
+## Part 48 — Multivariable Chain Rule: All Cases, Second Order, Tree Diagrams, Worked Table
+
+> **Sources.** Wikipedia Chain rule, Jacobian matrix and determinant, Total derivative; Paul's Online Math Notes chain rule; Mit Ocw 18.02
+
+### 48.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Chain Rule One Parameter Two Variables** | `z = f(x,y), x = g(t), y = h(t): dz/dt = f_x*dx/dt + f_y*dy/dt (f differentiable, g,h differentiable)` |
+| **Chain Rule One Parameter n Variables** | `z = f(x_1,...,x_n), x_i = g_i(t): dz/dt = sum_i (df/dx_i)*(dx_i/dt) = grad f . x'(t)` |
+| **Chain Rule Two Parameters Two Variables** | `z = f(x,y), x = g(s,t), y = h(s,t): z_s = f_x x_s + f_y y_s; z_t = f_x x_t + f_y y_t` |
+| **Chain Rule Two Parameters Three Variables** | `w = f(x,y,z), x,y,z functions of (s,t): w_s = f_x x_s + f_y y_s + f_z z_s; w_t = f_x x_t + f_y y_t + f_z z_t` |
+| **Chain Rule General Case** | `z = f(x_1,...,x_n), x_i = g_i(t_1,...,t_m): dz/dt_j = sum_(i=1..n) (df/dx_i)*(dx_i/dt_j)` |
+| **Chain Rule Matrix Form** | `D(f o g)(t) = Df(g(t)) * Dg(t): the Jacobian of the composition is the product of Jacobians, J_(f o g) = J_f(g(t)) J_g(t); for scalar f: grad(f o g) = J_g^T grad f(g)` |
+| **Chain Rule Jacobian Determinant** | `det J_(f o g)(t) = det J_f(g(t)) * det J_g(t) for square Jacobians (same dimension)` |
+| **Chain Rule Tree Diagram Method** | `draw the tree from z to its arguments x_i, then to the parameters t_j; dz/dt_j is the sum over all paths from z to t_j of the product of the edge derivatives along the path` |
+| **Chain Rule with Explicit Dependence** | `w = f(t,x(t),y(t)): dw/dt = f_t + f_x x'(t) + f_y y'(t) (total derivative; f_t is the partial at fixed x,y)` |
+| **Total Derivative Operator** | `d/dt = d/dt\|_(x,y) + x'(t) d/dx + y'(t) d/dy acting on f(t,x,y) along the curve (x(t),y(t))` |
+| **Material Derivative** | `Df/Dt = f_t + v . grad f for a field f(t,x) advected by the velocity v(t,x)` |
+| **Chain Rule Second Order One Parameter** | `z_tt = f_xx x'**2 + 2 f_xy x' y' + f_yy y'**2 + f_x x'' + f_y y''` |
+| **Chain Rule Second Order Two Parameters z_ss** | `z_ss = f_xx x_s**2 + 2 f_xy x_s y_s + f_yy y_s**2 + f_x x_ss + f_y y_ss` |
+| **Chain Rule Second Order Two Parameters z_st** | `z_st = f_xx x_s x_t + f_xy (x_s y_t + x_t y_s) + f_yy y_s y_t + f_x x_st + f_y y_st` |
+| **Chain Rule Second Order Two Parameters z_tt** | `z_tt = f_xx x_t**2 + 2 f_xy x_t y_t + f_yy y_t**2 + f_x x_tt + f_y y_tt` |
+| **Chain Rule Hessian Form** | `H_(f o g) = J_g^T H_f(g) J_g + sum_k (df/dg_k) H_(g_k) (Gauss-Newton term plus curvature term)` |
+| **Chain Rule Second Derivative Along a Curve** | `d2/dt2 f(r(t)) = r'(t)^T H_f r'(t) + grad f . r''(t)` |
+| **Chain Rule Third Order One Parameter** | `d3z/dt3 = f_xxx x'**3 + 3 f_xxy x'**2 y' + 3 f_xyy x' y'**2 + f_yyy y'**3 + 3 f_xx x' x'' + 3 f_xy (x' y'' + x'' y') + 3 f_yy y' y'' + f_x x''' + f_y y'''` |
+| **Chain Rule Faa di Bruno Several Variables** | `the m-th derivative of f o g is a sum over set partitions of the derivative indices of D**k f(g) applied to products of D**\|B\| g over the blocks B (multivariate Faa di Bruno); one variable: (f o g)^(m) = sum_k f^(k)(g) B_(m,k)(g',g'',...)` |
+| **Chain Rule Implicit Function Special Case** | `F(x,y(x)) = 0: F_x + F_y y' = 0, y' = -F_x/F_y (F_y != 0); F(x,y,z(x,y)) = 0: z_x = -F_x/F_z, z_y = -F_y/F_z (F_z != 0)` |
+| **Chain Rule for Homogeneous Substitution** | `z = f(x,y), x = r*cos(t), y = r*sin(t): z_r = f_x cos t + f_y sin t; z_t = -r f_x sin t + r f_y cos t` |
+| **Chain Rule for Composition with a Linear Map** | `g(x) = f(A x + b): grad g = A^T grad f(A x + b); H_g = A^T H_f A` |
+| **Chain Rule Reverse Mode** | `for L = f_m o ... o f_1(x): grad L = J_1^T J_2^T ... J_m^T grad f_m evaluated by back-propagation (vector-Jacobian products); forward mode propagates J_k ... J_1 v (Jacobian-vector products)` |
+| **Chain Rule Differentiability Hypothesis** | `if g is differentiable at t_0 and f is differentiable at g(t_0) then f o g is differentiable at t_0; continuous partials of f (f in C**1) is a convenient sufficient condition; partial existence alone is not enough` |
+| **Chain Rule Counterexample Without Differentiability** | `f(x,y) = x**2*y/(x**2+y**2) (f(0,0)=0) with the line x = t, y = t: d/dt f(t,t) = 1/2 but f_x(0,0) x' + f_y(0,0) y' = 0; f is not differentiable at 0, so the chain rule fails there` |
+| **Chain Rule Linear Approximation Meaning** | `the differential dz = f_x dx + f_y dy with dx = g'(t) dt, dy = h'(t) dt gives dz = (f_x g' + f_y h') dt` |
+
+### 48.2 Worked chain-rule table: z = f(x,y), x = x(t), y = y(t), derivative dz/dt
+
+#### 48.2.1 Polynomial and algebraic compositions
+
+| Expression | Dz/dt |
+|:---|:---|
+| `z = x**2*y, x = t**2, y = t**3: dz/dt` | `2*x*y*(2*t) + x**2*(3*t**2) = 7*t**6` |
+| `z = x*y, x = t**2, y = e**t: dz/dt` | `y*(2*t) + x*e**t = (2*t + t**2)*e**t` |
+| `z = x**2 + y**2, x = cos t, y = sin t: dz/dt` | `2*x*(-sin t) + 2*y*cos t = 0` |
+| `z = sqrt(x**2+y**2), x = cos t, y = sin t: dz/dt` | `0` |
+| `z = x*y, x = cos t, y = sin t: dz/dt` | `cos(2*t)` |
+| `z = e**(x*y), x = t, y = t**2: dz/dt` | `3*t**2*e**(t**3)` |
+| `z = sin(x*y), x = t**2, y = t: dz/dt` | `3*t**2*cos(t**3)` |
+| `z = ln(x**2+y**2), x = t, y = e**t: dz/dt` | `(2*t + 2*e**(2*t))/(t**2 + e**(2*t))` |
+| `z = atan(y/x), x = t, y = e**t: dz/dt` | `(t*e**t - e**t)/(t**2 + e**(2*t))` |
+| `z = x**y, x = t, y = t: dz/dt` | `y*x**(y-1) + x**y*ln(x) = t**t*(1 + ln t)` |
+| `z = x/y, x = t**2, y = t + 1: dz/dt` | `(t**2 + 2*t)/(t+1)**2` |
+| `z = x**2*y, x = t**2+1, y = t: dz/dt` | `5*t**4 + 6*t**2 + 1` |
+| `z = (x+y)**3, x = t, y = t**2: dz/dt` | `3*(t + t**2)**2*(1 + 2*t)` |
+| `z = x*y, x = sin t, y = e**(2*t): dz/dt` | `(cos t + 2*sin t)*e**(2*t)` |
+| `z = x*y, x = cosh t, y = sinh t: dz/dt` | `cosh(2*t)` |
+| `z = x**2 - y**2, x = cosh t, y = sinh t: dz/dt` | `2*x*sinh t - 2*y*cosh t = 0` |
+| `z = x**2/4 + y**2/9, x = 2 cos t, y = 3 sin t (ellipse): dz/dt` | `0` |
+
+#### 48.2.2 Three variables and one parameter
+
+| Expression | Dz/dt |
+|:---|:---|
+| `w = x*y*z, x = t, y = t**2, z = t**3: dw/dt` | `y*z + x*z*2*t + x*y*3*t**2 = 6*t**5` |
+| `w = x**2+y**2+z**2, x = cos t, y = sin t, z = t: dw/dt` | `2*t` |
+| `w = x*y*z, x = e**t, y = sin t, z = cos t: dw/dt` | `e**t*(sin t cos t + cos(2*t))` |
+| `w = sqrt(x**2+y**2+z**2), x = cos t, y = sin t, z = t (helix): dw/dt` | `t/sqrt(1+t**2)` |
+| `w = ln(x*y*z), x = t, y = t**2, z = t**3: dw/dt` | `1/x + 2*t/y + 3*t**2/z = 6/t` |
+| `w = x*y + z*u... (x = cos t, y = e**t, then + t*sin t): dw/dt` | `(cos t - sin t)*e**t + sin t + t*cos t` |
+
+#### 48.2.3 Two parameters: z = f(x,y), x = x(s,t), y = y(s,t), partial derivatives z_s and z_t
+
+| Expression | Dz/dt |
+|:---|:---|
+| `z = x**2*y, x = s*t, y = s - t: z_s` | `2*x*y*t + x**2 = 2*s*t**2*(s-t) + s**2*t**2` |
+| `z = x**2*y, x = s*t, y = s - t: z_t` | `2*x*y*s - x**2 = 2*s**2*t*(s-t) - s**2*t**2` |
+| `z = e**(x*y), x = s + t, y = s - t: z_s` | `e**(s**2-t**2)*(y + x) = 2*s*e**(s**2 - t**2)` |
+| `z = e**(x*y), x = s + t, y = s - t: z_t` | `e**(s**2-t**2)*(y - x) = -2*t*e**(s**2 - t**2)` |
+| `z = sin(x)*cos(y), x = s*t, y = s + t: z_s` | `t*cos(s*t)*cos(s+t) - sin(s*t)*sin(s+t)` |
+| `z = sin(x)*cos(y), x = s*t, y = s + t: z_t` | `s*cos(s*t)*cos(s+t) - sin(s*t)*sin(s+t)` |
+| `z = x**2+y**2, x = r*cos t, y = r*sin t: z_r` | `2*r` |
+| `z = x*y, x = r*cos t, y = r*sin t: z_theta` | `r**2*cos(2*theta)` |
+| `z = x*y, x = r*cos t, y = r*sin t: z_r` | `r*sin(2*theta)` |
+| `z = atan2(y,x), x = r*cos t, y = r*sin t: z_theta` | `1 (and z_r = 0)` |
+| `z = x*y, x = u**2 - v**2, y = 2*u*v: z_u` | `2*u*y + x*2*v = 6*u**2*v - 2*v**3` |
+| `z = x**2+y**2, x = u**2 - v**2, y = 2*u*v (z = (u**2+v**2)**2): z_u` | `4*u*(u**2+v**2)` |
+| `z = ln(x) + ln(y), x = s + t, y = s - t + 3: z_s` | `1/(s+t) + 1/(s-t+3)` |
+| `z = x**y, x = s*t, y = s + t: z_s` | `x**y*(ln(x)*1 + y*t/x) = (s*t)**(s+t)*(ln(s*t) + (s+t)/s)` |
+
+#### 48.2.4 Three variables, two parameters
+
+| Expression | Dz/dt |
+|:---|:---|
+| `w = x*y*z, x = s*t, y = s + t, z = s - t: w_s` | `y*z*t + x*z + x*y` |
+| `w = x**2+y**2+z**2, x = s*t, y = s + t, z = s - t: w_t` | `2*x*s + 2*y*1 + 2*z*(-1)` |
+| `w = e**(x+y), x = s*t, y = s + t: w_s` | `(t + 1)*e**(s*t+s+t)` |
+
+#### 48.2.5 Chain rule for general vector-valued compositions (Jacobian products), checked on explicit maps
+
+| Expression | Dz/dt |
+|:---|:---|
+| `Jacobian product row of F o G for F(u,v) = (u*v, u+v**2), G(s,t) = (s**2-t, s*t): d(F_1 o G)/ds` | `F_(1,u)*G_(1,s) + F_(1,v)*G_(2,s) = v*2*s + u*t with (u,v) = G(s,t)` |
+| `d(F_2 o G)/dt for the same F, G` | `F_(2,u)*G_(1,t) + F_(2,v)*G_(2,t) = 1*(-1) + 2*v*s with v = s*t` |
+| `Jacobian determinant of F o G equals det J_F(G) * det J_G for the same F, G` | `det J_(F o G) = det J_F(G(s,t)) * det J_G(s,t), det J_G = 2*s**2 + t` |
+
+### 48.3 Second-order chain rule table
+
+| Expression | Result |
+|:---|:---|
+| `z = x**2*y, x = t**2, y = t**3: d2z/dt2` | `42*t**5 (from z = t**7)` |
+| `z = x*y, x = cos t, y = sin t: d2z/dt2` | `f_xx x'**2 + 2 f_xy x' y' + f_yy y'**2 + f_x x'' + f_y y'' = -2*sin(2*t)` |
+| `z = e**(x*y), x = cos t, y = sin t: d2z/dt2` | `e**(x*y)*(cos(2*t)**2 - 2*sin(2*t))` |
+| `z = x**2*y, x = s + t, y = s - t: z_st` | `f_xx x_s x_t + f_xy(x_s y_t + x_t y_s) + f_yy y_s y_t + f_x x_st + f_y y_st = 2*y + 2*x*(-1+1) + 0 = 2*(s - t)` |
+| `z = x**2*y, x = s + t, y = s - t: z_ss` | `f_xx + 2 f_xy + f_yy = 2*y + 4*x + 0 = 2*(s - t) + 4*(s + t)` |
+| `z = x**2*y, x = s + t, y = s - t: z_tt` | `f_xx*1 + 2*f_xy*(1)(-1) + f_yy = 2*y - 4*x = 2*(s - t) - 4*(s + t)` |
+
+### 48.4 Chain rule in coordinate substitutions: polar, cylindrical, spherical (first and second order transformation of partials)
+
+| Rule | Statement |
+|:---|:---|
+| **Polar First Partial u_x** | `u_x = cos(theta)*v_r - (sin(theta)/r)*v_theta` |
+| **Polar First Partial u_y** | `u_y = sin(theta)*v_r + (cos(theta)/r)*v_theta` |
+| **Polar Radial Derivative v_r** | `v_r = cos(theta)*u_x + sin(theta)*u_y = (x*u_x + y*u_y)/r` |
+| **Polar Angular Derivative v_theta** | `v_theta = -r*sin(theta)*u_x + r*cos(theta)*u_y = x*u_y - y*u_x` |
+| **Polar Gradient Norm Squared** | `u_x**2 + u_y**2 = v_r**2 + v_theta**2/r**2` |
+| **Polar Second Partial u_xx** | `u_xx = cos(theta)**2*v_rr - (2*sin(theta)*cos(theta)/r)*v_rtheta + (sin(theta)**2/r**2)*v_thetatheta + (sin(theta)**2/r)*v_r + (2*sin(theta)*cos(theta)/r**2)*v_theta` |
+| **Polar Second Partial u_xy** | `u_xy = sin(theta)*cos(theta)*v_rr + ((cos(theta)**2 - sin(theta)**2)/r)*v_rtheta - (sin(theta)*cos(theta)/r**2)*v_thetatheta - (sin(theta)*cos(theta)/r)*v_r - ((cos(theta)**2 - sin(theta)**2)/r**2)*v_theta` |
+| **Polar Second Partial u_yy** | `u_yy = sin(theta)**2*v_rr + (2*sin(theta)*cos(theta)/r)*v_rtheta + (cos(theta)**2/r**2)*v_thetatheta + (cos(theta)**2/r)*v_r - (2*sin(theta)*cos(theta)/r**2)*v_theta` |
+| **Polar Laplacian** | `u_xx + u_yy = v_rr + v_r/r + v_thetatheta/r**2 = (1/r) d/dr (r v_r) + v_thetatheta/r**2` |
+| **Polar Inverse Second Partial v_rr** | `v_rr = cos(theta)**2*u_xx + 2*sin(theta)*cos(theta)*u_xy + sin(theta)**2*u_yy` |
+| **Polar Inverse Second Partial v_thetatheta** | `v_thetatheta = r**2*(sin(theta)**2*u_xx - 2*sin(theta)*cos(theta)*u_xy + cos(theta)**2*u_yy) - r*(cos(theta)*u_x + sin(theta)*u_y)` |
+| **Polar Inverse Mixed Partial v_rtheta** | `v_rtheta = -r*sin(theta)*cos(theta)*u_xx + r*(cos(theta)**2 - sin(theta)**2)*u_xy + r*sin(theta)*cos(theta)*u_yy - sin(theta)*u_x + cos(theta)*u_y` |
+| **Polar Difference u_xx - u_yy** | `u_xx - u_yy = cos(2*theta)*(v_rr - v_r/r - v_thetatheta/r**2) - 2*sin(2*theta)*(v_rtheta/r - v_theta/r**2)` |
+| **Polar Twice Mixed Partial 2*u_xy** | `2*u_xy = sin(2*theta)*(v_rr - v_r/r - v_thetatheta/r**2) + 2*cos(2*theta)*(v_rtheta/r - v_theta/r**2)` |
+| **Polar Hessian Determinant** | `u_xx*u_yy - u_xy**2 = v_rr*(v_r/r + v_thetatheta/r**2) - (v_rtheta/r - v_theta/r**2)**2` |
+| **Polar Euler Operator** | `x u_x + y u_y = r*v_r` |
+| **Cylindrical Laplacian** | `Laplace(u) = v_rhorho + v_rho/rho + v_phiphi/rho**2 + v_zz` |
+| **Cylindrical First Partial u_x** | `u_x = cos(phi)*v_rho - (sin(phi)/rho)*v_phi` |
+| **Cylindrical First Partial u_y** | `u_y = sin(phi)*v_rho + (cos(phi)/rho)*v_phi, u_z = v_z` |
+| **Cylindrical Gradient Norm Squared** | `\|grad u\|**2 = v_rho**2 + v_phi**2/rho**2 + v_z**2` |
+| **Spherical Laplacian** | `Laplace(u) = v_rr + (2/r) v_r + (1/r**2)(v_thetatheta + cot(theta) v_theta) + v_phiphi/(r**2*sin(theta)**2), theta polar angle, phi azimuth` |
+| **Spherical First Partial u_x** | `u_x = sin(theta)*cos(phi)*v_r + (cos(theta)*cos(phi)/r)*v_theta - (sin(phi)/(r*sin(theta)))*v_phi` |
+| **Spherical First Partial u_y** | `u_y = sin(theta)*sin(phi)*v_r + (cos(theta)*sin(phi)/r)*v_theta + (cos(phi)/(r*sin(theta)))*v_phi` |
+| **Spherical First Partial u_z** | `u_z = cos(theta)*v_r - (sin(theta)/r)*v_theta` |
+| **Spherical Gradient Norm Squared** | `\|grad u\|**2 = v_r**2 + v_theta**2/r**2 + v_phi**2/(r**2*sin(theta)**2)` |
+| **Spherical Radial Laplacian Identity** | `v_rr + (2/r) v_r = (1/r) d2(r*v)/dr2 = (1/r**2) d/dr (r**2 v_r)` |
+| **Spherical Euler Operator** | `x u_x + y u_y + z u_z = r*v_r` |
+| **Spherical Azimuthal Derivative v_phi** | `v_phi = x*u_y - y*u_x = (i/hbar)*L_z u with L_z = -i*hbar*(x d/dy - y d/dx)` |
+| **Orthogonal Curvilinear Coordinates Gradient** | `with scale factors h_i = \|dr/dq_i\|: grad f = sum_i (1/h_i) (df/dq_i) e_i; div F = (1/(h_1 h_2 h_3)) [d/dq_1 (h_2 h_3 F_1) + d/dq_2 (h_3 h_1 F_2) + d/dq_3 (h_1 h_2 F_3)]; Laplace f = (1/(h_1 h_2 h_3)) sum_i d/dq_i ((h_j h_k/h_i) df/dq_i)` |
+| **Scale Factors Polar Cylindrical Spherical** | `polar (h_r,h_theta) = (1,r); cylindrical (h_rho,h_phi,h_z) = (1,rho,1); spherical (h_r,h_theta,h_phi) = (1, r, r*sin(theta)); volume elements r dr dtheta, rho drho dphi dz, r**2 sin(theta) dr dtheta dphi` |
+| **Jacobian Determinants of Coordinate Maps** | `polar d(x,y)/d(r,theta) = r; cylindrical d(x,y,z)/d(rho,phi,z) = rho; spherical d(x,y,z)/d(r,theta,phi) = r**2*sin(theta); inverse maps have reciprocal determinants (inverse function theorem)` |
+
+---
+
+## Part 49 — Change of Variables for Partial Differential Equations: Orthogonal Coordinates, Rotations, Boosts, Scalings, Canonical Forms, Dependent-Variable Substitutions
+
+> **Sources.** ; every identity machine-checked on test functions by finite differences
+
+### 49.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Parabolic Coordinates Laplacian (2D)** | `x = sigma*tau, y = (tau**2 - sigma**2)/2: Laplace(u) = (v_sigmasigma + v_tautau)/(sigma**2 + tau**2); scale factors h_sigma = h_tau = sqrt(sigma**2+tau**2)` |
+| **Parabolic Coordinates Gradient Norm Squared** | `\|grad u\|**2 = (v_sigma**2 + v_tau**2)/(sigma**2 + tau**2)` |
+| **Parabolic Coordinates Jacobian** | `d(x,y)/d(sigma,tau) = sigma**2 + tau**2 for x = sigma*tau, y = (tau**2 - sigma**2)/2` |
+| **Elliptic Coordinates Laplacian** | `x = a*cosh(mu)*cos(nu), y = a*sinh(mu)*sin(nu): Laplace(u) = (v_mumu + v_nunu)/(a**2*(sinh(mu)**2 + sin(nu)**2)); scale factor h = a*sqrt(sinh(mu)**2 + sin(nu)**2)` |
+| **Elliptic Coordinates Jacobian** | `d(x,y)/d(mu,nu) = a**2*(sinh(mu)**2 + sin(nu)**2) = a**2*(cosh(mu)**2 - cos(nu)**2)` |
+| **Bipolar Coordinates Laplacian** | `x = a*sinh(tau)/(cosh(tau) - cos(sigma)), y = a*sin(sigma)/(cosh(tau) - cos(sigma)): Laplace(u) = ((cosh(tau) - cos(sigma))**2/a**2)*(v_sigmasigma + v_tautau)` |
+| **Log-Polar Coordinates Laplacian** | `x = e**s*cos(theta), y = e**s*sin(theta): Laplace(u) = e**(-2*s)*(v_ss + v_thetatheta) (conformal map z = e**w)` |
+| **Conformal Square Map Laplacian** | `x + i*y = (a + i*b)**2: Laplace_(a,b) v = 4*(a**2 + b**2) * (Laplace u)(x,y) (conformal map: Laplace_w v = \|dz/dw\|**2 (Laplace_z u) o z)` |
+| **Conformal Map Laplacian Rule** | `for z = g(w) holomorphic, v(w) = u(g(w)): v_uu + v_vv = \|g'(w)\|**2 (u_xx + u_yy)(g(w)); harmonic functions stay harmonic; Dirichlet energy is conformally invariant in 2D` |
+| **Laplacian in Orthogonal Coordinates Formula** | `Laplace(u) = (1/(h_1 h_2 h_3)) sum_i d/dq_i ((h_j h_k/h_i) du/dq_i); in 2D: (1/(h_1 h_2)) [d/dq_1 ((h_2/h_1) u_(q_1)) + d/dq_2 ((h_1/h_2) u_(q_2))]` |
+| **Laplacian Cylindrical Parabolic Coordinates** | `x = sigma*tau, y = (tau**2 - sigma**2)/2, z = z: Laplace(u) = (v_sigmasigma + v_tautau)/(sigma**2 + tau**2) + v_zz` |
+| **Laplacian Elliptic Cylinder Coordinates** | `x = a*cosh(mu)*cos(nu), y = a*sinh(mu)*sin(nu), z = z: Laplace(u) = (v_mumu + v_nunu)/(a**2*(sinh(mu)**2 + sin(nu)**2)) + v_zz` |
+| **Laplacian Spherical Radial and Angular Splitting** | `Laplace(u) = (1/r**2) d/dr (r**2 u_r) + (1/r**2) Laplace_S2 u, Laplace_S2 u = (1/sin(theta)) d/dtheta (sin(theta) u_theta) + u_phiphi/sin(theta)**2 (spherical Laplacian eigenvalues -l*(l+1))` |
+| **Laplacian n-Dimensional Radial Splitting** | `Laplace(u) = u_rr + ((n-1)/r) u_r + (1/r**2) Laplace_(S**(n-1)) u; eigenvalues of Laplace_(S**(n-1)) are -l*(l+n-2)` |
+| **Laplacian Rotation Invariance** | `x = xi*cos(alpha) - eta*sin(alpha), y = xi*sin(alpha) + eta*cos(alpha): u_xx + u_yy = v_xixi + v_etaeta (the Laplacian is invariant under rotations and translations)` |
+| **Rotated Axes Second Partial v_xixi** | `v_xixi = cos(alpha)**2*u_xx + 2*sin(alpha)*cos(alpha)*u_xy + sin(alpha)**2*u_yy` |
+| **Rotated Axes Mixed Partial v_xieta** | `v_xieta = -sin(alpha)*cos(alpha)*u_xx + (cos(alpha)**2 - sin(alpha)**2)*u_xy + sin(alpha)*cos(alpha)*u_yy` |
+| **Rotation Invariants of the Hessian** | `under a rotation of axes the trace u_xx + u_yy, the determinant u_xx*u_yy - u_xy**2 and the norm u_xx**2 + 2*u_xy**2 + u_yy**2 are invariant; the angle with u_xy' = 0 satisfies tan(2*alpha) = 2*u_xy/(u_xx - u_yy) (principal directions)` |
+| **Wave Operator Lorentz Invariance** | `for t' = gamma*(t - v*x/c**2), x' = gamma*(x - v*t), gamma = 1/sqrt(1 - v**2/c**2) and u(t,x) = V(t',x'): u_tt - c**2*u_xx = V_t't' - c**2*V_x'x' (the d'Alembertian is Lorentz invariant)` |
+| **Galilean Boost Second Time Derivative** | `u(t,x) = V(t,x') with x' = x - v*t: u_tt = V_tt - 2*v*V_tx' + v**2*V_x'x'; u_t = V_t - v*V_x'; u_x = V_x'; u_xx = V_x'x'` |
+| **Galilean Boost First Time Derivative** | `u(t,x) = V(t,x - v*t): u_t = V_t - v*V_x' (convective term; the heat equation u_t = k*u_xx becomes V_t - v*V_x' = k*V_x'x')` |
+| **Heat Equation Parabolic Scaling** | `u(t,x) = V(t/lambda**2, x/lambda): u_t - k*u_xx = (V_tau - k*V_xixi)/lambda**2 (heat equation invariant under x -> lambda*x, t -> lambda**2*t)` |
+| **Wave Equation Scaling** | `u(t,x) = V(t/lambda, x/lambda): u_tt - c**2*u_xx = (V_tautau - c**2*V_xixi)/lambda**2 (wave equation invariant under joint scaling of t and x)` |
+| **Wave Equation Characteristic Coordinates** | `xi = x - c*t, eta = x + c*t, u(x,t) = V(xi,eta): u_xx - u_tt/c**2 = 4*V_xieta (general solution V = F(xi) + G(eta))` |
+| **Characteristic Coordinates First Partials** | `xi = x - c*t, eta = x + c*t: u_t = -c*V_xi + c*V_eta; u_x = V_xi + V_eta; u_xx = V_xixi + 2*V_xieta + V_etaeta; u_tt = c**2*(V_xixi - 2*V_xieta + V_etaeta)` |
+| **Example Transformation u_xx** | `for u(x,y) = V(xi,eta), xi = x + y**2, eta = x - 2*y: u_xx = V_xixi + 2*V_xieta + V_etaeta (xi_x = eta_x = 1)` |
+| **General Second Order Transformation Example** | `A*u_xx + 2*B*u_xy + C*u_yy with xi = x + y**2, eta = x - 2*y equals A'*V_xixi + 2*B'*V_xieta + C'*V_etaeta + D'*V_xi + E'*V_eta where A' = A + 4*B*y + 4*C*y**2, B' = A + B*(2*y-2) - 4*C*y, C' = A - 4*B + 4*C, D' = 2*C, E' = 0` |
+| **Second Order PDE Change of Variables Coefficients** | `A u_xx + 2B u_xy + C u_yy + D u_x + E u_y + F u = G under xi = xi(x,y), eta = eta(x,y), u = V(xi,eta): A' = A*xi_x**2 + 2*B*xi_x*xi_y + C*xi_y**2; B' = A*xi_x*eta_x + B*(xi_x*eta_y + xi_y*eta_x) + C*xi_y*eta_y; C' = A*eta_x**2 + 2*B*eta_x*eta_y + C*eta_y**2` |
+| **Second Order PDE First Derivative Coefficients** | `D' = A*xi_xx + 2*B*xi_xy + C*xi_yy + D*xi_x + E*xi_y; E' = A*eta_xx + 2*B*eta_xy + C*eta_yy + D*eta_x + E*eta_y; the transformed equation is A'*V_xixi + 2*B'*V_xieta + C'*V_etaeta + D'*V_xi + E'*V_eta + F*V = G` |
+| **Second Order PDE Discriminant Invariance** | `B'**2 - A'*C' = (B**2 - A*C)*(xi_x*eta_y - xi_y*eta_x)**2: the type (elliptic B**2 < A*C, parabolic B**2 = A*C, hyperbolic B**2 > A*C) is invariant under regular changes of variables` |
+| **Second Order PDE Characteristics** | `A*(dy)**2 - 2*B*dx*dy + C*(dx)**2 = 0, dy/dx = (B +- sqrt(B**2 - A*C))/A; hyperbolic: two real families xi, eta = const give canonical form V_xieta = ...` |
+| **Second Order PDE Canonical Forms** | `hyperbolic: V_xieta + lower order = 0 (or V_alphaalpha - V_betabeta = ...); parabolic: V_etaeta + lower order = 0; elliptic: V_alphaalpha + V_betabeta + lower order = 0, with xi = alpha + i*beta the complex characteristic` |
+| **Canonical Form Elliptic Variables** | `elliptic case: xi = phi(x,y) + i*psi(x,y) a complex solution of A*xi_x**2 + 2*B*xi_x*xi_y + C*xi_y**2 = 0, alpha = Re(xi), beta = Im(xi)` |
+| **Characteristics Wave Heat Laplace** | `wave u_tt = c**2 u_xx: x +- c*t = const (hyperbolic); heat u_t = k u_xx: t = const (parabolic, A = k only); Laplace u_xx + u_yy: x +- i*y = const (elliptic)` |
+| **Tricomi Equation Type** | `y*u_xx + u_yy = 0: A = y, B = 0, C = 1: elliptic for y > 0, parabolic y = 0, hyperbolic y < 0; B**2 - A*C = -y` |
+| **First Order Linear PDE Characteristics** | `a(x,y) u_x + b(x,y) u_y = c: along dx/a = dy/b = du/c the solution is transported; change variables xi = (constant of motion), eta = x gives V_eta = c/a` |
+| **Cauchy-Euler Substitution** | `x = e**s turns x**2*y'' + a*x*y' + b*y = 0 into y_ss + (a-1)*y_s + b*y = 0; x*y' = y_s, x**2*y'' = y_ss - y_s` |
+| **Change of Independent Variable One Dimension** | `y(x) = V(s(x)): y' = V' s', y'' = V'' s'**2 + V' s''; inverse function: d2x/dy2 = -y''/y'**3, with dx/dy = 1/y'` |
+| **Change of Independent Variable Third Derivative** | `y''' = V''' s'**3 + 3 V'' s' s'' + V' s''' (Faa di Bruno third order)` |
+| **Normal Form of Second Order ODE (Liouville)** | `y'' + p(x) y' + q(x) y = 0 with y = w*exp(-(1/2)*integral p dx): w'' + (q - p**2/4 - p'/2) w = 0; check with p = x: y = w*e**(-x**2/4), y'' + x y' = e**(-x**2/4)*(w'' - (x**2/4 + 1/2) w)` |
+| **Exponential Substitution Time Derivative** | `u = e**(alpha*x + beta*t)*w: u_t = e**(alpha*x+beta*t)*(w_t + beta*w)` |
+| **Exponential Substitution Space Derivative** | `u = e**(alpha*x + beta*t)*w: u_x = e**(..)*(w_x + alpha*w), u_xx = e**(..)*(w_xx + 2*alpha*w_x + alpha**2*w); removes the convection term in u_t = k*u_xx + a*u_x + b*u with alpha = -a/(2*k)` |
+| **Substitution u = w**2** | `u_x = 2*w*w_x, u_xx = 2*w_x**2 + 2*w*w_xx` |
+| **Substitution u = e**w** | `u_x = e**w*w_x, u_xx = e**w*(w_x**2 + w_xx) (Hopf-Cole direction: w = ln u gives w_xx + w_x**2 = u_xx/u)` |
+| **Second Derivative of F(w)** | `for u = F(w): u_xx = F''(w)*w_x**2 + F'(w)*w_xx; Laplace(F(w)) = F''(w)*\|grad w\|**2 + F'(w)*Laplace(w)` |
+| **Cole-Hopf Transformation** | `u = -2*nu*(ln phi)_x turns Burgers u_t + u*u_x = nu*u_xx into the heat equation phi_t = nu*phi_xx; example phi = 1 + 2*e**(k*x + nu*k**2*t) with nu = 1/2 gives the Burgers solution u = -2*nu*phi_x/phi` |
+| **Hopf-Cole Linearization General** | `if phi_t = nu*phi_xx and u = -2*nu*phi_x/phi then u_t + u*u_x - nu*u_xx = 0` |
+| **Legendre Transform Definition** | `f*(p) = sup_x (p*x - f(x)); for convex differentiable f: f*(p) = p*x(p) - f(x(p)) with f'(x(p)) = p` |
+| **Legendre Derivative Relations** | `(f*)'(p) = x(p) = (f')**(-1)(p); (f*)''(p) = 1/f''(x(p)) (f'' > 0); f f* duality f** = f for convex lower semicontinuous f` |
+| **Legendre Young Fenchel Inequality** | `f(x) + f*(p) >= p*x with equality iff p = f'(x) (for differentiable convex f)` |
+| **Legendre Transform Several Variables** | `f*(p) = p . x - f(x) with grad f(x) = p; grad f*(p) = x = (grad f)**(-1)(p); Hessian H_(f*)(p) = (H_f(x))**(-1)` |
+| **Legendre Transform Quadratic Form** | `f = (1/2) x^T Q x + b . x + c (Q symmetric positive definite): f*(p) = (1/2)(p - b)^T Q**(-1) (p - b) - c` |
+| **Legendre Transform Table One Variable** | `f = e**x gives f* = p*ln(p) - p (p > 0); f = x**2/2 gives p**2/2; f = \|x\|**a/a gives \|p\|**b/b with 1/a + 1/b = 1 (a > 1); f = cosh(x) gives p*asinh(p) - sqrt(1+p**2); f = x*ln(x) - x (x > 0) gives e**p; f = -ln(x) (x > 0) gives -1 - ln(-p) (p < 0); f = sqrt(1+x**2) gives -sqrt(1-p**2) for \|p\| <= 1` |
+| **Legendre Transform Calculus** | `(f + c)* = f* - c; (f(x) + a . x)*(p) = f*(p - a); (lambda f)*(p) = lambda f*(p/lambda) for lambda > 0; (f(a x))*(p) = f*(p/a); infimal convolution maps to sum: (f box g)* = f* + g*` |
+| **Partial Legendre Transform Definition** | `g(x,q) = f(x,y) - q*y with q = f_y(x,y) (f_yy != 0): g_x = f_x, g_q = -y` |
+| **Partial Legendre Transform Second Derivatives** | `g_qq = -1/f_yy; g_xq = f_xy/f_yy; g_xx = f_xx - f_xy**2/f_yy (all evaluated at y = y(x,q))` |
+| **Legendre Transform Thermodynamics** | `U(S,V,N) with T = U_S, P = -U_V; Helmholtz F = U - T*S: dF = -S dT - P dV; enthalpy H = U + P*V: dH = T dS + V dP; Gibbs G = U - T*S + P*V: dG = -S dT + V dP; mixed second partials give Maxwell relations such as (dS/dV)_T = (dP/dT)_V` |
+| **Legendre Transform Hamiltonian** | `H(q,p) = p*q' - L(q,q') with p = dL/dq': H_p = q', H_q = -L_q; Hessian relation H_pp = (L_(q'q'))**(-1)` |
+| **Legendre Transform Hamilton Equations** | `L = (1/2) m*q'**2 - V(q) gives p = m*q', H = p**2/(2*m) + V(q), q' = H_p = p/m, p' = -H_q = -V'(q)` |
+
+---
+
+## Part 50 — Implicit Differentiation: Curves F(x,y)=0, Surfaces F(x,y,z)=0, Systems, Classic Implicit Curves and Surfaces
+
+> **Sources.** Wikipedia Implicit function theorem, Folium of Descartes, Lemniscate of Bernoulli, Astroid, Cardioid, Cassini oval, Cissoid of Diocles, Strophoid, Witch of Agnesi, Superellipse, Quadric, Torus; Paul's Online Math Notes implicit differentiation; every curve row machine-checked by solving F = 0 numerically and differencing the branch
+
+### 50.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Implicit Differentiation First Derivative** | `F(x,y) = 0 with F in C**1, F_y != 0: dy/dx = -F_x/F_y` |
+| **Implicit Differentiation Second Derivative** | `F in C**2, F_y != 0: d2y/dx2 = -(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3` |
+| **Implicit Differentiation Second Derivative Chain Form** | `F_xx + 2*F_xy*y' + F_yy*y'**2 + F_y*y'' = 0, so y'' = -(F_xx + 2*F_xy*y' + F_yy*y'**2)/F_y with y' = -F_x/F_y` |
+| **Implicit Differentiation Third Derivative** | `F_xxx + 3*F_xxy*y' + 3*F_xyy*y'**2 + F_yyy*y'**3 + 3*(F_xy + F_yy*y')*y'' + F_y*y''' = 0, so y''' = -(F_xxx + 3*F_xxy*y' + 3*F_xyy*y'**2 + F_yyy*y'**3 + 3*(F_xy + F_yy*y')*y'')/F_y (F in C**3)` |
+| **Implicit Differentiation Vertical Tangent Condition** | `vertical tangent at a point of F = 0 where F_y = 0 and F_x != 0; then x is locally a function of y with dx/dy = -F_y/F_x = 0` |
+| **Implicit Differentiation Horizontal Tangent Condition** | `horizontal tangent where F_x = 0 and F_y != 0 (dy/dx = 0); solve F = 0 together with F_x = 0` |
+| **Implicit Differentiation Singular Point** | `F = F_x = F_y = 0 is a singular point (node, cusp, isolated point); the implicit function theorem gives no graph representation there; tangent cone from the lowest-order terms` |
+| **Implicit Differentiation Inverse Slope** | `dx/dy = -F_y/F_x (F_x != 0) = 1/(dy/dx)` |
+| **Implicit Differentiation Logarithmic Technique** | `for F = f(x)**g(y) form take logarithms first: g(y)*ln f(x) = const, differentiate: g'(y) y' ln f + g f'/f = 0` |
+| **Implicit Differentiation Polynomial Rule** | `for F = sum_(j,k) c_jk x**j y**k: F_x = sum j c_jk x**(j-1) y**k, F_y = sum k c_jk x**j y**(k-1); y' = -F_x/F_y` |
+| **Implicit Differentiation Conic Section** | `A x**2 + B x y + C y**2 + D x + E y + G = 0: y' = -(2*A*x + B*y + D)/(B*x + 2*C*y + E)` |
+| **Implicit Differentiation Tangent Line** | `at (a,b) on F = 0 with grad F != 0: F_x(a,b)*(x-a) + F_y(a,b)*(y-b) = 0` |
+| **Implicit Differentiation Curvature Formula** | `\|kappa\| = \|F_y**2*F_xx - 2*F_x*F_y*F_xy + F_x**2*F_yy\|/(F_x**2 + F_y**2)**(3/2); signed: kappa = div(grad F/\|grad F\|) = (F_y**2*F_xx - 2*F_x*F_y*F_xy + F_x**2*F_yy)/(F_x**2 + F_y**2)**(3/2) (positive for the circle F = x**2+y**2-r**2 with the outward normal)` |
+| **Implicit Differentiation Normal Vector** | `unit normal n = grad F/\|grad F\|; the curve F = 0 has tangent (-F_y, F_x)/\|grad F\|` |
+| **Implicit Differentiation Surface First Partials** | `F(x,y,z) = 0, F_z != 0: z_x = -F_x/F_z, z_y = -F_y/F_z` |
+| **Implicit Differentiation Surface Second Partials z_xx** | `z_xx = -(F_xx + 2*F_xz*z_x + F_zz*z_x**2)/F_z` |
+| **Implicit Differentiation Surface Second Partials z_xy** | `z_xy = -(F_xy + F_xz*z_y + F_yz*z_x + F_zz*z_x*z_y)/F_z` |
+| **Implicit Differentiation Surface Second Partials z_yy** | `z_yy = -(F_yy + 2*F_yz*z_y + F_zz*z_y**2)/F_z` |
+| **Implicit Differentiation Surface Hessian Matrix Form** | `H_z = -(1/F_z)*(P^T H_F P) with P = [[1,0],[0,1],[z_x,z_y]] the 3x2 matrix of tangent vectors (T_x = (1,0,z_x), T_y = (0,1,z_y)); i.e. z_ij = -(1/F_z) sum over (a,b) of F_ab P_ai P_bj` |
+| **Implicit Differentiation Triple Product Rule** | `for F(x,y,z) = 0 with F_x,F_y,F_z != 0: (dx/dy)_z*(dy/dz)_x*(dz/dx)_y = (-F_y/F_x)(-F_z/F_y)(-F_x/F_z) = -1` |
+| **Implicit Differentiation Reciprocal Relations** | `(dx/dy)_z = 1/(dy/dx)_z; (dz/dx)_y = -F_x/F_z = -(dz/dy)_x (dy/dx)_z with the cyclic relation` |
+| **Implicit Differentiation Hold-Fixed Notation** | `(dz/dx)_y = z_x with y held fixed; (dz/dx)_w for another variable w held fixed: (dz/dx)_w = z_x + z_y*(dy/dx)_w when y = y(x,w)` |
+| **Implicit Differentiation System Two Equations Jacobian Formulas** | `F(x,y,u,v) = 0, G(x,y,u,v) = 0 with J = d(F,G)/d(u,v) = F_u*G_v - F_v*G_u != 0: u_x = -(F_x*G_v - F_v*G_x)/J, v_x = -(F_u*G_x - F_x*G_u)/J` |
+| **Implicit Differentiation System Two Equations y-Partials** | `with J as above: u_y = -(F_y*G_v - F_v*G_y)/J, v_y = -(F_u*G_y - F_y*G_u)/J` |
+| **Implicit Differentiation System Jacobian Determinant Notation** | `u_x = -[d(F,G)/d(x,v)]/[d(F,G)/d(u,v)], v_x = -[d(F,G)/d(u,x)]/[d(F,G)/d(u,v)], u_y = -[d(F,G)/d(y,v)]/[d(F,G)/d(u,v)], v_y = -[d(F,G)/d(u,y)]/[d(F,G)/d(u,v)]` |
+| **Implicit Differentiation System Matrix Form** | `F(x,y) = 0 with F: R**n x R**m -> R**m, F_y (m x m) invertible: dy/dx = -(F_y)**(-1) * F_x (m x n matrix); each column solves F_y * (dy/dx_j) = -F_(x_j)` |
+| **Implicit Differentiation System Cramer Rule** | `(dy_k/dx_j) = -det(F_y with column k replaced by F_(x_j))/det(F_y)` |
+| **Implicit Differentiation System Second Derivatives** | `F_y*(d2y/dx_i dx_j) = -(F_(x_i x_j) + F_(x_i y)*y_j + F_(y x_j)*y_i + F_(yy)[y_i,y_j]) componentwise (tensor contraction)` |
+| **Implicit Differentiation System Three Equations** | `F_i(x,u,v,w) = 0, i = 1..3: du/dx = -det(d(F_1,F_2,F_3)/d(x,v,w))/det(d(F_1,F_2,F_3)/d(u,v,w)) (Cramer's rule)` |
+| **Implicit Differentiation Jacobian of the Implicit Map** | `the matrix dy/dx = -(F_y)**(-1) F_x is the Jacobian of the implicit solution y(x); by the implicit function theorem y in C**k if F in C**k` |
+| **Implicit Differentiation Parametric Slope** | `x = x(t), y = y(t): dy/dx = y'(t)/x'(t) (x' != 0); d2y/dx2 = (x' y'' - y' x'')/x'**3; d3y/dx3 = [(x' y''' - y' x''') x' - 3 (x' y'' - y' x'') x'']/x'**5` |
+| **Implicit Differentiation Polar Slope** | `r = r(theta): dy/dx = (r' sin(theta) + r cos(theta))/(r' cos(theta) - r sin(theta)); tan(psi) = r/r' for the angle psi between the radius vector and the tangent` |
+| **Implicit Differentiation Polar Second Derivative** | `d2y/dx2 = (r**2 + 2*r'**2 - r*r'')/(r' cos(theta) - r sin(theta))**3` |
+| **Implicit Differentiation Polar Curvature** | `kappa = (r**2 + 2*r'**2 - r*r'')/(r**2 + r'**2)**(3/2)` |
+| **Implicit Differentiation Polar Arc Length** | `ds = sqrt(r**2 + r'**2) dtheta` |
+| **Implicit Differentiation Parametric Curvature** | `kappa = (x'*y'' - y'*x'')/(x'**2 + y'**2)**(3/2) (signed, counterclockwise positive)` |
+| **Implicit Differentiation Parametric Arc Length** | `ds = sqrt(x'**2 + y'**2) dt` |
+| **Implicit Differentiation Evolute** | `center of curvature of y = f(x): (X,Y) = (x - y'*(1 + y'**2)/y'', y + (1 + y'**2)/y''); evolute = envelope of the normal lines` |
+| **Implicit Differentiation Graph Curvature** | `y = f(x): kappa = y''/(1 + y'**2)**(3/2); radius of curvature R = (1 + y'**2)**(3/2)/\|y''\|` |
+
+### 50.2 Classic implicit curves F(x,y) = 0: partials, dy/dx, d2y/dx2
+
+#### 50.2.1 Conics in implicit form
+
+| Expression | Formula |
+|:---|:---|
+| `implicit curve circle x**2 + y**2 = r**2: first and second partials` | `F_x = 2*x; F_y = 2*y; F_xx = 2; F_xy = 0; F_yy = 2` |
+| `implicit curve circle x**2 + y**2 = r**2: dy/dx` | `-x/y (= -F_x/F_y, F_y != 0)` |
+| `implicit curve circle x**2 + y**2 = r**2: d2y/dx2` | `-r**2/y**3 (on the curve, F_y != 0)` |
+| `implicit curve circle (x-h)**2 + (y-k)**2 = r**2: first and second partials` | `F_x = 2*(x-h); F_y = 2*(y-k); F_xx = 2; F_xy = 0; F_yy = 2` |
+| `implicit curve circle (x-h)**2 + (y-k)**2 = r**2: dy/dx` | `-(x-h)/(y-k) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve circle (x-h)**2 + (y-k)**2 = r**2: d2y/dx2` | `-r**2/(y-k)**3 (on the curve, F_y != 0)` |
+| `implicit curve ellipse x**2/a**2 + y**2/b**2 = 1: first and second partials` | `F_x = 2*x/a**2; F_y = 2*y/b**2; F_xx = 2/a**2; F_xy = 0; F_yy = 2/b**2` |
+| `implicit curve ellipse x**2/a**2 + y**2/b**2 = 1: dy/dx` | `-b**2*x/(a**2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve ellipse x**2/a**2 + y**2/b**2 = 1: d2y/dx2` | `-b**4/(a**2*y**3) (on the curve, F_y != 0)` |
+| `implicit curve hyperbola x**2/a**2 - y**2/b**2 = 1: first and second partials` | `F_x = 2*x/a**2; F_y = -2*y/b**2; F_xx = 2/a**2; F_xy = 0; F_yy = -2/b**2` |
+| `implicit curve hyperbola x**2/a**2 - y**2/b**2 = 1: dy/dx` | `b**2*x/(a**2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve hyperbola x**2/a**2 - y**2/b**2 = 1: d2y/dx2` | `-b**4/(a**2*y**3) (on the curve, F_y != 0)` |
+| `implicit curve rectangular hyperbola x**2 - y**2 = c: first and second partials` | `F_x = 2*x; F_y = -2*y; F_xx = 2; F_xy = 0; F_yy = -2` |
+| `implicit curve rectangular hyperbola x**2 - y**2 = c: dy/dx` | `x/y (= -F_x/F_y, F_y != 0)` |
+| `implicit curve rectangular hyperbola x**2 - y**2 = c: d2y/dx2` | `-c/y**3 (on the curve, F_y != 0)` |
+| `implicit curve hyperbola x*y = c: first and second partials` | `F_x = y; F_y = x; F_xx = 0; F_xy = 1; F_yy = 0` |
+| `implicit curve hyperbola x*y = c: dy/dx` | `-y/x (= -F_x/F_y, F_y != 0)` |
+| `implicit curve hyperbola x*y = c: d2y/dx2` | `2*y/x**2 (on the curve, F_y != 0)` |
+| `implicit curve parabola y**2 = 4*a*x: first and second partials` | `F_x = -4*a; F_y = 2*y; F_xx = 0; F_xy = 0; F_yy = 2` |
+| `implicit curve parabola y**2 = 4*a*x: dy/dx` | `2*a/y (= -F_x/F_y, F_y != 0)` |
+| `implicit curve parabola y**2 = 4*a*x: d2y/dx2` | `-4*a**2/y**3 (on the curve, F_y != 0)` |
+| `implicit curve parabola x**2 = 4*a*y: first and second partials` | `F_x = 2*x; F_y = -4*a; F_xx = 2; F_xy = 0; F_yy = 0` |
+| `implicit curve parabola x**2 = 4*a*y: dy/dx` | `x/(2*a) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve parabola x**2 = 4*a*y: d2y/dx2` | `1/(2*a) (on the curve, F_y != 0)` |
+| `implicit curve rotated ellipse x**2 + x*y + y**2 = c: first and second partials` | `F_x = 2*x+y; F_y = x+2*y; F_xx = 2; F_xy = 1; F_yy = 2` |
+| `implicit curve rotated ellipse x**2 + x*y + y**2 = c: dy/dx` | `-(2*x+y)/(x+2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve rotated ellipse x**2 + x*y + y**2 = c: d2y/dx2` | `-6*c/(x+2*y)**3 (on the curve, F_y != 0)` |
+| `implicit curve rotated ellipse x**2 - x*y + y**2 = c: first and second partials` | `F_x = 2*x-y; F_y = 2*y-x; F_xx = 2; F_xy = -1; F_yy = 2` |
+| `implicit curve rotated ellipse x**2 - x*y + y**2 = c: dy/dx` | `-(2*x-y)/(2*y-x) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve rotated ellipse x**2 - x*y + y**2 = c: d2y/dx2` | `-6*c/(2*y-x)**3 (on the curve, F_y != 0)` |
+| `implicit curve parabola sqrt(x) + sqrt(y) = sqrt(a): first and second partials` | `F_x = 1/(2*sqrt(x)); F_y = 1/(2*sqrt(y)); F_xx = -1/(4*x**(3/2)); F_xy = 0; F_yy = -1/(4*y**(3/2))` |
+| `implicit curve parabola sqrt(x) + sqrt(y) = sqrt(a): dy/dx` | `-sqrt(y/x) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve parabola sqrt(x) + sqrt(y) = sqrt(a): d2y/dx2` | `sqrt(a)/(2*x*sqrt(x)) (on the curve, F_y != 0)` |
+| `implicit curve x**2+y**2 = r**2: horizontal tangent point` | `(0, r) (and (0, -r)) (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve x**2+y**2 = r**2: vertical tangent point` | `(r, 0) (and (-r, 0)) (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve x**2/a**2 + y**2/b**2 = 1: horizontal tangent point` | `(0, b) (and (0, -b)) (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve x**2/a**2 + y**2/b**2 = 1: vertical tangent point` | `(a, 0) (and (-a, 0)) (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve x**2/a**2 - y**2/b**2 = 1: vertical tangent point` | `(a, 0) (and (-a, 0), the vertices) (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve x**2 + x*y + y**2 = c: horizontal tangent point` | `(sqrt(c/3), -2*sqrt(c/3)) (and the negative of this point); condition 2*x + y = 0 (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve x**2 + x*y + y**2 = c: vertical tangent point` | `(-2*sqrt(c/3), sqrt(c/3)) (and the negative of this point); condition x + 2*y = 0 (F_y = 0, F = 0, F_x != 0)` |
+
+#### 50.2.2 Quartic and sextic classics: folium, lemniscate, Cassini ovals, cardioid, limacon, bifolium, hippopede, devil's curve, kampyle
+
+| Expression | Formula |
+|:---|:---|
+| `implicit curve folium of Descartes x**3 + y**3 = 3*a*x*y: first and second partials` | `F_x = 3*x**2-3*a*y; F_y = 3*y**2-3*a*x; F_xx = 6*x; F_xy = -3*a; F_yy = 6*y` |
+| `implicit curve folium of Descartes x**3 + y**3 = 3*a*x*y: dy/dx` | `(a*y-x**2)/(y**2-a*x) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve folium of Descartes x**3 + y**3 = 3*a*x*y: d2y/dx2` | `-2*a**3*x*y/(y**2-a*x)**3 (on the curve, F_y != 0)` |
+| `implicit curve folium of Descartes x**3 + y**3 = 3*a*x*y: horizontal tangent point` | `(2**(1/3)*a, 2**(2/3)*a); condition y = x**2/a (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve folium of Descartes x**3 + y**3 = 3*a*x*y: vertical tangent point` | `(2**(2/3)*a, 2**(1/3)*a); condition x = y**2/a (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve lemniscate of Bernoulli (x**2+y**2)**2 = 2*a**2*(x**2-y**2): first and second partials` | `F_x = 4*x*(x**2+y**2-a**2); F_y = 4*y*(x**2+y**2+a**2); F_xx = 4*(x**2+y**2-a**2)+8*x**2; F_xy = 8*x*y; F_yy = 4*(x**2+y**2+a**2)+8*y**2` |
+| `implicit curve lemniscate of Bernoulli (x**2+y**2)**2 = 2*a**2*(x**2-y**2): dy/dx` | `-x*(x**2+y**2-a**2)/(y*(x**2+y**2+a**2)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve lemniscate of Bernoulli (x**2+y**2)**2 = 2*a**2*(x**2-y**2): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve lemniscate of Bernoulli (x**2+y**2)**2 = 2*a**2*(x**2-y**2): horizontal tangent point` | `(sqrt(3)*a/2, a/2) (and the sign-reflected points); condition x**2 + y**2 = a**2 (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve lemniscate of Bernoulli (x**2+y**2)**2 = 2*a**2*(x**2-y**2): vertical tangent point` | `(sqrt(2)*a, 0) (and (-sqrt(2)*a, 0)); condition y = 0 (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve Cassini oval ((x-c)**2+y**2)*((x+c)**2+y**2) = b**4: first and second partials` | `F_x = 4*x*(x**2+y**2-c**2); F_y = 4*y*(x**2+y**2+c**2); F_xx = 4*(x**2+y**2-c**2)+8*x**2; F_xy = 8*x*y; F_yy = 4*(x**2+y**2+c**2)+8*y**2` |
+| `implicit curve Cassini oval ((x-c)**2+y**2)*((x+c)**2+y**2) = b**4: dy/dx` | `-x*(x**2+y**2-c**2)/(y*(x**2+y**2+c**2)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Cassini oval ((x-c)**2+y**2)*((x+c)**2+y**2) = b**4: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve cardioid (x**2+y**2-a*x)**2 = a**2*(x**2+y**2): first and second partials` | `F_x = 2*(x**2+y**2-a*x)*(2*x-a)-2*a**2*x; F_y = 2*y*(2*(x**2+y**2-a*x)-a**2); F_xx = 2*(2*x-a)**2+4*(x**2+y**2-a*x)-2*a**2; F_xy = 4*y*(2*x-a); F_yy = 4*(x**2+y**2-a*x)+8*y**2-2*a**2` |
+| `implicit curve cardioid (x**2+y**2-a*x)**2 = a**2*(x**2+y**2): dy/dx` | `-(2*(x**2+y**2-a*x)*(2*x-a)-2*a**2*x)/(2*y*(2*(x**2+y**2-a*x)-a**2)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve cardioid (x**2+y**2-a*x)**2 = a**2*(x**2+y**2): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve cardioid (x**2+y**2-a*x)**2 = a**2*(x**2+y**2): horizontal tangent point` | `(3*a/4, 3*sqrt(3)*a/4) (and (3*a/4, -3*sqrt(3)*a/4)), at theta = +-pi/3 (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve cardioid (x**2+y**2-a*x)**2 = a**2*(x**2+y**2): vertical tangent point` | `(-a/4, sqrt(3)*a/4) (and (-a/4, -sqrt(3)*a/4)), at theta = +-2*pi/3 (F_y = 0, F = 0, F_x != 0)` |
+| `implicit curve limacon (x**2+y**2-a*x)**2 = b**2*(x**2+y**2), i.e. r = b + a*cos(theta): first and second partials` | `F_x = 2*(x**2+y**2-a*x)*(2*x-a)-2*b**2*x; F_y = 2*y*(2*(x**2+y**2-a*x)-b**2); F_xx = 2*(2*x-a)**2+4*(x**2+y**2-a*x)-2*b**2; F_xy = 4*y*(2*x-a); F_yy = 4*(x**2+y**2-a*x)+8*y**2-2*b**2` |
+| `implicit curve limacon (x**2+y**2-a*x)**2 = b**2*(x**2+y**2), i.e. r = b + a*cos(theta): dy/dx` | `-(2*(x**2+y**2-a*x)*(2*x-a)-2*b**2*x)/(2*y*(2*(x**2+y**2-a*x)-b**2)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve limacon (x**2+y**2-a*x)**2 = b**2*(x**2+y**2), i.e. r = b + a*cos(theta): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve bifolium (x**2+y**2)**2 = a*x**2*y: first and second partials` | `F_x = 4*x*(x**2+y**2)-2*a*x*y; F_y = 4*y*(x**2+y**2)-a*x**2; F_xx = 4*(x**2+y**2)+8*x**2-2*a*y; F_xy = 8*x*y-2*a*x; F_yy = 4*(x**2+y**2)+8*y**2` |
+| `implicit curve bifolium (x**2+y**2)**2 = a*x**2*y: dy/dx` | `-(4*x*(x**2+y**2)-2*a*x*y)/(4*y*(x**2+y**2)-a*x**2) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve bifolium (x**2+y**2)**2 = a*x**2*y: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve hippopede (x**2+y**2)**2 = c*x**2 + d*y**2: first and second partials` | `F_x = 4*x*(x**2+y**2)-2*c*x; F_y = 4*y*(x**2+y**2)-2*d*y; F_xx = 4*(x**2+y**2)+8*x**2-2*c; F_xy = 8*x*y; F_yy = 4*(x**2+y**2)+8*y**2-2*d` |
+| `implicit curve hippopede (x**2+y**2)**2 = c*x**2 + d*y**2: dy/dx` | `-x*(2*(x**2+y**2)-c)/(y*(2*(x**2+y**2)-d)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve hippopede (x**2+y**2)**2 = c*x**2 + d*y**2: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve devil's curve y**2*(y**2-a**2) = x**2*(x**2-b**2): first and second partials` | `F_x = -4*x**3+2*b**2*x; F_y = 4*y**3-2*a**2*y; F_xx = -12*x**2+2*b**2; F_xy = 0; F_yy = 12*y**2-2*a**2` |
+| `implicit curve devil's curve y**2*(y**2-a**2) = x**2*(x**2-b**2): dy/dx` | `x*(2*x**2-b**2)/(y*(2*y**2-a**2)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve devil's curve y**2*(y**2-a**2) = x**2*(x**2-b**2): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve kampyle of Eudoxus x**4 = a**2*(x**2+y**2): first and second partials` | `F_x = 4*x**3-2*a**2*x; F_y = -2*a**2*y; F_xx = 12*x**2-2*a**2; F_xy = 0; F_yy = -2*a**2` |
+| `implicit curve kampyle of Eudoxus x**4 = a**2*(x**2+y**2): dy/dx` | `x*(2*x**2-a**2)/(a**2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve kampyle of Eudoxus x**4 = a**2*(x**2+y**2): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+
+#### 50.2.3 Astroid, Lame curves, superellipse and Fermat curves
+
+| Expression | Formula |
+|:---|:---|
+| `implicit curve astroid x**(2/3) + y**(2/3) = a**(2/3) (first quadrant): first and second partials` | `F_x = (2/3)*x**(-1/3); F_y = (2/3)*y**(-1/3); F_xx = -(2/9)*x**(-4/3); F_xy = 0; F_yy = -(2/9)*y**(-4/3)` |
+| `implicit curve astroid x**(2/3) + y**(2/3) = a**(2/3) (first quadrant): dy/dx` | `-(y/x)**(1/3) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve astroid x**(2/3) + y**(2/3) = a**(2/3) (first quadrant): d2y/dx2` | `a**(2/3)/(3*x**(4/3)*y**(1/3)) (on the curve, F_y != 0)` |
+| `implicit curve Lame curve (superellipse) (x/a)**n + (y/b)**n = 1 in the first quadrant: first and second partials` | `F_x = n*x**(n-1)/a**n; F_y = n*y**(n-1)/b**n; F_xx = n*(n-1)*x**(n-2)/a**n; F_xy = 0; F_yy = n*(n-1)*y**(n-2)/b**n` |
+| `implicit curve Lame curve (superellipse) (x/a)**n + (y/b)**n = 1 in the first quadrant: dy/dx` | `-b**n*x**(n-1)/(a**n*y**(n-1)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Lame curve (superellipse) (x/a)**n + (y/b)**n = 1 in the first quadrant: d2y/dx2` | `-(n-1)*b**(2*n)*x**(n-2)/(a**n*y**(2*n-1)) (on the curve, F_y != 0)` |
+| `implicit curve Fermat curve x**n + y**n = 1 (first quadrant): first and second partials` | `F_x = n*x**(n-1); F_y = n*y**(n-1); F_xx = n*(n-1)*x**(n-2); F_xy = 0; F_yy = n*(n-1)*y**(n-2)` |
+| `implicit curve Fermat curve x**n + y**n = 1 (first quadrant): dy/dx` | `-x**(n-1)/y**(n-1) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Fermat curve x**n + y**n = 1 (first quadrant): d2y/dx2` | `-(n-1)*x**(n-2)/y**(2*n-1) (on the curve, F_y != 0)` |
+| `implicit curve Fermat cubic x**3 + y**3 = 1 (first quadrant): first and second partials` | `F_x = 3*x**2; F_y = 3*y**2; F_xx = 6*x; F_xy = 0; F_yy = 6*y` |
+| `implicit curve Fermat cubic x**3 + y**3 = 1 (first quadrant): dy/dx` | `-x**2/y**2 (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Fermat cubic x**3 + y**3 = 1 (first quadrant): d2y/dx2` | `-2*x/y**5 (on the curve, F_y != 0)` |
+| `implicit curve Fermat quartic x**4 + y**4 = 1 (first quadrant): first and second partials` | `F_x = 4*x**3; F_y = 4*y**3; F_xx = 12*x**2; F_xy = 0; F_yy = 12*y**2` |
+| `implicit curve Fermat quartic x**4 + y**4 = 1 (first quadrant): dy/dx` | `-x**3/y**3 (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Fermat quartic x**4 + y**4 = 1 (first quadrant): d2y/dx2` | `-3*x**2/y**7 (on the curve, F_y != 0)` |
+| `implicit curve Fermat quintic x**5 + y**5 = 1 (first quadrant): first and second partials` | `F_x = 5*x**4; F_y = 5*y**4; F_xx = 20*x**3; F_xy = 0; F_yy = 20*y**3` |
+| `implicit curve Fermat quintic x**5 + y**5 = 1 (first quadrant): dy/dx` | `-x**4/y**4 (= -F_x/F_y, F_y != 0)` |
+| `implicit curve Fermat quintic x**5 + y**5 = 1 (first quadrant): d2y/dx2` | `-4*x**3/y**9 (on the curve, F_y != 0)` |
+| `implicit curve unit circle (superellipse n = 2, a = b = 1): first and second partials` | `F_x = 2*x; F_y = 2*y; F_xx = 2; F_xy = 0; F_yy = 2` |
+| `implicit curve unit circle (superellipse n = 2, a = b = 1): dy/dx` | `-x/y (= -F_x/F_y, F_y != 0)` |
+| `implicit curve unit circle (superellipse n = 2, a = b = 1): d2y/dx2` | `-1/y**3 (on the curve, F_y != 0)` |
+
+#### 50.2.4 Cubics: cissoid, strophoid, witch, conchoid, elliptic curve, semicubical parabola
+
+| Expression | Formula |
+|:---|:---|
+| `implicit curve cissoid of Diocles y**2*(a-x) = x**3: first and second partials` | `F_x = -y**2-3*x**2; F_y = 2*y*(a-x); F_xx = -6*x; F_xy = -2*y; F_yy = 2*(a-x)` |
+| `implicit curve cissoid of Diocles y**2*(a-x) = x**3: dy/dx` | `x**2*(3*a-2*x)/(2*y*(a-x)**2) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve cissoid of Diocles y**2*(a-x) = x**3: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve strophoid y**2*(a-x) = x**2*(a+x): first and second partials` | `F_x = -y**2-2*a*x-3*x**2; F_y = 2*y*(a-x); F_xx = -2*a-6*x; F_xy = -2*y; F_yy = 2*(a-x)` |
+| `implicit curve strophoid y**2*(a-x) = x**2*(a+x): dy/dx` | `x*(a**2+a*x-x**2)/(y*(a-x)**2) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve strophoid y**2*(a-x) = x**2*(a+x): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve witch of Agnesi y*(x**2+4*a**2) = 8*a**3: first and second partials` | `F_x = 2*x*y; F_y = x**2+4*a**2; F_xx = 2*y; F_xy = 2*x; F_yy = 0` |
+| `implicit curve witch of Agnesi y*(x**2+4*a**2) = 8*a**3: dy/dx` | `-2*x*y/(x**2+4*a**2) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve witch of Agnesi y*(x**2+4*a**2) = 8*a**3: d2y/dx2` | `16*a**3*(3*x**2-4*a**2)/(x**2+4*a**2)**3 (on the curve, F_y != 0)` |
+| `implicit curve witch of Agnesi y*(x**2+4*a**2) = 8*a**3: horizontal tangent point` | `(0, 2*a) (the maximum) (F_x = 0, F = 0, F_y != 0)` |
+| `implicit curve conchoid of Nicomedes (x-a)**2*(x**2+y**2) = b**2*x**2: first and second partials` | `F_x = 2*(x-a)*(x**2+y**2)+2*x*(x-a)**2-2*b**2*x; F_y = 2*y*(x-a)**2; F_xx = 2*(x**2+y**2)+8*x*(x-a)+2*(x-a)**2-2*b**2; F_xy = 4*y*(x-a); F_yy = 2*(x-a)**2` |
+| `implicit curve conchoid of Nicomedes (x-a)**2*(x**2+y**2) = b**2*x**2: dy/dx` | `-(2*(x-a)*(x**2+y**2)+2*x*(x-a)**2-2*b**2*x)/(2*y*(x-a)**2) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve conchoid of Nicomedes (x-a)**2*(x**2+y**2) = b**2*x**2: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve elliptic curve y**2 = x**3 + a*x + b: first and second partials` | `F_x = -3*x**2-a; F_y = 2*y; F_xx = -6*x; F_xy = 0; F_yy = 2` |
+| `implicit curve elliptic curve y**2 = x**3 + a*x + b: dy/dx` | `(3*x**2+a)/(2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve elliptic curve y**2 = x**3 + a*x + b: d2y/dx2` | `(12*x*y**2-(3*x**2+a)**2)/(4*y**3) (on the curve, F_y != 0)` |
+| `implicit curve semicubical parabola y**2 = x**3: first and second partials` | `F_x = -3*x**2; F_y = 2*y; F_xx = -6*x; F_xy = 0; F_yy = 2` |
+| `implicit curve semicubical parabola y**2 = x**3: dy/dx` | `3*x**2/(2*y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve semicubical parabola y**2 = x**3: d2y/dx2` | `3*x/(4*y) (on the curve, F_y != 0)` |
+
+#### 50.2.5 Transcendental implicit curves
+
+| Expression | Formula |
+|:---|:---|
+| `implicit curve x**y = y**x (as y*ln(x) = x*ln(y), x,y > 0; contains the line y = x and a second branch): first and second partials` | `F_x = y/x-ln(y); F_y = ln(x)-x/y; F_xx = -y/x**2; F_xy = 1/x-1/y; F_yy = x/y**2` |
+| `implicit curve x**y = y**x (as y*ln(x) = x*ln(y), x,y > 0; contains the line y = x and a second branch): dy/dx` | `y*(x*ln(y)-y)/(x*(y*ln(x)-x)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve x**y = y**x (as y*ln(x) = x*ln(y), x,y > 0; contains the line y = x and a second branch): d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve sin(x*y) = x + y: first and second partials` | `F_x = y*cos(x*y)-1; F_y = x*cos(x*y)-1; F_xx = -y**2*sin(x*y); F_xy = cos(x*y)-x*y*sin(x*y); F_yy = -x**2*sin(x*y)` |
+| `implicit curve sin(x*y) = x + y: dy/dx` | `-(y*cos(x*y)-1)/(x*cos(x*y)-1) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve sin(x*y) = x + y: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve e**(x*y) = x + y: first and second partials` | `F_x = y*e**(x*y)-1; F_y = x*e**(x*y)-1; F_xx = y**2*e**(x*y); F_xy = (1+x*y)*e**(x*y); F_yy = x**2*e**(x*y)` |
+| `implicit curve e**(x*y) = x + y: dy/dx` | `-(y*e**(x*y)-1)/(x*e**(x*y)-1) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve e**(x*y) = x + y: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve x*y + ln(y) = 1: first and second partials` | `F_x = y; F_y = x+1/y; F_xx = 0; F_xy = 1; F_yy = -1/y**2` |
+| `implicit curve x*y + ln(y) = 1: dy/dx` | `-y**2/(x*y+1) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve x*y + ln(y) = 1: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+| `implicit curve sin(x) + cos(y) = 1: first and second partials` | `F_x = cos(x); F_y = -sin(y); F_xx = -sin(x); F_xy = 0; F_yy = -cos(y)` |
+| `implicit curve sin(x) + cos(y) = 1: dy/dx` | `cos(x)/sin(y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve sin(x) + cos(y) = 1: d2y/dx2` | `-(sin(x)*sin(y)**2+cos(y)*cos(x)**2)/sin(y)**3 (on the curve, F_y != 0)` |
+| `implicit curve logarithmic spiral atan(y/x) = ln(sqrt(x**2+y**2)), i.e. r = e**theta: first and second partials` | `F_x = -(x+y)/(x**2+y**2); F_y = (x-y)/(x**2+y**2); F_xx = (x**2+2*x*y-y**2)/(x**2+y**2)**2; F_xy = (y**2+2*x*y-x**2)/(x**2+y**2)**2; F_yy = (y**2-2*x*y-x**2)/(x**2+y**2)**2` |
+| `implicit curve logarithmic spiral atan(y/x) = ln(sqrt(x**2+y**2)), i.e. r = e**theta: dy/dx` | `(x+y)/(x-y) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve logarithmic spiral atan(y/x) = ln(sqrt(x**2+y**2)), i.e. r = e**theta: d2y/dx2` | `2*(x**2+y**2)/(x-y)**3 (on the curve, F_y != 0)` |
+| `implicit curve x**2*y + x*y**2 = c: first and second partials` | `F_x = 2*x*y+y**2; F_y = x**2+2*x*y; F_xx = 2*y; F_xy = 2*x+2*y; F_yy = 2*x` |
+| `implicit curve x**2*y + x*y**2 = c: dy/dx` | `-y*(2*x+y)/(x*(x+2*y)) (= -F_x/F_y, F_y != 0)` |
+| `implicit curve x**2*y + x*y**2 = c: d2y/dx2` | `-(F_xx*F_y**2 - 2*F_xy*F_x*F_y + F_yy*F_x**2)/F_y**3 with the partials listed above (on the curve, F_y != 0)` |
+
+---
+
+## Part 51 — Implicit Surfaces, Polar and Parametric Curves, Bezier, Curvature, Envelopes, Inverse and Implicit Function Theorems
+
+> **Sources.** Wikipedia Implicit function theorem, Inverse function theorem, Envelope (mathematics), Cycloid, Rose, Limacon, Lissajous curve, Cardioid, Quadric, Torus; Paul's Online Math Notes; all curve/surface/envelope rows machine-checked
+
+### 51.1 Implicit surfaces F(x,y,z) = 0: implicit partials z_x, z_y and second partials
+
+#### 51.1.1 Quadrics, cone, torus and cubic surfaces
+
+| Expression | Derivative |
+|:---|:---|
+| `implicit surface sphere x**2+y**2+z**2 = r**2: z_x` | `-x/z (on the surface, F_z != 0)` |
+| `implicit surface sphere x**2+y**2+z**2 = r**2: z_y` | `-y/z (on the surface, F_z != 0)` |
+| `implicit surface sphere x**2+y**2+z**2 = r**2: z_xx` | `-(z**2+x**2)/z**3 (on the surface, F_z != 0)` |
+| `implicit surface sphere x**2+y**2+z**2 = r**2: z_xy` | `-x*y/z**3 (on the surface, F_z != 0)` |
+| `implicit surface sphere x**2+y**2+z**2 = r**2: z_yy` | `-(z**2+y**2)/z**3 (on the surface, F_z != 0)` |
+| `implicit surface ellipsoid x**2/a**2+y**2/b**2+z**2/c**2 = 1: z_x` | `-c**2*x/(a**2*z) (on the surface, F_z != 0)` |
+| `implicit surface ellipsoid x**2/a**2+y**2/b**2+z**2/c**2 = 1: z_y` | `-c**2*y/(b**2*z) (on the surface, F_z != 0)` |
+| `implicit surface ellipsoid x**2/a**2+y**2/b**2+z**2/c**2 = 1: z_xx` | `-c**2*(a**2*z**2+c**2*x**2)/(a**4*z**3) (on the surface, F_z != 0)` |
+| `implicit surface ellipsoid x**2/a**2+y**2/b**2+z**2/c**2 = 1: z_xy` | `-c**4*x*y/(a**2*b**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface ellipsoid x**2/a**2+y**2/b**2+z**2/c**2 = 1: z_yy` | `-c**2*(b**2*z**2+c**2*y**2)/(b**4*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of one sheet x**2/a**2+y**2/b**2-z**2/c**2 = 1: z_x` | `c**2*x/(a**2*z) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of one sheet x**2/a**2+y**2/b**2-z**2/c**2 = 1: z_y` | `c**2*y/(b**2*z) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of one sheet x**2/a**2+y**2/b**2-z**2/c**2 = 1: z_xx` | `c**4*(y**2/b**2-1)/(a**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of one sheet x**2/a**2+y**2/b**2-z**2/c**2 = 1: z_xy` | `-c**4*x*y/(a**2*b**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of one sheet x**2/a**2+y**2/b**2-z**2/c**2 = 1: z_yy` | `c**4*(x**2/a**2-1)/(b**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of two sheets z**2/c**2-x**2/a**2-y**2/b**2 = 1: z_x` | `c**2*x/(a**2*z) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of two sheets z**2/c**2-x**2/a**2-y**2/b**2 = 1: z_y` | `c**2*y/(b**2*z) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of two sheets z**2/c**2-x**2/a**2-y**2/b**2 = 1: z_xx` | `c**4*(1+y**2/b**2)/(a**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of two sheets z**2/c**2-x**2/a**2-y**2/b**2 = 1: z_xy` | `-c**4*x*y/(a**2*b**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface hyperboloid of two sheets z**2/c**2-x**2/a**2-y**2/b**2 = 1: z_yy` | `c**4*(1+x**2/a**2)/(b**2*z**3) (on the surface, F_z != 0)` |
+| `implicit surface circular cone z**2 = x**2+y**2: z_x` | `x/z (on the surface, F_z != 0)` |
+| `implicit surface circular cone z**2 = x**2+y**2: z_y` | `y/z (on the surface, F_z != 0)` |
+| `implicit surface circular cone z**2 = x**2+y**2: z_xx` | `y**2/z**3 (on the surface, F_z != 0)` |
+| `implicit surface circular cone z**2 = x**2+y**2: z_xy` | `-x*y/z**3 (on the surface, F_z != 0)` |
+| `implicit surface circular cone z**2 = x**2+y**2: z_yy` | `x**2/z**3 (on the surface, F_z != 0)` |
+| `implicit surface torus (sqrt(x**2+y**2)-R)**2 + z**2 = r**2: z_x` | `-x*(1-R/sqrt(x**2+y**2))/z (on the surface, F_z != 0)` |
+| `implicit surface torus (sqrt(x**2+y**2)-R)**2 + z**2 = r**2: z_y` | `-y*(1-R/sqrt(x**2+y**2))/z (on the surface, F_z != 0)` |
+| `implicit surface surface x*y*z = 1: z_x` | `-z/x (on the surface, F_z != 0)` |
+| `implicit surface surface x*y*z = 1: z_y` | `-z/y (on the surface, F_z != 0)` |
+| `implicit surface surface x*y*z = 1: z_xx` | `2*z/x**2 (on the surface, F_z != 0)` |
+| `implicit surface surface x*y*z = 1: z_xy` | `z/(x*y) (on the surface, F_z != 0)` |
+| `implicit surface surface x*y*z = 1: z_yy` | `2*z/y**2 (on the surface, F_z != 0)` |
+| `implicit surface surface z**3 + x*z + y = 0: z_x` | `-z/(3*z**2+x) (on the surface, F_z != 0)` |
+| `implicit surface surface z**3 + x*z + y = 0: z_y` | `-1/(3*z**2+x) (on the surface, F_z != 0)` |
+| `implicit surface surface z**3 + x*z + y = 0: z_xx` | `2*x*z/(3*z**2+x)**3 (on the surface, F_z != 0)` |
+| `implicit surface surface z**3 + x*z + y = 0: z_xy` | `(x-3*z**2)/(3*z**2+x)**3 (on the surface, F_z != 0)` |
+| `implicit surface surface z**3 + x*z + y = 0: z_yy` | `-6*z/(3*z**2+x)**3 (on the surface, F_z != 0)` |
+
+---
+
+## Part 52 — Polar and Parametric Curve Derivative Tables, Envelopes, Curvature of Graphs
+
+> **Sources.** ; machine-checked by finite differences of the parametrization
+
+### 52.1 Polar curves r = r(theta): dy/dx and d2y/dx2
+
+| Expression | Derivative |
+|:---|:---|
+| `polar curve cardioid r = a*(1+cos(theta)): dy/dx` | `-(cos(t)+cos(2*t))/(sin(t)+sin(2*t))` |
+| `polar curve cardioid r = a*(1+cos(theta)): d2y/dx2` | `-3*(1+cos(t))/(a*(sin(t)+sin(2*t))**3)` |
+| `polar curve cardioid r = a*(1-cos(theta)): dy/dx` | `(cos(t)-cos(2*t))/(sin(2*t)-sin(t))` |
+| `polar curve circle r = 2*a*cos(theta): dy/dx` | `-cos(2*t)/sin(2*t)` |
+| `polar curve circle r = 2*a*cos(theta): d2y/dx2` | `-1/(a*sin(2*t)**3)` |
+| `polar curve circle r = a*sin(theta): dy/dx` | `sin(2*t)/cos(2*t)` |
+| `polar curve Archimedean spiral r = a*theta: dy/dx` | `(sin(t)+t*cos(t))/(cos(t)-t*sin(t))` |
+| `polar curve Archimedean spiral r = a*theta: d2y/dx2` | `(t**2+2)/(a*(cos(t)-t*sin(t))**3)` |
+| `polar curve logarithmic spiral r = a*e**(b*theta): dy/dx` | `(b*sin(t)+cos(t))/(b*cos(t)-sin(t))` |
+| `polar curve logarithmic spiral r = a*e**(b*theta): d2y/dx2` | `(1+b**2)/(a*e**(b*t)*(b*cos(t)-sin(t))**3)` |
+| `polar curve rose r = a*cos(n*theta): dy/dx` | `(cos(n*t)*cos(t)-n*sin(n*t)*sin(t))/(-n*sin(n*t)*cos(t)-cos(n*t)*sin(t))` |
+| `polar curve limacon r = b + a*cos(theta): dy/dx` | `(b*cos(t)+a*cos(2*t))/(-(b*sin(t)+a*sin(2*t)))` |
+| `polar curve lemniscate r**2 = a**2*cos(2*theta): dy/dx` | `-cos(3*t)/sin(3*t)` |
+| `polar curve hyperbolic spiral r = a/theta: dy/dx` | `-(t*cos(t)-sin(t))/(cos(t)+t*sin(t))` |
+| `polar curve Fermat spiral r = a*sqrt(theta): dy/dx` | `(sin(t)+2*t*cos(t))/(cos(t)-2*t*sin(t))` |
+| `polar curve conic r = a/(1+e*cos(theta)): dy/dx` | `-(e+cos(t))/sin(t)` |
+
+### 52.2 Parametric curves: dy/dx and d2y/dx2
+
+| Expression | Derivative |
+|:---|:---|
+| `parametric curve cycloid x = a*(t - sin t), y = a*(1 - cos t): dy/dx` | `sin(t)/(1-cos(t))` |
+| `parametric curve cycloid x = a*(t - sin t), y = a*(1 - cos t): d2y/dx2` | `-1/(a*(1-cos(t))**2)` |
+| `parametric curve trochoid x = a*t - b*sin t, y = a - b*cos t: dy/dx` | `b*sin(t)/(a-b*cos(t))` |
+| `parametric curve trochoid x = a*t - b*sin t, y = a - b*cos t: d2y/dx2` | `(a*b*cos(t)-b**2)/(a-b*cos(t))**3` |
+| `parametric curve ellipse x = a*cos t, y = b*sin t: dy/dx` | `-b*cos(t)/(a*sin(t))` |
+| `parametric curve ellipse x = a*cos t, y = b*sin t: d2y/dx2` | `-b/(a**2*sin(t)**3)` |
+| `parametric curve hyperbola x = a*cosh t, y = b*sinh t: dy/dx` | `b*cosh(t)/(a*sinh(t))` |
+| `parametric curve hyperbola x = a*cosh t, y = b*sinh t: d2y/dx2` | `-b/(a**2*sinh(t)**3)` |
+| `parametric curve circle x = r*cos t, y = r*sin t: dy/dx` | `-cos(t)/sin(t)` |
+| `parametric curve circle x = r*cos t, y = r*sin t: d2y/dx2` | `-1/(r*sin(t)**3)` |
+| `parametric curve astroid x = a*cos(t)**3, y = a*sin(t)**3: dy/dx` | `-tan(t)` |
+| `parametric curve astroid x = a*cos(t)**3, y = a*sin(t)**3: d2y/dx2` | `1/(3*a*cos(t)**4*sin(t))` |
+| `parametric curve involute of the circle x = a*(cos t + t*sin t), y = a*(sin t - t*cos t): dy/dx` | `tan(t)` |
+| `parametric curve involute of the circle x = a*(cos t + t*sin t), y = a*(sin t - t*cos t): d2y/dx2` | `1/(a*t*cos(t)**3)` |
+| `parametric curve epicycloid: dy/dx` | `tan((R+2*r)*t/(2*r))` |
+| `parametric curve hypocycloid: dy/dx` | `-tan((R-2*r)*t/(2*r))` |
+| `parametric curve deltoid x = 2*cos t + cos 2t, y = 2*sin t - sin 2t: dy/dx` | `-tan(t/2)` |
+| `parametric curve cardioid (epicycloid) x = 2*cos t - cos 2t, y = 2*sin t - sin 2t: dy/dx` | `tan(3*t/2)` |
+| `parametric curve Lissajous x = A*sin(a*t + d), y = B*sin(b*t): dy/dx` | `B*b*cos(b*t)/(A*a*cos(a*t+d))` |
+| `parametric curve folium of Descartes x = 3*a*t/(1+t**3), y = 3*a*t**2/(1+t**3): dy/dx` | `t*(2-t**3)/(1-2*t**3)` |
+| `parametric curve cissoid of Diocles x = 2*a*t**2/(1+t**2), y = 2*a*t**3/(1+t**2): dy/dx` | `t*(3+t**2)/2` |
+| `parametric curve parabola x = a*t**2, y = 2*a*t: dy/dx` | `1/t` |
+| `parametric curve parabola x = a*t**2, y = 2*a*t: d2y/dx2` | `-1/(2*a*t**3)` |
+| `parametric curve catenary x = t, y = a*cosh(t/a): dy/dx` | `sinh(t/a)` |
+| `parametric curve catenary x = t, y = a*cosh(t/a): d2y/dx2` | `cosh(t/a)/a` |
+| `parametric curve tractrix x = a*(ln(tan(t/2)) + cos t), y = a*sin t: dy/dx` | `tan(t)` |
+
+### 52.3 Envelopes of one-parameter families F(x,y,c) = 0, envelope from F = F_c = 0
+
+| Expression | Envelope |
+|:---|:---|
+| `envelope of the family y = c*x + c**2` | `parabola y = -x**2/4 (parametrically x = -2*c, y = -c**2; singular solution of the Clairaut equation y = x*y' + y'**2)` |
+| `envelope of the family y = c*x + 1/c` | `parabola y**2 = 4*x (x = 1/c**2, y = 2/c)` |
+| `envelope of the family x*cos(c) + y*sin(c) = 1 (lines at unit distance from the origin)` | `unit circle x**2 + y**2 = 1` |
+| `envelope of the family (x-c)**2 + y**2 = 1 (unit circles with centers on the x-axis)` | `the lines y = 1 and y = -1` |
+| `envelope of the family (x-c)**2 + (y-c)**2 = c**2 (circles tangent to both axes)` | `the coordinate axes x*y = 0` |
+| `envelope of the family x/c + y/(1-c) = 1 (lines with intercept sum 1)` | `parabola sqrt(x) + sqrt(y) = 1 (x = c**2, y = (1-c)**2)` |
+| `envelope of the family x*sin(c) + y*cos(c) = L*sin(c)*cos(c) (sliding ladder of length L)` | `astroid x**(2/3) + y**(2/3) = L**(2/3)` |
+| `envelope of the family y = x*c - g*x**2*(1+c**2)/(2*v**2), c = tan(alpha) (projectile trajectories, speed v)` | `safety parabola y = v**2/(2*g) - g*x**2/(2*v**2)` |
+| `envelope of the family y = (x - c)**2` | `the line y = 0` |
+| `envelope of the family y = c**2*x - c**4` | `parabola y = x**2/4 (x = 2*c**2, y = c**4)` |
+| `envelope of the family c**2*x + c*y = 1` | `parabola y**2 = -4*x` |
+| `envelope of the family normals to the parabola y = x**2 at (c, c**2)` | `evolute of the parabola, the semicubical parabola x = -4*c**3, y = 1/2 + 3*c**2 (27*x**2 = 16*(2*y - 1)**3)` |
+| `envelope of the family (x-c)**2 + y**2 = c**2/4 (circles of radius c/2 centered at (c,0))` | `the lines y = +-x/sqrt(3)` |
+
+### 52.4 Curvature of standard graphs y = f(x)
+
+| Expression | Curvature |
+|:---|:---|
+| `curvature kappa of the graph y = x**2` | `2/(1+4*x**2)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = x**3` | `6*x/(1+9*x**4)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = x**4` | `12*x**2/(1+16*x**6)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = sin(x)` | `-sin(x)/(1+cos(x)**2)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = cos(x)` | `-cos(x)/(1+sin(x)**2)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = e**x` | `e**x/(1+e**(2*x))**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = ln(x)` | `-x/(x**2+1)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = cosh(x) (catenary)` | `1/cosh(x)**2 (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = sqrt(x)` | `-2/(1+4*x)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = 1/x` | `2*x**3/(x**4+1)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = atan(x)` | `-2*x*(1+x**2)/((1+x**2)**2+1)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = sqrt(r**2-x**2) (upper semicircle, orientation left to right)` | `-1/r (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = a*cosh(x/a)` | `1/(a*cosh(x/a)**2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = x**2/(2*p) (parabola with focal parameter p)` | `(1/p)/(1+x**2/p**2)**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = x**n` | `n*(n-1)*x**(n-2)/(1+n**2*x**(2*n-2))**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+| `curvature kappa of the graph y = e**(-x**2) (Gaussian)` | `(4*x**2-2)*e**(-x**2)/(1+4*x**2*e**(-2*x**2))**(3/2) (signed, kappa = y''/(1+y'**2)**(3/2))` |
+
+---
+
+## Part 53 — Inverse Function Theorem, Implicit Function Theorem, Envelope Theory and Bezier Derivatives
+
+> **Sources.** Wikipedia Inverse function theorem, Implicit function theorem, Envelope (mathematics), Jacobian matrix and determinant, Lagrange multiplier; Paul's Online Math Notes
+
+### 53.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Inverse Function Theorem Statement** | `f: U -> R**n of class C**k (k >= 1) on open U in R**n with det Df(a) != 0: there are open neighborhoods V of a and W of f(a) with f: V -> W bijective and the inverse g = f**(-1) of class C**k` |
+| **Inverse Function Theorem Derivative of the Inverse** | `Dg(f(x)) = (Df(x))**(-1); i.e. J_g(y) = [J_f(g(y))]**(-1) and det J_g(y) = 1/det J_f(g(y))` |
+| **Inverse Function Theorem One Variable** | `f'(a) != 0 gives (f**(-1))'(f(a)) = 1/f'(a); (f**(-1))'' = -f''/f'**3; (f**(-1))''' = (3 f''**2 - f' f''')/f'**5 evaluated at x = f**(-1)(y)` |
+| **Inverse Function Theorem Hessian of Inverse Map** | `for scalar-valued pieces: d2x_i/dy_j dy_k = -sum (J_f**(-1))_(i,a) (d2f_a/dx_b dx_c) (J_f**(-1))_(b,j) (J_f**(-1))_(c,k)` |
+| **Inverse Function Theorem Local Not Global** | `det Df != 0 everywhere gives a local diffeomorphism only: the exponential map (x,y) -> (e**x cos y, e**x sin y) has det = e**(2x) != 0 but is 2*pi-periodic in y, not injective` |
+| **Inverse Function Theorem Banach Space Version** | `f: X -> Y C**k between Banach spaces with Df(a) a bounded linear isomorphism has a C**k local inverse near f(a) (Lipschitz estimate from the contraction mapping principle)` |
+| **Inverse Function Theorem Analytic Version** | `if f is real or complex analytic with invertible derivative then the local inverse is analytic (Lagrange inversion for n = 1)` |
+| **Inverse Function Theorem Lagrange Inversion** | `f(z) = z/phi(z) near 0 (phi(0) != 0): the inverse series g satisfies [w**n] g(w) = (1/n) [z**(n-1)] phi(z)**n` |
+| **Inverse Function Theorem Global Hadamard** | `f: R**n -> R**n C**1 with det Df != 0 everywhere and proper (\|f(x)\| -> inf as \|x\| -> inf) is a global diffeomorphism (Hadamard-Caccioppoli)` |
+| **Inverse Function Theorem Quantitative** | `if \|Df(x) - Df(a)\| <= 1/(2*\|Df(a)**(-1)\|) on the ball B(a,r) then f is injective there and f(B(a,r)) contains B(f(a), r/(2*\|Df(a)**(-1)\|))` |
+| **Inverse Function Theorem Rank Theorem Link** | `constant-rank maps are locally linear in suitable coordinates (constant rank theorem); immersions and submersions follow from the implicit/inverse function theorems` |
+| **Implicit Function Theorem Statement** | `F: R**n x R**m -> R**m of class C**k near (a,b) with F(a,b) = 0 and det F_y(a,b) != 0 (F_y the m x m matrix of partials in y): there are neighborhoods U of a, V of b and a unique C**k map g: U -> V with F(x,g(x)) = 0 and g(a) = b` |
+| **Implicit Function Theorem Derivative** | `Dg(x) = -[F_y(x,g(x))]**(-1) F_x(x,g(x)), an m x n matrix` |
+| **Implicit Function Theorem Scalar Case** | `F(x,y) = 0, F_y(a,b) != 0: y = g(x) with g' = -F_x/F_y; F(x,y,z) = 0, F_z != 0: z = g(x,y), g_x = -F_x/F_z, g_y = -F_y/F_z` |
+| **Implicit Function Theorem Banach Version** | `F: X x Y -> Z of class C**k with F(a,b) = 0 and D_y F(a,b): Y -> Z a bounded isomorphism gives a C**k implicit map g with F(x,g(x)) = 0 near a` |
+| **Implicit Function Theorem Analytic Version** | `F real analytic (holomorphic) near (a,b), F(a,b) = 0, F_y(a,b) invertible: the implicit function g is real analytic (holomorphic)` |
+| **Implicit Function Theorem Proof from Inverse Function Theorem** | `apply the inverse function theorem to (x,y) -> (x,F(x,y)) whose Jacobian [[I,0],[F_x,F_y]] has determinant det F_y` |
+| **Implicit Function Theorem Second Derivatives Scalar Form** | `for F(x_1..x_n,y) = 0 with y = g(x): g_ij = -(F_ij + F_iy*g_j + F_jy*g_i + F_yy*g_i*g_j)/F_y, g_i = -F_i/F_y` |
+| **Implicit Function Theorem Higher Derivatives** | `differentiating F(x,g(x)) = 0 n times gives F_y*g^(n) + (terms containing only derivatives g',...,g^(n-1) and partials of F, from the Faa di Bruno formula) = 0, so every g^(n) is a rational expression in the partials of F with denominator a power of F_y` |
+| **Implicit Function Theorem Third Derivative One Variable** | `y''' = -(F_xxx + 3 F_xxy y' + 3 F_xyy y'**2 + F_yyy y'**3 + 3 (F_xy + F_yy y') y'')/F_y` |
+| **Implicit Function Theorem Lagrange Multiplier Link** | `at a constrained extremum of f on g = 0 grad f = lambda grad g; the sensitivity of the optimum value V(c) of max f s.t. g = c is dV/dc = lambda (envelope theorem)` |
+| **Implicit Function Theorem Sensitivity of Solutions** | `F(x,y) = 0 defines y(x): dy/dx = -F_y**(-1) F_x; for optimization min_y f(x,y): grad_y f = 0 gives dy*/dx = -(f_yy)**(-1) f_yx and d/dx f(x,y*(x)) = f_x (envelope theorem)` |
+| **Implicit Function Theorem Implicit Layers** | `equilibrium layer z* = f(z*,x): dz*/dx = (I - f_z)**(-1) f_x; vjp: v^T (I - f_z)**(-1) f_x computed by solving (I - f_z)^T w = v` |
+| **Implicit Function Theorem Failure Examples** | `F = x**2 + y**2 - 1 at (1,0): F_y = 0, y is not a function of x near x = 1 (but x is a function of y); F = y**3 - x at (0,0): F_y = 0 yet y = x**(1/3) is a continuous but non-differentiable solution (F_y = 0 does not preclude a solution, it only voids differentiability)` |
+| **Implicit Function Theorem Nonuniqueness Cusp** | `F = y**2 - x**3 at (0,0): F_x = F_y = 0, singular point; two branches y = +-x**(3/2) meet in a cusp` |
+| **Envelope Definition** | `the envelope of the family F(x,y,c) = 0 is a curve tangent at each of its points to a member of the family; it lies in the discriminant locus` |
+| **Envelope c-Discriminant Method** | `eliminate c from F(x,y,c) = 0 and F_c(x,y,c) = 0 to obtain the c-discriminant, which contains the envelope together with possible nodal loci (F = F_c = F_cc = 0 gives cusp loci)` |
+| **Envelope Tangency Condition** | `along the envelope x(c), y(c): F_x x'(c) + F_y y'(c) = 0 (the envelope tangent equals the member tangent), because d/dc F(x(c),y(c),c) = F_x x' + F_y y' + F_c = 0 and F_c = 0` |
+| **Envelope Nondegeneracy** | `if F_cc != 0 and grad_(x,y) F != 0 on the discriminant, the envelope is a smooth curve touching each member to second order or better (the envelope is the limit of intersections of nearby members)` |
+| **Envelope of Lines Support Function** | `lines x*cos(c) + y*sin(c) = p(c): envelope x = p cos c - p' sin c, y = p sin c + p' cos c (p support function); radius of curvature p + p''` |
+| **Envelope Clairaut Equation** | `y = x*y' + f(y'): general solution the lines y = c*x + f(c); singular solution (envelope) x = -f'(c), y = f(c) - c*f'(c) when f'' != 0` |
+| **Envelope Singular Solutions ODE** | `for the first-order ODE G(x,y,p) = 0, the p-discriminant G = G_p = 0 may give singular solutions (envelopes of the general solution family) which must be checked to satisfy the ODE` |
+| **Envelope Evolute** | `the evolute of a curve is the envelope of its normal lines; X = x - y'(1+y'**2)/y'', Y = y + (1+y'**2)/y''` |
+| **Envelope Evolute of Ellipse** | `ellipse x = a cos t, y = b sin t: evolute X = ((a**2-b**2)/a) cos(t)**3, Y = -((a**2-b**2)/b) sin(t)**3, an astroid-like Lame curve (a*X)**(2/3) + (b*Y)**(2/3) = (a**2-b**2)**(2/3)` |
+| **Envelope Evolute of Cycloid** | `the evolute of a cycloid is an equal cycloid shifted by (pi*a, -2a)` |
+| **Envelope Caustics** | `rays reflected from a curve envelope a caustic; the caustic of the circle for parallel rays is the nephroid` |
+| **Envelope Offset Parallel Curves** | `the parallel curve at distance d of a curve with unit normal n is p(t) + d*n(t), the envelope of circles of radius d centered on the curve` |
+| **Envelope Several Parameters** | `for a family F(x,y,z,c_1,c_2) = 0 the envelope surface solves F = F_(c_1) = F_(c_2) = 0` |
+| **Envelope Theorem Optimization** | `for V(a) = max_x f(x,a): dV/da = f_a(x*(a),a) (Danskin / envelope theorem); for constrained problems dV/da = d/da of the Lagrangian at the optimum` |
+| **Bezier Derivative Quadratic** | `B(t) = (1-t)**2 P0 + 2t(1-t) P1 + t**2 P2: B'(t) = 2[(1-t)(P1-P0) + t(P2-P1)], B''(t) = 2(P2 - 2 P1 + P0)` |
+| **Bezier Derivative Cubic** | `B(t) = (1-t)**3 P0 + 3t(1-t)**2 P1 + 3t**2(1-t) P2 + t**3 P3: B'(t) = 3[(1-t)**2 (P1-P0) + 2t(1-t)(P2-P1) + t**2 (P3-P2)]; B''(t) = 6[(1-t)(P2-2P1+P0) + t(P3-2P2+P1)]; B'''(t) = 6(P3 - 3P2 + 3P1 - P0)` |
+| **Bezier Derivative General Degree** | `degree n: B'(t) = n sum_(i=0..n-1) (P_(i+1) - P_i) b_(i,n-1)(t), with Bernstein basis b_(i,n)(t) = C(n,i) t**i (1-t)**(n-i); k-th derivative uses the k-th forward differences: B^(k)(t) = n!/(n-k)! sum_i Delta**k P_i b_(i,n-k)(t)` |
+| **Bezier Endpoint Derivatives** | `B'(0) = n(P1-P0), B'(1) = n(Pn-P(n-1)); B''(0) = n(n-1)(P2 - 2P1 + P0), B''(1) = n(n-1)(Pn - 2P(n-1) + P(n-2))` |
+| **Bezier Endpoint Curvature** | `kappa(0) = ((n-1)/n) \|(P1-P0) x (P2-P1)\|/\|P1-P0\|**3 (2D cross product); cubic: (2/3)\|(P1-P0) x (P2-P1)\|/\|P1-P0\|**3` |
+| **Bezier Hodograph** | `the derivative curve (hodograph) of a degree-n Bezier curve is a Bezier curve of degree n-1 with control points n(P_(i+1) - P_i)` |
+| **Bezier Subdivision de Casteljau** | `B(t) from repeated linear interpolation P_i^(k) = (1-t) P_i^(k-1) + t P_(i+1)^(k-1); B'(t) = n (P_1^(n-1) - P_0^(n-1)) in terms of the last two points of the recursion` |
+| **Bernstein Basis Derivative** | `d/dt b_(i,n)(t) = n (b_(i-1,n-1)(t) - b_(i,n-1)(t)) with b_(-1,n-1) = b_(n,n-1) = 0` |
+| **B-spline Derivative** | `N_(i,p)'(t) = p [N_(i,p-1)(t)/(t_(i+p) - t_i) - N_(i+1,p-1)(t)/(t_(i+p+1) - t_(i+1))]` |
+
+### 53.2 Local inversion examples and Jacobians of inverse maps
+
+| Expression | Jacobian or inverse derivative |
+|:---|:---|
+| `inverse polar map (x,y) -> (r,theta): Jacobian determinant d(r,theta)/d(x,y)` | `1/r (reciprocal of d(x,y)/d(r,theta) = r)` |
+| `inverse polar map: dr/dx` | `x/r = cos(theta)` |
+| `inverse polar map: dtheta/dx` | `-sin(theta)/r` |
+| `inverse polar map: dtheta/dy` | `cos(theta)/r` |
+| `inverse polar map: dr/dy` | `y/r = sin(theta)` |
+| `inverse spherical map: dr/dx` | `sin(theta)*cos(phi)` |
+| `inverse spherical map: dtheta/dz` | `-sin(theta)/r` |
+| `inverse spherical map: dphi/dy` | `cos(phi)/(r*sin(theta))` |
+| `inverse spherical map: dtheta/dx` | `cos(theta)*cos(phi)/r` |
+| `complex squaring map (x,y) -> (x**2 - y**2, 2*x*y): Jacobian determinant` | `4*(x**2+y**2) = \|2*z\|**2; locally invertible away from the origin (two-to-one globally)` |
+| `complex exponential map (x,y) -> (e**x*cos y, e**x*sin y): Jacobian determinant` | `e**(2*x), never zero, yet not injective (period 2*pi in y)` |
+| `symmetric function map (x,y) -> (x+y, x*y): Jacobian determinant` | `x - y (Vandermonde); singular on the diagonal x = y where roots coincide` |
+| `inverse of f(x) = x + e**x: derivative of the inverse function` | `1/f'(x) = 1/(1+e**x) at x = f**(-1)(y)` |
+| `inverse of f(x) = x + e**x: second derivative of the inverse` | `-f''/f'**3 = -e**x/(1+e**x)**3 at x = f**(-1)(y)` |
+
+---
+
+## Part 54 — Multivariable Extrema: Critical Points, Hessian Tests, Classification and Absolute Extrema
+
+> **Sources.** Second partial derivative test, Hessian matrix, Paul's Online Math Notes Calculus III, Mit Ocw 18.02
+
+> **Scope.** multivariable extrema: first-order conditions, second-derivative (Hessian) tests in 2 and n variables, Sylvester criteria, worked classification of standard functions, absolute extrema on closed regions, degenerate cases
+
+### 54.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Critical point (stationary point)** | `x0 is critical for f: R**n -> R when grad f(x0) = 0 or grad f(x0) does not exist; f differentiable at x0 -> critical iff f_(x_i)(x0) = 0 for i = 1..n` |
+| **Fermat condition (interior extremum)** | `f differentiable at an interior local extremum x0 -> grad f(x0) = 0; the converse is false (saddles, e.g. x*y at 0)` |
+| **Directional-derivative form of Fermat** | `local min at x0 and f differentiable -> D_u f(x0) = grad f(x0) . u = 0 for every direction u` |
+| **Second-order necessary condition (min)** | `f in C2, local min at x0 -> grad f(x0) = 0 and Hess f(x0) is positive semidefinite (all eigenvalues >= 0)` |
+| **Second-order necessary condition (max)** | `f in C2, local max at x0 -> grad f(x0) = 0 and Hess f(x0) is negative semidefinite (all eigenvalues <= 0)` |
+| **Second-order sufficient condition (strict min)** | `f in C2, grad f(x0) = 0, Hess f(x0) positive definite -> strict local minimum at x0` |
+| **Second-order sufficient condition (strict max)** | `f in C2, grad f(x0) = 0, Hess f(x0) negative definite -> strict local maximum at x0` |
+| **Saddle criterion (indefinite Hessian)** | `f in C2, grad f(x0) = 0, Hess f(x0) indefinite (eigenvalues of both signs) -> saddle point: neither min nor max` |
+| **Inconclusive case (singular Hessian)** | `grad f(x0) = 0 and Hess f(x0) singular but semidefinite -> second-derivative test inconclusive (x**4 and -x**4 and x**3 all have f'' = 0 at 0); use higher derivatives or direct comparison` |
+| **Discriminant D (2 variables)** | `D(x,y) = f_xx*f_yy - (f_xy)**2 = det Hess f; D = lambda1*lambda2 (product of the Hessian eigenvalues)` |
+| **Second partial derivative test, case D > 0 and f_xx > 0** | `(f_x, f_y) = (0,0) at (a,b), D(a,b) > 0, f_xx(a,b) > 0 -> strict local minimum` |
+| **Second partial derivative test, case D > 0 and f_xx < 0** | `(f_x, f_y) = (0,0) at (a,b), D(a,b) > 0, f_xx(a,b) < 0 -> strict local maximum` |
+| **Second partial derivative test, case D < 0** | `(f_x, f_y) = (0,0) at (a,b), D(a,b) < 0 -> saddle point` |
+| **Second partial derivative test, case D = 0** | `inconclusive: min, max or saddle all possible (x**4+y**4, -(x**4+y**4), x**3-3*x*y**2 at the origin)` |
+| **D > 0 forces f_xx and f_yy of equal sign** | `D = f_xx*f_yy - f_xy**2 > 0 -> f_xx*f_yy > f_xy**2 >= 0, so f_xx and f_yy are nonzero with the same sign (test on f_xx may be replaced by a test on f_yy)` |
+| **Trace-determinant form (2 variables)** | `eigenvalues of H solve lambda**2 - tr(H)*lambda + D = 0; D > 0 and tr H > 0 -> min; D > 0 and tr H < 0 -> max; D < 0 -> saddle` |
+| **Eigenvalues of a 2x2 Hessian** | `lambda = (f_xx + f_yy)/2 +- sqrt(((f_xx - f_yy)/2)**2 + f_xy**2)` |
+| **Second directional derivative** | `D_u D_u f = u^T Hess f u (f in C2, u fixed); along u the curve t -> f(x0 + t*u) has second derivative u^T H u at t = 0` |
+| **Second-order Taylor classification** | `f(x0 + h) = f(x0) + (1/2) h^T H h + o(\|h\|**2) when grad f(x0) = 0; sign of the quadratic form h^T H h decides the local behaviour when H is nonsingular` |
+| **Sylvester criterion (positive definite)** | `symmetric A is positive definite iff all leading principal minors Delta_k = det A[1..k,1..k] are > 0 (k = 1..n)` |
+| **Sylvester criterion (negative definite)** | `symmetric A is negative definite iff (-1)**k * Delta_k > 0 for k = 1..n (minors alternate - + - + ...)` |
+| **Sylvester criterion for semidefinite** | `A positive semidefinite iff ALL principal minors (not only leading ones) are >= 0; checking only leading minors >= 0 is not sufficient (example diag(0,-1))` |
+| **Eigenvalue criteria** | `symmetric H: positive definite iff all eigenvalues > 0; positive semidefinite iff all >= 0; indefinite iff eigenvalues of both signs exist; negative definite iff all < 0` |
+| **Cholesky criterion** | `symmetric A is positive definite iff Cholesky factorization A = L*L^T with L lower triangular and positive diagonal exists` |
+| **Hessian test in 3 variables** | `grad f(x0) = 0, Delta_1 = f_xx > 0, Delta_2 = f_xx*f_yy - f_xy**2 > 0, Delta_3 = det H > 0 -> strict local min; Delta_1 < 0, Delta_2 > 0, Delta_3 < 0 -> strict local max` |
+| **Hessian test n variables, count of negative eigenvalues** | `H nonsingular at a critical point -> Morse index = number of negative eigenvalues of H; index 0 = min, index n = max, otherwise saddle of that index` |
+| **Morse lemma** | `f in C**inf (or C3), critical point x0 with nonsingular Hessian -> local coordinates y with f = f(x0) - y_1**2 - ... - y_k**2 + y_(k+1)**2 + ... + y_n**2 (k = Morse index)` |
+| **Nondegenerate critical point** | `grad f(x0) = 0 and det Hess f(x0) != 0; nondegenerate critical points are isolated` |
+| **Euler characteristic via Morse theory** | `chi(M) = sum_k (-1)**k * c_k, c_k = number of critical points of index k of a Morse function on a compact manifold M` |
+| **Extreme value theorem (several variables)** | `f continuous on a closed bounded (compact) set K in R**n -> f attains an absolute max and an absolute min on K` |
+| **Absolute extrema procedure (closed bounded region)** | `1) find critical points inside (grad = 0 or undefined); 2) find the extrema of f restricted to the boundary (parametrize or Lagrange); 3) compare all values: largest = absolute max, smallest = absolute min` |
+| **Boundary reduction by parametrization** | `boundary curve (x(t),y(t)): extrema of g(t) = f(x(t),y(t)) from g'(t) = f_x*x' + f_y*y' = 0 and the endpoints/corners` |
+| **Boundary reduction for polygons** | `on each edge reduce f to a function of one variable on a closed interval; include every vertex` |
+| **Coercive function** | `f(x) -> +inf as \|x\| -> inf and f continuous -> f attains a global minimum on R**n at some critical point` |
+| **Unique critical point of a convex function** | `f convex and differentiable: grad f(x0) = 0 iff x0 is a global minimizer; strictly convex -> the minimizer is unique` |
+| **Local max of a harmonic function** | `f harmonic (f_xx + f_yy = 0) has D = -f_xx**2 - f_xy**2 <= 0, so it has no local extrema in the interior (only saddles or degenerate points): maximum principle` |
+| **Hessian trace sign** | `tr Hess f = Laplacian f; at a local min Laplacian f >= 0, at a local max Laplacian f <= 0` |
+| **Second-derivative test along rays (counterexample)** | `f = (y - x**2)*(y - 3*x**2) has a local min at 0 along every line through the origin but is not a local min (negative between the parabolas); D = 0 at 0` |
+| **Quadratic form classification (2 variables)** | `a*x**2 + 2*b*x*y + c*y**2: positive definite iff a > 0 and a*c - b**2 > 0; indefinite iff a*c - b**2 < 0; semidefinite singular iff a*c = b**2` |
+| **Completing the square (2 variables)** | `a*x**2 + 2*b*x*y + c*y**2 = a*(x + (b/a)*y)**2 + ((a*c - b**2)/a)*y**2 for a != 0` |
+| **Critical points of a quadratic function** | `f = (1/2) x^T A x - b^T x + c, A symmetric: grad f = A x - b, Hess = A; A nonsingular -> unique critical point x* = A**(-1) b, f(x*) = c - (1/2) b^T A**(-1) b` |
+| **Minimum of positive definite quadratic** | `A positive definite -> min over R**n of (1/2) x^T A x - b^T x equals -(1/2) b^T A**(-1) b at x = A**(-1) b` |
+| **Least squares normal equations (critical points)** | `f(x) = (1/2)\|A x - b\|**2: grad f = A^T (A x - b) = 0 -> A^T A x = A^T b; Hess = A^T A positive semidefinite, global minimizers = solutions of the normal equations` |
+| **Strict vs non-strict local extremum** | `D > 0 with f_xx > 0 gives strict min; D = 0 may give a non-strict min, e.g. (x+y)**2 has min 0 along the whole line y = -x` |
+| **Higher-order test in one direction (degenerate case)** | `if h^T H h = 0 along a direction h, compare f along curves x0 + t*h + t**2*k to the next-order terms (cubic/quartic form) to decide` |
+| **Fourth-order test for degenerate minima** | `grad f = 0, H = 0 and the quartic form of the Taylor polynomial positive for all h != 0 -> strict local min (f = x**4 + y**4)` |
+| **Cubic form degenerate case** | `grad f = 0, H = 0 and the cubic form of the Taylor polynomial not identically zero -> not an extremum (cubic changes sign: x**3, x**3-3*x*y**2)` |
+| **Level sets near a critical point** | `near a nondegenerate min of a function of 2 variables level curves f = c are ellipses; near a nondegenerate saddle, hyperbolas with asymptotes along the null directions h^T H h = 0` |
+| **Saddle asymptote directions (2 variables)** | `D < 0: the null directions of h^T H h are h = (1, m) with f_yy*m**2 + 2*f_xy*m + f_xx = 0, m = (-f_xy +- sqrt(-D))/f_yy` |
+| **Monkey saddle** | `f = x**3 - 3*x*y**2 = Re (x + i*y)**3 has a degenerate critical point at 0 with 3 ups and 3 downs (index of grad field -2), D = 0 there` |
+| **Index of an isolated critical point in the plane (Poincare-Hopf)** | `ind = sign(D) for nondegenerate: +1 for min, max; -1 for saddle; for the sphere sum of indices = chi = 2` |
+| **Lagrange test preview** | `constrained extrema require the bordered Hessian (see Constrained optimization parts), not Hess f alone` |
+| **Gradient ascent direction** | `grad f(x0) != 0 -> f increases fastest in direction grad f/\|grad f\| with rate \|grad f\|; no extremum at x0` |
+| **Perturbation of a nondegenerate minimizer** | `x*(eps) minimizes f(x) + eps*g(x), Hess f(x*) positive definite -> dx*/d eps = -[Hess f]**(-1) grad g at eps = 0` |
+| **Value of the extremum under a perturbation** | `v(eps) = min_x f(x,eps) -> dv/d eps = f_eps(x*(eps), eps) (envelope theorem) and d2v/d eps2 = f_(eps eps) - f_(eps x) [f_xx]**(-1) f_(x eps)` |
+| **Number of critical points (Bezout-type bound)** | `a polynomial f in 2 variables of degree d has at most (d-1)**2 isolated critical points (grad f = 0 is two equations of degree d-1)` |
+| **Mountain pass theorem (informal)** | `two strict local minima of a coercive C1 function satisfying Palais-Smale have a third critical point (saddle) with value min over paths of the max along the path` |
+| **Critical points of a product f(x)*g(y)** | `f'(x) g(y) = 0 and f(x) g'(y) = 0; Hess = [[f'' g, f' g'],[f' g', f g'']]; at critical points with f' = g' = 0: D = f g f'' g''` |
+| **Critical points of a sum f(x) + g(y)** | `f'(x) = 0 and g'(y) = 0 independently; Hess = diag(f'', g''); min iff f'' > 0 and g'' > 0, max iff both < 0, saddle if signs differ` |
+| **Critical points of f(x**2 + y**2)** | `f'(r**2) * (2x, 2y) = 0: origin, and the circles r**2 = c where f'(c) = 0; Hess at origin = 2 f'(0) I` |
+| **Critical points of f(a.x) (ridge function)** | `grad = f'(a.x) a: a ridge function has no isolated critical points; whole hyperplanes a.x = c with f'(c) = 0; Hess = f''(a.x) a a^T (rank 1)` |
+
+### 54.2 Classification of critical points of standard functions of two variables (second partial derivative test, machine-checked)
+
+#### 54.2.1 Worked classification table
+
+| Expression | Test result (f_xx, D = f_xx*f_yy - f_xy**2, conclusion, value) |
+|:---|:---|
+| `x**2 + y**2 at (0,0)` | `critical point, f_xx = 2, D = 4 -> strict local minimum, f = 0` |
+| `x**2 - y**2 at (0,0)` | `critical point, f_xx = 2, D = -4 -> saddle point, f = 0` |
+| `x*y at (0,0)` | `critical point, f_xx = 0, D = -1 -> saddle point, f = 0` |
+| `x**3 - 3*x*y**2 (monkey saddle) at (0,0)` | `critical point, f_xx = 0, D = 0 -> D = 0, inconclusive; monkey saddle (not an extremum), f = 0` |
+| `x**4 + y**4 at (0,0)` | `critical point, f_xx = 0, D = 0 -> D = 0, test inconclusive; direct check: global strict min, f = 0` |
+| `x**2 + y**2 + x*y at (0,0)` | `critical point, f_xx = 2, D = 3 -> strict local minimum, f = 0` |
+| `x**2 + 3*y**2 - 2*x + 6*y at (1,-1)` | `critical point, f_xx = 2, D = 12 -> strict local minimum, f = -4` |
+| `x**2 - x*y + y**2 - 3*x at (2,1)` | `critical point, f_xx = 2, D = 3 -> strict local minimum, f = -3` |
+| `x**3 + y**3 - 3*x*y at (0,0)` | `critical point, f_xx = 0, D = -9 -> saddle point, f = 0` |
+| `x**3 + y**3 - 3*x*y at (1,1)` | `critical point, f_xx = 6, D = 27 -> strict local minimum, f = -1` |
+| `x**3 - 3*x + y**2 at (1,0)` | `critical point, f_xx = 6, D = 12 -> strict local minimum, f = -2` |
+| `x**3 - 3*x + y**2 at (-1,0)` | `critical point, f_xx = -6, D = -12 -> saddle point, f = 2` |
+| `x**3 - 3*x + y**3 - 3*y at (1,1)` | `critical point, f_xx = 6, D = 36 -> strict local minimum, f = -4` |
+| `x**3 - 3*x + y**3 - 3*y at (-1,-1)` | `critical point, f_xx = -6, D = 36 -> strict local maximum, f = 4` |
+| `x**3 - 3*x + y**3 - 3*y at (1,-1)` | `critical point, f_xx = 6, D = -36 -> saddle point, f = 0` |
+| `x**3 - 3*x + y**3 - 3*y at (-1,1)` | `critical point, f_xx = -6, D = -36 -> saddle point, f = 0` |
+| `x**4 - 2*x**2 + y**2 at (0,0)` | `critical point, f_xx = -4, D = -8 -> saddle point, f = 0` |
+| `x**4 - 2*x**2 + y**2 at (1,0)` | `critical point, f_xx = 8, D = 16 -> strict local minimum, f = -1` |
+| `x**4 - 2*x**2 + y**2 at (-1,0)` | `critical point, f_xx = 8, D = 16 -> strict local minimum, f = -1` |
+| `x**4 + y**4 - 4*x*y at (0,0)` | `critical point, f_xx = 0, D = -16 -> saddle point, f = 0` |
+| `x**4 + y**4 - 4*x*y at (1,1)` | `critical point, f_xx = 12, D = 128 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 4*x*y at (-1,-1)` | `critical point, f_xx = 12, D = 128 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (0,0)` | `critical point, f_xx = -4, D = 16 -> strict local maximum, f = 0` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (1,1)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (-1,-1)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (1,-1)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (-1,1)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -2` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (1,0)` | `critical point, f_xx = 8, D = -32 -> saddle point, f = -1` |
+| `x**4 + y**4 - 2*x**2 - 2*y**2 at (0,1)` | `critical point, f_xx = -4, D = -32 -> saddle point, f = -1` |
+| `(x**2 + y**2)**2 - 2*(x**2 - y**2) at (0,0)` | `critical point, f_xx = -4, D = -16 -> saddle point, f = 0` |
+| `(x**2 + y**2)**2 - 2*(x**2 - y**2) at (1,0)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -1` |
+| `(x**2 + y**2)**2 - 2*(x**2 - y**2) at (-1,0)` | `critical point, f_xx = 8, D = 64 -> strict local minimum, f = -1` |
+| `2*x**3 - 6*x*y + 3*y**2 at (0,0)` | `critical point, f_xx = 0, D = -36 -> saddle point, f = 0` |
+| `2*x**3 - 6*x*y + 3*y**2 at (1,1)` | `critical point, f_xx = 12, D = 36 -> strict local minimum, f = -1` |
+| `x**3 + 3*x*y**2 - 15*x - 12*y at (2,1)` | `critical point, f_xx = 12, D = 108 -> strict local minimum, f = -28` |
+| `x**3 + 3*x*y**2 - 15*x - 12*y at (-2,-1)` | `critical point, f_xx = -12, D = 108 -> strict local maximum, f = 28` |
+| `x**3 + 3*x*y**2 - 15*x - 12*y at (1,2)` | `critical point, f_xx = 6, D = -108 -> saddle point, f = -26` |
+| `x**3 + 3*x*y**2 - 15*x - 12*y at (-1,-2)` | `critical point, f_xx = -6, D = -108 -> saddle point, f = 26` |
+| `x**2 + y**4 at (0,0)` | `critical point, f_xx = 2, D = 0 -> D = 0, test inconclusive; direct check: global strict min, f = 0` |
+| `x**2 + y**3 at (0,0)` | `critical point, f_xx = 2, D = 0 -> D = 0, test inconclusive; direct check: saddle-like (not an extremum, f(0,-t)<0<f(0,t)), f = 0` |
+| `x*y + 1/x + 1/y (x,y > 0) at (1,1)` | `critical point, f_xx = 2, D = 3 -> strict local minimum, f = 3` |
+| `ln(x) + ln(y) - x - y (x,y > 0) at (1,1)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = -2` |
+| `e**(-x**2 - y**2) at (0,0)` | `critical point, f_xx = -2, D = 4 -> strict local maximum, f = 1` |
+| `ln(1 + x**2 + y**2) at (0,0)` | `critical point, f_xx = 2, D = 4 -> strict local minimum, f = 0` |
+| `sin(x)*sin(y) at (0,0)` | `critical point, f_xx = 0, D = -1 -> saddle point, f = 0` |
+| `sin(x)*sin(y) at (pi/2,pi/2)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 1` |
+| `sin(x)*sin(y) at (pi/2,-pi/2)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -1` |
+| `sin(x)*sin(y) at (-pi/2,-pi/2)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 1` |
+| `sin(x)*sin(y) at (-pi/2,pi/2)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -1` |
+| `sin(x)*cos(y) at (pi/2,0)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 1` |
+| `sin(x)*cos(y) at (pi/2,pi)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -1` |
+| `sin(x)*cos(y) at (0,pi/2)` | `critical point, f_xx = 0, D = -1 -> saddle point, f = 0` |
+| `sin(x)*cos(y) at (-pi/2,0)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -1` |
+| `sin(x) + sin(y) at (pi/2,pi/2)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 2` |
+| `sin(x) + sin(y) at (-pi/2,-pi/2)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -2` |
+| `sin(x) + sin(y) at (pi/2,-pi/2)` | `critical point, f_xx = -1, D = -1 -> saddle point, f = 0` |
+| `cos(x) + cos(y) at (0,0)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 2` |
+| `cos(x) + cos(y) at (pi,pi)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -2` |
+| `cos(x) + cos(y) at (0,pi)` | `critical point, f_xx = -1, D = -1 -> saddle point, f = 0` |
+| `cos(x)*cos(y) at (0,0)` | `critical point, f_xx = -1, D = 1 -> strict local maximum, f = 1` |
+| `cos(x)*cos(y) at (pi,0)` | `critical point, f_xx = 1, D = 1 -> strict local minimum, f = -1` |
+| `cos(x)*cos(y) at (pi/2,pi/2)` | `critical point, f_xx = 0, D = -1 -> saddle point, f = 0` |
+| `sin(x)*sin(y)*sin(x+y) on 0<x,y<pi at (pi/3,pi/3)` | `critical point, f_xx = -989/571, D = 9/4 -> strict local maximum, f = 3*sqrt(3)/8` |
+| `x**2*y**2 - x**2 - y**2 at (0,0)` | `critical point, f_xx = -2, D = 4 -> strict local maximum, f = 0` |
+| `x**2 + y**2 - x**2*y at (0,0)` | `critical point, f_xx = 2, D = 4 -> strict local minimum, f = 0` |
+| `x**2 + y**2 - x**2*y at (sqrt(2),1)` | `critical point, f_xx = 0, D = -8 -> saddle point, f = 1` |
+| `x**2 + y**2 - x**2*y at (-sqrt(2),1)` | `critical point, f_xx = 0, D = -8 -> saddle point, f = 1` |
+| `x**3 - 12*x*y + 8*y**3 at (0,0)` | `critical point, f_xx = 0, D = -144 -> saddle point, f = 0` |
+| `x**3 - 12*x*y + 8*y**3 at (2,1)` | `critical point, f_xx = 12, D = 432 -> strict local minimum, f = -8` |
+| `x*e**(-x**2 - y**2) at (1/sqrt(2),0)` | `critical point, f_xx = -2177/1269, D = 2531/1720 -> strict local maximum, f = e**(-1/2)/sqrt(2)` |
+| `x*e**(-x**2 - y**2) at (-1/sqrt(2),0)` | `critical point, f_xx = 2177/1269, D = 2531/1720 -> strict local minimum, f = -e**(-1/2)/sqrt(2)` |
+| `x*y*e**(-x**2 - y**2) at (0,0)` | `critical point, f_xx = 0, D = -1 -> saddle point, f = 0` |
+| `x*y*e**(-x**2 - y**2) at (1/sqrt(2),1/sqrt(2))` | `critical point, f_xx = -607/825, D = 275/508 -> strict local maximum, f = 1/(2*e)` |
+| `x*y*e**(-x**2 - y**2) at (1/sqrt(2),-1/sqrt(2))` | `critical point, f_xx = 607/825, D = 275/508 -> strict local minimum, f = -1/(2*e)` |
+| `(x**2 + 3*y**2)*e**(1 - x**2 - y**2) at (0,0)` | `critical point, f_xx = 8867/1631, D = 68363/771 -> strict local minimum, f = 0` |
+| `(x**2 + 3*y**2)*e**(1 - x**2 - y**2) at (0,1)` | `critical point, f_xx = -4, D = 48 -> strict local maximum, f = 3` |
+| `(x**2 + 3*y**2)*e**(1 - x**2 - y**2) at (0,-1)` | `critical point, f_xx = -4, D = 48 -> strict local maximum, f = 3` |
+| `(x**2 + 3*y**2)*e**(1 - x**2 - y**2) at (1,0)` | `critical point, f_xx = -4, D = -16 -> saddle point, f = 1` |
+| `(x**2 + 3*y**2)*e**(1 - x**2 - y**2) at (-1,0)` | `critical point, f_xx = -4, D = -16 -> saddle point, f = 1` |
+| `x**2*y*(2 - x - y) at (1,1/2)` | `critical point, f_xx = -3/2, D = 2 -> strict local maximum, f = 1/4` |
+| `x*y*(1 - x - y) at (1/3,1/3)` | `critical point, f_xx = -2/3, D = 1/3 -> strict local maximum, f = 1/27` |
+| `x**2 + y**2 + 2*x*y - 4 (degenerate valley) at (0,0)` | `critical point, f_xx = 2, D = 0 -> D = 0, inconclusive; non-strict global min along line y = -x, f = -4` |
+| `(x**2 + y**2 - 1)**2 at (0,0)` | `critical point, f_xx = -4, D = 16 -> strict local maximum, f = 1` |
+| `(x**2 + y**2 - 1)**2 at (1,0)` | `critical point, f_xx = 8, D = 0 -> D = 0, inconclusive; non-strict global min on whole circle x**2+y**2=1, f = 0` |
+| `x**4 - x**2 + y**4 - y**2 + x*y at (0,0)` | `critical point, f_xx = -2, D = 3 -> strict local maximum, f = 0` |
+| `x**2 - 4*x*y + y**2 + 6*x + 4*y at (7/3,8/3)` | `critical point, f_xx = 2, D = -12 -> saddle point, f = 37/3` |
+| `e**x*cos(y)` | `grad = e**x*(cos y, -sin y) never 0 (e**x > 0 and cos, sin not both 0): no critical points, hence no local extrema; Hess = e**x*[[cos y, -sin y],[-sin y, -cos y]], D = -e**(2x) < 0 everywhere` |
+| `e**x*sin(y)` | `no critical points; D = -e**(2x) < 0 everywhere (harmonic function)` |
+| `x*e**y` | `grad = (e**y, x*e**y) never 0 (e**y > 0): no critical points` |
+| `x + y` | `grad = (1,1) never 0: no critical points; linear functions have only boundary extrema` |
+| `x**2*y` | `grad = (2*x*y, x**2) = 0 iff x = 0: critical set is the y-axis; D = f_xx*f_yy - f_xy**2 = 2*y*0 - 4*x**2 = 0 on it: inconclusive; f = 0 on the axis, f > 0 for y > 0 off-axis and f < 0 for y < 0: non-strict local min on y > 0, non-strict local max on y < 0, saddle-like at origin` |
+| `x**2*y (D off the critical set)` | `D = -4*x**2 < 0 for all x != 0: no critical points there; D = 0 only on the y-axis` |
+| `x**3 + y**3` | `grad = (3*x**2, 3*y**2) = 0 only at 0; Hess = 0 there (D = 0): not an extremum since f(t,t) = 2*t**3 changes sign` |
+| `(y - x**2)*(y - 3*x**2)` | `critical point (0,0) with Hess = [[0,0],[0,2]] (D = 0): not a local min although f(t*cos a, t*sin a) has a local min at t = 0 for every a (f(x, 2*x**2) = -x**4 < 0)` |
+| `x**4 + y**4 - 4*x*y (global)` | `global min -2 attained exactly at (1,1) and (-1,-1) (f is coercive); (0,0) is a saddle with D = -16` |
+| `f = x**2 + y**2 - 2*x*y (degenerate valley)` | `= (x-y)**2: critical set is the whole line y = x, Hess = [[2,-2],[-2,2]], D = 0, eigenvalues 0 and 4; non-strict global min 0` |
+
+### 54.3 Definiteness of symmetric matrices by leading principal minors and eigenvalues (Sylvester criteria, machine-checked)
+
+#### 54.3.1 Worked matrices
+
+| Expression | Minors, eigenvalues, class |
+|:---|:---|
+| `A = [[2,0],[0,3]]` | `leading principal minors 2, 6; eigenvalues approx 2, 3 -> positive definite` |
+| `A = [[2,1],[1,2]]` | `leading principal minors 2, 3; eigenvalues approx 1, 3 -> positive definite` |
+| `A = [[1,2],[2,1]]` | `leading principal minors 1, -3; eigenvalues approx -1, 3 -> indefinite` |
+| `A = [[-2,1],[1,-2]]` | `leading principal minors -2, 3; eigenvalues approx -3, -1 -> negative definite` |
+| `A = [[1,1],[1,1]]` | `leading principal minors 1, 0; eigenvalues approx 1.233e-32, 2 -> positive semidefinite singular` |
+| `A = [[0,1],[1,0]]` | `leading principal minors 0, -1; eigenvalues approx -1, 1 -> indefinite` |
+| `A = [[2,-1,0],[-1,2,-1],[0,-1,2]]` | `leading principal minors 2, 3, 4; eigenvalues approx 0.5858, 2, 3.414 -> positive definite` |
+| `A = [[1,2,3],[2,5,4],[3,4,9]]` | `leading principal minors 1, 1, -4; eigenvalues approx -0.1254, 2.533, 12.59 -> indefinite` |
+| `A = [[1,1,1],[1,1,1],[1,1,1]]` | `leading principal minors 1, 0, 0; eigenvalues approx -3.755e-17, 0, 3 -> positive semidefinite singular` |
+| `A = [[2,1,1],[1,2,1],[1,1,2]]` | `leading principal minors 2, 3, 4; eigenvalues approx 1, 1, 4 -> positive definite` |
+| `A = [[1,0,0],[0,-1,0],[0,0,-1]]` | `leading principal minors 1, -1, 1; eigenvalues approx -1, -1, 1 -> indefinite` |
+| `A = [[-2,1,0],[1,-2,1],[0,1,-2]]` | `leading principal minors -2, 3, -4; eigenvalues approx -3.414, -2, -0.5858 -> negative definite` |
+| `A = [[0,0,0],[0,1,0],[0,0,-1]]` | `leading principal minors 0, 0, 0; eigenvalues approx -1, 0, 1 -> indefinite` |
+| `A = [[4,2,0,0],[2,4,2,0],[0,2,4,2],[0,0,2,4]]` | `leading principal minors 4, 12, 32, 80; eigenvalues approx 0.7639, 2.764, 5.236, 7.236 -> positive definite` |
+| `A = [[1,2],[2,4]]` | `leading principal minors 1, 0; eigenvalues approx 0, 5 -> positive semidefinite singular` |
+| `A = [[3,1],[1,-1]]` | `leading principal minors 3, -4; eigenvalues approx -1.236, 3.236 -> indefinite` |
+| `A = [[5,3],[3,2]]` | `leading principal minors 5, 1; eigenvalues approx 0.1459, 6.854 -> positive definite` |
+| `A = [[1,3],[3,1]]` | `leading principal minors 1, -8; eigenvalues approx -2, 4 -> indefinite` |
+| `A = [[2,-2],[-2,2]]` | `leading principal minors 2, 0; eigenvalues approx 2.465e-32, 4 -> positive semidefinite singular` |
+| `A = [[6,2,1],[2,3,1],[1,1,1]]` | `leading principal minors 6, 14, 9; eigenvalues approx 0.5789, 2.133, 7.288 -> positive definite` |
+
+### 54.4 Absolute extrema on closed bounded regions: worked problems (Paul's Online Math Notes Calculus III absolute extrema pattern, grid-verified)
+
+#### 54.4.1 Worked absolute-extrema problems
+
+| Expression | Interior critical points, boundary analysis, absolute max and min |
+|:---|:---|
+| `f = x**2 + y**2 on the disk x**2 + y**2 <= 4` | `abs min 0 at (0,0) (interior critical point); abs max 4 on the whole circle x**2+y**2=4` |
+| `f = x*y on the unit disk` | `interior (0,0) saddle, value 0; boundary f = sin(2t)/2; abs max 1/2 at (1/sqrt2,1/sqrt2) and (-1/sqrt2,-1/sqrt2); abs min -1/2 at (1/sqrt2,-1/sqrt2) and (-1/sqrt2,1/sqrt2)` |
+| `f = x + y on the unit disk` | `no interior critical point; boundary f = cos t + sin t; abs max sqrt2 at (1/sqrt2,1/sqrt2), abs min -sqrt2 at (-1/sqrt2,-1/sqrt2)` |
+| `f = x**2 + 2*y**2 - x on the unit disk` | `interior critical (1/2,0), f = -1/4; boundary f = 2 - x**2 - x on [-1,1]; abs min -1/4 at (1/2,0); abs max 9/4 at (-1/2,+-sqrt3/2)` |
+| `f = x**2 - y**2 on the square [-1,1]x[-1,1]` | `interior (0,0) saddle; abs max 1 at (+-1,0), abs min -1 at (0,+-1)` |
+| `f = x**2 + y**2 - 2*x on the square [-1,1]x[-1,1]` | `critical point (1,0) lies on the boundary x = 1; abs min -1 at (1,0); abs max 4 at (-1,+-1)` |
+| `f = x**2 - 2*x*y + 2*y on the rectangle 0<=x<=3, 0<=y<=2` | `interior critical point (1,1) is a saddle (f = 1); edges: y=0 gives x**2, y=2 gives (x-2)**2, x=0 gives 2*y, x=3 gives 9-4*y; abs min 0 at (0,0) and (2,2); abs max 9 at (3,0)` |
+| `f = x*y on the triangle x,y>=0, x+y<=1` | `abs min 0 on the axes edges x = 0 or y = 0; abs max 1/4 at (1/2,1/2) on the hypotenuse` |
+| `f = x*y*(1 - x - y) on the triangle x,y>=0, x+y<=1` | `f = 0 on the whole boundary; interior critical (1/3,1/3); abs max 1/27, abs min 0` |
+| `f = x + 2*y on the triangle x,y>=0, x+y<=1` | `abs min 0 at (0,0); abs max 2 at vertex (0,1)` |
+| `f = x**2 + y**2 on the triangle x,y>=0, x+y<=2` | `abs min 0 at (0,0); abs max 4 at vertices (2,0) and (0,2)` |
+| `f = (x - 1)**2 + (y - 1)**2 on the triangle x,y>=0, x+y<=1` | `distance**2 to (1,1): abs min 1/2 at (1/2,1/2) on the hypotenuse; abs max 2 at (0,0)` |
+| `f = x**2 + 4*y**2 on the ellipse region x**2/4 + y**2 <= 1` | `abs min 0 at the origin; boundary x = 2 cos t, y = sin t gives f = 4 (constant): abs max 4 on the whole ellipse` |
+| `f = x**2*y on the unit disk` | `interior critical set x = 0 (value 0); boundary f = (1 - y**2)*y: critical y = +-1/sqrt3; abs max 2/(3*sqrt3) at (+-sqrt(2/3),1/sqrt3); abs min -2/(3*sqrt3) at (+-sqrt(2/3),-1/sqrt3)` |
+| `f = x**3 - 3*x + y**2 on the square [-2,2]x[-2,2]` | `interior critical (1,0) local min f = -2 and (-1,0) saddle f = 2; on the edge x = -2: f = -2 + y**2 >= -2; abs min -2 at (1,0) and at (-2,0); abs max 6 at (2,+-2) and (-1,+-2)` |
+| `f = x**2 + y**2 - x*y on the unit disk` | `interior (0,0) min 0; boundary f = 1 - sin(2t)/2 in [1/2, 3/2]; abs max 3/2 at (1/sqrt2,-1/sqrt2) and (-1/sqrt2,1/sqrt2)` |
+| `f = x + y - x**2 - y**2 on the square [0,1]x[0,1]` | `interior critical (1/2,1/2) abs max 1/2; abs min 0 at the four corners` |
+| `f = 4*x*y - x**4 - y**4 on the square [0,2]x[0,2]` | `interior critical (1,1) abs max 2; corners give f(2,0) = f(0,2) = -16, f(2,2) = -16, f(0,0) = 0; abs min -16 at (2,0), (0,2) and (2,2)` |
+
+### 54.5 Diagonal quadratic examples by parameter (machine-checked)
+
+#### 54.5.1 Diagonal quadratics
+
+| Expression | Classification at the origin |
+|:---|:---|
+| `f = 1*x**2 + (2)*y**2 at (0,0)` | `strict min (D = 8 > 0, f_xx > 0)` |
+| `f = 1*x**2 + (-1)*y**2 at (0,0)` | `saddle (D = -4 < 0)` |
+| `f = 2*x**2 + (3)*y**2 at (0,0)` | `strict min (D = 24 > 0, f_xx > 0)` |
+| `f = 1*x**2 + (0)*y**2 at (0,0)` | `D = 0, f = x**2: non-strict global min along the whole y-axis; test inconclusive` |
+| `f = -1*x**2 + (-3)*y**2 at (0,0)` | `strict max (D = 12 > 0, f_xx = -2 < 0)` |
+| `f = 3*x**2 + (-2)*y**2 at (0,0)` | `saddle (D = -24 < 0)` |
+
+---
+
+## Part 55 — Standard Optimization Test Functions: Formulas, Gradients, Hessians, Minima
+
+> **Sources.** Wikipedia Test functions for optimization, Virtual Library of Simulation Experiments sfu.ca/~ssurjano
+
+> **Scope.** gradients, Hessians, global and notable local minima of the standard benchmark functions; all gradients and Hessians machine-checked by central finite differences at random points; minima refined by Newton iteration
+
+### 55.1 Gradients, Hessians and minima of the standard optimization test functions (Wikipedia Test functions for optimization, sfu.ca/~ssurjano, machine-checked by finite differences)
+
+#### 55.1.1 Sphere
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Sphere: f(x)` | `sum_(i=1..d) x_i**2, convex, unimodal` |
+| `Sphere: gradient` | `2*x` |
+| `Sphere: Hessian` | `2*I (constant)` |
+| `Sphere: global minimum` | `f = 0 at x = 0; condition number of the Hessian 1 (gradient descent with step 1/2 converges in one step)` |
+
+#### 55.1.2 Rosenbrock 2D
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Rosenbrock 2D: f(x,y)` | `(1 - x)**2 + 100*(y - x**2)**2 (banana valley)` |
+| `Rosenbrock 2D: gradient` | `(-2*(1 - x) - 400*x*(y - x**2), 200*(y - x**2))` |
+| `Rosenbrock 2D: Hessian` | `[[2 - 400*y + 1200*x**2, -400*x],[-400*x, 200]]` |
+| `Rosenbrock 2D: global minimum` | `f = 0 at (1,1) only; Hessian there [[802,-400],[-400,200]], det = 400, eigenvalues (1002 +- sqrt(1002**2 - 1600))/2 approx 1001.6 and 0.3994, condition number approx 2508` |
+| `Rosenbrock 2D: valley` | `f_y = 0 on the parabola y = x**2, along which f = (1 - x)**2` |
+| `Rosenbrock 2D: standard start (-1.2,1)` | `f = 24.2, grad = (-215.6,-88), Hessian [[1330,480],[480,200]] (positive definite), pure Newton step -H**(-1)*grad = (0.02472, 0.38067)` |
+
+#### 55.1.3 Rosenbrock nD
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Rosenbrock nD: f(x)` | `sum_(i=1..d-1) [100*(x_(i+1) - x_i**2)**2 + (1 - x_i)**2]` |
+| `Rosenbrock nD: gradient` | `g_i = -400*x_i*(x_(i+1) - x_i**2) - 2*(1 - x_i) [i < d] + 200*(x_i - x_(i-1)**2) [i > 1]` |
+| `Rosenbrock nD: Hessian` | `tridiagonal: H_ii = 1200*x_i**2 - 400*x_(i+1) + 2 [i < d] + 200 [i > 1], H_(i,i+1) = H_(i+1,i) = -400*x_i` |
+| `Rosenbrock nD: global minimum` | `f = 0 at x = (1,...,1)` |
+| `Rosenbrock nD: second local minimum (d = 4..7)` | `for d = 4 a non-global local minimum with positive definite Hessian exists near (-0.7757,0.6131,0.3821,0.1460), f approx 3.7014 (found by Newton, verified: gradient 0, Hessian positive definite)` |
+
+#### 55.1.4 Himmelblau
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Himmelblau: f(x,y)` | `(x**2 + y - 11)**2 + (x + y**2 - 7)**2` |
+| `Himmelblau: gradient` | `(4*x*(x**2 + y - 11) + 2*(x + y**2 - 7), 2*(x**2 + y - 11) + 4*y*(x + y**2 - 7))` |
+| `Himmelblau: Hessian` | `[[12*x**2 + 4*y - 42, 4*x + 4*y],[4*x + 4*y, 12*y**2 + 4*x - 26]]` |
+| `Himmelblau: four global minima` | `f = 0 at (3,2), (-2.805118,3.131313), (-3.779310,-3.283186), (3.584428,-1.848127); Hessian positive definite at each` |
+| `Himmelblau: local maximum` | `f = 181.6165 at (-0.270845,-0.923039); Hessian negative definite` |
+| `Himmelblau: four saddle points` | `(-3.073026,-0.081353) f = 104.0152; (-0.127961,-1.953715) f = 178.3372; (0.086678,2.884255) f = 67.7192; (3.385154,0.073852) f = 13.3119; Hessian indefinite; 9 critical points in all (4 min, 1 max, 4 saddles)` |
+
+#### 55.1.5 Booth
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Booth: f(x,y)` | `(x + 2*y - 7)**2 + (2*x + y - 5)**2` |
+| `Booth: gradient` | `(10*x + 8*y - 34, 8*x + 10*y - 38)` |
+| `Booth: Hessian` | `[[10,8],[8,10]] constant, eigenvalues 18 and 2` |
+| `Booth: global minimum` | `f = 0 at (1,3) (unique, f is a convex quadratic)` |
+
+#### 55.1.6 Matyas
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Matyas: f(x,y)` | `0.26*(x**2 + y**2) - 0.48*x*y` |
+| `Matyas: gradient` | `(0.52*x - 0.48*y, 0.52*y - 0.48*x)` |
+| `Matyas: Hessian` | `[[0.52,-0.48],[-0.48,0.52]] constant, eigenvalues 1.00 and 0.04 (condition number 25)` |
+| `Matyas: global minimum` | `f = 0 at (0,0) (unique)` |
+
+#### 55.1.7 Beale
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Beale: f(x,y)` | `(1.5 - x + x*y)**2 + (2.25 - x + x*y**2)**2 + (2.625 - x + x*y**3)**2 (standard three-term form)` |
+| `Beale: gradient` | `with a_k = c_k - x + x*y**k, c = (1.5, 2.25, 2.625): f_x = 2*sum_k a_k*(y**k - 1), f_y = 2*sum_k a_k*k*x*y**(k-1)` |
+| `Beale: Hessian` | `f_xx = 2*sum_k (y**k - 1)**2; f_xy = 2*sum_k k*y**(k-1)*(x*(y**k - 1) + a_k); f_yy = 2*sum_k [(k*x*y**(k-1))**2 + a_k*k*(k-1)*x*y**(k-2)]` |
+| `Beale: global minimum` | `f = 0 at (3, 1/2); Hessian there positive definite; sharp peaks at the corners of [-4.5,4.5]**2` |
+| `Beale: Beale-type two-term variant` | `dropping the c_3 term gives f = (1.5 - x + x*y)**2 + (2.25 - x + x*y**2)**2, also zero at (3, 1/2)` |
+
+#### 55.1.8 Goldstein-Price
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Goldstein-Price: f(x,y)` | `A(x,y)*B(x,y), A = 1 + (x + y + 1)**2*(19 - 14*x + 3*x**2 - 14*y + 6*x*y + 3*y**2), B = 30 + (2*x - 3*y)**2*(18 - 32*x + 12*x**2 + 48*y - 36*x*y + 27*y**2)` |
+| `Goldstein-Price: gradient` | `grad f = B*grad A + A*grad B; with u = x+y+1, P = 19-14x+3x**2-14y+6xy+3y**2, v = 2x-3y, Q = 18-32x+12x**2+48y-36xy+27y**2: A_x = A_y-contribution 2*u*P + u**2*(-14+6x+6y) for both A_x and A_y; B_x = 4*v*Q + v**2*(-32+24x-36y), B_y = -6*v*Q + v**2*(48-36x+54y)` |
+| `Goldstein-Price: Hessian` | `H = B*Hess A + A*Hess B + grad A grad B^T + grad B grad A^T` |
+| `Goldstein-Price: global minimum` | `f = 3 at (0,-1); other local minima at (-0.6,-0.4) with f = 30, (1.2,0.8) with f = 840, (1.8,0.2) with f = 84 (standard values, verified by Newton below)` |
+
+#### 55.1.9 Three-hump camel
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Three-hump camel: f(x,y)` | `2*x**2 - 1.05*x**4 + x**6/6 + x*y + y**2` |
+| `Three-hump camel: gradient` | `(4*x - 4.2*x**3 + x**5 + y, x + 2*y)` |
+| `Three-hump camel: Hessian` | `[[4 - 12.6*x**2 + 5*x**4, 1],[1, 2]]` |
+| `Three-hump camel: global minimum` | `f = 0 at (0,0), Hessian [[4,1],[1,2]], det 7` |
+| `Three-hump camel: local minima` | `two further local minima at +-(1.7476,-0.8738) with f = 0.2986 (y = -x/2 on the critical curve)` |
+
+#### 55.1.10 Six-hump camel
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Six-hump camel: f(x,y)` | `(4 - 2.1*x**2 + x**4/3)*x**2 + x*y + (-4 + 4*y**2)*y**2` |
+| `Six-hump camel: gradient` | `(8*x - 8.4*x**3 + 2*x**5 + y, x - 8*y + 16*y**3)` |
+| `Six-hump camel: Hessian` | `[[8 - 25.2*x**2 + 10*x**4, 1],[1, -8 + 48*y**2]]` |
+| `Six-hump camel: global minima` | `f = -1.031628 at (0.089842,-0.712656) and (-0.089842,0.712656)` |
+
+#### 55.1.11 McCormick
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `McCormick: f(x,y)` | `sin(x + y) + (x - y)**2 - 1.5*x + 2.5*y + 1` |
+| `McCormick: gradient` | `(cos(x + y) + 2*(x - y) - 1.5, cos(x + y) - 2*(x - y) + 2.5)` |
+| `McCormick: Hessian` | `[[2 - sin(x+y), -2 - sin(x+y)],[-2 - sin(x+y), 2 - sin(x+y)]]` |
+| `McCormick: global minimum` | `x + y = -2*pi/3, x - y = 1: (x,y) = ((1 - 2*pi/3)/2, -(1 + 2*pi/3)/2) = (-0.54720,-1.54720), f = -1.913223` |
+
+#### 55.1.12 Easom
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Easom: f(x,y)` | `-cos(x)*cos(y)*exp(-((x - pi)**2 + (y - pi)**2))` |
+| `Easom: gradient` | `(cos(y)*E*(sin x + 2*(x - pi)*cos x), cos(x)*E*(sin y + 2*(y - pi)*cos y)), E = exp(-((x-pi)**2 + (y-pi)**2))` |
+| `Easom: global minimum` | `f = -1 at (pi,pi); Hessian there 3*I (positive definite); the minimum basin is tiny compared with the usual domain [-100,100]**2, elsewhere f is nearly 0 (flat)` |
+
+#### 55.1.13 Ackley
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Ackley: f(x)` | `-20*exp(-0.2*sqrt((1/d)*sum x_i**2)) - exp((1/d)*sum cos(2*pi*x_i)) + 20 + e (a = 20, b = 0.2, c = 2*pi)` |
+| `Ackley: gradient` | `g_i = (a*b/d)*exp(-b*r)*x_i/r + (c/d)*sin(c*x_i)*exp((1/d)*sum_k cos(c*x_k)), r = sqrt(sum x_k**2/d), x != 0` |
+| `Ackley: global minimum` | `f = 0 at x = 0, where f is not differentiable (cone point from sqrt(sum x**2)); many local minima near the integer lattice` |
+| `Ackley: general parameters` | `f = -a*exp(-b*r) - exp((1/d)*sum cos(c*x_i)) + a + e` |
+
+#### 55.1.14 Rastrigin
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Rastrigin: f(x)` | `10*d + sum_(i=1..d) (x_i**2 - 10*cos(2*pi*x_i))` |
+| `Rastrigin: gradient` | `2*x_i + 20*pi*sin(2*pi*x_i)` |
+| `Rastrigin: Hessian` | `diag(2 + 40*pi**2*cos(2*pi*x_i)) (separable); H(0) = (2 + 40*pi**2)*I, approx 396.8*I` |
+| `Rastrigin: global minimum` | `f = 0 at x = 0; local minima near every integer lattice point, e.g. x_i near 1 with f approx 0.99 per coordinate` |
+
+#### 55.1.15 Griewank
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Griewank: f(x)` | `1 + (1/4000)*sum x_i**2 - prod_(i=1..d) cos(x_i/sqrt(i))` |
+| `Griewank: gradient` | `g_i = x_i/2000 + (1/sqrt(i))*sin(x_i/sqrt(i))*prod_(j != i) cos(x_j/sqrt(j))` |
+| `Griewank: Hessian` | `H_ii = 1/2000 + (1/i)*cos(x_i/sqrt(i))*prod_(j != i) cos(x_j/sqrt(j)); H_ik = -(1/sqrt(i*k))*sin(x_i/sqrt(i))*sin(x_k/sqrt(k))*prod_(j != i,k) cos(x_j/sqrt(j)) (i != k)` |
+| `Griewank: global minimum` | `f = 0 at x = 0; H(0) = diag(1/2000 + 1/i), positive definite` |
+
+#### 55.1.16 Schwefel
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Schwefel: f(x)` | `418.9829*d - sum_i x_i*sin(sqrt(\|x_i\|))` |
+| `Schwefel: gradient` | `-sin(sqrt(\|x_i\|)) - (1/2)*sqrt(\|x_i\|)*cos(sqrt(\|x_i\|)) (x_i != 0)` |
+| `Schwefel: Hessian` | `diag(-sign(x_i)*(3*cos(s_i) - s_i*sin(s_i))/(4*s_i)), s_i = sqrt(\|x_i\|) (x_i != 0)` |
+| `Schwefel: global minimum` | `f approx 0 at x_i = 420.9687 (constant 418.9829 rounds the exact 418.98288727...*d), on the boundary-adjacent region of [-500,500]**d; far from the next-best local minima` |
+
+#### 55.1.17 Levy
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Levy: f(x)` | `w_i = 1 + (x_i - 1)/4; sin(pi*w_1)**2 + sum_(i=1..d-1) (w_i - 1)**2*(1 + 10*sin(pi*w_i + 1)**2) + (w_d - 1)**2*(1 + sin(2*pi*w_d)**2)` |
+| `Levy: gradient` | `(1/4)*[pi*sin(2*pi*w_1) [i = 1] + 2*(w_i - 1)*(1 + 10*sin(pi*w_i + 1)**2) + 10*pi*(w_i - 1)**2*sin(2*pi*w_i + 2) [i < d] + 2*(w_d - 1)*(1 + sin(2*pi*w_d)**2) + 2*pi*(w_d - 1)**2*sin(4*pi*w_d) [i = d]]` |
+| `Levy: global minimum` | `f = 0 at x = (1,...,1) (w = 1)` |
+
+#### 55.1.18 Branin
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Branin: f(x,y)` | `(y - b*x**2 + c*x - r)**2 + s*(1 - t)*cos(x) + s, a = 1, b = 5.1/(4*pi**2), c = 5/pi, r = 6, s = 10, t = 1/(8*pi)` |
+| `Branin: gradient` | `(2*(y - b*x**2 + c*x - r)*(c - 2*b*x) - s*(1 - t)*sin x, 2*(y - b*x**2 + c*x - r))` |
+| `Branin: Hessian` | `[[2*(c - 2*b*x)**2 - 4*b*(y - b*x**2 + c*x - r) - s*(1 - t)*cos x, 2*(c - 2*b*x)],[2*(c - 2*b*x), 2]]` |
+| `Branin: global minima` | `f = 0.397887 at (-pi, 12.275), (pi, 2.275), (3*pi, 2.475): cos x = -1 and y = b*x**2 - c*x + r make both terms minimal` |
+
+#### 55.1.19 Styblinski-Tang
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Styblinski-Tang: f(x)` | `(1/2)*sum_i (x_i**4 - 16*x_i**2 + 5*x_i)` |
+| `Styblinski-Tang: gradient` | `2*x_i**3 - 16*x_i + 5/2` |
+| `Styblinski-Tang: Hessian` | `diag(6*x_i**2 - 16) (separable)` |
+| `Styblinski-Tang: global minimum` | `each coordinate at x_i = -2.903534, f = -39.16617*d (approx)` |
+| `Styblinski-Tang: local minima` | `each coordinate also has a local minimum at x_i = 2.746803 with per-coordinate value -25.02945 (the other root of 2*x**3 - 16*x + 5/2 = 0 with positive curvature); 2**d local minima in all` |
+
+#### 55.1.20 Zakharov
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Zakharov: f(x)` | `sum x_i**2 + s**2 + s**4, s = sum_(i=1..d) 0.5*i*x_i` |
+| `Zakharov: gradient` | `2*x_i + i*s*(1 + 2*s**2)` |
+| `Zakharov: Hessian` | `2*I + ((1 + 6*s**2)/2)*v v^T, v = (1,2,...,d)` |
+| `Zakharov: global minimum` | `f = 0 at x = 0 (unique); Hessian at 0 = 2*I + (1/2) v v^T, positive definite` |
+
+#### 55.1.21 Dixon-Price
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Dixon-Price: f(x)` | `(x_1 - 1)**2 + sum_(i=2..d) i*(2*x_i**2 - x_(i-1))**2` |
+| `Dixon-Price: gradient` | `g_1 = 2*(x_1 - 1) - 4*r_2; g_j = 8*j*x_j*r_j - 2*(j+1)*r_(j+1) (r_i = 2*x_i**2 - x_(i-1), r_(d+1) := 0)` |
+| `Dixon-Price: Hessian` | `tridiagonal: H_11 = 2 + 4 [d >= 2]; H_jj = 8*j*r_j + 32*j*x_j**2 + 2*(j+1) [j < d] (j >= 2); H_dd = 8*d*r_d + 32*d*x_d**2; H_(j,j-1) = -8*j*x_j` |
+| `Dixon-Price: global minima` | `f = 0 at x_1 = 1, x_i = 2**(-(2**i - 2)/2**i): x_2 = 2**(-1/2), x_3 = 2**(-3/4), x_4 = 2**(-7/8)` |
+
+#### 55.1.22 Rotated hyper-ellipsoid
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Rotated hyper-ellipsoid: f(x)` | `sum_(i=1..d) sum_(j=1..i) x_j**2 = sum_j (d - j + 1)*x_j**2` |
+| `Rotated hyper-ellipsoid: gradient` | `g_j = 2*(d - j + 1)*x_j` |
+| `Rotated hyper-ellipsoid: Hessian` | `diag(2*d, 2*(d-1), ..., 2)` |
+| `Rotated hyper-ellipsoid: global minimum` | `f = 0 at x = 0; convex, condition number d` |
+
+#### 55.1.23 Sum of different powers
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Sum of different powers: f(x)` | `sum_(i=1..d) \|x_i\|**(i+1)` |
+| `Sum of different powers: gradient` | `g_i = (i+1)*\|x_i\|**i*sign(x_i) (C1 for i >= 1)` |
+| `Sum of different powers: Hessian` | `diag((i+1)*i*\|x_i\|**(i-1)) (continuous; singular at 0 for i >= 2)` |
+| `Sum of different powers: global minimum` | `f = 0 at x = 0; Hessian at 0 = diag(2,0,0,...) is singular for d >= 2 (degenerate minimum)` |
+
+#### 55.1.24 Colville (Wood)
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Colville (Wood): f(x)` | `100*(x1**2 - x2)**2 + (x1 - 1)**2 + (x3 - 1)**2 + 90*(x3**2 - x4)**2 + 10.1*((x2 - 1)**2 + (x4 - 1)**2) + 19.8*(x2 - 1)*(x4 - 1) (the same function is called Wood's function in nonlinear least-squares test sets)` |
+| `Colville (Wood): gradient` | `(400*x1*(x1**2 - x2) + 2*(x1 - 1), -200*(x1**2 - x2) + 20.2*(x2 - 1) + 19.8*(x4 - 1), 2*(x3 - 1) + 360*x3*(x3**2 - x4), -180*(x3**2 - x4) + 20.2*(x4 - 1) + 19.8*(x2 - 1))` |
+| `Colville (Wood): Hessian` | `[[1200*x1**2 - 400*x2 + 2, -400*x1, 0, 0],[-400*x1, 220.2, 0, 19.8],[0, 0, 1080*x3**2 - 360*x4 + 2, -360*x3],[0, 19.8, -360*x3, 200.2]]` |
+| `Colville (Wood): global minimum` | `f = 0 at (1,1,1,1); Hessian there [[402,-400,0,0],[-400,220.2,0,19.8],[0,0,722,-360],[0,19.8,-360,200.2]]` |
+
+#### 55.1.25 Powell singular
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Powell singular: f(x), d multiple of 4` | `sum_(k=1..d/4) [(x_(4k-3) + 10*x_(4k-2))**2 + 5*(x_(4k-1) - x_(4k))**2 + (x_(4k-2) - 2*x_(4k-1))**4 + 10*(x_(4k-3) - x_(4k))**4]` |
+| `Powell singular: gradient (one block a,b,c,d)` | `(2*(a + 10*b) + 40*(a - d)**3, 20*(a + 10*b) + 4*(b - 2*c)**3, 10*(c - d) - 8*(b - 2*c)**3, -10*(c - d) - 40*(a - d)**3)` |
+| `Powell singular: Hessian (one block)` | `[[2 + 120*(a-d)**2, 20, 0, -120*(a-d)**2],[20, 200 + 12*(b-2c)**2, -24*(b-2c)**2, 0],[0, -24*(b-2c)**2, 10 + 48*(b-2c)**2, -10],[-120*(a-d)**2, 0, -10, 10 + 120*(a-d)**2]]` |
+| `Powell singular: global minimum` | `f = 0 at x = 0; Hessian there [[2,20,0,0],[20,200,0,0],[0,0,10,-10],[0,0,-10,10]] has rank 2 (singular): pure Newton converges only linearly, each step removes 1/3 of the error (error ratio 2/3, checked numerically)` |
+
+#### 55.1.26 Trid
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Trid: f(x)` | `sum_(i=1..d) (x_i - 1)**2 - sum_(i=2..d) x_i*x_(i-1)` |
+| `Trid: gradient` | `g_i = 2*(x_i - 1) - x_(i-1) - x_(i+1) (missing neighbours omitted)` |
+| `Trid: Hessian` | `tridiag(-1, 2, -1), constant, positive definite with eigenvalues 2 - 2*cos(k*pi/(d+1)), k = 1..d` |
+| `Trid: global minimum` | `x_i = i*(d + 1 - i), f = -d*(d + 4)*(d - 1)/6 (d = 6: -50, d = 10: -210)` |
+
+#### 55.1.27 Michalewicz
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Michalewicz: f(x), steepness m = 10` | `-sum_(i=1..d) sin(x_i)*sin(i*x_i**2/pi)**(2*m)` |
+| `Michalewicz: gradient` | `g_i = -[cos(x_i)*sin(th_i)**(2m) + sin(x_i)*2*m*sin(th_i)**(2m-1)*cos(th_i)*(2*i*x_i/pi)], th_i = i*x_i**2/pi` |
+| `Michalewicz: global minima` | `d = 2: f = -1.8013 at (2.2029, pi/2); d = 5: f = -4.687658; d = 10: f = -9.66015` |
+
+#### 55.1.28 Drop-wave
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Drop-wave: f(x,y)` | `-(1 + cos(12*sqrt(x**2 + y**2)))/(0.5*(x**2 + y**2) + 2)` |
+| `Drop-wave: gradient` | `with r = sqrt(x**2 + y**2), D = 0.5*r**2 + 2: grad f = ((12*sin(12*r)*D + (1 + cos(12*r))*r)/D**2) * (x,y)/r, grad f(0) = 0` |
+| `Drop-wave: global minimum` | `f = -1 at (0,0) (r = 0, cos 0 = 1); f depends on r only, with concentric rings of local minima near cos(12*r) = -1 (r = pi/12, 3*pi/12, ...)` |
+
+#### 55.1.29 Eggholder
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Eggholder: f(x,y)` | `-(y + 47)*sin(sqrt(\|x/2 + y + 47\|)) - x*sin(sqrt(\|x - (y + 47)\|))` |
+| `Eggholder: gradient` | `a = x/2 + y + 47, b = x - (y + 47): f_x = -(y+47)*cos(sqrt\|a\|)*sign(a)/(4*sqrt\|a\|) - sin(sqrt\|b\|) - x*cos(sqrt\|b\|)*sign(b)/(2*sqrt\|b\|); f_y = -sin(sqrt\|a\|) - (y+47)*cos(sqrt\|a\|)*sign(a)/(2*sqrt\|a\|) + x*cos(sqrt\|b\|)*sign(b)/(2*sqrt\|b\|) (a, b != 0)` |
+| `Eggholder: global minimum` | `f = -959.6407 at (512, 404.2319), on the boundary x = 512 of the standard domain, so the gradient is not 0 there` |
+
+#### 55.1.30 Holder table
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Holder table: f(x,y)` | `-\|sin(x)*cos(y)*exp(\|1 - sqrt(x**2 + y**2)/pi\|)\|` |
+| `Holder table: gradient` | `g = sin x cos y e**(\|1 - r/pi\|), r = sqrt(x**2+y**2), sigma = sign(1 - r/pi): grad f = -sign(g)*(cos x cos y E - sigma*x*sin x cos y E/(pi*r), -sin x sin y E - sigma*y*sin x cos y E/(pi*r)) away from the kinks (g = 0 or r = pi)` |
+| `Holder table: global minima` | `f = -19.2085 at (+-8.05502, +-9.66459) (four points)` |
+
+#### 55.1.31 Cross-in-tray
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Cross-in-tray: f(x,y)` | `-0.0001*(\|sin(x)*sin(y)*exp(\|100 - sqrt(x**2 + y**2)/pi\|)\| + 1)**0.1` |
+| `Cross-in-tray: global minima` | `f = -2.06261 at (+-1.34941, +-1.34941) (four points); nondifferentiable on sin x sin y = 0` |
+
+#### 55.1.32 Schaffer N.2
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Schaffer N.2: f(x,y)` | `0.5 + (sin(x**2 - y**2)**2 - 0.5)/(1 + 0.001*(x**2 + y**2))**2` |
+| `Schaffer N.2: gradient` | `with u = x**2 - y**2, w = 1 + 0.001*(x**2 + y**2): (2*x*sin(2u)/w**2 - 0.004*x*(sin(u)**2 - 0.5)/w**3, -2*y*sin(2u)/w**2 - 0.004*y*(sin(u)**2 - 0.5)/w**3)` |
+| `Schaffer N.2: global minimum` | `f = 0 at (0,0); Hessian there 0.002*I` |
+
+#### 55.1.33 Schaffer N.4
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Schaffer N.4: f(x,y)` | `0.5 + (cos(sin(\|x**2 - y**2\|))**2 - 0.5)/(1 + 0.001*(x**2 + y**2))**2` |
+| `Schaffer N.4: gradient` | `with u = x**2 - y**2, w = 1 + 0.001*(x**2+y**2), c = cos(sin\|u\|): d/du of cos(sin\|u\|)**2 = -2*c*sin(sin\|u\|)*cos(u)*sign(u) (u != 0); f_x = 2*x*(that)/w**2 - 0.004*x*(c**2 - 0.5)/w**3, f_y = -2*y*(that)/w**2 - 0.004*y*(c**2 - 0.5)/w**3` |
+| `Schaffer N.4: global minima` | `f = 0.292579 at (0, +-1.25313) and (+-1.25313, 0) (four points)` |
+
+#### 55.1.34 Shubert
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Shubert: f(x,y)` | `F(x)*F(y), F(t) = sum_(j=1..5) j*cos((j+1)*t + j)` |
+| `Shubert: gradient` | `(F'(x)*F(y), F(x)*F'(y)), F'(t) = -sum_(j=1..5) j*(j+1)*sin((j+1)*t + j)` |
+| `Shubert: Hessian` | `[[F''(x)*F(y), F'(x)*F'(y)],[F'(x)*F'(y), F(x)*F''(y)]], F''(t) = -sum_(j=1..5) j*(j+1)**2*cos((j+1)*t + j)` |
+| `Shubert: global minima` | `f = -186.7309 (18 global minima in [-10,10]**2)` |
+
+#### 55.1.35 Bohachevsky 1
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Bohachevsky 1: f(x,y)` | `x**2 + 2*y**2 - 0.3*cos(3*pi*x) - 0.4*cos(4*pi*y) + 0.7` |
+| `Bohachevsky 1: gradient` | `(2*x + 0.9*pi*sin(3*pi*x), 4*y + 1.6*pi*sin(4*pi*y))` |
+| `Bohachevsky 1: Hessian` | `diag(2 + 2.7*pi**2*cos(3*pi*x), 4 + 6.4*pi**2*cos(4*pi*y))` |
+| `Bohachevsky 1: global minimum` | `f = 0 at (0,0)` |
+
+#### 55.1.36 Bohachevsky 2
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Bohachevsky 2: f(x,y)` | `x**2 + 2*y**2 - 0.3*cos(3*pi*x)*cos(4*pi*y) + 0.3` |
+| `Bohachevsky 2: gradient` | `(2*x + 0.9*pi*sin(3*pi*x)*cos(4*pi*y), 4*y + 1.2*pi*cos(3*pi*x)*sin(4*pi*y))` |
+| `Bohachevsky 2: global minimum` | `f = 0 at (0,0)` |
+
+#### 55.1.37 Bohachevsky 3
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Bohachevsky 3: f(x,y)` | `x**2 + 2*y**2 - 0.3*cos(3*pi*x + 4*pi*y) + 0.3` |
+| `Bohachevsky 3: gradient` | `(2*x + 0.9*pi*sin(3*pi*x + 4*pi*y), 4*y + 1.2*pi*sin(3*pi*x + 4*pi*y))` |
+| `Bohachevsky 3: global minimum` | `f = 0 at (0,0)` |
+
+#### 55.1.38 Leon
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Leon: f(x,y)` | `100*(y - x**3)**2 + (1 - x)**2` |
+| `Leon: gradient` | `(-600*x**2*(y - x**3) - 2*(1 - x), 200*(y - x**3))` |
+| `Leon: Hessian` | `[[-1200*x*(y - x**3) + 1800*x**4 + 2, -600*x**2],[-600*x**2, 200]]` |
+| `Leon: global minimum` | `f = 0 at (1,1)` |
+
+#### 55.1.39 Zettl
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Zettl: f(x,y)` | `(x**2 + y**2 - 2*x)**2 + x/4` |
+| `Zettl: gradient` | `(2*(x**2 + y**2 - 2*x)*(2*x - 2) + 1/4, 4*y*(x**2 + y**2 - 2*x))` |
+| `Zettl: Hessian` | `[[2*(2*x - 2)**2 + 4*(x**2 + y**2 - 2*x), 4*y*(2*x - 2)],[4*y*(2*x - 2), 4*(x**2 + y**2 - 2*x) + 8*y**2]]` |
+| `Zettl: global minimum` | `f = -0.003791 at (-0.029896, 0)` |
+
+#### 55.1.40 Freudenstein-Roth
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Freudenstein-Roth: f(x1,x2)` | `(x1 + 5*x2**2 - x2**3 - 2*x2 - 13)**2 + (x1 + x2**3 + x2**2 - 14*x2 - 29)**2 = a**2 + b**2` |
+| `Freudenstein-Roth: gradient` | `(2a + 2b, 2a*(10*x2 - 3*x2**2 - 2) + 2b*(3*x2**2 + 2*x2 - 14))` |
+| `Freudenstein-Roth: Hessian` | `[[4, 2*(a_2 + b_2)],[2*(a_2 + b_2), 2*a_2**2 + 2*a*(10 - 6*x2) + 2*b_2**2 + 2*b*(6*x2 + 2)]], a_2 = 10*x2 - 3*x2**2 - 2, b_2 = 3*x2**2 + 2*x2 - 14` |
+| `Freudenstein-Roth: global minimum` | `f = 0 at (5,4); local minimum f = 48.9843 near (11.4128,-0.8968)` |
+
+#### 55.1.41 Helical valley (Fletcher-Powell)
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Helical valley (Fletcher-Powell): f(x)` | `100*((x3 - 10*theta)**2 + (r - 1)**2) + x3**2, r = sqrt(x1**2 + x2**2), theta = atan2(x2,x1)/(2*pi)` |
+| `Helical valley (Fletcher-Powell): gradient` | `(100*(10*x2*(x3 - 10*theta)/(pi*r**2) + 2*(r - 1)*x1/r), 100*(-10*x1*(x3 - 10*theta)/(pi*r**2) + 2*(r - 1)*x2/r), 200*(x3 - 10*theta) + 2*x3) away from the branch cut and r = 0` |
+| `Helical valley (Fletcher-Powell): global minimum` | `f = 0 at (1,0,0)` |
+
+#### 55.1.42 Powell badly scaled
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Powell badly scaled: f(x1,x2)` | `(10**4*x1*x2 - 1)**2 + (e**(-x1) + e**(-x2) - 1.0001)**2` |
+| `Powell badly scaled: gradient` | `(2*u*10**4*x2 - 2*v*e**(-x1), 2*u*10**4*x1 - 2*v*e**(-x2)), u = 10**4*x1*x2 - 1, v = e**(-x1) + e**(-x2) - 1.0001` |
+| `Powell badly scaled: global minimum` | `f = 0 at (1.098159e-5, 9.106146) (the two residual equations are solved exactly; Hessian is badly scaled)` |
+
+#### 55.1.43 Extended Rosenbrock (More-Garbow-Hillstrom, d even)
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Extended Rosenbrock (More-Garbow-Hillstrom, d even): f(x)` | `sum_(i=1..d/2) [100*(x_(2i) - x_(2i-1)**2)**2 + (1 - x_(2i-1))**2] (separable copies of the 2D Rosenbrock; the chained version is Rosenbrock nD)` |
+| `Extended Rosenbrock (More-Garbow-Hillstrom, d even): gradient` | `(-400*x_(2i-1)*(x_(2i) - x_(2i-1)**2) - 2*(1 - x_(2i-1)), 200*(x_(2i) - x_(2i-1)**2)) for each pair` |
+| `Extended Rosenbrock (More-Garbow-Hillstrom, d even): Hessian` | `block diagonal with the 2D Rosenbrock Hessian [[1200*a**2 - 400*b + 2, -400*a],[-400*a, 200]] per pair (a,b) = (x_(2i-1),x_(2i))` |
+| `Extended Rosenbrock (More-Garbow-Hillstrom, d even): global minimum` | `f = 0 at x = (1,...,1)` |
+
+#### 55.1.44 Sum squares (axis-parallel hyper-ellipsoid)
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Sum squares (axis-parallel hyper-ellipsoid): f(x)` | `sum_i i*x_i**2` |
+| `Sum squares (axis-parallel hyper-ellipsoid): gradient` | `2*i*x_i` |
+| `Sum squares (axis-parallel hyper-ellipsoid): Hessian` | `diag(2, 4, ..., 2*d)` |
+| `Sum squares (axis-parallel hyper-ellipsoid): global minimum` | `f = 0 at x = 0, condition number d` |
+
+#### 55.1.45 Exponential function
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Exponential function: f(x)` | `-exp(-(1/2)*sum x_i**2)` |
+| `Exponential function: gradient` | `x*exp(-\|x\|**2/2)` |
+| `Exponential function: Hessian` | `(I - x x^T)*exp(-\|x\|**2/2)` |
+| `Exponential function: global minimum` | `f = -1 at x = 0; Hessian there I; flat plateau (f -> 0) far from the origin` |
+
+#### 55.1.46 Salomon
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Salomon: f(x)` | `1 - cos(2*pi*r) + 0.1*r, r = \|x\|` |
+| `Salomon: gradient` | `(2*pi*sin(2*pi*r) + 0.1)*x/r (x != 0)` |
+| `Salomon: global minimum` | `f = 0 at x = 0 (cone point, not differentiable); ring-shaped local minima near r = k (k = 1,2,...)` |
+
+#### 55.1.47 Quartic (weighted)
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Quartic (weighted): f(x)` | `sum_i i*x_i**4` |
+| `Quartic (weighted): gradient` | `4*i*x_i**3` |
+| `Quartic (weighted): Hessian` | `diag(12*i*x_i**2) (zero at the minimizer: degenerate)` |
+| `Quartic (weighted): global minimum` | `f = 0 at x = 0, Hessian 0 there (Newton converges only linearly)` |
+
+#### 55.1.48 Bent cigar
+
+| Expression | Formula, derivative or optimum |
+|:---|:---|
+| `Bent cigar: f(x)` | `x_1**2 + 10**6*sum_(i>=2) x_i**2` |
+| `Bent cigar: gradient` | `(2*x_1, 2*10**6*x_2, ..., 2*10**6*x_d)` |
+| `Bent cigar: Hessian` | `diag(2, 2*10**6, ..., 2*10**6) (constant), condition number 10**6` |
+| `Bent cigar: global minimum` | `f = 0 at x = 0` |
+
+---
+
+## Part 56 — Constrained Optimization: Lagrange Multipliers, Bordered Hessian, KKT, Sensitivity, Duality, Penalty and Projection Formulas
+
+> **Sources.** Wikipedia Lagrange multiplier, Karush-Kuhn-Tucker conditions, Bordered Hessian, Envelope theorem, Frank-Wolfe, Paul's Online Math Notes Lagrange multipliers
+
+> **Scope.** Lagrange multiplier method and second-order bordered-Hessian tests, KKT conditions, worked standard problems (machine-checked), sensitivity and envelope formulas, dual gradient formulas, penalty/barrier/augmented-Lagrangian gradients, projected gradient and Frank-Wolfe directions
+
+### 56.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Lagrange method, one constraint** | `extrema of f(x) subject to g(x) = c at a regular point (grad g != 0): grad f = lambda*grad g and g(x) = c (n + 1 equations for x and lambda); L(x,lambda) = f(x) - lambda*(g(x) - c)` |
+| **Lagrange method, m constraints** | `extrema of f subject to g_j(x) = c_j (j = 1..m) at a point where grad g_1..grad g_m are linearly independent: grad f = sum_j lambda_j grad g_j, g_j(x) = c_j; L = f - sum_j lambda_j (g_j - c_j)` |
+| **Lagrangian gradient condition** | `grad_x L = 0 and grad_lambda L = 0 reproduce stationarity and feasibility; the Lagrangian is stationary, not extremal, at the solution (saddle in (x,lambda))` |
+| **Geometric meaning of the multiplier condition** | `at a constrained extremum grad f is parallel to grad g (level curves of f and g tangent); equivalently grad f is orthogonal to the tangent space {v : grad g . v = 0}` |
+| **Constraint qualification (LICQ)** | `gradients of the active constraints grad g_j(x*) linearly independent; otherwise the Lagrange condition may fail (min of x subject to x**3 = y**2 at the cusp (0,0): grad g = 0)` |
+| **Lagrange multiplier as sensitivity** | `V(c) = extremal value of f subject to g = c: dV/dc = lambda (shadow price); with L = f - lambda*(g - c)` |
+| **Lagrangian with + sign convention** | `using L = f + lambda*(g - c), stationarity reads grad f = -lambda*grad g and dV/dc = -lambda; only the sign of lambda changes, never x*` |
+| **Reduced (projected) Hessian** | `Z = basis of null space of the constraint Jacobian J(x*); second-order condition: Z^T (Hess_xx L) Z positive definite -> strict local min on the constraint manifold; negative definite -> strict local max` |
+| **Second-order necessary condition (constrained)** | `at a regular local min: grad_x L = 0 and v^T (Hess_xx L) v >= 0 for every v with J v = 0` |
+| **Bordered Hessian definition (n variables, m constraints)** | `H_bar = [[0_(m x m), J],[J^T, Hess_xx L]], size (n+m) x (n+m), J = [grad g_j] the m x n constraint Jacobian, L = f - sum lambda_j g_j` |
+| **Bordered Hessian test for a minimum** | `regular point with grad_x L = 0: if the leading principal minors of H_bar of orders 2m+1, ..., n+m all have sign (-1)**m -> strict local min` |
+| **Bordered Hessian test for a maximum** | `regular point with grad_x L = 0: if the leading principal minors of H_bar of orders 2m+1, ..., n+m alternate in sign starting with (-1)**(m+1) at order 2m+1 (last one has sign (-1)**n) -> strict local max` |
+| **Bordered Hessian, 2 variables and 1 constraint** | `H_bar = det [[0, g_x, g_y],[g_x, L_xx, L_xy],[g_y, L_xy, L_yy]] = -g_x**2*L_yy + 2*g_x*g_y*L_xy - g_y**2*L_xx; H_bar > 0 -> strict local max; H_bar < 0 -> strict local min; H_bar = 0 inconclusive` |
+| **Bordered Hessian, 3 variables and 1 constraint** | `minors of order 3 and 4 of [[0,g_x,g_y,g_z],[g_x,L_xx,L_xy,L_xz],[g_y,L_xy,L_yy,L_yz],[g_z,L_xz,L_yz,L_zz]]: both negative -> min; order 3 positive and order 4 negative -> max` |
+| **Bordered Hessian, 3 variables and 2 constraints** | `only the minor of order 5 (the full determinant of the 5x5 matrix) matters: sign (-1)**2 = + -> min; sign (-1)**3 = - -> max` |
+| **Bordered Hessian, 1 constraint, any n** | `min iff minors of orders 3..n+1 are all negative; max iff the order-3 minor is positive and the signs alternate` |
+| **Two-variable determinant identity** | `with t = (-g_y, g_x): t^T (Hess L) t = g_y**2*L_xx - 2*g_x*g_y*L_xy + g_x**2*L_yy = -det [[0, g_x, g_y],[g_x, L_xx, L_xy],[g_y, L_xy, L_yy]]` |
+| **Tangent direction form (2 variables)** | `t = (-g_y, g_x) spans the tangent line; second-order test: t^T Hess_xx L t > 0 -> min, < 0 -> max (equivalent to H_bar < 0 -> min, H_bar > 0 -> max)` |
+| **Equality-constrained quadratic program** | `min (1/2) x^T Q x + c^T x s.t. A x = b: KKT system [[Q, A^T],[A, 0]] [x; nu] = [-c; b] (L = f + nu^T (A x - b)); unique solution iff Q positive definite on null(A) and A has full row rank` |
+| **Null-space method for equality QP** | `x = x_p + Z y, minimize in y: (Z^T Q Z) y = -Z^T (Q x_p + c)` |
+| **Range-space method for equality QP** | `with Q positive definite: nu = -(A Q**(-1) A^T)**(-1) (A Q**(-1) c + b), x = -Q**(-1)(c + A^T nu)` |
+| **KKT conditions (nonlinear program)** | `min f(x) s.t. g_i(x) <= 0, h_j(x) = 0: stationarity grad f + sum mu_i grad g_i + sum lambda_j grad h_j = 0; primal feasibility g_i <= 0, h_j = 0; dual feasibility mu_i >= 0; complementary slackness mu_i g_i(x) = 0` |
+| **KKT necessary under LICQ or MFCQ** | `x* local min of a C1 program satisfying LICQ (or Mangasarian-Fromovitz) -> unique (LICQ) multipliers mu >= 0, lambda exist with the KKT conditions` |
+| **KKT sufficiency for convex programs** | `f, g_i convex and h_j affine: any KKT point is a global minimizer (Slater's condition makes KKT also necessary)` |
+| **KKT for maximization** | `max f s.t. g_i <= 0: stationarity grad f = sum mu_i grad g_i with mu_i >= 0 (equivalently apply KKT to -f)` |
+| **KKT with >= constraints** | `min f s.t. g_i(x) >= 0: grad f = sum mu_i grad g_i, mu_i >= 0, mu_i g_i = 0` |
+| **Complementary slackness meaning** | `each constraint is either active (g_i = 0, mu_i may be > 0) or inactive (g_i < 0, mu_i = 0); strict complementarity: mu_i > 0 for every active i` |
+| **Second-order sufficient conditions (SOSC, inequalities)** | `KKT point with v^T (Hess_xx L) v > 0 for all v != 0 in the critical cone {v : grad h_j.v = 0, grad g_i.v = 0 for active i with mu_i > 0, grad g_i.v <= 0 for active i with mu_i = 0} -> strict local min` |
+| **KKT system as nonlinear equations (primal-dual)** | `F(x,lambda,mu) = [grad f + J_h^T lambda + J_g^T mu; h; mu .* g] = 0 with mu >= 0, g <= 0; Newton step solves [[W, J_h^T, J_g^T],[J_h, 0, 0],[M J_g, 0, diag(g)]] d = -F, W = Hess_xx L` |
+| **Interior-point perturbed KKT** | `mu_i * (-g_i) = tau (barrier parameter tau > 0) replaces complementary slackness; central path x(tau), mu_i(tau) = tau/(-g_i(x(tau)))` |
+| **Duality gap on the central path** | `for m inequality constraints on the central path, f(x(tau)) - q(mu(tau)) = m*tau` |
+| **Lagrangian dual function** | `q(lambda,mu) = inf_x L(x,lambda,mu); concave in (lambda,mu) always; weak duality q(lambda,mu) <= f(x) for feasible x and mu >= 0` |
+| **Dual gradient (equality constraints)** | `q(lambda) = min_x [f(x) + lambda^T h(x)] with unique minimizer x(lambda): grad q(lambda) = h(x(lambda)) (Danskin)` |
+| **Dual Hessian (equality constraints)** | `Hess q(lambda) = -J_h(x) [Hess_xx L(x,lambda)]**(-1) J_h(x)^T at x = x(lambda), negative semidefinite` |
+| **Dual gradient (inequality constraints)** | `q(mu) = min_x [f(x) + mu^T g(x)], mu >= 0: grad q(mu) = g(x(mu)); dual ascent mu <- max(0, mu + alpha*g(x(mu)))` |
+| **Dual ascent for equality constraints** | `x_(k+1) = argmin L(x,lambda_k), lambda_(k+1) = lambda_k + alpha_k*h(x_(k+1))` |
+| **Quadratic penalty function** | `P(x;rho) = f(x) + (rho/2) sum_j h_j(x)**2: grad P = grad f + rho*J_h^T h; Hess P = Hess f + rho*sum_j h_j Hess h_j + rho*J_h^T J_h` |
+| **Quadratic penalty multiplier estimate** | `with L = f + lambda^T h: lambda_j(rho) = rho*h_j(x(rho)) converges to the KKT multiplier as rho -> inf (with L = f - lambda^T h the sign flips)` |
+| **Inequality quadratic penalty** | `P = f + (rho/2) sum_i max(0, g_i)**2: grad = grad f + rho*sum_i max(0, g_i) grad g_i (C1, not C2 at g_i = 0)` |
+| **Exact l1 penalty** | `P_1 = f + rho*(sum_j \|h_j\| + sum_i max(0, g_i)); minimizers coincide with the constrained minimizer for rho > max(\|lambda*\|_inf, mu*) at a KKT point; nonsmooth` |
+| **Logarithmic barrier** | `B(x;tau) = f(x) - tau*sum_i ln(-g_i(x)) (strictly feasible x): grad B = grad f - tau*sum_i grad g_i/g_i; Hess B = Hess f - tau*sum_i Hess g_i/g_i + tau*sum_i grad g_i grad g_i^T/g_i**2` |
+| **Barrier for linear inequalities A x <= b** | `B = f - tau*sum_i ln(b_i - a_i.x): grad B = grad f + tau*A^T (1/s), s = b - A x; Hess B = Hess f + tau*A^T diag(1/s**2) A` |
+| **Barrier for the positive orthant** | `x > 0: phi(x) = -sum ln x_i, grad phi = -1/x (elementwise), Hess phi = diag(1/x**2)` |
+| **Barrier for the PSD cone** | `X > 0: phi(X) = -ln det X, grad phi = -X**(-1), Hess phi[H] = X**(-1) H X**(-1)` |
+| **Barrier for the second-order cone** | `\|\|x\|\| < t: phi = -ln(t**2 - \|\|x\|\|**2), grad phi = (2x, -2t)/(t**2 - \|\|x\|\|**2)` |
+| **Self-concordant barrier parameter** | `-ln x on x > 0 has parameter 1; -sum ln x_i on R^n_+ has n; -ln det X on S^n_+ has n; Newton-based path following needs O(sqrt(nu)*ln(1/eps)) iterations` |
+| **Augmented Lagrangian (equality constraints)** | `L_A(x,lambda;rho) = f + lambda^T h + (rho/2)\|\|h\|\|**2: grad_x L_A = grad f + J_h^T (lambda + rho*h); multiplier update lambda <- lambda + rho*h(x_k)` |
+| **Augmented Lagrangian (inequality, Rockafellar)** | `L_A = f + (1/(2*rho)) sum_i [max(0, mu_i + rho*g_i)**2 - mu_i**2]: grad_x = grad f + sum_i max(0, mu_i + rho*g_i) grad g_i; update mu_i <- max(0, mu_i + rho*g_i)` |
+| **ADMM updates (consensus form)** | `min f(x) + g(z) s.t. A x + B z = c: x <- argmin f + (rho/2)\|\|A x + B z - c + u\|\|**2, z <- argmin g + (rho/2)\|\|A x + B z - c + u\|\|**2, u <- u + A x + B z - c` |
+| **Projected gradient step** | `x_(k+1) = P_C(x_k - alpha*grad f(x_k)); fixed points are exactly the solutions of the variational inequality grad f(x*).(y - x*) >= 0 for all y in C` |
+| **Projection optimality (normal cone)** | `p = P_C(y) iff y - p in N_C(p), i.e. (y - p).(c - p) <= 0 for all c in C; P_C is 1-Lipschitz (nonexpansive)` |
+| **Gradient mapping** | `G_alpha(x) = (x - P_C(x - alpha*grad f(x)))/alpha; stationarity iff G_alpha(x) = 0` |
+| **Projection onto a box** | `P(y)_i = min(max(y_i, l_i), u_i); Jacobian diag(1[l_i < y_i < u_i])` |
+| **Projection onto the l2 ball radius r** | `P(y) = y if \|\|y\|\| <= r, else r*y/\|\|y\|\|` |
+| **Projection onto a hyperplane a.x = c** | `P(y) = y - ((a.y - c)/\|\|a\|\|**2) a` |
+| **Projection onto affine set A x = b** | `P(y) = y - A^T (A A^T)**(-1) (A y - b) (A of full row rank)` |
+| **Projection onto the nonnegative orthant** | `P(y) = max(y, 0) elementwise` |
+| **Projection onto the probability simplex** | `P(y)_i = max(y_i - tau, 0) with tau chosen so that sum_i max(y_i - tau, 0) = 1 (sort-based algorithm)` |
+| **Frank-Wolfe step** | `s_k = argmin_(s in C) grad f(x_k).s (linear minimization oracle), x_(k+1) = x_k + gamma_k (s_k - x_k), gamma_k = 2/(k+2) or exact line search` |
+| **Frank-Wolfe duality gap** | `g(x) = grad f(x).(x - s) = max_(s in C) grad f(x).(x - s) >= f(x) - f* for convex f; g(x) = 0 iff x is optimal` |
+| **Frank-Wolfe LMO on the simplex** | `s = e_i with i = argmin_i (grad f)_i` |
+| **Frank-Wolfe LMO on the l1 ball radius r** | `s = -r*sign((grad f)_i)*e_i with i = argmax_i \|(grad f)_i\|` |
+| **Frank-Wolfe LMO on the l2 ball radius r** | `s = -r*grad f/\|\|grad f\|\|` |
+| **Frank-Wolfe LMO on a box** | `s_i = l_i if (grad f)_i > 0, u_i if (grad f)_i < 0 (any point of [l_i,u_i] if 0)` |
+| **Frank-Wolfe LMO on the nuclear-norm ball** | `S = -r*u1 v1^T, (u1,v1) top singular pair of grad f (matrix variable)` |
+| **Frank-Wolfe curvature constant** | `C_f = sup_(x,s in C, gamma in (0,1], y = x + gamma(s - x)) (2/gamma**2)(f(y) - f(x) - grad f(x).(y - x)); rate f(x_k) - f* <= 2*C_f/(k+2)` |
+| **Mirror descent step (simplex, entropy)** | `x_(k+1,i) = x_(k,i)*exp(-eta*g_i)/sum_j x_(k,j)*exp(-eta*g_j) (exponentiated gradient)` |
+| **Mirror descent general step** | `grad psi(x_(k+1)) = grad psi(x_k) - eta*grad f(x_k), equivalently x_(k+1) = argmin_x eta*grad f(x_k).x + D_psi(x, x_k) (Bregman divergence)` |
+| **Bregman divergence** | `D_psi(x,y) = psi(x) - psi(y) - grad psi(y).(x - y); psi = (1/2)\|\|x\|\|**2 gives (1/2)\|\|x - y\|\|**2; psi = sum x ln x gives the KL divergence on the simplex` |
+| **Proximal gradient step** | `x_(k+1) = prox_(alpha*h)(x_k - alpha*grad f(x_k)); prox_(alpha h)(y) = argmin_x h(x) + (1/(2*alpha))\|\|x - y\|\|**2` |
+| **Prox of l1 norm (soft thresholding)** | `prox_(t\|x\|_1)(y)_i = sign(y_i) max(\|y_i\| - t, 0)` |
+| **Moreau envelope gradient** | `e_h(x) = min_z h(z) + (1/2)\|\|z - x\|\|**2: grad e_h(x) = x - prox_h(x), 1-Lipschitz gradient` |
+| **Envelope theorem (unconstrained)** | `V(a) = max_x f(x,a): V'(a) = f_a(x*(a),a) (x* interior and differentiable in a)` |
+| **Envelope theorem (constrained)** | `V(a) = max f(x,a) s.t. g(x,a) = 0: dV/da = f_a - lambda*g_a evaluated at the optimum (L = f - lambda g)` |
+| **Envelope theorem (parametrized constraint level)** | `V(c) = max f s.t. g(x) = c: dV/dc = lambda; with m constraints grad_c V = lambda (vector of multipliers)` |
+| **Envelope theorem second derivative (unconstrained)** | `V''(a) = f_aa - f_ax f_xx**(-1) f_xa (value function second derivative; Schur complement, <= f_aa for a maximum)` |
+| **Envelope theorem for inequality constraints** | `V(b) = min f(x) s.t. g(x) <= b: grad_b V = -mu (mu >= 0 the KKT multiplier of g(x) - b <= 0, nonsmooth where degenerate); V is convex in b for convex programs` |
+| **Roy's identity** | `indirect utility v(p,m), Marshallian demand x_i(p,m): x_i = -(dv/dp_i)/(dv/dm) (envelope theorem applied to the utility maximization)` |
+| **Shephard's lemma** | `expenditure function e(p,u) = min p.x s.t. U(x) >= u: Hicksian demand h_i(p,u) = d e/d p_i` |
+| **Hotelling's lemma** | `profit function pi(p) = max_y (p.y - c(y)): d pi/d p_i = y_i*(p) (supply)` |
+| **Lagrange multiplier = marginal utility of income** | `for U(x) maximized subject to p.x = m: lambda = dV/dm = U_(x_i)/p_i for every good i` |
+| **Sensitivity of a nonlinear program** | `perturbed constraints h(x) = delta: dx*/d delta = solve of the KKT system [[W, J^T],[J, 0]] [dx; d lambda] = [0; I]` |
+| **Sensitivity of an unconstrained minimizer** | `x*(a) with grad_x f(x*,a) = 0: dx*/da = -[Hess_xx f]**(-1) f_(xa) (implicit function theorem)` |
+| **Sensitivity of a KKT point with active set** | `active-set sensitivity: [[W, A^T],[A, 0]] [dx/da; dlambda/da] = -[grad_(xa) L; grad_a h] holds while the active set and strict complementarity are unchanged` |
+| **Perturbation inequality (concavity)** | `V(c) for max f s.t. g = c concave program: V(c') <= V(c) + lambda*(c' - c)` |
+| **Lagrange condition for a function on a sphere** | `extrema of f on \|\|x\|\| = 1: grad f(x) = 2*lambda*x, i.e. grad f is radial; the Riemannian gradient (I - x x^T) grad f vanishes` |
+| **Riemannian gradient on the unit sphere** | `grad_S f(x) = (I - x x^T) grad f(x); Riemannian Hessian = (I - x x^T) [Hess f(x) - (x.grad f(x)) I] (I - x x^T) on the tangent space` |
+| **Extremum on a level set, Lagrange versus substitution** | `if the constraint can be solved as y = phi(x), then d/dx f(x,phi(x)) = f_x - f_y*g_x/g_y = 0, which is the Lagrange condition f_x g_y = f_y g_x` |
+| **Jacobian-determinant form of the Lagrange condition (2 variables)** | `f_x*g_y - f_y*g_x = 0 together with g = c; equals det(grad f, grad g) = 0` |
+| **Rank condition form of Lagrange** | `rank [grad f; grad g_1; ...; grad g_m] <= m at a regular constrained extremum` |
+| **Extremum of a quadratic form on a sphere** | `max / min of x^T A x subject to x^T x = 1 (A symmetric): A x = lambda x, extremal values lambda_max, lambda_min at unit eigenvectors` |
+| **Generalized Rayleigh quotient** | `stationary points of x^T A x / x^T B x (B positive definite): A x = lambda B x; max = largest generalized eigenvalue` |
+| **Courant-Fischer via Lagrange** | `lambda_k = max over subspaces of dim k of min of x^T A x/x^T x; k-th eigenpair by constraining x orthogonal to the first k-1 eigenvectors` |
+| **Cauchy-Schwarz via Lagrange** | `max a.x s.t. \|\|x\|\| = 1: x = a/\|\|a\|\|, value \|\|a\|\|; gradient of the objective is constant a, multiplier lambda = \|\|a\|\|/2` |
+| **Holder via Lagrange** | `max a.x s.t. \|\|x\|\|_p = 1: x_i = sign(a_i)\|a_i\|**(q-1)/\|\|a\|\|_q**(q-1) with 1/p + 1/q = 1, value \|\|a\|\|_q` |
+| **AM-GM via Lagrange** | `max prod x_i s.t. sum x_i = S (x_i > 0): all x_i = S/n, product (S/n)**n, multiplier lambda = P/x_i = (S/n)**(n-1) (grad f_i = P/x_i = lambda*1)` |
+| **Maximum entropy under normalization** | `max -sum p_i ln p_i s.t. sum p_i = 1: -ln p_i - 1 = lambda, p_i = 1/n, value ln n` |
+| **Maximum entropy under moment constraints** | `max H(p) s.t. sum p_i = 1, sum p_i f_k(i) = m_k: p_i = exp(-sum_k beta_k f_k(i))/Z(beta) (Gibbs/exponential family), Z = sum_i exp(-sum beta_k f_k(i)); beta from d ln Z/d beta_k = -m_k` |
+| **Dual of maximum entropy** | `min_beta ln Z(beta) + beta.m is convex, gradient m - E_beta[f] (moment matching), Hessian = Cov_beta(f)` |
+| **Minimum-norm solution of A x = b (A full row rank)** | `min \|\|x\|\|**2 s.t. A x = b: x = A^T (A A^T)**(-1) b = A^+ b, multiplier lambda = 2 (A A^T)**(-1) b` |
+| **Ridge regression as a constrained problem** | `min \|\|A x - b\|\|**2 s.t. \|\|x\|\|**2 <= t: x = (A^T A + mu I)**(-1) A^T b with mu >= 0 the multiplier, mu = 0 if the least-squares solution is inside the ball` |
+| **Trust-region subproblem (KKT)** | `min g.s + (1/2) s^T B s s.t. \|\|s\|\| <= Delta: (B + mu I) s = -g, mu >= 0, mu (Delta - \|\|s\|\|) = 0, B + mu I positive semidefinite (global solution iff all three hold)` |
+| **Lasso KKT conditions** | `min (1/2)\|\|A x - b\|\|**2 + lambda \|\|x\|\|_1: A^T (A x - b) + lambda*s = 0, s_i = sign(x_i) if x_i != 0, s_i in [-1,1] if x_i = 0` |
+| **SVM dual from KKT** | `min (1/2)\|\|w\|\|**2 + C sum xi_i s.t. y_i(w.x_i + b) >= 1 - xi_i, xi_i >= 0: w = sum alpha_i y_i x_i, sum alpha_i y_i = 0, 0 <= alpha_i <= C; support vectors have alpha_i > 0` |
+| **Linear program KKT** | `min c.x s.t. A x = b, x >= 0: A^T y + s = c, s >= 0, x >= 0, x_i s_i = 0 (primal-dual optimality)` |
+| **Water-filling solution** | `max sum ln(alpha_i + x_i) s.t. sum x_i = P, x >= 0: x_i = max(0, 1/nu - alpha_i), nu chosen so sum x_i = P` |
+| **Convex quadratic program duality** | `min (1/2) x^T Q x + c.x s.t. A x <= b, Q positive definite: dual q(mu) = -(1/2)(c + A^T mu)^T Q**(-1) (c + A^T mu) - b.mu, grad q = -A Q**(-1)(c + A^T mu) - b` |
+
+### 56.2 Worked Lagrange-multiplier problems with one equality constraint (grad f = lambda*grad g, L = f - lambda*(g - c), machine-checked by stationarity, feasibility and random feasible sampling)
+
+#### 56.2.1 Standard problems
+
+| Expression | Solution, multiplier, value |
+|:---|:---|
+| `max x*y s.t. x + y = 10` | `grad f = lambda*grad g gives solution (5,5), lambda = 5, extremal value 25 (maximum)` |
+| `max x*y s.t. x**2 + y**2 = 2` | `grad f = lambda*grad g gives solution (1,1) and (-1,-1), lambda = 1/2 at (1,1); also (-1,-1) with lambda = 1/2, extremal value 1 (maximum)` |
+| `min x*y s.t. x**2 + y**2 = 2` | `grad f = lambda*grad g gives solution (1,-1) and (-1,1), lambda = -1/2, extremal value -1 (minimum)` |
+| `min x**2 + y**2 s.t. x + y = 1` | `grad f = lambda*grad g gives solution (1/2,1/2), lambda = 1, extremal value 1/2 (minimum)` |
+| `min x**2 + y**2 s.t. 3*x + 4*y = 10` | `grad f = lambda*grad g gives solution (6/5,8/5), lambda = 4/5, extremal value 4 (minimum)` |
+| `max x + y s.t. x**2 + y**2 = 1` | `grad f = lambda*grad g gives solution (1/sqrt2,1/sqrt2), lambda = 1/sqrt2, extremal value sqrt2 (maximum)` |
+| `max x**2 + 2*y**2 s.t. x**2 + y**2 = 1` | `grad f = lambda*grad g gives solution (0,+-1), lambda = 2, extremal value 2 (maximum)` |
+| `min x**2 + 2*y**2 s.t. x**2 + y**2 = 1` | `grad f = lambda*grad g gives solution (+-1,0), lambda = 1, extremal value 1 (minimum)` |
+| `min x**2 + y**2 s.t. x*y = 1` | `grad f = lambda*grad g gives solution (1,1) and (-1,-1), lambda = 2, extremal value 2 (minimum)` |
+| `max x*y*z s.t. x + y + z = 3 (x,y,z >= 0)` | `grad f = lambda*grad g gives solution (1,1,1), lambda = 1, extremal value 1 (maximum)` |
+| `min x + y + z s.t. x*y*z = 1 (x,y,z > 0)` | `grad f = lambda*grad g gives solution (1,1,1), lambda = 1, extremal value 3 (minimum)` |
+| `max x*y*z s.t. 2*(x*y + y*z + z*x) = 6 (closed box, area 6)` | `grad f = lambda*grad g gives solution (1,1,1) (cube), lambda = 1/4, extremal value 1 (maximum)` |
+| `max x*y*z s.t. x*y + 2*x*z + 2*y*z = 12 (open-top box)` | `grad f = lambda*grad g gives solution (2,2,1), lambda = 1/2, extremal value 4 (maximum)` |
+| `min 2*pi*r**2 + 2*pi*r*h s.t. pi*r**2*h = 2*pi (can, r = x, h = y)` | `grad f = lambda*grad g gives solution (r,h) = (1,2): h = 2*r, lambda = 2, extremal value 6*pi (minimum)` |
+| `min x**2 + y**2 + z**2 s.t. x + y + z = 1` | `grad f = lambda*grad g gives solution (1/3,1/3,1/3), lambda = 2/3, extremal value 1/3 (minimum)` |
+| `max a.x s.t. \|\|x\|\| = 1, a = (1,2,2)` | `grad f = lambda*grad g gives solution x = a/\|\|a\|\| = (1/3,2/3,2/3), lambda = 3/2, extremal value 3 (maximum)` |
+| `min (x-1)**2 + (y-2)**2 + (z-3)**2 s.t. x + y + z = 3` | `grad f = lambda*grad g gives solution (0,1,2), lambda = -2, extremal value 3 (minimum)` |
+| `max 4*x*y s.t. x**2/4 + y**2 = 1 (rectangle in ellipse x**2/4 + y**2 = 1)` | `grad f = lambda*grad g gives solution (sqrt2, 1/sqrt2), lambda = 4, extremal value 4 (= 2*a*b) (maximum)` |
+| `max ln x + ln y s.t. x + 2*y = 4` | `grad f = lambda*grad g gives solution (2,1), lambda = 1/2, extremal value ln 2 (maximum)` |
+
+### 56.3 Bordered Hessian second-order test applied to the worked problems (minors of orders 2m+1..n+m, machine-checked)
+
+#### 56.3.1 Bordered Hessian examples
+
+| Expression | Bordered Hessian minors and conclusion |
+|:---|:---|
+| `max x*y s.t. x + y = 10` | `bordered Hessian minors of orders 3 = 2 -> strict local maximum` |
+| `max x*y s.t. x**2 + y**2 = 2` | `bordered Hessian minors of orders 3 = 16 -> strict local maximum` |
+| `min x*y s.t. x**2 + y**2 = 2` | `bordered Hessian minors of orders 3 = -16 -> strict local minimum` |
+| `min x**2 + y**2 s.t. x + y = 1` | `bordered Hessian minors of orders 3 = -4 -> strict local minimum` |
+| `min x**2 + y**2 s.t. 3*x + 4*y = 10` | `bordered Hessian minors of orders 3 = -50 -> strict local minimum` |
+| `max x + y s.t. x**2 + y**2 = 1` | `bordered Hessian minors of orders 3 = 5.657 -> strict local maximum` |
+| `max x**2 + 2*y**2 s.t. x**2 + y**2 = 1` | `bordered Hessian minors of orders 3 = 8 -> strict local maximum` |
+| `min x**2 + 2*y**2 s.t. x**2 + y**2 = 1` | `bordered Hessian minors of orders 3 = -8 -> strict local minimum` |
+| `min x**2 + y**2 s.t. x*y = 1` | `bordered Hessian minors of orders 3 = -8 -> strict local minimum` |
+| `max x*y*z s.t. x + y + z = 3 (x,y,z >= 0)` | `bordered Hessian minors of orders 3, 4 = 2, -3 -> strict local maximum` |
+| `min x + y + z s.t. x*y*z = 1 (x,y,z > 0)` | `bordered Hessian minors of orders 3, 4 = -2, -3 -> strict local minimum` |
+| `max x*y*z s.t. 2*(x*y + y*z + z*x) = 6 (closed box, area 6)` | `bordered Hessian minors of orders 3, 4 = 16, -12 -> strict local maximum` |
+| `max x*y*z s.t. x*y + 2*x*z + 2*y*z = 12 (open-top box)` | `bordered Hessian minors of orders 3, 4 = 16, -48 -> strict local maximum` |
+| `min 2*pi*r**2 + 2*pi*r*h s.t. pi*r**2*h = 2*pi (can, r = x, h = y)` | `bordered Hessian minors of orders 3 = -372.1 -> strict local minimum` |
+| `min x**2 + y**2 + z**2 s.t. x + y + z = 1` | `bordered Hessian minors of orders 3, 4 = -4, -12 -> strict local minimum` |
+| `max a.x s.t. \|\|x\|\| = 1, a = (1,2,2)` | `bordered Hessian minors of orders 3, 4 = 6.667, -36 -> strict local maximum` |
+| `min (x-1)**2 + (y-2)**2 + (z-3)**2 s.t. x + y + z = 3` | `bordered Hessian minors of orders 3, 4 = -4, -12 -> strict local minimum` |
+| `max 4*x*y s.t. x**2/4 + y**2 = 1 (rectangle in ellipse x**2/4 + y**2 = 1)` | `bordered Hessian minors of orders 3 = 16 -> strict local maximum` |
+| `max ln x + ln y s.t. x + 2*y = 4` | `bordered Hessian minors of orders 3 = 2 -> strict local maximum` |
+
+### 56.4 Worked KKT problems with inequality constraints (grad f + sum mu_i grad g_i = 0, g_i <= 0, mu_i >= 0, mu_i g_i = 0; machine-checked)
+
+#### 56.4.1 Standard KKT problems
+
+| Expression | KKT point, value, multipliers |
+|:---|:---|
+| `min x**2 + y**2 s.t. x + y >= 1 (g = 1 - x - y <= 0)` | `KKT point (1/2,1/2), value 1/2, mu = 1 (active)` |
+| `min (x-2)**2 + (y-2)**2 s.t. x + y <= 2` | `KKT point (1,1), value 2, mu = 2 (active, projection of (2,2) onto the half-plane)` |
+| `min (x-1)**2 + (y-1)**2 s.t. x + y <= 4` | `KKT point (1,1), value 0, mu = 0 (constraint inactive, unconstrained minimizer feasible)` |
+| `min x**2 + y**2 s.t. x >= 1, y >= 2` | `KKT point (1,2), value 5, mu = (2,4) (both active)` |
+| `min (x-1)**2 + (y+1)**2 s.t. x >= 0, y >= 0` | `KKT point (1,0), value 1, mu = (0,2) (only y >= 0 active)` |
+| `min x + y s.t. x**2 + y**2 <= 1` | `KKT point (-1/sqrt2,-1/sqrt2), value -sqrt2, mu = 1/sqrt2` |
+| `max x*y s.t. x + y <= 2, x >= 0, y >= 0 (as min -x*y)` | `KKT point (1,1), value -1 (i.e. max xy = 1), mu = (1,0,0)` |
+| `min (x-3)**2 + (y-2)**2 s.t. x**2 + y**2 <= 4` | `KKT point (6/sqrt13, 4/sqrt13) = 2*(3,2)/\|\|(3,2)\|\|, value (sqrt13 - 2)**2, mu = sqrt13/2 - 1 approx 0.8028 (projection onto the disk of radius 2)` |
+| `min -x - 2*y s.t. x + y <= 4, x <= 3, x >= 0, y >= 0 (LP)` | `KKT point (0,4), value -8, mu = (2,0,1,0) (x + y <= 4 and x >= 0 active)` |
+| `min x**2 s.t. x >= 1 (one variable, y free dummy)` | `KKT point x = 1, value 1, mu = 2` |
+| `min -x**2 - y**2 s.t. x**2 + y**2 <= 1 (nonconvex)` | `KKT point every point of the circle, value -1, mu = 1 (all boundary points are global minimizers; the origin is a KKT point with mu = 0 and a max)` |
+
+### 56.5 Standard geometric, economic, statistical and spectral optimization results (Lagrange/KKT solutions, machine-checked by sampling or stationarity)
+
+#### 56.5.1 Geometric extremal problems
+
+| Expression | Solution and value |
+|:---|:---|
+| `max volume cylinder inscribed in a sphere of radius R` | `half-height h = R/sqrt3 (total height 2R/sqrt3), r**2 = 2*R**2/3, V = 4*pi*R**3/(3*sqrt3)` |
+| `max volume cone inscribed in a sphere of radius R` | `height H = 4R/3, base radius r = 2*sqrt2*R/3, V = 32*pi*R**3/81` |
+| `max volume box inscribed in the ellipsoid x**2/a**2 + y**2/b**2 + z**2/c**2 = 1` | `corner (a,b,c)/sqrt3, V = 8*a*b*c/(3*sqrt3)` |
+| `max area rectangle inscribed in the ellipse x**2/a**2 + y**2/b**2 = 1` | `corner (a,b)/sqrt2, area 2*a*b` |
+| `max area rectangle inscribed in a circle of radius R` | `the square with side sqrt2*R, area 2*R**2` |
+| `max area triangle inscribed in a circle of radius R` | `equilateral triangle, area 3*sqrt3*R**2/4` |
+| `max area triangle with fixed perimeter 2*s (Heron, maximize s*(s-a)*(s-b)*(s-c))` | `equilateral a = b = c = 2*s/3, area sqrt3*(2*s/3)**2/4 = s**2/(3*sqrt3)` |
+| `min perimeter rectangle of area A` | `square, side sqrt(A), perimeter 4*sqrt(A) (lambda = 2/sqrt(A) in grad(2x+2y) = lambda*grad(xy))` |
+| `max area rectangle with perimeter P` | `square side P/4, area P**2/16` |
+| `min surface area closed cylinder of volume V` | `h = 2r = 2*(V/(2*pi))**(1/3), area 6*pi*(V/(2*pi))**(2/3)` |
+| `min surface area open-top cylinder of volume V` | `h = r = (V/pi)**(1/3), area 3*pi*(V/pi)**(2/3)` |
+| `min surface area box of volume V (closed)` | `cube side V**(1/3), area 6*V**(2/3)` |
+| `min surface area open-top square-base box of volume V` | `base side s = (2*V)**(1/3), height h = s/2, area 3*(2*V)**(2/3)` |
+| `distance from (x0,y0) to the line a*x + b*y = c` | `\|a*x0 + b*y0 - c\|/sqrt(a**2 + b**2); foot of the perpendicular (x0,y0) - ((a*x0 + b*y0 - c)/(a**2 + b**2))*(a,b)` |
+| `distance from p to the plane a.x = c` | `\|a.p - c\|/\|\|a\|\|; closest point p - ((a.p - c)/\|\|a\|\|**2) a` |
+
+#### 56.5.2 Distance, refraction and utility problems
+
+| Expression | Solution and value |
+|:---|:---|
+| `distance from p to the sphere \|\|x - c\|\| = r` | `\|\|\|p - c\|\| - r\|; closest point c + r*(p - c)/\|\|p - c\|\|` |
+| `closest point on the ellipse x**2/a**2 + y**2/b**2 = 1 to (p,q)` | `(x,y) = (a**2*p/(a**2 + t), b**2*q/(b**2 + t)) with t the root of (a*p/(a**2 + t))**2 + (b*q/(b**2 + t))**2 = 1 (multiplier lambda = -t/2 scale)` |
+| `Fermat's principle: min n1*sqrt(a**2 + x**2) + n2*sqrt(b**2 + (d - x)**2) over x` | `stationarity n1*sin(theta1) = n2*sin(theta2) (Snell's law), sin(theta1) = x/sqrt(a**2 + x**2), sin(theta2) = (d - x)/sqrt(b**2 + (d - x)**2)` |
+| `max x**a*y**(1-a) s.t. p_x*x + p_y*y = m (0 < a < 1)` | `x = a*m/p_x, y = (1 - a)*m/p_y, lambda = U/m (marginal utility of income), indirect utility V(m) = (a/p_x)**a*((1-a)/p_y)**(1-a)*m` |
+| `max sum_i a_i ln x_i s.t. sum p_i x_i = m, sum a_i = 1` | `x_i = a_i*m/p_i, lambda = 1/m` |
+| `Cobb-Douglas with p_x = 2, p_y = 3, m = 18, a = 1/3` | `x = 3, y = 4, U = 3**(1/3)*4**(2/3) = 3.6342, lambda = U/m = 0.2019, dV/dm checked by finite differences` |
+| `CES utility max (x**r + y**r)**(1/r) s.t. p_x x + p_y y = m` | `x = m*p_x**(1/(r-1))/(p_x**(r/(r-1)) + p_y**(r/(r-1))), y = m*p_y**(1/(r-1))/(same denominator) (r < 1, r != 0, p_x, p_y > 0)` |
+| `min w^T S w s.t. 1^T w = 1 (S positive definite)` | `w = S**(-1) 1/(1^T S**(-1) 1), variance 1/(1^T S**(-1) 1), multiplier lambda = 2/(1^T S**(-1) 1) (L = w^T S w - lambda*(1^T w - 1))` |
+| `efficient frontier min w^T S w s.t. 1^T w = 1, mu^T w = r` | `with A = 1^T S**(-1) 1, B = 1^T S**(-1) mu, C = mu^T S**(-1) mu: w = ((C - B*r)/(A*C - B**2)) S**(-1) 1 + ((A*r - B)/(A*C - B**2)) S**(-1) mu, variance (A*r**2 - 2*B*r + C)/(A*C - B**2) (a parabola in r)` |
+| `two-asset minimum variance weight` | `w_1 = (s2**2 - rho*s1*s2)/(s1**2 + s2**2 - 2*rho*s1*s2), variance s1**2*s2**2*(1 - rho**2)/(s1**2 + s2**2 - 2*rho*s1*s2) (weights may be negative)` |
+
+#### 56.5.3 Portfolio, norm and spectral problems
+
+| Expression | Solution and value |
+|:---|:---|
+| `tangency (maximum Sharpe) portfolio` | `max (mu - r_f 1)^T w/sqrt(w^T S w) s.t. 1^T w = 1: w proportional to S**(-1)(mu - r_f*1)` |
+| `risk parity / equal risk contribution condition` | `w_i*(S w)_i = w_j*(S w)_j for all i, j (stationarity of min (1/2) w^T S w - c*sum ln w_i)` |
+| `min norm solution` | `min \|\|x\|\|**2 s.t. A x = b: x = A^T (A A^T)**(-1) b, lambda = 2 (A A^T)**(-1) b, value b^T (A A^T)**(-1) b` |
+| `max x^T A x s.t. x^T x = 1 with A = [[2,1],[1,3]]` | `lambda_max = (5 + sqrt5)/2 = 3.618, unit eigenvector proportional to (1, (1 + sqrt5)/2); min lambda_min = (5 - sqrt5)/2 = 1.382` |
+| `max entropy on {0,1,2} with mean 0.8` | `p_i proportional to exp(-beta*i), beta = 0.3046 (from mean 0.8), p = (0.4384, 0.3233, 0.2384), H = 1.0684` |
+
+### 56.6 Dual functions and dual gradients of standard problems (machine-checked where numeric)
+
+#### 56.6.1 Dual function table
+
+| Expression | Lagrangian dual and its gradient |
+|:---|:---|
+| `min x**2 s.t. x >= 1` | `L = x**2 + mu*(1 - x), x(mu) = mu/2, q(mu) = mu - mu**2/4, q'(mu) = 1 - x(mu) = 1 - mu/2 (= g(x(mu))), maximum q(2) = 1 = primal value (strong duality)` |
+| `min x + y s.t. x**2 + y**2 <= 1` | `L = x + y + mu*(x**2 + y**2 - 1), x(mu) = y(mu) = -1/(2*mu), q(mu) = -mu - 1/(2*mu), q'(mu) = -1 + 1/(2*mu**2) = x**2 + y**2 - 1, maximum at mu = 1/sqrt2, q = -sqrt2` |
+| `min c.x s.t. A x = b, x >= 0 (LP)` | `q(y) = b.y if A^T y <= c, else -inf; dual: max b.y s.t. A^T y <= c; strong duality when either is feasible and bounded` |
+| `min (1/2)\|\|x\|\|**2 s.t. A x = b` | `with L = (1/2)\|\|x\|\|**2 + nu^T (A x - b): x(nu) = -A^T nu, q(nu) = -(1/2) nu^T A A^T nu - b.nu, grad q = A x(nu) - b = -A A^T nu - b, maximizer nu = -(A A^T)**(-1) b, q = (1/2) b^T (A A^T)**(-1) b` |
+| `min (1/2) x^T Q x + c.x s.t. A x <= b` | `q(mu) = -(1/2)(c + A^T mu)^T Q**(-1) (c + A^T mu) - b.mu (mu >= 0); grad q = -A Q**(-1) (c + A^T mu) - b = A x(mu) - b; Hess q = -A Q**(-1) A^T` |
+| `min f(x) + g(z) s.t. x = z (consensus)` | `L = f(x) + g(z) + y.(x - z), q(y) = -f*(-y) - g*(y) (Fenchel conjugates); grad q(y) = x(y) - z(y)` |
+| `Support-vector machine soft margin` | `dual max sum alpha_i - (1/2) sum_ij alpha_i alpha_j y_i y_j k(x_i,x_j) s.t. 0 <= alpha_i <= C, sum alpha_i y_i = 0; gradient of the dual objective w.r.t. alpha_i: 1 - y_i sum_j alpha_j y_j k(x_i,x_j)` |
+| `Entropy-regularized LP / softmax duality` | `min_p <c,p> + tau*sum p_i ln p_i s.t. sum p = 1: p = softmax(-c/tau), value -tau*ln sum exp(-c_i/tau) = -tau*LSE(-c/tau); gradient of the value w.r.t. c = p` |
+| `Fenchel duality (min f(x) + h(Ax))` | `dual max -f*(-A^T y) - h*(y); optimality: -A^T y in df(x), y in dh(Ax)` |
+| `Lagrangian relaxation bound` | `for min f s.t. h(x) = 0, x in X: q(lambda) = min_(x in X) f + lambda.h is a concave lower bound; supergradient h(x(lambda)); subgradient step lambda <- lambda + t_k*h(x(lambda))` |
+
+### 56.7 Sensitivity, shadow-price and envelope-theorem examples (machine-checked by finite differences)
+
+#### 56.7.1 Shadow prices and envelope results
+
+| Expression | Value function and sensitivity |
+|:---|:---|
+| `max xy s.t. x + y = c` | `V(c) = c**2/4, dV/dc = c/2 = lambda (at c = 10: lambda = 5)` |
+| `min x**2 + y**2 s.t. x + y = c` | `V(c) = c**2/2, dV/dc = c = lambda (L = f - lambda*(g - c), lambda = c)` |
+| `min x**2 + y**2 s.t. a*x + b*y = c` | `V(c) = c**2/(a**2 + b**2), dV/dc = 2*c/(a**2 + b**2) = lambda` |
+| `max x*y*z s.t. x + y + z = c` | `V(c) = c**3/27, dV/dc = c**2/9 = lambda (at c = 3: 1)` |
+| `min x + y + z s.t. x*y*z = c` | `V(c) = 3*c**(1/3), dV/dc = c**(-2/3) = lambda` |
+| `max x**a*y**(1-a) s.t. p_x x + p_y y = m` | `V(m) = K*m with K = (a/p_x)**a*((1-a)/p_y)**(1-a): dV/dm = K = lambda; V is linear in m (homogeneous of degree 1); d V/d p_x = -lambda*x (envelope)` |
+| `min c.x s.t. A x = b, x >= 0 (LP, nondegenerate optimal basis B)` | `V(b) = c_B^T B**(-1) b, grad_b V = y = B^(-T) c_B (shadow prices), V convex piecewise linear in b` |
+| `min f(x) s.t. g(x) <= b` | `V(b) = min value: dV/db = -mu where mu is the KKT multiplier of g(x) - b <= 0 (V nonincreasing in b)` |
+| `min x**2 s.t. x >= b (L = x**2 + mu*(b - x))` | `for b > 0: x = b, V(b) = b**2, mu = 2*b, dV/db = 2*b = +mu (here the constraint is written b - x <= 0 so dV/db = +mu)` |
+| `unconstrained max over x of f(x,a) = -(x - a)**2 + a*x` | `x*(a) = 3a/2, V(a) = 5*a**2/4, V'(a) = f_a(x*,a) = 2*(x* - a) + x* = 5*a/2` |
+| `indirect utility and Roy's identity` | `v(p,m) = max U(x) s.t. p.x = m: x_i(p,m) = -(dv/dp_i)/(dv/dm); for Cobb-Douglas x = a*m/p_x` |
+| `Hotelling's lemma for pi(p) = max_y (p*y - y**2/2) (quadratic cost)` | `y*(p) = p, pi(p) = p**2/2, d pi/dp = p = y*(p)` |
+| `Shephard's lemma for e(p,u) = min p.x s.t. x1**a*x2**(1-a) >= u` | `e = u*(p1/a)**a*(p2/(1-a))**(1-a), h_i = de/dp_i (Hicksian demands), e concave in p` |
+| `Lagrange multiplier of the minimum-norm problem min \|\|x\|\|**2 s.t. A x = b` | `V(b) = b^T (A A^T)**(-1) b, grad_b V = 2 (A A^T)**(-1) b = lambda (vector of shadow prices)` |
+| `regularized least squares V(t) = min \|\|A x - b\|\|**2 s.t. \|\|x\|\|**2 <= t` | `dV/dt = -mu(t) (ridge multiplier); V convex nonincreasing in t` |
+
+---
+
+## Part 57 — Vector-Valued Maps: Jacobians of Coordinate Changes, Normalizing Flows, Change of Variables for Densities, Hessians of Standard Functions
+
+> **Sources.** Wikipedia Jacobian matrix and determinant, Spherical coordinate system, N-sphere, Normalizing flow, Hessian matrix; machine-checked
+
+> **Scope.** Jacobian matrices and determinants of coordinate maps in 2, 3 and n dimensions, matrix maps, composition and inverse rules, normalizing-flow layers with log-det formulas, density transformations, Hessians of standard scalar functions, Hessian-vector products and Gauss-Newton/Fisher approximations
+
+### 57.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Jacobian matrix definition** | `F: R**n -> R**m differentiable at x: J_F(x) = [dF_i/dx_j] (m x n), F(x + h) = F(x) + J_F(x) h + o(\|h\|)` |
+| **Jacobian chain rule for composed maps** | `J_(G o F)(x) = J_G(F(x)) J_F(x)` |
+| **Jacobian determinant of a composition** | `det J_(G o F)(x) = det J_G(F(x)) * det J_F(x) (square case, same dimensions)` |
+| **Inverse function Jacobian** | `F invertible with det J_F(x) != 0: J_(F**(-1))(y) = [J_F(F**(-1)(y))]**(-1); det J_(F**(-1))(y) = 1/det J_F(x), y = F(x)` |
+| **Inverse map for partial derivatives** | `(dx_i/dy_j) = [(dy_i/dx_j)]**(-1) as matrices; individual entries are not reciprocals unless the matrix is diagonal` |
+| **Change of variables in an integral** | `integral over F(U) of g(y) dy = integral over U of g(F(x)) \|det J_F(x)\| dx for F a C1 diffeomorphism U -> F(U)` |
+| **Change of variables for a probability density** | `Y = F(X), F a diffeomorphism: p_Y(y) = p_X(F**(-1)(y)) \|det J_(F**(-1))(y)\| = p_X(x)/\|det J_F(x)\|, x = F**(-1)(y)` |
+| **Log-density change of variables** | `ln p_Y(y) = ln p_X(x) - ln\|det J_F(x)\| (normalizing flows use this with x = F**(-1)(y))` |
+| **Log-determinant of a composition of flow layers** | `ln\|det J_(F_K o ... o F_1)\| = sum_k ln\|det J_(F_k)(z_(k-1))\|` |
+| **Jacobian of a triangular map** | `dF_i/dx_j = 0 for j > i (or j < i): det J = product of the diagonal derivatives prod_i dF_i/dx_i` |
+| **Jacobian determinant identity (matrix determinant lemma)** | `det(I + u v^T) = 1 + v^T u; det(A + u v^T) = det A (1 + v^T A**(-1) u)` |
+| **Generalized matrix determinant lemma** | `det(A + U V^T) = det(I_k + V^T A**(-1) U) det A for A n x n, U,V n x k (Sylvester identity det(I_n + U V^T) = det(I_k + V^T U))` |
+| **Derivative of ln det** | `d ln\|det A\| = tr(A**(-1) dA); d det A = det A * tr(A**(-1) dA) (Jacobi's formula)` |
+| **Volume element in curvilinear coordinates** | `dV = \|det J\| du_1...du_n = h_1 h_2 ... h_n du_1...du_n for orthogonal coordinates with scale factors h_i = \|dr/du_i\|` |
+| **Scale factors and Jacobian (orthogonal coordinates)** | `J = [h_1 e_1, ..., h_n e_n] with orthonormal e_i, so \|det J\| = prod h_i and J^T J = diag(h_i**2)` |
+| **Metric tensor from the Jacobian** | `g = J^T J (first fundamental form of the coordinates); volume element sqrt(det g) du = \|det J\| du` |
+| **Gradient in orthogonal coordinates** | `grad f = sum_i (1/h_i) (df/du_i) e_i; divergence div F = (1/(h_1...h_n)) sum_i d/du_i (F_i prod_(j != i) h_j)` |
+| **Jacobian of an affine map** | `F(x) = A x + b: J = A constant; det J = det A` |
+| **Jacobian of a linear map in matrix form** | `F(X) = A X B (X n x m): vec F = (B^T kron A) vec X, det = det(A)**m * det(B)**n` |
+| **Jacobian of the matrix inverse** | `F(X) = X**(-1): d vec F/d vec X = -(X**(-T) kron X**(-1)); det = (-1)**(n**2) det(X)**(-2n) for X n x n` |
+| **Jacobian of the transpose** | `F(X) = X^T (n x n): permutation matrix, det = (-1)**(n(n-1)/2)` |
+| **Jacobian of the matrix square** | `F(X) = X**2: dF = X dX + dX X, matrix I kron X + X^T kron I (vec form)` |
+| **Jacobian of Cholesky parametrization** | `S = L L^T, L lower triangular with positive diagonal (n(n+1)/2 parameters): \|det dS/dL\| = 2**n prod_(i=1..n) l_ii**(n-i+1)` |
+| **Jacobian of the symmetric eigen-decomposition** | `S = Q diag(lambda) Q^T: dS volume = prod_(i<j) \|lambda_i - lambda_j\| d lambda (Q Haar measure)` |
+| **Jacobian of the exponential map elementwise** | `F(x) = (e**(x_i)): J = diag(e**(x_i)), det = e**(sum x_i)` |
+| **Jacobian of the elementwise logarithm** | `F(x) = (ln x_i), x > 0: J = diag(1/x_i), det = 1/prod x_i` |
+| **Jacobian of an elementwise map** | `F(x) = (f(x_i)): J = diag(f'(x_i)), det = prod f'(x_i)` |
+| **Jacobian of the sigmoid map** | `F(x) = (sigma(x_i)): J = diag(sigma(x_i)(1 - sigma(x_i))), ln det = sum ln sigma(x_i) + ln sigma(-x_i) = -sum (x_i + 2*ln(1 + e**(-x_i)))` |
+| **Jacobian of the logit map** | `F(p) = (ln(p_i/(1-p_i))): J = diag(1/(p_i (1 - p_i))), det = prod 1/(p_i(1 - p_i))` |
+| **Jacobian of the tanh map** | `F(x) = (tanh x_i): J = diag(1 - tanh(x_i)**2), ln det = sum ln(1 - tanh(x_i)**2) = -2*sum ln cosh x_i` |
+| **Jacobian of the softplus map** | `F(x) = (ln(1 + e**(x_i))): J = diag(sigma(x_i)), ln det = sum ln sigma(x_i)` |
+| **Jacobian of softmax** | `p = softmax(x): dp_i/dx_j = p_i (delta_ij - p_j), J = diag(p) - p p^T, symmetric, PSD, rank n-1 (singular: J 1 = 0, 1^T J = 0)` |
+| **Jacobian of log-softmax** | `l = x - ln sum exp(x): J = I - 1 p^T, J 1 = 0 (rank n-1)` |
+| **Jacobian of softmax with temperature** | `p = softmax(x/T): J = (diag(p) - p p^T)/T` |
+| **Jacobian of normalization to the unit sphere** | `u = x/\|\|x\|\|: J = (I - u u^T)/\|\|x\|\|, projection of rank n-1 scaled by 1/\|\|x\|\|` |
+| **Jacobian of normalization by the sum** | `s = x/sum(x): J = (I - s 1^T)/sum(x)` |
+| **Jacobian of the l1 projection to simplex by normalization** | `p = x/sum x (x > 0): dp_i/dx_j = (delta_ij - p_i)/sum x` |
+| **Jacobian of the stick-breaking map** | `z in (0,1)**(K-1), p_k = z_k prod_(j<k) (1 - z_j), k = 1..K-1: det d(p_1..p_(K-1))/dz = prod_(j=1..K-2) (1 - z_j)**(K-1-j)` |
+| **Jacobian of the Box-Muller map** | `(x,y) = (sqrt(-2 ln u1) cos(2 pi u2), sqrt(-2 ln u1) sin(2 pi u2)): \|d(x,y)/d(u1,u2)\| = 2*pi/u1, so u1 = e**(-(x**2+y**2)/2) gives density 1/(2 pi) e**(-(x**2+y**2)/2) from uniform (u1,u2)` |
+| **Jacobian of a holomorphic map** | `w = f(z), z = x + i y, f analytic: real Jacobian [[u_x, u_y],[v_x, v_y]] = [[u_x, -v_x],[v_x, u_x]], det = u_x**2 + v_x**2 = \|f'(z)\|**2` |
+| **Jacobian of the Cayley transform (real form)** | `w = (z - i)/(z + i): f'(z) = 2i/(z + i)**2, det = 4/\|z + i\|**4 = 4/(x**2 + (y + 1)**2)**2` |
+| **Jacobian of a Moebius transformation (real form)** | `w = (a z + b)/(c z + d): f' = (a d - b c)/(c z + d)**2, det = \|a d - b c\|**2/\|c z + d\|**4` |
+| **Jacobian of the inversion map** | `(x,y) -> (x,y)/(x**2 + y**2): det = -1/(x**2 + y**2)**2 (orientation reversing, conformal)` |
+| **Jacobian of the Kelvin inversion in R**n** | `x -> x/\|\|x\|\|**2: J = (I - 2 x x^T/\|\|x\|\|**2)/\|\|x\|\|**2, \|det J\| = \|\|x\|\|**(-2n)` |
+| **Jacobian of the Hessian-gradient relation** | `for F = grad f: J_F = Hess f (symmetric); F is a gradient field iff its Jacobian is symmetric on a simply connected domain` |
+| **Jacobian of the gradient map of a convex conjugate** | `(grad f)**(-1) = grad f*: J = [Hess f]**(-1) at corresponding points (Legendre transform)` |
+| **Jacobian of the Legendre map** | `p = f'(x) (1D): dp/dx = f''(x), and f*''(p) = 1/f''(x); in n dimensions Hess f*(p) = [Hess f(x)]**(-1)` |
+| **Jacobian of the implicit function** | `F(x,y) = 0, F_y nonsingular: dy/dx = -F_y**(-1) F_x` |
+| **Rank and critical points of a map** | `x is a critical point of F: R**n -> R**n when det J_F(x) = 0; critical values have measure zero (Sard)` |
+| **Jacobian conjecture statement (polynomial maps)** | `F: C**n -> C**n polynomial with det J_F a nonzero constant is conjectured to be invertible with polynomial inverse (open for n >= 2)` |
+| **Hessian-vector product by differentiation** | `H v = grad_x (grad f(x) . v) = d/d eps grad f(x + eps v) at eps = 0; cost about 2-3 gradient evaluations (reverse over forward or forward over reverse)` |
+| **Finite-difference Hessian-vector product** | `H v approx (grad f(x + eps v) - grad f(x - eps v))/(2 eps), error O(eps**2)` |
+| **Gauss-Newton matrix for least squares** | `f = (1/2)\|\|r(x)\|\|**2: grad f = J^T r, Hess f = J^T J + sum_i r_i Hess r_i, Gauss-Newton approximation G = J^T J (exact when r is affine or r = 0)` |
+| **Generalized Gauss-Newton matrix** | `f = L(h(x)) with h a network output: Hess f = J_h^T (Hess L) J_h + sum_k (dL/dh_k) Hess h_k; GGN = J_h^T (Hess L) J_h, positive semidefinite for convex L` |
+| **Fisher information matrix** | `F(theta) = E_(y ~ p_theta)[grad ln p grad ln p^T] = -E[Hess ln p]; empirical Fisher = (1/N) sum grad l_i grad l_i^T (differs from the Fisher unless y is sampled from the model)` |
+| **Fisher equals GGN for exponential-family outputs** | `for softmax cross-entropy and Gaussian regression the Fisher matrix equals the generalized Gauss-Newton matrix J^T (Hess_h L) J` |
+| **Hessian of a composition** | `Hess (g o f)(x) = J_f^T (Hess g)(f(x)) J_f + sum_k (dg/dy_k)(f(x)) Hess f_k(x)` |
+| **Hessian of a scalar chain** | `Hess (phi(f(x))) = phi'(f) Hess f + phi''(f) grad f grad f^T` |
+| **Hessian of a product of scalar functions** | `Hess (f g) = f Hess g + g Hess f + grad f grad g^T + grad g grad f^T` |
+| **Hessian of a quotient** | `Hess (f/g) = Hess f/g - (grad f grad g^T + grad g grad f^T)/g**2 - f Hess g/g**2 + 2 f grad g grad g^T/g**3` |
+| **Hessian under an affine change of variables** | `f(x) = g(A x + b): Hess f = A^T (Hess g) A, grad f = A^T grad g` |
+| **Hessian of a function of a norm** | `f(x) = phi(\|\|x\|\|): Hess f = phi''(r) x x^T/r**2 + (phi'(r)/r)(I - x x^T/r**2), r = \|\|x\|\|` |
+| **Hessian of a radial function in R**n (trace)** | `Laplacian f = phi''(r) + (n-1) phi'(r)/r` |
+| **Hessian of a sum of squares of sigmoids** | `f = sum_i (sigma(a_i.x) - y_i)**2 / 2: Hess = sum_i [s_i'**2 + (s_i - y_i) s_i''] a_i a_i^T, s_i' = s(1-s), s_i'' = s(1-s)(1-2s)` |
+| **Positive semidefiniteness of a Hessian** | `Hess f(x) >= 0 for all x iff f convex (C2); Hess f > 0 for all x implies strictly convex (converse false: x**4)` |
+| **Eigenvalues of the Hessian and curvature** | `eigenvalues of Hess f at a critical point are the principal curvatures of the graph of f at that point (for gradient 0)` |
+| **Schur complement in the Hessian** | `partition H = [[H_aa, H_ab],[H_ba, H_bb]]: minimizing over b gives the reduced Hessian H_aa - H_ab H_bb**(-1) H_ba` |
+| **Block Hessian of a separable function** | `f(x,y) = g(x) + h(y): Hess = blockdiag(Hess g, Hess h); a sum f(x) = sum_i f_i(x_i) has diagonal Hessian` |
+| **Condition number of the Hessian** | `kappa = lambda_max(H)/lambda_min(H); gradient descent with step 1/L converges at rate (1 - 1/kappa), with optimal step 2/(L + mu) at ((kappa-1)/(kappa+1))` |
+
+### 57.2 Jacobian matrices and determinants of standard coordinate and parametrization maps (determinants machine-checked by finite differences at random points)
+
+#### 57.2.1 2D coordinate systems
+
+| Expression | Jacobian and determinant |
+|:---|:---|
+| `polar (r,t) -> (r cos t, r sin t)` | `Jacobian [[cos t, -r sin t],[sin t, r cos t]]; det = r; inverse J**(-1) = [[cos t, sin t],[-sin t/r, cos t/r]]` |
+| `log-polar (rho,t) -> (e**rho cos t, e**rho sin t)` | `Jacobian e**rho*[[cos t, -sin t],[sin t, cos t]]; det = e**(2*rho) (conformal, f = e**(rho + i t))` |
+| `elliptic (mu,nu) -> (a cosh mu cos nu, a sinh mu sin nu), a = 1.7` | `Jacobian a*[[sinh mu cos nu, -cosh mu sin nu],[cosh mu sin nu, sinh mu cos nu]]; det = a**2 (sinh(mu)**2 + sin(nu)**2) (= a**2 (cosh(mu)**2 - cos(nu)**2))` |
+| `parabolic (s,t) -> (s t, (t**2 - s**2)/2)` | `Jacobian [[t, s],[-s, t]]; det = s**2 + t**2` |
+| `bipolar (s,t) -> (a sinh t/(cosh t - cos s), a sin s/(cosh t - cos s)), a = 1.3` | `Jacobian conformal map z = i*a*cot((s + i t)/2) (up to orientation); \|det\| = a**2/(cosh t - cos s)**2` |
+| `hyperbolic polar (r,phi) -> (r cosh phi, r sinh phi)` | `Jacobian [[cosh phi, r sinh phi],[sinh phi, r cosh phi]]; det = r (area element r dr dphi on x > \|y\|)` |
+| `hyperbolic (u,v) -> (u/v, u v), u, v > 0` | `Jacobian [[1/v, -u/v**2],[v, u]]; det = 2*u/v; product coordinates x y = u**2, x/y = 1/v**2` |
+| `sum-ratio (x,y) -> (u,v) = (x + y, x/(x + y))` | `Jacobian [[1, 1],[y/(x+y)**2, -x/(x+y)**2]]; det = -1/(x + y) = -1/u; inverse map (x,y) = (u v, u (1 - v)) has det -u` |
+| `(x,y) -> (x, x*y)` | `Jacobian [[1, 0],[y, x]]; det = x (used for product distributions)` |
+| `(x,y) -> (x + y, x - y)` | `Jacobian [[1,1],[1,-1]]; det = -2` |
+| `(x,y) -> (x**2 - y**2, 2 x y) (z -> z**2)` | `Jacobian 2*[[x, -y],[y, x]]; det = 4*(x**2 + y**2) = \|f'(z)\|**2 = 4\|z\|**2` |
+| `(x,y) -> (e**x cos y, e**x sin y) (z -> e**z)` | `Jacobian e**x*[[cos y, -sin y],[sin y, cos y]]; det = e**(2*x)` |
+| `(x,y) -> (x, y + x**2) (shear, triangular)` | `Jacobian [[1,0],[2x,1]]; det = 1 (volume preserving)` |
+| `(x,y) -> (x/(x**2+y**2), y/(x**2+y**2)) (inversion)` | `Jacobian (1/(x**2+y**2)**2)*[[y**2 - x**2, -2 x y],[-2 x y, x**2 - y**2]]; det = -1/(x**2 + y**2)**2` |
+| `Cayley (z -> (z - i)/(z + i)), z = x + i y` | `Jacobian conformal: [[u_x, -v_x],[v_x, u_x]] with u + i v = (z - i)/(z + i); det = 4/(x**2 + (y + 1)**2)**2` |
+
+#### 57.2.2 3D coordinate systems
+
+| Expression | Jacobian and determinant |
+|:---|:---|
+| `cylindrical (r,t,z) -> (r cos t, r sin t, z)` | `Jacobian [[cos t, -r sin t, 0],[sin t, r cos t, 0],[0,0,1]]; det = r; scale factors (1, r, 1)` |
+| `spherical (r,th,ph) -> (r sin th cos ph, r sin th sin ph, r cos th)` | `Jacobian [[sin th cos ph, r cos th cos ph, -r sin th sin ph],[sin th sin ph, r cos th sin ph, r sin th cos ph],[cos th, -r sin th, 0]]; det = r**2 sin th (0 < th < pi); scale factors (1, r, r sin th)` |
+| `spherical, latitude form (r,lat,lon) -> (r cos lat cos lon, r cos lat sin lon, r sin lat)` | `Jacobian columns d/dr, d/dlat, d/dlon of the position vector; \|det\| = r**2 cos(lat)` |
+| `oblate spheroidal (mu,nu,ph), a = 1.2: (a cosh mu cos nu cos ph, a cosh mu cos nu sin ph, a sinh mu sin nu)` | `Jacobian orthogonal, scale factors h_mu = h_nu = a sqrt(sinh(mu)**2 + sin(nu)**2), h_ph = a cosh(mu) cos(nu); \|det\| = a**3 cosh(mu) cos(nu) (sinh(mu)**2 + sin(nu)**2)` |
+| `prolate spheroidal (mu,nu,ph), a = 1.2: (a sinh mu sin nu cos ph, a sinh mu sin nu sin ph, a cosh mu cos nu)` | `Jacobian orthogonal, h_mu = h_nu = a sqrt(sinh(mu)**2 + sin(nu)**2), h_ph = a sinh(mu) sin(nu); \|det\| = a**3 sinh(mu) sin(nu) (sinh(mu)**2 + sin(nu)**2)` |
+| `toroidal (s,t,ph), a = 1.1: a*(sinh t cos ph, sinh t sin ph, sin s)/(cosh t - cos s)` | `Jacobian orthogonal with h_s = h_t = a/(cosh t - cos s), h_ph = a sinh t/(cosh t - cos s); \|det\| = a**3 sinh(t)/(cosh(t) - cos(s))**3` |
+| `parabolic coordinates (s,t,ph) -> (s t cos ph, s t sin ph, (t**2 - s**2)/2)` | `Jacobian orthogonal, h_s = h_t = sqrt(s**2 + t**2), h_ph = s t; \|det\| = s t (s**2 + t**2)` |
+| `parabolic cylindrical (s,t,z) -> ((s**2 - t**2)/2, s t, z)` | `Jacobian [[s, -t, 0],[t, s, 0],[0, 0, 1]]; det = s**2 + t**2` |
+| `elliptic cylindrical (mu,nu,z), a = 1.4` | `Jacobian block [[a sinh mu cos nu, -a cosh mu sin nu],[a cosh mu sin nu, a sinh mu cos nu]] and 1; det = a**2 (sinh(mu)**2 + sin(nu)**2)` |
+| `bispherical (s,t,ph), a = 1.1: a*(sin s cos ph, sin s sin ph, sinh t)/(cosh t - cos s)` | `Jacobian orthogonal with h_s = h_t = a/(cosh t - cos s), h_ph = a sin s/(cosh t - cos s); \|det\| = a**3 sin(s)/(cosh(t) - cos(s))**3` |
+| `hyperspherical n = 4 (r,a1,a2,a3) -> (r cos a1, r sin a1 cos a2, r sin a1 sin a2 cos a3, r sin a1 sin a2 sin a3)` | `Jacobian lower-Hessenberg-type, orthogonal columns; det = r**3 sin(a1)**2 sin(a2)` |
+
+#### 57.2.3 Hyperspherical, affine and probability maps
+
+| Expression | Jacobian and determinant |
+|:---|:---|
+| `hyperspherical n = 5 (r,a1..a4)` | `Jacobian x_1 = r cos a1, ..., x_n = r sin a1 ... sin a_(n-1); det = r**4 sin(a1)**3 sin(a2)**2 sin(a3)` |
+| `affine map x -> A x + b, A = [[2,1,0],[0,3,1],[1,0,1]]` | `Jacobian A (constant); det = det A = 2*(3*1 - 1*0) - 1*(0*1 - 1*1) + 0 = 7` |
+| `Cartesian-to-log (x,y,z) -> (ln x, ln y, ln z)` | `Jacobian diag(1/x, 1/y, 1/z); det = 1/(x y z)` |
+| `sigmoid map (x1,x2) -> (sigma(x1), sigma(x2))` | `Jacobian diag(s1(1 - s1), s2(1 - s2)); det = s1 s2 (1 - s1)(1 - s2)` |
+| `logit map (p1,p2) -> (ln(p1/(1 - p1)), ln(p2/(1 - p2)))` | `Jacobian diag(1/(p1(1 - p1)), 1/(p2(1 - p2))); det = 1/(p1 p2 (1 - p1)(1 - p2))` |
+| `stick-breaking K = 4: z in (0,1)**3 -> (p1,p2,p3)` | `Jacobian lower triangular, diagonal (1, 1 - z1, (1 - z1)(1 - z2)); det = (1 - z1)**2 (1 - z2)` |
+| `Box-Muller (u1,u2) -> (sqrt(-2 ln u1) cos(2 pi u2), sqrt(-2 ln u1) sin(2 pi u2))` | `Jacobian [[-cos(2 pi u2)/(u1 r), -2 pi r sin(2 pi u2)],[-sin(2 pi u2)/(u1 r), 2 pi r cos(2 pi u2)]], r = sqrt(-2 ln u1); det = -2 pi/u1 (\|det\| = 2 pi/u1)` |
+| `normal CDF map (x,y) -> (Phi(x), Phi(y)), Phi via erf` | `Jacobian diag(phi(x), phi(y)), phi the standard normal pdf; det = phi(x) phi(y) = exp(-(x**2 + y**2)/2)/(2 pi)` |
+| `Euler angles-free rotation of the plane (t,x,y) -> (x cos t - y sin t, x sin t + y cos t, t)` | `Jacobian rows of the rotation block plus the t column; \|det\| = 1 (rotation is volume preserving)` |
+
+### 57.3 Normalizing-flow layers and their log-determinants (Wikipedia Normalizing flow / Flow-based generative model, original flow papers; determinants machine-checked)
+
+#### 57.3.1 Flow layers
+
+| Expression | Jacobian structure and log-determinant |
+|:---|:---|
+| `Planar flow (Rezende-Mohamed): f(z) = z + u*h(w.z + b)` | `J = I + h'(w.z + b) u w^T; det J = 1 + h'(w.z + b) (w.u) = 1 + u^T psi(z), psi(z) = h'(w.z + b) w; log-det ln\|1 + u^T psi(z)\|; invertible for h = tanh if w.u >= -1` |
+| `Radial flow: f(z) = z + beta*h(alpha,r)*(z - z0), r = \|\|z - z0\|\|, h(alpha,r) = 1/(alpha + r)` | `det J = (1 + beta*h)**(d-1) (1 + beta*h + beta*h'(r)*r), h' = -1/(alpha + r)**2; invertible if beta >= -alpha` |
+| `Real NVP affine coupling: y_(1:k) = x_(1:k), y_(k+1:d) = x_(k+1:d) .* exp(s(x_(1:k))) + t(x_(1:k))` | `J = [[I, 0],[d y_b/d x_a, diag(exp(s))]] block triangular; ln\|det J\| = sum_j s_j(x_(1:k)); inverse x_b = (y_b - t(y_a)) .* exp(-s(y_a)), no inverse of s or t needed` |
+| `NICE additive coupling: y_b = x_b + t(x_a), y_a = x_a` | `det J = 1 (volume preserving), ln det = 0` |
+| `Affine autoregressive (IAF/MAF): y_i = x_i*exp(s_i(x_(<i))) + mu_i(x_(<i))` | `J lower triangular with diagonal exp(s_i); ln\|det J\| = sum_i s_i(x_(<i)); MAF density evaluation is one pass, sampling needs d sequential passes (IAF the reverse)` |
+| `ActNorm: y = s .* x + b (per-channel, data-initialized)` | `J = diag(s), ln\|det J\| = h*w*sum_c ln\|s_c\| for an image feature map of size h x w x c` |
+| `Glow invertible 1x1 convolution: y_(ij) = W x_(ij) at each pixel, W in R**(c x c)` | `ln\|det J\| = h*w*ln\|det W\| (one W per pixel position); cost O(c**3) via LU: W = P L (U + diag(s)), ln\|det W\| = sum ln\|s_i\| (O(c) with LU parametrization)` |
+| `Orthogonal / permutation layer` | `W orthogonal: \|det W\| = 1, ln det = 0; permutation matrix: det = +-1, ln det = 0` |
+| `Sylvester flow: z' = z + Q R h(R~ Q^T z + b), Q d x M orthonormal columns, R, R~ M x M triangular` | `det J = det(I_M + diag(h'(R~ Q^T z + b)) R~ R), cost O(M) when R, R~ triangular (product of diagonals: prod (1 + h'_i R~_ii R_ii))` |
+| `Invertible residual network (iResNet) y = x + g(x), Lip(g) < 1` | `ln\|det(I + J_g)\| = sum_(k >= 1) (-1)**(k+1) tr(J_g**k)/k, estimated with Hutchinson trace estimator tr(J**k) = E[v^T J**k v]; inverse by fixed point x_(n+1) = y - g(x_n)` |
+| `Neural spline / monotone 1D elementwise layer` | `y_i = f_i(x_i) with f_i' > 0: J = diag(f_i'(x_i)), ln\|det J\| = sum_i ln f_i'(x_i)` |
+| `Linear flow with LU parametrization` | `y = P L U x, L unit lower triangular, U upper triangular: ln\|det J\| = sum_i ln\|U_ii\|` |
+| `Cholesky-parametrized linear flow (Gaussian)` | `y = L z + mu: ln\|det J\| = sum_i ln L_ii; density N(mu, L L^T)` |
+| `Gaussian base density log-likelihood through a flow` | `ln p_X(x) = ln N(z; 0, I) + sum_k ln\|det J_(f_k)\| with z = f_K o ... o f_1 (x) = -(1/2)\|\|z\|\|**2 - (d/2) ln(2 pi) + sum ln\|det\|` |
+| `Continuous normalizing flow (neural ODE)` | `dz/dt = f(z,t): d ln p(z(t))/dt = -tr(df/dz) (instantaneous change of variables); Hutchinson estimator tr(df/dz) = E[v^T (df/dz) v]` |
+| `Flow matching vector-field gradient` | `regress v_theta(x,t) on the conditional target u_t(x\|x1) = (x1 - (1 - sigma_min) x)/(1 - (1 - sigma_min) t); the Jacobian of the marginal flow solves the same continuity equation (no Jacobian needed in training)` |
+| `Householder flow layer` | `y = (I - 2 v v^T/\|\|v\|\|**2) x: reflection, \|det\| = 1, ln det = 0` |
+| `Gaussianization / CDF layer` | `y_i = Phi**(-1)(F_i(x_i)): ln\|det J\| = sum ln p_i(x_i) - sum ln phi(y_i)` |
+| `Softmax / simplex-valued layers are not bijective` | `softmax: R**n -> simplex loses one degree of freedom (J singular); use stick-breaking or additive log-ratio (ALR) for invertible maps` |
+| `Additive log-ratio (ALR) transform` | `y_i = ln(p_i/p_n), i = 1..n-1: inverse p = softmax(y, 0); \|det d p_(1:n-1)/d y\| = prod_(i=1..n) p_i` |
+| `Centered log-ratio (CLR)` | `clr(p) = ln p - mean(ln p): J = (I - 11^T/n) diag(1/p), image is the hyperplane sum = 0` |
+
+### 57.4 Change of variables for probability densities, standard transformations (Jacobian rules, density identities numerically verified by quadrature)
+
+#### 57.4.1 Density transformations
+
+| Expression | Resulting density and Jacobian factor |
+|:---|:---|
+| `Y = a X + b (a != 0)` | `p_Y(y) = p_X((y - b)/a)/\|a\|; Y = A X + b (A invertible): p_Y(y) = p_X(A**(-1)(y - b))/\|det A\|` |
+| `Y = e**X, X ~ N(mu,s**2) (log-normal)` | `p_Y(y) = exp(-(ln y - mu)**2/(2 s**2))/(y*s*sqrt(2 pi)), y > 0 (J = d x/dy = 1/y)` |
+| `Y = X**2, X ~ N(0,1)` | `p_Y(y) = (p_X(sqrt y) + p_X(-sqrt y))/(2 sqrt y) = y**(-1/2) e**(-y/2)/sqrt(2 pi), chi-square with 1 degree of freedom (two preimages, sum their contributions)` |
+| `Y = \|\|X\|\|**2, X ~ N(0,I_k)` | `chi-square with k degrees of freedom: p(s) = s**(k/2 - 1) e**(-s/2)/(2**(k/2) Gamma(k/2)) (from the n-dimensional polar Jacobian r**(k-1))` |
+| `Y = -ln U, U ~ Uniform(0,1)` | `p_Y(y) = e**(-y), y > 0 (J = \|d u/d y\| = e**(-y)); inverse-CDF method: Y = F**(-1)(U) has CDF F` |
+| `U = F(X), F the CDF of a continuous X` | `U ~ Uniform(0,1) because \|dU/dX\| = p_X(x) cancels the density (probability integral transform)` |
+| `Y = sigmoid(X), X ~ N(mu,s**2) (logit-normal)` | `p_Y(y) = exp(-(ln(y/(1 - y)) - mu)**2/(2 s**2))/(s*sqrt(2 pi)*y*(1 - y)), 0 < y < 1` |
+| `Y = sigmoid(X), X ~ Logistic(0,1)` | `p_Y(y) = 1 on (0,1): Y ~ Uniform(0,1) because the logistic CDF is the sigmoid` |
+| `Y = tanh(X), X ~ N(mu,s**2) (tanh-squashed Gaussian, soft actor-critic)` | `p_Y(y) = p_X(atanh y)/(1 - y**2); ln p_Y(y) = ln p_X(x) - ln(1 - tanh(x)**2) = ln p_X(x) - 2*(ln 2 - x - softplus(-2x))` |
+| `Y = softplus(X) = ln(1 + e**X)` | `p_Y(y) = p_X(ln(e**y - 1))*e**y/(e**y - 1) = p_X(ln(e**y - 1))/(1 - e**(-y)), y > 0` |
+| `(X1,X2) ~ N(0,I) to polar (R,T)` | `p(r,t) = r e**(-r**2/2)/(2 pi): R ~ Rayleigh (p(r) = r e**(-r**2/2)), T ~ Uniform(0,2 pi), independent (Jacobian r)` |
+| `W = X/Y, X, Y independent N(0,1)` | `p_W(w) = integral \|y\| p_X(w y) p_Y(y) dy = 1/(pi (1 + w**2)) (standard Cauchy; map (x,y) -> (x/y, y) has Jacobian 1/\|y\|)` |
+| `Product W = X Y of independent variables` | `p_W(w) = integral p_X(x) p_Y(w/x)/\|x\| dx (map (x,y) -> (x, x y) has Jacobian x)` |
+| `Sum W = X + Y of independent variables` | `p_W(w) = integral p_X(x) p_Y(w - x) dx (convolution; map (x,y) -> (x, x + y) has Jacobian 1)` |
+| `U = X + Y, V = X/(X + Y), X ~ Gamma(a,1), Y ~ Gamma(b,1) independent` | `joint density p_X(u v) p_Y(u (1 - v)) u = Gamma(a+b)-density(u) * Beta(a,b)-density(v): U ~ Gamma(a+b), V ~ Beta(a,b), independent (inverse Jacobian = u)` |
+| `Dirichlet from gammas` | `G_i ~ Gamma(a_i) independent: (G_i/sum G) ~ Dirichlet(a), sum G ~ Gamma(sum a), independent` |
+| `Uniform on the sphere` | `X ~ N(0,I_n): X/\|\|X\|\| is uniform on S**(n-1) and independent of \|\|X\|\| (rotational invariance; polar Jacobian r**(n-1))` |
+| `Gaussian by Cholesky` | `X = mu + L Z, Z ~ N(0,I), L L^T = Sigma: ln p_X(x) = -(1/2)\|\|L**(-1)(x - mu)\|\|**2 - (n/2) ln(2 pi) - sum_i ln L_ii` |
+| `Gaussian linear map` | `X ~ N(m,S), Y = A X + b: Y ~ N(A m + b, A S A^T) (A square invertible: via Jacobian \|det A\|; singular A: characteristic function)` |
+| `Box-Muller` | `U1, U2 ~ Uniform(0,1) independent: X = sqrt(-2 ln U1) cos(2 pi U2), Y = sqrt(-2 ln U1) sin(2 pi U2) are independent N(0,1) (inverse Jacobian u1/(2 pi) = p_X(x) p_Y(y))` |
+| `Marsaglia polar method` | `(V1,V2) uniform on the unit disk, S = V1**2 + V2**2: X_i = V_i sqrt(-2 ln S/S) are independent N(0,1)` |
+| `Reparameterization trick` | `x = mu + sigma*eps, eps ~ N(0,1): dx/d mu = 1, dx/d sigma = eps, so d E[f(x)]/d mu = E[f'(x)], d E[f(x)]/d sigma = E[f'(x)*eps] = sigma*E[f''(x)] (Stein/Gaussian integration by parts)` |
+| `Gaussian entropy change under a flow` | `H(Y) = H(X) + E[ln\|det J_F(X)\|]; for Y = A X: H(Y) = H(X) + ln\|det A\|` |
+| `Differential entropy of N(mu,S)` | `H = (1/2) ln((2 pi e)**n det S); gradient w.r.t. S: dH/dS = (1/2) S**(-1)` |
+| `Student t as a ratio (T = Z/sqrt(V/k))` | `Z ~ N(0,1), V ~ chi2(k): p_T(t) = Gamma((k+1)/2)/(sqrt(k pi) Gamma(k/2)) (1 + t**2/k)**(-(k+1)/2)` |
+
+### 57.5 Hessians of standard scalar functions (matrix-calculus identities, machine-checked by second differences)
+
+#### 57.5.1 Hessian table
+
+| Expression | Gradient and Hessian |
+|:---|:---|
+| `x^T A x (A any square matrix)` | `grad = (A + A^T) x, Hessian = A + A^T (constant); A symmetric: grad = 2 A x, Hessian = 2 A` |
+| `(1/2) x^T A x + b^T x + c (A symmetric)` | `grad = A x + b, Hessian = A` |
+| `\|\|x\|\|**2` | `grad = 2 x, Hessian = 2 I` |
+| `\|\|x\|\| (x != 0)` | `grad = x/\|\|x\|\|, Hessian = (I - x x^T/\|\|x\|\|**2)/\|\|x\|\| (PSD, rank n-1, null vector x)` |
+| `\|\|x\|\|**p, p = 3 (x != 0)` | `grad = p \|\|x\|\|**(p-2) x, Hessian = p \|\|x\|\|**(p-2) (I + (p-2) x x^T/\|\|x\|\|**2)` |
+| `\|\|A x - b\|\|**2` | `grad = 2 A^T (A x - b), Hessian = 2 A^T A` |
+| `\|\|A x - b\|\| (residual norm, A x != b)` | `with r = A x - b: grad = A^T r/\|\|r\|\|, Hessian = A^T A/\|\|r\|\| - A^T r r^T A/\|\|r\|\|**3` |
+| `log-sum-exp` | `grad = softmax(x) = p, Hessian = diag(p) - p p^T (PSD, null vector 1)` |
+| `log-sum-exp with temperature T: T ln sum exp(x_i/T)` | `grad = softmax(x/T), Hessian = (diag(p) - p p^T)/T (T = 2 here)` |
+| `geometric mean (prod x_i)**(1/n), x > 0` | `with f the geometric mean: grad_i = f/(n x_i); Hessian_ij = f/(n**2 x_i x_j) (i != j), Hessian_ii = -f (n - 1)/(n**2 x_i**2); negative semidefinite (f concave)` |
+| `product prod x_i` | `grad_i = f/x_i, Hessian_ij = f/(x_i x_j) (i != j), zero diagonal; indefinite` |
+| `sum of logs sum ln x_i (x > 0)` | `grad = 1/x, Hessian = -diag(1/x**2) (concave)` |
+| `sum x_i ln x_i (negative entropy, x > 0)` | `grad = ln x + 1, Hessian = diag(1/x) (strictly convex)` |
+| `Rayleigh quotient x^T A x/x^T x (A symmetric)` | `with f = x^T A x/x^T x and g = grad f = 2 (A x - f x)/(x^T x): Hessian = (2/(x^T x)) (A - f I - x g^T - g x^T) (zero eigenvalue along x, scale invariance); at an eigenvector x with A x = lambda x: g = 0, Hessian = (2/(x^T x))(A - lambda I)` |
+| `logistic loss sum_i ln(1 + exp(-y_i x_i^T w))` | `grad = -sum_i y_i (1 - sigma(y_i x_i.w)) x_i, Hessian = X^T diag(s_i (1 - s_i)) X, s_i = sigma(y_i x_i.w) (note sigma(y z)(1 - sigma(y z)) = sigma(z)(1 - sigma(z)) for y = +-1)` |
+| `cross-entropy of softmax logits, -ln p_k` | `-ln softmax(x)_k = LSE(x) - x_k: grad = p - e_k, Hessian = diag(p) - p p^T (independent of the label k)` |
+| `Gaussian log-density ln N(x; mu, Sigma) in x` | `grad_x = -Sigma**(-1)(x - mu), Hessian_x = -Sigma**(-1) (constant); grad_mu = +Sigma**(-1)(x - mu), Hessian_mu = -Sigma**(-1)` |
+| `sum of softplus ln(1 + e**(x_i))` | `grad = sigma(x), Hessian = diag(sigma(x_i)(1 - sigma(x_i)))` |
+| `sum of cosh(x_i)` | `grad = sinh(x), Hessian = diag(cosh x)` |
+| `quadratic over linear x^2/y (y > 0)` | `grad = (2x/y, -x**2/y**2), Hessian = (2/y**3) [[y**2, -x y],[-x y, x**2]] = (2/y**3)(y,-x)(y,-x)^T PSD rank 1 (convex, perspective of x**2)` |
+| `log-sum of two: ln(e**x + e**y)` | `s = e**x/(e**x + e**y): Hessian = s(1 - s) [[1,-1],[-1,1]] (rank 1)` |
+| `x**T x * y (product of norm and scalar), f = y*(x1**2 + x2**2)` | `Hessian = [[2y, 0, 2x1],[0, 2y, 2x2],[2x1, 2x2, 0]] (indefinite for every point: zero diagonal entry with nonzero off-diagonals)` |
+| `entropy-regularized objective f(p) = c.p + t*sum p ln p` | `grad = c + t (ln p + 1), Hessian = t diag(1/p) (t = 1/2 here)` |
+
+### 57.6 Hessian-vector products and curvature approximations (Pearlmutter R-operator, Gauss-Newton, Fisher; algebra machine-checked on small examples)
+
+#### 57.6.1 HVP and curvature approximations
+
+| Expression | Formula |
+|:---|:---|
+| `logistic regression Hessian-vector product` | `H v = X^T (s .* (1 - s) .* (X v)) with s_i = sigma(x_i.w): O(N d) without forming H (two matrix-vector products)` |
+| `quadratic form (1/2) x^T A x` | `H v = A v (exact, constant Hessian)` |
+| `log-sum-exp` | `H v = p .* v - p (p.v) (p = softmax(x)): O(n), no n x n matrix` |
+| `least squares (1/2)\|\|A x - b\|\|**2` | `H v = A^T (A v) (two products); Gauss-Newton = exact` |
+| `composition f(x) = g(h(x))` | `H v = J_h^T (Hess g (J_h v)) + sum_k (dg/dh_k) Hess h_k v: forward-mode J_h v, Hessian-vector of g, reverse-mode J_h^T` |
+| `Pearlmutter R-operator` | `R_v{grad f(x)} = d/d eps grad f(x + eps v)\|eps=0 = H v (forward-mode differentiation of the backward pass)` |
+| `Hessian of a neural network loss L(theta) = (1/N) sum l(f(x_i;theta), y_i)` | `H = (1/N) sum_i [J_i^T (Hess_f l) J_i + sum_k (dl/df_k) Hess_theta f_k] (Gauss-Newton term + curvature-of-network term)` |
+| `softmax cross-entropy network` | `Gauss-Newton term J_i^T (diag(p) - p p^T) J_i is the Fisher matrix term when labels are sampled from the model; the second term is zero for a linear last layer in the logits` |
+| `empirical Fisher` | `F_emp = (1/N) sum_i g_i g_i^T with g_i = grad l_i (uses the observed labels y_i); in general it differs from both the true Fisher (labels sampled from the model) and the Hessian, even at an optimum` |
+| `Kronecker-factored curvature (K-FAC) for a linear layer W` | `F approx E[a a^T] kron E[g g^T] (a = layer input, g = back-propagated output gradient); inverse (A kron G)**(-1) = A**(-1) kron G**(-1)` |
+| `Hutchinson trace estimator` | `tr(H) = E_v[v^T H v] for v Rademacher or standard normal; variance 2*\|\|H\|\|_F**2 - 2*sum_i H_ii**2 (Rademacher)` |
+| `Hutchinson diagonal estimator` | `diag(H) = E_v[v .* (H v)] (Bekas-Kokiopoulou-Saad) for Rademacher v` |
+| `Lanczos for the Hessian spectrum` | `k Hessian-vector products give a tridiagonal T_k; Ritz values approximate the extreme eigenvalues; stochastic Lanczos quadrature estimates the spectral density` |
+| `Power iteration for the top Hessian eigenvalue` | `v <- H v/\|\|H v\|\|, lambda_max approx v^T H v (each step one Hessian-vector product)` |
+| `Hessian-free (truncated Newton) step` | `solve H d = -g by conjugate gradient using only Hessian-vector products; stop when residual < min(0.5, sqrt\|\|g\|\|)\|\|g\|\| (superlinear convergence)` |
+| `Gauss-Newton for nonlinear least squares` | `f = (1/2)\|\|r(x)\|\|**2: Hess f - J^T J = sum_i r_i Hess r_i, small near a zero-residual solution` |
+
+---
+
+## Part 58 — Multivariable Taylor Expansions, Mean-Value Theorems, Smoothness and Convexity Conditions
+
+> **Sources.** Wikipedia Taylor's theorem, Convex function, Lipschitz continuity, Polyak-Lojasiewicz inequality; machine-checked
+
+> **Scope.** multi-index and tensor Taylor formulas with Peano, Lagrange and integral remainders, explicit two-variable expansions of standard functions (verified by error scaling), mean-value theorems, Lipschitz-gradient/Hessian bounds, convexity, strong convexity and Polyak-Lojasiewicz conditions with rates
+
+### 58.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Multi-index notation** | `alpha = (alpha_1..alpha_n) in N**n: \|alpha\| = sum alpha_i, alpha! = prod alpha_i!, x**alpha = prod x_i**alpha_i, D**alpha f = d**\|alpha\| f/(dx_1**alpha_1 ... dx_n**alpha_n)` |
+| **Multinomial theorem** | `(x_1 + ... + x_n)**k = sum_(\|alpha\| = k) (k!/alpha!) x**alpha` |
+| **Taylor expansion, multi-index form** | `f in C**k near a: f(a + h) = sum_(\|alpha\| <= k) D**alpha f(a) h**alpha/alpha! + R_k(h)` |
+| **Peano remainder** | `f in C**k: R_k(h) = o(\|\|h\|\|**k) as h -> 0 (also valid if f is only k times differentiable at a)` |
+| **Lagrange remainder (several variables)** | `f in C**(k+1) on the segment [a, a+h]: R_k(h) = sum_(\|alpha\| = k+1) D**alpha f(a + theta h) h**alpha/alpha! for some theta in (0,1) (scalar f)` |
+| **Integral remainder (several variables)** | `R_k(h) = (k+1) sum_(\|alpha\| = k+1) (h**alpha/alpha!) integral(0..1) (1 - t)**k D**alpha f(a + t h) dt` |
+| **Taylor via the one-variable function** | `g(t) = f(a + t h): g^(m)(0) = sum_(\|alpha\| = m) (m!/alpha!) D**alpha f(a) h**alpha = (h . grad)**m f(a); Taylor of g at t = 1 gives the formula` |
+| **Differential operator form** | `f(a + h) = sum_(m=0..k) (1/m!) (h . grad)**m f(a) + R_k, (h . grad)**m = (h_1 d_1 + ... + h_n d_n)**m` |
+| **Tensor form of Taylor expansion** | `f(a + h) = f(a) + grad f(a).h + (1/2) h^T Hess f(a) h + (1/6) T_3(a)[h,h,h] + ..., T_m = m-th derivative tensor, T_m[h,...,h] = sum_(i_1..i_m) d_(i_1...i_m) f h_(i_1)...h_(i_m)` |
+| **First-order Taylor with Lagrange remainder** | `f(a + h) = f(a) + grad f(a).h + (1/2) h^T Hess f(a + theta h) h, theta in (0,1) (f in C2, scalar)` |
+| **Second-order Taylor, two variables** | `f(a+h, b+k) = f + f_x h + f_y k + (1/2)(f_xx h**2 + 2 f_xy h k + f_yy k**2) + o(h**2 + k**2), derivatives at (a,b)` |
+| **Third-order Taylor terms, two variables** | `(1/6)(f_xxx h**3 + 3 f_xxy h**2 k + 3 f_xyy h k**2 + f_yyy k**3)` |
+| **Fourth-order Taylor terms, two variables** | `(1/24)(f_xxxx h**4 + 4 f_xxxy h**3 k + 6 f_xxyy h**2 k**2 + 4 f_xyyy h k**3 + f_yyyy k**4)` |
+| **Coefficient extraction** | `c_alpha = D**alpha f(a)/alpha! is the coefficient of (x - a)**alpha in the Taylor series; D**alpha f(a) = alpha! c_alpha (e.g. f_(xy)(0,0) = c_11, f_xx(0,0) = 2 c_20)` |
+| **Number of Taylor terms of degree m in n variables** | `C(m + n - 1, n - 1) monomials of degree m; total up to degree k: C(k + n, n)` |
+| **Taylor series of a composition** | `expand the inner map and substitute (Faa di Bruno for multivariable chain); e**(g(x,y)) = e**(g_0) (1 + (g - g_0) + (g - g_0)**2/2 + ...)` |
+| **Taylor series of a product** | `(f g)(a + h) = sum over splits: coefficient c_alpha(fg) = sum_(beta <= alpha) c_beta(f) c_(alpha-beta)(g) (Leibniz rule for multi-indices)` |
+| **Generalized Leibniz rule** | `D**alpha (f g) = sum_(beta <= alpha) (alpha!/(beta!(alpha - beta)!)) D**beta f D**(alpha - beta) g` |
+| **Analytic function in several variables** | `f is real analytic at a if its Taylor series converges to f near a; e.g. polynomials, e**(x+y), sin(xy); smooth non-analytic example e**(-1/\|\|x\|\|**2)` |
+| **Cauchy estimates (polydisc)** | `f analytic on a polydisc of polyradius r: \|D**alpha f(a)\| <= alpha! M r**(-alpha), M = sup\|f\|; the Taylor series converges on the polydisc` |
+| **Taylor expansion of the gradient** | `grad f(a + h) = grad f(a) + Hess f(a) h + (1/2) T_3(a)[h,h,.] + ..., so Newton's method is the first-order Taylor model of grad f = 0` |
+| **Taylor expansion of a vector-valued map** | `F(a + h) = F(a) + J_F(a) h + (1/2) sum_i e_i h^T Hess F_i(a) h + o(\|\|h\|\|**2) (component-wise second-order terms)` |
+| **Quadratic model of a function** | `m(h) = f(a) + g.h + (1/2) h^T B h; with B = Hess f(a) the model error is O(\|\|h\|\|**3); with B != Hess the error is O(\|\|h\|\|**2)` |
+| **Mean value theorem (scalar f, several variables)** | `f differentiable on the segment [x,y]: f(y) - f(x) = grad f(x + theta (y - x)).(y - x) for some theta in (0,1)` |
+| **Mean value inequality (vector-valued)** | `F: U -> R**m C1, segment [x,y] in U: \|\|F(y) - F(x)\|\| <= sup_(z in [x,y]) \|\|J_F(z)\|\| \|\|y - x\|\| (no mean-value equality for m >= 2)` |
+| **Integral mean value formula** | `F(y) - F(x) = (integral(0..1) J_F(x + t (y - x)) dt) (y - x) (vector-valued, exact)` |
+| **Counterexample to the vector mean value equality** | `F(t) = (cos t, sin t): F(2 pi) - F(0) = 0 but F'(t) = (-sin t, cos t) never vanishes (no theta with F(b) - F(a) = F'(theta)(b - a))` |
+| **Cauchy mean value theorem consequence** | `for scalar f, g on an interval with g' != 0: (f(b) - f(a))/(g(b) - g(a)) = f'(xi)/g'(xi); the segment form applies to t -> f(a + t h)` |
+| **Rolle-type result for several variables** | `f continuous on a compact connected region, differentiable inside, constant on the boundary: grad f(c) = 0 for some interior c (extreme value theorem)` |
+| **Lipschitz gradient (L-smooth)** | `\|\|grad f(x) - grad f(y)\|\| <= L \|\|x - y\|\| for all x, y; for f in C2: iff \|\|Hess f(x)\|\|_2 <= L for all x (-L I <= Hess f <= L I)` |
+| **Descent lemma** | `L-smooth f: f(y) <= f(x) + grad f(x).(y - x) + (L/2)\|\|y - x\|\|**2 and f(y) >= f(x) + grad f(x).(y - x) - (L/2)\|\|y - x\|\|**2` |
+| **Gradient step decrease** | `x+ = x - (1/L) grad f(x) -> f(x+) <= f(x) - (1/(2L))\|\|grad f(x)\|\|**2 (L-smooth f)` |
+| **Co-coercivity (convex L-smooth)** | `(grad f(x) - grad f(y)).(x - y) >= (1/L)\|\|grad f(x) - grad f(y)\|\|**2; equivalent to L-smoothness for convex f (Baillon-Haddad)` |
+| **Lower quadratic bound (convex L-smooth)** | `f(y) >= f(x) + grad f(x).(y - x) + (1/(2L))\|\|grad f(y) - grad f(x)\|\|**2` |
+| **Gradient norm bound at a minimizer (L-smooth, bounded below)** | `\|\|grad f(x)\|\|**2 <= 2 L (f(x) - f*) (from the gradient-step decrease)` |
+| **Strong convexity (first-order)** | `f is mu-strongly convex iff f(y) >= f(x) + grad f(x).(y - x) + (mu/2)\|\|y - x\|\|**2 for all x, y; equivalently f - (mu/2)\|\|x\|\|**2 convex` |
+| **Strong monotonicity of the gradient** | `mu-strongly convex f: (grad f(x) - grad f(y)).(x - y) >= mu \|\|x - y\|\|**2; for C2 f: Hess f >= mu I` |
+| **Strong convexity quadratic growth** | `mu-strongly convex with minimizer x*: f(x) - f* >= (mu/2)\|\|x - x*\|\|**2 and \|\|grad f(x)\|\|**2 >= 2 mu (f(x) - f*)` |
+| **Strong convexity and smoothness together** | `mu I <= Hess f <= L I; condition number kappa = L/mu; (grad f(x) - grad f(y)).(x - y) >= (mu L/(mu + L))\|\|x - y\|\|**2 + (1/(mu + L))\|\|grad f(x) - grad f(y)\|\|**2` |
+| **Polyak-Lojasiewicz inequality** | `f satisfies PL with constant mu if (1/2)\|\|grad f(x)\|\|**2 >= mu (f(x) - f*) for all x (f* = inf f)` |
+| **PL implies exponential decay of gradient descent** | `L-smooth f with PL(mu), step 1/L: f(x_k) - f* <= (1 - mu/L)**k (f(x_0) - f*)` |
+| **Implications among conditions** | `strong convexity -> PL -> quadratic growth f(x) - f* >= (mu/4) dist(x, X*)**2 (X* = solution set) -> error bound; PL does not imply convexity (f(x) = x**2 + 3 sin(x)**2 is PL with a unique minimizer)` |
+| **PL for least squares** | `f(x) = (1/2)\|\|A x - b\|\|**2: PL with mu = sigma_min(A)**2 (smallest nonzero squared singular value) even when A^T A is singular; L = sigma_max(A)**2` |
+| **Gradient descent rate, convex L-smooth** | `step 1/L: f(x_k) - f* <= L \|\|x_0 - x*\|\|**2/(2k)` |
+| **Gradient descent rate, strongly convex** | `step 1/L: \|\|x_k - x*\|\|**2 <= (1 - mu/L)**k \|\|x_0 - x*\|\|**2; step 2/(mu + L): \|\|x_k - x*\|\| <= ((kappa - 1)/(kappa + 1))**k \|\|x_0 - x*\|\|` |
+| **Nesterov accelerated rate** | `convex L-smooth: f(x_k) - f* <= 2 L \|\|x_0 - x*\|\|**2/(k + 1)**2 (optimal for first-order methods up to constants)` |
+| **Hessian Lipschitz condition** | `\|\|Hess f(x) - Hess f(y)\|\| <= M \|\|x - y\|\|; then \|\|grad f(y) - grad f(x) - Hess f(x)(y - x)\|\| <= (M/2)\|\|y - x\|\|**2 and \|f(y) - f(x) - grad f(x).(y - x) - (1/2)(y - x)^T Hess f(x)(y - x)\| <= (M/6)\|\|y - x\|\|**3` |
+| **Newton local convergence** | `grad f(x*) = 0, Hess f Lipschitz with constant M: \|\|x_(k+1) - x*\|\| <= (M/(2 m))\|\|x_k - x*\|\|**2 for x_k in a ball around x* on which Hess f >= m I (m > 0)` |
+| **Cubic regularization step** | `x+ = argmin_h g.h + (1/2) h^T H h + (M/6)\|\|h\|\|**3: global rate O(1/k**2) on convex functions with Lipschitz Hessian (Nesterov-Polyak)` |
+| **Convexity, first-order condition** | `differentiable f is convex iff f(y) >= f(x) + grad f(x).(y - x) for all x, y in a convex domain` |
+| **Convexity, monotone gradient** | `differentiable f is convex iff (grad f(x) - grad f(y)).(x - y) >= 0 for all x, y` |
+| **Convexity, second-order condition** | `f in C2 on an open convex set is convex iff Hess f(x) is positive semidefinite for all x; Hess f > 0 everywhere implies strict convexity` |
+| **Convexity along lines** | `f is convex iff t -> f(x + t v) is convex for all x, v; then d**2/dt**2 f(x + t v) = v^T Hess f(x + t v) v >= 0` |
+| **Jensen inequality** | `f convex: f(sum t_i x_i) <= sum t_i f(x_i) (t_i >= 0, sum t_i = 1); E f(X) >= f(E X)` |
+| **Log-concavity criterion** | `f > 0 is log-concave iff f Hess f <= grad f grad f^T, i.e. Hess ln f <= 0; Gaussian density is log-concave` |
+| **Quasiconvexity (gradient form)** | `differentiable f is quasiconvex iff f(y) <= f(x) implies grad f(x).(y - x) <= 0` |
+| **Pseudoconvexity** | `grad f(x).(y - x) >= 0 implies f(y) >= f(x); every stationary point of a pseudoconvex function is a global minimizer` |
+| **Concavity of the determinant and log-det** | `ln det X is concave on positive definite matrices; Hess[H] = -tr(X**(-1) H X**(-1) H) <= 0` |
+| **Convex function composition rules (smooth case)** | `h(g(x)) convex if h convex nondecreasing and g convex, or h convex nonincreasing and g concave: Hess = h'(g) Hess g + h''(g) grad g grad g^T` |
+| **Perspective function** | `f convex -> g(x,t) = t f(x/t) convex on t > 0 (e.g. x**2/t, x ln(x/t))` |
+| **Sub-level sets and gradient** | `for a convex function the sub-level set {f <= c} is convex and grad f(x) is an outward normal to {f <= f(x)} at x` |
+| **Self-concordance (1D condition)** | `\|f'''(x)\| <= 2 f''(x)**(3/2); -ln x and x ln x - ln x are self-concordant; Newton's method then has a mesh-independent iteration bound` |
+| **Lipschitz constant of a quadratic's gradient** | `f = (1/2) x^T A x + b.x: L = lambda_max(A) (A symmetric PSD), mu = lambda_min(A)` |
+| **Lipschitz constant of logistic loss gradient** | `f(w) = (1/N) sum ln(1 + exp(-y_i x_i.w)): L <= (1/4) lambda_max((1/N) X^T X) (since sigma' <= 1/4)` |
+| **Lipschitz constant of the softmax cross-entropy in logits** | `Hess = diag(p) - p p^T has spectral norm <= 1/2: gradient is 1/2-Lipschitz in the logits` |
+| **Lipschitz constant of log-sum-exp** | `grad LSE = softmax is (1/2)-Lipschitz in the l2 norm (spectral norm of diag(p) - p p^T is <= 1/2); LSE itself is 1-Lipschitz with respect to the l_inf norm` |
+| **Gradient Lipschitz constant of a sum** | `L(f + g) <= L(f) + L(g); L(a f) = \|a\| L(f); L(f(A x)) <= \|\|A\|\|**2 L(f)` |
+| **Moreau envelope smoothness** | `e_(t h)(x) = min_z h(z) + (1/(2t))\|\|z - x\|\|**2 has (1/t)-Lipschitz gradient (x - prox(x))/t for any proper convex h` |
+| **Inverse function theorem via Taylor** | `F(x + h) = F(x) + J h + O(\|\|h\|\|**2): J invertible gives a local inverse with Jacobian J**(-1) (contraction mapping proof)` |
+
+### 58.2 Explicit Taylor expansions of standard functions of several variables (error scaling O(h**(N+1)) machine-checked at random directions; exact polynomials checked to equality)
+
+#### 58.2.1 Two-variable expansions at the origin
+
+| Expression | Taylor polynomial and radius/remark |
+|:---|:---|
+| `e**(x+y), center (0,0)` | `sum_(n>=0) (x+y)**n/n! = 1 + (x+y) + (x+y)**2/2 + (x+y)**3/6 + ..., converges for all (x,y)` |
+| `e**(x*y), center (0,0)` | `sum_(n>=0) (x y)**n/n! = 1 + x y + x**2 y**2/2 + x**3 y**3/6 + ... (no terms of degree 2 other than xy, none of degree 3)` |
+| `e**x cos(y), center (0,0)` | `Re e**(x+iy) = 1 + x + (x**2 - y**2)/2 + (x**3 - 3 x y**2)/6 + (x**4 - 6 x**2 y**2 + y**4)/24 + ...` |
+| `e**x sin(y), center (0,0)` | `Im e**(x+iy) = y + x y + (3 x**2 y - y**3)/6 + (4 x**3 y - 4 x y**3)/24 + ...` |
+| `sin(x) cos(y), center (0,0)` | `x - x**3/6 - x y**2/2 + (x**5/120 + x**3 y**2/12 + x y**4/24) - ... (odd in x, even in y)` |
+| `cos(x) sin(y), center (0,0)` | `y - y**3/6 - x**2 y/2 + ...` |
+| `sin(x) sin(y), center (0,0)` | `x y - (x**3 y + x y**3)/6 + ... (Hessian [[0,1],[1,0]] at the origin: saddle)` |
+| `cos(x) cos(y), center (0,0)` | `1 - (x**2 + y**2)/2 + (x**4 + 6 x**2 y**2 + y**4)/24 - ...` |
+| `sin(x + y), center (0,0)` | `(x+y) - (x+y)**3/6 + (x+y)**5/120 - ...` |
+| `cos(x + y), center (0,0)` | `1 - (x+y)**2/2 + (x+y)**4/24 - ...` |
+| `sin(x y), center (0,0)` | `x y - x**3 y**3/6 + ... (Hessian [[0,1],[1,0]]: saddle at the origin)` |
+| `cos(x y), center (0,0)` | `1 - x**2 y**2/2 + x**4 y**4/24 - ... (Hessian 0 at the origin, degenerate max/saddle structure of order 4)` |
+| `1/(1 - x - y), center (0,0)` | `sum (x+y)**n = 1 + (x+y) + (x+y)**2 + (x+y)**3 + ..., converges for \|x+y\| < 1` |
+| `1/(1 - x y), center (0,0)` | `sum (x y)**n = 1 + x y + x**2 y**2 + ..., converges for \|x y\| < 1` |
+| `1/(1 + x**2 + y**2), center (0,0)` | `1 - (x**2 + y**2) + (x**2 + y**2)**2 - ..., converges for x**2 + y**2 < 1` |
+| `ln(1 + x + y), center (0,0)` | `(x+y) - (x+y)**2/2 + (x+y)**3/3 - ..., converges for \|x+y\| < 1 (and at x+y = 1)` |
+| `ln(1 + x y), center (0,0)` | `x y - x**2 y**2/2 + x**3 y**3/3 - ...` |
+| `ln(1 + x**2 + y**2), center (0,0)` | `(x**2 + y**2) - (x**2 + y**2)**2/2 + (x**2 + y**2)**3/3 - ...` |
+| `ln(1 + x) ln(1 + y), center (0,0)` | `x y - x**2 y/2 - x y**2/2 + (x**3 y/3 + x**2 y**2/4 + x y**3/3) - ...` |
+| `sqrt(1 + x**2 + y**2), center (0,0)` | `1 + (x**2 + y**2)/2 - (x**2 + y**2)**2/8 + (x**2 + y**2)**3/16 - ...` |
+| `1/sqrt(1 - x**2 - y**2), center (0,0)` | `1 + (x**2 + y**2)/2 + 3 (x**2 + y**2)**2/8 + 5 (x**2 + y**2)**3/16 + ...` |
+| `(1 + x + y)**a with a = 1/3, center (0,0)` | `1 + a s + a (a-1) s**2/2 + a (a-1)(a-2) s**3/6 + ..., s = x + y (binomial series, \|s\| < 1)` |
+| `(1 + x)**a (1 + y)**b, a = 0.7, b = -1.3, center (0,0)` | `1 + a x + b y + a (a-1) x**2/2 + a b x y + b (b-1) y**2/2 + ... (product of the two binomial series)` |
+| `atan(x/y), center (1,1), u = x-1, v = y-1` | `pi/4 + (u - v)/2 - (u**2 - v**2)/4 + ... (f_x = y/(x**2+y**2), f_y = -x/(x**2+y**2), f_xx = -2 x y/(x**2+y**2)**2, f_xy = (x**2 - y**2)/(x**2+y**2)**2 = 0, f_yy = 2 x y/(x**2+y**2)**2 at (1,1))` |
+| `atan(y/x), center (1,1), u = x-1, v = y-1` | `pi/4 + (v - u)/2 + (u**2 - v**2)/4 + ... (= pi/2 - atan(x/y) for x, y > 0)` |
+| `atan(x + y), center (0,0)` | `(x+y) - (x+y)**3/3 + (x+y)**5/5 - ..., \|x+y\| <= 1` |
+| `x**y, center (1,0), u = x-1` | `1 + u y - u**2 y/2 + (u**3 y/3 + u**2 y**2/2) + ... (f = e**(y ln x), y ln(1+u) = y (u - u**2/2 + u**3/3 - ...))` |
+| `sqrt(x**2 + y**2), center (1,0), u = x-1` | `1 + u + y**2/2 - u y**2/2 + (u**2 y**2/2 - y**4/8) + ... (norm near the point (1,0): value 1, gradient (1,0), Hessian diag(0,1))` |
+| `ln(x**2 + y**2), center (1,0), u = x-1` | `2 u - u**2 + 2 u**3/3 + y**2 - 2 u y**2 + ... (Laplacian of ln r is 0: coefficients of u**2 and y**2 cancel)` |
+| `e**(-x**2 - y**2), center (0,0)` | `1 - (x**2 + y**2) + (x**2 + y**2)**2/2 - (x**2 + y**2)**3/6 + ...` |
+| `sigmoid(x + y), center (0,0)` | `1/2 + s/4 - s**3/48 + s**5/480 - ..., s = x + y` |
+| `tanh(x + y), center (0,0)` | `s - s**3/3 + 2 s**5/15 - ..., s = x + y, \|s\| < pi/2` |
+| `softplus(x + y) = ln(1 + e**(x+y)), center (0,0)` | `ln 2 + s/2 + s**2/8 - s**4/192 + ..., s = x + y` |
+| `log-sum-exp ln(e**x + e**y), center (0,0)` | `ln 2 + (x + y)/2 + (x - y)**2/8 - (x - y)**4/192 + ...` |
+| `x/(1 - x - y), center (0,0)` | `x (1 + s + s**2 + ...) = x + x (x+y) + x (x+y)**2 + ..., s = x + y` |
+| `(x + y)/(1 + x y), center (0,0)` | `(x+y)(1 - x y + x**2 y**2 - ...) (tanh addition law for x = tanh a, y = tanh b)` |
+| `cosh(x) cos(y), center (0,0)` | `Re cosh(x + i y) = 1 + (x**2 - y**2)/2 + (x**4 - 6 x**2 y**2 + y**4)/24 + ...` |
+| `sinh(x) cos(y), center (0,0)` | `Re sinh(x + i y) = x + (x**3 - 3 x y**2)/6 + ...` |
+| `cosh(x) sin(y), center (0,0)` | `Im sinh(x + i y) = y + (3 x**2 y - y**3)/6 + ...` |
+| `e**x/(1 + y), center (0,0)` | `(1 + x + x**2/2 + x**3/6)(1 - y + y**2 - y**3) truncated at degree 3` |
+| `cos(sqrt(x**2 + y**2)), center (0,0)` | `1 - r**2/2 + r**4/24 - ... with r**2 = x**2 + y**2 (analytic in x, y although r is not)` |
+| `sinc(r) = sin(r)/r, r = sqrt(x**2 + y**2), center (0,0)` | `1 - r**2/6 + r**4/120 - ...` |
+| `bivariate normal kernel exp(-(x**2 - 2 rho x y + y**2)/(2 (1 - rho**2))), rho = 0.4, center (0,0)` | `1 - q/2 + q**2/8 - ..., q = (x**2 - 2 rho x y + y**2)/(1 - rho**2) (quadratic form of Sigma**(-1))` |
+| `Rosenbrock at (1,1), u = x-1, v = y-1 (exact polynomial)` | `401 u**2 - 400 u v + 100 v**2 + (400 u**3 - 200 u**2 v) + 100 u**4 (degree 4, exact: f - P = 0); Hessian/2 = [[401,-200],[-200,100]]` |
+
+#### 58.2.2 Expansions at other centers and exact polynomials
+
+| Expression | Taylor polynomial and radius/remark |
+|:---|:---|
+| `Himmelblau at (3,2), u = x-3, v = y-2 (exact polynomial)` | `37 u**2 + 20 u v + 17 v**2 + (12 u**3 + 2 u**2 v + 2 u v**2 + 8 v**3) + u**4 + v**4 (exact); Hessian = [[74,20],[20,34]] positive definite` |
+| `three-hump camel at (0,0) (exact polynomial)` | `2 x**2 + x y + y**2 - 1.05 x**4 + x**6/6 (exact)` |
+| `e**(x+y+z) in 3 variables, center 0` | `sum (x+y+z)**n/n!; coefficient of x**a y**b z**c is 1/(a! b! c!) (multinomial theorem)` |
+| `1/(1 - x - y - z), center 0` | `sum (x+y+z)**n; coefficient of x**a y**b z**c is (a+b+c)!/(a! b! c!) (multinomial)` |
+| `cos(x) cos(y) cos(z), center 0` | `1 - (x**2+y**2+z**2)/2 + (x**4+y**4+z**4)/24 + (x**2 y**2 + y**2 z**2 + x**2 z**2)/4 - ...` |
+| `sqrt(1 + x**2 + y**2 + z**2), center 0` | `1 + (x**2+y**2+z**2)/2 - (x**2+y**2+z**2)**2/8 + ...` |
+| `ln(1 + x + y + z), center 0` | `s - s**2/2 + s**3/3 - ..., s = x + y + z` |
+| `e**(x y z), center 0` | `1 + x y z + (x y z)**2/2 + ...` |
+
+### 58.3 Gradients and Hessians at the Taylor expansion centers (central differences, cross-checked against the polynomial coefficients)
+
+#### 58.3.1 Gradient and Hessian data
+
+| Expression | Gradient and Hessian |
+|:---|:---|
+| `e**(x+y) at (0, 0)` | `grad = (1, 1), Hessian = [[1, 1],[1, 1]]` |
+| `e**(x*y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `e**x cos(y) at (0, 0)` | `grad = (1, 0), Hessian = [[1, 0],[0, -1]]` |
+| `e**x sin(y) at (0, 0)` | `grad = (0, 1), Hessian = [[0, 1],[1, 0]]` |
+| `sin(x) cos(y) at (0, 0)` | `grad = (1, 0), Hessian = [[0, 0],[0, 0]]` |
+| `cos(x) sin(y) at (0, 0)` | `grad = (0, 1), Hessian = [[0, 0],[0, 0]]` |
+| `sin(x) sin(y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `cos(x) cos(y) at (0, 0)` | `grad = (0, 0), Hessian = [[-1, 0],[0, -1]]` |
+| `sin(x + y) at (0, 0)` | `grad = (1, 1), Hessian = [[0, 0],[0, 0]]` |
+| `cos(x + y) at (0, 0)` | `grad = (0, 0), Hessian = [[-1, -1],[-1, -1]]` |
+| `sin(x y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `cos(x y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 0],[0, 0]]` |
+| `1/(1 - x - y) at (0, 0)` | `grad = (1, 1), Hessian = [[2, 2],[2, 2]]` |
+| `1/(1 - x y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `1/(1 + x**2 + y**2) at (0, 0)` | `grad = (0, 0), Hessian = [[-2, 0],[0, -2]]` |
+| `ln(1 + x + y) at (0, 0)` | `grad = (1, 1), Hessian = [[-1, -1],[-1, -1]]` |
+| `ln(1 + x y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `ln(1 + x**2 + y**2) at (0, 0)` | `grad = (0, 0), Hessian = [[2, 0],[0, 2]]` |
+| `ln(1 + x) ln(1 + y) at (0, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `sqrt(1 + x**2 + y**2) at (0, 0)` | `grad = (0, 0), Hessian = [[1, 0],[0, 1]]` |
+| `1/sqrt(1 - x**2 - y**2) at (0, 0)` | `grad = (0, 0), Hessian = [[1, 0],[0, 1]]` |
+| `(1 + x + y)**a with a = 1/3 at (0, 0)` | `grad = (1/3, 1/3), Hessian = [[-2/9, -2/9],[-2/9, -2/9]]` |
+| `(1 + x)**a (1 + y)**b, a = 0.7, b = -1.3 at (0, 0)` | `grad = (7/10, -13/10), Hessian = [[-21/100, -91/100],[-91/100, 2096/701]]` |
+| `atan(x/y) at (1, 1)` | `grad = (1/2, -1/2), Hessian = [[-1/2, 0],[0, 1/2]]` |
+| `atan(y/x) at (1, 1)` | `grad = (-1/2, 1/2), Hessian = [[1/2, 0],[0, -1/2]]` |
+| `atan(x + y) at (0, 0)` | `grad = (1, 1), Hessian = [[0, 0],[0, 0]]` |
+| `x**y at (1, 0)` | `grad = (0, 0), Hessian = [[0, 1],[1, 0]]` |
+| `sqrt(x**2 + y**2) at (1, 0)` | `grad = (1, 0), Hessian = [[0, 0],[0, 1]]` |
+| `ln(x**2 + y**2) at (1, 0)` | `grad = (2, 0), Hessian = [[-2, 0],[0, 2]]` |
+| `e**(-x**2 - y**2) at (0, 0)` | `grad = (0, 0), Hessian = [[-2, 0],[0, -2]]` |
+| `sigmoid(x + y) at (0, 0)` | `grad = (1/4, 1/4), Hessian = [[0, 0],[0, 0]]` |
+| `tanh(x + y) at (0, 0)` | `grad = (1, 1), Hessian = [[0, 0],[0, 0]]` |
+| `softplus(x + y) = ln(1 + e**(x+y)) at (0, 0)` | `grad = (1/2, 1/2), Hessian = [[1/4, 1/4],[1/4, 1/4]]` |
+| `log-sum-exp ln(e**x + e**y) at (0, 0)` | `grad = (1/2, 1/2), Hessian = [[1/4, -1/4],[-1/4, 1/4]]` |
+| `x/(1 - x - y) at (0, 0)` | `grad = (1, 0), Hessian = [[2, 1],[1, 0]]` |
+| `(x + y)/(1 + x y) at (0, 0)` | `grad = (1, 1), Hessian = [[0, 0],[0, 0]]` |
+| `cosh(x) cos(y) at (0, 0)` | `grad = (0, 0), Hessian = [[1, 0],[0, -1]]` |
+| `sinh(x) cos(y) at (0, 0)` | `grad = (1, 0), Hessian = [[0, 0],[0, 0]]` |
+| `cosh(x) sin(y) at (0, 0)` | `grad = (0, 1), Hessian = [[0, 0],[0, 0]]` |
+| `e**x/(1 + y) at (0, 0)` | `grad = (1, -1), Hessian = [[1, -1],[-1, 2]]` |
+| `cos(sqrt(x**2 + y**2)) at (0, 0)` | `grad = (0, 0), Hessian = [[-1, 0],[0, -1]]` |
+| `bivariate normal kernel exp(-(x**2 - 2 rho x y + y**2)/(2 (1 - rho**2))), rho = 0.4 at (0, 0)` | `grad = (0, 0), Hessian = [[-25/21, 10/21],[10/21, -25/21]]` |
+| `Rosenbrock at (1,1), u = x-1, v = y-1 (exact polynomial) at (1, 1)` | `grad = (0, 0), Hessian = [[802001/1000, -400],[-400, 200]]` |
+| `Himmelblau at (3,2), u = x-3, v = y-2 (exact polynomial) at (3, 2)` | `grad = (0, 0), Hessian = [[74, 20],[20, 34]]` |
+| `three-hump camel at (0,0) (exact polynomial) at (0, 0)` | `grad = (0, 0), Hessian = [[4, 1],[1, 2]]` |
+
+### 58.4 Smoothness constants (L), strong convexity (mu) and Pl constants of standard functions
+
+#### 58.4.1 Smoothness constants table
+
+| Expression | Constants and remarks |
+|:---|:---|
+| `f(x) = (1/2) x^T A x + b.x, A symmetric positive definite` | `L = lambda_max(A), mu = lambda_min(A), kappa = L/mu; gradient descent step 1/L contracts (1 - 1/kappa) per step in f - f*` |
+| `f(x) = (1/2)\|\|A x - b\|\|**2` | `L = sigma_max(A)**2, PL constant mu = sigma_min(A)**2 over the nonzero singular values (strong convexity mu = lambda_min(A^T A) if A has full column rank)` |
+| `f(x) = \|\|x\|\|**2` | `L = mu = 2 (Hessian 2 I)` |
+| `f(w) = (1/N) sum_i ln(1 + e**(-y_i x_i.w))` | `L = (1/4) lambda_max((1/N) X^T X); convex, not strongly convex unless regularized: adding (lambda/2)\|\|w\|\|**2 gives mu = lambda, L + lambda` |
+| `Huber function f(t) = t**2/2 (\|t\| <= d), d(\|t\| - d/2) otherwise` | `f' is 1-Lipschitz (L = 1), f convex, not strongly convex; sum over coordinates keeps L = 1` |
+| `softplus ln(1 + e**x)` | `f'' = sigma(x)(1 - sigma(x)) <= 1/4, L = 1/4, convex, no global strong convexity` |
+| `log-sum-exp` | `L = 1/2 in the l2 norm (spectral norm of diag(p) - p p^T <= 1/2), convex` |
+| `f(x) = sin(x) (nonconvex)` | `L = 1 (f'' = -sin x), neither convex nor concave` |
+| `f(x) = x**4` | `no global Lipschitz gradient (f'' = 12 x**2 unbounded); on [-R,R]: L = 12 R**2; convex, not strongly convex at 0` |
+| `f(x) = \|\|x\|\|**p, p > 2` | `gradient is locally but not globally Lipschitz; convex` |
+| `Rosenbrock` | `no global L (quartic growth); on the ball \|\|x\|\|_inf <= R: \|\|Hess\|\| <= 1200 R**2 + 400 R + 202 roughly; nonconvex, unique critical point (1,1) with condition number about 2508` |
+| `Squared hinge max(0, 1 - y x.w)**2` | `gradient Lipschitz with L = 2 lambda_max((1/N) sum x_i x_i^T) (C1, not C2 at the kink), convex` |
+| `Gaussian negative log-likelihood in the mean, (1/2)(x - mu)^T S**(-1) (x - mu)` | `L = 1/lambda_min(S), strong convexity mu = 1/lambda_max(S) (Hessian S**(-1))` |
+| `f(x) = ln(1 + \|\|x\|\|**2)` | `f'' = 2(1 - r**2)/(1 + r**2)**2 along rays, L = 2 (at the origin), nonconvex outside r = 1 (Hessian eigenvalue 2(1 - r**2)/(1 + r**2)**2 negative for r > 1)` |
+
+### 58.5 Convexity classification of standard two-variable functions by their Hessians (Hessian eigenvalues sampled over the domain, 4000 random points each)
+
+#### 58.5.1 Convexity table
+
+| Expression | Classification |
+|:---|:---|
+| `x**2 + y**2` | `strictly convex (Hess = 2 I)` |
+| `x*y` | `neither convex nor concave (Hess = [[0,1],[1,0]] has eigenvalues +-1)` |
+| `x**2 + x*y + y**2` | `strictly convex (Hess = [[2,1],[1,2]], eigenvalues 1 and 3)` |
+| `x**2 + 3*x*y + y**2` | `neither (Hess = [[2,3],[3,2]], eigenvalues 5 and -1)` |
+| `e**(x + y)` | `convex, not strictly (Hess = e**(x+y) [[1,1],[1,1]] singular)` |
+| `e**(x*y)` | `neither (Hess at the origin [[0,1],[1,0]] indefinite)` |
+| `-ln x - ln y on x,y > 0` | `strictly convex (Hess = diag(1/x**2, 1/y**2))` |
+| `x ln x + y ln y on x,y > 0` | `strictly convex (Hess = diag(1/x, 1/y))` |
+| `sqrt(x*y) on x,y > 0` | `concave (geometric mean), Hess = -(sqrt(xy)/4) [[1/x**2, -1/(xy)],[-1/(xy), 1/y**2]] <= 0` |
+| `x**a y**b, a = b = 1/4, on x,y > 0` | `concave: x**a y**b is concave on x,y > 0 iff a, b >= 0 and a + b <= 1 (det Hess = a b (1 - a - b) x**(2a-2) y**(2b-2))` |
+| `x**a y**b, a = b = 1, on x,y > 0 (xy)` | `neither (a + b = 2 > 1)` |
+| `x**2/y on y > 0` | `convex (perspective of x**2), Hess = (2/y**3)(y,-x)(y,-x)^T PSD rank 1` |
+| `ln(e**x + e**y)` | `convex (log-sum-exp), singular along (1,1)` |
+| `sqrt(x**2 + y**2)` | `convex (norm), Hess = (I - u u^T)/r PSD with null direction u = (x,y)/r` |
+| `x**4 + y**4` | `strictly convex although Hess = diag(12 x**2, 12 y**2) is singular at 0` |
+| `1/(x*y) on x,y > 0` | `convex (Hess = (1/(xy)) [[2/x**2, 1/(xy)],[1/(xy), 2/y**2]] positive definite)` |
+| `x/y on y > 0` | `neither (Hess = [[0,-1/y**2],[-1/y**2, 2x/y**3]] has negative determinant)` |
+| `cos(x) + cos(y)` | `neither (Hess = -diag(cos x, cos y) changes sign)` |
+| `ln x + ln y on x,y > 0` | `strictly concave (Hess = -diag(1/x**2, 1/y**2))` |
+| `sqrt(1 + x**2 + y**2)` | `strictly convex (hyperbolic paraboloid-free: Hess = ((1 + y**2)/s**3, -xy/s**3; -xy/s**3, (1 + x**2)/s**3), s = sqrt(1 + x**2 + y**2), det = 1/s**4 > 0)` |
+| `ln(1 + e**(-x - y)) (logistic loss, 2D)` | `convex, rank-1 Hessian sigma(1 - sigma) [[1,1],[1,1]]` |
+
+---
+
+## Part 59 — Iterative Optimization Methods: Newton, Gauss-Newton, Levenberg-Marquardt, Trust Region, Quasi-Newton, Conjugate Gradient, Line-Search Conditions, Step Sizes, Natural Gradient and Gradient Flows
+
+> **Sources.** Wikipedia Newton's method in optimization, Gauss-Newton, Levenberg-Marquardt, Bfgs, Dfp, SR1, L-Bfgs, Nonlinear conjugate gradient, Wolfe conditions, Trust region, Barzilai-Borwein; machine-checked
+
+> **Scope.** derivative-based update formulas of the standard multivariable optimization and root-finding iterations, with their secant, positive-definiteness and finite-termination properties verified numerically
+
+### 59.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Newton step for minimization** | `x_(k+1) = x_k - [Hess f(x_k)]**(-1) grad f(x_k); solve H d = -g, never form the inverse` |
+| **Newton step as the minimizer of the quadratic model** | `d minimizes m(d) = f + g.d + (1/2) d^T H d iff H d = -g (H positive definite); the model decrease is g^T H**(-1) g/2` |
+| **Newton decrement** | `lambda(x) = sqrt(g^T H**(-1) g); f(x) - min of the quadratic model = lambda**2/2; stopping rule lambda**2/2 <= eps` |
+| **Damped Newton step** | `x+ = x - t H**(-1) g with t from backtracking line search; for self-concordant f the step t = 1/(1 + lambda) decreases f by at least lambda - ln(1 + lambda)` |
+| **Newton step for a nonlinear system** | `F(x) = 0: J_F(x_k) d = -F(x_k), x_(k+1) = x_k + d; quadratic convergence near a root with nonsingular Jacobian` |
+| **Newton on the gradient equation** | `minimization by Newton = root finding for F = grad f with J_F = Hess f; converges to any stationary point (saddles, maxima) without safeguards` |
+| **Newton invariance** | `Newton's method is affine invariant: for y = A x, the Newton iterates transform by x_k -> A x_k (gradient descent is not)` |
+| **Modified Newton (Levenberg-type) step** | `(H + tau I) d = -g with tau >= 0 chosen so that H + tau I is positive definite (tau > -lambda_min(H)); tau -> inf gives the steepest descent direction scaled by 1/tau` |
+| **Modified Cholesky safeguard** | `factor H + E = L D L^T with E >= 0 diagonal so that the direction is a descent direction; E = 0 when H is sufficiently positive definite` |
+| **Gauss-Newton step** | `min (1/2)\|\|r(x)\|\|**2: (J^T J) d = -J^T r (normal equations), or equivalently d = argmin \|\|J d + r\|\|**2; use QR/SVD of J rather than forming J^T J` |
+| **Gauss-Newton descent property** | `d = -(J^T J)**(-1) J^T r satisfies g.d = -d^T J^T J d < 0 (g = J^T r), so d is a descent direction whenever J has full column rank` |
+| **Gauss-Newton convergence** | `local rate is linear with factor about the spectral radius of (J^T J)**(-1) sum_i r_i Hess r_i; quadratic for zero-residual problems (r(x*) = 0), no convergence guarantee for large residuals` |
+| **Levenberg-Marquardt step** | `(J^T J + lambda D) d = -J^T r with D = I (Levenberg) or D = diag(J^T J) (Marquardt); d solves min \|\|J d + r\|\|**2 + lambda \|\|D**(1/2) d\|\|**2` |
+| **Levenberg-Marquardt as trust region** | `d(lambda) solves a trust-region problem min \|\|J d + r\|\|**2 s.t. \|\|D**(1/2) d\|\| <= Delta, with lambda the multiplier; \|\|d(lambda)\|\| decreases as lambda increases` |
+| **Levenberg-Marquardt gain ratio** | `rho = (f(x) - f(x + d))/(m(0) - m(d)), m(d) = (1/2)\|\|r + J d\|\|**2; accept if rho > 0, decrease lambda if rho is large, increase if rho is small` |
+| **Levenberg-Marquardt limits** | `lambda -> 0: Gauss-Newton step; lambda -> inf: d approx -J^T r/lambda (gradient descent step of length 1/lambda)` |
+| **Trust-region model** | `m_k(s) = f_k + g_k.s + (1/2) s^T B_k s on \|\|s\|\| <= Delta_k; ratio rho_k = (f(x_k) - f(x_k + s_k))/(m_k(0) - m_k(s_k)); accept if rho_k > eta, expand Delta if rho_k > 3/4 and \|\|s\|\| = Delta, shrink if rho_k < 1/4` |
+| **Trust-region subproblem global optimality conditions** | `s* solves min m(s) s.t. \|\|s\|\| <= Delta iff \|\|s*\|\| <= Delta and there is mu >= 0 with (B + mu I) s* = -g, mu (Delta - \|\|s*\|\|) = 0, B + mu I positive semidefinite` |
+| **Cauchy point** | `s_C = -tau (Delta/\|\|g\|\|) g with tau = 1 if g^T B g <= 0, else tau = min(\|\|g\|\|**3/(Delta g^T B g), 1); guaranteed model decrease m(0) - m(s_C) >= (1/2)\|\|g\|\| min(Delta, \|\|g\|\|/\|\|B\|\|)` |
+| **Dogleg path** | `B positive definite: p_U = -(g^T g/g^T B g) g (Cauchy/steepest-descent minimizer along -g), p_B = -B**(-1) g; path p(tau) = tau p_U (0 <= tau <= 1), p_U + (tau - 1)(p_B - p_U) (1 <= tau <= 2); \|\|p(tau)\|\| increases and m(p(tau)) decreases along it` |
+| **Steihaug-Toint truncated CG** | `run CG on B s = -g; stop at the boundary \|\|s\|\| = Delta if a direction of nonpositive curvature (p^T B p <= 0) or an iterate leaving the ball is met` |
+| **Secant equation** | `B_(k+1) s_k = y_k with s_k = x_(k+1) - x_k, y_k = grad f(x_(k+1)) - grad f(x_k); inverse form H_(k+1) y_k = s_k` |
+| **Curvature condition** | `a symmetric positive definite update exists solving the secant equation iff s_k^T y_k > 0; the Wolfe conditions guarantee it` |
+| **BFGS update (Hessian approximation)** | `B+ = B - (B s s^T B)/(s^T B s) + (y y^T)/(y^T s)` |
+| **BFGS update (inverse approximation)** | `H+ = (I - rho s y^T) H (I - rho y s^T) + rho s s^T, rho = 1/(y^T s) = H + ((s^T y + y^T H y)(s s^T))/(s^T y)**2 - (H y s^T + s y^T H)/(s^T y)` |
+| **DFP update (Hessian approximation)** | `B+ = (I - rho y s^T) B (I - rho s y^T) + rho y y^T, rho = 1/(y^T s)` |
+| **DFP update (inverse approximation)** | `H+ = H - (H y y^T H)/(y^T H y) + (s s^T)/(y^T s)` |
+| **SR1 update (Hessian approximation)** | `B+ = B + ((y - B s)(y - B s)^T)/((y - B s)^T s); skip the update if \|(y - B s)^T s\| < r \|\|s\|\| \|\|y - B s\|\| (r about 1e-8)` |
+| **SR1 update (inverse approximation)** | `H+ = H + ((s - H y)(s - H y)^T)/((s - H y)^T y); not guaranteed positive definite (used with trust regions)` |
+| **Broyden update (good), nonsymmetric** | `B+ = B + ((y - B s) s^T)/(s^T s); inverse H+ = H + ((s - H y) s^T H)/(s^T H y) (Sherman-Morrison)` |
+| **Broyden update (bad), nonsymmetric** | `H+ = H + ((s - H y) y^T)/(y^T y)` |
+| **Powell symmetric Broyden (PSB)** | `B+ = B + ((y - B s) s^T + s (y - B s)^T)/(s^T s) - ((y - B s)^T s) s s^T/(s^T s)**2` |
+| **Broyden family** | `B_phi = (1 - phi) B_BFGS + phi B_DFP, phi in [0,1] keeps positive definiteness; B_phi = B_BFGS + phi (s^T B s) v v^T with v = y/(y^T s) - B s/(s^T B s)` |
+| **Sherman-Morrison formula** | `(A + u v^T)**(-1) = A**(-1) - (A**(-1) u v^T A**(-1))/(1 + v^T A**(-1) u)` |
+| **Woodbury identity** | `(A + U C V)**(-1) = A**(-1) - A**(-1) U (C**(-1) + V A**(-1) U)**(-1) V A**(-1)` |
+| **BFGS positive definiteness** | `B positive definite and y^T s > 0 -> B+ positive definite (and H+ likewise)` |
+| **BFGS and DFP duality** | `interchanging s <-> y and B <-> H turns the BFGS update into the DFP update` |
+| **Least-change characterization (Nocedal-Wright 6.9-6.10)** | `DFP: B+ minimizes \|\|W**(-1/2) (B' - B) W**(-1/2)\|\|_F over symmetric B' with B' s = y (W s = y, e.g. the average Hessian); BFGS: H+ minimizes \|\|W**(1/2) (H' - H) W**(1/2)\|\|_F over symmetric H' with H' y = s (W y = s)` |
+| **Quasi-Newton superlinear convergence (Dennis-More)** | `\|\|(B_k - Hess f(x*)) s_k\|\|/\|\|s_k\|\| -> 0 iff the iterates converge superlinearly (steps near Newton steps)` |
+| **L-BFGS two-loop recursion** | `q = g; for i = k-1, ..., k-m: alpha_i = rho_i s_i^T q, q = q - alpha_i y_i; r = gamma q (gamma = s_(k-1)^T y_(k-1)/y_(k-1)^T y_(k-1)); for i = k-m, ..., k-1: beta = rho_i y_i^T r, r = r + s_i (alpha_i - beta); search direction d = -r = -H_k g` |
+| **L-BFGS initial scaling** | `H_k^0 = gamma_k I with gamma_k = s^T y/y^T y (Shanno-Phua/Oren-Spedicato scaling) matches the average curvature along the last step` |
+| **L-BFGS memory cost** | `stores 2 m vectors of length n; one direction costs 4 m n flops (two loops of m dot products and m axpys each)` |
+| **Compact L-BFGS representation** | `B_k = theta I - [theta S, Y] [[theta S^T S, L],[L^T, -D]]**(-1) [theta S^T; Y^T], S = [s_(k-m)..s_(k-1)], Y likewise, D = diag(s_i^T y_i), L_ij = s_i^T y_j (i > j) (Byrd-Nocedal-Schnabel)` |
+| **Nonlinear conjugate gradient update** | `x_(k+1) = x_k + alpha_k d_k, d_(k+1) = -g_(k+1) + beta_k d_k, d_0 = -g_0` |
+| **Fletcher-Reeves beta** | `beta_FR = (g_(k+1)^T g_(k+1))/(g_k^T g_k)` |
+| **Polak-Ribiere beta** | `beta_PR = g_(k+1)^T (g_(k+1) - g_k)/(g_k^T g_k); PR+ = max(0, beta_PR) has global convergence results under suitable Wolfe-type line searches (Gilbert-Nocedal)` |
+| **Hestenes-Stiefel beta** | `beta_HS = g_(k+1)^T (g_(k+1) - g_k)/(d_k^T (g_(k+1) - g_k))` |
+| **Dai-Yuan beta** | `beta_DY = (g_(k+1)^T g_(k+1))/(d_k^T (g_(k+1) - g_k))` |
+| **Liu-Storey beta** | `beta_LS = -g_(k+1)^T (g_(k+1) - g_k)/(d_k^T g_k)` |
+| **Conjugate descent beta (Fletcher)** | `beta_CD = -(g_(k+1)^T g_(k+1))/(d_k^T g_k)` |
+| **Hager-Zhang beta** | `beta_HZ = (y_k - 2 d_k \|\|y_k\|\|**2/(d_k^T y_k))^T g_(k+1)/(d_k^T y_k), y_k = g_(k+1) - g_k` |
+| **Equivalence of nonlinear CG betas on quadratics** | `with exact line search on a strictly convex quadratic, g_(k+1)^T g_k = 0 and g_(k+1)^T d_k = 0, so FR, PR, HS, DY, LS, CD all coincide with the linear CG beta` |
+| **Linear conjugate gradient (A x = b, A SPD)** | `r_0 = b - A x_0, p_0 = r_0; alpha_k = r_k^T r_k/p_k^T A p_k, x_(k+1) = x_k + alpha_k p_k, r_(k+1) = r_k - alpha_k A p_k, beta_k = r_(k+1)^T r_(k+1)/r_k^T r_k, p_(k+1) = r_(k+1) + beta_k p_k` |
+| **Finite termination of CG** | `in exact arithmetic CG solves A x = b in at most the number of distinct eigenvalues of A (<= n) steps; p_i^T A p_j = 0 and r_i^T r_j = 0 for i != j` |
+| **CG convergence rate** | `\|\|x_k - x*\|\|_A <= 2 ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**k \|\|x_0 - x*\|\|_A, kappa = lambda_max/lambda_min` |
+| **Preconditioned CG** | `solve M z = r each step; beta = r_(k+1)^T z_(k+1)/r_k^T z_k; rate governed by kappa(M**(-1) A)` |
+| **Exact line search on a quadratic** | `f = (1/2) x^T A x - b.x, direction p, g = A x - b: alpha = -g.p/(p^T A p)` |
+| **Steepest descent with exact line search on a quadratic** | `alpha = g^T g/(g^T A g); f decreases by factor at most ((kappa - 1)/(kappa + 1))**2 per step (Kantorovich); consecutive gradients orthogonal g_(k+1).g_k = 0 (zigzag)` |
+| **Kantorovich inequality** | `(g^T g)**2/((g^T A g)(g^T A**(-1) g)) >= 4 lambda_min lambda_max/(lambda_min + lambda_max)**2` |
+| **Armijo (sufficient decrease) condition** | `f(x + alpha p) <= f(x) + c_1 alpha grad f(x).p, 0 < c_1 < 1 (typically 1e-4); p a descent direction` |
+| **Wolfe curvature condition** | `grad f(x + alpha p).p >= c_2 grad f(x).p, c_1 < c_2 < 1 (0.9 for Newton-type, 0.1 for CG)` |
+| **Strong Wolfe conditions** | `Armijo and \|grad f(x + alpha p).p\| <= c_2 \|grad f(x).p\|` |
+| **Goldstein conditions** | `f(x) + (1 - c) alpha g.p <= f(x + alpha p) <= f(x) + c alpha g.p, 0 < c < 1/2` |
+| **Backtracking line search** | `alpha <- tau alpha (tau about 1/2) until Armijo holds, starting from alpha = 1 (Newton-type) or an interpolated guess` |
+| **Existence of Wolfe steps** | `p descent direction, f bounded below along the ray: step lengths satisfying (strong) Wolfe conditions exist (Nocedal-Wright Lemma 3.1)` |
+| **Zoutendijk condition** | `sum_k cos**2(theta_k) \|\|g_k\|\|**2 < inf under Wolfe steps and L-smooth f bounded below, cos(theta_k) = -g_k.p_k/(\|\|g_k\|\| \|\|p_k\|\|)` |
+| **Barzilai-Borwein step sizes** | `alpha_BB1 = s^T s/s^T y, alpha_BB2 = s^T y/y^T y (s = x_k - x_(k-1), y = g_k - g_(k-1)); alpha_BB2 <= alpha_BB1 when s^T y > 0; each is the scalar solving the secant equation in least squares` |
+| **Polyak step size** | `alpha_k = (f(x_k) - f*)/\|\|g_k\|\|**2 for (sub)gradient methods when f* is known` |
+| **Heavy-ball update** | `x_(k+1) = x_k - alpha grad f(x_k) + beta (x_k - x_(k-1)); on quadratics optimal alpha = 4/(sqrt(L) + sqrt(mu))**2, beta = ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))**2` |
+| **Nesterov accelerated gradient** | `y_k = x_k + ((k-1)/(k+2)) (x_k - x_(k-1)), x_(k+1) = y_k - (1/L) grad f(y_k)` |
+| **Nesterov for strongly convex** | `y_k = x_k + ((sqrt(kappa) - 1)/(sqrt(kappa) + 1))(x_k - x_(k-1)), x_(k+1) = y_k - (1/L) grad f(y_k): rate (1 - 1/sqrt(kappa))**k` |
+| **Natural gradient step** | `theta+ = theta - eta F(theta)**(-1) grad L(theta), F the Fisher information matrix; invariant under smooth reparametrization to first order` |
+| **Natural gradient as steepest descent in KL** | `d = argmin grad L.d s.t. KL(p_theta \|\| p_(theta + d)) = (1/2) d^T F d <= eps gives d proportional to -F**(-1) grad L` |
+| **Natural gradient for Gaussian N(mu, sigma**2)** | `Fisher in (mu, sigma): F = diag(1/sigma**2, 2/sigma**2); natural gradient = (sigma**2 dL/d mu, (sigma**2/2) dL/d sigma)` |
+| **Gauss-Newton and natural gradient** | `for squared loss with Gaussian noise the Fisher equals J^T J/sigma**2 so natural gradient = Gauss-Newton step` |
+| **Gradient flow (continuous time)** | `dx/dt = -grad f(x): d f(x(t))/dt = -\|\|grad f\|\|**2 <= 0; on a quadratic x(t) = x* + e**(-A t)(x_0 - x*)` |
+| **Gradient flow convergence under PL** | `PL(mu): f(x(t)) - f* <= e**(-2 mu t)(f(x_0) - f*)` |
+| **Newton flow** | `dx/dt = -[Hess f(x)]**(-1) grad f(x): d/dt grad f(x(t)) = -grad f(x(t)), so grad f(x(t)) = e**(-t) grad f(x_0) (all coordinates of the gradient decay at the same rate)` |
+| **Heavy-ball ODE** | `m x'' + gamma x' + grad f(x) = 0: energy E = (m/2)\|\|x'\|\|**2 + f(x) satisfies dE/dt = -gamma \|\|x'\|\|**2` |
+| **Nesterov ODE (Su-Boyd-Candes)** | `x'' + (3/t) x' + grad f(x) = 0 is the continuous limit of Nesterov's method: f(x(t)) - f* <= 2 \|\|x_0 - x*\|\|**2/t**2` |
+| **Mirror flow** | `d grad psi(x)/dt = -grad f(x), i.e. dx/dt = -[Hess psi(x)]**(-1) grad f(x): Hessian-Riemannian gradient flow` |
+| **Natural gradient flow** | `dtheta/dt = -F(theta)**(-1) grad L(theta); Riemannian gradient flow of L in the Fisher metric` |
+| **Proximal point iteration** | `x_(k+1) = argmin f(x) + (1/(2 t))\|\|x - x_k\|\|**2 = x_k - t grad f(x_(k+1)) (implicit Euler for the gradient flow)` |
+| **Stochastic gradient noise and curvature** | `SGD step x+ = x - eta g_B with batch gradient g_B; for a quadratic and small eta the stationary covariance approximately solves A Sigma + Sigma A = eta C (C = gradient noise covariance)` |
+| **SQP (Newton-Lagrange) step** | `min f s.t. c(x) = 0: [[W, J^T],[J, 0]] [d; lambda+] = [-g; -c] with W = Hess_xx L(x,lambda), J = Jacobian of c; locally quadratically convergent` |
+| **Primal-dual interior-point step (linear program)** | `min c.x s.t. A x = b, x >= 0: [[0, A^T, I],[A, 0, 0],[S, 0, X]] [dx; dy; ds] = -[A^T y + s - c; A x - b; X S 1 - sigma tau 1]` |
+| **Augmented system for least squares** | `min \|\|A x - b\|\| : [[I, A],[A^T, 0]] [r; x] = [b; 0]; improves conditioning when A is ill-conditioned` |
+| **Newton map derivative at the solution** | `N(x) = x - H**(-1) g: J_N(x*) = I - H**(-1) H = 0 (the fixed point is superattracting)` |
+| **Gradient descent map Jacobian** | `T(x) = x - alpha grad f(x): J_T = I - alpha Hess f; contraction near a minimizer iff 0 < alpha < 2/lambda_max(Hess f)` |
+| **Optimal fixed step of gradient descent on a quadratic** | `alpha* = 2/(lambda_min + lambda_max), contraction factor (kappa - 1)/(kappa + 1)` |
+
+### 59.2 Worked iteration examples (every number produced by running the iteration, checked against closed forms where available)
+
+#### 59.2.1 Worked examples
+
+| Expression | Result |
+|:---|:---|
+| `Newton on Himmelblau from (3.5, 2.5)` | `converges to (3.000000, 2.000000) in 5 iterations (pure Newton, gradient < 1e-12)` |
+| `Newton on Himmelblau from (-3, 3)` | `converges to (-2.805118, 3.131313) in 4 iterations (pure Newton, gradient < 1e-12)` |
+| `Newton on Himmelblau from (-3.5, -3.5)` | `converges to (-3.779310, -3.283186) in 5 iterations (pure Newton, gradient < 1e-12)` |
+| `Newton on Himmelblau from (3.5, -1.5)` | `converges to (3.584428, -1.848127) in 5 iterations (pure Newton, gradient < 1e-12)` |
+| `Newton on Himmelblau from (0, 0)` | `converges to (-0.270845, -0.923039) in 5 iterations (pure Newton, gradient < 1e-12)` |
+| `Newton on Rosenbrock from (-1.2, 1)` | `first step to (-1.17528, 1.38067); pure Newton reaches (1,1) in 7 iterations` |
+| `gradient descent on Rosenbrock, step 1e-3, one step from (-1.2, 1)` | `grad = (-215.6, -88) gives x = (-0.9844, 1.0880); the step length 0.233 is small because L is about 1330 + near the start (stable step < 2/L)` |
+| `Newton on any strictly convex quadratic` | `one step from any start reaches the minimizer x* = A**(-1) b (the quadratic model is exact)` |
+| `Newton on f(x) = x**4 (degenerate minimum, f'' = 0 at 0)` | `x_(k+1) = x_k - 4 x_k**3/(12 x_k**2) = (2/3) x_k: linear convergence with ratio 2/3 (not quadratic)` |
+| `Newton on f(x) = x**2` | `x_1 = x_0 - 2 x_0/2 = 0 (one step)` |
+| `conjugate gradient on A = [[4,1],[1,3]], b = (1,2), x_0 = 0` | `alpha_0 = r.r/p.A p = 5/ 20 = 0.2500, x_1 = (0.2500, 0.5000); terminates at step 2 with x = (1/11, 7/11) = (0.0909, 0.6364)` |
+| `gradient descent on f = (1/2)(x**2 + 10 y**2), step alpha` | `iteration matrix I - alpha A = diag(1 - alpha, 1 - 10 alpha): converges iff 0 < alpha < 0.2; optimal alpha = 2/11 gives rate 9/11 = 0.818; alpha = 0.1 gives rate max(0.9, 0) = 0.9` |
+| `Newton for the system x**2 + y**2 = 4, x y = 1 from (2, 0.5)` | `converges to (1.931852, 0.517638) (exact: x**2 = 2 + sqrt3, y = 1/x) in 4 iterations` |
+| `BFGS update of B = diag(2,1) with s = (1,1), y = (3,2)` | `y.s = 5, B s = (2,1), s.B s = 3: B+ = B - (B s)(B s)^T/3 + y y^T/5 = [[2 - 4/3 + 9/5, -2/3 + 6/5],[-2/3 + 6/5, 1 - 1/3 + 4/5]] = [[2.4667, 0.5333],[0.5333, 1.4667]]; B+ s = (3,2) = y` |
+| `SR1 update of B = diag(2,1) with s = (1,1), y = (3,2)` | `y - B s = (1,1), (y - B s).s = 2: B+ = B + (1,1)(1,1)^T/2 = [[2.5, 0.5],[0.5, 1.5]]; B+ s = (3,2) = y` |
+| `SR1 secant check` | `B+ s = (2.5 + 0.5, 0.5 + 1.5) = (3, 2) = y` |
+
+---
+
+## Part 60 — Exact Differentials, Conservative Fields, Potentials, Exact Odes and Integrating Factors, Pfaffian Forms, Thermodynamic Differentials
+
+> **Sources.** Wikipedia Exact differential, Exact differential equation, Integrating factor, Conservative vector field, Pfaffian system, Poincare lemma, Maxwell relations; machine-checked
+
+> **Scope.** exactness and closedness tests, potential-function construction, exact first-order ODEs and all standard integrating-factor rules, Pfaffian integrability, line integrals of exact forms, winding form, thermodynamic exact differentials; each worked example verified by finite differences or quadrature
+
+### 60.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Differential 1-form** | `omega = M(x,y) dx + N(x,y) dy (or sum a_i(x) dx_i in n variables); exact if omega = dF = F_x dx + F_y dy for a C1 function F` |
+| **Exactness test (2 variables)** | `omega = M dx + N dy with M, N in C1 on a simply connected domain is exact iff M_y = N_x` |
+| **Closed form** | `omega = sum a_i dx_i is closed if d omega = 0, i.e. d a_i/d x_j = d a_j/d x_i for all i, j; exact implies closed (since F in C2)` |
+| **Exact versus closed (Poincare lemma)** | `on a star-shaped (or simply connected, or contractible) open domain every closed 1-form is exact; in general the obstruction is H**1_dR(U)` |
+| **Poincare lemma (general degree)** | `on a contractible open set every closed k-form (k >= 1) is exact: d omega = 0 -> omega = d eta` |
+| **Closed but not exact** | `omega = (-y dx + x dy)/(x**2 + y**2) on R**2 minus {0}: d omega = 0 but the integral over the unit circle is 2 pi, so omega = d theta only locally (theta = atan2(y,x) multivalued)` |
+| **Potential function (two variables) by integration** | `F = integral M dx + g(y), with g'(y) = N - d/dy integral M dx (the right side depends only on y when M_y = N_x)` |
+| **Potential function by line integral** | `F(x,y) = integral(0..1) [M(x0 + t(x - x0), y0 + t(y - y0))(x - x0) + N(x0 + t(x - x0), y0 + t(y - y0))(y - y0)] dt on a star-shaped domain around (x0,y0)` |
+| **Potential function by two segments** | `F(x,y) = F(x0,y0) + integral(x0..x) M(s, y0) ds + integral(y0..y) N(x, t) dt (rectangular domain, M_y = N_x)` |
+| **Fundamental theorem for line integrals** | `omega = dF: integral over C from A to B of omega = F(B) - F(A), path independent; the integral around any closed curve is 0` |
+| **Conservative field** | `F = grad f on a domain: curl F = 0 (3D) and F.dr path independent; conversely curl F = 0 on a simply connected domain implies F is conservative` |
+| **Conservative field test (3D)** | `F = (P,Q,R) with C1 components, simply connected domain: conservative iff P_y = Q_x, P_z = R_x, Q_z = R_y (curl F = 0)` |
+| **Curl test in the plane** | `F = (P,Q): scalar curl = Q_x - P_y = 0; Green's theorem: closed integral of P dx + Q dy = double integral of (Q_x - P_y) dA` |
+| **Potential of a 3D conservative field** | `f = integral P dx + g(y,z) with g_y = Q - d/dy integral P dx, then g = integral (...) dy + h(z) with h' fixed by R` |
+| **Potential in cylindrical-type fields** | `central field F = phi(r) r_hat has potential U(r) = -integral phi dr; F = f(r) x with f continuous: potential Phi(r) = integral r f(r) dr` |
+| **Exact differential equation** | `M(x,y) dx + N(x,y) dy = 0 with M_y = N_x: implicit solution F(x,y) = C where F_x = M, F_y = N` |
+| **Integrating factor definition** | `mu(x,y) != 0 with mu M dx + mu N dy exact: (mu M)_y = (mu N)_x, i.e. N mu_x - M mu_y = (M_y - N_x) mu` |
+| **Integrating factor mu(x)** | `if (M_y - N_x)/N = f(x) depends on x only: mu = exp(integral f(x) dx)` |
+| **Integrating factor mu(y)** | `if (N_x - M_y)/M = g(y) depends on y only: mu = exp(integral g(y) dy)` |
+| **Integrating factor mu(x y)** | `mu = mu(z), z = x y: mu'/mu = (M_y - N_x)/(y N - x M) must be a function of z alone` |
+| **Integrating factor mu(x + y)** | `mu = mu(z), z = x + y: mu'/mu = (N_x - M_y)/(M - N) must be a function of z alone` |
+| **Integrating factor mu(x - y)** | `mu = mu(z), z = x - y: mu'/mu = (M_y - N_x)/(M + N) must be a function of z alone` |
+| **Integrating factor mu(x**2 + y**2)** | `mu = mu(z), z = x**2 + y**2: mu'/mu = (N_x - M_y)/(2 (y M - x N)) must be a function of z alone` |
+| **Integrating factor mu(x/y)** | `mu = mu(z), z = x/y: mu'/mu = y**2 (M_y - N_x)/(x M + y N) must be a function of z alone` |
+| **Integrating factor mu(y/x)** | `mu = mu(z), z = y/x: mu'/mu = x**2 (N_x - M_y)/(x M + y N) must be a function of z alone` |
+| **Integrating factor mu(x**a y**b)** | `power-type factor mu = x**a y**b exists iff M_y - N_x = a N/x - b M/y has a constant solution (a,b); then mu M dx + mu N dy is exact` |
+| **Integrating factor for homogeneous M and N** | `M, N homogeneous of the same degree and x M + y N != 0: mu = 1/(x M + y N)` |
+| **Integrating factor for y f(x y) dx + x g(x y) dy = 0** | `mu = 1/(x y (f(x y) - g(x y))) when f != g` |
+| **Integrating factor via the general condition** | `any mu with N (ln mu)_x - M (ln mu)_y = M_y - N_x works; solutions are not unique: if mu is one, mu*phi(F) is another (F the potential)` |
+| **Linear first-order ODE integrating factor** | `y' + P(x) y = Q(x): write (P y - Q) dx + dy = 0, mu = exp(integral P dx), solution y = e**(-integral P) (integral Q e**(integral P) dx + C)` |
+| **Separable equations as exact forms** | `M(x) dx + N(y) dy = 0 is exact (M_y = 0 = N_x): F = integral M dx + integral N dy; f(x) g(y) dx + p(x) q(y) dy = 0 has mu = 1/(g(y) p(x))` |
+| **Bernoulli equation reduction** | `y' + P y = Q y**n (n != 0,1): v = y**(1-n) gives the linear equation v' + (1-n) P v = (1-n) Q` |
+| **Riccati equation reduction** | `y' = q_0 + q_1 y + q_2 y**2 with a known particular solution y_1: y = y_1 + 1/v gives the linear equation v' + (q_1 + 2 q_2 y_1) v = -q_2` |
+| **Exact equation in implicit form** | `F(x,y) = C defines y(x) locally when F_y != 0, with dy/dx = -F_x/F_y = -M/N` |
+| **Implicit solution domain** | `solution curves F = C may have singular points where M = N = 0 (critical points of F); at those points the ODE is not well posed` |
+| **Orthogonal trajectories** | `family F(x,y) = C: the orthogonal family solves dy/dx = F_y/F_x, i.e. F_y dx - F_x dy = 0; for y = f(x,C) eliminate C first` |
+| **Exact equations of higher order (total differential)** | `P dx + Q dy + R dz = 0 is exact iff curl (P,Q,R) = 0; then F = C is a surface family` |
+| **Pfaffian form** | `omega = sum_i a_i(x) dx_i (1-form); the Pfaffian equation omega = 0 defines a distribution of hyperplanes ker omega` |
+| **Pfaffian integrability (Frobenius, 3D)** | `omega = P dx + Q dy + R dz has an integrating factor mu (mu omega = dF) iff omega ^ d omega = 0 iff F.curl F = 0 with F = (P,Q,R)` |
+| **Pfaffian integrability (general)** | `omega ^ d omega = 0 in dimension 3; in dimension n the Frobenius condition is d omega = theta ^ omega for some 1-form theta (single equation)` |
+| **Contact form** | `omega = dz - y dx: omega ^ d omega = -dz ^ dy ^ dx != 0, non-integrable (Carnot-Caratheodory / thermodynamic Caratheodory example)` |
+| **Caratheodory principle** | `the heat 1-form delta Q = dU + P dV has an integrating factor 1/T (entropy exists) because adiabatic accessibility is restricted: delta Q ^ d(delta Q) = 0 for two-variable simple systems` |
+| **Helmholtz decomposition** | `F = grad phi + curl A (with div A = 0) on suitable domains; phi solves Laplacian phi = div F, A solves Laplacian A = -curl F` |
+| **Line integral of a 1-form along a parametrized curve** | `integral over C of omega = integral(a..b) (M(x(t),y(t)) x'(t) + N(x(t),y(t)) y'(t)) dt` |
+| **Green's theorem for exactness** | `if omega = M dx + N dy is exact then the integral around every closed curve is 0 and N_x - M_y = 0 inside; conversely Green gives closed integral = double integral of (N_x - M_y) dA` |
+| **Winding number of a closed curve** | `(1/(2 pi)) closed integral of (x dy - y dx)/(x**2 + y**2) = number of times the curve winds around the origin` |
+| **Exact differential of a product, quotient, power** | `d(u v) = v du + u dv; d(u/v) = (v du - u dv)/v**2; d(u**a) = a u**(a-1) du; d(ln u) = du/u; d(atan(y/x)) = (x dy - y dx)/(x**2 + y**2)` |
+| **Standard exact combinations (grouping method)** | `x dx + y dy = d((x**2 + y**2)/2); y dx + x dy = d(x y); x dy - y dx = x**2 d(y/x) = -y**2 d(x/y); (x dy - y dx)/(x y) = d ln(y/x); (x dx + y dy)/(x**2 + y**2) = d ln sqrt(x**2 + y**2)` |
+| **Total differential and error propagation** | `dz = f_x dx + f_y dy gives the first-order change of z = f(x,y); relative error dz/z = (x f_x/z)(dx/x) + (y f_y/z)(dy/y)` |
+| **Exactness in n variables via mixed partials** | `omega = sum a_i dx_i is exact on a simply connected domain iff d a_i/dx_j = d a_j/dx_i for all i < j (n(n-1)/2 conditions)` |
+| **Euler's homogeneous function theorem** | `F homogeneous of degree k: x.grad F = k F; a form omega = dF with F homogeneous has x.a = k F (potential recovered as F = (1/k) x.a(x))` |
+| **Potential of a homogeneous exact form** | `a(x) = grad F with a homogeneous of degree k - 1: F(x) = (1/k) x.a(x) (k != 0)` |
+| **Gauge freedom of the potential** | `exact omega = dF determines F up to an additive constant; integrating factors determine F up to a function of F` |
+| **Complex exactness (Cauchy-Riemann)** | `f(z) dz = (u + i v)(dx + i dy) is closed iff u_y = -v_x and v_y = u_x (f analytic); then integral over closed curves vanishes (Cauchy)` |
+| **Stokes theorem for 1-forms** | `integral over the boundary of S of omega = integral over S of d omega; for omega = F.dr: integral of curl F.n dS` |
+| **Maxwell relation from exactness** | `if dU = T dS - P dV is exact then (dT/dV)_S = -(dP/dS)_V (equality of mixed partials of U(S,V))` |
+| **Thermodynamic potentials differentials** | `dU = T dS - P dV; dH = T dS + V dP; dF = -S dT - P dV; dG = -S dT + V dP; each exact in its natural variables` |
+| **Maxwell relations (four)** | `(dT/dV)_S = -(dP/dS)_V; (dT/dP)_S = (dV/dS)_P; (dS/dV)_T = (dP/dT)_V; (dS/dP)_T = -(dV/dT)_P` |
+| **Gibbs-Duhem relation** | `S dT - V dP + sum_i N_i d mu_i = 0 follows from the exactness (extensivity) of G = sum mu_i N_i` |
+| **Heat is not exact** | `delta Q_rev = dU + P dV is not exact in (T,V) for an ideal gas but delta Q_rev/T = dS is exact: S = C_V ln T + R ln V + const (per mole)` |
+| **Cyclic rule (triple product)** | `for F(x,y,z) = 0: (dx/dy)_z (dy/dz)_x (dz/dx)_y = -1` |
+| **Reciprocity relation** | `(dx/dy)_z = 1/(dy/dx)_z for F(x,y,z) = 0` |
+| **Chain-rule relation for partial derivatives at fixed variables** | `(dz/dx)_w = (dz/dx)_y + (dz/dy)_x (dy/dx)_w` |
+
+### 60.2 Exact first-order ODEs M dx + N dy = 0 with potentials (F_x = M, F_y = N and M_y = N_x machine-checked at random points)
+
+#### 60.2.1 Exact equations
+
+| Expression | Exactness test and implicit solution |
+|:---|:---|
+| `(2*x*y + 3) dx + (x**2 - 1) dy = 0` | `exact (M_y = N_x); potential F = x**2*y + 3*x - y; solution x**2*y + 3*x - y = C` |
+| `(y*cos x + 2*x*e**y) dx + (sin x + x**2*e**y - 1) dy = 0` | `exact (M_y = N_x); potential F = y*sin x + x**2*e**y - y; solution y*sin x + x**2*e**y - y = C` |
+| `(2*x + y) dx + (x + 2*y) dy = 0` | `exact (M_y = N_x); potential F = x**2 + x*y + y**2; solution x**2 + x*y + y**2 = C` |
+| `(3*x**2 + 2*x*y**2) dx + (2*x**2*y + 4*y**3) dy = 0` | `exact (M_y = N_x); potential F = x**3 + x**2*y**2 + y**4; solution x**3 + x**2*y**2 + y**4 = C` |
+| `(e**x*sin y + 3*y) dx + (3*x + e**x*cos y) dy = 0` | `exact (M_y = N_x); potential F = e**x*sin y + 3*x*y; solution e**x*sin y + 3*x*y = C` |
+| `(1/x + y**2) dx + (2*x*y - 1/y) dy = 0 (x,y > 0)` | `exact (M_y = N_x); potential F = ln x + x*y**2 - ln y; solution ln x + x*y**2 - ln y = C` |
+| `(2*x*y**3 + 1) dx + (3*x**2*y**2 - 1) dy = 0` | `exact (M_y = N_x); potential F = x**2*y**3 + x - y; solution x**2*y**3 + x - y = C` |
+| `(y/x + 6*x) dx + (ln x - 2) dy = 0 (x > 0)` | `exact (M_y = N_x); potential F = y*ln x + 3*x**2 - 2*y; solution y*ln x + 3*x**2 - 2*y = C` |
+| `(2*x*e**y + y) dx + (x**2*e**y + x - 2*y) dy = 0` | `exact (M_y = N_x); potential F = x**2*e**y + x*y - y**2; solution x**2*e**y + x*y - y**2 = C` |
+| `(x/sqrt(x**2 + y**2)) dx + (y/sqrt(x**2 + y**2)) dy = 0` | `exact (M_y = N_x); potential F = sqrt(x**2 + y**2); solution sqrt(x**2 + y**2) = C (circles)` |
+| `(2*x/(x**2 + y**2)) dx + (2*y/(x**2 + y**2)) dy = 0` | `exact (M_y = N_x); potential F = ln(x**2 + y**2); solution ln(x**2 + y**2) = C` |
+| `(-y/(x**2 + y**2)) dx + (x/(x**2 + y**2)) dy = 0 (x > 0)` | `exact (M_y = N_x); potential F = atan(y/x); solution atan(y/x) = C (rays through the origin), locally exact only` |
+| `(sin y + y*sin x + 1/x) dx + (x*cos y - cos x + 1/y) dy = 0` | `exact (M_y = N_x); potential F = x*sin y - y*cos x + ln x + ln y; solution x*sin y - y*cos x + ln x + ln y = C` |
+| `(y*e**(x*y) + 2*x) dx + (x*e**(x*y) - 3*y**2) dy = 0` | `exact (M_y = N_x); potential F = e**(x*y) + x**2 - y**3; solution e**(x*y) + x**2 - y**3 = C` |
+| `(1 + y**2) dx + (2*x*y + 3*y**2) dy = 0` | `exact (M_y = N_x); potential F = x + x*y**2 + y**3; solution x + x*y**2 + y**3 = C` |
+| `(3*x**2*y + 2*x) dx + (x**3 + 1) dy = 0` | `exact (M_y = N_x); potential F = x**3*y + x**2 + y; solution x**3*y + x**2 + y = C (linear in y: y = (C - x**2)/(x**3 + 1))` |
+| `(sinh(x) cos(y)) dx - (cosh(x) sin(y)) dy = 0` | `exact (M_y = N_x); potential F = cosh x cos y; solution cosh x cos y = C` |
+| `(y**2 e**(x*y**2) + 4*x**3) dx + (2*x*y*e**(x*y**2) - 3*y**2) dy = 0` | `exact (M_y = N_x); potential F = e**(x*y**2) + x**4 - y**3; solution e**(x*y**2) + x**4 - y**3 = C` |
+| `(1/y) dx - (x/y**2) dy = 0 (y != 0)` | `exact (M_y = N_x); potential F = x/y; solution x/y = C (lines through the origin)` |
+| `(2*x*y**2 + 2*y) dx + (2*x**2*y + 2*x) dy = 0` | `exact (M_y = N_x); potential F = x**2*y**2 + 2*x*y; solution x**2*y**2 + 2*x*y = C` |
+| `(2*x*sin(y) + y**3 e**x) dx + (x**2 cos(y) + 3*y**2 e**x) dy = 0` | `exact (M_y = N_x); potential F = x**2*sin y + y**3*e**x; solution x**2*sin y + y**3*e**x = C` |
+
+### 60.3 Non-exact equations solved by integrating factors (exactness of mu*M dx + mu*N dy and the potentials machine-checked)
+
+#### 60.3.1 Integrating factor examples
+
+| Expression | Integrating factor and potential |
+|:---|:---|
+| `y dx - x dy = 0` | `mu = 1/x**2 (mu(x): (M_y - N_x)/N = -2/x), F = -y/x; also mu = 1/y**2 (F = x/y), mu = 1/(x y) (F = ln(x/y)), mu = 1/(x**2 + y**2) (F = -atan(y/x))` |
+| `y dx - x dy = 0 with mu = 1/y**2` | `F = x/y, solution x = C y` |
+| `y dx - x dy = 0 with mu = 1/(x*y)` | `F = ln x - ln y` |
+| `y dx - x dy = 0 with mu = 1/(x**2 + y**2)` | `F = -atan(y/x)` |
+| `(3*x*y + y**2) dx + (x**2 + x*y) dy = 0` | `(M_y - N_x)/N = 1/x, mu = x, F = x**3*y + x**2*y**2/2` |
+| `(x**2 + y**2 + x) dx + y dy = 0` | `(M_y - N_x)/N = 2, mu = e**(2x), F = e**(2x)(x**2 + y**2)/2` |
+| `y dx + (2*x - y*e**y) dy = 0` | `(N_x - M_y)/M = 1/y, mu = y, F = x*y**2 - e**y (y**2 - 2*y + 2)` |
+| `(y + x*y**2) dx + (x - x**2*y) dy = 0` | `mu(x y): (M_y - N_x)/(y N - x M) = -2/(x y), mu = 1/(x**2 y**2), F = -1/(x y) + ln x - ln y` |
+| `(y**2 + x*y) dx + x**2 dy = 0 (homogeneous of degree 2)` | `mu = 1/(x M + y N) = 1/(x*y*(2*x + y)) makes it exact (checked); the substitution y = v x also solves it` |
+| `2*y dx + x dy = 0` | `(M_y - N_x)/N = 1/x, mu = x, F = x**2 y (y = C/x**2)` |
+| `dx + (x/y - sin y) dy = 0 (y > 0)` | `(N_x - M_y)/M = 1/y, mu = y, F = x*y + y cos y - sin y` |
+| `(x**2 - y) dx + x dy = 0` | `(M_y - N_x)/N = -2/x, mu = 1/x**2, F = x + y/x` |
+| `(x + y**2) dx - 2*x*y dy = 0` | `(M_y - N_x)/N = 4y/(-2xy) = -2/x, mu = 1/x**2, F = ln x - y**2/x` |
+| `(2*x**2 + y) dx + (x**2*y - x) dy = 0` | `(M_y - N_x)/N = -2/x, mu = 1/x**2, F = 2*x - y/x + y**2/2` |
+
+### 60.4 Conservative-field tests and potentials in three variables (curl = 0 and grad potential = F machine-checked)
+
+#### 60.4.1 3D fields
+
+| Expression | Curl and potential |
+|:---|:---|
+| `F = (y*z, x*z, x*y)` | `curl F = 0, potential x*y*z` |
+| `F = (2*x*y + z**2, x**2, 2*x*z)` | `potential x**2*y + x*z**2` |
+| `F = (e**x*cos y, -e**x*sin y, 2*z)` | `potential e**x*cos y + z**2` |
+| `F = (y + z, x + z, x + y)` | `potential x*y + y*z + x*z` |
+| `F = (3*x**2*y*z, x**3*z + 2*y, x**3*y)` | `potential x**3*y*z + y**2` |
+| `F = (cos(x)*sin(y), sin(x)*cos(y), 1)` | `potential sin x sin y + z` |
+| `F = x/\|x\|**3 (inverse-square field)` | `curl F = 0 off the origin, potential -1/\|x\| (Coulomb/Newton)` |
+| `F = (z*e**(x*z), 2*y, x*e**(x*z))` | `potential e**(x*z) + y**2` |
+| `F = (ln(y*z), x/y, x/z) (y,z > 0)` | `potential x*ln(y*z)` |
+| `F = (2*x*e**(y*z), x**2*z*e**(y*z) + 1, x**2*y*e**(y*z))` | `potential x**2*e**(y*z) + y` |
+| `F = (-y, x, 0) (rotation field)` | `curl F = (0,0,2) != 0: not conservative (line integral around the unit circle = 2 pi)` |
+| `F = (y, 0, 0)` | `curl F = (0,0,-1) != 0: not conservative` |
+| `F = (y*z, 0, x*y)` | `curl F = (x, y - y, -z) = (x, 0, -z) != 0: not conservative` |
+
+### 60.5 Line integrals of exact and non-exact forms (composite midpoint quadrature, 4000 nodes)
+
+#### 60.5.1 Line integral examples
+
+| Expression | Value |
+|:---|:---|
+| `integral of (-y dx + x dy)/(x**2 + y**2) over the circle x = r cos t, y = r sin t, t in [0, 2 pi]` | `2*pi for every r > 0 (winding number 1)` |
+| `same form over the circle of radius 1 centered at (3,0) (does not enclose the origin)` | `0 (form is exact on the disk: potential atan2(y,x))` |
+| `same form from (1,0) to (0,1) along the unit circle (upper right quarter)` | `pi/2 = theta(B) - theta(A)` |
+| `integral of (2*x*y + 3) dx + (x**2 - 1) dy from (0,0) to (1,1) along y = x**2` | `F(1,1) - F(0,0) = 3 (F = x**2*y + 3*x - y), same along any path` |
+| `same form along the straight segment y = x` | `3 (path independent)` |
+| `circulation of (-y, x) around the unit circle` | `2*pi = double integral of (Q_x - P_y) = 2 over the disk (Green)` |
+| `integral of y dx + x dy = d(x y) over the unit circle` | `0 (exact form, closed path)` |
+| `integral of (y z, x z, x y) along the helix (cos t, sin t, t), t in [0,2]` | `phi(B) - phi(A) = 2 cos(2) sin(2) = sin(4) = -0.7568 (phi = x y z)` |
+| `integral of x*y dx + x**2 dy (not exact: M_y = x, N_x = 2x) from (0,0) to (1,1)` | `path dependent: 2/3 along y = x and 3/4 along y = x**2 (values checked by quadrature)` |
+
+### 60.6 Thermodynamic exact differentials and Maxwell relations (ideal-gas and van der Waals instances machine-checked)
+
+#### 60.6.1 Thermodynamic exactness
+
+| Expression | Relation |
+|:---|:---|
+| `delta Q_rev = C_V dT + (R T/V) dV for an ideal gas` | `M_V = 0, N_T = R/V: not exact; mu = 1/T gives (C_V/T) dT + (R/V) dV, mixed partials both 0: exact, S = C_V ln T + R ln V` |
+| `(dT/dV)_S for an ideal gas (Maxwell relation (dT/dV)_S = -(dP/dS)_V)` | `-(R/C_V) T/V = -R T/(C_V V) (from T V**(R/C_V) = const along an isentrope); equals -(dP/dS)_V with P = R T/V and T = T(S,V)` |
+| `van der Waals gas: delta Q_rev/T exactness` | `S = C_V ln T + R ln(V - b) + const; (dS/dV)_T = (dP/dT)_V = R/(V - b)` |
+| `Maxwell relation (dS/dV)_T = (dP/dT)_V` | `for any simple system; ideal gas: both = R/V` |
+| `Maxwell relation (dS/dP)_T = -(dV/dT)_P` | `ideal gas: -(dV/dT)_P = -R/P` |
+| `Maxwell relation (dT/dP)_S = (dV/dS)_P` | `from dH = T dS + V dP` |
+| `Gibbs free energy G(T,P)` | `dG = -S dT + V dP: S = -(dG/dT)_P, V = (dG/dP)_T; ideal gas G = G0(T) + R T ln P` |
+| `Enthalpy H(S,P)` | `dH = T dS + V dP: T = (dH/dS)_P, V = (dH/dP)_S` |
+| `Helmholtz F(T,V)` | `dF = -S dT - P dV: S = -(dF/dT)_V, P = -(dF/dV)_T; ideal gas F = F0(T) - R T ln V` |
+| `Isothermal compressibility and expansion` | `kappa_T = -(1/V)(dV/dP)_T, alpha = (1/V)(dV/dT)_P, (dP/dT)_V = alpha/kappa_T (cyclic rule)` |
+| `cyclic rule for P V = R T` | `(dP/dT)_V (dT/dV)_P (dV/dP)_T = (R/V)(P/R)(-V/P) = -1` |
+| `Gibbs-Helmholtz equation` | `(d(G/T)/dT)_P = -H/T**2; (d(F/T)/dT)_V = -U/T**2` |
+| `Heat capacities` | `C_V = T (dS/dT)_V = (dU/dT)_V, C_P = T (dS/dT)_P = (dH/dT)_P, C_P - C_V = T V alpha**2/kappa_T (= R for an ideal gas)` |
+| `Joule-Thomson coefficient` | `mu_JT = (dT/dP)_H = (V/C_P)(T alpha - 1) (zero for an ideal gas)` |
+
+---
+
+## Part 61 — Differential Geometry of Graphs and Level Sets: Monge Patch, Fundamental Forms, Gaussian and Mean Curvature, Implicit Surfaces, Minimal Surfaces and Curvature Flow
+
+> **Sources.** Wikipedia Gaussian curvature, Mean curvature, Monge patch, Minimal surface, Mean curvature flow; machine-checked
+
+> **Scope.** first and second fundamental forms of z = f(x,y), Gaussian, mean and principal curvatures, curvature of implicit curves and surfaces in terms of derivatives of F, surfaces of revolution, space-curve formulas, minimal-surface and mean-curvature-flow equations, Gauss map and Theorema Egregium
+
+### 61.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Monge patch** | `graph of z = f(x,y): r(x,y) = (x, y, f(x,y)), r_x = (1,0,f_x), r_y = (0,1,f_y), unit normal n = (-f_x, -f_y, 1)/W, W = sqrt(1 + f_x**2 + f_y**2)` |
+| **First fundamental form of a graph** | `E = 1 + f_x**2, F = f_x f_y, G = 1 + f_y**2; det I = E G - F**2 = W**2; area element dA = W dx dy = sqrt(1 + \|grad f\|**2) dx dy` |
+| **Second fundamental form of a graph** | `L = f_xx/W, M = f_xy/W, N = f_yy/W (upward normal)` |
+| **Gaussian curvature of a graph** | `K = (L N - M**2)/(E G - F**2) = (f_xx f_yy - f_xy**2)/(1 + f_x**2 + f_y**2)**2` |
+| **Mean curvature of a graph** | `H = (1/2)(E N - 2 F M + G L)/(E G - F**2) = ((1 + f_y**2) f_xx - 2 f_x f_y f_xy + (1 + f_x**2) f_yy)/(2 (1 + f_x**2 + f_y**2)**(3/2)) (sign: upward normal, H > 0 for a convex bowl)` |
+| **Mean curvature as a divergence** | `H = (1/2) div(grad f/sqrt(1 + \|grad f\|**2)) for a graph (upward normal)` |
+| **Principal curvatures** | `k_1, k_2 = H +- sqrt(H**2 - K), roots of k**2 - 2 H k + K = 0; K = k_1 k_2, H = (k_1 + k_2)/2` |
+| **Shape operator and Gauss map** | `Gauss map N: S -> S**2, differential dN = -S (shape operator, self-adjoint, S = I**(-1) II); eigenvalues of S are the principal curvatures, K = det S, H = tr S/2` |
+| **Gauss map area distortion** | `the Jacobian of the Gauss map equals K: N_*(dA_S) = K dA_S (signed area of the Gauss image = total curvature)` |
+| **Weingarten equations** | `N_u = -(a_11 r_u + a_21 r_v), N_v = -(a_12 r_u + a_22 r_v) with matrix (a_ij) = I**(-1) II` |
+| **Euler curvature formula** | `normal curvature in a unit tangent direction at angle theta from the first principal direction: k_n(theta) = k_1 cos(theta)**2 + k_2 sin(theta)**2` |
+| **Meusnier theorem** | `a curve on a surface with curvature kappa and angle phi between its principal normal and the surface normal has normal curvature k_n = kappa cos(phi)` |
+| **Umbilic point** | `k_1 = k_2 (H**2 = K), equivalently II proportional to I (L:M:N = E:F:G); the only connected surfaces consisting entirely of umbilics are pieces of planes and spheres` |
+| **Elliptic, hyperbolic, parabolic, planar points** | `K > 0 elliptic (f_xx f_yy > f_xy**2), K < 0 hyperbolic (saddle), K = 0 with H != 0 parabolic, K = H = 0 planar; the sign of K equals the sign of the Hessian discriminant D of f` |
+| **Gaussian curvature at a critical point of f** | `grad f = 0: K = f_xx f_yy - f_xy**2 = D, H = (f_xx + f_yy)/2 (the Hessian eigenvalues are the principal curvatures)` |
+| **Theorema Egregium** | `K depends only on E, F, G and their derivatives (isometry invariant); for orthogonal coordinates (F = 0): K = -(1/(2 sqrt(E G))) [d/du (G_u/sqrt(E G)) + d/dv (E_v/sqrt(E G))]` |
+| **Gauss-Bonnet theorem** | `integral over a compact surface S of K dA = 2 pi chi(S); with boundary: integral K dA + integral k_g ds + sum (exterior angles) = 2 pi chi` |
+| **Total curvature of a graph over a domain** | `integral K dA = area of the Gauss image (signed); for a graph over R**2 with the whole upper hemisphere as image at most 2 pi` |
+| **Curvature of an implicit curve F(x,y) = 0** | `kappa = (F_y**2 F_xx - 2 F_x F_y F_xy + F_x**2 F_yy)/(F_x**2 + F_y**2)**(3/2) = div(grad F/\|grad F\|) (positive for a circle F = x**2 + y**2 - 1 with the outward normal grad F/\|grad F\|)` |
+| **Curvature of an implicit surface F(x,y,z) = 0 (mean)** | `with unit normal n = grad F/\|grad F\|: 2 H = div n = (\|grad F\|**2 tr(Hess F) - grad F^T Hess F grad F)/\|grad F\|**3` |
+| **Gaussian curvature of an implicit surface** | `K = (grad F^T adj(Hess F) grad F)/\|grad F\|**4, adj the adjugate (cofactor transpose) of Hess F (Goldman); equivalently K = -det[[Hess F, grad F],[grad F^T, 0]]/\|grad F\|**4` |
+| **Bordered Hessian formula for K** | `K = -det [[F_xx, F_xy, F_xz, F_x],[F_xy, F_yy, F_yz, F_y],[F_xz, F_yz, F_zz, F_z],[F_x, F_y, F_z, 0]]/(F_x**2 + F_y**2 + F_z**2)**2` |
+| **Curvature of a level set of a function of n variables** | `mean curvature (sum of principal curvatures) = div(grad F/\|grad F\|) = (tr Hess F - n^T Hess F n)/\|grad F\|, n = grad F/\|grad F\|` |
+| **Level curve of z = f(x,y)** | `curvature of the level curve f = c: kappa = (f_y**2 f_xx - 2 f_x f_y f_xy + f_x**2 f_yy)/(f_x**2 + f_y**2)**(3/2); steepest-descent curves are orthogonal to it` |
+| **Curvature of a plane graph y = f(x)** | `kappa = f''/(1 + f'**2)**(3/2) (signed), radius of curvature R = (1 + f'**2)**(3/2)/\|f''\|` |
+| **Curvature of a parametric plane curve** | `kappa = (x' y'' - y' x'')/(x'**2 + y'**2)**(3/2)` |
+| **Curvature and torsion of a space curve** | `kappa = \|r' x r''\|/\|r'\|**3, tau = (r' x r'').r'''/\|r' x r''\|**2` |
+| **Helix curvature and torsion** | `r = (a cos t, a sin t, b t): kappa = a/(a**2 + b**2), tau = b/(a**2 + b**2)` |
+| **Frenet-Serret equations** | `T' = kappa N, N' = -kappa T + tau B, B' = -tau N (arclength derivatives)` |
+| **Surface of revolution r = f(x) about the x-axis** | `K = -f''/(f (1 + f'**2)**2), principal curvatures -f''/(1 + f'**2)**(3/2) (meridian) and 1/(f sqrt(1 + f'**2)) (parallel); H = (1/2)(1/(f sqrt(1 + f'**2)) - f''/(1 + f'**2)**(3/2))` |
+| **Torus curvature** | `R_major R, tube radius r, angle phi around the tube: K = cos(phi)/(r (R + r cos(phi))), principal curvatures 1/r and cos(phi)/(R + r cos(phi))` |
+| **Sphere and cylinder** | `sphere radius R: K = 1/R**2, H = 1/R (outward normal convention, k_1 = k_2 = 1/R); cylinder radius R: K = 0, H = 1/(2R)` |
+| **Pseudosphere and constant curvature** | `surfaces with K = -1: pseudosphere (tractrix revolution), Dini surface; K constant: Minding theorem (locally isometric to a sphere, plane or hyperbolic plane)` |
+| **Minimal surface (mean curvature zero)** | `H = 0; for a graph: (1 + f_y**2) f_xx - 2 f_x f_y f_xy + (1 + f_x**2) f_yy = 0 (minimal surface equation), equivalently div(grad f/sqrt(1 + \|grad f\|**2)) = 0` |
+| **Minimal surface has K <= 0** | `H = 0 gives k_1 = -k_2 so K = -k_1**2 <= 0; Gauss map is conformal (anti-conformal) for minimal surfaces` |
+| **Minimal surfaces as area critical points** | `first variation of area d/dt A(S_t) = -2 integral H phi dA for normal variation phi N; minimal iff critical for area` |
+| **Linearized minimal surface equation** | `for small gradients Laplace's equation f_xx + f_yy = 0 (harmonic graphs approximate minimal graphs)` |
+| **Weierstrass-Enneper parametrization** | `x_1 = Re integral (1 - g**2) f dz, x_2 = Re integral i (1 + g**2) f dz, x_3 = Re integral 2 g f dz with f holomorphic and g meromorphic gives minimal surfaces; metric ds = (1 + \|g\|**2)\|f\|\|dz\|, K = -(4\|g'\|/(\|f\| (1 + \|g\|**2)**2))**2` |
+| **Catenoid** | `r = a cosh(z/a): minimal surface of revolution, K = -1/(a**2 cosh(z/a)**4), H = 0` |
+| **Helicoid** | `(u cos v, u sin v, c v): minimal, K = -c**2/(c**2 + u**2)**2, H = 0` |
+| **Scherk surface** | `z = ln(cos y/cos x) on (-pi/2, pi/2)**2 solves the minimal surface equation` |
+| **Enneper surface** | `(u - u**3/3 + u v**2, v - v**3/3 + u**2 v, u**2 - v**2): minimal, K = -4/(1 + u**2 + v**2)**4` |
+| **Mean curvature flow** | `d X/dt = -2 H n = Laplace-Beltrami(X) (area decreasing, speed = mean curvature); graph version u_t = sqrt(1 + \|grad u\|**2) div(grad u/sqrt(1 + \|grad u\|**2))` |
+| **Curve shortening flow** | `d X/dt = kappa N: length decreases at rate -integral kappa**2 ds; embedded closed curves shrink to round points (Gage-Hamilton-Grayson)` |
+| **Mean curvature flow of spheres** | `sphere S**n of radius R(t) in R**(n+1) with normal speed equal to the mean curvature vector n/R: R R' = -n, R(t) = sqrt(R_0**2 - 2 n t), extinction time R_0**2/(2 n)` |
+| **Evolution of area under normal variation** | `outward normal speed v, total mean curvature H_tot = k_1 + k_2 (> 0 on a sphere): d/dt Area = integral H_tot v dA; under mean curvature flow v = -H_tot, so d/dt Area = -integral H_tot**2 dA` |
+| **Willmore energy** | `W(S) = integral H**2 dA >= 4 pi, equality iff round sphere; critical points satisfy Laplace H + 2 H (H**2 - K) = 0` |
+| **Laplace-Beltrami of the position vector** | `Laplace-Beltrami r = -2 H n for the outward unit normal n and H = (k_1 + k_2)/2 (sphere of radius R: -(2/R) n); minimal surfaces have harmonic coordinate functions` |
+| **Gauss map and Hessian at a critical point** | `for a graph with grad f = 0: dN = -Hess f, so the Gauss map differential is minus the Hessian of f` |
+| **Second fundamental form via the Hessian** | `for the graph over the tangent plane at a point with grad f = 0: II(v,v) = v^T Hess f v, and the surface lies on one side of the tangent plane locally iff K > 0` |
+| **Dupin indicatrix** | `k_n(theta) r**2 = +-1 conic: ellipse for K > 0, hyperbolas for K < 0, parallel lines for parabolic points` |
+| **Area of a graph** | `A = double integral over D of sqrt(1 + f_x**2 + f_y**2) dx dy >= area of D; for f = a x + b y + c: sqrt(1 + a**2 + b**2) times area of D` |
+| **Surface integral of a function on a graph** | `integral over S of g dA = double integral g(x,y,f(x,y)) sqrt(1 + f_x**2 + f_y**2) dx dy` |
+| **Flux through a graph** | `integral over S of F.n dA = double integral (-F_1 f_x - F_2 f_y + F_3) dx dy (upward normal)` |
+| **Level-set formulation of mean curvature flow** | `u_t = \|grad u\| div(grad u/\|grad u\|) = (delta_ij - u_i u_j/\|grad u\|**2) u_ij (Evans-Spruck, Chen-Giga-Goto)` |
+| **Eikonal curvature relation** | `distance function d with \|grad d\| = 1: Hess d has eigenvalues -k_i/(1 - k_i d) (shape operator of parallel surfaces); Laplacian d = -sum k_i/(1 - k_i d)` |
+| **Parallel surface curvature** | `at distance t along the unit normal: K_t = K/(1 - 2 H t + K t**2), H_t = (H - K t)/(1 - 2 H t + K t**2) (k_i,t = k_i/(1 - t k_i))` |
+| **Steiner formula (area of parallel surfaces)** | `A(t) = A (1 - 2 H t + K t**2) for the parallel surface displaced by t along the normal (local area element scaling (1 - t k_1)(1 - t k_2))` |
+| **Curvature of the graph of a function of one variable as a surface of translation** | `z = f(x) as a cylinder over a curve: K = 0, H = f''/(2 (1 + f'**2)**(3/2))` |
+| **Curvature of a quadric graph z = (a x**2 + b y**2)/2 at the origin** | `K = a b, H = (a + b)/2, principal directions along the axes` |
+| **Gaussian curvature of z = f(r), r = sqrt(x**2 + y**2)** | `K = f' f''/(r (1 + f'**2)**2), principal curvatures f''/(1 + f'**2)**(3/2) and f'/(r sqrt(1 + f'**2))` |
+
+### 61.2 Gaussian and mean curvature of standard graphs z = f(x,y) (K and H verified against the parametrized fundamental forms by finite differences; upward normal)
+
+#### 61.2.1 Graph curvature table
+
+| Expression | Curvatures |
+|:---|:---|
+| `z = (x**2 + y**2)/2 (paraboloid)` | `K = 1/(1 + r**2)**2, H = (2 + r**2)/(2 (1 + r**2)**(3/2)), r**2 = x**2 + y**2` |
+| `z = x**2 - y**2 (saddle)` | `K = -4/(1 + 4 x**2 + 4 y**2)**2, H = 4 (y**2 - x**2)/(1 + 4 x**2 + 4 y**2)**(3/2)` |
+| `z = x*y` | `K = -1/(1 + x**2 + y**2)**2, H = -x y/(1 + x**2 + y**2)**(3/2)` |
+| `z = sqrt(R**2 - x**2 - y**2), R = 2 (upper hemisphere)` | `K = 1/R**2 = 1/4, H = -1/R = -1/2 (upward normal on a cap that curves downward)` |
+| `z = sqrt(R**2 - x**2), R = 2 (cylinder)` | `K = 0, H = -1/(2R) = -1/4` |
+| `z = atan(y/x) (helicoid, x > 0)` | `K = -1/(1 + r**2)**2, H = 0 (minimal)` |
+| `z = ln(cos y/cos x) (Scherk)` | `H = 0 (minimal); K = (f_xx f_yy - f_xy**2)/(1 + f_x**2 + f_y**2)**2 = -sec(x)**2 sec(y)**2/(1 + tan(x)**2 + tan(y)**2)**2` |
+| `z = x**3 - 3 x y**2 (monkey saddle)` | `K = -36 (x**2 + y**2)/(1 + 9 (x**2 - y**2)**2 + 36 x**2 y**2)**2 (f_xx f_yy - f_xy**2 = -36 (x**2 + y**2)), K = 0 and H = 0 at the origin` |
+| `z = e**x cos y (harmonic graph)` | `K = -e**(2x)/(1 + e**(2x))**2 (f_xx f_yy - f_xy**2 = -e**(2x)), \|grad f\|**2 = e**(2x)` |
+
+### 61.3 Special surfaces and curves: curvature data (machine-checked by finite differences where numeric)
+
+#### 61.3.1 Surface curvature data
+
+| Expression | Curvature data |
+|:---|:---|
+| `sphere of radius R, parametrization (R sin t cos p, R sin t sin p, R cos t)` | `E = R**2, G = R**2 sin(t)**2, K = 1/R**2, H = 1/R (outward normal), Theorema Egregium check: -(1/(2 sqrt(E G))) d/dt(G_t/sqrt(E G)) = 1/R**2` |
+| `catenoid (u, a cosh(u/a) cos v, a cosh(u/a) sin v)` | `H = 0, K = -1/(a**2 cosh(u/a)**4)` |
+| `helicoid (u cos v, u sin v, c v)` | `H = 0, K = -c**2/(c**2 + u**2)**2` |
+| `Enneper surface (u - u**3/3 + u v**2, v - v**3/3 + u**2 v, u**2 - v**2)` | `H = 0, K = -4/(1 + u**2 + v**2)**4` |
+| `torus ((R + r cos p) cos q, (R + r cos p) sin q, r sin p)` | `K = cos(p)/(r (R + r cos p)): positive on the outer half (cos p > 0), negative on the inner half, zero on the top and bottom circles` |
+| `surface of revolution r = f(x) with f = sqrt(R**2 - x**2) (sphere)` | `K = -f''/(f (1 + f'**2)**2) = 1/R**2` |
+| `graph z = f(r), r = sqrt(x**2 + y**2), f = r**3/3 + r` | `K = f' f''/(r (1 + f'**2)**2), H = (1/2)(f''/(1 + f'**2)**(3/2) + f'/(r sqrt(1 + f'**2))) (verified numerically)` |
+| `ellipsoid x**2/a**2 + y**2/b**2 + z**2/c**2 = 1` | `K = 1/(a b c)**2 / (x**2/a**4 + y**2/b**4 + z**2/c**4)**2 (verified against the parametrization)` |
+| `sphere as level set F = x**2 + y**2 + z**2 - R**2` | `K = 1/R**2 by the adjugate formula and by the bordered determinant formula, 2 H = div(grad F/\|grad F\|) = 2/R` |
+| `circle/ellipse as level curve F = x**2/4 + y**2 - 1` | `curvature = a b/(a**2 sin(t)**2 + b**2 cos(t)**2)**(3/2) at (a cos t, b sin t) (a = 2, b = 1), verified from the implicit formula` |
+| `helix (a cos t, a sin t, b t)` | `kappa = a/(a**2 + b**2), tau = b/(a**2 + b**2) (verified numerically for a = 1.5, b = 0.7)` |
+| `sphere of radius R as a parallel surface at distance t inward` | `area ratio (R - t)**2/R**2 = 1 - 2 t/R + t**2/R**2 = 1 - 2 H t + K t**2 (Steiner formula)` |
+| `mean curvature flow of a round sphere S**2 in R**3` | `R(t) = sqrt(R_0**2 - 4 t), extinction at t = R_0**2/4` |
+| `Scherk surface z = ln(cos y/cos x)` | `tan(x), tan(y) derivatives give the minimal surface equation identically (verified at random points)` |
+
+---
+
+## Part 62 — Multivariable Limits, Continuity, Differentiability Criteria and Counterexamples, Implicit and Inverse Function Consequences
+
+> **Sources.** Wikipedia Differentiable function, Total derivative, Implicit function theorem, Inverse function theorem, Symmetry of second derivatives; Paul's Online Math Notes; machine-checked
+
+> **Scope.** epsilon-delta, path and polar limit tests, continuity and differentiability hierarchy with counterexamples verified numerically, Frechet derivative facts, symmetry of mixed partials, implicit/inverse function derivative formulas and sensitivity of optimizers and implicit layers
+
+### 62.1 Rules
+
+| Rule | Statement |
+|:---|:---|
+| **Limit of a function of several variables** | `lim_(x->a) f(x) = L iff for every eps > 0 there is delta > 0 with \|f(x) - L\| < eps whenever 0 < \|\|x - a\|\| < delta (x in the domain)` |
+| **Sequential (Heine) criterion** | `lim_(x->a) f(x) = L iff f(x_k) -> L for every sequence x_k -> a, x_k != a` |
+| **Path test for non-existence** | `if two paths (or sequences) into a give different limits of f, then lim_(x->a) f does not exist; agreement along all lines through a does not prove existence` |
+| **Polar test (two variables)** | `lim_(x,y -> 0,0) f = L iff sup over theta of \|f(r cos theta, r sin theta) - L\| -> 0 as r -> 0 (uniformity in theta is essential); limit along every ray is not enough` |
+| **Squeeze theorem** | `\|f(x) - L\| <= g(x) with g(x) -> 0 as x -> a gives lim f = L; typical bounds \|x\| <= \|\|x\|\|, x**2 <= x**2 + y**2, \|x y\| <= (x**2 + y**2)/2` |
+| **Basic inequalities for limits at the origin** | `\|x\|, \|y\| <= r = sqrt(x**2 + y**2); \|x y\| <= r**2/2; \|x\| + \|y\| <= sqrt2 r; x**2 y**2 <= r**4/4; \|x**a y**b\| <= r**(a+b)` |
+| **Homogeneous quotient criterion** | `f = P/Q with P, Q homogeneous of degrees p, q and Q > 0 off the origin: f(r u) = r**(p - q) f(u); p > q gives limit 0; p = q: the limit exists iff f is constant on the unit circle; p < q: no finite limit unless P vanishes identically` |
+| **Monomial over radius criterion** | `\|x\|**a \|y\|**b/(x**2 + y**2)**c -> 0 at the origin iff a + b > 2 c; for a + b = 2 c the limit does not exist unless the numerator vanishes identically; for a + b < 2 c unbounded` |
+| **Iterated limits versus double limit** | `existence of the double limit and of one iterated limit implies they are equal; iterated limits can exist and differ (f = (x - y)/(x + y)) or exist while the double limit does not (f = x y/(x**2 + y**2) gives 0 and 0)` |
+| **Continuity at a point** | `f is continuous at a if lim_(x->a) f(x) = f(a); sums, products, quotients (nonzero denominator) and compositions of continuous functions are continuous` |
+| **Continuity along curves is not continuity** | `f(x,y) = x**2 y/(x**4 + y**2), f(0,0) = 0 is continuous along every straight line through 0 (and every C1 curve through 0 with nonzero tangent) but discontinuous at 0 (limit 1/2 along y = x**2)` |
+| **Separate continuity does not imply continuity** | `f(x,y) = x y/(x**2 + y**2), f(0,0) = 0 is continuous in x and in y separately everywhere but discontinuous at 0` |
+| **Extreme value theorem** | `f continuous on a compact set K attains its maximum and minimum; image of a compact (connected) set is compact (connected)` |
+| **Uniform continuity** | `continuous f on a compact set is uniformly continuous; a bounded gradient on a convex set gives Lipschitz continuity with constant sup \|\|grad f\|\|` |
+| **Partial derivative definition** | `f_x(a,b) = lim_(h->0) (f(a + h, b) - f(a,b))/h; existence of all partials at a point does not imply continuity there` |
+| **Directional derivative definition** | `D_u f(a) = lim_(t->0) (f(a + t u) - f(a))/t = d/dt f(a + t u) at t = 0 (u unit vector)` |
+| **Frechet (total) derivative definition** | `f is differentiable at a if there is a linear map A with lim_(h->0) \|\|f(a + h) - f(a) - A h\|\|/\|\|h\|\| = 0; A = Df(a) = J_f(a) is unique (the Jacobian matrix, grad f^T for scalar f)` |
+| **Uniqueness of the Frechet derivative** | `if A and B both satisfy the definition then \|\|(A - B) h\|\|/\|\|h\|\| -> 0 as h -> 0 along any ray, so A = B` |
+| **Differentiable implies continuous** | `differentiable at a implies continuous at a, with all partials and all directional derivatives existing and D_u f(a) = grad f(a).u` |
+| **C1 sufficiency** | `if all partial derivatives exist in a neighborhood of a and are continuous at a, then f is differentiable at a (in particular C1 implies differentiable)` |
+| **Differentiability test by the remainder** | `for scalar f with grad candidate g = (f_x(a), f_y(a)): differentiable iff (f(a + h) - f(a) - g.h)/\|\|h\|\| -> 0` |
+| **Directional derivatives linear in u is necessary** | `if f is differentiable at a then u -> D_u f(a) is linear; failure of linearity (D_(u+v) != D_u + D_v) proves non-differentiability` |
+| **Gateaux versus Frechet differentiability** | `Gateaux: directional derivatives exist (and are linear/bounded); Frechet additionally requires the remainder to be o(\|\|h\|\|) uniformly in direction; they coincide for Lipschitz maps in finite dimensions with linear Gateaux derivative` |
+| **Chain rule hypothesis** | `g differentiable at a and f differentiable at g(a): f o g differentiable at a with D(f o g)(a) = Df(g(a)) Dg(a)` |
+| **Mean value theorem on a segment** | `f differentiable on a neighborhood of the segment [a,b]: f(b) - f(a) = grad f(c).(b - a) for some c on the open segment` |
+| **Clairaut-Schwarz theorem** | `f_xy and f_yx exist near (a,b) and are continuous at (a,b) -> f_xy(a,b) = f_yx(a,b); in particular C2 functions have symmetric Hessians` |
+| **Young's theorem** | `if f_x and f_y are differentiable at a (not merely continuous) then the mixed second partials at a are equal` |
+| **Mixed partials can differ** | `f(x,y) = x y (x**2 - y**2)/(x**2 + y**2), f(0,0) = 0: f_xy(0,0) = -1 but f_yx(0,0) = +1 (second partials discontinuous at 0)` |
+| **Differentiable but not C1** | `f(x,y) = (x**2 + y**2) sin(1/sqrt(x**2 + y**2)), f(0) = 0: differentiable at 0 with grad f(0) = 0, but f_x(x,0) = 2 x sin(1/\|x\|) - sign(x) cos(1/\|x\|) has no limit at 0` |
+| **Partials exist but not differentiable** | `f(x,y) = x**2 y/(x**2 + y**2), f(0) = 0: f_x(0,0) = f_y(0,0) = 0 but D_u f(0) = u_1**2 u_2 is not linear in u (D_(1,1)/sqrt2 f = 1/(2 sqrt2) != 0)` |
+| **Continuous with partials but not differentiable** | `f(x,y) = sqrt(\|x y\|): continuous, f_x(0,0) = f_y(0,0) = 0, but D_u f(0) = sqrt(\|u_1 u_2\|) is not linear in u (it is 1/sqrt2 along (1,1)/sqrt2 while the gradient would give 0): not differentiable at 0` |
+| **Cone point** | `f(x,y) = sqrt(x**2 + y**2) is continuous, not differentiable at 0 (directional derivative \|\|u\|\| = 1 is not linear in u); differentiable elsewhere with gradient (x,y)/r` |
+| **Absolute value is not differentiable** | `f = \|x\| + \|y\|: partials do not exist at 0; D_u f(0) = \|u_1\| + \|u_2\| not linear` |
+| **Existence of all directional derivatives without continuity** | `f(x,y) = x**2 y/(x**4 + y**2), f(0) = 0: every directional derivative at 0 exists (D_u f(0) = u_1**2/u_2 for u_2 != 0, 0 for u_2 = 0) yet f is not continuous at 0` |
+| **Lipschitz functions (Rademacher)** | `a Lipschitz function R**n -> R**m is differentiable almost everywhere (Lebesgue measure)` |
+| **Convex functions are differentiable almost everywhere** | `a convex function on an open convex set is locally Lipschitz and differentiable a.e.; it is differentiable at x iff its subdifferential is a singleton` |
+| **Total differential** | `df = f_x dx + f_y dy is the linear approximation; the error is o(\|\|(dx,dy)\|\|) exactly when f is differentiable` |
+| **Implicit function theorem (scalar case)** | `F in C1 near (a,b), F(a,b) = 0, F_y(a,b) != 0: there is a C1 function y = g(x) near a with F(x,g(x)) = 0, g(a) = b and g'(x) = -F_x(x,g(x))/F_y(x,g(x))` |
+| **Implicit function theorem (systems)** | `F: R**(n+m) -> R**m C1, F(a,b) = 0, F_y(a,b) (m x m) invertible: y = g(x) near a with dg/dx = -[F_y]**(-1) F_x` |
+| **Second derivative of an implicit function** | `F(x,y) = 0: y'' = -(F_xx F_y**2 - 2 F_xy F_x F_y + F_yy F_x**2)/F_y**3` |
+| **Implicit partials of F(x,y,z) = 0** | `dz/dx = -F_x/F_z, dz/dy = -F_y/F_z (F_z != 0); dx/dy = -F_y/F_x` |
+| **Implicit differentiation chain for F(x,y(x),z(x)) = 0, G = 0** | `dy/dx, dz/dx solve [[F_y, F_z],[G_y, G_z]] [y'; z'] = -[F_x; G_x]; dy/dx = -(F_x G_z - F_z G_x)/(F_y G_z - F_z G_y)` |
+| **Inverse function theorem** | `F: U -> R**n C1, det J_F(a) != 0: F is a diffeomorphism from a neighborhood of a onto a neighborhood of F(a) with J_(F**(-1))(F(x)) = J_F(x)**(-1)` |
+| **Global inverse (Hadamard) criterion** | `F: R**n -> R**n C1 with det J_F != 0 everywhere and \|\|F(x)\|\| -> inf as \|\|x\|\| -> inf (proper): F is a global diffeomorphism; local invertibility alone is not enough (F(x,y) = (e**x cos y, e**x sin y) has det e**(2x) > 0 but is not injective)` |
+| **Rank theorem (constant rank)** | `F C1 with constant rank r near a: there are local coordinates in which F(x_1..x_n) = (x_1..x_r, 0, ..., 0)` |
+| **Submersion theorem** | `J_F(a) surjective (rank m): the level set F = F(a) is locally an (n - m)-dimensional C1 manifold with tangent space ker J_F(a)` |
+| **Tangent plane of a level set** | `F(x) = c, grad F != 0: tangent hyperplane grad F(a).(x - a) = 0, normal grad F(a)` |
+| **Tangent plane of a graph** | `z = f(x,y): z = f(a,b) + f_x(a,b)(x - a) + f_y(a,b)(y - b) at a differentiable point` |
+| **Sensitivity of a minimizer (implicit function theorem)** | `x*(theta) solves grad_x f(x,theta) = 0 with Hess_xx f > 0: dx*/d theta = -[Hess_xx f]**(-1) grad_(x theta) f; the value v(theta) = f(x*(theta), theta) has dv/d theta = f_theta and d2v/d theta2 = f_(theta theta) - f_(theta x) [f_xx]**(-1) f_(x theta)` |
+| **Gradient of a loss through an argmin (bilevel)** | `outer loss L(x*(theta)): grad_theta L = -grad_(theta x) f [Hess_xx f]**(-1) grad_x L (solve one linear system with the Hessian: Hessian-vector products + conjugate gradient)` |
+| **Implicit layer (deep equilibrium) z* = f(z*, x)** | `dz*/dx = (I - df/dz)**(-1) df/dx; vector-Jacobian product: solve (I - df/dz)^T w = g_z, then g_x = (df/dx)^T w` |
+| **Implicit layer existence** | `if f(., x) is a contraction in z (\|\|df/dz\|\| < 1) then z* exists, is unique and I - df/dz is invertible with Neumann series sum_k (df/dz)**k` |
+| **Implicit differentiation of a root** | `F(z, theta) = 0: dz/d theta = -[F_z]**(-1) F_theta; Newton solver convergence is not needed for the gradient (only the solution)` |
+| **KKT sensitivity of a quadratic program** | `min (1/2) z^T Q z + q.z s.t. G z <= h, A z = b: differentiating the KKT conditions gives [[Q, G^T D(lambda), A^T],[G, diag(G z - h), 0],[A, 0, 0]] [dz; d lambda; d nu] = -[dQ z + dq + dG^T lambda + dA^T nu; D(lambda)(dG z - dh); dA z - db] (OptNet)` |
+| **Sensitivity of the least-squares solution** | `x = (A^T A)**(-1) A^T b: dx = (A^T A)**(-1) [dA^T (b - A x) - A^T dA x] + A^+ db; condition number kappa(A) controls first-order sensitivity` |
+| **Sensitivity of an eigenvalue** | `simple eigenvalue lambda of A with right/left eigenvectors v, w (w^H A = lambda w^H): d lambda = w^H dA v/(w^H v)` |
+| **Sensitivity of a root of a polynomial** | `p(z; a) = 0 with p'(z) != 0: dz/da_k = -z**k/p'(z) (coefficient a_k)` |
+| **Sensitivity of the matrix inverse and determinant** | `d(A**(-1)) = -A**(-1) dA A**(-1); d det A = det A tr(A**(-1) dA); d ln det A = tr(A**(-1) dA)` |
+| **Sensitivity of a fixed point of an ODE flow** | `steady state f(u, p) = 0: du/dp = -[f_u]**(-1) f_p; stability requires Re eig(f_u) < 0` |
+| **Adjoint method for a parametrized solution** | `F(u,p) = 0, objective J(u,p): dJ/dp = J_p - lambda^T F_p with adjoint F_u^T lambda = J_u^T (one linear solve independent of the number of parameters)` |
+| **Lagrange multiplier rule from the implicit function theorem** | `on the constraint g(x) = c with grad g != 0 solve for one variable and substitute; stationarity of the reduced function is grad f = lambda grad g` |
+| **Implicit differentiation for the Lagrange system** | `(x*, lambda*)(c): [[W, J^T],[J, 0]] [dx/dc; d lambda/dc] = [0; I], W = Hess_xx L; nonsingular under LICQ and second-order sufficiency` |
+| **Jacobian of the solution map of a linear system** | `x = A**(-1) b: dx/db = A**(-1), dx/dA_(ij) = -A**(-1) e_i e_j^T x` |
+| **Banach fixed point and implicit function** | `T(z, x) contraction in z uniformly in x with C1 dependence on x: fixed point z*(x) is C1 and dz*/dx = (I - T_z)**(-1) T_x` |
+| **Morse-Sard theorem** | `critical values of a C**k map R**n -> R**m (k >= max(n - m + 1, 1)) have measure zero` |
+| **Degree of smoothness of implicit functions** | `F in C**k (k >= 1) with F_y invertible: the implicit function g is C**k; analytic F gives analytic g (analytic implicit function theorem)` |
+
+### 62.2 Limits at the origin: existence, value and reason (values and non-existence checked by sampling 48 points on circles of radius 1e-3 and 1e-5)
+
+#### 62.2.1 Limit examples
+
+| Expression | Value or reason it fails |
+|:---|:---|
+| `lim_(x,y->0,0) x**2 y/(x**2 + y**2)` | `0: \|x**2 y/(x**2 + y**2)\| <= \|y\| -> 0 (squeeze)` |
+| `lim x y/(x**2 + y**2)` | `does not exist: along y = m x the value is m/(1 + m**2) (0 for m = 0, 1/2 for m = 1)` |
+| `lim (x**2 - y**2)/(x**2 + y**2)` | `does not exist: cos(2 theta) in polar form (1 along y = 0, -1 along x = 0)` |
+| `lim x**2 y**2/(x**2 + y**2)` | `0: <= r**2/4 -> 0 (monomial criterion 4 > 2)` |
+| `lim x y**2/(x**2 + y**4)` | `does not exist: along x = y**2 the value is 1/2, along x = 0 or y = 0 it is 0 (note that polar rays give 0)` |
+| `lim x**3/(x**2 + y**2)` | `0: \|x**3/(x**2 + y**2)\| <= \|x\| (polar form r cos(theta)**3)` |
+| `lim (x**3 + y**3)/(x**2 + y**2)` | `0: polar form r (cos(theta)**3 + sin(theta)**3), bounded by 2 r` |
+| `lim (x**2 + y**2) sin(1/(x**2 + y**2))` | `0: \|.\| <= x**2 + y**2 -> 0` |
+| `lim sin(x**2 + y**2)/(x**2 + y**2)` | `1 (limit sin(t)/t at t = r**2 -> 0)` |
+| `lim (1 - cos(x**2 + y**2))/(x**2 + y**2)**2` | `1/2 (1 - cos t ~ t**2/2 with t = r**2)` |
+| `lim x y/sqrt(x**2 + y**2)` | `0: \|.\| <= r/2` |
+| `lim x**2 y/(x**4 + y**2)` | `does not exist: along y = x**2 the value is 1/2; along y = m x it tends to 0 (continuity along lines fails to detect it)` |
+| `lim x**4 y/(x**6 + y**2)` | `0: x**6 + y**2 >= 2 \|x**3 y\| gives \|.\| <= \|x\|/2 -> 0` |
+| `lim x y ln(x**2 + y**2)` | `0: \|.\| <= (r**2/2) \|ln r**2\| -> 0` |
+| `lim (x**2 + y**2)/(\|x\| + \|y\|)` | `0: <= (\|x\| + \|y\|)**2/(\|x\| + \|y\|) = \|x\| + \|y\|` |
+| `lim x y/(\|x\| + \|y\|)` | `0: \|.\| <= \|x\| \|y\|/(\|x\| + \|y\|) <= min(\|x\|,\|y\|)` |
+| `lim ln(1 + x**2 y**2)/(x**2 + y**2)` | `0: ln(1 + t) <= t gives \|.\| <= x**2 y**2/(x**2 + y**2) <= r**2/4` |
+| `lim (e**(x*y) - 1)/sqrt(x**2 + y**2)` | `0: e**(x y) - 1 ~ x y, and \|x y\|/r <= r/2` |
+| `lim (x**2 - y**2)/(x - y) (x != y)` | `0: equals x + y on x != y` |
+| `lim (x + y)/(x - y)` | `does not exist: unbounded near the line x = y; along y = 0 the value is 1, along x = 0 it is -1` |
+| `lim (x**2 y**2)/(x**4 + y**4)` | `does not exist: along y = m x the value is m**2/(1 + m**4) (0 for m = 0, 1/2 for m = 1)` |
+| `lim (x**4 + y**4)/(x**2 + y**2)` | `0: <= r**2` |
+| `lim sin(x y)/y (y != 0)` | `0: equals x * sinc(x y) with sinc -> 1, hence ~ x -> 0` |
+| `lim (1 - cos(x y))/(x**2 y**2)` | `1/2 (substitute t = x y -> 0)` |
+| `lim sqrt(x**2 + y**2) sin(1/\|x\|) (x != 0)` | `0: \|.\| <= r -> 0` |
+| `lim e**(-1/(x**2 + y**2))` | `0 (flat function: all derivatives vanish at 0, C**inf but not analytic)` |
+
+### 62.3 Implicit and inverse function derivatives and sensitivity examples (formulas verified by solving the defining equation numerically and differencing)
+
+#### 62.3.1 Implicit and inverse derivative examples
+
+| Expression | Derivatives |
+|:---|:---|
+| `F(x,y) = x**3 + y**3 - 3 x y - 1/2 = 0 near a point with F_y != 0` | `y' = -F_x/F_y = -(3 x**2 - 3 y)/(3 y**2 - 3 x), y'' = -(F_xx F_y**2 - 2 F_xy F_x F_y + F_yy F_x**2)/F_y**3 with F_xx = 6 x, F_xy = -3, F_yy = 6 y (verified by solving for y numerically)` |
+| `circle x**2 + y**2 = 1` | `y' = -x/y, y'' = -(y**2 + x**2)/y**3 = -1/y**3` |
+| `ellipse x**2/a**2 + y**2/b**2 = 1` | `y' = -b**2 x/(a**2 y), y'' = -b**4/(a**2 y**3)` |
+| `hyperbola x**2 - y**2 = 1` | `y' = x/y, y'' = (y**2 - x**2)/y**3 = -1/y**3` |
+| `x**y = y**x (x != y branch)` | `F = y ln x - x ln y: y' = -F_x/F_y = -(y/x - ln y)/(ln x - x/y) = y (x ln y - y)/(x (y ln x - x))` |
+| `e**(x y) + x + y = 2 at (0,1)` | `F_x = y e**(x y) + 1 = 2, F_y = x e**(x y) + 1 = 1 at (0,1): y' = -2` |
+| `sin(x + y) = x y` | `F = sin(x + y) - x y: y' = -(cos(x + y) - y)/(cos(x + y) - x)` |
+| `x**2 + y**2 + z**2 = 1 (sphere)` | `z_x = -x/z, z_y = -y/z, z_xx = -(z**2 + x**2)/z**3 = -(1 - y**2)/z**3` |
+| `x y z = x + y + z` | `F = x y z - x - y - z: z_x = -(y z - 1)/(x y - 1), z_y = -(x z - 1)/(x y - 1)` |
+| `z**3 - 3 x y z = 1` | `z_x = y z/(z**2 - x y), z_y = x z/(z**2 - x y)` |
+| `e**z = x**2 + y**2 + z` | `z_x = 2 x/(e**z - 1), z_y = 2 y/(e**z - 1)` |
+| `polar map F(r,t) = (r cos t, r sin t) inverse Jacobian` | `J_(F**(-1)) = [[cos t, sin t],[-sin t/r, cos t/r]] = J_F**(-1) at corresponding points (r != 0)` |
+| `F(x,y) = (e**x cos y, e**x sin y)` | `det J = e**(2x) != 0 everywhere, locally invertible (log + angle), but not globally injective: F(x, y + 2 pi) = F(x,y); local inverse Jacobian = J**(-1) (verified numerically)` |
+| `deep equilibrium layer z* = tanh(W_z z* + W_x x)` | `dz*/dx = (I - D W_z)**(-1) D W_x with D = diag(1 - tanh**2(pre-activation)) (verified against finite differences of the fixed point)` |
+| `argmin x*(theta) of f(x,theta) = x1**4/4 + x2**2 + theta x1 x2 + theta x1 + x1**2/2` | `dx*/d theta = -[Hess_xx f]**(-1) grad_(x theta) f with grad_(x theta) f = (x2 + 1, x1); dv/d theta = f_theta = x1 x2 + x1 (both verified numerically)` |
