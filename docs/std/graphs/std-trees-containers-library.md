@@ -5,6 +5,9 @@
 - **NOTE**: Bridges cleanly without duplication to `DbEngine` (`SimdBPlusPageIndex`, `AdaptiveRadixTree` in [`database-engine.md`](../../engines/database-engine.md)), [`$std::algo`](../core/std-algo-library.md), [`$std::crypto::hash`](../crypto/std-crypto-hash-kdf-library.md), and `E8101..E8116` exceptions in [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is strictly forbidden in runtime scopes.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+- **NOTE (execution model, Hyper-Async)**: every container operation (`insert`, `get`, `remove`, `range_scan`, `query_*`, `link`/`cut`, `find`/`union_sets`, proofs, traversals) is class `COMPUTE`: it runs on the calling routine, never parks it, and takes `O(log N)`-class time. `ASYNC` (each with an `*_async` twin returning `$handle[Result[T, TreeContainerError]]`): bulk `build_*_async` for inputs above `2^20` elements (`SuffixTree`, `SuffixArrayLcpTree`, `WaveletTree`/`WaveletMatrix`, `BvhTree`, `BallTree`, `MerkleTree` leaf hashing fans out on the `$worker_pool` in fixed 4096-leaf blocks), every `save_async`/`load_async` (snapshot to `.vtree`), and `bridge_*` calls that hand pages to the database engine. **No call in this document is a `SYNC-GATE`**; the engine-owned gates touched indirectly are the TLB/page-table commit when a node slab grows and the atomic `__pipeline__` slot commit when a bulk build is scheduled on a `$pl`. Section 11.2 tabulates the classes.
+- **NOTE (error band)**: new fallible APIs return `TreeContainerError` (`@error_band("E8180..E8199")`, prefix `ERR_TREE_`, claimed in `band-claims.txt`, inside the `E8100..E8199` graphs/trees band). The legacy named errors (`TreeBalanceViolation`, `HeapUnderflowError`, `DisjointSetOutOfBounds`, `MerkleProofVerificationError`, `CycleDetectedError`, `EdgeNotFound`, `GraphError`, i.e. the reserved set `E8101..E8116`) keep their meaning and remain the return types where printed below. See Section 11.1.
+- **NOTE (generics, receivers)**: `Option[T]` / `Result[T, E]` replace the earlier angle forms; `$list<T>` / `$list<(A, B)>` keep the form already used in this file (brief rule); `&self` / `&mut self` / `$self_ref` receivers are kept as written (gap `R2-A5-02`); closures and `fn(&T, &T) -> f64` parameter types follow dominant usage (gap `R2-A3-12`). Opaque `u64` handles returned by heaps are `(generation << 32) | slot_index`; a handle whose generation no longer matches yields `ERR_TREE_STALE_HANDLE` (gap `R2-E5-02` records the newtype alternative).
 
 ---
 
@@ -19,6 +22,7 @@
 | **`$std::tree::range`** | Range, Persistent & Dynamic Link-Cut | `SegmentTree`, `SegmentTreeBeats`, `DynamicSparseSegmentTree`, `PersistentSegmentTree`, `FenwickTree1D`, `FenwickTree2D`, `LinkCutTree`, `EulerTourTree`, `HeavyLightDecomposition`, `CentroidDecomposition`, `SparseTableRmq`, `CartesianTree` | $O(\log N)$ / $O(1)$ RMQ / $O(\log N)$ amortized link-cut | $O(N)$ / $O(Q \log N)$ persistent |
 | **`$std::tree::spatial`** | Metric, Spatial & Ray-Tracing | `KDTree`, `BallTree`, `VPTree`, `CoverTree`, `QuadTree`, `Octree`, `RTree`, `RStarTree`, `BspTree`, `BvhTree`, `IntervalTree`, `FractionalCascadingRangeTree2D` | $O(\log N)$ avg query / $O(\log N + k)$ | $O(N)$ / $O(N \log N)$ |
 | **`$std::tree::immutable`** | Crypto, Functional, Ropes & DSU | `MerkleTree`, `SparseMerkleTree`, `VerkleTree`, `MerklePatriciaTrie`, `RopeTree`, `FingerTree`, `RoseTree`, `DisjointSetForest`, `RollbackDisjointSet` | $O(\log N)$ proof/concat; $O(\alpha(N))$ DSU | Persistent version sharing |
+| **`$std::tree::ordered`** | Navigable Map Trait & Extra Containers (Section 10) | `OrderedMap`, `SegmentTree[T, F]`, `IntervalTree`, `AdaptiveRadixTree`, `SkipList`, `ConcurrentSkipList`, `SortedList`, `AhoCorasick`, `SpatialIndex` | $O(\log N)$; $O(\text{text}+\text{matches})$ Aho-Corasick | $O(N)$ |
 | **`$std::tree::algo`** | Structural & Offline Algorithms | `morris_inorder_o1`, `tree_diameter`, `binary_lifting_lca`, `euler_rmq_lca`, `tarjan_offline_lca`, `ahu_tree_isomorphism`, `prufer_encode/decode`, `kirchhoff_spanning_tree_count` | $O(N)$ to $O(N \log N)$ | $O(1)$ Morris; $O(N \log N)$ LCA |
 
 ---
@@ -31,10 +35,10 @@ $enum: TreeBalanceStrategy : u8 { AvlHeight = 0, RedBlackColor = 1, SplayMoveToR
 $cls: "BinarySearchTree"[K: Comparable, V] {
     $static $method: "new"() -> BinarySearchTree[K, V];
     $mtd:"insert"(&mut self, K key, V val) -> Option[V];
-    $mtd:"get"($self_ref, &K key) -> Option<&V>;
+    $mtd:"get"($self_ref, &K key) -> Option[&V];
     $mtd:"remove"(&mut self, &K key) -> Option[V];
-    $mtd:"lower_bound"($self_ref, &K key) -> Option<(&K, &V)>;
-    $mtd:"upper_bound"($self_ref, &K key) -> Option<(&K, &V)>;
+    $mtd:"lower_bound"($self_ref, &K key) -> Option[(&K, &V)];
+    $mtd:"upper_bound"($self_ref, &K key) -> Option[(&K, &V)];
 }
 
 $cls: "AVLTree"[K: Comparable, V] {
@@ -42,7 +46,7 @@ $cls: "AVLTree"[K: Comparable, V] {
     $static $method: "new"() -> AVLTree[K, V];
     $mtd:"insert"(&mut self, K key, V val) -> Option[V];
     $mtd:"remove"(&mut self, &K key) -> Option[V];
-    $mtd:"get"($self_ref, &K key) -> Option<&V>;
+    $mtd:"get"($self_ref, &K key) -> Option[&V];
     $mtd:"height"($self_ref) -> u32;
     $mtd:"verify_avl_invariant"($self_ref) -> Result[void, TreeBalanceViolation];
 }
@@ -58,7 +62,7 @@ $cls: "RedBlackTree"[K: Comparable, V] {
 
 $cls: "SplayTree"[K: Comparable, V] {
     $static $method: "new"() -> SplayTree[K, V];
-    $mtd:"find_and_splay"(&mut self, &K key) -> Option<&mut V>;    # Working-set theorem / O(log N) amortized
+    $mtd:"find_and_splay"(&mut self, &K key) -> Option[&mut V];    # Working-set theorem / O(log N) amortized
     $mtd:"insert"(&mut self, K key, V val) -> void;
     $mtd:"split"(&mut self, &K key) -> (SplayTree[K, V], SplayTree[K, V]);
     $mtd:"join"(&mut self, SplayTree[K, V] right) -> SplayTree[K, V];
@@ -100,7 +104,7 @@ $cls: "WeightBalancedTree"[K: Comparable, V] {
 $cls: "OrderStatisticTree"[K: Comparable, V] {
     $static $method: "new"() -> OrderStatisticTree[K, V];
     $mtd:"insert"(&mut self, K key, V val) -> void;
-    $mtd:"select_kth"($self_ref, u64 k_zero_based) -> Option<(&K, &V)>; # O(log N)
+    $mtd:"select_kth"($self_ref, u64 k_zero_based) -> Option[(&K, &V)]; # O(log N)
     $mtd:"rank_of"($self_ref, &K key) -> u64;                           # Count of keys strictly < key
     $mtd:"count_range"($self_ref, &K low, &K high) -> u64;
 }
@@ -115,7 +119,7 @@ $cls: "BTree"[K: Comparable, V] {
     $field: u32 $_min_degree_t_$;
     $static $method: "with_degree"(u32 min_degree_t <- 32u) -> BTree[K, V];
     $mtd:"insert"(&mut self, K key, V val) -> Option[V];
-    $mtd:"get"($self_ref, &K key) -> Option<&V>;
+    $mtd:"get"($self_ref, &K key) -> Option[&V];
     $mtd:"delete"(&mut self, &K key) -> Option[V];
 }
 
@@ -182,7 +186,7 @@ $cls: "WaveletMatrix"[T: Integral] {
 $cls: "PrefixTrie"[V] {
     $static $method: "new"() -> PrefixTrie[V];
     $mtd:"insert"(&mut self, str key, V val) -> Option[V];
-    $mtd:"get"($self_ref, str key) -> Option<&V>;
+    $mtd:"get"($self_ref, str key) -> Option[&V];
     $mtd:"starts_with_keys"($self_ref, str prefix) -> $list<str>;
     $mtd:"longest_common_prefix"($self_ref, str query) -> str;
 }
@@ -190,7 +194,7 @@ $cls: "PrefixTrie"[V] {
 $cls: "CompressedRadixTree"[V] {                                       # Patricia Trie (compact edge labels)
     $static $method: "new"() -> CompressedRadixTree[V];
     $mtd:"insert"(&mut self, &$buf[u8] key, V val) -> Option[V];
-    $mtd:"longest_prefix_match"($self_ref, &$buf[u8] key) -> Option<(u64 matched_len, &V)>;
+    $mtd:"longest_prefix_match"($self_ref, &$buf[u8] key) -> Option[(u64 matched_len, &V)];
     $mtd:"to_db_engine_art"($self_ref) -> AdaptiveRadixTree;            # Bridge to DbEngine ART
 }
 
@@ -234,7 +238,7 @@ $cls: "DAryHeap"[T: Comparable, D: u32 <- 4u] {
     $static $method: "new_min"() -> DAryHeap[T, D];
     $mtd:"push"(&mut self, T val) -> void;
     $mtd:"pop"(&mut self) -> Result[T, HeapUnderflowError];
-    $mtd:"peek"($self_ref) -> Option<&T>;
+    $mtd:"peek"($self_ref) -> Option[&T];
 }
 
 $cls: "BinomialHeap"[T: Comparable] {
@@ -247,7 +251,7 @@ $cls: "BinomialHeap"[T: Comparable] {
 $cls: "FibonacciHeap"[T: Comparable] {
     $static $method: "new"() -> FibonacciHeap[T];
     $mtd:"insert"(&mut self, T val) -> u64;                             # Returns opaque handle; O(1) amortized
-    $mtd:"decrease_key"(&mut self, u64 handle, T new_val) -> Result[void, HeapUnderflowError]; # O(1) amortized
+    $mtd:"decrease_key"(&mut self, u64 handle, T new_val) -> Result[void, TreeContainerError]; # O(1) amortized; ERR_TREE_STALE_HANDLE / ERR_TREE_KEY_INCREASE
     $mtd:"meld"(&mut self, FibonacciHeap[T] other) -> void;             # O(1)
     $mtd:"extract_min"(&mut self) -> Result[T, HeapUnderflowError];     # O(log N) amortized
 }
@@ -255,7 +259,7 @@ $cls: "FibonacciHeap"[T: Comparable] {
 $cls: "PairingHeap"[T: Comparable] {
     $static $method: "new"() -> PairingHeap[T];
     $mtd:"insert"(&mut self, T val) -> u64;
-    $mtd:"decrease_key"(&mut self, u64 handle, T new_val) -> void;
+    $mtd:"decrease_key"(&mut self, u64 handle, T new_val) -> Result[void, TreeContainerError];
     $mtd:"meld"(&mut self, PairingHeap[T] other) -> void;
     $mtd:"extract_min"(&mut self) -> Result[T, HeapUnderflowError];
 }
@@ -277,7 +281,8 @@ $cls: "MinMaxHeap"[T: Comparable] {
 }
 
 $cls: "RadixHeap"[K: UnsignedIntegral, V] {                             # Monotone integer priority queue O(1) amortized
-    $mtd:"push"(&mut self, K key, V val) -> void;                       # Requires key >= last_popped_key
+    $mtd:"push"(&mut self, K key, V val) -> void;                       # Requires key >= last_popped_key (aborts with ERR_TREE_NOT_MONOTONE otherwise)
+    $mtd:"try_push"(&mut self, K key, V val) -> Result[void, TreeContainerError];   # non-aborting form
     $mtd:"pop_min"(&mut self) -> Result[(K, V), HeapUnderflowError];
 }
 ```
@@ -387,7 +392,7 @@ $cls: "VPTree"[T] {                                                     # Vantag
 $cls: "CoverTree"[T] {                                                  # Beygelzimer et al. O(c^12 log N) doubling-dim metric tree
     $static $method: "new"(fn(&T, &T) -> f64 dist_fn) -> CoverTree[T];
     $mtd:"insert"(&mut self, T item) -> void;
-    $mtd:"nearest"($self_ref, &T query) -> Option<(&T, f64)>;
+    $mtd:"nearest"($self_ref, &T query) -> Option[(&T, f64)];
 }
 
 $cls: "QuadTree"[T] {
@@ -541,7 +546,220 @@ $fn: "kirchhoff_spanning_tree_count"(&Graph[u32, f64] g) -> u128;      # Cofacto
 
 ---
 
-# 10. FORMAL STATE MACHINE (`$stmac`): TREE REBALANCE & PERSISTENCE (`tree_rebalance_and_persistence_fsm`)
+# 10. NAVIGABLE ORDERED-MAP INTERFACE & ADDITIONAL CONTAINERS
+
+## 10.1 `OrderedMap[K, V]` interface implemented by every `$std::tree::bst` and `$std::tree::btree` container
+
+Sections 2-3 declare per-container operations; the navigation, view and bulk surface of `std::map`, `__gnu_pbds::tree`, `java.util.NavigableMap`, `sortedcontainers.SortedDict` and `BTreeMap` is one shared trait so code is container-agnostic:
+
+```vetra
+$trait: OrderedMap[K: Comparable, V] {
+    # lookup & mutation (COMPUTE, O(log N) unless noted)
+    $fn:"len"(&self) -> u64;                                                   # O(1)
+    $fn:"is_empty"(&self) -> bool;
+    $fn:"contains_key"(&self, &K key) -> bool;
+    $fn:"get"(&self, &K key) -> Option[&V];
+    $fn:"get_mut"(&mut self, &K key) -> Option[&mut V];
+    $fn:"insert"(&mut self, K key, V val) -> Option[V];                         # replaces value, returns old (Rust/Java put)
+    $fn:"insert_if_absent"(&mut self, K key, V val) -> bool;                    # std::map::insert / try_emplace
+    $fn:"remove"(&mut self, &K key) -> Option[V];
+    $fn:"remove_entry"(&mut self, &K key) -> Option[(K, V)];
+    $fn:"entry_or_insert_with"(&mut self, K key, Fn[V()] make) -> &mut V;      # Rust entry().or_insert_with
+    $fn:"update"(&mut self, &K key, Fn[Option[V](Option[&V])] f) -> void;        # Java compute(): f(None) inserts, returning None removes
+    $fn:"clear"(&mut self) -> void;                                             # O(N) node release, tier slab returned in one free
+
+    # navigation (java.util.NavigableMap / C++ lower_bound family / Rust BTreeMap range endpoints)
+    $fn:"first"(&self) -> Option[(&K, &V)];
+    $fn:"last"(&self) -> Option[(&K, &V)];
+    $fn:"pop_first"(&mut self) -> Option[(K, V)];
+    $fn:"pop_last"(&mut self) -> Option[(K, V)];
+    $fn:"floor"(&self, &K key) -> Option[(&K, &V)];                              # greatest key <= key       (Java floorEntry)
+    $fn:"ceiling"(&self, &K key) -> Option[(&K, &V)];                            # least key >= key          (== lower_bound)
+    $fn:"lower"(&self, &K key) -> Option[(&K, &V)];                              # greatest key <  key       (Java lowerEntry)
+    $fn:"higher"(&self, &K key) -> Option[(&K, &V)];                             # least key >  key          (== upper_bound)
+    $fn:"equal_range"(&self, &K key) -> (Option[(&K, &V)], Option[(&K, &V)]);    # (ceiling, higher); multimap flavours return all
+
+    # ranges, iteration, order statistics
+    $fn:"range"(&self, Bound[K] low, Bound[K] high) -> $iter[(&K, &V)];          # ascending; no allocation, borrows the tree
+    $fn:"range_rev"(&self, Bound[K] low, Bound[K] high) -> $iter[(&K, &V)];
+    $fn:"iter"(&self) -> $iter[(&K, &V)];
+    $fn:"keys"(&self) -> $iter[&K];
+    $fn:"values"(&self) -> $iter[&V];
+    $fn:"nth"(&self, u64 rank) -> Option[(&K, &V)];                             # O(log N) when the container maintains subtree sizes (OrderStatisticTree, BTree with counts); else O(N)
+    $fn:"rank"(&self, &K key) -> u64;                                           # #keys strictly < key (pbds order_of_key)
+
+    # bulk
+    $fn:"split_off"(&mut self, &K key) -> Self;                                  # keys >= key move to the result (Rust BTreeMap::split_off) O(log N) for Treap/RB/AVL/Splay, O(N) otherwise
+    $fn:"append"(&mut self, Self other) -> void;                                 # other's keys overwrite on conflict; O(N + M) or O(log N) when ranges are disjoint
+    $fn:"retain"(&mut self, Fn[bool(&K, &mut V)] keep) -> u64;                   # returns number removed
+    $fn:"extract_if"(&mut self, Fn[bool(&K, &mut V)] pred) -> $iter[(K, V)];     # lazily removes matching entries
+    $fn:"from_sorted_iter"($iter[(K, V)] items) -> Result[Self, TreeContainerError];   # O(N) bulk build; ERR_TREE_NOT_SORTED when keys not strictly increasing
+    $fn:"verify_invariants"(&self) -> Result[void, TreeBalanceViolation];        # AVL height, RB colour/black-height, B-tree fill, size fields
+}
+
+$enum: Bound[K] { Included(K), Excluded(K), Unbounded }
+```
+
+Iterator invalidation rule: iterators and `range` views borrow the container (`&self`), so any `&mut self` method statically conflicts with a live iterator; there is no iterator-invalidation hazard (C++ `std::map` erase-during-iterate is expressed with `extract_if` / `retain`). `Comparable` keys must implement a strict weak order; a `NaN` float key is `ERR_TREE_KEY_NOT_ORDERED` rather than UB.
+
+### Migration of ordered-container calls
+
+| C++ `std::map` / pbds | Java `NavigableMap` | Python `SortedDict` / `SortedList` | Rust `BTreeMap` | Vetra |
+| :--- | :--- | :--- | :--- | :--- |
+| `lower_bound(k)` | `ceilingEntry(k)` | `bisect_left` + index | `range(k..).next()` | `ceiling(&k)` |
+| `upper_bound(k)` | `higherEntry(k)` | `bisect_right` | `range((Excluded(k), Unbounded)).next()` | `higher(&k)` |
+| `prev(lower_bound(k))` | `lowerEntry(k)` / `floorEntry(k)` | `bisect_left - 1` | `range(..k).next_back()` | `lower(&k)` / `floor(&k)` |
+| `order_of_key(k)` / `find_by_order(i)` | n/a | `bisect_left` / `[i]` | n/a | `rank(&k)` / `nth(i)` |
+| `m.erase(it)` in loop | `entrySet().removeIf` | `del d[k]` | `retain` / `extract_if` | `retain` / `extract_if` |
+| `m.merge(o)` / `extract` | `putAll` | `update` | `append` | `append` |
+| `m.extract(k)` + reinsert | n/a | n/a | `remove_entry` | `remove_entry` + `insert` |
+| `std::set` | `TreeSet` | `SortedSet` | `BTreeSet` | `OrderedSet[K]` = `OrderedMap[K, ()]` |
+| `std::multimap` | `TreeMap<K, List<V>>` | `SortedKeyList` | `BTreeMap<K, Vec<V>>` | `OrderedMap[K, $list[V]]` (explicit) |
+
+## 10.2 Additional containers listed in Section 1 but not yet specified
+
+```vetra
+# Segment tree with lazy propagation and a monoid (the generic container behind SegmentTreeBeats / Dynamic / Persistent variants)
+$trait: Monoid[T] { $fn:"identity"() -> T; $fn:"combine"(&T a, &T b) -> T; }                 # associative; combine need not be commutative
+$trait: LazyAction[T, F] { $fn:"apply"(&F f, &T v, u64 len) -> T; $fn:"compose"(&F outer, &F inner) -> F; $fn:"id"() -> F; }
+
+$cls: "SegmentTree"[T, F] {
+    $static $method: "build"(&$list[T] values, Monoid[T] m, LazyAction[T, F] act) -> SegmentTree[T, F];           # O(N) iterative bottom-up
+    $mtd:"point_set"(&mut self, u64 idx, T val) -> Result[void, TreeContainerError];
+    $mtd:"range_apply"(&mut self, u64 l, u64 r, F f) -> Result[void, TreeContainerError];                        # [l, r) lazy, O(log N)
+    $mtd:"range_fold"(&mut self, u64 l, u64 r) -> Result[T, TreeContainerError];                                 # [l, r) O(log N)
+    $mtd:"max_right"(&mut self, u64 l, Fn[bool(&T)] pred) -> u64;                                                # largest r with pred(fold[l, r)) (AtCoder-style descent) O(log N)
+    $mtd:"min_left"(&mut self, u64 r, Fn[bool(&T)] pred) -> u64;
+}
+
+# Augmented interval tree (CLRS): stores max endpoint per subtree
+$struct: Interval[T: Comparable] { T lo; T hi; }                   # closed [lo, hi]; lo <= hi else ERR_TREE_BOUNDS_INVALID
+$cls: "IntervalTree"[T: Comparable, V] {
+    $static $method: "new"() -> IntervalTree[T, V];
+    $mtd:"insert"(&mut self, Interval[T] iv, V val) -> u64;                                    # returns handle; O(log N)
+    $mtd:"remove"(&mut self, u64 handle) -> Result[V, TreeContainerError];
+    $mtd:"stab"(&self, &T point) -> $list<(&Interval[T], &V)>;                                 # all intervals containing point, O(log N + k)
+    $mtd:"overlapping"(&self, &Interval[T] q) -> $list<(&Interval[T], &V)>;                    # O(log N + k)
+    $mtd:"any_overlap"(&self, &Interval[T] q) -> Option[(&Interval[T], &V)];                   # O(log N)
+}
+
+# Adaptive Radix Tree (Leis et al.): Node4/16/48/256 with path compression and lazy expansion; ordered, byte-comparable keys
+$cls: "AdaptiveRadixTree"[V] {
+    $static $method: "new"() -> AdaptiveRadixTree[V];
+    $mtd:"insert"(&mut self, &$buf[u8] key, V val) -> Option[V];
+    $mtd:"get"(&self, &$buf[u8] key) -> Option[&V];
+    $mtd:"remove"(&mut self, &$buf[u8] key) -> Option[V];
+    $mtd:"range"(&self, Bound[$buf[u8]] low, Bound[$buf[u8]] high) -> $iter[(&$buf[u8], &V)];
+    $mtd:"prefix_iter"(&self, &$buf[u8] prefix) -> $iter[(&$buf[u8], &V)];
+    $mtd:"memory_bytes"(&self) -> u64;                                                         # Node4=52B .. Node256=2064B headers+children
+}
+
+# Skip lists (Pugh): probabilistic ordered map; the concurrent variant is lock-free (java.util.concurrent.ConcurrentSkipListMap parity)
+$cls: "SkipList"[K: Comparable, V] {
+    $static $method: "new"(u8 max_level <- 32u8, f64 p <- 0.25, u64 seed <- 0x9E37_79B9_7F4A_7C15u64) -> SkipList[K, V];       # implements OrderedMap
+}
+$cls: "ConcurrentSkipList"[K: Comparable, V] {
+    $static $method: "new"() -> ConcurrentSkipList[K, V];
+    $mtd:"get"(&self, &K key) -> Option[V];                                                    # V cloned: node may be unlinked concurrently
+    $mtd:"insert"(&self, K key, V val) -> Option[V];                                           # &self: internally CAS-linked, linearizable
+    $mtd:"remove"(&self, &K key) -> Option[V];
+    $mtd:"range_snapshot"(&self, Bound[K] low, Bound[K] high) -> $list<(K, V)>;                # weakly consistent (may or may not see concurrent inserts)
+}
+
+# Sorted sequence (sortedcontainers.SortedList / SortedSet): contiguous load-balanced buckets, O(sqrt N) worst, ~O(log N) practical, cache friendly
+$cls: "SortedList"[T: Comparable] {
+    $static $method: "new"(u32 load_factor <- 1000u32) -> SortedList[T];
+    $mtd:"add"(&mut self, T val) -> void;
+    $mtd:"remove"(&mut self, &T val) -> Result[void, TreeContainerError];                      # ERR_TREE_KEY_NOT_FOUND
+    $mtd:"bisect_left"(&self, &T val) -> u64;
+    $mtd:"bisect_right"(&self, &T val) -> u64;
+    $mtd:"irange"(&self, Bound[T] lo, Bound[T] hi) -> $iter[&T];
+    $mtd:"islice"(&self, u64 start, u64 stop) -> $iter[&T];
+    $mtd:"at"(&self, u64 index) -> Option[&T];
+}
+
+# Aho-Corasick automaton (trie + failure links): multi-pattern search in O(text + matches)
+$cls: "AhoCorasick" {
+    $static $method: "build"(&$list[str] patterns, bool ascii_case_insensitive <- false) -> Result[AhoCorasick, TreeContainerError];
+    $mtd:"find_iter"(&self, &$buf[u8] haystack) -> $iter[(u64 pattern_id, u64 start, u64 end)];       # overlapping matches in end order
+    $mtd:"find_leftmost_longest"(&self, &$buf[u8] haystack) -> $list<(u64, u64, u64)>;                # non-overlapping, regex-alternation semantics
+    $mtd:"replace_all"(&self, &$buf[u8] haystack, &$list[str] replacements) -> Result[$buf[u8], TreeContainerError];
+}
+
+# KDTree and RTree are the $std::algo::tree containers (std-algo-library.md); this document adds only their Ordered/query-trait integration:
+$trait: SpatialIndex[P] {
+    $fn:"insert"(&mut self, P point, u64 id) -> void;
+    $fn:"nearest_k"(&self, &P query, u32 k) -> $list<(u64, f64)>;                     # (id, distance), ascending
+    $fn:"within_radius"(&self, &P query, f64 r) -> $list<u64>;
+    $fn:"within_box"(&self, &P lo, &P hi) -> $list<u64>;
+}
+```
+
+Notes: `SegmentTree` is the container that `SegmentTreeBeats` (Ji driver segment tree: `chmin`/`chmax` with amortised `O((N + Q) log N)` for sums, `O((N + Q) log^2 N)` with `range_add`) specialises; its lazy tags compose by `LazyAction::compose` and must satisfy `apply(compose(f, g), v) == apply(f, apply(g, v))`, checked by `verify_invariants` in debug builds. `AdaptiveRadixTree` is the user-level twin of the database engine's ART (`CompressedRadixTree::to_db_engine_art` converts without copying values). `IntervalTree` stores closed intervals; half-open `[lo, hi)` callers pass `hi - 1` on integer domains. `ConcurrentSkipList` memory is reclaimed with epoch-based reclamation (nodes retire after every pinned reader epoch advances), so a `get` never reads freed memory.
+
+## 10.3 Persistent snapshots and bulk build
+
+```vetra
+$cls: "TreeSnapshot" {
+    $static $method: "save_async"[K: Comparable, V](&OrderedMap[K, V] map, str path) -> $handle[Result[void, TreeContainerError]];     # sorted-run .vtree with per-4KiB-page CRC32C; ASYNC
+    $static $method: "load_async"[K: Comparable, V](str path) -> $handle[Result[BPlusTree[K, V], TreeContainerError]];               # bulk-loads bottom-up at 90% fill
+}
+
+$cls: "BulkBuild" {
+    $static $method: "suffix_tree_async"(&$buf[u8] text) -> $handle[Result[SuffixTree, TreeContainerError]];
+    $static $method: "sa_is_async"(&$buf[u8] text) -> $handle[Result[SuffixArrayLcpTree, TreeContainerError]];
+    $static $method: "wavelet_async"[T: Integral](&$list[T] seq) -> $handle[Result[WaveletMatrix[T], TreeContainerError]];
+    $static $method: "merkle_blake3_async"(&$list[$buf[u8]] leaves) -> $handle[Result[MerkleTree, TreeContainerError]];       # 4096-leaf blocks hashed on the $worker_pool; root deterministic
+}
+```
+
+# 11. ERRORS & EXECUTION CLASSES
+
+## 11.1 Error enum (`TreeContainerError`, `E8180..E8199`)
+
+```vetra
+@error_band("E8180..E8199")
+$enum: TreeContainerError : uint16 {
+    ERR_TREE_INDEX_OUT_OF_RANGE = 8180,    # position/rank/range endpoint >= len (SegmentTree, WaveletTree, SortedList::at)
+    ERR_TREE_INVALID_PARAM = 8181,         # degree t < 2, alpha outside (0.5, 1), fan-out == 0, load_factor == 0
+    ERR_TREE_EMPTY = 8182,                 # pop/first/peek on an empty structure where Option is not returned
+    ERR_TREE_NOT_MONOTONE = 8183,          # RadixHeap::push key < last popped key
+    ERR_TREE_STALE_HANDLE = 8184,          # heap/interval-tree handle generation mismatch (already removed)
+    ERR_TREE_KEY_INCREASE = 8185,          # decrease_key given a larger key
+    ERR_TREE_KEY_NOT_ORDERED = 8186,       # NaN or otherwise incomparable key
+    ERR_TREE_KEY_NOT_FOUND = 8187,         # SortedList::remove / IntervalTree::remove on absent element
+    ERR_TREE_NOT_SORTED = 8188,            # from_sorted_iter input not strictly increasing
+    ERR_TREE_VERSION_NOT_FOUND = 8189,     # PersistentSegmentTree version id beyond version_count
+    ERR_TREE_UNIVERSE_OVERFLOW = 8190,     # vEB/x-fast key >= universe size
+    ERR_TREE_SYMBOL_OUT_OF_ALPHABET = 8191,# WaveletTree symbol not representable at build
+    ERR_TREE_PATTERN_INVALID = 8192,       # empty pattern set / pattern > 2^32 bytes in AhoCorasick
+    ERR_TREE_METRIC_VIOLATION = 8193,      # dist_fn returned NaN, negative, or asymmetric value (VPTree/CoverTree debug check)
+    ERR_TREE_DIMENSION_MISMATCH = 8194,    # point/query dimensionality differs from the index
+    ERR_TREE_BOUNDS_INVALID = 8195,        # Interval lo > hi, world box with min >= max
+    ERR_TREE_NOT_A_TREE = 8196,            # input Graph is not a tree/forest where a tree is required (HLD, Prufer)
+    ERR_TREE_SNAPSHOT_CORRUPT = 8197,      # .vtree CRC32C mismatch / version drift
+    ERR_TREE_CAPACITY_EXCEEDED = 8198,     # node count would exceed u32 index space or the tier budget
+    ERR_TREE_CANCELLED = 8199              # *_async handle dropped at a block boundary
+}
+```
+
+Mapping to legacy errors: `HeapUnderflowError` (`E8111`) remains the error of `pop`/`extract_min` on an empty heap; `ERR_TREE_EMPTY` is used only by APIs that previously had no error channel (`first`, `peek` on structures returning plain values). `CycleDetectedError` / `EdgeNotFound` stay on `LinkCutTree`/`EulerTourTree`.
+
+## 11.2 Execution classes
+
+| API | Class | Notes |
+| :--- | :--- | :--- |
+| `OrderedMap` methods, heap ops, range-tree ops, spatial queries, `MerkleTree::generate_proof` / `verify_proof`, DSU, traversal functions | `COMPUTE` | `O(log N)` or documented; `Morris` traversal `O(1)` space |
+| `build` / `from_slice` / `from_sorted_iter` for `N <= 2^20` | `COMPUTE` | yields to the `$tc` every 64k elements |
+| `BulkBuild::*_async`, `MerkleTree::build_*` for `N > 2^20`, `TreeSnapshot::*_async` | `ASYNC` | `$worker_pool` fan-out / storage I/O |
+| `ConcurrentSkipList` operations | `COMPUTE` (lock-free, linearizable) | no parking; contention retries bounded by CAS |
+| `CompressedRadixTree::to_db_engine_art`, `BPlusTree::bridge_db_engine_page_index` | `COMPUTE` | pointer-level conversion, no copy |
+
+`SYNC-GATE`: none. Cancellation: dropping a `$handle` stops the build at the next block; the partially built structure is freed and never observable.
+
+---
+
+# 12. FORMAL STATE MACHINE (`$stmac`): TREE REBALANCE & PERSISTENCE (`tree_rebalance_and_persistence_fsm`)
 
 ```vetra
 $struct: $state_tree_empty               { $id: 0; u64 node_count; }
@@ -569,13 +787,14 @@ $stmac: ($name <- "tree_rebalance_and_persistence_fsm"; $model <- "finite-state-
 
 ---
 
-# 11. COMPLETE EXPORT DECLARATIONS (`$export`) & WORKED EXAMPLE
+# 13. COMPLETE EXPORT DECLARATIONS (`$export`) & WORKED EXAMPLE
 
 ```vetra
 $export: {
-    $enum:   { TreeBalanceStrategy },
-    $struct: { MerkleInclusionProof, TreeLcaTable, $state_tree_empty, $state_tree_balanced, $state_tree_skew_detected, $state_tree_rotating, $state_tree_split_merging, $state_tree_persistent_snapshot, $state_tree_compacting },
-    $obj:    { BinarySearchTree, AVLTree, RedBlackTree, SplayTree, Treap, ImplicitTreap, ScapegoatTree, AATree, WeightBalancedTree, OrderStatisticTree, BTree, BPlusTree, BStarTree, VanEmdeBoasTree, XFastTrie, YFastTrie, WaveletTree, WaveletMatrix, PrefixTrie, CompressedRadixTree, TernarySearchTree, BurstTrie, SuffixTree, SuffixArrayLcpTree, DAryHeap, BinomialHeap, FibonacciHeap, PairingHeap, LeftistHeap, SkewHeap, MinMaxHeap, RadixHeap, SegmentTreeBeats, DynamicSparseSegmentTree, PersistentSegmentTree, FenwickTree1D, FenwickTree2D, LinkCutTree, EulerTourTree, HeavyLightDecomposition, CentroidDecomposition, SparseTableRmq, CartesianTree, BallTree, VPTree, CoverTree, QuadTree, Octree, RStarTree, BspTree, BvhTree, FractionalCascadingRangeTree2D, MerkleTree, SparseMerkleTree, VerkleTree, MerklePatriciaTrie, RopeTree, FingerTree, RoseTree, DisjointSetForest, RollbackDisjointSet },
+    $enum:   { TreeBalanceStrategy, Bound, TreeContainerError },
+    $struct: { MerkleInclusionProof, TreeLcaTable, Interval, $state_tree_empty, $state_tree_balanced, $state_tree_skew_detected, $state_tree_rotating, $state_tree_split_merging, $state_tree_persistent_snapshot, $state_tree_compacting },
+    $obj:    { BinarySearchTree, AVLTree, RedBlackTree, SplayTree, Treap, ImplicitTreap, ScapegoatTree, AATree, WeightBalancedTree, OrderStatisticTree, BTree, BPlusTree, BStarTree, VanEmdeBoasTree, XFastTrie, YFastTrie, WaveletTree, WaveletMatrix, PrefixTrie, CompressedRadixTree, TernarySearchTree, BurstTrie, SuffixTree, SuffixArrayLcpTree, DAryHeap, BinomialHeap, FibonacciHeap, PairingHeap, LeftistHeap, SkewHeap, MinMaxHeap, RadixHeap, SegmentTreeBeats, DynamicSparseSegmentTree, PersistentSegmentTree, FenwickTree1D, FenwickTree2D, LinkCutTree, EulerTourTree, HeavyLightDecomposition, CentroidDecomposition, SparseTableRmq, CartesianTree, BallTree, VPTree, CoverTree, QuadTree, Octree, RStarTree, BspTree, BvhTree, FractionalCascadingRangeTree2D, MerkleTree, SparseMerkleTree, VerkleTree, MerklePatriciaTrie, RopeTree, FingerTree, RoseTree, DisjointSetForest, RollbackDisjointSet, SegmentTree, IntervalTree, AdaptiveRadixTree, SkipList, ConcurrentSkipList, SortedList, AhoCorasick, TreeSnapshot, BulkBuild },
+    $trait:  { OrderedMap, Monoid, LazyAction, SpatialIndex },
     $fn:     { preorder_traversal, inorder_traversal, postorder_traversal, levelorder_bfs, morris_inorder_o1_space, euler_tour_flatten, tree_diameter, tree_centers, binary_lifting_lca_build, binary_lifting_lca_query, euler_rmq_lca_query, tarjan_offline_lca, ahu_tree_isomorphism, canonical_tree_hash, prufer_encode, prufer_decode, kirchhoff_spanning_tree_count },
     $stmac:  { tree_rebalance_and_persistence_fsm }
 };
@@ -603,9 +822,9 @@ $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
 
 ---
 
-# 12. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+# 14. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
 
-## 12.1 Cross-Language Parity Map
+## 14.1 Cross-Language Parity Map
 
 | Capability | C / C++ (STL / Abseil / Boost.Intrusive) | Python (`sortedcontainers` / `bisect` / `heapq`) | Rust (`BTreeMap` / `rstar` / `rs_merkle`) | Java (`TreeMap` / `PriorityQueue`) | Vetra `$std::tree::*` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -614,9 +833,14 @@ $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
 | Tries & Suffix trees | `marisa-trie`, `sdsl::cst_sct3` | `pygtrie` | `radix_trie`, `suffix` | `PatriciaTrie` | `PrefixTrie`, `CompressedRadixTree`, `SuffixTree` (Ukkonen), `SuffixArrayLcpTree` (SA-IS) |
 | Heaps & priority queues | `std::priority_queue`, `boost::heap::fibonacci_heap` | `heapq` | `BinaryHeap` | `PriorityQueue` | `DAryHeap`, `FibonacciHeap`, `PairingHeap`, `MinMaxHeap`, `RadixHeap` |
 | Range & dynamic trees | custom | custom | custom | custom | `SegmentTreeBeats`, `PersistentSegmentTree`, `FenwickTree1D/2D`, `LinkCutTree`, `HeavyLightDecomposition` |
+| Ordered-map navigation (floor/ceiling/rank/split) | `std::map::lower_bound`, `pbds::order_of_key` | `SortedDict.peekitem`, `bisect` | `BTreeMap::range`, `split_off` | `NavigableMap` | `OrderedMap` trait (Section 10.1) |
+| Skip lists / concurrent ordered maps | `folly::ConcurrentSkipList` | none | `crossbeam-skiplist` | `ConcurrentSkipListMap` | `SkipList`, `ConcurrentSkipList` |
+| Interval & lazy segment trees | `boost::icl::interval_map`, ACL `lazy_segtree` | `intervaltree` | `rust-lapper`, ACL-rs | `IntervalTree` (Guava `RangeMap`) | `IntervalTree`, `SegmentTree[T, F]` |
+| Multi-pattern matching | `ahocorasick` (C), `hyperscan` | `pyahocorasick` | `aho-corasick` | `ahocorasick` | `AhoCorasick` |
+| Adaptive radix | `libart`, ART in DuckDB | none | `art-tree` | `ConcurrentRadixTree` | `AdaptiveRadixTree` |
 | Spatial & cryptographic | `boost::geometry::rtree`, `CGAL` | `scipy.spatial.KDTree`, `rtree` | `rstar`, `kiddo`, `rs_merkle` | `KDTree` | `BallTree`, `VPTree`, `RStarTree`, `BvhTree`, `MerkleTree`, `SparseMerkleTree`, `VerkleTree` |
 
-## 12.2 Tree Family Contract Matrix
+## 14.2 Tree Family Contract Matrix
 
 | Container | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
@@ -624,13 +848,17 @@ $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
 | `BPlusTree` (`order_m = 128`) | `O(log_B N)` lookup; `O(log_B N + k)` range scan | Cache-line packed leaf pages; bridges `SimdBPlusPageIndex` | Concurrent reads safe | — |
 | `WaveletTree` / `WaveletMatrix` | `O(N log sigma)` build; `O(log sigma)` rank/select/quantile | `O(N log sigma)` bits (succinct) | Immutable after `build`; concurrent reads safe | — |
 | `SuffixTree` / `SuffixArrayLcpTree` | `O(N)` Ukkonen / SA-IS build; `O(\|P\|)` query | `O(N)` contiguous `$arr[u32]` | Immutable after `build`; concurrent reads safe | — |
-| `FibonacciHeap` / `RadixHeap` | `O(1)` amortized insert/meld/decrease-key; `O(log N)` pop | Owns handle-indexed nodes | Exclusive `&mut self` | `HeapUnderflowError` |
+| `FibonacciHeap` / `RadixHeap` | `O(1)` amortized insert/meld/decrease-key; `O(log N)` pop | Owns handle-indexed nodes | Exclusive `&mut self` | `HeapUnderflowError`, `ERR_TREE_STALE_HANDLE`, `ERR_TREE_NOT_MONOTONE` |
+| `SegmentTree` (lazy) | `O(log N)` apply/fold, `O(N)` build | node array `2N` in `$tier2_dram` (`$tier0_cache` when `N * sizeof(T) <= L2`) | Exclusive `&mut self` (lazy push-down on reads) | `ERR_TREE_INDEX_OUT_OF_RANGE` |
+| `IntervalTree` | `O(log N + k)` stab/overlap | augmented AVL nodes | Concurrent `&self` reads | `ERR_TREE_BOUNDS_INVALID`, `ERR_TREE_STALE_HANDLE` |
+| `AhoCorasick` | `O(sum patterns)` build; `O(text + matches)` search | dense DFA `states x 256` or sparse by pattern-set size | Immutable after build; concurrent reads safe | `ERR_TREE_PATTERN_INVALID` |
+| `ConcurrentSkipList` | `O(log N)` expected | CAS-linked towers; epoch reclamation | lock-free, linearizable | none |
 | `PersistentSegmentTree` | `O(log N)` per version update/query | Path-copied nodes (`O(Q log N)`) | Old versions immutable; `update_version` `&mut self` | — |
 | `LinkCutTree` | `O(log N)` amortized `link`/`cut`/`path_aggregate` | Splay-forest nodes | Exclusive `&mut self` (even queries splay) | `CycleDetectedError`, `EdgeNotFound` |
 | `MerkleTree::verify_proof` | `O(log N)` hashes | Pure verification over `&MerkleInclusionProof` | Pure; thread-safe | `MerkleProofVerificationError` |
 | `DisjointSetForest` | `O(alpha(N))` amortized `find`/`union_sets` | Flat parent/rank arrays in `$tier0_cache`/`$tier2_dram` | Exclusive `&mut self` (`find` path-compresses) | `DisjointSetOutOfBounds` |
 
-## 12.3 Edge Cases & Invariants
+## 14.3 Edge Cases & Invariants
 
 1. **`RadixHeap` monotonicity**: `RadixHeap::push(key, val)` requires `key >= last_popped_key`; pushing a smaller key violates the monotone bucket invariant and fails—use `DAryHeap` or `FibonacciHeap` for non-monotone priorities.
 2. **`LinkCutTree::link(u, v)` cycle guard**: linking two vertices already in the same tree returns `Err(CycleDetectedError)`; always check `connected(u, v)` or handle the `Result`.
@@ -638,8 +866,13 @@ $fn:"tree_showcase"() -> Result[u64, MerkleProofVerificationError] {
 4. **`DisjointSetForest` vs `RollbackDisjointSet`**: `DisjointSetForest` uses path compression (`O(alpha(N))`), which is incompatible with `O(1)` undo; use `RollbackDisjointSet` (union-by-rank without path compression, `O(log N)`) when `snapshot()`/`rollback_to()` is needed.
 5. **`MerkleTree` empty leaf list & odd leaf count**: building a `MerkleTree` with `0` leaves or verifying a tampered `sibling_path` returns `Err(MerkleProofVerificationError)`; odd-sized layers duplicate or promote the trailing node deterministically per spec.
 6. **`ImplicitTreap::reverse_range(l, r)`**: lazy reversal tags are pushed down on `split_at` and element access; `l >= r` is a no-op.
+7. **`FibonacciHeap::decrease_key` after `extract_min`**: the handle of the extracted element is stale (`ERR_TREE_STALE_HANDLE`); slots are recycled with a bumped generation, so reuse of an old handle can never touch a different element.
+8. **Float keys**: `OrderedMap[f64, V]` requires a total order; use `TotalOrdF64` (IEEE `totalOrder`: `-NaN < -inf < ... < -0 < +0 < ... < inf < NaN`) or reject NaN at the boundary (`ERR_TREE_KEY_NOT_ORDERED`).
+9. **`BPlusTree::range_scan` while mutating**: the returned `$list` is a copy; use `range` (borrowing iterator) for zero-copy scans, which statically excludes mutation.
+10. **`WaveletTree::range_quantile(l, r, k)`**: `k` is 0-based within `[l, r)`; `k >= r - l` or `r > len` is `ERR_TREE_INDEX_OUT_OF_RANGE`, never a clamped result.
+11. **`SuffixTree` alphabet**: byte alphabet with an implicit unique terminator; texts containing the byte `0x00` are handled (terminator is out-of-band, not a character).
 
-## 12.4 Worked Example — `PersistentSegmentTree` + `MerkleTree` + `DisjointSetForest`
+## 14.4 Worked Example — `PersistentSegmentTree` + `MerkleTree` + `DisjointSetForest`
 
 ```vetra
 $import: { $std::tree::range; $std::tree::immutable; }
@@ -663,12 +896,46 @@ $fn: persistent_and_crypto_tree_demo() -> Result[void, MerkleProofVerificationEr
 }
 ```
 
-## 12.5 Performance, Platform & Test Guidance
+## 14.5 Performance, Platform & Test Guidance
 
 - **Cache-Line & HugePage Placement**: `BPlusTree` (`order_m = 128`) aligns internal nodes to 64B cache lines; `DisjointSetForest` and `FenwickTree1D` pin hot prefix arrays in `$vmem.$tier0_cache` when sizes fit.
 - **Testing & Benchmarks**:
   - **BST invariant checks**: run `AVLTree::verify_avl_invariant()` and `OrderStatisticTree::select_kth`/`rank_of` randomized fuzzing against a sorted reference list.
   - **Dynamic forest stress test**: fuzz `LinkCutTree` `link`/`cut`/`path_aggregate` against naive DFS on small trees (`N <= 50`).
   - **Benchmarks**: measure `BPlusTree::range_scan` vs `AVLTree`, `WaveletTree::range_quantile` latency, and `MerkleTree::build_blake3` throughput (`MB/s`).
-- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md), [`database-engine.md`](../../engines/database-engine.md).
+  - **OrderedMap conformance**: one generic suite runs against every `OrderedMap` implementation (AVL, RB, Splay, Treap, Scapegoat, AA, WB, BTree, BPlusTree, SkipList, SortedList) comparing `floor/ceiling/lower/higher/range/rank/nth/split_off/append/retain` with a sorted-`$list` oracle on 10^5 random operations and `verify_invariants()` after each 1000.
+  - **Concurrent skip list linearizability**: Wing-Gong checker over 8 threads x 10^4 ops.
+  - **AhoCorasick**: cross-check `find_iter` with naive multi-pattern search on random binary alphabets; compare `find_leftmost_longest` with the regex engine alternation.
+
+```vetra
+$test: "ordered_map_navigation_matches_oracle" {
+    $var: AVLTree[i64, u32] t <- AVLTree[i64, u32]::new();
+    for k in [10, 20, 30, 40, 50] { t.insert(k, 0u32); }
+    assert_eq(t.floor(&25).map(|e| *e.0), Some(20));
+    assert_eq(t.ceiling(&25).map(|e| *e.0), Some(30));
+    assert_eq(t.lower(&30).map(|e| *e.0), Some(20));
+    assert_eq(t.higher(&30).map(|e| *e.0), Some(40));
+    assert_eq(t.rank(&30), 2u64);
+    assert_eq(t.nth(4u64).map(|e| *e.0), Some(50));
+    $var: AVLTree[i64, u32] hi <- t.split_off(&30);
+    assert_eq(t.len(), 2u64);  assert_eq(hi.len(), 3u64);
+    t.verify_invariants().unwrap();  hi.verify_invariants().unwrap();
+}
+
+$test: "radix_heap_rejects_non_monotone_push" {
+    $var: RadixHeap[u64, u32] h <- RadixHeap[u64, u32]::new();
+    h.push(10u64, 1u32);  h.pop_min().unwrap();
+    $match: h.try_push(5u64, 2u32) {
+        Err(e) => assert_eq(e, TreeContainerError::ERR_TREE_NOT_MONOTONE),
+        Ok(_)  => $fail("monotone invariant must be enforced"),
+    }
+}
+
+$bench: "interval_tree_stab_1e6"(iterations: 50, warmup: 5) {
+    black_box(itree_1e6.stab(&500_000i64));
+}
+```
+
+> **PENDING CONVENTION (R2-A3-12)**: the `|e| *e.0` closure literal and `RadixHeap::try_push` (the `Result`-returning twin of `push`, whose printed `-> void` form aborts on violation) follow dominant sibling usage; closures are not yet defined in conventions.
+- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-graphs-algorithms-library.md`](std-graphs-algorithms-library.md), [`database-engine.md`](../../engines/database-engine.md), [`std-algo-library.md`](../core/std-algo-library.md), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 

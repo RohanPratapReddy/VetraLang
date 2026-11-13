@@ -1,10 +1,78 @@
 # DL PACKAGE MEMBER: DISTRIBUTED TRAINING, COMPILE/FX/EXPORT, QUANTIZATION & DEPLOYMENT ($std::dl::distributed, compile, ao, deploy)
 
 - **NOTE**: Member #5 of the **`std-dl`** Standard Library Package ([`std-dl-library.md`](std-dl-library.md), `$default` scope). Coordinates [`CollectiveCommBackend`](../core/std-concurrency-library.md), [`ModelCheckpointIo`](../file/std-file-sqlite-hdf5-binary-library.md), and Vetra's anti-OOM / anti-`cpufull` / anti-`gpufull` backend runtime (`__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, [`$tc`](../../engines/execution-engine.md)).
-- **NOTE**: Distributed parameters and gradient reductions operate natively over **`$pshard`** (`DTensor` / `FSDP FlatParameter` / `MirroredVariable`), **`$preg`** gradient buckets, and **`$pbuf`** state buffers. Logical `$vmem` tensor addresses remain **100% invariant** while **CPU cores, GPU SMs, and MPU/NPU tiles execute simultaneously** with barrier-free `$vmem` cross-fetch (`GPU↔CPU DDR5`, `CPU↔GPU VRAM`, `MPU↔DRAM/VRAM`), `KVCacheTierRouter` + [`__vetragot__`](../../conventions/dunder-variables-and-special-identifiers.md) deduplicate shared KV-cache prefixes/base model replicas into 1 physical `Origin` + compact per-tenant `±delta`, and `__stackpointer__` + `$tc` stream shards across `VRAM ↔ DRAM ↔ ZRAM ↔ Storage`.
+- **NOTE**: Distributed parameters and gradient reductions operate natively over **`$pshard`** (`DTensor` / `FSDP FlatParameter` / `MirroredVariable`), **`$preg`** gradient buckets, and **`$pbuf`** state buffers. Logical `$vmem` tensor addresses remain **100% invariant** while **CPU cores, GPU SMs, and MPU/NPU tiles execute simultaneously** with barrier-free `$vmem` cross-fetch (`GPU↔CPU DDR5`, `CPU↔GPU VRAM`, `MPU↔DRAM/VRAM`), `KVCacheTierRouter` + [`__vetragot__`](../../conventions/dunder-variables-and-special-identifiers.md) deduplicate shared KV-cache prefixes/base model replicas into 1 physical `Origin` + compact per-tenant `±delta`, and the engine's stack-pointer relocator + `$tc` stream shards across `$tier1_vram ↔ $tier2_dram ↔ $tier4_zram ↔ $tier5_storage`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
 
+- **NOTE (round 2)**: this member is specified against the hyper-async runtime. Every collective, RPC, export and compile entry point below is **ASYNC** unless Section 0.1 says otherwise: the printed `-> R` is shorthand for the effective type `$handle[Result[R, DlDistError]]` (`$await (h)` yields `Result[R, DlDistError]`; a routine that does not need the value yet simply keeps the handle). Receiver notation (`$self_ref`, `$mut self`, `&mut Module`) is the dominant form of this file; the owner has not chosen the final notation (`R2-A5-02`). Where the NOTE above names engine internals (`__vetragot__`, `__stackpointer__`) they are *engine-owned* mechanisms; no library signature or example in this file uses a dunder.
+
+> **PENDING CONVENTION (R2-E2-01)**: implicit lifting of a printed `-> R` to `$handle[Result[R, E]]` (ASYNC) or `Result[R, E]` (COMPUTE) per the execution-class table of Section 0.1. C (NCCL `ncclAllReduce` returns `ncclResult_t` and enqueues on a CUDA stream), C++ (`c10d::Work` handle with `wait()`), Java (DJL `NDList` blocking calls, `CompletableFuture` in `ParallelWrapper`), Python (`async_op=True` returns `Work`, default blocks), Rust (`tch`/`burn` return `Result`, blocking). Proposed Vetra form: always write the explicit type; kept as shorthand here to stay diff-able against the upstream API lists in the ledger.
+
+## Table of contents
+
+0. Execution classes, process-group model, errors (`DlDistError`)
+1. Distributed training: process groups & collectives, DTensor/DeviceMesh, DDP, FSDP/FSDP2, tensor/pipeline parallel, RPC, ZeRO, `tf.distribute`, elastic launch
+2. Graph capture & compilation, FX, export, quantization (PTQ/QAT/PT2E), ONNX/SavedModel/TFLite, KV-cache & heterogeneous offload, hooks
+3. Reference: parity map, contract matrix, edge cases, worked examples, performance & testing, migration table
+
 ---
+
+# 0. EXECUTION CLASSES, PROCESS-GROUP MODEL & ERRORS
+
+## 0.1 Execution classes
+
+| Class | APIs | Rule |
+| :-: | :--- | :--- |
+| **COMPUTE** | pure planning/inspection: `DeviceMesh::get_rank`, `get_local_rank`, `Placement::is_*`, `ParallelStyle::apply` (plan rewriting, no communication), `FxGraph::lint`, `eliminate_dead_code`, `FxGraphModule::print_readable`, observers' `calculate_qparams`, `KVCacheTierRouter::pin_hot_kv_window` (bookkeeping), `DistributedCommHooks::fp16_compress_hook` bodies (run on the reducer routine) | runs on the caller; no parking, no lock, no gate. |
+| **ASYNC** | every `ProcessGroupOps::*` collective and point-to-point, `init_process_group`, `new_group`, `barrier`, DDP/FSDP forward/backward collectives (inserted automatically), `ScheduleXxx::step`, `RpcBackend::*`, `DlCompiler::torch_compile` (first call compiles in the background), `ExportedProgram::export_model`, `OnnxExporter::export`, `SavedModelExporter::save/load`, `TFLiteConverter::convert`, `KVCacheTierRouter::evict_and_spill_cold_blocks`, `CUDAGraph::replay` | returns `$handle[T]` immediately; completion via `$intr` / `$intr_cycle`; `$await` parks only the awaiting routine, never the OS thread. Collectives are **ordered per process group**: every rank must issue them in the same order (an order mismatch is `ERR_DLDIST_COLLECTIVE_MISMATCH`, not a hang, because the `$tc` collective sequencer tags each op with a per-group sequence number and shape/dtype digest). |
+| **SYNC-GATE** | none in the algorithmic surface | the only gates touched are engine-owned: the TLB/page-table commit when a gradient bucket or KV block pool is mapped, the capability trap that validates a `$pshard` remote handle, and the strict durability fence when `ModelCheckpointIo` is asked for `durable: true` (see [`std-file-sqlite-hdf5-binary-library.md`](../file/std-file-sqlite-hdf5-binary-library.md)). None of them is callable from this library. |
+
+## 0.2 Process-group model
+
+- A **process group** is an ordered set of ranks plus a backend. `ProcessGroupOps::init_process_group(backend, init_method, world_size, rank, timeout_sec)` creates the *default* group (`WORLD`); `new_group(ranks, backend)` creates sub-groups (every rank of `WORLD` must call it, members or not, in the same order).
+- Backend names: `"nccl"` (NVIDIA GPUs), `"rccl"` (AMD GPUs), `"ccl"` (Intel oneCCL / Xe), `"gloo"` (CPU/TCP), `"mpi"` (CPU/MPI) and `"auto"` (pick the best available for the tensor's device). Backends are thin adapters over [`CollectiveCommBackend`](../core/std-concurrency-library.md) (`CollectiveBackendKind`); the transport (RDMA verbs, TCP, shared memory over `$tier3_cxl`) is selected by the network engine, not here.
+- `init_method`: `None` = environment variables (`VETRA_MASTER_ADDR`, `VETRA_MASTER_PORT`, `VETRA_WORLD_SIZE`, `VETRA_RANK`), `Some("tcp://host:port")`, `Some("file://<shared-path>")`, or `Some("env://")`. `timeout_sec <- 1800u` bounds every collective in the group; expiry is `ERR_DLDIST_COLLECTIVE_TIMEOUT` delivered to **every** participating rank (the sequencer aborts the group), never a silent hang.
+- Process groups hold device streams and pinned staging buffers in `$tier2_dram`/`$tier1_vram`; `destroy_process_group()` is mandatory before exit and is idempotent.
+
+## 0.3 Errors (`DlDistError`, band `E6200..E6239`)
+
+```vetra
+@error_band("E6200..E6239")
+$enum: DlDistError {
+    ERR_DLDIST_PG_NOT_INITIALIZED,        # collective issued before init_process_group / after destroy_process_group
+    ERR_DLDIST_RANK_MISMATCH,             # world_size/rank inconsistent across ranks or rank >= world_size
+    ERR_DLDIST_COLLECTIVE_TIMEOUT,        # a collective exceeded timeout_sec; group aborted on all ranks
+    ERR_DLDIST_COLLECTIVE_MISMATCH,       # ranks issued different op / shape / dtype / order (sequence-number or digest mismatch)
+    ERR_DLDIST_RANK_FAILURE,              # peer rank died or lost transport; elastic agent may restart
+    ERR_DLDIST_UNUSED_PARAMETER,          # DDP reducer: a $param received no gradient and find_unused_parameters is false
+    ERR_DLDIST_MESH_SHAPE,                # product(mesh_shape) != world_size or mesh_dim_names arity mismatch
+    ERR_DLDIST_PLACEMENT_INVALID,         # Shard(dim) out of range, Partial op unsupported, placements arity != mesh ndim
+    ERR_DLDIST_SHARD_UNEVEN,              # strict mode: dimension not divisible by the mesh dimension size
+    ERR_DLDIST_PIPELINE_SCHEDULE,         # n_microbatches < num_stages (GPipe/1F1B), or stages not divisible by ranks (interleaved/ZBV)
+    ERR_DLDIST_RPC_FAILURE,               # remote call failed, worker unknown, or RRef owner gone
+    ERR_DLDIST_COMPILE_GRAPH_BREAK,       # fullgraph=true and a graph break was hit (unsupported construct)
+    ERR_DLDIST_COMPILE_BACKEND_UNAVAILABLE, # requested backend not available for the target device
+    ERR_DLDIST_COMPILE_RECOMPILE_LIMIT,   # guard failures exceeded cache_size_limit with fail_on_recompile
+    ERR_DLDIST_EXPORT_UNSUPPORTED_OP,     # operator has no export lowering / decomposition
+    ERR_DLDIST_EXPORT_SHAPE_VIOLATION,    # runtime shape outside ExportDynamicDim [min, max] or specialised dim changed
+    ERR_DLDIST_FX_INVALID_GRAPH,          # FxGraph::lint failure (dangling node, use-before-def, bad target)
+    ERR_DLDIST_CUDAGRAPH_CAPTURE,         # allocation, sync, or host op inside CUDAGraph capture region
+    ERR_DLDIST_QUANT_NOT_PREPARED,        # convert() before prepare()/calibration, or observers never saw data
+    ERR_DLDIST_QUANT_UNSUPPORTED,         # qscheme/dtype/layer combination not supported by the selected quantizer/backend
+    ERR_DLDIST_ONNX_OPSET,                # opset_version unsupported or operator needs a higher opset
+    ERR_DLDIST_TFLITE_CONVERT,            # converter failed (unsupported op, missing representative dataset for full-int)
+    ERR_DLDIST_DELEGATE_UNAVAILABLE,      # TFLite delegate not available on this device
+    ERR_DLDIST_KV_BLOCK_EXHAUSTED,        # paged KV pool full and no cold block can be spilled
+    ERR_DLDIST_OFFLOAD_POLICY,            # inconsistent ElasticModelOffloadPolicy (watermarks outside (0,1], high < low)
+    ERR_DLDIST_HOOK_REENTRANT,            # comm/FX hook registered or run re-entrantly from inside a collective
+    ERR_DLDIST_INVALID_ARGUMENT           # unknown op/backend/mode string, non-positive size, or argument outside its documented range
+}
+```
+
+Variants are numbered `E6200`..`E6225` in declaration order. Model-structure errors that belong to the parametric-container rules keep using [`DlError`](std-dl-library.md) (`E6001..E6012`: `ERR_NON_PARAMETRIC_GRAD_CONTAINER`, `ERR_PPL_NON_STATIC_CONTAINER`, `ERR_PPL_GRADIENT_PATH_CUT`, `ShapeMismatchForwardError`, ...). Tier faults of the `$vmem` engine (`E8309`-`E8314`) pass through unchanged from `KVCacheTierRouter`.
+
+---
+
 
 # 1. DISTRIBUTED TRAINING (`torch.distributed` / `DDP` / `FSDP` / `TP` / `PP` & `tf.distribute`)
 
@@ -142,6 +210,177 @@ $cls: "CentralStorageStrategy"      { $mtd: "new"(Option[$arr[str]] compute_devi
 $cls: "OneDeviceStrategy"           { $mtd: "new"(str device <- "/gpu:0") -> OneDeviceStrategy; }
 ```
 
+
+## 1.1 Collectives and point-to-point: complete surface
+
+`ProcessGroupOps` (Section 1) is the PyTorch-parity facade (string reduce ops, `TorchTensor[Any]` arguments); `CollectiveOps` below is the typed primitive layer it delegates to (`ReduceOp` enum instead of `"sum"`/`"max"` strings, `$preg`/`$param` views instead of `TorchTensor`, every call returns a `CollectiveWork` handle). The facade maps `"sum" -> ReduceOp::SUM`, `"prod"`, `"min"`, `"max"`, `"band"`, `"bor"`, `"bxor"`, `"avg"`; an unknown string returns `ERR_DLDIST_INVALID_ARGUMENT`.
+
+```vetra
+$enum: ReduceOp { SUM, PRODUCT, MIN, MAX, BAND, BOR, BXOR, AVG, PREMUL_SUM }
+
+$struct: CollectiveWork {        # what every collective's $handle resolves to
+    u64 sequence_no; str op_name; u64 bytes; u64 elapsed_ns; bool aborted;
+}
+
+$cls: "CollectiveOps" {
+    # Tensor collectives (ASYNC; effective return $handle[Result[R, DlDistError]])
+    $static $method: "all_reduce"($mut $preg[float32] tensor, ReduceOp op <- ReduceOp::SUM, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "all_gather_into_tensor"($mut $preg[float32] output, &$preg[float32] input, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "reduce_scatter_tensor"($mut $preg[float32] output, &$preg[float32] input, ReduceOp op <- ReduceOp::SUM, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "all_to_all_single"($mut $preg[float32] output, &$preg[float32] input, Option[&$arr[i64]] output_split_sizes <- None, Option[&$arr[i64]] input_split_sizes <- None, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "reduce"($mut $preg[float32] tensor, i64 dst, ReduceOp op <- ReduceOp::SUM, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "gather"(&$preg[float32] tensor, Option[$mut $arr[$preg[float32]]] gather_list, i64 dst <- 0, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "scatter"($mut $preg[float32] tensor, Option[&$arr[$preg[float32]]] scatter_list, i64 src <- 0, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "broadcast_object_list"($mut $arr[Any] objects, i64 src <- 0, Option[Any] group <- None) -> CollectiveWork;   # serialises via $std::serialization; control-plane only, never hot path
+    $static $method: "monitored_barrier"(Option[Any] group <- None, u64 timeout_sec <- 300u, bool wait_all_ranks <- false) -> CollectiveWork;   # reports which ranks missed the barrier
+    # Point-to-point (ASYNC); isend/irecv are the primitives, send/recv in ProcessGroupOps are their awaited forms
+    $static $method: "isend"(&$preg[float32] tensor, i64 dst, i64 tag <- 0, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "irecv"($mut $preg[float32] tensor, i64 src, i64 tag <- 0, Option[Any] group <- None) -> CollectiveWork;
+    $static $method: "batch_isend_irecv"(&$arr[P2POp] ops) -> $arr[CollectiveWork];   # fused, deadlock-free ring/halo exchange
+    $static $method: "all_reduce_coalesced"($mut $arr[$preg[float32]] tensors, ReduceOp op <- ReduceOp::SUM, Option[Any] group <- None) -> CollectiveWork;
+}
+
+$struct: P2POp { str kind; Any tensor_ref; i64 peer; i64 tag <- 0; }      # kind: "isend" | "irecv"
+```
+
+- **Reduction semantics**: `SUM`/`PRODUCT`/`MIN`/`MAX` follow the element type; `BAND`/`BOR`/`BXOR` need integral/bool tensors; `AVG` divides by the group size in the reduction dtype (exact for `float32`, `bfloat16` accumulates in `float32`); `PREMUL_SUM` multiplies by a per-call scalar before summing (used by loss-scale-aware gradient reduction). `float` reductions are **not bitwise associative**: the backend's tree/ring order is fixed per `(group, size, algorithm)` so a repeated run on the same topology is reproducible, but a different world size changes the low bits.
+- **Algorithms** (selected by size and topology; override with `VETRA_COLL_ALGO`): ring (`2(N-1)/N · P` bytes/rank, bandwidth-optimal, latency `2(N-1)·α`), double binary tree (`O(log N)` latency, same bandwidth for large `P`), recursive halving-doubling (power-of-two `N`), hierarchical (intra-node NVLink/CXL reduce-scatter, inter-node ring, intra-node all-gather). Small messages (`< 64 KiB`) use the LL/LL128 low-latency protocol.
+- **Cost model** used by `DeviceMesh` planners: `T(P) = α·steps + β·bytes`; ring all-reduce `T = 2(N-1)α + 2(N-1)/N · P β`; all-gather and reduce-scatter each `(N-1)α + (N-1)/N · P β`.
+- **Tensor residency**: collectives take `$preg`/`$param` views; a tensor in `$tier1_vram` uses the NCCL/RCCL/CCL device path, a tensor in `$tier2_dram` uses gloo/MPI; mixing tiers inside one call is `ERR_DLDIST_COLLECTIVE_MISMATCH`.
+- **Cancellation**: dropping the returned handle before completion cancels cooperatively only for point-to-point ops that have not matched; a collective already matched on some ranks cannot be cancelled (the group aborts: `ERR_DLDIST_COLLECTIVE_TIMEOUT` or `ERR_DLDIST_RANK_FAILURE`).
+
+## 1.2 `DeviceMesh`, `DTensor` placements and redistribution
+
+- A `DeviceMesh` is an `n`-D array of ranks (`mesh_shape`) with named dimensions (`"dp"`, `"tp"`, `"pp"`, `"cp"`, `"ep"`); `init_device_mesh` validates `product(mesh_shape) == world_size` (`ERR_DLDIST_MESH_SHAPE`) and creates one process group per mesh dimension lazily. `mesh["dp"]` returns a 1-D sub-mesh (a slice sharing the group); `get_group(mesh_dim)` returns its process group. Rank layout is row-major (last dimension fastest) so that the innermost mesh dimension (typically `tp`) maps to the fastest interconnect.
+- **Placements** (per mesh dimension): `Replicate` (full copy), `Shard(dim)` (split tensor dim `dim` into `mesh_size` near-equal chunks; uneven splits pad the last shard unless `strict`), `Partial(reduce_op)` (each rank holds an un-reduced contribution; materialising it performs the reduction). `distribute_tensor(t, mesh, [Shard(0), Replicate()])` shards on the first mesh dim and replicates on the second.
+- **Redistribution** `redistribute(dtensor, mesh, new_placements)` chooses the cheapest collective sequence: `Shard -> Replicate` = all-gather, `Partial -> Replicate` = all-reduce, `Partial -> Shard` = reduce-scatter, `Shard(a) -> Shard(b)` = all-to-all, `Replicate -> Shard` = local slice (free). Each step is an ASYNC collective on the corresponding mesh-dim group; the planner returns a `RedistributePlan` whose `bytes_on_wire` is checked against `max_redistribute_bytes` when set.
+- Operator dispatch on `$pshard` follows **sharding propagation rules** (matmul: `Shard(0) x Replicate -> Shard(0)`; `Shard(1) x Shard(0) -> Partial(sum)`; elementwise: placements must agree or one side is redistributed; softmax/layer-norm reductions over a sharded dim insert an all-reduce).
+- `$pshard` carries the **logical `$vmem` address of the global tensor** plus the local shard's physical placement; local views never alias another rank's memory (remote access goes through the capability-checked `$pshard` handle), so a sharded `$param` is safe to read from any routine of the owning rank.
+
+## 1.3 `DistributedDataParallel`: reducer, buckets, hooks
+
+```vetra
+$struct: DdpOptions {
+    usize bucket_cap_mb <- 25u;               # steady-state bucket size
+    usize first_bucket_cap_mb <- 1u;          # first bucket is small so communication starts early
+    bool find_unused_parameters <- false;
+    bool broadcast_buffers <- true;           # rank-0 $pbuf values are broadcast at the start of each forward
+    bool gradient_as_bucket_view <- false;    # $preg gradients alias the bucket (saves one copy per step)
+    bool static_graph <- false;               # same set of used params every step: enables bucket rebuild + hook elision
+    bool delay_all_reduce_named_params <- false;
+    Option[Any] process_group <- None;
+}
+
+$enum: DDPCommHookType { ALLREDUCE, FP16_COMPRESS, BF16_COMPRESS, QUANTIZE_PER_TENSOR, QUANTIZE_PER_CHANNEL, POWER_SGD, BATCHED_POWER_SGD, POST_LOCAL_SGD }
+
+$struct: PowerSGDState {
+    usize matrix_approximation_rank <- 1u;     # r in the rank-r factorisation  G ~ P Q^T
+    usize start_powerSGD_iter <- 1000u;        # plain all-reduce before this step (warm-up)
+    bool use_error_feedback <- true;           # carry the residual G - P Q^T into the next step
+    bool warm_start <- true;                   # reuse Q across steps (one power iteration per step)
+    usize min_compression_rate <- 2u;          # skip compression for tensors that would not shrink at least this much
+    u64 random_seed <- 0u;
+}
+
+$cls: "DdpJoin" {
+    # Handles uneven inputs: ranks that exhaust their data shadow the collectives of the remaining ranks (ASYNC context manager)
+    $mtd: "new"(&$arr[DistributedDataParallel] modules, bool enable <- true, f64 throw_on_early_termination <- 0.0) -> DdpJoin;
+    $mtd: "run"($mut self, Fn[void()] training_loop) -> void;
+}
+```
+
+- **Bucket construction**: gradients are bucketed in **reverse order of parameter registration** (the order backward produces them), by dtype and device; a bucket launches its all-reduce as soon as its last gradient is ready, overlapping with remaining backward compute. After the first iteration (or always with `static_graph`), buckets are **rebuilt in the observed gradient-ready order**.
+- **`find_unused_parameters`**: when `true`, the reducer traverses the autograd graph from the outputs after forward and marks unreachable `$param`s ready immediately (extra `O(graph)` per step). With `false`, a parameter that receives no gradient stalls its bucket forever: the sequencer detects the stalled bucket after `timeout_sec` and reports `ERR_DLDIST_UNUSED_PARAMETER` naming the parameter indices instead of hanging.
+- **`no_sync()`** is a scope: inside it gradients accumulate locally in `$preg` (no collectives), and the first backward *outside* the scope all-reduces the accumulated sum (gradient accumulation across `k` micro-steps costs one collective, not `k`).
+- **Comm-hook contract**: `register_comm_hook(ddp, state, hook)` where `hook(state, bucket) -> $handle[$preg[float32]]` must return the reduced flat bucket. Built-ins: `ALLREDUCE` (default), `FP16_COMPRESS`/`BF16_COMPRESS` (cast, all-reduce in half precision, cast back; bandwidth `/2`, quantisation error `~2^-11` / `2^-8` relative), `QUANTIZE_PER_TENSOR`/`PER_CHANNEL` (8-bit with scale all-reduce), `POWER_SGD` (rank-`r` low-rank compression: `P = G Q`, all-reduce `P`, orthogonalise, `Q = Gᵀ P`, all-reduce `Q`, compression ratio `~ min(m,n)/(2r)`), `BATCHED_POWER_SGD` (one factorisation over the flattened bucket, cheaper but lower quality), `POST_LOCAL_SGD` (switch to periodic model averaging after `start_localSGD_iter`). A hook may be registered **once**; a hook that issues collectives on the DDP group from inside the reducer is `ERR_DLDIST_HOOK_REENTRANT`.
+- **Parameter/buffer sync at construction**: rank 0's `$param`/`$pbuf` values are broadcast so all replicas start identical (`sync_module_states`); a `$param` with `requires_grad = false` is excluded from reduction but still broadcast.
+- **Determinism**: with identical seeds, data order and topology, DDP is bit-reproducible run-to-run; across world sizes the all-reduce summation order differs, so `1e-5` (`f32`) relative agreement with the single-process loss is the contract (Section 3.5).
+
+## 1.4 FSDP (FlatParameter) and FSDP2 (`fully_shard`)
+
+```vetra
+$enum: BackwardPrefetch { BACKWARD_PRE, BACKWARD_POST }
+$enum: StateDictType { FULL_STATE_DICT, LOCAL_STATE_DICT, SHARDED_STATE_DICT }
+
+$struct: FsdpMixedPrecision {
+    Option[TensorDType] param_dtype <- None;      # dtype of the unsharded (all-gathered) parameters used in forward/backward
+    Option[TensorDType] reduce_dtype <- None;     # dtype of gradient reduce-scatter (None = param_dtype)
+    Option[TensorDType] buffer_dtype <- None;
+    bool cast_forward_inputs <- true;
+}
+
+$struct: FsdpWrapPolicy { str kind <- "size_based"; usize min_num_params <- 100000000usize; Option[$arr[str]] transformer_layer_cls <- None; }
+
+$struct: Fsdp2Options {
+    Option[bool] reshard_after_forward <- Some(true);   # true: free gathered params after forward (re-gather in backward); false: keep (ZeRO-2 style); integer form `reshard_to_n` = reshard to a smaller group
+    Option[FsdpMixedPrecision] mp_policy <- None;
+    bool offload_params_to_cpu <- false;                # $tier2_dram offload; pin_memory for overlap
+    bool shard_placement_even <- true;
+}
+```
+
+- **Lifecycle per wrapped unit**: (1) `all_gather` the sharded `FlatParameter` into a transient full `$preg` buffer, (2) run forward, (3) `reshard` (free) when `reshard_after_forward`, (4) backward: re-`all_gather`, compute, then **`reduce_scatter`** the gradient so each rank owns the `1/N` gradient shard matching its `$pshard` parameter shard, (5) the optimizer updates only the local shard (`ZeroRedundancyOptimizer` is implicit). Peak memory per rank ≈ `(P + G + O)/N + (largest unit's unsharded params + activations)`.
+- **Strategies**: `FULL_SHARD` (ZeRO-3: params+grads+optimizer states sharded), `SHARD_GRAD_OP` (ZeRO-2: params replicated after forward), `NO_SHARD` (≈ DDP), `HYBRID_SHARD` (shard within a node, replicate across nodes; needs a 2-D `DeviceMesh`), `HYBRID_SHARD_ZERO2`.
+- **Prefetch/overlap**: `BACKWARD_PRE` issues the next unit's all-gather before the current unit's gradient computation (more overlap, higher peak memory), `BACKWARD_POST` after it; `forward_prefetch` lets the next forward all-gather start early; `limit_all_gathers <- true` caps in-flight all-gathers to bound memory (rate limiter of 2).
+- **`use_orig_params <- true`** keeps original `$param` objects as views into the flat shard so per-parameter optimizer options (no-decay groups, `$pdict` keys) and `requires_grad` mixing work; `false` exposes only the flat parameter.
+- **State dicts**: `FULL_STATE_DICT` gathers to rank 0 (`rank0_only`, `offload_to_cpu`), `SHARDED_STATE_DICT` writes each rank's shard (`ModelCheckpointIo` + distributed checkpoint layout with resharding on load to a different world size), `LOCAL_STATE_DICT` is flat-shard-only and not resharding-safe.
+- **FSDP2 (`fully_shard`)**: per-parameter `DTensor` sharding on dim 0 (`Shard(0)`), no flattening; composes with TP through a 2-D mesh (`["dp", "tp"]`); `fully_shard(module)` mutates the module type in place to carry both `Module` and `FSDPModule`. Using `FullyShardedDataParallel::new` and `fully_shard` on the same module is rejected (`ERR_DLDIST_PLACEMENT_INVALID`).
+
+## 1.5 Tensor parallel, sequence/context parallel and pipeline parallel
+
+- **TP plan semantics** (Megatron layout): `ColwiseParallel` shards the `Linear` weight on its output dim (input `Replicate`, output `Shard(-1)`), `RowwiseParallel` on its input dim (input `Shard(-1)`, output `Partial(sum)` -> all-reduce or reduce-scatter when sequence-parallel). A transformer MLP is `[Colwise, Rowwise]` with one all-reduce per block in forward (and one in backward); attention uses Colwise on `q/k/v`, Rowwise on `o_proj` (heads must divide `tp_size`, else `ERR_DLDIST_SHARD_UNEVEN`). `SequenceParallel` shards activations on the sequence dim between TP regions (replacing the all-reduce by reduce-scatter + all-gather, same bytes, `1/tp` activation memory for norm/dropout). `PrepareModuleInput`/`PrepareModuleOutput` convert layouts at module boundaries. `parallelize_module(module, tp_mesh, plan)` matches plan keys by dotted module path with `*` wildcards.
+- **Context parallel / loss parallel**: attention over sequences sharded across a `"cp"` mesh dimension uses ring attention (K/V blocks rotated with `isend`/`irecv`, online-softmax combine); `loss_parallel` computes cross-entropy over a vocabulary sharded on `tp` without gathering logits.
+- **Pipeline schedules** (`p` stages, `m` microbatches, `v` virtual stages per rank):
+
+| Schedule | Bubble fraction | Peak activations (microbatches) | Requirements |
+| :--- | :--- | :--- | :--- |
+| `ScheduleGPipe` | `(p-1)/(m+p-1)` | `m` | `m >= p` recommended |
+| `Schedule1F1B` | `(p-1)/(m+p-1)` | `p` | `m >= p` |
+| `ScheduleInterleaved1F1B` | `(p-1)/(v·m+p-1)` | `~p` | stages = `v · p`, `m % p == 0` |
+| `ScheduleLoopedBFS` | `(p-1)/(v·m+p-1)` | `m` | stages = `v · p` |
+| `ScheduleZBVZeroBubble` | `~0` (split backward into input-grad `B` and weight-grad `W`; `W` fills the bubbles) | `~2p` | `v = 2`, `V`-shaped stage placement |
+
+  `step(args, target)` splits `args` into `n_microbatches` along dim 0, runs the schedule, and returns the (last stage only) loss; send/recv between stages is `isend`/`irecv` on the `pp` mesh group. An inconsistent `(num_stages, n_microbatches)` pair returns `ERR_DLDIST_PIPELINE_SCHEDULE`. Inside a `$ppl` stage every non-parametric capture is `$static`, so the microbatch gradient path is never severed (`DlError::ERR_PPL_GRADIENT_PATH_CUT` otherwise).
+
+## 1.6 RPC, distributed autograd and ZeRO
+
+- `RpcBackend::rpc_sync` is **not** a blocking call in Vetra: both `rpc_sync` and `rpc_async` return `$handle[Any]`; `rpc_sync` is kept only as the awaited convenience form (`$await (rpc_async(...))`). `remote(to, func, args)` returns an `RRef` (owner-resident value, reference-counted across workers; `to_here()` is ASYNC). A call to an unknown worker or a dead owner is `ERR_DLDIST_RPC_FAILURE`.
+- `DistributedOptimizer::step(context_id)` applies each remote parameter's local optimizer on its owner using gradients accumulated in the **distributed autograd context** `context_id` (`dist_autograd.context()` scope; `backward(context_id, roots)` propagates through RPC edges using send/recv autograd functions). Gradients are *not* written to `.grad`; they live in the context until `step`.
+- `ZeroRedundancyOptimizer` shards optimizer state (ZeRO-1) across the data-parallel group: each rank updates `1/N` of the parameters (`parameters_as_bucket_view`), then broadcasts updated shards. Effective optimizer memory per rank `= O/N`.
+
+## 1.7 `tf.distribute` strategies: mapping to the Vetra primitives
+
+| Strategy | Vetra mapping | Gradient aggregation | Variable placement |
+| :--- | :--- | :--- | :--- |
+| `MirroredStrategy` | single-process multi-device DDP | all-reduce (`cross_device_ops`: `"nccl"`, `"hierarchical_copy"`, `"reduction_to_one_device"`) | replicated `$param` per device |
+| `MultiWorkerMirroredStrategy` | multi-process DDP; `communication`: `"AUTO"`, `"RING"`, `"NCCL"` | all-reduce, collective ops keyed by group | replicated |
+| `TPUStrategy` | `DeviceMesh` over TPU cores, XLA SPMD | XLA all-reduce | replicated or `DTensor`-sharded (`experimental_distribute_values_from_function`) |
+| `ParameterServerStrategy` | RPC + `RRef` parameter servers (`num_ps`) | async push/pull (`ClusterCoordinator::schedule` returns `$handle`) | variables sharded across PS tasks |
+| `CentralStorageStrategy` | variables on one CPU device, compute on GPUs | gradients reduced to the CPU | single copy in `$tier2_dram` |
+| `OneDeviceStrategy` | trivial mesh of size 1 | none | local |
+
+`strategy.scope()` marks variable creation; `strategy.run(step_fn, args)` runs `step_fn` once per replica and returns per-replica values (`PerReplica`); `strategy.reduce(op, value, axis)` all-reduces them. `experimental_distribute_dataset` shards a `TfDataset` by file/element across input pipelines (`AutoShardPolicy`: `AUTO`, `FILE`, `DATA`, `OFF`).
+
+## 1.8 Elastic launch, fault tolerance and checkpoint resume
+
+```vetra
+$struct: ElasticLaunchConfig {
+    usize min_nodes <- 1usize; usize max_nodes <- 1usize; usize nproc_per_node <- 1usize;
+    str rdzv_backend <- "c10d";                 # "c10d" | "etcd" | "static"
+    str rdzv_endpoint <- "";                    # host:port of the rendezvous store
+    u32 max_restarts <- 3u;                     # whole-group restarts before giving up
+    u64 monitor_interval_ms <- 1000u64;
+    u64 rdzv_timeout_sec <- 900u64;
+}
+
+$cls: "ElasticAgent" {
+    $mtd: "new"(ElasticLaunchConfig config, Fn[void()] entrypoint) -> ElasticAgent;
+    $mtd: "run"($mut self) -> Result[void, DlDistError];     # ASYNC; restarts workers on ERR_DLDIST_RANK_FAILURE up to max_restarts
+}
+```
+
+On a rank failure the sequencer aborts the group on all ranks (`ERR_DLDIST_RANK_FAILURE`), the agent re-runs rendezvous with the surviving/replacement nodes (world size may change within `[min_nodes, max_nodes]`), workers re-enter `init_process_group` and resume from the latest `SHARDED_STATE_DICT` checkpoint, which reshards to the new world size. Resume must restore optimizer state, `$tc` data-loader position and RNG streams to be step-exact.
+
 ---
 
 # 2. GRAPH CAPTURE, COMPILATION (`torch.compile` / `fx` / `export` / `jit` & XLA), QUANTIZATION & DEPLOYMENT
@@ -152,6 +391,8 @@ $struct: DynamicDim       { str name; Option[i64] min <- None; Option[i64] max <
 
 $cls: "DlCompiler" {
     $mtd: "torch_compile"(Module model, &DlCompileConfig config) -> Module;
+    $mtd: "torch_compile_with"(Module model, &DlCompileConfig config, &DlCompileOptions opts) -> Module;
+    $mtd: "warmup"(&Module compiled, &$arr[TorchTensor[Any]] inputs) -> void;
     $mtd: "tf_function_xla"(Fn[Any(&$arr[TorchTensor[Any]])] func, bool jit_compile <- true) -> ConcreteFunction;
 }
 
@@ -196,6 +437,7 @@ $cls: "FxSubgraphRewriter" {
 }
 
 # Quantization (torch.ao.quantization PTQ/QAT/PT2E using $pbuf min/max observers & $param weights; for torchao, bitsandbytes, AutoAWQ, AutoGPTQ, ExLlamaV2, GGUF, PEFT/QLoRA, Optimum/Quanto, Intel Neural Compressor, NVIDIA ModelOpt & ORT Quantization, see std-quantization-compression-library.md)
+$trait: Quantizer { $fn:"annotate"($self_ref, $mut FxGraphModule model) -> FxGraphModule; $fn:"name"($self_ref) -> str; }
 $cls: "QuantStub"                 { $mtd: "new"(Option[QConfig] qconfig <- None) -> QuantStub; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
 $cls: "DeQuantStub"               { $mtd: "new"() -> DeQuantStub; $mtd: "forward"($self_ref, TorchTensor[Any] x) -> TorchTensor[float32]; }
 $cls: "FakeQuantize"              { $field: $pbuf[float32] scale; $field: $pbuf[i32] zero_point; $mtd: "new"(i64 quant_min <- 0, i64 quant_max <- 255, str observer_kind <- "minmax") -> FakeQuantize; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
@@ -219,11 +461,11 @@ $cls: "AoQuantization" {
 
 # ONNX, TF SavedModel & TFLite Edge Deployment
 $cls: "OnnxExporter" {
-    $mtd: "export"(Module model, &$arr[TorchTensor[Any]] args, str f, u32 opset_version <- 18u, bool dynamo <- true, Option[$dict] dynamic_axes <- None) -> Result[void, DlError];
+    $mtd: "export"(Module model, &$arr[TorchTensor[Any]] args, str f, u32 opset_version <- 18u, bool dynamo <- true, Option[$dict] dynamic_axes <- None) -> Result[void, DlDistError];
 }
 
 $cls: "SavedModelExporter" {
-    $mtd: "save"(TfModule obj, str export_dir, Option[$dict] signatures <- None) -> Result[void, DlError];
+    $mtd: "save"(TfModule obj, str export_dir, Option[$dict] signatures <- None) -> Result[void, DlDistError];
     $mtd: "load"(str export_dir) -> TfModule;
 }
 
@@ -238,7 +480,7 @@ $cls: "TFLiteConverter" {
     $static $method: "from_saved_model"(str saved_model_dir) -> TFLiteConverter;
     $mtd: "set_optimizations"($mut self, &$arr[TFLiteOpt] opts) -> &mut Self;
     $mtd: "set_representative_dataset"($mut self, Fn[$iter[$arr[TorchTensor[float32]]]()] rep_gen) -> &mut Self;
-    $mtd: "convert"($self_ref) -> Result[$buf[u8], DlError];
+    $mtd: "convert"($self_ref) -> Result[$buf[u8], DlDistError];
 }
 
 $cls: "TFLiteInterpreter" {
@@ -297,13 +539,152 @@ $export: {
     QuantStub, DeQuantStub, FakeQuantize, MinMaxObserver, MovingAverageMinMaxObserver,
     PerChannelMinMaxObserver, HistogramObserver, PlaceholderObserver, QConfig, AoQuantization,
     OnnxExporter, SavedModelExporter, TFLiteOpt, TFLiteDelegate, TFLiteConverter, TFLiteInterpreter,
-    ElasticModelOffloadPolicy, KVCacheTierRouter, HeteroMeshPartitioner, DistributedCommHooks
+    ElasticModelOffloadPolicy, KVCacheTierRouter, HeteroMeshPartitioner, DistributedCommHooks,
+    DlDistError, ReduceOp, CollectiveWork, CollectiveOps, P2POp,
+    DdpOptions, DDPCommHookType, PowerSGDState, DdpJoin,
+    BackwardPrefetch, StateDictType, FsdpMixedPrecision, FsdpWrapPolicy, Fsdp2Options,
+    ElasticLaunchConfig, ElasticAgent,
+    DlCompileOptions, DlCompilerTools, DlCompileReport,
+    QScheme, QuantDType, QConfigMapping, QuantizerBackend, Quantizer,
+    OnnxExportOptions, TFLiteQuantSpec
 };
 ```
 
+
+## 2.1 Compilation: modes, backends, guards and graph breaks
+
+```vetra
+$struct: DlCompileOptions {
+    u32 cache_size_limit <- 8u;                 # distinct compiled specialisations per function before falling back to eager
+    bool fail_on_recompile <- false;            # true: exceeding cache_size_limit is ERR_DLDIST_COMPILE_RECOMPILE_LIMIT
+    bool epilogue_fusion <- true;
+    bool max_autotune_gemm <- false;            # benchmark GEMM/conv template candidates (compile-time cost)
+    bool cudagraphs <- false;                   # capture the compiled region once; replay with O(1) host cost
+    bool shape_padding <- false;                # pad matmul dims to hardware multiples (8/16/64) when profitable
+    Option[str] cache_dir <- None;              # on-disk compiled-artifact cache keyed by (graph hash, device, driver)
+    Option[$dict] backend_options <- None;
+}
+
+$cls: "DlCompilerTools" {
+    $mtd: "reset"() -> void;                                                     # clear compiled-code caches and guards
+    $mtd: "explain"(Module model, &$arr[TorchTensor[Any]] example_inputs) -> DlCompileReport;   # graphs, breaks, guards, reasons
+    $mtd: "mark_dynamic"(&TorchTensor[Any] t, i64 dim, Option[i64] min <- None, Option[i64] max <- None) -> void;
+    $mtd: "mark_static"(&TorchTensor[Any] t, i64 dim) -> void;
+    $mtd: "allow_in_graph"(Fn[Any(Any)] f) -> void;                              # treat f as an opaque graph node
+    $mtd: "disable"(Fn[Any(Any)] f) -> Fn[Any(Any)];                             # run f eagerly, forcing a graph break around it
+    $mtd: "cudagraph_mark_step_begin"() -> void;
+}
+
+$struct: DlCompileReport { u32 graph_count; u32 graph_break_count; $list[str] break_reasons; $list[str] guards; u32 op_count; }
+```
+
+| `mode` | Meaning | Compile cost | Run cost |
+| :--- | :--- | :--- | :--- |
+| `"default"` | fuse pointwise/reduction chains, template matmul/conv | low | good |
+| `"reduce-overhead"` | `default` + `cudagraphs <- true` (small-batch inference, launch-bound) | low | lowest host overhead; requires static shapes/addresses |
+| `"max-autotune"` | autotune GEMM/conv tile sizes + cudagraphs | high (minutes) | best |
+| `"max-autotune-no-cudagraphs"` | autotune without graph capture | high | best on dynamic-address workloads |
+
+| `backend` | Target | Notes |
+| :--- | :--- | :--- |
+| `"inductor"` | CPU (vectorised AVX2/AVX-512/NEON/SVE loops), GPU (generated Triton-style kernels), MPU/NPU via the tensor engine | default; fuses and tiles per device |
+| `"aot_eager"` | eager ops on the traced graph | debugging: isolates tracing from codegen |
+| `"cudagraphs"` | eager kernels + graph capture | no fusion |
+| `"onnxrt"` / `"tensorrt"` | hand-off to an ONNX Runtime / TensorRT engine for inference | static shapes preferred |
+| `"xla"` | HLO lowering for TPU / XLA devices | used by `tf_function_xla` |
+| `"vetra-native"` | lowers through the compilation/tensor engines ([`tensor-engine.md`](../../engines/tensor-engine.md), [`compilation-engine.md`](../../engines/compilation-engine.md)) directly to the target ISA | no external code generator |
+
+- **Guards**: a compiled artifact is valid for a tuple of guards (tensor dtype/device/rank, static dims, symbolic-shape constraints, `$param` identity, Python-level constants, global config). A failed guard triggers recompilation; after `cache_size_limit` specialisations the function runs eagerly (or `ERR_DLDIST_COMPILE_RECOMPILE_LIMIT` when `fail_on_recompile`). `dynamic <- true` (or `mark_dynamic`) makes dims symbolic (`s0`, `s1`, ...) with `0/1` specialisation unless a range excludes them.
+- **Graph breaks** come from: data-dependent control flow (`if t.sum() > 0`), `.item()`/`.tolist()` on tensors, unsupported builtins, mutation of non-tracked globals, calls into disabled functions. `fullgraph <- true` turns any break into `ERR_DLDIST_COMPILE_GRAPH_BREAK` whose message names the offending construct and source location; `explain` lists all breaks without failing.
+- **Execution class**: `torch_compile` returns the wrapped `Module` immediately; the *first call* compiles on a background `$tc` lane (<= 15% CPU budget, same cap as the WUBE shadow ring) while that call runs the eager path, then installs the compiled artifact with a single atomic pointer store. A caller that needs the compiled code before proceeding awaits `DlCompiler::warmup(&compiled, &inputs)` (ASYNC).
+- **`DlCompileConfig` compatibility**: the fields of the original struct (`mode`, `fullgraph`, `dynamic`, `backend`) keep their meaning; the options of this section ride in `DlCompileOptions` passed through `DlCompiler::torch_compile_with(model, &cfg, &opts)`.
+
+## 2.2 FX: graph IR, transformation and interpretation
+
+- **Node kinds**: `placeholder` (graph input), `get_attr` (read a `$param`/`$pbuf`/constant by dotted path), `call_function` (free function target), `call_module` (submodule `forward`), `call_method` (method on the first argument), `output`. Every node has `args`/`kwargs` (nodes or constants), a unique `name`, `meta` (`val` shape/dtype/device, `stack_trace`, `nn_module_stack`), and a use-def list. The IR is SSA: a node is defined once, before its uses.
+- **Graph editing API** (COMPUTE): `create_node(op, target, args, kwargs, name)`, `placeholder`, `call_function`, `call_module`, `get_attr`, `output`, `erase_node`, `inserting_before(node)`, `inserting_after(node)` (scoped insertion points), `node_copy(node, arg_transform)`, `graph_copy(other, val_map)`, `replace_all_uses_with`, `nodes_by_op(op)`, `lint()`, `eliminate_dead_code()` (returns `true` if anything was removed; impure nodes such as in-place ops and collectives are kept), `to_source()` (readable Vetra source of the `forward`; `FxGraphModule::recompile` regenerates the `forward`).
+- **`FxTracer::symbolic_trace(root)`** records operations on proxy values; it **cannot** follow data-dependent control flow or `.item()`: those raise `ERR_DLDIST_FX_INVALID_GRAPH` with the node and source line; wrap helper functions with `wrap` to keep them as single `call_function` nodes, and use `concrete_args` to specialise on constants.
+- **`FxInterpreter::run`** executes nodes one by one (hooks for per-node profiling, shape propagation `ShapeProp`, debugging, quantisation calibration); `FxTransformer` is the interpreter that builds a new graph (a pass = a transformer subclass or an in-place edit).
+- **Pattern rewriting**: `FxSubgraphRewriter::replace_pattern(gm, pattern, replacement)` matches the pattern's dataflow subgraph (isomorphism with placeholder wildcards and optional `match_filters`) and splices the replacement, returning the list of `Match` records. `fuse_conv_bn` folds `BatchNorm` statistics into the preceding `Conv` weights/bias for eval mode: `w' = w · γ/√(σ²+ε)`, `b' = (b - μ) · γ/√(σ²+ε) + β` (per output channel).
+- `split_module(gm, root, split_callback)` partitions a graph into submodules (the basis of pipeline-stage extraction: `PipelineStage` construction splits a model at user-chosen split points and checks that activations crossing stages are tensors).
+- Passes registered with `DistributedCommHooks::register_fx_pass_hook(pass_name, hook)` run in the named compiler pipeline slot (`pre_grad`, `post_grad`, `joint_graph`, `pre_lowering`); a pass hook that mutates the graph must keep `lint()` clean or the compile fails with `ERR_DLDIST_FX_INVALID_GRAPH`.
+
+## 2.3 `ExportedProgram`, dynamic dimensions and TorchScript
+
+- `export_model(mod, args, dynamic_shapes)` traces with symbolic shapes into a **functional, ATen-level, pre-dispatch IR** (`ExportedProgram`): `graph_module` (FX), `graph_signature` (which inputs are user inputs / parameters / buffers / constants; which outputs are user outputs / mutated buffers), `state_dict` (`$pdict[str, Any]`), `range_constraints` (symbol -> `[min, max]`), `example_inputs`. Mutation is made explicit (buffer mutation appears as an extra output). Unsupported constructs raise `ERR_DLDIST_EXPORT_UNSUPPORTED_OP` (no graph breaks are allowed, unlike `torch_compile`).
+- `dynamic_shapes` maps input name -> `{dim: ExportDynamicDim}`. `ExportDynamicDim::new(name, min, max)` creates a named symbol (two dims with the same name are asserted equal); `ExportDynamicDim::auto(min, max)` lets the exporter infer relationships. Bounds are enforced as **runtime asserts** inserted in the exported graph (`ERR_DLDIST_EXPORT_SHAPE_VIOLATION`); a dimension that the trace specialises (always `1`, or used in control flow) is rejected if declared dynamic with `strict` set.
+- `run_decompositions(table)` lowers to Core ATen (≈ 180 operators) or to a custom decomposition table; `module()` returns an executable `Module`; `save(path)` / `load(path)` write/read the `.vtg` traced-graph format of [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md) (ASYNC, durable only with `durable <- true`).
+- `TorchScriptModule`: `trace` records one execution (control flow is baked in), `script` compiles the Vetra subset (control flow preserved, no dynamic attribute creation); `freeze` inlines parameters/attributes as constants, `optimize_for_inference` applies conv-bn folding, op fusion and removes dropout; `save` writes the `.vtg`-compatible archive. TorchScript is **maintenance-mode** (new work targets `ExportedProgram`).
+- **`CUDAGraph`** (`capture_begin`/`capture_end`/`replay`): during capture, allocation must come from the graph's private pool (`ERR_DLDIST_CUDAGRAPH_CAPTURE` on a fresh allocation, sync, host callback or RNG consumption without a registered graph-safe generator). Replay launches the whole captured kernel sequence with one host call; inputs are updated by copying into the captured **static input buffers** (their `$vmem` addresses are pinned for the graph's lifetime).
+
+## 2.4 Quantization: observers, schemes, QAT and PT2E
+
+```vetra
+$enum: QScheme { PER_TENSOR_AFFINE, PER_TENSOR_SYMMETRIC, PER_CHANNEL_AFFINE, PER_CHANNEL_SYMMETRIC, PER_CHANNEL_AFFINE_FLOAT_QPARAMS }
+$enum: QuantDType { QUINT8, QINT8, QINT32, QUINT4X2, FLOAT16 }
+
+$struct: QConfigMapping { Option[QConfig] global_config <- None; $dict[str, QConfig] module_type_configs <- {}; $dict[str, QConfig] module_name_configs <- {}; $dict[str, QConfig] object_type_configs <- {}; }
+
+$cls: "QuantizerBackend" {
+    # PT2E quantizers (each annotates an FxGraphModule with target-specific QDQ rules)
+    $static $method: "xnnpack"(bool is_per_channel <- true, bool is_dynamic <- false, bool is_qat <- false) -> Quantizer;
+    $static $method: "x86_inductor"(bool is_qat <- false) -> Quantizer;
+    $static $method: "arm_ethos_u"(str config <- "u55") -> Quantizer;
+    $static $method: "hexagon"() -> Quantizer;
+    $static $method: "vetra_native"(TensorDType weight_dtype <- TensorDType::QInt8, TensorDType activation_dtype <- TensorDType::QUInt8) -> Quantizer;
+}
+```
+
+- **Affine mapping**: `q = clamp(round(x/s) + z, qmin, qmax)`, `x ≈ s(q - z)`. For min/max `[a, b]` (forced to include `0`): `s = (b - a)/(qmax - qmin)`, `z = qmin - round(a/s)`; symmetric schemes fix `z = 0` (`qint8`: `s = max(|a|,|b|)/127`, restricted range `[-127, 127]` for weights). Range tables: `quint8 [0,255]`, `qint8 [-128,127]`, `quint4x2 [0,15]`, `qint32` used for bias (`s_bias = s_act · s_w`, `z = 0`).
+- **Observers**: `MinMaxObserver` (global min/max), `MovingAverageMinMaxObserver` (EMA with `averaging_constant <- 0.01`; for QAT activations), `PerChannelMinMaxObserver` (`ch_axis` = output channel for weights), `HistogramObserver` (`bins <- 2048`, minimises L2 quantisation error over clipping thresholds; `O(bins²)` per `calculate_qparams`), `PlaceholderObserver` (records dtype only; dynamic quantization computes qparams at runtime per batch). Observer state lives in `$pbuf` so it is checkpointed and replicated like any buffer; `calculate_qparams` is COMPUTE.
+- **Eager flow**: `fuse_modules` (conv+bn+relu, linear+relu) -> `prepare(model, qconfig)` inserts observers -> **calibration**: run representative batches -> `convert(model)` swaps float modules for quantized ones (`DeQuantStub` at the output). `prepare` without calibration followed by `convert` is `ERR_DLDIST_QUANT_NOT_PREPARED`. **QAT**: `prepare_qat` inserts `FakeQuantize` (forward: quantise-dequantise; backward: straight-through estimator masked to the clipping range), observers are frozen after `disable_observer` (typically after epoch ~3) and BN statistics after `freeze_bn_stats`.
+- **PT2E flow**: `export_model` -> `prepare_pt2e(gm, quantizer)` (annotate, insert observers on the exported graph) -> calibrate -> `convert_pt2e` (lower QDQ pairs) -> `torch_compile` or lower through a delegate. The quantizer decides which op patterns are quantizable (conv/linear/add/cat/pooling); unsupported combinations return `ERR_DLDIST_QUANT_UNSUPPORTED`.
+- **Dynamic quantization** (`quantize_dynamic`): weights `qint8` per-tensor/per-channel, activations quantised per batch at runtime; supported for `Linear`, `LSTM`, `GRU`, `Embedding(Bag)`; needs no calibration data. **Weight-only** low-bit schemes (int4/NF4/AWQ/GPTQ/GGUF) are in [`std-quantization-compression-library.md`](std-quantization-compression-library.md).
+- Numerical contract: integer matmul accumulates in `i32`, requantisation multiplies by the fixed-point scale `M = s_x s_w / s_y` (`M = M0 · 2^-n`, `M0` a `Q31` mantissa) with round-half-away-from-zero; `convert` + `fuse_conv_bn_eval` outputs match a float reference to within `1` quantum of the output scale on calibration data.
+
+## 2.5 Interchange and edge export: ONNX, SavedModel, TFLite
+
+```vetra
+$struct: OnnxExportOptions {
+    u32 opset_version <- 18u;                 # supported range 14..21; higher opset needed for an op -> ERR_DLDIST_ONNX_OPSET
+    bool do_constant_folding <- true;
+    bool dynamo <- true;                      # export through ExportedProgram (true) or the legacy tracer (false)
+    Option[$dict] dynamic_axes <- None;       # name -> {axis: symbolic name}
+    bool training <- false;                   # true keeps dropout/BN in training mode
+    u64 external_data_threshold_bytes <- 2147483648u64;   # tensors above this go to sidecar files (protobuf 2 GiB limit)
+    bool verify <- false;                     # re-run with the reference runtime and compare (atol 1e-5, rtol 1e-3)
+    Option[$dict] custom_opsets <- None;
+}
+
+$struct: TFLiteQuantSpec {
+    str mode <- "dynamic_range";              # "dynamic_range" | "float16" | "full_integer" | "int16_activations"
+    Option[str] inference_input_type <- None; # "int8" | "uint8" | "float32"
+    Option[str] inference_output_type <- None;
+    bool allow_float_fallback <- false;       # full_integer: keep unsupported ops in float instead of failing
+}
+```
+
+- **ONNX**: `OnnxExporter::export(model, args, f, opset_version, dynamo, dynamic_axes)` is ASYNC (graph capture on a `$tc` lane, serialisation streamed); the file is created atomically (temp + rename; `fsync` only with `durable`). With `dynamo <- true` it runs `export_model` + `run_decompositions` then maps Core ATen to ONNX operators; operators without a lowering produce `ERR_DLDIST_EXPORT_UNSUPPORTED_OP` listing every missing op at once (not just the first). Initializers larger than `external_data_threshold_bytes` are written next to the model as raw files referenced by relative path.
+- **SavedModel**: `save(obj, export_dir, signatures)` traces each `tf.function`-style entry point into a concrete function (fixed input signature), stores weights as a checkpoint plus the graph; `load` restores callable signatures (default `serving_default`). Retracing on a new shape signature is a recompile (guarded like Section 2.1).
+- **TFLite**: `from_keras_model`/`from_saved_model` -> `set_optimizations` -> optional `set_representative_dataset` -> `convert`. Modes: `dynamic_range` (weights int8, activations float; no data), `float16` (weights fp16), `full_integer` (all int8 using calibration over `~100-500` representative samples; missing generator -> `ERR_DLDIST_TFLITE_CONVERT`), `int16_activations` (16x8). `TFLiteInterpreter` exposes `get_input_details`/`get_output_details` (shape, dtype, `quantization = (scale, zero_point)`), `resize_tensor_input`, `allocate_tensors` (must follow every resize), `invoke`; delegates (`gpu`, `nnapi`, `xnnpack`, `coreml`, `hexagon`) that are unavailable return `ERR_DLDIST_DELEGATE_UNAVAILABLE` at `apply_to_interpreter` (not a silent CPU fallback unless `allow_fallback <- true` in `options`).
+- **Execution class**: `convert`/`export`/`save`/`load` are ASYNC (CPU-heavy, optionally file I/O); `allocate_tensors`/`set_tensor`/`get_tensor` are COMPUTE; `invoke` is ASYNC when the delegate is an accelerator, COMPUTE on the CPU kernel path.
+
+## 2.6 Paged KV cache, offload watermarks and heterogeneous partitioning
+
+- **Block geometry**: the pool is divided into fixed-size blocks of `block_size <- 16` tokens; one block stores K and V for all layers: `block_bytes = 2 · n_layers · n_kv_heads · head_dim · block_size · sizeof(dtype)`. Example: 32 layers, 8 KV heads, `head_dim` 128, `float16`: `2·32·8·128·16·2 = 2,097,152 B` = **2 MiB per block** (128 KiB per token). A sequence owns a **block table** (`seq_id -> [physical block ids]`); logical token `t` lives in block `t / block_size` at offset `t % block_size`.
+- **Prefix sharing**: each full block is hashed (`chain hash = H(parent hash, token ids)`); an identical prefix maps to the same physical block (reference-counted, copy-on-write on divergence). Deduplicated blocks are stored once as an `Origin`, and per-tenant adapters add a compact `delta` (engine-owned mechanism; the library only sees the block ids).
+- **Eviction/spill** (`evict_and_spill_cold_blocks(target_free_vram_bytes)`): candidates are blocks with refcount `0` or owned by parked sequences; policy is LRU by last-attended step with *hot-window pinning* (`pin_hot_kv_window` protects `[token_start, token_end)` of a sequence, e.g. the attention-sink + recent window). Victims move `$tier1_vram -> $tier2_dram -> $tier3_cxl -> $tier5_storage` (compressed on the way down when `$tier4_zram` is enabled); logical block ids never change, only the residency recorded in the block table. Returns the number of bytes freed; if even after spilling every tier is full the call fails with `ERR_DLDIST_KV_BLOCK_EXHAUSTED` and the scheduler must preempt a sequence (recompute or swap-out).
+- **Watermarks**: `gpu_high_watermark`/`cpu_high_watermark` in `(0, 1]` (default `0.85`); the router starts spilling when device occupancy exceeds the high mark and stops at `high - 0.05`. `high <= 0`, `> 1`, or a CPU mark below the GPU mark with `allow_cpu_gpu_kernel_spill` disabled is `ERR_DLDIST_OFFLOAD_POLICY`.
+- **`reroute_prefill_to_cpu_or_gpu`** chooses where a prefill runs (`"auto"` compares estimated TTFT: `tokens · flops_per_token / device_flops` plus KV transfer time) and returns `"cpu"` or `"gpu"`.
+- **`HeteroMeshPartitioner::partition_layers_and_experts`** assigns contiguous layer ranges (dense) and whole experts (MoE) so that the percentages are met in *time*, not parameter count: it profiles each device class (`AMX/AVX-512`, tensor cores, NPU tiles) with a short microbenchmark, then solves a min-makespan partition (`O(L·D)` DP over `L` layers, `D` devices) with the cross-device activation transfer cost added at each boundary. `cpu_pct + gpu_pct + mpu_pct` must equal `1.0 ± 1e-6` (`ERR_DLDIST_OFFLOAD_POLICY` otherwise). `enable_direct_cross_tier_fetch` lets a kernel read another device's tier directly (no staging copy) when the interconnect supports it (PCIe P2P, NVLink, CXL.mem); otherwise it is a no-op reported through the return status.
+
+## 2.7 Hooks (`$std::hooks`)
+
+`RemovableHandle` (from [`std-hooks-library.md`](../core/std-hooks-library.md)) is returned by every registration; `remove()` is idempotent and COMPUTE. Comm hooks run on the reducer routine once per bucket; FX pass hooks run at compile time in the pass slot named in Section 2.2. Registration from inside a running hook of the same family is `ERR_DLDIST_HOOK_REENTRANT`. Hooks must not allocate from the gradient bucket's arena and must not `$await` a handle created outside the hook.
+
 ---
 
-# 3. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+# 3. REFERENCE: PARITY MAP, CONTRACTS, EDGE CASES, EXAMPLES, PERFORMANCE & MIGRATION
 
 ## 3.1 Cross-Language Parity Map
 
@@ -319,29 +700,39 @@ $export: {
 
 | Component | Complexity / Comm Volume | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `DistributedDataParallel` | `2(N-1)/N · P` ring all-reduce per step | Replicated `$param` + bucketed `$preg` | One process/rank per GPU; `no_sync()` skips collective | `DlError` |
-| `FullyShardedDataParallel` (`fully_shard`) | `3P · (N-1)/N` (all-gather + reduce-scatter) | `$pshard` local shard (`1/N` `$param`); temporary unshard in `$preg` | Rank-synchronized; `reshard_after_forward` frees gathered weights | `DlError` |
+| `DistributedDataParallel` | `2(N-1)/N · P` ring all-reduce per step | Replicated `$param` + bucketed `$preg` | One process/rank per GPU; `no_sync()` skips collective | `DlDistError` |
+| `FullyShardedDataParallel` (`fully_shard`) | `3P · (N-1)/N` (all-gather + reduce-scatter) | `$pshard` local shard (`1/N` `$param`); temporary unshard in `$preg` | Rank-synchronized; `reshard_after_forward` frees gathered weights | `DlDistError` |
 | `Schedule1F1B` / `ScheduleZBVZeroBubble` | `O(microbatches + stages)` | Stage-local `$param` + `$static` non-`$p*` captures in `$ppl` | Rank-synchronized send/recv across `pp_mesh` | `PplStaticViolationError` |
-| `CUDAGraph::capture_begin` / `replay` | `O(ops)` capture; `O(1)` host launch on replay | Static `$vmem` addresses required during capture | Single stream; no dynamic allocation inside capture | `DlError` |
-| `ExportedProgram::export_model` | `O(graph_nodes)` | Bundles `FxGraphModule` + `$pdict` `state_dict` | Pure export; model should be in `eval()` | `DlError` |
-| `OnnxExporter::export` / `TFLiteConverter::convert` | `O(graph_nodes + weights)` | Serializes weights to disk or `$buf[u8]` | Exclusive read of model | `DlError` |
-| `KVCacheTierRouter` | `O(blocks)` | Deduplicates prefix blocks via `__vetragot__` `Origin ± delta` | Lock-free EBR read; `$mut` on eviction/spill | `E8309`–`E8314` (tier faults) |
+| `CUDAGraph::capture_begin` / `replay` | `O(ops)` capture; `O(1)` host launch on replay | Static `$vmem` addresses required during capture | Single stream; no dynamic allocation inside capture | `DlDistError` |
+| `ExportedProgram::export_model` | `O(graph_nodes)` | Bundles `FxGraphModule` + `$pdict` `state_dict` | Pure export; model should be in `eval()` | `DlDistError` |
+| `OnnxExporter::export` / `TFLiteConverter::convert` | `O(graph_nodes + weights)` | Serializes weights to disk or `$buf[u8]` | Exclusive read of model | `DlDistError` |
+| `CollectiveOps::*` | ring `2(N-1)/N · P` bytes/rank (all-reduce) | caller's `$preg`/`$param` view; pinned staging in `$tier2_dram` | ordered per group; ASYNC | `DlDistError` (`ERR_DLDIST_COLLECTIVE_*`) |
+| `DeviceMesh` / `DTensorOps` | planning `O(mesh)`; redistribute per 1.2 | `$pshard` = global logical address + local shard | COMPUTE planning, ASYNC data movement | `DlDistError` (`ERR_DLDIST_MESH_SHAPE`, `ERR_DLDIST_PLACEMENT_INVALID`) |
+| `AoQuantization::*` / observers | `O(calibration · graph)` | observer state in `$pbuf`; converted weights new `$param` | calibration single-threaded per module | `DlDistError` (`ERR_DLDIST_QUANT_*`) |
+| `DlCompiler::torch_compile_with` | `O(graph)` compile on background lane | compiled artifact cached in `$tier2_dram`/disk | atomic pointer install | `DlDistError` (`ERR_DLDIST_COMPILE_*`) |
+| `KVCacheTierRouter` | `O(blocks)` | Deduplicates prefix blocks (engine `Origin ± delta` mechanism) | Lock-free EBR read; `$mut` on eviction/spill | `DlDistError` (`ERR_DLDIST_KV_BLOCK_EXHAUSTED`, `ERR_DLDIST_OFFLOAD_POLICY`); `$vmem` tier faults `E8309`–`E8314` |
 
 ## 3.3 Edge Cases & Collective Semantics
 
 1. **`ProcessGroupOps::init_process_group` & cleanup**: every rank must call `init_process_group` with matching `world_size` and distinct `rank` before collectives; always call `destroy_process_group()` before exit to avoid NCCL/TCP hangs.
 2. **Deadlocks in `DDP` (`find_unused_parameters`)**: if conditional control flow skips a `$param` during `forward()`, `DDP` with `find_unused_parameters: false` hangs waiting for its gradient bucket; set `find_unused_parameters: true` only when branches are genuinely dynamic.
-3. **`CUDAGraph` address invariance**: `__stackpointer__` must not relocate buffers captured inside a `CUDAGraph` region; pin the graph's `$vmem` arena before `capture_begin()`.
+3. **`CUDAGraph` address invariance**: the `$vmem` relocator must not move buffers captured inside a `CUDAGraph` region; `capture_begin()` pins the graph's `$vmem` arena for the graph's lifetime (a relocation attempt is refused, not deferred).
 4. **`ExportDynamicDim` bounds**: `ExportedProgram::export_model` enforces `min_val <= dim <= max_val` at runtime; `0/1` specialization occurs automatically if `min_val == max_val == 1`.
 5. **TFLite integer quantization**: `TFLiteConverter::convert` with `OPTIMIZE_FOR_SIZE` and a `set_representative_dataset` generator calibrates activation ranges; omitting the representative dataset falls back to dynamic-range (weights-only) quantization.
 6. **Elastic KV-cache spill (`KVCacheTierRouter`)**: when `gpu_high_watermark` (`0.85`) is exceeded, cold KV blocks spill to `$tier2_dram` or `$tier5_storage` without changing logical `$vmem` pointers.
+7. **Uneven shards**: `Shard(dim)` on a dimension not divisible by the mesh size pads the last shard in non-strict mode; `all_gather_into_tensor` then returns padded length and the `DTensor` records `global_shape` to trim; `strict` mode fails with `ERR_DLDIST_SHARD_UNEVEN`.
+8. **Mixed precision reductions**: with `reduce_dtype <- bfloat16`, gradients accumulate across ranks in bf16 (about `3` decimal digits); keep `float32` for the reduce dtype when training to a tight loss tolerance.
+9. **`init_process_group` ordering**: `new_group` must be called by all `WORLD` ranks in the same order; a rank that skips it makes the sequencer report `ERR_DLDIST_COLLECTIVE_MISMATCH` at the next collective.
+10. **Export in `train()` mode**: exporting a model with active dropout/BN-training bakes random/stat-update ops into the graph; call `eval()` first (`OnnxExportOptions.training <- false`).
+11. **Quantised BatchNorm**: BN must be folded into the preceding conv (`fuse_conv_bn_eval`) before PTQ/QAT conversion; unfused BN after a quantised conv is `ERR_DLDIST_QUANT_UNSUPPORTED` for integer-only backends.
+12. **TFLite `allocate_tensors`**: must be called after `resize_tensor_input` and before `set_tensor`; calling `set_tensor` first returns `ERR_DLDIST_TFLITE_CONVERT` (invalid interpreter state).
 
 ## 3.4 Worked Example — 2D Mesh (`FSDP2` + `TP`) & `ExportedProgram` / `OnnxExporter`
 
 ```vetra
 $import: { $std::dl; }
 
-$fn: train_fsdp_and_export($mut Module model, &TorchTensor[float32] sample_x) -> Result[void, DlError] {
+$fn: train_fsdp_and_export($mut Module model, &TorchTensor[float32] sample_x) -> Result[void, DlDistError] {
     ProcessGroupOps::init_process_group("nccl", None, -1, -1, 1800u);
     $var: DeviceMesh mesh <- DeviceMesh::init_device_mesh("cuda", [2u, 4u], Some(["dp", "tp"]));
 

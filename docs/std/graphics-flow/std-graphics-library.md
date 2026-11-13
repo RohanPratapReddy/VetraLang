@@ -4,6 +4,7 @@
 - **NOTE**: `$std::graphics` covers end-to-end 2D/3D graphics math & colorimetry, **Bézier/Hermite/Catmull-Rom/B-Spline/NURBS curves & surfaces**, **2D/3D rasterization (Bresenham, Wu, winding fill, MSDF, Pineda tiled triangle rasterizer, Reverse-Z, Hi-Z, MSAA/FXAA/TAA, anisotropic mipmapping)**, **Marching Squares / Marching Cubes / Dual Contouring (QEF) / Surface Nets & CSG**, **SAH/SIMD Packet BVH ray tracing & SDF sphere tracing**, **Monte Carlo physically based path tracing (GGX VNDF, Disney Principled BSDF, MIS, NEE, BDPT, ReSTIR DI/GI, Sobol-Owen/Blue Noise, Henyey-Greenstein volumetrics, Hero-Wavelength spectral, SVGF À-Trous denoiser, ACES/AgX tone mapping)**, **NVIDIA DLSS (Super Resolution, DLAA, Ray Reconstruction, Transformer & CNN presets, OFA Multi-Frame Gen, Tensor/RT Cores, Reflex 1/2, G-SYNC) & AMD FSR 2/3.1/4 ML (WMMA AI Matrix Cores, Async Compute Optical Flow, AFMF 2, Anti-Lag 2, FreeSync VRR) hardware capabilities + Variable Frame Generation (`VariableFrameGenerator`)**, **keyframe/skeletal/IK/spring/procedural-noise/XPBD animation**, and **mesh processing & `$std::disp` / `$std::$file:media` frame export**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+- **NOTE (execution & errors)**: CPU kernels are `COMPUTE` on `$worker_pool` lanes; GPU submission, readback, presentation, upscalers and file I/O are `ASYNC` (`$handle[Result[T, GraphicsError]]`); there is no `SYNC-GATE` (Section 11.1). All errors are `GraphicsError` (`@error_band("E11040..E11059")`, Section 11.2). Contents: 1-10 original specification; 11 execution & errors; 12 2D canvas & images; 13 GPU RHI & render graph; 14 math/texture/mesh-I/O completion; 15 addendum.
 
 ---
 
@@ -59,7 +60,7 @@ at $env:$path::$default <- "std.graphics.pathtrace" get { "PathTracerPipeline", 
 
 # 2. CORE GRAPHICS MATH, COLORIMETRY & BOUNDING PRIMITIVES (`$std::graphics::math`)
 
-## 1. SIMD-Aligned Vectors, Quaternions, Rays & Bounds
+## 2.1 SIMD-Aligned Vectors, Quaternions, Rays & Bounds
 ```vetra
 $struct: Vec2 { float32 x; float32 y; }
 $struct: Vec3 { float32 x; float32 y; float32 z; }
@@ -92,7 +93,7 @@ $struct: Sphere { Vec3 center; float32 radius; }
 $struct: Frustum{ Arr[Vec4:6] planes; }   # Left, Right, Bottom, Top, Near, Far
 ```
 
-## 2. Color Spaces & Transform Builders
+## 2.2 Color Spaces & Transform Builders
 - **`LinearRgb` / `LinearRgba`**, **`SrgbColor8`** (IEC 61966-2-1 gamma curve), **`Oklab` / `Oklch`** (perceptually uniform interpolation for gradients & animations), **`HsvColor`**, **`SpectralSample`** (hero wavelength `[380nm..780nm]` CIE XYZ conversion).
 - **`look_at_rh(Vec3 eye, Vec3 center, Vec3 up) -> Mat4x4`**
 - **`perspective_reverse_z(float32 fov_y_rad, float32 aspect, float32 z_near) -> Mat4x4`** (infinite far plane, `near -> 1.0`, `inf -> 0.0`)
@@ -102,7 +103,7 @@ $struct: Frustum{ Arr[Vec4:6] planes; }   # Left, Right, Bottom, Top, Near, Far
 
 # 3. PARAMETRIC CURVES, SPLINES & NURBS SURFACES (`$std::graphics::curves`)
 
-## 1. Bézier Curves (Linear, Quadratic, Cubic & Rational)
+## 3.1 Bézier Curves (Linear, Quadratic, Cubic & Rational)
 - **De Casteljau Recursive Evaluation**: Numerically stable at arbitrary $t \in [0, 1]$ without catastrophic cancellation, plus exact **`split(float32 t) -> (Self, Self)`** at inflection/extrema points.
 - **Exact Analytical Calculus**: First derivative $B'(t)$ (tangent), second derivative $B''(t)$ (curvature $\kappa(t)$ & Frenet-Serret / Bishop rotation-minimizing frames), and bounding box via quadratic derivative roots $B'_x(t)=0, B'_y(t)=0$.
 - **Arc-Length Parameterization (`ArcLengthTable`)**: Gauss-Legendre 5-point quadrature + binary-search/Newton inversion mapping uniform arc length $s \in [0, L]$ to curve parameter $t(s)$ for constant-speed path animation!
@@ -128,7 +129,7 @@ $struct: HermiteSpline3 { $list[Vec3] positions; $list[Vec3] tangents; }
 $struct: CatmullRomSpline3 { $enum: ParamMode { Uniform, Centripetal, Chordal }; $list[Vec3] points; float32 alpha; }
 ```
 
-## 2. B-Splines, NURBS & Parametric Surfaces
+## 3.2 B-Splines, NURBS & Parametric Surfaces
 - **B-Spline & NURBS (`NurbsCurve3`, `NurbsSurface3`)**: Arbitrary degree $p$, non-uniform clamped/periodic knot vector, **Cox–de Boor** recursive basis evaluation, **Boehm knot insertion**, degree elevation, and exact conic representation (`w_i > 0`).
 - **Bicubic Bézier & NURBS Surfaces**: Evaluates position $S(u, v)$, partial derivatives $S_u, S_v$, exact surface normal $N = \text{normalize}(S_u \times S_v)$, Gaussian/Mean curvature, and adaptive crack-free GPU/CPU tessellation factors.
 - **Euler / Clothoid Spirals (`Clothoid2`)**: Curvature varying linearly with arc length $\kappa(s) = \kappa_0 + \kappa' s$ for G2-continuous highway/rail/motion camera paths via Fresnel $C(s), S(s)$ integrals.
@@ -137,12 +138,12 @@ $struct: CatmullRomSpline3 { $enum: ParamMode { Uniform, Centripetal, Chordal };
 
 # 4. 2D/3D RASTERIZATION, SDF/MSDF & TEXTURE FILTERING (`$std::graphics::raster`)
 
-## 1. 2D Vector, Line & Polygon Rasterization
+## 4.1 2D Vector, Line & Polygon Rasterization
 - **Line Rasterizers**: Exact integer **Bresenham** midpoint line/circle/ellipse algorithm + sub-pixel **Xiaolin Wu** distance-weighted anti-aliased lines + wide rounded/square/butt stroke caps & miter/bevel/round joins.
 - **Polygon Scanline Fill (`WindingRule::NonZero | EvenOdd`)**: Active Edge Table (AET) scanline sweep with analytical vertical/horizontal $N\times$ coverage masks (`AnalyticCoverageMask`) for crisp vector shapes and Bézier paths.
 - **Analytical SDF & MSDF (Multi-Channel Signed Distance Field)**: Generates resolution-independent GPU/SIMD contour textures using edge-coloring (`red`, `green`, `blue` channels preserving sharp corners under `median(r, g, b)` reconstruction) + screen-space `fwidth` anti-aliasing and outline/glow/drop-shadow effects.
 
-## 2. 3D Software & Tiled GPU Triangle Rasterizer (Pineda / Bin-Tiled)
+## 4.2 3D Software & Tiled GPU Triangle Rasterizer (Pineda / Bin-Tiled)
 - **Tile Binning Architecture ($8\times8$ / $16\times16$ pixel tiles, `$worker_pool` parallel)**:
   1. Vertex Stage + **Sutherland-Hodgman** frustum clipping against near/far/side planes + perspective divide ($1/w$).
   2. Screen-space **Half-Space Edge Functions**:
@@ -177,11 +178,11 @@ $cls: "TiledRasterizer2D3D" {
 
 # 5. SCALAR FIELDS, MARCHING SQUARES, MARCHING CUBES & CSG (`$std::graphics::isosurface`)
 
-## 1. 2D Contour Extraction — Marching Squares
+## 5.1 2D Contour Extraction — Marching Squares
 - Samples scalar field $f(x, y) - \text{iso}$ on uniform 2D grids.
 - Handles all **16 topological bitmask cases** (`0x0..0xF`), resolves ambiguous saddle configurations (**cases `5` and `10`**) using the **Asymptotic Decider** (bilinear center value comparison) so contours never misconnect, and interpolates exact zero-crossing edge vertices linearly (plus optional Newton gradient polish).
 
-## 2. 3D Volume Isosurfaces — Marching Cubes, Dual Contouring & Surface Nets
+## 5.2 3D Volume Isosurfaces — Marching Cubes, Dual Contouring & Surface Nets
 - **Marching Cubes (`MarchingCubes3D`)**:
   - Full canonical **256-case EdgeTable & TriTable** (storing compact 15 symmetry equivalence classes + rotation expansion, zero ambiguous holes via Chernyaev topological lookup).
   - Exact linear interpolation $p = p_1 + \frac{\text{iso} - v_1}{v_2 - v_1}(p_2 - p_1)$ along active edges.
@@ -198,14 +199,14 @@ $cls: "TiledRasterizer2D3D" {
 
 # 6. BVH ACCELERATION, RAY TRACING & IMPLICIT SPHERE TRACING (`$std::graphics::raytrace`)
 
-## 1. Binned SAH BVH & SIMD 8-Wide Packet MBVH
+## 6.1 Binned SAH BVH & SIMD 8-Wide Packet MBVH
 - **Top-Down Binned Surface Area Heuristic (SAH) Builder**: 12–16 bins per axis, minimizing SAH cost $C = C_{\text{trav}} + \frac{S_L}{S_P} N_L C_{\text{isect}} + \frac{S_R}{S_P} N_R C_{\text{isect}}$.
 - **8-Wide Compressed Wide BVH (MBVH8 / CWBVH)**: Flattens binary BVH into AVX-512 / GPU-friendly 8-child quantized nodes testing 8 AABB slabs in parallel in a single vector instruction!
 - **Triangle & Slab Intersection**:
   - Branchless IEEE-754 Kay–Kajiya ray-AABB slab test using precomputed `inv_dir`.
   - **Möller–Trumbore** and **Watertight Woop–Benthin** edge-shear ray-triangle intersection eliminating silhouette cracks on shared edges.
 
-## 2. Implicit SDF Sphere Tracing & Classical Whitted Ray Tracer
+## 6.2 Implicit SDF Sphere Tracing & Classical Whitted Ray Tracer
 - **Sphere Tracing (Raymarching)**: Advances ray by signed distance step $t \mathrel{+}= 0.98 \cdot d(o + t\vec{d})$ with over-relaxation, cone-trace soft penumbra shadows, and ambient occlusion probes.
 - **Whitted Recursive Ray Tracer**: Handles primary rays, hard & area shadow rays, mirror reflection (`reflect`), dielectric refraction (`refract` via Snell's law + Schlick Fresnel $R(\theta)$ + Total Internal Reflection + Beer–Lambert volume absorption $e^{-\sigma_a d}$).
 
@@ -216,12 +217,12 @@ $cls: "TiledRasterizer2D3D" {
 Solves the **Rendering Equation** via unbiased & variance-reduced Monte Carlo integration over parallel `$pl` / `$pipeline` worker tiles:
 $$L_o(x, \omega_o) = L_e(x, \omega_o) + \int_{\Omega^+} f_r(x, \omega_i, \omega_o) \, L_i(x, \omega_i) \, \cos\theta_i \, d\omega_i$$
 
-## 1. Material & BSDF Library (`MaterialNode`)
+## 7.1 Material & BSDF Library (`MaterialNode`)
 - **Microfacet GGX / Trowbridge-Reitz**: Masking-shadowing Smith $G_2$, **Heitz Visible Normal Distribution Function (VNDF)** sampling eliminating grazing-angle fireflies.
 - **Disney / OpenPBR Principled BSDF**: Metallic/Dielectric base lobe, Roughness (squared $\alpha = r^2$), Subsurface scattering (**Random-Walk BSSRDF**), Anisotropy, Sheen (velvet), Clearcoat secondary lobe, Transmission (thin-walled & volumetric IOR), Thin-Film interference iridescence.
 - **Conductor Fresnel** (complex $\eta + i\kappa$ RGB/spectral metals: Gold, Copper, Aluminum) & **Dielectric Fresnel**.
 
-## 2. Variance Reduction, Samplers, Volumetrics & Denoising
+## 7.2 Variance Reduction, Samplers, Volumetrics & Denoising
 - **Multiple Importance Sampling (MIS)**: Combines BSDF sampling + **Next Event Estimation (NEE)** emitter sampling via **Balance** and **Power ($\beta=2$) Heuristics**.
 - **Low-Discrepancy Quasi-Monte Carlo Samplers (`QmcSampler`)**: Stratified jitter, **Halton (Permuted)**, **Owen-Scrambled Sobol (DirVectors)**, **PMJ02**, and **Spatiotemporal Blue Noise** masks.
 - **Bidirectional Path Tracing (BDPT)** & **ReSTIR DI / GI**: Reservoir-based spatiotemporal importance resampling reusing direct & bounce light reservoirs across adjacent pixels and previous frames (`MotionVectors`) for crisp 1-spp real-time path tracing!
@@ -236,7 +237,7 @@ $$L_o(x, \omega_o) = L_e(x, \omega_o) + \int_{\Omega^+} f_r(x, \omega_i, \omega_
 
 `$std::graphics::hwcaps` and `$std::graphics::upscale` expose unified hardware-accelerated neural super resolution, ray reconstruction, low-latency input sync, and **adaptive multi-frame Variable Frame Generation (VFG)** across **NVIDIA**, **AMD**, and cross-vendor portable GPU architectures.
 
-## 1. Cross-Vendor GPU Hardware Capability Discovery (`$std::graphics::hwcaps`)
+## 8.1 Cross-Vendor GPU Hardware Capability Discovery (`$std::graphics::hwcaps`)
 ```vetra
 $enum: GpuVendor          { Nvidia, Amd, Intel, Apple, SoftwareSimd }
 $enum: NvidiaArchGen      { Turing, Ampere, AdaLovelace, Blackwell }
@@ -297,7 +298,7 @@ $struct: AmdGpuCaps {
 $struct: GpuGraphicsCapabilities {
     $vendor: GpuVendor;
     $device_name: str;
-    $vram_bytes: u64;                   # Bound to $vmem.$tier1_vram / $tier3_gpuram
+    $vram_bytes: u64;                   # Bound to $vmem.$tier1_vram
     $nvidia: Option[NvidiaGpuCaps];
     $amd: Option[AmdGpuCaps];
     $fn:"select_optimal_upscaler"($self_ref, bool path_traced) -> UpscaleBackend;
@@ -305,12 +306,12 @@ $struct: GpuGraphicsCapabilities {
 }
 
 $cls: "GpuCapsDetector" {
-    $mtd: "query_primary"() -> Result[GpuGraphicsCapabilities, str];
-    $mtd: "query_by_pu"(&$pu target_gpu) -> Result[GpuGraphicsCapabilities, str];
+    $mtd: "query_primary"() -> Result[GpuGraphicsCapabilities, GraphicsError];
+    $mtd: "query_by_pu"(&$pu target_gpu) -> Result[GpuGraphicsCapabilities, GraphicsError];
 }
 ```
 
-## 2. NVIDIA DLSS Suite & AMD FSR Suite (`DlssUpscaler`, `DlssRayReconstruction`, `FsrUpscaler`)
+## 8.2 NVIDIA DLSS Suite & AMD FSR Suite (`DlssUpscaler`, `DlssRayReconstruction`, `FsrUpscaler`)
 - **Required Per-Frame Motion & Jitter Contract (`TemporalUpscaleInputs`)**:
   - **`SubpixelJitterSequencer`**: Deterministic Halton $(2, 3)$ / Sobol offset $(j_x, j_y) \in [-0.5, +0.5]$ applied to the projection matrix (`perspective_reverse_z`) per native render frame.
   - **Dilated Motion Vectors (`RG16F`)**: Screen-space pixel velocity $(v_x, v_y)$ covering moving meshes + camera reprojection.
@@ -338,26 +339,26 @@ $cls: "DlssUpscaler" {
     $attr: $quality: UpscaleQuality;
     $attr: $preset: DlssModelPreset;
     $attr: $drs_min_scale: float32;     # e.g. 0.50 when DynamicBudget active
-    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[DlssUpscaler, str];
+    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[DlssUpscaler, GraphicsError];
     $mtd: "render_resolution"($self_ref) -> (u32, u32);
-    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, str];
+    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 
 $cls: "DlssRayReconstruction" {
-    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, DlssModelPreset preset <- DlssModelPreset::TransformerRayReconK) -> Result[DlssRayReconstruction, str];
-    $mtd: "denoise_and_upscale"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, str];
+    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, DlssModelPreset preset <- DlssModelPreset::TransformerRayReconK) -> Result[DlssRayReconstruction, GraphicsError];
+    $mtd: "denoise_and_upscale"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 
 $cls: "FsrUpscaler" {
     $attr: $quality: UpscaleQuality;
     $attr: $use_fsr4_ml_wmma: bool;
     $attr: $rcas_sharpness: float32;    # [0.0 .. 1.0]
-    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[FsrUpscaler, str];
-    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, str];
+    $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[FsrUpscaler, GraphicsError];
+    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 ```
 
-## 3. Variable Frame Generator & Adaptive Pacer (`VariableFrameGenerator`)
+## 8.3 Variable Frame Generator & Adaptive Pacer (`VariableFrameGenerator`)
 The **`VariableFrameGenerator`** synthesizes a dynamically chosen count $N_t \in \{0, 1, 2, 3\}$ of intermediate frames between real native renders `(Frame_k, Frame_{k+1})` using vendor GPU optical-flow & async queues:
 1. **Monitor VRR & Target Refresh Adaptation**: Queries `$std::disp::surface::Swapchain` VRR bounds (`[min_hz .. max_hz]`, e.g., `[48..240 Hz]` G-SYNC / FreeSync). When native rate is `65 FPS` on a `240 Hz` panel, it selects $N_t = 2$ (`195 Hz`) or $N_t = 3$ (clamped cleanly under `240 Hz` ceiling); when native rate rises to `180 FPS`, it scales smoothly down to $N_t = 0$ (zero unnecessary synthetic frames!).
 2. **Low-Latency Synchronization Guardrail**: Coordinates **`LatencySyncMode::NvidiaReflex2FrameWarp`** / **`NvidiaReflex1`** or **`AmdAntiLag2`** markers (`mark_sim_start`, `mark_render_submit`) with single-frame queue clamping so variable frame generation preserves crisp input responsiveness.
@@ -381,7 +382,7 @@ $cls: "VariableFrameGenerator" {
     $attr: $latency_mode: LatencySyncMode;
     $attr: $scene_cut_threshold: float32;
 
-    $mtd: "init"(&GpuGraphicsCapabilities caps, &Swapchain swapchain, VfgGenerationMode mode) -> Result[VariableFrameGenerator, str];
+    $mtd: "init"(&GpuGraphicsCapabilities caps, &Swapchain swapchain, VfgGenerationMode mode) -> Result[VariableFrameGenerator, GraphicsError];
     $mtd: "begin_native_frame"($self_mut, u64 frame_idx) -> void;   # Emits Reflex / Anti-Lag 2 SimStart sync
     $mtd: "compute_adaptive_count"($self_ref, float32 native_frame_ms, u32 vrr_min_hz, u32 vrr_max_hz) -> VfgFrameDecision;
     $mtd: "generate_and_present"(
@@ -391,7 +392,7 @@ $cls: "VariableFrameGenerator" {
         &TemporalUpscaleInputs motion_depth_pair,
         Option[&Framebuffer] ui_overlay,
         &mut Swapchain swapchain
-    ) -> Result[VfgFrameDecision, str];
+    ) -> Result[VfgFrameDecision, GraphicsError];
 }
 ```
 
@@ -399,12 +400,12 @@ $cls: "VariableFrameGenerator" {
 
 # 8B. ANIMATION, RIGGING, IK, SPRINGS & PROCEDURAL NOISE (`$std::graphics::anim`)
 
-## 1. Keyframes, F-Curves, Easing Library & Analytical Springs
+## 8B.1 Keyframes, F-Curves, Easing Library & Analytical Springs
 - **Interpolation**: `Step`, `Linear`, `CubicHermite`, `CubicBezier` (`CSS cubic-bezier(x1,y1,x2,y2)`).
 - **30+ Standard Easing Functions (`EasingKind`)**: `Linear`, `In/Out/InOut{Quad, Cubic, Quart, Quint, Sine, Expo, Circ, Back, Elastic, Bounce}`.
 - **Physics Springs (`SpringSolver`)**: Damped harmonic oscillator with stiffness $\omega_0$, damping ratio $\zeta$ (underdamped/critically damped/overdamped), solved analytically or via semi-implicit Euler/RK4.
 
-## 2. Skeletal Animation, Skinning & Inverse Kinematics (IK)
+## 8B.2 Skeletal Animation, Skinning & Inverse Kinematics (IK)
 - **Quaternions & Rotations**: Shortest-arc **SLERP** and fast SIMD **NLERP**, Swing-Twist constraints for anatomical joint limits.
 - **Skinning**: **Linear Blend Skinning (LBS)** and **Dual-Quaternion Skinning (DQS)** (eliminating candy-wrapper joint collapse on shoulders/wrists).
 - **Inverse Kinematics Solvers**:
@@ -413,7 +414,7 @@ $cls: "VariableFrameGenerator" {
   - **Two-Bone Analytical IK** (Law of Cosines + knee/elbow pole target vector).
 - **Blend Shapes & Layer Trees**: Additive morph targets, 1D/2D directional locomotion blend spaces, cross-fading state transitions driven by `$stmac`.
 
-## 3. Procedural Noise, Particle Systems & XPBD Constraints
+## 8B.3 Procedural Noise, Particle Systems & XPBD Constraints
 - **Noise Generators (`$std::graphics::anim` / `$std::simd` accelerated)**: `Perlin2D/3D`, `Simplex2D/3D`, `OpenSimplex2`, `Worley/Voronoi` (`F1`, `F2-F1`, smooth Voronoi), **FBM**, **Ridged Multifractal**, **Curl Noise** (divergence-free 3D fluid advection).
 - **Particle & XPBD Cloth Solver**: Tile-bucketed emitter/force fields (gravity, drag, vortex, curl turbulence) + Extended Position Based Dynamics distance/bending/collision constraints.
 
@@ -421,7 +422,7 @@ $cls: "VariableFrameGenerator" {
 
 # 9. MESH PROCESSING, FRAMEBUFFERS & RENDER FSM (`$std::graphics::mesh` & `$stmac`)
 
-## 1. Mesh & Framebuffer Primitives
+## 9.1 Mesh & Framebuffer Primitives
 - **`IndexedMesh` & Half-Edge (`HalfEdgeMesh`)**:
   - **Subdivision**: **Loop** (triangles) and **Catmull-Clark** (quads/n-gons).
   - **Triangulation & Simplification**: **Ear-Clipping** (polygons with holes), **Bowyer-Watson Delaunay**, **Quadric Error Metric (QEM)** iterative edge-collapse LOD decimation, **MikkTSpace** tangent generation, rectangular skybox/UV shelf packing.
@@ -429,7 +430,7 @@ $cls: "VariableFrameGenerator" {
 - **`FrameBuffer` & Tone Mapping (`$std::graphics::render`)**:
   - Linear HDR targets (`RGBA16F` / `RGBA32F`) -> Exposure -> **ACES Filmic** / **AgX** (punchy/preserve hue) / **Reinhard** / **Khronos PBR Neutral** -> Blue-Noise TPDF dither -> `RGBA8` `$std::disp` surface present or `$std::$file:media` MP4/PNG export!
 
-## 2. Formal Graphics Render & Animation FSM (`$stmac`)
+## 9.2 Formal Graphics Render & Animation FSM (`$stmac`)
 - **Strict Invariant**: Every state inside `graphics_frame_render_fsm` MUST strictly be defined as an individual **`$struct: $state_*`**.
 
 ```vetra
@@ -496,14 +497,16 @@ $stmac: ($name <- "graphics_frame_render_fsm"; $model <- "finite-state-machines"
 
 # 10. COMPLETE `$export` SURFACE & END-TO-END WORKED EXAMPLES
 
-## 1. Module `$export` Table
+## 10.1 Module `$export` Table
 ```vetra
 $export: {
     $enum: {
         WindingRule, StrokeCap, StrokeJoin, DepthCompare, AaMode, FilterMode,
         EasingKind, ToneMapCurve, ParamMode, BsdfLobe, QmcSamplerKind,
         GpuVendor, NvidiaArchGen, AmdArchGen, UpscaleBackend, OpticalFlowBackend,
-        LatencySyncMode, UpscaleQuality, DlssModelPreset, VfgGenerationMode
+        LatencySyncMode, UpscaleQuality, DlssModelPreset, VfgGenerationMode,
+        GraphicsError, PathVerb, FillType, PaintStyle, BlendMode, TileMode, ImageFilter, PathOp, ShaderKind,
+        PixelFormat, ResizeFilter, BackendKind, QueueKind, TextureFormat, BufferUsage, LoadOp, StoreOp
     },
     $struct: {
         Vec2, Vec3, Vec4, Quat, Ray, AABB, OBB, Sphere, Frustum,
@@ -511,6 +514,8 @@ $export: {
         CubicBezier2, CubicBezier3, RationalBezier3, HermiteSpline3,
         CatmullRomSpline3, NurbsCurve3, NurbsSurface3, Clothoid2, ArcLengthTable,
         NvidiaGpuCaps, AmdGpuCaps, GpuGraphicsCapabilities, TemporalUpscaleInputs, VfgFrameDecision,
+        Path, StrokeStyle, GradientStop, Paint, Image, BufferDesc, TextureDesc, DeviceMemoryStats,
+        Mat2x2, Mat3x3, Transform, Plane, Triangle, Capsule, Rect,
         $state_gfx_idle, $state_gfx_evaluating_anim, $state_gfx_tessellating_curves,
         $state_gfx_building_bvh, $state_gfx_raster_pass, $state_gfx_pathtrace_spp,
         $state_gfx_upscale_dlss_fsr, $state_gfx_denoising_tonemap,
@@ -522,14 +527,15 @@ $export: {
         PathTracerPipeline, DisneyPrincipledMaterial, QmcSampler, SvgfDenoiser,
         GpuCapsDetector, DlssUpscaler, DlssRayReconstruction, FsrUpscaler, VariableFrameGenerator,
         SpringSolver, SkeletonRig, FabrikIkSolver, ProceduralNoise, XpbdClothSolver,
-        IndexedMesh, HalfEdgeMesh, FrameBufferHdr
+        IndexedMesh, HalfEdgeMesh, FrameBufferHdr,
+        Canvas, ImageOps, ColorTransform, TextureCodec, Device, Queue, Fence, CommandEncoder, RenderGraph
     },
     $fn: { create_swapchain },
     $stmac: { graphics_frame_render_fsm }
 }
 ```
 
-## 2. Example 1 — Cubic Bézier Arc-Length Path + SDF CSG -> Marching Cubes Mesh Extraction
+## 10.2 Example 1 — Cubic Bézier Arc-Length Path + SDF CSG -> Marching Cubes Mesh Extraction
 ```vetra
 at $env:$path::$default <- "std.graphics" get .
 
@@ -553,7 +559,7 @@ $var: IndexedMesh iso_mesh <- MarchingCubes3D::extract(
 iso_mesh.save_gltf("metaball_sculpture.glb")?;
 ```
 
-## 3. Example 2 — Binned SAH BVH + SIME/MIME `$pipeline` Monte Carlo Path Tracer -> SVGF Denoiser + AgX -> PNG
+## 10.3 Example 2 — Binned SAH BVH + SIME/MIME `$pipeline` Monte Carlo Path Tracer -> SVGF Denoiser + AgX -> PNG
 ```vetra
 at $env:$path::$default <- "std.graphics" get .
 at $env:$path::$default <- "std.$file:media" get .
@@ -575,7 +581,7 @@ hdr_fb |> pathtrace_render_pl;
 hdr_fb.export_png("render_output.png")?;
 ```
 
-## 4. Example 3 — Skeletal Rig, Dual-Quat Skinning, FABRIK IK & Spring-Eased Keyframe Video Export
+## 10.4 Example 3 — Skeletal Rig, Dual-Quat Skinning, FABRIK IK & Spring-Eased Keyframe Video Export
 ```vetra
 at $env:$path::$default <- "std.graphics" get .
 at $env:$path::$default <- "std.graphics.anim" get .
@@ -589,7 +595,7 @@ hero_rig.solve_ik_fabrik(chain <- ["shoulder_L", "elbow_L", "wrist_L"], target <
 $var: IndexedMesh skinned <- hero_rig.skin_mesh_dqs(&base_character_mesh);
 ```
 
-## 5. Example 4 — Adaptive NVIDIA DLSS / AMD FSR 4 + Variable Frame Generator (`VFG`) Locked to Monitor VRR
+## 10.5 Example 4 — Adaptive NVIDIA DLSS / AMD FSR 4 + Variable Frame Generator (`VFG`) Locked to Monitor VRR
 ```vetra
 at $env:$path::$default <- "std.graphics" get .
 at $env:$path::$default <- "std.disp" get { "Swapchain", "PresentMode", "ColorFormat" }
@@ -627,9 +633,384 @@ $pipeline: ($name <- "adaptive_vfg_render_pl"; $threading <- MIME; $pipelining <
 
 ---
 
-# 11. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+# 11. EXECUTION MODEL & ERRORS (`GraphicsError`, `E11040..E11059`)
 
-## 11.1 Cross-Language Parity Map
+## 11.1 Execution classes
+
+| API group | Class | Rationale |
+| :--- | :--- | :--- |
+| Math, curves, color conversion, mesh algorithms, CPU rasterizer/tracer kernels (`TiledRasterizer2D3D`, `BvhTree::build_*`, `MarchingCubes3D::extract`, `PathTracerPipeline::render_tiles` on CPU) | `COMPUTE` on the calling lane / `$worker_pool`; tile tasks yield to the `$tc` every tile; each also has a `*_async` twin returning `$handle[Result[T, GraphicsError]]` | pure memory + SIMD work |
+| GPU command submission, queue waits, readbacks, `Swapchain::present*`, `DlssUpscaler::execute`, `FsrUpscaler::execute`, `VariableFrameGenerator::generate_and_present`, file import/export (`save_gltf`, `export_png`, `load_gltf`) | `ASYNC`: return `$handle[...]`; completion via `$intr`/`$intr_cycle` (GPU fence interrupt, DMA completion, `io_uring` completion); the signatures printed in Sections 8-10 are the `$await`-ed convenience twins | the host never blocks on a device |
+| Query of device capabilities (`GpuCapsDetector::*`) | `ASYNC` first call (driver/PCIe query), cached afterwards (`COMPUTE`) | |
+| Frame pacing timestamp read for flip metering | `SYNC-GATE`-free: reads a monotonic counter | no gate; the only hardware fence is the GPU fence signalled by the device |
+
+This library takes **no SYNC-GATE**. The single device-side serialization point (queue idle) is expressed as `Fence::wait_async`.
+
+## 11.2 `GraphicsError`
+
+```vetra
+@error_band("E11040..E11059")
+$enum: GraphicsError : u16 {
+    ERR_GFX_DEVICE_LOST           = 11040,   # GPU reset / removal; all device objects invalid
+    ERR_GFX_OUT_OF_MEMORY         = 11041,   # $tier1_vram (or staging $tier2_dram) exhausted
+    ERR_GFX_UNSUPPORTED_FEATURE   = 11042,   # capability absent (e.g. DLSS on non-NVIDIA, WMMA on RDNA2)
+    ERR_GFX_INVALID_DESCRIPTOR    = 11043,   # zero-size texture, mip count > log2(max dim)+1, bad format/usage combo
+    ERR_GFX_SHADER_COMPILE        = 11044,   # shader/kernel failed validation or lowering for the target ISA
+    ERR_GFX_PIPELINE_STATE        = 11045,   # incompatible render pass / attachment formats / vertex layout
+    ERR_GFX_RESOURCE_STATE        = 11046,   # missing barrier / layout transition detected by the validation layer
+    ERR_GFX_SURFACE_LOST          = 11047,   # swapchain surface destroyed or out of date; recreate
+    ERR_GFX_EMPTY_INPUT           = 11048,   # empty mesh, zero-length control polygon, zero-area canvas
+    ERR_GFX_DEGENERATE_GEOMETRY   = 11049,   # non-manifold input to an op requiring manifold, NaN vertices, zero-length tangent
+    ERR_GFX_INVALID_PARAMETER     = 11050,   # out-of-range quality/bins/tolerance, voxel_size <= 0, spp == 0
+    ERR_GFX_BUFFER_MISMATCH       = 11051,   # TemporalUpscaleInputs buffers of inconsistent size/format
+    ERR_GFX_FORMAT_PARSE          = 11052,   # malformed obj/ply/stl/gltf/image/ICC input
+    ERR_GFX_IO                    = 11053,   # file / DMA error (errno in payload)
+    ERR_GFX_TIMEOUT               = 11054,   # fence wait exceeded the caller's deadline
+    ERR_GFX_CANCELLED             = 11055,   # $handle cancelled
+    ERR_GFX_BACKEND_UNAVAILABLE   = 11056,   # requested RHI backend not present on this target
+    ERR_GFX_NUMERIC               = 11057,   # NaN/Inf escaped into a radiance/depth buffer under strict mode
+    ERR_GFX_LIMIT_EXCEEDED        = 11058    # texture/framebuffer/BVH node count above device or format limits
+}
+```
+
+> **Convention (`ERR-RANGE`)**: `GraphicsError` carries `@error_band("E11040..E11059")` (claimed in `band-claims.txt`, label `E3`); members `11059` is the last free code (`11060..11079` stay reserved for this library). The registry (§8.2) has no row for graphics; the slice sits inside the `E10000`-`E11999` systems/backend/devtools block after `ProfilerError` (`E11000..E11005`, std-profiler) and next to `DevtoolsGuiError` (`E10600..E10619`).
+
+> **PENDING CONVENTION (R2-E3-05)**: the registry has no graphics/display band; `E11040..E11059` is proposed inside `E10000-E11999`. All former `Result[T, str]` / `Result<T, string>` signatures of this document now use `GraphicsError`.
+
+---
+
+# 12. 2D VECTOR CANVAS & IMAGE OPERATIONS (`$std::graphics::canvas`, `$std::graphics::image`)
+
+Cairo, Skia (`SkCanvas`/`SkPath`/`SkPaint`), Qt `QPainter`, Java2D, and Pillow `ImageDraw`/`ImageOps` all expose one retained-state immediate-mode 2D API. Vetra's version is deterministic (no hidden global state), runs on the CPU rasterizer of Section 4 or on the GPU backend of Section 13, and renders into `FrameBuffer[T]`.
+
+## 12.1 Path, paint and canvas
+
+```vetra
+$enum: PathVerb : u8 { MoveTo = 0, LineTo = 1, QuadTo = 2, CubicTo = 3, ConicTo = 4, Close = 5 }
+$enum: FillType : u8 { Winding = 0, EvenOdd = 1, InverseWinding = 2, InverseEvenOdd = 3 }
+$enum: PaintStyle : u8 { Fill = 0, Stroke = 1, FillAndStroke = 2 }
+$enum: BlendMode : u8 {
+    Clear, Src, Dst, SrcOver, DstOver, SrcIn, DstIn, SrcOut, DstOut, SrcAtop, DstAtop, Xor, Plus,           # Porter-Duff (+ Plus)
+    Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,   # separable
+    Hue, Saturation, Color, Luminosity                                                                       # non-separable (W3C compositing)
+}
+$enum: TileMode : u8 { Clamp, Repeat, Mirror, Decal }
+$enum: ImageFilter : u8 { Nearest, Bilinear, Bicubic, Mitchell, CatmullRom, Lanczos2, Lanczos3, Box, Hamming, Area }
+
+$struct: Path {
+    $list[PathVerb] verbs;
+    $list[Vec2] points;
+    $list[float32] conic_weights;
+    FillType fill;
+    $mtd:"move_to"(&mut self, Vec2 p) -> void;     $mtd:"line_to"(&mut self, Vec2 p) -> void;
+    $mtd:"quad_to"(&mut self, Vec2 c, Vec2 p) -> void;     $mtd:"cubic_to"(&mut self, Vec2 c1, Vec2 c2, Vec2 p) -> void;
+    $mtd:"arc_to"(&mut self, Vec2 center, float32 rx, float32 ry, float32 rot, float32 start, float32 sweep) -> void;  # SVG arc -> cubics
+    $mtd:"close"(&mut self) -> void;
+    $mtd:"bounds"($self_ref) -> AABB;                                     # tight (curve extrema), not control-point box
+    $mtd:"contains"($self_ref, Vec2 p) -> bool;                           # per FillType
+    $mtd:"transform"($self_ref, &Mat3x3 m) -> Path;
+    $mtd:"flatten"($self_ref, float32 tolerance_px <- 0.25) -> $list[$list[Vec2]];
+    $mtd:"simplify"($self_ref) -> Path;                                   # resolve self-overlaps into a non-overlapping winding path
+    $mtd:"op"($self_ref, &Path other, PathOp op) -> Result[Path, GraphicsError];   # Union, Intersect, Difference, Xor, ReverseDifference
+    $mtd:"stroke_to_path"($self_ref, &StrokeStyle st) -> Path;
+    $static $method: "from_svg_d"(&str d) -> Result[Path, GraphicsError];          # SVG path-data grammar, all 20 commands
+}
+
+$enum: PathOp : u8 { Union, Intersect, Difference, Xor, ReverseDifference }
+
+$struct: StrokeStyle { float32 width <- 1.0; StrokeCap cap <- StrokeCap::Butt; StrokeJoin join <- StrokeJoin::Miter; float32 miter_limit <- 4.0; Option[$list[float32]] dash <- None; float32 dash_phase <- 0.0; }
+
+$enum: ShaderKind : u8 { Solid, LinearGradient, RadialGradient, TwoPointConical, SweepGradient, ImagePattern, Noise }
+$struct: GradientStop { float32 offset; LinearRgba color; }
+$struct: Paint {
+    PaintStyle style <- PaintStyle::Fill;
+    LinearRgba color <- LinearRgba(0.0, 0.0, 0.0, 1.0);
+    Option[Shader] shader <- None;
+    BlendMode blend <- BlendMode::SrcOver;
+    bool anti_alias <- true;
+    float32 alpha <- 1.0;
+    StrokeStyle stroke;
+    Option[ColorFilter] color_filter <- None;
+    Option[MaskFilter] mask_filter <- None;               # blur / emboss
+}
+
+$cls: "Canvas" {
+    $static $method: "for_framebuffer"(&mut FrameBuffer[LinearRgba] fb, ColorSpace cs <- ColorSpace::LinearSrgb) -> Canvas;
+    $mtd:"save"(&mut self) -> u32;          $mtd:"restore"(&mut self) -> Result[void, GraphicsError];       # unbalanced restore -> ERR_GFX_INVALID_PARAMETER
+    $mtd:"translate"(&mut self, float32 dx, float32 dy) -> void;   $mtd:"scale"(&mut self, float32 sx, float32 sy) -> void;
+    $mtd:"rotate"(&mut self, float32 radians) -> void;             $mtd:"concat"(&mut self, &Mat3x3 m) -> void;
+    $mtd:"clip_path"(&mut self, &Path p, bool aa <- true) -> void; $mtd:"clip_rect"(&mut self, AABB r) -> void;
+    $mtd:"draw_path"(&mut self, &Path p, &Paint paint) -> void;
+    $mtd:"draw_rect"(&mut self, AABB r, &Paint paint) -> void;     $mtd:"draw_round_rect"(&mut self, AABB r, float32 rx, float32 ry, &Paint paint) -> void;
+    $mtd:"draw_circle"(&mut self, Vec2 c, float32 r, &Paint paint) -> void;
+    $mtd:"draw_line"(&mut self, Vec2 a, Vec2 b, &Paint paint) -> void;
+    $mtd:"draw_image"(&mut self, &Image img, AABB dst, ImageFilter filter <- ImageFilter::Bilinear, &Paint paint) -> void;
+    $mtd:"draw_glyph_run"(&mut self, &GlyphRun run, Vec2 origin, &Paint paint) -> void;          # glyphs pre-shaped by the text layer
+    $mtd:"draw_shadow"(&mut self, &Path p, float32 blur_sigma, Vec2 offset, LinearRgba color) -> void;
+    $mtd:"save_layer"(&mut self, AABB bounds, &Paint paint) -> u32;                               # group opacity / blend isolation
+    $mtd:"flush_async"(&mut self) -> $handle[Result[void, GraphicsError]];                        # GPU backend: submit recorded display list
+}
+```
+
+Rules: coverage is analytic with exact area coverage for the CPU path (no supersampling noise: same result on every ISA); blending is in **premultiplied linear** space unless `ColorSpace::Srgb8Blend` is chosen explicitly (legacy-matching, documented as gamma-incorrect); `Path::flatten` uses Wang's bound so the maximum deviation is `<= tolerance_px`; the stroker emits `Miter` joins only while `miter_length / width <= miter_limit` (else `Bevel`), square/round caps extend by `width/2`, and a zero-length subpath with round/square cap renders a dot (SVG/PDF rule). Display lists recorded by the GPU backend are replayable and serializable (`Canvas::record() -> DisplayList`).
+
+## 12.2 Gradients, patterns, image filters
+
+`Shader::linear(p0, p1, &stops, TileMode)`, `radial(center, r, &stops, mode)`, `two_point_conical(c0, r0, c1, r1, ..)`, `sweep(center, start, end, ..)`, `image_pattern(&Image, TileMode, &Mat3x3)`, `perlin_noise(..)`. Gradient interpolation happens in the paint's color space; `interpolation: GradientSpace { Linear, Srgb, Oklab, Oklch }` selects perceptual blending (Oklab recommended for UI). Stops are sorted, `offset` clamped to `[0,1]`, duplicate offsets give hard steps.
+
+`ColorFilter`: `matrix(Mat4x5)`, `lighting`, `blend(color, mode)`, `table(lut)`, `compose`. `MaskFilter`: `blur(sigma, style in {Normal, Solid, Outer, Inner})` implemented as separable Gaussian (`3` box-filter passes when `sigma > 8`, exact kernel `radius = ceil(3 sigma)` below). `ImageFilter` graph (Skia `SkImageFilter` parity): `blur`, `drop_shadow`, `offset`, `morphology(dilate/erode)`, `color_filter`, `merge`, `blend`, `displacement_map`, `convolve_matrix(3x3, 5x5)`.
+
+## 12.3 Images (`$std::graphics::image`, Pillow/`image` crate/`ImageIO` parity)
+
+```vetra
+$enum: PixelFormat : u8 { Gray8, GrayAlpha8, Rgb8, Rgba8, Rgba16, Rgba16F, Rgba32F, Gray16, Gray32F, Rgb565, Bgra8, Cmyk8, YCbCr8, Lab32F }
+$enum: ResizeFilter : u8 { Nearest, Bilinear, Bicubic, Lanczos3, Mitchell, Box, Area, Hamming }
+$enum: ResampleMode : u8 { Separable, Direct }
+
+$struct: Image { u32 width; u32 height; PixelFormat format; $buf[u8] data; ColorSpace cs; Option[IccProfile] icc; Option[ExifBlock] exif; }
+
+$cls: "ImageOps" {
+    $static $method: "resize"(&Image src, u32 w, u32 h, ResizeFilter f <- ResizeFilter::Lanczos3, bool premultiply <- true) -> Result[Image, GraphicsError];
+    $static $method: "thumbnail"(&Image src, u32 max_w, u32 max_h) -> Result[Image, GraphicsError];     # keeps aspect, Area filter on downscale
+    $static $method: "crop"(&Image src, u32 x, u32 y, u32 w, u32 h) -> Result[Image, GraphicsError];
+    $static $method: "pad"(&Image src, u32 l, u32 t, u32 r, u32 b, LinearRgba color) -> Image;
+    $static $method: "rotate"(&Image src, float32 degrees, bool expand <- true, ImageFilter f <- ImageFilter::Bicubic, LinearRgba fill <- LinearRgba(0.0,0.0,0.0,0.0)) -> Image;
+    $static $method: "transpose_flip"(&Image src, FlipOp op) -> Image;                                    # FlipH, FlipV, Rotate90/180/270, Transpose, Transverse
+    $static $method: "convert"(&Image src, PixelFormat to, Option[&IccProfile] target) -> Result[Image, GraphicsError];
+    $static $method: "composite"(&mut Image dst, &Image src, i32 x, i32 y, BlendMode m <- BlendMode::SrcOver) -> void;
+    $static $method: "convolve"(&Image src, &Mat[float32] kernel, float32 scale <- 1.0, float32 offset <- 0.0) -> Image;
+    $static $method: "gaussian_blur"(&Image src, float32 sigma) -> Image;
+    $static $method: "unsharp_mask"(&Image src, float32 sigma, float32 amount, float32 threshold) -> Image;
+    $static $method: "median_filter"(&Image src, u32 radius) -> Image;
+    $static $method: "autocontrast"(&Image src, float32 cutoff_pct <- 0.0) -> Image;
+    $static $method: "equalize"(&Image src) -> Image;                                                    # histogram equalization (luma)
+    $static $method: "posterize"(&Image src, u8 bits) -> Image;   $static $method: "solarize"(&Image src, u8 threshold) -> Image;
+    $static $method: "adjust"(&Image src, float32 brightness, float32 contrast, float32 saturation, float32 gamma) -> Image;
+    $static $method: "histogram"(&Image src) -> $list[$arr[u32]];                                        # per channel, 256 bins (65536 for 16-bit)
+    $static $method: "dither"(&Image src, DitherKind k, u8 bits) -> Image;                               # FloydSteinberg, Bayer4x4, Bayer8x8, BlueNoise, None
+    $static $method: "quantize_palette"(&Image src, u16 colors, QuantMethod m) -> (Image, $list[Rgb8]);  # MedianCut, Octree, KMeansOklab
+    $static $method: "ssim"(&Image a, &Image b) -> Result[float64, GraphicsError];                       # Gaussian window 11, sigma 1.5
+    $static $method: "psnr"(&Image a, &Image b) -> Result[float64, GraphicsError];
+}
+```
+
+Numerics: resize runs two separable passes with a precomputed per-row/column weight table (support `a` = 1/2/3, scaled by `1/scale` when downscaling so downsizing is band-limited), accumulates in `f32` (`u8`/`u16` inputs linearized via the sRGB LUT when `premultiply` and color space is sRGB), and clamps/rounds-half-even on store. Premultiplied alpha is used for every filter so transparent edges never bleed. `rotate(90.0)` is lossless (exact pixel permutation). Decoders/encoders for PNG/JPEG/WebP/AVIF/TIFF/BMP/GIF/EXR/HDR are in [`std-file-media-formats-library.md`](../file/std-file-media-formats-library.md); `Image` is their common result type.
+
+## 12.4 Color management
+
+`ColorSpace { Srgb, LinearSrgb, DisplayP3, Rec2020, AdobeRgb, ProPhoto, Aces2065_1, AcesCg, Rec709, Oklab, Xyz, Lab }`, `TransferFn { Srgb, Gamma(f32), Pq, Hlg, Linear, Bt1886 }`. `ColorTransform::new(src, dst, intent in {Perceptual, RelativeColorimetric, Saturation, AbsoluteColorimetric}, black_point_comp)` builds a 3x3 matrix + 1D LUT chain (matrix/TRC ICC profiles) or a 3D LUT (`17^3` default, tetrahedral interpolation) for LUT-based ICC (v2/v4 `A2B0`); `ColorTransform::apply_span` is SIMD. Gamut mapping of out-of-gamut results: `GamutMap { Clip, Oklch_Chroma_Reduce (default), RelativeMinDe }`. HDR output: `tone_map_hdr(PqNits <- 203.0 reference white)` and `Rec2100Pq`/`Hlg` swapchain formats.
+
+```vetra
+$import: { $std::graphics; }
+
+$fn:"render_badge"(u32 w, u32 h) -> Result[Image, GraphicsError] {
+    $var: FrameBuffer[LinearRgba] fb <- FrameBuffer[LinearRgba]::new(w, h);
+    $var: Canvas cv <- Canvas::for_framebuffer(&mut fb, ColorSpace::LinearSrgb);
+    $var: Path star <- Path::from_svg_d("M50 5 L61 38 L95 38 L67 58 L78 92 L50 71 L22 92 L33 58 L5 38 L39 38 Z")?;
+    $var: Paint p <- Paint::default();
+    p.shader <- Some(Shader::linear(Vec2(0.0,0.0), Vec2(100.0,100.0),
+        [GradientStop{offset: 0.0, color: LinearRgba(1.0,0.8,0.1,1.0)}, GradientStop{offset: 1.0, color: LinearRgba(0.9,0.2,0.1,1.0)}], TileMode::Clamp));
+    cv.scale((w as float32) / 100.0, (h as float32) / 100.0);
+    cv.draw_shadow(&star, 2.0, Vec2(1.5, 2.0), LinearRgba(0.0,0.0,0.0,0.35));
+    cv.draw_path(&star, &p);
+    $ret ImageOps::convert(&fb.to_image(), PixelFormat::Rgba8, None);
+}
+
+$test: "canvas_even_odd_star_center_is_hole" {
+    $var: Path star <- Path::from_svg_d("M50 5 L79 95 L5 38 L95 38 L21 95 Z")?;
+    star.fill <- FillType::EvenOdd;
+    assert_false(star.contains(Vec2(50.0, 45.0)));          # pentagon core with even-odd
+    $var: Path w <- star.simplify();
+    assert_true(w.bounds().max.x <= 95.001);
+}
+
+$test: "image_resize_rotate90_is_lossless" {
+    $var: Image a <- gradient_image(64u, 32u);
+    $var: Image r <- ImageOps::transpose_flip(&a, FlipOp::Rotate90);
+    $var: Image back <- ImageOps::transpose_flip(&r, FlipOp::Rotate270);
+    assert_eq(back.data, a.data);
+}
+
+$bench: "resize_lanczos3_4k_to_1080p"(iterations: 20, warmup: 3) {
+    black_box(ImageOps::resize(&img4k, 1920u, 1080u, ResizeFilter::Lanczos3, true));
+}
+```
+
+---
+
+# 13. GPU RENDER HARDWARE INTERFACE & RENDER GRAPH (`$std::graphics::rhi`)
+
+OpenGL, Vulkan, Direct3D 12, Metal and WebGPU differ in ceremony but share one object model. `$std::graphics::rhi` is the portable layer under `$std::disp` swapchains, `PathTracerPipeline` on GPU, the GPU rasterizer and the upscalers. **Every submission is asynchronous**; completion is a `Fence` that raises `$intr` (Section 11.1).
+
+## 13.1 Object model and API mapping
+
+| Vetra object | Vulkan | D3D12 | Metal | WebGPU | OpenGL |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Device` | `VkDevice` | `ID3D12Device` | `MTLDevice` | `GPUDevice` | context |
+| `Queue` (`Graphics`/`Compute`/`Transfer`) | `VkQueue` | command queue | `MTLCommandQueue` | `GPUQueue` | single implicit |
+| `Buffer`, `Texture`, `Sampler`, `TextureView` | `VkBuffer`/`VkImage`/`VkSampler`/`VkImageView` | resource + descriptors | `MTLBuffer`/`MTLTexture` | `GPUBuffer`/`GPUTexture` | `glBuffer`/`glTexture` |
+| `RenderPipeline`, `ComputePipeline` | `VkPipeline` | PSO | `MTLRenderPipelineState` | `GPURenderPipeline` | program + state |
+| `BindGroupLayout`, `BindGroup` | descriptor set (layout) | root signature + tables | argument buffer | `GPUBindGroup` | uniform/texture units |
+| `CommandEncoder` -> `CommandBuffer` | `VkCommandBuffer` | command list | `MTLCommandBuffer` | `GPUCommandEncoder` | immediate calls (emulated by recording) |
+| `Fence`, `Semaphore` (timeline) | `VkFence`/timeline semaphore | `ID3D12Fence` | `MTLSharedEvent` | `onSubmittedWorkDone` | `glFenceSync` |
+| Barriers / resource states | pipeline barriers, layouts | resource barriers | automatic hazard tracking | automatic | memory barriers |
+| `Swapchain` (`$std::disp`) | `VkSwapchainKHR` | `IDXGISwapChain` | `CAMetalLayer` | canvas context | default framebuffer |
+
+Backends compiled per target: `Vulkan` (Linux/Windows/Android), `D3d12` (Windows), `Metal` (macOS/iOS), `WebGpu` (browser/WASM), `GlCore45` (legacy), `Software` (the CPU rasterizer of Section 4, always available, bit-exact reference). `BackendKind::Auto` picks the first available in that order; absent backend -> `ERR_GFX_BACKEND_UNAVAILABLE`.
+
+## 13.2 API
+
+```vetra
+$enum: BackendKind : u8 { Auto = 0, Vulkan = 1, D3d12 = 2, Metal = 3, WebGpu = 4, GlCore45 = 5, Software = 6 }
+$enum: QueueKind : u8 { Graphics = 0, Compute = 1, Transfer = 2 }
+$enum: TextureFormat : u8 { R8Unorm, Rg8Unorm, Rgba8Unorm, Rgba8Srgb, Bgra8Unorm, R16Float, Rgba16Float, R32Float, Rgba32Float, Rg11B10Float, Rgb10A2Unorm, Depth32Float, Depth24Stencil8, Bc1, Bc3, Bc4, Bc5, Bc6hUfloat, Bc7, Etc2Rgba8, Astc4x4, Astc6x6, Astc8x8 }
+$enum: BufferUsage : u16 { Vertex = 1, Index = 2, Uniform = 4, Storage = 8, CopySrc = 16, CopyDst = 32, Indirect = 64, AccelStruct = 128 }   # bit flags, OR-combinable
+$enum: LoadOp : u8 { Load, Clear, DontCare }
+$enum: StoreOp : u8 { Store, Discard }
+
+$struct: BufferDesc { u64 size; u32 usage; $vmem_tier tier <- $vmem.$tier1_vram; bool mapped_at_creation <- false; }
+$struct: TextureDesc { u32 width; u32 height; u32 depth_or_layers <- 1u; u8 mips <- 1u; u8 samples <- 1u; TextureFormat format; u32 usage; }
+
+$cls: "Device" {
+    $static $method: "create_async"(BackendKind kind, Option[&GpuGraphicsCapabilities] caps <- None, bool validation <- false) -> $handle[Result[Device, GraphicsError]];
+    $mtd:"create_buffer"($self_ref, &BufferDesc d) -> Result[Buffer, GraphicsError];
+    $mtd:"create_texture"($self_ref, &TextureDesc d) -> Result[Texture, GraphicsError];
+    $mtd:"create_render_pipeline"($self_ref, &RenderPipelineDesc d) -> Result[RenderPipeline, GraphicsError];
+    $mtd:"create_compute_pipeline"($self_ref, &ComputePipelineDesc d) -> Result[ComputePipeline, GraphicsError];
+    $mtd:"create_fence"($self_ref) -> Fence;
+    $mtd:"queue"($self_ref, QueueKind k) -> Queue;
+    $mtd:"write_buffer_async"($self_ref, &Buffer b, u64 offset, Span[u8] data) -> $handle[Result[void, GraphicsError]];   # via staging $tier2_dram + DMA
+    $mtd:"read_buffer_async"($self_ref, &Buffer b, u64 offset, u64 len) -> $handle[Result[$buf[u8], GraphicsError]];
+    $mtd:"memory_stats"($self_ref) -> DeviceMemoryStats;                 # bytes per tier, fragmentation, residency
+}
+
+$cls: "Queue" {
+    $mtd:"submit_async"($self_ref, &$list[CommandBuffer] cmds, &$list[Fence] wait, &$list[Fence] signal) -> $handle[Result[void, GraphicsError]];
+}
+
+$cls: "Fence" {
+    $mtd:"wait_async"($self_ref, u64 value, u64 timeout_ns <- 0u64) -> $handle[Result[void, GraphicsError]];   # ERR_GFX_TIMEOUT on expiry
+    $mtd:"completed_value"($self_ref) -> u64;                                                                   # atomic load, non-blocking
+}
+
+$cls: "CommandEncoder" {
+    $mtd:"begin_render_pass"(&mut self, &RenderPassDesc d) -> RenderPassEncoder;
+    $mtd:"begin_compute_pass"(&mut self) -> ComputePassEncoder;
+    $mtd:"copy_buffer_to_buffer"(&mut self, &Buffer src, u64 so, &Buffer dst, u64 dof, u64 len) -> void;
+    $mtd:"copy_buffer_to_texture"(&mut self, &Buffer src, &Texture dst, &TextureCopyRegion r) -> void;
+    $mtd:"blit_generate_mips"(&mut self, &Texture t) -> void;
+    $mtd:"finish"(self) -> Result[CommandBuffer, GraphicsError];       # validation layer reports ERR_GFX_RESOURCE_STATE here
+}
+```
+
+Shaders are Vetra compute/graphics kernels compiled by the backend to SPIR-V / DXIL / MSL / WGSL / PTX / AMDGPU ISA by the Vetra GPU code generators of the bootstrap docs (never through a foreign compiler at run time).
+
+> **PENDING CONVENTION (R2-E3-06)**: shader entry-point marking (`@vertex`, `@fragment`, `@compute` or an attribute `@shader(stage)`), resource-binding attributes (`@group`, `@binding`) and a `$kernel` declaration are not defined by the conventions; C/GLSL use `main` plus layout qualifiers, HLSL semantics, WGSL `@vertex/@group/@binding`, Rust-GPU `#[spirv(..)]`, CUDA `__global__`. Proposed: `@shader(stage: vertex|fragment|compute)` and `@binding(group, index)` on `$fn` parameters; `RenderPipelineDesc` holds `Fn` references until then.
+
+## 13.3 Render graph (frame graph)
+
+`RenderGraph` records passes with declared reads/writes (`TextureHandle`/`BufferHandle`), then **compiles**: (1) culls passes whose outputs are unused, (2) topologically sorts, (3) inserts the minimal barriers/layout transitions, (4) aliases transient textures with disjoint lifetimes into shared `$tier1_vram` heaps (greedy interval coloring; typical saving 40-60% of G-buffer memory), (5) schedules independent passes on the async-compute queue (`QueueKind::Compute`) with timeline-fence waits. Execution returns a `$handle[Result[FrameStats, GraphicsError]]`. The `graphics_frame_render_fsm` of Section 9 drives one `RenderGraph` per frame.
+
+```vetra
+$cls: "RenderGraph" {
+    $static $method: "new"(&Device dev) -> RenderGraph;
+    $mtd:"import_texture"(&mut self, &Texture t, ResourceState initial) -> TextureHandle;
+    $mtd:"create_transient"(&mut self, &TextureDesc d) -> TextureHandle;                     # lifetime = first..last use
+    $mtd:"add_pass"(&mut self, str name, QueueKind q, &$list[TextureHandle] reads, &$list[TextureHandle] writes, Fn[void(&mut CommandEncoder)] record) -> void;
+    $mtd:"compile"(self) -> Result[CompiledGraph, GraphicsError];
+    $mtd:"execute_async"($self_ref, &CompiledGraph g, &Queue q) -> $handle[Result[FrameStats, GraphicsError]];
+}
+```
+
+## 13.4 Worked example: GPU compute pass writing a texture, async readback
+
+```vetra
+$import: { $std::graphics; $std::graphics::rhi; }
+
+$fn:"gpu_blur_and_read"(&Image src) -> Result[$buf[u8], GraphicsError] {
+    $var: Device dev <- $await Device::create_async(BackendKind::Auto, None, false)?;
+    $var: TextureDesc td <- TextureDesc { width: src.width, height: src.height, depth_or_layers: 1u, mips: 1u8, samples: 1u8,
+                                         format: TextureFormat::Rgba8Unorm, usage: 0x5u32 };      # 0x1 sampled | 0x4 storage
+    $var: Texture tex <- dev.create_texture(&td)?;
+    $await dev.write_buffer_async(&staging_for(&dev, src)?, 0u64, src.data.as_span())?;
+    $var: RenderGraph g <- RenderGraph::new(&dev);
+    $var: TextureHandle h <- g.import_texture(&tex, ResourceState::Undefined);
+    g.add_pass("blur", QueueKind::Compute, [h], [h], |enc| { enc.begin_compute_pass().dispatch(blur_pipeline(&dev)?, src.width / 8u, src.height / 8u, 1u); });
+    $var: CompiledGraph cg <- g.compile()?;
+    $await g.execute_async(&cg, &dev.queue(QueueKind::Compute))?;
+    $ret $await dev.read_buffer_async(&readback_of(&tex), 0u64, (src.width * src.height * 4u) as u64);
+}
+```
+
+---
+
+# 14. MATH, COLOR, TEXTURE-COMPRESSION & MESH-I/O COMPLETION
+
+## 14.1 GLM / DirectXMath / `glam` parity (`$std::graphics::math`)
+
+Types added to Section 2: `Mat2x2`, `Mat3x3`, `Mat4x4` (column-major, `@align(16)` columns), `Vec2i/3i/4i`, `Vec2u/3u/4u`, `Vec2d/3d/4d` (`float64`), `Quatd`, `Transform { Vec3 translation; Quat rotation; Vec3 scale; }`, `Plane { Vec3 n; float32 d; }`, `Triangle`, `Capsule`, `Line3`, `Rect`, `Rgb8`, `Rgba8`, `Half` (`float16`).
+
+| Group | Functions |
+| :--- | :--- |
+| vectors | `dot`, `cross`, `normalize` (zero vector -> zero, no NaN), `length`, `length_sq`, `distance`, `reflect`, `refract(eta)`, `lerp`, `smoothstep`, `clamp`, `min/max`, `abs`, `floor/ceil/fract`, `mod`, `step`, `faceforward`, `project_on`, `reject_from`, `angle_between`, `barycentric(p,a,b,c)`, `orthonormal_basis(n)` (Duff et al. branchless) |
+| matrices | `mul`, `transpose`, `determinant`, `inverse` (closed-form 2/3/4; `Option` on `|det| < eps`), `inverse_affine`, `trs(t, r, s)`, `decompose(&Mat4x4) -> Option[Transform]`, `normal_matrix`, `look_at_lh/rh`, `perspective_rh_zo/rh_no/lh_zo`, `perspective_reverse_z_finite`, `orthographic_lh/rh_no`, `frustum`, `infinite_perspective`, `viewport`, `unproject(winxyz, mvp, viewport)`, `project`, `pick_ray(px, py, inv_vp)` |
+| quaternions | `from_axis_angle`, `from_euler(order)`, `to_euler(order)`, `from_rotation_arc(a,b)`, `from_mat3`, `to_mat3`, `slerp`, `nlerp`, `squad`, `conjugate`, `inverse`, `rotate(v)`, `angle`, `axis`, `look_rotation(fwd, up)`, `swing_twist(axis)` |
+| conventions | handedness and depth range are explicit in names (`_rh_zo` = right-handed, `[0,1]` depth); no function depends on a global convention flag |
+| numerics | all `f32` ops are IEEE-754 round-to-nearest, no fast-math reassociation, so results are identical on x86-64 AVX2/AVX-512 and ARM64 NEON; FMA is **not** contracted unless the function is documented `_fast` (`normalize_fast` uses `rsqrt` + one Newton step, relative error `<= 2^-22`) |
+
+Geometry predicates: `ray_aabb`, `ray_sphere`, `ray_plane`, `ray_triangle_mt`, `ray_triangle_watertight`, `aabb_aabb`, `sphere_sphere`, `obb_obb` (SAT, 15 axes), `frustum_aabb` (p-vertex test), `triangle_triangle` (Moller 1997), `closest_point_triangle` (Ericson), `segment_segment_distance`, `point_in_polygon` (winding), `convex_hull_2d` (Andrew monotone chain, `O(n log n)`), `polygon_area/centroid`, `minimum_bounding_circle` (Welzl, expected `O(n)`), `triangulate_polygon` (ear-clipping with holes, `O(n^2)`, or constrained Delaunay `O(n log n)`).
+
+## 14.2 Texture compression (`$std::graphics::texture`)
+
+| Format | Block | bits/px | Encoder | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `Bc1`/`Bc2`/`Bc3` (DXT1/3/5) | 4x4 / 8 or 16 B | 4 / 8 | range-fit + cluster-fit | `Bc1` punch-through alpha |
+| `Bc4`/`Bc5` | 4x4 / 8, 16 B | 4 / 8 | min-max + refinement | single/dual channel (normal maps `Bc5`) |
+| `Bc6h` | 4x4 / 16 B | 8 | 14-mode HDR | unsigned/signed half |
+| `Bc7` | 4x4 / 16 B | 8 | 8-mode, partition search (quality levels 0..5) | high quality LDR |
+| `Etc2Rgba8` | 4x4 / 16 B | 8 | | mobile GL ES 3.0 |
+| `Astc4x4..12x12` | variable | 8..0.89 | color-endpoint search, weights quantization | LDR/HDR profiles |
+
+`TextureCodec::encode_async(&Image, TextureFormat, quality, srgb) -> $handle[Result[$buf[u8], GraphicsError]]` runs block-parallel on `$worker_pool`; `decode` is the reference decoder (bit-exact against the format specs). Mip generation: `generate_mips(&Image, MipFilter { Box, Kaiser, Lanczos3 }, normal_map: bool, alpha_coverage_preserve: bool)`; sRGB textures are filtered in linear space; normal maps are renormalized per level.
+
+## 14.3 Mesh and scene I/O completion (`$std::graphics::mesh`)
+
+| Format | Read | Write | Details |
+| :--- | :--- | :--- | :--- |
+| Wavefront `.obj` + `.mtl` | yes | yes | `v/vt/vn/f`, negative indices, groups/objects/smoothing groups, n-gon faces triangulated by ear clipping, `usemtl` materials; MTL `Kd Ks Ns d map_*` -> PBR via documented mapping |
+| `.ply` ASCII / binary LE / BE | yes | yes | arbitrary vertex/face properties preserved as attribute columns, list properties with any count/index type |
+| `.stl` ASCII / binary | yes | yes | binary 80 B header + `u32` count validated against file length; vertices welded on request (STL stores none) |
+| glTF 2.0 `.gltf`/`.glb` | yes | yes | accessors with `byteStride`, sparse accessors, `KHR_materials_{unlit,clearcoat,sheen,transmission,volume,ior,specular,emissive_strength}`, `KHR_texture_transform`, `KHR_draco_mesh_compression` (decode), `EXT_meshopt_compression` (decode), `KHR_mesh_quantization`, `EXT_texture_webp`; skins, morph targets, animations (`translation/rotation/scale/weights`, `LINEAR/STEP/CUBICSPLINE`) |
+| OFF / `.3mf` / `.usd` | OFF yes; `.3mf` yes (zip via archive lib) | OFF, `.3mf` | USD: N-A (full scene description runtime out of scope) |
+| FBX / Collada | N-A | N-A | proprietary / legacy; convert to glTF offline |
+
+Mesh operations beyond Section 9: `weld_vertices(eps)`, `compute_normals(angle_weighted: bool, smoothing_angle)`, `compute_tangents_mikktspace`, `flip_winding`, `remove_degenerate_triangles`, `fill_holes` (ear-clipping on boundary loops), `remesh_isotropic(target_edge_len, iterations)`, `unwrap_uv(UvMethod { LSCM, ABF, Xatlas_Charts })`, `bake_ao(rays, max_dist)`, `meshlets(max_verts=64, max_tris=124)` (GPU mesh-shader clusters), `generate_lods(ratios)` via QEM, `boolean(&IndexedMesh, MeshBool)` (exact predicates, `Union/Intersect/Difference`), `closest_point(&BvhTree, p)`, `signed_distance_field(&IndexedMesh, voxel, band)` (fast sweeping), `voxelize(conservative: bool)`.
+
+```vetra
+$test: "mesh_stl_binary_length_is_validated" {
+    $var: $buf[u8] bad <- stl_bytes_with_declared_triangles(100u32, 10u32);       # header says 100, body holds 10
+    $match: IndexedMesh::from_stl_bytes(&bad) {
+        Err(e) => assert_eq(e, GraphicsError::ERR_GFX_FORMAT_PARSE),
+        Ok(_)  => $fail("length mismatch must be rejected"),
+    }
+}
+
+$test: "math_inverse_affine_matches_general_inverse" {
+    $var: Mat4x4 m <- trs(Vec3(1.0, 2.0, 3.0), Quat::from_axis_angle(Vec3(0.0, 1.0, 0.0), 0.7), Vec3(2.0, 2.0, 2.0));
+    $var: Mat4x4 a <- inverse_affine(&m);
+    assert_true(max_abs_diff(&mul(&m, &a), &Mat4x4::identity()) < 1.0e-5);
+}
+
+$bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
+    black_box(BvhTree::build_sah_binned(&mesh_1m, 16));
+}
+```
+
+---
+
+# 15. REFERENCE ADDENDUM: API CONTRACTS, PARITY MAP, EDGE CASES & TEST GUIDANCE
+
+## 15.1 Cross-Language Parity Map
 
 | Capability | C / C++ (GLM / Embree / PBRT / OptiX) | Python (`trimesh` / `taichi` / `mitsuba`) | Rust (`glam` / `parry` / `nannou`) | Java (JOML / LWJGL) | Vetra `$std::graphics` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -639,32 +1020,47 @@ $pipeline: ($name <- "adaptive_vfg_render_pl"; $threading <- MIME; $pipelining <
 | BVH & Path Tracing | Intel `Embree`, `pbrt-v4` | `mitsuba3` | `bvh`, `tray_tracer` | `Sunflow` | `BvhTree`, `PacketMbvh8`, `PathTracerPipeline`, `DisneyPrincipledMaterial`, `SvgfDenoiser` |
 | Neural upscaling & VFG | NVIDIA Streamline / AMD FidelityFX | custom | custom | custom | `GpuCapsDetector`, `DlssUpscaler`, `DlssRayReconstruction`, `FsrUpscaler`, `VariableFrameGenerator` |
 | Rigging, IK & Cloth | `ozz-animation`, PhysX | `pybullet` | `fyrox-animation` | custom | `SkeletonRig` (DQS), `FabrikIkSolver`, `SpringSolver`, `XpbdClothSolver` |
+| 2D vector canvas | Cairo `cairo_t`, Skia `SkCanvas`, Qt `QPainter` | `pycairo`, `skia-python`, `Pillow ImageDraw`, `matplotlib` Agg | `tiny-skia`, `vello`, `piet` | Java2D `Graphics2D` | `Canvas`, `Path`, `Paint`, `Shader` (Section 12) |
+| Image processing | libvips, stb_image_resize | `Pillow ImageOps/ImageFilter`, `scikit-image` | `image`, `imageproc`, `fast_image_resize` | `BufferedImage`, `ImageIO` | `ImageOps`, `ColorTransform` (Section 12.3-12.4) |
+| GPU API | Vulkan / D3D12 / Metal / OpenGL | `wgpu-py`, `moderngl`, `vulkan` | `wgpu`, `ash`, `glow` | LWJGL, JOGL | `rhi::Device`, `Queue`, `Fence`, `RenderGraph` (Section 13) |
+| Texture compression | `bc7enc`, `astcenc`, `basis_universal` | `texture2ddecoder` | `texpresso`, `intel_tex` | n/a | `TextureCodec` (Section 14.2) |
+| Math library | GLM, DirectXMath | `numpy-quaternion`, `pyrr` | `glam`, `nalgebra` | JOML | Section 2 + 14.1 |
+| Graphviz / Mermaid / matplotlib concepts | Graphviz `libcgraph` | `matplotlib`, `graphviz` | `plotters`, `layout` | JFreeChart | diagram layout = [`std-flowchart-library.md`](std-flowchart-library.md); charts = [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md) over `Canvas` (N-A as a separate chart API here) |
 
-## 11.2 Contract Matrix
+## 15.2 Contract Matrix
 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `BvhTree::build_sah_binned` / `pack_mbvh8` | `O(N log N)` build; `O(log N)` 8-wide SIMD ray | Contiguous 64B-aligned `$arr` in `$tier1_vram` / `$tier2_dram` | Concurrent ray queries safe (`&self`) | `Result<..., string>` (empty mesh) |
+| `BvhTree::build_sah_binned` / `pack_mbvh8` | `O(N log N)` build; `O(log N)` 8-wide SIMD ray | Contiguous 64B-aligned `$arr` in `$tier1_vram` / `$tier2_dram` | Concurrent ray queries safe (`&self`) | `Result[..., GraphicsError]` (`ERR_GFX_EMPTY_INPUT`) |
 | `MarchingCubes3D::extract` | `O(V_x · V_y · V_z)` cells | Returns owned `IndexedMesh` (`weld_vertices: true` hashes corners) | Parallel cell evaluation on `$tc` | — |
-| `PathTracerPipeline::render_tiles` | `O(pixels · spp · bounces · log N)` | Mutates `&mut FrameBufferHdr` in `$tier3_gpuram` | Tile-parallel (`MIME`) across GPU SMs / CPU SIMD | — |
-| `SvgfDenoiser::filter_atrous` | `O(iterations · pixels)` | Ping-pong `$pbuf` / `$tier3_gpuram` history buffers | Single pipeline stream | — |
-| `VariableFrameGenerator::generate_and_present` | `O(pixels)` optical flow + synthesis | Reads `prev_hudless` & `upscaled_hdr`; presents to `&mut Swapchain` | Presentation thread | `Result<VfgFrameDecision, string>` |
+| `PathTracerPipeline::render_tiles` | `O(pixels · spp · bounces · log N)` | Mutates `&mut FrameBufferHdr` in `$tier1_vram` | Tile-parallel (`MIME`) across GPU SMs / CPU SIMD | — |
+| `SvgfDenoiser::filter_atrous` | `O(iterations · pixels)` | Ping-pong `$pbuf` / `$tier1_vram` history buffers | Single pipeline stream | — |
+| `VariableFrameGenerator::generate_and_present` | `O(pixels)` optical flow + synthesis | Reads `prev_hudless` & `upscaled_hdr`; presents to `&mut Swapchain` | Presentation thread | `Result[VfgFrameDecision, GraphicsError]` |
 | `SkeletonRig::solve_ik_fabrik` | `O(iters · chain_len)` | Mutates joint transforms in-place | Exclusive `&mut self` | — |
 
-## 11.3 Edge Cases & Rendering Invariants
+## 15.3 Edge Cases & Rendering Invariants
 
 1. **Scene-cut bypass in `VariableFrameGenerator`**: when optical-flow motion vectors exceed the disocclusion threshold (hard camera cut), `VFG` sets `N_t = 0` and presents the native frame directly to prevent ghosting artifacts.
 2. **Ray-epsilon & self-intersection**: `WhittedRayTracer` and `PathTracerPipeline` offset shadow/bounce ray origins by `1e-4` along the geometric normal to prevent shadow acne on grazing triangles.
 3. **Degenerate Bézier / zero-length tangents**: `ArcLengthTable::t_at_fraction` clamps `fraction` to `[0.0, 1.0]` and handles zero-length control polygons without division by zero.
 4. **Quaternion antipodal hemisphere in DQS**: `SkeletonRig::skin_mesh_dqs` aligns dual-quaternion signs (`dot(q_0, q_i) >= 0`) before blending to prevent candy-wrapper collapse at `180°` joint twists.
 5. **`MarchingCubes3D` empty bounds / too-coarse `voxel_size`**: if no isosurface zero-crossing exists inside `bounds`, `extract` returns an empty `IndexedMesh` (`0` triangles) cleanly.
+6. **Device loss**: any `*_async` GPU handle may complete with `ERR_GFX_DEVICE_LOST`; the `Device` and every object created from it become invalid (use after loss returns the same error, never UB); the application recreates the device and re-uploads from retained CPU/`$tier2_dram` data.
+7. **Out-of-memory fallback**: `create_texture`/`create_buffer` in `$tier1_vram` failing with `ERR_GFX_OUT_OF_MEMORY` may be retried by the caller with a smaller `mips`/format or in `$tier2_dram` (host-visible); the library never silently demotes.
+8. **Blend determinism**: CPU compositing uses exact rational rounding (`(a*b + 127) / 255` style with the Blinn correction) so `u8` results are identical on every ISA; GPU results may differ by 1 ULP-level and are compared with tolerance in cross-backend tests.
+9. **Path degeneracies**: zero-area closed paths fill nothing; zero-length stroked segments draw caps only for round/square; NaN coordinates make the whole `draw_path` a no-op and return `ERR_GFX_DEGENERATE_GEOMETRY` from the checked `try_draw_path`.
+10. **Resize edge**: `resize` to the same size returns a copy; `w == 0 || h == 0` -> `ERR_GFX_INVALID_PARAMETER`; 16-bit and float images are never quantized through 8 bits.
+11. **Texture encode**: dimensions need not be multiples of the block size (edge blocks replicate edge texels); `Bc6h` input must be finite (NaN -> `ERR_GFX_NUMERIC`).
 
-## 11.4 Performance, Platform & Test Guidance
+## 15.4 Performance, Platform & Test Guidance
 
 - **Vendor Backend Dispatch**: `GpuCapsDetector::query_primary()` selects `DlssUpscaler` / `DlssRayReconstruction` on NVIDIA Tensor/RT/OFA hardware and `FsrUpscaler` (WMMA/AsyncFlow) on AMD RDNA3/4, falling back to spatial Lanczos/RCAS on software/CPU targets.
 - **Testing & Benchmarks**:
   - **Watertightness & Euler characteristic**: verify `MarchingCubes3D::extract(..., weld_vertices: true)` on a closed `SdfField3D::sphere` yields a manifold `HalfEdgeMesh` with zero boundary edges.
   - **Energy conservation & furnace test**: verify `DisneyPrincipledMaterial` with unit white albedo under a uniform white environment passes the white-furnace energy conservation test within `1e-3`.
   - **Benchmarks**: measure Mrays/s for `PacketMbvh8` traversal, ms/frame for `SvgfDenoiser::filter_atrous(5)`, and frame-pacing jitter (`us`) under `VfgGenerationMode::AdaptiveVrrTarget`.
+- **Cross-backend conformance**: render the same scene on `Software` (reference) and each GPU backend; compare with SSIM `>= 0.995` and mean absolute error `<= 1/255` on `Rgba8`; the `Software` result is the golden image.
+- **Not provided**: OpenGL immediate mode (`glBegin/glEnd`), fixed-function pipeline, Vulkan raw `VkStructureType` chains (hidden behind descriptors), CUDA/OptiX-specific APIs (vendor paths are inside `PathTracerPipeline`/upscalers), matplotlib's stateful `pyplot` interface, Pillow's `ImageFont`/text layout (text shaping is the text layer; `Canvas::draw_glyph_run` consumes shaped glyphs), FBX/Collada, USD.
+
 - **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
 

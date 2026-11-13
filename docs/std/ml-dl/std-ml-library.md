@@ -4,6 +4,9 @@
 - **NOTE**: **`std-ml`** is structured as a modular **6-file Standard Library Package Collection** providing complete **Python `scikit-learn` (`sklearn`)** class and functional parity across **Base Estimator Traits & Utils**, **Preprocessing, Imputation, Feature Extraction & Selection**, **Linear Models, GLMs, Isotonic, SVM, Kernel Approximation, Neighbors, Naive Bayes, Discriminant Analysis, Gaussian Processes & Cross-Decomposition**, **Decision Trees, Random Forests, Gradient/Histogram Boosting, Stacking/Voting Ensembles, Multi-Class/Multi-Output, Semi-Supervised, Dummy & MLP/RBM Models**, **Clustering, Biclustering, Gaussian Mixtures, Covariance Estimators, Decomposition/Matrix Factorization, Manifold Learning & Random Projections**, and **Pipelines, `ColumnTransformer`, Cross-Validation Splitters/Search, Metrics, Calibration, Model Inspection & Synthetic/Built-In Datasets**—powered natively by [`$std::linalg`](../math/std-matrix-tensor-library.md), [`$std::advmath`](../math/std-advanced-math-library.md), [`$std::dataframe`](../db/std-dataframe-library.md), [`$std::algo`](../core/std-algo-library.md), [`$std::routines`](../core/std-routines-library.md), and [`$std::flowchart`](../graphics-flow/std-flowchart-library.md). For Vetra-native model serialization (`.vml`, `.vts`, `.vtm`, `.vpl`, `.vckpt`), see [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+- **NOTE (execution model, Hyper-Async)**: every estimator method in the `std-ml` collection is class `COMPUTE` (runs on the calling routine and never parks it) except work-farming calls (`n_jobs != 1`, CV folds, grid-search candidates, model persistence), which are `ASYNC` and have an `*_async` twin returning `$handle[Result[T, MlError]]` that completes via `$intr_cycle`. A synchronous-looking name on an `ASYNC` call is sugar for `x_async(...).await?` on the calling routine. **No API of this package is a `SYNC-GATE`**; the only gates touched indirectly are the TLB/page-table commit when a `$vmem` slab grows and the atomic `__pipeline__` slot commit when a fit is scheduled on a `$pl`, both engine-owned. See Section 2.1.
+- **NOTE (error band)**: this document owns `MlError` (`@error_band("E9600..E9619")`). The other `std-ml` members own their own slices (`ClusterManifoldError` `E9570..E9599`, `TreeEnsembleError` `E9620..E9639`, `MlEvalError` `E9660..E9669`, `LinearNeighborsError` `E9690..E9699`; the preprocessing member owns `PreprocError` `E9540..E9569`). Section 2.7 lists the full table.
+- **NOTE (receiver notation)**: signatures here keep the dominant `&self` / `mut &self` method form (gap `R2-A5-02`: conventions define no receiver notation yet). Closure literals (`|x| ...`) are treated as anonymous `$fn` (gap `R2-A3-12`).
 
 ---
 
@@ -121,10 +124,29 @@ $enum: OutputFormat  { DefaultArray, PandasDataFrame, PolarsOrArrow }
 $enum: DisplayMode   { Text, Diagram }
 
 @error_band("E9600..E9619")
-$enum: MlError {
-    NotFittedError, ConvergenceWarning, DataConversionWarning,
-    FitFailedWarning, UndefinedMetricWarning, EfficiencyWarning,
-    DimensionMismatchError, NaNOrInfInputError, InvalidParameterError
+$enum: MlError : uint16 {
+    # Legacy names kept verbatim: they are cited by the sibling std-ml members (MlError::NotFittedError, ...)
+    NotFittedError          = 9600,   # predict/transform/score/attribute access before fit (check_is_fitted)
+    ConvergenceWarning      = 9601,   # solver hit max_iter without meeting tol; error only with strict_convergence
+    DataConversionWarning   = 9602,   # implicit dtype/shape conversion (e.g. column-vector y -> 1-d)
+    FitFailedWarning        = 9603,   # one CV fit failed and error_score != "raise"
+    UndefinedMetricWarning  = 9604,   # precision/recall with zero denominator, R^2 with n < 2
+    EfficiencyWarning       = 9605,   # sparse<->dense round trip, O(n^2) pairwise on very large n
+    DimensionMismatchError  = 9606,   # X.cols != n_features_in_, X.rows != y.len
+    NaNOrInfInputError      = 9607,   # NaN/Inf in X/y and tag allow_nan == false
+    InvalidParameterError   = 9608,   # constructor / set_params value outside its declared domain
+    # New symbolic members (ERR_ML_*): sequential from 9609
+    ERR_ML_SPARSE_UNSUPPORTED   = 9609,  # CsrMat/CscMat given to an estimator whose InputTags.sparse == false
+    ERR_ML_TARGET_TYPE_MISMATCH = 9610,  # type_of_target(y) not accepted (e.g. "continuous" given to a classifier)
+    ERR_ML_INCONSISTENT_LENGTH  = 9611,  # check_consistent_length: arrays disagree on first dimension
+    ERR_ML_METADATA_ROUTING     = 9612,  # metadata routing enabled and a consumer/router mismatch was found
+    ERR_ML_UNSET_METADATA       = 9613,  # a metadata key was passed but no consumer requested it (UnsetMetadataPassedError)
+    ERR_ML_NOT_PSD              = 9614,  # kernel / covariance matrix has a negative eigenvalue below -tol (PositiveSpectrumWarning escalated)
+    ERR_ML_VERSION_MISMATCH     = 9615,  # estimator loaded from a .vml written by a different std-ml minor version (InconsistentVersionWarning)
+    ERR_ML_UNKNOWN_ESTIMATOR    = 9616,  # all_estimators filter / registry lookup by name found nothing
+    ERR_ML_CONFIG_INVALID       = 9617,  # SklearnGlobalConfig field out of range (e.g. working_memory_mib == 0)
+    ERR_ML_ESTIMATOR_CHECK      = 9618,  # check_estimator conformance failure (carries the check name)
+    ERR_ML_CANCELLED            = 9619   # *_async handle dropped / cancelled at an iteration boundary
 }
 
 $struct: InputTags {
@@ -179,6 +201,7 @@ $trait: BaseEstimator {
     $fn:"set_params"(mut &self, $dict[String, Any] params) -> Result[void, MlError];
     $fn:"$sklearn_tags"(&self) -> EstimatorTags;
     $fn:"set_output"(mut &self, OutputFormat transform <- OutputFormat::DefaultArray) -> void;
+    $fn:"clone_unfitted"(&self) -> Self;                       # hyperparameters only; learned `*_` attributes are not copied
 }
 
 $trait: ClassifierMixin: BaseEstimator {
@@ -213,6 +236,7 @@ $trait: OutlierMixin: BaseEstimator {
 $trait: MetaEstimatorMixin: BaseEstimator {}
 $trait: BiclusterMixin: BaseEstimator { $fn:"get_indices"(&self, usize i) -> ($arr[usize] rows, $arr[usize] cols); $fn:"get_shape"(&self, usize i) -> (usize n_rows, usize n_cols); }
 $trait: MultiOutputMixin: BaseEstimator {}
+$trait: OneToOneFeatureMixin: BaseEstimator { $fn:"get_feature_names_out"(&self, Option[&$list[String]] input_features <- None) -> $list[String]; }   # n_features_out == n_features_in
 $trait: ClassNamePrefixFeaturesOutMixin: BaseEstimator { $fn:"get_feature_names_out"(&self, Option[&$list[String]] input_features <- None) -> $list[String]; }
 
 $cls: "SklearnUtils" {
@@ -230,6 +254,7 @@ $cls: "SklearnUtils" {
     $mtd: "resample"(const &Mat[float64] X, Option[usize] n_samples <- None, bool replace <- true, Option[&$arr[i64]] stratify <- None, Option[u64] random_state <- None) -> Mat[float64];
     $mtd: "set_config"(SklearnGlobalConfig cfg) -> void;
     $mtd: "get_config"() -> SklearnGlobalConfig;
+    $mtd: "config_context"(SklearnGlobalConfig cfg) -> ConfigScope;   # RAII: restores the previous config at scope exit
 }
 
 # Hybrid ML + DL $ppl Lane Isolation Contract (prevents ml::* and dl::* collision inside $parampipeline)
@@ -240,6 +265,169 @@ $cls: "MlPplLaneIsolation" {
     $mtd: "assert_disjoint_lane_keys"(&$arr[str] ml_step_keys, &$arr[str] dl_param_keys) -> Result[void, MlError]; # Rejects overlapping prefixes/slots (E6004 ERR_PPL_ML_DL_LANE_COLLISION)
 }
 ```
+
+## 2.1 Execution classes of the package surface
+
+| API group | Class | Rationale | `*_async` twin |
+| :--- | :--- | :--- | :--- |
+| `fit`, `partial_fit`, `fit_transform`, `fit_predict` with `n_jobs == Some(1)` or a sequential solver | `COMPUTE` | runs on the caller; iterative solvers `$yield` to the `$tc` every 64 iterations / epoch so a long fit never starves other routines | `fit_async` |
+| `fit` of a forest/bagging/Voting/Stacking/grid-search/CV runner (`n_jobs != Some(1)`) | `ASYNC` | tasks fanned out on the `$worker_pool`; reduction in deterministic task order | `fit_async` (always available) |
+| `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `score` | `COMPUTE` | pure traversal/GEMM, no waits; `ASYNC` only when `X` resides on `$tier1_vram`/`$tier5_storage` and must be staged first | `predict_async` |
+| `check_array`, `check_X_y`, `check_consistent_length`, `type_of_target`, `compute_*_weight`, `shuffle`, `resample`, extmath helpers | `COMPUTE` | pure, `O(n)` or `O(n d)` | none |
+| `clone`, `clone_unfitted`, `get_params`, `set_params`, `set_output`, `get_config`, `set_config`, `config_context` | `COMPUTE` (`O(params)`) | allocate only parameter dictionaries | none |
+| `Memory::cache` hit/miss, estimator save/load, `Bunch` dataset fetch | `ASYNC` | storage/network I/O | `*_async` is the primary form |
+| `execute_ml_cv_pipeline` | `ASYNC` | fold fan-out | `execute_ml_cv_pipeline_async` |
+
+`SYNC-GATE`: none. **Cancellation**: dropping the `$handle` of any `*_async` call cancels at the next iteration/tree/fold boundary, returns `ERR_ML_CANCELLED` to waiters, and leaves the estimator in `$state_ml_unfitted` (a cancelled fit never exposes half-learned attributes: attributes are published by one atomic pointer swap when `fit` completes).
+
+## 2.2 Validation and utility surface (`sklearn.utils` / `sklearn.utils.validation` / `sklearn.utils.multiclass`)
+
+```vetra
+$enum: TargetType { Binary, Multiclass, MulticlassMultioutput, MultilabelIndicator, Continuous, ContinuousMultioutput, Unknown }
+
+$cls: "SklearnValidation" {
+    # all COMPUTE, pure, O(n d) or better
+    $mtd: "check_random_state"(Option[u64] seed <- None) -> RandomState;                                   # None -> environment RNG; Some(s) -> splitmix64(s) seeded state
+    $mtd: "check_scalar"(float64 x, str name, float64 min_val, float64 max_val, bool include_min <- true, bool include_max <- true) -> Result[float64, MlError];   # ERR InvalidParameterError
+    $mtd: "check_consistent_length"(&$list[usize] lengths) -> Result[void, MlError];                       # ERR_ML_INCONSISTENT_LENGTH
+    $mtd: "column_or_1d"(const &Mat[float64] y, bool warn <- false) -> Result[$arr[float64], MlError];     # (n,1) -> (n,) ; warn emits DataConversionWarning diagnostic
+    $mtd: "assert_all_finite"(const &Mat[float64] X, bool allow_nan <- false) -> Result[void, MlError];                       # MlError::NaNOrInfInputError
+    $mtd: "as_float_array"(const &Mat[float64] X, bool copy <- true) -> Mat[float64];
+    $mtd: "check_symmetric"(const &Mat[float64] A, float64 tol <- 1e-10, bool raise_exception <- false) -> Result[Mat[float64], MlError];
+    $mtd: "check_non_negative"(const &Mat[float64] X, str whom) -> Result[void, MlError];                  # chi2, NMF, MultinomialNB gate
+    $mtd: "has_fit_parameter"[E: BaseEstimator](const &E est, str param) -> bool;                          # e.g. "sample_weight"
+    $mtd: "validate_data"[E: BaseEstimator](mut &E est, const &Mat[float64] X, Option[&$arr[float64]] y <- None, bool reset <- true) -> Result[(Mat[float64], Option[$arr[float64]]), MlError];  # sets n_features_in_ / feature_names_in_ when reset
+    $mtd: "type_of_target"(const &$arr[float64] y) -> TargetType;
+    $mtd: "unique_labels"(&$list[$arr[i64]] ys) -> Result[$arr[i64], MlError];
+    $mtd: "is_multilabel"(const &Mat[float64] y) -> bool;
+    $mtd: "check_classification_targets"(const &$arr[float64] y) -> Result[void, MlError];                 # ERR_ML_TARGET_TYPE_MISMATCH for "continuous"
+}
+```
+
+```vetra
+$cls: "SklearnArrayOps" {
+    $mtd: "indexable"(&$list[Mat[float64]] arrays) -> Result[$list[Mat[float64]], MlError];                # consistent-length + CSR->row-indexable
+    $mtd: "safe_indexing"(const &Mat[float64] X, const &$arr[usize] indices, u8 axis <- 0u) -> Mat[float64];
+    $mtd: "gen_batches"(usize n, usize batch_size, usize min_batch_size <- 0u) -> $iter[(usize, usize)];    # half-open [start, stop)
+    $mtd: "gen_even_slices"(usize n, usize n_packs, Option[usize] n_samples <- None) -> $iter[(usize, usize)];
+    $mtd: "murmurhash3_32"(&$buf[u8] key, u32 seed <- 0u32, bool positive <- false) -> i64;                 # 32-bit MurmurHash3_x86_32, matches FeatureHasher
+    $mtd: "sample_without_replacement"(usize n_population, usize n_samples, str method <- "auto", Option[u64] random_state <- None) -> $arr[usize];   # "tracking_selection" | "reservoir_sampling" | "pool"
+    $mtd: "tosequence"(const &Mat[float64] x) -> $list[$arr[float64]];
+}
+
+$cls: "SklearnExtmath" {                                 # sklearn.utils.extmath, backed by $std::linalg
+    $mtd: "randomized_svd"(const &Mat[float64] M, usize n_components, usize n_oversamples <- 10u, Option[usize] n_iter <- None, str power_iteration_normalizer <- "auto", Option[u64] random_state <- None) -> Result[(Mat[float64], $arr[float64], Mat[float64]), MlError];   # Halko et al. 2011; n_iter default 7 if n_components < 0.1*min(M.shape) else 4
+    $mtd: "randomized_range_finder"(const &Mat[float64] A, usize size, usize n_iter, str normalizer <- "auto", Option[u64] random_state <- None) -> Mat[float64];
+    $mtd: "safe_sparse_dot"(const &Mat[float64] a, const &Mat[float64] b, bool dense_output <- false) -> Mat[float64];
+    $mtd: "row_norms"(const &Mat[float64] X, bool squared <- false) -> $arr[float64];
+    $mtd: "softmax"(mut &Mat[float64] X, bool copy <- true) -> Mat[float64];                                # max-shifted, row-wise
+    $mtd: "cartesian"(&$list[$arr[float64]] arrays) -> Mat[float64];
+    $mtd: "density"(const &Mat[float64] w) -> float64;                                                       # fraction of non-zeros
+    $mtd: "weighted_mode"(const &Mat[float64] a, const &Mat[float64] w, i32 axis <- 0) -> (Mat[float64], Mat[float64]);
+    $mtd: "stable_cumsum"(const &$arr[float64] a, float64 rtol <- 1e-05, float64 atol <- 1e-08) -> Result[$arr[float64], MlError];   # compares last element with Kahan sum
+    $mtd: "svd_flip"(mut &Mat[float64] u, mut &Mat[float64] v, bool u_based_decision <- true) -> void;      # deterministic sign convention
+    $mtd: "squared_norm"(const &$arr[float64] x) -> float64;
+    $mtd: "log_logistic"(const &Mat[float64] X) -> Mat[float64];                                             # -log(1 + exp(-x)), numerically stable
+    $mtd: "mean_variance_axis"(const &Mat[float64] X, u8 axis, Option[&$arr[float64]] weights <- None) -> ($arr[float64], $arr[float64]);   # sparsefuncs
+    $mtd: "inplace_column_scale"(mut &Mat[float64] X, const &$arr[float64] scale) -> void;
+    $mtd: "min_max_axis"(const &Mat[float64] X, u8 axis) -> ($arr[float64], $arr[float64]);
+}
+```
+
+Notes: `svd_flip` fixes the sign ambiguity of SVD/eigen decompositions so `PCA`, `TruncatedSVD`, `LSA` and `CCA` outputs are bit-reproducible across x86-64 and ARM64 (largest-absolute-value entry of each `u` column forced positive). `randomized_svd` is `ASYNC` only when `M` is on `$tier5_storage` (`randomized_svd_async` stages row blocks); otherwise `COMPUTE`.
+
+## 2.3 Metadata routing (`sklearn.utils.metadata_routing`)
+
+Metadata routing lets `sample_weight`, `groups`, `classes` etc. flow through meta-estimators (`Pipeline`, `GridSearchCV`, `cross_validate`, `Stacking*`, `Bagging*`) to the consumers that asked for them. It is off by default (`SklearnGlobalConfig::enable_metadata_routing`).
+
+```vetra
+$enum: MetadataRequest { Unrequested, Requested, Alias }          # sklearn's None / True|False / str alias
+
+$struct: MethodMetadataRequest { str method; $dict[String, MetadataRequest] params; $dict[String, String] aliases; }
+
+$cls: "MetadataRouter" {
+    $mtd: "new"(str owner) -> MetadataRouter;
+    $mtd: "add_self_request"(mut &self, &MethodMetadataRequest req) -> &mut Self;
+    $mtd: "add"(mut &self, str name, &MethodMetadataRequest callee_request, &$dict[String, String] mapping) -> &mut Self;   # mapping = {caller_method: callee_method}
+    $mtd: "validate_metadata"(&self, str method, &$dict[String, Any] params) -> Result[void, MlError];                      # ERR_ML_UNSET_METADATA
+    $mtd: "route_params"(&self, str caller, &$dict[String, Any] params) -> Result[$dict[String, $dict[String, Any]], MlError];   # ERR_ML_METADATA_ROUTING
+}
+
+$cls: "MetadataRouting" {
+    $mtd: "get_routing_for_object"[E: BaseEstimator](const &E est) -> MetadataRouter;
+    $mtd: "process_routing"[E: BaseEstimator](const &E router, str method, &$dict[String, Any] params) -> Result[$dict[String, $dict[String, Any]], MlError];
+}
+```
+
+Meta-estimators (`Pipeline`, `GridSearchCV`, `RandomizedSearchCV`, `Stacking*`, `Bagging*`, `cross_validate`) expose `fit_with_metadata(X, y, params: &$dict[String, Any])`, the explicit-metadata form of `fit(X, y, **params)`; `Mat::zeros`, `Mat::from_col` and `assert_close` used in the examples are the helper names tracked by gap `R2-D1-05`. Every estimator exposes `set_fit_request(sample_weight: MetadataRequest)`, `set_score_request(...)`, `set_predict_request(...)` style setters; they are generated per method from the signature (a parameter named in `fit(X, y, sample_weight)` beyond `X`/`y` is routable). Passing a routable key to a router whose consumer left it `Unrequested` is `ERR_ML_UNSET_METADATA` (never silently dropped; this is the main behavioural difference from legacy scikit-learn `fit_params`).
+
+## 2.4 Estimator conformance checks and discovery
+
+```vetra
+$struct: EstimatorCheck { str name; bool passed; Option[String] detail; u64 elapsed_ns; }
+
+$cls: "EstimatorChecks" {
+    $mtd: "check_estimator"[E: BaseEstimator](const &E proto, bool generate_only <- false) -> Result[$list[EstimatorCheck], MlError];   # ERR_ML_ESTIMATOR_CHECK on first failure unless generate_only
+    $mtd: "parametrize_with_checks"[E: BaseEstimator](&$list[E] protos) -> $list[(E, str)];                                            # feeds $test:
+    $mtd: "all_estimators"(Option[EstimatorKind] type_filter <- None) -> $list[(String, str)];                                         # (name, fully-qualified path)
+    $mtd: "all_displays"() -> $list[(String, str)];
+    $mtd: "all_functions"() -> $list[(String, str)];
+}
+```
+
+The conformance suite (`check_estimator`) runs, in this order: constructor stores parameters unchanged and has no side effects; `get_params`/`set_params` round trip; `clone_unfitted` equals the original; attribute naming (`*_` only after fit); `fit` on tiny `n=1` / single-feature / constant-feature data; NaN/Inf rejection or support per `InputTags::allow_nan`; sparse input per `InputTags::sparse`; `n_features_in_` mismatch error at `predict`; `fit` idempotence (second `fit` fully resets); `sample_weight` invariance (`weight 2` == duplicated row, `weight 0` == removed row) when `supports_sample_weight`; determinism under fixed `random_state`; `predict` thread safety (64 concurrent callers); pickling round trip through `.vml`; `partial_fit` consistency when `supports_partial_fit`; `set_output` equivalence between `DefaultArray` and `PandasDataFrame`. Each check is a named `$test:` generated by `parametrize_with_checks`.
+
+## 2.5 Caching, parallel backends and scoped config (`joblib` / `threadpoolctl` parity)
+
+```vetra
+$cls: "Memory" {                                       # joblib.Memory: on-disk memoization of pure transformer fits (Pipeline(memory=...))
+    $mtd: "new"(Option[str] location <- None, u32 verbose <- 0u) -> Memory;
+    $mtd: "cache_fit_async"[E: BaseEstimator](&self, E est, const &Mat[float64] X, Option[&$arr[float64]] y) -> $handle[Result[E, MlError]];   # key = hash(params, X digest, y digest); ASYNC (storage I/O)
+    $mtd: "clear"(&self) -> $handle[Result[void, MlError]];
+}
+
+$struct: ConfigScope { SklearnGlobalConfig previous; }       # dropped => previous config restored (deterministic destructor)
+
+$enum: ParallelBackend { WorkerPool, Inline }                # joblib "loky"/"threading"/"multiprocessing" collapse to the $worker_pool; "sequential" == Inline
+$cls: "ParallelCtx" {
+    $mtd: "parallel_backend"(ParallelBackend backend, Option[usize] n_jobs <- None) -> ParallelScope;
+    $mtd: "effective_n_jobs"(Option[usize] n_jobs) -> usize;      # None -> lanes granted by the $tc; never exceeds the $worker_pool size
+}
+```
+
+There is no GIL and no process pool: threads of the `$worker_pool` share `$vmem` slabs by borrow (`const &Mat`), so scikit-learn's pickling-based `loky` copy of `X` per worker (and its memmapping workaround) is not needed; `X` is shared zero-copy and `fit` receives only a read borrow.
+
+## 2.6 `sklearn.exceptions` mapping
+
+| scikit-learn symbol | Vetra | Code |
+| :--- | :--- | :--- |
+| `NotFittedError` | `MlError::NotFittedError` | `E9600` |
+| `ConvergenceWarning` | `MlError::ConvergenceWarning` (diagnostic `W_ML_CONVERGENCE`; error under `strict_convergence`) | `E9601` |
+| `DataConversionWarning` | `MlError::DataConversionWarning` | `E9602` |
+| `FitFailedWarning` | `MlError::FitFailedWarning` | `E9603` |
+| `UndefinedMetricWarning` | `MlError::UndefinedMetricWarning` | `E9604` |
+| `EfficiencyWarning` | `MlError::EfficiencyWarning` | `E9605` |
+| `DataDimensionalityWarning` | `MlError::DimensionMismatchError` is the hard error; the *warning* (`n_components` above the Johnson-Lindenstrauss bound) is diagnostic `W_ML_JL_DIM` | none |
+| `InconsistentVersionWarning` | `ERR_ML_VERSION_MISMATCH` | `E9615` |
+| `PositiveSpectrumWarning` | `ERR_ML_NOT_PSD` (error only when `strict` flag set; otherwise diagnostic `W_ML_NOT_PSD`) | `E9614` |
+| `UnsetMetadataPassedError` | `ERR_ML_UNSET_METADATA` | `E9613` |
+| `SkipTestWarning`, `EstimatorCheckFailedWarning` | `EstimatorCheck::detail` of a skipped / failed check | n/a (`E9618` on failure) |
+| `ValueError` (invalid parameter) | `MlError::InvalidParameterError` | `E9608` |
+| `ValueError` (shape/length) | `DimensionMismatchError` / `ERR_ML_INCONSISTENT_LENGTH` | `E9606` / `E9611` |
+
+## 2.7 ML runtime band allocation (read-only summary)
+
+| Band | Enum | Owner member |
+| :--- | :--- | :--- |
+| `E9540..E9569` | `PreprocError` | [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md) |
+| `E9570..E9599` | `ClusterManifoldError` | [`std-ml-unsupervised-manifold-library.md`](std-ml-unsupervised-manifold-library.md) |
+| `E9600..E9619` | `MlError` | this file |
+| `E9620..E9639` | `TreeEnsembleError` | [`std-ml-trees-ensembles-library.md`](std-ml-trees-ensembles-library.md) |
+| `E9640..E9659` | `QuantError` | [`std-quantization-compression-library.md`](std-quantization-compression-library.md) |
+| `E9660..E9669` | `MlEvalError` | [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md) |
+| `E9690..E9699` | `LinearNeighborsError` | [`std-ml-linear-svm-neighbors-library.md`](std-ml-linear-svm-neighbors-library.md) |
+
+Generic input problems always use `MlError`; member enums wrap a generic kind as their first variants so `?` converts between them.
 
 ---
 
@@ -310,7 +498,14 @@ $fn: "execute_ml_cv_pipeline"[E: BaseEstimator](
     }
     $ret Ok(fold_scores);
 }
+
+# Execution class: ASYNC (fold fan-out on the $worker_pool). The sync name above is sugar for `.await?` on this call.
+$fn: "execute_ml_cv_pipeline_async"[E: BaseEstimator](
+    E estimator, const &Mat[float64] X, const &$arr[float64] y, u32 n_folds <- 5u
+) -> $handle[Result[$arr[float64], MlError]];
 ```
+
+Determinism of the CV runner: fold `k` is assigned a sub-seed `splitmix64(seed, k)`; fold scores are written to `fold_scores[k]` (not appended), so the result vector is independent of worker completion order. Each worker clones the estimator with `clone_unfitted()` (hyperparameters only) and receives read-only borrows of `X`/`y`; leakage is impossible because every learned attribute is written into the per-fold clone.
 
 ---
 
@@ -327,7 +522,10 @@ $export: {
     $state_ml_unfitted, $state_ml_validating_schema, $state_ml_fitting_solver,
     $state_ml_cv_tuning_grid, $state_ml_fitted_ready, $state_ml_calibrating,
     $state_ml_predicting_batch, $state_ml_convergence_fault,
-    MlEstimatorLifecycleStateMachine, execute_ml_cv_pipeline
+    MlEstimatorLifecycleStateMachine, execute_ml_cv_pipeline, execute_ml_cv_pipeline_async,
+    OneToOneFeatureMixin, ConfigScope, TargetType, SklearnValidation, SklearnArrayOps, SklearnExtmath,
+    MetadataRequest, MethodMetadataRequest, MetadataRouter, MetadataRouting,
+    EstimatorCheck, EstimatorChecks, Memory, ParallelBackend, ParallelCtx
 };
 ```
 
@@ -358,11 +556,19 @@ gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None)
 | Concept | C / C++ | Python (scikit-learn) | Rust | Java | Vetra |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Estimator protocol | hand-written `fit`/`predict` | `BaseEstimator`, `fit`/`predict`/`transform` | `linfa::Fit`, `Predict` traits | Weka `Classifier`, Smile `Classifier` | `BaseEstimator` + `ClassifierMixin` / `RegressorMixin` / `TransformerMixin` |
-| Hyperparameter introspection | none | `get_params`, `set_params`, `clone` | derive macros | JavaBeans | `get_params`, `set_params`, `clone_unfitted` |
+| Hyperparameter introspection | none | `get_params`, `set_params`, `clone` | derive macros | JavaBeans | `get_params`, `set_params`, `clone_unfitted` / `SklearnUtils::clone` |
 | Fitted-state check | none | `check_is_fitted` | typestate (`Fit` returns new type) | boolean flags | `$state_ml_unfitted` → `$state_ml_fitted_ready` (typestate via `$stmac`) |
 | Global config | none | `sklearn.set_config` | none | `System.setProperty` | `SklearnGlobalConfig` |
 | Result containers | `struct` | `Bunch` | `struct` | `Map` | `Bunch` |
-| Tags / capabilities | none | `__sklearn_tags__` | trait bounds | annotations | `EstimatorTags`, `InputTags`, `TargetTags` |
+| Tags / capabilities | none | `__sklearn_tags__` | trait bounds | annotations | `EstimatorTags`, `InputTags`, `TargetTags` (`$sklearn_tags`) |
+| Input validation | manual | `check_array`, `check_X_y`, `validate_data`, `check_scalar`, `column_or_1d` | manual `ndarray` shape asserts | `Preconditions` | `SklearnValidation`, `SklearnUtils::check_array` / `check_X_y` |
+| Target typing | none | `type_of_target`, `unique_labels`, `is_multilabel` | none | none | `SklearnValidation::type_of_target` -> `TargetType` |
+| Randomised linear algebra | LAPACK `gesdd` | `utils.extmath.randomized_svd`, `svd_flip` | `linfa-reduction` | EJML | `SklearnExtmath::randomized_svd`, `svd_flip` |
+| Metadata routing | none | `metadata_routing.MetadataRouter`, `set_fit_request` | none | none | `MetadataRouter`, `MetadataRouting::process_routing` |
+| Conformance checks | none | `check_estimator`, `parametrize_with_checks` | none | none | `EstimatorChecks::check_estimator` |
+| Caching / parallelism | OpenMP | `joblib.Memory`, `Parallel`, `parallel_backend` | `rayon` | `ForkJoinPool` | `Memory`, `ParallelCtx` over `$worker_pool` |
+| Exceptions | `errno` | `sklearn.exceptions.*` | `thiserror` enums | checked exceptions | `MlError` (Section 2.6) |
+| Estimator discovery | none | `utils.discovery.all_estimators` | none | classpath scan | `EstimatorChecks::all_estimators` |
 
 ## 5.2 Lifecycle Contract
 
@@ -377,7 +583,7 @@ gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None)
 
 ## 5.3 Edge Cases
 
-1. **Calling `predict` before `fit`** transitions to `$state_ml_convergence_fault`-free error `E9600` (unfitted use) rather than returning garbage.
+1. **Calling `predict` before `fit`** returns `Err(MlError::NotFittedError)` (`E9600`) without leaving `$state_ml_unfitted`; it never transitions to `$state_ml_convergence_fault` and never returns uninitialised output.
 2. **Feature-count mismatch** between `fit` and `predict` fails with a typed `MlError` reporting expected and actual `n_features_in`.
 3. **NaN / Inf in `X`** is rejected during `$state_ml_validating_schema` unless the estimator advertises `allow_nan`.
 4. **Single-class targets** are rejected by classifiers that need at least two classes; `DummyClassifier` is the documented exception.
@@ -385,14 +591,14 @@ gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None)
 6. **`sample_weight` of all zeros** is an error; negative weights are rejected unless the tag `allow_negative_weight` is set.
 7. **`random_state`**: `Some(seed)` makes fitting reproducible; `None` draws from the environment RNG. Pass the same seed through `clone_unfitted()` for repeatable experiments.
 8. **Fit non-convergence** emits a warning state (`$state_ml_convergence_fault` is terminal only when `strict_convergence: true`).
-9. **Hybrid ML+DL pipelines**: an unfitted ML component entering a `$ppl` is rejected with `E6005` / `FPE-E011` (see [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md)); freeze via `FreezePipelineForPpl` first.
+9. **Hybrid ML+DL pipelines**: an unfitted ML component entering a `$ppl` is rejected with `E6005` / `FPE-E011` (see [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md)); freeze via `MlPplLaneIsolation::freeze_for_parampipeline` first.
 
 ## 5.4 Worked Example — Typestate-Checked Fit/Predict With Clone and Persistence
 
 ```vetra
 $import: { $std::ml; $std::model; }
 
-$fn: train_and_persist(&Matrix[f64] x, &$arr[i64] y) -> Result[void, MlError] {
+$fn: train_and_persist(const &Mat[float64] x, const &$arr[i64] y) -> Result[void, MlError] {
     $var: LogisticRegression proto <- LogisticRegression::new("l2", 1.0, "lbfgs", 500u);
     $var: LogisticRegression a <- proto.clone_unfitted();
     $var: LogisticRegression b <- proto.clone_unfitted();
@@ -403,24 +609,105 @@ $fn: train_and_persist(&Matrix[f64] x, &$arr[i64] y) -> Result[void, MlError] {
     # Same seed + same data ⇒ identical coefficients.
     assert_eq(a.coef(), b.coef());
 
+    # save_vml is ASYNC (file I/O); the sync-looking call is sugar for save_vml_async(...).await?
     $std::model::save_vml(a, "artifacts/logreg.vml", compress: "zstd")?;
     $ret Ok(());
 }
 
 $test: "predict_before_fit_is_rejected" {
     $var: LogisticRegression m <- LogisticRegression::new("l2", 1.0, "lbfgs", 10u);
+    $var: Mat[float64] x_small <- Mat::zeros(4u, 3u);
     $match: m.predict(&x_small) {
-        Err(e) => assert_eq(e.code, "E9600"),
+        Err(e) => assert_eq(e.code, 9600u),
         Ok(_)  => $fail("unfitted predict must fail"),
     }
 }
 ```
 
-## 5.5 Test & Benchmark Guidance
+## 5.5 Worked Example — Validation, Metadata Routing and a Conformance Run
+
+```vetra
+$import: { $std::ml; }
+
+$fn: validated_weighted_fit(const &Mat[float64] x, const &$arr[float64] y, const &$arr[float64] w) -> Result[$arr[float64], MlError] {
+    # 1. Validate once at the boundary; estimators trust their inputs afterwards.
+    SklearnValidation::check_consistent_length(&[x.rows(), y.len(), w.len()])?;
+    SklearnValidation::check_non_negative(&Mat::from_col(w), "sample_weight")?;
+    $var: TargetType tt <- SklearnValidation::type_of_target(y);
+    $match: tt {
+        TargetType::Continuous => {},
+        _ => $ret Err(MlError::ERR_ML_TARGET_TYPE_MISMATCH),
+    }
+
+    # 2. Route sample_weight explicitly through a Pipeline -> Ridge chain (metadata routing enabled).
+    $var: SklearnGlobalConfig cfg <- SklearnUtils::get_config();
+    cfg.enable_metadata_routing <- true;
+    $var: ConfigScope scope <- SklearnUtils::config_context(cfg);        # restored when `scope` is dropped
+    $var: Ridge ridge <- Ridge::new(1.0);
+    ridge.set_fit_request("sample_weight", MetadataRequest::Requested);
+    $var: Pipeline pipe <- make_pipeline([StandardScaler::new(true, true), ridge]);
+    pipe.fit_with_metadata(x, y, { "sample_weight": w })?;               # Unrequested key -> ERR_ML_UNSET_METADATA
+    $ret pipe.predict(x);
+}
+
+$test: "ridge_conforms_to_estimator_contract" {
+    $var: $list[EstimatorCheck] report <- EstimatorChecks::check_estimator(&Ridge::new(1.0), false).unwrap();
+    assert(report.iter().all(|c| c.passed));
+}
+
+$test: "sample_weight_two_equals_duplicated_row" {
+    $var: Ridge a <- Ridge::new(1.0).clone_unfitted();
+    $var: Ridge b <- Ridge::new(1.0).clone_unfitted();
+    a.fit(&x_dup, &y_dup, None).unwrap();                                 # row 3 physically duplicated
+    b.fit(&x_base, &y_base, Some(&[1.0, 1.0, 1.0, 2.0])).unwrap();        # row 3 weight 2
+    assert_close(a.coef(), b.coef(), 1e-12);
+}
+```
+
+> **PENDING CONVENTION (R2-A3-12)**: the `|c| c.passed` closure literal above follows the dominant `|x| ...` form already used in sibling std docs; conventions do not yet define closures (logged by A3).
+
+## 5.6 Edge cases, numerics and determinism (extended)
+
+1. **`n_features_in_` / `feature_names_in_`**: set by `validate_data(reset: true)` on the first `fit`; `partial_fit` uses `reset: false` and a later batch with a different width fails with `DimensionMismatchError`. If the training frame had named columns, `predict` on a frame whose names differ or are reordered fails with `InvalidParameterError` naming the offending columns (positional matrices skip the check).
+2. **`set_output(PandasDataFrame)`**: only `transform`/`fit_transform`/`predict_proba` of transformers with `get_feature_names_out` can emit a `DataFrame`; the index of the input frame is preserved row-for-row. Estimators without feature names raise `InvalidParameterError` at `set_output`, not at `transform`.
+3. **`SklearnUtils::shuffle` / `resample`**: `resample(replace: true, n_samples: None)` draws `X.rows` indices with the `check_random_state` stream, so `Some(seed)` is reproducible and identical on all targets; `stratify` draws per class proportionally and rounds with largest-remainder.
+4. **`compute_class_weight("balanced")`**: `n_samples / (n_classes * bincount(y))`; a class absent from `y` but listed in `classes` raises `InvalidParameterError`; with an explicit `$dict[i64, float64]` unlisted classes default to weight `1.0`.
+5. **Randomised SVD determinism**: `randomized_svd` draws its Gaussian test matrix from `splitmix64(seed)` in fixed 256-column blocks, orthonormalises with Householder QR (no Gram-Schmidt re-ordering), and applies `svd_flip`; results are bit-identical for equal `random_state` and independent of `n_jobs`.
+6. **Float width**: all estimators operate on `float64`; `float32` input is up-cast on entry (`DataConversionWarning` diagnostic) except estimators whose tags advertise `float32` support (`dtype` preserved for `StandardScaler`, `PCA`, `KMeans`, `SGD*`).
+7. **Memory**: `working_memory_mib` bounds chunked pairwise computations (`pairwise_distances_chunked`, `KNeighbors*`, `silhouette_score`); chunk rows = `floor(working_memory_mib * 2^20 / (8 * n_cols_other))`, minimum 1.
+8. **Cancellation during `fit`**: see Section 2.1; no learned attribute is observable until the atomic publish at the end of `fit`.
+
+## 5.7 Migration table (scikit-learn -> Vetra)
+
+| scikit-learn call | Vetra | Difference |
+| :--- | :--- | :--- |
+| `from sklearn.base import clone; clone(est)` | `SklearnUtils::clone(&est, true)` or `est.clone_unfitted()` | `safe: true` rejects non-estimator parameters |
+| `est.fit(X, y).predict(X)` | `est.fit(&X, &y, None)?; est.predict(&X)?` | `fit` returns `Result`, not `self`; chain via `?` |
+| `check_is_fitted(est)` | `SklearnUtils::check_is_fitted(&est, None)?` | typestate: unfitted calls fail with `E9600` |
+| `sklearn.set_config(assume_finite=True)` | `SklearnUtils::set_config(cfg)` | struct instead of kwargs; `config_context` is RAII |
+| `with config_context(...):` | `$var: ConfigScope s <- SklearnUtils::config_context(cfg);` | restored at scope exit |
+| `utils.validation.check_array(X, ensure_all_finite=...)` | `SklearnUtils::check_array(&X, false, true, 1u)?` | |
+| `utils.extmath.randomized_svd` | `SklearnExtmath::randomized_svd(...)` | seeded `splitmix64`, sign-flipped |
+| `joblib.Parallel(n_jobs=-1)` | `n_jobs: None` on the estimator / `ParallelCtx::parallel_backend` | `$worker_pool`, zero-copy `X` |
+| `joblib.Memory(...)` | `Memory::new(Some("cache/"), 0u)` | `ASYNC` |
+| `sklearn.utils.estimator_checks.check_estimator` | `EstimatorChecks::check_estimator(&proto, false)?` | returns the report; no pytest dependency |
+| `sklearn.exceptions.NotFittedError` | `MlError::NotFittedError` | numeric `E9600` |
+| `all_estimators(type_filter="classifier")` | `EstimatorChecks::all_estimators(Some(EstimatorKind::Classifier))` | |
+
+## 5.8 Test & Benchmark Guidance
 
 - **Estimator conformance suite** (analogue of `check_estimator`): run every exported estimator through clone/refit idempotence, `n_features_in` checks, NaN handling, determinism under fixed seed, and `predict` thread-safety.
 - **Numerical parity**: compare against reference datasets with documented tolerances per estimator family.
 - **Benchmarks**: fit and predict wall time against rows × features grids; report scaling exponent; record peak `$vmem` usage.
+
+```vetra
+$bench: "randomized_svd_10k_x_512_k32"(iterations: 20, warmup: 3) {
+    black_box(SklearnExtmath::randomized_svd(&M_10k_x_512, 32u, 10u, None, "auto", Some(7u)).unwrap());
+}
+$bench: "check_array_1e6_x_64"(iterations: 50, warmup: 5) {
+    black_box(SklearnUtils::check_array(&X_1e6_x_64, false, true, 1u).unwrap());      # one finite-scan pass, SIMD
+}
+```
 - **Cross-links**: [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MlError` -> `@error_band("E9600..E9619")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
