@@ -1343,33 +1343,33 @@ To maintain the fundamental state-machine struct invariant (`E4001`), the iterat
 ```vetra
 # Explicit Structs for Each Individual Solver State (E4001 compliance)
 $struct: $state_solver_init {
-    $field: problem_dim: u32,
-    $field: tolerance: f64
+    u32 problem_dim;
+    f64 tolerance;
 }
 
 $struct: $state_solver_triangularizing {
-    $field: householder_reflector_step: u32,
-    $field: norm_subdiag: f64
+    u32 householder_reflector_step;
+    f64 norm_subdiag;
 }
 
 $struct: $state_solver_qr_sweeping {
-    $field: current_sweep: u32,
-    $field: wilkinson_shift: f64
+    u32 current_sweep;
+    f64 wilkinson_shift;
 }
 
 $struct: $state_solver_companion_extracted {
-    $field: polynomial_degree: u32,
-    $field: trace_companion: f64
+    u32 polynomial_degree;
+    f64 trace_companion;
 }
 
 $struct: $state_solver_converged {
-    $field: total_iterations: u32,
-    $field: residual_error: f64
+    u32 total_iterations;
+    f64 residual_error;
 }
 
 $struct: $state_solver_faulted {
-    $field: error_code: u32, # E9104 (ERR_MAT_SINGULAR) or E9108 (ERR_POLY_ZERO_DIVISOR)
-    $field: failure_reason: str
+    u32 error_code; # E9104 (ERR_MAT_SINGULAR) or E9108 (ERR_POLY_ZERO_DIVISOR)
+    str failure_reason;
 }
 
 # Formal State Machine Orchestrating the Spectral / Polynomial Pipeline

@@ -2113,37 +2113,21 @@ $struct: $state_scf_pipelined     { $stage_idx: u8; $latch_token: u64; $rob_slot
 $struct: $state_scf_suspended     { $continuation_ptr: u64; $await_chan_id: u32; }
 $struct: $state_scf_finalized     { $dtor_status: i32; $reclaimed_bytes: u64; }
 
-$stmac: $name <- "unified_construct_lifecycle_fsm" {
-    $initial: $state_scf_uninitialized;
-    $terminal: $state_scf_finalized;
+$stmac: ($name <- "unified_construct_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_scf_uninitialized, $struct:$state_scf_constructed, $struct:$state_scf_dispatched, $struct:$state_scf_pipelined, $struct:$state_scf_suspended, $struct:$state_scf_finalized];
+    $init: $struct:$state_scf_uninitialized;
+    # terminal state: $state_scf_finalized (no outgoing transitions; entry action runs on arrival)
 
-    $state: $state_scf_uninitialized {
-        $on: $ev_construct -> $state_scf_constructed {
-            $action: { allocate_and_bind_vtable(); }
-        }
-    }
-    $state: $state_scf_constructed {
-        $on: $ev_invoke_routine  -> $state_scf_dispatched;
-        $on: $ev_enter_pipeline  -> $state_scf_pipelined;
-        $on: $ev_destroy         -> $state_scf_finalized;
-    }
-    $state: $state_scf_dispatched {
-        $on: $ev_yield_await     -> $state_scf_suspended;
-        $on: $ev_enter_pipeline  -> $state_scf_pipelined;
-        $on: $ev_complete        -> $state_scf_constructed;
-    }
-    $state: $state_scf_pipelined {
-        $on: $ev_rob_retire      -> $state_scf_constructed;
-        $on: $ev_yield_await     -> $state_scf_suspended;
-    }
-    $state: $state_scf_suspended {
-        $on: $ev_chan_ready      -> $state_scf_dispatched {
-            $action: { resume_continuation_frame(); }
-        }
-    }
-    $state: $state_scf_finalized {
-        $entry: { invoke_drop_and_release_slab(); }
-    }
+    $transition: (from: $state_scf_uninitialized, to: $state_scf_constructed, on: $ev_construct, out: allocate_and_bind_vtable());
+    $transition: (from: $state_scf_constructed, to: $state_scf_dispatched, on: $ev_invoke_routine);
+    $transition: (from: $state_scf_constructed, to: $state_scf_pipelined, on: $ev_enter_pipeline);
+    $transition: (from: $state_scf_constructed, to: $state_scf_finalized, on: $ev_destroy, out: invoke_drop_and_release_slab());
+    $transition: (from: $state_scf_dispatched, to: $state_scf_suspended, on: $ev_yield_await);
+    $transition: (from: $state_scf_dispatched, to: $state_scf_pipelined, on: $ev_enter_pipeline);
+    $transition: (from: $state_scf_dispatched, to: $state_scf_constructed, on: $ev_complete);
+    $transition: (from: $state_scf_pipelined, to: $state_scf_constructed, on: $ev_rob_retire);
+    $transition: (from: $state_scf_pipelined, to: $state_scf_suspended, on: $ev_yield_await);
+    $transition: (from: $state_scf_suspended, to: $state_scf_dispatched, on: $ev_chan_ready, out: resume_continuation_frame());
 }
 ```
 

@@ -662,16 +662,12 @@ $struct: $name <- "IdleState"{ int32 id <- 0; }
 $struct: $name <- "ProcessingState"{ int32 id <- 1; }
 $struct: $name <- "ErrorState"{ int32 id <- 2; }
 
-$stmac: $name <- "decision_fsm"{
-    $type: "discrete";
+$stmac: ($name <- "decision_fsm"; $model <- "finite-state-machines"){
     $states: [$struct:IdleState, $struct:ProcessingState, $struct:ErrorState];
+    $init: $struct:IdleState;
     $cl: "ingress_traffic_rules";
 
-    $transition: {
-        from: $struct:IdleState,
-        to: $struct:ProcessingState,
-        when: ingress_traffic_rules.evaluate(event) === "VALID"
-    };
+    $transition: (from: IdleState, to: ProcessingState, on: trigger, if: ingress_traffic_rules.evaluate(event) === "VALID");
 }
 ```
 
@@ -852,40 +848,20 @@ $struct: $state_ctrl_vector_loop  { $simd_iters: u64; $remainder_lanes: u8; $pre
 $struct: $state_ctrl_mispredicted { $flush_epoch: u64; $recovery_pc: u64; }
 $struct: $state_ctrl_retired      { $total_cycles: u64; $ipc_fixed16: u32; }
 
-$stmac: $name <- "control_flow_speculation_fsm" {
-    $initial: $state_ctrl_idle;
-    $terminal: $state_ctrl_retired;
+$stmac: ($name <- "control_flow_speculation_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_ctrl_idle, $struct:$state_ctrl_predicated, $struct:$state_ctrl_speculating, $struct:$state_ctrl_vector_loop, $struct:$state_ctrl_mispredicted, $struct:$state_ctrl_retired];
+    $init: $struct:$state_ctrl_idle;
+    # terminal state: $state_ctrl_retired (no outgoing transitions; entry action runs on arrival)
 
-    $state: $state_ctrl_idle {
-        $on: $ev_enter_branch -> $state_ctrl_predicated {
-            $action: { load_branch_predictor_tage(); }
-        }
-        $on: $ev_enter_loop -> $state_ctrl_vector_loop;
-    }
-    $state: $state_ctrl_predicated {
-        $on: $ev_speculate -> $state_ctrl_speculating;
-        $on: $ev_retire    -> $state_ctrl_retired;
-    }
-    $state: $state_ctrl_speculating {
-        $on: $ev_branch_ok   -> $state_ctrl_vector_loop;
-        $on: $ev_mispredict  -> $state_ctrl_mispredicted {
-            $action: { trigger_pipeline_flush(); }
-        }
-    }
-    $state: $state_ctrl_vector_loop {
-        $on: $ev_mispredict  -> $state_ctrl_mispredicted;
-        $on: $ev_loop_done   -> $state_ctrl_retired {
-            $guard: $simd_iters == 0;
-        }
-    }
-    $state: $state_ctrl_mispredicted {
-        $on: $ev_rollback_complete -> $state_ctrl_predicated {
-            $action: { restore_register_alias_table(); }
-        }
-    }
-    $state: $state_ctrl_retired {
-        $entry: { commit_branch_telemetry(); }
-    }
+    $transition: (from: $state_ctrl_idle, to: $state_ctrl_predicated, on: $ev_enter_branch, out: load_branch_predictor_tage());
+    $transition: (from: $state_ctrl_idle, to: $state_ctrl_vector_loop, on: $ev_enter_loop);
+    $transition: (from: $state_ctrl_predicated, to: $state_ctrl_speculating, on: $ev_speculate);
+    $transition: (from: $state_ctrl_predicated, to: $state_ctrl_retired, on: $ev_retire, out: commit_branch_telemetry());
+    $transition: (from: $state_ctrl_speculating, to: $state_ctrl_vector_loop, on: $ev_branch_ok);
+    $transition: (from: $state_ctrl_speculating, to: $state_ctrl_mispredicted, on: $ev_mispredict, out: trigger_pipeline_flush());
+    $transition: (from: $state_ctrl_vector_loop, to: $state_ctrl_mispredicted, on: $ev_mispredict);
+    $transition: (from: $state_ctrl_vector_loop, to: $state_ctrl_retired, on: $ev_loop_done, if: $simd_iters == 0, out: commit_branch_telemetry());
+    $transition: (from: $state_ctrl_mispredicted, to: $state_ctrl_predicated, on: $ev_rollback_complete, out: restore_register_alias_table());
 }
 ```
 

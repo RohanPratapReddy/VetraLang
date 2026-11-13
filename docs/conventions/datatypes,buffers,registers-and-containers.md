@@ -1238,39 +1238,20 @@ $struct: $state_buf_streaming   { $head_idx: u64; $tail_idx: u64; $simd_width: u
 $struct: $state_buf_migrating   { $src_tier: u8; $dst_tier: u8; $pages_copied: u32; }
 $struct: $state_buf_reclaimed   { $zeroized: bool; $epoch_retired: u64; }
 
-$stmac: $name <- "hardware_buffer_tier_fsm" {
-    $initial: $state_buf_unallocated;
-    $terminal: $state_buf_reclaimed;
+$stmac: ($name <- "hardware_buffer_tier_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_buf_unallocated, $struct:$state_buf_reserved, $struct:$state_buf_pinned, $struct:$state_buf_streaming, $struct:$state_buf_migrating, $struct:$state_buf_reclaimed];
+    $init: $struct:$state_buf_unallocated;
+    # terminal state: $state_buf_reclaimed (no outgoing transitions; entry action runs on arrival)
 
-    $state: $state_buf_unallocated {
-        $on: $ev_reserve -> $state_buf_reserved {
-            $guard: $requested_bytes > 0;
-            $action: { reserve_vmem_slab(); }
-        }
-    }
-    $state: $state_buf_reserved {
-        $on: $ev_pin -> $state_buf_pinned {
-            $action: { lock_physical_pages(); }
-        }
-        $on: $ev_free -> $state_buf_reclaimed;
-    }
-    $state: $state_buf_pinned {
-        $on: $ev_stream_start -> $state_buf_streaming;
-        $on: $ev_tier_migrate -> $state_buf_migrating;
-        $on: $ev_unpin        -> $state_buf_reserved;
-    }
-    $state: $state_buf_streaming {
-        $on: $ev_tier_migrate -> $state_buf_migrating;
-        $on: $ev_stream_stop  -> $state_buf_pinned;
-    }
-    $state: $state_buf_migrating {
-        $on: $ev_migrate_done -> $state_buf_pinned {
-            $guard: $pages_copied > 0;
-        }
-    }
-    $state: $state_buf_reclaimed {
-        $entry: { scrub_and_release_tlb(); }
-    }
+    $transition: (from: $state_buf_unallocated, to: $state_buf_reserved, on: $ev_reserve, if: $requested_bytes > 0, out: reserve_vmem_slab());
+    $transition: (from: $state_buf_reserved, to: $state_buf_pinned, on: $ev_pin, out: lock_physical_pages());
+    $transition: (from: $state_buf_reserved, to: $state_buf_reclaimed, on: $ev_free, out: scrub_and_release_tlb());
+    $transition: (from: $state_buf_pinned, to: $state_buf_streaming, on: $ev_stream_start);
+    $transition: (from: $state_buf_pinned, to: $state_buf_migrating, on: $ev_tier_migrate);
+    $transition: (from: $state_buf_pinned, to: $state_buf_reserved, on: $ev_unpin);
+    $transition: (from: $state_buf_streaming, to: $state_buf_migrating, on: $ev_tier_migrate);
+    $transition: (from: $state_buf_streaming, to: $state_buf_pinned, on: $ev_stream_stop);
+    $transition: (from: $state_buf_migrating, to: $state_buf_pinned, on: $ev_migrate_done, if: $pages_copied > 0);
 }
 
 # Zero-Copy Register Spill & DMA Ring Transfer Pipeline

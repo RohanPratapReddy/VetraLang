@@ -1630,35 +1630,19 @@ $struct: $state_op_forwarding  { $bypass_tag: u16; $forwarded_val: u64; }
 $struct: $state_op_stalled     { $raw_dep_reg: u8; $stall_ticks: u16; }
 $struct: $state_op_committed   { $rob_slot: u16; $flags_nzcv: u8; }
 
-$stmac: $name <- "alu_pipeline_operation_fsm" {
-    $initial: $state_op_fetched;
-    $terminal: $state_op_committed;
+$stmac: ($name <- "alu_pipeline_operation_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_op_fetched, $struct:$state_op_decoded, $struct:$state_op_executing, $struct:$state_op_forwarding, $struct:$state_op_stalled, $struct:$state_op_committed];
+    $init: $struct:$state_op_fetched;
+    # terminal state: $state_op_committed (no outgoing transitions; entry action runs on arrival)
 
-    $state: $state_op_fetched {
-        $on: $ev_decode -> $state_op_decoded {
-            $action: { decode_instruction_word(); }
-        }
-    }
-    $state: $state_op_decoded {
-        $on: $ev_issue    -> $state_op_executing { $guard: $alu_port < 8; }
-        $on: $ev_raw_wait -> $state_op_stalled;
-    }
-    $state: $state_op_stalled {
-        $on: $ev_bypass_ready -> $state_op_forwarding;
-        $on: $ev_issue        -> $state_op_executing;
-    }
-    $state: $state_op_forwarding {
-        $on: $ev_issue -> $state_op_executing {
-            $action: { latch_bypass_operand(); }
-        }
-    }
-    $state: $state_op_executing {
-        $on: $ev_Forward -> $state_op_forwarding;
-        $on: $ev_writeback -> $state_op_committed;
-    }
-    $state: $state_op_committed {
-        $entry: { retire_rob_instruction(); }
-    }
+    $transition: (from: $state_op_fetched, to: $state_op_decoded, on: $ev_decode, out: decode_instruction_word());
+    $transition: (from: $state_op_decoded, to: $state_op_executing, on: $ev_issue, if: $alu_port < 8);
+    $transition: (from: $state_op_decoded, to: $state_op_stalled, on: $ev_raw_wait);
+    $transition: (from: $state_op_stalled, to: $state_op_forwarding, on: $ev_bypass_ready);
+    $transition: (from: $state_op_stalled, to: $state_op_executing, on: $ev_issue);
+    $transition: (from: $state_op_forwarding, to: $state_op_executing, on: $ev_issue, out: latch_bypass_operand());
+    $transition: (from: $state_op_executing, to: $state_op_forwarding, on: $ev_Forward);
+    $transition: (from: $state_op_executing, to: $state_op_committed, on: $ev_writeback, out: retire_rob_instruction());
 }
 ```
 
