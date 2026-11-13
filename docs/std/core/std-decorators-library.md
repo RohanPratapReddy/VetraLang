@@ -63,7 +63,7 @@ $dec: "Retry"(u32 max_tries <- 3, u32 backoff_ms <- 10) for [Function, Routine] 
 
 > **PENDING CONVENTION (R2-C4-03)**: the older example of this file used Python-style `try { } except (Error e) { raise e; }`; Vetra has no exception statements, only `Result`/`?`/`$recover`/`$panic` ([`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §1-2). `$proceed_result() -> Result[R, E]` (non-propagating call of the wrapped target, `Err(PanicPayload)` after catching a `$panic` only when the decorator declares `$recover`), `$ret_t` / `$err_t` (the target's return/error types) and `into_target_return()` are proposed `$dec`-body helpers, not yet in conventions §14.3.
 
-> **PENDING CONVENTION (R2-C4-11)**: [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §14.3 says `$around` "must call `$proceed(...)` zero or one times", while this library's `Retry` calls the target up to `max_tries` times. Proposed reconciliation (documented in Section 13.2): `$proceed()` is the single-shot form (zero or one call, argument ownership may be consumed); `$proceed_result()` is the *re-entrant* form and is only legal when every argument is re-readable (borrowed or `Clone`; an `$own` argument moved by the first attempt makes the second call a use-after-move compile error `E0382`).
+> **RESOLVED (R2 audit; conventions keywords §14.3 now states the single-shot / re-entrant split) (was PENDING R2-C4-11)**: [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §14.3 says `$around` "must call `$proceed(...)` zero or one times", while this library's `Retry` calls the target up to `max_tries` times. Proposed reconciliation (documented in Section 13.2): `$proceed()` is the single-shot form (zero or one call, argument ownership may be consumed); `$proceed_result()` is the *re-entrant* form and is only legal when every argument is re-readable (borrowed or `Clone`; an `$own` argument moved by the first attempt makes the second call a use-after-move compile error `E0382`).
 
 ## 1.2 Sub-Namespace Layout & `$default` Prelude Integration
 Because `$std::decorators` is embedded inside Vetra's **`$default`** standard library:
@@ -1034,7 +1034,7 @@ $test: "retry_returns_last_error_after_exhaustion" {
 }
 
 $test: "stacking_order_is_outer_first" {
-    $static $var: Mutex[$list[str]] trace <- Mutex::new([]);
+    $static $var: Guarded[$list[str]] trace <- Guarded::new([]);
     $dec: "LogA"() for [Function] { $before: { trace.lock().push("A_before"); } $after($result): { trace.lock().push("A_after"); } }
     $dec: "LogB"() for [Function] { $before: { trace.lock().push("B_before"); } $after($result): { trace.lock().push("B_after"); } }
     $@ LogA

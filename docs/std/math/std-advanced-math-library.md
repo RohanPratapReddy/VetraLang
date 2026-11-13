@@ -18,7 +18,7 @@
 4. [Package-wide end-to-end worked examples](#4-package-wide-end-to-end-worked-examples)
 5. [Validated interval arithmetic, affine forms & arbitrary-precision promotion](#5-validated-interval-arithmetic-affine-forms--arbitrary-precision-promotion-stdadvmathvalidated)
 6. [Complete API reference addendum: multiprecision context, interval transcendentals, errors, determinism & benchmarks](#6-complete-api-reference-addendum--multiprecision-context-interval-transcendentals-errors--benchmarks)
-7. [Migration table and parity ledger summary](#7-migration-table-c--c--java--python--rust--vetra)
+7. [Migration table and parity ledger summary](#7-migration-table-c--c--java--python--rust---vetra)
 
 ---
 
@@ -305,7 +305,7 @@ $stmac: ($name <- "advmath_solver_convergence_fsm"; $model <- "finite-state-mach
 | Solver family | Own `$stmac` (declared in) | Terminal states |
 | :--- | :--- | :--- |
 | ODE/DAE/BVP | `DifferentialEquationStateMachine` ([diffeq](std-advmath-diffeq-library.md) Section 2.2) | `$state_ode_trajectory_converged`, `$state_ode_step_underflow_or_blowup` |
-| Roots / optimisation | `RootAndOptimizationStateMachine` ([roots-optimize](std-advmath-roots-optimize-library.md) Section 3.3) | `$state_opt_kkt_stationary_converged`, `$state_opt_infeasible_or_unbounded_fault` |
+| Roots / optimisation | `RootAndOptimizationStateMachine` ([roots-optimize](std-advmath-roots-optimize-library.md) Section 3.1) | `$state_opt_kkt_stationary_converged`, `$state_opt_infeasible_or_unbounded_fault` |
 | Validated numerics | `$state_math_interval_validated`, `$state_math_arbitrary_mp_promoted` (Section 5) | enclosure certified / precision promoted |
 | Integration, limits, series | implemented as `$state_quad_or_ode_step` instances (no separate declaration) | `$state_math_converged` |
 

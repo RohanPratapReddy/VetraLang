@@ -2,7 +2,7 @@
 
 - **NOTE**: This specification defines **`$std::crypto::cipher`** and **`$std::crypto::fernet`** (member modules of the [`std-crypto`](std-crypto-library.md) package, registered in **`$default`**).
 - **NOTE**: Provides hardware-accelerated (`AES-NI`/`VAES`/`ARMv8-CE`) **AEAD** ciphers (`Aes128Gcm`, `Aes256Gcm`, nonce-misuse-resistant **`Aes256GcmSiv`** RFC 8452, `ChaCha20Poly1305`, extended-nonce **`XChaCha20Poly1305`**, `Aes256Ccm`, `Aes256Ocb3`, deterministic `AesSiv`, `Aegis128L`/`Aegis256`, NIST SP 800-232 **`Ascon128a`**), **block and disk modes** (`AesCtr`, `AesCbc` with constant-time PKCS#7 padding, IEEE 1619 **`AesXts`**, RFC 3394/5649 **`AesKeyWrap` KW/KWP**, NIST SP 800-38G **`FpeFf1`**), stream ciphers (`ChaCha20`, `XSalsa20`), STREAM-construction segmented AEAD (`StreamSealer`/`StreamOpener`), libsodium-compatible `SecretBox`/`SecretStream`, `NonceGuard` reuse prevention, and self-describing `CiphertextEnvelope` wire framing.
-- **NOTE (execution model, Hyper-Async)**: every call is exactly one of `COMPUTE` (bounded CPU work on the caller; never parks; the cipher loops call `$yield` once per 64 KiB so a 10 GiB `seal` cannot starve `$tc`) or `ASYNC` (`*_async` twin returning `$handle[Result[T, CipherError]]`, completing via `$intr_cycle`, used when the work is offloaded to another core, a QAT/crypto accelerator or the GPU). The **only `SYNC-GATE`** in this library is constant-time key-schedule zeroization (`Zeroizing[T]` drop, `zeroize_now`) and the capability/ECC trap that wipes `$tier1_secure_sram` key slots (see [`security-and-cryptography.md`](../../engines/security-and-cryptography.md) section 2.7). Nothing here waits on I/O.
+- **NOTE (execution model, Hyper-Async)**: every call is exactly one of `COMPUTE` (bounded CPU work on the caller; never parks; the cipher loops call `$yield` once per 64 KiB so a 10 GiB `seal` cannot starve `$tc`) or `ASYNC` (`*_async` twin returning `$handle[Result[T, CipherError]]`, completing via `$intr_cycle`, used when the work is offloaded to another core, a QAT/crypto accelerator or the GPU). The **only `SYNC-GATE`** in this library is constant-time key-schedule zeroization (`Zeroizing[T]` drop, `zeroize_now`) and the capability/ECC trap that wipes `$tier1_secure_sram` key slots (see [`security-and-cryptography.md`](../../engines/security-and-cryptography.md) section 4.3). Nothing here waits on I/O.
 - **NOTE**: Key material lives in `$tier1_secure_sram` (mlock-ed, zero-on-drop) pages where available, otherwise `$tier2_dram` `mlock`-ed pages; ciphertext buffers are ordinary `$tier2_dram` `$buf[u8]`, and bulk async seal of tier-3/5 data stages through a `$tier2_dram` bounce buffer. Tier names are the canonical six of [`containers-and-constants.md`](../../conventions/containers-and-constants.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard; no dunder is used in this library. In all state machine models (`$stmac`), every individual state is its own `$struct: $state_*` (E4001).
 
@@ -614,7 +614,7 @@ $struct: $state_sym_tag_tamper_fault {
     bool zeroed_output_buffer;
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "seal_vaes_pclmul_pipeline"(&$buf[u8, 32] key, &$buf[u8] aad, &$buf[u8] plaintext, &mut NonceGuard guard) -> Result[CiphertextEnvelope, CipherError] {
     $pl: (serial, SIME) {
         $stage: "expand_aes256_round_keys_and_polyval_h" {

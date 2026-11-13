@@ -480,7 +480,7 @@ $stmac: ($name <- "MlEstimatorLifecycleStateMachine"; $model <- "finite-state-ma
     }
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_ml_cv_pipeline"[E: BaseEstimator](
     E estimator, const &Mat[float64] X, const &$arr[float64] y, u32 n_folds <- 5u
 ) -> Result[$arr[float64], MlError] {

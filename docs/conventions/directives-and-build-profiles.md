@@ -986,8 +986,8 @@ $kat: "nist_cavp_aes128_gcm"(vectors: "tests/vectors/gcmDecrypt128.rsp") { |KatR
         rec.bytes("Key"), rec.bytes("IV"), rec.bytes("CT")
     );
     $match (pt) {
-        Ok(plain) -> $std::testing::assert_eq(plain, rec.bytes("PT"), "CAVP plaintext mismatch"),
-        Err(_) -> $std::testing::assert_true(rec.expect_fail(), "Unexpected CAVP failure")
+        Ok(plain) => $std::testing::assert_eq(plain, rec.bytes("PT"), "CAVP plaintext mismatch"),
+        Err(_) => $std::testing::assert_true(rec.expect_fail(), "Unexpected CAVP failure")
     }
 }
 ```

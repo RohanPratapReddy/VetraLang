@@ -488,23 +488,18 @@ $struct: $state_ens_oob_scoring   { $var: oob_score: float64; }
 $struct: $state_ens_fitted        { $var: total_nodes: uint64; }
 $struct: $state_ens_failed        { $var: err_msg: string; }
 
-$stmac: $EnsembleFitFSM {
-    $states: [
-        $state_ens_init, $state_ens_bootstrapping, $state_ens_growing_trees,
-        $state_ens_pruning, $state_ens_oob_scoring, $state_ens_fitted, $state_ens_failed
-    ];
-    $initial: $state_ens_init;
-    $transitions: [
-        $state_ens_init -> $state_ens_bootstrapping,
-        $state_ens_bootstrapping -> $state_ens_growing_trees,
-        $state_ens_growing_trees -> $state_ens_pruning,
-        $state_ens_growing_trees -> $state_ens_oob_scoring,
-        $state_ens_pruning -> $state_ens_fitted,
-        $state_ens_oob_scoring -> $state_ens_fitted,
-        $state_ens_growing_trees -> $state_ens_failed,
-        $state_ens_bootstrapping -> $state_ens_failed,
-        $state_ens_oob_scoring -> $state_ens_failed
-    ];
+$stmac: ($name <- "EnsembleFitFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_ens_init, $struct:$state_ens_bootstrapping, $struct:$state_ens_growing_trees, $struct:$state_ens_pruning, $struct:$state_ens_oob_scoring, $struct:$state_ens_fitted, $struct:$state_ens_failed];
+    $init: $struct:$state_ens_init;
+    $transition: (from: $state_ens_init, to: $state_ens_bootstrapping, on: trigger);
+    $transition: (from: $state_ens_bootstrapping, to: $state_ens_growing_trees, on: trigger);
+    $transition: (from: $state_ens_growing_trees, to: $state_ens_pruning, on: trigger);
+    $transition: (from: $state_ens_growing_trees, to: $state_ens_oob_scoring, on: trigger);
+    $transition: (from: $state_ens_pruning, to: $state_ens_fitted, on: trigger);
+    $transition: (from: $state_ens_oob_scoring, to: $state_ens_fitted, on: trigger);
+    $transition: (from: $state_ens_growing_trees, to: $state_ens_failed, on: trigger);
+    $transition: (from: $state_ens_bootstrapping, to: $state_ens_failed, on: trigger);
+    $transition: (from: $state_ens_oob_scoring, to: $state_ens_failed, on: trigger);
 }
 ```
 

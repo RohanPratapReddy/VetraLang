@@ -31,7 +31,7 @@
 | **`$std::concurrency::cv`** | `<condition_variable>` | `ConditionVariable`, `ConditionVariableAny`, `CvStatus` | Waiter Park List + Futex Wake |
 | **`$std::concurrency::atomic`** | `<atomic>` | `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, `AtomicStamped[T]`, C++20 `wait`/`notify_*` | `lock cmpxchg` / `ldaxr`/`stlxr` / LSE |
 | **`$std::concurrency::future`** | `<future>` | `Future[T]`, `SharedFuture[T]`, `Promise[T]`, `PackagedTask`, `async`, `Launch`, `when_all`, `when_any` | Shared State Channel / `$worker_pool` |
-| **`$std::concurrency::coord`** | `<semaphore>`, `<latch>`, `<barrier>` | `CountingSemaphore`, `BinarySemaphore`, `SyncLatch`, `SyncBarrier` | `$vmem.$tier0_cache` Atomics |
+| **`$std::concurrency::coord`** | `<semaphore>`, `<latch>`, `<barrier>` | `CoordSemaphore`, `BinarySemaphore`, `SyncLatch`, `SyncBarrier` | `$vmem.$tier0_cache` Atomics |
 | **`$std::concurrency::exec`** | (none; `java.util.concurrent.Executor*`, `concurrent.futures`) | `Executor`, `ThreadPool`, `ScheduledExecutor`, `ExecutorOptions` | `$worker_pool` over `$std::routines` |
 
 - **IRQ-Safe Critical Sections & IPI Wakeup**: Spinlocks, atomic `wait`/`notify_*` cross-core wakeups, and non-preemptible critical sections interoperate with `InterruptDisableGuard`, `$@ IrqCriticalSection`, `LocalApic::send_ipi`, and `ThreadedIrqWorker` in [`$std::interrupts`](../systems/std-interrupts-library.md).
@@ -49,8 +49,8 @@
 
 | Class | APIs | Rule |
 | :-: | :--- | :--- |
-| **COMPUTE** | `try_lock*`, `unlock*`, `notify_one/all`, `Atomic*` ops (`load/store/exchange/compare_exchange/fetch_*`/`is_lock_free`), `StopSource.request_stop`, `StopToken.stop_requested`, `Promise.set_value/set_exception`, `Future.valid/is_ready`, `SyncLatch.count_down/try_wait`, `CountingSemaphore.release/try_acquire`, `Thread::spawn`/`joinable`/`detach`/`get_id`, `ThreadBuilder.*`, `ThreadPool::submit` (enqueue only) | runs on the caller; never parks; lock-free or a bounded critical section of at most a few hundred cycles |
-| **ASYNC** | `Mutex.lock`, `SharedMutex.lock/lock_shared/lock_upgradable`, `Guarded.lock`, `RwGuarded.read/write`, `ScopedLock.acquire_all`, `UniqueLock.lock`, `try_lock_for/until`, `ConditionVariable.wait*`, `Atomic.wait`, `Future.get/wait/wait_for/wait_until`, `SharedFuture.get`, `Thread.join`, `JThread.join`, `call_once` (losers), `CountingSemaphore.acquire/try_acquire_for`, `SyncLatch.wait/arrive_and_wait`, `SyncBarrier.wait/arrive_and_wait`, `this_thread_sleep_for/until`, collectives, `ThreadPool.shutdown`, `parallel_for` | return `$handle[T]`; `await` parks only the awaiting routine/`$micro_routine`; completion via `$intr_cycle`; every ASYNC wait takes the trailing `Option[Deadline] deadline` and `Option[CancelToken] cancel` of the language convention ([`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) Section 15.2): expiry completes with `ERR_CONC_OPERATION_TIMED_OUT`, cancellation with `ERR_CONC_CANCELLED` |
+| **COMPUTE** | `try_lock*`, `unlock*`, `notify_one/all`, `Atomic*` ops (`load/store/exchange/compare_exchange/fetch_*`/`is_lock_free`), `StopSource.request_stop`, `StopToken.stop_requested`, `Promise.set_value/set_exception`, `Future.valid/is_ready`, `SyncLatch.count_down/try_wait`, `CoordSemaphore.release/try_acquire`, `Thread::spawn`/`joinable`/`detach`/`get_id`, `ThreadBuilder.*`, `ThreadPool::submit` (enqueue only) | runs on the caller; never parks; lock-free or a bounded critical section of at most a few hundred cycles |
+| **ASYNC** | `Mutex.lock`, `SharedMutex.lock/lock_shared/lock_upgradable`, `Guarded.lock`, `RwGuarded.read/write`, `ScopedLock.acquire_all`, `UniqueLock.lock`, `try_lock_for/until`, `ConditionVariable.wait*`, `Atomic.wait`, `Future.get/wait/wait_for/wait_until`, `SharedFuture.get`, `Thread.join`, `JThread.join`, `call_once` (losers), `CoordSemaphore.acquire/try_acquire_for`, `SyncLatch.wait/arrive_and_wait`, `SyncBarrier.wait/arrive_and_wait`, `this_thread_sleep_for/until`, collectives, `ThreadPool.shutdown`, `parallel_for` | return `$handle[T]`; `await` parks only the awaiting routine/`$micro_routine`; completion via `$intr_cycle`; every ASYNC wait takes the trailing `Option[Deadline] deadline` and `Option[CancelToken] cancel` of the language convention ([`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) Section 15.2): expiry completes with `ERR_CONC_OPERATION_TIMED_OUT`, cancellation with `ERR_CONC_CANCELLED` |
 | **SYNC-GATE** | none introduced here | `SeqCst` atomic RMW and `atomic_thread_fence` are hardware instructions, not gates; the only gate adjacent to this library is `fence_scoped(..., MemScope::System)` of `$std::sync` |
 
 ---
@@ -450,9 +450,9 @@ $fn:"when_any"[T](&$list[Future[T]] fs) -> Future[(u64, T)];                    
 
 ```vetra
 # 1. Counting & Binary Semaphores (<semaphore>)
-$class: "CountingSemaphore"[LeastMaxValue: i64 <- 65535] {
+$class: "CoordSemaphore"[LeastMaxValue: i64 <- 65535] {
     $field: $atomic[i64] counter;
-    $fn:"new"(i64 desired) -> Result[CountingSemaphore[LeastMaxValue], ConcError];         # ERR_CONC_SEMAPHORE_COUNT_INVALID for desired < 0 or > LeastMaxValue
+    $fn:"new"(i64 desired) -> Result[CoordSemaphore[LeastMaxValue], ConcError];         # ERR_CONC_SEMAPHORE_COUNT_INVALID for desired < 0 or > LeastMaxValue
     $fn:"release"(&self, i64 update <- 1) -> Result[$void, ConcError];                      # COMPUTE; wakes `update` waiters FIFO; over LeastMaxValue -> ERR_CONC_SEMAPHORE_COUNT_INVALID
     $fn:"acquire"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC
     $fn:"try_acquire"(&self) -> bool;
@@ -461,7 +461,8 @@ $class: "CountingSemaphore"[LeastMaxValue: i64 <- 65535] {
     $fn:"max"() -> i64 { $ret LeastMaxValue; }
 }
 
-$type: BinarySemaphore <- CountingSemaphore[1];
+$type: BinarySemaphore <- CoordSemaphore[1];
+# Naming (audit AU1): the C++20 `std::counting_semaphore` mapping is `CoordSemaphore`; the name `CountingSemaphore` is owned by `$std::sync` (permit-weighted, runtime max; see std-sync-library.md section 8.1).
 
 # 2. Single-Use Countdown Latch (<latch>)
 $class: "SyncLatch" {
@@ -487,7 +488,7 @@ $class: "SyncBarrier"[CompletionFn <- DefaultNoopCompletion] {
 }
 ```
 
-The completion function runs exactly once per phase on the last arriver *before* any waiter is released (C++20 `barrier` semantics; `noexcept` is not required: a panicking completion breaks the barrier and completes every waiter with `ERR_CONC_TASK_PANICKED`). `SyncLatch`/`SyncBarrier`/`CountingSemaphore` delegate to `CountDownLatch`/`TrafficControllerBarrier`/`$std::sync::CountingSemaphore` ([`std-sync-library.md`](std-sync-library.md) Section 8.1); `Phaser`/`Exchanger`/`RoutineWaitGroup` (Java/Go) live there.
+The completion function runs exactly once per phase on the last arriver *before* any waiter is released (C++20 `barrier` semantics; `noexcept` is not required: a panicking completion breaks the barrier and completes every waiter with `ERR_CONC_TASK_PANICKED`). `SyncLatch`/`SyncBarrier`/`CoordSemaphore` delegate to `CountDownLatch`/`TrafficControllerBarrier`/`$std::sync::CoordSemaphore` ([`std-sync-library.md`](std-sync-library.md) Section 8.1); `Phaser`/`Exchanger`/`RoutineWaitGroup` (Java/Go) live there.
 
 ## 5.1 Deep-learning collectives and async dataloader workers
 
@@ -670,7 +671,7 @@ $export: {
     $enum:  { ConcError, LockTag, CvStatus, Launch, FutureStatus, CollectiveBackendKind, ReduceOp, ThreadPriority },
     $struct: { ThreadId, CpuSet, ThreadBuilder, MutexOptions, ExecutorOptions, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking, $state_mtx_shared_read, $state_mtx_timed_out, $state_fut_empty, $state_fut_deferred, $state_fut_ready, $state_fut_failed, $state_fut_broken, $state_fut_consumed },
     $trait: { BasicLockable, Lockable, Executor },
-    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, ThreadScope, ScopedJoinHandle, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, Guarded, RwGuarded, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, AtomicStamped, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier, CollectiveCommBackend, AsyncPrefetchWorkerPool, ThreadPool, ScheduledExecutor, ScheduledHandle },
+    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, ThreadScope, ScopedJoinHandle, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, Guarded, RwGuarded, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, AtomicStamped, Future, SharedFuture, Promise, PackagedTask, CoordSemaphore, BinarySemaphore, SyncLatch, SyncBarrier, CollectiveCommBackend, AsyncPrefetchWorkerPool, ThreadPool, ScheduledExecutor, ScheduledHandle },
     $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, this_thread_name, this_thread_set_name, thread_scope, call_once, atomic_thread_fence, atomic_signal_fence, atomic_notify_all_global, async, when_all, when_any },
     $stmac: { concurrent_mutex_futex_fsm, future_shared_state_fsm }
 }
@@ -826,7 +827,7 @@ $async $fn:"borrowing_scope"(&mut $list[u64] v) -> Result[$void, ConcError] {
 | Condition variable | `cnd_t` | `std::condition_variable(_any)` | `threading.Condition` | `std::sync::Condvar` | `Condition` / `Object.wait` | `ConditionVariable(Any)` |
 | Atomics + wait | `<stdatomic.h>` | `std::atomic::wait`, `atomic_ref` | -- | `std::sync::atomic` | `java.util.concurrent.atomic`, `VarHandle` | `Atomic[T]` + `wait`/`notify_*`, `AtomicRef` |
 | Future / Promise | -- | `std::future`, `promise`, `async` | `concurrent.futures.Future` | `Future` (`async`), `oneshot` | `CompletableFuture`, `FutureTask` | `Future[T]`, `Promise[T]`, `async` |
-| Latch / Barrier / Sem | -- | `<latch>`, `<barrier>`, `<semaphore>` | `threading.Barrier`, `Semaphore`, `Event` | `Barrier`, `tokio::sync::Semaphore` | `CountDownLatch`, `CyclicBarrier`, `Semaphore`, `Phaser` | `SyncLatch`, `SyncBarrier`, `CountingSemaphore` |
+| Latch / Barrier / Sem | -- | `<latch>`, `<barrier>`, `<semaphore>` | `threading.Barrier`, `Semaphore`, `Event` | `Barrier`, `tokio::sync::Semaphore` | `CountDownLatch`, `CyclicBarrier`, `Semaphore`, `Phaser` | `SyncLatch`, `SyncBarrier`, `CoordSemaphore` |
 | Executor | -- | (P2300 `std::execution`, C++26) | `ThreadPoolExecutor` | `rayon::ThreadPool`, `tokio` runtime | `ExecutorService`, `ForkJoinPool` | `ThreadPool`, `ScheduledExecutor` |
 | Thread-local storage | `thread_local` | `thread_local` | `threading.local` | `thread_local!` | `ThreadLocal` | `ThreadLocal`/`RoutineLocal` (`$std::sync`) |
 | Stop token | -- | `std::stop_token` | -- | -- | `Thread.interrupt` | `StopToken`/`CancelToken` |
@@ -844,7 +845,7 @@ $enum: ConcError : u16 {
     ERR_CONC_BROKEN_PROMISE             = 14402,   # Promise dropped before set_value or set_exception
     ERR_CONC_FUTURE_ALREADY_RETRIEVED   = 14403,   # Promise.get_future() called more than once
     ERR_CONC_NO_STATE                   = 14404,   # Future.get()/wait() on an invalid (valid() == false) Future
-    ERR_CONC_SEMAPHORE_COUNT_INVALID    = 14405,   # CountingSemaphore initialised < 0 or release() exceeds LeastMaxValue
+    ERR_CONC_SEMAPHORE_COUNT_INVALID    = 14405,   # CoordSemaphore initialised < 0 or release() exceeds LeastMaxValue
     ERR_CONC_LATCH_COUNT_NEGATIVE       = 14406,   # SyncLatch.new(n) or count_down(n) with n < 0 or underflow
     ERR_CONC_BARRIER_ARRIVE_OVERFLOW    = 14407,   # more arrivals than expected_cnt or wait() after arrive_and_drop()
     ERR_CONC_THREAD_SPAWN_FAILED        = 14408,   # OS thread creation failed (EAGAIN / ENOMEM)
@@ -876,7 +877,7 @@ $struct: ConcErrorInfo {
 | `ERR_CONC_003` | `ERR_CONC_BROKEN_PROMISE` | `Promise` dropped before `set_value` or `set_exception` |
 | `ERR_CONC_004` | `ERR_CONC_FUTURE_ALREADY_RETRIEVED` | `Promise.get_future()` called more than once |
 | `ERR_CONC_005` | `ERR_CONC_NO_STATE` | `Future.get()` / `wait()` called on invalid (`valid() == false`) `Future` |
-| `ERR_CONC_006` | `ERR_CONC_SEMAPHORE_COUNT_INVALID` | `CountingSemaphore` initialized `< 0` or `release()` exceeds `LeastMaxValue` |
+| `ERR_CONC_006` | `ERR_CONC_SEMAPHORE_COUNT_INVALID` | `CoordSemaphore` initialized `< 0` or `release()` exceeds `LeastMaxValue` |
 | `ERR_CONC_007` | `ERR_CONC_LATCH_COUNT_NEGATIVE` | `SyncLatch.new(n)` or `count_down(n)` with `n < 0` or underflow |
 | `ERR_CONC_008` | `ERR_CONC_BARRIER_ARRIVE_OVERFLOW` | More arrivals than `expected_cnt` or `wait()` after `arrive_and_drop()` |
 | `ERR_CONC_009` | `ERR_CONC_THREAD_SPAWN_FAILED` | OS thread creation failed (`EAGAIN` / `ENOMEM`) |
@@ -889,7 +890,7 @@ The band is **full** (20 of 20). Relation to `$std::sync`'s `SyncError` (`E13900
 
 | Type | `Send` | `Sync` | Notes |
 | :--- | :-: | :-: | :--- |
-| `Mutex`, `RecursiveMutex`, `TimedMutex`, `SharedMutex`, `ConditionVariable(Any)`, `OnceFlag`, `Atomic*`, `StopSource`, `StopToken`, `SyncLatch`, `SyncBarrier`, `CountingSemaphore`, `ThreadPool` | yes | yes | all methods take `&self` |
+| `Mutex`, `RecursiveMutex`, `TimedMutex`, `SharedMutex`, `ConditionVariable(Any)`, `OnceFlag`, `Atomic*`, `StopSource`, `StopToken`, `SyncLatch`, `SyncBarrier`, `CoordSemaphore`, `ThreadPool` | yes | yes | all methods take `&self` |
 | `Guarded[T]`, `RwGuarded[T]` | iff `T: Send` | iff `T: Send` (Guarded) / `T: Send + Sync` (RwGuarded) | guards are `Send` (may cross `$await`) |
 | `Thread`, `JThread`, `Future[T]`, `Promise[T]`, `PackagedTask` | iff `T: Send` | no | single owner; `SharedFuture[T]` is `Sync` iff `T: Sync` |
 | `LockGuard`, `UniqueLock`, `SharedLock`, `ScopedLock` | yes | no | `$drop` unlocks on whichever routine drops it; migration between routines is fine |

@@ -501,30 +501,22 @@ $struct: $state_tensor_shape_broadcast_fault {
     $arr[u64] shape_rhs;
 }
 
-$stmac: TensorContractionStateMachine {
-    $states: {
-        $state_tensor_unallocated,
-        $state_tensor_einsum_path_planned,
-        $state_tensor_mode_unfolding,
-        $state_tensor_tt_als_sweeping,
-        $state_tensor_fft_tproduct_domain,
-        $state_tensor_contraction_complete,
-        $state_tensor_shape_broadcast_fault
-    };
-    $initial: $state_tensor_unallocated;
-    $terminal: { $state_tensor_contraction_complete, $state_tensor_shape_broadcast_fault };
+$stmac: ($name <- "TensorContractionStateMachine"; $model <- finite-state-machines) {
+    $states: [$struct:$state_tensor_unallocated, $struct:$state_tensor_einsum_path_planned, $struct:$state_tensor_mode_unfolding, $struct:$state_tensor_tt_als_sweeping, $struct:$state_tensor_fft_tproduct_domain, $struct:$state_tensor_contraction_complete, $struct:$state_tensor_shape_broadcast_fault];
+    $init: $struct:$state_tensor_unallocated;
+    # terminal states (no outgoing transition): $state_tensor_contraction_complete, $state_tensor_shape_broadcast_fault
 
-    $trans: $state_tensor_unallocated -> $state_tensor_shape_broadcast_fault : "axis_dimensions_mismatch";
-    $trans: $state_tensor_unallocated -> $state_tensor_einsum_path_planned : "optimize_hypergraph_contraction_tree";
-    $trans: $state_tensor_einsum_path_planned -> $state_tensor_mode_unfolding : "permute_and_unfold_to_gett_panels";
-    $trans: $state_tensor_mode_unfolding -> $state_tensor_contraction_complete : "execute_batched_gemm_and_fold";
-    $trans: $state_tensor_unallocated -> $state_tensor_tt_als_sweeping : "initialize_hosvd_or_tt_svd_cores";
-    $trans: $state_tensor_tt_als_sweeping -> $state_tensor_contraction_complete : "als_reconstruction_error_converged";
-    $trans: $state_tensor_unallocated -> $state_tensor_fft_tproduct_domain : "fft_along_mode_3_tubes";
-    $trans: $state_tensor_fft_tproduct_domain -> $state_tensor_contraction_complete : "frontal_slice_gemm_and_ifft";
+    $transition: (from: $state_tensor_unallocated, to: $state_tensor_shape_broadcast_fault, on: trigger);   # "axis_dimensions_mismatch"
+    $transition: (from: $state_tensor_unallocated, to: $state_tensor_einsum_path_planned, on: trigger);   # "optimize_hypergraph_contraction_tree"
+    $transition: (from: $state_tensor_einsum_path_planned, to: $state_tensor_mode_unfolding, on: trigger);   # "permute_and_unfold_to_gett_panels"
+    $transition: (from: $state_tensor_mode_unfolding, to: $state_tensor_contraction_complete, on: trigger);   # "execute_batched_gemm_and_fold"
+    $transition: (from: $state_tensor_unallocated, to: $state_tensor_tt_als_sweeping, on: trigger);   # "initialize_hosvd_or_tt_svd_cores"
+    $transition: (from: $state_tensor_tt_als_sweeping, to: $state_tensor_contraction_complete, on: trigger);   # "als_reconstruction_error_converged"
+    $transition: (from: $state_tensor_unallocated, to: $state_tensor_fft_tproduct_domain, on: trigger);   # "fft_along_mode_3_tubes"
+    $transition: (from: $state_tensor_fft_tproduct_domain, to: $state_tensor_contraction_complete, on: trigger);   # "frontal_slice_gemm_and_ifft"
 }
 
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_einsum_contraction_pipeline"($string expr, &$arr[Tensor[float64, 0u]] tensors) -> Result[Tensor[float64, 0u], TensorAlgebraError] {
     $pl: (serial, SIME) {
         $stage: "plan_contraction_tree" {

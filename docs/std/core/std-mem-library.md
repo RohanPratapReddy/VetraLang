@@ -308,7 +308,7 @@ $class: "Weak"[T] {
 }
 ```
 
-`Shared[T]` provides **no interior mutability**: mutate shared data through `Shared[Mutex[T]]` ([`std-sync-library.md`](std-sync-library.md)) or the safety cells of [`$std::memops::safety`](std-memory-ops-and-casting-library.md). Single-thread-only counting (`Rc`) is intentionally not provided as a separate type: the compiler lowers the counts to non-atomic operations when escape analysis proves that no clone of the `Shared` ever crosses a routine boundary (an optimisation visible only in performance, no source annotation), keeping one type.
+`Shared[T]` provides **no interior mutability**: mutate shared data through `Shared[Guarded[T]]` ([`std-concurrency-library.md`](std-concurrency-library.md); `Guarded[T]` is the data-owning mutex, `Mutex[T]` in sibling docs is its alias) or the safety cells of [`$std::memops::safety`](std-memory-ops-and-casting-library.md). Single-thread-only counting (`Rc`) is intentionally not provided as a separate type: the compiler lowers the counts to non-atomic operations when escape analysis proves that no clone of the `Shared` ever crosses a routine boundary (an optimisation visible only in performance, no source annotation), keeping one type.
 
 ## 4.3 Pinned Memory Pointer (`Pinned<T>`)
 Guarantees that the underlying value will never be moved or relocated in virtual memory, essential for asynchronous DMA operations and self-referential `$async` frames:
@@ -622,13 +622,13 @@ $async $fn:"setup_nic_ring_buffer"() -> void {
     $var: Result[PageLockedBuffer, MemError] dma_buf_res <- await PageLockedBuffer.alloc(4 * 1024 * 1024, true);
 
     $match (dma_buf_res) {
-        Ok(buf) -> {
+        Ok(buf) => {
             $match (buf.get_bus_address()) {
-                Ok(bus_addr) -> $std::io::println("DMA Page Locked: Physical Bus Address = 0x{bus_addr:X}"),
-                Err(e)       -> $std::io::println("pinned but no bus address: {e}")
+                Ok(bus_addr) => $std::io::println("DMA Page Locked: Physical Bus Address = 0x{bus_addr:X}"),
+                Err(e)       => $std::io::println("pinned but no bus address: {e}")
             }
         },
-        Err(err) -> $std::io::println("Failed to pin DMA pages: {err}")
+        Err(err) => $std::io::println("Failed to pin DMA pages: {err}")
     }
 }
 ```

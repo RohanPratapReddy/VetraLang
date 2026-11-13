@@ -360,7 +360,7 @@ $fn:"describe_chain_pretty"(&AnyError err) -> String {
 
 ## 2.7 Library Error Enum (`ErrorsLibError`)
 
-Errors raised by this library itself (not by user code) form one band-mapped enum. The core-std block `E13000..E13999` is exhausted by the sibling documents, so the slot is taken from the reserved overflow range `E14000..E18999` (registry request `R2-C1-01`):
+Errors raised by this library itself (not by user code) form one band-mapped enum. The core-std block `E13000..E13999` is exhausted by the sibling documents, so the slot is taken from the core-std overflow band `E14000..E14999` (registry Section 8.2; request `R2-C1-01`):
 
 ```vetra
 @error_band("E14120..E14139")
@@ -1965,19 +1965,21 @@ $struct: SyntheticGradDivergenceError  { u32 code <- 6007u; str error_id <- "E60
 
 ## 13.2 Cryptographic & X.509 Verification Error Definitions (`E7001..E7011`, PyCA Parity)
 
-```vetra
-$struct: UnsupportedAlgorithm  { u32 code <- 7001u; str error_id <- "E7001"; str reason; str message; }
-$struct: InvalidTag            { u32 code <- 7002u; str error_id <- "E7002"; str message; }
-$struct: InvalidSignature      { u32 code <- 7003u; str error_id <- "E7003"; str message; }
-$struct: InvalidToken          { u32 code <- 7004u; str error_id <- "E7004"; str message; }
-$struct: InvalidKey            { u32 code <- 7005u; str error_id <- "E7005"; str message; }
-$struct: InvalidUnwrap         { u32 code <- 7006u; str error_id <- "E7006"; str message; }
-$struct: AlreadyFinalized      { u32 code <- 7007u; str error_id <- "E7007"; str message; }
-$struct: AlreadyUpdated        { u32 code <- 7008u; str error_id <- "E7008"; str message; }
-$struct: NotYetFinalized       { u32 code <- 7009u; str error_id <- "E7009"; str message; }
-$struct: X509VerificationError { u32 code <- 7010u; str error_id <- "E7010"; str message; }
-$struct: InternalError         { u32 code <- 7011u; str error_id <- "E7011"; str message; }
-```
+> **Single definition (audit AU1)**: the eleven PyCA-parity error structs below (each also ends in a `str message` field and a `u32 code` / `str error_id` pair) are defined once, in [`std-crypto-library.md`](../crypto/std-crypto-library.md); this section is the registry-facing catalogue and no longer repeats the declarations.
+
+| Struct | `code` | Extra fields |
+| :--- | :-: | :--- |
+| `UnsupportedAlgorithm` | `E7001` | `str reason;` |
+| `InvalidTag` | `E7002` | `(none)` |
+| `InvalidSignature` | `E7003` | `(none)` |
+| `InvalidToken` | `E7004` | `(none)` |
+| `InvalidKey` | `E7005` | `(none)` |
+| `InvalidUnwrap` | `E7006` | `(none)` |
+| `AlreadyFinalized` | `E7007` | `(none)` |
+| `AlreadyUpdated` | `E7008` | `(none)` |
+| `NotYetFinalized` | `E7009` | `(none)` |
+| `X509VerificationError` | `E7010` | `(none)` |
+| `InternalError` | `E7011` | `(none)` |
 
 ## 13.3 SSL/TLS, `pyOpenSSL` & X.509 Extension Error Definitions (`E7101..E7115`)
 
@@ -2076,26 +2078,28 @@ $struct: TreeSerializationError       { u32 code <- 8116u; str error_id <- "E811
 
 See [`std-interrupts-library.md`](../systems/std-interrupts-library.md) (`$std::interrupts::errors`) for full CPU vector-to-`HardwareFault` dispatch tables, `IsrErrorBridge`, and `InterruptStormBreaker`:
 
-```vetra
-$struct: InvalidVectorError        { u32 code <- 8201u; str error_id <- "E8201"; u32 vector_id; str arch; str message; }
-$struct: VectorCollisionError      { u32 code <- 8202u; str error_id <- "E8202"; u32 vector_id; str existing_owner; str message; }
-$struct: PrivilegeViolationError   { u32 code <- 8203u; str error_id <- "E8203"; u8 required_ring; u8 actual_ring; str message; }
-$struct: IrqMaskTimeoutError       { u32 code <- 8204u; str error_id <- "E8204"; u32 vector_id; u64 timeout_ns; str message; }
-$struct: DoubleFaultTrap           { u32 code <- 8205u; str error_id <- "E8205"; u64 err_code; u64 rsp; str message; }
-$struct: SpuriousInterruptError    { u32 code <- 8206u; str error_id <- "E8206"; u32 vector_id; u32 cpu_id; str message; }
-$struct: InterruptStormError       { u32 code <- 8207u; str error_id <- "E8207"; u32 vector_id; u64 observed_hz; u64 limit_hz; str message; }
-$struct: NonMaskableFault          { u32 code <- 8208u; str error_id <- "E8208"; u32 source_flags; str message; }
-$struct: IsrReentrancyViolation    { u32 code <- 8209u; str error_id <- "E8209"; u32 vector_id; u32 depth; str message; }
-$struct: IsrHeapAllocForbidden     { u32 code <- 8210u; str error_id <- "E8210"; u32 vector_id; str alloc_site; str message; }
-$struct: ControllerNotInitialized  { u32 code <- 8211u; str error_id <- "E8211"; str controller_name; str message; }
-$struct: InterruptStackOverflow    { u32 code <- 8212u; str error_id <- "E8212"; u8 ist_slot; u64 stack_ptr; str message; }
-$struct: InterruptHandlerPanic     { u32 code <- 8213u; str error_id <- "E8213"; u32 vector_id; str panic_msg; str message; }
-$struct: SoftIrqQueueFull          { u32 code <- 8214u; str error_id <- "E8214"; u32 vector_id; u32 capacity; str message; }
-$struct: NestedExceptionTrap       { u32 code <- 8215u; str error_id <- "E8215"; u32 outer_vec; u32 inner_vec; str message; }
-$struct: EoiSequenceError          { u32 code <- 8216u; str error_id <- "E8216"; u32 vector_id; str message; }
-$struct: AffinityInvalidError      { u32 code <- 8217u; str error_id <- "E8217"; u32 cpu_mask; str message; }
-$struct: HardwareIrqFault          { u32 code <- 8218u; str error_id <- "E8218"; u32 vector_id; u64 raw_status; str message; }
-```
+> **Single definition (audit AU1)**: the eighteen interrupt error structs below (each carries `u32 code`, `str error_id` and a trailing `str message`) are defined once, in [`std-interrupts-library.md`](../systems/std-interrupts-library.md) (`$std::interrupts::errors`); this section is the registry-facing catalogue.
+
+| Struct | `code` | Extra fields |
+| :--- | :-: | :--- |
+| `InvalidVectorError` | `E8201` | `u32 vector_id; str arch;` |
+| `VectorCollisionError` | `E8202` | `u32 vector_id; str existing_owner;` |
+| `PrivilegeViolationError` | `E8203` | `u8 required_ring; u8 actual_ring;` |
+| `IrqMaskTimeoutError` | `E8204` | `u32 vector_id; u64 timeout_ns;` |
+| `DoubleFaultTrap` | `E8205` | `u64 err_code; u64 rsp;` |
+| `SpuriousInterruptError` | `E8206` | `u32 vector_id; u32 cpu_id;` |
+| `InterruptStormError` | `E8207` | `u32 vector_id; u64 observed_hz; u64 limit_hz;` |
+| `NonMaskableFault` | `E8208` | `u32 source_flags;` |
+| `IsrReentrancyViolation` | `E8209` | `u32 vector_id; u32 depth;` |
+| `IsrHeapAllocForbidden` | `E8210` | `u32 vector_id; str alloc_site;` |
+| `ControllerNotInitialized` | `E8211` | `str controller_name;` |
+| `InterruptStackOverflow` | `E8212` | `u8 ist_slot; u64 stack_ptr;` |
+| `InterruptHandlerPanic` | `E8213` | `u32 vector_id; str panic_msg;` |
+| `SoftIrqQueueFull` | `E8214` | `u32 vector_id; u32 capacity;` |
+| `NestedExceptionTrap` | `E8215` | `u32 outer_vec; u32 inner_vec;` |
+| `EoiSequenceError` | `E8216` | `u32 vector_id;` |
+| `AffinityInvalidError` | `E8217` | `u32 cpu_mask;` |
+| `HardwareIrqFault` | `E8218` | `u32 vector_id; u64 raw_status;` |
 
 # 14. UNIFIED VIRTUAL MEMORY COMPACTION, `__vetragot__` SECURITY, HOST SINGLETON, CLONE SCALING, ECC & CHECKPOINT ERROR DEFINITIONS (`E8301..E8317`)
 

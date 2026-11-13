@@ -50,7 +50,7 @@ $cls: ($name <- "TelemetrySensor"){
 ```
 
 ## 1.4 Inheritance & Object-Callout Anti-Dunder Visibility Rules (`$_`, `_$`, `$_..._$`)
-To prevent class methods and attributes from ever accidentally forming `__member__` dunder names, Vetra enforces asymmetric class privacy markers replacing double underscores (see [`struct,classes-and-functions.md`](struct,classes-and-functions.md#L319-L321) and [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)):
+To prevent class methods and attributes from ever accidentally forming `__member__` dunder names, Vetra enforces asymmetric class privacy markers replacing double underscores (see [`struct,classes-and-functions.md`](struct,classes-and-functions.md#44-member-visibility-matrix--object-lifecycle) and [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)):
 - **Single Leading `_` / Single Trailing `_`**: Skipped automatically by `$iht::$all` (inheritance) or object copy, respectively, unless explicitly included.
 - **Strict Non-Inheritable Prefix (`$_`, in place of `__`)**: Members starting with **`$_`** (e.g., `$_epoch_salt`) are completely ignored by `$all` and **strictly forbidden to be inherited** (`E0809` `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`).
 - **Internal Non-Object-Callable / Non-Copyable Suffix (`_$`, in place of `__`)**: Members ending with **`_$`** (e.g., `audit_kernel_$`) are internal class members completely ignored during instantiated object copy and **strictly forbidden to be called or accessed via an object** (`E0810` `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`).

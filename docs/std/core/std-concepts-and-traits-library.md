@@ -277,7 +277,7 @@ $fn:"type_id_of_val"[T](&T v) -> TypeIndex;       # Rust Any::type_id(&v)
 
 ## 3.1 Type identity rules
 
-- `hash_id` is a 64-bit hash of the *canonical type path including generic arguments and the package id + major version*; two aliases of one type share it, two newtypes of one inner type do not (`$newtype: Pixels = u32` differs from `u32`). The hash function is SipHash-1-3 keyed with the fixed *type-hash key* embedded in the language edition (not randomised per process, so hashes are stable between runs and across shared objects). The conventions disagree on the width (`oop` 9.3: 64-bit; `datatypes` 13.6: 128-bit): this document exposes both, `hash_id` (64) and `type_hash128` (128), and uses 64 for `before`/`equals` with the link-time collision check of oop 9.3 (gap `R2-C5-05`).
+- `hash_id` is a 64-bit hash of the *canonical type path including generic arguments and the package id + major version*; two aliases of one type share it, two newtypes of one inner type do not (`$newtype: Pixels = u32` differs from `u32`). The hash function is SipHash-1-3 keyed with the fixed *type-hash key* embedded in the language edition (not randomised per process, so hashes are stable between runs and across shared objects). Width reconciled in the R2 audit: 64-bit is authoritative (`oop` 9.3 and `datatypes` 13.6 now agree); this document additionally exposes the optional wide form, `hash_id` (64) and `type_hash128` (128), and uses 64 for `before`/`equals` with the link-time collision check of oop 9.3 (gap `R2-C5-05`).
 - **Cross-DSO**: `equals()` compares hashes, never addresses, so plugin shared objects that carry their own copy of a `TypeInfo` still agree; a collision between two different canonical names is a fatal link diagnostic, not a run-time condition.
 - **`TypeInfo` is not reflection**: there is no field list, no method table by name, no `Class.forName`; run-time introspection by name is *not provided* (conventions: all introspection is compile time via `$fields_of[T]()`, `$methods_of[T]()`, `$variants_of[E]()`, `$traits_of[T]()`; derive macros generate any tables you need).
 
@@ -629,14 +629,14 @@ $struct: HandlerTable { $field: HashMap[TypeIndex, Fn[(&dyn Any) -> Result[void,
 
 $fn:"register"[T: Any](&mut HandlerTable t, Fn[(&T) -> Result[void, AnyError]] f) -> void {
     t.by_type.insert(TypeIndex::of[T](), |a| {
-        $match any_downcast_ref[T](a) { Some(x) -> f(x), $none -> Err(AnyError::from(BadCast { message: "handler type mismatch" })) }
+        $match any_downcast_ref[T](a) { Some(x) => f(x), $none => Err(AnyError::from(BadCast { message: "handler type mismatch" })) }
     });
 }
 
 $fn:"dispatch"(&HandlerTable t, &dyn Any msg) -> Result[void, AnyError] {
     $match t.by_type.get(&type_id_of_val(msg)) {
-        Some(h) -> h(msg),
-        $none   -> Err(AnyError::from(BadCast { message: "no handler for message type" }))
+        Some(h) => h(msg),
+        $none   => Err(AnyError::from(BadCast { message: "no handler for message type" }))
     }
 }
 ```

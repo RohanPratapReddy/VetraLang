@@ -437,7 +437,7 @@ $cls: "RFPDupeFilter"  { $static $method: "new"() -> RFPDupeFilter; $mtd:"reques
 $cls: "FeedExporter"   { $static $method: "to_uri"(str uri, str fmt <- "jsonlines") -> FeedExporter; }
 $cls: "CrawlerProcess" {
     $static $method: "new"(Option[$dict[str, Any]] settings <- None) -> CrawlerProcess;
-    $mtd:"crawl"(&mut self, Box<dyn Spider> spider) -> void;
+    $mtd:"crawl"(&mut self, Box[dyn Spider] spider) -> void;
     $mtd:"start"(&mut self) -> Result[void, CrawlError];
 }
 

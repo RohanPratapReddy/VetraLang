@@ -819,7 +819,7 @@ $async $fn:"regex_find_stream"($ref CompiledRegex re, $ref Stream[uint8] chunks)
 
 # 19. REGEX ENGINE ERROR REGISTRY (`RegexEngineError`)
 
-User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §13.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row pending, gap `R2-B2-01`). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code; `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
+User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §15.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row pending, gap `R2-B2-01`). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code; `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
 
 > **PENDING CONVENTION (R2-B2-01)**: `RegexEngineError` -> `E9290..E9299` has no row in §8.12 of the error registry yet (TOOLCHAIN block).
 

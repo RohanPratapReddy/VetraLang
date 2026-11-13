@@ -236,7 +236,7 @@ $class: "Any" {
     $fn:"reset"() -> void;
     $fn:"is"[T]() -> bool;                    # type() == type_id[T]()
     $fn:"downcast_ref"[T]() -> Option[&T];    # checked, no error payload
-    $fn:"downcast"[T](self) -> Result[T, Any];# on mismatch returns the Any back (Rust Box<dyn Any>::downcast)
+    $fn:"downcast"[T](self) -> Result[T, Any];# on mismatch returns the Any back (Rust Box[dyn Any]::downcast)
     $fn:"emplace"[T](*args) -> &mut T;
     $fn:"swap"(&mut Any other) -> void;
 }
@@ -620,7 +620,7 @@ $const: Placeholder[4] _4 <- Placeholder[4] {};
 
 ## 8.2 Error Codes & Edge-Case Semantics
 
-All errors of `$std::util` are the band-mapped enum `UtilError` (band `E14100..E14119`, overflow block `E14100..E14119` of the reserved range `E14000..E18999` because `E13000..E13999` is exhausted; registry request `R2-C1-01`). The former ordinal ids `ERR_UTIL_001`..`ERR_UTIL_005` are documented aliases (registry Section 8.9). The C++-style exception classes (`BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall`) are defined in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) Section 4 and are what `$throw`-style accessors (`unwrap`, `Optional::value_unchecked_or_throw`) raise; `UtilError` is the `Result`-style form of the same conditions.
+All errors of `$std::util` are the band-mapped enum `UtilError` (band `E14100..E14119`, overflow block `E14100..E14119` of the core-std overflow band `E14000..E14999` (registry Section 8.2) because `E13000..E13999` is exhausted; registry request `R2-C1-01`). The former ordinal ids `ERR_UTIL_001`..`ERR_UTIL_005` are documented aliases (registry Section 8.9). The C++-style exception classes (`BadOptionalAccess`, `BadVariantAccess`, `BadAnyCast`, `BadFunctionCall`) are defined in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) Section 4 and are what `$throw`-style accessors (`unwrap`, `Optional::value_unchecked_or_throw`) raise; `UtilError` is the `Result`-style form of the same conditions.
 
 ```vetra
 @error_band("E14100..E14119")

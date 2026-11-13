@@ -16,7 +16,7 @@
 4. [End-to-end worked examples](#4-end-to-end-worked-examples)
 5. [Algorithm reference tables](#5-algorithm-reference-tables-orders-defaults-stopping-rules)
 6. [Complete API reference addendum: trust-region, MILP, elementwise finders, errors, benchmarks](#6-complete-api-reference-addendum--trust-region-milp-edge-cases--benchmarks)
-7. [Migration table](#7-migration-table-c--c--java--python--rust--vetra)
+7. [Migration table](#7-migration-table-c--c--java--python--rust---vetra)
 
 ---
 
@@ -63,6 +63,7 @@ $cls: "RootFinder1D" {
     $mtd: "fixed_point"(Fn[float64(float64)] g, float64 x0, FixedPointMethod method <- FixedPointMethod::SteffensenFixedPoint, SolverTolerance tol <- default) -> Result[RootResults, RootsOptimizeError];
 }
 
+# Coefficient order: every `coeffs_desc` argument below is DESCENDING (highest degree first, as numpy.roots); the ascending-order `Poly[T]` of std-linalg-polynomials-library.md converts with `Poly::to_desc()` / `Poly::from_desc()` (O(d) reverse).
 $cls: "PolyRootSolver" {
     $mtd: "solve_all"(&$arr[cmplx-float64] coeffs_desc, PolyRootMethod method <- PolyRootMethod::AberthEhrlich) -> Result[$arr[cmplx-float64], RootsOptimizeError];
     $mtd: "aberth_ehrlich"(&$arr[float64] real_coeffs_desc) -> Result[$arr[cmplx-float64], RootsOptimizeError];

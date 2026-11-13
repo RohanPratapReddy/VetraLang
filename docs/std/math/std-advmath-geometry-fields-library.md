@@ -552,7 +552,7 @@ $stmac: ($name <- "GeometryAndFieldsStateMachine"; $model <- "finite-state-machi
     $transition: (from: $state_field_helmholtz_hodge_split, to: $state_field_theorem_verified, on: verify_orthogonality_and_gauss_stokes_flux);
 }
 
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_helmholtz_hodge_pipeline"(VectorField[3] F_grid) -> Result[HelmholtzResult, GeometryFieldError] {
     $pl: (serial, SIME) {
         $stage: "compute_divergence_and_curl_sources" {

@@ -16,14 +16,14 @@ $enum: SlhDsaParam { Sha2_128s, Sha2_128f, Shake_256f }
 
 $class: "MlKem" {
     # NIST FIPS 203 Module-Lattice Key Encapsulation (IND-CCA2)
-    $fn:"keygen"(MlKemLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8]>), string]; # (ek, dk)
-    $fn:"encapsulate"(MlKemLevel level, &$buf[u8] ek, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8, 32]>), string];
-    $fn:"decapsulate"[$const_time](MlKemLevel level, &$buf[u8] dk, &$buf[u8] ciphertext) -> Result[Zeroizing<$buf[u8, 32]>, string];
+    $fn:"keygen"(MlKemLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing[$buf[u8]]), string]; # (ek, dk)
+    $fn:"encapsulate"(MlKemLevel level, &$buf[u8] ek, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing[$buf[u8, 32]]), string];
+    $fn:"decapsulate"[$const_time](MlKemLevel level, &$buf[u8] dk, &$buf[u8] ciphertext) -> Result[Zeroizing[$buf[u8, 32]], string];
 }
 
 $class: "MlDsa" {
     # NIST FIPS 204 Module-Lattice Digital Signature (hedged & deterministic)
-    $fn:"keygen"(MlDsaLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8]>), string];
+    $fn:"keygen"(MlDsaLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing[$buf[u8]]), string];
     $fn:"sign"(MlDsaLevel level, &$buf[u8] sk, &$buf[u8] msg, &$buf[u8] context) -> Result[$buf[u8], string];
     $fn:"verify"(MlDsaLevel level, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] context, &$buf[u8] sig) -> bool;
 }
@@ -35,13 +35,13 @@ $class: "SlhDsa" {
 }
 
 $struct: HybridPk { $buf[u8, 32]: x25519_pk; $buf[u8, 1184]: mlkem768_ek; }
-$struct: HybridSk { Zeroizing<$buf[u8, 32]> x25519_sk; Zeroizing<$buf[u8, 2400]> mlkem768_dk; }
+$struct: HybridSk { Zeroizing[$buf[u8, 32]] x25519_sk; Zeroizing[$buf[u8, 2400]] mlkem768_dk; }
 $struct: HybridCt { $buf[u8, 32]: x25519_ephem; $buf[u8, 1088]: mlkem768_ct; }
 
 $class: "X25519MlKem768" {
-    $fn:"keygen"() -> Result[(HybridPk, Zeroizing<HybridSk>), string];
-    $fn:"encapsulate"(&HybridPk pk) -> Result[(HybridCt, Zeroizing<$buf[u8, 32]>), string];
-    $fn:"decapsulate"(&HybridSk sk, &HybridCt ct) -> Result[Zeroizing<$buf[u8, 32]>, string];
+    $fn:"keygen"() -> Result[(HybridPk, Zeroizing[HybridSk]), string];
+    $fn:"encapsulate"(&HybridPk pk) -> Result[(HybridCt, Zeroizing[$buf[u8, 32]]), string];
+    $fn:"decapsulate"(&HybridSk sk, &HybridCt ct) -> Result[Zeroizing[$buf[u8, 32]], string];
 }
 
 $class: "RsaPssOaep" {
@@ -65,7 +65,7 @@ $struct: X509CertSpec {
 }
 
 $class: "X509CertTool" {
-    $fn:"create_self_signed_ed25519"(X509CertSpec spec) -> Result[(string, Zeroizing<string>), string]; # (cert_pem, key_pem)
+    $fn:"create_self_signed_ed25519"(X509CertSpec spec) -> Result[(string, Zeroizing[string]), string]; # (cert_pem, key_pem)
     $fn:"verify_chain"(string leaf_pem, $list<string> intermediates_pem, string trust_root_pem, string dns_hostname, u64 now_unix) -> Result[void, string];
     $fn:"verify_ocsp_staple"(&$buf[u8] ocsp_der, string issuer_pem, u64 now_unix) -> Result[void, string];
 }
@@ -107,19 +107,19 @@ $stmac: ($name <- "double_ratchet_fsm"; $model <- deterministic-finite-automaton
 $class: "DoubleRatchetSession" {
     $fn:"init_alice_x3dh"(&$buf[u8, 32] shared_sk, &$buf[u8, 32] bob_ratchet_pk) -> DoubleRatchetSession;
     $fn:"ratchet_encrypt"(&mut $self, &$buf[u8] plaintext, &$buf[u8] ad) -> Result[$buf[u8], string];
-    $fn:"ratchet_decrypt"(&mut $self, &$buf[u8] msg_wire, &$buf[u8] ad) -> Result[Zeroizing<$buf[u8]>, string];
+    $fn:"ratchet_decrypt"(&mut $self, &$buf[u8] msg_wire, &$buf[u8] ad) -> Result[Zeroizing[$buf[u8]], string];
 }
 
 $class: "AgeFileVault" {
     $fn:"encrypt_to_recipients"(&$list<string> recipient_x25519_or_pq_pks, &$buf[u8] pt) -> Result[$buf[u8], string];
-    $fn:"decrypt_with_identity"(&$buf[u8] identity_sk, &$buf[u8] ciphertext) -> Result[Zeroizing<$buf[u8]>, string];
+    $fn:"decrypt_with_identity"(&$buf[u8] identity_sk, &$buf[u8] ciphertext) -> Result[Zeroizing[$buf[u8]], string];
 }
 
 $test: "crypto_pq_mlkem_mldsa_smoke" {
     $var: OsCsprng rng <- OsCsprng {};
-    $var: ($buf[u8] ek, Zeroizing<$buf[u8]> dk) <-- MlKem::keygen(MlKemLevel::MlKem768, &mut rng)?;
-    $var: ($buf[u8] ct, Zeroizing<$buf[u8, 32]> ss1) <-- MlKem::encapsulate(MlKemLevel::MlKem768, &ek, &mut rng)?;
-    $var: Zeroizing<$buf[u8, 32]> ss2 <- MlKem::decapsulate(MlKemLevel::MlKem768, dk.borrow(), &ct)?;
+    $var: ($buf[u8] ek, Zeroizing[$buf[u8]] dk) <-- MlKem::keygen(MlKemLevel::MlKem768, &mut rng)?;
+    $var: ($buf[u8] ct, Zeroizing[$buf[u8, 32]] ss1) <-- MlKem::encapsulate(MlKemLevel::MlKem768, &ek, &mut rng)?;
+    $var: Zeroizing[$buf[u8, 32]] ss2 <- MlKem::decapsulate(MlKemLevel::MlKem768, dk.borrow(), &ct)?;
     assert_true(constant_time_compare(ss1.borrow(), ss2.borrow()));
 }
 ```
@@ -176,10 +176,10 @@ $cls: "PSS" $impl AsymmetricPadding {
 }
 
 $cls: "OAEP" $impl AsymmetricPadding {
-    $static $method: "new"(&MGF1 mgf, &dyn HashAlgorithm algorithm, Option<Vec<u8>> label <- None) -> OAEP;
+    $static $method: "new"(&MGF1 mgf, &dyn HashAlgorithm algorithm, Option[Vec[u8]] label <- None) -> OAEP;
     $mtd:"name"() -> str { $ret "EME-OAEP"; }
     $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $mtd:"label"(&self) -> Option<Vec<u8>>;
+    $mtd:"label"(&self) -> Option[Vec[u8]];
 }
 
 $fn:"calculate_max_pss_salt_length"(&RSAPublicKey key, &dyn HashAlgorithm hash_algorithm) -> usize;
@@ -191,55 +191,55 @@ $enum: PublicKeyTypes  { DHPublicKey, ED25519PublicKey, ED448PublicKey, RSAPubli
 # B. PyCA Complete RSA (asymmetric.rsa)
 # ==========================================
 $cls: "RSAPublicNumbers" {
-    $static $method: "new"(Vec<u8> e, Vec<u8> n) -> Result[RSAPublicNumbers, InvalidKey];
+    $static $method: "new"(Vec[u8] e, Vec[u8] n) -> Result[RSAPublicNumbers, InvalidKey];
     $mtd:"public_key"(&self) -> RSAPublicKey;
 }
 
 $cls: "RSAPrivateNumbers" {
-    $static $method: "new"(Vec<u8> p, Vec<u8> q, Vec<u8> d, Vec<u8> dmp1, Vec<u8> dmq1, Vec<u8> iqmp, &RSAPublicNumbers public_numbers) -> Result[RSAPrivateNumbers, InvalidKey];
+    $static $method: "new"(Vec[u8] p, Vec[u8] q, Vec[u8] d, Vec[u8] dmp1, Vec[u8] dmq1, Vec[u8] iqmp, &RSAPublicNumbers public_numbers) -> Result[RSAPrivateNumbers, InvalidKey];
     $mtd:"private_key"(&self) -> RSAPrivateKey;
 }
 
 $cls: "RSAPublicKey" {
     $mtd:"key_size"(&self) -> usize;
-    $mtd:"encrypt"(&self, &$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result[Vec<u8>, InvalidKey];
+    $mtd:"encrypt"(&self, &$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
     $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
-    $mtd:"recover_data_from_signature"(&self, &$buf[u8] signature, &dyn AsymmetricPadding padding, Option<&dyn HashAlgorithm> algorithm) -> Result[Vec<u8>, InvalidSignature];
+    $mtd:"recover_data_from_signature"(&self, &$buf[u8] signature, &dyn AsymmetricPadding padding, Option[&dyn HashAlgorithm] algorithm) -> Result[Vec[u8], InvalidSignature];
     $mtd:"public_numbers"(&self) -> RSAPublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
+    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
 }
 
 $cls: "RSAPrivateKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> RSAPublicKey;
-    $mtd:"decrypt"[$const_time](&self, &$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result[Vec<u8>, InvalidKey];
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[Vec<u8>, InvalidKey];
+    $mtd:"decrypt"[$const_time](&self, &$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
+    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
     $mtd:"private_numbers"(&self) -> RSAPrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
+    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"rsa_generate_private_key"(u32 public_exponent <- 65537u32, u32 key_size <- 2048u32) -> Result[RSAPrivateKey, InvalidKey];
-$fn:"rsa_crt_iqmp"(Vec<u8> p, Vec<u8> q) -> Vec<u8>;
-$fn:"rsa_crt_dmp1"(Vec<u8> private_exponent, Vec<u8> p) -> Vec<u8>;
-$fn:"rsa_crt_dmq1"(Vec<u8> private_exponent, Vec<u8> q) -> Vec<u8>;
-$fn:"rsa_recover_prime_factors"(Vec<u8> n, Vec<u8> e, Vec<u8> d) -> Result[(Vec<u8>, Vec<u8>), InvalidKey];
-$fn:"rsa_recover_private_exponent"(Vec<u8> e, Vec<u8> p, Vec<u8> q) -> Vec<u8>;
+$fn:"rsa_crt_iqmp"(Vec[u8] p, Vec[u8] q) -> Vec[u8];
+$fn:"rsa_crt_dmp1"(Vec[u8] private_exponent, Vec[u8] p) -> Vec[u8];
+$fn:"rsa_crt_dmq1"(Vec[u8] private_exponent, Vec[u8] q) -> Vec[u8];
+$fn:"rsa_recover_prime_factors"(Vec[u8] n, Vec[u8] e, Vec[u8] d) -> Result[(Vec[u8], Vec[u8]), InvalidKey];
+$fn:"rsa_recover_private_exponent"(Vec[u8] e, Vec[u8] p, Vec[u8] q) -> Vec[u8];
 
 # ==========================================
 # C. PyCA Complete DSA (asymmetric.dsa)
 # ==========================================
 $cls: "DSAParameterNumbers" {
-    $static $method: "new"(Vec<u8> p, Vec<u8> q, Vec<u8> g) -> DSAParameterNumbers;
+    $static $method: "new"(Vec[u8] p, Vec[u8] q, Vec[u8] g) -> DSAParameterNumbers;
     $mtd:"parameters"(&self) -> DSAParameters;
 }
 
 $cls: "DSAPublicNumbers" {
-    $static $method: "new"(Vec<u8> y, &DSAParameterNumbers parameter_numbers) -> DSAPublicNumbers;
+    $static $method: "new"(Vec[u8] y, &DSAParameterNumbers parameter_numbers) -> DSAPublicNumbers;
     $mtd:"public_key"(&self) -> DSAPublicKey;
 }
 
 $cls: "DSAPrivateNumbers" {
-    $static $method: "new"(Vec<u8> x, &DSAPublicNumbers public_numbers) -> DSAPrivateNumbers;
+    $static $method: "new"(Vec[u8] x, &DSAPublicNumbers public_numbers) -> DSAPrivateNumbers;
     $mtd:"private_key"(&self) -> DSAPrivateKey;
 }
 
@@ -252,7 +252,7 @@ $cls: "DSAPublicKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"parameters"(&self) -> DSAParameters;
     $mtd:"public_numbers"(&self) -> DSAPublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
+    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
     $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
 }
 
@@ -260,9 +260,9 @@ $cls: "DSAPrivateKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> DSAPublicKey;
     $mtd:"parameters"(&self) -> DSAParameters;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[Vec<u8>, InvalidKey];
+    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
     $mtd:"private_numbers"(&self) -> DSAPrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
+    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"dsa_generate_parameters"(u32 key_size) -> Result[DSAParameters, InvalidKey];
@@ -272,8 +272,8 @@ $fn:"dsa_generate_private_key"(u32 key_size) -> Result[DSAPrivateKey, InvalidKey
 # D. Post-Quantum FN-DSA (FALCON) & TLS 1.3 Protocol FSM
 # ==========================================
 $cls: "FnDsa" {
-    $static $method: "keygen"(u32 security_bits) -> Result[(Vec<u8>, Vec<u8>), InvalidKey];
-    $static $method: "sign"[$const_time](&$buf[u8] sk, &$buf[u8] msg) -> Vec<u8>;
+    $static $method: "keygen"(u32 security_bits) -> Result[(Vec[u8], Vec[u8]), InvalidKey];
+    $static $method: "sign"[$const_time](&$buf[u8] sk, &$buf[u8] msg) -> Vec[u8];
     $static $method: "verify"(&$buf[u8] pk, &$buf[u8] msg, &$buf[u8] sig) -> Result[void, InvalidSignature];
 }
 
@@ -297,8 +297,8 @@ $stmac: ($name <- "crypto_tls13_fsm"; $model <- "finite-state-machines") {
 
 $cls: "Tls13Session" {
     $static $method: "connect_with_verifier"(&ServerVerifier verifier, str hostname, bool enable_pq_hybrid <- true) -> Result[Tls13Session, X509VerificationError];
-    $mtd:"encrypt_record"(&mut self, &$buf[u8] plaintext) -> Vec<u8>;
-    $mtd:"decrypt_record"(&mut self, &$buf[u8] ciphertext) -> Result[Vec<u8>, InvalidTag];
+    $mtd:"encrypt_record"(&mut self, &$buf[u8] plaintext) -> Vec[u8];
+    $mtd:"decrypt_record"(&mut self, &$buf[u8] ciphertext) -> Result[Vec[u8], InvalidTag];
     $mtd:"key_update"(&mut self) -> void;
 }
 
@@ -326,7 +326,7 @@ $export: {
 
 # 6. SUPPLEMENTAL REFERENCE: ERRORS, FIPS 203/204/205 SIZES, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::pq`, `rsa`, `dsa`, `protocols`)
 
-## 1. Error Taxonomy (`PqProtoError`)
+## 6.1 Error Taxonomy (`PqProtoError`)
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `PqProtoError` -> `@error_band("E7490..E7509")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
@@ -345,7 +345,7 @@ $enum: PqProtoError : u16 {
 }
 ```
 
-## 2. NIST Post-Quantum Parameter Byte Sizes (Normative)
+## 6.2 NIST Post-Quantum Parameter Byte Sizes (Normative)
 
 | Algorithm & Level | Public / Encap Key (B) | Secret / Decap Key (B) | Ciphertext / Signature (B) | Shared Secret (B) | Standard |
 | :--- | :-: | :-: | :-: | :-: | :--- |
@@ -359,7 +359,7 @@ $enum: PqProtoError : u16 {
 | `SlhDsa::Shake_256f` | 64 | 128 | 49856 | — | FIPS 205 |
 | `FnDsa` (512 / 1024 bits) | 897 / 1793 | 1281 / 2305 | <= 666 / <= 1280 | — | FIPS 206 (draft) |
 
-## 3. Ownership, Thread-Safety & Complexity
+## 6.3 Ownership, Thread-Safety & Complexity
 
 | Type / Class | Ownership & Zeroization | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -369,7 +369,7 @@ $enum: PqProtoError : u16 {
 | `DoubleRatchetSession` | Owns root key, chain keys, bounded skipped-key cache in locked memory | `&mut self` | O(1) per message + O(skipped) | Evicts oldest skipped keys past `MAX_SKIP` |
 | `Tls13Session` | Owns traffic keys + stream cipher state; zeroed on `$drop` | `&mut self` for record encrypt/decrypt | O(len) | Supports `key_update()` without re-handshake |
 
-## 4. Edge Cases & Normative Behaviors
+## 6.4 Edge Cases & Normative Behaviors
 
 | Case | Required Behavior |
 | :--- | :--- |
@@ -380,7 +380,7 @@ $enum: PqProtoError : u16 {
 | `NoiseHandshake::into_transport` called before handshake complete | Returns `Err` (`NoiseStateError`) |
 | `DoubleRatchetSession::ratchet_decrypt` with out-of-order `msg_num` > `MAX_SKIP` | Returns `Err` (`RatchetSkipExceeded`) to prevent DoS memory exhaustion |
 
-## 5. Cross-Language Equivalence Map
+## 6.5 Cross-Language Equivalence Map
 
 | Concept | Vetra (`$std::crypto::pq`, `rsa`, `protocols`) | C (`OpenSSL 3.5` / `liboqs`) | C++ (`Botan 3`) | Python (`cryptography` / `liboqs`) | Rust (`ml-kem` / `rsa` / `snow`) | Java (`JDK 24` / `BouncyCastle`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -390,20 +390,20 @@ $enum: PqProtoError : u16 {
 | Noise Protocol | `NoiseHandshake` | `noise-c` | `Noise` (3rd-party) | `noiseprotocol` | `snow::Builder` | `noise-java` |
 | age encryption | `AgeFileVault` | `rage` (FFI) | N/A | `pyrage` | `age::Encryptor` | `age-java` |
 
-## 6. Test & Benchmark Guidance
+## 6.6 Test & Benchmark Guidance
 
 ```vetra
 $test: "mldsa65_sign_verify_and_context_limit" {
     $var: OsCsprng rng <- OsCsprng {};
-    $var: ($buf[u8] pk, Zeroizing<$buf[u8]> sk) <-- MlDsa::keygen(MlDsaLevel::MlDsa65, &mut rng)?;
+    $var: ($buf[u8] pk, Zeroizing[$buf[u8]] sk) <-- MlDsa::keygen(MlDsaLevel::MlDsa65, &mut rng)?;
     $var: $buf[u8] sig <- MlDsa::sign(MlDsaLevel::MlDsa65, sk.borrow(), b"attestation", b"vetra-v1")?;
     assert_true(MlDsa::verify(MlDsaLevel::MlDsa65, &pk, b"attestation", b"vetra-v1", &sig));
     assert_false(MlDsa::verify(MlDsaLevel::MlDsa65, &pk, b"attestation", b"wrong-ctx", &sig));
 }
 
 $bench: "x25519_mlkem768_hybrid_encapsulate" {
-    $var: (HybridPk pk, Zeroizing<HybridSk> sk) <-- X25519MlKem768::keygen()?;
-    $var: (HybridCt ct, Zeroizing<$buf[u8, 32]> ss) <-- X25519MlKem768::encapsulate(&pk)?;
-    $var: Zeroizing<$buf[u8, 32]> _ <- X25519MlKem768::decapsulate(sk.borrow(), &ct)?;
+    $var: (HybridPk pk, Zeroizing[HybridSk] sk) <-- X25519MlKem768::keygen()?;
+    $var: (HybridCt ct, Zeroizing[$buf[u8, 32]] ss) <-- X25519MlKem768::encapsulate(&pk)?;
+    $var: Zeroizing[$buf[u8, 32]] _ <- X25519MlKem768::decapsulate(sk.borrow(), &ct)?;
 }
 ```

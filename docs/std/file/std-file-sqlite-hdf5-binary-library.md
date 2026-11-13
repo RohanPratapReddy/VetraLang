@@ -616,7 +616,7 @@ LEB128 unsigned (`7` data bits per byte, continuation bit `0x80`, at most 10 byt
 ```vetra
 $enum: GdsMode : uint8 { Auto = 0, Required = 1, Disabled = 2 }
 
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $async $fn: "load_safetensors_to_vram_pipeline"(str model_path, str tensor_name, uint32 gpu_id, GdsMode gds) -> Result[VramTensorHandle, BinaryStoreError] {
     $pl: (serial, SIME) {
         $stage: "verify_disjoint_8byte_aligned_header" {

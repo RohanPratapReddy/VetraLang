@@ -317,7 +317,7 @@ $fn:"write_metadata_file"(&ArrowSchema schema, &str path, &$list[FileMetaData] c
 ```vetra
 $enum: ParquetCipher : u8 { AesGcmV1 = 0, AesGcmCtrV1 = 1 }          # GCM authenticates everything; GCM_CTR authenticates only metadata modules
 $struct: FileEncryptionProperties {
-    Zeroizing<$buf[u8]> footer_key;
+    Zeroizing[$buf[u8]] footer_key;
     Option[$buf[u8]] footer_key_metadata;
     bool plaintext_footer       <- false;           # true: footer readable (legacy readers) + signature
     ParquetCipher algorithm     <- ParquetCipher::AesGcmV1;
@@ -326,9 +326,9 @@ $struct: FileEncryptionProperties {
     Option[$buf[u8]] aad_prefix;
     bool store_aad_prefix       <- false;
 }
-$struct: ColumnEncryption { Zeroizing<$buf[u8]> key; Option[$buf[u8]] key_metadata; }
+$struct: ColumnEncryption { Zeroizing[$buf[u8]] key; Option[$buf[u8]] key_metadata; }
 $struct: FileDecryptionProperties { Shared[$dyn KeyRetriever] retriever; Option[$buf[u8]] aad_prefix; bool check_plaintext_footer_integrity; }
-$trait: KeyRetriever { $fn:"retrieve_key"(&self, &$buf[u8] key_metadata) -> $handle[Result[Zeroizing<$buf[u8]>, ParquetArrowError]]; }   # ASYNC: KMS / HSM unwrap (see std-crypto-library.md enclave)
+$trait: KeyRetriever { $fn:"retrieve_key"(&self, &$buf[u8] key_metadata) -> $handle[Result[Zeroizing[$buf[u8]], ParquetArrowError]]; }   # ASYNC: KMS / HSM unwrap (see std-crypto-library.md enclave)
 ```
 
 Keys are `Zeroizing` (secret tier rules from [`../crypto/std-crypto-library.md`](../crypto/std-crypto-library.md)); module AAD = file AAD prefix ‖ file unique id ‖ module type ‖ row-group ordinal ‖ column ordinal ‖ page ordinal; magic is `PARE` for encrypted-footer files. Wrong/missing key surfaces as `ERR_PARQUET_ARROW_DECRYPTION_FAILED` and never partially decodes.
@@ -426,7 +426,7 @@ Rules (Arrow C data interface specification): the producer-supplied `release` ca
 ## 5.2 GPU DMA pipeline
 
 ```vetra
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $async $fn: "scan_parquet_to_gpu_vram_pipeline"(&str parquet_path, &$list[string] cols, &$list[ColumnPredicate] preds) -> Result[Option[RecordBatch], ParquetArrowError] {
     $var: ParquetReader reader <- $await ParquetReader::open_mmap(parquet_path)?;
     # zonemap_and_bloom_rowgroup_pruning: skip row groups whose min/max statistics or split-block Bloom filters exclude predicates

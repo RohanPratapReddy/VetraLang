@@ -15,7 +15,7 @@ $enum: PeeweeJoinType { INNER, LEFT_OUTER, RIGHT_OUTER, FULL, CROSS }
 $cls: "PeeweeDatabase" {
     $mtd:"connect"(&mut self, bool reuse_if_open <- false) -> Result[bool, DbOperationalError];
     $mtd:"close"(&mut self) -> bool;
-    $mtd:"execute_sql"(&mut self, str sql, Option[&$list[Any]] params <- None) -> Result[Box<dyn DbApiCursor>, DbError];
+    $mtd:"execute_sql"(&mut self, str sql, Option[&$list[Any]] params <- None) -> Result[Box[dyn DbApiCursor], DbError];
     $mtd:"create_tables"(&mut self, &$list[str] model_names, bool safe <- true) -> Result[void, DbError];
     $mtd:"drop_tables"(&mut self, &$list[str] model_names, bool safe <- true) -> Result[void, DbError];
     $mtd:"atomic"(&mut self) -> Result[void, DbError];
@@ -162,7 +162,7 @@ $cls: "Tortoise" {
 
 $cls: "TortoiseAerichCli" { $static $method: "migrate"() -> Result[u32, DbError]; $static $method: "upgrade"() -> Result[void, DbError]; }
 
-$async $fn:"tortoise_in_transaction"(Option[str] connection_name <- None) -> Result[Box<dyn AsyncDbApiConnection>, DbError];
+$async $fn:"tortoise_in_transaction"(Option[str] connection_name <- None) -> Result[Box[dyn AsyncDbApiConnection], DbError];
 $async $fn:"tortoise_atomic"(Option[str] connection_name <- None, fn() -> Any block) -> Result[Any, DbError];
 ```
 
@@ -207,7 +207,7 @@ $cls: "PonyEntity" {
 $cls: "PonyDatabase" {
     $mtd:"bind"(&mut self, str provider, str filename_or_host, bool create_db <- false) -> Result[void, DbOperationalError];
     $mtd:"generate_mapping"(&mut self, bool create_tables <- false, bool check_tables <- true) -> Result[void, DbError];
-    $mtd:"execute"(&mut self, str sql, Option[&$dict[str, Any]] globals <- None) -> Result[Box<dyn DbApiCursor>, DbError];
+    $mtd:"execute"(&mut self, str sql, Option[&$dict[str, Any]] globals <- None) -> Result[Box[dyn DbApiCursor], DbError];
 }
 
 $fn:"pony_select"[T](fn(&T) -> Any gen_expr) -> PonyQuery[T];
@@ -223,7 +223,7 @@ $fn:"pony_db_session"(fn() -> Any work, bool optimistic <- true, u8 retry <- 0u8
 # ==========================================
 # B. SQLObject ($std::sqlobject): Classic Table-to-Class Active Record ORM
 # ==========================================
-$cls: "SqlHub"                 { $mtd:"set_thread_connection"(&mut self, Box<dyn DbApiConnection> conn) -> void; $mtd:"get_connection"($self_ref) -> Box<dyn DbApiConnection>; }
+$cls: "SqlHub"                 { $mtd:"set_thread_connection"(&mut self, Box[dyn DbApiConnection] conn) -> void; $mtd:"get_connection"($self_ref) -> Box[dyn DbApiConnection]; }
 $cls: "StringCol"              { $static $method: "new"(Option[u32] length <- None, bool unique <- false) -> StringCol; }
 $cls: "IntCol"                 { $field: Option[i64] default_val; }
 $cls: "FloatCol"               { $field: Option[f64] default_val; }
@@ -244,7 +244,7 @@ $cls: "SQLObject" {
     $mtd:"destroySelf"(&mut self) -> Result[void, DbError];
 }
 
-$fn:"connection_for_uri"(str uri, bool debug <- false) -> Result[Box<dyn DbApiConnection>, DbOperationalError];
+$fn:"connection_for_uri"(str uri, bool debug <- false) -> Result[Box[dyn DbApiConnection], DbOperationalError];
 $fn:"so_and"(&$list[Any] args) -> Any;
 $fn:"so_or"(&$list[Any] args) -> Any;
 $fn:"so_not"(Any expr) -> Any;

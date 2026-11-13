@@ -405,30 +405,22 @@ $struct: $state_mat_singular_or_dim_fault {
     u64 rhs_rows;
 }
 
-$stmac: MatrixKernelStateMachine {
-    $states: {
-        $state_mat_alloc_uninitialized,
-        $state_mat_layout_tiled,
-        $state_mat_blas3_gemm_panel,
-        $state_mat_strassen_recursive,
-        $state_mat_sparse_spmm_accum,
-        $state_mat_operation_complete,
-        $state_mat_singular_or_dim_fault
-    };
-    $initial: $state_mat_alloc_uninitialized;
-    $terminal: { $state_mat_operation_complete, $state_mat_singular_or_dim_fault };
+$stmac: ($name <- "MatrixKernelStateMachine"; $model <- finite-state-machines) {
+    $states: [$struct:$state_mat_alloc_uninitialized, $struct:$state_mat_layout_tiled, $struct:$state_mat_blas3_gemm_panel, $struct:$state_mat_strassen_recursive, $struct:$state_mat_sparse_spmm_accum, $struct:$state_mat_operation_complete, $struct:$state_mat_singular_or_dim_fault];
+    $init: $struct:$state_mat_alloc_uninitialized;
+    # terminal states (no outgoing transition): $state_mat_operation_complete, $state_mat_singular_or_dim_fault
 
-    $trans: $state_mat_alloc_uninitialized -> $state_mat_singular_or_dim_fault : "inner_dimensions_incompatible";
-    $trans: $state_mat_alloc_uninitialized -> $state_mat_layout_tiled : "pack_morton_z_cache_panels";
-    $trans: $state_mat_layout_tiled -> $state_mat_blas3_gemm_panel : "dispatch_avx512_amx_microkernel";
-    $trans: $state_mat_layout_tiled -> $state_mat_strassen_recursive : "dispatch_strassen_winograd_7mul";
-    $trans: $state_mat_layout_tiled -> $state_mat_sparse_spmm_accum : "dispatch_csr_gustavson_row_accum";
-    $trans: $state_mat_blas3_gemm_panel -> $state_mat_operation_complete : "unpack_c_tile_and_finalize";
-    $trans: $state_mat_strassen_recursive -> $state_mat_operation_complete : "recombine_quadrant_blocks";
-    $trans: $state_mat_sparse_spmm_accum -> $state_mat_operation_complete : "compress_output_csr";
+    $transition: (from: $state_mat_alloc_uninitialized, to: $state_mat_singular_or_dim_fault, on: trigger);   # "inner_dimensions_incompatible"
+    $transition: (from: $state_mat_alloc_uninitialized, to: $state_mat_layout_tiled, on: trigger);   # "pack_morton_z_cache_panels"
+    $transition: (from: $state_mat_layout_tiled, to: $state_mat_blas3_gemm_panel, on: trigger);   # "dispatch_avx512_amx_microkernel"
+    $transition: (from: $state_mat_layout_tiled, to: $state_mat_strassen_recursive, on: trigger);   # "dispatch_strassen_winograd_7mul"
+    $transition: (from: $state_mat_layout_tiled, to: $state_mat_sparse_spmm_accum, on: trigger);   # "dispatch_csr_gustavson_row_accum"
+    $transition: (from: $state_mat_blas3_gemm_panel, to: $state_mat_operation_complete, on: trigger);   # "unpack_c_tile_and_finalize"
+    $transition: (from: $state_mat_strassen_recursive, to: $state_mat_operation_complete, on: trigger);   # "recombine_quadrant_blocks"
+    $transition: (from: $state_mat_sparse_spmm_accum, to: $state_mat_operation_complete, on: trigger);   # "compress_output_csr"
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_tiled_gemm_pipeline"(&Mat[float64] A, &Mat[float64] B) -> Result[Mat[float64], LinalgMatrixError] {
     $if (A.cols != B.rows) {
         $ret Err(LinalgMatrixError::ERR_LINALG_MATRIX_DIMENSION_MISMATCH);

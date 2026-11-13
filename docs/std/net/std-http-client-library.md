@@ -76,7 +76,7 @@ $cls: "Request" {
     $field: Option[$buf[u8]] data;
     $field: Option[Any] json;
     $field: Option[RequestsCookieJar] cookies;
-    $field: Option[Box<dyn AuthBase>] auth;
+    $field: Option[Box[dyn AuthBase]] auth;
     $static $method: "new"(str method, str url) -> Request;
     $mtd:"prepare"($self_ref) -> PreparedRequest;
 }
@@ -285,7 +285,7 @@ $cls: "HttpxResponse" {
 }
 
 $cls: "HttpxClient" {
-    $static $method: "new"(Option[str] base_url <- None, bool http2 <- false, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box<dyn BaseTransport>] transport <- None, bool follow_redirects <- false) -> HttpxClient;
+    $static $method: "new"(Option[str] base_url <- None, bool http2 <- false, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box[dyn BaseTransport]] transport <- None, bool follow_redirects <- false) -> HttpxClient;
     $mtd:"build_request"($self_ref, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None) -> Result[HttpxRequest, RequestException];
     $mtd:"send"(&mut self, &HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
     $mtd:"request"(&mut self, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
@@ -296,7 +296,7 @@ $cls: "HttpxClient" {
 }
 
 $cls: "AsyncClient" {
-    $static $method: "new"(Option[str] base_url <- None, bool http2 <- true, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box<dyn AsyncBaseTransport>] transport <- None, bool follow_redirects <- false) -> AsyncClient;
+    $static $method: "new"(Option[str] base_url <- None, bool http2 <- true, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box[dyn AsyncBaseTransport]] transport <- None, bool follow_redirects <- false) -> AsyncClient;
     $async $mtd:"send"(&mut self, &HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
     $async $mtd:"request"(&mut self, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
     $async $mtd:"get"(&mut self, str url, Option[QueryParams] params <- None) -> Result[HttpxResponse, RequestException];

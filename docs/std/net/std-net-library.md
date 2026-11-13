@@ -643,7 +643,7 @@ $class: "QuicConnection" {
     $fn:"stats"(&self) -> QuicConnStats;
     $fn:"alpn"(&self) -> Option[string];
     $fn:"peer_transport_params"(&self) -> &QuicTransportParams;
-    $fn:"export_keying_material"(&self, &$buf[u8] label, &$buf[u8] context, usize len) -> Result[Zeroizing<$buf[u8]>, QuicError];
+    $fn:"export_keying_material"(&self, &$buf[u8] label, &$buf[u8] context, usize len) -> Result[Zeroizing[$buf[u8]], QuicError];
     $fn:"migrate"(&self, SocketAddr new_local) -> $handle[Result[$void, QuicError]];                                # ASYNC: path validation (PATH_CHALLENGE/RESPONSE) before switching
     $fn:"rebind"(&self) -> $handle[Result[$void, QuicError]];                                                       # NAT rebinding probe
     $fn:"update_keys"(&self) -> $handle[Result[$void, QuicError]];                                                  # 1-RTT key update (RFC 9001 6)

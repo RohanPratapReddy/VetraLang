@@ -225,8 +225,8 @@ $class: "HashMap"[K: Hashable + Equatable, V] {
     $fn:"new"() -> HashMap[K, V];
     $fn:"with_capacity"(u64 capacity) -> HashMap[K, V];
     $fn:"insert"(K key, V value) -> Option[V];
-    $fn:"get"(&K key) -> Option<&V>;
-    $fn:"get_mut"(&K key) -> Option<&mut V>;
+    $fn:"get"(&K key) -> Option[&V];
+    $fn:"get_mut"(&K key) -> Option[&mut V];
     $fn:"remove"(&K key) -> Option[V];
     $fn:"contains_key"(&K key) -> bool;
     $fn:"len"() -> u64;
@@ -301,7 +301,7 @@ $class: "BTreeMap"[K: Comparable, V] {
 
     $fn:"new"() -> BTreeMap[K, V];
     $fn:"insert"(K key, V value) -> Option[V];
-    $fn:"get"(&K key) -> Option<&V>;
+    $fn:"get"(&K key) -> Option[&V];
     $fn:"remove"(&K key) -> Option[V];
     $fn:"range"(Bound[K] lo, Bound[K] hi) -> $iter[(&K, &V)];
     $fn:"try_range"(Bound[K] lo, Bound[K] hi) -> Result[$iter[(&K, &V)], StdCollectionError];   # ERR_STDCOL_INVALID_RANGE

@@ -763,8 +763,8 @@ $test: "di_detects_cycle_and_captive_dependency" {
     d2.register<ReqCtx>(DiLifetime::ScopedPerRequest, ($fn(&DiContainer c) -> ReqCtx { $ret ReqCtx::new(); }));
     d2.register<Cache>(DiLifetime::Singleton, ($fn(&DiContainer c) -> Cache { $ret Cache::new(c.resolve<ReqCtx>().unwrap()); }));
     $match (d2.verify_lifetimes()) {
-        Err(BackendError::ERR_BACKEND_DI_CAPTIVE_DEPENDENCY(_)) -> {},
-        other -> { $panic("expected captive dependency, got {other}"); }
+        Err(BackendError::ERR_BACKEND_DI_CAPTIVE_DEPENDENCY(_)) => {},
+        other => { $panic("expected captive dependency, got {other}"); }
     }
 }
 

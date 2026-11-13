@@ -337,15 +337,13 @@ $struct: $state_feat_scanning     { $var: n_samples: usize; $var: simd_buf_bytes
 $struct: $state_feat_fitted       { $var: n_features_out: usize; }
 $struct: $state_feat_transforming { $var: batch_rows: usize; }
 
-$stmac: $FeatureFitTransformFSM {
-    $states: [ $state_feat_unfitted, $state_feat_scanning, $state_feat_fitted, $state_feat_transforming ];
-    $initial: $state_feat_unfitted;
-    $transitions: [
-        $state_feat_unfitted -> $state_feat_scanning,
-        $state_feat_scanning -> $state_feat_fitted,
-        $state_feat_fitted -> $state_feat_transforming,
-        $state_feat_transforming -> $state_feat_fitted
-    ];
+$stmac: ($name <- "FeatureFitTransformFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_feat_unfitted, $struct:$state_feat_scanning, $struct:$state_feat_fitted, $struct:$state_feat_transforming];
+    $init: $struct:$state_feat_unfitted;
+    $transition: (from: $state_feat_unfitted, to: $state_feat_scanning, on: trigger);
+    $transition: (from: $state_feat_scanning, to: $state_feat_fitted, on: trigger);
+    $transition: (from: $state_feat_fitted, to: $state_feat_transforming, on: trigger);
+    $transition: (from: $state_feat_transforming, to: $state_feat_fitted, on: trigger);
 }
 
 $export: {

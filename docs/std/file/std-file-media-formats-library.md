@@ -537,7 +537,7 @@ $class: "ExifPrivacyScrubber" {
 }
 $struct: ScrubPolicy { bool keep_icc; bool keep_orientation; bool keep_exif_date; bool strip_xmp; bool strip_iptc; bool strip_maker_note; bool strip_thumbnail; bool strip_text_chunks; }
 
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $async $fn: "decode_image_guarded_pipeline"(&str img_path) -> Result[ImageBuffer, MediaError] {
     $var: MediaDecodeLimits limits <- MediaDecodeLimits {
         max_width_px: 16384u32,
@@ -609,8 +609,8 @@ $async $fn:"mkv_to_fmp4"(&str src, &str dst) -> Result[$void, MediaError] {
     $loop {
         $var: Option[MediaPacket] pk <- $await rd.next_encoded_packet()?;
         $match pk {
-            Some(p) -> { $await wr.write_packet(&p)?; },
-            None    -> { $break; }
+            Some(p) => { $await wr.write_packet(&p)?; },
+            None    => { $break; }
         }
     }
     $await wr.finish()?;

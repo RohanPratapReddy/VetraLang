@@ -626,7 +626,7 @@ $class: "TlsClientConfigBuilder" {
     $fn:"with_groups"(self, $list[NamedGroup] g) -> Self;
     $fn:"with_alpn"(self, $list[string] a) -> Self;
     $fn:"with_trust_store"(self, Shared[TrustStore] t) -> Self;
-    $fn:"with_client_auth_pem"(self, &$buf[u8] chain_pem, &Zeroizing<$buf[u8]> key_pem) -> Result[Self, TlsError];
+    $fn:"with_client_auth_pem"(self, &$buf[u8] chain_pem, &Zeroizing[$buf[u8]] key_pem) -> Result[Self, TlsError];
     $fn:"with_early_data"(self, EarlyDataPolicy p) -> Self;
     $fn:"with_ech"(self, EchConfigList l) -> Self;
     $fn:"with_pinned_spki_sha256"(self, $list[$buf[u8, 32]] pins) -> Self;                                   # HPKP-style pinning in-process (not the deprecated HTTP header)
@@ -689,7 +689,7 @@ $class: "TlsStream[S]" {                                           # implements 
     $fn:"shutdown"(&mut self) -> $handle[Result[$void, TlsError]];                                           # ASYNC: send close_notify, optionally wait for peer's (TLS 1.3: need not wait)
     $fn:"split"(self) -> (TlsReadHalf[S], TlsWriteHalf[S]);                                                  # full-duplex split; key-update coordination internal
     $fn:"info"(&self) -> &TlsConnectionInfo;                                                                 # COMPUTE
-    $fn:"export_keying_material"(&self, &$buf[u8] label, Option[&$buf[u8]] context, usize len) -> Result[Zeroizing<$buf[u8]>, TlsError];   # COMPUTE (RFC 5705 / RFC 8446 7.5)
+    $fn:"export_keying_material"(&self, &$buf[u8] label, Option[&$buf[u8]] context, usize len) -> Result[Zeroizing[$buf[u8]], TlsError];   # COMPUTE (RFC 5705 / RFC 8446 7.5)
     $fn:"channel_binding"(&self, ChannelBindingType t) -> Result[$buf[u8], TlsError];                        # COMPUTE: tls-server-end-point (RFC 5929), tls-exporter (RFC 9266); tls-unique only for TLS <= 1.2 with EMS
     $fn:"send_key_update"(&mut self, bool request_peer_update) -> $handle[Result[$void, TlsError]];          # ASYNC (TLS 1.3 KeyUpdate)
     $fn:"send_early_data_accepted"(&self) -> bool;
@@ -764,7 +764,7 @@ $class: "StrikeRegister" { $static $fn:"new"(u64 window_secs <- 10u64, usize cap
 ```vetra
 $struct: EchConfig { u8 config_id; $buf[u8] public_name; $buf[u8] hpke_public_key; u16 kem_id; $list[(u16, u16)] cipher_suites; u8 maximum_name_length; }    # HPKE: DHKEM(X25519, HKDF-SHA256) kem_id 0x0020, HKDF-SHA256 0x0001, AES-128-GCM 0x0001, ChaCha20Poly1305 0x0003
 $struct: EchConfigList { $list[EchConfig] configs; $fn:"from_dns_https_rr"(&$buf[u8] svcb_ech_param) -> Result[EchConfigList, TlsError]; }   # ech= SvcParam of an HTTPS/SVCB RR
-$struct: EchServerKeys { $list[(EchConfig, Zeroizing<$buf[u8]>)] keys; }
+$struct: EchServerKeys { $list[(EchConfig, Zeroizing[$buf[u8]])] keys; }
 $class: "TlsKeyLog" { $static $fn:"to_file"(&str path) -> $handle[Result[TlsKeyLog, TlsError]]; $static $fn:"from_env"() -> Option[TlsKeyLog]; }   # SSLKEYLOGFILE (NSS key log format: CLIENT_RANDOM / CLIENT_HANDSHAKE_TRAFFIC_SECRET ...)
 ```
 `TlsKeyLog` is hard-disabled when `fips_only` is active or the build profile is `$release` without `--allow-keylog`. Certificate compression (RFC 8879) is negotiated via extension 27 and can shrink a typical 3-certificate chain from ~4.5 KB to ~2.4 KB; decompression output is capped at `2^24 − 1` bytes and at 8× the compressed size (decompression-bomb guard). kTLS (`enable_ktls`): after the handshake the record keys are installed in the kernel (`setsockopt(SOL_TLS, TLS_TX/TLS_RX)`) so `sendfile`/`splice` encrypt in-kernel; only AES-GCM-128/256, ChaCha20-Poly1305 and AES-CCM-128 are offloadable, and `KeyUpdate`/`close_notify` still go through user space.

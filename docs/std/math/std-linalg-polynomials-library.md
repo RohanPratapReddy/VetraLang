@@ -340,7 +340,7 @@ $stmac: ($name <- "PolynomialAlgebraStateMachine"; $model <- "finite-state-machi
     $transition: (from: $state_poly_buchberger_spoly_loop, to: $state_poly_algebra_converged, on: buchberger_criterion_zero_remainders);
 }
 
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_groebner_buchberger_pipeline"(&$arr[MultiPoly[float64]] generators) -> Result[$arr[MultiPoly[float64]], PolyAlgebraError] {
     $if (generators.len() == 0) {
         $ret Err(PolyAlgebraError::ERR_POLY_ALGEBRA_DIVISION_BY_ZERO_POLYNOMIAL);

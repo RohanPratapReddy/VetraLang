@@ -778,7 +778,7 @@ $fn:"entry"(Arr[PacketItem:1024] batch) {
 | :--- | :--- | :--- | :--- |
 | `$before` | before the wrapped call/usage | arguments (read), shared decorator state | same as the wrapped callable (pure-local, or `ASYNC` if the target is `$async`) |
 | `$after($result)` | after a normal return | the return value (read, or replaced via `$proceed` result rewriting) | same |
-| `$around` | wraps the call; must call `$proceed(...)` zero or one times | arguments (modifiable), result | same |
+| `$around` | wraps the call; must call the single-shot `$proceed(...)` zero or one times; the re-entrant `$proceed_result()` (legal only when every argument is re-readable: borrowed or `Clone`, else `E0382`) may re-invoke the target several times, as `Retry` does ([`std-decorators-library.md`](../std/core/std-decorators-library.md) §13.2) | arguments (modifiable), result | same |
 | `$on_error` | on `Err` return, `$throw` or `$panic` caught by the decorator | the error value | same |
 | `$finally` | always, last | nothing beyond decorator state | same |
 | `$on_push` / `$on_pop` | container element insertion/removal | element reference | pure-local, must be `O(1)` for lock-free containers |
@@ -1002,11 +1002,11 @@ $bench: "cancel_token_check"(iterations: 10_000_000, warmup: 100_000) {
 
 ## 16.2 `$@` Decorator Composition & Keyword Edge Cases
 1. **Bottom-Up `$@` Evaluation**: When multiple `$@` decorators are stacked, the nearest decorator wraps the target first (`$@ A \n $@ B \n target` evaluates as `A(B(target))`), matching Python `@` semantics.
-2. **Target Kind Check**: Applying a `$dec: "..." for [Struct]` decorator to a `$fn` or `$stmac` fails at compile time with `E_DEC_TARGET_MISMATCH` (`ERR_DEC_001`, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §3).
+2. **Target Kind Check**: Applying a `$dec: "..." for [Struct]` decorator to a `$fn` or `$stmac` fails at compile time with `E_DEC_TARGET_MISMATCH` (`ERR_DEC_001`, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §13.3).
 3. **Unshadowable `$xxx` Keywords**: User variables cannot shadow `$`-prefixed keywords (`$if`, `$for`, `$main`, `$var`); bare aliases (`if`, `for`, `while`) are also reserved in statement position (§18).
 4. **H-T-W-R Tier Safety**: `$pico_routine` and `$nano_routine` bodies must be non-blocking and stack-free (no heap allocation or blocking I/O); violating this triggers a `E3000`-range concurrency diagnostic.
 5. **Decorator hook order**: for one call, hooks run `$before` (outermost decorator first) -> body (via `$proceed`) -> `$after` / `$on_error` / `$finally` (innermost first), i.e. the usual onion; `$finally` always runs, including on `$panic` unwinding.
-6. **Zero-cost expansion**: `$@` is expanded at AST level before type-checking of the target (4-stage lowering, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §7); a decorator that adds no hook generates no code.
+6. **Zero-cost expansion**: `$@` is expanded at AST level before type-checking of the target (4-stage lowering, [`std-decorators-library.md`](../std/core/std-decorators-library.md) §11); a decorator that adds no hook generates no code.
 7. **Dual `$kw` / `kw` forms**: `$loop` and `loop` are the same token after lexing; mixing within one construct (`$while (...) { } do { }`) is legal; style rule: library code uses `$kw` when the bare name could be mistaken for an identifier (`$fn:"..."`, `$var`, `$ret`), bare names in control-flow bodies.
 8. **Sigil-only keywords**: `$ret`, `$yld`, `$yield` have no bare spelling; bare `ret`/`yld`/`yield` statements are `E0811` with a fix-it (`vetra check --fix`).
 9. **Reserved numeric/type words** (`int4`...`int8k`, `float8-3e4m`, `cmplx-*`, `str`, `pu`, `mem`, `store`) are type keywords in type position and ordinary identifiers elsewhere only if not followed by `:`/`<`/`[` forms that would parse as a type (the lexer is context-free; the parser disambiguates in declaration position).

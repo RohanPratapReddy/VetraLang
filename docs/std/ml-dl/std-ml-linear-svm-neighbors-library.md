@@ -514,16 +514,14 @@ $struct: $state_sol_line_search   { float64 step_size; }
 $struct: $state_sol_converged     { u32 n_iter; }
 $struct: $state_sol_max_iter_warn { u32 max_iter; }
 
-$stmac: $IterativeSolverFSM {
-    $states: [ $state_sol_init, $state_sol_stepping, $state_sol_line_search, $state_sol_converged, $state_sol_max_iter_warn ];
-    $initial: $state_sol_init;
-    $transitions: [
-        $state_sol_init -> $state_sol_stepping,
-        $state_sol_stepping -> $state_sol_line_search,
-        $state_sol_line_search -> $state_sol_stepping,
-        $state_sol_stepping -> $state_sol_converged,
-        $state_sol_stepping -> $state_sol_max_iter_warn
-    ];
+$stmac: ($name <- "IterativeSolverFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_sol_init, $struct:$state_sol_stepping, $struct:$state_sol_line_search, $struct:$state_sol_converged, $struct:$state_sol_max_iter_warn];
+    $init: $struct:$state_sol_init;
+    $transition: (from: $state_sol_init, to: $state_sol_stepping, on: trigger);
+    $transition: (from: $state_sol_stepping, to: $state_sol_line_search, on: trigger);
+    $transition: (from: $state_sol_line_search, to: $state_sol_stepping, on: trigger);
+    $transition: (from: $state_sol_stepping, to: $state_sol_converged, on: trigger);
+    $transition: (from: $state_sol_stepping, to: $state_sol_max_iter_warn, on: trigger);
 }
 
 $export: {

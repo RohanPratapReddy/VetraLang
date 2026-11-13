@@ -762,8 +762,8 @@ $fn:"fan_in_mean"($chan[Sample] in_ch, uint32 n) -> Option[float64] {
     for ($var: uint32 k in 0..n) {
         $var: Option[Sample] s <- $await (in_ch);     # parks this routine until an item arrives or the channel closes
         $match (s) {
-            Some(sample) -> { acc += sample.value; got += 1; },
-            None -> { $ret None; }                    # closed and drained before n items
+            Some(sample) => { acc += sample.value; got += 1; },
+            None => { $ret None; }                    # closed and drained before n items
         }
     }
     $ret Some(acc / (got as float64));
@@ -1178,7 +1178,7 @@ Every binary arithmetic, scalar/buffer bitwise-shift, and tensor/algebraic opera
 
 | Category | Compound Operators | Desugaring / Semantics | Constraints & Diagnostics |
 | :--- | :--- | :--- | :--- |
-| **Arithmetic** | `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=` | `lhs = lhs <op> rhs` (with single LHS evaluation) | Integer `/=`, `//=`, `%=` by `0` traps; overflow obeys `$overflow_checks` |
+| **Arithmetic** | `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=` | `lhs = lhs <op> rhs` (with single LHS evaluation) | Integer `//=`, `%=` by `0` trap; `/=` is true division (an integer target needs an explicit cast, e.g. `x <- (x / y) as i32`, and never traps on a zero divisor: `±inf`/`NaN` then fails the cast with `E1042`); overflow obeys `$overflow_checks` |
 | **Bitwise Logic** | `&=`, `\|=`, `^=` | `lhs = lhs <bitop> rhs` | Integral, `bool`, or `$set` operands only (`E1000`-range otherwise) |
 | **Scalar Shift & Rotate** | `<&s=`, `>&s=`, `<&r=`, `>&r=` | `lhs = lhs <shift_op> rhs` | Shift count $\ge$ bit-width masks/traps per profile |
 | **Buffer Shift & Rotate** | `<<&s=`, `>>&s=`, `<<&r=`, `>>&r=` | In-place `$buf` / `$arr` element shift/rotate | Requires `$mut` buffer in `$vmem` (`E2000`-range if borrowed) |
@@ -1337,7 +1337,7 @@ Golden precedence tests (each line: source, then the fully parenthesised parse t
 
 ## 14.3 Edge Cases & Evaluation Rules
 1. **Short-Circuiting**: `&&` and `||` strictly short-circuit left-to-right; `^^` (logical XOR) always evaluates both operands.
-2. **Division & Modulo by Zero**: Integer `/`, `//`, `%` with divisor `0` triggers `$panic` (or hardware `#DE` trap); IEEE-754 float division by `0.0` yields `±Inf` or `NaN` per IEEE-754-2019.
+2. **Division & Modulo by Zero**: Integer `//` and `%` with divisor `0` trigger `$panic` (or hardware `#DE` trap); IEEE-754 float division by `0.0` yields `±Inf` or `NaN` per IEEE-754-2019.
 3. **NaN under `==` vs `===`**: For floating-point `NaN`, `NaN == x` is `false` (including `NaN == NaN`); `NaN === NaN` compares raw bit patterns (same canonical quiet NaN bits yield `true`).
 4. **Shift Count Bounds**: Scalar shifts `<&s` / `>&s` by `>= bit_width` mask or trap per safe-arithmetic profile (`$overflow_checks: true` in `$dev` traps; wrapping in `$release`).
 5. **No C-Style Comments**: Because `/*` and `*/` are the GCF/LCM operators and `//` is floor division, Vetra has no C/Java/Rust-style comments. Single-line comments use `#`; multi-line (block, non-nesting) comments use `/? ... ?/`; documentation uses triple-quoted docstrings (`'''...'''` / `"""..."""`). `/?` always starts a block comment outside strings (lexer maximal munch); an unterminated block comment is `E0812`. See Sections 9.1 and 9.2.

@@ -84,12 +84,12 @@ $struct: FramebufferDescriptor {
 $enum: PixelFormat { Rgb8, Bgr8, Bitmask, BltOnly }
 
 $class: "BootInfoDescriptor" {
-    $field: $list[MemoryMapEntry]: memory_map;
-    $field: Option[FramebufferDescriptor]: framebuffer;
+    $field: $list[MemoryMapEntry] memory_map;
+    $field: Option[FramebufferDescriptor] framebuffer;
     $field: u64 rsdp_pointer;
     $field: Option[u64] smbios_entry_pointer;
     $field: Option[u64] efi_system_table;
-    $field: $list[BootModule]: modules;
+    $field: $list[BootModule] modules;
     $field: Option[string] command_line;
     $field: Option[string] bootloader_name;
 
@@ -612,8 +612,8 @@ $fn:"choose_arena"(u64 multiboot_info) -> Result[(u64, u64), FirmwareError] {
     $var: BootInfoDescriptor boot <- BootInfoDescriptor.parse_multiboot2_tags(multiboot_info)?;
     boot.normalize()?;                                         # sorted, merged, overlap-free
     $match (boot.largest_usable_region()) {
-        Some(r) -> { $ret Ok((r.physical_base_address, r.length_bytes)); },
-        None    -> { $ret Err(FirmwareError::ERR_FW_MEMORY_MAP_INVALID); }
+        Some(r) => { $ret Ok((r.physical_base_address, r.length_bytes)); },
+        None    => { $ret Err(FirmwareError::ERR_FW_MEMORY_MAP_INVALID); }
     }
 }
 ```

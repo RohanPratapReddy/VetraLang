@@ -408,9 +408,9 @@ at $env:$path::$default <- "std.devtools.cli" get { "DeployCli", "LayeredConfig"
 $async $fn:"run_deploy"($list<string> argv) -> ExitCode {
     $var: Result[DeployCli, CliError] parsed <- DeployCli::parse_from(argv);
     $match (parsed) {
-        Err(CliError::ERR_CLI_DISPLAY_HELP) -> { $ret ExitCode::OK; },        # help text already printed
-        Err(e) -> { $std::io::eprintln("{e}"); $ret cli_error_to_exit_code(e); },
-        Ok(cli) -> {
+        Err(CliError::ERR_CLI_DISPLAY_HELP) => { $ret ExitCode::OK; },        # help text already printed
+        Err(e) => { $std::io::eprintln("{e}"); $ret cli_error_to_exit_code(e); },
+        Ok(cli) => {
             $var: TerminalEnv env <- TerminalEnv::detect();
             $var: ParsedMatches m <- DeployCli::command_spec().parse_args(argv).unwrap();
             $var: $map<string, string> cfg <- (await LayeredConfig::resolve("mytool", &m, Some("mytool.toml"))).unwrap_or($map::new());
@@ -455,7 +455,7 @@ The states `$state_repl_multiline_cont` and `$state_repl_eof_exit` are defined w
 $fn:"balanced_validator"(string line) -> LineValidation {
     $var: i32 depth <- 0;
     for (ch in line.chars()) {
-        $match (ch) { '(' | '[' | '{' -> { depth += 1; }, ')' | ']' | '}' -> { depth -= 1; }, _ -> {} }
+        $match (ch) { '(' | '[' | '{' => { depth += 1; }, ')' | ']' | '}' => { depth -= 1; }, _ => {} }
     }
     $if (depth < 0) { $ret LineValidation::Invalid("unmatched closer"); }
     $if (depth > 0) { $ret LineValidation::Incomplete; }

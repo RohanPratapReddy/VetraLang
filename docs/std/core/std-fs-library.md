@@ -839,13 +839,13 @@ $async $fn:"log_bytes_below"(PathBuf root) -> Result[u64, FsError] {
     $var: u64 total <- 0u;
     while ($true) {
         $match (await w.next()) {
-            Some(Ok(e))  -> {
+            Some(Ok(e))  => {
                 if (e.entry.file_type == FileType::Regular && m.matches(e.entry.path)) {
                     total <- total + (await e.entry.metadata())?.size_bytes;
                 }
             },
-            Some(Err(_)) -> { },                    # unreadable subtree: skip, keep walking
-            None         -> { break; }
+            Some(Err(_)) => { },                    # unreadable subtree: skip, keep walking
+            None         => { break; }
         }
     }
     $ret Ok(total);
@@ -991,9 +991,9 @@ $async $fn:"count_regular_files"(PathBuf root) -> Result[u64, FsError] {
     $var: u64 total <- 0u;
     while ($true) {
         $match (await it.next_entry()) {
-            Some(Ok(entry)) -> { if (entry.file_type == FileType::Regular) { total <- total + 1u; } },
-            Some(Err(e))    -> { $ret Err(e); },
-            None            -> { break; }
+            Some(Ok(entry)) => { if (entry.file_type == FileType::Regular) { total <- total + 1u; } },
+            Some(Err(e))    => { $ret Err(e); },
+            None            => { break; }
         }
     }
     $ret Ok(total);

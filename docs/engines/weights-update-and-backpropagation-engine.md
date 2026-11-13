@@ -665,7 +665,7 @@ $cls: "VmemBackpropOptimizer" {
 
 # 7A. QUANTIZED BACKPROPAGATION & COMPRESSION-AWARE WEIGHT UPDATES (`$std::quant` + `$vmem`)
 
-WUBE integrates directly with [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) (`$std::quant`) and [`memory-safety.md`](memory-safety.md#111-quantized-low-bit-vmem-slab-packing-mpk-isolation--pagedadamw8bit-tiering) so quantization is not merely an inference post-processing step, but a first-class memory-saving execution mode throughout forward, backward, and optimizer updates:
+WUBE integrates directly with [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) (`$std::quant`) and [`memory-safety.md`](memory-safety.md#151-quantized-low-bit-vmem-slab-packing-mpk-isolation--pagedadamw8bit-tiering) so quantization is not merely an inference post-processing step, but a first-class memory-saving execution mode throughout forward, backward, and optimizer updates:
 
 1. **QLoRA & Frozen-Base Adapter Backprop (`QloraBackpropAdapter`)**:
    - Base weights stay packed in `NF4` (NormalFloat4 with double quantization), `INT4`, `AWQ`, `GPTQ`, or `EXL2` `$pbuf` slabs pinned with `MPK`/`PKEY_FROZEN_QBASE` (read-only).

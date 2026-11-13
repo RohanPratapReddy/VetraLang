@@ -54,7 +54,7 @@ C stdio and the OS entry points are blocking by nature. In Vetra every such call
 | `<setjmp.h>` | N-A | `setjmp`/`longjmp` skip `$drop` and break the borrow checker; use `$panic`/`$recover` (error document Section 2) |
 | `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`, `<dirent.h>` | [`std-fs-library.md`](std-fs-library.md), [`std-io-library.md`](std-io-library.md) | `open/read/write/close` -> `File`; `stat` -> `FileMetadata`; `opendir/readdir` -> `DirIterator` |
 | `<sys/socket.h>`, `<netdb.h>`, `<poll.h>`, `<sys/epoll.h>` | `$std::net` (std/net) and [`std-io-library.md`](std-io-library.md) | async by construction |
-| `<pthread.h>`, `<semaphore.h>` | [`std-concurrency-library.md`](std-concurrency-library.md) | `pthread_*` -> `Thread`, `Mutex`, `SharedMutex`, `ConditionVariable`, `CountingSemaphore` |
+| `<pthread.h>`, `<semaphore.h>` | [`std-concurrency-library.md`](std-concurrency-library.md) | `pthread_*` -> `Thread`, `Mutex`, `SharedMutex`, `ConditionVariable`, `CoordSemaphore` (`$std::sync::CountingSemaphore` for the permit-weighted form) |
 | `<dlfcn.h>`, `<link.h>` | [`translational-engine.md`](../../engines/translational-engine.md) | `dlopen`/`dlsym` are the translational engine's `ForeignLibrary::load`; every call is audited (`ffi.dlopen` audit event) |
 | `<sys/mman.h>` | [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md), [`std-io-library.md`](std-io-library.md) | `mmap` -> `MmapRegion`; `mprotect` -> `vmem_protect` |
 | `<signal.h>` `sigaction`, `<sys/wait.h>`, `<spawn.h>`, `system`, `popen` | [`std-process-library.md`](../systems/std-process-library.md), [`std-interrupts-library.md`](../systems/std-interrupts-library.md) | `system()` is deliberately not exported (shell injection) |
@@ -243,7 +243,7 @@ $const: i32 C_RAND_MAX     <- 2147483647;                  # exported only so po
 
 $fn:"c_abs"(i32 n) -> i32;                                  # c_abs(INT32_MIN) == INT32_MIN (C UB); debug profile: panic
 $fn:"c_llabs"(i64 n) -> i64;
-$fn:"c_div"(i32 num, i32 den) -> DivT;                       # den == 0 traps like the language's integer division (C UB); INT32_MIN / -1 wraps in $release
+$fn:"c_div"(i32 num, i32 den) -> DivT;                       # den == 0 traps like the language's integer `//`/`%` (C UB; Vetra `/` is true division and never traps); INT32_MIN / -1 wraps in $release
 $fn:"c_ldiv"(i64 num, i64 den) -> LDivT;
 $fn:"c_lldiv"(i64 num, i64 den) -> LLDivT;
 $fn:"c_strtol"(str s, i32 base <- 10) -> Result[i64, ClibError];

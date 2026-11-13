@@ -280,8 +280,8 @@ $fn:"fresh_nonce_96"() -> Result[Arr[uint8:12], SecurityEngineError] {
     $var: Arr[uint8:12] n <- [0; 12];
     $var: Result[$void, CryptoRngError] r <- OsCsprng::default().fill_bytes(&mut n);    # COMPUTE after the one-time ASYNC seed gate
     $match (r) {
-        Ok(_)  -> $ret Ok(n),
-        Err(_) -> $ret Err(SecurityEngineError::ERR_SECENG_ENTROPY_UNAVAILABLE)
+        Ok(_)  => $ret Ok(n),
+        Err(_) => $ret Err(SecurityEngineError::ERR_SECENG_ENTROPY_UNAVAILABLE)
     }
 }
 ```

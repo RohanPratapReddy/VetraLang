@@ -148,22 +148,17 @@ $struct: $state_dag_executing { $var: active_workers: uint32; $var: completed: u
 $struct: $state_dag_succeeded { $var: rebuilt_count: uint32; $var: cached_count: uint32; }
 $struct: $state_dag_failed { $var: err_code: string; $var: failed_target: string; }
 
-$stmac: $BuildGraphFSM {
-    $states: [
-        $state_mk_phase0, $state_dag_loading, $state_dag_hashing,
-        $state_dag_executing, $state_dag_succeeded, $state_dag_failed
-    ];
-    $initial: $state_mk_phase0;
-    $transitions: [
-        $state_mk_phase0 -> $state_dag_loading,
-        $state_dag_loading -> $state_dag_hashing,
-        $state_dag_hashing -> $state_dag_executing,
-        $state_dag_executing -> $state_dag_succeeded,
-        $state_mk_phase0 -> $state_dag_failed,
-        $state_dag_loading -> $state_dag_failed,
-        $state_dag_hashing -> $state_dag_failed,
-        $state_dag_executing -> $state_dag_failed
-    ];
+$stmac: ($name <- "BuildGraphFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_mk_phase0, $struct:$state_dag_loading, $struct:$state_dag_hashing, $struct:$state_dag_executing, $struct:$state_dag_succeeded, $struct:$state_dag_failed];
+    $init: $struct:$state_mk_phase0;
+    $transition: (from: $state_mk_phase0, to: $state_dag_loading, on: trigger);
+    $transition: (from: $state_dag_loading, to: $state_dag_hashing, on: trigger);
+    $transition: (from: $state_dag_hashing, to: $state_dag_executing, on: trigger);
+    $transition: (from: $state_dag_executing, to: $state_dag_succeeded, on: trigger);
+    $transition: (from: $state_mk_phase0, to: $state_dag_failed, on: trigger);
+    $transition: (from: $state_dag_loading, to: $state_dag_failed, on: trigger);
+    $transition: (from: $state_dag_hashing, to: $state_dag_failed, on: trigger);
+    $transition: (from: $state_dag_executing, to: $state_dag_failed, on: trigger);
 }
 ```
 

@@ -250,30 +250,26 @@ $struct: $state_running { $var: worker_id: uint32; }
 $struct: $state_suspended { $var: resume_pc: uint64; }
 $struct: $state_closed { $var: exit_reason: uint32; }
 
-$stmac: $GeneratorFSM {
-    $states: [$state_created, $state_running, $state_suspended, $state_closed];
-    $initial: $state_created;
-    $transitions: [
-        $state_created -> $state_running,
-        $state_running -> $state_suspended,
-        $state_suspended -> $state_running,
-        $state_running -> $state_closed,
-        $state_created -> $state_closed,
-        $state_suspended -> $state_closed
-    ];
+$stmac: ($name <- "GeneratorFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_created, $struct:$state_running, $struct:$state_suspended, $struct:$state_closed];
+    $init: $struct:$state_created;
+    $transition: (from: $state_created, to: $state_running, on: trigger);
+    $transition: (from: $state_running, to: $state_suspended, on: trigger);
+    $transition: (from: $state_suspended, to: $state_running, on: trigger);
+    $transition: (from: $state_running, to: $state_closed, on: trigger);
+    $transition: (from: $state_created, to: $state_closed, on: trigger);
+    $transition: (from: $state_suspended, to: $state_closed, on: trigger);
 }
 
-$stmac: $CoroutineFSM {
-    $states: [$state_created, $state_running, $state_suspended, $state_closed];
-    $initial: $state_created;
-    $transitions: [
-        $state_created -> $state_running,
-        $state_running -> $state_suspended,
-        $state_suspended -> $state_running,
-        $state_running -> $state_closed,
-        $state_created -> $state_closed,
-        $state_suspended -> $state_closed
-    ];
+$stmac: ($name <- "CoroutineFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_created, $struct:$state_running, $struct:$state_suspended, $struct:$state_closed];
+    $init: $struct:$state_created;
+    $transition: (from: $state_created, to: $state_running, on: trigger);
+    $transition: (from: $state_running, to: $state_suspended, on: trigger);
+    $transition: (from: $state_suspended, to: $state_running, on: trigger);
+    $transition: (from: $state_running, to: $state_closed, on: trigger);
+    $transition: (from: $state_created, to: $state_closed, on: trigger);
+    $transition: (from: $state_suspended, to: $state_closed, on: trigger);
 }
 ```
 
@@ -551,8 +547,8 @@ $cls: $name <- "SortedPairs" impl Mapping[string, i64] {
     $mtd: $name <- "iter"() -> Iterator[string] { $ret $cslf.rows.iter().map(|r| r.0.clone()); }
     $mtd: $name <- "get_item"(&string k) -> Result[&i64, CollectionError] {
         $match $cslf.rows.binary_search_by_key(k, |r| &r.0) {
-            Ok(i)  -> { $ret Ok(&$cslf.rows[i].1); },
-            Err(_) -> { $ret Err(CollectionError::ERR_COLL_KEY_MISSING); }
+            Ok(i)  => { $ret Ok(&$cslf.rows[i].1); },
+            Err(_) => { $ret Err(CollectionError::ERR_COLL_KEY_MISSING); }
         }
     }
 }

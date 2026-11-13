@@ -708,11 +708,11 @@ $fn:"create_order"(JsonBody<NewOrder> body, Header<Option[str]> idempotency_key,
     $var: str key <- idempotency_key.value.unwrap_or_else(|| generate_uuid_v7());
     $var: u64 fp <- fingerprint(HttpMethod::POST, "/v1/orders", &body.data);
     $match (await idem.instance.begin(key, fp)) {
-        Ok(IdempotencyState::Replayed(resp))      -> { $ret Ok(resp); },
-        Ok(IdempotencyState::InProgress)          -> { $ret Err(api_error_to_problem(ApiError::ErrIdempotencyConflict)); },
-        Ok(IdempotencyState::FingerprintMismatch) -> { $ret Err(api_error_to_problem(ApiError::ErrIdempotencyConflict)); },
-        Ok(IdempotencyState::FirstSeen)           -> { },
-        Err(e)                                    -> { $ret Err(api_error_to_problem(e)); }
+        Ok(IdempotencyState::Replayed(resp))      => { $ret Ok(resp); },
+        Ok(IdempotencyState::InProgress)          => { $ret Err(api_error_to_problem(ApiError::ErrIdempotencyConflict)); },
+        Ok(IdempotencyState::FingerprintMismatch) => { $ret Err(api_error_to_problem(ApiError::ErrIdempotencyConflict)); },
+        Ok(IdempotencyState::FirstSeen)           => { },
+        Err(e)                                    => { $ret Err(api_error_to_problem(e)); }
     }
     $var: Order order <- await svc.instance.place(&body.data)?;
     $var: HttpResponse resp <- HttpResponse::ok_json(&order);
@@ -727,9 +727,9 @@ $fn:"get_order"(Path<u64> id, Depends<OrderService> svc, HttpRequest req) -> Res
     $var: HttpResponse resp <- HttpResponse::ok_json(&o);
     $var: ETag tag <- Conditional::etag_of(&resp.body);
     $match (Conditional::evaluate(&req, Some(tag), Some(o.updated_unix))) {
-        ConditionalOutcome::NotModified304        -> { $ret Ok(HttpResponse::status(304, "")); },
-        ConditionalOutcome::PreconditionFailed412 -> { $ret Err(api_error_to_problem(ApiError::ErrPreconditionFailed)); },
-        ConditionalOutcome::Proceed               -> { $ret Ok(resp); }
+        ConditionalOutcome::NotModified304        => { $ret Ok(HttpResponse::status(304, "")); },
+        ConditionalOutcome::PreconditionFailed412 => { $ret Err(api_error_to_problem(ApiError::ErrPreconditionFailed)); },
+        ConditionalOutcome::Proceed               => { $ret Ok(resp); }
     }
 }
 ```
@@ -751,8 +751,8 @@ $fn:"chat"(Path<str> room, WsConn conn, Depends<WsHub> hub) -> $handle[$void] {
     hub.instance.join_room(conn.id(), room.value);
     while ($true) {
         $match (await conn.recv()) {
-            Ok(Some(msg)) -> { hub.instance.broadcast_room(room.value, msg.payload.as_text_lossy()); },
-            _             -> { break; }
+            Ok(Some(msg)) => { hub.instance.broadcast_room(room.value, msg.payload.as_text_lossy()); },
+            _             => { break; }
         }
     }
     hub.instance.leave_room(conn.id(), room.value);

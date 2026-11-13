@@ -715,13 +715,13 @@ $fn:"process_log_entry"(string log_line) -> string {
 
     $var: Option[Match] m <- pat.search(log_line, 0);
     $match (m) {
-        Some(match_obj) -> {
+        Some(match_obj) => {
             string date <- match_obj.group_by_name("date").unwrap();
             string lvl  <- match_obj.group_by_name("level").unwrap();
             string msg  <- match_obj.group_by_name("msg").unwrap();
             $ret "Formatted: [{lvl}] on {date} -> {msg}";
         },
-        None -> $ret "No Match"
+        None => $ret "No Match"
     }
 }
 
@@ -753,12 +753,12 @@ $async $fn:"audit_server_logs"(string log_file_path) -> void {
 
     $var: Result[$list<GrepLineMatch>, RegexError] res <- await engine.search_file(log_file_path);
     $match (res) {
-        Ok(matches) -> {
+        Ok(matches) => {
             for (m in matches) {
                 $std::io::println("Line {m.line_number}: {m.line_content}");
             }
         },
-        Err(err) -> $std::io::eprintln("Grep failed: {err}")
+        Err(err) => $std::io::eprintln("Grep failed: {err}")
     }
 }
 ```
@@ -776,8 +776,8 @@ $fn:"compile_user_filter"(string user_pattern) -> Result[Pattern, string] {
         max_repeat: 100
     };
     $match (Pattern.compile_detailed(user_pattern, opts)) {
-        Ok(p)  -> $ret Ok(p),
-        Err(d) -> $ret Err("filter error at byte {d.offset}: {d.message}")
+        Ok(p)  => $ret Ok(p),
+        Err(d) => $ret Err("filter error at byte {d.offset}: {d.message}")
     }
 }
 

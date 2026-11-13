@@ -478,12 +478,12 @@ $fn:"process_telemetry_payload"(string json_payload) -> void {
     $var: Result[JsonValue, EncodingError] parse_result <- JsonParser.parse(json_payload);
 
     $match (parse_result) {
-        Ok(dom) -> {
+        Ok(dom) => {
             string node_id <- dom.get("node_id").unwrap().as_string().unwrap();
             f64 temperature <- dom.get("metrics").unwrap().get("temp").unwrap().as_f64().unwrap();
             $std::io::println("Telemetry: Node {node_id} Temperature = {temperature} C");
         },
-        Err(err) -> $std::io::println("JSON Parse Error at byte {err.byte_offset}: {err.message}")
+        Err(err) => $std::io::println("JSON Parse Error at byte {err.byte_offset}: {err.message}")
     }
 }
 ```

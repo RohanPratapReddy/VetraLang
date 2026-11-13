@@ -233,30 +233,22 @@ $struct: $state_grid_voltage_collapse_fault {
     u32 weakest_bus_id;
 }
 
-$stmac: GridPowerFlowStateMachine {
-    $states: {
-        $state_grid_bus_uninitialized,
-        $state_grid_ybus_admittance_built,
-        $state_grid_newton_raphson_mismatch,
-        $state_grid_jacobian_factorizing,
-        $state_grid_reactive_q_limit_clamped,
-        $state_grid_power_flow_converged,
-        $state_grid_voltage_collapse_fault
-    };
-    $initial: $state_grid_bus_uninitialized;
-    $terminal: { $state_grid_power_flow_converged, $state_grid_voltage_collapse_fault };
+$stmac: ($name <- "GridPowerFlowStateMachine"; $model <- finite-state-machines) {
+    $states: [$struct:$state_grid_bus_uninitialized, $struct:$state_grid_ybus_admittance_built, $struct:$state_grid_newton_raphson_mismatch, $struct:$state_grid_jacobian_factorizing, $struct:$state_grid_reactive_q_limit_clamped, $struct:$state_grid_power_flow_converged, $struct:$state_grid_voltage_collapse_fault];
+    $init: $struct:$state_grid_bus_uninitialized;
+    # terminal states (no outgoing transition): $state_grid_power_flow_converged, $state_grid_voltage_collapse_fault
 
-    $trans: $state_grid_bus_uninitialized -> $state_grid_ybus_admittance_built : "assemble_sparse_nodal_ybus";
-    $trans: $state_grid_ybus_admittance_built -> $state_grid_newton_raphson_mismatch : "evaluate_complex_power_injections";
-    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_power_flow_converged : "mismatch_inf_norm_below_tolerance";
-    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_reactive_q_limit_clamped : "pv_bus_exceeds_q_var_limit";
-    $trans: $state_grid_reactive_q_limit_clamped -> $state_grid_jacobian_factorizing : "switch_pv_bus_to_pq_and_rebuild_J";
-    $trans: $state_grid_newton_raphson_mismatch -> $state_grid_jacobian_factorizing : "assemble_polar_4block_jacobian";
-    $trans: $state_grid_jacobian_factorizing -> $state_grid_voltage_collapse_fault : "jacobian_singular_saddle_node_bifurcation";
-    $trans: $state_grid_jacobian_factorizing -> $state_grid_newton_raphson_mismatch : "apply_voltage_angle_magnitude_update";
+    $transition: (from: $state_grid_bus_uninitialized, to: $state_grid_ybus_admittance_built, on: trigger);   # "assemble_sparse_nodal_ybus"
+    $transition: (from: $state_grid_ybus_admittance_built, to: $state_grid_newton_raphson_mismatch, on: trigger);   # "evaluate_complex_power_injections"
+    $transition: (from: $state_grid_newton_raphson_mismatch, to: $state_grid_power_flow_converged, on: trigger);   # "mismatch_inf_norm_below_tolerance"
+    $transition: (from: $state_grid_newton_raphson_mismatch, to: $state_grid_reactive_q_limit_clamped, on: trigger);   # "pv_bus_exceeds_q_var_limit"
+    $transition: (from: $state_grid_reactive_q_limit_clamped, to: $state_grid_jacobian_factorizing, on: trigger);   # "switch_pv_bus_to_pq_and_rebuild_J"
+    $transition: (from: $state_grid_newton_raphson_mismatch, to: $state_grid_jacobian_factorizing, on: trigger);   # "assemble_polar_4block_jacobian"
+    $transition: (from: $state_grid_jacobian_factorizing, to: $state_grid_voltage_collapse_fault, on: trigger);   # "jacobian_singular_saddle_node_bifurcation"
+    $transition: (from: $state_grid_jacobian_factorizing, to: $state_grid_newton_raphson_mismatch, on: trigger);   # "apply_voltage_angle_magnitude_update"
 }
 
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "solve_ac_grid_power_flow_pipeline"(&Mat[cmplx-float64] Y_bus, &$arr[PowerFlowBusSpec] buses) -> Result[PowerFlowSolution, PowerSystemsError] {
     $ret GridAndControlSystemsEngine::solve_newton_raphson_power_flow(Y_bus, buses, 1e-8, 50u);
 }

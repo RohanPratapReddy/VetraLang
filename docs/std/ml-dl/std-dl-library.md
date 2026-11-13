@@ -703,7 +703,7 @@ $cls: "HeteroComputeCoordinator" {
     $mtd: "partition_model_across_all_silicon"($mut self, Module model, float64 cpu_ratio <- 0.25, float64 gpu_ratio <- 0.55, float64 mpu_ratio <- 0.20) -> void;
 }
 
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_dl_training_epoch"[M: Module](
     $mut M model, &$arr[$param[float32]] params, $mut $plist[$preg[float32]] grad_slots, float64 lr
 ) -> Result[float64, DlError] {

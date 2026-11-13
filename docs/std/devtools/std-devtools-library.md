@@ -500,13 +500,13 @@ $async $fn:"dev_loop"(string root) -> Result[$void, DevtoolsError] {
         }
         g.mark_dirty(evs.iter().map(($fn(&FileWatchEvent e) -> string { $ret e.path.clone(); })).collect());
         $match (await g.execute_topological_parallel(16u16)) {
-            Ok(n)    -> { tele.try_publish(status_frame("built", n))?; },
-            Err(DevtoolsError::ERR_DEVTOOLS_BUILD_STEP_FAILED(failed)) -> {
+            Ok(n)    => { tele.try_publish(status_frame("built", n))?; },
+            Err(DevtoolsError::ERR_DEVTOOLS_BUILD_STEP_FAILED(failed)) => {
                 $var: $list<Diagnostic> diags <- g.collect_diagnostics();
                 $std::io::println("{}", LspDiagnosticBridge::publish_diagnostics_jsonrpc("file:///ws/main.vt", &diags));
                 tele.try_publish(status_frame("failed", failed))?;
             },
-            Err(e) -> { $ret Err(e); }
+            Err(e) => { $ret Err(e); }
         }
     }
 }

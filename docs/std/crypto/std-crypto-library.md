@@ -162,11 +162,11 @@ Rules: backend choice never changes output bits (every backend must pass the sam
 
 ```vetra
 # Locked zero-on-drop wrapper preventing paging to disk or compiler DCE removal ($secure_zero)
-$class: "Zeroizing<T>" {
+$class: "Zeroizing[T]" {
     $field: bool mlocked_in_ram;
 
-    $fn:"new"(T secret_val) -> Zeroizing<T>;                       # COMPUTE; locks pages (mlock/VirtualLock); under default profile falls back with $warn, under fips_only returns/aborts per 2.9
-    $fn:"try_new"(T secret_val) -> Result[Zeroizing<T>, CryptoError];   # COMPUTE; ERR_CRYPTO_MLOCK_FAILED / ERR_CRYPTO_TIER_FORBIDDEN
+    $fn:"new"(T secret_val) -> Zeroizing[T];                       # COMPUTE; locks pages (mlock/VirtualLock); under default profile falls back with $warn, under fips_only returns/aborts per 2.9
+    $fn:"try_new"(T secret_val) -> Result[Zeroizing[T], CryptoError];   # COMPUTE; ERR_CRYPTO_MLOCK_FAILED / ERR_CRYPTO_TIER_FORBIDDEN
     $fn:"borrow"(&self) -> &T;
     $fn:"borrow_mut"(&mut self) -> &mut T;
     $fn:"zeroize_now"(&mut self) -> void;                          # SYNC-GATE (constant-time zeroization): non-elidable $secure_zero fence
@@ -174,7 +174,7 @@ $class: "Zeroizing<T>" {
 }
 
 $struct: SecretKey<const BYTES: u32> {
-    Zeroizing<$buf[u8, BYTES]> inner;
+    Zeroizing[$buf[u8, BYTES]] inner;
     $fn:"generate"() -> SecretKey<BYTES>;                          # COMPUTE; OS CSPRNG
     $fn:"from_slice"(&$buf[u8] s) -> Result[SecretKey<BYTES>, CryptoError];   # ERR_CRYPTO_INVALID_LENGTH
 }
@@ -533,9 +533,9 @@ $enum: CryptoEnclaveError : u16 {
 ```vetra
 at $env:$path::$default <- "std.crypto" get .
 
-$var: (pq.HybridPk pk_bob, Zeroizing<pq.HybridSk> sk_bob) <-- pq.X25519MlKem768::keygen()?;
-$var: (pq.HybridCt ct_kex, Zeroizing<$buf[u8, 32]> shared_alice) <-- pq.X25519MlKem768::encapsulate(&pk_bob)?;
-$var: Zeroizing<$buf[u8, 32]> shared_bob <- pq.X25519MlKem768::decapsulate(sk_bob.borrow(), &ct_kex)?;
+$var: (pq.HybridPk pk_bob, Zeroizing[pq.HybridSk] sk_bob) <-- pq.X25519MlKem768::keygen()?;
+$var: (pq.HybridCt ct_kex, Zeroizing[$buf[u8, 32]] shared_alice) <-- pq.X25519MlKem768::encapsulate(&pk_bob)?;
+$var: Zeroizing[$buf[u8, 32]] shared_bob <- pq.X25519MlKem768::decapsulate(sk_bob.borrow(), &ct_kex)?;
 assert_true(constant_time_compare(shared_alice.borrow(), shared_bob.borrow()));
 
 $var: cipher.CiphertextEnvelope env <- cipher.Aes256GcmSiv::seal_envelope(shared_alice.borrow(), b"msg-v2", b"top-secret")?;
@@ -556,9 +556,9 @@ assert_true(EcVrf::verify(&vrf_pk, b"epoch-4096", &beta, &pi));
 ```vetra
 at $env:$path::$default <- "std.crypto.kdf" get .
 
-$var: Zeroizing<$buf[u8, 32]> master_key <- Argon2::derive_key(b"passphrase", &salt_16, mem_kib <- 65536u, iters <- 3u, lanes <- 4u)?;
+$var: Zeroizing[$buf[u8, 32]] master_key <- Argon2::derive_key(b"passphrase", &salt_16, mem_kib <- 65536u, iters <- 3u, lanes <- 4u)?;
 $var: $list<SecretShare> shares <- ShamirSecretShare::split(master_key.borrow(), threshold_k <- 3u, total_n <- 5u)?;
-$var: Zeroizing<$buf[u8]> recovered <- ShamirSecretShare::combine(&shares[0..3])?;
+$var: Zeroizing[$buf[u8]] recovered <- ShamirSecretShare::combine(&shares[0..3])?;
 ```
 
 ## 5.4 Example 4 — Constant-Time `Bulletproof` Range Proof ($v \in [0, 2^{64})$)
@@ -574,7 +574,7 @@ assert_true(proof.verify(&com, 64u));
 at $env:$path::$default <- "std.crypto" get .
 
 $fn:"check_api_token"(&$buf[u8] presented, &SecureRegion stored_hash) -> Result[bool, CryptoError] {
-    $var: Zeroizing<$buf[u8, 32]> h <- Zeroizing::try_new(hmac_sha256(b"tok-v1", presented))?;
+    $var: Zeroizing[$buf[u8, 32]] h <- Zeroizing::try_new(hmac_sha256(b"tok-v1", presented))?;
     $var: bool ok <- ConstantTime::bytes_eq(h.borrow(), stored_hash.as_slice());   # no == on secrets
     h.zeroize_now();                                                               # SYNC-GATE
     $ret declassify(ok);                                                           # public after the CT region
@@ -647,12 +647,12 @@ $class: "Pkcs11Module" {
 }
 
 $class: "HsmPkcs11Session" {
-    $static $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing<string> user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];   # ASYNC (legacy one-call form)
-    $static $fn:"open_slot_async"(&Pkcs11Module m, u32 slot_id, &Zeroizing<string> user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];       # ASYNC; ERR_CRYPTO_ENCLAVE_LOGIN_FAILED
+    $static $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing[string] user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];   # ASYNC (legacy one-call form)
+    $static $fn:"open_slot_async"(&Pkcs11Module m, u32 slot_id, &Zeroizing[string] user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];       # ASYNC; ERR_CRYPTO_ENCLAVE_LOGIN_FAILED
     $fn:"find_key"(&self, &str label) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];                       # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_FOUND
     $fn:"sign_with_resident_key"(&self, string key_label, &$buf[u8] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];    # ASYNC (legacy form, mechanism chosen from key type)
     $fn:"sign_with_resident_key_async"(&self, &str key_label, Pkcs11Mechanism mech, &$buf[u8] data) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_USABLE
-    $fn:"decrypt"(&self, &Pkcs11KeyHandle k, Pkcs11Mechanism mech, &$buf[u8] ct) -> $handle[Result[Zeroizing<$buf[u8]>, CryptoEnclaveError]];   # ASYNC
+    $fn:"decrypt"(&self, &Pkcs11KeyHandle k, Pkcs11Mechanism mech, &$buf[u8] ct) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];   # ASYNC
     $fn:"generate_keypair"(&mut self, &str label, Pkcs11Mechanism gen_mech, &$buf[u8] params) -> $handle[Result[(Pkcs11KeyHandle, Pkcs11KeyHandle), CryptoEnclaveError]];   # ASYNC; private half non-extractable
     $fn:"wrap_key"(&self, &Pkcs11KeyHandle wrapping, &Pkcs11KeyHandle target) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_EXTRACTABLE unless CKA_EXTRACTABLE
     $fn:"derive_ecdh"(&self, &Pkcs11KeyHandle priv, &$buf[u8] peer_public) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];   # ASYNC; derived key stays inside token
@@ -678,8 +678,8 @@ $class: "Tpm2Context" {
     $fn:"create_primary_ecc"(&self, Hierarchy h <- Hierarchy::OWNER) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];       # SRK-style P-256 primary, restricted decrypt
     $fn:"create_signing_key"(&self, &Tpm2KeyHandle parent, &Tpm2Policy policy) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];   # private area wrapped by parent; fixedTPM|fixedParent|sensitiveDataOrigin
     $fn:"sign"(&self, &Tpm2KeyHandle k, &$buf[u8, 32] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
-    $fn:"seal"(&self, &Tpm2KeyHandle parent, &Zeroizing<$buf[u8]> secret, &Tpm2Policy policy) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
-    $fn:"unseal"(&self, &Tpm2KeyHandle parent, &$buf[u8] blob) -> $handle[Result[Zeroizing<$buf[u8]>, CryptoEnclaveError]];       # ERR_CRYPTO_ENCLAVE_TPM_POLICY_FAILED when PCRs differ
+    $fn:"seal"(&self, &Tpm2KeyHandle parent, &Zeroizing[$buf[u8]] secret, &Tpm2Policy policy) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
+    $fn:"unseal"(&self, &Tpm2KeyHandle parent, &$buf[u8] blob) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];       # ERR_CRYPTO_ENCLAVE_TPM_POLICY_FAILED when PCRs differ
     $fn:"quote"(&self, &Tpm2KeyHandle ak, &Tpm2PcrSelection sel, &$buf[u8, 32] qualifying_nonce) -> $handle[Result[Tpm2Quote, CryptoEnclaveError]];
     $fn:"nv_write"(&self, u32 nv_index, &$buf[u8] data) -> $handle[Result[$void, CryptoEnclaveError]];
 }
@@ -698,8 +698,8 @@ $enum: KeyStoreKind : u8 { LINUX_KEYRING = 0, SECRET_SERVICE = 1, MACOS_KEYCHAIN
 $struct: KeyStoreEntry { string alias; string kind; u64 created_ns; bool hardware_backed; }
 $class: "KeyStore" {
     $static $fn:"open"(KeyStoreKind k, &str location) -> $handle[Result[KeyStore, CryptoEnclaveError]];       # ASYNC (may prompt / unlock)
-    $fn:"put_secret"(&mut self, &str alias, &Zeroizing<$buf[u8]> secret) -> $handle[Result[$void, CryptoEnclaveError]];
-    $fn:"get_secret"(&self, &str alias) -> $handle[Result[Zeroizing<$buf[u8]>, CryptoEnclaveError]];            # ERR_CRYPTO_ENCLAVE_KEYSTORE_NO_ENTRY / _LOCKED
+    $fn:"put_secret"(&mut self, &str alias, &Zeroizing[$buf[u8]] secret) -> $handle[Result[$void, CryptoEnclaveError]];
+    $fn:"get_secret"(&self, &str alias) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];            # ERR_CRYPTO_ENCLAVE_KEYSTORE_NO_ENTRY / _LOCKED
     $fn:"aliases"(&self) -> $handle[Result[$list[KeyStoreEntry], CryptoEnclaveError]];
     $fn:"delete"(&mut self, &str alias) -> $handle[Result[$void, CryptoEnclaveError]];
 }
@@ -805,7 +805,7 @@ Not provided (consciously): Python GIL-related `hmac` caching, OpenSSL `ENGINE` 
 
 ```vetra
 $test: "constant_time_compare_and_zeroizing" {
-    $var: Zeroizing<$buf[u8, 32]> key <- Zeroizing::new([0xA5u8; 32]);
+    $var: Zeroizing[$buf[u8, 32]] key <- Zeroizing::new([0xA5u8; 32]);
     $var: $buf[u8, 32] other <- [0xA5u8; 32];
     assert_true(constant_time_compare(key.borrow(), &other));
     key.zeroize_now();

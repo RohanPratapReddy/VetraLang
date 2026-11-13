@@ -288,7 +288,7 @@ $stmac: ($name <- "MultibodyDynamicsStateMachine"; $model <- "finite-state-machi
     $transition: (from: $state_mech_contact_impulse_resolve, to: $state_mech_energy_conserved_steady, on: horizon_completed_within_energy_bound);
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "step_symplectic_multibody_pipeline"(u32 num_bodies, float64 dt_s) -> Result[float64, MechanicsError] {
     $if (num_bodies == 0 || !(dt_s > 0.0)) {
         $ret Err(MechanicsError::ERR_MECH_INVALID_PARAMETER);

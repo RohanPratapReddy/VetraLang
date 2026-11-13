@@ -164,89 +164,10 @@ $cls: ($name <- "UnderflowError";  $parent <- "RuntimeError") {}
 
 ## 4.1 `Errc`
 
-`Errc` is the portable POSIX/`<system_error>` condition set. It is declared identically in this file and in `std-errors-and-exceptions-library.md` (one enum in two documents, shared band `E13000..E13199`, `discr: "offset"`: registry code = `E13000 + errno`, so `Errc::NoSuchFileOrDirectory` is `E13002`, `Errc::TimedOut` is `E13110`).
+`Errc` is the portable POSIX/`<system_error>` condition set. It is defined in `std-errors-and-exceptions-library.md` (single definition, shared band `E13000..E13199`, `discr: "offset"`: registry code = `E13000 + errno`, so `Errc::NoSuchFileOrDirectory` is `E13002`, `Errc::TimedOut` is `E13110`).
 
-```vetra
-@error_band("E13000..E13199", discr: "offset")
-$enum: Errc : i32 {
-    Success                     = 0,
-    OperationNotPermitted       = 1,    # EPERM
-    NoSuchFileOrDirectory       = 2,    # ENOENT
-    NoSuchProcess               = 3,    # ESRCH
-    Interrupted                 = 4,    # EINTR
-    IoError                     = 5,    # EIO
-    NoSuchDeviceOrAddress       = 6,    # ENXIO
-    ArgumentListTooLong         = 7,    # E2BIG
-    ExecutableFormatError       = 8,    # ENOEXEC
-    BadFileDescriptor           = 9,    # EBADF
-    NoChildProcess              = 10,   # ECHILD
-    ResourceUnavailableTryAgain = 11,   # EAGAIN / EWOULDBLOCK
-    NotEnoughMemory             = 12,   # ENOMEM
-    PermissionDenied            = 13,   # EACCES
-    BadAddress                  = 14,   # EFAULT
-    DeviceOrResourceBusy        = 16,   # EBUSY
-    FileExists                  = 17,   # EEXIST
-    CrossDeviceLink             = 18,   # EXDEV
-    NoSuchDevice                = 19,   # ENODEV
-    NotADirectory               = 20,   # ENOTDIR
-    IsADirectory                = 21,   # EISDIR
-    InvalidArgument             = 22,   # EINVAL
-    TooManyFilesOpenInSystem    = 23,   # ENFILE
-    TooManyFilesOpen            = 24,   # EMFILE
-    InappropriateIoControlOp    = 25,   # ENOTTY
-    TextFileBusy                = 26,   # ETXTBSY
-    FileTooLarge                = 27,   # EFBIG
-    NoSpaceOnDevice             = 28,   # ENOSPC
-    InvalidSeek                 = 29,   # ESPIPE
-    ReadOnlyFileSystem          = 30,   # EROFS
-    TooManyLinks                = 31,   # EMLINK
-    BrokenPipe                  = 32,   # EPIPE
-    ArgumentOutOfDomain         = 33,   # EDOM
-    ResultOutOfRange            = 34,   # ERANGE
-    DeadlockWouldOccur          = 35,   # EDEADLK
-    FilenameTooLong             = 36,   # ENAMETOOLONG
-    NoLockAvailable             = 37,   # ENOLCK
-    FunctionNotSupported        = 38,   # ENOSYS
-    DirectoryNotEmpty           = 39,   # ENOTEMPTY
-    TooManySymbolicLinkLevels   = 40,   # ELOOP
-    NoMessageOfDesiredType      = 42,   # ENOMSG
-    IdentifierRemoved           = 43,   # EIDRM
-    NotAStream                  = 60,   # ENOSTR
-    NoDataAvailable             = 61,   # ENODATA
-    StreamTimeout               = 62,   # ETIME
-    OutOfStreamsResources       = 63,   # ENOSR
-    NoLink                      = 67,   # ENOLINK
-    ProtocolError               = 71,   # EPROTO
-    BadMessage                  = 74,   # EBADMSG
-    ValueTooLarge               = 75,   # EOVERFLOW
-    IllegalByteSequence         = 84,   # EILSEQ
-    NotASocket                  = 88,   # ENOTSOCK
-    DestinationAddressRequired  = 89,   # EDESTADDRREQ
-    MessageSize                 = 90,   # EMSGSIZE
-    WrongProtocolType           = 91,   # EPROTOTYPE
-    NoProtocolOption            = 92,   # ENOPROTOOPT
-    ProtocolNotSupported        = 93,   # EPROTONOSUPPORT
-    OperationNotSupported       = 95,   # EOPNOTSUPP
-    AddressFamilyNotSupported   = 97,   # EAFNOSUPPORT
-    AddressInUse                = 98,   # EADDRINUSE
-    AddressNotAvailable         = 99,   # EADDRNOTAVAIL
-    NetworkDown                 = 100,  # ENETDOWN
-    NetworkUnreachable          = 101,  # ENETUNREACH
-    NetworkReset                = 102,  # ENETRESET
-    ConnectionAborted           = 103,  # ECONNABORTED
-    ConnectionReset             = 104,  # ECONNRESET
-    NoBufferSpace               = 105,  # ENOBUFS
-    AlreadyConnected            = 106,  # EISCONN
-    NotConnected                = 107,  # ENOTCONN
-    TimedOut                    = 110,  # ETIMEDOUT
-    ConnectionRefused           = 111,  # ECONNREFUSED
-    HostUnreachable             = 113,  # EHOSTUNREACH
-    OperationInProgress         = 115,  # EINPROGRESS
-    OperationCanceled           = 125,  # ECANCELED
-    OwnerDead                   = 130,  # EOWNERDEAD
-    StateNotRecoverable         = 131   # ENOTRECOVERABLE
-}
-```
+> **Single definition (audit AU1)**: `Errc` is defined once, in [`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md) section 5.1 (`$enum: Errc : i32`, `@error_band("E13000..E13199", discr: "offset")`, the POSIX set plus the Linux extensions `ENOTBLK`, `EUSERS`, `ESHUTDOWN`, `ETOOMANYREFS`, `EHOSTDOWN`, `EALREADY`, `ESTALE`, `EDQUOT`, `ENOMEDIUM`, `EMEDIUMTYPE`, `ERFKILL`, `EHWPOISON`). This file re-exports it unchanged; member names are the `std::errc` condition names (`Success = 0`, `OperationNotPermitted = 1`, `NoSuchFileOrDirectory = 2`, ... `StateNotRecoverable = 131`).
+
 The values are the Linux/glibc `errno` numbers; macOS/BSD and Windows raw codes differ and are translated by the OS adapters of 4.3, so `Errc` values are **portable condition identities, not raw OS codes**. The set covers the POSIX conditions of C++ `std::errc`; `Success` is the only non-error member. `Errc` is `Copy + Eq + Hash`; a value outside the table is not an `Errc` (conversion from a raw int goes through `from_errno`, which maps unknown codes to `ErrorCode { val, system_category }` and `ERR_EXC_UNKNOWN_SYSTEM_ERRNO` only when a strict mapping is requested).
 
 ## 4.2 `ErrorCategory`, `ErrorCode`, `ErrorCondition`, `SystemError`

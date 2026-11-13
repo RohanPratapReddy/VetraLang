@@ -1020,7 +1020,7 @@ $class: "TfheUintOps" {
 ## 6.1 `$pl` pipelines
 
 ```vetra
-$@Hod: "vmem_tier"($tier1_vram)
+# vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> trace) -> $handle[Result[$buf[u8], ZkProofError]] {
     $pl: (serial, SIME) {
         $stage: "low_degree_reed_solomon_extension" {
@@ -1045,7 +1045,7 @@ $fn: "execute_tfhe_level_pipeline"(&TfheServerKey sk, &$list<TfheBit> level_inpu
 ```
 
 - `__pipeline__` slot commit at the end of each pipeline stage group is the only `SYNC-GATE` inside these pipelines; everything else is scheduled by `$tc`.
-- `$@Hod: "vmem_tier"(...)` follows the decorator form of the pre-existing text; the tier name is canonical `$tier1_vram`.
+- The seed `$@Hod: "vmem_tier"(...)` decorator was replaced by a placement comment (R2-D5-02: the decorator is not defined by the conventions); the tier name is canonical `$tier1_vram`.
 
 ## 6.2 State machines (all states are individual `$struct: $state_*`)
 

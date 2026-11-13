@@ -666,8 +666,8 @@ $impl: Component for UserCard {
             Suspense::boundary(
                 skeleton("user-card"),
                 $match (self.user.read()) {
-                    Some(u) -> { card(u.name, u.avatar_url) },
-                    None    -> { skeleton("user-card") }
+                    Some(u) => { card(u.name, u.avatar_url) },
+                    None    => { skeleton("user-card") }
                 },
                 5000u64
             )

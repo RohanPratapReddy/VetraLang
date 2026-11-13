@@ -585,8 +585,8 @@ $fn:"parse_frame_with_stack_pmr"() -> Result[u64, MemResError] {
     $var: *mut u64 scratch <- alloc.allocate(64)?;           # 512 B bumped from the stack slab
     $var: Result[*mut u64, MemResError] big <- alloc.allocate(1024);          # 8 KiB: does not fit -> Err(ERR_MEMRES_BAD_ALLOC)
     $match (big) {
-        Ok(_)  -> { $ret Err(MemResError::ERR_MEMRES_BAD_ALLOC); },
-        Err(e) -> { $ret Ok(arena.bytes_used()); }
+        Ok(_)  => { $ret Err(MemResError::ERR_MEMRES_BAD_ALLOC); },
+        Err(e) => { $ret Ok(arena.bytes_used()); }
     }
 }
 ```

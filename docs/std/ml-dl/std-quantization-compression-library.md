@@ -461,25 +461,20 @@ $struct: $state_qnt_tuning      { $var: trial_idx: u32; $var: eval_delta: float6
 $struct: $state_qnt_ready       { $var: compression_ratio: float32; }
 $struct: $state_qnt_failed      { $var: err_code: string; $var: reason: string; }
 
-$stmac: $QuantLifecycleFSM {
-    $states: [
-        $state_qnt_unquantized, $state_qnt_observing, $state_qnt_solving,
-        $state_qnt_packing, $state_qnt_tuning, $state_qnt_ready, $state_qnt_failed
-    ];
-    $initial: $state_qnt_unquantized;
-    $transitions: [
-        $state_qnt_unquantized -> $state_qnt_observing,
-        $state_qnt_unquantized -> $state_qnt_packing,
-        $state_qnt_observing -> $state_qnt_solving,
-        $state_qnt_solving -> $state_qnt_packing,
-        $state_qnt_packing -> $state_qnt_tuning,
-        $state_qnt_packing -> $state_qnt_ready,
-        $state_qnt_tuning -> $state_qnt_ready,
-        $state_qnt_observing -> $state_qnt_failed,
-        $state_qnt_solving -> $state_qnt_failed,
-        $state_qnt_packing -> $state_qnt_failed,
-        $state_qnt_tuning -> $state_qnt_failed
-    ];
+$stmac: ($name <- "QuantLifecycleFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_qnt_unquantized, $struct:$state_qnt_observing, $struct:$state_qnt_solving, $struct:$state_qnt_packing, $struct:$state_qnt_tuning, $struct:$state_qnt_ready, $struct:$state_qnt_failed];
+    $init: $struct:$state_qnt_unquantized;
+    $transition: (from: $state_qnt_unquantized, to: $state_qnt_observing, on: trigger);
+    $transition: (from: $state_qnt_unquantized, to: $state_qnt_packing, on: trigger);
+    $transition: (from: $state_qnt_observing, to: $state_qnt_solving, on: trigger);
+    $transition: (from: $state_qnt_solving, to: $state_qnt_packing, on: trigger);
+    $transition: (from: $state_qnt_packing, to: $state_qnt_tuning, on: trigger);
+    $transition: (from: $state_qnt_packing, to: $state_qnt_ready, on: trigger);
+    $transition: (from: $state_qnt_tuning, to: $state_qnt_ready, on: trigger);
+    $transition: (from: $state_qnt_observing, to: $state_qnt_failed, on: trigger);
+    $transition: (from: $state_qnt_solving, to: $state_qnt_failed, on: trigger);
+    $transition: (from: $state_qnt_packing, to: $state_qnt_failed, on: trigger);
+    $transition: (from: $state_qnt_tuning, to: $state_qnt_failed, on: trigger);
 }
 ```
 

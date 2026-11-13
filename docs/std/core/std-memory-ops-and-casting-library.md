@@ -526,6 +526,8 @@ $fn:"vmem_resume_hw_checkpoint"(uint64 task_namespace_id, CheckpointTargetKind t
 $fn:"vmem_ecc_failover_stats"() -> $tuple[uint64, uint64, uint32, uint64];
 ```
 
+> **Reconciled with the engine API (R2 audit, R2-B1-05)**: the authoritative public `$std::vmem` surface is [`memory-safety.md`](../../engines/memory-safety.md) Sections 17.2-17.4 (`vmem_migrate[T]($mut_ref Buffer[T], VmemTier target) -> Result[void, VmemFailure]`, `vmem_prefetch[T]($ref Buffer[T], VmemTier target, uint32 lookahead)`, `vmem_pin[T]($ref Buffer[T]) -> Result[PinGuard[T], VmemFailure]`). The `$std::memops::vmem` functions above are the *untyped byte-region* lowerings of the same operations: `vmem_migrate` (source tier is implied by the region; `from_tier` is a checked assertion, mismatch -> `ERR_MEM_INVALID_ARGUMENT`), `vmem_prefetch` (the `locality_hint_0_to_3` maps to `lookahead` / T0..NTA), and `vmem_pin_pages` (the region form of `vmem_pin`, returning the opaque DMA bus handle instead of a `PinGuard`, which is the recommended RAII form). Every `VmemFailure` raised by the engine surfaces here wrapped as `MemOpError` with kind `ERR_MEM_VMEM_SYSTEM` (or `ERR_MEM_PIN_LIMIT` / `ERR_MEM_TIER_UNAVAILABLE` for the matching engine errors; cause preserved); new code should prefer the typed `Buffer[T]` forms.
+
 ---
 
 # 6. MEMORY SAFETY CELLS, LIFETIMES & SANITIZER INTRINSICS (`$std::memops::safety`)

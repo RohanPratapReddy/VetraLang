@@ -342,7 +342,7 @@ $fn:"bit_reverse"[I](I x) -> I;
 
 **Division-family semantics** (all four agree when both operands are non-negative; `a = q*b + r` always holds):
 
-| `(a, b)` | truncating `a / b`, `a % b` (C, Rust `/` `%`) | `div_floor`, `mod_floor` (Python, Java `floorDiv`) | `div_euclid`, `rem_euclid` (Rust) | `div_ceil` |
+| `(a, b)` | truncating `div_trunc`, `rem_trunc` (C, Rust `/` `%`; **not** Vetra `/`, which is true division, nor Vetra `//`/`%`, which are floored: operations.md) | `div_floor`, `mod_floor` (Python, Java `floorDiv`) | `div_euclid`, `rem_euclid` (Rust) | `div_ceil` |
 | :--- | :-: | :-: | :-: | :-: |
 | `( 7,  2)` | `3, 1` | `3, 1` | `3, 1` | `4` |
 | `(-7,  2)` | `-3, -1` | `-4, 1` | `-4, 1` | `-3` |

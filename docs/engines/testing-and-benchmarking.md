@@ -287,8 +287,8 @@ $fuzz: "packet_parser_fuzz_target"(Arr[uint8:1024] mutated_input) {
 
 $fuzz: "packet_parser_slice_target"(max_len: 4096) { |Slice[uint8] data|
     $match (parse_network_packet(data)) {
-        Ok(p)  -> assert_eq(parse_network_packet(p.encode().as_slice()), Ok(p)),   # round-trip oracle
-        Err(_) -> {}                                                                # rejection is fine; panics are not
+        Ok(p)  => assert_eq(parse_network_packet(p.encode().as_slice()), Ok(p)),   # round-trip oracle
+        Err(_) => {}                                                                # rejection is fine; panics are not
     }
 }
 ```
@@ -714,8 +714,8 @@ $import: { $std::testing; }
 $test: "quantization_dequant_close_and_match" {
     $var: Result[float64, ModelFormatError] res <- dequantize_scalar_q8(42);
     $match (res) {
-        Ok(val) -> $std::testing::assert_close(val, 0.330708, 1e-4, 1e-6, "Q8 dequant drift"),
-        Err(e) -> $fail(f"dequantize_scalar_q8 failed unexpectedly: {e}")
+        Ok(val) => $std::testing::assert_close(val, 0.330708, 1e-4, 1e-6, "Q8 dequant drift"),
+        Err(e) => $fail(f"dequantize_scalar_q8 failed unexpectedly: {e}")
     }
     $std::testing::assert_ne(42, 0, "non-zero token check");
     $std::testing::assert_false(false);
@@ -872,7 +872,7 @@ $test: "retry_policy_sends_exactly_three_times" {
 A *stub* is a hand-written `$impl` with canned results; a *fake* is a simplified working implementation (in-memory `Db`, `MemFs`). `$std::testing::fakes` ships `MemFs` (for `$std::fs`), `FakeNet` (loopback with latency/loss injection), `FakeRng`, `FakeEnv` and `FakeProc`.
 
 ## 12.3 Clock & entropy injection
-`$std::testing::clock::MockClock` implements the `$std::time::Clock` trait: `now()`, `advance(d)` (ASYNC: completes after due timers have fired, in `(deadline, creation-order)` order), `set(t)`. Library code takes `$ref dyn Clock`; production passes `SystemClock`. `$std::testing::rng::SeededRng(seed)` replaces the OS CSPRNG for deterministic tests (never for production crypto; see [`security-and-cryptography.md`](security-and-cryptography.md) Section 9.5 on KAT-only RNG injection).
+`$std::testing::clock::MockClock` implements the `$std::time::Clock` trait: `now()`, `advance(d)` (ASYNC: completes after due timers have fired, in `(deadline, creation-order)` order), `set(t)`. Library code takes `$ref dyn Clock`; production passes `SystemClock`. `$std::testing::rng::SeededRng(seed)` replaces the OS CSPRNG for deterministic tests (never for production crypto; see [`security-and-cryptography.md`](security-and-cryptography.md) Section 5 on KAT-only RNG injection).
 
 ```vetra
 $test: "token_expires_after_ttl" {

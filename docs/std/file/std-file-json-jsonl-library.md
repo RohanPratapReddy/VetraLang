@@ -276,7 +276,7 @@ $struct: GeoJsonFeatureCollection {
     $fn:"validate_rfc7946_right_hand_rule"(&self) -> Result[void, JsonError];
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "parse_simd_json_tape_pipeline"($ref(&$vmem) json_bytes, JsonReadOptions opts) -> Result[JsonDocument, JsonError] {
     $pl: (serial, SIME) {
         $stage: "stage1_structural_index_bitmask" {

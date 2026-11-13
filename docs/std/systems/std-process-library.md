@@ -92,8 +92,8 @@ $struct: ProcessOutput {
 
 $class: "Command" {
     $field: string binary_path;
-    $field: $list[string]: arguments;
-    $field: $dict[string, string]: environment_vars;
+    $field: $list[string] arguments;
+    $field: $dict[string, string] environment_vars;
     $field: StdioConfig stdin_config;
     $field: StdioConfig stdout_config;
     $field: StdioConfig stderr_config;
@@ -112,9 +112,9 @@ $class: "Command" {
 
 $class: "ChildProcess" {
     $field: u32 pid;
-    $field: Option[$std::io::Writer]: stdin_pipe;
-    $field: Option[$std::io::Reader]: stdout_pipe;
-    $field: Option[$std::io::Reader]: stderr_pipe;
+    $field: Option[$std::io::Writer] stdin_pipe;
+    $field: Option[$std::io::Reader] stdout_pipe;
+    $field: Option[$std::io::Reader] stderr_pipe;
 
     $fn:"id"() -> u32;                                                                 # COMPUTE
     $fn:"wait"() -> $handle[Result[ExitStatus, ProcessError]];                         # ASYNC
@@ -712,12 +712,12 @@ $fn:"initialize_isolated_worker"() -> $void {
     # Pin current worker thread exclusively to physical CPU core #3
     $var: Result[$void, ProcessError] res <- ProcessAffinityManager.pin_to_core(3);
     $match (res) {
-        Ok(_) -> {
+        Ok(_) => {
             u32 current_cpu <- ProcessAffinityManager.get_current_cpu();
             u32 current_numa <- ProcessAffinityManager.get_numa_node();
             $std::io::println("Pinned worker to CPU {current_cpu} on NUMA Node {current_numa}");
         },
-        Err(err) -> $std::io::println("Affinity pinning failed: {process_error_message(err)}")
+        Err(err) => $std::io::println("Affinity pinning failed: {process_error_message(err)}")
     }
 }
 ```
@@ -760,8 +760,8 @@ $async $fn:"run_with_deadline"(Command cmd, u32 timeout_ms) -> Result[ExitStatus
     cmd.process_group(0);                                      # child leads its own group so grandchildren can be killed
     $var: ChildProcess ch <- await cmd.spawn()?;
     $match (await ch.wait_timeout(timeout_ms)?) {
-        Some(st) -> { $ret Ok(st); },
-        None -> {
+        Some(st) => { $ret Ok(st); },
+        None => {
             ch.kill_process_group()?;                          # SIGKILL to -pgid
             $var: ExitStatus st <- await ch.wait()?;           # always reap
             $ret Err(ProcessError::ERR_PROC_WAIT_TIMEOUT);
@@ -789,9 +789,9 @@ $async $fn:"sampler"(SharedMemoryChannel[Sample] ch) -> Result[$void, ProcessErr
     $loop {
         $var: Sample s <- Sample { ts_ns: now_ns(), cpu: 0u, temp_c: read_temp(), watts: read_watts() };
         $match (ch.try_send(s)) {                              # COMPUTE: drop the sample if the collector is behind
-            Ok(_) -> {},
-            Err(ProcessError::ERR_PROC_SHM_FULL) -> { },       # telemetry is lossy by design
-            Err(e) -> { $ret Err(e); }
+            Ok(_) => {},
+            Err(ProcessError::ERR_PROC_SHM_FULL) => { },       # telemetry is lossy by design
+            Err(e) => { $ret Err(e); }
         }
         await $std::time::sleep_ms(100);
     }
@@ -807,8 +807,8 @@ $async $fn:"serve_until_signal"() -> Result[SignalType, ProcessError] {
     $loop {
         $var: SignalType s <- await sig.next()?;
         $match (s) {
-            SignalType.Hangup -> { reload_config(); },
-            _ -> { $ret Ok(s); }
+            SignalType.Hangup => { reload_config(); },
+            _ => { $ret Ok(s); }
         }
     }
 }
@@ -976,8 +976,8 @@ $test: "output_drains_both_streams_without_deadlock" {
 $test: "missing_binary_reports_typed_error" {
     $var: Command c <- Command.new("/nonexistent/vetra-test-binary");
     $match (c.spawn().await_blocking_in_test()) {
-        Err(ProcessError::ERR_PROC_BINARY_NOT_FOUND) -> {},
-        other -> { $panic("unexpected: {other}"); }
+        Err(ProcessError::ERR_PROC_BINARY_NOT_FOUND) => {},
+        other => { $panic("unexpected: {other}"); }
     }
 }
 
@@ -995,7 +995,7 @@ $test: "shm_ring_wraps_and_reports_full" {
     $var: SharedMemoryChannel[u64] tx <- SharedMemoryChannel[u64].create("/vetra_test_ring", 4096u).unwrap();
     $var: u64 sent <- 0u;
     $loop {
-        $match (tx.try_send(sent)) { Ok(_) -> { sent += 1u; }, Err(ProcessError::ERR_PROC_SHM_FULL) -> { $break; }, Err(e) -> { $panic("{e}"); } }
+        $match (tx.try_send(sent)) { Ok(_) => { sent += 1u; }, Err(ProcessError::ERR_PROC_SHM_FULL) => { $break; }, Err(e) => { $panic("{e}"); } }
     }
     assert(sent >= 400u);                                     # (4096 - header) / 8 slots
     assert_eq(tx.try_recv().unwrap(), Some(0u64));            # FIFO order

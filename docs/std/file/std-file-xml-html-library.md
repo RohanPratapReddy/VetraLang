@@ -339,7 +339,7 @@ $cls: ($name <- "PlistDocument") {          # Python plistlib parity
     $method: "dumps"(PlistFormat fmt, bool sort_keys) -> Result[Vec[uint8], XmlHtmlError];
 }
 
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "sanitize_html5_and_svg_pipeline"(str html_path) -> Result[String, XmlHtmlError] {
     $pl: (serial, SISE) {
         $stage: "whatwg_html5_tree_construction" {

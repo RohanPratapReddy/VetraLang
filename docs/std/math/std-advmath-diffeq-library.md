@@ -14,7 +14,7 @@
 3. [Numerical-method reference: step control, stability, convergence orders](#3-numerical-method-reference-step-control-stability-convergence-orders)
 4. [Complete API reference addendum](#4-complete-api-reference-addendum--struct-definitions-error-semantics--benchmarks)
 5. [End-to-end worked examples](#5-end-to-end-worked-examples)
-6. [Migration table](#6-migration-table-c--c--java--python--rust--vetra)
+6. [Migration table](#6-migration-table-c--c--java--python--rust---vetra)
 
 ---
 

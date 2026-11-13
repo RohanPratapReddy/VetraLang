@@ -201,7 +201,7 @@ $struct: $state_cfg_roundtrip_saved {
     $bytes_written: uint64;
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "load_and_validate_config_pipeline"(str toml_path) -> Result[TomlEditDoc, FileFormatError] {
     $pl: (serial, SISE) {
         $stage: "parse_lossless_cst_tokens" {

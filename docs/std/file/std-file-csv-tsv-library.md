@@ -423,7 +423,7 @@ $cls: ($name <- "FixedWidthReader") {
     $method: "next_fwf_row"() -> $handle[Result[Option[Vec[String]], CsvError]];
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "scan_csv_avx512_quote_parity_pipeline"($ref(&$vmem) mmap_slice, CsvDialect dialect) -> Result[uint64, CsvError] {
     $pl: (serial, SIME) {
         $stage: "prefix_xor_clmul_quote_mask" {

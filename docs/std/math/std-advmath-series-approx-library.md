@@ -340,31 +340,23 @@ $struct: $state_series_divergent_or_pole_fault {
     SeriesApproxError error_code;
 }
 
-$stmac: SeriesAndApproximationStateMachine {
-    $states: {
-        $state_series_uninitialized,
-        $state_series_jet_propagating,
-        $state_series_wynn_levin_table,
-        $state_series_remez_exchange_iter,
-        $state_series_aaa_loewner_svd,
-        $state_series_approximant_certified,
-        $state_series_divergent_or_pole_fault
-    };
-    $initial: $state_series_uninitialized;
-    $terminal: { $state_series_approximant_certified, $state_series_divergent_or_pole_fault };
+$stmac: ($name <- "SeriesAndApproximationStateMachine"; $model <- finite-state-machines) {
+    $states: [$struct:$state_series_uninitialized, $struct:$state_series_jet_propagating, $struct:$state_series_wynn_levin_table, $struct:$state_series_remez_exchange_iter, $struct:$state_series_aaa_loewner_svd, $struct:$state_series_approximant_certified, $struct:$state_series_divergent_or_pole_fault];
+    $init: $struct:$state_series_uninitialized;
+    # terminal states (no outgoing transition): $state_series_approximant_certified, $state_series_divergent_or_pole_fault
 
-    $trans: $state_series_uninitialized -> $state_series_jet_propagating : "propagate_truncated_taylor_jet";
-    $trans: $state_series_jet_propagating -> $state_series_divergent_or_pole_fault : "evaluation_point_exceeds_cauchy_hadamard_radius";
-    $trans: $state_series_jet_propagating -> $state_series_approximant_certified : "lagrange_remainder_within_tolerance";
-    $trans: $state_series_uninitialized -> $state_series_wynn_levin_table : "feed_partial_sums_to_levin_u_or_epsilon";
-    $trans: $state_series_wynn_levin_table -> $state_series_approximant_certified : "sequence_transformation_stabilized";
-    $trans: $state_series_uninitialized -> $state_series_remez_exchange_iter : "seed_chebyshev_extrema_reference_nodes";
-    $trans: $state_series_remez_exchange_iter -> $state_series_approximant_certified : "chebyshev_alternation_theorem_satisfied";
-    $trans: $state_series_uninitialized -> $state_series_aaa_loewner_svd : "greedy_support_point_loewner_svd_step";
-    $trans: $state_series_aaa_loewner_svd -> $state_series_approximant_certified : "aaa_barycentric_rational_converged";
+    $transition: (from: $state_series_uninitialized, to: $state_series_jet_propagating, on: trigger);   # "propagate_truncated_taylor_jet"
+    $transition: (from: $state_series_jet_propagating, to: $state_series_divergent_or_pole_fault, on: trigger);   # "evaluation_point_exceeds_cauchy_hadamard_radius"
+    $transition: (from: $state_series_jet_propagating, to: $state_series_approximant_certified, on: trigger);   # "lagrange_remainder_within_tolerance"
+    $transition: (from: $state_series_uninitialized, to: $state_series_wynn_levin_table, on: trigger);   # "feed_partial_sums_to_levin_u_or_epsilon"
+    $transition: (from: $state_series_wynn_levin_table, to: $state_series_approximant_certified, on: trigger);   # "sequence_transformation_stabilized"
+    $transition: (from: $state_series_uninitialized, to: $state_series_remez_exchange_iter, on: trigger);   # "seed_chebyshev_extrema_reference_nodes"
+    $transition: (from: $state_series_remez_exchange_iter, to: $state_series_approximant_certified, on: trigger);   # "chebyshev_alternation_theorem_satisfied"
+    $transition: (from: $state_series_uninitialized, to: $state_series_aaa_loewner_svd, on: trigger);   # "greedy_support_point_loewner_svd_step"
+    $transition: (from: $state_series_aaa_loewner_svd, to: $state_series_approximant_certified, on: trigger);   # "aaa_barycentric_rational_converged"
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "execute_remez_aaa_approx_pipeline"(Fn[float64(float64)] f, float64 a, float64 b, u32 deg) -> Result[(PowerSeries, float64), SeriesApproxError] {
     $ret RationalApprox::minimax_remez(f, a, b, deg);
 }

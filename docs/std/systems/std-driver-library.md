@@ -364,7 +364,7 @@ $class: "UsbHost" {
 }
 ```
 
-Semantics: transfers are `ASYNC`; a transfer returning `STALL` maps to `ErrUsbStall` (then `clear_halt`); a babble/transaction error to `ErrUsbTransfer(i32)`; a cancelled transfer (device unplug) completes with `ErrDeviceRemoved`; short transfers return the actual count; zero-length packets are only sent with `zero_packet`. The control endpoint 0 setup/standard requests (`GET_DESCRIPTOR`, `SET_ADDRESS`, `SET_CONFIGURATION`, `GET_STATUS`, `CLEAR_FEATURE`, `SET_INTERFACE`) follow USB 2.0 ch.9 / USB 3.2 ch.9. Isochronous scheduling (`interval` in 125 us microframes for high speed) uses `submit_async` with a pre-queued ring (>= 2 transfers) to avoid underrun. Host controller interface (xHCI command/transfer/event rings, EHCI, OHCI, UHCI) is implemented by the host-controller driver through [`DmaRingBuffer`](#7-scatter-gather-dma-coherent-buffers-descriptor-rings-stddriverdma); class drivers (HID, mass-storage BOT/UAS, CDC-ACM/ECM/NCM, audio class, DFU) are separate crates built on this API.
+Semantics: transfers are `ASYNC`; a transfer returning `STALL` maps to `ErrUsbStall` (then `clear_halt`); a babble/transaction error to `ErrUsbTransfer(i32)`; a cancelled transfer (device unplug) completes with `ErrDeviceRemoved`; short transfers return the actual count; zero-length packets are only sent with `zero_packet`. The control endpoint 0 setup/standard requests (`GET_DESCRIPTOR`, `SET_ADDRESS`, `SET_CONFIGURATION`, `GET_STATUS`, `CLEAR_FEATURE`, `SET_INTERFACE`) follow USB 2.0 ch.9 / USB 3.2 ch.9. Isochronous scheduling (`interval` in 125 us microframes for high speed) uses `submit_async` with a pre-queued ring (>= 2 transfers) to avoid underrun. Host controller interface (xHCI command/transfer/event rings, EHCI, OHCI, UHCI) is implemented by the host-controller driver through [`DmaRingBuffer`](#7-scatter-gather-dma-coherent-buffers--descriptor-rings-stddriverdma); class drivers (HID, mass-storage BOT/UAS, CDC-ACM/ECM/NCM, audio class, DFU) are separate crates built on this API.
 
 ---
 
@@ -782,7 +782,7 @@ $fn:"initialize_ethernet_nic"() -> $handle[$void] {
     # Probe PCIe device at Bus 1, Device 0, Function 0
     $var: Result[PciDevice, DriverError] nic_res <- await PciDevice::probe(1, 0, 0);
     $match (nic_res) {
-        Ok(mut nic) -> {
+        Ok(mut nic) => {
             # Map BAR 0 MMIO registers
             $var: MmioRegion regs <- nic.map_bar(0).unwrap();
             await nic.enable_bus_mastering();
@@ -791,7 +791,7 @@ $fn:"initialize_ethernet_nic"() -> $handle[$void] {
             $var: DmaRingBuffer tx_ring <- DmaRingBuffer::new(1024).unwrap();
             $std::io::println("Ethernet NIC Initialized successfully.");
         },
-        Err(err) -> $std::io::println("NIC Probe failed: {err}")
+        Err(err) => $std::io::println("NIC Probe failed: {err}")
     }
 }
 ```

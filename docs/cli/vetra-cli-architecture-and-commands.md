@@ -40,7 +40,7 @@ vetrac [GLOBAL_FLAGS] <build|compile|emit-ir|emit-asm|check|bootstrap> [FLAGS] [
 | **`--offline`** | Boolean (default `false`) | Forbids registry/network access; resolution uses `pkg.lock` + local cache only (cargo `--offline`, `pip --no-index`, `mvn -o`, `gradle --offline`) |
 | **`--locked` / `--frozen`** | Boolean | `--locked`: fail if `pkg.lock` would change (cargo `--locked`); `--frozen` = `--locked` + `--offline` |
 | **`--config <key=value>`** | Repeatable | Per-invocation override of a config-layer key (Section 6.2); parsed as YAML scalar/flow value (cargo `--config`, `git -c`, `gcc -D`-style) |
-| **`--message-format <fmt>`** | `human` (default), `short`, `json`, `sarif` | Superset selector for `--json` / `--sarif`; `--json` == `--message-format=json` (cargo `--message-format`, `gcc -fdiagnostics-format`) |
+| **`--message-format <fmt>`** | `human` (default), `short`, `json`, `sarif` | Superset selector for `--json` / `--sarif`; `--json` == `--message-format=json` (cargo `--message-format`, `gcc -fdiagnostics-format`); diagnostic *rendering* is selected by `--error-format=human\|short\|json\|sarif` (conventions error-handling §3; `--diag-format` is a deprecated alias of `--error-format`) |
 | **`--manifest-path <file>`** | Path to a `registrar.pkg.yml` | Alias of `--workspace` restricted to a single package file (cargo `--manifest-path`) |
 | **`-h, --help` / `-V, --version`** | Boolean | `--help` prints grammar for the (sub)command; `--version` prints `vetra <semver> (<git-sha> <date>) <host-triple>` and exits `0` |
 | **`--` (separator)** | — | Ends flag parsing; the rest is `APP_ARGS` (Section 5.1) |
@@ -322,16 +322,14 @@ $struct: $state_cli_dispatching { $var: handler_id: uint16; }
 $struct: $state_cli_completed { $var: exit_code: int32; }
 $struct: $state_cli_error { $var: err_code: string; $var: message: string; }
 
-$stmac: $CliDispatchFSM {
-    $states: [$state_cli_init, $state_cli_parsing, $state_cli_dispatching, $state_cli_completed, $state_cli_error];
-    $initial: $state_cli_init;
-    $transitions: [
-        $state_cli_init -> $state_cli_parsing,
-        $state_cli_parsing -> $state_cli_dispatching,
-        $state_cli_dispatching -> $state_cli_completed,
-        $state_cli_parsing -> $state_cli_error,
-        $state_cli_dispatching -> $state_cli_error
-    ];
+$stmac: ($name <- "CliDispatchFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_cli_init, $struct:$state_cli_parsing, $struct:$state_cli_dispatching, $struct:$state_cli_completed, $struct:$state_cli_error];
+    $init: $struct:$state_cli_init;
+    $transition: (from: $state_cli_init, to: $state_cli_parsing, on: trigger);
+    $transition: (from: $state_cli_parsing, to: $state_cli_dispatching, on: trigger);
+    $transition: (from: $state_cli_dispatching, to: $state_cli_completed, on: trigger);
+    $transition: (from: $state_cli_parsing, to: $state_cli_error, on: trigger);
+    $transition: (from: $state_cli_dispatching, to: $state_cli_error, on: trigger);
 }
 ```
 

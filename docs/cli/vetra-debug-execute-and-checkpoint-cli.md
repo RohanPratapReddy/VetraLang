@@ -328,6 +328,7 @@ Reports CPU/GPU/MPU utilization, RAM/VRAM/CXL/ZRAM/NVMe tier residency, sub-samp
 - Profiling never changes program semantics; when `--profile=$release` inlining hides frames, profile data is attributed to the outermost non-inlined `$fn`.
 - Measured overhead budget: sampling `< 2%` at `99 Hz`; `--big-o` re-executes the target on scaled inputs and therefore requires a `$fn` annotated `$@bench_input` (see `std-profiler-library.md` §10) or an explicit `--big-o-fn=<name>`; otherwise `ERR_CLI_046`.
 - Unprivileged hosts: when PMU access is denied the profiler falls back to wall-clock TSC sampling and prints `ERR_PROF_001` as a warning (never fatal unless `--strict`).
+- Error ids: the `ERR_PROF_00x` ordinals quoted in this section are legacy aliases of the `ProfilerError` enum (`E11000..E11005`); the authoritative ordinal-to-name table is [`std-profiler-library.md`](../std/core/std-profiler-library.md) Section 15.1 (001 `ERR_PROF_PMU_PERMISSION_DENIED`, 002 `ERR_PROF_SESSION_ALREADY_ACTIVE`, 003 `ERR_PROF_INSUFFICIENT_SAMPLES_FOR_FIT`, 004 `ERR_PROF_LEAK_ASSERTION_FAILED`, 005 `ERR_PROF_TRACE_EXPORT_FAILED`, 006 `ERR_PROF_GPU_CUPTI_UNAVAILABLE`).
 
 ## 3.3 Worked Example: Profiling a Function and Failing CI on Regression
 
@@ -418,22 +419,17 @@ $struct: $state_ckpt_remapping { $var: src_arch: string; $var: dst_arch: string;
 $struct: $state_ckpt_resumed { $var: task_ns_id: uint64; }
 $struct: $state_ckpt_failed { $var: err_code: string; $var: reason: string; }
 
-$stmac: $CheckpointLoadFSM {
-    $states: [
-        $state_ckpt_locating, $state_ckpt_authenticating, $state_ckpt_decompressing,
-        $state_ckpt_remapping, $state_ckpt_resumed, $state_ckpt_failed
-    ];
-    $initial: $state_ckpt_locating;
-    $transitions: [
-        $state_ckpt_locating -> $state_ckpt_authenticating,
-        $state_ckpt_authenticating -> $state_ckpt_decompressing,
-        $state_ckpt_decompressing -> $state_ckpt_remapping,
-        $state_ckpt_remapping -> $state_ckpt_resumed,
-        $state_ckpt_locating -> $state_ckpt_failed,
-        $state_ckpt_authenticating -> $state_ckpt_failed,
-        $state_ckpt_decompressing -> $state_ckpt_failed,
-        $state_ckpt_remapping -> $state_ckpt_failed
-    ];
+$stmac: ($name <- "CheckpointLoadFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_ckpt_locating, $struct:$state_ckpt_authenticating, $struct:$state_ckpt_decompressing, $struct:$state_ckpt_remapping, $struct:$state_ckpt_resumed, $struct:$state_ckpt_failed];
+    $init: $struct:$state_ckpt_locating;
+    $transition: (from: $state_ckpt_locating, to: $state_ckpt_authenticating, on: trigger);
+    $transition: (from: $state_ckpt_authenticating, to: $state_ckpt_decompressing, on: trigger);
+    $transition: (from: $state_ckpt_decompressing, to: $state_ckpt_remapping, on: trigger);
+    $transition: (from: $state_ckpt_remapping, to: $state_ckpt_resumed, on: trigger);
+    $transition: (from: $state_ckpt_locating, to: $state_ckpt_failed, on: trigger);
+    $transition: (from: $state_ckpt_authenticating, to: $state_ckpt_failed, on: trigger);
+    $transition: (from: $state_ckpt_decompressing, to: $state_ckpt_failed, on: trigger);
+    $transition: (from: $state_ckpt_remapping, to: $state_ckpt_failed, on: trigger);
 }
 ```
 

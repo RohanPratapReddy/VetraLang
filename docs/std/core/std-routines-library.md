@@ -1005,10 +1005,10 @@ $struct: JobResult { uint64 id; uint32 checksum; }
 $routine:"worker"(BoundedMpmcChanRing[Job] jobs, BoundedMpmcChanRing[JobResult] results, RoutineWaitGroup wg) -> void {
     loop {
         $match (await jobs.recv()) {
-            Ok(job) -> {
+            Ok(job) => {
                 await results.send(JobResult { id: job.id, checksum: crc32c(&job.payload) });
             },
-            Err(_) -> { break; }              # ERR_RTN_CHANNEL_CLOSED_EMPTY: closed and drained
+            Err(_) => { break; }              # ERR_RTN_CHANNEL_CLOSED_EMPTY: closed and drained
         }
     }
     wg.done().unwrap();

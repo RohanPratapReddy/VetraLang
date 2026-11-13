@@ -265,7 +265,7 @@ $enum: SheetState : uint8 { Visible = 0, Hidden = 1, VeryHidden = 2 }
 $cls: ($name <- "Workbook") {
     $static $method: "open"(str path) -> Result[Workbook, ExcelError];                                     # ASYNC
     $static $method: "load_workbook"(str path, bool read_only, bool write_only, bool data_only, bool keep_vba) -> Result[Workbook, ExcelError];    # ASYNC; data_only returns cached values instead of formulas
-    $static $method: "load_encrypted"(str path, Zeroizing<String> password) -> Result[Workbook, ExcelError];   # ASYNC: MS-OFFCRYPTO; ERR_EXCEL_WRONG_PASSWORD
+    $static $method: "load_encrypted"(str path, Zeroizing[String] password) -> Result[Workbook, ExcelError];   # ASYNC: MS-OFFCRYPTO; ERR_EXCEL_WRONG_PASSWORD
     $static $method: "load_from_buffer"(const &$buf[u8] bytes, ExcelFormat fmt, bool data_only) -> Result[Workbook, ExcelError];   # ASYNC (decompression is chunked)
     $static $method: "create_empty"() -> Workbook;                                                          # COMPUTE
     $attr: properties: WorkbookProperties;
@@ -279,11 +279,11 @@ $cls: ($name <- "Workbook") {
     $method: "sheet_names"() -> Vec[String];
     $method: "add_named_style"(NamedStyle style) -> void;
     $method: "add_defined_name"(DefinedName def_name) -> Result[void, ExcelError];
-    $method: "protect_structure"(Zeroizing<String> password, bool lock_structure, bool lock_windows) -> void;
+    $method: "protect_structure"(Zeroizing[String] password, bool lock_structure, bool lock_windows) -> void;
     $method: "recalculate_all_formulas"() -> Result[void, ExcelError];                                       # ASYNC
     $method: "recalculate_range"(str sheet, CellRange range) -> Result[void, ExcelError];                    # ASYNC: dirty-subgraph recalculation
     $method: "save"(str path, ExcelFormat fmt) -> Result[void, ExcelError];                                  # ASYNC; writes atomically (temp file + rename) then the strict durability fence
-    $method: "save_encrypted"(str path, Zeroizing<String> password) -> Result[void, ExcelError];             # ASYNC: Agile AES-256, SHA-512, 100,000 spin
+    $method: "save_encrypted"(str path, Zeroizing[String] password) -> Result[void, ExcelError];             # ASYNC: Agile AES-256, SHA-512, 100,000 spin
     $method: "save_to_buffer"(ExcelFormat fmt) -> Result[$buf[u8], ExcelError];                              # ASYNC
     $method: "load_image"(str path) -> Result[ExcelImage, ExcelError];                                       # ASYNC: PNG/JPEG/GIF/BMP/EMF/SVG-as-PNG, size limit 32 MiB
 }
@@ -371,7 +371,7 @@ $struct: ExcelImage { $field: $buf[u8] bytes; $field: String mime; $field: uint3
 
 $struct: PageSetupSpec { $field: str orientation; $field: uint8 paper_size; $field: uint16 scale_pct; $field: Option[(uint16, uint16)] fit_to_pages; $field: ((float32, float32), (float32, float32)) margins_in; $field: bool horizontal_centered; $field: bool vertical_centered; $field: bool black_and_white; $field: Option[uint32] first_page_number; }
 $struct: HeaderFooterSpec { $field: Option[String] odd_header; $field: Option[String] odd_footer; $field: Option[String] even_header; $field: Option[String] even_footer; $field: Option[String] first_header; $field: Option[String] first_footer; $field: bool different_odd_even; $field: bool different_first; }   # codes: &L &C &R sections, &P page, &N pages, &D date, &T time, &F file, &A sheet, &"Font,Style", &nn size
-$struct: SheetProtection { $field: bool sheet; $field: bool objects; $field: bool scenarios; $field: bool format_cells; $field: bool format_columns; $field: bool format_rows; $field: bool insert_columns; $field: bool insert_rows; $field: bool insert_hyperlinks; $field: bool delete_columns; $field: bool delete_rows; $field: bool select_locked_cells; $field: bool select_unlocked_cells; $field: bool sort; $field: bool auto_filter; $field: bool pivot_tables; $field: Option[Zeroizing<String>] password; }
+$struct: SheetProtection { $field: bool sheet; $field: bool objects; $field: bool scenarios; $field: bool format_cells; $field: bool format_columns; $field: bool format_rows; $field: bool insert_columns; $field: bool insert_rows; $field: bool insert_hyperlinks; $field: bool delete_columns; $field: bool delete_rows; $field: bool select_locked_cells; $field: bool select_unlocked_cells; $field: bool sort; $field: bool auto_filter; $field: bool pivot_tables; $field: Option[Zeroizing[String]] password; }
 ```
 
 - **Conditional formatting evaluation**: rules are evaluated in `priority` order; `stop_if_true` stops later rules; `DataBar`/`ColorScale`/`IconSet` use the range's computed min/max/percentile (computed by the viewer; the library only stores definitions, and evaluates them for `to_dataframe`-style rendering helpers with `Worksheet::evaluate_cf`). Color-scale cfvo kinds: `min`, `max`, `num`, `percent`, `percentile`, `formula`.
@@ -502,7 +502,7 @@ $cls: ($name <- "XlsxStreamWriter") {
 
 $cls: ($name <- "XlsxStreamReader") {
     $static $method: "open"(str path) -> Result[XlsxStreamReader, ExcelError];             # ASYNC
-    $static $method: "open_with"(str path, ExcelSecurityLimits limits, Option[Zeroizing<String>] password) -> Result[XlsxStreamReader, ExcelError];   # ASYNC
+    $static $method: "open_with"(str path, ExcelSecurityLimits limits, Option[Zeroizing[String]] password) -> Result[XlsxStreamReader, ExcelError];   # ASYNC
     $method: "sheet_names"() -> Vec[String];                                               # COMPUTE
     $method: "dimensions"(str sheet_name) -> Option[CellRange];                            # from <dimension ref>; may be absent/wrong in third-party files
     $method: "select_sheet"(str sheet_name) -> Result[void, ExcelError];
@@ -655,7 +655,7 @@ $stmac: ($name <- "xlsx_recalc_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_xls_levels_evaluating, $to <- &$state_xls_formula_dag_evaluated, $guard <- (all_levels_done == true)) { $current_state <- &$state_xls_formula_dag_evaluated; }
 }
 
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "recalculate_workbook_formula_dag_pipeline"(mut &Workbook wb) -> Result[void, ExcelError] {
     $pl: (serial, SIME) {
         $stage: "topological_sort_cell_dependencies" {

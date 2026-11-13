@@ -472,7 +472,7 @@ $cls: ($name <- "ContentDefinedChunker") {
 FastCDC (Xia et al., USENIX ATC 2016): Gear rolling hash `fp = (fp << 1) + GEAR[b]` with a 256-entry table, normalized chunking (two masks: stricter `mask_s` below the average, looser `mask_l` above it, "cut-point skipping" of the first `min` bytes), `min <= avg/4` typical, `avg` power of two between 1 KiB and 1 MiB. Parameter rules: `0 < min_kb < avg_kb < max_kb`, `avg_kb` power of two, else `ChunkParamsInvalid`. Cost `O(n)`, ~1.5 GB/s per core; chunk hashes are BLAKE3 (32 bytes). Chunk streams feed deduplicating bundles (borg/restic-style stores) and rsync-like delta transfers.
 
 ```vetra
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $async $fn: "extract_archive_guarded_pipeline"(str archive_path, str dest_dir) -> Result[usize, ArchiveError] {
     $var: ExtractSecurityPolicy policy <- ExtractSecurityPolicy {
         max_total_uncompressed_bytes: 1073741824u,

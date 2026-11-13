@@ -106,7 +106,7 @@ $enum: ServiceNotification {
 }
 
 $class: "SystemdNotifier" {
-    $field: Option[string]: notify_socket_path;
+    $field: Option[string] notify_socket_path;
 
     $fn:"new"() -> SystemdNotifier;                                                  # COMPUTE: reads NOTIFY_SOCKET (path or abstract '@')
     $fn:"is_supported"() -> bool;                                                    # COMPUTE
@@ -494,11 +494,11 @@ $async $fn:"run_managed_service"(DaemonSupervisor sup) -> Result[$void, DaemonEr
 
     $loop {
         $match (await ctl.accept_command(1000)) {
-            Ok(Some(cmd)) -> {
+            Ok(Some(cmd)) => {
                 $if (cmd == "stop") { $break; }
             },
-            Ok(None) -> {},
-            Err(_) -> { $break; }
+            Ok(None) => {},
+            Err(_) => { $break; }
         }
     }
     notifier.notify(ServiceNotification.Stopping)?;
@@ -710,8 +710,8 @@ $test: "pid_lock_second_acquire_fails_fast" {
     $var: string path <- "/tmp/vetra_test_daemon.pid";
     $var: PidLock a <- PidLock.acquire(path).unwrap();
     $match (PidLock.acquire(path)) {
-        Err(DaemonError::ERR_DAEMON_PID_LOCK_HELD(pid)) -> { assert_eq(pid, $std::process::ProcessInfoApi.current_id().pid); },
-        other -> { $panic("expected PID_LOCK_HELD, got {other}"); }
+        Err(DaemonError::ERR_DAEMON_PID_LOCK_HELD(pid)) => { assert_eq(pid, $std::process::ProcessInfoApi.current_id().pid); },
+        other => { $panic("expected PID_LOCK_HELD, got {other}"); }
     }
     a.release();
 }

@@ -12,7 +12,7 @@
 ## Table of Contents
 
 1. [Package manifest, architecture & dependency bridges (incl. execution classes, 1.3)](#1-package-manifest-pkg-architecture--cross-library-dependency-bridges-stdcontroldeps)
-2. [SISO/MIMO transfer functions, ZPK, FRD, delays & block diagrams](#2-simomimo-transfer-functions-zpk-frd-delays--block-diagrams-stdcontroltf)
+2. [SISO/MIMO transfer functions, ZPK, FRD, delays & block diagrams](#2-sisomimo-transfer-functions-zpk-frd-delays--block-diagrams-stdcontroltf)
 3. [Laplace / Z <-> state-space models, realizations & discretization](#3-laplace--z-transform-leftrightarrow-state-space-models-realizations--discretization-stdcontrollaplace_ss)
 4. [Classical control analysis, stability criteria & frequency domain](#4-classical-control-analysis-stability-criteria--frequency-domain-stdcontrolanalysis)
 5. [Industrial PID controllers, auto-tuners & classical compensators](#5-industrial-pid-controllers-auto-tuners--classical-compensators-stdcontrolpid)

@@ -212,7 +212,7 @@ if (ingress_queue.try_dequeue(out_packet)){
 | `len` / `peek` | `() -> uint64` / `() -> Option[&T]` | COMPUTE | `len` is a racy snapshot under concurrency; `peek` is only valid for the single-consumer variant `$queue[T, spsc]` (MPMC returns `None` always and lints `W_PEEK_MPMC`) |
 
 - Variants selected by the second type argument: `$queue[T]` (MPMC default), `$queue[T, spsc]` (single-producer/single-consumer, plain load/store with release/acquire, no CAS), `$queue[T, mpsc]`, `$queue[T, spmc]`. SPSC is `~4x` the throughput of MPMC on x86-64 (no `lock` prefix).
-- Memory ordering: enqueue is a release store of the slot stamp; dequeue is an acquire load of the stamp; the pair forms the happens-before edge (see [`oop-and-meta-programming.md`](oop-and-meta-programming.md) Section 15 for the memory model).
+- Memory ordering: enqueue is a release store of the slot stamp; dequeue is an acquire load of the stamp; the pair forms the happens-before edge (see [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md) Section 15.1 for the memory model).
 - ABA: not applicable (sequence stamps are monotonic 64-bit, wrap after `2^64` operations).
 
 ---

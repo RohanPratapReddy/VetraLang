@@ -324,7 +324,7 @@ The Translational Engine enforces strict, deterministic bi-directional type conv
 ## 4.3 Composite Structs, Classes & Memory Layouts
 - C `struct`: Mapped to native `$struct` carrying `@repr(C)`. The translational engine matches exact field byte offsets, padding, and packing attributes (including `#pragma pack(n)`, `__attribute__((packed))`, `_Alignas`); **layout is read from the foreign compiler's own record layout** (clang `-fdump-record-layouts` / `ASTRecordLayout`), never recomputed, and cross-checked against Vetra's `@repr(C)` computation: mismatch -> `ERR_TRN_ABI_LAYOUT_MISMATCH`.
 - C bit-fields: allocation-unit and ordering are implementation-defined; the engine reads them from the foreign layout and exposes accessor `$fn`s (`get_flags_mode()`, `set_flags_mode(v)`) rather than Vetra fields, unless `@repr(C, bitfields)` is requested for an identical target ABI.
-- C++ `class` / Python `class`: Mapped to native `$cls` with member methods translated to native `$mtd` functions. Foreign legacy dunder hooks (`__init__`, `__del__`, `__repr__`, `__str__`, `__call__`, `__len__`) automatically lower to native **`$`** hooks (`$init`, `$drop`, `$repr`, `$str`, `$call`, `$len`), while Python `__private` name-mangled members lower to anti-dunder Vetra class forms (`$_private` / `private_$` / `$_private_$`)—never emitting `__xxx__` inside translated `$cls` or `$fn` bodies (see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md#L319-L321)). The full dunder map:
+- C++ `class` / Python `class`: Mapped to native `$cls` with member methods translated to native `$mtd` functions. Foreign legacy dunder hooks (`__init__`, `__del__`, `__repr__`, `__str__`, `__call__`, `__len__`) automatically lower to native **`$`** hooks (`$init`, `$drop`, `$repr`, `$str`, `$call`, `$len`), while Python `__private` name-mangled members lower to anti-dunder Vetra class forms (`$_private` / `private_$` / `$_private_$`)—never emitting `__xxx__` inside translated `$cls` or `$fn` bodies (see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md#44-member-visibility-matrix--object-lifecycle)). The full dunder map:
 
 | Python dunder | Vetra hook | Note |
 | :--- | :--- | :--- |
@@ -493,13 +493,13 @@ Per [`imports-and-exports.md`](../conventions/imports-and-exports.md) Section 3.
 ```vetra
 $var: Result[Matrix, ForeignError] r <- foreign_matrix_inv(singular_matrix);
 $match (r) {
-    Ok(m) -> m,
-    Err(ForeignError::Python { type_name: "LinAlgError", .. }) -> {
+    Ok(m) => m,
+    Err(ForeignError::Python { type_name: "LinAlgError", .. }) => {
         log("foreign linear algebra singular matrix intercepted");
         fallback_pseudo_inverse(singular_matrix)
     },
-    Err(ForeignError::Python { type_name: "ValueError", message, .. }) -> { log(f"value error: {message}"); Matrix::zeros(1, 1) },
-    Err(e) -> $ret Err(e)
+    Err(ForeignError::Python { type_name: "ValueError", message, .. }) => { log(f"value error: {message}"); Matrix::zeros(1, 1) },
+    Err(e) => $ret Err(e)
 }
 ```
 
@@ -741,7 +741,7 @@ When `$translate: true` ingests existing concurrent systems code from **Go (`$la
 | **C++20 `co_await` / OpenMP `#pragma omp`** | `$micro_routine` + `@pipeline(mode = parallel)` | Transforms heap coroutines into arena-pinned `$tny-ptr` slabs; loops lower to `$worker_pool`. |
 | **CUDA Threadblocks / Warps** | `$pico_routine` / `$warp_routine` (`SIME` `$pl`) | Preserves warp-mask predication (`@lane_predicated`) & shared memory latches. |
 | **Go `defer`** | `$defer { ... }` | runs at scope exit in LIFO order, also on `$panic` unwind |
-| **Go `sync.Mutex` / `RWMutex`** | `$std::sync::Mutex[T]` / `RwLock[T]` | routine-aware: `lock()` is ASYNC (parks the routine), never an OS block |
+| **Go `sync.Mutex` / `RWMutex`** | `$std::concurrency::Guarded[T]` / `RwGuarded[T]` | routine-aware: `lock()` is ASYNC (parks the routine), never an OS block |
 | **Go `context.Context`** | `CancelToken` + deadline | cooperative cancellation, timer-wheel deadline |
 | **Java `ExecutorService` / `CompletableFuture`** (via source translation, no JVM bridge) | `$worker_pool` / `$handle[T]` | `thenApply` chains -> `await`/combinators |
 | **Python `asyncio.gather` / `TaskGroup`** | `$handle` join set / structured spawn scope | exceptions aggregate into `ErrorGroup` |

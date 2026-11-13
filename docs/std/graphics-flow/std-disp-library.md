@@ -946,26 +946,26 @@ $fn:"main"() -> Result[void, DispError] {
         $var: $list[Event] events <- window.poll_events();
         for ev in events {
             $match (ev.type) {
-                EventType::WindowCloseRequested -> { running <- false; },
-                EventType::KeyDown -> {
+                EventType::WindowCloseRequested => { running <- false; },
+                EventType::KeyDown => {
                     if (ev.key.key_code == KEY_ESCAPE) { running <- false; }
                 },
-                EventType::WindowResize -> {
+                EventType::WindowResize => {
                     swapchain.resize_buffers(window.config.width, window.config.height).await?;
                 },
-                _ -> {}
+                _ => {}
             }
         }
 
         # Acquire frame from swapchain (ASYNC; 16 ms timeout)
         $var: Framebuffer frame <- $match (swapchain.acquire_next_frame(16000000u64).await) {
-            Ok(f) -> f,
-            Err(DispError::ERR_DISP_SWAPCHAIN_OUT_OF_DATE) -> {
+            Ok(f) => f,
+            Err(DispError::ERR_DISP_SWAPCHAIN_OUT_OF_DATE) => {
                 swapchain.resize_buffers(window.config.width, window.config.height).await?;
                 continue;
             },
-            Err(DispError::ERR_DISP_SWAPCHAIN_TIMEOUT) -> { continue; },     # occluded: skip this frame
-            Err(e) -> { $ret Err(e); }
+            Err(DispError::ERR_DISP_SWAPCHAIN_TIMEOUT) => { continue; },     # occluded: skip this frame
+            Err(e) => { $ret Err(e); }
         };
 
         # Draw frame via Canvas2D (COMPUTE recording)
@@ -992,9 +992,9 @@ $fn:"main"() -> Result[void, DispError] {
         # Submit and present (ASYNC: completes at the flip; errors map to DispError)
         canvas.flush().await?;
         $match (swapchain.present_frame(&frame).await) {
-            Ok(_) -> {},
-            Err(DispError::ERR_DISP_DEVICE_LOST) -> { $ret Err(DispError::ERR_DISP_DEVICE_LOST); },   # caller recreates device + swapchain
-            Err(e) -> { $ret Err(e); }
+            Ok(_) => {},
+            Err(DispError::ERR_DISP_DEVICE_LOST) => { $ret Err(DispError::ERR_DISP_DEVICE_LOST); },   # caller recreates device + swapchain
+            Err(e) => { $ret Err(e); }
         }
     }
 
@@ -1030,8 +1030,8 @@ $test: "composite_redraws_only_damaged_tiles" {
 $test: "present_before_acquire_is_invalid_state" {
     $var: Swapchain sc <- headless_swapchain().unwrap();
     $match (sc.present_frame(&stale_frame()).await) {
-        Err(e) -> assert_eq(e, DispError::ERR_DISP_FRAME_NOT_ACQUIRED),
-        Ok(_) -> $fail("present without acquire must fail"),
+        Err(e) => assert_eq(e, DispError::ERR_DISP_FRAME_NOT_ACQUIRED),
+        Ok(_) => $fail("present without acquire must fail"),
     }
 }
 

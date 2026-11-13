@@ -89,7 +89,7 @@ $class: "ModCtx<const LIMBS: u32>" {
     $field: u64 n0_inv;
 
     $fn:"new"(CtBigUint<LIMBS> modulus) -> Result[ModCtx<LIMBS>, MathRngError];                 # ERR_MATH_RNG_EVEN_MODULUS; public modulus, variable-time precompute
-    $fn:"new_secret"(&Zeroizing<CtBigUint<LIMBS>> modulus) -> Result[ModCtx<LIMBS>, MathRngError]; # secret modulus (RSA p, q): precompute is constant-time (Newton iteration on n0, R^2 by 2*64*L doublings)
+    $fn:"new_secret"(&Zeroizing[CtBigUint<LIMBS>] modulus) -> Result[ModCtx<LIMBS>, MathRngError]; # secret modulus (RSA p, q): precompute is constant-time (Newton iteration on n0, R^2 by 2*64*L doublings)
     $fn:"to_mont"[$const_time](&self, &CtBigUint<LIMBS> x) -> CtBigUint<LIMBS>;
     $fn:"from_mont"[$const_time](&self, &CtBigUint<LIMBS> x) -> CtBigUint<LIMBS>;
     $fn:"add"[$const_time](&self, &CtBigUint<LIMBS> a, &CtBigUint<LIMBS> b) -> CtBigUint<LIMBS>;
@@ -141,8 +141,8 @@ $class: "CtBigUintText" {
 ```vetra
 at $env:$path::$default <- "std.crypto.math" get { "CtBigUint", "ModCtx", "PrimeGen" }
 
-$fn:"rsa_crt_decrypt"(&CtBigUint<16> c, &Zeroizing<CtBigUint<16>> p, &Zeroizing<CtBigUint<16>> q,
-                      &Zeroizing<CtBigUint<16>> dp, &Zeroizing<CtBigUint<16>> dq, &Zeroizing<CtBigUint<16>> qinv)
+$fn:"rsa_crt_decrypt"(&CtBigUint<16> c, &Zeroizing[CtBigUint<16>] p, &Zeroizing[CtBigUint<16>] q,
+                      &Zeroizing[CtBigUint<16>] dp, &Zeroizing[CtBigUint<16>] dq, &Zeroizing[CtBigUint<16>] qinv)
     -> Result[CtBigUint<32>, MathRngError] {
     $var: ModCtx<16> cp <- ModCtx::new_secret(p)?;
     $var: ModCtx<16> cq <- ModCtx::new_secret(q)?;
@@ -375,7 +375,7 @@ $class: "HashDrbgSha512" {                      # SP 800-90A Hash_DRBG, seedlen 
     $fn:"generate"(&mut self, &mut $buf[u8] out, &$buf[u8] add_input) -> Result[$void, MathRngError];
 }
 
-$fn:"rfc6979_nonce"(HashAlgorithm h, &Zeroizing<$buf[u8]> priv_key, &$buf[u8] msg_hash, &CtBigUint<8> order_q, &$buf[u8] extra_entropy) -> Zeroizing<CtBigUint<8>>;   # deterministic ECDSA k (and k' for hedged variants)
+$fn:"rfc6979_nonce"(HashAlgorithm h, &Zeroizing[$buf[u8]] priv_key, &$buf[u8] msg_hash, &CtBigUint<8> order_q, &$buf[u8] extra_entropy) -> Zeroizing[CtBigUint<8>];   # deterministic ECDSA k (and k' for hedged variants)
 ```
 
 | DRBG | Security strength | Max bytes/request | Reseed interval | State |
@@ -494,7 +494,7 @@ $fn:"ntt_forward_pair"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64
     plan.forward_ntt(poly_b);
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn:"execute_ct_montgomery_ntt_pipeline"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64> poly_b) -> $list<u64> {
     ntt_forward_pair(plan, poly_a, poly_b);
     # Pointwise modular multiplication in NTT domain, then Gentleman-Sande inverse

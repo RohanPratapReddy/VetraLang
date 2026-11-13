@@ -770,7 +770,7 @@ The enum of section 9.1 is the single error type of this file. `E12040`-`E12047`
 | Python `math` (`fsum`, `isqrt`, `ulp`, `nextafter`, `frexp`, `ldexp`, `modf`, `remainder`, `fma`, `cbrt`, `exp2`, `sumprod`, `isclose`), `cmath` (`polar`, `rect`, `phase`, `isclose`, `cis`-like), `random`, `fractions`, `statistics.NormalDist` | [`std-math-library.md`](std-math-library.md), sections 2, 3, 12, 13 (`random.gauss` = `NormalDist`, `betavariate` = `BetaDist`, `vonmisesvariate` = `VonMisesDist`, `triangular` = `TriangularDist`, `paretovariate` = `ParetoDist`, `getrandbits` = `get_random_bits`, `randbytes` = `random_bytes`, `SystemRandom` = `RandomDevice`) |
 | NumPy `random.Generator`, `SeedSequence`, `PCG64`, `Philox`, `SFC64`, `MT19937`; `numpy.random.default_rng().spawn` | `Pcg64`, `Philox4x32_10` (NumPy's `Philox` is the 4x64-10 variant: N-A, only 4x32-10 is specified), `Mt19937`, `SeedSeq::spawn`; `SFC64` N-A |
 | Rust `num` (`Complex`, `Ratio`, `Float`), `rand`, `rand_distr`, `rand_pcg`, `rand_xoshiro`, `rand_chacha` | `Complex`, `Rational`/`Ratio`, section 2, 4, 12; ChaCha CSPRNG: [`std-crypto-math-rng-library.md`](../crypto/std-crypto-math-rng-library.md) |
-| Boost.Math special functions (`tgamma`, `beta`, `erf_inv`, `ellint_*`, `zeta`, ...) / `boost::multiprecision` | section 9.2 and [`std-advmath-series-approx-library.md`](std-advmath-series-approx-library.md) section 11; multiprecision N-A (see above) |
+| Boost.Math special functions (`tgamma`, `beta`, `erf_inv`, `ellint_*`, `zeta`, ...) / `boost::multiprecision` | section 9.2 and [`std-advmath-series-approx-library.md`](std-advmath-series-approx-library.md) section 3 (special functions); multiprecision N-A (see above) |
 
 ---
 

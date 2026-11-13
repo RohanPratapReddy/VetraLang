@@ -631,10 +631,10 @@ $impl: UiProgram[CounterMsg] for Counter {
     $fn:"init"() -> (Counter, Cmd[CounterMsg]) { $ret (Counter { value: 0i64, loading: false }, Cmd::perform(load_saved_async().map(CounterMsg::Loaded))); }
     $fn:"update"(&mut self, CounterMsg msg) -> Cmd[CounterMsg] {
         $match (msg) {
-            CounterMsg::Inc       -> { self.value += 1i64; },
-            CounterMsg::Dec       -> { self.value -= 1i64; },
-            CounterMsg::LoadSaved -> { self.loading = true; $ret Cmd::perform(load_saved_async().map(CounterMsg::Loaded)); },
-            CounterMsg::Loaded(v) -> { self.value = v; self.loading = false; }
+            CounterMsg::Inc       => { self.value += 1i64; },
+            CounterMsg::Dec       => { self.value -= 1i64; },
+            CounterMsg::LoadSaved => { self.loading = true; $ret Cmd::perform(load_saved_async().map(CounterMsg::Loaded)); },
+            CounterMsg::Loaded(v) => { self.value = v; self.loading = false; }
         }
         $ret Cmd::none();
     }

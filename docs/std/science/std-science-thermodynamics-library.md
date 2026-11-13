@@ -315,7 +315,7 @@ $stmac: ($name <- "ThermodynamicCycleStateMachine"; $model <- "finite-state-mach
     $transition: (from: $state_thermo_isobaric_heat_rejection, to: $state_thermo_equilibrium_converged, on: close_cycle_and_verify_exergy);
 }
 
-$@Hod: "vmem_tier"($tier0_cache)
+# vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "simulate_rankine_brayton_cycle"(float64 t_min_K, float64 t_max_K, float64 rp) -> Result[CyclePerformanceReport, ThermodynamicsError] {
     $if (t_min_K <= 0.0 || t_max_K <= t_min_K) {
         $ret Err(ThermodynamicsError::ERR_THERMO_NEGATIVE_ABSOLUTE_TEMPERATURE);

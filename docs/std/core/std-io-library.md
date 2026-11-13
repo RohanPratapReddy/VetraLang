@@ -206,12 +206,12 @@ $fn:"vfscanf"(&mut Reader stream, str fmt, VaArgs targets) -> Result[u32, ScanEr
 $fn:"vsscanf"(str src, str fmt, VaArgs targets) -> Result[u32, ScanError];
 
 # Unformatted character, bounded-line, pushback & errno reporting
-$fn:"getchar"() -> Result[Option<char32>, IoError];
+$fn:"getchar"() -> Result[Option[char32], IoError];
 $fn:"putchar"(char32 ch) -> Result[void, IoError];
 $fn:"puts"(str s) -> Result[i32, IoError];
 $fn:"fputs"(str s, &mut Writer stream) -> Result[i32, IoError];
-$fn:"gets_s"(&mut $buf[u8] dst) -> Result[Option<u64>, IoError];
-$fn:"fgets"(&mut $buf[u8] dst, &mut Reader stream) -> Result[Option<u64>, IoError];
+$fn:"gets_s"(&mut $buf[u8] dst) -> Result[Option[u64], IoError];
+$fn:"fgets"(&mut $buf[u8] dst, &mut Reader stream) -> Result[Option[u64], IoError];
 $fn:"ungetc_byte"(u8 b, &mut Reader stream) -> Result[void, IoError];
 $fn:"getline"(&mut string out, &mut Reader stream) -> Result[u64, IoError];
 $fn:"getdelim"(&mut string out, u8 delim, &mut Reader stream) -> Result[u64, IoError];
@@ -231,8 +231,8 @@ $fn:"main"() -> Result[void, IoError] {
     printf("Enter RF channel and frequency (GHz): ");
     flush()?;
     $match (scanf("%d %lf", &mut channel, &mut freq_ghz)) {
-        Ok(cnt) -> println("Scanned {} fields: ch={}, f={:.3f} GHz", cnt, channel, freq_ghz);
-        Err(se) -> eprintln("Scan fault [{}]: {}", se.items_matched, se.message);
+        Ok(cnt) => println("Scanned {} fields: ch={}, f={:.3f} GHz", cnt, channel, freq_ghz);
+        Err(se) => eprintln("Scan fault [{}]: {}", se.items_matched, se.message);
     }
     $ret Ok(());
 }

@@ -801,14 +801,15 @@ $struct: $state_runtime_main_dispatched {
     $field: total_bootstrap_cycles: $u64;
 }
 
-$stmac: runtime_bootstrap_ignition_fsm {
-    $initial: $state_runtime_entry_trapped;
+$stmac: ($name <- "runtime_bootstrap_ignition_fsm"; $model <- finite-state-machines) {
+    $states: [$struct:$state_runtime_entry_trapped, $struct:$state_runtime_early_alloc_active, $struct:$state_runtime_hardware_probed, $struct:$state_runtime_vmem_mapped, $struct:$state_runtime_subsystems_ignited, $struct:$state_runtime_main_dispatched];
+    $init: $struct:$state_runtime_entry_trapped;
 
-    $transition: $state_runtime_entry_trapped -> $state_runtime_early_alloc_active;
-    $transition: $state_runtime_early_alloc_active -> $state_runtime_hardware_probed;
-    $transition: $state_runtime_hardware_probed -> $state_runtime_vmem_mapped;
-    $transition: $state_runtime_vmem_mapped -> $state_runtime_subsystems_ignited;
-    $transition: $state_runtime_subsystems_ignited -> $state_runtime_main_dispatched;
+    $transition: (from: $state_runtime_entry_trapped, to: $state_runtime_early_alloc_active, on: trigger);
+    $transition: (from: $state_runtime_early_alloc_active, to: $state_runtime_hardware_probed, on: trigger);
+    $transition: (from: $state_runtime_hardware_probed, to: $state_runtime_vmem_mapped, on: trigger);
+    $transition: (from: $state_runtime_vmem_mapped, to: $state_runtime_subsystems_ignited, on: trigger);
+    $transition: (from: $state_runtime_subsystems_ignited, to: $state_runtime_main_dispatched, on: trigger);
 }
 ```
 

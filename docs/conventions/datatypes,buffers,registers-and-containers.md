@@ -243,6 +243,8 @@ Exceptional values: `x / 0.0` = `±inf`, `0.0 / 0.0` = `NaN`, `sqrt(-1.0)` = `Na
 | `float64` | `S E11 M52` | `1023` | `1.797693134862315e308` | `2^-1022` | IEEE binary64 |
 | `float128` | `S E15 M112` | `16383` | `1.19e4932` | `2^-16382` | IEEE binary128 |
 
+> **Reconciled (R2 audit)**: the two 8-bit rows are two *different* formats, each internally consistent with [`containers-and-constants.md`](containers-and-constants.md) Section 5 and the ML docs: `float8-4e3m` is the OCP *FN-style* E4M3 (all-ones exponent is finite, max `448`; used by `FP8_E4M3FN` in std-quantization), `float8-3e4m` is an *IEEE-style* E3M4 (all-ones exponent reserved for `Inf`/`NaN`, max `15.5`). The `Max finite` column of each row is computed under that row's own special-value rule; no format mixes the two.
+
 Conversion into a micro-float rounds to nearest-even and **saturates** on overflow in `$release` quantization kernels (`$saturate: true`, the default for `float4`/`float8`) or produces the format's `NaN`/`Inf` when `$saturate: false`. Block-scaled (MX-style) groups pair a micro-float lane with a shared `uint8` exponent and live in [`std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md).
 
 > **PENDING CONVENTION (R2-A6-07)**: bfloat16 and the OCP `E5M2` format are used throughout the ML/DL docs but have no named scalar type in conventions. The existing pattern `floatN-XeYm` implies `float16-8e7m` (bfloat16: bias 127, same range as `float32`) and `float8-5e2m` (E5M2: bias 15, IEEE-style `Inf`/`NaN`). Proposed: adopt those two spellings. See `gaps/A6.md`.
@@ -1389,7 +1391,7 @@ $fn: "decode_and_check"(RegisterWord w, Option[uint64] limit) -> uint64 {
 | Payload `$enum` layout | Tag (smallest unsigned integer that holds the variant count, `uint8` up to 256 variants) + payload union aligned to the largest variant; **niche optimization**: `Option[&T]`, `Option[$own Box[T]]`, `Option[NonZero*]` and enums with a forbidden bit pattern in a payload field reuse that pattern for the tag, so `sizeof(Option[&T]) == sizeof(&T)` |
 | C-ABI `u16` code `$enum` | `@repr(uint16)` fixed; discriminants are the declared absolute codes (error enums: the `@error_band` code) |
 | `!` / `$never` | Zero-sized; a function returning `!` has no return path in the generated code; `match` arms of type `!` are removed from exhaustiveness bookkeeping |
-| `$typeid(T)` | 128-bit stable hash of the fully-qualified type; two aliases of one type share the id, two newtypes of one inner type do not |
+| `$typeid(T)` | 64-bit stable hash of the fully-qualified type (equals `TypeInfo.hash_id`, oop §9.3; the 128-bit `type_hash128` of `$std::concepts` is a separate opt-in widening; resolved R2 audit: 64-bit is authoritative); two aliases of one type share the id, two newtypes of one inner type do not |
 
 ```vetra
 $newtype: Pixels = uint32 { $derive(Eq, Ord, Hash, Copy, Add, Sub) };

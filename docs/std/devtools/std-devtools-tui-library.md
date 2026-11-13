@@ -876,8 +876,8 @@ $test: "tui_input_parser_kitty_ctrl_a_release" {
     $var: $list<TuiEvent> evs <- p.feed(b"\x1b[97;5:3u");
     assert_eq(evs.len(), 1u);
     $match (evs[0]) {
-        TuiEvent::Key(k) -> { assert_true(k.is_release); assert_eq(k.code, KeyCode::Char('a')); },
-        _                -> { assert_true($false); }
+        TuiEvent::Key(k) => { assert_true(k.is_release); assert_eq(k.code, KeyCode::Char('a')); },
+        _                => { assert_true($false); }
     }
 }
 
@@ -914,14 +914,14 @@ $struct: AppModel {
 $impl: TuiModel for AppModel {
     $fn:"update"(&mut self, TuiEvent ev) -> $list<Effect[Msg]> {
         $match (ev) {
-            TuiEvent::Key(k) -> {
+            TuiEvent::Key(k) => {
                 $if (k.matches("q") && self.palette.is_none()) { $ret [Effect::Quit]; }
                 $if (k.matches("Ctrl+P")) { self.palette <- Some(CommandPalette::new(["open", "quit", "reload"])); }
                 $if (k.matches("Down") || k.matches("j")) { self.table_state.select_next(self.rows.len()); }
                 $ret [Effect::Redraw];
             },
-            TuiEvent::Tick -> { self.progress <- (self.progress + 0.01).min(1.0); $ret [Effect::Redraw]; },
-            _ -> { $ret []; }
+            TuiEvent::Tick => { self.progress <- (self.progress + 0.01).min(1.0); $ret [Effect::Redraw]; },
+            _ => { $ret []; }
         }
     }
 

@@ -905,7 +905,7 @@ $fn:"calculate_fastest_route"() -> void {
     network.add_edge("Station_Alpha", "Station_Gamma", 40.0).unwrap();
 
     $match (network.dijkstra("Station_Alpha", "Station_Gamma")) {
-        Ok(result) -> {
+        Ok(result) => {
             if (result.found) {
                 $std::io::println("Optimal route found: Total cost = {result.total_cost}");
                 for (node in result.path_nodes) {
@@ -913,7 +913,7 @@ $fn:"calculate_fastest_route"() -> void {
                 }
             }
         },
-        Err(e) -> $std::io::eprintln("routing failed: {e}")
+        Err(e) => $std::io::eprintln("routing failed: {e}")
     }
 }
 ```
@@ -948,9 +948,9 @@ $fn:"summarize_change"(&$list[string] old_lines, &$list[string] new_lines) -> (u
     $var: u64 ins <- 0u64; $var: u64 del <- 0u64;
     for (op in myers_diff(old_lines, new_lines)) {
         $match (op.kind) {
-            DiffOpKind::Insert -> { ins += 1u64; },
-            DiffOpKind::Delete -> { del += 1u64; },
-            DiffOpKind::Keep   -> {}
+            DiffOpKind::Insert => { ins += 1u64; },
+            DiffOpKind::Delete => { del += 1u64; },
+            DiffOpKind::Keep   => {}
         }
     }
     $ret (ins, del);

@@ -521,22 +521,17 @@ $struct: $state_ext_converting  { $var: target_vetra_ext: string; }
 $struct: $state_ext_ready       { $var: sha256_hex: string; }
 $struct: $state_ext_rejected    { $var: err_code: string; $var: unsafe_symbol: string; }
 
-$stmac: $ExternalStoreFSM {
-    $states: [
-        $state_ext_probing, $state_ext_auditing, $state_ext_decoding,
-        $state_ext_mapping, $state_ext_converting, $state_ext_ready, $state_ext_rejected
-    ];
-    $initial: $state_ext_probing;
-    $transitions: [
-        $state_ext_probing -> $state_ext_auditing,
-        $state_ext_auditing -> $state_ext_decoding,
-        $state_ext_auditing -> $state_ext_rejected,
-        $state_ext_decoding -> $state_ext_mapping,
-        $state_ext_mapping -> $state_ext_converting,
-        $state_ext_mapping -> $state_ext_ready,
-        $state_ext_converting -> $state_ext_ready,
-        $state_ext_decoding -> $state_ext_rejected
-    ];
+$stmac: ($name <- "ExternalStoreFSM"; $model <- finite-state-machines) {
+    $states: [$struct:$state_ext_probing, $struct:$state_ext_auditing, $struct:$state_ext_decoding, $struct:$state_ext_mapping, $struct:$state_ext_converting, $struct:$state_ext_ready, $struct:$state_ext_rejected];
+    $init: $struct:$state_ext_probing;
+    $transition: (from: $state_ext_probing, to: $state_ext_auditing, on: trigger);
+    $transition: (from: $state_ext_auditing, to: $state_ext_decoding, on: trigger);
+    $transition: (from: $state_ext_auditing, to: $state_ext_rejected, on: trigger);
+    $transition: (from: $state_ext_decoding, to: $state_ext_mapping, on: trigger);
+    $transition: (from: $state_ext_mapping, to: $state_ext_converting, on: trigger);
+    $transition: (from: $state_ext_mapping, to: $state_ext_ready, on: trigger);
+    $transition: (from: $state_ext_converting, to: $state_ext_ready, on: trigger);
+    $transition: (from: $state_ext_decoding, to: $state_ext_rejected, on: trigger);
 }
 ```
 

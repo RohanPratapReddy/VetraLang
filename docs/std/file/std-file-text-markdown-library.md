@@ -181,7 +181,7 @@ $struct: $state_md_xss_sanitized_emitted {
     $toc_headings: usize;
 }
 
-$@Hod: "vmem_tier"($tier2_dram)
+# vmem tier placement: $tier2_dram (decorator form removed; not defined by conventions, R2-D5-02)
 $fn: "compile_gfm_markdown_pipeline"(str md_source) -> Result[(String, Vec[TocEntry]), FileFormatError] {
     $pl: (serial, SISE) {
         $stage: "block_and_inline_commonmark_parse" {

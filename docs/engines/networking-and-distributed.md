@@ -7,7 +7,7 @@
 
 ## Table of Contents
 1. [Native Network Primitives (`$socket`, `$stream`, `$channel`, `$packet`)](#1-native-network-primitives-socket-stream-channel-packet)
-2. [Kernel-Bypass Networking (DPDK, AF_XDP, XDP/eBPF, RDMA RoCEv2)](#2-kernel-bypass-networking-dpdk-af_xdp-xdpebpf-rdma-rocev2)
+2. [Kernel-Bypass Networking (DPDK, AF_XDP, XDP/eBPF, RDMA RoCEv2)](#2-kernel-bypass-networking-dpdk-af_xdp-xdpebpf--rdma-rocev2)
 3. [Transport Layer Protocols (TCP, UDP, QUIC, SCTP, UNIX, vsock, raw L2)](#3-transport-layer-protocols-tcp-udp-quic-sctp-unix-vsock-raw-l2)
 4. [Traffic Controller Integration (`$tc`)](#4-traffic-controller-integration-tc)
 5. [Distributed Consensus State Machines (Raft / Paxos family)](#5-distributed-consensus-state-machines-raft--paxos-family)

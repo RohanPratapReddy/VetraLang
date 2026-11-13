@@ -654,15 +654,16 @@ $export: {
 ### d. Enum & Tagged Union Exports ($enum)
 Exports strongly-typed enums and algebraic tagged unions:
 ```vetra
+# (illustrative enum; the full HTTP status enum `HttpStatus` is owned by `std/backend/std-backend-library.md`)
 @error_band("E13420..E13439", discr: "external")
-$enum: HttpStatus {
+$enum: ReplyStatus {
     Ok <- 200,
     NotFound <- 404,
     InternalError <- 500
 }
 
 $export: {
-    $enum: { HttpStatus }
+    $enum: { ReplyStatus }
 }
 ```
 

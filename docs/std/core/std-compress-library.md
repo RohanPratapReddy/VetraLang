@@ -699,11 +699,11 @@ $fn:"compress_network_packet"(mut $buf[u8] packet_data) -> $buf[u8] {
     $var: Result[u64, CompressError] res <- Lz4Codec.compress(packet_data, out_buf);
 
     $match (res) {
-        Ok(compressed_len) -> {
+        Ok(compressed_len) => {
             $std::io::println("Compressed from {packet_data.len()} to {compressed_len} bytes");
             $ret out_buf.slice(0, compressed_len);
         },
-        Err(err) -> {
+        Err(err) => {
             $std::io::println("LZ4 compression failed: {err}");
             $ret packet_data;
         }
@@ -742,11 +742,11 @@ $async $fn:"unpack_upload"(string upload_path, string dest) -> Result[u64, AnyEr
     $var: DecompressStream zs <- ZstdCodec.new(untrusted_cfg()).decompress_stream(f);   # untrusted_cfg(): max_output_bytes = 256 MiB
     $var: TarArchive tar <- TarArchive.open(zs);
     $match (tar.extract_all(dest, ExtractFilter::Data).await) {
-        Ok(n) -> { $ret Ok(n); },
-        Err(e) -> {
+        Ok(n) => { $ret Ok(n); },
+        Err(e) => {
             $match (e.downcast_ref[CompressError]()) {
-                Some(CompressError::ERR_COMP_ARCHIVE_PATH_TRAVERSAL) -> { audit_log("hostile archive rejected"); },
-                _ -> {}
+                Some(CompressError::ERR_COMP_ARCHIVE_PATH_TRAVERSAL) => { audit_log("hostile archive rejected"); },
+                _ => {}
             }
             $ret Err(e);
         }

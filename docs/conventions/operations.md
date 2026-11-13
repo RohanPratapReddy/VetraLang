@@ -241,7 +241,7 @@ $bench: "prefix_sum_1m_f32"(iterations: 200, warmup: 10) {
 }
 ```
 
-> **PENDING CONVENTION (R2-A6-09)**: this document defines `/` as floating-point (true) division, while [`constants,notations-and-operators.md`](constants,notations-and-operators.md) §14.3 and §13.4 speak of integer `/`, `/=` "by zero" trapping. Proposed: `int / int` yields a float (so it never traps on a zero divisor; it produces `±inf`/`NaN`), and the trap rules belong to `//`, `%`, `//=`, `%=`; an integer `/=` target requires an explicit cast. See `gaps/A6.md`.
+> **RESOLVED (R2 audit; true division is authoritative, constants §2.4/§13.4/§14.3 aligned)**: this document defines `/` as floating-point (true) division, while [`constants,notations-and-operators.md`](constants,notations-and-operators.md) §14.3 and §13.4 speak of integer `/`, `/=` "by zero" trapping. Proposed: `int / int` yields a float (so it never traps on a zero divisor; it produces `±inf`/`NaN`), and the trap rules belong to `//`, `%`, `//=`, `%=`; an integer `/=` target requires an explicit cast. See `gaps/A6.md`.
 
 ---
 
