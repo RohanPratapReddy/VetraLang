@@ -229,7 +229,7 @@ Full parity with Python's `base64` (`b64`, `b32`, `b32hex`, `b16`, `b85`, `a85`,
 ## 4.1 Base64, Base32, Base85, Z85, Base58
 
 ```vetra
-@error_band("E13480..E13499", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: CodecErrorPolicy : u8 { Strict = 0, Ignore = 1, Replace = 2, BackslashReplace = 3, SurrogateEscape = 4 }
 
 $enum: Base64Variant : u8 { Standard = 0, UrlSafe = 1, Mime = 2, Imap = 3 }     # Standard: +/ with '=' ; UrlSafe: -_ ; Mime: 76-column CRLF wrap ; Imap: +, (RFC 3501)

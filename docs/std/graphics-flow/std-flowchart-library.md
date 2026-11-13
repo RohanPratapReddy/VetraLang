@@ -1,5 +1,6 @@
 # STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](../ml-dl/std-dl-library.md).
 - **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](../../engines/flowchart-parser-engine.md) (`flowchart-parser-engine.md`). For saving, loading, and transferring compiled `$pl` / `$ppl` / `$flowchart` pipelines (`.vpl`), see [`std-model-format-and-serialization-library.md`](../ml-dl/std-model-format-and-serialization-library.md).
 - **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate), **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers, AND **(3) Differentiable Parametric Model Flowcharts (`$std::flowchart::parampipeline`, `FlowchartMode::ParamPipeline`)** lowered into runnable **`$ppl` / `$parampipeline`** containers for LLMs, Transformers, Mixture-of-Experts (`MoE`), and Pipeline-Parallel training, automatically **forcing all non-parametric containers inside `$ppl` to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`) so no gradients are ever cut off.
 - **NOTE**: Includes **100% Mermaid Flowchart parity** (all classic shapes, all v11 `@{ shape: ... }` shapes, links, subgraphs, `&` chains, styling, click handlers, markdown strings, `dagre`/`elk` configs) via isolated `$mermaid` / `.mmd` ingestion, PLUS **strictly collision-free native inline flowchart operators** (`->>`, `-.->>`, `=>>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++`, `-:[label]->>`, `-?[guard]->>`, `-@[switch:variant]->>`, `-!>[Handler]->>`) that never collide with existing assignment (`->`, `-->`, `<-`), pointer (`<==>`), pipe (`|>`, `||>`), bitwise (`&`, `|`), prefix diff (`---`), spawn (`~>`), mutation (`@`), or modulo (`%`) syntax.
@@ -1120,15 +1121,15 @@ $ppl: "llama_moe_8x7b_block" <- $flowchart($preg[float16] tokens_h, TorchTensor[
     @tok_lookup {
         $var: $preg[float16] h0 <- embed_lookup(tok_emb_w, tokens_h);
     } ->> @norm1 {
-        $var: $preg[float16] h1 <- attn_norm.forward(h0);
+        $var: $preg[float16] h1 <- attn_norm(h0);
     } ->> @gqa_stage {
-        $var: $preg[float16] attn_out <- gqa.forward(h1, kv_cache);
+        $var: $preg[float16] attn_out <- gqa(h1, kv_cache);
     } ->> @res_add1 {
         # Residual skip preserves unbroken VJP gradient sum h0 + attn_out
         $var: $preg[float16] h2 <- h0 + attn_out;
     } ->> @moe_gate {
         # Top-K MoE scatter (++>>) -> active experts -> gather join (>>++) with sparse $pslice grads
-        ($var: $pslice[float16] dispatch_idx, $var: $preg[float32] aux_lb_loss) <- router.forward(h2, static_cfg["top_k"]);
+        ($var: $pslice[float16] dispatch_idx, $var: $preg[float32] aux_lb_loss) <- router(h2, static_cfg["top_k"]);
     } ++>> (@expert_dispatch_0..static_cfg["num_experts"]) >>++ @moe_combine {
         $var: $preg[float16] h3 <- h2 + combine_experts(experts, dispatch_idx);
     } ->> @loss_head {

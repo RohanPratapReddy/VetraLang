@@ -170,7 +170,7 @@ Execution class of the whole command: **ASYNC** — the driver is a `$routine` t
 
 | Flag | Default | Semantics | GNU make / ninja / cargo / cmake / gradle analogue |
 | :--- | :--- | :--- | :--- |
-| `-f, --file <path.vtramk>` | discovery (§2.1) | explicit build file; must end in `.vtramk` (`ERR_CLI_004`) | `make -f`, `ninja -f`, `cmake -S` |
+| `-f, --file <path.vtramk>` | discovery (§2.1) | explicit build file; must end in `.vtramk` (`ERR_CLI_BUILD_FILE_MISSING`) | `make -f`, `ninja -f`, `cmake -S` |
 | `-C, --directory <dir>` | CWD | change directory before discovery (applied before `-f`) | `make -C`, `ninja -C`, `cargo -C`, `gradle -p` |
 | `-j, --jobs <N\|auto>` | `__mk_jobs__` / `auto` | worker lanes; `auto` = physical cores, capped by `__mk_vmem__` pages; `0` is invalid (`ERR_MK_023`) | `make -j`, `ninja -j`, `cargo -j`, `gradle --max-workers` |
 | `-l, --load-average <f>` | off | do not start a new rule while the 1-minute load average exceeds `f` | `make -l`, `ninja -l` |
@@ -481,7 +481,7 @@ All of them are **ASYNC** drivers: each translation unit becomes a `$handle[Unit
 | `metadata` | type-checked interface only (no codegen) | `rustc --emit=metadata`, `cargo check` |
 | `link` | final link step output | linker driver |
 
-Several kinds can be requested together (`--emit=obj,asm,deps`); `-o` is then a directory (`ERR_CLI_012` if it is a file).
+Several kinds can be requested together (`--emit=obj,asm,deps`); `-o` is then a directory (`ERR_CLI_OUTPUT_PATH_INVALID` if it is a file).
 
 ### 3.3.2 Codegen options (`-C <key>=<value>`)
 
@@ -505,7 +505,7 @@ Several kinds can be requested together (`--emit=obj,asm,deps`); `-o` is then a 
 | `force-frame-pointers` | `on`,`off` (`off`; `on` in profile builds) | keep `rbp`/`x29` chain for profilers | `-fno-omit-frame-pointer` |
 | `soft-float` / `float-abi` | `off`/`hard`,`soft` | FPU use | `-msoft-float`, `-mfloat-abi` |
 
-Unknown keys or values are `ERR_CLI_005`.
+Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 
 ### 3.3.3 Search paths, defines and linking
 
@@ -541,7 +541,7 @@ Unknown keys or values are `ERR_CLI_005`.
 
 | Flag | Values | Effect |
 | :--- | :--- | :--- |
-| `--sanitize=<list>` | `address`,`undefined`,`thread`,`memory`,`leak`,`vmem`,`cfi`,`shadow-stack`,`hwaddress`,`memtag` | instrument; `vmem` validates `$vmem` tier/ownership at runtime (`E8301`-`E8317`); combinations follow LLVM compatibility (`address`+`thread` rejected, `ERR_CLI_005`) |
+| `--sanitize=<list>` | `address`,`undefined`,`thread`,`memory`,`leak`,`vmem`,`cfi`,`shadow-stack`,`hwaddress`,`memtag` | instrument; `vmem` validates `$vmem` tier/ownership at runtime (`E8301`-`E8317`); combinations follow LLVM compatibility (`address`+`thread` rejected, `ERR_CLI_BAD_CODEGEN_OPTION`) |
 | `--coverage` / `--coverage=<line\|branch\|mcdc>` | | emit `.vprof` counters (gcov / `-C instrument-coverage` parity) |
 | `--pgo-gen <dir>` / `--pgo-use <file>` | | instrumentation PGO (`-fprofile-generate`/`-fprofile-use`) |
 | `--sample-profile <file>` | | AutoFDO / perf-based profile |
@@ -550,7 +550,7 @@ Unknown keys or values are `ERR_CLI_005`.
 
 ### 3.3.6 `vetrac print` keys
 
-`cfg` (all active `@cfg` predicates for the target), `target-list`, `target-features`, `target-cpus`, `sysroot`, `file-names` (artifact names for the chosen `--emit`), `native-static-libs` (extra `-l` needed to link a `staticlib`), `diagnostic-codes` (registry dump of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.2). An unknown key is `ERR_CLI_016`.
+`cfg` (all active `@cfg` predicates for the target), `target-list`, `target-features`, `target-cpus`, `sysroot`, `file-names` (artifact names for the chosen `--emit`), `native-static-libs` (extra `-l` needed to link a `staticlib`), `diagnostic-codes` (registry dump of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.2). An unknown key is `ERR_CLI_UNKNOWN_PRINT_KEY`.
 
 ### 3.3.7 Environment variables
 
@@ -610,7 +610,7 @@ $fn: eval_vtramk_phase0(path: string) -> Result[MkPhase0Config, string] {
 $fn: run_make(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $var: vtramk = discover_vtramk(parsed.opt_flag("file"));
     $if (vtramk == None) {
-        $std::io::eprintln("[ERR_CLI_004] No valid .vtramk build file found (expected build.vtramk / *.vtramk)");
+        $std::io::eprintln("[E9233] ERR_CLI_BUILD_FILE_MISSING No valid .vtramk build file found (expected build.vtramk / *.vtramk)");
         $ret 3;
     }
     $var: p0 = eval_vtramk_phase0(vtramk);
@@ -705,7 +705,7 @@ $async $fn: run_rule(node: &MkNode, key: Digest, cas: &Cas) -> Result[RuleOutcom
     }
     $var: t0 <- $std::time::monotonic_ns();
     $var: proc <- $await $std::process::spawn_sandboxed(node.command, node.sandbox)?;
-    $if (proc.exit_code != 0) { $ret Err(MkFailure::rule_failed(node.name, proc.exit_code)); }  # ERR_CLI_008
+    $if (proc.exit_code != 0) { $ret Err(MkFailure::rule_failed(node.name, proc.exit_code)); }  # ERR_CLI_RULE_FAILED
     $await cas.commit_outputs(key, node.outputs)?;           # temp + atomic rename + ECC encode
     $ret Ok(RuleOutcome { node: node.id, state: RuleState::DONE, sha256: cas.first_digest(key), elapsed_ns: $std::time::monotonic_ns() - t0 });
 }
@@ -742,9 +742,9 @@ $async $fn: run_graph(g: &MkGraph, jobs: uint32, keep_going: uint32) -> Result[M
 
 ---
 
-# 5. ERROR IDS (`ERR_MK_001`–`ERR_MK_028` & `ERR_CLI_001`–`ERR_CLI_018`)
+# 5. ERROR IDS (`ERR_MK_001`–`ERR_MK_028` & `CliToolError::ERR_CLI_*`)
 
-These are **symbolic ordinal ids** in the sense of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.9 (`ERR_<PFX>_NNN`): names, not numeric registry codes, therefore they carry no `@error_band` and occupy no `E####` number. `ERR_MK` is defined only in this document; `ERR_CLI_001`–`018` are defined here and `ERR_CLI_019`–`032` in [`vetra-debug-execute-and-checkpoint-cli.md`](vetra-debug-execute-and-checkpoint-cli.md). Numeric `E####` codes quoted below belong to the compiler bands (`E0801`–`E0814`, `E1100`-range, `E4001`). The in-process error *enum* of the CLI library (`CliError`, `@error_band("E10540..E10559")`) lives in [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md); this file's ids are the user-visible diagnostic names.
+`ERR_MK_001`–`028` are **symbolic ordinal ids** in the sense of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.9 (`ERR_<PFX>_NNN`): names, not numeric registry codes, therefore they carry no `@error_band` and occupy no `E####` number (R3-REG-08); `ERR_MK` is defined only in this document. The `ERR_CLI_*` conditions of this document are members of the numeric `$enum` `CliToolError` (`E9230..E9269` + overflow, declared in [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 6.4, registry §8.15): this document defines the members `E9230`–`E9247` (former ordinals `ERR_CLI_001`–`018`); the checkpoint/TTD members `E9248`–`E9261` and the run/debug members are defined in [`vetra-debug-execute-and-checkpoint-cli.md`](vetra-debug-execute-and-checkpoint-cli.md). Other numeric `E####` codes quoted below belong to the compiler bands (`E0801`–`E0814`, `E1100`-range, `E4001`). The in-process error *enum* of the CLI library (`CliError`, `@error_band("E10540..E10559")`) lives in [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md); `CliToolError` is the user-visible diagnostic enum.
 
 ## 5.1 `ERR_MK_*` (build-file and DAG diagnostics)
 
@@ -752,7 +752,7 @@ These are **symbolic ordinal ids** in the sense of [`error-handling-and-diagnost
 | :--- | :-: | :--- | :--- |
 | `ERR_MK_001` | fatal | Phase-0 `__mk_*__` dunder appeared after `$mk_include`, `$mk_var`, `$mk_target`, or `$mk_pattern` | file:line of the late dunder |
 | `ERR_MK_002` | fatal | Forbidden `__xxx__` dunder inside `$mk_target`, `$mk_pattern`, `$mk_rule`, `$mk_pre`, `$mk_post`, or `$fn` (also `E0808`) | rule span |
-| `ERR_MK_003` | fatal | `$mk_include` target missing, unreadable, not `.vtramk`, or listed twice in one include chain (include *cycles* are `ERR_CLI_007`) | include span |
+| `ERR_MK_003` | fatal | `$mk_include` target missing, unreadable, not `.vtramk`, or listed twice in one include chain (include *cycles* are `ERR_CLI_INCLUDE_CYCLE`) | include span |
 | `ERR_MK_004` | fatal | Unregistered `__mk_*__` dunder, wrong value type, or inner-length violation (`12`/`28`/`60` law, `E0806`; unregistered, `E0805`) | dunder span |
 | `ERR_MK_005` | fatal | Ambiguous `$mk_pattern`: two patterns of equal specificity match one target, or a stem would contain `%` | target + both patterns |
 | `ERR_MK_006` | fatal | Hermetic violation: ambient env var (`VETRAC_FLAGS`, etc.) accessed without `$mk_allow_env` under `__mk_shell_sandbox__` | rule span |
@@ -772,28 +772,30 @@ These are **symbolic ordinal ids** in the sense of [`error-handling-and-diagnost
 | `ERR_MK_027` | fatal | `--verify-determinism` found two builds of one rule with different output hashes | rule, both digests |
 | `ERR_MK_028` | fatal | Rule exceeded `$mk_timeout` | rule, seconds |
 
-## 5.2 `ERR_CLI_*` (compiler driver and `vetra make` front-end)
+## 5.2 `CliToolError` members `ERR_CLI_*` (compiler driver and `vetra make` front-end)
 
-| Id | Exit | Condition |
-| :--- | :-: | :--- |
-| `ERR_CLI_001` | `2` | Invalid or repeated CLI flag |
-| `ERR_CLI_002` | `2` | Unknown command or subcommand |
-| `ERR_CLI_003` | `3` | Malformed or unreadable `registrar.pkg.yml` |
-| `ERR_CLI_004` | `3` | Missing `.vtramk` file, non-`.vtramk` extension on `-f`, ambiguous `*.vtramk`, or unknown `$mk_target` |
-| `ERR_CLI_005` | `2` | Invalid `-O` / `--lto` / `-C key=value` (unknown key, bad value) or an incompatible `--sanitize` combination |
-| `ERR_CLI_006` | `1` | Cyclic `$mk_depends` (the cycle path is printed) |
-| `ERR_CLI_007` | `1` | Cyclic `$mk_include` chain |
-| `ERR_CLI_008` | `1` | Rule failed (non-zero exit); the failing command line, exit code and captured stderr are printed |
-| `ERR_CLI_009` | `1` | Rule terminated by signal |
-| `ERR_CLI_010` | `2` | Bad `--target` / `--cross-arch` triple or unsupported ISA |
-| `ERR_CLI_011` | `2` | Bad `--emit` kind, or kind not valid for the target (for example `pe32+` on `aarch64-apple-darwin`) |
-| `ERR_CLI_012` | `2` | Output path unwritable, or `-o` is a file while several `--emit` kinds are requested |
-| `ERR_CLI_013` | `7` | Bootstrap stage mismatch (stage-N and stage-N+1 compiler hashes differ) |
-| `ERR_CLI_014` | `7` | Deterministic-build self-check failed (`--deterministic` produced different bytes twice) |
-| `ERR_CLI_015` | `3` | `--workspace` member listed but missing on disk |
-| `ERR_CLI_016` | `2` | Unknown `vetrac print` key |
-| `ERR_CLI_017` | `2` | Unknown `--message-format` / `--error-format` |
-| `ERR_CLI_018` | `3` | `--sysroot` missing or lacks the target's `libc`/runtime stubs |
+| Code | Variant | Legacy tag (alias) | Exit | Condition |
+| :-- | :-- | :-- | :-: | :-- |
+| `E9230` | `ERR_CLI_BAD_FLAG` | `ERR_CLI_001` | `2` | Invalid or repeated CLI flag |
+| `E9231` | `ERR_CLI_UNKNOWN_COMMAND` | `ERR_CLI_002` | `2` | Unknown command or subcommand |
+| `E9232` | `ERR_CLI_MANIFEST_INVALID` | `ERR_CLI_003` | `3` | Malformed or unreadable `registrar.pkg.yml` |
+| `E9233` | `ERR_CLI_BUILD_FILE_MISSING` | `ERR_CLI_004` | `3` | Missing `.vtramk` file, non-`.vtramk` extension on `-f`, ambiguous `*.vtramk`, or unknown `$mk_target` |
+| `E9234` | `ERR_CLI_BAD_CODEGEN_OPTION` | `ERR_CLI_005` | `2` | Invalid `-O` / `--lto` / `-C key=value` (unknown key, bad value) or an incompatible `--sanitize` combination |
+| `E9235` | `ERR_CLI_DEPENDS_CYCLE` | `ERR_CLI_006` | `1` | Cyclic `$mk_depends` (the cycle path is printed) |
+| `E9236` | `ERR_CLI_INCLUDE_CYCLE` | `ERR_CLI_007` | `1` | Cyclic `$mk_include` chain |
+| `E9237` | `ERR_CLI_RULE_FAILED` | `ERR_CLI_008` | `1` | Rule failed (non-zero exit); the failing command line, exit code and captured stderr are printed |
+| `E9238` | `ERR_CLI_RULE_SIGNALED` | `ERR_CLI_009` | `1` | Rule terminated by signal |
+| `E9239` | `ERR_CLI_BAD_TARGET_TRIPLE` | `ERR_CLI_010` | `2` | Bad `--target` / `--cross-arch` triple or unsupported ISA |
+| `E9240` | `ERR_CLI_BAD_EMIT_KIND` | `ERR_CLI_011` | `2` | Bad `--emit` kind, or kind not valid for the target (for example `pe32+` on `aarch64-apple-darwin`) |
+| `E9241` | `ERR_CLI_OUTPUT_PATH_INVALID` | `ERR_CLI_012` | `2` | Output path unwritable, or `-o` is a file while several `--emit` kinds are requested |
+| `E9242` | `ERR_CLI_BOOTSTRAP_STAGE_MISMATCH` | `ERR_CLI_013` | `7` | Bootstrap stage mismatch (stage-N and stage-N+1 compiler hashes differ) |
+| `E9243` | `ERR_CLI_NONDETERMINISTIC_BUILD` | `ERR_CLI_014` | `7` | Deterministic-build self-check failed (`--deterministic` produced different bytes twice) |
+| `E9244` | `ERR_CLI_WORKSPACE_MEMBER_MISSING` | `ERR_CLI_015` | `3` | `--workspace` member listed but missing on disk |
+| `E9245` | `ERR_CLI_UNKNOWN_PRINT_KEY` | `ERR_CLI_016` | `2` | Unknown `vetrac print` key |
+| `E9246` | `ERR_CLI_BAD_MESSAGE_FORMAT` | `ERR_CLI_017` | `2` | Unknown `--message-format` / `--error-format` |
+| `E9247` | `ERR_CLI_SYSROOT_INVALID` | `ERR_CLI_018` | `3` | `--sysroot` missing or lacks the target's `libc`/runtime stubs |
+
+The members are variants of the numeric `$enum` `CliToolError` declared once in [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 6.4 (`@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")`); the *Legacy tag* column keeps the former ordinals as documented aliases.
 
 ```vetra
 $export: {
@@ -834,7 +836,7 @@ Not provided and why: recursive text macro expansion (`$(eval)`), implicit built
 8. `-n` never mutates the build DB; `-q` reads it read-only.
 
 ## 6.3 Testing the Build System
-- **Cycle test**: a `$mk_depends` cycle must exit with `ERR_CLI_006` and zero artifacts; a `$mk_include` cycle with `ERR_CLI_007`.
+- **Cycle test**: a `$mk_depends` cycle must exit with `ERR_CLI_DEPENDS_CYCLE` and zero artifacts; a `$mk_include` cycle with `ERR_CLI_INCLUDE_CYCLE`.
 - **Ordering test**: any `__mk_*__` dunder after `$mk_include`/`$mk_var`/`$mk_target`/`$mk_pattern` must fail with `ERR_MK_001`.
 - **Hermetic test**: reading an ambient env var without `$mk_allow_env` under `__mk_shell_sandbox__` must fail with `ERR_MK_006`; reading an undeclared file under `--sandbox=strict` must fail with `ERR_MK_019`.
 - **Reproducibility test**: two clean builds with `__mk_hash__ = sha256` must produce byte-identical artifacts; `--verify-determinism=100` must report zero `ERR_MK_027`.

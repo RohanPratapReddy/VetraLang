@@ -343,7 +343,7 @@ Semantics (GraphQL spec, October 2021 edition + `@defer`/`@stream` as incrementa
 ## 6.1 Streaming & reflection
 
 ```vetra
-@error_band("E13460..E13479", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: GrpcStatusCode {
     Ok <- 0, Cancelled <- 1, Unknown <- 2, InvalidArgument <- 3, DeadlineExceeded <- 4, NotFound <- 5,
     AlreadyExists <- 6, PermissionDenied <- 7, ResourceExhausted <- 8, FailedPrecondition <- 9, Aborted <- 10,
@@ -378,7 +378,7 @@ $class: "GrpcRouter" {
 | Keepalive | server `PING` interval and `GOAWAY` with `max_connection_age` + grace for graceful shutdown |
 | Status mapping | HTTP status -> gRPC: 400 `Internal`, 401 `Unauthenticated`, 403 `PermissionDenied`, 404 `Unimplemented`, 429/502/503/504 `Unavailable`; reverse mapping for gRPC-JSON transcoding |
 
-`GrpcStatusCode` is registered with `discr: "external"` (protocol numbers, `https://grpc.github.io/grpc/core/md_doc_statuscodes.html`); it is not a registry error code.
+`GrpcStatusCode` is a classification enum exempt from `@error_band` (registry §8.13; protocol numbers, `https://grpc.github.io/grpc/core/md_doc_statuscodes.html`); it is not a registry error code.
 
 ---
 

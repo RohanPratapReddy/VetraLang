@@ -3,7 +3,7 @@
 - **NOTE**: Member #5 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::circuits`, `$std::science::machines`, and `$std::science::powersystems`, leveraging complex linear algebra in [`$std::linalg`](../math/std-matrix-tensor-library.md) and stiff/non-stiff ODEs in [`$std::advmath::diff_eq`](../math/std-advmath-diffeq-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: every error is the typed `$enum` [`PowerSystemsError`](#11-error-model-powersystemserror-band-e12440e12459) (`@error_band("E12440..E12459")`, variants `ERR_POWER_SYSTEMS_*`); the earlier bare variant names are retired. `FaultType` is a classification enum (provisional external band, not an error). Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Units, sign conventions, execution classes and numeric contracts: section 7.
+- **NOTE (round 2)**: every error is the typed `$enum` [`PowerSystemsError`](#11-error-model-powersystemserror-band-e12440e12459) (`@error_band("E12440..E12459")`, variants `ERR_POWER_SYSTEMS_*`); the earlier bare variant names are retired. `FaultType` is a classification enum (exempt from `@error_band`, not an error). Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Units, sign conventions, execution classes and numeric contracts: section 7.
 
 ## Table of contents
 
@@ -52,7 +52,7 @@
 
 ```vetra
 $enum: TransformerWinding { WyeWye0, WyeDelta11, DeltaWye1, DeltaDelta0, ZigZag }
-@error_band("E13730..E13749", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: FaultType          { Balanced3Phase, SingleLineToGroundSLG, LineToLineLL, DoubleLineToGroundDLG }
 $enum: BreakerMedium      { Sf6Gas, VacuumInterrupter, AirBlast, SolidStateHybrid }
 $enum: RelayIdmtCurve     { IecStandardInverse, IecVeryInverse, IecExtremelyInverse, IeeeModeratelyInverse, IecLongTimeInverse }
@@ -519,7 +519,7 @@ Control-system helpers of section 4 follow the standard definitions: controllabi
 
 # 11. ERROR MODEL (`PowerSystemsError`, band `E12440..E12459`)
 
-Codes `E12440`-`E12443` keep their original numbers (formerly `JacobianSingularVoltageCollapse`, `MaxPowerFlowIterationsExceeded`, `UncontrollableStateSpacePair`, `NonStabilizableRiccati`). `E12444`-`E12454` are new; `E12455`-`E12459` stay free. The classification enum `FaultType` of section 2 is not an error enum and keeps its provisional external band `E13730..E13749` (registry section 8.13).
+Codes `E12440`-`E12443` keep their original numbers (formerly `JacobianSingularVoltageCollapse`, `MaxPowerFlowIterationsExceeded`, `UncontrollableStateSpacePair`, `NonStabilizableRiccati`). `E12444`-`E12454` are new; `E12455`-`E12459` stay free. The classification enum `FaultType` of section 2 is not an error enum and is exempt from `@error_band` (registry section 8.13).
 
 | Code | Variant | Raised by |
 | :--- | :--- | :--- |

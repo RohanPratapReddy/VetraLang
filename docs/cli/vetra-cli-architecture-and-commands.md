@@ -5,7 +5,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`E0801`–`E0810`, `ERR_MOD_501`). Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
 
 - **NOTE**: **Execution class of the CLI**: every `vetra` subcommand body is `ASYNC` — the dispatcher spawns the command handler as a `$routine`, receives a `$handle[int32]`, and `$await`s it; file, network, process and registry I/O all complete through `$intr`/`$intr_cycle`. The only `SYNC-GATE` operations touched by the CLI are those owned by the engines it drives (strict durability fence when `vetra pkg sync` commits `pkg.lock`, `vetra checkpoint` zeroization, `$vmem` ECC trap on `vetra run`); the CLI itself adds no blocking gate.
-- **NOTE**: CLI diagnostic tags `ERR_CLI_nnn`, `ERR_MK_nnn`, `ERR_BOOT_nnn` are **tool-level string tags** printed in `[TAG] message` form and mapped to process exit statuses (Section 1.2); they are *not* numeric registry codes. Numeric registry codes in CLI output (`E0382`, `E4001`, `E8312`, ...) come from [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8. The library-level error enum for programmatic use is `CliError` (`@error_band("E10540..E10559")`, [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) §7). See `R2-A1-01` in Section 6.7.
+- **NOTE**: CLI diagnostics are the numeric `$enum` `CliToolError` (`@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")`, variants `ERR_CLI_*`, declared once in Section 6.4); a diagnostic prints as `[E9230] ERR_CLI_BAD_FLAG message` and maps to a process exit status (Section 1.2). The former ordinals `ERR_CLI_nnn` are documented aliases (Section 6.4). `ERR_MK_nnn` and `ERR_BOOT_nnn` stay symbolic names (registry §8.9). Numeric registry codes in CLI output (`E0382`, `E4001`, `E8312`, ...) come from [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8. The library-level error enum for programmatic use is `CliError` (`@error_band("E10540..E10559")`, [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) §7).
 
 ## Table of Contents
 1. [Unified CLI Grammar, Global Flags & Exit Codes](#1-unified-cli-grammar-global-flags--exit-codes)
@@ -45,7 +45,7 @@ vetrac [GLOBAL_FLAGS] <build|compile|emit-ir|emit-asm|check|bootstrap> [FLAGS] [
 | **`-h, --help` / `-V, --version`** | Boolean | `--help` prints grammar for the (sub)command; `--version` prints `vetra <semver> (<git-sha> <date>) <host-triple>` and exits `0` |
 | **`--` (separator)** | — | Ends flag parsing; the rest is `APP_ARGS` (Section 5.1) |
 
-Global-flag typing is normative (all parsed by `$std::devtools::cli::CliParser`; see [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) §2 for validators): `--threads` is `u32` (`0`/`auto` = hardware concurrency), `--vmem-tier` is `u8 in 0..=5` or the literal `auto`, `--target` is validated against the target registry in [`docs/vetra/targets.md`](../vetra/targets.md) (unknown triple -> `ERR_CLI_001` with a Damerau-Levenshtein "did you mean" suggestion), `--mcpu` is validated against the selected target's CPU table.
+Global-flag typing is normative (all parsed by `$std::devtools::cli::CliParser`; see [`std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) §2 for validators): `--threads` is `u32` (`0`/`auto` = hardware concurrency), `--vmem-tier` is `u8 in 0..=5` or the literal `auto`, `--target` is validated against the target registry in [`docs/vetra/targets.md`](../vetra/targets.md) (unknown triple -> `ERR_CLI_BAD_FLAG` with a Damerau-Levenshtein "did you mean" suggestion), `--mcpu` is validated against the selected target's CPU table.
 
 ### 1.1.1 Upstream Global-Flag Parity
 | Concern | cargo / rustc | gcc / clang | pip / python | mvn / gradle | go | Vetra |
@@ -64,14 +64,14 @@ Global-flag typing is normative (all parsed by `$std::devtools::cli::CliParser`;
 | Code | Meaning | Code | Meaning |
 | :--- | :--- | :--- | :--- |
 | `0` | Success | `1` | Compilation, semantic, or Phase-0/anti-dunder error |
-| `2` | CLI argument / flag parse error (`ERR_CLI_001`) | `3` | Missing `registrar.pkg.yml` or `*.vtramk` build file |
+| `2` | CLI argument / flag parse error (`ERR_CLI_BAD_FLAG`) | `3` | Missing `registrar.pkg.yml` or `*.vtramk` build file |
 | `4` | Test / assertion / benchmark regression failure | `5` | `$vmem` / ECC / `PWR_FAIL` runtime trap |
 | `6` | Checkpoint decrypt / TTL-expired / integrity failure | `7` | Bootstrap `Stage 2 != Stage 3` SHA-256 mismatch (`ERR_BOOT_012`) |
-| `8` | Registry / network / signature failure during `pkg *` (`ERR_CLI_040`–`ERR_CLI_043`) | `9` | Lint/format policy violation (`vetra lint --deny-warnings`, `fmt --check`) with no compile error |
+| `8` | Registry / network / signature failure during `pkg *` (`ERR_CLI_REGISTRY_UNREACHABLE`, `ERR_CLI_OFFLINE_CACHE_MISS`, `ERR_CLI_REGISTRY_SIGNATURE_MISMATCH`, `ERR_CLI_ARCHIVE_REJECTED`) | `9` | Lint/format policy violation (`vetra lint --deny-warnings`, `fmt --check`) with no compile error |
 | `10` | Fuzz target crash artifact written (`vetra fuzz`) | `11` | `vetra doc --test` doctest failure |
 | `64`–`78` | Reserved: BSD `sysexits.h` parity for embedders (`EX_USAGE=64` ... `EX_CONFIG=78`); never emitted by `vetra` itself | `128`+ | POSIX signal termination `128 + signo` (Section 5.3) |
 
-Exit status is the **numerically smallest class that applies** when several fail in one invocation, except that signal exits (`128`+) and `5`/`6` runtime traps always win over `1`/`4`/`9`. `ExitCode` (`$std::devtools::cli`) is the typed mirror of this table (`discr: "external"`; the discriminants are process statuses, not registry codes).
+Exit status is the **numerically smallest class that applies** when several fail in one invocation, except that signal exits (`128`+) and `5`/`6` runtime traps always win over `1`/`4`/`9`. `ExitCode` (`$std::devtools::cli`) is the typed mirror of this table (exempt from `@error_band`, registry §8.13; the discriminants are process statuses, not registry codes).
 
 ### 1.2.1 Exit-Code Parity with Upstream Tools
 | Situation | cargo | gcc / make | pytest / pip | mvn / gradle | Vetra |
@@ -121,7 +121,7 @@ vetra init [--workspace] [--template=...] [--edition=2026] [--force]
 | `--license` | none | SPDX identifier; also emits `LICENSE` header from the SPDX template store |
 | `--force` (`init`) | `false` | Allows `init` in a non-empty directory; never overwrites an existing `registrar.pkg.yml` |
 
-- `vetra new` refuses names that are not valid package identifiers (`[a-z][a-z0-9_-]{0,63}`), reserved `$`-keywords, or Phase-0 dunder-shaped names (`ERR_CLI_033`, exit `2`); an existing target directory is `ERR_CLI_034`.
+- `vetra new` refuses names that are not valid package identifiers (`[a-z][a-z0-9_-]{0,63}`), reserved `$`-keywords, or Phase-0 dunder-shaped names (`ERR_CLI_PACKAGE_NAME_INVALID`, exit `2`); an existing target directory is `ERR_CLI_NEW_TARGET_EXISTS`.
 - Complexity: O(template files); writes are `ASYNC` and fenced by a single directory-level strict durability fence (`SYNC-GATE`: strict durability fence) so a crash never leaves a half-written project.
 
 ## 3.2 `vetra pkg` — Dependency & Package Management
@@ -163,8 +163,8 @@ Semantics (normative):
 3. **Source kinds**: registry (`--registry`), git (`--git` + one of `--branch|--tag|--rev`, default branch HEAD resolved to a rev and locked), path (`--path`, never published; `publish` rejects path-only dependencies unless a `version` accompanies them, as in cargo).
 4. **Dependency kinds**: normal, `--dev` (tests/benches/examples only), `--build` (build scripts and `.vtramk` helper code); semantics in modules doc §6 (`GAP-CONV-05`).
 5. **Features**: `--features`/`--no-default-features` follow the `$features` table of the manifest; feature unification across the workspace is additive-only (same as cargo resolver 2).
-6. **Offline/locked**: with `--offline` or `--frozen`, a missing cache entry is `ERR_CLI_041` (exit `8`); with `--locked`, any lock change is `ERR_CLI_042` (exit `3`).
-7. **Security**: registry index and package archives are verified against the registry's signing key (`ERR_CLI_043` on mismatch); package archives are extracted into a staging directory with path-traversal (`..`, absolute path, symlink-escape) rejection before commit (`ERR_CLI_044`).
+6. **Offline/locked**: with `--offline` or `--frozen`, a missing cache entry is `ERR_CLI_OFFLINE_CACHE_MISS` (exit `8`); with `--locked`, any lock change is `ERR_CLI_LOCKFILE_WOULD_CHANGE` (exit `3`).
+7. **Security**: registry index and package archives are verified against the registry's signing key (`ERR_CLI_REGISTRY_SIGNATURE_MISMATCH` on mismatch); package archives are extracted into a staging directory with path-traversal (`..`, absolute path, symlink-escape) rejection before commit (`ERR_CLI_ARCHIVE_REJECTED`).
 
 ```vetra
 # Worked example: parse "name@req" and decide dependency kind for `vetra pkg add`.
@@ -179,12 +179,12 @@ $struct: PkgSpec {
 
 $fn:"parse_pkg_spec"(string raw, bool dev, bool build) -> Result[PkgSpec, string] {
     $if (dev && build) {
-        $ret Result::Err("ERR_CLI_001: --dev and --build are mutually exclusive");
+        $ret Result::Err("ERR_CLI_BAD_FLAG: --dev and --build are mutually exclusive");
     }
     $var: u64 at <- raw.find("@").unwrap_or(raw.len());
     $var: string name <- raw.slice(0, at);
     $if (name.is_empty() || !is_valid_pkg_ident(name)) {
-        $ret Result::Err(f"ERR_CLI_033: invalid package name '{name}'");
+        $ret Result::Err(f"ERR_CLI_PACKAGE_NAME_INVALID: invalid package name '{name}'");
     }
     $var: Option[string] req <- $if (at < raw.len()) { Option::Some(raw.slice(at + 1, raw.len())) } $else { Option::None };
     $var: PkgKind kind <- $if (dev) { PkgKind::Dev } $else { $if (build) { PkgKind::Build } $else { PkgKind::Normal } };
@@ -261,7 +261,7 @@ $test: "cli_unknown_flag_exits_2_with_json_diag" {
     $var: ProcessOutput out <- $std::process::run_capture("vetra --json check --no-such-flag")?;
     assert_exact(out.status === 2);
     $var: string first <- out.stdout.lines().next().unwrap();
-    assert_true(first.contains("\"code\":\"ERR_CLI_001\""));
+    assert_true(first.contains("\"code\":\"ERR_CLI_BAD_FLAG\"") && first.contains("\"error_id\":\"E9230\""));
     assert_true(out.stderr.is_empty());           # --json keeps diagnostics on stdout only
 }
 
@@ -283,14 +283,14 @@ vetra bootstrap [--workspace ./vetra/registrar.pkg.yml] [--verify-sha256] [--cro
 vetra completions <bash|zsh|fish|powershell|elvish|nushell> [--install] [--prefix=<dir>]
 ```
 - `vetra translate` hands source to the translational engine ([`translational-engine.md`](../engines/translational-engine.md) §2 `$lang:$properties`); unsupported constructs become `TODO(translate)` comments plus an entry in `--report` (JSON), and `--strict` turns any such entry into exit `1`. `-o -` writes to stdout. Translation never executes foreign code.
-- `vetra cache --list-translate` lists `.cache/$translate/<hash>/` entries with size and age; `--clean-translate` deletes them (`--dry-run` prints only); `--clean-ckpt-expired` reaps checkpoints past their TTL (`ERR_CLI_022`).
+- `vetra cache --list-translate` lists `.cache/$translate/<hash>/` entries with size and age; `--clean-translate` deletes them (`--dry-run` prints only); `--clean-ckpt-expired` reaps checkpoints past their TTL (`ERR_CLI_CKPT_TTL_EXPIRED`).
 - `vetra bootstrap --stage=N` re-runs only stage `N` of the 6-stage pipeline of [`vetra-asm-self-hosting-bootstrap.md`](../vetra/vetra-asm-self-hosting-bootstrap.md) (stage 0 = assembly seed on x86-64/ARM64); `--verify-sha256` compares `sha256(stage2_vetrac)` with `sha256(stage3_vetrac)` and exits `7` on mismatch (`ERR_BOOT_012`); `--cross-arch` additionally requires x86-64 and AArch64 digests to agree (`ERR_BOOT_014`); `--attest` writes the attestation seal checked by `ERR_BOOT_016`.
 - `vetra completions` writes the script to stdout (idempotent); `--install` writes it to the shell's standard completion directory instead (`$XDG_DATA_HOME/bash-completion/completions`, `~/.zfunc`, `~/.config/fish/completions`). Completions are generated from the same `CommandSpec` that drives `--help`, so they cannot drift (clap_complete / `argcomplete` parity).
 
 ## 3.6 Utility & Introspection Commands
 ```text
 vetra clean [--package=<m>] [--target-dir=<dir>] [--release|--profile=<name>] [--cache] [--dry-run]
-vetra explain <code>                 # E0382, E4001, ERR_CLI_001, ERR_MK_006, ERR_BOOT_012, ...
+vetra explain <code>                 # E0382, E4001, ERR_CLI_BAD_FLAG, ERR_MK_006, ERR_BOOT_012, ...
 vetra env [--json] [--list|<VAR>]    # print resolved toolchain environment (rustc --print / python -m sysconfig / go env)
 vetra version [--verbose] [--json]
 vetra metadata [--format-version=1] [--no-deps] [--filter-platform=<triple>]   # JSON package graph (cargo metadata)
@@ -301,7 +301,7 @@ vetra uninstall <pkg_name> [--root=<dir>]
 | Command | Behaviour | Parity |
 | :--- | :--- | :--- |
 | `clean` | Removes `target/` build outputs (or a single package/profile) and, with `--cache`, the translation/IR cache. Never touches `pkg.lock`, vendored sources or checkpoints | `cargo clean`, `make clean`, `mvn clean`, `gradle clean` |
-| `explain` | Prints the long explanation, a minimal reproducer and the fix-it for a registry code (`E####`, from `error-handling-and-diagnostics.md`) or a CLI tag; unknown code exits `2` (`ERR_CLI_001`) | `rustc --explain`, `ruff rule`, `clang-tidy --list-checks` |
+| `explain` | Prints the long explanation, a minimal reproducer and the fix-it for a registry code (`E####`, from `error-handling-and-diagnostics.md`) or a CLI tag; unknown code exits `2` (`ERR_CLI_BAD_FLAG`) | `rustc --explain`, `ruff rule`, `clang-tidy --list-checks` |
 | `env` | Prints `VETRA_HOME`, cache dir, resolved target/mcpu, `$vmem` tier availability (0..5) and worker-pool size | `go env`, `rustc --print cfg`, `python -m sysconfig` |
 | `version --verbose` | Adds commit, build date, LLVM-free backend id, enabled bootstrap stage, host triple and ISA features | `rustc -vV`, `gcc -v`, `java -version` |
 | `metadata` | JSON graph with packages, targets, features, resolved dependency edges; schema is versioned by `--format-version` | `cargo metadata`, `mvn dependency:tree -DoutputType=json`, `pip inspect` |
@@ -394,7 +394,7 @@ $fn:"dispatch"(List[string] args) -> int32 {
     $var: parser = $std::devtools::cli::CliParser("vetra", "1.0.0", "Pure-Vetra Unified Toolchain CLI");
     $var: parsed = parser.parse(args);
     $if (parsed.is_err()) {
-        $std::io::eprintln(f"[ERR_CLI_001] {parsed.err_msg()}");
+        $std::io::eprintln(f"[E9230] ERR_CLI_BAD_FLAG {parsed.err_msg()}");
         $ret 2;
     }
 
@@ -444,7 +444,7 @@ $fn:"dispatch"(List[string] args) -> int32 {
                 $var: ExitStatus st <- await $std::process::Command::new(ext.unwrap()).args(rest).status()?;
                 $ret st.code_or_signal_exit();
             }
-            $std::io::eprintln(f"[ERR_CLI_002] Unknown command: {cmd}");
+            $std::io::eprintln(f"[E9231] ERR_CLI_UNKNOWN_COMMAND Unknown command: {cmd}");
             $ret 2;
         }
     }
@@ -479,16 +479,16 @@ Global flags (Section 1.1) are resolved by `$std::devtools::cli::CliParser` usin
 | 4 | `$profiles` entry in `registrar.pkg.yml` | Selected by `--profile` or `VETRA_PROFILE` |
 | 5 | Built-in default (Section 1.1) | e.g. `$dev`, `auto` threads |
 
-- A flag given twice is a parse error (`ERR_CLI_001`, exit `2`) except `-v` / `-vv` (cumulative verbosity) and repeatable list flags (`--cross-arch=a,b`).
-- Unknown flags are never silently ignored (parity with `cargo`/`gcc -Werror=unknown-option`, unlike Python `argparse` default prefix-matching which Vetra forbids): they raise `ERR_CLI_001`.
+- A flag given twice is a parse error (`ERR_CLI_BAD_FLAG`, exit `2`) except `-v` / `-vv` (cumulative verbosity) and repeatable list flags (`--cross-arch=a,b`).
+- Unknown flags are never silently ignored (parity with `cargo`/`gcc -Werror=unknown-option`, unlike Python `argparse` default prefix-matching which Vetra forbids): they raise `ERR_CLI_BAD_FLAG`.
 - `--` terminates flag parsing; every following token is forwarded verbatim as `APP_ARGS` (`vetra run`, `vetra debug`, `vetra profile`).
 
 ### Normative Environment-Variable Overrides (`GAP-CLI-01`)
 | Variable | Equivalent CLI Flag | Semantics & Edge Cases |
 | :--- | :--- | :--- |
-| `VETRA_PROFILE` | `--profile=<name>` | Selects active build profile (`$dev`, `$release`, `$realtime`, `$size_opt`); invalid name raises `ERR_CLI_001` |
+| `VETRA_PROFILE` | `--profile=<name>` | Selects active build profile (`$dev`, `$release`, `$realtime`, `$size_opt`); invalid name raises `ERR_CLI_BAD_FLAG` |
 | `VETRA_TARGET` | `--target=<triple>` | Overrides host/default target triple (e.g. `aarch64-unknown-linux-gnu`, `nvptx64-nvidia-cuda`) |
-| `VETRA_THREADS` | `-j <N>` / `--threads=<N>` | Positive integer or `auto`; `0` or non-numeric raises `ERR_CLI_001` |
+| `VETRA_THREADS` | `-j <N>` / `--threads=<N>` | Positive integer or `auto`; `0` or non-numeric raises `ERR_CLI_BAD_FLAG` |
 | `VETRAC_FLAGS` | Extra `vetrac` flags | Space-separated flags prepended before explicit CLI flags (quoted tokens supported); disallowed inside `__mk_shell_sandbox__` without `$mk_allow_env("VETRAC_FLAGS")` (`ERR_MK_006`) |
 | `VETRA_COLOR` / `NO_COLOR` / `CLICOLOR_FORCE` | `--color=<mode>` | `NO_COLOR` non-empty forces `never` (no-color.org); `CLICOLOR_FORCE` non-zero forces `always`; `VETRA_COLOR` takes `auto\|always\|never`; explicit `--color` still wins |
 | `VETRA_HOME` | — | Toolchain root; default `~/.vetra` (`%LOCALAPPDATA%\\Vetra` on Windows). Holds `bin/`, `cache/`, `registry/`, `config.yml` |
@@ -504,7 +504,7 @@ Global flags (Section 1.1) are resolved by `$std::devtools::cli::CliParser` usin
 | Stream | Content | Rule |
 | :--- | :--- | :--- |
 | `stdout` | Command result data (`vetra pkg tree`, `vetra doc --open` URL, `vetra completions` script, `vetra translate -o -`) | Machine-parsable; never mixed with diagnostics |
-| `stderr` | Diagnostics, progress, `[ERR_CLI_xxx]` lines, `-v` telemetry | Rendered per `--color` |
+| `stderr` | Diagnostics, progress, `[E#### ERR_CLI_*]` lines, `-v` telemetry | Rendered per `--color` |
 | `--json` | One JSON object per line (JSON Lines) on `stdout` for every diagnostic | Schema: `code`, `severity`, `message`, `file`, `line`, `col`, `help` |
 | `--sarif` | One SARIF v2.1.0 document written at command end | Mutually composable with `--json`; SARIF goes to `--sarif-out` path or `stdout` if omitted |
 
@@ -538,16 +538,16 @@ $fn:"emit_diagnostic_line"(GlobalCliOpts opts, string code, string message) -> v
 ## 5.3 Exit-Code Mapping by Command Group
 | Command Group | Possible Exit Codes | Typical Triggering Diagnostic |
 | :--- | :--- | :--- |
-| `vetra make` / `build` / `vetrac compile` | `0`, `1`, `2`, `3`, `7` | `E0801`–`E0810`, `ERR_MK_*`, `ERR_CLI_004` |
+| `vetra make` / `build` / `vetrac compile` | `0`, `1`, `2`, `3`, `7` | `E0801`–`E0810`, `ERR_MK_*`, `ERR_CLI_BUILD_FILE_MISSING` |
 | `vetra check` / `lint` / `fmt --check` | `0`, `1`, `2` | `E4001`, `ERR_MOD_501`, `E0382` |
 | `vetra test` / `bench` / `fuzz` | `0`, `2`, `4`, `5` | Assertion failure, baseline regression, `$vmem` ECC trap |
 | `vetra run` / `exec` | `0`, application exit code, `5`, `6` | Forwarded from the program's `$main` return value, else runtime trap |
-| `vetra load_from checkpoint` / `checkpoint` | `0`, `6` | `ERR_CLI_019`–`ERR_CLI_030` |
+| `vetra load_from checkpoint` / `checkpoint` | `0`, `6` | `ERR_CLI_CKPT_*` / `ERR_CLI_TTD_*` (`E9248`–`E9261`) |
 | `vetra bootstrap` | `0`, `1`, `7` | `ERR_BOOT_012` |
 | `vetra pkg *` | `0`, `2`, `3`, `8` | Missing `registrar.pkg.yml`, lockfile mismatch (`--frozen-lockfile`) |
 | `vetra fmt --check` / `lint --deny-warnings` / `doc --test` | `0`, `1`, `9`, `11` | Format diff, deny-level lint hit, doctest failure |
 | `vetra fuzz` | `0`, `10`, `5` | Crash artifact written / `$vmem` ECC trap during fuzzing |
-| `vetra clean` / `explain` / `env` / `version` / `metadata` / `repl` / `install` / `uninstall` / `completions` | `0`, `2`, `3`, `8` | `ERR_CLI_001` on unknown code/shell, `ERR_CLI_035` for `install` conflicts |
+| `vetra clean` / `explain` / `env` / `version` / `metadata` / `repl` / `install` / `uninstall` / `completions` | `0`, `2`, `3`, `8` | `ERR_CLI_BAD_FLAG` on unknown code/shell, `ERR_CLI_INSTALL_CONFLICT` for `install` conflicts |
 
 - Exit code of `vetra run` is the `int32` returned by the user's `$main` / `main` truncated to `0`–`127`; values `128`+ are reserved for POSIX signal termination (`128 + signo`), identical to the C/`bash` convention.
 - **Abort-Panic & Hardware-Trap Exit Status (`GAP-CLI-02`)**: A `$panic` compiled with `-C panic=abort` (`UD2` on x86-64, `UDF` on ARM64) is bridged by `$std::errors` / `$std::interrupts` (`IsrErrorBridge`) to `SIGABRT` (`signo = 6`), producing exit code **`134`** (`128 + SIGABRT`). Other fatal hardware traps follow `128 + signo` (`SIGILL` -> `132`, `SIGFPE` -> `136`, `SIGSEGV` -> `139`).
@@ -598,7 +598,7 @@ $export: { main }
 - **Process-Spawn Signature Alignment (`GAP-CLI-05`)**: `$std::process::run(cmd: string) -> int32` and `$std::process::run_capture(cmd: string) -> Result[ProcessOutput, ProcessError]` are canonically specified in [`std-process-library.md`](../std/systems/std-process-library.md) (§2).
 
 ## 5.6 Testing the CLI
-- **Argument-parser tests**: table-driven cases for every flag in 1.1, including duplicate, unknown, and `--` forwarding (`ERR_CLI_001`, exit `2`).
+- **Argument-parser tests**: table-driven cases for every flag in 1.1, including duplicate, unknown, and `--` forwarding (`ERR_CLI_BAD_FLAG`, exit `2`).
 - **Exit-code tests**: each row of 1.2 must have at least one `vetra test` case asserting the exact status.
 - **Golden diagnostics**: `--json` output for `E0801`–`E0810` fixtures is compared byte-for-byte; `--sarif` output validated against the SARIF 2.1.0 schema.
 - **Completions tests**: `vetra completions <shell>` output must be idempotent and must list every command in Section 2.
@@ -674,7 +674,7 @@ Configuration (as distinct from flags/env, Section 5.1) merges, lowest to highes
 | `cache.max_size` | size | `10GiB` | `vetra pkg cache gc` threshold |
 | `alias.<name>` | string | none | `alias.b: "build --profile=$release"` (cargo alias parity); cannot shadow built-ins |
 
-An unknown key is `W_CLI_UNKNOWN_CONFIG` (warning) in `.vetra/config.yml`, error (`ERR_CLI_001`) via `--config`.
+An unknown key is `W_CLI_UNKNOWN_CONFIG` (warning) in `.vetra/config.yml`, error (`ERR_CLI_BAD_FLAG`) via `--config`.
 
 ```vetra
 # Worked example: key-wise merge of two config layers with the "+key" list-append rule.
@@ -712,34 +712,152 @@ $test: "config_merge_append_and_replace" {
 
 ## 6.3 Diagnostics Schema (`--json` / `--sarif`)
 JSON Lines record (`--json`), one object per diagnostic, keys always emitted in this order:
-`code` (registry code `E####` or tag), `severity` (`error|warning|note|help`), `message`, `file`, `line`, `col`, `end_line`, `end_col`, `help` (optional fix-it text), `fixits` (array of `{file, start, end, replacement, applicability}` with `applicability in machine-applicable|maybe-incorrect|has-placeholders`), `related` (array of `{file,line,col,message}`), `rule` (lint rule id or `null`), `package`, `target`. `--message-format=short` prints `file:line:col: severity[code]: message` (gcc `-fdiagnostics-format=text` / `-fno-diagnostics-show-caret` parity). SARIF mapping: `code` -> `result.ruleId`; `severity` -> `result.level` (`error`/`warning`/`note`); `file/line/col` -> `physicalLocation.region`; `fixits` -> `result.fixes[]`; each registry code appears once in `tool.driver.rules[]` with the `vetra explain` text as `fullDescription`.
+`code` (registry code `E####` or the `CliToolError` variant name), `error_id` (numeric code, `E####` or `E1-#########`; equals `code` for registry codes), `severity` (`error|warning|note|help`), `message`, `file`, `line`, `col`, `end_line`, `end_col`, `help` (optional fix-it text), `fixits` (array of `{file, start, end, replacement, applicability}` with `applicability in machine-applicable|maybe-incorrect|has-placeholders`), `related` (array of `{file,line,col,message}`), `rule` (lint rule id or `null`), `package`, `target`. `--message-format=short` prints `file:line:col: severity[code]: message` (gcc `-fdiagnostics-format=text` / `-fno-diagnostics-show-caret` parity). SARIF mapping: `code` -> `result.ruleId`; `severity` -> `result.level` (`error`/`warning`/`note`); `file/line/col` -> `physicalLocation.region`; `fixits` -> `result.fixes[]`; each registry code appears once in `tool.driver.rules[]` with the `vetra explain` text as `fullDescription`.
 
 Streams: with `--json`, **no** non-JSON text is written to `stdout` (progress goes to `stderr` and is suppressed when `stderr` is not a TTY); a final record `{"event":"summary","errors":N,"warnings":M,"exit":K}` is always the last line so consumers can detect truncation.
 
-## 6.4 Registered CLI Diagnostic Tags (this document's range)
-Complete tag ranges across the three CLI docs: `ERR_CLI_001`–`003` flags/commands/manifest ([`vetra-makefile-and-build-system.md`](vetra-makefile-and-build-system.md) §5), `004`–`018` build/make, `019`–`032` run/debug/checkpoint ([`vetra-debug-execute-and-checkpoint-cli.md`](vetra-debug-execute-and-checkpoint-cli.md) §5), and the following, allocated by this document (`033`–`060`; `045`–`060` reserved for future project/pkg commands and must not be reused):
+## 6.4 `CliToolError`: the Registered CLI Diagnostic Codes
+The tool-level diagnostics of the three CLI documents are **one numeric `$enum`**, `CliToolError`, declared here once (owner decision R3; allocation rules and the registry row are in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.15). It owns the slice `E9230..E9269` of the toolchain block (40 codes) and, because the three documents define **60 distinct conditions**, the first 20 codes of its overflow band `E1-923000000..E1-923000019` (the mirror of `lo = 9230`, registry §8.5.6); the underlying type is therefore `u64`. The other two CLI documents ([`vetra-makefile-and-build-system.md`](vetra-makefile-and-build-system.md) §5.2, [`vetra-debug-execute-and-checkpoint-cli.md`](vetra-debug-execute-and-checkpoint-cli.md) §9.1) and every other document refer to the variants by name (`CliToolError::ERR_CLI_BAD_FLAG`, printed `[E9230] ERR_CLI_BAD_FLAG`; an overflow variant prints `[E1-923000008] ERR_CLI_PACKAGE_NAME_INVALID`).
 
-| Tag | Condition | Exit |
-| :--- | :--- | :-: |
-| `ERR_CLI_033` | Invalid package/project name (reserved `$`-keyword, dunder-shaped name, bad characters, length > 64) | `2` |
-| `ERR_CLI_034` | `vetra new` target directory exists and is non-empty | `2` |
-| `ERR_CLI_035` | `vetra install` binary-name collision without `--force`, or `uninstall` of a package not in `.install.yml` | `2` |
-| `ERR_CLI_036` | `vetra fmt`/`lint --fix` refused: dirty working tree without `--allow-dirty` | `2` |
-| `ERR_CLI_037` | `vetra pkg publish` rejected: path-only dependency, missing `$license`, or dirty tree without `--allow-dirty` | `3` |
-| `ERR_CLI_038` | `vetra pkg add` version requirement unsatisfiable (no version matches `^req` in any registry index) | `3` |
-| `ERR_CLI_039` | `vetra pkg audit` advisory at or above `--deny` severity | `1` |
-| `ERR_CLI_040` | Registry unreachable after `net.retries` attempts | `8` |
-| `ERR_CLI_041` | `--offline`: required package missing from cache | `8` |
-| `ERR_CLI_042` | `--locked`/`--frozen`: `pkg.lock` would change | `3` |
-| `ERR_CLI_043` | Registry/index signature or archive content-hash mismatch | `8` |
-| `ERR_CLI_044` | Archive extraction rejected (path traversal, absolute path, symlink escape, decompression bomb ratio > 1000:1) | `8` |
+```vetra
+@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")
+$enum: CliToolError : u64 {
+    ERR_CLI_BAD_FLAG = 9230,                                  # ERR_CLI_001
+    ERR_CLI_UNKNOWN_COMMAND = 9231,                           # ERR_CLI_002
+    ERR_CLI_MANIFEST_INVALID = 9232,                          # ERR_CLI_003
+    ERR_CLI_BUILD_FILE_MISSING = 9233,                        # ERR_CLI_004
+    ERR_CLI_BAD_CODEGEN_OPTION = 9234,                        # ERR_CLI_005
+    ERR_CLI_DEPENDS_CYCLE = 9235,                             # ERR_CLI_006
+    ERR_CLI_INCLUDE_CYCLE = 9236,                             # ERR_CLI_007
+    ERR_CLI_RULE_FAILED = 9237,                               # ERR_CLI_008
+    ERR_CLI_RULE_SIGNALED = 9238,                             # ERR_CLI_009
+    ERR_CLI_BAD_TARGET_TRIPLE = 9239,                         # ERR_CLI_010
+    ERR_CLI_BAD_EMIT_KIND = 9240,                             # ERR_CLI_011
+    ERR_CLI_OUTPUT_PATH_INVALID = 9241,                       # ERR_CLI_012
+    ERR_CLI_BOOTSTRAP_STAGE_MISMATCH = 9242,                  # ERR_CLI_013
+    ERR_CLI_NONDETERMINISTIC_BUILD = 9243,                    # ERR_CLI_014
+    ERR_CLI_WORKSPACE_MEMBER_MISSING = 9244,                  # ERR_CLI_015
+    ERR_CLI_UNKNOWN_PRINT_KEY = 9245,                         # ERR_CLI_016
+    ERR_CLI_BAD_MESSAGE_FORMAT = 9246,                        # ERR_CLI_017
+    ERR_CLI_SYSROOT_INVALID = 9247,                           # ERR_CLI_018
+    ERR_CLI_CKPT_BAD_TARGET = 9248,                           # ERR_CLI_019
+    ERR_CLI_CKPT_SLOT_NOT_FOUND = 9249,                       # ERR_CLI_020
+    ERR_CLI_CKPT_HEADER_INVALID = 9250,                       # ERR_CLI_021
+    ERR_CLI_CKPT_TTL_EXPIRED = 9251,                          # ERR_CLI_022
+    ERR_CLI_CKPT_QUOTA_EXCEEDED = 9252,                       # ERR_CLI_023
+    ERR_CLI_CKPT_AEAD_MISMATCH = 9253,                        # ERR_CLI_024
+    ERR_CLI_CKPT_IMPORT_CONFLICT = 9254,                      # ERR_CLI_025
+    ERR_CLI_CKPT_RESTORE_CORRUPT = 9255,                      # ERR_CLI_026
+    ERR_CLI_TTD_TRACE_INVALID = 9256,                         # ERR_CLI_027
+    ERR_CLI_CKPT_MIGRATION_FAILED = 9257,                     # ERR_CLI_028
+    ERR_CLI_TTD_OUT_OF_WINDOW = 9258,                         # ERR_CLI_029
+    ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS = 9259,                    # ERR_CLI_030
+    ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED = 9260,                  # ERR_CLI_031
+    ERR_CLI_TTD_RING_UNAVAILABLE = 9261,                      # ERR_CLI_032
+    ERR_CLI_EXEC_BINARY_INVALID = 9262,                       # ERR_CLI_033 (debug doc)
+    ERR_CLI_RUN_TARGET_AMBIGUOUS = 9263,                      # ERR_CLI_034 (debug doc)
+    ERR_CLI_BAREMETAL_NOT_RUNNABLE = 9264,                    # ERR_CLI_035 (debug doc)
+    ERR_CLI_TARGET_NO_EMULATION = 9265,                       # ERR_CLI_036 (debug doc)
+    ERR_CLI_CWD_INVALID = 9266,                               # ERR_CLI_037 (debug doc)
+    ERR_CLI_CLONES_OUT_OF_RANGE = 9267,                       # ERR_CLI_038 (debug doc)
+    ERR_CLI_COEXEC_UNKNOWN_TOKEN = 9268,                      # ERR_CLI_039 (debug doc)
+    ERR_CLI_TC_QOS_INVALID = 9269,                            # ERR_CLI_040 (debug doc)
+    ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR = E1-923000000,         # ERR_CLI_041 (debug doc)
+    ERR_CLI_STRICT_DEVICE_ABSENT = E1-923000001,              # ERR_CLI_042 (debug doc)
+    ERR_CLI_STRICT_CKPT_ZONE_ABSENT = E1-923000002,           # ERR_CLI_043 (debug doc)
+    ERR_CLI_STRICT_ECC_UNAVAILABLE = E1-923000003,            # ERR_CLI_044 (debug doc)
+    ERR_CLI_DEBUG_SESSION_DENIED = E1-923000004,              # ERR_CLI_045 (debug doc)
+    ERR_CLI_PROFILE_CONFIG_INVALID = E1-923000005,            # ERR_CLI_046 (debug doc)
+    ERR_CLI_RESTORE_TIMEOUT = E1-923000006,                   # ERR_CLI_047 (debug doc)
+    ERR_CLI_PRUNE_REFUSED_LIVE_SLOT = E1-923000007,           # ERR_CLI_048 (debug doc)
+    ERR_CLI_PACKAGE_NAME_INVALID = E1-923000008,              # ERR_CLI_033 (architecture doc)
+    ERR_CLI_NEW_TARGET_EXISTS = E1-923000009,                 # ERR_CLI_034 (architecture doc)
+    ERR_CLI_INSTALL_CONFLICT = E1-923000010,                  # ERR_CLI_035 (architecture doc)
+    ERR_CLI_DIRTY_TREE_REFUSED = E1-923000011,                # ERR_CLI_036 (architecture doc)
+    ERR_CLI_PUBLISH_REJECTED = E1-923000012,                  # ERR_CLI_037 (architecture doc)
+    ERR_CLI_PKG_ADD_UNSATISFIABLE = E1-923000013,             # ERR_CLI_038 (architecture doc)
+    ERR_CLI_AUDIT_ADVISORY = E1-923000014,                    # ERR_CLI_039 (architecture doc)
+    ERR_CLI_REGISTRY_UNREACHABLE = E1-923000015,              # ERR_CLI_040 (architecture doc)
+    ERR_CLI_OFFLINE_CACHE_MISS = E1-923000016,                # ERR_CLI_041 (architecture doc)
+    ERR_CLI_LOCKFILE_WOULD_CHANGE = E1-923000017,             # ERR_CLI_042 (architecture doc)
+    ERR_CLI_REGISTRY_SIGNATURE_MISMATCH = E1-923000018,       # ERR_CLI_043 (architecture doc)
+    ERR_CLI_ARCHIVE_REJECTED = E1-923000019                   # ERR_CLI_044 (architecture doc)
+}
+```
+
+**Legacy ordinals.** The former string tags `ERR_CLI_001`..`ERR_CLI_048` (and the architecture document's own `033`..`044`) are **documented aliases** of the variants, kept in the *Legacy tag* column; they are names only (error document §8.9) and are not accepted by the compiler. The makefile document used `001`..`018`, the debug document `019`..`048`, and the architecture document reused `033`..`044` with different meanings; the variant name is authoritative, so the ordinal is qualified by its document where the two collide. The reservations `ERR_CLI_045`..`060` (architecture) and `049`..`079` (debug) are dropped: a new CLI condition takes the next free overflow code `E1-923000020`... through a registry change. `ERR_MK_*` (makefile) and `ERR_BOOT_*` (bootstrap) stay symbolic names without codes (registry §8.9, R3-REG-08); `CliError` (`E10540..E10559`) stays the library-level enum of `$std::devtools::cli`.
+
+| Code | Variant | Legacy tag (alias) | Source doc | Condition | Exit |
+| :-- | :-- | :-- | :-- | :-- | :-: |
+| `E9230` | `ERR_CLI_BAD_FLAG` | `ERR_CLI_001` | makefile | Invalid, repeated or unknown CLI flag; bad flag value | 2 |
+| `E9231` | `ERR_CLI_UNKNOWN_COMMAND` | `ERR_CLI_002` | makefile | Unknown command or subcommand | 2 |
+| `E9232` | `ERR_CLI_MANIFEST_INVALID` | `ERR_CLI_003` | makefile + architecture | Malformed, unreadable or not-found `registrar.pkg.yml` (workspace discovery failed) | 3 |
+| `E9233` | `ERR_CLI_BUILD_FILE_MISSING` | `ERR_CLI_004` | makefile | Missing `.vtramk` file, non-`.vtramk` extension on `-f`, ambiguous `*.vtramk`, unknown `$mk_target` | 3 |
+| `E9234` | `ERR_CLI_BAD_CODEGEN_OPTION` | `ERR_CLI_005` | makefile | Invalid `-O` / `--lto` / `-C key=value` or incompatible `--sanitize` combination | 2 |
+| `E9235` | `ERR_CLI_DEPENDS_CYCLE` | `ERR_CLI_006` | makefile | Cyclic `$mk_depends` | 1 |
+| `E9236` | `ERR_CLI_INCLUDE_CYCLE` | `ERR_CLI_007` | makefile | Cyclic `$mk_include` chain | 1 |
+| `E9237` | `ERR_CLI_RULE_FAILED` | `ERR_CLI_008` | makefile | Rule failed (non-zero exit) | 1 |
+| `E9238` | `ERR_CLI_RULE_SIGNALED` | `ERR_CLI_009` | makefile | Rule terminated by signal | 1 |
+| `E9239` | `ERR_CLI_BAD_TARGET_TRIPLE` | `ERR_CLI_010` | makefile | Bad `--target` / `--cross-arch` triple or unsupported ISA | 2 |
+| `E9240` | `ERR_CLI_BAD_EMIT_KIND` | `ERR_CLI_011` | makefile | Bad `--emit` kind or kind not valid for the target | 2 |
+| `E9241` | `ERR_CLI_OUTPUT_PATH_INVALID` | `ERR_CLI_012` | makefile | Output path unwritable, or `-o` is a file with several `--emit` kinds | 2 |
+| `E9242` | `ERR_CLI_BOOTSTRAP_STAGE_MISMATCH` | `ERR_CLI_013` | makefile | Bootstrap stage-N / stage-N+1 compiler hashes differ | 7 |
+| `E9243` | `ERR_CLI_NONDETERMINISTIC_BUILD` | `ERR_CLI_014` | makefile | `--deterministic` produced different bytes twice | 7 |
+| `E9244` | `ERR_CLI_WORKSPACE_MEMBER_MISSING` | `ERR_CLI_015` | makefile | `--workspace` member listed but missing on disk | 3 |
+| `E9245` | `ERR_CLI_UNKNOWN_PRINT_KEY` | `ERR_CLI_016` | makefile | Unknown `vetrac print` key | 2 |
+| `E9246` | `ERR_CLI_BAD_MESSAGE_FORMAT` | `ERR_CLI_017` | makefile | Unknown `--message-format` / `--error-format` | 2 |
+| `E9247` | `ERR_CLI_SYSROOT_INVALID` | `ERR_CLI_018` | makefile | `--sysroot` missing or lacks target libc/runtime stubs | 3 |
+| `E9248` | `ERR_CLI_CKPT_BAD_TARGET` | `ERR_CLI_019` | debug | Invalid `load_from` target, missing `<ckpt_id>`, unknown `checkpoint` subcommand | 6 |
+| `E9249` | `ERR_CLI_CKPT_SLOT_NOT_FOUND` | `ERR_CLI_020` | debug | Checkpoint slot not found or already deleted | 6 |
+| `E9250` | `ERR_CLI_CKPT_HEADER_INVALID` | `ERR_CLI_021` | debug | Slot/bundle header invalid (bad magic, unsupported `format_version`, bundle signature failure) | 6 |
+| `E9251` | `ERR_CLI_CKPT_TTL_EXPIRED` | `ERR_CLI_022` | debug | Checkpoint TTL expired and auto-reaped | 6 |
+| `E9252` | `ERR_CLI_CKPT_QUOTA_EXCEEDED` | `ERR_CLI_023` | debug | Checkpoint zone quota exceeded or zone not provisioned (surfaces `E8317`) | 6 |
+| `E9253` | `ERR_CLI_CKPT_AEAD_MISMATCH` | `ERR_CLI_024` | debug | Backend AEAD tag mismatch | 6 |
+| `E9254` | `ERR_CLI_CKPT_IMPORT_CONFLICT` | `ERR_CLI_025` | debug | `checkpoint import`: id collision or bundle epoch older than staged slot | 6 |
+| `E9255` | `ERR_CLI_CKPT_RESTORE_CORRUPT` | `ERR_CLI_026` | debug | Decompression or ECC/CRC32C verification failure (`E8312`/`E8314`) | 6 |
+| `E9256` | `ERR_CLI_TTD_TRACE_INVALID` | `ERR_CLI_027` | debug | `.vttd` trace invalid, truncated or recorded on an incompatible ISA | 6 |
+| `E9257` | `ERR_CLI_CKPT_MIGRATION_FAILED` | `ERR_CLI_028` | debug | Cross-ISA/topology migration failed without `--cpu-fallback` | 6 |
+| `E9258` | `ERR_CLI_TTD_OUT_OF_WINDOW` | `ERR_CLI_029` | debug | TTD `goto`/`rstep` target outside the recorded window | 6 |
+| `E9259` | `ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS` | `ERR_CLI_030` | debug | `--ckpt-ttl` outside `30m`..`7d` | 6 |
+| `E9260` | `ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED` | `ERR_CLI_031` | debug | `--ttl-extend` beyond `7d` from slot creation | 6 |
+| `E9261` | `ERR_CLI_TTD_RING_UNAVAILABLE` | `ERR_CLI_032` | debug | `--ttd` trace ring unavailable on `$baremetal` | 6 |
+| `E9262` | `ERR_CLI_EXEC_BINARY_INVALID` | `ERR_CLI_033 (debug doc)` | debug | `vetra exec` stale/non-Vetra binary or supervisor spawn failure | - |
+| `E9263` | `ERR_CLI_RUN_TARGET_AMBIGUOUS` | `ERR_CLI_034 (debug doc)` | debug | `vetra run` target ambiguous or not found | - |
+| `E9264` | `ERR_CLI_BAREMETAL_NOT_RUNNABLE` | `ERR_CLI_035 (debug doc)` | debug | `--profile=$baremetal` cannot run on a hosted OS | - |
+| `E9265` | `ERR_CLI_TARGET_NO_EMULATION` | `ERR_CLI_036 (debug doc)` | debug | Non-native `--target` without an emulation backend | - |
+| `E9266` | `ERR_CLI_CWD_INVALID` | `ERR_CLI_037 (debug doc)` | debug | `--cwd` missing or inaccessible | - |
+| `E9267` | `ERR_CLI_CLONES_OUT_OF_RANGE` | `ERR_CLI_038 (debug doc)` | debug | `--clones=N` outside `1..=1024` | - |
+| `E9268` | `ERR_CLI_COEXEC_UNKNOWN_TOKEN` | `ERR_CLI_039 (debug doc)` | debug | `--coexec` unknown token | - |
+| `E9269` | `ERR_CLI_TC_QOS_INVALID` | `ERR_CLI_040 (debug doc)` | debug | `--tc-qos` malformed or weights not summing to `100` | - |
+| `E1-923000000` | `ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR` | `ERR_CLI_041 (debug doc)` | debug | `--ckpt-interval` below the `250ms` floor | - |
+| `E1-923000001` | `ERR_CLI_STRICT_DEVICE_ABSENT` | `ERR_CLI_042 (debug doc)` | debug | `--strict`: requested co-execution device class absent | 1 |
+| `E1-923000002` | `ERR_CLI_STRICT_CKPT_ZONE_ABSENT` | `ERR_CLI_043 (debug doc)` | debug | `--strict`: `$boot_hot_ckpt_zone` not provisioned | 5 |
+| `E1-923000003` | `ERR_CLI_STRICT_ECC_UNAVAILABLE` | `ERR_CLI_044 (debug doc)` | debug | `--strict`: requested hardware ECC not available | 5 |
+| `E1-923000004` | `ERR_CLI_DEBUG_SESSION_DENIED` | `ERR_CLI_045 (debug doc)` | debug | `debug --attach/--core/--ckpt` permission or session-open failure | - |
+| `E1-923000005` | `ERR_CLI_PROFILE_CONFIG_INVALID` | `ERR_CLI_046 (debug doc)` | debug | `vetra profile` configuration error or collection failure | - |
+| `E1-923000006` | `ERR_CLI_RESTORE_TIMEOUT` | `ERR_CLI_047 (debug doc)` | debug | Restore pipeline `--timeout` expired | - |
+| `E1-923000007` | `ERR_CLI_PRUNE_REFUSED_LIVE_SLOT` | `ERR_CLI_048 (debug doc)` | debug | `checkpoint prune` refused: slot belongs to a running task | - |
+| `E1-923000008` | `ERR_CLI_PACKAGE_NAME_INVALID` | `ERR_CLI_033 (architecture doc)` | architecture | Invalid package/project name (reserved `$`-keyword, dunder-shaped, bad characters, length > 64) | 2 |
+| `E1-923000009` | `ERR_CLI_NEW_TARGET_EXISTS` | `ERR_CLI_034 (architecture doc)` | architecture | `vetra new` target directory exists and is non-empty | 2 |
+| `E1-923000010` | `ERR_CLI_INSTALL_CONFLICT` | `ERR_CLI_035 (architecture doc)` | architecture | `vetra install` binary-name collision, or `uninstall` of an unknown package | 2 |
+| `E1-923000011` | `ERR_CLI_DIRTY_TREE_REFUSED` | `ERR_CLI_036 (architecture doc)` | architecture | `vetra fmt`/`lint --fix` refused: dirty tree without `--allow-dirty` | 2 |
+| `E1-923000012` | `ERR_CLI_PUBLISH_REJECTED` | `ERR_CLI_037 (architecture doc)` | architecture | `vetra pkg publish` rejected (path-only dependency, missing `$license`, dirty tree) | 3 |
+| `E1-923000013` | `ERR_CLI_PKG_ADD_UNSATISFIABLE` | `ERR_CLI_038 (architecture doc)` | architecture | `vetra pkg add` requirement unsatisfiable | 3 |
+| `E1-923000014` | `ERR_CLI_AUDIT_ADVISORY` | `ERR_CLI_039 (architecture doc)` | architecture | `vetra pkg audit` advisory at or above `--deny` severity | 1 |
+| `E1-923000015` | `ERR_CLI_REGISTRY_UNREACHABLE` | `ERR_CLI_040 (architecture doc)` | architecture | Registry unreachable after `net.retries` attempts | 8 |
+| `E1-923000016` | `ERR_CLI_OFFLINE_CACHE_MISS` | `ERR_CLI_041 (architecture doc)` | architecture | `--offline`: required package missing from cache | 8 |
+| `E1-923000017` | `ERR_CLI_LOCKFILE_WOULD_CHANGE` | `ERR_CLI_042 (architecture doc)` | architecture | `--locked`/`--frozen`: `pkg.lock` would change | 3 |
+| `E1-923000018` | `ERR_CLI_REGISTRY_SIGNATURE_MISMATCH` | `ERR_CLI_043 (architecture doc)` | architecture | Registry/index signature or archive content-hash mismatch | 8 |
+| `E1-923000019` | `ERR_CLI_ARCHIVE_REJECTED` | `ERR_CLI_044 (architecture doc)` | architecture | Archive extraction rejected (path traversal, absolute path, symlink escape, decompression bomb) | 8 |
+
+`--json` records print the numeric `error_id` next to the variant name (`"code":"ERR_CLI_BAD_FLAG","error_id":"E9230"`); the exit status column is the mapping of Section 1.2.
 
 ## 6.5 Edge Cases & Normative Behaviours
-1. **Workspace discovery**: with no `--workspace`, the CLI searches `registrar.pkg.yml` in the current directory and then every ancestor up to the filesystem root or the first directory containing a `.git`/`.vetra-root` marker; not found is `ERR_CLI_003` / exit `3`.
-2. **Duplicate flags** across `--flag` and `VETRA_*` are not duplicates: env is a lower layer. Two occurrences of the same CLI flag are `ERR_CLI_001` (Section 5.1).
+1. **Workspace discovery**: with no `--workspace`, the CLI searches `registrar.pkg.yml` in the current directory and then every ancestor up to the filesystem root or the first directory containing a `.git`/`.vetra-root` marker; not found is `ERR_CLI_MANIFEST_INVALID` / exit `3`.
+2. **Duplicate flags** across `--flag` and `VETRA_*` are not duplicates: env is a lower layer. Two occurrences of the same CLI flag are `ERR_CLI_BAD_FLAG` (Section 5.1).
 3. **Abbreviations**: long-option prefix abbreviation (`--prof` for `--profile`) is rejected (Python `argparse allow_abbrev` is disabled); only the documented short flags exist.
-4. **Argument files**: `@file` expansion (gcc/javac `@argfile`) is supported **only** as the sole argument form `vetra @args.txt` (one argument per line, `#` comments); mixed use is `ERR_CLI_001`.
-5. **Non-UTF-8 arguments** (Unix): preserved as `bytes`-backed `OsString`; only flags whose value must be text (`--profile`, `--target`) reject them (`ERR_CLI_001`).
+4. **Argument files**: `@file` expansion (gcc/javac `@argfile`) is supported **only** as the sole argument form `vetra @args.txt` (one argument per line, `#` comments); mixed use is `ERR_CLI_BAD_FLAG`.
+5. **Non-UTF-8 arguments** (Unix): preserved as `bytes`-backed `OsString`; only flags whose value must be text (`--profile`, `--target`) reject them (`ERR_CLI_BAD_FLAG`).
 6. **Concurrency**: two concurrent `vetra pkg sync` in one workspace serialise through an advisory lock file `target/.vetra-lock` (`flock`/`LockFileEx`); the loser waits with a `Deadline` of `net.timeout` and prints "Blocking waiting for file lock" at `-v`.
 7. **Determinism**: given identical `pkg.lock`, sources, `--profile`, `--target`, `--mcpu` and toolchain version, `vetra build` output is bit-identical (timestamps zeroed, canonical symbol/section order — the same property enforced by bootstrap `Stage 2 == Stage 3`).
 8. **Interrupt handling**: the first `SIGINT`/`SIGTERM` requests cooperative cancellation (`CancelToken`, `$intr` top-half ISR ack is the only `SYNC-GATE`); a second `SIGINT` within 2 s aborts with exit `130` without waiting for cleanup.
@@ -755,7 +873,7 @@ Complete tag ranges across the three CLI docs: `ERR_CLI_001`–`003` flags/comma
 | `sys.exit(code)` | `std::process::exit` | `System.exit` | `exit()` | `$ret int32` from `main`; no `exit` that skips `$defer`/destructors |
 
 ## 6.7 Gaps Logged for This Document
-> **PENDING CONVENTION (R2-A1-01)**: the CLI application's own `ERR_CLI_*` / `ERR_MK_*` / `ERR_BOOT_*` tags have no registry band; they are specified as string tags. Proposed: allocate `E9230..E9269` (toolchain engines band `E9200-E9299`) for a `$enum: VetraCliTag` with `@error_band("E9230..E9269")` so `--json` can emit a numeric `error_id` next to the tag. Until allocated, tags remain strings and `CliError` (`E10540..E10559`) remains the library-level enum.
+> **RESOLVED (R2-A1-01, owner decision R3)**: the CLI tags are the numeric `$enum` `CliToolError` in `E9230..E9269` plus its overflow band (Section 6.4); `--json` emits the numeric `error_id` next to the variant name. `ERR_MK_*` and `ERR_BOOT_*` stay names; `CliError` (`E10540..E10559`) remains the library-level enum.
 
 > **PENDING CONVENTION (R2-A1-02)**: `$std::devtools::cli::CliParser` accessors used in the dispatcher (`get_or`, `flag`, `count`, `trailing_passthrough`) and `$std::fs::which` are used with the signatures shown here; the library spec should add them to its `ParsedMatches` listing. This is a library alignment, not a language change.
 

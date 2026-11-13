@@ -1,5 +1,6 @@
 # END-TO-END WEIGHTS UPDATE & BACKPROPAGATION ENGINE SPECIFICATION
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](../std/ml-dl/std-dl-library.md).
 - **NOTE**: This specification defines Vetra's native **Weights Update & Backpropagation Engine**, spanning automatic differentiation (VJP/JVP), traditional backpropagation drawback mitigations, modern curvature-aware optimizers, gradient clipping, sublinear/O(1) activation checkpointing & reversible blocks, unlocked Synthetic Gradients (`DNI`), weight-symmetry-free Feedback Alignment (`FA`/`DFA`/`DTP`), Hinton's **Forward-Forward (`FF`)** dual-pass algorithm, Predictive Coding, Equilibrium Propagation, Phase-0 `__wube_*__` startup JIT initialization, and **Vetra `$vmem` optimization scenarios**.
 - **NOTE**: All tensor/gradient/updation containers enforce Vetra's **9-Member Parametric Training Family** (**`$param`**, **`$pbuf`**, **`$preg`**, **`$plist`**, **`$pdict`**, **`$pshard`**, **`$pslice`**, **`$parray`**, and **`$ppl` / `$parampipeline`**). Computing gradients or applying weight updates on any non-parametric container fails compilation (`E6001` `ERR_NON_PARAMETRIC_GRAD_CONTAINER`), and non-parametric captures inside `$ppl` are forced `$static` (`E6002`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Top-level **Phase-0 engine dunders (`__wube_*__`)** execute **before** AST compilation and runtime step `0` to pre-initialize JIT kernels and `$vmem` arenas per [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) — **100% forbidden inside functions, routines, classes, structs, traits, or `$export`** (`E0801`–`E0808`) and, per the dunder conventions, permitted only in the package root entry file (`src/main.vtra` / `src/lib.vtra`). Class internal methods/fields strictly use anti-dunder visibility sigils (**`$_`**, **`_$`** , **`$_..._$`**).
@@ -168,7 +169,7 @@ $cls: "ResidualGradientHighway" {
     $field: ResidualHighwayConfig config;
     $field: $param[float32] gate_alpha;  # Active trainable scalar (ReZero) or vector (LayerScale)
     $mtd: "new"(ResidualHighwayConfig cfg, usize hidden_dim) -> ResidualGradientHighway;
-    $mtd: "forward"(&$preg[float32] residual_x, &$preg[float32] branch_fx) -> $preg[float32];
+    $mtd: $fw(&$preg[float32] residual_x, &$preg[float32] branch_fx) -> $preg[float32];
     $mtd: "guaranteed_min_jacobian_singular_value"() -> float64;
 }
 
@@ -222,7 +223,7 @@ User-defined differentiable ops implement `$trait: CustomVjp`, which is a librar
 
 ```vetra
 $trait: CustomVjp[In, Out] {
-    $fn:"forward"($ref In x, $mut_ref SaveCtx ctx) -> Out;
+    $mtd: $fw($ref In x, $mut_ref SaveCtx ctx) -> Out;
     $fn:"backward"($ref SaveCtx ctx, $ref Out grad_out) -> In;     # returns grad wrt x
     $fn:"jvp"($ref In x, $ref In tangent) -> Option[Out];          # optional forward-mode rule
 }
@@ -230,7 +231,7 @@ $trait: CustomVjp[In, Out] {
 $cls: "ClampSte" {
     $field: float32 lo;
     $field: float32 hi;
-    $mtd: "forward"(&$preg[float32] x, $mut_ref SaveCtx ctx) -> $preg[float32] {
+    $mtd: $fw(&$preg[float32] x, $mut_ref SaveCtx ctx) -> $preg[float32] {
         ctx.save(x);
         $ret x.clamp($cslf.lo, $cslf.hi);
     }
@@ -463,7 +464,7 @@ $cls: "ReversibleResidualBlock" {
     $field: Any g_branch;
 
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleResidualBlock;
-    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: $fw(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
     $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 ```

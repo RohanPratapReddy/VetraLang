@@ -901,7 +901,7 @@ $fn:"simd_fast_path"(Arr[float32:64] buf) -> float32 {
 3. **`$rtti: false` Enforcement**: In `realtime` and `size_opt` profiles (`$rtti: false`), any dynamic `$typeid(*poly_ref)` or `$dyn_cast` triggers `E1488`; compile-time `$type_traits` and `type_name_of[T]()` remain valid.
 4. **Zero-Allocation Enforcement**: Under `$zero_allocation: true`, any call that lowers to dynamic `$vmem` heap allocation (instead of stack, `$rodata`, or pre-allocated arena) fails compilation.
 5. **Untaken `@cfg` vs `$if*`**: Tokens inside an untaken `$if*`..`$endif` block are skipped lexically (allowing references to platform-specific types that do not exist on the host); tokens inside `@cfg(...)` must still parse syntactically.
-6. **Profile-key typos**: an unknown `$profile` key is a diagnostic naming the nearest valid key (`ERR_CLI_005`, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)); keys are never silently ignored.
+6. **Profile-key typos**: an unknown `$profile` key is a diagnostic naming the nearest valid key (`ERR_CLI_BAD_CODEGEN_OPTION`, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)); keys are never silently ignored.
 7. **Profile versus `@cfg(profile = "...")`**: `@cfg(profile = "x")` is true only for the *active* profile name, not for profiles it inherits from (`@cfg(profile = "dev")` is false in `test`); use `@cfg(test)` for test-only code and an explicit `any(profile = "dev", profile = "test")` otherwise.
 8. **Profile and ABI**: changing `$panic` between `unwind` and `abort`, `$rtti`, or `$overflow_checks` changes generated code but never the data layout or exported symbol names; mixing crates compiled with different `$panic` settings links only if the callee's strategy is `abort` or both are `unwind` (otherwise `E9200`-range toolchain diagnostic at link time).
 9. **Directive scope**: attributes and `$if*` directives are not inherited by macro-like `$@derive` expansions; the generated items are gated by the attribute on the `$@derive` target itself.
@@ -966,7 +966,7 @@ Complementing `$test` and `$bench`, Vetra provides two built-in verification dir
 
 ### Rules & Edge Cases (`GAP-SD-03`)
 - **Profile Gating**: Both `$fuzz` and `$kat` are stripped from `release`, `realtime`, and `size_opt` binaries unless `--cfg test` is active (zero binary footprint in production).
-- **Missing Vector File**: If `vectors: "path.rsp"` cannot be resolved or fails schema parsing, `vetra test` fails with `ERR_CLI_004` / `E8600`-range file-format diagnostic rather than silently skipping the suite.
+- **Missing Vector File**: If `vectors: "path.rsp"` cannot be resolved or fails schema parsing, `vetra test` fails with `ERR_CLI_BUILD_FILE_MISSING` / `E8600`-range file-format diagnostic rather than silently skipping the suite.
 - **Pure-Vetra Example**:
 
 ```vetra
@@ -1034,7 +1034,7 @@ Upstream coverage: C `#pragma STDC FENV_ACCESS` (-> scoped `$fenv`), C++ `<cfenv
 | Input type | `Slice[uint8] data` (bounded by `max_len`, default `4096`) | `KatRecord` (`id`, `line`, `bytes(name) -> Bytes`, `expect_fail() -> bool`; further accessors **PENDING R2-A4-12**) |
 | Determinism | seeded; the same seed and corpus give the same input stream; crash inputs are minimised then stored at `tests/fuzz/artifacts/<name>/` | order of file |
 | Failure | panic, sanitizer report, `$vmem` leak, timeout (default 10 s/iteration) | any `$std::testing` assertion failure, reported with `id` and source line |
-| Errors | missing/invalid vector file: `ERR_CLI_004` / `E8600`-range file-format diagnostic | same |
+| Errors | missing/invalid vector file: `ERR_CLI_BUILD_FILE_MISSING` / `E8600`-range file-format diagnostic | same |
 
 ### b. Upstream map
 | Tool / concept | Vetra |

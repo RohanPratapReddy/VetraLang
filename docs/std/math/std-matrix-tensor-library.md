@@ -184,7 +184,7 @@ $enum: NdDType : uint8 {
     StructuredVoid = 22, ObjectRef = 23
 }
 
-@error_band("E13710..E13729", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: ErrMode : uint8 { Ignore = 0, Warn = 1, Raise = 2, Call = 3, Print = 4, Log = 5 }
 
 $struct: FloatInfo {

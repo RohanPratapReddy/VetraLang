@@ -351,7 +351,7 @@ $struct: CanStatistics {
     u64 crc_errors;
 }
 
-@error_band("E13750..E13769", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: CanErrorState { ErrorActive, ErrorPassive, BusOff }
 
 $class: "CanBusController" {

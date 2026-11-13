@@ -95,7 +95,7 @@ Vetra natively bridges **recoverable algebraic return values**, **structured zer
 Every standard and user-defined error implements `$trait: Error` so stack traces, causal chains, formatting, and telemetry extractors operate uniformly without reflection bottlenecks.
 
 ```vetra
-@error_band("E13500..E13519", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: DiagnosticSeverity : uint8 {
     Trace    = 0,
     Info     = 1,
@@ -136,7 +136,7 @@ $struct: StackFrame {
     $field: Option[SourceLocation] location;
 }
 
-@error_band("E13520..E13539", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: BacktraceStatus : uint8 {
     Disabled    = 0,
     CapturedRaw = 1,
@@ -342,7 +342,7 @@ $fn:"current_stack_depth"() -> usize;                               # O(frames);
 
 - `DiagnosticReport::render_ansi` produces the human layout of [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 3.1/3.6 (code header, primary span with caret underline, notes, fix-its, causal chain); colours are suppressed when the sink is not a TTY or `NO_COLOR` is set.
 - `to_json` emits the schema of Section 3.7 of that document (`code`, `severity`, `message`, `span`, `notes`, `suggestions`, `cause`, `backtrace`) with stable key order; `emit` (ASYNC) delivers the report to the configured sink (stderr, file, `--json`/`--sarif`).
-- `DiagnosticSeverity` is a classification, not an error enum (`discr: "external"`).
+- `DiagnosticSeverity` is a classification, not an error enum (exempt from `@error_band`, registry §8.13).
 
 ```vetra
 $fn:"describe_chain_pretty"(&AnyError err) -> String {
@@ -370,7 +370,7 @@ Errors raised by this library itself (not by user code) form one band-mapped enu
 | `Errc` | `E13000..E13199` | offset | Section 8.12 (core-std) | POSIX / `<system_error>` values (Section 5.1) |
 | `ChannelError` | `E13200..E13219` | absolute | Section 8.12 (core-std) | channel faults (Section 8.1) |
 | `VmemErrc` | `E8320..E8339` | absolute | Section 8.12 (`$vmem` band `E8300..E8399`) | `$vmem` tier faults (Section 5.2) |
-| `DiagnosticSeverity`, `BacktraceStatus`, `Result`, `SignalKind` | `E13500..E13579` (20-code slots) | `discr: "external"` | Section 8.13 (provisional bands) | classifications / signal numbers, not error types; discriminants are not registry codes |
+| `DiagnosticSeverity`, `BacktraceStatus`, `Result`, `SignalKind` | none (exempt) | none | registry §8.13 exemption list | classifications / signal numbers, not error types; discriminants are not registry codes |
 | `AuthError`, `ConfigLoadError` | `E60080..E60099`, `E60500..E60519` | absolute | Section 8.10 (documentation examples) | worked examples only (Section 12), never library codes |
 
 ```vetra
@@ -431,7 +431,7 @@ $impl: Option[T] {
     $fn:"replace"(T val) -> Option[T];
 }
 
-@error_band("E13540..E13559", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: Result[T, E] {
     Ok(T),
     Err(E)
@@ -1148,7 +1148,7 @@ $trait: Termination {
     $fn:"report"() -> ExitCode;                      # analogue of Rust Termination
 }
 
-$struct: ExitCode { $field: u8 code; }                   # 0..=255; the sysexits.h registry enum lives in $std::devtools::cli (ExitCode band E13620..E13649)
+$struct: ExitCode { $field: u8 code; }                   # 0..=255; the sysexits.h registry enum lives in $std::devtools::cli (`ExitCode`, an exempt classification enum, registry §8.13)
 
 $impl: ExitCode {
     $fn:"SUCCESS"() -> ExitCode;                          # 0
@@ -1218,7 +1218,7 @@ Bridges asynchronous CPU faults, OS POSIX signals, Windows Structured Exceptions
 | **`STACK_OVERFLOW`** | `SignalKind::StackOverflow`      | Win32 `STATUS_STACK_OVERFLOW`                  | Handled on pre-allocated alt-stack + red-zone   |
 
 ```vetra
-@error_band("E13560..E13579", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: SignalKind : uint16 {
     SegFault          = 11,
     FloatingPoint     = 8,
@@ -1247,7 +1247,7 @@ $fn:"install_alt_stack"(usize bytes) -> Result[$void, SystemError];
 
 ## 7.1 POSIX/Windows Signal Catalogue and Async-Signal Safety
 
-`SignalKind` (registered in the provisional external band; discriminants are the Linux x86-64/AArch64 signal numbers) additionally carries the process-control signals below. Synthetic kinds `StackOverflow = 256` and `GpuDeviceLost = 512` are Vetra-only.
+`SignalKind` (exempt from `@error_band`, registry §8.13; discriminants are the Linux x86-64/AArch64 signal numbers) additionally carries the process-control signals below. Synthetic kinds `StackOverflow = 256` and `GpuDeviceLost = 512` are Vetra-only.
 
 ```vetra
 $enum: SignalControlKind : uint16 {                                  # extra POSIX signals handled through signal_stream (not fault signals)

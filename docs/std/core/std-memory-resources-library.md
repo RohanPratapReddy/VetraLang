@@ -664,7 +664,7 @@ $fn:"build_index"(&mut ArenaAllocator arena) -> Result[u64, MemResError] {
 
 ## 9.2 Error enum `MemResError` (`E14480..E14499`)
 
-> **Registry note (was R2-C6-01)**: band `E14480..E14499` (`MemResError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12. The core-std overflow range `E14000..E14999` holds the C6 libraries (`ConcError E14400..E14419`, `ClibErrorKind E14420..E14439`, `GenericsError E14440..E14459`, `HooksError E14460..E14479`, `MemResError E14480..E14499`) because `E13000..E13999` has no free 20-code slot left.
+> **Registry note (was R2-C6-01)**: band `E14480..E14499` (`MemResError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12. The core-std overflow range `E14000..E14999` holds the C6 libraries (`GenericsError` moved to the compile-time slot `E3800..E3839` by owner decision R3; `ConcError E14400..E14419`, `ClibErrorKind E14420..E14439`, `HooksError E14460..E14479`, `MemResError E14480..E14499`) because `E13000..E13999` has no free 20-code slot left.
 
 ```vetra
 @error_band("E14480..E14499")

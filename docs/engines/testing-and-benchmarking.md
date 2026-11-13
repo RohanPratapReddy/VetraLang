@@ -929,7 +929,7 @@ Running `vetra test --coverage=branch --coverage-min=branch:100` over the module
 
 # 14. TEST-TIME SANITIZERS & INSTRUMENTATION
 
-Selected with `--sanitize=<list>` (build, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)) / `--sanitizer` (fuzz). Each sanitizer is a VIR instrumentation pass plus a runtime library in `$std::testing::sanitize`; none is combinable with `address`+`thread` (rejected by the CLI, `ERR_CLI_005`).
+Selected with `--sanitize=<list>` (build, [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md)) / `--sanitizer` (fuzz). Each sanitizer is a VIR instrumentation pass plus a runtime library in `$std::testing::sanitize`; none is combinable with `address`+`thread` (rejected by the CLI, `ERR_CLI_BAD_CODEGEN_OPTION`).
 
 | Sanitizer | Detects | Mechanism | Overhead | Upstream |
 | :--- | :--- | :--- | :--- | :--- |

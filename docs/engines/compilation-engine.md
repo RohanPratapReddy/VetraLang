@@ -710,7 +710,7 @@ $ vetrac build main.vtra -O3 --lto=thin --deterministic --remap-path-prefix=$PWD
 - `--mcpu=neoverse-v2`: Optimizes for AWS Graviton 4 / ARM Neoverse V2 (enables SVE2).
 - `--mcpu=apple-m3`: Optimizes for Apple Silicon M3/M4 cores.
 - `--mcpu=native`: probes the host (`CPUID` / `ID_AA64*` registers) - **forbidden in `$bootstrap`/`--deterministic` builds** (output would depend on the host).
-- `-C target-feature=+avx512f,-sse4a,+sve2,+sme` / `--mattr` (alias): explicit ISA features; unknown feature names are `ERR_CLI_005`.
+- `-C target-feature=+avx512f,-sse4a,+sve2,+sme` / `--mattr` (alias): explicit ISA features; unknown feature names are `ERR_CLI_BAD_CODEGEN_OPTION`.
 
 ## 10.3 Disassembly & Profiling Inspection
 - `--dump-pipeline-graph`: Visualizes `$pl` / `$pipeline` stages, lowered `$std::flowchart` topologies (Mermaid/DOT/SVG/ASCII), and traffic controller routing matrices.
@@ -1196,10 +1196,10 @@ Compiler-internal helpers are ordinary `$fn`s in `$std::compiler::driver` named 
 
 | Condition | Severity | Required content |
 | :--- | :-: | :--- |
-| Unknown flag | error | flag text + nearest valid flag suggestion (`ERR_CLI_001`) |
+| Unknown flag | error | flag text + nearest valid flag suggestion (`ERR_CLI_BAD_FLAG`) |
 | Unsupported `--target` triple | error | list of supported triples |
 | Phase-0 length/registry violation | error | `E_DUNDER_LENGTH_EXCEEDED` / `E_UNREGISTERED_DUNDER` |
-| Pass pipeline conflict | error | both pass names, bitvector index (`ERR_CLI_005`, invalid `-C`/pass combination) |
+| Pass pipeline conflict | error | both pass names, bitvector index (`ERR_CLI_BAD_CODEGEN_OPTION`, invalid `-C`/pass combination) |
 | Reproducibility violation detected in CI (`--verify-determinism`) | error | first differing section + byte offset (`ERR_MK_027`) |
 | IR verifier failure | ICE | pass name, offending instruction, dump path (`ERR_COMP_IR_VERIFY_FAILED`) |
 | Unreachable relocation target | error | symbol, section, distance, suggested `-C code-model` (`ERR_COMP_RELOC_OVERFLOW`) |

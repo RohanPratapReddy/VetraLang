@@ -168,9 +168,9 @@ $class: "CommandBuilder" {
 ```vetra
 $enum: ShellKind { Bash, Zsh, Fish, PowerShell, Nushell, Elvish }
 
-# sysexits.h parity plus signal/panic conventions. `discr: "external"`: the values below are the
-# protocol numbers (sysexits.h, 128 + signo, Rust panic 101); the band is a nominal registration.
-@error_band("E13620..E13649", discr: "external")
+# sysexits.h parity plus signal/panic conventions. The values below are the
+# protocol numbers (sysexits.h, 128 + signo, Rust panic 101); exempt, no registry band.
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: ExitCode : uint16 {
     OK          = 0,
     GENERAL_ERR = 1,

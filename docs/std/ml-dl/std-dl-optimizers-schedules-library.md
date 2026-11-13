@@ -1,5 +1,6 @@
 # DL PACKAGE MEMBER: OPTIMIZERS, LR SCHEDULERS, SWA/EMA, CALLBACKS & METRICS ($std::dl::optim, lr_scheduler, keras.callbacks, metrics)
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](std-dl-library.md).
 - **NOTE**: Member #3 of the **`std-dl`** Standard Library Package ([`std-dl-library.md`](std-dl-library.md), `$default` scope), backed by numerical step kernels in [`FirstOrderDlOptimizerKernels` / `LrScheduleMathKernels`](../math/std-advmath-roots-optimize-library.md).
 - **NOTE**: **Parametric Container Enforcement**: All optimizers validate via `ParametricGradGuard` that weight targets are **`$param`**, **`$pshard`**, **`$plist`**, or **`$pdict`** and gradient/moment slots are **`$preg`** / **`$pslice`**. Passing plain `$var`/`$buf`/`$reg`/`$arr`/`$list`/`$dict` raises **`NonParametricContainerError`**. Stateful EMA/SWA and Keras `Metric` accumulators reside in **`$pbuf`**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
@@ -204,7 +205,7 @@ $cls: "AdaBelief"        { $mtd: "new"(&$plist[$param[float32]] params, float64 
 $cls: "Adan"             { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-3, (float64, float64, float64) betas <- (0.98, 0.92, 0.99), float64 eps <- 1e-8, float64 weight_decay <- 0.0, bool no_prox <- false) -> Adan; }
 $cls: "Lookahead"        { $mtd: "new"(Optimizer inner, u32 k <- 5u, float64 alpha <- 0.5) -> Lookahead; }                                         # slow weights every k fast steps
 $cls: "ScheduleFreeAdamW"{ $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 2.5e-3, (float64, float64) betas <- (0.9, 0.999), float64 eps <- 1e-8, float64 weight_decay <- 0.0, u32 warmup_steps <- 0u, float64 r <- 0.0, float64 weight_lr_power <- 2.0) -> ScheduleFreeAdamW;
-                           $mtd: "train"() -> void; $mtd: "eval"() -> void; }                                                      # must switch to eval() before evaluating (swaps to the averaged x)
+                           $mtd: "train"() -> void; $mtd: $eval() -> void; }                                                      # must switch to .eval() before evaluating (swaps to the averaged x)
 $cls: "Shampoo"          { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-1, float64 momentum <- 0.0, float64 weight_decay <- 0.0, float64 epsilon <- 1e-4, u32 update_freq <- 1u) -> Shampoo; }       # Kronecker-factored preconditioner
 $cls: "Soap"             { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 3e-3, (float64, float64) betas <- (0.95, 0.95), float64 weight_decay <- 0.01, u32 precondition_frequency <- 10u, usize max_precond_dim <- 10000u) -> Soap; }
 $cls: "Prodigy"          { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1.0, (float64, float64) betas <- (0.9, 0.999), float64 beta3_opt <- 0.0, float64 eps <- 1e-8, float64 weight_decay <- 0.0, float64 d0 <- 1e-6) -> Prodigy; }              # parameter-free LR estimation
@@ -563,7 +564,7 @@ $fn: run_optimized_step(
     $var: CrossEntropyLoss loss_fn <- CrossEntropyLoss::new("mean", 0.0);
 
     opt.zero_grad(true);
-    $var: $preg[float32] logits <- net.forward(x);
+    $var: $preg[float32] logits <- net(x);
     $var: $preg[float32] loss <- loss_fn.call(logits, y);
     loss.backward();
 
@@ -636,7 +637,7 @@ $test: "scheduler_golden_curves" {
 | `keras.optimizers.AdamW(use_ema=True)` | `KerasAdamW` + `KerasOptimizerBase.use_ema <- true` |
 | `callbacks.EarlyStopping(patience=3, restore_best_weights=True)` | `EarlyStopping::new("val_loss", 0.0, 3u, "auto", true)` |
 | `torchmetrics.MetricCollection({...})` | `MetricCollection::new(&metrics, None, None)` |
-| `schedulefree.AdamWScheduleFree` | `ScheduleFreeAdamW` (+ `train()`/`eval()`) |
+| `schedulefree.AdamWScheduleFree` | `ScheduleFreeAdamW` (+ `train()`/`.eval()`) |
 
 ## 3.6 Performance, Platform & Test Guidance
 

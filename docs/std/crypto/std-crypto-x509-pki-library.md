@@ -180,8 +180,8 @@ Note: `load_pem_private_key`'s `unsafe_skip_rsa_key_validation` skips the `p*q =
 ```vetra
 $enum: X509Version { v1, v3 }
 $enum: TLSFeatureType { status_request, status_request_v2 }
-@error_band("E13580..E13599", discr: "external")
-$enum: ReasonFlags : u8 { unspecified = 0, key_compromise = 1, ca_compromise = 2, affiliation_changed = 3, superseded = 4, cessation_of_operation = 5, certificate_hold = 6, remove_from_crl = 8, privilege_withdrawn = 9, aa_compromise = 10 }   # RFC 5280 CRLReason values (7 unused); discr external
+# classification enum — exempt from @error_band (registry §8.13)
+$enum: ReasonFlags : u8 { unspecified = 0, key_compromise = 1, ca_compromise = 2, affiliation_changed = 3, superseded = 4, cessation_of_operation = 5, certificate_hold = 6, remove_from_crl = 8, privilege_withdrawn = 9, aa_compromise = 10 }   # RFC 5280 CRLReason values (7 unused); exempt classification enum
 
 $cls: "ObjectIdentifier" {
     $field: str dotted_string;
@@ -597,8 +597,8 @@ $fn:"load_pem_x509_crl"(&$buf[u8] data) -> Result[CertificateRevocationList, Cry
 $fn:"load_der_x509_crl"(&$buf[u8] data) -> Result[CertificateRevocationList, CryptoError];
 
 # OCSP (RFC 6960)
-@error_band("E13600..E13619", discr: "external")
-$enum: OCSPResponseStatus : u8 { SUCCESSFUL = 0, MALFORMED_REQUEST = 1, INTERNAL_ERROR = 2, TRY_LATER = 3, SIG_REQUIRED = 5, UNAUTHORIZED = 6 }   # RFC 6960 wire values; discr external
+# classification enum — exempt from @error_band (registry §8.13)
+$enum: OCSPResponseStatus : u8 { SUCCESSFUL = 0, MALFORMED_REQUEST = 1, INTERNAL_ERROR = 2, TRY_LATER = 3, SIG_REQUIRED = 5, UNAUTHORIZED = 6 }   # RFC 6960 wire values; exempt classification enum
 $enum: OCSPCertStatus { GOOD, REVOKED, UNKNOWN }
 
 $cls: "SingleResponse" {

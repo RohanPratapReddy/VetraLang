@@ -4,7 +4,7 @@
 - **NOTE**: Reuses `$std::driver::irq::IsrVector` ([`std-driver-library.md`](std-driver-library.md)), `$std::errors::traps::HardwareFault` / `SignalKind` / `CircuitBreaker` / `SupervisionPolicy` ([`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md)), and `$std::kernel::cap::Capability` ([`std-kernel-library.md`](std-kernel-library.md)) without redefining them.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Semicolons (`;`) are optional at balanced end-of-line (`EOL`) boundaries across Compiler, Interpreter, and Debugger, with trailing `;` shown as Best Practice.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$atomic[T]`, `$fn(...)` function types); the old `string`, `Option[T]`, `void`, bare `fn(...)`, `atomic u64` and `$arr[T, N]: name` spellings were normalised, and the non-canonical `$tier1_sram` spelling is replaced by the canonical `$tier0_cache` (the alias table of the containers doc maps `$tier1_sram` to tier 0 on-die SRAM). The legacy struct-style `InterruptError` set `E8201..E8218` is retained as the reserved legacy block; new diagnostics live in the typed enum `InterruptExtError` (`E8240..E8269`, Section 14). The vector enums `X86Vector` and `RiscVExceptionCause` are `discr: "external"` (architectural numbers, not registry codes). **Execution classes** (Hyper-Async contract, full table in Section 10.1): arithmetic/encode/`cli`/`sti`/queue-enqueue operations are `COMPUTE`; controller programming, IPIs with completion, awaiting an interrupt, bottom-half work and test harness calls are `ASYNC` (`$handle[T]`, completion via `$intr`/`$intr_cycle`); the **only SYNC-GATE operations** are the top-half acknowledge/EOI, the descriptor-table / TLB / interrupt-remap commit, the idle instruction (`HLT`/`WFI`), the atomic `__pipeline__` wake-slot commit, and the capability/ECC trap translation path. Section 10 explains how a hard-IRQ top half completes a `$handle` without ever blocking.
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$atomic[T]`, `$fn(...)` function types); the old `string`, `Option[T]`, `void`, bare `fn(...)`, `atomic u64` and `$arr[T, N]: name` spellings were normalised, and the non-canonical `$tier1_sram` spelling is replaced by the canonical `$tier0_cache` (the alias table of the containers doc maps `$tier1_sram` to tier 0 on-die SRAM). The legacy struct-style `InterruptError` set `E8201..E8218` is retained as the reserved legacy block; new diagnostics live in the typed enum `InterruptExtError` (`E8240..E8269`, Section 14). The vector enums `X86Vector` and `RiscVExceptionCause` are exempt from `@error_band` (architectural numbers, not registry codes; registry §8.13). **Execution classes** (Hyper-Async contract, full table in Section 10.1): arithmetic/encode/`cli`/`sti`/queue-enqueue operations are `COMPUTE`; controller programming, IPIs with completion, awaiting an interrupt, bottom-half work and test harness calls are `ASYNC` (`$handle[T]`, completion via `$intr`/`$intr_cycle`); the **only SYNC-GATE operations** are the top-half acknowledge/EOI, the descriptor-table / TLB / interrupt-remap commit, the idle instruction (`HLT`/`WFI`), the atomic `__pipeline__` wake-slot commit, and the capability/ECC trap translation path. Section 10 explains how a hard-IRQ top half completes a `$handle` without ever blocking.
 > **PENDING CONVENTION (R3-RECV-03)**: `CustomInterruptBuilder` builder methods return `&mut` of their own type (the former `&mut Self` chaining form); with receivers removed the chaining return spelling is undecided and left unchanged.
 
 ## Table of contents
@@ -175,7 +175,7 @@ $enum: ArchTarget : u8 {
 }
 
 # x86-64 Architectural Exceptions (0..31) & Standard Vector Bands (32..255)
-@error_band("E13790..E13859", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: X86Vector : u16 {
     DivideError         = 0,   # #DE (Fault, No Error Code) -> ArithmeticError
     DebugTrap           = 1,   # #DB (Fault/Trap) -> Debugger Breakpoint / Watchpoint
@@ -225,7 +225,7 @@ $enum: Arm64VectorClass : u16 {
 }
 
 # RISC-V Privileged Architecture (mcause/scause MSB=1 Interrupt vs MSB=0 Exception)
-@error_band("E13860..E13899", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: RiscVExceptionCause : u16 {
     InstrAddrMisaligned = 0,
     InstrAccessFault    = 1,

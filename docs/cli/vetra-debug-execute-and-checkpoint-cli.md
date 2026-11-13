@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines **`vetra run` / `vetra exec`**, **`vetra debug`** (Time-Travel Debugging, DWARF, watchpoints, `$stmac` & `$vmem` inspection, Debug Adapter Protocol), **`vetra profile`**, and **`vetra load_from checkpoint` / `vetra checkpoint`** (Single-Slot Lossless Hypercompressed & AEAD-Encrypted Hot Checkpointing, restore errors `E8314`) — implemented **100% in pure Vetra** (`vetra/cli/src/cmd_execute.vtra`, `cmd_debug.vtra`, `cmd_checkpoint_load.vtra`), aligned with [`execution-engine.md`](../engines/execution-engine.md), [`debug-engine.md`](../engines/debug-engine.md), [`memory-safety.md`](../engines/memory-safety.md), [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md), and [`std-profiler-library.md`](../std/core/std-profiler-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`E0801`–`E0810`). Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
 - **NOTE (execution model)**: The CLI front-end is **Hyper-Async**. Every command resolves to an `ASYNC` operation that returns a `$handle[T]` which the CLI `main` awaits; the process exit status is derived from the awaited result. Only the minimal Vetra-internal/backend gates named in this document are `SYNC-GATE` (checkpoint slot-header atomic commit + strict durability fence, constant-time key/plaintext zeroization on clean exit, capability/ECC trap delivery, hardware debug-register commit). Each command and subcommand below states its **Execution class**.
-- **NOTE (error identifiers)**: CLI diagnostics use the symbolic `ERR_CLI_nnn` identifiers of Section 9 (printed as `[ERR_CLI_nnn]` on `stderr`); they are CLI-surface ids and are **not** numeric `E####` registry codes. Runtime faults surfaced *through* the CLI keep their registry codes (`E8310`–`E8317` `$vmem`/ECC/checkpoint, `E8200`-band interrupts, `E9200`-band toolchain). See `GAP R2-A6-01` (Section 9.3).
+- **NOTE (error identifiers)**: CLI diagnostics are members of the numeric `$enum` `CliToolError` (`E9230..E9269` + overflow `E1-923000000..`, declared once in [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 6.4) and print as `[E9248] ERR_CLI_CKPT_BAD_TARGET` on `stderr`; the former ordinals `ERR_CLI_nnn` of Section 9 are documented aliases. Runtime faults surfaced *through* the CLI keep their registry codes (`E8310`–`E8317` `$vmem`/ECC/checkpoint, `E8200`-band interrupts, `E9200`-band toolchain). See Section 9.3 (`R2-A6-01`, resolved).
 
 ---
 
@@ -17,7 +17,7 @@
 6. [Pure-Vetra Implementation (`cmd_execute.vtra`, `cmd_debug.vtra`, `cmd_checkpoint_load.vtra`)](#6-pure-vetra-implementation)
 7. [Output Contracts, `--json` Schemas & Exit Codes](#7-output-contracts---json-schemas--exit-codes)
 8. [Cross-Language Parity & Migration Tables](#8-cross-language-parity--migration-tables)
-9. [Error Codes (`ERR_CLI_019`–`ERR_CLI_079`), Registry Mapping & Gaps](#9-error-codes-err_cli_019err_cli_079-registry-mapping--gaps)
+9. [Error Codes (`CliToolError`), Registry Mapping & Gaps](#9-error-codes-clitoolerror-registry-mapping--gaps)
 10. [Platform Notes, Testing & Benchmarks, Cross-Links](#10-platform-notes-testing--benchmarks-cross-links)
 
 ---
@@ -36,7 +36,7 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 | Aspect | `vetra run` | `vetra exec` |
 | :--- | :--- | :--- |
 | Input | `.vtra` source file, `--bin`/`--example` name resolved through `registrar.pkg.yml`, or a built binary | Prebuilt binary only (`ELF`/`PE`/`Mach-O` produced by `vetra build`) |
-| Compile step | Implicit `vetra build --profile=$dev` (incremental; cached by content hash) unless a binary is given; build diagnostics use the build exit codes `1`/`2`/`3` | None; a stale or non-Vetra binary fails with `ERR_CLI_033` |
+| Compile step | Implicit `vetra build --profile=$dev` (incremental; cached by content hash) unless a binary is given; build diagnostics use the build exit codes `1`/`2`/`3` | None; a stale or non-Vetra binary fails with `ERR_CLI_EXEC_BINARY_INVALID` |
 | Analogue | `python script.py`, `cargo run`, `java Main.java` (source-launcher mode), `go run` | `./a.out`, `java -jar`, `cargo run --bin` on a prebuilt artifact |
 | Exit status | Forwarded from `$main` (see [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) §5.3) | Same |
 | Time to first instruction | Build time + engine attach | Engine attach only (`< 1 ms` hot attach with a live `$vetra_host_ctrl`) |
@@ -45,17 +45,17 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 
 | Flag | Values / Default | Behavior |
 | :--- | :--- | :--- |
-| **`--bin <name>`** | package binary name | Selects a `[[bin]]`-style entry of `registrar.pkg.yml` (analogue of `cargo run --bin`). Ambiguity without `--bin` is `ERR_CLI_034` |
+| **`--bin <name>`** | package binary name | Selects a `[[bin]]`-style entry of `registrar.pkg.yml` (analogue of `cargo run --bin`). Ambiguity without `--bin` is `ERR_CLI_RUN_TARGET_AMBIGUOUS` |
 | **`--example <name>`** | example name | Builds and runs `examples/<name>.vtra` |
 | **`--package <name>` / `-p`** | workspace member | Selects the member package in a workspace |
 | **`--manifest <path>`** | `./registrar.pkg.yml` | Alternate package manifest (analogue of `cargo --manifest-path`) |
-| **`--profile=<name>`** | `$dev` (default for `run`), `$release`, `$bootstrap`, `$baremetal` | Build profile for the implicit build; `$baremetal` cannot be `run` on a hosted OS (`ERR_CLI_035`) |
-| **`--target=<triple>`** | `native`, `x86_64`, `aarch64`, `riscv64` | Execution target; a non-native target requires an emulation backend, otherwise `ERR_CLI_036` |
+| **`--profile=<name>`** | `$dev` (default for `run`), `$release`, `$bootstrap`, `$baremetal` | Build profile for the implicit build; `$baremetal` cannot be `run` on a hosted OS (`ERR_CLI_BAREMETAL_NOT_RUNNABLE`) |
+| **`--target=<triple>`** | `native`, `x86_64`, `aarch64`, `riscv64` | Execution target; a non-native target requires an emulation backend, otherwise `ERR_CLI_TARGET_NO_EMULATION` |
 | **`--features=<a,b>`** / `--no-default-features` | list | Package feature selection for the implicit build |
 | **`-- APP_ARGS...`** | verbatim | Everything after a lone `--` is passed to `$main(args)` without interpretation (empty strings and arguments starting with `-` preserved) |
 | **`--env KEY=VAL`** (repeatable) / `--env-file <path>` | none | Adds/overrides child environment variables; `--env-file` accepts `KEY=VAL` lines and `#` comments; later flags win |
 | **`--clear-env`** | Boolean | Starts the child from an empty environment (only `--env`/`--env-file` and `VETRA_*` runtime variables survive) |
-| **`--cwd <dir>`** | current directory | Child working directory; non-existent directory is `ERR_CLI_037` |
+| **`--cwd <dir>`** | current directory | Child working directory; non-existent directory is `ERR_CLI_CWD_INVALID` |
 | **`--stdin=<inherit\|null\|file:PATH>`** | `inherit` | Child standard input binding; `null` is `/dev/null` (`NUL` on Windows) |
 | **`--timeout=<dur>`** | none | Wall-clock limit; on expiry the child receives `SIGTERM`, then `SIGKILL` after `--kill-after` (default `5s`); exit status `124` (same as GNU `timeout`) |
 | **`--time`** | Boolean | Prints wall/user/sys time, peak RSS, per-tier `$vmem` peak and `$tc` queue high-water marks to `stderr` on exit (analogue of `/usr/bin/time -v`) |
@@ -66,16 +66,16 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 | Execution Flag | Values / Default | Engine Behavior (`execution-engine.md`) |
 | :--- | :--- | :--- |
 | **`--vmem-host-ctrl`** | `singleton` (default) | Attaches to host/VPS singleton `$vetra_host_ctrl` & unified `$vmem` (collision guard `E8310`) |
-| **`--clones=<auto\|N>`** | `auto` (`2^k` exponential) | Enables `vetragot` / worker auto-clone spawning & low-load despawn (`E8311` on pool exhaustion/fault); `N` must be `1..=1024` (`ERR_CLI_038` otherwise) |
-| **`--coexec=<cpus,gpus,mpus>`** | `auto` | Asynchronous mixed CPU + GPU + MPU co-execution (`< 1 ns` fast-path). Accepts `cpus`, `gpus`, `mpus` or `auto`; unknown token `ERR_CLI_039` |
+| **`--clones=<auto\|N>`** | `auto` (`2^k` exponential) | Enables `vetragot` / worker auto-clone spawning & low-load despawn (`E8311` on pool exhaustion/fault); `N` must be `1..=1024` (`ERR_CLI_CLONES_OUT_OF_RANGE` otherwise) |
+| **`--coexec=<cpus,gpus,mpus>`** | `auto` | Asynchronous mixed CPU + GPU + MPU co-execution (`< 1 ns` fast-path). Accepts `cpus`, `gpus`, `mpus` or `auto`; unknown token `ERR_CLI_COEXEC_UNKNOWN_TOKEN` |
 | **`--ecc=<mode>`** | `secded+crc32c` | Hardware ECC `CE`/`DUE` parity reconstruction & bit-flip scrubbing (`E8312`). Modes: `off` (only in `$dev`), `secded`, `secded+crc32c`, `rs-parity` |
-| **`--tc-qos=<p0:p1:p2>`** | `60:25:15` | Traffic Controller `$tc` ring priority weights; must sum to `100` (`ERR_CLI_040`) |
+| **`--tc-qos=<p0:p1:p2>`** | `60:25:15` | Traffic Controller `$tc` ring priority weights; must sum to `100` (`ERR_CLI_TC_QOS_INVALID`) |
 | **`--vmem-tier=<0..5\|auto>`** | `auto` | Ceiling of the `$vmem` tier an allocation may start in (global flag; see architecture doc §1.1) |
 | **`--vmem-limit=<size>`** | none | Hard cap of the task's unified `$vmem` footprint across all tiers; exceeding it raises the allocation `Err` of the task, not a CLI error |
 | **`--tier-budget=<t0:t1:t2:t3:t4:t5>`** | `auto` | Per-tier byte budgets (`$tier0_cache`..`$tier5_storage`), e.g. `--tier-budget=auto:24G:128G:0:16G:2T`; `0` disables a tier for the task |
 | **`--ckpt-enable`** | Boolean | Enables periodic single-slot atomic ping-pong (`Slot A <-> Slot B`) hot checkpointing in `$boot_hot_ckpt_zone` (restore errors `E8314`) |
-| **`--ckpt-interval=<dur>`** | `250ms` | Periodic async checkpoint rewrite cadence (plus `5–20 ms` `PWR_FAIL` `IST1`/`IST2` emergency flush, `E8313`). Default and lower bound are both `250ms` (the engine `$ckpt_interval_ms` default and floor, see `execution-engine.md` §5.10); below it `ERR_CLI_041`. Raise it (e.g. `30s`) for very large heaps |
-| **`--ckpt-ttl=<30m..7d>`** | `24h` | Fault-retention TTL (`30m` minimum to `7d` maximum) if task stops on error/interrupt; **immediate secure deletion on clean exit**; out of bounds is `ERR_CLI_030` |
+| **`--ckpt-interval=<dur>`** | `250ms` | Periodic async checkpoint rewrite cadence (plus `5–20 ms` `PWR_FAIL` `IST1`/`IST2` emergency flush, `E8313`). Default and lower bound are both `250ms` (the engine `$ckpt_interval_ms` default and floor, see `execution-engine.md` §5.10); below it `ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR`. Raise it (e.g. `30s`) for very large heaps |
+| **`--ckpt-ttl=<30m..7d>`** | `24h` | Fault-retention TTL (`30m` minimum to `7d` maximum) if task stops on error/interrupt; **immediate secure deletion on clean exit**; out of bounds is `ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS` |
 | **`--ckpt-quota=<size>`** | zone default | Maximum bytes this task may hold in `$boot_hot_ckpt_zone` (`E8317` `ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED` when the compressed slot cannot fit) |
 | **`--strict`** | Boolean | Turns every degradation described in Section 1.5 into a hard error instead of a logged fallback |
 
@@ -83,7 +83,7 @@ vetra exec <app_bin>                                          [FLAGS] [-- APP_AR
 
 | Variable | Equivalent flag | Notes |
 | :--- | :--- | :--- |
-| `VETRA_PROFILE` | `--profile` | Invalid name raises `ERR_CLI_001` (see architecture doc §5.1) |
+| `VETRA_PROFILE` | `--profile` | Invalid name raises `ERR_CLI_BAD_FLAG` (see architecture doc §5.1) |
 | `VETRA_THREADS` | `-j` / `--threads` | `auto` or a positive integer |
 | `VETRA_CKPT_ENABLE` | `--ckpt-enable` | `1`/`0`; explicit flag wins |
 | `VETRA_CKPT_TTL` | `--ckpt-ttl` | Same bounds as the flag |
@@ -98,9 +98,9 @@ Resolution order is exactly the one in the architecture document §5.1: explicit
 
 | Request | Host condition | Behavior (default) | With `--strict` |
 | :--- | :--- | :--- | :--- |
-| `--coexec=gpus` | no GPU/MPU device present | Degrades to `cpus` only; a one-line note on `stderr` | `ERR_CLI_042`, exit `1` |
-| `--ckpt-enable` | `$boot_hot_ckpt_zone` not provisioned | Execution proceeds without checkpointing; note on `stderr` | `ERR_CLI_043`, exit `5` |
-| `--ecc=secded+crc32c` | host RAM has no ECC | Software CRC32C page scrubbing is used instead of hardware `CE`/`DUE` counters | `ERR_CLI_044`, exit `5` |
+| `--coexec=gpus` | no GPU/MPU device present | Degrades to `cpus` only; a one-line note on `stderr` | `ERR_CLI_STRICT_DEVICE_ABSENT`, exit `1` |
+| `--ckpt-enable` | `$boot_hot_ckpt_zone` not provisioned | Execution proceeds without checkpointing; note on `stderr` | `ERR_CLI_STRICT_CKPT_ZONE_ABSENT`, exit `5` |
+| `--ecc=secded+crc32c` | host RAM has no ECC | Software CRC32C page scrubbing is used instead of hardware `CE`/`DUE` counters | `ERR_CLI_STRICT_ECC_UNAVAILABLE`, exit `5` |
 | `--clones=N` | clone pool smaller than `N` | Clamps to pool capacity | `E8311` surfaced, exit `5` |
 
 ## 1.6 Signals, Termination & Exit Status
@@ -252,8 +252,8 @@ Commands accept unambiguous prefixes (`b` for `break`, `c` for `cont`). A blank 
 | Expression evaluation | Vetra expression grammar | C/C++/Rust | Python | Java | via gdb | Go |
 
 - Breakpoints accept `<fn>` or `<file>:<line>`; multiple `--break` flags may be given.
-- `--ttd` requires the `__dbg_ttd__` trace ring; on `--profile=$baremetal` it fails with `ERR_CLI_032`.
-- `--attach` requires the same user or the `CAP_SYS_PTRACE`-equivalent capability; otherwise `ERR_CLI_045`.
+- `--ttd` requires the `__dbg_ttd__` trace ring; on `--profile=$baremetal` it fails with `ERR_CLI_TTD_RING_UNAVAILABLE`.
+- `--attach` requires the same user or the `CAP_SYS_PTRACE`-equivalent capability; otherwise `ERR_CLI_DEBUG_SESSION_DENIED`.
 
 ## 2.4 Debug Adapter Protocol (`--dap`)
 
@@ -326,7 +326,7 @@ Reports CPU/GPU/MPU utilization, RAM/VRAM/CXL/ZRAM/NVMe tier residency, sub-samp
 | `--flamegraph=out.svg` | Folded-stack SVG | file |
 
 - Profiling never changes program semantics; when `--profile=$release` inlining hides frames, profile data is attributed to the outermost non-inlined `$fn`.
-- Measured overhead budget: sampling `< 2%` at `99 Hz`; `--big-o` re-executes the target on scaled inputs and therefore requires a `$fn` annotated `$@bench_input` (see `std-profiler-library.md` §10) or an explicit `--big-o-fn=<name>`; otherwise `ERR_CLI_046`.
+- Measured overhead budget: sampling `< 2%` at `99 Hz`; `--big-o` re-executes the target on scaled inputs and therefore requires a `$fn` annotated `$@bench_input` (see `std-profiler-library.md` §10) or an explicit `--big-o-fn=<name>`; otherwise `ERR_CLI_PROFILE_CONFIG_INVALID`.
 - Unprivileged hosts: when PMU access is denied the profiler falls back to wall-clock TSC sampling and prints `ERR_PROF_001` as a warning (never fatal unless `--strict`).
 - Error ids: the `ERR_PROF_00x` ordinals quoted in this section are legacy aliases of the `ProfilerError` enum (`E11000..E11005`); the authoritative ordinal-to-name table is [`std-profiler-library.md`](../std/core/std-profiler-library.md) Section 15.1 (001 `ERR_PROF_PMU_PERMISSION_DENIED`, 002 `ERR_PROF_SESSION_ALREADY_ACTIVE`, 003 `ERR_PROF_INSUFFICIENT_SAMPLES_FOR_FIT`, 004 `ERR_PROF_LEAK_ASSERTION_FAILED`, 005 `ERR_PROF_TRACE_EXPORT_FAILED`, 006 `ERR_PROF_GPU_CUPTI_UNAVAILABLE`).
 
@@ -373,19 +373,19 @@ vetra load_from checkpoint <CKPT_ID | SLOT_PATH> [FLAGS] [-- NEW_APP_ARGS...]
 | **`--target-arch=<arch>`** | `auto`, `x86_64`, `aarch64` | Enables portable cross-ISA migration (`x86_64 <-> aarch64`) via canonical VIR frame remapping |
 | **`--migrate-host`** | Boolean | Rebinds `$vmem`, `$tc` rings, and `$process` descriptors to new host topology (different GPU/VRAM/RAM) |
 | **`--cpu-fallback`** | Boolean | Resumes GPU/MPU tensor & kernel state transparently onto CPU AVX-512/NEON fallback if target has no GPU |
-| **`--ttl-extend=<dur>`** | `30m..7d` | Extends remaining fault-retention TTL before automatic cleanup; the total TTL measured from slot creation cannot exceed `7d` (`ERR_CLI_031`) |
+| **`--ttl-extend=<dur>`** | `30m..7d` | Extends remaining fault-retention TTL before automatic cleanup; the total TTL measured from slot creation cannot exceed `7d` (`ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED`) |
 | **`--dry-run`** | Boolean | Decrypts header + verifies hypercompression integrity & hardware compatibility without launching execution |
 | **`--keep`** | Boolean | Do not delete the slot after a successful resume (default: the slot is superseded by the resumed task's own slot) |
 | **`--rebind-env`** | Boolean | Re-evaluate environment/`argv`/cwd of the resumed task from the CLI instead of the snapshot |
 | **`--as-task <NS_ID>`** | new id | Request a specific `task_namespace_id` (collision is `E8310`) |
-| **`--timeout=<dur>`** | `5m` | Upper bound for the restore pipeline; on expiry `ERR_CLI_047` |
+| **`--timeout=<dur>`** | `5m` | Upper bound for the restore pipeline; on expiry `ERR_CLI_RESTORE_TIMEOUT` |
 | **`--json`** | off | Emit the restore report (Section 7.2) as JSON on `stdout` |
 
 Remap compatibility rules:
 - Same ISA, same device set: pure re-attach; no VIR remap.
 - Same ISA, different GPU/RAM sizes: requires `--migrate-host`; `$vmem` logical addresses are invariant, only the `__addr_trans_table__` backing is rebuilt.
 - Different ISA: requires `--target-arch` (or `auto` with a topology change); register files are rebuilt from `__vm_osr_map__` frame descriptors, vector state is re-materialized at the narrowest common width, GPU/MPU kernel state is migrated or (with `--cpu-fallback`) re-hosted on CPU lanes.
-- Missing device class without `--cpu-fallback`: `ERR_CLI_028`.
+- Missing device class without `--cpu-fallback`: `ERR_CLI_CKPT_MIGRATION_FAILED`.
 
 ## 4.2 `vetra checkpoint` Management Subcommands
 
@@ -396,7 +396,7 @@ vetra checkpoint verify  <CKPT_ID>                   # Backend-key AEAD auth + l
 vetra checkpoint prune   [--expired-only | --id=ID]  # Securely wipes expired or selected checkpoint slot
 vetra checkpoint export  <CKPT_ID> -o <bundle.vckpt> # Re-wraps encrypted slot for cold/cross-host transfer
 vetra checkpoint import  <bundle.vckpt>              # Validates & stages bundle into local $boot_hot_ckpt_zone
-vetra checkpoint extend  <CKPT_ID> <dur>             # Extends fault-retention TTL (total age <= 7d, ERR_CLI_031)
+vetra checkpoint extend  <CKPT_ID> <dur>             # Extends fault-retention TTL (total age <= 7d, ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED)
 ```
 
 | Subcommand | Execution class | Reads plaintext? | Notes |
@@ -404,10 +404,10 @@ vetra checkpoint extend  <CKPT_ID> <dur>             # Extends fault-retention T
 | `list` | `ASYNC` | no | Enumerates slot headers only; columns `ID`, `TASK`, `EPOCH`, `SLOT`, `RAW`, `COMPRESSED`, `RATIO`, `TTL-LEFT`, `STATE` (`live`, `retained`, `expired`) |
 | `inspect` | `ASYNC` | no (never plaintext state) | Prints the decrypted-in-host **header** only (Section 5.2); `--raw` prints the sealed header bytes in hex |
 | `verify` | `ASYNC` | inside host controller only | AEAD authentication then full 4-stage decompress to a discard sink; reports first bad block index on failure |
-| `prune` | `SYNC-GATE` for the final secure wipe (constant-time zeroization + `TRIM`/`FUA`), otherwise `ASYNC` | no | `--expired-only` removes slots past TTL; `--id=ID` removes one (asks for confirmation unless `--yes`); refuses live slots of a running task (`ERR_CLI_048`) |
+| `prune` | `SYNC-GATE` for the final secure wipe (constant-time zeroization + `TRIM`/`FUA`), otherwise `ASYNC` | no | `--expired-only` removes slots past TTL; `--id=ID` removes one (asks for confirmation unless `--yes`); refuses live slots of a running task (`ERR_CLI_PRUNE_REFUSED_LIVE_SLOT`) |
 | `export` | `ASYNC` | inside host controller only | Re-wrap happens in `$vetra_host_ctrl` under a transfer key negotiated with `--to-host <host-id>`; the bundle is useless without the destination host's key |
 | `extend` | `ASYNC` | no | Rewrites only the sealed `ttl_secs` field and root; never decrypts state |
-| `import` | `ASYNC` | inside host controller only | Validates bundle header, signature and epoch; stages into the zone without resuming; id collision is `ERR_CLI_025` |
+| `import` | `ASYNC` | inside host controller only | Validates bundle header, signature and epoch; stages into the zone without resuming; id collision is `ERR_CLI_CKPT_IMPORT_CONFLICT` |
 
 ## 4.3 `$CheckpointLoadFSM` (`$stmac`)
 
@@ -435,10 +435,10 @@ $stmac: ($name <- "CheckpointLoadFSM"; $model <- finite-state-machines) {
 
 | State | Entered when | Error exits (`$state_ckpt_failed.err_code`) |
 | :--- | :--- | :--- |
-| `$state_ckpt_locating` | command start | `ERR_CLI_019` (bad target), `ERR_CLI_020` (no slot), `ERR_CLI_022` (TTL expired) |
-| `$state_ckpt_authenticating` | slot header read | `ERR_CLI_021` (bad magic/version), `ERR_CLI_024` (AEAD tag mismatch) |
-| `$state_ckpt_decompressing` | AEAD accepted | `ERR_CLI_026` (decompress/ECC/CRC32C failure) |
-| `$state_ckpt_remapping` | raw state restored | `ERR_CLI_028` (migration without `--cpu-fallback`) |
+| `$state_ckpt_locating` | command start | `ERR_CLI_CKPT_BAD_TARGET` (bad target), `ERR_CLI_CKPT_SLOT_NOT_FOUND` (no slot), `ERR_CLI_CKPT_TTL_EXPIRED` (TTL expired) |
+| `$state_ckpt_authenticating` | slot header read | `ERR_CLI_CKPT_HEADER_INVALID` (bad magic/version), `ERR_CLI_CKPT_AEAD_MISMATCH` (AEAD tag mismatch) |
+| `$state_ckpt_decompressing` | AEAD accepted | `ERR_CLI_CKPT_RESTORE_CORRUPT` (decompress/ECC/CRC32C failure) |
+| `$state_ckpt_remapping` | raw state restored | `ERR_CLI_CKPT_MIGRATION_FAILED` (migration without `--cpu-fallback`) |
 | `$state_ckpt_resumed` | task scheduled | none (terminal success) |
 
 ---
@@ -494,12 +494,12 @@ Every stage is bit-exact lossless; `vetra checkpoint verify` re-runs stages 4→
 
 - **Clean exit**: the supervisor requests deletion; the host controller zeroizes and `TRIM`s the slot pair immediately (constant-time zeroization, `SYNC-GATE`). No TTL applies.
 - **Fault / interrupt exit**: the slot is retained for `--ckpt-ttl` (default `24h`, range `30m..7d`). `list` shows `retained` with a countdown.
-- **Reaping**: the host controller reaps expired slots automatically; `vetra checkpoint prune --expired-only` forces it. A reaped id yields `ERR_CLI_022` on restore.
-- **Extend**: `--ttl-extend` on a restore, or `vetra checkpoint extend <ID> <dur>`; the total age never exceeds `7d` (`ERR_CLI_031`).
+- **Reaping**: the host controller reaps expired slots automatically; `vetra checkpoint prune --expired-only` forces it. A reaped id yields `ERR_CLI_CKPT_TTL_EXPIRED` on restore.
+- **Extend**: `--ttl-extend` on a restore, or `vetra checkpoint extend <ID> <dur>`; the total age never exceeds `7d` (`ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED`).
 
 ## 5.5 Bundle Format (`.vckpt`)
 
-A bundle is the sealed slot re-wrapped for transport: `[bundle header | wrapped data-encryption key | slot payload | signature]`. The bundle header carries `format_version`, `task_ns_id`, `epoch`, `src_arch`, remaining TTL at export time, and the destination host id. Import rejects a bundle whose epoch is older than a slot already staged for the same task (`ERR_CLI_025`), a bundle with a bad signature or header (`ERR_CLI_021`), and a bundle past TTL (`ERR_CLI_022`).
+A bundle is the sealed slot re-wrapped for transport: `[bundle header | wrapped data-encryption key | slot payload | signature]`. The bundle header carries `format_version`, `task_ns_id`, `epoch`, `src_arch`, remaining TTL at export time, and the destination host id. Import rejects a bundle whose epoch is older than a slot already staged for the same task (`ERR_CLI_CKPT_IMPORT_CONFLICT`), a bundle with a bad signature or header (`ERR_CLI_CKPT_HEADER_INVALID`), and a bundle past TTL (`ERR_CLI_CKPT_TTL_EXPIRED`).
 
 ---
 
@@ -524,18 +524,18 @@ $struct: ExecOpts {
 
 $fn: parse_tc_qos(raw: string) -> Result[(uint8, uint8, uint8), string] {
     $var: parts = raw.split(":").collect();
-    $if (parts.len() != 3) { $ret Err("ERR_CLI_040: expected p0:p1:p2"); }
+    $if (parts.len() != 3) { $ret Err("ERR_CLI_TC_QOS_INVALID: expected p0:p1:p2"); }
     $var: p0 = parts[0].parse_uint8()?;
     $var: p1 = parts[1].parse_uint8()?;
     $var: p2 = parts[2].parse_uint8()?;
-    $if (p0 + p1 + p2 != 100) { $ret Err("ERR_CLI_040: weights must sum to 100"); }
+    $if (p0 + p1 + p2 != 100) { $ret Err("ERR_CLI_TC_QOS_INVALID: weights must sum to 100"); }
     $ret Ok((p0, p1, p2));
 }
 
 $fn: parse_ttl_secs(raw: string) -> Result[uint64, string] {
     $var: secs = parse_duration_secs(raw)?;
     $if (secs < 1800 || secs > 604800) {
-        $ret Err("ERR_CLI_030: --ckpt-ttl must be within 30m..7d");
+        $ret Err("ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS: --ckpt-ttl must be within 30m..7d");
     }
     $ret Ok(secs);
 }
@@ -564,7 +564,7 @@ $fn: run_exec(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $match: status {
         Ok(st)  => { $ret st.exit_code(); }
         Err(e)  => {
-            $std::io::eprintln(f"[ERR_CLI_033] {e}");
+            $std::io::eprintln(f"[E9262] ERR_CLI_EXEC_BINARY_INVALID {e}");
             $ret 1;
         }
     }
@@ -576,7 +576,7 @@ $fn: run_exec(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
 ```vetra
 $fn: run_debug(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $if (parsed.has_flag("ttd") && opts.profile == "$baremetal") {
-        $std::io::eprintln("[ERR_CLI_032] --ttd requires the __dbg_ttd__ ring; unavailable on $baremetal");
+        $std::io::eprintln("[E9261] ERR_CLI_TTD_RING_UNAVAILABLE --ttd requires the __dbg_ttd__ ring; unavailable on $baremetal");
         $ret 2;
     }
     $if (parsed.has_flag("dap")) {
@@ -586,14 +586,14 @@ $fn: run_debug(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $var: session = await $async open_debug_session(parsed, opts);
     $match: session {
         Ok(s)  => { $ret repl_loop(s, parsed.has_flag("batch")); }
-        Err(e) => { $std::io::eprintln(f"[ERR_CLI_045] {e}"); $ret 2; }
+        Err(e) => { $std::io::eprintln(f"[E1-923000004] ERR_CLI_DEBUG_SESSION_DENIED {e}"); $ret 2; }
     }
 }
 
 $fn: run_profile(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $var: cfg_res = ProfileConfig::from_cli(parsed);
     $if (cfg_res.is_err()) {
-        $std::io::eprintln(f"[ERR_CLI_046] {cfg_res.err_msg()}");
+        $std::io::eprintln(f"[E1-923000005] ERR_CLI_PROFILE_CONFIG_INVALID {cfg_res.err_msg()}");
         $ret 2;
     }
     $var: cfg = cfg_res.unwrap();
@@ -603,7 +603,7 @@ $fn: run_profile(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
             $var: rc = emit_reports(b, cfg);
             $ret rc;
         }
-        Err(e) => { $std::io::eprintln(f"[ERR_CLI_046] {e}"); $ret 1; }
+        Err(e) => { $std::io::eprintln(f"[E1-923000005] ERR_CLI_PROFILE_CONFIG_INVALID {e}"); $ret 1; }
     }
 }
 ```
@@ -617,7 +617,7 @@ $import: { $std::io; $std::errors; }
 $fn: run_load_from(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
     $var: sub = parsed.positional(0);
     $if (sub != "checkpoint") {
-        $std::io::eprintln(f"[ERR_CLI_019] Expected 'checkpoint' after load_from, got: {sub}");
+        $std::io::eprintln(f"[E9248] ERR_CLI_CKPT_BAD_TARGET Expected 'checkpoint' after load_from, got: {sub}");
         $ret 2;
     }
     $var: ckpt_id = parsed.positional(1);
@@ -650,7 +650,7 @@ $fn: run_checkpoint_mgmt(parsed: CliMatches, opts: GlobalCliOpts) -> int32 {
         $case "export":  { $ret await $async ckpt_export(parsed.positional(1), parsed.flag("o")); }
         $case "import":  { $ret await $async ckpt_import(parsed.positional(1)); }
         $default: {
-            $std::io::eprintln(f"[ERR_CLI_019] Unknown checkpoint subcommand: {sub}");
+            $std::io::eprintln(f"[E9248] ERR_CLI_CKPT_BAD_TARGET Unknown checkpoint subcommand: {sub}");
             $ret 2;
         }
     }
@@ -676,7 +676,7 @@ $export: {
 
 | Command | `stdout` | `stderr` |
 | :--- | :--- | :--- |
-| `vetra run` / `exec` | the program's own stdout (untouched) | `[ERR_CLI_*]`, `--time` report, checkpoint-retained note |
+| `vetra run` / `exec` | the program's own stdout (untouched) | `[E#### ERR_CLI_*]`, `--time` report, checkpoint-retained note |
 | `vetra debug` (REPL) | REPL output | diagnostics |
 | `vetra debug --dap` | **only** DAP JSON-RPC | everything else |
 | `vetra profile` | report per `--format` | warnings, progress |
@@ -742,44 +742,46 @@ $export: {
 
 ---
 
-# 9. ERROR CODES (`ERR_CLI_019`–`ERR_CLI_079`), REGISTRY MAPPING & GAPS
+# 9. ERROR CODES (`CliToolError`), REGISTRY MAPPING & GAPS
 
-## 9.1 Execution, Debug & Checkpoint CLI Error Codes
+## 9.1 Execution, Debug & Checkpoint CLI Error Codes (`CliToolError` members)
 
-| Error Code | Condition |
-| :--- | :--- |
-| `ERR_CLI_019` | Invalid `load_from` target (expected `checkpoint`) or missing `<ckpt_id>`; unknown `checkpoint` subcommand |
-| `ERR_CLI_020` | Checkpoint slot not found in `$boot_hot_ckpt_zone` or already deleted on clean finish |
-| `ERR_CLI_021` | Checkpoint slot/bundle header invalid: bad magic, unsupported `format_version`, or bundle signature failure |
-| `ERR_CLI_022` | Checkpoint TTL (`30m..7d`) expired and auto-reaped |
-| `ERR_CLI_023` | Checkpoint zone quota exceeded or zone not provisioned (surfaces `E8317`) |
-| `ERR_CLI_024` | Backend AEAD authentication tag mismatch (tampered or non-Vetra-engine key) |
-| `ERR_CLI_025` | `checkpoint import`: id collision or bundle epoch older than staged slot |
-| `ERR_CLI_026` | Lossless 4-stage decompression or ECC/CRC32C parity verification failure (`E8312`/`E8314`) |
-| `ERR_CLI_027` | TTD trace file (`.vttd`) invalid, truncated, or recorded on an incompatible ISA |
-| `ERR_CLI_028` | Cross-ISA / topology migration failed without `--cpu-fallback` when GPU/MPU absent |
-| `ERR_CLI_029` | TTD `goto`/`rstep` target outside the recorded window (`--ttd-window` exceeded) |
-| `ERR_CLI_030` | `--ckpt-ttl` outside permitted `30m`..`7d` bounds |
-| `ERR_CLI_031` | `--ttl-extend` would push total TTL beyond `7d` from slot creation |
-| `ERR_CLI_032` | `vetra debug --ttd` trace ring buffer unavailable on `--profile=$baremetal` |
-| `ERR_CLI_033` | `vetra exec` given a stale or non-Vetra binary / supervisor spawn failure |
-| `ERR_CLI_034` | `vetra run` target ambiguous (several `--bin`/`--example` candidates) or not found |
-| `ERR_CLI_035` | `--profile=$baremetal` cannot be run on a hosted OS |
-| `ERR_CLI_036` | Non-native `--target` without an emulation backend |
-| `ERR_CLI_037` | `--cwd` directory does not exist or is not accessible |
-| `ERR_CLI_038` | `--clones=N` outside `1..=1024` |
-| `ERR_CLI_039` | `--coexec` contains an unknown token |
-| `ERR_CLI_040` | `--tc-qos` malformed or weights do not sum to `100` |
-| `ERR_CLI_041` | `--ckpt-interval` below the `250ms` engine floor |
-| `ERR_CLI_042` | `--strict`: requested co-execution device class absent |
-| `ERR_CLI_043` | `--strict`: `$boot_hot_ckpt_zone` not provisioned |
-| `ERR_CLI_044` | `--strict`: requested hardware ECC not available |
-| `ERR_CLI_045` | `vetra debug --attach`/`--core`/`--ckpt` permission or session-open failure |
-| `ERR_CLI_046` | `vetra profile` configuration error (e.g. `--big-o` without an input generator) or collection failure |
-| `ERR_CLI_047` | Restore pipeline `--timeout` expired |
-| `ERR_CLI_048` | `checkpoint prune` refused: slot belongs to a running task |
+The members below belong to the numeric `$enum` `CliToolError` declared once in [`vetra-cli-architecture-and-commands.md`](vetra-cli-architecture-and-commands.md) Section 6.4 (`E9248`–`E9269` classic, `E1-923000000`–`E1-923000007` overflow); the *Legacy tag* column keeps the former ordinals as documented aliases (they collide with the architecture document's own `033`..`044`, so the variant name is authoritative).
 
-Codes `ERR_CLI_049`–`ERR_CLI_079` are held in reserve for this document's command family and MUST NOT be assigned to unrelated subcommands.
+| Code | Variant | Legacy tag (alias) | Condition |
+| :-- | :-- | :-- | :-- |
+| `E9248` | `ERR_CLI_CKPT_BAD_TARGET` | `ERR_CLI_019` | Invalid `load_from` target (expected `checkpoint`) or missing `<ckpt_id>`; unknown `checkpoint` subcommand |
+| `E9249` | `ERR_CLI_CKPT_SLOT_NOT_FOUND` | `ERR_CLI_020` | Checkpoint slot not found in `$boot_hot_ckpt_zone` or already deleted on clean finish |
+| `E9250` | `ERR_CLI_CKPT_HEADER_INVALID` | `ERR_CLI_021` | Checkpoint slot/bundle header invalid: bad magic, unsupported `format_version`, or bundle signature failure |
+| `E9251` | `ERR_CLI_CKPT_TTL_EXPIRED` | `ERR_CLI_022` | Checkpoint TTL (`30m..7d`) expired and auto-reaped |
+| `E9252` | `ERR_CLI_CKPT_QUOTA_EXCEEDED` | `ERR_CLI_023` | Checkpoint zone quota exceeded or zone not provisioned (surfaces `E8317`) |
+| `E9253` | `ERR_CLI_CKPT_AEAD_MISMATCH` | `ERR_CLI_024` | Backend AEAD authentication tag mismatch (tampered or non-Vetra-engine key) |
+| `E9254` | `ERR_CLI_CKPT_IMPORT_CONFLICT` | `ERR_CLI_025` | `checkpoint import`: id collision or bundle epoch older than staged slot |
+| `E9255` | `ERR_CLI_CKPT_RESTORE_CORRUPT` | `ERR_CLI_026` | Lossless 4-stage decompression or ECC/CRC32C parity verification failure (`E8312`/`E8314`) |
+| `E9256` | `ERR_CLI_TTD_TRACE_INVALID` | `ERR_CLI_027` | TTD trace file (`.vttd`) invalid, truncated, or recorded on an incompatible ISA |
+| `E9257` | `ERR_CLI_CKPT_MIGRATION_FAILED` | `ERR_CLI_028` | Cross-ISA / topology migration failed without `--cpu-fallback` when GPU/MPU absent |
+| `E9258` | `ERR_CLI_TTD_OUT_OF_WINDOW` | `ERR_CLI_029` | TTD `goto`/`rstep` target outside the recorded window (`--ttd-window` exceeded) |
+| `E9259` | `ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS` | `ERR_CLI_030` | `--ckpt-ttl` outside permitted `30m`..`7d` bounds |
+| `E9260` | `ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED` | `ERR_CLI_031` | `--ttl-extend` would push total TTL beyond `7d` from slot creation |
+| `E9261` | `ERR_CLI_TTD_RING_UNAVAILABLE` | `ERR_CLI_032` | `vetra debug --ttd` trace ring buffer unavailable on `--profile=$baremetal` |
+| `E9262` | `ERR_CLI_EXEC_BINARY_INVALID` | `ERR_CLI_033` | `vetra exec` given a stale or non-Vetra binary / supervisor spawn failure |
+| `E9263` | `ERR_CLI_RUN_TARGET_AMBIGUOUS` | `ERR_CLI_034` | `vetra run` target ambiguous (several `--bin`/`--example` candidates) or not found |
+| `E9264` | `ERR_CLI_BAREMETAL_NOT_RUNNABLE` | `ERR_CLI_035` | `--profile=$baremetal` cannot be run on a hosted OS |
+| `E9265` | `ERR_CLI_TARGET_NO_EMULATION` | `ERR_CLI_036` | Non-native `--target` without an emulation backend |
+| `E9266` | `ERR_CLI_CWD_INVALID` | `ERR_CLI_037` | `--cwd` directory does not exist or is not accessible |
+| `E9267` | `ERR_CLI_CLONES_OUT_OF_RANGE` | `ERR_CLI_038` | `--clones=N` outside `1..=1024` |
+| `E9268` | `ERR_CLI_COEXEC_UNKNOWN_TOKEN` | `ERR_CLI_039` | `--coexec` contains an unknown token |
+| `E9269` | `ERR_CLI_TC_QOS_INVALID` | `ERR_CLI_040` | `--tc-qos` malformed or weights do not sum to `100` |
+| `E1-923000000` | `ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR` | `ERR_CLI_041` | `--ckpt-interval` below the `250ms` engine floor |
+| `E1-923000001` | `ERR_CLI_STRICT_DEVICE_ABSENT` | `ERR_CLI_042` | `--strict`: requested co-execution device class absent |
+| `E1-923000002` | `ERR_CLI_STRICT_CKPT_ZONE_ABSENT` | `ERR_CLI_043` | `--strict`: `$boot_hot_ckpt_zone` not provisioned |
+| `E1-923000003` | `ERR_CLI_STRICT_ECC_UNAVAILABLE` | `ERR_CLI_044` | `--strict`: requested hardware ECC not available |
+| `E1-923000004` | `ERR_CLI_DEBUG_SESSION_DENIED` | `ERR_CLI_045` | `vetra debug --attach`/`--core`/`--ckpt` permission or session-open failure |
+| `E1-923000005` | `ERR_CLI_PROFILE_CONFIG_INVALID` | `ERR_CLI_046` | `vetra profile` configuration error (e.g. `--big-o` without an input generator) or collection failure |
+| `E1-923000006` | `ERR_CLI_RESTORE_TIMEOUT` | `ERR_CLI_047` | Restore pipeline `--timeout` expired |
+| `E1-923000007` | `ERR_CLI_PRUNE_REFUSED_LIVE_SLOT` | `ERR_CLI_048` | `checkpoint prune` refused: slot belongs to a running task |
+
+The former reservation `ERR_CLI_049`–`079` is dropped: a new condition of this command family takes the next free overflow code of `CliToolError` (`E1-923000020`, ...) through a registry change (registry §8.15).
 
 ## 9.2 Runtime Registry Codes Surfaced by These Commands
 
@@ -794,11 +796,11 @@ Codes `ERR_CLI_049`–`ERR_CLI_079` are held in reserve for this document's comm
 
 ## 9.3 Gaps Logged (see `/root/projects/Vetra/.dmp/.oth/round2/gaps/A6.md`)
 
-> **PENDING CONVENTION (R2-A6-01)**: `ERR_CLI_nnn` ids are CLI-surface identifiers, not registry `$enum` members; a numeric band/owner in the `E9200`-band TOOLCHAIN block is needed if they must become `$enum` errors.
+> **RESOLVED (R2-A6-01, owner decision R3)**: the `ERR_CLI_*` ids are members of the numeric `$enum` `CliToolError` (`E9230..E9269` + overflow band, Section 9.1 and the architecture document Section 6.4).
 
 > **RESOLVED (R2-A6-02)**: the CLI default `--ckpt-interval` is now `250ms`, identical to the engine's `$ckpt_interval_ms` default and floor in `execution-engine.md` §5.10, `memory-safety.md` §10 and `std-memory-ops-and-casting-library.md`; the checkpoint is incremental (dirty-delta ping-pong), so a short cadence costs proportional to the dirty set, not the heap.
 
-- **Reserved slots (`GAP-CLI-03`) resolved**: the previously reserved `ERR_CLI_021`, `023`, `025`, `027`, `029`, `031` are now assigned (all checkpoint/TTD diagnostics, as the reservation required).
+- **Reserved slots (`GAP-CLI-03`) resolved**: the previously reserved `ERR_CLI_CKPT_HEADER_INVALID`, `023`, `025`, `027`, `029`, `031` are now assigned (all checkpoint/TTD diagnostics, as the reservation required).
 
 ---
 
@@ -810,7 +812,7 @@ Codes `ERR_CLI_049`–`ERR_CLI_079` are held in reserve for this document's comm
 - GPU/MPU co-execution flags (`--coexec`) on hosts without such devices degrade to `cpus` only unless `--strict` semantics are requested by the profile (Section 1.5).
 - Intel PT requires a kernel with PT perf support; on AMD/ARM hosts `--ttd-backend=auto` picks `coresight_etm` (where present) or `memory_delta`.
 - Windows: `vetra debug` uses the Windows debug API (`WaitForDebugEventEx`) and CodeView/PDB; `vetra profile` uses ETW; checkpoint zone lives on a volume provisioned for `FILE_FLAG_WRITE_THROUGH`.
-- Containers: `--attach` across PID namespaces requires `SYS_PTRACE`; checkpoint zones inside containers are volume-backed and subject to the container quota (`ERR_CLI_023`).
+- Containers: `--attach` across PID namespaces requires `SYS_PTRACE`; checkpoint zones inside containers are volume-backed and subject to the container quota (`ERR_CLI_CKPT_QUOTA_EXCEEDED`).
 
 ## 10.2 Test & Benchmark Guidance
 
@@ -820,7 +822,7 @@ Codes `ERR_CLI_049`–`ERR_CLI_079` are held in reserve for this document's comm
 
 ```vetra
 $test: "ckpt_ttl_bounds_are_enforced" {
-    assert_eq(parse_ttl_secs("29m").unwrap_err(), "ERR_CLI_030: --ckpt-ttl must be within 30m..7d");
+    assert_eq(parse_ttl_secs("29m").unwrap_err(), "ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS: --ckpt-ttl must be within 30m..7d");
     assert_eq(parse_ttl_secs("30m").unwrap(), 1800);
     assert_eq(parse_ttl_secs("7d").unwrap(), 604800);
     assert_true(parse_ttl_secs("8d").is_err());

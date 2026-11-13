@@ -71,7 +71,7 @@ The manifest file `registrar.pkg.yml` is a YAML 1.2 document whose keys are `$`-
 | `$publish` | `false` or list of registry names | no | `false` blocks `vetra pkg publish` (private package) | `publish` |
 | `$links` | native library name | no | at most one package in the graph may declare the same `$links` name (`ERR_PKG_020`) so two copies of one native library never link | `links` |
 | `$metadata` | free-form map | no | ignored by Vetra; for third-party tools | `package.metadata` |
-| `$error_band` | `"E20000..E59999"` sub-range string(s) | for packages that declare error enums | the package's granted `@error_band` range(s); see [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Sections 8.10, 8.14 (`E1105` if exceeded) | n/a |
+| `$error_band` (the `error_band` key) | band string or list of band strings, grammar of Section 1.2.7 | for packages that declare error enums | the package's registrar-granted `@error_band` range(s): compact `E20000..E59999` or extended `E<u32>-<u32>`; see Section 1.2.7 and [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Sections 8.5.4-8.5.6, 8.10, 8.14 (`E1105` if exceeded) | n/a |
 | `$lints` | map `lint-name: level` | no | default lint levels for the package (Section 3.5 of the error doc) | `[lints]` |
 
 ### 1.2.2 Targets
@@ -116,7 +116,7 @@ $package:
   $license: "Apache-2.0 OR MIT"
   $description: "Matrix kernels with $vmem-tier aware tiling"
   $links: "openblas"
-  $error_band: ["E20100..E20199"]
+  $error_band: ["E20100..E20199", "E4-1..E4-65535"]   # a compact grant and an extended-namespace grant
 
 $dependencies:
   crypto-core: { version: "^2.1.0", registry: "registrar", features: ["aead"], default_features: false }
@@ -166,6 +166,19 @@ pkgspec    = [ scope "/" ] name [ "@" version-req ] ;
 scope      = lower { lower | digit | "-" } ;
 name       = lower { lower | digit | "-" | "_" } ;
 ```
+
+### 1.2.7 `$error_band`: Error-Code Bands of a Package (Owner decision R3)
+
+This section replaces the earlier proposal for the package-band mechanism.
+
+- **Key**: `$error_band` (the `error_band` key; manifest keys carry the `$` sigil like every other key of Section 1.2.1). Required for a package that declares any error `$enum` and is published; absent means the package declares no error enums (an unpublished application uses its own namespace `3` instead, see below).
+- **Value grammar**: a band string or a list of band strings; each is the `band_lit` of the `@error_band` grammar ([`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 8.5.1) without the attribute: `"E<lo>..E<hi>"` (classic, inside `E20000`-`E59999`) or `"E<ns>-<lo>..E<ns>-<hi>"` where `<ns>` and `<lo>`, `<hi>` are `u32` — the `u64 (u32_u32)` form for future scaling, shown `E<u32>-<u32>`, classic `E8301` being `E0-8301`. Both ends of one string share the namespace. A whole namespace is written `"E<ns>-1..E<ns>-4294967295"`.
+- **Who assigns it**: only the **registrar service**. A package name receives its grant when the name is claimed (or at the first `vetra pkg publish`); the author copies the granted string(s) into the manifest, and the registrar's record is authoritative. Granted namespaces are `>= 4` (Section 8.2.1 of the error document); a compact grant lies in `E20000`-`E59999`. The grant is stable for the life of the package name and never reassigned.
+- **Uniqueness**: grants never overlap, compared as `u64` intervals over all packages and over the standard registry (`E20100` and `E0-20100` are one code). Two packages therefore cannot emit the same code.
+- **Conflicts at publish** (step 5 of Section 7.3): a manifest value that is not (a subset of) the registrar grant, an `@error_band` or `overflow:` band outside it, or a band in a namespace the package does not own (`0`-`2`, another package's, or `4294967295`) fails with `ERR_PKG_022`, reported with `E1105` (unregistered) or `E1104` (overlap). Namespace `3` is reserved for **users' custom errors and exceptions of an application** and is rejected in a published package. A full band is extended by requesting another band from the registrar (the overflow mirror of namespace `1` belongs to the standard registry only).
+- **User custom errors**: an application (not published) declares `@error_band("E3-1..E3-99")` for its own errors/exceptions; no manifest key is needed, uniqueness is checked over the build closure.
+
+> **PENDING CONVENTION (R3-REG-05)**: grant timing (name claim vs first publish), grant by compact band vs namespace, and one namespace per package vs per organisation are proposals (see the error document Section 8.10); the owner decided only the key, the registrar as assigner, the reserved ranges and the `u64` form.
 
 ## 1.3 Optional Dependencies and Features (Normative Semantics)
 
@@ -815,7 +828,7 @@ Full-text and size limits: archive `<= 50 MiB` (larger needs registry approval),
 | 2. Build archive | deterministic `.vpkg` (sorted entries, mtime `0`, uid/gid `0`, modes normalised, zstd level fixed) | |
 | 3. Verify in sandbox | unpack to a clean temp dir and run `vetra build --locked --offline` with only the declared dependencies (catches files missing from `$include`) | `ERR_PKG_016` |
 | 4. API-compat check (optional, `--semver-check`) | public-API diff against the previously published version: removed/changed `$pub` items require a major (or `0.minor`) bump | `ERR_PKG_016` |
-| 5. Error-band check | every `@error_band` of the package lies inside `$error_band` | `ERR_PKG_022` |
+| 5. Error-band check | every `@error_band` (and `overflow:` band) of the package lies inside the registrar grant recorded in `$error_band`; no namespace-`3` (user-local) band; the grant is still valid and unique at the registrar | `ERR_PKG_022` |
 | 6. Upload | token auth, `Content-Digest`; server re-verifies and indexes | `ERR_PKG_009` (unreachable) |
 
 Publishing is **immutable**: a version is never overwritten or deleted; mistakes are fixed by `vetra pkg yank <name>@<ver>` (hides it from new resolutions; locked users keep building) and a new version. `--dry-run` runs steps 1-5 only.
@@ -909,7 +922,7 @@ Symbolic ordinal ids in the sense of [`error-handling-and-diagnostics.md`](error
 | `ERR_PKG_019` | `3` | fatal | `$edition` or `$min_vetra` not supported by this toolchain |
 | `ERR_PKG_020` | `3` | fatal | two packages declare the same `$links` native library |
 | `ERR_PKG_021` | `3` | fatal | vendored directory inconsistent with `pkg.lock` |
-| `ERR_PKG_022` | `3` | fatal | package `@error_band` outside or overlapping its granted `$error_band` (reported with `E1104`/`E1105`) |
+| `ERR_PKG_022` | `3` | fatal | package `@error_band` outside or overlapping its granted `$error_band`, a namespace-`3` band in a published package, or a manifest value that differs from the registrar's grant (reported with `E1104`/`E1105`) |
 | `ERR_PKG_023` | `3` | fatal | `$patch` target not in the graph, or patch version does not satisfy the requirements |
 | `ERR_PKG_024` | `3` | fatal | `$build_dependencies` artifact compiled for the wrong (non-host) triple |
 | `ERR_PKG_025` | `3` | fatal | licence policy violation (`audit --licenses`) |

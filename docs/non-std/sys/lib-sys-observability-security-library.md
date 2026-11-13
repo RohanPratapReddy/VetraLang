@@ -245,7 +245,7 @@ $class: "SecretLeaseManager" {
 Enforces strict separation between user-fixable errors and non-bypassable security violations:
 
 ```vetra
-@error_band("E13440..E13459", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: FaultCategory {
     UserFixableInput,
     SystemTransientError,
@@ -513,7 +513,7 @@ $async $fn:"authorize_peer"(&$list[$buf[u8]] chain, $list[$buf[u8]] roots) -> Re
 
 # 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::sec`)
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SysSecError` -> `@error_band("E10760..E10779")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. The band is full (20 of 20). `FaultCategory` (Section 4) is a *classification* enum registered separately in §8.13 (`E13440..E13459`, `discr: "external"`), not an error code.
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SysSecError` -> `@error_band("E10760..E10779")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. The band is full (20 of 20). `FaultCategory` (Section 4) is a *classification* enum listed in the §8.13 exemption list (no `@error_band`), not an error code.
 
 ```vetra
 @error_band("E10760..E10779")

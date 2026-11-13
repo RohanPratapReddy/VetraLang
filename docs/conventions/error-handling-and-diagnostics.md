@@ -387,7 +387,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E0815`–`E0999`**: Reserved (lexical/dunder growth). `E0999` is a range end only.
 - **`E1000`–`E1999`**: Type mismatches, invalid scalar widths, and conversion errors (`E1042` implicit narrowing, `E1488` RTTI disabled). **`E1100`–`E1119`** are the error-band diagnostics `ERR_BAND_*` (Section 8.5).
 - **`E2000`–`E2999`**: Borrow-checker violations, lifetime misalignments, and aliasing conflicts.
-- **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls.
+- **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls (`E3000`–`E3799`; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation`, see the pending convention `R2-A1-19`); **`E3800`–`E3839`** is the generics/template diagnostics slot (`GenericsError`, the `ERR_GEN_*` family of [`std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) Section 14.2, Section 8.4); `E3840`–`E3999` are free compile-time growth.
 - **`E4000`–`E4999`**: State machine invalid transition guards and missing state `$struct` registrations.
 - **`E5000`–`E5999`**: Hardware architecture unsupported opcodes and memory tier violations.
 - **`E6000`–`E6499`**: Parametric Training Container (`$std::dl`) & `$ppl` / `$parampipeline` differentiable graph violations (`E6001` `ERR_NON_PARAMETRIC_GRAD_CONTAINER` / `NonParametricContainerError` on non-parametric grad targets; `E6002` `ERR_PPL_NON_STATIC_CONTAINER` / `PplStaticViolationError` on mutable non-parametric capture inside `$ppl`; `E6003` `ERR_PPL_GRADIENT_PATH_CUT` / `GradientPathCutError` when a severed VJP/tape path is detected in `$ppl`; `E6004` `ERR_PPL_ML_DL_LANE_COLLISION` / `PplMlDlCollisionError` when `ml::*` and `dl::*` expert slots, `$pdict` keys, or `$pl`/`$ppl` schedulers collide inside `$ppl`; `E6005` `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `UnfrozenMlInPplError` when an unfitted or unfrozen mutable `$std::ml` estimator enters a `$ppl` stage; `E6006` `ERR_GRAD_OVERFLOW_NAN` / `GradientOverflowNanError` when exploding/FP16-overflow `NaN`/`Inf` gradients trigger `WeightsUpdateEngine` quarantine; `E6007` `ERR_SYNTHETIC_GRAD_DIVERGENCE` / `SyntheticGradDivergenceError` when a `DNI` critic's bootstrap MSE exceeds safety bounds — see [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md)). The `DlError` enum (`@error_band("E6001..E6099")`) numbers its twelve variants sequentially `E6001`–`E6012`; `E6008`–`E6012` are the five legacy PascalCase variants after `ERR_SYNTHETIC_GRAD_DIVERGENCE` (`E6007`).
@@ -407,7 +407,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E8600`–`E8899`**: File formats, serialization, archives, and codecs (`$std::file`) — enum slots only.
 - **`E8900`–`E8999`**: Reserved. `E8999` is a range end only.
 - **`E9000`–`E9199`**: Tensor Engine, Multidimensional Linear Algebra, Algebraic Containers & Polynomial Violations ([`tensor-engine.md`](../engines/tensor-engine.md) & [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md) — `E9001` `ERR_TENSOR_DIM_MISMATCH` on incompatible inner dimensions for `@` / `$matmul` or `*@` / `$dotprod`; `E9002` `ERR_TENSOR_BROADCAST_FAILED` on incompatible shapes for `@*` / `$elemul`; `E9003` `ERR_TENSOR_NON_SQUARE_EIGEN` on non-square matrix input to `$eigval` / `$eigvec`; `E9004` `ERR_TENSOR_DIAGCONV_AXIS_INVALID` on invalid axis mapping for `$diagconv`; `E9005` `ERR_TENSOR_EINSUM_PARSE_ERROR` when an Einstein summation equation string fails validation in the [Regex Parser Engine](../engines/regex-parser-engine.md); `E9006` `ERR_TENSOR_IMPLICIT_SYNC_VIOLATION` on host blocking synchronization in accelerator streams; `E9007` `ERR_TENSOR_OOM_FRAGMENTATION` on VRAM allocation exhaustion; `E9101` `ERR_VEC_DIM_MISMATCH` on mismatched vector dimensions; `E9102` `ERR_MAT_NON_CONFORMABLE` on matrix multiplication dimension mismatch; `E9103` `ERR_MAT_NON_SQUARE` on non-square matrix operations; `E9104` `ERR_MAT_SINGULAR` on singular matrix inversion; `E9105` `ERR_MAT_NON_POSITIVE_DEFINITE` on Cholesky decomposition failure; `E9106` `ERR_TENSOR_RANK_MISMATCH` on incompatible tensor rank; `E9107` `ERR_TENSOR_BROADCAST_INCOMPATIBLE` on tensor broadcasting failure; `E9108` `ERR_POLY_ZERO_DIVISOR` on polynomial division by zero; `E9109` `ERR_CROSS_PROD_INVALID_DIM` on vector cross product outside $\mathbb{R}^3$ or $\mathbb{R}^7$).
-- **`E9200`–`E9299`**: Compiler, driver, and test toolchain engines (`E9201` `ERR_TEST_INVALID_TOLERANCE`).
+- **`E9200`–`E9299`**: Compiler, driver, and test toolchain engines (`E9201` `ERR_TEST_INVALID_TOLERANCE`); **`E9230`–`E9269`** is the `CliToolError` slice (the numeric form of the `ERR_CLI_*` command-line tags, Section 8.15).
 - **`E9300`–`E9399`**: Bootstrap targets and backend gates: `E9301` stage-0 self-hosting attempted on an `OffloadMpuGpu` target (`NVIDIA_GPU`, `TPU`, `AWS_TRAINIUM_INFERENTIA`); `E9302` Apple Silicon `16 KiB` page misalignment during `Mach-O` / `$vmem` segment emit ([`targets.md`](../vetra/targets.md)).
 - **`E9400`–`E9499`**: Debug, execution and interpreter engine enums (`DebugError` `E9400..E9439`, `ExecEngineError` `E9440..E9459`, `InterpError` `E9460..E9499`).
 - **`E9500`–`E9599`**: Accelerator target gates (`E9501` `NEFF` partition-allocation bounds check) plus the ML dispatch/preprocessing/cluster overflow enums (`DispError` `E9510..E9539`, `PreprocError` `E9540..E9569`, `ClusterManifoldError` `E9570..E9599`; `E9570..E9599` is the ratified ML overflow slice).
@@ -415,6 +415,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E9700`–`E9899`**: Network, process, and security engines (`E9701` `ERR_PROC_TINY_PTR_OUT_OF_RANGE` / `ProcError::TinyPtrOutOfRange`).
 - **`E9900`–`E9999`**: Reserved. `E9999` is a range end only.
 - **`E10000`–`E65535`**: Systems/backend/devtools/non-std (`E10000`–`E11999`), math & science (`E12000`–`E12999`), core std runtime (`E13000`–`E13999`) with its overflow band `E14000`–`E14999` (`E15000`–`E18999` reserved), user and third-party packages (`E20000`–`E59999`), documentation examples (`E60000`–`E60999`) — see Section 8.1.
+- **Extended code space `E<ns>-<num>`** (namespaces `1`–`4294967295`, a `u64 = (namespace:u32 << 32) | number:u32`): overflow of full classic bands, future standard libraries, non-standard libraries, user custom errors and registrar-assigned package namespaces — Sections 8.5.4–8.5.6. Every classic code `Exxxx` is exactly `E0_xxxx`.
 
 ## 3.3 Warning & Error Suppression Directives (@warn, @error)
 - Configures compiler linter behavior per module, struct, or function:
@@ -930,11 +931,11 @@ This section is the **single authoritative numeric error-code registry** of Vetr
 
 ## 8.1 Registry Principles
 
-- **One grammar**: a registry code is `E` followed by 4 or 5 decimal digits (`E0382`, `E8320`, `E13007`); value `1 <= n <= 65535`. The former `R####` prefix does not exist (Section 8.8).
+- **One grammar, two spellings**: a registry code is a `u64 = (namespace:u32 << 32) | number:u32` (Section 8.5.4). The *classic* spelling is `E` followed by 4 or 5 decimal digits (`E0382`, `E8320`, `E13007`; value `1 <= n <= 65535`) and means namespace `0`: `E8301` is exactly `E0-8301`. The *extended* spelling is `E<ns>-<num>` (`E1-923000000`). The former `R####` prefix does not exist (Section 8.8).
 - **One meaning**: every code has exactly one meaning; a code is never reused for a different meaning. A retired meaning keeps its number reserved (comment `# retired`).
 - **One band**: every code lies inside exactly one band of Section 8.2; every error `$enum` owns exactly one non-overlapping band (a band belongs to exactly one enum type; the same enum declared in two documents — `Errc`, `ProcessError`, `MathError` — shares its band).
 - **Blocks**: runtime bands are contiguous, non-overlapping, 100-aligned blocks. Each block lists (i) a *reserved legacy struct set* — the numeric `$struct: ... { u32 code <- NNNNu; ... }` codes that `std-errors` and the engine documents define, kept verbatim — and (ii) per-enum *slots* allocated after them.
-- **Slot width** per enum = `max(20, ceil(2 x variants / 10) x 10)` (at least 2x headroom for new variants). Every block keeps at least 20 free codes. A published slot is stable: a new enum takes the next free slot of its block (first-free column of Section 8.3), never an existing one.
+- **Slot width** per enum = `max(20, ceil(2 x variants / 10) x 10)` (at least 2x headroom for new variants). Every block keeps at least 20 free codes. A published slot is stable: a new enum takes the next free slot of its block (first-free column of Section 8.3), never an existing one. A band that is *full* is never widened into a neighbour's slot: its new variants continue in the enum's overflow band of namespace `1` (Section 8.5.6).
 - **Range markers**: band-start and band-end codes (`E7000`, `E8000`, `E9999`, ...) are range markers only; no diagnostic is issued with them unless Section 8 lists them explicitly.
 
 ## 8.2 Master Band Table
@@ -951,7 +952,9 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E0815`–`E0999` | reserved (lexical/dunder growth) | - | `E0999` is a range end only |
 | `E1000`–`E1999` | Type system: mismatches, widths, conversions | type checker | `E1042` implicit narrowing, `E1488` RTTI disabled; `E1100`–`E1119` = error-band diagnostics (Section 8.5) |
 | `E2000`–`E2999` | Borrow checker, lifetimes, aliasing | borrow checker | `E2104` use after channel handoff |
-| `E3000`–`E3999` | Concurrency, thread binding, pipeline stalls | - | compile-time |
+| `E3000`–`E3799` | Concurrency, thread binding, pipeline stalls | - | compile-time; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation` (`R2-A1-19`) |
+| `E3800`–`E3839` | Generics / templates compile-time diagnostics (`GenericsError`, `ERR_GEN_*`) | std-generics-and-templates-library | compile-time; `GenericsError` `E3800..E3839` (owner decision R3: moved here from `E14440..E14459`, Section 8.4) |
+| `E3840`–`E3999` | reserved (compile-time growth) | - |  |
 | `E4000`–`E4999` | `$stmac` state/transition rules | state-machines.md | `E4001` (`$state_*` struct rule) |
 | `E5000`–`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | - | compile-time |
 | `E6000`–`E6499` | `$std::dl` / `$ppl` / WUBE diagnostics and deep-learning runtime enums | std-dl-library, WUBE, compilation-engine, std/ml-dl/std-dl-* | compile-time `E6001`-`E6007` (legacy set); enum sub-bands: `DlError` `E6001..E6099`, `WubeError` `E6100..E6129`, `E6130`–`E6199` free, `DlDistError` `E6200..E6239`, `DlDomainError` `E6240..E6269`, `DlLayerError` `E6270..E6329`, `DlOptimError` `E6330..E6369`, `DlDataError` `E6370..E6399`; `E6400`–`E6499` free |
@@ -971,7 +974,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E8600`–`E8899` | File formats, serialization, archives, codecs, models, external stores | std/file/* | packed slots; `SerializeErrorKind` `E8820..E8859`, `CompressError` `E8860..E8869`, `MdlError` `E8870..E8889`, `ExternalStoreError` `E8890..E8899` |
 | `E8900`–`E8999` | reserved | - |  |
 | `E9000`–`E9199` | Tensor engine / vector / matrix / polynomial (`E9001`-`E9007`, `E9101`-`E9109`) + enums | tensor-engine, containers-vector,matrix,tensor-and-polynomials | `TensorEngineError` `E9010..E9059` (umbrella `TensorFailure`), `ContainerAlgebraError` `E9110..E9199` |
-| `E9200`–`E9299` | Compiler / driver / test toolchain engines (`E9201`) + enums | compilation, execution, debug, testing engines | `TestError` `E9202..E9219`, `CompileError` `E9220..E9229`, `E9230`–`E9269` CLI tag (proposal, unallocated), `FlowchartError` `E9270..E9289`, `RegexEngineError` `E9290..E9299` |
+| `E9200`–`E9299` | Compiler / driver / test toolchain engines (`E9201`) + enums | compilation, execution, debug, testing engines | `TestError` `E9202..E9219`, `CompileError` `E9220..E9229`, `CliToolError` `E9230..E9269` (owner decision R3, Section 8.15), `FlowchartError` `E9270..E9289`, `RegexEngineError` `E9290..E9299` |
 | `E9300`–`E9399` | Bootstrap targets & backend gates (`E9301`, `E9302`) | docs/vetra/targets.md, bootstrap docs | bootstrap targets |
 | `E9400`–`E9499` | Debug, execution and interpreter engine enums | debug-engine, execution-engine, interpreter engine | `DebugError` `E9400..E9439`, `ExecEngineError` `E9440..E9459`, `InterpError` `E9460..E9499` (formerly reserved for toolchain growth) |
 | `E9500`–`E9599` | Accelerator target gates (`E9501` NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold overflow | targets, tensor-engine, std/ml-dl/* | `E9501` legacy; `DispError` `E9510..E9539`, `PreprocError` `E9540..E9569`, `ClusterManifoldError` `E9570..E9599`; **`E9570..E9599` is the ratified ML overflow slice** (ML runtime block `E9600`-`E9699` is exhausted) |
@@ -982,13 +985,30 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E12000`–`E12599` | Math, numerics, linear algebra, signals, science | std/math/*, std/science/* | former `R####` math band, now `E`-prefixed (Section 8.8); `E12000`–`E12559` allocated, `E12560`–`E12599` free |
 | `E12600`–`E12979` | **Reserved** for math/science tree containers (`$std::tree::*` rule trees of `docs/adv-math-calc`) | owner of `docs/adv-math-calc` (locked folder) | reserved only: no enum rows here until that owner claims 20-code slots |
 | `E12980`–`E12999` | reserved (math/science growth) | - |  |
-| `E13000`–`E13999` | Core std runtime: `Errc` (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/time/fs/mem/routines enums; `E13400`–`E13899` provisional `external`-mode registrations (Section 8.13) | std/core/* | `E13000`–`E13399` and `E13900`–`E13999` hold absolute enums (Section 8.12); core-std block is exhausted, overflow continues in `E14000`–`E14999` |
-| `E14000`–`E14999` | **Core-std overflow** (real band): std/core libraries beyond the exhausted `E13000`–`E13999` block | std/core/* | `E14000`–`E14099` Encoding/Functools/Typing/Decorator/Stl; `E14100`–`E14179` Util/ErrorsLib/Resilience/Join; `E14200..E14219` Regex, `E14220..E14239` Stream, `E14240..E14259` Hash; `E14400`–`E14499` Conc/Clib/Generics/Hooks/MemRes; `E14180`–`E14199`, `E14260`–`E14399`, `E14500`–`E14999` free. Symbolic ordinal ids stay names (Section 8.9); this band holds only real `@error_band` enums |
+| `E13000`–`E13999` | Core std runtime: `Errc` (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/time/fs/mem/routines enums; `E13400`–`E13899` released (non-error classification enums are exempt from `@error_band`, Section 8.13; no band owns this range) | std/core/* | `E13000`–`E13399` and `E13900`–`E13999` hold absolute enums (Section 8.12); `E13400`–`E13899` is free core-std growth; full bands overflow into namespace `1` (Section 8.5.6) |
+| `E14000`–`E14999` | **Core-std overflow** (real band): std/core libraries beyond the exhausted `E13000`–`E13999` block | std/core/* | `E14000`–`E14099` Encoding/Functools/Typing/Decorator/Stl; `E14100`–`E14179` Util/ErrorsLib/Resilience/Join; `E14200..E14219` Regex, `E14220..E14239` Stream, `E14240..E14259` Hash; `E14400`–`E14439` Conc/Clib, `E14440`–`E14459` retired (was `GenericsError`, moved to `E3800..E3839`, never reused), `E14460`–`E14499` Hooks/MemRes; `E14180`–`E14199`, `E14260`–`E14399`, `E14500`–`E14999` free. Symbolic ordinal ids stay names (Section 8.9); this band holds only real `@error_band` enums |
 | `E15000`–`E18999` | Reserved (growth for the core-std overflow band) | - | `E15000`–`E18999` stay reserved; symbolic ordinal ids are names, not numbers (Section 8.9) |
 | `E19000`–`E19999` | reserved | - |  |
-| `E20000`–`E59999` | User & third-party package bands (allocated per package) | registrar | Section 8.10 |
+| `E20000`–`E59999` | Compact (classic-spelling) package bands, allocated per package by the registrar (`error_band` key of `registrar.pkg.yml`) | registrar | Section 8.10; larger/scaled grants use registrar namespaces `E<ns>-<num>`, `ns >= 4` (Section 8.5.5) |
 | `E60000`–`E60999` | Documentation examples & test fixtures (`FileError`, `ConfigError`, `TransportError`, `StorageErrorKind`, `AuthError`, `E60200`); never used by real libraries | conventions/*, std-errors custom section |  |
-| `E61000`–`E65535` | reserved | - | `u16` ceiling |
+| `E61000`–`E65535` | reserved | - | classic `u16` ceiling; everything beyond is the extended space `E<ns>-<num>` (Section 8.5.4) |
+
+### 8.2.1 Namespace Table of the Extended Code Space
+
+The master table above is **namespace `0`**. The full code space is `u64 = (ns << 32) | num` (Section 8.5.4); the namespaces are allocated as follows (the compiler, the registrar and the documentation validator embed this table).
+
+| ns | Name | Owner | Number range / rule |
+| :-- | :-- | :-- | :-- |
+| `0` | Standard + compiler (classic space) | this registry | `E0-1`..`E0-65535` = classic `E0001`..`E65535`, bands of the master table above |
+| `1` | Standard-library *overflow* and future standard libraries | this registry | `E1-1`..`E1-99999`: future standard-library bands that do not fit the classic space (slots allocated here like Section 8.2); `E1-100000`..`E1-1999999999`: the overflow mirror of classic bands (`E1-<classic-start><5 digits>`, Section 8.5.6); rest reserved |
+| `2` | Non-standard libraries (customisable) | this registry (`non-std/*` table) | `E2-1`..`E2-4294967295`; slots allocated per library like Section 8.2; a customised or forked library keeps its slot or takes a new `E2_` slot, never a `E0_` slot |
+| `3` | User custom errors and exceptions (application-local) | the application | `E3-1`..`E3-4294967295`; no registration; unique inside one compilation closure (`E1104`), **not publishable** (a published package using ns `3` is `E1105` / `ERR_PKG_022`) |
+| `4`..`4294967294` | Registrar-assigned package namespaces | the registrar service | one namespace per package (or per publisher organisation), granted through the `error_band` key (Section 8.10); the package owns `E<ns>-1`..`E<ns>-4294967295` or the granted sub-range |
+| `4294967295` | Documentation examples and test fixtures (extended form) | conventions/* | any `E4294967295-<n>` is allowed in an example without registration; real libraries never use it (`E1105`); the classic example band stays `E60000`–`E60999` |
+
+The classic third-party range `E20000`–`E59999` and the classic example range `E60000`–`E60999` stay valid and keep their meaning: they are part of namespace `0` (`E20100` is `E0-20100`). They are *not* mirrored into other namespaces. The registrar grants compact `E20000`–`E59999` bands while that range lasts and extended `E<ns>_` namespaces for any larger or later grant.
+
+> **PENDING CONVENTION (R3-REG-01)**: the namespace split above (`1` standard overflow/future std, `2` non-standard, `3` user-local, `4+` registrar, `4294967295` examples) is the proposal made on top of the owner's instruction (reserve ranges for future standard libraries, non-standard customisable libraries, users' custom errors/exceptions, and a `u64 (u32_u32)` form). The owner gave the intent, not the numbers.
 
 ## 8.3 Runtime Blocks, Reserved Legacy Sets & Enum Slots
 
@@ -1008,7 +1028,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | DBX | `E8500`–`E8599` | ORM, NoSQL drivers & dataframes (DB family overflow) | std-db-orm-library, std-db-nosql-library, std-dataframe-library | - | 5 | - | 0 |
 | FILE | `E8600`–`E8899` | File formats, serialization, archives, codecs | std/file/* | - | 15 | - | 0 |
 | TENSOR | `E9000`–`E9199` | Tensor engine, vectors, matrices, polynomials | tensor-engine, containers-vector,matrix,tensor-and-polynomials | E9001-E9007; E9101-E9109 | 2 | `E9060` | 44 |
-| TOOLCHAIN | `E9200`–`E9299` | Compiler/driver/test toolchain engines | compilation-engine, execution-engine, debug-engine, testing-and-benchmarking | E9201 | 4 | `E9230` | 41 |
+| TOOLCHAIN | `E9200`–`E9299` | Compiler/driver/test toolchain engines + CLI | compilation-engine, execution-engine, debug-engine, testing-and-benchmarking, docs/cli/* | E9201 | 5 | - | 1 |
 | TARGETS | `E9300`–`E9399` | Bootstrap targets & backend gates | docs/vetra/targets.md, bootstrap docs | E9301-E9302 | 0 | `E9310` | 98 |
 | TOOLENG | `E9400`–`E9499` | Debug, execution and interpreter engines | debug-engine, execution-engine, interpreter engine | - | 3 | - | 0 |
 | ACCEL | `E9500`–`E9599` | Accelerator target gates (NEFF/TPU/NPU) | targets, tensor-engine | E9501 | 3 | - | 9 |
@@ -1016,59 +1036,137 @@ The following table is normative; the compiler, the registrar, and the documenta
 | ENGSEC | `E9700`–`E9899` | Network, process & security engines | network-engine, process-and-hardware-control, security-and-cryptography | E9701 | 5 | `E9770` | 49 |
 | SYS | `E10000`–`E11999` | Systems, backend, devtools & non-std | std/systems, std/backend, std/devtools, non-std/* | - | 39 | `E10000` | 1144 |
 | MATHSCI | `E12000`–`E12999` | Math, numerics, linear algebra, signals & science | std/math/*, std/science/* (`E12600`–`E12979` reserved for adv-math-calc tree containers) | - | 28 | `E12560` | 60 |
-| CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-and-exceptions-library, std-exceptions-library, std-io-library, std-memory-ops-and-casting-library | - | 39 | - | 1 |
-| COREOVF | `E14000`–`E14999` | Core-std overflow (encoding, functools, typing, util, errors-lib, resilience, join, regex, stream, hash, concurrency, C-lib, generics, hooks, mem-res) | std/core/* | - | 17 | `E14180` | 660 |
+| CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-and-exceptions-library, std-exceptions-library, std-io-library, std-memory-ops-and-casting-library | - | 18 | `E13400` | 501 |
+| COREOVF | `E14000`–`E14999` | Core-std overflow (encoding, functools, typing, util, errors-lib, resilience, join, regex, stream, hash, concurrency, C-lib, hooks, mem-res); `E14440`–`E14459` retired (ex-`GenericsError`) | std/core/* | - | 16 | `E14180` | 660 |
 | DOC | `E60000`–`E60999` | Documentation examples & test fixtures (never used by real libraries) | conventions/*, std-errors custom-error examples | - | 8 | `E60140` | 840 |
 
-*First free* is the lowest 10-aligned code that starts a run of at least 20 unallocated codes (legacy sets, enum bands and reserved slices removed); *Free* counts all unallocated codes of the block. Both columns are recomputed from the scan of `gen_registry_rows.py`. Per-enum slots are listed in Section 8.12 (every declaration also carries its band in its own `@error_band`). The per-code lists of Section 3.2 (`E6001`–`E6007`, `E7001`–`E7011`, `E7101`–`E7115`, `E7201`–`E7220`, `E8001`–`E8022`, `E8101`–`E8116`, `E8201`–`E8218`, `E8401`–`E8408`, `E9001`–`E9007`, `E9101`–`E9109`) are the reserved legacy sets: struct-style error types (`$struct: X { u32 code <- NNNNu; str error_id <- "E...."; ... }`) need no attribute, but their `code` MUST lie in a reserved legacy set or a registered package band, and `error_id` MUST equal `"E"` + code.
+The CORE row is the value after the owner decision R3 (the 21 enums formerly annotated `discr: "external"` — 20 after `ReplyStatus` is deleted — are exempt and own no codes, Section 8.13: slots `39 - 21 = 18`, free `1 + 500`); the TOOLCHAIN row counts `CliToolError` `E9230..E9269`; the COREOVF row counts `GenericsError` as moved out (its old slot is retired, not free). *First free* is the lowest 10-aligned code that starts a run of at least 20 unallocated codes (legacy sets, enum bands and reserved slices removed); *Free* counts all unallocated codes of the block. Both columns are recomputed from the scan of `gen_registry_rows.py`. Per-enum slots are listed in Section 8.12 (every declaration also carries its band in its own `@error_band`). The per-code lists of Section 3.2 (`E6001`–`E6007`, `E7001`–`E7011`, `E7101`–`E7115`, `E7201`–`E7220`, `E8001`–`E8022`, `E8101`–`E8116`, `E8201`–`E8218`, `E8401`–`E8408`, `E9001`–`E9007`, `E9101`–`E9109`) are the reserved legacy sets: struct-style error types (`$struct: X { u32 code <- NNNNu; str error_id <- "E...."; ... }`) need no attribute, but their `code` MUST lie in a reserved legacy set or a registered package band, and `error_id` MUST equal `"E"` + code.
 
 ## 8.4 Compile-Time Sub-Slots and Additions
 
 - `E0300`–`E0599` hosts `E0382`, `E0401`, and `E0502` (Rust-style memory-safety parity). `E0401` is the *index-bounds* diagnostic; `ProcError::TinyPtrOutOfRange` is `E9701`.
 - `E0801`–`E0810` are the dunder diagnostics (verbatim); `E0811`–`E0814` are the lexical/bootstrap codes of Section 3.2; `ERR_MOD_501` remains the `$export` guard for dunders (a symbolic id, not a numeric code).
 - `E1100`–`E1119` are the error-band diagnostics of Section 8.5.
-- `E6001`–`E6012` belong to the `DlError` band `E6001..E6099` (Section 8.12).
+- `E6001`–`E6012` belong to the `DlError` band `E6001..E6099` (Section 8.12). Owner decision R3: `DlError` **keeps** its compile-time (`ERR_PPL_*`) and runtime variants in one band; the `ml-dl` library is mostly driven through the JIT interpreter, so users correct or customise the code, compile it separately and ship it to a server for training, and one band serves both uses.
+- **`E3800`–`E3839` generics slot** (owner decision R3): `GenericsError` (`$enum`, 20 variants, 40-code slot = `max(20, ceil(2 x 20 / 10) x 10)`) moves from the runtime overflow band `E14440..E14459` to the compile-time band `E3800..E3839`, because every `ERR_GEN_*` is a `vetrac` compile-time diagnostic. `E3000`–`E3799` keep the concurrency meaning (existing `E3000`-range cross-references stay valid); `E3840`–`E3999` stay free. `E14440`–`E14459` are **retired** (Section 8.14 item 2: never reused). The doc-level change is `@error_band("E3800..E3839")` plus the new discriminants below; the legacy ordinals `ERR_GEN_001`..`ERR_GEN_008` remain documented aliases of variants 0..7.
+
+| Old code | New code | Variant | Legacy ordinal alias |
+| :-- | :-- | :-- | :-- |
+| `E14440` | `E3800` | `ERR_GEN_CONSTRAINT_UNSATISFIED` | `ERR_GEN_001` |
+| `E14441` | `E3801` | `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT` | `ERR_GEN_002` |
+| `E14442` | `E3802` | `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC` | `ERR_GEN_003` |
+| `E14443` | `E3803` | `ERR_GEN_NOT_OBJECT_SAFE` | `ERR_GEN_004` |
+| `E14444` | `E3804` | `ERR_GEN_PACK_ARITY_MISMATCH` | `ERR_GEN_005` |
+| `E14445` | `E3805` | `ERR_GEN_HYGIENE_CAPTURE_CONFLICT` | `ERR_GEN_006` |
+| `E14446` | `E3806` | `ERR_GEN_MISSING_EXTERN_INSTANTIATION` | `ERR_GEN_007` |
+| `E14447` | `E3807` | `ERR_GEN_VARIANCE_VIOLATION` | `ERR_GEN_008` |
+| `E14448` | `E3808` | `ERR_GEN_OVERLAPPING_IMPL` | - |
+| `E14449` | `E3809` | `ERR_GEN_ORPHAN_IMPL` | - |
+| `E14450` | `E3810` | `ERR_GEN_CONST_PARAM_TYPE_INVALID` | - |
+| `E14451` | `E3811` | `ERR_GEN_CANNOT_INFER` | - |
+| `E14452` | `E3812` | `ERR_GEN_DEFAULT_PARAM_ORDER` | - |
+| `E14453` | `E3813` | `ERR_GEN_INSTANTIATION_SIZE_LIMIT` | - |
+| `E14454` | `E3814` | `ERR_GEN_INVALID_SPECIALIZATION` | - |
+| `E14455` | `E3815` | `ERR_GEN_SEALED_TRAIT_VIOLATION` | - |
+| `E14456` | `E3816` | `ERR_GEN_ASSOC_TYPE_UNRESOLVED` | - |
+| `E14457` | `E3817` | `ERR_GEN_NEGATIVE_BOUND_VIOLATION` | - |
+| `E14458` | `E3818` | `ERR_GEN_DYN_UPCAST_INVALID` | - |
+| `E14459` | `E3819` | `ERR_GEN_TEMPLATE_EXPANSION_ERROR` | - |
+
+The rule is `new = old - 10640` (`14440 - 10640 = 3800`). `E3820`–`E3839` are the 20 free codes of the slot. The enum's underlying type may stay `u16`. The doc-level change is applied: the generics library (heading 14.2, registry note, discriminants, header note) and `std-memory-resources-library.md` Section 9.2 now carry `E3800..E3839`.
 
 ## 8.5 `@error_band` Attribute: Grammar and Semantics
 
 ### 8.5.1 Syntax
 
 ```text
-error_band_attr := "@error_band" "(" band_lit [ "," "discr" ":" mode_lit ] ")" ;
-band_lit       := "\"" code ".." code "\"" ;           # e.g. "E8320..E8339"  (exactly two dots, no spaces)
-code           := "E" digit digit digit digit [ digit ] ; # 4 or 5 decimal digits, value 1 <= n <= 65535
-mode_lit       := "\"absolute\"" | "\"offset\"" | "\"external\"" ;   # default "absolute"
+error_band_attr := "@error_band" "(" band_lit [ "," "overflow" ":" band_lit ] [ "," "discr" ":" mode_lit ] ")" ;
+band_lit       := "\"" code ".." code "\"" ;           # e.g. "E8320..E8339" or "E4-1..E4-65535"  (exactly two dots, no spaces)
+code           := classic_code | ext_code ;
+classic_code   := "E" digit digit digit digit [ digit ] ; # 4 or 5 decimal digits, value 1 <= n <= 65535; means namespace 0
+ext_code       := "E" ns "_" num ;                        # ns, num: decimal u32, no leading zeros (0 itself allowed for ns), num >= 1
+mode_lit       := "\"absolute\"" | "\"offset\"" ;       # default "absolute"
+```
+
+Both ends of a band lie in the **same namespace** (`E8300..E0-8399` is accepted and equals `E8300..E8399`; `E8300..E1-5` is `E1101`). `E0-<n>` and the classic `E<n>` denote the same code; the canonical spelling of a namespace-0 code is the classic one (zero-padded to 4 digits), of any other code `E<ns>-<num>` (Section 8.5.4). The `overflow:` band is the mirror band of Section 8.5.6 and is legal only on an absolute-mode band of namespace `0` whose `lo <= 19999`. The mode `"external"` of the earlier provisional registry is withdrawn (Section 8.13): classification enums carry no `@error_band`; the validator still reads a leftover `discr: "external"` as an *exemption* so a tree that has not been migrated yet stays valid.
+```text
+# examples
+@error_band("E8320..E8339")                                   # classic, namespace 0
+@error_band("E0-8320..E0-8339")                               # the same band, extended spelling
+@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")   # full band + its overflow
+@error_band("E4-1..E4-65535")                                 # a registrar-assigned package namespace
+@error_band("E3-1..E3-99")                                    # application-local user errors
 ```
 
 The attribute stands on the line(s) immediately before the `$enum` header (other attributes may be interleaved). **`@error_band` is mandatory**: *exactly one* per error `$enum` in every std, non-std, engine, cli, and conventions document, and in every third-party package; an error `$enum` without it is a compile-time error (`E1100`).
 
 ### 8.5.2 Semantics
 
-- An *error `$enum`* is an `$enum` that (i) appears as `E` in `Result[T, E]` / `Err(...)`, or (ii) implements the `$std::errors` `Error` trait, or (iii) (documentation-validator heuristic) has a name ending in `Error`, `Err`, `Errors`, `Errc`, `Fault`, `Diagnostic`, `Exception`, `ErrorKind`, or has any `ERR_*` / `Err<Reason>` variant.
+- An *error `$enum`* is an `$enum` that (i) appears as `E` in `Result[T, E]` / `Err(...)`, or (ii) implements the `$std::errors` `Error` trait, or (iii) (documentation-validator heuristic) has a name ending in `Error`, `Err`, `Errors`, `Errc`, `Fault`, `Diagnostic`, `Exception`, `ErrorKind`, or has any `ERR_*` / `Err<Reason>` variant. Rules (i)/(ii) are the compiler's definition and decide `E1100`; rule (iii) is only how the documentation validator finds candidates. **Exemption**: an `$enum` that is a *classification* (protocol status, ISA vector, mode, policy, state, severity) and satisfies neither (i) nor (ii) is not an error type and needs no `@error_band`; the validator's false positives of rule (iii) are the explicit exemption list of Section 8.13 (an exempt enum must not carry a band).
 - **Absolute mode** (default): a variant's *registry code number* equals its discriminant. The first variant without `= n` gets `lo`; every later implicit variant gets previous + 1; an explicit `Name = n` uses `n`, an integer literal inside `[lo, hi]`. Payload variants (`ErrFoo(u32)`) cannot carry `= n`; they take the next sequential number. Discriminants are therefore **absolute registry numbers, not zero-based**: `A = 0, B = 1` is written `A = 8700, B = 8701` in band `E8700..E8719`.
 - **Offset mode** (`discr: "offset"`): explicit discriminants are externally mandated numbers (POSIX `errno`, `0..131`) and are kept as-is; the registry code is `lo + discriminant`, which must be `<= hi`. Used by `Errc` (`@error_band("E13000..E13199", discr: "offset")`).
-- **External mode** (`discr: "external"`): the enum is annotated for registration only; its discriminants are protocol, ISA, or application values (HTTP statuses, gRPC codes, exit codes, signal numbers, CPU vectors) or its variants are classifications rather than error codes. The band is a nominal reservation of the type's identity inside the provisional range `E13400`–`E13899` (Section 8.13); discriminants are *not* registry codes and are exempt from `E1102` and `E1109`.
-- **Code string**: `"E"` + the decimal number zero-padded to at least 4 digits (`E0382`, `E8320`, `E13007`). `error_id` fields of error structs and `--json` / `--sarif` output use this string; diagnostics print `[E8320] VmemErrc::Tier0CacheExhausted`.
-- **Underlying type** must hold `hi`: `uint16` / `u16` or wider (an 8-bit underlying type is rejected for every absolute/offset registry enum, e.g. `ChannelError : uint8` is written `uint16`). An omitted underlying type is inferred as the narrowest of `uint16` / `uint32` that holds `hi`.
-- A band must be a slot registered in Section 8.12 / 8.13 (the compiler embeds the table) or a registered package band (Section 8.10). Bands of different enums never intersect; one enum declared in two documents shares its band.
-- **Third-party and example bands**: a package declares its bands inside the package range `E20000`–`E59999` (Section 8.10); documentation examples and test fixtures use only `E60000`–`E60999`, which real libraries never use.
+- **External mode is withdrawn** (Owner decision R3): the provisional `discr: "external"` registration of classification enums no longer exists; those enums are exempt from `@error_band` (Section 8.13) and own no codes. Migration rule for tools: a leftover `discr: "external"` annotation on an enum of the exemption list is read as the exemption (no error, no band check).
+- **Code string**: namespace 0: `"E"` + the decimal number zero-padded to at least 4 digits (`E0382`, `E8320`, `E13007`; never `E0-8320`); namespace `ns != 0`: `"E" + ns + "_" + num` without padding (`E1-923000000`, `E4-17`). `error_id` fields of error structs and `--json` / `--sarif` output use this string; diagnostics print `[E8320] VmemErrc::Tier0CacheExhausted`. `vetrac print diagnostic-codes --format=json` additionally carries `ns` and `num` as `u32` fields and `code` as the `u64` (Section 8.14).
+- **Underlying type** must hold the `u64` value of `hi`: for a namespace-0 band `uint16` / `u16` or wider (an 8-bit underlying type is rejected for every absolute/offset registry enum, e.g. `ChannelError : uint8` is written `uint16`); for a band (or `overflow:` band) with `ns != 0` the type must be `u64`. An omitted underlying type is inferred as the narrowest of `uint16` / `uint32` / `u64` that holds `hi`. Discriminants of namespace-0 variants stay plain integers (`= 8320`); a variant in another namespace is written with the code literal (`= E1-923000000`), which is a `u64` compile-time constant in error-enum discriminants.
+- A band must be a slot registered in Section 8.12 (the compiler embeds the table), a mirror overflow band (Section 8.5.6), an application-local namespace-3 band, or a registered package band (Section 8.10). Bands of different enums never intersect; one enum declared in two documents shares its band.
+- **Third-party and example bands**: a package declares the bands that the registrar granted to it (`error_band` key, compact `E20000`–`E59999` or its own namespace `E<ns>_`, Section 8.10); documentation examples and test fixtures use only `E60000`–`E60999` or namespace `4294967295`, which real libraries never use.
 
 ### 8.5.3 Band Diagnostics (`E1100`–`E1119`, type-system band)
 
 | Code | Symbolic | Trigger |
 | :-- | :-- | :-- |
 | `E1100` | `ERR_BAND_MISSING` | error `$enum` without `@error_band` |
-| `E1101` | `ERR_BAND_MALFORMED` | attribute string does not match the grammar, `lo > hi`, or `discr` mode unknown |
-| `E1102` | `ERR_BAND_VARIANT_OUT_OF_RANGE` | explicit or implicit discriminant outside `[lo, hi]` |
+| `E1101` | `ERR_BAND_MALFORMED` | attribute string does not match the grammar, `lo > hi`, `discr` mode unknown, the two ends are in different namespaces, a namespace or number exceeds `u32`, or an `overflow:` band is not the mirror band of Section 8.5.6 |
+| `E1102` | `ERR_BAND_VARIANT_OUT_OF_RANGE` | explicit or implicit discriminant outside `[lo, hi]` of the primary band and of the `overflow:` band (compared as `u64`) |
 | `E1103` | `ERR_BAND_DUPLICATE_CODE` | two variants of one enum resolve to the same code |
-| `E1104` | `ERR_BAND_OVERLAP` | band intersects the band of another enum (any package) |
-| `E1105` | `ERR_BAND_UNREGISTERED` | band is not a registered slot / lies outside the owner's block |
+| `E1104` | `ERR_BAND_OVERLAP` | band intersects the band of another enum (any package; compared as `u64` intervals, so `E8300..E8399` and `E0-8350..E0-8360` overlap) |
+| `E1105` | `ERR_BAND_UNREGISTERED` | band is not a registered slot / lies outside the owner's block / lies in a namespace the package was not granted (`ns >= 4` not its own, `ns 3` in a published package, `ns 1`/`2` outside the registry, the example namespace in a real library) |
 | `E1106` | `ERR_BAND_MULTIPLE` | more than one `@error_band` on one enum |
-| `E1107` | `ERR_BAND_EXHAUSTED` | more variants than codes in the band |
+| `E1107` | `ERR_BAND_EXHAUSTED` | more variants than codes in the band **and** in its overflow band, or more variants than the band holds and no overflow band exists for it (offset mode, `lo >= 20000`, `ns != 0`); an absolute namespace-0 enum with `lo <= 19999` that is merely full is told to add `overflow:` (Section 8.5.6) |
 | `E1108` | `ERR_BAND_RESERVED_RANGE` | enum band or explicit value inside a reserved legacy struct set / reserved block |
-| `E1109` | `ERR_BAND_UNDERLYING_TOO_NARROW` | underlying integer type cannot hold `hi` (e.g. `uint8`) |
+| `E1109` | `ERR_BAND_UNDERLYING_TOO_NARROW` | underlying integer type cannot hold `hi` (e.g. `uint8`; any `ns != 0` band needs `u64`) |
 
-`E1110`–`E1119` are reserved for future band rules. The vague "compile-time diagnostic (`E1000`-range)" outcome for out-of-band discriminants is replaced by `E1102`.
+`E1110`–`E1119` are reserved for future band rules; dedicated codes for the namespace and overflow violations are proposed in [`pending-codes.md`](../../.dmp/.oth/round3/pending-codes.md) (`R3-REG-09`) and not allocated here. The vague "compile-time diagnostic (`E1000`-range)" outcome for out-of-band discriminants is replaced by `E1102`.
+
+### 8.5.4 Extended Code Space (`u64 = namespace:u32 << 32 | number:u32`, shown `E<u32>-<u32>`)
+
+Owner decision R3 (scaling): the band grammar accepts a `u64 (u32_u32)` form for future growth, although the classic space is expected to suffice for a long time.
+
+- **Value**: `code = (ns << 32) | num`, `ns` and `num` are `u32`, `num >= 1`. Classic codes are the `ns = 0` slice: `E8301` has value `8301` and is exactly `E0-8301`; every classic band, `E0001`-range reference and `error_id` stays valid unchanged.
+- **Literal** (owner decision R3): `E<u32>-<u32>` — `E`, the high half (the namespace) in decimal, a hyphen, the low half (the number) in decimal; the `u64` is *shown* as its two `u32` halves. It replaces the earlier underscore spelling `E<ns>_<num>`, which does not exist. The hyphen is the only separator: no digit separators inside a code literal, so `E1-923000000` is unambiguous (namespace `1`, number `923000000`). Both halves are written without leading zeros (`E0-8301`, not `E0-08301`); the classic spelling keeps its zero padding to four digits (`E0382`). In a band the two literals are joined by `..` (`E1-8300..E1-8399`); the prose range form `E8301-E8317` of classic codes is unaffected because a hyphen followed by `E` is a range dash, not a half separator.
+- **Order and arithmetic**: codes compare as `u64`; a band is a closed `u64` interval whose ends have the same namespace, so a band never crosses a namespace boundary and "next variant" arithmetic never carries from `num` into `ns` (past `hi` it is `E1102`).
+- **Underlying type**: `u64` for any band with `ns != 0` (Section 8.5.2); the classic `u16` rule is unchanged for `ns = 0`.
+- **Interchange**: the textual form is the canonical code string (Section 8.5.2); binary interchange is the `u64`; the JSON dump of the registry carries `ns`, `num` and `code`.
+- **Where each namespace is used**: Section 8.2.1. Everything in Sections 8.1 to 8.14 that is stated for `E####` holds for `E<ns>-<num>` with the stated generalisation (one meaning per code, one band per enum, no overlaps, lifecycle rules of Section 8.14).
+
+> **PENDING CONVENTION (R3-REG-02)**: beyond the owner's `E<u32>-<u32>` display form, these literal rules are proposals: the hyphen is the only separator, `E0-<n>` is accepted but never canonical (classic spelling is canonical for namespace 0), and discriminants of other namespaces are written with the code literal as a `u64` constant.
+
+### 8.5.5 Namespaces and Their Allocation
+
+The namespaces are fixed by the table of Section 8.2.1 (`0` standard + compiler, `1` standard overflow and future standard libraries, `2` non-standard customisable libraries, `3` user custom errors and exceptions, `4` and above registrar-assigned package namespaces, `4294967295` documentation examples). Allocation rules:
+
+1. **Namespace `0`** is changed only by this registry (Sections 8.1–8.4, 8.14); `E20000`–`E59999` and `E60000`–`E60999` are ordinary namespace-0 ranges and stay as defined in Section 8.10.
+2. **Namespace `1`** is changed only by this registry: `E1-1`..`E1-99999` are reserved for future standard libraries whose bands do not fit the classic space (a new slot is allocated like in Section 8.2: contiguous, non-overlapping, at least 20 codes, a row in the registry); `E1-100000` and above is the overflow mirror and is **not** allocated by row (Section 8.5.6).
+3. **Namespace `2`** is changed by the registry owner for `non-std/*` libraries and for customised or forked standard libraries: one slot per library, allocated like a namespace-0 slot, stable once published.
+4. **Namespace `3`** needs no allocation. It belongs to the application that is compiled: its bands must not overlap inside one compilation closure (`E1104`), and a package that is published must not declare them (`E1105`, `ERR_PKG_022`). User code that needs globally unique codes asks the registrar for a package namespace.
+5. **Namespaces `4`..`4294967294`** are granted only by the registrar service through the package manifest key `error_band` ([`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2.7); the registrar guarantees that no two grants overlap and that a namespace is never granted twice.
+6. **Namespace `4294967295`** is for examples and test fixtures in extended form; it needs no registration.
+
+> **PENDING CONVENTION (R3-REG-03)**: the ranges `E1-1`..`E1-99999` (future std) and `E1-100000`..`E1-1999999999` (overflow mirror), and "one package or organisation per namespace" for `ns >= 4`, are the proposed split; the owner asked for reserved ranges without numbers.
+
+### 8.5.6 Overflow Rule for Full Bands
+
+Owner decision R3 (headroom): a full band is never extended by borrowing a neighbour's codes and never needs a registry row. Its new variants use a **mirror band in namespace `1`**.
+
+1. **Eligible**: an absolute-mode enum of namespace `0` whose band is `E<lo>..E<hi>` with `lo <= 19999` (the standard registry, `E0001`–`E19999`). Offset-mode enums (`Errc`) are not eligible (their codes are externally mandated); enums at `E20000` and above, in `E60000`–`E60999` and in other namespaces extend inside their own namespace (the registrar grants another band or a wider one).
+2. **The mirror**: the overflow band of the enum with primary start `lo` is `E1-<lo * 100000> .. E1-<lo * 100000 + 99999>` — 100 000 codes owned by that enum alone. Reading rule: **the last five digits of the number are the index inside the overflow band; the digits before them are the classic start of the enum band** (`E1-923000000` = classic block `9230`, index `00000`; `E1-100000` = `E0001`, index 0; `E1-1300000000` = `E13000`). Because `lo <= 19999`, the largest mirror code is `E1-1999999999 < 2^32`.
+3. **Use**: implicit numbering continues after the last code of the primary band into the first code of the overflow band; explicit variants use the code literal. Overflow codes are `u64` (underlying type `u64`).
+4. **Declaration**: the overflow band is written next to the primary one — `@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019")` — and the compiler checks that it lies inside the mirror of `lo` (otherwise `E1101`). Declaring `overflow:` on a band that is not yet full is legal (a pre-declared headroom) and costs nothing.
+5. **Uniqueness and lookup**: the mirror of a band is derivable from the band alone, so the registry needs no extra row and a reader finds a variant's overflow codes by the rule above. Two enums with different `lo` never share a mirror (`lo * 100000` is injective on `lo <= 19999`); the same enum in two documents shares its mirror like it shares its band.
+6. **Diagnostics**: using an overflow code that lies outside the declared `overflow:` band is `E1102`; two enums whose overflow bands intersect, `E1104`; the primary band full, no `overflow:` declared and a further variant added, `E1107`. Dedicated codes are `R3-REG-09` in `pending-codes.md`.
+7. **Free choice of band**: this rule replaces the earlier "request a row" governance of Section 8.14 item 1 for a *full* band. A *new enum* still takes the next free slot of its block (Section 8.3).
+
+> **PENDING CONVENTION (R3-REG-04)**: the factor `100000` (five decimal index digits, so the classic start is readable in front of it), the eligibility limit `lo <= 19999`, the attribute spelling `overflow:` and the position of the overflow band inside namespace `1` are proposals; the owner stated only that exhausted bands get a long `u64 (u32_u32)` range for future additions. `CliToolError` (Section 8.15) is the first user of the rule.
 
 ## 8.6 VMEM Codes (`E8301`–`E8317`)
 
@@ -1099,7 +1197,7 @@ The attribute stands on the line(s) immediately before the `$enum` header (other
 Standard library modules, engine drivers, and `non-std` packages are **formally blessed** to expose strongly-typed, module-local `$enum` error types (e.g., `ProcessError`, `BusError`, `MathError`, `ModelFormatError`) whose variants use either `ERR_<LIB>_*` symbolic names or `Err<Reason>` PascalCase names, without requiring every call site to manipulate raw integer error codes.
 
 ### Normative Rules
-1. **Band Ownership**: Every `$enum` error type declared in a stdlib, engine, `non-std`, or third-party module MUST declare its assigned registry band with exactly one `@error_band("E####..E####")` (Section 8.5); there is no alternative mapping form.
+1. **Band Ownership**: Every `$enum` error type declared in a stdlib, engine, `non-std`, or third-party module MUST declare its assigned registry band with exactly one `@error_band("E####..E####")` (or the extended form `E<ns>-<num>`, optionally with its `overflow:` band; Section 8.5); there is no alternative mapping form. Non-error classification enums are exempt (Section 8.13).
 2. **Deterministic Mapping**: Each symbolic variant maps 1-to-1 to a stable registry code: in absolute mode the code equals the discriminant (`ProcessError::ERR_PROC_BINARY_NOT_FOUND -> "E10101"`, `MathError::ERR_MATH_DOMAIN -> "E12000"`).
 3. **Naming**: variants of every error `$enum` are `ERR_<LIB>_<REASON>` (upper snake case); `<LIB>` is a module prefix `[A-Z][A-Z0-9]{1,11}` unique across the registry (suggested prefixes in Section 8.12; existing in-document prefixes such as `ERR_PROC_`, `ERR_PPL_`, `ERR_VMEM_`, `ERR_TENSOR_`, `ERR_MAT_` are grandfathered). Legacy PascalCase `Err<Reason>` / `<Reason>Error` variants remain legal; new variants should use `ERR_<LIB>_*`. Struct error names stay `PascalCase` `...Error` / `...Exception` / `...Fault`.
 4. **Zero-Cost Propagation**: Inside `Result[T, E]`, the `$enum` discriminant is a compact integer (`uint16` or wider; or a tagged union when carrying payload such as `ErrSpawnFailed(int32)`), incurring zero heap allocation.
@@ -1115,10 +1213,13 @@ Symbolic ordinal ids (`ERR_ALGO_003`, `WARN_MOD_401`, `FPE-E010`, `ERR-FFI-001`)
 
 ## 8.10 Third-Party Packages, User Bands, and Documentation Examples
 
-- **`E20000`–`E59999`** are user and third-party package bands. Each package is granted one or more non-overlapping contiguous bands inside this range; the registrar keeps the allocation table, and the compiler resolves `E1104` (overlap) and `E1105` (unregistered) against it. A package declares its `@error_band` values exactly like a standard-library module.
-  - **PENDING CONVENTION (R2-A3-20)**: the manifest mechanism that carries a package's allocated band is the `$error_band` field of `registrar.pkg.yml`, proposed in [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2; until the owner confirms it, package bands are assigned by the registrar out of band.
-- **`E60000`–`E60999`** are reserved for documentation examples and test fixtures (`FileError` `E60000..E60019`, `ConfigError` `E60020..E60039`, `TransportError`, `StorageErrorKind`, `AuthError` `E60080..E60099`, free-form example strings from `E60100`, e.g. `E60200`). Real libraries MUST NOT use this band (`E1105`). The same rule means an example in any document may use any code inside `E60000`–`E60999` without registering it.
+- **Package bands**: every package that declares error enums receives its bands from the registrar service; the grant is written into the package manifest as the `error_band` key of `registrar.pkg.yml` (`$error_band`, [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2.7, Owner decision R3). A grant is either a **compact band** inside `E20000`–`E59999` (classic spelling, first come first served while the range lasts) or an **extended namespace** `E<ns>-<lo>..E<ns>-<hi>` with `ns >= 4` (Section 8.5.5). The registrar keeps the allocation table, guarantees disjoint grants, and the compiler resolves `E1104` (overlap) and `E1105` (unregistered) against it. A package declares its `@error_band` values exactly like a standard-library module, inside its grant; it extends a full band by asking the registrar for another band (no overflow mirror outside namespace `0`).
+- **Reserved ranges** (Owner decision R3): namespace `1` (future standard libraries, overflow of full standard bands), namespace `2` (non-standard and customisable libraries) and namespace `3` (users' own custom errors and exceptions, application-local) are reserved as in Section 8.2.1; namespace `3` is never granted to a package and never published.
+- **User custom errors**: application code declares its errors in `E3-<lo>..E3-<hi>` (for example `@error_band("E3-1..E3-99")`, underlying type `u64`); no registration is needed, uniqueness is checked over the compilation closure (`E1104`), and a library meant for publication requests a registrar grant instead (`ERR_PKG_022`).
+- **`E60000`–`E60999`** (and namespace `4294967295`) are reserved for documentation examples and test fixtures (`FileError` `E60000..E60019`, `ConfigError` `E60020..E60039`, `TransportError`, `StorageErrorKind`, `AuthError` `E60080..E60099`, free-form example strings from `E60100`, e.g. `E60200`). Real libraries MUST NOT use them (`E1105`). The same rule means an example in any document may use any code inside `E60000`–`E60999` without registering it.
 - Non-registry numeric literals (MongoDB native error 11000, HTTP statuses, gRPC codes, exit codes, signal numbers, CPU vectors) are not registry codes and are never written with an `E` prefix.
+
+> **PENDING CONVENTION (R3-REG-05)**: whether the registrar grants a compact `E20000`–`E59999` band or an extended namespace by default (proposal: compact while free, extended afterwards or on request), and whether one namespace belongs to a package or to a publisher organisation, are not stated by the owner; the manifest side is specified in `modules-and-package-manager.md`.
 
 ## 8.11 Pure-Vetra Example: Band-Mapped Symbolic `$enum` Errors
 
@@ -1149,9 +1250,15 @@ $fn:"safe_sqrt"(float64 x) -> Result[float64, MathError] {
 
 ## 8.12 Per-Enum Bands (Appendix)
 
-Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/tools/gen_registry_rows.py` (every declaration sits on the line directly before its `$enum` header; absolute mode unless the Mode column says otherwise). 215 declarations / 212 distinct bands (194 non-external declarations here, 21 `external` ones in Section 8.13). *First..last code* is the first and last code actually assigned by the declared variants; *Width* is the band size; free codes in a band are `last+1..hi`. `Errc`, `ProcessError`, and `MathError` are declared in two documents (a stub in the conventions plus the library) and share one band; the library document's variant count is authoritative. The suggested symbolic prefix of an enum is `ERR_<UPPER_SNAKE(enum name without Error/ErrorKind)>_` (for example `ERR_X509_PKI_`, `ERR_DATA_FRAME_`).
+Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/tools/gen_registry_rows.py` (every declaration sits on the line directly before its `$enum` header; absolute mode unless the Mode column says otherwise). 194 declarations / 192 distinct bands after the owner decisions R3 (the 21 provisional `external` annotations are removed: those enums are exempt, Section 8.13; `CliToolError` is added; `GenericsError` moved to `E3800..E3839`). Bands in this appendix are written in classic spelling; an `overflow:` band, when declared, is listed in the Mode column. *First..last code* is the first and last code actually assigned by the declared variants; *Width* is the band size; free codes in a band are `last+1..hi`. `Errc`, `ProcessError`, and `MathError` are declared in two documents (a stub in the conventions plus the library) and share one band; the library document's variant count is authoritative. The suggested symbolic prefix of an enum is `ERR_<UPPER_SNAKE(enum name without Error/ErrorKind)>_` (for example `ERR_X509_PKI_`, `ERR_DATA_FRAME_`).
 
 **Umbrella types (`*Failure`).** A function that can fail with errors of several registry enums returns an *umbrella* `$enum` whose name ends in `Failure` and whose variants wrap the member error enums (`Result[T, XxxFailure]`). Umbrella enums carry **no** `@error_band` and own no codes: each wrapped error keeps its own registry code. Existing umbrellas: `VmemFailure` ([`engines/memory-safety.md`](../engines/memory-safety.md)), `TensorFailure` ([`engines/tensor-engine.md`](../engines/tensor-engine.md)), `ProcFailure` ([`engines/process-and-hardware-control.md`](../engines/process-and-hardware-control.md)), `AlgebraFailure` ([`conventions/containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)). `SendFailure`/`RecvFailure`/`TryLockFailure` in `std-routines-library`/`std-errors-and-exceptions-library` are value-carrying outcome types, not umbrellas and not error enums.
+
+### E3800-E3839 generics (compile-time)
+
+| Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
+| :-- | :-- | :-- | --: | :-- | --: | :-- |
+| `GenericsError` | `E3800..E3839` | absolute | 20 | `E3800`..`E3819` | 40 | [`std/core/std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) |
 
 ### E4000-E4999 `$stmac` state machines
 
@@ -1294,6 +1401,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `TestError` | `E9202..E9219` | absolute | 15 | `E9202`..`E9216` | 18 | [`engines/testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) |
 | `CompileError` | `E9220..E9229` | absolute | 10 | `E9220`..`E9229` | 10 | [`engines/compilation-engine.md`](../engines/compilation-engine.md) |
+| `CliToolError` | `E9230..E9269` | absolute, `overflow: E1-923000000..E1-923000019` | 60 | `E9230`..`E1-923000019` | 40 + 20 | [`cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) |
 | `FlowchartError` | `E9270..E9289` | absolute | 20 | `E9270`..`E9289` | 20 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
 | `RegexEngineError` | `E9290..E9299` | absolute | 10 | `E9290`..`E9299` | 10 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
 | `DebugError` | `E9400..E9439` | absolute | 19 | `E9400`..`E9418` | 40 | [`engines/debug-engine.md`](../engines/debug-engine.md) |
@@ -1449,7 +1557,6 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `HashError` | `E14240..E14259` | absolute | 8 | `E14240`..`E14247` | 20 | [`std/core/std-hash-library.md`](../std/core/std-hash-library.md) |
 | `ConcError` | `E14400..E14419` | absolute | 20 | `E14400`..`E14419` | 20 | [`std/core/std-concurrency-library.md`](../std/core/std-concurrency-library.md) |
 | `ClibErrorKind` | `E14420..E14439` | absolute | 20 | `E14420`..`E14439` | 20 | [`std/core/std-clib-library.md`](../std/core/std-clib-library.md) |
-| `GenericsError` | `E14440..E14459` | absolute | 20 | `E14440`..`E14459` | 20 | [`std/core/std-generics-and-templates-library.md`](../std/core/std-generics-and-templates-library.md) |
 | `HooksError` | `E14460..E14479` | absolute | 16 | `E14460`..`E14475` | 20 | [`std/core/std-hooks-library.md`](../std/core/std-hooks-library.md) |
 | `MemResError` | `E14480..E14499` | absolute | 16 | `E14480`..`E14495` | 20 | [`std/core/std-memory-resources-library.md`](../std/core/std-memory-resources-library.md) |
 
@@ -1466,66 +1573,123 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `PoolError` | `E60120..E60139` | absolute | 2 | `E60120`..`E60121` | 20 | [`conventions/oop-and-meta-programming.md`](../conventions/oop-and-meta-programming.md) |
 | `ConfigLoadError` | `E60500..E60519` | absolute | 3 | `E60500`..`E60502` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 
-<!--EXTERNAL-->
-| Enum | `@error_band` | Variants | Doc |
+## 8.13 Exempt Classification Enums (No `@error_band`)
+
+Owner decision R3: enums that are **not errors but classifications** — protocol status numbers, ISA vectors, exit codes, modes, policies, states, severities, wire statuses — are **exempt** from `@error_band`. They own no registry code, need no slot, and the provisional range `E13400`–`E13899` of the earlier registry (with `discr: "external"`) is released (Section 8.2, row `E13000`–`E13999`). The exemption is not an annotation (the owner introduced none): it is a property of the enum.
+
+**Rule.** An `$enum` needs `@error_band` exactly when it is an *error enum* in the sense of Section 8.5.2 (i)/(ii): it is used as `E` of `Result[T, E]` / `Err(...)`, or it implements the `$std::errors` `Error` trait. Everything else is exempt. A classification enum that is later used as the error type of a `Result` stops being exempt at that moment (`E1100`) and takes a slot like any other error enum; a diagnostic classification value that merely *reports* an error kind (`DiagnosticSeverity`, `FaultCategory`) never does.
+
+**How tools tell the difference.** The compiler decides by (i)/(ii). The documentation validator (`check_codes.py`) finds candidates by the name/variant heuristic of Section 8.5.2 (iii) (name ending `Error`, `Err`, `Errc`, `Fault`, `Diagnostic`, `Exception`, `ErrorKind`, or a variant named `ERR_*` / `Err<Reason>`) and then drops the enums of the **exemption list below** (matched by enum name); an enum on this list needs no band and a band on it is flagged (the leftover `discr: "external"` annotations have been removed from all documents). A new classification enum whose name or variants trip the heuristic is added to this table in the same change (name, file, reason); one whose name does not trip it needs nothing. The umbrella enums `*Failure` (Section 8.12) follow the same "no band" rule for a different reason.
+
+**`ReplyStatus` removed.** The example enum `ReplyStatus` of [`imports-and-exports.md`](imports-and-exports.md) (a duplicate of `HttpStatus`: `200/404/500`) is deleted; the example reuses the standard `HttpStatus` of [`containers-and-constants.md`](containers-and-constants.md), imported from the standard library (the importing document names it the way it names any other std type) and every use of `ReplyStatus::Ok / NotFound / ServerError` becomes `HttpStatus::Ok / NotFound / ServerError` (variant names as declared in `HttpStatus`). The exemption list therefore has **20** enums.
+
+| File | Enum | Variants | Why exempt (classification, not an error type) |
 | :-- | :-- | --: | :-- |
-| `HttpStatus` | `E13400..E13419` | 3 | [`conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) |
-| `ReplyStatus` | `E13420..E13439` | 3 | [`conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) |
-| `FaultCategory` | `E13440..E13459` | 4 | [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) |
-| `GrpcStatusCode` | `E13460..E13479` | 17 | [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) |
-| `CodecErrorPolicy` | `E13480..E13499` | 5 | [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) |
-| `DiagnosticSeverity` | `E13500..E13519` | 6 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `BacktraceStatus` | `E13520..E13539` | 4 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `Result` | `E13540..E13559` | 2 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `SignalKind` | `E13560..E13579` | 10 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `ReasonFlags` | `E13580..E13599` | 10 | [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) |
-| `OCSPResponseStatus` | `E13600..E13619` | 6 | [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) |
-| `ExitCode` | `E13620..E13649` | 20 | [`std/devtools/std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) |
-| `CellErrorKind` | `E13650..E13669` | 14 | [`std/file/std-file-excel-library.md`](../std/file/std-file-excel-library.md) |
-| `ConvergenceStatus` | `E13670..E13689` | 10 | [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) |
-| `SparseWarning` | `E13690..E13709` | 2 | [`std/math/std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) |
-| `ErrMode` | `E13710..E13729` | 6 | [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) |
-| `FaultType` | `E13730..E13749` | 4 | [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) |
-| `CanErrorState` | `E13750..E13769` | 3 | [`std/systems/std-bus-library.md`](../std/systems/std-bus-library.md) |
-| `TrapKind` | `E13770..E13789` | 6 | [`std/systems/std-engine-library.md`](../std/systems/std-engine-library.md) |
-| `X86Vector` | `E13790..E13859` | 31 | [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) |
-| `RiscVExceptionCause` | `E13860..E13899` | 16 | [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) |
+| [`conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) | `HttpStatus` | 3 | protocol status numbers (200/404/500) |
+| [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) | `FaultCategory` | 4 | error classification (retry policy), not an error type |
+| [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `GrpcStatusCode` | 17 | protocol status numbers |
+| [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) | `CodecErrorPolicy` | 5 | codec error-handling policy (Strict/Ignore/Replace) |
+| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `DiagnosticSeverity` | 6 | severity level, not an error |
+| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `BacktraceStatus` | 4 | backtrace capture status |
+| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `Result` | 2 | generic Result[T,E] |
+| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `SignalKind` | 10 | POSIX signal numbers |
+| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `ReasonFlags` | 10 | X.509 CRL revocation reason flags |
+| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `OCSPResponseStatus` | 6 | OCSP wire status |
+| [`std/devtools/std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) | `ExitCode` | 20 | process exit codes (sysexits) |
+| [`std/file/std-file-excel-library.md`](../std/file/std-file-excel-library.md) | `CellErrorKind` | 14 | spreadsheet cell error VALUES (#DIV/0!) |
+| [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `ConvergenceStatus` | 10 | solver status incl. failure variants |
+| [`std/math/std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) | `SparseWarning` | 2 | warning enum holding a NegativeCycleError variant (diagnostic) |
+| [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) | `ErrMode` | 6 | error-handling MODE (Ignore/Warn/Raise), not an error type |
+| [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) | `FaultType` | 4 | power-system fault physics (balanced 3-phase, SLG...), not an error |
+| [`std/systems/std-bus-library.md`](../std/systems/std-bus-library.md) | `CanErrorState` | 3 | CAN controller state machine (ErrorActive/Passive/BusOff) |
+| [`std/systems/std-engine-library.md`](../std/systems/std-engine-library.md) | `TrapKind` | 6 | VM trap taxonomy (VM-internal) |
+| [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `X86Vector` | 31 | CPU vector numbers (0..255) with ERR-ish names; hardware ABI, not registry codes |
+| [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `RiscVExceptionCause` | 16 | ISA exception-cause numbers (hardware ABI) |
 
-## 8.13 Provisional Bands (`discr: "external"`)
-
-The following 21 enums are not strict error types (protocol/ISA numbers, classifications, modes, or statuses). They are annotated for registration only, with `discr: "external"`, inside the provisional range `E13400`-`E13899` (the scan shows no `external` enum outside it); their discriminants are not registry codes (Section 8.5), so the variant counts below are declared member counts, not code usage. A band may be larger than the variant count needs: external bands are 20-wide except `ExitCode` (30), `X86Vector` (70) and `RiscVExceptionCause` (40). Any new `external` enum takes the next free 20-code slot at or above `E13900` only if the owner extends the provisional range; today `E13400`-`E13899` is fully allocated. `HttpStatus` is declared in two documents with two different provisional bands (a documentation-level duplicate, both kept).
-
-| File | Enum | `@error_band` | Variants | Why external |
-| :-- | :-- | :-- | --: | :-- |
-| [`conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) | `HttpStatus` | `E13400..E13419` | 3 | protocol status numbers (200/404/500) |
-| [`conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) | `ReplyStatus` | `E13420..E13439` | 3 | protocol status numbers (200/404/500) |
-| [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) | `FaultCategory` | `E13440..E13459` | 4 | error classification (retry policy), not an error type |
-| [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `GrpcStatusCode` | `E13460..E13479` | 17 | protocol status numbers |
-| [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) | `CodecErrorPolicy` | `E13480..E13499` | 5 | codec error-handling policy (Strict/Ignore/Replace) |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `DiagnosticSeverity` | `E13500..E13519` | 6 | severity level, not an error |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `BacktraceStatus` | `E13520..E13539` | 4 | backtrace capture status |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `Result` | `E13540..E13559` | 2 | generic Result[T,E] |
-| [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) | `SignalKind` | `E13560..E13579` | 10 | POSIX signal numbers |
-| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `ReasonFlags` | `E13580..E13599` | 10 | X.509 CRL revocation reason flags |
-| [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) | `OCSPResponseStatus` | `E13600..E13619` | 6 | OCSP wire status |
-| [`std/devtools/std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) | `ExitCode` | `E13620..E13649` | 20 | process exit codes (sysexits) |
-| [`std/file/std-file-excel-library.md`](../std/file/std-file-excel-library.md) | `CellErrorKind` | `E13650..E13669` | 14 | spreadsheet cell error VALUES (#DIV/0!) |
-| [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `ConvergenceStatus` | `E13670..E13689` | 10 | solver status incl. failure variants |
-| [`std/math/std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) | `SparseWarning` | `E13690..E13709` | 2 | warning enum holding a NegativeCycleError variant (diagnostic) |
-| [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) | `ErrMode` | `E13710..E13729` | 6 | error-handling MODE (Ignore/Warn/Raise), not an error type |
-| [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) | `FaultType` | `E13730..E13749` | 4 | power-system fault physics (balanced 3-phase, SLG...), not an error |
-| [`std/systems/std-bus-library.md`](../std/systems/std-bus-library.md) | `CanErrorState` | `E13750..E13769` | 3 | CAN controller state machine (ErrorActive/Passive/BusOff) |
-| [`std/systems/std-engine-library.md`](../std/systems/std-engine-library.md) | `TrapKind` | `E13770..E13789` | 6 | VM trap taxonomy (VM-internal) |
-| [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `X86Vector` | `E13790..E13859` | 31 | CPU vector numbers (0..255) with ERR-ish names; hardware ABI, not registry codes |
-| [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) | `RiscVExceptionCause` | `E13860..E13899` | 16 | ISA exception-cause numbers (hardware ABI) |
+> **PENDING CONVENTION (R3-REG-06)**: "exempt by rule (not used as `E`, no `Error` trait) plus an explicit list for the validator's heuristic false positives" is the proposed reading of the owner's "exempt non-error classification enums"; whether `SparseWarning` (holds a `NegativeCycleError` variant) and `ConvergenceStatus` (failure variants) should instead become error enums with real bands is not decided.
 
 ## 8.14 Registry Governance, Lifecycle and Tooling
 
-1. **Allocation**: a new variant takes the next free code inside its enum's band (absolute mode); a new enum takes the next free slot of its block (Section 8.3 "First free"); a new block needs a registry-owner decision. Allocation requests are PRs against this section **and** the enum's own document; the validator `python3 .dmp/.oth/round2/tools/check_codes.py` fails when a code lies outside its band, is reused with a different meaning, or an error `$enum` lacks `@error_band` (`E1100`).
+1. **Allocation**: a new variant takes the next free code inside its enum's band (absolute mode); a new enum takes the next free slot of its block (Section 8.3 "First free"); a *full* band takes its overflow band in namespace `1` (Section 8.5.6, no registry request); a new block needs a registry-owner decision. Allocation requests are PRs against this section **and** the enum's own document; the validator `python3 .dmp/.oth/round2/tools/check_codes.py` fails when a code lies outside its band, is reused with a different meaning, or an error `$enum` lacks `@error_band` (`E1100`).
 2. **Lifecycle states** of a code: `assigned` -> `deprecated` (still emitted, `@deprecated(since, note)` on the variant; the long text says what replaces it) -> `retired` (never emitted; number stays reserved forever with the comment `# retired`, Section 8.1). Codes are never renumbered or recycled, even across `$edition` boundaries.
 3. **Stability promise**: the *code* of a diagnostic and the semantic of its primary span are stable within an `$edition`; message wording and secondary labels may change in any release; suggestions may be added or tightened. Tests and tooling must key on `error_id`, never on message text.
 4. **Long descriptions**: every code in Sections 3.2 and 8.2-8.13 has a long description reachable by `vetrac explain <code>` (offline; embedded from the registry), containing: cause, minimal erroneous example, minimal corrected example, and links to the owning document. The `doc_url` of Section 3.7 is derived from the same record.
 5. **Severity is a property of the use site, not of the code**: a code may be emitted as `warning` (lint) or `error` depending on lint level; the registry stores the *default* level for lint-style codes.
 6. **Machine consumption**: `vetrac print diagnostic-codes --format=json` dumps the whole registry (`code`, `symbol`, `band`, `owner`, `default_level`, `status`, `since`); IDEs, SARIF consumers, and CI baselines use it. A baseline file (`vetra lint --baseline lint-baseline.json`) records accepted diagnostics by `(code, file, normalized-span-hash)` so legacy code can adopt `deny` incrementally (clang-tidy `--warnings-as-errors` + suppression-file, rustc `--cap-lints` + per-crate allow parity).
-7. **Collision rule across prefixes** (Section 8.9): `ERR_<PFX>_NNN` ordinal ids are unique per prefix and defined in exactly one document; numeric `E####` codes are unique globally. A third-party package's `E20000..E59999` band is granted by the registrar; the manifest key that carries it is `$error_band` in `registrar.pkg.yml` ([`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2) and `vetra pkg publish` rejects a package whose enums use codes outside its granted band (`E1105`).
-8. **Test obligations** for any change to this registry: (a) band arithmetic test (every `@error_band` in `docs/` parses, `lo <= hi`, no overlap except documented shared bands); (b) `error_id == "E" + zero-padded(code)` for every struct-style legacy error; (c) golden `explain` text exists for each code; (d) the table of Section 8.12 equals the set of `@error_band` declarations found by the validator.
+7. **Collision rule across prefixes** (Section 8.9): `ERR_<PFX>_NNN` ordinal ids are unique per prefix and defined in exactly one document; numeric `E####` codes are unique globally. A third-party package's band (compact `E20000..E59999` or extended `E<ns>_`, `ns >= 4`) is granted by the registrar; the manifest key that carries it is `error_band` (`$error_band`) in `registrar.pkg.yml` ([`modules-and-package-manager.md`](modules-and-package-manager.md) Section 1.2.7) and `vetra pkg publish` rejects a package whose enums use codes outside its granted band (`E1105`, `ERR_PKG_022`). Uniqueness is over the `u64` value, so `E20100` and `E0-20100` are one code.
+8. **Test obligations** for any change to this registry: (a) band arithmetic test (every `@error_band` in `docs/` parses in classic and `E<ns>-<num>` spelling, `lo <= hi` as `u64`, same namespace at both ends, no overlap except documented shared bands, `overflow:` bands equal the mirror of Section 8.5.6, exempt enums of Section 8.13 carry no band); (b) `error_id == "E" + zero-padded(code)` for every struct-style legacy error; (c) golden `explain` text exists for each code; (d) the table of Section 8.12 equals the set of `@error_band` declarations found by the validator.
+
+## 8.15 `CliToolError` Allocation Table (`E9230`–`E9269` + overflow)
+
+Owner decision R3: the command-line tags `ERR_CLI_*` of `docs/cli/*.md` become one numeric `$enum`, `CliToolError`, in the slice `E9230..E9269` of the toolchain block (Section 8.3). The three CLI documents define **60 distinct conditions** — `ERR_CLI_001`..`018` (build/make), `019`..`032` (checkpoint/TTD), `033`..`048` (run/exec/debug flags, debug document) and a second `033`..`044` (project/package commands, architecture document, same ordinals, different meanings) — more than the 40 codes of the slice. The first 40 take `E9230..E9269` in the order *makefile document, debug document*; the other 20 take the first 20 codes of the **overflow band** `E1-923000000..E1-923000019` of Section 8.5.6 (the mirror of `lo = 9230`). The legacy ordinals stay documented aliases of the variants; because the two documents reuse `033`..`044`, the variant name is authoritative and the ordinal is qualified by its document in the *Legacy tag* column. `ERR_MK_*` and `ERR_BOOT_*` stay symbolic names (Section 8.9); `CliError` (`E10540..E10559`) stays the library-level enum of `$std::devtools::cli`.
+
+The enum itself (all 60 variants with their explicit codes) is declared once, in [`cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) Section 6.4, as `@error_band("E9230..E9269", overflow: "E1-923000000..E1-923000019") $enum: CliToolError : u64`; the table below is the registry's copy of that numbering and `check_codes.py` compares both.
+
+| Code | Variant | Legacy tag | Source doc | Condition | Exit |
+| :-- | :-- | :-- | :-- | :-- | :-: |
+| `E9230` | `ERR_CLI_BAD_FLAG` | `ERR_CLI_001` | makefile | Invalid, repeated or unknown CLI flag; bad flag value | 2 |
+| `E9231` | `ERR_CLI_UNKNOWN_COMMAND` | `ERR_CLI_002` | makefile | Unknown command or subcommand | 2 |
+| `E9232` | `ERR_CLI_MANIFEST_INVALID` | `ERR_CLI_003` | makefile + architecture | Malformed, unreadable or not-found `registrar.pkg.yml` (workspace discovery failed) | 3 |
+| `E9233` | `ERR_CLI_BUILD_FILE_MISSING` | `ERR_CLI_004` | makefile | Missing `.vtramk` file, non-`.vtramk` extension on `-f`, ambiguous `*.vtramk`, unknown `$mk_target` | 3 |
+| `E9234` | `ERR_CLI_BAD_CODEGEN_OPTION` | `ERR_CLI_005` | makefile | Invalid `-O` / `--lto` / `-C key=value` or incompatible `--sanitize` combination | 2 |
+| `E9235` | `ERR_CLI_DEPENDS_CYCLE` | `ERR_CLI_006` | makefile | Cyclic `$mk_depends` | 1 |
+| `E9236` | `ERR_CLI_INCLUDE_CYCLE` | `ERR_CLI_007` | makefile | Cyclic `$mk_include` chain | 1 |
+| `E9237` | `ERR_CLI_RULE_FAILED` | `ERR_CLI_008` | makefile | Rule failed (non-zero exit) | 1 |
+| `E9238` | `ERR_CLI_RULE_SIGNALED` | `ERR_CLI_009` | makefile | Rule terminated by signal | 1 |
+| `E9239` | `ERR_CLI_BAD_TARGET_TRIPLE` | `ERR_CLI_010` | makefile | Bad `--target` / `--cross-arch` triple or unsupported ISA | 2 |
+| `E9240` | `ERR_CLI_BAD_EMIT_KIND` | `ERR_CLI_011` | makefile | Bad `--emit` kind or kind not valid for the target | 2 |
+| `E9241` | `ERR_CLI_OUTPUT_PATH_INVALID` | `ERR_CLI_012` | makefile | Output path unwritable, or `-o` is a file with several `--emit` kinds | 2 |
+| `E9242` | `ERR_CLI_BOOTSTRAP_STAGE_MISMATCH` | `ERR_CLI_013` | makefile | Bootstrap stage-N / stage-N+1 compiler hashes differ | 7 |
+| `E9243` | `ERR_CLI_NONDETERMINISTIC_BUILD` | `ERR_CLI_014` | makefile | `--deterministic` produced different bytes twice | 7 |
+| `E9244` | `ERR_CLI_WORKSPACE_MEMBER_MISSING` | `ERR_CLI_015` | makefile | `--workspace` member listed but missing on disk | 3 |
+| `E9245` | `ERR_CLI_UNKNOWN_PRINT_KEY` | `ERR_CLI_016` | makefile | Unknown `vetrac print` key | 2 |
+| `E9246` | `ERR_CLI_BAD_MESSAGE_FORMAT` | `ERR_CLI_017` | makefile | Unknown `--message-format` / `--error-format` | 2 |
+| `E9247` | `ERR_CLI_SYSROOT_INVALID` | `ERR_CLI_018` | makefile | `--sysroot` missing or lacks target libc/runtime stubs | 3 |
+| `E9248` | `ERR_CLI_CKPT_BAD_TARGET` | `ERR_CLI_019` | debug | Invalid `load_from` target, missing `<ckpt_id>`, unknown `checkpoint` subcommand | 6 |
+| `E9249` | `ERR_CLI_CKPT_SLOT_NOT_FOUND` | `ERR_CLI_020` | debug | Checkpoint slot not found or already deleted | 6 |
+| `E9250` | `ERR_CLI_CKPT_HEADER_INVALID` | `ERR_CLI_021` | debug | Slot/bundle header invalid (bad magic, unsupported `format_version`, bundle signature failure) | 6 |
+| `E9251` | `ERR_CLI_CKPT_TTL_EXPIRED` | `ERR_CLI_022` | debug | Checkpoint TTL expired and auto-reaped | 6 |
+| `E9252` | `ERR_CLI_CKPT_QUOTA_EXCEEDED` | `ERR_CLI_023` | debug | Checkpoint zone quota exceeded or zone not provisioned (surfaces `E8317`) | 6 |
+| `E9253` | `ERR_CLI_CKPT_AEAD_MISMATCH` | `ERR_CLI_024` | debug | Backend AEAD tag mismatch | 6 |
+| `E9254` | `ERR_CLI_CKPT_IMPORT_CONFLICT` | `ERR_CLI_025` | debug | `checkpoint import`: id collision or bundle epoch older than staged slot | 6 |
+| `E9255` | `ERR_CLI_CKPT_RESTORE_CORRUPT` | `ERR_CLI_026` | debug | Decompression or ECC/CRC32C verification failure (`E8312`/`E8314`) | 6 |
+| `E9256` | `ERR_CLI_TTD_TRACE_INVALID` | `ERR_CLI_027` | debug | `.vttd` trace invalid, truncated or recorded on an incompatible ISA | 6 |
+| `E9257` | `ERR_CLI_CKPT_MIGRATION_FAILED` | `ERR_CLI_028` | debug | Cross-ISA/topology migration failed without `--cpu-fallback` | 6 |
+| `E9258` | `ERR_CLI_TTD_OUT_OF_WINDOW` | `ERR_CLI_029` | debug | TTD `goto`/`rstep` target outside the recorded window | 6 |
+| `E9259` | `ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS` | `ERR_CLI_030` | debug | `--ckpt-ttl` outside `30m`..`7d` | 6 |
+| `E9260` | `ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED` | `ERR_CLI_031` | debug | `--ttl-extend` beyond `7d` from slot creation | 6 |
+| `E9261` | `ERR_CLI_TTD_RING_UNAVAILABLE` | `ERR_CLI_032` | debug | `--ttd` trace ring unavailable on `$baremetal` | 6 |
+| `E9262` | `ERR_CLI_EXEC_BINARY_INVALID` | `ERR_CLI_033 (debug doc)` | debug | `vetra exec` stale/non-Vetra binary or supervisor spawn failure | - |
+| `E9263` | `ERR_CLI_RUN_TARGET_AMBIGUOUS` | `ERR_CLI_034 (debug doc)` | debug | `vetra run` target ambiguous or not found | - |
+| `E9264` | `ERR_CLI_BAREMETAL_NOT_RUNNABLE` | `ERR_CLI_035 (debug doc)` | debug | `--profile=$baremetal` cannot run on a hosted OS | - |
+| `E9265` | `ERR_CLI_TARGET_NO_EMULATION` | `ERR_CLI_036 (debug doc)` | debug | Non-native `--target` without an emulation backend | - |
+| `E9266` | `ERR_CLI_CWD_INVALID` | `ERR_CLI_037 (debug doc)` | debug | `--cwd` missing or inaccessible | - |
+| `E9267` | `ERR_CLI_CLONES_OUT_OF_RANGE` | `ERR_CLI_038 (debug doc)` | debug | `--clones=N` outside `1..=1024` | - |
+| `E9268` | `ERR_CLI_COEXEC_UNKNOWN_TOKEN` | `ERR_CLI_039 (debug doc)` | debug | `--coexec` unknown token | - |
+| `E9269` | `ERR_CLI_TC_QOS_INVALID` | `ERR_CLI_040 (debug doc)` | debug | `--tc-qos` malformed or weights not summing to `100` | - |
+| `E1-923000000` | `ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR` | `ERR_CLI_041 (debug doc)` | debug | `--ckpt-interval` below the `250ms` floor | - |
+| `E1-923000001` | `ERR_CLI_STRICT_DEVICE_ABSENT` | `ERR_CLI_042 (debug doc)` | debug | `--strict`: requested co-execution device class absent | 1 |
+| `E1-923000002` | `ERR_CLI_STRICT_CKPT_ZONE_ABSENT` | `ERR_CLI_043 (debug doc)` | debug | `--strict`: `$boot_hot_ckpt_zone` not provisioned | 5 |
+| `E1-923000003` | `ERR_CLI_STRICT_ECC_UNAVAILABLE` | `ERR_CLI_044 (debug doc)` | debug | `--strict`: requested hardware ECC not available | 5 |
+| `E1-923000004` | `ERR_CLI_DEBUG_SESSION_DENIED` | `ERR_CLI_045 (debug doc)` | debug | `debug --attach/--core/--ckpt` permission or session-open failure | - |
+| `E1-923000005` | `ERR_CLI_PROFILE_CONFIG_INVALID` | `ERR_CLI_046 (debug doc)` | debug | `vetra profile` configuration error or collection failure | - |
+| `E1-923000006` | `ERR_CLI_RESTORE_TIMEOUT` | `ERR_CLI_047 (debug doc)` | debug | Restore pipeline `--timeout` expired | - |
+| `E1-923000007` | `ERR_CLI_PRUNE_REFUSED_LIVE_SLOT` | `ERR_CLI_048 (debug doc)` | debug | `checkpoint prune` refused: slot belongs to a running task | - |
+| `E1-923000008` | `ERR_CLI_PACKAGE_NAME_INVALID` | `ERR_CLI_033 (architecture doc)` | architecture | Invalid package/project name (reserved `$`-keyword, dunder-shaped, bad characters, length > 64) | 2 |
+| `E1-923000009` | `ERR_CLI_NEW_TARGET_EXISTS` | `ERR_CLI_034 (architecture doc)` | architecture | `vetra new` target directory exists and is non-empty | 2 |
+| `E1-923000010` | `ERR_CLI_INSTALL_CONFLICT` | `ERR_CLI_035 (architecture doc)` | architecture | `vetra install` binary-name collision, or `uninstall` of an unknown package | 2 |
+| `E1-923000011` | `ERR_CLI_DIRTY_TREE_REFUSED` | `ERR_CLI_036 (architecture doc)` | architecture | `vetra fmt`/`lint --fix` refused: dirty tree without `--allow-dirty` | 2 |
+| `E1-923000012` | `ERR_CLI_PUBLISH_REJECTED` | `ERR_CLI_037 (architecture doc)` | architecture | `vetra pkg publish` rejected (path-only dependency, missing `$license`, dirty tree) | 3 |
+| `E1-923000013` | `ERR_CLI_PKG_ADD_UNSATISFIABLE` | `ERR_CLI_038 (architecture doc)` | architecture | `vetra pkg add` requirement unsatisfiable | 3 |
+| `E1-923000014` | `ERR_CLI_AUDIT_ADVISORY` | `ERR_CLI_039 (architecture doc)` | architecture | `vetra pkg audit` advisory at or above `--deny` severity | 1 |
+| `E1-923000015` | `ERR_CLI_REGISTRY_UNREACHABLE` | `ERR_CLI_040 (architecture doc)` | architecture | Registry unreachable after `net.retries` attempts | 8 |
+| `E1-923000016` | `ERR_CLI_OFFLINE_CACHE_MISS` | `ERR_CLI_041 (architecture doc)` | architecture | `--offline`: required package missing from cache | 8 |
+| `E1-923000017` | `ERR_CLI_LOCKFILE_WOULD_CHANGE` | `ERR_CLI_042 (architecture doc)` | architecture | `--locked`/`--frozen`: `pkg.lock` would change | 3 |
+| `E1-923000018` | `ERR_CLI_REGISTRY_SIGNATURE_MISMATCH` | `ERR_CLI_043 (architecture doc)` | architecture | Registry/index signature or archive content-hash mismatch | 8 |
+| `E1-923000019` | `ERR_CLI_ARCHIVE_REJECTED` | `ERR_CLI_044 (architecture doc)` | architecture | Archive extraction rejected (path traversal, absolute path, symlink escape, decompression bomb) | 8 |
+
+The table is the **single** numbering of these tags; the three CLI documents now refer to the variant name (and its code) instead of defining ordinals (the enum is declared once in `cli/vetra-cli-architecture-and-commands.md` Section 6.4; the legacy ordinals remain as documented aliases, qualified by document where `033`..`044` collide). The overlapping `ERR_CLI_033`..`044` definitions of the architecture document are removed (its reserved ranges `045`–`060` and the debug document's `049`–`079` reservations are dropped: new CLI conditions take the next free overflow code `E1-923000020`...), and the `--json` examples print `error_id` next to the tag. `CliToolError::ERR_CLI_BAD_FLAG` prints as `[E9230] ERR_CLI_BAD_FLAG`; an overflow variant prints as `[E1-923000008] ERR_CLI_PACKAGE_NAME_INVALID`.
+
+> **PENDING CONVENTION (R3-REG-07)**: the owner fixed the slice (`E9230..E9269`) and the type name `CliToolError`; the variant names, the ordering (makefile doc, debug doc, then the 20 overflow codes), the rule that the architecture document's colliding `033`..`044` go to the overflow band, and the `u64` underlying type that follows from using an overflow band are proposals. Alternative: merge related tags until 40 conditions remain (for example the three `--strict` tags and the two cycle tags) and keep the whole enum in `u16`.
+
+> **PENDING CONVENTION (R3-REG-08)**: `ERR_MK_001`..`028` and `ERR_BOOT_*` get no codes (the owner answered only for the `ERR_CLI_*` slice).

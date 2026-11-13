@@ -293,7 +293,7 @@ $class: "JitCodeAllocator" {
 # 5. TRAPS AND THE HARDWARE-INTERRUPT BRIDGE ($std::engine::traps)
 
 ```vetra
-@error_band("E13770..E13789", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: TrapKind {
     IllegalInstruction,
     DivideByZero,
@@ -319,7 +319,7 @@ $enum: TrapAction { Resume(u64), Deliver, Abort }              # Resume(next_pc)
 
 Trap flow: the faulting instruction retires **no** architectural effect; the dispatcher writes `csr[2..4]` (cause, value, pc), saves the ring, switches to ring 0, clears `IE`, and jumps to `csr[5]` (trap vector) - or, if no guest handler is installed (`csr[5] == 0`), returns the corresponding `EngineError` to the host (`IllegalInstruction -> ERR_ENGINE_INVALID_OPCODE`, `DivideByZero -> ERR_ENGINE_DIVISION_BY_ZERO`, `BoundsViolation -> ERR_ENGINE_MEMORY_BOUNDS_FAULT`, `Halt -> Ok` with `cycles`). `ERET` restores ring and `IE` and returns to `csr[4]`. The host can intercept any trap with `VirtualProcessor::set_trap_hook(TrapKind, fn(&TrapContext) -> TrapAction)` where `TrapAction ∈ {Resume(next_pc), Deliver, Abort}`.
 
-`TrapKind` is annotated `discr: "external"` because its variants are VM classifications, not registry error codes (registered under [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.13).
+`TrapKind` is exempt from `@error_band` (no band, registry §8.13) because its variants are VM classifications, not registry error codes (listed in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.13).
 
 ---
 

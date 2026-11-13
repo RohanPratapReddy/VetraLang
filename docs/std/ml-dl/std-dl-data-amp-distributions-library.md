@@ -1,5 +1,6 @@
 # DL PACKAGE MEMBER: DATA PIPELINES (`DataLoader` / `tf.data`), AMP, CHECKPOINTING & DISTRIBUTIONS ($std::dl::data, tf_data, amp, distributions)
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](std-dl-library.md).
 - **NOTE**: Member #4 of the **`std-dl`** Standard Library Package ([`std-dl-library.md`](std-dl-library.md), `$default` scope). For the exhaustive standalone **DataLoader & TensorData** specification (covering all `torch.utils.data`, `torchdata` DataPipes, `tf.data`, Parquet/Arrow/Safetensors/HDF5/LMDB/WebDataset/mmap streaming, `$vmem` zero-copy prefetching, and resumable single-slot hot checkpointing), see [`std-dataloader-and-tensordata-library.md`](std-dataloader-and-tensordata-library.md) (`$std::data` / `$std::tensordata`). Backed cleanly by [`AsyncPrefetchWorkerPool`](../core/std-concurrency-library.md), [`TfRecordReader`/`Writer`](../file/std-file-sqlite-hdf5-binary-library.md), and [`TorchDistributionEngine`](../math/std-advmath-combinatorics-prob-library.md).
 - **NOTE**: Activation checkpointing stages boundary activations cleanly in **`$preg` / `$parray`**, `GradScaler` operates on **`$preg`** gradient registers, and reparameterized distribution samples (`rsample`) return **`$preg`** tensors propagating VJP gradients strictly back to **`$param`** parameters.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
@@ -123,7 +124,7 @@ $cls: "SelectiveCheckpointPlan" {
 
 $cls: "ReversibleCheckpoint" {
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleCheckpoint;
-    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: $fw(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
     $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 
@@ -518,7 +519,7 @@ $fn: train_epoch(
                 None => $ret Ok(acc / (n as float64)),
                 Some(x) => {
                     $var: AutocastGuard amp <- AutocastGuard::enter("cuda", TensorDType::Float16, true);
-                    $var: $preg[float32] loss <- model.forward(&x).mean();
+                    $var: $preg[float32] loss <- model(&x).mean();
                     amp.$exit();
                     opt.zero_grad(true);
                     scaler.scale(&loss).backward();
@@ -645,12 +646,12 @@ $fn: vae_amp_step(
     $var: GradScaler scaler <- GradScaler::new("cuda", 65536.0, 2.0, 0.5, 2000u, true);
     $var: SelectiveCheckpointPlan ckpt_plan <- SelectiveCheckpointPlan::new(true, 0.70);
 
-    $var: $preg[float32] h <- ckpt_plan.wrap_ppl_stage("enc", ($lambda(inp): encoder.forward(inp)), x);
+    $var: $preg[float32] h <- ckpt_plan.wrap_ppl_stage("enc", ($lambda(inp): encoder(inp)), x);
     $var: Normal prior <- Normal::new(&TorchTensor::zeros_like(&h), &TorchTensor::ones_like(&h));
     $var: Normal post <- Normal::new(&h, &TorchTensor::ones_like(&h) * 0.1);
     $var: $preg[float64] z <- post.rsample([]);
     $var: $preg[float64] kl <- DistOps::kl_divergence(&post, &prior).sum();
-    $var: $preg[float32] recon <- decoder.forward(z.to_f32());
+    $var: $preg[float32] recon <- decoder(z.to_f32());
     $var: $preg[float32] loss <- ((recon - x) * (recon - x)).mean() + kl.to_f32();
 
     opt.zero_grad(true);

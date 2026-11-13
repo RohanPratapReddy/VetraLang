@@ -163,7 +163,7 @@ $enum: MachineState : uint8 {
 }
 
 # 2. Arrow-assignment enum style ($std / HTTP status codes)
-@error_band("E13400..E13419", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: HttpStatus : uint16 {
     Ok            <- 200,
     NotFound      <- 404,

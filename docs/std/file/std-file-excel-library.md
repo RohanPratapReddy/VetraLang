@@ -96,7 +96,7 @@ Full parity with Python `openpyxl` (`Workbook`, `load_workbook`, `Worksheet`, `C
 $enum: ExcelFormat : uint8 { Xlsx = 0, XlsmMacro = 1, XlsBiff8 = 2, XlsbBinary = 3, OdsOpenDoc = 4 }
 
 # Cell-level error VALUES (what a formula evaluates to). Discriminants 0..6 are the library's historic numbering; `biff_code()` returns the OOXML/BIFF error byte.
-@error_band("E13650..E13669", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: CellErrorKind : uint8 {
     DivZero = 0,       # #DIV/0!   (BIFF 0x07)
     Value = 1,         # #VALUE!   (0x0F)
@@ -675,7 +675,7 @@ $fn: "recalculate_workbook_formula_dag_pipeline"(mut &Workbook wb) -> Result[voi
 
 ## 9.1 Error taxonomy (`ExcelError`)
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ExcelError` -> `@error_band("E8760..E8779")`; `CellErrorKind` (spreadsheet *values*, not failures) is registered in `external` mode at `E13650..E13669` (Section 2). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. The former short names are the "legacy name" column.
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ExcelError` -> `@error_band("E8760..E8779")`; `CellErrorKind` (spreadsheet *values*, not failures) is a classification enum exempt from `@error_band` (registry §8.13, Section 2). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. The former short names are the "legacy name" column.
 
 ```vetra
 @error_band("E8760..E8779")

@@ -1,10 +1,11 @@
 # DL PACKAGE MEMBER: LAYERS, `nn.functional`, INIT, LOSSES & KERAS LAYERS ($std::dl::nn, functional, keras.layers)
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](std-dl-library.md).
 - **NOTE**: Member #2 of the **`std-dl`** Standard Library Package ([`std-dl-library.md`](std-dl-library.md), `$default` scope). Covers complete **PyTorch (`torch.nn`, `torch.nn.functional`, `torch.nn.init`, `torch.nn.utils`)** and **TensorFlow / Keras (`tf.keras.layers`, `tf.keras.losses`, `tf.keras.activations`, `tf.keras.initializers`, `tf.keras.regularizers`, `tf.keras.constraints`)** parity—strictly excluding raw matrix/tensor math already defined in [`$std::linalg`](../math/std-matrix-tensor-library.md).
 - **NOTE**: All trainable layer weights live in **`$param`**, running stats & masks live in **`$pbuf`**, sub-layer collections live in **`$plist` / `$pdict`**, sparse embeddings emit **`$pslice`**, sequence unrolls use **`$parray`**, and intermediate activations/gradients live in **`$preg`**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
 
-- **NOTE (round 2)**: printed `-> R` constructors and `forward`s are shorthand; the effective type of `new` and `forward` is `Result[R, DlLayerError]` (`PENDING CONVENTION R2-E2-01`, defined in [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md)). Methods carry no explicit receiver parameter; the instance is reached through `$cslf` in bodies. Layers whose constructor lists only the first few arguments of the upstream signature (`Conv2d`, `MaxPool2d`, ...) accept the remaining upstream options through the option structs of Sections 1.1 and 3.2.
+- **NOTE (round 2)**: printed `-> R` constructors and `$fw` methods are shorthand; the effective type of `new` and `$fw` is `Result[R, DlLayerError]` (`PENDING CONVENTION R2-E2-01`, defined in [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md)). Methods carry no explicit receiver parameter; the instance is reached through `$cslf` in bodies. Layers whose constructor lists only the first few arguments of the upstream signature (`Conv2d`, `MaxPool2d`, ...) accept the remaining upstream options through the option structs of Sections 1.1 and 3.2.
 
 ## Table of contents
 
@@ -22,11 +23,11 @@
 
 | Class | APIs | Rule |
 | :-: | :--- | :--- |
-| **COMPUTE** | every layer `new`, `forward`, functional kernel, loss `call`, `NNInit::*`, `NNUtils::*` | runs on the calling `$routine`; device kernels are enqueued on the tensor engine's stream and the output tensor carries its own readiness, so the call never parks an OS thread. |
-| **ASYNC** | `SyncBatchNorm` statistics all-reduce (inside `forward`, transparent), `*Lookup::adapt`/`NormalizationLayer::adapt` over a stream, `LazyLinear/LazyConv*` shape inference is COMPUTE (first forward) | returns/awaits `$handle` only where a collective or stream is involved; `adapt(data)` is ASYNC when `data` is a `TfDataset`. |
+| **COMPUTE** | every layer `new`, `$fw`, functional kernel, loss `$fw`, `NNInit::*`, `NNUtils::*` | runs on the calling `$routine`; device kernels are enqueued on the tensor engine's stream and the output tensor carries its own readiness, so the call never parks an OS thread. |
+| **ASYNC** | `SyncBatchNorm` statistics all-reduce (inside `$fw`, transparent), `*Lookup::adapt`/`NormalizationLayer::adapt` over a stream, `LazyLinear/LazyConv*` shape inference is COMPUTE (first forward) | returns/awaits `$handle` only where a collective or stream is involved; `adapt(data)` is ASYNC when `data` is a `TfDataset`. |
 | **SYNC-GATE** | none | no layer owns a top-half ISR, page-table commit or durability fence. |
 
-Container rules (from [`std-dl-library.md`](std-dl-library.md)): trainable weights are `$param`, running statistics/masks/caches are `$pbuf` (checkpointed, not optimised), activations/gradients are `$preg`. `forward` takes `&$preg` (borrowed) and returns a new `$preg` that is connected to the tape; `eval()` mode makes `forward` pure and safe to call concurrently from many routines; `train()` mode mutates `$pbuf` (BatchNorm running stats, RNG state of dropout) and is exclusive per module instance.
+Container rules (from [`std-dl-library.md`](std-dl-library.md)): trainable weights are `$param`, running statistics/masks/caches are `$pbuf` (checkpointed, not optimised), activations/gradients are `$preg`. `$fw` takes `&$preg` (borrowed) and returns a new `$preg` that is connected to the tape; `.eval()` mode makes `$fw` pure and safe to call concurrently from many routines; `train()` mode mutates `$pbuf` (BatchNorm running stats, RNG state of dropout) and is exclusive per module instance.
 
 ## 0.2 Errors (`DlLayerError`, band `E6270..E6329`)
 
@@ -70,8 +71,8 @@ Numbered `E6270`..`E6293` in declaration order. `DlError::ShapeMismatchForwardEr
 
 ```vetra
 # Linear, Bilinear, Identity & Merge Layers
-$cls: "Identity"     { $mtd: "new"() -> Identity; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
-$cls: "Linear"       { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in_features, usize out_features, bool bias <- true) -> Linear; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
+$cls: "Identity"     { $mtd: "new"() -> Identity; $mtd: $fw(&$preg[float32] x) -> $preg[float32]; }
+$cls: "Linear"       { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in_features, usize out_features, bool bias <- true) -> Linear; $mtd: $fw(&$preg[float32] x) -> $preg[float32]; }
 $cls: "LazyLinear"   { $mtd: "new"(usize out_features, bool bias <- true) -> LazyLinear; }
 $cls: "Bilinear"     { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in1, usize in2, usize out_features, bool bias <- true) -> Bilinear; }
 $cls: "Dense"        { $field: $param[float32] kernel; $field: Option[$param[float32]] bias; $mtd: "new"(usize units, Option[str] activation <- None, bool use_bias <- true) -> Dense; }
@@ -242,14 +243,14 @@ $fn:"count_parameters"(&Module m, bool trainable_only <- true) -> usize;
 | `Embedding` | `indices` shape `+ [dim]` | `num_embeddings · dim` |
 
 - `padding <- "same"` yields output size `ceil(I/S)` (only `S = 1` guarantees `O = I`); total padding `D(K-1)` is split with the extra element on the **end** side when odd. Transposed convolution with `groups > 1` requires `C_in % g == 0`. `padding_mode != "zeros"` pads explicitly before the convolution (reflection padding requires `pad < I`, else `ERR_DLLAYER_PADDING_MODE`).
-- `in_channels % groups == 0 && out_channels % groups == 0` is checked at construction (`ERR_DLLAYER_INVALID_CONFIG`); a computed output size `<= 0` is `ERR_DLLAYER_OUTPUT_SIZE` at the first `forward`.
+- `in_channels % groups == 0 && out_channels % groups == 0` is checked at construction (`ERR_DLLAYER_INVALID_CONFIG`); a computed output size `<= 0` is `ERR_DLLAYER_OUTPUT_SIZE` at the first `$fw`.
 - `MaxPool(return_indices <- true)` returns flat per-plane argmax indices consumed by `MaxUnpool`; `MaxUnpool` zero-fills non-maximum positions. `FractionalMaxPool2d` draws pseudo-random window boundaries per forward (`_random_samples` reproducible from the module RNG).
 - `Fold`/`Unfold` are im2col/col2im: `Unfold` output `[B, C·ΠK, L]`, `L = Π output_size`; `Fold(Unfold(x))` equals `x` multiplied by the per-position overlap count.
 - `PixelShuffle(r)`: `[B, C·r², H, W] -> [B, C, H·r, W·r]` (depth-to-space); `PixelUnshuffle` is the inverse.
-- Lazy layers (`LazyLinear`, `LazyConv*`) infer `in_features`/`in_channels` from the first `forward` input; before that, parameters are *uninitialised placeholders*: calling `parameters()`, an optimizer constructor or `state_dict()` on them is `ERR_DLLAYER_LAZY_UNINITIALIZED` (the legacy `DlError::UninitializedLazyParameterError` is raised by the container layer; this error is the layer-level report). Run one dummy forward before constructing the optimizer.
+- Lazy layers (`LazyLinear`, `LazyConv*`) infer `in_features`/`in_channels` from the first `$fw` input; before that, parameters are *uninitialised placeholders*: calling `parameters()`, an optimizer constructor or `state_dict()` on them is `ERR_DLLAYER_LAZY_UNINITIALIZED` (the legacy `DlError::UninitializedLazyParameterError` is raised by the container layer; this error is the layer-level report). Run one dummy forward before constructing the optimizer.
 - Keras-style layers use `channels_last` (`data_format <- "channels_last"`) and `padding <- "valid"|"same"`; `Dense(units, activation)` applies the named activation after the affine map; merge layers (`Concatenate`, `AddLayer`, ...) require equal shapes (except along the concat axis), else `ShapeMismatchForwardError`.
 - `ReshapeLayer(target_shape)` allows one `-1` (inferred); `Cropping2D`, `RepeatVector(n)` (`[B, F] -> [B, n, F]`), `MaskingLayer(mask_value)` (produces a boolean mask propagated to downstream recurrent/attention layers, skipping timesteps where all features equal `mask_value`).
-- Preprocessing layers (`Resizing`, `Rescaling`, `CenterCrop`, `Discretization`, `Hashing`, `*Lookup`, `NormalizationLayer`) are **stateful-at-adapt, stateless-at-run**: `adapt` computes `$pbuf` statistics/vocab once; `forward` is a pure function; `Random*` augmentation layers are identity in `eval()`.
+- Preprocessing layers (`Resizing`, `Rescaling`, `CenterCrop`, `Discretization`, `Hashing`, `*Lookup`, `NormalizationLayer`) are **stateful-at-adapt, stateless-at-run**: `adapt` computes `$pbuf` statistics/vocab once; `$fw` is a pure function; `Random*` augmentation layers are identity in `.eval()`.
 
 ## 1.2 Normalization semantics
 
@@ -265,7 +266,7 @@ $fn:"count_parameters"(&Module m, bool trainable_only <- true) -> usize;
 | `LocalResponseNorm` | `size` neighbouring channels | `x / (k + α/size · Σ x²)^β` | same | none |
 | `UnitNormalization` | axis | `x / max(‖x‖₂, ε)` | same | none |
 
-- BatchNorm in train mode with exactly one element per channel (`N·spatial == 1`) has undefined variance: `ERR_DLLAYER_BATCH_TOO_SMALL`. `eval()` never fails this way. `track_running_stats <- false` uses batch statistics in eval too.
+- BatchNorm in train mode with exactly one element per channel (`N·spatial == 1`) has undefined variance: `ERR_DLLAYER_BATCH_TOO_SMALL`. `.eval()` never fails this way. `track_running_stats <- false` uses batch statistics in eval too.
 - All reductions accumulate in `float32` even for `float16`/`bfloat16` activations; `RMSNorm`/`LayerNorm` compute the statistics in `float32` and cast back (matching reference models' numerics).
 - `SyncBatchNorm::convert_sync_batchnorm(module)` walks the module tree replacing every `BatchNorm*` with `SyncBatchNorm` (statistics/affine copied) and keeps the process group; with a single rank it is numerically identical to `BatchNorm`.
 - Weight reparametrisations: `SpectralNormalization`/`spectral_norm` divide `W` by its largest singular value estimated by `n_power_iterations` of power iteration with persistent `u`,`v` in `$pbuf`; `WeightNormalization`/`weight_norm` write `W = g · v/‖v‖` with `$param` `g` and `v`.
@@ -291,9 +292,9 @@ $fn:"count_parameters"(&Module m, bool trainable_only <- true) -> usize;
 
 ```vetra
 # Recurrent Neural Networks (use $parray for unrolled differentiable sequence states)
-$cls: "RNN"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, str nonlinearity <- "tanh", bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> RNN; $mtd: "forward"(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
-$cls: "LSTM"         { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false, usize proj_size <- 0u) -> LSTM; $mtd: "forward"(&$preg[float32] input, Option[(&$preg[float32], &$preg[float32])] hx <- None) -> ($preg[float32] output, ($preg[float32] h_n, $preg[float32] c_n)); }
-$cls: "GRU"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> GRU; $mtd: "forward"(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
+$cls: "RNN"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, str nonlinearity <- "tanh", bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> RNN; $mtd: $fw(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
+$cls: "LSTM"         { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false, usize proj_size <- 0u) -> LSTM; $mtd: $fw(&$preg[float32] input, Option[(&$preg[float32], &$preg[float32])] hx <- None) -> ($preg[float32] output, ($preg[float32] h_n, $preg[float32] c_n)); }
+$cls: "GRU"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> GRU; $mtd: $fw(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
 $cls: "RNNCell"      { $mtd: "new"(usize input_size, usize hidden_size, str nonlinearity <- "tanh") -> RNNCell; }
 $cls: "LSTMCell"     { $mtd: "new"(usize input_size, usize hidden_size) -> LSTMCell; }
 $cls: "GRUCell"      { $mtd: "new"(usize input_size, usize hidden_size) -> GRUCell; }
@@ -309,7 +310,7 @@ $enum: SdpaBackend { MATH, FLASH_ATTENTION, EFFICIENT_ATTENTION, CUDNN_ATTENTION
 $cls: "MultiheadAttention" {
     $field: $param[float32] in_proj_weight; $field: Option[$param[float32]] in_proj_bias; $field: Linear out_proj;
     $mtd: "new"(usize embed_dim, usize num_heads, float64 dropout <- 0.0, bool bias <- true, Option[usize] kdim <- None, Option[usize] vdim <- None, bool batch_first <- false) -> MultiheadAttention;
-    $mtd: "forward"(&$preg[float32] query, &$preg[float32] key, &$preg[float32] value, Option[&$pbuf[bool]] attn_mask <- None, bool need_weights <- true, bool is_causal <- false) -> ($preg[float32] attn_out, Option[$preg[float32]] attn_weights);
+    $mtd: $fw(&$preg[float32] query, &$preg[float32] key, &$preg[float32] value, Option[&$pbuf[bool]] attn_mask <- None, bool need_weights <- true, bool is_causal <- false) -> ($preg[float32] attn_out, Option[$preg[float32]] attn_weights);
 }
 $cls: "KerasMultiHeadAttention"{ $mtd: "new"(usize num_heads, usize key_dim, Option[usize] value_dim <- None, float64 dropout <- 0.0) -> KerasMultiHeadAttention; }
 $cls: "KerasAttention"         { $mtd: "new"(bool use_scale <- false, str score_mode <- "dot") -> KerasAttention; }
@@ -323,17 +324,17 @@ $cls: "RotaryPositionEmbedding"{ $field: $pbuf[float32] cos_cached; $field: $pbu
 $cls: "RotaryEmbeddingYaRN"    { $field: $pbuf[float32] cos_cached; $field: $pbuf[float32] sin_cached; $mtd: "new"(usize dim, usize original_max_position_embeddings <- 4096u, float64 factor <- 8.0, float64 base <- 10000.0) -> RotaryEmbeddingYaRN; }
 $cls: "StaticKVCache"          { $field: $pbuf[float16] k_cache; $field: $pbuf[float16] v_cache; $mtd: "new"(usize max_batch, usize num_kv_heads, usize max_seq_len, usize head_dim) -> StaticKVCache; $mtd: "update"(usize cache_pos, &$preg[float16] k_val, &$preg[float16] v_val) -> ($pbuf[float16] keys, $pbuf[float16] values); }
 $cls: "SlidingWindowMask"      { $field: $pbuf[bool] mask; $mtd: "new"(usize seq_len, usize window_size) -> SlidingWindowMask; }
-$cls: "GroupedQueryAttention"  { $field: Linear q_proj; $field: Linear k_proj; $field: Linear v_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize num_kv_heads, bool qkv_bias <- false) -> GroupedQueryAttention; $mtd: "forward"(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16]; }
+$cls: "GroupedQueryAttention"  { $field: Linear q_proj; $field: Linear k_proj; $field: Linear v_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize num_kv_heads, bool qkv_bias <- false) -> GroupedQueryAttention; $mtd: $fw(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16]; }
 $cls: "MultiHeadLatentAttention"{ $field: Linear kv_a_proj; $field: Linear kv_b_proj; $field: Linear q_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize kv_lora_rank, usize q_lora_rank) -> MultiHeadLatentAttention; }
-$cls: "SwiGLUFFN"              { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> SwiGLUFFN; $mtd: "forward"(&$preg[float16] x) -> $preg[float16]; }
+$cls: "SwiGLUFFN"              { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> SwiGLUFFN; $mtd: $fw(&$preg[float16] x) -> $preg[float16]; }
 $cls: "GeGLUFFN"               { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> GeGLUFFN; }
-$cls: "TopKRouter"             { $field: $param[float32] gate_weight; $mtd: "new"(usize d_model, usize num_experts, usize top_k <- 2u, bool norm_topk_prob <- true) -> TopKRouter; $mtd: "forward"(&$preg[float16] hidden) -> ($pslice[float16] dispatch, $preg[float32] aux_load_balance_loss); }
+$cls: "TopKRouter"             { $field: $param[float32] gate_weight; $mtd: "new"(usize d_model, usize num_experts, usize top_k <- 2u, bool norm_topk_prob <- true) -> TopKRouter; $mtd: $fw(&$preg[float16] hidden) -> ($pslice[float16] dispatch, $preg[float32] aux_load_balance_loss); }
 $cls: "MoEExpertGroup"         { $field: $plist[SwiGLUFFN] experts; $mtd: "new"(usize num_experts, usize d_model, usize hidden_dim) -> MoEExpertGroup; }
-$cls: "MixtureOfExpertsLayer"  { $field: TopKRouter router; $field: MoEExpertGroup expert_group; $field: Option[SwiGLUFFN] shared_expert; $mtd: "new"(usize d_model, usize hidden_dim, usize num_experts, usize top_k <- 2u, float64 capacity_factor <- 1.25) -> MixtureOfExpertsLayer; $mtd: "forward"(&$preg[float16] x) -> ($preg[float16] out, $preg[float32] aux_loss); }
-$cls: "DlDiffExpertSlot"       { $field: str slot_key; $field: Module expert_module; $mtd: "new"(str slot_key, Module expert_module) -> DlDiffExpertSlot; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
+$cls: "MixtureOfExpertsLayer"  { $field: TopKRouter router; $field: MoEExpertGroup expert_group; $field: Option[SwiGLUFFN] shared_expert; $mtd: "new"(usize d_model, usize hidden_dim, usize num_experts, usize top_k <- 2u, float64 capacity_factor <- 1.25) -> MixtureOfExpertsLayer; $mtd: $fw(&$preg[float16] x) -> ($preg[float16] out, $preg[float32] aux_loss); }
+$cls: "DlDiffExpertSlot"       { $field: str slot_key; $field: Module expert_module; $mtd: "new"(str slot_key, Module expert_module) -> DlDiffExpertSlot; $mtd: $fw(&$preg[float32] x) -> $preg[float32]; }
 $cls: "MlStaticExpertSlot"     { $field: str slot_key; $field: $static Any frozen_ml_estimator; $field: str bridge_policy; $mtd: "new"(str slot_key, &$static Any frozen_ml_estimator, str bridge_policy <- "StraightThrough") -> MlStaticExpertSlot; $mtd: "forward_ste"(&$preg[float32] x) -> $preg[float32]; }
 $cls: "StraightThroughBridge"  { $mtd: "combine"(&$preg[float32] router_probs, &$static Any frozen_ml_expert, &$plist[SwiGLUFFN] dl_experts, &$pslice[float32] dispatch) -> $preg[float32]; }
-$cls: "HybridResidualSpine"    { $field: Linear dl_proj; $mtd: "new"(usize ml_out_dim, usize d_model) -> HybridResidualSpine; $mtd: "forward"(&$preg[float32] x_dl, &$static Mat[float64] ml_static_feat) -> $preg[float32]; }
+$cls: "HybridResidualSpine"    { $field: Linear dl_proj; $mtd: "new"(usize ml_out_dim, usize d_model) -> HybridResidualSpine; $mtd: $fw(&$preg[float32] x_dl, &$static Mat[float64] ml_static_feat) -> $preg[float32]; }
 $cls: "HybridExpertRouter"     { $field: $param[float32] w_gate; $field: usize num_ml_slots; $field: usize num_dl_slots; $mtd: "new"(usize d_model, usize num_ml_slots, usize num_dl_slots, usize top_k <- 2u) -> HybridExpertRouter; $mtd: "route"(&$preg[float32] x) -> ($pslice[float32] dispatch_indices, $preg[float32] gate_probs); }
 $cls: "HybridMixtureOfExpertsLayer" {
     $field: HybridExpertRouter router;
@@ -341,12 +342,12 @@ $cls: "HybridMixtureOfExpertsLayer" {
     $field: $static $dict ml_lane_experts;                    # Prefixed "ml::*" — frozen $static, excluded from named_parameters()
     $field: HybridResidualSpine residual_bridge;
     $mtd: "new"(HybridExpertRouter router, &$arr[DlDiffExpertSlot] dl_experts, &$static $arr[MlStaticExpertSlot] ml_experts, HybridResidualSpine residual_bridge) -> HybridMixtureOfExpertsLayer;
-    $mtd: "forward"(&$preg[float32] x_dl, &$static Mat[float64] x_tab) -> ($preg[float32] out, $preg[float32] aux_loss);
+    $mtd: $fw(&$preg[float32] x_dl, &$static Mat[float64] x_tab) -> ($preg[float32] out, $preg[float32] aux_loss);
 }
 $cls: "MambaSSMBlock"          { $field: $param[float32] a_log; $field: $param[float32] d_skip; $field: Linear in_proj; $field: Linear out_proj; $mtd: "new"(usize d_model, usize d_state <- 16u, usize d_conv <- 4u, usize expand <- 2u) -> MambaSSMBlock; }
 
 # Embeddings ($pslice sparse gradients), Dropout & Noise
-$cls: "Embedding"        { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, Option[usize] padding_idx <- None, bool sparse <- false) -> Embedding; $mtd: "forward"(&TorchTensor[i64] indices) -> $preg[float32]; }
+$cls: "Embedding"        { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, Option[usize] padding_idx <- None, bool sparse <- false) -> Embedding; $mtd: $fw(&TorchTensor[i64] indices) -> $preg[float32]; }
 $cls: "EmbeddingBag"     { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, str mode <- "mean", bool sparse <- false) -> EmbeddingBag; }
 $cls: "Dropout"          { $mtd: "new"(float64 p <- 0.5, bool inplace <- false) -> Dropout; }
 $cls: "Dropout1d"        { $mtd: "new"(float64 p <- 0.5) -> Dropout1d; }
@@ -374,10 +375,10 @@ GRU   r = σ(W_ir x + b_ir + W_hr h + b_hr)   z = σ(W_iz x + b_iz + W_hz h + b_
 ```
 
 - Weight layout: `all_weights` is a `$plist` ordered `[layer][direction] -> (w_ih, w_hh, b_ih, b_hh)`; gate rows are stacked `(i, f, g, o)` for LSTM, `(r, z, n)` for GRU. `bidirectional <- true` doubles the output feature size (`2·hidden`) and runs the reverse direction on the time-reversed sequence; `batch_first` only changes the input/output axis order. Inter-layer `dropout` applies to every layer output except the last, in `train()` only.
-- **Unrolling and `$parray`**: during training the time loop is unrolled into a `$parray` of per-step states so the tape records each step; for sequences longer than `bptt_chunk <- 512` the layer uses chunked checkpointing (recompute activations per chunk) to bound memory to `O(T/chunk + chunk)`. Inference (`eval()`) keeps only `h`/`c` (`O(1)` in `T`).
+- **Unrolling and `$parray`**: during training the time loop is unrolled into a `$parray` of per-step states so the tape records each step; for sequences longer than `bptt_chunk <- 512` the layer uses chunked checkpointing (recompute activations per chunk) to bound memory to `O(T/chunk + chunk)`. Inference (`.eval()`) keeps only `h`/`c` (`O(1)` in `T`).
 - **Packed sequences**: `pack_padded_sequence(input, lengths, enforce_sorted)` produces `data` (time-major concatenation of valid steps) and `batch_sizes[t]` (active sequences at step `t`). `enforce_sorted <- true` requires descending `lengths` (`ERR_DLLAYER_PACKED_ORDER`); `false` sorts internally and records `sorted_indices` for restoration. Any length `0` or `> T` is `ERR_DLLAYER_SEQUENCE_LENGTH`. `pad_packed_sequence` restores `[T, B, F]` filled with `padding_value`.
 - Keras `SimpleRNN/LSTM/GRU` map `return_sequences`, `return_state`, `go_backwards`, `stateful` (state kept in `$pbuf` across calls until `reset_states`), `unroll`; `recurrent_activation <- "sigmoid"`; `Bidirectional(layer, merge_mode)` with `merge_mode` in `concat`, `sum`, `mul`, `ave`, `None`; `TimeDistributed(layer)` folds time into batch, applies the layer, unfolds.
-- Cells (`RNNCell/LSTMCell/GRUCell`, `SimpleRNNCell`, `StackedRNNCells`) expose a single step `forward(x, state) -> state'` with `state` a `$preg` (tuple for LSTM) and are the building block for custom unrolls.
+- Cells (`RNNCell/LSTMCell/GRUCell`, `SimpleRNNCell`, `StackedRNNCells`) expose a single step `$fw(x, state) -> state'` with `state` a `$preg` (tuple for LSTM) and are the building block for custom unrolls.
 
 ## 2.2 Attention, positions and the SDPA kernel
 
@@ -474,9 +475,9 @@ $cls: "NNFunctional" {
 }
 
 # All 22 PyTorch Losses + All 19 Keras Losses (explicitly declared)
-$cls: "L1Loss"                        { $mtd: "new"(str reduction <- "mean") -> L1Loss; $mtd: "call"(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
-$cls: "MSELoss"                       { $mtd: "new"(str reduction <- "mean") -> MSELoss; $mtd: "call"(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
-$cls: "CrossEntropyLoss"              { $mtd: "new"(str reduction <- "mean", float64 label_smoothing <- 0.0) -> CrossEntropyLoss; $mtd: "call"(&$preg[float32] input, &TorchTensor[i64] target) -> $preg[float32]; }
+$cls: "L1Loss"                        { $mtd: "new"(str reduction <- "mean") -> L1Loss; $mtd: $fw(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
+$cls: "MSELoss"                       { $mtd: "new"(str reduction <- "mean") -> MSELoss; $mtd: $fw(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
+$cls: "CrossEntropyLoss"              { $mtd: "new"(str reduction <- "mean", float64 label_smoothing <- 0.0) -> CrossEntropyLoss; $mtd: $fw(&$preg[float32] input, &TorchTensor[i64] target) -> $preg[float32]; }
 $cls: "CTCLoss"                       { $mtd: "new"(i64 blank <- 0, str reduction <- "mean", bool zero_infinity <- false) -> CTCLoss; }
 $cls: "NLLLoss"                       { $mtd: "new"(str reduction <- "mean") -> NLLLoss; }
 $cls: "PoissonNLLLoss"                { $mtd: "new"(bool log_input <- true) -> PoissonNLLLoss; }
@@ -712,19 +713,19 @@ Keras initialisers: `GlorotUniform/Normal` = Xavier with gain 1, `HeUniform/Norm
 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `Linear` / `Dense` | `O(B · in · out)` | `weight` / `kernel` & `bias` in `$param` | Concurrent `forward` safe; `init` mutates `$param` | `ShapeMismatchForwardError` |
-| `Conv1d`–`Conv3d` / `SeparableConv*` | `O(B · C_out · C_in/g · K · spatial)` | `$param` weights; `$preg` im2col/Winograd scratch | Concurrent `forward` safe | `ShapeMismatchForwardError` |
-| `BatchNorm*` / `SyncBatchNorm` | `O(N)` per forward/backward | `$param` (`gamma`/`beta`) + `$pbuf` (`running_mean`/`var`) | `eval()` thread-safe; `train()` mutates `$pbuf`; `SyncBatchNorm` all-reduces across ranks | `ShapeMismatchForwardError` |
-| `MultiheadAttention` / `GroupedQueryAttention` | `O(B · H · S² · D)` (Flash SDPA `O(S)` memory) | `$param` projections; optional `StaticKVCache` in `$pbuf` | `forward` safe without KV cache; `&mut StaticKVCache` requires exclusive stream | `ShapeMismatchForwardError` |
-| `Embedding` / `EmbeddingBag` | `O(B · L · D)` | `$param` table; `sparse: true` emits `$pslice` gradients | Concurrent `forward` safe; sparse scatter mutates `$param` | `ShapeMismatchForwardError` |
+| `Linear` / `Dense` | `O(B · in · out)` | `weight` / `kernel` & `bias` in `$param` | Concurrent `$fw` safe; `init` mutates `$param` | `ShapeMismatchForwardError` |
+| `Conv1d`–`Conv3d` / `SeparableConv*` | `O(B · C_out · C_in/g · K · spatial)` | `$param` weights; `$preg` im2col/Winograd scratch | Concurrent `$fw` safe | `ShapeMismatchForwardError` |
+| `BatchNorm*` / `SyncBatchNorm` | `O(N)` per forward/backward | `$param` (`gamma`/`beta`) + `$pbuf` (`running_mean`/`var`) | `.eval()` thread-safe; `train()` mutates `$pbuf`; `SyncBatchNorm` all-reduces across ranks | `ShapeMismatchForwardError` |
+| `MultiheadAttention` / `GroupedQueryAttention` | `O(B · H · S² · D)` (Flash SDPA `O(S)` memory) | `$param` projections; optional `StaticKVCache` in `$pbuf` | `$fw` safe without KV cache; `&mut StaticKVCache` requires exclusive stream | `ShapeMismatchForwardError` |
+| `Embedding` / `EmbeddingBag` | `O(B · L · D)` | `$param` table; `sparse: true` emits `$pslice` gradients | Concurrent `$fw` safe; sparse scatter mutates `$param` | `ShapeMismatchForwardError` |
 | `NNInit::*` | `O(numel(tensor))` | Mutates `$mut $param[float32]` in-place | Exclusive `&mut` required | `NonParametricContainerError` |
 | `NNUtils::clip_grad_norm_` | `O(total_params)` | Reads/scales `$preg` slots of `$plist[$mut $param]` | Exclusive optimizer/step thread | `DlLayerError` (`ERR_DLLAYER_NONFINITE_NORM`), `NonParametricContainerError` |
-| `NNUtils::fuse_conv_bn_eval` | `O(C_out · C_in · K)` | Produces a new `Conv2d` with folded `$param` | Requires `eval()` mode; not concurrent with `train()` | `ShapeMismatchForwardError` |
+| `NNUtils::fuse_conv_bn_eval` | `O(C_out · C_in · K)` | Produces a new `Conv2d` with folded `$param` | Requires `.eval()` mode; not concurrent with `train()` | `ShapeMismatchForwardError` |
 
 ## 4.3 Edge Cases & Numerical Stability
 
 1. **`Conv*` padding modes & groups**: `in_channels % groups == 0` and `out_channels % groups == 0` are checked at construction; invalid `padding` strings other than `"valid"` / `"same"` / numeric tuples fail immediately.
-2. **`BatchNorm*` in `eval()` vs `train()` with `batch_size == 1`**: during `train()`, `BatchNorm*` with `batch_size == 1` cannot compute unbiased variance (`N - 1 = 0`) and raises a shape/stat error unless `eval()` is active.
+2. **`BatchNorm*` in `.eval()` vs `train()` with `batch_size == 1`**: during `train()`, `BatchNorm*` with `batch_size == 1` cannot compute unbiased variance (`N - 1 = 0`) and raises a shape/stat error unless `.eval()` is active.
 3. **`scaled_dot_product_attention` backend selection**: `SdpaBackend::FLASH_ATTENTION` requires `float16`/`bfloat16` and `head_dim <= 256`; otherwise it falls back to `EFFICIENT_ATTENTION` or `MATH` without changing numerical semantics.
 4. **`CrossEntropyLoss` & `BCEWithLogitsLoss` log-sum-exp stability**: both compute log-sum-exp in `float32` accumulation internally even when activations are `float16`/`bfloat16`, preventing underflow/overflow.
 5. **`CTCLoss` with `zero_infinity: true`**: sequences where `input_length < target_length` produce `+inf` loss; `zero_infinity: true` zeroes both the infinite loss and its gradients instead of propagating `NaN`.
@@ -753,9 +754,9 @@ $cls: "TransformerBlock" implements Module {
         $ret blk;
     }
 
-    $mtd: "forward"(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
-        $var: $preg[float16] h <- x + $cslf.attn.forward($cslf.attn_norm.forward(x), kv_cache);
-        $ret h + $cslf.ffn.forward($cslf.ffn_norm.forward(h));
+    $mtd: $fw(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
+        $var: $preg[float16] h <- x + $cslf.attn($cslf.attn_norm(x), kv_cache);
+        $ret h + $cslf.ffn($cslf.ffn_norm(h));
     }
 }
 
@@ -780,7 +781,7 @@ $fn: clip_and_check(&$plist[$mut $param[float32]] params) -> Result[float64, DlL
 8. **BatchNorm momentum convention**: PyTorch `momentum <- 0.1` weights the new batch; Keras `momentum <- 0.99` weights the old value. Porting `m_keras = 1 - m_torch`; both classes keep their own default.
 9. **`CrossEntropyLoss` ignore_index and the mean**: a batch whose targets are all `ignore_index` yields `NaN` under `mean` upstream; here it yields `0` with a diagnostic (denominator floored at 1) and `reduction <- "none"` gives all zeros.
 10. **Attention with fully-masked rows** returns zeros (see 2.2), so left-padding with an all-`false` mask is safe; with `is_causal` and `S_q != S_k` the causal diagonal is aligned to the bottom-right (decoding with a KV cache), not the top-left.
-11. **Dropout under `$ppl`/checkpointing**: masks are a pure function of `(seed, module_id, step)`, so recomputation in backward reproduces the forward mask exactly; `eval()` removes all stochastic layers including `RReLU`.
+11. **Dropout under `$ppl`/checkpointing**: masks are a pure function of `(seed, module_id, step)`, so recomputation in backward reproduces the forward mask exactly; `.eval()` removes all stochastic layers including `RReLU`.
 12. **Weight tying** (`lm_head.weight = embed.weight`): the shared `$param` appears once in `named_parameters()`; the sparse-gradient `Embedding` and a dense `Linear` head producing a dense gradient on the same tensor force a dense accumulation (sparse flag is ignored with a note).
 13. **`LazyLinear` and checkpoint loading**: loading a state dict into an uninitialised lazy module materialises it from the saved shape; `StateDictKeyMismatchError` (`E6009`) if keys differ.
 14. **`float16` overflow in `Softmax`/`LayerNorm`** is avoided by `float32` internal math; a `NaN` that still reaches `clip_grad_norm_` is reported by `ERR_DLLAYER_NONFINITE_NORM` (when requested) or quarantined by the engine (`E6006`).
@@ -799,28 +800,28 @@ $cls: "BasicBlock" implements Module {
             act: ReLU::new(false)?
         });
     }
-    $mtd: "forward"(&$preg[float32] x) -> Result[$preg[float32], DlLayerError] {
-        $var: $preg[float32] h <- $cslf.act.forward(&$cslf.bn1.forward(&$cslf.conv1.forward(x)?)?)?;
-        h <- $cslf.bn2.forward(&$cslf.conv2.forward(&h)?)?;
-        $ret $cslf.act.forward(&(h + x));
+    $mtd: $fw(&$preg[float32] x) -> Result[$preg[float32], DlLayerError] {
+        $var: $preg[float32] h <- $cslf.act(&$cslf.bn1(&$cslf.conv1(x)?)?)?;
+        h <- $cslf.bn2(&$cslf.conv2(&h)?)?;
+        $ret $cslf.act(&(h + x));
     }
 }
 
 $fn:"segmentation_loss"(&$preg[float32] logits, &TorchTensor[i64] target) -> Result[$preg[float32], DlLayerError] {
     $var: LossOptions o <- LossOptions { ignore_index: 255i64, label_smoothing: 0.05, reduction: "mean" };
     $var: CrossEntropyLoss ce <- loss_with_options(CrossEntropyLoss::new("mean", 0.05)?, &o)?;
-    $ret ce.call(logits, target);
+    $ret ce(logits, target);
 }
 
 $test: "conv_output_size_rules" {
     $var: Conv2d c <- Conv2d::new(3usize, 8usize, (3usize, 3usize), (2usize, 2usize), (1usize, 1usize), 1usize, true).unwrap();
-    assert_eq(c.forward(&zeros_preg(&[1usize, 3usize, 32usize, 32usize])).unwrap().shape(), [1usize, 8usize, 16usize, 16usize]);   # floor((32+2-2-1)/2)+1
+    assert_eq(c(&zeros_preg(&[1usize, 3usize, 32usize, 32usize])).unwrap().shape(), [1usize, 8usize, 16usize, 16usize]);   # floor((32+2-2-1)/2)+1
 }
 
 $test: "batchnorm_single_value_train_is_an_error" {
     $var: BatchNorm1d bn <- BatchNorm1d::new(4usize, 1e-5, 0.1, true, true).unwrap();
     bn.train();
-    assert_eq(bn.forward(&zeros_preg(&[1usize, 4usize])), Err(DlLayerError::ERR_DLLAYER_BATCH_TOO_SMALL));
+    assert_eq(bn(&zeros_preg(&[1usize, 4usize])), Err(DlLayerError::ERR_DLLAYER_BATCH_TOO_SMALL));
 }
 
 $test: "ce_ignore_index_excluded_from_denominator" {
@@ -852,4 +853,6 @@ $bench: "scaled_dot_product_attention_b8_h16_s2048_d64_bf16"(iterations: 20, war
 | `torch.nn.utils.clip_grad_norm_`, `prune.*`, `parametrize.*` | `NNUtils::*` | `error_if_nonfinite` typed |
 | LibTorch `torch::nn::Conv2dOptions`, cuDNN descriptors (C++/C) | `Conv2d`, `ConvOptions` | descriptor management internal |
 | DL4J `ConvolutionLayer`, `LSTM`, `LossMCXENT` (Java) | `Conv2d`, `LSTM`, `CrossEntropyLoss` | |
+| PyTorch `forward` / `__call__`, Keras `call` / `__call__`, burn `forward`, DL4J `output` (inference pass), Flax `__call__` | `$mtd: $fw(...)`; invoked as the direct object call `layer(x)` | no dot operator; see `std-dl-library.md` Section 3.2 |
+| PyTorch `model.eval()` / `model.train()` | `model.eval()` (`$eval`) / `model.train()` | see `std-dl-library.md` Section 3.3 |
 | Rust `burn::nn::*`, `candle_nn::*` | same layer names | `Result` everywhere in both |

@@ -128,8 +128,8 @@ The `at $env:$path::$default <- "<key>"` import keys are flat file-level keys; t
 ```vetra
 $enum: SolverPrecision   { Float32, Float64, Float128Quad, Complex64, Complex128, ArbitraryMpFloat, DoubleDouble }
 
-# ConvergenceStatus is a classification, not an error type: registered in the provisional external range (error doc Section 8.13).
-@error_band("E13670..E13689", discr: "external")
+# ConvergenceStatus is a classification, not an error type (exempt, error doc Section 8.13).
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: ConvergenceStatus : i32 {
     Converged                      = 0,
     MaxIterationsReached           = 1,
@@ -665,7 +665,7 @@ $fn:"interval_hypot"(Interval64 x, Interval64 y) -> Interval64;
 $fn:"interval_pow"(Interval64 x, Interval64 y) -> Result[Interval64, AdvMathError];   # x^y = exp(y log x), x must be > 0
 ```
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `AdvMathError` -> `@error_band("E12020..E12039")` (14 of 20 codes used; `E12034..E12039` are free headroom). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. `ConvergenceStatus` is registered separately in the provisional external range (§8.13).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `AdvMathError` -> `@error_band("E12020..E12039")` (14 of 20 codes used; `E12034..E12039` are free headroom). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. `ConvergenceStatus` is a classification enum exempt from `@error_band` (§8.13).
 
 ## 6.2 Execution class, complexity and memory of the validated API
 

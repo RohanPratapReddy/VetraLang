@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete, exhaustive, end-to-end **Generics & Templates Standard Library** (`$std::generics`, aliased as `$std::templates`, `$default` scope). It governs parameter syntax (type, const/NTTP, lifetime, template-template, GATs), creation across every language construct (`$fn`, `$struct`, `$cls`, `$enum`, `$trait`, `$routine`, `$chan`, `$stmac`), `$where` / `$requires` constraints & subsumption, specialization, `if $comptime`, variadic parameter packs & fold expressions, `$template` / `$build` AST synthesis, CRTP/mixins, expression templates, monomorphization vs `dyn Trait` dispatch, variance/`PhantomData`, compile-time `TypeList` metaprogramming, and production usage patterns. For **`$std::future`, `$std::annotations`, `$std::typing`, and `$std::types`**, see [`std-future-typing-annotations-library.md`](std-future-typing-annotations-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2)**: this document is the **defining site** of the generic-parameter surface (`[T, N: usize, Container[_]]`, `$spec`, `$template`, variadics, `TypeList`, `dyn` dispatch) that the conventions delegate here ([`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) Section 12; [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) maps `where`/`requires` to "bounds in the parameter list and `$concepts`"). The diagnostics are the typed `$enum` `GenericsError` (Section 14.2, band `E14440..E14459`; the former ordinals `ERR_GEN_001`..`ERR_GEN_008` are documented aliases). Generics are a **compile-time** feature: every construct here is evaluated by the compiler (`COMPUTE` at build time); the only run-time artefacts are monomorphised code and `dyn` vtables, which are plain `COMPUTE` calls (Section 1.2). Constructs that the conventions do not define verbatim carry a `PENDING CONVENTION` marker (`R2-C6-04`, `R2-C6-05`).
+- **NOTE (round 2)**: this document is the **defining site** of the generic-parameter surface (`[T, N: usize, Container[_]]`, `$spec`, `$template`, variadics, `TypeList`, `dyn` dispatch) that the conventions delegate here ([`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) Section 12; [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) maps `where`/`requires` to "bounds in the parameter list and `$concepts`"). The diagnostics are the typed `$enum` `GenericsError` (Section 14.2, band `E3800..E3839`; the former ordinals `ERR_GEN_001`..`ERR_GEN_008` are documented aliases). Generics are a **compile-time** feature: every construct here is evaluated by the compiler (`COMPUTE` at build time); the only run-time artefacts are monomorphised code and `dyn` vtables, which are plain `COMPUTE` calls (Section 1.2). Constructs that the conventions do not define verbatim carry a `PENDING CONVENTION` marker (`R2-C6-04`, `R2-C6-05`).
 
 ## Table of contents
 
@@ -762,33 +762,33 @@ $export: {
 - **Specialization (`$spec`) ordering**: full specialization > partial specialization (more constrained pattern) > primary template. If two partial `$spec` declarations overlap with neither strictly more specialized, compilation fails with `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC`.
 - **Instantiation depth limit**: recursive template/pack expansion defaults to max depth `256` (configurable via `__comp_ir_lowering_flags__`), failing with `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT` instead of hanging `vetrac`.
 
-## 14.2 Error enum `GenericsError` (`E14440..E14459`)
+## 14.2 Error enum `GenericsError` (`E3800..E3839`)
 
-> **Registry note (was R2-C6-01)**: band `E14440..E14459` (`GenericsError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12 (core-std overflow range; see [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2). These are **compile-time diagnostics** surfaced by `vetrac`; `ERR_OOP_012` of the OOP conventions is the same condition as `ERR_GEN_NOT_OBJECT_SAFE`.
+> **Registry note (was R2-C6-01; owner decision R3)**: band `E3800..E3839` (`GenericsError`, the 40-code compile-time generics slot) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.4 (old-to-new table) and Section 8.12. The enum was moved from the runtime overflow range `E14440..E14459` (now retired, never reused, Section 8.14) because every `ERR_GEN_*` is a **compile-time diagnostic** surfaced by `vetrac`; `ERR_OOP_012` of the OOP conventions is the same condition as `ERR_GEN_NOT_OBJECT_SAFE`.
 
 ```vetra
-@error_band("E14440..E14459")
+@error_band("E3800..E3839")
 $enum: GenericsError : u16 {
-    ERR_GEN_CONSTRAINT_UNSATISFIED       = 14440,   # type/NTTP argument violates a bound, $where, $requires or concept
-    ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT = 14441,  # template or TypeList recursion exceeded max depth (default 256)
-    ERR_GEN_AMBIGUOUS_PARTIAL_SPEC       = 14442,   # two $spec patterns match equally with no subsumption winner
-    ERR_GEN_NOT_OBJECT_SAFE              = 14443,   # dyn Trait formed for a trait with generic methods or Self-by-value returns
-    ERR_GEN_PACK_ARITY_MISMATCH          = 14444,   # parallel pack expansion zips packs of unequal length; pack index out of range; empty fold without identity
-    ERR_GEN_HYGIENE_CAPTURE_CONFLICT     = 14445,   # $template expansion attempted unhygienic identifier capture
-    ERR_GEN_MISSING_EXTERN_INSTANTIATION = 14446,   # $extern_template declared without matching $instantiate in the linked unit
-    ERR_GEN_VARIANCE_VIOLATION           = 14447,   # covariant/contravariant position used with invariant &mut T / Cell[T]
-    ERR_GEN_OVERLAPPING_IMPL             = 14448,   # two $impl of one trait for unifiable types
-    ERR_GEN_ORPHAN_IMPL                  = 14449,   # impl of a foreign trait for a foreign type
-    ERR_GEN_CONST_PARAM_TYPE_INVALID     = 14450,   # const parameter of a non-structural type (f64, str, pointer, reference)
-    ERR_GEN_CANNOT_INFER                 = 14451,   # a generic parameter remained unconstrained
-    ERR_GEN_DEFAULT_PARAM_ORDER          = 14452,   # defaulted parameter before a non-defaulted one
-    ERR_GEN_INSTANTIATION_SIZE_LIMIT     = 14453,   # instantiation count or generated code size limit exceeded
-    ERR_GEN_INVALID_SPECIALIZATION       = 14454,   # $spec not a refinement of the primary template
-    ERR_GEN_SEALED_TRAIT_VIOLATION       = 14455,   # impl of a $sealed trait outside its package
-    ERR_GEN_ASSOC_TYPE_UNRESOLVED        = 14456,   # associated type projection cannot be normalised
-    ERR_GEN_NEGATIVE_BOUND_VIOLATION     = 14457,   # type implements a trait excluded by a negative bound
-    ERR_GEN_DYN_UPCAST_INVALID           = 14458,   # dyn upcast between unrelated traits
-    ERR_GEN_TEMPLATE_EXPANSION_ERROR     = 14459    # $template fragment of the wrong syntactic class or malformed expansion
+    ERR_GEN_CONSTRAINT_UNSATISFIED       = 3800,   # type/NTTP argument violates a bound, $where, $requires or concept
+    ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT = 3801,  # template or TypeList recursion exceeded max depth (default 256)
+    ERR_GEN_AMBIGUOUS_PARTIAL_SPEC       = 3802,   # two $spec patterns match equally with no subsumption winner
+    ERR_GEN_NOT_OBJECT_SAFE              = 3803,   # dyn Trait formed for a trait with generic methods or Self-by-value returns
+    ERR_GEN_PACK_ARITY_MISMATCH          = 3804,   # parallel pack expansion zips packs of unequal length; pack index out of range; empty fold without identity
+    ERR_GEN_HYGIENE_CAPTURE_CONFLICT     = 3805,   # $template expansion attempted unhygienic identifier capture
+    ERR_GEN_MISSING_EXTERN_INSTANTIATION = 3806,   # $extern_template declared without matching $instantiate in the linked unit
+    ERR_GEN_VARIANCE_VIOLATION           = 3807,   # covariant/contravariant position used with invariant &mut T / Cell[T]
+    ERR_GEN_OVERLAPPING_IMPL             = 3808,   # two $impl of one trait for unifiable types
+    ERR_GEN_ORPHAN_IMPL                  = 3809,   # impl of a foreign trait for a foreign type
+    ERR_GEN_CONST_PARAM_TYPE_INVALID     = 3810,   # const parameter of a non-structural type (f64, str, pointer, reference)
+    ERR_GEN_CANNOT_INFER                 = 3811,   # a generic parameter remained unconstrained
+    ERR_GEN_DEFAULT_PARAM_ORDER          = 3812,   # defaulted parameter before a non-defaulted one
+    ERR_GEN_INSTANTIATION_SIZE_LIMIT     = 3813,   # instantiation count or generated code size limit exceeded
+    ERR_GEN_INVALID_SPECIALIZATION       = 3814,   # $spec not a refinement of the primary template
+    ERR_GEN_SEALED_TRAIT_VIOLATION       = 3815,   # impl of a $sealed trait outside its package
+    ERR_GEN_ASSOC_TYPE_UNRESOLVED        = 3816,   # associated type projection cannot be normalised
+    ERR_GEN_NEGATIVE_BOUND_VIOLATION     = 3817,   # type implements a trait excluded by a negative bound
+    ERR_GEN_DYN_UPCAST_INVALID           = 3818,   # dyn upcast between unrelated traits
+    ERR_GEN_TEMPLATE_EXPANSION_ERROR     = 3819    # $template fragment of the wrong syntactic class or malformed expansion
 }
 ```
 
@@ -804,7 +804,7 @@ $enum: GenericsError : u16 {
 | `ERR_GEN_008` | `ERR_GEN_VARIANCE_VIOLATION` | Covariant/contravariant position used with invariant `&mut T` / `Cell[T]` |
 | (new) | `ERR_GEN_OVERLAPPING_IMPL` ... `ERR_GEN_TEMPLATE_EXPANSION_ERROR` | see enum comments |
 
-The band is **full** (20 of 20). The `ERR_GEN_NNN` ordinals are names only (error document Section 8.9). Where this document's prose says `ERR_GEN_003` etc. in older cross-references, read the symbolic variant.
+The slot has 20 of 40 codes used (`E3820..E3839` are free headroom). The `ERR_GEN_NNN` ordinals are names only (error document Section 8.9). Where this document's prose says `ERR_GEN_003` etc. in older cross-references, read the symbolic variant.
 
 ## 14.3 Thread-Safety, Memory Ownership & Binary-Size Notes
 

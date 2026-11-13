@@ -12,7 +12,7 @@
 0. Foundations: execution classes of the autograd and training APIs
 1. Package manifest, member collection, `$default` registration
 2. The 9 parametric containers, gradient exclusivity, autograd guards (2.1 engine API, 2.2 functional transforms)
-3. `nn.Module`, TensorFlow/Keras core (3.1 module extras, parametrizations, Keras training hooks)
+3. `nn.Module`, TensorFlow/Keras core (3.1 module extras, parametrizations, Keras training hooks; 3.2 the `$fw` special method; 3.3 the `$eval` mode switch)
 4. `$stmac: DlTrainingLifecycleStateMachine` and the `$pl` step pipeline
 5. `$export` and end-to-end example
 6. Reference addendum: parity map, contract matrix, errors, edge cases, worked examples, migration table, tests
@@ -25,7 +25,7 @@
 
 | API | Class | Why |
 | :--- | :--- | :--- |
-| Tensor/container ops on resident `$vmem` data (`forward`, `x @ w`, `$preg` arithmetic) | `COMPUTE` on the caller routine; accelerator launches are enqueued (`ASYNC` stream semantics: the op returns a lazy `$preg` whose readiness is tracked, never a host wait) | kernels are enqueued on the `$tc` accelerator lane; data dependencies are tracked by the engine |
+| Tensor/container ops on resident `$vmem` data (`$fw`, `x @ w`, `$preg` arithmetic) | `COMPUTE` on the caller routine; accelerator launches are enqueued (`ASYNC` stream semantics: the op returns a lazy `$preg` whose readiness is tracked, never a host wait) | kernels are enqueued on the `$tc` accelerator lane; data dependencies are tracked by the engine |
 | `backward`, `GradientTape::gradient`, `AutogradFunctional::*`, `vjp`/`jvp`/`jacobian`/`hessian` | `ASYNC` (`*_async -> $handle[...]`; the plain form is `.$await`) when the graph has `> 2^12` nodes or touches `$tier1_vram`; `COMPUTE` otherwise | reverse sweep is chunked into `$tc` tasks per topological level |
 | `Optimizer::step`, `zero_grad` | `COMPUTE` + fused multi-tensor `@param.chg` kernel launch (`ASYNC` stream) | exclusive `$mut` access to `$param` slabs |
 | `Module::to(device)`, `share_memory`, tier migration of `$param` | `ASYNC` | `$vmem` tier migration is a DMA, never a blocking copy |
@@ -137,8 +137,8 @@ $enum: DlError {
     ERR_DL_VMAP_UNSUPPORTED_OP,        # E6018 op has no batching rule inside vmap
     ERR_DL_FUNCTIONAL_CALL_KEYS,       # E6019 functional_call parameter dict does not match module names/shapes
     ERR_DL_CUSTOM_RULE_MISSING,        # E6020 custom_vjp/custom_jvp function called under a transform lacking its rule
-    ERR_DL_MODULE_NOT_BUILT,           # E6021 KerasLayer::call before build / input_shape unknown
-    ERR_DL_PARAMETRIZATION_INVALID,    # E6022 parametrize right_inverse/forward shape or dtype mismatch
+    ERR_DL_MODULE_NOT_BUILT,           # E6021 calling a KerasLayer (`$fw`) before build / input_shape unknown
+    ERR_DL_PARAMETRIZATION_INVALID,    # E6022 parametrize right_inverse/`$fw` shape or dtype mismatch
     ERR_DL_MODEL_STATE_MISMATCH,       # E6023 save/load_weights topology or shape mismatch with skip_mismatch == false
     ERR_DL_HOOK_ERROR,                 # E6024 hook returned an error or modified a non-modifiable value
     ERR_DL_DEVICE_MISMATCH,            # E6025 operands on different devices without an explicit transfer
@@ -215,7 +215,7 @@ $cls: "GradientFlowAuditor" {
 
 $cls: "ReversibleResidualBlock" {
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleResidualBlock;
-    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: $fw(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
     $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 
@@ -383,7 +383,7 @@ $cls: "AutogradContext" {
     $mtd: "set_materialize_grads"(bool value) -> void;
 }
 $trait: AutogradFunction {
-    $fn:"forward"($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any];
+    $mtd: $fw($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any];
     $fn:"backward"(&AutogradContext ctx, &$preg[Any] grad_output) -> $arr[Option[$preg[Any]]];
 }
 $cls: "NoGradGuard"        { $mtd: "enter"() -> NoGradGuard; $mtd: "$exit"() -> void; }
@@ -490,7 +490,7 @@ Notes: transforms compose (`vmap(grad(f))` gives per-sample gradients; `jacfwd(j
 $cls: "RemovableHandle" { $mtd: "remove"() -> void; }
 
 $trait: Module {
-    $fn:"forward"(const &$arr[TorchTensor[Any]] inputs) -> TorchTensor[Any];
+    $mtd: $fw(const &$arr[TorchTensor[Any]] inputs) -> TorchTensor[Any];
     $fn:"parameters"(bool recurse <- true) -> $arr[&$param[Any]];
     $fn:"named_parameters"(str prefix <- "", bool recurse <- true) -> $arr[(str, &$param[Any])];
     $fn:"buffers"(bool recurse <- true) -> $arr[&$pbuf[Any]];
@@ -512,7 +512,7 @@ $trait: Module {
     $fn:"state_dict"(bool keep_vars <- false) -> $pdict[str, Any];
     $fn:"load_state_dict"(&$pdict[str, Any] state_dict, bool strict <- true, bool assign <- false) -> ($arr[str] missing_keys, $arr[str] unexpected_keys);
     $fn:"train"(bool mode <- true) -> &mut Self;
-    $fn:"eval"() -> &mut Self;
+    $mtd: $eval() -> &mut Self;
     $fn:"requires_grad_"(bool requires_grad <- true) -> &mut Self;
     $fn:"zero_grad"(bool set_to_none <- true) -> void;
     $fn:"to"(Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> &mut Self;
@@ -524,7 +524,7 @@ $cls: "Sequential" {
     $field: $plist[Module] layers;
     $mtd: "new"(&$arr[Module] modules) -> Sequential;
     $mtd: "append"(Module m) -> &mut Self;
-    $mtd: "forward"(&TorchTensor[Any] x) -> TorchTensor[Any];
+    $mtd: $fw(&TorchTensor[Any] x) -> TorchTensor[Any];
 }
 $cls: "ModuleList"    { $field: $plist[Module] modules; $mtd: "new"(&$arr[Module] modules) -> ModuleList; $mtd: "append"(Module m) -> &mut Self; $mtd: "extend"(&$arr[Module] ms) -> &mut Self; }
 $cls: "ModuleDict"    { $field: $pdict[str, Module] modules; $mtd: "new"() -> ModuleDict; $mtd: "update"(&$pdict[str, Module] ms) -> void; }
@@ -568,7 +568,7 @@ $cls: "KerasInput" { $static $method: "input"(&$arr[Option[i64]] shape, Option[u
 
 $trait: KerasLayer {
     $fn:"build"(&$arr[Option[i64]] input_shape) -> void;
-    $fn:"call"(&TorchTensor[Any] inputs, bool training <- false, Option[&TorchTensor[bool]] mask <- None) -> TorchTensor[Any];
+    $mtd: $fw(&TorchTensor[Any] inputs, bool training <- false, Option[&TorchTensor[bool]] mask <- None) -> TorchTensor[Any];
     $fn:"compute_output_shape"(&$arr[Option[i64]] input_shape) -> $arr[Option[i64]];
     $fn:"add_weight"(&$arr[usize] shape, str initializer <- "glorot_uniform", Option[str] regularizer <- None, Option[str] constraint <- None, bool trainable <- true) -> Any; # $param if trainable else $pbuf
     $fn:"add_loss"(&$preg[float32] loss_val) -> void;
@@ -625,7 +625,7 @@ $cls: "ModuleExtras" {                                                  # remain
 
 # torch.nn.utils.parametrize: re-express a parameter as a differentiable function of an underlying tensor (orthogonal, spectral-norm, weight-norm)
 $trait: Parametrization {
-    $fn:"forward"(&$preg[float32] x) -> $preg[float32];
+    $mtd: $fw(&$preg[float32] x) -> $preg[float32];
     $fn:"right_inverse"(&$preg[float32] w) -> $preg[float32];
 }
 $cls: "Parametrize" {
@@ -666,6 +666,59 @@ $cls: "FunctionalModule" {
 ```
 
 Framework mapping used throughout: a **burn** `Module` with `Param<Tensor<B>>` fields is a `Module` whose weights are `$param`; `Autodiff<B>` is the tape (`GradientTape` / `AutogradEngine`) and `GradientsParams` is `$pdict[str, $preg]`; a **candle** `Var` is a `$param`, `VarMap` a `$pdict`, `backward()` returns `GradStore` = `$pdict`; **DL4J** `SameDiff` variables map to `TfVariable`, `MultiLayerNetwork`/`ComputationGraph` to `Sequential`/`KerasModel`; **JAX** pytrees of arrays are `$pdict`/`$plist` of `$param`, `jax.grad` is `FuncTransforms::grad`.
+
+## 3.2 `$fw` — the forward-pass special method (normative)
+
+`$fw` is the single canonical forward-pass special method of every machine-learning / deep-learning model class and of `$pl` / `$ppl` pipelines written in the `$std::dl` / `$std::ml` libraries. It plays the role of PyTorch `nn.Module.forward` / `__call__`, Keras `Layer.call` / `__call__`, Flax `__call__` / `apply`, burn `Module::forward` and DL4J `output`. Declaration uses the same special-method style as `$init`:
+
+```vetra
+$cls: "TinyNet" {
+    $field: Linear fc1;
+    $field: Linear fc2;
+    $mtd: $init(usize d_in, usize d_hidden, usize d_out) {      # 1st call: instantiation passes the class args to $init
+        $cslf.fc1 <- Linear::new(d_in, d_hidden, true);
+        $cslf.fc2 <- Linear::new(d_hidden, d_out, true);
+    }
+    $mtd: $fw(&$preg[float32] x) -> $preg[float32] {            # 2nd call: calling the object triggers $fw
+        $ret $cslf.fc2(relu($cslf.fc1(x)));
+    }
+}
+$var: TinyNet net <- TinyNet(784u, 128u, 10u);                  # instantiation -> $init
+$var: $preg[float32] logits <- net(x_batch);                    # direct call, no dot operator -> $fw
+```
+
+Rules:
+
+1. **Two-stage call protocol.** Instantiating the class (`TinyNet(args)`) passes the class arguments to `$init`. Calling the resulting object (`net(x)`) triggers the class's `$fw`; `$fw` is the only special method that is callable directly on an object without a dot operator. `net.forward(x)` is not a Vetra form; `forward` is only prose for the operation ("forward pass").
+2. **Receiver.** Like every method, `$fw` declares no explicit receiver; the instance is `$cslf` in the body.
+3. **Hooks.** `register_forward_pre_hook` runs before `$fw` on every object call, `register_forward_hook` after it; the hooks attach to the call, not to the `$fw` body, so a direct call to the body is not possible. `register_full_backward_*` hooks attach to the gradient of that call.
+4. **Autograd.** Under grad mode a call records the tape: reads of `$param` / `$pbuf` leaves and every `$preg` produced by `$fw` are entered on the tape (the nine-container rules of Section 2 apply unchanged); under `NoGradGuard` / `InferenceModeGuard` or after `.eval()` + a guard, no tape is recorded. Inside a `$ppl` the call records into the pipeline tape and the static-capture rules (`PplStaticCoercionGuard`) apply to everything `$fw` captures.
+5. **`$pl` / `$ppl` stages.** A pipeline class may define its own `$fw` (whole-pipeline forward over the stages, micro-batch aware) and each `$stage` may call a sub-module by object call; a stage that is itself a module runs that module's `$fw`. Pipeline-schedule helpers such as `forward_backward_step` are ordinary methods, not special methods.
+6. **Overloads.** A class has at most one `$fw` signature (use `Option`/default args or `$enum` inputs for variants); a second `$mtd: $fw` is a duplicate-method compile error.
+7. **Missing `$fw`.** Calling an object whose class (and parents) defines no `$fw` is a compile-time error when the type is known and a run-time error otherwise. The diagnostic code is PENDING (R3-FW-02 in `.dmp/.oth/round3/pending-decisions.md`); until it is allocated, the run-time failure surfaces as a `DlError` with the message "module has no `$fw`" (no code assigned).
+8. **Autograd functions.** `AutogradFunction` implementations (Section 2) also use `$fw` for the forward half (with the explicit `ctx` argument) and `backward` for the other half; they are invoked through `AutogradFunction::apply`, which is the only call shape for them (R3-FW-01).
+
+## 3.3 `$eval` / `.eval()` — evaluation (inference) mode switch (normative)
+
+`$eval` is the standard-library mode switch that freezes the parametric state for evaluation or inference; it behaves like PyTorch `nn.Module.eval()`. (The global keyword that used to be spelled `$eval` is now `$cmplreval` (compile time) and `$inptreval` (interpreter); neither is related to this switch.) `train(mode <- true)` is its counterpart and is unchanged; `.eval()` is `train(false)`.
+
+Spellings (both are normative):
+
+- `$eval` as the special-method name declared or inherited by a class or pipeline (`$mtd: $eval() -> &mut Self;`), in the same keyword style as `$fw`, `$init`;
+- `.eval()` as the call on an instance, e.g. `net.eval();`. Functions and `$pl`/`$ppl` pipelines, containers and types of the ml-dl libraries expose the same two spellings.
+
+Effects (PyTorch `.eval()` semantics, applied to the nine parametric containers of Section 2; nothing new is invented):
+
+| Target | Effect of `.eval()` |
+| :--- | :--- |
+| `$param` | values frozen against the optimiser for the evaluation scope: no `step`; `requires_grad` flags are NOT changed (as in PyTorch; use `requires_grad_(false)` or a no-grad guard to stop tape recording) |
+| `$pbuf` | read-only: running statistics (BatchNorm `running_mean`/`running_var`) are used and not updated |
+| `$preg` | unchanged by `.eval()` alone; saved-for-backward slots are skipped only together with a no-grad guard |
+| `$plist` / `$pdict` / `$parray` / `$pshard` / `$pslice` | the flag propagates recursively to every contained module |
+| `$ppl` / `$pl` | stage-level mode flag set on every stage module; schedules keep running |
+| Layers with mode-dependent behaviour | Dropout becomes identity, BatchNorm uses running stats, RReLU uses the mean slope, stochastic augmentation layers become deterministic |
+
+`.eval()` returns the module itself (`&mut Self`, builder return, R3-RECV-03). It is idempotent, and it does not change the device, dtype or the vmem tier. Exporting, fusing (`fuse_conv_bn_eval`) and quantisation-prepare steps require `.eval()` mode.
 
 ---
 
@@ -771,8 +824,8 @@ $var: Sequential net <- Sequential::new([
 $var: CrossEntropyLoss criterion <- CrossEntropyLoss::new();
 $var: AdamW opt <- AdamW::new(net.parameters(true), 1e-3, (0.9, 0.999), 1e-8, 0.01);
 
-$var: $preg[float32] logits <- net.forward(x_batch);
-$var: $preg[float32] loss   <- criterion.call(logits, y_batch);
+$var: $preg[float32] logits <- net(x_batch);
+$var: $preg[float32] loss   <- criterion(logits, y_batch);
 opt.zero_grad(true);
 loss.backward();            # Populates $preg .grad slots for net.$param leaves ONLY
 opt.step();                 # Mutates $param weights in-place; $pbuf stats stay non-grad
@@ -800,6 +853,8 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 | Gradient verification | `torch::autograd::gradcheck` | `torch.autograd.gradcheck`, `tf.test.compute_gradient` | n/a | `GradientCheckUtil` | `GradCheck::gradcheck/gradgradcheck` |
 | Custom gradient | `torch::autograd::Function` | `torch.autograd.Function`, `tf.custom_gradient`, `jax.custom_vjp` | `Backward` trait | `SameDiffOp` | `AutogradFunction`, `custom_gradient`, `FuncTransforms::custom_vjp/custom_jvp` |
 | Parametrizations | n/a | `torch.nn.utils.parametrize` | n/a | n/a | `Parametrization`, `Parametrize` |
+| Forward pass | `module->forward(x)` | `nn.Module.forward` / `__call__`, `keras.Layer.call`, Flax `__call__`/`apply` | `Module::forward` (burn) | DL4J `output` | `$mtd: $fw(...)`, invoked as `obj(x)` (Section 3.2) |
+| Inference mode switch | `module->eval()` | `module.eval()` | `Module::valid` (burn) | `setTrain(false)` | `$eval` / `obj.eval()` (Section 3.3) |
 | Functional modules | n/a | `torch.func.functional_call`, `flax.linen.Module.apply` | `Module` derive | n/a | `functional_call`, `FunctionalModule` |
 | Process-based multiprocessing for training | `fork` | `torch.multiprocessing`, `DataParallel` | n/a | n/a | Not provided (routines + `$pshard`; `DataParallel` single-process multi-GPU is `$pshard` replication) |
 | GIL / Python tape overhead | n/a | present | n/a | n/a | Not applicable (compiled tape) |
@@ -809,7 +864,7 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `$param[T]` / `ParamContainer` | `O(1)` metadata; `O(N)` materialize/zero | Owns logical `$vmem` weight slab via `__vetragot__` | Concurrent reads safe; optimizer `step` is a mutating operation and requires exclusive access | `NonParametricContainerError`, `UninitializedLazyParameterError` |
-| `$pbuf[T]` / `ParamBufferContainer` | `O(N)` `ema_update` / `copy_from` | Owns non-grad `$vmem` buffer; excluded from VJP tape | Concurrent reads safe in `eval()`; `train()` mutates running stats | `NonParametricContainerError` |
+| `$pbuf[T]` / `ParamBufferContainer` | `O(N)` `ema_update` / `copy_from` | Owns non-grad `$vmem` buffer; excluded from VJP tape | Concurrent reads safe in `.eval()`; `train()` mutates running stats | `NonParametricContainerError` |
 | `$preg[T]` / `ParamRegisterContainer` | `O(1)` slot bind; `O(N)` zero | Ephemeral `$vmem` register/HBM3 slot; freed after `step()` | Thread/stream-local during backward; reduction across ranks | `GradientOverflowNanError` (`E6006`) |
 | `$pshard[T]` / `ShardedParamContainer` | `O(N / world_size)` local; `O(N)` `full_tensor()` | Owns local shard; `full_tensor()` allocates temporary gather | Collective sync via `VariableSynchronization` | `StateDictKeyMismatchError` |
 | `$pslice[T]` / `SparseSliceContainer` | `O(nnz log nnz)` `coalesce()`; `O(nnz)` scatter | Owns sparse `(values, indices)` | Immutable once built; `scatter_into_param` mutates target `$param` | `ShapeMismatchForwardError` |
@@ -837,8 +892,8 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 | `ERR_DL_VMAP_UNSUPPORTED_OP` (`E6018`) | Op without a batching rule inside `vmap`. | Register a rule or rewrite with supported ops. |
 | `ERR_DL_FUNCTIONAL_CALL_KEYS` (`E6019`) | `functional_call` dict keys/shapes differ from the module. | Build the dict from `named_parameters()`. |
 | `ERR_DL_CUSTOM_RULE_MISSING` (`E6020`) | `custom_vjp`/`custom_jvp` lacks the rule for the active transform. | Provide both rules when mixing forward and reverse mode. |
-| `ERR_DL_MODULE_NOT_BUILT` (`E6021`) | `KerasLayer::call` before `build`. | Call `build` / provide `input_shape`. |
-| `ERR_DL_PARAMETRIZATION_INVALID` (`E6022`) | `right_inverse`/`forward` shape or dtype mismatch. | Make `forward(right_inverse(w))` shape-preserving. |
+| `ERR_DL_MODULE_NOT_BUILT` (`E6021`) | Calling a `KerasLayer` (`$fw`) before `build`. | Call `build` / provide `input_shape`. |
+| `ERR_DL_PARAMETRIZATION_INVALID` (`E6022`) | `right_inverse`/`$fw` shape or dtype mismatch. | Make `$fw(right_inverse(w))` shape-preserving. |
 | `ERR_DL_MODEL_STATE_MISMATCH` (`E6023`) | `load_weights` topology/shape mismatch. | `skip_mismatch <- true` or rebuild the model. |
 | `ERR_DL_HOOK_ERROR` (`E6024`) | A hook failed or mutated a read-only value. | Return `Option` replacements only where allowed. |
 | `ERR_DL_DEVICE_MISMATCH` / `ERR_DL_DTYPE_MISMATCH` (`E6025`/`E6026`) | Operands on different devices / dtypes. | `Module::to(...)` or wrap in `AutocastGuard`. |
@@ -866,7 +921,7 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 $import: { $std::dl; }
 
 $cls: "ScaleAndShiftFn" implements AutogradFunction {
-    $fn:"forward"($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any] {
+    $mtd: $fw($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any] {
         $var: &$preg[Any] x <- inputs[0];
         $var: &$preg[Any] scale <- inputs[1];
         ctx.save_for_backward([x, scale]);
@@ -938,6 +993,8 @@ $test: "custom_fn_gradcheck" {
 | `@tf.custom_gradient` | `custom_gradient(f)` |
 | `tf.stop_gradient(x)` | `stop_gradient(&x)` |
 | `jax.value_and_grad(f)(params, x)` | `FuncTransforms::value_and_grad(f, [0u])(..)` |
+| `y = model(x)` (PyTorch `forward`/`__call__`), `y = layer(x)` (Keras `call`), `model.apply(params, x)` (Flax/JAX) | `$var: $preg[float32] y <- model(x);` (runs the class `$fw`) |
+| `model.eval()` / `model.train()` | `model.eval();` / `model.train(true);` |
 | `model.fit(x, y, epochs=3)` | `model.fit_async(x, Some(y), 32u, 3u, None).$await?` |
 | `nn.utils.parametrizations.orthogonal(layer)` | `Parametrize::register_parametrization(&mut layer, "weight", Orthogonal::new())?` |
 | `model.to("cuda")` | `model.to(Some(TensorDevice::Gpu(0u)), None)` |

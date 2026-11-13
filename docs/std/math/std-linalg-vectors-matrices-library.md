@@ -157,7 +157,7 @@ $cls: "MatrixSpecialOps" {
 }
 
 # Complete scipy.sparse ($std::linalg::sparse) — All 7 Formats & Graph Algorithms ($std::linalg::csgraph)
-@error_band("E13690..E13709", discr: "external")
+# classification enum — exempt from @error_band (registry §8.13)
 $enum: SparseWarning { SparseEfficiencyWarning, NegativeCycleError }
 
 # Canonical 7 Sparse Formats (both modern `*_array` and matrix `*_matrix` views):

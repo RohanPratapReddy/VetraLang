@@ -1,9 +1,10 @@
 # QUANTIZATION, LOW-BIT LLM COMPRESSION & HARDWARE OPTIMIZATION STANDARD LIBRARY ($std::quant)
 
+- **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](std-dl-library.md).
 - **NOTE**: This specification defines **`std-quant`** (`$std::quant` + sub-namespaces `torchao`, `bnb`, `awq`, `gptq`, `exl2`, `gguf`, `peft`, `optimum`, `quanto`, `inc`, `modelopt`, `ort`, `hqq`, `autoround`, `prune`, `wcodec`, registered in `$default` scope), Vetra's complete, memory-safe, `$vmem`-accelerated standard library for **model quantization, low-bit LLM compression, QLoRA adapter fine-tuning, KV-cache quantization, sparsity, lossless weight compression, and hardware-accelerated export**.
 - **NOTE**: Core `torch.ao.quantization` PTQ/QAT/PT2E stubs & observers (`QuantStub`, `DeQuantStub`, `FakeQuantize`, `MinMaxObserver`, `AoQuantization`) live in [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md), tensor quant ops (`TensorQuantOps`) live in [`std-matrix-tensor-library.md`](../math/std-matrix-tensor-library.md), Vetra-native quantized persistence (`.vts`, `.vtm`, `.vtg`, `.vtd`) lives in [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md), and external `.gguf` / `.onnx` / `.safetensors` stores live in [`std-file-external-store-formats-library.md`](../file/std-file-external-store-formats-library.md). General lossless codecs (`ZstdCodec`, `Lz4Codec`) live in [`std-compress-library.md`](../core/std-compress-library.md); Section 9 only adds the *weight-aware* framing on top of them.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`E0801`–`E0810`, `ERR_MOD_501`). Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
-- **NOTE (execution model, Hyper-Async)**: every calibration/solving API (`quantize`, `quantize_`, `autoquant`, `measure_and_quantize`, `fit`, `merge_and_unload`, export and save functions) is class **`ASYNC`**: it iterates layers and calibration batches, so the sync-looking signatures in Sections 2-5 are sugar for `<name>_async(...).await?`, and every one of them has a `*_async` twin returning `$handle[Result[T, QuantError]]` that completes via `$intr_cycle` and yields to the `$tc` between layers. The pure numeric kernels (`quantize`, `dequantize`, `pack`, `unpack`, observer `update`, `merge`) are class **`COMPUTE`** on host-resident tensors and `ASYNC` (kernel enqueue, `$handle[...]`) when the operands live on `$tier1_vram`/`$tier5_storage`. Layer `forward` of quantized modules is `COMPUTE` on the host and `ASYNC` on accelerators. **No call in this document is a `SYNC-GATE`**; cancelling a `$handle` stops at the next layer boundary and leaves the source model untouched (quantization writes into new buffers until the final atomic swap at `$state_qnt_ready`).
+- **NOTE (execution model, Hyper-Async)**: every calibration/solving API (`quantize`, `quantize_`, `autoquant`, `measure_and_quantize`, `fit`, `merge_and_unload`, export and save functions) is class **`ASYNC`**: it iterates layers and calibration batches, so the sync-looking signatures in Sections 2-5 are sugar for `<name>_async(...).await?`, and every one of them has a `*_async` twin returning `$handle[Result[T, QuantError]]` that completes via `$intr_cycle` and yields to the `$tc` between layers. The pure numeric kernels (`quantize`, `dequantize`, `pack`, `unpack`, observer `update`, `merge`) are class **`COMPUTE`** on host-resident tensors and `ASYNC` (kernel enqueue, `$handle[...]`) when the operands live on `$tier1_vram`/`$tier5_storage`. Layer `$fw` of quantized modules is `COMPUTE` on the host and `ASYNC` on accelerators. **No call in this document is a `SYNC-GATE`**; cancelling a `$handle` stops at the next layer boundary and leaves the source model untouched (quantization writes into new buffers until the final atomic swap at `$state_qnt_ready`).
 - **NOTE (error band)**: this document owns `QuantError` (`@error_band("E9640..E9659")`, ML/DL-runtime band `E9600..E9699`, Section 8). The legacy ordinal names `ERR_QNT_001`..`ERR_QNT_024` are symbolic ordinal *names* (registry rule 8.9), each mapped to one enum variant in Section 8.1.
 
 > **Round-2 coverage**: `torchao` (config classes, `quantize_`, `autoquant`, float8, `UIntx`, 2:4 sparsity), `bitsandbytes` (LLM.int8, NF4/FP4, double quant, 8-bit optimizers), AutoAWQ, AutoGPTQ, ExLlamaV2 EXL2, llama.cpp GGUF k-/i-quants and `imatrix`, PEFT (LoRA/AdaLoRA/DoRA/QLoRA/IA3), Optimum / Optimum-Quanto, Intel Neural Compressor, NVIDIA ModelOpt, ONNX Runtime quantization, SmoothQuant, SpinQuant/QuaRot rotations, HQQ, AutoRound, SparseGPT/Wanda pruning, OCP Microscaling (MX) and NVFP4 block formats, KV-cache quantization, lossless weight codecs (ZipNN / DFloat11-style byte planes).
@@ -264,8 +265,8 @@ $cls: "Params4bit" {
     $field: $pbuf[uint8] packed_4bit; $field: $pbuf[float32] absmax; $field: Option[$pbuf[uint8]] nested_absmax;
     $mtd: "new"(&TorchTensor[float32] data, bool requires_grad <- false, str quant_type <- "nf4", bool compress_statistics <- true) -> Result[Params4bit, QuantError];
 }
-$cls: "Linear8bitLt" { $field: $pbuf[int8] weight_i8; $field: float32 threshold; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "Linear4bit"   { $field: Params4bit weight; $mtd: "forward"(&TorchTensor[bfloat16] x) -> TorchTensor[bfloat16]; }
+$cls: "Linear8bitLt" { $field: $pbuf[int8] weight_i8; $field: float32 threshold; $mtd: $fw(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "Linear4bit"   { $field: Params4bit weight; $mtd: $fw(&TorchTensor[bfloat16] x) -> TorchTensor[bfloat16]; }
 $cls: "PagedAdamW8bit" {
     $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 2e-4, float64 weight_decay <- 0.01) -> PagedAdamW8bit;
     $mtd: "step"() -> void;           # Pages 8-bit states cleanly between $tier1_vram & $tier2_dram
@@ -279,16 +280,16 @@ $cls: "AwqQuantizer" {
     $static $method: "quantize"[M: Module](mut &M model, const &AwqConfig cfg, &$list[TorchTensor[Any]] calib_samples) -> Result[QuantReport, QuantError];
     $static $method: "save_quantized"[M: Module](const &M model, str out_dir, bool safetensors <- true) -> Result[void, QuantError];
 }
-$cls: "WQLinear_GEMM"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "WQLinear_GEMV"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "WQLinear_Marlin" { $field: $pbuf[int32] qweight; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_GEMM"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: $fw(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_GEMV"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: $fw(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_Marlin" { $field: $pbuf[int32] qweight; $field: $pbuf[float16] scales; $mtd: $fw(&TorchTensor[float16] x) -> TorchTensor[float16]; }
 
 # 3. AutoGPTQ ($std::quant::gptq) — Inverse-Hessian Layer-by-Layer Quantization
 $struct: GptqConfig { $var: bits: u8 <- 4u; $var: group_size: usize <- 128u; $var: damp_percent: float64 <- 0.01; $var: desc_act: bool <- true; $var: sym: bool <- true; $var: true_sequential: bool <- true; $var: block_size: usize <- 128u; }
 $cls: "GptqQuantizer" {
     $static $method: "quantize"[M: Module](mut &M model, const &GptqConfig cfg, &$list[TorchTensor[Any]] calib_dataset) -> Result[QuantReport, QuantError];
 }
-$cls: "QuantLinearGptq" { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $field: Option[$pbuf[int32]] g_idx; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "QuantLinearGptq" { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $field: Option[$pbuf[int32]] g_idx; $mtd: $fw(&TorchTensor[float16] x) -> TorchTensor[float16]; }
 
 # 4. ExLlamaV2 ($std::quant::exl2) — Variable-Bitrate Mixed-Layer EXL2 & Quantized KV-Cache
 $struct: Exl2Config { $var: target_bpw: float32 <- 4.0f; $var: head_bits: u8 <- 6u; $var: calib_rows: usize <- 100u; }

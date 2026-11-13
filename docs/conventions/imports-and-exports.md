@@ -653,19 +653,17 @@ $export: {
 
 ### d. Enum & Tagged Union Exports ($enum)
 Exports strongly-typed enums and algebraic tagged unions:
-```vetra
-# (illustrative enum; the full HTTP status enum `HttpStatus` is owned by `std/backend/std-backend-library.md`)
-@error_band("E13420..E13439", discr: "external")
-$enum: ReplyStatus {
-    Ok <- 200,
-    NotFound <- 404,
-    InternalError <- 500
-}
 
-$export: {
-    $enum: { ReplyStatus }
+A module that needs an enum owned by another module imports it and, when it is part of its public surface, re-publishes it with `$reexport` (Section 6.5); it does not declare a duplicate. Example reusing the standard `HttpStatus` (`$std::backend`, variants `Ok = 200`, `NotFound = 404`, `InternalServerError = 500`, ...):
+```vetra
+at $env:$path::$default <- "std.backend" get "HttpStatus"
+
+$reexport: {
+    HttpStatus
 }
 ```
+
+Exporting a *locally declared* enum uses the `$enum` key (for example `$export: { $enum: { Mode } }` for `$enum: Mode { Fast, Safe }`).
 
 ### e. Constant & Variable Exports ($const / $var)
 - `$const`: Immutable constants evaluated at compile time.
