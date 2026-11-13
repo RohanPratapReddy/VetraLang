@@ -859,6 +859,50 @@ The Debug Engine connects directly to [`std-hooks-library.md`](../std/core/std-h
 - **Compiler & Pass Introspection (`CompilerPassHookPoint`)**: Attach `OnAstParse`, `OnSsaLower`, `OnOptPass`, and `OnJitEmit` hooks to dump IR diffs or bisect miscompilations.
 - **Live Slab & State Machine Watchpoints (`DataSlabHookPoint`, `ObjectStateHookPoint`)**: Trap `OnWrite`, `OnPageMigrate`, `PreTransition`, and `PostTransition` events directly into Time-Travel Debugging (`rewind`/`replay`) and `dbg_tc_heatmap`.
 
+## 15.1 Hook-to-Debugger Binding Rules
+
+| Hook point | Debugger surface | Delivery | Execution class | Cost / note |
+| :--- | :--- | :--- | :--- | :--- |
+| `DataSlabHookKind::OnWrite` / `OnRead` | data breakpoint (`setDataBreakpoints`, Section 17) | trap, then a `Sync` callback on the faulting routine | COMPUTE (watch) | slabs `>= 1` page use page-protection (~1-2 us per trap); smaller values are instrumented; when `DR0`-`DR3` / `DBGWVR` slots are free the engine prefers hardware watchpoints (`ERR_DEBUG_HW_SLOTS_EXHAUSTED` triggers the page-protect fallback) |
+| `DataSlabHookKind::OnPageMigrate` | TTD event marker + `dbg_tc_heatmap` sample | `AsyncShadowRing`, delivered after the migration DMA completes | ASYNC | carries `(from_tier, to_tier, bytes)` across the six `$vmem` tiers |
+| `ObjectStateHookKind::PreTransition` / `PostTransition` | `$stmac` transition breakpoint, state-diff view | `Sync` (pre) / `AsyncShadowRing` (post) | COMPUTE / ASYNC | a pre-hook may veto the transition only when registered with `allow_mutate` and the debug session holds the target stopped |
+| `CompilerPassHookPoint::OnOptPass` | IR diff dump, miscompilation bisect (Section 12) | `Sync` on the compiler worker | COMPUTE | always off in `$release` builds without `--debug-hooks` |
+| `PipelineHookPoint` (`__pipeline__` slot commit) | pipeline inspector (Section 16) | read-only tap; never mutates | ASYNC | the slot commit itself stays the SYNC-GATE; the tap observes after the commit |
+
+Rules: (1) hooks registered by a debug session are tagged with the session id so `detach_all_for(target_id)` on disconnect removes every one of them and an abandoned session cannot leave probes behind; (2) a debugger hook body must be `COMPUTE` and bounded (the registry fault counter disables a hook after `HookErrorPolicy` faults, which surfaces as a `breakpoint` event with `verified=false`); (3) hooks never run on a stopped target's behalf: while the inferior is stopped, queued `AsyncShadowRing` events are retained and delivered in ring order after resume; (4) a watchpoint hook counts toward the same limits as native watchpoints (Section 2).
+
+## 15.2 Worked Example: Watch a Slab Field and Record a Bisect Point (Pure Vetra)
+
+```vetra
+$import: $std::hooks::engines::{CompilerPassHookPoint};
+$import: $std::hooks::code_segments::{DataSlabHookPoint, ObjectStateHookPoint};
+$import: $std::hooks::core::{HookRegistry, HookPriority, HookMode, HookModeKind, HookContext, RemovableHandle, HookGuard};
+
+# Observe-only callback: None = do not replace the payload.
+$fn:"on_balance_write"(&HookContext ctx, Any payload) -> Option[Any] {
+    $std::debug::dbg_note(f"write to watched slab, hook={ctx.hook_id}");   # COMPUTE: appends to the TTD ring
+    $ret None;
+}
+
+$fn:"attach_balance_watch"(HookRegistry reg, HookGuard guard) -> Result[$void, DebugError] {
+    $var: HookMode mode <- HookMode { kind: HookModeKind::Sync, prepend: false, allow_mutate: false, dni_safe: false, isr_safe: false, always_call: false };
+    $var: RemovableHandle h <- reg.register("slab:account_balance", "on_write", on_balance_write, HookPriority { level: 100 }, mode)?;
+    guard.track(h);                    # removed automatically when the debug session's guard leaves scope
+    $ret Ok($void);
+}
+
+$test: "debug_watch_detach_is_complete" {
+    $var: HookRegistry reg <- HookRegistry::new();
+    $var: HookGuard guard <- HookGuard::new();
+    $assert: attach_balance_watch(reg, guard).is_ok();
+    $assert: reg.count() == 1;
+    guard.release();                   # session disconnect
+    $assert: reg.count() == 0;
+}
+```
+
+> **PENDING CONVENTION (R2-DBG-15)**: `$std::debug::dbg_note`, `HookRegistry::new`, `HookGuard::new` / `release` and the `"slab:<name>"` target-id syntax are used here as the natural completions of [`std-hooks-library.md`](../std/core/std-hooks-library.md) Section 2; they are not yet specified there. Errors use `DebugError` (`ERR_DEBUG_HW_SLOTS_EXHAUSTED`, `ERR_DEBUG_WATCH_UNALIGNED`, `ERR_DEBUG_TARGET_RUNNING`) from Section 24.
+
 ---
 
 # 16. HYPER-ASYNC TELEMETRY, MINIMAL INTERNAL/BACKEND SYNC GATES, `__pipeline__` INSPECTION & CRASH PAUSE

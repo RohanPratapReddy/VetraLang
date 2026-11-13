@@ -4,7 +4,7 @@
 - **NOTE**: **`std-linalg`** is structured as a modular **5-file Standard Library Package Collection** providing complete **Python NumPy & SciPy (`numpy`, `numpy.linalg`, `numpy.polynomial`, `numpy.random`, `numpy.ma`, `numpy.strings`, `scipy.linalg`, `scipy.linalg.interpolative`, `scipy.sparse`, `scipy.sparse.linalg`, `scipy.sparse.csgraph`, `scipy.ndimage`)** plus **PyTorch Matrix & Tensor (`torch.Tensor`, `Storage`/`UntypedStorage`, `device`/`layout`/`memory_format`, accelerator streams/events, mathematical tensor autograd/`Function`/`jacobian`/`hessian`/`vjp`/`jvp`/`vmap`, `torch.linalg`, `torch.sparse`, and specialized nested/masked/named/quantized tensor layouts — strictly scoped to matrix and tensor algebra without `nn.Module` or neural network layers)** parity alongside Vetra's hardware-native `$vmem`, `AVX-512`/`AMX`/`SVE2`, and GPU `WMMA` tensor cores. Companion SciPy modules (`scipy.spatial`, `scipy.cluster`, `scipy.interpolate`, `scipy.optimize`, `scipy.odr`, `scipy.integrate`, `scipy.differentiate`, `scipy.special`, `scipy.stats`, `scipy.fft`, `scipy.signal`, `scipy.constants`) live in the tightly coupled [`$std::advmath`](std-advanced-math-library.md), [`$std::transforms`](std-transforms-library.md), [`$std::signals`](std-signals-library.md), and [`$std::science`](../science/std-science-library.md) standard packages. For labeled tabular `DataFrame`/`Series` operations backed by `$std::linalg` matrices & tensors (`to_matrix`, `to_tensor`, `DataFrame.from_matrix`), see [`$std::dataframe`](../db/std-dataframe-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (execution model)**: host-side matrix/tensor arithmetic is pure computation (**INLINE**, no `$handle`). Everything that touches a device queue, a file or a pinned/shared mapping is **ASYNC**: it returns a `$handle[...]` that completes through `$intr`/`$intr_cycle`; the plain-named methods that appear to block (`cpu`, `cuda`, `to`, `item`, `to_numpy` of a device tensor, `synchronize`, `tofile`, `from_file`) are the `$await` of their `*_async` twin on the calling `$routine` (the routine suspends, the worker thread never blocks). Nothing in this package is a SYNC-GATE. The full table is 9.3.
+- **NOTE (execution model)**: host-side matrix/tensor arithmetic is pure computation (**COMPUTE**, no `$handle`). Everything that touches a device queue, a file or a pinned/shared mapping is **ASYNC**: it returns a `$handle[...]` that completes through `$intr`/`$intr_cycle`; the plain-named methods that appear to block (`cpu`, `cuda`, `to`, `item`, `to_numpy` of a device tensor, `synchronize`, `tofile`, `from_file`) are the `$await` of their `*_async` twin on the calling `$routine` (the routine suspends, the worker thread never blocks). Nothing in this package is a SYNC-GATE. The full table is 9.3.
 
 ## Table of Contents
 
@@ -986,16 +986,16 @@ $test: "linalg_torch_tensor_and_autograd_smoke" {
 
 | API | Class | Notes |
 | :--- | :--- | :--- |
-| host `NDArray`/`TorchTensor` arithmetic, `matmul`, `einsum`, decompositions | INLINE (compute-bound; ASYNC `*_async` twin offloads to `$worker_pool` above `2^22` flops) | never blocks a thread on I/O |
+| host `NDArray`/`TorchTensor` arithmetic, `matmul`, `einsum`, decompositions | COMPUTE (compute-bound; ASYNC `*_async` twin offloads to `$worker_pool` above `2^22` flops) | never blocks a thread on I/O |
 | device-resident tensor ops | ASYNC: enqueue on the current `AcceleratorStream`, return immediately | ordering inside one stream is FIFO |
 | `cpu`, `cuda`, `to`, `item`, `tolist`, `to_numpy` (device source) | ASYNC (`*_async` -> `$handle[Result[T, LinalgPackageError]]`); plain name = `$await` | the routine suspends, the worker is free |
 | `AcceleratorStream::synchronize`, `AcceleratorEvent::synchronize`, `wait_event`, `wait_stream` | ASYNC (`$handle[()]`); `wait_*` are device-side dependencies, no host wait | |
-| `AcceleratorEvent::elapsed_time` | INLINE after both events completed; before that `Err(ERR_LINALG_PACKAGE_INVALID_ARGUMENT)` | |
+| `AcceleratorEvent::elapsed_time` | COMPUTE after both events completed; before that `Err(ERR_LINALG_PACKAGE_INVALID_ARGUMENT)` | |
 | `UntypedStorage::from_file`, `NDArray::tofile/dump`, `MemMapArray::open/flush` | ASYNC (`$tier5_storage` I/O through `io_uring`/IOCP) | `flush` is the strict durability fence = SYNC-GATE only inside the storage layer; callers see `$handle` |
 | `pin_memory`, `share_memory_` | ASYNC (page pinning / shm mapping) | |
-| `NoGradGuard`/`EnableGradGuard`/`InferenceModeGuard`/`AnomalyDetectionMode` enter/exit | INLINE (thread-local flag flip) | per `$routine`, inherited by spawned routines |
-| `backward`, `TensorAutograd::grad/jacobian/hessian/jvp/vjp/hvp/vmap` | INLINE on host tensors; ASYNC when any participant is on a device | the graph is freed after the first backward unless `retain_graph` |
-| `solve_mixed_precision_refined`, `lu_solve_batched`, `gemm_strided_batched` | ASYNC when operands are device-resident, else INLINE | cancellable through `CancelToken` -> `ERR_LINALG_PACKAGE_CANCELLED` |
+| `NoGradGuard`/`EnableGradGuard`/`InferenceModeGuard`/`AnomalyDetectionMode` enter/exit | COMPUTE (thread-local flag flip) | per `$routine`, inherited by spawned routines |
+| `backward`, `TensorAutograd::grad/jacobian/hessian/jvp/vjp/hvp/vmap` | COMPUTE on host tensors; ASYNC when any participant is on a device | the graph is freed after the first backward unless `retain_graph` |
+| `solve_mixed_precision_refined`, `lu_solve_batched`, `gemm_strided_batched` | ASYNC when operands are device-resident, else COMPUTE | cancellable through `CancelToken` -> `ERR_LINALG_PACKAGE_CANCELLED` |
 
 ## 9.4 Additional tests and benchmarks
 
@@ -1018,8 +1018,8 @@ $test: "linalg_autograd_vjp_rules" {
     $var: TorchTensor[float64] ld <- A.logabsdet();
     ld.backward(None, false, false).unwrap();
     # A^-T = (1/5) [[3, -1], [-1, 2]]
-    assert_close(A.grad.unwrap().item(&[0, 0]), 0.6, 1e-12);
-    assert_close(A.grad.unwrap().item(&[0, 1]), -0.2, 1e-12);
+    assert_close(A.grad.unwrap().item(&[0, 0]), 0.6, 1e-12, 1e-15);
+    assert_close(A.grad.unwrap().item(&[0, 1]), -0.2, 1e-12, 1e-15);
     assert_eq(ld.backward(None, false, false).err().unwrap(), LinalgPackageError::ERR_LINALG_PACKAGE_GRAPH_FREED);
 }
 

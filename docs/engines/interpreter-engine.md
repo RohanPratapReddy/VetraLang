@@ -508,7 +508,7 @@ $import: "matrix_ops.cpp" as $cpp_ops {
 }
 
 # Direct invocation of dynamic compiled C++ kernel
-res = $cpp_ops.fast_gemm(mat_a, mat_b);
+$var: Result[Tensor[f32], InterpError] res <- $cpp_ops.fast_gemm(mat_a, mat_b);
 ```
 
 ## 11.2 Dynamic Python GIL State Handling ($gil: release)
@@ -516,6 +516,29 @@ res = $cpp_ops.fast_gemm(mat_a, mat_b);
 
 ## 11.3 Zero-Copy DLPack Tensor Sharing
 - Native arrays (`Arr[dtype:shape]`) directly wrap foreign tensor pointers (`<&->`) with zero memory copies, allowing instantaneous interaction between interpreted scripts and PyTorch / TensorFlow tensors.
+
+## 11.4 Execution Class, Errors and Trust of Foreign Snippets
+
+| Step | Execution class | Failure (`InterpError`, band E9460..E9499) |
+| :--- | :--- | :--- |
+| Snippet hash lookup in `.cache/$translate/` | COMPUTE | cache integrity failure -> recompile (`ERR_TRN_CACHE_INTEGRITY` of [`translational-engine.md`](translational-engine.md)) |
+| Foreign compile (clang / rustc / nvcc / python3 child) | ASYNC (`$handle`, child process completes through `$intr`) | `ERR_INTERP_FOREIGN_SNIPPET` (wraps the `TranslateError` payload) |
+| Code-cache publication of the stub | COMPUTE; W^X flip + i-cache sync is the SYNC-GATE class of Section 12 | `ERR_INTERP_WX_VIOLATION`, `ERR_INTERP_ICACHE_SYNC_FAILED` |
+| Call into foreign code | COMPUTE on the caller's lane; Python callee is bracketed by `$gil: scoped_release` | foreign failure -> `ERR_INTERP_TRAP` with `ForeignError` payload |
+
+A session created with `SessionConfig.allow_foreign = false` rejects every `$translate: true` import with `ERR_INTERP_SANDBOX_VIOLATION` (payload `"foreign"`). Snippets inherit the session capability set; they never gain file or network access the session lacks.
+
+```vetra
+$test: "foreign_snippet_blocked_in_sandbox" {
+    $var: Session s <- Session::new(SessionConfig { allow_foreign: false, ..SessionConfig::default() });
+    $var: Result[Value, InterpError] r <- ($await s.eval_async("$import: \"matrix_ops.cpp\" as $cpp_ops { $translate: true; }"));
+    assert_eq(r.err().unwrap(), InterpError::ERR_INTERP_SANDBOX_VIOLATION);
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-03)**: `SessionConfig.allow_foreign` and the `..default()` struct-update spelling are proposed; `SessionConfig` of Section 24.2 currently lists sandbox capabilities only.
+
+Upstream parity: GraalVM Truffle polyglot (`Context.eval("python", src)`, `allowAllAccess(false)` is the analogue of `allow_foreign = false`), JNI/Panama FFM downcalls, CPython `ctypes`/`cffi` inline compilation, Julia `ccall` + `PyCall`, and V8 WebAssembly instantiation (module compile is async, instantiation is sandboxed).
 
 ---
 
@@ -735,6 +758,33 @@ __wube_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: t
 __wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg", "agc_norm_reduce" ];
 ```
 
+## 15.1 Pre-Compilation Sequence, Cost and Failure Modes
+
+1. **Collect**: the Phase-0 table `__wube_jit_kernel_table__` is read once at session start; each name is resolved to a VJP/update kernel descriptor (shape-polymorphic, specialised on `dtype` and `__wube_mode__`).
+2. **Compile (ASYNC)**: kernels are compiled concurrently, one `$routine` per kernel on the `$worker_pool`; the session's first `step()` awaits the join handle (`$handle[()]`), not a thread join. Tier is `3` (optimizing) because `$tier: 3` is requested; there is no Tier-1 profile, so type feedback is replaced by the static `dtype` and shape attributes of the model graph.
+3. **Publish (SYNC-GATE class)**: each code blob is written RW, sealed RX (W^X), instruction-cache-synchronised (`ISB` + `DC CVAU`/`IC IVAU` on AArch64, nothing on x86-64), then its entry is stored with release semantics into the kernel table consulted by `__vm_tierup__` dispatch.
+4. **Fallback**: a kernel that fails to compile reports `ERR_INTERP_JIT_COMPILE_FAILED` (degrade-level); the step runs the same kernel at Tier 1 (bytecode) and `TierStats.deopts` is not incremented, because no optimized code was ever entered.
+
+| Property | Value |
+| :--- | :--- |
+| Warm-up time | one compile per kernel, bounded by the JIT compile budget; paid once per process (cacheable on disk by content hash) |
+| Determinism | fused and unfused kernels are bit-identical unless `__wube_mode__` permits reassociation; otherwise the compile fails closed |
+| Steady state | zero tier transitions in the training loop; `osr_entries == 0` is expected (`$osr_bypass: true`) |
+
+```vetra
+$test: "wube_jit_precompiles_before_step0" {
+    $var: Session s <- Session::new(SessionConfig::default());
+    $var: TierStats before <- s.stats();
+    ($await s.eval_async("train.step(batch0)"))?;
+    $var: TierStats after <- s.stats();
+    assert_eq(after.osr_entries - before.osr_entries, 0u64);       # no OSR: kernels were already tier 3
+    assert_eq(after.deopts - before.deopts, 0u64);
+    assert(after.tier3_compiles - before.tier3_compiles >= 4u64);  # the four kernels of the table
+}
+```
+
+Upstream parity: PyTorch `torch.compile` (Inductor/Triton AOT warm-up and `mode="reduce-overhead"` CUDA graphs), XLA ahead-of-time compilation (`jax.jit(...).lower().compile()`), HotSpot `-Xcomp`/`CompileThreshold=0` and `-XX:+AlwaysPreTouch`, V8 `--always-turbofan` and `%PrepareFunctionForOptimization`; GraalVM `-Dgraal.CompileImmediately`.
+
 ---
 
 # 16. OPTIONAL SEMICOLONS, DIRECTIVES & DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) INTERPRETER EXECUTION
@@ -748,6 +798,39 @@ To prevent script and dynamic execution errors when callers or dependent classes
 1. **Worker 1 (`VM Lead Forward Scanner`, cursor $t + \Delta$)**: Runs ahead of active evaluation by $\Delta$ tokens/blocks (`__dep_delta__`, expanding across the loaded buffer on forward reference) to populate **`ConcurrentFwdSymTable`** with stub signatures and type layouts for `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers (`$var`, `$buf`, `$arr`, `$list`, `$dict`, `$tree`, `$graph`, `$pl`, `$ppl`).
 2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes AST nodes (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$exec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
 3. **Phase-0 Toggle & Canonical Best Practice**: Controlled globally at Phase-0 via **`__par_dep__ <- "on"`** (default; `"off"` enforces strict single-pass top-down script evaluation) and **`__dep_delta__ <- 64u`** (`dunder-variables-and-special-identifiers.md`). **Best Practice**: Keep independent declarations (`$const`, `$enum`, `$struct`, helper `$fn`, base `$cls`) at the top and dependent entry/caller blocks below so Worker 2 incurs zero lookahead wait stalls and remains portable to strict `__par_dep__ <- "off"` environments.
+
+## 16.3 Edge Cases of the Forward Scanner
+
+| Case | Behaviour |
+| :--- | :--- |
+| Forward reference to a symbol defined later in the same buffer | Worker 1 stubs it in `ConcurrentFwdSymTable`; Worker 2 resolves the call when it reaches the line, or waits (ASYNC park, not spin) if the body is not yet verified |
+| Reference never defined within the loaded buffer | `ERR_INTERP_UNDEFINED_SYMBOL` raised at the use site, only after Worker 1 has scanned the whole buffer |
+| Redefinition after a stub was handed out | `ERR_INTERP_REDEFINITION_CONFLICT`; stubs are immutable once a call has been compiled against them |
+| `__par_dep__ <- "off"` | single pass; any forward reference is `ERR_INTERP_UNDEFINED_SYMBOL` immediately (matches CPython module execution order) |
+| REPL line-at-a-time input | there is nothing ahead to scan; Worker 1 idles and the rule degenerates to strict top-down |
+| `$exec` chunk with a syntax error beyond cursor `t + Delta` | reported lazily when Worker 1 reaches it (`ERR_INTERP_PARSE_FAILED`), earlier statements have already run |
+
+```vetra
+$test: "forward_reference_resolves_with_par_dep_on" {
+    $var: Session s <- Session::new(SessionConfig::default());      # __par_dep__ default "on"
+    $var: Value v <- ($await s.eval_async("""
+        $var: i64 r <- later(20i64);
+        $fn:"later"(i64 x) -> i64 { $ret x + 1i64; }
+        r
+    """))?;
+    assert_eq(v.as_i64(), 21i64);
+}
+
+$test: "forward_reference_is_error_with_par_dep_off" {
+    $var: Session s <- Session::new(SessionConfig { par_dep: false, ..SessionConfig::default() });
+    $var: Result[Value, InterpError] r <- ($await s.eval_async("later(1i64); $fn:\"later\"(i64 x) -> i64 { $ret x; }"));
+    assert_eq(r.err().unwrap(), InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-03)**: `SessionConfig.par_dep` (a per-session override of the Phase-0 `__par_dep__` register, since user code may not write dunders) is a proposed field.
+
+Upstream parity: CPython and Ruby evaluate top-down (forward reference to a later `def` fails with `NameError`/`NoMethodError` at call time, not at parse time), JavaScript hoists function declarations (but not `let`/`const`, TDZ), Julia/Scala REPLs and Jupyter evaluate cell by cell, Haskell `ghci` needs `:{ ... :}` blocks for mutually recursive definitions. Vetra's two-worker scan gives hoisting semantics without a language-level hoisting rule.
 
 ---
 

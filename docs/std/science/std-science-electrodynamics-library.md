@@ -2,8 +2,8 @@
 
 - **NOTE**: Member #3 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::electrodynamics`, utilizing vector calculus operators from [`$std::advmath::fields`](../math/std-advmath-geometry-fields-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (execution model)**: closed-form evaluators (fields of point charges, wires and loops, Lorentz force, skin depth, VSWR, waveguide modes, plasma parameters, boosts) are pure computation: **INLINE**, allocation-free except where a result is an array. `MaxwellFdtdSolver::step_yee_curl_eh` over a grid of `>= 2^20` cells, `solve_poisson_potential`, `NF2FF`/RCS sweeps and the `FDFD` mode solver are **ASYNC**: they return `$handle[Result[T, ElectrodynamicsError]]`, complete through `$intr`/`$intr_cycle`, and are cancellable. Nothing here is a SYNC-GATE. The per-API table is in 6.3.
-- **NOTE (units and conventions)**: SI throughout (`V`, `A`, `T`, `Hz`, `m`); angles in radians; time-harmonic phasors use `exp(+j w t)` (engineering convention; `Z = R + j X`, inductor `+j w L`). Minkowski metric of this document: signature `(-, +, +, +)` with `x0 = c t` (`minkowski_norm_sq = -(c t)^2 + x^2 + y^2 + z^2`); the quantum document uses `(+, -, -, -)` and states it. CODATA-2018 constants, as exported by `$std::science::constants`: `C_LIGHT = 299792458 m/s` (exact), `MU_0 = 1.25663706212e-6 N/A^2` (no longer exact), `EPS_0 = 8.8541878128e-12 F/m`, `Z_0 = sqrt(MU_0/EPS_0) = 376.730313668 ohm`, `E_CHARGE = 1.602176634e-19 C` (exact), `M_ELECTRON = 9.1093837015e-31 kg`, `K_BOLTZMANN = 1.380649e-23 J/K` (exact), `K_COULOMB = 1/(4 pi EPS_0) = 8.9875517923e9 N m^2/C^2`.
+- **NOTE (execution model)**: closed-form evaluators (fields of point charges, wires and loops, Lorentz force, skin depth, VSWR, waveguide modes, plasma parameters, boosts) are pure computation: **COMPUTE**, allocation-free except where a result is an array. `MaxwellFdtdSolver::step_yee_curl_eh` over a grid of `>= 2^20` cells, `solve_poisson_potential`, `NF2FF`/RCS sweeps and the `FDFD` mode solver are **ASYNC**: they return `$handle[Result[T, ElectrodynamicsError]]`, complete through `$intr`/`$intr_cycle`, and are cancellable. Nothing here is a SYNC-GATE. The per-API table is in 6.3.
+- **NOTE (units and conventions)**: SI throughout (`V`, `A`, `T`, `Hz`, `m`); angles in radians; time-harmonic phasors use `exp(+j w t)` (engineering convention; `Z = R + j X`, inductor `+j w L`). Minkowski metric of this document: signature `(-, +, +, +)` with `x0 = c t` (`minkowski_norm_sq = -(c t)^2 + x^2 + y^2 + z^2`); the quantum document uses `(+, -, -, -)` and states it. CODATA-2022 constants, as exported by `$std::science::constants`: `C_LIGHT = 299792458 m/s` (exact), `MU_0 = 1.25663706127e-6 N/A^2` (no longer exact), `EPS_0 = 8.8541878188e-12 F/m`, `Z_0 = sqrt(MU_0/EPS_0) = 376.730313412 ohm`, `E_CHARGE = 1.602176634e-19 C` (exact), `M_ELECTRON = 9.1093837139e-31 kg`, `K_BOLTZMANN = 1.380649e-23 J/K` (exact), `K_COULOMB = 1/(4 pi EPS_0) = 8.9875517862e9 N m^2/C^2`.
 
 ## Table of Contents
 
@@ -359,20 +359,20 @@ $test: "science_electrodynamics_waveguide_and_lorentz_smoke" {
 
 | API | Class | Errors (`ElectrodynamicsError::`) | Memory / tier | Concurrency |
 | :--- | :--- | :--- | :--- | :--- |
-| `Electrostatics`, `MagnetostaticsAndInduction` closed forms | INLINE | `ERR_..._SINGULAR_GREEN_KERNEL` (checked forms), `ERR_..._INVALID_PARAMETER` | none | stateless, `$sync` |
+| `Electrostatics`, `MagnetostaticsAndInduction` closed forms | COMPUTE | `ERR_..._SINGULAR_GREEN_KERNEL` (checked forms), `ERR_..._INVALID_PARAMETER` | none | stateless, `$sync` |
 | `solve_poisson_potential` | ASYNC (`$handle`) above `2^20` unknowns | `ERR_..._GRID_TOO_SMALL`, `ERR_..._INVALID_PARAMETER`, `ERR_..._CANCELLED` | `nx*ny*8 B` result in `$tier2_dram`; multigrid scratch `$tier2_dram` | pure |
-| `MaxwellFdtdSolver::step_yee_curl_eh` | INLINE for `< 2^20` cells, else ASYNC | `ERR_..._NON_FINITE_FIELD`, `ERR_..._PML_REFLECTION_DIVERGENCE`, `ERR_..._CFL_COURANT_VIOLATION` | owns the Yee arrays (`$tier1_vram`/`$tier2_dram`) | `&mut self`; one stepping routine per solver |
-| `WaveguideModeSolver` (analytic) | INLINE | `ERR_..._EVANESCENT_CUTOFF_MODE`, `ERR_..._INVALID_MODE_INDEX` | none | stateless |
+| `MaxwellFdtdSolver::step_yee_curl_eh` | COMPUTE for `< 2^20` cells, else ASYNC | `ERR_..._NON_FINITE_FIELD`, `ERR_..._PML_REFLECTION_DIVERGENCE`, `ERR_..._CFL_COURANT_VIOLATION` | owns the Yee arrays (`$tier1_vram`/`$tier2_dram`) | `&mut self`; one stepping routine per solver |
+| `WaveguideModeSolver` (analytic) | COMPUTE | `ERR_..._EVANESCENT_CUTOFF_MODE`, `ERR_..._INVALID_MODE_INDEX` | none | stateless |
 | `WaveguideModeSolver` FDFD / `phased_array_factor` over a grid | ASYNC above `2^22` evaluations | `ERR_..._CANCELLED` | `O(N)` | pure |
-| `MagnetohydrodynamicsEngine`, `PlasmaDispersionSolver` | INLINE | `ERR_..._SUPERLUMINAL_BETA_ERROR`, `ERR_..._INVALID_PARAMETER` | none | stateless |
-| `cascade_s_parameters` | INLINE | `ERR_..._DIM_MISMATCH` | `O(n)` | pure |
+| `MagnetohydrodynamicsEngine`, `PlasmaDispersionSolver` | COMPUTE | `ERR_..._SUPERLUMINAL_BETA_ERROR`, `ERR_..._INVALID_PARAMETER` | none | stateless |
+| `cascade_s_parameters` | COMPUTE | `ERR_..._DIM_MISMATCH` | `O(n)` | pure |
 
 ## 6.4 Verified reference values
 
 | Quantity | Value |
 | :--- | :--- |
 | `Z_0 = sqrt(MU_0/EPS_0)` | `376.7303 ohm` |
-| `K_COULOMB` | `8.98755e9 N m^2/C^2` |
+| `K_COULOMB` | `8.98755e9 N m^2/C^2` (CODATA-2022: `8.9875517862e9`) |
 | WR-90 (`a = 22.86 mm`, `b = 10.16 mm`) cutoffs | `TE10 6.5571 GHz`, `TE20 13.1143 GHz`, `TE01 14.7536 GHz`, `TE11/TM11 16.1451 GHz` |
 | WR-90 TE10 at `10 GHz` | `f_c/f = 0.65571`, `sqrt(1 - (f_c/f)^2) = 0.75501`, `v_g = 2.2635e8 m/s`, `v_p = 3.9707e8 m/s`, `Z_TE = 498.97 ohm`, `beta = 158.24 rad/m` |
 | Copper skin depth at `10 GHz` | `0.6519 um` |
@@ -386,18 +386,18 @@ $test: "science_electrodynamics_waveguide_and_lorentz_smoke" {
 
 ```vetra
 $test: "electrodynamics_reference_values" {
-    assert_close(ElectrodynamicsWaves::skin_depth_m(10.0e9, 5.96e7, 1.0), 0.6519e-6, 1e-9);
-    assert_close(ElectrodynamicsWaves::waveguide_cutoff_hz(1u, 0u, 0.02286, 0.01016, 1.0), 6.5571e9, 5.0e5);
-    assert_close(ElectrodynamicsWaves::waveguide_cutoff_hz(0u, 1u, 0.02286, 0.01016, 1.0), 14.7536e9, 5.0e5);
+    assert_close(ElectrodynamicsWaves::skin_depth_m(10.0e9, 5.96e7, 1.0), 0.6519e-6, 1.0e-4, 0.0, "skin depth Cu 10 GHz");
+    assert_close(ElectrodynamicsWaves::waveguide_cutoff_hz(1u, 0u, 0.02286, 0.01016, 1.0), 6.5571e9, 1.0e-4, 0.0, "TE10 cutoff");
+    assert_close(ElectrodynamicsWaves::waveguide_cutoff_hz(0u, 1u, 0.02286, 0.01016, 1.0), 14.7536e9, 1.0e-4, 0.0, "TE01 cutoff");
     assert_eq(WaveguideModeSolver::solve_rectangular_mode(0.02286, 0.01016, 0u, 0u, 10.0e9).err().unwrap(), ElectrodynamicsError::ERR_ELECTRODYNAMICS_INVALID_MODE_INDEX);
     $var: WaveguideModeResult r <- WaveguideModeSolver::solve_rectangular_mode(0.02286, 0.01016, 1u, 0u, 10.0e9).unwrap();
-    assert_close(r.group_velocity_m_s * r.phase_velocity_m_s, C_LIGHT * C_LIGHT, 1.0e8);     # v_g v_p = c^2
-    assert_close(r.wave_impedance_ohm.re, 498.97, 0.01);
+    assert_close(r.group_velocity_m_s * r.phase_velocity_m_s, C_LIGHT * C_LIGHT, 1.0e-12, 0.0, "v_g v_p = c^2");     # v_g v_p = c^2
+    assert_close(r.wave_impedance_ohm.re, 498.97, 1.0e-4, 0.0, "Z_TE");
     $var: (cmplx-float64, float64, float64) t <- ElectrodynamicsWaves::tline_reflection_vswr(100.0 + 0.0j, 50.0 + 0.0j).unwrap();
-    assert_close(t.1, 2.0, 1e-12);
-    assert_close(t.2, 9.5424, 1e-3);
-    assert_close(MagnetohydrodynamicsEngine::plasma_frequency_rad_s(1.0e18), 5.6415e10, 1.0e7);
-    assert_close(MagnetohydrodynamicsEngine::debye_length_m(1.0e4, 1.0e18), 6.9009e-6, 1.0e-9);
+    assert_close(t.1, 2.0, 1.0e-12, 0.0, "VSWR");
+    assert_close(t.2, 9.5424, 1.0e-4, 0.0, "return loss dB");
+    assert_close(MagnetohydrodynamicsEngine::plasma_frequency_rad_s(1.0e18), 5.6415e10, 1.0e-4, 0.0, "omega_pe");
+    assert_close(MagnetohydrodynamicsEngine::debye_length_m(1.0e4, 1.0e18), 6.9009e-6, 1.0e-4, 0.0, "lambda_D");
     assert_eq(run_fdtd_maxwell_pipeline(&FdtdYeeGridConfig { grid_dims: [64u, 64u, 64u], cell_size_m: [1e-3, 1e-3, 1e-3], dt_s: 2.5e-12, cpml_thickness_cells: 10u, courant_number: 1.30 }, 10u).err().unwrap(), ElectrodynamicsError::ERR_ELECTRODYNAMICS_CFL_COURANT_VIOLATION);
 }
 
@@ -413,7 +413,7 @@ $bench: "electrodynamics_poisson_2d_1024_multigrid"(iterations: 10, warmup: 1) {
 | Meep (`mp.Simulation`, PML, `mp.Source`), openEMS, gprMax, FDTD++ | `MaxwellFdtdSolver`, `FdtdYeeGridConfig`, `run_fdtd_maxwell_pipeline` | CPML, Courant number normalised as in 6.2 |
 | scikit-rf (`Network`, `s2z`, `cascade`), Qucs, Keysight ADS S-parameters | `cascade_s_parameters`, `tline_*` | `exp(+j w t)` engineering convention |
 | NEC2/4, MMANA, `pyuvsim`/`antenna` pattern tools | `AntennaPattern`, `phased_array_factor` | gain in dBi |
-| `scipy.constants` (`mu_0`, `epsilon_0`, `c`, `e`), `astropy.constants` | `$std::science::constants` (`MU_0`, `EPS_0`, `C_LIGHT`, `E_CHARGE`) | CODATA-2018 |
+| `scipy.constants` (`mu_0`, `epsilon_0`, `c`, `e`), `astropy.constants` | `$std::science::constants` (`MU_0`, `EPS_0`, `C_LIGHT`, `E_CHARGE`) | CODATA-2022 |
 | Python `numpy.cross`, `scipy.integrate.quad` Biot–Savart scripts | `biot_savart_wire`, `neumann_mutual_inductance` | exact straight-segment kernel |
 | COMSOL/Ansys HFSS/CST (FEM, FIT) | out of scope (analytic + FDTD/FDFD only) | mesh-based FEM lives in `$std::advmath::pde` |
 | Rust `nalgebra` Lorentz boosts, `physical-constants` | `LorentzBoostMatrix`, `em_tensor_boost` | metric `(-,+,+,+)` here |

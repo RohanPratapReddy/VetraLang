@@ -355,14 +355,14 @@ $cls: ($name <- "RollbackGuard") {
 | API | Signature | Class | Throws / errors |
 | :--- | :--- | :-: | :--- |
 | `current_exception` | `() -> ExceptionPtr` | COMPUTE | never |
-| `rethrow_exception` | `(ExceptionPtr p) -> $never` | SYNC (transfer) | `ERR_EXC_NULL_EXCEPTION_PTR` / `terminate` in `$noexcept` |
+| `rethrow_exception` | `(ExceptionPtr p) -> $never` | COMPUTE (non-returning transfer) | `ERR_EXC_NULL_EXCEPTION_PTR` / `terminate` in `$noexcept` |
 | `make_exception_ptr` | `[E](E err) -> ExceptionPtr` | COMPUTE | allocation `$panic` |
-| `throw_with_nested` | `[E](E outer) -> $never` | SYNC (transfer) | `ERR_EXC_BAD_EXCEPTION` if no current exception |
-| `rethrow_if_nested` | `(&Exception ex) -> $void` | SYNC when nested | none if not nested |
+| `throw_with_nested` | `[E](E outer) -> $never` | COMPUTE (non-returning transfer) | `ERR_EXC_BAD_EXCEPTION` if no current exception |
+| `rethrow_if_nested` | `(&Exception ex) -> $void` | COMPUTE when nested | none if not nested |
 | `uncaught_exceptions` | `() -> i32` | COMPUTE | never |
 | `panicking` | `() -> bool` | COMPUTE | never |
 | `set_terminate` | `(void handler()) -> void()` | COMPUTE | `ERR_EXC_TERMINATE_HANDLER_NULL` |
-| `terminate` | `() -> $never` | SYNC | never returns |
+| `terminate` | `() -> $never` | COMPUTE (non-returning) | never returns |
 | `make_error_code` / `make_error_condition` | `(Errc) -> ErrorCode / ErrorCondition` | COMPUTE | never |
 | `from_errno` / `from_win32_error` / `from_ntstatus` | `(raw) -> ErrorCode` | COMPUTE | never |
 | `error_code_equiv` | `(&ErrorCode, &ErrorCondition) -> bool` | COMPUTE | never |
@@ -381,7 +381,7 @@ $cls: ($name <- "RollbackGuard") {
 
 ## 8.3 Error enum `ExceptionError` (`E13365..E13370`)
 
-> **PENDING CONVENTION (R2-C5-01)**: the band `E13365..E13370` is claimed by this document (last free core-std pocket `E13365..E13379`, shared with `CollectionAbcError` and `RttiError`) and needs its row in section 8.12 of the error document. Width 6 equals the variant count; there are no growth slots.
+> **Registry note (was R2-C5-01)**: band `E13365..E13370` (`ExceptionError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13365..E13370")

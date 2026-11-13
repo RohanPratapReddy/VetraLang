@@ -52,7 +52,7 @@ $enum: ColorIntent    : u8 { Perceptual = 0, RelativeColorimetric = 1, Saturatio
 $struct: MediaDecodeLimits {
     u32 max_width_px            <- 16384u32;
     u32 max_height_px           <- 16384u32;
-    u64 max_Allocation_bytes    <- 536870912u64;     # 512 MiB for decoded pixels
+    u64 max_allocation_bytes    <- 536870912u64;     # 512 MiB for decoded pixels
     u32 max_animation_frames    <- 1000u32;
     u64 max_metadata_bytes      <- 16777216u64;      # EXIF+XMP+ICC+text chunks combined (16 MiB)
     u64 max_decompressed_text   <- 1048576u64;       # iTXt/zTXt inflate cap (1 MiB)
@@ -363,7 +363,7 @@ $class: "ImageFile" {
 }
 $struct: AudioBuffer { u32 sample_rate_hz; u16 channels; $list[f32] samples; }
 $class: "AudioFile" {
-    $static $fn:"read_audio"(&str path) -> $handle[Result[AudioBuffer, MediaError]];                               # ASYNC: whole-file convenience (bounded by MediaDecodeLimits.max_Allocation_bytes)
+    $static $fn:"read_audio"(&str path) -> $handle[Result[AudioBuffer, MediaError]];                               # ASYNC: whole-file convenience (bounded by MediaDecodeLimits.max_allocation_bytes)
     $static $fn:"write_audio"(&str path, &AudioBuffer b, AudioFormat fmt) -> $handle[Result[$void, MediaError]];  # ASYNC
 }
 ```
@@ -542,13 +542,13 @@ $async $fn: "decode_image_guarded_pipeline"(&str img_path) -> Result[ImageBuffer
     $var: MediaDecodeLimits limits <- MediaDecodeLimits {
         max_width_px: 16384u32,
         max_height_px: 16384u32,
-        max_Allocation_bytes: 536870912u64,
+        max_allocation_bytes: 536870912u64,
         max_animation_frames: 1000u32
     };
     $var: ImageHeaderProbe probe <- $await ImageBuffer::probe_header_only(img_path)?;
-    # header_dimension_and_bomb_fuse_check: width * height * bytes_per_pixel <= max_Allocation_bytes, before any pixel allocation
+    # header_dimension_and_bomb_fuse_check: width * height * bytes_per_pixel <= max_allocation_bytes, before any pixel allocation
     if (probe.width_px > limits.max_width_px || probe.height_px > limits.max_height_px) { $ret Err(MediaError::ERR_MEDIA_DECODE_BOMB_BLOCKED); }
-    if ((probe.width_px as u64) * (probe.height_px as u64) * 4u64 > limits.max_Allocation_bytes) { $ret Err(MediaError::ERR_MEDIA_DECODE_BOMB_BLOCKED); }
+    if ((probe.width_px as u64) * (probe.height_px as u64) * 4u64 > limits.max_allocation_bytes) { $ret Err(MediaError::ERR_MEDIA_DECODE_BOMB_BLOCKED); }
     # simd_entropy_decode_and_colorspace_convert: decode scanlines and convert YCbCr -> linear RGB / RGBA8 via AVX-512
     $ret $await ImageFile::decode_guarded(img_path, limits);
 }
@@ -630,15 +630,15 @@ $async $fn:"mkv_to_fmp4"(&str src, &str dst) -> Result[$void, MediaError] {
 @error_band("E8800..E8819")
 $enum: MediaError : u16 {
     ERR_MEDIA_INVALID_MAGIC        = 8800,   # Unrecognized image/audio/container header signature
-    ERR_MEDIA_DECODE_BOMB_BLOCKED  = 8801,   # width * height * bpp > max_Allocation_bytes or frames > max_animation_frames
-    ERR_MEDIA_CORRUPT_STREAM       = 8802,   # Truncated PNG IDAT, bad JPEG Huffman marker, or corrupt MP4 moov atom
+    ERR_MEDIA_DECODE_BOMB_BLOCKED  = 8801,   # width * height * bpp > max_allocation_bytes or frames > max_animation_frames
+    ERR_MEDIA_CORRUPT_STREAM       = 8802,   # Structurally invalid data (bad JPEG Huffman marker, CRC/length mismatch, corrupt MP4 moov atom); a stream that merely ends early is ERR_MEDIA_TRUNCATED
     ERR_MEDIA_UNSUPPORTED_CODEC    = 8803,   # Unsupported pixel format, bit depth, or audio/video codec
     ERR_MEDIA_OUT_OF_BOUNDS_REGION = 8804,   # Crop/blit rectangle outside image dimensions
     ERR_MEDIA_CHECKSUM_MISMATCH    = 8805,   # PNG/Ogg/FLAC CRC or FLAC STREAMINFO MD5 mismatch
     ERR_MEDIA_METADATA_TOO_LARGE   = 8806,   # EXIF/XMP/ICC/text beyond MediaDecodeLimits (metadata bomb)
     ERR_MEDIA_BOX_DEPTH_EXCEEDED   = 8807,   # ISO-BMFF / EBML nesting beyond max_box_depth
     ERR_MEDIA_INVALID_ICC_PROFILE  = 8808,   # bad 'acsp' signature, tag table out of range, size mismatch
-    ERR_MEDIA_TRUNCATED            = 8809,   # file ends inside a chunk/box/frame (partial decode not allowed)
+    ERR_MEDIA_TRUNCATED            = 8809,   # file ends inside a chunk/box/frame (partial decode not allowed); distinct from CORRUPT_STREAM, which is bad bytes rather than missing bytes
     ERR_MEDIA_INVALID_PARAMETER    = 8810,   # quality/size/channels out of range, zero dimension, bad rate ratio
     ERR_MEDIA_TRACK_NOT_FOUND      = 8811,
     ERR_MEDIA_SEEK_UNSUPPORTED     = 8812,   # no index (live stream) and mode requires one
@@ -667,13 +667,13 @@ $enum: MediaError : u16 {
 
 | Case | Required Behavior |
 | :--- | :--- |
-| Image decompression bomb (e.g. 65535×65535 1-bit PNG) | `decode_guarded` checks `width * height * bpp <= max_Allocation_bytes` from header **before** allocating pixel buffer; arithmetic in checked `u64` (`ERR_MEDIA_OVERFLOW`) |
+| Image decompression bomb (e.g. 65535×65535 1-bit PNG) | `decode_guarded` checks `width * height * bpp <= max_allocation_bytes` from header **before** allocating pixel buffer; arithmetic in checked `u64` (`ERR_MEDIA_OVERFLOW`) |
 | Animated GIF/WebP/APNG with 100k frames | Capped at `max_animation_frames` (default 1000) |
 | PNG `iTXt`/`zTXt`/`iCCP` inflate bomb | inflate bounded by `max_decompressed_text` / `max_icc_bytes` -> `ERR_MEDIA_METADATA_TOO_LARGE` |
 | EXIF orientation tag & GPS privacy | `ExifPrivacyScrubber` strips GPS/serial/camera IFDs while optionally preserving ICC color profile; orientation optionally kept so the image still displays upright |
 | EXIF/TIFF IFD offset loops | visited-offset set; second visit -> `ERR_MEDIA_CORRUPT_STREAM` |
 | MP4 `moov` with 4 GiB `stsz` count | table sizes validated against box length before allocation |
-| Zero-width or zero-height image | Rejected with `ERR_MEDIA_INVALID_MAGIC` / `ERR_MEDIA_CORRUPT_STREAM` |
+| Zero-width or zero-height image | Caller-supplied zero dimension (`frombytes`, `new`, resize target): `ERR_MEDIA_INVALID_PARAMETER`; zero dimension declared by a decoded file header: `ERR_MEDIA_CORRUPT_STREAM` (a recognised magic with an impossible header; never `ERR_MEDIA_INVALID_MAGIC`) |
 | JPEG progressive scan bomb | scan count cap 200; coefficient buffer sized from SOF only |
 | WAV with `data` size 0xFFFFFFFF (streamed) | treated as "until EOF" |
 | WAV `fmt` tag extensible with unknown SubFormat | `ERR_MEDIA_UNSUPPORTED_CODEC` |
@@ -700,7 +700,7 @@ Not provided: `PIL.ImageGrab`/`ImageShow` (windowing), GIL-based `Image.open` la
 $test: "image_bomb_limit_rejected_before_alloc" {
     $var: MediaDecodeLimits tiny <- MediaDecodeLimits {
         max_width_px: 100u32, max_height_px: 100u32,
-        max_Allocation_bytes: 40000u64, max_animation_frames: 10u32
+        max_allocation_bytes: 40000u64, max_animation_frames: 10u32
     };
     assert_true($await ImageFile::decode_guarded("testdata/huge_4k.png", tiny).is_err());
 }
@@ -753,7 +753,7 @@ $bench: "mp4_demux_1080p_packets_per_second" {
 | Source idiom | Vetra |
 | :--- | :--- |
 | Python `Image.open(p); im.load()` | `$await ImageBuffer::decode_file(p, PixelFormat::Rgba8, max_pixels)?` |
-| Python `Image.MAX_IMAGE_PIXELS = n` | `MediaDecodeLimits.max_Allocation_bytes` (bytes, not pixels) |
+| Python `Image.MAX_IMAGE_PIXELS = n` | `MediaDecodeLimits.max_allocation_bytes` (bytes, not pixels) |
 | Python `im.thumbnail((w,h))` | `im.thumbnail((w, h), ResamplingKind::Lanczos)` |
 | Python `wave.open(p, "rb").readframes(n)` | `$await WaveFileCodec::open_read(p)?` then `$await w.readframes(n)?` |
 | Python `mutagen.File(p).tags` | `$await AudioTagEditor::open(p)?.tags()` |

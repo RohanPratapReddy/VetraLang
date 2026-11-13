@@ -2,8 +2,8 @@
 
 - **NOTE**: Member #7 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::quantum`, utilizing complex matrix/tensor solvers in [`$std::linalg`](../math/std-matrix-tensor-library.md) and FFT/ODEs in [`$std::transforms`](../math/std-transforms-library.md) & [`$std::advmath`](../math/std-advanced-math-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (execution model)**: operator algebra, small-matrix evolution, closed-form QED/Kerr/hydrogen evaluators and statevector gate application are pure computation: **INLINE**. Grid solvers (`solve_tise_1d`, `propagate_tdse_split_step`, `solve_lindblad_master`), variational loops (`variational_minimize`, `run_vqe`, QAOA), SCF iterations and any statevector with `n >= 24` qubits are **ASYNC** (`*_async` returning `$handle[Result[T, QuantumPhysicsError]]`, cancellable, completed through `$intr`/`$intr_cycle`). Nothing here is a SYNC-GATE. Table in 7.3.
-- **NOTE (units and conventions)**: SI unless a parameter carries a unit suffix (`_gev`, `_mev`: natural units `hbar = c = 1`, energies in GeV/MeV). Minkowski signature of this document is `(+, -, -, -)` with `x0 = c t` and `ds^2 = (c dt)^2 - dx^2 - dy^2 - dz^2` (the electrodynamics document uses `(-, +, +, +)` and states it). Qubit ordering is **little-endian**: qubit `0` is the least-significant bit of the basis-state index (`|q_{n-1} ... q_1 q_0>`), as in Qiskit; `|1>` is the state with `z = -1`. Complex scalars are `cmplx-float64`. CODATA-2018 constants come from `$std::science::constants` (`HBAR = 1.054571817e-34 J s`, `M_ELECTRON`, `ALPHA_FS = 7.2973525693e-3`, `C_LIGHT`, `G_NEWTON = 6.67430e-11`, `K_BOLTZMANN`, `RYDBERG_ENERGY_J = 2.1798723611035e-18`, `M_SUN = 1.98847e30 kg`).
+- **NOTE (execution model)**: operator algebra, small-matrix evolution, closed-form QED/Kerr/hydrogen evaluators and statevector gate application are pure computation: **COMPUTE**. Grid solvers (`solve_tise_1d`, `propagate_tdse_split_step`, `solve_lindblad_master`), variational loops (`variational_minimize`, `run_vqe`, QAOA), SCF iterations and any statevector with `n >= 24` qubits are **ASYNC** (`*_async` returning `$handle[Result[T, QuantumPhysicsError]]`, cancellable, completed through `$intr`/`$intr_cycle`). Nothing here is a SYNC-GATE. Table in 7.3.
+- **NOTE (units and conventions)**: SI unless a parameter carries a unit suffix (`_gev`, `_mev`: natural units `hbar = c = 1`, energies in GeV/MeV). Minkowski signature of this document is `(+, -, -, -)` with `x0 = c t` and `ds^2 = (c dt)^2 - dx^2 - dy^2 - dz^2` (the electrodynamics document uses `(-, +, +, +)` and states it). Qubit ordering is **little-endian**: qubit `0` is the least-significant bit of the basis-state index (`|q_{n-1} ... q_1 q_0>`), as in Qiskit; `|1>` is the state with `z = -1`. Complex scalars are `cmplx-float64`. CODATA-2022 constants come from `$std::science::constants` (`HBAR = 1.054571817e-34 J s`, `M_ELECTRON`, `ALPHA_FS = 7.2973525643e-3`, `C_LIGHT`, `G_NEWTON = 6.67430e-11`, `K_BOLTZMANN`, `RYDBERG_ENERGY_J = 2.1798723611035e-18`, `M_SUN = 1.98847e30 kg`).
 
 ## Table of Contents
 
@@ -380,11 +380,11 @@ Standard definitions (basis `|0>, |1>`, little-endian multi-qubit order): `X = [
 
 | API | Class | Errors (`QuantumPhysicsError::`) | Memory / tier |
 | :--- | :--- | :--- | :--- |
-| operator algebra, `DensityMatrix`, `UncertaintyAnalyzer`, Pauli/gamma matrices | INLINE | `ERR_..._DIM_MISMATCH`, `ERR_..._NOT_POSITIVE_SEMIDEFINITE`, `ERR_..._NON_HERMITIAN_HAMILTONIAN` | `O(d^2)` in `$tier0_cache`/`$tier2_dram` |
-| `QuantumCircuit` gates, `expectation_pauli`, `reduced_density_qubit` | INLINE for `n < 24`, ASYNC above | `ERR_..._QUBIT_INDEX_OUT_OF_RANGE`, `ERR_..._NOT_UNITARY`, `ERR_..._STATEVECTOR_TOO_LARGE` | `2^n * 16 B` statevector (`$tier2_dram`, `$tier1_vram` for `n >= 28`) |
-| `solve_tise_1d`, `propagate_tdse_split_step`, `solve_lindblad_master` | ASYNC above `2^20` grid points / `d >= 256`, else INLINE | `ERR_..._GRID_UNDERRESOLVED`, `ERR_..._TRACE_NORM_DEVIATION`, `ERR_..._CANCELLED` | `O(N k)` / `O(N)` per step; trajectory `steps * N * 16 B` only if requested |
+| operator algebra, `DensityMatrix`, `UncertaintyAnalyzer`, Pauli/gamma matrices | COMPUTE | `ERR_..._DIM_MISMATCH`, `ERR_..._NOT_POSITIVE_SEMIDEFINITE`, `ERR_..._NON_HERMITIAN_HAMILTONIAN` | `O(d^2)` in `$tier0_cache`/`$tier2_dram` |
+| `QuantumCircuit` gates, `expectation_pauli`, `reduced_density_qubit` | COMPUTE for `n < 24`, ASYNC above | `ERR_..._QUBIT_INDEX_OUT_OF_RANGE`, `ERR_..._NOT_UNITARY`, `ERR_..._STATEVECTOR_TOO_LARGE` | `2^n * 16 B` statevector (`$tier2_dram`, `$tier1_vram` for `n >= 28`) |
+| `solve_tise_1d`, `propagate_tdse_split_step`, `solve_lindblad_master` | ASYNC above `2^20` grid points / `d >= 256`, else COMPUTE | `ERR_..._GRID_UNDERRESOLVED`, `ERR_..._TRACE_NORM_DEVIATION`, `ERR_..._CANCELLED` | `O(N k)` / `O(N)` per step; trajectory `steps * N * 16 B` only if requested |
 | `variational_minimize`, `run_vqe`, SCF | ASYNC | `ERR_..._NO_CONVERGENCE`, `ERR_..._CANCELLED` | `O(2^n)` plus optimiser state |
-| QED / Dirac / hydrogen / Kerr closed forms | INLINE | `ERR_..._INVALID_PARAMETER`, `ERR_..._NAKED_SINGULARITY_SPIN_EXCEEDS_MASS`, `ERR_..._UNSUPPORTED_REPRESENTATION` | none |
+| QED / Dirac / hydrogen / Kerr closed forms | COMPUTE | `ERR_..._INVALID_PARAMETER`, `ERR_..._NAKED_SINGULARITY_SPIN_EXCEEDS_MASS`, `ERR_..._UNSUPPORTED_REPRESENTATION` | none |
 
 Thread-safety: all free/closed-form functions and `OpenQuantumAndRelativityEngine` are pure; `QuantumCircuit` is `&mut self` (one routine at a time); batched circuits run one circuit per `$worker_pool` lane.
 
@@ -423,20 +423,20 @@ Non-degenerate TIPT: `E_n^(1) = <n|V|n>`, `E_n^(2) = sum_{m != n} abs(<m|V|n>)^2
 $test: "quantum_reference_values" {
     $var: Vec[cmplx-float64] zero <- Vec::from([1.0 + 0.0j, 0.0 + 0.0j]);
     $var: UncertaintyReport r <- UncertaintyAnalyzer::check_robertson(zero, &OpenQuantumAndRelativityEngine::pauli_matrix(PauliOperator::PauliX), &OpenQuantumAndRelativityEngine::pauli_matrix(PauliOperator::PauliY));
-    assert_close(r.product_sigA_sigB, 1.0, 1e-12);
-    assert_close(r.robertson_lower_bound, 1.0, 1e-12);
+    assert_close(r.product_sigA_sigB, 1.0, 1.0e-12, 0.0, "sigma_x sigma_y");
+    assert_close(r.robertson_lower_bound, 1.0, 1.0e-12, 0.0, "Robertson bound");
     assert_true(r.satisfied);
 
     $var: QuantumCircuit bell <- QuantumCircuit::new(2u).h(0u).cnot(0u, 1u);
-    assert_close(bell.reduced_density_qubit(0u).von_neumann_entropy(2.0), 1.0, 1e-12);
-    assert_close(bell.reduced_density_qubit(0u).purity(), 0.5, 1e-12);
+    assert_close(bell.reduced_density_qubit(0u).von_neumann_entropy(2.0), 1.0, 1.0e-12, 0.0, "Bell entropy (bits)");
+    assert_close(bell.reduced_density_qubit(0u).purity(), 0.5, 1.0e-12, 0.0, "Bell purity");
 
-    assert_close(QedScattering::klein_nishina_total(0.51099895), 2.8654e-29, 1.0e-33);   # 511 keV photon (k = 1), m^2
-    assert_close(QedScattering::schwinger_anomalous_g_minus_2(), 1.16141e-3, 1e-8);
+    assert_close(QedScattering::klein_nishina_total(0.51099895), 2.8654e-29, 1.0e-4, 0.0, "Klein-Nishina total");   # 511 keV photon (k = 1), m^2
+    assert_close(QedScattering::schwinger_anomalous_g_minus_2(), 1.16141e-3, 1.0e-5, 0.0, "Schwinger g-2");
 
     $var: KerrBlackHoleProps k <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(10.0 * 1.98847e30, 0.95).unwrap();
-    assert_close(k.outer_horizon_r_plus_m, 19377.6, 0.5);
-    assert_close(k.isco_prograde_radius_m, 28606.6, 0.5);
+    assert_close(k.outer_horizon_r_plus_m, 19377.6, 3.0e-5, 0.0, "Kerr r_plus");
+    assert_close(k.isco_prograde_radius_m, 28606.6, 3.0e-5, 0.0, "Kerr r_isco");
     assert_eq(OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(-1.0, 0.5).err().unwrap(), QuantumPhysicsError::ERR_QUANTUM_PHYSICS_INVALID_PARAMETER);
     assert_eq(QuantumCircuit::new(2u).cnot(1u, 1u).err().unwrap_or(QuantumPhysicsError::ERR_QUANTUM_PHYSICS_QUBIT_INDEX_OUT_OF_RANGE), QuantumPhysicsError::ERR_QUANTUM_PHYSICS_QUBIT_INDEX_OUT_OF_RANGE);
 }

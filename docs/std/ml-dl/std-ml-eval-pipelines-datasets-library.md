@@ -330,7 +330,7 @@ $enum: MlEvalError : u16 {
 
 > **Convention (`ERR-RANGE`)**: `MlEvalError` (`@error_band("E9660..E9669")`) is the only new enum of this document; it sits in the ML/DL runtime block `E9600`-`E9699` next to `MlError` (`E9600..E9619`) and is claimed in `band-claims.txt` (label `E3`). All 10 codes are used; further variants need a new slice from the registry owner (log `R2-E3-03`). `MlError` (`NotFittedError`, `InvalidParameterError`, `DimensionMismatchError`, `NaNOrInfInputError`, ...) remains the error of estimator state and parameter validation; **fallible functions here return `Result[T, MlError]` for estimator/parameter faults and `Result[T, MlEvalError]` for evaluation/selection faults**; the umbrella `$enum: MlEvalFailure { Ml(MlError), Eval(MlEvalError) }` is returned by functions that can raise both (`cross_validate`, `*SearchCV::fit`).
 
-> **PENDING CONVENTION (R2-E3-03)**: the ML/DL runtime block is exhausted (`E9600..E9699`: `MlError`, `TreeEnsembleError`, `QuantError`, `MlEvalError`, `FlowchartLibError`, `LinearNeighborsError`); the ensemble/unsupervised/preprocessing ML members have no slice. Registry should open an overflow slice.
+> **Registry note (was R2-E3-03)**: the ML/DL runtime block `E9600..E9699` is full; the ensemble/unsupervised/preprocessing ML members use the overflow slices `E9510..E9599` (`DispError`, `PreprocError`, `ClusterManifoldError`) registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ---
 

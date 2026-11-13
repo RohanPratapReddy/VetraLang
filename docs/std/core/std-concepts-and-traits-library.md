@@ -489,7 +489,7 @@ These ids are **symbolic** (no numeric code yet; gap `R2-C5-03`): the ordinals `
 
 ## 8.3 Error enum `RttiError` (`E13377..E13378`)
 
-> **PENDING CONVENTION (R2-C5-01)**: the band `E13377..E13378` is claimed by this document (last free core-std pocket `E13365..E13379`, shared with `ExceptionError` and `CollectionAbcError`) and needs its row in section 8.12 of the error document. Width 2 equals the variant count.
+> **Registry note (was R2-C5-01)**: band `E13377..E13378` (`RttiError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13377..E13378")

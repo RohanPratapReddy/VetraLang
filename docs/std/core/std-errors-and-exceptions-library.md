@@ -360,7 +360,18 @@ $fn:"describe_chain_pretty"(&AnyError err) -> String {
 
 ## 2.7 Library Error Enum (`ErrorsLibError`)
 
-Errors raised by this library itself (not by user code) form one band-mapped enum. The core-std block `E13000..E13999` is exhausted by the sibling documents, so the slot is taken from the core-std overflow band `E14000..E14999` (registry Section 8.2; request `R2-C1-01`):
+Errors raised by this library itself (not by user code) form one band-mapped enum, `ErrorsLibError`. The core-std block `E13000..E13999` has no free 20-code slot left, so the slot is taken from the core-std overflow band `E14000..E14999` (registry [Section 8.2](../../conventions/error-handling-and-diagnostics.md) master band table; per-enum rows in Section 8.12). Every band-bearing enum in this file is registered in exactly one place of the registry; no band is shared between two enum types:
+
+| Enum (this file) | `@error_band` | Mode | Registry location | Role |
+| :-- | :-- | :-- | :-- | :-- |
+| `ErrorsLibError` | `E14120..E14139` | absolute | Section 8.12 (core-std overflow) | errors raised by this library (Section 2.7) |
+| `ResilienceError` | `E14140..E14159` | absolute | Section 8.12 (core-std overflow) | retry / breaker / bulkhead / limiter (Section 8.3) |
+| `JoinError` | `E14160..E14179` | absolute | Section 8.12 (core-std overflow) | handle outcome errors (Section 8.4) |
+| `Errc` | `E13000..E13199` | offset | Section 8.12 (core-std) | POSIX / `<system_error>` values (Section 5.1) |
+| `ChannelError` | `E13200..E13219` | absolute | Section 8.12 (core-std) | channel faults (Section 8.1) |
+| `VmemErrc` | `E8320..E8339` | absolute | Section 8.12 (`$vmem` band `E8300..E8399`) | `$vmem` tier faults (Section 5.2) |
+| `DiagnosticSeverity`, `BacktraceStatus`, `Result`, `SignalKind` | `E13500..E13579` (20-code slots) | `discr: "external"` | Section 8.13 (provisional bands) | classifications / signal numbers, not error types; discriminants are not registry codes |
+| `AuthError`, `ConfigLoadError` | `E60080..E60099`, `E60500..E60519` | absolute | Section 8.10 (documentation examples) | worked examples only (Section 12), never library codes |
 
 ```vetra
 @error_band("E14120..E14139")

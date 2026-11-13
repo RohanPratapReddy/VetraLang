@@ -1816,14 +1816,13 @@ $struct: $state_dma_completed {
     uint64 crc32c;
 }
 
+# Edge-list (Form E): every state is its own $struct; transitions are driven by events, so no free guard variables exist.
 $stmac: ($name <- "vmem_dma_stage_fsm"; $model <- "finite-state-machines") {
-    $current_state: &$state_dma_idle;
-    $transition: ($from <- &$state_dma_idle, $to <- &$state_dma_pinned, $guard <- (pin_ok == true)) {
-        $current_state <- &$state_dma_pinned;
-    }
-    $transition: ($from <- &$state_dma_pinned, $to <- &$state_dma_completed, $guard <- (irq_done == true)) {
-        $current_state <- &$state_dma_completed;
-    }
+    $states: [$struct:$state_dma_idle, $struct:$state_dma_pinned, $struct:$state_dma_completed];
+    $init: $struct:$state_dma_idle;
+
+    $transition: (from: $state_dma_idle,   to: $state_dma_pinned,    on: pin_committed);     # raised after the vmem_pin SYNC-GATE succeeds
+    $transition: (from: $state_dma_pinned, to: $state_dma_completed, on: dma_irq_completed);  # raised by the $intr_cycle DMA completion IRQ
 }
 
 $fn:"stage_tensor_dma"(usize elems) -> Result[uint64, VmemFailure] {

@@ -60,7 +60,7 @@ Global-flag typing is normative (all parsed by `$std::devtools::cli::CliParser`;
 | Color | `--color` | `-fdiagnostics-color` | `--color` | `-Dstyle.color` | n/a | `--color` + `NO_COLOR` |
 | Not provided | JVM `-Xmx` heap flags, Python `-X` implementation flags, GIL toggles (`-X gil=0`) — N-A: no VM heap/GIL; use `--vmem-tier` and `$worker_pool` sizing | | | | | |
 
-## 1.2 Standard Exit Codes (`0`–`127`)
+## 1.2 Standard Exit Codes (`0`–`127`, plus `128`+ signal exits)
 | Code | Meaning | Code | Meaning |
 | :--- | :--- | :--- | :--- |
 | `0` | Success | `1` | Compilation, semantic, or Phase-0/anti-dunder error |
@@ -387,7 +387,10 @@ $fn:"resolve_global_opts"(auto parsed) -> GlobalCliOpts {
     $ret o;
 }
 
-$fn:"main"(List[string] args) -> int32 {
+# Execution class: ASYNC. `dispatch` runs as the root routine; every subcommand handler it calls returns through the
+# Hyper-Async scheduler (spawn/wait, registry fetch, file IO complete via $intr). The only SYNC-GATEs on this path are the
+# final process-exit status write and the checkpoint/manifest durability fences owned by the individual subcommands.
+$fn:"dispatch"(List[string] args) -> int32 {
     $var: parser = $std::devtools::cli::CliParser("vetra", "1.0.0", "Pure-Vetra Unified Toolchain CLI");
     $var: parsed = parser.parse(args);
     $if (parsed.is_err()) {
@@ -436,8 +439,10 @@ $fn:"main"(List[string] args) -> int32 {
             # External-subcommand fallback: vetra <x> -> vetra-<x> on $PATH (built-ins already matched above).
             $var: Option[string] ext <- $std::fs::which(f"vetra-{cmd}");
             $if (ext.is_some()) {
-                $var: string rest <- parsed.trailing_passthrough().join(" ");
-                $ret $std::process::run(f"{ext.unwrap()} {rest}");
+                # argv is passed as a list: no shell, no re-joining, so quoting and metacharacters in user arguments are preserved verbatim.
+                $var: $list[string] rest <- parsed.trailing_passthrough();
+                $var: ExitStatus st <- await $std::process::Command::new(ext.unwrap()).args(rest).status()?;
+                $ret st.code_or_signal_exit();
             }
             $std::io::eprintln(f"[ERR_CLI_002] Unknown command: {cmd}");
             $ret 2;
@@ -445,8 +450,15 @@ $fn:"main"(List[string] args) -> int32 {
     }
 }
 
+# Program entry: `$main` is the single entry point (never `$fn:"main"`); it forwards the process argv to `dispatch`.
+$main {
+    $ret dispatch($std::process::argv());
+}
+
+> **PENDING CONVENTION (R2-A1-03)**: `$std::process::argv()` (process argument vector as `List[string]`) and `ExitStatus.code_or_signal_exit()` (exit code, or `128 + signo`) are not yet defined in the process library; the external-subcommand fallback uses the `Command` builder with an argv list (`args(...)`, `status()`) instead of the shell-based `$std::process::run(string)` helper, which would lose quoting and is injection-prone.
+
 $export: {
-    GlobalCliOpts, env_or, resolve_global_opts, main,
+    GlobalCliOpts, env_or, resolve_global_opts, dispatch,
     $CliDispatchFSM, $state_cli_init, $state_cli_parsing, $state_cli_dispatching, $state_cli_completed, $state_cli_error
 }
 ```

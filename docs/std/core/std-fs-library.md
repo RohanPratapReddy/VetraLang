@@ -863,7 +863,7 @@ $async $fn:"log_bytes_below"(PathBuf root) -> Result[u64, FsError] {
 
 ## 12.2 Error enum `FsErrorKind` (`E13940..E13959`) and payload `FsError`
 
-> **PENDING CONVENTION (R2-C6-01)**: band `E13940..E13959` is claimed by this document (last free core-std slot) and still needs its row in the master slot table of the error document (section 8.12).
+> **Registry note (was R2-C6-01)**: band `E13940..E13959` (`FsErrorKind`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13940..E13959")

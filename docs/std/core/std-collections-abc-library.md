@@ -678,7 +678,7 @@ Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAc
 
 ## 13.4 Error enum `CollectionAbcError` (`E13371..E13376`)
 
-> **PENDING CONVENTION (R2-C5-01)**: the band `E13371..E13376` is claimed by this document (last free core-std pocket `E13365..E13379`, shared with `ExceptionError` and `RttiError`) and needs its row in the master slot table of the error document (section 8.12). Width 6 is the exact variant count; no growth slots remain (see gap R2-C5-01).
+> **Registry note (was R2-C5-01)**: band `E13371..E13376` (`CollectionAbcError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13371..E13376")

@@ -7,6 +7,18 @@
 
 ---
 
+## Table of contents
+
+1. Sub-Module Architecture
+2. Playwright Parity (`$std::playwright`)
+3. Selenium WebDriver Parity (`$std::selenium`)
+4. High-Volume Crawling: Scrapy & Crawlee (`$std::scrapy`, `$std::crawlee`)
+5. Crawler & Browser Scheduler State Machine (`$stmac`) & Complete `$export`
+6. End-to-End Worked Example
+7. Supplemental Reference: Error Taxonomy (7.1), Ownership (7.2), Edge Cases (7.3), Cross-Language Map (7.4), Platform Notes & Tests (7.5)
+
+---
+
 # 1. SUB-MODULE ARCHITECTURE
 
 | Sub-Namespace | Python Equivalent | Primary Responsibilities | Memory Tier Binding |
@@ -25,24 +37,24 @@ $enum: LoadState { load, domcontentloaded, networkidle }
 $enum: WaitUntilState { commit, domcontentloaded, load, networkidle }
 
 $cls: "Keyboard" {
-    $async $mtd:"down"(&mut self, str key) -> Result[void, PlaywrightError];
-    $async $mtd:"up"(&mut self, str key) -> Result[void, PlaywrightError];
-    $async $mtd:"press"(&mut self, str key, f64 delay_ms <- 0.0) -> Result[void, PlaywrightError];
-    $async $mtd:"type"(&mut self, str text, f64 delay_ms <- 0.0) -> Result[void, PlaywrightError];
-    $async $mtd:"insert_text"(&mut self, str text) -> Result[void, PlaywrightError];
+    $async $mtd:"down"(&mut self, str key) -> Result[void, BrowserCrawlError];
+    $async $mtd:"up"(&mut self, str key) -> Result[void, BrowserCrawlError];
+    $async $mtd:"press"(&mut self, str key, f64 delay_ms <- 0.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"type"(&mut self, str text, f64 delay_ms <- 0.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"insert_text"(&mut self, str text) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "Mouse" {
-    $async $mtd:"move"(&mut self, f64 x, f64 y, u32 steps <- 1u32) -> Result[void, PlaywrightError];
-    $async $mtd:"click"(&mut self, f64 x, f64 y, str button <- "left", u32 click_count <- 1u32, f64 delay_ms <- 0.0) -> Result[void, PlaywrightError];
-    $async $mtd:"dblclick"(&mut self, f64 x, f64 y, str button <- "left") -> Result[void, PlaywrightError];
-    $async $mtd:"down"(&mut self, str button <- "left") -> Result[void, PlaywrightError];
-    $async $mtd:"up"(&mut self, str button <- "left") -> Result[void, PlaywrightError];
-    $async $mtd:"wheel"(&mut self, f64 delta_x, f64 delta_y) -> Result[void, PlaywrightError];
+    $async $mtd:"move"(&mut self, f64 x, f64 y, u32 steps <- 1u32) -> Result[void, BrowserCrawlError];
+    $async $mtd:"click"(&mut self, f64 x, f64 y, str button <- "left", u32 click_count <- 1u32, f64 delay_ms <- 0.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"dblclick"(&mut self, f64 x, f64 y, str button <- "left") -> Result[void, BrowserCrawlError];
+    $async $mtd:"down"(&mut self, str button <- "left") -> Result[void, BrowserCrawlError];
+    $async $mtd:"up"(&mut self, str button <- "left") -> Result[void, BrowserCrawlError];
+    $async $mtd:"wheel"(&mut self, f64 delta_x, f64 delta_y) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "Touchscreen" {
-    $async $mtd:"tap"(&mut self, f64 x, f64 y) -> Result[void, PlaywrightError];
+    $async $mtd:"tap"(&mut self, f64 x, f64 y) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "PlaywrightRequest" {
@@ -67,27 +79,27 @@ $cls: "PlaywrightResponse" {
 
 $cls: "PlaywrightRoute" {
     $field: PlaywrightRequest request;
-    $async $mtd:"continue_req"(&mut self, Option[str] url <- None, Option[str] method <- None, Option[$dict[str, str]] headers <- None) -> Result[void, PlaywrightError];
-    $async $mtd:"fulfill"(&mut self, u16 status <- 200u16, Option[$dict[str, str]] headers <- None, Option[$buf[u8]] body <- None, Option[str] content_type <- None) -> Result[void, PlaywrightError];
-    $async $mtd:"abort"(&mut self, str error_code <- "failed") -> Result[void, PlaywrightError];
-    $async $mtd:"fetch"(&mut self) -> Result[APIResponse, PlaywrightError];
+    $async $mtd:"continue_req"(&mut self, Option[str] url <- None, Option[str] method <- None, Option[$dict[str, str]] headers <- None) -> Result[void, BrowserCrawlError];
+    $async $mtd:"fulfill"(&mut self, u16 status <- 200u16, Option[$dict[str, str]] headers <- None, Option[$buf[u8]] body <- None, Option[str] content_type <- None) -> Result[void, BrowserCrawlError];
+    $async $mtd:"abort"(&mut self, str error_code <- "failed") -> Result[void, BrowserCrawlError];
+    $async $mtd:"fetch"(&mut self) -> Result[APIResponse, BrowserCrawlError];
 }
 
-$cls: "Download"        { $field: str url; $field: str suggested_filename; $async $mtd:"save_as"($self_ref, str path) -> Result[void, PlaywrightError]; $async $mtd:"path"($self_ref) -> Result[str, PlaywrightError]; }
+$cls: "Download"        { $field: str url; $field: str suggested_filename; $async $mtd:"save_as"($self_ref, str path) -> Result[void, BrowserCrawlError]; $async $mtd:"path"($self_ref) -> Result[str, BrowserCrawlError]; }
 $cls: "Dialog"          { $field: str message; $field: str default_value; $async $mtd:"accept"(&mut self, str prompt_text <- "") -> void; $async $mtd:"dismiss"(&mut self) -> void; }
 $cls: "ConsoleMessage"  { $field: str kind; $field: str text; }
-$cls: "FileChooser"     { $async $mtd:"set_files"(&mut self, &$list[str] files) -> Result[void, PlaywrightError]; }
+$cls: "FileChooser"     { $async $mtd:"set_files"(&mut self, &$list[str] files) -> Result[void, BrowserCrawlError]; }
 $cls: "PlaywrightWebSocket" { $field: str url; $mtd:"is_closed"($self_ref) -> bool; }
-$cls: "Video"           { $async $mtd:"path"($self_ref) -> Result[str, PlaywrightError]; $async $mtd:"save_as"($self_ref, str path) -> Result[void, PlaywrightError]; }
+$cls: "Video"           { $async $mtd:"path"($self_ref) -> Result[str, BrowserCrawlError]; $async $mtd:"save_as"($self_ref, str path) -> Result[void, BrowserCrawlError]; }
 
 $cls: "CDPSession" {
-    $async $mtd:"send"(&mut self, str method, Option[$dict[str, Any]] params <- None) -> Result[Any, PlaywrightError];
+    $async $mtd:"send"(&mut self, str method, Option[$dict[str, Any]] params <- None) -> Result[Any, BrowserCrawlError];
     $async $mtd:"detach"(&mut self) -> void;
 }
 
 $cls: "Tracing" {
-    $async $mtd:"start"(&mut self, bool screenshots <- false, bool snapshots <- false, bool sources <- false) -> Result[void, PlaywrightError];
-    $async $mtd:"stop"(&mut self, Option[str] path <- None) -> Result[void, PlaywrightError];
+    $async $mtd:"start"(&mut self, bool screenshots <- false, bool snapshots <- false, bool sources <- false) -> Result[void, BrowserCrawlError];
+    $async $mtd:"stop"(&mut self, Option[str] path <- None) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "APIResponse" {
@@ -101,8 +113,8 @@ $cls: "APIResponse" {
 }
 
 $cls: "APIRequestContext" {
-    $async $mtd:"get"(&mut self, str url, Option[$dict[str, str]] headers <- None) -> Result[APIResponse, PlaywrightError];
-    $async $mtd:"post"(&mut self, str url, Option[Any] data <- None, Option[$dict[str, str]] headers <- None) -> Result[APIResponse, PlaywrightError];
+    $async $mtd:"get"(&mut self, str url, Option[$dict[str, str]] headers <- None) -> Result[APIResponse, BrowserCrawlError];
+    $async $mtd:"post"(&mut self, str url, Option[Any] data <- None, Option[$dict[str, str]] headers <- None) -> Result[APIResponse, BrowserCrawlError];
     $async $mtd:"storage_state"($self_ref, Option[str] path <- None) -> Any;
     $async $mtd:"dispose"(&mut self) -> void;
 }
@@ -113,24 +125,24 @@ $cls: "Locator" {
     $mtd:"last"($self_ref) -> Locator;
     $mtd:"nth"($self_ref, usize index) -> Locator;
     $mtd:"filter"($self_ref, Option[str] has_text <- None, Option[&Locator] has <- None) -> Locator;
-    $async $mtd:"click"(&mut self, str button <- "left", u32 click_count <- 1u32, bool force <- false, f64 timeout_ms <- 30000.0) -> Result[void, PlaywrightError];
-    $async $mtd:"fill"(&mut self, str value, bool force <- false) -> Result[void, PlaywrightError];
-    $async $mtd:"type"(&mut self, str text, f64 delay_ms <- 0.0) -> Result[void, PlaywrightError];
-    $async $mtd:"press"(&mut self, str key) -> Result[void, PlaywrightError];
-    $async $mtd:"check"(&mut self) -> Result[void, PlaywrightError];
-    $async $mtd:"uncheck"(&mut self) -> Result[void, PlaywrightError];
-    $async $mtd:"select_option"(&mut self, &$list[str] values) -> Result[$list[str], PlaywrightError];
-    $async $mtd:"hover"(&mut self) -> Result[void, PlaywrightError];
-    $async $mtd:"wait_for"($self_ref, str state <- "visible", f64 timeout_ms <- 30000.0) -> Result[void, PlaywrightTimeoutError];
-    $async $mtd:"inner_text"($self_ref) -> Result[str, PlaywrightError];
-    $async $mtd:"text_content"($self_ref) -> Result[Option[str], PlaywrightError];
-    $async $mtd:"inner_html"($self_ref) -> Result[str, PlaywrightError];
-    $async $mtd:"get_attribute"($self_ref, str name) -> Result[Option[str], PlaywrightError];
+    $async $mtd:"click"(&mut self, str button <- "left", u32 click_count <- 1u32, bool force <- false, f64 timeout_ms <- 30000.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"fill"(&mut self, str value, bool force <- false) -> Result[void, BrowserCrawlError];
+    $async $mtd:"type"(&mut self, str text, f64 delay_ms <- 0.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"press"(&mut self, str key) -> Result[void, BrowserCrawlError];
+    $async $mtd:"check"(&mut self) -> Result[void, BrowserCrawlError];
+    $async $mtd:"uncheck"(&mut self) -> Result[void, BrowserCrawlError];
+    $async $mtd:"select_option"(&mut self, &$list[str] values) -> Result[$list[str], BrowserCrawlError];
+    $async $mtd:"hover"(&mut self) -> Result[void, BrowserCrawlError];
+    $async $mtd:"wait_for"($self_ref, str state <- "visible", f64 timeout_ms <- 30000.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"inner_text"($self_ref) -> Result[str, BrowserCrawlError];
+    $async $mtd:"text_content"($self_ref) -> Result[Option[str], BrowserCrawlError];
+    $async $mtd:"inner_html"($self_ref) -> Result[str, BrowserCrawlError];
+    $async $mtd:"get_attribute"($self_ref, str name) -> Result[Option[str], BrowserCrawlError];
     $async $mtd:"is_visible"($self_ref) -> bool;
     $async $mtd:"is_enabled"($self_ref) -> bool;
     $async $mtd:"count"($self_ref) -> usize;
     $async $mtd:"all"($self_ref) -> $list[Locator];
-    $async $mtd:"screenshot"($self_ref, Option[str] path <- None) -> Result[$buf[u8], PlaywrightError];
+    $async $mtd:"screenshot"($self_ref, Option[str] path <- None) -> Result[$buf[u8], BrowserCrawlError];
 }
 
 $cls: "FrameLocator" {
@@ -141,10 +153,10 @@ $cls: "FrameLocator" {
 $cls: "Frame" {
     $field: str url;
     $field: str name;
-    $async $mtd:"goto"(&mut self, str url, WaitUntilState wait_until <- WaitUntilState::load) -> Result[Option[PlaywrightResponse], PlaywrightError];
+    $async $mtd:"goto"(&mut self, str url, WaitUntilState wait_until <- WaitUntilState::load) -> Result[Option[PlaywrightResponse], BrowserCrawlError];
     $mtd:"locator"($self_ref, str selector) -> Locator;
-    $async $mtd:"content"($self_ref) -> Result[str, PlaywrightError];
-    $async $mtd:"evaluate"(&mut self, str expression, Option[Any] arg <- None) -> Result[Any, PlaywrightError];
+    $async $mtd:"content"($self_ref) -> Result[str, BrowserCrawlError];
+    $async $mtd:"evaluate"(&mut self, str expression, Option[Any] arg <- None) -> Result[Any, BrowserCrawlError];
 }
 
 $cls: "Page" {
@@ -153,12 +165,12 @@ $cls: "Page" {
     $field: Mouse mouse;
     $field: Touchscreen touchscreen;
 
-    $async $mtd:"goto"(&mut self, str url, WaitUntilState wait_until <- WaitUntilState::load, f64 timeout_ms <- 30000.0) -> Result[Option[PlaywrightResponse], PlaywrightTimeoutError];
-    $async $mtd:"reload"(&mut self) -> Result[Option[PlaywrightResponse], PlaywrightError];
-    $async $mtd:"go_back"(&mut self) -> Result[Option[PlaywrightResponse], PlaywrightError];
-    $async $mtd:"wait_for_selector"(&mut self, str selector, str state <- "visible", f64 timeout_ms <- 30000.0) -> Result[Option[Locator], PlaywrightTimeoutError];
-    $async $mtd:"wait_for_load_state"(&mut self, LoadState state <- LoadState::load) -> Result[void, PlaywrightTimeoutError];
-    $async $mtd:"wait_for_url"(&mut self, str url_pattern, f64 timeout_ms <- 30000.0) -> Result[void, PlaywrightTimeoutError];
+    $async $mtd:"goto"(&mut self, str url, WaitUntilState wait_until <- WaitUntilState::load, f64 timeout_ms <- 30000.0) -> Result[Option[PlaywrightResponse], BrowserCrawlError];
+    $async $mtd:"reload"(&mut self) -> Result[Option[PlaywrightResponse], BrowserCrawlError];
+    $async $mtd:"go_back"(&mut self) -> Result[Option[PlaywrightResponse], BrowserCrawlError];
+    $async $mtd:"wait_for_selector"(&mut self, str selector, str state <- "visible", f64 timeout_ms <- 30000.0) -> Result[Option[Locator], BrowserCrawlError];
+    $async $mtd:"wait_for_load_state"(&mut self, LoadState state <- LoadState::load) -> Result[void, BrowserCrawlError];
+    $async $mtd:"wait_for_url"(&mut self, str url_pattern, f64 timeout_ms <- 30000.0) -> Result[void, BrowserCrawlError];
     $mtd:"locator"($self_ref, str selector) -> Locator;
     $mtd:"frame_locator"($self_ref, str selector) -> FrameLocator;
     $mtd:"get_by_role"($self_ref, str role, Option[str] name <- None) -> Locator;
@@ -167,13 +179,13 @@ $cls: "Page" {
     $mtd:"get_by_test_id"($self_ref, str test_id) -> Locator;
     $mtd:"main_frame"($self_ref) -> Frame;
     $mtd:"frames"($self_ref) -> $list[Frame];
-    $async $mtd:"evaluate"(&mut self, str expression, Option[Any] arg <- None) -> Result[Any, PlaywrightError];
-    $async $mtd:"add_init_script"(&mut self, str script) -> Result[void, PlaywrightError];
-    $async $mtd:"route"(&mut self, str url_pattern, fn(&mut PlaywrightRoute) -> void handler) -> Result[void, PlaywrightError];
-    $async $mtd:"content"($self_ref) -> Result[str, PlaywrightError];
-    $async $mtd:"title"($self_ref) -> Result[str, PlaywrightError];
-    $async $mtd:"screenshot"($self_ref, Option[str] path <- None, bool full_page <- false) -> Result[$buf[u8], PlaywrightError];
-    $async $mtd:"pdf"($self_ref, Option[str] path <- None, str format <- "Letter") -> Result[$buf[u8], PlaywrightError];
+    $async $mtd:"evaluate"(&mut self, str expression, Option[Any] arg <- None) -> Result[Any, BrowserCrawlError];
+    $async $mtd:"add_init_script"(&mut self, str script) -> Result[void, BrowserCrawlError];
+    $async $mtd:"route"(&mut self, str url_pattern, fn(&mut PlaywrightRoute) -> void handler) -> Result[void, BrowserCrawlError];
+    $async $mtd:"content"($self_ref) -> Result[str, BrowserCrawlError];
+    $async $mtd:"title"($self_ref) -> Result[str, BrowserCrawlError];
+    $async $mtd:"screenshot"($self_ref, Option[str] path <- None, bool full_page <- false) -> Result[$buf[u8], BrowserCrawlError];
+    $async $mtd:"pdf"($self_ref, Option[str] path <- None, str format <- "Letter") -> Result[$buf[u8], BrowserCrawlError];
     $mtd:"context"($self_ref) -> &BrowserContext;
     $async $mtd:"close"(&mut self) -> void;
 }
@@ -181,13 +193,13 @@ $cls: "Page" {
 $cls: "BrowserContext" {
     $field: Tracing tracing;
     $field: APIRequestContext request;
-    $async $mtd:"new_page"(&mut self) -> Result[Page, PlaywrightError];
+    $async $mtd:"new_page"(&mut self) -> Result[Page, BrowserCrawlError];
     $mtd:"pages"($self_ref) -> $list[Page];
-    $async $mtd:"add_cookies"(&mut self, &$list[$dict[str, Any]] cookies) -> Result[void, PlaywrightError];
+    $async $mtd:"add_cookies"(&mut self, &$list[$dict[str, Any]] cookies) -> Result[void, BrowserCrawlError];
     $async $mtd:"cookies"($self_ref, Option[$list[str]] urls <- None) -> $list[$dict[str, Any]];
-    $async $mtd:"storage_state"($self_ref, Option[str] path <- None) -> Result[Any, PlaywrightError];
-    $async $mtd:"route"(&mut self, str url_pattern, fn(&mut PlaywrightRoute) -> void handler) -> Result[void, PlaywrightError];
-    $async $mtd:"new_cdp_session"(&mut self, &Page page) -> Result[CDPSession, PlaywrightError];
+    $async $mtd:"storage_state"($self_ref, Option[str] path <- None) -> Result[Any, BrowserCrawlError];
+    $async $mtd:"route"(&mut self, str url_pattern, fn(&mut PlaywrightRoute) -> void handler) -> Result[void, BrowserCrawlError];
+    $async $mtd:"new_cdp_session"(&mut self, &Page page) -> Result[CDPSession, BrowserCrawlError];
     $async $mtd:"set_extra_http_headers"(&mut self, &$dict[str, str] headers) -> void;
     $async $mtd:"close"(&mut self) -> void;
 }
@@ -195,30 +207,30 @@ $cls: "BrowserContext" {
 $cls: "Browser" {
     $mtd:"version"($self_ref) -> str;
     $mtd:"is_connected"($self_ref) -> bool;
-    $async $mtd:"new_context"(&mut self, Option[str] user_agent <- None, Option[(u32, u32)] viewport <- None, Option[str] storage_state <- None, Option[$dict[str, str]] proxy <- None) -> Result[BrowserContext, PlaywrightError];
-    $async $mtd:"new_page"(&mut self) -> Result[Page, PlaywrightError];
+    $async $mtd:"new_context"(&mut self, Option[str] user_agent <- None, Option[(u32, u32)] viewport <- None, Option[str] storage_state <- None, Option[$dict[str, str]] proxy <- None) -> Result[BrowserContext, BrowserCrawlError];
+    $async $mtd:"new_page"(&mut self) -> Result[Page, BrowserCrawlError];
     $async $mtd:"close"(&mut self) -> void;
 }
 
 $cls: "BrowserType" {
     $field: str name;
-    $async $mtd:"launch"(&mut self, bool headless <- true, &$list[str] args <- [], Option[str] executable_path <- None, Option[$dict[str, str]] proxy <- None, f64 slow_mo <- 0.0) -> Result[Browser, PlaywrightError];
-    $async $mtd:"launch_persistent_context"(&mut self, str user_data_dir, bool headless <- true) -> Result[BrowserContext, PlaywrightError];
-    $async $mtd:"connect"(&mut self, str ws_endpoint) -> Result[Browser, PlaywrightError];
-    $async $mtd:"connect_over_cdp"(&mut self, str endpoint_url) -> Result[Browser, PlaywrightError];
+    $async $mtd:"launch"(&mut self, bool headless <- true, &$list[str] args <- [], Option[str] executable_path <- None, Option[$dict[str, str]] proxy <- None, f64 slow_mo <- 0.0) -> Result[Browser, BrowserCrawlError];
+    $async $mtd:"launch_persistent_context"(&mut self, str user_data_dir, bool headless <- true) -> Result[BrowserContext, BrowserCrawlError];
+    $async $mtd:"connect"(&mut self, str ws_endpoint) -> Result[Browser, BrowserCrawlError];
+    $async $mtd:"connect_over_cdp"(&mut self, str endpoint_url) -> Result[Browser, BrowserCrawlError];
 }
 
 $cls: "PlaywrightExpect" {
-    $async $mtd:"to_be_visible"(&Locator loc, f64 timeout_ms <- 5000.0) -> Result[void, PlaywrightTimeoutError];
-    $async $mtd:"to_have_text"(&Locator loc, str expected) -> Result[void, PlaywrightError];
-    $async $mtd:"to_have_url"(&Page page, str url_or_regex) -> Result[void, PlaywrightError];
+    $async $mtd:"to_be_visible"(&Locator loc, f64 timeout_ms <- 5000.0) -> Result[void, BrowserCrawlError];
+    $async $mtd:"to_have_text"(&Locator loc, str expected) -> Result[void, BrowserCrawlError];
+    $async $mtd:"to_have_url"(&Page page, str url_or_regex) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "SyncPlaywright"  { $field: BrowserType chromium; $field: BrowserType firefox; $field: BrowserType webkit; $mtd:"stop"(&mut self) -> void; }
 $cls: "AsyncPlaywright" { $field: BrowserType chromium; $field: BrowserType firefox; $field: BrowserType webkit; $async $mtd:"stop"(&mut self) -> void; }
 
-$fn:"sync_playwright"() -> Result[SyncPlaywright, PlaywrightError];
-$async $fn:"async_playwright"() -> Result[AsyncPlaywright, PlaywrightError];
+$fn:"sync_playwright"() -> Result[SyncPlaywright, BrowserCrawlError];
+$async $fn:"async_playwright"() -> Result[AsyncPlaywright, BrowserCrawlError];
 $fn:"expect_locator"(&Locator locator) -> PlaywrightExpect;
 $fn:"expect_page"(&Page page) -> PlaywrightExpect;
 ```
@@ -419,7 +431,7 @@ $struct: CrawlRule {
 $trait: Spider {
     $fn:"name"(&self) -> str;
     $fn:"start_requests"(&self) -> $list[ScrapyRequest];
-    $fn:"parse"(&mut self, &HtmlResponse response) -> Result[$list[Any], CrawlError];
+    $fn:"parse"(&mut self, &HtmlResponse response) -> Result[$list[Any], BrowserCrawlError];
 }
 
 $trait: ItemPipeline {
@@ -438,7 +450,7 @@ $cls: "FeedExporter"   { $static $method: "to_uri"(str uri, str fmt <- "jsonline
 $cls: "CrawlerProcess" {
     $static $method: "new"(Option[$dict[str, Any]] settings <- None) -> CrawlerProcess;
     $mtd:"crawl"(&mut self, Box[dyn Spider] spider) -> void;
-    $mtd:"start"(&mut self) -> Result[void, CrawlError];
+    $mtd:"start"(&mut self) -> Result[void, BrowserCrawlError];
 }
 
 # ==========================================
@@ -471,7 +483,7 @@ $cls: "CrawleeDataset" {
     $async $static $method: "open"(Option[str] name <- None) -> CrawleeDataset;
     $async $mtd:"push_data"(&mut self, &$dict[str, Any] item) -> void;
     $async $mtd:"get_data"($self_ref, Option[usize] limit <- None, usize offset <- 0usize) -> $list[$dict[str, Any]];
-    $async $mtd:"export_to_json"($self_ref, str path) -> Result[void, CrawlError];
+    $async $mtd:"export_to_json"($self_ref, str path) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "KeyValueStore" {
@@ -493,7 +505,7 @@ $cls: "SessionPool" {
 
 $cls: "AutoscaledPool" {
     $static $method: "new"(ConcurrencySettings concurrency) -> AutoscaledPool;
-    $async $mtd:"run"(&mut self) -> Result[void, CrawlError];
+    $async $mtd:"run"(&mut self) -> Result[void, BrowserCrawlError];
 }
 
 $cls: "BeautifulSoupCrawlingContext" {
@@ -510,11 +522,11 @@ $cls: "PlaywrightCrawlingContext" {
     $async $mtd:"enqueue_links"(&mut self, str selector <- "a[href]", Option[str] label <- None) -> void;
 }
 
-$cls: "HttpCrawler"               { $static $method: "new"(fn(Any) -> void handler) -> HttpCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, CrawlError]; }
-$cls: "BeautifulSoupCrawler"      { $static $method: "new"(fn(&mut BeautifulSoupCrawlingContext) -> void handler, Option[ProxyConfiguration] proxy_configuration <- None) -> BeautifulSoupCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, CrawlError]; }
-$cls: "ParselCrawler"             { $static $method: "new"(fn(Any) -> void handler) -> ParselCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, CrawlError]; }
-$cls: "PlaywrightCrawler"         { $static $method: "new"(fn(&mut PlaywrightCrawlingContext) -> void handler, bool headless <- true, Option[ProxyConfiguration] proxy_configuration <- None) -> PlaywrightCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, CrawlError]; }
-$cls: "AdaptivePlaywrightCrawler" { $static $method: "new"(fn(Any) -> void handler) -> AdaptivePlaywrightCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, CrawlError]; }
+$cls: "HttpCrawler"               { $static $method: "new"(fn(Any) -> void handler) -> HttpCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, BrowserCrawlError]; }
+$cls: "BeautifulSoupCrawler"      { $static $method: "new"(fn(&mut BeautifulSoupCrawlingContext) -> void handler, Option[ProxyConfiguration] proxy_configuration <- None) -> BeautifulSoupCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, BrowserCrawlError]; }
+$cls: "ParselCrawler"             { $static $method: "new"(fn(Any) -> void handler) -> ParselCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, BrowserCrawlError]; }
+$cls: "PlaywrightCrawler"         { $static $method: "new"(fn(&mut PlaywrightCrawlingContext) -> void handler, bool headless <- true, Option[ProxyConfiguration] proxy_configuration <- None) -> PlaywrightCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, BrowserCrawlError]; }
+$cls: "AdaptivePlaywrightCrawler" { $static $method: "new"(fn(Any) -> void handler) -> AdaptivePlaywrightCrawler; $async $mtd:"run"(&mut self, &$list[str] requests) -> Result[void, BrowserCrawlError]; }
 ```
 
 ---
@@ -563,7 +575,7 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.crawlee" get { "PlaywrightCrawler", "PlaywrightCrawlingContext" }
 
-$async $fn:"crawl_spa_catalog"(str seed_url) -> Result[void, CrawlError] {
+$async $fn:"crawl_spa_catalog"(str seed_url) -> Result[void, BrowserCrawlError] {
     $var: PlaywrightCrawler crawler <- PlaywrightCrawler.new(
         fn(&mut PlaywrightCrawlingContext ctx) -> void {
             ctx.page.wait_for_selector("article.product", "visible", 10000.0);
@@ -578,26 +590,42 @@ $async $fn:"crawl_spa_catalog"(str seed_url) -> Result[void, CrawlError] {
 
 # 7. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::playwright`, `selenium`, `scrapy`, `crawlee`)
 
-## 1. Error Taxonomy (`BrowserCrawlError`)
+## 7.1 Error Taxonomy (`BrowserCrawlError`)
+
+All fallible APIs of `$std::playwright`, `$std::selenium`, `$std::scrapy` and `$std::crawlee` in Sections 2-6 return `Result[T, BrowserCrawlError]`; the Playwright-style `PlaywrightError` / `PlaywrightTimeoutError`, Selenium-style `TimeoutException` / `StaleElementReferenceException` / `WebDriverException` and Scrapy `DropItem` / `IgnoreRequest` / Crawlee `CrawleeError` spellings are source-compatible *name aliases* of the variants below (mapping in 7.1.1). The registry row is `BrowserCrawlError | E7260..E7279 | absolute | 9 used (E7260..E7268)` in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.12.
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `BrowserCrawlError` -> `@error_band("E7260..E7279")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
 @error_band("E7260..E7279")
 $enum: BrowserCrawlError : u16 {
-    TimeoutError         = 7260,   # wait_for_selector / goto / WebDriverWait exceeded timeout_ms
-    StrictModeViolation  = 7261,   # Locator matched > 1 elements where single element required
-    ElementDetached      = 7262,   # StaleElementReferenceException: DOM node removed before action
-    NavigationFailed     = 7263,   # DNS/TLS/HTTP error or aborted navigation
-    BrowserCrashed       = 7264,   # Renderer or WebDriver process exited unexpectedly
-    RobotsDisallowed     = 7265,   # Blocked by robots.txt policy when ROBOTSTXT_OBEY = true
-    DropItem             = 7266,   # Scrapy ItemPipeline intentionally dropped item
-    IgnoreRequest        = 7267,   # DownloaderMiddleware skipped request
-    StorageIoError       = 7268    # RequestQueue / CrawleeDataset disk persistence failure
+    ERR_BROWSER_TIMEOUT         = 7260,   # wait_for_selector / goto / WebDriverWait exceeded timeout_ms
+    ERR_BROWSER_STRICT_MODE_VIOLATION  = 7261,   # Locator matched > 1 elements where single element required
+    ERR_BROWSER_ELEMENT_DETACHED      = 7262,   # StaleElementReferenceException: DOM node removed before action
+    ERR_BROWSER_NAVIGATION_FAILED     = 7263,   # DNS/TLS/HTTP error or aborted navigation
+    ERR_BROWSER_CRASHED       = 7264,   # Renderer or WebDriver process exited unexpectedly
+    ERR_BROWSER_ROBOTS_DISALLOWED     = 7265,   # Blocked by robots.txt policy when ROBOTSTXT_OBEY = true
+    ERR_BROWSER_DROP_ITEM             = 7266,   # Scrapy ItemPipeline intentionally dropped item
+    ERR_BROWSER_IGNORE_REQUEST        = 7267,   # DownloaderMiddleware skipped request
+    ERR_BROWSER_STORAGE_IO       = 7268    # RequestQueue / CrawleeDataset disk persistence failure
 }
 ```
 
-## 2. Ownership, Thread-Safety & Complexity
+### 7.1.1 Name-alias map (foreign exception to Vetra variant)
+
+| Foreign name | Origin | Vetra variant |
+| :--- | :--- | :--- |
+| `playwright.TimeoutError`, `selenium.TimeoutException` | Playwright / Selenium | `ERR_BROWSER_TIMEOUT` |
+| `playwright.Error` ("strict mode violation") | Playwright | `ERR_BROWSER_STRICT_MODE_VIOLATION` |
+| `StaleElementReferenceException` | Selenium | `ERR_BROWSER_ELEMENT_DETACHED` |
+| `net::ERR_*` navigation failures, `WebDriverException` (navigation) | Chromium / Selenium | `ERR_BROWSER_NAVIGATION_FAILED` |
+| "Target closed" / `SessionNotCreatedException` | Playwright / Selenium | `ERR_BROWSER_CRASHED` |
+| robots.txt denial (`ROBOTSTXT_OBEY`) | Scrapy | `ERR_BROWSER_ROBOTS_DISALLOWED` |
+| `scrapy.exceptions.DropItem` | Scrapy | `ERR_BROWSER_DROP_ITEM` |
+| `scrapy.exceptions.IgnoreRequest` | Scrapy | `ERR_BROWSER_IGNORE_REQUEST` |
+| `OSError` on queue / dataset persistence | Crawlee | `ERR_BROWSER_STORAGE_IO` |
+
+## 7.2 Ownership, Thread-Safety & Complexity
 
 | Type / Class | Ownership & Process Lifecycle | Thread-Safety | Complexity / Notes |
 | :--- | :--- | :--- | :--- |
@@ -607,26 +635,26 @@ $enum: BrowserCrawlError : u16 {
 | `RequestQueue` / `CrawleeDataset` | Disk-backed WAL + in-memory index under `storage_dir` | Concurrent `$routine` safe (internal async lock) | `add_request` O(1) hash dedup by `unique_key` |
 | `AutoscaledPool` | Dynamically scales `$routine` concurrency based on CPU/RAM pressure | Internal work-stealing scheduler | Bounded by `[min_concurrency, max_concurrency]` |
 
-## 3. Edge Cases & Normative Behaviors
+## 7.3 Edge Cases & Normative Behaviors
 
 | Case | Required Behavior |
 | :--- | :--- |
-| `Locator` matching multiple elements | Action methods (`click`, `fill`, `inner_text`) fail with `StrictModeViolation` unless `.first()` / `.nth(i)` is selected |
-| DOM re-render during interaction | `Locator` re-evaluates selector automatically; `WebElement` fails with `ElementDetached` |
+| `Locator` matching multiple elements | Action methods (`click`, `fill`, `inner_text`) fail with `BrowserCrawlError::ERR_BROWSER_STRICT_MODE_VIOLATION` unless `.first()` / `.nth(i)` is selected |
+| DOM re-render during interaction | `Locator` re-evaluates selector automatically; `WebElement` fails with `BrowserCrawlError::ERR_BROWSER_ELEMENT_DETACHED` |
 | `RequestQueue::add_request` with duplicate `unique_key` | Returns `false` (`was_already_present`) and does not re-enqueue |
 | HTTP `403` / `429` in `Crawlee` | `SessionPool::retire_session` marks session bad and rotates proxy/cookies on retry |
-| `PlaywrightCrawler` with `headless = false` without `$DISPLAY` | Fails fast with `BrowserCrashed` (Linux requires X11/Wayland or Xvfb) |
+| `PlaywrightCrawler` with `headless = false` without `$DISPLAY` | Fails fast with `BrowserCrawlError::ERR_BROWSER_CRASHED` (Linux requires X11/Wayland or Xvfb) |
 
-## 4. Cross-Language Equivalence Map
+## 7.4 Cross-Language Equivalence Map
 
 | Concept | Vetra (`$std::playwright`, `selenium`, `scrapy`, `crawlee`) | C++ | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Browser automation | `Playwright`, `Page`, `Locator` | `cdp` | `playwright.sync_api` / `async_api` | `chromiumoxide` / `playwright-rs` | `com.microsoft.playwright` |
-| WebDriver | `WebDriver`, `WebElement` | `webdriverxx` | `selenium.webdriver` | `thirtyfour` / `fantoccini` | `org.openqa.selenium` |
-| Spider / Crawler | `Spider`, `CrawlerProcess` | N/A | `scrapy.Spider` | `spider` | `webmagic` / `crawler4j` |
-| Autoscaled queue | `AutoscaledPool`, `RequestQueue` | N/A | `crawlee` | custom `tokio` + `sled` | N/A |
+| Browser automation | `Playwright`, `Page`, `Locator` | Chrome DevTools Protocol over `libwebsockets` / `Boost.Beast` (no first-party C++ Playwright) | `playwright.sync_api` / `async_api` | `chromiumoxide` / `playwright-rs` | `com.microsoft.playwright` |
+| WebDriver | `WebDriver`, `WebElement` | `webdriverxx` (W3C WebDriver REST client) | `selenium.webdriver` | `thirtyfour` / `fantoccini` | `org.openqa.selenium` |
+| Spider / Crawler | `Spider`, `CrawlerProcess` | `libcurl` multi-handle + `gumbo-parser` (hand-rolled scheduler) | `scrapy.Spider` | `spider` | `webmagic` / `crawler4j` |
+| Autoscaled queue | `AutoscaledPool`, `RequestQueue` | custom thread pool + `RocksDB` / `LMDB` queue | `crawlee` | custom `tokio` + `sled` | N/A |
 
-## 5. Platform Notes & Test / Benchmark Guidance
+## 7.5 Platform Notes & Test / Benchmark Guidance
 
 - **Linux Containers**: Set `--disable-dev-shm-usage` or mount `/dev/shm >= 1 GiB` for Chromium tabs; `Browser` cleans up zombie processes on `$drop`.
 
@@ -642,7 +670,9 @@ $test: "scrapy_selector_and_rfp_dupefilter" {
 }
 
 $bench: "parsel_css_extract_100_nodes" {
-    $var: HtmlResponse resp <- HtmlResponse::from_html("https://vetra.local", "<ul><li>1</li><li>2</li></ul>");
-    $var: $list[str] _ <- resp.css("li::text").getall();
+    $var: str html <- "<ul>" + "<li>x</li>".repeat(100usize) + "</ul>";   # 100 <li> nodes
+    $var: HtmlResponse resp <- HtmlResponse::from_html("https://vetra.local", html);
+    $var: $list[str] out <- resp.css("li::text").getall();
+    assert_eq(out.len(), 100usize);
 }
 ```

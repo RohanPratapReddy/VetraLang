@@ -13,7 +13,7 @@
 
 ## Table of contents
 
-1. Sub-module architecture; 2. paramiko SSH2/SFTP; 3. Netmiko and NAPALM; 4. Nornir, NETCONF, Scrapli, TextFSM, IP addressing; 5. device-transaction FSM and `$export`; 4B. SSH2 protocol depth (algorithm policy, auth methods, certificates, forwarding, SFTP extensions); 4C. Netmiko/Scrapli/NAPALM/NETCONF/Nornir/TextFSM/ipaddress depth; 6. worked example; 7. extended reference (7.1 `NetAutoError`, 7.2 security, 7.3 ownership, 7.4 edge cases, 7.5 platform, 7.6 migration, 7.7 tests, 7.8 links)
+1. Sub-module architecture; 2. paramiko SSH2/SFTP; 3. Netmiko and NAPALM; 4. Nornir, NETCONF, Scrapli, TextFSM, IP addressing; 4B. SSH2 protocol depth (algorithm policy, auth methods, certificates, forwarding, SFTP extensions); 4C. Netmiko/Scrapli/NAPALM/NETCONF/Nornir/TextFSM/ipaddress depth; 5. device-transaction FSM and `$export`; 6. worked example; 7. extended reference (7.1 `NetAutoError`, 7.2 security, 7.3 ownership, 7.4 edge cases, 7.5 platform, 7.6 migration, 7.7 tests, 7.8 links)
 
 ---
 

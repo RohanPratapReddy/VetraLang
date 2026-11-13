@@ -613,6 +613,45 @@ $pl: FlowchartEnginePipeline ($mode: $serial, $topology: $SIME, $tc: "flowchart_
 
 Stage-to-routine mapping rationale: the SIMD prescan is a branch-free loop over 64-byte blocks, so it runs as a `$pico_routine` (no stack, no allocation, `$tier0_cache` bitmask scratch); the lexer reads the bitmask and emits tokens as a `$nano_routine`; SCC verification touches the whole graph and uses a `$micro_routine` (256 B frame + explicit work stack in the arena); layout/rendering allocates and may take milliseconds, so it is a full `$routine`. With `$topology: $SIME` many diagrams (a documentation set, a notebook of cells) flow through the same pipeline: one item per diagram, stages overlap across items, results arrive in input order through the `$rob`. The pipeline's `$tc` (`flowchart_compiler_tc`) gives interactive edits `$p0` and batch builds `$p2`, so an IDE keystroke is never queued behind a corpus rebuild.
 
+## 9.1 Stage Contract Table
+
+| Stage | Input -> output | Routine | Execution class | Complexity | Failure (`FlowchartError`, `E9270..E9289`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `SimdPrescanStage` | UTF-8 bytes -> `u64` structural bitmask per 64-byte block (quotes, brackets, `@`, arrows) | `$pico_routine` | COMPUTE | `O(N)`, ~1 byte/cycle/lane group | `ERR_FPE_INVALID_UTF8`, `ERR_FPE_INPUT_TOO_LARGE` |
+| `DialectLexStage` | bitmask + bytes -> `FlowchartGraph` (nodes, edges, subgraphs) | `$nano_routine` | COMPUTE | `O(N)` with `k`-token lookahead | `ERR_FPE_AMBIGUOUS_MERMAID_TOKEN`, `ERR_FPE_UNCLOSED_SHAPE`, `ERR_FPE_UNKNOWN_SHAPE`, `ERR_FPE_DUP_NODE_ID` |
+| `TarjanSccVerifyStage` | graph -> `bool` (+ SCC table, dominator tree) | `$micro_routine` | COMPUTE | `O(V + E)` Tarjan; `O(E * alpha(V))` Lengauer-Tarjan | `ERR_FPE_UNGUARDED_CYCLE`, `ERR_FPE_JUMP_SCOPE`, `ERR_FPE_NO_ENTRY`, `ERR_FPE_DEADLOCK` |
+| `SugiyamaRenderStage` | graph -> `str` (SVG / DOT / ANSI) | `$routine` | ASYNC above the `parse_async` size threshold, else COMPUTE | cycle removal + layering + crossing reduction (barycenter sweeps) + coordinate assignment, roughly `O(V * E)` | `ERR_FPE_LAYOUT_FAILED`, `ERR_FPE_UNSAFE_URL` |
+
+Pipelining uses one `$latch` per boundary; with `$topology: $SIME` a diagram corpus occupies up to `$issue_width` stages at once. No stage is a SYNC-GATE: the only gate in the engine is the single CAS commit of the `$rob` retire pointer (`__pipeline__` slot-commit class), which orders results by input index.
+
+```vetra
+$test: "pipeline_returns_results_in_input_order" {
+    $var: $list[str] docs <- [
+        "$flow_simple(\"a\", FlowDirection::LeftRight) { @S ->> @T; }",
+        "$flow_simple(\"b\", FlowDirection::TopDown) { @X ->> @Y; @Y ->> @X; }",    # unguarded cycle
+        "$flow_simple(\"c\", FlowDirection::LeftRight) { @P ->> @Q; }"
+    ];
+    $var: $list[Result[FlowchartGraph, FlowchartError]] rs <- ($await FlowchartEnginePipeline::run_batch(docs));
+    assert_eq(rs.len(), 3usize);
+    assert(rs[0].is_ok());
+    assert_eq(rs[1].err().unwrap(), FlowchartError::ERR_FPE_UNGUARDED_CYCLE);
+    assert(rs[2].is_ok());                                    # one failure never reorders or aborts its neighbours
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-04)**: `FlowchartEnginePipeline::run_batch` (corpus entry point of the `$pl` above) is a proposed name; today a corpus is fed item by item through `parse_async`.
+
+## 9.2 Upstream Parity
+
+| Upstream | Pipeline shape | Vetra counterpart |
+| :--- | :--- | :--- |
+| Mermaid (v11) | Langium/Jison-generated parser -> `FlowDB` -> layout adapters (dagre, ELK) -> SVG via D3; no executable semantics | Stages 1-2 for the `MermaidStrict` dialect; layout via Section 6.3; execution only for native dialects |
+| Graphviz `dot` | parse -> rank (network simplex) -> order (mincross) -> position (network simplex on aux graph) -> splines -> render | `SugiyamaRenderStage` implements the same four phases; `to_dot()` exports for round-tripping |
+| BPMN 2.0 (OMG) | XML interchange (`bpmn:process`), token-flow semantics, gateways (XOR/AND/OR), no layout normative (BPMNDI optional) | `-?[guard]->>` = XOR gateway, `++>>`/`>>++` = AND split/join; no BPMN XML import is provided (N-A, tracked only as a conversion row) |
+| PlantUML activity / D2 / draw.io (mxGraph) | text/XML to layout engine (Graphviz, ELK, TALA, dagre) | not provided; `to_dot()`/`to_svg()` are the bridge formats |
+| LLVM `opt -dot-cfg` / `-view-cfg` | CFG emission after verification | `--dump-pipeline-graph` (Section 10) |
+
+
 ---
 
 # 10. FLOWCHART HOOK COMPILATION, ZERO-OVERHEAD DISPATCH & PARSER-PASS HOOKS (`$std::hooks`)

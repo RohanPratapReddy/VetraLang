@@ -322,7 +322,7 @@ Unrolling (full for small constant trip counts, partial by the cost model, runti
 - **Feature levels** (`--mcpu` / `-C target-cpu`): `x86-64` (baseline SSE2), `x86-64-v2` (SSE4.2, POPCNT, CX16), `x86-64-v3` (AVX2, BMI1/2, FMA, MOVBE, LZCNT), `x86-64-v4` (AVX-512 F/BW/CD/DQ/VL), plus named cores (`znver4`, `sapphirerapids`, ...). Selecting an instruction the level lacks is never emitted; runtime dispatch is the library's job (`HardwareCryptoCaps`-style), not the compiler's.
 
 ## 5.1 Instruction Selection
-Selection works on LIR with **bottom-up DAG tiling** per basic block (maximal-munch with a cost-weighted pattern table, BURS-style): patterns fold `gep + load` into a single scaled-index memory operand, `load + op` into register-memory forms, `mul + add` into `lea`, `x*3/5/9` into `lea`, `cmp + br` into `cmp/test + jcc`, `cmp + select` into `cmovcc`/`setcc`, `a & ~b` into `andn` (BMI1), `rotl` into `rol`/`rorx` (BMI2), shifts-by-variable into `shlx/shrx/sarx` (no flag writes, no `CL` constraint), `popcnt/lzcnt/tzcnt/bsf/bsr`, and fused multiply-add `vfmadd{132,213,231}`. Division by constant uses magic-number multiply-high (`mul`/`mulx` + shifts); division by variable uses `div/idiv` with a guarded zero/overflow check emitted per the profile. After selection a peephole pass removes redundant `mov`s, `test` after flag-setting ops, and `xor reg,reg` zeroing idioms (dependency-breaking).
+Selection works on LIR with **bottom-up DAG tiling** per basic block (maximal-munch with a cost-weighted pattern table, BURS-style): patterns fold `gep + load` into a single scaled-index memory operand, `load + op` into register-memory forms, `mul + add` into `lea`, `x*3/5/9` into `lea`, `cmp + br` into `cmp/test + jcc`, `cmp + select` into `cmovcc`/`setcc`, `a & ~b` into `andn` (BMI1), `rotl` into `rol` (or, for a constant count `n`, `rorx dst, src, 64-n` / `32-n` with BMI2: there is no `rolx`, so a left rotate is encoded as a right rotate by the complement), shifts-by-variable into `shlx/shrx/sarx` (no flag writes, no `CL` constraint), `popcnt/lzcnt/tzcnt/bsf/bsr`, and fused multiply-add `vfmadd{132,213,231}`. Division by constant uses magic-number multiply-high (`mul`/`mulx` + shifts); division by variable uses `div/idiv` with a guarded zero/overflow check emitted per the profile. After selection a peephole pass removes redundant `mov`s, `test` after flag-setting ops, and `xor reg,reg` zeroing idioms (dependency-breaking).
 
 ## 5.2 Register Allocation Strategy
 The x86-64 backend allocates virtual registers across hardware registers. The allocator is **selected by optimization level** (this reconciles earlier statements of "graph-coloring" in this section and "linear-scan `O(n log n)`" in Section 16.2): `-O0`/`-O1` and the JIT tiers use **linear scan** (second-chance bin-packing, `O(n log n)`, one pass, fast compile); `-O2` uses **second-chance bin-packing with live-range splitting**; `-O3` uses **iterated graph-coloring** (Chaitin-Briggs with George-Appel coalescing, `O(n^2)` worst case, bounded by a node limit after which it falls back to bin-packing). Tie-breaking is by virtual-register number so output is deterministic (Section 1.5). Spill-slot sharing uses interval coloring; rematerialization is preferred over spilling for constants and `lea`-derived addresses; secret-labelled spills go to the wiped secret stack arena.
@@ -400,7 +400,7 @@ NaN handling is the main source of mis-lowering: `x != x` must lower to the *uno
 | :--- | :--- | :--- |
 | `LS reg, count` / `<&s` | `shl rax, cl` (or `shlx rax, rbx, rcx` with BMI2) | Shift Left (zero-fill LSB) |
 | `RS reg, count` / `>&s` | `shr rax, cl` (or `sar` signed; `shrx`/`sarx`) | Shift Right (zero-fill / sign-extend MSB) |
-| `LR reg, count` / `<&r` | `rol rax, cl` (`rorx` with BMI2 for immediate, no flags) | Rotate Left through circular bit cycle |
+| `LR reg, count` / `<&r` | `rol rax, cl`; constant count `n` with BMI2: `rorx rax, rbx, 64-n` (`rorx` is right-rotate only, takes an imm8, leaves flags untouched; 32-bit form uses `32-n`) | Rotate Left through circular bit cycle |
 | `RR reg, count` / `>&r` | `ror rax, cl` | Rotate Right through circular bit cycle |
 | Double Shift | `shld rax, rbx, cl` / `shrd` | 64-bit double register shift left/right (wide-integer shifts) |
 | Variable shift count `>= width` | explicit `cmp`+`cmov` clamp (x86 masks the count to 5/6 bits, so `x << 64` would be `x << 0`) | Vetra defines the result as `0` (`$release`) or a trap (`$dev`) |
@@ -1206,7 +1206,7 @@ Compiler-internal helpers are ordinary `$fn`s in `$std::compiler::driver` named 
 
 > **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9899` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 
-> **PENDING CONVENTION (R2-B4-02)**: the toolchain band `E9200`-`E9299` is shared by the compiler, execution, debug and testing engines (and the CLI proposal `E9230..E9269`, `R2-A1-01`); no per-enum slots exist yet. This document requests `E9220..E9229` for `CompileError` (10 variants; the neighbouring slots `E9270..E9289` and `E9290..E9299` are taken by `FlowchartError` / the regex engine); `TestError` claims `E9202..E9219` ([`testing-and-benchmarking.md`](testing-and-benchmarking.md) Section 17). Controller to confirm in registry Section 8.12.
+> **Registry**: §8.12 of the error registry now allocates per-enum slots inside the toolchain band `E9200`-`E9299`: `TestError` `E9202..E9219`, `CompileError` `E9220..E9229` (10 variants), the CLI proposal `E9230..E9269` (`R2-A1-01`), `FlowchartError` `E9270..E9289`, `RegexEngineError` `E9290..E9299`. The execution, debug and interpreter engines do **not** share this band: they sit in `E9400..E9499` (`DebugError` `E9400..E9439`, `ExecEngineError` `E9440..E9459`, `InterpError` `E9460..E9499`).
 
 ```vetra
 @error_band("E9220..E9229")
@@ -1319,6 +1319,44 @@ Function-level for typeck/VIR/optimization, module-level for name resolution and
 
 Mechanics: code is emitted into `W^X` pages (map RW, write, `mprotect` to RX; Apple Silicon `MAP_JIT` + `pthread_jit_write_protect_np`; AArch64 requires the publication sequence of Section 6.5: `dc cvau`, `dsb ish`, `ic ivau`, `dsb ish`, `isb`); call sites are patched through indirection cells updated with a single atomic store (the one SYNC-GATE of the JIT, equivalent to `__pipeline__` slot commit class); *on-stack replacement* (OSR) transfers a running loop from tier 1 to tier 2 at a back-edge safepoint using the stack-map; *deoptimization* returns to a lower tier when a speculative assumption (devirtualization guard, type feedback) fails, reconstructing frames from the same stack maps; compilation of hotter tiers runs on background workers (`ASYNC`), never on the executing routine. The REPL keeps one module per session with incremental re-definition (`@fn.chg`-style redefinition invalidates dependent tier-2/3 code). `--jit-warmup` forces tier 2 for benchmarking. LTO across resident modules uses the same VIR (`.virb`) kept in memory.
 
+## 18.1 JIT Tier Promotion Policy (Normative)
+
+- **Counters**: per-function `call_count: u32` and per-loop `backedge_count: u32` live in a `$tier0_cache`-resident profile slab (one 16-byte record per function, written with relaxed atomic increments by tier-0/1 code; no lock). Counters saturate, never wrap.
+- **Promotion is asynchronous**: crossing a threshold enqueues a compile job on the JIT worker pool and the running code **keeps executing the old tier**; the new body replaces the indirection cell by one atomic store when ready (execution class `ASYNC` for the job, one `SYNC-GATE` for the cell store). A promotion never blocks the calling routine.
+- **Deoptimization**: a tier-2/3 body carries guards (type-feedback, `$const` assumptions, inlining assumptions). A failed guard writes a deopt record and transfers to the tier-1 body at the matching VIR point (frame state materialized from stack maps); after `3` deopts of one function it is pinned at tier 1 for `60 s` to prevent compile/deopt thrash.
+- **Code cache**: capped by `--jit-cache-mib` (default `256`); eviction is LRU over tier-3 then tier-2 bodies; tier-0/1 bodies are never evicted. Evicted bodies free their W^X pages after an epoch grace period (no routine can still be executing them).
+- **Determinism**: `$bootstrap` and `$release` AOT builds never use the JIT; a REPL session that must be reproducible runs with `--jit=off` (tier 0 only).
+
+```vetra
+# The JIT shares CompileError (E9220..E9229); no new codes are added here.
+$fn:"promote_if_hot"(&mut JitFnProfile p, u32 tier_now) -> Option[JitJob] {
+    $if (tier_now == 0 && p.call_count >= 2) { $ret Some(JitJob::new(p.def_id, 1, JitOpts::baseline())); }
+    $if (tier_now == 1 && (p.call_count >= 1000 || p.backedge_count >= 50000)) {
+        $ret Some(JitJob::new(p.def_id, 2, JitOpts::o2_with_feedback(p.feedback)));
+    }
+    $if (tier_now == 2 && p.call_count >= 100000) { $ret Some(JitJob::new(p.def_id, 3, JitOpts::o3_native_host())); }
+    $ret None;
+}
+
+$test: "jit_thresholds_match_the_tier_table" {
+    $var: JitFnProfile p <- JitFnProfile::new(def_id: 7u64);
+    p.call_count <- 1000;
+    $assert: promote_if_hot(p, 1).is_some();
+    p.call_count <- 999;
+    $assert: promote_if_hot(p, 1).is_none();
+}
+```
+
+> **PENDING CONVENTION (R2-B4-18)**: `JitFnProfile`, `JitJob`, `JitOpts`, the `--jit-cache-mib` / `--jit=off` flags and the deopt pin policy above are engine-level proposals not defined in `docs/conventions/`; the thresholds themselves are the Section 18 table.
+
+## 18.2 REPL Semantics
+
+- Each REPL input is one *compilation unit* `repl_<n>` whose items are appended to the session module; redefining a name creates a new version and keeps old callers bound to the old body unless `:rebind` is used (so a half-finished edit cannot break running routines).
+- Incomplete input (open `(`, `[`, `{`, unterminated `'''` or `/?`) is detected by the lexer returning `E0812`/`E0813` *at EOF only* and the REPL prompts for continuation instead of reporting the error; any other lexer error is reported immediately.
+- Expressions evaluate through tier 0 first; `$comptime` blocks always use the const-eval VIR interpreter (Section 18 table, tier 0), also inside the REPL.
+- A blocking-looking call in the REPL (file read, network) is `ASYNC` like everywhere else: the REPL awaits the `$handle[T]` on its own routine and stays interruptible (`Ctrl-C` raises `$intr` cancellation on that routine only).
+- Diagnostics reuse the batch renderer (`--error-format`), so a REPL error and the same error in a file are byte-identical except for the `repl_<n>` file name.
+
 ---
 
 # 19. DEBUG INFORMATION, SANITIZER & PROFILING INSTRUMENTATION HOOKS
@@ -1327,6 +1365,31 @@ Mechanics: code is emitted into `W^X` pages (map RW, write, `mprotect` to RX; Ap
 - **Runtime support libraries** (`libvetra_rt`, `libvetra_san`) are built by the same deterministic pipeline and linked statically in `$bootstrap`.
 - **Debug-info fidelity at `-O2+`**: variable locations tracked via `dbg.value`; inlined frames described with `DW_TAG_inlined_subroutine`; `$micro_routine` suspended frames and `$stmac` active-state structs get synthetic types so the debug engine can print them; stack maps and DWARF CFI are generated from the same frame-layout data to prevent drift.
 - **Frame pointers**: `force-frame-pointers=on` in profiling builds so `perf`/`pprof`-style sampling can walk stacks without DWARF.
+
+## 19.1 Instrumentation Matrix
+
+| Instrumentation | Flag | Inserted | Cost (typical) | Output | Constraint |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Address / memory sanitizer | `--sanitize=address` | before register allocation | ~2x time, ~2-3x memory | shadow map (1 byte per 8), redzones, quarantine | not allowed in `$const_time` regions without waiver (`ERR_COMP_CT_VIOLATION` otherwise) |
+| UB sanitizer | `--sanitize=undefined` | mid-end | ~1.2x | per-check `ERR_DEBUG_SANITIZER_REPORT` payload | checks listed in [`debug-engine.md`](debug-engine.md) Section 5 |
+| Thread / race sanitizer | `--sanitize=thread` | before register allocation | ~5-15x time | vector-clock reports | `$micro_routine` frames get synthetic thread ids |
+| Coverage | `--coverage` | after mid-end | ~1.1-1.3x | `.vcov` region counters (source-region granularity) | counters are per codegen unit and merged by `vetra cov merge` |
+| PGO instrumentation | `--pgo-gen` | after mid-end | ~1.3-2x | `.vprof` | profile hash is part of the cache key (Section 17.2) |
+| `$bench` probes | implicit under `vetra bench` | VIR call sites | PMU read per probe | per-probe counters | probes are removed from `$release` artifacts |
+
+## 19.2 Worked Example: Verifying That Instrumentation Is Cache-Keyed (Pure Vetra)
+
+```vetra
+$test: "instrumentation_changes_the_cache_key" {
+    $var: BuildOpts plain <- BuildOpts::default();
+    $var: BuildOpts cov   <- BuildOpts::default().with_coverage(true);
+    $assert: unit_cache_key(plain, "lib.vtr") != unit_cache_key(cov, "lib.vtr");
+    # Same options twice must hit: determinism of the key itself.
+    $assert: unit_cache_key(cov, "lib.vtr") == unit_cache_key(cov, "lib.vtr");
+}
+```
+
+> **PENDING CONVENTION (R2-B4-19)**: `BuildOpts`, `unit_cache_key`, the `.vcov` format and `vetra cov merge` are proposals; the invariant (instrumentation flags are part of the Section 17.2 cache key, and instrumented and plain builds never share objects) is normative.
 
 ---
 

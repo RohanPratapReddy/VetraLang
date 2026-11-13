@@ -1280,7 +1280,7 @@ These compile-time diagnostics share their names with the runtime variants `ERR_
 
 ## 14.2 Error enum `RoutinesError` (`E13980..E13999`) and edge cases
 
-> **PENDING CONVENTION (R2-C2-01)**: the band `E13980..E13999` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12).
+> **Registry note (was R2-C2-01)**: band `E13980..E13999` (`RoutinesError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13980..E13999")

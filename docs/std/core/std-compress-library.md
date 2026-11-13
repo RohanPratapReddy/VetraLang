@@ -562,7 +562,7 @@ The library never sizes an allocation from an untrusted length field without fir
 
 ## 8.4 Error enum `CompressError` (`E8860..E8869`)
 
-> **PENDING CONVENTION (R2-C5-01)**: the band `E8860..E8869` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12). It sits in the `E8500-E8899` file-format block after `MediaError` (`E8800..E8819`) and `SerializeErrorKind` (`E8820..E8859`) because the core-std block `E13000..E13999` has no free slot left for 10 variants (see `.dmp/.oth/round2/gaps/C5.md`). Width 10 equals the variant count; there are no growth slots.
+> **Registry note (was R2-C5-01)**: band `E8860..E8869` (`CompressError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E8860..E8869")

@@ -626,11 +626,49 @@ SQL text passed to `exec`/`query` must be a `$const` literal, a compile-time con
 - **Online maintenance**: `VACUUM` (version GC plus FSM update), `REINDEX CONCURRENTLY` (build new index under `SHARE UPDATE EXCLUSIVE`, swap), `ALTER TABLE ... ADD COLUMN` with default is metadata-only.
 - **Observability**: counters under `$std::metrics` (`dbe_buffer_hit_ratio`, `dbe_wal_flush_latency_us`, `dbe_checkpoint_duration_ms`, `dbe_mvcc_oldest_snapshot_age_s`, `dbe_lock_wait_ms`), per-query `EXPLAIN ANALYZE`.
 
+## 16.1 Operation Execution Classes and Failure Mapping
+
+| Operation | Execution class | Durability point (the only SYNC-GATE) | Failure -> `DbEngineError` |
+| :--- | :--- | :--- | :--- |
+| Primary commit with `synchronous_commit=local` | ASYNC (`$handle`, completes on WAL flush `$intr`) | WAL group-commit fsync fence | `ERR_DBE_DISK_FULL`, `ERR_DBE_WAL_CORRUPT` |
+| Commit with `remote_flush` / `remote_apply` | ASYNC (waits on standby ack message, not a thread) | local fsync fence, then network ack | `ERR_DBE_STATEMENT_TIMEOUT`, `ERR_DBE_CANCELLED` |
+| Standby WAL replay | ASYNC pipeline stage (`__pipeline__` slot per LSN batch) | none (replay is idempotent; resumes from `redo_lsn`) | `ERR_DBE_WAL_CORRUPT`, `ERR_DBE_RECOVERY_REQUIRED` |
+| Base backup | ASYNC; copies pages under the snapshot at `BACKUP_BEGIN` while writers continue | manifest + `BACKUP_END` record fsync | `ERR_DBE_PAGE_CORRUPT` (page CRC32C mismatch is reported, never silently copied) |
+| Incremental backup | ASYNC; page selection by `page_lsn > base_lsn` | manifest fsync | `ERR_DBE_SNAPSHOT_TOO_OLD` if the base's WAL was already recycled |
+| `VACUUM` | ASYNC background; takes `SHARE UPDATE EXCLUSIVE`, never blocks readers or writers | none | `ERR_DBE_LOCK_NOT_AVAILABLE`, `ERR_DBE_BUFFER_POOL_EXHAUSTED` |
+| `REINDEX CONCURRENTLY` | ASYNC, two table scans plus a catalog swap | catalog-swap commit (atomic) | `ERR_DBE_CONSTRAINT_VIOLATION` (unique violated by concurrent write during build) |
+
+Backpressure rules: a replication slot that falls more than `max_slot_wal_keep` behind is invalidated (the standby must re-seed from a base backup), never allowed to fill the WAL volume; a standby with `remote_apply` clients and a lag above `statement_timeout` makes those commits fail with `ERR_DBE_STATEMENT_TIMEOUT` rather than hang.
+
+```vetra
+$import: $std::db::engine::{BackupManifest, BackupKind};
+
+# Restore verification: every page checksum must match before the backup is declared usable.
+$async $fn:"verify_backup"(BackupManifest m) -> $handle[Result[u64, DbEngineError]] {
+    $var: u64 verified <- 0;
+    $for (page in m.pages()) {
+        $var: bool ok <- await page.verify_crc32c();      # ASYNC: reads through the tier-5 storage driver
+        $if (!ok) { $ret Err(DbEngineError::ERR_DBE_PAGE_CORRUPT); }
+        verified <- verified + 1;
+    }
+    $ret Ok(verified);
+}
+
+$test: "backup_with_flipped_bit_is_rejected" {
+    $var: BackupManifest m <- BackupManifest::synthetic(pages: 8, kind: BackupKind::Base);
+    m.flip_bit(page: 3, offset: 100);
+    $var: Result[u64, DbEngineError] r <- verify_backup(m).await_blocking_in_test();
+    $assert: r == Err(DbEngineError::ERR_DBE_PAGE_CORRUPT);
+}
+```
+
+> **PENDING CONVENTION (R2-B2-16)**: `$std::db::engine::{BackupManifest, BackupKind}`, `page.verify_crc32c()` and the `synthetic` / `flip_bit` test helpers are illustrative names for the backup API; the semantics in the table (page CRC32C verification, `BACKUP_BEGIN/END`, `page_lsn` incrementals) are the normative content.
+
 # 17. DB ENGINE ERROR REGISTRY (`DbEngineError`)
 
-Engine-level APIs report failures through `DbEngineError` (band `E8560..E8579` in the DBX block, registry row pending, gap `R2-B2-01`); the driver-level `$std::db` types (`DbError`, `DbErrorKind`) wrap these at the DB-API boundary with SQLSTATE mapping.
+Engine-level APIs report failures through `DbEngineError` (band `E8560..E8579` in the DBX block, registered in §8.12 of the error registry); the driver-level `$std::db` types (`DbError`, `DbErrorKind`) wrap these at the DB-API boundary with SQLSTATE mapping.
 
-> **PENDING CONVENTION (R2-B2-01)**: `DbEngineError` -> `E8560..E8579` has no row in §8.12 of the error registry yet (DBX block, first free `E8560`).
+> **Registry**: `DbEngineError` -> `E8560..E8579` has its row in §8.12 of the error registry (DBX block).
 
 ```vetra
 @error_band("E8560..E8579")
@@ -795,7 +833,7 @@ $bench: "dbe_scan_bandwidth_vs_nvme_peak"(iterations: 20, warmup: 3) { /? GB/s, 
 8. **Clock rollback**: the hybrid logical clock never decreases; a wall clock that steps backwards only freezes the physical part until it catches up.
 9. **Partial `fsync` failure**: an `fsync` error is treated as fatal for that file (the kernel may have dropped dirty pages): the engine stops accepting writes and recovers from the WAL instead of retrying the same `fsync` (the "fsyncgate" lesson).
 
-> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` for toolchain/engine bands as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); this engine's own enum `DbEngineError` lives in the DBX block (`E8560..E8579`); every engine `$enum` MUST carry `@error_band(...)`.
+> **Convention (`ERR-RANGE`)**: Database engine diagnostics occupy the DB overflow block `E8500`–`E8899` (other engines use the toolchain bands `E9200`–`E9899`) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); this engine's own enum `DbEngineError` lives in the DBX block (`E8560..E8579`); every engine `$enum` MUST carry `@error_band(...)`.
 
 ## 20.4 Performance, Platform & Test Guidance
 

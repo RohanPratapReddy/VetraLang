@@ -2,7 +2,7 @@
 
 - **NOTE**: Member #5 of the **`std-ml`** (`$std::ml` / `$std::sklearn`) Standard Library Package ([`std-ml-library.md`](std-ml-library.md), `$default` scope). Builds directly atop [`ClusterVQ`](../math/std-advmath-combinatorics-prob-library.md), [`ClusterHierarchy`](../math/std-advmath-combinatorics-prob-library.md), [`GaussianMixtureKernel`](../math/std-advmath-combinatorics-prob-library.md), [`RandomizedSvdEngine`](../math/std-linalg-decompositions-solvers-library.md), [`NonNegativeMatrixSolvers`](../math/std-linalg-decompositions-solvers-library.md), and [`AffinityGraphBuilder`](../core/std-algo-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (error band)**: this document owns `ClusterManifoldError` (`@error_band("E9570..E9599")`). The ML runtime band `E9600..E9699` is fully allocated (`MlError` `E9600..E9619`, `TreeEnsembleError` `E9620..E9639`, `QuantError` `E9640..E9659`, `MlEvalError` `E9660..E9669`, `FlowchartLibError` `E9670..E9689`, `LinearNeighborsError` `E9690..E9699`); the nearest free slice in the adjacent accelerator-gate band was claimed instead (`PENDING CONVENTION R2-E4-01`, Section 0.2). `MlError::NotFittedError` (`E9600`) remains the shared "estimator not fitted" error and is *wrapped* by `ERR_CLM_NOT_FITTED`.
+- **NOTE (error band)**: this document owns `ClusterManifoldError` (`@error_band("E9570..E9599")`). The ML runtime band `E9600..E9699` is fully allocated (`MlError` `E9600..E9619`, `TreeEnsembleError` `E9620..E9639`, `QuantError` `E9640..E9659`, `MlEvalError` `E9660..E9669`, `FlowchartLibError` `E9670..E9689`, `LinearNeighborsError` `E9690..E9699`); the nearest free slice in the adjacent accelerator-gate band was claimed instead (ratified in the registry, error document Section 8.12; was R2-E4-01). `MlError::NotFittedError` (`E9600`) remains the shared "estimator not fitted" error and is *wrapped* by `ERR_CLM_NOT_FITTED`.
 
 ---
 
@@ -34,7 +34,7 @@ Cancellation: dropping the `$handle` of a `*_async` call cancels at the next ite
 
 ## 0.2 Error enum (`ClusterManifoldError`, `E9570..E9599`)
 
-> **PENDING CONVENTION (R2-E4-01)**: the ML runtime band `E9600..E9699` has no free slice left (see the NOTE above), so the registry post-pass must either widen the ML band or ratify `E9570..E9599` as the unsupervised-learning slice. Until then the numbers below are provisional but unique (claim recorded in the round-2 band-claims file).
+> **Registry note (was R2-E4-01)**: `E9570..E9599` (`ClusterManifoldError`) is ratified as the unsupervised-learning slice in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12; the ML runtime band `E9600..E9699` is full.
 
 ```vetra
 @error_band("E9570..E9599")

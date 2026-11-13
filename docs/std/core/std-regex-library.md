@@ -821,7 +821,7 @@ $async $fn:"count_errors_in_stream"(&mut dyn Reader src) -> Result[u64, RegexErr
 
 ## 15.2 Error enum `RegexError` (`E14200..E14219`)
 
-> **PENDING CONVENTION (R2-C2-01)**: the band `E14200..E14219` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12).
+> **Registry note (was R2-C2-01)**: band `E14200..E14219` (`RegexError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E14200..E14219")

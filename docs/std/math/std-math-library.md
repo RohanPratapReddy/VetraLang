@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete architecture, elementary mathematical routines, matrix linear algebra (BLAS Levels 1-3), Fast Fourier Transform (FFT), and hardware acceleration bindings for `$std::math` (serving as the mathematical foundation for [`$std::graphics`](../graphics-flow/std-graphics-library.md) vectors, quaternions, curves, ray tracing, and physics animations, and paired with the 7-file [`$std::advmath`](std-advanced-math-library.md) package for limits, Auto-Diff/integration, area/volume mensuration, scalar/vector fields, ODE/PDE/SDE solvers, root finding, optimization, Taylor/Maclaurin series & summations, combinatorics & probability, the 5-file [`$std::linalg`](std-matrix-tensor-library.md) package for vector/matrix/tensor operations, Gauss–Jordan, eigenvalues, SVD, Moore–Penrose pseudoinverse & polynomials, [`$std::transforms`](std-transforms-library.md) for spectral/integral transforms, and [`$std::signals`](std-signals-library.md) for filters, sampling, convolutions, state-space localization, ADCs/DACs, and spectral analyzers).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
-- **NOTE (execution model)**: `$std::math` is pure computation. Free functions never block, never perform I/O and never take a lock, so they are classified **INLINE** (run to completion on the calling `$routine`, no `$handle`). The only operations that can run long enough to be worth offloading (`gemm`, `fft_1d`, `ifft_1d`, large `*_arr` kernels) additionally have `*_async` forms returning `$handle[Result[void, MathError]]`, completed through `$intr`/`$intr_cycle` after the `$worker_pool` lane finishes. Nothing in this document is a SYNC-GATE.
+- **NOTE (execution model)**: `$std::math` is pure computation. Free functions never block, never perform I/O and never take a lock, so they are classified **COMPUTE** (run to completion on the calling `$routine`, no `$handle`). The only operations that can run long enough to be worth offloading (`gemm`, `fft_1d`, `ifft_1d`, large `*_arr` kernels) additionally have `*_async` forms returning `$handle[Result[void, MathError]]`, completed through `$intr`/`$intr_cycle` after the `$worker_pool` lane finishes. Nothing in this document is a SYNC-GATE.
 
 ## Table of Contents
 
@@ -353,7 +353,7 @@ $fn:"bit_reverse"[I](I x) -> I;
 
 **Reference values** (also used by the 8.6 property tests): `extended_gcd(240, 46) = (2, -9, 47)` since `240*(-9) + 46*47 = 2`; `mod_inverse(3, 11) = 4`; `mod_pow(4, 13, 497) = 445`; `lcm(4, 6) = 12`; `isqrt(10^18) = 10^9`; `icbrt(26) = 2`, `icbrt(27) = 3`; `ilog2(1) = 0`, `ilog10(u64::MAX) = 19`; `next_power_of_two(0) = 1`, `next_power_of_two(u64::MAX)` is `Err(ERR_MATH_RANGE_OVERFLOW)`; `widening_mul(u64::MAX, u64::MAX) = (1, 0xFFFF_FFFF_FFFF_FFFE)` (low, high); `comb(52, 5) = 2_598_960`; `perm(52, 5) = 311_875_200`; `is_prime(2^61 - 1) = true` (Mersenne prime), `is_prime(3_215_031_751) = false` (the strong pseudoprime to bases 2, 3, 5, 7); `popcount(0xFF00u16) = 8`; `byte_swap(0x1234u16) = 0x3412`; `rotate_left(0x80u8, 1) = 0x01`; `bit_reverse(0x01u8) = 0x80`.
 
-**Algorithms and constant-time status.** `gcd` is Stein's binary algorithm (shift by `trailing_zeros`, subtract, no division); `mod_pow` is left-to-right square-and-multiply with a `u128` (or `u256` for 128-bit moduli, Montgomery form) intermediate; `mod_inverse` uses `extended_gcd`; `is_prime` is deterministic Miller–Rabin with the 7-base set `{2, 325, 9375, 28178, 450775, 9780504, 1795265022}` (correct for all `n < 2^64`) after trial division by the primes below 64. None of these is constant-time; they must not touch secrets (use `$std::crypto` `CtBigUint`). Execution class of the whole of 8.2: INLINE, allocation-free, no locks.
+**Algorithms and constant-time status.** `gcd` is Stein's binary algorithm (shift by `trailing_zeros`, subtract, no division); `mod_pow` is left-to-right square-and-multiply with a `u128` (or `u256` for 128-bit moduli, Montgomery form) intermediate; `mod_inverse` uses `extended_gcd`; `is_prime` is deterministic Miller–Rabin with the 7-base set `{2, 325, 9375, 28178, 450775, 9780504, 1795265022}` (correct for all `n < 2^64`) after trial division by the primes below 64. None of these is constant-time; they must not touch secrets (use `$std::crypto` `CtBigUint`). Execution class of the whole of 8.2: COMPUTE, allocation-free, no locks.
 
 ## 8.3 Floating-Point Utilities (`$std::math::scalar` extensions)
 
@@ -529,7 +529,7 @@ Sections 3, 4 and 6 declare the signatures; this section fixes the conventions t
 
 ```vetra
 $struct: Mat4x4Ext {
-    # extension constructors/inverses (all INLINE, allocation-free)
+    # extension constructors/inverses (all COMPUTE, allocation-free)
     $fn:"translation"(Vec3f t) -> Mat4x4;
     $fn:"scale"(Vec3f s) -> Mat4x4;
     $fn:"rotation"(Quat4 q) -> Mat4x4;                                 # == q.to_mat4x4()
@@ -614,7 +614,7 @@ Amplitude recovery: a bin-centred tone of amplitude `A` produces `|X[k]| = A * N
 
 ## 9.6 GEMM semantics
 
-`gemm(transA, transB, alpha, A, B, beta, C)` computes `C <- alpha * op(A) * op(B) + beta * C` with `op(X) = X` or `X^T`. Shape rule: `op(A)` is `m x k`, `op(B)` is `k x n`, `C` is `m x n`, otherwise `ERR_MATH_SHAPE_MISMATCH` and `C` is untouched. BLAS special cases are kept exactly (they matter for NaN hygiene): `beta == 0` means `C` is **not read** (garbage or NaN in `C` is overwritten, never multiplied); `alpha == 0` means `A` and `B` are not read; `k == 0` degenerates to `C <- beta * C`. Cost is `2*m*n*k` flops. Execution: INLINE below `2^18` flops; above that the implementation tiles into `MC x KC x NC` panels sized to the `$tier0_cache` slices (typical `MC = 192`, `KC = 256`, `NC = 4096` for `f64` on a 1 MiB L2 / 32 MiB L3 part), packs `A` and `B` panels into aligned scratch, and runs an FMA register-tile micro-kernel (`6 x 8` `f64` = 12 `ymm` accumulators on AVX2; `8 x 24` on AVX-512). `$worker_pool` lanes split the `NC`/`MC` loops only (never `KC`), so every `C[i][j]` accumulates its `k` terms in one fixed order: results are **bit-identical for any thread count**. `gemm_async(...)` returns `$handle[Result[void, MathError]]`. A call whose `C` overlaps `A` or `B` is rejected at compile time by the borrow checker; the raw-pointer FFI entry point `gemm_raw` returns `ERR_MATH_ALIASING` when it can prove overlap.
+`gemm(transA, transB, alpha, A, B, beta, C)` computes `C <- alpha * op(A) * op(B) + beta * C` with `op(X) = X` or `X^T`. Shape rule: `op(A)` is `m x k`, `op(B)` is `k x n`, `C` is `m x n`, otherwise `ERR_MATH_SHAPE_MISMATCH` and `C` is untouched. BLAS special cases are kept exactly (they matter for NaN hygiene): `beta == 0` means `C` is **not read** (garbage or NaN in `C` is overwritten, never multiplied); `alpha == 0` means `A` and `B` are not read; `k == 0` degenerates to `C <- beta * C`. Cost is `2*m*n*k` flops. Execution: COMPUTE below `2^18` flops; above that the implementation tiles into `MC x KC x NC` panels sized to the `$tier0_cache` slices (typical `MC = 192`, `KC = 256`, `NC = 4096` for `f64` on a 1 MiB L2 / 32 MiB L3 part), packs `A` and `B` panels into aligned scratch, and runs an FMA register-tile micro-kernel (`6 x 8` `f64` = 12 `ymm` accumulators on AVX2; `8 x 24` on AVX-512). `$worker_pool` lanes split the `NC`/`MC` loops only (never `KC`), so every `C[i][j]` accumulates its `k` terms in one fixed order: results are **bit-identical for any thread count**. `gemm_async(...)` returns `$handle[Result[void, MathError]]`. A call whose `C` overlaps `A` or `B` is rejected at compile time by the borrow checker; the raw-pointer FFI entry point `gemm_raw` returns `ERR_MATH_ALIASING` when it can prove overlap.
 
 ```vetra
 $fn:"gemm_async"(bool transA, bool transB, f64 alpha, &$arr[f64, [any, any]] A, &$arr[f64, [any, any]] B,
@@ -627,12 +627,12 @@ $fn:"gemm_raw"(u8 transA, u8 transB, i64 m, i64 n, i64 k, f64 alpha, $ptr[f64] A
 
 | API | Class | Errors (`MathError::`) | Allocation / tier | Thread-safety |
 | :--- | :--- | :--- | :--- | :--- |
-| scalar functions of Section 2 / 8.3 | INLINE | none (IEEE); `*_checked`: `ERR_MATH_DOMAIN`, `ERR_MATH_POLE`, `ERR_MATH_RANGE_OVERFLOW` | none | pure, reentrant |
-| integer ops of 8.2 | INLINE | `ERR_MATH_RANGE_OVERFLOW`, `ERR_MATH_INVALID_ARGUMENT`, `ERR_MATH_NOT_COPRIME`, `ERR_MATH_INEXACT_RESULT` | none | pure |
-| `Mat4x4.*`, `Vec3f.*`, `Quat4.*` | INLINE | `ERR_MATH_SINGULAR_MATRIX`, `ERR_MATH_NON_FINITE_INPUT`, `ERR_MATH_DOMAIN`, `ERR_MATH_QUAT_ZERO_NORM` | none (registers) | pure |
-| `fft_1d`, `ifft_1d`, `fft_1d_with` | INLINE (`N <= 4096`) | `ERR_MATH_LENGTH_MISMATCH`, `ERR_MATH_INVALID_ARGUMENT`, `ERR_MATH_NON_FINITE_INPUT`, `ERR_MATH_PLAN_UNSUPPORTED` | twiddles in `$tier0_cache`/`$tier2_dram`; Bluestein scratch `$tier2_dram` | concurrent calls on disjoint buffers; plan cache is lock-free read-mostly |
+| scalar functions of Section 2 / 8.3 | COMPUTE | none (IEEE); `*_checked`: `ERR_MATH_DOMAIN`, `ERR_MATH_POLE`, `ERR_MATH_RANGE_OVERFLOW` | none | pure, reentrant |
+| integer ops of 8.2 | COMPUTE | `ERR_MATH_RANGE_OVERFLOW`, `ERR_MATH_INVALID_ARGUMENT`, `ERR_MATH_NOT_COPRIME`, `ERR_MATH_INEXACT_RESULT` | none | pure |
+| `Mat4x4.*`, `Vec3f.*`, `Quat4.*` | COMPUTE | `ERR_MATH_SINGULAR_MATRIX`, `ERR_MATH_NON_FINITE_INPUT`, `ERR_MATH_DOMAIN`, `ERR_MATH_QUAT_ZERO_NORM` | none (registers) | pure |
+| `fft_1d`, `ifft_1d`, `fft_1d_with` | COMPUTE (`N <= 4096`) | `ERR_MATH_LENGTH_MISMATCH`, `ERR_MATH_INVALID_ARGUMENT`, `ERR_MATH_NON_FINITE_INPUT`, `ERR_MATH_PLAN_UNSUPPORTED` | twiddles in `$tier0_cache`/`$tier2_dram`; Bluestein scratch `$tier2_dram` | concurrent calls on disjoint buffers; plan cache is lock-free read-mostly |
 | `fft_1d_async`, `gemm_async` | ASYNC (`$handle`) | adds `ERR_MATH_CANCELLED` | as above plus packed panels | handle is `Send`; cancellation checked between panels |
-| `gemm`, `gemm_raw` | INLINE or ASYNC by size (above) | `ERR_MATH_SHAPE_MISMATCH`, `ERR_MATH_NON_FINITE_INPUT` (strict), `ERR_MATH_ALIASING` | packed panels `<= (MC*KC + KC*NC) * 8 B` per lane in `$tier0_cache`/`$tier2_dram` | disjoint `C` regions may run concurrently |
+| `gemm`, `gemm_raw` | COMPUTE or ASYNC by size (above) | `ERR_MATH_SHAPE_MISMATCH`, `ERR_MATH_NON_FINITE_INPUT` (strict), `ERR_MATH_ALIASING` | packed panels `<= (MC*KC + KC*NC) * 8 B` per lane in `$tier0_cache`/`$tier2_dram` | disjoint `C` regions may run concurrently |
 
 ## 9.8 Worked examples
 
@@ -678,11 +678,11 @@ $fn:"demo_gemm"(&$arr[f64, [any, any]] A, &$arr[f64, [any, any]] B, &mut $arr[f6
 $test: "math_geometry_fft_gemm_conformance" {
     $var: Quat4 q <- Quat4::from_axis_angle(Vec3f { x: 0.0, y: 0.0, z: 1.0 }, PI / 2.0);
     $var: Vec3f r <- q.rotate_vec3(Vec3f { x: 1.0, y: 0.0, z: 0.0 });
-    assert_close(r.x, 0.0, 1e-6); assert_close(r.y, 1.0, 1e-6); assert_close(r.z, 0.0, 1e-6);
+    assert_close(r.x, 0.0, 1e-6, 1e-6); assert_close(r.y, 1.0, 1e-6, 1e-9); assert_close(r.z, 0.0, 1e-6, 1e-6);
 
     # slerp midpoint of identity and 90 degrees about Z is 45 degrees about Z
     $var: Quat4 mid <- Quat4::identity().slerp(q, 0.5);
-    assert_close(mid.w, cos(PI / 8.0), 1e-6); assert_close(mid.z, sin(PI / 8.0), 1e-6);
+    assert_close(mid.w, cos(PI / 8.0), 1e-6, 1e-9); assert_close(mid.z, sin(PI / 8.0), 1e-6, 1e-9);
 
     # singular 4x4 (two equal rows) is rejected, identity inverts to itself
     assert_eq(Mat4x4::identity().inverse().unwrap().data, Mat4x4::identity().data);
@@ -693,9 +693,9 @@ $test: "math_geometry_fft_gemm_conformance" {
     $var: $arr[Complex64, [any]] imp <- $arr::filled(8u, Complex64 { re: 0.0, im: 0.0 });
     imp[0] <- Complex64 { re: 1.0, im: 0.0 };
     fft_1d(&mut imp, WindowFunction::Rectangular).unwrap();
-    $for (k $in 0u..8u) { assert_close(imp[k].re, 1.0, 1e-15); assert_close(imp[k].im, 0.0, 1e-15); }
+    $for (k $in 0u..8u) { assert_close(imp[k].re, 1.0, 1e-15, 1e-18); assert_close(imp[k].im, 0.0, 1e-15, 1e-15); }
     ifft_1d(&mut imp).unwrap();
-    assert_close(imp[0].re, 1.0, 1e-15);
+    assert_close(imp[0].re, 1.0, 1e-15, 1e-18);
 
     # gemm: beta == 0 must ignore NaN in C
     $var: $arr[f64, [any, any]] a <- [[1.0, 2.0], [3.0, 4.0]];

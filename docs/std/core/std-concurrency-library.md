@@ -835,7 +835,7 @@ $async $fn:"borrowing_scope"(&mut $list[u64] v) -> Result[$void, ConcError] {
 
 ## 12.2 Error enum `ConcError` (`E14400..E14419`)
 
-> **PENDING CONVENTION (R2-C6-01)**: overflow band; see the note in [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2 (registry row requested in error document Section 8.12).
+> **Registry note (was R2-C6-01)**: band `E14400..E14419` (`ConcError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E14400..E14419")

@@ -1038,8 +1038,8 @@ $test: "present_before_acquire_is_invalid_state" {
 $test: "flex_row_distributes_free_space_by_grow" {
     $var: UiNode root <- row_with_children([1.0, 2.0, 1.0]);       # flex_grow 1:2:1 in 400 DIP width, no gap
     root.compute_layout(400.0, 100.0);
-    assert_close(root.children[0].layout_bounds.width, 100.0, 1e-4);
-    assert_close(root.children[1].layout_bounds.width, 200.0, 1e-4);
+    assert_close(root.children[0].layout_bounds.width, 100.0, 1e-4, 1e-7);
+    assert_close(root.children[1].layout_bounds.width, 200.0, 1e-4, 1e-7);
 }
 
 $bench: "composite_1000_nodes_single_dirty_rect"(iterations: 200, warmup: 10) {

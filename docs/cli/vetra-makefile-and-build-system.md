@@ -22,6 +22,8 @@ Just like `.vtra` source files evaluate Phase-0 `__comp_*__` / `__vmem_*__` befo
 
 ## 1.2 Closed `.vtramk` Phase-0 Dunder Registry (`__mk_*__`)
 
+> **Normative status**: the 14 `__mk_*__` names below are NORMATIVE members of the closed 70-entry engine registry of [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) (same names, same inner lengths, same E0804/E0805/E0806 diagnostics); this table is the build-system view of those rows. Their *value domains* (e.g. the `__mk_cache__` tier strings, `__mk_arch__` ISA list) are PENDING until the matching `vetra make` flags in Section 2.5 are frozen; any `__mk_*__` name not in the registry is `E0805`.
+
 ### A. 128-bit Format (`L <= 12` inner chars)
 | Dunder (`__mk_*__`) | Inner Len | Pre-DAG Effect (Executed First) |
 | :--- | :-: | :--- |
@@ -46,7 +48,7 @@ Just like `.vtra` source files evaluate Phase-0 `__comp_*__` / `__vmem_*__` befo
 | Dunder (`__mk_*__`) | Inner Len | Pre-DAG Effect (Executed First) |
 | :--- | :-: | :--- |
 | **`__mk_vmem_build_tier_policy_descriptor__`** | `36` | Full `$vmem` Tier 0..5 build-cache, hugepage & NVMe spill policy |
-| **`__mk_cross_target_toolchain_matrix_map__`** | `38` | Multi-arch (`x86_64` / `aarch64` / `gpu` / `mpu`) cross-compile toolchain table |
+| **`__mk_cross_target_toolchain_matrix_map__`** | `36` | Multi-arch (`x86_64` / `aarch64` / `gpu` / `mpu`) cross-compile toolchain table |
 
 ---
 

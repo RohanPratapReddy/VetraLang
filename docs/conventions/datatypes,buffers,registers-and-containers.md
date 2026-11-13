@@ -1223,6 +1223,34 @@ $rob[ExecResult, capacity: 128]: "ooo_commit_rob" {
 
 Plain containers (`$arr`, `$buf`, `$list`, `$queue`, `$dict`) can be upgraded transparently at declaration or usage sites by stacking `$@` decorators from `$std::routines` (`BoundedMpmcChanRing`, `ChaseLevWorkStealingDeque`, `CachePaddedWorkerSlotArray`, `SuperscalarReorderBuffer`), preserving `$borrow_checker` ownership while enabling multi-worker lock-free access.
 
+## 12.1 Decorator Selection Table
+
+| Decorator | Container it upgrades | Guarantee added | Execution class of the operations | Pick when |
+| :--- | :--- | :--- | :--- | :--- |
+| `BoundedMpmcChanRing` | `$queue`, `$buf` ring | bounded multi-producer multi-consumer FIFO; full = `try_push` returns `false`, `push` parks only the calling routine | ASYNC (a parked push completes via `$intr`) | many routines feed many workers; back-pressure wanted |
+| `ChaseLevWorkStealingDeque` | `$list`/`$arr` used as a task deque | owner pushes/pops the bottom lock-free; thieves steal the top | COMPUTE (steal races resolve by one atomic compare-exchange) | fork-join work pools |
+| `CachePaddedWorkerSlotArray` | `Arr[T:N]` of per-worker counters/slots | each slot padded to `align` bytes (cache line 64 on x86-64, 128 on Apple/POWER-class) so workers never false-share | COMPUTE | per-worker statistics, per-core accumulators |
+| `SuperscalarReorderBuffer` | `$buf` of in-flight records | out-of-order completion, in-order retirement of up to `$commit_width` entries (Section 11) | COMPUTE | emulating or scheduling pipelined units |
+
+Rules: (1) decorators stack bottom-up (the one nearest the declaration is applied first, as in [`containers-and-constants.md`](containers-and-constants.md) Section 12.2); (2) the decorated declaration keeps its owner (`$own`) and its borrow rules: lending a `&` view of a ring never exposes the producer/consumer cursors; (3) a decorator that cannot be satisfied for the element type (non-`$sync` element across threads, element wider than the slot) is a compile-time error, never a silent downgrade; (4) decoration changes only synchronization and layout, not element semantics, so removing a decorator from single-threaded code never changes results.
+
+```vetra
+$struct: TaskPacket { $field: u64 id; $field: u32 priority; }
+
+$@ BoundedMpmcChanRing(capacity <- 1024)
+$own $queue[TaskPacket] ingress <- $queue:new();
+
+$@ CachePaddedWorkerSlotArray(align <- 64)
+$own Arr[u64:16] processed_per_worker;
+
+$async $fn:"submit"(TaskPacket t) -> $handle[Result[$void, ChanError]] {
+    # ASYNC: parks only this routine when the ring is full.
+    $ret ingress.push(t);
+}
+```
+
+> **PENDING CONVENTION (R2-A2-12)**: the four decorator names are specified in [`std-routines-library.md`](../std/core/std-routines-library.md); the exact `ChanError` type returned by a decorated `push` and the 128-byte alignment choice on non-x86 targets are proposals pending that library's registry rows.
+
 ---
 
 # 12A. FORMAL BUFFER, REGISTER & TIERED `$vmem` LIFECYCLE STATE MACHINE (`$stmac`)

@@ -894,6 +894,37 @@ $test: "token_expires_after_ttl" {
 ## 13.2 Mutation testing
 `vetra test --mutate` applies small semantic mutations to the code under test and checks that at least one test fails ("kills" the mutant). Operators: relational (`<`->`<=`, `==`->`!=`), arithmetic (`+`<->`-`, `*`<->`/`), boolean (`&&`<->`||`, negate guard), constant (`n`->`n+1`, `0`->`1`), statement deletion, `$ret` value replacement (`Default`), `$match` arm removal, bound off-by-one. Mutants are generated on VIR with a source map back to spans, run in parallel shards (each mutant executes only tests whose coverage includes the mutated line, from the coverage map), and reported as *mutation score* = killed / (total - equivalent-suspected - timeouts counted as killed). Equivalent mutants cannot be decided in general: the report lists survivors for review; `@no_mutate` excludes an item. Output formats: `json`, `html`, `stryker` (mutation-testing-report-schema). Execution class: ASYNC; wall-clock cost `O(mutants * affected tests)`, so `--mutate --since=<git-ref>` restricts to changed lines (PIT `scmMutationCoverage`, `cargo-mutants --in-diff`).
 
+## 13.3 Coverage Merge and Mutation Gate: Worked Example
+
+Each test worker owns a private counter table (`$tier0_cache`, no sharing, no atomics on the hot path); at worker exit the tables are summed into one `.vcov` per codegen unit by a single reducer routine (`ASYNC`; the final report write is the only strict-durability fence). Branch coverage merges by adding counters of identical `(unit_hash, region_id)`; a region whose unit hash changed between runs is dropped from the merge with a warning so stale counters never inflate coverage.
+
+```vetra
+$fn:"clamp_percent"(i32 v) -> i32 {
+    $if (v < 0) { $ret 0; }
+    $if (v > 100) { $ret 100; }
+    $ret v;
+}
+
+$test: "clamp_percent_edges" {
+    assert_eq(clamp_percent(-1), 0);
+    assert_eq(clamp_percent(0), 0);
+    assert_eq(clamp_percent(100), 100);
+    assert_eq(clamp_percent(101), 100);
+}
+```
+
+Running `vetra test --coverage=branch --coverage-min=branch:100` over the module above covers every branch arm (`v < 0` taken and not taken, `v > 100` taken and not taken). Under `vetra test --mutate` the relational mutants `v < 0` -> `v <= 0` and `v > 100` -> `v >= 100` are both killed by the boundary inputs `0` and `100`; deleting the `-1` assertion would let the first mutant survive and the mutation score drops below 1.0 because the survivor list then contains that mutant, which is exactly the review signal the survivor list exists to give.
+
+| Report field | Meaning | Gate flag | Exit code |
+| :--- | :--- | :--- | :--- |
+| `line_pct`, `branch_pct`, `stmac_pct`, `region_pct` | covered / total for each kind | `--coverage-min=line:90,branch:80` | `4` below floor |
+| `mutation_score` | killed / (total - equivalent-suspected) | `--mutation-min=0.8` (see PENDING note) | `4` below floor |
+| `survivors[]` | span, operator, original, mutant | none (informational) | n/a |
+
+> **PENDING CONVENTION (R2-B4-20)**: `--mutation-min` is a proposed CLI flag mirroring `--coverage-min`; the CLI document does not list it yet.
+
+| `timeouts` | mutants whose run exceeded `3x` baseline test time, counted as killed | none | n/a |
+
 ---
 
 # 14. TEST-TIME SANITIZERS & INSTRUMENTATION
@@ -946,7 +977,7 @@ CI contract: exit codes `0` all passed, `4` any failure/timeout/regression/sanit
 
 # 17. ERROR BAND `TestError` (`E9202..E9219`)
 
-> **PENDING CONVENTION (R2-B4-02)**: the registry reserves `E9200`-`E9299` for the four toolchain engines and fixes `E9201` = `ERR_TEST_INVALID_TOLERANCE`, but allocates no per-enum slots. `E9201` is a registry-reserved *legacy numeric* code (`ERR_TEST_INVALID_TOLERANCE`, emitted by `assert_close`, Section 9.2.1) and stays outside the enum; this document claims `E9202..E9219` for `TestError` (18 codes, 15 variants used); the compiler (`CompileError`) claims `E9220..E9229` in [`compilation-engine.md`](compilation-engine.md). Controller to confirm in registry Section 8.12. See `gaps/B4.md`.
+> **Registry**: §8.12 allocates `TestError` `E9202..E9219` and `CompileError` `E9220..E9229` inside the toolchain band `E9200`-`E9299`. `E9201` = `ERR_TEST_INVALID_TOLERANCE` is a registry-reserved *legacy numeric* code (emitted by `assert_close`, Section 9.2.1) and stays outside the enum; `TestError` uses 18 codes, 15 variants used. See `gaps/B4.md`.
 
 ```vetra
 @error_band("E9202..E9219")
@@ -1008,6 +1039,19 @@ $enum: TestError : uint16 {
 # 19. UPSTREAM COVERAGE SUMMARY
 
 The per-item triage of upstream test facilities (gtest/gmock, Catch2, doctest, Unity, CTest; JUnit 5, TestNG, AssertJ, Mockito, JMH, jqwik, PIT, JaCoCo; unittest, pytest, hypothesis, coverage.py, mutmut, `timeit`; libtest, criterion, proptest, insta, cargo-fuzz, loom, Kani, cargo-mutants, llvm-cov; libFuzzer, AFL++, Honggfuzz, Jazzer, Atheris; ASan/UBSan/TSan/MSan/LSan/CFI/MTE; Z3, CVC5, CBMC, Frama-C) is recorded in the coverage ledger `ledgers/engines__testing-and-benchmarking.md` of the round-2 working set. Items without a Vetra counterpart: gtest global environments (replaced by `$once`), `setjmp/longjmp`-based frameworks, JUnit reflection discovery, Python import-hook assertion rewriting (replaced by compile-time span capture in assertions), JMH forked-JVM warmup (no JIT warmup: the AOT/JIT tiers of Vetra are measured with `--jit-warmup` only for JIT-compiled `$translate` bridges).
+
+## 19.1 Upstream Facility Families and Vetra Mapping (summary)
+
+| Upstream family | Representative tools | Vetra counterpart | Section |
+| :--- | :--- | :--- | :--- |
+| Unit frameworks | gtest, Catch2, JUnit 5, unittest, pytest, libtest | `$test` + `assert_*`, `@ignore` / `@should_panic` / `@timeout` / `@tags` | 1 |
+| Mocking | gmock, Mockito, `unittest.mock`, mockall | test doubles, clock and entropy injection | 12 |
+| Property / fuzz | proptest, Hypothesis, jqwik, libFuzzer, AFL++, cargo-fuzz | `Gen[T]` + shrinking, `$fuzz` | 10, 14 |
+| Benchmarks | Criterion, JMH, `timeit`, Google Benchmark | `$bench` + `black_box`, `$measure` | 6.2 |
+| Coverage / mutation | llvm-cov, JaCoCo, coverage.py, PIT, cargo-mutants, mutmut | `--coverage`, `--mutate` | 13 |
+| Sanitizers | ASan, UBSan, TSan, MSan, LSan | `--sanitize=...` test profile | 14 |
+| Formal | Z3, CVC5, CBMC, Frama-C, Kani | `$verify`, `@requires` | 4, 6.3 |
+| Concurrency | loom, Java Pathfinder, TSan schedules | `$test_concurrent` | 6.1 |
 
 ---
 

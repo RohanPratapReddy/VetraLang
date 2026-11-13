@@ -2,7 +2,7 @@
 
 - **NOTE**: Member #7 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::combinatorics_prob` (complete **`scipy.stats`** parity) and `$std::advmath::cluster` (complete **`scipy.cluster`** `vq` & `hierarchy` parity), pairing directly with `<random>` PRNG hardware engines in [`$std::numerics`](std-numerics-library.md) and [`$std::linalg::random`](std-matrix-tensor-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (execution model)**: counting, density/CDF/quantile evaluation, descriptive statistics and closed-form tests are pure computation: **INLINE** (no `$handle`, never blocks). Long-running or data-parallel operations (`sample_mcmc_nuts`, `bootstrap`, `permutation_test`, `monte_carlo_test`, `fit` by numerical MLE, `kmeans`, `linkage`, `GaussianMixtureKernel` EM loops, `iter_*` over more than `2^20` items) have an `_async` form returning `$handle[Result[T, CombinatoricsProbError]]`; completion arrives through `$intr`/`$intr_cycle` and is cancellable through a `CancelToken`. Nothing in this document is a SYNC-GATE.
+- **NOTE (execution model)**: counting, density/CDF/quantile evaluation, descriptive statistics and closed-form tests are pure computation: **COMPUTE** (no `$handle`, never blocks). Long-running or data-parallel operations (`sample_mcmc_nuts`, `bootstrap`, `permutation_test`, `monte_carlo_test`, `fit` by numerical MLE, `kmeans`, `linkage`, `GaussianMixtureKernel` EM loops, `iter_*` over more than `2^20` items) have an `_async` form returning `$handle[Result[T, CombinatoricsProbError]]`; completion arrives through `$intr`/`$intr_cycle` and is cancellable through a `CancelToken`. Nothing in this document is a SYNC-GATE.
 
 ## Table of Contents
 
@@ -101,7 +101,7 @@ $cls: "CombinatoricsChecked" {
 
 ## 1.4 Iteration, ranking and execution class
 
-`next_permutation` is Narayana's algorithm (the C++ `std::next_permutation` contract: rearranges to the lexicographically next permutation and returns `false`, leaving the sequence sorted ascending, when none exists). `iter_permutations(items, r)` yields `r`-permutations in lexicographic index order (`itertools.permutations` order); `iter_combinations` yields `itertools.combinations` / `combinations_with_replacement` order. The Heap and Steinhaus–Johnson–Trotter generators yield adjacent-transposition order and are selected by `PermutationOrder::{Lexicographic, Heap, SteinhausJohnsonTrotter, MinimalChange}` through `iter_permutations_ordered`. All generators are lazy `$iter[...]` (generators use `$yld`), allocate `O(r)` scratch, and are INLINE; to feed a `$worker_pool`, split the lexicographic rank space `[0, n!)` into chunks with `nth_permutation(rank)`.
+`next_permutation` is Narayana's algorithm (the C++ `std::next_permutation` contract: rearranges to the lexicographically next permutation and returns `false`, leaving the sequence sorted ascending, when none exists). `iter_permutations(items, r)` yields `r`-permutations in lexicographic index order (`itertools.permutations` order); `iter_combinations` yields `itertools.combinations` / `combinations_with_replacement` order. The Heap and Steinhaus–Johnson–Trotter generators yield adjacent-transposition order and are selected by `PermutationOrder::{Lexicographic, Heap, SteinhausJohnsonTrotter, MinimalChange}` through `iter_permutations_ordered`. All generators are lazy `$iter[...]` (generators use `$yld`), allocate `O(r)` scratch, and are COMPUTE; to feed a `$worker_pool`, split the lexicographic rank space `[0, n!)` into chunks with `nth_permutation(rank)`.
 
 # 2. PROBABILITY CALCULUS, BAYESIAN INFERENCE, DISTRIBUTIONS & MARKOV CHAINS (`ProbabilitySuite`)
 
@@ -110,7 +110,7 @@ $cls: "CombinatoricsChecked" {
 - **Information & Distance Metrics**: Shannon Entropy $H(X)$, Joint/Conditional Entropy, Mutual Information $I(X;Y)$, **Kullback–Leibler Divergence** $D_{\text{KL}}(P \| Q)$, **Jensen–Shannon Distance**, and Bhattacharyya / Total Variation distance.
 - **Probability Concentration Inequalities**: Exact analytical tail bounds via **Markov**, **Chebyshev**, **Chernoff**, and **Hoeffding** inequalities, plus Law of Large Numbers (LLN) & Berry–Esseen Central Limit Theorem (CLT) error bounds!
 
-Exact formulas used by `ProbabilitySuite` (all INLINE, `float64`):
+Exact formulas used by `ProbabilitySuite` (all COMPUTE, `float64`):
 
 | Method | Definition | Edge behaviour |
 | :--- | :--- | :--- |
@@ -455,7 +455,7 @@ $struct: ConvergenceDiagnostics {
 
 `sample_mcmc_nuts(log_posterior_fn, theta_init, num_draws, warmup)` keeps its positional form and runs `NutsConfig` defaults; `sample_mcmc_nuts_with(log_posterior_fn, theta_init, &NutsConfig)` and `sample_mcmc_nuts_async(...) -> $handle[Result[McmcChainSummary, CombinatoricsProbError]]` are the configurable/async forms. The gradient `grad log p` comes from the reverse-mode tape (`RevTape`) of `$std::tensor`/WUBE; a non-finite log density or gradient at `theta_init` returns `ERR_COMBINATORICS_PROB_MCMC_DIVERGENT_ENERGY_TRANSITION` immediately, while a divergent transition mid-run is counted in `divergent_transitions` and the transition is rejected (the chain continues). The leapfrog integrator is symplectic and reversible: `p <- p + (eps/2) grad(q); q <- q + eps M^-1 p; p <- p + (eps/2) grad(q)`. Memory: `posterior_draws` is `num_chains * num_draws * dim * 8 B` in `$tier2_dram`, written once.
 
-Closed-form test statistics (INLINE):
+Closed-form test statistics (COMPUTE):
 
 | Test | Statistic | Degrees of freedom / reference | Verified example |
 | :--- | :--- | :--- | :--- |
@@ -611,14 +611,14 @@ $test: "advmath_combinatorics_and_stats_smoke" {
 
 | API group | Class | Errors (`CombinatoricsProbError::`) | Memory / tier | Concurrency |
 | :--- | :--- | :--- | :--- | :--- |
-| `Combinatorics` counts, `*_checked`, `log_*` | INLINE | `ERR_..._FACTORIAL_OVERFLOW_U128`, `ERR_..._RANK_OUT_OF_RANGE`, `ERR_..._NOT_PRIME_MODULUS` | none (Pascal/Stirling rows `O(n)` scratch, `$tier0_cache`) | pure, `$sync` |
-| `iter_*`, `next_permutation` | INLINE lazy `$iter` | none (`r > n` yields an empty iterator) | `O(r)` | one iterator per routine |
-| `Distribution` / `RvContinuous` / `RvDiscrete` evaluation | INLINE | `ERR_..._INVALID_PARAMETER` (constructor), `NaN` for out-of-domain arguments | none; precomputed constants in the struct | pure |
-| `fit` / `fit_mle` | INLINE (closed form) or ASYNC (iterative) | `ERR_..._NO_CONVERGENCE`, `ERR_..._DEGENERATE_SAMPLE`, `ERR_..._EMPTY_INPUT` | `O(n)` | pure |
-| sampling (`rvs`) | INLINE per draw; ASYNC for bulk `n >= 2^20` | none | caller buffer | `&mut Rng` exclusive |
-| `HypothesisTestReport` closed-form tests | INLINE | `ERR_..._DEGENERATE_SAMPLE`, `ERR_..._DIM_MISMATCH`, `ERR_..._EMPTY_INPUT` | `O(n)` ranks/sorts | pure |
-| `bootstrap`, `permutation_test`, `monte_carlo_test`, `sample_mcmc_nuts*`, `kmeans`, `linkage` | ASYNC (`$handle`) when `n_resamples * n >= 2^22` else INLINE | adds `ERR_..._CANCELLED`, `ERR_..._MCMC_DIVERGENT_ENERGY_TRANSITION` | resample buffers `$tier2_dram`; `linkage` condensed matrix `n(n-1)/2 * 8 B` | lanes use `jumped()` RNG streams |
-| `GaussianKDE`, `QmcEngine` | INLINE (`evaluate` is `O(n m d)`; ASYNC above `2^26` kernel evaluations) | `ERR_..._SINGULAR_COVARIANCE` (KDE bandwidth) | dataset borrowed | `QmcEngine` is `&mut self` |
+| `Combinatorics` counts, `*_checked`, `log_*` | COMPUTE | `ERR_..._FACTORIAL_OVERFLOW_U128`, `ERR_..._RANK_OUT_OF_RANGE`, `ERR_..._NOT_PRIME_MODULUS` | none (Pascal/Stirling rows `O(n)` scratch, `$tier0_cache`) | pure, `$sync` |
+| `iter_*`, `next_permutation` | COMPUTE lazy `$iter` | none (`r > n` yields an empty iterator) | `O(r)` | one iterator per routine |
+| `Distribution` / `RvContinuous` / `RvDiscrete` evaluation | COMPUTE | `ERR_..._INVALID_PARAMETER` (constructor), `NaN` for out-of-domain arguments | none; precomputed constants in the struct | pure |
+| `fit` / `fit_mle` | COMPUTE (closed form) or ASYNC (iterative) | `ERR_..._NO_CONVERGENCE`, `ERR_..._DEGENERATE_SAMPLE`, `ERR_..._EMPTY_INPUT` | `O(n)` | pure |
+| sampling (`rvs`) | COMPUTE per draw; ASYNC for bulk `n >= 2^20` | none | caller buffer | `&mut Rng` exclusive |
+| `HypothesisTestReport` closed-form tests | COMPUTE | `ERR_..._DEGENERATE_SAMPLE`, `ERR_..._DIM_MISMATCH`, `ERR_..._EMPTY_INPUT` | `O(n)` ranks/sorts | pure |
+| `bootstrap`, `permutation_test`, `monte_carlo_test`, `sample_mcmc_nuts*`, `kmeans`, `linkage` | ASYNC (`$handle`) when `n_resamples * n >= 2^22` else COMPUTE | adds `ERR_..._CANCELLED`, `ERR_..._MCMC_DIVERGENT_ENERGY_TRANSITION` | resample buffers `$tier2_dram`; `linkage` condensed matrix `n(n-1)/2 * 8 B` | lanes use `jumped()` RNG streams |
+| `GaussianKDE`, `QmcEngine` | COMPUTE (`evaluate` is `O(n m d)`; ASYNC above `2^26` kernel evaluations) | `ERR_..._SINGULAR_COVARIANCE` (KDE bandwidth) | dataset borrowed | `QmcEngine` is `&mut self` |
 
 ## 5.4 Additional tests and benchmarks
 
@@ -639,18 +639,18 @@ $test: "advmath_combinatorics_exact_limits" {
 }
 
 $test: "advmath_distribution_moments_and_tests" {
-    assert_close(BinomialDist { n: 10u, p: 0.5 }.pmf(3u), 0.1171875, 1e-15);
-    assert_close(PoissonDist { lambda: 2.0 }.pmf(3u), 0.18044704431548356, 1e-15);
-    assert_close(NormalDist { mu: 0.0, sigma: 1.0 }.cdf(1.96), 0.9750021048517795, 1e-14);
-    assert_close(ProbabilitySuite::shannon_entropy(&[0.5, 0.25, 0.25], 2.0), 1.5, 1e-15);
-    assert_close(ProbabilitySuite::hoeffding_bound(100u, 0.1, 1.0), 0.2706705664732254, 1e-15);
-    assert_close(ProbabilitySuite::chebyshev_tail_bound(2.0), 0.25, 0.0);
+    assert_close(BinomialDist { n: 10u, p: 0.5 }.pmf(3u), 0.1171875, 1e-15, 1e-18);
+    assert_close(PoissonDist { lambda: 2.0 }.pmf(3u), 0.18044704431548356, 1e-15, 1e-18);
+    assert_close(NormalDist { mu: 0.0, sigma: 1.0 }.cdf(1.96), 0.9750021048517795, 1e-14, 1e-17);
+    assert_close(ProbabilitySuite::shannon_entropy(&[0.5, 0.25, 0.25], 2.0), 1.5, 1e-15, 1e-18);
+    assert_close(ProbabilitySuite::hoeffding_bound(100u, 0.1, 1.0), 0.2706705664732254, 1e-15, 1e-18);
+    assert_close(ProbabilitySuite::chebyshev_tail_bound(2.0), 0.25, 0.0, 1e-15);
     $var: MarkovChain mc <- MarkovChain::new(Mat::from([[0.9, 0.1], [0.5, 0.5]])).unwrap();
     $var: $arr[float64] pi <- mc.stationary_distribution().unwrap();
-    assert_close(pi[0], 5.0 / 6.0, 1e-12);
+    assert_close(pi[0], 5.0 / 6.0, 1e-12, 1e-15);
     $var: HypothesisTestReport w <- StatisticalInferenceEngine::welch_t_test(&WELCH_A, &WELCH_B);   # fixtures of 3.2
-    assert_close(w.test_statistic, -2.4554, 1e-4);
-    assert_close(w.degrees_of_freedom, 24.9885, 1e-4);
+    assert_close(w.test_statistic, -2.4554, 1e-4, 1e-7);
+    assert_close(w.degrees_of_freedom, 24.9885, 1e-4, 1e-7);
     assert_eq(MarkovChain::new(Mat::from([[0.9, 0.2], [0.5, 0.5]])).err().unwrap(), CombinatoricsProbError::ERR_COMBINATORICS_PROB_NON_STOCHASTIC_TRANSITION_ROW);
 }
 

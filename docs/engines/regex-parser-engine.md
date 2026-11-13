@@ -251,6 +251,59 @@ Incoming Sub-Target at State sj
 | **`SIME`** (Single Instruction Multiple Execution) | CPU AVX-512 / ARM SVE / GPU Warps | Primary parallel window ($k \le 64$ forks). Vector lanes execute bitmask match in lockstep. |
 | **`MIME`** (Multiple Instruction Multiple Execution) | Multi-Core CPU Threads / Thread Pool | Large windows ($k > 64$), complex nested sub-expressions, or active tail-subgraph fallbacks. |
 
+## 8.1 Dispatch Rule and Execution Classes
+
+The dispatcher picks the model per scan window, not per pattern. `lanes = hw_lanes(target)` is `64` byte lanes (AVX-512BW mask register), `32` (AVX2), `16` (NEON/SSE), scalable on SVE/RVV, and the warp/wavefront width (`32`/`64`) on GPU.
+
+| Condition (evaluated at window start) | Model | Why | Execution class |
+| :--- | :--- | :--- | :--- |
+| `k <= lanes` and all forks are byte-class transitions | `SIME` | one `vpshufb` nibble lookup (Teddy-style) or one table gather per lane | COMPUTE (no blocking; runs on the owning `$worker_pool` lane) |
+| `lanes < k <= 64`, uniform tail | `SIME` in `ceil(k / lanes)` passes | masks are combined with `kandq`/`and` before arbitration | COMPUTE |
+| `k > 64`, or any fork enters a tail-subgraph fallback | `MIME` | each fork group becomes one `$routine` on the `$worker_pool` | ASYNC (returns `$handle[Option[Match]]`, completes via `$intr_cycle`) |
+| GPU target and window `>= 1 MiB` | `SIME` on device | blocks of 128 threads, one warp per fork group | ASYNC (kernel launch + completion IRQ) |
+| Scalar-only target (`__comp_isa__` lacks SIMD) | scalar SIME emulation | SWAR over `u64` words, 8 lanes | COMPUTE |
+
+No step in either model is a SYNC-GATE except the winner publication of Section 9 (one atomic `cmpxchg`-class commit of the best fork index into the shared `ArbitrationCell`, in the `__pipeline__` slot-commit class). Both models produce bit-identical results (Section 20, determinism); `MIME` only changes who computes which fork.
+
+## 8.2 Upstream Parity
+
+| Upstream | Vectorisation strategy | Vetra counterpart |
+| :--- | :--- | :--- |
+| RE2 | no SIMD in the DFA loop; `memchr`-style literal prefilter; bit-state and NFA fallbacks | prefilter ladder of Section 17.1; `SIME` replaces the scalar DFA loop only for the divergence window |
+| Rust `regex` / `regex-automata` | Teddy (SSSE3/AVX2/NEON packed multi-literal) prefilter, `memchr` crate; lazy DFA is scalar | Teddy-class prefilter feeds the `SIME` window; lazy DFA is the `MIME` tail |
+| PCRE2 | JIT (SLJIT) emits native code per pattern, SIMD only for first-character search (`pcre2_jit_*`) | Tier-2/3 JIT of [`interpreter-engine.md`](interpreter-engine.md); Vetra additionally vectorises the fork wavefront |
+| Hyperscan/Vectorscan | bit-parallel NFA (Shift-And/LimEx), FDR/Teddy literal matchers, SIMD everywhere | the closest analogue of `SIME`; not a dependency |
+| Java `java.util.regex` | pure backtracking, no SIMD (JIT may auto-vectorise `indexOf` literal scans) | not provided; ReDoS interception of Section 14.5 replaces it |
+| Python `re` (sre) | backtracking bytecode interpreter; `memchr` for literal prefix | not provided |
+
+## 8.3 Worked Example: Choosing the Model and Pinning It in a Test
+
+```vetra
+$test: "sime_and_mime_agree_on_wide_alternation" {
+    # 96 alternatives sharing the prefix "id-": k = 96 > 64, so the engine must choose MIME.
+    $var: str alts <- "";
+    $var: u32 i <- 0u32;
+    while (i < 96u32) {
+        if (i > 0u32) { alts <- alts + "|"; }
+        alts <- alts + "a" + i.to_str();
+        i <- i + 1u32;
+    }
+    $own CompiledRegex re <- ($await regex_compile("id-(?:" + alts + ")", RegexFlags::DEFAULT, RegexLimits::default())).unwrap();
+    $var: str text <- "xx id-a95 yy id-a3";
+
+    $var: MatchPlan plan <- regex_plan(&re, text.len());               # pure query, no scan
+    assert_eq(plan.model, ExecModel::MIME);
+    assert_eq(plan.exec_class, ExecClass::ASYNC);
+
+    $var: Option[MatchSpan] mime_run <- regex_find(&re, &text);
+    $var: Option[MatchSpan] sime_ref <- regex_find_forced(&re, &text, ExecModel::SIME);   # scalar SIME emulation
+    assert_eq(mime_run, sime_ref);                                      # determinism across execution models
+    assert_eq(mime_run, Some(MatchSpan { start: 3u64, end: 9u64 }));    # "id-a95"
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-01)**: `MatchPlan`, `regex_plan`, `regex_find_forced`, `ExecModel` and `ExecClass` are proposed names for the plan-introspection and test-forcing surface of the engine; see gap entry R2-AFIX-01 in `gaps/R2A-fix.md`.
+
 ---
 
 # 9. OPTIMAL PATH SELECTION & GREEDY ARBITRATION
@@ -262,6 +315,42 @@ $$\text{Winning Fork} = \operatorname{argmax}_{i} (\text{Fork}_i.\text{matched\_
 
 ### Early Termination Pruning:
 If $\text{Fork}_0$ ($0$ left out) successfully reaches `$state_accept`, it is mathematically impossible for any other fork to yield a larger greedy match. All lower forks ($\text{Fork}_1 \dots \text{Fork}_{k-1}$) and any queued secondary fallback FSAs are cancelled immediately.
+
+## 9.1 Arbitration Protocol (Lock-Free)
+
+1. Every fork `i` owns a priority `p_i` (lower number = higher priority; Section 16.1) and, on reaching `$state_accept`, proposes `(p_i, end_i)`.
+2. Proposals are published into a single `ArbitrationCell { u64 best }` where `best = (p << 40) | end`; a proposal wins iff its packed value is numerically smaller (`p` dominates, `end` breaks no ties because priorities are unique per fork). Publication is a `fetch_min`-class CAS loop (`lock cmpxchg` on x86-64, `ldxr/stxr` or `casal`/`LSE` on AArch64); this is the single SYNC-GATE of the scan.
+3. After each publish the cell is read back: every fork with `p_j > p_best` is cancelled at its next lane-step boundary (cancellation is cooperative, a flag check per chunk, not a signal).
+4. When all forks have either rejected, been cancelled or proposed, `best` is final and the match is `[start, end)`; unmatched forks never touch capture slots, so captures are written once, by the winner only.
+
+Cost: `O(k)` CAS operations worst case (all forks accept in descending-priority order); in the typical greedy case `Fork_0` accepts first, so one CAS and `k-1` cancellations.
+
+## 9.2 Worked Trace: Lazy vs Greedy, Alternation Order
+
+| Pattern on `"aaab"` | Fork priorities | First fork to accept | Reported match |
+| :--- | :--- | :--- | :--- |
+| `a+b` | `Fork_0 = a(aa)b`, `Fork_1 = a(a)..`, ... (greedy: most consumption first) | `Fork_0` | `[0,4)` |
+| `a+?` | reversed: shortest first | `Fork_(k-1)` is promoted to priority 0 | `[0,1)` |
+| `a\|aa` | alternation order, not length | alt 0 | `[0,1)` (leftmost-first; with `LEFTMOST_LONGEST` -> `[0,2)`) |
+
+```vetra
+$test: "arbitration_follows_priority_not_length" {
+    $own CompiledRegex first <- regex_compile_const("a|aa", RegexFlags::DEFAULT);
+    $own CompiledRegex longest <- regex_compile_const("a|aa", RegexFlags::LEFTMOST_LONGEST);
+    $own CompiledRegex lazy <- regex_compile_const("a+?", RegexFlags::DEFAULT);
+    assert_eq(regex_find(&first, "aa"), Some(MatchSpan { start: 0u64, end: 1u64 }));
+    assert_eq(regex_find(&longest, "aa"), Some(MatchSpan { start: 0u64, end: 2u64 }));
+    assert_eq(regex_find(&lazy, "aaa"), Some(MatchSpan { start: 0u64, end: 1u64 }));
+}
+
+$bench: "arbitration_cas_cost" {
+    $measure: ["cas_per_match", "cancelled_forks", "ns_per_match"];
+    $own CompiledRegex re <- regex_compile_const("(?:[a-z]+|[a-z]+[0-9])+!", RegexFlags::DEFAULT);
+    $iter: regex_find(&re, "abc123 abc456 abc789!");
+}
+```
+
+Upstream parity: RE2/Rust `regex` implement leftmost-first by thread priority in the PikeVM (thread list order) rather than by CAS; PCRE2/Java/Python get it for free from backtracking order; POSIX leftmost-longest (RE2 `longest_match`, Rust `regex-automata` `MatchKind::All` + overlap) corresponds to `LEFTMOST_LONGEST`.
 
 ---
 
@@ -650,7 +739,7 @@ See Chapter 18 for `regex_compile`, `regex_is_match`, `regex_find`, `regex_captu
 
 ## 15.3 Error Codes, Edge Cases & Required Behavior
 
-1. **Invalid syntax (`ERR_RE_001` `PATTERN_SYNTAX_ERROR`)**: Unclosed `(`, `[`, invalid quantifier `{5,2}`, or dangling `\`, returns exact byte offset and diagnostic snippet at compile time (for `$const` patterns) or `Err` at runtime.
+1. **Invalid syntax (`ERR_RGX_PATTERN_SYNTAX`, std alias `ERR_RE_001` `PATTERN_SYNTAX_ERROR`)**: Unclosed `(`, `[`, invalid quantifier `{5,2}`, or dangling `\`, returns exact byte offset and diagnostic snippet at compile time (for `$const` patterns) or `Err` at runtime.
 2. **Empty pattern `""` or empty match**: Matches at index `0` (`[0, 0)`); `find_all` / `find_stream` MUST advance by at least 1 UTF-8 codepoint after a zero-width match to avoid infinite loops.
 3. **Catastrophic backtracking (`a+a+b`)**: Divergent greedy forks resolve in SIME parallel lanes; if divergence exceeds threshold, `AsyncRegexEngineFSM` engages `$state_aregex_sync_pikevm_fallback` (`O(N*M)` guaranteed).
 4. **Invalid UTF-8 in byte mode vs. text mode**: Text mode (`$str`) validates UTF-8 boundaries and never splits multi-byte codepoints; `RegexFlags::BYTES` allows arbitrary binary scanning.
@@ -708,7 +797,7 @@ The engine implements **leftmost-first** semantics (Perl, PCRE2, Python `re`, Ja
 - **Priority order**: every fork carries a priority vector. At a divergent state `s_j` with a greedy quantifier, `Fork_0` (consumes the most tokens) has the highest priority and `Fork_{k-1}` the lowest; for a lazy quantifier (`*?`, `+?`, `??`, `{n,m}?`) the order is reversed. Alternation `a|b` orders `a` before `b`. Nested divergent states concatenate their indices lexicographically.
 - **Winner rule**: the winning fork is the **highest-priority fork that reaches `$state_accept`**. For a single greedy quantifier this coincides with the formula of Section 9 (`argmax matched_count`), and the early-termination pruning rule (`Fork_0` accepts => cancel all lower forks) is exactly "the highest-priority fork accepted". With lazy quantifiers or nested alternations the generalised rule above applies; it is what the PikeVM fallback computes by thread-list order, so both engines return identical captures.
 - **Capture semantics**: captures record the last iteration of a repeated group (`(a|b)+` on `"ab"` captures `"b"`), unmatched groups are `None`, offsets are UTF-8 byte offsets on code point boundaries.
-- **Empty matches**: `find_iter` advances by one scalar value after an empty match; an empty match immediately after a non-empty match at the same position is skipped (Rust/Python 3.7+ behaviour).
+- **Empty matches**: `find_iter` advances by one scalar value after an empty match; an empty match immediately after a non-empty match at the same position is skipped (Rust `regex` / RE2 behaviour). Python 3.7+ `re.finditer` and Java `Matcher.find` do the opposite and *report* an empty match adjacent to the previous non-empty match (`re.sub("x*", "-", "abxd")` -> `"-a-b--d-"`); the Vetra engine follows the Rust rule, so a migration from Python/Java must account for this difference (see the cross-language table).
 
 ## 16.2 Supported Syntax
 
@@ -719,7 +808,7 @@ The engine implements **leftmost-first** semantics (Perl, PCRE2, Python `re`, Ja
 | Perl classes | `\d \D \w \W \s \S \h \R \N` | yes (Unicode-aware unless `ASCII_ONLY`) | yes | `\R` = any line break sequence |
 | Unicode properties | `\p{L}`, `\p{Greek}`, `\p{Script=Latin}`, `\p{Nd}`, `\P{..}` | yes | yes | tables from `$std::strings` UCD |
 | Anchors | `^ $ \A \z \Z \b \B \G` | yes (`\G` search-start only) | yes | `\b` is Unicode word boundary by default |
-| Quantifiers greedy | `* + ? {n} {n,} {n,m}` | yes | yes | counted repetition compiled by state expansion, capped by `10_000` states (`ERR_RE_007`) |
+| Quantifiers greedy | `* + ? {n} {n,} {n,m}` | yes | yes | counted repetition compiled by state expansion, capped by `10_000` states (`ERR_RGX_SIZE_LIMIT`, std alias `ERR_RE_007`) |
 | Quantifiers lazy | `*? +? ?? {n,m}?` | yes | yes | reverses fork priority (Section 16.1) |
 | Quantifiers possessive / atomic groups | `*+ ++ ?+`, `(?>...)` | no (`ERR_RGX_UNSUPPORTED_FEATURE`) | yes | not regular in the leftmost-first capture model; RE2/Rust reject too |
 | Groups | `(..)`, `(?:..)`, `(?P<n>..)`, `(?<n>..)`, `(?'n'..)` | yes | yes | all three named-group spellings accepted |
@@ -814,14 +903,14 @@ $async $fn:"regex_find_stream"($ref CompiledRegex re, $ref Stream[uint8] chunks)
 | `regex_find_stream` | `ASYNC` | `O(N)` streaming | async-safe | retains only the boundary window |
 | `regex_replace`/`split` | pure-local | `O(N + out)` | thread-safe | allocates the result once, capacity estimated from match count |
 
-- **Replacement syntax**: `$0`/`$1`/`${name}`, `$$` literal; an unknown group is `ERR_RE_004`. **Limits**: pattern length `<= size_limit`, nesting `<= nest_limit` (`ERR_RGX_NEST_LIMIT`), counted repetition `<= 1000` unless the expanded state count stays below `10_000`; exceeding `size_limit` is `ERR_RGX_SIZE_LIMIT`.
+- **Replacement syntax**: `$0`/`$1`/`${name}`, `$$` literal; an unknown group is `ERR_RE_004` (std-facade-only condition raised by `sub`/`expand`, no engine member). **Limits**: pattern length `<= size_limit`, nesting `<= nest_limit` (`ERR_RGX_NEST_LIMIT`), counted repetition `<= 1000` unless the expanded state count stays below `10_000`; exceeding `size_limit` is `ERR_RGX_SIZE_LIMIT`.
 - **Thread-local scratch**: `Cache` objects (lazy-DFA state, PikeVM thread lists) are pooled per `CompiledRegex` and checked out lock-free; a `$worker_pool` of `N` workers holds at most `N` caches.
 
 # 19. REGEX ENGINE ERROR REGISTRY (`RegexEngineError`)
 
-User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §15.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row pending, gap `R2-B2-01`). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code; `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
+User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §15.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row in error-handling §8.12). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code. **Prefix rule**: `ERR_RGX_*` is the real prefix of every engine enum member below; `ERR_RE_*` are retained only as *std-level aliases* (the alias table below gives the one-to-one mapping, and `from_engine` maps in both directions); `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
 
-> **PENDING CONVENTION (R2-B2-01)**: `RegexEngineError` -> `E9290..E9299` has no row in §8.12 of the error registry yet (TOOLCHAIN block).
+> **Registry**: `RegexEngineError` -> `E9290..E9299` has its row in §8.12 of the error registry (toolchain block).
 
 ```vetra
 @error_band("E9290..E9299")
@@ -834,17 +923,19 @@ $enum: RegexEngineError : u16 {
     ERR_RGX_STREAM_WINDOW_OVERFLOW,     # E9295
     ERR_RGX_SET_TOO_LARGE,              # E9296
     ERR_RGX_LOOKBEHIND_UNBOUNDED,       # E9297
-    ERR_RGX_CANCELLED                   # E9298
+    ERR_RGX_CANCELLED,                  # E9298
+    ERR_RGX_PATTERN_SYNTAX              # E9299: parser rejected the pattern (byte offset + snippet); std alias ERR_RE_001
 }
 ```
 
 | Std id (`std-regex-library.md`) | Engine counterpart | Mapping |
 | :--- | :--- | :--- |
-| `ERR_RE_001` `PATTERN_SYNTAX_ERROR` | parser | exact byte offset + snippet |
+| `ERR_RE_001` `PATTERN_SYNTAX_ERROR` | `ERR_RGX_PATTERN_SYNTAX` (E9299) | exact byte offset + snippet |
 | `ERR_RE_003` `DFA_STATE_LIMIT_EXCEEDED` | lazy-DFA cache | engine falls back to PikeVM first; error only if `size_limit` is also exceeded (`ERR_RGX_SIZE_LIMIT`) |
 | `ERR_RE_005` `BACKREF_DEPTH_EXCEEDED` | bounded backtracker | `ERR_RGX_STEP_BUDGET_EXCEEDED` is reported instead when the budget, not the depth, triggers |
 | `ERR_RE_006` `INVALID_UTF8_INPUT` | text-mode scan | byte mode (`BYTES`) never raises it |
-| `ERR_RE_007` `QUANTIFIER_OVERFLOW` | counted-repetition expander | `{n,m}` above `10_000` states |
+| `ERR_RE_007` `QUANTIFIER_OVERFLOW` | `ERR_RGX_SIZE_LIMIT` (E9293) | `{n,m}` above `10_000` states |
+| `ERR_RE_002` `CONFLICTING_FLAGS`, `ERR_RE_004` `INVALID_CAPTURE_GROUP`, `ERR_RE_008` `GREP_FILE_OR_MMAP_ERROR` | none (std facade only) | raised by `RegexBuilder`, `sub`, and `GrepEngine`; never produced by the matching engines |
 
 # 20. DIVERGENT-ENGINE CONTRACTS AND ALGORITHMIC NOTES
 

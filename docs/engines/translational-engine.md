@@ -26,7 +26,8 @@
 16. Store interoperability, error band `TranslateError` & end-to-end example
 17. Hyper-async polyglot FFI with minimal sync gates
 18. Reference supplement: contracts, ABI safety, edge cases, parity, migration table
-19. Cross-links
+19. Translation-toolchain parity & conformance tests
+20. Cross-links
 
 ---
 
@@ -1304,5 +1305,56 @@ The item-level triage of FFI/interop surfaces (CPython C-API, PEP 3118/384/489/5
 
 ---
 
-# 19. CROSS-LINKS
+# 19. TRANSLATION-TOOLCHAIN PARITY & CONFORMANCE TESTS
+
+## 19.1 Which Upstream Tool Each Pipeline Stage Replaces or Drives
+
+| Translational stage | Upstream tool(s) it drives or mirrors | Relationship |
+| :--- | :--- | :--- |
+| C / C++ header ingestion | `clang -Xclang -ast-dump=json`, libclang (`clang_parseTranslationUnit`), `bindgen` (libclang based), `cbindgen` | the engine invokes `clang` as a child process (ASYNC) and reads the JSON/AST; layout (`sizeof`/`offsetof`/bit-fields) is taken from clang, never recomputed (`ERR_TRN_ABI_LAYOUT_MISMATCH` on disagreement) |
+| C / C++ code generation | `clang -O3 -c` / `gcc -O3 -c`, driver phases preprocess -> compile -> assemble -> link (`-E`, `-S`, `-c`) | mode B drives the clang driver with `-fPIC -fvisibility=hidden -ffunction-sections`; `--target` mirrors `-target <triple>`; `-fno-strict-aliasing` is *not* assumed |
+| Rust ingestion / codegen | `rustc --emit=obj,metadata`, `cargo rustc`, `cbindgen` | `cdylib` with `extern "C"` only; no Rust ABI is relied on (unstable) |
+| LLVM bitcode path (`TranslateTargetLang::LlvmBitcode`) | `llvm-as`, `llvm-dis`, `opt`, `llc`, `llvm-link`, `lld` | emission of `.bc` is checked with the bitcode verifier equivalent (`opt -verify`); linking uses the host `lld`/`ld` via the CLI `vetra build` |
+| GPU (CUDA / Triton / SPIR-V) | `nvcc`/`nvrtc`, `clang -x cuda`, `ptxas`, `spirv-cross`, `spirv-opt` | per-device JIT through the accelerator runtimes of [`tensor-engine.md`](tensor-engine.md) |
+| Python bridge | `python3-config --includes --ldflags`, `Py_Initialize`/`Py_FinalizeEx`, PEP 489 multi-phase init | the version check is `ERR_TRN_RUNTIME_VERSION` |
+| WASM | `clang --target=wasm32-wasip1`, `wasm-ld`, `wasm-opt` | capability-restricted instantiation (`ERR_TRN_SANDBOX_VIOLATION`) |
+| Source-to-source (foreign -> foreign) | c2rust, `cxx`/`autocxx`, Emscripten, `cgo`, Cython | goes through VIR; differential testing replaces trust (Section 15.3) |
+
+Driver-flag parity (informational): `-E` (preprocess only) maps to `vetra translate --stop-after=ingest`, `-S` to `--emit=asm`, `-c` to `--emit=obj`, `-###` (print commands) to `vetra translate --dry-run --verbose`, `-save-temps` to `--keep-intermediates`, and `-MD -MF` dependency files to the manifest of the cache entry. These CLI spellings are proposed (see below).
+
+> **PENDING CONVENTION (R2-AFIX-05)**: the `vetra translate` subcommand and its flags `--stop-after`, `--emit`, `--dry-run`, `--keep-intermediates` are not defined in [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md); the driver-flag mapping above documents the proposed form only.
+
+## 19.2 Conformance Tests
+
+```vetra
+$test: "translate_c_header_layout_matches_clang" {
+    # struct { uint8_t tag; uint32_t value; } has sizeof 8, offsetof(value) 4 on every LP64 / LLP64 target.
+    $var: ImportInfo info <- translate_inspect_header("tests/data/tag_value.h", "c")?;
+    $var: StructLayout l <- info.struct_layout("tag_value")?;
+    assert_eq(l.size, 8u64);
+    assert_eq(l.align, 4u64);
+    assert_eq(l.offset_of("value")?, 4u64);
+}
+
+$test: "translate_python_to_rust_checksum_equivalent" {
+    $var: CrossConvertOptions o <- CrossConvertOptions { src_lang: "python", dst_lang: TranslateTargetLang::Rust,
+                                                          verify_equivalence: true, verify_cases: 2_000 };
+    $var: str py <- "def crc(b):\n    c = 0xFFFFFFFF\n    for x in b:\n        c ^= x\n        for _ in range(8):\n            c = (c >> 1) ^ (0xEDB88320 & -(c & 1))\n    return c ^ 0xFFFFFFFF\n";
+    $var: str rs <- translate_source(py, &o)?;
+    assert(verify_translation_equivalence(py, rs, "python", "rust")?);
+    # The CRC-32 check value of "123456789" is 0xCBF43926 in both languages.
+}
+
+$test: "translate_unrepresentable_is_strict_error" {
+    $var: CrossConvertOptions o <- CrossConvertOptions { src_lang: "python", dst_lang: TranslateTargetLang::C23, strict: true };
+    $var: Result[str, TranslateError] r <- translate_source("def f(x): return eval(x)\n", &o);
+    assert_eq(r.err().unwrap(), TranslateError::ERR_TRN_UNREPRESENTABLE);
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-06)**: `translate_inspect_header`, `ImportInfo` and `StructLayout.offset_of` are proposed introspection helpers; Section 18.2 lists only the import/translate entry points.
+
+Upstream parity: LLVM's `llvm-lit`/FileCheck (golden-output tests), Clang's `-fsyntax-only` AST tests, rustc `ui` tests, Python `ctypes.sizeof/alignment` struct assertions and `cffi.verify()` layout verification are the practices these tests mirror.
+
+# 20. CROSS-LINKS
 [`compilation-engine.md`](compilation-engine.md) · [`memory-safety.md`](memory-safety.md) · [`tensor-engine.md`](tensor-engine.md) · [`security-and-cryptography.md`](security-and-cryptography.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`database-engine.md`](database-engine.md) · [`../conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) · [`../cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md)

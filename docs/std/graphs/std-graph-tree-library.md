@@ -15,6 +15,24 @@
 
 ---
 
+## Table of contents
+
+1. Package Architecture & Sub-Namespace Layout
+2. Core Graph, Multigraph, Dag, Bipartite, Hypergraph & Property Containers
+3. HIGH-SPEED CSR, PACKED-MEMORY DYNAMIC CSR & BIT-MATRIX STORES (`$std::graph::store`)
+4. ZERO-COPY GRAPH & TREE VIEWS (`$std::graph::view`)
+5. EXHAUSTIVE GRAPH & TREE STORE / FILE / WIRE FORMATS (`$std::graph::io` & `$std::tree::io`)
+6. COMPLETE CORE CONTRACT: `GraphCore` TRAIT, ATTRIBUTE VIEWS & SHARED METHOD SURFACE
+7. GRAPH OPERATORS, PRODUCTS, RELABELING, CONTRACTION & CONVERSIONS (`$std::graph::ops`, `$std::graph::convert`)
+8. Additional Stores, Node Order, Property Maps & External-Library Mapping
+9. EXECUTION MODEL, ERRORS (`GraphStoreError`, `E8160..E8179`) & LEGACY CODE MAP
+10. VETRA `$vmem` TIER OPTIMIZATION MATRIX FOR GRAPHS & TREES
+11. FORMAL STATE MACHINE (`$stmac`): GRAPH STORE LIFECYCLE (`graph_storage_lifecycle_fsm`)
+12. COMPLETE EXPORT DECLARATIONS (`$export`) & WORKED EXAMPLE
+13. Reference Addendum: Api Contracts, Parity Map, Edge Cases & Test Guidance
+
+---
+
 # 1. PACKAGE ARCHITECTURE & SUB-NAMESPACE LAYOUT
 
 | Namespace / Alias | Scope | Primary Containers / Capabilities | Hardware / `$vmem` Tier |
@@ -261,7 +279,7 @@ $fn: "condensation_dag"[V, E](&DiGraph[V, E] g) -> DAG[u64, f64]; # Collapses ev
 
 Every format includes streaming parsers (zero unbounded memory spikes) and strict security validation (`GraphFormatParseError` / `TreeSerializationError`, XXE lockouts via `$std::$file::markup`).
 
-## 1. Format Matrix
+## 5.1 Format Matrix
 
 | Format | Extensions | Schema / Features | Backing Codec | Complexity |
 | :--- | :--- | :--- | :--- | :--- |
@@ -279,7 +297,7 @@ Every format includes streaming parsers (zero unbounded memory spikes) and stric
 | **Newick / NHX / NEXUS / PhyloXML** | `.nwk`, `.nhx`, `.nex`, `.xml` | Phylogenetic trees, branch lengths, bootstrap confidence, `[&&NHX:...]` | Native stack / StAX | **$O(N)$ linear** |
 | **Lisp S-Expr & Merkle CBOR** | `.sexp`, `.cbor` | AST/RoseTree bracketed trees & verifiable Merkle inclusion proofs | Native / `$std::encoding` | $O(N)$ / $O(\log N)$ proof |
 
-## 2. Reader & Writer Signatures (`$std::graph::io` & `$std::tree::io`)
+## 5.2 Reader & Writer Signatures (`$std::graph::io` & `$std::tree::io`)
 
 ```vetra
 $enum: JsonGraphSchema : u8 { NodeLink = 0, Adjacency = 1, Cytoscape = 2, Jit = 3, TreeData = 4 }
@@ -338,7 +356,7 @@ $cls: "TreeIo" {
 }
 ```
 
-## 3. Additional Formats, Reader Contracts & Streaming Rules
+## 5.3 Additional Formats, Reader Contracts & Streaming Rules
 
 ```vetra
 $enum: Graph6Variant : u8 { Graph6 = 0, Sparse6 = 1, Digraph6 = 2 }

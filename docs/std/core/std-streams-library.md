@@ -622,7 +622,7 @@ $fn:"copy_stream"(&mut IStream src, &mut OStream dst, u64 buf_bytes <- 65536) ->
 
 ## 10.2 Error enum `StreamError` (`E14220..E14239`)
 
-> **PENDING CONVENTION (R2-C2-01)**: the band `E14220..E14239` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12). Slots `E14230..E14239` are reserved.
+> **Registry note (was R2-C2-01)**: band `E14220..E14239` (`StreamError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E14220..E14239")

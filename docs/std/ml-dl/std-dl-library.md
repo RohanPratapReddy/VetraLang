@@ -401,7 +401,7 @@ $cls: "AutogradFunctional" {
 ## 2.1 Autograd engine API (`torch.autograd`, `tf.GradientTape` internals, `tf.custom_gradient`)
 
 ```vetra
-$enum: UnconnectedGradients { None, Zero, Raise }          # tf.UnconnectedGradients
+$enum: UnconnectedGradients { NoGradient, Zero, Raise }   # tf.UnconnectedGradients (NONE renamed NoGradient: `None` would shadow Option::None)
 
 $cls: "AutogradEngine" {
     $mtd: "backward"(&$arr[$preg[float32]] tensors, Option[&$arr[$preg[float32]]] grad_tensors <- None, bool retain_graph <- false, bool create_graph <- false, Option[&$arr[$param[float32]]] inputs <- None) -> $handle[Result[void, DlError]];
@@ -436,7 +436,7 @@ $cls: "ForwardAdLevel" {
 }
 $cls: "ForwardAccumulator" {                               # tf.autodiff.ForwardAccumulator
     $mtd: "new"(Any primals, Any tangents) -> ForwardAccumulator;
-    $mtd: "jvp"($self_ref, Any primals, UnconnectedGradients unconnected_gradients <- UnconnectedGradients::None) -> Any;
+    $mtd: "jvp"($self_ref, Any primals, UnconnectedGradients unconnected_gradients <- UnconnectedGradients::NoGradient) -> Any;
 }
 
 # Numerical gradient verification (torch.autograd.gradcheck / gradgradcheck)

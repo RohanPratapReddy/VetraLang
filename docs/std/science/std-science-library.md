@@ -105,7 +105,7 @@ $const: float64 R_GAS            <- 8.31446261815324;       # J/(mol*K) exact
 $const: float64 G_GRAV           <- 6.67430e-11;            # m^3/(kg*s^2)
 $const: float64 EPS0_VACUUM      <- 8.8541878188e-12;       # F/m
 $const: float64 MU0_VACUUM       <- 1.25663706127e-6;       # N/A^2
-$const: float64 K_COULOMB        <- 8.9875517923e9;         # N*m^2/C^2
+$const: float64 K_COULOMB        <- 8.9875517862e9;         # N*m^2/C^2
 $const: float64 M_ELECTRON       <- 9.1093837139e-31;       # kg
 $const: float64 M_PROTON         <- 1.67262192595e-27;      # kg
 $const: float64 STEFAN_BOLTZMANN <- 5.670374419e-8;         # W/(m^2*K^4)

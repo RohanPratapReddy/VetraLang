@@ -970,6 +970,41 @@ $pl: ($name <- "hetero_work_steal_pipeline"; $threading <- MIME; $pipelining <- 
 }
 ```
 
+## 14.2 Binding Modes of `$@` Execution Hooks
+
+| Tier / profile | Binding time | Mechanism | Cost when no hook is attached | Class of the binding step |
+| :--- | :--- | :--- | :--- | :--- |
+| Tier 0 (AST walk) / Tier 1 (bytecode) | first evaluation of the usage site | inline-cache slot holds `HookChain*` (null = none) | one load + not-taken branch | COMPUTE |
+| Tier 2 (template JIT) | at site compilation | patchable 5-byte nop (x86-64) / `nop` (AArch64), rewritten to a call on attach | 0 instructions retired (nop) | COMPUTE; the patch itself is a W^X flip, see [`interpreter-engine.md`](interpreter-engine.md) Section 12 |
+| Tier 3 (`$release` AOT/optimizing JIT) | compile time, only for symbols marked hookable | direct call to a generated wrapper; unmarked symbols are never instrumented | none (symbol has no probe) | COMPUTE |
+| Runtime attach/detach | `register_*` / `RemovableHandle.remove()` | publishes a new immutable `HookChain` with one release store; the old chain is retired through EBR | n/a | COMPUTE; no gate, readers never block |
+
+Every `$@` binding is *additive*: a decorated site is semantically the undecorated definition plus a chain of observers/wrappers, so removing all hooks restores the exact original machine code path (verified by the determinism test below). A hook that raises is isolated according to `HookErrorPolicy` of [`std-hooks-library.md`](../std/core/std-hooks-library.md) and never corrupts the decorated function.
+
+```vetra
+$test: "hook_attach_detach_is_semantics_preserving" {
+    $fn:"square"(i64 x) -> i64 { $ret x * x; }
+
+    $var: u64 calls <- 0u64;
+    $var: RemovableHandle h <- register_fn_hook("square", FnHookPoint::PreCall,
+        |ctx, args| { calls <- calls + 1u64; $ret None; }, HookPriority { level: 0 })?;
+    assert_eq(square(12i64), 144i64);
+    assert_eq(calls, 1u64);
+
+    h.remove();
+    assert_eq(square(12i64), 144i64);                 # chain retired, fast path restored
+    assert_eq(calls, 1u64);                           # hook no longer runs
+}
+
+$bench: "hook_probe_overhead" {
+    $measure: ["ipc", "branch_misses", "ns_per_call"];
+    # Compare the same loop with active_count == 0 and with one PreCall hook attached.
+    $iter: square(7i64);
+}
+```
+
+Upstream parity: CPython `sys.monitoring` (PEP 669) and `sys.settrace`, JVMTI `MethodEntry`/`MethodExit` events and JFR, V8 inspector/`async_hooks`, Linux `ftrace`/`kprobes` (patchable nop at function entry, exactly the Tier-2 scheme above), and DynamoRIO/Pin binary instrumentation. Vetra differs by making the *no-hook* state free in compiled code and by publishing chains with EBR instead of a global lock.
+
 ---
 
 # 15. UNIVERSAL CODE-SEGMENT HOOK DISPATCH (`$std::hooks`)
@@ -979,6 +1014,33 @@ The Execution Engine integrates [`std-hooks-library.md`](../std/core/std-hooks-l
 - **Variables, Containers & `$vmem` Slabs**: `DataSlabHookPoint` (`OnRead`, `OnWrite`, `OnMutate`, `OnMove`, `OnDrop`, `OnPageMigrate`, `OnQuantDequant`).
 - **`$stmac`, `$pl` & `$tc` Async**: `ObjectStateHookPoint` (`PreTransition`, `PostTransition`), `PipelineHookPoint` (`PreStage`, `PostStage`), and `AsyncRuntimeHookPoint` (`OnTcAdvance`, `OnEbrReclaim`) executing lock-free on `$async_shadow_ring`.
 
+## 15.1 Probe Dispatch Contract
+
+| Aspect | Rule |
+| :--- | :--- |
+| Dispatch order | by `HookPriority.level` descending, ties by registration order; `AroundCall` hooks nest outermost-first |
+| Re-entrancy | a hook that triggers its own probe is suppressed (per-routine `in_hook` flag); cross-hook recursion depth is bounded by `HookDispatchPolicy.max_depth` |
+| Execution class | `Mode::Sync` callbacks run inline (COMPUTE, must not park); `Mode::Async` callbacks are enqueued on the `$async_shadow_ring` and complete via `$intr_cycle` (ASYNC); no hook dispatch is a SYNC-GATE |
+| Memory | the ring lives in `$tier0_cache` (spill to `$tier2_dram`); events are 64-byte records with `tc_coord` and `got_epoch` |
+| Failure | ring full -> `drop_oldest` or `block_producer` per policy; a blocked producer parks only that routine (`ERR_EXEC_POOL_SATURATED` is not used for hooks) |
+| Determinism | hook order and the `tc_coord` stamp are deterministic under `$deterministic` replay ([`debug-engine.md`](debug-engine.md)) |
+
+```vetra
+$test: "slab_write_hook_sees_every_store" {
+    $own Buffer[u32] buf <- vmem_alloc[u32](16usize, $tier2_dram, 64)?;
+    $var: u64 writes <- 0u64;
+    $var: RemovableHandle h <- register_slab_watch_hook(&buf, DataSlabHookPoint::OnWrite,
+        |ctx, view| { writes <- writes + 1u64; }, HookPriority { level: 0 })?;
+    $var: usize i <- 0usize;
+    while (i < 16usize) { buf[i] <- i as u32; i <- i + 1usize; }
+    assert_eq(writes, 16u64);
+    h.remove();
+}
+```
+
+> **PENDING CONVENTION (R2-AFIX-02)**: the argument shape of `register_slab_watch_hook` and the closure form `|ctx, args| { ... }` follow the proposed forms in [`std-hooks-library.md`](../std/core/std-hooks-library.md); the lambda syntax itself is unresolved in conventions.
+
+Upstream parity: CPython `sys.monitoring` events (`PY_START`, `LINE`, `BRANCH`, `RAISE`) map to `PreCall`/`OnBranchSelect`/`OnRaise`; JVMTI `FieldModification` watches map to `OnWrite` slab watches (but are per-slab, not per-field, and hardware-assisted via MPK/`DR0..DR3` where available); V8 `Debugger.setBreakpoint` maps to `AroundCall` with the debugger of [`debug-engine.md`](debug-engine.md).
 
 
 ---
@@ -1070,7 +1132,8 @@ $struct: $state_async_os_giveaway_yielding {
 
 $struct: $state_async_dispatched {
     $field: handle_id: u64,
-    $field: target_device: u8 // 0: CPU, 1: GPU, 2: MPU, 3: DMA, 4: Storage
+    # target_device: 0 = CPU, 1 = GPU, 2 = MPU, 3 = DMA, 4 = Storage
+    $field: target_device: u8
 }
 
 $struct: $state_async_in_flight {
@@ -1388,7 +1451,7 @@ Ordered, all stages `ASYNC` except the final fence:
 
 Engine-level APIs of Section 17 report failures through one `$enum`. `$vmem` safety, ECC and checkpoint faults keep their `E83xx` VMEM codes (`E8306`-`E8317`) and `$ppl` / WUBE faults keep `E6xxx`; `ExecEngineError` carries only scheduler/runtime/bootstrap conditions. Band: `E9440..E9459` inside the toolchain growth block `E9400..E9499` (the block the debug engine already uses for `DebugError`) of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.2 (registry row pending, see gap `R2-B2-01`).
 
-> **PENDING CONVENTION (R2-B2-01)**: `ExecEngineError` -> `E9440..E9459` has no row in §8.12 of the error registry yet; the band is taken from the toolchain growth block `E9400..E9499` (precedent: `DebugError` `E9400..E9439`).
+> **Registry**: `ExecEngineError` -> `E9440..E9459` has its row in §8.12 of the error registry (toolchain growth block `E9400..E9499`, with `DebugError` `E9400..E9439`).
 >
 > **PENDING CONVENTION (R2-B2-02)**: engine lint ids used in this document (`W_ATOMIC_NOT_LOCK_FREE`, `W_CKPT_BEHIND`, `W_MISE_OUTLIER`, `W_SIME_DIVERGENT`) are not in a convention-defined lint registry.
 
@@ -1651,6 +1714,34 @@ $bench: "exec_steal_latency_intra_socket"(iterations: 50, warmup: 5) {
 
 - **Platform**: Linux `futex` (`FUTEX_WAIT_BITSET`/`WAKE`), macOS `os_unfair_lock`/`__ulock_wait`, Windows `WaitOnAddress`/`WakeByAddressSingle` underlie parking; all hidden behind one park/unpark interface. Timers: `timerfd`/`CLOCK_MONOTONIC`, `mach_absolute_time`, `QueryUnbiasedInterruptTime`. Cache QoS: Intel RDT (`resctrl` MSRs `0xC90+`), AMD QoS, Arm MPAM. GPU contexts: CUDA primary context + green contexts, ROCm HIP streams, Level Zero command queues.
 - **Benchmarks**: `$bench` with PMU `$measure: ["ipc","stall_cycles","tc_steal_count"]`; scaling curves from 1 to N workers.
+## 23.1 Platform Matrix
+
+| Primitive | Linux x86-64 / AArch64 | macOS (Apple silicon) | Windows x64 / ARM64 | Vetra interface |
+| :--- | :--- | :--- | :--- | :--- |
+| Park / unpark | `futex(FUTEX_WAIT_BITSET\|PRIVATE)` | `__ulock_wait2` | `WaitOnAddress` | `park(addr, expected, deadline)` -> ASYNC wake via `$intr` |
+| Monotonic clock | `clock_gettime(CLOCK_MONOTONIC)` / vDSO, `CNTVCT_EL0` | `mach_continuous_time` | `QueryUnbiasedInterruptTimePrecise` | `$tc` time coordinate |
+| Thread pinning | `sched_setaffinity`, `isolcpus` | thread affinity tags (hint only; `ERR_EXEC_AFFINITY_DENIED` for hard pins) | `SetThreadGroupAffinity` | `pu_bind` |
+| Huge pages | `MAP_HUGETLB`, THP | superpages via `VM_FLAGS_SUPERPAGE_SIZE_2MB` | `MEM_LARGE_PAGES` (needs `SeLockMemoryPrivilege`) | `$vmem` slab flags |
+| Stack guard | `mprotect(PROT_NONE)` guard page + `SIGSEGV` on alt stack | same (`sigaltstack`) | `PAGE_GUARD` + vectored handler | `ERR_EXEC_STACK_OVERFLOW` |
+
+## 23.2 Execution-Model Parity (Why Vetra Differs)
+
+| Runtime | Scheduling unit | Blocking model | Vetra analogue |
+| :--- | :--- | :--- | :--- |
+| JVM (HotSpot) | platform thread; virtual threads (JEP 444) multiplexed on a `ForkJoinPool` carrier | virtual threads unmount on blocking JDK calls, pinned inside `synchronized`/native frames | `$routine` on `$worker_pool`; no pinning concept because no API blocks a worker (ASYNC) |
+| CPython | OS thread + GIL (PEP 703 free-threaded build optional) | blocking C calls release the GIL | no GIL; foreign Python is bracketed by `$gil: scoped_release` ([`translational-engine.md`](translational-engine.md)) |
+| V8 / Node.js | one isolate per thread, run-to-completion event loop (libuv) | blocking is forbidden by convention; worker threads for CPU | run-to-completion `$stmac` steps plus work stealing across `$worker_pool` lanes |
+| Go | goroutine on M:P:G scheduler, async preemption by signal | netpoller parks goroutines | same shape; preemption quantum from `__exec_sched__` |
+| Tokio (Rust) | task on a work-stealing multi-thread runtime, cooperative | `block_in_place` escape hatch | none needed; SYNC-GATE is limited to the minimal list of the execution contract |
+
+```vetra
+$bench: "scaling_work_stealing" {
+    $measure: ["ipc", "stall_cycles", "tc_steal_count"];
+    # one run per worker count: 1, 2, 4, 8, 16, 32 (scaling curve)
+    $iter: parallel_sum(range_u64(0u64, 100000000u64));
+}
+```
+
 - **Cross-links**: [`debug-engine.md`](debug-engine.md) · [`memory-safety.md`](memory-safety.md) · [`process-and-hardware-control.md`](process-and-hardware-control.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`testing-and-benchmarking.md`](testing-and-benchmarking.md) · [`../cli/vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) · [`../conventions/language-keywords-and-state-machines-reference.md`](../conventions/language-keywords-and-state-machines-reference.md)
 
 ---

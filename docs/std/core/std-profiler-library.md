@@ -954,7 +954,7 @@ $cls: "HookProfilerBridge" {
 
 ## 15.1 Error enum `ProfilerError` (`E11000..E11005`)
 
-> **PENDING CONVENTION (R2-C5-01)**: the band `E11000..E11005` is claimed by this document and needs its row in section 8.12 of the error document. It continues the devtools range (`E10520..E10659` is exhausted) inside `E10000-E11999` because the core-std block `E13000..E13999` has no free slot left (see `.dmp/.oth/round2/gaps/C5.md`). Width 6 equals the variant count.
+> **Registry note (was R2-C5-01)**: band `E11000..E11005` (`ProfilerError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E11000..E11005")

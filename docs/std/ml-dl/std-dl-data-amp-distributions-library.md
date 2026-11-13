@@ -550,7 +550,7 @@ $test: "kl_normal_normal_closed_form" {
     $var: Normal p <- Normal::new(&t0(0.0), &t0(1.0));
     $var: Normal q <- Normal::new(&t0(1.0), &t0(2.0));
     # KL = ln(s2/s1) + (s1^2 + (m1-m2)^2) / (2 s2^2) - 1/2 = ln 2 + 2/8 - 1/2
-    assert_close(DistOps::kl_divergence(&p, &q).item(), 2.0_f64.ln() + 0.25 - 0.5, 1e-12);
+    assert_close(DistOps::kl_divergence(&p, &q).item(), 2.0_f64.ln() + 0.25 - 0.5, 1e-12, 1e-15);
 }
 
 $bench: "dataloader_8_workers_resnet_batch64"(iterations: 20, warmup: 3) {

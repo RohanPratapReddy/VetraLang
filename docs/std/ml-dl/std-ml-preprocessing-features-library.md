@@ -571,8 +571,8 @@ $test: "partial_fit_matches_batch_fit" {
     $var: StandardScaler b <- StandardScaler::new(true, true);
     a.fit(&x_all);
     b.partial_fit(&x_first_half); b.partial_fit(&x_second_half);
-    assert_close(a.mean_(), b.mean_(), 1e-12);
-    assert_close(a.var_(), b.var_(), 1e-12);
+    assert_close(a.mean_(), b.mean_(), 1e-12, 1e-15);
+    assert_close(a.var_(), b.var_(), 1e-12, 1e-15);
 }
 
 $bench: "tfidf_fit_transform_100mb"(iterations: 5, warmup: 1) {

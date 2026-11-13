@@ -617,7 +617,7 @@ $fn: keras_fit(KerasModel model, Any x, Any y) -> $handle[Result[$dict, DlError]
 $test: "scheduler_golden_curves" {
     $var: SGD opt <- SGD::new(&params, 0.1, 0.0, 0.0, 0.0, false);
     $var: CosineAnnealingLR sched <- CosineAnnealingLR::new(opt, 100u, 0.0);
-    $for: t $in 0u..100u { assert_close(sched.get_last_lr()[0], 0.05 * (1.0 + cos(PI * t as float64 / 100.0)), 1e-12); opt.step(None)?; sched.step(None); }
+    $for: t $in 0u..100u { assert_close(sched.get_last_lr()[0], 0.05 * (1.0 + cos(PI * t as float64 / 100.0)), 1e-12, 1e-15); opt.step(None)?; sched.step(None); }
 }
 ```
 

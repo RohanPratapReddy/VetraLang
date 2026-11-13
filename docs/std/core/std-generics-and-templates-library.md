@@ -764,7 +764,7 @@ $export: {
 
 ## 14.2 Error enum `GenericsError` (`E14440..E14459`)
 
-> **PENDING CONVENTION (R2-C6-01)**: overflow band (the core-std block has no free 20-code slot left); see [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2. These are **compile-time diagnostics** surfaced by `vetrac`; the registry may prefer to move them into the compile-time diagnostic block (`E0001`-`E6999`) — logged as `R2-C6-06`. Until then the enum is band-bound here and `ERR_OOP_012` of the OOP conventions is the same condition as `ERR_GEN_NOT_OBJECT_SAFE`.
+> **Registry note (was R2-C6-01)**: band `E14440..E14459` (`GenericsError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12 (core-std overflow range; see [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2). These are **compile-time diagnostics** surfaced by `vetrac`; `ERR_OOP_012` of the OOP conventions is the same condition as `ERR_GEN_NOT_OBJECT_SAFE`.
 
 ```vetra
 @error_band("E14440..E14459")

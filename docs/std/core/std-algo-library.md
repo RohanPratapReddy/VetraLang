@@ -1018,7 +1018,7 @@ $fn:"summarize_change"(&$list[string] old_lines, &$list[string] new_lines) -> (u
 
 ## 13.4 Error enum `AlgoError` (`E13380..E13399`)
 
-> **PENDING CONVENTION (R2-C2-01)**: the band `E13380..E13399` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12).
+> **Registry note (was R2-C2-01)**: band `E13380..E13399` (`AlgoError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E13380..E13399")

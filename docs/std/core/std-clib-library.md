@@ -508,7 +508,7 @@ $fn:"with_cstring"[R](str s, Fn[R(*const u8)] body) -> Result[R, ClibError];    
 
 ## 7.2 Error enum `ClibErrorKind` (`E14420..E14439`)
 
-> **PENDING CONVENTION (R2-C6-01)**: overflow band; see the note in [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2 (registry row requested in error document Section 8.12).
+> **Registry note (was R2-C6-01)**: band `E14420..E14439` (`ClibErrorKind`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E14420..E14439")

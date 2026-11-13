@@ -284,7 +284,7 @@ $struct: PowerSGDState {
 
 $cls: "DdpJoin" {
     # Handles uneven inputs: ranks that exhaust their data shadow the collectives of the remaining ranks (ASYNC context manager)
-    $mtd: "new"(&$arr[DistributedDataParallel] modules, bool enable <- true, f64 throw_on_early_termination <- 0.0) -> DdpJoin;
+    $mtd: "new"(&$arr[DistributedDataParallel] modules, bool enable <- true, bool throw_on_early_termination <- false) -> DdpJoin;
     $mtd: "run"($mut self, Fn[void()] training_loop) -> void;
 }
 ```
@@ -545,7 +545,7 @@ $export: {
     BackwardPrefetch, StateDictType, FsdpMixedPrecision, FsdpWrapPolicy, Fsdp2Options,
     ElasticLaunchConfig, ElasticAgent,
     DlCompileOptions, DlCompilerTools, DlCompileReport,
-    QScheme, QuantDType, QConfigMapping, QuantizerBackend, Quantizer,
+    QScheme, QConfigMapping, QuantizerBackend, Quantizer,
     OnnxExportOptions, TFLiteQuantSpec
 };
 ```
@@ -621,7 +621,8 @@ $struct: DlCompileReport { u32 graph_count; u32 graph_break_count; $list[str] br
 
 ```vetra
 $enum: QScheme { PER_TENSOR_AFFINE, PER_TENSOR_SYMMETRIC, PER_CHANNEL_AFFINE, PER_CHANNEL_SYMMETRIC, PER_CHANNEL_AFFINE_FLOAT_QPARAMS }
-$enum: QuantDType { QUINT8, QINT8, QINT32, QUINT4X2, FLOAT16 }
+# Quantized dtypes are members of the single `TensorDType` enum (std-matrix-tensor-library.md): QInt8, QUInt8, QInt32 (+ Float16 for fp16 quantization).
+# There is no separate quantized-dtype enum; `quint4x2` is the packed two-nibbles-per-UInt8 storage form requested with `bits <- 4` on a QConfig/observer, not a TensorDType member.
 
 $struct: QConfigMapping { Option[QConfig] global_config <- None; $dict[str, QConfig] module_type_configs <- {}; $dict[str, QConfig] module_name_configs <- {}; $dict[str, QConfig] object_type_configs <- {}; }
 

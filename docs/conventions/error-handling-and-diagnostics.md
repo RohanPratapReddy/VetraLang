@@ -1092,7 +1092,7 @@ The attribute stands on the line(s) immediately before the `$enum` header (other
 | `E8316` | ERR_VMEM_ALLOCATED_SPACE_VIOLATION | async_interrupt_engines_plan sec.5.2, memory-safety, README | allocated-space guard (formerly overlapped `E8309`) |
 | `E8317` | ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED (ex `VmemCheckpointQuotaExceeded`) | memory-safety.md | checkpoint quota (formerly overlapped `E8314`) |
 
-`E8318`–`E8319` are reserved; `VmemErrc` takes slot `E8320..E8339`; `E8340`–`E8399` are free.
+`E8318`–`E8319` are reserved; `VmemErrc` takes slot `E8320..E8339`; `E8340..E8379` belong to `VmemEngineError` (Section 8.12); `E8380`–`E8399` are free.
 
 ## 8.7 Formal Blessing of Module-Local Symbolic `$enum` Errors (`ERR_<LIB>_*`)
 
@@ -1190,7 +1190,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `HttpClientError` | `E7230..E7259` | absolute | 11 | `E7230`..`E7240` | 30 | [`std/net/std-http-client-library.md`](../std/net/std-http-client-library.md) |
+| `HttpClientError` | `E7230..E7259` | absolute | 30 | `E7230`..`E7259` | 30 | [`std/net/std-http-client-library.md`](../std/net/std-http-client-library.md) |
 | `BrowserCrawlError` | `E7260..E7279` | absolute | 9 | `E7260`..`E7268` | 20 | [`std/net/std-browser-scraping-library.md`](../std/net/std-browser-scraping-library.md) |
 
 ### E7300-E7399 sockets, core net, QUIC/DPDK
@@ -1210,7 +1210,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `CipherError` | `E7420..E7449` | absolute | 21 | `E7420`..`E7440` | 30 | [`std/crypto/std-crypto-symmetric-library.md`](../std/crypto/std-crypto-symmetric-library.md) |
 | `HashKdfError` | `E7450..E7469` | absolute | 20 | `E7450`..`E7469` | 20 | [`std/crypto/std-crypto-hash-kdf-library.md`](../std/crypto/std-crypto-hash-kdf-library.md) |
 | `DhEccError` | `E7470..E7489` | absolute | 20 | `E7470`..`E7489` | 20 | [`std/crypto/std-crypto-dh-ecc-library.md`](../std/crypto/std-crypto-dh-ecc-library.md) |
-| `PqProtoError` | `E7490..E7509` | absolute | 9 | `E7490`..`E7498` | 20 | [`std/crypto/std-crypto-pq-protocols-library.md`](../std/crypto/std-crypto-pq-protocols-library.md) |
+| `PqProtoError` | `E7490..E7509` | absolute | 20 | `E7490`..`E7509` | 20 | [`std/crypto/std-crypto-pq-protocols-library.md`](../std/crypto/std-crypto-pq-protocols-library.md) |
 | `ZkMpcFheError` | `E7510..E7529` | absolute | 17 | `E7510`..`E7526` | 20 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
 | `MathRngError` | `E7530..E7549` | absolute | 20 | `E7530`..`E7549` | 20 | [`std/crypto/std-crypto-math-rng-library.md`](../std/crypto/std-crypto-math-rng-library.md) |
 | `ZkProofError` | `E7550..E7579` | absolute | 25 | `E7550`..`E7574` | 30 | [`std/crypto/std-crypto-zk-mpc-fhe-library.md`](../std/crypto/std-crypto-zk-mpc-fhe-library.md) |
@@ -1255,7 +1255,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `OrmErrorKind` | `E8500..E8519` | absolute | 6 | `E8500`..`E8505` | 20 | [`std/db/std-db-orm-library.md`](../std/db/std-db-orm-library.md) |
+| `OrmErrorKind` | `E8500..E8519` | absolute | 20 | `E8500`..`E8519` | 20 | [`std/db/std-db-orm-library.md`](../std/db/std-db-orm-library.md) |
 | `NoSqlErrorKind` | `E8520..E8539` | absolute | 20 | `E8520`..`E8539` | 20 | [`std/db/std-db-nosql-library.md`](../std/db/std-db-nosql-library.md) |
 | `DataFrameError` | `E8540..E8559` | absolute | 20 | `E8540`..`E8559` | 20 | [`std/db/std-dataframe-library.md`](../std/db/std-dataframe-library.md) |
 | `DbEngineError` | `E8560..E8579` | absolute | 16 | `E8560`..`E8575` | 20 | [`engines/database-engine.md`](../engines/database-engine.md) |
@@ -1268,8 +1268,8 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `JsonError` | `E8600..E8619` | absolute | 20 | `E8600`..`E8619` | 20 | [`std/file/std-file-json-jsonl-library.md`](../std/file/std-file-json-jsonl-library.md) |
 | `CsvErrorKind` | `E8620..E8639` | absolute | 20 | `E8620`..`E8639` | 20 | [`std/file/std-file-csv-tsv-library.md`](../std/file/std-file-csv-tsv-library.md) |
 | `XmlHtmlError` | `E8640..E8659` | absolute | 20 | `E8640`..`E8659` | 20 | [`std/file/std-file-xml-html-library.md`](../std/file/std-file-xml-html-library.md) |
-| `ConfigFormatError` | `E8660..E8679` | absolute | 6 | `E8660`..`E8665` | 20 | [`std/file/std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) |
-| `TextMarkdownError` | `E8680..E8699` | absolute | 4 | `E8680`..`E8683` | 20 | [`std/file/std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) |
+| `ConfigFormatError` | `E8660..E8679` | absolute | 20 | `E8660`..`E8679` | 20 | [`std/file/std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) |
+| `TextMarkdownError` | `E8680..E8699` | absolute | 15 | `E8680`..`E8694` | 20 | [`std/file/std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) |
 | `ParquetArrowError` | `E8700..E8719` | absolute | 20 | `E8700`..`E8719` | 20 | [`std/file/std-file-parquet-arrow-library.md`](../std/file/std-file-parquet-arrow-library.md) |
 | `BinaryStoreError` | `E8720..E8739` | absolute | 20 | `E8720`..`E8739` | 20 | [`std/file/std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) |
 | `ArchiveError` | `E8740..E8759` | absolute | 20 | `E8740`..`E8759` | 20 | [`std/file/std-file-archive-bundle-library.md`](../std/file/std-file-archive-bundle-library.md) |
@@ -1295,7 +1295,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `TestError` | `E9202..E9219` | absolute | 15 | `E9202`..`E9216` | 18 | [`engines/testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) |
 | `CompileError` | `E9220..E9229` | absolute | 10 | `E9220`..`E9229` | 10 | [`engines/compilation-engine.md`](../engines/compilation-engine.md) |
 | `FlowchartError` | `E9270..E9289` | absolute | 20 | `E9270`..`E9289` | 20 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
-| `RegexEngineError` | `E9290..E9299` | absolute | 9 | `E9290`..`E9298` | 10 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
+| `RegexEngineError` | `E9290..E9299` | absolute | 10 | `E9290`..`E9299` | 10 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
 | `DebugError` | `E9400..E9439` | absolute | 19 | `E9400`..`E9418` | 40 | [`engines/debug-engine.md`](../engines/debug-engine.md) |
 | `ExecEngineError` | `E9440..E9459` | absolute | 18 | `E9440`..`E9457` | 20 | [`engines/execution-engine.md`](../engines/execution-engine.md) |
 | `InterpError` | `E9460..E9499` | absolute | 18 | `E9460`..`E9477` | 40 | [`engines/interpreter-engine.md`](../engines/interpreter-engine.md) |
@@ -1367,7 +1367,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `CgroupError` | `E10860..E10879` | absolute | 20 | `E10860`..`E10879` | 20 | [`non-std/virt/lib-virt-cgroup-library.md`](../non-std/virt/lib-virt-cgroup-library.md) |
 | `EnclaveError` | `E10880..E10899` | absolute | 20 | `E10880`..`E10899` | 20 | [`non-std/virt/lib-virt-enclave-library.md`](../non-std/virt/lib-virt-enclave-library.md) |
 | `VirtMemoryError` | `E10900..E10919` | absolute | 20 | `E10900`..`E10919` | 20 | [`non-std/virt/lib-virt-memory-library.md`](../non-std/virt/lib-virt-memory-library.md) |
-| `VirtSandboxError` | `E10920..E10939` | absolute | 10 | `E10920`..`E10929` | 20 | [`non-std/virt/lib-virt-sandbox-library.md`](../non-std/virt/lib-virt-sandbox-library.md) |
+| `VirtSandboxError` | `E10920..E10939` | absolute | 20 | `E10920`..`E10939` | 20 | [`non-std/virt/lib-virt-sandbox-library.md`](../non-std/virt/lib-virt-sandbox-library.md) |
 | `VirtioError` | `E10940..E10959` | absolute | 20 | `E10940`..`E10959` | 20 | [`non-std/virt/lib-virt-virtio-library.md`](../non-std/virt/lib-virt-virtio-library.md) |
 | `VirtWasmError` | `E10960..E10979` | absolute | 20 | `E10960`..`E10979` | 20 | [`non-std/virt/lib-virt-wasm-library.md`](../non-std/virt/lib-virt-wasm-library.md) |
 | `SimdError` | `E10980..E10999` | absolute | 16 | `E10980`..`E10995` | 20 | [`std/systems/std-simd-library.md`](../std/systems/std-simd-library.md) |
@@ -1413,7 +1413,6 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `Errc` | `E13000..E13199` | offset | 88 | `E13000`..`E13133` | 200 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `Errc` | `E13000..E13199` | offset | 76 | `E13000`..`E13131` | 200 | [`std/core/std-exceptions-library.md`](../std/core/std-exceptions-library.md) |
 | `ChannelError` | `E13200..E13219` | absolute | 5 | `E13201`..`E13205` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 | `ScanErrorKind` | `E13220..E13239` | absolute | 5 | `E13220`..`E13224` | 20 | [`std/core/std-io-library.md`](../std/core/std-io-library.md) |
 | `CastErrorKind` | `E13240..E13259` | absolute | 9 | `E13241`..`E13249` | 20 | [`std/core/std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) |
@@ -1466,6 +1465,31 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `LoadError` | `E60100..E60119` | absolute | 3 | `E60100`..`E60102` | 20 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
 | `PoolError` | `E60120..E60139` | absolute | 2 | `E60120`..`E60121` | 20 | [`conventions/oop-and-meta-programming.md`](../conventions/oop-and-meta-programming.md) |
 | `ConfigLoadError` | `E60500..E60519` | absolute | 3 | `E60500`..`E60502` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+
+<!--EXTERNAL-->
+| Enum | `@error_band` | Variants | Doc |
+| :-- | :-- | --: | :-- |
+| `HttpStatus` | `E13400..E13419` | 3 | [`conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) |
+| `ReplyStatus` | `E13420..E13439` | 3 | [`conventions/imports-and-exports.md`](../conventions/imports-and-exports.md) |
+| `FaultCategory` | `E13440..E13459` | 4 | [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) |
+| `GrpcStatusCode` | `E13460..E13479` | 17 | [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) |
+| `CodecErrorPolicy` | `E13480..E13499` | 5 | [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) |
+| `DiagnosticSeverity` | `E13500..E13519` | 6 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `BacktraceStatus` | `E13520..E13539` | 4 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `Result` | `E13540..E13559` | 2 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `SignalKind` | `E13560..E13579` | 10 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
+| `ReasonFlags` | `E13580..E13599` | 10 | [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) |
+| `OCSPResponseStatus` | `E13600..E13619` | 6 | [`std/crypto/std-crypto-x509-pki-library.md`](../std/crypto/std-crypto-x509-pki-library.md) |
+| `ExitCode` | `E13620..E13649` | 20 | [`std/devtools/std-devtools-cli-library.md`](../std/devtools/std-devtools-cli-library.md) |
+| `CellErrorKind` | `E13650..E13669` | 14 | [`std/file/std-file-excel-library.md`](../std/file/std-file-excel-library.md) |
+| `ConvergenceStatus` | `E13670..E13689` | 10 | [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) |
+| `SparseWarning` | `E13690..E13709` | 2 | [`std/math/std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) |
+| `ErrMode` | `E13710..E13729` | 6 | [`std/math/std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) |
+| `FaultType` | `E13730..E13749` | 4 | [`std/science/std-science-electrical-powersystems-library.md`](../std/science/std-science-electrical-powersystems-library.md) |
+| `CanErrorState` | `E13750..E13769` | 3 | [`std/systems/std-bus-library.md`](../std/systems/std-bus-library.md) |
+| `TrapKind` | `E13770..E13789` | 6 | [`std/systems/std-engine-library.md`](../std/systems/std-engine-library.md) |
+| `X86Vector` | `E13790..E13859` | 31 | [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) |
+| `RiscVExceptionCause` | `E13860..E13899` | 16 | [`std/systems/std-interrupts-library.md`](../std/systems/std-interrupts-library.md) |
 
 ## 8.13 Provisional Bands (`discr: "external"`)
 

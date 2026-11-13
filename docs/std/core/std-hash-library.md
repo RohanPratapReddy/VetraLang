@@ -102,7 +102,7 @@ $trait: HashStable: Hasher { }      # marker: finish() output is frozen for a gi
 
 ```vetra
 $class: "DefaultBuildHasher" {                  # SipHash-1-3, per-instance random 128-bit key from the OS CSPRNG
-    $fn:"new"() -> DefaultBuildHasher;          # draws key via $std::random::os_entropy (one-time; SYNC-FREE after init)
+    $fn:"new"() -> DefaultBuildHasher;          # draws key via $std::random::os_entropy (one-time; no SYNC-GATE after init)
     $fn:"with_key"(u64 k0, u64 k1) -> DefaultBuildHasher;     # deterministic (tests, reproducible builds)
 }
 ```

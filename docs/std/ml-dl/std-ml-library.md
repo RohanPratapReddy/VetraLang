@@ -10,6 +10,16 @@
 
 ---
 
+## Table of contents
+
+1. PACKAGE MANIFEST (`$pkg`), MEMBER COLLECTION & `$default` REGISTRATION
+2. ESTIMATOR BASE TRAITS, MIXINS, TAGS, CONFIG & VALIDATION UTILS (`$std::ml::base`, `utils`, `config`, `exceptions`)
+3. FORMAL ML LIFECYCLE STATE MACHINE (`$stmac`) & PARALLEL `$pl` CV ENGINE
+4. COMPLETE PACKAGE `$export` & MULTI-MODULE WORKED EXAMPLE
+5. Reference Addendum: Api Contracts, Parity Map, Edge Cases & Test Guidance
+
+---
+
 # 1. PACKAGE MANIFEST (`$pkg`), MEMBER COLLECTION & `$default` REGISTRATION
 
 ```text
@@ -25,7 +35,7 @@
 +----------------------------------------------------------------------------------------------------------+
 ```
 
-## 1. Package File Collection Layout (`std-ml`)
+## 1.1 Package File Collection Layout (`std-ml`)
 
 |   #   | Member Spec File                                                                         | `sklearn` Sub-Namespaces Exported                                                                                                                                         | Primary Domain Coverage                                                                                                                                                                                                                                                                                             |
 | :---: | :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -36,7 +46,7 @@
 | **5** | [`std-ml-unsupervised-manifold-library.md`](std-ml-unsupervised-manifold-library.md)     | `cluster`, `mixture`, `covariance`, `decomposition`, `manifold`, `random_projection`                                                                                      | `KMeans`/`MiniBatchKMeans`/`BisectingKMeans`/`DBSCAN`/`HDBSCAN`/`OPTICS`/`MeanShift`/`SpectralClustering`/`Agglomerative*`/`Birch`, `GaussianMixture`/`BayesianGaussianMixture`, `GraphicalLasso`/`LedoitWolf`/`MinCovDet`, `PCA`/`TruncatedSVD`/`NMF`/`FastICA`/`LDA`, `TSNE`/`Isomap`/`LLE`/`MDS`, JL Projections |
 | **6** | [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md) | `pipeline`, `compose`, `model_selection`, `metrics`, `calibration`, `inspection`, `frozen`, `datasets`                                                                    | `Pipeline`/`FeatureUnion`/`ColumnTransformer`, all 15 CV splitters, `GridSearchCV`/`HalvingGridSearchCV`, all metrics & displays, `CalibratedClassifierCV`, `permutation_importance`/`partial_dependence`, `FrozenEstimator`, all synthetic & built-in datasets                                                     |
 
-## 2. Declarative `$pkg` Manifest & Prelude Registration
+## 1.2 Declarative `$pkg` Manifest & Prelude Registration
 
 ```vetra
 $pkg: {
@@ -660,7 +670,7 @@ $test: "sample_weight_two_equals_duplicated_row" {
     $var: Ridge b <- Ridge::new(1.0).clone_unfitted();
     a.fit(&x_dup, &y_dup, None).unwrap();                                 # row 3 physically duplicated
     b.fit(&x_base, &y_base, Some(&[1.0, 1.0, 1.0, 2.0])).unwrap();        # row 3 weight 2
-    assert_close(a.coef(), b.coef(), 1e-12);
+    assert_close(a.coef(), b.coef(), 1e-12, 1e-15);
 }
 ```
 

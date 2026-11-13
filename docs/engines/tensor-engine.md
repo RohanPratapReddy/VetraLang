@@ -700,10 +700,6 @@ The Vetra Unified Tensor Engine ([`tensor-engine.md`](tensor-engine.md)) operate
 - The Tensor Engine strictly avoids starving host operating system GUI compositors or display drivers:
 - When OS display or background compositing tasks demand GPU compute, Vetra's Traffic Controller cooperatively throttles tensor batch sizes and yields compute slices until display refresh cycles conclude.
 
-- If a GPU encounters an unrecoverable kernel panic, hardware TDR (Timeout Detection and Recovery) reset, or MMU bus fault:
-  1. The Tensor Engine intercepts the fault and halts asynchronous queue submission without crashing the application.
-  2. Initiates **Deterministic CPU Synchronous Fallback**: seamlessly switches active tensor execution to high-accuracy, single-threaded or multi-threaded CPU fallback kernels (AVX-512/AMX).
-  3. Re-routes data through free CPU memory arenas, drains pending operations in lock-step, and safely logs diagnostic telemetry.
 ## 7.6 Catastrophic GPU Failure & Deterministic CPU Synchronous Fallback
 - If a GPU encounters an unrecoverable kernel panic, hardware TDR (Timeout Detection and Recovery) reset, or MMU bus fault:
   1. The Tensor Engine intercepts the fault and halts asynchronous queue submission without crashing the application.

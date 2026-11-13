@@ -862,7 +862,7 @@ $async $fn:"transfer_funds"(&mut PsycopgConnection conn, i64 from_id, i64 to_id,
             $ret Err(DbIntegrityError { code: 8007u, error_id: "E8007", sqlstate: "23514", constraint: "balance_nonneg", message: "insufficient funds" });
         }
         c.execute("UPDATE accounts SET balance = balance + %s WHERE id = %s", Some([cents, to_id])).await?;
-        c.execute("NOTIFY ledger, %s", Some([to_id.to_str()])).await?;
+        c.execute("SELECT pg_notify(%s, %s)", Some(["ledger", to_id.to_str()])).await?;   # NOTIFY accepts no bind parameters; pg_notify(channel, payload) does
         $ret Ok(());
     }).await;
 }

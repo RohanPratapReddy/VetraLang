@@ -675,7 +675,7 @@ $enum: GraphicsError : u16 {
 
 > **Convention (`ERR-RANGE`)**: `GraphicsError` carries `@error_band("E11040..E11059")` (claimed in `band-claims.txt`, label `E3`); members `11059` is the last free code (`11060..11079` stay reserved for this library). The registry (§8.2) has no row for graphics; the slice sits inside the `E10000`-`E11999` systems/backend/devtools block after `ProfilerError` (`E11000..E11005`, std-profiler) and next to `DevtoolsGuiError` (`E10600..E10619`).
 
-> **PENDING CONVENTION (R2-E3-05)**: the registry has no graphics/display band; `E11040..E11059` is proposed inside `E10000-E11999`. All former `Result[T, str]` / `Result<T, string>` signatures of this document now use `GraphicsError`.
+> **Registry note (was R2-E3-05)**: band `E11040..E11059` (`GraphicsError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12. All former `Result[T, str]` / `Result<T, string>` signatures of this document use `GraphicsError`.
 
 ---
 

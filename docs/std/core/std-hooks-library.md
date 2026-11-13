@@ -609,7 +609,7 @@ $fn:"deny_network_in_plugin"() -> RemovableHandle {
 
 ## 8.2 Error enum `HooksError` (`E14460..E14479`)
 
-> **PENDING CONVENTION (R2-C6-01)**: overflow band; see the note in [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2 (registry row requested in error document Section 8.12).
+> **Registry note (was R2-C6-01)**: band `E14460..E14479` (`HooksError`) is registered in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 8.12.
 
 ```vetra
 @error_band("E14460..E14479")

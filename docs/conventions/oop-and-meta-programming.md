@@ -694,6 +694,8 @@ $impl: Quaternion {
 
 ### Virtuality & Inheritance Modifiers (`$abstract`, `$override`, `$final`, `$sealed`) (`GAP-CONV-08`)
 
+> **PENDING CONVENTION (GAP-CONV-08 / R2-A3-28)**: `$abstract`, `$override`, `$final`, `$sealed ... $permits` and the symbolic diagnostics `ERR_OOP_001`..`ERR_OOP_009` are a proposed completion; they are not yet defined by the normative keyword/attribute tables or the error registry (the `ERR_OOP_*` ids are module-local symbolic members to be banded under Section 8.7 of [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)). The forms below are the proposal.
+
 1. **`$abstract`**:
    - `$abstract $cls` cannot be instantiated directly (`ERR_OOP_001`, type-checker band `E1000`-range).
    - `$abstract $method` omits its body (`;`) and MUST be implemented by every concrete subclass; declaring an `$abstract $method` on a non-`$abstract` `$cls` is a compile error (`ERR_OOP_002`); a concrete subclass that leaves one unimplemented is `ERR_OOP_003`.
@@ -719,6 +721,8 @@ $final $cls: JsonCodec inherits "Codec" {
 
 ### Compile-Time Structural Reflection & `$derive` Protocol (`GAP-CONV-09`)
 
+> **PENDING CONVENTION (GAP-CONV-09 / R2-A3-28 / R2-A3-31)**: `$fields_of[T]()`, `$methods_of[T]()`, `FieldInfo`/`MethodInfo`, `$derive(...)` / `$@derive(...)` and `ERR_OOP_009` are proposed, not yet normative. The spellings `$derive`, `$@derive` and `@derive` are used interchangeably in this document; the owner has to pick one (this section uses `$@derive`, the attribute-sigil form).
+
 1. **`$fields_of[T]()` and `$methods_of[T]()`**:
    - `$comptime`-only intrinsics returning `&[FieldInfo]` and `&[MethodInfo]` (program-lifetime `.rodata` slices) for any `$struct` or `$cls` `T`.
    - `FieldInfo` exposes `{ name: str, type_id: TypeId, offset_bytes: uint64, is_public: bool, is_mutable: bool }`; `MethodInfo` exposes `{ name: str, arity: uint32, is_virtual: bool, is_abstract: bool, is_final: bool }`.
@@ -735,8 +739,7 @@ $struct: PacketMeta {
 
 $comptime $fn: "field_count"[T]() -> uint64 {
     $var: fields <- $fields_of[T]();
-    $var: methods <- $methods_of[T]();
-    $ret fields.len() + (methods.len() * 0u);
+    $ret fields.len();
 }
 ```
 

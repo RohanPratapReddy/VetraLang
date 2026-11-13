@@ -57,7 +57,7 @@
   - [9.1 Multi-Scale Routine Scheduler State Machine (`routine_scheduler_fsm`)](#91-multi-scale-routine-scheduler-state-machine-routine_scheduler_fsm)
   - [9.2 Microprocessor Pipeline Stage State Machine (`microprocessor_pipeline_fsm`)](#92-microprocessor-pipeline-stage-state-machine-microprocessor_pipeline_fsm)
   - [9.3 Traffic Controller Worker Dispatch State Machine (`tc_worker_dispatch_fsm`)](#93-traffic-controller-worker-dispatch-state-machine-tc_worker_dispatch_fsm)
-- [10. ATTACHING `$std::routines` STATE MACHINES & PIPELINES VIA `$@`](#10-attaching-stdroutines-state-machines--pipelines-via-)
+- [10. ATTACHING `$std::routines` STATE MACHINES & PIPELINES VIA `$@`](#attaching-routines-via-at)
   - [10.1 Lock-Free Hierarchical State Machine Event Dispatch Pipeline (`$pl`)](#101-lock-free-hierarchical-state-machine-event-dispatch-pipeline-pl)
 - [11. TENSOR GRAPH LOWERING & EINSTEIN CONTRACTION STATE MACHINES](#11-tensor-graph-lowering--einstein-contraction-state-machines)
 - [12. POLYNOMIAL FACTORIZATION & SPECTRAL MATRIX SOLVER STATE MACHINES (`$stmac`)](#12-polynomial-factorization--spectral-matrix-solver-state-machines-stmac)
@@ -1260,6 +1260,8 @@ $stmac: ($name <- "tc_worker_dispatch_fsm"; $model <- "finite-state-machines") {
 ```
 
 ---
+
+<a id="attaching-routines-via-at"></a>
 
 # 10. ATTACHING `$std::routines` STATE MACHINES & PIPELINES VIA `$@`
 
