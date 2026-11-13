@@ -5,14 +5,14 @@
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution classes)**: all evaluation, tier-up, JIT compilation and REPL operations are `ASYNC` (they return a `$handle[T]` or complete through `$intr` / `$intr_cycle`) unless labelled `SYNC-GATE`. The only synchronous gates of this engine are: the trap/safepoint top half (ISR acknowledge and the atomic `__pipeline__` slot commit), the page-table/TLB commit that makes JIT code executable (W^X `RW` -> `RX` plus I-cache coherence), the OSR/deoptimization frame commit, the capability/ECC trap, and constant-time zeroization of freed secret-bearing frames. Section 18.7 and Section 24.3 tabulate them.
 - **NOTE (error codes)**: engine failures are values of `InterpError` (`@error_band("E9460..E9499")`, Section 24.1). `$vmem`/`__vetragot__`/ECC faults keep their registry codes `E8301`-`E8317`.
-- **NOTE (directive family and evaluation spellings)**: the interpreter directive blocks (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) and the runtime forms `$inptreval("<source>" ...)` / `$exec('''...''')` / `$probe { ... }` are **defined by this document**. Owner decision (2026-11-13): the old keyword `$eval` is retired; compile-time evaluation is `$cmplreval <const-expr>` (`docs/conventions/containers-and-constants.md` Section 1.5), run-time interpreter evaluation is `$inptreval(...)`, and the live-probe block is `$probe { ... }`. The three are distinct keywords, so no whitespace rule is needed (Section 2.4).
+- **NOTE (directive family and evaluation spellings)**: the interpreter directive blocks (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) and the runtime forms `$inptreval("<source>" ...)` / `$inptrexec('''...''')` / `$probe { ... }` are **defined by this document**. Owner decision (2026-11-13): the old keyword `$eval` is retired; compile-time evaluation is `$cmplreval <const-expr>` (`docs/conventions/containers-and-constants.md` Section 1.5), run-time interpreter evaluation is `$inptreval(...)`, and the live-probe block is `$probe { ... }`. The three are distinct keywords, so no whitespace rule is needed (Section 2.4).
 
-> **PENDING CONVENTION (R2-B5-04, partly resolved)**: the spellings `$cmplreval` / `$inptreval` / `$probe` were chosen by the owner; the interpreter directive family (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) and `$exec(...)` are still not defined in `docs/conventions/`, and the owner has not yet decided whether `$exec` is renamed to match `$inptreval` (R3-EVAL-01); this document specifies them normatively (Sections 2, 23, 24).
+> **Owner decision (2026-11-13)**: `$inptreval(...)` (run-time expression evaluation), `$inptrexec('''...''')` (run-time statement/block executor of the interpreter) and `$probe { ... }` (live-probe block) are final spellings; `$exec` is reserved for the *executor* only (the execution engine and build-rule commands such as `$mk_rule: { $exec: ... }`), never for the interpreter. The interpreter directive family (`$interp`, `$jit`, `$osr`, `$code_cache`, `$cache_sync`) is specified normatively by this document (Sections 2, 23, 24) and remains **PENDING CONVENTION (R2-B5-04)** for `docs/conventions/`.
 
 ## Table of Contents
 
 - [1. ARCHITECTURAL OVERVIEW & SINGLE-STEP COMPILATION-EXECUTION PIPELINE](#1-architectural-overview--single-step-compilation-execution-pipeline)
-- [2. INTERACTIVE REPL & SINGLE-STEP DYNAMIC EVALUATORS ($inptreval, $exec)](#2-interactive-repl--single-step-dynamic-evaluators-inptreval-exec)
+- [2. INTERACTIVE REPL & SINGLE-STEP DYNAMIC EVALUATORS ($inptreval, $inptrexec)](#2-interactive-repl--single-step-dynamic-evaluators-inptreval-inptrexec)
 - [3. BYTECODE VIRTUAL MACHINE & INSTRUCTION SET ARCHITECTURE (ISA)](#3-bytecode-virtual-machine--instruction-set-architecture-isa)
 - [4. JUST-IN-TIME (JIT) COMPILER ENGINE & TIERED COMPILATION](#4-just-in-time-jit-compiler-engine--tiered-compilation)
 - [5. ON-STACK REPLACEMENT (OSR) & DEOPTIMIZATION ($osr, $deopt)](#5-on-stack-replacement-osr--deoptimization-osr-deopt)
@@ -72,7 +72,7 @@ graph TD
 
 ---
 
-# 2. INTERACTIVE REPL & SINGLE-STEP DYNAMIC EVALUATORS ($inptreval, $exec)
+# 2. INTERACTIVE REPL & SINGLE-STEP DYNAMIC EVALUATORS ($inptreval, $inptrexec)
 
 The engine provides an interactive Read-Eval-Print-Loop (REPL) and programmatic dynamic evaluation primitives that compile and execute code on a single step.
 
@@ -87,11 +87,11 @@ int64 result = $inptreval("40 + 2");
 float64 norm = $inptreval("sqrt(x * x + y * y)", context: {x: 3.0, y: 4.0});
 ```
 
-## 2.2 Dynamic Statement & Block Executor ($exec)
-- `$exec` evaluates arbitrary code blocks, updates runtime state, registers new structs or functions, and executes side effects:
+## 2.2 Dynamic Statement & Block Executor ($inptrexec)
+- `$inptrexec` evaluates arbitrary code blocks, updates runtime state, registers new structs or functions, and executes side effects:
 
 ```vetra
-$exec('''
+$inptrexec('''
     $struct: $runtime_metric {
         $id: int32;
         $val: float64;
@@ -119,18 +119,18 @@ $interp: ($name <- "interactive_session"){
 ```
 
 
-## 2.4 `$inptreval` / `$exec` / `$probe` Semantics and Distinction from Compile-Time `$cmplreval`
+## 2.4 `$inptreval` / `$inptrexec` / `$probe` Semantics and Distinction from Compile-Time `$cmplreval`
 
-| Property | Runtime `$inptreval("...")` / `$exec('''...''')` (this document) | Compile-time `$cmplreval <const-expr>` (`containers-and-constants.md` Section 1.5) |
+| Property | Runtime `$inptreval("...")` / `$inptrexec('''...''')` (this document) | Compile-time `$cmplreval <const-expr>` (`containers-and-constants.md` Section 1.5) |
 | :--- | :--- | :--- |
 | Spelling | `$inptreval(` followed by a `str`-typed argument list | `$cmplreval` followed by a constant expression, e.g. `$cmplreval pow2_ceil(1000)` (distinct keyword; no whitespace rule) |
 | When it runs | at program run time, in a `Session` | during compilation, in the constant evaluator (step budget `1_000_000`) |
 | Operand | any `str`, parsed and checked then | a `$comptime $fn` call or constant expression, checked at compile time |
 | Result | `Result[Value, InterpError]` (or a typed destination with implicit `?`, Section 23.1) | the constant value itself (a compile error `ERR_CONST_STEP_LIMIT` on failure) |
-| Side effects | allowed (`$exec`), subject to the sandbox | none (pure) |
+| Side effects | allowed (`$inptrexec`), subject to the sandbox | none (pure) |
 | Allowed in `$comptime $fn` | no | yes |
 
-`$exec` has no compile-time counterpart. `$inptreval`'s optional named arguments are `context:` (a `$dict[str, Value]` literal of bindings visible to the expression) and `tier:` (`0`..`3`, pin the tier for this evaluation).
+`$inptrexec` has no compile-time counterpart. `$inptreval`'s optional named arguments are `context:` (a `$dict[str, Value]` literal of bindings visible to the expression) and `tier:` (`0`..`3`, pin the tier for this evaluation).
 
 ---
 
@@ -585,7 +585,7 @@ Because the Tier 0 AST tree-walk interpreter and Tier 1 bytecode VM are highly p
 ```
 
 ## 13.2 Metacircular Evaluation of the Native Compiler
-The compiler is written in Vetra itself. In metacircular mode, the interpreter's `$inptreval` and `$exec` primitives load compiler source modules sequentially:
+The compiler is written in Vetra itself. In metacircular mode, the interpreter's `$inptreval` and `$inptrexec` primitives load compiler source modules sequentially:
 1. `lexer.vtra`: Evaluated to create the runtime Tokenizer instance.
 2. `parser.vtra`: Evaluated to construct AST parsing routines.
 3. `ssa_ir.vtra`: Evaluated to build intermediate representation transformation graphs.
@@ -787,14 +787,14 @@ Upstream parity: PyTorch `torch.compile` (Inductor/Triton AOT warm-up and `mode=
 
 # 16. OPTIONAL SEMICOLONS, DIRECTIVES & DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) INTERPRETER EXECUTION
 
-## 16.1 EOL Segment Parsing in REPL, `$inptreval`, and `$exec`
-- **Optional Semicolon Rule**: Interactive REPL lines, `$inptreval("...")`, and `$exec('''...''')` chunks apply the exact same EOL statement-termination rule as the AOT compiler (`$TOK_SEMI` inserted automatically at balanced newlines when no continuation operator trails). Explicit trailing `;` allows chaining multiple statements on one REPL line (`$var: i32 x <- 10; x * 2;`) and remains **strongly recommended Best Practice** in saved scripts.
+## 16.1 EOL Segment Parsing in REPL, `$inptreval`, and `$inptrexec`
+- **Optional Semicolon Rule**: Interactive REPL lines, `$inptreval("...")`, and `$inptrexec('''...''')` chunks apply the exact same EOL statement-termination rule as the AOT compiler (`$TOK_SEMI` inserted automatically at balanced newlines when no continuation operator trails). Explicit trailing `;` allows chaining multiple statements on one REPL line (`$var: i32 x <- 10; x * 2;`) and remains **strongly recommended Best Practice** in saved scripts.
 - **Directive Filtering**: `$iffn` / `$ifcls` / `$ifstruct` / ... `$endif` blocks execute cleanly inside interpreted chunks against live interpreter symbol tables + Worker 1's ahead-of-line scan.
 
 ## 16.2 Two Pseudo-Parallel-Concurrent Interpreter Workers with Slight Delta ($\Delta$) (`__par_dep__` / `__dep_delta__`)
 To prevent script and dynamic execution errors when callers or dependent classes/functions precede their dependencies in source text:
 1. **Worker 1 (`VM Lead Forward Scanner`, cursor $t + \Delta$)**: Runs ahead of active evaluation by $\Delta$ tokens/blocks (`__dep_delta__`, expanding across the loaded buffer on forward reference) to populate **`ConcurrentFwdSymTable`** with stub signatures and type layouts for `$fn`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac`, and containers (`$var`, `$buf`, `$arr`, `$list`, `$dict`, `$tree`, `$graph`, `$pl`, `$ppl`).
-2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes AST nodes (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$exec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
+2. **Worker 2 (`VM Trailing Evaluator & JIT Emitter`, cursor $t$)**: Executes AST nodes (`Tier 0`), lowers bytecode (`Tier 1`), or triggers template/optimizing JIT (`Tier 2/3`) slightly behind Worker 1. Calling a function or instantiating a class/struct declared *later* in the `.vtra` script or `$inptrexec` chunk seamlessly compiles/lazily materializes Worker 1's forward entry and executes cleanly without throwing `UndeclaredSymbol`.
 3. **Phase-0 Toggle & Canonical Best Practice**: Controlled globally at Phase-0 via **`__par_dep__ <- "on"`** (default; `"off"` enforces strict single-pass top-down script evaluation) and **`__dep_delta__ <- 64u`** (`dunder-variables-and-special-identifiers.md`). **Best Practice**: Keep independent declarations (`$const`, `$enum`, `$struct`, helper `$fn`, base `$cls`) at the top and dependent entry/caller blocks below so Worker 2 incurs zero lookahead wait stalls and remains portable to strict `__par_dep__ <- "off"` environments.
 
 ## 16.3 Edge Cases of the Forward Scanner
@@ -806,7 +806,7 @@ To prevent script and dynamic execution errors when callers or dependent classes
 | Redefinition after a stub was handed out | `ERR_INTERP_REDEFINITION_CONFLICT`; stubs are immutable once a call has been compiled against them |
 | `__par_dep__ <- "off"` | single pass; any forward reference is `ERR_INTERP_UNDEFINED_SYMBOL` immediately (matches CPython module execution order) |
 | REPL line-at-a-time input | there is nothing ahead to scan; Worker 1 idles and the rule degenerates to strict top-down |
-| `$exec` chunk with a syntax error beyond cursor `t + Delta` | reported lazily when Worker 1 reaches it (`ERR_INTERP_PARSE_FAILED`), earlier statements have already run |
+| `$inptrexec` chunk with a syntax error beyond cursor `t + Delta` | reported lazily when Worker 1 reaches it (`ERR_INTERP_PARSE_FAILED`), earlier statements have already run |
 
 ```vetra
 $test: "forward_reference_resolves_with_par_dep_on" {
@@ -834,10 +834,10 @@ Upstream parity: CPython and Ruby evaluate top-down (forward reference to a late
 
 # 17. INTERPRETER / JIT `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__` & ELASTIC `CPU↔GPU` / `STORAGE` RELOCATION
 
-In long-running interactive REPL sessions, heavy-parameter DL model inference/training scripts, high-traffic concurrent `$inptreval`/`$exec` workers, and multi-tier JIT execution, dead temporaries and short-lived containers accumulate rapidly while GPU/CPU/RAM capacity fluctuates. The Interpreter & JIT Engine keeps logical **`$vmem` global array coordinates 100% invariant** while eliminating `OOM`, `cpufull`, and `gpufull` halts:
+In long-running interactive REPL sessions, heavy-parameter DL model inference/training scripts, high-traffic concurrent `$inptreval`/`$inptrexec` workers, and multi-tier JIT execution, dead temporaries and short-lived containers accumulate rapidly while GPU/CPU/RAM capacity fluctuates. The Interpreter & JIT Engine keeps logical **`$vmem` global array coordinates 100% invariant** while eliminating `OOM`, `cpufull`, and `gpufull` halts:
 
 1. **Per-Frame Temporary Flush & Contiguous Slide (`__stackpointer__`)**:
-   - After each `$inptreval`, `$exec`, loop epoch, model forward/backward micro-step, or Tier 1 Bytecode VM frame return, completed temporaries in the AST evaluation arena and virtual register window (`v0`–`v255`) are flushed and zeroed.
+   - After each `$inptreval`, `$inptrexec`, loop epoch, model forward/backward micro-step, or Tier 1 Bytecode VM frame return, completed temporaries in the AST evaluation arena and virtual register window (`v0`–`v255`) are flushed and zeroed.
    - Surviving REPL bindings, model weights/KV blocks, and active containers are compacted contiguously via `__stackpointer__` + `$dfrag`, freeing tail arenas before `$sandbox.$max_memory_mb` or physical RAM/VRAM saturates.
 2. **Combined `CPU + GPU + MPU` JIT Co-Execution & Barrier-Free Cross-Fetch (`$vmem`)**:
    - Unlike legacy interpreters that silo Python/C code onto CPU-only (`RAM`) vs. GPU-only (`VRAM`), Tier 1 Bytecode VM and Tier 2/3 JIT simultaneously dispatch mixed kernels across **CPU cores + GPU SMs + NPU/MPU tiles** on one live `$vmem` graph—letting GPU kernels cross-fetch CPU DDR5/CXL directly and CPU cores cross-fetch GPU HBM3 VRAM directly without `cudaMemcpy` stalls.
@@ -851,8 +851,8 @@ In long-running interactive REPL sessions, heavy-parameter DL model inference/tr
    - Across long-running REPLs and large scripts, identical values share 1 physical canonical `Origin` and similar variables/containers store compact `±delta` patches in backend RAM/VRAM/Storage: Tier 1 `LOAD_MEM` & JIT loads materialize `origin ± delta` transparently without altering container semantics, while `STORE_MEM` / container writes execute `__vetragot__` CoW / re-delta so unrelated variables never alias.
    - **Zero-Syscall Fast-Path & Catastrophic Interpreter Fallback**: Hot Tier 1–3 inline caches (`__vm_icache__`) run lock-free off the Ring-0 background rotation/compaction/dedup plane (`< 1 ns`, zero REPL jitter). If Tier 2/3 JIT, GPU/MPU context, shadow `__vetragot__` build, or CoW staging encounters a catastrophic fault, the interpreter cleanly deoptimizes via `__vm_osr_map__` into standalone Tier 1 CPU execution (`L1`–`L4`) and `IST1` WAL containment (`L5` / `E8309`) without terminating the REPL or active script.
 5. **Host/VPS Singleton `$vmem` Attachment & Sharded `__vetragot__` Clone Dispatch**:
-   - Multiple concurrent `.vtra` scripts, REPL sessions, and `$inptreval`/`$exec` jobs on the same host/VPS attach as isolated `task_namespace_id` tenants to the **single host-wide `$vetra_host_ctrl` + unified `$vmem` array** (`E8310` split-brain blocked)—preventing cross-script memory/GPU collisions while deduplicating common immutable/CoW values across sessions.
-   - Under exponential `$inptreval`/`$exec` bursts, Tier 1–3 VM dispatch routes lock-free across dynamically spawned `__vetragot__` (`$got_shard_clone`) and `$tc`/`__stackpointer__` clones with zero VM pause or re-JITting, automatically draining and collapsing back to the solo singleton once traffic subsides (with `E8311` sibling work-stealing if any clone faults).
+   - Multiple concurrent `.vtra` scripts, REPL sessions, and `$inptreval`/`$inptrexec` jobs on the same host/VPS attach as isolated `task_namespace_id` tenants to the **single host-wide `$vetra_host_ctrl` + unified `$vmem` array** (`E8310` split-brain blocked)—preventing cross-script memory/GPU collisions while deduplicating common immutable/CoW values across sessions.
+   - Under exponential `$inptreval`/`$inptrexec` bursts, Tier 1–3 VM dispatch routes lock-free across dynamically spawned `__vetragot__` (`$got_shard_clone`) and `$tc`/`__stackpointer__` clones with zero VM pause or re-JITting, automatically draining and collapsing back to the solo singleton once traffic subsides (with `E8311` sibling work-stealing if any clone faults).
 6. **VM/JIT Bit-Flip ECC Scrubbing & Portable ISA-Neutral OSR Checkpointing (`E8312`–`E8314`)**:
    - Inline caches (`__vm_icache__`), bytecode slabs, and `__vm_osr_map__` safepoint tables are continuously CRC32C/ECC-scrubbed (`E8312` parity repair on bit-flips).
    - Periodically (and on `PWR_FAIL`/`NMI` catastrophic shutdown traps, `E8313`), the interpreter emits a compact ISA-neutral `__vm_osr_map__` + virtual-register (`v0..v255`) snapshot into the task's **single lossless hypercompressed, backend-AEAD-encrypted slot** in `$boot_hot_ckpt_zone`—deleted immediately on clean exit or retained `30m..7d` on fault before auto-reap—allowing paused/crashed scripts and REPLs to resume identically on reboot OR re-JIT cleanly onto completely different CPU/GPU hardware (`E8314`).
@@ -862,14 +862,14 @@ In long-running interactive REPL sessions, heavy-parameter DL model inference/tr
 
 # 18. HYPER-ASYNC BYTECODE VM, MINIMAL INTERNAL/BACKEND SYNC GATES, RING-0 `__pipeline__` & DEOPT FALLBACK
 
-The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine.md)) uses a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (frame/opcode trap top half, the W^X page-table commit with I-cache coherence sync, OSR safepoint/deoptimization frame commits, and Ring-0 `__pipeline__` slot commits), while **everything else**—bytecode fiber dispatch, REPL `$inptreval`/`$exec`, Tier-2/3 JIT compilation, `$spec_predict` lookahead decoding, and `$vmem` relocation—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
+The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine.md)) uses a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (frame/opcode trap top half, the W^X page-table commit with I-cache coherence sync, OSR safepoint/deoptimization frame commits, and Ring-0 `__pipeline__` slot commits), while **everything else**—bytecode fiber dispatch, REPL `$inptreval`/`$inptrexec`, Tier-2/3 JIT compilation, `$spec_predict` lookahead decoding, and `$vmem` relocation—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
 ## 18.1 Asynchronous Bytecode Dispatch & Coroutine Fibers
 - **Non-Blocking Evaluation Loop**: Bytecode instructions (`LOAD_MEM`, `STORE_MEM`, `CALL_INDIR`, `TENSOR_GEMM`, `POLY_DIV`) execute as cooperative, asynchronous fiber coroutines.
 - **Zero Thread Stalls**: Long-running bytecode operations yield asynchronously to the scheduler, allowing concurrent fibers and REPL evaluations to progress with zero blocking.
 
 ## 18.2 Ring-0 `__pipeline__` Bytecode Instruction Waitlisting
-- During intense concurrency surges or recursive `$inptreval`/`$exec` bursts, pending bytecode instructions whose dependencies are incomplete are placed into the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
+- During intense concurrency surges or recursive `$inptreval`/`$inptrexec` bursts, pending bytecode instructions whose dependencies are incomplete are placed into the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
 - **Ring-0 Supervisory Privilege**: `__pipeline__` operates within the Ring-0 supervisor boundary, strictly isolated from userland `$pl` and `$ppl`.
 - **PB-FCFE Execution**: Waitlisted bytecode instructions are dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as predecessor register handles become resolved.
 
@@ -929,7 +929,7 @@ A fatal trap can only be raised from `$state_ainterp_async_executing`; traps det
 | **W^X code-page `RW`->`RX` transition & I-cache sync** | `SYNC-GATE` (TLB/page-table commit) | `mprotect`/`VirtualProtect`/`pthread_jit_write_protect_np` plus `__clear_cache`-class / `DC CVAU`+`IC IVAU`+`DSB ISH`+`ISB` so stale instructions are never fetched. |
 | **Ring-0 `__pipeline__` slot commit** | `SYNC-GATE` (atomic slot commit) | Commits PB-FCFE waitlist slots (`cmpxchg16b` / `ldaxp`+`stlxp`) and freezes async JIT workers on catastrophic VM traps. |
 | **Zeroization of freed secret-bearing frames** | `SYNC-GATE` (constant-time zeroization) | Frames that held `$tier1_secure_sram` values are wiped in constant time on frame pop and on deopt. |
-| **Bytecode fibers, `$inptreval`/`$exec`, Tier-2/3 JIT compilation, code-cache sweeping, `.vmar` I/O** | `ASYNC` (`$async`, `$handle[T]`) | Cooperative bytecode fibers, interactive evaluations, background compilation, all return `$handle[T]`. |
+| **Bytecode fibers, `$inptreval`/`$inptrexec`, Tier-2/3 JIT compilation, code-cache sweeping, `.vmar` I/O** | `ASYNC` (`$async`, `$handle[T]`) | Cooperative bytecode fibers, interactive evaluations, background compilation, all return `$handle[T]`. |
 | **Hot-path profiling & `$spec_predict` decode** | `ASYNC` (`$intr`, `$intr_cycle`) | Safepoint/PMU counters fire `$intr` tier-up triggers; `$intr_cycle` drives `$spec_predict` operand pre-fetch and token-bucket rate metering. |
 
 ```vetra
@@ -1091,7 +1091,7 @@ A call writes arguments into consecutive registers starting at the caller's `cal
 
 # 20. BYTECODE VERIFIER, LOADING & `.vmar` CONTAINER
 
-Every code object entering Tier 1 (compiled from source, loaded from `.vmar`, or produced by `$exec`) passes the **verifier** exactly once; verification is `ASYNC` per module and cached by content hash. Verified code is trusted by the tiers; unverified code never executes.
+Every code object entering Tier 1 (compiled from source, loaded from `.vmar`, or produced by `$inptrexec`) passes the **verifier** exactly once; verification is `ASYNC` per module and cached by content hash. Verified code is trusted by the tiers; unverified code never executes.
 
 | Check | Rule | Failure |
 | :--- | :--- | :--- |
@@ -1232,7 +1232,7 @@ Code-region allocations are `$vmem` objects: the code cache lives in `$tier2_dra
 | Unit | Entry | Scope | Result | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | Expression | `$inptreval("expr")` / `Session::eval` | session scope (or explicit `context`) | `Result[Value, InterpError]` | parse -> check -> lower -> run in the lowest tier; type of the value known at runtime (`Value` carries a type descriptor) |
-| Statement block | `$exec('''...''')` / `Session::exec` | session scope; declarations persist | `Result[$void, InterpError]` | may define `$struct`/`$fn`/`$cls`/`$enum`/`$stmac`; each `$exec` is one *compilation unit* |
+| Statement block | `$inptrexec('''...''')` / `Session::exec` | session scope; declarations persist | `Result[$void, InterpError]` | may define `$struct`/`$fn`/`$cls`/`$enum`/`$stmac`; each `$inptrexec` is one *compilation unit* |
 | Module | `Session::load_module(path)` | new module namespace | `Result[ModuleId, InterpError]` | resolves `$import`, verifies (Section 20) |
 | REPL line | REPL loop | session scope | printed value | incomplete input is *buffered* (balanced-brace/triple-quote/`$` continuation detection); `Enter` on a balanced line evaluates |
 
@@ -1293,7 +1293,7 @@ Untrusted code evaluation additionally runs with *reduced JIT trust*: no Tier-3 
 
 ## 23.6 Error Handling in the REPL
 
-Any `InterpError` leaves the session consistent: partially defined declarations of a failed `$exec` are *rolled back atomically* (definitions are staged in a scratch namespace and merged on success). A `$panic` inside evaluated code is caught at the session boundary, printed with the `error_id` string and stack (source spans via the bytecode line table) and does not terminate the process unless `--panic-exits` is set. The REPL prints errors as the same structured diagnostics the compiler produces (`E####` code, primary span, fix-it).
+Any `InterpError` leaves the session consistent: partially defined declarations of a failed `$inptrexec` are *rolled back atomically* (definitions are staged in a scratch namespace and merged on success). A `$panic` inside evaluated code is caught at the session boundary, printed with the `error_id` string and stack (source spans via the bytecode line table) and does not terminate the process unless `--panic-exits` is set. The REPL prints errors as the same structured diagnostics the compiler produces (`E####` code, primary span, fix-it).
 
 ---
 
@@ -1430,7 +1430,7 @@ Compiled code never embeds physical addresses. Loads/stores take *logical `$vmem
 | OSR | n/a | n/a | none | n/a | yes | yes | yes (Section 22.6) |
 | Garbage collection | none | none | refcount + cycle GC | none (ownership) | generational GC | generational GC | ownership + `$gc` safe-points for managed regions |
 | REPL | `cling`-like | `cling` | `python -i` / `code` | `evcxr` | `jshell` | Node REPL | interpreter REPL with `$vmem`-backed session state |
-| Dynamic eval | none | `cling`/ORC `LLJIT` | `eval`/`exec`/`compile` | `evcxr` | `javax.script`, `jshell` API | `eval` / `new Function` | `$inptreval` / `$exec` with enforced sandbox |
+| Dynamic eval | none | `cling`/ORC `LLJIT` | `eval`/`exec`/`compile` | `evcxr` | `javax.script`, `jshell` API | `eval` / `new Function` | `$inptreval` / `$inptrexec` with enforced sandbox |
 | Embedding API | n/a | n/a | C API | `pyo3`-like | JNI/JVMTI | V8 embedder API | polyglot bridge via `$translate` (see [`translational-engine.md`](translational-engine.md)), `Session` API (Section 24) |
 | Code cache persistence | n/a | n/a | `.pyc` (bytecode only) | n/a | CDS / AppCDS | code cache (snapshot) | `.vmar` with optional profile section |
 | GIL | n/a | n/a | yes (3.13 free-threaded build optional) | n/a | none | none (per isolate) | Not provided: no GIL; each routine has its own interpreter state |
@@ -1529,7 +1529,7 @@ $bench: "tier_warmup_curve_fib30"(iterations: 20, warmup: 0) {
 
 | Source idiom | Equivalent in Vetra |
 | :--- | :--- |
-| Python `eval("1+2")` / `exec(code, globals)` | `$inptreval("1+2")` / `$exec('''code''')` in a `Session` (explicit sandbox) |
+| Python `eval("1+2")` / `exec(code, globals)` | `$inptreval("1+2")` / `$inptrexec('''code''')` in a `Session` (explicit sandbox) |
 | Python `compile(src, name, "exec")` + `exec` | `Session::load_module` from source -> verified code object |
 | Python `ast.parse` / `dis.dis` | `:ast` / `:bc` meta-commands |
 | JavaScript `new Function(...)` | `Session::eval_in` with explicit `ctx` |
