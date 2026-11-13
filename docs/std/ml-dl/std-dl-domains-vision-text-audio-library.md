@@ -206,10 +206,10 @@ $cls: "AudioDlTransforms" { # torchaudio.transforms & functional backed by $std:
     $mtd: "rnnt_loss"(&$preg[float32] logits, &TorchTensor[i32] targets, &TorchTensor[i32] logit_lengths, &TorchTensor[i32] target_lengths, i32 blank <- 0) -> $preg[float32];
 }
 
-$cls: "Vocab"             { $mtd: "build_from_iterator"(&$arr[$arr[str]] tokens, u32 min_freq <- 1u, &$arr[str] specials <- ["<unk>", "<pad>"]) -> Vocab; $mtd: "lookup_indices"($self_ref, &$arr[str] tokens) -> $arr[i64]; }
-$cls: "BytePairEncoder"   { $mtd: "from_vocab_merges"(str vocab_json, str merges_txt) -> BytePairEncoder; $mtd: "encode"($self_ref, str text) -> $arr[i64]; $mtd: "decode"($self_ref, &$arr[i64] ids) -> str; }
-$cls: "WordPieceTokenizer"{ $mtd: "new"(str vocab_txt, bool do_lower_case <- true) -> WordPieceTokenizer; $mtd: "encode"($self_ref, str text) -> $arr[i64]; }
-$cls: "TextVectorization" { $mtd: "new"(Option[usize] max_tokens <- None, str output_mode <- "int", Option[usize] output_sequence_length <- None) -> TextVectorization; $mtd: "adapt"($mut self, TfDataset[str] text_ds) -> void; $mtd: "call"($self_ref, &$arr[str] inputs) -> TorchTensor[Any]; }
+$cls: "Vocab"             { $mtd: "build_from_iterator"(&$arr[$arr[str]] tokens, u32 min_freq <- 1u, &$arr[str] specials <- ["<unk>", "<pad>"]) -> Vocab; $mtd: "lookup_indices"(&$arr[str] tokens) -> $arr[i64]; }
+$cls: "BytePairEncoder"   { $mtd: "from_vocab_merges"(str vocab_json, str merges_txt) -> BytePairEncoder; $mtd: "encode"(str text) -> $arr[i64]; $mtd: "decode"(&$arr[i64] ids) -> str; }
+$cls: "WordPieceTokenizer"{ $mtd: "new"(str vocab_txt, bool do_lower_case <- true) -> WordPieceTokenizer; $mtd: "encode"(str text) -> $arr[i64]; }
+$cls: "TextVectorization" { $mtd: "new"(Option[usize] max_tokens <- None, str output_mode <- "int", Option[usize] output_sequence_length <- None) -> TextVectorization; $mtd: "adapt"(TfDataset[str] text_ds) -> void; $mtd: "call"(&$arr[str] inputs) -> TorchTensor[Any]; }
 $cls: "AlibiBias"         { $field: $pbuf[float32] slopes; $mtd: "new"(usize num_heads) -> AlibiBias; }
 
 # Unified High-Level Deep Learning Trainer (PyTorch Lightning / Keras fit parity over $param/$pbuf/$preg/$pshard)
@@ -224,15 +224,15 @@ $struct: TrainerConfig {
 }
 
 # Additional Explicit Vision Transforms & Detection/Segmentation/Optical-Flow Models
-$cls: "RandomResizedCrop"     { $mtd: "new"(usize size_h, usize size_w, float64 scale_min <- 0.08, float64 scale_max <- 1.0) -> RandomResizedCrop; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "RandomHorizontalFlip"  { $mtd: "new"(float64 p <- 0.5) -> RandomHorizontalFlip; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "ColorJitter"           { $mtd: "new"(float64 brightness <- 0.0, float64 contrast <- 0.0, float64 saturation <- 0.0, float64 hue <- 0.0) -> ColorJitter; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "RandomAffine"          { $mtd: "new"(float64 degrees, Option[$tuple[float64, float64]] translate <- None) -> RandomAffine; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "RandomErasing"         { $mtd: "new"(float64 p <- 0.5, float64 scale_min <- 0.02, float64 scale_max <- 0.33) -> RandomErasing; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "RandAugment"           { $mtd: "new"(usize num_ops <- 2u, usize magnitude <- 9u) -> RandAugment; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "TrivialAugmentWide"    { $mtd: "new"(usize num_magnitude_bins <- 31u) -> TrivialAugmentWide; $mtd: "forward"($self_ref, TorchTensor[Any] img) -> TorchTensor[Any]; }
-$cls: "MixUp"                 { $mtd: "new"(float64 alpha <- 1.0, usize num_classes <- 1000u) -> MixUp; $mtd: "forward"($self_ref, TorchTensor[float32] imgs, TorchTensor[i64] labels) -> $tuple[TorchTensor[float32], TorchTensor[float32]]; }
-$cls: "CutMix"                { $mtd: "new"(float64 alpha <- 1.0, usize num_classes <- 1000u) -> CutMix; $mtd: "forward"($self_ref, TorchTensor[float32] imgs, TorchTensor[i64] labels) -> $tuple[TorchTensor[float32], TorchTensor[float32]]; }
+$cls: "RandomResizedCrop"     { $mtd: "new"(usize size_h, usize size_w, float64 scale_min <- 0.08, float64 scale_max <- 1.0) -> RandomResizedCrop; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "RandomHorizontalFlip"  { $mtd: "new"(float64 p <- 0.5) -> RandomHorizontalFlip; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "ColorJitter"           { $mtd: "new"(float64 brightness <- 0.0, float64 contrast <- 0.0, float64 saturation <- 0.0, float64 hue <- 0.0) -> ColorJitter; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "RandomAffine"          { $mtd: "new"(float64 degrees, Option[$tuple[float64, float64]] translate <- None) -> RandomAffine; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "RandomErasing"         { $mtd: "new"(float64 p <- 0.5, float64 scale_min <- 0.02, float64 scale_max <- 0.33) -> RandomErasing; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "RandAugment"           { $mtd: "new"(usize num_ops <- 2u, usize magnitude <- 9u) -> RandAugment; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "TrivialAugmentWide"    { $mtd: "new"(usize num_magnitude_bins <- 31u) -> TrivialAugmentWide; $mtd: "forward"(TorchTensor[Any] img) -> TorchTensor[Any]; }
+$cls: "MixUp"                 { $mtd: "new"(float64 alpha <- 1.0, usize num_classes <- 1000u) -> MixUp; $mtd: "forward"(TorchTensor[float32] imgs, TorchTensor[i64] labels) -> $tuple[TorchTensor[float32], TorchTensor[float32]]; }
+$cls: "CutMix"                { $mtd: "new"(float64 alpha <- 1.0, usize num_classes <- 1000u) -> CutMix; $mtd: "forward"(TorchTensor[float32] imgs, TorchTensor[i64] labels) -> $tuple[TorchTensor[float32], TorchTensor[float32]]; }
 
 # Explicit Vision Backbone, Detection, Segmentation & Optical-Flow Model Families
 $cls: "ResNetModel"           { $mtd: "resnet18"(bool pretrained <- false) -> Module; $mtd: "resnet50"(bool pretrained <- false) -> Module; $mtd: "resnet101"(bool pretrained <- false) -> Module; $mtd: "resnet152"(bool pretrained <- false) -> Module; }
@@ -248,37 +248,37 @@ $cls: "SegmentationModels"    { $mtd: "deeplabv3_resnet101"(bool pretrained <- f
 $cls: "OpticalFlowModels"     { $mtd: "raft_large"(bool pretrained <- false) -> Module; $mtd: "raft_small"(bool pretrained <- false) -> Module; }
 
 # Explicit Audio Transforms (torchaudio.transforms parity)
-$cls: "Spectrogram"           { $mtd: "new"(usize n_fft <- 400u, Option[usize] hop_length <- None, float64 power <- 2.0) -> Spectrogram; $mtd: "forward"($self_ref, TorchTensor[float32] waveform) -> TorchTensor[float32]; }
-$cls: "InverseSpectrogram"    { $mtd: "new"(usize n_fft <- 400u, Option[usize] hop_length <- None) -> InverseSpectrogram; $mtd: "forward"($self_ref, TorchTensor[float32] complex_spec) -> TorchTensor[float32]; }
-$cls: "MelScale"              { $mtd: "new"(usize n_mels <- 128u, usize sample_rate <- 16000u, usize n_stft <- 201u) -> MelScale; $mtd: "forward"($self_ref, TorchTensor[float32] specgram) -> TorchTensor[float32]; }
-$cls: "MelSpectrogram"        { $mtd: "new"(usize sample_rate <- 16000u, usize n_fft <- 400u, usize n_mels <- 128u) -> MelSpectrogram; $mtd: "forward"($self_ref, TorchTensor[float32] waveform) -> TorchTensor[float32]; }
-$cls: "MFCC"                  { $mtd: "new"(usize sample_rate <- 16000u, usize n_mfcc <- 40u, usize n_mels <- 128u) -> MFCC; $mtd: "forward"($self_ref, TorchTensor[float32] waveform) -> TorchTensor[float32]; }
-$cls: "GriffinLim"            { $mtd: "new"(usize n_fft <- 400u, usize n_iter <- 32u) -> GriffinLim; $mtd: "forward"($self_ref, TorchTensor[float32] specgram) -> TorchTensor[float32]; }
-$cls: "AmplitudeToDB"         { $mtd: "new"(str stype <- "power", Option[float64] top_db <- None) -> AmplitudeToDB; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
+$cls: "Spectrogram"           { $mtd: "new"(usize n_fft <- 400u, Option[usize] hop_length <- None, float64 power <- 2.0) -> Spectrogram; $mtd: "forward"(TorchTensor[float32] waveform) -> TorchTensor[float32]; }
+$cls: "InverseSpectrogram"    { $mtd: "new"(usize n_fft <- 400u, Option[usize] hop_length <- None) -> InverseSpectrogram; $mtd: "forward"(TorchTensor[float32] complex_spec) -> TorchTensor[float32]; }
+$cls: "MelScale"              { $mtd: "new"(usize n_mels <- 128u, usize sample_rate <- 16000u, usize n_stft <- 201u) -> MelScale; $mtd: "forward"(TorchTensor[float32] specgram) -> TorchTensor[float32]; }
+$cls: "MelSpectrogram"        { $mtd: "new"(usize sample_rate <- 16000u, usize n_fft <- 400u, usize n_mels <- 128u) -> MelSpectrogram; $mtd: "forward"(TorchTensor[float32] waveform) -> TorchTensor[float32]; }
+$cls: "MFCC"                  { $mtd: "new"(usize sample_rate <- 16000u, usize n_mfcc <- 40u, usize n_mels <- 128u) -> MFCC; $mtd: "forward"(TorchTensor[float32] waveform) -> TorchTensor[float32]; }
+$cls: "GriffinLim"            { $mtd: "new"(usize n_fft <- 400u, usize n_iter <- 32u) -> GriffinLim; $mtd: "forward"(TorchTensor[float32] specgram) -> TorchTensor[float32]; }
+$cls: "AmplitudeToDB"         { $mtd: "new"(str stype <- "power", Option[float64] top_db <- None) -> AmplitudeToDB; $mtd: "forward"(TorchTensor[float32] x) -> TorchTensor[float32]; }
 $cls: "TimeStretch"           { $mtd: "new"(Option[usize] hop_length <- None, usize n_freq <- 201u, float64 fixed_rate <- 1.0) -> TimeStretch; }
 $cls: "FrequencyMasking"      { $mtd: "new"(usize freq_mask_param, bool iid_masks <- false) -> FrequencyMasking; }
 $cls: "TimeMasking"           { $mtd: "new"(usize time_mask_param, bool iid_masks <- false) -> TimeMasking; }
-$cls: "ResampleAudio"         { $mtd: "new"(usize orig_freq <- 16000u, usize new_freq <- 16000u) -> ResampleAudio; $mtd: "forward"($self_ref, TorchTensor[float32] waveform) -> TorchTensor[float32]; }
-$cls: "ConformerBlock"        { $mtd: "new"(usize input_dim, usize num_heads, usize ffn_dim, usize depthwise_conv_kernel_size <- 31u) -> ConformerBlock; $mtd: "forward"($self_ref, $preg[float32] input, TorchTensor[i64] lengths) -> $preg[float32]; }
-$cls: "RNNTLoss"              { $mtd: "new"(i64 blank <- -1, str reduction <- "mean") -> RNNTLoss; $mtd: "forward"($self_ref, $preg[float32] logits, TorchTensor[i32] targets, TorchTensor[i32] logit_lengths, TorchTensor[i32] target_lengths) -> $preg[float32]; }
+$cls: "ResampleAudio"         { $mtd: "new"(usize orig_freq <- 16000u, usize new_freq <- 16000u) -> ResampleAudio; $mtd: "forward"(TorchTensor[float32] waveform) -> TorchTensor[float32]; }
+$cls: "ConformerBlock"        { $mtd: "new"(usize input_dim, usize num_heads, usize ffn_dim, usize depthwise_conv_kernel_size <- 31u) -> ConformerBlock; $mtd: "forward"($preg[float32] input, TorchTensor[i64] lengths) -> $preg[float32]; }
+$cls: "RNNTLoss"              { $mtd: "new"(i64 blank <- -1, str reduction <- "mean") -> RNNTLoss; $mtd: "forward"($preg[float32] logits, TorchTensor[i32] targets, TorchTensor[i32] logit_lengths, TorchTensor[i32] target_lengths) -> $preg[float32]; }
 
 # LLM Tokenizers & Foundation Model / Transformer / MoE $ppl Training & Decoding
 $cls: "SentencePieceTokenizer" {
     $mtd: "load"(str model_path) -> SentencePieceTokenizer;
-    $mtd: "encode"($self_ref, &$static str text, bool add_bos <- true, bool add_eos <- false) -> $static $arr[i64];
-    $mtd: "decode"($self_ref, &$static $arr[i64] token_ids) -> $static str;
+    $mtd: "encode"(&$static str text, bool add_bos <- true, bool add_eos <- false) -> $static $arr[i64];
+    $mtd: "decode"(&$static $arr[i64] token_ids) -> $static str;
 }
 $cls: "TiktokenAdapter" {
     $mtd: "get_encoding"(str encoding_name <- "cl100k_base") -> TiktokenAdapter;
-    $mtd: "encode"($self_ref, &$static str text) -> $static $arr[i64];
-    $mtd: "decode"($self_ref, &$static $arr[i64] tokens) -> $static str;
+    $mtd: "encode"(&$static str text) -> $static $arr[i64];
+    $mtd: "decode"(&$static $arr[i64] tokens) -> $static str;
 }
 
 $cls: "KVCacheManager" {
     $field: usize max_batch_size; $field: usize max_seq_len; $field: usize num_kv_heads; $field: usize head_dim;
     $mtd: "new"(usize max_batch_size, usize max_seq_len, usize num_kv_heads, usize head_dim) -> KVCacheManager;
-    $mtd: "update"($mut self, usize layer_idx, TorchTensor[i64] cache_pos, &$preg[float16] k_val, &$preg[float16] v_val) -> $tuple[$preg[float16], $preg[float16]];
-    $mtd: "reset"($mut self) -> void;
+    $mtd: "update"(usize layer_idx, TorchTensor[i64] cache_pos, &$preg[float16] k_val, &$preg[float16] v_val) -> $tuple[$preg[float16], $preg[float16]];
+    $mtd: "reset"() -> void;
 }
 
 $cls: "TopPTopKSampler" {
@@ -290,8 +290,8 @@ $cls: "DecoderOnlyLLM" {
     $field: $param[float16] norm_weight;
     $field: $param[float16] lm_head;
     $mtd: "new"(&$static $dict cfg) -> DecoderOnlyLLM;
-    $mtd: "forward_ppl"($self_ref, &$static TorchTensor[i64] input_ids, &$ppl[float16] pipeline_state) -> $preg[float16];
-    $mtd: "generate"($self_ref, &$static TorchTensor[i64] prompt_ids, usize max_new_tokens, TopPTopKSampler sampler) -> $static $arr[i64];
+    $mtd: "forward_ppl"(&$static TorchTensor[i64] input_ids, &$ppl[float16] pipeline_state) -> $preg[float16];
+    $mtd: "generate"(&$static TorchTensor[i64] prompt_ids, usize max_new_tokens, TopPTopKSampler sampler) -> $static $arr[i64];
 }
 
 $cls: "MoETransformerLM" {
@@ -299,7 +299,7 @@ $cls: "MoETransformerLM" {
     $field: $ppl[bfloat16] decoder_pipeline; # Enforces $static coercion on routing metadata/configs so MoE gradients never sever
     $field: $param[bfloat16] output_proj;
     $mtd: "new"(usize vocab_size, usize hidden_dim, usize num_layers, usize num_experts, usize top_k <- 2u) -> MoETransformerLM;
-    $mtd: "forward"($self_ref, &$static TorchTensor[i64] input_ids) -> $tuple[$preg[bfloat16], $preg[bfloat16]]; # (logits, router_aux_loss)
+    $mtd: "forward"(&$static TorchTensor[i64] input_ids) -> $tuple[$preg[bfloat16], $preg[bfloat16]]; # (logits, router_aux_loss)
 }
 
 $cls: "HybridMoETransformerLM" {
@@ -307,16 +307,16 @@ $cls: "HybridMoETransformerLM" {
     $field: $ppl[float32] hybrid_ppl_graph; # Strict disjoint lanes: ml::* (frozen $static ColumnTransformer + HistGBDT/PCA) | dl::* (GQA + SwiGLU) | bridge::* (STE/StopGrad)
     $field: $static Any ml_static_bundle;
     $mtd: "new"(usize vocab_size, usize d_model, &$static Any ml_static_bundle, usize num_ml_experts, usize num_dl_experts, usize top_k <- 2u) -> HybridMoETransformerLM;
-    $mtd: "forward_hybrid"($self_ref, &$static TorchTensor[i64] input_ids, &$static Mat[float64] tabular_features) -> ($preg[float32] logits, $preg[float32] aux_loss);
+    $mtd: "forward_hybrid"(&$static TorchTensor[i64] input_ids, &$static Mat[float64] tabular_features) -> ($preg[float32] logits, $preg[float32] aux_loss);
 }
 
 $cls: "DlTrainer" {
     $field: TrainerConfig config;
     $field: $plist[Callback] callbacks;
     $mtd: "new"(TrainerConfig config) -> DlTrainer;
-    $mtd: "fit"($mut self, Module model, Optimizer optimizer, Option[LRScheduler] scheduler, DataLoader[Any] train_loader, Option[DataLoader[Any]] val_loader <- None) -> History;
-    $mtd: "fit_parampipeline"($mut self, &$ppl[Any] ppl_model, Optimizer optimizer, Option[LRScheduler] scheduler, DataLoader[Any] train_loader, usize microbatches <- 4u) -> History;
-    $mtd: "test"($self_ref, Module model, DataLoader[Any] test_loader) -> $dict;
+    $mtd: "fit"(Module model, Optimizer optimizer, Option[LRScheduler] scheduler, DataLoader[Any] train_loader, Option[DataLoader[Any]] val_loader <- None) -> History;
+    $mtd: "fit_parampipeline"(&$ppl[Any] ppl_model, Optimizer optimizer, Option[LRScheduler] scheduler, DataLoader[Any] train_loader, usize microbatches <- 4u) -> History;
+    $mtd: "test"(Module model, DataLoader[Any] test_loader) -> $dict;
 }
 
 $export: {
@@ -364,7 +364,7 @@ $cls: "AudioFunctional" {   # torchaudio.functional
 
 $cls: "CTCBeamDecoder" {
     $mtd: "new"(&$arr[str] tokens, Option[str] lexicon <- None, Option[str] lm_path <- None, usize nbest <- 1usize, usize beam_size <- 50usize, float64 lm_weight <- 3.23, float64 word_score <- -0.26, float64 blank_token_prob_floor <- 1e-12) -> CTCBeamDecoder;
-    $mtd: "decode"($self_ref, &TorchTensor[float32] emissions, Option[&TorchTensor[i32]] lengths <- None) -> $arr[$arr[$tuple[$arr[i64], float64]]];
+    $mtd: "decode"(&TorchTensor[float32] emissions, Option[&TorchTensor[i32]] lengths <- None) -> $arr[$arr[$tuple[$arr[i64], float64]]];
 }
 ```
 
@@ -411,7 +411,7 @@ $struct: GenerationConfig {
 
 $cls: "SpeculativeDecoder" {
     $mtd: "new"(DecoderOnlyLLM target, DecoderOnlyLLM draft, usize lookahead <- 4usize) -> SpeculativeDecoder;
-    $mtd: "generate"($mut self, &$static TorchTensor[i64] prompt_ids, &GenerationConfig cfg) -> $static $arr[i64];   # ASYNC
+    $mtd: "generate"(&$static TorchTensor[i64] prompt_ids, &GenerationConfig cfg) -> $static $arr[i64];   # ASYNC
 }
 ```
 
@@ -472,7 +472,7 @@ $struct: TrainerConfigExtra {
 | `VisionOps::roi_align` | `O(R · C · H_out · W_out · S²)` | Returns `$preg[float32]` connected to input feature map | Pure; thread-safe | `ShapeMismatchForwardError` |
 | `MelSpectrogram` / `MFCC` | `O(T · n_fft log n_fft)` | Caches Hann window & mel filterbank in `$pbuf` | Thread-safe in `eval()` | `ShapeMismatchForwardError` |
 | `SentencePieceTokenizer` / `TiktokenAdapter` | `O(len(text))` | Returns `$static $arr[i64]` token IDs | Thread-safe read-only after load | `DlDomainError` (`ERR_DLDOM_TOKENIZER_MODEL`, `ERR_DLDOM_TOKENIZER_UTF8`) |
-| `KVCacheManager::update` | `O(B · H_kv · new_tok · D)` | Mutates layer `(k_cache, v_cache)` in `$pbuf`/`$vmem` | Exclusive `&mut self` per sequence batch | `ShapeMismatchForwardError` |
+| `KVCacheManager::update` | `O(B · H_kv · new_tok · D)` | Mutates layer `(k_cache, v_cache)` in `$pbuf`/`$vmem` | Exclusive (mutating operation) per sequence batch | `ShapeMismatchForwardError` |
 | `DlTrainer::fit` / `fit_parampipeline` | `O(epochs · steps)` | Orchestrates `$param`, `$preg`, `$pbuf`, `$ppl` | Single coordinator; multi-worker `DataLoader` + DDP/FSDP | `DlDomainError` (`ERR_DLDOM_TRAINER_*`), `NonParametricContainerError` |
 
 ## 3.3 Edge Cases & Invariants

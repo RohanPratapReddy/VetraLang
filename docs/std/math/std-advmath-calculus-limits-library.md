@@ -157,9 +157,9 @@ $struct: HyperDual {                        # Exact f(x), df/dx, df/dy, and mixe
 
 $cls: "RevTape" {                           # Reverse-Mode Automatic Differentiation Tape
     $fn:"new"() -> RevTape;
-    $fn:"var"($mut self, float64 init_val) -> u64;
-    $fn:"backward"($mut self, u64 scalar_output_id) -> $arr[float64]; # Full gradient vector d(out)/d(vars)
-    $fn:"clear"($mut self) -> void;
+    $fn:"var"(float64 init_val) -> u64;
+    $fn:"backward"(u64 scalar_output_id) -> $arr[float64]; # Full gradient vector d(out)/d(vars)
+    $fn:"clear"() -> void;
 }
 
 $cls: "DiffEngine" {
@@ -242,18 +242,18 @@ $struct: Dual2 {                          # second-order forward: f, f', f'' (nu
     float64 v0; float64 v1; float64 v2;   # value, first, second derivative (NOT divided by 2)
     $fn:"variable"(float64 x) -> Dual2;
     $fn:"constant"(float64 c) -> Dual2;
-    $operator: "+"($ref self, const &Dual2 r) -> Dual2 { $ret Dual2 { v0: self.v0 + r.v0, v1: self.v1 + r.v1, v2: self.v2 + r.v2 }; }
-    $operator: "*"($ref self, const &Dual2 r) -> Dual2 {
+    $operator: "+"(const &Dual2 r) -> Dual2 { $ret Dual2 { v0: $cslf.v0 + r.v0, v1: $cslf.v1 + r.v1, v2: $cslf.v2 + r.v2 }; }
+    $operator: "*"(const &Dual2 r) -> Dual2 {
         # (fg)'' = f'' g + 2 f' g' + f g''
-        $ret Dual2 { v0: self.v0 * r.v0, v1: self.v1 * r.v0 + self.v0 * r.v1,
-                     v2: self.v2 * r.v0 + 2.0 * self.v1 * r.v1 + self.v0 * r.v2 };
+        $ret Dual2 { v0: $cslf.v0 * r.v0, v1: $cslf.v1 * r.v0 + $cslf.v0 * r.v1,
+                     v2: $cslf.v2 * r.v0 + 2.0 * $cslf.v1 * r.v1 + $cslf.v0 * r.v2 };
     }
 }
 
 $cls: "RevTapeEx" {
     # COMPUTE; records 40-byte nodes; growth beyond arena budget -> ERR_CALC_TAPE_MEMORY_EXHAUSTED
     $mtd: "checkpointed"(u32 segments, u64 tape_spill_bytes <- 268435456u) -> Result[RevTape, CalculusError];
-    $mtd: "vjp"($self_ref, &$arr[u64] outputs, &$arr[float64] cotangent) -> $arr[float64];
+    $mtd: "vjp"(&$arr[u64] outputs, &$arr[float64] cotangent) -> $arr[float64];
 }
 
 $cls: "DiffEngineEx" {
@@ -272,7 +272,7 @@ $cls: "DiffEngineEx" {
 }
 ```
 
-> **PENDING CONVENTION (R2-D5-01)**: `$operator: "+"($ref self, const &T r)` is the conventions' spelling (oop-and-meta-programming.md Section 10.1); the struct-literal form `Dual2 { v0: .., v1: .. }` with `name: value` fields follows the dominant usage of the std docs (the conventions only show `$ins`/`$build` forms). Both are used here as written elsewhere in `std/`.
+> **PENDING CONVENTION (R2-D5-01)**: `$operator: "+"(const &T r)` (no explicit receiver; the instance is reached as `$cslf`) is the conventions' spelling (oop-and-meta-programming.md Section 10.1); the struct-literal form `Dual2 { v0: .., v1: .. }` with `name: value` fields follows the dominant usage of the std docs (the conventions only show `$cslf`/`$build` forms). Both are used here as written elsewhere in `std/`.
 
 ## 2.3 Fractional Derivatives: Definitions and Schemes
 
@@ -552,12 +552,15 @@ $import: {
 
 $fn: "entry_calculus_limits_demo"() -> i32 {
     # 1. Limit of sin(x)/x as x -> 0
-    LimitReport lim <- LimitsEngine::limit_eval(fn(float64 x) -> float64 { $ret sin(x) / x; }, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
+    $var: auto lam_1 <- $lambda(float64 x): sin(x) / x;
+    LimitReport lim <- LimitsEngine::limit_eval(lam_1, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
 
     # 2. Second derivative of e^x at 1 by the 4th-order central stencil (expected 2.718281828459045, |err| < 1e-8)
-    float64 d2f <- DiffEngine::deriv_numeric(fn(float64 x) -> float64 { $ret exp(x); }, 1.0, 2u);
+    $var: auto lam_2 <- $lambda(float64 x): exp(x);
+    float64 d2f <- DiffEngine::deriv_numeric(lam_2, 1.0, 2u);
     # 3. int_-1^1 dx/(1+x^2) = 2 atan(1) = pi/2 = 1.5707963267948966 by GK61
-    SolverReport[float64] q <- IntegrateEngine::quad_gk(fn(float64 x) -> float64 { $ret 1.0 / (1.0 + x * x); }, -1.0, 1.0, QuadRule1D::GK61);
+    $var: auto lam_3 <- $lambda(float64 x): 1.0 / (1.0 + x * x);
+    SolverReport[float64] q <- IntegrateEngine::quad_gk(lam_3, -1.0, 1.0, QuadRule1D::GK61);
     assert_close(q.result, 1.5707963267948966, 1e-14, 0.0, "atan integral");
     assert_close(d2f, 2.718281828459045, 1e-8, 0.0, "d2/dx2 exp");
     $ret 0;
@@ -567,19 +570,20 @@ $fn: "entry_calculus_limits_demo"() -> i32 {
 $fn: "entry_calculus_ad_and_singular_demo"() -> i32 {
     # Rosenbrock f(x, y) = (1-x)^2 + 100 (y - x^2)^2, minimum at (1, 1)
     $var: $arr[float64] x <- [-1.2, 1.0];
-    $var: $arr[float64] g <- DiffEngine::grad(fn(&$arr[float64] p) -> float64 {
-        $ret (1.0 - p[0]) * (1.0 - p[0]) + 100.0 * (p[1] - p[0] * p[0]) * (p[1] - p[0] * p[0]);
-    }, &x);
+    $var: auto lam_rosen <- $lambda(&$arr[float64] p): (1.0 - p[0]) * (1.0 - p[0]) + 100.0 * (p[1] - p[0] * p[0]) * (p[1] - p[0] * p[0]);
+    $var: $arr[float64] g <- DiffEngine::grad(lam_rosen, &x);
     # analytic gradient at (-1.2, 1): [2(x-1) - 400 x (y - x^2), 200 (y - x^2)] = [-215.6, -88.0]
     assert_close(g[0], -215.6, 1e-13, 0.0, "grad_x");
     assert_close(g[1],  -88.0, 1e-13, 0.0, "grad_y");
 
     # Endpoint singularity: int_0^1 ln(x) dx = -1 (tanh-sinh handles the log blow-up at 0 without help)
-    SolverReport[float64] ln_int <- IntegrateEngine::quad_gk(fn(float64 t) -> float64 { $ret log(t); }, 0.0, 1.0, QuadRule1D::TanhSinhDoubleExp);
+    $var: auto lam_4 <- $lambda(float64 t): log(t);
+    SolverReport[float64] ln_int <- IntegrateEngine::quad_gk(lam_4, 0.0, 1.0, QuadRule1D::TanhSinhDoubleExp);
     assert_close(ln_int.result, -1.0, 1e-13, 0.0, "int ln");
 
     # Basel sum sum_{k>=1} 1/k^2 = pi^2/6 = 1.6449340668482264 (Euler-Maclaurin tail)
-    SolverReport[float64] basel <- SeriesSum::nsum(fn(i64 k) -> float64 { $ret 1.0 / ((k as float64) * (k as float64)); }, 1, None, default).unwrap();
+    $var: auto lam_5 <- $lambda(i64 k): 1.0 / ((k as float64) * (k as float64));
+    SolverReport[float64] basel <- SeriesSum::nsum(lam_5, 1, None, default).unwrap();
     assert_close(basel.result, 1.6449340668482264, 1e-12, 0.0, "basel");
     $ret 0;
 }
@@ -647,44 +651,52 @@ $fn:"newton_cotes"(u32 rn, i32 equal <- 0) -> ($arr[float64] weights, float64 er
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CalculusError` -> `@error_band("E12060..E12079")` (15 of 20 codes used: `E12060..E12074`; `E12075..E12079` free headroom). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Complexity**: `Dual64` forward mode is `O(1)` per scalar input (`O(N)` for full gradient); `RevTape` reverse mode is `O(1)` backward sweeps for scalar outputs regardless of `N`; `GK21` is `O(21 * subdivisions)`.
-- **Thread-safety & Memory ownership**: `LimitsEngine`, `DiffEngine`, and `IntegrateEngine` methods are reentrant and `$sync`-safe provided the user callback is; `RevTape` is thread-local / single-owner (`&mut self`). Result structs (`SolverReport`, `LimitReport`, `Mat`) own their `$vmem` buffers (default `$tier2_dram`; `Mat` results of GPU callbacks stay in `$tier1_vram`). Quadrature scratch (21-node panels, Fornberg stencils) lives on the stack / `$tier0_cache`; the interval heap and `RevTape` arena are `$tier2_dram` (tape spill `$tier3_cxl`).
+- **Thread-safety & Memory ownership**: `LimitsEngine`, `DiffEngine`, and `IntegrateEngine` methods are reentrant and `$sync`-safe provided the user callback is; `RevTape` is thread-local / single-owner (mutating operations). Result structs (`SolverReport`, `LimitReport`, `Mat`) own their `$vmem` buffers (default `$tier2_dram`; `Mat` results of GPU callbacks stay in `$tier1_vram`). Quadrature scratch (21-node panels, Fornberg stencils) lives on the stack / `$tier0_cache`; the interval heap and `RevTape` arena are `$tier2_dram` (tape spill `$tier3_cxl`).
 - **Determinism / numerics**: `Reproducibility::BitExact` (default) fixes the reduction order (pairwise summation over a fixed tree, no FMA re-association across panel boundaries), so results are identical on x86-64 (AVX2/AVX-512) and ARM64 (NEON/SVE2) and for any worker count; `Reproducibility::Fast` allows lane-width-dependent reduction and FMA contraction (differences stay within `a few ulp` of the sum). Callbacks are never evaluated speculatively beyond the nodes the rule defines, so a user callback with side effects sees a deterministic call sequence (per lane).
 
 ```vetra
 $test: "advmath_calculus_dual_and_quad_smoke" {
     # d/dx (sin(x^2)) at x = 1.0 == 2 * cos(1.0)
+    $var: auto lam_13 <- $lambda(Dual64 x): dual_sin(x * x);
     (float64 v, float64 dv) <- DiffEngine::deriv_forward_dual(
-        fn(Dual64 x) -> Dual64 { $ret dual_sin(x * x); }, 1.0
+        lam_13, 1.0
     );
     assert_close(dv, 2.0 * cos(1.0), 1e-13, 0.0, "forward dual derivative");
 
     # int_0^pi sin(x) dx == 2.0
+    $var: auto lam_14 <- $lambda(float64 x): sin(x);
     SolverReport[float64] q <- IntegrateEngine::quad_gk(
-        fn(float64 x) -> float64 { $ret sin(x); }, 0.0, 3.141592653589793, QuadRule1D::GK21
+        lam_14, 0.0, 3.141592653589793, QuadRule1D::GK21
     );
     assert_close(q.result, 2.0, 1e-12, 0.0, "int_0^pi sin");
 }
 
 $test: "advmath_calculus_edge_cases" {
     # a == b: zero evaluations
-    SolverReport[float64] z <- IntegrateEngine::quad_gk(fn(float64 x) -> float64 { $ret 1.0 / 0.0; }, 2.0, 2.0, QuadRule1D::GK21);
+    $var: auto lam_6 <- $lambda(float64 x): 1.0 / 0.0;
+    SolverReport[float64] z <- IntegrateEngine::quad_gk(lam_6, 2.0, 2.0, QuadRule1D::GK21);
     assert_eq(z.result, 0.0); assert_eq(z.fn_evals, 0u64);
     # reversed bounds flip the sign
-    SolverReport[float64] r <- IntegrateEngine::quad_gk(fn(float64 x) -> float64 { $ret x; }, 1.0, 0.0, QuadRule1D::GK21);
+    $var: auto lam_7 <- $lambda(float64 x): x;
+    SolverReport[float64] r <- IntegrateEngine::quad_gk(lam_7, 1.0, 0.0, QuadRule1D::GK21);
     assert_close(r.result, -0.5, 1e-14, 0.0, "reversed bounds");
     # limits: sin(x)/x -> 1, and 1/x two-sided does not exist
-    LimitReport l1 <- LimitsEngine::limit_eval(fn(float64 x) -> float64 { $ret sin(x) / x; }, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
+    $var: auto lam_8 <- $lambda(float64 x): sin(x) / x;
+    LimitReport l1 <- LimitsEngine::limit_eval(lam_8, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
     assert_true(l1.exists); assert_close(l1.value, 1.0, 1e-10, 0.0, "sinc limit");
-    LimitReport l2 <- LimitsEngine::limit_eval(fn(float64 x) -> float64 { $ret 1.0 / x; }, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
+    $var: auto lam_9 <- $lambda(float64 x): 1.0 / x;
+    LimitReport l2 <- LimitsEngine::limit_eval(lam_9, 0.0, LimitDirection::TwoSided, LimitMethod::AutoCascade);
     assert_false(l2.exists);
     assert_eq(l2.continuity, ContinuityClass::InfiniteAsymptoticPole);
     # fractional derivative oracle: D^{1/2} t at t = 1 is Gamma(2)/Gamma(1.5)
-    float64 fd <- DiffEngine::fractional_deriv(fn(float64 t) -> float64 { $ret t; }, 0.5, 1.0, 0.0, FractionalDef::RiemannLiouville);
+    $var: auto lam_10 <- $lambda(float64 t): t;
+    float64 fd <- DiffEngine::fractional_deriv(lam_10, 0.5, 1.0, 0.0, FractionalDef::RiemannLiouville);
     assert_close(fd, 1.1283791670955126, 5e-3, 0.0, "RL half derivative (O(h) scheme)");
 }
 
 $bench: "quad_gk21_smooth_exp"(iterations: 1000, warmup: 50) {
-    SolverReport[float64] q <- IntegrateEngine::quad_gk(fn(float64 x) -> float64 { $ret exp(-x * x); }, -4.0, 4.0, QuadRule1D::GK21);
+    $var: auto lam_11 <- $lambda(float64 x): exp(-x * x);
+    SolverReport[float64] q <- IntegrateEngine::quad_gk(lam_11, -4.0, 4.0, QuadRule1D::GK21);
     black_box(&q);
 }
 
@@ -742,7 +754,8 @@ $async $fn:"integrate_with_deadline"(Fn[float64(float64)] f) -> Result[float64, 
     $var: CancelToken tok <- CancelToken::new();
     $var: $handle[Result[SolverReport[float64], CalculusError]] h <- ~> IntegrateEngineEx::quad_gk_async(f, 0.0, 1.0e3, QuadRule1D::GK61, default, &tok);
     $var: Result[SolverReport[float64], CalculusError] r <- await h;
-    $ret r.map(fn(SolverReport[float64] rep) -> float64 { $ret rep.result; });
+    $var: auto lam_12 <- $lambda(SolverReport[float64] rep): rep.result;
+    $ret r.map(lam_12);
 }
 ```
 

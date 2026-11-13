@@ -2,11 +2,11 @@
 
 - **NOTE**: This specification defines **`$std::http`** (the native, builder-based HTTP/1.1, HTTP/2 and HTTP/3 client every facade is layered on: pooling, redirects, retries, proxies, cookies, HSTS, caching, decompression, auth, interceptors, tracing), **`$std::requests`** (Python `requests` parity), **`$std::httpx`** (sync/async HTTP/1.1 & HTTP/2 `httpx` parity), **`$std::urllib3`** (`PoolManager`, `ProxyManager`, `Retry`, thread-safe connection pools), and **`$std::curl_cffi`** (browser TLS/JA3/JA4/HTTP/2 fingerprint impersonation & WebSockets), registered natively in **`$default`** (spec `#110`).
 - **NOTE**: Reuses TLS/SSL contexts from [`$std::ssl`](../crypto/std-ssl-tls-library.md) and [`$std::openssl`](../crypto/std-ssl-tls-library.md), raw sockets and QUIC from [`$std::net`](std-net-library.md), structured errors (`E7201`–`E7204`) from [`$std::errors`](../core/std-errors-and-exceptions-library.md), and the `O(1)` Swiss-table connection pool + SIMD zero-copy HTTP frame scanner from [`network-engine.md`](../../engines/network-engine.md).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$async`, `$self_ref`, `$const_time`). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$async`, `$const_time`). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
 - **NOTE (execution model)**: every operation that opens a socket, resolves a name, performs a TLS/QUIC handshake, sends a request or reads a body is **ASYNC** (returns `$handle[Result[T, E]]`, completes through `$intr`/`$intr_cycle`). The Python-shaped *synchronous* facades (`requests`, `httpx.Client`, `urllib3.PoolManager`, `CurlCffiSession`) keep their call shape; each blocking-looking method is an ASYNC operation awaited at the call site (awaited form of [`std-db-library.md`](../db/std-db-library.md) section 8.1, R2-F4-02), never an OS-thread park. **COMPUTE** covers URL parsing/joining, header and cookie algebra, cache freshness arithmetic, redirect/retry decisions, multipart/form encoding and digest computation. **SYNC-GATE** is limited to constant-time zeroization of credentials, tokens, TLS session secrets and proxy passwords on drop.
 - **NOTE (memory tiers)**: request/response buffers and the pool live on `$tier2_dram`; the HTTP cache may spill bodies to `$tier5_storage` (`HttpCacheConfig::disk`) and keep metadata on `$tier2_dram`; credentials and TLS session tickets never leave `$tier1_secure_sram`/mlock-ed `$tier2_dram`.
-- **NOTE**: the pre-existing facade code blocks keep their receiver spelling (`$self_ref`, `&self`, `&mut self`) and their `Box[dyn ...]`/`&dyn` trait-object forms (R2-F4-01, R2-A5-02); new blocks follow the same dominant forms.
+- **NOTE**: the pre-existing facade code blocks carry no explicit receiver (R3-1: the instance is reached through `$cslf`) and keep their `Box[dyn ...]`/`&dyn` trait-object forms (R2-F4-01, R2-A5-02); new blocks follow the same dominant forms.
 
 ## Table of contents
 
@@ -258,56 +258,56 @@ $struct: HttpResponse {
 }
 
 $cls: "HttpClient" {
-    $mtd:"execute"(&self, HttpRequest req) -> $handle[Result[HttpResponse, HttpClientError]];                 # ASYNC; body streamed lazily
-    $mtd:"send_buffered"(&self, HttpRequest req) -> $handle[Result[(HttpResponse, $buf[u8]), HttpClientError]];   # ASYNC; reads body up to max_response_bytes
-    $mtd:"get"(&self, str url) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"head"(&self, str url) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"post_json"(&self, str url, str json_text) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"post_form"(&self, str url, $list[(str, str)] fields) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"put_bytes"(&self, str url, $buf[u8] data) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"delete"(&self, str url) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"download_to_file"(&self, str url, str path, bool resume) -> $handle[Result[u64, HttpClientError]];   # ASYNC; Range resume with If-Range validator, atomic rename on success
-    $mtd:"upload_file"(&self, HttpMethod method, str url, str path) -> $handle[Result[HttpResponse, HttpClientError]];
-    $mtd:"ws_connect"(&self, str url, $list[str] subprotocols) -> $handle[Result[WebSocketConn, HttpClientError]];   # RFC 6455 over h1, RFC 8441 over h2
-    $mtd:"pool_stats"(&self) -> PoolStats;                                                                    # COMPUTE
-    $mtd:"close_idle"(&self) -> u32;
-    $mtd:"close"(&mut self) -> $handle[Result[$void, HttpClientError]];                                       # graceful: GOAWAY / close_notify
+    $mtd:"execute"(HttpRequest req) -> $handle[Result[HttpResponse, HttpClientError]];                 # ASYNC; body streamed lazily
+    $mtd:"send_buffered"(HttpRequest req) -> $handle[Result[(HttpResponse, $buf[u8]), HttpClientError]];   # ASYNC; reads body up to max_response_bytes
+    $mtd:"get"(str url) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"head"(str url) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"post_json"(str url, str json_text) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"post_form"(str url, $list[(str, str)] fields) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"put_bytes"(str url, $buf[u8] data) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"delete"(str url) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"download_to_file"(str url, str path, bool resume) -> $handle[Result[u64, HttpClientError]];   # ASYNC; Range resume with If-Range validator, atomic rename on success
+    $mtd:"upload_file"(HttpMethod method, str url, str path) -> $handle[Result[HttpResponse, HttpClientError]];
+    $mtd:"ws_connect"(str url, $list[str] subprotocols) -> $handle[Result[WebSocketConn, HttpClientError]];   # RFC 6455 over h1, RFC 8441 over h2
+    $mtd:"pool_stats"() -> PoolStats;                                                                    # COMPUTE
+    $mtd:"close_idle"() -> u32;
+    $mtd:"close"() -> $handle[Result[$void, HttpClientError]];                                       # graceful: GOAWAY / close_notify
 }
 
 $cls: "HttpResponseBody" {
-    $mtd:"bytes"(&mut self) -> $handle[Result[$buf[u8], HttpClientError]];                       # ASYNC; honours max_response_bytes
-    $mtd:"text"(&mut self) -> $handle[Result[str, HttpClientError]];                             # charset: Content-Type param > BOM > UTF-8; legacy text/* ISO-8859-1 only with legacy_latin1_text
-    $mtd:"json_text"(&mut self) -> $handle[Result[str, HttpClientError]];                        # validates application/json or +json suffix when strict_content_type
-    $mtd:"chunks"(&mut self) -> $stream[$buf[u8]];                                               # ASYNC per chunk, decompressed unless raw
-    $mtd:"lines"(&mut self) -> $stream[str];
-    $mtd:"sse_events"(&mut self) -> $stream[SseEvent];                                           # text/event-stream parser (data/event/id/retry fields)
-    $mtd:"drain"(&mut self) -> $handle[Result[$void, HttpClientError]];                          # return connection to pool if cheap, else close
-    $mtd:"trailers"(&self) -> $list[(str, str)];
+    $mtd:"bytes"() -> $handle[Result[$buf[u8], HttpClientError]];                       # ASYNC; honours max_response_bytes
+    $mtd:"text"() -> $handle[Result[str, HttpClientError]];                             # charset: Content-Type param > BOM > UTF-8; legacy text/* ISO-8859-1 only with legacy_latin1_text
+    $mtd:"json_text"() -> $handle[Result[str, HttpClientError]];                        # validates application/json or +json suffix when strict_content_type
+    $mtd:"chunks"() -> $stream[$buf[u8]];                                               # ASYNC per chunk, decompressed unless raw
+    $mtd:"lines"() -> $stream[str];
+    $mtd:"sse_events"() -> $stream[SseEvent];                                           # text/event-stream parser (data/event/id/retry fields)
+    $mtd:"drain"() -> $handle[Result[$void, HttpClientError]];                          # return connection to pool if cheap, else close
+    $mtd:"trailers"() -> $list[(str, str)];
 }
 
 $struct: SseEvent { $field: Option[str] event; $field: str data; $field: Option[str] id; $field: Option[u64] retry_ms; }
 $struct: PoolStats { $field: u32 active; $field: u32 idle; $field: u32 waiting; $field: u32 h2_connections; $field: u32 h2_streams_open; $field: u64 total_requests; $field: u64 reused_connections; }
 
 $trait: Interceptor {                                                 # OkHttp/reqwest-middleware style chain
-    $async $fn:"intercept"(&self, HttpRequest req, &mut NextHandler next) -> Result[HttpResponse, HttpClientError];
+    $async $fn:"intercept"(HttpRequest req, &mut NextHandler next) -> Result[HttpResponse, HttpClientError];
 }
-$cls: "NextHandler" { $async $mtd:"proceed"(&mut self, HttpRequest req) -> Result[HttpResponse, HttpClientError]; }
+$cls: "NextHandler" { $async $mtd:"proceed"(HttpRequest req) -> Result[HttpResponse, HttpClientError]; }
 
 $enum: HttpEvent {                                                    # OkHttp EventListener / libcurl CURLINFO timing parity
     CallStart, DnsStart(str host), DnsEnd(str host, $list[str] addrs), ConnectStart(str addr), ConnectEnd(str addr, str proto), ConnectFailed(str addr, str err),
     TlsStart, TlsEnd(TlsInfo info), ConnectionAcquired(bool reused), RequestHeadersEnd, RequestBodyEnd(u64 bytes), ResponseHeadersStart,
     ResponseHeadersEnd(u16 status), ResponseBodyEnd(u64 bytes), Redirect(str from, str to, u16 status), Retry(u32 attempt, f64 delay_secs), CacheHit(bool revalidated), CallEnd, CallFailed(str err)
 }
-$trait: HttpEventListener { $fn:"on_event"(&self, &str call_id, HttpEvent ev) -> void; }       # must not block; COMPUTE budget 50 microseconds
-$trait: Resolver { $async $fn:"resolve"(&self, str host, u16 port) -> Result[$list[str], HttpClientError]; }
-$trait: Connector { $async $fn:"connect"(&self, str addr, &TlsClientConfig tls) -> Result[Box[dyn HttpTransportStream], HttpClientError]; }
-$trait: HttpTransportStream { $async $fn:"read"(&mut self, &mut $buf[u8] dst) -> Result[usize, HttpClientError]; $async $fn:"write"(&mut self, &$buf[u8] src) -> Result[usize, HttpClientError]; $fn:"close"(&mut self) -> void; }
+$trait: HttpEventListener { $fn:"on_event"(&str call_id, HttpEvent ev) -> void; }       # must not block; COMPUTE budget 50 microseconds
+$trait: Resolver { $async $fn:"resolve"(str host, u16 port) -> Result[$list[str], HttpClientError]; }
+$trait: Connector { $async $fn:"connect"(str addr, &TlsClientConfig tls) -> Result[Box[dyn HttpTransportStream], HttpClientError]; }
+$trait: HttpTransportStream { $async $fn:"read"(&mut $buf[u8] dst) -> Result[usize, HttpClientError]; $async $fn:"write"(&$buf[u8] src) -> Result[usize, HttpClientError]; $fn:"close"() -> void; }
 
 $cls: "WebSocketConn" {
-    $async $mtd:"recv"(&mut self) -> Result[(WsOpcode, $buf[u8]), HttpClientError];
-    $async $mtd:"send"(&mut self, WsOpcode op, &$buf[u8] payload) -> Result[$void, HttpClientError];
-    $async $mtd:"close"(&mut self, u16 code, str reason) -> Result[$void, HttpClientError];
-    $mtd:"subprotocol"(&self) -> Option[str];
+    $async $mtd:"recv"() -> Result[(WsOpcode, $buf[u8]), HttpClientError];
+    $async $mtd:"send"(WsOpcode op, &$buf[u8] payload) -> Result[$void, HttpClientError];
+    $async $mtd:"close"(u16 code, str reason) -> Result[$void, HttpClientError];
+    $mtd:"subprotocol"() -> Option[str];
 }
 $enum: WsOpcode : u8 { Continuation = 0x0, Text = 0x1, Binary = 0x2, Close = 0x8, Ping = 0x9, Pong = 0xA }
 ```
@@ -319,7 +319,7 @@ Worked example (typed JSON GET with retries, explicit limits and an interceptor 
 ```vetra
 $struct: RequestIdInterceptor { $field: str prefix; }
 $cls: "RequestIdInterceptorImpl" $impl Interceptor {
-    $async $mtd:"intercept"(&self, HttpRequest req, &mut NextHandler next) -> Result[HttpResponse, HttpClientError] {
+    $async $mtd:"intercept"(HttpRequest req, &mut NextHandler next) -> Result[HttpResponse, HttpClientError] {
         req.headers.push(("x-request-id", new_request_id()));
         $ret next.proceed(req).await;
     }
@@ -361,31 +361,31 @@ $struct: RequestsCodes {
 }
 
 $trait: AuthBase {
-    $fn:"apply_auth"(&self, &mut PreparedRequest req) -> void;
+    $fn:"apply_auth"(&mut PreparedRequest req) -> void;
 }
 
 $cls: "HTTPBasicAuth" $impl AuthBase {
     $static $method: "new"(str username, str password) -> HTTPBasicAuth;
-    $mtd:"apply_auth"(&self, &mut PreparedRequest req) -> void;
+    $mtd:"apply_auth"(&mut PreparedRequest req) -> void;
 }
 
 $cls: "HTTPDigestAuth" $impl AuthBase {
     $static $method: "new"(str username, str password) -> HTTPDigestAuth;
-    $mtd:"apply_auth"(&self, &mut PreparedRequest req) -> void;
+    $mtd:"apply_auth"(&mut PreparedRequest req) -> void;
 }
 
 $cls: "HTTPProxyAuth" $impl AuthBase {
     $static $method: "new"(str username, str password) -> HTTPProxyAuth;
-    $mtd:"apply_auth"(&self, &mut PreparedRequest req) -> void;
+    $mtd:"apply_auth"(&mut PreparedRequest req) -> void;
 }
 
 $cls: "RequestsCookieJar" {
     $static $method: "new"() -> RequestsCookieJar;
-    $mtd:"set"(&mut self, str name, str value, Option[str] domain <- None, str path <- "/", bool secure <- false, Option[i64] expires <- None) -> void;
-    $mtd:"get"($self_ref, str name, Option[str] default_val <- None, Option[str] domain <- None, Option[str] path <- None) -> Option[str];
-    $mtd:"get_dict"($self_ref, Option[str] domain <- None, Option[str] path <- None) -> $dict[str, str];
-    $mtd:"clear"(&mut self, Option[str] domain <- None, Option[str] path <- None, Option[str] name <- None) -> void;
-    $mtd:"update"(&mut self, &RequestsCookieJar other) -> void;
+    $mtd:"set"(str name, str value, Option[str] domain <- None, str path <- "/", bool secure <- false, Option[i64] expires <- None) -> void;
+    $mtd:"get"(str name, Option[str] default_val <- None, Option[str] domain <- None, Option[str] path <- None) -> Option[str];
+    $mtd:"get_dict"(Option[str] domain <- None, Option[str] path <- None) -> $dict[str, str];
+    $mtd:"clear"(Option[str] domain <- None, Option[str] path <- None, Option[str] name <- None) -> void;
+    $mtd:"update"(&RequestsCookieJar other) -> void;
 }
 
 $cls: "Request" {
@@ -398,7 +398,7 @@ $cls: "Request" {
     $field: Option[RequestsCookieJar] cookies;
     $field: Option[Box[dyn AuthBase]] auth;
     $static $method: "new"(str method, str url) -> Request;
-    $mtd:"prepare"($self_ref) -> PreparedRequest;
+    $mtd:"prepare"() -> PreparedRequest;
 }
 
 $cls: "PreparedRequest" {
@@ -406,11 +406,11 @@ $cls: "PreparedRequest" {
     $field: str url;
     $field: $dict[str, str] headers;
     $field: Option[$buf[u8]] body;
-    $mtd:"prepare_url"(&mut self, str url, &$dict[str, str] params) -> void;
-    $mtd:"prepare_headers"(&mut self, &$dict[str, str] headers) -> void;
-    $mtd:"prepare_body"(&mut self, Option[$buf[u8]] data, Option[Any] json) -> void;
-    $mtd:"prepare_auth"(&mut self, &dyn AuthBase auth) -> void;
-    $mtd:"prepare_cookies"(&mut self, &RequestsCookieJar cookies) -> void;
+    $mtd:"prepare_url"(str url, &$dict[str, str] params) -> void;
+    $mtd:"prepare_headers"(&$dict[str, str] headers) -> void;
+    $mtd:"prepare_body"(Option[$buf[u8]] data, Option[Any] json) -> void;
+    $mtd:"prepare_auth"(&dyn AuthBase auth) -> void;
+    $mtd:"prepare_cookies"(&RequestsCookieJar cookies) -> void;
 }
 
 $cls: "RequestsResponse" {
@@ -425,22 +425,22 @@ $cls: "RequestsResponse" {
     $field: $list[RequestsResponse] history;
     $field: PreparedRequest request;
 
-    $mtd:"ok"($self_ref) -> bool;
-    $mtd:"is_redirect"($self_ref) -> bool;
-    $mtd:"content"($self_ref) -> $buf[u8];
-    $mtd:"text"($self_ref) -> str;
-    $mtd:"json"($self_ref) -> Result[Any, RequestException];
-    $mtd:"raise_for_status"($self_ref) -> Result[void, HttpStatusError];
-    $mtd:"iter_content"(&mut self, usize chunk_size <- 8192usize, bool decode_unicode <- false) -> $list[$buf[u8]];
-    $mtd:"iter_lines"(&mut self, usize chunk_size <- 512usize, bool decode_unicode <- true) -> $list[str];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"ok"() -> bool;
+    $mtd:"is_redirect"() -> bool;
+    $mtd:"content"() -> $buf[u8];
+    $mtd:"text"() -> str;
+    $mtd:"json"() -> Result[Any, RequestException];
+    $mtd:"raise_for_status"() -> Result[void, HttpStatusError];
+    $mtd:"iter_content"(usize chunk_size <- 8192usize, bool decode_unicode <- false) -> $list[$buf[u8]];
+    $mtd:"iter_lines"(usize chunk_size <- 512usize, bool decode_unicode <- true) -> $list[str];
+    $mtd:"close"() -> void;
 }
 
 $cls: "HTTPAdapter" {
     $static $method: "new"(u32 pool_connections <- 10u32, u32 pool_maxsize <- 10u32, Option[Retry] max_retries <- None, bool pool_block <- false) -> HTTPAdapter;
-    $mtd:"send"(&mut self, &PreparedRequest request, bool stream <- false, f64 timeout_secs <- 30.0, Option[SSLContext] verify <- None, Option[str] cert <- None, Option[$dict[str, str]] proxies <- None) -> Result[RequestsResponse, RequestException];
-    $mtd:"get_connection_with_tls_context"($self_ref, &PreparedRequest request, bool verify <- true) -> Result[HTTPSConnectionPool, RequestException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"send"(&PreparedRequest request, bool stream <- false, f64 timeout_secs <- 30.0, Option[SSLContext] verify <- None, Option[str] cert <- None, Option[$dict[str, str]] proxies <- None) -> Result[RequestsResponse, RequestException];
+    $mtd:"get_connection_with_tls_context"(&PreparedRequest request, bool verify <- true) -> Result[HTTPSConnectionPool, RequestException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "Session" {
@@ -454,18 +454,18 @@ $cls: "Session" {
     $field: Option[SSLContext] ssl_context;
 
     $static $method: "new"() -> Session;
-    $mtd:"mount"(&mut self, str prefix, HTTPAdapter adapter) -> void;
-    $mtd:"prepare_request"($self_ref, &Request req) -> PreparedRequest;
-    $mtd:"send"(&mut self, &PreparedRequest request, Option[f64] timeout <- None, bool allow_redirects <- true, bool stream <- false) -> Result[RequestsResponse, RequestException];
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] params <- None, Option[$buf[u8]] data <- None, Option[Any] json <- None, Option[$dict[str, str]] headers <- None, Option[f64] timeout <- None, bool allow_redirects <- true) -> Result[RequestsResponse, RequestException];
-    $mtd:"get"(&mut self, str url, Option[$dict[str, str]] params <- None) -> Result[RequestsResponse, RequestException];
-    $mtd:"options"(&mut self, str url) -> Result[RequestsResponse, RequestException];
-    $mtd:"head"(&mut self, str url) -> Result[RequestsResponse, RequestException];
-    $mtd:"post"(&mut self, str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
-    $mtd:"put"(&mut self, str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
-    $mtd:"patch"(&mut self, str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
-    $mtd:"delete"(&mut self, str url) -> Result[RequestsResponse, RequestException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"mount"(str prefix, HTTPAdapter adapter) -> void;
+    $mtd:"prepare_request"(&Request req) -> PreparedRequest;
+    $mtd:"send"(&PreparedRequest request, Option[f64] timeout <- None, bool allow_redirects <- true, bool stream <- false) -> Result[RequestsResponse, RequestException];
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] params <- None, Option[$buf[u8]] data <- None, Option[Any] json <- None, Option[$dict[str, str]] headers <- None, Option[f64] timeout <- None, bool allow_redirects <- true) -> Result[RequestsResponse, RequestException];
+    $mtd:"get"(str url, Option[$dict[str, str]] params <- None) -> Result[RequestsResponse, RequestException];
+    $mtd:"options"(str url) -> Result[RequestsResponse, RequestException];
+    $mtd:"head"(str url) -> Result[RequestsResponse, RequestException];
+    $mtd:"post"(str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
+    $mtd:"put"(str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
+    $mtd:"patch"(str url, Option[$buf[u8]] data <- None, Option[Any] json <- None) -> Result[RequestsResponse, RequestException];
+    $mtd:"delete"(str url) -> Result[RequestsResponse, RequestException];
+    $mtd:"close"() -> void;
 }
 
 $fn:"requests_request"(str method, str url, Option[$dict[str, str]] params <- None, Option[$buf[u8]] data <- None, Option[Any] json <- None, Option[$dict[str, str]] headers <- None, Option[f64] timeout <- None) -> Result[RequestsResponse, RequestException];
@@ -484,21 +484,21 @@ Additions (all `$std::requests`, each ASYNC in awaited form unless COMPUTE):
 $struct: RequestsHooks { $field: $list[fn(&mut RequestsResponse) -> void] response; }            # only the `response` hook exists upstream
 
 $cls: "SessionExt" {
-    $mtd:"merge_environment_settings"($self_ref, str url, &$dict[str, str] proxies, Option[bool] stream, Option[bool] verify, Option[str] cert) -> $dict[str, Any];   # COMPUTE: env proxies, NO_PROXY, CA bundle env vars
-    $mtd:"get_adapter"($self_ref, str url) -> Option[&HTTPAdapter];                                 # longest-prefix mount match
-    $mtd:"rebuild_auth"(&mut self, &mut PreparedRequest prepared, &RequestsResponse response) -> void;
-    $mtd:"rebuild_proxies"($self_ref, &PreparedRequest prepared, &$dict[str, str] proxies) -> $dict[str, str];
-    $mtd:"rebuild_method"($self_ref, &mut PreparedRequest prepared, &RequestsResponse response) -> void;
-    $mtd:"resolve_redirects"(&mut self, &RequestsResponse resp, &PreparedRequest req, bool stream, Option[f64] timeout, bool yield_requests) -> Result[$list[RequestsResponse], RequestException];
-    $mtd:"should_strip_auth"($self_ref, str old_url, str new_url) -> bool;
-    $mtd:"get_redirect_target"($self_ref, &RequestsResponse resp) -> Option[str];
+    $mtd:"merge_environment_settings"(str url, &$dict[str, str] proxies, Option[bool] stream, Option[bool] verify, Option[str] cert) -> $dict[str, Any];   # COMPUTE: env proxies, NO_PROXY, CA bundle env vars
+    $mtd:"get_adapter"(str url) -> Option[&HTTPAdapter];                                 # longest-prefix mount match
+    $mtd:"rebuild_auth"(&mut PreparedRequest prepared, &RequestsResponse response) -> void;
+    $mtd:"rebuild_proxies"(&PreparedRequest prepared, &$dict[str, str] proxies) -> $dict[str, str];
+    $mtd:"rebuild_method"(&mut PreparedRequest prepared, &RequestsResponse response) -> void;
+    $mtd:"resolve_redirects"(&RequestsResponse resp, &PreparedRequest req, bool stream, Option[f64] timeout, bool yield_requests) -> Result[$list[RequestsResponse], RequestException];
+    $mtd:"should_strip_auth"(str old_url, str new_url) -> bool;
+    $mtd:"get_redirect_target"(&RequestsResponse resp) -> Option[str];
 }
 $cls: "RequestsResponseExt" {
-    $mtd:"links"($self_ref) -> $dict[str, $dict[str, str]];                                         # parsed RFC 8288 Link header keyed by rel
-    $mtd:"next"($self_ref) -> Option[PreparedRequest];                                              # prepared follow-up when allow_redirects=false
-    $mtd:"is_permanent_redirect"($self_ref) -> bool;                                               # 301 or 308
-    $mtd:"raw"(&mut self) -> Box[dyn SyncByteStream];                                               # un-decoded stream (stream=true)
-    $mtd:"num_bytes_downloaded"($self_ref) -> u64;
+    $mtd:"links"() -> $dict[str, $dict[str, str]];                                         # parsed RFC 8288 Link header keyed by rel
+    $mtd:"next"() -> Option[PreparedRequest];                                              # prepared follow-up when allow_redirects=false
+    $mtd:"is_permanent_redirect"() -> bool;                                               # 301 or 308
+    $mtd:"raw"() -> Box[dyn SyncByteStream];                                               # un-decoded stream (stream=true)
+    $mtd:"num_bytes_downloaded"() -> u64;
 }
 $fn:"requests_dict_from_cookiejar"(&RequestsCookieJar jar) -> $dict[str, str];
 $fn:"requests_cookiejar_from_dict"(&$dict[str, str] d) -> RequestsCookieJar;
@@ -597,32 +597,32 @@ $cls: "HttpxURL" {
     $field: str query;
     $field: str fragment;
     $static $method: "new"(str url) -> Result[HttpxURL, RequestException];
-    $mtd:"copy_with"($self_ref, Option[str] path <- None, Option[str] query <- None, Option[u16] port <- None) -> HttpxURL;
-    $mtd:"join"($self_ref, str relative_url) -> HttpxURL;
-    $mtd:"to_str"($self_ref) -> str;
+    $mtd:"copy_with"(Option[str] path <- None, Option[str] query <- None, Option[u16] port <- None) -> HttpxURL;
+    $mtd:"join"(str relative_url) -> HttpxURL;
+    $mtd:"to_str"() -> str;
 }
 
 $cls: "HttpxHeaders" {
     $static $method: "new"(Option[$dict[str, str]] init <- None) -> HttpxHeaders;
-    $mtd:"get"($self_ref, str key, Option[str] default_val <- None) -> Option[str];
-    $mtd:"get_list"($self_ref, str key, bool split_commas <- false) -> $list[str];
-    $mtd:"set"(&mut self, str key, str value) -> void;
-    $mtd:"multi_items"($self_ref) -> $list[(str, str)];
+    $mtd:"get"(str key, Option[str] default_val <- None) -> Option[str];
+    $mtd:"get_list"(str key, bool split_commas <- false) -> $list[str];
+    $mtd:"set"(str key, str value) -> void;
+    $mtd:"multi_items"() -> $list[(str, str)];
 }
 
 $cls: "QueryParams" {
     $static $method: "new"(Option[$dict[str, str]] init <- None) -> QueryParams;
-    $mtd:"get"($self_ref, str key) -> Option[str];
-    $mtd:"get_list"($self_ref, str key) -> $list[str];
-    $mtd:"set"(&mut self, str key, str value) -> QueryParams;
-    $mtd:"merge"($self_ref, &QueryParams other) -> QueryParams;
+    $mtd:"get"(str key) -> Option[str];
+    $mtd:"get_list"(str key) -> $list[str];
+    $mtd:"set"(str key, str value) -> QueryParams;
+    $mtd:"merge"(&QueryParams other) -> QueryParams;
 }
 
 $cls: "HttpxCookies" {
     $static $method: "new"() -> HttpxCookies;
-    $mtd:"set"(&mut self, str name, str value, str domain <- "", str path <- "/") -> void;
-    $mtd:"get"($self_ref, str name, Option[str] domain <- None, Option[str] path <- None) -> Option[str];
-    $mtd:"clear"(&mut self) -> void;
+    $mtd:"set"(str name, str value, str domain <- "", str path <- "/") -> void;
+    $mtd:"get"(str name, Option[str] domain <- None, Option[str] path <- None) -> Option[str];
+    $mtd:"clear"() -> void;
 }
 
 $struct: HttpxLimits {
@@ -646,32 +646,32 @@ $struct: HttpxProxy {
 }
 
 $trait: HttpxAuth {
-    $fn:"auth_flow"(&self, &mut HttpxRequest req) -> void;
+    $fn:"auth_flow"(&mut HttpxRequest req) -> void;
 }
 
-$cls: "HttpxBasicAuth"  $impl HttpxAuth { $static $method: "new"(str username, str password) -> HttpxBasicAuth; $mtd:"auth_flow"(&self, &mut HttpxRequest req) -> void; }
-$cls: "HttpxDigestAuth" $impl HttpxAuth { $static $method: "new"(str username, str password) -> HttpxDigestAuth; $mtd:"auth_flow"(&self, &mut HttpxRequest req) -> void; }
-$cls: "NetRCAuth"       $impl HttpxAuth { $static $method: "new"(Option[str] file <- None) -> NetRCAuth; $mtd:"auth_flow"(&self, &mut HttpxRequest req) -> void; }
-$cls: "FunctionAuth"    $impl HttpxAuth { $static $method: "new"(fn(&mut HttpxRequest) -> void func) -> FunctionAuth; $mtd:"auth_flow"(&self, &mut HttpxRequest req) -> void; }
+$cls: "HttpxBasicAuth"  $impl HttpxAuth { $static $method: "new"(str username, str password) -> HttpxBasicAuth; $mtd:"auth_flow"(&mut HttpxRequest req) -> void; }
+$cls: "HttpxDigestAuth" $impl HttpxAuth { $static $method: "new"(str username, str password) -> HttpxDigestAuth; $mtd:"auth_flow"(&mut HttpxRequest req) -> void; }
+$cls: "NetRCAuth"       $impl HttpxAuth { $static $method: "new"(Option[str] file <- None) -> NetRCAuth; $mtd:"auth_flow"(&mut HttpxRequest req) -> void; }
+$cls: "FunctionAuth"    $impl HttpxAuth { $static $method: "new"(fn(&mut HttpxRequest) -> void func) -> FunctionAuth; $mtd:"auth_flow"(&mut HttpxRequest req) -> void; }
 
-$trait: SyncByteStream  { $fn:"iter_bytes"(&mut self) -> $list[$buf[u8]]; $fn:"close"(&mut self) -> void; }
-$trait: AsyncByteStream { $async $fn:"aiter_bytes"(&mut self) -> $list[$buf[u8]]; $async $fn:"aclose"(&mut self) -> void; }
+$trait: SyncByteStream  { $fn:"iter_bytes"() -> $list[$buf[u8]]; $fn:"close"() -> void; }
+$trait: AsyncByteStream { $async $fn:"aiter_bytes"() -> $list[$buf[u8]]; $async $fn:"aclose"() -> void; }
 
 $trait: BaseTransport {
-    $fn:"handle_request"(&self, &HttpxRequest request) -> Result[HttpxResponse, RequestException];
-    $fn:"close"(&mut self) -> void;
+    $fn:"handle_request"(&HttpxRequest request) -> Result[HttpxResponse, RequestException];
+    $fn:"close"() -> void;
 }
 
 $trait: AsyncBaseTransport {
-    $async $fn:"handle_async_request"(&self, &HttpxRequest request) -> Result[HttpxResponse, RequestException];
-    $async $fn:"aclose"(&mut self) -> void;
+    $async $fn:"handle_async_request"(&HttpxRequest request) -> Result[HttpxResponse, RequestException];
+    $async $fn:"aclose"() -> void;
 }
 
-$cls: "HTTPTransport"      $impl BaseTransport      { $static $method: "new"(bool http2 <- false, u32 retries <- 0u32, Option[HttpxLimits] limits <- None, Option[SSLContext] verify <- None) -> HTTPTransport; $mtd:"handle_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"(&mut self) -> void; }
-$cls: "AsyncHTTPTransport" $impl AsyncBaseTransport { $static $method: "new"(bool http2 <- false, u32 retries <- 0u32, Option[HttpxLimits] limits <- None, Option[SSLContext] verify <- None) -> AsyncHTTPTransport; $async $mtd:"handle_async_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"aclose"(&mut self) -> void; }
-$cls: "MockTransport"      $impl BaseTransport, AsyncBaseTransport { $static $method: "new"(fn(&HttpxRequest) -> HttpxResponse handler) -> MockTransport; $mtd:"handle_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"handle_async_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"(&mut self) -> void; $async $mtd:"aclose"(&mut self) -> void; }
-$cls: "WSGITransport"      $impl BaseTransport      { $static $method: "new"(Any wsgi_app) -> WSGITransport; $mtd:"handle_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"(&mut self) -> void; }
-$cls: "ASGITransport"      $impl AsyncBaseTransport { $static $method: "new"(Any asgi_app, str root_path <- "") -> ASGITransport; $async $mtd:"handle_async_request"(&self, &HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"aclose"(&mut self) -> void; }
+$cls: "HTTPTransport"      $impl BaseTransport      { $static $method: "new"(bool http2 <- false, u32 retries <- 0u32, Option[HttpxLimits] limits <- None, Option[SSLContext] verify <- None) -> HTTPTransport; $mtd:"handle_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"() -> void; }
+$cls: "AsyncHTTPTransport" $impl AsyncBaseTransport { $static $method: "new"(bool http2 <- false, u32 retries <- 0u32, Option[HttpxLimits] limits <- None, Option[SSLContext] verify <- None) -> AsyncHTTPTransport; $async $mtd:"handle_async_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"aclose"() -> void; }
+$cls: "MockTransport"      $impl BaseTransport, AsyncBaseTransport { $static $method: "new"(fn(&HttpxRequest) -> HttpxResponse handler) -> MockTransport; $mtd:"handle_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"handle_async_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"() -> void; $async $mtd:"aclose"() -> void; }
+$cls: "WSGITransport"      $impl BaseTransport      { $static $method: "new"(Any wsgi_app) -> WSGITransport; $mtd:"handle_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $mtd:"close"() -> void; }
+$cls: "ASGITransport"      $impl AsyncBaseTransport { $static $method: "new"(Any asgi_app, str root_path <- "") -> ASGITransport; $async $mtd:"handle_async_request"(&HttpxRequest req) -> Result[HttpxResponse, RequestException]; $async $mtd:"aclose"() -> void; }
 
 $cls: "HttpxRequest" {
     $field: str method;
@@ -679,8 +679,8 @@ $cls: "HttpxRequest" {
     $field: HttpxHeaders headers;
     $field: $buf[u8] content;
     $static $method: "new"(str method, str url, Option[HttpxHeaders] headers <- None, Option[$buf[u8]] content <- None) -> Result[HttpxRequest, RequestException];
-    $mtd:"read"(&mut self) -> $buf[u8];
-    $async $mtd:"aread"(&mut self) -> $buf[u8];
+    $mtd:"read"() -> $buf[u8];
+    $async $mtd:"aread"() -> $buf[u8];
 }
 
 $cls: "HttpxResponse" {
@@ -696,42 +696,42 @@ $cls: "HttpxResponse" {
     $field: f64 elapsed_secs;
     $field: $list[HttpxResponse] history;
 
-    $mtd:"read"(&mut self) -> Result[$buf[u8], RequestException];
-    $async $mtd:"aread"(&mut self) -> Result[$buf[u8], RequestException];
-    $mtd:"text"($self_ref) -> str;
-    $mtd:"json"($self_ref) -> Result[Any, RequestException];
-    $mtd:"raise_for_status"($self_ref) -> Result[void, HttpStatusError];
-    $mtd:"iter_bytes"(&mut self, Option[usize] chunk_size <- None) -> $list[$buf[u8]];
-    $mtd:"iter_text"(&mut self, Option[usize] chunk_size <- None) -> $list[str];
-    $mtd:"iter_lines"(&mut self) -> $list[str];
-    $async $mtd:"aiter_bytes"(&mut self, Option[usize] chunk_size <- None) -> $list[$buf[u8]];
-    $async $mtd:"aiter_lines"(&mut self) -> $list[str];
-    $mtd:"close"(&mut self) -> void;
-    $async $mtd:"aclose"(&mut self) -> void;
+    $mtd:"read"() -> Result[$buf[u8], RequestException];
+    $async $mtd:"aread"() -> Result[$buf[u8], RequestException];
+    $mtd:"text"() -> str;
+    $mtd:"json"() -> Result[Any, RequestException];
+    $mtd:"raise_for_status"() -> Result[void, HttpStatusError];
+    $mtd:"iter_bytes"(Option[usize] chunk_size <- None) -> $list[$buf[u8]];
+    $mtd:"iter_text"(Option[usize] chunk_size <- None) -> $list[str];
+    $mtd:"iter_lines"() -> $list[str];
+    $async $mtd:"aiter_bytes"(Option[usize] chunk_size <- None) -> $list[$buf[u8]];
+    $async $mtd:"aiter_lines"() -> $list[str];
+    $mtd:"close"() -> void;
+    $async $mtd:"aclose"() -> void;
 }
 
 $cls: "HttpxClient" {
     $static $method: "new"(Option[str] base_url <- None, bool http2 <- false, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box[dyn BaseTransport]] transport <- None, bool follow_redirects <- false) -> HttpxClient;
-    $mtd:"build_request"($self_ref, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None) -> Result[HttpxRequest, RequestException];
-    $mtd:"send"(&mut self, &HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
-    $mtd:"request"(&mut self, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
-    $mtd:"get"(&mut self, str url, Option[QueryParams] params <- None) -> Result[HttpxResponse, RequestException];
-    $mtd:"post"(&mut self, str url, Option[Any] json <- None, Option[$buf[u8]] content <- None) -> Result[HttpxResponse, RequestException];
-    $mtd:"stream"(&mut self, str method, str url) -> Result[HttpxResponse, RequestException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"build_request"(str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None) -> Result[HttpxRequest, RequestException];
+    $mtd:"send"(&HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
+    $mtd:"request"(str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
+    $mtd:"get"(str url, Option[QueryParams] params <- None) -> Result[HttpxResponse, RequestException];
+    $mtd:"post"(str url, Option[Any] json <- None, Option[$buf[u8]] content <- None) -> Result[HttpxResponse, RequestException];
+    $mtd:"stream"(str method, str url) -> Result[HttpxResponse, RequestException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncClient" {
     $static $method: "new"(Option[str] base_url <- None, bool http2 <- true, Option[HttpxTimeout] timeout <- None, Option[HttpxLimits] limits <- None, Option[Box[dyn AsyncBaseTransport]] transport <- None, bool follow_redirects <- false) -> AsyncClient;
-    $async $mtd:"send"(&mut self, &HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"request"(&mut self, str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"get"(&mut self, str url, Option[QueryParams] params <- None) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"post"(&mut self, str url, Option[Any] json <- None, Option[$buf[u8]] content <- None) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"put"(&mut self, str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"patch"(&mut self, str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"delete"(&mut self, str url) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"stream"(&mut self, str method, str url) -> Result[HttpxResponse, RequestException];
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"send"(&HttpxRequest request, bool stream <- false) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"request"(str method, str url, Option[Any] json <- None, Option[QueryParams] params <- None, bool stream <- false) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"get"(str url, Option[QueryParams] params <- None) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"post"(str url, Option[Any] json <- None, Option[$buf[u8]] content <- None) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"put"(str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"patch"(str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"delete"(str url) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"stream"(str method, str url) -> Result[HttpxResponse, RequestException];
+    $async $mtd:"aclose"() -> void;
 }
 
 $fn:"httpx_request"(str method, str url, Option[HttpxTimeout] timeout <- None, Option[bool] follow_redirects <- None) -> Result[HttpxResponse, RequestException];
@@ -752,35 +752,35 @@ $cls: "HttpxResponseExt" {
     $static $method: "json"(u16 status_code, Any value) -> HttpxResponse;                       # test/mocking constructors
     $static $method: "bytes"(u16 status_code, $buf[u8] body) -> HttpxResponse;
     $static $method: "text"(u16 status_code, str body) -> HttpxResponse;
-    $mtd:"num_bytes_downloaded"($self_ref) -> u64;
-    $mtd:"next_request"($self_ref) -> Option[HttpxRequest];
-    $mtd:"has_redirect_location"($self_ref) -> bool;
-    $mtd:"links"($self_ref) -> $dict[str, $dict[str, str]];
-    $mtd:"charset_encoding"($self_ref) -> Option[str];
-    $mtd:"iter_raw"(&mut self, Option[usize] chunk_size <- None) -> $list[$buf[u8]];             # without Content-Encoding decoding
-    $async $mtd:"aiter_raw"(&mut self, Option[usize] chunk_size <- None) -> $list[$buf[u8]];
+    $mtd:"num_bytes_downloaded"() -> u64;
+    $mtd:"next_request"() -> Option[HttpxRequest];
+    $mtd:"has_redirect_location"() -> bool;
+    $mtd:"links"() -> $dict[str, $dict[str, str]];
+    $mtd:"charset_encoding"() -> Option[str];
+    $mtd:"iter_raw"(Option[usize] chunk_size <- None) -> $list[$buf[u8]];             # without Content-Encoding decoding
+    $async $mtd:"aiter_raw"(Option[usize] chunk_size <- None) -> $list[$buf[u8]];
 }
 $cls: "HttpxClientExt" {
     $static $method: "with_transport"(Box[dyn BaseTransport] t) -> HttpxClient;
     $static $method: "with_event_hooks"(HttpxEventHooks hooks) -> HttpxClient;
-    $mtd:"put"(&mut self, str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
-    $mtd:"patch"(&mut self, str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
-    $mtd:"delete"(&mut self, str url) -> Result[HttpxResponse, RequestException];
-    $mtd:"head"(&mut self, str url) -> Result[HttpxResponse, RequestException];
-    $mtd:"options"(&mut self, str url) -> Result[HttpxResponse, RequestException];
-    $mtd:"mounts"(&self) -> $list[(str, str)];                                                   # URL-pattern -> transport routing ("all://*.example.com", "https://")
-    $mtd:"mount"(&mut self, str pattern, Box[dyn BaseTransport] t) -> void;
+    $mtd:"put"(str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
+    $mtd:"patch"(str url, Option[Any] json <- None) -> Result[HttpxResponse, RequestException];
+    $mtd:"delete"(str url) -> Result[HttpxResponse, RequestException];
+    $mtd:"head"(str url) -> Result[HttpxResponse, RequestException];
+    $mtd:"options"(str url) -> Result[HttpxResponse, RequestException];
+    $mtd:"mounts"() -> $list[(str, str)];                                                   # URL-pattern -> transport routing ("all://*.example.com", "https://")
+    $mtd:"mount"(str pattern, Box[dyn BaseTransport] t) -> void;
 }
 $cls: "HttpxURLExt" {
-    $mtd:"raw_path"($self_ref) -> str;
-    $mtd:"netloc"($self_ref) -> str;
-    $mtd:"userinfo"($self_ref) -> Option[(str, str)];
-    $mtd:"is_absolute_url"($self_ref) -> bool;
-    $mtd:"is_relative_url"($self_ref) -> bool;
-    $mtd:"copy_add_param"($self_ref, str key, str value) -> HttpxURL;
-    $mtd:"copy_merge_params"($self_ref, &QueryParams p) -> HttpxURL;
-    $mtd:"copy_remove_param"($self_ref, str key) -> HttpxURL;
-    $mtd:"host_idna"($self_ref) -> str;                                                         # punycode form
+    $mtd:"raw_path"() -> str;
+    $mtd:"netloc"() -> str;
+    $mtd:"userinfo"() -> Option[(str, str)];
+    $mtd:"is_absolute_url"() -> bool;
+    $mtd:"is_relative_url"() -> bool;
+    $mtd:"copy_add_param"(str key, str value) -> HttpxURL;
+    $mtd:"copy_merge_params"(&QueryParams p) -> HttpxURL;
+    $mtd:"copy_remove_param"(str key) -> HttpxURL;
+    $mtd:"host_idna"() -> str;                                                         # punycode form
 }
 ```
 
@@ -816,57 +816,57 @@ $cls: "Retry" {
     $field: bool raise_on_status;
 
     $static $method: "new"(u32 total <- 10u32, u32 connect <- 3u32, u32 read <- 3u32, f64 backoff_factor <- 0.5, Option[$list[u16]] status_forcelist <- None) -> Retry;
-    $mtd:"get_backoff_time"($self_ref) -> f64;
-    $mtd:"is_retry"($self_ref, str method, u16 status_code, bool has_retry_after <- false) -> bool;
-    $mtd:"increment"($self_ref, Option[str] method <- None, Option[str] url <- None) -> Result[Retry, RequestException];
+    $mtd:"get_backoff_time"() -> f64;
+    $mtd:"is_retry"(str method, u16 status_code, bool has_retry_after <- false) -> bool;
+    $mtd:"increment"(Option[str] method <- None, Option[str] url <- None) -> Result[Retry, RequestException];
 }
 
 $cls: "BaseHTTPResponse" {
     $field: u16 status;
     $field: str reason;
     $field: $dict[str, str] headers;
-    $mtd:"data"($self_ref) -> $buf[u8];
-    $mtd:"json"($self_ref) -> Result[Any, RequestException];
+    $mtd:"data"() -> $buf[u8];
+    $mtd:"json"() -> Result[Any, RequestException];
 }
 
 $cls: "Urllib3HTTPResponse" {
     $field: u16 status;
     $field: str reason;
     $field: $dict[str, str] headers;
-    $mtd:"read"(&mut self, Option[usize] amt <- None, bool decode_content <- true) -> $buf[u8];
-    $mtd:"stream"(&mut self, usize amt <- 65536usize, bool decode_content <- true) -> $list[$buf[u8]];
-    $mtd:"release_conn"(&mut self) -> void;
-    $mtd:"drain_conn"(&mut self) -> void;
+    $mtd:"read"(Option[usize] amt <- None, bool decode_content <- true) -> $buf[u8];
+    $mtd:"stream"(usize amt <- 65536usize, bool decode_content <- true) -> $list[$buf[u8]];
+    $mtd:"release_conn"() -> void;
+    $mtd:"drain_conn"() -> void;
 }
 
 $cls: "RequestField" {
     $static $method: "from_tuples"(str fieldname, str value) -> RequestField;
-    $mtd:"make_multipart"(&mut self, Option[str] content_disposition <- None, Option[str] content_type <- None) -> void;
+    $mtd:"make_multipart"(Option[str] content_disposition <- None, Option[str] content_type <- None) -> void;
 }
 
 $cls: "HTTPConnectionPool" {
     $static $method: "new"(str host, u16 port <- 80u16, u32 maxsize <- 10u32, bool block <- false, Option[Urllib3Timeout] timeout <- None) -> HTTPConnectionPool;
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] fields <- None, Option[$dict[str, str]] headers <- None, Option[Retry] retries <- None) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] fields <- None, Option[$dict[str, str]] headers <- None, Option[Retry] retries <- None) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "HTTPSConnectionPool" {
     $static $method: "new"(str host, u16 port <- 443u16, u32 maxsize <- 10u32, Option[SSLContext] ssl_context <- None, Option[str] assert_hostname <- None) -> HTTPSConnectionPool;
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] fields <- None, Option[$dict[str, str]] headers <- None, Option[Retry] retries <- None) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] fields <- None, Option[$dict[str, str]] headers <- None, Option[Retry] retries <- None) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "PoolManager" {
     $static $method: "new"(u32 num_pools <- 10u32, Option[SSLContext] ssl_context <- None, Option[Retry] retries <- None) -> PoolManager;
-    $mtd:"connection_from_url"(&mut self, str url) -> Result[HTTPSConnectionPool, RequestException];
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] fields <- None, Option[$buf[u8]] body <- None, Option[$dict[str, str]] headers <- None, bool preload_content <- true) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"clear"(&mut self) -> void;
+    $mtd:"connection_from_url"(str url) -> Result[HTTPSConnectionPool, RequestException];
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] fields <- None, Option[$buf[u8]] body <- None, Option[$dict[str, str]] headers <- None, bool preload_content <- true) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"clear"() -> void;
 }
 
 $cls: "ProxyManager" {
     $static $method: "new"(str proxy_url, u32 num_pools <- 10u32, Option[$dict[str, str]] proxy_headers <- None, Option[SSLContext] proxy_ssl_context <- None) -> Result[ProxyManager, RequestException];
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] headers <- None) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"clear"(&mut self) -> void;
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] headers <- None) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"clear"() -> void;
 }
 
 $fn:"encode_multipart_formdata"(&$dict[str, str] fields, Option[str] boundary <- None) -> ($buf[u8], str);
@@ -914,15 +914,15 @@ $struct: ExtraFp {
 
 $cls: "CurlMime" {
     $static $method: "new"() -> CurlMime;
-    $mtd:"addpart"(&mut self, str name, Option[str] content_type <- None, Option[str] filename <- None, Option[$buf[u8]] data <- None) -> void;
+    $mtd:"addpart"(str name, Option[str] content_type <- None, Option[str] filename <- None, Option[$buf[u8]] data <- None) -> void;
 }
 
 $cls: "CurlWebsocket" {
-    $mtd:"recv"(&mut self) -> Result[($buf[u8], u8), CurlFingerprintError];
-    $async $mtd:"arecv"(&mut self) -> Result[($buf[u8], u8), CurlFingerprintError];
-    $mtd:"send"(&mut self, &$buf[u8] payload, u8 flags <- 1u8) -> Result[void, CurlFingerprintError];
-    $async $mtd:"asend"(&mut self, &$buf[u8] payload, u8 flags <- 1u8) -> Result[void, CurlFingerprintError];
-    $mtd:"close"(&mut self, u16 code <- 1000u16, str reason <- "") -> void;
+    $mtd:"recv"() -> Result[($buf[u8], u8), CurlFingerprintError];
+    $async $mtd:"arecv"() -> Result[($buf[u8], u8), CurlFingerprintError];
+    $mtd:"send"(&$buf[u8] payload, u8 flags <- 1u8) -> Result[void, CurlFingerprintError];
+    $async $mtd:"asend"(&$buf[u8] payload, u8 flags <- 1u8) -> Result[void, CurlFingerprintError];
+    $mtd:"close"(u16 code <- 1000u16, str reason <- "") -> void;
 }
 
 $cls: "CurlCffiResponse" {
@@ -933,26 +933,26 @@ $cls: "CurlCffiResponse" {
     $field: str text;
     $field: RequestsCookieJar cookies;
     $field: f64 elapsed;
-    $mtd:"json"($self_ref) -> Result[Any, RequestException];
-    $mtd:"raise_for_status"($self_ref) -> Result[void, HttpStatusError];
+    $mtd:"json"() -> Result[Any, RequestException];
+    $mtd:"raise_for_status"() -> Result[void, HttpStatusError];
 }
 
 $cls: "CurlCffiSession" {
     $static $method: "new"(Option[BrowserType] impersonate <- None, Option[Ja3Fingerprint] ja3 <- None, Option[str] akamai <- None, Option[ExtraFp] extra_fp <- None, bool verify <- true) -> CurlCffiSession;
-    $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] params <- None, Option[$buf[u8]] data <- None, Option[Any] json <- None, Option[$dict[str, str]] headers <- None, Option[CurlMime] multipart <- None, Option[BrowserType] impersonate <- None, Option[f64] timeout <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"get"(&mut self, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"post"(&mut self, str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"ws_connect"(&mut self, str url) -> Result[CurlWebsocket, CurlFingerprintError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"request"(str method, str url, Option[$dict[str, str]] params <- None, Option[$buf[u8]] data <- None, Option[Any] json <- None, Option[$dict[str, str]] headers <- None, Option[CurlMime] multipart <- None, Option[BrowserType] impersonate <- None, Option[f64] timeout <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"get"(str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"post"(str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"ws_connect"(str url) -> Result[CurlWebsocket, CurlFingerprintError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "CurlCffiAsyncSession" {
     $static $method: "new"(Option[BrowserType] impersonate <- None, Option[ExtraFp] extra_fp <- None, u32 max_clients <- 16u32) -> CurlCffiAsyncSession;
-    $async $mtd:"request"(&mut self, str method, str url, Option[$dict[str, str]] headers <- None, Option[Any] json <- None, Option[BrowserType] impersonate <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $async $mtd:"get"(&mut self, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $async $mtd:"post"(&mut self, str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $async $mtd:"ws_connect"(&mut self, str url) -> Result[CurlWebsocket, CurlFingerprintError];
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"request"(str method, str url, Option[$dict[str, str]] headers <- None, Option[Any] json <- None, Option[BrowserType] impersonate <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $async $mtd:"get"(str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $async $mtd:"post"(str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $async $mtd:"ws_connect"(str url) -> Result[CurlWebsocket, CurlFingerprintError];
+    $async $mtd:"aclose"() -> void;
 }
 
 $fn:"curl_requests_request"(str method, str url, Option[BrowserType] impersonate <- None, Option[$dict[str, str]] headers <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
@@ -965,31 +965,31 @@ Additions:
 ```vetra
 $cls: "RetryExt" {
     $static $method: "default_retry"() -> Retry;                                                  # Retry.DEFAULT: total 3
-    $mtd:"new_with"(&self, Option[u32] total, Option[u32] connect, Option[u32] read, Option[u32] redirect, Option[u32] status, Option[u32] other) -> Retry;
-    $mtd:"sleep_for_retry"($self_ref, Option[&BaseHTTPResponse] response) -> $handle[bool];       # ASYNC; honours Retry-After; true if it slept
-    $mtd:"parse_retry_after"($self_ref, str value) -> Result[f64, RequestException];                # delta-seconds or HTTP-date; negative -> 0
-    $mtd:"is_exhausted"($self_ref) -> bool;
-    $mtd:"remove_headers_on_redirect"($self_ref) -> $list[str];
+    $mtd:"new_with"(Option[u32] total, Option[u32] connect, Option[u32] read, Option[u32] redirect, Option[u32] status, Option[u32] other) -> Retry;
+    $mtd:"sleep_for_retry"(Option[&BaseHTTPResponse] response) -> $handle[bool];       # ASYNC; honours Retry-After; true if it slept
+    $mtd:"parse_retry_after"(str value) -> Result[f64, RequestException];                # delta-seconds or HTTP-date; negative -> 0
+    $mtd:"is_exhausted"() -> bool;
+    $mtd:"remove_headers_on_redirect"() -> $list[str];
 }
 $cls: "PoolManagerExt" {
     $static $method: "with_pool_config"(PoolConfig cfg, Option[SSLContext] ssl_context <- None, Option[Retry] retries <- None) -> PoolManager;
-    $mtd:"urlopen"(&mut self, str method, str url, bool redirect <- true, Option[Retry] retries <- None, Option[Urllib3Timeout] timeout <- None, bool preload_content <- true) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"request_encode_url"(&mut self, str method, str url, Option[&$dict[str, str]] fields <- None) -> Result[Urllib3HTTPResponse, RequestException];
-    $mtd:"request_encode_body"(&mut self, str method, str url, Option[&$dict[str, str]] fields <- None, bool encode_multipart <- true) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"urlopen"(str method, str url, bool redirect <- true, Option[Retry] retries <- None, Option[Urllib3Timeout] timeout <- None, bool preload_content <- true) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"request_encode_url"(str method, str url, Option[&$dict[str, str]] fields <- None) -> Result[Urllib3HTTPResponse, RequestException];
+    $mtd:"request_encode_body"(str method, str url, Option[&$dict[str, str]] fields <- None, bool encode_multipart <- true) -> Result[Urllib3HTTPResponse, RequestException];
 }
 $cls: "Urllib3HTTPResponseExt" {
-    $mtd:"geturl"($self_ref) -> Option[str];
-    $mtd:"retries"($self_ref) -> Option[Retry];
-    $mtd:"get_redirect_location"($self_ref) -> Option[str];                                       # None when status is not 301/302/303/307/308
-    $mtd:"read_chunked"(&mut self, Option[usize] amt <- None) -> $list[$buf[u8]];
-    $mtd:"length_remaining"($self_ref) -> Option[u64];
-    $mtd:"version_string"($self_ref) -> str;                                                       # "HTTP/1.1"
+    $mtd:"geturl"() -> Option[str];
+    $mtd:"retries"() -> Option[Retry];
+    $mtd:"get_redirect_location"() -> Option[str];                                       # None when status is not 301/302/303/307/308
+    $mtd:"read_chunked"(Option[usize] amt <- None) -> $list[$buf[u8]];
+    $mtd:"length_remaining"() -> Option[u64];
+    $mtd:"version_string"() -> str;                                                       # "HTTP/1.1"
 }
 $cls: "Urllib3Url" {
     $static $method: "parse"(str url) -> Result[Urllib3Url, RequestException];                    # parse_url: scheme, auth, host, port, path, query, fragment (RFC 3986)
-    $mtd:"url"($self_ref) -> str;
-    $mtd:"netloc"($self_ref) -> str;
-    $mtd:"request_uri"($self_ref) -> str;                                                          # path?query for the request line
+    $mtd:"url"() -> str;
+    $mtd:"netloc"() -> str;
+    $mtd:"request_uri"() -> str;                                                          # path?query for the request line
 }
 $fn:"urllib3_disable_warnings"() -> void;                                                            # N-A (no warnings subsystem); retained as a no-op that returns an `InsecureRequestWarning` count in debug builds
 $fn:"urllib3_proxy_from_url"(str url, Option[$dict[str, str]] proxy_headers) -> Result[ProxyManager, RequestException];
@@ -1000,18 +1000,18 @@ $fn:"urllib3_make_headers_basic"(str user, str password) -> str;                
 
 ```vetra
 $cls: "CurlCffiSessionExt" {
-    $mtd:"put"(&mut self, str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"patch"(&mut self, str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"delete"(&mut self, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"head"(&mut self, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"options"(&mut self, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
-    $mtd:"set_curl_option"(&mut self, CurlOpt opt, Any value) -> Result[$void, CurlFingerprintError];   # restricted to the CurlOpt enum; an option the active TLS backend cannot honour -> ERR_HTTP_FINGERPRINT_MISMATCH
-    $mtd:"get_info"($self_ref, CurlInfo info) -> Option[Any];
-    $mtd:"ja3_string"($self_ref) -> Option[str];                                                          # the effective JA3 of the last handshake
-    $mtd:"ja3_hash"($self_ref) -> Option[str];                                                            # lowercase hex MD5 of the JA3 string
-    $mtd:"akamai_string"($self_ref) -> Option[str];
-    $mtd:"ja4_string"($self_ref) -> Option[str];                                                          # JA4 (sorted, hashed form; stable under extension permutation)
-    $mtd:"stream"(&mut self, str method, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"put"(str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"patch"(str url, Option[Any] json <- None) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"delete"(str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"head"(str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"options"(str url) -> Result[CurlCffiResponse, CurlFingerprintError];
+    $mtd:"set_curl_option"(CurlOpt opt, Any value) -> Result[$void, CurlFingerprintError];   # restricted to the CurlOpt enum; an option the active TLS backend cannot honour -> ERR_HTTP_FINGERPRINT_MISMATCH
+    $mtd:"get_info"(CurlInfo info) -> Option[Any];
+    $mtd:"ja3_string"() -> Option[str];                                                          # the effective JA3 of the last handshake
+    $mtd:"ja3_hash"() -> Option[str];                                                            # lowercase hex MD5 of the JA3 string
+    $mtd:"akamai_string"() -> Option[str];
+    $mtd:"ja4_string"() -> Option[str];                                                          # JA4 (sorted, hashed form; stable under extension permutation)
+    $mtd:"stream"(str method, str url) -> Result[CurlCffiResponse, CurlFingerprintError];
 }
 $fn:"curl_ja3_from_client_hello"(&$buf[u8] client_hello_record) -> Result[(str, str), CurlFingerprintError];   # (ja3 string, ja3 md5 hex); GREASE values removed per the JA3 definition
 ```
@@ -1043,13 +1043,13 @@ $struct: CookiePolicy { $field: bool use_public_suffix_list; $field: bool enforc
 
 $cls: "CookieStore" {
     $static $method: "new"(CookiePolicy policy) -> CookieStore;
-    $mtd:"store_response_cookies"(&mut self, &str request_url, &$list[str] set_cookie_headers, i64 now_unix) -> $list[Result[$void, HttpClientError]];   # per header; ERR_HTTP_COOKIE_REJECTED with reason
-    $mtd:"cookie_header"(&self, &str request_url, bool is_top_level_navigation, i64 now_unix) -> Option[str];     # "a=1; b=2"
-    $mtd:"remove_expired"(&mut self, i64 now_unix) -> usize;
-    $mtd:"clear"(&mut self, Option[str] domain) -> void;
-    $mtd:"to_netscape_file"(&self) -> str;                                                                         # curl cookies.txt (tab-separated, #HttpOnly_ prefix)
+    $mtd:"store_response_cookies"(&str request_url, &$list[str] set_cookie_headers, i64 now_unix) -> $list[Result[$void, HttpClientError]];   # per header; ERR_HTTP_COOKIE_REJECTED with reason
+    $mtd:"cookie_header"(&str request_url, bool is_top_level_navigation, i64 now_unix) -> Option[str];     # "a=1; b=2"
+    $mtd:"remove_expired"(i64 now_unix) -> usize;
+    $mtd:"clear"(Option[str] domain) -> void;
+    $mtd:"to_netscape_file"() -> str;                                                                         # curl cookies.txt (tab-separated, #HttpOnly_ prefix)
     $static $method: "from_netscape_file"(str text, CookiePolicy policy) -> Result[CookieStore, HttpClientError];
-    $mtd:"persistent"(&self) -> $list[Cookie];                                                                     # session cookies (no Expires/Max-Age) excluded
+    $mtd:"persistent"() -> $list[Cookie];                                                                     # session cookies (no Expires/Max-Age) excluded
 }
 ```
 
@@ -1063,10 +1063,10 @@ Rules: `Max-Age` wins over `Expires`; `Max-Age <= 0` deletes; a `Domain` attribu
 $struct: HstsEntry { $field: str host; $field: i64 expires_unix; $field: bool include_subdomains; }
 $cls: "HstsStore" {
     $static $method: "new"(bool use_preload_list) -> HstsStore;
-    $mtd:"observe"(&mut self, &str host, &str header_value, bool over_secure_transport, i64 now_unix) -> Result[$void, HttpClientError];
-    $mtd:"must_upgrade"(&self, &str host, i64 now_unix) -> bool;
-    $mtd:"entries"(&self) -> $list[HstsEntry];
-    $mtd:"to_file"(&self) -> str;
+    $mtd:"observe"(&str host, &str header_value, bool over_secure_transport, i64 now_unix) -> Result[$void, HttpClientError];
+    $mtd:"must_upgrade"(&str host, i64 now_unix) -> bool;
+    $mtd:"entries"() -> $list[HstsEntry];
+    $mtd:"to_file"() -> str;
     $static $method: "from_file"(str text) -> Result[HstsStore, HttpClientError];
 }
 ```
@@ -1077,11 +1077,11 @@ $cls: "HstsStore" {
 $struct: HttpCacheConfig { $field: bool shared; $field: usize max_memory_bytes; $field: Option[str] disk_path; $field: usize max_disk_bytes; $field: usize max_entry_bytes; $field: bool heuristic_freshness; $field: f64 heuristic_fraction; $field: bool serve_stale_on_error; }   # shared=false (private cache), 64 MiB mem, heuristic 0.1
 $cls: "HttpCache" {
     $static $method: "new"(HttpCacheConfig cfg) -> HttpCache;
-    $mtd:"lookup"(&mut self, &HttpRequest req, i64 now_unix) -> CacheLookup;                          # COMPUTE
-    $mtd:"store"(&mut self, &HttpRequest req, &HttpResponse resp, &$buf[u8] body, i64 request_time, i64 response_time) -> bool;
-    $mtd:"invalidate_for_unsafe_method"(&mut self, &HttpRequest req, &HttpResponse resp) -> u32;
-    $mtd:"freshness_lifetime"(&self, &HttpResponse resp) -> Option[i64];
-    $mtd:"current_age"(&self, &HttpResponse resp, i64 request_time, i64 response_time, i64 now_unix) -> i64;
+    $mtd:"lookup"(&HttpRequest req, i64 now_unix) -> CacheLookup;                          # COMPUTE
+    $mtd:"store"(&HttpRequest req, &HttpResponse resp, &$buf[u8] body, i64 request_time, i64 response_time) -> bool;
+    $mtd:"invalidate_for_unsafe_method"(&HttpRequest req, &HttpResponse resp) -> u32;
+    $mtd:"freshness_lifetime"(&HttpResponse resp) -> Option[i64];
+    $mtd:"current_age"(&HttpResponse resp, i64 request_time, i64 response_time, i64 now_unix) -> i64;
 }
 $enum: CacheLookup { Miss, Fresh(HttpResponse, $buf[u8]), Stale(HttpResponse, $buf[u8], Option[str] etag, Option[str] last_modified), MustRevalidate(Option[str] etag, Option[str] last_modified) }
 ```
@@ -1100,7 +1100,7 @@ Algorithms: *storing* requires a cacheable method (`GET`/`HEAD`; `POST` only wit
 | `.netrc` | curl/ftp format | `machine`, `login`, `password`, `default`; only with `trust_env`; file mode must be `0600` or credentials are ignored with a warning |
 
 ```vetra
-$trait: TokenProvider { $async $fn:"token"(&self, bool force_refresh) -> Result[$secret str, HttpClientError]; }
+$trait: TokenProvider { $async $fn:"token"(bool force_refresh) -> Result[$secret str, HttpClientError]; }
 $struct: DigestChallenge { $field: str realm; $field: str nonce; $field: Option[str] opaque; $field: Option[str] algorithm; $field: $list[str] qop; $field: bool stale; $field: Option[str] charset; $field: bool userhash; }
 $cls: "DigestComputer" {
     $static $method: "parse_challenge"(str www_authenticate) -> Result[DigestChallenge, HttpClientError];                          # COMPUTE
@@ -1281,7 +1281,7 @@ $enum: HttpClientError : u16 {
 | :--- | :--- | :--- | :--- |
 | `HttpClient` / `Session` / `HttpxClient` | Owns the pool + cookies/HSTS/cache stores; closes idle sockets on `$drop` | Thread-safe connection pool; cookie jar/HSTS/cache synchronized internally (`Send + Sync`) | Reuses TCP+TLS+HTTP/2 sessions (amortized 0-RTT/1-RTT); pool lookup O(1) (Swiss table keyed by origin) |
 | `AsyncClient` / `CurlCffiAsyncSession` | Owns async `$netpoller` pool (`max_clients` / `HttpxLimits`) | `Send`; multiplexes HTTP/2 streams over 1 TLS conn | O(1) stream open on warm H2 connection |
-| `RequestsResponse` / `HttpxResponse` / `HttpResponse` | Owns body buffer (or streaming `SyncByteStream` / `AsyncByteStream`) | Immutable once buffered; streaming reader is `&mut self` | Streaming mode is O(1) memory for arbitrary payload sizes |
+| `RequestsResponse` / `HttpxResponse` / `HttpResponse` | Owns body buffer (or streaming `SyncByteStream` / `AsyncByteStream`) | Immutable once buffered; streaming reader is mutating operations | Streaming mode is O(1) memory for arbitrary payload sizes |
 | `MockTransport` | Owns closure handler; zero network I/O | `Send + Sync` | Deterministic unit testing |
 | `CookieStore` / `HstsStore` / `HttpCache` | Owned by the builder, shared by `Arc`-style handle | internally locked (per-domain sharded) | cookie lookup O(log n + matches); cache lookup O(1) |
 | `Interceptor` chain | ordered, immutable after `build` | handlers must be `Send + Sync` | each interceptor adds O(1) per call |
@@ -1426,9 +1426,7 @@ $test: "websocket_accept_key" {
 }
 
 $bench: "httpx_mock_throughput" {
-    $var: MockTransport mock <- MockTransport::new(|&_req| -> HttpxResponse {
-        $ret HttpxResponse::bytes(200u16, b"pong");
-    });
+    $var: MockTransport mock <- MockTransport::new($lambda(&_req): HttpxResponse::bytes(200u16, b"pong"));
     $var: HttpxClient client <- HttpxClient::with_transport(mock);
     $var: HttpxResponse _ <- client.get("https://bench.local/ping")?;
 }

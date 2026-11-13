@@ -520,8 +520,8 @@ Sections 3, 4 and 6 declare the signatures; this section fixes the conventions t
 | Operation | Definition | Complexity | Notes |
 | :--- | :--- | :-: | :--- |
 | `identity()` | `I4` | `O(1)` | constant folded; no allocation |
-| `multiply(&other)` | `C[i][j] = sum_k self[i][k] * other[k][j]` | 64 mul + 48 add (`64` FMA) | four `vfmadd231ps` broadcasts per output row on AVX2; `fmla` lanes on NEON; fixed `k` order, so the result is bit-identical on every ISA that has FMA |
-| `transpose()` | `C[i][j] = self[j][i]` | 16 moves | `vunpcklps`/`vshufps` 4x4 transpose, in registers |
+| `multiply(&other)` | `C[i][j] = sum_k $cslf[i][k] * other[k][j]` | 64 mul + 48 add (`64` FMA) | four `vfmadd231ps` broadcasts per output row on AVX2; `fmla` lanes on NEON; fixed `k` order, so the result is bit-identical on every ISA that has FMA |
+| `transpose()` | `C[i][j] = $cslf[j][i]` | 16 moves | `vunpcklps`/`vshufps` 4x4 transpose, in registers |
 | `determinant()` | Laplace expansion along row 0 using shared 2x2 sub-determinants (`s0..s5`, `c0..c5`), 24 mul | `O(1)` | exact for integer-valued entries below `2^24` (the f32 mantissa) |
 | `inverse()` | adjugate / determinant using the same `s0..s5, c0..c5` | `O(1)` (~ 100 flops) | singular test below |
 
@@ -545,7 +545,7 @@ $struct: Mat4x4Ext {
 
 ## 9.3 `Vec3f` and `Quat4` semantics
 
-`Vec3f.dot(o) = x*o.x + y*o.y + z*o.z` (FMA chain, fixed order). `cross` is the right-handed cross product `(y*oz - z*oy, z*ox - x*oz, x*oy - y*ox)` (each component one `fnmadd` of two products, so `cross(a, a) = 0` exactly). `normalize()` follows the scalar policy of 8.1 (zero vector yields NaN components); `try_normalize() -> Result[Vec3f, MathError]` returns `ERR_MATH_DOMAIN` for `|v| == 0`, `ERR_MATH_NON_FINITE_INPUT` for NaN/Inf. `project_onto(axis) = axis * (dot(self, axis) / dot(axis, axis))`; a zero `axis` yields NaN (plain) or `ERR_MATH_DOMAIN` (`try_project_onto`).
+`Vec3f.dot(o) = x*o.x + y*o.y + z*o.z` (FMA chain, fixed order). `cross` is the right-handed cross product `(y*oz - z*oy, z*ox - x*oz, x*oy - y*ox)` (each component one `fnmadd` of two products, so `cross(a, a) = 0` exactly). `normalize()` follows the scalar policy of 8.1 (zero vector yields NaN components); `try_normalize() -> Result[Vec3f, MathError]` returns `ERR_MATH_DOMAIN` for `|v| == 0`, `ERR_MATH_NON_FINITE_INPUT` for NaN/Inf. `project_onto(axis) = axis * (dot($cslf, axis) / dot(axis, axis))`; a zero `axis` yields NaN (plain) or `ERR_MATH_DOMAIN` (`try_project_onto`).
 
 `Quat4` is the Hamilton quaternion `q = w + x i + y j + z k`, `i^2 = j^2 = k^2 = ijk = -1`, stored `(w, x, y, z)`. Library functions assume **unit** quaternions unless stated; `normalize()` restores `|q| = 1`, and every constructor except `identity` returns a unit quaternion to within `2 * EPSILON_F32`.
 
@@ -556,7 +556,7 @@ $struct: Mat4x4Ext {
 | `conjugate()` | `(w, -x, -y, -z)`; equals the inverse for unit `q` |
 | `normalize()` | `q / |q|`; `|q| = 0` -> NaN (plain) or `ERR_MATH_QUAT_ZERO_NORM` (`try_normalize`) |
 | `rotate_vec3(v)` | `u = (x, y, z)`; `t = 2 * (u × v)`; `v' = v + w*t + u × t` (15 mul, equals `q v q*` without forming the product) |
-| `slerp(target, t)` | `d = dot(self, target)`; if `d < 0` negate `target` and `d` (shortest arc); if `d > 0.9995` use normalised linear interpolation (avoids `0/0` in `sin`); else `th = acos(d)`, `result = (sin((1-t)*th) * self + sin(t*th) * target) / sin(th)`. `t` is not clamped: `t` outside `[0, 1]` extrapolates along the great circle |
+| `slerp(target, t)` | `d = dot($cslf, target)`; if `d < 0` negate `target` and `d` (shortest arc); if `d > 0.9995` use normalised linear interpolation (avoids `0/0` in `sin`); else `th = acos(d)`, `result = (sin((1-t)*th) * $cslf + sin(t*th) * target) / sin(th)`. `t` is not clamped: `t` outside `[0, 1]` extrapolates along the great circle |
 | `to_mat4x4()` | for unit `q`: row 0 `[1-2(y²+z²), 2(xy-wz), 2(xz+wy), 0]`, row 1 `[2(xy+wz), 1-2(x²+z²), 2(yz-wx), 0]`, row 2 `[2(xz-wy), 2(yz+wx), 1-2(x²+y²), 0]`, row 3 `[0, 0, 0, 1]` |
 | `to_euler()` (added) | `roll = atan2(2(wx+yz), 1-2(x²+y²))`, `pitch = asin(clamp(2(wy-zx), -1, 1))`, `yaw = atan2(2(wz+xy), 1-2(y²+z²))`; at `|pitch| = PI/2` roll is set to `0` and yaw absorbs the rotation (gimbal lock) |
 
@@ -651,7 +651,7 @@ $fn:"demo_rotation"() -> Result[Vec3f, MathError] {
 # 2. Locate a 100 Hz tone sampled at 1024 Hz and verify its amplitude (bin-centred, N = 1024).
 $fn:"demo_tone_bin"() -> Result[u64, MathError] {
     $const: u64 N <- 1024u;
-    $var: $arr[Complex64, [any]] sig <- $arr::with_len(N);
+    $var: $arr[Complex64, [any]] sig <- [Complex64 { re: 0.0, im: 0.0 }; N];
     $for (n $in 0u..N) {
         sig[n] <- Complex64 { re: sin(2.0 * PI * 100.0 * (n as f64) / 1024.0), im: 0.0 };
     }

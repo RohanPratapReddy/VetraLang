@@ -236,7 +236,7 @@ $test: "numeric_operator_semantics" {
 }
 
 $bench: "prefix_sum_1m_f32"(iterations: 200, warmup: 10) {
-    Arr[float32:1048576] data <- Arr::filled(1.0);
+    Arr[float32:1048576] data <- [1.0; 1048576];
     black_box(+++ data);
 }
 ```
@@ -1105,7 +1105,7 @@ $test: "mise_majority_masks_a_single_faulty_stream" {
 }
 
 $bench: "sime_vector_clamp_2048"(iterations: 100_000, warmup: 1_000) {
-    Arr[float32:2048] v <- Arr::filled(1.5);
+    Arr[float32:2048] v <- [1.5; 2048];
     black_box(sime_vector_engine.vector_clamp(v, 0.0, 1.0));
 }
 ```
@@ -1572,7 +1572,7 @@ $test: "cohere_roundtrip_is_ordered" {
 | :--- | :--- | :--- |
 | **Async Routine Spawn** | `~> $routine:"fn"(args)` / `$spawn(...)` | Allocates `$routine`/`$micro_routine`/`$nano_routine` task descriptor and pushes onto local Chase-Lev deque (or `$tc` ring). |
 | **Cooperative Yield** | `$yield` | Suspends current `$routine` (stack swap) or `$micro_routine` (`$state_pc` save) back to scheduler runqueue; produces **no value**. Distinct from `$yld` (generator value yield, Python `yield` semantics). |
-| **Channel Send / Recv** | `ch <- val;` / `val <- ch;` | Lock-free CAS transfer across `$chan<T>`; parks only the calling routine (never the OS thread) if full/empty. |
+| **Channel Send / Recv** | `ch <- val;` / `val <- ch;` | Lock-free CAS transfer across `$chan[T]`; parks only the calling routine (never the OS thread) if full/empty. |
 | **Multi-Way Select** | `$select { case ... }` | Randomized fair readiness poll over N channels with optional `$timeout` and `$default`. |
 
 ## 13.2. Microprocessor Stage, Forwarding & Hazard Operations
@@ -1796,20 +1796,20 @@ Building upon the basic language operational conventions (directional assignment
 - **Collection of Groups Unpacking (`<---` / `--->`)**: Tensors and matrices unpack into sub-blocks (e.g. block matrices $\begin{bmatrix} A_{11} & A_{12} \ A_{21} & A_{22} \end{bmatrix}$):
 
 ```vetra
-$var: v <- $vec<f64, 3>[1.0, 2.0, 3.0]
+$var: v <- $vec[f64, 3][1.0, 2.0, 3.0]
 $var: (x, y, z) <-- v                      # Vector coordinate destructuring
 
-$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: M <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]]
 $var: (row0, row1) <-- M                   # Matrix row destructuring into $vec
 
-$var: T4 <- $tensor<f32, [2, 2, 4, 4]>::ones()
+$var: T4 <- $tensor[f32, [2, 2, 4, 4]]::ones()
 $var: (batch0, batch1) <-- T4              # Tensor leading axis destructuring
 ```
 
 ## 16.2. Vector Geometric Operations (`$vec`)
 - **Dot Product (`*@` / `$dotprod`)**: Computes $\mathbf{u} \cdot \mathbf{v} = \sum_i u_i v_i$ using SIMD FMA reductions.
 - **Cross Product (`%*` / `$cross`)**: Evaluates Euclidean 3D cross product $\mathbf{u} \times \mathbf{v} \in \mathbb{R}^3$ or 7D octonionic cross product $\mathbb{R}^7$.
-- **Outer Product (`@@` / `$tprod`)**: Forms dyadic rank-2 matrix $\mathbf{u} \otimes \mathbf{v} \in \$mat<T, N, M>$.
+- **Outer Product (`@@` / `$tprod`)**: Forms dyadic rank-2 matrix $\mathbf{u} \otimes \mathbf{v} \in \$mat[T, N, M]$.
 - **Vector Geometric Projections**:
   $$\text{proj}_{\mathbf{v}}(\mathbf{u}) = \frac{\mathbf{u} *@ \mathbf{v}}{\mathbf{v} *@ \mathbf{v}} \mathbf{v}, \quad \text{rej}_{\mathbf{v}}(\mathbf{u}) = \mathbf{u} - \text{proj}_{\mathbf{v}}(\mathbf{u})$$
 - **Extrapolated Shifts & Rotates on Vectors**:
@@ -1820,12 +1820,12 @@ $var: (batch0, batch1) <-- T4              # Tensor leading axis destructuring
   - `---v`: Computes cumulative prefix difference vector.
 
 ```vetra
-$var: u <- $vec<f64, 3>[1.0, 0.0, 0.0]
-$var: v <- $vec<f64, 3>[0.0, 1.0, 0.0]
+$var: u <- $vec[f64, 3][1.0, 0.0, 0.0]
+$var: v <- $vec[f64, 3][0.0, 1.0, 0.0]
 $var: w <- u %* v                          # Cross product yields [0.0, 0.0, 1.0]
-$var: M_dyadic <- u @@ v                   # Outer product yields $mat<f64, 3, 3>
+$var: M_dyadic <- u @@ v                   # Outer product yields $mat[f64, 3, 3]
 
-$var: v_stream <- $vec<i32, 4>[1, 2, 3, 4]
+$var: v_stream <- $vec[i32, 4][1, 2, 3, 4]
 $var: v_scan   <- +++v_stream              # [1, 3, 6, 10]
 $var: v_roll   <- v_stream <<&r 1          # [2, 3, 4, 1]
 ```
@@ -1838,8 +1838,8 @@ $var: v_roll   <- v_stream <<&r 1          # [2, 3, 4, 1]
 - **System Solving (`$solve`)**: Direct linear solving $A x = b$ using LU/Cholesky without computing explicit inverse.
 
 ```vetra
-$var: A <- $mat<f64, 3, 3>[[4.0, 1.0, 0.0], [1.0, 4.0, 1.0], [0.0, 1.0, 4.0]]
-$var: b <- $vec<f64, 3>[1.0, 2.0, 3.0]
+$var: A <- $mat[f64, 3, 3][[4.0, 1.0, 0.0], [1.0, 4.0, 1.0], [0.0, 1.0, 4.0]]
+$var: b <- $vec[f64, 3][1.0, 2.0, 3.0]
 $var: x <- $solve(A, b)                    # Exact solution vector
 $var: exp_A <- $expm(A)                    # Matrix exponential
 ```
@@ -1860,8 +1860,8 @@ $var: exp_A <- $expm(A)                    # Matrix exponential
   - Characteristic polynomial `$charpoly(A) = \det(\lambda I - A)` satisfies the Cayley-Hamilton theorem: `charpoly(A) == 0`.
 
 ```vetra
-$var: p1 <- $poly<f64>[2.0, -3.0, 1.0]     # x^2 - 3x + 2
-$var: p2 <- $poly<f64>[-1.0, 1.0]          # x - 1
+$var: p1 <- $poly[f64][2.0, -3.0, 1.0]     # x^2 - 3x + 2
+$var: p2 <- $poly[f64][-1.0, 1.0]          # x - 1
 
 # Polynomial Division & Number Theory
 $var: (q, r) <- $poly::divmod(p1, p2)      # q = x - 2, r = 0
@@ -1874,8 +1874,8 @@ $var: dp    <- $deriv(p1)                  # 2x - 3
 $var: int_p <- $integ(p1, const: 0.0)      # 2x - 1.5x^2 + 0.3333x^3
 
 # Matrix Polynomial Evaluation & Cayley-Hamilton Verification
-$var: M2 <- $mat<f64, 2, 2>[[3.0, 1.0], [0.0, 2.0]]
-$var: p_M2 <- p1(M2)                       # Evaluates P(M2) -> $mat<f64, 2, 2>
+$var: M2 <- $mat[f64, 2, 2][[3.0, 1.0], [0.0, 2.0]]
+$var: p_M2 <- p1(M2)                       # Evaluates P(M2) -> $mat[f64, 2, 2]
 $var: char_M2 <- $charpoly(M2)             # Characteristic polynomial
 $var: ch_zero <- char_M2(M2)               # Yields zero matrix: [[0.0, 0.0], [0.0, 0.0]]
 ```

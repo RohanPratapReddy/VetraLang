@@ -1,10 +1,8 @@
 # 0. READER'S GUIDE & TABLE OF CONTENTS
 
-- **Scope**: this document defines the declaration/instantiation/modification surface of namespaces, `$struct`, `$fn`, `$cls`, `$enum`, `$const`, `$var`, the declarative container forms (`$list`, `$tuple`, `$dict`, `$set`, `$arr`, `$buf`, `$reg`, `$queue`, `$ht`, `$ll`, `$tree`), state machines, pipelines, routines, decorators, closures and lifetimes. Rule of thumb: `$` creates, `@` modifies.
+- **Scope**: this document defines the declaration/instantiation/modification surface of namespaces, `$struct`, `$fn`, `$cls`, `$enum`, `$const`, `$var`, the declarative container forms (`$list`, `$tuple`, `$dict`, `$set`, `$arr`, `$buf`, `$reg`, `$queue`, `$ht`, `$ll`, `$tree`), state machines, pipelines, routines, decorators, lambdas (`$lambda`) and lifetimes. Rule of thumb: `$` creates, `@` modifies.
 - **Template spelling vs. typed spelling**: Sections 1-24 keep the original *declaration templates* (`{Name}` placeholders, untyped `out = ...`). The typed, fully specified forms are the ones in Sections 2.4-2.5, 3.4-3.6, 4.4, 5.4, 25-30 and the collections document ([`collections-and-data-structures.md`](collections-and-data-structures.md): `$own $list[int32] xs = $list:new();`, `$hash_table[K, V]`, `$queue[T]`). Both spellings denote the same types; the declarative container forms of Sections 8-18 are sugar over them (`$list: $name <- "items" <- [...]` is a named, module-scoped `$list[any]`; `$ht` = `$hash_table`, `$ll` = `$linked_list`, `$arr` = `Arr[T:N]`).
-- **Receivers**: methods use the dominant `&self` / `&mut self` notation.
-
-> **PENDING CONVENTION (R2-A5-02)**: receiver mutability notation is not defined by the conventions; the dominant existing usage is retained.
+- **Receivers (R3-1, owner decision)**: methods and functions declare **no receiver parameter**. Inside a class method the instance is reached through `$cslf` (class self) and inside a function-modification body the original function value through `$fslf`; see Section 4.5. `&self`, `&mut self`, `$self_ref`, `$self`, `$ins` and bare `self` are not Vetra and never appear in a signature or body.
 - **Execution model**: every function-level construct is classified `COMPUTE`, `ASYNC` or `SYNC-GATE` in Section 3.5; nothing outside the minimal gates (top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence) is synchronous-blocking.
 
 | # | Section | # | Section |
@@ -12,7 +10,7 @@
 | 1 | Namespace | 17 | Linked lists |
 | 2 | Struct (2.4 layout/ABI, 2.5 derives & methods) | 18 | Trees |
 | 3 | Functions (3.4 parameters, 3.5 exec classes, 3.6 calling convention) | 19 | State machines |
-| 4 | Classes (4.4 visibility matrix & lifecycle) | 20 | Pipelines |
+| 4 | Classes (4.4 visibility matrix & lifecycle, 4.5 `$cslf` receiver) | 20 | Pipelines |
 | 5 | Enums (5.4 representation) | 21 | Conditional logic containers |
 | 6 | Constants | 22 | Logic containers |
 | 7 | Variables | 23 | Signal-processing pipelines |
@@ -22,7 +20,7 @@
 | 11 | Sets | 27 | Canonical `$state_*` invariant |
 | 12 | Arrays | 28 | Tensor functions |
 | 13 | Buffers | 29 | Math-container generics |
-| 14 | Registers | 30 | Closures, capture modes, lifetimes |
+| 14 | Registers | 30 | Lambdas (`$lambda`), capture modes, lifetimes |
 | 15 | Queues | 31 | Cross-language comparison, migration, edge cases, testing |
 | 16 | Hash tables | | |
 
@@ -299,7 +297,7 @@ $test: "struct_layout_matches_abi" {
 ## 2.5 Struct traits, derives & inherent methods
 
 - `$@derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default, Debug)` synthesises field-wise implementations in declaration order at `$comptime` (rules and float-field restrictions: [`collections-and-data-structures.md`](collections-and-data-structures.md) Section 10). `Copy` requires every field `Copy` and forbids `$drop`.
-- Inherent methods are declared in `$impl: StructName { ... }` blocks; trait implementations in `$impl: Trait for StructName { ... }` (orphan rule: the trait or the type must be local to the package). Receivers use the dominant `&self` / `&mut self` form (gap `R2-A5-02`).
+- Inherent methods are declared in `$impl: StructName { ... }` blocks; trait implementations in `$impl: Trait for StructName { ... }` (orphan rule: the trait or the type must be local to the package). Methods declare no receiver parameter; the instance is `$cslf` inside the body (Section 4.5).
 - Defaults: field defaults (`int32 state_id <- 0;`) are used by the no-argument instantiation and by `Default::default()`; named instantiation may omit defaulted fields.
 - Modification: `out.chg({x1: 2})` mutates in place; to build a modified copy use `out.clone()` then mutate the clone.
 
@@ -312,11 +310,11 @@ $struct: Endpoint {
 }
 
 $impl: Endpoint {
-    $fn: "authority"(&self) -> str {
-        $ret self.host + ":" + self.port.to_str();
+    $fn: "authority"() -> str {
+        $ret $cslf.host + ":" + $cslf.port.to_str();
     }
-    $fn: "with_tls"(&self) -> Endpoint {
-        $var: Endpoint e <- self.clone();
+    $fn: "with_tls"() -> Endpoint {
+        $var: Endpoint e <- $cslf.clone();
         e.tls <- true;
         $ret e;
     }
@@ -457,8 +455,8 @@ out = func(&(*args, **kwargs))
 | Keyword variadic | `**kwargs` | collected into `$dict[str, any]`; use only for forwarding wrappers; typed APIs should prefer a config `$struct` |
 | Unpack at call | `f(*list, **map)` | positional / keyword expansion |
 | Reference pass | `func(&(*args, **kwargs))` | passes the unpacked pack by reference |
-| Receiver | `&self`, `&mut self` (methods) | gap `R2-A5-02` |
-| Lifetimes | `<'a>` + `&'a T` | Section 30.2 |
+| Receiver | none: no receiver parameter; `$cslf` in method bodies, `$fslf` in function-modification bodies | Section 4.5 (R3-1) |
+| Lifetimes | `['a]` + `&'a T` | Section 30.2 |
 
 - **Overloading**: Vetra has no C++-style arity/type overloading of same-named functions. `$overload <- "x.y.z"` creates a *versioned* alternative selected by `"name.x.y.z"(...)` (Sections 3.2/3.3); ad-hoc polymorphism uses generics, traits, or default/variadic parameters.
 - **Evaluation order**: arguments are evaluated left to right; named arguments in written order, then bound by name.
@@ -515,7 +513,7 @@ $async $fn:"fetch_and_store"(str url) -> Result[uint64, IoError] {
 
 - **Inlining**: `@inline`, `@inline(always)`, `@inline(never)`, `@cold` hints (directives doc); `__comp_opt__ { $inline_budget }` sets the module-wide budget. `$nano_routine` bodies marked `@tc_priority(p0)` are inlined into their dispatcher.
 - **Recursion and TCO**: self tail calls are lowered to jumps in `-O2`+ when no `$drop` is pending in the frame. A guaranteed mutual-tail-call attribute is **not** provided: stack depth must be bounded by design (`$routine` stacks grow; `$micro_routine` frames are fixed at `$frame_limit` and unbounded recursion there is rejected, `E3000`-range).
-- **Function pointers**: `$fn(Args...) -> R` is a value type; non-capturing closures coerce to it; pointer identity is unspecified (inlining/merging).
+- **Function pointers**: `$fn(Args...) -> R` is a value type; non-capturing lambdas coerce to it; pointer identity is unspecified (inlining/merging).
 - **Variadic C calls**: `$extern: "C"` variadic functions use the platform variadic ABI (`al` = number of vector registers on System V x86-64; Apple arm64 passes variadic arguments on the stack).
 
 # 4. CLASSES
@@ -788,6 +786,26 @@ $cls: ($name <- "Savings"; $parent <- "Account") {
     }
 }
 ```
+
+## 4.5 The `$cslf` Receiver and `$fslf` (normative, R3-1)
+
+Owner decision R3-1: there is **no explicit receiver parameter** in any method or function signature. The spellings `&self`, `&mut self`, `$self_ref`, `$self`, `$ins`, `$cslf` (as a parameter) and bare `self` are all removed from signatures and parameter lists; a signature lists only the callee's own parameters.
+
+| Name | Meaning | Where it is legal |
+| :--- | :--- | :--- |
+| `$cslf` | **class self**: the instance the method was invoked on (the role of Python `self`, C++/Java `this`) | in the body of every non-static `$mtd` / `$method` (including `$init`, `$build`, `$attr`, `$drop`, `$operator`, `$prop` accessors) and of methods in `$impl` blocks; `$cslf.attr`, `$cslf.method(...)`, `$ret $cslf;` |
+| `$fslf` | **function self** as already defined in Section 3.2: the original (decorated / modified) function's value, available at the beginning of an `@fn` modification body (`value = $fslf;` `out = $fslf[0:1];`) | only inside `@fn` modification bodies, exactly as defined in Section 3.2; it is **not** an instance reference |
+
+Rules:
+
+1. **Signatures.** `$mtd: "area"() -> f64`, `$operator: "+"(const &Money other) -> Money`, `$fn: "eq"(other: &Self) -> bool;` (trait). The instance is implicit and never listed.
+2. **Static methods have no `$cslf`.** A `$static $mtd` is callable as `"Class".helper(...)` before any instance exists; referring to `$cslf` inside it is rejected (`ERR_OOP_015`, see the OOP document Section 12.7).
+3. **Reading and mutating.** The instance is reached the same way for every method; the signature does not say whether the method mutates. Where it matters, the method's contract text states it (for example "read-only", "mutates `balance`", "consumes the object"); the borrow checker classifies the method by how its body uses `$cslf`: read-only access, or mutating access through `$cslf` (assignment to `$cslf.field`, calling a mutating operation on a member). A mutating method needs exclusive access to the object for the duration of the call; a read-only method needs shared access. The exclusive/shared borrow rules of the safety documents apply unchanged.
+4. **Consuming methods.** A method that consumes the object (the former by-value receiver) documents "consumes the object" in its contract; after the call the caller's binding is moved (`E0382` on later use).
+5. **Lambdas and `$async` methods.** An `$async $mtd` returns `$handle[T]` and captures `$cslf` by shared access unless `$move` is given; a lambda written inside a method reaches `$cslf` through the ordinary capture rules of Section 30.1.
+6. **No other spelling.** No other receiver spelling is defined; `$ins` survives only as a retired keyword-table entry (PENDING `R3-RECV-02`).
+
+> **PENDING CONVENTION (R3-RECV-01)**: the owner fixed the removal of the receiver and the `$cslf` / `$fslf` names, but not (a) how a trait method *requires* a mutating implementation (this document proposes contract text only, verified by the borrow checker from the implementation body) nor (b) whether an `$impl` block for a `$struct` uses `$cslf` or a distinct spelling (proposal: `$cslf`, since the owner defined no other).
 
 # 5. ENUMS
 
@@ -1998,7 +2016,7 @@ $main{
 
 # 25. MULTI-SCALE ROUTINE HIERARCHY, CHANNELS, WORKER POOLS & MICROPROCESSOR PIPELINES
 
-Vetra generalizes user-space concurrency into a five-tier routine construct family (`$hyperthread`, `$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`) paired with first-class `$worker_pool`, `$chan<T>`, `$select`, and microprocessor-grade serial/parallel pipelines (`$pl`).
+Vetra generalizes user-space concurrency into a five-tier routine construct family (`$hyperthread`, `$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`) paired with first-class `$worker_pool`, `$chan[T]`, `$select`, and microprocessor-grade serial/parallel pipelines (`$pl`).
 
 ## 25.1 Multi-Scale Routine Declarations & Attribute Mutation
 Every routine tier supports structural declaration, inline `$` field mutation, `@` annotation/namespace binding, and `$overload` versioning:
@@ -2166,44 +2184,44 @@ $fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[f
 
 ---
 
-# 29. FIRST-CLASS MATHEMATICAL CONTAINER GENERICS & RECEIVERS (`$vec`, `$mat`, `$tensor`, `$poly`)
+# 29. FIRST-CLASS MATHEMATICAL CONTAINER GENERICS (`$vec`, `$mat`, `$tensor`, `$poly`)
 
-Functions, structs, and classes declare parameterized signatures and receiver methods for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
+Functions, structs, and classes declare parameterized signatures (square-bracket generics, Section 10.4 of [`oop-and-meta-programming.md`](oop-and-meta-programming.md)) for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
 ```vetra
 # 1. Vector Transformations & Projections
-$fn: "vector_orthogonal_projection"<T: Float, const N: usize>(
-    $vec<T, N> u,
-    $vec<T, N> v
-) -> ($vec<T, N>, $vec<T, N>) {
+$fn: "vector_orthogonal_projection"[T: Float, const N: usize](
+    $vec[T, N] u,
+    $vec[T, N] v
+) -> ($vec[T, N], $vec[T, N]) {
     $var: proj <- (u *@ v / (v *@ v)) * v          # Projection of u onto v
     $var: rej  <- u - proj                         # Orthogonal rejection (perpendicular)
     $ret (proj, rej)
 }
 
-# 2. Matrix Linear System Solver & Inversion Receiver
-$fn: "solve_linear_system"<T: Float, const N: usize>(
-    $mat<T, N, N> A,
-    $vec<T, N> b
-) -> $vec<T, N> {
+# 2. Matrix Linear System Solver & Inversion
+$fn: "solve_linear_system"[T: Float, const N: usize](
+    $mat[T, N, N] A,
+    $vec[T, N] b
+) -> $vec[T, N] {
     $ret $solve(A, b)                          # Solves A * x = b via LU/Cholesky
 }
 
-# 3. Matrix Polynomial Receiver Method
-$fn: "evaluate_matrix_poly"<T: Float, const N: usize>(
-    $mat<T, N, N> A,
-    $poly<T> P
-) -> $mat<T, N, N> {
-    $ret P(A)                                  # Evaluates P(A) -> $mat<T, N, N>
+# 3. Matrix Polynomial Evaluation
+$fn: "evaluate_matrix_poly"[T: Float, const N: usize](
+    $mat[T, N, N] A,
+    $poly[T] P
+) -> $mat[T, N, N] {
+    $ret P(A)                                  # Evaluates P(A) -> $mat[T, N, N]
 }
 
 # 4. Tensor Multi-Head Attention Function
-$fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, const S: usize, const D: usize>(
-    $tensor<T, [B, H, S, D]> Q,
-    $tensor<T, [B, H, S, D]> K,
-    $tensor<T, [B, H, S, D]> V,
+$fn: "scaled_dot_product_attention"[T: Float, const B: usize, const H: usize, const S: usize, const D: usize](
+    $tensor[T, [B, H, S, D]] Q,
+    $tensor[T, [B, H, S, D]] K,
+    $tensor[T, [B, H, S, D]] V,
     T scale
-) -> $tensor<T, [B, H, S, D]> {
+) -> $tensor[T, [B, H, S, D]] {
     $var: scores <- $einsum("bhqd,bhkd->bhqk", Q, K) * scale
     $var: weights <- scores.softmax(axis: -1)
     $var: context <- $einsum("bhqk,bhkd->bhqd", weights, V)
@@ -2214,31 +2232,53 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
 
 ---
 
-# 30. CLOSURES (`|args| -> Ret`), CAPTURE MODES & EXPLICIT LIFETIMES (`'a`, `'static`) (`GAP-CONV-15`, `GAP-CONV-16`)
+# 30. LAMBDAS (`$lambda`), CAPTURE MODES & EXPLICIT LIFETIMES (`'a`, `'static`) (`GAP-CONV-15`, `GAP-CONV-16`, `R3-4`)
 
-## 30.1 Canonical Closure / Lambda Syntax & `$move` Capture (`GAP-CONV-15`)
-- **Canonical Syntax**:
-  - Full form: `[$capture_list] [$move] |param1: T1, param2: T2| -> Ret { body }`
-  - Inferred / concise forms: `|x, y| { x + y }` or `|x| x * 2`
-- **Capture Modes**:
-  1. **Inferred Minimal Capture (Default)**: The compiler captures each free variable by the least-restrictive mode needed by `body`: `&T` (shared borrow) if only read, `&mut T` (exclusive borrow) if mutated, or `$move` if consumed/moved out.
-  2. **`$move` Prefix**: `$move |args| -> Ret { ... }` forces all referenced outer bindings to be moved (or copied for `Copy` types) into the closure environment—required when the closure outlives the current stack frame (e.g., `$spawn` / `~>` or returned from a `$fn`).
-  3. **Explicit Per-Variable Capture List**: `[&cfg, &mut acc, $move buf] |x| -> ...` explicitly pins capture mode per variable (`E2000`-range if a variable is used inconsistently with its declared capture mode).
-- **Callable Trait Hierarchy (`$std::core`)**:
-  - `FnOnce(Args...) -> R`: Consumes the closure (`self`) on invocation; implemented by **all** closures.
-  - `FnMut(Args...) -> R`: Borrows `&mut self`; supertrait `FnOnce`; implemented by closures that do not move out of captured state.
-  - `Fn(Args...) -> R`: Borrows `&self`; supertraits `FnMut + FnOnce`; implemented by read-only or non-capturing closures. Non-capturing closures also coerce to function pointers `$fn(Args...) -> R`.
-- **Error Codes**: `E0382` (use of outer binding after `$move` capture), `E2000`-range (calling an `FnOnce` closure more than once; conflicting `&mut` borrow while closure is live), `E1000`-range (callable trait bound mismatch).
+## 30.1 Lambda Syntax (`$lambda`), `$move` Capture & Callable Traits (`GAP-CONV-15`, owner decision R3-4)
+
+Owner decision R3-4 (normative form): `$lambda{$name}(*args, **kwargs)?: <body>`. The `|x| expr` / `|x| -> T { ... }` closure spelling of Rust, and every other lambda spelling (`lambda x: ...`, `(x) -> ...`, `[=](auto x) { ... }`), is **not** Vetra.
+
+- **Grammar** (EBNF, same notation as the import grammar):
+
+```
+lambda_expr   = [ capture_list ] [ "$move" ] "$lambda" [ "{" lambda_name "}" ] [ "(" [ param_list ] ")" ] ":" lambda_body ;
+capture_list  = "[" capture_item { "," capture_item } "]" ;
+capture_item  = [ "&" | "&mut" | "$move" ] ident ;
+lambda_name   = ident ;
+param_list    = param { "," param } ;                      (* same parameter forms as $fn, Section 3.4 *)
+lambda_body   = stmt_line | "{" { statement } "}" ;
+stmt_line     = statement { ";" statement } [ ";" ] ;      (* one logical line, no braces *)
+```
+
+- **Name** `{$name}`: the optional lambda name (the `{Name}` placeholder convention of this document); an unnamed lambda omits it. A name only labels the lambda for diagnostics, `$bench` and stack traces; it does not bind a symbol in the enclosing scope (bind with `$var:` / `$const:`).
+- **Parameter list** `(*args, **kwargs)?`: the whole list is optional. A zero-argument lambda omits it (`$lambda: println("tick")`). Parameters take the `$fn` forms of Section 3.4: untyped names, typed `uint32 limit`, defaults `string sep <- " "`, `*args`, `**kwargs`.
+- **Body after `:`, single line (the rule).** No braces. Several statements may share the line, separated by `;`: `$lambda(int32 x): total += mul(x); $ret total;`. The body extends to the end of the logical line (EOL rule, [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 9.3) or, when the lambda is an argument, to the first `,` / `)` / `]` / `}` at nesting depth 0. A single expression body yields its value.
+- **Braces (fallback).** If the statements cannot be written on one line, curly braces are allowed: `$lambda(int32 x): { ... }`.
+- **Best practice (normative recommendation).** If a lambda needs braces, do not write it as a lambda: define the function with `$fn` and bind it to the variable instead (`$var: auto f <- my_fn;`, `$fn(Args) -> R` function-pointer value). The reason is the one the owner gave: the compiler/interpreter reads a one-line lambda in a single pass and schedules asynchronous prefetch and prediction for it, so one-line lambdas execute faster than brace bodies; a named `$fn` gets the same treatment through its definition.
+- **Capture modes** (unchanged from `GAP-CONV-15`):
+  1. **Inferred minimal capture (default)**: each free variable is captured by the least restrictive mode the body needs: shared access if only read, exclusive access if mutated, move if consumed.
+  2. **`$move` prefix**: `$move $lambda(args): body` moves (copies for `Copy` types) every referenced outer binding into the lambda environment; required when the lambda outlives the current stack frame (`$spawn` / `~>`, returned from a `$fn`).
+  3. **Explicit capture list**: `[&cfg, &mut acc, $move buf] $lambda(x): ...` pins the mode per variable (`E2000`-range if a variable is used inconsistently with its declared mode).
+- **Callable trait hierarchy (`$std::core`)** (names kept as already defined; no receiver is written):
+  - `FnOnce(Args...) -> R`: may be called once; it may consume its captured state; implemented by **all** lambdas.
+  - `FnMut(Args...) -> R`: may be called repeatedly and may mutate captured state; supertrait `FnOnce`; implemented by lambdas that do not move out of captured state.
+  - `Fn(Args...) -> R`: may be called repeatedly and only reads captured state; supertraits `FnMut + FnOnce`; implemented by read-only or non-capturing lambdas. Non-capturing lambdas also coerce to function pointers `$fn(Args...) -> R`.
+- **Error codes**: `E0382` (use of outer binding after `$move` capture), `E2000`-range (calling an `FnOnce` lambda more than once; conflicting exclusive access while the lambda is live), `E1000`-range (callable trait bound mismatch).
+
+> **PENDING CONVENTION (R3-LAM-01)**: whether `{$name}` is written with literal braces (`$lambda{sq}(x): x * x`, the reading used in this document) or is a template placeholder replaced including its braces (`$lambda sq(x): ...`); the owner's text shows the braces.
+> **PENDING CONVENTION (R3-LAM-02)**: typed parameters are allowed as in `$fn`, but a lambda return-type annotation is not settled; proposal `$lambda(int32 x) -> int32: x * factor` (arrow after the parameter list, before `:`).
+> **PENDING CONVENTION (R3-LAM-03)**: value of a multi-statement line body; proposal: a lone expression yields its value, otherwise the value is given by `$ret` (used in the examples).
+> **PENDING CONVENTION (R3-LAM-04)**: capture-by-value versus by-reference default for a lambda that escapes without `$move`; proposal: reject at compile time (`E2000`-range), requiring `$move`.
 
 ## 30.2 Explicit Lifetime Parameters (`'a`, `'static`) & Elision Rules (`GAP-CONV-16`)
 - **Syntax**:
-  - On functions: `$fn: "name"<'a, 'b: 'a>(&'a str x, &'b str y) -> &'a str { ... }` (`'b: 'a` means `'b` outlives `'a`).
-  - On structs/classes: `$struct: SpanView<'a, T> { &'a [T] slice; uint32 tag; }`.
+  - On functions: `$fn: "name"['a, 'b: 'a](&'a str x, &'b str y) -> &'a str { ... }` (`'b: 'a` means `'b` outlives `'a`).
+  - On structs/classes: `$struct: SpanView['a, T] { &'a [T] slice; uint32 tag; }`.
   - **`'static`**: Special lifetime spanning the entire program duration (string literals `"..."`, `$const` statics, and required by detached `$routine` / thread spawns).
 - **Lifetime Elision Rules** (applied automatically when `'a` is omitted):
   1. Each elided input reference parameter receives a distinct fresh lifetime (`'0`, `'1`, ...).
   2. If there is **exactly one** input lifetime parameter, it is assigned to **all** elided output reference lifetimes.
-  3. In `$mtd` methods, if `&self` or `&mut self` is present, its lifetime is assigned to all elided output reference lifetimes.
+  3. In `$mtd` methods, the lifetime of the borrow taken through `$cslf` (read-only or mutating access to the instance) is assigned to all elided output reference lifetimes.
   - If an output reference lifetime remains ambiguous after Rules 1–3, compilation fails with `E2000`-range (`AmbiguousLifetimeElision`), requiring explicit `'a` annotations.
 - **Dangling Reference Prevention**: Returning a reference to a local variable or passing a non-`'static` borrow into a `'static` bound is rejected at compile time with `E2000`-range (`DanglingLifetimeBorrow`).
 
@@ -2246,12 +2286,12 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
 $import: $std::core::{Fn, FnMut, FnOnce};
 
 # 1. Explicit lifetime on struct & function (GAP-CONV-16)
-$struct: TextWindow<'a> {
+$struct: TextWindow['a] {
     &'a str head;
     &'a str tail;
 }
 
-$fn: "pick_longer"<'a>(&'a str lhs, &'a str rhs) -> &'a str {
+$fn: "pick_longer"['a](&'a str lhs, &'a str rhs) -> &'a str {
     if (lhs.len() >= rhs.len()) { $ret lhs; }
     $ret rhs;
 }
@@ -2261,33 +2301,31 @@ $fn: "first_line"(&str s) -> &str {
     $ret s.split_once("\n").0;
 }
 
-# 2. Closures, $move capture, and Fn/FnMut/FnOnce traits (GAP-CONV-15)
-$fn: "apply_twice"<F: FnMut(int32) -> int32>(int32 init, F &mut step) -> int32 {
+# 2. Lambdas, $move capture, and Fn/FnMut/FnOnce traits (GAP-CONV-15, R3-4)
+$fn: "apply_twice"[F: FnMut(int32) -> int32](int32 init, F &mut step) -> int32 {
     $var: int32 v <- step(init);
     $ret step(v);
 }
 
-$fn: "closure_showcase"() -> int32 {
+$fn: "lambda_showcase"() -> int32 {
     $var: int32 factor <- 3;
     $var: int32 total  <- 0;
 
-    # Fn closure (shared &factor borrow)
-    $var: auto mul <- |int32 x| -> int32 { $ret x * factor; };
+    # Fn lambda (shared access to factor; one line, no braces)
+    $var: auto mul <- $lambda(int32 x): x * factor;
 
-    # FnMut closure (exclusive &mut total borrow)
-    $var: auto accum <- |int32 x| -> int32 {
-        total += mul(x);
-        $ret total;
-    };
+    # FnMut lambda (exclusive access to total; two statements on one line)
+    $var: auto accum <- $lambda(int32 x): total += mul(x); $ret total;
 
     $var: int32 res <- apply_twice(2, &mut accum);   # (2*3) + (6*3) = 24
 
-    # $move closure owning a heap buffer for async/detached execution
+    # $move lambda owning a heap buffer for async/detached execution (zero-argument: no parameter list)
     $var: str owned_tag <- str::from("worker-1");
-    $var: auto printer <- $move || -> $void {
-        println(owned_tag);                          # owned_tag moved into closure
-    };
+    $var: auto printer <- $move $lambda: println(owned_tag);     # owned_tag moved into the lambda
     printer();                                       # FnOnce / Fn invocation
+
+    # Needs braces? Then it is not a lambda any more: define a $fn and bind it (best practice)
+    $var: auto reporter <- report_total;             # `$fn: "report_total"(int32 t)` defined elsewhere
     $ret res;
 }
 ```
@@ -2301,9 +2339,9 @@ $fn: "closure_showcase"() -> int32 {
 | Feature | Vetra | C (C23) | C++ (C++23) | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Value struct | `$struct` | `struct` | `struct` | `@dataclass` | `struct` | `record` |
-| Polymorphic class | `$cls` (`$attr`, `$mtd`, `$cslf`/`$ins`) | manual | `class` | `class` | `struct` + `dyn Trait` | `class` |
+| Polymorphic class | `$cls` (`$attr`, `$mtd`, `$cslf` in bodies, no receiver parameter) | manual | `class` | `class` | `struct` + `dyn Trait` | `class` |
 | Function / method | `$fn` / `$mtd` | function | function / method | `def` | `fn` | method |
-| Anonymous closure | `\|args\| -> Ret { ... }` (`$move`, `Fn`/`FnMut`/`FnOnce`) | None (func ptr) | `[=]` / `[&]` lambda | `lambda` / nested `def` | `\|x\| ...` / `move \|x\|` | `(x) -> ...` |
+| Anonymous function (lambda) | `$lambda{$name}(*args, **kwargs)?: body` (`$move`, `Fn`/`FnMut`/`FnOnce`) | None (func ptr) | `[=]` / `[&]` lambda | `lambda` / nested `def` | `\|x\| ...` / `move \|x\|` | `(x) -> ...` |
 | Lifetime parameters | `'a`, `'static` + elision rules | None (manual) | C++26 `lifetimebound` | None (GC) | `'a`, `'static` + elision | None (GC) |
 | Default & named args | `param <- default`, `name <- val` | None | default args only | default + kwargs | None | None |
 | Variadic args | `...any args` / typed pack | `<stdarg.h>` `...` | parameter pack `Args...` | `*args`, `**kwargs` | macros (`vec![]`) | `T... args` |
@@ -2311,7 +2349,7 @@ $fn: "closure_showcase"() -> int32 {
 | Enum | `$enum` (`: u16`, `@error_band`) | `enum` | `enum class` | `enum.Enum` | `enum` | `enum` |
 | Namespace | `$namespace`, `@namespace` | none (prefixes) | `namespace` | module | `mod` | `package` |
 | Constant | `$const` | `const` / `constexpr` (C23) | `constexpr` / `const` | convention (`UPPER`) | `const` / `static` | `static final` |
-| Fixed array | `Arr[T:N]` | `T a[N]` | `std::array<T, N>` | none | `[T; N]` | `T[]` |
+| Fixed array | `Arr[T:N]`, literal `[v; N]` (repeat) / `[a, b, c]` | `T a[N]` / `{0}` | `std::array<T, N>` / `{}` | `[0] * N` | `[T; N]` / `[v; N]` | `T[]` / `new T[N]` |
 | Struct layout control | `@repr(C)`, `@repr(packed)`, `@align(N)` | `_Alignas`, `#pragma pack` | `alignas`, `#pragma pack` | `ctypes.Structure` | `#[repr(C)]`, `#[repr(packed)]`, `#[repr(align)]` | none (`@Contended`) |
 | Destructor | `$drop` | none | `~T()` | `__del__` | `Drop` | `AutoCloseable` / `Cleaner` |
 | Method dispatch | static or `vtable` (RTTI `vtable[-1]`) | function pointers | `virtual` | dynamic | static or `dyn` | virtual |
@@ -2324,7 +2362,7 @@ $fn: "closure_showcase"() -> int32 {
 | C++ `class` with `private:`/`protected:` | `$cls` with `_x`, `$_x`, `x_$` visibility sigils (matrix in Section 4.4) |
 | C++ copy/move constructors, `= delete` | `Clone`/move semantics; `$drop` for cleanup; no user copy constructors |
 | Java interface / Rust trait / C++ concept | `$trait` ([`oop-and-meta-programming.md`](oop-and-meta-programming.md)) |
-| C++ `std::function`, Rust `Box<dyn Fn>`, Java `Function<T,R>`, Python callable | `Fn`/`FnMut`/`FnOnce` + `$fn(Args) -> R` pointers (Section 30) |
+| C++ `std::function` / lambda, Rust `Box<dyn Fn>` / `\|x\|` closure, Java `Function<T,R>` / `(x) -> ...`, Python `lambda` / callable | `$lambda{$name}(*args, **kwargs)?: body` or `$fn` bound to a variable; types `Fn`/`FnMut`/`FnOnce` + `$fn(Args) -> R` pointers (Section 30) |
 | C `enum`, C++ `enum class`, Java `enum`, Rust C-like `enum`, Python `Enum` | `$enum` (Section 5) |
 | Rust `enum` with payload / `Option` / `Result` | `Option[T]`, `Result[T, E]`; user payload enums via the generics doc |
 | C `#define N 10`, C++ `constexpr`, Rust `const`, Java `static final` | `$const: int32:N <- 10;` |
@@ -2343,22 +2381,22 @@ $fn: "closure_showcase"() -> int32 {
 
 ## 31.3 Edge Cases, ABI Layout & Memory Rules
 1. **Zero-Sized `$struct` (ZST)**: A `$struct` with zero fields (e.g., marker states `$struct: $state_empty {}`) has size `0` bytes and alignment `1`; arrays of ZSTs consume `0` bytes in `$vmem`.
-2. **Closure Capture & `$borrow_checker`**: Capturing a `$own` value by move into a closure or `$async` routine makes the outer binding inaccessible (`E0382`); capturing `&mut` prevents concurrent borrows until the closure drops.
+2. **Lambda Capture & `$borrow_checker`**: Capturing a `$own` value by move into a `$lambda` or `$async` routine makes the outer binding inaccessible (`E0382`); capturing with exclusive access (`&mut` in a capture list) prevents concurrent borrows until the lambda drops.
 3. **Anti-Dunder Class Copy & Inheritance**: Instantiated object copy skips trailing `_$` members and raises `E0810` if accessed externally (`obj.foo_$`); child `$cls` inheritance blocks leading `$_` members with `E0809`.
 4. **Tail-Call Optimization (TCO)**: Self-recursive tail calls in `$fn` and `$nano_routine` are lowered to jumps in `-O2`/`-O3` (`release`) when no `$drop` destructors remain active in the frame.
-5. **Loose example syntax**: examples in Sections 1-24 intentionally keep the original *declaration template* spellings (`{Name}` placeholders, untyped `out = ...`, `*args, **kwargs`); typed, normative signatures are given in Sections 3.4, 25-30. Generic parameter lists in Section 29 (`<T: Float, const N: usize>`) keep the angle-bracket form used by the algebraic containers; the owner has not fixed a unified generic-parameter notation (conventions use `[T]`).
+5. **Loose example syntax**: examples in Sections 1-24 intentionally keep the original *declaration template* spellings (`{Name}` placeholders, untyped `out = ...`, `*args, **kwargs`); typed, normative signatures are given in Sections 3.4, 25-30. Generic parameter lists (Section 29, `[T: Float, const N: usize]`) use the square-bracket form fixed by owner decision R3-2 (disambiguation rules: Section 10.4 of [`oop-and-meta-programming.md`](oop-and-meta-programming.md)).
 6. **Namespace propagation**: an imported file's `@namespace` stays active until toggled (`@namespace:$default` / `$std`); two files exporting the same element name into one namespace is `E0804`-style duplicate-symbol (`ERR_MOD_*` family in the imports document).
 7. **Struct field removal (`rm`)**: removing a field referenced by existing instances/layout is a layout-breaking change; the compiler requires an `$overload` version bump when the struct is exported.
 8. **`$const` modification**: `@const` re-binding is only allowed before the first use in the same compilation unit or under an `$overload` version; otherwise `E2000`-range `ConstReassigned`.
 9. **Enum `rm`**: removing a member that a `$match` references is a compile error at every use site (no silent fall-through).
 
 ## 31.4 Testing & Cross-Links
-- **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$` (all rows of the Section 4.4 matrix), default/named arguments, enum `from_discr`/`try_from` boundaries, struct layout assertions (Section 2.4), and `$borrow_checker` diagnostics on moved captures. Use `$test:` for behaviour and `$bench:` for call-overhead (`$fn` vs `$nano_routine` vs closure vs function pointer).
+- **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$` (all rows of the Section 4.4 matrix), default/named arguments, enum `from_discr`/`try_from` boundaries, struct layout assertions (Section 2.4), and `$borrow_checker` diagnostics on moved captures. Use `$test:` for behaviour and `$bench:` for call-overhead (`$fn` vs `$nano_routine` vs `$lambda` vs function pointer).
 
 ```vetra
-$bench: "call_overhead_direct_vs_closure"(iterations: 1000, warmup: 50) {
+$bench: "call_overhead_direct_vs_lambda"(iterations: 1000, warmup: 50) {
     $var: uint64 acc <- 0u64;
-    $var: auto add <- |uint64 a, uint64 b| -> uint64 { $ret a + b; };
+    $var: auto add <- $lambda(uint64 a, uint64 b): a + b;
     for (i in 0..1000000) { acc <- add(acc, i as uint64); }
     black_box(acc);
 }

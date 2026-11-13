@@ -5,15 +5,15 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
 - **NOTE (execution model, Hyper-Async)**: batch production is `ASYNC`: `DataLoader::next_batch_async` / `TfDataset::next_async` return `$handle[Result[T, DlDataError]]` completing via `$intr_cycle`; the `$iter`-returning forms (`iter_batches`, `iter_stream`) are sugar that `.await` each element on the calling routine. `Dataset::get_item` on an in-memory `TensorDataset` is `COMPUTE`; on storage-backed datasets it is `ASYNC` (`get_item_async`). Samplers, `default_collate` (host copy), `AutocastGuard`, `GradScaler::scale`/`unscale_`/`step`/`update`, `ActivationCheckpoint`, `DistributionConstraint::check` and every distribution method are `COMPUTE`. **No call in this document is a `SYNC-GATE`** (the engine-owned gates touched indirectly are the TLB/page-table commit on `$vmem` growth and the atomic `__pipeline__` slot commit when a stage is scheduled on a `$ppl`).
 - **NOTE (error band)**: this document owns `DlDataError` (`@error_band("E6370..E6399")`, claimed in `band-claims.txt`, inside the `E6000..E6499` DL band; prefix `ERR_DLD_`). The autograd-container errors it also raises (`NonParametricContainerError` `E6001`, `GradientPathCutError`, `ShapeMismatchForwardError`) stay owned by [`std-dl-library.md`](std-dl-library.md) `DlError`. See Section 3.1.
-- **NOTE (receivers)**: the document mixes `$self_ref`, `$self_mut` and `$mut self` receiver spellings inherited from earlier rounds; they are kept as written (gap `R2-A5-02`). Closure literals are anonymous `$fn` (gap `R2-A3-12`). `Vec[uint8]` in earlier text means `$buf[uint8]`.
+- **NOTE (receivers)**: methods carry no explicit receiver parameter (`$cslf` in bodies). Closure literals are written as `$lambda`. `Vec[uint8]` in earlier text means `$buf[uint8]`.
 
 ---
 
 # 1. PYTORCH `torch.utils.data` & TENSORFLOW `tf.data.Dataset` (`$std::dl::data`, `tf_data`)
 
 ```vetra
-$trait: Dataset[T]         { $fn:"len"($self_ref) -> usize; $fn:"get_item"($self_ref, usize index) -> T; }
-$trait: IterableDataset[T] { $fn:"iter_stream"($self_ref) -> $iter[T]; }
+$trait: Dataset[T]         { $fn:"len"() -> usize; $fn:"get_item"(usize index) -> T; }
+$trait: IterableDataset[T] { $fn:"iter_stream"() -> $iter[T]; }
 
 $cls: "TensorDataset"  { $mtd: "new"(&$arr[TorchTensor[Any]] tensors) -> TensorDataset; }
 $cls: "ConcatDataset"[T] { $mtd: "new"(&$arr[Dataset[T]] datasets) -> ConcatDataset[T]; }
@@ -21,13 +21,13 @@ $cls: "ChainDataset"[T]  { $mtd: "new"(&$arr[IterableDataset[T]] datasets) -> Ch
 $cls: "Subset"[T]      { $mtd: "new"(Dataset[T] dataset, &$arr[usize] indices) -> Subset[T]; }
 $cls: "StackDataset"   { $mtd: "new"(&$dict datasets) -> StackDataset; }
 
-$trait: Sampler             { $fn:"iter_indices"($self_ref) -> $iter[usize]; $fn:"len"($self_ref) -> usize; }
+$trait: Sampler             { $fn:"iter_indices"() -> $iter[usize]; $fn:"len"() -> usize; }
 $cls: "SequentialSampler"   { $mtd: "new"(usize data_source_len) -> SequentialSampler; }
 $cls: "RandomSampler"       { $mtd: "new"(usize data_source_len, bool replacement <- false, Option[usize] num_samples <- None) -> RandomSampler; }
 $cls: "SubsetRandomSampler" { $mtd: "new"(&$arr[usize] indices) -> SubsetRandomSampler; }
 $cls: "WeightedRandomSampler"{ $mtd: "new"(&$arr[float64] weights, usize num_samples, bool replacement <- true) -> WeightedRandomSampler; }
 $cls: "BatchSampler"        { $mtd: "new"(Sampler sampler, usize batch_size, bool drop_last <- false) -> BatchSampler; }
-$cls: "DistributedSampler"  { $mtd: "new"(usize dataset_len, Option[i32] num_replicas <- None, Option[i32] rank <- None, bool shuffle <- true, u64 seed <- 0u) -> DistributedSampler; $mtd: "set_epoch"($mut self, u32 epoch) -> void; }
+$cls: "DistributedSampler"  { $mtd: "new"(usize dataset_len, Option[i32] num_replicas <- None, Option[i32] rank <- None, bool shuffle <- true, u64 seed <- 0u) -> DistributedSampler; $mtd: "set_epoch"(u32 epoch) -> void; }
 
 $struct: WorkerInfo { u32 id; u32 num_workers; u64 seed; }
 
@@ -37,7 +37,7 @@ $cls: "DataLoader"[T] {
     $static $method: "random_split"[U](Dataset[U] dataset, &$arr[float64] lengths) -> $arr[Subset[U]];
     $static $method: "get_worker_info"() -> Option[WorkerInfo];
     $static $method: "default_collate"[U](&$arr[U] batch) -> TorchTensor[Any];
-    $mtd: "iter_batches"($self_ref) -> $iter[T];
+    $mtd: "iter_batches"() -> $iter[T];
 }
 
 # TensorFlow tf.data.Dataset Parity ($std::dl::tf_data)
@@ -53,23 +53,23 @@ $cls: "TfDataset"[T] {
     $static $method: "tfrecord_dataset"(&$arr[str] filenames, Option[str] compression_type <- None, i64 num_parallel_reads <- -1) -> TfDataset[$buf[uint8]];
     $static $method: "text_line_dataset"(&$arr[str] filenames) -> TfDataset[str];
     $static $method: "fixed_length_record_dataset"(&$arr[str] filenames, usize record_bytes) -> TfDataset[$buf[uint8]];
-    $mtd: "map"[O]($self_ref, Fn[O(T)] map_func, i64 num_parallel_calls <- -1) -> TfDataset[O];
-    $mtd: "flat_map"[O]($self_ref, Fn[TfDataset[O](T)] map_func) -> TfDataset[O];
-    $mtd: "interleave"[O]($self_ref, Fn[TfDataset[O](T)] map_func, i64 cycle_length <- -1, i64 num_parallel_calls <- -1) -> TfDataset[O];
-    $mtd: "filter"($self_ref, Fn[bool(T)] predicate) -> TfDataset[T];
-    $mtd: "batch"($self_ref, usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
-    $mtd: "padded_batch"($self_ref, usize batch_size) -> TfDataset[T];
-    $mtd: "unbatch"($self_ref) -> TfDataset[T];
-    $mtd: "window"($self_ref, usize size, Option[usize] shift <- None) -> TfDataset[TfDataset[T]];
-    $mtd: "shuffle"($self_ref, usize buffer_size, Option[u64] seed <- None) -> TfDataset[T];
-    $mtd: "repeat"($self_ref, Option[i64] count <- None) -> TfDataset[T];
-    $mtd: "take"($self_ref, i64 count) -> TfDataset[T];
-    $mtd: "skip"($self_ref, i64 count) -> TfDataset[T];
-    $mtd: "shard"($self_ref, usize num_shards, usize index) -> TfDataset[T];
-    $mtd: "cache"($self_ref, str filename <- "") -> TfDataset[T];
-    $mtd: "prefetch"($self_ref, i64 buffer_size <- -1) -> TfDataset[T];
-    $mtd: "snapshot"($self_ref, str path) -> TfDataset[T];
-    $mtd: "with_options"($self_ref, &DatasetOptions options) -> TfDataset[T];
+    $mtd: "map"[O](Fn[O(T)] map_func, i64 num_parallel_calls <- -1) -> TfDataset[O];
+    $mtd: "flat_map"[O](Fn[TfDataset[O](T)] map_func) -> TfDataset[O];
+    $mtd: "interleave"[O](Fn[TfDataset[O](T)] map_func, i64 cycle_length <- -1, i64 num_parallel_calls <- -1) -> TfDataset[O];
+    $mtd: "filter"(Fn[bool(T)] predicate) -> TfDataset[T];
+    $mtd: "batch"(usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
+    $mtd: "padded_batch"(usize batch_size) -> TfDataset[T];
+    $mtd: "unbatch"() -> TfDataset[T];
+    $mtd: "window"(usize size, Option[usize] shift <- None) -> TfDataset[TfDataset[T]];
+    $mtd: "shuffle"(usize buffer_size, Option[u64] seed <- None) -> TfDataset[T];
+    $mtd: "repeat"(Option[i64] count <- None) -> TfDataset[T];
+    $mtd: "take"(i64 count) -> TfDataset[T];
+    $mtd: "skip"(i64 count) -> TfDataset[T];
+    $mtd: "shard"(usize num_shards, usize index) -> TfDataset[T];
+    $mtd: "cache"(str filename <- "") -> TfDataset[T];
+    $mtd: "prefetch"(i64 buffer_size <- -1) -> TfDataset[T];
+    $mtd: "snapshot"(str path) -> TfDataset[T];
+    $mtd: "with_options"(&DatasetOptions options) -> TfDataset[T];
 }
 ```
 
@@ -77,20 +77,23 @@ $cls: "TfDataset"[T] {
 
 # 2. AUTOMATIC MIXED PRECISION (`torch.amp` / `keras.mixed_precision`), ACTIVATION CHECKPOINTING & DISTRIBUTIONS
 
+> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
+
+
 ```vetra
 # AMP Mixed Precision & Activation Checkpointing (GradScaler updates $preg; ActivationCheckpoint uses $preg/$parray)
 $cls: "AutocastGuard" {
     $field: str device_type; $field: TensorDType dtype; $field: bool enabled;
     $mtd: "enter"(str device_type <- "cuda", TensorDType dtype <- TensorDType::BFloat16, bool enabled <- true) -> AutocastGuard;
-    $mtd: "$exit"($mut self) -> void;
+    $mtd: "$exit"() -> void;
 }
 
 $cls: "GradScaler" {
     $mtd: "new"(str device <- "cuda", float64 init_scale <- 65536.0, float64 growth_factor <- 2.0, float64 backoff_factor <- 0.5, u32 growth_interval <- 2000u, bool enabled <- true) -> GradScaler;
-    $mtd: "scale"($self_ref, &$preg[float32] outputs) -> $preg[float32];
-    $mtd: "unscale_"($mut self, Optimizer optimizer) -> Result[void, NonParametricContainerError]; # Unscales $preg grad registers
-    $mtd: "step"($mut self, Optimizer optimizer) -> void;
-    $mtd: "update"($mut self, Option[float64] new_scale <- None) -> void;
+    $mtd: "scale"(&$preg[float32] outputs) -> $preg[float32];
+    $mtd: "unscale_"(Optimizer optimizer) -> Result[void, NonParametricContainerError]; # Unscales $preg grad registers
+    $mtd: "step"(Optimizer optimizer) -> void;
+    $mtd: "update"(Option[float64] new_scale <- None) -> void;
 }
 
 $cls: "PrecisionPolicy" {
@@ -113,15 +116,15 @@ $cls: "SelectiveCheckpointPlan" {
     $field: bool binomial_sqrt_schedule;
     $field: float64 max_vram_fraction;
     $mtd: "new"(bool binomial_sqrt_schedule <- true, float64 max_vram_fraction <- 0.70) -> SelectiveCheckpointPlan;
-    $mtd: "add_rule"($mut self, str op_name, CheckpointPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
-    $mtd: "wrap_ppl_stage"($self_ref, str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
-    $mtd: "estimated_vram_savings_ratio"($self_ref) -> float64;
+    $mtd: "add_rule"(str op_name, CheckpointPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
+    $mtd: "wrap_ppl_stage"(str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
+    $mtd: "estimated_vram_savings_ratio"() -> float64;
 }
 
 $cls: "ReversibleCheckpoint" {
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleCheckpoint;
-    $mtd: "forward"($mut self, &$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
-    $mtd: "reconstruct_and_vjp"($mut self, &$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
+    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 
 # $ppl Pipeline-Stage Selective Activation Checkpointing & Mixed-Precision Scope
@@ -154,73 +157,73 @@ $cls: "DistributionConstraint" {
     $static $method: "integer_greater_than"(i64 lower_bound) -> DistributionConstraint;
     $static $method: "boolean"() -> DistributionConstraint;
     $static $method: "nonnegative_integer"() -> DistributionConstraint;
-    $mtd: "check"($self_ref, &TorchTensor[float64] value) -> TorchTensor[bool];
+    $mtd: "check"(&TorchTensor[float64] value) -> TorchTensor[bool];
 }
 
 # Reparameterized Neural Distributions Bridge (wraps $std::advmath::dl_distributions::TorchDistributionEngine)
 $cls: "TorchDistribution" {
     $field: str family; $field: $preg[float64] params;
     $mtd: "new"(str family, $preg[float64] params) -> TorchDistribution;
-    $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; # Gradients flow back through $param/$preg!
-    $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64];
-    $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64];
-    $mtd: "entropy"($self_ref) -> $preg[float64];
-    $mtd: "cdf"($self_ref, &TorchTensor[float64] value) -> TorchTensor[float64];
-    $mtd: "icdf"($self_ref, &TorchTensor[float64] value) -> $preg[float64];
-    $mtd: "mean"($self_ref) -> $preg[float64];
-    $mtd: "variance"($self_ref) -> $preg[float64];
-    $mtd: "stddev"($self_ref) -> $preg[float64];
-    $mtd: "support"($self_ref) -> DistributionConstraint;
-    $mtd: "expand"($self_ref, &$arr[usize] batch_shape) -> TorchDistribution;
+    $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; # Gradients flow back through $param/$preg!
+    $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64];
+    $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64];
+    $mtd: "entropy"() -> $preg[float64];
+    $mtd: "cdf"(&TorchTensor[float64] value) -> TorchTensor[float64];
+    $mtd: "icdf"(&TorchTensor[float64] value) -> $preg[float64];
+    $mtd: "mean"() -> $preg[float64];
+    $mtd: "variance"() -> $preg[float64];
+    $mtd: "stddev"() -> $preg[float64];
+    $mtd: "support"() -> DistributionConstraint;
+    $mtd: "expand"(&$arr[usize] batch_shape) -> TorchDistribution;
 }
 
 # All 37 Explicit PyTorch Distributions (torch.distributions)
-$cls: "Bernoulli"                        { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Bernoulli; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Beta"                             { $mtd: "new"(&TorchTensor[float64] concentration1, &TorchTensor[float64] concentration0) -> Beta; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Binomial"                         { $mtd: "new"(u64 total_count <- 1u, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Binomial; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Categorical"                      { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Categorical; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[i64]; $mtd: "log_prob"($self_ref, &TorchTensor[i64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Cauchy"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Cauchy; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Chi2"                             { $mtd: "new"(&TorchTensor[float64] df) -> Chi2; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "ContinuousBernoulli"              { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> ContinuousBernoulli; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Dirichlet"                        { $mtd: "new"(&TorchTensor[float64] concentration) -> Dirichlet; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Exponential"                      { $mtd: "new"(&TorchTensor[float64] rate) -> Exponential; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "FisherSnedecor"                   { $mtd: "new"(&TorchTensor[float64] df1, &TorchTensor[float64] df2) -> FisherSnedecor; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Gamma"                            { $mtd: "new"(&TorchTensor[float64] concentration, &TorchTensor[float64] rate) -> Gamma; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Geometric"                        { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Geometric; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Gumbel"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Gumbel; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "HalfCauchy"                       { $mtd: "new"(&TorchTensor[float64] scale) -> HalfCauchy; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "HalfNormal"                       { $mtd: "new"(&TorchTensor[float64] scale) -> HalfNormal; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Independent"                      { $mtd: "new"(TorchDistribution base_distribution, usize reinterpreted_batch_ndims) -> Independent; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Kumaraswamy"                      { $mtd: "new"(&TorchTensor[float64] concentration1, &TorchTensor[float64] concentration0) -> Kumaraswamy; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Laplace"                          { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Laplace; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "LKJCholesky"                      { $mtd: "new"(usize dim, float64 concentration <- 1.0) -> LKJCholesky; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "LogNormal"                        { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> LogNormal; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "LowRankMultivariateNormal"        { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] cov_factor, &TorchTensor[float64] cov_diag) -> LowRankMultivariateNormal; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "MixtureSameFamily"                { $mtd: "new"(TorchDistribution mixture_distribution, TorchDistribution component_distribution) -> MixtureSameFamily; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Multinomial"                      { $mtd: "new"(u64 total_count <- 1u, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Multinomial; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "MultivariateNormal"               { $mtd: "new"(&TorchTensor[float64] loc, Option[TorchTensor[float64]] covariance_matrix <- None, Option[TorchTensor[float64]] precision_matrix <- None, Option[TorchTensor[float64]] scale_tril <- None) -> MultivariateNormal; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "NegativeBinomial"                 { $mtd: "new"(&TorchTensor[float64] total_count, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> NegativeBinomial; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Normal"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Normal; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "OneHotCategorical"                { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> OneHotCategorical; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "OneHotCategoricalStraightThrough" { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> OneHotCategoricalStraightThrough; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Pareto"                           { $mtd: "new"(&TorchTensor[float64] scale, &TorchTensor[float64] alpha) -> Pareto; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Poisson"                          { $mtd: "new"(&TorchTensor[float64] rate) -> Poisson; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "RelaxedBernoulli"                 { $mtd: "new"(&TorchTensor[float64] temperature, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> RelaxedBernoulli; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "RelaxedOneHotCategorical"         { $mtd: "new"(&TorchTensor[float64] temperature, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> RelaxedOneHotCategorical; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "StudentT"                         { $mtd: "new"(&TorchTensor[float64] df, Option[TorchTensor[float64]] loc <- None, Option[TorchTensor[float64]] scale <- None) -> StudentT; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Uniform"                          { $mtd: "new"(&TorchTensor[float64] low, &TorchTensor[float64] high) -> Uniform; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "VonMises"                         { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] concentration) -> VonMises; $mtd: "sample"($self_ref, &$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; }
-$cls: "Weibull"                          { $mtd: "new"(&TorchTensor[float64] scale, &TorchTensor[float64] concentration) -> Weibull; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
-$cls: "Wishart"                          { $mtd: "new"(&TorchTensor[float64] df, Option[TorchTensor[float64]] covariance_matrix <- None, Option[TorchTensor[float64]] scale_tril <- None) -> Wishart; $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"($self_ref) -> $preg[float64]; }
+$cls: "Bernoulli"                        { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Bernoulli; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Beta"                             { $mtd: "new"(&TorchTensor[float64] concentration1, &TorchTensor[float64] concentration0) -> Beta; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Binomial"                         { $mtd: "new"(u64 total_count <- 1u, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Binomial; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Categorical"                      { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Categorical; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[i64]; $mtd: "log_prob"(&TorchTensor[i64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Cauchy"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Cauchy; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Chi2"                             { $mtd: "new"(&TorchTensor[float64] df) -> Chi2; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "ContinuousBernoulli"              { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> ContinuousBernoulli; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Dirichlet"                        { $mtd: "new"(&TorchTensor[float64] concentration) -> Dirichlet; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Exponential"                      { $mtd: "new"(&TorchTensor[float64] rate) -> Exponential; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "FisherSnedecor"                   { $mtd: "new"(&TorchTensor[float64] df1, &TorchTensor[float64] df2) -> FisherSnedecor; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Gamma"                            { $mtd: "new"(&TorchTensor[float64] concentration, &TorchTensor[float64] rate) -> Gamma; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Geometric"                        { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Geometric; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Gumbel"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Gumbel; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "HalfCauchy"                       { $mtd: "new"(&TorchTensor[float64] scale) -> HalfCauchy; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "HalfNormal"                       { $mtd: "new"(&TorchTensor[float64] scale) -> HalfNormal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Independent"                      { $mtd: "new"(TorchDistribution base_distribution, usize reinterpreted_batch_ndims) -> Independent; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Kumaraswamy"                      { $mtd: "new"(&TorchTensor[float64] concentration1, &TorchTensor[float64] concentration0) -> Kumaraswamy; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Laplace"                          { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Laplace; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "LKJCholesky"                      { $mtd: "new"(usize dim, float64 concentration <- 1.0) -> LKJCholesky; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "LogNormal"                        { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> LogNormal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "LowRankMultivariateNormal"        { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] cov_factor, &TorchTensor[float64] cov_diag) -> LowRankMultivariateNormal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "MixtureSameFamily"                { $mtd: "new"(TorchDistribution mixture_distribution, TorchDistribution component_distribution) -> MixtureSameFamily; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Multinomial"                      { $mtd: "new"(u64 total_count <- 1u, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> Multinomial; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "MultivariateNormal"               { $mtd: "new"(&TorchTensor[float64] loc, Option[TorchTensor[float64]] covariance_matrix <- None, Option[TorchTensor[float64]] precision_matrix <- None, Option[TorchTensor[float64]] scale_tril <- None) -> MultivariateNormal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "NegativeBinomial"                 { $mtd: "new"(&TorchTensor[float64] total_count, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> NegativeBinomial; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Normal"                           { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> Normal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "OneHotCategorical"                { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> OneHotCategorical; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "OneHotCategoricalStraightThrough" { $mtd: "new"(Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> OneHotCategoricalStraightThrough; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Pareto"                           { $mtd: "new"(&TorchTensor[float64] scale, &TorchTensor[float64] alpha) -> Pareto; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Poisson"                          { $mtd: "new"(&TorchTensor[float64] rate) -> Poisson; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "RelaxedBernoulli"                 { $mtd: "new"(&TorchTensor[float64] temperature, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> RelaxedBernoulli; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "RelaxedOneHotCategorical"         { $mtd: "new"(&TorchTensor[float64] temperature, Option[TorchTensor[float64]] probs <- None, Option[TorchTensor[float64]] logits <- None) -> RelaxedOneHotCategorical; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "StudentT"                         { $mtd: "new"(&TorchTensor[float64] df, Option[TorchTensor[float64]] loc <- None, Option[TorchTensor[float64]] scale <- None) -> StudentT; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Uniform"                          { $mtd: "new"(&TorchTensor[float64] low, &TorchTensor[float64] high) -> Uniform; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "VonMises"                         { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] concentration) -> VonMises; $mtd: "sample"(&$arr[usize] sample_shape <- []) -> TorchTensor[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }
+$cls: "Weibull"                          { $mtd: "new"(&TorchTensor[float64] scale, &TorchTensor[float64] concentration) -> Weibull; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
+$cls: "Wishart"                          { $mtd: "new"(&TorchTensor[float64] df, Option[TorchTensor[float64]] covariance_matrix <- None, Option[TorchTensor[float64]] scale_tril <- None) -> Wishart; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
 
 # All 19 Bijector Transforms (torch.distributions.transforms / tfp.bijectors)
 $cls: "Transform" {
-    $mtd: "call"($self_ref, &TorchTensor[float64] x) -> $preg[float64];
-    $mtd: "inv"($self_ref) -> Transform;
-    $mtd: "log_abs_det_jacobian"($self_ref, &TorchTensor[float64] x, &TorchTensor[float64] y) -> $preg[float64];
-    $mtd: "with_cache"($self_ref, usize cache_size <- 1u) -> Transform;
+    $mtd: "call"(&TorchTensor[float64] x) -> $preg[float64];
+    $mtd: "inv"() -> Transform;
+    $mtd: "log_abs_det_jacobian"(&TorchTensor[float64] x, &TorchTensor[float64] y) -> $preg[float64];
+    $mtd: "with_cache"(usize cache_size <- 1u) -> Transform;
 }
-$cls: "ComposeTransform"                { $mtd: "new"(&$arr[Transform] parts, usize cache_size <- 0u) -> ComposeTransform; $mtd: "call"($self_ref, &TorchTensor[float64] x) -> $preg[float64]; $mtd: "log_abs_det_jacobian"($self_ref, &TorchTensor[float64] x, &TorchTensor[float64] y) -> $preg[float64]; }
+$cls: "ComposeTransform"                { $mtd: "new"(&$arr[Transform] parts, usize cache_size <- 0u) -> ComposeTransform; $mtd: "call"(&TorchTensor[float64] x) -> $preg[float64]; $mtd: "log_abs_det_jacobian"(&TorchTensor[float64] x, &TorchTensor[float64] y) -> $preg[float64]; }
 $cls: "ExpTransform"                    { $mtd: "new"(usize cache_size <- 0u) -> ExpTransform; }
 $cls: "PowerTransform"                  { $mtd: "new"(&TorchTensor[float64] exponent, usize cache_size <- 0u) -> PowerTransform; }
 $cls: "SigmoidTransform"                { $mtd: "new"(usize cache_size <- 0u) -> SigmoidTransform; }
@@ -241,8 +244,8 @@ $cls: "StackTransform"                  { $mtd: "new"(&$arr[Transform] transform
 
 $cls: "TransformedDistribution" {
     $mtd: "new"(TorchDistribution base_distribution, &$arr[Transform] transforms) -> TransformedDistribution;
-    $mtd: "rsample"($self_ref, &$arr[usize] sample_shape <- []) -> $preg[float64];
-    $mtd: "log_prob"($self_ref, &TorchTensor[float64] value) -> $preg[float64];
+    $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64];
+    $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64];
 }
 
 $cls: "DistOps" {
@@ -353,8 +356,8 @@ $struct: DataLoaderOptions {
 
 $cls: "DataLoaderExt"[T] {
     $static $method: "with_options"(Dataset[T] dataset, usize batch_size, bool shuffle, u32 num_workers, &DataLoaderOptions opts) -> Result[DataLoader[T], DlDataError];
-    $mtd: "next_batch_async"(&self) -> $handle[Result[Option[TorchTensor[Any]], DlDataError]];       # None == epoch exhausted
-    $mtd: "len"(&self) -> Result[usize, DlDataError];                                                 # ceil/floor(n / batch_size); ERR_DLD_ITERABLE_LEN for iterable datasets
+    $mtd: "next_batch_async"() -> $handle[Result[Option[TorchTensor[Any]], DlDataError]];       # None == epoch exhausted
+    $mtd: "len"() -> Result[usize, DlDataError];                                                 # ceil/floor(n / batch_size); ERR_DLD_ITERABLE_LEN for iterable datasets
     $static $method: "default_convert"(Any data) -> Any;                                              # recursive ndarray -> tensor, no stacking
 }
 
@@ -362,12 +365,12 @@ $cls: "DataLoaderExt"[T] {
 $struct: LoaderState { u32 epoch; u64 batches_yielded; $arr[u64] sampler_rng_state; $arr[u64] worker_rng_states; }
 $cls: "StatefulDataLoader"[T] {
     $static $method: "new"(DataLoader[T] inner) -> StatefulDataLoader[T];
-    $mtd: "state_dict"(&self) -> LoaderState;
-    $mtd: "load_state_dict"(mut &self, LoaderState st) -> Result[void, DlDataError];   # next batch == the batch after the saved one, bit-identical with in_order: true
+    $mtd: "state_dict"() -> LoaderState;
+    $mtd: "load_state_dict"(LoaderState st) -> Result[void, DlDataError];   # next batch == the batch after the saved one, bit-identical with in_order: true
 }
 
 # Sampler/Dataset extras (torch.utils.data): get_item_async default, grouped batching
-$trait: AsyncDataset[T]: Dataset[T] { $fn:"get_item_async"(&self, usize index) -> $handle[Result[T, DlDataError]]; $fn:"get_items_async"(&self, &$arr[usize] indices) -> $handle[Result[$arr[T], DlDataError]]; }  # __getitems__ batch read
+$trait: AsyncDataset[T]: Dataset[T] { $fn:"get_item_async"(usize index) -> $handle[Result[T, DlDataError]]; $fn:"get_items_async"(&$arr[usize] indices) -> $handle[Result[$arr[T], DlDataError]]; }  # __getitems__ batch read
 ```
 
 Notes: `random_split` accepts integer lengths (summing to `len`) or fractions (summing to `1.0`, remainders distributed round-robin as in PyTorch >= 1.13), seeded by `generator_seed`. `DistributedSampler` pads (drop_last `false`) by repeating the first indices so every rank gets `ceil(n / num_replicas)` items; with `drop_last: true` it truncates to `floor(n / num_replicas)`. `WeightedRandomSampler(replacement: false)` is Efraimidis-Spirakis (`key = u^(1/w)`), reproducible per `seed`.
@@ -376,28 +379,28 @@ Notes: `random_split` accepts integer lengths (summing to `len`) or fractions (s
 
 ```vetra
 $cls: "TfDatasetExt"[T] {
-    $mtd: "zip"[U](&self, &TfDataset[U] other) -> Result[TfDataset[(T, U)], DlDataError];
-    $mtd: "concatenate"(&self, &TfDataset[T] other) -> Result[TfDataset[T], DlDataError];             # ERR_DLD_ELEMENT_SPEC_MISMATCH
-    $mtd: "enumerate"(&self, i64 start <- 0) -> TfDataset[(i64, T)];
-    $mtd: "reduce"[S](&self, S initial, Fn[S(S, T)] reduce_func) -> $handle[Result[S, DlDataError]];   # ASYNC terminal op
-    $mtd: "scan"[S, O](&self, S initial, Fn[(S, O)(S, T)] scan_func) -> TfDataset[O];
-    $mtd: "take_while"(&self, Fn[bool(T)] predicate) -> TfDataset[T];
-    $mtd: "ignore_errors"(&self, bool log_warning <- false) -> TfDataset[T];                            # drops elements whose map_func returned Err
-    $mtd: "ragged_batch"(&self, usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
-    $mtd: "bucket_by_sequence_length"(&self, Fn[usize(T)] length_fn, &$arr[usize] boundaries, &$arr[usize] batch_sizes, bool drop_remainder <- false) -> Result[TfDataset[T], DlDataError];
-    $mtd: "group_by_window"[K](&self, Fn[K(T)] key_func, Fn[TfDataset[T](K, TfDataset[T])] reduce_func, usize window_size) -> TfDataset[T];
-    $mtd: "rebatch"(&self, usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
-    $mtd: "apply"[O](&self, Fn[TfDataset[O](TfDataset[T])] transformation_func) -> TfDataset[O];
-    $mtd: "cardinality"(&self) -> i64;                           # -1 == UNKNOWN, -2 == INFINITE (tf.data convention)
-    $mtd: "element_spec"(&self) -> ElementSpec;
-    $mtd: "save"(&self, str path, Option[str] compression <- None) -> $handle[Result[void, DlDataError]];   # ASYNC
+    $mtd: "zip"[U](&TfDataset[U] other) -> Result[TfDataset[(T, U)], DlDataError];
+    $mtd: "concatenate"(&TfDataset[T] other) -> Result[TfDataset[T], DlDataError];             # ERR_DLD_ELEMENT_SPEC_MISMATCH
+    $mtd: "enumerate"(i64 start <- 0) -> TfDataset[(i64, T)];
+    $mtd: "reduce"[S](S initial, Fn[S(S, T)] reduce_func) -> $handle[Result[S, DlDataError]];   # ASYNC terminal op
+    $mtd: "scan"[S, O](S initial, Fn[(S, O)(S, T)] scan_func) -> TfDataset[O];
+    $mtd: "take_while"(Fn[bool(T)] predicate) -> TfDataset[T];
+    $mtd: "ignore_errors"(bool log_warning <- false) -> TfDataset[T];                            # drops elements whose map_func returned Err
+    $mtd: "ragged_batch"(usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
+    $mtd: "bucket_by_sequence_length"(Fn[usize(T)] length_fn, &$arr[usize] boundaries, &$arr[usize] batch_sizes, bool drop_remainder <- false) -> Result[TfDataset[T], DlDataError];
+    $mtd: "group_by_window"[K](Fn[K(T)] key_func, Fn[TfDataset[T](K, TfDataset[T])] reduce_func, usize window_size) -> TfDataset[T];
+    $mtd: "rebatch"(usize batch_size, bool drop_remainder <- false) -> TfDataset[T];
+    $mtd: "apply"[O](Fn[TfDataset[O](TfDataset[T])] transformation_func) -> TfDataset[O];
+    $mtd: "cardinality"() -> i64;                           # -1 == UNKNOWN, -2 == INFINITE (tf.data convention)
+    $mtd: "element_spec"() -> ElementSpec;
+    $mtd: "save"(str path, Option[str] compression <- None) -> $handle[Result[void, DlDataError]];   # ASYNC
     $static $method: "load"(str path, Option[ElementSpec] spec <- None) -> Result[TfDataset[Any], DlDataError];
     $static $method: "random"(Option[u64] seed <- None) -> TfDataset[u64];
     $static $method: "sample_from_datasets"[U](&$arr[TfDataset[U]] datasets, Option[&$arr[float64]] weights <- None, Option[u64] seed <- None, bool stop_on_empty <- false) -> Result[TfDataset[U], DlDataError];
     $static $method: "choose_from_datasets"[U](&$arr[TfDataset[U]] datasets, TfDataset[i64] choice) -> Result[TfDataset[U], DlDataError];
     $static $method: "from_sparse_tensor_slices"(SparseMat[float64] sp) -> TfDataset[SparseMat[float64]];
-    $mtd: "as_array_iterator"(&self) -> $iter[Any];              # tf as_numpy_iterator
-    $mtd: "distribute"(&self, usize num_input_pipelines, usize input_context_index) -> Result[TfDataset[T], DlDataError];  # shard + per-replica batch split
+    $mtd: "as_array_iterator"() -> $iter[Any];              # tf as_numpy_iterator
+    $mtd: "distribute"(usize num_input_pipelines, usize input_context_index) -> Result[TfDataset[T], DlDataError];  # shard + per-replica batch split
 }
 
 $struct: ElementSpec { $list[(String, TensorDType, $arr[i64])] fields; }   # name, dtype, shape (-1 == dynamic dimension)
@@ -409,19 +412,19 @@ $struct: ElementSpec { $list[(String, TensorDType, $arr[i64])] fields; }   # nam
 
 ```vetra
 $cls: "GradScalerExt" {
-    $mtd: "get_scale"(&self) -> float64;
-    $mtd: "get_growth_factor"(&self) -> float64;
-    $mtd: "get_backoff_factor"(&self) -> float64;
-    $mtd: "get_growth_interval"(&self) -> u32;
-    $mtd: "is_enabled"(&self) -> bool;
-    $mtd: "state_dict"(&self) -> $dict[String, float64];                        # scale, growth_tracker, ...; round-trips through .vckpt
-    $mtd: "load_state_dict"(mut &self, &$dict[String, float64] state) -> Result[void, DlDataError];
+    $mtd: "get_scale"() -> float64;
+    $mtd: "get_growth_factor"() -> float64;
+    $mtd: "get_backoff_factor"() -> float64;
+    $mtd: "get_growth_interval"() -> u32;
+    $mtd: "is_enabled"() -> bool;
+    $mtd: "state_dict"() -> $dict[String, float64];                        # scale, growth_tracker, ...; round-trips through .vckpt
+    $mtd: "load_state_dict"(&$dict[String, float64] state) -> Result[void, DlDataError];
 }
 
 $cls: "LossScaleOptimizer" {                                                  # keras.mixed_precision.LossScaleOptimizer
     $static $method: "new"(Optimizer inner, bool dynamic <- true, Option[float64] initial_scale <- None, u32 dynamic_growth_steps <- 2000u) -> LossScaleOptimizer;
-    $mtd: "get_scaled_loss"(&self, &$preg[float32] loss) -> $preg[float32];
-    $mtd: "apply_gradients"(mut &self, &$plist[$preg[float32]] grads_and_vars) -> Result[bool, DlDataError];   # false == step skipped (inf/NaN)
+    $mtd: "get_scaled_loss"(&$preg[float32] loss) -> $preg[float32];
+    $mtd: "apply_gradients"(&$plist[$preg[float32]] grads_and_vars) -> Result[bool, DlDataError];   # false == step skipped (inf/NaN)
 }
 
 $cls: "AutocastPolicy" {                                                      # torch.amp.custom_fwd / custom_bwd
@@ -440,21 +443,21 @@ $struct: CheckpointOptions { bool preserve_rng_state <- true; bool determinism_c
 
 ```vetra
 $trait: Distribution {
-    $fn:"batch_shape"(&self) -> $arr[usize];
-    $fn:"event_shape"(&self) -> $arr[usize];
-    $fn:"has_rsample"(&self) -> bool;
-    $fn:"has_enumerate_support"(&self) -> bool;
-    $fn:"mode"(&self) -> $preg[float64];
-    $fn:"enumerate_support"(&self, bool expand <- true) -> Result[TorchTensor[float64], DlDataError];   # finite discrete only
-    $fn:"perplexity"(&self) -> $preg[float64];                                                           # exp(entropy)
-    $fn:"validate_sample"(&self, &TorchTensor[float64] value) -> Result[void, DlDataError];              # ERR_DLD_DIST_SUPPORT
-    $fn:"arg_constraints"(&self) -> $dict[String, DistributionConstraint];
+    $fn:"batch_shape"() -> $arr[usize];
+    $fn:"event_shape"() -> $arr[usize];
+    $fn:"has_rsample"() -> bool;
+    $fn:"has_enumerate_support"() -> bool;
+    $fn:"mode"() -> $preg[float64];
+    $fn:"enumerate_support"(bool expand <- true) -> Result[TorchTensor[float64], DlDataError];   # finite discrete only
+    $fn:"perplexity"() -> $preg[float64];                                                           # exp(entropy)
+    $fn:"validate_sample"(&TorchTensor[float64] value) -> Result[void, DlDataError];              # ERR_DLD_DIST_SUPPORT
+    $fn:"arg_constraints"() -> $dict[String, DistributionConstraint];
 }
 
 $trait: ExponentialFamily: Distribution {
-    $fn:"natural_params"(&self) -> $arr[$preg[float64]];
-    $fn:"log_normalizer"(&self, &$arr[$preg[float64]] natural_params) -> $preg[float64];
-    $fn:"mean_carrier_measure"(&self) -> float64;                    # entropy = log_normalizer - <eta, grad A(eta)> - E[carrier], via autograd on A(eta)
+    $fn:"natural_params"() -> $arr[$preg[float64]];
+    $fn:"log_normalizer"(&$arr[$preg[float64]] natural_params) -> $preg[float64];
+    $fn:"mean_carrier_measure"() -> float64;                    # entropy = log_normalizer - <eta, grad A(eta)> - E[carrier], via autograd on A(eta)
 }
 
 $struct: ValidationPolicy { bool validate_args <- true; }
@@ -486,9 +489,9 @@ $cls: "DistributionConstraintExt" {
 }
 
 # Distributions present in current torch.distributions that the 37-class list above omits
-$cls: "InverseGamma"     { $mtd: "new"(&TorchTensor[float64] concentration, &TorchTensor[float64] rate) -> InverseGamma; $mtd: "rsample"(&self, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&self, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"(&self) -> $preg[float64]; }       # TransformedDistribution(Gamma, PowerTransform(-1))
-$cls: "LogisticNormal"   { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> LogisticNormal; $mtd: "rsample"(&self, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&self, &TorchTensor[float64] value) -> $preg[float64]; }                                                 # simplex-valued, StickBreaking(Normal)
-$cls: "GeneralizedPareto"{ $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale, &TorchTensor[float64] concentration) -> GeneralizedPareto; $mtd: "rsample"(&self, &$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&self, &TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"(&self) -> $preg[float64]; }
+$cls: "InverseGamma"     { $mtd: "new"(&TorchTensor[float64] concentration, &TorchTensor[float64] rate) -> InverseGamma; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }       # TransformedDistribution(Gamma, PowerTransform(-1))
+$cls: "LogisticNormal"   { $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale) -> LogisticNormal; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; }                                                 # simplex-valued, StickBreaking(Normal)
+$cls: "GeneralizedPareto"{ $mtd: "new"(&TorchTensor[float64] loc, &TorchTensor[float64] scale, &TorchTensor[float64] concentration) -> GeneralizedPareto; $mtd: "rsample"(&$arr[usize] sample_shape <- []) -> $preg[float64]; $mtd: "log_prob"(&TorchTensor[float64] value) -> $preg[float64]; $mtd: "entropy"() -> $preg[float64]; }
 ```
 
 Distribution count: the earlier "37 classes" list plus these three is 40 `torch.distributions` concrete families (the base `Distribution`, `ExponentialFamily`, `TransformedDistribution` and `Independent` are structural). TFP-only families (`Zipf`, `PERT`, `Sinh-Arcsinh`, `JohnsonSU`, `Skellam`, `VonMisesFisher`, `PlackettLuce`, `HiddenMarkovModel`, `GaussianProcess`, `Mixture*`) are **not provided**: `MixtureSameFamily` + `TransformedDistribution` cover the composable cases, HMM/GP live in the ML members.
@@ -642,7 +645,7 @@ $fn: vae_amp_step(
     $var: GradScaler scaler <- GradScaler::new("cuda", 65536.0, 2.0, 0.5, 2000u, true);
     $var: SelectiveCheckpointPlan ckpt_plan <- SelectiveCheckpointPlan::new(true, 0.70);
 
-    $var: $preg[float32] h <- ckpt_plan.wrap_ppl_stage("enc", |inp| encoder.forward(inp), x);
+    $var: $preg[float32] h <- ckpt_plan.wrap_ppl_stage("enc", ($lambda(inp): encoder.forward(inp)), x);
     $var: Normal prior <- Normal::new(&TorchTensor::zeros_like(&h), &TorchTensor::ones_like(&h));
     $var: Normal post <- Normal::new(&h, &TorchTensor::ones_like(&h) * 0.1);
     $var: $preg[float64] z <- post.rsample([]);

@@ -50,9 +50,9 @@ $struct: Pair[T1, T2] {
     $field: T2 second;
     $fn:"new"(T1 a, T2 b) -> Pair[T1, T2];
     $fn:"swap"(&mut Pair[T1, T2] other) -> void;
-    $fn:"into_tuple"(self) -> Tuple[T1, T2];
+    $fn:"into_tuple"() -> Tuple[T1, T2];
     $fn:"from_tuple"(Tuple[T1, T2] t) -> Pair[T1, T2];
-    $fn:"as_refs"(&self) -> Pair[&T1, &T2];
+    $fn:"as_refs"() -> Pair[&T1, &T2];
 }
 
 $struct: IntegerSequence[T: Integral, Ints...] {
@@ -103,10 +103,10 @@ $enum: PartialOrdering : i8 { Less = -1, Equivalent = 0, Greater = 1, Unordered 
 $enum: WeakOrdering : i8 { Less = -1, Equivalent = 0, Greater = 1 }   # equivalence without equality (C++ weak_ordering)
 
 $impl: Ordering {
-    $fn:"reverse"(&self) -> Ordering;
-    $fn:"then"(&self, Ordering other) -> Ordering;                    # lexicographic chaining: Equal.then(x) == x
-    $fn:"then_with"[F](&self, F f) -> Ordering;                       # lazy
-    $fn:"is_lt"(&self) -> bool;  $fn:"is_le"(&self) -> bool;  $fn:"is_gt"(&self) -> bool;  $fn:"is_ge"(&self) -> bool;  $fn:"is_eq"(&self) -> bool;  $fn:"is_ne"(&self) -> bool;
+    $fn:"reverse"() -> Ordering;
+    $fn:"then"(Ordering other) -> Ordering;                    # lexicographic chaining: Equal.then(x) == x
+    $fn:"then_with"[F](F f) -> Ordering;                       # lazy
+    $fn:"is_lt"() -> bool;  $fn:"is_le"() -> bool;  $fn:"is_gt"() -> bool;  $fn:"is_ge"() -> bool;  $fn:"is_eq"() -> bool;  $fn:"is_ne"() -> bool;
 }
 
 $struct: Reverse[T] { $field: T value; }                              # reverses the order of T (Rust cmp::Reverse); heaps become max-heaps
@@ -134,8 +134,8 @@ $class: "Tuple"[Types...] {
     $fn:"get_mut"[I: u64]() -> &mut ElemAt[I];
     $fn:"size"() -> u64;
     $fn:"swap"(&mut Tuple[Types...] other) -> void;
-    $fn:"map"[F](self, F f) -> Tuple[MapTypes];                       # element-wise (all elements same callable shape)
-    $fn:"to_array"[T](self) -> Arr[T];                                 # homogeneous tuples only
+    $fn:"map"[F](F f) -> Tuple[MapTypes];                       # element-wise (all elements same callable shape)
+    $fn:"to_array"[T]() -> Arr[T];                                 # homogeneous tuples only
 }
 $fn:"make_tuple"(*args) -> Tuple;
 $fn:"tie"(*mut_refs) -> Tuple;
@@ -185,7 +185,7 @@ $class: "Optional"[T] {
     $fn:"replace"(T new_val) -> Optional[T];
     $fn:"swap"(&mut Optional[T] other) -> void;
     $fn:"reset"() -> void;
-    $fn:"into_option"(self) -> Option[T];                             # lossless
+    $fn:"into_option"() -> Option[T];                             # lossless
     $fn:"from_option"(Option[T] o) -> Optional[T];                    # lossless
     $fn:"is_some_and"[P](P pred) -> bool;
 }
@@ -236,7 +236,7 @@ $class: "Any" {
     $fn:"reset"() -> void;
     $fn:"is"[T]() -> bool;                    # type() == type_id[T]()
     $fn:"downcast_ref"[T]() -> Option[&T];    # checked, no error payload
-    $fn:"downcast"[T](self) -> Result[T, Any];# on mismatch returns the Any back (Rust Box[dyn Any]::downcast)
+    $fn:"downcast"[T]() -> Result[T, Any];# on mismatch returns the Any back (Rust Box[dyn Any]::downcast)
     $fn:"emplace"[T](*args) -> &mut T;
     $fn:"swap"(&mut Any other) -> void;
 }
@@ -260,18 +260,18 @@ $struct: UnexpectTag   {}
 $const: UnexpectTag unexpect <- UnexpectTag {};
 
 $impl: Expected[T, E] {                                             # vocabulary-class API on top of the algebraic type
-    $fn:"has_value"(&self) -> bool;
-    $fn:"value"(&self) -> Result[&T, UtilError];                    # ERR_UTIL_BAD_EXPECTED_ACCESS on the error state
-    $fn:"error"(&self) -> &E;                                       # precondition !has_value(): $panic otherwise
-    $fn:"value_or"(&self, T fallback) -> T;
-    $fn:"error_or"(&self, E fallback) -> E;
-    $fn:"and_then"[Fn](self, Fn f) -> auto;
-    $fn:"or_else"[Fn](self, Fn f) -> auto;
-    $fn:"transform"[Fn](self, Fn f) -> auto;
-    $fn:"transform_error"[Fn](self, Fn f) -> auto;
-    $fn:"swap"(&mut self, &mut Expected[T, E] other) -> $void;
-    $fn:"emplace"(&mut self, *args) -> &mut T;
-    $fn:"to_result"(self) -> Result[T, E];                          # lossless
+    $fn:"has_value"() -> bool;
+    $fn:"value"() -> Result[&T, UtilError];                    # ERR_UTIL_BAD_EXPECTED_ACCESS on the error state
+    $fn:"error"() -> &E;                                       # precondition !has_value(): $panic otherwise
+    $fn:"value_or"(T fallback) -> T;
+    $fn:"error_or"(E fallback) -> E;
+    $fn:"and_then"[Fn](Fn f) -> auto;
+    $fn:"or_else"[Fn](Fn f) -> auto;
+    $fn:"transform"[Fn](Fn f) -> auto;
+    $fn:"transform_error"[Fn](Fn f) -> auto;
+    $fn:"swap"(&mut Expected[T, E] other) -> $void;
+    $fn:"emplace"(*args) -> &mut T;
+    $fn:"to_result"() -> Result[T, E];                          # lossless
     $fn:"from_result"(Result[T, E] r) -> Expected[T, E];            # lossless
 }
 ```
@@ -285,13 +285,13 @@ $enum: Either[L, R] {                                               # Rust `eith
 }
 
 $impl: Either[L, R] {
-    $fn:"is_left"(&self) -> bool;  $fn:"is_right"(&self) -> bool;
-    $fn:"left"(self) -> Option[L];  $fn:"right"(self) -> Option[R];
-    $fn:"map_left"[L2, F](self, F f) -> Either[L2, R];
-    $fn:"map_right"[R2, F](self, F f) -> Either[L, R2];
-    $fn:"either"[T, F, G](self, F on_left, G on_right) -> T;        # fold
-    $fn:"flip"(self) -> Either[R, L];
-    $fn:"unwrap_left"(self) -> L;                                    # $panic on Right (ERR_UTIL_EITHER_SIDE in checked forms)
+    $fn:"is_left"() -> bool;  $fn:"is_right"() -> bool;
+    $fn:"left"() -> Option[L];  $fn:"right"() -> Option[R];
+    $fn:"map_left"[L2, F](F f) -> Either[L2, R];
+    $fn:"map_right"[R2, F](F f) -> Either[L, R2];
+    $fn:"either"[T, F, G](F on_left, G on_right) -> T;        # fold
+    $fn:"flip"() -> Either[R, L];
+    $fn:"unwrap_left"() -> L;                                    # $panic on Right (ERR_UTIL_EITHER_SIDE in checked forms)
 }
 
 $enum: ControlFlow[B, C] {                                          # Rust ops::ControlFlow: early-exit signalling in visitors/fold
@@ -300,9 +300,9 @@ $enum: ControlFlow[B, C] {                                          # Rust ops::
 }
 
 $impl: ControlFlow[B, C] {
-    $fn:"is_break"(&self) -> bool;  $fn:"is_continue"(&self) -> bool;
-    $fn:"break_value"(self) -> Option[B];
-    $fn:"map_break"[B2, F](self, F f) -> ControlFlow[B2, C];
+    $fn:"is_break"() -> bool;  $fn:"is_continue"() -> bool;
+    $fn:"break_value"() -> Option[B];
+    $fn:"map_break"[B2, F](F f) -> ControlFlow[B2, C];
 }
 
 $enum: Cow[B] {                                                     # clone-on-write: borrowed view or owned value (Rust borrow::Cow)
@@ -311,10 +311,10 @@ $enum: Cow[B] {                                                     # clone-on-w
 }
 
 $impl: Cow[B] {
-    $fn:"is_borrowed"(&self) -> bool;
-    $fn:"to_mut"(&mut self) -> &mut OwnedOf[B];                      # clones on first mutation: O(size) once, then O(1)
-    $fn:"into_owned"(self) -> OwnedOf[B];
-    $fn:"as_ref"(&self) -> &B;
+    $fn:"is_borrowed"() -> bool;
+    $fn:"to_mut"() -> &mut OwnedOf[B];                      # clones on first mutation: O(size) once, then O(1)
+    $fn:"into_owned"() -> OwnedOf[B];
+    $fn:"as_ref"() -> &B;
 }
 ```
 
@@ -343,7 +343,7 @@ $class: "MoveOnlyFunction"[Sig] {
 
 $class: "FunctionRef"[Sig] {                                           # non-owning, 2 words: (data ptr, thunk); C++26 function_ref
     $fn:"new"[F](&F callable) -> FunctionRef[Sig];
-    $fn:"call"(&self, *args) -> auto;
+    $fn:"call"(*args) -> auto;
 }
 
 $struct: ReferenceWrapper[T] {
@@ -374,9 +374,9 @@ $struct: BitOr[T]       { $fn:"apply"(T a, T b) -> T { $ret a | b; } }
 $struct: BitXor[T]      { $fn:"apply"(T a, T b) -> T { $ret a ^ b; } }
 $struct: BitNot[T]      { $fn:"apply"(T a) -> T { $ret ~a; } }
 $trait: Hasher {
-    $fn:"write"(&mut self, &[u8] bytes) -> $void;
-    $fn:"write_u64"(&mut self, u64 v) -> $void;
-    $fn:"finish"(&self) -> u64;
+    $fn:"write"(&[u8] bytes) -> $void;
+    $fn:"write_u64"(u64 v) -> $void;
+    $fn:"finish"() -> u64;
 }
 $struct: Hash[T]        { $fn:"compute"(&T key) -> u64; $fn:"hash_into"[H: Hasher](&T key, &mut H state) -> $void; }
 $fn:"hash_combine"(u64 seed, u64 value) -> u64;                       # boost-style: seed ^ (value + 0x9e3779b97f4a7c15 + (seed << 6) + (seed >> 2))
@@ -389,7 +389,7 @@ $fn:"not_fn"[Pred](Pred p) -> auto;
 $fn:"mem_fn"[C, M](M C::* member) -> auto;                             # method/field reference as a callable: mem_fn(Account::balance)
 ```
 
-- **Relation to the callable traits** ([`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) Section 30.1): `Function[Sig]` is `Fn + Clone` (stored callable must be `Clone`), `MoveOnlyFunction[Sig]` is `FnMut + FnOnce` (invoked through `&mut self`, unique ownership of captures), `FunctionRef[Sig]` borrows an `Fn`/`FnMut` for the borrow's lifetime (`'a`), `ReferenceWrapper` lets by-reference capture pass through generic by-value APIs.
+- **Relation to the callable traits** ([`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) Section 30.1): `Function[Sig]` is `Fn + Clone` (stored callable must be `Clone`), `MoveOnlyFunction[Sig]` is `FnMut + FnOnce` (invoked through exclusive access, unique ownership of captures), `FunctionRef[Sig]` borrows an `Fn`/`FnMut` for the borrow's lifetime (`'a`), `ReferenceWrapper` lets by-reference capture pass through generic by-value APIs.
 - **SBO**: `Function`/`MoveOnlyFunction` store callables up to `32` bytes (and `align <= 8`) inline (a capturing closure of four pointers fits); larger closures heap-allocate once from the caller's allocator; non-capturing closures and plain function pointers use zero storage (single thunk pointer). `call` through an unbound wrapper returns `ERR_UTIL_BAD_FUNCTION_CALL` in `Result`-forms and `$panic`s through `call` (exception form `BadFunctionCall`).
 - **Dispatch cost**: indirect call through a thunk pointer (`~1-2 ns`, predictable); `invoke`, `bind_front`, `bind_back`, `not_fn`, `mem_fn` are zero-cost generics (inlined at `$comptime`, no allocation). `bind` with placeholders (`_1`, `_2`, ...) is provided for parity (arity checked at compile time, `ERR_UTIL_BAD_BIND_ARITY` is its diagnostic name; Section 8.1).
 - **Integer `/` and `%`**: `Divides[int]`/`Modulus[int]` inherit the language semantics of `/` and `%` ([`operations.md`](../../conventions/operations.md)); division by zero is a `$panic`, never UB.
@@ -404,7 +404,7 @@ The C++-style typed facade; every type converts to the native types of [`std-tim
 $struct: ChronoDuration[Rep <- i64, Period <- nano] {
     $field: Rep count_val;
     $fn:"count"() -> Rep { $ret count_val; }
-    $fn:"to_native"(&self) -> Result[$std::time::SignedDuration, TimeError];
+    $fn:"to_native"() -> Result[$std::time::SignedDuration, TimeError];
     $fn:"from_native"($std::time::SignedDuration d) -> ChronoDuration[Rep, Period];     # truncating toward zero (duration_cast semantics)
 }
 
@@ -462,11 +462,11 @@ $type: SourceLocation <- $std::errors::SourceLocation;                    # re-e
 
 $impl: SourceLocation {
     $static $method: "current"() -> SourceLocation;                       # $comptime intrinsic ($source_location): caller site when used as a default argument
-    $fn:"line"() -> u32 { $ret self.line_no; }
-    $fn:"column"() -> u32 { $ret self.col_no; }
-    $fn:"file_name"() -> str { $ret self.file_path; }
-    $fn:"function_name"() -> str { $ret self.function_name; }
-    $fn:"to_string"(&self) -> String;                                     # "path/file.vt:42:9 in fn_name"
+    $fn:"line"() -> u32 { $ret $cslf.line_no; }
+    $fn:"column"() -> u32 { $ret $cslf.col_no; }
+    $fn:"file_name"() -> str { $ret $cslf.file_path; }
+    $fn:"function_name"() -> str { $ret $cslf.function_name; }
+    $fn:"to_string"() -> String;                                     # "path/file.vt:42:9 in fn_name"
 }
 ```
 
@@ -711,7 +711,7 @@ $test: "any_cast_wrong_type_is_error" {
 
 $test: "optional_monadic_chain_and_option_roundtrip" {
     $var: Optional[u32] a <- Optional::from_option(Option::Some(20u));
-    $var: Optional[u32] b <- a.transform(|x| x + 1u).filter(|x| x > 10u);
+    $var: Optional[u32] b <- a.transform($lambda(x): x + 1u).filter($lambda(x): x > 10u);
     assert_eq(b.into_option(), Option::Some(21u));
     $var: Optional[u32] c <- Optional::from_option(Option::None);
     assert_eq(c.value(), Err(UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS));

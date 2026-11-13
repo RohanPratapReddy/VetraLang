@@ -3,7 +3,7 @@
 > **NOTE (round 2)**: This file was rewritten from the earlier drifted form (`$return`, `$let`, `//` comments, `$field: x: $u64`, `$variant: Name: value;`, `$package:` headers, four-backtick fences, a `compile_bpf` that ignored `default_action`/per-rule actions and hard-coded x86-64, and exports of classes that were never defined: `LandlockRuleset`, `MountJail`) into canonical Vetra. `LandlockRuleset` and `MountJail` are now specified, the BPF compiler is corrected (x32-ABI rejection, per-architecture audit constants, correct default action, binary-search emission), and the missing `Trap` / `UserNotif` seccomp actions were added.
 > **NOTE (execution model)**: Vetra is Hyper-Async. Building and compiling policy (`SeccompFilterBuilder`, BPF emission, path-rule construction) is pure **`COMPUTE`**. Each enforcement step that is a single non-blocking syscall (`prctl(PR_SET_NO_NEW_PRIVS)`, `seccomp(SET_MODE_FILTER)`, `landlock_restrict_self`, `capset`) is **`COMPUTE`** and *irreversible for the calling thread and its descendants*. Operations that may wait on the kernel or a peer are **`ASYNC`** (`$handle[Result[T, VirtSandboxError]]`): namespace/mount/pivot_root setup (`MountJail::build`), spawning a confined child (`SecuritySandbox::spawn_confined`), and the seccomp user-notification supervisor loop (`SeccompNotifier::next`). The library has **no `SYNC-GATE`** of its own; `TSYNC` thread synchronisation is performed inside the kernel during the `seccomp` syscall and completes before it returns.
 > **NOTE (multi-routine programs)**: Vetra programs are multi-routine and multi-threaded from the first instruction, and a seccomp filter / Landlock domain / credential change applies to the *calling thread* (plus future children) unless `TSYNC` is used. Therefore sandboxes are applied **in the child between `clone` and `exec`** (the `pre_exec` hook of [`std-process-library.md`](../../std/systems/std-process-library.md) Section 2.3, `@async_signal_safe` restrictions, `R2-G3-01`), or process-wide with `TSYNC`; `SecuritySandbox::spawn_confined` does the former and is the recommended path. `fork()` is not provided.
-> **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`).
+> **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1).
 
 ## Table of contents
 
@@ -92,7 +92,7 @@ $struct: SyscallFilterRule {
     u32 syscall_nr;
     SeccompAction action;
     u16 errno_value;               # used when action == ErrnoPerm style errno actions; 0 = EPERM
-    $list<ArgFilter> args;         # all must match (AND); empty = unconditional
+    $list[ArgFilter] args;         # all must match (AND); empty = unconditional
 }
 
 # Linux capability bitmask
@@ -101,8 +101,8 @@ $struct: CapabilityBitmask {
 }
 
 $impl: CapabilityBitmask {
-    $fn:"has_cap"(&self, u8 cap_bit) -> bool {
-        $ret (self.raw_mask & (1u64 << cap_bit)) != 0;
+    $fn:"has_cap"(u8 cap_bit) -> bool {
+        $ret ($cslf.raw_mask & (1u64 << cap_bit)) != 0;
     }
 }
 
@@ -126,9 +126,9 @@ $struct: SandboxProfile {
     bool allow_network_bind;
     $arr[u32, 64] allowed_syscalls;
     u32 allowed_syscalls_count;
-    $list<SyscallFilterRule> extra_rules;       # beyond the fixed table (profile may exceed 64 allowed syscalls)
-    $list<LandlockPathRule> fs_rules;
-    $list<LandlockNetRule> net_rules;
+    $list[SyscallFilterRule] extra_rules;       # beyond the fixed table (profile may exceed 64 allowed syscalls)
+    $list[LandlockPathRule] fs_rules;
+    $list[LandlockNetRule] net_rules;
     CapabilityBitmask keep_caps;                # capabilities retained (default: none)
     bool new_pid_ns;
     bool new_net_ns;                            # empty network namespace (only loopback if configured)
@@ -236,23 +236,23 @@ $stmac: ($name <- "syscall_sandbox_jail_fsm"; $model <- "syscall-jail") {
 ```vetra
 # Seccomp-BPF Filter Program Compiler
 $class: "SeccompFilterBuilder" {
-    $field: $list<SyscallFilterRule> rules;
+    $field: $list[SyscallFilterRule] rules;
     $field: u32 rule_count;
     $field: SeccompAction default_action;
 
     $fn:"new"(SeccompAction default_act) -> SeccompFilterBuilder;                                            # COMPUTE: default action applies to every syscall without a matching rule
-    $fn:"for_arch"(&mut self, string arch) -> Result[void, VirtSandboxError];                                 # COMPUTE: "x86_64" | "aarch64" | "riscv64" (adds to the arch whitelist; at least one required)
-    $fn:"allow_syscall"(&mut self, u32 syscall_nr) -> Result[void, VirtSandboxError];                         # COMPUTE: ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER for nr > 0x3FFFFFFF or the x32 bit
-    $fn:"allow_syscall_if"(&mut self, u32 syscall_nr, $list<ArgFilter> args) -> Result[void, VirtSandboxError]; # COMPUTE: conditional allow (e.g. socket() only for AF_UNIX)
-    $fn:"block_syscall_errno"(&mut self, u32 syscall_nr) -> Result[void, VirtSandboxError];                   # COMPUTE: action = ERRNO(EPERM)
-    $fn:"block_syscall_with"(&mut self, u32 syscall_nr, u16 errno_value) -> Result[void, VirtSandboxError];   # COMPUTE: ERRNO(errno_value), e.g. ENOSYS(38) for graceful fallback
-    $fn:"notify_syscall"(&mut self, u32 syscall_nr) -> Result[void, VirtSandboxError];                        # COMPUTE: USER_NOTIF (supervised)
-    $fn:"trap_syscall"(&mut self, u32 syscall_nr) -> Result[void, VirtSandboxError];                          # COMPUTE: SIGSYS with siginfo (si_syscall, si_call_addr)
-    $fn:"rule_count"(&self) -> u32;                                                                           # COMPUTE
-    $fn:"compile_bpf"(&self, bytecode: &mut [BpfInstruction; 128]) -> Result[u32, VirtSandboxError];          # COMPUTE: legacy fixed-buffer form; ERR_VIRT_SANDBOX_FILTER_TOO_LARGE when > 128 instructions
-    $fn:"compile"(&self) -> Result[$list<BpfInstruction>, VirtSandboxError];                                  # COMPUTE: unbounded builder form, sorted + binary-search emission, <= 4096 instructions
-    $fn:"export_pfc"(&self) -> string;                                                                        # COMPUTE: human-readable pseudo-filter-code (like seccomp_export_pfc) for review/diff
-    $fn:"load"(&self, bool tsync) -> Result[void, VirtSandboxError];                                          # COMPUTE: one seccomp(SET_MODE_FILTER) syscall; irreversible; tsync=true applies to every thread of the process
+    $fn:"for_arch"(string arch) -> Result[void, VirtSandboxError];                                 # COMPUTE: "x86_64" | "aarch64" | "riscv64" (adds to the arch whitelist; at least one required)
+    $fn:"allow_syscall"(u32 syscall_nr) -> Result[void, VirtSandboxError];                         # COMPUTE: ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER for nr > 0x3FFFFFFF or the x32 bit
+    $fn:"allow_syscall_if"(u32 syscall_nr, $list[ArgFilter] args) -> Result[void, VirtSandboxError]; # COMPUTE: conditional allow (e.g. socket() only for AF_UNIX)
+    $fn:"block_syscall_errno"(u32 syscall_nr) -> Result[void, VirtSandboxError];                   # COMPUTE: action = ERRNO(EPERM)
+    $fn:"block_syscall_with"(u32 syscall_nr, u16 errno_value) -> Result[void, VirtSandboxError];   # COMPUTE: ERRNO(errno_value), e.g. ENOSYS(38) for graceful fallback
+    $fn:"notify_syscall"(u32 syscall_nr) -> Result[void, VirtSandboxError];                        # COMPUTE: USER_NOTIF (supervised)
+    $fn:"trap_syscall"(u32 syscall_nr) -> Result[void, VirtSandboxError];                          # COMPUTE: SIGSYS with siginfo (si_syscall, si_call_addr)
+    $fn:"rule_count"() -> u32;                                                                           # COMPUTE
+    $fn:"compile_bpf"(bytecode: &mut [BpfInstruction; 128]) -> Result[u32, VirtSandboxError];          # COMPUTE: legacy fixed-buffer form; ERR_VIRT_SANDBOX_FILTER_TOO_LARGE when > 128 instructions
+    $fn:"compile"() -> Result[$list[BpfInstruction], VirtSandboxError];                                  # COMPUTE: unbounded builder form, sorted + binary-search emission, <= 4096 instructions
+    $fn:"export_pfc"() -> string;                                                                        # COMPUTE: human-readable pseudo-filter-code (like seccomp_export_pfc) for review/diff
+    $fn:"load"(bool tsync) -> Result[void, VirtSandboxError];                                          # COMPUTE: one seccomp(SET_MODE_FILTER) syscall; irreversible; tsync=true applies to every thread of the process
 }
 
 # Linux Capability Dropper Engine
@@ -270,18 +270,18 @@ $class: "SecuritySandbox" {
     $field: bool is_enforced;
 
     $fn:"new"(SandboxProfile p) -> SecuritySandbox;                                                           # COMPUTE: validates the profile (ERR_VIRT_SANDBOX_PROFILE_INVALID)
-    $fn:"lock_jail"(&mut self) -> Result[bool, VirtSandboxError];                                             # COMPUTE: applies Landlock -> caps -> no_new_privs -> seccomp to the *calling thread* (Section 1 ordering); ERR_VIRT_SANDBOX_ALREADY_ENFORCED on a second call
-    $fn:"spawn_confined"(&mut self, &$std::process::Command cmd) -> $handle[Result[$std::process::Child, VirtSandboxError]]; # ASYNC: clone3 + MountJail.build in the child, then lock_jail in the pre_exec hook, then exec; the parent stays unconfined
-    $fn:"notifier"(&self) -> Result[SeccompNotifier, VirtSandboxError];                                       # COMPUTE: listener fd from SECCOMP_FILTER_FLAG_NEW_LISTENER (requires notify_syscall rules)
+    $fn:"lock_jail"() -> Result[bool, VirtSandboxError];                                             # COMPUTE: applies Landlock -> caps -> no_new_privs -> seccomp to the *calling thread* (Section 1 ordering); ERR_VIRT_SANDBOX_ALREADY_ENFORCED on a second call
+    $fn:"spawn_confined"(&$std::process::Command cmd) -> $handle[Result[$std::process::Child, VirtSandboxError]]; # ASYNC: clone3 + MountJail.build in the child, then lock_jail in the pre_exec hook, then exec; the parent stays unconfined
+    $fn:"notifier"() -> Result[SeccompNotifier, VirtSandboxError];                                       # COMPUTE: listener fd from SECCOMP_FILTER_FLAG_NEW_LISTENER (requires notify_syscall rules)
 }
 
 $class: "SeccompNotifier" {
-    $fn:"next"(&mut self) -> $handle[Result[SeccompNotification, VirtSandboxError]];                          # ASYNC: SECCOMP_IOCTL_NOTIF_RECV via the reactor
-    $fn:"allow"(&mut self, u64 notif_id) -> Result[void, VirtSandboxError];                                   # COMPUTE: SECCOMP_IOCTL_NOTIF_SEND with FLAG_CONTINUE after SECCOMP_IOCTL_NOTIF_ID_VALID (TOCTOU guard)
-    $fn:"deny"(&mut self, u64 notif_id, i32 errno_value) -> Result[void, VirtSandboxError];                   # COMPUTE
-    $fn:"respond"(&mut self, u64 notif_id, i64 val) -> Result[void, VirtSandboxError];                        # COMPUTE: emulate the syscall with a return value (supervisor performed the work)
-    $fn:"add_fd"(&mut self, u64 notif_id, i32 local_fd) -> Result[i32, VirtSandboxError];                     # COMPUTE: SECCOMP_IOCTL_NOTIF_ADDFD, installs an fd into the target (e.g. a vetted open())
-    $fn:"read_target_memory"(&self, u64 notif_id, u64 addr, u32 len) -> Result[$buf[u8], VirtSandboxError];   # COMPUTE: process_vm_readv/ /proc/pid/mem, re-validated with NOTIF_ID_VALID
+    $fn:"next"() -> $handle[Result[SeccompNotification, VirtSandboxError]];                          # ASYNC: SECCOMP_IOCTL_NOTIF_RECV via the reactor
+    $fn:"allow"(u64 notif_id) -> Result[void, VirtSandboxError];                                   # COMPUTE: SECCOMP_IOCTL_NOTIF_SEND with FLAG_CONTINUE after SECCOMP_IOCTL_NOTIF_ID_VALID (TOCTOU guard)
+    $fn:"deny"(u64 notif_id, i32 errno_value) -> Result[void, VirtSandboxError];                   # COMPUTE
+    $fn:"respond"(u64 notif_id, i64 val) -> Result[void, VirtSandboxError];                        # COMPUTE: emulate the syscall with a return value (supervisor performed the work)
+    $fn:"add_fd"(u64 notif_id, i32 local_fd) -> Result[i32, VirtSandboxError];                     # COMPUTE: SECCOMP_IOCTL_NOTIF_ADDFD, installs an fd into the target (e.g. a vetted open())
+    $fn:"read_target_memory"(u64 notif_id, u64 addr, u32 len) -> Result[$buf[u8], VirtSandboxError];   # COMPUTE: process_vm_readv/ /proc/pid/mem, re-validated with NOTIF_ID_VALID
 }
 
 $struct: SeccompNotification {
@@ -385,11 +385,11 @@ $enum: LandlockCompat : u8 {
 $class: "LandlockRuleset" {
     $fn:"new"(u64 handled_fs, u64 handled_net, LandlockCompat compat) -> Result[LandlockRuleset, VirtSandboxError]; # COMPUTE: landlock_create_ruleset; negotiates ABI via LANDLOCK_CREATE_RULESET_VERSION
     $fn:"abi_version"() -> Result[u32, VirtSandboxError];                                                          # COMPUTE: 1..6 (ERR_VIRT_SANDBOX_LANDLOCK_UNSUPPORTED_KERNEL when 0/ENOSYS/EOPNOTSUPP)
-    $fn:"allow_path"(&mut self, LandlockPathRule rule) -> Result[void, VirtSandboxError];                          # COMPUTE: opens O_PATH|O_CLOEXEC, landlock_add_rule(PATH_BENEATH); ERR_VIRT_SANDBOX_LANDLOCK_PATH_OPEN_FAILED(errno)
-    $fn:"allow_port"(&mut self, LandlockNetRule rule) -> Result[void, VirtSandboxError];                           # COMPUTE: NET_PORT rule (ABI >= 4)
-    $fn:"scope_abstract_unix"(&mut self) -> Result[void, VirtSandboxError];                                        # COMPUTE: ABI >= 6 scope: no connect to abstract unix sockets outside the domain
-    $fn:"scope_signals"(&mut self) -> Result[void, VirtSandboxError];                                              # COMPUTE: ABI >= 6 scope: no signals to processes outside the domain
-    $fn:"restrict_self"(self) -> Result[LandlockStatus, VirtSandboxError];                                         # COMPUTE: requires no_new_privs; landlock_restrict_self (irreversible, stackable, inherited); consumes the ruleset fd
+    $fn:"allow_path"(LandlockPathRule rule) -> Result[void, VirtSandboxError];                          # COMPUTE: opens O_PATH|O_CLOEXEC, landlock_add_rule(PATH_BENEATH); ERR_VIRT_SANDBOX_LANDLOCK_PATH_OPEN_FAILED(errno)
+    $fn:"allow_port"(LandlockNetRule rule) -> Result[void, VirtSandboxError];                           # COMPUTE: NET_PORT rule (ABI >= 4)
+    $fn:"scope_abstract_unix"() -> Result[void, VirtSandboxError];                                        # COMPUTE: ABI >= 6 scope: no connect to abstract unix sockets outside the domain
+    $fn:"scope_signals"() -> Result[void, VirtSandboxError];                                              # COMPUTE: ABI >= 6 scope: no signals to processes outside the domain
+    $fn:"restrict_self"() -> Result[LandlockStatus, VirtSandboxError];                                         # COMPUTE: requires no_new_privs; landlock_restrict_self (irreversible, stackable, inherited); consumes the ruleset fd
 }
 
 $enum: LandlockStatus { FullyEnforced, PartiallyEnforced, NotEnforced }
@@ -415,21 +415,21 @@ $struct: BindMount {
 
 $struct: JailRootSpec {
     string new_root;              # directory prepared by the caller (e.g. an overlayfs merged dir)
-    $list<BindMount> binds;
+    $list[BindMount] binds;
     bool private_tmp;             # fresh tmpfs on /tmp (mode 1777, size limit)
     u64 tmp_size_bytes;
     bool mount_proc;              # pid-namespace aware /proc (mounted after CLONE_NEWPID)
-    $list<string> masked_paths;   # e.g. /proc/kcore, /proc/sysrq-trigger, /sys/firmware -> bind /dev/null or empty tmpfs
-    $list<string> readonly_paths; # remount ro: /proc/sys, /proc/irq, /proc/bus
+    $list[string] masked_paths;   # e.g. /proc/kcore, /proc/sysrq-trigger, /sys/firmware -> bind /dev/null or empty tmpfs
+    $list[string] readonly_paths; # remount ro: /proc/sys, /proc/irq, /proc/bus
     bool minimal_dev;             # /dev/null,zero,full,random,urandom,tty only (no host /dev)
     string hostname;
 }
 
 $class: "MountJail" {
     $fn:"new"(JailRootSpec spec) -> Result[MountJail, VirtSandboxError];                       # COMPUTE: validates paths (no "..", target inside new_root)
-    $fn:"build"(&mut self) -> $handle[Result[void, VirtSandboxError]];                         # ASYNC: runs in the child after unshare: make mount tree private (MS_REC|MS_PRIVATE), bind mounts (two-step ro remount), pivot_root, unmount old root (MNT_DETACH), chdir("/")
-    $fn:"enter_namespaces"(&mut self, SandboxProfile profile) -> Result[void, VirtSandboxError]; # COMPUTE: unshare/clone flags for the profile's new_*_ns booleans; uid/gid maps for user ns
-    $fn:"write_id_maps"(&self, u32 child_pid, u32 host_uid, u32 host_gid, u32 count) -> $handle[Result[void, VirtSandboxError]]; # ASYNC: /proc/<pid>/uid_map, gid_map (setgroups=deny first); parent side
+    $fn:"build"() -> $handle[Result[void, VirtSandboxError]];                         # ASYNC: runs in the child after unshare: make mount tree private (MS_REC|MS_PRIVATE), bind mounts (two-step ro remount), pivot_root, unmount old root (MNT_DETACH), chdir("/")
+    $fn:"enter_namespaces"(SandboxProfile profile) -> Result[void, VirtSandboxError]; # COMPUTE: unshare/clone flags for the profile's new_*_ns booleans; uid/gid maps for user ns
+    $fn:"write_id_maps"(u32 child_pid, u32 host_uid, u32 host_gid, u32 count) -> $handle[Result[void, VirtSandboxError]]; # ASYNC: /proc/<pid>/uid_map, gid_map (setgroups=deny first); parent side
 }
 ```
 
@@ -555,7 +555,7 @@ $async $fn:"run_untrusted_tool"(string tool_path, string scratch_dir) -> Result[
 
 ### 11.3 Supervised `connect()` via user notification
 ```vetra
-$async $fn:"supervise_connects"(SeccompNotifier n, $list<string> allowed_hosts) -> Result[$void, VirtSandboxError] {
+$async $fn:"supervise_connects"(SeccompNotifier n, $list[string] allowed_hosts) -> Result[$void, VirtSandboxError] {
     while (true) {
         $var: SeccompNotification note <- await n.next()?;                            # ASYNC
         $var: $buf[u8] sockaddr <- n.read_target_memory(note.id, note.args[1], 128)?;   # re-validated below
@@ -675,7 +675,7 @@ $test: "seccomp_builder_accepts_basic_io" {
     builder.allow_syscall(1).unwrap();
     builder.allow_syscall(231).unwrap();
     assert_eq(builder.rule_count(), 3u32);
-    $var: $list<BpfInstruction> prog <- builder.compile().unwrap();
+    $var: $list[BpfInstruction] prog <- builder.compile().unwrap();
     assert(prog.len() <= 4096);
     assert_eq(prog[0].k, 4u32);                       # first instruction loads seccomp_data.arch
 }
@@ -691,7 +691,7 @@ $test: "builder_rejects_x32_bit_and_duplicate_rules" {
 }
 
 $test: "forbidden_syscall_kills_confined_child" {
-    $var: i32 status <- run_isolated_child(sandbox_profile_read_write_only(), ($fn() -> void { c_getpid(); }));
+    $var: i32 status <- run_isolated_child(sandbox_profile_read_write_only(), $lambda: c_getpid());
     assert_eq(status, 128 + 31);                      # SIGSYS
 }
 

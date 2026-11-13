@@ -74,7 +74,7 @@ $struct: LuFactorResult { Mat[float64] lu; $arr[i32] piv; }
 $struct: CosSinResult { (Mat[float64], Mat[float64]) u; Mat[float64] theta; (Mat[float64], Mat[float64]) vdh; }
 $struct: SuperLU {
     u64 nnz; (u64, u64) shape; Mat[float64] L; Mat[float64] U; $arr[i32] perm_r; $arr[i32] perm_c;
-    $mtd: "solve"($self_ref, &Vec[float64] rhs, str trans <- "N") -> Vec[float64];
+    $mtd: "solve"(&Vec[float64] rhs, str trans <- "N") -> Vec[float64];
 }
 
 $cls: "LinearSystemSolvers" {
@@ -232,10 +232,10 @@ $cls: "InterpolativeDecomp" {
 $cls: "LinearOperator" {
     (u64, u64) shape; NdDType dtype;
     $mtd: "aslinearoperator"(const &Any A) -> LinearOperator;
-    $mtd: "matvec"($self_ref, &Vec[float64] x) -> Vec[float64];
-    $mtd: "rmatvec"($self_ref, &Vec[float64] x) -> Vec[float64];
-    $mtd: "matmat"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "adjoint"($self_ref) -> LinearOperator;
+    $mtd: "matvec"(&Vec[float64] x) -> Vec[float64];
+    $mtd: "rmatvec"(&Vec[float64] x) -> Vec[float64];
+    $mtd: "matmat"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "adjoint"() -> LinearOperator;
 }
 
 $cls: "SparseLinalgSolvers" {
@@ -615,7 +615,7 @@ $struct: AmgHierarchy {
     u32 levels;
     float64 operator_complexity;   # sum nnz(A_l) / nnz(A_0)
     float64 grid_complexity;
-    $fn:"as_operator"($self_ref) -> LinearOperator;
+    $fn:"as_operator"() -> LinearOperator;
 }
 ```
 
@@ -698,7 +698,8 @@ $pl: ($name <- "preconditioned_krylov_pl"; $threading <- SIME; $pipelining <- se
 $fn: "solve_preconditioned_krylov_pipeline"(&SparseMat[float64] A, &Vec[float64] b) -> Result[Vec[float64], DecompositionError] {
     $var: LinearOperator M <- PreconditionerFactory::build(A, &PreconditionerSpec {})?;
     $var: KrylovOptions o <- KrylovOptions { rtol: 1e-10, restart: 30u, M: Some(M) };
-    $var: (Vec[float64], KrylovInfo) r <- SparseLinalgSolversEx::gmres_ex(&SparseLinalgSolvers::aslinearoperator(A), b, &o).map_err(fn(LinAlgErrorKind e) -> DecompositionError { $ret DecompositionError::ERR_DECOMP_PRECONDITIONER_BREAKDOWN; })?;
+    $var: auto lam_1 <- $lambda(LinAlgErrorKind e): DecompositionError::ERR_DECOMP_PRECONDITIONER_BREAKDOWN;
+    $var: (Vec[float64], KrylovInfo) r <- SparseLinalgSolversEx::gmres_ex(&SparseLinalgSolvers::aslinearoperator(A), b, &o).map_err(lam_1)?;
     $ret Ok(r.0);
 }
 ```

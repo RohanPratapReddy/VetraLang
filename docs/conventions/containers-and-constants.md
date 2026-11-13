@@ -14,7 +14,7 @@
   - [1.2 Contextual Static & Immutable Qualifiers (`$static`)](#12-contextual-static--immutable-qualifiers-static)
   - [1.3 Scoped Constant Enumerations & Bitflags (`$enum`)](#13-scoped-constant-enumerations--bitflags-enum)
   - [1.4 Immutable Constant Containers & Collections](#14-immutable-constant-containers--collections)
-  - [1.5 Compile-Time Evaluation (`$comptime` & `$eval`)](#15-compile-time-evaluation-comptime--eval)
+  - [1.5 Compile-Time Evaluation (`$comptime` & `$cmplreval`)](#15-compile-time-evaluation-comptime--cmplreval)
   - [1.6 Constant-Expression Rules, Evaluation Order & Diagnostics](#16-constant-expression-rules-evaluation-order--diagnostics)
   - [1.7 Constant Forms Across Languages](#17-constant-forms-across-languages)
 - [2. LITERAL CONSTANTS, BOOLEAN DTYPE, TYPE SUFFIXES & ESCAPE SEQUENCES](#2-literal-constants-boolean-dtype-type-suffixes--escape-sequences)
@@ -128,7 +128,7 @@ The **`$static`** keyword governs immutability and storage duration according to
 | **Local / Module Variable** | `$static $var: <T> name <- val;` | **Strictly Immutable** after initialization; lives for the entire program lifetime (static storage duration) | `.rodata` / `$vmem.$tier0_cache` |
 | **Class Attribute (Read-Only)** | `$static $const $attr: name: T = val;` | Shared across all instances; immutable | `.rodata` |
 | **Class Attribute (Shared State)** | `$static $attr: name: T = val;` | Shared globally across all class instances; mutable via Class namespace | `$vmem.$tier0_cache` / `$tier2_dram` |
-| **Class Method (Static)** | `$static $method: "fn"(...) -> R` | No `$ins` / `$cslf` instance pointer; invoked directly via `ClassName.fn(...)` | `.text` / L1 I-cache |
+| **Class Method (Static)** | `$static $method: "fn"(...) -> R` | No `$cslf` instance reference; invoked directly via `ClassName.fn(...)` | `.text` / L1 I-cache |
 
 ```vetra
 $cls: ($name <- "HardwareCalibrator") {
@@ -193,7 +193,7 @@ $const: $set[string] TRUSTED_LOOPBACK <- { "localhost", "127.0.0.1", "::1" };
 $const: Arr[float32:4] IDENTITY_SCALE <- [1.0, 1.0, 1.0, 1.0];
 ```
 
-## 1.5 Compile-Time Evaluation (`$comptime` & `$eval`)
+## 1.5 Compile-Time Evaluation (`$comptime` & `$cmplreval`)
 - Pure expressions depending solely on `$const`, `$enum`, literals, or `@inline(always)` pure functions are folded at AST/IR level during compilation (`$comptime`), eliminating runtime branches, loops, and allocations.
 - Compile-time assertions fail the build before object code emission if invariants break.
 
@@ -204,7 +204,7 @@ $comptime $fn:"pow2_ceil"(u32 x) -> u32 {
     $ret p;
 }
 
-$const: u32 RING_CAPACITY <- $eval pow2_ceil(1000);   # Resolved at compile time to 1024
+$const: u32 RING_CAPACITY <- $cmplreval pow2_ceil(1000);   # Resolved at compile time to 1024
 ```
 
 ## 1.6 Constant-Expression Rules, Evaluation Order & Diagnostics
@@ -213,20 +213,20 @@ A *constant expression* is evaluated by the compiler (`$comptime`) and its value
 
 | Rule | Statement |
 | :--- | :--- |
-| Permitted operands | literals; other `$const`/`$static $const` bindings; `$enum` members; `$sizeof(T)` / `$alignof(T)`; `$eval` calls of `$comptime $fn` and `@inline(always)` pure functions; `@cfg` predicates; arithmetic, bitwise, comparison, shift, `?:`-style `if` expressions, indexing and field access on constant aggregates |
+| Permitted operands | literals; other `$const`/`$static $const` bindings; `$enum` members; `$sizeof(T)` / `$alignof(T)`; `$cmplreval` calls of `$comptime $fn` and `@inline(always)` pure functions; `@cfg` predicates; arithmetic, bitwise, comparison, shift, `?:`-style `if` expressions, indexing and field access on constant aggregates |
 | Forbidden operands | `$var`/mutable globals, `$atomic`, `$reg`/`$buf` hardware state, any `$io`/`$sys` call, allocation (`alloc`, `$vmem` allocation, growable `$list`/`$dict` construction other than a constant literal), `$async`/`await`, `$ptr` arithmetic on non-constant addresses, floating-point operations whose result depends on the runtime `$fenv` rounding mode |
 | Evaluation order | binding order in the source does **not** matter inside one module: constants form a dependency DAG evaluated topologically; a cycle is a compile error (`ERR_CONST_CYCLE`, listing the cycle) |
 | Type | the declared type is mandatory (`$const: <type> NAME`), the initializer must be exactly representable in it: a literal outside the range of the type is rejected (`ERR_CONST_OVERFLOW`); a float literal is rounded to nearest-even (IEEE-754 `roundTiesToEven`) into the destination width, never silently narrowed from a wider typed constant (use an explicit cast) |
 | Integer arithmetic | exact in the destination width: signed/unsigned overflow in a constant expression is a compile error, never wraparound (use `wrapping_*` / `checked_*` policy functions of the overflow-policy matrix in [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 2.5 for explicit behaviour) |
 | Floating arithmetic | evaluated with the **target's** IEEE-754 semantics in round-to-nearest-even and without FMA contraction, so a folded constant is bit-identical to the same expression run at run time under `$fenv: ($round <- FE_TONEAREST)` |
 | Division | `/` is true division and `//` floor division (Section 2.4 of the notations reference); `//` or `%` by constant integer zero is `ERR_CONST_DIV_ZERO`; floating division by zero folds to `inf`/`nan` per IEEE |
-| Step budget | `$comptime`/`$eval` evaluation is bounded by a step budget (default `1_000_000` abstract-machine steps, `64 MiB` of compile-time heap, recursion depth `1024`); exceeding it is `ERR_CONST_STEP_LIMIT`; the budget is raised per build profile (`realtime` and `size_opt` keep the default) |
+| Step budget | `$comptime`/`$cmplreval` evaluation is bounded by a step budget (default `1_000_000` abstract-machine steps, `64 MiB` of compile-time heap, recursion depth `1024`); exceeding it is `ERR_CONST_STEP_LIMIT`; the budget is raised per build profile (`realtime` and `size_opt` keep the default) |
 | Purity | `$comptime $fn` bodies may use `$var` locals, loops and recursion but no side effects; the evaluator is the same as the run-time semantics (one semantic definition, two executors), so constant folding can never change observable behaviour |
 | Determinism | results never depend on the host that compiles (host `float` is emulated in soft-float when the target semantics differ, so cross-compiles are reproducible) |
 
 > **PENDING CONVENTION (R2-A2-13)**: the diagnostics named above (`ERR_CONST_CYCLE`, `ERR_CONST_OVERFLOW`, `ERR_CONST_DIV_ZERO`, `ERR_CONST_STEP_LIMIT`, `ERR_CONST_NOT_CONSTANT` for a forbidden operand, `ERR_CONST_MUTATION` for write/mutable-borrow of a `$const`) have no numeric registry slot yet. They are symbolic names only; the proposal is one error enum with its own `@error_band` in a free compile-time sub-slot allocated by the registry owner. The existing sentinel codes (`E1042` implicit narrowing, `E1000`-range type mismatch) apply in the meantime.
 
-**Dependency example (order independence, step budget, `$eval`).**
+**Dependency example (order independence, step budget, `$cmplreval`).**
 
 ```vetra
 $const: u32 FRAME_BYTES   <- TILE_SIZE * $sizeof(float32);          # uses TILE_SIZE declared later in the file
@@ -243,10 +243,10 @@ $comptime $fn:"crc32_table_entry"(u32 n) -> u32 {
 }
 
 # 256-entry table computed at build time, stored in .rodata (1 KiB), zero start-up cost
-$const: Arr[u32:256] CRC32_TABLE <- $eval $arr_from_fn(256, crc32_table_entry);
+$const: Arr[u32:256] CRC32_TABLE <- $cmplreval $arr_from_fn(256, crc32_table_entry);
 ```
 
-> **PENDING CONVENTION (R2-A2-14)**: `$arr_from_fn(n, f)` (build a constant array from a `$comptime` function) is a proposed `$eval`-time helper; the conventions define `$eval` for scalar results only.
+> **PENDING CONVENTION (R2-A2-14)**: `$arr_from_fn(n, f)` (build a constant array from a `$comptime` function) is a proposed `$cmplreval`-time helper; the conventions define `$cmplreval` for scalar results only.
 
 ## 1.7 Constant Forms Across Languages
 
@@ -255,7 +255,7 @@ $const: Arr[u32:256] CRC32_TABLE <- $eval $arr_from_fn(256, crc32_table_entry);
 | immutable named value, folded | `$const: T N <- e` | `constexpr T N = e;` (C23), `enum { N = e }`, `#define N e` | `constexpr T N = e;` | `static final T N = e;` (compile-time constant for primitives/`String`) | `N: Final = e` (convention only) | `const N: T = e;` |
 | must be evaluated at compile time or fail | `$const` (always) | `constexpr` | `consteval` function / `constinit` var | n/a | n/a | `const { ... }` block, `const fn` call in const context |
 | function usable at compile and run time | `$comptime $fn` / `@inline(always)` pure | `constexpr` function (C23 is variables only) | `constexpr` function | n/a | n/a | `const fn` |
-| call forced at compile time | `$eval f(x)` | n/a | `consteval` / `std::integral_constant<...>` | n/a | n/a | `const { f(x) }` |
+| call forced at compile time | `$cmplreval f(x)` | n/a | `consteval` / `std::integral_constant<...>` | n/a | n/a | `const { f(x) }` |
 | single fixed address | `$static $var` | `static` object | `static` / `inline` variable | `static` field | module attribute | `static` (and `static mut`: not provided) |
 | compile-time assertion | `$comptime` + `assert` on constants (fails the build) | `static_assert` | `static_assert` | n/a (annotation processors) | n/a | `const { assert!(..) }` |
 | read-only table | `$const: Arr[...]` -> `.rodata` | `static const T t[] = {...}` | `constexpr std::array` | `static final int[]` (mutable contents!) | `tuple`, `frozenset` | `static T: [U; N]` |
@@ -652,7 +652,7 @@ Every storage, structural, concurrent, memory, functional, isolation, and differ
 | **3** | **Built-In Dynamic & Node Collections** | `$list`, `$tuple`, `$dict`, `$set` (bitset/hash), `$ll` / `$linked_list` (64B unrolled chunks), `$queue`, `$tree`, `$ht` / `$hash_table`, `$counter` | Dynamic slice / inline struct / Robin Hood SIMD table / clocked reg | `$tier2_dram` / `$tier0_cache` | Borrow-checked / Atomic `$queue` |
 | **4** | **Standard Collections (`$std::collections` / `$std::graphics`)** | `Vector[T]`, `SmallVec[T,N]`, `Deque[T]`, `HashMap[K,V]`, `BTreeMap[K,V]`, `HashSet[T]`, `BTreeSet[T]`, `BinaryHeap[T]` (4-ary), `ConcurrentHashMap[K,V]`, `LockFreeQueue[T]`, `RingBuffer[T]`, `MpmcRingBuffer[T]`, `BloomFilter`, `FrameBufferHdr`, `BvhTree`, `PacketMbvh8`, `IndexedMesh` | SwissTable 16B SIMD / 64B B-Tree nodes / Michael-Scott / Vyukov ring / SAH BVH slab & RGBA16F framebuffer | `$tier2_dram` / `$tier1_vram` | `Concurrent*` / `LockFree*` / `Ring*` are wait/lock-free |
 | **5** | **Concurrency, Routines & Pipeline Containers** | `$routine_frame`, `$micro_frame`, `$nano_reg_ctx`, `MicroFrameSlabArena`, `$chan[T]`, `UnbufferedChannel`/`UnbufferedRendezvousChan`, `BoundedChannel`/`BoundedMpmcChanRing`, `PriorityChannel`/`PriorityTieredChan`, `$chan_ring`/`LockFreeChannelRing`, `$deque[work_steal]`/`ChaseLevWorkStealingDeque`, `$worker_pool`/`HyperthreadWorkerPool`, `$latch`/`StageLatchBuffer`, `$rob`/`SuperscalarReorderBuffer`, `BulkTaskScatterBuffer`, `SelectMultiplexer`, `RoutineWaitGroup` | Split stack / 128B `$struct` slab / Vyukov seq ring / Chase-Lev circular array / clocked double-latch / circular ROB | `$tier0_cache` / `$tier1_vram` / `$tier2_dram` | Wait-free / Lock-free CAS / Single-owner |
-| **6** | **Memory, Allocators, Smart Ptrs & Ownership** | `$vmem` (6 tiers), `$page`, `$vpage`, `$tny-ptr`, `ArenaAllocator`, `SlabAllocator`, `BuddyAllocator`, `PoolAllocator`, `StackAllocator`, `Unique<T>`, `Shared<T>`, `Weak<T>`, `Pinned<T>`, `$atomic[T]`/`AtomicU64`/`AtomicBool`, `$own`, `$ref`, `$mut_ref` | Arena / slab free-list / power-of-2 buddy / atomic RC block / MMU page table | `$tier0_cache`–`$tier5_storage` | `Shared` & `$atomic` lock-free; `$own`/`$mut_ref` exclusive |
+| **6** | **Memory, Allocators, Smart Ptrs & Ownership** | `$vmem` (6 tiers), `$page`, `$vpage`, `$tny-ptr`, `ArenaAllocator`, `SlabAllocator`, `BuddyAllocator`, `PoolAllocator`, `StackAllocator`, `Unique[T]`, `Shared[T]`, `Weak[T]`, `Pinned[T]`, `$atomic[T]`/`AtomicU64`/`AtomicBool`, `$own`, `$ref`, `$mut_ref` | Arena / slab free-list / power-of-2 buddy / atomic RC block / MMU page table | `$tier0_cache`–`$tier5_storage` | `Shared` & `$atomic` lock-free; `$own`/`$mut_ref` exclusive |
 | **7** | **Composite, Algebraic, Decorator & System Containers** | `$struct`, `$cls`/`$obj`, `$pl`, `$stmac`, `$dec` (`ContainerWrapperSpec`, `ContainerBehaviorWrapper`), `Result[T,E]`, `Option[T]`, `Promise[T]`, `$pu`/`$mem`/`$store`, `$lib::virt::container` (`ContainerConfig`, `NamespaceMask`, `MountEntry`, `UidMapping`, cgroups, enclaves) | Aligned record / tagged union / AST wrapper / OS kernel namespace | Stack / `$vmem` / Kernel | Per-type borrow / OS isolation |
 | **8** | **Parametric Differentiable Training Containers (`$std::dl`)** | `$param` / `PARAM[T:d...]`, `$pbuf` / `PBUF[T:d...]`, `$preg` / `PREG[T:d...]`, `$plist` / `PLIST[T]`, `$pdict` / `PDICT[K,T]`, `$pshard` / `PSHARD[mesh:T:d...]`, `$pslice` / `PSLICE[T:idx]`, `$parray` / `PARRAY[T:steps:d...]`, `$ppl` / `$parampipeline` / `PARAMPPL[stages:sched:mb]` | Autograd tape leaves / persistent buffers / `$tier0_cache`+`$tier1_vram` SRAM grad & moment slots / trackable lists & dicts / sharded `DTensor` / `IndexedSlices` / loop `TensorArray` / static-coerced differentiable model pipeline | `$tier1_vram` / `$tier0_cache` / `$tier2_dram` | Exclusive `$param`/`$preg` grad-tape tracked; Collective/Sharded sync on `$pshard`; `$ppl` forces all non-parametric containers `$static` so zero gradients cut off |
 
@@ -808,9 +808,12 @@ $ppl: ($name <- "decoder_moe_ppl"; $deps <- [$std::dl, $std::flowchart]) {
 Arr[int32:4] vec_a <- [10, 20, 30, 40];
 Arr[int32:4] psum  <- +++ vec_a;     # [10, 30, 60, 100]
 Arr[bool:8]  flags <- [true, false, true, false, true, true, false, false];
-Arr[float32:4, 4] mat4x4;            # 2D matrix
-Arr[uint8:3, 1080, 1920] frame_rgb;  # 3D image tensor
+Arr[float32:4, 4] mat4x4;            # 2D matrix, zero-fill (same as [[0.0; 4]; 4])
+Arr[uint8:3, 1080, 1920] frame_rgb;  # 3D image tensor, zero-fill
+Arr[uint8:64] key_block <- [0u8; 64];   # repeat literal [value; N]: the canonical way to define an array at its declaration
 ```
+
+- **Array literals (R3-3, normative)**: `[value; N]` is the canonical declaration-time initialiser (`N` a `$comptime` integer constant; `value` copied `N` times for `Copy` types, produced once per slot by a `$fn` / `$lambda` for non-`Copy` types; `N = 0` allowed; bounded by the target's maximum object size) and `[a, b, c]` is the element list. A bare declaration is the zero-fill repeat. Full rules: [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Section 6.7. In a `$const` the same literals are evaluated at compile time (`$const: Arr[u8:256] ZERO_PAGE <- [0u8; 256];`).
 
 ## 7.2 Inline Stack-to-Heap `SmallVec[T, N]`
 Stores up to `N` elements inline (`$arr[T, N]: inline_buffer`) on the stack with `0` heap allocations, transparently promoting to `$vmem.$tier2_dram` only if length exceeds `N`.
@@ -838,10 +841,10 @@ All tensor containers interoperate natively with the [Tensor Engine](../engines/
 
 ## 7.6 First-Class Mathematical Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
 The language core directly defines four algebraic containers detailed in [`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md):
-- **Vector Container (`$vec<T, N>` / `$vec<T>`)**: Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot product `*@`, cross product `%*`, dyadic outer product `@@`, Hadamard `@*`, Euclidean/Frobenius norms, and prefix scans `+++`.
-- **Matrix Container (`$mat<T, R, C>` / `$mat<T>`)**: Rank-2 algebraic matrix with strided layout; supports matrix multiplication `@`, Hadamard `@*`, Frobenius inner product `*@`, Kronecker `@@`, matrix power `**`, matrix exponential `$expm`, and eigensolvers `$eigval`/`$eigvec`.
-- **Tensor Container (`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`)**: Rank-$N$ tensor supporting zero-copy strided views, batch `@`, broadcasting `@*`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
-- **Polynomial Container (`$poly<T, Deg>` / `$poly<T>`)**: Dual-basis algebraic polynomial container backed by coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots` via companion matrix `$companion`, and matrix functional calculus $P(A)$.
+- **Vector Container (`$vec[T, N]` / `$vec[T]`)**: Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot product `*@`, cross product `%*`, dyadic outer product `@@`, Hadamard `@*`, Euclidean/Frobenius norms, and prefix scans `+++`.
+- **Matrix Container (`$mat[T, R, C]` / `$mat[T]`)**: Rank-2 algebraic matrix with strided layout; supports matrix multiplication `@`, Hadamard `@*`, Frobenius inner product `*@`, Kronecker `@@`, matrix power `**`, matrix exponential `$expm`, and eigensolvers `$eigval`/`$eigvec`.
+- **Tensor Container (`$tensor[T, [Dims...]]` / `$tensor[T, Rank]`)**: Rank-$N$ tensor supporting zero-copy strided views, batch `@`, broadcasting `@*`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
+- **Polynomial Container (`$poly[T, Deg]` / `$poly[T]`)**: Dual-basis algebraic polynomial container backed by coefficient vector `$vec[T, Deg+1]`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots` via companion matrix `$companion`, and matrix functional calculus $P(A)$.
 
 ---
 
@@ -1067,10 +1070,10 @@ The sum is `10000 * 9999 / 2 = 49,995,000`; with `cap: 64` the producer parks ab
 
 | Operation | Signature | Time | Exec class | Failure |
 | :--- | :--- | :---: | :---: | :--- |
-| `alloc` | `($self_ref, usize size, usize align) -> Result[*u8, ERR_COL_104]` | `O(1)` (arena/slab/pool/stack), `O(log N)` (buddy) | inline; refilling a chunk from `$vmem` is ASYNC | out of memory / limit -> `ERR_COL_104` |
+| `alloc` | `(usize size, usize align) -> Result[*u8, ERR_COL_104]` | `O(1)` (arena/slab/pool/stack), `O(log N)` (buddy) | inline; refilling a chunk from `$vmem` is ASYNC | out of memory / limit -> `ERR_COL_104` |
 | `alloc_zeroed` | same | + `O(size)` (skipped for fresh zero pages) | inline | as above |
-| `dealloc` | `($self_ref, *u8 p, usize size, usize align)` | `O(1)` / `O(log N)` coalesce | inline | double free / foreign pointer is a `$panic` in `$dev`, UB-free trap in `$release` (`$ubsan`) |
-| `realloc` | `($self_ref, *u8 p, usize old, usize new, usize align) -> Result[*u8, ERR_COL_104]` | `O(old)` copy worst case; in place when the block can grow | inline | as above |
+| `dealloc` | `(*u8 p, usize size, usize align)` | `O(1)` / `O(log N)` coalesce | inline | double free / foreign pointer is a `$panic` in `$dev`, UB-free trap in `$release` (`$ubsan`) |
+| `realloc` | `(*u8 p, usize old, usize new, usize align) -> Result[*u8, ERR_COL_104]` | `O(old)` copy worst case; in place when the block can grow | inline | as above |
 | `reset` (arena) / `release_to(marker)` (stack) | `() -> $void` / `(Marker)` | `O(1)` | inline | invalid marker -> `$panic` |
 | `usage` | `() -> AllocStats { used, peak, chunks }` | `O(1)` | inline | none |
 
@@ -1145,7 +1148,7 @@ $test: "slab_reuses_freed_slots" {
 
 ## 11.1 Composite Code & Behavioral Containers
 - **`$struct`**: Aligned memory record, hardware register layout, resource descriptor, OR individual state-machine state (`$struct: $state_*`). Supports direct field access, bracket lookup `s["k"]`, metadata reflection (`s.$keys`, `s.$dtypes`), tuple/dict unpacking (`(*vals) = s;`, `{*kvs} = s;`), and inline `.add`/`.chg`/`.rm`.
-- **`$cls` / `$obj`**: Object-oriented container composed of structs + methods (`$attr`, `$mtd`/`$method`, `$init`, `$ins` / `$cslf`, `$super`, `$pcls`, `$chcls`, `$idep`, `$iht`), plus `$build` meta-builders and `$assign` initializers.
+- **`$cls` / `$obj`**: Object-oriented container composed of structs + methods (`$attr`, `$mtd`/`$method`, `$init`, `$cslf`, `$super`, `$pcls`, `$chcls`, `$idep`, `$iht`), plus `$build` meta-builders and `$assign` initializers.
 - **`$pl` / `$pipeline` (Pipeline Container)**: Holds serial (`|>`) or parallel superscalar (`||>`) computation stages, `$latch` boundaries, and `$rob` commit queues. For complicated, branching, cyclic, fault-tolerant, and runtime-switchable topologies—or entire executable programs written graphically—`$pl` / `$pipeline` declares **`$std::flowchart`** (`$deps <- [$std::flowchart]`) as its foundational dependency, compiling `$flowchart` graphs (with inbuilt `$if`/`$for`/`$while`/`$switch`/`$jump`/`$try` and passed-in containers, classes, functions, routines, and `$stmac` state machines) directly into runnable `$pl` / `$pipeline` containers.
 - **`$ppl` / `$parampipeline` (Parametric Differentiable Pipeline Container — `$std::dl`)**: Differentiable counterpart to `$pl` built for LLMs, Transformers, Mixture-of-Experts (`MoE`), Mamba/SSM, Diffusion DiTs, and GPipe/1F1B pipeline-parallel training (`$deps <- [$std::dl, $std::flowchart]`). Unlike `$pl`, **`$ppl` forces every non-parametric container inside or passed into it to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`, `E6002`), ensuring zero graph breaks or gradient cut-offs across forward and reverse-mode VJP passes.
 - **`$flowchart` (Executable Flowchart Container — `$std::flowchart`)**: Self-contained executable graph program supporting both 100% isolated Mermaid v11 syntax (`$mermaid`) and collision-free native operators (`->>`, `-?[guard]->>`, `-!>`, `<<-`, `++>>`, `>>++`) that compiles and materializes into either a runnable `$pl` / `$pipeline` container OR a differentiable **`$ppl` / `$parampipeline`** container (`FlowchartMode::ParamPipeline`).
@@ -1221,7 +1224,7 @@ at $env:$path::$default <- "std.decorators" get { "dec_from_container" }
 $dec: "BoundedTelemetryQueue"(uint64 max_len <- 2048, bool drop_on_full <- true) for [Container] {
     $var: bool saturated <- false;
     $wrap_container: { $capacity <- max_len; $thread_safe <- true; }
-    $on_push(item):  { if ($self.len >= max_len && drop_on_full) { saturated = true; $ret Skip; } }
+    $on_push(item):  { if ($cslf.len >= max_len && drop_on_full) { saturated = true; $ret Skip; } }
 }
 
 # Stacking $@ decorators bottom-up on container declarations
@@ -1435,14 +1438,14 @@ $pl: ($name <- "container_compaction_pipeline"; $threading <- SIME; $pipelining 
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Compile-time constant | `$const` | `constexpr` (C23) / `#define` | `constexpr` | `typing.Final` (no enforcement) | `const` | `static final` (primitives/String) |
 | Static storage binding | `$static` | `static` | `static` / `constinit` | module global | `static` / `static mut` | `static` |
-| Compile-time evaluation | `$comptime` / `$eval` | constant expr | `consteval` / `if consteval` | None | `const fn` / `const { }` | None |
+| Compile-time evaluation | `$comptime` / `$cmplreval` | constant expr | `consteval` / `if consteval` | None | `const fn` / `const { }` | None |
 | Scoped enumeration | `$enum: E : uint8` | `enum` (unscoped; C23 fixed underlying type `enum E : uint8_t`) | `enum class E : uint8_t` | `enum.Enum` / `IntEnum` | `enum E` (`#[repr(u8)]`) | `enum E` |
 | Bit-flag enumeration | flag `$enum` with `\|` `&` `^` `~` | `enum` + macros | `enum class` + operators / `std::bitset` | `enum.Flag` / `IntFlag` | `bitflags!` | `EnumSet<E>` |
 | Numeric literal separators | `_` (e.g., `1_000_000`) | `'` (C23) | `'` | `_` | `_` | `_` |
 | Integer limits | `T::MAX`, `INT32_MAX` | `INT_MAX`, `<stdint.h>` | `std::numeric_limits<T>::max()` | `sys.maxsize`, unbounded `int` | `i32::MAX` | `Integer.MAX_VALUE` |
 | Float limits | `T::EPSILON`, `DBL_EPSILON` | `DBL_EPSILON` | `std::numeric_limits<double>::epsilon()` | `sys.float_info.epsilon` | `f64::EPSILON` | `Math.ulp(1.0)` |
 | Math constants | `pi`, `e`, `tau`, `$std::math::*` | `M_PI` (POSIX) | `std::numbers::pi` | `math.pi` | `std::f64::consts::PI` | `Math.PI` |
-| Compile-time array/table | `$const: Arr[...]` + `$eval` | `constexpr` array | `constexpr std::array` | none | `const [T; N]` | none |
+| Compile-time array/table | `$const: Arr[...]` + `$cmplreval`; repeat literal `[v; N]` / `[a, b, c]` | `constexpr` array / `{0}` | `constexpr std::array` | none | `const [T; N]` / `[v; N]` | none |
 | Static initialization order | module DAG order, no fiasco | undefined across TUs | static-init-order fiasco | import order | lazy (`LazyLock`) | class-init order |
 | Hardware register constants | `$reg`, ISA register names | `<intrin.h>`, inline asm | same | `ctypes`/`cffi` | `core::arch`, `volatile` | JNI |
 | Container families | Section 5.1 matrix | arrays, `struct` | STL | built-ins + `collections` | `std::collections` | `java.util` |
@@ -1450,7 +1453,7 @@ $pl: ($name <- "container_compaction_pipeline"; $threading <- SIME; $pipelining 
 ## 14.2 Edge Cases & Evaluation Guarantees
 1. **`$const` vs. `$static` addressability**: `$const` values are folded at compile time and inlined at use sites (no guaranteed unique memory address; `&CONST` may yield different addresses at different sites); `$static` bindings occupy a single fixed slot in `$vmem` (`.rodata` or `.data`) and always have a stable address. Take the address of a `$static`, never of a `$const`, when identity matters.
 2. **Literal range & suffix overflow**: assigning an integer literal outside the target bit-width (e.g., `256` to `uint8`) is a compile-time error (`ERR_CONST_OVERFLOW`, `E1000`-range type class); there is never silent wraparound in a constant expression.
-3. **`$comptime` resource limits**: compile-time loops/recursion inside `$comptime` / `$eval` are bounded by the compiler's step budget (Section 1.6) to prevent non-terminating compilation (`ERR_CONST_STEP_LIMIT`).
+3. **`$comptime` resource limits**: compile-time loops/recursion inside `$comptime` / `$cmplreval` are bounded by the compiler's step budget (Section 1.6) to prevent non-terminating compilation (`ERR_CONST_STEP_LIMIT`).
 4. **Duplicate `$enum` discriminants**: explicit discriminants in `$enum` must be unique unless the enum is explicitly tagged as an alias/flag mask; an enum whose explicit value does not fit its declared underlying type (`$enum: E : uint8 { A = 256 }`) is an overflow error; an error enum additionally obeys its `@error_band` (out-of-band value = `E1102`).
 5. **Constant-time crypto constants**: secrets tagged `$const_time` must never be folded into branch-predictable jump tables or leaked into error messages.
 6. **Flag-enum algebra**: `A | B`, `A & B`, `A ^ B` are defined only between members of the same flag enum and yield the enum type; `~A` is the complement **masked to the union of declared bits** (so `~HardwareFlags::NONE == 0x000F` for the example in Section 1.3, never `0xFFFF`); `Flags & mask == mask` tests containment; a value with undeclared bits can only be built through the explicit unchecked constructor and is rejected by `from_bits` (`Option` result).
@@ -1476,7 +1479,7 @@ $test: "flag_enum_algebra" {
 }
 
 $test: "const_table_and_limits" {
-    assert_eq(RING_CAPACITY, 1024u32);                                  # $eval pow2_ceil(1000)
+    assert_eq(RING_CAPACITY, 1024u32);                                  # $cmplreval pow2_ceil(1000)
     assert_eq(CRC32_TABLE[1], 0x77073096u32);                           # first nonzero entry of the standard CRC-32 table
     assert_eq(CRC32_TABLE[255], 0x2D02EF8Du32);
 }

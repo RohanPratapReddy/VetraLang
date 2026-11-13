@@ -149,8 +149,8 @@ $class: "ZstdCodec" {
     $fn:"new"(CompressionConfig config) -> ZstdCodec;
     $fn:"compress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result[u64, CompressError];
     $fn:"decompress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result[u64, CompressError];
-    $fn:"train_dictionary"($list<&$buf[u8]> samples, u64 dict_size) -> Result[$buf[u8], CompressError];
-    $fn:"train_dictionary_cover"($list<&$buf[u8]> samples, u64 dict_size, ZstdCoverParams params) -> Result[$buf[u8], CompressError];   # COVER / fastCover algorithm
+    $fn:"train_dictionary"($list[&$buf[u8]] samples, u64 dict_size) -> Result[$buf[u8], CompressError];
+    $fn:"train_dictionary_cover"($list[&$buf[u8]] samples, u64 dict_size, ZstdCoverParams params) -> Result[$buf[u8], CompressError];   # COVER / fastCover algorithm
     $fn:"set_param"(ZstdParam p, i32 value) -> Result[void, CompressError];
     $fn:"frame_content_size"(&$buf[u8] frame) -> Result[Option[u64], CompressError];        # reads the frame header only
     $fn:"frame_dict_id"(&$buf[u8] frame) -> Option[u32];
@@ -338,7 +338,7 @@ $class: "TarArchive" {
     $fn:"read_entry_data"(&mut $buf[u8] dst) -> $handle[Result[u64, AnyError]];
     $fn:"extract_all"(string destination_directory, ExtractFilter filter <- ExtractFilter::Data) -> $handle[Result[u64, AnyError]];
     $fn:"extract_entry"(&ArchiveEntry meta, string destination_directory, ExtractFilter filter <- ExtractFilter::Data) -> $handle[Result[void, AnyError]];
-    $fn:"list_entries"() -> $handle[Result[$list<ArchiveEntry>, AnyError]];                                   # reads headers, skips data (seekable source) or streams through it
+    $fn:"list_entries"() -> $handle[Result[$list[ArchiveEntry], AnyError]];                                   # reads headers, skips data (seekable source) or streams through it
     $fn:"finish"() -> $handle[Result[void, AnyError]];                                                        # two 512-byte zero blocks + pad to record size 10240
 }
 $enum: TarFormat : u8 { Ustar = 0, Gnu = 1, Pax = 2 }
@@ -354,7 +354,7 @@ $class: "ZipArchive" {
     $fn:"open_central_directory"(&$buf[u8] zip_bytes) -> Result[ZipArchive, CompressError];            # in-memory; locates EOCD by scanning back <= 65 557 bytes
     $fn:"open_file"(string path) -> $handle[Result[ZipArchive, AnyError]];                              # reads EOCD + central directory only (O(entries))
     $fn:"create"($std::io::Writer output, ZipMethod default_method <- ZipMethod::Deflate, i32 level <- 6) -> ZipArchive;
-    $fn:"list_entries"() -> $list<ArchiveEntry>;                                                        # central directory: no data read, COMPUTE
+    $fn:"list_entries"() -> $list[ArchiveEntry];                                                        # central directory: no data read, COMPUTE
     $fn:"entry_by_name"(string name) -> Option[ArchiveEntry];                                           # O(1) via name -> index map
     $fn:"extract_entry"(string name) -> Result[$buf[u8], CompressError];                                # in-memory source
     $fn:"extract_entry_to"(string name, $std::io::Writer sink, Option[string] password <- $none) -> $handle[Result[u64, AnyError]];
@@ -362,7 +362,7 @@ $class: "ZipArchive" {
     $fn:"add_file"(string name, &$buf[u8] content, Option[ZipMethod] method <- $none, Option[string] password <- $none) -> $handle[Result[void, AnyError]];
     $fn:"add_path"(string fs_path, Option[string] name <- $none, bool recursive <- true) -> $handle[Result[u64, AnyError]];
     $fn:"set_comment"(string comment) -> void;                                                          # <= 65 535 bytes
-    $fn:"test"() -> $handle[Result[$list<string>, AnyError]];                                           # CRC-verify every entry, return names of bad entries
+    $fn:"test"() -> $handle[Result[$list[string], AnyError]];                                           # CRC-verify every entry, return names of bad entries
     $fn:"close"() -> $handle[Result[void, AnyError]];                                                   # writes central directory + EOCD (+ Zip64 records)
 }
 ```

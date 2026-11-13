@@ -89,8 +89,8 @@ $struct: RetryPolicy {
     bool jitter;
     bool send_to_dlq_on_exhaustion;
     u64 max_delay_ms <- 3600000u64;                    # cap (1 h)
-    $list<string> retry_on;                            # error classes to retry; empty = all except non-retryable
-    $list<string> never_retry_on;                      # e.g. "ERR_VALIDATION"
+    $list[string] retry_on;                            # error classes to retry; empty = all except non-retryable
+    $list[string] never_retry_on;                      # e.g. "ERR_VALIDATION"
 }
 
 $enum: BackoffKind { Fixed, Exponential, ExponentialFullJitter, ExponentialDecorrelatedJitter }
@@ -110,7 +110,7 @@ $struct: TaskOptions {
     bool durable <- true;                              # enqueue returns after the broker's durability point
     u64 result_ttl_secs <- 86400u64;
     Option[string] trace_parent;                       # W3C traceparent propagated into the handler context
-    $map<string, string> headers;
+    $map[string, string] headers;
 }
 
 $struct: QueueStats { u64 ready; u64 delayed; u64 in_flight; u64 dlq; u64 enqueued_total; u64 acked_total; u64 retried_total; float64 oldest_ready_age_secs; }
@@ -119,19 +119,19 @@ $struct: DlqEntry { string dlq_msg_id; string task_id; string task_name; string 
 
 $class: "TaskQueue" {
     $fn:"connect"(QueueBrokerKind broker, string dsn) -> $handle[Result[TaskQueue, WorkersError]];
-    $fn:"enqueue_json"(&mut self, string queue_name, string task_name, string payload_json, u8 priority, RetryPolicy retry) -> $handle[Result[string, WorkersError]];     # returns task id
-    $fn:"enqueue_with"(&mut self, string queue_name, string task_name, string payload_json, &TaskOptions opts, &RetryPolicy retry) -> $handle[Result[TaskHandle, WorkersError]];
-    $fn:"enqueue_typed"[T](&mut self, string queue_name, string task_name, &T payload, &TaskOptions opts, &RetryPolicy retry) -> $handle[Result[TaskHandle, WorkersError]];   # serialises via $std::serde (JSON canonical form)
-    $fn:"chain_dag"(&mut self, $list<string> ordered_task_ids) -> $handle[Result[string, WorkersError]];
-    $fn:"chord_fanout_join"(&mut self, $list<string> parallel_ids, string callback_task_name) -> $handle[Result[string, WorkersError]];
-    $fn:"submit_canvas"(&mut self, &Canvas canvas) -> $handle[Result[TaskHandle, WorkersError]];                                                                         # Section 3
-    $fn:"revoke"(&mut self, &string task_id, bool terminate_running) -> $handle[Result[bool, WorkersError]];
-    $fn:"stats"(&self, string queue_name) -> $handle[Result[QueueStats, WorkersError]];
-    $fn:"list_dlq"(&self, string queue_name, u32 limit, Option[string] after) -> $handle[Result[$list<DlqEntry>, WorkersError]];
-    $fn:"replay_dlq_task"(&mut self, string dlq_msg_id) -> $handle[Result[void, WorkersError]];
-    $fn:"replay_dlq_all"(&mut self, string queue_name, Option[string] task_name) -> $handle[Result[u64, WorkersError]];
-    $fn:"purge"(&mut self, string queue_name) -> $handle[Result[u64, WorkersError]];
-    $fn:"close"(self) -> $handle[Result[void, WorkersError]];                                                   # drains in-flight acks, then closes
+    $fn:"enqueue_json"(string queue_name, string task_name, string payload_json, u8 priority, RetryPolicy retry) -> $handle[Result[string, WorkersError]];     # returns task id
+    $fn:"enqueue_with"(string queue_name, string task_name, string payload_json, &TaskOptions opts, &RetryPolicy retry) -> $handle[Result[TaskHandle, WorkersError]];
+    $fn:"enqueue_typed"[T](string queue_name, string task_name, &T payload, &TaskOptions opts, &RetryPolicy retry) -> $handle[Result[TaskHandle, WorkersError]];   # serialises via $std::serde (JSON canonical form)
+    $fn:"chain_dag"($list[string] ordered_task_ids) -> $handle[Result[string, WorkersError]];
+    $fn:"chord_fanout_join"($list[string] parallel_ids, string callback_task_name) -> $handle[Result[string, WorkersError]];
+    $fn:"submit_canvas"(&Canvas canvas) -> $handle[Result[TaskHandle, WorkersError]];                                                                         # Section 3
+    $fn:"revoke"(&string task_id, bool terminate_running) -> $handle[Result[bool, WorkersError]];
+    $fn:"stats"(string queue_name) -> $handle[Result[QueueStats, WorkersError]];
+    $fn:"list_dlq"(string queue_name, u32 limit, Option[string] after) -> $handle[Result[$list[DlqEntry], WorkersError]];
+    $fn:"replay_dlq_task"(string dlq_msg_id) -> $handle[Result[void, WorkersError]];
+    $fn:"replay_dlq_all"(string queue_name, Option[string] task_name) -> $handle[Result[u64, WorkersError]];
+    $fn:"purge"(string queue_name) -> $handle[Result[u64, WorkersError]];
+    $fn:"close"() -> $handle[Result[void, WorkersError]];                                                   # drains in-flight acks, then closes
 }
 
 $struct: RetryDecision { bool retry; u64 delay_ms; bool to_dlq; }
@@ -143,10 +143,10 @@ $fn:"retry_delay_ms"(&RetryPolicy p, BackoffKind kind, u8 attempt, u64 rng_state
 ```vetra
 $class: "TaskHandle" {
     $field: string task_id;
-    $fn:"status"(&self) -> $handle[Result[TaskStatus, WorkersError]];
-    $fn:"wait"(&self, Option[u64] timeout_ms) -> $handle[Result[string, WorkersError]];        # result JSON; ERR_WORKERS_TASK_TIMEOUT / TASK_REVOKED / RESULT_EXPIRED
-    $fn:"get_typed"[T](&self, Option[u64] timeout_ms) -> $handle[Result[T, WorkersError]];
-    $fn:"revoke"(&self, bool terminate_running) -> $handle[Result[bool, WorkersError]];
+    $fn:"status"() -> $handle[Result[TaskStatus, WorkersError]];
+    $fn:"wait"(Option[u64] timeout_ms) -> $handle[Result[string, WorkersError]];        # result JSON; ERR_WORKERS_TASK_TIMEOUT / TASK_REVOKED / RESULT_EXPIRED
+    $fn:"get_typed"[T](Option[u64] timeout_ms) -> $handle[Result[T, WorkersError]];
+    $fn:"revoke"(bool terminate_running) -> $handle[Result[bool, WorkersError]];
 }
 
 $enum: TaskStatus { Pending, Delayed, Started, Retrying, Succeeded, Failed, Revoked, MovedToDlq }
@@ -163,18 +163,18 @@ $enum: CanvasKind { Single, Chain, Group, Chord, Map, Starmap, Chunks }
 
 $struct: Canvas {
     CanvasKind kind;
-    $list<Signature> sigs;                 # members
+    $list[Signature] sigs;                 # members
     Option[Signature] callback;            # chord body
     u32 chunk_size <- 0u32;
 }
 
 $class: "CanvasBuilder" {
     $fn:"sig"(string task_name, string payload_json) -> Signature;
-    $fn:"chain"($list<Signature> sigs) -> Canvas;                       # s1 | s2 | s3: each result is appended to the next payload as "$prev"
-    $fn:"group"($list<Signature> sigs) -> Canvas;                       # parallel, results as an ordered array
-    $fn:"chord"($list<Signature> header, Signature body) -> Canvas;     # group, then body(results)
-    $fn:"map"(Signature task, $list<string> items_json) -> Canvas;
-    $fn:"chunks"(Signature task, $list<string> items_json, u32 chunk_size) -> Canvas;
+    $fn:"chain"($list[Signature] sigs) -> Canvas;                       # s1 | s2 | s3: each result is appended to the next payload as "$prev"
+    $fn:"group"($list[Signature] sigs) -> Canvas;                       # parallel, results as an ordered array
+    $fn:"chord"($list[Signature] header, Signature body) -> Canvas;     # group, then body(results)
+    $fn:"map"(Signature task, $list[string] items_json) -> Canvas;
+    $fn:"chunks"(Signature task, $list[string] items_json, u32 chunk_size) -> Canvas;
     $fn:"validate"(&Canvas c) -> Result[void, WorkersError];            # COMPUTE: cycle/empty/over-depth checks
 }
 ```
@@ -189,7 +189,7 @@ Semantics: a `chain` of `N` tasks stops at the first failure (remaining members 
 $struct: WorkerPoolConfig {
     u32 concurrency;                           # simultaneous handlers (default = cores * 4 for I/O-bound)
     u32 prefetch_per_worker <- 1u32;           # 1 = fair dispatch, >1 = throughput at the price of fairness
-    $list<string> queues;                      # consumed in priority order with weighted round-robin
+    $list[string] queues;                      # consumed in priority order with weighted round-robin
     u64 heartbeat_interval_ms <- 10000u64;
     u64 drain_timeout_ms <- 30000u64;
     u32 max_tasks_per_worker_before_recycle <- 0u32;   # 0 = never (memory-leak containment for FFI handlers)
@@ -197,23 +197,23 @@ $struct: WorkerPoolConfig {
 }
 
 $struct: TaskContext {
-    string task_id; string task_name; u32 attempt; Option[string] trace_parent; $map<string, string> headers;
-    $fn:"heartbeat"(&self, u64 extend_ms) -> $handle[Result[void, WorkersError]];
-    $fn:"is_cancelled"(&self) -> bool;                  # soft limit or revoke observed (wait-free load)
-    $fn:"progress"(&self, float64 fraction, string note) -> $handle[Result[void, WorkersError]];
+    string task_id; string task_name; u32 attempt; Option[string] trace_parent; $map[string, string] headers;
+    $fn:"heartbeat"(u64 extend_ms) -> $handle[Result[void, WorkersError]];
+    $fn:"is_cancelled"() -> bool;                  # soft limit or revoke observed (wait-free load)
+    $fn:"progress"(float64 fraction, string note) -> $handle[Result[void, WorkersError]];
 }
 
 $class: "WorkerPool" {
     $fn:"new"(&TaskQueue queue, u32 concurrency) -> WorkerPool;
     $fn:"with_config"(&TaskQueue queue, WorkerPoolConfig cfg) -> WorkerPool;
-    $fn:"register_handler"(&mut self, string task_name, $fn(string) -> Result[void, WorkersError] handler) -> void;
-    $fn:"register_handler_ctx"(&mut self, string task_name, $fn(&TaskContext, string) -> $handle[Result[string, WorkersError]] handler) -> void;
-    $fn:"run_until_shutdown"(&mut self, u64 drain_timeout_ms) -> $handle[Result[void, WorkersError]];
-    $fn:"shutdown"(&mut self) -> $handle[Result[void, WorkersError]];                                 # idempotent; same drain path as SIGTERM
-    $fn:"inspect"(&self) -> WorkerSnapshot;
+    $fn:"register_handler"(string task_name, $fn(string) -> Result[void, WorkersError] handler) -> void;
+    $fn:"register_handler_ctx"(string task_name, $fn(&TaskContext, string) -> $handle[Result[string, WorkersError]] handler) -> void;
+    $fn:"run_until_shutdown"(u64 drain_timeout_ms) -> $handle[Result[void, WorkersError]];
+    $fn:"shutdown"() -> $handle[Result[void, WorkersError]];                                 # idempotent; same drain path as SIGTERM
+    $fn:"inspect"() -> WorkerSnapshot;
 }
 
-$struct: WorkerSnapshot { u32 active; u32 idle; u64 processed; u64 failed; $list<string> running_task_ids; }
+$struct: WorkerSnapshot { u32 active; u32 idle; u64 processed; u64 failed; $list[string] running_task_ids; }
 ```
 
 **Failure semantics**: a handler returning `Err(e)` is retried per `RetryPolicy` (`TaskStatus::Retrying`); a panic is caught at the routine boundary and treated as `Err` with class `PANIC`; a worker crash (process death) leaves the task un-acked, so it reappears after `visibility_timeout_ms` (Redis `XAUTOCLAIM`, NATS `AckWait`, Postgres `locked_until`). `ack_late == false` acks before running (at-most-once) and is rejected together with `retry.max_retries > 0` (`ERR_WORKERS_TASK_SERIALIZATION_FAILED("ack_late=false with retries")`). Unknown task names are nacked to the DLQ immediately as `ERR_WORKERS_UNKNOWN_TASK(task_name)` (never retried).
@@ -269,7 +269,7 @@ $struct: WorkflowOptions {
     Option[u64] run_timeout_ms;
     RetryPolicy retry;                                   # whole-workflow retry (rare)
     Option[string] cron_schedule;                        # recurring workflow
-    $map<string, string> memo;
+    $map[string, string] memo;
 }
 
 $enum: WorkflowIdReusePolicy { AllowDuplicate, AllowDuplicateFailedOnly, RejectDuplicate, TerminateIfRunning }
@@ -278,29 +278,29 @@ $struct: WorkflowDescription { string workflow_id; string run_id; string state_n
 
 $class: "WorkflowClient" {
     $fn:"new"(&TaskQueue queue) -> WorkflowClient;
-    $fn:"start"(&mut self, string workflow_type, string input_json, &WorkflowOptions opts) -> $handle[Result[string, WorkersError]];     # returns run_id
-    $fn:"signal"(&mut self, &string workflow_id, string signal_name, string payload_json) -> $handle[Result[void, WorkersError]];
-    $fn:"query"(&self, &string workflow_id, string query_name, string args_json) -> $handle[Result[string, WorkersError]];                  # read-only, runs against replayed state
-    $fn:"cancel"(&mut self, &string workflow_id, string reason) -> $handle[Result[void, WorkersError]];
-    $fn:"terminate"(&mut self, &string workflow_id, string reason) -> $handle[Result[void, WorkersError]];                                 # no cleanup, no compensation
-    $fn:"describe"(&self, &string workflow_id) -> $handle[Result[WorkflowDescription, WorkersError]];
-    $fn:"result"(&self, &string workflow_id, Option[u64] timeout_ms) -> $handle[Result[string, WorkersError]];
+    $fn:"start"(string workflow_type, string input_json, &WorkflowOptions opts) -> $handle[Result[string, WorkersError]];     # returns run_id
+    $fn:"signal"(&string workflow_id, string signal_name, string payload_json) -> $handle[Result[void, WorkersError]];
+    $fn:"query"(&string workflow_id, string query_name, string args_json) -> $handle[Result[string, WorkersError]];                  # read-only, runs against replayed state
+    $fn:"cancel"(&string workflow_id, string reason) -> $handle[Result[void, WorkersError]];
+    $fn:"terminate"(&string workflow_id, string reason) -> $handle[Result[void, WorkersError]];                                 # no cleanup, no compensation
+    $fn:"describe"(&string workflow_id) -> $handle[Result[WorkflowDescription, WorkersError]];
+    $fn:"result"(&string workflow_id, Option[u64] timeout_ms) -> $handle[Result[string, WorkersError]];
 }
 
 > **PENDING CONVENTION (R2-F3-04)**: workflow bodies receive the context as a trait object; `$dyn Trait` spelling is unratified, so signatures below take `&mut WorkflowContext` (a trait used as a parameter type).
 
 $trait: WorkflowContext {            # handed to every workflow body
-    $fn:"execute_activity"(&mut self, string activity, string input_json, &RetryPolicy retry, u64 start_to_close_ms) -> $handle[Result[string, WorkersError]];
-    $fn:"sleep"(&mut self, u64 duration_ms) -> $handle[Result[void, WorkersError]];                      # durable timer, survives restarts (days/months ok)
-    $fn:"wait_signal"(&mut self, string signal_name, Option[u64] timeout_ms) -> $handle[Result[Option[string], WorkersError]];
-    $fn:"start_child"(&mut self, string workflow_type, string input_json) -> $handle[Result[ChildHandle, WorkersError]];
-    $fn:"now_ms"(&self) -> u64;                                                                           # recorded deterministic time
-    $fn:"random_u64"(&mut self) -> u64;                                                                   # recorded deterministic randomness
-    $fn:"uuid"(&mut self) -> string;
-    $fn:"get_version"(&mut self, string change_id, u32 min_supported, u32 max_supported) -> u32;         # code-evolution marker (Temporal getVersion)
-    $fn:"register_compensation"(&mut self, string activity, string input_json) -> void;                  # saga step (LIFO on failure)
-    $fn:"continue_as_new"(&mut self, string new_input_json) -> $handle[Result[void, WorkersError]];      # truncate history, same workflow_id
-    $fn:"set_query_handler"(&mut self, string name, $fn(string) -> string handler) -> void;
+    $fn:"execute_activity"(string activity, string input_json, &RetryPolicy retry, u64 start_to_close_ms) -> $handle[Result[string, WorkersError]];
+    $fn:"sleep"(u64 duration_ms) -> $handle[Result[void, WorkersError]];                      # durable timer, survives restarts (days/months ok)
+    $fn:"wait_signal"(string signal_name, Option[u64] timeout_ms) -> $handle[Result[Option[string], WorkersError]];
+    $fn:"start_child"(string workflow_type, string input_json) -> $handle[Result[ChildHandle, WorkersError]];
+    $fn:"now_ms"() -> u64;                                                                           # recorded deterministic time
+    $fn:"random_u64"() -> u64;                                                                   # recorded deterministic randomness
+    $fn:"uuid"() -> string;
+    $fn:"get_version"(string change_id, u32 min_supported, u32 max_supported) -> u32;         # code-evolution marker (Temporal getVersion)
+    $fn:"register_compensation"(string activity, string input_json) -> void;                  # saga step (LIFO on failure)
+    $fn:"continue_as_new"(string new_input_json) -> $handle[Result[void, WorkersError]];      # truncate history, same workflow_id
+    $fn:"set_query_handler"(string name, $fn(string) -> string handler) -> void;
 }
 ```
 
@@ -330,11 +330,11 @@ $enum: MisfirePolicy { Skip, FireOnce, FireAll }          # after downtime: igno
 
 $class: "CronScheduler" {
     $fn:"new"(string lock_backend_dsn) -> CronScheduler;                    # distributed advisory lease so only 1 replica executes
-    $fn:"schedule"(&mut self, string job_name, string cron_6_field, bool prevent_overlap, $fn() -> $handle[Result[void, WorkersError]] job_fn) -> void;
-    $fn:"schedule_with"(&mut self, string job_name, &CronSchedule sched, bool prevent_overlap, u32 max_catchup, $fn() -> $handle[Result[void, WorkersError]] job_fn) -> void;
-    $fn:"run"(&mut self) -> $handle[Result[void, WorkersError]];            # tick loop until shutdown
-    $fn:"pause"(&mut self, &string job_name) -> void;
-    $fn:"trigger_now"(&mut self, &string job_name) -> $handle[Result[void, WorkersError]];
+    $fn:"schedule"(string job_name, string cron_6_field, bool prevent_overlap, $fn() -> $handle[Result[void, WorkersError]] job_fn) -> void;
+    $fn:"schedule_with"(string job_name, &CronSchedule sched, bool prevent_overlap, u32 max_catchup, $fn() -> $handle[Result[void, WorkersError]] job_fn) -> void;
+    $fn:"run"() -> $handle[Result[void, WorkersError]];            # tick loop until shutdown
+    $fn:"pause"(&string job_name) -> void;
+    $fn:"trigger_now"(&string job_name) -> $handle[Result[void, WorkersError]];
 }
 
 $fn:"cron_next_after"(&CronSchedule s, u64 after_unix_ms) -> Result[u64, WorkersError];     # COMPUTE; ERR_WORKERS_CRON_PARSE on bad expression
@@ -347,15 +347,15 @@ $struct: LockLease { string key; string owner_token; u64 fencing_token; u64 expi
 
 $class: "DistributedLock" {
     $fn:"new"(string backend_dsn) -> DistributedLock;                                                        # RedisLock (SET NX PX + Lua compare-and-del) | Postgres advisory lock | etcd lease
-    $fn:"acquire"(&mut self, string key, u64 ttl_ms, Option[u64] wait_ms) -> $handle[Result[LockLease, WorkersError]];     # ERR_WORKERS_ADVISORY_LOCK_HELD after wait_ms
-    $fn:"renew"(&mut self, &LockLease lease, u64 ttl_ms) -> $handle[Result[LockLease, WorkersError]];
-    $fn:"release"(&mut self, LockLease lease) -> $handle[Result[bool, WorkersError]];                        # compare-and-delete by owner_token
+    $fn:"acquire"(string key, u64 ttl_ms, Option[u64] wait_ms) -> $handle[Result[LockLease, WorkersError]];     # ERR_WORKERS_ADVISORY_LOCK_HELD after wait_ms
+    $fn:"renew"(&LockLease lease, u64 ttl_ms) -> $handle[Result[LockLease, WorkersError]];
+    $fn:"release"(LockLease lease) -> $handle[Result[bool, WorkersError]];                        # compare-and-delete by owner_token
 }
 
 $class: "RateLimiter" {
     $fn:"new"(string backend_dsn, string spec) -> RateLimiter;                                               # "100/m", GCRA algorithm
-    $fn:"acquire"(&mut self, &string key, u32 cost <- 1u32) -> $handle[Result[RateDecision, WorkersError]];
-    $fn:"peek"(&self, &string key) -> RateDecision;                                                          # COMPUTE on cached state
+    $fn:"acquire"(&string key, u32 cost <- 1u32) -> $handle[Result[RateDecision, WorkersError]];
+    $fn:"peek"(&string key) -> RateDecision;                                                          # COMPUTE on cached state
 }
 $struct: RateDecision { bool allowed; u64 retry_after_ms; u32 remaining; }
 ```
@@ -421,14 +421,14 @@ $class: "SingleflightCache[V]" {
     # Coalesces thundering-herd misses for identical keys + optional Bloom filter for negative keys
     $fn:"new"(u64 max_entries, bool enable_negative_bloom) -> SingleflightCache[V];
     $fn:"with_config"(CacheConfig cfg) -> SingleflightCache[V];
-    $fn:"get_or_compute"(&mut self, string key, u64 ttl_secs, $fn() -> $handle[Result[V, WorkersError]] loader) -> $handle[Result[V, WorkersError]];
-    $fn:"get"(&self, &string key) -> Option[V];                                # wait-free
-    $fn:"put"(&mut self, string key, V value, u64 ttl_secs) -> void;
-    $fn:"invalidate"(&mut self, &string key) -> bool;
-    $fn:"invalidate_prefix"(&mut self, string prefix) -> u32;
-    $fn:"invalidate_tag"(&mut self, string tag) -> u32;                         # entries registered via put_tagged
-    $fn:"put_tagged"(&mut self, string key, V value, u64 ttl_secs, &$list<string> tags) -> void;
-    $fn:"stats"(&self) -> CacheStats;
+    $fn:"get_or_compute"(string key, u64 ttl_secs, $fn() -> $handle[Result[V, WorkersError]] loader) -> $handle[Result[V, WorkersError]];
+    $fn:"get"(&string key) -> Option[V];                                # wait-free
+    $fn:"put"(string key, V value, u64 ttl_secs) -> void;
+    $fn:"invalidate"(&string key) -> bool;
+    $fn:"invalidate_prefix"(string prefix) -> u32;
+    $fn:"invalidate_tag"(string tag) -> u32;                         # entries registered via put_tagged
+    $fn:"put_tagged"(string key, V value, u64 ttl_secs, &$list[string] tags) -> void;
+    $fn:"stats"() -> CacheStats;
 }
 
 $struct: CacheStats { u64 hits; u64 misses; u64 coalesced_waiters; u64 evictions; u64 negative_bloom_rejects; u64 loader_failures; }
@@ -439,25 +439,25 @@ $struct: CacheStats { u64 hits; u64 misses; u64 coalesced_waiters; u64 evictions
 ## 8.2 BM25 full-text & faceted search
 
 ```vetra
-$struct: SearchHit { string doc_id; float64 bm25_score; $map<string, string> highlights; }
+$struct: SearchHit { string doc_id; float64 bm25_score; $map[string, string] highlights; }
 
 $enum: Analyzer { Standard, Whitespace, Keyword, English, Ngram, EdgeNgram, Cjk }      # tokenizer + filter chains
 
 $struct: FieldSpec { string name; Analyzer analyzer; bool stored; bool facet; float64 boost <- 1.0; }
 $struct: Bm25Params { float64 k1 <- 1.2; float64 b <- 0.75; }
-$struct: SearchOptions { u32 top_k; Option[string] facet_filter; $list<string> facets; bool fuzzy; u8 max_edits <- 2u8; bool phrase_slop <- false; u32 snippet_chars <- 160u32; }
-$struct: SearchResult { $list<SearchHit> hits; $map<string, $list<(string, u64)>> facet_counts; u64 total_matches; }
+$struct: SearchOptions { u32 top_k; Option[string] facet_filter; $list[string] facets; bool fuzzy; u8 max_edits <- 2u8; bool phrase_slop <- false; u32 snippet_chars <- 160u32; }
+$struct: SearchResult { $list[SearchHit] hits; $map[string, $list[(string, u64)]] facet_counts; u64 total_matches; }
 
 $class: "Bm25SearchIndex" {
-    $fn:"open"(string index_dir, $list<string> indexed_fields) -> $handle[Result[Bm25SearchIndex, WorkersError]];
-    $fn:"open_with"(string index_dir, $list<FieldSpec> fields, Bm25Params params) -> $handle[Result[Bm25SearchIndex, WorkersError]];
-    $fn:"upsert_document"(&mut self, string doc_id, $map<string, string> fields) -> void;      # buffered in the in-memory segment
-    $fn:"delete_document"(&mut self, &string doc_id) -> bool;                                    # tombstone bit
-    $fn:"commit"(&mut self) -> $handle[Result[u64, WorkersError]];                              # flush segment, fsync, publish new snapshot (strict durability fence); returns generation
-    $fn:"merge_segments"(&mut self, u32 max_segments) -> $handle[Result[u32, WorkersError]];
-    $fn:"search"(&self, string query, u32 top_k, Option[string] facet_filter) -> $list<SearchHit>;                       # COMPUTE on the pinned snapshot
-    $fn:"search_with"(&self, string query, &SearchOptions opts) -> Result[SearchResult, WorkersError];                    # ERR_WORKERS_SEARCH_QUERY_INVALID
-    $fn:"snapshot"(&self) -> IndexSnapshot;                                                                              # immutable reader, safe to share
+    $fn:"open"(string index_dir, $list[string] indexed_fields) -> $handle[Result[Bm25SearchIndex, WorkersError]];
+    $fn:"open_with"(string index_dir, $list[FieldSpec] fields, Bm25Params params) -> $handle[Result[Bm25SearchIndex, WorkersError]];
+    $fn:"upsert_document"(string doc_id, $map[string, string] fields) -> void;      # buffered in the in-memory segment
+    $fn:"delete_document"(&string doc_id) -> bool;                                    # tombstone bit
+    $fn:"commit"() -> $handle[Result[u64, WorkersError]];                              # flush segment, fsync, publish new snapshot (strict durability fence); returns generation
+    $fn:"merge_segments"(u32 max_segments) -> $handle[Result[u32, WorkersError]];
+    $fn:"search"(string query, u32 top_k, Option[string] facet_filter) -> $list[SearchHit];                       # COMPUTE on the pinned snapshot
+    $fn:"search_with"(string query, &SearchOptions opts) -> Result[SearchResult, WorkersError];                    # ERR_WORKERS_SEARCH_QUERY_INVALID
+    $fn:"snapshot"() -> IndexSnapshot;                                                                              # immutable reader, safe to share
 }
 ```
 
@@ -467,15 +467,15 @@ $class: "Bm25SearchIndex" {
 
 ```vetra
 $struct: SmtpConfig { string uri; bool starttls <- true; Option[string] username; Option[string] password; u64 connect_timeout_ms <- 10000u64; Option[DkimConfig] dkim; }
-$struct: DkimConfig { string selector; string domain; string private_key_pem; $list<string> signed_headers <- ["from", "to", "subject", "date", "message-id"]; }
+$struct: DkimConfig { string selector; string domain; string private_key_pem; $list[string] signed_headers <- ["from", "to", "subject", "date", "message-id"]; }
 $struct: EmailAttachment { string filename; string content_type; $buf[u8] bytes; Option[string] content_id; }
 
 $class: "EmailComposer" {
-    $fn:"render_mjml_to_html"(string mjml_template, $map<string, string> vars) -> Result[(string, string), WorkersError];            # COMPUTE: (html, text); ERR_WORKERS_TEMPLATE_RENDER_FAILED
+    $fn:"render_mjml_to_html"(string mjml_template, $map[string, string] vars) -> Result[(string, string), WorkersError];            # COMPUTE: (html, text); ERR_WORKERS_TEMPLATE_RENDER_FAILED
     $fn:"send_smtp"(string smtp_uri, string to_addr, string subject, string html_body, string text_body) -> $handle[Result[void, WorkersError]];
     $fn:"send_message"(&SmtpConfig cfg, &EmailMessage msg) -> $handle[Result[string, WorkersError]];                                   # returns Message-ID
 }
-$struct: EmailMessage { string from; $list<string> to; $list<string> cc; $list<string> bcc; string subject; string html_body; string text_body; $list<EmailAttachment> attachments; $map<string, string> headers; }
+$struct: EmailMessage { string from; $list[string] to; $list[string] cc; $list[string] bcc; string subject; string html_body; string text_body; $list[EmailAttachment] attachments; $map[string, string] headers; }
 ```
 
 Vars are HTML-escaped by default (`{{var}}`), raw insertion requires `{{{var}}}` and is rejected for values from untrusted taint. Header injection (CR/LF in `subject`, addresses, header values) is rejected with `ERR_WORKERS_SMTP_DELIVERY_FAILED("header injection")` before any socket opens. `send_*` implements SMTP over TLS (implicit 465) or STARTTLS (587, with downgrade refusal), `AUTH PLAIN`/`LOGIN`/`XOAUTH2`, `8BITMIME`/`SMTPUTF8`, 4xx = retryable (use `TaskQueue` retry), 5xx = permanent. Rendering of the plain-text alternative strips tags and keeps link targets in `[text](url)` form; both parts are emitted as `multipart/alternative`.
@@ -534,27 +534,27 @@ $struct: HealthCheck { string name; $fn() -> $handle[bool] probe; u64 timeout_ms
 $class: "BackendTestClient" {
     # Dispatches directly against ApiRouter/HttpServer without binding a TCP port; supports cookie jar + WS tests
     $fn:"for_router"(ApiRouter router) -> BackendTestClient;
-    $fn:"get"(&mut self, string path) -> $handle[HttpResponse];
-    $fn:"post_json"[T](&mut self, string path, &T body) -> $handle[HttpResponse];
-    $fn:"put_json"[T](&mut self, string path, &T body) -> $handle[HttpResponse];
-    $fn:"delete"(&mut self, string path) -> $handle[HttpResponse];
-    $fn:"with_bearer_jwt"(&mut self, string token) -> void;
-    $fn:"with_header"(&mut self, string name, string value) -> void;
-    $fn:"cookie"(&self, &string name) -> Option[string];
-    $fn:"connect_ws"(&mut self, string path) -> $handle[Result[TestWebSocket, WorkersError]];
+    $fn:"get"(string path) -> $handle[HttpResponse];
+    $fn:"post_json"[T](string path, &T body) -> $handle[HttpResponse];
+    $fn:"put_json"[T](string path, &T body) -> $handle[HttpResponse];
+    $fn:"delete"(string path) -> $handle[HttpResponse];
+    $fn:"with_bearer_jwt"(string token) -> void;
+    $fn:"with_header"(string name, string value) -> void;
+    $fn:"cookie"(&string name) -> Option[string];
+    $fn:"connect_ws"(string path) -> $handle[Result[TestWebSocket, WorkersError]];
 }
 
-$struct: MetricSample { string name; $map<string, string> labels; float64 value; }
+$struct: MetricSample { string name; $map[string, string] labels; float64 value; }
 
 $class: "OtelTelemetry" {
     $fn:"init_otlp_exporter"(string service_name, string grpc_endpoint) -> $handle[Result[void, WorkersError]];
     $fn:"counter"(string name, string help) -> Counter;                                                    # COMPUTE: lock-free sharded atomics
-    $fn:"histogram"(string name, string help, &$list<float64> buckets) -> Histogram;
+    $fn:"histogram"(string name, string help, &$list[float64] buckets) -> Histogram;
     $fn:"gauge"(string name, string help) -> Gauge;
     $fn:"start_span"(string name, Option[string] parent_traceparent) -> Span;                              # W3C traceparent 00-<trace32>-<span16>-<flags>
     $fn:"export_prometheus_text"() -> string;                                                              # OpenMetrics-compatible text exposition
     $fn:"mount_k8s_health_probes"(&mut ApiRouter router, $fn() -> bool readiness_check) -> void;           # /healthz & /readyz
-    $fn:"mount_probes"(&mut ApiRouter router, &$list<HealthCheck> checks) -> void;                         # /startupz /healthz /readyz /metrics
+    $fn:"mount_probes"(&mut ApiRouter router, &$list[HealthCheck] checks) -> void;                         # /startupz /healthz /readyz /metrics
     $fn:"flush"() -> $handle[Result[void, WorkersError]];
 }
 ```
@@ -605,7 +605,7 @@ $export: {
 | Type | Send | Sync | Ownership | Time Complexity | Class |
 | :--- | :-: | :-: | :--- | :--- | :-: |
 | `TaskQueue` | yes | yes (pooled broker client) | Owns broker connection pool | `O(1)` enqueue; `O(V + E)` DAG chain | ASYNC |
-| `WorkerPool` | yes | no (`&mut self` run) | Owns handler table + routines | `O(1)` dispatch | ASYNC |
+| `WorkerPool` | yes | no (`run` is a mutating operation) | Owns handler table + routines | `O(1)` dispatch | ASYNC |
 | `WorkflowClient` / runtime | yes | yes | Owns history cache (LRU by run) | `O(history)` replay on cache miss; `O(1)` append | ASYNC |
 | `CronScheduler` | yes | no | Owns next-fire heap + lease | `O(log J)` per tick (`J` jobs) | ASYNC |
 | `DistributedLock` | yes | yes | Backend client | `O(1)` | ASYNC |
@@ -698,7 +698,7 @@ at $env:$path::$default <- "std.backend.workers" get {
 
 $async $fn:"setup_workers_and_probes"(ApiRouter &mut router) -> Result[TaskQueue, WorkersError] {
     $var: TaskQueue q <- $await TaskQueue::connect(QueueBrokerKind::PostgresSkipLocked, "postgres://localhost/app")?;
-    OtelTelemetry::mount_k8s_health_probes(router, ($fn() -> bool { $ret true; }));
+    OtelTelemetry::mount_k8s_health_probes(router, $lambda: $true);
     $var: RetryPolicy retry <- RetryPolicy(
         max_retries: 5, initial_delay_ms: 250u64,
         backoff_multiplier: 2.0, jitter: true, send_to_dlq_on_exhaustion: true,
@@ -733,7 +733,7 @@ $async $fn:"order_workflow"(&mut WorkflowContext ctx, string order_json) -> Resu
 ## 16.3 Cached lookup with tagged invalidation and BM25 search
 
 ```vetra
-$async $fn:"find_articles"(Bm25SearchIndex idx, SingleflightCache[$list<SearchHit>] cache, string q) -> Result[$list<SearchHit>, WorkersError] {
+$async $fn:"find_articles"(Bm25SearchIndex idx, SingleflightCache[$list[SearchHit]] cache, string q) -> Result[$list[SearchHit], WorkersError] {
     $ret $await cache.get_or_compute("q:" + q, 30u64, $async || { Ok(idx.search(q, 10u32, None)) });
 }
 ```

@@ -788,7 +788,7 @@ $await wg.wait();   # Yields current routine cleanly without blocking underlying
 ```
 
 ## 10.2 Multi-Channel Non-Blocking Selection (`$select`)
-- Directly modeled after Go `select`, `$select` atomically polls multiple typed `$chan<T>` queues, firing the first ready communication arm (random tie-breaking across multiple ready arms to avoid starvation) or falling through to `$default` / `$timeout`:
+- Directly modeled after Go `select`, `$select` atomically polls multiple typed `$chan[T]` queues, firing the first ready communication arm (random tie-breaking across multiple ready arms to avoid starvation) or falling through to `$default` / `$timeout`:
 
 ```vetra
 $select {
@@ -894,8 +894,8 @@ Numerical algorithms across the first-class algebraic containers ([`containers-v
 Instead of unoptimized elementwise iterations, matrix-vector multiplications (`@`) and Euclidean vector normalizations (`norm()`) execute directly in hardware registers:
 
 ```vetra
-$fn: "power_iteration"( $mat<f64, 4, 4> A, u32 max_iters, f64 tol ) -> ($vec<f64, 4>, f64) {
-    $var: v <- $vec<f64, 4>::ones().normalized()
+$fn: "power_iteration"( $mat[f64, 4, 4] A, u32 max_iters, f64 tol ) -> ($vec[f64, 4], f64) {
+    $var: v <- $vec[f64, 4]::ones().normalized()
     $var: lambda_prev <- 0.0
 
     for ($var: u32 iter <- 0; iter < max_iters; iter++) {
@@ -917,10 +917,10 @@ $fn: "power_iteration"( $mat<f64, 4, 4> A, u32 max_iters, f64 tol ) -> ($vec<f64
 Iterative root refinement evaluates polynomial values $P(z_i)$ and formal derivatives $P'(z_i)$ ($`$deriv(P)`) simultaneously across all root candidates using vectorized SIMD updates:
 
 ```vetra
-$fn: "solve_polynomial_roots"($poly<f64> P, u32 max_iters, f64 tol) -> $vec<cmplx-f64> {
+$fn: "solve_polynomial_roots"($poly[f64] P, u32 max_iters, f64 tol) -> $vec[cmplx-f64] {
     $var: deg <- P.degree()
     $var: dP  <- $deriv(P)                         # Formal polynomial derivative
-    $var: roots <- $vec<cmplx-f64>::initial_circular_guess(deg)
+    $var: roots <- $vec[cmplx-f64]::initial_circular_guess(deg)
 
     for ($var: u32 iter <- 0; iter < max_iters; iter++) {
         $var: max_diff <- 0.0
@@ -955,7 +955,7 @@ Any `loop`, `for`, `while`, or `while ... do` construct may be prefixed with a l
   - `break 'label expr` (allowed only on `'label: loop { ... }`) exits `'label` and yields `expr` as the value of that `loop` expression.
 - **Formal Rules & Error Codes**:
   1. Labels are lexically scoped to the loop they annotate; jumping to an undeclared or out-of-scope label is a compile-time error (`E_UNDECLARED_LABEL`, syntax/declaration band `E0600`–`E0800`; numeric code pending `R2-A1-10`, see §20.3).
-  2. Crossing a `$fn`, closure, or `$routine` boundary with `break 'label` or `continue 'label` is forbidden (`E_LABEL_ACROSS_FN`, same band).
+  2. Crossing a `$fn`, `$lambda`, or `$routine` boundary with `break 'label` or `continue 'label` is forbidden (`E_LABEL_ACROSS_FN`, same band).
   3. Shadowing an outer loop label with the same `'label` name in an inner loop is a compiler warning (or error under `--strict-phase0`).
 
 ## 14.2 Value-Returning `if`, `match`, and `loop` Expressions
@@ -1268,7 +1268,7 @@ $fn:"primes"() -> $iter[u64] {
     $var: u64 n <- 2;
     loop {
         $var: bool is_prime <- true;
-        for (p in found.iter().take_while(|q| { $ret q * q <= n; })) {
+        for (p in found.iter().take_while($lambda(q): q * q <= n)) {
             if (n % p == 0) { is_prime <- false; break; }
         }
         if (is_prime) { found.push(n); $yld n; }
@@ -1277,7 +1277,7 @@ $fn:"primes"() -> $iter[u64] {
 }
 
 $fn:"first_primes_over"(u64 lo, u32 count) -> $list[u64] {
-    $ret primes().skip_while(|p| { $ret p < lo; }).take(count).collect[$list[u64]]();
+    $ret primes().skip_while($lambda(p): p < lo).take(count).collect[$list[u64]]();
 }
 
 $test: "primes_over_100" {
@@ -1388,7 +1388,7 @@ Specific numeric codes for the following diagnostics are not yet allocated in th
 | Symbolic name | Condition | Band / existing code |
 | :--- | :--- | :--- |
 | `E_UNDECLARED_LABEL` | `break 'x` / `continue 'x` / `jmp x` with no visible label | `E0600`–`E0800` (syntax/declaration) |
-| `E_LABEL_ACROSS_FN` | label jump across `$fn`/closure/`$routine` boundary | `E0600`–`E0800` |
+| `E_LABEL_ACROSS_FN` | label jump across `$fn`/`$lambda`/`$routine` boundary | `E0600`–`E0800` |
 | `W_LABEL_SHADOW` | inner loop reuses an outer label | warning; error under `--strict-phase0` |
 | `E_BREAK_VALUE_IN_FOR` | `break val` on `for`/`while` | `E1000`–`E1999` (type system) |
 | `E_NON_EXHAUSTIVE_MATCH` | variants/ranges not covered | `E1000`–`E1999` |

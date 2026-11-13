@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Anything that waits on a child process, a kernel confirmation (cgroup freezer, `pidfd` exit, namespace teardown), a remote node or a sandbox boot is **`ASYNC`** and returns `$handle[Result[T, SysProcError]]`, completing via `$intr` / `$intr_cycle`; no call parks an OS thread (children are watched with `pidfd_open` + the reactor, not `waitpid` blocking). Pure table/quota arithmetic, descriptor reads and policy construction are **`COMPUTE`**. The only `SYNC-GATE`s on these paths are engine/backend-owned: the **capability trap** raised when a privileged operation (namespace creation, cgroup write, seccomp install) is attempted without the required `$cap_*` token (see `R2-F3-08`), and the **constant-time zeroization** applied to sandbox secret mounts on `destroy`. This library defines no gate of its own.
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`).
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1).
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::proc`, package `"lib.sys.proc"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.proc" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: low-level OS surface used underneath: [`std-process-library.md`](../../std/systems/std-process-library.md); namespaces/overlayfs engine: [`lib-virt-container-library.md`](../virt/lib-virt-container-library.md); cgroup v2 controllers: [`lib-virt-cgroup-library.md`](../virt/lib-virt-cgroup-library.md); full sandbox backends: [`lib-virt-sandbox-library.md`](../virt/lib-virt-sandbox-library.md); microVM/KVM: [`lib-virt-hypervisor-library.md`](../virt/lib-virt-hypervisor-library.md); WASM isolation: [`lib-virt-wasm-library.md`](../virt/lib-virt-wasm-library.md); cluster placement: [`lib-sys-cluster-library.md`](lib-sys-cluster-library.md); security/audit: [`lib-sys-observability-security-library.md`](lib-sys-observability-security-library.md); error registry: [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
@@ -132,22 +132,22 @@ $struct: ProcessFilter {
 
 ```vetra
 $class: "UniversalProcessTable" {
-    $field: $dict<u64, ProcessDescriptor>: table;
+    $field: $dict[u64, ProcessDescriptor]: table;
 
     $static $fn:"new"() -> UniversalProcessTable;                                                   # COMPUTE
-    $fn:"admit_process"(&mut self, string name, NodePortLocator locator, ResourceQuota quota, u32 priority) -> Result[ProcessDescriptor, string];   # COMPUTE (original signature)
-    $fn:"admit_checked"(&mut self, string name, NodePortLocator locator, ExtendedQuota quota, u32 priority, Option[u64] parent_id) -> Result[ProcessDescriptor, SysProcError];  # COMPUTE; node-local admission control (sum of admitted quotas <= node capacity x overcommit)
-    $fn:"admit_remote"(&mut self, string name, NodePortLocator locator, ExtendedQuota quota, u32 priority) -> $handle[Result[ProcessDescriptor, SysProcError]];  # ASYNC; two-phase admit against the target node
-    $fn:"get_process"(&self, u64 process_id) -> Option[ProcessDescriptor];                          # COMPUTE
-    $fn:"update_resource_usage"(&mut self, u64 process_id, u64 cpu_delta_ns, u64 current_ram) -> Result[void, string];   # COMPUTE (original); drives the throttle/OOM transitions
-    $fn:"terminate_process"(&mut self, u64 process_id, i32 signal_code) -> Result[void, string];    # COMPUTE: marks the row; delivery is ProcessSignalArbiter's job
-    $fn:"wait"(&self, u64 process_id) -> $handle[Result[ExitStatus, SysProcError]];                 # ASYNC; resolves on pidfd readiness (local) or an exit event (remote)
-    $fn:"usage"(&self, u64 process_id) -> Result[ResourceUsage, SysProcError];                       # COMPUTE: last sample; ERR_SYS_PROC_NOT_FOUND
-    $fn:"list_processes"(&self) -> $list<ProcessDescriptor>;                                         # COMPUTE; O(N)
-    $fn:"query"(&self, ProcessFilter f) -> $list<ProcessDescriptor>;                                 # COMPUTE; index-assisted
-    $fn:"children"(&self, u64 process_id) -> $list<u64>;                                             # COMPUTE
-    $fn:"reap"(&mut self, u64 process_id) -> Result[ExitStatus, SysProcError];                       # COMPUTE; archives the row, ERR_SYS_PROC_INVALID_STATE unless Terminated
-    $fn:"watch"(&self, ProcessFilter f) -> $stream[ProcessDescriptor];                               # ASYNC stream of state transitions (PENDING R2-F3-07)
+    $fn:"admit_process"(string name, NodePortLocator locator, ResourceQuota quota, u32 priority) -> Result[ProcessDescriptor, string];   # COMPUTE (original signature)
+    $fn:"admit_checked"(string name, NodePortLocator locator, ExtendedQuota quota, u32 priority, Option[u64] parent_id) -> Result[ProcessDescriptor, SysProcError];  # COMPUTE; node-local admission control (sum of admitted quotas <= node capacity x overcommit)
+    $fn:"admit_remote"(string name, NodePortLocator locator, ExtendedQuota quota, u32 priority) -> $handle[Result[ProcessDescriptor, SysProcError]];  # ASYNC; two-phase admit against the target node
+    $fn:"get_process"(u64 process_id) -> Option[ProcessDescriptor];                          # COMPUTE
+    $fn:"update_resource_usage"(u64 process_id, u64 cpu_delta_ns, u64 current_ram) -> Result[void, string];   # COMPUTE (original); drives the throttle/OOM transitions
+    $fn:"terminate_process"(u64 process_id, i32 signal_code) -> Result[void, string];    # COMPUTE: marks the row; delivery is ProcessSignalArbiter's job
+    $fn:"wait"(u64 process_id) -> $handle[Result[ExitStatus, SysProcError]];                 # ASYNC; resolves on pidfd readiness (local) or an exit event (remote)
+    $fn:"usage"(u64 process_id) -> Result[ResourceUsage, SysProcError];                       # COMPUTE: last sample; ERR_SYS_PROC_NOT_FOUND
+    $fn:"list_processes"() -> $list[ProcessDescriptor];                                         # COMPUTE; O(N)
+    $fn:"query"(ProcessFilter f) -> $list[ProcessDescriptor];                                 # COMPUTE; index-assisted
+    $fn:"children"(u64 process_id) -> $list[u64];                                             # COMPUTE
+    $fn:"reap"(u64 process_id) -> Result[ExitStatus, SysProcError];                       # COMPUTE; archives the row, ERR_SYS_PROC_INVALID_STATE unless Terminated
+    $fn:"watch"(ProcessFilter f) -> $stream[ProcessDescriptor];                               # ASYNC stream of state transitions (PENDING R2-F3-07)
 }
 ```
 
@@ -195,12 +195,12 @@ $struct: PressureSample {        # PSI: /proc/pressure/* or cgroup *.pressure
 
 $class: "QuotaController" {
     $static $fn:"new"(string cgroup_root) -> Result[QuotaController, SysProcError];                # COMPUTE; ERR_SYS_PROC_CGROUP_SETUP_FAILED when cgroup v2 is not mounted
-    $fn:"apply"(&mut self, u64 process_id, ExtendedQuota q) -> $handle[Result[void, SysProcError]];   # ASYNC; creates the cgroup, writes the controller files (needs $cap_sys_admin)
-    $fn:"update"(&mut self, u64 process_id, ExtendedQuota q) -> $handle[Result[void, SysProcError]];  # ASYNC; live resize
-    $fn:"sample"(&self, u64 process_id) -> Result[ResourceUsage, SysProcError];                      # COMPUTE; reads cgroup stat files (memory.current, cpu.stat, io.stat)
-    $fn:"pressure"(&self, u64 process_id) -> Result[PressureSample, SysProcError];                   # COMPUTE
-    $fn:"violations"(&self) -> $stream[QuotaViolation];                                              # ASYNC stream driven by memory.events / cgroup.events inotify
-    $fn:"remove"(&mut self, u64 process_id) -> $handle[Result[void, SysProcError]];                  # ASYNC; kills remaining members (cgroup.kill), waits for populated=0, rmdir
+    $fn:"apply"(u64 process_id, ExtendedQuota q) -> $handle[Result[void, SysProcError]];   # ASYNC; creates the cgroup, writes the controller files (needs $cap_sys_admin)
+    $fn:"update"(u64 process_id, ExtendedQuota q) -> $handle[Result[void, SysProcError]];  # ASYNC; live resize
+    $fn:"sample"(u64 process_id) -> Result[ResourceUsage, SysProcError];                      # COMPUTE; reads cgroup stat files (memory.current, cpu.stat, io.stat)
+    $fn:"pressure"(u64 process_id) -> Result[PressureSample, SysProcError];                   # COMPUTE
+    $fn:"violations"() -> $stream[QuotaViolation];                                              # ASYNC stream driven by memory.events / cgroup.events inotify
+    $fn:"remove"(u64 process_id) -> $handle[Result[void, SysProcError]];                  # ASYNC; kills remaining members (cgroup.kill), waits for populated=0, rmdir
 }
 ```
 
@@ -224,8 +224,8 @@ $enum: SandboxIsolationLevel {
 $struct: SandboxIsolationPolicy {
     SandboxIsolationLevel level;
     bool allow_network;
-    $list<string>: allowed_syscalls;
-    $list<string>: bound_directories;
+    $list[string]: allowed_syscalls;
+    $list[string]: bound_directories;
     ResourceQuota limits;
 }
 
@@ -248,9 +248,9 @@ $struct: LandlockRule {
 $struct: NetworkPolicy {
     bool allow_loopback;
     bool allow_outbound;
-    $list<string> allow_egress_cidrs;     # nftables set inside the sandbox netns
-    $list<u16> allow_connect_ports;       # also expressed as LANDLOCK_ACCESS_NET_CONNECT_TCP rules on Linux >= 6.7
-    $list<u16> allow_bind_ports;
+    $list[string] allow_egress_cidrs;     # nftables set inside the sandbox netns
+    $list[u16] allow_connect_ports;       # also expressed as LANDLOCK_ACCESS_NET_CONNECT_TCP rules on Linux >= 6.7
+    $list[u16] allow_bind_ports;
     Option[string] dns_server;            # resolv.conf inside the sandbox
 }
 
@@ -258,13 +258,13 @@ $struct: SandboxProfile {
     SandboxIsolationPolicy policy;
     ExtendedQuota quota;
     SeccompAction default_action;         # action for syscalls not in allowed_syscalls (default Errno(EPERM))
-    $list<BindMount> mounts;
-    $list<LandlockRule> landlock;
+    $list[BindMount] mounts;
+    $list[LandlockRule] landlock;
     NetworkPolicy network;
-    $list<string> capabilities_keep;      # bounding set kept; empty = drop all
+    $list[string] capabilities_keep;      # bounding set kept; empty = drop all
     bool no_new_privs;                    # default true
     u32 uid_in_sandbox;                   # default 65534
-    $dict<string, string> env;
+    $dict[string, string] env;
     string workdir;
     Option[string] hostname;
 }
@@ -272,8 +272,8 @@ $struct: SandboxProfile {
 $struct: SandboxReport {
     string sandbox_id;
     SandboxIsolationLevel level;
-    $list<string> layers_applied;         # "pidns", "netns", "cgroup2", "seccomp", "landlock", ...
-    $list<string> degraded;               # layers requested but unavailable on this host (e.g. "landlock-net: kernel < 6.7")
+    $list[string] layers_applied;         # "pidns", "netns", "cgroup2", "seccomp", "landlock", ...
+    $list[string] degraded;               # layers requested but unavailable on this host (e.g. "landlock-net: kernel < 6.7")
     u64 boot_time_ns;
 }
 ```
@@ -287,16 +287,16 @@ $class: "VirtualSandboxCell" {
 
     $static $fn:"create"(string sandbox_id, SandboxIsolationPolicy policy) -> Result[VirtualSandboxCell, string];     # original signature (see create_with_profile)
     $static $fn:"create_with_profile"(string sandbox_id, SandboxProfile profile) -> $handle[Result[(VirtualSandboxCell, SandboxReport), SysProcError]];  # ASYNC (boot)
-    $fn:"execute_task"(&mut self, string binary_path, $list<string> args) -> Result[i32, string];                   # original signature
-    $fn:"spawn"(&mut self, string binary_path, $list<string> args, $dict<string, string> env) -> $handle[Result[u64, SysProcError]];    # ASYNC; returns process_id once exec succeeded
-    $fn:"run"(&mut self, string binary_path, $list<string> args, Option[u64] timeout_ms) -> $handle[Result[ExitStatus, SysProcError]];  # ASYNC; spawn + wait + timeout escalation
-    $fn:"copy_in"(&mut self, string host_path, string sandbox_path) -> $handle[Result[u64, SysProcError]];            # ASYNC; bytes copied
-    $fn:"copy_out"(&mut self, string sandbox_path, string host_path) -> $handle[Result[u64, SysProcError]];           # ASYNC
-    $fn:"pause"(&mut self) -> $handle[Result[void, SysProcError]];                                                    # ASYNC; cgroup.freeze = 1, resolves when frozen (cgroup.events frozen 1)
-    $fn:"resume"(&mut self) -> $handle[Result[void, SysProcError]];                                                   # ASYNC
-    $fn:"snapshot"(&mut self, string path) -> $handle[Result[u64, SysProcError]];                                     # ASYNC; MicroVmKvm only: vCPU+memory+device state; others ERR_SYS_PROC_UNSUPPORTED
-    $fn:"stats"(&self) -> Result[ResourceUsage, SysProcError];                                                        # COMPUTE
-    $fn:"destroy"(&mut self) -> $handle[Result[void, SysProcError]];                                                  # ASYNC; kill all, unmount, zeroize secret mounts (SYNC-GATE zeroization), rmdir cgroup
+    $fn:"execute_task"(string binary_path, $list[string] args) -> Result[i32, string];                   # original signature
+    $fn:"spawn"(string binary_path, $list[string] args, $dict[string, string] env) -> $handle[Result[u64, SysProcError]];    # ASYNC; returns process_id once exec succeeded
+    $fn:"run"(string binary_path, $list[string] args, Option[u64] timeout_ms) -> $handle[Result[ExitStatus, SysProcError]];  # ASYNC; spawn + wait + timeout escalation
+    $fn:"copy_in"(string host_path, string sandbox_path) -> $handle[Result[u64, SysProcError]];            # ASYNC; bytes copied
+    $fn:"copy_out"(string sandbox_path, string host_path) -> $handle[Result[u64, SysProcError]];           # ASYNC
+    $fn:"pause"() -> $handle[Result[void, SysProcError]];                                                    # ASYNC; cgroup.freeze = 1, resolves when frozen (cgroup.events frozen 1)
+    $fn:"resume"() -> $handle[Result[void, SysProcError]];                                                   # ASYNC
+    $fn:"snapshot"(string path) -> $handle[Result[u64, SysProcError]];                                     # ASYNC; MicroVmKvm only: vCPU+memory+device state; others ERR_SYS_PROC_UNSUPPORTED
+    $fn:"stats"() -> Result[ResourceUsage, SysProcError];                                                        # COMPUTE
+    $fn:"destroy"() -> $handle[Result[void, SysProcError]];                                                  # ASYNC; kill all, unmount, zeroize secret mounts (SYNC-GATE zeroization), rmdir cgroup
 }
 ```
 
@@ -337,11 +337,11 @@ $struct: DrainPolicy {
 
 $class: "ProcessSignalArbiter" {
     $static $fn:"new"() -> ProcessSignalArbiter;                                                      # COMPUTE
-    $fn:"dispatch_signal"(&self, TaskSignalEnvelope sig) -> Result[bool, string];                     # original signature; true when delivered
-    $fn:"dispatch_async"(&self, TaskSignalEnvelope sig) -> $handle[Result[bool, SysProcError]];       # ASYNC; resolves when the target acknowledged (or the table row moved to Terminated)
-    $fn:"drain_and_preempt"(&self, u64 process_id, u32 grace_ms) -> Result[void, string];             # original signature
-    $fn:"drain"(&self, u64 process_id, DrainPolicy policy) -> $handle[Result[ExitStatus, SysProcError]];  # ASYNC; ERR_SYS_PROC_DRAIN_TIMEOUT only if even SIGKILL did not reap within 5 s (D-state process)
-    $fn:"drain_node"(&self, string node_id, DrainPolicy policy) -> $handle[Result[u32, SysProcError]];    # ASYNC; drains every process on the node, returns the count
+    $fn:"dispatch_signal"(TaskSignalEnvelope sig) -> Result[bool, string];                     # original signature; true when delivered
+    $fn:"dispatch_async"(TaskSignalEnvelope sig) -> $handle[Result[bool, SysProcError]];       # ASYNC; resolves when the target acknowledged (or the table row moved to Terminated)
+    $fn:"drain_and_preempt"(u64 process_id, u32 grace_ms) -> Result[void, string];             # original signature
+    $fn:"drain"(u64 process_id, DrainPolicy policy) -> $handle[Result[ExitStatus, SysProcError]];  # ASYNC; ERR_SYS_PROC_DRAIN_TIMEOUT only if even SIGKILL did not reap within 5 s (D-state process)
+    $fn:"drain_node"(string node_id, DrainPolicy policy) -> $handle[Result[u32, SysProcError]];    # ASYNC; drains every process on the node, returns the count
 }
 ```
 
@@ -531,7 +531,7 @@ at $env:$path::$installed <- "lib.sys.proc" get {
     "ResourceQuota", "NetworkPolicy", "BindMount", "SeccompAction", "ExitStatus"
 }
 
-$async $fn:"run_untrusted_plugin"(string wasm_free_binary, $list<string> args) -> Result[ExitStatus, SysProcError] {
+$async $fn:"run_untrusted_plugin"(string wasm_free_binary, $list[string] args) -> Result[ExitStatus, SysProcError] {
     $var: SandboxProfile profile <- SandboxProfile(
         policy: SandboxIsolationPolicy(
             level: SandboxIsolationLevel::ContainerOci, allow_network: false,

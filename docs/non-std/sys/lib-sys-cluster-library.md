@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Every operation in this library that talks to another node (lease registration/renewal, watches, gossip, quorum reads, address-band leases from the discovery quorum) is **`ASYNC`**: it returns `$handle[Result[T, ClusterError]]` and completes via `$intr` / `$intr_cycle`; it never blocks an OS thread. Pure in-memory operations (ring lookup, scope-graph checks, address arithmetic, hashing) are **`COMPUTE`** (non-blocking CPU work on the calling routine). This library owns **no `SYNC-GATE`**; the only gates touched indirectly are the engine-owned atomic `__pipeline__` slot commit when the rebalance pipeline (§6A) hands a batch to the next stage and the constant-time zeroization used when a gossip key is retired. Each API group below states its class in an `Exec` column or comment.
-- **NOTE (receivers)**: method signatures keep the dominant `&self` / `&mut self` receiver spelling used by sibling std docs until the owner fixes a receiver notation (see `R2-A3-09`); generics follow `[T]`, containers keep the `$list<T>` / `$dict<K, V>` form used throughout this file.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). generics follow `[T]`, containers use `$list[T]` / `$dict[K, V]`.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::cluster`, package `"lib.sys.cluster"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.cluster" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: network transport for gossip/Raft RPC: [`std-net-library.md`](../../std/net/std-net-library.md); NAT traversal of overlay endpoints: [`lib-net-nat-library.md`](../net/lib-net-nat-library.md); edge load balancing in front of a ring: [`lib-net-edge-library.md`](../net/lib-net-edge-library.md); message-queue partition ownership: [`lib-sys-mq-streaming-library.md`](lib-sys-mq-streaming-library.md); replicated storage placement: [`lib-sys-storage-distrib-library.md`](lib-sys-storage-distrib-library.md); process placement: [`lib-sys-proc-sandbox-library.md`](lib-sys-proc-sandbox-library.md); error registry: [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
@@ -93,20 +93,20 @@ $struct: AddressPlanConfig {
 
 ```vetra
 $class: "OverlayAddressPlan" {
-    $field: $list<AddressBand>: bands;
+    $field: $list[AddressBand]: bands;
 
     $static $fn:"new"() -> OverlayAddressPlan;                                            # COMPUTE; default 10.0.0.0/8, 256 bands of 65,536
     $static $fn:"with_config"(AddressPlanConfig cfg) -> Result[OverlayAddressPlan, ClusterError];     # COMPUTE; ERR_CLUSTER_INVALID_CIDR
-    $fn:"allocate_node_address"(&mut self, u32 node_type_id, u32 instance_index) -> Result[string, string];   # COMPUTE (original signature; see allocate_checked)
-    $fn:"allocate_checked"(&mut self, u32 node_type_id, u32 instance_index) -> Result[AddressReservation, ClusterError];  # COMPUTE; deterministic: same (type, index) -> same address
-    $fn:"allocate_next_free"(&mut self, u32 node_type_id) -> Result[AddressReservation, ClusterError];  # COMPUTE; first-fit via bitmap scan with trailing-zero count
-    $fn:"lease_band"(&mut self, u32 node_type_id, u64 ttl_ms) -> $handle[Result[AddressBand, ClusterError]];  # ASYNC; band ownership is agreed through the discovery quorum
-    $fn:"release_node_address"(&mut self, string ip_address) -> void;                    # COMPUTE; idempotent
-    $fn:"get_band_for_ip"(&self, string ip_address) -> Option[string];                   # COMPUTE; O(1) arithmetic, no table
-    $fn:"contains"(&self, string ip_address) -> bool;                                    # COMPUTE
-    $fn:"utilization"(&self, u32 node_type_id) -> f64;                                   # COMPUTE; used/total in 0.0..=1.0
-    $fn:"detect_conflict"(&self, &$list<string> observed_ips) -> $list<string>;          # COMPUTE; addresses claimed by more than one instance
-    $fn:"snapshot"(&self) -> $buf[u8];                                                   # COMPUTE; canonical binary form (bitmaps + reservations) for Raft log / checkpoint
+    $fn:"allocate_node_address"(u32 node_type_id, u32 instance_index) -> Result[string, string];   # COMPUTE (original signature; see allocate_checked)
+    $fn:"allocate_checked"(u32 node_type_id, u32 instance_index) -> Result[AddressReservation, ClusterError];  # COMPUTE; deterministic: same (type, index) -> same address
+    $fn:"allocate_next_free"(u32 node_type_id) -> Result[AddressReservation, ClusterError];  # COMPUTE; first-fit via bitmap scan with trailing-zero count
+    $fn:"lease_band"(u32 node_type_id, u64 ttl_ms) -> $handle[Result[AddressBand, ClusterError]];  # ASYNC; band ownership is agreed through the discovery quorum
+    $fn:"release_node_address"(string ip_address) -> void;                    # COMPUTE; idempotent
+    $fn:"get_band_for_ip"(string ip_address) -> Option[string];                   # COMPUTE; O(1) arithmetic, no table
+    $fn:"contains"(string ip_address) -> bool;                                    # COMPUTE
+    $fn:"utilization"(u32 node_type_id) -> f64;                                   # COMPUTE; used/total in 0.0..=1.0
+    $fn:"detect_conflict"(&$list[string] observed_ips) -> $list[string];          # COMPUTE; addresses claimed by more than one instance
+    $fn:"snapshot"() -> $buf[u8];                                                   # COMPUTE; canonical binary form (bitmaps + reservations) for Raft log / checkpoint
     $static $fn:"restore"(&$buf[u8] snap) -> Result[OverlayAddressPlan, ClusterError];   # COMPUTE; ERR_CLUSTER_INVALID_CONFIG on version mismatch
 }
 ```
@@ -160,7 +160,7 @@ $enum: RouteVerdict : u8 {
 $struct: RouteExplanation {
     RouteVerdict verdict;
     Option[string] common_ancestor;   # scope id of the lowest common ancestor
-    $list<string> path;               # scope ids from src up to the LCA and down to dst
+    $list[string] path;               # scope ids from src up to the LCA and down to dst
     Option[string] blocking_scope;    # the isolated scope that denied the route
 }
 ```
@@ -183,21 +183,21 @@ An isolated scope is **transparent downwards**: a `ClusterIsolated` scope still 
 
 ```vetra
 $class: "ScopeGraph" {
-    $field: $dict<string, ScopeNode>: scopes;
-    $field: $dict<string, NodeInstance>: instances;
+    $field: $dict[string, ScopeNode]: scopes;
+    $field: $dict[string, NodeInstance]: instances;
 
     $static $fn:"new"() -> ScopeGraph;
-    $fn:"add_scope"(&mut self, ScopeNode scope) -> Result[void, string];                  # COMPUTE; original signature
-    $fn:"add_scope_checked"(&mut self, ScopeNode scope) -> Result[void, ClusterError];     # COMPUTE; ERR_CLUSTER_DUPLICATE_SCOPE_ID / UNKNOWN_PARENT_SCOPE / SCOPE_CYCLE
-    $fn:"remove_scope"(&mut self, string scope_id) -> Result[void, ClusterError];          # COMPUTE; refuses while the scope has children or instances
-    $fn:"register_instance"(&mut self, NodeInstance instance) -> Result[void, string];     # COMPUTE; original signature
-    $fn:"deregister_instance"(&mut self, string instance_id) -> bool;                      # COMPUTE
-    $fn:"is_route_permitted"(&self, string src_instance_id, string dst_instance_id) -> bool;   # COMPUTE; O(H)
-    $fn:"explain_route"(&self, string src_instance_id, string dst_instance_id) -> RouteExplanation;  # COMPUTE; for audit logs and `$test` oracles
-    $fn:"ancestors"(&self, string scope_id) -> $list<string>;                              # COMPUTE; nearest-first
-    $fn:"descendants"(&self, string scope_id) -> $list<string>;                            # COMPUTE; BFS order
-    $fn:"instances_in"(&self, string scope_id, bool recursive) -> $list<NodeInstance>;     # COMPUTE
-    $fn:"peer"(&mut self, string scope_a, string scope_b) -> Result[void, ClusterError];   # COMPUTE; explicit exception that lets two isolated scopes route (symmetric)
+    $fn:"add_scope"(ScopeNode scope) -> Result[void, string];                  # COMPUTE; original signature
+    $fn:"add_scope_checked"(ScopeNode scope) -> Result[void, ClusterError];     # COMPUTE; ERR_CLUSTER_DUPLICATE_SCOPE_ID / UNKNOWN_PARENT_SCOPE / SCOPE_CYCLE
+    $fn:"remove_scope"(string scope_id) -> Result[void, ClusterError];          # COMPUTE; refuses while the scope has children or instances
+    $fn:"register_instance"(NodeInstance instance) -> Result[void, string];     # COMPUTE; original signature
+    $fn:"deregister_instance"(string instance_id) -> bool;                      # COMPUTE
+    $fn:"is_route_permitted"(string src_instance_id, string dst_instance_id) -> bool;   # COMPUTE; O(H)
+    $fn:"explain_route"(string src_instance_id, string dst_instance_id) -> RouteExplanation;  # COMPUTE; for audit logs and `$test` oracles
+    $fn:"ancestors"(string scope_id) -> $list[string];                              # COMPUTE; nearest-first
+    $fn:"descendants"(string scope_id) -> $list[string];                            # COMPUTE; BFS order
+    $fn:"instances_in"(string scope_id, bool recursive) -> $list[NodeInstance];     # COMPUTE
+    $fn:"peer"(string scope_a, string scope_b) -> Result[void, ClusterError];   # COMPUTE; explicit exception that lets two isolated scopes route (symmetric)
 }
 ```
 
@@ -251,27 +251,27 @@ $struct: RingConfig {
 ```vetra
 $class: "ConsistentHashRing" {
     $field: u32 virtual_nodes_per_node;
-    $field: $list<VirtualNode>: ring;
+    $field: $list[VirtualNode]: ring;
 
     $static $fn:"new"(u32 vnodes_per_host) -> ConsistentHashRing;                          # COMPUTE; Xxh3_64, unweighted
     $static $fn:"with_config"(RingConfig cfg) -> ConsistentHashRing;                       # COMPUTE
-    $fn:"add_node"(&mut self, string physical_node_id) -> void;                            # COMPUTE; weight 100
-    $fn:"add_node_weighted"(&mut self, RingNode node) -> Result[void, ClusterError];       # COMPUTE; ERR_CLUSTER_INVALID_WEIGHT when weight == 0
-    $fn:"remove_node"(&mut self, string physical_node_id) -> void;                         # COMPUTE; idempotent
-    $fn:"lookup_node"(&self, string key) -> Option[string];                                # COMPUTE; None only when the ring is empty
-    $fn:"lookup_n_replicas"(&self, string key, u32 n) -> $list<string>;                    # COMPUTE; distinct physical nodes, clockwise from the key
-    $fn:"lookup_n_replicas_zoned"(&self, string key, u32 n) -> $list<string>;              # COMPUTE; prefers distinct zones first, then distinct nodes
-    $fn:"lookup_checked"(&self, string key) -> Result[string, ClusterError];               # COMPUTE; ERR_CLUSTER_RING_EMPTY
-    $fn:"lookup_hash"(&self, u64 key_hash) -> Option[string];                              # COMPUTE; skips re-hashing when the caller already has a stable 64-bit key
-    $fn:"snapshot"(&self) -> RingSnapshot;                                                 # COMPUTE; O(1) Arc-style clone
-    $fn:"diff"(&self, &ConsistentHashRing other) -> RingDelta;                             # COMPUTE; fraction of the keyspace that changes owner
-    $fn:"node_count"(&self) -> u32;                                                        # COMPUTE
-    $fn:"load_report"(&self, u64 sample_keys) -> $list<(string, f64)>;                     # COMPUTE; share of the keyspace per node (analytic from arc lengths when sample_keys == 0)
+    $fn:"add_node"(string physical_node_id) -> void;                            # COMPUTE; weight 100
+    $fn:"add_node_weighted"(RingNode node) -> Result[void, ClusterError];       # COMPUTE; ERR_CLUSTER_INVALID_WEIGHT when weight == 0
+    $fn:"remove_node"(string physical_node_id) -> void;                         # COMPUTE; idempotent
+    $fn:"lookup_node"(string key) -> Option[string];                                # COMPUTE; None only when the ring is empty
+    $fn:"lookup_n_replicas"(string key, u32 n) -> $list[string];                    # COMPUTE; distinct physical nodes, clockwise from the key
+    $fn:"lookup_n_replicas_zoned"(string key, u32 n) -> $list[string];              # COMPUTE; prefers distinct zones first, then distinct nodes
+    $fn:"lookup_checked"(string key) -> Result[string, ClusterError];               # COMPUTE; ERR_CLUSTER_RING_EMPTY
+    $fn:"lookup_hash"(u64 key_hash) -> Option[string];                              # COMPUTE; skips re-hashing when the caller already has a stable 64-bit key
+    $fn:"snapshot"() -> RingSnapshot;                                                 # COMPUTE; O(1) Arc-style clone
+    $fn:"diff"(&ConsistentHashRing other) -> RingDelta;                             # COMPUTE; fraction of the keyspace that changes owner
+    $fn:"node_count"() -> u32;                                                        # COMPUTE
+    $fn:"load_report"(u64 sample_keys) -> $list[(string, f64)];                     # COMPUTE; share of the keyspace per node (analytic from arc lengths when sample_keys == 0)
 }
 
 $struct: RingDelta {
     f64 moved_fraction;                 # 0.0..=1.0
-    $list<(string, string, f64)> flows; # (from_node, to_node, keyspace fraction)
+    $list[(string, string, f64)] flows; # (from_node, to_node, keyspace fraction)
 }
 ```
 
@@ -283,17 +283,17 @@ All strategies implement the common trait so callers can switch strategies witho
 
 ```vetra
 $trait: "Placement" {
-    $fn:"place"(&self, string key) -> Option[string];
-    $fn:"place_n"(&self, string key, u32 n) -> $list<string>;
-    $fn:"set_nodes"(&mut self, $list<RingNode> nodes) -> void;
-    $fn:"strategy_name"(&self) -> string;
+    $fn:"place"(string key) -> Option[string];
+    $fn:"place_n"(string key, u32 n) -> $list[string];
+    $fn:"set_nodes"($list[RingNode] nodes) -> void;
+    $fn:"strategy_name"() -> string;
 }
 
 $class: "MaglevTable" implements "Placement" {
     # Google Maglev: permutation-based lookup table of prime size M (default 65_537); lookup is a single array index (O(1)),
     # minimal-disruption property is weaker than Ketama (~1-2% extra churn) but load is within 1.0x +- 1/M.
     $static $fn:"new"(u32 table_size_prime) -> Result[MaglevTable, ClusterError];          # ERR_CLUSTER_INVALID_CONFIG when not prime
-    $fn:"table"(&self) -> &$buf[u32];
+    $fn:"table"() -> &$buf[u32];
 }
 
 $class: "RendezvousHash" implements "Placement" {
@@ -309,8 +309,8 @@ $class: "JumpHash" {
 $class: "BoundedLoadRing" implements "Placement" {
     # Mirrokni-Thorup-Zadimoghaddam: no node may hold more than ceil(c * average_load) keys; overflow keys walk clockwise.
     $static $fn:"new"(ConsistentHashRing base, f64 c) -> Result[BoundedLoadRing, ClusterError];   # ERR_CLUSTER_BOUNDED_LOAD_UNSATISFIABLE when c < 1.0
-    $fn:"acquire"(&mut self, string key) -> Result[string, ClusterError];                    # COMPUTE; increments the chosen node's load counter
-    $fn:"release"(&mut self, string key, string node_id) -> void;                            # COMPUTE
+    $fn:"acquire"(string key) -> Result[string, ClusterError];                    # COMPUTE; increments the chosen node's load counter
+    $fn:"release"(string key, string node_id) -> void;                            # COMPUTE
 }
 ```
 
@@ -341,7 +341,7 @@ $struct: ServiceLease {
 
 $struct: ServiceInstanceMeta {
     ServiceLease lease;
-    $dict<string, string> tags;       # e.g. {"zone": "eu-1a", "version": "2.4.1"}
+    $dict[string, string] tags;       # e.g. {"zone": "eu-1a", "version": "2.4.1"}
     u32 weight;                       # for weighted ring/placement
     u64 fencing_token;                # monotonically increasing per registration
     u64 registry_revision;            # Raft log index at which the entry was last modified
@@ -376,7 +376,7 @@ $struct: LeaderTerm {
 }
 
 $struct: DiscoveryConfig {
-    $list<string> seed_endpoints;     # Raft peers / gossip seeds
+    $list[string] seed_endpoints;     # Raft peers / gossip seeds
     u64 request_timeout_ms;           # default 1_500
     u32 max_inflight;                 # default 256
     u64 gossip_interval_ms;           # default 200 (SWIM protocol period)
@@ -391,18 +391,18 @@ $struct: DiscoveryConfig {
 ```vetra
 $class: "ServiceDiscoveryClient" {
     $static $fn:"connect"(DiscoveryConfig cfg) -> $handle[Result[ServiceDiscoveryClient, ClusterError]];      # ASYNC
-    $fn:"register_service"(&self, ServiceLease lease) -> Result[void, string];                                  # original synchronous-looking signature; see register_async
-    $fn:"register_async"(&self, ServiceInstanceMeta meta, Option[HealthCheckSpec] check) -> $handle[Result[ServiceInstanceMeta, ClusterError]];  # ASYNC (quorum write)
-    $fn:"renew_lease"(&self, string service_name, string instance_id) -> Result[void, string];                  # original signature; see renew_async
-    $fn:"renew_async"(&self, string service_name, string instance_id) -> $handle[Result[u64, ClusterError]];   # ASYNC; returns the new expiry; ERR_CLUSTER_LEASE_EXPIRED / LEASE_NOT_OWNED
-    $fn:"deregister_async"(&self, string service_name, string instance_id) -> $handle[Result[void, ClusterError]];   # ASYNC
-    $fn:"discover"(&self, string service_name) -> $list<ServiceLease>;                                          # COMPUTE: answered from the local watch-fed cache (stale-by-at-most one heartbeat)
-    $fn:"discover_consistent"(&self, string service_name) -> $handle[Result[$list<ServiceInstanceMeta>, ClusterError]];  # ASYNC linearizable read (ReadIndex); ERR_CLUSTER_DISCOVERY_QUORUM_LOST
-    $fn:"watch"(&self, string service_name, u64 from_revision) -> $stream[WatchEvent];                          # ASYNC stream (PENDING R2-F3-07); ERR_CLUSTER_WATCH_COMPACTED surfaces as a terminal stream error
-    $fn:"elect"(&self, string election_name, string candidate_id, u64 ttl_ms) -> $handle[Result[LeaderTerm, ClusterError]];  # ASYNC; resolves when this candidate becomes leader
-    $fn:"resign"(&self, string election_name, LeaderTerm term) -> $handle[Result[void, ClusterError]];          # ASYNC
-    $fn:"health"(&self, string service_name) -> $handle[Result[$list<(string, HealthStatus)>, ClusterError]];   # ASYNC
-    $fn:"ring_for"(&self, string service_name) -> ConsistentHashRing;                                           # COMPUTE: builds a ring from the cached healthy instance set (weights from ServiceInstanceMeta.weight)
+    $fn:"register_service"(ServiceLease lease) -> Result[void, string];                                  # original synchronous-looking signature; see register_async
+    $fn:"register_async"(ServiceInstanceMeta meta, Option[HealthCheckSpec] check) -> $handle[Result[ServiceInstanceMeta, ClusterError]];  # ASYNC (quorum write)
+    $fn:"renew_lease"(string service_name, string instance_id) -> Result[void, string];                  # original signature; see renew_async
+    $fn:"renew_async"(string service_name, string instance_id) -> $handle[Result[u64, ClusterError]];   # ASYNC; returns the new expiry; ERR_CLUSTER_LEASE_EXPIRED / LEASE_NOT_OWNED
+    $fn:"deregister_async"(string service_name, string instance_id) -> $handle[Result[void, ClusterError]];   # ASYNC
+    $fn:"discover"(string service_name) -> $list[ServiceLease];                                          # COMPUTE: answered from the local watch-fed cache (stale-by-at-most one heartbeat)
+    $fn:"discover_consistent"(string service_name) -> $handle[Result[$list[ServiceInstanceMeta], ClusterError]];  # ASYNC linearizable read (ReadIndex); ERR_CLUSTER_DISCOVERY_QUORUM_LOST
+    $fn:"watch"(string service_name, u64 from_revision) -> $stream[WatchEvent];                          # ASYNC stream (PENDING R2-F3-07); ERR_CLUSTER_WATCH_COMPACTED surfaces as a terminal stream error
+    $fn:"elect"(string election_name, string candidate_id, u64 ttl_ms) -> $handle[Result[LeaderTerm, ClusterError]];  # ASYNC; resolves when this candidate becomes leader
+    $fn:"resign"(string election_name, LeaderTerm term) -> $handle[Result[void, ClusterError]];          # ASYNC
+    $fn:"health"(string service_name) -> $handle[Result[$list[(string, HealthStatus)], ClusterError]];   # ASYNC
+    $fn:"ring_for"(string service_name) -> ConsistentHashRing;                                           # COMPUTE: builds a ring from the cached healthy instance set (weights from ServiceInstanceMeta.weight)
 }
 ```
 
@@ -425,23 +425,23 @@ $struct: GossipMember {
     string endpoint;
     MemberState state;
     u64 incarnation;                  # refuted by the member itself bumping its incarnation
-    $dict<string, string> meta;
+    $dict[string, string] meta;
 }
 
 $class: "GossipMembership" {
     $static $fn:"join"(DiscoveryConfig cfg, GossipMember self_member) -> $handle[Result[GossipMembership, ClusterError]];  # ASYNC
-    $fn:"members"(&self) -> $list<GossipMember>;                                       # COMPUTE: local view
-    $fn:"leave"(&self, u64 broadcast_timeout_ms) -> $handle[Result[void, ClusterError]]; # ASYNC; broadcasts Left and waits for propagation
-    $fn:"on_change"(&self) -> $stream[GossipMember];                                   # ASYNC stream
-    $fn:"update_meta"(&self, $dict<string, string> meta) -> $handle[Result[void, ClusterError]];
+    $fn:"members"() -> $list[GossipMember];                                       # COMPUTE: local view
+    $fn:"leave"(u64 broadcast_timeout_ms) -> $handle[Result[void, ClusterError]]; # ASYNC; broadcasts Left and waits for propagation
+    $fn:"on_change"() -> $stream[GossipMember];                                   # ASYNC stream
+    $fn:"update_meta"($dict[string, string] meta) -> $handle[Result[void, ClusterError]];
 }
 
 $class: "PhiAccrualDetector" {
     # Hayashibara et al.: phi = -log10(P(heartbeat later than now)), estimated from a sliding window of inter-arrival times.
     $static $fn:"new"(u32 window, f64 min_std_dev_ms, u64 acceptable_pause_ms) -> PhiAccrualDetector;
-    $fn:"heartbeat"(&mut self, u64 now_ms) -> void;                                    # COMPUTE
-    $fn:"phi"(&self, u64 now_ms) -> f64;                                               # COMPUTE; 0.0 until two heartbeats were seen
-    $fn:"is_available"(&self, u64 now_ms, f64 threshold) -> bool;                      # COMPUTE; phi < threshold
+    $fn:"heartbeat"(u64 now_ms) -> void;                                    # COMPUTE
+    $fn:"phi"(u64 now_ms) -> f64;                                               # COMPUTE; 0.0 until two heartbeats were seen
+    $fn:"is_available"(u64 now_ms, f64 threshold) -> bool;                      # COMPUTE; phi < threshold
 }
 ```
 
@@ -547,7 +547,7 @@ Membership change triggers a three-stage pipeline: verify the joining lease, gen
 ```vetra
 $pl: ClusterRingRebalancePipeline ($mode: $parallel, $topology: $SIME, $tc: "cluster_ring_tc") {
     $stage: LeaseVerifyStage ($routine: $nano_routine) -> ServiceLease;
-    $stage: KetamaVnodeStage ($routine: $micro_routine) -> $list<VirtualNode>;
+    $stage: KetamaVnodeStage ($routine: $micro_routine) -> $list[VirtualNode];
     $stage: GossipBroadcastStage ($routine: $routine) -> bool;
 }
 ```
@@ -646,7 +646,7 @@ $fn:"route_user_to_shard"(string user_id) -> string {
 ```vetra
 at $env:$path::$installed <- "lib.sys.cluster" get { "ConsistentHashRing", "RingConfig", "RingNode", "RingHash" }
 
-$fn:"plan_replicas_after_scale_out"(string key) -> Result[$list<string>, ClusterError] {
+$fn:"plan_replicas_after_scale_out"(string key) -> Result[$list[string], ClusterError] {
     $var: ConsistentHashRing before <- ConsistentHashRing.with_config(RingConfig(
         vnodes_per_host: 160, hash: RingHash::Xxh3_64, hash_seed: 0u64, bounded_load_c: 0.0));
     before.add_node_weighted(RingNode(node_id: "kv-a1", weight: 100, zone: "eu-1a"))?;

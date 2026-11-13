@@ -65,7 +65,7 @@ $struct: OdeResult {
     bool success;                           # status == Converged (reached t_end) or a terminal event fired
     $string message;
     u64 nfev; u64 njev; u64 nlu;
-    $fn:"eval_dense"($self_ref, float64 t_query) -> Result[$arr[float64], DiffEqError];
+    $fn:"eval_dense"(float64 t_query) -> Result[$arr[float64], DiffEqError];
 }
 
 $struct: BvpResult {
@@ -116,12 +116,12 @@ $export: {
 };
 
 # Complete scipy.integrate IVP/BVP Wrapper Parity:
-$trait: DenseOutput { $fn:"eval"($self_ref, float64 t) -> $arr[float64]; }
+$trait: DenseOutput { $fn:"eval"(float64 t) -> $arr[float64]; }
 $cls: ($name <- "OdeSolution") {
     $attr: t_min: float64; $attr: t_max: float64;
-    $mtd: "eval"($self_ref, float64 t) -> $arr[float64];            # t outside [t_min, t_max] extrapolates the last segment (flagged in debug builds)
-    $mtd: "eval_many"($self_ref, &$arr[float64] ts) -> $arr[$arr[float64]];   # vectorised, SIME over ts
-    $mtd: "derivative"($self_ref, float64 t) -> $arr[float64];      # analytic derivative of the interpolant
+    $mtd: "eval"(float64 t) -> $arr[float64];            # t outside [t_min, t_max] extrapolates the last segment (flagged in debug builds)
+    $mtd: "eval_many"(&$arr[float64] ts) -> $arr[$arr[float64]];   # vectorised, SIME over ts
+    $mtd: "derivative"(float64 t) -> $arr[float64];      # analytic derivative of the interpolant
 }
 $cls: "SciPyIntegrateOdeParity" {
     # Stepper classes: RK23, RK45, DOP853, Radau, BDF, LSODA
@@ -137,13 +137,13 @@ $cls: "SciPyIntegrateOdeParity" {
 
 ```vetra
 $trait: OdeStepper {
-    $fn:"t"($self_ref) -> float64;
-    $fn:"y"($self_ref) -> &$arr[float64];
-    $fn:"step_size"($self_ref) -> float64;                       # h of the last accepted step
-    $fn:"direction"($self_ref) -> i32;                           # +1 forward, -1 backward
-    $fn:"step"($self_mut) -> Result[ConvergenceStatus, DiffEqError];   # one accepted step; Err on rejection loop failure
-    $fn:"dense_output"($self_ref) -> Result[OdeSolution, DiffEqError]; # interpolant over the last accepted step only
-    $fn:"nfev"($self_ref) -> u64;
+    $fn:"t"() -> float64;
+    $fn:"y"() -> &$arr[float64];
+    $fn:"step_size"() -> float64;                       # h of the last accepted step
+    $fn:"direction"() -> i32;                           # +1 forward, -1 backward
+    $fn:"step"() -> Result[ConvergenceStatus, DiffEqError];   # one accepted step; Err on rejection loop failure
+    $fn:"dense_output"() -> Result[OdeSolution, DiffEqError]; # interpolant over the last accepted step only
+    $fn:"nfev"() -> u64;
 }
 $struct: JacobianSpec {
     JacobianSource source <- JacobianSource::ForwardAD;           # umbrella Section 2.4
@@ -406,7 +406,7 @@ $struct: OdeTolerance {
     Reproducibility repro;         # umbrella Section 2; default BitExact
     $mtd: "default"() -> OdeTolerance;
     $mtd: "from"(&SolverTolerance t) -> OdeTolerance;
-    $mtd: "validate"($self_ref) -> Result[$void, DiffEqError];   # rtol >= 4 eps (clamped), atol >= 0, max_step >= min_step
+    $mtd: "validate"() -> Result[$void, DiffEqError];   # rtol >= 4 eps (clamped), atol >= 0, max_step >= min_step
 }
 
 $struct: StiffnessDetector {
@@ -419,7 +419,7 @@ $struct: ImexRungeKuttaSpec {
     ButcherTableau explicit_tableau;
     ButcherTableau implicit_tableau;
     bool stiffly_accurate;
-    $mtd: "validate"($self_ref) -> Result[$void, DiffEqError];  # coupling order conditions
+    $mtd: "validate"() -> Result[$void, DiffEqError];  # coupling order conditions
     $mtd: "ark3_2_4l"() -> ImexRungeKuttaSpec;
     $mtd: "ark4_3_6l"() -> ImexRungeKuttaSpec;
 }
@@ -442,7 +442,7 @@ $struct: LSODAOptions {
 $struct: SdeEnsemble { $arr[float64] times; $arr[$arr[float64]] mean; $arr[$arr[float64]] variance; $arr[$arr[$arr[float64]]] sample_paths; u32 paths; }
 $cls: "BrownianPath" {
     $mtd: "new"(u64 seed, u32 dim) -> BrownianPath;
-    $mtd: "increment"($self_ref, float64 t0, float64 t1) -> $arr[float64];   # W(t1) - W(t0), deterministic in (seed, t0, t1)
+    $mtd: "increment"(float64 t0, float64 t1) -> $arr[float64];   # W(t1) - W(t0), deterministic in (seed, t0, t1)
 }
 ```
 
@@ -493,8 +493,9 @@ $cls: "BrownianPath" {
 ```vetra
 $test: "advmath_diffeq_rk45_and_symplectic_smoke" {
     # Harmonic oscillator y'' = -y, y(0)=1, y'(0)=0 -> y(2*pi) == 1
+    $var: auto lam_3 <- $lambda(float64 t, &$arr[float64] y): [y[1], -y[0]];
     $var: OdeResult res <- OdeSolver::solve_ivp(
-        |float64 t, &$arr[float64] y| -> $arr[float64] { $ret [y[1], -y[0]]; },
+        lam_3,
         [0.0, 6.283185307179586], [1.0, 0.0], OdeMethod::DOP853
     ).unwrap();
     $var: $arr[float64] y_end <- res.y[res.y.len() - 1];
@@ -504,12 +505,14 @@ $test: "advmath_diffeq_rk45_and_symplectic_smoke" {
 
 $test: "advmath_diffeq_event_bouncing_ball" {
     # y'' = -9.81, bounce detection by event y == 0 falling, terminal after first hit: t* = sqrt(2 h / g)
+    $var: auto lam_4 <- $lambda(float64 t, &$arr[float64] y): y[0];
     $var: ZeroCrossingEvent ground <- ZeroCrossingEvent {
-        name <- "ground", event_fn <- |float64 t, &$arr[float64] y| -> float64 { $ret y[0]; },
+        name <- "ground", event_fn <- lam_4,
         direction <- -1, is_terminal <- true, count <- 1u
     };
+    $var: auto lam_5 <- $lambda(float64 t, &$arr[float64] y): [y[1], -9.81];
     $var: OdeResult r <- OdeSolver::solve_ivp(
-        |float64 t, &$arr[float64] y| -> $arr[float64] { $ret [y[1], -9.81]; },
+        lam_5,
         [0.0, 10.0], [10.0, 0.0], OdeMethod::DormandPrinceRK45, OdeTolerance { rtol <- 1e-10, atol <- 1e-12 }, [ground]
     ).unwrap();
     assert_true(abs(r.event_t[0][0] - 1.4278431229270645) < 1e-8);   # sqrt(2*10/9.81)
@@ -517,9 +520,11 @@ $test: "advmath_diffeq_event_bouncing_ball" {
 
 $test: "advmath_diffeq_symplectic_energy_bound" {
     # pendulum H = p^2/2 - cos(q): Yoshida4, h = 0.05, 10^5 steps -> |dH| stays O(h^4), no secular drift
+    $var: auto lam_6 <- $lambda(&$arr[float64] p): [p[0]];
+    $var: auto lam_7 <- $lambda(&$arr[float64] q): [sin(q[0])];
     $var: OdeResult r <- OdeSolver::solve_symplectic_hamiltonian(
-        |&$arr[float64] p| -> $arr[float64] { $ret [p[0]]; },
-        |&$arr[float64] q| -> $arr[float64] { $ret [sin(q[0])]; },
+        lam_6,
+        lam_7,
         [1.0], [0.0], [0.0, 5000.0], 0.05, OdeMethod::Yoshida4
     ).unwrap();
     $var: float64 h0 <- -cos(1.0);       # p0 = 0, q0 = 1
@@ -564,8 +569,9 @@ $fn: "entry_diffeq_demo"() -> i32 {
     ).unwrap();
 
     # 2. 2D Spectral Chebyshev-FFT Poisson solver on [-1, 1]^2
+    $var: auto lam_8 <- $lambda(float64 x, float64 y): -2.0 * 3.141592653589793 * 3.141592653589793 * sin(3.141592653589793 * x) * sin(3.141592653589793 * y);
     $var: Mat[float64] u_poisson <- PdeSolver::solve_poisson_2d(
-        |float64 x, float64 y| -> float64 { $ret -2.0 * 3.141592653589793 * 3.141592653589793 * sin(3.141592653589793 * x) * sin(3.141592653589793 * y); },
+        lam_8,
         [-1.0, 1.0], [-1.0, 1.0], 32u, 32u, PdeDiscretize::SpectralChebyshevFFT
     ).unwrap();
     $ret 0;
@@ -576,12 +582,14 @@ $fn: "entry_diffeq_demo"() -> i32 {
 ```vetra
 $fn: "lorenz_section"() -> Result[OdeResult, DiffEqError] {
     $var: float64 sigma <- 10.0; $var: float64 rho <- 28.0; $var: float64 beta <- 8.0 / 3.0;
+    $var: auto lam_9 <- $lambda(float64 t, &$arr[float64] y): y[2] - (28.0 - 1.0);
     $var: ZeroCrossingEvent section <- ZeroCrossingEvent {
-        name <- "z_eq_rho_minus_1", event_fn <- |float64 t, &$arr[float64] y| -> float64 { $ret y[2] - (28.0 - 1.0); },
+        name <- "z_eq_rho_minus_1", event_fn <- lam_9,
         direction <- 1, is_terminal <- false, count <- 1u
     };
+    $var: auto lam_10 <- $lambda(float64 t, &$arr[float64] y): [sigma * (y[1] - y[0]), y[0] * (rho - y[2]) - y[1], y[0] * y[1] - beta * y[2]];
     $ret OdeSolver::solve_ivp(
-        |float64 t, &$arr[float64] y| -> $arr[float64] { $ret [sigma * (y[1] - y[0]), y[0] * (rho - y[2]) - y[1], y[0] * y[1] - beta * y[2]]; },
+        lam_10,
         [0.0, 200.0], [1.0, 1.0, 1.0], OdeMethod::DOP853, OdeTolerance { rtol <- 1e-10, atol <- 1e-12 }, [section], None, true
     );
     # r.event_t[0] holds ~ 400 crossings; chaotic: trajectories at t = 200 depend on rtol beyond ~10 digits, the *event statistics* do not.
@@ -593,10 +601,13 @@ $fn: "lorenz_section"() -> Result[OdeResult, DiffEqError] {
 $fn: "bratu_lower_branch"() -> Result[BvpResult, DiffEqError] {
     # y'' + exp(y) = 0, y(0) = y(1) = 0. Lower branch y(1/2) ~ 0.1411; upper branch y(1/2) ~ 4.4 (needs a large guess).
     $var: $arr[float64] x <- linspace(0.0, 1.0, 11u);
-    $var: $arr[$arr[float64]] y_guess <- x.map(|float64 xi| -> $arr[float64] { $ret [0.0, 0.0]; });   # y = [u, u']
+    $var: auto lam_1 <- $lambda(float64 xi): [0.0, 0.0];
+    $var: $arr[$arr[float64]] y_guess <- x.map(lam_1);   # y = [u, u']
+    $var: auto lam_11 <- $lambda(float64 xi, &$arr[float64] y): [y[1], -exp(y[0])];
+    $var: auto lam_12 <- $lambda(&$arr[float64] ya, &$arr[float64] yb): [ya[0], yb[0]];
     $var: BvpResult sol <- OdeSolver::solve_bvp(
-        |float64 xi, &$arr[float64] y| -> $arr[float64] { $ret [y[1], -exp(y[0])]; },
-        |&$arr[float64] ya, &$arr[float64] yb| -> $arr[float64] { $ret [ya[0], yb[0]]; },
+        lam_11,
+        lam_12,
         &x, &y_guess, OdeTolerance { rtol <- 1e-8, atol <- 1e-10 }, BvpOptions { max_nodes <- 2000u }
     )?;
     assert_true(sol.converged && abs(sol.sol.unwrap().eval(0.5)[0] - 0.1411) < 2e-3);
@@ -609,16 +620,19 @@ $fn: "bratu_lower_branch"() -> Result[BvpResult, DiffEqError] {
 $fn: "heat_and_gbm"() -> Result[(float64, float64), DiffEqError] {
     # u_t = nu u_xx on (0, 1), u(0,t) = u(1,t) = 0, u(x,0) = sin(pi x): u(x,t) = exp(-nu pi^2 t) sin(pi x)
     $var: $arr[float64] xg <- linspace(0.0, 1.0, 101u);
-    $var: $arr[float64] u0 <- xg.map(|float64 x| -> float64 { $ret sin(3.141592653589793 * x); });
+    $var: auto lam_2 <- $lambda(float64 x): sin(3.141592653589793 * x);
+    $var: $arr[float64] u0 <- xg.map(lam_2);
     $var: OdeResult heat <- PdeSolver::solve_heat_1d(0.1, &xg, &u0, [0.0, 1.0], 0.5)?;
     $var: float64 centre <- heat.y[heat.y.len() - 1][50];
     $var: float64 exact <- exp(-0.1 * 3.141592653589793 * 3.141592653589793);
     assert_true(abs(centre - exact) < 5e-5);                         # 2nd order in dx (1e-4) and in dt
 
     # Geometric Brownian motion dS = mu S dt + sigma S dW, E[S_T] = S0 exp(mu T): Monte-Carlo with 20_000 Milstein paths
+    $var: auto lam_13 <- $lambda(float64 t, &$arr[float64] s): [0.05 * s[0]];
+    $var: auto lam_14 <- $lambda(float64 t, &$arr[float64] s): Mat::from_rows([[0.2 * s[0]]]);
     $var: SdeEnsemble ens <- ($await OdeSolver::solve_sde_ensemble(
-        |float64 t, &$arr[float64] s| -> $arr[float64] { $ret [0.05 * s[0]]; },
-        |float64 t, &$arr[float64] s| -> Mat[float64] { $ret Mat::from_rows([[0.2 * s[0]]]); },
+        lam_13,
+        lam_14,
         [0.0, 1.0], [100.0], 1.0 / 252.0, 20_000u, 42u, SdeScheme::Milstein
     ))?;
     $var: float64 mc_mean <- ens.mean[ens.mean.len() - 1][0];
@@ -630,9 +644,11 @@ $fn: "heat_and_gbm"() -> Result[(float64, float64), DiffEqError] {
 ```vetra
 $fn: "hutchinson_dde"() -> Result[OdeResult, DiffEqError] {
     # y'(t) = r y(t) (1 - y(t - tau)), r = 1.8, tau = 1, history phi(t) = 0.5 (t <= 0): limit cycle for r tau > pi/2
+    $var: auto lam_15 <- $lambda(float64 t, &$arr[float64] y, &$arr[$arr[float64]] yl): [1.8 * y[0] * (1.0 - yl[0][0])];
+    $var: auto lam_16 <- $lambda(float64 t): [0.5];
     $ret OdeSolver::solve_dde(
-        |float64 t, &$arr[float64] y, &$arr[$arr[float64]] yl| -> $arr[float64] { $ret [1.8 * y[0] * (1.0 - yl[0][0])]; },
-        &[1.0], |float64 t| -> $arr[float64] { $ret [0.5]; }, [0.0, 60.0], OdeTolerance { rtol <- 1e-8, atol <- 1e-10 }
+        lam_15,
+        &[1.0], lam_16, [0.0, 60.0], OdeTolerance { rtol <- 1e-8, atol <- 1e-10 }
     );
 }
 ```

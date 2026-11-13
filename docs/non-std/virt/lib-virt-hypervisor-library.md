@@ -22,7 +22,7 @@ The `$lib::virt::hypervisor` non-standard package library (`$installed`) provide
 
 - **NOTE (backends)**: the same API runs on five backends selected by `HypervisorBackend`: `BareMetalVmx` / `BareMetalSvm` (the library executes `VMXON`/`VMRUN` itself in ring 0 under `$baremetal`, needing the privileged `$cap_*` of a kernel build), and the *host-mediated* backends `Kvm` (Linux `/dev/kvm` ioctls), `Whp` (Windows Hypervisor Platform), `Hvf` (macOS Hypervisor.framework; also the only route on Apple silicon/ARM64). Under a host-mediated backend the VMCS/VMCB is owned by the kernel, so `VmcsControlConfig`/`configure_vmcs` map onto `KVM_SET_*` / `WHvSetVirtualProcessorRegisters` calls and unsupported controls return `ERR_HYPERVISOR_BACKEND_UNAVAILABLE` or are ignored with a report entry. Development hosts that are themselves VMs without nested virtualization cannot run guests: such tests `SKIP` (see §11).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Running guest code is inherently long: `Vcpu.run()` is **`ASYNC`** and returns a `$handle[Result[VmExitInformation, HypervisorError]]` that completes at the next VM-exit via `$intr` / `$intr_cycle`; the host routine is never parked inside `VMRESUME` on an OS thread shared with other routines (each running vCPU owns a pinned `$routine`/OS thread, the way a KVM vCPU thread does). Setup that touches only memory (building page tables, filling descriptor bitmaps, struct validation, exit decoding) is **`COMPUTE`**. The `SYNC-GATE`s in this library are exactly the engine/hardware ones: the **TLB/page-table commit** (`INVEPT`/`INVVPID`/`INVLPGA` after an EPT/NPT edit is a gate: `Vm.commit_mappings`), the **capability trap** (a privileged instruction without the capability), and the **top-half ISR acknowledgement** on the host side of an external-interrupt VM-exit (`vm_exit_external_interrupt`). Everything else, including `inject_interrupt`, is plain memory writes to the VMCS/VMCB image.
-- **NOTE**: receivers keep the dominant `&self` / `&mut self` spelling (`R2-A3-09`); `$cap_*` capability tokens follow `R2-F3-08`.
+- **NOTE**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). `$cap_*` capability tokens follow `R2-F3-08`.
 
 ### Memory Hierarchy & Virtual Memory Tier Binding
 - **VMCS / VMCB Active Contexts**: `$vmem.$tier0_cache` (Host physical cache lines, 4KB aligned)
@@ -409,26 +409,26 @@ $class: "HypervisorEngine" {
     $static $fn:"probe_capabilities"() -> VmxCapabilities;                                                              # COMPUTE: CPUID.1:ECX.VMX[bit 5], IA32_VMX_BASIC (0x480), IA32_VMX_PINBASED_CTLS (0x481), PROCBASED (0x482), EXIT (0x483), ENTRY (0x484), MISC (0x485), CR0/CR4_FIXED0/1 (0x486..0x489), PROCBASED2 (0x48B), EPT_VPID_CAP (0x48C), TRUE_* (0x48D..0x490); values below are examples of a typical Intel core
     $static $fn:"probe_svm"() -> SvmCapabilities;                                                                        # COMPUTE: CPUID.80000001h:ECX[2] SVM, 8000000Ah, MSR VM_CR (0xC0010114)
     $static $fn:"detect_backend"() -> Result[HypervisorBackend, HypervisorError];                                        # COMPUTE: ring-0 bare metal vs /dev/kvm vs WHP vs HVF; ERR_HYPERVISOR_BACKEND_UNAVAILABLE
-    $fn:"enable_virtualization"(&mut self) -> bool;                                                                      # original; see enable_checked
-    $fn:"enable_checked"(&mut self) -> Result[void, HypervisorError];                                                   # COMPUTE (single privileged instruction sequence): lock IA32_FEATURE_CONTROL, set CR4.VMXE after fixing CR0/CR4 against FIXED0/FIXED1, 4 KiB-aligned VMXON region stamped with the revision id, VMXON
-    $fn:"disable_virtualization"(&mut self) -> bool;                                                                     # original; see disable_checked
-    $fn:"disable_checked"(&mut self) -> Result[void, HypervisorError];                                                  # COMPUTE: VMXOFF, clear CR4.VMXE; refuses while vCPUs are loaded (ERR_HYPERVISOR_VMCS_INVALID_POINTER)
-    $fn:"create_vm"(&mut self) -> Result[Vm, HypervisorError];                                                           # COMPUTE; allocates EPT root, VPID/ASID, device bus
+    $fn:"enable_virtualization"() -> bool;                                                                      # original; see enable_checked
+    $fn:"enable_checked"() -> Result[void, HypervisorError];                                                   # COMPUTE (single privileged instruction sequence): lock IA32_FEATURE_CONTROL, set CR4.VMXE after fixing CR0/CR4 against FIXED0/FIXED1, 4 KiB-aligned VMXON region stamped with the revision id, VMXON
+    $fn:"disable_virtualization"() -> bool;                                                                     # original; see disable_checked
+    $fn:"disable_checked"() -> Result[void, HypervisorError];                                                  # COMPUTE: VMXOFF, clear CR4.VMXE; refuses while vCPUs are loaded (ERR_HYPERVISOR_VMCS_INVALID_POINTER)
+    $fn:"create_vm"() -> Result[Vm, HypervisorError];                                                           # COMPUTE; allocates EPT root, VPID/ASID, device bus
 }
 
 # Virtual machine: guest memory + vCPUs + devices
 $class: "Vm" {
-    $fn:"set_memory_region"(&mut self, GuestMemoryRegion region) -> Result[void, HypervisorError];                      # COMPUTE; ERR_HYPERVISOR_MEMORY_REGION_OVERLAP; effect visible after commit_mappings
-    $fn:"remove_memory_region"(&mut self, u32 slot) -> Result[void, HypervisorError];                                   # COMPUTE
-    $fn:"map_page"(&mut self, u64 gpa, u64 hpa, EptPerm perm, u8 page_size_log2) -> Result[void, HypervisorError];      # COMPUTE: edits EPT/NPT tables in $tier2_dram (not yet architecturally visible)
-    $fn:"protect"(&mut self, u64 gpa, u64 len, EptPerm perm) -> Result[void, HypervisorError];                          # COMPUTE
-    $fn:"commit_mappings"(&mut self) -> void;                                                                            # SYNC-GATE (TLB/page-table commit): INVEPT single-context (or INVVPID/INVLPGA/TLB_CONTROL) and, for multi-vCPU VMs, an IPI shootdown to every pCPU currently running a vCPU of this VM
-    $fn:"translate"(&self, u64 gpa) -> Option[u64];                                                                       # COMPUTE: software walk of the EPT/NPT, returns the host physical address
-    $fn:"register_device"(&mut self, DeviceRange range) -> Result[u32, HypervisorError];                                 # COMPUTE; returns a handle; ERR_HYPERVISOR_DEVICE_CONFLICT on overlap
-    $fn:"create_vcpu"(&mut self, u32 id) -> Result[VirtualCpu, HypervisorError];                                         # COMPUTE
-    $fn:"dirty_log"(&mut self, u32 slot, bool clear) -> $handle[Result[$buf[u64], HypervisorError]];                    # ASYNC: collects EPT dirty bits / drains the PML buffers, optionally re-protects (bitmap of one bit per 4 KiB page)
-    $fn:"snapshot_state"(&self) -> $handle[Result[$buf[u8], HypervisorError]];                                           # ASYNC: serializes vCPU + interrupt controller + device state for save/migration; RAM is streamed separately via dirty_log
-    $fn:"restore_state"(&mut self, &$buf[u8] blob) -> $handle[Result[void, HypervisorError]];                            # ASYNC
+    $fn:"set_memory_region"(GuestMemoryRegion region) -> Result[void, HypervisorError];                      # COMPUTE; ERR_HYPERVISOR_MEMORY_REGION_OVERLAP; effect visible after commit_mappings
+    $fn:"remove_memory_region"(u32 slot) -> Result[void, HypervisorError];                                   # COMPUTE
+    $fn:"map_page"(u64 gpa, u64 hpa, EptPerm perm, u8 page_size_log2) -> Result[void, HypervisorError];      # COMPUTE: edits EPT/NPT tables in $tier2_dram (not yet architecturally visible)
+    $fn:"protect"(u64 gpa, u64 len, EptPerm perm) -> Result[void, HypervisorError];                          # COMPUTE
+    $fn:"commit_mappings"() -> void;                                                                            # SYNC-GATE (TLB/page-table commit): INVEPT single-context (or INVVPID/INVLPGA/TLB_CONTROL) and, for multi-vCPU VMs, an IPI shootdown to every pCPU currently running a vCPU of this VM
+    $fn:"translate"(u64 gpa) -> Option[u64];                                                                       # COMPUTE: software walk of the EPT/NPT, returns the host physical address
+    $fn:"register_device"(DeviceRange range) -> Result[u32, HypervisorError];                                 # COMPUTE; returns a handle; ERR_HYPERVISOR_DEVICE_CONFLICT on overlap
+    $fn:"create_vcpu"(u32 id) -> Result[VirtualCpu, HypervisorError];                                         # COMPUTE
+    $fn:"dirty_log"(u32 slot, bool clear) -> $handle[Result[$buf[u64], HypervisorError]];                    # ASYNC: collects EPT dirty bits / drains the PML buffers, optionally re-protects (bitmap of one bit per 4 KiB page)
+    $fn:"snapshot_state"() -> $handle[Result[$buf[u8], HypervisorError]];                                           # ASYNC: serializes vCPU + interrupt controller + device state for save/migration; RAM is streamed separately via dirty_log
+    $fn:"restore_state"(&$buf[u8] blob) -> $handle[Result[void, HypervisorError]];                            # ASYNC
 }
 
 # Virtual CPU Management Context
@@ -458,19 +458,19 @@ $class: "VirtualCpu" {
         };
     }
 
-    $fn:"configure_vmcs"(&mut self) -> bool;                                                                              # original; see configure_checked
-    $fn:"configure_checked"(&mut self, &VmxCapabilities caps) -> Result[void, HypervisorError];                          # COMPUTE: VMCLEAR, VMPTRLD, then VMWRITE of every field; each control word is adjusted as `(desired | allowed0) & allowed1`; ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE for illegal combinations (checks per SDM 26.2/26.3)
-    $fn:"enter_guest_execution"(&mut self) -> VmExitInformation;                                                         # original; see run
-    $fn:"run"(&mut self) -> $handle[Result[VmExitInformation, HypervisorError]];                                         # ASYNC: VMLAUNCH on the first entry, VMRESUME after; completes at the next VM-exit; entry failure (exit reason bit 31) -> ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE
-    $fn:"inject_interrupt"(&mut self, u8 vector, bool has_error_code, u32 error_code) -> void;                           # original (COMPUTE: VMCS image write); see inject
-    $fn:"inject"(&mut self, InjectedEvent ev) -> Result[void, HypervisorError];                                          # COMPUTE: writes VM_ENTRY_INTR_INFO (bit 31 valid, bits 10:8 type, bit 11 deliver-error-code), VM_ENTRY_EXCEPTION_ERROR_CODE, VM_ENTRY_INSTRUCTION_LEN; refuses when an event is already pending (queue in the injector instead)
-    $fn:"request_interrupt_window"(&mut self) -> void;                                                                   # COMPUTE: sets 'interrupt-window exiting' so the VMM is called back when RFLAGS.IF && no blocking-by-STI/MOV-SS
-    $fn:"set_preempt_budget_us"(&mut self, u64 us) -> void;                                                              # COMPUTE: VMX-preemption timer value = us * tsc_khz / 1000 >> preemption_timer_shift
-    $fn:"get_regs"(&self) -> GuestCpuState;                                                                               # COMPUTE
-    $fn:"set_regs"(&mut self, GuestCpuState s) -> Result[void, HypervisorError];                                         # COMPUTE; validated against VM-entry guest-state checks
-    $fn:"read_msr"(&self, u32 index) -> Result[u64, HypervisorError];                                                    # COMPUTE: shadowed MSR store
-    $fn:"stats"(&self) -> VcpuStats;                                                                                      # COMPUTE
-    $fn:"kick"(&self) -> void;                                                                                            # COMPUTE: forces a VM-exit (posted-interrupt notification IPI / `self-IPI` to the pCPU)
+    $fn:"configure_vmcs"() -> bool;                                                                              # original; see configure_checked
+    $fn:"configure_checked"(&VmxCapabilities caps) -> Result[void, HypervisorError];                          # COMPUTE: VMCLEAR, VMPTRLD, then VMWRITE of every field; each control word is adjusted as `(desired | allowed0) & allowed1`; ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE for illegal combinations (checks per SDM 26.2/26.3)
+    $fn:"enter_guest_execution"() -> VmExitInformation;                                                         # original; see run
+    $fn:"run"() -> $handle[Result[VmExitInformation, HypervisorError]];                                         # ASYNC: VMLAUNCH on the first entry, VMRESUME after; completes at the next VM-exit; entry failure (exit reason bit 31) -> ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE
+    $fn:"inject_interrupt"(u8 vector, bool has_error_code, u32 error_code) -> void;                           # original (COMPUTE: VMCS image write); see inject
+    $fn:"inject"(InjectedEvent ev) -> Result[void, HypervisorError];                                          # COMPUTE: writes VM_ENTRY_INTR_INFO (bit 31 valid, bits 10:8 type, bit 11 deliver-error-code), VM_ENTRY_EXCEPTION_ERROR_CODE, VM_ENTRY_INSTRUCTION_LEN; refuses when an event is already pending (queue in the injector instead)
+    $fn:"request_interrupt_window"() -> void;                                                                   # COMPUTE: sets 'interrupt-window exiting' so the VMM is called back when RFLAGS.IF && no blocking-by-STI/MOV-SS
+    $fn:"set_preempt_budget_us"(u64 us) -> void;                                                              # COMPUTE: VMX-preemption timer value = us * tsc_khz / 1000 >> preemption_timer_shift
+    $fn:"get_regs"() -> GuestCpuState;                                                                               # COMPUTE
+    $fn:"set_regs"(GuestCpuState s) -> Result[void, HypervisorError];                                         # COMPUTE; validated against VM-entry guest-state checks
+    $fn:"read_msr"(u32 index) -> Result[u64, HypervisorError];                                                    # COMPUTE: shadowed MSR store
+    $fn:"stats"() -> VcpuStats;                                                                                      # COMPUTE
+    $fn:"kick"() -> void;                                                                                            # COMPUTE: forces a VM-exit (posted-interrupt notification IPI / `self-IPI` to the pCPU)
 }
 
 # VM-Exit Dispatcher & Instruction Emulation Engine
@@ -487,21 +487,21 @@ $class: "VmExitHandler" {
         };
     }
 
-    $fn:"dispatch_exit"(&mut self, &mut VirtualCpu vcpu, VmExitInformation exit_info) -> bool {
+    $fn:"dispatch_exit"(&mut VirtualCpu vcpu, VmExitInformation exit_info) -> bool {
         # Returns true when the vCPU may be resumed. Exit reasons are the basic reason numbers of Intel SDM App. C.
         $match: exit_info.exit_reason {
             10u32 => {                                                    # EXIT_REASON_CPUID
-                self.emulate_cpuid(vcpu);
+                $cslf.emulate_cpuid(vcpu);
                 vcpu.guest_state.rip <- vcpu.guest_state.rip + (exit_info.instruction_length as u64);
                 $ret true;
             },
             30u32 => {                                                    # EXIT_REASON_IO_INSTRUCTION
-                self.emulate_io(vcpu, exit_info.exit_qualification);
+                $cslf.emulate_io(vcpu, exit_info.exit_qualification);
                 vcpu.guest_state.rip <- vcpu.guest_state.rip + (exit_info.instruction_length as u64);
                 $ret true;
             },
             48u32 => {                                                    # EXIT_REASON_EPT_VIOLATION: do NOT advance RIP
-                self.ept_violations_handled <- self.ept_violations_handled + 1u64;
+                $cslf.ept_violations_handled <- $cslf.ept_violations_handled + 1u64;
                 $ret true;
             },
             _ => {
@@ -510,9 +510,9 @@ $class: "VmExitHandler" {
         }
     }
 
-    $fn:"dispatch_checked"(&mut self, &mut VirtualCpu vcpu, &mut Vm vm, VmExitInformation exit_info) -> Result[bool, HypervisorError];   # COMPUTE for pure exits; the full table below (also HLT, MSR, CR, INVLPG, external interrupt, triple fault, exception/NMI, XSETBV, EPT misconfig, PAUSE, VMCALL)
-    $fn:"emulate_cpuid"(&mut self, &mut VirtualCpu vcpu) -> void {
-        self.cpuid_calls_handled <- self.cpuid_calls_handled + 1u64;
+    $fn:"dispatch_checked"(&mut VirtualCpu vcpu, &mut Vm vm, VmExitInformation exit_info) -> Result[bool, HypervisorError];   # COMPUTE for pure exits; the full table below (also HLT, MSR, CR, INVLPG, external interrupt, triple fault, exception/NMI, XSETBV, EPT misconfig, PAUSE, VMCALL)
+    $fn:"emulate_cpuid"(&mut VirtualCpu vcpu) -> void {
+        $cslf.cpuid_calls_handled <- $cslf.cpuid_calls_handled + 1u64;
         $var: u32 leaf <- vcpu.guest_state.rax as u32;
         $match: leaf {
             0x00000000u32 => {
@@ -536,8 +536,8 @@ $class: "VmExitHandler" {
         }
     }
 
-    $fn:"emulate_io"(&mut self, &mut VirtualCpu vcpu, u64 qualification) -> void {
-        self.io_instructions_handled <- self.io_instructions_handled + 1u64;
+    $fn:"emulate_io"(&mut VirtualCpu vcpu, u64 qualification) -> void {
+        $cslf.io_instructions_handled <- $cslf.io_instructions_handled + 1u64;
         $var: bool is_in <- (qualification & 0x08u64) != 0u64;            # bit 3: direction, 1 = IN
         $var: u16 port <- ((qualification >> 16u64) & 0xFFFFu64) as u16;
         $var: u8 size <- ((qualification & 0x07u64) as u8) + 1u8;         # bits 2:0 hold size-1 (0 = 1 byte, 1 = 2 bytes, 3 = 4 bytes)
@@ -548,9 +548,9 @@ $class: "VmExitHandler" {
 # Port-I/O and MMIO device bus
 $class: "DeviceBus" {
     $static $fn:"new"() -> DeviceBus;                                                                                       # COMPUTE
-    $fn:"attach"(&mut self, DeviceRange range, $handle[void] device_task) -> Result[u32, HypervisorError];                  # COMPUTE; the device task receives IoAccess values over a $queue and completes each with the read value
-    $fn:"dispatch"(&self, IoAccess access) -> $handle[Result[u64, HypervisorError]];                                        # ASYNC when the device is an asynchronous backend (virtio net/blk): the vCPU parks in `emulating_trap` until completion; synchronous register devices answer inline (COMPUTE)
-    $fn:"detach"(&mut self, u32 handle) -> void;                                                                             # COMPUTE
+    $fn:"attach"(DeviceRange range, $handle[void] device_task) -> Result[u32, HypervisorError];                  # COMPUTE; the device task receives IoAccess values over a $queue and completes each with the read value
+    $fn:"dispatch"(IoAccess access) -> $handle[Result[u64, HypervisorError]];                                        # ASYNC when the device is an asynchronous backend (virtio net/blk): the vCPU parks in `emulating_trap` until completion; synchronous register devices answer inline (COMPUTE)
+    $fn:"detach"(u32 handle) -> void;                                                                             # COMPUTE
 }
 ```
 

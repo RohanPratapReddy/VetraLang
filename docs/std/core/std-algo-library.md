@@ -50,7 +50,7 @@
 
 ## 1.2 Ordering, equality and numeric contracts (apply to every section)
 
-- **Comparable**: a type is `Comparable` when it implements the `$std::concepts` `Ord` trait (`cmp(&self, &T) -> Ordering`, a *strict weak order* on the sort key). A comparator closure `fn(T, T) -> bool less` MUST satisfy irreflexivity (`less(a,a) == false`), asymmetry, transitivity, and transitivity of incomparability. `debug` profile spot-checks `less(a,a)` and `less(a,b) && less(b,a)` and raises `ERR_ALGO_COMPARATOR_INCONSISTENT`.
+- **Comparable**: a type is `Comparable` when it implements the `$std::concepts` `Ord` trait (`cmp(&T) -> Ordering`, a *strict weak order* on the sort key). A comparator closure `fn(T, T) -> bool less` MUST satisfy irreflexivity (`less(a,a) == false`), asymmetry, transitivity, and transitivity of incomparability. `debug` profile spot-checks `less(a,a)` and `less(a,b) && less(b,a)` and raises `ERR_ALGO_COMPARATOR_INCONSISTENT`.
 - **Floating point**: float keys use IEEE-754 `totalOrder` (`-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`); `Sorter` never calls `<` on floats. Weights in graph algorithms are compared with the plain `<` operator, so a `NaN` weight is rejected (`ERR_ALGO_INVALID_ARGUMENT`) at insertion time rather than silently corrupting heap order.
 - **Indices** are `u64`; ranges are half-open `[lo, hi)`; `hi == len` is valid and means "end".
 - **Determinism**: all sequential algorithms are deterministic for equal inputs and equal comparator; randomized algorithms (pivot choice, sampling, shuffle) take an explicit `Rng` (`$std::random`), and their default seed under `vetra test` is the fixed test seed `0x5EED_C0DE_5EED_C0DE`; unstable sorts are deterministic but their order of equal keys is unspecified and may change between compiler versions.
@@ -166,10 +166,8 @@ $struct: Order { u64 id; str customer; f64 total_eur; u32 priority; }
 $fn:"rank_orders"(&mut $list[Order] orders) -> SortMetrics {
     $ret Sorter.sort_by_cached_key[Order, (u32, u64)](
         orders,
-        fn(&Order o) -> (u32, u64) {
-            # cached key: (inverted priority, order-preserving f64 bits)
-            $ret (0xFFFF_FFFFu32 - o.priority, total_order_bits(o.total_eur));
-        }
+        # cached key: (inverted priority, order-preserving f64 bits)
+        $lambda(o): (0xFFFF_FFFFu32 - o.priority, total_order_bits(o.total_eur))
     );
 }
 
@@ -1118,7 +1116,7 @@ $fn:"verify_sorted_and_searchable"(&mut $list[i64] data) -> Result[bool, AlgoErr
 $test: "radix_matches_pdq_on_random_u64" {
     $var: $list[u64] a <- random_u64_list(100000u64, seed <- 99u64);
     $var: $list[u64] b <- a.clone();
-    Sorter.radix_sort_by_key[u64](&mut a, fn(&u64 x) -> u64 { $ret *x; });
+    Sorter.radix_sort_by_key[u64](&mut a, $lambda(x): *x);
     Sorter.pdqsort[u64](&mut b);
     assert_eq(a, b);
 }

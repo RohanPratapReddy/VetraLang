@@ -4,7 +4,7 @@
 - **NOTE**: Provides full-stack cross-platform Terminal UI engineering: RAII `TerminalSession` (`termios` / Windows ConPTY VT), Alternate Screen, **Synchronized Output (`CSI ?2026h`)**, **Kitty Keyboard Protocol (`CSI u`)**, **SGR `1006` Mouse & Focus Events**, **Bracketed Paste**, **OSC 8 Hyperlinks & OSC 52 Clipboard**, **Kitty/Sixel Inline Pixel Graphics**, Unicode UAX #29 **Grapheme + `wcwidth`** `Cell` & **Double-Buffered Diff `CellBuffer`**, sub-cell **Braille & Quadrant `Canvas`**, **Constraint/Flex/Grid `Layout` Solver**, modal Vim-style `KeymapTrie`, complete **TUI Widget Toolkit** (`Block`, `Paragraph`, `Table`, `TreeView`, `Tabs`, `List`, `Gauge`, `LineGauge`, `Sparkline`, `BarChart`, `Chart`, `Scrollbar`, `Calendar`, `ScrollView`, `TextArea`, `CommandPalette`, `Modal`, `SplitPane`, `Toast`), an application runtime (`TuiApp` event loop, effects, timers), a **virtual-terminal pane** (`VtPane`: embedded PTY + VT500 parser), a **rich console** layer for non-fullscreen output (styled text, tables, progress bars, prompts), and headless **`MockTerminalBackend` + Visual Snapshot Testing**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
-- **NOTE (round 2)**: Types follow the conventions form (`str`, `char8`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`; the angle `$list<T>` collection form of this package is retained); the receivers are `&self`/`&mut self` (gap `R2-A5-02`); all prior `Result[.., string]` signatures now return `Result[.., TuiError]` (Section 12). **Execution classes**: terminal I/O that can wait (`poll_event`, `flush_diff`, `read_line`, PTY reads/writes, clipboard and image output, capability queries that round-trip to the terminal) is `ASYNC` (returns `$handle[T]`, completion through `$intr_cycle`, the routine parks, never an OS thread); drawing into a `CellBuffer`, layout, styling, key-chord matching and every widget `render` is `COMPUTE` (no I/O, no allocation after warm-up). There is **no `SYNC-GATE`** in this module except the terminal-restore in `restore()`, which is performed from the panic/drop path and uses the *minimal synchronous* write of at most one 64-byte escape sequence batch followed by `tcsetattr` (the async runtime may already be torn down); it is documented as the sole blocking-looking operation and is bounded (no unbounded wait).
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `char8`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`); methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`); all prior `Result[.., string]` signatures now return `Result[.., TuiError]` (Section 12). **Execution classes**: terminal I/O that can wait (`poll_event`, `flush_diff`, `read_line`, PTY reads/writes, clipboard and image output, capability queries that round-trip to the terminal) is `ASYNC` (returns `$handle[T]`, completion through `$intr_cycle`, the routine parks, never an OS thread); drawing into a `CellBuffer`, layout, styling, key-chord matching and every widget `render` is `COMPUTE` (no I/O, no allocation after warm-up). There is **no `SYNC-GATE`** in this module except the terminal-restore in `restore()`, which is performed from the panic/drop path and uses the *minimal synchronous* write of at most one 64-byte escape sequence batch followed by `tcsetattr` (the async runtime may already be torn down); it is documented as the sole blocking-looking operation and is bounded (no unbounded wait).
 
 ## Table of contents
 
@@ -66,22 +66,22 @@ $class: "TerminalSession" {
 
     $fn:"enter_raw"(bool alt_screen, bool mouse) -> Result[TerminalSession, TuiError];                         # COMPUTE+one blocking tcsetattr (setup path, bounded)
     $fn:"enter_with"(TerminalSetup setup) -> Result[TerminalSession, TuiError];                                # as enter_raw with full options
-    $fn:"query_capabilities"(&self) -> TerminalCapabilities;                                                   # COMPUTE: cached result of `probe_capabilities`
-    $fn:"probe_capabilities"(&mut self, u64 timeout_ms) -> $handle[Result[TerminalCapabilities, TuiError]];    # ASYNC: DA1/XTVERSION/DECRQM round trips
-    $fn:"size"(&self) -> TerminalSize;
-    $fn:"begin_sync_frame"(&mut self) -> Result[$void, TuiError]; # Writes CSI ?2026h
-    $fn:"end_sync_frame"(&mut self) -> Result[$void, TuiError];   # Writes CSI ?2026l + flush
-    $fn:"flush_diff"(&mut self, &CellBuffer prev, &CellBuffer next) -> $handle[Result[u32, TuiError]]; # ASYNC; Returns cells updated
-    $fn:"set_clipboard_osc52"(&mut self, str text) -> $handle[Result[$void, TuiError]];
-    $fn:"request_clipboard_osc52"(&mut self, u64 timeout_ms) -> $handle[Result[str, TuiError]];                # ASYNC: OSC 52 `?` query (often disabled by terminals)
-    $fn:"send_inline_image"(&mut self, Rect area, &$buf[u8] rgba_pixels, u32 img_w, u32 img_h) -> $handle[Result[$void, TuiError]];
-    $fn:"poll_event"(&mut self, u64 timeout_ms) -> $handle[Option[TuiEvent]];                                  # ASYNC
-    $fn:"poll_key_timeout"(&mut self, u64 timeout_ms) -> $handle[Option[KeyCode]];                             # ASYNC
-    $fn:"set_title"(&mut self, str title) -> $handle[Result[$void, TuiError]];                                 # OSC 2
-    $fn:"set_cursor"(&mut self, Option[(u16, u16)] pos, CursorStyle style) -> $handle[Result[$void, TuiError]];
-    $fn:"bell"(&mut self) -> $void;
-    $fn:"suspend"(&mut self) -> Result[$void, TuiError];                                                       # SIGTSTP-style job control: restore, stop, re-enter on SIGCONT
-    $fn:"restore"(&mut self) -> $void; # Also called automatically on RAII drop / panic unwind
+    $fn:"query_capabilities"() -> TerminalCapabilities;                                                   # COMPUTE: cached result of `probe_capabilities`
+    $fn:"probe_capabilities"(u64 timeout_ms) -> $handle[Result[TerminalCapabilities, TuiError]];    # ASYNC: DA1/XTVERSION/DECRQM round trips
+    $fn:"size"() -> TerminalSize;
+    $fn:"begin_sync_frame"() -> Result[$void, TuiError]; # Writes CSI ?2026h
+    $fn:"end_sync_frame"() -> Result[$void, TuiError];   # Writes CSI ?2026l + flush
+    $fn:"flush_diff"(&CellBuffer prev, &CellBuffer next) -> $handle[Result[u32, TuiError]]; # ASYNC; Returns cells updated
+    $fn:"set_clipboard_osc52"(str text) -> $handle[Result[$void, TuiError]];
+    $fn:"request_clipboard_osc52"(u64 timeout_ms) -> $handle[Result[str, TuiError]];                # ASYNC: OSC 52 `?` query (often disabled by terminals)
+    $fn:"send_inline_image"(Rect area, &$buf[u8] rgba_pixels, u32 img_w, u32 img_h) -> $handle[Result[$void, TuiError]];
+    $fn:"poll_event"(u64 timeout_ms) -> $handle[Option[TuiEvent]];                                  # ASYNC
+    $fn:"poll_key_timeout"(u64 timeout_ms) -> $handle[Option[KeyCode]];                             # ASYNC
+    $fn:"set_title"(str title) -> $handle[Result[$void, TuiError]];                                 # OSC 2
+    $fn:"set_cursor"(Option[(u16, u16)] pos, CursorStyle style) -> $handle[Result[$void, TuiError]];
+    $fn:"bell"() -> $void;
+    $fn:"suspend"() -> Result[$void, TuiError];                                                       # SIGTSTP-style job control: restore, stop, re-enter on SIGCONT
+    $fn:"restore"() -> $void; # Also called automatically on RAII drop / panic unwind
 }
 
 $struct: TerminalSetup {
@@ -105,10 +105,10 @@ Setup order is symmetric to restore (LIFO): save `termios` -> raw mode (`cfmaker
 
 ```vetra
 $trait: TuiBackend {
-    $fn:"size"(&self) -> TerminalSize;
-    $fn:"write_all"(&mut self, &$buf[u8] bytes) -> $handle[Result[$void, TuiError]];
-    $fn:"read_input"(&mut self, &mut $buf[u8] out, u64 timeout_ms) -> $handle[Result[u32, TuiError]];
-    $fn:"capabilities"(&self) -> TerminalCapabilities;
+    $fn:"size"() -> TerminalSize;
+    $fn:"write_all"(&$buf[u8] bytes) -> $handle[Result[$void, TuiError]];
+    $fn:"read_input"(&mut $buf[u8] out, u64 timeout_ms) -> $handle[Result[u32, TuiError]];
+    $fn:"capabilities"() -> TerminalCapabilities;
 }
 ```
 
@@ -187,9 +187,9 @@ Modifier bits in `modifiers_mask` follow the xterm/kitty encoding: Shift = 1, Al
 ```vetra
 $class: "InputParser" {
     $fn:"new"(bool kitty_active) -> InputParser;
-    $fn:"feed"(&mut self, &$buf[u8] bytes) -> $list<TuiEvent>;       # COMPUTE; incremental: partial sequences are retained
-    $fn:"flush_timeout"(&mut self) -> $list<TuiEvent>;              # COMPUTE: a lone ESC after `esc_delay_ms` (default 25) becomes Key(Esc)
-    $fn:"reset"(&mut self) -> $void;
+    $fn:"feed"(&$buf[u8] bytes) -> $list[TuiEvent];       # COMPUTE; incremental: partial sequences are retained
+    $fn:"flush_timeout"() -> $list[TuiEvent];              # COMPUTE: a lone ESC after `esc_delay_ms` (default 25) becomes Key(Esc)
+    $fn:"reset"() -> $void;
 }
 ```
 
@@ -207,7 +207,7 @@ The parser is a total, allocation-bounded VT input state machine (states Ground,
 | `ESC [ 200 ~ ... ESC [ 201 ~` | `Paste(text)` |
 | `ESC [ 8 ; rows ; cols t` | `Resize` (in-band resize, mode 2048) |
 
-Key-chord matching against layout-independent keys: `KeyEvent::matches(&self, &str spec) -> bool` (`"Ctrl+Shift+P"`, `"alt-enter"`, `"<Space>"`, `"F5"`), using `base_layout_key` when the terminal provides it.
+Key-chord matching against layout-independent keys: `KeyEvent::matches(&str spec) -> bool` (`"Ctrl+Shift+P"`, `"alt-enter"`, `"<Space>"`, `"F5"`), using `base_layout_key` when the terminal provides it.
 
 ---
 
@@ -234,16 +234,16 @@ $struct: Style {
     $fn:"default"() -> Style;
     $fn:"fg"(Color c) -> Style;
     $fn:"bg"(Color c) -> Style;
-    $fn:"bold"(self) -> Style;
-    $fn:"dim"(self) -> Style;
-    $fn:"italic"(self) -> Style;
-    $fn:"underlined"(self) -> Style;
-    $fn:"reversed"(self) -> Style;
-    $fn:"crossed_out"(self) -> Style;
-    $fn:"link"(self, str osc8_url) -> Style;
-    $fn:"patch"(self, Style other) -> Style;                 # other's non-default fields override
-    $fn:"add_modifier"(self, u16 bits) -> Style;
-    $fn:"remove_modifier"(self, u16 bits) -> Style;
+    $fn:"bold"() -> Style;
+    $fn:"dim"() -> Style;
+    $fn:"italic"() -> Style;
+    $fn:"underlined"() -> Style;
+    $fn:"reversed"() -> Style;
+    $fn:"crossed_out"() -> Style;
+    $fn:"link"(str osc8_url) -> Style;
+    $fn:"patch"(Style other) -> Style;                 # other's non-default fields override
+    $fn:"add_modifier"(u16 bits) -> Style;
+    $fn:"remove_modifier"(u16 bits) -> Style;
 }
 
 $struct: Cell {
@@ -256,31 +256,31 @@ $struct: Cell {
 $struct: Rect {
     u16 x; u16 y; u16 width; u16 height;
 
-    $fn:"area"(&self) -> u32;
-    $fn:"inner"(&self, u16 margin_h, u16 margin_v) -> Rect;
-    $fn:"intersect"(&self, Rect other) -> Rect;
-    $fn:"union"(&self, Rect other) -> Rect;
-    $fn:"contains"(&self, u16 x, u16 y) -> bool;
-    $fn:"left"(&self) -> u16;  $fn:"right"(&self) -> u16;  $fn:"top"(&self) -> u16;  $fn:"bottom"(&self) -> u16;
-    $fn:"clamp"(&self, Rect outer) -> Rect;
-    $fn:"centered"(&self, u16 w, u16 h) -> Rect;
+    $fn:"area"() -> u32;
+    $fn:"inner"(u16 margin_h, u16 margin_v) -> Rect;
+    $fn:"intersect"(Rect other) -> Rect;
+    $fn:"union"(Rect other) -> Rect;
+    $fn:"contains"(u16 x, u16 y) -> bool;
+    $fn:"left"() -> u16;  $fn:"right"() -> u16;  $fn:"top"() -> u16;  $fn:"bottom"() -> u16;
+    $fn:"clamp"(Rect outer) -> Rect;
+    $fn:"centered"(u16 w, u16 h) -> Rect;
 }
 
 $class: "CellBuffer" {
     $field: Rect area;
-    $field: $list<Cell> cells;
+    $field: $list[Cell] cells;
 
     $fn:"new"(TerminalSize size) -> CellBuffer;
-    $fn:"area"(&self) -> Rect;
-    $fn:"get"(&self, u16 x, u16 y) -> &Cell;
-    $fn:"set_string"(&mut self, u16 x, u16 y, str text, Style style) -> u16; # Truncates cleanly on wide-char boundary
-    $fn:"set_line"(&mut self, u16 x, u16 y, &Line line, u16 max_width) -> u16;
-    $fn:"fill"(&mut self, Rect region, Style style) -> $void;
-    $fn:"clear"(&mut self, Rect region) -> $void;
-    $fn:"resize"(&mut self, TerminalSize size) -> $void;     # preserves overlapping region, marks all dirty
-    $fn:"diff_to_ansi"(&self, &CellBuffer prev) -> str; # Minimal cursor moves + RLE SGR state
-    $fn:"swap_from"(&mut self, &CellBuffer next) -> $void;
-    $fn:"merge"(&mut self, &CellBuffer other, Rect at) -> $void;   # layer compositing for popups
+    $fn:"area"() -> Rect;
+    $fn:"get"(u16 x, u16 y) -> &Cell;
+    $fn:"set_string"(u16 x, u16 y, str text, Style style) -> u16; # Truncates cleanly on wide-char boundary
+    $fn:"set_line"(u16 x, u16 y, &Line line, u16 max_width) -> u16;
+    $fn:"fill"(Rect region, Style style) -> $void;
+    $fn:"clear"(Rect region) -> $void;
+    $fn:"resize"(TerminalSize size) -> $void;     # preserves overlapping region, marks all dirty
+    $fn:"diff_to_ansi"(&CellBuffer prev) -> str; # Minimal cursor moves + RLE SGR state
+    $fn:"swap_from"(&CellBuffer next) -> $void;
+    $fn:"merge"(&CellBuffer other, Rect at) -> $void;   # layer compositing for popups
 }
 ```
 
@@ -288,8 +288,8 @@ $class: "CellBuffer" {
 
 ```vetra
 $struct: Span   { str content; Style style; }
-$struct: Line   { $list<Span> spans; Style style; Alignment alignment; }
-$struct: Text   { $list<Line> lines; Style style; Alignment alignment; }
+$struct: Line   { $list[Span] spans; Style style; Alignment alignment; }
+$struct: Text   { $list[Line] lines; Style style; Alignment alignment; }
 $enum:   Alignment { Left, Center, Right }
 
 $class: "TextOps" {
@@ -322,14 +322,14 @@ $enum: SubcellMarker { Braille, HalfBlock, Quadrant, Dot, Sextant, Octant }
 
 $class: "TuiCanvas" {
     $fn:"new"(Rect bounds, f64 x_min, f64 x_max, f64 y_min, f64 y_max, SubcellMarker marker) -> TuiCanvas;
-    $fn:"draw_point"(&mut self, f64 x, f64 y, Color color) -> $void;
-    $fn:"draw_line"(&mut self, f64 x0, f64 y0, f64 x1, f64 y1, Color color) -> $void;
-    $fn:"draw_rect"(&mut self, f64 x, f64 y, f64 w, f64 h, Color color) -> $void;
-    $fn:"draw_circle"(&mut self, f64 cx, f64 cy, f64 radius, Color color) -> $void;
-    $fn:"draw_polyline"(&mut self, &$list<(f64, f64)> pts, Color color) -> $void;
-    $fn:"draw_text"(&mut self, f64 x, f64 y, str text, Style style) -> $void;      # label layer drawn after the pixel layer
-    $fn:"layer"(&mut self) -> $void;                                             # new draw layer (later layers overwrite)
-    $fn:"render"(&self, &mut CellBuffer buf) -> $void;
+    $fn:"draw_point"(f64 x, f64 y, Color color) -> $void;
+    $fn:"draw_line"(f64 x0, f64 y0, f64 x1, f64 y1, Color color) -> $void;
+    $fn:"draw_rect"(f64 x, f64 y, f64 w, f64 h, Color color) -> $void;
+    $fn:"draw_circle"(f64 cx, f64 cy, f64 radius, Color color) -> $void;
+    $fn:"draw_polyline"(&$list[(f64, f64)] pts, Color color) -> $void;
+    $fn:"draw_text"(f64 x, f64 y, str text, Style style) -> $void;      # label layer drawn after the pixel layer
+    $fn:"layer"() -> $void;                                             # new draw layer (later layers overwrite)
+    $fn:"render"(&mut CellBuffer buf) -> $void;
 }
 ```
 
@@ -338,29 +338,29 @@ Resolution: `Braille` 2x4 dots per cell (U+2800..U+28FF), `Quadrant` 2x2 (U+2596
 ## 4.2 Charts
 
 ```vetra
-$struct: Dataset { str name; $list<(f64, f64)> data; GraphType kind; Style style; SubcellMarker marker; }
+$struct: Dataset { str name; $list[(f64, f64)] data; GraphType kind; Style style; SubcellMarker marker; }
 $enum:   GraphType { Scatter, Line, Bar, Step }
-$struct: Axis { str title; f64 min; f64 max; $list<str> labels; Style style; AxisScale scale; }
+$struct: Axis { str title; f64 min; f64 max; $list[str] labels; Style style; AxisScale scale; }
 $enum:   AxisScale { Linear, Log10, Symlog }
 
 $class: "Chart" {
-    $fn:"new"($list<Dataset> datasets, Axis x, Axis y) -> Chart;
-    $fn:"legend_position"(self, Option[LegendPosition] pos) -> Chart;
-    $fn:"block"(self, Block b) -> Chart;
-    $fn:"hidden_legend_constraints"(self, (Constraint, Constraint) c) -> Chart;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"new"($list[Dataset] datasets, Axis x, Axis y) -> Chart;
+    $fn:"legend_position"(Option[LegendPosition] pos) -> Chart;
+    $fn:"block"(Block b) -> Chart;
+    $fn:"hidden_legend_constraints"((Constraint, Constraint) c) -> Chart;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 $enum: LegendPosition { TopLeft, TopRight, BottomLeft, BottomRight, Top, Bottom, Left, Right }
 
 $class: "BarChart" {
-    $fn:"new"($list<(str, u64)> bars) -> BarChart;
-    $fn:"bar_width"(self, u16 w) -> BarChart;
-    $fn:"bar_gap"(self, u16 g) -> BarChart;
-    $fn:"group"(self, $list<BarGroup> groups) -> BarChart;
-    $fn:"direction"(self, Direction d) -> BarChart;                  # Vertical | Horizontal
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"new"($list[(str, u64)] bars) -> BarChart;
+    $fn:"bar_width"(u16 w) -> BarChart;
+    $fn:"bar_gap"(u16 g) -> BarChart;
+    $fn:"group"($list[BarGroup] groups) -> BarChart;
+    $fn:"direction"(Direction d) -> BarChart;                  # Vertical | Horizontal
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
-$struct: BarGroup { str label; $list<(str, u64)> bars; }
+$struct: BarGroup { str label; $list[(str, u64)] bars; }
 ```
 
 Auto-axis uses "nice" tick generation (Heckbert); log axes drop non-positive samples (counted in `Chart::dropped_points()`).
@@ -388,14 +388,14 @@ $enum: Constraint {
 $enum: Flex { Legacy, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly }
 
 $class: "Layout" {
-    $fn:"horizontal"($list<Constraint> constraints) -> Layout;
-    $fn:"vertical"($list<Constraint> constraints) -> Layout;
-    $fn:"gap"(self, u16 gap_cells) -> Layout;
-    $fn:"margin"(self, u16 margin_cells) -> Layout;
-    $fn:"flex"(self, Flex mode) -> Layout;
-    $fn:"split"(&self, Rect area) -> $list<Rect>;
-    $fn:"split_with_spacers"(&self, Rect area) -> ($list<Rect>, $list<Rect>);
-    $fn:"split_grid"($list<Constraint> rows, $list<Constraint> cols, Rect area) -> $list<$list<Rect>>;
+    $fn:"horizontal"($list[Constraint] constraints) -> Layout;
+    $fn:"vertical"($list[Constraint] constraints) -> Layout;
+    $fn:"gap"(u16 gap_cells) -> Layout;
+    $fn:"margin"(u16 margin_cells) -> Layout;
+    $fn:"flex"(Flex mode) -> Layout;
+    $fn:"split"(Rect area) -> $list[Rect];
+    $fn:"split_with_spacers"(Rect area) -> ($list[Rect], $list[Rect]);
+    $fn:"split_grid"($list[Constraint] rows, $list[Constraint] cols, Rect area) -> $list[$list[Rect]];
 }
 ```
 
@@ -409,11 +409,11 @@ Solver: constraints are priority-ordered (strongest first): `Length` > `Min`/`Ma
 
 ```vetra
 $trait: Widget {
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;                    # COMPUTE
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;                    # COMPUTE
 }
 
 $trait: StatefulWidget[S] {
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut S state) -> $void;     # COMPUTE; state owned by the app (selection, scroll offsets)
+    $fn:"render"(Rect area, &mut CellBuffer buf, &mut S state) -> $void;     # COMPUTE; state owned by the app (selection, scroll offsets)
 }
 ```
 
@@ -427,91 +427,91 @@ $enum: Borders { None, Top, Right, Bottom, Left, All }          # bitflags combi
 
 $class: "Block" {
     $fn:"bordered"() -> Block;
-    $fn:"title"(self, str title_text) -> Block;
-    $fn:"title_alignment"(self, Alignment a) -> Block;
-    $fn:"title_bottom"(self, str t) -> Block;
-    $fn:"borders"(self, u8 mask) -> Block;
-    $fn:"border_type"(self, BorderType kind) -> Block;
-    $fn:"border_style"(self, Style s) -> Block;
-    $fn:"padding"(self, u16 l, u16 r, u16 t, u16 b) -> Block;
-    $fn:"inner_area"(&self, Rect area) -> Rect;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"title"(str title_text) -> Block;
+    $fn:"title_alignment"(Alignment a) -> Block;
+    $fn:"title_bottom"(str t) -> Block;
+    $fn:"borders"(u8 mask) -> Block;
+    $fn:"border_type"(BorderType kind) -> Block;
+    $fn:"border_style"(Style s) -> Block;
+    $fn:"padding"(u16 l, u16 r, u16 t, u16 b) -> Block;
+    $fn:"inner_area"(Rect area) -> Rect;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "Paragraph" {
     $fn:"new"(str text_or_ansi) -> Paragraph;
     $fn:"from_text"(Text t) -> Paragraph;
-    $fn:"wrap"(self, bool word_wrap) -> Paragraph;
-    $fn:"alignment"(self, Alignment a) -> Paragraph;
-    $fn:"block"(self, Block b) -> Paragraph;
-    $fn:"scroll"(self, u16 offset_y, u16 offset_x) -> Paragraph;
-    $fn:"line_count"(&self, u16 width) -> u32;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"wrap"(bool word_wrap) -> Paragraph;
+    $fn:"alignment"(Alignment a) -> Paragraph;
+    $fn:"block"(Block b) -> Paragraph;
+    $fn:"scroll"(u16 offset_y, u16 offset_x) -> Paragraph;
+    $fn:"line_count"(u16 width) -> u32;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $struct: ListState  { Option[u32] selected; u32 offset; }
 $struct: TableState {
     Option[u32] selected_row; Option[u16] selected_col; u32 offset;
 
-    $fn:"select_next"(&mut self, u32 len) -> $void;       # wraps at the end when `wrap` is set by the widget, else clamps
-    $fn:"select_prev"(&mut self, u32 len) -> $void;
-    $fn:"select"(&mut self, Option[u32] row) -> $void;
+    $fn:"select_next"(u32 len) -> $void;       # wraps at the end when `wrap` is set by the widget, else clamps
+    $fn:"select_prev"(u32 len) -> $void;
+    $fn:"select"(Option[u32] row) -> $void;
 }
 
 $class: "List" {
-    $fn:"new"($list<Line> items) -> List;
-    $fn:"highlight_style"(self, Style s) -> List;
-    $fn:"highlight_symbol"(self, str sym) -> List;
-    $fn:"direction"(self, Direction d) -> List;                     # TopToBottom | BottomToTop
-    $fn:"scroll_padding"(self, u16 n) -> List;
-    $fn:"block"(self, Block b) -> List;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut ListState st) -> $void;
+    $fn:"new"($list[Line] items) -> List;
+    $fn:"highlight_style"(Style s) -> List;
+    $fn:"highlight_symbol"(str sym) -> List;
+    $fn:"direction"(Direction d) -> List;                     # TopToBottom | BottomToTop
+    $fn:"scroll_padding"(u16 n) -> List;
+    $fn:"block"(Block b) -> List;
+    $fn:"render"(Rect area, &mut CellBuffer buf, &mut ListState st) -> $void;
 }
 
 $class: "Table" {
-    $fn:"new"($list<str> headers, $list<$list<str>> rows, $list<Constraint> col_widths) -> Table;
-    $fn:"highlight_row"(self, Option[u32] selected_idx, Style style) -> Table;
-    $fn:"highlight_column"(self, Option[u16] selected_idx, Style style) -> Table;
-    $fn:"column_spacing"(self, u16 n) -> Table;
-    $fn:"footer"(self, $list<str> cells) -> Table;
-    $fn:"block"(self, Block b) -> Table;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut TableState st) -> $void;
+    $fn:"new"($list[str] headers, $list[$list[str]] rows, $list[Constraint] col_widths) -> Table;
+    $fn:"highlight_row"(Option[u32] selected_idx, Style style) -> Table;
+    $fn:"highlight_column"(Option[u16] selected_idx, Style style) -> Table;
+    $fn:"column_spacing"(u16 n) -> Table;
+    $fn:"footer"($list[str] cells) -> Table;
+    $fn:"block"(Block b) -> Table;
+    $fn:"render"(Rect area, &mut CellBuffer buf, &mut TableState st) -> $void;
 }
 
 $class: "Tabs" {
-    $fn:"new"($list<Line> titles) -> Tabs;
-    $fn:"select"(self, u32 idx) -> Tabs;
-    $fn:"divider"(self, str d) -> Tabs;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"new"($list[Line] titles) -> Tabs;
+    $fn:"select"(u32 idx) -> Tabs;
+    $fn:"divider"(str d) -> Tabs;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "TreeView" {
     $fn:"new"(str root_label) -> TreeView;
-    $fn:"add_child"(&mut self, u64 parent_id, str label) -> u64;
-    $fn:"toggle_expand"(&mut self, u64 node_id) -> $void;
-    $fn:"expand_all"(&mut self) -> $void;
-    $fn:"selected"(&self) -> Option[u64];
-    $fn:"handle_key"(&mut self, KeyEvent ev) -> bool;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"add_child"(u64 parent_id, str label) -> u64;
+    $fn:"toggle_expand"(u64 node_id) -> $void;
+    $fn:"expand_all"() -> $void;
+    $fn:"selected"() -> Option[u64];
+    $fn:"handle_key"(KeyEvent ev) -> bool;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "Sparkline" {
-    $fn:"new"($list<f64> samples) -> Sparkline;
-    $fn:"style"(self, Style s) -> Sparkline;
-    $fn:"max"(self, f64 v) -> Sparkline;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"new"($list[f64] samples) -> Sparkline;
+    $fn:"style"(Style s) -> Sparkline;
+    $fn:"max"(f64 v) -> Sparkline;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "Gauge" {
     $fn:"new"(f64 ratio_0_to_1, str label) -> Gauge;
-    $fn:"use_unicode"(self, bool u) -> Gauge;                       # eighth-block precision
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"use_unicode"(bool u) -> Gauge;                       # eighth-block precision
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "LineGauge" {
     $fn:"new"(f64 ratio_0_to_1) -> LineGauge;
-    $fn:"filled_style"(self, Style s) -> LineGauge;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"filled_style"(Style s) -> LineGauge;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $struct: ScrollbarState { u32 content_length; u32 position; u32 viewport_length; }
@@ -519,61 +519,61 @@ $struct: ScrollbarState { u32 content_length; u32 position; u32 viewport_length;
 $class: "Scrollbar" {
     $fn:"vertical_right"() -> Scrollbar;
     $fn:"horizontal_bottom"() -> Scrollbar;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut ScrollbarState st) -> $void;
+    $fn:"render"(Rect area, &mut CellBuffer buf, &mut ScrollbarState st) -> $void;
 }
 
 $class: "Calendar" {
-    $fn:"month"(i32 year, u8 month, $map<u32, Style> day_styles) -> Calendar;       # day-of-month -> style
-    $fn:"show_weekdays_header"(self, bool s) -> Calendar;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"month"(i32 year, u8 month, $map[u32, Style] day_styles) -> Calendar;       # day-of-month -> style
+    $fn:"show_weekdays_header"(bool s) -> Calendar;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "TextArea" {
     $fn:"new"() -> TextArea;
-    $fn:"set_text"(&mut self, str s) -> $void;
-    $fn:"text"(&self) -> str;
-    $fn:"enable_syntax_highlight"(&mut self, str language_id) -> $void;
-    $fn:"handle_key"(&mut self, KeyEvent ev) -> bool;
-    $fn:"handle_paste"(&mut self, str text) -> $void;
-    $fn:"undo"(&mut self) -> bool;
-    $fn:"redo"(&mut self) -> bool;
-    $fn:"cursor"(&self) -> (u32, u32);
-    $fn:"set_selection"(&mut self, (u32, u32) from, (u32, u32) to) -> $void;
-    $fn:"copy_selection"(&self) -> Option[str];
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"set_text"(str s) -> $void;
+    $fn:"text"() -> str;
+    $fn:"enable_syntax_highlight"(str language_id) -> $void;
+    $fn:"handle_key"(KeyEvent ev) -> bool;
+    $fn:"handle_paste"(str text) -> $void;
+    $fn:"undo"() -> bool;
+    $fn:"redo"() -> bool;
+    $fn:"cursor"() -> (u32, u32);
+    $fn:"set_selection"((u32, u32) from, (u32, u32) to) -> $void;
+    $fn:"copy_selection"() -> Option[str];
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "CommandPalette" {
-    $fn:"new"($list<str> command_names) -> CommandPalette;
-    $fn:"set_query"(&mut self, str fuzzy_query) -> $void;
-    $fn:"ranked_matches"(&self) -> $list<str>;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"new"($list[str] command_names) -> CommandPalette;
+    $fn:"set_query"(str fuzzy_query) -> $void;
+    $fn:"ranked_matches"() -> $list[str];
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "Modal" {
     $fn:"new"(Widget content, (Constraint, Constraint) size) -> Modal;     # centered; dims the underlay with Style::dim
-    $fn:"close_on_esc"(self, bool b) -> Modal;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"close_on_esc"(bool b) -> Modal;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 
 $class: "SplitPane" {
     $fn:"horizontal"(f32 ratio) -> SplitPane;
     $fn:"vertical"(f32 ratio) -> SplitPane;
-    $fn:"drag"(&mut self, MouseEvent ev) -> bool;                          # mouse-resizable divider
-    $fn:"areas"(&self, Rect area) -> (Rect, Rect);
+    $fn:"drag"(MouseEvent ev) -> bool;                          # mouse-resizable divider
+    $fn:"areas"(Rect area) -> (Rect, Rect);
 }
 
 $class: "Toast" {
     $fn:"new"(str message, u64 ttl_ms, ToastLevel level) -> Toast;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 $enum: ToastLevel { Info, Success, Warning, Error }
 
 $class: "ScrollView" {
     $fn:"new"(u16 content_w, u16 content_h) -> ScrollView;
-    $fn:"scroll_by"(&mut self, i32 dx, i32 dy) -> $void;
-    $fn:"render_widget"(&mut self, Widget w, Rect area) -> $void;
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"scroll_by"(i32 dx, i32 dy) -> $void;
+    $fn:"render_widget"(Widget w, Rect area) -> $void;
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
 }
 ```
 
@@ -587,17 +587,17 @@ Widget behaviour notes: `List`/`Table` keep the selected row within `scroll_padd
 
 ```vetra
 $trait: TuiModel[Msg] {
-    $fn:"update"(&mut self, TuiEvent ev) -> $list<Effect[Msg]>;          # pure state transition; COMPUTE
-    $fn:"view"(&self, Rect area, &mut CellBuffer buf) -> $void;          # COMPUTE: draw the whole frame
+    $fn:"update"(TuiEvent ev) -> $list[Effect[Msg]];          # pure state transition; COMPUTE
+    $fn:"view"(Rect area, &mut CellBuffer buf) -> $void;          # COMPUTE: draw the whole frame
 }
 
-$enum: Effect[Msg] { None, Quit, Redraw, Batch($list<Effect[Msg]>), After(u64 delay_ms, Msg msg), Every(u64 period_ms, Msg msg), Spawn($handle[Msg] task), CopyToClipboard(str text), SetTitle(str title), Suspend, ExecExternal(str command, $list<str> args) }
+$enum: Effect[Msg] { None, Quit, Redraw, Batch($list[Effect[Msg]]), After(u64 delay_ms, Msg msg), Every(u64 period_ms, Msg msg), Spawn($handle[Msg] task), CopyToClipboard(str text), SetTitle(str title), Suspend, ExecExternal(str command, $list[str] args) }
 
 $class: "TuiApp" {
     $fn:"new"(TerminalSetup setup) -> TuiApp;
-    $fn:"tick_rate"(self, u64 ms) -> TuiApp;                              # 0 = no ticks (event-driven only)
-    $fn:"max_fps"(self, u32 fps) -> TuiApp;                               # default 60, frame coalescing
-    $fn:"run"(self, TuiModel model) -> $handle[Result[TuiModel, TuiError]];   # ASYNC main loop; returns the final model
+    $fn:"tick_rate"(u64 ms) -> TuiApp;                              # 0 = no ticks (event-driven only)
+    $fn:"max_fps"(u32 fps) -> TuiApp;                               # default 60, frame coalescing
+    $fn:"run"(TuiModel model) -> $handle[Result[TuiModel, TuiError]];   # ASYNC main loop; returns the final model
 }
 ```
 
@@ -629,13 +629,13 @@ $stmac: ($name <- "tui_mode_fsm"; $model <- deterministic-finite-automaton) {
 
 $class: "KeymapTrie" {
     $fn:"new"() -> KeymapTrie;
-    $fn:"bind"(&mut self, str chord_seq, str action_id) -> Result[$void, TuiError]; # e.g., "g g", "Ctrl+P", "<Space> f f"; ErrKeymapConflict on prefix clash
-    $fn:"bind_in_mode"(&mut self, str mode, str chord_seq, str action_id) -> Result[$void, TuiError];
-    $fn:"unbind"(&mut self, str chord_seq) -> bool;
-    $fn:"feed"(&mut self, KeyEvent key) -> Option[str];
-    $fn:"pending"(&self) -> $list<KeyEvent>;                  # for a which-key popup
-    $fn:"set_timeout"(&mut self, u64 ms) -> $void;            # ambiguity timeout (default 1000 ms) for prefix-and-complete chords
-    $fn:"completions"(&self) -> $list<(str, str)>;            # (next key, action or "...") under the current prefix
+    $fn:"bind"(str chord_seq, str action_id) -> Result[$void, TuiError]; # e.g., "g g", "Ctrl+P", "<Space> f f"; ErrKeymapConflict on prefix clash
+    $fn:"bind_in_mode"(str mode, str chord_seq, str action_id) -> Result[$void, TuiError];
+    $fn:"unbind"(str chord_seq) -> bool;
+    $fn:"feed"(KeyEvent key) -> Option[str];
+    $fn:"pending"() -> $list[KeyEvent];                  # for a which-key popup
+    $fn:"set_timeout"(u64 ms) -> $void;            # ambiguity timeout (default 1000 ms) for prefix-and-complete chords
+    $fn:"completions"() -> $list[(str, str)];            # (next key, action or "...") under the current prefix
 }
 ```
 
@@ -650,21 +650,21 @@ A pane that hosts another terminal program (tmux/zellij/VS Code terminal pattern
 ```vetra
 $class: "VtParser" {
     $fn:"new"(u16 cols, u16 rows) -> VtParser;
-    $fn:"feed"(&mut self, &$buf[u8] bytes) -> $void;                  # COMPUTE: DEC ANSI parser (Paul Williams VT500 state machine) -> screen model
-    $fn:"screen"(&self) -> &CellBuffer;
-    $fn:"cursor"(&self) -> (u16, u16);
-    $fn:"scrollback"(&self) -> &$list<Line>;
-    $fn:"resize"(&mut self, u16 cols, u16 rows) -> $void;             # reflows scrollback (soft-wrap flags)
-    $fn:"title"(&self) -> Option[str];
+    $fn:"feed"(&$buf[u8] bytes) -> $void;                  # COMPUTE: DEC ANSI parser (Paul Williams VT500 state machine) -> screen model
+    $fn:"screen"() -> &CellBuffer;
+    $fn:"cursor"() -> (u16, u16);
+    $fn:"scrollback"() -> &$list[Line];
+    $fn:"resize"(u16 cols, u16 rows) -> $void;             # reflows scrollback (soft-wrap flags)
+    $fn:"title"() -> Option[str];
 }
 
 $class: "VtPane" {
-    $fn:"spawn"(str program, $list<str> args, u16 cols, u16 rows) -> $handle[Result[VtPane, TuiError]];    # ASYNC: forkpty / ConPTY CreatePseudoConsole
-    $fn:"write_key"(&mut self, KeyEvent ev) -> $handle[Result[$void, TuiError]];                         # encodes the key as the child expects (application cursor mode aware)
-    $fn:"pump"(&mut self) -> $handle[Result[u32, TuiError]];                                             # ASYNC: read child output into the parser
-    $fn:"resize"(&mut self, u16 cols, u16 rows) -> $handle[Result[$void, TuiError]];                     # TIOCSWINSZ / ResizePseudoConsole
-    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
-    $fn:"exit_status"(&self) -> Option[i32];
+    $fn:"spawn"(str program, $list[str] args, u16 cols, u16 rows) -> $handle[Result[VtPane, TuiError]];    # ASYNC: forkpty / ConPTY CreatePseudoConsole
+    $fn:"write_key"(KeyEvent ev) -> $handle[Result[$void, TuiError]];                         # encodes the key as the child expects (application cursor mode aware)
+    $fn:"pump"() -> $handle[Result[u32, TuiError]];                                             # ASYNC: read child output into the parser
+    $fn:"resize"(u16 cols, u16 rows) -> $handle[Result[$void, TuiError]];                     # TIOCSWINSZ / ResizePseudoConsole
+    $fn:"render"(Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"exit_status"() -> Option[i32];
 }
 ```
 
@@ -680,34 +680,34 @@ For CLIs that do not take over the screen (Python `rich`, `click.echo`/`colorama
 $class: "Console" {
     $fn:"stdout"() -> Console;
     $fn:"stderr"() -> Console;
-    $fn:"force_color"(self, Option[bool] on) -> Console;             # None = autodetect (tty + NO_COLOR/CLICOLOR_FORCE)
-    $fn:"print"(&mut self, &Text t) -> $handle[Result[$void, TuiError]];
-    $fn:"println"(&mut self, str markup) -> $handle[Result[$void, TuiError]];   # `[bold red]text[/]` markup
-    $fn:"print_table"(&mut self, &Table t, u16 width) -> $handle[Result[$void, TuiError]];
-    $fn:"print_json"(&mut self, str json) -> $handle[Result[$void, TuiError]];  # pretty + highlighted
-    $fn:"rule"(&mut self, str title) -> $handle[Result[$void, TuiError]];
-    $fn:"width"(&self) -> u16;                                       # terminal width or 80 when not a tty
+    $fn:"force_color"(Option[bool] on) -> Console;             # None = autodetect (tty + NO_COLOR/CLICOLOR_FORCE)
+    $fn:"print"(&Text t) -> $handle[Result[$void, TuiError]];
+    $fn:"println"(str markup) -> $handle[Result[$void, TuiError]];   # `[bold red]text[/]` markup
+    $fn:"print_table"(&Table t, u16 width) -> $handle[Result[$void, TuiError]];
+    $fn:"print_json"(str json) -> $handle[Result[$void, TuiError]];  # pretty + highlighted
+    $fn:"rule"(str title) -> $handle[Result[$void, TuiError]];
+    $fn:"width"() -> u16;                                       # terminal width or 80 when not a tty
 }
 
 $class: "ProgressBar" {
     $fn:"new"(u64 total, ProgressStyle style) -> ProgressBar;
-    $fn:"inc"(&mut self, u64 n) -> $void;                            # COMPUTE; redraw throttled to 20 Hz on a background routine
-    $fn:"set_message"(&mut self, str msg) -> $void;
-    $fn:"finish"(&mut self) -> $handle[Result[$void, TuiError]];
+    $fn:"inc"(u64 n) -> $void;                            # COMPUTE; redraw throttled to 20 Hz on a background routine
+    $fn:"set_message"(str msg) -> $void;
+    $fn:"finish"() -> $handle[Result[$void, TuiError]];
 }
-$struct: ProgressStyle { str template; $list<str> spinner_frames; u8 bar_width; bool show_eta; bool show_rate; }
+$struct: ProgressStyle { str template; $list[str] spinner_frames; u8 bar_width; bool show_eta; bool show_rate; }
 
 $class: "MultiProgress" {
     $fn:"new"() -> MultiProgress;
-    $fn:"add"(&mut self, ProgressBar pb) -> u32;
+    $fn:"add"(ProgressBar pb) -> u32;
 }
 
 $class: "Prompt" {
     $fn:"confirm"(str question, bool default) -> $handle[Result[bool, TuiError]];
     $fn:"input"(str question, Option[str] default) -> $handle[Result[str, TuiError]];
     $fn:"password"(str question) -> $handle[Result[str, TuiError]];             # echo off; returns zeroizing buffer semantics (see $std::crypto Zeroizing)
-    $fn:"select"(str question, &$list<str> options) -> $handle[Result[u32, TuiError]];
-    $fn:"multi_select"(str question, &$list<str> options) -> $handle[Result[$list<u32>, TuiError]];
+    $fn:"select"(str question, &$list[str] options) -> $handle[Result[u32, TuiError]];
+    $fn:"multi_select"(str question, &$list[str] options) -> $handle[Result[$list[u32], TuiError]];
 }
 ```
 
@@ -720,21 +720,21 @@ Not-a-tty behaviour: `Console` strips all escapes; `ProgressBar` prints one line
 ```vetra
 $class: "MockTerminalBackend" {
     $fn:"new"(u16 cols, u16 rows) -> MockTerminalBackend;
-    $fn:"buffer"(&mut self) -> &mut CellBuffer;
-    $fn:"to_plain_lines"(&self) -> $list<str>;
-    $fn:"to_ansi_snapshot"(&self) -> str;
-    $fn:"to_html_snapshot"(&self) -> str;                              # for CI artefacts
-    $fn:"inject_key"(&mut self, KeyEvent ev) -> $void;
-    $fn:"inject_mouse"(&mut self, MouseEvent ev) -> $void;
-    $fn:"inject_paste"(&mut self, str text) -> $void;
-    $fn:"inject_resize"(&mut self, u16 cols, u16 rows) -> $void;
-    $fn:"advance_time"(&mut self, u64 ms) -> $void;                    # drives Tick/After/Every deterministically (virtual clock)
-    $fn:"assert_tui_snapshot"(&self, str golden_txt_path) -> Result[$void, TuiError];   # ErrSnapshotMismatch with a unified diff
+    $fn:"buffer"() -> &mut CellBuffer;
+    $fn:"to_plain_lines"() -> $list[str];
+    $fn:"to_ansi_snapshot"() -> str;
+    $fn:"to_html_snapshot"() -> str;                              # for CI artefacts
+    $fn:"inject_key"(KeyEvent ev) -> $void;
+    $fn:"inject_mouse"(MouseEvent ev) -> $void;
+    $fn:"inject_paste"(str text) -> $void;
+    $fn:"inject_resize"(u16 cols, u16 rows) -> $void;
+    $fn:"advance_time"(u64 ms) -> $void;                    # drives Tick/After/Every deterministically (virtual clock)
+    $fn:"assert_tui_snapshot"(str golden_txt_path) -> Result[$void, TuiError];   # ErrSnapshotMismatch with a unified diff
 }
 
 $test: "tui_layout_split_and_snapshot" {
     $var: MockTerminalBackend mock <- MockTerminalBackend::new(40u, 10u);
-    $var: $list<Rect> cols <- Layout::horizontal([Constraint::Percentage(50), Constraint::Fill(1)]).split(mock.buffer().area());
+    $var: $list[Rect] cols <- Layout::horizontal([Constraint::Percentage(50), Constraint::Fill(1)]).split(mock.buffer().area());
     Block::bordered().title("Left").render(cols[0], mock.buffer());
     Gauge::new(0.75, "75%").render(cols[1].inner(1u, 1u), mock.buffer());
     assert_true(mock.to_plain_lines()[0].contains("Left"));
@@ -873,7 +873,7 @@ Migration notes: `ratatui::Terminal::draw(|f| ...)` -> `TuiApp::run` + `TuiModel
 ```vetra
 $test: "tui_input_parser_kitty_ctrl_a_release" {
     $var: InputParser p <- InputParser::new(true);
-    $var: $list<TuiEvent> evs <- p.feed(b"\x1b[97;5:3u");
+    $var: $list[TuiEvent] evs <- p.feed(b"\x1b[97;5:3u");
     assert_eq(evs.len(), 1u);
     $match (evs[0]) {
         TuiEvent::Key(k) => { assert_true(k.is_release); assert_eq(k.code, KeyCode::Char('a')); },
@@ -901,10 +901,10 @@ $bench: "tui_diff_200x60_10pct_dirty" {
 ## 17.1 A complete two-pane app with a table, a log gauge and a command palette
 
 ```vetra
-$enum: Msg { Noop, Loaded($list<$list<str>> rows) }
+$enum: Msg { Noop, Loaded($list[$list[str]] rows) }
 
 $struct: AppModel {
-    $list<$list<str>> rows;
+    $list[$list[str]] rows;
     TableState table_state;
     f64 progress;
     Option[CommandPalette] palette;
@@ -912,28 +912,28 @@ $struct: AppModel {
 }
 
 $impl: TuiModel for AppModel {
-    $fn:"update"(&mut self, TuiEvent ev) -> $list<Effect[Msg]> {
+    $fn:"update"(TuiEvent ev) -> $list[Effect[Msg]] {
         $match (ev) {
             TuiEvent::Key(k) => {
-                $if (k.matches("q") && self.palette.is_none()) { $ret [Effect::Quit]; }
-                $if (k.matches("Ctrl+P")) { self.palette <- Some(CommandPalette::new(["open", "quit", "reload"])); }
-                $if (k.matches("Down") || k.matches("j")) { self.table_state.select_next(self.rows.len()); }
+                $if (k.matches("q") && $cslf.palette.is_none()) { $ret [Effect::Quit]; }
+                $if (k.matches("Ctrl+P")) { $cslf.palette <- Some(CommandPalette::new(["open", "quit", "reload"])); }
+                $if (k.matches("Down") || k.matches("j")) { $cslf.table_state.select_next($cslf.rows.len()); }
                 $ret [Effect::Redraw];
             },
-            TuiEvent::Tick => { self.progress <- (self.progress + 0.01).min(1.0); $ret [Effect::Redraw]; },
+            TuiEvent::Tick => { $cslf.progress <- ($cslf.progress + 0.01).min(1.0); $ret [Effect::Redraw]; },
             _ => { $ret []; }
         }
     }
 
-    $fn:"view"(&self, Rect area, &mut CellBuffer buf) -> $void {
-        $var: $list<Rect> panes <- Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).split(area);
-        Table::new(["name", "state"], self.rows.clone(), [Constraint::Percentage(60), Constraint::Fill(1)])
+    $fn:"view"(Rect area, &mut CellBuffer buf) -> $void {
+        $var: $list[Rect] panes <- Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).split(area);
+        Table::new(["name", "state"], $cslf.rows.clone(), [Constraint::Percentage(60), Constraint::Fill(1)])
             .block(Block::bordered().title("services"))
-            .highlight_row(self.table_state.selected_row, Style::default().reversed())
-            .render(panes[0], buf, &mut self.table_state.clone());
-        Gauge::new(self.progress, "sync").render(panes[1], buf);
-        $if (self.palette.is_some()) {
-            self.palette.unwrap().render(area.centered(60u16, 10u16), buf);
+            .highlight_row($cslf.table_state.selected_row, Style::default().reversed())
+            .render(panes[0], buf, &mut $cslf.table_state.clone());
+        Gauge::new($cslf.progress, "sync").render(panes[1], buf);
+        $if ($cslf.palette.is_some()) {
+            $cslf.palette.unwrap().render(area.centered(60u16, 10u16), buf);
         }
     }
 }
@@ -948,7 +948,7 @@ $fn:"main"() -> $handle[Result[$void, TuiError]] {
 ## 17.2 Line-oriented CLI: progress, table and confirmation
 
 ```vetra
-$fn:"report"($list<Row> rows) -> $handle[Result[$void, TuiError]] {
+$fn:"report"($list[Row] rows) -> $handle[Result[$void, TuiError]] {
     $var: Console c <- Console::stdout();
     await c.rule("Build report");
     $var: ProgressBar pb <- ProgressBar::new(rows.len() as u64, ProgressStyle::default_bar());

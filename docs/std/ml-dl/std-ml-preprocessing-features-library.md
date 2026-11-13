@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE (execution model, Hyper-Async)**: `fit`, `partial_fit`, `transform`, `inverse_transform` and the functional helpers are class `COMPUTE` (run on the calling routine, never park it; long loops `$yield` to the `$tc` every 64k rows). `ASYNC` calls (each with an `*_async` twin returning `$handle[Result[T, PreprocError]]` completing via `$intr_cycle`): `RFE`/`RFECV`/`SequentialFeatureSelector` `fit` (candidate fits fan out on the `$worker_pool`), `IterativeImputer::fit` with `n_jobs != Some(1)`, `mutual_info_*` with `n_jobs != Some(1)`, `*Vectorizer::fit_transform` over an `$iter` of documents that is backed by `$tier5_storage`, and every save/load. **No call in this document is a `SYNC-GATE`.**
 - **NOTE (error band)**: this document owns `PreprocError` (`@error_band("E9540..E9569")`, claimed in `band-claims.txt`; the ML band `E9600..E9699` is fully allocated, see [`std-ml-library.md`](std-ml-library.md) Section 2.7). Generic problems (`NotFittedError`, `DimensionMismatchError`, `NaNOrInfInputError`, `InvalidParameterError`) keep using `MlError`; `PreprocError` repeats the four as its first variants so both convert with `?`. See Section 4.1.
-- **NOTE (signatures)**: the one-line class declarations of Sections 1-3 use the *shape* form `fit(...) -> Self`; the normative fallible form is `Result[Self, PreprocError]` (per `R2-E2-01` in the sibling linear/SVM member). `$self_mut` / `$self_ref` receivers are kept as written (gap `R2-A5-02`); closure literals are anonymous `$fn` (gap `R2-A3-12`).
+- **NOTE (signatures)**: the one-line class declarations of Sections 1-3 use the *shape* form `fit(...) -> Self`; the normative fallible form is `Result[Self, PreprocError]` (per `R2-E2-01` in the sibling linear/SVM member). Methods carry no explicit receiver parameter (`$cslf` in bodies); closure literals are written as `$lambda`.
 
 ---
 
@@ -15,152 +15,152 @@
 $cls: "StandardScaler" { # z = (x - u) / s
     $field: Option[$arr[float64]] mean_; $field: Option[$arr[float64]] scale_; $field: Option[$arr[float64]] var_; $field: usize n_samples_seen_;
     $mtd: "new"(bool with_mean <- true, bool with_std <- true) -> StandardScaler;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> StandardScaler;
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> StandardScaler;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> StandardScaler;
+    $mtd: "partial_fit"(&Mat[float64] X) -> StandardScaler;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "MinMaxScaler" {
     $field: $arr[float64] data_min_; $field: $arr[float64] data_max_; $field: $arr[float64] scale_; $field: $arr[float64] min_;
     $mtd: "new"((float64, float64) feature_range <- (0.0, 1.0), bool clip <- false) -> MinMaxScaler;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> MinMaxScaler;
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> MinMaxScaler;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> MinMaxScaler;
+    $mtd: "partial_fit"(&Mat[float64] X) -> MinMaxScaler;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "MaxAbsScaler" {
     $field: $arr[float64] max_abs_; $field: $arr[float64] scale_;
     $mtd: "new"() -> MaxAbsScaler;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> MaxAbsScaler;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> MaxAbsScaler;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "RobustScaler" {
     $field: $arr[float64] center_; $field: $arr[float64] scale_;
     $mtd: "new"(bool with_centering <- true, bool with_scaling <- true, (float64, float64) quantile_range <- (25.0, 75.0)) -> RobustScaler;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> RobustScaler;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> RobustScaler;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "Normalizer" { # Row-wise l1, l2 or max norm scaling
     $mtd: "new"(str norm <- "l2") -> Normalizer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Normalizer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> Normalizer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "KernelCenterer" {
     $field: $arr[float64] K_fit_rows_; $field: float64 K_fit_all_;
     $mtd: "new"() -> KernelCenterer;
-    $mtd: "fit"($self_mut, &Mat[float64] K) -> KernelCenterer;
-    $mtd: "transform"($self_ref, &Mat[float64] K) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] K) -> KernelCenterer;
+    $mtd: "transform"(&Mat[float64] K) -> Mat[float64];
 }
 
 # 2. Non-Linear, Quantile, Power, Discretization, Polynomial & Spline Generators
 $cls: "QuantileTransformer" {
     $field: $arr[float64] quantiles_; $field: $arr[float64] references_;
     $mtd: "new"(usize n_quantiles <- 1000u, str output_distribution <- "uniform", Option[u64] random_state <- None) -> QuantileTransformer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> QuantileTransformer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> QuantileTransformer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "PowerTransformer" { # Yeo-Johnson (supports negative values) & Box-Cox (positive only) MLE
     $field: $arr[float64] lambdas_;
     $mtd: "new"(str method <- "yeo-johnson", bool standardize <- true) -> PowerTransformer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> PowerTransformer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> PowerTransformer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "KBinsDiscretizer" {
     $field: $tree[float64] bin_edge_tree_;        # BTree / OrderStatisticTree bin boundary lookup
     $field: $arr[$arr[float64]] bin_edges_;
     $mtd: "new"(usize n_bins <- 5u, str encode <- "onehot", str strategy <- "quantile") -> KBinsDiscretizer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> KBinsDiscretizer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] Xt) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> KBinsDiscretizer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] Xt) -> Mat[float64];
 }
 
 $cls: "Binarizer" {
     $mtd: "new"(float64 threshold <- 0.0) -> Binarizer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Binarizer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> Binarizer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "PolynomialFeatures" {
     $field: Mat[usize] powers_;
     $mtd: "new"(u32 degree <- 2u, bool interaction_only <- false, bool include_bias <- true) -> PolynomialFeatures;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> PolynomialFeatures;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "get_feature_names_out"($self_ref, Option[&$list[String]] input_features <- None) -> $list[String];
+    $mtd: "fit"(&Mat[float64] X) -> PolynomialFeatures;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "get_feature_names_out"(Option[&$list[String]] input_features <- None) -> $list[String];
 }
 
 $cls: "SplineTransformer" {
     $field: $list[$arr[float64]] bsplines_knots_;
     $mtd: "new"(usize n_knots <- 5u, u32 degree <- 3u, str knots <- "uniform", str extrapolation <- "constant", bool include_bias <- true) -> SplineTransformer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> SplineTransformer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> SplineTransformer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "FunctionTransformer" {
     $field: Fn[Mat[float64](&Mat[float64])] func;
     $field: Option[Fn[Mat[float64](&Mat[float64])]] inverse_func;
     $mtd: "new"(Fn[Mat[float64](&Mat[float64])] func, Option[Fn[Mat[float64](&Mat[float64])]] inverse_func <- None) -> FunctionTransformer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 # 3. Categorical & Target Encoders
 $cls: "OneHotEncoder" {
     $field: $list[$arr[String]] categories_;
     $mtd: "new"(str handle_unknown <- "error", bool sparse_output <- true, Option[str] drop <- None) -> OneHotEncoder;
-    $mtd: "fit"($self_mut, &Mat[String] X) -> OneHotEncoder;
-    $mtd: "transform"($self_ref, &Mat[String] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[String];
+    $mtd: "fit"(&Mat[String] X) -> OneHotEncoder;
+    $mtd: "transform"(&Mat[String] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[String];
 }
 
 $cls: "OrdinalEncoder" {
     $field: $list[$arr[String]] categories_;
     $mtd: "new"(str handle_unknown <- "error", Option[float64] unknown_value <- None, float64 encoded_missing_value <- -1.0) -> OrdinalEncoder;
-    $mtd: "fit"($self_mut, &Mat[String] X) -> OrdinalEncoder;
-    $mtd: "transform"($self_ref, &Mat[String] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[String];
+    $mtd: "fit"(&Mat[String] X) -> OrdinalEncoder;
+    $mtd: "transform"(&Mat[String] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[String];
 }
 
 $cls: "LabelEncoder" {
     $field: $arr[String] classes_;
     $mtd: "new"() -> LabelEncoder;
-    $mtd: "fit"($self_mut, &$arr[String] y) -> LabelEncoder;
-    $mtd: "transform"($self_ref, &$arr[String] y) -> $arr[i64];
-    $mtd: "inverse_transform"($self_ref, &$arr[i64] y) -> $arr[String];
+    $mtd: "fit"(&$arr[String] y) -> LabelEncoder;
+    $mtd: "transform"(&$arr[String] y) -> $arr[i64];
+    $mtd: "inverse_transform"(&$arr[i64] y) -> $arr[String];
 }
 
 $cls: "LabelBinarizer" {
     $field: $arr[i64] classes_;
     $mtd: "new"(i64 neg_label <- 0, i64 pos_label <- 1, bool sparse_output <- false) -> LabelBinarizer;
-    $mtd: "fit"($self_mut, &$arr[i64] y) -> LabelBinarizer;
-    $mtd: "transform"($self_ref, &$arr[i64] y) -> Mat[i64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] Y, Option[float64] threshold <- None) -> $arr[i64];
+    $mtd: "fit"(&$arr[i64] y) -> LabelBinarizer;
+    $mtd: "transform"(&$arr[i64] y) -> Mat[i64];
+    $mtd: "inverse_transform"(&Mat[float64] Y, Option[float64] threshold <- None) -> $arr[i64];
 }
 
 $cls: "MultiLabelBinarizer" {
     $field: $arr[String] classes_;
     $mtd: "new"(bool sparse_output <- false) -> MultiLabelBinarizer;
-    $mtd: "fit"($self_mut, &$list[$arr[String]] y) -> MultiLabelBinarizer;
-    $mtd: "transform"($self_ref, &$list[$arr[String]] y) -> Mat[i64];
-    $mtd: "inverse_transform"($self_ref, &Mat[i64] yt) -> $list[$arr[String]];
+    $mtd: "fit"(&$list[$arr[String]] y) -> MultiLabelBinarizer;
+    $mtd: "transform"(&$list[$arr[String]] y) -> Mat[i64];
+    $mtd: "inverse_transform"(&Mat[i64] yt) -> $list[$arr[String]];
 }
 
 $cls: "TargetEncoder" { # Cross-fitted empirical-Bayes smoothed target mean encoding
     $field: $list[$arr[float64]] encodings_;
     $mtd: "new"(u32 cv <- 5u, str smooth <- "auto", str target_type <- "auto", Option[u64] random_state <- None) -> TargetEncoder;
-    $mtd: "fit"($self_mut, &Mat[String] X, &$arr[float64] y) -> TargetEncoder;
-    $mtd: "fit_transform"($self_mut, &Mat[String] X, &$arr[float64] y) -> Mat[float64];
-    $mtd: "transform"($self_ref, &Mat[String] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[String] X, &$arr[float64] y) -> TargetEncoder;
+    $mtd: "fit_transform"(&Mat[String] X, &$arr[float64] y) -> Mat[float64];
+    $mtd: "transform"(&Mat[String] X) -> Mat[float64];
 }
 
 # Functional preprocessing helpers
@@ -185,29 +185,29 @@ $cls: "PreprocessingOps" {
 $cls: "SimpleImputer" {
     $field: $arr[float64] statistics_;
     $mtd: "new"(str strategy <- "mean", Option[float64] fill_value <- None, bool add_indicator <- false) -> SimpleImputer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> SimpleImputer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> SimpleImputer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "IterativeImputer" { # Multivariate Imputation by Chained Equations (MICE)
     $field: u32 n_iter_; $field: Mat[float64] initial_imputer_stats_;
     $mtd: "new"(u32 max_iter <- 10u, float64 tol <- 1e-3, u32 n_nearest_features <- 0u, str initial_strategy <- "mean", str imputation_order <- "ascending") -> IterativeImputer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> IterativeImputer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> IterativeImputer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "KNNImputer" {
     $mtd: "new"(u32 n_neighbors <- 5u, str weights <- "uniform", str metric <- "nan_euclidean") -> KNNImputer;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> KNNImputer;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> KNNImputer;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "MissingIndicator" {
     $field: $arr[usize] features_;
     $mtd: "new"(str features <- "missing-only") -> MissingIndicator;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> MissingIndicator;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[bool];
+    $mtd: "fit"(&Mat[float64] X) -> MissingIndicator;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[bool];
 }
 ```
 
@@ -220,47 +220,47 @@ $cls: "MissingIndicator" {
 $cls: "DictVectorizer" {
     $field: $dict[String, usize] vocabulary_;
     $mtd: "new"(bool sparse <- true, bool sort <- true) -> DictVectorizer;
-    $mtd: "fit"($self_mut, &$list[$dict[String, float64]] X) -> DictVectorizer;
-    $mtd: "transform"($self_ref, &$list[$dict[String, float64]] X) -> SparseMat[float64];
-    $mtd: "inverse_transform"($self_ref, &SparseMat[float64] X) -> $list[$dict[String, float64]];
+    $mtd: "fit"(&$list[$dict[String, float64]] X) -> DictVectorizer;
+    $mtd: "transform"(&$list[$dict[String, float64]] X) -> SparseMat[float64];
+    $mtd: "inverse_transform"(&SparseMat[float64] X) -> $list[$dict[String, float64]];
 }
 
 $cls: "FeatureHasher" { # MurmurHash3 feature hashing trick
     $mtd: "new"(usize n_features <- 1048576u, bool alternate_sign <- true) -> FeatureHasher;
-    $mtd: "transform"($self_ref, &$list[$dict[String, float64]] raw_X) -> SparseMat[float64];
+    $mtd: "transform"(&$list[$dict[String, float64]] raw_X) -> SparseMat[float64];
 }
 
 $cls: "CountVectorizer" {
     $field: $tree[u32] vocab_trie_;                # PrefixTrie / CompressedRadixTree token & n-gram index
     $field: $dict[String, usize] vocabulary_;
     $mtd: "new"(bool lowercase <- true, str analyzer <- "word", (u32, u32) ngram_range <- (1u, 1u), Option[usize] max_features <- None, float64 min_df <- 1.0, float64 max_df <- 1.0) -> CountVectorizer;
-    $mtd: "fit"($self_mut, &$list[String] raw_documents) -> CountVectorizer;
-    $mtd: "transform"($self_ref, &$list[String] raw_documents) -> SparseMat[float64];
+    $mtd: "fit"(&$list[String] raw_documents) -> CountVectorizer;
+    $mtd: "transform"(&$list[String] raw_documents) -> SparseMat[float64];
 }
 
 $cls: "TfidfTransformer" {
     $field: $arr[float64] idf_;
     $mtd: "new"(Option[str] norm <- Some("l2"), bool use_idf <- true, bool smooth_idf <- true, bool sublinear_tf <- false) -> TfidfTransformer;
-    $mtd: "fit"($self_mut, &SparseMat[float64] X) -> TfidfTransformer;
-    $mtd: "transform"($self_ref, &SparseMat[float64] X) -> SparseMat[float64];
+    $mtd: "fit"(&SparseMat[float64] X) -> TfidfTransformer;
+    $mtd: "transform"(&SparseMat[float64] X) -> SparseMat[float64];
 }
 
 $cls: "TfidfVectorizer" {
     $field: $tree[u32] vocab_trie_; $field: $dict[String, usize] vocabulary_; $field: $arr[float64] idf_;
     $mtd: "new"(bool lowercase <- true, (u32, u32) ngram_range <- (1u, 1u), Option[usize] max_features <- None, bool sublinear_tf <- false) -> TfidfVectorizer;
-    $mtd: "fit"($self_mut, &$list[String] raw_documents) -> TfidfVectorizer;
-    $mtd: "fit_transform"($self_mut, &$list[String] raw_documents) -> SparseMat[float64];
-    $mtd: "transform"($self_ref, &$list[String] raw_documents) -> SparseMat[float64];
+    $mtd: "fit"(&$list[String] raw_documents) -> TfidfVectorizer;
+    $mtd: "fit_transform"(&$list[String] raw_documents) -> SparseMat[float64];
+    $mtd: "transform"(&$list[String] raw_documents) -> SparseMat[float64];
 }
 
 $cls: "HashingVectorizer" {
     $mtd: "new"(usize n_features <- 1048576u, (u32, u32) ngram_range <- (1u, 1u), str norm <- "l2", bool alternate_sign <- true) -> HashingVectorizer;
-    $mtd: "transform"($self_ref, &$list[String] raw_documents) -> SparseMat[float64];
+    $mtd: "transform"(&$list[String] raw_documents) -> SparseMat[float64];
 }
 
 $cls: "PatchExtractor" {
     $mtd: "new"(Option[(usize, usize)] patch_size <- None, Option[usize] max_patches <- None, Option[u64] random_state <- None) -> PatchExtractor;
-    $mtd: "transform"($self_ref, &Tensor[float64] images) -> Tensor[float64];
+    $mtd: "transform"(&Tensor[float64] images) -> Tensor[float64];
 }
 
 $cls: "ImageFeatureOps" {
@@ -272,61 +272,61 @@ $cls: "ImageFeatureOps" {
 
 # 2. Feature Selection (Univariate Filters, Recursive Elimination, Model-Based & Sequential)
 $trait: SelectorMixin: TransformerMixin {
-    $fn:"get_support"(&self, bool indices <- false) -> $arr[usize];
-    $fn:"inverse_transform"(&self, &Mat[float64] X) -> Mat[float64];
+    $fn:"get_support"(bool indices <- false) -> $arr[usize];
+    $fn:"inverse_transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "VarianceThreshold" {
     $field: $arr[float64] variances_;
     $mtd: "new"(float64 threshold <- 0.0) -> VarianceThreshold;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> VarianceThreshold;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> VarianceThreshold;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "SelectKBest" {
     $field: $arr[float64] scores_; $field: $arr[float64] pvalues_;
     $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, usize k <- 10u) -> SelectKBest;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectKBest;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectKBest;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "SelectPercentile" {
     $field: $arr[float64] scores_; $field: $arr[float64] pvalues_;
     $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 percentile <- 10.0) -> SelectPercentile;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectPercentile;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectPercentile;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
-$cls: "SelectFpr" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFpr; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectFpr; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "SelectFdr" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFdr; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectFdr; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "SelectFwe" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFwe; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectFwe; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
-$cls: "GenericUnivariateSelect" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, str mode <- "percentile", float64 param <- 1e-5) -> GenericUnivariateSelect; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> GenericUnivariateSelect; $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64]; }
+$cls: "SelectFpr" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFpr; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectFpr; $mtd: "transform"(&Mat[float64] X) -> Mat[float64]; }
+$cls: "SelectFdr" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFdr; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectFdr; $mtd: "transform"(&Mat[float64] X) -> Mat[float64]; }
+$cls: "SelectFwe" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, float64 alpha <- 0.05) -> SelectFwe; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectFwe; $mtd: "transform"(&Mat[float64] X) -> Mat[float64]; }
+$cls: "GenericUnivariateSelect" { $mtd: "new"(Fn[($arr[float64], $arr[float64])(&Mat[float64], &$arr[float64])] score_func, str mode <- "percentile", float64 param <- 1e-5) -> GenericUnivariateSelect; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> GenericUnivariateSelect; $mtd: "transform"(&Mat[float64] X) -> Mat[float64]; }
 
 $cls: "RFE" { # Recursive Feature Elimination
     $field: usize n_features_; $field: $arr[bool] support_; $field: $arr[usize] ranking_;
     $mtd: "new"[E: BaseEstimator](E estimator, Option[usize] n_features_to_select <- None, float64 step <- 1.0) -> RFE;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> RFE;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> RFE;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "RFECV" {
     $field: usize n_features_; $field: $arr[bool] support_; $field: $arr[usize] ranking_; $field: $dict[String, Any] cv_results_;
     $mtd: "new"[E: BaseEstimator](E estimator, u32 cv <- 5u, Option[str] scoring <- None, usize min_features_to_select <- 1u) -> RFECV;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> RFECV;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> RFECV;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "SelectFromModel" {
     $mtd: "new"[E: BaseEstimator](E estimator, Option[str] threshold <- None, bool prefit <- false, Option[usize] max_features <- None) -> SelectFromModel;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SelectFromModel;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SelectFromModel;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "SequentialFeatureSelector" {
     $field: $arr[bool] support_;
     $mtd: "new"[E: BaseEstimator](E estimator, Option[usize] n_features_to_select <- None, str direction <- "forward", u32 cv <- 5u) -> SequentialFeatureSelector;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> SequentialFeatureSelector;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> SequentialFeatureSelector;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 # Re-exported statistical scorers backed by $std::advmath::FeatureStatScorer
@@ -404,7 +404,7 @@ Warnings (`QuantileTransformer` with `n_quantiles > n_samples`, `KBinsDiscretize
 | API | Class | Notes | Twin |
 | :--- | :--- | :--- | :--- |
 | scalers, normalizers, encoders, discretizers, `PolynomialFeatures`, `SplineTransformer`, `FunctionTransformer` `fit`/`transform` | `COMPUTE` | single pass (`fit` of `QuantileTransformer`/`RobustScaler`/`KBins("quantile")` is `O(n log n d)` sort per column); `$yield` every 64k rows | `fit_async` |
-| `partial_fit` | `COMPUTE` | `&mut self`, per batch | none |
+| `partial_fit` | `COMPUTE` | mutating, per batch | none |
 | `SimpleImputer`, `KNNImputer`, `MissingIndicator` | `COMPUTE` | `KNNImputer::transform` is `O(m n d)`; chunked by `working_memory_mib` | `transform_async` |
 | `IterativeImputer::fit` | `COMPUTE` (`ASYNC` with `n_jobs != Some(1)`: per-feature regressors fit in parallel inside one round, rounds stay sequential) | | `fit_async` |
 | `CountVectorizer`/`TfidfVectorizer`/`HashingVectorizer` over an in-memory `$list[String]` | `COMPUTE` | tokenise + trie insert | `fit_transform_async` |
@@ -580,7 +580,7 @@ $bench: "tfidf_fit_transform_100mb"(iterations: 5, warmup: 1) {
 }
 ```
 
-> **PENDING CONVENTION (R2-A3-12)**: `Fn[...]` option fields and closures follow the dominant sibling-doc form; closure literal syntax is not defined in conventions. `Mat::from_strs` / `Mat::from_rows`, `argsort_desc`, `hstack`, `select_columns`, `assert_close` are helper names tracked by `R2-D1-05`.
+> **PENDING CONVENTION (R2-A3-12)**: `Fn[...]` option fields follow the dominant sibling-doc form; closures use the `$lambda` form (conventions Section 30.1). `Mat::from_strs` / `Mat::from_rows`, `argsort_desc`, `hstack`, `select_columns`, `assert_close` are helper names tracked by `R2-D1-05`.
 
 ## 4.6 Numerics and determinism
 
@@ -626,7 +626,7 @@ $bench: "tfidf_fit_transform_100mb"(iterations: 5, warmup: 1) {
 
 | Component | Fit Complexity | Transform Complexity | Ownership & State | Thread-Safety |
 | :--- | :--- | :--- | :--- | :--- |
-| `StandardScaler` / `MinMaxScaler` | `O(n d)` (Welford / SIMD) | `O(m d)` | Owns `mean_`, `scale_`, `var_` | `partial_fit` `&mut self`; `transform` concurrent-safe |
+| `StandardScaler` / `MinMaxScaler` | `O(n d)` (Welford / SIMD) | `O(m d)` | Owns `mean_`, `scale_`, `var_` | `partial_fit` mutating; `transform` concurrent-safe |
 | `QuantileTransformer` | `O(n log n · d)` | `O(m d log n_quantiles)` | Owns `quantiles_`, `references_` | `transform` concurrent-safe |
 | `OneHotEncoder` | `O(n d)` | `O(m d)` (sparse or dense) | Owns `categories_` | `transform` concurrent-safe |
 | `TargetEncoder` | `O(cv · n d)` (out-of-fold) | `O(m d)` | Owns smoothed `encodings_` | `fit_transform` uses internal CV; `transform` concurrent-safe |

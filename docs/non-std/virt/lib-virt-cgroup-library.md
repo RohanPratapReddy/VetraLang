@@ -2,7 +2,7 @@
 
 > **NOTE (round 2)**: This file was rewritten from the earlier drifted form (`$return`, `$let`, `//` comments, `$field: x: $u64`, four-backtick fences, hard-coded stub bodies) into canonical Vetra: `$ret`, `$var:`, `#` comments, `T name;` fields, `$class: "Name" { ... }` declarations, `$stmac: (...) { ... }` with per-state `$struct`s, `$test:`/`$bench:` blocks. Former `$u64`/`$str`/`$bool` type spellings are `u64`/`string`/`bool`.
 > **NOTE (execution model)**: Vetra is Hyper-Async. Reads of cgroupfs pseudo-files (`cpu.stat`, `memory.current`, `memory.stat`, `pids.current`, `*.pressure`) are one non-blocking syscall and are **`COMPUTE`**. Anything that can wait on the kernel is **`ASYNC`** (`$handle[Result[T, CgroupError]]`): `mkdir`/`rmdir` of groups, writes that may trigger synchronous reclaim (`memory.max`, `memory.high`, `memory.reclaim`), `cgroup.procs` migration, freezer transitions (`cgroup.freeze` completes when `cgroup.events` reports `frozen 1`), waiting for a group to become empty (`populated 0`), and event subscriptions (`memory.events`, `cgroup.events`, `pids.events`, PSI triggers via `poll`/`epoll`). No call parks an OS thread; waits ride the reactor. The library introduces **no `SYNC-GATE`**.
-> **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`).
+> **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1).
 
 ## Table of contents
 
@@ -283,25 +283,25 @@ $class: "CgroupV2Manager" {
     $fn:"new_under"(string parent_path, string name) -> Result[CgroupV2Manager, CgroupError];     # COMPUTE: nested group below a delegated subtree (ERR_CGROUP_NOT_FOUND if the parent is absent)
     $fn:"default_limits"() -> CgroupLimitConfig;                                                  # COMPUTE: cpu 100000/100000 weight 100; memory.max 1 GiB, memory.high 768 MiB; io 100 MB/s, 10000 IOPS; pids 512; cpuset "0-3"/"0"
 
-    $fn:"create_cgroup"(&mut self) -> $handle[Result[bool, CgroupError]];                         # ASYNC: mkdir <base>/<name>; enables +cpu +memory +io +pids +cpuset in the parent's cgroup.subtree_control (only controllers that appear in the parent's cgroup.controllers); idempotent when the group already exists and is empty
-    $fn:"apply_limits"(&mut self, CgroupLimitConfig limits) -> $handle[Result[bool, CgroupError]]; # ASYNC: validates (Section 3), writes in the fixed order, rolls back to the previous limits on a mid-way failure
-    $fn:"set_raw"(&mut self, string file, string value) -> $handle[Result[void, CgroupError]];    # ASYNC: escape hatch for rdma.max / misc.max / io.cost.*; file must be inside the group (no ".." or absolute path)
-    $fn:"set_io_rules"(&mut self, $list<IoThrottleRule> rules) -> $handle[Result[void, CgroupError]]; # ASYNC: one io.max write per device; unknown MAJ:MIN -> ERR_CGROUP_IO_DEVICE_UNKNOWN
-    $fn:"attach_process"(&self, u32 pid) -> $handle[Result[bool, CgroupError]];                   # ASYNC: writes the pid to cgroup.procs (moves the whole process); ESRCH -> ERR_CGROUP_PROCESS_NOT_FOUND
-    $fn:"attach_thread"(&self, u32 tid) -> $handle[Result[bool, CgroupError]];                    # ASYNC: cgroup.threads (threaded groups only)
-    $fn:"attach_pidfd"(&self, i32 pidfd) -> $handle[Result[bool, CgroupError]];                   # ASYNC: race-free against PID reuse (resolves pid through the pidfd, then writes)
-    $fn:"list_procs"(&self) -> Result[$list<u32>, CgroupError];                                   # COMPUTE: reads cgroup.procs
-    $fn:"query_cpu_usage"(&self) -> Result[CpuUsageStats, CgroupError];                           # COMPUTE: parses cpu.stat
-    $fn:"query_memory_usage"(&self) -> Result[MemoryUsageStats, CgroupError];                     # COMPUTE: memory.current/peak/stat/events/swap.current
-    $fn:"query_pids"(&self) -> Result[PidsStats, CgroupError];                                    # COMPUTE
-    $fn:"query_psi"(&self, string resource) -> Result[PsiStats, CgroupError];                     # COMPUTE: ERR_CGROUP_PSI_UNAVAILABLE when CONFIG_PSI is off or psi=0
-    $fn:"freeze"(&mut self) -> $handle[Result[void, CgroupError]];                                # ASYNC: writes 1 to cgroup.freeze, completes on cgroup.events frozen=1 (ERR_CGROUP_FREEZE_TIMEOUT after freeze_timeout_ms, default 5000)
-    $fn:"thaw"(&mut self) -> $handle[Result[void, CgroupError]];                                  # ASYNC
-    $fn:"reclaim"(&mut self, u64 bytes) -> $handle[Result[u64, CgroupError]];                     # ASYNC: memory.reclaim proactive reclaim (Linux 5.19+); returns bytes reclaimed
-    $fn:"kill_all"(&mut self) -> $handle[Result[u32, CgroupError]];                               # ASYNC: cgroup.kill=1 (atomic SIGKILL to every task incl. forks in flight, Linux 5.14+); fallback: freeze, kill each pid, thaw; returns tasks killed
-    $fn:"wait_empty"(&self, u32 timeout_ms) -> $handle[Result[void, CgroupError]];                # ASYNC: cgroup.events populated=0 via inotify/poll
-    $fn:"subscribe_events"(&self) -> $handle[Result[CgroupEventStream, CgroupError]];             # ASYNC: memory.events, pids.events, cgroup.events (Section 7)
-    $fn:"destroy"(&mut self) -> $handle[Result[bool, CgroupError]];                               # ASYNC: kill_all + wait_empty + rmdir child groups first (depth-first) then self; ERR_CGROUP_NOT_EMPTY if tasks reappear (race)
+    $fn:"create_cgroup"() -> $handle[Result[bool, CgroupError]];                         # ASYNC: mkdir <base>/<name>; enables +cpu +memory +io +pids +cpuset in the parent's cgroup.subtree_control (only controllers that appear in the parent's cgroup.controllers); idempotent when the group already exists and is empty
+    $fn:"apply_limits"(CgroupLimitConfig limits) -> $handle[Result[bool, CgroupError]]; # ASYNC: validates (Section 3), writes in the fixed order, rolls back to the previous limits on a mid-way failure
+    $fn:"set_raw"(string file, string value) -> $handle[Result[void, CgroupError]];    # ASYNC: escape hatch for rdma.max / misc.max / io.cost.*; file must be inside the group (no ".." or absolute path)
+    $fn:"set_io_rules"($list[IoThrottleRule] rules) -> $handle[Result[void, CgroupError]]; # ASYNC: one io.max write per device; unknown MAJ:MIN -> ERR_CGROUP_IO_DEVICE_UNKNOWN
+    $fn:"attach_process"(u32 pid) -> $handle[Result[bool, CgroupError]];                   # ASYNC: writes the pid to cgroup.procs (moves the whole process); ESRCH -> ERR_CGROUP_PROCESS_NOT_FOUND
+    $fn:"attach_thread"(u32 tid) -> $handle[Result[bool, CgroupError]];                    # ASYNC: cgroup.threads (threaded groups only)
+    $fn:"attach_pidfd"(i32 pidfd) -> $handle[Result[bool, CgroupError]];                   # ASYNC: race-free against PID reuse (resolves pid through the pidfd, then writes)
+    $fn:"list_procs"() -> Result[$list[u32], CgroupError];                                   # COMPUTE: reads cgroup.procs
+    $fn:"query_cpu_usage"() -> Result[CpuUsageStats, CgroupError];                           # COMPUTE: parses cpu.stat
+    $fn:"query_memory_usage"() -> Result[MemoryUsageStats, CgroupError];                     # COMPUTE: memory.current/peak/stat/events/swap.current
+    $fn:"query_pids"() -> Result[PidsStats, CgroupError];                                    # COMPUTE
+    $fn:"query_psi"(string resource) -> Result[PsiStats, CgroupError];                     # COMPUTE: ERR_CGROUP_PSI_UNAVAILABLE when CONFIG_PSI is off or psi=0
+    $fn:"freeze"() -> $handle[Result[void, CgroupError]];                                # ASYNC: writes 1 to cgroup.freeze, completes on cgroup.events frozen=1 (ERR_CGROUP_FREEZE_TIMEOUT after freeze_timeout_ms, default 5000)
+    $fn:"thaw"() -> $handle[Result[void, CgroupError]];                                  # ASYNC
+    $fn:"reclaim"(u64 bytes) -> $handle[Result[u64, CgroupError]];                     # ASYNC: memory.reclaim proactive reclaim (Linux 5.19+); returns bytes reclaimed
+    $fn:"kill_all"() -> $handle[Result[u32, CgroupError]];                               # ASYNC: cgroup.kill=1 (atomic SIGKILL to every task incl. forks in flight, Linux 5.14+); fallback: freeze, kill each pid, thaw; returns tasks killed
+    $fn:"wait_empty"(u32 timeout_ms) -> $handle[Result[void, CgroupError]];                # ASYNC: cgroup.events populated=0 via inotify/poll
+    $fn:"subscribe_events"() -> $handle[Result[CgroupEventStream, CgroupError]];             # ASYNC: memory.events, pids.events, cgroup.events (Section 7)
+    $fn:"destroy"() -> $handle[Result[bool, CgroupError]];                               # ASYNC: kill_all + wait_empty + rmdir child groups first (depth-first) then self; ERR_CGROUP_NOT_EMPTY if tasks reappear (race)
 }
 ```
 
@@ -313,8 +313,8 @@ $class: "CgroupV2Manager" {
 
 ```vetra
 $class: "CgroupEventStream" {
-    $fn:"next"(&mut self) -> $handle[Result[CgroupEvent, CgroupError]];                           # ASYNC
-    $fn:"close"(&mut self) -> void;                                                               # COMPUTE
+    $fn:"next"() -> $handle[Result[CgroupEvent, CgroupError]];                           # ASYNC
+    $fn:"close"() -> void;                                                               # COMPUTE
 }
 
 $enum: CgroupEventKind : u8 {
@@ -532,7 +532,7 @@ $fn:"cgroup_error_is_retryable"(CgroupError err) -> bool;      # true: NOT_EMPTY
 
 | Type | Send | Sync | Exec class | Ownership | Time Complexity |
 | :--- | :-: | :-: | :-: | :--- | :--- |
-| `CgroupV2Manager` | yes | no (mutators need external serialization; `query_*` are `&self`-safe) | ASYNC mutate / COMPUTE read | Owns `/sys/fs/cgroup/<name>` directory fd (`O_PATH|O_DIRECTORY`; all file ops use `openat2(RESOLVE_BENEATH)` relative to it) | `O(1)` sysfs read/write; `O(T)` `kill_all` fallback (`T` tasks) |
+| `CgroupV2Manager` | yes | no (mutators need external serialization; `query_*` are read-only operations) | ASYNC mutate / COMPUTE read | Owns `/sys/fs/cgroup/<name>` directory fd (`O_PATH|O_DIRECTORY`; all file ops use `openat2(RESOLVE_BENEATH)` relative to it) | `O(1)` sysfs read/write; `O(T)` `kill_all` fallback (`T` tasks) |
 | `CgroupEventStream` | yes | no | ASYNC | Owns inotify/epoll fd + file watches | `O(1)` per event |
 | `CgroupLimitConfig` / `CpuUsageStats` / `MemoryUsageStats` / `PsiStats` | yes | yes | COMPUTE | Value structs | `O(1)` |
 

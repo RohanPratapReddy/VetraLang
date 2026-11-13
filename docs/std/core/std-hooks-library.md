@@ -103,25 +103,25 @@ $cls: "RemovableHandle" {
     $field: bool active;
     $field: bool auto_detach_on_drop;
 
-    $mtd: "is_active"($ref self) -> bool;
-    $mtd: "suspend"($mut self) -> Result[void, HooksError];        # ERR_HOOK_DETACHED_HANDLE after remove()
-    $mtd: "resume"($mut self) -> Result[void, HooksError];
-    $mtd: "remove"($mut self) -> bool;                              # idempotent: true only on the first successful call
-    $mtd: "id"($ref self) -> u64;
-    $mtd: "forget"($mut self) -> u64;                               # disables auto_detach_on_drop; the hook then lives until detach_all_for/registry drop
+    $mtd: "is_active"() -> bool;
+    $mtd: "suspend"() -> Result[void, HooksError];        # ERR_HOOK_DETACHED_HANDLE after remove()
+    $mtd: "resume"() -> Result[void, HooksError];
+    $mtd: "remove"() -> bool;                              # idempotent: true only on the first successful call
+    $mtd: "id"() -> u64;
+    $mtd: "forget"() -> u64;                               # disables auto_detach_on_drop; the hook then lives until detach_all_for/registry drop
 }
 
 $cls: "HookGuard" {
     $field: $arr[RemovableHandle] handles;
 
     $mtd: "new"() -> HookGuard;
-    $mtd: "track"($mut self, RemovableHandle h) -> void;
-    $mtd: "remove_all"($mut self) -> u64;                           # reverse registration order; returns the number removed
-    $mtd: "len"($ref self) -> u64;
+    $mtd: "track"(RemovableHandle h) -> void;
+    $mtd: "remove_all"() -> u64;                           # reverse registration order; returns the number removed
+    $mtd: "len"() -> u64;
 }
 ```
 
-> **Receiver note**: the `$mtd` blocks in this file use the `$ref self` / `$mut self` receiver spelling that the original text of this document already used; the owner has not chosen a receiver notation (gap `R2-A5-02`), so it is retained rather than rewritten.
+> **Receiver note**: the `$mtd` blocks in this file carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`.
 
 ## 2.2 Dispatch policy, error policy and `HookChain`/`HookRegistry`
 
@@ -145,10 +145,10 @@ $cls: "HookChain" {
     $field: HookDispatchPolicy policy;
     $field: HookErrorPolicy error_policy;
 
-    $mtd: "append"($mut self, u64 hook_id, HookPriority prio, HookMode mode) -> RemovableHandle;
-    $mtd: "prepend"($mut self, u64 hook_id, HookPriority prio, HookMode mode) -> RemovableHandle;
-    $mtd: "clear"($mut self) -> u64;
-    $mtd: "snapshot"($ref self) -> $arr[u64];                  # hook ids in execution order (EBR-protected read)
+    $mtd: "append"(u64 hook_id, HookPriority prio, HookMode mode) -> RemovableHandle;
+    $mtd: "prepend"(u64 hook_id, HookPriority prio, HookMode mode) -> RemovableHandle;
+    $mtd: "clear"() -> u64;
+    $mtd: "snapshot"() -> $arr[u64];                  # hook ids in execution order (EBR-protected read)
 }
 
 $cls: "HookRegistry" {
@@ -156,14 +156,14 @@ $cls: "HookRegistry" {
     $field: bool global_enabled;
 
     $mtd: "new"(str scope_name) -> HookRegistry;
-    $mtd: "register"($mut self, str target_id, str hook_point, HookFn callback, HookPriority prio, HookMode mode) -> Result[RemovableHandle, HooksError];
-    $mtd: "dispatch_sync"($ref self, str target_id, str hook_point, &HookContext ctx, Any payload) -> Result[Any, HooksError];
-    $mtd: "dispatch_async_ring"($ref self, str target_id, str hook_point, &HookContext ctx, u64 slab_id) -> u64;   # returns the ring sequence number; never blocks, drops-oldest or backpressures per ring policy
-    $mtd: "flush_async"($ref self) -> $handle[Result[u64, HooksError]];   # ASYNC: completes when every event enqueued before the call has been delivered
-    $mtd: "detach_all_for"($mut self, str target_id) -> u64;
-    $mtd: "set_enabled"($mut self, bool on) -> void;           # global kill-switch; disabled registry == fast path everywhere
-    $mtd: "list"($ref self, str target_id) -> $arr[HookInfo];
-    $mtd: "count"($ref self) -> u64;
+    $mtd: "register"(str target_id, str hook_point, HookFn callback, HookPriority prio, HookMode mode) -> Result[RemovableHandle, HooksError];
+    $mtd: "dispatch_sync"(str target_id, str hook_point, &HookContext ctx, Any payload) -> Result[Any, HooksError];
+    $mtd: "dispatch_async_ring"(str target_id, str hook_point, &HookContext ctx, u64 slab_id) -> u64;   # returns the ring sequence number; never blocks, drops-oldest or backpressures per ring policy
+    $mtd: "flush_async"() -> $handle[Result[u64, HooksError]];   # ASYNC: completes when every event enqueued before the call has been delivered
+    $mtd: "detach_all_for"(str target_id) -> u64;
+    $mtd: "set_enabled"(bool on) -> void;           # global kill-switch; disabled registry == fast path everywhere
+    $mtd: "list"(str target_id) -> $arr[HookInfo];
+    $mtd: "count"() -> u64;
 }
 
 $struct: HookInfo { u64 hook_id; str target_id; str hook_point; HookPriority priority; HookModeKind mode; bool active; u64 invocations; u64 faults; u64 total_ns; }
@@ -247,8 +247,8 @@ $cls: "SavedTensorsHooksGuard" {
 
     $mtd: "new"(Fn[u64(&$pbuf)] pack_fn, Fn[&$pbuf(u64)] unpack_fn) -> SavedTensorsHooksGuard;
     $mtd: "quant_tier2_offload"(str quant_dtype <- "fp8_e4m3") -> SavedTensorsHooksGuard;
-    $mtd: "enter"($mut self) -> void;
-    $mtd: "exit"($mut self) -> Result[void, HooksError];       # ERR_HOOK_SAVED_TENSORS_UNBALANCED without a matching enter
+    $mtd: "enter"() -> void;
+    $mtd: "exit"() -> Result[void, HooksError];       # ERR_HOOK_SAVED_TENSORS_UNBALANCED without a matching enter
 }
 
 $fn:"register_forward_pre_hook"($mut Any module_ref, Fn[Option[Any](&Any, &Any)] hook, bool prepend <- false, bool with_kwargs <- false) -> RemovableHandle;

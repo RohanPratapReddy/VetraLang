@@ -88,18 +88,18 @@ $class: "I2cController" {
 
     $fn:"open"(u32 bus_idx, u32 speed_hz) -> $handle[Result[I2cController, BusError]];
     $fn:"open_with_timing"(u32 bus_idx, I2cBusTiming timing) -> $handle[Result[I2cController, BusError]];
-    $fn:"transfer"(&mut self, I2cTransaction transaction) -> $handle[Result[$buf[u8], BusError]];
-    $fn:"transfer_chain"(&mut self, $list<I2cTransaction> chain) -> $handle[Result[$list<$buf[u8]>, BusError]];     # combined transfer, repeated START between elements (atomic on the wire)
-    $fn:"read_register"(&mut self, u16 dev_addr, u8 reg_addr) -> $handle[Result[u8, BusError]];
-    $fn:"write_register"(&mut self, u16 dev_addr, u8 reg_addr, u8 value) -> $handle[Result[void, BusError]];
-    $fn:"read_register_block"(&mut self, u16 dev_addr, u8 reg_addr, u32 length) -> $handle[Result[$buf[u8], BusError]];
-    $fn:"write_register_block"(&mut self, u16 dev_addr, u8 reg_addr, &$buf[u8] data) -> $handle[Result[void, BusError]];
-    $fn:"read_register16"(&mut self, u16 dev_addr, u16 reg_addr, u32 length) -> $handle[Result[$buf[u8], BusError]];    # two-byte (big-endian) register pointer, e.g. EEPROMs 24LC256
-    $fn:"smbus_transfer"(&mut self, u16 dev_addr, SmbusProtocol protocol, u8 command, &mut $buf[u8] data, bool use_pec) -> $handle[Result[u32, BusError]];
-    $fn:"scan_bus"(&mut self, bool use_quick_command) -> $handle[Result[$list<u16>, BusError]];        # probes 0x08..=0x77, returns responding addresses
-    $fn:"recover_bus"(&mut self) -> $handle[Result[void, BusError]];                                     # 9 SCL pulses + STOP to free a stuck slave
-    $fn:"set_clock_speed"(&mut self, u32 speed_hz) -> $handle[Result[void, BusError]];
-    $fn:"close"(&mut self) -> void;
+    $fn:"transfer"(I2cTransaction transaction) -> $handle[Result[$buf[u8], BusError]];
+    $fn:"transfer_chain"($list[I2cTransaction] chain) -> $handle[Result[$list[$buf[u8]], BusError]];     # combined transfer, repeated START between elements (atomic on the wire)
+    $fn:"read_register"(u16 dev_addr, u8 reg_addr) -> $handle[Result[u8, BusError]];
+    $fn:"write_register"(u16 dev_addr, u8 reg_addr, u8 value) -> $handle[Result[void, BusError]];
+    $fn:"read_register_block"(u16 dev_addr, u8 reg_addr, u32 length) -> $handle[Result[$buf[u8], BusError]];
+    $fn:"write_register_block"(u16 dev_addr, u8 reg_addr, &$buf[u8] data) -> $handle[Result[void, BusError]];
+    $fn:"read_register16"(u16 dev_addr, u16 reg_addr, u32 length) -> $handle[Result[$buf[u8], BusError]];    # two-byte (big-endian) register pointer, e.g. EEPROMs 24LC256
+    $fn:"smbus_transfer"(u16 dev_addr, SmbusProtocol protocol, u8 command, &mut $buf[u8] data, bool use_pec) -> $handle[Result[u32, BusError]];
+    $fn:"scan_bus"(bool use_quick_command) -> $handle[Result[$list[u16], BusError]];        # probes 0x08..=0x77, returns responding addresses
+    $fn:"recover_bus"() -> $handle[Result[void, BusError]];                                     # 9 SCL pulses + STOP to free a stuck slave
+    $fn:"set_clock_speed"(u32 speed_hz) -> $handle[Result[void, BusError]];
+    $fn:"close"() -> void;
 }
 ```
 
@@ -139,12 +139,12 @@ $enum: I3cCcc { Enec, Disec, Entas0, Rstdaa, Setdasa, Setnewda, Setmwl, Setmrl, 
 
 $class: "I3cController" {
     $fn:"open"(u32 bus_idx, u32 sdr_hz <- 12_500_000u32) -> $handle[Result[I3cController, BusError]];
-    $fn:"enter_dynamic_address_assignment"(&mut self) -> $handle[Result[$list<I3cDevice>, BusError]];           # ENTDAA: arbitrates on 48-bit PID + BCR + DCR
-    $fn:"ccc_broadcast"(&mut self, I3cCcc cmd, &$buf[u8] payload) -> $handle[Result[void, BusError]];
-    $fn:"ccc_direct"(&mut self, u8 dyn_addr, I3cCcc cmd, &mut $buf[u8] data) -> $handle[Result[void, BusError]];
-    $fn:"private_transfer"(&mut self, u8 dyn_addr, &$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];
-    $fn:"enable_ibi"(&mut self, u8 dyn_addr) -> $handle[Result[$chan[I3cIbi], BusError]];                        # in-band interrupts
-    $fn:"hot_join"(&mut self, bool enable) -> $handle[Result[void, BusError]];
+    $fn:"enter_dynamic_address_assignment"() -> $handle[Result[$list[I3cDevice], BusError]];           # ENTDAA: arbitrates on 48-bit PID + BCR + DCR
+    $fn:"ccc_broadcast"(I3cCcc cmd, &$buf[u8] payload) -> $handle[Result[void, BusError]];
+    $fn:"ccc_direct"(u8 dyn_addr, I3cCcc cmd, &mut $buf[u8] data) -> $handle[Result[void, BusError]];
+    $fn:"private_transfer"(u8 dyn_addr, &$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];
+    $fn:"enable_ibi"(u8 dyn_addr) -> $handle[Result[$chan[I3cIbi], BusError]];                        # in-band interrupts
+    $fn:"hot_join"(bool enable) -> $handle[Result[void, BusError]];
 }
 $struct: I3cIbi { u8 dyn_addr; $buf[u8] mandatory_byte_and_payload; u64 timestamp_ns; }
 ```
@@ -190,15 +190,15 @@ $class: "SpiBus" {
     $field: u32 effective_speed_hz;
 
     $fn:"open"(u32 bus_idx, u32 cs_pin, SpiConfig config) -> $handle[Result[SpiBus, BusError]];
-    $fn:"transfer_full_duplex"(&mut self, &$buf[u8] tx_buf, &mut $buf[u8] rx_buf) -> $handle[Result[u32, BusError]];
-    $fn:"transfer_segments"(&mut self, $list<SpiTransferSegment> segments) -> $handle[Result[u32, BusError]];
-    $fn:"write_only"(&mut self, &$buf[u8] tx) -> $handle[Result[u32, BusError]];
-    $fn:"read_only"(&mut self, &mut $buf[u8] rx, u8 tx_fill) -> $handle[Result[u32, BusError]];
-    $fn:"transfer_dma"(&mut self, &$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];       # tx.len() == rx.len(), buffers must be DMA-coherent
-    $fn:"set_config"(&mut self, SpiConfig config) -> $handle[Result[void, BusError]];
-    $fn:"set_bit_order"(&mut self, SpiBitOrder order) -> $handle[Result[void, BusError]];
-    $fn:"hold_cs"(&mut self, bool hold) -> void;     # manual chip-select for protocols spanning several calls
-    $fn:"close"(&mut self) -> void;
+    $fn:"transfer_full_duplex"(&$buf[u8] tx_buf, &mut $buf[u8] rx_buf) -> $handle[Result[u32, BusError]];
+    $fn:"transfer_segments"($list[SpiTransferSegment] segments) -> $handle[Result[u32, BusError]];
+    $fn:"write_only"(&$buf[u8] tx) -> $handle[Result[u32, BusError]];
+    $fn:"read_only"(&mut $buf[u8] rx, u8 tx_fill) -> $handle[Result[u32, BusError]];
+    $fn:"transfer_dma"(&$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];       # tx.len() == rx.len(), buffers must be DMA-coherent
+    $fn:"set_config"(SpiConfig config) -> $handle[Result[void, BusError]];
+    $fn:"set_bit_order"(SpiBitOrder order) -> $handle[Result[void, BusError]];
+    $fn:"hold_cs"(bool hold) -> void;     # manual chip-select for protocols spanning several calls
+    $fn:"close"() -> void;
 }
 ```
 
@@ -228,10 +228,10 @@ $struct: QspiCommand {
 
 $class: "QspiBus" {
     $fn:"open"(u32 bus_idx, u32 cs_pin, u32 max_speed_hz) -> $handle[Result[QspiBus, BusError]];
-    $fn:"command"(&mut self, &QspiCommand cmd, &$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];
-    $fn:"enter_memory_mapped"(&mut self, &QspiCommand read_cmd) -> $handle[Result[u64, BusError]];               # XIP window base address
-    $fn:"exit_memory_mapped"(&mut self) -> $handle[Result[void, BusError]];
-    $fn:"read_jedec_id"(&mut self) -> $handle[Result[(u8, u16), BusError]];                                      # (manufacturer, device) via opcode 0x9F
+    $fn:"command"(&QspiCommand cmd, &$buf[u8] tx, &mut $buf[u8] rx) -> $handle[Result[u32, BusError]];
+    $fn:"enter_memory_mapped"(&QspiCommand read_cmd) -> $handle[Result[u64, BusError]];               # XIP window base address
+    $fn:"exit_memory_mapped"() -> $handle[Result[void, BusError]];
+    $fn:"read_jedec_id"() -> $handle[Result[(u8, u16), BusError]];                                      # (manufacturer, device) via opcode 0x9F
 }
 ```
 
@@ -270,22 +270,22 @@ $struct: UartLineStatus {
 
 $class: "UartChannel" {
     $fn:"open"(string device_path, UartFrameConfig config) -> $handle[Result[UartChannel, BusError]];
-    $fn:"write"(&mut self, &$buf[u8] data) -> $handle[Result[u64, BusError]];
-    $fn:"read"(&mut self, &mut $buf[u8] buffer) -> $handle[Result[u64, BusError]];
-    $fn:"read_timeout"(&mut self, &mut $buf[u8] buffer, u32 timeout_ms) -> $handle[Result[u64, BusError]];
-    $fn:"read_exact"(&mut self, &mut $buf[u8] buffer, u32 timeout_ms) -> $handle[Result[void, BusError]];
-    $fn:"read_until"(&mut self, u8 delimiter, u64 max_len, u32 timeout_ms) -> $handle[Result[$buf[u8], BusError]];
-    $fn:"read_stream"(&mut self, u32 chunk) -> $chan[$buf[u8]];                                     # continuous RX frames, backpressure via channel capacity
-    $fn:"flush_tx"(&mut self) -> $handle[Result[void, BusError]];                                    # completes when the shifter is empty
-    $fn:"discard_rx"(&mut self) -> void;
-    $fn:"send_break"(&mut self, u32 duration_ms) -> $handle[Result[void, BusError]];
-    $fn:"set_baud_rate"(&mut self, u32 baud_rate) -> $handle[Result[void, BusError]];
-    $fn:"line_status"(&self) -> UartLineStatus;
-    $fn:"set_rts"(&mut self, bool asserted) -> void;
-    $fn:"set_dtr"(&mut self, bool asserted) -> void;
-    $fn:"bytes_available"(&self) -> u32;
-    $fn:"split"(self) -> (UartRx, UartTx);                                                          # full-duplex halves, each Send
-    $fn:"close"(&mut self) -> void;
+    $fn:"write"(&$buf[u8] data) -> $handle[Result[u64, BusError]];
+    $fn:"read"(&mut $buf[u8] buffer) -> $handle[Result[u64, BusError]];
+    $fn:"read_timeout"(&mut $buf[u8] buffer, u32 timeout_ms) -> $handle[Result[u64, BusError]];
+    $fn:"read_exact"(&mut $buf[u8] buffer, u32 timeout_ms) -> $handle[Result[void, BusError]];
+    $fn:"read_until"(u8 delimiter, u64 max_len, u32 timeout_ms) -> $handle[Result[$buf[u8], BusError]];
+    $fn:"read_stream"(u32 chunk) -> $chan[$buf[u8]];                                     # continuous RX frames, backpressure via channel capacity
+    $fn:"flush_tx"() -> $handle[Result[void, BusError]];                                    # completes when the shifter is empty
+    $fn:"discard_rx"() -> void;
+    $fn:"send_break"(u32 duration_ms) -> $handle[Result[void, BusError]];
+    $fn:"set_baud_rate"(u32 baud_rate) -> $handle[Result[void, BusError]];
+    $fn:"line_status"() -> UartLineStatus;
+    $fn:"set_rts"(bool asserted) -> void;
+    $fn:"set_dtr"(bool asserted) -> void;
+    $fn:"bytes_available"() -> u32;
+    $fn:"split"() -> (UartRx, UartTx);                                                          # full-duplex halves, each Send
+    $fn:"close"() -> void;
 }
 
 $fn:"uart_baud_divisor"(u32 uart_clock_hz, u32 baud_rate, u8 oversampling) -> Result[u32, BusError];
@@ -358,16 +358,16 @@ $class: "CanBusController" {
     $fn:"open"(string can_interface, u32 bitrate) -> $handle[Result[CanBusController, BusError]];
     $fn:"open_fd"(string can_interface, u32 nominal_bitrate, u32 data_bitrate) -> $handle[Result[CanBusController, BusError]];
     $fn:"open_with_timing"(string can_interface, &CanBitTiming nominal, Option[CanBitTiming] data) -> $handle[Result[CanBusController, BusError]];
-    $fn:"send_frame"(&mut self, CanFrame frame) -> $handle[Result[void, BusError]];
-    $fn:"receive_frame"(&mut self) -> $handle[Result[CanFrame, BusError]];
-    $fn:"receive_frame_timeout"(&mut self, u32 timeout_ms) -> $handle[Result[Option[CanFrame], BusError]];
-    $fn:"receive_stream"(&mut self) -> $chan[CanFrame];
-    $fn:"set_filters"(&mut self, $list<CanFilter> filters) -> $handle[Result[void, BusError]];
-    $fn:"error_state"(&self) -> CanErrorState;
-    $fn:"restart_from_bus_off"(&mut self) -> $handle[Result[void, BusError]];
-    $fn:"statistics"(&self) -> CanStatistics;
-    $fn:"set_loopback"(&mut self, bool enabled) -> $handle[Result[void, BusError]];
-    $fn:"set_listen_only"(&mut self, bool enabled) -> $handle[Result[void, BusError]];
+    $fn:"send_frame"(CanFrame frame) -> $handle[Result[void, BusError]];
+    $fn:"receive_frame"() -> $handle[Result[CanFrame, BusError]];
+    $fn:"receive_frame_timeout"(u32 timeout_ms) -> $handle[Result[Option[CanFrame], BusError]];
+    $fn:"receive_stream"() -> $chan[CanFrame];
+    $fn:"set_filters"($list[CanFilter] filters) -> $handle[Result[void, BusError]];
+    $fn:"error_state"() -> CanErrorState;
+    $fn:"restart_from_bus_off"() -> $handle[Result[void, BusError]];
+    $fn:"statistics"() -> CanStatistics;
+    $fn:"set_loopback"(bool enabled) -> $handle[Result[void, BusError]];
+    $fn:"set_listen_only"(bool enabled) -> $handle[Result[void, BusError]];
 }
 
 $fn:"can_bit_timing"(u32 can_clock_hz, u32 bitrate, float32 target_sample_point) -> Result[CanBitTiming, BusError];   # COMPUTE: brp/seg search, tq = (1 + seg1 + seg2)
@@ -417,25 +417,25 @@ $class: "GpioPin" {
     $field: u32 pin_number;
 
     $fn:"configure"(u32 pin_number, GpioDirection direction, GpioPull pull) -> $handle[Result[GpioPin, BusError]];
-    $fn:"set_high"(&mut self) -> void;
-    $fn:"set_low"(&mut self) -> void;
-    $fn:"toggle"(&mut self) -> void;
-    $fn:"write"(&mut self, GpioLevel level) -> void;
-    $fn:"read"(&self) -> bool;
-    $fn:"set_drive"(&mut self, GpioDrive drive) -> Result[void, BusError];
-    $fn:"set_speed"(&mut self, GpioSpeed speed) -> Result[void, BusError];
-    $fn:"set_debounce"(&mut self, u32 microseconds) -> Result[void, BusError];
-    $fn:"attach_interrupt"(&mut self, GpioEdge edge, fn() -> void callback) -> Result[void, BusError];          # callback runs in the ISR top half (SYNC-GATE context)
-    $fn:"wait_for_edge"(&mut self, GpioEdge edge, u32 timeout_ms) -> $handle[Result[Option[GpioEvent], BusError]];
-    $fn:"edge_stream"(&mut self, GpioEdge edge) -> $chan[GpioEvent];                                              # preferred over callbacks: bottom half is an ordinary routine
-    $fn:"detach_interrupt"(&mut self) -> void;
-    $fn:"release"(&mut self) -> void;                                                                            # returns pin to Floating input
+    $fn:"set_high"() -> void;
+    $fn:"set_low"() -> void;
+    $fn:"toggle"() -> void;
+    $fn:"write"(GpioLevel level) -> void;
+    $fn:"read"() -> bool;
+    $fn:"set_drive"(GpioDrive drive) -> Result[void, BusError];
+    $fn:"set_speed"(GpioSpeed speed) -> Result[void, BusError];
+    $fn:"set_debounce"(u32 microseconds) -> Result[void, BusError];
+    $fn:"attach_interrupt"(GpioEdge edge, fn() -> void callback) -> Result[void, BusError];          # callback runs in the ISR top half (SYNC-GATE context)
+    $fn:"wait_for_edge"(GpioEdge edge, u32 timeout_ms) -> $handle[Result[Option[GpioEvent], BusError]];
+    $fn:"edge_stream"(GpioEdge edge) -> $chan[GpioEvent];                                              # preferred over callbacks: bottom half is an ordinary routine
+    $fn:"detach_interrupt"() -> void;
+    $fn:"release"() -> void;                                                                            # returns pin to Floating input
 }
 
 $class: "GpioPort" {
-    $fn:"claim"($list<u32> pins, GpioDirection direction) -> Result[GpioPort, BusError];
-    $fn:"read_all"(&self) -> u64;                                          # bit i = pins[i]
-    $fn:"write_masked"(&mut self, u64 mask, u64 value) -> void;            # single atomic BSRR-style write
+    $fn:"claim"($list[u32] pins, GpioDirection direction) -> Result[GpioPort, BusError];
+    $fn:"read_all"() -> u64;                                          # bit i = pins[i]
+    $fn:"write_masked"(u64 mask, u64 value) -> void;            # single atomic BSRR-style write
 }
 ```
 
@@ -448,11 +448,11 @@ $struct: PwmConfig { u32 frequency_hz; float32 duty_cycle; bool active_high <- t
 
 $class: "PwmChannel" {
     $fn:"open"(u32 timer_idx, u32 channel, PwmConfig cfg) -> $handle[Result[PwmChannel, BusError]];
-    $fn:"set_duty"(&mut self, float32 duty_cycle) -> Result[void, BusError];               # 0.0..=1.0, glitch-free via the shadow register at the next update event
-    $fn:"set_frequency"(&mut self, u32 hz) -> Result[void, BusError];
-    $fn:"enable"(&mut self) -> void;
-    $fn:"disable"(&mut self) -> void;
-    $fn:"max_duty_steps"(&self) -> u32;                                                    # timer ARR + 1: resolution = log2(steps) bits
+    $fn:"set_duty"(float32 duty_cycle) -> Result[void, BusError];               # 0.0..=1.0, glitch-free via the shadow register at the next update event
+    $fn:"set_frequency"(u32 hz) -> Result[void, BusError];
+    $fn:"enable"() -> void;
+    $fn:"disable"() -> void;
+    $fn:"max_duty_steps"() -> u32;                                                    # timer ARR + 1: resolution = log2(steps) bits
 }
 ```
 
@@ -480,11 +480,11 @@ $struct: I2sBusConfig {
 
 $class: "I2sDmaStream" {
     $fn:"open"(u32 port_idx, I2sBusConfig cfg) -> $handle[Result[I2sDmaStream, BusError]];
-    $fn:"read_dma_frame"(&mut self, &mut $buf[i32] pcm_out) -> $handle[Result[u32, BusError]];     # completes on the next DMA half/full-transfer IRQ
-    $fn:"write_dma_frame"(&mut self, &$buf[i32] pcm_in) -> $handle[Result[u32, BusError]];
-    $fn:"start"(&mut self) -> $handle[Result[void, BusError]];
-    $fn:"stop"(&mut self) -> $handle[Result[void, BusError]];
-    $fn:"xrun_count"(&self) -> u64;                                                                 # over/underruns
+    $fn:"read_dma_frame"(&mut $buf[i32] pcm_out) -> $handle[Result[u32, BusError]];     # completes on the next DMA half/full-transfer IRQ
+    $fn:"write_dma_frame"(&$buf[i32] pcm_in) -> $handle[Result[u32, BusError]];
+    $fn:"start"() -> $handle[Result[void, BusError]];
+    $fn:"stop"() -> $handle[Result[void, BusError]];
+    $fn:"xrun_count"() -> u64;                                                                 # over/underruns
 }
 ```
 

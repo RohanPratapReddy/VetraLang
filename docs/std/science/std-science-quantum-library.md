@@ -41,9 +41,9 @@ $struct: UncertaintyReport { float64 sigma_A; float64 sigma_B; float64 product_s
 $cls: "DensityMatrix" {
     $field: Mat[cmplx-float64] rho;
     $mtd: "from_pure_ket"(Vec[cmplx-float64] ket) -> DensityMatrix;
-    $mtd: "purity"($self_ref) -> float64;
-    $mtd: "von_neumann_entropy"($self_ref, float64 log_base <- 2.0) -> float64;
-    $mtd: "partial_trace"($self_ref, &$arr[u32] dims, u32 trace_out_subsys) -> DensityMatrix;
+    $mtd: "purity"() -> float64;
+    $mtd: "von_neumann_entropy"(float64 log_base <- 2.0) -> float64;
+    $mtd: "partial_trace"(&$arr[u32] dims, u32 trace_out_subsys) -> DensityMatrix;
 }
 
 $cls: "UncertaintyAnalyzer" {
@@ -86,12 +86,12 @@ $cls: "QuantumCircuit" {
     $field: u32 num_qubits;
     $field: Vec[cmplx-float64] statevec;
     $mtd: "new"(u32 n_qubits) -> QuantumCircuit;
-    $fn:"h"($mut self, u32 q) -> QuantumCircuit;
-    $fn:"rx"($mut self, u32 q, float64 theta) -> QuantumCircuit;
-    $fn:"cnot"($mut self, u32 ctrl, u32 targ) -> QuantumCircuit;
-    $fn:"qft"($mut self) -> QuantumCircuit;
-    $fn:"reduced_density_qubit"($self_ref, u32 target_q) -> DensityMatrix;
-    $fn:"expectation_pauli"($self_ref, $string pauli_str) -> float64;
+    $fn:"h"(u32 q) -> QuantumCircuit;
+    $fn:"rx"(u32 q, float64 theta) -> QuantumCircuit;
+    $fn:"cnot"(u32 ctrl, u32 targ) -> QuantumCircuit;
+    $fn:"qft"() -> QuantumCircuit;
+    $fn:"reduced_density_qubit"(u32 target_q) -> DensityMatrix;
+    $fn:"expectation_pauli"($string pauli_str) -> float64;
     $mtd: "run_vqe"(Fn[QuantumCircuit(&$arr[float64])] ansatz, &Mat[cmplx-float64] H_qubit, &$arr[float64] theta0) -> (float64 ground_E, $arr[float64] opt_theta);
 }
 
@@ -275,13 +275,13 @@ $enum: QuantumCircuitGate {
 $struct: VariationalQaoaAnsatz {
     u32 num_qubits,
     u32 depth_p,
-    $vec<float64> gamma_angles,
-    $vec<float64> beta_angles
+    $vec[float64] gamma_angles,
+    $vec[float64] beta_angles
 }
 
 $struct: RelativisticEventCone {
-    $arr<float64, 4> origin_ct_xyz,
-    $arr<float64, 4> target_ct_xyz,
+    $arr[float64, 4] origin_ct_xyz,
+    $arr[float64, 4] target_ct_xyz,
     float64 minkowski_interval_ds2
 }
 
@@ -298,7 +298,7 @@ $cls: "QuantumWaveEngine" {
 
 $cls: "RelativisticMechanics" {
     # Minkowski spacetime interval ds^2 = (c*dt)^2 - dx^2 - dy^2 - dz^2 (+--- signature)
-    $mtd: "spacetime_interval_sq"($arr<float64, 4> a, $arr<float64, 4> b) -> float64 {
+    $mtd: "spacetime_interval_sq"($arr[float64, 4] a, $arr[float64, 4] b) -> float64 {
         float64 d0 <- b[0] - a[0];
         float64 d1 <- b[1] - a[1];
         float64 d2 <- b[2] - a[2];
@@ -320,7 +320,7 @@ $cls: "RelativisticMechanics" {
 | `ds^2 < 0` for timelike causal query | `QuantumPhysicsError::ERR_QUANTUM_PHYSICS_SPACELIKE_CAUSAL_VIOLATION` | `O(1)` |
 | `QuantumCircuit` statevector allocation (`n` qubits) | `2^n * 16` bytes (`cmplx-float64`): `n = 20` is 16 MiB, `n = 28` is 4 GiB, `n = 30` is 16 GiB | `O(2^n)` per gate application; `n >= 28` requires `$vmem.$tier1_vram` or distributed slicing; too large for the tier -> `ERR_QUANTUM_PHYSICS_STATEVECTOR_TOO_LARGE` |
 
-- **Thread-Safety & Ownership**: `QuantumCircuit` owns its `statevec` (`$vec<cmplx-float64>`); gate methods mutate `$self` in place and are not concurrently callable without external synchronization. `DensityMatrix` and `OpenQuantumAndRelativityEngine` pure functions are thread-safe over immutable `&Mat<cmplx-float64>` inputs.
+- **Thread-Safety & Ownership**: `QuantumCircuit` owns its `statevec` (`$vec[cmplx-float64]`); gate methods mutate `$cslf` in place and are not concurrently callable without external synchronization. `DensityMatrix` and `OpenQuantumAndRelativityEngine` pure functions are thread-safe over immutable `&Mat[cmplx-float64]` inputs.
 
 ## 6.3 Smoke Tests (`$test`)
 
@@ -340,8 +340,8 @@ $test: "test_quantum_bohr_and_kerr_limits" {
     Result[KerrBlackHoleProps, QuantumPhysicsError] bad_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 1.05);
     assert_eq(bad_bh.err().unwrap(), QuantumPhysicsError::ERR_QUANTUM_PHYSICS_NAKED_SINGULARITY_SPIN_EXCEEDS_MASS);
 
-    $arr<float64, 4> p0 <- [0.0, 0.0, 0.0, 0.0];
-    $arr<float64, 4> p1 <- [5.0, 3.0, 4.0, 0.0];
+    $arr[float64, 4] p0 <- [0.0, 0.0, 0.0, 0.0];
+    $arr[float64, 4] p1 <- [5.0, 3.0, 4.0, 0.0];
     assert_eq(RelativisticMechanics::spacetime_interval_sq(p0, p1), 0.0); # Null lightlike interval
 }
 ```
@@ -386,7 +386,7 @@ Standard definitions (basis `|0>, |1>`, little-endian multi-qubit order): `X = [
 | `variational_minimize`, `run_vqe`, SCF | ASYNC | `ERR_..._NO_CONVERGENCE`, `ERR_..._CANCELLED` | `O(2^n)` plus optimiser state |
 | QED / Dirac / hydrogen / Kerr closed forms | COMPUTE | `ERR_..._INVALID_PARAMETER`, `ERR_..._NAKED_SINGULARITY_SPIN_EXCEEDS_MASS`, `ERR_..._UNSUPPORTED_REPRESENTATION` | none |
 
-Thread-safety: all free/closed-form functions and `OpenQuantumAndRelativityEngine` are pure; `QuantumCircuit` is `&mut self` (one routine at a time); batched circuits run one circuit per `$worker_pool` lane.
+Thread-safety: all free/closed-form functions and `OpenQuantumAndRelativityEngine` are pure; `QuantumCircuit` has mutating operations (one routine at a time); batched circuits run one circuit per `$worker_pool` lane.
 
 ## 7.4 Dirac, QED and hydrogen
 

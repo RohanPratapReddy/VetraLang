@@ -320,9 +320,9 @@ $fn:"split_borrow_example"($mut_ref(&mut Arr[float32:1024]) a) -> float32 {
 
 ## 3.6 Lifetime Elision, Outlives Bounds & `$vmem` Region Lifetimes
 
-1. **Elision** (identical to [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md) Section 30): one input lifetime is assigned to every elided output lifetime; with several inputs and a `&self`/`&mut self` receiver the receiver's lifetime wins; otherwise the signature must be annotated (`ERR_BORROW_ELISION_AMBIGUOUS`).
+1. **Elision** (identical to [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md) Section 30): one input lifetime is assigned to every elided output lifetime; with several inputs and an instance method (reached through `$cslf`) the instance's lifetime wins; otherwise the signature must be annotated (`ERR_BORROW_ELISION_AMBIGUOUS`).
 2. **Outlives**: `'a: 'b` means `'a` outlives `'b`; a reference field of a `$struct` requires an explicit lifetime parameter on the struct.
-3. **Region lifetimes**: every `$vmem` arena, `ArenaAllocator` epoch and `PageLockedBuffer` introduces a *region lifetime*; references into it cannot be `$move`d out of the region owner. `ArenaAllocator.reset()` takes `&mut self`, so it cannot run while any `$ref` into the arena is live - the static replacement for the use-after-arena-reset bug class.
+3. **Region lifetimes**: every `$vmem` arena, `ArenaAllocator` epoch and `PageLockedBuffer` introduces a *region lifetime*; references into it cannot be `$move`d out of the region owner. `ArenaAllocator.reset()` is a mutating operation (exclusive access to the arena), so it cannot run while any `$ref` into the arena is live - the static replacement for the use-after-arena-reset bug class.
 4. **`'static`-like data** (read-only program image, `$const` tables) lives in an immutable `$tier2_dram` region mapped `PROT_READ`; its references are valid for the program duration. (The conventions define `'a`; the literal `'static` spelling used by some imported snippets is accepted as the name of the program-duration region lifetime.)
 5. **Non-lexical + flow-sensitive**: lifetimes are sets of control-flow points (Polonius-style location-insensitive subset constraints are the compiler's *semantic* model; the implementation is the NLL region inference of the compilation engine). Conditional returns of borrows (`$if c { $ret &a } $else { $ret &b }`) are accepted when both arms outlive the caller's use.
 
@@ -1303,7 +1303,7 @@ When thousands of `$routine`, `$micro_routine`, and `$nano_routine` tasks migrat
 ## 14.1 Cross-Tier `Send` / `Sync` Proofs & Zero-Copy Channel Ownership (`$move`)
 - **`Send` Marker**: Guarantees unique ownership (`$own`) of a value or `$vmem` buffer can transfer safely across `$hyperthread`, `$routine`, `$micro_routine`, and `$nano_routine` worker migrations.
 - **`Sync` Marker**: Guarantees shared immutable (`$ref`) or atomically synchronized (`atomic[...]`, `$chan_ring`) data can be read simultaneously across hyperthreads without torn reads.
-- **Zero-Copy `$move` over `$chan<T>`**: Sending a non-copy payload (`task_ch <- $move(packet_buf);`) transfers logical ownership statically at compile time—copying only a single 64-bit pointer / 16-bit `$tny-ptr` across the lock-free ring and invalidating further access in the sender routine.
+- **Zero-Copy `$move` over `$chan[T]`**: Sending a non-copy payload (`task_ch <- $move(packet_buf);`) transfers logical ownership statically at compile time—copying only a single 64-bit pointer / 16-bit `$tny-ptr` across the lock-free ring and invalidating further access in the sender routine.
 
 ```vetra
 $fn:"dispatch_zero_copy"($own $buf[PIPO:4096] tx_buf, $chan[$buf[PIPO:4096]] pipe_ch) {
@@ -1353,10 +1353,10 @@ $cls: "VmemQuantAsyncSlabController" {
     $field: u64 got_epoch;
     $field: u32 shadow_ring_slots;
 
-    $mtd: "pack_quant_pbuf_slab"(&mut self, str fmt, u32 bits, u32 group_sz, bool mpk_readonly) -> $vmem_qslab_descriptor;
-    $mtd: "alloc_qlora_adapter_slab"(&mut self, u64 bytes, u64 origin_slab_id) -> u64;
-    $mtd: "async_migrate_paged_opt8"(&mut self, u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
-    $mtd: "advance_ebr_shadow_ring"(&mut self, bool dni_locked, bool ff_speculative) -> u64;
+    $mtd: "pack_quant_pbuf_slab"(str fmt, u32 bits, u32 group_sz, bool mpk_readonly) -> $vmem_qslab_descriptor;
+    $mtd: "alloc_qlora_adapter_slab"(u64 bytes, u64 origin_slab_id) -> u64;
+    $mtd: "async_migrate_paged_opt8"(u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
+    $mtd: "advance_ebr_shadow_ring"(bool dni_locked, bool ff_speculative) -> u64;
 }
 
 $fn:"vmem_qlora_async_step"($mut VmemQuantAsyncSlabController ctrl, u64 base_slab_id, u64 adapter_slab_id, u64 opt8_slab_id) -> u64 {
@@ -1552,9 +1552,9 @@ Alignment `align` must be a power of two `>= align_of[T]` and `<= 1 GB`; `count 
 | Symbol | Signature | Complexity | Thread-safety | Exec | Behaviour |
 | :--- | :--- | :---: | :--- | :---: | :--- |
 | `vmem_pin` | `$fn:"vmem_pin"[T]($ref Buffer[T] buf) -> Result[PinGuard[T], VmemFailure]` | `O(1)` | atomic refcount increment on `__addr_ref_table__` | **`SYNC-GATE`** (pin commit; backend-necessary) | relocation impossible while any guard lives; counted against `$pin_quota` (`ERR_VMEM_PIN_QUOTA_EXCEEDED`); guard is a live shared borrow |
-| `PinGuard.slot_id` | `$fn:"slot_id"(&self) -> uint64` | `O(1)` | read-only | `COMPUTE` | stable identity for DMA descriptors (never a physical address) |
-| `PinGuard.bus_handle` | `$fn:"bus_handle"(&self, ComputeUnit dev) -> Result[DmaHandle, VmemFailure]` | `O(1)` | read-only | `COMPUTE` | opaque IOMMU-mapped handle for the device; the physical address stays sealed |
-| `PinGuard.into_shared` | `$fn:"into_shared"(self) -> $arc[PinGuard[T]]` | `O(1)` | atomic | `COMPUTE` | lets several routines/handles hold one pin; last drop unpins |
+| `PinGuard.slot_id` | `$fn:"slot_id"() -> uint64` | `O(1)` | read-only | `COMPUTE` | stable identity for DMA descriptors (never a physical address) |
+| `PinGuard.bus_handle` | `$fn:"bus_handle"(ComputeUnit dev) -> Result[DmaHandle, VmemFailure]` | `O(1)` | read-only | `COMPUTE` | opaque IOMMU-mapped handle for the device; the physical address stays sealed |
+| `PinGuard.into_shared` | `$fn:"into_shared"() -> $arc[PinGuard[T]]` | `O(1)` | atomic | `COMPUTE` | lets several routines/handles hold one pin; last drop unpins |
 | `$drop` | implicit | `O(1)` | any | `COMPUTE` | decrements the pin; `__addr_ref_table__` entry released |
 
 An `$unsafe` FFI call that receives a pointer into `$vmem` must receive it through a `PinGuard` (the compiler rejects a bare `*const T` crossing the boundary: `ERR_BORROW_NEEDS_UNSAFE`), so the foreign code sees a stable address for exactly the duration of the call.

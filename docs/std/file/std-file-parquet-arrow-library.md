@@ -79,10 +79,10 @@ $struct: ArrowField {
 $struct: ArrowSchema {
     $field: $list[ArrowField] fields;
     $field: $dict[string, string] metadata;
-    $fn:"field_by_name"(&self, &str name) -> Option[&ArrowField];
-    $fn:"with_metadata"(&self, $dict[string, string] meta) -> ArrowSchema;
-    $fn:"merge"(&self, &ArrowSchema other) -> Result[ArrowSchema, ParquetArrowError];                       # ERR_PARQUET_ARROW_SCHEMA_MISMATCH on incompatible types; widening int32->int64 allowed with unify_numeric
-    $fn:"to_ipc_bytes"(&self) -> $buf[u8];                                                                   # flatbuffer Schema message
+    $fn:"field_by_name"(&str name) -> Option[&ArrowField];
+    $fn:"with_metadata"($dict[string, string] meta) -> ArrowSchema;
+    $fn:"merge"(&ArrowSchema other) -> Result[ArrowSchema, ParquetArrowError];                       # ERR_PARQUET_ARROW_SCHEMA_MISMATCH on incompatible types; widening int32->int64 allowed with unify_numeric
+    $fn:"to_ipc_bytes"() -> $buf[u8];                                                                   # flatbuffer Schema message
     $static $fn:"from_ipc_bytes"(&$buf[u8] bytes) -> Result[ArrowSchema, ParquetArrowError];
 }
 
@@ -152,37 +152,37 @@ $class: "ArrowTable" {                # pyarrow.Table parity (COMPUTE; zero-copy
 
     $static $fn:"from_batches"(ArrowSchema schema, &$list[RecordBatch] batches) -> Result[ArrowTable, ParquetArrowError];
     $static $fn:"from_columns"(ArrowSchema schema, $list[ChunkedArray] cols) -> Result[ArrowTable, ParquetArrowError];
-    $fn:"select"(&self, &$list[string] column_names) -> Result[ArrowTable, ParquetArrowError];                 # O(1), shares buffers
-    $fn:"drop_columns"(&self, &$list[string] names) -> Result[ArrowTable, ParquetArrowError];
-    $fn:"rename_columns"(&self, &$list[string] names) -> Result[ArrowTable, ParquetArrowError];
-    $fn:"append_column"(&self, ArrowField f, ChunkedArray c) -> Result[ArrowTable, ParquetArrowError];
-    $fn:"to_batches"(&self, Option[usize] max_chunksize) -> $list[RecordBatch];
-    $fn:"combine_chunks"(&self) -> ArrowTable;                                                                  # concatenates chunks (allocates)
-    $fn:"slice"(&self, usize offset, Option[usize] length) -> ArrowTable;                                       # O(1)
-    $fn:"column"(&self, &str name) -> Result[ChunkedArray, ParquetArrowError];                                  # ERR_PARQUET_ARROW_COLUMN_NOT_FOUND
-    $fn:"filter"(&self, &BooleanMask mask) -> Result[ArrowTable, ParquetArrowError];                            # O(rows)
-    $fn:"take"(&self, &$buf[u64] indices) -> Result[ArrowTable, ParquetArrowError];
-    $fn:"sort_by"(&self, &$list[(string, bool)] keys) -> Result[ArrowTable, ParquetArrowError];                 # (column, ascending)
-    $fn:"cast"(&self, &ArrowSchema target, bool safe <- true) -> Result[ArrowTable, ParquetArrowError];         # safe = overflow/precision loss fails (ERR_PARQUET_ARROW_CAST_OVERFLOW)
-    $fn:"nbytes"(&self) -> u64;
-    $fn:"validate"(&self, bool full <- false) -> Result[$void, ParquetArrowError];                              # offsets monotone, validity length, dictionary indices in range, UTF-8 validity (full)
-    $fn:"equals"(&self, &ArrowTable other, bool check_metadata <- false) -> bool;
+    $fn:"select"(&$list[string] column_names) -> Result[ArrowTable, ParquetArrowError];                 # O(1), shares buffers
+    $fn:"drop_columns"(&$list[string] names) -> Result[ArrowTable, ParquetArrowError];
+    $fn:"rename_columns"(&$list[string] names) -> Result[ArrowTable, ParquetArrowError];
+    $fn:"append_column"(ArrowField f, ChunkedArray c) -> Result[ArrowTable, ParquetArrowError];
+    $fn:"to_batches"(Option[usize] max_chunksize) -> $list[RecordBatch];
+    $fn:"combine_chunks"() -> ArrowTable;                                                                  # concatenates chunks (allocates)
+    $fn:"slice"(usize offset, Option[usize] length) -> ArrowTable;                                       # O(1)
+    $fn:"column"(&str name) -> Result[ChunkedArray, ParquetArrowError];                                  # ERR_PARQUET_ARROW_COLUMN_NOT_FOUND
+    $fn:"filter"(&BooleanMask mask) -> Result[ArrowTable, ParquetArrowError];                            # O(rows)
+    $fn:"take"(&$buf[u64] indices) -> Result[ArrowTable, ParquetArrowError];
+    $fn:"sort_by"(&$list[(string, bool)] keys) -> Result[ArrowTable, ParquetArrowError];                 # (column, ascending)
+    $fn:"cast"(&ArrowSchema target, bool safe <- true) -> Result[ArrowTable, ParquetArrowError];         # safe = overflow/precision loss fails (ERR_PARQUET_ARROW_CAST_OVERFLOW)
+    $fn:"nbytes"() -> u64;
+    $fn:"validate"(bool full <- false) -> Result[$void, ParquetArrowError];                              # offsets monotone, validity length, dictionary indices in range, UTF-8 validity (full)
+    $fn:"equals"(&ArrowTable other, bool check_metadata <- false) -> bool;
 }
-$class: "ChunkedArray" { $fn:"num_chunks"(&self) -> usize; $fn:"len"(&self) -> usize; $fn:"null_count"(&self) -> u64; $fn:"chunk"(&self, usize i) -> &ArrowArrayRef; }
+$class: "ChunkedArray" { $fn:"num_chunks"() -> usize; $fn:"len"() -> usize; $fn:"null_count"() -> u64; $fn:"chunk"(usize i) -> &ArrowArrayRef; }
 
 $class: "RecordBatch" {
     $attr: usize row_count;
     $attr: usize col_count;
 
-    $fn:"column_mmap"(&self, &str col_name) -> Result[$ref(&$vmem), ParquetArrowError];                          # COMPUTE: zero-copy view of the data buffer
-    $fn:"project_to_gpu_vram"(&self, &$list[string] cols, VmemTier dst_tier) -> $handle[Result[GpuTensorBatch, ParquetArrowError]];   # ASYNC: pinned DMA, completion via $intr; ERR_PARQUET_ARROW_UNSUPPORTED_GPU_TYPE for variable-width/nested columns
-    $fn:"slice"(&self, usize offset, usize length) -> RecordBatch;
-    $fn:"schema"(&self) -> &ArrowSchema;
+    $fn:"column_mmap"(&str col_name) -> Result[$ref(&$vmem), ParquetArrowError];                          # COMPUTE: zero-copy view of the data buffer
+    $fn:"project_to_gpu_vram"(&$list[string] cols, VmemTier dst_tier) -> $handle[Result[GpuTensorBatch, ParquetArrowError]];   # ASYNC: pinned DMA, completion via $intr; ERR_PARQUET_ARROW_UNSUPPORTED_GPU_TYPE for variable-width/nested columns
+    $fn:"slice"(usize offset, usize length) -> RecordBatch;
+    $fn:"schema"() -> &ArrowSchema;
 }
 $enum: VmemTier : u8 { Tier0Cache = 0, Tier1Vram = 1, Tier2Dram = 2, Tier3Cxl = 3, Tier4Zram = 4, Tier5Storage = 5 }   # the six canonical tiers
 ```
 
-Memory layout (normative): validity bitmap LSB-first, 1 = valid, absent when `null_count == 0`; variable-width types use `i32` (or `i64` for `Large*`) offsets with `offsets[0] == 0` and monotone non-decreasing; `Utf8View`/`BinaryView` use 16-byte views (4-byte length, inline up to 12 bytes, else 4-byte prefix + buffer index + offset); `Dictionary` = index array + dictionary values; `RunEndEncoded` = run ends (`i16/i32/i64`) + values; all buffers padded to 8 bytes and aligned to 64 bytes for SIMD. Execution class: `COMPUTE` except `project_to_gpu_vram` (`ASYNC`). Thread-safety: immutable buffers are `Send + Sync`; builders are `&mut self`.
+Memory layout (normative): validity bitmap LSB-first, 1 = valid, absent when `null_count == 0`; variable-width types use `i32` (or `i64` for `Large*`) offsets with `offsets[0] == 0` and monotone non-decreasing; `Utf8View`/`BinaryView` use 16-byte views (4-byte length, inline up to 12 bytes, else 4-byte prefix + buffer index + offset); `Dictionary` = index array + dictionary values; `RunEndEncoded` = run ends (`i16/i32/i64`) + values; all buffers padded to 8 bytes and aligned to 64 bytes for SIMD. Execution class: `COMPUTE` except `project_to_gpu_vram` (`ASYNC`). Thread-safety: immutable buffers are `Send + Sync`; builders are mutating.
 
 ## 2.3 Parquet reader and writer
 
@@ -227,18 +227,18 @@ $class: "ParquetReader" {
     $static $fn:"open_mmap"(&str path) -> $handle[Result[ParquetReader, ParquetArrowError]];                     # ASYNC: reads trailer (8 B) then footer
     $static $fn:"open"(&str path, ParquetReadOptions opts) -> $handle[Result[ParquetReader, ParquetArrowError]];
     $static $fn:"open_stream"[S: AsyncRangeRead](S source, u64 size, ParquetReadOptions opts) -> $handle[Result[ParquetReader, ParquetArrowError]];   # object stores / HTTP range reads
-    $fn:"schema"(&self) -> &$list[ArrowField];
-    $fn:"arrow_schema"(&self) -> &ArrowSchema;
-    $fn:"metadata"(&self) -> &FileMetaData;
-    $fn:"read_row_group"(&self, usize row_group_idx, Option[&$list[string]] cols) -> $handle[Result[ArrowTable, ParquetArrowError]];   # ASYNC
-    $fn:"read_all"(&self) -> $handle[Result[ArrowTable, ParquetArrowError]];
-    $fn:"with_column_projection"(&mut self, &$list[string] col_names) -> &mut ParquetReader;                    # COMPUTE (builder)
-    $fn:"with_row_group_filter"(&mut self, &$list[ColumnPredicate] filters) -> &mut ParquetReader;
-    $fn:"with_row_selection"(&mut self, RowSelection sel) -> &mut ParquetReader;
-    $fn:"next_batch"(&mut self) -> $handle[Result[Option[RecordBatch], ParquetArrowError]];                      # ASYNC
-    $fn:"read_bloom_filter"(&self, usize row_group, &str column) -> $handle[Result[Option[BloomFilter], ParquetArrowError]];
-    $fn:"read_column_index"(&self, usize row_group, &str column) -> $handle[Result[Option[ColumnIndex], ParquetArrowError]];
-    $fn:"selected_row_groups"(&self) -> $list[usize];                                                            # after pruning, COMPUTE
+    $fn:"schema"() -> &$list[ArrowField];
+    $fn:"arrow_schema"() -> &ArrowSchema;
+    $fn:"metadata"() -> &FileMetaData;
+    $fn:"read_row_group"(usize row_group_idx, Option[&$list[string]] cols) -> $handle[Result[ArrowTable, ParquetArrowError]];   # ASYNC
+    $fn:"read_all"() -> $handle[Result[ArrowTable, ParquetArrowError]];
+    $fn:"with_column_projection"(&$list[string] col_names) -> &mut ParquetReader;                    # COMPUTE (builder)
+    $fn:"with_row_group_filter"(&$list[ColumnPredicate] filters) -> &mut ParquetReader;
+    $fn:"with_row_selection"(RowSelection sel) -> &mut ParquetReader;
+    $fn:"next_batch"() -> $handle[Result[Option[RecordBatch], ParquetArrowError]];                      # ASYNC
+    $fn:"read_bloom_filter"(usize row_group, &str column) -> $handle[Result[Option[BloomFilter], ParquetArrowError]];
+    $fn:"read_column_index"(usize row_group, &str column) -> $handle[Result[Option[ColumnIndex], ParquetArrowError]];
+    $fn:"selected_row_groups"() -> $list[usize];                                                            # after pruning, COMPUTE
 }
 $struct: RowSelection { $list[(u64, bool)] runs; }                                                               # (length, select) runs, like parquet-rs RowSelection
 $struct: ColumnIndex { $list[bool] null_pages; $list[$buf[u8]] min_values; $list[$buf[u8]] max_values; BoundaryOrder order; Option[$list[i64]] null_counts; }
@@ -247,12 +247,12 @@ $enum: BoundaryOrder : u8 { Unordered = 0, Ascending = 1, Descending = 2 }
 $class: "ParquetWriter" {
     $static $fn:"create"(&str path, &$list[ArrowField] schema, ParquetCompression codec, usize row_group_rows) -> $handle[Result[ParquetWriter, ParquetArrowError]];   # ASYNC (open + reserve)
     $static $fn:"create_with"(&str path, &ArrowSchema schema, ParquetWriteOptions opts) -> $handle[Result[ParquetWriter, ParquetArrowError]];
-    $fn:"write_batch"(&mut self, &RecordBatch batch) -> $handle[Result[$void, ParquetArrowError]];               # ASYNC: encode off-thread, flush a row group when row_group_rows/bytes reached
-    $fn:"write_table"(&mut self, &ArrowTable table, Option[usize] row_group_size) -> $handle[Result[$void, ParquetArrowError]];
-    $fn:"write_bloom_filters"(&mut self, bool enable) -> void;                                                  # COMPUTE (option flag)
-    $fn:"flush_row_group"(&mut self) -> $handle[Result[$void, ParquetArrowError]];
-    $fn:"close_with_footer"(&mut self) -> $handle[Result[FileMetaData, ParquetArrowError]];                     # ASYNC: page indexes, bloom filters, footer, trailer "PAR1"; strict durability fence per write option (fsync)
-    $fn:"bytes_written"(&self) -> u64;
+    $fn:"write_batch"(&RecordBatch batch) -> $handle[Result[$void, ParquetArrowError]];               # ASYNC: encode off-thread, flush a row group when row_group_rows/bytes reached
+    $fn:"write_table"(&ArrowTable table, Option[usize] row_group_size) -> $handle[Result[$void, ParquetArrowError]];
+    $fn:"write_bloom_filters"(bool enable) -> void;                                                  # COMPUTE (option flag)
+    $fn:"flush_row_group"() -> $handle[Result[$void, ParquetArrowError]];
+    $fn:"close_with_footer"() -> $handle[Result[FileMetaData, ParquetArrowError]];                     # ASYNC: page indexes, bloom filters, footer, trailer "PAR1"; strict durability fence per write option (fsync)
+    $fn:"bytes_written"() -> u64;
 }
 ```
 
@@ -269,22 +269,22 @@ $class: "ArrowIpcFile" {               # pyarrow.ipc + feather + orc parity
     $static $fn:"read_orc"(&str path, Option[&$list[string]] columns) -> $handle[Result[ArrowTable, ParquetArrowError]];
     $static $fn:"write_orc"(&ArrowTable table, &str path) -> $handle[Result[$void, ParquetArrowError]];
     $static $fn:"write_orc_with"(&ArrowTable table, &str path, OrcWriteOptions opts) -> $handle[Result[$void, ParquetArrowError]];
-    $fn:"num_record_batches"(&self) -> usize;
-    $fn:"get_batch"(&self, usize i) -> $handle[Result[RecordBatch, ParquetArrowError]];                          # ASYNC; zero-copy over mmap when uncompressed
-    $fn:"write_batch"(&mut self, &RecordBatch b) -> $handle[Result[$void, ParquetArrowError]];
-    $fn:"finish"(&mut self) -> $handle[Result[$void, ParquetArrowError]];                                       # footer + "ARROW1"
+    $fn:"num_record_batches"() -> usize;
+    $fn:"get_batch"(usize i) -> $handle[Result[RecordBatch, ParquetArrowError]];                          # ASYNC; zero-copy over mmap when uncompressed
+    $fn:"write_batch"(&RecordBatch b) -> $handle[Result[$void, ParquetArrowError]];
+    $fn:"finish"() -> $handle[Result[$void, ParquetArrowError]];                                       # footer + "ARROW1"
 }
 $struct: OrcWriteOptions { OrcCompression codec; u64 stripe_bytes; u32 row_index_stride; bool bloom_filter; Option[$list[string]] bloom_columns; }
 
 $class: "ArrowStreamReader" {          # Arrow IPC *stream* format (no footer; sequential, network friendly)
     $static $fn:"open"[S: AsyncRead](S source) -> $handle[Result[ArrowStreamReader, ParquetArrowError]];
-    $fn:"next_batch"(&mut self) -> $handle[Result[Option[RecordBatch], ParquetArrowError]];                     # None at EOS marker (continuation 0xFFFFFFFF + length 0)
-    $fn:"schema"(&self) -> &ArrowSchema;
+    $fn:"next_batch"() -> $handle[Result[Option[RecordBatch], ParquetArrowError]];                     # None at EOS marker (continuation 0xFFFFFFFF + length 0)
+    $fn:"schema"() -> &ArrowSchema;
 }
 $class: "ArrowStreamWriter" {
     $static $fn:"create"[S: AsyncWrite](S sink, &ArrowSchema schema, IpcWriteOptions opts) -> $handle[Result[ArrowStreamWriter, ParquetArrowError]];
-    $fn:"write_batch"(&mut self, &RecordBatch b) -> $handle[Result[$void, ParquetArrowError]];
-    $fn:"finish"(&mut self) -> $handle[Result[$void, ParquetArrowError]];
+    $fn:"write_batch"(&RecordBatch b) -> $handle[Result[$void, ParquetArrowError]];
+    $fn:"finish"() -> $handle[Result[$void, ParquetArrowError]];
 }
 $struct: IpcWriteOptions { IpcCompression compression; u8 alignment <- 64u8; bool emit_dictionary_deltas <- false; }
 ```
@@ -294,12 +294,12 @@ $struct: IpcWriteOptions { IpcCompression compression; u8 alignment <- 64u8; boo
 ```vetra
 $class: "DatasetScanner" {             # pyarrow.dataset parity
     $static $fn:"open_dataset"(&str base_dir, PartitionFlavor partitioning, Option[ArrowSchema] schema) -> $handle[Result[DatasetScanner, ParquetArrowError]];   # ASYNC: directory walk + footer sampling
-    $fn:"filter"(&mut self, &$list[ColumnPredicate] predicates) -> &mut DatasetScanner;
-    $fn:"project"(&mut self, &$list[string] columns) -> &mut DatasetScanner;
-    $fn:"fragments"(&self) -> $list[DatasetFragment];                                                           # COMPUTE after open; partition-pruned
-    $fn:"to_table"(&self) -> $handle[Result[ArrowTable, ParquetArrowError]];
-    $fn:"scan_batches"(&self, usize batch_size) -> $handle[Result[BatchStream, ParquetArrowError]];             # ASYNC stream with readahead (fragment_readahead = 4 default)
-    $fn:"count_rows"(&self) -> $handle[Result[u64, ParquetArrowError]];                                          # answered from footer row counts when no filter
+    $fn:"filter"(&$list[ColumnPredicate] predicates) -> &mut DatasetScanner;
+    $fn:"project"(&$list[string] columns) -> &mut DatasetScanner;
+    $fn:"fragments"() -> $list[DatasetFragment];                                                           # COMPUTE after open; partition-pruned
+    $fn:"to_table"() -> $handle[Result[ArrowTable, ParquetArrowError]];
+    $fn:"scan_batches"(usize batch_size) -> $handle[Result[BatchStream, ParquetArrowError]];             # ASYNC stream with readahead (fragment_readahead = 4 default)
+    $fn:"count_rows"() -> $handle[Result[u64, ParquetArrowError]];                                          # answered from footer row counts when no filter
     $static $fn:"write_to_dataset"(&ArrowTable table, &str root_path, &$list[string] partition_cols, ParquetCompression codec) -> $handle[Result[$void, ParquetArrowError]];
     $static $fn:"write_dataset"(&ArrowTable table, &str root_path, DatasetWriteOptions opts) -> $handle[Result[$list[string], ParquetArrowError]];   # returns written file paths
 }
@@ -328,7 +328,7 @@ $struct: FileEncryptionProperties {
 }
 $struct: ColumnEncryption { Zeroizing[$buf[u8]] key; Option[$buf[u8]] key_metadata; }
 $struct: FileDecryptionProperties { Shared[$dyn KeyRetriever] retriever; Option[$buf[u8]] aad_prefix; bool check_plaintext_footer_integrity; }
-$trait: KeyRetriever { $fn:"retrieve_key"(&self, &$buf[u8] key_metadata) -> $handle[Result[Zeroizing[$buf[u8]], ParquetArrowError]]; }   # ASYNC: KMS / HSM unwrap (see std-crypto-library.md enclave)
+$trait: KeyRetriever { $fn:"retrieve_key"(&$buf[u8] key_metadata) -> $handle[Result[Zeroizing[$buf[u8]], ParquetArrowError]]; }   # ASYNC: KMS / HSM unwrap (see std-crypto-library.md enclave)
 ```
 
 Keys are `Zeroizing` (secret tier rules from [`../crypto/std-crypto-library.md`](../crypto/std-crypto-library.md)); module AAD = file AAD prefix ‖ file unique id ‖ module type ‖ row-group ordinal ‖ column ordinal ‖ page ordinal; magic is `PARE` for encrypted-footer files. Wrong/missing key surfaces as `ERR_PARQUET_ARROW_DECRYPTION_FAILED` and never partially decodes.
@@ -442,8 +442,8 @@ $async $fn: "scan_parquet_to_gpu_vram_pipeline"(&str parquet_path, &$list[string
 ```vetra
 $struct: BloomFilter { $field: u32 num_blocks; $field: $buf[u8] bits;
     $static $fn:"with_ndv_fpp"(u64 ndv, f64 fpp) -> BloomFilter;      # COMPUTE
-    $fn:"insert_hash"(&mut self, u64 xxh64_hash) -> void;
-    $fn:"check_hash"(&self, u64 xxh64_hash) -> bool; }
+    $fn:"insert_hash"(u64 xxh64_hash) -> void;
+    $fn:"check_hash"(u64 xxh64_hash) -> bool; }
 $class: "RleHybrid" { $static $fn:"encode"(&$list[u32] v, u8 bit_width) -> $buf[u8];
                       $static $fn:"decode"(&$buf[u8] b, u8 bit_width, usize count) -> Result[$list[u32], ParquetArrowError]; }
 ```
@@ -599,9 +599,9 @@ $enum: ParquetArrowError : u16 {
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ArrowTable` / `RecordBatch` | Owns 64-byte aligned validity bitmaps + data buffers in `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (immutable buffers; zero-copy slice) | O(1) slice/project; O(rows) filter | COMPUTE | Compatible with Arrow C Data Interface (`ArrowArray`/`ArrowSchema`) |
 | `ParquetReader` | Owns `mmap` or async range reader + decoded footer metadata | Row-group readers can run in parallel across `$routine` | Footer O(cols · row_groups); page decode O(bytes) | ASYNC (I/O) / COMPUTE (decode) | Predicate pushdown skips entire row groups via min/max + Bloom filters, then pages via page index |
-| `ParquetWriter` | Owns row-group staging buffers + dictionary encoders | `&mut self` | O(rows) | ASYNC | Default row-group size 128 MiB uncompressed / 1M rows |
-| `ArrowIpcFile` / `ArrowStreamReader` | mmap or stream buffer; body buffers zero-copy when uncompressed | `&mut self` for streams; file reads by batch index are concurrent-safe | O(batch bytes) | ASYNC | decompression allocates |
-| `DatasetScanner` | fragment list + per-fragment readers | `&self` scan methods concurrent; builders `&mut self` | O(fragments) planning | ASYNC | `fragment_readahead` bounded by memory budget |
+| `ParquetWriter` | Owns row-group staging buffers + dictionary encoders | mutating operations | O(rows) | ASYNC | Default row-group size 128 MiB uncompressed / 1M rows |
+| `ArrowIpcFile` / `ArrowStreamReader` | mmap or stream buffer; body buffers zero-copy when uncompressed | mutating operations for streams; file reads by batch index are concurrent-safe | O(batch bytes) | ASYNC | decompression allocates |
+| `DatasetScanner` | fragment list + per-fragment readers | scan methods are read-only and concurrent; builders are mutating | O(fragments) planning | ASYNC | `fragment_readahead` bounded by memory budget |
 | `FileEncryptionProperties` | `Zeroizing` keys | `Send + Sync` | O(1) | COMPUTE | KMS unwrap via `KeyRetriever` ASYNC |
 
 ## 7.3 Edge Cases & Normative Behaviors
@@ -620,7 +620,7 @@ $enum: ParquetArrowError : u16 {
 | Predicate literal type mismatch | `ERR_PARQUET_ARROW_PREDICATE_TYPE_ERROR` before any I/O |
 | Footer larger than 256 MiB | `ERR_PARQUET_ARROW_FOOTER_TOO_LARGE` |
 | Writer crash mid-file | file has no trailing `PAR1`; readers fail `ERR_PARQUET_ARROW_INVALID_MAGIC`; writer writes to `path.tmp-<id>` then atomically renames on `close_with_footer` |
-| Concurrent scans of the same mmap | safe; pages shared read-only; `ParquetReader` builders are `&mut self` |
+| Concurrent scans of the same mmap | safe; pages shared read-only; `ParquetReader` builders are mutating operations |
 | Async cancellation during write | temp file removed, destination untouched |
 
 ## 7.4 Cross-Language Equivalence Map

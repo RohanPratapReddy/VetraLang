@@ -47,7 +47,7 @@ $cls: "MaxwellFdtdSolver" {
     $field: Arr[u32:3] yee_dims;
     $field: float64 dx_m; $field: float64 dt_sec;
     $mtd: "new"(Arr[u32:3] dims, float64 dx_m) -> MaxwellFdtdSolver;
-    $mtd: "step_yee_curl_eh"($mut self) -> void;
+    $mtd: "step_yee_curl_eh"() -> void;
     $mtd: "poynting_vector"(Arr[float64:3] E_vec, Arr[float64:3] H_vec) -> Arr[float64:3];
     $mtd: "skin_depth_m"(float64 freq_hz, float64 sigma_s_m, float64 mu_r <- 1.0) -> float64;
     $mtd: "tline_reflection_vswr"(cmplx-float64 Z_load, cmplx-float64 Z0) -> Result[(cmplx-float64 gamma, float64 vswr, float64 return_loss_db), ElectrodynamicsError];   # Gamma = (ZL-Z0)/(ZL+Z0); |Gamma| = 1 -> vswr = +Inf; Gamma = 0 -> return loss = +Inf
@@ -124,7 +124,7 @@ $struct: WaveguideModeResult {
 $struct: RelativisticFourVector {
     float64 ct0;
     Arr[float64:3] spatial_xyz;
-    $mtd: "minkowski_norm_sq"($self_ref) -> float64; # -(ct)^2 + x^2 + y^2 + z^2
+    $mtd: "minkowski_norm_sq"() -> float64; # -(ct)^2 + x^2 + y^2 + z^2
 }
 
 $struct: LorentzBoostMatrix {
@@ -303,7 +303,7 @@ $cls: "PlasmaDispersionSolver" {
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ElectrodynamicsError` -> `@error_band("E12460..E12479")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
-- **Thread-Safety & Ownership**: `Electrostatics`, `MagnetostaticsAndInduction`, `WaveguideModeSolver`, and `MagnetohydrodynamicsEngine` are stateless & `$sync`-safe; `MaxwellFdtdSolver` owns its Yee lattice arrays (`&mut self` for `step_yee_curl_eh`).
+- **Thread-Safety & Ownership**: `Electrostatics`, `MagnetostaticsAndInduction`, `WaveguideModeSolver`, and `MagnetohydrodynamicsEngine` are stateless & `$sync`-safe; `MaxwellFdtdSolver` owns its Yee lattice arrays (`step_yee_curl_eh` is a mutating operation).
 
 ```vetra
 $test: "science_electrodynamics_waveguide_and_lorentz_smoke" {
@@ -361,7 +361,7 @@ $test: "science_electrodynamics_waveguide_and_lorentz_smoke" {
 | :--- | :--- | :--- | :--- | :--- |
 | `Electrostatics`, `MagnetostaticsAndInduction` closed forms | COMPUTE | `ERR_..._SINGULAR_GREEN_KERNEL` (checked forms), `ERR_..._INVALID_PARAMETER` | none | stateless, `$sync` |
 | `solve_poisson_potential` | ASYNC (`$handle`) above `2^20` unknowns | `ERR_..._GRID_TOO_SMALL`, `ERR_..._INVALID_PARAMETER`, `ERR_..._CANCELLED` | `nx*ny*8 B` result in `$tier2_dram`; multigrid scratch `$tier2_dram` | pure |
-| `MaxwellFdtdSolver::step_yee_curl_eh` | COMPUTE for `< 2^20` cells, else ASYNC | `ERR_..._NON_FINITE_FIELD`, `ERR_..._PML_REFLECTION_DIVERGENCE`, `ERR_..._CFL_COURANT_VIOLATION` | owns the Yee arrays (`$tier1_vram`/`$tier2_dram`) | `&mut self`; one stepping routine per solver |
+| `MaxwellFdtdSolver::step_yee_curl_eh` | COMPUTE for `< 2^20` cells, else ASYNC | `ERR_..._NON_FINITE_FIELD`, `ERR_..._PML_REFLECTION_DIVERGENCE`, `ERR_..._CFL_COURANT_VIOLATION` | owns the Yee arrays (`$tier1_vram`/`$tier2_dram`) | mutating operation; one stepping routine per solver |
 | `WaveguideModeSolver` (analytic) | COMPUTE | `ERR_..._EVANESCENT_CUTOFF_MODE`, `ERR_..._INVALID_MODE_INDEX` | none | stateless |
 | `WaveguideModeSolver` FDFD / `phased_array_factor` over a grid | ASYNC above `2^22` evaluations | `ERR_..._CANCELLED` | `O(N)` | pure |
 | `MagnetohydrodynamicsEngine`, `PlasmaDispersionSolver` | COMPUTE | `ERR_..._SUPERLUMINAL_BETA_ERROR`, `ERR_..._INVALID_PARAMETER` | none | stateless |

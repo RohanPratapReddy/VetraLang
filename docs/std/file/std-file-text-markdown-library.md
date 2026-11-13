@@ -118,16 +118,16 @@ $struct: FileInputOptions {
 
 $cls: "FileInput" {                     # Python fileinput.FileInput parity
     $static $method: "open"(&$list[str] files, &FileInputOptions opts) -> $handle[Result[FileInput, TextMarkdownError]];     # ASYNC; empty list or "-" reads stdin
-    $mtd:"next_line"(&mut self) -> $handle[Result[Option[str], TextMarkdownError]];
-    $mtd:"filename"(&self) -> str;
-    $mtd:"lineno"(&self) -> u64;              # cumulative across all files
-    $mtd:"filelineno"(&self) -> u64;          # in the current file
-    $mtd:"fileno"(&self) -> i32;              # -1 before first line / after close
-    $mtd:"isfirstline"(&self) -> bool;
-    $mtd:"isstdin"(&self) -> bool;
-    $mtd:"nextfile"(&mut self) -> $handle[Result[$void, TextMarkdownError]];   # skip the rest of the current file
-    $mtd:"write_back"(&mut self, str line) -> $handle[Result[$void, TextMarkdownError]];   # inplace mode: replacement text for the line just read
-    $mtd:"close"(&mut self) -> $handle[Result[$void, TextMarkdownError]];
+    $mtd:"next_line"() -> $handle[Result[Option[str], TextMarkdownError]];
+    $mtd:"filename"() -> str;
+    $mtd:"lineno"() -> u64;              # cumulative across all files
+    $mtd:"filelineno"() -> u64;          # in the current file
+    $mtd:"fileno"() -> i32;              # -1 before first line / after close
+    $mtd:"isfirstline"() -> bool;
+    $mtd:"isstdin"() -> bool;
+    $mtd:"nextfile"() -> $handle[Result[$void, TextMarkdownError]];   # skip the rest of the current file
+    $mtd:"write_back"(str line) -> $handle[Result[$void, TextMarkdownError]];   # inplace mode: replacement text for the line just read
+    $mtd:"close"() -> $handle[Result[$void, TextMarkdownError]];
 }
 ```
 
@@ -166,10 +166,10 @@ $fn:"text_display_width"(str text, usize tabsize <- 4usize) -> usize;       # co
 $struct: LineCol { $field: u64 line; $field: u64 column; }                    # 1-based line, 1-based column in Unicode scalar values
 $cls: "LineIndex" {                                                         # byte offset <-> (line, column) for diagnostics
     $static $method: "build"(str text) -> LineIndex;                          # COMPUTE, O(n) once, then O(log lines) lookups
-    $mtd:"line_col"(&self, usize byte_offset) -> LineCol;
-    $mtd:"offset"(&self, LineCol lc) -> Option[usize];
-    $mtd:"line_count"(&self) -> u64;
-    $mtd:"line_range"(&self, u64 line) -> Option[(usize, usize)];
+    $mtd:"line_col"(usize byte_offset) -> LineCol;
+    $mtd:"offset"(LineCol lc) -> Option[usize];
+    $mtd:"line_count"() -> u64;
+    $mtd:"line_range"(u64 line) -> Option[(usize, usize)];
 }
 ```
 
@@ -199,12 +199,12 @@ $struct: TailCheckpoint { $field: u64 device; $field: u64 inode; $field: u64 off
 $cls: "LogTailer" {
     $static $method: "attach"(str log_path, bool start_at_end) -> $handle[Result[LogTailer, TextMarkdownError]];                       # ASYNC
     $static $method: "attach_with"(str log_path, &TailOptions opts, Option[&TailCheckpoint] resume) -> $handle[Result[LogTailer, TextMarkdownError]];   # ASYNC
-    $mtd:"poll_new_lines"(&mut self, u64 timeout_ms) -> $handle[Result[$list[str], TextMarkdownError]];   # ASYNC; detects file truncation/rotation automatically; empty list on timeout
-    $mtd:"next_line"(&mut self) -> $handle[Result[str, TextMarkdownError]];                                 # ASYNC; completes when a line is available
-    $mtd:"stream"(&mut self) -> $stream[str];                                                               # $stream per R2-G2-01
-    $mtd:"checkpoint"(&self) -> TailCheckpoint;                                                             # COMPUTE; persist atomically by the caller
-    $mtd:"rotations_seen"(&self) -> u32;
-    $mtd:"close"(&mut self) -> $handle[Result[$void, TextMarkdownError]];
+    $mtd:"poll_new_lines"(u64 timeout_ms) -> $handle[Result[$list[str], TextMarkdownError]];   # ASYNC; detects file truncation/rotation automatically; empty list on timeout
+    $mtd:"next_line"() -> $handle[Result[str, TextMarkdownError]];                                 # ASYNC; completes when a line is available
+    $mtd:"stream"() -> $stream[str];                                                               # $stream per R2-G2-01
+    $mtd:"checkpoint"() -> TailCheckpoint;                                                             # COMPUTE; persist atomically by the caller
+    $mtd:"rotations_seen"() -> u32;
+    $mtd:"close"() -> $handle[Result[$void, TextMarkdownError]];
 }
 ```
 
@@ -367,20 +367,20 @@ $cls: "MarkdownDocument" {
     $static $method: "parse_str"(str md_src, bool enable_gfm) -> Result[MarkdownDocument, TextMarkdownError];            # COMPUTE
     $static $method: "parse_with"(str md_src, &MarkdownOptions opts) -> Result[MarkdownDocument, TextMarkdownError];
     $static $method: "parse_with_spans"(str md_src, &MarkdownOptions opts) -> Result[MarkdownDocument, TextMarkdownError];
-    $mtd:"extract_toc"(&self) -> $list[TocEntry];
-    $mtd:"extract_toc_range"(&self, u8 min_level, u8 max_level) -> $list[TocEntry];
-    $mtd:"render_toc_markdown"(&self, u8 min_level <- 1u8, u8 max_level <- 6u8) -> str;
-    $mtd:"render_html"(&self, bool sanitize_xss) -> str;
-    $mtd:"render_html_with"(&self, &HtmlRenderOptions opts) -> str;
-    $mtd:"render_ansi_terminal"(&self, u16 max_cols) -> str;
-    $mtd:"render_plaintext"(&self) -> str;                       # strips markup; tables as tab-separated; code verbatim
-    $mtd:"to_markdown_canonical"(&self) -> str;                  # normalizing formatter (idempotent: format(format(x)) == format(x))
-    $mtd:"walk"(&self, fn(&MarkdownNode, u32 depth) -> bool visitor) -> void;      # pre-order; returning false skips children
-    $mtd:"transform"(&self, fn(MarkdownNode) -> MarkdownNode f) -> MarkdownDocument;   # post-order structural map
-    $mtd:"links"(&self) -> $list[LinkInfo];                         # every link/image/autolink with span
-    $mtd:"unresolved_references"(&self) -> $list[str];              # [text][label] with no definition
-    $mtd:"word_count"(&self) -> u64;
-    $mtd:"find_heading"(&self, str slug) -> Option[SourceSpan];
+    $mtd:"extract_toc"() -> $list[TocEntry];
+    $mtd:"extract_toc_range"(u8 min_level, u8 max_level) -> $list[TocEntry];
+    $mtd:"render_toc_markdown"(u8 min_level <- 1u8, u8 max_level <- 6u8) -> str;
+    $mtd:"render_html"(bool sanitize_xss) -> str;
+    $mtd:"render_html_with"(&HtmlRenderOptions opts) -> str;
+    $mtd:"render_ansi_terminal"(u16 max_cols) -> str;
+    $mtd:"render_plaintext"() -> str;                       # strips markup; tables as tab-separated; code verbatim
+    $mtd:"to_markdown_canonical"() -> str;                  # normalizing formatter (idempotent: format(format(x)) == format(x))
+    $mtd:"walk"(fn(&MarkdownNode, u32 depth) -> bool visitor) -> void;      # pre-order; returning false skips children
+    $mtd:"transform"(fn(MarkdownNode) -> MarkdownNode f) -> MarkdownDocument;   # post-order structural map
+    $mtd:"links"() -> $list[LinkInfo];                         # every link/image/autolink with span
+    $mtd:"unresolved_references"() -> $list[str];              # [text][label] with no definition
+    $mtd:"word_count"() -> u64;
+    $mtd:"find_heading"(str slug) -> Option[SourceSpan];
 }
 $struct: LinkInfo { $field: str destination; $field: Option[str] title; $field: bool is_image; $field: bool is_autolink; $field: SourceSpan span; }
 
@@ -482,16 +482,16 @@ $struct: DiffOptions { $field: DiffAlgorithm algorithm; $field: bool ignore_whit
 $cls: "SequenceMatcher" {                       # Python difflib.SequenceMatcher parity
     $static $method: "new"(&$list[str] a, &$list[str] b, bool autojunk) -> SequenceMatcher;
     $static $method: "with_junk"(&$list[str] a, &$list[str] b, Option[fn(&str) -> bool] isjunk, bool autojunk) -> SequenceMatcher;
-    $mtd:"set_seqs"(&mut self, &$list[str] a, &$list[str] b) -> void;
-    $mtd:"set_seq1"(&mut self, &$list[str] a) -> void;
-    $mtd:"set_seq2"(&mut self, &$list[str] b) -> void;                  # caches the b2j index: reuse for 1 b against many a
-    $mtd:"find_longest_match"(&self, usize alo, usize ahi, usize blo, usize bhi) -> DiffMatch;
-    $mtd:"ratio"(&self) -> f64;
-    $mtd:"quick_ratio"(&self) -> f64;
-    $mtd:"real_quick_ratio"(&self) -> f64;
-    $mtd:"get_matching_blocks"(&self) -> $list[DiffMatch];                 # ends with the (len(a), len(b), 0) sentinel
-    $mtd:"get_opcodes"(&self) -> $list[DiffOpcode];
-    $mtd:"get_grouped_opcodes"(&self, usize n_context) -> $list[$list[DiffOpcode]];
+    $mtd:"set_seqs"(&$list[str] a, &$list[str] b) -> void;
+    $mtd:"set_seq1"(&$list[str] a) -> void;
+    $mtd:"set_seq2"(&$list[str] b) -> void;                  # caches the b2j index: reuse for 1 b against many a
+    $mtd:"find_longest_match"(usize alo, usize ahi, usize blo, usize bhi) -> DiffMatch;
+    $mtd:"ratio"() -> f64;
+    $mtd:"quick_ratio"() -> f64;
+    $mtd:"real_quick_ratio"() -> f64;
+    $mtd:"get_matching_blocks"() -> $list[DiffMatch];                 # ends with the (len(a), len(b), 0) sentinel
+    $mtd:"get_opcodes"() -> $list[DiffOpcode];
+    $mtd:"get_grouped_opcodes"(usize n_context) -> $list[$list[DiffOpcode]];
 }
 
 $cls: "Differ" {                    # Python difflib.Differ & HtmlDiff parity
@@ -619,7 +619,7 @@ $struct: BuiltPage { $field: str title; $field: str html; $field: $list[TocEntry
 $async $fn:"build_page"(str path) -> Result[BuiltPage, TextMarkdownError] {
     $var: str src <- TextFile::read_all_utf8(path).await?;
     $var: Option[Frontmatter] fm <- FrontmatterParser::split(&src)?;
-    $var: str body <- fm.as_ref().map(|f| f.body_without_frontmatter.clone()).unwrap_or(src.clone());
+    $var: str body <- fm.as_ref().map($lambda(f): f.body_without_frontmatter.clone()).unwrap_or(src.clone());
     $var: MarkdownOptions opts <- MarkdownOptionsOps::preset(MarkdownPreset::Github);
     opts.footnotes <- true;
     $var: MarkdownDocument doc <- MarkdownDocument::parse_with(&body, &opts)?;
@@ -629,7 +629,7 @@ $async $fn:"build_page"(str path) -> Result[BuiltPage, TextMarkdownError] {
         base_url: Some("/docs/"), link_rel: Some("noopener noreferrer")
     };
     $var: $list[TocEntry] toc <- doc.extract_toc_range(2u8, 3u8);
-    $ret Ok(BuiltPage { title: toc.first().map(|t| t.title.clone()).unwrap_or(""), html: doc.render_html_with(&ro), toc: toc, broken_refs: doc.unresolved_references() });
+    $ret Ok(BuiltPage { title: toc.first().map($lambda(t): t.title.clone()).unwrap_or(""), html: doc.render_html_with(&ro), toc: toc, broken_refs: doc.unresolved_references() });
 }
 ```
 
@@ -700,10 +700,10 @@ $enum: TextMarkdownError : u16 {
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `TextFile` / `FileInput` / `LogTailer` | Owns OS file handle + line buffer; closes on `$drop` | `&mut self`; the static functions are `Send + Sync` | O(bytes) | `LogTailer` detects inode rotation (`logrotate`) and `copytruncate` |
+| `TextFile` / `FileInput` / `LogTailer` | Owns OS file handle + line buffer; closes on `$drop` | mutating operations; the static functions are `Send + Sync` | O(bytes) | `LogTailer` detects inode rotation (`logrotate`) and `copytruncate` |
 | `LineIndex` | Owns a sorted `$list[usize]` of line starts | `Send + Sync` (immutable) | build O(n), lookup O(log lines) | shared by diagnostics and the Markdown source positions |
-| `SequenceMatcher` / `Differ` | Owns line/token slices + b2j index / Myers or Patience DP state | `&self` after `set_seqs` | Ratcliff O(n^2) worst, O(n) typical; Myers O(ND); Patience O(N log N) | `get_close_matches` caches `seq2`, O(P * ratio) for P possibilities |
-| `MarkdownParser` (events) | O(nesting) state, no AST | `&mut self` iterator | linear in input | streaming renderer needs O(block) memory |
+| `SequenceMatcher` / `Differ` | Owns line/token slices + b2j index / Myers or Patience DP state | read-only operations after `set_seqs` | Ratcliff O(n^2) worst, O(n) typical; Myers O(ND); Patience O(N log N) | `get_close_matches` caches `seq2`, O(P * ratio) for P possibilities |
+| `MarkdownParser` (events) | O(nesting) state, no AST | mutating iterator | linear in input | streaming renderer needs O(block) memory |
 | `MarkdownDocument` | Owns arena-allocated CommonMark/GFM AST | `Send + Sync` (immutable read) | Parse O(bytes) linear-time; render O(nodes) | No quadratic backtracking on pathological inputs |
 | `HtmlSanitizer` | no retained state | `Send + Sync` | O(bytes) | allocation = output size |
 
@@ -786,7 +786,7 @@ $test: "commonmark_reference_outputs" {
     assert_eq(MarkdownParser::push_html("# foo\n", &MarkdownOptionsOps::preset(MarkdownPreset::CommonMark))?, "<h1>foo</h1>\n");
     assert_eq(MarkdownParser::push_html("*foo*\n", &MarkdownOptionsOps::preset(MarkdownPreset::CommonMark))?, "<p><em>foo</em></p>\n");
     assert_eq(MarkdownParser::push_html("***\n", &MarkdownOptionsOps::preset(MarkdownPreset::CommonMark))?, "<hr />\n");
-    assert_eq(MarkdownParser::push_html("~~Hi~~\n", &MarkdownOptionsOps::preset(MarkdownPreset::Gfm))?, "<p><del>Hi</del></p>\n");
+    assert_eq(MarkdownParser::push_html("~~Hi~~\n", &MarkdownOptionsOps::preset(MarkdownPreset::Gfm))?, "<p><del>Hi[/del]</p>\n");
 }
 
 $test: "slugger_dedup_and_punctuation" {

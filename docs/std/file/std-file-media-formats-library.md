@@ -134,46 +134,46 @@ $class: "ImageBuffer" {                         # Pillow PIL.Image parity + guar
     $static $fn:"open_stream"(&str path, DecodeOptions opts) -> $handle[Result[ImageScanlineReader, MediaError]];               # ASYNC: scanline/strip streaming for huge images
 
     # --- pixel/array access (COMPUTE) ---
-    $fn:"tobytes"(&self) -> &$buf[u8];
-    $fn:"getpixel"(&self, (u32, u32) xy) -> Result[$arr[u8, 4], MediaError];                                                    # ERR_MEDIA_OUT_OF_BOUNDS_REGION
-    $fn:"putpixel"(&mut self, (u32, u32) xy, $arr[u8, 4] rgba) -> Result[$void, MediaError];
-    $fn:"getbbox"(&self, bool alpha_only <- false) -> Option[(u32, u32, u32, u32)];
-    $fn:"getcolors"(&self, u32 maxcolors <- 256u32) -> Option[$list[(u32, $arr[u8, 4])]];
-    $fn:"histogram"(&self) -> $list[u32];                                                                                       # 256 bins per band
-    $fn:"place"(&mut self, TierHint tier) -> $handle[Result[$void, MediaError]];                                                # ASYNC tier migration ($tier2_dram <-> $tier1_vram), logical addresses unchanged
+    $fn:"tobytes"() -> &$buf[u8];
+    $fn:"getpixel"((u32, u32) xy) -> Result[$arr[u8, 4], MediaError];                                                    # ERR_MEDIA_OUT_OF_BOUNDS_REGION
+    $fn:"putpixel"((u32, u32) xy, $arr[u8, 4] rgba) -> Result[$void, MediaError];
+    $fn:"getbbox"(bool alpha_only <- false) -> Option[(u32, u32, u32, u32)];
+    $fn:"getcolors"(u32 maxcolors <- 256u32) -> Option[$list[(u32, $arr[u8, 4])]];
+    $fn:"histogram"() -> $list[u32];                                                                                       # 256 bins per band
+    $fn:"place"(TierHint tier) -> $handle[Result[$void, MediaError]];                                                # ASYNC tier migration ($tier2_dram <-> $tier1_vram), logical addresses unchanged
 
     # --- transforms (COMPUTE; each also has an _async form above 4 MiB of pixels) ---
-    $fn:"convert"(&self, PixelFormat target_mode) -> Result[ImageBuffer, MediaError];
-    $fn:"convert_profile"(&self, &IccProfile src, &IccProfile dst, ColorIntent intent <- ColorIntent::RelativeColorimetric, bool black_point_comp <- true) -> Result[ImageBuffer, MediaError];   # ImageCms.profileToProfile
-    $fn:"resize"(&self, (u32, u32) size, ResamplingKind resample) -> Result[ImageBuffer, MediaError];                           # separable; Lanczos a=3, support scaled by reduction factor
-    $fn:"reduce"(&self, u32 factor) -> ImageBuffer;                                                                             # box reduce (fast path for JPEG DCT-scaling)
-    $fn:"crop"(&self, (u32, u32, u32, u32) box_xy) -> Result[ImageBuffer, MediaError];
-    $fn:"rotate"(&self, f64 angle_deg, bool expand, ResamplingKind resample <- ResamplingKind::Nearest) -> ImageBuffer;
-    $fn:"transpose"(&self, TransposeKind method) -> ImageBuffer;
-    $fn:"thumbnail"(&mut self, (u32, u32) max_size, ResamplingKind resample) -> void;                                           # in-place, aspect preserved
-    $fn:"filter"(&self, ImageFilterKind kind, f32 radius) -> ImageBuffer;
-    $fn:"point"(&self, &$arr[u8, 256] lut) -> ImageBuffer;                                                                      # per-band lookup table
-    $fn:"quantize"(&self, u32 colors, QuantizeMethod m, DitherKind d) -> ImageBuffer;                                           # -> PaletteP
-    $fn:"paste"(&mut self, &ImageBuffer src, (i32, i32) xy, Option[&ImageBuffer] mask) -> void;
-    $fn:"alpha_composite"(&mut self, &ImageBuffer src, (i32, i32) dest) -> void;                                                # premultiplied-correct Porter-Duff "over"
-    $fn:"blend"(&self, &ImageBuffer other, f32 alpha) -> Result[ImageBuffer, MediaError];
-    $fn:"split"(&self) -> $list[ImageBuffer];
+    $fn:"convert"(PixelFormat target_mode) -> Result[ImageBuffer, MediaError];
+    $fn:"convert_profile"(&IccProfile src, &IccProfile dst, ColorIntent intent <- ColorIntent::RelativeColorimetric, bool black_point_comp <- true) -> Result[ImageBuffer, MediaError];   # ImageCms.profileToProfile
+    $fn:"resize"((u32, u32) size, ResamplingKind resample) -> Result[ImageBuffer, MediaError];                           # separable; Lanczos a=3, support scaled by reduction factor
+    $fn:"reduce"(u32 factor) -> ImageBuffer;                                                                             # box reduce (fast path for JPEG DCT-scaling)
+    $fn:"crop"((u32, u32, u32, u32) box_xy) -> Result[ImageBuffer, MediaError];
+    $fn:"rotate"(f64 angle_deg, bool expand, ResamplingKind resample <- ResamplingKind::Nearest) -> ImageBuffer;
+    $fn:"transpose"(TransposeKind method) -> ImageBuffer;
+    $fn:"thumbnail"((u32, u32) max_size, ResamplingKind resample) -> void;                                           # in-place, aspect preserved
+    $fn:"filter"(ImageFilterKind kind, f32 radius) -> ImageBuffer;
+    $fn:"point"(&$arr[u8, 256] lut) -> ImageBuffer;                                                                      # per-band lookup table
+    $fn:"quantize"(u32 colors, QuantizeMethod m, DitherKind d) -> ImageBuffer;                                           # -> PaletteP
+    $fn:"paste"(&ImageBuffer src, (i32, i32) xy, Option[&ImageBuffer] mask) -> void;
+    $fn:"alpha_composite"(&ImageBuffer src, (i32, i32) dest) -> void;                                                # premultiplied-correct Porter-Duff "over"
+    $fn:"blend"(&ImageBuffer other, f32 alpha) -> Result[ImageBuffer, MediaError];
+    $fn:"split"() -> $list[ImageBuffer];
     $static $fn:"merge"(PixelFormat mode, &$list[ImageBuffer] bands) -> Result[ImageBuffer, MediaError];
-    $fn:"apply_exif_orientation"(&self) -> ImageBuffer;                                                                         # ImageOps.exif_transpose
+    $fn:"apply_exif_orientation"() -> ImageBuffer;                                                                         # ImageOps.exif_transpose
 
     # --- metadata and frames ---
-    $fn:"getexif"(&self) -> $dict[string, string];
-    $fn:"exif"(&self) -> Option[ExifData];
-    $fn:"xmp"(&self) -> Option[string];
-    $fn:"icc_profile"(&self) -> Option[IccProfile];
-    $fn:"seek_frame"(&mut self, u32 frame_idx) -> Result[$void, MediaError];                                                    # COMPUTE if decoded frames are cached, else ASYNC via seek_frame_async
-    $fn:"seek_frame_async"(&mut self, u32 frame_idx) -> $handle[Result[$void, MediaError]];
-    $fn:"frame_duration_ms"(&self) -> u32;
+    $fn:"getexif"() -> $dict[string, string];
+    $fn:"exif"() -> Option[ExifData];
+    $fn:"xmp"() -> Option[string];
+    $fn:"icc_profile"() -> Option[IccProfile];
+    $fn:"seek_frame"(u32 frame_idx) -> Result[$void, MediaError];                                                    # COMPUTE if decoded frames are cached, else ASYNC via seek_frame_async
+    $fn:"seek_frame_async"(u32 frame_idx) -> $handle[Result[$void, MediaError]];
+    $fn:"frame_duration_ms"() -> u32;
 
     # --- encode (ASYNC) ---
-    $fn:"encode_file"(&self, &str out_path, ImageFormat fmt, u8 quality_1_to_100, bool strip_exif_pii) -> $handle[Result[$void, MediaError]];   # ASYNC; atomic rename on completion
-    $fn:"encode_file_with"(&self, &str out_path, EncodeOptions opts) -> $handle[Result[$void, MediaError]];
-    $fn:"encode_bytes"(&self, EncodeOptions opts) -> Result[$buf[u8], MediaError];                                              # COMPUTE for <= 4 MiB output; _async above
+    $fn:"encode_file"(&str out_path, ImageFormat fmt, u8 quality_1_to_100, bool strip_exif_pii) -> $handle[Result[$void, MediaError]];   # ASYNC; atomic rename on completion
+    $fn:"encode_file_with"(&str out_path, EncodeOptions opts) -> $handle[Result[$void, MediaError]];
+    $fn:"encode_bytes"(EncodeOptions opts) -> Result[$buf[u8], MediaError];                                              # COMPUTE for <= 4 MiB output; _async above
 }
 
 $struct: DecodeOptions {
@@ -201,37 +201,37 @@ $struct: EncodeOptions {
     Option[f32] jxl_distance;                 # 0.0 = lossless, 1.0 = visually lossless
 }
 $class: "ImageScanlineReader" {
-    $fn:"next_rows"(&mut self, u32 n) -> $handle[Result[Option[ImageBuffer], MediaError]];                                    # ASYNC: n rows (or strip) at a time; memory bounded by n*stride
-    $fn:"height"(&self) -> u32;
+    $fn:"next_rows"(u32 n) -> $handle[Result[Option[ImageBuffer], MediaError]];                                    # ASYNC: n rows (or strip) at a time; memory bounded by n*stride
+    $fn:"height"() -> u32;
 }
 $enum: TierHint : u8 { Dram = 2, Vram = 1, Storage = 5 }
 ```
 
-Execution classes: `new`, `frombytes`, `frombuffer`, accessors, all transforms, `quantize`, `getbbox`, `histogram` = `COMPUTE`; `probe_header_only`, `decode_file*`, `open_stream`, `next_rows`, `encode_file*`, `place`, `seek_frame_async` = `ASYNC`. Thread-safety: `&self` methods may run concurrently; `&mut self` is exclusive. Complexity: decode `O(W·H)`; Lanczos resize `O(W·H·k)` (separable, `k = 2·a·scale`), Gaussian blur `O(W·H·r)` separable (or `O(W·H)` via recursive/box-blur ×3 approximation above `r = 20`), `median` filter `O(W·H·log r)` with the Huang histogram method.
+Execution classes: `new`, `frombytes`, `frombuffer`, accessors, all transforms, `quantize`, `getbbox`, `histogram` = `COMPUTE`; `probe_header_only`, `decode_file*`, `open_stream`, `next_rows`, `encode_file*`, `place`, `seek_frame_async` = `ASYNC`. Thread-safety: read-only operations methods may run concurrently; mutating operations is exclusive. Complexity: decode `O(W·H)`; Lanczos resize `O(W·H·k)` (separable, `k = 2·a·scale`), Gaussian blur `O(W·H·r)` separable (or `O(W·H)` via recursive/box-blur ×3 approximation above `r = 20`), `median` filter `O(W·H·log r)` with the Huang histogram method.
 
 ## 2.3 `ImageDraw` (Pillow `PIL.ImageDraw`)
 
 ```vetra
 $class: "ImageDraw" {                           # Pillow PIL.ImageDraw vector overlay (COMPUTE)
     $static $fn:"draw_on"(&mut ImageBuffer img) -> ImageDraw;
-    $fn:"point"(&mut self, &$list[(i32, i32)] xy, $arr[u8, 4] rgba) -> void;
-    $fn:"line"(&mut self, (i32, i32) p0, (i32, i32) p1, $arr[u8, 4] rgba, u16 width_px) -> void;                       # Bresenham, wide lines via polygon
-    $fn:"rectangle"(&mut self, (i32, i32, i32, i32) bbox, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
-    $fn:"rounded_rectangle"(&mut self, (i32, i32, i32, i32) bbox, u32 radius, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
-    $fn:"ellipse"(&mut self, (i32, i32, i32, i32) bbox, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
-    $fn:"arc"(&mut self, (i32, i32, i32, i32) bbox, f32 start_deg, f32 end_deg, $arr[u8, 4] rgba, u16 width_px) -> void;
-    $fn:"pieslice"(&mut self, (i32, i32, i32, i32) bbox, f32 start_deg, f32 end_deg, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
-    $fn:"polygon"(&mut self, &$list[(i32, i32)] xy, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;      # even-odd scanline fill
-    $fn:"regular_polygon"(&mut self, (i32, i32, i32) circle_xy_r, u8 n_sides, f32 rotation_deg, Option[$arr[u8, 4]] fill) -> void;
-    $fn:"text"(&mut self, (i32, i32) xy, &str text, $arr[u8, 4] rgba, f32 font_px) -> void;                             # built-in bitmap font; TrueType via ImageFont
-    $fn:"textbbox"(&self, (i32, i32) xy, &str text, f32 font_px) -> (i32, i32, i32, i32);
-    $fn:"flood_fill"(&mut self, (i32, i32) xy, $arr[u8, 4] value, u8 thresh <- 0u8) -> void;
-    $fn:"bitmap"(&mut self, (i32, i32) xy, &ImageBuffer bitmap, $arr[u8, 4] fill) -> void;
+    $fn:"point"(&$list[(i32, i32)] xy, $arr[u8, 4] rgba) -> void;
+    $fn:"line"((i32, i32) p0, (i32, i32) p1, $arr[u8, 4] rgba, u16 width_px) -> void;                       # Bresenham, wide lines via polygon
+    $fn:"rectangle"((i32, i32, i32, i32) bbox, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
+    $fn:"rounded_rectangle"((i32, i32, i32, i32) bbox, u32 radius, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
+    $fn:"ellipse"((i32, i32, i32, i32) bbox, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
+    $fn:"arc"((i32, i32, i32, i32) bbox, f32 start_deg, f32 end_deg, $arr[u8, 4] rgba, u16 width_px) -> void;
+    $fn:"pieslice"((i32, i32, i32, i32) bbox, f32 start_deg, f32 end_deg, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;
+    $fn:"polygon"(&$list[(i32, i32)] xy, Option[$arr[u8, 4]] fill, Option[$arr[u8, 4]] outline) -> void;      # even-odd scanline fill
+    $fn:"regular_polygon"((i32, i32, i32) circle_xy_r, u8 n_sides, f32 rotation_deg, Option[$arr[u8, 4]] fill) -> void;
+    $fn:"text"((i32, i32) xy, &str text, $arr[u8, 4] rgba, f32 font_px) -> void;                             # built-in bitmap font; TrueType via ImageFont
+    $fn:"textbbox"((i32, i32) xy, &str text, f32 font_px) -> (i32, i32, i32, i32);
+    $fn:"flood_fill"((i32, i32) xy, $arr[u8, 4] value, u8 thresh <- 0u8) -> void;
+    $fn:"bitmap"((i32, i32) xy, &ImageBuffer bitmap, $arr[u8, 4] fill) -> void;
 }
 $class: "ImageFont" {                           # Pillow PIL.ImageFont (ASYNC load, COMPUTE shape/measure)
     $static $fn:"truetype"(&str path, f32 size_px) -> $handle[Result[ImageFont, MediaError]];                           # ASYNC: TTF/OTF parse (glyf/CFF outlines, cmap, hmtx, kern/GPOS)
-    $fn:"getlength"(&self, &str text) -> f32;
-    $fn:"getmask"(&self, &str text) -> ImageBuffer;                                                                     # 8-bit anti-aliased coverage mask
+    $fn:"getlength"(&str text) -> f32;
+    $fn:"getmask"(&str text) -> ImageBuffer;                                                                     # 8-bit anti-aliased coverage mask
 }
 ```
 
@@ -249,12 +249,12 @@ $enum: SampleType : u8 { U8 = 0, S16 = 1, S24 = 2, S32 = 3, F32 = 4, F64 = 5 }
 $class: "WaveFileCodec" {             # Python stdlib wave.Wave_read & wave.Wave_write parity (+ RF64, extensible, BWF)
     $static $fn:"open_read"(&str path) -> $handle[Result[WaveFileCodec, MediaError]];                                  # ASYNC
     $static $fn:"open_write"(&str path, WaveParams params) -> $handle[Result[WaveFileCodec, MediaError]];              # ASYNC: writes provisional header, patches sizes on close (RF64 if > 4 GiB - 8 B)
-    $fn:"getparams"(&self) -> WaveParams;
-    $fn:"getnframes"(&self) -> u64;
-    $fn:"readframes"(&mut self, usize nframes) -> $handle[Result[$list[u8], MediaError]];                              # ASYNC (read-ahead ring of 1 MiB)
-    $fn:"setpos"(&mut self, u64 frame) -> $handle[Result[$void, MediaError]];                                          # ASYNC seek
-    $fn:"writeframes"(&mut self, &$buf[u8] data) -> $handle[Result[$void, MediaError]];
-    $fn:"close"(&mut self) -> $handle[Result[$void, MediaError]];                                                      # ASYNC: patches RIFF/data sizes, flushes, fsync policy from open_write
+    $fn:"getparams"() -> WaveParams;
+    $fn:"getnframes"() -> u64;
+    $fn:"readframes"(usize nframes) -> $handle[Result[$list[u8], MediaError]];                              # ASYNC (read-ahead ring of 1 MiB)
+    $fn:"setpos"(u64 frame) -> $handle[Result[$void, MediaError]];                                          # ASYNC seek
+    $fn:"writeframes"(&$buf[u8] data) -> $handle[Result[$void, MediaError]];
+    $fn:"close"() -> $handle[Result[$void, MediaError]];                                                      # ASYNC: patches RIFF/data sizes, flushes, fsync policy from open_write
 }
 
 $class: "AudioStreamReader" {
@@ -262,22 +262,22 @@ $class: "AudioStreamReader" {
     $attr: u16 channels;
     $attr: u64 total_frames;
     $static $fn:"open"(&str path) -> $handle[Result[AudioStreamReader, MediaError]];                                   # ASYNC; sniffs magic: RIFF/WAVE, FORM/AIFF, fLaC, ID3/MP3 sync, OggS, ftyp
-    $fn:"read_tags"(&self) -> MediaTagSet;                                                                             # COMPUTE (tags parsed at open)
-    $fn:"read_pcm_f32"(&mut self, &mut $list[f32] interleaved_out) -> $handle[Result[usize, MediaError]];              # ASYNC: decodes into f32 in [-1.0, 1.0]
-    $fn:"seek_frame"(&mut self, u64 frame) -> $handle[Result[$void, MediaError]];                                      # FLAC SEEKTABLE / Ogg bisection / MP3 Xing TOC or scan
+    $fn:"read_tags"() -> MediaTagSet;                                                                             # COMPUTE (tags parsed at open)
+    $fn:"read_pcm_f32"(&mut $list[f32] interleaved_out) -> $handle[Result[usize, MediaError]];              # ASYNC: decodes into f32 in [-1.0, 1.0]
+    $fn:"seek_frame"(u64 frame) -> $handle[Result[$void, MediaError]];                                      # FLAC SEEKTABLE / Ogg bisection / MP3 Xing TOC or scan
 }
 $class: "AudioStreamWriter" {
     $static $fn:"create"(&str path, AudioFormat fmt, MediaTagSet tags) -> $handle[Result[AudioStreamWriter, MediaError]];
-    $fn:"write_pcm_f32"(&mut self, &$list[f32] interleaved) -> $handle[Result[$void, MediaError]];                     # encodes (FLAC/WAV/AIFF native; MP3/Opus/Vorbis via CodecEngine)
-    $fn:"finish"(self) -> $handle[Result[$void, MediaError]];
+    $fn:"write_pcm_f32"(&$list[f32] interleaved) -> $handle[Result[$void, MediaError]];                     # encodes (FLAC/WAV/AIFF native; MP3/Opus/Vorbis via CodecEngine)
+    $fn:"finish"() -> $handle[Result[$void, MediaError]];
 }
 $struct: AudioFormat { string container; string codec; u32 sample_rate_hz; u16 channels; Option[u8] bits_per_sample; Option[u32] bitrate_bps; Option[u8] flac_compression_level; }
 $class: "AudioTagEditor" {                      # mutagen File() parity
     $static $fn:"open"(&str path) -> $handle[Result[AudioTagEditor, MediaError]];
-    $fn:"tags"(&self) -> &MediaTagSet;
-    $fn:"set_tag"(&mut self, &str key, &str value) -> void;
-    $fn:"add_picture"(&mut self, PictureBlock p) -> void;
-    $fn:"save"(&mut self) -> $handle[Result[$void, MediaError]];                                                       # ASYNC: rewrites padding in place when it fits (ID3 padding / FLAC PADDING block / MP4 free atom), else rewrites the file via temp + atomic rename
+    $fn:"tags"() -> &MediaTagSet;
+    $fn:"set_tag"(&str key, &str value) -> void;
+    $fn:"add_picture"(PictureBlock p) -> void;
+    $fn:"save"() -> $handle[Result[$void, MediaError]];                                                       # ASYNC: rewrites padding in place when it fits (ID3 padding / FLAC PADDING block / MP4 free atom), else rewrites the file via temp + atomic rename
 }
 ```
 
@@ -288,24 +288,24 @@ $class: "MediaContainerReader" {
     $static $fn:"open_mp4_or_mkv"(&str path) -> $handle[Result[MediaContainerReader, MediaError]];                     # ASYNC; legacy name, sniffs MP4/MOV/MKV/WebM/TS/Ogg
     $static $fn:"open"(&str path, MediaDecodeLimits limits) -> $handle[Result[MediaContainerReader, MediaError]];
     $static $fn:"open_stream"[S: AsyncRead](S io, MediaDecodeLimits limits) -> $handle[Result[MediaContainerReader, MediaError]];   # live / progressive sources (fragmented MP4, MKV live, TS)
-    $fn:"tracks"(&self) -> &$list[TrackInfo];
-    $fn:"video_track_count"(&self) -> u32;
-    $fn:"audio_track_count"(&self) -> u32;
-    $fn:"duration_us"(&self) -> Option[u64];
-    $fn:"next_encoded_packet"(&mut self) -> $handle[Result[Option[MediaPacket], MediaError]];                           # ASYNC; None at end of stream
-    $fn:"seek_us"(&mut self, u64 ts_us, SeekMode mode <- SeekMode::KeyframeBefore) -> $handle[Result[$void, MediaError]];  # uses stss/sidx/Cues/PAT index; O(log keyframes)
-    $fn:"read_tags"(&self) -> MediaTagSet;
-    $fn:"chapters"(&self) -> $list[Chapter];
+    $fn:"tracks"() -> &$list[TrackInfo];
+    $fn:"video_track_count"() -> u32;
+    $fn:"audio_track_count"() -> u32;
+    $fn:"duration_us"() -> Option[u64];
+    $fn:"next_encoded_packet"() -> $handle[Result[Option[MediaPacket], MediaError]];                           # ASYNC; None at end of stream
+    $fn:"seek_us"(u64 ts_us, SeekMode mode <- SeekMode::KeyframeBefore) -> $handle[Result[$void, MediaError]];  # uses stss/sidx/Cues/PAT index; O(log keyframes)
+    $fn:"read_tags"() -> MediaTagSet;
+    $fn:"chapters"() -> $list[Chapter];
 }
 $enum: SeekMode : u8 { KeyframeBefore = 0, KeyframeAfter = 1, Exact = 2 }
 $struct: Chapter { u64 start_us; u64 end_us; string title; }
 
 $class: "MediaContainerWriter" {                # remux (copy packets; no re-encode)
     $static $fn:"create"(&str path, ContainerKind kind, &$list[TrackInfo] tracks) -> $handle[Result[MediaContainerWriter, MediaError]];
-    $fn:"write_packet"(&mut self, &MediaPacket pkt) -> $handle[Result[$void, MediaError]];                             # ASYNC; interleaves by dts, bounded reorder window (default 2 s)
-    $fn:"set_fragmented"(&mut self, u64 fragment_duration_us) -> void;                                                  # fMP4 / CMAF
-    $fn:"set_faststart"(&mut self, bool moov_first) -> void;                                                            # relocate moov before mdat on finish (rewrites chunk offsets)
-    $fn:"finish"(self) -> $handle[Result[$void, MediaError]];
+    $fn:"write_packet"(&MediaPacket pkt) -> $handle[Result[$void, MediaError]];                             # ASYNC; interleaves by dts, bounded reorder window (default 2 s)
+    $fn:"set_fragmented"(u64 fragment_duration_us) -> void;                                                  # fMP4 / CMAF
+    $fn:"set_faststart"(bool moov_first) -> void;                                                            # relocate moov before mdat on finish (rewrites chunk offsets)
+    $fn:"finish"() -> $handle[Result[$void, MediaError]];
 }
 $enum: ContainerKind : u8 { Mp4 = 0, Mov = 1, Fmp4 = 2, Mkv = 3, Webm = 4, MpegTs = 5, Ogg = 6 }
 ```
@@ -318,10 +318,10 @@ $class: "IccProfile" {
     $static $fn:"srgb"() -> IccProfile;
     $static $fn:"display_p3"() -> IccProfile;
     $static $fn:"adobe_rgb"() -> IccProfile;
-    $fn:"description"(&self) -> string;
-    $fn:"color_space"(&self) -> string;            # "RGB ", "GRAY", "CMYK", "Lab "
-    $fn:"version"(&self) -> (u8, u8);              # 2.4 / 4.3 / 4.4
-    $fn:"to_bytes"(&self) -> $buf[u8];
+    $fn:"description"() -> string;
+    $fn:"color_space"() -> string;            # "RGB ", "GRAY", "CMYK", "Lab "
+    $fn:"version"() -> (u8, u8);              # 2.4 / 4.3 / 4.4
+    $fn:"to_bytes"() -> $buf[u8];
 }
 $struct: ExifData {
     Option[u16] orientation;                       # tag 0x0112
@@ -340,9 +340,9 @@ Decoding/encoding of *video* and of lossy audio is not part of container parsing
 
 ```vetra
 $trait: VideoDecoder {
-    $fn:"codec"(&self) -> string;
-    $fn:"send_packet"(&mut self, &MediaPacket p) -> $handle[Result[$void, MediaError]];                    # ASYNC: HW (NVDEC, VA-API, VideoToolbox, MediaFoundation) or SW
-    $fn:"receive_frame"(&mut self) -> $handle[Result[Option[VideoFrame], MediaError]];
+    $fn:"codec"() -> string;
+    $fn:"send_packet"(&MediaPacket p) -> $handle[Result[$void, MediaError]];                    # ASYNC: HW (NVDEC, VA-API, VideoToolbox, MediaFoundation) or SW
+    $fn:"receive_frame"() -> $handle[Result[Option[VideoFrame], MediaError]];
 }
 $struct: VideoFrame { u32 width; u32 height; PixelFormat fmt; u64 pts_us; ImageBuffer planes; Tier tier; }   # tier $tier1_vram for HW decoders (zero-copy to GPU)
 ```
@@ -518,8 +518,8 @@ $class: "PcmOps" {
 $enum: DitherAudio : u8 { None = 0, Rectangular = 1, Tpdf = 2 }
 $class: "Resampler" {
     $static $fn:"new"(u32 in_rate_hz, u32 out_rate_hz, u16 channels, ResampleQuality q <- ResampleQuality::High) -> Result[Resampler, MediaError];   # polyphase windowed-sinc (Kaiser beta 9.0 High / 5.0 Medium), rational ratio from gcd
-    $fn:"process"(&mut self, &$list[f32] in, &mut $list[f32] out) -> usize;                                                   # COMPUTE, streaming with internal history
-    $fn:"flush"(&mut self, &mut $list[f32] out) -> usize;
+    $fn:"process"(&$list[f32] in, &mut $list[f32] out) -> usize;                                                   # COMPUTE, streaming with internal history
+    $fn:"flush"(&mut $list[f32] out) -> usize;
 }
 $enum: ResampleQuality : u8 { Low = 0, Medium = 1, High = 2, Best = 3 }
 ```
@@ -656,11 +656,11 @@ $enum: MediaError : u16 {
 
 | Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Exec class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ImageBuffer` | Owns pixel plane in `$tier2_dram` or `$tier1_vram` | `&self` read; `&mut self` draw/filter | Decode O(W·H); resize Lanczos O(W·H·k) separable | COMPUTE (transforms) / ASYNC (decode/encode/place) | Enforces `MediaDecodeLimits` before allocating pixel buffer |
-| `ImageScanlineReader` | Owns row window + decoder state | `&mut self` | O(rows) | ASYNC | memory bounded by window |
-| `WaveFileCodec` / `AudioStreamReader` / `AudioStreamWriter` | Owns PCM ring buffer & async file handle | `&mut self` | O(samples) | ASYNC | Streaming PCM avoids loading multi-GB WAVs |
-| `MediaContainerReader` / `Writer` | Owns demuxer/muxer state + moov/cues index (`$tier2_dram`, typically < 8 MiB for a 2 h movie) | `&mut self` | Seek O(log keyframes); demux O(packets) | ASYNC | Supports MP4/MKV/WebM/OGG/TS |
-| `Resampler` / `PcmOps` | caller buffers; filter history | `&mut self` / stateless | O(n·taps/ratio); 64-tap polyphase | COMPUTE | |
+| `ImageBuffer` | Owns pixel plane in `$tier2_dram` or `$tier1_vram` | read-only operations read; mutating operations draw/filter | Decode O(W·H); resize Lanczos O(W·H·k) separable | COMPUTE (transforms) / ASYNC (decode/encode/place) | Enforces `MediaDecodeLimits` before allocating pixel buffer |
+| `ImageScanlineReader` | Owns row window + decoder state | mutating operations | O(rows) | ASYNC | memory bounded by window |
+| `WaveFileCodec` / `AudioStreamReader` / `AudioStreamWriter` | Owns PCM ring buffer & async file handle | mutating operations | O(samples) | ASYNC | Streaming PCM avoids loading multi-GB WAVs |
+| `MediaContainerReader` / `Writer` | Owns demuxer/muxer state + moov/cues index (`$tier2_dram`, typically < 8 MiB for a 2 h movie) | mutating operations | Seek O(log keyframes); demux O(packets) | ASYNC | Supports MP4/MKV/WebM/OGG/TS |
+| `Resampler` / `PcmOps` | caller buffers; filter history | mutating operations / stateless | O(n·taps/ratio); 64-tap polyphase | COMPUTE | |
 | `IccProfile` | Immutable byte buffer + parsed tag table | `Send + Sync` | O(tags) | COMPUTE | |
 
 ## 9.3 Security & Edge-Case Rules
@@ -678,7 +678,7 @@ $enum: MediaError : u16 {
 | WAV with `data` size 0xFFFFFFFF (streamed) | treated as "until EOF" |
 | WAV `fmt` tag extensible with unknown SubFormat | `ERR_MEDIA_UNSUPPORTED_CODEC` |
 | Cancellation of an async encode | partial temp file is deleted; destination untouched (atomic rename only on success) |
-| Concurrent decode of the same `ImageBuffer` frame | `seek_frame` is `&mut self`; clone the buffer (O(1) copy-on-write plane) for parallel frames |
+| Concurrent decode of the same `ImageBuffer` frame | `seek_frame` is mutating operations; clone the buffer (O(1) copy-on-write plane) for parallel frames |
 
 ## 9.4 Cross-Language Equivalence Map
 

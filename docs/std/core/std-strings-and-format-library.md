@@ -111,12 +111,12 @@ Method-call syntax `s.len()` and the free-function form `len(s)` of conventions 
 | Numeric | `to_string[Num](Num) -> String` (shortest round-trip floats, base 10), `stoi/stoll/stoul/stoull/stof/stod/stold` (below), `parse[T]() -> Result[T, ParseError]` | | | |
 
 ```vetra
-# Copy-on-write string: borrows a view until mutation is needed (Rust Cow<str>, Java String reuse).
+# Copy-on-write string: borrows a view until mutation is needed (Rust Cow[str], Java String reuse).
 $enum: CowStr {
     Borrowed(StringView),
     Owned(String)
 }
-# Methods: into_owned() -> String, to_mut(&mut self) -> &mut String (clones on first call), as_view() -> StringView, is_borrowed() -> bool.
+# Methods: into_owned() -> String, to_mut() -> &mut String (clones on first call), as_view() -> StringView, is_borrowed() -> bool.
 
 # Worked example: normalise a path only when it needs it (zero allocation on the common case).
 $fn:"normalise_slashes"(StringView p) -> CowStr {
@@ -200,7 +200,7 @@ $struct: ToCharsResult {
     $field: *mut u8 next_ptr;
     $field: bool ok;
     $field: u16 error_code;            # 0 on success, E13322 (ERR_STR_002) on truncated buffer
-    $fn:"written"(&self, *const u8 first) -> u64;      # next_ptr - first
+    $fn:"written"(*const u8 first) -> u64;      # next_ptr - first
 }
 
 $struct: FromCharsResult {
@@ -315,7 +315,7 @@ The brace mini-language, typed escapes (`\d \f \c \s \u \j`), `f"..."` literals 
 | `formatted_size` | `formatted_size(str fmt, *args) -> u64` | exact byte count | `std::formatted_size`, `_scprintf` |
 | `vformat`, `vformat_to` | `vformat(StringView fmt, FormatArgs args) -> Result[String, StrError]` | dynamic format string; `ERR_STR_006` on mismatch | `FormatArgs` built by `make_format_args(*args)` (type-erased, borrows the arguments) |
 | `print`, `println`, `eprint`, `eprintln` | `print(str fmt, *args) -> $handle[Result[$void, IoError]]` | ASYNC to stdout/stderr | line-buffered when attached to a terminal; `$std::io` owns the sink |
-| `write_fmt` | `Writer::write_fmt(&mut self, str fmt, *args)` (`Writer` is `$std::io::Writer`) | | Rust `write!` |
+| `write_fmt` | `Writer::write_fmt(str fmt, *args)` (`Writer` is `$std::io::Writer`) | | Rust `write!` |
 | `to_string` | `to_string[T: Display](T v) -> String` | | shortest round-trip floats |
 | `format_debug` | `format_debug[T: Debug](&T v, bool pretty) -> String` | `{:?}` / `{:#?}` | |
 | `padded` | `padded(StringView s, u32 width, char32 fill, Align a) -> String` | display-column aware | Python `str.ljust/rjust/center`, Java `%-10s` |
@@ -478,7 +478,7 @@ $enum: StrError : u16 {
 
 ## 8.3 Thread-Safety, Memory Ownership & Parity
 
-- **Thread-safety**: `String` and `StringView` are `Send + Sync` for shared `&self` reads; `StringView` borrows its backing buffer under `$borrow_checker` lifetime `'a` so dangling views after `String` mutation/drop are rejected at compile time.
+- **Thread-safety**: `String` and `StringView` are `Send + Sync` for shared read-only operations; `StringView` borrows its backing buffer under `$borrow_checker` lifetime `'a` so dangling views after `String` mutation/drop are rejected at compile time.
 
 | Feature | C | C++20 | Python | Rust | Java | Vetra (`$std::strings`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

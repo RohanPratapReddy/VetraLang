@@ -59,9 +59,9 @@ $cls: ($name <- "Exception") {
     $method: "add_note"(String note) -> void;
     $method: "add_suppressed"(ExceptionPtr s) -> void;     # Java Throwable.addSuppressed; see 2.4
     $method: "suppressed"() -> &$list[ExceptionPtr];
-    $method: "with_cause"(ExceptionPtr c) -> $self;        # Python `raise ... from c`
+    $method: "with_cause"(ExceptionPtr c) -> Self;        # Python `raise ... from c`
     $method: "code"() -> i32;                      # registry code when the exception wraps an @error_band enum, else 0
-    $method: "type_info"() -> &TypeInfo;           # $typeid(*self)
+    $method: "type_info"() -> &TypeInfo;           # $typeid($cslf)
 }
 
 $cls: ($name <- "BadException"; $parent <- "Exception") {}
@@ -204,7 +204,7 @@ $struct: ErrorCondition {
 
 $cls: ($name <- "SystemError"; $parent <- "RuntimeError") {
     $attr: ec: ErrorCode;
-    $method: "code"() -> ErrorCode { $ret $ins.ec; }
+    $method: "code"() -> ErrorCode { $ret $cslf.ec; }
 }
 
 $fn:"generic_category"() -> &ErrorCategory;

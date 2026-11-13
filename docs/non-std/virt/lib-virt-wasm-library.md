@@ -21,7 +21,7 @@
 The `$lib::virt::wasm` non-standard package library implements Software-Based Fault Isolation (SFI) and WebAssembly execution sandboxing: decode + validate + compile (interpreter, baseline, optimizing/AOT) + instantiate + invoke WebAssembly modules (core spec 2.0 feature set; selected 3.0 proposals) with a WASI host. It provides memory safety without traditional virtual machine hardware overhead by allocating isolated 4 GiB 32-bit linear memory segments surrounded by unmapped virtual guard pages (`PROT_NONE`). It enforces deterministic gas cycle accounting to prevent denial-of-service, structured control-flow (Wasm's structured control flow and typed validation defeat ROP and arbitrary jumps by construction), and isolated WASI (WebAssembly System Interface) capability environments.
 
 - **NOTE (execution model)**: Vetra is Hyper-Async. Compilation (`WasmModule.compile`), instantiation (`WasmSandbox.instantiate`, which may run the start function and initialize data/element segments), guest invocation (`invoke_export`) and every WASI call that touches files, sockets, clocks with sleeps (`poll_oneoff`) or stdio are **`ASYNC`** and return `$handle[Result[T, VirtWasmError]]`, completing via `$intr` / `$intr_cycle`. A guest runs on a Vetra `$routine` pinned to an OS thread for the duration of its time slice and **yields cooperatively** to the scheduler every `async_yield_interval` fuel units (so one guest cannot starve its neighbours even with a very large budget), and `epoch` ticks (an `$intr_cycle`-driven counter) can interrupt it at loop back-edges and function entries. Pure operations (validation, fuel arithmetic, memory size queries, struct decoding, canonical-ABI lifting of already-copied values) are **`COMPUTE`**. The `SYNC-GATE`s that this library depends on are engine/OS-owned: the **TLB/page-table commit** performed when `memory.grow` re-protects pages (`mprotect`/`VirtualProtect`; grow is `COMPUTE` from the guest's point of view but crosses this gate), the **capability trap** when a WASI import is called without the corresponding capability (`ERR_VIRT_WASM_WASI_CAPABILITY_DENIED` is its library-level report), and the **constant-time zeroization** of linear memory when a pooled instance slot is recycled. The library defines no gate of its own.
-- **NOTE**: receivers keep the dominant `&self` / `&mut self` spelling (`R2-A3-09`). Wasm values are modelled by the `WasmVal` sum type (§2); host functions are objects implementing the `HostFunc` trait (the closure type is not yet fixed by conventions, `R2-D4-02`/`R2-A3-12`, so no lambda is used).
+- **NOTE**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Wasm values are modelled by the `WasmVal` sum type (§2); host functions are objects implementing the `HostFunc` trait (the closure type is not yet fixed by conventions, `R2-D4-02`/`R2-A3-12`, so no lambda is used).
 
 ### SFI Linear Memory & Guard Page Layout
 ```text
@@ -82,8 +82,8 @@ $enum: WasmVal {
 $enum: WasmValType : u8 { I32 = 0x7F, I64 = 0x7E, F32 = 0x7D, F64 = 0x7C, V128 = 0x7B, FuncRef = 0x70, ExternRef = 0x6F }   # binary-format type bytes
 
 $struct: FuncSig {
-    $list<WasmValType> params;
-    $list<WasmValType> results;
+    $list[WasmValType] params;
+    $list[WasmValType] results;
 }
 
 # Linear memory limits and geometry
@@ -113,7 +113,7 @@ $struct: TrapInformation {
     u32 instruction_offset;   # byte offset in the code section (module-relative)
     u64 linear_fault_address; # faulting effective address for trap_code 1, else 0
     string trap_message;
-    $list<string> backtrace;  # "module!function+0xoffset" frames (names from the name section when present)
+    $list[string] backtrace;  # "module!function+0xoffset" frames (names from the name section when present)
 }
 
 # WASI File Descriptor capability mapping
@@ -194,14 +194,14 @@ $struct: WasiPreopen {
 }
 
 $struct: WasiConfig {
-    $list<string> args;
-    $dict<string, string> env;
-    $list<WasiPreopen> preopens;
+    $list[string] args;
+    $dict[string, string] env;
+    $list[WasiPreopen] preopens;
     string stdin_source;                # "inherit" | "null" | "buffer"
     string stdout_sink;                 # "inherit" | "null" | "buffer"
     string stderr_sink;
     bool allow_network;                 # false: all sock_*/wasi:sockets calls fail with ERR_VIRT_WASM_WASI_CAPABILITY_DENIED
-    $list<string> allowed_hosts;        # "host:port" allowlist for outbound connections when allow_network
+    $list[string] allowed_hosts;        # "host:port" allowlist for outbound connections when allow_network
     bool deterministic;                 # fixed clocks (monotonic starts at 0, realtime = fixed_unix_ns) and seeded random_get
     u64 fixed_unix_ns;
     u64 random_seed;
@@ -346,10 +346,10 @@ $class: "WasmModule" {
     $static $fn:"validate"(&$buf[u8] bytes) -> Result[void, VirtWasmError];                                                # COMPUTE: full spec validation (types, stack typing, constant expressions, limits); ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION, MALFORMED_MODULE, TYPE_CHECK_FAILED
     $static $fn:"compile"(&EngineConfig cfg, &$buf[u8] bytes) -> $handle[Result[WasmModule, VirtWasmError]];               # ASYNC: validate + compile (parallel when enabled); `Optimizing` ~ 5-20 MB/s of wasm, `Baseline` ~ 100+ MB/s
     $static $fn:"deserialize"(&EngineConfig cfg, &$buf[u8] artifact) -> Result[WasmModule, VirtWasmError];                 # COMPUTE: load a precompiled artifact (checked against engine config fingerprint + CRC); untrusted artifacts are rejected (artifacts are code: only load what this host produced)
-    $fn:"serialize"(&self) -> Result[$buf[u8], VirtWasmError];                                                              # COMPUTE
-    $fn:"imports"(&self) -> $list<ImportDesc>;                                                                              # COMPUTE
-    $fn:"exports"(&self) -> $list<ExportDesc>;                                                                              # COMPUTE
-    $fn:"descriptor"(&self) -> WasmModuleDescriptor;                                                                        # COMPUTE
+    $fn:"serialize"() -> Result[$buf[u8], VirtWasmError];                                                              # COMPUTE
+    $fn:"imports"() -> $list[ImportDesc];                                                                              # COMPUTE
+    $fn:"exports"() -> $list[ExportDesc];                                                                              # COMPUTE
+    $fn:"descriptor"() -> WasmModuleDescriptor;                                                                        # COMPUTE
 }
 
 # Sandboxed Linear Memory Allocator with Hardware Guard Pages
@@ -368,24 +368,24 @@ $class: "WasmLinearMemory" {
     }
 
     $static $fn:"with_limits"(LinearMemoryLimits lim) -> Result[WasmLinearMemory, VirtWasmError];                           # COMPUTE: reserves address space; ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED when the reservation fails
-    $fn:"grow"(&mut self, u32 additional_pages) -> i32 {
+    $fn:"grow"(u32 additional_pages) -> i32 {
         # memory.grow semantics: returns the previous size in pages, or -1 on failure (no trap)
-        if ((self.current_pages as u64) + (additional_pages as u64) > (self.max_pages as u64)) {
+        if (($cslf.current_pages as u64) + (additional_pages as u64) > ($cslf.max_pages as u64)) {
             $ret -1;                                                       # Out of memory
         }
-        $var: i32 old_pages <- self.current_pages as i32;
-        self.current_pages <- self.current_pages + additional_pages;
+        $var: i32 old_pages <- $cslf.current_pages as i32;
+        $cslf.current_pages <- $cslf.current_pages + additional_pages;
         $ret old_pages;
     }
 
-    $fn:"size_in_bytes"(&self) -> u64 {
-        $ret (self.current_pages as u64) * 65536u64;
+    $fn:"size_in_bytes"() -> u64 {
+        $ret ($cslf.current_pages as u64) * 65536u64;
     }
 
-    $fn:"read"(&self, u64 addr, &mut $buf[u8] out) -> Result[void, VirtWasmError];                                          # COMPUTE: host-side checked read (addr + len <= size); ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS
-    $fn:"write"(&mut self, u64 addr, &$buf[u8] data) -> Result[void, VirtWasmError];                                        # COMPUTE
-    $fn:"read_cstr"(&self, u64 addr, u32 max_len) -> Result[string, VirtWasmError];                                          # COMPUTE: NUL-terminated read bounded by max_len
-    $fn:"zeroize"(&mut self) -> void;                                                                                       # SYNC-GATE (constant-time zeroization): wipes committed pages before the slot is reused
+    $fn:"read"(u64 addr, &mut $buf[u8] out) -> Result[void, VirtWasmError];                                          # COMPUTE: host-side checked read (addr + len <= size); ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS
+    $fn:"write"(u64 addr, &$buf[u8] data) -> Result[void, VirtWasmError];                                        # COMPUTE
+    $fn:"read_cstr"(u64 addr, u32 max_len) -> Result[string, VirtWasmError];                                          # COMPUTE: NUL-terminated read bounded by max_len
+    $fn:"zeroize"() -> void;                                                                                       # SYNC-GATE (constant-time zeroization): wipes committed pages before the slot is reused
 }
 
 # Gas Metering Accounting Engine
@@ -400,24 +400,24 @@ $class: "GasMeter" {
         };
     }
 
-    $fn:"consume_gas"(&mut self, u64 amount) -> bool {
-        if (self.gas_remaining < amount) {
-            self.gas_consumed <- self.gas_consumed + self.gas_remaining;
-            self.gas_remaining <- 0u64;
+    $fn:"consume_gas"(u64 amount) -> bool {
+        if ($cslf.gas_remaining < amount) {
+            $cslf.gas_consumed <- $cslf.gas_consumed + $cslf.gas_remaining;
+            $cslf.gas_remaining <- 0u64;
             $ret false;                                                    # Gas exhausted
         }
-        self.gas_remaining <- self.gas_remaining - amount;
-        self.gas_consumed <- self.gas_consumed + amount;
+        $cslf.gas_remaining <- $cslf.gas_remaining - amount;
+        $cslf.gas_consumed <- $cslf.gas_consumed + amount;
         $ret true;
     }
 
-    $fn:"refuel"(&mut self, u64 amount) -> void;                                                                            # COMPUTE: adds fuel (saturating)
-    $fn:"remaining"(&self) -> u64;                                                                                          # COMPUTE
+    $fn:"refuel"(u64 amount) -> void;                                                                            # COMPUTE: adds fuel (saturating)
+    $fn:"remaining"() -> u64;                                                                                          # COMPUTE
 }
 
 # WASI host environment: capability table + clocks + random + stdio
 $class: "WasiHostEnvironment" {
-    $field: $list<WasiFdMapping> fd_table;
+    $field: $list[WasiFdMapping] fd_table;
     $field: u32 fd_count;
 
     $static $fn:"new"() -> WasiHostEnvironment {
@@ -426,24 +426,24 @@ $class: "WasiHostEnvironment" {
 
     $static $fn:"from_config"(WasiConfig cfg) -> Result[WasiHostEnvironment, VirtWasmError];                                 # COMPUTE: canonicalizes every preopen host_path (realpath) and opens it (O_DIRECTORY|O_PATH); preopened fds start at 3 (0,1,2 are stdio)
 
-    $fn:"preopen_dir"(&mut self, u32 wasi_fd, i32 host_fd) -> bool {
-        if (self.fd_count < 32u32) {
-            self.fd_table.push(WasiFdMapping(
+    $fn:"preopen_dir"(u32 wasi_fd, i32 host_fd) -> bool {
+        if ($cslf.fd_count < 32u32) {
+            $cslf.fd_table.push(WasiFdMapping(
                 wasi_fd: wasi_fd,
                 host_fd: host_fd,
                 is_directory: true,
                 rights_base: 0x00000000000000FFu64,
                 rights_inheriting: 0x00000000000000FFu64
             ));
-            self.fd_count <- self.fd_count + 1u32;
+            $cslf.fd_count <- $cslf.fd_count + 1u32;
             $ret true;
         }
         $ret false;
     }
 
-    $fn:"preopen"(&mut self, WasiPreopen p) -> Result[u32, VirtWasmError];                                                  # COMPUTE; returns the guest fd; ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED beyond 1024 descriptors
-    $fn:"take_stdout"(&mut self) -> $buf[u8];                                                                                # COMPUTE: drains the in-memory stdout buffer (stdout_sink == "buffer")
-    $fn:"exit_code"(&self) -> Option[i32];                                                                                   # COMPUTE: Some(code) after proc_exit
+    $fn:"preopen"(WasiPreopen p) -> Result[u32, VirtWasmError];                                                  # COMPUTE; returns the guest fd; ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED beyond 1024 descriptors
+    $fn:"take_stdout"() -> $buf[u8];                                                                                # COMPUTE: drains the in-memory stdout buffer (stdout_sink == "buffer")
+    $fn:"exit_code"() -> Option[i32];                                                                                   # COMPUTE: Some(code) after proc_exit
 }
 
 # WebAssembly Sandbox Execution Orchestrator
@@ -463,44 +463,44 @@ $class: "WasmSandbox" {
     }
 
     $static $fn:"instantiate"(&WasmModule module, &Linker linker, GasQuotaConfig gas, ResourceLimits lim, WasiConfig wasi) -> $handle[Result[WasmSandbox, VirtWasmError]];   # ASYNC: resolves imports (ERR_VIRT_WASM_IMPORT_UNRESOLVED), allocates memories/tables within limits, applies active data/element segments, runs the start function
-    $fn:"invoke_export"(&mut self, string function_name, $list<u64> args) -> u64;                                           # original synchronous-looking form (args as raw u64 slots, 4 max in the original draft); see call
-    $fn:"call"(&mut self, string function_name, $list<WasmVal> args) -> $handle[Result[$list<WasmVal>, VirtWasmError]];     # ASYNC: type-checks args against the export signature, runs with fuel/epoch armed, yields every async_yield_interval; ERR_VIRT_WASM_EXPORT_NOT_FOUND, TYPE_CHECK_FAILED, or a trap-derived error (the TrapInformation is in the diagnostic)
-    $fn:"fuel_remaining"(&self) -> u64 {
-        $ret self.gas_meter.remaining();
+    $fn:"invoke_export"(string function_name, $list[u64] args) -> u64;                                           # original synchronous-looking form (args as raw u64 slots, 4 max in the original draft); see call
+    $fn:"call"(string function_name, $list[WasmVal] args) -> $handle[Result[$list[WasmVal], VirtWasmError]];     # ASYNC: type-checks args against the export signature, runs with fuel/epoch armed, yields every async_yield_interval; ERR_VIRT_WASM_EXPORT_NOT_FOUND, TYPE_CHECK_FAILED, or a trap-derived error (the TrapInformation is in the diagnostic)
+    $fn:"fuel_remaining"() -> u64 {
+        $ret $cslf.gas_meter.remaining();
     }
-    $fn:"refuel"(&mut self, u64 amount) -> void;                                                                            # COMPUTE
-    $fn:"set_epoch_deadline"(&mut self, u64 ticks) -> void;                                                                 # COMPUTE: the guest traps (EpochDeadlineExceeded) when the engine epoch passes `ticks` ahead of now
-    $fn:"memory"(&self, string name) -> Option[&WasmLinearMemory];                                                          # COMPUTE: exported memory by name
-    $fn:"get_global"(&self, string name) -> Option[WasmVal];                                                                 # COMPUTE
-    $fn:"set_global"(&mut self, string name, WasmVal v) -> Result[void, VirtWasmError];                                      # COMPUTE: only mutable globals; TYPE_CHECK_FAILED otherwise
-    $fn:"stats"(&self) -> InstanceStats;                                                                                    # COMPUTE
-    $fn:"reset"(&mut self) -> $handle[Result[void, VirtWasmError]];                                                         # ASYNC: zeroize + re-instantiate from the module (cheap with a pooling allocator: copy-on-write data segments)
-    $fn:"destroy"(&mut self) -> $handle[Result[void, VirtWasmError]];                                                       # ASYNC: returns the instance slot to the pool after zeroization
+    $fn:"refuel"(u64 amount) -> void;                                                                            # COMPUTE
+    $fn:"set_epoch_deadline"(u64 ticks) -> void;                                                                 # COMPUTE: the guest traps (EpochDeadlineExceeded) when the engine epoch passes `ticks` ahead of now
+    $fn:"memory"(string name) -> Option[&WasmLinearMemory];                                                          # COMPUTE: exported memory by name
+    $fn:"get_global"(string name) -> Option[WasmVal];                                                                 # COMPUTE
+    $fn:"set_global"(string name, WasmVal v) -> Result[void, VirtWasmError];                                      # COMPUTE: only mutable globals; TYPE_CHECK_FAILED otherwise
+    $fn:"stats"() -> InstanceStats;                                                                                    # COMPUTE
+    $fn:"reset"() -> $handle[Result[void, VirtWasmError]];                                                         # ASYNC: zeroize + re-instantiate from the module (cheap with a pooling allocator: copy-on-write data segments)
+    $fn:"destroy"() -> $handle[Result[void, VirtWasmError]];                                                       # ASYNC: returns the instance slot to the pool after zeroization
 }
 
 # Host function linking
 $trait: "HostFunc" {
-    $fn:"signature"(&self) -> FuncSig;
-    $fn:"call"(&mut self, &mut Caller caller, &$list<WasmVal> args) -> Result[$list<WasmVal>, VirtWasmError];               # runs on the guest's routine; MUST NOT block (use the ASYNC variant below for I/O)
+    $fn:"signature"() -> FuncSig;
+    $fn:"call"(&mut Caller caller, &$list[WasmVal] args) -> Result[$list[WasmVal], VirtWasmError];               # runs on the guest's routine; MUST NOT block (use the ASYNC variant below for I/O)
 }
 
 $trait: "AsyncHostFunc" {
-    $fn:"signature"(&self) -> FuncSig;
-    $fn:"call"(&mut self, &mut Caller caller, &$list<WasmVal> args) -> $handle[Result[$list<WasmVal>, VirtWasmError]];     # guest is suspended (state `WASM_HOST_CALL`) until the handle completes; gas for the call is charged up front
+    $fn:"signature"() -> FuncSig;
+    $fn:"call"(&mut Caller caller, &$list[WasmVal] args) -> $handle[Result[$list[WasmVal], VirtWasmError]];     # guest is suspended (state `WASM_HOST_CALL`) until the handle completes; gas for the call is charged up front
 }
 
 $class: "Caller" {
-    $fn:"memory"(&mut self, string export_name) -> Option[&mut WasmLinearMemory];                                           # COMPUTE: the calling instance's exported memory (for reading pointers/lengths)
-    $fn:"fuel"(&self) -> u64;                                                                                                # COMPUTE
-    $fn:"consume_fuel"(&mut self, u64 amount) -> Result[void, VirtWasmError];                                                # COMPUTE: charge for expensive host work; FUEL_EXHAUSTED if short
+    $fn:"memory"(string export_name) -> Option[&mut WasmLinearMemory];                                           # COMPUTE: the calling instance's exported memory (for reading pointers/lengths)
+    $fn:"fuel"() -> u64;                                                                                                # COMPUTE
+    $fn:"consume_fuel"(u64 amount) -> Result[void, VirtWasmError];                                                # COMPUTE: charge for expensive host work; FUEL_EXHAUSTED if short
 }
 
 $class: "Linker" {
     $static $fn:"new"() -> Linker;                                                                                           # COMPUTE
-    $fn:"define_func"(&mut self, string module_name, string field_name, HostFunc f) -> Result[void, VirtWasmError];          # COMPUTE; ERR_VIRT_WASM_IMPORT_UNRESOLVED if a duplicate shadows without `allow_shadowing`
-    $fn:"define_async_func"(&mut self, string module_name, string field_name, AsyncHostFunc f) -> Result[void, VirtWasmError];   # COMPUTE
-    $fn:"define_wasi_preview1"(&mut self) -> void;                                                                           # COMPUTE: registers the wasi_snapshot_preview1 import set (see 4.5)
-    $fn:"define_instance"(&mut self, string module_name, &WasmSandbox instance) -> Result[void, VirtWasmError];              # COMPUTE: expose another instance's exports as imports (module linking)
+    $fn:"define_func"(string module_name, string field_name, HostFunc f) -> Result[void, VirtWasmError];          # COMPUTE; ERR_VIRT_WASM_IMPORT_UNRESOLVED if a duplicate shadows without `allow_shadowing`
+    $fn:"define_async_func"(string module_name, string field_name, AsyncHostFunc f) -> Result[void, VirtWasmError];   # COMPUTE
+    $fn:"define_wasi_preview1"() -> void;                                                                           # COMPUTE: registers the wasi_snapshot_preview1 import set (see 4.5)
+    $fn:"define_instance"(string module_name, &WasmSandbox instance) -> Result[void, VirtWasmError];              # COMPUTE: expose another instance's exports as imports (module linking)
 }
 ```
 
@@ -622,7 +622,7 @@ $async $fn:"run_plugin"(&$buf[u8] wasm_bytes, i32 event_kind, i32 payload_len) -
                        max_tables: 1u32, max_total_memory_bytes: 256u64 << 20u64, trap_on_grow_failure: false), wasi)?;
     sbx.set_epoch_deadline(5u64);                                                  # 5 epoch ticks (e.g. 5 x 10 ms) wall-clock ceiling
 
-    $var: $list<WasmVal> out <- $await sbx.call("handle_event", [WasmVal::I32(event_kind), WasmVal::I32(payload_len)])?;
+    $var: $list[WasmVal] out <- $await sbx.call("handle_event", [WasmVal::I32(event_kind), WasmVal::I32(payload_len)])?;
     $await sbx.destroy()?;
     $match: out[0] {
         WasmVal::I32(v) => $ret Ok(v),
@@ -634,9 +634,9 @@ $async $fn:"run_plugin"(&$buf[u8] wasm_bytes, i32 event_kind, i32 payload_len) -
 ### 6.3 Host function with a bounds-checked pointer argument
 ```vetra
 $class: "LogHost" implements "HostFunc" {
-    $fn:"signature"(&self) -> FuncSig { $ret FuncSig(params: [WasmValType::I32, WasmValType::I32], results: []); }
+    $fn:"signature"() -> FuncSig { $ret FuncSig(params: [WasmValType::I32, WasmValType::I32], results: []); }
 
-    $fn:"call"(&mut self, &mut Caller caller, &$list<WasmVal> args) -> Result[$list<WasmVal>, VirtWasmError] {
+    $fn:"call"(&mut Caller caller, &$list[WasmVal] args) -> Result[$list[WasmVal], VirtWasmError] {
         # (ptr, len) into the guest's linear memory: NEVER trust them
         $var: u64 ptr <- (args[0].as_i32() as u32) as u64;
         $var: u64 len <- (args[1].as_i32() as u32) as u64;
@@ -769,7 +769,7 @@ $test: "wasm_sandbox_fuel_limit" {
 $test: "infinite_loop_is_stopped_by_fuel" {
     $var: WasmModule m <- compile_wat_for_test("(module (func (export \"spin\") (loop $l (br $l))))");
     $var: WasmSandbox s <- instantiate_for_test(&m, 100000u64);
-    $var: Result[$list<WasmVal>, VirtWasmError] r <- s.call("spin", []).await_blocking_in_test();
+    $var: Result[$list[WasmVal], VirtWasmError] r <- s.call("spin", []).await_blocking_in_test();
     assert(r.unwrap_err() == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED);
     assert(s.fuel_remaining() == 0u64);
 }
@@ -777,7 +777,7 @@ $test: "infinite_loop_is_stopped_by_fuel" {
 $test: "oob_load_traps_with_fault_address" {
     $var: WasmModule m <- compile_wat_for_test("(module (memory 1) (func (export \"rd\") (param i32) (result i32) (i32.load (local.get 0))))");
     $var: WasmSandbox s <- instantiate_for_test(&m, 1000000u64);
-    $var: Result[$list<WasmVal>, VirtWasmError] r <- s.call("rd", [WasmVal::I32(65536)]).await_blocking_in_test();   # one past the single 64 KiB page
+    $var: Result[$list[WasmVal], VirtWasmError] r <- s.call("rd", [WasmVal::I32(65536)]).await_blocking_in_test();   # one past the single 64 KiB page
     assert(r.unwrap_err() == VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS);
     assert(virt_wasm_trap_info_last(&s).linear_fault_address == 65536u64);
 }

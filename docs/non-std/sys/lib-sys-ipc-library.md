@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model, round 2)**: Vetra is Hyper-Async. Every operation that waits on a peer, a socket, a ring doorbell or a handler is **`ASYNC`** (`$handle[Result[T, SysIpcError]]`, completion through `$intr`/`$intr_cycle`; sockets are non-blocking and driven by the reactor, never `read`-blocking an OS thread). Pure byte transformations (`encode_*`, `decode_*`, CRC, ticket canonicalisation, signature verification, `getsockopt(SO_PEERCRED)`) are **`COMPUTE`**. The library has **no `SYNC-GATE`**; ring publication uses release/acquire atomics only, and the one synchronous kernel-assisted check (constant-time Ed25519 verification) is pure computation.
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Former `Result[T, string]` spellings are now `Result[T, SysIpcError]`.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Former `Result[T, string]` spellings are now `Result[T, SysIpcError]`.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::ipc`, package `"lib.sys.ipc"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.ipc" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: OS-level pipes/sockets/signals underneath: [`std-process-library.md`](../../std/systems/std-process-library.md); network transports for cross-host RPC: [`$std::net`](../../std/net/std-net-library.md); Ed25519/BLAKE3/CRC primitives: [`std-crypto-library.md`](../../std/crypto/std-crypto-library.md), [`std-crypto-hash-kdf-library.md`](../../std/crypto/std-crypto-hash-kdf-library.md); daemon control sockets that sit on lanes: [`std-daemon-library.md`](../../std/systems/std-daemon-library.md); queue/stream semantics for fan-out: [`lib-sys-mq-streaming-library.md`](lib-sys-mq-streaming-library.md); sandboxed peers: [`lib-sys-proc-sandbox-library.md`](lib-sys-proc-sandbox-library.md); audit of denied peers: [`lib-sys-observability-security-library.md`](lib-sys-observability-security-library.md).
@@ -86,7 +86,7 @@ $const: u8 FRAME_FLAG_TICKET    <- 0x08;   # payload is prefixed by a Capability
 $struct: ControlRequest {
     string operation;
     string target_group;
-    $dict<string, string>: headers;
+    $dict[string, string]: headers;
     $buf[u8]: payload;
 }
 
@@ -140,13 +140,13 @@ $struct: PeerIdentity {              # richer result of get_peer_identity
     PeerCredentials creds;
     Option[i32] pidfd;               # SO_PEERPIDFD (Linux >= 6.5): race-free process handle, immune to PID reuse
     Option[string] security_label;   # SO_PEERSEC (SELinux/AppArmor label)
-    $list<u32> supplementary_gids;   # read from /proc/<pid>/status via the pidfd when permitted
+    $list[u32] supplementary_gids;   # read from /proc/<pid>/status via the pidfd when permitted
 }
 
 $struct: CapabilityTicket {
     string ticket_id;
     string granted_to_instance;
-    $list<string>: permitted_operations;
+    $list[string]: permitted_operations;
     u64 expires_at_timestamp;
     $arr[u8, 64]: cryptographic_signature;
 }
@@ -154,7 +154,7 @@ $struct: CapabilityTicket {
 $struct: TicketClaims {              # canonical, signed view of a ticket
     string ticket_id;
     string granted_to_instance;      # instance name or "uid:<n>"; bound to the peer at verify time
-    $list<string> permitted_operations;   # exact names or trailing-"*" prefixes, e.g. "task.*"
+    $list[string] permitted_operations;   # exact names or trailing-"*" prefixes, e.g. "task.*"
     u64 not_before_timestamp;
     u64 expires_at_timestamp;
     u64 nonce;                       # replay window key
@@ -173,7 +173,7 @@ $class: "PeerCredentialValidator" {
 $class: "TicketIssuer" {
     $fn:"new"(&$arr[u8, 32] ed25519_seed, u32 key_id) -> TicketIssuer;                                 # COMPUTE: seed lives in $tier1 secure memory, zeroized on drop
     $fn:"issue"(TicketClaims claims) -> CapabilityTicket;                                              # COMPUTE: signs canonical bytes
-    $fn:"public_key"(&self) -> $arr[u8, 32];                                                           # COMPUTE
+    $fn:"public_key"() -> $arr[u8, 32];                                                           # COMPUTE
 }
 ```
 
@@ -210,7 +210,7 @@ $struct: LaneConfig {
     u32 max_frame_bytes;               # default 16 MiB
     u32 max_inflight_requests;         # per connection, default 256
     bool require_ticket;               # reject any request lacking a verified CapabilityTicket
-    $list<u32> allowed_uids;           # empty = same-uid only
+    $list[u32] allowed_uids;           # empty = same-uid only
 }
 
 $class: "MultiLaneIpcBroker" {
@@ -248,7 +248,7 @@ $struct: IpcProxyRoute {
 }
 
 $class: "IpcRoutingProxy" {
-    $field: $list<IpcProxyRoute>: routes;
+    $field: $list[IpcProxyRoute]: routes;
 
     $fn:"new"() -> IpcRoutingProxy;                                                                  # COMPUTE
     $fn:"add_route"(IpcProxyRoute route) -> Result[void, SysIpcError];                                # COMPUTE: ERR_SYS_IPC_INVALID_CONFIG on duplicate ingress path or watermark < one max frame
@@ -294,13 +294,13 @@ $struct: ShmLease {                    # zero-copy view into the ring; must be c
 $class: "ShmRing" {
     $fn:"create"(ShmRingConfig cfg) -> Result[ShmRing, SysIpcError];                                  # COMPUTE: memfd_create(MFD_CLOEXEC|MFD_ALLOW_SEALING), ftruncate, F_SEAL_SHRINK|F_SEAL_GROW, mmap
     $fn:"attach"(i32 memfd) -> Result[ShmRing, SysIpcError];                                          # COMPUTE: verifies seals (ERR_SYS_IPC_SHM_SEAL_FAILED if the peer could still shrink the mapping -> SIGBUS risk)
-    $fn:"claim"(&mut self, u32 length) -> Option[ShmLease];                                           # COMPUTE: producer; None when full (never blocks)
-    $fn:"commit"(&mut self, ShmLease lease, &FrameHeader header) -> void;                             # COMPUTE: release-store of the record length publishes it
-    $fn:"abort"(&mut self, ShmLease lease) -> void;                                                   # COMPUTE: record becomes a skip marker
-    $fn:"peek"(&self) -> Option[$buf[u8]];                                                            # COMPUTE: consumer; borrowed view valid until release
-    $fn:"release"(&mut self) -> void;                                                                 # COMPUTE: advances tail
-    $fn:"wait_readable"(&self, u32 timeout_ms) -> $handle[Result[void, SysIpcError]];                 # ASYNC: eventfd doorbell via the reactor; no spinning beyond the 2 us adaptive spin
-    $fn:"fd"(&self) -> i32;                                                                           # COMPUTE: send the memfd to a peer with SCM_RIGHTS (Section 7)
+    $fn:"claim"(u32 length) -> Option[ShmLease];                                           # COMPUTE: producer; None when full (never blocks)
+    $fn:"commit"(ShmLease lease, &FrameHeader header) -> void;                             # COMPUTE: release-store of the record length publishes it
+    $fn:"abort"(ShmLease lease) -> void;                                                   # COMPUTE: record becomes a skip marker
+    $fn:"peek"() -> Option[$buf[u8]];                                                            # COMPUTE: consumer; borrowed view valid until release
+    $fn:"release"() -> void;                                                                 # COMPUTE: advances tail
+    $fn:"wait_readable"(u32 timeout_ms) -> $handle[Result[void, SysIpcError]];                 # ASYNC: eventfd doorbell via the reactor; no spinning beyond the 2 us adaptive spin
+    $fn:"fd"() -> i32;                                                                           # COMPUTE: send the memfd to a peer with SCM_RIGHTS (Section 7)
 }
 ```
 
@@ -506,9 +506,7 @@ $async $fn:"run_control_plane"(&$arr[u8, 32] issuer_seed) -> Result[$void, SysIp
         max_frame_bytes: 4194304, max_inflight_requests: 64, require_ticket: true, allowed_uids: [0, 990]
     ))?;
 
-    hub.register_async_handler("cluster.drain", ($fn(ControlRequest r) -> $handle[ControlResponse] {
-        $ret drain_node_async(r);       # may itself await further IPC; cancelled via the Cancel frame
-    }));
+    hub.register_async_handler("cluster.drain", $lambda{drain}(ControlRequest r): drain_node_async(r));   # may itself await further IPC; cancelled via the Cancel frame
 
     $var: TicketIssuer issuer <- TicketIssuer.new(issuer_seed, 1);
     $var: CapabilityTicket t <- issuer.issue(TicketClaims(

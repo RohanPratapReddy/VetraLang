@@ -117,7 +117,7 @@ $struct: QParams {
     group_size: Option[usize];
     qmin: int32;
     qmax: int32;
-    $mtd: "max_scale"($self_ref) -> float32;
+    $mtd: "max_scale"() -> float32;
 }
 
 $struct: QuantReport {
@@ -166,11 +166,11 @@ The observer classes `MinMaxObserver`, `MovingAverageMinMaxObserver`, `PerChanne
 
 ```vetra
 $trait: Observer {
-    $mtd: "update"($self_mut, const &Tensor[f32] x) -> void;               # COMPUTE; O(n) SIMD min/max
-    $mtd: "merge"($self_mut, Observer other) -> void;                     # O(channels); both quiescent
-    $mtd: "calculate_qparams"($self_ref) -> Result[QParams, QuantError];
-    $mtd: "nonfinite_seen"($self_ref) -> u64;
-    $mtd: "reset"($self_mut) -> void;
+    $mtd: "update"(const &Tensor[f32] x) -> void;               # COMPUTE; O(n) SIMD min/max
+    $mtd: "merge"(Observer other) -> void;                     # O(channels); both quiescent
+    $mtd: "calculate_qparams"() -> Result[QParams, QuantError];
+    $mtd: "nonfinite_seen"() -> u64;
+    $mtd: "reset"() -> void;
 }
 
 $cls: "PercentileObserver" { $mtd: "new"(float64 percentile <- 99.99, usize bins <- 2048u) -> PercentileObserver; }     # clips outliers: range = [p_lo, p_hi] of the histogram
@@ -228,7 +228,7 @@ $cls: "AffineQuantizedTensor" {
     $field: Option[$pbuf[int32]] zero_point;
     $field: QuantDType dtype;
     $field: usize group_size;
-    $mtd: "dequantize"($self_ref) -> TorchTensor[float32];
+    $mtd: "dequantize"() -> TorchTensor[float32];
     $mtd: "from_float"(const &TorchTensor[float32] w, const &QParams qp, AoLayout layout <- AoLayout::Plain) -> Result[AffineQuantizedTensor, QuantError];
 }
 
@@ -264,14 +264,14 @@ $cls: "Params4bit" {
     $field: $pbuf[uint8] packed_4bit; $field: $pbuf[float32] absmax; $field: Option[$pbuf[uint8]] nested_absmax;
     $mtd: "new"(&TorchTensor[float32] data, bool requires_grad <- false, str quant_type <- "nf4", bool compress_statistics <- true) -> Result[Params4bit, QuantError];
 }
-$cls: "Linear8bitLt" { $field: $pbuf[int8] weight_i8; $field: float32 threshold; $mtd: "forward"($self_ref, &TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "Linear4bit"   { $field: Params4bit weight; $mtd: "forward"($self_ref, &TorchTensor[bfloat16] x) -> TorchTensor[bfloat16]; }
+$cls: "Linear8bitLt" { $field: $pbuf[int8] weight_i8; $field: float32 threshold; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "Linear4bit"   { $field: Params4bit weight; $mtd: "forward"(&TorchTensor[bfloat16] x) -> TorchTensor[bfloat16]; }
 $cls: "PagedAdamW8bit" {
     $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 2e-4, float64 weight_decay <- 0.01) -> PagedAdamW8bit;
-    $mtd: "step"($self_mut) -> void;           # Pages 8-bit states cleanly between $tier1_vram & $tier2_dram
+    $mtd: "step"() -> void;           # Pages 8-bit states cleanly between $tier1_vram & $tier2_dram
 }
-$cls: "AdamW8bit"      { $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 1e-3, float64 weight_decay <- 0.01, usize block <- 2048u) -> AdamW8bit; $mtd: "step"($self_mut) -> void; }   # blockwise dynamic-quantized moments
-$cls: "Lion8bit"       { $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 1e-4) -> Lion8bit; $mtd: "step"($self_mut) -> void; }
+$cls: "AdamW8bit"      { $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 1e-3, float64 weight_decay <- 0.01, usize block <- 2048u) -> AdamW8bit; $mtd: "step"() -> void; }   # blockwise dynamic-quantized moments
+$cls: "Lion8bit"       { $mtd: "new"(&$plist[$param[Any]] params, float64 lr <- 1e-4) -> Lion8bit; $mtd: "step"() -> void; }
 
 # 2. AutoAWQ ($std::quant::awq) — Activation-Aware Salient Weight Scaling
 $struct: AwqConfig { $var: w_bit: u8 <- 4u; $var: q_group_size: usize <- 128u; $var: zero_point: bool <- true; $var: version: str <- "GEMM"; $var: n_grid: u32 <- 20u; }
@@ -279,16 +279,16 @@ $cls: "AwqQuantizer" {
     $static $method: "quantize"[M: Module](mut &M model, const &AwqConfig cfg, &$list[TorchTensor[Any]] calib_samples) -> Result[QuantReport, QuantError];
     $static $method: "save_quantized"[M: Module](const &M model, str out_dir, bool safetensors <- true) -> Result[void, QuantError];
 }
-$cls: "WQLinear_GEMM"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"($self_ref, &TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "WQLinear_GEMV"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"($self_ref, &TorchTensor[float16] x) -> TorchTensor[float16]; }
-$cls: "WQLinear_Marlin" { $field: $pbuf[int32] qweight; $field: $pbuf[float16] scales; $mtd: "forward"($self_ref, &TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_GEMM"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_GEMV"   { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "WQLinear_Marlin" { $field: $pbuf[int32] qweight; $field: $pbuf[float16] scales; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
 
 # 3. AutoGPTQ ($std::quant::gptq) — Inverse-Hessian Layer-by-Layer Quantization
 $struct: GptqConfig { $var: bits: u8 <- 4u; $var: group_size: usize <- 128u; $var: damp_percent: float64 <- 0.01; $var: desc_act: bool <- true; $var: sym: bool <- true; $var: true_sequential: bool <- true; $var: block_size: usize <- 128u; }
 $cls: "GptqQuantizer" {
     $static $method: "quantize"[M: Module](mut &M model, const &GptqConfig cfg, &$list[TorchTensor[Any]] calib_dataset) -> Result[QuantReport, QuantError];
 }
-$cls: "QuantLinearGptq" { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $field: Option[$pbuf[int32]] g_idx; $mtd: "forward"($self_ref, &TorchTensor[float16] x) -> TorchTensor[float16]; }
+$cls: "QuantLinearGptq" { $field: $pbuf[int32] qweight; $field: $pbuf[int32] qzeros; $field: $pbuf[float16] scales; $field: Option[$pbuf[int32]] g_idx; $mtd: "forward"(&TorchTensor[float16] x) -> TorchTensor[float16]; }
 
 # 4. ExLlamaV2 ($std::quant::exl2) — Variable-Bitrate Mixed-Layer EXL2 & Quantized KV-Cache
 $struct: Exl2Config { $var: target_bpw: float32 <- 4.0f; $var: head_bits: u8 <- 6u; $var: calib_rows: usize <- 100u; }
@@ -302,8 +302,8 @@ $cls: "Exl2CacheQ8" { $field: $pbuf[int8]  k_q8; $field: $pbuf[int8]  v_q8; $mtd
 # 5. llama.cpp / llama-cpp-python ($std::quant::gguf) — K-Quants, I-Quants & Importance Matrix
 $cls: "ImportanceMatrixBuilder" {
     $mtd: "new"() -> ImportanceMatrixBuilder;
-    $mtd: "collect_activations"($self_mut, str layer_name, &TorchTensor[float32] acts) -> void;
-    $mtd: "save_imatrix"($self_ref, str path) -> Result[void, QuantError];
+    $mtd: "collect_activations"(str layer_name, &TorchTensor[float32] acts) -> void;
+    $mtd: "save_imatrix"(str path) -> Result[void, QuantError];
     $mtd: "load_imatrix"(str path) -> Result[ImportanceMatrixBuilder, QuantError];
 }
 $cls: "LlamaQuantizer" {
@@ -350,10 +350,10 @@ $cls: "PeftModel" {
     $field: $pdict[str, $param[bfloat16]] lora_adapters;
     $static $method: "prepare_model_for_kbit_training"[M: Module](mut &M model, bool use_gradient_checkpointing <- true) -> Result[M, QuantError];
     $static $method: "get_peft_model"[M: Module](M base_model, const &LoraConfig cfg) -> Result[PeftModel, QuantError];
-    $method: "merge_and_unload"($self_mut) -> Result[Module, QuantError];
-    $method: "save_vtd_adapter"($self_ref, str path, str base_vts_path) -> Result[void, QuantError];
-    $method: "load_vtd_adapter"($self_mut, str path, str adapter_name <- "default") -> Result[void, QuantError];
-    $method: "set_adapter"($self_mut, str adapter_name) -> Result[void, QuantError];
+    $method: "merge_and_unload"() -> Result[Module, QuantError];
+    $method: "save_vtd_adapter"(str path, str base_vts_path) -> Result[void, QuantError];
+    $method: "load_vtd_adapter"(str path, str adapter_name <- "default") -> Result[void, QuantError];
+    $method: "set_adapter"(str adapter_name) -> Result[void, QuantError];
 }
 
 # 2. Optimum & Optimum Quanto ($std::quant::optimum, quanto)
@@ -408,9 +408,9 @@ $cls: "KvCacheQuantizer"     { $static $method: "quantize_kv"(const &TorchTensor
 $struct: KvCacheConfig { $var: dtype: QuantDType <- QuantDType::FP8_E4M3FN; $var: granularity: QuantGranularity <- QuantGranularity::PerToken; $var: residual_len: usize <- 128u; $var: group_size: usize <- 64u; }
 $cls: "QuantizedKvCache" {
     $mtd: "new"(usize n_layers, usize n_kv_heads, usize head_dim, usize max_seq_len, const &KvCacheConfig cfg) -> Result[QuantizedKvCache, QuantError];
-    $mtd: "append"($self_mut, u32 layer, const &TorchTensor[bfloat16] k, const &TorchTensor[bfloat16] v) -> Result[void, QuantError];
-    $mtd: "read"($self_ref, u32 layer, usize start, usize len) -> Result[(TorchTensor[bfloat16], TorchTensor[bfloat16]), QuantError];
-    $mtd: "bytes"($self_ref) -> u64;
+    $mtd: "append"(u32 layer, const &TorchTensor[bfloat16] k, const &TorchTensor[bfloat16] v) -> Result[void, QuantError];
+    $mtd: "read"(u32 layer, usize start, usize len) -> Result[(TorchTensor[bfloat16], TorchTensor[bfloat16]), QuantError];
+    $mtd: "bytes"() -> u64;
 }
 
 # Pruning ($std::quant::prune)

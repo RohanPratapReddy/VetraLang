@@ -9,7 +9,7 @@
 - **NOTE (execution model)**: container operations are in-lane `COMPUTE`; every file, mmap and bulk-build API is `ASYNC` (`*_async` twin returning `$handle[Result[T, GraphStoreError]]`); the only `SYNC-GATE` is the optional strict durability fence of `write_vgr(durable <- true)` (Section 9.1). New errors of this document are the `GraphStoreError` enum (`@error_band("E8160..E8179")`, Section 9.2).
 - **NOTE (contents)**: 1 Architecture; 2 Core containers; 3 CSR/PMA/bit-matrix stores; 4 Views; 5 Formats (5.3 additional formats); 6 `GraphRead`/`GraphWrite` traits & attribute views; 7 Operators, products, relabel, conversions; 8 Extra stores & upstream mapping; 9 Execution model & errors; 10 `$vmem` tier matrix; 11 Lifecycle FSM; 12 Exports; 13 Addendum (parity, contracts, edge cases, tests).
 
-> **PENDING CONVENTION (R2-A5-02)**: receiver mutability notation (`&self`, `&mut self`, `$self_ref`) is not defined by the conventions; the dominant existing form of this file is retained.
+> **PENDING CONVENTION (R2-A5-02)**: method signatures carry no explicit receiver; read-only versus mutating behaviour is stated in each method's contract text.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is strictly forbidden in runtime scopes.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -81,20 +81,20 @@ $cls: "Graph"[V: Hashable + Equatable, E <- f64] {
 
     $static $method: "new"(str name <- "") -> Graph[V, E];
     $static $method: "from_edges"(&$list[(V, V, E)] edges) -> Graph[V, E];
-    $mtd:"add_node"(&mut self, V node) -> void;
-    $mtd:"add_nodes_from"(&mut self, &$list[V] nodes) -> void;
-    $mtd:"remove_node"(&mut self, &V node) -> Result[void, NodeNotFound];
-    $mtd:"add_edge"(&mut self, V u, V v, E weight) -> u64;
-    $mtd:"add_edges_from"(&mut self, &$list[(V, V, E)] edges) -> void;
-    $mtd:"remove_edge"(&mut self, &V u, &V v) -> Result[void, EdgeNotFound];
-    $mtd:"has_node"($self_ref, &V node) -> bool;
-    $mtd:"has_edge"($self_ref, &V u, &V v) -> bool;
-    $mtd:"degree"($self_ref, &V node) -> Result[u64, NodeNotFound];
-    $mtd:"neighbors"($self_ref, &V node) -> Result[$list[V], NodeNotFound];
-    $mtd:"number_of_nodes"($self_ref) -> u64;
-    $mtd:"number_of_edges"($self_ref) -> u64;
-    $mtd:"to_directed"($self_ref) -> DiGraph[V, E];
-    $mtd:"freeze_to_csr"($self_ref) -> StaticCsrGraph[V, E];
+    $mtd:"add_node"(V node) -> void;
+    $mtd:"add_nodes_from"(&$list[V] nodes) -> void;
+    $mtd:"remove_node"(&V node) -> Result[void, NodeNotFound];
+    $mtd:"add_edge"(V u, V v, E weight) -> u64;
+    $mtd:"add_edges_from"(&$list[(V, V, E)] edges) -> void;
+    $mtd:"remove_edge"(&V u, &V v) -> Result[void, EdgeNotFound];
+    $mtd:"has_node"(&V node) -> bool;
+    $mtd:"has_edge"(&V u, &V v) -> bool;
+    $mtd:"degree"(&V node) -> Result[u64, NodeNotFound];
+    $mtd:"neighbors"(&V node) -> Result[$list[V], NodeNotFound];
+    $mtd:"number_of_nodes"() -> u64;
+    $mtd:"number_of_edges"() -> u64;
+    $mtd:"to_directed"() -> DiGraph[V, E];
+    $mtd:"freeze_to_csr"() -> StaticCsrGraph[V, E];
 }
 
 $cls: "DiGraph"[V: Hashable + Equatable, E <- f64] {
@@ -102,62 +102,62 @@ $cls: "DiGraph"[V: Hashable + Equatable, E <- f64] {
     $field: u64 $_edge_count_$;
 
     $static $method: "new"(str name <- "") -> DiGraph[V, E];
-    $mtd:"add_node"(&mut self, V node) -> void;
-    $mtd:"add_edge"(&mut self, V u, V v, E weight) -> u64;
-    $mtd:"in_degree"($self_ref, &V node) -> Result[u64, NodeNotFound];
-    $mtd:"out_degree"($self_ref, &V node) -> Result[u64, NodeNotFound];
-    $mtd:"predecessors"($self_ref, &V node) -> Result[$list[V], NodeNotFound];
-    $mtd:"successors"($self_ref, &V node) -> Result[$list[V], NodeNotFound];
-    $mtd:"reverse_view"($self_ref) -> ReversedDiGraphView[V, E];
-    $mtd:"to_undirected"($self_ref) -> Graph[V, E];
-    $mtd:"freeze_to_csr"($self_ref) -> DirectedCsrGraph[V, E];
+    $mtd:"add_node"(V node) -> void;
+    $mtd:"add_edge"(V u, V v, E weight) -> u64;
+    $mtd:"in_degree"(&V node) -> Result[u64, NodeNotFound];
+    $mtd:"out_degree"(&V node) -> Result[u64, NodeNotFound];
+    $mtd:"predecessors"(&V node) -> Result[$list[V], NodeNotFound];
+    $mtd:"successors"(&V node) -> Result[$list[V], NodeNotFound];
+    $mtd:"reverse_view"() -> ReversedDiGraphView[V, E];
+    $mtd:"to_undirected"() -> Graph[V, E];
+    $mtd:"freeze_to_csr"() -> DirectedCsrGraph[V, E];
 }
 
 $cls: "MultiGraph"[V: Hashable + Equatable, K: Hashable + Equatable, E <- f64] {
     $static $method: "new"(str name <- "") -> MultiGraph[V, K, E];
-    $mtd:"add_edge_keyed"(&mut self, V u, V v, K key, E attr) -> u64;
-    $mtd:"get_edge_data"($self_ref, &V u, &V v, &K key) -> Option[&E];
-    $mtd:"number_of_edges_between"($self_ref, &V u, &V v) -> u64;
-    $mtd:"remove_edge_keyed"(&mut self, &V u, &V v, &K key) -> Result[E, EdgeNotFound];
+    $mtd:"add_edge_keyed"(V u, V v, K key, E attr) -> u64;
+    $mtd:"get_edge_data"(&V u, &V v, &K key) -> Option[&E];
+    $mtd:"number_of_edges_between"(&V u, &V v) -> u64;
+    $mtd:"remove_edge_keyed"(&V u, &V v, &K key) -> Result[E, EdgeNotFound];
 }
 
 $cls: "MultiDiGraph"[V: Hashable + Equatable, K: Hashable + Equatable, E <- f64] {
     $static $method: "new"(str name <- "") -> MultiDiGraph[V, K, E];
-    $mtd:"add_edge_keyed"(&mut self, V u, V v, K key, E attr) -> u64;
-    $mtd:"in_edges"($self_ref, &V node) -> Result[$list[GraphEdgeRef[V, E]], NodeNotFound];
-    $mtd:"out_edges"($self_ref, &V node) -> Result[$list[GraphEdgeRef[V, E]], NodeNotFound];
+    $mtd:"add_edge_keyed"(V u, V v, K key, E attr) -> u64;
+    $mtd:"in_edges"(&V node) -> Result[$list[GraphEdgeRef[V, E]], NodeNotFound];
+    $mtd:"out_edges"(&V node) -> Result[$list[GraphEdgeRef[V, E]], NodeNotFound];
 }
 
 # 2. Cycle-Free Enforced DAG, Bipartite, HyperGraph & SoA PropertyGraph
 $cls: "DAG"[V: Hashable + Equatable, E <- f64] {
     $field: DiGraph[V, E] $_inner_$;
     $static $method: "new"() -> DAG[V, E];
-    $mtd:"add_edge_checked"(&mut self, V u, V v, E weight) -> Result[u64, CycleDetectedError]; # Incremental cycle guard O(V+E) worst, O(1) avg via PK order
-    $mtd:"add_edges_batch"(&mut self, &$list[(V, V, E)] edges) -> Result[void, CycleDetectedError];
-    $mtd:"topological_order"($self_ref) -> $list[V];
-    $mtd:"ancestors"($self_ref, &V node) -> Result[$set[V], NodeNotFound];
-    $mtd:"descendants"($self_ref, &V node) -> Result[$set[V], NodeNotFound];
-    $mtd:"lowest_common_ancestor"($self_ref, &V a, &V b) -> Option[V];
+    $mtd:"add_edge_checked"(V u, V v, E weight) -> Result[u64, CycleDetectedError]; # Incremental cycle guard O(V+E) worst, O(1) avg via PK order
+    $mtd:"add_edges_batch"(&$list[(V, V, E)] edges) -> Result[void, CycleDetectedError];
+    $mtd:"topological_order"() -> $list[V];
+    $mtd:"ancestors"(&V node) -> Result[$set[V], NodeNotFound];
+    $mtd:"descendants"(&V node) -> Result[$set[V], NodeNotFound];
+    $mtd:"lowest_common_ancestor"(&V a, &V b) -> Option[V];
 }
 
 $cls: "BipartiteGraph"[U: Hashable + Equatable, V: Hashable + Equatable, E <- f64] {
     $static $method: "new"() -> BipartiteGraph[U, V, E];
-    $mtd:"add_left"(&mut self, U u) -> void;
-    $mtd:"add_right"(&mut self, V v) -> void;
-    $mtd:"add_bipartite_edge"(&mut self, U u, V v, E weight) -> u64;
-    $mtd:"left_nodes"($self_ref) -> $list[U];
-    $mtd:"right_nodes"($self_ref) -> $list[V];
-    $mtd:"project_left"($self_ref) -> Graph[U, f64];
-    $mtd:"biadjacency_sparse"($self_ref) -> SparseMat[f64];
+    $mtd:"add_left"(U u) -> void;
+    $mtd:"add_right"(V v) -> void;
+    $mtd:"add_bipartite_edge"(U u, V v, E weight) -> u64;
+    $mtd:"left_nodes"() -> $list[U];
+    $mtd:"right_nodes"() -> $list[V];
+    $mtd:"project_left"() -> Graph[U, f64];
+    $mtd:"biadjacency_sparse"() -> SparseMat[f64];
 }
 
 $cls: "HyperGraph"[V: Hashable + Equatable, E <- f64] {
     $static $method: "new"() -> HyperGraph[V, E];
-    $mtd:"add_hyperedge"(&mut self, &$list[V] members, E weight) -> u64;
-    $mtd:"incident_hyperedges"($self_ref, &V node) -> Result[$list[u64], NodeNotFound];
-    $mtd:"hyperedge_members"($self_ref, u64 hedge_id) -> Result[$list[V], EdgeNotFound];
-    $mtd:"clique_expansion"($self_ref) -> Graph[V, f64];
-    $mtd:"bipartite_star_expansion"($self_ref) -> BipartiteGraph[V, u64, E];
+    $mtd:"add_hyperedge"(&$list[V] members, E weight) -> u64;
+    $mtd:"incident_hyperedges"(&V node) -> Result[$list[u64], NodeNotFound];
+    $mtd:"hyperedge_members"(u64 hedge_id) -> Result[$list[V], EdgeNotFound];
+    $mtd:"clique_expansion"() -> Graph[V, f64];
+    $mtd:"bipartite_star_expansion"() -> BipartiteGraph[V, u64, E];
 }
 
 $cls: "PropertyGraph"[V: Hashable + Equatable, E] {
@@ -167,10 +167,10 @@ $cls: "PropertyGraph"[V: Hashable + Equatable, E] {
     $static $method: "new"() -> PropertyGraph[V, E];
     $mtd:"define_vertex_column"(str col_name, str dtype_tag) -> void;
     $mtd:"define_edge_column"(str col_name, str dtype_tag) -> void;
-    $mtd:"set_vertex_attr"(&mut self, &V node, str col_name, Any val) -> Result[void, NodeNotFound];
-    $mtd:"get_vertex_attr"($self_ref, &V node, str col_name) -> Result[Any, NodeNotFound];
-    $mtd:"filter_vertices_by_label"($self_ref, str label) -> $list[u32];
-    $mtd:"to_arrow_tables"($self_ref) -> Result[($dict[str, ArrowArray], $dict[str, ArrowArray]), GraphError];
+    $mtd:"set_vertex_attr"(&V node, str col_name, Any val) -> Result[void, NodeNotFound];
+    $mtd:"get_vertex_attr"(&V node, str col_name) -> Result[Any, NodeNotFound];
+    $mtd:"filter_vertices_by_label"(str label) -> $list[u32];
+    $mtd:"to_arrow_tables"() -> Result[($dict[str, ArrowArray], $dict[str, ArrowArray]), GraphError];
 }
 ```
 
@@ -196,49 +196,49 @@ $cls: "StaticCsrGraph"[V: Hashable + Equatable, E <- f64] {
     $field: $arr[V]   id_to_vertex;
 
     $static $method: "from_edge_list"(u64 num_v, &$list[(u32, u32, E)] edges, bool undirected <- true) -> StaticCsrGraph[V, E];
-    $mtd:"neighbors_slice"($self_ref, u32 vid) -> Span[u32];             # O(1) zero-copy contiguous borrow view
-    $mtd:"weights_slice"($self_ref, u32 vid) -> Span[E];
-    $mtd:"degree_u32"($self_ref, u32 vid) -> u32 { $ret (self.row_offsets[vid + 1u64] - self.row_offsets[vid]) as u32; }
-    $mtd:"has_edge_binary"($self_ref, u32 u, u32 v) -> bool;              # O(log deg(u)) on sorted CSR
-    $mtd:"to_scipy_csgraph"($self_ref) -> SparseMat[f64];                 # Zero-copy bridge to $std::linalg::csgraph
+    $mtd:"neighbors_slice"(u32 vid) -> Span[u32];             # O(1) zero-copy contiguous borrow view
+    $mtd:"weights_slice"(u32 vid) -> Span[E];
+    $mtd:"degree_u32"(u32 vid) -> u32 { $ret ($cslf.row_offsets[vid + 1u64] - $cslf.row_offsets[vid]) as u32; }
+    $mtd:"has_edge_binary"(u32 u, u32 v) -> bool;              # O(log deg(u)) on sorted CSR
+    $mtd:"to_scipy_csgraph"() -> SparseMat[f64];                 # Zero-copy bridge to $std::linalg::csgraph
 }
 
 $cls: "DirectedCsrGraph"[V: Hashable + Equatable, E <- f64] {
     $field: StaticCsrGraph[V, E] out_csr;
     $field: StaticCsrGraph[V, E] in_csc;
 
-    $mtd:"out_neighbors_slice"($self_ref, u32 vid) -> Span[u32];
-    $mtd:"in_neighbors_slice"($self_ref, u32 vid) -> Span[u32];
-    $mtd:"transpose_zero_copy"($self_ref) -> DirectedCsrGraph[V, E];
+    $mtd:"out_neighbors_slice"(u32 vid) -> Span[u32];
+    $mtd:"in_neighbors_slice"(u32 vid) -> Span[u32];
+    $mtd:"transpose_zero_copy"() -> DirectedCsrGraph[V, E];
 }
 
 $cls: "PackedMemoryGraph"[V: Hashable + Equatable, E <- f64] {
     $static $method: "with_vertex_count"(u64 num_v) -> PackedMemoryGraph[V, E];
-    $mtd:"insert_edge_pma"(&mut self, u32 u, u32 v, E weight) -> Result[void, GraphError]; # O(log^2 E) amortized
-    $mtd:"erase_edge_pma"(&mut self, u32 u, u32 v) -> Result[E, EdgeNotFound];
-    $mtd:"scan_neighbors_pma"($self_ref, u32 u, &mut $list[(u32, E)] out_edges) -> u32;
-    $mtd:"compact_to_static_csr"($self_ref) -> StaticCsrGraph[V, E];
+    $mtd:"insert_edge_pma"(u32 u, u32 v, E weight) -> Result[void, GraphError]; # O(log^2 E) amortized
+    $mtd:"erase_edge_pma"(u32 u, u32 v) -> Result[E, EdgeNotFound];
+    $mtd:"scan_neighbors_pma"(u32 u, &mut $list[(u32, E)] out_edges) -> u32;
+    $mtd:"compact_to_static_csr"() -> StaticCsrGraph[V, E];
 }
 
 $cls: "DenseAdjMatrixGraph"[V, W <- f64] {
     $field: u32 vertex_count;
     $static $method: "new"(u32 n, W inf_sentinel) -> DenseAdjMatrixGraph[V, W];
-    $mtd:"set"(&mut self, u32 u, u32 v, W val) -> void;
-    $mtd:"get"($self_ref, u32 u, u32 v) -> W;
+    $mtd:"set"(u32 u, u32 v, W val) -> void;
+    $mtd:"get"(u32 u, u32 v) -> W;
 }
 
 $cls: "BitPackedAdjGraph" {
     $field: u32 vertex_count;
     $field: u32 words_per_row;
     $static $method: "new"(u32 n) -> BitPackedAdjGraph;
-    $mtd:"set_edge"(&mut self, u32 u, u32 v) -> void;
-    $mtd:"has_edge"($self_ref, u32 u, u32 v) -> bool;
-    $mtd:"common_neighbors_popcnt"($self_ref, u32 u, u32 v) -> u32;        # Hardware SIMD/POPCNT intersection O(V/64)
+    $mtd:"set_edge"(u32 u, u32 v) -> void;
+    $mtd:"has_edge"(u32 u, u32 v) -> bool;
+    $mtd:"common_neighbors_popcnt"(u32 u, u32 v) -> u32;        # Hardware SIMD/POPCNT intersection O(V/64)
 }
 
 $cls: "CsrBuilder" {
     $static $method: "new"(u64 est_v, u64 est_e) -> CsrBuilder;
-    $mtd:"push_raw_edge"(&mut self, u32 u, u32 v, f64 weight) -> void;
+    $mtd:"push_raw_edge"(u32 u, u32 v, f64 weight) -> void;
     $mtd:"build_sorted_dedup"(bool undirected <- true) -> StaticCsrGraph[u32, f64];
 }
 ```
@@ -251,16 +251,16 @@ Mirroring NetworkX lazy read-only views with `$borrow_checker` lifetime safety (
 
 ```vetra
 $cls: "SubgraphView"[V, E] {
-    $mtd:"node_count"($self_ref) -> u64;
-    $mtd:"contains_node"($self_ref, &V node) -> bool;
-    $mtd:"materialize"($self_ref) -> Graph[V, E];
+    $mtd:"node_count"() -> u64;
+    $mtd:"contains_node"(&V node) -> bool;
+    $mtd:"materialize"() -> Graph[V, E];
 }
 
-$cls: "EdgeSubgraphView"[V, E] { $mtd:"materialize"($self_ref) -> Graph[V, E]; }
-$cls: "ReversedDiGraphView"[V, E] { $mtd:"materialize"($self_ref) -> DiGraph[V, E]; }
-$cls: "UndirectedView"[V, E] { $mtd:"materialize"($self_ref) -> Graph[V, E]; }
-$cls: "RestrictedView"[V, E] { $mtd:"materialize"($self_ref) -> Graph[V, E]; }
-$cls: "EgoGraphView"[V, E] { $mtd:"radius"($self_ref) -> u32; $mtd:"materialize"($self_ref) -> Graph[V, E]; }
+$cls: "EdgeSubgraphView"[V, E] { $mtd:"materialize"() -> Graph[V, E]; }
+$cls: "ReversedDiGraphView"[V, E] { $mtd:"materialize"() -> DiGraph[V, E]; }
+$cls: "UndirectedView"[V, E] { $mtd:"materialize"() -> Graph[V, E]; }
+$cls: "RestrictedView"[V, E] { $mtd:"materialize"() -> Graph[V, E]; }
+$cls: "EgoGraphView"[V, E] { $mtd:"radius"() -> u32; $mtd:"materialize"() -> Graph[V, E]; }
 
 # Derived algebraic graph transforms
 $fn: "subgraph_view"[V, E](&Graph[V, E] g, &$set[V] nodes) -> SubgraphView[V, E];
@@ -420,48 +420,48 @@ Sections 2 and 3 list the type-specific entry points. The NetworkX `Graph` API, 
 
 ```vetra
 $trait: GraphRead[V, E] {
-    $mtd:"order"($self_ref) -> u64;                                           # |V|  (nx.Graph.order, igraph vcount)
-    $mtd:"size"($self_ref, Option[str] weight <- None) -> f64;                # |E| or sum of attr `weight` (nx size(weight=))
-    $mtd:"is_directed"($self_ref) -> bool;
-    $mtd:"is_multigraph"($self_ref) -> bool;
-    $mtd:"is_frozen"($self_ref) -> bool;
-    $mtd:"contains"($self_ref, &V node) -> bool;                              # `node in G`
-    $mtd:"nodes"($self_ref) -> NodeView[V, E];                                # live view, O(1) construction
-    $mtd:"edges"($self_ref) -> EdgeView[V, E];
-    $mtd:"degree_view"($self_ref, Option[str] weight <- None) -> DegreeView[V];
-    $mtd:"adjacency"($self_ref) -> $iter[(V, AdjView[V, E])];                 # nx.Graph.adjacency
-    $mtd:"get_edge_data"($self_ref, &V u, &V v) -> Option[&E];
-    $mtd:"nbunch_iter"($self_ref, &$list[V] nbunch) -> Result[$iter[V], GraphStoreError]; # silently skips absent nodes only when `lenient`, else ERR_GRAPH_STORE_NODE_ABSENT_IN_BUNCH
-    $mtd:"selfloop_edges"($self_ref) -> $iter[GraphEdgeRef[V, E]];
-    $mtd:"nodes_with_selfloops"($self_ref) -> $iter[V];
-    $mtd:"number_of_selfloops"($self_ref) -> u64;
-    $mtd:"graph_attrs"($self_ref) -> &$dict[str, Any];                        # graph-level attribute dict (G.graph)
-    $mtd:"copy"($self_ref, bool as_view <- false) -> Self;                    # deep copy; as_view=true -> read-only view (nx G.copy / as_view)
-    $mtd:"subgraph"($self_ref, &$set[V] nodes) -> SubgraphView[V, E];
-    $mtd:"edge_subgraph"($self_ref, &$set[(V, V)] edges) -> EdgeSubgraphView[V, E];
-    $mtd:"to_undirected"($self_ref, bool as_view <- false) -> Graph[V, E];
-    $mtd:"to_directed"($self_ref, bool as_view <- false) -> DiGraph[V, E];
+    $mtd:"order"() -> u64;                                           # |V|  (nx.Graph.order, igraph vcount)
+    $mtd:"size"(Option[str] weight <- None) -> f64;                # |E| or sum of attr `weight` (nx size(weight=))
+    $mtd:"is_directed"() -> bool;
+    $mtd:"is_multigraph"() -> bool;
+    $mtd:"is_frozen"() -> bool;
+    $mtd:"contains"(&V node) -> bool;                              # `node in G`
+    $mtd:"nodes"() -> NodeView[V, E];                                # live view, O(1) construction
+    $mtd:"edges"() -> EdgeView[V, E];
+    $mtd:"degree_view"(Option[str] weight <- None) -> DegreeView[V];
+    $mtd:"adjacency"() -> $iter[(V, AdjView[V, E])];                 # nx.Graph.adjacency
+    $mtd:"get_edge_data"(&V u, &V v) -> Option[&E];
+    $mtd:"nbunch_iter"(&$list[V] nbunch) -> Result[$iter[V], GraphStoreError]; # silently skips absent nodes only when `lenient`, else ERR_GRAPH_STORE_NODE_ABSENT_IN_BUNCH
+    $mtd:"selfloop_edges"() -> $iter[GraphEdgeRef[V, E]];
+    $mtd:"nodes_with_selfloops"() -> $iter[V];
+    $mtd:"number_of_selfloops"() -> u64;
+    $mtd:"graph_attrs"() -> &$dict[str, Any];                        # graph-level attribute dict (G.graph)
+    $mtd:"copy"(bool as_view <- false) -> Self;                    # deep copy; as_view=true -> read-only view (nx G.copy / as_view)
+    $mtd:"subgraph"(&$set[V] nodes) -> SubgraphView[V, E];
+    $mtd:"edge_subgraph"(&$set[(V, V)] edges) -> EdgeSubgraphView[V, E];
+    $mtd:"to_undirected"(bool as_view <- false) -> Graph[V, E];
+    $mtd:"to_directed"(bool as_view <- false) -> DiGraph[V, E];
 }
 
 $trait: GraphWrite[V, E] {
-    $mtd:"add_weighted_edges_from"(&mut self, &$list[(V, V, f64)] edges, str weight <- "weight") -> void;
-    $mtd:"remove_nodes_from"(&mut self, &$list[V] nodes) -> void;             # absent nodes ignored (nx semantics)
-    $mtd:"remove_edges_from"(&mut self, &$list[(V, V)] edges) -> void;
-    $mtd:"clear"(&mut self) -> void;                                          # drops nodes, edges, graph attrs
-    $mtd:"clear_edges"(&mut self) -> void;                                    # keeps nodes
-    $mtd:"update"(&mut self, &Graph[V, E] other) -> void;                     # union-in-place, attrs of `other` win
-    $mtd:"freeze"(&mut self) -> void;                                         # all later writes -> ERR_GRAPH_STORE_FROZEN_MUTATION
-    $mtd:"set_node_attr"(&mut self, &V node, str key, Any val) -> Result[void, NodeNotFound];
-    $mtd:"set_edge_attr"(&mut self, &V u, &V v, str key, Any val) -> Result[void, EdgeNotFound];
-    $mtd:"set_graph_attr"(&mut self, str key, Any val) -> void;
+    $mtd:"add_weighted_edges_from"(&$list[(V, V, f64)] edges, str weight <- "weight") -> void;
+    $mtd:"remove_nodes_from"(&$list[V] nodes) -> void;             # absent nodes ignored (nx semantics)
+    $mtd:"remove_edges_from"(&$list[(V, V)] edges) -> void;
+    $mtd:"clear"() -> void;                                          # drops nodes, edges, graph attrs
+    $mtd:"clear_edges"() -> void;                                    # keeps nodes
+    $mtd:"update"(&Graph[V, E] other) -> void;                     # union-in-place, attrs of `other` win
+    $mtd:"freeze"() -> void;                                         # all later writes -> ERR_GRAPH_STORE_FROZEN_MUTATION
+    $mtd:"set_node_attr"(&V node, str key, Any val) -> Result[void, NodeNotFound];
+    $mtd:"set_edge_attr"(&V u, &V v, str key, Any val) -> Result[void, EdgeNotFound];
+    $mtd:"set_graph_attr"(str key, Any val) -> void;
 }
 
 $trait: GraphObserver[V, E] {                       # JGraphT `ListenableGraph` / `GraphListener` parity
-    $mtd:"on_vertex_added"(&mut self, &V node) -> void;
-    $mtd:"on_vertex_removed"(&mut self, &V node) -> void;
-    $mtd:"on_edge_added"(&mut self, &GraphEdgeRef[V, E] edge) -> void;
-    $mtd:"on_edge_removed"(&mut self, &GraphEdgeRef[V, E] edge) -> void;
-    $mtd:"on_weight_changed"(&mut self, &GraphEdgeRef[V, E] edge, f64 old_weight) -> void;
+    $mtd:"on_vertex_added"(&V node) -> void;
+    $mtd:"on_vertex_removed"(&V node) -> void;
+    $mtd:"on_edge_added"(&GraphEdgeRef[V, E] edge) -> void;
+    $mtd:"on_edge_removed"(&GraphEdgeRef[V, E] edge) -> void;
+    $mtd:"on_weight_changed"(&GraphEdgeRef[V, E] edge, f64 old_weight) -> void;
 }
 ```
 
@@ -504,7 +504,7 @@ $fn:"hub_report"() -> Result[$list[(str, f64)], GraphStoreError] {
     $var: DegreeView[str] dv <- g.degree_view(Some("weight"));
     $var: $list[(str, f64)] ranked <- $list[(str, f64)]::new();
     $for (node, d) in dv.iter() { ranked.push((node, d)); }
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked.sort_by($lambda(a, b): b.1.total_cmp(&a.1));
 
     # NodeView set algebra
     $var: $set[str] hubs <- g.nodes().intersection(&$set[str]::from(["AMS", "JFK", "XXX"]));
@@ -610,25 +610,25 @@ $enum: NodeOrder_Policy : u8 { InsertionOrder = 0, SortedByKey = 1, Unordered = 
 
 $cls: "SlotGraph"[N, E] {                    # petgraph StableGraph: indices stay valid after removals
     $static $method: "new"() -> SlotGraph[N, E];
-    $mtd:"add_node"(&mut self, N weight) -> u32;                                   # returns slot index; reuses freed slots LIFO
-    $mtd:"remove_node"(&mut self, u32 slot) -> Result[N, GraphStoreError];         # ERR_GRAPH_STORE_SLOT_FREE if already free
-    $mtd:"add_edge"(&mut self, u32 a, u32 b, E weight) -> Result[u32, GraphStoreError];
-    $mtd:"node_weight"($self_ref, u32 slot) -> Option[&N];
-    $mtd:"slot_count"($self_ref) -> u32;                                           # high-water mark, not live count
-    $mtd:"compact"(&mut self) -> $dict[u32, u32];                                  # returns old->new remap; invalidates outstanding slots
+    $mtd:"add_node"(N weight) -> u32;                                   # returns slot index; reuses freed slots LIFO
+    $mtd:"remove_node"(u32 slot) -> Result[N, GraphStoreError];         # ERR_GRAPH_STORE_SLOT_FREE if already free
+    $mtd:"add_edge"(u32 a, u32 b, E weight) -> Result[u32, GraphStoreError];
+    $mtd:"node_weight"(u32 slot) -> Option[&N];
+    $mtd:"slot_count"() -> u32;                                           # high-water mark, not live count
+    $mtd:"compact"() -> $dict[u32, u32];                                  # returns old->new remap; invalidates outstanding slots
 }
 
 $cls: "EdgeListStore"[V, E] {                # Boost edge_list / SNAP-style flat (u, v, w) array, 12 B/edge for u32+f32
     $static $method: "from_sorted"(&$arr[(u32, u32)] pairs, Option[&$arr[E]] w) -> Result[EdgeListStore[V, E], GraphStoreError];
-    $mtd:"iter"($self_ref) -> $iter[(u32, u32, E)];
-    $mtd:"to_csr"($self_ref, bool undirected <- true) -> StaticCsrGraph[V, E];     # O(E) counting sort
+    $mtd:"iter"() -> $iter[(u32, u32, E)];
+    $mtd:"to_csr"(bool undirected <- true) -> StaticCsrGraph[V, E];     # O(E) counting sort
 }
 
 $cls: "PropertyMap"[K, T] {                  # Boost property_map: typed side table keyed by vertex/edge index
     $static $method: "new"(u64 capacity, T default_val) -> PropertyMap[K, T];
-    $mtd:"get"($self_ref, K key) -> T;
-    $mtd:"put"(&mut self, K key, T val) -> void;
-    $mtd:"as_span"($self_ref) -> Span[T];                                          # contiguous, SIMD-friendly, 64B aligned
+    $mtd:"get"(K key) -> T;
+    $mtd:"put"(K key, T val) -> void;
+    $mtd:"as_span"() -> Span[T];                                          # contiguous, SIMD-friendly, 64B aligned
 }
 
 $struct: GraphContractOptions { str merge_weight <- "sum"; bool keep_contraction_attr <- true; }
@@ -814,10 +814,10 @@ $fn:"build_freeze_and_persist_graph"() -> Result[u64, GraphFormatParseError] {
 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `Graph` / `DiGraph` | `O(1)` avg `add_node`/`add_edge`; `O(deg(v))` `remove_node` | Owns adjacency hash tables in `$tier2_dram` | Concurrent `&self` reads safe; `&mut self` exclusive | `NodeNotFound`, `EdgeNotFound` |
-| `DAG::add_edge_checked` | `O(1)` avg, `O(V + E)` worst (Pearce–Kelly) | Owns `DiGraph` + topological order | Exclusive `&mut self` | `CycleDetectedError` |
-| `StaticCsrGraph::neighbors_slice` | `O(1)` slice borrow | Returns zero-copy `Span[u32]` into `$tier2_dram`/`$tier3_cxl` | Concurrent reads safe (`&self`) | — |
-| `PackedMemoryGraph::insert_edge_pma` | `O(log² E)` amortized | Gapped sorted `$vmem` slabs (~1.4× CSR) | Exclusive `&mut self` | `GraphError` |
+| `Graph` / `DiGraph` | `O(1)` avg `add_node`/`add_edge`; `O(deg(v))` `remove_node` | Owns adjacency hash tables in `$tier2_dram` | Concurrent read-only operations safe; mutating operations exclusive | `NodeNotFound`, `EdgeNotFound` |
+| `DAG::add_edge_checked` | `O(1)` avg, `O(V + E)` worst (Pearce–Kelly) | Owns `DiGraph` + topological order | Exclusive (mutating operation) | `CycleDetectedError` |
+| `StaticCsrGraph::neighbors_slice` | `O(1)` slice borrow | Returns zero-copy `Span[u32]` into `$tier2_dram`/`$tier3_cxl` | Concurrent reads safe (read-only operation) | — |
+| `PackedMemoryGraph::insert_edge_pma` | `O(log² E)` amortized | Gapped sorted `$vmem` slabs (~1.4× CSR) | Exclusive (mutating operation) | `GraphError` |
 | `BitPackedAdjGraph::common_neighbors_popcnt` | `O(V / 64)` (`POPCNT`) | `V² / 8` bytes aligned to 64B cache lines | Concurrent reads safe | — |
 | `GraphIo::mmap_read_vgr` | `O(1)` mount (`mmap`) + CRC32C header check | Read-only `$tier5_storage` `$vmem` map | Concurrent reads safe across processes | `GraphFormatParseError` |
 | `TreeIo::parse_newick` | `O(N)` linear stack parser | Owns `RoseTree[str]` | Pure; thread-safe | `TreeSerializationError` |
@@ -832,7 +832,7 @@ $fn:"build_freeze_and_persist_graph"() -> Result[u64, GraphFormatParseError] {
 6. **Self-loop degree**: an undirected self-loop contributes `2` to `degree`; in `StaticCsrGraph` built with `undirected <- true` a self-loop `(v, v)` is stored **once** (not mirrored) so `col_indices` length is `2E - L` for `L` loops.
 7. **Weights and NaN**: containers accept a NaN weight (attribute semantics) but `CsrBuilder::build_sorted_dedup` rejects it with `ERR_GRAPH_STORE_ATTR_TYPE_MISMATCH` because NaN breaks the dedup tie-break; `+inf` is a legal "non-edge" sentinel only in `DenseAdjMatrixGraph`.
 8. **Index width**: `StaticCsrGraph[V, E]` uses `u32` column ids and `u64` `row_offsets`. A graph with more than `2^32 - 1` vertices must use the `u64` store variant selected by `CsrBuilder::new(est_v, ..)` with `est_v > 4294967295`, otherwise `ERR_GRAPH_STORE_INDEX_WIDTH_OVERFLOW`.
-9. **Observers and views**: a `GraphObserver` callback that mutates the graph it observes is rejected at compile time (the `&mut self` borrow is already held); a failing callback rolls back the mutation (`ERR_GRAPH_STORE_OBSERVER_PANIC`).
+9. **Observers and views**: a `GraphObserver` callback that mutates the graph it observes is rejected at compile time (the exclusive borrow of the graph by the mutating operation is already held); a failing callback rolls back the mutation (`ERR_GRAPH_STORE_OBSERVER_PANIC`).
 10. **Determinism**: iteration order is insertion order for hash-adjacency containers and ascending vertex id for CSR/PMA, so `GraphIo` writers and `to_text_forest` are byte-deterministic for identical build sequences.
 
 ## 13.4 Worked Example — `DAG` Cycle Guard + `PackedMemoryGraph` + `.vgr` Mmap + `TreeIo`

@@ -272,21 +272,21 @@ $struct: QhullOptions {
 
 $struct: Rectangle {
     $arr[float64] mins; $arr[float64] maxes;
-    $mtd: "volume"($self_ref) -> float64;
-    $mtd: "min_distance_point"($self_ref, &$arr[float64] x, float64 p <- 2.0) -> float64;
-    $mtd: "max_distance_point"($self_ref, &$arr[float64] x, float64 p <- 2.0) -> float64;
+    $mtd: "volume"() -> float64;
+    $mtd: "min_distance_point"(&$arr[float64] x, float64 p <- 2.0) -> float64;
+    $mtd: "max_distance_point"(&$arr[float64] x, float64 p <- 2.0) -> float64;
 }
 
 $cls: ($name <- "KDTree") { # Also aliased as cKDTree (O(log N) balanced spatial tree)
     $attr: data: Mat[float64]; $attr: n: usize; $attr: m: usize; $attr: leafsize: usize;
     $static $method: "new"(&Mat[float64] data, usize leafsize <- 10) -> KDTree;
-    $mtd: "query"($self_ref, &Mat[float64] x, usize k <- 1, float64 eps <- 0.0, float64 p <- 2.0) -> ($arr[float64] dd, $arr[i64] ii);
-    $mtd: "query_ball_point"($self_ref, &Mat[float64] x, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
-    $mtd: "query_ball_tree"($self_ref, &KDTree other, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
-    $mtd: "query_pairs"($self_ref, float64 r, float64 p <- 2.0) -> $arr[(usize, usize)];
-    $mtd: "count_neighbors"($self_ref, &KDTree other, &$arr[float64] r, float64 p <- 2.0) -> $arr[usize];
-    $mtd: "sparse_distance_matrix"($self_ref, &KDTree other, float64 max_distance, float64 p <- 2.0) -> SparseMat[float64];
-    $mtd: "query_async"($self_ref, &Mat[float64] x, usize k <- 1, float64 eps <- 0.0, float64 p <- 2.0) -> $handle[Result[($arr[float64] dd, $arr[i64] ii), QhullError]]; # ASYNC above 2^20 query points, parallel over $worker_pool
+    $mtd: "query"(&Mat[float64] x, usize k <- 1, float64 eps <- 0.0, float64 p <- 2.0) -> ($arr[float64] dd, $arr[i64] ii);
+    $mtd: "query_ball_point"(&Mat[float64] x, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
+    $mtd: "query_ball_tree"(&KDTree other, float64 r, float64 p <- 2.0) -> $arr[$arr[usize]];
+    $mtd: "query_pairs"(float64 r, float64 p <- 2.0) -> $arr[(usize, usize)];
+    $mtd: "count_neighbors"(&KDTree other, &$arr[float64] r, float64 p <- 2.0) -> $arr[usize];
+    $mtd: "sparse_distance_matrix"(&KDTree other, float64 max_distance, float64 p <- 2.0) -> SparseMat[float64];
+    $mtd: "query_async"(&Mat[float64] x, usize k <- 1, float64 eps <- 0.0, float64 p <- 2.0) -> $handle[Result[($arr[float64] dd, $arr[i64] ii), QhullError]]; # ASYNC above 2^20 query points, parallel over $worker_pool
     $attr: boxsize: Option[$arr[float64]];                 # periodic topology (cKDTree boxsize)
     $attr: balanced_tree: bool; $attr: compact_nodes: bool; $attr: copy_data: bool;
 }
@@ -295,10 +295,10 @@ $cls: ($name <- "KDTree") { # Also aliased as cKDTree (O(log N) balanced spatial
 $cls: ($name <- "BallTree") { # Metric-tree N-D spatial indexing backing $std::ml::neighbors & KDE
     $attr: data: Mat[float64]; $attr: leaf_size: usize; $attr: metric_name: str;
     $static $method: "new"(&Mat[float64] X, usize leaf_size <- 40, str metric <- "minkowski", float64 p <- 2.0) -> BallTree;
-    $mtd: "query"($self_ref, &Mat[float64] X, usize k <- 1, bool return_distance <- true, bool dualtree <- false) -> ($arr[float64] dist, $arr[i64] ind);
-    $mtd: "query_radius"($self_ref, &Mat[float64] X, &$arr[float64] r, bool return_distance <- false, bool count_only <- false) -> ($arr[$arr[usize]] ind, Option[$arr[$arr[float64]]] dist);
-    $mtd: "kernel_density"($self_ref, &Mat[float64] X, float64 h, str kernel <- "gaussian", float64 atol <- 0.0, float64 rtol <- 0.0) -> $arr[float64];
-    $mtd: "two_point_correlation"($self_ref, &Mat[float64] X, &$arr[float64] r, bool dualtree <- false) -> $arr[usize];
+    $mtd: "query"(&Mat[float64] X, usize k <- 1, bool return_distance <- true, bool dualtree <- false) -> ($arr[float64] dist, $arr[i64] ind);
+    $mtd: "query_radius"(&Mat[float64] X, &$arr[float64] r, bool return_distance <- false, bool count_only <- false) -> ($arr[$arr[usize]] ind, Option[$arr[$arr[float64]]] dist);
+    $mtd: "kernel_density"(&Mat[float64] X, float64 h, str kernel <- "gaussian", float64 atol <- 0.0, float64 rtol <- 0.0) -> $arr[float64];
+    $mtd: "two_point_correlation"(&Mat[float64] X, &$arr[float64] r, bool dualtree <- false) -> $arr[usize];
 }
 
 $cls: "PairwiseKernelOps" { # Mercer kernels & chunked pairwise distances for SVM/KernelPCA/GP
@@ -316,10 +316,10 @@ $cls: "PairwiseKernelOps" { # Mercer kernels & chunked pairwise distances for SV
 $cls: ($name <- "Delaunay") {
     $attr: points: Mat[float64]; $attr: simplices: Mat[i32]; $attr: neighbors: Mat[i32]; $attr: convex_hull: Mat[i32];
     $static $method: "new"(&Mat[float64] points) -> Result[Delaunay, QhullError];
-    $mtd: "find_simplex"($self_ref, &Mat[float64] xi, bool bruteforce <- false, float64 tol <- 0.0) -> $arr[i32];
-    $mtd: "add_points"($self_ref, &Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];   # incremental
-    $mtd: "plane_distance"($self_ref, &Mat[float64] xi) -> Mat[float64];
-    $mtd: "lift_points"($self_ref, &Mat[float64] x) -> Mat[float64];
+    $mtd: "find_simplex"(&Mat[float64] xi, bool bruteforce <- false, float64 tol <- 0.0) -> $arr[i32];
+    $mtd: "add_points"(&Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];   # incremental
+    $mtd: "plane_distance"(&Mat[float64] xi) -> Mat[float64];
+    $mtd: "lift_points"(&Mat[float64] x) -> Mat[float64];
     $attr: transform: Mat[float64]; $attr: vertex_to_simplex: $arr[i32]; $attr: equations: Mat[float64];
     $attr: paraboloid_scale: float64; $attr: paraboloid_shift: float64; $attr: coplanar: Mat[i32];
     $attr: vertex_neighbor_vertices: ($arr[i32] indptr, $arr[i32] indices); $attr: furthest_site: bool;
@@ -328,8 +328,8 @@ $cls: ($name <- "Delaunay") {
 $cls: ($name <- "ConvexHull") {
     $attr: points: Mat[float64]; $attr: vertices: $arr[i32]; $attr: simplices: Mat[i32]; $attr: volume: float64; $attr: area: float64;
     $static $method: "new"(&Mat[float64] points, bool incremental <- false) -> Result[ConvexHull, QhullError];
-    $mtd: "add_points"($self_ref, &Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];
-    $mtd: "contains"($self_ref, &Mat[float64] xi, float64 tol <- 1e-12) -> $arr[bool];     # via facet equations
+    $mtd: "add_points"(&Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];
+    $mtd: "contains"(&Mat[float64] xi, float64 tol <- 1e-12) -> $arr[bool];     # via facet equations
     $attr: equations: Mat[float64]; $attr: neighbors: Mat[i32]; $attr: good: $arr[bool]; $attr: coplanar: Mat[i32];
 }
 
@@ -337,19 +337,19 @@ $cls: ($name <- "Voronoi") {
     $attr: points: Mat[float64]; $attr: vertices: Mat[float64]; $attr: ridge_points: Mat[i32]; $attr: regions: $arr[$arr[i32]];
     $static $method: "new"(&Mat[float64] points, bool furthest_site <- false, bool incremental <- false) -> Result[Voronoi, QhullError];
     $attr: ridge_vertices: $arr[$arr[i32]]; $attr: point_region: $arr[i32]; $attr: max_bound: $arr[float64]; $attr: min_bound: $arr[float64];
-    $mtd: "add_points"($self_ref, &Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];
+    $mtd: "add_points"(&Mat[float64] points, bool restart <- false) -> Result[$void, QhullError];
 }
 
 $cls: ($name <- "SphericalVoronoi") {
     $attr: points: Mat[float64]; $attr: radius: float64; $attr: vertices: Mat[float64]; $attr: regions: $arr[$arr[i32]];
     $static $method: "new"(&Mat[float64] points, float64 radius <- 1.0, $arr[float64] center <- [0.0, 0.0, 0.0]) -> Result[SphericalVoronoi, QhullError];
-    $mtd: "calculate_areas"($self_ref) -> $arr[float64];
+    $mtd: "calculate_areas"() -> $arr[float64];
 }
 
 $cls: ($name <- "HalfspaceIntersection") {
     $attr: halfspaces: Mat[float64]; $attr: interior_point: $arr[float64]; $attr: intersections: Mat[float64];
     $static $method: "new"(&Mat[float64] halfspaces, &$arr[float64] interior_point, bool incremental <- false) -> Result[HalfspaceIntersection, QhullError];
-    $mtd: "add_halfspaces"($self_ref, &Mat[float64] halfspaces, bool restart <- false) -> Result[$void, QhullError];
+    $mtd: "add_halfspaces"(&Mat[float64] halfspaces, bool restart <- false) -> Result[$void, QhullError];
     $attr: dual_facets: $arr[$arr[i32]]; $attr: dual_equations: Mat[float64]; $attr: dual_points: Mat[float64]; $attr: dual_volume: float64; $attr: dual_area: float64;
 }
 
@@ -385,59 +385,59 @@ $cls: ($name <- "Rotation") {
     $static $method: "from_euler"(str seq, &$arr[float64] angles, bool degrees <- false) -> Rotation;
     $static $method: "identity"(usize num <- 1) -> Rotation;
     $static $method: "random"(Option[u64] num <- None) -> Rotation;
-    $mtd: "as_quat"($self_ref, bool scalar_first <- false) -> $arr[float64];
-    $mtd: "as_matrix"($self_ref) -> Mat[float64];
-    $mtd: "as_rotvec"($self_ref) -> $arr[float64];
-    $mtd: "as_euler"($self_ref, str seq, bool degrees <- false) -> $arr[float64];
-    $mtd: "as_euler_checked"($self_ref, str seq, bool degrees <- false) -> ($arr[float64] angles, bool gimbal_lock);
-    $mtd: "apply"($self_ref, &Mat[float64] vectors, bool inverse <- false) -> Mat[float64];
-    $mtd: "inv"($self_ref) -> Rotation;
-    $mtd: "magnitude"($self_ref) -> float64;
-    $mtd: "mean"($self_ref, Option[&$arr[float64]] weights <- None) -> Rotation;
+    $mtd: "as_quat"(bool scalar_first <- false) -> $arr[float64];
+    $mtd: "as_matrix"() -> Mat[float64];
+    $mtd: "as_rotvec"() -> $arr[float64];
+    $mtd: "as_euler"(str seq, bool degrees <- false) -> $arr[float64];
+    $mtd: "as_euler_checked"(str seq, bool degrees <- false) -> ($arr[float64] angles, bool gimbal_lock);
+    $mtd: "apply"(&Mat[float64] vectors, bool inverse <- false) -> Mat[float64];
+    $mtd: "inv"() -> Rotation;
+    $mtd: "magnitude"() -> float64;
+    $mtd: "mean"(Option[&$arr[float64]] weights <- None) -> Rotation;
     $static $method: "from_mrp"(&$arr[float64] mrp) -> Rotation;                       # modified Rodrigues parameters
     $static $method: "from_davenport"(&Mat[float64] axes, str order, &$arr[float64] angles, bool degrees <- false) -> Rotation;
     $static $method: "align_vectors"(&Mat[float64] a, &Mat[float64] b, Option[&$arr[float64]] weights <- None, bool return_sensitivity <- false) -> Result[(Rotation rot, float64 rssd), QhullError];   # Kabsch/Wahba
     $static $method: "concatenate"(&$arr[Rotation] rotations) -> Rotation;
     $static $method: "create_group"(str group, str axis <- "Z") -> Result[Rotation, QhullError];   # 'I','O','T','Dn','Cn'
-    $mtd: "as_mrp"($self_ref) -> $arr[float64];
-    $mtd: "as_davenport"($self_ref, &Mat[float64] axes, str order, bool degrees <- false) -> $arr[float64];
-    $mtd: "compose"($self_ref, &Rotation other) -> Rotation;       # numpy: self * other (apply other first)
-    $mtd: "pow"($self_ref, float64 n) -> Rotation;                 # fractional powers by rotation-vector scaling
-    $mtd: "approx_equal"($self_ref, &Rotation other, float64 atol <- 1e-8, bool degrees <- false) -> $arr[bool];
-    $mtd: "reduce"($self_ref, Option[&Rotation] left <- None, Option[&Rotation] right <- None) -> (Rotation r, $arr[usize] left_idx, $arr[usize] right_idx);
-    $mtd: "len"($self_ref) -> usize;
-    $mtd: "is_single"($self_ref) -> bool;
-    $mtd: "index"($self_ref, usize i) -> Rotation;
+    $mtd: "as_mrp"() -> $arr[float64];
+    $mtd: "as_davenport"(&Mat[float64] axes, str order, bool degrees <- false) -> $arr[float64];
+    $mtd: "compose"(&Rotation other) -> Rotation;       # numpy: this * other (apply other first)
+    $mtd: "pow"(float64 n) -> Rotation;                 # fractional powers by rotation-vector scaling
+    $mtd: "approx_equal"(&Rotation other, float64 atol <- 1e-8, bool degrees <- false) -> $arr[bool];
+    $mtd: "reduce"(Option[&Rotation] left <- None, Option[&Rotation] right <- None) -> (Rotation r, $arr[usize] left_idx, $arr[usize] right_idx);
+    $mtd: "len"() -> usize;
+    $mtd: "is_single"() -> bool;
+    $mtd: "index"(usize i) -> Rotation;
 }
 
 $cls: ($name <- "Slerp") {
     $static $method: "new"(&$arr[float64] times, &$arr[Rotation] rotations) -> Slerp;
-    $mtd: "eval"($self_ref, &$arr[float64] times) -> $arr[Rotation];
+    $mtd: "eval"(&$arr[float64] times) -> $arr[Rotation];
 }
 
 $cls: ($name <- "RotationSpline") {
     $static $method: "new"(&$arr[float64] times, &$arr[Rotation] rotations) -> RotationSpline;
-    $mtd: "eval"($self_ref, &$arr[float64] times, u32 order <- 0) -> $arr[Rotation];
+    $mtd: "eval"(&$arr[float64] times, u32 order <- 0) -> $arr[Rotation];
 }
 
 $cls: ($name <- "RigidTransform") {
     $static $method: "from_matrix"(&Mat[float64] matrix_4x4) -> RigidTransform;
     $static $method: "from_components"(&$arr[float64] translation, &Rotation rotation) -> RigidTransform;
-    $mtd: "as_matrix"($self_ref) -> Mat[float64];
-    $mtd: "inv"($self_ref) -> RigidTransform;
-    $mtd: "apply"($self_ref, &Mat[float64] vectors, bool inverse <- false) -> Mat[float64];
+    $mtd: "as_matrix"() -> Mat[float64];
+    $mtd: "inv"() -> RigidTransform;
+    $mtd: "apply"(&Mat[float64] vectors, bool inverse <- false) -> Mat[float64];
     $static $method: "from_rotation"(&Rotation rotation) -> RigidTransform;
     $static $method: "from_translation"(&$arr[float64] translation) -> RigidTransform;
     $static $method: "from_exp_coords"(&$arr[float64] exp_coords) -> RigidTransform;     # 6-vector twist (se(3) exponential)
     $static $method: "from_dual_quat"(&$arr[float64] dual_quat, bool scalar_first <- false) -> RigidTransform;
     $static $method: "identity"(usize num <- 1) -> RigidTransform;
     $static $method: "concatenate"(&$arr[RigidTransform] transforms) -> RigidTransform;
-    $mtd: "as_components"($self_ref) -> ($arr[float64] translation, Rotation rotation);
-    $mtd: "as_exp_coords"($self_ref) -> $arr[float64];
-    $mtd: "as_dual_quat"($self_ref, bool scalar_first <- false) -> $arr[float64];
-    $mtd: "compose"($self_ref, &RigidTransform other) -> RigidTransform;     # self * other
-    $mtd: "translation"($self_ref) -> $arr[float64];
-    $mtd: "rotation"($self_ref) -> Rotation;
+    $mtd: "as_components"() -> ($arr[float64] translation, Rotation rotation);
+    $mtd: "as_exp_coords"() -> $arr[float64];
+    $mtd: "as_dual_quat"(bool scalar_first <- false) -> $arr[float64];
+    $mtd: "compose"(&RigidTransform other) -> RigidTransform;     # this * other
+    $mtd: "translation"() -> $arr[float64];
+    $mtd: "rotation"() -> Rotation;
 }
 ```
 
@@ -610,8 +610,9 @@ $fn: "entry_geometry_fields_demo"() -> i32 {
     PlanarMoments2D rect <- GeometryMeasure::polygon_shoelace_area([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
 
     # 2. Verify Gauss Divergence Theorem on a 3D radial vector field F(x,y,z) = [x, y, z] (div F == 3)
+    $var: auto lam_1 <- $lambda(p): [p[0], p[1], p[2]];
     VectorField[3] radial_F <- VectorField {
-        analytic_fn: Some(|p| -> $arr[float64] { $ret [p[0], p[1], p[2]]; }),
+        analytic_fn: Some(lam_1),
         grid_components: None, grid_shape: [], spacing_dx: [], coords: CoordSystem::Cartesian
     };
     (float64 vol_int, float64 surf_flux, float64 err) <- FieldOperators::verify_gauss_divergence_theorem(radial_F, [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
@@ -635,7 +636,8 @@ $fn: "scan_registration_demo"(&Mat[float64] scan_a, &Mat[float64] scan_b) -> Res
     Mat[float64] aligned <- t.apply(scan_a, false);
     KDTree tree <- KDTree::new(scan_b, 16);
     ($arr[float64] dd, $arr[i64] ii) <- tree.query(&aligned, 1, 0.0, 2.0);
-    float64 rms <- sqrt(dd.map(|d| d * d).sum() / dd.len() as float64);
+    $var: auto lam_2 <- $lambda(d): d * d;
+    float64 rms <- sqrt(dd.map(lam_2).sum() / dd.len() as float64);
 
     # 3. convex hull volume of the aligned cloud as a sanity bound
     ConvexHull hull <- ConvexHull::new(&aligned, false)?;
@@ -657,9 +659,9 @@ $type: cKDTree <- KDTree;
 $cls: "DifferentialFormExterior" {
     $attr: degree_k: u8;           # 0-form (vertex), 1-form (edge), 2-form (face), 3-form (cell)
     $attr: cochains: $arr[float64];
-    $mtd: "exterior_derivative"($self_ref) -> DifferentialFormExterior;  # d(d(omega)) == 0 identically
-    $mtd: "hodge_star"($self_ref) -> DifferentialFormExterior;
-    $mtd: "wedge"($self_ref, &DifferentialFormExterior rhs) -> DifferentialFormExterior;
+    $mtd: "exterior_derivative"() -> DifferentialFormExterior;  # d(d(omega)) == 0 identically
+    $mtd: "hodge_star"() -> DifferentialFormExterior;
+    $mtd: "wedge"(&DifferentialFormExterior rhs) -> DifferentialFormExterior;
 }
 
 $cls: "PoissonHelmholtzEllipticSolver" {
@@ -740,7 +742,8 @@ $test: "advmath_kdtree_matches_bruteforce" {
     Mat[float64] pts <- random_mat(5000, 3, 11);
     KDTree tree <- KDTree::new(&pts, 10);
     ($arr[float64] dd, $arr[i64] ii) <- tree.query(&pts, 2, 0.0, 2.0);   # k = 2: nearest is the point itself
-    assert_true(dd.iter().take_every(2).all(|d| d == 0.0));
+    $var: auto lam_3 <- $lambda(d): d == 0.0;
+    assert_true(dd.iter().take_every(2).all(lam_3));
 }
 
 $test: "advmath_hodge_periodic_orthogonality" {

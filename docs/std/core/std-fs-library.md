@@ -116,15 +116,15 @@ $class: "NvmeDirectController" {
     $field: $buf[u8] admin_cq;
 
     $fn:"attach"(str pci_bdf, u32 io_queue_pairs <- 0, u32 queue_depth <- 256) -> $handle[Result[NvmeDirectController, FsError]];   # "0000:3b:00.0"; maps BAR0 via VFIO, creates admin + I/O queues
-    $fn:"detach"(&mut self) -> $handle[Result[$void, FsError]];                    # deletes queues, resets controller
-    $fn:"identify_namespace"(&self, u32 ns_id) -> $handle[Result[NvmeNamespaceInfo, FsError]];
-    $fn:"submit_read_blocks"(&mut self, u32 ns_id, u64 lba, u32 count, &mut $buf[u8] dest, NvmeIoOptions opts <- NvmeIoOptions::default()) -> $handle[Result[u32, FsError]];   # Ok(blocks transferred); handle completes on the CQ phase flip
-    $fn:"submit_write_blocks"(&mut self, u32 ns_id, u64 lba, u32 count, &$buf[u8] src, NvmeIoOptions opts <- NvmeIoOptions::default()) -> $handle[Result[u32, FsError]];
-    $fn:"flush"(&mut self, u32 ns_id) -> $handle[Result[$void, FsError]];        # SYNC-GATE (durability fence)
-    $fn:"deallocate"(&mut self, u32 ns_id, u64 lba, u32 count) -> $handle[Result[$void, FsError]];       # DSM (TRIM)
-    $fn:"write_zeroes"(&mut self, u32 ns_id, u64 lba, u32 count) -> $handle[Result[$void, FsError]];
-    $fn:"poll_cq"(&mut self, u16 expected_cid) -> Result[$void, NvmeStatusType];          # COMPUTE: one CQ phase check (used by the polled mode loop)
-    $fn:"queue_depth_in_flight"(&self) -> u32;
+    $fn:"detach"() -> $handle[Result[$void, FsError]];                    # deletes queues, resets controller
+    $fn:"identify_namespace"(u32 ns_id) -> $handle[Result[NvmeNamespaceInfo, FsError]];
+    $fn:"submit_read_blocks"(u32 ns_id, u64 lba, u32 count, &mut $buf[u8] dest, NvmeIoOptions opts <- NvmeIoOptions::default()) -> $handle[Result[u32, FsError]];   # Ok(blocks transferred); handle completes on the CQ phase flip
+    $fn:"submit_write_blocks"(u32 ns_id, u64 lba, u32 count, &$buf[u8] src, NvmeIoOptions opts <- NvmeIoOptions::default()) -> $handle[Result[u32, FsError]];
+    $fn:"flush"(u32 ns_id) -> $handle[Result[$void, FsError]];        # SYNC-GATE (durability fence)
+    $fn:"deallocate"(u32 ns_id, u64 lba, u32 count) -> $handle[Result[$void, FsError]];       # DSM (TRIM)
+    $fn:"write_zeroes"(u32 ns_id, u64 lba, u32 count) -> $handle[Result[$void, FsError]];
+    $fn:"poll_cq"(u16 expected_cid) -> Result[$void, NvmeStatusType];          # COMPUTE: one CQ phase check (used by the polled mode loop)
+    $fn:"queue_depth_in_flight"() -> u32;
 }
 ```
 
@@ -179,10 +179,10 @@ $class: "File" {
     $fn:"open_with"(PathBuf path, OpenOptions opts) -> $handle[Result[File, FsError]];
     $fn:"create"(PathBuf path) -> $handle[Result[File, FsError]];                               # write + create + truncate
     $fn:"create_new"(PathBuf path) -> $handle[Result[File, FsError]];                           # exclusive: ERR_FS_ALREADY_EXISTS
-    $fn:"read"(&mut self, &mut $buf[u8] buffer) -> $handle[Result[u64, FsError]];
-    $fn:"write"(&mut self, &$buf[u8] buffer) -> $handle[Result[u64, FsError]];
-    $fn:"sync_all"(&mut self) -> $handle[Result[$void, FsError]];                               # SYNC-GATE: data + metadata durable
-    $fn:"close"(&mut self) -> $handle[Result[$void, FsError]];
+    $fn:"read"(&mut $buf[u8] buffer) -> $handle[Result[u64, FsError]];
+    $fn:"write"(&$buf[u8] buffer) -> $handle[Result[u64, FsError]];
+    $fn:"sync_all"() -> $handle[Result[$void, FsError]];                               # SYNC-GATE: data + metadata durable
+    $fn:"close"() -> $handle[Result[$void, FsError]];
 }
 ```
 
@@ -194,34 +194,34 @@ $class: "File" {
 $enum: SeekFrom : u8 { Start = 0, Current = 1, End = 2 }
 
 # Additional methods on File (all ASYNC unless marked COMPUTE):
-$fn:"read_exact"(&mut self, &mut $buf[u8] buf) -> $handle[Result[$void, FsError]];                   # ERR_FS_UNEXPECTED_EOF on short file
-$fn:"write_all"(&mut self, &$buf[u8] buf) -> $handle[Result[$void, FsError]];
-$fn:"read_at"(&self, u64 offset, &mut $buf[u8] buf) -> $handle[Result[u64, FsError]];                # pread: does not move the shared offset, safe for concurrent use
-$fn:"write_at"(&self, u64 offset, &$buf[u8] buf) -> $handle[Result[u64, FsError]];                   # pwrite
-$fn:"read_exact_at"(&self, u64 offset, &mut $buf[u8] buf) -> $handle[Result[$void, FsError]];
-$fn:"write_all_at"(&self, u64 offset, &$buf[u8] buf) -> $handle[Result[$void, FsError]];
-$fn:"read_vectored"(&mut self, &mut $arr[$buf[u8]] bufs) -> $handle[Result[u64, FsError]];           # readv; IOV_MAX = 1024
-$fn:"write_vectored"(&mut self, &$arr[$buf[u8]] bufs) -> $handle[Result[u64, FsError]];              # writev
-$fn:"read_to_end"(&mut self, &mut $buf[u8] out) -> $handle[Result[u64, FsError]];                    # appends; sizes the buffer from fstat
-$fn:"read_to_string"(&mut self) -> $handle[Result[string, FsError]];                                 # UTF-8 validated (ERR_FS_INVALID_PATH_ENCODING is for paths; content errors: ERR_FS_INVALID_ARGUMENT)
-$fn:"seek"(&mut self, SeekFrom pos, i64 offset) -> $handle[Result[u64, FsError]];                    # returns the new absolute offset; negative absolute result -> ERR_FS_INVALID_ARGUMENT
-$fn:"stream_position"(&mut self) -> $handle[Result[u64, FsError]];
-$fn:"metadata"(&self) -> $handle[Result[FileMetadata, FsError]];                                     # fstat / GetFileInformationByHandleEx
-$fn:"set_len"(&mut self, u64 size) -> $handle[Result[$void, FsError]];                               # ftruncate: extends with zeros (sparse where supported)
-$fn:"set_permissions"(&mut self, Permissions p) -> $handle[Result[$void, FsError]];                  # fchmod
-$fn:"set_times"(&mut self, FileTimes times) -> $handle[Result[$void, FsError]];                      # futimens
-$fn:"sync_data"(&mut self) -> $handle[Result[$void, FsError]];                                       # SYNC-GATE: data (and size) durable, other metadata not guaranteed (fdatasync)
-$fn:"try_clone"(&self) -> Result[File, FsError];                                                     # COMPUTE: dup/DuplicateHandle; shares the kernel offset
-$fn:"fd"(&self) -> i32;                                                                              # COMPUTE; $unsafe borrow of the raw descriptor (POSIX); `handle()` on Windows
-$fn:"allocate"(&mut self, u64 offset, u64 len, bool keep_size <- false) -> $handle[Result[$void, FsError]];   # fallocate / F_PREALLOCATE / SetFileInformationByHandle(AllocationInfo)
-$fn:"punch_hole"(&mut self, u64 offset, u64 len) -> $handle[Result[$void, FsError]];                 # FALLOC_FL_PUNCH_HOLE|KEEP_SIZE; Err(ERR_FS_UNSUPPORTED) when absent
-$fn:"zero_range"(&mut self, u64 offset, u64 len) -> $handle[Result[$void, FsError]];                 # FALLOC_FL_ZERO_RANGE
-$fn:"advise"(&self, u64 offset, u64 len, Advice advice) -> $handle[Result[$void, FsError]];          # posix_fadvise
-$fn:"copy_to"(&self, &File dst, u64 src_off, u64 dst_off, u64 len) -> $handle[Result[u64, FsError]]; # copy_file_range/sendfile/FSCTL_DUPLICATE_EXTENTS_TO_FILE; falls back to a buffered loop
-$fn:"lock"(&self, LockMode mode) -> $handle[Result[LockGuard, FsError]];                             # advisory, Section 3.3
-$fn:"try_lock"(&self, LockMode mode) -> Result[Option[LockGuard], FsError];                          # COMPUTE: one non-blocking attempt
-$fn:"seek_data"(&mut self, u64 offset) -> $handle[Result[Option[u64], FsError]];                     # SEEK_DATA; None at EOF (sparse-file scanning)
-$fn:"seek_hole"(&mut self, u64 offset) -> $handle[Result[Option[u64], FsError]];                     # SEEK_HOLE
+$fn:"read_exact"(&mut $buf[u8] buf) -> $handle[Result[$void, FsError]];                   # ERR_FS_UNEXPECTED_EOF on short file
+$fn:"write_all"(&$buf[u8] buf) -> $handle[Result[$void, FsError]];
+$fn:"read_at"(u64 offset, &mut $buf[u8] buf) -> $handle[Result[u64, FsError]];                # pread: does not move the shared offset, safe for concurrent use
+$fn:"write_at"(u64 offset, &$buf[u8] buf) -> $handle[Result[u64, FsError]];                   # pwrite
+$fn:"read_exact_at"(u64 offset, &mut $buf[u8] buf) -> $handle[Result[$void, FsError]];
+$fn:"write_all_at"(u64 offset, &$buf[u8] buf) -> $handle[Result[$void, FsError]];
+$fn:"read_vectored"(&mut $arr[$buf[u8]] bufs) -> $handle[Result[u64, FsError]];           # readv; IOV_MAX = 1024
+$fn:"write_vectored"(&$arr[$buf[u8]] bufs) -> $handle[Result[u64, FsError]];              # writev
+$fn:"read_to_end"(&mut $buf[u8] out) -> $handle[Result[u64, FsError]];                    # appends; sizes the buffer from fstat
+$fn:"read_to_string"() -> $handle[Result[string, FsError]];                                 # UTF-8 validated (ERR_FS_INVALID_PATH_ENCODING is for paths; content errors: ERR_FS_INVALID_ARGUMENT)
+$fn:"seek"(SeekFrom pos, i64 offset) -> $handle[Result[u64, FsError]];                    # returns the new absolute offset; negative absolute result -> ERR_FS_INVALID_ARGUMENT
+$fn:"stream_position"() -> $handle[Result[u64, FsError]];
+$fn:"metadata"() -> $handle[Result[FileMetadata, FsError]];                                     # fstat / GetFileInformationByHandleEx
+$fn:"set_len"(u64 size) -> $handle[Result[$void, FsError]];                               # ftruncate: extends with zeros (sparse where supported)
+$fn:"set_permissions"(Permissions p) -> $handle[Result[$void, FsError]];                  # fchmod
+$fn:"set_times"(FileTimes times) -> $handle[Result[$void, FsError]];                      # futimens
+$fn:"sync_data"() -> $handle[Result[$void, FsError]];                                       # SYNC-GATE: data (and size) durable, other metadata not guaranteed (fdatasync)
+$fn:"try_clone"() -> Result[File, FsError];                                                     # COMPUTE: dup/DuplicateHandle; shares the kernel offset
+$fn:"fd"() -> i32;                                                                              # COMPUTE; $unsafe borrow of the raw descriptor (POSIX); `handle()` on Windows
+$fn:"allocate"(u64 offset, u64 len, bool keep_size <- false) -> $handle[Result[$void, FsError]];   # fallocate / F_PREALLOCATE / SetFileInformationByHandle(AllocationInfo)
+$fn:"punch_hole"(u64 offset, u64 len) -> $handle[Result[$void, FsError]];                 # FALLOC_FL_PUNCH_HOLE|KEEP_SIZE; Err(ERR_FS_UNSUPPORTED) when absent
+$fn:"zero_range"(u64 offset, u64 len) -> $handle[Result[$void, FsError]];                 # FALLOC_FL_ZERO_RANGE
+$fn:"advise"(u64 offset, u64 len, Advice advice) -> $handle[Result[$void, FsError]];          # posix_fadvise
+$fn:"copy_to"(&File dst, u64 src_off, u64 dst_off, u64 len) -> $handle[Result[u64, FsError]]; # copy_file_range/sendfile/FSCTL_DUPLICATE_EXTENTS_TO_FILE; falls back to a buffered loop
+$fn:"lock"(LockMode mode) -> $handle[Result[LockGuard, FsError]];                             # advisory, Section 3.3
+$fn:"try_lock"(LockMode mode) -> Result[Option[LockGuard], FsError];                          # COMPUTE: one non-blocking attempt
+$fn:"seek_data"(u64 offset) -> $handle[Result[Option[u64], FsError]];                     # SEEK_DATA; None at EOF (sparse-file scanning)
+$fn:"seek_hole"(u64 offset) -> $handle[Result[Option[u64], FsError]];                     # SEEK_HOLE
 
 $enum: Advice : u8 { Normal = 0, Sequential = 1, Random = 2, WillNeed = 3, DontNeed = 4, NoReuse = 5 }
 $struct: FileTimes { Option[u64] accessed_ns; Option[u64] modified_ns; Option[u64] created_ns; }       # created is Windows/macOS only (else ignored)
@@ -238,7 +238,7 @@ $struct: FileTimes { Option[u64] accessed_ns; Option[u64] modified_ns; Option[u6
 
 ```vetra
 $enum: LockMode : u8 { Shared = 0, Exclusive = 1 }
-$class: "LockGuard" { $fn:"unlock"(&mut self) -> $handle[Result[$void, FsError]]; }          # $drop unlocks; guard borrows the File
+$class: "LockGuard" { $fn:"unlock"() -> $handle[Result[$void, FsError]]; }          # $drop unlocks; guard borrows the File
 
 $class: "FileLock" {
     $fn:"acquire_shared"(const &File f) -> $handle[Result[$void, FsError]];
@@ -337,13 +337,13 @@ $struct: PathBuf {
     $fn:"from_str"(string p) -> PathBuf;
     $fn:"from_bytes"(&$buf[u8] b) -> Result[PathBuf, FsError];                      # ERR_FS_INVALID_PATH_ENCODING on interior NUL
     $fn:"with_style"(string p, PathStyle style) -> PathBuf;                         # pure paths of the other platform
-    $fn:"to_str"(&self) -> Option[str];
-    $fn:"to_string_lossy"(&self) -> string;
-    $fn:"as_posix"(&self) -> string;                                                # separators -> '/'
-    $fn:"as_uri"(&self) -> Result[string, FsError];                                 # file:// with percent-encoding; relative path -> Err(ERR_FS_INVALID_ARGUMENT)
+    $fn:"to_str"() -> Option[str];
+    $fn:"to_string_lossy"() -> string;
+    $fn:"as_posix"() -> string;                                                # separators -> '/'
+    $fn:"as_uri"() -> Result[string, FsError];                                 # file:// with percent-encoding; relative path -> Err(ERR_FS_INVALID_ARGUMENT)
     $fn:"from_uri"(string uri) -> Result[PathBuf, FsError];
-    $fn:"push"(&mut self, str segment) -> void;                                     # in-place join
-    $fn:"pop"(&mut self) -> bool;                                                   # remove last component
+    $fn:"push"(str segment) -> void;                                     # in-place join
+    $fn:"pop"() -> bool;                                                   # remove last component
 
     # process-environment lookups (ASYNC-free COMPUTE: cached snapshots)
     $fn:"cwd"() -> Result[PathBuf, FsError];
@@ -352,59 +352,59 @@ $struct: PathBuf {
     $fn:"exe_path"() -> Result[PathBuf, FsError];                                   # /proc/self/exe, GetModuleFileNameW, _NSGetExecutablePath
 
     # lexical operations (COMPUTE)
-    $fn:"join"(&self, string segment) -> PathBuf;                                   # absolute segment replaces; Windows rooted/prefix segments follow Win32 rules
-    $fn:"parts"(&self) -> $list[string];
-    $fn:"components"(&self) -> $list[Component];
-    $fn:"parent"(&self) -> Option[PathBuf];
-    $fn:"parents"(&self) -> $list[PathBuf];
-    $fn:"file_name"(&self) -> Option[string];
-    $fn:"stem"(&self) -> Option[string];
-    $fn:"extension"(&self) -> Option[string];
-    $fn:"suffixes"(&self) -> $list[string];                                           # with leading dots, like Python: [".tar", ".gz"]
-    $fn:"with_name"(&self, string name) -> Result[PathBuf, FsError];
-    $fn:"with_stem"(&self, string stem) -> Result[PathBuf, FsError];
-    $fn:"with_suffix"(&self, string suffix) -> Result[PathBuf, FsError];
-    $fn:"with_extension"(&self, string ext) -> PathBuf;                             # Rust set_extension / Path.with_suffix without the dot
-    $fn:"is_absolute"(&self) -> bool;
-    $fn:"has_root"(&self) -> bool;
+    $fn:"join"(string segment) -> PathBuf;                                   # absolute segment replaces; Windows rooted/prefix segments follow Win32 rules
+    $fn:"parts"() -> $list[string];
+    $fn:"components"() -> $list[Component];
+    $fn:"parent"() -> Option[PathBuf];
+    $fn:"parents"() -> $list[PathBuf];
+    $fn:"file_name"() -> Option[string];
+    $fn:"stem"() -> Option[string];
+    $fn:"extension"() -> Option[string];
+    $fn:"suffixes"() -> $list[string];                                           # with leading dots, like Python: [".tar", ".gz"]
+    $fn:"with_name"(string name) -> Result[PathBuf, FsError];
+    $fn:"with_stem"(string stem) -> Result[PathBuf, FsError];
+    $fn:"with_suffix"(string suffix) -> Result[PathBuf, FsError];
+    $fn:"with_extension"(string ext) -> PathBuf;                             # Rust set_extension / Path.with_suffix without the dot
+    $fn:"is_absolute"() -> bool;
+    $fn:"has_root"() -> bool;
     $fn:"is_relative_to"(const &PathBuf other) -> bool;
-    $fn:"strip_prefix"(&self, const &PathBuf base) -> Result[PathBuf, FsError];     # Rust strip_prefix; Python relative_to
-    $fn:"starts_with"(&self, const &PathBuf base) -> bool;                          # component-wise, not string-wise
-    $fn:"ends_with"(&self, const &PathBuf tail) -> bool;
-    $fn:"lexically_normal"(&self) -> PathBuf;                                       # C++ lexically_normal: collapse `.`/`..`/duplicate separators; no file system access (symlink-unsafe)
-    $fn:"lexically_relative"(&self, const &PathBuf base) -> PathBuf;                # C++ lexically_relative; empty when no relative path exists
-    $fn:"lexically_proximate"(&self, const &PathBuf base) -> PathBuf;               # relative, or self when none
-    $fn:"absolute"(&self) -> Result[PathBuf, FsError];                              # Rust std::path::absolute: cwd.join + lexical_normal, no symlink resolution, no existence check
-    $fn:"is_reserved_name"(&self) -> bool;                                          # Windows CON, PRN, AUX, NUL, COM1-9, LPT1-9 (with/without extension); false on POSIX
-    $fn:"match_glob"(&self, string pattern) -> bool;                                # PurePath.match / PurePath.full_match (Python 3.13) semantics
+    $fn:"strip_prefix"(const &PathBuf base) -> Result[PathBuf, FsError];     # Rust strip_prefix; Python relative_to
+    $fn:"starts_with"(const &PathBuf base) -> bool;                          # component-wise, not string-wise
+    $fn:"ends_with"(const &PathBuf tail) -> bool;
+    $fn:"lexically_normal"() -> PathBuf;                                       # C++ lexically_normal: collapse `.`/`..`/duplicate separators; no file system access (symlink-unsafe)
+    $fn:"lexically_relative"(const &PathBuf base) -> PathBuf;                # C++ lexically_relative; empty when no relative path exists
+    $fn:"lexically_proximate"(const &PathBuf base) -> PathBuf;               # relative, or `$cslf` when none
+    $fn:"absolute"() -> Result[PathBuf, FsError];                              # Rust std::path::absolute: cwd.join + lexical_normal, no symlink resolution, no existence check
+    $fn:"is_reserved_name"() -> bool;                                          # Windows CON, PRN, AUX, NUL, COM1-9, LPT1-9 (with/without extension); false on POSIX
+    $fn:"match_glob"(string pattern) -> bool;                                # PurePath.match / PurePath.full_match (Python 3.13) semantics
 
     # file-system queries (ASYNC)
-    $fn:"canonicalize"(&self) -> $handle[Result[PathBuf, FsError]];                 # realpath: all symlinks resolved, must exist
-    $fn:"resolve"(&self, bool strict <- false) -> $handle[Result[PathBuf, FsError]];
-    $fn:"exists"(&self, bool follow_symlinks <- true) -> $handle[bool];             # errors map to false; use try_exists to distinguish
-    $fn:"try_exists"(&self) -> $handle[Result[bool, FsError]];                      # Ok(false) only for ENOENT/ENOTDIR
-    $fn:"is_file"(&self) -> $handle[bool];
-    $fn:"is_dir"(&self) -> $handle[bool];
-    $fn:"is_symlink"(&self) -> $handle[bool];
-    $fn:"stat"(&self) -> $handle[Result[FileMetadata, FsError]];
-    $fn:"mkdir"(&self, bool parents <- false, bool exist_ok <- false) -> $handle[Result[$void, FsError]];
-    $fn:"unlink"(&self, bool missing_ok <- false) -> $handle[Result[$void, FsError]];
-    $fn:"rmdir"(&self) -> $handle[Result[$void, FsError]];
+    $fn:"canonicalize"() -> $handle[Result[PathBuf, FsError]];                 # realpath: all symlinks resolved, must exist
+    $fn:"resolve"(bool strict <- false) -> $handle[Result[PathBuf, FsError]];
+    $fn:"exists"(bool follow_symlinks <- true) -> $handle[bool];             # errors map to false; use try_exists to distinguish
+    $fn:"try_exists"() -> $handle[Result[bool, FsError]];                      # Ok(false) only for ENOENT/ENOTDIR
+    $fn:"is_file"() -> $handle[bool];
+    $fn:"is_dir"() -> $handle[bool];
+    $fn:"is_symlink"() -> $handle[bool];
+    $fn:"stat"() -> $handle[Result[FileMetadata, FsError]];
+    $fn:"mkdir"(bool parents <- false, bool exist_ok <- false) -> $handle[Result[$void, FsError]];
+    $fn:"unlink"(bool missing_ok <- false) -> $handle[Result[$void, FsError]];
+    $fn:"rmdir"() -> $handle[Result[$void, FsError]];
     $fn:"rename"(const &PathBuf target) -> $handle[Result[PathBuf, FsError]];
     $fn:"replace"(const &PathBuf target) -> $handle[Result[PathBuf, FsError]];      # atomic replace (rename(2) / MoveFileEx REPLACE_EXISTING)
-    $fn:"touch"(&self, u32 mode <- 0o666, bool exist_ok <- true) -> $handle[Result[$void, FsError]];
+    $fn:"touch"(u32 mode <- 0o666, bool exist_ok <- true) -> $handle[Result[$void, FsError]];
     $fn:"symlink_to"(const &PathBuf target, bool target_is_dir <- false) -> $handle[Result[$void, FsError]];   # target_is_dir only matters on Windows
     $fn:"hardlink_to"(const &PathBuf target) -> $handle[Result[$void, FsError]];
-    $fn:"readlink"(&self) -> $handle[Result[PathBuf, FsError]];
-    $fn:"read_bytes"(&self) -> $handle[Result[$buf[u8], FsError]];
-    $fn:"read_text"(&self, string encoding <- "utf-8") -> $handle[Result[string, FsError]];       # encodings other than UTF-8 via the encoding library
-    $fn:"write_bytes"(&self, &$buf[u8] data) -> $handle[Result[u64, FsError]];
-    $fn:"write_text"(&self, string data, string encoding <- "utf-8") -> $handle[Result[u64, FsError]];
-    $fn:"glob"(&self, string pattern) -> $handle[Result[$list[PathBuf], FsError]];
-    $fn:"rglob"(&self, string pattern) -> $handle[Result[$list[PathBuf], FsError]];
+    $fn:"readlink"() -> $handle[Result[PathBuf, FsError]];
+    $fn:"read_bytes"() -> $handle[Result[$buf[u8], FsError]];
+    $fn:"read_text"(string encoding <- "utf-8") -> $handle[Result[string, FsError]];       # encodings other than UTF-8 via the encoding library
+    $fn:"write_bytes"(&$buf[u8] data) -> $handle[Result[u64, FsError]];
+    $fn:"write_text"(string data, string encoding <- "utf-8") -> $handle[Result[u64, FsError]];
+    $fn:"glob"(string pattern) -> $handle[Result[$list[PathBuf], FsError]];
+    $fn:"rglob"(string pattern) -> $handle[Result[$list[PathBuf], FsError]];
     $fn:"samefile"(const &PathBuf other) -> $handle[Result[bool, FsError]];
-    $fn:"owner"(&self) -> $handle[Result[string, FsError]];                         # Path.owner()/group(): name lookup via getpwuid_r (users database, outside std::fs: returns uid decimal when unresolved)
-    $fn:"chmod"(&self, u32 mode, bool follow <- true) -> $handle[Result[$void, FsError]];
+    $fn:"owner"() -> $handle[Result[string, FsError]];                         # Path.owner()/group(): name lookup via getpwuid_r (users database, outside std::fs: returns uid decimal when unresolved)
+    $fn:"chmod"(u32 mode, bool follow <- true) -> $handle[Result[$void, FsError]];
 }
 
 $type: Path <- PathBuf;
@@ -441,15 +441,15 @@ $struct: DirEntry {
     $field: FileMetadata meta;               # for read_dir: type/inode from d_type/getdents (no extra stat); other fields lazily filled by `metadata()`
     $field: FileType file_type;
     $field: u64 inode;
-    $fn:"metadata"(&self) -> $handle[Result[FileMetadata, FsError]];      # full lstat, cached after first call
-    $fn:"file_name"(&self) -> string;
+    $fn:"metadata"() -> $handle[Result[FileMetadata, FsError]];      # full lstat, cached after first call
+    $fn:"file_name"() -> string;
 }
 
 $class: "DirIterator" {
     $fn:"open"(PathBuf dir_path) -> $handle[Result[DirIterator, FsError]];
-    $fn:"next_entry"(&mut self) -> $handle[Option[Result[DirEntry, FsError]]];     # ASYNC: one batch of getdents fills many entries; `.` and `..` are never yielded
-    $fn:"next_batch"(&mut self, u32 max <- 256) -> $handle[Result[$list[DirEntry], FsError]];   # amortises ring round-trips: one SQE per ~32 KiB of dirents
-    $fn:"rewind"(&mut self) -> $handle[Result[$void, FsError]];
+    $fn:"next_entry"() -> $handle[Option[Result[DirEntry, FsError]]];     # ASYNC: one batch of getdents fills many entries; `.` and `..` are never yielded
+    $fn:"next_batch"(u32 max <- 256) -> $handle[Result[$list[DirEntry], FsError]];   # amortises ring round-trips: one SQE per ~32 KiB of dirents
+    $fn:"rewind"() -> $handle[Result[$void, FsError]];
 }
 
 $fn:"read_dir"(PathBuf dir_path) -> $handle[Result[$list[DirEntry], FsError]];     # whole directory (unsorted: file-system order), Java Files.list/newDirectoryStream, os.listdir/scandir
@@ -473,10 +473,10 @@ $struct: WalkOptions {
 
 $class: "Walker" {
     $fn:"new"(PathBuf root, WalkOptions opts <- WalkOptions::default()) -> Walker;
-    $fn:"filter_entry"(self, Fn[bool(&DirEntry)] pred) -> Walker;                   # prune: false on a directory skips its subtree (walkdir::filter_entry)
-    $fn:"next"(&mut self) -> $handle[Option[Result[WalkEntry, FsError]]];
-    $fn:"skip_current_dir"(&mut self) -> void;                                       # COMPUTE
-    $fn:"collect"(self) -> $handle[Result[$list[WalkEntry], FsError]];
+    $fn:"filter_entry"(Fn[bool(&DirEntry)] pred) -> Walker;                   # prune: false on a directory skips its subtree (walkdir::filter_entry)
+    $fn:"next"() -> $handle[Option[Result[WalkEntry, FsError]]];
+    $fn:"skip_current_dir"() -> void;                                       # COMPUTE
+    $fn:"collect"() -> $handle[Result[$list[WalkEntry], FsError]];
 }
 $struct: WalkEntry { $field: DirEntry entry; $field: u32 depth; $field: bool is_loop; }
 
@@ -489,7 +489,7 @@ $class: "GlobMatcher" {
     $fn:"fnmatchcase"(string name, string pat) -> bool;                             # always case-sensitive
     $fn:"filter"(&$list[string] names, string pat) -> $list[string];                # fnmatch.filter
     $fn:"translate"(string pat) -> string;                                          # glob -> regex source (regex library syntax)
-    $fn:"expand"(&self, PathBuf root) -> $handle[Result[$list[PathBuf], FsError]];  # ASYNC walk of only the needed prefix; results sorted when opts.sorted
+    $fn:"expand"(PathBuf root) -> $handle[Result[$list[PathBuf], FsError]];  # ASYNC walk of only the needed prefix; results sorted when opts.sorted
 }
 $struct: GlobOptions { bool recursive_double_star; bool include_hidden; bool case_sensitive; bool braces; bool sorted; bool dirs_only; }
 ```
@@ -576,11 +576,11 @@ $fn:"sync_dir"(PathBuf dir) -> $handle[Result[$void, FsError]];                 
 $struct: JournalRecord { u64 sequence; $buf[u8] payload; u32 crc32c; }
 $class: "WriteJournal" {
     $fn:"open"(PathBuf path, bool create <- true) -> $handle[Result[WriteJournal, FsError]];     # recovers: scans records, truncates a torn tail (partial record or CRC mismatch)
-    $fn:"append"(&mut self, &$buf[u8] payload) -> $handle[Result[u64, FsError]];                 # Ok(sequence); NOT durable until commit
-    $fn:"commit"(&mut self) -> $handle[Result[$void, FsError]];                                  # SYNC-GATE: group commit - all appends so far become durable with one fdatasync/FUA
-    $fn:"replay"(&self, u64 from_sequence <- 0) -> $handle[Result[$list[JournalRecord], FsError]];
-    $fn:"checkpoint"(&mut self, u64 upto_sequence) -> $handle[Result[$void, FsError]];           # drops records <= upto (new segment + atomic_swap of the manifest)
-    $fn:"len_records"(&self) -> u64;
+    $fn:"append"(&$buf[u8] payload) -> $handle[Result[u64, FsError]];                 # Ok(sequence); NOT durable until commit
+    $fn:"commit"() -> $handle[Result[$void, FsError]];                                  # SYNC-GATE: group commit - all appends so far become durable with one fdatasync/FUA
+    $fn:"replay"(u64 from_sequence <- 0) -> $handle[Result[$list[JournalRecord], FsError]];
+    $fn:"checkpoint"(u64 upto_sequence) -> $handle[Result[$void, FsError]];           # drops records <= upto (new segment + atomic_swap of the manifest)
+    $fn:"len_records"() -> u64;
 }
 ```
 
@@ -610,22 +610,22 @@ $class: "NamedTemporaryFile" {                 # Python tempfile parity
     $fn:"mkstemp"(Option[string] suffix <- None, Option[string] prefix <- None, Option[PathBuf] dir <- None) -> $handle[Result[(File, PathBuf), FsError]];       # returns an owned File instead of a raw fd
     $fn:"mkdtemp"(Option[string] suffix <- None, Option[string] prefix <- None, Option[PathBuf] dir <- None) -> $handle[Result[PathBuf, FsError]];
     $fn:"gettempdir"() -> PathBuf;                                                   # COMPUTE: $TMPDIR / $TEMP / $TMP / /tmp / /var/tmp / cwd, first existing writable
-    $fn:"file"(&mut self) -> &mut File;
-    $fn:"persist"(self, PathBuf target) -> $handle[Result[File, FsError]];           # atomic rename to the final name; cancels delete-on-drop
-    $fn:"close"(&mut self) -> $handle[Result[$void, FsError]];
+    $fn:"file"() -> &mut File;
+    $fn:"persist"(PathBuf target) -> $handle[Result[File, FsError]];           # atomic rename to the final name; cancels delete-on-drop
+    $fn:"close"() -> $handle[Result[$void, FsError]];
 }
 
 $class: "TempDir" {                              # RAII directory: recursively removed on $drop (remove_dir_all semantics)
     $fn:"create"(Option[string] prefix <- None, Option[PathBuf] dir <- None) -> $handle[Result[TempDir, FsError]];
-    $fn:"path"(&self) -> &PathBuf;
-    $fn:"keep"(self) -> PathBuf;                                                     # disables removal
-    $fn:"close"(self) -> $handle[Result[$void, FsError]];                            # remove now and report errors
+    $fn:"path"() -> &PathBuf;
+    $fn:"keep"() -> PathBuf;                                                     # disables removal
+    $fn:"close"() -> $handle[Result[$void, FsError]];                            # remove now and report errors
 }
 
 $class: "SpooledTemporaryFile" {                 # Python tempfile.SpooledTemporaryFile: RAM buffer, rolls to disk beyond max_size
     $fn:"create"(u64 max_size <- 1048576, string mode <- "w+b") -> SpooledTemporaryFile;     # COMPUTE: nothing on disk yet
-    $fn:"rollover"(&mut self) -> $handle[Result[$void, FsError]];
-    $fn:"is_rolled"(&self) -> bool;
+    $fn:"rollover"() -> $handle[Result[$void, FsError]];
+    $fn:"is_rolled"() -> bool;
 }
 
 $fn:"anonymous_tempfile"(Option[PathBuf] dir <- None) -> $handle[Result[File, FsError]];   # O_TMPFILE (Linux >= 3.11): unnamed inode, never visible; `link_into(path)` publishes it atomically (linkat via /proc/self/fd); fallback: create+unlink
@@ -653,10 +653,10 @@ $struct: WatchOptions { bool recursive; bool follow_symlinks; u32 debounce_ms; u
 
 $class: "FsWatcher" {
     $fn:"new"(WatchOptions opts <- WatchOptions::default()) -> $handle[Result[FsWatcher, FsError]];
-    $fn:"watch"(&mut self, PathBuf path) -> $handle[Result[WatchId, FsError]];       # a recursive watch on Linux adds one inotify watch per directory (max_user_watches applies -> ERR_FS_TOO_MANY_OPEN)
-    $fn:"unwatch"(&mut self, WatchId id) -> $handle[Result[$void, FsError]];
-    $fn:"next_event"(&mut self) -> $handle[Option[Result[FsEvent, FsError]]];        # ASYNC stream; None after close()
-    $fn:"close"(&mut self) -> $handle[Result[$void, FsError]];
+    $fn:"watch"(PathBuf path) -> $handle[Result[WatchId, FsError]];       # a recursive watch on Linux adds one inotify watch per directory (max_user_watches applies -> ERR_FS_TOO_MANY_OPEN)
+    $fn:"unwatch"(WatchId id) -> $handle[Result[$void, FsError]];
+    $fn:"next_event"() -> $handle[Option[Result[FsEvent, FsError]]];        # ASYNC stream; None after close()
+    $fn:"close"() -> $handle[Result[$void, FsError]];
 }
 $type: WatchId <- u64;
 ```

@@ -5,7 +5,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE**: Bridges cleanly with hardware-native containers in [`std-collections-library.md`](std-collections-library.md) and [`containers-and-constants.md`](../../conventions/containers-and-constants.md), adding full iterator/allocator/comparator generics, `$borrow_checker` safety, and `$@` decorator compatibility. For specialized **graphs, CSR stores, dynamic/persistent/spatial/cryptographic trees, and graph/tree file formats**, see [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md) and [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md). Iterator categories, algorithms (`sort`, `binary_search`, `make_heap`, `rotate`, ...) and ranges live in [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md).
-- **NOTE (receivers)**: methods write explicit `&self` / `&mut self` receivers (dominant form; the owner has not chosen the final notation, `R2-A3-09`). Fallible forms return `Result[T, StlError]` (Section 9.2); out-of-contract plain forms `$panic`.
+- **NOTE (receivers)**: methods carry no receiver parameter (owner rule R3-1); read-only and mutating operations are stated in each contract. Fallible forms return `Result[T, StlError]` (Section 9.2); out-of-contract plain forms `$panic`.
 
 ## TABLE OF CONTENTS
 
@@ -62,47 +62,47 @@ $class: "Vector"[T, Alloc <- DefaultAllocator[T]] {
     $fn:"with_allocator"(Alloc alloc) -> Vector[T, Alloc];
     $fn:"from_fill"(u64 count, T val) -> Vector[T, Alloc];
     $fn:"from_range"[I: Iterator[Item: T]](I it) -> Vector[T, Alloc];        # C++23 from_range
-    $fn:"reserve"(&mut self, u64 new_cap) -> void;                              # StlError::ERR_STL_LENGTH_ERROR beyond max_size() ($panic)
-    $fn:"try_reserve"(&mut self, u64 new_cap) -> Result[$void, StlError];
-    $fn:"reserve_async"(&mut self, u64 new_cap) -> $handle[Result[$void, StlError]];   # ASYNC: required when slabs sit on tier3..tier5
-    $fn:"shrink_to_fit"(&mut self) -> void;
-    $fn:"resize"(&mut self, u64 new_size, T fill_val) -> void;
-    $fn:"resize_with"(&mut self, u64 new_size, $fn() -> T make) -> void;
-    $fn:"size"(&self) -> u64;
-    $fn:"capacity"(&self) -> u64;
-    $fn:"max_size"(&self) -> u64;                                               # (isize::MAX) / size_of[T]
-    $fn:"empty"(&self) -> bool;
+    $fn:"reserve"(u64 new_cap) -> void;                              # StlError::ERR_STL_LENGTH_ERROR beyond max_size() ($panic)
+    $fn:"try_reserve"(u64 new_cap) -> Result[$void, StlError];
+    $fn:"reserve_async"(u64 new_cap) -> $handle[Result[$void, StlError]];   # ASYNC: required when slabs sit on tier3..tier5
+    $fn:"shrink_to_fit"() -> void;
+    $fn:"resize"(u64 new_size, T fill_val) -> void;
+    $fn:"resize_with"(u64 new_size, $fn() -> T make) -> void;
+    $fn:"size"() -> u64;
+    $fn:"capacity"() -> u64;
+    $fn:"max_size"() -> u64;                                               # (isize::MAX) / size_of[T]
+    $fn:"empty"() -> bool;
 
     # Element Access & Mutators
-    $fn:"at"(&self, u64 idx) -> Result[&T, StlError];                           # ERR_STL_OUT_OF_RANGE
-    $fn:"at_mut"(&mut self, u64 idx) -> Result[&mut T, StlError];
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"back"(&self) -> Option[&T];
-    $fn:"data"(&self) -> *const T;
-    $fn:"push_back"(&mut self, T value) -> void;
-    $fn:"emplace_back"(&mut self, *args) -> &mut T;
-    $fn:"pop_back"(&mut self) -> Option[T];
-    $fn:"insert"(&mut self, u64 pos, T value) -> u64;                           # returns pos; pos > size -> ERR_STL_OUT_OF_RANGE ($panic)
-    $fn:"insert_n"(&mut self, u64 pos, u64 count, T value) -> u64;
-    $fn:"insert_range"[I: Iterator[Item: T]](&mut self, u64 pos, I it) -> u64;  # C++23 insert_range
-    $fn:"append_range"[I: Iterator[Item: T]](&mut self, I it) -> void;          # C++23 append_range
-    $fn:"erase"(&mut self, u64 pos) -> u64;
-    $fn:"erase_range"(&mut self, u64 first, u64 last) -> u64;                   # first > last -> ERR_STL_INVALID_ITERATOR_RANGE ($panic); try_erase_range returns it
-    $fn:"try_erase_range"(&mut self, u64 first, u64 last) -> Result[u64, StlError];
-    $fn:"swap_remove"(&mut self, u64 pos) -> T;                                 # O(1), does not preserve order
-    $fn:"assign"(&mut self, u64 count, T value) -> void;
-    $fn:"assign_range"[I: Iterator[Item: T]](&mut self, I it) -> void;
-    $fn:"swap"(&mut self, &mut Vector[T, Alloc] other) -> void;                 # O(1) pointer exchange; allocators must compare equal
-    $fn:"clear"(&mut self) -> void;                                             # drops elements, keeps capacity
+    $fn:"at"(u64 idx) -> Result[&T, StlError];                           # ERR_STL_OUT_OF_RANGE
+    $fn:"at_mut"(u64 idx) -> Result[&mut T, StlError];
+    $fn:"front"() -> Option[&T];
+    $fn:"back"() -> Option[&T];
+    $fn:"data"() -> *const T;
+    $fn:"push_back"(T value) -> void;
+    $fn:"emplace_back"(*args) -> &mut T;
+    $fn:"pop_back"() -> Option[T];
+    $fn:"insert"(u64 pos, T value) -> u64;                           # returns pos; pos > size -> ERR_STL_OUT_OF_RANGE ($panic)
+    $fn:"insert_n"(u64 pos, u64 count, T value) -> u64;
+    $fn:"insert_range"[I: Iterator[Item: T]](u64 pos, I it) -> u64;  # C++23 insert_range
+    $fn:"append_range"[I: Iterator[Item: T]](I it) -> void;          # C++23 append_range
+    $fn:"erase"(u64 pos) -> u64;
+    $fn:"erase_range"(u64 first, u64 last) -> u64;                   # first > last -> ERR_STL_INVALID_ITERATOR_RANGE ($panic); try_erase_range returns it
+    $fn:"try_erase_range"(u64 first, u64 last) -> Result[u64, StlError];
+    $fn:"swap_remove"(u64 pos) -> T;                                 # O(1), does not preserve order
+    $fn:"assign"(u64 count, T value) -> void;
+    $fn:"assign_range"[I: Iterator[Item: T]](I it) -> void;
+    $fn:"swap"(&mut Vector[T, Alloc] other) -> void;                 # O(1) pointer exchange; allocators must compare equal
+    $fn:"clear"() -> void;                                             # drops elements, keeps capacity
 
     # Iterator & View Interop
-    $fn:"begin"(&self) -> ContiguousIter[T];
-    $fn:"end"(&self) -> ContiguousIter[T];
-    $fn:"rbegin"(&self) -> ReverseIter[ContiguousIter[T]];
-    $fn:"rend"(&self) -> ReverseIter[ContiguousIter[T]];
-    $fn:"as_span"(&self) -> Span[T, dynamic_extent];
-    $fn:"as_bytes"(&self) -> Span[u8, dynamic_extent];                          # only for T: Plain (no padding, no pointers)
-    $fn:"place"(&mut self, $vmem_tier tier) -> $handle[Result[$void, StlError]]; # ASYNC tier migration
+    $fn:"begin"() -> ContiguousIter[T];
+    $fn:"end"() -> ContiguousIter[T];
+    $fn:"rbegin"() -> ReverseIter[ContiguousIter[T]];
+    $fn:"rend"() -> ReverseIter[ContiguousIter[T]];
+    $fn:"as_span"() -> Span[T, dynamic_extent];
+    $fn:"as_bytes"() -> Span[u8, dynamic_extent];                          # only for T: Plain (no padding, no pointers)
+    $fn:"place"($vmem_tier tier) -> $handle[Result[$void, StlError]]; # ASYNC tier migration
 }
 ```
 
@@ -117,17 +117,17 @@ Zero-allocation fixed-capacity sequence stored inline on the stack or inside `$s
 $struct: StaticArray[T, N: u64] {
     $arr[T, N]: elems;
 
-    $fn:"fill"(&mut self, T val) -> void;
-    $fn:"size"(&self) -> u64 { $ret N; }
-    $fn:"empty"(&self) -> bool { $ret N == 0; }
-    $fn:"at"(&self, u64 idx) -> Result[&T, StlError];
-    $fn:"front"(&self) -> &T;                                     # compile error for N == 0 (E1000-range const-eval failure)
-    $fn:"back"(&self) -> &T;
-    $fn:"data"(&self) -> *const T;
-    $fn:"swap"(&mut self, &mut StaticArray[T, N] other) -> void;  # O(N) element-wise
-    $fn:"as_span"(&self) -> Span[T, N];
-    $fn:"to_array_ref"[M: u64](&self, u64 offset) -> Result[&StaticArray[T, M], StlError];   # C++ subspan::as_array analogue
-    $fn:"map"[U](&self, $fn(&T) -> U f) -> StaticArray[U, N];
+    $fn:"fill"(T val) -> void;
+    $fn:"size"() -> u64 { $ret N; }
+    $fn:"empty"() -> bool { $ret N == 0; }
+    $fn:"at"(u64 idx) -> Result[&T, StlError];
+    $fn:"front"() -> &T;                                     # compile error for N == 0 (E1000-range const-eval failure)
+    $fn:"back"() -> &T;
+    $fn:"data"() -> *const T;
+    $fn:"swap"(&mut StaticArray[T, N] other) -> void;  # O(N) element-wise
+    $fn:"as_span"() -> Span[T, N];
+    $fn:"to_array_ref"[M: u64](u64 offset) -> Result[&StaticArray[T, M], StlError];   # C++ subspan::as_array analogue
+    $fn:"map"[U]($fn(&T) -> U f) -> StaticArray[U, N];
 }
 ```
 Equality, ordering (`<=>` lexicographic) and `Hashable` are derived when `T` provides them.
@@ -148,26 +148,26 @@ $class: "DoublyList"[T, Alloc <- DefaultAllocator[T]] {
     $field: u64 count;
 
     $fn:"new"() -> DoublyList[T, Alloc];
-    $fn:"push_front"(&mut self, T val) -> void;
-    $fn:"push_back"(&mut self, T val) -> void;
-    $fn:"pop_front"(&mut self) -> Option[T];
-    $fn:"pop_back"(&mut self) -> Option[T];
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"back"(&self) -> Option[&T];
-    $fn:"insert"(&mut self, BidirIter[T] pos, T val) -> BidirIter[T];      # O(1)
-    $fn:"erase"(&mut self, BidirIter[T] pos) -> BidirIter[T];              # O(1); only the erased iterator is invalidated
-    $fn:"splice"(&mut self, BidirIter[T] pos, &mut DoublyList[T, Alloc] other) -> void;                 # whole list, O(1)
-    $fn:"splice_one"(&mut self, BidirIter[T] pos, &mut DoublyList[T, Alloc] other, BidirIter[T] it) -> void;   # O(1)
-    $fn:"splice_range"(&mut self, BidirIter[T] pos, &mut DoublyList[T, Alloc] other, BidirIter[T] first, BidirIter[T] last) -> void;   # O(1), or O(count) if size tracking is on
-    $fn:"merge"(&mut self, &mut DoublyList[T, Alloc] other) -> void;       # both sorted; stable; O(n + m)
-    $fn:"reverse"(&mut self) -> void;
-    $fn:"unique"(&mut self) -> u64;                                        # removes consecutive duplicates, returns removed count
-    $fn:"sort"(&mut self) -> void;                                         # stable merge sort, O(n log n), no allocation, iterators remain valid
-    $fn:"remove"(&mut self, T value) -> u64;
-    $fn:"remove_if"(&mut self, $fn(&T) -> bool pred) -> u64;
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"clear"(&mut self) -> void;
+    $fn:"push_front"(T val) -> void;
+    $fn:"push_back"(T val) -> void;
+    $fn:"pop_front"() -> Option[T];
+    $fn:"pop_back"() -> Option[T];
+    $fn:"front"() -> Option[&T];
+    $fn:"back"() -> Option[&T];
+    $fn:"insert"(BidirIter[T] pos, T val) -> BidirIter[T];      # O(1)
+    $fn:"erase"(BidirIter[T] pos) -> BidirIter[T];              # O(1); only the erased iterator is invalidated
+    $fn:"splice"(BidirIter[T] pos, &mut DoublyList[T, Alloc] other) -> void;                 # whole list, O(1)
+    $fn:"splice_one"(BidirIter[T] pos, &mut DoublyList[T, Alloc] other, BidirIter[T] it) -> void;   # O(1)
+    $fn:"splice_range"(BidirIter[T] pos, &mut DoublyList[T, Alloc] other, BidirIter[T] first, BidirIter[T] last) -> void;   # O(1), or O(count) if size tracking is on
+    $fn:"merge"(&mut DoublyList[T, Alloc] other) -> void;       # both sorted; stable; O(n + m)
+    $fn:"reverse"() -> void;
+    $fn:"unique"() -> u64;                                        # removes consecutive duplicates, returns removed count
+    $fn:"sort"() -> void;                                         # stable merge sort, O(n log n), no allocation, iterators remain valid
+    $fn:"remove"(T value) -> u64;
+    $fn:"remove_if"($fn(&T) -> bool pred) -> u64;
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"clear"() -> void;
 }
 
 $struct: ForwardNode[T] {
@@ -179,16 +179,16 @@ $class: "ForwardList"[T, Alloc <- DefaultAllocator[T]] {
     $field: *mut ForwardNode[T] before_head;
 
     $fn:"new"() -> ForwardList[T, Alloc];
-    $fn:"push_front"(&mut self, T val) -> void;
-    $fn:"pop_front"(&mut self) -> Option[T];
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"insert_after"(&mut self, ForwardIter[T] pos, T val) -> ForwardIter[T];
-    $fn:"erase_after"(&mut self, ForwardIter[T] pos) -> ForwardIter[T];
-    $fn:"splice_after"(&mut self, ForwardIter[T] pos, &mut ForwardList[T, Alloc] other) -> void;
-    $fn:"reverse"(&mut self) -> void;
-    $fn:"sort"(&mut self) -> void;
-    $fn:"remove_if"(&mut self, $fn(&T) -> bool pred) -> u64;
-    $fn:"empty"(&self) -> bool;
+    $fn:"push_front"(T val) -> void;
+    $fn:"pop_front"() -> Option[T];
+    $fn:"front"() -> Option[&T];
+    $fn:"insert_after"(ForwardIter[T] pos, T val) -> ForwardIter[T];
+    $fn:"erase_after"(ForwardIter[T] pos) -> ForwardIter[T];
+    $fn:"splice_after"(ForwardIter[T] pos, &mut ForwardList[T, Alloc] other) -> void;
+    $fn:"reverse"() -> void;
+    $fn:"sort"() -> void;
+    $fn:"remove_if"($fn(&T) -> bool pred) -> u64;
+    $fn:"empty"() -> bool;
 }
 ```
 `ForwardList` deliberately has no `size()` (C++ parity; counting is `O(n)` via `iter().count()`).
@@ -204,19 +204,19 @@ $class: "ChunkedDeque"[T, Alloc <- DefaultAllocator[T]] {
     $field: u64 total_size;
 
     $fn:"new"() -> ChunkedDeque[T, Alloc];
-    $fn:"push_front"(&mut self, T val) -> void;
-    $fn:"push_back"(&mut self, T val) -> void;
-    $fn:"pop_front"(&mut self) -> Option[T];
-    $fn:"pop_back"(&mut self) -> Option[T];
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"back"(&self) -> Option[&T];
-    $fn:"at"(&self, u64 idx) -> Result[&T, StlError];
-    $fn:"insert"(&mut self, u64 pos, T val) -> u64;                # O(min(pos, n - pos)); invalidates all iterators and references
-    $fn:"erase"(&mut self, u64 pos) -> u64;
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"clear"(&mut self) -> void;
-    $fn:"shrink_to_fit"(&mut self) -> void;                         # releases empty blocks
+    $fn:"push_front"(T val) -> void;
+    $fn:"push_back"(T val) -> void;
+    $fn:"pop_front"() -> Option[T];
+    $fn:"pop_back"() -> Option[T];
+    $fn:"front"() -> Option[&T];
+    $fn:"back"() -> Option[&T];
+    $fn:"at"(u64 idx) -> Result[&T, StlError];
+    $fn:"insert"(u64 pos, T val) -> u64;                # O(min(pos, n - pos)); invalidates all iterators and references
+    $fn:"erase"(u64 pos) -> u64;
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"clear"() -> void;
+    $fn:"shrink_to_fit"() -> void;                         # releases empty blocks
 }
 ```
 
@@ -248,32 +248,32 @@ $class: "OrderedMap"[K, V, Cmp <- LessCmp[K], Alloc <- DefaultAllocator[(K, V)]]
 
     $fn:"new"() -> OrderedMap[K, V, Cmp, Alloc];
     $fn:"with_comparator"(Cmp cmp) -> OrderedMap[K, V, Cmp, Alloc];
-    $fn:"insert"(&mut self, K key, V value) -> (BidirIter[(K, V)], bool);              # bool: inserted; existing mapping left untouched
-    $fn:"insert_or_assign"(&mut self, K key, V value) -> (BidirIter[(K, V)], bool);
-    $fn:"try_emplace"(&mut self, K key, *args) -> (BidirIter[(K, V)], bool);           # args evaluated only if inserted
-    $fn:"emplace_hint"(&mut self, BidirIter[(K, V)] hint, K key, V value) -> BidirIter[(K, V)];   # amortised O(1) when hint is correct
-    $fn:"find"(&self, &K key) -> Option[&V];
-    $fn:"find_mut"(&mut self, &K key) -> Option[&mut V];
-    $fn:"find_by"[Q](&self, &Q key) -> Option[&V];                  # heterogeneous lookup when Cmp is transparent (Section 8.3)
-    $fn:"contains"(&self, &K key) -> bool;
-    $fn:"count"(&self, &K key) -> u64;                              # 0 or 1
-    $fn:"lower_bound"(&self, &K key) -> BidirIter[(K, V)];
-    $fn:"upper_bound"(&self, &K key) -> BidirIter[(K, V)];
-    $fn:"equal_range"(&self, &K key) -> (BidirIter[(K, V)], BidirIter[(K, V)]);
-    $fn:"erase"(&mut self, &K key) -> u64;
-    $fn:"erase_iter"(&mut self, BidirIter[(K, V)] it) -> BidirIter[(K, V)];           # amortised O(1)
-    $fn:"extract"(&mut self, &K key) -> Option[NodeHandle[K, V]];                      # detach without moving: key may be mutated via NodeHandle::key_mut
-    $fn:"insert_node"(&mut self, NodeHandle[K, V] nh) -> (BidirIter[(K, V)], bool);
-    $fn:"merge"(&mut self, &mut OrderedMap[K, V, Cmp, Alloc] source) -> void;          # moves non-conflicting nodes, no allocation
-    $fn:"first_key_value"(&self) -> Option[(&K, &V)];
-    $fn:"last_key_value"(&self) -> Option[(&K, &V)];
-    $fn:"pop_first"(&mut self) -> Option[(K, V)];
-    $fn:"pop_last"(&mut self) -> Option[(K, V)];
-    $fn:"extract_if"(&mut self, $fn(&K, &mut V) -> bool pred) -> $list[(K, V)];
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"clear"(&mut self) -> void;
-    $fn:"swap"(&mut self, &mut OrderedMap[K, V, Cmp, Alloc] other) -> void;           # O(1)
+    $fn:"insert"(K key, V value) -> (BidirIter[(K, V)], bool);              # bool: inserted; existing mapping left untouched
+    $fn:"insert_or_assign"(K key, V value) -> (BidirIter[(K, V)], bool);
+    $fn:"try_emplace"(K key, *args) -> (BidirIter[(K, V)], bool);           # args evaluated only if inserted
+    $fn:"emplace_hint"(BidirIter[(K, V)] hint, K key, V value) -> BidirIter[(K, V)];   # amortised O(1) when hint is correct
+    $fn:"find"(&K key) -> Option[&V];
+    $fn:"find_mut"(&K key) -> Option[&mut V];
+    $fn:"find_by"[Q](&Q key) -> Option[&V];                  # heterogeneous lookup when Cmp is transparent (Section 8.3)
+    $fn:"contains"(&K key) -> bool;
+    $fn:"count"(&K key) -> u64;                              # 0 or 1
+    $fn:"lower_bound"(&K key) -> BidirIter[(K, V)];
+    $fn:"upper_bound"(&K key) -> BidirIter[(K, V)];
+    $fn:"equal_range"(&K key) -> (BidirIter[(K, V)], BidirIter[(K, V)]);
+    $fn:"erase"(&K key) -> u64;
+    $fn:"erase_iter"(BidirIter[(K, V)] it) -> BidirIter[(K, V)];           # amortised O(1)
+    $fn:"extract"(&K key) -> Option[NodeHandle[K, V]];                      # detach without moving: key may be mutated via NodeHandle::key_mut
+    $fn:"insert_node"(NodeHandle[K, V] nh) -> (BidirIter[(K, V)], bool);
+    $fn:"merge"(&mut OrderedMap[K, V, Cmp, Alloc] source) -> void;          # moves non-conflicting nodes, no allocation
+    $fn:"first_key_value"() -> Option[(&K, &V)];
+    $fn:"last_key_value"() -> Option[(&K, &V)];
+    $fn:"pop_first"() -> Option[(K, V)];
+    $fn:"pop_last"() -> Option[(K, V)];
+    $fn:"extract_if"($fn(&K, &mut V) -> bool pred) -> $list[(K, V)];
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"clear"() -> void;
+    $fn:"swap"(&mut OrderedMap[K, V, Cmp, Alloc] other) -> void;           # O(1)
 }
 
 $class: "OrderedSet"[T, Cmp <- LessCmp[T], Alloc <- DefaultAllocator[T]] {
@@ -281,30 +281,30 @@ $class: "OrderedSet"[T, Cmp <- LessCmp[T], Alloc <- DefaultAllocator[T]] {
     $field: u64 node_count;
 
     $fn:"new"() -> OrderedSet[T, Cmp, Alloc];
-    $fn:"insert"(&mut self, T key) -> (BidirIter[T], bool);
-    $fn:"contains"(&self, &T key) -> bool;
-    $fn:"find"(&self, &T key) -> Option[&T];
-    $fn:"lower_bound"(&self, &T key) -> BidirIter[T];
-    $fn:"upper_bound"(&self, &T key) -> BidirIter[T];
-    $fn:"equal_range"(&self, &T key) -> (BidirIter[T], BidirIter[T]);
-    $fn:"erase"(&mut self, &T key) -> u64;
-    $fn:"extract"(&mut self, &T key) -> Option[NodeHandle[T, $void]];
-    $fn:"merge"(&mut self, &mut OrderedSet[T, Cmp, Alloc] source) -> void;
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
+    $fn:"insert"(T key) -> (BidirIter[T], bool);
+    $fn:"contains"(&T key) -> bool;
+    $fn:"find"(&T key) -> Option[&T];
+    $fn:"lower_bound"(&T key) -> BidirIter[T];
+    $fn:"upper_bound"(&T key) -> BidirIter[T];
+    $fn:"equal_range"(&T key) -> (BidirIter[T], BidirIter[T]);
+    $fn:"erase"(&T key) -> u64;
+    $fn:"extract"(&T key) -> Option[NodeHandle[T, $void]];
+    $fn:"merge"(&mut OrderedSet[T, Cmp, Alloc] source) -> void;
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
 }
 
 $class: "OrderedMultiMap"[K, V, Cmp <- LessCmp[K], Alloc <- DefaultAllocator[(K, V)]] {
-    $fn:"insert"(&mut self, K key, V value) -> BidirIter[(K, V)];          # always inserts, after existing equal keys (stable)
-    $fn:"equal_range"(&self, &K key) -> (BidirIter[(K, V)], BidirIter[(K, V)]);
-    $fn:"count"(&self, &K key) -> u64;                                     # O(log n + count)
-    $fn:"erase"(&mut self, &K key) -> u64;                                 # removes all equal keys
+    $fn:"insert"(K key, V value) -> BidirIter[(K, V)];          # always inserts, after existing equal keys (stable)
+    $fn:"equal_range"(&K key) -> (BidirIter[(K, V)], BidirIter[(K, V)]);
+    $fn:"count"(&K key) -> u64;                                     # O(log n + count)
+    $fn:"erase"(&K key) -> u64;                                 # removes all equal keys
 }
 $class: "OrderedMultiSet"[T, Cmp <- LessCmp[T], Alloc <- DefaultAllocator[T]] {
-    $fn:"insert"(&mut self, T key) -> BidirIter[T];
-    $fn:"count"(&self, &T key) -> u64;
-    $fn:"equal_range"(&self, &T key) -> (BidirIter[T], BidirIter[T]);
-    $fn:"erase"(&mut self, &T key) -> u64;
+    $fn:"insert"(T key) -> BidirIter[T];
+    $fn:"count"(&T key) -> u64;
+    $fn:"equal_range"(&T key) -> (BidirIter[T], BidirIter[T]);
+    $fn:"erase"(&T key) -> u64;
 }
 ```
 
@@ -327,58 +327,58 @@ $class: "UnorderedMap"[K: Hashable + Equatable, V, HashFn <- DefaultHash[K], Eq 
     $fn:"new"() -> UnorderedMap[K, V, HashFn, Eq, Alloc];
     $fn:"with_buckets"(u64 n) -> UnorderedMap[K, V, HashFn, Eq, Alloc];
     $fn:"with_hasher"(HashFn h) -> UnorderedMap[K, V, HashFn, Eq, Alloc];
-    $fn:"insert"(&mut self, K key, V value) -> (ForwardIter[(K, V)], bool);
-    $fn:"insert_or_assign"(&mut self, K key, V value) -> (ForwardIter[(K, V)], bool);
-    $fn:"try_emplace"(&mut self, K key, *args) -> (ForwardIter[(K, V)], bool);
-    $fn:"find"(&self, &K key) -> Option[&V];
-    $fn:"find_mut"(&mut self, &K key) -> Option[&mut V];
-    $fn:"find_by"[Q](&self, &Q key) -> Option[&V];                  # heterogeneous lookup (transparent hasher + eq)
-    $fn:"contains"(&self, &K key) -> bool;
-    $fn:"count"(&self, &K key) -> u64;
-    $fn:"erase"(&mut self, &K key) -> u64;
-    $fn:"extract"(&mut self, &K key) -> Option[(K, V)];
-    $fn:"merge"(&mut self, &mut UnorderedMap[K, V, HashFn, Eq, Alloc] source) -> void;
-    $fn:"reserve"(&mut self, u64 count) -> void;
-    $fn:"reserve_async"(&mut self, u64 count) -> $handle[Result[$void, StlError]];     # ASYNC for far-tier tables
-    $fn:"rehash"(&mut self, u64 count) -> void;
-    $fn:"load_factor"(&self) -> f32;
-    $fn:"max_load_factor"(&self) -> f32;
-    $fn:"set_max_load_factor"(&mut self, f32 ml) -> void;                              # 0.1..=0.95 else ERR_STL_INVALID_ARGUMENT
-    $fn:"bucket_count"(&self) -> u64;
-    $fn:"bucket"(&self, &K key) -> u64;
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"clear"(&mut self) -> void;                                                    # keeps capacity
+    $fn:"insert"(K key, V value) -> (ForwardIter[(K, V)], bool);
+    $fn:"insert_or_assign"(K key, V value) -> (ForwardIter[(K, V)], bool);
+    $fn:"try_emplace"(K key, *args) -> (ForwardIter[(K, V)], bool);
+    $fn:"find"(&K key) -> Option[&V];
+    $fn:"find_mut"(&K key) -> Option[&mut V];
+    $fn:"find_by"[Q](&Q key) -> Option[&V];                  # heterogeneous lookup (transparent hasher + eq)
+    $fn:"contains"(&K key) -> bool;
+    $fn:"count"(&K key) -> u64;
+    $fn:"erase"(&K key) -> u64;
+    $fn:"extract"(&K key) -> Option[(K, V)];
+    $fn:"merge"(&mut UnorderedMap[K, V, HashFn, Eq, Alloc] source) -> void;
+    $fn:"reserve"(u64 count) -> void;
+    $fn:"reserve_async"(u64 count) -> $handle[Result[$void, StlError]];     # ASYNC for far-tier tables
+    $fn:"rehash"(u64 count) -> void;
+    $fn:"load_factor"() -> f32;
+    $fn:"max_load_factor"() -> f32;
+    $fn:"set_max_load_factor"(f32 ml) -> void;                              # 0.1..=0.95 else ERR_STL_INVALID_ARGUMENT
+    $fn:"bucket_count"() -> u64;
+    $fn:"bucket"(&K key) -> u64;
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"clear"() -> void;                                                    # keeps capacity
 }
 
 $class: "UnorderedMultiMap"[K: Hashable + Equatable, V] {
-    $fn:"insert"(&mut self, K key, V value) -> ForwardIter[(K, V)];
-    $fn:"equal_range"(&self, &K key) -> (ForwardIter[(K, V)], ForwardIter[(K, V)]);    # equal keys are contiguous in iteration
-    $fn:"count"(&self, &K key) -> u64;
-    $fn:"erase"(&mut self, &K key) -> u64;
+    $fn:"insert"(K key, V value) -> ForwardIter[(K, V)];
+    $fn:"equal_range"(&K key) -> (ForwardIter[(K, V)], ForwardIter[(K, V)]);    # equal keys are contiguous in iteration
+    $fn:"count"(&K key) -> u64;
+    $fn:"erase"(&K key) -> u64;
 }
 
 $class: "UnorderedSet"[T: Hashable + Equatable] {
-    $fn:"insert"(&mut self, T key) -> (ForwardIter[T], bool);
-    $fn:"contains"(&self, &T key) -> bool;
-    $fn:"erase"(&mut self, &T key) -> u64;
-    $fn:"rehash"(&mut self, u64 count) -> void;
-    $fn:"reserve"(&mut self, u64 count) -> void;
-    $fn:"union_with"(&self, &UnorderedSet[T] other) -> UnorderedSet[T];
-    $fn:"intersection"(&self, &UnorderedSet[T] other) -> UnorderedSet[T];
-    $fn:"difference"(&self, &UnorderedSet[T] other) -> UnorderedSet[T];
-    $fn:"is_subset"(&self, &UnorderedSet[T] other) -> bool;
+    $fn:"insert"(T key) -> (ForwardIter[T], bool);
+    $fn:"contains"(&T key) -> bool;
+    $fn:"erase"(&T key) -> u64;
+    $fn:"rehash"(u64 count) -> void;
+    $fn:"reserve"(u64 count) -> void;
+    $fn:"union_with"(&UnorderedSet[T] other) -> UnorderedSet[T];
+    $fn:"intersection"(&UnorderedSet[T] other) -> UnorderedSet[T];
+    $fn:"difference"(&UnorderedSet[T] other) -> UnorderedSet[T];
+    $fn:"is_subset"(&UnorderedSet[T] other) -> bool;
 }
 
 $class: "UnorderedMultiSet"[T: Hashable + Equatable] {
-    $fn:"insert"(&mut self, T key) -> ForwardIter[T];
-    $fn:"count"(&self, &T key) -> u64;
+    $fn:"insert"(T key) -> ForwardIter[T];
+    $fn:"count"(&T key) -> u64;
 }
 
 $class: "UnorderedNodeMap"[K: Hashable + Equatable, V] {      # reference/pointer-stable alternative (node-based: libstdc++/MSVC behaviour)
-    $fn:"insert"(&mut self, K key, V value) -> (ForwardIter[(K, V)], bool);
-    $fn:"find"(&self, &K key) -> Option[&V];
-    $fn:"erase"(&mut self, &K key) -> u64;
+    $fn:"insert"(K key, V value) -> (ForwardIter[(K, V)], bool);
+    $fn:"find"(&K key) -> Option[&V];
+    $fn:"erase"(&K key) -> u64;
 }
 ```
 
@@ -394,21 +394,21 @@ Sorted-vector associative containers (C++23 `std::flat_map` / `flat_set`): keys 
 $class: "FlatOrderedMap"[K, V, Cmp <- LessCmp[K], Alloc <- DefaultAllocator[K]] {
     $fn:"new"() -> FlatOrderedMap[K, V, Cmp, Alloc];
     $fn:"from_sorted_unique"($list[K] keys, $list[V] values) -> Result[FlatOrderedMap[K, V, Cmp, Alloc], StlError];   # ERR_STL_INVALID_ARGUMENT on unsorted/dup
-    $fn:"insert"(&mut self, K key, V value) -> (u64, bool);
-    $fn:"find"(&self, &K key) -> Option[&V];
-    $fn:"lower_bound"(&self, &K key) -> u64;                       # index
-    $fn:"erase"(&mut self, &K key) -> u64;
-    $fn:"keys"(&self) -> Span[K, dynamic_extent];
-    $fn:"values"(&self) -> Span[V, dynamic_extent];
-    $fn:"extract"(&mut self) -> ($list[K], $list[V]);              # moves the containers out (C++23 extract())
-    $fn:"replace"(&mut self, $list[K] keys, $list[V] values) -> Result[$void, StlError];
+    $fn:"insert"(K key, V value) -> (u64, bool);
+    $fn:"find"(&K key) -> Option[&V];
+    $fn:"lower_bound"(&K key) -> u64;                       # index
+    $fn:"erase"(&K key) -> u64;
+    $fn:"keys"() -> Span[K, dynamic_extent];
+    $fn:"values"() -> Span[V, dynamic_extent];
+    $fn:"extract"() -> ($list[K], $list[V]);              # moves the containers out (C++23 extract())
+    $fn:"replace"($list[K] keys, $list[V] values) -> Result[$void, StlError];
 }
 $class: "FlatOrderedSet"[T, Cmp <- LessCmp[T], Alloc <- DefaultAllocator[T]] {
     $fn:"new"() -> FlatOrderedSet[T, Cmp, Alloc];
     $fn:"from_sorted_unique"($list[T] items) -> Result[FlatOrderedSet[T, Cmp, Alloc], StlError];
-    $fn:"insert"(&mut self, T key) -> (u64, bool);
-    $fn:"contains"(&self, &T key) -> bool;
-    $fn:"erase"(&mut self, &T key) -> u64;
+    $fn:"insert"(T key) -> (u64, bool);
+    $fn:"contains"(&T key) -> bool;
+    $fn:"erase"(&T key) -> u64;
 }
 ```
 Not provided: `flat_multimap`/`flat_multiset` aliases are available as `FlatOrderedMap::new_multi()` constructors (duplicate keys allowed, insertion after the equal range).
@@ -426,13 +426,13 @@ $class: "StackAdaptor"[T, Container <- ChunkedDeque[T]] {
 
     $fn:"new"() -> StackAdaptor[T, Container];
     $fn:"from_container"(Container c) -> StackAdaptor[T, Container];
-    $fn:"push"(&mut self, T value) -> void;
-    $fn:"pop"(&mut self) -> Option[T];
-    $fn:"try_pop"(&mut self) -> Result[T, StlError];                # ERR_STL_EMPTY_ADAPTOR_POP
-    $fn:"top"(&self) -> Option[&T];
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"swap"(&mut self, &mut StackAdaptor[T, Container] other) -> void;
+    $fn:"push"(T value) -> void;
+    $fn:"pop"() -> Option[T];
+    $fn:"try_pop"() -> Result[T, StlError];                # ERR_STL_EMPTY_ADAPTOR_POP
+    $fn:"top"() -> Option[&T];
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"swap"(&mut StackAdaptor[T, Container] other) -> void;
 }
 
 # FIFO Queue Adaptor (<queue>)
@@ -440,13 +440,13 @@ $class: "FifoQueue"[T, Container <- ChunkedDeque[T]] {
     $field: Container c;
 
     $fn:"new"() -> FifoQueue[T, Container];
-    $fn:"push"(&mut self, T value) -> void;
-    $fn:"pop"(&mut self) -> Option[T];
-    $fn:"try_pop"(&mut self) -> Result[T, StlError];                # ERR_STL_EMPTY_ADAPTOR_POP
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"back"(&self) -> Option[&T];
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
+    $fn:"push"(T value) -> void;
+    $fn:"pop"() -> Option[T];
+    $fn:"try_pop"() -> Result[T, StlError];                # ERR_STL_EMPTY_ADAPTOR_POP
+    $fn:"front"() -> Option[&T];
+    $fn:"back"() -> Option[&T];
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
 }
 
 # Binary Heap Priority Queue (<queue>::priority_queue)
@@ -456,15 +456,15 @@ $class: "PriorityQueue"[T, Container <- Vector[T], Cmp <- LessCmp[T]] {
 
     $fn:"new"() -> PriorityQueue[T, Container, Cmp];                # max-heap for LessCmp (C++ default); use GreaterCmp for a min-heap
     $fn:"from_vec"(Container items) -> PriorityQueue[T, Container, Cmp];     # O(n) bottom-up heapify (Floyd)
-    $fn:"push"(&mut self, T value) -> void;                         # O(log n) sift-up
-    $fn:"pop"(&mut self) -> Option[T];                              # O(log n) sift-down (Floyd hole technique: ~log n comparisons)
-    $fn:"try_pop"(&mut self) -> Result[T, StlError];
-    $fn:"top"(&self) -> Option[&T];
-    $fn:"peek_mut"(&mut self) -> Option[PeekMut[T, Container, Cmp]];        # guard: re-sifts on drop
-    $fn:"into_sorted_vec"(self) -> Container;                       # ascending, O(n log n) heapsort
-    $fn:"append"(&mut self, &mut PriorityQueue[T, Container, Cmp] other) -> void;
-    $fn:"size"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
+    $fn:"push"(T value) -> void;                         # O(log n) sift-up
+    $fn:"pop"() -> Option[T];                              # O(log n) sift-down (Floyd hole technique: ~log n comparisons)
+    $fn:"try_pop"() -> Result[T, StlError];
+    $fn:"top"() -> Option[&T];
+    $fn:"peek_mut"() -> Option[PeekMut[T, Container, Cmp]];        # guard: re-sifts on drop
+    $fn:"into_sorted_vec"() -> Container;                       # ascending, O(n log n) heapsort
+    $fn:"append"(&mut PriorityQueue[T, Container, Cmp] other) -> void;
+    $fn:"size"() -> u64;
+    $fn:"empty"() -> bool;
 }
 ```
 `PriorityQueue` is **not stable** (equal-priority items pop in unspecified order); pair the priority with a monotone sequence number if FIFO tie-breaking is needed. Adaptors over `FlatOrderedSet`-style `flat_*` containers are not adaptors in Vetra: they are the types of Section 5.
@@ -483,28 +483,28 @@ $struct: BitSet[N: u64] {
     $fn:"new"() -> BitSet[N];
     $fn:"from_u64"(u64 mask) -> BitSet[N];
     $fn:"from_string"(&str s, char8 zero_ch <- '0', char8 one_ch <- '1') -> Result[BitSet[N], StlError];   # ERR_STL_INVALID_ARGUMENT (bad char / length > N)
-    $fn:"test"(&self, u64 pos) -> Result[bool, StlError];           # ERR_STL_OUT_OF_RANGE for pos >= N
-    $fn:"get"(&self, u64 pos) -> bool;                              # unchecked in release, debug assert
-    $fn:"all"(&self) -> bool;
-    $fn:"any"(&self) -> bool;
-    $fn:"none"(&self) -> bool;
-    $fn:"count"(&self) -> u64;                # Hardware POPCNT sum of true bits
-    $fn:"size"(&self) -> u64 { $ret N; }
-    $fn:"set"(&mut self, u64 pos, bool value <- true) -> &mut BitSet[N];
-    $fn:"reset"(&mut self, u64 pos) -> &mut BitSet[N];
-    $fn:"reset_all"(&mut self) -> &mut BitSet[N];
-    $fn:"flip"(&mut self, u64 pos) -> &mut BitSet[N];
-    $fn:"flip_all"(&mut self) -> &mut BitSet[N];
-    $fn:"and_with"(&mut self, &BitSet[N] o) -> &mut BitSet[N];      # operators & | ^ ~ << >> are overloaded: `a & b`, `a << 3`
-    $fn:"or_with"(&mut self, &BitSet[N] o) -> &mut BitSet[N];
-    $fn:"xor_with"(&mut self, &BitSet[N] o) -> &mut BitSet[N];
-    $fn:"shift_left"(&mut self, u64 n) -> &mut BitSet[N];
-    $fn:"shift_right"(&mut self, u64 n) -> &mut BitSet[N];
-    $fn:"find_first"(&self) -> Option[u64];                         # TZCNT scan, like libstdc++ _Find_first
-    $fn:"find_next"(&self, u64 pos) -> Option[u64];                 # first set bit > pos
-    $fn:"iter_ones"(&self) -> BitIter;
-    $fn:"to_u64"(&self) -> Result[u64, StlError];                   # ERR_STL_BITSET_OVERFLOW if N > 64 and a bit >= 64 is set
-    $fn:"to_string"(&self, char8 zero_ch <- '0', char8 one_ch <- '1') -> string;      # MSB first
+    $fn:"test"(u64 pos) -> Result[bool, StlError];           # ERR_STL_OUT_OF_RANGE for pos >= N
+    $fn:"get"(u64 pos) -> bool;                              # unchecked in release, debug assert
+    $fn:"all"() -> bool;
+    $fn:"any"() -> bool;
+    $fn:"none"() -> bool;
+    $fn:"count"() -> u64;                # Hardware POPCNT sum of true bits
+    $fn:"size"() -> u64 { $ret N; }
+    $fn:"set"(u64 pos, bool value <- true) -> &mut BitSet[N];
+    $fn:"reset"(u64 pos) -> &mut BitSet[N];
+    $fn:"reset_all"() -> &mut BitSet[N];
+    $fn:"flip"(u64 pos) -> &mut BitSet[N];
+    $fn:"flip_all"() -> &mut BitSet[N];
+    $fn:"and_with"(&BitSet[N] o) -> &mut BitSet[N];      # operators & | ^ ~ << >> are overloaded: `a & b`, `a << 3`
+    $fn:"or_with"(&BitSet[N] o) -> &mut BitSet[N];
+    $fn:"xor_with"(&BitSet[N] o) -> &mut BitSet[N];
+    $fn:"shift_left"(u64 n) -> &mut BitSet[N];
+    $fn:"shift_right"(u64 n) -> &mut BitSet[N];
+    $fn:"find_first"() -> Option[u64];                         # TZCNT scan, like libstdc++ _Find_first
+    $fn:"find_next"(u64 pos) -> Option[u64];                 # first set bit > pos
+    $fn:"iter_ones"() -> BitIter;
+    $fn:"to_u64"() -> Result[u64, StlError];                   # ERR_STL_BITSET_OVERFLOW if N > 64 and a bit >= 64 is set
+    $fn:"to_string"(char8 zero_ch <- '0', char8 one_ch <- '1') -> string;      # MSB first
 }
 ```
 
@@ -518,18 +518,18 @@ $struct: Span[T, Extent: u64 <- dynamic_extent] {
     $field: *const T data_ptr;
     $field: u64 elem_count;
 
-    $fn:"size"(&self) -> u64;
-    $fn:"size_bytes"(&self) -> u64;
-    $fn:"empty"(&self) -> bool;
-    $fn:"front"(&self) -> Option[&T];
-    $fn:"back"(&self) -> Option[&T];
-    $fn:"at"(&self, u64 idx) -> Result[&T, StlError];
-    $fn:"first"(&self, u64 count) -> Span[T, dynamic_extent];
-    $fn:"last"(&self, u64 count) -> Span[T, dynamic_extent];
-    $fn:"subspan"(&self, u64 offset, u64 count <- dynamic_extent) -> Result[Span[T, dynamic_extent], StlError];   # ERR_STL_OUT_OF_RANGE
-    $fn:"as_bytes"(&self) -> Span[u8, dynamic_extent];              # T: Plain
-    $fn:"as_writable_bytes"(&mut self) -> Span[u8, dynamic_extent];
-    $fn:"iter"(&self) -> ContiguousIter[T];
+    $fn:"size"() -> u64;
+    $fn:"size_bytes"() -> u64;
+    $fn:"empty"() -> bool;
+    $fn:"front"() -> Option[&T];
+    $fn:"back"() -> Option[&T];
+    $fn:"at"(u64 idx) -> Result[&T, StlError];
+    $fn:"first"(u64 count) -> Span[T, dynamic_extent];
+    $fn:"last"(u64 count) -> Span[T, dynamic_extent];
+    $fn:"subspan"(u64 offset, u64 count <- dynamic_extent) -> Result[Span[T, dynamic_extent], StlError];   # ERR_STL_OUT_OF_RANGE
+    $fn:"as_bytes"() -> Span[u8, dynamic_extent];              # T: Plain
+    $fn:"as_writable_bytes"() -> Span[u8, dynamic_extent];
+    $fn:"iter"() -> ContiguousIter[T];
 }
 ```
 A `Span` is `Copy`; lifetime is tied to the owner by the borrow checker (a `Vector` cannot be resized while a `Span` into it is live: `E0502`).
@@ -542,7 +542,7 @@ Multidimensional non-owning view with a layout policy (`LayoutRight` = row-major
 # 8. ALLOCATORS, COMPARATORS & HASHERS (`$std::stl::alloc`)
 
 ## 8.1 Allocator model
-`Alloc[T]` is a trait `{ $fn:"allocate"(&mut self, u64 n) -> Result[*mut T, CollectionError]; $fn:"deallocate"(&mut self, *mut T p, u64 n) -> void; $fn:"is_equal"(&self, &Self other) -> bool; }`. `DefaultAllocator[T]` is the zero-sized `$vmem_default` (tier `$tier2_dram`) adaptor. `ArenaAllocator` (bump, frees everything at once) and `PoolAllocator[T]` (fixed-size free list, `O(1)` allocate/deallocate) cover the C++ `pmr::monotonic_buffer_resource` / `pool_resource` use cases. Allocator propagation follows the rule: allocators propagate on move, never on copy-assign/swap; two containers with unequal allocators cannot be swapped/spliced/merged in `O(1)` (`ERR_STL_ALLOCATOR_MISMATCH` for `try_*` forms).
+`Alloc[T]` is a trait `{ $fn:"allocate"(u64 n) -> Result[*mut T, CollectionError]; $fn:"deallocate"(*mut T p, u64 n) -> void; $fn:"is_equal"(&Self other) -> bool; }`. `DefaultAllocator[T]` is the zero-sized `$vmem_default` (tier `$tier2_dram`) adaptor. `ArenaAllocator` (bump, frees everything at once) and `PoolAllocator[T]` (fixed-size free list, `O(1)` allocate/deallocate) cover the C++ `pmr::monotonic_buffer_resource` / `pool_resource` use cases. Allocator propagation follows the rule: allocators propagate on move, never on copy-assign/swap; two containers with unequal allocators cannot be swapped/spliced/merged in `O(1)` (`ERR_STL_ALLOCATOR_MISMATCH` for `try_*` forms).
 
 ## 8.2 Comparators and equality
 `LessCmp[T]`, `GreaterCmp[T]`, `EqualTo[T]`, `Reverse[Cmp]`; `Cmp` is any `$fn(&T, &T) -> bool` strict weak order or a type implementing `Comparator[T]`. `TotalCmp` orders floats by `total_cmp` (`-NaN < -inf < ... -0 < +0 < ... < inf < +NaN`).
@@ -661,13 +661,13 @@ $enum: StlError : u16 {
 
 - **`BitSet[N].to_u64()`**: returns `Err(ERR_STL_BITSET_OVERFLOW)` if `N > 64` and any bit at index `>= 64` is `1`.
 - **`Span[T, Extent]`**: `at(idx)` and `subspan(offset, count)` validate `offset <= size()` and `offset + count <= size()` (`ERR_STL_OUT_OF_RANGE` on OOB); `$borrow_checker` statically forbids mutating the owning `Vector` while a `Span` borrow is live.
-- **`DoublyList.splice`**: `O(1)` pointer relink when `self` and `other` share an equal allocator (`is_equal == true`); falls back to element-wise move or `ERR_STL_ALLOCATOR_MISMATCH` (`try_splice`) if allocators differ.
+- **`DoublyList.splice`**: `O(1)` pointer relink when `$cslf` and `other` share an equal allocator (`is_equal == true`); falls back to element-wise move or `ERR_STL_ALLOCATOR_MISMATCH` (`try_splice`) if allocators differ.
 - **Allocation failure** in infallible forms follows the process OOM policy (error doc 2.8: `$panic` with `CollectionError::ERR_COLL_ALLOC`); `try_reserve`/`try_*` forms return it as `Err`.
 - **Zero-sized `T`**: `Vector[()]` never allocates; `capacity()` is `u64::MAX`; `StaticArray[(), N]` has size 0.
 
 ## 11.4 Thread-Safety, Parity & Test Guidance
 
-- **Thread-safety**: all `$std::stl` containers are `Send` (when `T`/`K`/`V`/`Alloc` are `Send`) and `Sync` for shared `&self` reads; concurrent mutation requires external synchronization. Lock-free alternatives live in [`std-collections-library.md`](std-collections-library.md) (`ConcurrentHashMap`, `RingBuffer`).
+- **Thread-safety**: all `$std::stl` containers are `Send` (when `T`/`K`/`V`/`Alloc` are `Send`) and `Sync` for shared read-only operations; concurrent mutation requires external synchronization. Lock-free alternatives live in [`std-collections-library.md`](std-collections-library.md) (`ConcurrentHashMap`, `RingBuffer`).
 - **Determinism**: ordered containers iterate in key order (deterministic); `UnorderedMap`/`Set` iteration order is unspecified and randomised per table unless built with `with_hasher(DefaultBuildHasher::with_key(k0, k1))` (reproducible tests).
 
 ---

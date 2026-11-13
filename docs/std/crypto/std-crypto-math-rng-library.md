@@ -1,7 +1,7 @@
 # STANDARD CRYPTOGRAPHIC MATH, FINITE FIELDS & CSPRNG LIBRARY ($std::crypto::math, rng)
 
 - **NOTE**: This specification defines **`$std::crypto::math`** and **`$std::crypto::rng`** (member modules of the [`std-crypto`](std-crypto-library.md) package, registered in **`$default`**).
-- **NOTE**: Provides constant-time (`$const_time`) fixed-width multi-precision integers `CtBigUint<LIMBS>`, **Montgomery CIOS** & **Barrett** modular reduction, **Montgomery ladder `pow_mod`**, Bernstein–Yang (`divstep`) constant-time modular inverse, Prime Fields $\mathbb{F}_p$ (generic and fixed-modulus specialisations for the curve/PQ/ZK primes), Tower Extension Fields ($\mathbb{F}_{p^2}$, $\mathbb{F}_{p^6}$, $\mathbb{F}_{p^{12}}$), binary fields $\mathbb{F}_{2^m}$ (`GF(2^128)` CLMUL), Number-Theoretic Transforms (Kyber / Dilithium / Goldilocks / BabyBear), primality (Baillie–PSW, safe primes), plus NIST SP 800-90A/B/C CSPRNGs (`CTR_DRBG`, `HMAC_DRBG`, `Hash_DRBG`), `ChaCha20Rng`, entropy sources and health tests, and Python `secrets` parity.
+- **NOTE**: Provides constant-time (`$const_time`) fixed-width multi-precision integers `CtBigUint[LIMBS]`, **Montgomery CIOS** & **Barrett** modular reduction, **Montgomery ladder `pow_mod`**, Bernstein–Yang (`divstep`) constant-time modular inverse, Prime Fields $\mathbb{F}_p$ (generic and fixed-modulus specialisations for the curve/PQ/ZK primes), Tower Extension Fields ($\mathbb{F}_{p^2}$, $\mathbb{F}_{p^6}$, $\mathbb{F}_{p^{12}}$), binary fields $\mathbb{F}_{2^m}$ (`GF(2^128)` CLMUL), Number-Theoretic Transforms (Kyber / Dilithium / Goldilocks / BabyBear), primality (Baillie–PSW, safe primes), plus NIST SP 800-90A/B/C CSPRNGs (`CTR_DRBG`, `HMAC_DRBG`, `Hash_DRBG`), `ChaCha20Rng`, entropy sources and health tests, and Python `secrets` parity.
 - **NOTE (execution model)**: all arithmetic in `::math` is `COMPUTE` (pure local, never blocks, no gate). In `::rng`, generating bytes from a seeded generator is `COMPUTE`; anything that may *wait for entropy* (`from_entropy`, first `OsCsprng` use during early boot, `reseed_from_os`, jitter-entropy collection, `generate_safe_prime` and other long searches) is `ASYNC` and returns `$handle[...]` completing via `$intr` / `$intr_cycle`. The only SYNC-GATE is *constant-time zeroization* of generator state at `$drop` (see [`std-crypto-library.md`](std-crypto-library.md) §2.2). Execution class is stated per API group below.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
@@ -23,53 +23,53 @@
 
 # 1. CONSTANT-TIME BIGINT & MODULAR ARITHMETIC (`$std::crypto::math`)
 
-## 1.1 Fixed-Width `CtBigUint<LIMBS>` & Side-Channel-Free Montgomery Arithmetic
+## 1.1 Fixed-Width `CtBigUint[LIMBS]` & Side-Channel-Free Montgomery Arithmetic
 
 ```vetra
 # 64-bit limb count compile-time constant (e.g., 4=256-bit, 8=512-bit, 32=2048-bit, 64=4096-bit)
-$struct: CtBigUint<const LIMBS: u32> {
+$struct: CtBigUint[const LIMBS: u32] {
     $arr[u64, LIMBS]: limbs_le; # Little-endian u64 limbs
 
     # --- construction / conversion (COMPUTE) ---
-    $fn:"zero"() -> CtBigUint<LIMBS>;
-    $fn:"one"() -> CtBigUint<LIMBS>;
-    $fn:"from_u64"(u64 v) -> CtBigUint<LIMBS>;
-    $fn:"from_be_bytes"(&$buf[u8] be) -> Result[CtBigUint<LIMBS>, MathRngError];     # ERR_MATH_RNG_INVALID_LENGTH when len > LIMBS*8; leading zeros accepted
-    $fn:"from_le_bytes"(&$buf[u8] le) -> Result[CtBigUint<LIMBS>, MathRngError];
-    $fn:"to_be_bytes"(&self) -> $buf[u8];                          # always LIMBS*8 bytes (fixed width, no length leak)
-    $fn:"to_le_bytes"(&self) -> $buf[u8];
-    $fn:"widen"<const N: u32>(&self) -> CtBigUint<N>;              # zero-extend (N >= LIMBS)
-    $fn:"narrow"<const N: u32>(&self) -> Result[CtBigUint<N>, MathRngError];   # fails (public) if high limbs non-zero
+    $fn:"zero"() -> CtBigUint[LIMBS];
+    $fn:"one"() -> CtBigUint[LIMBS];
+    $fn:"from_u64"(u64 v) -> CtBigUint[LIMBS];
+    $fn:"from_be_bytes"(&$buf[u8] be) -> Result[CtBigUint[LIMBS], MathRngError];     # ERR_MATH_RNG_INVALID_LENGTH when len > LIMBS*8; leading zeros accepted
+    $fn:"from_le_bytes"(&$buf[u8] le) -> Result[CtBigUint[LIMBS], MathRngError];
+    $fn:"to_be_bytes"() -> $buf[u8];                          # always LIMBS*8 bytes (fixed width, no length leak)
+    $fn:"to_le_bytes"() -> $buf[u8];
+    $fn:"widen"<const N: u32>() -> CtBigUint[N];              # zero-extend (N >= LIMBS)
+    $fn:"narrow"<const N: u32>() -> Result[CtBigUint[N], MathRngError];   # fails (public) if high limbs non-zero
 
     # --- constant-time predicates (secret inputs allowed) ---
-    $fn:"ct_eq"[$const_time](&self, &Self other) -> bool;
-    $fn:"ct_is_zero"[$const_time](&self) -> bool;
-    $fn:"ct_lt"[$const_time](&self, &Self other) -> bool;
-    $fn:"ct_gt"[$const_time](&self, &Self other) -> bool;
-    $fn:"ct_is_odd"[$const_time](&self) -> bool;
-    $fn:"ct_bit"[$const_time](&self, u32 index) -> u64;            # secret value, public index
+    $fn:"ct_eq"[$const_time](&Self other) -> bool;
+    $fn:"ct_is_zero"[$const_time]() -> bool;
+    $fn:"ct_lt"[$const_time](&Self other) -> bool;
+    $fn:"ct_gt"[$const_time](&Self other) -> bool;
+    $fn:"ct_is_odd"[$const_time]() -> bool;
+    $fn:"ct_bit"[$const_time](u32 index) -> u64;            # secret value, public index
 
     # --- constant-time arithmetic (COMPUTE) ---
     $fn:"ct_cswap"[$const_time](bool swap, &mut Self a, &mut Self b) -> void;
     $fn:"ct_select"[$const_time](bool choice, &Self a, &Self b) -> Self;
-    $fn:"adc"[$const_time](&self, &Self rhs) -> (Self, u64); # (sum, carry)
-    $fn:"sbb"[$const_time](&self, &Self rhs) -> (Self, u64); # (diff, borrow)
-    $fn:"mul_wide"[$const_time](&self, &Self rhs) -> CtBigUint<{LIMBS * 2}>;
-    $fn:"square_wide"[$const_time](&self) -> CtBigUint<{LIMBS * 2}>;      # ~1.5x faster than mul_wide
-    $fn:"reduce_mod_ct"[$const_time](&self, &Self modulus) -> Self;       # a mod m for a secret a and secret odd m (fixed-iteration shift-subtract)
-    $fn:"mul_low"[$const_time](&self, &Self rhs) -> Self;                 # wrapping product mod 2^(64*LIMBS)
-    $fn:"shl_ct"[$const_time](&self, u32 bits) -> Self;                    # public shift count
-    $fn:"shr_ct"[$const_time](&self, u32 bits) -> Self;
+    $fn:"adc"[$const_time](&Self rhs) -> (Self, u64); # (sum, carry)
+    $fn:"sbb"[$const_time](&Self rhs) -> (Self, u64); # (diff, borrow)
+    $fn:"mul_wide"[$const_time](&Self rhs) -> CtBigUint<{LIMBS * 2}>;
+    $fn:"square_wide"[$const_time]() -> CtBigUint<{LIMBS * 2}>;      # ~1.5x faster than mul_wide
+    $fn:"reduce_mod_ct"[$const_time](&Self modulus) -> Self;       # a mod m for a secret a and secret odd m (fixed-iteration shift-subtract)
+    $fn:"mul_low"[$const_time](&Self rhs) -> Self;                 # wrapping product mod 2^(64*LIMBS)
+    $fn:"shl_ct"[$const_time](u32 bits) -> Self;                    # public shift count
+    $fn:"shr_ct"[$const_time](u32 bits) -> Self;
     $fn:"barrett_reduce"[$const_time](&CtBigUint<{LIMBS * 2}> wide, &Self modulus, &Self mu) -> Self;
-    $fn:"montgomery_mul"[$const_time](&self, &Self rhs, &Self modulus, u64 n0_inv) -> Self;
-    $fn:"pow_mod_ladder"[$const_time](&self, &Self exp, &Self modulus) -> Self; # Always runs full bit-loop
-    $fn:"inv_mod_divstep"[$const_time](&self, &Self modulus) -> Option[Self];     # Bernstein-Yang
+    $fn:"montgomery_mul"[$const_time](&Self rhs, &Self modulus, u64 n0_inv) -> Self;
+    $fn:"pow_mod_ladder"[$const_time](&Self exp, &Self modulus) -> Self; # Always runs full bit-loop
+    $fn:"inv_mod_divstep"[$const_time](&Self modulus) -> Option[Self];     # Bernstein-Yang
 
     # --- variable-time helpers (PUBLIC inputs only; lint $lint_secret_eq-style taint rejects secret arguments) ---
-    $fn:"bits_vartime"(&self) -> u32;
-    $fn:"cmp_vartime"(&self, &Self other) -> i8;
-    $fn:"div_rem_vartime"(&self, &Self divisor) -> Result[(Self, Self), MathRngError];   # Knuth D; ERR_MATH_RNG_DIVIDE_BY_ZERO
-    $fn:"gcd_vartime"(&self, &Self other) -> Self;                          # binary GCD
+    $fn:"bits_vartime"() -> u32;
+    $fn:"cmp_vartime"(&Self other) -> i8;
+    $fn:"div_rem_vartime"(&Self divisor) -> Result[(Self, Self), MathRngError];   # Knuth D; ERR_MATH_RNG_DIVIDE_BY_ZERO
+    $fn:"gcd_vartime"(&Self other) -> Self;                          # binary GCD
     $fn:"random_below"(&Self bound, &mut $dyn CryptoRngCore rng) -> Result[Self, MathRngError];   # rejection sampling on top-bit mask; ERR_MATH_RNG_BOUND_ZERO
 }
 ```
@@ -82,32 +82,32 @@ Fixed-width contract: limb arrays never shrink (the value `1` in a 2048-bit inte
 
 ```vetra
 # Precomputed Montgomery context: n0_inv = -m^-1 mod 2^64, R^2 mod m, so callers need not pass n0_inv manually
-$class: "ModCtx<const LIMBS: u32>" {
-    $field: CtBigUint<LIMBS> modulus;
-    $field: CtBigUint<LIMBS> r2;          # R^2 mod m, R = 2^(64*LIMBS)
-    $field: CtBigUint<LIMBS> one_mont;    # R mod m
+$class: "ModCtx[const LIMBS: u32]" {
+    $field: CtBigUint[LIMBS] modulus;
+    $field: CtBigUint[LIMBS] r2;          # R^2 mod m, R = 2^(64*LIMBS)
+    $field: CtBigUint[LIMBS] one_mont;    # R mod m
     $field: u64 n0_inv;
 
-    $fn:"new"(CtBigUint<LIMBS> modulus) -> Result[ModCtx<LIMBS>, MathRngError];                 # ERR_MATH_RNG_EVEN_MODULUS; public modulus, variable-time precompute
-    $fn:"new_secret"(&Zeroizing[CtBigUint<LIMBS>] modulus) -> Result[ModCtx<LIMBS>, MathRngError]; # secret modulus (RSA p, q): precompute is constant-time (Newton iteration on n0, R^2 by 2*64*L doublings)
-    $fn:"to_mont"[$const_time](&self, &CtBigUint<LIMBS> x) -> CtBigUint<LIMBS>;
-    $fn:"from_mont"[$const_time](&self, &CtBigUint<LIMBS> x) -> CtBigUint<LIMBS>;
-    $fn:"add"[$const_time](&self, &CtBigUint<LIMBS> a, &CtBigUint<LIMBS> b) -> CtBigUint<LIMBS>;
-    $fn:"sub"[$const_time](&self, &CtBigUint<LIMBS> a, &CtBigUint<LIMBS> b) -> CtBigUint<LIMBS>;
-    $fn:"neg"[$const_time](&self, &CtBigUint<LIMBS> a) -> CtBigUint<LIMBS>;
-    $fn:"mul"[$const_time](&self, &CtBigUint<LIMBS> a, &CtBigUint<LIMBS> b) -> CtBigUint<LIMBS>;
-    $fn:"square"[$const_time](&self, &CtBigUint<LIMBS> a) -> CtBigUint<LIMBS>;
-    $fn:"pow"[$const_time](&self, &CtBigUint<LIMBS> base, &CtBigUint<LIMBS> exp) -> CtBigUint<LIMBS>;
-    $fn:"pow_window"[$const_time](&self, &CtBigUint<LIMBS> base, &CtBigUint<LIMBS> exp, u8 window <- 4u8) -> CtBigUint<LIMBS>;   # fixed 2^w table, scatter/gather full-table scan (cache-timing safe)
-    $fn:"inv"[$const_time](&self, &CtBigUint<LIMBS> a) -> Option[CtBigUint<LIMBS>];               # divstep (any odd modulus); Fermat for prime moduli via inv_prime
-    $fn:"inv_prime"[$const_time](&self, &CtBigUint<LIMBS> a) -> CtBigUint<LIMBS>;                # a^(m-2): modulus must be prime (public contract)
+    $fn:"new"(CtBigUint[LIMBS] modulus) -> Result[ModCtx[LIMBS], MathRngError];                 # ERR_MATH_RNG_EVEN_MODULUS; public modulus, variable-time precompute
+    $fn:"new_secret"(&Zeroizing[CtBigUint[LIMBS]] modulus) -> Result[ModCtx[LIMBS], MathRngError]; # secret modulus (RSA p, q): precompute is constant-time (Newton iteration on n0, R^2 by 2*64*L doublings)
+    $fn:"to_mont"[$const_time](&CtBigUint[LIMBS] x) -> CtBigUint[LIMBS];
+    $fn:"from_mont"[$const_time](&CtBigUint[LIMBS] x) -> CtBigUint[LIMBS];
+    $fn:"add"[$const_time](&CtBigUint[LIMBS] a, &CtBigUint[LIMBS] b) -> CtBigUint[LIMBS];
+    $fn:"sub"[$const_time](&CtBigUint[LIMBS] a, &CtBigUint[LIMBS] b) -> CtBigUint[LIMBS];
+    $fn:"neg"[$const_time](&CtBigUint[LIMBS] a) -> CtBigUint[LIMBS];
+    $fn:"mul"[$const_time](&CtBigUint[LIMBS] a, &CtBigUint[LIMBS] b) -> CtBigUint[LIMBS];
+    $fn:"square"[$const_time](&CtBigUint[LIMBS] a) -> CtBigUint[LIMBS];
+    $fn:"pow"[$const_time](&CtBigUint[LIMBS] base, &CtBigUint[LIMBS] exp) -> CtBigUint[LIMBS];
+    $fn:"pow_window"[$const_time](&CtBigUint[LIMBS] base, &CtBigUint[LIMBS] exp, u8 window <- 4u8) -> CtBigUint[LIMBS];   # fixed 2^w table, scatter/gather full-table scan (cache-timing safe)
+    $fn:"inv"[$const_time](&CtBigUint[LIMBS] a) -> Option[CtBigUint[LIMBS]];               # divstep (any odd modulus); Fermat for prime moduli via inv_prime
+    $fn:"inv_prime"[$const_time](&CtBigUint[LIMBS] a) -> CtBigUint[LIMBS];                # a^(m-2): modulus must be prime (public contract)
 }
 
 # Barrett context for even or special moduli (and for reduction where R-conversions cost more than they save)
-$class: "BarrettCtx<const LIMBS: u32>" {
-    $fn:"new"(CtBigUint<LIMBS> modulus) -> Result[BarrettCtx<LIMBS>, MathRngError];             # mu = floor(2^(128*LIMBS) / m)
-    $fn:"reduce"[$const_time](&self, &CtBigUint<{LIMBS * 2}> wide) -> CtBigUint<LIMBS>;          # at most two conditional subtractions
-    $fn:"mul"[$const_time](&self, &CtBigUint<LIMBS> a, &CtBigUint<LIMBS> b) -> CtBigUint<LIMBS>;
+$class: "BarrettCtx[const LIMBS: u32]" {
+    $fn:"new"(CtBigUint[LIMBS] modulus) -> Result[BarrettCtx[LIMBS], MathRngError];             # mu = floor(2^(128*LIMBS) / m)
+    $fn:"reduce"[$const_time](&CtBigUint<{LIMBS * 2}> wide) -> CtBigUint[LIMBS];          # at most two conditional subtractions
+    $fn:"mul"[$const_time](&CtBigUint[LIMBS] a, &CtBigUint[LIMBS] b) -> CtBigUint[LIMBS];
 }
 ```
 
@@ -128,11 +128,11 @@ Montgomery CIOS (Coarsely Integrated Operand Scanning): per limb `i`, accumulate
 
 ```vetra
 $class: "CtBigUintText" {
-    $static $fn:"from_hex"(string hex) -> Result[CtBigUint<8>, MathRngError];   # variable-time parse: public input only
-    $static $fn:"to_hex"[$const_time](&CtBigUint<8> v) -> Zeroizing[string];
-    $static $fn:"shl_ct"[$const_time](&CtBigUint<8> v, u32 bits) -> CtBigUint<8>;
-    $static $fn:"shr_ct"[$const_time](&CtBigUint<8> v, u32 bits) -> CtBigUint<8>;
-    $static $fn:"from_decimal"(string s) -> Result[CtBigUint<8>, MathRngError]; # public input only; ERR_MATH_RNG_NON_CANONICAL on bad digit
+    $static $fn:"from_hex"(string hex) -> Result[CtBigUint[8], MathRngError];   # variable-time parse: public input only
+    $static $fn:"to_hex"[$const_time](&CtBigUint[8] v) -> Zeroizing[string];
+    $static $fn:"shl_ct"[$const_time](&CtBigUint[8] v, u32 bits) -> CtBigUint[8];
+    $static $fn:"shr_ct"[$const_time](&CtBigUint[8] v, u32 bits) -> CtBigUint[8];
+    $static $fn:"from_decimal"(string s) -> Result[CtBigUint[8], MathRngError]; # public input only; ERR_MATH_RNG_NON_CANONICAL on bad digit
 }
 ```
 
@@ -141,18 +141,18 @@ $class: "CtBigUintText" {
 ```vetra
 at $env:$path::$default <- "std.crypto.math" get { "CtBigUint", "ModCtx", "PrimeGen" }
 
-$fn:"rsa_crt_decrypt"(&CtBigUint<16> c, &Zeroizing[CtBigUint<16>] p, &Zeroizing[CtBigUint<16>] q,
-                      &Zeroizing[CtBigUint<16>] dp, &Zeroizing[CtBigUint<16>] dq, &Zeroizing[CtBigUint<16>] qinv)
-    -> Result[CtBigUint<32>, MathRngError] {
-    $var: ModCtx<16> cp <- ModCtx::new_secret(p)?;
-    $var: ModCtx<16> cq <- ModCtx::new_secret(q)?;
-    $var: CtBigUint<16> c_p <- cp.to_mont(&c.reduce_mod_ct(p.borrow()));
-    $var: CtBigUint<16> c_q <- cq.to_mont(&c.reduce_mod_ct(q.borrow()));
-    $var: CtBigUint<16> m_p <- cp.from_mont(&cp.pow(&c_p, dp.borrow()));
-    $var: CtBigUint<16> m_q <- cq.from_mont(&cq.pow(&c_q, dq.borrow()));
+$fn:"rsa_crt_decrypt"(&CtBigUint[16] c, &Zeroizing[CtBigUint[16]] p, &Zeroizing[CtBigUint[16]] q,
+                      &Zeroizing[CtBigUint[16]] dp, &Zeroizing[CtBigUint[16]] dq, &Zeroizing[CtBigUint[16]] qinv)
+    -> Result[CtBigUint[32], MathRngError] {
+    $var: ModCtx[16] cp <- ModCtx::new_secret(p)?;
+    $var: ModCtx[16] cq <- ModCtx::new_secret(q)?;
+    $var: CtBigUint[16] c_p <- cp.to_mont(&c.reduce_mod_ct(p.borrow()));
+    $var: CtBigUint[16] c_q <- cq.to_mont(&c.reduce_mod_ct(q.borrow()));
+    $var: CtBigUint[16] m_p <- cp.from_mont(&cp.pow(&c_p, dp.borrow()));
+    $var: CtBigUint[16] m_q <- cq.from_mont(&cq.pow(&c_q, dq.borrow()));
     # Garner: h = qinv * (m_p - m_q) mod p ; m = m_q + h * q
-    $var: CtBigUint<16> diff <- cp.sub(&m_p, &m_q.reduce_mod_ct(p.borrow()));
-    $var: CtBigUint<16> h <- cp.from_mont(&cp.mul(&cp.to_mont(&diff), &cp.to_mont(qinv.borrow())));
+    $var: CtBigUint[16] diff <- cp.sub(&m_p, &m_q.reduce_mod_ct(p.borrow()));
+    $var: CtBigUint[16] h <- cp.from_mont(&cp.mul(&cp.to_mont(&diff), &cp.to_mont(qinv.borrow())));
     $ret Ok(m_q.widen::<32>().adc(&h.mul_wide(q.borrow())).0);
 }
 ```
@@ -164,25 +164,25 @@ $fn:"rsa_crt_decrypt"(&CtBigUint<16> c, &Zeroizing[CtBigUint<16>] p, &Zeroizing[
 ## 2.1 `PrimeField`
 
 ```vetra
-$struct: PrimeField<const MOD_HEX: string> {
-    CtBigUint<8> mont_rep;
-    $fn:"from_u64"(u64 v) -> PrimeField<MOD_HEX>;
-    $fn:"from_be_bytes_reduced"(&$buf[u8] be) -> PrimeField<MOD_HEX>;           # wide reduction (e.g. 64 bytes -> field): hash-to-scalar
-    $fn:"from_be_bytes_canonical"(&$buf[u8] be) -> Result[PrimeField<MOD_HEX>, MathRngError];   # ERR_MATH_RNG_NON_CANONICAL when >= p
-    $fn:"to_be_bytes"(&self) -> $buf[u8];
-    $fn:"add"[$const_time](&self, &Self rhs) -> Self;
-    $fn:"sub"[$const_time](&self, &Self rhs) -> Self;
-    $fn:"neg"[$const_time](&self) -> Self;
-    $fn:"mul"[$const_time](&self, &Self rhs) -> Self;
-    $fn:"square"[$const_time](&self) -> Self;
-    $fn:"double"[$const_time](&self) -> Self;
-    $fn:"inv"[$const_time](&self) -> Option[Self];
-    $fn:"pow"[$const_time](&self, &CtBigUint<8> e) -> Self;
-    $fn:"ct_eq"[$const_time](&self, &Self o) -> bool;
-    $fn:"is_zero"[$const_time](&self) -> bool;
-    $fn:"sqrt_tonelli_shanks"(&self) -> Option[Self];          # variable-time: public inputs only
-    $fn:"sqrt_ct"[$const_time](&self) -> Option[Self];         # constant-time: p = 3 mod 4 (a^((p+1)/4)) or p = 5 mod 8 (Atkin); Tonelli-Shanks with fixed 2-adicity loop otherwise
-    $fn:"legendre_symbol"[$const_time](&self) -> i8; # +1, -1, 0
+$struct: PrimeField[const MOD_HEX: string] {
+    CtBigUint[8] mont_rep;
+    $fn:"from_u64"(u64 v) -> PrimeField[MOD_HEX];
+    $fn:"from_be_bytes_reduced"(&$buf[u8] be) -> PrimeField[MOD_HEX];           # wide reduction (e.g. 64 bytes -> field): hash-to-scalar
+    $fn:"from_be_bytes_canonical"(&$buf[u8] be) -> Result[PrimeField[MOD_HEX], MathRngError];   # ERR_MATH_RNG_NON_CANONICAL when >= p
+    $fn:"to_be_bytes"() -> $buf[u8];
+    $fn:"add"[$const_time](&Self rhs) -> Self;
+    $fn:"sub"[$const_time](&Self rhs) -> Self;
+    $fn:"neg"[$const_time]() -> Self;
+    $fn:"mul"[$const_time](&Self rhs) -> Self;
+    $fn:"square"[$const_time]() -> Self;
+    $fn:"double"[$const_time]() -> Self;
+    $fn:"inv"[$const_time]() -> Option[Self];
+    $fn:"pow"[$const_time](&CtBigUint[8] e) -> Self;
+    $fn:"ct_eq"[$const_time](&Self o) -> bool;
+    $fn:"is_zero"[$const_time]() -> bool;
+    $fn:"sqrt_tonelli_shanks"() -> Option[Self];          # variable-time: public inputs only
+    $fn:"sqrt_ct"[$const_time]() -> Option[Self];         # constant-time: p = 3 mod 4 (a^((p+1)/4)) or p = 5 mod 8 (Atkin); Tonelli-Shanks with fixed 2-adicity loop otherwise
+    $fn:"legendre_symbol"[$const_time]() -> i8; # +1, -1, 0
     $fn:"random"(&mut $dyn CryptoRngCore rng) -> Self;         # uniform: rejection sampling or 64 extra bits then reduce (bias < 2^-64)
 }
 ```
@@ -216,18 +216,18 @@ Each named field provides the `PrimeField` API plus `MODULUS`, `TWO_ADICITY`, `R
 
 ```vetra
 # Towering extensions for BLS12-381 & BN254 bilinear pairings
-$struct: Fp2  { $arr[CtBigUint<6>, 2]: c;  $fn:"mul"[$const_time](&self, &Fp2 rhs) -> Fp2;
-                $fn:"square"[$const_time](&self) -> Fp2;  $fn:"inv"[$const_time](&self) -> Option[Fp2];
-                $fn:"conjugate"[$const_time](&self) -> Fp2;  $fn:"mul_by_nonresidue"[$const_time](&self) -> Fp2;   # u^2 = -1, xi = 1 + u (BLS12-381)
-                $fn:"frobenius_map"[$const_time](&self, u8 power) -> Fp2; }
-$struct: Fp6  { $arr[Fp2, 3]: c;           $fn:"mul"[$const_time](&self, &Fp6 rhs) -> Fp6;        # v^3 = xi
-                $fn:"mul_by_01"[$const_time](&self, &Fp2 c0, &Fp2 c1) -> Fp6;                     # sparse mul in the Miller loop
-                $fn:"inv"[$const_time](&self) -> Option[Fp6]; }
-$struct: Fp12 { $arr[Fp6, 2]: c;           $fn:"cyclotomic_exp"[$const_time](&self, &$buf[u8] scalar) -> Fp12;   # w^2 = v
-                $fn:"cyclotomic_square"[$const_time](&self) -> Fp12;
-                $fn:"mul_by_014"[$const_time](&self, &Fp2 c0, &Fp2 c1, &Fp2 c4) -> Fp12;
-                $fn:"frobenius_map"[$const_time](&self, u8 power) -> Fp12;
-                $fn:"final_exponentiation"[$const_time](&self) -> Fp12; }          # (p^12 - 1)/r: easy part + hard part (x-chain)
+$struct: Fp2  { $arr[CtBigUint[6], 2]: c;  $fn:"mul"[$const_time](&Fp2 rhs) -> Fp2;
+                $fn:"square"[$const_time]() -> Fp2;  $fn:"inv"[$const_time]() -> Option[Fp2];
+                $fn:"conjugate"[$const_time]() -> Fp2;  $fn:"mul_by_nonresidue"[$const_time]() -> Fp2;   # u^2 = -1, xi = 1 + u (BLS12-381)
+                $fn:"frobenius_map"[$const_time](u8 power) -> Fp2; }
+$struct: Fp6  { $arr[Fp2, 3]: c;           $fn:"mul"[$const_time](&Fp6 rhs) -> Fp6;        # v^3 = xi
+                $fn:"mul_by_01"[$const_time](&Fp2 c0, &Fp2 c1) -> Fp6;                     # sparse mul in the Miller loop
+                $fn:"inv"[$const_time]() -> Option[Fp6]; }
+$struct: Fp12 { $arr[Fp6, 2]: c;           $fn:"cyclotomic_exp"[$const_time](&$buf[u8] scalar) -> Fp12;   # w^2 = v
+                $fn:"cyclotomic_square"[$const_time]() -> Fp12;
+                $fn:"mul_by_014"[$const_time](&Fp2 c0, &Fp2 c1, &Fp2 c4) -> Fp12;
+                $fn:"frobenius_map"[$const_time](u8 power) -> Fp12;
+                $fn:"final_exponentiation"[$const_time]() -> Fp12; }          # (p^12 - 1)/r: easy part + hard part (x-chain)
 ```
 
 `Fp2`/`Fp6`/`Fp12` are COMPUTE and `Send + Sync`. BN254 uses `xi = 9 + u`; BLS12-381 uses `xi = 1 + u`; `mul_by_nonresidue` dispatches on the curve selected at the type level.
@@ -263,11 +263,11 @@ $fn:"hash_to_field_xof"[F](&$buf[u8] msg, &$buf[u8] dst, u8 count, XofAlgorithm 
 $class: "NttPlan" {
     # Fast O(N log N) Number-Theoretic Transform over friendly prime Z_q (Kyber 3329, Dilithium 8380417, Goldilocks)
     $fn:"new"(u32 degree_pow2, u64 prime_q, u64 primitive_root) -> Result[NttPlan, MathRngError];   # ERR_MATH_RNG_BAD_NTT_PARAMS
-    $fn:"forward_ntt"(&self, &mut $list<u64> coeffs) -> void;          # Cooley-Tukey, bit-reversed output (no explicit permutation)
-    $fn:"inverse_ntt"(&self, &mut $list<u64> evals) -> void;           # Gentleman-Sande, scaled by N^-1
-    $fn:"pointwise_poly_mul"(&self, &$list<u64> a_hat, &$list<u64> b_hat) -> $list<u64>;
-    $fn:"negacyclic_mul"(&self, &$list<u64> a, &$list<u64> b) -> $list<u64>;   # mod x^N + 1 via psi-twisted NTT (Kyber/Dilithium rings)
-    $fn:"forward_ntt_batch"(&self, &mut $list<$list<u64>> polys) -> $handle[$void];   # ASYNC: >= 64 polynomials are split across $routine workers / SIMD lanes (AVX2: 16 u16 lanes for q=3329)
+    $fn:"forward_ntt"(&mut $list[u64] coeffs) -> void;          # Cooley-Tukey, bit-reversed output (no explicit permutation)
+    $fn:"inverse_ntt"(&mut $list[u64] evals) -> void;           # Gentleman-Sande, scaled by N^-1
+    $fn:"pointwise_poly_mul"(&$list[u64] a_hat, &$list[u64] b_hat) -> $list[u64];
+    $fn:"negacyclic_mul"(&$list[u64] a, &$list[u64] b) -> $list[u64];   # mod x^N + 1 via psi-twisted NTT (Kyber/Dilithium rings)
+    $fn:"forward_ntt_batch"(&mut $list[$list[u64]] polys) -> $handle[$void];   # ASYNC: >= 64 polynomials are split across $routine workers / SIMD lanes (AVX2: 16 u16 lanes for q=3329)
 }
 ```
 
@@ -277,17 +277,17 @@ Normative parameters: Kyber `N=256, q=3329`, root of unity `ζ = 17` of order 25
 
 ```vetra
 $class: "PrimeGen" {
-    $fn:"is_probable_prime_bpsw"(&CtBigUint<16> n) -> bool; # Baillie-PSW (Miller-Rabin base 2 + strong Lucas); no known counterexample
-    $fn:"is_probable_prime_mr"(&CtBigUint<16> n, u32 rounds, &mut $dyn CryptoRngCore rng) -> bool;   # random bases; error <= 4^-rounds; FIPS 186-5 Table B.1 (e.g. 4 rounds for 2048-bit with p,q generation)
-    $fn:"generate_prime"(u32 bit_length, &mut $dyn CryptoRngCore rng) -> $handle[Result[CtBigUint<16>, MathRngError]];   # ASYNC: trial division by primes < 2^16 then MR; sieved incremental search
-    $fn:"generate_safe_prime"(u32 bit_length, &mut OsCsprng rng) -> $handle[Result[CtBigUint<32>, MathRngError]];   # ASYNC: p = 2q+1 both prime
-    $fn:"generate_rsa_prime"(u32 bit_length, &CtBigUint<16> e, &mut $dyn CryptoRngCore rng) -> $handle[Result[CtBigUint<16>, MathRngError]];   # FIPS 186-5 B.9: gcd(p-1, e) = 1, p >= sqrt(2)*2^(n/2-1)
-    $fn:"next_prime"(&CtBigUint<16> start) -> CtBigUint<16>;
-    $fn:"gcd_ct"[$const_time](&CtBigUint<16> a, &CtBigUint<16> b) -> CtBigUint<16>;
-    $fn:"lcm"(&CtBigUint<16> a, &CtBigUint<16> b) -> CtBigUint<32>;
-    $fn:"mod_exp_crt"[$const_time](&CtBigUint<16> base, &CtBigUint<16> dp, &CtBigUint<16> dq, &CtBigUint<16> p, &CtBigUint<16> q, &CtBigUint<16> qinv) -> Result[CtBigUint<32>, MathRngError]; # Garner CRT + fault verify
-    $fn:"jacobi_symbol"(&CtBigUint<16> a, &CtBigUint<16> n) -> i8;
-    $fn:"is_prime_provable_ecpp"(&CtBigUint<16> n) -> $handle[Option[bool]];   # ASYNC: optional ECPP certificate for n < 2^2048 (public numbers)
+    $fn:"is_probable_prime_bpsw"(&CtBigUint[16] n) -> bool; # Baillie-PSW (Miller-Rabin base 2 + strong Lucas); no known counterexample
+    $fn:"is_probable_prime_mr"(&CtBigUint[16] n, u32 rounds, &mut $dyn CryptoRngCore rng) -> bool;   # random bases; error <= 4^-rounds; FIPS 186-5 Table B.1 (e.g. 4 rounds for 2048-bit with p,q generation)
+    $fn:"generate_prime"(u32 bit_length, &mut $dyn CryptoRngCore rng) -> $handle[Result[CtBigUint[16], MathRngError]];   # ASYNC: trial division by primes < 2^16 then MR; sieved incremental search
+    $fn:"generate_safe_prime"(u32 bit_length, &mut OsCsprng rng) -> $handle[Result[CtBigUint[32], MathRngError]];   # ASYNC: p = 2q+1 both prime
+    $fn:"generate_rsa_prime"(u32 bit_length, &CtBigUint[16] e, &mut $dyn CryptoRngCore rng) -> $handle[Result[CtBigUint[16], MathRngError]];   # FIPS 186-5 B.9: gcd(p-1, e) = 1, p >= sqrt(2)*2^(n/2-1)
+    $fn:"next_prime"(&CtBigUint[16] start) -> CtBigUint[16];
+    $fn:"gcd_ct"[$const_time](&CtBigUint[16] a, &CtBigUint[16] b) -> CtBigUint[16];
+    $fn:"lcm"(&CtBigUint[16] a, &CtBigUint[16] b) -> CtBigUint[32];
+    $fn:"mod_exp_crt"[$const_time](&CtBigUint[16] base, &CtBigUint[16] dp, &CtBigUint[16] dq, &CtBigUint[16] p, &CtBigUint[16] q, &CtBigUint[16] qinv) -> Result[CtBigUint[32], MathRngError]; # Garner CRT + fault verify
+    $fn:"jacobi_symbol"(&CtBigUint[16] a, &CtBigUint[16] n) -> i8;
+    $fn:"is_prime_provable_ecpp"(&CtBigUint[16] n) -> $handle[Option[bool]];   # ASYNC: optional ECPP certificate for n < 2^2048 (public numbers)
 }
 ```
 
@@ -323,10 +323,10 @@ Execution class: COMPUTE after OS-pool seeding (early boot: first call uses the 
 ```vetra
 # Rust rand_core::{RngCore, CryptoRng, SeedableRng, TryRngCore} / C++ UniformRandomBitGenerator
 $trait: CryptoRngCore {
-    $fn:"fill_bytes"(&mut self, &mut $buf[u8] dest) -> void;
-    $fn:"try_fill_bytes"(&mut self, &mut $buf[u8] dest) -> Result[$void, MathRngError];
-    $fn:"next_u32"(&mut self) -> u32;
-    $fn:"next_u64"(&mut self) -> u64;
+    $fn:"fill_bytes"(&mut $buf[u8] dest) -> void;
+    $fn:"try_fill_bytes"(&mut $buf[u8] dest) -> Result[$void, MathRngError];
+    $fn:"next_u32"() -> u32;
+    $fn:"next_u64"() -> u64;
 }
 $trait: SeedableRng { $fn:"from_seed"(&$buf[u8] seed) -> Self; $fn:"seed_from_u64"(u64 s) -> Self; }   # seed_from_u64 is for tests (not CryptoRngCore-safe)
 ```
@@ -339,13 +339,13 @@ Marker rule: only generators certified for secret generation implement `CryptoRn
 $class: "OsCsprng" {
     # Combines kernel CSPRNG (getrandom / BCryptGenRandom) + hardware RDSEED/RNDR
     $static $fn:"default"() -> OsCsprng;                                       # zero-sized handle
-    $fn:"fill_bytes"(&mut self, &mut $buf[u8] dest) -> Result[$void, MathRngError];       # COMPUTE after seeding; ERR_MATH_RNG_ENTROPY_UNAVAILABLE if the pool is not yet initialised
-    $fn:"fill_bytes_async"(&mut self, &mut $buf[u8] dest) -> $handle[Result[$void, MathRngError]];   # ASYNC: waits (yielding) until the kernel pool is initialised
-    $fn:"next_u64"(&mut self) -> u64;
-    $fn:"uniform_range_u64"(&mut self, u64 low_inc, u64 high_exc) -> u64; # Lemire rejection (zero modulo bias)
-    $fn:"uniform_range_u64_checked"(&mut self, u64 low_inc, u64 high_exc) -> Result[u64, MathRngError];
-    $fn:"shuffle<T>"(&mut self, &mut $list<T> items) -> void;              # Fisher-Yates CSPRNG
-    $fn:"fill_nonzero"(&mut self, &mut $buf[u8] dest) -> Result[$void, MathRngError];     # PKCS#1 v1.5 padding string PS (no zero bytes)
+    $fn:"fill_bytes"(&mut $buf[u8] dest) -> Result[$void, MathRngError];       # COMPUTE after seeding; ERR_MATH_RNG_ENTROPY_UNAVAILABLE if the pool is not yet initialised
+    $fn:"fill_bytes_async"(&mut $buf[u8] dest) -> $handle[Result[$void, MathRngError]];   # ASYNC: waits (yielding) until the kernel pool is initialised
+    $fn:"next_u64"() -> u64;
+    $fn:"uniform_range_u64"(u64 low_inc, u64 high_exc) -> u64; # Lemire rejection (zero modulo bias)
+    $fn:"uniform_range_u64_checked"(u64 low_inc, u64 high_exc) -> Result[u64, MathRngError];
+    $fn:"shuffle"[T](&mut $list[T] items) -> void;              # Fisher-Yates CSPRNG
+    $fn:"fill_nonzero"(&mut $buf[u8] dest) -> Result[$void, MathRngError];     # PKCS#1 v1.5 padding string PS (no zero bytes)
 }
 ```
 
@@ -358,24 +358,24 @@ $class: "CtrDrbgAes256" {
     # NIST SP 800-90A AES-256-CTR DRBG with derivation function & mandatory reseed tracking
     $static $fn:"from_entropy"(bool prediction_resistance) -> $handle[Result[CtrDrbgAes256, MathRngError]];   # ASYNC: instantiate draws 256 bits entropy + 128-bit nonce (df)
     $static $fn:"from_entropy_kat"(&$buf[u8] entropy, &$buf[u8] nonce, &$buf[u8] personalization) -> Result[CtrDrbgAes256, MathRngError];   # KAT instantiate (test-only, $cap_crypto_kat; PENDING R2-F3-04)
-    $fn:"reseed"(&mut self, &$buf[u8] additional_input) -> $handle[Result[$void, MathRngError]];     # ASYNC: new entropy from OsCsprng
-    $fn:"generate"(&mut self, &mut $buf[u8] out, &$buf[u8] add_input) -> Result[$void, MathRngError];    # COMPUTE; <= 65536 bytes per call
-    $fn:"uninstantiate"(self) -> void;                                                              # SYNC-GATE zeroization of (Key, V)
+    $fn:"reseed"(&$buf[u8] additional_input) -> $handle[Result[$void, MathRngError]];     # ASYNC: new entropy from OsCsprng
+    $fn:"generate"(&mut $buf[u8] out, &$buf[u8] add_input) -> Result[$void, MathRngError];    # COMPUTE; <= 65536 bytes per call
+    $fn:"uninstantiate"() -> void;                                                              # SYNC-GATE zeroization of (Key, V)
 }
 
 $class: "HmacDrbgSha512" {
     # Used for RFC 6979 deterministic ECDSA nonces & FIPS 140-3 DRBG
     $fn:"new"(&$buf[u8] entropy, &$buf[u8] personalization) -> HmacDrbgSha512;
-    $fn:"fill_bytes"(&mut self, &mut $buf[u8] out) -> void;
-    $fn:"reseed"(&mut self, &$buf[u8] entropy, &$buf[u8] additional_input) -> void;
+    $fn:"fill_bytes"(&mut $buf[u8] out) -> void;
+    $fn:"reseed"(&$buf[u8] entropy, &$buf[u8] additional_input) -> void;
 }
 
 $class: "HashDrbgSha512" {                      # SP 800-90A Hash_DRBG, seedlen 888 bits; for completeness of the 90A trio
     $fn:"new"(&$buf[u8] entropy, &$buf[u8] nonce, &$buf[u8] personalization) -> HashDrbgSha512;
-    $fn:"generate"(&mut self, &mut $buf[u8] out, &$buf[u8] add_input) -> Result[$void, MathRngError];
+    $fn:"generate"(&mut $buf[u8] out, &$buf[u8] add_input) -> Result[$void, MathRngError];
 }
 
-$fn:"rfc6979_nonce"(HashAlgorithm h, &Zeroizing[$buf[u8]] priv_key, &$buf[u8] msg_hash, &CtBigUint<8> order_q, &$buf[u8] extra_entropy) -> Zeroizing[CtBigUint<8>];   # deterministic ECDSA k (and k' for hedged variants)
+$fn:"rfc6979_nonce"(HashAlgorithm h, &Zeroizing[$buf[u8]] priv_key, &$buf[u8] msg_hash, &CtBigUint[8] order_q, &$buf[u8] extra_entropy) -> Zeroizing[CtBigUint[8]];   # deterministic ECDSA k (and k' for hedged variants)
 ```
 
 | DRBG | Security strength | Max bytes/request | Reseed interval | State |
@@ -390,20 +390,20 @@ $fn:"rfc6979_nonce"(HashAlgorithm h, &Zeroizing[$buf[u8]] priv_key, &$buf[u8] ms
 $class: "ChaCha20Rng" {
     $static $fn:"from_seed"(&$buf[u8, 32] seed) -> ChaCha20Rng;
     $static $fn:"from_os_entropy"() -> $handle[Result[ChaCha20Rng, MathRngError]];     # ASYNC (entropy wait)
-    $fn:"fill_bytes"(&mut self, &mut $buf[u8] out) -> void;
-    $fn:"set_stream"(&mut self, u64 stream_id) -> void;                                # 64-bit stream selector (rand_chacha parity)
-    $fn:"set_word_pos"(&mut self, u128 pos) -> void;                                   # seek: random access into the keystream
-    $fn:"get_word_pos"(&self) -> u128;
+    $fn:"fill_bytes"(&mut $buf[u8] out) -> void;
+    $fn:"set_stream"(u64 stream_id) -> void;                                # 64-bit stream selector (rand_chacha parity)
+    $fn:"set_word_pos"(u128 pos) -> void;                                   # seek: random access into the keystream
+    $fn:"get_word_pos"() -> u128;
 }
-$class: "ChaCha12Rng" { $static $fn:"from_seed"(&$buf[u8, 32] seed) -> ChaCha12Rng; $fn:"fill_bytes"(&mut self, &mut $buf[u8] out) -> void; }   # reduced rounds: simulation-grade, not for secrets
-$class: "ChaCha8Rng"  { $static $fn:"from_seed"(&$buf[u8, 32] seed) -> ChaCha8Rng;  $fn:"fill_bytes"(&mut self, &mut $buf[u8] out) -> void; }
+$class: "ChaCha12Rng" { $static $fn:"from_seed"(&$buf[u8, 32] seed) -> ChaCha12Rng; $fn:"fill_bytes"(&mut $buf[u8] out) -> void; }   # reduced rounds: simulation-grade, not for secrets
+$class: "ChaCha8Rng"  { $static $fn:"from_seed"(&$buf[u8, 32] seed) -> ChaCha8Rng;  $fn:"fill_bytes"(&mut $buf[u8] out) -> void; }
 
 # Marker: only types certified for secret generation implement CryptoRngCore (ChaCha20Rng does only via ReseedingCsprng)
 $class: "ReseedingCsprng" {
     # rand::rngs::ReseedingRng analogue: wraps any CryptoRngCore core and reseeds from OsCsprng every `threshold` bytes
     $fn:"new"(ChaCha20Rng core, u64 threshold_bytes) -> ReseedingCsprng;
-    $fn:"fill_bytes"(&mut self, &mut $buf[u8] dest) -> void;
-    $fn:"force_reseed"(&mut self) -> Result[$void, MathRngError];
+    $fn:"fill_bytes"(&mut $buf[u8] dest) -> void;
+    $fn:"force_reseed"() -> Result[$void, MathRngError];
 }
 ```
 
@@ -412,23 +412,23 @@ Fast-key-erasure: `ChaCha20Rng` follows Bernstein's design: after each 64 B bloc
 ## 4.5 Entropy sources, conditioning & NIST SP 800-90B health tests
 
 ```vetra
-$trait: EntropySource { $fn:"name"(&self) -> string; $fn:"min_entropy_per_sample"(&self) -> f64;       # H, bits/sample, assessed per SP 800-90B 
-                        $fn:"collect"(&mut self, &mut $list[u64] samples, usize n) -> $handle[Result[$void, MathRngError]]; }   # ASYNC
+$trait: EntropySource { $fn:"name"() -> string; $fn:"min_entropy_per_sample"() -> f64;       # H, bits/sample, assessed per SP 800-90B 
+                        $fn:"collect"(&mut $list[u64] samples, usize n) -> $handle[Result[$void, MathRngError]]; }   # ASYNC
 $class: "JitterEntropy" { $static $fn:"new"(u32 osr <- 3u32) -> JitterEntropy; }                        # CPU execution-time jitter (jitterentropy-library); osr = oversampling rate
 $class: "HardwareRngSource" { $static $fn:"new"() -> Option[HardwareRngSource]; }                       # RDSEED / RNDRRS / TPM2_GetRandom / virtio-rng
 $class: "EntropyConditioner" {                                                                          # SP 800-90B 3.1.5 vetted conditioning (HMAC-SHA-512 / CMAC / Hash_df)
     $fn:"new"(HashAlgorithm h <- HashAlgorithm::SHA512) -> EntropyConditioner;
-    $fn:"absorb"(&mut self, &$list[u64] raw_samples, f64 claimed_h) -> void;
-    $fn:"extract"(&mut self, &mut $buf[u8] out) -> Result[$void, MathRngError];                         # ERR_MATH_RNG_HEALTH_TEST_FAILED / ERR_MATH_RNG_ENTROPY_UNAVAILABLE when credit < output size
+    $fn:"absorb"(&$list[u64] raw_samples, f64 claimed_h) -> void;
+    $fn:"extract"(&mut $buf[u8] out) -> Result[$void, MathRngError];                         # ERR_MATH_RNG_HEALTH_TEST_FAILED / ERR_MATH_RNG_ENTROPY_UNAVAILABLE when credit < output size
 }
 
 $class: "EntropyHealthMonitor" {
     # NIST SP 800-90B Repetition Count Test (RCT) & Adaptive Proportion Test (APT)
     $fn:"new"(u32 alpha_cutoff) -> EntropyHealthMonitor;
     $fn:"new_for_entropy"(f64 h_per_sample, u32 alpha_exponent <- 20u32) -> EntropyHealthMonitor;      # RCT cutoff C = 1 + ceil(alpha_exponent / H); APT window W=1024 (512 for binary), cutoff = critical binomial value
-    $fn:"feed_sample"(&mut self, u64 raw_noise_word) -> bool; # false halts DRBG output immediately
-    $fn:"rct_cutoff"(&self) -> u32;
-    $fn:"apt_cutoff"(&self) -> u32;
+    $fn:"feed_sample"(u64 raw_noise_word) -> bool; # false halts DRBG output immediately
+    $fn:"rct_cutoff"() -> u32;
+    $fn:"apt_cutoff"() -> u32;
 }
 ```
 
@@ -442,7 +442,7 @@ Example: `H = 1.0`, `α = 2^-20`: RCT cutoff `C = 1 + ⌈20/1⌉ = 21`; for `H =
 
 ```vetra
 $class: "CryptoDist" {
-    $static $fn:"uniform_below"(&mut $dyn CryptoRngCore rng, &CtBigUint<8> bound) -> Result[CtBigUint<8>, MathRngError];   # rejection on bit-mask; unbiased
+    $static $fn:"uniform_below"(&mut $dyn CryptoRngCore rng, &CtBigUint[8] bound) -> Result[CtBigUint[8], MathRngError];   # rejection on bit-mask; unbiased
     $static $fn:"uniform_nonzero_scalar"[F](&mut $dyn CryptoRngCore rng) -> F;                  # field/scalar in [1, q-1]
     $static $fn:"discrete_gaussian_ct"(&mut $dyn CryptoRngCore rng, f64 sigma) -> i32;           # constant-time CDT sampler (Falcon/FrodoKEM/lattice sigma <= 2.0); tail cut at 13*sigma
     $static $fn:"cbd_sample"(&mut $dyn CryptoRngCore rng, u8 eta) -> i8;                         # centered binomial (ML-KEM eta = 2,3)
@@ -485,20 +485,20 @@ $stmac: ($name <- "crypto_drbg_health_fsm"; $model <- deterministic-finite-autom
 
 ```vetra
 $pl: ($name <- "ct_montgomery_ntt_pl"; $threading <- SIME; $pipelining <- serial; $issue_width <- 2) {
-    $stage: "cooley_tukey_forward_ntt" <- $fn:"ntt_forward_pair"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64> poly_b);
-    $stage: "pointwise_and_intt"       <- $fn:"ntt_pointwise_inverse"(&NttPlan plan, &$list<u64> poly_a, &$list<u64> poly_b);
+    $stage: "cooley_tukey_forward_ntt" <- $fn:"ntt_forward_pair"(&mut NttPlan plan, &mut $list[u64] poly_a, &mut $list[u64] poly_b);
+    $stage: "pointwise_and_intt"       <- $fn:"ntt_pointwise_inverse"(&NttPlan plan, &$list[u64] poly_a, &$list[u64] poly_b);
 }
 
-$fn:"ntt_forward_pair"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64> poly_b) -> void {
+$fn:"ntt_forward_pair"(&mut NttPlan plan, &mut $list[u64] poly_a, &mut $list[u64] poly_b) -> void {
     plan.forward_ntt(poly_a);
     plan.forward_ntt(poly_b);
 }
 
 # vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
-$fn:"execute_ct_montgomery_ntt_pipeline"(&mut NttPlan plan, &mut $list<u64> poly_a, &mut $list<u64> poly_b) -> $list<u64> {
+$fn:"execute_ct_montgomery_ntt_pipeline"(&mut NttPlan plan, &mut $list[u64] poly_a, &mut $list[u64] poly_b) -> $list[u64] {
     ntt_forward_pair(plan, poly_a, poly_b);
     # Pointwise modular multiplication in NTT domain, then Gentleman-Sande inverse
-    $var: $list<u64> prod <- plan.pointwise_poly_mul(poly_a, poly_b);
+    $var: $list[u64] prod <- plan.pointwise_poly_mul(poly_a, poly_b);
     plan.inverse_ntt(&mut prod);
     $ret prod;
 }
@@ -568,15 +568,15 @@ $struct: MathRngFault { MathRngError kind; string where_fn; Option[u64] detail; 
 
 | Type | Ownership / Memory | Thread-Safety | Complexity | Exec class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `CtBigUint<LIMBS>` | Stack value (`LIMBS*8` bytes), `Copy`; zeroed by `$secure_zero` when wrapped in `Zeroizing` | Immutable value type, `Send + Sync` | `adc`/`sbb`/`ct_eq` O(L); `mul_wide` O(L²); `montgomery_mul` O(L²) | COMPUTE | Never heap-allocates; safe to hold in `$tier1_secure_sram` |
-| `ModCtx` / `BarrettCtx` | Stack + 3 limb-arrays | `Send + Sync` | O(L) precompute (public modulus: O(L²)) | COMPUTE | Share one context across threads via `Shared<ModCtx>` |
-| `PrimeField<MOD>` | Stack, Montgomery form | `Send + Sync` | `add`/`sub` O(L); `mul` O(L²); `inv` O(L² · bits) via divstep | COMPUTE | `sqrt_tonelli_shanks` is **variable-time** (public inputs only) |
-| `NttPlan` | Heap twiddle tables (`N` u64), shared via `Shared<NttPlan>` | `forward_ntt` takes `&self`: concurrent use of one plan is safe; polynomial buffer is exclusive `&mut` | O(N log N) | COMPUTE (+ ASYNC batch) | Plan construction O(N) |
+| `CtBigUint[LIMBS]` | Stack value (`LIMBS*8` bytes), `Copy`; zeroed by `$secure_zero` when wrapped in `Zeroizing` | Immutable value type, `Send + Sync` | `adc`/`sbb`/`ct_eq` O(L); `mul_wide` O(L²); `montgomery_mul` O(L²) | COMPUTE | Never heap-allocates; safe to hold in `$tier1_secure_sram` |
+| `ModCtx` / `BarrettCtx` | Stack + 3 limb-arrays | `Send + Sync` | O(L) precompute (public modulus: O(L²)) | COMPUTE | Share one context across threads via `Shared[ModCtx]` |
+| `PrimeField[MOD]` | Stack, Montgomery form | `Send + Sync` | `add`/`sub` O(L); `mul` O(L²); `inv` O(L² · bits) via divstep | COMPUTE | `sqrt_tonelli_shanks` is **variable-time** (public inputs only) |
+| `NttPlan` | Heap twiddle tables (`N` u64), shared via `Shared[NttPlan]` | `forward_ntt` is read-only: concurrent use of one plan is safe; polynomial buffer is exclusive `&mut` | O(N log N) | COMPUTE (+ ASYNC batch) | Plan construction O(N) |
 | `PrimeGen` | Stateless static methods | Safe; RNG argument is `&mut` exclusive | `generate_safe_prime(2048)` ≈ seconds; parallelizes across `$routine` workers | ASYNC (generate), COMPUTE (tests) | Not constant time (public output) |
 | `OsCsprng` | Zero-sized handle; kernel holds state | `Send + Sync`; each call is atomic w.r.t. the kernel pool | O(n) bytes | COMPUTE; ASYNC early boot | Falls back RDSEED → `getrandom(2)` → `/dev/urandom` |
-| `CtrDrbgAes256` / `HmacDrbgSha512` / `HashDrbgSha512` | Owns key `K` and value `V` in locked memory; zeroized on `$drop` (SYNC-GATE) | `&mut self`: one owner; wrap in `Mutex` to share, or use per-`$routine` clones seeded via `reseed` | O(n) | COMPUTE; instantiate/reseed ASYNC | Fork/clone safety: a cloned DRBG **must** reseed before use (`ERR_MATH_RNG_FORK_DETECTED` / `ERR_MATH_RNG_RESEED_REQUIRED`) |
-| `ChaCha20Rng` | Owns 32-byte seed + 64-byte block counter state | `&mut self` | O(n); ≈ 1.2 cpb AVX2 | COMPUTE | Deterministic: **not** for secrets unless seeded from `OsCsprng` |
-| `EntropyHealthMonitor` | 2 counters + 1024-sample window | `&mut self` | O(1) per sample | COMPUTE | halts generator on failure |
+| `CtrDrbgAes256` / `HmacDrbgSha512` / `HashDrbgSha512` | Owns key `K` and value `V` in locked memory; zeroized on `$drop` (SYNC-GATE) | mutating operations: one owner; wrap in `Mutex` to share, or use per-`$routine` clones seeded via `reseed` | O(n) | COMPUTE; instantiate/reseed ASYNC | Fork/clone safety: a cloned DRBG **must** reseed before use (`ERR_MATH_RNG_FORK_DETECTED` / `ERR_MATH_RNG_RESEED_REQUIRED`) |
+| `ChaCha20Rng` | Owns 32-byte seed + 64-byte block counter state | mutating operations | O(n); ≈ 1.2 cpb AVX2 | COMPUTE | Deterministic: **not** for secrets unless seeded from `OsCsprng` |
+| `EntropyHealthMonitor` | 2 counters + 1024-sample window | mutating operations | O(1) per sample | COMPUTE | halts generator on failure |
 
 ## 7.2 Edge Cases & Normative Behaviors
 
@@ -629,8 +629,8 @@ Not provided: GMP/`BigInteger` *variable-time* arbitrary-precision (see `$std::b
 ```vetra
 $test: "crypto_math_montgomery_and_ntt_smoke" {
     $var: NttPlan plan <- NttPlan::new(4u, 3329u64, 17u64)?;
-    $var: $list<u64> coeffs <- [1, 2, 3, 4];
-    $var: $list<u64> orig <- [1, 2, 3, 4];
+    $var: $list[u64] coeffs <- [1, 2, 3, 4];
+    $var: $list[u64] orig <- [1, 2, 3, 4];
     plan.forward_ntt(&mut coeffs);
     plan.inverse_ntt(&mut coeffs);
     assert_eq(coeffs, orig);

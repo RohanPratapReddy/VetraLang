@@ -4,7 +4,7 @@
 - **NOTE**: Delivers React / Next.js App-Router & Pages-Router parity on native servers and edge workers, pairing directly with [`$std::devtools::webui`](../devtools/std-devtools-webui-library.md) (`VNode`, `Signal`, `StreamingSsrRenderer`, `HydrationMode`): convention-based file-system `AppRouter`, **React Server Components (`RSC`) Wire Flight Streamer**, CSRF-protected **`$@ServerAction`** boundaries, **Static Site Generation (`SSG`)**, **Incremental Static Regeneration (`ISR`)**, **Partial Prerendering (`PPR`)**, Edge Middleware, `cookies()` / `headers()` / `draft_mode()` server request context, route handlers, metadata/SEO files, i18n routing, data-cache/full-route-cache layers, and image/font asset optimization.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
-- **NOTE (round 2)**: Types are spelled in the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$list<T>`/`$map<K, V>`; the angle collection form used by this package is retained). Receivers use the dominant `&self`/`&mut self` form (gap `R2-A5-02`). **Execution classes**: route scanning and manifest generation are `ASYNC` (file-system walk through [`$std::fs`](../core/std-fs-library.md)); route *matching*, cookie/header accessors, metadata rendering and chunk encoding are `COMPUTE`; rendering, data fetching, cache I/O, server actions, image/font optimisation and revalidation are `ASYNC` and return `$handle[T]`. This module owns **no `SYNC-GATE`**: the only gate it touches is the atomic cache-entry swap, which is a single `__pipeline__`-committed pointer exchange performed by `$std::sync` (`AtomicArc`), not by this library.
+- **NOTE (round 2)**: Types are spelled in the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$list[T]`/`$map[K, V]`). Methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`). **Execution classes**: route scanning and manifest generation are `ASYNC` (file-system walk through [`$std::fs`](../core/std-fs-library.md)); route *matching*, cookie/header accessors, metadata rendering and chunk encoding are `COMPUTE`; rendering, data fetching, cache I/O, server actions, image/font optimisation and revalidation are `ASYNC` and return `$handle[T]`. This module owns **no `SYNC-GATE`**: the only gate it touches is the atomic cache-entry swap, which is a single `__pipeline__`-committed pointer exchange performed by `$std::sync` (`AtomicArc`), not by this library.
 - **NOTE (round 2)**: The previous revision's `$@Hod: "vmem_tier"(...)` decorator and `$tier2_ram` spelling were removed; the canonical tier is `$tier2_dram` and tier placement is expressed in prose/tables (gap `R2-D5-02`, reused).
 
 ## Table of contents
@@ -56,21 +56,21 @@ $enum: RenderStrategy {
 $struct: AppRouteEntry {
     str file_path;
     str url_pattern;
-    $list<str> layout_chain;      # Nested root -> leaf layout wrappers
+    $list[str] layout_chain;      # Nested root -> leaf layout wrappers
     Option[str] loading_boundary;
     Option[str] error_boundary;
     Option[str] not_found_boundary;
     Option[str] template_chain_head;
-    $map<str, str> parallel_slots;   # slot name -> entry file
+    $map[str, str] parallel_slots;   # slot name -> entry file
     RenderStrategy strategy;
 }
 
 $class: "AppRouter" {
-    $fn:"scan_app_directory"(str app_dir) -> $handle[Result[AppRouter, $list<Diagnostic>]];    # ASYNC
-    $fn:"resolve_request"(&self, str url_path) -> Option[(AppRouteEntry, $map<str, str>)];       # COMPUTE
-    $fn:"generate_static_params"(str route_id, $fn() -> $handle[$list<$map<str, str>>] params_fn) -> $handle[u32];   # ASYNC
-    $fn:"routes"(&self) -> $list<AppRouteEntry>;                                                 # COMPUTE
-    $fn:"manifest_json"(&self) -> str;                                                           # COMPUTE; deterministic
+    $fn:"scan_app_directory"(str app_dir) -> $handle[Result[AppRouter, $list[Diagnostic]]];    # ASYNC
+    $fn:"resolve_request"(str url_path) -> Option[(AppRouteEntry, $map[str, str])];       # COMPUTE
+    $fn:"generate_static_params"(str route_id, $fn() -> $handle[$list[$map[str, str]]] params_fn) -> $handle[u32];   # ASYNC
+    $fn:"routes"() -> $list[AppRouteEntry];                                                 # COMPUTE
+    $fn:"manifest_json"() -> str;                                                           # COMPUTE; deterministic
 }
 ```
 
@@ -80,7 +80,7 @@ $class: "AppRouter" {
 | :--- | :--- | :--- | :--- |
 | `blog` | `Static("blog")` | `/blog` | `app/blog` |
 | `[id]` | `Dynamic("id")` | one segment, value in params | `[id]` |
-| `[...slug]` | `CatchAll("slug")` | one or more segments, `$list<str>` joined with `/` | `[...slug]` |
+| `[...slug]` | `CatchAll("slug")` | one or more segments, `$list[str]` joined with `/` | `[...slug]` |
 | `[[...slug]]` | `OptionalCatchAll("slug")` | zero or more segments (also matches the parent URL) | `[[...slug]]` |
 | `(marketing)` | `RouteGroup("marketing")` | none; scopes layouts only | `(group)` |
 | `@analytics` | `ParallelSlot("analytics")` | none; rendered into the parent layout's `slots["analytics"]` | `@slot` |
@@ -95,7 +95,7 @@ $class: "AppRouter" {
 4. Intercepting routes are consulted only when the request carries the soft-navigation header `Vetra-Router-State` produced by the client router of [`std-devtools-webui-library.md`](../devtools/std-devtools-webui-library.md).
 5. Result: `Some((entry, params))` or `None` -> the nearest `not-found` boundary is rendered with HTTP 404.
 
-Parameters are `$map<str, str>`; catch-all values are `/`-joined and split by the typed `Params` extractor (Section 2.1).
+Parameters are `$map[str, str]`; catch-all values are `/`-joined and split by the typed `Params` extractor (Section 2.1).
 
 ---
 
@@ -121,8 +121,8 @@ Parameters are `$map<str, str>`; catch-all values are `/`-joined and split by th
 (`.vetra` is the source extension used by the CLI and module docs.)
 
 ```vetra
-$struct: Params        { $map<str, str> values; }
-$struct: SearchParams  { $map<str, $list<str>> values; }
+$struct: Params        { $map[str, str] values; }
+$struct: SearchParams  { $map[str, $list[str]] values; }
 
 $struct: RouteHandlerContext {
     Params params;
@@ -144,14 +144,14 @@ $struct: MetadataHead {
     str title;
     Option[str] description;
     Option[str] canonical_url;
-    $map<str, str> open_graph_tags;
-    $map<str, str> twitter_tags;
+    $map[str, str] open_graph_tags;
+    $map[str, str] twitter_tags;
     Option[str] robots;                       # "index,follow" ...
-    $list<(str, str)> alternates;             # (hreflang, href)
+    $list[(str, str)] alternates;             # (hreflang, href)
     Option[str] theme_color;
-    $list<str> json_ld;                       # schema.org documents, serialized JSON
+    $list[str] json_ld;                       # schema.org documents, serialized JSON
     Option[str] manifest_url;
-    $list<MetadataIcon> icons;
+    $list[MetadataIcon] icons;
 }
 
 $struct: MetadataIcon { str rel; str href; Option[str] sizes; Option[str] mime; }
@@ -161,17 +161,17 @@ $struct: MetadataTemplate { str title_template; str default_title; }       # "%s
 
 Metadata merge: root layout -> leaf page, shallow per-key override (`title` template applies to the nearest segment's `title` string). `generate_metadata(params)` may be `ASYNC`; fetches it performs are de-duplicated with the page's own (request memoization, Section 4.2). Metadata is resolved **before** the first byte of body when the response is not streaming; under streaming the `<head>` is flushed with the shell and later metadata updates are applied through a `<script>` hoisting chunk.
 
-SEO file generators: `sitemap.vetra` returns `$list<SitemapEntry>` (rendered to `application/xml`, split at 50,000 URLs/50 MiB into an index per sitemaps.org), `robots.vetra` returns `RobotsRules`, `manifest.vetra` returns `WebManifest`.
+SEO file generators: `sitemap.vetra` returns `$list[SitemapEntry]` (rendered to `application/xml`, split at 50,000 URLs/50 MiB into an index per sitemaps.org), `robots.vetra` returns `RobotsRules`, `manifest.vetra` returns `WebManifest`.
 
 ## 2.3 Internationalised routing
 
 ```vetra
 $struct: I18nConfig {
-    $list<str> locales;            # BCP 47: ["en", "de", "pt-BR"]
+    $list[str] locales;            # BCP 47: ["en", "de", "pt-BR"]
     str default_locale;
     I18nDetection detection;       # Header | Cookie | Path | Domain
     bool prefix_default;           # `/en/...` for the default locale too
-    $map<str, str> domains;        # domain -> locale
+    $map[str, str] domains;        # domain -> locale
 }
 
 $enum: I18nDetection { AcceptLanguage, Cookie(str name), PathPrefix, Domain }
@@ -187,7 +187,7 @@ $enum: I18nDetection { AcceptLanguage, Cookie(str name), PathPrefix, Domain }
 
 ```vetra
 $enum: RscChunkKind {
-    ModuleReference(str chunk_id, $list<str> export_names), # Client component island boundary
+    ModuleReference(str chunk_id, $list[str] export_names), # Client component island boundary
     ServerTreeJson(u32 suspense_id, str vdom_payload_json),
     HintPreload(str asset_url, str asset_type),
     ErrorBoundaryFallback(u32 suspense_id, str digest),
@@ -197,12 +197,12 @@ $enum: RscChunkKind {
 
 $class: "RscFlightStream" {
     $fn:"new"() -> RscFlightStream;                                                              # COMPUTE
-    $fn:"push_server_node"(&mut self, &VNode node) -> $void;                                     # COMPUTE (serialises into the chunk buffer)
-    $fn:"push_client_island"(&mut self, str module_id, str props_json) -> $void;                 # COMPUTE
-    $fn:"stream_suspense_boundary"(&mut self, u32 slot_id, $fn() -> $handle[VNode] async_loader, VNode fallback) -> $void;   # COMPUTE to register; loader is ASYNC
-    $fn:"push_hint"(&mut self, str asset_url, str asset_type) -> $void;                          # COMPUTE: `HL` preload hint chunk
-    $fn:"to_http_response"(self) -> HttpResponse; # Content-Type: text/x-component; charset=utf-8; COMPUTE (body is a pull stream)
-    $fn:"abort"(&mut self, str reason) -> $void;                                                 # COMPUTE: flushes error chunks for open holes
+    $fn:"push_server_node"(&VNode node) -> $void;                                     # COMPUTE (serialises into the chunk buffer)
+    $fn:"push_client_island"(str module_id, str props_json) -> $void;                 # COMPUTE
+    $fn:"stream_suspense_boundary"(u32 slot_id, $fn() -> $handle[VNode] async_loader, VNode fallback) -> $void;   # COMPUTE to register; loader is ASYNC
+    $fn:"push_hint"(str asset_url, str asset_type) -> $void;                          # COMPUTE: `HL` preload hint chunk
+    $fn:"to_http_response"() -> HttpResponse; # Content-Type: text/x-component; charset=utf-8; COMPUTE (body is a pull stream)
+    $fn:"abort"(str reason) -> $void;                                                 # COMPUTE: flushes error chunks for open holes
 }
 ```
 
@@ -224,9 +224,9 @@ $struct: ServerActionContext {
 
 $class: "ServerActionRegistry" {
     $fn:"register"(str action_hash, $fn(&ServerActionContext, HttpRequest) -> $handle[HttpResponse] handler) -> $void;    # COMPUTE
-    $fn:"dispatch"(&self, str action_id, HttpRequest req) -> $handle[HttpResponse];                                       # ASYNC
-    $fn:"action_id_for"(&self, str module_path, str fn_name, &$buf[u8] build_salt) -> str;                                # COMPUTE
-    $fn:"rotate_keys"(&mut self, &$buf[u8] new_key) -> $void;                                                             # COMPUTE: previous key accepted for one generation
+    $fn:"dispatch"(str action_id, HttpRequest req) -> $handle[HttpResponse];                                       # ASYNC
+    $fn:"action_id_for"(str module_path, str fn_name, &$buf[u8] build_salt) -> str;                                # COMPUTE
+    $fn:"rotate_keys"(&$buf[u8] new_key) -> $void;                                                             # COMPUTE: previous key accepted for one generation
 }
 ```
 
@@ -296,12 +296,12 @@ $class: "RevalidateTag" {
     $fn:"purge"(str cache_tag) -> $void;                                       # COMPUTE: records intent; applied at action/handler end
     $fn:"purge_path"(str url_path) -> $void;
     $fn:"purge_with"(str cache_tag, RevalidateMode mode) -> $void;
-    $fn:"apply"(&mut self) -> $handle[Result[u32, FullstackError]];           # ASYNC: flushes to the CacheHandler, returns entries affected
+    $fn:"apply"() -> $handle[Result[u32, FullstackError]];           # ASYNC: flushes to the CacheHandler, returns entries affected
 }
 
 $struct: FetchCacheOptions {
     Option[u64] revalidate_seconds;      # None = default for the route; Some(0) = never cache
-    $list<str> tags;
+    $list[str] tags;
     FetchCacheMode mode;                 # Default | ForceCache | NoStore | OnlyIfCached
 }
 
@@ -326,23 +326,23 @@ $struct: StaticExportOptions { bool trailing_slash; bool images_unoptimized; str
 
 ```vetra
 $class: "ServerRequestContext" {
-    $fn:"cookies"() -> $map<str, str>;                                          # COMPUTE (reading marks the route dynamic)
-    $fn:"headers"() -> $map<str, str>;                                          # COMPUTE (reading marks the route dynamic)
-    $fn:"set_cookie"(&mut self, str name, str value, CookieOptions opts) -> $void;   # COMPUTE; only in actions/route handlers/middleware
+    $fn:"cookies"() -> $map[str, str];                                          # COMPUTE (reading marks the route dynamic)
+    $fn:"headers"() -> $map[str, str];                                          # COMPUTE (reading marks the route dynamic)
+    $fn:"set_cookie"(str name, str value, CookieOptions opts) -> $void;   # COMPUTE; only in actions/route handlers/middleware
     $fn:"is_draft_mode"() -> bool;
     $fn:"set_draft_mode"(bool enabled, str secret_token) -> HttpResponse;
     $fn:"redirect_server"(str url, u16 code) -> HttpResponse;                   # 307/308 (303 from actions)
     $fn:"not_found_abort"() -> HttpResponse;
-    $fn:"session_id"(&self) -> Option[str];
+    $fn:"session_id"() -> Option[str];
 }
 
 $struct: CookieOptions { Option[u64] max_age_secs; bool http_only; bool secure; str same_site; Option[str] domain; str path; bool partitioned; }
 
 $class: "EdgeMiddleware" {
-    $fn:"new"($list<str> path_matchers, $fn(HttpRequest) -> $handle[EdgeAction] handler) -> EdgeMiddleware;
+    $fn:"new"($list[str] path_matchers, $fn(HttpRequest) -> $handle[EdgeAction] handler) -> EdgeMiddleware;
 }
 
-$enum: EdgeAction { Next, Rewrite(str internal_path), Redirect(str url, u16 code), RespondImmediate(HttpResponse resp), NextWithHeaders($map<str, str> request_headers, $map<str, str> response_headers) }
+$enum: EdgeAction { Next, Rewrite(str internal_path), Redirect(str url, u16 code), RespondImmediate(HttpResponse resp), NextWithHeaders($map[str, str] request_headers, $map[str, str] response_headers) }
 ```
 
 Matchers use the `ApiRouter` path syntax plus negative lookahead exclusion lists (`exclude <- ["/_assets/*", "/api/health"]`) and `has`/`missing` conditions over headers, cookies and query. Middleware runs **before** the cache and before routing, in a restricted runtime: `$micro_routine` budget (default 50 ms CPU), no file-system access, no `$std::process`, `fetch` and `$std::crypto` allowed; exceeding the budget returns `ErrEdgeBudgetExceeded` (500) in the default fail-closed mode (`fail_open <- true` continues with `Next`).
@@ -353,7 +353,7 @@ Matchers use the `ApiRouter` path syntax plus negative lookahead exclusion lists
 $class: "WebAssetOptimizer" {
     $fn:"optimize_image"(str src_path, u32 width_px, u8 quality_0_100, str fmt_avif_or_webp) -> $handle[Result[HttpResponse, FullstackError]];
     $fn:"subset_woff2_font"(str font_path, str unicode_range, str font_display) -> $handle[Result[str, FullstackError]];
-    $fn:"image_srcset"(&self, str src_path, &$list<u32> widths, &$list<str> formats) -> $handle[Result[ImageSet, FullstackError]];   # ASYNC
+    $fn:"image_srcset"(str src_path, &$list[u32] widths, &$list[str] formats) -> $handle[Result[ImageSet, FullstackError]];   # ASYNC
     $fn:"blur_placeholder"(str src_path) -> $handle[Result[str, FullstackError]];                 # data: URI, 8x8 LQIP
 }
 
@@ -389,7 +389,7 @@ For migration, a `pages/` directory is supported next to `app/` (the App Router 
 
 ```vetra
 $struct: StaticProps  { str props_json; Option[u64] revalidate_seconds; bool not_found; Option[str] redirect; }
-$struct: StaticPaths  { $list<$map<str, str>> paths; StaticFallback fallback; }
+$struct: StaticPaths  { $list[$map[str, str]] paths; StaticFallback fallback; }
 $enum:   StaticFallback { False, True, Blocking }
 $struct: ServerProps  { str props_json; bool not_found; Option[str] redirect; }
 ```
@@ -402,7 +402,7 @@ $struct: ServerProps  { str props_json; bool not_found; Option[str] redirect; }
 $struct: $state_rsc_action_mutating {
     str action_id;
     bool optimistic_ui_pending;
-    $list<str> invalidated_tags;
+    $list[str] invalidated_tags;
 }
 
 # Tier note: the shell and hole buffers live on $vmem.$tier2_dram (gap R2-D5-02: no tier decorator is defined).
@@ -525,9 +525,9 @@ Migration (Next.js 15 -> Vetra): `app/` tree maps 1:1 (`page.tsx` -> `page.vetra
 ```vetra
 $test: "fullstack_resolve_specificity" {
     $var: AppRouter r <- await AppRouter::scan_app_directory("tests/fixtures/app")?;
-    $var: (AppRouteEntry, $map<str, str>) hit <- r.resolve_request("/blog/new").unwrap();
+    $var: (AppRouteEntry, $map[str, str]) hit <- r.resolve_request("/blog/new").unwrap();
     assert_eq(hit.0.url_pattern, "/blog/new");                     # Static beats [slug]
-    $var: (AppRouteEntry, $map<str, str>) dyn <- r.resolve_request("/blog/hello").unwrap();
+    $var: (AppRouteEntry, $map[str, str]) dyn <- r.resolve_request("/blog/hello").unwrap();
     assert_eq(dyn.1.get("slug"), Some("hello"));
     assert_true(r.resolve_request("/docs").is_some());              # [[...rest]] also matches its parent
 }
@@ -569,15 +569,17 @@ $fn:"render_dashboard_page"(ServerRequestContext ctx) -> HttpResponse {
 ## 13.2 Streaming a Suspense hole with a data fetch and a cache tag
 
 ```vetra
+$fn:"orders_boundary"() -> $handle[VNode] {
+    $var: str body <- await fetch_json("https://api.internal/orders", FetchCacheOptions { revalidate_seconds: Some(60u64), tags: ["orders"], mode: FetchCacheMode::Default });
+    $ret orders_table_vnode(body);
+}
+
 $fn:"orders_page"(Params p, SearchParams q) -> $handle[VNode] {
     $var: RscFlightStream flight <- RscFlightStream::new();
     flight.push_server_node(&h1("Orders"));
     flight.stream_suspense_boundary(
         1u32,
-        ($fn() -> $handle[VNode] {
-            $var: str body <- await fetch_json("https://api.internal/orders", FetchCacheOptions { revalidate_seconds: Some(60u64), tags: ["orders"], mode: FetchCacheMode::Default });
-            $ret orders_table_vnode(body);
-        }),
+        orders_boundary,
         p_skeleton("loading orders...")
     );
     $ret flight.into_vnode();
@@ -594,14 +596,16 @@ $fn:"cancel_order"(ServerActionContext ctx, FormData form) -> $handle[Result[$vo
 ## 13.3 Middleware: locale redirect + auth gate
 
 ```vetra
+$fn:"locale_auth_gate"(HttpRequest req) -> $handle[EdgeAction] {
+    $if (req.cookie("session").is_none() && req.path.starts_with("/account")) {
+        $ret EdgeAction::Redirect("/login?next=" + percent_encode(req.path), 307u16);
+    }
+    $ret EdgeAction::Next;
+}
+
 $var: EdgeMiddleware mw <- EdgeMiddleware::new(
     ["/((?!_assets|api/health).*)"],
-    ($fn(HttpRequest req) -> $handle[EdgeAction] {
-        $if (req.cookie("session").is_none() && req.path.starts_with("/account")) {
-            $ret EdgeAction::Redirect("/login?next=" + percent_encode(req.path), 307u16);
-        }
-        $ret EdgeAction::Next;
-    })
+    locale_auth_gate
 );
 ```
 

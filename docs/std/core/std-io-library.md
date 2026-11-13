@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete architecture, types, functions, asynchronous stream protocols, and hardware kernel-bypass hooks for the Vetra Standard Direct I/O Library (`$std::io`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2)**: this document owns *byte/character stream I/O*: the `Reader`/`Writer`/`Seeker`/`BufRead` vocabulary, console streams, buffering, in-memory streams, `mmap`, selectors and the kernel-bypass completion rings. File *paths and file-system operations* (`File`, directories, metadata, locks, NVMe) are in [`std-fs-library.md`](std-fs-library.md); C++-style `iostream` formatting objects (`ios_base`, manipulators, `streambuf`) are in [`std-streams-library.md`](std-streams-library.md); sockets and HTTP are in the net libraries. The legacy ordinals `ERR_IO_001`..`ERR_IO_012` are retired as codes: an I/O failure is the struct [`IoError`](#3-non-blocking-asynchronous-byte-streams-stdiostream) = (`Errc` OS condition, `IoCause` classification, message), see section 8.3. Receiver notation of signatures is the dominant implicit/`&self` mix of this file (gap `R2-A5-02`).
+- **NOTE (round 2)**: this document owns *byte/character stream I/O*: the `Reader`/`Writer`/`Seeker`/`BufRead` vocabulary, console streams, buffering, in-memory streams, `mmap`, selectors and the kernel-bypass completion rings. File *paths and file-system operations* (`File`, directories, metadata, locks, NVMe) are in [`std-fs-library.md`](std-fs-library.md); C++-style `iostream` formatting objects (`ios_base`, manipulators, `streambuf`) are in [`std-streams-library.md`](std-streams-library.md); sockets and HTTP are in the net libraries. The legacy ordinals `ERR_IO_001`..`ERR_IO_012` are retired as codes: an I/O failure is the struct [`IoError`](#3-non-blocking-asynchronous-byte-streams-stdiostream) = (`Errc` OS condition, `IoCause` classification, message), see section 8.3. Signatures carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`.
 
 ## Table of contents
 
@@ -163,7 +163,7 @@ $fn:"dbg_print"[T](T value, str expr_label <- "") -> T;
 $fn:"input"(Option[string] prompt <- None, bool strip_newline <- true) -> Result[string, IoError];
 $fn:"read_line"() -> Result[string, IoError];
 $fn:"read_until_delim"(u8 delim) -> Result[string, IoError];
-$fn:"read_lines"() -> Result[$list<string>, IoError];
+$fn:"read_lines"() -> Result[$list[string], IoError];
 $fn:"read_all_stdin"() -> Result[string, IoError];
 
 # Secure zero-echo password entry (disables TTY ECHO, zeroes staging buffer, binds to Tier-1 SRAM)
@@ -531,7 +531,7 @@ $struct: SelectorKey { $field: i32 fd; $field: u32 events; $field: u64 user_data
 $class: "DefaultSelector" {                    # Python selectors.DefaultSelector (epoll / kqueue / IOCP / io_uring)
     $fn:"register"(i32 fd, u32 events, u64 data) -> Result[SelectorKey, IoError];
     $fn:"unregister"(i32 fd) -> Result[SelectorKey, IoError];
-    $fn:"select"(Option[f64] timeout_sec) -> Result[$list<(SelectorKey, u32)>, IoError];
+    $fn:"select"(Option[f64] timeout_sec) -> Result[$list[(SelectorKey, u32)], IoError];
     $fn:"close"() -> void;
 }
 
@@ -686,10 +686,10 @@ $interface: Seeker {
 
 $class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
     $fn:"with_capacity"(u64 cap_bytes, RW inner) -> BufferedRandom[RW];
-    $fn:"read"(&mut self, &mut $buf[u8] dst) -> Result[u64, IoError];
-    $fn:"write"(&mut self, &$buf[u8] src) -> Result[u64, IoError];
-    $fn:"seek"(&mut self, i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result[u64, IoError];
-    $fn:"flush"(&mut self) -> Result[void, IoError];
+    $fn:"read"(&mut $buf[u8] dst) -> Result[u64, IoError];
+    $fn:"write"(&$buf[u8] src) -> Result[u64, IoError];
+    $fn:"seek"(i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result[u64, IoError];
+    $fn:"flush"() -> Result[void, IoError];
 }
 ```
 

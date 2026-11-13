@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Universal Firmware, ACPI & Hardware Power Management Library (`$std::firmware`, aliased as `$std::sys::pwr`). It provides Multiboot2/UEFI memory map handovers, SMBIOS discovery, ACPI table parsing (RSDP, XSDT, MADT, FADT, DSDT/SSDT, MCFG, HPET, DMAR, SRAT/SLIT), CPU sleep states (S0–S5), idle (C-states) and dynamic frequency scaling (P-states/HWP/CPPC), hardware watchdog kick registers, UEFI runtime variables, and TPM 2.0 measured boot. For cross-target linker script generation, ELF bloat/stack analysis, CMSIS-SVD codegen, MCUboot signing, SWD/RTT/`defmt`, WCET, and QEMU/Renode HIL tooling, see [`$std::devtools::firmware`](../devtools/std-devtools-firmware-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2, execution model)**: Table parsing (`parse_multiboot2_tags`, `AcpiParser::*`, SMBIOS walks, checksum verification) is `COMPUTE`: pure reads over firmware-provided memory, never parks. Operations that wait on firmware, the TPM, NVRAM flash or platform power hardware (`transition_to_sleep`, `UefiRuntimeServices::set_variable`/`get_variable`, `TpmMeasuredBoot::*`, `HardwareWatchdog::initialize`, `set_turbo_boost_enabled`) are `ASYNC` and return `$handle[Result[T, FirmwareError]]`. The `SYNC-GATE`s are exactly the Ring-0 hardware gates the execution model permits: the single MMIO/port **watchdog kick** store behind the MMIO barrier (`HardwareWatchdog::kick`), the final `SLP_TYP|SLP_EN` write with its cache flush (`WBINVD`/clean+invalidate) inside `transition_to_sleep`, the `MWAIT`/`WFI` instruction in `enter_c_state`, and the MSR write that commits a P-state. Everything else, including the long TPM and NVRAM waits, is asynchronous. All former `Result[T, string]` signatures are `Result[T, FirmwareError]`; `Option<T>`/`$list<T>` spellings are `Option[T]`/`$list[T]`.
+- **NOTE (round 2, execution model)**: Table parsing (`parse_multiboot2_tags`, `AcpiParser::*`, SMBIOS walks, checksum verification) is `COMPUTE`: pure reads over firmware-provided memory, never parks. Operations that wait on firmware, the TPM, NVRAM flash or platform power hardware (`transition_to_sleep`, `UefiRuntimeServices::set_variable`/`get_variable`, `TpmMeasuredBoot::*`, `HardwareWatchdog::initialize`, `set_turbo_boost_enabled`) are `ASYNC` and return `$handle[Result[T, FirmwareError]]`. The `SYNC-GATE`s are exactly the Ring-0 hardware gates the execution model permits: the single MMIO/port **watchdog kick** store behind the MMIO barrier (`HardwareWatchdog::kick`), the final `SLP_TYP|SLP_EN` write with its cache flush (`WBINVD`/clean+invalidate) inside `transition_to_sleep`, the `MWAIT`/`WFI` instruction in `enter_c_state`, and the MSR write that commits a P-state. Everything else, including the long TPM and NVRAM waits, is asynchronous. All former `Result[T, string]` signatures are `Result[T, FirmwareError]`; `Option[T]`/`$list[T]` spellings are `Option[T]`/`$list[T]`.
 
 ## Table of contents
 
@@ -96,9 +96,9 @@ $class: "BootInfoDescriptor" {
     $fn:"parse_multiboot2_tags"(u64 multiboot_info_addr) -> Result[BootInfoDescriptor, FirmwareError];   # COMPUTE
     $fn:"parse_uefi_handover"(u64 efi_system_table, u64 efi_memory_map_ptr, u64 map_size, u64 desc_size, u32 desc_version) -> Result[BootInfoDescriptor, FirmwareError]; # COMPUTE: after ExitBootServices
     $fn:"parse_e820"(&$buf[u8] bios_e820_table) -> Result[BootInfoDescriptor, FirmwareError];            # COMPUTE: legacy INT 15h/E820 buffer
-    $fn:"get_total_usable_ram"(&BootInfoDescriptor self) -> u64;                                          # COMPUTE: UsableRam + (optionally) reclaimable
-    $fn:"normalize"(&mut BootInfoDescriptor self) -> Result[$void, FirmwareError];                        # sort, merge adjacent same-type, reject overlap
-    $fn:"largest_usable_region"(&BootInfoDescriptor self) -> Option[MemoryMapEntry];
+    $fn:"get_total_usable_ram"() -> u64;                                          # COMPUTE: UsableRam + (optionally) reclaimable
+    $fn:"normalize"() -> Result[$void, FirmwareError];                        # sort, merge adjacent same-type, reject overlap
+    $fn:"largest_usable_region"() -> Option[MemoryMapEntry];
 }
 
 $struct: BootModule { u64 start; u64 end; string cmdline; }
@@ -171,7 +171,7 @@ $class: "AcpiParser" {
 }
 ```
 
-(The legacy `$list<u8>` return of `parse_madt_lapic_ids` is widened to `$list[u32]`: x2APIC IDs are 32-bit, and `u8` silently truncated ids `>= 255` on large systems.)
+(The legacy `$list[u8]` return of `parse_madt_lapic_ids` is widened to `$list[u32]`: x2APIC IDs are 32-bit, and `u8` silently truncated ids `>= 255` on large systems.)
 
 ## 3.1 ACPI table coverage
 
@@ -285,14 +285,14 @@ $struct: WatchdogCaps { WatchdogKind kind; u32 min_timeout_s; u32 max_timeout_s;
 
 $class: "HardwareWatchdog" {
     $fn:"initialize"(u32 timeout_seconds) -> $handle[Result[HardwareWatchdog, FirmwareError]];         # ASYNC: probes WDAT/PCI/MMIO; programs and starts the counter
-    $fn:"kick"(&HardwareWatchdog self) -> $void;                                                        # SYNC-GATE: single MMIO/port store; Refreshes watchdog countdown
-    $fn:"trigger_panic_dump"(&HardwareWatchdog self, string reason) -> $void;
-    $fn:"capabilities"(&HardwareWatchdog self) -> WatchdogCaps;                                         # COMPUTE
-    $fn:"set_timeout"(&HardwareWatchdog self, u32 seconds) -> Result[u32, FirmwareError];               # COMPUTE: returns the programmed (rounded) timeout; INVALID_ARGUMENT outside caps
-    $fn:"set_pretimeout"(&HardwareWatchdog self, u32 seconds) -> Result[$void, FirmwareError];          # NMI (or interrupt) `seconds` before reset -> panic dump path
-    $fn:"time_left"(&HardwareWatchdog self) -> Result[u32, FirmwareError];                              # COMPUTE
-    $fn:"stop"(self) -> Result[$void, FirmwareError];                                                   # ERR_FW_WATCHDOG_LOCKED when nowayout / hardware lock bit is set
-    $fn:"boot_status"(&HardwareWatchdog self) -> WatchdogBootStatus;                                    # did the last reset come from this watchdog? (TCO2_STS.SECOND_TO_STS, WDOG_RST_STS)
+    $fn:"kick"() -> $void;                                                        # SYNC-GATE: single MMIO/port store; Refreshes watchdog countdown
+    $fn:"trigger_panic_dump"(string reason) -> $void;
+    $fn:"capabilities"() -> WatchdogCaps;                                         # COMPUTE
+    $fn:"set_timeout"(u32 seconds) -> Result[u32, FirmwareError];               # COMPUTE: returns the programmed (rounded) timeout; INVALID_ARGUMENT outside caps
+    $fn:"set_pretimeout"(u32 seconds) -> Result[$void, FirmwareError];          # NMI (or interrupt) `seconds` before reset -> panic dump path
+    $fn:"time_left"() -> Result[u32, FirmwareError];                              # COMPUTE
+    $fn:"stop"() -> Result[$void, FirmwareError];                                                   # ERR_FW_WATCHDOG_LOCKED when nowayout / hardware lock bit is set
+    $fn:"boot_status"() -> WatchdogBootStatus;                                    # did the last reset come from this watchdog? (TCO2_STS.SECOND_TO_STS, WDOG_RST_STS)
 }
 
 $enum: WatchdogBootStatus { PowerOn, WatchdogReset, ExternalReset, Unknown }
@@ -441,13 +441,13 @@ $struct: TpmEvent { u32 pcr_index; u32 event_type; $list[(TpmHashAlg, $buf[u8])]
 
 $class: "TpmDevice" {
     $fn:"probe"(&AcpiParser acpi) -> $handle[Result[TpmDevice, FirmwareError]];                                  # ASYNC: TPM2 table -> CRB/TIS; request locality 0
-    $fn:"info"(&self) -> TpmInfo;                                                                               # COMPUTE (cached from TPM2_GetCapability at probe)
-    $fn:"extend"(&mut self, u8 pcr, TpmHashAlg alg, &$buf[u8] digest) -> $handle[Result[$void, FirmwareError]];  # ASYNC: generic bank extend; digest length must equal the algorithm's
-    $fn:"extend_all_banks"(&mut self, u8 pcr, &$buf[u8] data) -> $handle[Result[$void, FirmwareError]];         # ASYNC: hashes `data` with every active bank algorithm, one TPM2_PCR_Extend with a digest list
-    $fn:"read"(&mut self, u8 pcr, TpmHashAlg alg) -> $handle[Result[$buf[u8], FirmwareError]];                   # ASYNC
-    $fn:"quote"(&mut self, $list[u8] pcrs, &$buf[u8] nonce, u32 ak_handle) -> $handle[Result[TpmQuote, FirmwareError]]; # ASYNC: TPM2_Quote over a PCR selection (remote attestation)
-    $fn:"get_random"(&mut self, u32 n) -> $handle[Result[$buf[u8], FirmwareError]];                              # ASYNC: TPM2_GetRandom (<= 48 B per call; the library loops)
-    $fn:"event_log"(&self) -> $handle[Result[$list[TpmEvent], FirmwareError]];                                   # ASYNC: parse TCG PC Client crypto-agile log from the TPM2 table/EFI TCG2 config table
+    $fn:"info"() -> TpmInfo;                                                                               # COMPUTE (cached from TPM2_GetCapability at probe)
+    $fn:"extend"(u8 pcr, TpmHashAlg alg, &$buf[u8] digest) -> $handle[Result[$void, FirmwareError]];  # ASYNC: generic bank extend; digest length must equal the algorithm's
+    $fn:"extend_all_banks"(u8 pcr, &$buf[u8] data) -> $handle[Result[$void, FirmwareError]];         # ASYNC: hashes `data` with every active bank algorithm, one TPM2_PCR_Extend with a digest list
+    $fn:"read"(u8 pcr, TpmHashAlg alg) -> $handle[Result[$buf[u8], FirmwareError]];                   # ASYNC
+    $fn:"quote"($list[u8] pcrs, &$buf[u8] nonce, u32 ak_handle) -> $handle[Result[TpmQuote, FirmwareError]]; # ASYNC: TPM2_Quote over a PCR selection (remote attestation)
+    $fn:"get_random"(u32 n) -> $handle[Result[$buf[u8], FirmwareError]];                              # ASYNC: TPM2_GetRandom (<= 48 B per call; the library loops)
+    $fn:"event_log"() -> $handle[Result[$list[TpmEvent], FirmwareError]];                                   # ASYNC: parse TCG PC Client crypto-agile log from the TPM2 table/EFI TCG2 config table
 }
 ```
 
@@ -683,14 +683,14 @@ $struct: ThermalZoneReading {
 
 $class: "AcpiParserExt" {
     $fn:"verify_table_checksum"(u64 table_phys_addr) -> bool;
-    $fn:"parse_fadt_pm1a_control"(&AcpiParser self) -> Result[u16, FirmwareError];
-    $fn:"parse_hpet_base_addr"(&AcpiParser self) -> Option[u64];
-    $fn:"parse_dmar_iommu_units"(&AcpiParser self) -> $list[u64];  # VT-d DRHD register bases
-    $fn:"parse_mcfg"(&AcpiParser self) -> $list[EcamWindow];       # PCIe ECAM windows
-    $fn:"parse_srat"(&AcpiParser self) -> $list[SratEntry];        # processor / memory affinity (NUMA)
-    $fn:"parse_slit"(&AcpiParser self) -> Option[$list[u8]];       # N*N distance matrix, row-major
-    $fn:"sleep_type"(&AcpiParser self, u8 s_state) -> Result[(u8, u8), FirmwareError];   # (SLP_TYPa, SLP_TYPb) from \_Sx via the minimal AML scanner
-    $fn:"map_table"(&AcpiParser self, u64 phys) -> Result[&AcpiTableView, FirmwareError];
+    $fn:"parse_fadt_pm1a_control"() -> Result[u16, FirmwareError];
+    $fn:"parse_hpet_base_addr"() -> Option[u64];
+    $fn:"parse_dmar_iommu_units"() -> $list[u64];  # VT-d DRHD register bases
+    $fn:"parse_mcfg"() -> $list[EcamWindow];       # PCIe ECAM windows
+    $fn:"parse_srat"() -> $list[SratEntry];        # processor / memory affinity (NUMA)
+    $fn:"parse_slit"() -> Option[$list[u8]];       # N*N distance matrix, row-major
+    $fn:"sleep_type"(u8 s_state) -> Result[(u8, u8), FirmwareError];   # (SLP_TYPa, SLP_TYPb) from \_Sx via the minimal AML scanner
+    $fn:"map_table"(u64 phys) -> Result[&AcpiTableView, FirmwareError];
 }
 
 $struct: EcamWindow { u64 base; u16 segment; u8 bus_start; u8 bus_end; }

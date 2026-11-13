@@ -4,7 +4,9 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
-> **PENDING CONVENTION (R2-F4-01)**: owned trait-object notation. Round-1 text used Rust's `Box<dyn Trait>`; conventions define `dyn Trait` (std-generics section 8) but not an owning wrapper spelling. This file writes `$own dyn Trait` for an owned erased value and `&mut dyn Trait` / `&dyn Trait` for borrowed ones.
+> **PENDING CONVENTION (R2-F4-01)**: owned trait-object notation. Round-1 text used Rust's `Box[dyn Trait]`; conventions define `dyn Trait` (std-generics section 8) but not an owning wrapper spelling. This file writes `$own dyn Trait` for an owned erased value and `&mut dyn Trait` / `&dyn Trait` for borrowed ones.
+
+> **PENDING CONVENTION (R3-RECV-03)**: builder-style returns `Result[&mut Self, DbError]` (e.g. `execute`/`executemany`) are left unchanged; the owner has not said how a returned mutable self is spelled once receivers are removed.
 
 > **PENDING CONVENTION (R2-F4-02)**: "awaited-form" signatures for non-`Async*` driver classes (section 8.1). Needs owner confirmation that a sync-looking `$mtd` that performs I/O is implicitly an ASYNC call whose `$handle` is awaited at the call site.
 
@@ -72,40 +74,40 @@ $struct: DbPoolStats {
 }
 
 $trait: DbApiCursor {
-    $fn:"description"($self_ref) -> Option[$list[DbApiColumnDesc]];
-    $fn:"rowcount"($self_ref) -> i64;
-    $fn:"arraysize"($self_ref) -> u32;
-    $fn:"set_arraysize"(&mut self, u32 size) -> void;
-    $fn:"execute"(&mut self, str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
-    $fn:"executemany"(&mut self, str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
-    $fn:"callproc"(&mut self, str procname, Option[&$list[Any]] parameters <- None) -> Result[$list[Any], DbError];
-    $fn:"fetchone"(&mut self) -> Result[Option[$list[Any]], DbError];
-    $fn:"fetchmany"(&mut self, Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
-    $fn:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError];
-    $fn:"nextset"(&mut self) -> Result[bool, DbError];
-    $fn:"close"(&mut self) -> void;
+    $fn:"description"() -> Option[$list[DbApiColumnDesc]];
+    $fn:"rowcount"() -> i64;
+    $fn:"arraysize"() -> u32;
+    $fn:"set_arraysize"(u32 size) -> void;
+    $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
+    $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
+    $fn:"callproc"(str procname, Option[&$list[Any]] parameters <- None) -> Result[$list[Any], DbError];
+    $fn:"fetchone"() -> Result[Option[$list[Any]], DbError];
+    $fn:"fetchmany"(Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
+    $fn:"fetchall"() -> Result[$list[$list[Any]], DbError];
+    $fn:"nextset"() -> Result[bool, DbError];
+    $fn:"close"() -> void;
 }
 
 $trait: DbApiConnection {
-    $fn:"cursor"(&mut self) -> Result[$own dyn DbApiCursor, DbError];
-    $fn:"commit"(&mut self) -> Result[void, DbError];
-    $fn:"rollback"(&mut self) -> Result[void, DbError];
-    $fn:"close"(&mut self) -> void;
+    $fn:"cursor"() -> Result[$own dyn DbApiCursor, DbError];
+    $fn:"commit"() -> Result[void, DbError];
+    $fn:"rollback"() -> Result[void, DbError];
+    $fn:"close"() -> void;
 }
 
 $trait: AsyncDbApiCursor {
-    $async $fn:"execute"(&mut self, str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
-    $async $fn:"executemany"(&mut self, str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
-    $async $fn:"fetchone"(&mut self) -> Result[Option[$list[Any]], DbError];
-    $async $fn:"fetchmany"(&mut self, Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
-    $async $fn:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError];
-    $async $fn:"aclose"(&mut self) -> void;
+    $async $fn:"execute"(str operation, Option[Any] parameters <- None) -> Result[&mut Self, DbError];
+    $async $fn:"executemany"(str operation, &$list[Any] seq_of_parameters) -> Result[&mut Self, DbError];
+    $async $fn:"fetchone"() -> Result[Option[$list[Any]], DbError];
+    $async $fn:"fetchmany"(Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
+    $async $fn:"fetchall"() -> Result[$list[$list[Any]], DbError];
+    $async $fn:"aclose"() -> void;
 }
 
 $trait: AsyncDbApiConnection {
-    $async $fn:"commit"(&mut self) -> Result[void, DbError];
-    $async $fn:"rollback"(&mut self) -> Result[void, DbError];
-    $async $fn:"aclose"(&mut self) -> void;
+    $async $fn:"commit"() -> Result[void, DbError];
+    $async $fn:"rollback"() -> Result[void, DbError];
+    $async $fn:"aclose"() -> void;
 }
 ```
 
@@ -137,33 +139,33 @@ $cls: "SqlPlaceholder" { $static $method: "new"(Option[str] name <- None) -> Sql
 $cls: "SqlLiteral"     { $static $method: "new"(Any obj) -> SqlLiteral; }
 $cls: "SqlIdentifier"  { $static $method: "new"(&$list[str] strings) -> SqlIdentifier; }
 $cls: "SqlComposed"    {
-    $mtd:"as_string"($self_ref, &PsycopgConnection conn) -> str;
-    $mtd:"join"($self_ref, &$list[SqlComposed] seq) -> SqlComposed;
+    $mtd:"as_string"(&PsycopgConnection conn) -> str;
+    $mtd:"join"(&$list[SqlComposed] seq) -> SqlComposed;
 }
 
 $cls: "PsycopgCopy" {
-    $mtd:"write"(&mut self, &$buf[u8] buffer) -> Result[void, DbOperationalError];
-    $mtd:"write_row"(&mut self, &$list[Any] row) -> Result[void, DbDataError];
-    $mtd:"read"(&mut self) -> Result[Option[$buf[u8]], DbOperationalError];
-    $mtd:"read_row"(&mut self) -> Result[Option[$list[Any]], DbOperationalError];
-    $mtd:"rows"(&mut self) -> $list[$list[Any]];
-    $mtd:"set_types"(&mut self, &$list[str] types) -> void;
+    $mtd:"write"(&$buf[u8] buffer) -> Result[void, DbOperationalError];
+    $mtd:"write_row"(&$list[Any] row) -> Result[void, DbDataError];
+    $mtd:"read"() -> Result[Option[$buf[u8]], DbOperationalError];
+    $mtd:"read_row"() -> Result[Option[$list[Any]], DbOperationalError];
+    $mtd:"rows"() -> $list[$list[Any]];
+    $mtd:"set_types"(&$list[str] types) -> void;
 }
 
 $cls: "AsyncPsycopgCopy" {
-    $async $mtd:"write"(&mut self, &$buf[u8] buffer) -> Result[void, DbOperationalError];
-    $async $mtd:"write_row"(&mut self, &$list[Any] row) -> Result[void, DbDataError];
-    $async $mtd:"read"(&mut self) -> Result[Option[$buf[u8]], DbOperationalError];
-    $async $mtd:"read_row"(&mut self) -> Result[Option[$list[Any]], DbOperationalError];
+    $async $mtd:"write"(&$buf[u8] buffer) -> Result[void, DbOperationalError];
+    $async $mtd:"write_row"(&$list[Any] row) -> Result[void, DbDataError];
+    $async $mtd:"read"() -> Result[Option[$buf[u8]], DbOperationalError];
+    $async $mtd:"read_row"() -> Result[Option[$list[Any]], DbOperationalError];
 }
 
 $cls: "PsycopgPipeline" {
     $static $method: "is_supported"() -> bool;
-    $mtd:"sync"(&mut self) -> Result[void, DbOperationalError];
+    $mtd:"sync"() -> Result[void, DbOperationalError];
 }
 
 $cls: "AsyncPsycopgPipeline" {
-    $async $mtd:"sync"(&mut self) -> Result[void, DbOperationalError];
+    $async $mtd:"sync"() -> Result[void, DbOperationalError];
 }
 
 $cls: "PsycopgCursor" $impl DbApiCursor {
@@ -171,15 +173,15 @@ $cls: "PsycopgCursor" $impl DbApiCursor {
     $field: i64 rowcount;
     $field: u32 arraysize;
     $field: Option[Any] statusmessage;
-    $mtd:"execute"(&mut self, str query, Option[Any] params <- None, Option[bool] prepare <- None, bool binary <- false) -> Result[&mut PsycopgCursor, DbError];
-    $mtd:"executemany"(&mut self, str query, &$list[Any] params_seq, bool returning <- false) -> Result[&mut PsycopgCursor, DbError];
-    $mtd:"stream"(&mut self, str query, Option[Any] params <- None, u32 size <- 1u32) -> $list[$list[Any]];
-    $mtd:"copy"(&mut self, str statement) -> Result[PsycopgCopy, DbError];
-    $mtd:"fetchone"(&mut self) -> Result[Option[Any], DbError];
-    $mtd:"fetchmany"(&mut self, u32 size <- 1u32) -> Result[$list[Any], DbError];
-    $mtd:"fetchall"(&mut self) -> Result[$list[Any], DbError];
-    $mtd:"scroll"(&mut self, i64 value, str mode <- "relative") -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"execute"(str query, Option[Any] params <- None, Option[bool] prepare <- None, bool binary <- false) -> Result[&mut PsycopgCursor, DbError];
+    $mtd:"executemany"(str query, &$list[Any] params_seq, bool returning <- false) -> Result[&mut PsycopgCursor, DbError];
+    $mtd:"stream"(str query, Option[Any] params <- None, u32 size <- 1u32) -> $list[$list[Any]];
+    $mtd:"copy"(str statement) -> Result[PsycopgCopy, DbError];
+    $mtd:"fetchone"() -> Result[Option[Any], DbError];
+    $mtd:"fetchmany"(u32 size <- 1u32) -> Result[$list[Any], DbError];
+    $mtd:"fetchall"() -> Result[$list[Any], DbError];
+    $mtd:"scroll"(i64 value, str mode <- "relative") -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "PsycopgServerCursor" {
@@ -187,23 +189,23 @@ $cls: "PsycopgServerCursor" {
     $field: bool scrollable;
     $field: bool withhold;
     $field: u32 itersize;
-    $mtd:"execute"(&mut self, str query, Option[Any] params <- None) -> Result[&mut PsycopgServerCursor, DbError];
-    $mtd:"fetchmany"(&mut self, Option[u32] size <- None) -> Result[$list[Any], DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"execute"(str query, Option[Any] params <- None) -> Result[&mut PsycopgServerCursor, DbError];
+    $mtd:"fetchmany"(Option[u32] size <- None) -> Result[$list[Any], DbError];
+    $mtd:"close"() -> void;
 }
 
-$cls: "PsycopgClientCursor" { $field: i64 rowcount; $mtd:"mogrify"($self_ref, str query, Option[Any] params <- None) -> str; }
-$cls: "PsycopgRawCursor"    { $field: i64 rowcount; $mtd:"execute"(&mut self, str query, Option[Any] params <- None) -> Result[&mut PsycopgRawCursor, DbError]; }
+$cls: "PsycopgClientCursor" { $field: i64 rowcount; $mtd:"mogrify"(str query, Option[Any] params <- None) -> str; }
+$cls: "PsycopgRawCursor"    { $field: i64 rowcount; $mtd:"execute"(str query, Option[Any] params <- None) -> Result[&mut PsycopgRawCursor, DbError]; }
 
 $cls: "AsyncPsycopgCursor" $impl AsyncDbApiCursor {
     $field: i64 rowcount;
-    $async $mtd:"execute"(&mut self, str query, Option[Any] params <- None, Option[bool] prepare <- None, bool binary <- false) -> Result[&mut AsyncPsycopgCursor, DbError];
-    $async $mtd:"executemany"(&mut self, str query, &$list[Any] params_seq, bool returning <- false) -> Result[&mut AsyncPsycopgCursor, DbError];
-    $async $mtd:"copy"(&mut self, str statement) -> Result[AsyncPsycopgCopy, DbError];
-    $async $mtd:"fetchone"(&mut self) -> Result[Option[Any], DbError];
-    $async $mtd:"fetchmany"(&mut self, u32 size <- 1u32) -> Result[$list[Any], DbError];
-    $async $mtd:"fetchall"(&mut self) -> Result[$list[Any], DbError];
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"execute"(str query, Option[Any] params <- None, Option[bool] prepare <- None, bool binary <- false) -> Result[&mut AsyncPsycopgCursor, DbError];
+    $async $mtd:"executemany"(str query, &$list[Any] params_seq, bool returning <- false) -> Result[&mut AsyncPsycopgCursor, DbError];
+    $async $mtd:"copy"(str statement) -> Result[AsyncPsycopgCopy, DbError];
+    $async $mtd:"fetchone"() -> Result[Option[Any], DbError];
+    $async $mtd:"fetchmany"(u32 size <- 1u32) -> Result[$list[Any], DbError];
+    $async $mtd:"fetchall"() -> Result[$list[Any], DbError];
+    $async $mtd:"aclose"() -> void;
 }
 
 $cls: "PsycopgConnection" $impl DbApiConnection {
@@ -213,46 +215,46 @@ $cls: "PsycopgConnection" $impl DbApiConnection {
     $field: bool deferrable;
     $field: bool closed;
     $static $method: "connect"(str conninfo, bool autocommit <- false, PsycopgRowKind row_factory <- PsycopgRowKind::TupleRow) -> Result[PsycopgConnection, DbOperationalError];
-    $mtd:"cursor"(&mut self, Option[str] name <- None, bool binary <- false, PsycopgRowKind row_factory <- PsycopgRowKind::TupleRow) -> Result[PsycopgCursor, DbError];
-    $mtd:"execute"(&mut self, str query, Option[Any] params <- None) -> Result[PsycopgCursor, DbError];
-    $mtd:"transaction"(&mut self, Option[str] savepoint_name <- None, bool force_rollback <- false) -> Result[void, DbError];
-    $mtd:"pipeline"(&mut self) -> Result[PsycopgPipeline, DbError];
-    $mtd:"notifies"(&mut self, Option[f64] timeout <- None) -> $list[PgNotify];
-    $mtd:"xid"(&self, i32 format_id, str gtrid, str bqual) -> TwoPhaseTransactionId;
-    $mtd:"tpc_begin"(&mut self, TwoPhaseTransactionId xid) -> Result[void, DbError];
-    $mtd:"tpc_prepare"(&mut self) -> Result[void, DbError];
-    $mtd:"tpc_commit"(&mut self, Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
-    $mtd:"tpc_rollback"(&mut self, Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"cursor"(Option[str] name <- None, bool binary <- false, PsycopgRowKind row_factory <- PsycopgRowKind::TupleRow) -> Result[PsycopgCursor, DbError];
+    $mtd:"execute"(str query, Option[Any] params <- None) -> Result[PsycopgCursor, DbError];
+    $mtd:"transaction"(Option[str] savepoint_name <- None, bool force_rollback <- false) -> Result[void, DbError];
+    $mtd:"pipeline"() -> Result[PsycopgPipeline, DbError];
+    $mtd:"notifies"(Option[f64] timeout <- None) -> $list[PgNotify];
+    $mtd:"xid"(i32 format_id, str gtrid, str bqual) -> TwoPhaseTransactionId;
+    $mtd:"tpc_begin"(TwoPhaseTransactionId xid) -> Result[void, DbError];
+    $mtd:"tpc_prepare"() -> Result[void, DbError];
+    $mtd:"tpc_commit"(Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
+    $mtd:"tpc_rollback"(Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncPsycopgConnection" $impl AsyncDbApiConnection {
     $field: bool autocommit;
     $field: bool closed;
     $static $async $method: "connect"(str conninfo, bool autocommit <- false, PsycopgRowKind row_factory <- PsycopgRowKind::TupleRow) -> Result[AsyncPsycopgConnection, DbOperationalError];
-    $async $mtd:"cursor"(&mut self, Option[str] name <- None, bool binary <- false) -> Result[AsyncPsycopgCursor, DbError];
-    $async $mtd:"execute"(&mut self, str query, Option[Any] params <- None) -> Result[AsyncPsycopgCursor, DbError];
-    $async $mtd:"pipeline"(&mut self) -> Result[AsyncPsycopgPipeline, DbError];
-    $async $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $async $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"cursor"(Option[str] name <- None, bool binary <- false) -> Result[AsyncPsycopgCursor, DbError];
+    $async $mtd:"execute"(str query, Option[Any] params <- None) -> Result[AsyncPsycopgCursor, DbError];
+    $async $mtd:"pipeline"() -> Result[AsyncPsycopgPipeline, DbError];
+    $async $mtd:"commit"() -> Result[void, DbError];
+    $async $mtd:"rollback"() -> Result[void, DbError];
+    $async $mtd:"aclose"() -> void;
 }
 
 $cls: "PsycopgConnectionPool" {
     $static $method: "new"(str conninfo, u32 min_size <- 4u32, u32 max_size <- 16u32, f64 timeout <- 30.0) -> Result[PsycopgConnectionPool, DbOperationalError];
-    $mtd:"connection"(&mut self, Option[f64] timeout <- None) -> Result[PsycopgConnection, DbOperationalError];
-    $mtd:"get_stats"($self_ref) -> DbPoolStats;
-    $mtd:"resize"(&mut self, u32 min_size, u32 max_size) -> void;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"connection"(Option[f64] timeout <- None) -> Result[PsycopgConnection, DbOperationalError];
+    $mtd:"get_stats"() -> DbPoolStats;
+    $mtd:"resize"(u32 min_size, u32 max_size) -> void;
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncPsycopgConnectionPool" {
     $static $method: "new"(str conninfo, u32 min_size <- 4u32, u32 max_size <- 16u32, f64 timeout <- 30.0) -> Result[AsyncPsycopgConnectionPool, DbOperationalError];
-    $async $mtd:"connection"(&mut self, Option[f64] timeout <- None) -> Result[AsyncPsycopgConnection, DbOperationalError];
-    $async $mtd:"open"(&mut self, bool wait <- true) -> Result[void, DbOperationalError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"connection"(Option[f64] timeout <- None) -> Result[AsyncPsycopgConnection, DbOperationalError];
+    $async $mtd:"open"(bool wait <- true) -> Result[void, DbOperationalError];
+    $async $mtd:"close"() -> void;
 }
 
 $fn:"psycopg_connect"(str conninfo, bool autocommit <- false) -> Result[PsycopgConnection, DbOperationalError];
@@ -266,58 +268,58 @@ $fn:"psycopg_identifier"(&$list[str] parts) -> SqlIdentifier;
 $struct: AsyncpgServerVersion { u16 major; u16 minor; u16 micro; str releaselevel; }
 
 $cls: "AsyncpgRecord" {
-    $mtd:"get"($self_ref, str key, Option[Any] default_val <- None) -> Option[Any];
-    $mtd:"keys"($self_ref) -> $list[str];
-    $mtd:"values"($self_ref) -> $list[Any];
-    $mtd:"items"($self_ref) -> $list[(str, Any)];
+    $mtd:"get"(str key, Option[Any] default_val <- None) -> Option[Any];
+    $mtd:"keys"() -> $list[str];
+    $mtd:"values"() -> $list[Any];
+    $mtd:"items"() -> $list[(str, Any)];
 }
 
 $cls: "AsyncpgPreparedStatement" {
-    $mtd:"get_query"($self_ref) -> str;
-    $mtd:"get_attributes"($self_ref) -> $list[DbApiColumnDesc];
-    $async $mtd:"fetch"(&mut self, &$list[Any] args, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
-    $async $mtd:"fetchrow"(&mut self, &$list[Any] args) -> Result[Option[AsyncpgRecord], DbError];
-    $async $mtd:"fetchval"(&mut self, &$list[Any] args, u32 column <- 0u32) -> Result[Option[Any], DbError];
-    $async $mtd:"executemany"(&mut self, &$list[$list[Any]] args) -> Result[void, DbError];
+    $mtd:"get_query"() -> str;
+    $mtd:"get_attributes"() -> $list[DbApiColumnDesc];
+    $async $mtd:"fetch"(&$list[Any] args, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
+    $async $mtd:"fetchrow"(&$list[Any] args) -> Result[Option[AsyncpgRecord], DbError];
+    $async $mtd:"fetchval"(&$list[Any] args, u32 column <- 0u32) -> Result[Option[Any], DbError];
+    $async $mtd:"executemany"(&$list[$list[Any]] args) -> Result[void, DbError];
 }
 
 $cls: "AsyncpgCursor" {
-    $async $mtd:"fetch"(&mut self, u32 n, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
-    $async $mtd:"fetchrow"(&mut self, Option[f64] timeout <- None) -> Result[Option[AsyncpgRecord], DbError];
-    $async $mtd:"forward"(&mut self, u32 n) -> Result[u64, DbError];
+    $async $mtd:"fetch"(u32 n, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
+    $async $mtd:"fetchrow"(Option[f64] timeout <- None) -> Result[Option[AsyncpgRecord], DbError];
+    $async $mtd:"forward"(u32 n) -> Result[u64, DbError];
 }
 
 $cls: "AsyncpgTransaction" {
-    $async $mtd:"start"(&mut self) -> Result[void, DbError];
-    $async $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $async $mtd:"rollback"(&mut self) -> Result[void, DbError];
+    $async $mtd:"start"() -> Result[void, DbError];
+    $async $mtd:"commit"() -> Result[void, DbError];
+    $async $mtd:"rollback"() -> Result[void, DbError];
 }
 
 $cls: "AsyncpgConnection" {
-    $async $mtd:"execute"(&mut self, str query, &$list[Any] args <- []) -> Result[str, DbError];
-    $async $mtd:"executemany"(&mut self, str command, &$list[$list[Any]] args) -> Result[void, DbError];
-    $async $mtd:"fetch"(&mut self, str query, &$list[Any] args <- []) -> Result[$list[AsyncpgRecord], DbError];
-    $async $mtd:"fetchrow"(&mut self, str query, &$list[Any] args <- []) -> Result[Option[AsyncpgRecord], DbError];
-    $async $mtd:"fetchval"(&mut self, str query, &$list[Any] args <- [], u32 column <- 0u32) -> Result[Option[Any], DbError];
-    $async $mtd:"prepare"(&mut self, str query, Option[str] name <- None) -> Result[AsyncpgPreparedStatement, DbError];
-    $async $mtd:"cursor"(&mut self, str query, &$list[Any] args <- [], u32 prefetch <- 50u32) -> Result[AsyncpgCursor, DbError];
-    $mtd:"transaction"(&mut self, str isolation <- "read_committed", bool readonly <- false, bool deferrable <- false) -> AsyncpgTransaction;
-    $async $mtd:"copy_records_to_table"(&mut self, str table_name, &$list[$list[Any]] records, Option[&$list[str]] columns <- None) -> Result[str, DbError];
-    $async $mtd:"copy_from_query"(&mut self, str query, &$buf[u8] output, str format <- "csv") -> Result[str, DbError];
-    $async $mtd:"set_type_codec"(&mut self, str typename, fn(&$buf[u8]) -> Any encoder, fn(&$buf[u8]) -> Any decoder, str format <- "text") -> Result[void, DbError];
-    $async $mtd:"add_listener"(&mut self, str channel, fn(&AsyncpgConnection, i32, str, str) -> void callback) -> Result[void, DbError];
-    $async $mtd:"remove_listener"(&mut self, str channel) -> Result[void, DbError];
-    $mtd:"get_server_version"($self_ref) -> AsyncpgServerVersion;
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"execute"(str query, &$list[Any] args <- []) -> Result[str, DbError];
+    $async $mtd:"executemany"(str command, &$list[$list[Any]] args) -> Result[void, DbError];
+    $async $mtd:"fetch"(str query, &$list[Any] args <- []) -> Result[$list[AsyncpgRecord], DbError];
+    $async $mtd:"fetchrow"(str query, &$list[Any] args <- []) -> Result[Option[AsyncpgRecord], DbError];
+    $async $mtd:"fetchval"(str query, &$list[Any] args <- [], u32 column <- 0u32) -> Result[Option[Any], DbError];
+    $async $mtd:"prepare"(str query, Option[str] name <- None) -> Result[AsyncpgPreparedStatement, DbError];
+    $async $mtd:"cursor"(str query, &$list[Any] args <- [], u32 prefetch <- 50u32) -> Result[AsyncpgCursor, DbError];
+    $mtd:"transaction"(str isolation <- "read_committed", bool readonly <- false, bool deferrable <- false) -> AsyncpgTransaction;
+    $async $mtd:"copy_records_to_table"(str table_name, &$list[$list[Any]] records, Option[&$list[str]] columns <- None) -> Result[str, DbError];
+    $async $mtd:"copy_from_query"(str query, &$buf[u8] output, str format <- "csv") -> Result[str, DbError];
+    $async $mtd:"set_type_codec"(str typename, fn(&$buf[u8]) -> Any encoder, fn(&$buf[u8]) -> Any decoder, str format <- "text") -> Result[void, DbError];
+    $async $mtd:"add_listener"(str channel, fn(&AsyncpgConnection, i32, str, str) -> void callback) -> Result[void, DbError];
+    $async $mtd:"remove_listener"(str channel) -> Result[void, DbError];
+    $mtd:"get_server_version"() -> AsyncpgServerVersion;
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "AsyncpgPool" {
-    $async $mtd:"acquire"(&mut self, Option[f64] timeout <- None) -> Result[AsyncpgConnection, DbOperationalError];
-    $async $mtd:"release"(&mut self, AsyncpgConnection conn) -> void;
-    $async $mtd:"execute"(&mut self, str query, &$list[Any] args <- []) -> Result[str, DbError];
-    $async $mtd:"fetch"(&mut self, str query, &$list[Any] args <- []) -> Result[$list[AsyncpgRecord], DbError];
-    $async $mtd:"fetchrow"(&mut self, str query, &$list[Any] args <- []) -> Result[Option[AsyncpgRecord], DbError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"acquire"(Option[f64] timeout <- None) -> Result[AsyncpgConnection, DbOperationalError];
+    $async $mtd:"release"(AsyncpgConnection conn) -> void;
+    $async $mtd:"execute"(str query, &$list[Any] args <- []) -> Result[str, DbError];
+    $async $mtd:"fetch"(str query, &$list[Any] args <- []) -> Result[$list[AsyncpgRecord], DbError];
+    $async $mtd:"fetchrow"(str query, &$list[Any] args <- []) -> Result[Option[AsyncpgRecord], DbError];
+    $async $mtd:"close"() -> void;
 }
 
 $async $fn:"asyncpg_connect"(Option[str] dsn <- None, Option[str] host <- None, u16 port <- 5432u16, Option[str] user <- None, Option[str] password <- None, Option[str] database <- None) -> Result[AsyncpgConnection, DbOperationalError];
@@ -332,23 +334,23 @@ $async $fn:"asyncpg_create_pool"(Option[str] dsn <- None, u32 min_size <- 10u32,
 # ==========================================
 # A. PyMySQL (Pure Vetra / Zero C-FFI Dependencies)
 # ==========================================
-$cls: "PyMySqlCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: Option[i64] lastrowid; $mtd:"execute"(&mut self, str query, Option[Any] args <- None) -> Result[&mut PyMySqlCursor, DbError]; $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
-$cls: "PyMySqlDictCursor" $impl DbApiCursor { $field: i64 rowcount; $mtd:"fetchall"(&mut self) -> Result[$list[$dict[str, Any]], DbError]; $mtd:"close"(&mut self) -> void; }
-$cls: "PyMySqlSSCursor"     { $mtd:"read_next"(&mut self) -> Result[Option[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
-$cls: "PyMySqlSSDictCursor" { $mtd:"read_next"(&mut self) -> Result[Option[$dict[str, Any]], DbError]; $mtd:"close"(&mut self) -> void; }
+$cls: "PyMySqlCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: Option[i64] lastrowid; $mtd:"execute"(str query, Option[Any] args <- None) -> Result[&mut PyMySqlCursor, DbError]; $mtd:"fetchall"() -> Result[$list[$list[Any]], DbError]; $mtd:"close"() -> void; }
+$cls: "PyMySqlDictCursor" $impl DbApiCursor { $field: i64 rowcount; $mtd:"fetchall"() -> Result[$list[$dict[str, Any]], DbError]; $mtd:"close"() -> void; }
+$cls: "PyMySqlSSCursor"     { $mtd:"read_next"() -> Result[Option[$list[Any]], DbError]; $mtd:"close"() -> void; }
+$cls: "PyMySqlSSDictCursor" { $mtd:"read_next"() -> Result[Option[$dict[str, Any]], DbError]; $mtd:"close"() -> void; }
 
 $cls: "PyMySqlConnection" $impl DbApiConnection {
     $field: bool open;
     $field: str charset;
     $static $method: "connect"(str host, u16 port <- 3306u16, str user <- "", str password <- "", str database <- "", bool autocommit <- false) -> Result[PyMySqlConnection, DbOperationalError];
-    $mtd:"cursor"(&mut self) -> Result[PyMySqlCursor, DbError];
-    $mtd:"dict_cursor"(&mut self) -> Result[PyMySqlDictCursor, DbError];
-    $mtd:"ping"(&mut self, bool reconnect <- true) -> Result[void, DbOperationalError];
-    $mtd:"select_db"(&mut self, str db) -> Result[void, DbError];
-    $mtd:"escape"($self_ref, str value) -> str;
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"cursor"() -> Result[PyMySqlCursor, DbError];
+    $mtd:"dict_cursor"() -> Result[PyMySqlDictCursor, DbError];
+    $mtd:"ping"(bool reconnect <- true) -> Result[void, DbOperationalError];
+    $mtd:"select_db"(str db) -> Result[void, DbError];
+    $mtd:"escape"(str value) -> str;
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $fn:"pymysql_connect"(str host, u16 port <- 3306u16, str user <- "", str password <- "", str database <- "", bool autocommit <- false) -> Result[PyMySqlConnection, DbOperationalError];
@@ -357,19 +359,19 @@ $fn:"pymysql_escape_string"(str s) -> str;
 # ==========================================
 # B. mysqlclient (MySQLdb High-Speed C-API Client)
 # ==========================================
-$cls: "MySqlDbCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: i64 lastrowid; $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
-$cls: "MySqlDbDictCursor"   { $mtd:"fetchall"(&mut self) -> Result[$list[$dict[str, Any]], DbError]; }
-$cls: "MySqlDbSSCursor"     { $mtd:"fetchone"(&mut self) -> Result[Option[$list[Any]], DbError]; }
-$cls: "MySqlDbSSDictCursor" { $mtd:"fetchone"(&mut self) -> Result[Option[$dict[str, Any]], DbError]; }
+$cls: "MySqlDbCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: i64 lastrowid; $mtd:"fetchall"() -> Result[$list[$list[Any]], DbError]; $mtd:"close"() -> void; }
+$cls: "MySqlDbDictCursor"   { $mtd:"fetchall"() -> Result[$list[$dict[str, Any]], DbError]; }
+$cls: "MySqlDbSSCursor"     { $mtd:"fetchone"() -> Result[Option[$list[Any]], DbError]; }
+$cls: "MySqlDbSSDictCursor" { $mtd:"fetchone"() -> Result[Option[$dict[str, Any]], DbError]; }
 
 $cls: "MySqlDbConnection" $impl DbApiConnection {
-    $mtd:"cursor"(&mut self) -> Result[MySqlDbCursor, DbError];
-    $mtd:"autocommit"(&mut self, bool on) -> void;
-    $mtd:"query"(&mut self, str q) -> Result[void, DbError];
-    $mtd:"store_result"(&mut self) -> Result[$list[$list[Any]], DbError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"cursor"() -> Result[MySqlDbCursor, DbError];
+    $mtd:"autocommit"(bool on) -> void;
+    $mtd:"query"(str q) -> Result[void, DbError];
+    $mtd:"store_result"() -> Result[$list[$list[Any]], DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $fn:"mysqldb_connect"(str host <- "localhost", str user <- "", str passwd <- "", str db <- "", u16 port <- 3306u16) -> Result[MySqlDbConnection, DbOperationalError];
@@ -389,25 +391,25 @@ $struct: MySqlConnectorConfig {
     str pool_name;
 }
 
-$cls: "MySqlConnectorCursor"         $impl DbApiCursor { $field: i64 rowcount; $field: Option[i64] lastrowid; $mtd:"execute"(&mut self, str op, Option[Any] params <- None, bool multi <- false) -> Result[&mut MySqlConnectorCursor, DbError]; $mtd:"close"(&mut self) -> void; }
-$cls: "MySqlConnectorCursorDict"     { $mtd:"fetchall"(&mut self) -> Result[$list[$dict[str, Any]], DbError]; }
-$cls: "MySqlConnectorCursorPrepared" { $mtd:"execute"(&mut self, str op, Option[&$list[Any]] params <- None) -> Result[void, DbError]; }
+$cls: "MySqlConnectorCursor"         $impl DbApiCursor { $field: i64 rowcount; $field: Option[i64] lastrowid; $mtd:"execute"(str op, Option[Any] params <- None, bool multi <- false) -> Result[&mut MySqlConnectorCursor, DbError]; $mtd:"close"() -> void; }
+$cls: "MySqlConnectorCursorDict"     { $mtd:"fetchall"() -> Result[$list[$dict[str, Any]], DbError]; }
+$cls: "MySqlConnectorCursorPrepared" { $mtd:"execute"(str op, Option[&$list[Any]] params <- None) -> Result[void, DbError]; }
 
 $cls: "MySqlConnectorConnection" $impl DbApiConnection {
-    $mtd:"is_connected"($self_ref) -> bool;
-    $mtd:"cursor"(&mut self, bool buffered <- false, bool raw <- false, bool prepared <- false, bool dictionary <- false) -> Result[MySqlConnectorCursor, DbError];
-    $mtd:"start_transaction"(&mut self, bool consistent_snapshot <- false, DbApiIsolationLevel isolation <- DbApiIsolationLevel::RepeatableRead, bool readonly <- false) -> Result[void, DbError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"is_connected"() -> bool;
+    $mtd:"cursor"(bool buffered <- false, bool raw <- false, bool prepared <- false, bool dictionary <- false) -> Result[MySqlConnectorCursor, DbError];
+    $mtd:"start_transaction"(bool consistent_snapshot <- false, DbApiIsolationLevel isolation <- DbApiIsolationLevel::RepeatableRead, bool readonly <- false) -> Result[void, DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
-$cls: "CMysqlConnection" { $mtd:"cmd_query"(&mut self, str query) -> Result[Any, DbError]; }
+$cls: "CMysqlConnection" { $mtd:"cmd_query"(str query) -> Result[Any, DbError]; }
 
 $cls: "MySqlConnectorPool" {
     $static $method: "new"(MySqlConnectorConfig cfg) -> Result[MySqlConnectorPool, DbOperationalError];
-    $mtd:"get_connection"(&mut self) -> Result[MySqlConnectorConnection, DbOperationalError];
-    $mtd:"set_config"(&mut self, MySqlConnectorConfig cfg) -> Result[void, DbError];
+    $mtd:"get_connection"() -> Result[MySqlConnectorConnection, DbOperationalError];
+    $mtd:"set_config"(MySqlConnectorConfig cfg) -> Result[void, DbError];
 }
 
 $fn:"mysql_connector_connect"(MySqlConnectorConfig cfg) -> Result[MySqlConnectorConnection, DbOperationalError];
@@ -425,75 +427,75 @@ $enum: OracleDriverMode { Thin, Thick }
 $enum: OracleAuthMode   { AuthDefault, AuthSysdba, AuthSysoper, AuthSysasm, AuthSysbackup }
 
 $cls: "OracleLob" {
-    $mtd:"read"(&self, u64 offset <- 1u64, Option[u64] amount <- None) -> Result[Any, DbOperationalError];
-    $mtd:"write"(&mut self, Any data, u64 offset <- 1u64) -> Result[void, DbOperationalError];
-    $mtd:"size"($self_ref) -> Result[u64, DbError];
-    $mtd:"trim"(&mut self, u64 new_size <- 0u64) -> Result[void, DbError];
+    $mtd:"read"(u64 offset <- 1u64, Option[u64] amount <- None) -> Result[Any, DbOperationalError];
+    $mtd:"write"(Any data, u64 offset <- 1u64) -> Result[void, DbOperationalError];
+    $mtd:"size"() -> Result[u64, DbError];
+    $mtd:"trim"(u64 new_size <- 0u64) -> Result[void, DbError];
 }
 
-$cls: "OracleVar"          { $mtd:"getvalue"($self_ref, u32 pos <- 0u32) -> Any; $mtd:"setvalue"(&mut self, u32 pos, Any val) -> void; }
-$cls: "OracleDbObject"     { $mtd:"aslist"($self_ref) -> $list[Any]; $mtd:"asdict"($self_ref) -> $dict[str, Any]; $mtd:"copy"($self_ref) -> OracleDbObject; }
-$cls: "OracleDbObjectType" { $mtd:"newobject"(&self, Option[&$list[Any]] value <- None) -> OracleDbObject; }
+$cls: "OracleVar"          { $mtd:"getvalue"(u32 pos <- 0u32) -> Any; $mtd:"setvalue"(u32 pos, Any val) -> void; }
+$cls: "OracleDbObject"     { $mtd:"aslist"() -> $list[Any]; $mtd:"asdict"() -> $dict[str, Any]; $mtd:"copy"() -> OracleDbObject; }
+$cls: "OracleDbObjectType" { $mtd:"newobject"(Option[&$list[Any]] value <- None) -> OracleDbObject; }
 $struct: OracleVector      { $list[f64] values; str format_kind; }
 
-$cls: "SodaDoc"        { $mtd:"get_content"($self_ref) -> $dict[str, Any]; $field: str key; $field: str version; }
-$cls: "SodaCollection" { $mtd:"insert_one_and_get"(&mut self, &$dict[str, Any] content) -> Result[SodaDoc, DbError]; $mtd:"find"(&mut self) -> $list[SodaDoc]; }
-$cls: "SodaDatabase"   { $mtd:"create_collection"(&mut self, str name) -> Result[SodaCollection, DbError]; $mtd:"open_collection"(&mut self, str name) -> Result[Option[SodaCollection], DbError]; }
+$cls: "SodaDoc"        { $mtd:"get_content"() -> $dict[str, Any]; $field: str key; $field: str version; }
+$cls: "SodaCollection" { $mtd:"insert_one_and_get"(&$dict[str, Any] content) -> Result[SodaDoc, DbError]; $mtd:"find"() -> $list[SodaDoc]; }
+$cls: "SodaDatabase"   { $mtd:"create_collection"(str name) -> Result[SodaCollection, DbError]; $mtd:"open_collection"(str name) -> Result[Option[SodaCollection], DbError]; }
 
 $struct: OracleMessageProperties { str payload; Option[str] correlation; Option[u32] delay; Option[u32] expiration; }
 $cls: "OracleAqQueue" {
-    $mtd:"enqone"(&mut self, OracleMessageProperties props) -> Result[void, DbError];
-    $mtd:"deqone"(&mut self) -> Result[Option[OracleMessageProperties], DbError];
+    $mtd:"enqone"(OracleMessageProperties props) -> Result[void, DbError];
+    $mtd:"deqone"() -> Result[Option[OracleMessageProperties], DbError];
 }
 
 $cls: "OracleCursor" $impl DbApiCursor {
     $field: i64 rowcount;
     $field: u32 arraysize;
     $field: u32 prefetchrows;
-    $mtd:"execute"(&mut self, str statement, Option[Any] parameters <- None) -> Result[&mut OracleCursor, DbError];
-    $mtd:"executemany"(&mut self, str statement, &$list[Any] parameters, bool batcherrors <- false, bool arraydmlrowcounts <- false) -> Result[&mut OracleCursor, DbError];
-    $mtd:"callfunc"(&mut self, str name, DbApiTypeTag return_type, Option[&$list[Any]] parameters <- None) -> Result[Any, DbError];
-    $mtd:"callproc"(&mut self, str name, Option[&$list[Any]] parameters <- None) -> Result[$list[Any], DbError];
-    $mtd:"var"(&mut self, DbApiTypeTag typ, u32 size <- 0u32, u32 arraysize <- 1u32) -> OracleVar;
-    $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"execute"(str statement, Option[Any] parameters <- None) -> Result[&mut OracleCursor, DbError];
+    $mtd:"executemany"(str statement, &$list[Any] parameters, bool batcherrors <- false, bool arraydmlrowcounts <- false) -> Result[&mut OracleCursor, DbError];
+    $mtd:"callfunc"(str name, DbApiTypeTag return_type, Option[&$list[Any]] parameters <- None) -> Result[Any, DbError];
+    $mtd:"callproc"(str name, Option[&$list[Any]] parameters <- None) -> Result[$list[Any], DbError];
+    $mtd:"var"(DbApiTypeTag typ, u32 size <- 0u32, u32 arraysize <- 1u32) -> OracleVar;
+    $mtd:"fetchall"() -> Result[$list[$list[Any]], DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncOracleCursor" {
-    $async $mtd:"execute"(&mut self, str statement, Option[Any] parameters <- None) -> Result[&mut AsyncOracleCursor, DbError];
-    $async $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"execute"(str statement, Option[Any] parameters <- None) -> Result[&mut AsyncOracleCursor, DbError];
+    $async $mtd:"fetchall"() -> Result[$list[$list[Any]], DbError];
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "OracleConnection" $impl DbApiConnection {
     $field: bool autocommit;
     $field: bool thin;
-    $mtd:"cursor"(&mut self) -> Result[OracleCursor, DbError];
-    $mtd:"gettype"(&mut self, str name) -> Result[OracleDbObjectType, DbError];
-    $mtd:"get_soda_database"(&mut self) -> Result[SodaDatabase, DbError];
-    $mtd:"queue"(&mut self, str name) -> Result[OracleAqQueue, DbError];
-    $mtd:"ping"(&mut self) -> Result[void, DbOperationalError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"cursor"() -> Result[OracleCursor, DbError];
+    $mtd:"gettype"(str name) -> Result[OracleDbObjectType, DbError];
+    $mtd:"get_soda_database"() -> Result[SodaDatabase, DbError];
+    $mtd:"queue"(str name) -> Result[OracleAqQueue, DbError];
+    $mtd:"ping"() -> Result[void, DbOperationalError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncOracleConnection" {
-    $async $mtd:"cursor"(&mut self) -> Result[AsyncOracleCursor, DbError];
-    $async $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $async $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"cursor"() -> Result[AsyncOracleCursor, DbError];
+    $async $mtd:"commit"() -> Result[void, DbError];
+    $async $mtd:"rollback"() -> Result[void, DbError];
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "OracleConnectionPool" {
-    $mtd:"acquire"(&mut self) -> Result[OracleConnection, DbOperationalError];
-    $mtd:"release"(&mut self, OracleConnection conn) -> void;
-    $mtd:"close"(&mut self, bool force <- false) -> void;
+    $mtd:"acquire"() -> Result[OracleConnection, DbOperationalError];
+    $mtd:"release"(OracleConnection conn) -> void;
+    $mtd:"close"(bool force <- false) -> void;
 }
 
 $cls: "AsyncOracleConnectionPool" {
-    $async $mtd:"acquire"(&mut self) -> Result[AsyncOracleConnection, DbOperationalError];
-    $async $mtd:"close"(&mut self, bool force <- false) -> void;
+    $async $mtd:"acquire"() -> Result[AsyncOracleConnection, DbOperationalError];
+    $async $mtd:"close"(bool force <- false) -> void;
 }
 
 $fn:"init_oracle_client"(Option[str] lib_dir <- None, Option[str] config_dir <- None) -> Result[OracleDriverMode, DbOperationalError];
@@ -508,35 +510,35 @@ $enum: OdbcAttr    { SQL_ATTR_CONNECTION_TIMEOUT, SQL_ATTR_ACCESS_MODE, SQL_ATTR
 
 $cls: "OdbcRow" {
     $field: $list[DbApiColumnDesc] cursor_description;
-    $mtd:"get"($self_ref, u32 idx_or_name) -> Option[Any];
+    $mtd:"get"(u32 idx_or_name) -> Option[Any];
 }
 
 $cls: "OdbcCursor" $impl DbApiCursor {
     $field: i64 rowcount;
     $field: bool fast_executemany;
-    $mtd:"execute"(&mut self, str sql, Option[&$list[Any]] params <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"executemany"(&mut self, str sql, &$list[$list[Any]] params) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"tables"(&mut self, Option[str] table <- None, Option[str] catalog <- None, Option[str] schema <- None, Option[str] table_type <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"columns"(&mut self, Option[str] table <- None, Option[str] catalog <- None, Option[str] schema <- None, Option[str] column <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"primaryKeys"(&mut self, str table, Option[str] catalog <- None, Option[str] schema <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"foreignKeys"(&mut self, Option[str] table <- None, Option[str] foreignTable <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"statistics"(&mut self, str table) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"procedures"(&mut self, Option[str] procedure <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"fetchall"(&mut self) -> Result[$list[OdbcRow], DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"execute"(str sql, Option[&$list[Any]] params <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"executemany"(str sql, &$list[$list[Any]] params) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"tables"(Option[str] table <- None, Option[str] catalog <- None, Option[str] schema <- None, Option[str] table_type <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"columns"(Option[str] table <- None, Option[str] catalog <- None, Option[str] schema <- None, Option[str] column <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"primaryKeys"(str table, Option[str] catalog <- None, Option[str] schema <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"foreignKeys"(Option[str] table <- None, Option[str] foreignTable <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"statistics"(str table) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"procedures"(Option[str] procedure <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"fetchall"() -> Result[$list[OdbcRow], DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "OdbcConnection" $impl DbApiConnection {
     $field: bool autocommit;
     $field: i64 timeout;
-    $mtd:"cursor"(&mut self) -> Result[OdbcCursor, DbError];
-    $mtd:"setdecoding"(&mut self, OdbcSqlType sqltype, str encoding <- "utf-8", bool ctype <- false) -> void;
-    $mtd:"setencoding"(&mut self, str encoding <- "utf-8", Option[i32] ctype <- None) -> void;
-    $mtd:"getinfo"($self_ref, i32 infotype) -> Result[Any, DbError];
-    $mtd:"add_output_converter"(&mut self, OdbcSqlType sqltype, fn(&$buf[u8]) -> Any func) -> void;
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"cursor"() -> Result[OdbcCursor, DbError];
+    $mtd:"setdecoding"(OdbcSqlType sqltype, str encoding <- "utf-8", bool ctype <- false) -> void;
+    $mtd:"setencoding"(str encoding <- "utf-8", Option[i32] ctype <- None) -> void;
+    $mtd:"getinfo"(i32 infotype) -> Result[Any, DbError];
+    $mtd:"add_output_converter"(OdbcSqlType sqltype, fn(&$buf[u8]) -> Any func) -> void;
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $fn:"pyodbc_connect"(str connection_string, bool autocommit <- false, i64 timeout <- 0i64, bool ansi <- false) -> Result[OdbcConnection, DbOperationalError];
@@ -590,11 +592,11 @@ $struct: DbBinary { $buf[u8] bytes; }
 #          +- DbProgrammingError          E8009  (42xxx: syntax, unknown table, wrong param count)
 #          +- DbNotSupportedError         E8010  (0A000: feature not supported by server/driver)
 $trait: DbErrorLike {
-    $fn:"code"(&self) -> u32;                   # E80xx registry number
-    $fn:"sqlstate"(&self) -> Option[str];       # 5-char SQLSTATE if the server supplied one
-    $fn:"is_retryable"(&self) -> bool;          # 40001, 40P01, 08006 (reconnect), pool timeout
-    $fn:"is_transient"(&self) -> bool;
-    $fn:"kind"(&self) -> DbErrorKind;           # symbolic ERR_DB_* classification (section 8.4)
+    $fn:"code"() -> u32;                   # E80xx registry number
+    $fn:"sqlstate"() -> Option[str];       # 5-char SQLSTATE if the server supplied one
+    $fn:"is_retryable"() -> bool;          # 40001, 40P01, 08006 (reconnect), pool timeout
+    $fn:"is_transient"() -> bool;
+    $fn:"kind"() -> DbErrorKind;           # symbolic ERR_DB_* classification (section 8.4)
 }
 ```
 
@@ -635,7 +637,7 @@ $trait: DbErrorLike {
 
 # 5C. EXTENDED DRIVER SURFACES, ROW FACTORIES, `COPY`, LISTEN/NOTIFY, TWO-PHASE & RETRY
 
-All signatures below use the same receiver form as section 3 (dominant `&self`/`&mut self` notation; gap `R2-A5-02`). Execution classes: see section 8.1. Types not defined in this file come from `$std::time` (`Date`, `Time`, `DateTime`, `Duration`), `$std::decimal`, `$std::uuid`, `$std::json` ([`std-file-json-jsonl-library.md`](../file/std-file-json-jsonl-library.md)) and `$std::net` (`TlsConfig`).
+All signatures below carry no explicit receiver (R3-1; the instance is reached through `$cslf`). Execution classes: see section 8.1. Types not defined in this file come from `$std::time` (`Date`, `Time`, `DateTime`, `Duration`), `$std::decimal`, `$std::uuid`, `$std::json` ([`std-file-json-jsonl-library.md`](../file/std-file-json-jsonl-library.md)) and `$std::net` (`TlsConfig`).
 
 ```vetra
 # ---------- connection configuration shared by all drivers ----------
@@ -681,27 +683,27 @@ $struct: PsycopgConnectionInfo {
     $dict[str, str] parameter_status;                  # server_encoding, DateStyle, TimeZone, ...
 }
 $cls: "PsycopgConnectionExtras" {
-    $mtd:"info"(&self) -> PsycopgConnectionInfo;
-    $async $mtd:"cancel_safe"(&mut self, f64 timeout <- 5.0) -> Result[void, DbOperationalError];   # opens a side connection with the backend key
-    $mtd:"cancel"(&mut self) -> void;                                                                    # PQcancel-style, fire-and-forget
-    $mtd:"add_notify_handler"(&mut self, fn(PgNotify) -> void callback) -> void;
-    $mtd:"remove_notify_handler"(&mut self, fn(PgNotify) -> void callback) -> void;
-    $mtd:"add_notice_handler"(&mut self, fn(str severity, str message) -> void callback) -> void;
-    $mtd:"set_autocommit"(&mut self, bool on) -> Result[void, DbProgrammingError];
-    $mtd:"set_isolation_level"(&mut self, DbApiIsolationLevel level) -> Result[void, DbProgrammingError];   # E8009 inside a transaction
-    $mtd:"set_read_only"(&mut self, bool on) -> Result[void, DbProgrammingError];
-    $mtd:"set_deferrable"(&mut self, bool on) -> Result[void, DbProgrammingError];
-    $mtd:"prepare_threshold"($self_ref) -> Option[u32];          # default Some(5): server-side prepare after the 5th identical execution
-    $mtd:"set_prepare_threshold"(&mut self, Option[u32] n) -> void;
-    $mtd:"prepared_max"($self_ref) -> u32;                       # default 100 (LRU of prepared statements per connection)
-    $mtd:"set_client_encoding"(&mut self, str enc) -> Result[void, DbProgrammingError];
+    $mtd:"info"() -> PsycopgConnectionInfo;
+    $async $mtd:"cancel_safe"(f64 timeout <- 5.0) -> Result[void, DbOperationalError];   # opens a side connection with the backend key
+    $mtd:"cancel"() -> void;                                                                    # PQcancel-style, fire-and-forget
+    $mtd:"add_notify_handler"(fn(PgNotify) -> void callback) -> void;
+    $mtd:"remove_notify_handler"(fn(PgNotify) -> void callback) -> void;
+    $mtd:"add_notice_handler"(fn(str severity, str message) -> void callback) -> void;
+    $mtd:"set_autocommit"(bool on) -> Result[void, DbProgrammingError];
+    $mtd:"set_isolation_level"(DbApiIsolationLevel level) -> Result[void, DbProgrammingError];   # E8009 inside a transaction
+    $mtd:"set_read_only"(bool on) -> Result[void, DbProgrammingError];
+    $mtd:"set_deferrable"(bool on) -> Result[void, DbProgrammingError];
+    $mtd:"prepare_threshold"() -> Option[u32];          # default Some(5): server-side prepare after the 5th identical execution
+    $mtd:"set_prepare_threshold"(Option[u32] n) -> void;
+    $mtd:"prepared_max"() -> u32;                       # default 100 (LRU of prepared statements per connection)
+    $mtd:"set_client_encoding"(str enc) -> Result[void, DbProgrammingError];
 }
 
 # ---------- psycopg pool variants ----------
 $cls: "PsycopgNullConnectionPool" {                  # psycopg_pool.NullConnectionPool: no idle connections kept
     $static $method: "new"(str conninfo, u32 max_size <- 16u32, f64 timeout <- 30.0) -> Result[PsycopgNullConnectionPool, DbOperationalError];
-    $mtd:"connection"(&mut self, Option[f64] timeout <- None) -> Result[PsycopgConnection, DbOperationalError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"connection"(Option[f64] timeout <- None) -> Result[PsycopgConnection, DbOperationalError];
+    $mtd:"close"() -> void;
 }
 $struct: DbPoolConfig {
     u32 min_size;  u32 max_size;                       # defaults 4 / 16 (psycopg), 10 / 10 (asyncpg), 1 / 2 (oracledb)
@@ -724,61 +726,61 @@ $struct: DbPoolStatsExt {
 $enum: PgCopyFormat { Text, Csv, Binary }
 $struct: PgCopyOptions { PgCopyFormat format; Option[str] delimiter; Option[str] null_marker; bool header; Option[str] quote; Option[str] encoding; }
 $cls: "PsycopgCopyHelpers" {
-    $async $mtd:"copy_from_iter"(&mut self, str table, &$list[str] columns, $iter[$list[Any]] rows, PgCopyOptions opts) -> Result[u64, DbError];   # returns rows copied
-    $async $mtd:"copy_to_writer"(&mut self, str query, $own dyn $std::io::Writer sink, PgCopyOptions opts) -> Result[u64, DbError];
+    $async $mtd:"copy_from_iter"(str table, &$list[str] columns, $iter[$list[Any]] rows, PgCopyOptions opts) -> Result[u64, DbError];   # returns rows copied
+    $async $mtd:"copy_to_writer"(str query, $own dyn $std::io::Writer sink, PgCopyOptions opts) -> Result[u64, DbError];
 }
 
 # ---------- asyncpg extras ----------
 $cls: "AsyncpgConnectionExtras" {
-    $async $mtd:"fetchmany"(&mut self, str command, &$list[$list[Any]] args, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
-    $async $mtd:"copy_to_table"(&mut self, str table_name, &$buf[u8] source, str format <- "csv", Option[&$list[str]] columns <- None) -> Result[str, DbError];
-    $async $mtd:"copy_from_table"(&mut self, str table_name, &mut $buf[u8] output, str format <- "csv") -> Result[str, DbError];
-    $async $mtd:"set_builtin_type_codec"(&mut self, str typename, str codec_name, str format <- "text") -> Result[void, DbError];
-    $async $mtd:"reset_type_codec"(&mut self, str typename) -> Result[void, DbError];
-    $async $mtd:"reload_schema_state"(&mut self) -> Result[void, DbError];       # drop cached type OIDs / prepared statements
-    $async $mtd:"set_type_codec_composite"(&mut self, str typename, &$list[str] field_names) -> Result[void, DbError];
-    $async $mtd:"reset"(&mut self, Option[f64] timeout <- None) -> Result[void, DbError];      # UNLISTEN *, CLOSE ALL, RESET ALL
-    $mtd:"terminate"(&mut self) -> void;                                          # abort immediately, no goodbye message
-    $mtd:"is_closed"($self_ref) -> bool;
-    $mtd:"is_in_transaction"($self_ref) -> bool;
-    $mtd:"get_settings"($self_ref) -> $dict[str, str];
-    $mtd:"get_reset_query"($self_ref) -> str;
+    $async $mtd:"fetchmany"(str command, &$list[$list[Any]] args, Option[f64] timeout <- None) -> Result[$list[AsyncpgRecord], DbError];
+    $async $mtd:"copy_to_table"(str table_name, &$buf[u8] source, str format <- "csv", Option[&$list[str]] columns <- None) -> Result[str, DbError];
+    $async $mtd:"copy_from_table"(str table_name, &mut $buf[u8] output, str format <- "csv") -> Result[str, DbError];
+    $async $mtd:"set_builtin_type_codec"(str typename, str codec_name, str format <- "text") -> Result[void, DbError];
+    $async $mtd:"reset_type_codec"(str typename) -> Result[void, DbError];
+    $async $mtd:"reload_schema_state"() -> Result[void, DbError];       # drop cached type OIDs / prepared statements
+    $async $mtd:"set_type_codec_composite"(str typename, &$list[str] field_names) -> Result[void, DbError];
+    $async $mtd:"reset"(Option[f64] timeout <- None) -> Result[void, DbError];      # UNLISTEN *, CLOSE ALL, RESET ALL
+    $mtd:"terminate"() -> void;                                          # abort immediately, no goodbye message
+    $mtd:"is_closed"() -> bool;
+    $mtd:"is_in_transaction"() -> bool;
+    $mtd:"get_settings"() -> $dict[str, str];
+    $mtd:"get_reset_query"() -> str;
 }
 $cls: "AsyncpgPoolExtras" {
-    $async $mtd:"executemany"(&mut self, str command, &$list[$list[Any]] args) -> Result[void, DbError];
-    $async $mtd:"fetchval"(&mut self, str query, &$list[Any] args <- []) -> Result[Option[Any], DbError];
-    $async $mtd:"copy_records_to_table"(&mut self, str table_name, &$list[$list[Any]] records) -> Result[str, DbError];
-    $async $mtd:"expire_connections"(&mut self) -> void;
-    $mtd:"terminate"(&mut self) -> void;
-    $mtd:"get_size"($self_ref) -> u32;
-    $mtd:"get_idle_size"($self_ref) -> u32;
-    $mtd:"get_min_size"($self_ref) -> u32;
-    $mtd:"get_max_size"($self_ref) -> u32;
-    $mtd:"set_connect_args"(&mut self, DbConnectOptions opts) -> void;
+    $async $mtd:"executemany"(str command, &$list[$list[Any]] args) -> Result[void, DbError];
+    $async $mtd:"fetchval"(str query, &$list[Any] args <- []) -> Result[Option[Any], DbError];
+    $async $mtd:"copy_records_to_table"(str table_name, &$list[$list[Any]] records) -> Result[str, DbError];
+    $async $mtd:"expire_connections"() -> void;
+    $mtd:"terminate"() -> void;
+    $mtd:"get_size"() -> u32;
+    $mtd:"get_idle_size"() -> u32;
+    $mtd:"get_min_size"() -> u32;
+    $mtd:"get_max_size"() -> u32;
+    $mtd:"set_connect_args"(DbConnectOptions opts) -> void;
 }
 
 # ---------- MySQL/MariaDB extras ----------
 $enum: MySqlClientFlag { LongPassword, FoundRows, LongFlag, ConnectWithDb, Compress, LocalFiles, IgnoreSpace, Protocol41, Interactive, Ssl, Transactions, SecureConnection, MultiStatements, MultiResults, PsMultiResults, PluginAuth, ConnectAttrs, CanHandleExpiredPasswords, SessionTrack, DeprecateEof }
 $cls: "MySqlConnectionExtras" {
-    $mtd:"insert_id"($self_ref) -> u64;
-    $mtd:"affected_rows"($self_ref) -> u64;
-    $mtd:"warning_count"($self_ref) -> u32;
-    $mtd:"show_warnings"(&mut self) -> Result[$list[(str, u32, str)], DbError];       # (level, code, message)
-    $mtd:"begin"(&mut self) -> Result[void, DbError];
-    $mtd:"set_charset"(&mut self, str charset) -> Result[void, DbError];              # utf8mb4 default; "utf8" (3-byte) rejected unless explicit
-    $mtd:"thread_id"($self_ref) -> u32;
-    $mtd:"kill"(&mut self, u32 thread_id) -> Result[void, DbError];
-    $mtd:"next_result"(&mut self) -> Result[bool, DbError];                           # multi-statement / CALL result sets
-    $mtd:"server_info"($self_ref) -> str;
-    $mtd:"local_infile_allowed"($self_ref) -> bool;                                   # default FALSE (CVE class: server-requested file read)
-    $mtd:"auth_plugin"($self_ref) -> str;                                             # caching_sha2_password | mysql_native_password | ed25519 | ...
+    $mtd:"insert_id"() -> u64;
+    $mtd:"affected_rows"() -> u64;
+    $mtd:"warning_count"() -> u32;
+    $mtd:"show_warnings"() -> Result[$list[(str, u32, str)], DbError];       # (level, code, message)
+    $mtd:"begin"() -> Result[void, DbError];
+    $mtd:"set_charset"(str charset) -> Result[void, DbError];              # utf8mb4 default; "utf8" (3-byte) rejected unless explicit
+    $mtd:"thread_id"() -> u32;
+    $mtd:"kill"(u32 thread_id) -> Result[void, DbError];
+    $mtd:"next_result"() -> Result[bool, DbError];                           # multi-statement / CALL result sets
+    $mtd:"server_info"() -> str;
+    $mtd:"local_infile_allowed"() -> bool;                                   # default FALSE (CVE class: server-requested file read)
+    $mtd:"auth_plugin"() -> str;                                             # caching_sha2_password | mysql_native_password | ed25519 | ...
 }
 $cls: "MySqlCursorExtras" {
-    $mtd:"callproc"(&mut self, str procname, &$list[Any] args) -> Result[$list[Any], DbError];
-    $mtd:"nextset"(&mut self) -> Result[bool, DbError];
-    $mtd:"mogrify"($self_ref, str query, Option[Any] args <- None) -> str;            # client-side interpolation for logging only
-    $mtd:"lastrowid"($self_ref) -> Option[i64];
-    $mtd:"scroll"(&mut self, i64 value, str mode <- "relative") -> Result[void, DbError];
+    $mtd:"callproc"(str procname, &$list[Any] args) -> Result[$list[Any], DbError];
+    $mtd:"nextset"() -> Result[bool, DbError];
+    $mtd:"mogrify"(str query, Option[Any] args <- None) -> str;            # client-side interpolation for logging only
+    $mtd:"lastrowid"() -> Option[i64];
+    $mtd:"scroll"(i64 value, str mode <- "relative") -> Result[void, DbError];
 }
 
 # ---------- oracledb extras ----------
@@ -788,50 +790,50 @@ $struct: OracleConnectParams {
     Option[str] tcp_connect_timeout;  Option[str] expire_time;  bool externalauth;  bool events;
 }
 $cls: "OracleConnectionExtras" {
-    $mtd:"tpc_begin"(&mut self, TwoPhaseTransactionId xid) -> Result[void, DbError];
-    $mtd:"tpc_prepare"(&mut self) -> Result[bool, DbError];
-    $mtd:"tpc_commit"(&mut self, Option[TwoPhaseTransactionId] xid <- None, bool one_phase <- false) -> Result[void, DbError];
-    $mtd:"tpc_rollback"(&mut self, Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
-    $mtd:"tpc_recover"(&mut self) -> Result[$list[TwoPhaseTransactionId], DbError];
-    $mtd:"subscribe"(&mut self, str name, u32 namespace_id <- 1u32, fn(Any) -> void callback) -> Result[Any, DbError];   # CQN / AQ notifications
-    $mtd:"createlob"(&mut self, DbApiTypeTag lob_type) -> Result[OracleLob, DbError];
-    $mtd:"current_schema"($self_ref) -> str;
-    $mtd:"set_current_schema"(&mut self, str s) -> void;
-    $mtd:"call_timeout_ms"($self_ref) -> u32;
-    $mtd:"set_call_timeout_ms"(&mut self, u32 ms) -> void;                            # default 0 = unlimited; honours cancel
-    $mtd:"version"($self_ref) -> str;
-    $mtd:"max_open_cursors"($self_ref) -> u32;
-    $mtd:"stmtcachesize"($self_ref) -> u32;                                          # default 20
+    $mtd:"tpc_begin"(TwoPhaseTransactionId xid) -> Result[void, DbError];
+    $mtd:"tpc_prepare"() -> Result[bool, DbError];
+    $mtd:"tpc_commit"(Option[TwoPhaseTransactionId] xid <- None, bool one_phase <- false) -> Result[void, DbError];
+    $mtd:"tpc_rollback"(Option[TwoPhaseTransactionId] xid <- None) -> Result[void, DbError];
+    $mtd:"tpc_recover"() -> Result[$list[TwoPhaseTransactionId], DbError];
+    $mtd:"subscribe"(str name, u32 namespace_id <- 1u32, fn(Any) -> void callback) -> Result[Any, DbError];   # CQN / AQ notifications
+    $mtd:"createlob"(DbApiTypeTag lob_type) -> Result[OracleLob, DbError];
+    $mtd:"current_schema"() -> str;
+    $mtd:"set_current_schema"(str s) -> void;
+    $mtd:"call_timeout_ms"() -> u32;
+    $mtd:"set_call_timeout_ms"(u32 ms) -> void;                            # default 0 = unlimited; honours cancel
+    $mtd:"version"() -> str;
+    $mtd:"max_open_cursors"() -> u32;
+    $mtd:"stmtcachesize"() -> u32;                                          # default 20
 }
 $cls: "OracleCursorExtras" {
-    $mtd:"setinputsizes"(&mut self, &$list[Option[DbApiTypeTag]] sizes) -> void;
-    $mtd:"getbatcherrors"($self_ref) -> $list[(u32, i32, str)];                      # (offset, ora_code, message)
-    $mtd:"getarraydmlrowcounts"($self_ref) -> $list[u64];
-    $mtd:"getimplicitresults"($self_ref) -> $list[OracleCursor];
-    $mtd:"fetchmany"(&mut self, Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
-    $mtd:"parse"(&mut self, str statement) -> Result[void, DbError];
-    $mtd:"bindnames"($self_ref) -> $list[str];
-    $mtd:"scrollable"($self_ref) -> bool;
-    $mtd:"statement"($self_ref) -> Option[str];
+    $mtd:"setinputsizes"(&$list[Option[DbApiTypeTag]] sizes) -> void;
+    $mtd:"getbatcherrors"() -> $list[(u32, i32, str)];                      # (offset, ora_code, message)
+    $mtd:"getarraydmlrowcounts"() -> $list[u64];
+    $mtd:"getimplicitresults"() -> $list[OracleCursor];
+    $mtd:"fetchmany"(Option[u32] size <- None) -> Result[$list[$list[Any]], DbError];
+    $mtd:"parse"(str statement) -> Result[void, DbError];
+    $mtd:"bindnames"() -> $list[str];
+    $mtd:"scrollable"() -> bool;
+    $mtd:"statement"() -> Option[str];
 }
 
 # ---------- ODBC extras ----------
 $cls: "OdbcCursorExtras" {
-    $mtd:"skip"(&mut self, u32 count) -> Result[void, DbError];
-    $mtd:"getTypeInfo"(&mut self, OdbcSqlType sql_type) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"specialColumns"(&mut self, str table, Option[str] catalog <- None, Option[str] schema <- None) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"rowIdColumns"(&mut self, str table) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"rowVerColumns"(&mut self, str table) -> Result[&mut OdbcCursor, DbError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"cancel"(&mut self) -> void;                                               # SQLCancel; the only call legal while another call is in flight
-    $mtd:"messages"($self_ref) -> $list[(str, str)];
-    $mtd:"setinputsizes"(&mut self, &$list[(OdbcSqlType, u32, u32)] sizes) -> void;
+    $mtd:"skip"(u32 count) -> Result[void, DbError];
+    $mtd:"getTypeInfo"(OdbcSqlType sql_type) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"specialColumns"(str table, Option[str] catalog <- None, Option[str] schema <- None) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"rowIdColumns"(str table) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"rowVerColumns"(str table) -> Result[&mut OdbcCursor, DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"cancel"() -> void;                                               # SQLCancel; the only call legal while another call is in flight
+    $mtd:"messages"() -> $list[(str, str)];
+    $mtd:"setinputsizes"(&$list[(OdbcSqlType, u32, u32)] sizes) -> void;
 }
 $cls: "OdbcConnectionExtras" {
-    $mtd:"set_attr"(&mut self, OdbcAttr attr, i64 value) -> Result[void, DbError];
-    $mtd:"clear_output_converters"(&mut self) -> void;
-    $mtd:"execute"(&mut self, str sql, Option[&$list[Any]] params <- None) -> Result[OdbcCursor, DbError];
-    $mtd:"messages"($self_ref) -> $list[(str, str)];
+    $mtd:"set_attr"(OdbcAttr attr, i64 value) -> Result[void, DbError];
+    $mtd:"clear_output_converters"() -> void;
+    $mtd:"execute"(str sql, Option[&$list[Any]] params <- None) -> Result[OdbcCursor, DbError];
+    $mtd:"messages"() -> $list[(str, str)];
 }
 
 # ---------- retry helper (all drivers) ----------
@@ -856,7 +858,7 @@ $async $fn:"transfer_funds"(&mut PsycopgConnection conn, i64 from_id, i64 to_id,
         max_attempts: 6u32, base_delay_s: 0.025, max_delay_s: 2.0,
         retry_serialization: true, retry_deadlock: true, retry_connection_lost: false
     };
-    $ret db_run_in_transaction(conn, policy, DbApiIsolationLevel::Serializable, $async fn(&mut dyn DbApiConnection c) -> Result[void, DbError] {
+    $async $fn:"transfer_tx"(&mut dyn DbApiConnection c) -> Result[void, DbError] {     # multi-line body: named $fn bound by name (best practice, no brace lambda)
         $var: PsycopgCursor cur <- c.execute("UPDATE accounts SET balance = balance - %s WHERE id = %s AND balance >= %s", Some([cents, from_id, cents])).await?;
         $if (cur.rowcount != 1i64) {
             $ret Err(DbIntegrityError { code: 8007u, error_id: "E8007", sqlstate: "23514", constraint: "balance_nonneg", message: "insufficient funds" });
@@ -864,7 +866,8 @@ $async $fn:"transfer_funds"(&mut PsycopgConnection conn, i64 from_id, i64 to_id,
         c.execute("UPDATE accounts SET balance = balance + %s WHERE id = %s", Some([cents, to_id])).await?;
         c.execute("SELECT pg_notify(%s, %s)", Some(["ledger", to_id.to_str()])).await?;   # NOTIFY accepts no bind parameters; pg_notify(channel, payload) does
         $ret Ok(());
-    }).await;
+    }
+    $ret db_run_in_transaction(conn, policy, DbApiIsolationLevel::Serializable, transfer_tx).await;
 }
 
 $async $fn:"bulk_load"(&mut PsycopgConnection conn, $iter[$list[Any]] rows) -> Result[u64, DbError] {

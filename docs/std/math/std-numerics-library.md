@@ -484,8 +484,8 @@ $enum: FpRound : uint8 { ToNearest = 0, Downward = 1, Upward = 2, TowardZero = 3
 
 $struct: FpFlags {                       # FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW | FE_UNDERFLOW | FE_INEXACT
     bool invalid;  bool div_by_zero;  bool overflow;  bool underflow;  bool inexact;
-    $mtd:"any"($self_ref) -> bool;
-    $mtd:"bits"($self_ref) -> u8;        # bit0 invalid, bit1 div_by_zero, bit2 overflow, bit3 underflow, bit4 inexact
+    $mtd:"any"() -> bool;
+    $mtd:"bits"() -> u8;        # bit0 invalid, bit1 div_by_zero, bit2 overflow, bit3 underflow, bit4 inexact
 }
 
 $cls: "FpEnv" {
@@ -611,12 +611,12 @@ $class: "MinStdRand0" { $field: u32 state; $fn:"seed"(u32 s) -> void; $fn:"next"
 $class: "JavaRandom"  { $field: u64 state; $fn:"seed"(i64 s) -> void; $fn:"next_i32"() -> i32; $fn:"next_bounded"(i32 bound) -> Result[i32, NumericsError]; $fn:"next_gaussian"() -> f64; }
 
 $trait: "RandomEngine" {                                          # the Gen bound of every distribution
-    $fn:"next_u64"(&mut self) -> u64;
-    $fn:"next_u32"(&mut self) -> u32;
-    $fn:"fill_bytes"(&mut self, &mut $arr[u8, [any]] out) -> void;
-    $fn:"state_bytes"(&self) -> $arr[u8, [any]];
-    $fn:"restore"(&mut self, &$arr[u8, [any]] bytes) -> Result[void, NumericsError];
-    $fn:"discard"(&mut self, u64 z) -> void;
+    $fn:"next_u64"() -> u64;
+    $fn:"next_u32"() -> u32;
+    $fn:"fill_bytes"(&mut $arr[u8, [any]] out) -> void;
+    $fn:"state_bytes"() -> $arr[u8, [any]];
+    $fn:"restore"(&$arr[u8, [any]] bytes) -> Result[void, NumericsError];
+    $fn:"discard"(u64 z) -> void;
 }
 
 $class: "Philox4x32_10Ext" {
@@ -717,16 +717,16 @@ $struct: Rational[I <- i64] {                           # always in lowest terms
     I num;  I den;
     $fn:"new"(I n, I d) -> Result[Rational[I], NumericsError];                    # d == 0 -> ERR_NUMERICS_ZERO_DENOMINATOR
     $fn:"from_f64_exact"(f64 x) -> Result[Rational[I], NumericsError];           # nan/inf or unrepresentable -> ERR_NUMERICS_NOT_REPRESENTABLE
-    $fn:"to_f64"($self_ref) -> f64;                                               # correctly rounded
-    $fn:"add"($self_ref, &Rational[I] o) -> Result[Rational[I], NumericsError];  # ERR_NUMERICS_RANGE_OVERFLOW on reduced overflow
-    $fn:"sub"($self_ref, &Rational[I] o) -> Result[Rational[I], NumericsError];
-    $fn:"mul"($self_ref, &Rational[I] o) -> Result[Rational[I], NumericsError];
-    $fn:"div"($self_ref, &Rational[I] o) -> Result[Rational[I], NumericsError];
-    $fn:"floor"($self_ref) -> I;
-    $fn:"ceil"($self_ref) -> I;
-    $fn:"round_half_even"($self_ref) -> I;
-    $fn:"limit_denominator"($self_ref, I max_den) -> Rational[I];                 # best approximation (continued fractions), Python Fraction.limit_denominator
-    $fn:"cmp"($self_ref, &Rational[I] o) -> i32;
+    $fn:"to_f64"() -> f64;                                               # correctly rounded
+    $fn:"add"(&Rational[I] o) -> Result[Rational[I], NumericsError];  # ERR_NUMERICS_RANGE_OVERFLOW on reduced overflow
+    $fn:"sub"(&Rational[I] o) -> Result[Rational[I], NumericsError];
+    $fn:"mul"(&Rational[I] o) -> Result[Rational[I], NumericsError];
+    $fn:"div"(&Rational[I] o) -> Result[Rational[I], NumericsError];
+    $fn:"floor"() -> I;
+    $fn:"ceil"() -> I;
+    $fn:"round_half_even"() -> I;
+    $fn:"limit_denominator"(I max_den) -> Rational[I];                 # best approximation (continued fractions), Python Fraction.limit_denominator
+    $fn:"cmp"(&Rational[I] o) -> i32;
 }
 ```
 

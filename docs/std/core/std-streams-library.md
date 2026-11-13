@@ -120,15 +120,15 @@ The `OpenMode` combinations map to the POSIX/Windows open flags exactly as `fope
 
 ```vetra
 $trait: StreamBufHooks {
-    $fn:"underflow"(&mut self) -> i32;                                       # refill get area, return next byte or -1 (EOF)
-    $fn:"overflow"(&mut self, i32 ch) -> i32;                                # drain put area then store ch; -1 on failure
-    $fn:"pbackfail"(&mut self, i32 ch) -> i32;                               # putback beyond the get area
-    $fn:"seekoff"(&mut self, i64 off, SeekDir way, OpenMode which) -> i64;   # -1 if unseekable
-    $fn:"seekpos"(&mut self, i64 pos, OpenMode which) -> i64;
-    $fn:"sync"(&mut self) -> i32;                                            # 0 ok, -1 error
-    $fn:"showmanyc"(&self) -> i64;                                           # bytes known to be available without refill
-    $fn:"xsgetn"(&mut self, *mut u8 s, u64 count) -> u64;                    # bulk read
-    $fn:"xsputn"(&mut self, *const u8 s, u64 count) -> u64;                  # bulk write
+    $fn:"underflow"() -> i32;                                       # refill get area, return next byte or -1 (EOF)
+    $fn:"overflow"(i32 ch) -> i32;                                # drain put area then store ch; -1 on failure
+    $fn:"pbackfail"(i32 ch) -> i32;                               # putback beyond the get area
+    $fn:"seekoff"(i64 off, SeekDir way, OpenMode which) -> i64;   # -1 if unseekable
+    $fn:"seekpos"(i64 pos, OpenMode which) -> i64;
+    $fn:"sync"() -> i32;                                            # 0 ok, -1 error
+    $fn:"showmanyc"() -> i64;                                           # bytes known to be available without refill
+    $fn:"xsgetn"(*mut u8 s, u64 count) -> u64;                    # bulk read
+    $fn:"xsputn"(*const u8 s, u64 count) -> u64;                  # bulk write
 }
 
 $class: "BasicStreamBuf" {
@@ -232,7 +232,7 @@ $class: "IOStream" {
 }
 
 $trait: Insertable {                 # formatted insertion hook (C++ operator<< overload / Rust Display / Java toString)
-    $fn:"insert_into"(&self, &mut OStream os) -> void;
+    $fn:"insert_into"(&mut OStream os) -> void;
 }
 $trait: Extractable {                # formatted extraction hook (C++ operator>>)
     $fn:"extract_from"(&mut IStream is) -> Result[Self, StreamError];

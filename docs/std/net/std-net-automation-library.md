@@ -2,12 +2,12 @@
 
 - **NOTE**: This specification defines **`$std::net::automation`**, **`$std::ssh`** (full Python `paramiko` SSH2/SFTP parity), **`$std::netmiko`** (multi-vendor CLI automation over SSH/Serial), **`$std::napalm`** (unified multi-vendor configuration transaction & getter API), **`$std::nornir`** (threaded inventory runner), **`$std::netconf`** (`ncclient` RPCs), and **`TextFsmTemplate`/`ScrapliDriver`/`IpNetwork`**, registered natively in **`$default`** (spec `#112`).
 - **NOTE**: Reuses cryptographic primitives from [`$std::crypto`](../crypto/std-crypto-library.md), raw sockets from [`$std::net`](std-net-library.md), SSH/device exception types (`E7216`–`E7220`) from [`$std::errors`](../core/std-errors-and-exceptions-library.md), and the multiplexed reactor / `$tier1_secure_sram` SSH key handling from [`network-engine.md`](../../engines/network-engine.md).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`, `$self_ref`). Traditional dunder syntax is strictly forbidden.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`). Traditional dunder syntax is strictly forbidden.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
-- **NOTE (round 2)**: execution classes and awaited-form signatures are defined at the head of section 4B (gap `R2-F4-02`); owned trait objects are written `$own dyn Trait` (gap `R2-F4-01`; no `Box<dyn>`); receiver notation follows the dominant form (`R2-A5-02`). Errors: the legacy protocol structs `SSHException`..`NetconfRpcError` (`E7216`-`E7220`) plus the typed enum `NetAutoError` (section 7.1).
+- **NOTE (round 2)**: execution classes and awaited-form signatures are defined at the head of section 4B (gap `R2-F4-02`); owned trait objects are written `$own dyn Trait` (gap `R2-F4-01`; no `Box[dyn]`); methods carry no explicit receiver (R3-1; `$cslf` in bodies). Errors: the legacy protocol structs `SSHException`..`NetconfRpcError` (`E7216`-`E7220`) plus the typed enum `NetAutoError` (section 7.1).
 
-> **PENDING CONVENTION (R2-F4-01)**: owned trait-object notation (`$own dyn Trait`) replaces Rust's `Box<dyn Trait>`; conventions define `dyn Trait` but no owning spelling.
+> **PENDING CONVENTION (R2-F4-01)**: owned trait-object notation (`$own dyn Trait`) replaces Rust's `Box[dyn Trait]`; conventions define `dyn Trait` but no owning spelling.
 
 > **PENDING CONVENTION (R2-F4-02)**: awaited-form signatures for I/O methods of non-`Async*` classes (see section 4B header).
 
@@ -32,19 +32,19 @@
 
 ```vetra
 $trait: MissingHostKeyPolicy {
-    $fn:"missing_host_key"(&self, &SSHClient client, str hostname, &ParamikoPKey key) -> Result[void, SSHException];
+    $fn:"missing_host_key"(&SSHClient client, str hostname, &ParamikoPKey key) -> Result[void, SSHException];
 }
 
-$cls: "AutoAddPolicy"  $impl MissingHostKeyPolicy { $static $method: "new"() -> AutoAddPolicy;  $mtd:"missing_host_key"(&self, &SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
-$cls: "RejectPolicy"   $impl MissingHostKeyPolicy { $static $method: "new"() -> RejectPolicy;   $mtd:"missing_host_key"(&self, &SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
-$cls: "WarningPolicy"  $impl MissingHostKeyPolicy { $static $method: "new"() -> WarningPolicy;  $mtd:"missing_host_key"(&self, &SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
+$cls: "AutoAddPolicy"  $impl MissingHostKeyPolicy { $static $method: "new"() -> AutoAddPolicy;  $mtd:"missing_host_key"(&SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
+$cls: "RejectPolicy"   $impl MissingHostKeyPolicy { $static $method: "new"() -> RejectPolicy;   $mtd:"missing_host_key"(&SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
+$cls: "WarningPolicy"  $impl MissingHostKeyPolicy { $static $method: "new"() -> WarningPolicy;  $mtd:"missing_host_key"(&SSHClient c, str h, &ParamikoPKey k) -> Result[void, SSHException]; }
 
 $trait: ParamikoPKey {
-    $fn:"get_name"(&self) -> str;
-    $fn:"get_bits"(&self) -> u32;
-    $fn:"get_fingerprint"(&self) -> $buf[u8];
-    $fn:"sign_ssh_data"[$const_time](&self, &$buf[u8] data) -> $buf[u8];
-    $fn:"verify_ssh_sig"(&self, &$buf[u8] data, &$buf[u8] msg) -> bool;
+    $fn:"get_name"() -> str;
+    $fn:"get_bits"() -> u32;
+    $fn:"get_fingerprint"() -> $buf[u8];
+    $fn:"sign_ssh_data"[$const_time](&$buf[u8] data) -> $buf[u8];
+    $fn:"verify_ssh_sig"(&$buf[u8] data, &$buf[u8] msg) -> bool;
 }
 
 $cls: "RSAKey"     $impl ParamikoPKey { $static $method: "from_private_key_file"(str filename, Option[str] password <- None) -> Result[RSAKey, SSHException]; $static $method: "generate"(u32 bits <- 4096u32) -> RSAKey; $mtd:"get_name"() -> str; $mtd:"get_bits"() -> u32; $mtd:"get_fingerprint"() -> $buf[u8]; $mtd:"sign_ssh_data"(&$buf[u8] d) -> $buf[u8]; $mtd:"verify_ssh_sig"(&$buf[u8] d, &$buf[u8] m) -> bool; }
@@ -52,68 +52,68 @@ $cls: "Ed25519Key" $impl ParamikoPKey { $static $method: "from_private_key_file"
 $cls: "ECDSAKey"   $impl ParamikoPKey { $static $method: "from_private_key_file"(str filename, Option[str] password <- None) -> Result[ECDSAKey, SSHException]; $mtd:"get_name"() -> str; $mtd:"get_bits"() -> u32; $mtd:"get_fingerprint"() -> $buf[u8]; $mtd:"sign_ssh_data"(&$buf[u8] d) -> $buf[u8]; $mtd:"verify_ssh_sig"(&$buf[u8] d, &$buf[u8] m) -> bool; }
 $cls: "DSSKey"     $impl ParamikoPKey { $static $method: "from_private_key_file"(str filename, Option[str] password <- None) -> Result[DSSKey, SSHException]; $mtd:"get_name"() -> str; $mtd:"get_bits"() -> u32; $mtd:"get_fingerprint"() -> $buf[u8]; $mtd:"sign_ssh_data"(&$buf[u8] d) -> $buf[u8]; $mtd:"verify_ssh_sig"(&$buf[u8] d, &$buf[u8] m) -> bool; }
 
-$cls: "SSHAgent"     { $static $method: "new"() -> SSHAgent; $mtd:"get_keys"($self_ref) -> $list[$own dyn ParamikoPKey]; $mtd:"close"(&mut self) -> void; }
-$cls: "HostKeys"     { $static $method: "new"(Option[str] filename <- None) -> HostKeys; $mtd:"load"(&mut self, str filename) -> Result[void, SSHException]; $mtd:"add"(&mut self, str hostname, str keytype, &dyn ParamikoPKey key) -> void; }
-$cls: "SSHConfig"    { $static $method: "from_path"(str path) -> Result[SSHConfig, SSHException]; $mtd:"lookup"($self_ref, str hostname) -> $dict[str, Any]; }
-$cls: "ProxyCommand" { $static $method: "new"(str command_line) -> ProxyCommand; $mtd:"send"(&mut self, &$buf[u8] content) -> usize; $mtd:"recv"(&mut self, usize size) -> $buf[u8]; $mtd:"close"(&mut self) -> void; }
+$cls: "SSHAgent"     { $static $method: "new"() -> SSHAgent; $mtd:"get_keys"() -> $list[$own dyn ParamikoPKey]; $mtd:"close"() -> void; }
+$cls: "HostKeys"     { $static $method: "new"(Option[str] filename <- None) -> HostKeys; $mtd:"load"(str filename) -> Result[void, SSHException]; $mtd:"add"(str hostname, str keytype, &dyn ParamikoPKey key) -> void; }
+$cls: "SSHConfig"    { $static $method: "from_path"(str path) -> Result[SSHConfig, SSHException]; $mtd:"lookup"(str hostname) -> $dict[str, Any]; }
+$cls: "ProxyCommand" { $static $method: "new"(str command_line) -> ProxyCommand; $mtd:"send"(&$buf[u8] content) -> usize; $mtd:"recv"(usize size) -> $buf[u8]; $mtd:"close"() -> void; }
 
 $cls: "ChannelFile" {
-    $mtd:"read"(&mut self, Option[usize] size <- None) -> $buf[u8];
-    $mtd:"readline"(&mut self) -> str;
-    $mtd:"write"(&mut self, &$buf[u8] data) -> usize;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"read"(Option[usize] size <- None) -> $buf[u8];
+    $mtd:"readline"() -> str;
+    $mtd:"write"(&$buf[u8] data) -> usize;
+    $mtd:"close"() -> void;
 }
 
 $cls: "SSHChannel" {
-    $mtd:"exec_command"(&mut self, str command) -> Result[void, SSHException];
-    $mtd:"invoke_shell"(&mut self) -> Result[void, SSHException];
-    $mtd:"get_pty"(&mut self, str term <- "vt100", u32 width <- 80u32, u32 height <- 24u32) -> Result[void, SSHException];
-    $mtd:"recv_ready"($self_ref) -> bool;
-    $mtd:"send_ready"($self_ref) -> bool;
-    $mtd:"recv"(&mut self, usize nbytes) -> Result[$buf[u8], SSHException];
-    $mtd:"send"(&mut self, &$buf[u8] s) -> Result[usize, SSHException];
-    $mtd:"sendall"(&mut self, &$buf[u8] s) -> Result[void, SSHException];
-    $mtd:"recv_exit_status"(&mut self) -> i32;
-    $mtd:"settimeout"(&mut self, Option[f64] value) -> void;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"exec_command"(str command) -> Result[void, SSHException];
+    $mtd:"invoke_shell"() -> Result[void, SSHException];
+    $mtd:"get_pty"(str term <- "vt100", u32 width <- 80u32, u32 height <- 24u32) -> Result[void, SSHException];
+    $mtd:"recv_ready"() -> bool;
+    $mtd:"send_ready"() -> bool;
+    $mtd:"recv"(usize nbytes) -> Result[$buf[u8], SSHException];
+    $mtd:"send"(&$buf[u8] s) -> Result[usize, SSHException];
+    $mtd:"sendall"(&$buf[u8] s) -> Result[void, SSHException];
+    $mtd:"recv_exit_status"() -> i32;
+    $mtd:"settimeout"(Option[f64] value) -> void;
+    $mtd:"close"() -> void;
 }
 
 $cls: "SSHTransport" {
     $static $method: "new"(TcpStream sock) -> Result[SSHTransport, SSHException];
-    $mtd:"start_client"(&mut self) -> Result[void, SSHException];
-    $mtd:"auth_publickey"(&mut self, str username, &dyn ParamikoPKey key) -> Result[void, AuthenticationException];
-    $mtd:"auth_password"[$const_time](&mut self, str username, str password) -> Result[void, AuthenticationException];
-    $mtd:"open_session"(&mut self) -> Result[SSHChannel, SSHException];
-    $mtd:"open_channel"(&mut self, str kind, Option[SocketAddr] dest_addr <- None, Option[SocketAddr] src_addr <- None) -> Result[SSHChannel, SSHException];
-    $mtd:"set_keepalive"(&mut self, u32 interval_secs) -> void;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"start_client"() -> Result[void, SSHException];
+    $mtd:"auth_publickey"(str username, &dyn ParamikoPKey key) -> Result[void, AuthenticationException];
+    $mtd:"auth_password"[$const_time](str username, str password) -> Result[void, AuthenticationException];
+    $mtd:"open_session"() -> Result[SSHChannel, SSHException];
+    $mtd:"open_channel"(str kind, Option[SocketAddr] dest_addr <- None, Option[SocketAddr] src_addr <- None) -> Result[SSHChannel, SSHException];
+    $mtd:"set_keepalive"(u32 interval_secs) -> void;
+    $mtd:"close"() -> void;
 }
 
 $struct: SFTPAttributes { u64 st_size; u32 st_uid; u32 st_gid; u32 st_mode; i64 st_atime; i64 st_mtime; Option[str] filename; }
-$cls: "SFTPFile" { $mtd:"read"(&mut self, Option[usize] size <- None) -> $buf[u8]; $mtd:"write"(&mut self, &$buf[u8] data) -> void; $mtd:"close"(&mut self) -> void; }
+$cls: "SFTPFile" { $mtd:"read"(Option[usize] size <- None) -> $buf[u8]; $mtd:"write"(&$buf[u8] data) -> void; $mtd:"close"() -> void; }
 
 $cls: "SFTPClient" {
     $static $method: "from_transport"(&mut SSHTransport t) -> Result[SFTPClient, SSHException];
-    $mtd:"get"(&mut self, str remotepath, str localpath) -> Result[void, SSHException];
-    $mtd:"put"(&mut self, str localpath, str remotepath) -> Result[SFTPAttributes, SSHException];
-    $mtd:"open"(&mut self, str filename, str mode <- "r") -> Result[SFTPFile, SSHException];
-    $mtd:"listdir_attr"($self_ref, str path <- ".") -> Result[$list[SFTPAttributes], SSHException];
-    $mtd:"stat"($self_ref, str path) -> Result[SFTPAttributes, SSHException];
-    $mtd:"mkdir"(&mut self, str path, u32 mode <- 511u32) -> Result[void, SSHException];
-    $mtd:"remove"(&mut self, str path) -> Result[void, SSHException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"get"(str remotepath, str localpath) -> Result[void, SSHException];
+    $mtd:"put"(str localpath, str remotepath) -> Result[SFTPAttributes, SSHException];
+    $mtd:"open"(str filename, str mode <- "r") -> Result[SFTPFile, SSHException];
+    $mtd:"listdir_attr"(str path <- ".") -> Result[$list[SFTPAttributes], SSHException];
+    $mtd:"stat"(str path) -> Result[SFTPAttributes, SSHException];
+    $mtd:"mkdir"(str path, u32 mode <- 511u32) -> Result[void, SSHException];
+    $mtd:"remove"(str path) -> Result[void, SSHException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "SSHClient" {
     $static $method: "new"() -> SSHClient;
-    $mtd:"set_missing_host_key_policy"(&mut self, $own dyn MissingHostKeyPolicy policy) -> void;
-    $mtd:"load_system_host_keys"(&mut self, Option[str] filename <- None) -> void;
-    $mtd:"connect"(&mut self, str hostname, u16 port <- 22u16, Option[str] username <- None, Option[str] password <- None, Option[$own dyn ParamikoPKey] pkey <- None, Option[str] key_filename <- None, Option[f64] timeout <- None, Option[ProxyCommand] sock <- None) -> Result[void, AuthenticationException];
-    $mtd:"exec_command"(&mut self, str command, Option[f64] timeout <- None, bool get_pty <- false) -> Result[(ChannelFile, ChannelFile, ChannelFile), SSHException];
-    $mtd:"invoke_shell"(&mut self, str term <- "vt100", u32 width <- 80u32, u32 height <- 24u32) -> Result[SSHChannel, SSHException];
-    $mtd:"open_sftp"(&mut self) -> Result[SFTPClient, SSHException];
-    $mtd:"get_transport"($self_ref) -> Option[&SSHTransport];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"set_missing_host_key_policy"($own dyn MissingHostKeyPolicy policy) -> void;
+    $mtd:"load_system_host_keys"(Option[str] filename <- None) -> void;
+    $mtd:"connect"(str hostname, u16 port <- 22u16, Option[str] username <- None, Option[str] password <- None, Option[$own dyn ParamikoPKey] pkey <- None, Option[str] key_filename <- None, Option[f64] timeout <- None, Option[ProxyCommand] sock <- None) -> Result[void, AuthenticationException];
+    $mtd:"exec_command"(str command, Option[f64] timeout <- None, bool get_pty <- false) -> Result[(ChannelFile, ChannelFile, ChannelFile), SSHException];
+    $mtd:"invoke_shell"(str term <- "vt100", u32 width <- 80u32, u32 height <- 24u32) -> Result[SSHChannel, SSHException];
+    $mtd:"open_sftp"() -> Result[SFTPClient, SSHException];
+    $mtd:"get_transport"() -> Option[&SSHTransport];
+    $mtd:"close"() -> void;
 }
 ```
 
@@ -134,20 +134,20 @@ $cls: "BaseConnection" {
     $field: str host;
     $field: DevicePlatform device_type;
     $field: u16 port;
-    $mtd:"find_prompt"(&mut self) -> Result[str, NetmikoTimeoutException];
-    $mtd:"enable"(&mut self, str cmd <- "enable", str pattern <- "ssword") -> Result[void, NetmikoTimeoutException];
-    $mtd:"exit_enable_mode"(&mut self) -> void;
-    $mtd:"check_config_mode"($self_ref) -> bool;
-    $mtd:"config_mode"(&mut self) -> Result[str, NetmikoTimeoutException];
-    $mtd:"exit_config_mode"(&mut self) -> void;
-    $mtd:"send_command"(&mut self, str command_string, Option[str] expect_string <- None, f64 read_timeout <- 10.0, bool use_textfsm <- false, bool use_genie <- false, bool use_ttp <- false) -> Result[Any, NetmikoTimeoutException];
-    $mtd:"send_command_timing"(&mut self, str command_string, f64 delay_factor <- 1.0, f64 read_timeout <- 10.0) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_multiline"(&mut self, &$list[(str, str)] commands) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_config_set"(&mut self, &$list[str] config_commands, bool exit_config_mode <- true, bool enter_config_mode <- true) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_config_from_file"(&mut self, str config_file) -> Result[str, NetmikoTimeoutException];
-    $mtd:"commit"(&mut self, bool confirm <- false, Option[u32] confirm_delay <- None, str comment <- "") -> Result[str, NetmikoTimeoutException];
-    $mtd:"save_config"(&mut self, str cmd <- "write mem") -> Result[str, NetmikoTimeoutException];
-    $mtd:"disconnect"(&mut self) -> void;
+    $mtd:"find_prompt"() -> Result[str, NetmikoTimeoutException];
+    $mtd:"enable"(str cmd <- "enable", str pattern <- "ssword") -> Result[void, NetmikoTimeoutException];
+    $mtd:"exit_enable_mode"() -> void;
+    $mtd:"check_config_mode"() -> bool;
+    $mtd:"config_mode"() -> Result[str, NetmikoTimeoutException];
+    $mtd:"exit_config_mode"() -> void;
+    $mtd:"send_command"(str command_string, Option[str] expect_string <- None, f64 read_timeout <- 10.0, bool use_textfsm <- false, bool use_genie <- false, bool use_ttp <- false) -> Result[Any, NetmikoTimeoutException];
+    $mtd:"send_command_timing"(str command_string, f64 delay_factor <- 1.0, f64 read_timeout <- 10.0) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_multiline"(&$list[(str, str)] commands) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_config_set"(&$list[str] config_commands, bool exit_config_mode <- true, bool enter_config_mode <- true) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_config_from_file"(str config_file) -> Result[str, NetmikoTimeoutException];
+    $mtd:"commit"(bool confirm <- false, Option[u32] confirm_delay <- None, str comment <- "") -> Result[str, NetmikoTimeoutException];
+    $mtd:"save_config"(str cmd <- "write mem") -> Result[str, NetmikoTimeoutException];
+    $mtd:"disconnect"() -> void;
 }
 
 $cls: "ConnectHandler" {
@@ -156,7 +156,7 @@ $cls: "ConnectHandler" {
 
 $cls: "SSHDetect" {
     $static $method: "new"(str host, str username, str password) -> Result[SSHDetect, NetmikoTimeoutException];
-    $mtd:"autodetect"(&mut self) -> Option[DevicePlatform];
+    $mtd:"autodetect"() -> Option[DevicePlatform];
 }
 
 $cls: "NetmikoFileTransfer" {
@@ -171,36 +171,36 @@ $fn:"netmiko_redispatch"(&mut BaseConnection connection, DevicePlatform device_t
 $struct: NapalmFacts { str hostname; str vendor; str model; str os_version; str serial_number; str fqdn; f64 uptime; $list[str] interface_list; }
 
 $trait: NetworkDriver {
-    $fn:"open"(&mut self) -> Result[void, SSHException];
-    $fn:"close"(&mut self) -> void;
-    $fn:"is_alive"($self_ref) -> bool;
-    $fn:"get_facts"($self_ref) -> Result[NapalmFacts, SSHException];
-    $fn:"get_interfaces"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_interfaces_ip"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_interfaces_counters"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_lldp_neighbors"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_lldp_neighbors_detail"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_bgp_neighbors"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_bgp_neighbors_detail"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_arp_table"($self_ref) -> Result[$list[$dict[str, Any]], SSHException];
-    $fn:"get_mac_address_table"($self_ref) -> Result[$list[$dict[str, Any]], SSHException];
-    $fn:"get_route_to"($self_ref, str destination <- "", str protocol <- "") -> Result[$dict[str, Any], SSHException];
-    $fn:"get_environment"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_optics"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_vlans"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_users"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $fn:"get_config"($self_ref, str retrieve <- "all", bool sanitized <- false) -> Result[$dict[str, str], SSHException];
-    $fn:"ping"($self_ref, str destination, u32 count <- 5u32) -> Result[$dict[str, Any], SSHException];
-    $fn:"traceroute"($self_ref, str destination) -> Result[$dict[str, Any], SSHException];
-    $fn:"load_merge_candidate"(&mut self, Option[str] filename <- None, Option[str] config <- None) -> Result[void, NapalmMergeConfigException];
-    $fn:"load_replace_candidate"(&mut self, Option[str] filename <- None, Option[str] config <- None) -> Result[void, NapalmMergeConfigException];
-    $fn:"compare_config"($self_ref) -> str;
-    $fn:"commit_config"(&mut self, str message <- "", bool revert_in_secs <- false) -> Result[void, NapalmMergeConfigException];
-    $fn:"discard_config"(&mut self) -> void;
-    $fn:"rollback"(&mut self) -> Result[void, NapalmMergeConfigException];
-    $fn:"confirm_commit"(&mut self) -> Result[void, NapalmMergeConfigException];
-    $fn:"has_pending_commit"($self_ref) -> bool;
-    $fn:"compliance_report"($self_ref, str validation_file) -> Result[$dict[str, Any], SSHException];
+    $fn:"open"() -> Result[void, SSHException];
+    $fn:"close"() -> void;
+    $fn:"is_alive"() -> bool;
+    $fn:"get_facts"() -> Result[NapalmFacts, SSHException];
+    $fn:"get_interfaces"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_interfaces_ip"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_interfaces_counters"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_lldp_neighbors"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_lldp_neighbors_detail"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_bgp_neighbors"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_bgp_neighbors_detail"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_arp_table"() -> Result[$list[$dict[str, Any]], SSHException];
+    $fn:"get_mac_address_table"() -> Result[$list[$dict[str, Any]], SSHException];
+    $fn:"get_route_to"(str destination <- "", str protocol <- "") -> Result[$dict[str, Any], SSHException];
+    $fn:"get_environment"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_optics"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_vlans"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_users"() -> Result[$dict[str, Any], SSHException];
+    $fn:"get_config"(str retrieve <- "all", bool sanitized <- false) -> Result[$dict[str, str], SSHException];
+    $fn:"ping"(str destination, u32 count <- 5u32) -> Result[$dict[str, Any], SSHException];
+    $fn:"traceroute"(str destination) -> Result[$dict[str, Any], SSHException];
+    $fn:"load_merge_candidate"(Option[str] filename <- None, Option[str] config <- None) -> Result[void, NapalmMergeConfigException];
+    $fn:"load_replace_candidate"(Option[str] filename <- None, Option[str] config <- None) -> Result[void, NapalmMergeConfigException];
+    $fn:"compare_config"() -> str;
+    $fn:"commit_config"(str message <- "", bool revert_in_secs <- false) -> Result[void, NapalmMergeConfigException];
+    $fn:"discard_config"() -> void;
+    $fn:"rollback"() -> Result[void, NapalmMergeConfigException];
+    $fn:"confirm_commit"() -> Result[void, NapalmMergeConfigException];
+    $fn:"has_pending_commit"() -> bool;
+    $fn:"compliance_report"(str validation_file) -> Result[$dict[str, Any], SSHException];
 }
 
 $cls: "IOSDriver"   $impl NetworkDriver { $static $method: "new"(str hostname, str username, str password, u32 timeout <- 60u32) -> IOSDriver; }
@@ -219,42 +219,42 @@ $fn:"get_network_driver"(str name) -> Result[$own dyn NetworkDriver, SSHExceptio
 ```vetra
 $cls: "IpNetwork" {
     $static $method: "parse"(str cidr) -> Result[IpNetwork, NetAutoError];
-    $mtd:"hosts"($self_ref) -> $list[str];
-    $mtd:"subnets"($self_ref, u8 new_prefix) -> $list[IpNetwork];
-    $mtd:"overlaps"($self_ref, &IpNetwork other) -> bool;
+    $mtd:"hosts"() -> $list[str];
+    $mtd:"subnets"(u8 new_prefix) -> $list[IpNetwork];
+    $mtd:"overlaps"(&IpNetwork other) -> bool;
 }
 
 $cls: "TextFsmTemplate" {
     $static $method: "from_file"(str template_path) -> Result[TextFsmTemplate, TextFsmError];
-    $mtd:"parse_text"($self_ref, str raw_cli_output) -> $list[$dict[str, str]];   # list-valued fields: see parse_text_to_dicts
+    $mtd:"parse_text"(str raw_cli_output) -> $list[$dict[str, str]];   # list-valued fields: see parse_text_to_dicts
 }
 
 $cls: "NcclientManager" {
     $static $method: "connect"(str host, u16 port <- 830u16, str username <- "", str password <- "", bool hostkey_verify <- true) -> Result[NcclientManager, NetconfRpcError];
-    $mtd:"get_config"(&mut self, str source <- "running") -> Result[str, NetconfRpcError];
-    $mtd:"edit_config"(&mut self, str target, str config_xml) -> Result[str, NetconfRpcError];
-    $mtd:"validate"(&mut self, str source <- "candidate") -> Result[str, NetconfRpcError];
-    $mtd:"commit"(&mut self, bool confirmed <- false, u32 timeout <- 600u32) -> Result[str, NetconfRpcError];
-    $mtd:"lock"(&mut self, str target <- "candidate") -> Result[void, NetconfRpcError];
-    $mtd:"unlock"(&mut self, str target <- "candidate") -> Result[void, NetconfRpcError];
-    $mtd:"close_session"(&mut self) -> void;
+    $mtd:"get_config"(str source <- "running") -> Result[str, NetconfRpcError];
+    $mtd:"edit_config"(str target, str config_xml) -> Result[str, NetconfRpcError];
+    $mtd:"validate"(str source <- "candidate") -> Result[str, NetconfRpcError];
+    $mtd:"commit"(bool confirmed <- false, u32 timeout <- 600u32) -> Result[str, NetconfRpcError];
+    $mtd:"lock"(str target <- "candidate") -> Result[void, NetconfRpcError];
+    $mtd:"unlock"(str target <- "candidate") -> Result[void, NetconfRpcError];
+    $mtd:"close_session"() -> void;
 }
 
 $cls: "ScrapliDriver" {
     $static $method: "new"(str host, str auth_username, str auth_password, str platform) -> ScrapliDriver;
-    $mtd:"open"(&mut self) -> Result[void, SSHException];
-    $mtd:"send_command"(&mut self, str command) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_configs"(&mut self, &$list[str] configs) -> Result[str, NetmikoTimeoutException];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"open"() -> Result[void, SSHException];
+    $mtd:"send_command"(str command) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_configs"(&$list[str] configs) -> Result[str, NetmikoTimeoutException];
+    $mtd:"close"() -> void;
 }
 
 $cls: "NornirHost"       { $field: str name; $field: str hostname; $field: str platform; $field: $dict[str, Any] data; }
-$cls: "NornirInventory"  { $field: $dict[str, NornirHost] hosts; $mtd:"filter"($self_ref, &$dict[str, Any] criteria) -> NornirInventory; }
+$cls: "NornirInventory"  { $field: $dict[str, NornirHost] hosts; $mtd:"filter"(&$dict[str, Any] criteria) -> NornirInventory; }
 $cls: "NornirResult"     { $field: NornirHost host; $field: Any result; $field: bool failed; $field: bool changed; }
-$cls: "AggregatedResult" { $field: $dict[str, NornirResult] results; $mtd:"failed_hosts"($self_ref) -> $dict[str, NornirResult]; }
+$cls: "AggregatedResult" { $field: $dict[str, NornirResult] results; $mtd:"failed_hosts"() -> $dict[str, NornirResult]; }
 $cls: "NornirRunner"     {
     $static $method: "init"(str config_file <- "config.yaml", u32 num_workers <- 20u32) -> Result[NornirRunner, SSHException];
-    $mtd:"run"(&mut self, fn(&NornirHost) -> NornirResult task) -> AggregatedResult;
+    $mtd:"run"(fn(&NornirHost) -> NornirResult task) -> AggregatedResult;
 }
 ```
 
@@ -307,25 +307,25 @@ $struct: SshJumpHost { str hostname; u16 port; str username; Option[str] key_fil
 # ---------- authentication methods (RFC 4252, 4256, 4462, OpenSSH certs and FIDO) ----------
 $enum: SshAuthMethod { None, Password, PublicKey, KeyboardInteractive, HostBased, GssApiWithMic, GssApiKeyex }
 $struct: SshInteractivePrompt { str name; str instructions; $list[(str, bool)] prompts; }       # (text, echo)
-$trait: SshInteractiveHandler { $fn:"respond"(&mut self, SshInteractivePrompt p) -> Result[$list[str], AuthenticationException]; }
+$trait: SshInteractiveHandler { $fn:"respond"(SshInteractivePrompt p) -> Result[$list[str], AuthenticationException]; }
 $cls: "SshAuthExtras" {
-    $mtd:"auth_none"(&mut self, str username) -> Result[$list[SshAuthMethod], AuthenticationException];     # probe: server's remaining methods
-    $mtd:"auth_interactive"(&mut self, str username, &mut dyn SshInteractiveHandler h) -> Result[void, AuthenticationException];
-    $mtd:"auth_gssapi_with_mic"(&mut self, str username, str gss_host, bool deleg) -> Result[void, AuthenticationException];
-    $mtd:"auth_publickey_cert"(&mut self, str username, &dyn ParamikoPKey key, &SshCertificate cert) -> Result[void, AuthenticationException];
-    $mtd:"auth_agent"(&mut self, str username) -> Result[void, AuthenticationException];                    # tries each agent key
-    $mtd:"auth_multi"(&mut self, str username, &$list[SshAuthMethod] required_sequence) -> Result[void, AuthenticationException];   # AuthenticationMethods "publickey,password" partial success
-    $mtd:"remaining_methods"($self_ref) -> $list[SshAuthMethod];
-    $mtd:"is_authenticated"($self_ref) -> bool;
-    $mtd:"get_username"($self_ref) -> Option[str];
+    $mtd:"auth_none"(str username) -> Result[$list[SshAuthMethod], AuthenticationException];     # probe: server's remaining methods
+    $mtd:"auth_interactive"(str username, &mut dyn SshInteractiveHandler h) -> Result[void, AuthenticationException];
+    $mtd:"auth_gssapi_with_mic"(str username, str gss_host, bool deleg) -> Result[void, AuthenticationException];
+    $mtd:"auth_publickey_cert"(str username, &dyn ParamikoPKey key, &SshCertificate cert) -> Result[void, AuthenticationException];
+    $mtd:"auth_agent"(str username) -> Result[void, AuthenticationException];                    # tries each agent key
+    $mtd:"auth_multi"(str username, &$list[SshAuthMethod] required_sequence) -> Result[void, AuthenticationException];   # AuthenticationMethods "publickey,password" partial success
+    $mtd:"remaining_methods"() -> $list[SshAuthMethod];
+    $mtd:"is_authenticated"() -> bool;
+    $mtd:"get_username"() -> Option[str];
 }
 $cls: "SshCertificate" {                                                           # OpenSSH user/host certificate (*-cert-v01@openssh.com)
     $static $method: "parse"(&$buf[u8] blob) -> Result[SshCertificate, SSHException];
-    $mtd:"key_id"($self_ref) -> str;   $mtd:"serial"($self_ref) -> u64;   $mtd:"is_host_cert"($self_ref) -> bool;
-    $mtd:"valid_principals"($self_ref) -> $list[str];
-    $mtd:"valid_after"($self_ref) -> u64;   $mtd:"valid_before"($self_ref) -> u64;
-    $mtd:"critical_options"($self_ref) -> $dict[str, str];   $mtd:"extensions"($self_ref) -> $dict[str, str];
-    $mtd:"verify_signed_by"($self_ref, &dyn ParamikoPKey ca_key) -> bool;
+    $mtd:"key_id"() -> str;   $mtd:"serial"() -> u64;   $mtd:"is_host_cert"() -> bool;
+    $mtd:"valid_principals"() -> $list[str];
+    $mtd:"valid_after"() -> u64;   $mtd:"valid_before"() -> u64;
+    $mtd:"critical_options"() -> $dict[str, str];   $mtd:"extensions"() -> $dict[str, str];
+    $mtd:"verify_signed_by"(&dyn ParamikoPKey ca_key) -> bool;
 }
 $cls: "SkEd25519Key" $impl ParamikoPKey {                                           # FIDO2 resident / non-resident key; signing touches the authenticator
     $static $method: "from_private_key_file"(str filename, Option[str] passphrase <- None) -> Result[SkEd25519Key, SSHException];
@@ -342,51 +342,51 @@ $cls: "SshKeyIo" {
 }
 $cls: "KnownHosts" {                                                              # OpenSSH known_hosts: hashed hosts (|1|salt|hash), [host]:port, wildcards, @cert-authority, @revoked
     $static $method: "load"(str path) -> Result[KnownHosts, SSHException];
-    $mtd:"check"($self_ref, str hostname, u16 port, &dyn ParamikoPKey key) -> SshHostKeyCheck;
-    $mtd:"add"(&mut self, str hostname, u16 port, &dyn ParamikoPKey key, bool hash_hostname <- true) -> void;
-    $async $mtd:"save_atomic"(&self, str path) -> Result[void, AnyError];
+    $mtd:"check"(str hostname, u16 port, &dyn ParamikoPKey key) -> SshHostKeyCheck;
+    $mtd:"add"(str hostname, u16 port, &dyn ParamikoPKey key, bool hash_hostname <- true) -> void;
+    $async $mtd:"save_atomic"(str path) -> Result[void, AnyError];
 }
 $enum: SshHostKeyCheck { Match, Unknown, Mismatch, Revoked, CaTrusted }
 
 # ---------- client/transport additions ----------
 $cls: "SSHClientExtras" {
-    $async $mtd:"connect_with"(&mut self, SshConnectOptions opts) -> Result[void, AuthenticationException];       # full option form of SSHClient.connect
-    $mtd:"load_host_keys_from"(&mut self, &KnownHosts kh) -> Result[void, SSHException];
-    $mtd:"save_host_keys"(&self, str filename) -> Result[void, SSHException];
-    $mtd:"set_algorithm_policy"(&mut self, SshAlgorithmPolicy p) -> void;
-    $mtd:"exec_command_collect"(&mut self, str command, Option[f64] timeout <- None, usize max_output_bytes <- 67108864usize) -> Result[(i32, $buf[u8], $buf[u8]), SSHException];   # (exit status, stdout, stderr)
+    $async $mtd:"connect_with"(SshConnectOptions opts) -> Result[void, AuthenticationException];       # full option form of SSHClient.connect
+    $mtd:"load_host_keys_from"(&KnownHosts kh) -> Result[void, SSHException];
+    $mtd:"save_host_keys"(str filename) -> Result[void, SSHException];
+    $mtd:"set_algorithm_policy"(SshAlgorithmPolicy p) -> void;
+    $mtd:"exec_command_collect"(str command, Option[f64] timeout <- None, usize max_output_bytes <- 67108864usize) -> Result[(i32, $buf[u8], $buf[u8]), SSHException];   # (exit status, stdout, stderr)
 }
 $cls: "SSHTransportExtras" {
-    $mtd:"negotiated_kex"($self_ref) -> str;   $mtd:"negotiated_cipher"($self_ref) -> str;   $mtd:"negotiated_mac"($self_ref) -> Option[str];
-    $mtd:"negotiated_host_key_algorithm"($self_ref) -> str;   $mtd:"remote_version"($self_ref) -> str;   $mtd:"server_extensions"($self_ref) -> $list[str];
-    $mtd:"rekey_now"(&mut self) -> Result[void, SSHException];
-    $mtd:"bytes_since_rekey"($self_ref) -> u64;
-    $mtd:"get_banner"($self_ref) -> Option[str];
+    $mtd:"negotiated_kex"() -> str;   $mtd:"negotiated_cipher"() -> str;   $mtd:"negotiated_mac"() -> Option[str];
+    $mtd:"negotiated_host_key_algorithm"() -> str;   $mtd:"remote_version"() -> str;   $mtd:"server_extensions"() -> $list[str];
+    $mtd:"rekey_now"() -> Result[void, SSHException];
+    $mtd:"bytes_since_rekey"() -> u64;
+    $mtd:"get_banner"() -> Option[str];
 }
 
 # ---------- channels, forwarding, agent forwarding, window ----------
 $cls: "SshForwarding" {
-    $async $mtd:"open_direct_tcpip"(&mut self, str dest_host, u16 dest_port, str src_host, u16 src_port) -> Result[SSHChannel, SSHException];     # ssh -L
-    $async $mtd:"request_remote_forward"(&mut self, str bind_addr, u16 bind_port, fn(SSHChannel, SocketAddr) -> void on_connection) -> Result[u16, SSHException];   # ssh -R, returns the bound port (0 = server picks)
-    $async $mtd:"cancel_remote_forward"(&mut self, str bind_addr, u16 bind_port) -> Result[void, SSHException];
-    $async $mtd:"open_direct_streamlocal"(&mut self, str socket_path) -> Result[SSHChannel, SSHException];                                              # direct-streamlocal@openssh.com
-    $async $mtd:"request_agent_forwarding"(&mut self, &mut SSHChannel ch) -> Result[void, SSHException];                                                  # default off; refuses when the agent has confirm-constrained keys
-    $async $mtd:"request_x11"(&mut self, &mut SSHChannel ch, u32 screen <- 0u32) -> Result[void, SSHException];                                          # N-A on headless targets: returns ERR_NETAUTO_FORWARD_REFUSED
-    $async $mtd:"serve_socks5"(&mut self, SocketAddr listen) -> Result[SocksForwarder, SSHException];                                                     # ssh -D
+    $async $mtd:"open_direct_tcpip"(str dest_host, u16 dest_port, str src_host, u16 src_port) -> Result[SSHChannel, SSHException];     # ssh -L
+    $async $mtd:"request_remote_forward"(str bind_addr, u16 bind_port, fn(SSHChannel, SocketAddr) -> void on_connection) -> Result[u16, SSHException];   # ssh -R, returns the bound port (0 = server picks)
+    $async $mtd:"cancel_remote_forward"(str bind_addr, u16 bind_port) -> Result[void, SSHException];
+    $async $mtd:"open_direct_streamlocal"(str socket_path) -> Result[SSHChannel, SSHException];                                              # direct-streamlocal@openssh.com
+    $async $mtd:"request_agent_forwarding"(&mut SSHChannel ch) -> Result[void, SSHException];                                                  # default off; refuses when the agent has confirm-constrained keys
+    $async $mtd:"request_x11"(&mut SSHChannel ch, u32 screen <- 0u32) -> Result[void, SSHException];                                          # N-A on headless targets: returns ERR_NETAUTO_FORWARD_REFUSED
+    $async $mtd:"serve_socks5"(SocketAddr listen) -> Result[SocksForwarder, SSHException];                                                     # ssh -D
 }
-$cls: "SocksForwarder" { $mtd:"local_addr"($self_ref) -> SocketAddr; $async $mtd:"close"(&mut self) -> void; }
+$cls: "SocksForwarder" { $mtd:"local_addr"() -> SocketAddr; $async $mtd:"close"() -> void; }
 $struct: SshChannelParams { u32 window_size; u32 max_packet_size; }                  # defaults 2 MiB / 32 KiB (OpenSSH-like); windows adjust at half-consumed
 $cls: "SSHChannelExtras" {
-    $mtd:"resize_pty"(&mut self, u32 width, u32 height, u32 px_width <- 0u32, u32 px_height <- 0u32) -> Result[void, SSHException];
-    $mtd:"send_stderr"(&mut self, &$buf[u8] s) -> Result[usize, SSHException];
-    $mtd:"recv_stderr"(&mut self, usize nbytes) -> Result[$buf[u8], SSHException];
-    $mtd:"recv_exit_signal"(&mut self) -> Option[(str, bool, str)];                  # (signal name, core dumped, message)
-    $mtd:"set_environment_variable"(&mut self, str name, str value) -> Result[void, SSHException];       # honoured only if server AcceptEnv allows
-    $mtd:"shutdown_write"(&mut self) -> Result[void, SSHException];                                      # EOF
-    $mtd:"request_subsystem"(&mut self, str name) -> Result[void, SSHException];                        # "sftp", "netconf"
-    $mtd:"send_break"(&mut self, u32 length_ms) -> Result[void, SSHException];
-    $mtd:"exit_status_ready"($self_ref) -> bool;
-    $mtd:"closed"($self_ref) -> bool;
+    $mtd:"resize_pty"(u32 width, u32 height, u32 px_width <- 0u32, u32 px_height <- 0u32) -> Result[void, SSHException];
+    $mtd:"send_stderr"(&$buf[u8] s) -> Result[usize, SSHException];
+    $mtd:"recv_stderr"(usize nbytes) -> Result[$buf[u8], SSHException];
+    $mtd:"recv_exit_signal"() -> Option[(str, bool, str)];                  # (signal name, core dumped, message)
+    $mtd:"set_environment_variable"(str name, str value) -> Result[void, SSHException];       # honoured only if server AcceptEnv allows
+    $mtd:"shutdown_write"() -> Result[void, SSHException];                                      # EOF
+    $mtd:"request_subsystem"(str name) -> Result[void, SSHException];                        # "sftp", "netconf"
+    $mtd:"send_break"(u32 length_ms) -> Result[void, SSHException];
+    $mtd:"exit_status_ready"() -> bool;
+    $mtd:"closed"() -> bool;
 }
 
 # ---------- SFTP depth (draft-ietf-secsh-filexfer-02, protocol v3, OpenSSH extensions) ----------
@@ -394,37 +394,37 @@ $enum: SftpStatus : u32 { Ok = 0, Eof = 1, NoSuchFile = 2, PermissionDenied = 3,
 $struct: SftpLimits { u64 packet_length; u64 read_length; u64 write_length; u64 open_handles; }            # "limits@openssh.com"
 $struct: SftpStatVfs { u64 bsize; u64 frsize; u64 blocks; u64 bfree; u64 bavail; u64 files; u64 ffree; u64 favail; u64 namemax; u64 flag; }
 $cls: "SFTPClientExtras" {
-    $mtd:"rename"(&mut self, str oldpath, str newpath) -> Result[void, SSHException];                       # fails if newpath exists
-    $mtd:"posix_rename"(&mut self, str oldpath, str newpath) -> Result[void, SSHException];                 # "posix-rename@openssh.com": atomic overwrite; ERR_NETAUTO_SFTP if extension absent
-    $mtd:"chmod"(&mut self, str path, u32 mode) -> Result[void, SSHException];
-    $mtd:"chown"(&mut self, str path, u32 uid, u32 gid) -> Result[void, SSHException];
-    $mtd:"utime"(&mut self, str path, Option[(i64, i64)] times) -> Result[void, SSHException];
-    $mtd:"truncate"(&mut self, str path, u64 size) -> Result[void, SSHException];
-    $mtd:"symlink"(&mut self, str source, str dest) -> Result[void, SSHException];
-    $mtd:"readlink"(&mut self, str path) -> Result[str, SSHException];
-    $mtd:"normalize"(&mut self, str path) -> Result[str, SSHException];                                     # realpath
-    $mtd:"lstat"(&mut self, str path) -> Result[SFTPAttributes, SSHException];
-    $mtd:"rmdir"(&mut self, str path) -> Result[void, SSHException];
-    $mtd:"listdir"(&mut self, str path <- ".") -> Result[$list[str], SSHException];
-    $mtd:"chdir"(&mut self, Option[str] path) -> Result[void, SSHException];
-    $mtd:"getcwd"($self_ref) -> Option[str];
-    $mtd:"getfo"(&mut self, str remotepath, $own dyn $std::io::Writer sink, Option[fn(u64, u64) -> void] callback <- None, bool prefetch <- true, Option[u32] max_concurrent_prefetch_requests <- None) -> Result[u64, SSHException];
-    $mtd:"putfo"(&mut self, $own dyn $std::io::Reader src, str remotepath, Option[u64] file_size <- None, Option[fn(u64, u64) -> void] callback <- None, bool confirm <- true) -> Result[SFTPAttributes, SSHException];
-    $mtd:"hardlink"(&mut self, str oldpath, str newpath) -> Result[void, SSHException];                      # "hardlink@openssh.com"
-    $mtd:"statvfs"(&mut self, str path) -> Result[SftpStatVfs, SSHException];                               # "statvfs@openssh.com"
-    $mtd:"fsync"(&mut self, &SFTPFile f) -> Result[void, SSHException];                                     # "fsync@openssh.com"; SYNC-GATE-equivalent durability fence on the server
-    $mtd:"limits"(&mut self) -> Result[SftpLimits, SSHException];
-    $mtd:"set_pipeline_depth"(&mut self, u32 outstanding_requests) -> void;                                  # default 64 outstanding 32 KiB reads/writes (window-limited)
+    $mtd:"rename"(str oldpath, str newpath) -> Result[void, SSHException];                       # fails if newpath exists
+    $mtd:"posix_rename"(str oldpath, str newpath) -> Result[void, SSHException];                 # "posix-rename@openssh.com": atomic overwrite; ERR_NETAUTO_SFTP if extension absent
+    $mtd:"chmod"(str path, u32 mode) -> Result[void, SSHException];
+    $mtd:"chown"(str path, u32 uid, u32 gid) -> Result[void, SSHException];
+    $mtd:"utime"(str path, Option[(i64, i64)] times) -> Result[void, SSHException];
+    $mtd:"truncate"(str path, u64 size) -> Result[void, SSHException];
+    $mtd:"symlink"(str source, str dest) -> Result[void, SSHException];
+    $mtd:"readlink"(str path) -> Result[str, SSHException];
+    $mtd:"normalize"(str path) -> Result[str, SSHException];                                     # realpath
+    $mtd:"lstat"(str path) -> Result[SFTPAttributes, SSHException];
+    $mtd:"rmdir"(str path) -> Result[void, SSHException];
+    $mtd:"listdir"(str path <- ".") -> Result[$list[str], SSHException];
+    $mtd:"chdir"(Option[str] path) -> Result[void, SSHException];
+    $mtd:"getcwd"() -> Option[str];
+    $mtd:"getfo"(str remotepath, $own dyn $std::io::Writer sink, Option[fn(u64, u64) -> void] callback <- None, bool prefetch <- true, Option[u32] max_concurrent_prefetch_requests <- None) -> Result[u64, SSHException];
+    $mtd:"putfo"($own dyn $std::io::Reader src, str remotepath, Option[u64] file_size <- None, Option[fn(u64, u64) -> void] callback <- None, bool confirm <- true) -> Result[SFTPAttributes, SSHException];
+    $mtd:"hardlink"(str oldpath, str newpath) -> Result[void, SSHException];                      # "hardlink@openssh.com"
+    $mtd:"statvfs"(str path) -> Result[SftpStatVfs, SSHException];                               # "statvfs@openssh.com"
+    $mtd:"fsync"(&SFTPFile f) -> Result[void, SSHException];                                     # "fsync@openssh.com"; SYNC-GATE-equivalent durability fence on the server
+    $mtd:"limits"() -> Result[SftpLimits, SSHException];
+    $mtd:"set_pipeline_depth"(u32 outstanding_requests) -> void;                                  # default 64 outstanding 32 KiB reads/writes (window-limited)
 }
 $cls: "SFTPFileExtras" {
-    $mtd:"seek"(&mut self, i64 offset, u8 whence <- 0u8) -> Result[u64, SSHException];
-    $mtd:"tell"($self_ref) -> u64;
-    $mtd:"prefetch"(&mut self, Option[u64] file_size <- None, Option[u32] max_concurrent <- None) -> void;
-    $mtd:"readv"(&mut self, &$list[(u64, u32)] chunks) -> Result[$list[$buf[u8]], SSHException];
-    $mtd:"flush"(&mut self) -> Result[void, SSHException];
-    $mtd:"stat"($self_ref) -> Result[SFTPAttributes, SSHException];
-    $mtd:"truncate"(&mut self, u64 size) -> Result[void, SSHException];
-    $mtd:"check"(&mut self, str hash_algorithm, u64 offset <- 0u64, u64 length <- 0u64, u32 block_size <- 0u32) -> Result[$buf[u8], SSHException];   # check-file extension
+    $mtd:"seek"(i64 offset, u8 whence <- 0u8) -> Result[u64, SSHException];
+    $mtd:"tell"() -> u64;
+    $mtd:"prefetch"(Option[u64] file_size <- None, Option[u32] max_concurrent <- None) -> void;
+    $mtd:"readv"(&$list[(u64, u32)] chunks) -> Result[$list[$buf[u8]], SSHException];
+    $mtd:"flush"() -> Result[void, SSHException];
+    $mtd:"stat"() -> Result[SFTPAttributes, SSHException];
+    $mtd:"truncate"(u64 size) -> Result[void, SSHException];
+    $mtd:"check"(str hash_algorithm, u64 offset <- 0u64, u64 length <- 0u64, u32 block_size <- 0u32) -> Result[$buf[u8], SSHException];   # check-file extension
 }
 $cls: "SftpErrorMap" { $static $method: "from_status"(SftpStatus st, str message) -> SSHException; }        # NoSuchFile -> ERR_NETAUTO_SFTP with errno ENOENT, PermissionDenied -> EACCES, ...
 ```
@@ -455,21 +455,21 @@ $struct: NetmikoOptions {
     bool auto_connect;  bool keepalive;
 }
 $cls: "BaseConnectionExtras" {
-    $mtd:"read_until_pattern"(&mut self, str pattern, f64 read_timeout <- 10.0, bool re_flags_ignorecase <- false) -> Result[str, NetmikoTimeoutException];
-    $mtd:"read_until_prompt"(&mut self, f64 read_timeout <- 10.0) -> Result[str, NetmikoTimeoutException];
-    $mtd:"read_channel"(&mut self) -> str;
-    $mtd:"write_channel"(&mut self, str out) -> void;
-    $mtd:"send_command_expect"(&mut self, str command_string, Option[str] expect_string <- None) -> Result[str, NetmikoTimeoutException];    # alias of send_command
-    $mtd:"strip_prompt"($self_ref, str output) -> str;
-    $mtd:"strip_command"($self_ref, str command, str output) -> str;
-    $mtd:"normalize_linefeeds"($self_ref, str output) -> str;
-    $mtd:"set_terminal_width"(&mut self, u32 columns <- 511u32) -> Result[void, NetmikoTimeoutException];
-    $mtd:"disable_paging"(&mut self) -> Result[void, NetmikoTimeoutException];        # "terminal length 0", "set cli screen-length 0", "terminal pager 0", ... per platform
-    $mtd:"set_base_prompt"(&mut self) -> Result[str, NetmikoTimeoutException];
-    $mtd:"check_enable_mode"($self_ref) -> bool;
-    $mtd:"is_alive"($self_ref) -> bool;
-    $mtd:"remote_conn_close"(&mut self) -> void;
-    $mtd:"run_ttp"(&mut self, str command, str template) -> Result[Any, TextFsmError];
+    $mtd:"read_until_pattern"(str pattern, f64 read_timeout <- 10.0, bool re_flags_ignorecase <- false) -> Result[str, NetmikoTimeoutException];
+    $mtd:"read_until_prompt"(f64 read_timeout <- 10.0) -> Result[str, NetmikoTimeoutException];
+    $mtd:"read_channel"() -> str;
+    $mtd:"write_channel"(str out) -> void;
+    $mtd:"send_command_expect"(str command_string, Option[str] expect_string <- None) -> Result[str, NetmikoTimeoutException];    # alias of send_command
+    $mtd:"strip_prompt"(str output) -> str;
+    $mtd:"strip_command"(str command, str output) -> str;
+    $mtd:"normalize_linefeeds"(str output) -> str;
+    $mtd:"set_terminal_width"(u32 columns <- 511u32) -> Result[void, NetmikoTimeoutException];
+    $mtd:"disable_paging"() -> Result[void, NetmikoTimeoutException];        # "terminal length 0", "set cli screen-length 0", "terminal pager 0", ... per platform
+    $mtd:"set_base_prompt"() -> Result[str, NetmikoTimeoutException];
+    $mtd:"check_enable_mode"() -> bool;
+    $mtd:"is_alive"() -> bool;
+    $mtd:"remote_conn_close"() -> void;
+    $mtd:"run_ttp"(str command, str template) -> Result[Any, TextFsmError];
 }
 $cls: "NetmikoCiscoFileTransfer" {
     $static $method: "verify"(&mut BaseConnection ssh_conn, str source_file, str dest_file, str file_system <- "flash:", str hash <- "md5") -> Result[bool, SSHException];        # `verify /md5` on the device vs local digest
@@ -480,39 +480,39 @@ $cls: "NetmikoCiscoFileTransfer" {
 $enum: ScrapliTransportKind { System, Native, Telnet, Asyncssh, Serial }                # System = OpenSSH client subprocess with PTY (needs `$proc`); Native = $std::ssh
 $struct: ScrapliPrivilegeLevel { str name; str pattern; Option[str] previous_priv; Option[str] deescalate; Option[str] escalate; bool escalate_auth; Option[str] escalate_prompt; }
 $cls: "ScrapliChannel" {
-    $mtd:"send_input"(&mut self, str channel_input, bool strip_prompt <- true, bool eager <- false, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_input_and_read"(&mut self, str channel_input, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_inputs_interact"(&mut self, &$list[(str, str, bool)] events, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];     # (input, expected prompt, hidden response)
-    $mtd:"get_prompt"(&mut self) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_input"(str channel_input, bool strip_prompt <- true, bool eager <- false, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_input_and_read"(str channel_input, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_inputs_interact"(&$list[(str, str, bool)] events, f64 timeout_ops <- 30.0) -> Result[str, NetmikoTimeoutException];     # (input, expected prompt, hidden response)
+    $mtd:"get_prompt"() -> Result[str, NetmikoTimeoutException];
 }
 $cls: "ScrapliNetworkDriverExtras" {
-    $mtd:"acquire_priv"(&mut self, str target_priv) -> Result[void, SSHException];
-    $mtd:"get_prompt"(&mut self) -> Result[str, NetmikoTimeoutException];
-    $mtd:"send_commands"(&mut self, &$list[str] commands, bool stop_on_failed <- false) -> Result[$list[ScrapliResponse], NetmikoTimeoutException];
-    $mtd:"send_config"(&mut self, str config, bool stop_on_failed <- false) -> Result[ScrapliResponse, NetmikoTimeoutException];
-    $mtd:"send_interactive"(&mut self, &$list[(str, str, bool)] events) -> Result[ScrapliResponse, NetmikoTimeoutException];
-    $mtd:"textfsm_parse_output"(&self, &ScrapliResponse r, str template_path) -> Result[$list[$dict[str, str]], TextFsmError];
-    $mtd:"register_priv_level"(&mut self, ScrapliPrivilegeLevel lvl) -> void;
+    $mtd:"acquire_priv"(str target_priv) -> Result[void, SSHException];
+    $mtd:"get_prompt"() -> Result[str, NetmikoTimeoutException];
+    $mtd:"send_commands"(&$list[str] commands, bool stop_on_failed <- false) -> Result[$list[ScrapliResponse], NetmikoTimeoutException];
+    $mtd:"send_config"(str config, bool stop_on_failed <- false) -> Result[ScrapliResponse, NetmikoTimeoutException];
+    $mtd:"send_interactive"(&$list[(str, str, bool)] events) -> Result[ScrapliResponse, NetmikoTimeoutException];
+    $mtd:"textfsm_parse_output"(&ScrapliResponse r, str template_path) -> Result[$list[$dict[str, str]], TextFsmError];
+    $mtd:"register_priv_level"(ScrapliPrivilegeLevel lvl) -> void;
 }
 $struct: ScrapliResponse { str host; str channel_input; str raw_result; str result; f64 elapsed_s; bool failed; $list[str] failed_when_contains; }
 
 # ---------- NAPALM remaining getters, exceptions and validation ----------
 $cls: "NetworkDriverExtras" {
-    $mtd:"get_ntp_peers"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_ntp_servers"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_ntp_stats"($self_ref) -> Result[$list[$dict[str, Any]], SSHException];
-    $mtd:"get_snmp_information"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_network_instances"($self_ref, str name <- "") -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_firewall_policies"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_ipv6_neighbors_table"($self_ref) -> Result[$list[$dict[str, Any]], SSHException];
-    $mtd:"get_probes_config"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_probes_results"($self_ref) -> Result[$dict[str, Any], SSHException];
-    $mtd:"get_bgp_config"($self_ref, str group <- "", str neighbor <- "") -> Result[$dict[str, Any], SSHException];
-    $mtd:"cli"($self_ref, &$list[str] commands, bool encoding_text <- true) -> Result[$dict[str, str], SSHException];
-    $mtd:"device_config_lock"(&mut self) -> Result[void, NapalmMergeConfigException];
-    $mtd:"load_template"(&mut self, str template_name, &$dict[str, Any] vars) -> Result[void, NapalmMergeConfigException];       # Jinja2-class templates rendered by $std::template
-    $mtd:"commit_confirm_timeout_s"($self_ref) -> u32;
-    $mtd:"validate"($self_ref, &$dict[str, Any] validation_source) -> Result[$dict[str, Any], SSHException];                         # napalm.base.validate semantics: complies bool + per-getter diff
+    $mtd:"get_ntp_peers"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_ntp_servers"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_ntp_stats"() -> Result[$list[$dict[str, Any]], SSHException];
+    $mtd:"get_snmp_information"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_network_instances"(str name <- "") -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_firewall_policies"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_ipv6_neighbors_table"() -> Result[$list[$dict[str, Any]], SSHException];
+    $mtd:"get_probes_config"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_probes_results"() -> Result[$dict[str, Any], SSHException];
+    $mtd:"get_bgp_config"(str group <- "", str neighbor <- "") -> Result[$dict[str, Any], SSHException];
+    $mtd:"cli"(&$list[str] commands, bool encoding_text <- true) -> Result[$dict[str, str], SSHException];
+    $mtd:"device_config_lock"() -> Result[void, NapalmMergeConfigException];
+    $mtd:"load_template"(str template_name, &$dict[str, Any] vars) -> Result[void, NapalmMergeConfigException];       # Jinja2-class templates rendered by $std::template
+    $mtd:"commit_confirm_timeout_s"() -> u32;
+    $mtd:"validate"(&$dict[str, Any] validation_source) -> Result[$dict[str, Any], SSHException];                         # napalm.base.validate semantics: complies bool + per-getter diff
 }
 $struct: NapalmValidation { bool complies; $dict[str, Any] skipped; $dict[str, Any] results; }
 $enum: NapalmFailureClass { ConnectionException, ConnectionClosedException, ReplaceConfigException, MergeConfigException, CommitConfirmException, CommandErrorException, LockError, UnlockError, ModuleImportError }    # classification only: mapped onto E7216..E7220 structs + NetAutoError
@@ -525,23 +525,23 @@ $struct: NetconfCapabilities {
     NetconfFraming framing;
 }
 $cls: "NcclientManagerExtras" {
-    $mtd:"server_capabilities"($self_ref) -> NetconfCapabilities;
-    $mtd:"get"(&mut self, Option[str] filter_xml <- None, Option[str] filter_type <- None, Option[str] with_defaults <- None) -> Result[str, NetconfRpcError];
-    $mtd:"get_schema"(&mut self, str identifier, Option[str] version <- None, Option[str] format <- None) -> Result[str, NetconfRpcError];      # ietf-netconf-monitoring
-    $mtd:"copy_config"(&mut self, str source, str target) -> Result[str, NetconfRpcError];
-    $mtd:"delete_config"(&mut self, str target) -> Result[str, NetconfRpcError];
-    $mtd:"discard_changes"(&mut self) -> Result[str, NetconfRpcError];
-    $mtd:"cancel_commit"(&mut self, Option[str] persist_id <- None) -> Result[str, NetconfRpcError];
-    $mtd:"kill_session"(&mut self, u32 session_id) -> Result[str, NetconfRpcError];
-    $mtd:"dispatch"(&mut self, str rpc_xml) -> Result[str, NetconfRpcError];                                       # arbitrary <rpc>; reply parsed with XmlSecurityPolicy::default_strict
-    $mtd:"create_subscription"(&mut self, Option[str] stream <- None, Option[str] filter_xml <- None, Option[(i64, i64)] window <- None) -> Result[void, NetconfRpcError];
-    $async $mtd:"take_notification"(&mut self, Option[f64] timeout <- None) -> Result[Option[str], NetconfRpcError];
-    $mtd:"locked"(&mut self, str target) -> Result[NetconfLockGuard, NetconfRpcError];                              # RAII lock: unlock on $drop even on error
-    $mtd:"timeout"($self_ref) -> f64;  $mtd:"set_timeout"(&mut self, f64 s) -> void;                                 # default 30.0
-    $mtd:"session_id"($self_ref) -> u32;
-    $mtd:"connected"($self_ref) -> bool;
+    $mtd:"server_capabilities"() -> NetconfCapabilities;
+    $mtd:"get"(Option[str] filter_xml <- None, Option[str] filter_type <- None, Option[str] with_defaults <- None) -> Result[str, NetconfRpcError];
+    $mtd:"get_schema"(str identifier, Option[str] version <- None, Option[str] format <- None) -> Result[str, NetconfRpcError];      # ietf-netconf-monitoring
+    $mtd:"copy_config"(str source, str target) -> Result[str, NetconfRpcError];
+    $mtd:"delete_config"(str target) -> Result[str, NetconfRpcError];
+    $mtd:"discard_changes"() -> Result[str, NetconfRpcError];
+    $mtd:"cancel_commit"(Option[str] persist_id <- None) -> Result[str, NetconfRpcError];
+    $mtd:"kill_session"(u32 session_id) -> Result[str, NetconfRpcError];
+    $mtd:"dispatch"(str rpc_xml) -> Result[str, NetconfRpcError];                                       # arbitrary <rpc>; reply parsed with XmlSecurityPolicy::default_strict
+    $mtd:"create_subscription"(Option[str] stream <- None, Option[str] filter_xml <- None, Option[(i64, i64)] window <- None) -> Result[void, NetconfRpcError];
+    $async $mtd:"take_notification"(Option[f64] timeout <- None) -> Result[Option[str], NetconfRpcError];
+    $mtd:"locked"(str target) -> Result[NetconfLockGuard, NetconfRpcError];                              # RAII lock: unlock on $drop even on error
+    $mtd:"timeout"() -> f64;  $mtd:"set_timeout"(f64 s) -> void;                                 # default 30.0
+    $mtd:"session_id"() -> u32;
+    $mtd:"connected"() -> bool;
 }
-$cls: "NetconfLockGuard" { $mtd:"target"($self_ref) -> str; }
+$cls: "NetconfLockGuard" { $mtd:"target"() -> str; }
 $cls: "NetconfErrorTag" { $static $method: "parse"(str xml) -> NetconfRpcError; }                                    # error-type/-tag/-severity/-app-tag/-path/-message/-info
 
 # ---------- Nornir depth ----------
@@ -549,17 +549,17 @@ $enum: NornirRunnerKind { Serial, Threaded, TcPool }                            
 $struct: NornirFilterExpr { str field; str op; Any value; }                              # op: eq | contains | startswith | endswith | any | in | gt | lt (F(site__eq="x") & F(role__contains="core") | ~F(...))
 $cls: "NornirFilter" {
     $static $method: "f"(&$dict[str, Any] kwargs) -> NornirFilter;
-    $mtd:"and_"($self_ref, &NornirFilter o) -> NornirFilter;  $mtd:"or_"($self_ref, &NornirFilter o) -> NornirFilter;  $mtd:"not_"($self_ref) -> NornirFilter;
+    $mtd:"and_"(&NornirFilter o) -> NornirFilter;  $mtd:"or_"(&NornirFilter o) -> NornirFilter;  $mtd:"not_"() -> NornirFilter;
 }
 $cls: "NornirGroup" { $field: str name; $field: $list[str] parents; $field: $dict[str, Any] data; $field: Option[str] platform; $field: Option[str] username; }
 $cls: "NornirDefaults" { $field: $dict[str, Any] data; $field: Option[str] platform; $field: Option[str] username; $field: Option[u16] port; }
-$cls: "NornirTask" { $field: str name; $field: NornirHost host; $field: $dict[str, Any] params; $mtd:"run"(&mut self, str sub_name, fn(&mut NornirTask) -> NornirResult sub_task) -> MultiResult; }
-$cls: "MultiResult" { $field: $list[NornirResult] results; $mtd:"failed"($self_ref) -> bool; $mtd:"changed"($self_ref) -> bool; $mtd:"exception"($self_ref) -> Option[AnyError]; }
+$cls: "NornirTask" { $field: str name; $field: NornirHost host; $field: $dict[str, Any] params; $mtd:"run"(str sub_name, fn(&mut NornirTask) -> NornirResult sub_task) -> MultiResult; }
+$cls: "MultiResult" { $field: $list[NornirResult] results; $mtd:"failed"() -> bool; $mtd:"changed"() -> bool; $mtd:"exception"() -> Option[AnyError]; }
 $cls: "NornirRunnerExtras" {
-    $mtd:"run_with"(&mut self, NornirRunnerKind kind, u32 num_workers, fn(&mut NornirTask) -> NornirResult task, bool raise_on_error <- false) -> AggregatedResult;
-    $mtd:"filter_with"(&mut self, NornirFilter f) -> NornirRunner;
-    $mtd:"dict"($self_ref) -> $dict[str, Any];
-    $mtd:"close_connections"(&mut self, bool on_good <- true, bool on_failed <- false) -> void;
+    $mtd:"run_with"(NornirRunnerKind kind, u32 num_workers, fn(&mut NornirTask) -> NornirResult task, bool raise_on_error <- false) -> AggregatedResult;
+    $mtd:"filter_with"(NornirFilter f) -> NornirRunner;
+    $mtd:"dict"() -> $dict[str, Any];
+    $mtd:"close_connections"(bool on_good <- true, bool on_failed <- false) -> void;
     $static $method: "load_inventory_yaml"(str hosts_file, Option[str] groups_file, Option[str] defaults_file) -> Result[NornirInventory, SSHException];     # SimpleInventory; uses $std:$file:yaml (safe loader)
 }
 $fn:"nornir_print_result"(&AggregatedResult r, str vars <- "result") -> str;
@@ -570,10 +570,10 @@ $enum: TextFsmAction { Next, Continue, Error, Clear, Clearall, Record, NoRecord 
 $struct: TextFsmError { str message; Option[usize] template_line; Option[usize] input_line; }
 $cls: "TextFsmTemplateExt" {
     $static $method: "from_str"(str template_text) -> Result[TextFsmTemplate, TextFsmError];           # ERR_NETAUTO_TEXTFSM_PARSE
-    $mtd:"header"($self_ref) -> $list[str];
-    $mtd:"reset"(&mut self) -> void;
-    $mtd:"parse_text_to_dicts"($self_ref, str raw) -> Result[$list[$dict[str, Any]], TextFsmError];      # List values become lists
-    $mtd:"states"($self_ref) -> $list[str];                                                               # "Start" mandatory; "EOF" implicit record unless "EOF" state is defined empty
+    $mtd:"header"() -> $list[str];
+    $mtd:"reset"() -> void;
+    $mtd:"parse_text_to_dicts"(str raw) -> Result[$list[$dict[str, Any]], TextFsmError];      # List values become lists
+    $mtd:"states"() -> $list[str];                                                               # "Start" mandatory; "EOF" implicit record unless "EOF" state is defined empty
 }
 # Template grammar (Google TextFSM): `Value [Option,...] NAME (regex)` lines, blank line, then `State` blocks with rules `^regex -> [LineAction.]RecordAction [NewState]`; $NAME substitution inside regexes; regexes run on the linear-time engine (no backreferences).
 
@@ -581,19 +581,19 @@ $cls: "TextFsmTemplateExt" {
 $struct: IpAddress { u128 value; u8 version; Option[u32] scope_id; }
 $cls: "IpAddressOps" {
     $static $method: "parse"(str text) -> Result[IpAddress, NetAutoError];
-    $mtd:"is_private"($self_ref) -> bool;  $mtd:"is_global"($self_ref) -> bool;  $mtd:"is_loopback"($self_ref) -> bool;  $mtd:"is_link_local"($self_ref) -> bool;  $mtd:"is_multicast"($self_ref) -> bool;  $mtd:"is_reserved"($self_ref) -> bool;
-    $mtd:"reverse_pointer"($self_ref) -> str;  $mtd:"compressed"($self_ref) -> str;  $mtd:"exploded"($self_ref) -> str;
-    $mtd:"ipv4_mapped"($self_ref) -> Option[IpAddress];
+    $mtd:"is_private"() -> bool;  $mtd:"is_global"() -> bool;  $mtd:"is_loopback"() -> bool;  $mtd:"is_link_local"() -> bool;  $mtd:"is_multicast"() -> bool;  $mtd:"is_reserved"() -> bool;
+    $mtd:"reverse_pointer"() -> str;  $mtd:"compressed"() -> str;  $mtd:"exploded"() -> str;
+    $mtd:"ipv4_mapped"() -> Option[IpAddress];
 }
 $cls: "IpNetworkExt" {
-    $mtd:"contains"($self_ref, str address) -> bool;
-    $mtd:"netmask"($self_ref) -> IpAddress;  $mtd:"hostmask"($self_ref) -> IpAddress;  $mtd:"network_address"($self_ref) -> IpAddress;  $mtd:"broadcast_address"($self_ref) -> Option[IpAddress];
-    $mtd:"prefixlen"($self_ref) -> u8;  $mtd:"num_addresses"($self_ref) -> u128;
-    $mtd:"supernet"($self_ref, u8 prefixlen_diff <- 1u8) -> Result[IpNetwork, NetAutoError];
-    $mtd:"subnet_of"($self_ref, &IpNetwork other) -> bool;  $mtd:"supernet_of"($self_ref, &IpNetwork other) -> bool;
-    $mtd:"address_exclude"($self_ref, &IpNetwork other) -> Result[$list[IpNetwork], NetAutoError];
-    $mtd:"hosts_iter"($self_ref) -> $iter[IpAddress];                                       # /31 and /32 handled per RFC 3021; IPv6 excludes the subnet-router anycast only in hosts()
-    $mtd:"with_prefixlen"($self_ref) -> str;  $mtd:"with_netmask"($self_ref) -> str;  $mtd:"with_hostmask"($self_ref) -> str;
+    $mtd:"contains"(str address) -> bool;
+    $mtd:"netmask"() -> IpAddress;  $mtd:"hostmask"() -> IpAddress;  $mtd:"network_address"() -> IpAddress;  $mtd:"broadcast_address"() -> Option[IpAddress];
+    $mtd:"prefixlen"() -> u8;  $mtd:"num_addresses"() -> u128;
+    $mtd:"supernet"(u8 prefixlen_diff <- 1u8) -> Result[IpNetwork, NetAutoError];
+    $mtd:"subnet_of"(&IpNetwork other) -> bool;  $mtd:"supernet_of"(&IpNetwork other) -> bool;
+    $mtd:"address_exclude"(&IpNetwork other) -> Result[$list[IpNetwork], NetAutoError];
+    $mtd:"hosts_iter"() -> $iter[IpAddress];                                       # /31 and /32 handled per RFC 3021; IPv6 excludes the subnet-router anycast only in hosts()
+    $mtd:"with_prefixlen"() -> str;  $mtd:"with_netmask"() -> str;  $mtd:"with_hostmask"() -> str;
 }
 $struct: IpInterface { IpAddress ip; IpNetwork network; }
 $fn:"ip_collapse_addresses"(&$list[IpNetwork] nets) -> $list[IpNetwork];                    # merge adjacent/overlapping
@@ -720,10 +720,10 @@ Mapping of the legacy structs: `SSHException` -> `PROTOCOL_VIOLATION | KEX_NEGOT
 
 | Type / Class | Ownership & lifecycle | `$vmem` tier | Thread-safety | Complexity / notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `SSHClient` / `SSHTransport` | owns TCP socket + cipher state; sends `SSH_MSG_DISCONNECT` on `$drop` | session keys `$tier1_secure_sram`; packet buffers `$tier2_dram` | transport multiplexes channels across routines; one `SSHChannel` is `&mut self` | KEX O(1) (curve25519 ~50 us per side), stream O(len); AEAD/AES-NI/ARMv8-crypto accelerated |
+| `SSHClient` / `SSHTransport` | owns TCP socket + cipher state; sends `SSH_MSG_DISCONNECT` on `$drop` | session keys `$tier1_secure_sram`; packet buffers `$tier2_dram` | transport multiplexes channels across routines; one `SSHChannel` is mutating operations | KEX O(1) (curve25519 ~50 us per side), stream O(len); AEAD/AES-NI/ARMv8-crypto accelerated |
 | `ParamikoPKey` implementations | private scalar in `Zeroizing`; wiped on `$drop` | `$tier1_secure_sram` | `Sync` (immutable; sign is constant-time) | Ed25519 sign ~50 us, verify ~120 us (reference x86-64) |
-| `SFTPClient` | shares the transport's channel; request ids pipelined | read-ahead window `$tier2_dram` (default 64 x 32 KiB = 2 MiB) | `&mut self` per client; use several clients for parallel transfers | throughput bounded by min(window/RTT, link) |
-| `BaseConnection` / `NetworkDriver` / `ScrapliDriver` | owns one CLI/NETCONF session + candidate lock (released on `$drop`, uncommitted candidate discarded) | `$tier2_dram` | `&mut self` per device | read loop is event-driven, no polling sleeps; prompt detection O(new bytes) |
+| `SFTPClient` | shares the transport's channel; request ids pipelined | read-ahead window `$tier2_dram` (default 64 x 32 KiB = 2 MiB) | mutating operations per client; use several clients for parallel transfers | throughput bounded by min(window/RTT, link) |
+| `BaseConnection` / `NetworkDriver` / `ScrapliDriver` | owns one CLI/NETCONF session + candidate lock (released on `$drop`, uncommitted candidate discarded) | `$tier2_dram` | mutating operations per device | read loop is event-driven, no polling sleeps; prompt detection O(new bytes) |
 | `NornirRunner` | fans out one routine per host (bounded by `num_workers`) | per-host result arena | results merged into `AggregatedResult` after join; hosts never share a connection | O(hosts / workers x per-host time) |
 | `TextFsmTemplate` | immutable compiled; `parse_text` allocates only the result | - | `Sync` | O(lines x rules in state) |
 | `IpNetwork` / `IpAddress` | value types | registers | `Sync` | O(1) except `address_exclude`/`collapse` O(n log n) |

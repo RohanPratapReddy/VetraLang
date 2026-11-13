@@ -55,11 +55,11 @@ No function of this library parks an OS `$thread`. Every API is exactly one of t
 # C++ std::allocator<T>: stateless, equal-to-all-instances, backed by the engine's default allocator.
 $class: "StdAllocator"[T] {
     $fn:"new"() -> StdAllocator[T];
-    $fn:"allocate"(&mut self, u64 n) -> Result[*mut T, MemResError];      # n * size_of[T] with checked multiplication
-    $fn:"allocate_at_least"(&mut self, u64 n) -> Result[AllocationResult[T], MemResError];   # C++23: may return more than n
-    $fn:"deallocate"(&mut self, *mut T p, u64 n) -> void;                 # n MUST equal the allocate count (debug profile checks)
-    $fn:"max_size"(&self) -> u64;                                         # floor(isize::MAX / size_of[T])
-    $fn:"rebind"[U](&self) -> StdAllocator[U];
+    $fn:"allocate"(u64 n) -> Result[*mut T, MemResError];      # n * size_of[T] with checked multiplication
+    $fn:"allocate_at_least"(u64 n) -> Result[AllocationResult[T], MemResError];   # C++23: may return more than n
+    $fn:"deallocate"(*mut T p, u64 n) -> void;                 # n MUST equal the allocate count (debug profile checks)
+    $fn:"max_size"() -> u64;                                         # floor(isize::MAX / size_of[T])
+    $fn:"rebind"[U]() -> StdAllocator[U];
 }
 
 $struct: AllocationResult[T] { $field: *mut T ptr; $field: u64 count; }
@@ -110,29 +110,29 @@ $class: "UniquePtr"[T, Deleter <- DefaultDelete[T]] {
     $field: Deleter deleter;                          # empty deleters occupy no storage (EBO analogue): size_of == size_of[*mut T]
     $fn:"new"(*mut T p, Deleter d <- Deleter::default()) -> UniquePtr[T, Deleter];
     $fn:"null"() -> UniquePtr[T, Deleter];
-    $fn:"get"(&self) -> *mut T;
-    $fn:"get_deleter"(&self) -> &Deleter;
-    $fn:"release"(&mut self) -> *mut T;               # relinquishes ownership, no delete
-    $fn:"reset"(&mut self, *mut T p <- null) -> void; # deletes the old pointee after installing p
-    $fn:"swap"(&mut self, &mut UniquePtr[T, Deleter] other) -> void;
-    $fn:"is_null"(&self) -> bool;                     # contextual conversion to bool in C++
-    $fn:"as_ref"(&self) -> Option[&T];
-    $fn:"as_mut"(&mut self) -> Option[&mut T];
-    $fn:"into_unique"(self) -> Unique[T];             # bridge to $std::mem::Unique (only when Deleter is DefaultDelete)
+    $fn:"get"() -> *mut T;
+    $fn:"get_deleter"() -> &Deleter;
+    $fn:"release"() -> *mut T;               # relinquishes ownership, no delete
+    $fn:"reset"(*mut T p <- null) -> void; # deletes the old pointee after installing p
+    $fn:"swap"(&mut UniquePtr[T, Deleter] other) -> void;
+    $fn:"is_null"() -> bool;                     # contextual conversion to bool in C++
+    $fn:"as_ref"() -> Option[&T];
+    $fn:"as_mut"() -> Option[&mut T];
+    $fn:"into_unique"() -> Unique[T];             # bridge to $std::mem::Unique (only when Deleter is DefaultDelete)
 }
 
 # C++ unique_ptr<T[]>: array form, tracks length (C++ does not), bounds-checked indexing
 $class: "UniquePtrArray"[T] {
     $field: *mut T ptr;
     $field: u64 len;
-    $fn:"get"(&self) -> *mut T;
-    $fn:"len"(&self) -> u64;
-    $fn:"index"(&self, u64 i) -> Result[&T, MemResError];            # ERR_MEMRES_OUT_OF_RANGE
-    $fn:"index_mut"(&mut self, u64 i) -> Result[&mut T, MemResError];
-    $fn:"as_slice"(&self) -> &[T];
-    $fn:"as_mut_slice"(&mut self) -> &mut [T];
-    $fn:"release"(&mut self) -> (*mut T, u64);
-    $fn:"reset"(&mut self) -> void;
+    $fn:"get"() -> *mut T;
+    $fn:"len"() -> u64;
+    $fn:"index"(u64 i) -> Result[&T, MemResError];            # ERR_MEMRES_OUT_OF_RANGE
+    $fn:"index_mut"(u64 i) -> Result[&mut T, MemResError];
+    $fn:"as_slice"() -> &[T];
+    $fn:"as_mut_slice"() -> &mut [T];
+    $fn:"release"() -> (*mut T, u64);
+    $fn:"reset"() -> void;
 }
 ```
 
@@ -150,31 +150,31 @@ $class: "SharedPtr"[T] {
     $fn:"from_raw"(*mut T p) -> Result[SharedPtr[T], MemResError];                          # allocates a control block
     $fn:"from_raw_with"[D](*mut T p, D deleter) -> Result[SharedPtr[T], MemResError];       # D runs when strong hits 0
     $fn:"aliasing"[U](&SharedPtr[U] owner, *mut T stored) -> SharedPtr[T];                  # shares owner's control block
-    $fn:"clone"(&self) -> SharedPtr[T];                                                     # strong += 1 (Relaxed)
-    $fn:"get"(&self) -> *mut T;
-    $fn:"use_count"(&self) -> u64;                                                          # observational only, never a synchronisation tool
-    $fn:"unique"(&self) -> bool;                                                            # C++ removed in C++20; kept as use_count == 1 sugar
-    $fn:"reset"(&mut self) -> void;
-    $fn:"swap"(&mut self, &mut SharedPtr[T] other) -> void;
-    $fn:"owner_before"[U](&self, &SharedPtr[U] other) -> bool;                              # ownership-based strict weak order
-    $fn:"owner_hash"(&self) -> u64;
-    $fn:"owner_equal"[U](&self, &SharedPtr[U] other) -> bool;
-    $fn:"downgrade"(&self) -> WeakPtr[T];
-    $fn:"into_shared"(self) -> Shared[T];                                                   # bridge to $std::mem::Shared (same control-block layout)
+    $fn:"clone"() -> SharedPtr[T];                                                     # strong += 1 (Relaxed)
+    $fn:"get"() -> *mut T;
+    $fn:"use_count"() -> u64;                                                          # observational only, never a synchronisation tool
+    $fn:"unique"() -> bool;                                                            # C++ removed in C++20; kept as use_count == 1 sugar
+    $fn:"reset"() -> void;
+    $fn:"swap"(&mut SharedPtr[T] other) -> void;
+    $fn:"owner_before"[U](&SharedPtr[U] other) -> bool;                              # ownership-based strict weak order
+    $fn:"owner_hash"() -> u64;
+    $fn:"owner_equal"[U](&SharedPtr[U] other) -> bool;
+    $fn:"downgrade"() -> WeakPtr[T];
+    $fn:"into_shared"() -> Shared[T];                                                   # bridge to $std::mem::Shared (same control-block layout)
 }
 
 $class: "WeakPtr"[T] {
     $fn:"new"() -> WeakPtr[T];
-    $fn:"expired"(&self) -> bool;
-    $fn:"lock"(&self) -> Option[SharedPtr[T]];       # CAS loop on strong; never resurrects a dropped value (C++ returns an empty shared_ptr)
-    $fn:"use_count"(&self) -> u64;
-    $fn:"reset"(&mut self) -> void;
-    $fn:"owner_before"[U](&self, &WeakPtr[U] other) -> bool;
+    $fn:"expired"() -> bool;
+    $fn:"lock"() -> Option[SharedPtr[T]];       # CAS loop on strong; never resurrects a dropped value (C++ returns an empty shared_ptr)
+    $fn:"use_count"() -> u64;
+    $fn:"reset"() -> void;
+    $fn:"owner_before"[U](&WeakPtr[U] other) -> bool;
 }
 
 $class: "EnableSharedFromThis"[T] {
-    $fn:"shared_from_this"(&self) -> Result[SharedPtr[T], MemResError];    # ERR_MEMRES_NOT_SHARED_OWNED before a SharedPtr owns self
-    $fn:"weak_from_this"(&self) -> WeakPtr[T];
+    $fn:"shared_from_this"() -> Result[SharedPtr[T], MemResError];    # ERR_MEMRES_NOT_SHARED_OWNED before a SharedPtr owns $cslf
+    $fn:"weak_from_this"() -> WeakPtr[T];
 }
 
 $struct: OwnerLess {}                                    # comparator: orders SharedPtr/WeakPtr by owner, so mixed maps work
@@ -192,22 +192,22 @@ $struct: OwnerLess {}                                    # comparator: orders Sh
 $class: "AtomicSharedPtr"[T] {
     $field: $atomic[u128] tagged_slot;            # {ptr, 16-bit ABA tag, spin-free split refcount}; falls back to a sharded lock table when no 128-bit CAS
     $fn:"new"(SharedPtr[T] initial <- SharedPtr[T]::null()) -> AtomicSharedPtr[T];
-    $fn:"load"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> SharedPtr[T];
-    $fn:"store"(&self, SharedPtr[T] desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"exchange"(&self, SharedPtr[T] desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> SharedPtr[T];
-    $fn:"compare_exchange_strong"(&self, &mut SharedPtr[T] expected, SharedPtr[T] desired) -> bool;   # compares owner AND stored pointer
-    $fn:"compare_exchange_weak"(&self, &mut SharedPtr[T] expected, SharedPtr[T] desired) -> bool;
-    $fn:"wait"(&self, SharedPtr[T] old, MemoryOrder ord <- MemoryOrder::SeqCst) -> $handle[$void];     # ASYNC: parks the routine while value == old
-    $fn:"notify_one"(&self) -> void;
-    $fn:"notify_all"(&self) -> void;
-    $fn:"is_lock_free"(&self) -> bool;
+    $fn:"load"(MemoryOrder ord <- MemoryOrder::SeqCst) -> SharedPtr[T];
+    $fn:"store"(SharedPtr[T] desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"exchange"(SharedPtr[T] desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> SharedPtr[T];
+    $fn:"compare_exchange_strong"(&mut SharedPtr[T] expected, SharedPtr[T] desired) -> bool;   # compares owner AND stored pointer
+    $fn:"compare_exchange_weak"(&mut SharedPtr[T] expected, SharedPtr[T] desired) -> bool;
+    $fn:"wait"(SharedPtr[T] old, MemoryOrder ord <- MemoryOrder::SeqCst) -> $handle[$void];     # ASYNC: parks the routine while value == old
+    $fn:"notify_one"() -> void;
+    $fn:"notify_all"() -> void;
+    $fn:"is_lock_free"() -> bool;
 }
 
-$class: "AtomicWeakPtr"[T] { $fn:"load"(&self) -> WeakPtr[T]; $fn:"store"(&self, WeakPtr[T] w) -> void; $fn:"exchange"(&self, WeakPtr[T] w) -> WeakPtr[T]; }
+$class: "AtomicWeakPtr"[T] { $fn:"load"() -> WeakPtr[T]; $fn:"store"(WeakPtr[T] w) -> void; $fn:"exchange"(WeakPtr[T] w) -> WeakPtr[T]; }
 
 # C++23 out_ptr / inout_ptr: adapters that let C-style `T**` out-parameters feed smart pointers safely
-$class: "OutPtr"[SP, P]   { $fn:"new"(&mut SP sp) -> OutPtr[SP, P];   $fn:"as_out"(&mut self) -> *mut *mut P; }   # $drop resets sp with the written pointer
-$class: "InOutPtr"[SP, P] { $fn:"new"(&mut SP sp) -> InOutPtr[SP, P]; $fn:"as_inout"(&mut self) -> *mut *mut P; } # releases sp first, then resets with the result
+$class: "OutPtr"[SP, P]   { $fn:"new"(&mut SP sp) -> OutPtr[SP, P];   $fn:"as_out"() -> *mut *mut P; }   # $drop resets sp with the written pointer
+$class: "InOutPtr"[SP, P] { $fn:"new"(&mut SP sp) -> InOutPtr[SP, P]; $fn:"as_inout"() -> *mut *mut P; } # releases sp first, then resets with the result
 ```
 
 `AtomicSharedPtr.load` is the copy-on-read lock-free read side used for RCU-style configuration swaps; `store`/`exchange` publish with `Release` or stronger. Equivalent patterns elsewhere: Rust `arc-swap`, Java `AtomicReference[T]` over GC objects, C++20 `std::atomic<std::shared_ptr<T>>`.
@@ -307,31 +307,31 @@ $struct: PoolOptions {
 
 $trait: MemoryResource {
     # Public non-virtual interface (NVI) forwards to the do_* hooks after checking alignment/size invariants
-    $fn:"allocate"(&mut self, u64 bytes, u64 alignment <- 8) -> Result[*mut void, MemResError];
-    $fn:"deallocate"(&mut self, *mut void p, u64 bytes, u64 alignment <- 8) -> void;
-    $fn:"is_equal"(&self, &dyn MemoryResource other) -> bool;
-    $fn:"do_allocate"(&mut self, u64 bytes, u64 alignment) -> Result[*mut void, MemResError];
-    $fn:"do_deallocate"(&mut self, *mut void p, u64 bytes, u64 alignment) -> void;
-    $fn:"do_is_equal"(&self, &dyn MemoryResource other) -> bool;
-    $fn:"tier"(&self) -> VmemTier;                      # tier of the memory this resource hands out
-    $fn:"stats"(&self) -> Option[AllocStats];             # Some for resources that track; None otherwise
+    $fn:"allocate"(u64 bytes, u64 alignment <- 8) -> Result[*mut void, MemResError];
+    $fn:"deallocate"(*mut void p, u64 bytes, u64 alignment <- 8) -> void;
+    $fn:"is_equal"(&dyn MemoryResource other) -> bool;
+    $fn:"do_allocate"(u64 bytes, u64 alignment) -> Result[*mut void, MemResError];
+    $fn:"do_deallocate"(*mut void p, u64 bytes, u64 alignment) -> void;
+    $fn:"do_is_equal"(&dyn MemoryResource other) -> bool;
+    $fn:"tier"() -> VmemTier;                      # tier of the memory this resource hands out
+    $fn:"stats"() -> Option[AllocStats];             # Some for resources that track; None otherwise
 }
 
 $class: "PolymorphicAllocator"['r, T <- u8] {
     $field: &'r mut dyn MemoryResource upstream_res;
     $fn:"new"(&'r mut dyn MemoryResource r) -> PolymorphicAllocator['r, T];
     $fn:"with_default"() -> PolymorphicAllocator['static, T];                 # uses get_default_resource()
-    $fn:"allocate"(&mut self, u64 n) -> Result[*mut T, MemResError];
-    $fn:"deallocate"(&mut self, *mut T p, u64 n) -> void;
-    $fn:"allocate_bytes"(&mut self, u64 nbytes, u64 align <- 8) -> Result[*mut void, MemResError];
-    $fn:"deallocate_bytes"(&mut self, *mut void p, u64 nbytes, u64 align <- 8) -> void;
-    $fn:"allocate_object"[U](&mut self, u64 n <- 1) -> Result[*mut U, MemResError];
-    $fn:"deallocate_object"[U](&mut self, *mut U p, u64 n <- 1) -> void;
-    $fn:"new_object"[U](&mut self, *args) -> Result[*mut U, MemResError];     # allocate_object + construct (uses-allocator, Section 5.2)
-    $fn:"delete_object"[U](&mut self, *mut U p) -> void;                      # destroy + deallocate_object
-    $fn:"construct"[U](&mut self, *mut U p, *args) -> void;
-    $fn:"resource"(&self) -> &dyn MemoryResource;
-    $fn:"select_on_container_copy_construction"(&self) -> PolymorphicAllocator['static, T];   # returns with_default(): never inherits a scoped resource
+    $fn:"allocate"(u64 n) -> Result[*mut T, MemResError];
+    $fn:"deallocate"(*mut T p, u64 n) -> void;
+    $fn:"allocate_bytes"(u64 nbytes, u64 align <- 8) -> Result[*mut void, MemResError];
+    $fn:"deallocate_bytes"(*mut void p, u64 nbytes, u64 align <- 8) -> void;
+    $fn:"allocate_object"[U](u64 n <- 1) -> Result[*mut U, MemResError];
+    $fn:"deallocate_object"[U](*mut U p, u64 n <- 1) -> void;
+    $fn:"new_object"[U](*args) -> Result[*mut U, MemResError];     # allocate_object + construct (uses-allocator, Section 5.2)
+    $fn:"delete_object"[U](*mut U p) -> void;                      # destroy + deallocate_object
+    $fn:"construct"[U](*mut U p, *args) -> void;
+    $fn:"resource"() -> &dyn MemoryResource;
+    $fn:"select_on_container_copy_construction"() -> PolymorphicAllocator['static, T];   # returns with_default(): never inherits a scoped resource
 }
 
 $fn:"new_delete_resource"() -> &'static mut dyn MemoryResource;     # process-wide singleton over the engine default allocator; thread-safe
@@ -356,10 +356,10 @@ $class: "MonotonicBufferResource" {
 
     $fn:"new"(*mut void initial_buf, u64 buf_size, *mut dyn MemoryResource up <- get_default_resource()) -> MonotonicBufferResource;
     $fn:"with_initial_size"(u64 initial_size, *mut dyn MemoryResource up <- get_default_resource()) -> MonotonicBufferResource;
-    $fn:"release"(&mut self) -> void;         # O(#chunks): returns all upstream chunks, resets to the initial buffer
-    $fn:"upstream_resource"(&self) -> *mut dyn MemoryResource;
-    $fn:"bytes_used"(&self) -> u64;
-    $fn:"chunk_count"(&self) -> u64;
+    $fn:"release"() -> void;         # O(#chunks): returns all upstream chunks, resets to the initial buffer
+    $fn:"upstream_resource"() -> *mut dyn MemoryResource;
+    $fn:"bytes_used"() -> u64;
+    $fn:"chunk_count"() -> u64;
 }
 ```
 
@@ -375,20 +375,20 @@ $class: "UnsynchronizedPoolResource" {
     $field: PoolOptions opts;
     $field: *mut dyn MemoryResource upstream;
     $fn:"new"(PoolOptions options <- PoolOptions::default(), *mut dyn MemoryResource up <- get_default_resource()) -> UnsynchronizedPoolResource;
-    $fn:"release"(&mut self) -> void;
-    $fn:"options"(&self) -> PoolOptions;      # the effective (clamped, rounded) options
-    $fn:"upstream_resource"(&self) -> *mut dyn MemoryResource;
-    $fn:"pool_count"(&self) -> u64;           # number of size classes
-    $fn:"reserve_async"(&mut self, u64 bytes_per_class) -> $handle[Result[$void, MemResError]];   # ASYNC pre-population of every class
+    $fn:"release"() -> void;
+    $fn:"options"() -> PoolOptions;      # the effective (clamped, rounded) options
+    $fn:"upstream_resource"() -> *mut dyn MemoryResource;
+    $fn:"pool_count"() -> u64;           # number of size classes
+    $fn:"reserve_async"(u64 bytes_per_class) -> $handle[Result[$void, MemResError]];   # ASYNC pre-population of every class
 }
 
 $class: "SynchronizedPoolResource" {
     $field: PoolOptions opts;
     $field: *mut dyn MemoryResource upstream;
     $fn:"new"(PoolOptions options <- PoolOptions::default(), *mut dyn MemoryResource up <- get_default_resource()) -> SynchronizedPoolResource;
-    $fn:"release"(&mut self) -> void;
-    $fn:"options"(&self) -> PoolOptions;
-    $fn:"upstream_resource"(&self) -> *mut dyn MemoryResource;
+    $fn:"release"() -> void;
+    $fn:"options"() -> PoolOptions;
+    $fn:"upstream_resource"() -> *mut dyn MemoryResource;
 }
 ```
 
@@ -411,23 +411,23 @@ $class: "TierResource" {
     $field: VmemTier tier;
     $field: TierPolicy policy;                                   # numa_local, huge_pages, zero_on_free (std-mem-library.md Section 2)
     $fn:"new"(VmemTier tier, TierPolicy policy <- TierPolicy::default_for(tier)) -> Result[TierResource, MemResError];   # ERR_MEMRES_TIER_UNAVAILABLE if absent
-    $fn:"allocate_async"(&mut self, u64 bytes, u64 alignment <- 64) -> $handle[Result[*mut void, MemResError]];          # ASYNC: page population, HMM first touch
+    $fn:"allocate_async"(u64 bytes, u64 alignment <- 64) -> $handle[Result[*mut void, MemResError]];          # ASYNC: page population, HMM first touch
 }   # implements MemoryResource; allocate() is the fast path from the tier's slab and returns ERR_MEMRES_WOULD_BLOCK when it would have to map pages
 
 $class: "AllocatorResource"[A: Allocator] {                      # adapter: any $std::mem Allocator -> MemoryResource
     $fn:"new"(A alloc) -> AllocatorResource[A];
-    $fn:"into_inner"(self) -> A;
+    $fn:"into_inner"() -> A;
 }
 
 $class: "StatsResource" {                                       # decorator: counts allocations; delegates to upstream
     $fn:"new"(*mut dyn MemoryResource up) -> StatsResource;
-    $fn:"snapshot"(&self) -> AllocStats;
-    $fn:"reset_counters"(&mut self) -> void;
+    $fn:"snapshot"() -> AllocStats;
+    $fn:"reset_counters"() -> void;
 }
 
 $class: "GuardResource" {                                       # decorator (debug profile): canaries, size/alignment-at-free checks, optional zero_on_free
     $fn:"new"(*mut dyn MemoryResource up, bool zero_on_free <- false) -> GuardResource;
-    $fn:"verify_all"(&self) -> Result[$void, MemResError];      # ERR_MEMRES_HEAP_CORRUPTION
+    $fn:"verify_all"() -> Result[$void, MemResError];      # ERR_MEMRES_HEAP_CORRUPTION
 }
 
 $class: "SynchronizedResource" {                                # decorator: serialises any resource behind a ticket lock (no OS park; spin-then-yield)
@@ -457,13 +457,13 @@ $class: "ScopedAllocatorAdaptor"[OuterAlloc, InnerAllocs...] {
     $field: OuterAlloc outer;
     $field: TypeList[InnerAllocs...] inner_types;                  # zero-size marker; inner allocator values are stored in order
     $fn:"new"(OuterAlloc outer, InnerAllocs... inner) -> ScopedAllocatorAdaptor[OuterAlloc, InnerAllocs...];
-    $fn:"outer_allocator"(&self) -> &OuterAlloc;
-    $fn:"inner_allocator"(&self) -> &ScopedAllocatorAdaptor[InnerAllocs...];   # peels one level; the last level repeats itself
-    $fn:"allocate"(&mut self, u64 n) -> Result[*mut u8, MemResError];          # forwards to outer
-    $fn:"deallocate"(&mut self, *mut u8 p, u64 n) -> void;
-    $fn:"construct"[T](&mut self, *mut T p, *args) -> void;        # uses-allocator construction with inner_allocator()
-    $fn:"destroy"[T](&mut self, *mut T p) -> void;
-    $fn:"rebind"[U](&self) -> ScopedAllocatorAdaptor[OuterAlloc, InnerAllocs...];
+    $fn:"outer_allocator"() -> &OuterAlloc;
+    $fn:"inner_allocator"() -> &ScopedAllocatorAdaptor[InnerAllocs...];   # peels one level; the last level repeats itself
+    $fn:"allocate"(u64 n) -> Result[*mut u8, MemResError];          # forwards to outer
+    $fn:"deallocate"(*mut u8 p, u64 n) -> void;
+    $fn:"construct"[T](*mut T p, *args) -> void;        # uses-allocator construction with inner_allocator()
+    $fn:"destroy"[T](*mut T p) -> void;
+    $fn:"rebind"[U]() -> ScopedAllocatorAdaptor[OuterAlloc, InnerAllocs...];
 }
 ```
 
@@ -673,7 +673,7 @@ $enum: MemResError : u16 {
     ERR_MEMRES_BAD_ARRAY_NEW_LENGTH      = 14481,   # element count * size_of[T] overflows u64
     ERR_MEMRES_RESOURCE_MISMATCH_DEALLOC = 14482,   # deallocate on a resource where is_equal == false
     ERR_MEMRES_ALIGNMENT_NOT_POW2        = 14483,   # AlignVal / assume_aligned[N] / allocate alignment is 0 or not a power of two
-    ERR_MEMRES_NOT_SHARED_OWNED          = 14484,   # shared_from_this before a SharedPtr owns self
+    ERR_MEMRES_NOT_SHARED_OWNED          = 14484,   # shared_from_this before a SharedPtr owns $cslf
     ERR_MEMRES_DANGLING_UPSTREAM         = 14485,   # pool or monotonic resource outlived its upstream
     ERR_MEMRES_SIZE_OVERFLOW             = 14486,   # byte count exceeds isize::MAX
     ERR_MEMRES_OUT_OF_RANGE              = 14487,   # UniquePtrArray / SharedPtr array index out of range
@@ -694,7 +694,7 @@ $enum: MemResError : u16 {
 | `ERR_PMR_002` | `ERR_MEMRES_BAD_ARRAY_NEW_LENGTH` | Requested element count * `size_of[T]` overflows `u64` |
 | `ERR_PMR_003` | `ERR_MEMRES_RESOURCE_MISMATCH_DEALLOC` | Pointer deallocated on a `MemoryResource` where `is_equal == false` |
 | `ERR_PMR_004` | `ERR_MEMRES_ALIGNMENT_NOT_POW2` | `AlignVal` or `assume_aligned[N]` has `N == 0` or non-power-of-two |
-| `ERR_PMR_005` | `ERR_MEMRES_NOT_SHARED_OWNED` | `EnableSharedFromThis.shared_from_this()` called before `SharedPtr` owns `self` |
+| `ERR_PMR_005` | `ERR_MEMRES_NOT_SHARED_OWNED` | `EnableSharedFromThis.shared_from_this()` called before `SharedPtr` owns `$cslf` |
 | `ERR_PMR_006` | `ERR_MEMRES_DANGLING_UPSTREAM` | Pool or monotonic resource outlived its `upstream` `MemoryResource` (debug profile; statically rejected where regions prove it) |
 | (new) | `ERR_MEMRES_SIZE_OVERFLOW` ... `ERR_MEMRES_NO_ALLOCATOR_CTOR` | see the enum comments above |
 

@@ -190,30 +190,30 @@ $struct: Timestamp {
     $fn:"now"(Option[str] tz) -> Timestamp;
     $fn:"utcnow"() -> Timestamp;
     $fn:"from_wallclock_be"(uint64 raw_be, Option[TimeUnit] unit, uint32 sub_ms_ns) -> Result[Timestamp, DataFrameError];
-    $fn:"to_wallclock_be"(&self) -> uint64;
+    $fn:"to_wallclock_be"() -> uint64;
     $fn:"parse"(str iso_or_fmt, Option[str] format, Option[str] tz) -> Result[Timestamp, DataFrameError];
     $fn:"from_ymd_hms"(uint16 y, uint8 m, uint8 d, uint8 hh, uint8 mm, uint8 ss, int64 ns, Option[str] tz) -> Timestamp;
-    $fn:"tz_localize"(&self, Option[str] tz, str ambiguous, str nonexistent) -> Result[Timestamp, DataFrameError];
-    $fn:"tz_convert"(&self, Option[str] tz) -> Result[Timestamp, DataFrameError];
-    $fn:"tz_scope"(&self) -> TzScope;
-    $fn:"tz_iana"(&self) -> uint16;
-    $fn:"is_dst"(&self) -> bool;
-    $fn:"is_leap_second"(&self) -> bool;
-    $fn:"is_leap_year"(&self) -> bool;
-    $fn:"is_time_slew"(&self) -> bool;
-    $fn:"am_pm"(&self) -> uint8;         # 0 = AM, 1 = PM
-    $fn:"millisecond"(&self) -> uint16;  # 0..999 (10-bit ms field)
-    $fn:"normalize"(&self) -> Timestamp;
-    $fn:"round"(&self, str freq) -> Timestamp;
-    $fn:"floor"(&self, str freq) -> Timestamp;
-    $fn:"ceil"(&self, str freq) -> Timestamp;
-    $fn:"to_period"(&self, str freq) -> Period;
-    $fn:"to_julian_date"(&self) -> float64;
-    $fn:"day_name"(&self) -> str;
-    $fn:"month_name"(&self) -> str;
-    $fn:"strftime"(&self, str fmt) -> String;
-    $fn:"isocalendar"(&self) -> (int32, uint8, uint8);
-    $fn:"as_unit"(&self, TimeUnit new_unit) -> Timestamp;
+    $fn:"tz_localize"(Option[str] tz, str ambiguous, str nonexistent) -> Result[Timestamp, DataFrameError];
+    $fn:"tz_convert"(Option[str] tz) -> Result[Timestamp, DataFrameError];
+    $fn:"tz_scope"() -> TzScope;
+    $fn:"tz_iana"() -> uint16;
+    $fn:"is_dst"() -> bool;
+    $fn:"is_leap_second"() -> bool;
+    $fn:"is_leap_year"() -> bool;
+    $fn:"is_time_slew"() -> bool;
+    $fn:"am_pm"() -> uint8;         # 0 = AM, 1 = PM
+    $fn:"millisecond"() -> uint16;  # 0..999 (10-bit ms field)
+    $fn:"normalize"() -> Timestamp;
+    $fn:"round"(str freq) -> Timestamp;
+    $fn:"floor"(str freq) -> Timestamp;
+    $fn:"ceil"(str freq) -> Timestamp;
+    $fn:"to_period"(str freq) -> Period;
+    $fn:"to_julian_date"() -> float64;
+    $fn:"day_name"() -> str;
+    $fn:"month_name"() -> str;
+    $fn:"strftime"(str fmt) -> String;
+    $fn:"isocalendar"() -> (int32, uint8, uint8);
+    $fn:"as_unit"(TimeUnit new_unit) -> Timestamp;
 }
 
 $struct: Timedelta {
@@ -222,13 +222,13 @@ $struct: Timedelta {
 
     $fn:"from_components"(int64 days, int64 hours, int64 minutes, int64 seconds, int64 millis, int64 micros, int64 nanos) -> Timedelta;
     $fn:"parse"(str text) -> Result[Timedelta, DataFrameError];
-    $fn:"total_seconds"(&self) -> float64;
-    $fn:"components"(&self) -> (int64, int64, int64, int64, int64, int64, int64);
-    $fn:"round"(&self, str freq) -> Timedelta;
-    $fn:"floor"(&self, str freq) -> Timedelta;
-    $fn:"ceil"(&self, str freq) -> Timedelta;
-    $fn:"isoformat"(&self) -> String;
-    $fn:"as_unit"(&self, TimeUnit new_unit) -> Timedelta;
+    $fn:"total_seconds"() -> float64;
+    $fn:"components"() -> (int64, int64, int64, int64, int64, int64, int64);
+    $fn:"round"(str freq) -> Timedelta;
+    $fn:"floor"(str freq) -> Timedelta;
+    $fn:"ceil"(str freq) -> Timedelta;
+    $fn:"isoformat"() -> String;
+    $fn:"as_unit"(TimeUnit new_unit) -> Timedelta;
 }
 
 $struct: Period {
@@ -237,11 +237,11 @@ $struct: Period {
 
     $fn:"now"(str freq) -> Period;
     $fn:"parse"(str text, str freq) -> Result[Period, DataFrameError];
-    $fn:"asfreq"(&self, str freq, str how) -> Period;
-    $fn:"to_timestamp"(&self, Option[str] freq, str how) -> Timestamp;
-    $fn:"start_time"(&self) -> Timestamp;
-    $fn:"end_time"(&self) -> Timestamp;
-    $fn:"strftime"(&self, str fmt) -> String;
+    $fn:"asfreq"(str freq, str how) -> Period;
+    $fn:"to_timestamp"(Option[str] freq, str how) -> Timestamp;
+    $fn:"start_time"() -> Timestamp;
+    $fn:"end_time"() -> Timestamp;
+    $fn:"strftime"(str fmt) -> String;
 }
 
 $struct: Interval[T] {
@@ -249,11 +249,11 @@ $struct: Interval[T] {
     $field: T right;
     $field: ClosedSide closed;
 
-    $fn:"contains"(&self, T point) -> bool;
-    $fn:"overlaps"(&self, const &Interval[T] other) -> bool;
-    $fn:"mid"(&self) -> float64;
-    $fn:"length"(&self) -> T;
-    $fn:"is_empty"(&self) -> bool;
+    $fn:"contains"(T point) -> bool;
+    $fn:"overlaps"(const &Interval[T] other) -> bool;
+    $fn:"mid"() -> float64;
+    $fn:"length"() -> T;
+    $fn:"is_empty"() -> bool;
 }
 
 $cls: ($name <- "Categorical") {
@@ -274,23 +274,23 @@ $cls: ($name <- "Categorical") {
 
 # Custom Extension Type & Array Traits
 $trait: ExtensionDtype {
-    $fn:"type_name"(&self) -> str;
-    $fn:"na_value"(&self) -> ScalarValue;
-    $fn:"construct_array_type"(&self) -> str;
+    $fn:"type_name"() -> str;
+    $fn:"na_value"() -> ScalarValue;
+    $fn:"construct_array_type"() -> str;
     $fn:"construct_from_string"(str s) -> Result[Self, DataFrameError];
 }
 
 $trait: ExtensionArray {
-    $fn:"dtype"(&self) -> &dyn ExtensionDtype;
-    $fn:"len"(&self) -> usize;
-    $fn:"isna"(&self) -> Arr[bool];
-    $fn:"take"(&self, const &[int64] indices, bool allow_fill, ScalarValue fill_value) -> Self;
-    $fn:"copy"(&self) -> Self;
+    $fn:"dtype"() -> &dyn ExtensionDtype;
+    $fn:"len"() -> usize;
+    $fn:"isna"() -> Arr[bool];
+    $fn:"take"(const &[int64] indices, bool allow_fill, ScalarValue fill_value) -> Self;
+    $fn:"copy"() -> Self;
     $fn:"concat_same_type"(const &[&Self] to_concat) -> Self;
-    $fn:"fillna"(&self, ScalarValue value) -> Self;
-    $fn:"dropna"(&self) -> Self;
-    $fn:"unique"(&self) -> Self;
-    $fn:"factorize"(&self, bool use_na_sentinel) -> (Arr[int64], Self);
+    $fn:"fillna"(ScalarValue value) -> Self;
+    $fn:"dropna"() -> Self;
+    $fn:"unique"() -> Self;
+    $fn:"factorize"(bool use_na_sentinel) -> (Arr[int64], Self);
 }
 ```
 
@@ -392,28 +392,28 @@ $struct: WallClockStamp64 {
     $static $method: "from_epoch_ms"(int64 epoch_ms, Option[str] tz, bool time_slew) -> Result[WallClockStamp64, DataFrameError];
     $static $method: "nat"() -> WallClockStamp64;  # Returns NAT_WALLCLOCK_BE (0xFFFF_FFFF_FFFF_FFFF)
 
-    $method: "to_u64_be"(&self) -> uint64;
-    $method: "to_be_bytes"(&self) -> [8]uint8;
-    $method: "to_epoch_ms"(&self) -> Result[int64, DataFrameError];
-    $method: "is_nat"(&self) -> bool;
-    $method: "validate"(&self) -> Result[void, DataFrameError];
+    $method: "to_u64_be"() -> uint64;
+    $method: "to_be_bytes"() -> [8]uint8;
+    $method: "to_epoch_ms"() -> Result[int64, DataFrameError];
+    $method: "is_nat"() -> bool;
+    $method: "validate"() -> Result[void, DataFrameError];
 
     # Individual Bit-Field Extractors (Big-Endian bit positions 63..0)
-    $method: "dst"(&self) -> bool;               # bit 63
-    $method: "leap_second"(&self) -> bool;       # bit 62
-    $method: "leap_year_check"(&self) -> bool;   # bit 61
-    $method: "time_slew"(&self) -> bool;         # bit 60
-    $method: "am_pm"(&self) -> uint8;            # bit 59 (0=AM, 1=PM)
-    $method: "tz_scope"(&self) -> TzScope;       # bit 58 (0=GLOBAL, 1=LOCAL)
-    $method: "tz_iana"(&self) -> uint16;         # bits 57..49 (0..511)
-    $method: "year"(&self) -> uint16;            # bits 48..35 (0..16383)
-    $method: "month"(&self) -> uint8;            # bits 34..31 (1..12)
-    $method: "day"(&self) -> uint8;              # bits 30..26 (1..31)
-    $method: "hour24"(&self) -> uint8;           # (am_pm * 12) + hh_bits -> 0..23
-    $method: "hour12"(&self) -> uint8;           # 1..12 UI representation
-    $method: "minute"(&self) -> uint8;           # bits 21..16 (0..59)
-    $method: "second"(&self) -> uint8;           # bits 15..10 (0..59 / 60 leap)
-    $method: "millisecond"(&self) -> uint16;     # bits 9..0 (0..999)
+    $method: "dst"() -> bool;               # bit 63
+    $method: "leap_second"() -> bool;       # bit 62
+    $method: "leap_year_check"() -> bool;   # bit 61
+    $method: "time_slew"() -> bool;         # bit 60
+    $method: "am_pm"() -> uint8;            # bit 59 (0=AM, 1=PM)
+    $method: "tz_scope"() -> TzScope;       # bit 58 (0=GLOBAL, 1=LOCAL)
+    $method: "tz_iana"() -> uint16;         # bits 57..49 (0..511)
+    $method: "year"() -> uint16;            # bits 48..35 (0..16383)
+    $method: "month"() -> uint8;            # bits 34..31 (1..12)
+    $method: "day"() -> uint8;              # bits 30..26 (1..31)
+    $method: "hour24"() -> uint8;           # (am_pm * 12) + hh_bits -> 0..23
+    $method: "hour12"() -> uint8;           # 1..12 UI representation
+    $method: "minute"() -> uint8;           # bits 21..16 (0..59)
+    $method: "second"() -> uint8;           # bits 15..10 (0..59 / 60 leap)
+    $method: "millisecond"() -> uint16;     # bits 9..0 (0..999)
 }
 ```
 
@@ -777,7 +777,7 @@ $cls: ($name <- "Series") {
     $method: "explode"(bool ignore_index) -> Series;
     $method: "searchsorted"(ScalarValue value, str side) -> int64;
     $method: "compare"(const &Series other, bool align_axis, bool keep_shape, bool keep_equal) -> DataFrame;
-    $method: "update"(mut &self, const &Series other) -> void;
+    $method: "update"(const &Series other) -> void;
     $method: "repeat"(usize repeats) -> Series;
     $method: "squeeze"() -> ScalarOrSeries;
     $method: "asof"(const &Index where_idx, Option[str] subset) -> SeriesOrScalar;
@@ -853,8 +853,8 @@ $cls: ($name <- "DataFrame") {
     # Indexing, Iteration & Expression Engine
     $method: "head"(int64 n) -> DataFrame;
     $method: "tail"(int64 n) -> DataFrame;
-    $method: "insert"(mut &self, usize loc, str column, const &SeriesOrVec value, bool allow_duplicates) -> Result[void, DataFrameError];
-    $method: "isetitem"(mut &self, usize loc, const &SeriesOrVec value) -> void;
+    $method: "insert"(usize loc, str column, const &SeriesOrVec value, bool allow_duplicates) -> Result[void, DataFrameError];
+    $method: "isetitem"(usize loc, const &SeriesOrVec value) -> void;
     $method: "keys"() -> Index;
     $method: "items"() -> Vec[(ScalarValue, Series)];
     $method: "iterrows"() -> Vec[(ScalarValue, Series)];
@@ -983,7 +983,7 @@ $cls: ($name <- "DataFrame") {
     $method: "compare"(const &DataFrame other, uint8 align_axis, bool keep_shape, bool keep_equal, (str, str) result_names) -> DataFrame;
     $method: "join"(const &DataFrame other, Option[str] on, JoinHow how, str lsuffix, str rsuffix, bool sort, Option[str] validate) -> DataFrame;
     $method: "merge"(const &DataFrame right, JoinHow how, Option[const &[str]] on, Option[const &[str]] left_on, Option[const &[str]] right_on, bool left_index, bool right_index, bool sort, (str, str) suffixes, Option[str] indicator, Option[str] validate) -> DataFrame;
-    $method: "update"(mut &self, const &DataFrame other, bool overwrite, Option[const &DataFrame] filter_func, str errors) -> void;
+    $method: "update"(const &DataFrame other, bool overwrite, Option[const &DataFrame] filter_func, str errors) -> void;
     $method: "asfreq"(str freq, FillMethod method, Option[ScalarValue] fill_value) -> DataFrame;
     $method: "asof"(const &Index where_idx, Option[const &[str]] subset) -> DataFrame;
     $method: "shift"(int64 periods, Option[str] freq, uint8 axis, Option[ScalarValue] fill_value) -> DataFrame;
@@ -1036,22 +1036,22 @@ $struct: IndexSlice {
 
 $cls: ($name <- "LocIndexer") {
     $method: "get"(const &RowSelector rows, Option[const &ColSelector] cols) -> Result[ScalarOrSeriesOrFrame, DataFrameError];
-    $method: "set"(mut &self, const &RowSelector rows, Option[const &ColSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
+    $method: "set"(const &RowSelector rows, Option[const &ColSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "IlocIndexer") {
     $method: "get"(const &PosSelector rows, Option[const &PosSelector] cols) -> Result[ScalarOrSeriesOrFrame, DataFrameError];
-    $method: "set"(mut &self, const &PosSelector rows, Option[const &PosSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
+    $method: "set"(const &PosSelector rows, Option[const &PosSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "AtIndexer") {
     $method: "get"(ScalarValue row_label, Option[ScalarValue] col_label) -> Result[ScalarValue, DataFrameError];
-    $method: "set"(mut &self, ScalarValue row_label, Option[ScalarValue] col_label, ScalarValue val) -> Result[void, DataFrameError];
+    $method: "set"(ScalarValue row_label, Option[ScalarValue] col_label, ScalarValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "IatIndexer") {
     $method: "get"(int64 row_pos, Option[int64] col_pos) -> Result[ScalarValue, DataFrameError];
-    $method: "set"(mut &self, int64 row_pos, Option[int64] col_pos, ScalarValue val) -> Result[void, DataFrameError];
+    $method: "set"(int64 row_pos, Option[int64] col_pos, ScalarValue val) -> Result[void, DataFrameError];
 }
 ```
 
@@ -1218,7 +1218,7 @@ $cls: ($name <- "DataFrameGroupBy") {
 
 ```vetra
 $trait: BaseIndexer {
-    $fn:"get_window_bounds"(&self, usize num_values, Option[usize] min_periods, Option[bool] center, Option[ClosedSide] closed, Option[usize] step) -> (Arr[int64], Arr[int64]);
+    $fn:"get_window_bounds"(usize num_values, Option[usize] min_periods, Option[bool] center, Option[ClosedSide] closed, Option[usize] step) -> (Arr[int64], Arr[int64]);
 }
 
 $struct: FixedForwardWindowIndexer { $field: usize window_size; }
@@ -1801,8 +1801,8 @@ $cls: ($name <- "DataFrame") {
     $method: "get_column"(str name) -> Result[Series, DataFrameError];                      # CoW view; ERR_DF_KEY_NOT_FOUND if absent
     $method: "get_columns"(const &[str] names) -> Result[DataFrame, DataFrameError];
     $method: "select_mask"(const &Series mask) -> Result[DataFrame, DataFrameError];        # boolean row filter; mask must be aligned (ERR_DF_SHAPE_MISMATCH otherwise)
-    $method: "set_column"(mut &self, str name, const &SeriesOrVec value) -> Result[void, DataFrameError];   # detaches the column from shared views (CoW)
-    $method: "delete_column"(mut &self, str name) -> Result[void, DataFrameError];
+    $method: "set_column"(str name, const &SeriesOrVec value) -> Result[void, DataFrameError];   # detaches the column from shared views (CoW)
+    $method: "delete_column"(str name) -> Result[void, DataFrameError];
     $method: "to_interchange"() -> ArrowCDataInterface;                                     # Arrow C Data/Stream interface (replaces the pandas DataFrame interchange protocol; zero-copy)
     $static $method: "from_interchange"(const &ArrowCDataInterface src, bool allow_copy <- true) -> Result[DataFrame, DataFrameError];
     $static $method: "from_db_result"(const &ArrowRowSource rows) -> $handle[Result[DataFrame, DataFrameIoError]];   # ASYNC: consumes a database result set as Arrow batches (std-db-library.md); column types map by the Arrow table in 15.5
@@ -1822,8 +1822,8 @@ $cls: ($name <- "Series") {
 }
 
 $trait: ArrowRowSource {
-    $fn:"schema"(&self) -> ArrowSchema;
-    $fn:"next_batch"(&mut self) -> $handle[Result[Option[RecordBatch], DataFrameIoError]];
+    $fn:"schema"() -> ArrowSchema;
+    $fn:"next_batch"() -> $handle[Result[Option[RecordBatch], DataFrameIoError]];
 }
 ```
 
@@ -1959,15 +1959,15 @@ $cls: ($name <- "StructAccessor") {                                     # Series
 
 ```vetra
 $trait: DateOffsetLike {
-    $fn:"n"(&self) -> int64;                                  # multiple (e.g. 3 for "3D")
-    $fn:"rule_code"(&self) -> str;                            # frequency alias, e.g. "ME", "QE-DEC", "W-MON", "bh"
-    $fn:"normalize"(&self) -> bool;
-    $fn:"is_on_offset"(&self, const &Timestamp ts) -> bool;
-    $fn:"apply"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # ts + offset (calendar arithmetic respecting month length / business days)
-    $fn:"rollforward"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];   # first on-offset date >= ts
-    $fn:"rollback"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # last on-offset date <= ts
-    $fn:"apply_index"(&self, const &DatetimeIndex idx) -> Result[DatetimeIndex, DataFrameError];   # vectorised over a column of WallClockStamp64
-    $fn:"is_fixed"(&self) -> bool;                            # true for Tick-like (24h days when tz-naive)
+    $fn:"n"() -> int64;                                  # multiple (e.g. 3 for "3D")
+    $fn:"rule_code"() -> str;                            # frequency alias, e.g. "ME", "QE-DEC", "W-MON", "bh"
+    $fn:"normalize"() -> bool;
+    $fn:"is_on_offset"(const &Timestamp ts) -> bool;
+    $fn:"apply"(const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # ts + offset (calendar arithmetic respecting month length / business days)
+    $fn:"rollforward"(const &Timestamp ts) -> Result[Timestamp, DataFrameError];   # first on-offset date >= ts
+    $fn:"rollback"(const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # last on-offset date <= ts
+    $fn:"apply_index"(const &DatetimeIndex idx) -> Result[DatetimeIndex, DataFrameError];   # vectorised over a column of WallClockStamp64
+    $fn:"is_fixed"() -> bool;                            # true for Tick-like (24h days when tz-naive)
 }
 
 $struct: DateOffset {                                         # relativedelta-style: calendar + clock parts, applied component-wise
@@ -1979,7 +1979,7 @@ $struct: DateOffset {                                         # relativedelta-st
     $field: bool normalize;   $field: int64 n;
 }
 
-$struct: Tick { $field: int64 n; $field: TimeUnit unit; $fn:"nanos"(&self) -> int64; }  # Day/Hour/Minute/Second/Milli/Micro/Nano are Tick specialisations
+$struct: Tick { $field: int64 n; $field: TimeUnit unit; $fn:"nanos"() -> int64; }  # Day/Hour/Minute/Second/Milli/Micro/Nano are Tick specialisations
 ```
 
 | Concrete type | Rule code(s) | Parameters / behaviour |
@@ -2015,13 +2015,13 @@ $struct: Holiday {
     $field: Option[DateOffset] offset;                                        # relative holidays (e.g. Monday of the third week of January)
     $field: Option[Timestamp] start_date;  $field: Option[Timestamp] end_date;
     $field: Observance observance;
-    $fn:"dates"(&self, const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];
+    $fn:"dates"(const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];
 }
 
 $trait: AbstractHolidayCalendar {
-    $fn:"rules"(&self) -> $list[Holiday];
-    $fn:"holidays"(&self, const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];   # COMPUTE; cached per (start, end) in `$tier2_dram`
-    $fn:"merge"(&self, const &AbstractHolidayCalendar other, bool inplace <- false) -> Result[Self, DataFrameError];
+    $fn:"rules"() -> $list[Holiday];
+    $fn:"holidays"(const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];   # COMPUTE; cached per (start, end) in `$tier2_dram`
+    $fn:"merge"(const &AbstractHolidayCalendar other, bool inplace <- false) -> Result[Self, DataFrameError];
 }
 
 $struct: USFederalHolidayCalendar { $fn:"new"() -> USFederalHolidayCalendar; }   # New Year's Day, MLK Jr. Day, Presidents Day, Memorial Day, Juneteenth (from 2021), Independence Day, Labor Day, Columbus Day, Veterans Day, Thanksgiving, Christmas (all with US federal observance rules)
@@ -2053,9 +2053,9 @@ $struct: DfSerializeOptions { bool include_index <- true; str compression <- "zs
 $enum: SheetSelector { Index(usize), Name(str), All, Many($list[SheetSelector]) }
 
 $trait: ChunkReader {                                       # `chunksize` / `iterator` result for read_csv / read_json / read_sql / read_parquet
-    $fn:"next_chunk"(&mut self) -> $handle[Result[Option[DataFrame], DataFrameIoError]];   # ASYNC; None at EOF
-    $fn:"get_chunk"(&mut self, usize rows) -> $handle[Result[DataFrame, DataFrameIoError]];
-    $fn:"close"(&mut self) -> void;                           # COMPUTE: releases the file/mmap/connection
+    $fn:"next_chunk"() -> $handle[Result[Option[DataFrame], DataFrameIoError]];   # ASYNC; None at EOF
+    $fn:"get_chunk"(usize rows) -> $handle[Result[DataFrame, DataFrameIoError]];
+    $fn:"close"() -> void;                           # COMPUTE: releases the file/mmap/connection
 }
 
 # readers (ASYNC)
@@ -2328,12 +2328,12 @@ $impl: FromError[DataFrameError] for DataFrameIoError { $fn:"from_err"(DataFrame
 
 | Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Execution class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `DataFrame` / `Series` | Columnar Arrow-aligned buffers in `$vmem.$tier2_dram` (or `$tier1_vram` for GPU) with Copy-on-Write reference counting (atomic refcount per column buffer) | `Send + Sync` (immutable views); `&mut self` for `inplace` / `set_column`; concurrent readers never block | Column select O(1); `groupby` O(N) hash; `join` O(N + M) | `COMPUTE` (readers/writers `ASYNC`) | Zero-copy slice & Arrow C Data export |
+| `DataFrame` / `Series` | Columnar Arrow-aligned buffers in `$vmem.$tier2_dram` (or `$tier1_vram` for GPU) with Copy-on-Write reference counting (atomic refcount per column buffer) | `Send + Sync` (immutable views); mutating operations for `inplace` / `set_column`; concurrent readers never block | Column select O(1); `groupby` O(N) hash; `join` O(N + M) | `COMPUTE` (readers/writers `ASYNC`) | Zero-copy slice & Arrow C Data export |
 | `Index` family | Immutable; lookup hash built lazily once (`OnceCell`, thread-safe) | `Send + Sync` | `get_loc` O(1) after O(n) build; `RangeIndex` O(1) memory | `COMPUTE` | Duplicates allowed, `is_unique` cached |
 | `LazyFrame` / `Expr` | Owns logical query plan DAG (small, `$tier2_dram`); executes via predicate/projection pushdown on `collect()` | `Send + Sync`; plans are immutable values (each method returns a new plan) | Plan build O(1) per node; `collect()` parallelized across `$routine`s | `COMPUTE` (build) / `ASYNC` (collect) | Streams out-of-core datasets larger than RAM |
 | `DataFrameGroupBy` / `SeriesGroupBy` | Holds group index (`Arr[int64]` row ids per group) + key hash table | `Send + Sync` for reads | build O(N); each agg O(N) | `COMPUTE` | Result index = group keys |
 | `Rolling`/`Expanding`/`EWM`/`Resampler` | Borrow the source frame (no copy) + `O(w)` state | per-window object `&mut` during evaluation, not shared | O(N) (O(N log w) for quantile/median/rank) | `COMPUTE` | |
-| `ExcelWriter` / `HDFStore` / `ChunkReader` | Own file handles / mmaps | `&mut self`; single consumer | streaming | `ASYNC` | `close()` is mandatory-drop (the destructor closes without error reporting) |
+| `ExcelWriter` / `HDFStore` / `ChunkReader` | Own file handles / mmaps | mutating operations; single consumer | streaming | `ASYNC` | `close()` is mandatory-drop (the destructor closes without error reporting) |
 | `IanaTzDatabase` | Immutable embedded TZDB compiled into binary | `Send + Sync` | O(1) zone lookup | `COMPUTE` | Powers Big-Endian `WALL-CLOCK-STAMP` `.dt` ops |
 
 ## 17.3 Edge cases & normative behaviors

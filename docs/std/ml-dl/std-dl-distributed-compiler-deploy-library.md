@@ -4,7 +4,7 @@
 - **NOTE**: Distributed parameters and gradient reductions operate natively over **`$pshard`** (`DTensor` / `FSDP FlatParameter` / `MirroredVariable`), **`$preg`** gradient buckets, and **`$pbuf`** state buffers. Logical `$vmem` tensor addresses remain **100% invariant** while **CPU cores, GPU SMs, and MPU/NPU tiles execute simultaneously** with barrier-free `$vmem` cross-fetch (`GPU↔CPU DDR5`, `CPU↔GPU VRAM`, `MPU↔DRAM/VRAM`), `KVCacheTierRouter` + [`__vetragot__`](../../conventions/dunder-variables-and-special-identifiers.md) deduplicate shared KV-cache prefixes/base model replicas into 1 physical `Origin` + compact per-tenant `±delta`, and the engine's stack-pointer relocator + `$tc` stream shards across `$tier1_vram ↔ $tier2_dram ↔ $tier4_zram ↔ $tier5_storage`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
 
-- **NOTE (round 2)**: this member is specified against the hyper-async runtime. Every collective, RPC, export and compile entry point below is **ASYNC** unless Section 0.1 says otherwise: the printed `-> R` is shorthand for the effective type `$handle[Result[R, DlDistError]]` (`$await (h)` yields `Result[R, DlDistError]`; a routine that does not need the value yet simply keeps the handle). Receiver notation (`$self_ref`, `$mut self`, `&mut Module`) is the dominant form of this file; the owner has not chosen the final notation (`R2-A5-02`). Where the NOTE above names engine internals (`__vetragot__`, `__stackpointer__`) they are *engine-owned* mechanisms; no library signature or example in this file uses a dunder.
+- **NOTE (round 2)**: this member is specified against the hyper-async runtime. Every collective, RPC, export and compile entry point below is **ASYNC** unless Section 0.1 says otherwise: the printed `-> R` is shorthand for the effective type `$handle[Result[R, DlDistError]]` (`$await (h)` yields `Result[R, DlDistError]`; a routine that does not need the value yet simply keeps the handle). Methods carry no explicit receiver parameter; the instance is reached through `$cslf` in bodies. Where the NOTE above names engine internals (`__vetragot__`, `__stackpointer__`) they are *engine-owned* mechanisms; no library signature or example in this file uses a dunder.
 
 > **PENDING CONVENTION (R2-E2-01)**: implicit lifting of a printed `-> R` to `$handle[Result[R, E]]` (ASYNC) or `Result[R, E]` (COMPUTE) per the execution-class table of Section 0.1. C (NCCL `ncclAllReduce` returns `ncclResult_t` and enqueues on a CUDA stream), C++ (`c10d::Work` handle with `wait()`), Java (DJL `NDList` blocking calls, `CompletableFuture` in `ParallelWrapper`), Python (`async_op=True` returns `Work`, default blocks), Rust (`tch`/`burn` return `Result`, blocking). Proposed Vetra form: always write the explicit type; kept as shorthand here to stay diff-able against the upstream API lists in the ledger.
 
@@ -83,8 +83,8 @@ $enum: TensorPlacement   { Replicate, Partial, ShardDim0, ShardDim1, ShardDimN }
 $cls: "DeviceMesh" {
     $field: str device_type; $field: $arr[usize] mesh_shape; $field: $arr[str] mesh_dim_names;
     $mtd: "init_device_mesh"(str device_type, &$arr[usize] mesh_shape, Option[$arr[str]] mesh_dim_names <- None) -> DeviceMesh;
-    $mtd: "get_rank"($self_ref) -> i32;
-    $mtd: "get_local_rank"($self_ref, i32 mesh_dim <- 0) -> i32;
+    $mtd: "get_rank"() -> i32;
+    $mtd: "get_local_rank"(i32 mesh_dim <- 0) -> i32;
 }
 
 $cls: "DTensorOps" {
@@ -96,7 +96,7 @@ $cls: "DistributedDataParallel" {
     # All-reduces $preg gradient buckets across ranks and broadcasts $pbuf buffers automatically
     $field: Module module; $field: $arr[u32] device_ids; $field: bool find_unused_parameters;
     $mtd: "new"(Module module, Option[$arr[u32]] device_ids <- None, usize bucket_cap_mb <- 25u, bool find_unused_parameters <- false) -> DistributedDataParallel;
-    $mtd: "no_sync"($self_ref) -> void;
+    $mtd: "no_sync"() -> void;
 }
 
 $cls: "FullyShardedDataParallel" {
@@ -124,20 +124,20 @@ $cls: "ProcessGroupOps" {
 
 $cls: "Placement" {
     $field: str kind; # "replicate", "shard", "partial"
-    $mtd: "is_shard"($self_ref) -> bool;
-    $mtd: "is_replicate"($self_ref) -> bool;
-    $mtd: "is_partial"($self_ref) -> bool;
+    $mtd: "is_shard"() -> bool;
+    $mtd: "is_replicate"() -> bool;
+    $mtd: "is_partial"() -> bool;
 }
-$cls: "Replicate" { $mtd: "new"() -> Replicate; $mtd: "as_placement"($self_ref) -> Placement; }
-$cls: "Shard"     { $field: i64 dim; $mtd: "new"(i64 dim <- 0) -> Shard; $mtd: "as_placement"($self_ref) -> Placement; }
-$cls: "Partial"   { $field: str reduce_op; $mtd: "new"(str reduce_op <- "sum") -> Partial; $mtd: "as_placement"($self_ref) -> Placement; }
+$cls: "Replicate" { $mtd: "new"() -> Replicate; $mtd: "as_placement"() -> Placement; }
+$cls: "Shard"     { $field: i64 dim; $mtd: "new"(i64 dim <- 0) -> Shard; $mtd: "as_placement"() -> Placement; }
+$cls: "Partial"   { $field: str reduce_op; $mtd: "new"(str reduce_op <- "sum") -> Partial; $mtd: "as_placement"() -> Placement; }
 
-$cls: "ParallelStyle"        { $field: str style_name; $mtd: "apply"($self_ref, Module module, &DeviceMesh device_mesh) -> Module; }
-$cls: "ColwiseParallel"      { $mtd: "new"(Option[Placement] input_layouts <- None, Option[Placement] output_layouts <- None, bool use_local_output <- true) -> ColwiseParallel; $mtd: "as_style"($self_ref) -> ParallelStyle; }
-$cls: "RowwiseParallel"      { $mtd: "new"(Option[Placement] input_layouts <- None, Option[Placement] output_layouts <- None, bool use_local_output <- true) -> RowwiseParallel; $mtd: "as_style"($self_ref) -> ParallelStyle; }
-$cls: "SequenceParallel"     { $mtd: "new"(i64 sequence_dim <- 1, bool use_local_output <- false) -> SequenceParallel; $mtd: "as_style"($self_ref) -> ParallelStyle; }
-$cls: "PrepareModuleInput"   { $mtd: "new"(&$arr[Placement] input_layouts, &$arr[Placement] desired_input_layouts, bool use_local_output <- false) -> PrepareModuleInput; $mtd: "as_style"($self_ref) -> ParallelStyle; }
-$cls: "PrepareModuleOutput"  { $mtd: "new"(&$arr[Placement] output_layouts, &$arr[Placement] desired_output_layouts, bool use_local_output <- true) -> PrepareModuleOutput; $mtd: "as_style"($self_ref) -> ParallelStyle; }
+$cls: "ParallelStyle"        { $field: str style_name; $mtd: "apply"(Module module, &DeviceMesh device_mesh) -> Module; }
+$cls: "ColwiseParallel"      { $mtd: "new"(Option[Placement] input_layouts <- None, Option[Placement] output_layouts <- None, bool use_local_output <- true) -> ColwiseParallel; $mtd: "as_style"() -> ParallelStyle; }
+$cls: "RowwiseParallel"      { $mtd: "new"(Option[Placement] input_layouts <- None, Option[Placement] output_layouts <- None, bool use_local_output <- true) -> RowwiseParallel; $mtd: "as_style"() -> ParallelStyle; }
+$cls: "SequenceParallel"     { $mtd: "new"(i64 sequence_dim <- 1, bool use_local_output <- false) -> SequenceParallel; $mtd: "as_style"() -> ParallelStyle; }
+$cls: "PrepareModuleInput"   { $mtd: "new"(&$arr[Placement] input_layouts, &$arr[Placement] desired_input_layouts, bool use_local_output <- false) -> PrepareModuleInput; $mtd: "as_style"() -> ParallelStyle; }
+$cls: "PrepareModuleOutput"  { $mtd: "new"(&$arr[Placement] output_layouts, &$arr[Placement] desired_output_layouts, bool use_local_output <- true) -> PrepareModuleOutput; $mtd: "as_style"() -> ParallelStyle; }
 
 $cls: "TensorParallelOps" {
     $static $method: "parallelize_module"(Module module, &DeviceMesh tp_mesh, &$dict parallelize_plan) -> Module;
@@ -148,29 +148,29 @@ $cls: "TensorParallelOps" {
 $cls: "PipelineStage" {
     $field: usize stage_index; $field: usize num_stages; $field: usize chunks;
     $mtd: "new"(Module submodule, usize stage_index, usize num_stages, &DeviceMesh pp_mesh, str input_args_shape <- "") -> PipelineStage;
-    $mtd: "submod"($self_ref) -> Module;
-    $mtd: "is_first"($self_ref) -> bool;
-    $mtd: "is_last"($self_ref) -> bool;
+    $mtd: "submod"() -> Module;
+    $mtd: "is_first"() -> bool;
+    $mtd: "is_last"() -> bool;
 }
 $cls: "ScheduleGPipe" {
     $mtd: "new"(PipelineStage stage, usize n_microbatches, Option[Fn[$preg[float32]($preg[float32], $preg[float32])]] loss_fn <- None) -> ScheduleGPipe;
-    $mtd: "step"($mut self, &$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
+    $mtd: "step"(&$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
 }
 $cls: "Schedule1F1B" {
     $mtd: "new"(PipelineStage stage, usize n_microbatches, Option[Fn[$preg[float32]($preg[float32], $preg[float32])]] loss_fn <- None) -> Schedule1F1B;
-    $mtd: "step"($mut self, &$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
+    $mtd: "step"(&$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
 }
 $cls: "ScheduleInterleaved1F1B" {
     $mtd: "new"(&$arr[PipelineStage] stages, usize n_microbatches, Option[Fn[$preg[float32]($preg[float32], $preg[float32])]] loss_fn <- None) -> ScheduleInterleaved1F1B;
-    $mtd: "step"($mut self, &$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
+    $mtd: "step"(&$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
 }
 $cls: "ScheduleLoopedBFS" {
     $mtd: "new"(&$arr[PipelineStage] stages, usize n_microbatches, Option[Fn[$preg[float32]($preg[float32], $preg[float32])]] loss_fn <- None) -> ScheduleLoopedBFS;
-    $mtd: "step"($mut self, &$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
+    $mtd: "step"(&$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
 }
 $cls: "ScheduleZBVZeroBubble" {
     $mtd: "new"(&$arr[PipelineStage] stages, usize n_microbatches, Option[Fn[$preg[float32]($preg[float32], $preg[float32])]] loss_fn <- None) -> ScheduleZBVZeroBubble;
-    $mtd: "step"($mut self, &$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
+    $mtd: "step"(&$arr[TorchTensor[Any]] args, Option[TorchTensor[Any]] target <- None) -> Option[TorchTensor[Any]];
 }
 
 $cls: "PipelineParallelOps" {
@@ -188,7 +188,7 @@ $cls: "RpcBackend" {
 }
 $cls: "DistributedOptimizer" {
     $mtd: "new"(str optimizer_class, &$arr[Any] params_rref, float64 lr <- 0.001) -> DistributedOptimizer;
-    $mtd: "step"($mut self, i64 context_id) -> void;
+    $mtd: "step"(i64 context_id) -> void;
 }
 
 $cls: "ZeroRedundancyOptimizer" {
@@ -197,10 +197,10 @@ $cls: "ZeroRedundancyOptimizer" {
 
 # TensorFlow Distribution Strategies ($std::dl::tf_distribute)
 $trait: DistributionStrategy {
-    $fn:"scope"($self_ref) -> void;
-    $fn:"run"($self_ref, Fn[Any()] step_fn, &$arr[Any] args) -> Any;
-    $fn:"reduce"($self_ref, ReduceOp op, Any value, Option[str] axis <- None) -> Any;
-    $fn:"experimental_distribute_dataset"($self_ref, TfDataset[Any] dataset) -> TfDataset[Any];
+    $fn:"scope"() -> void;
+    $fn:"run"(Fn[Any()] step_fn, &$arr[Any] args) -> Any;
+    $fn:"reduce"(ReduceOp op, Any value, Option[str] axis <- None) -> Any;
+    $fn:"experimental_distribute_dataset"(TfDataset[Any] dataset) -> TfDataset[Any];
 }
 $cls: "MirroredStrategy"            { $mtd: "new"(Option[$arr[str]] devices <- None, str cross_device_ops <- "nccl") -> MirroredStrategy; }
 $cls: "MultiWorkerMirroredStrategy" { $mtd: "new"(str communication <- "AUTO") -> MultiWorkerMirroredStrategy; }
@@ -285,7 +285,7 @@ $struct: PowerSGDState {
 $cls: "DdpJoin" {
     # Handles uneven inputs: ranks that exhaust their data shadow the collectives of the remaining ranks (ASYNC context manager)
     $mtd: "new"(&$arr[DistributedDataParallel] modules, bool enable <- true, bool throw_on_early_termination <- false) -> DdpJoin;
-    $mtd: "run"($mut self, Fn[void()] training_loop) -> void;
+    $mtd: "run"(Fn[void()] training_loop) -> void;
 }
 ```
 
@@ -375,7 +375,7 @@ $struct: ElasticLaunchConfig {
 
 $cls: "ElasticAgent" {
     $mtd: "new"(ElasticLaunchConfig config, Fn[void()] entrypoint) -> ElasticAgent;
-    $mtd: "run"($mut self) -> Result[void, DlDistError];     # ASYNC; restarts workers on ERR_DLDIST_RANK_FAILURE up to max_restarts
+    $mtd: "run"() -> Result[void, DlDistError];     # ASYNC; restarts workers on ERR_DLDIST_RANK_FAILURE up to max_restarts
 }
 ```
 
@@ -384,6 +384,9 @@ On a rank failure the sequencer aborts the group on all ranks (`ERR_DLDIST_RANK_
 ---
 
 # 2. GRAPH CAPTURE, COMPILATION (`torch.compile` / `fx` / `export` / `jit` & XLA), QUANTIZATION & DEPLOYMENT
+
+> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
+
 
 ```vetra
 $struct: DlCompileConfig  { str mode <- "default"; bool fullgraph <- false; bool dynamic <- false; str backend <- "inductor"; }
@@ -398,29 +401,29 @@ $cls: "DlCompiler" {
 
 $cls: "CUDAGraph" {
     $mtd: "new"(bool keep_graph <- false) -> CUDAGraph;
-    $mtd: "capture_begin"($mut self) -> void;
-    $mtd: "capture_end"($mut self) -> void;
-    $mtd: "replay"($self_ref) -> void;
+    $mtd: "capture_begin"() -> void;
+    $mtd: "capture_end"() -> void;
+    $mtd: "replay"() -> void;
 }
 
 $cls: "FxNode"        { $field: str op; $field: str name; $field: Any target; }
-$cls: "FxGraph"       { $field: $list[FxNode] nodes; $mtd: "lint"($self_ref) -> void; $mtd: "eliminate_dead_code"($mut self) -> bool; }
-$cls: "FxGraphModule" { $field: FxGraph graph; $mtd: "recompile"($mut self) -> void; $mtd: "print_readable"($self_ref) -> str; }
+$cls: "FxGraph"       { $field: $list[FxNode] nodes; $mtd: "lint"() -> void; $mtd: "eliminate_dead_code"() -> bool; }
+$cls: "FxGraphModule" { $field: FxGraph graph; $mtd: "recompile"() -> void; $mtd: "print_readable"() -> str; }
 $cls: "FxTracer"      { $mtd: "symbolic_trace"(Module root) -> FxGraphModule; }
-$cls: "FxInterpreter" { $mtd: "new"(FxGraphModule module) -> FxInterpreter; $mtd: "run"($mut self, &$arr[TorchTensor[Any]] args) -> Any; }
+$cls: "FxInterpreter" { $mtd: "new"(FxGraphModule module) -> FxInterpreter; $mtd: "run"(&$arr[TorchTensor[Any]] args) -> Any; }
 
 $cls: "ExportedProgram" {
     $field: FxGraphModule graph_module; $field: $pdict[str, Any] state_dict;
     $static $method: "export_model"(Module mod, &$arr[TorchTensor[Any]] args, Option[$dict] dynamic_shapes <- None) -> ExportedProgram;
-    $mtd: "run_decompositions"($self_ref) -> ExportedProgram;
+    $mtd: "run_decompositions"() -> ExportedProgram;
 }
 
 $cls: "TorchScriptModule" {
     $static $method: "script"(Module obj) -> TorchScriptModule;
     $static $method: "trace"(Module func, &$arr[TorchTensor[Any]] example_inputs) -> TorchScriptModule;
-    $mtd: "freeze"($self_ref) -> TorchScriptModule;
-    $mtd: "optimize_for_inference"($self_ref) -> TorchScriptModule;
-    $mtd: "save"($self_ref, str path) -> void;
+    $mtd: "freeze"() -> TorchScriptModule;
+    $mtd: "optimize_for_inference"() -> TorchScriptModule;
+    $mtd: "save"(str path) -> void;
 }
 
 # FX Graph Transformation & Export Dynamic Dimensions
@@ -437,14 +440,14 @@ $cls: "FxSubgraphRewriter" {
 }
 
 # Quantization (torch.ao.quantization PTQ/QAT/PT2E using $pbuf min/max observers & $param weights; for torchao, bitsandbytes, AutoAWQ, AutoGPTQ, ExLlamaV2, GGUF, PEFT/QLoRA, Optimum/Quanto, Intel Neural Compressor, NVIDIA ModelOpt & ORT Quantization, see std-quantization-compression-library.md)
-$trait: Quantizer { $fn:"annotate"($self_ref, $mut FxGraphModule model) -> FxGraphModule; $fn:"name"($self_ref) -> str; }
-$cls: "QuantStub"                 { $mtd: "new"(Option[QConfig] qconfig <- None) -> QuantStub; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
-$cls: "DeQuantStub"               { $mtd: "new"() -> DeQuantStub; $mtd: "forward"($self_ref, TorchTensor[Any] x) -> TorchTensor[float32]; }
-$cls: "FakeQuantize"              { $field: $pbuf[float32] scale; $field: $pbuf[i32] zero_point; $mtd: "new"(i64 quant_min <- 0, i64 quant_max <- 255, str observer_kind <- "minmax") -> FakeQuantize; $mtd: "forward"($self_ref, TorchTensor[float32] x) -> TorchTensor[float32]; }
-$cls: "MinMaxObserver"            { $field: $pbuf[float32] min_val; $field: $pbuf[float32] max_val; $mtd: "new"(str dtype <- "quint8", str qscheme <- "per_tensor_affine") -> MinMaxObserver; $mtd: "calculate_qparams"($self_ref) -> $tuple[float32, i32]; }
-$cls: "MovingAverageMinMaxObserver" { $field: $pbuf[float32] min_val; $field: $pbuf[float32] max_val; $mtd: "new"(float64 averaging_constant <- 0.01, str dtype <- "quint8") -> MovingAverageMinMaxObserver; $mtd: "calculate_qparams"($self_ref) -> $tuple[float32, i32]; }
-$cls: "PerChannelMinMaxObserver"  { $field: $pbuf[float32] min_vals; $field: $pbuf[float32] max_vals; $mtd: "new"(i64 ch_axis <- 0, str dtype <- "qint8") -> PerChannelMinMaxObserver; $mtd: "calculate_qparams"($self_ref) -> $tuple[TorchTensor[float32], TorchTensor[i32]]; }
-$cls: "HistogramObserver"         { $field: $pbuf[float32] histogram; $mtd: "new"(usize bins <- 2048u, str dtype <- "quint8") -> HistogramObserver; $mtd: "calculate_qparams"($self_ref) -> $tuple[float32, i32]; }
+$trait: Quantizer { $fn:"annotate"($mut FxGraphModule model) -> FxGraphModule; $fn:"name"() -> str; }
+$cls: "QuantStub"                 { $mtd: "new"(Option[QConfig] qconfig <- None) -> QuantStub; $mtd: "forward"(TorchTensor[float32] x) -> TorchTensor[float32]; }
+$cls: "DeQuantStub"               { $mtd: "new"() -> DeQuantStub; $mtd: "forward"(TorchTensor[Any] x) -> TorchTensor[float32]; }
+$cls: "FakeQuantize"              { $field: $pbuf[float32] scale; $field: $pbuf[i32] zero_point; $mtd: "new"(i64 quant_min <- 0, i64 quant_max <- 255, str observer_kind <- "minmax") -> FakeQuantize; $mtd: "forward"(TorchTensor[float32] x) -> TorchTensor[float32]; }
+$cls: "MinMaxObserver"            { $field: $pbuf[float32] min_val; $field: $pbuf[float32] max_val; $mtd: "new"(str dtype <- "quint8", str qscheme <- "per_tensor_affine") -> MinMaxObserver; $mtd: "calculate_qparams"() -> $tuple[float32, i32]; }
+$cls: "MovingAverageMinMaxObserver" { $field: $pbuf[float32] min_val; $field: $pbuf[float32] max_val; $mtd: "new"(float64 averaging_constant <- 0.01, str dtype <- "quint8") -> MovingAverageMinMaxObserver; $mtd: "calculate_qparams"() -> $tuple[float32, i32]; }
+$cls: "PerChannelMinMaxObserver"  { $field: $pbuf[float32] min_vals; $field: $pbuf[float32] max_vals; $mtd: "new"(i64 ch_axis <- 0, str dtype <- "qint8") -> PerChannelMinMaxObserver; $mtd: "calculate_qparams"() -> $tuple[TorchTensor[float32], TorchTensor[i32]]; }
+$cls: "HistogramObserver"         { $field: $pbuf[float32] histogram; $mtd: "new"(usize bins <- 2048u, str dtype <- "quint8") -> HistogramObserver; $mtd: "calculate_qparams"() -> $tuple[float32, i32]; }
 $cls: "PlaceholderObserver"       { $mtd: "new"(str dtype <- "float32") -> PlaceholderObserver; }
 
 $struct: QConfig { str activation_observer <- "histogram"; str weight_observer <- "per_channel_minmax"; bool qat_fake_quant <- false; }
@@ -473,22 +476,22 @@ $enum: TFLiteOpt { DEFAULT, OPTIMIZE_FOR_SIZE, OPTIMIZE_FOR_LATENCY }
 $cls: "TFLiteDelegate" {
     $field: str delegate_kind; # "gpu", "nnapi", "xnnpack", "coreml", "hexagon"
     $mtd: "new"(str delegate_kind <- "xnnpack", &$dict options <- {}) -> TFLiteDelegate;
-    $mtd: "apply_to_interpreter"($self_ref, TFLiteInterpreter interpreter) -> TFLiteInterpreter;
+    $mtd: "apply_to_interpreter"(TFLiteInterpreter interpreter) -> TFLiteInterpreter;
 }
 $cls: "TFLiteConverter" {
     $static $method: "from_keras_model"(KerasModel model) -> TFLiteConverter;
     $static $method: "from_saved_model"(str saved_model_dir) -> TFLiteConverter;
-    $mtd: "set_optimizations"($mut self, &$arr[TFLiteOpt] opts) -> &mut Self;
-    $mtd: "set_representative_dataset"($mut self, Fn[$iter[$arr[TorchTensor[float32]]]()] rep_gen) -> &mut Self;
-    $mtd: "convert"($self_ref) -> Result[$buf[u8], DlDistError];
+    $mtd: "set_optimizations"(&$arr[TFLiteOpt] opts) -> &mut Self;
+    $mtd: "set_representative_dataset"(Fn[$iter[$arr[TorchTensor[float32]]]()] rep_gen) -> &mut Self;
+    $mtd: "convert"() -> Result[$buf[u8], DlDistError];
 }
 
 $cls: "TFLiteInterpreter" {
     $mtd: "new"(&$buf[u8] model_content) -> TFLiteInterpreter;
-    $mtd: "allocate_tensors"($mut self) -> void;
-    $mtd: "set_tensor"($mut self, i32 tensor_index, &TorchTensor[Any] value) -> void;
-    $mtd: "invoke"($mut self) -> void;
-    $mtd: "get_tensor"($self_ref, i32 tensor_index) -> TorchTensor[Any];
+    $mtd: "allocate_tensors"() -> void;
+    $mtd: "set_tensor"(i32 tensor_index, &TorchTensor[Any] value) -> void;
+    $mtd: "invoke"() -> void;
+    $mtd: "get_tensor"(i32 tensor_index) -> TorchTensor[Any];
 }
 
 # Heavy-Parameter Elastic Offload & Paged KV-Cache Routing (Anti-OOM / Anti-gpufull / Anti-cpufull)
@@ -503,9 +506,9 @@ $struct: ElasticModelOffloadPolicy {
 $cls: "KVCacheTierRouter" {
     $field: ElasticModelOffloadPolicy policy;
     $mtd: "new"(ElasticModelOffloadPolicy policy <- ElasticModelOffloadPolicy {}) -> KVCacheTierRouter;
-    $mtd: "pin_hot_kv_window"($mut self, u64 seq_id, u64 token_start, u64 token_end) -> void;
-    $mtd: "evict_and_spill_cold_blocks"($mut self, u64 target_free_vram_bytes) -> u64;
-    $mtd: "reroute_prefill_to_cpu_or_gpu"($mut self, u64 seq_id, str target_compute <- "auto") -> str;
+    $mtd: "pin_hot_kv_window"(u64 seq_id, u64 token_start, u64 token_end) -> void;
+    $mtd: "evict_and_spill_cold_blocks"(u64 target_free_vram_bytes) -> u64;
+    $mtd: "reroute_prefill_to_cpu_or_gpu"(u64 seq_id, str target_compute <- "auto") -> str;
 }
 
 $cls: "HeteroMeshPartitioner" {
@@ -513,17 +516,17 @@ $cls: "HeteroMeshPartitioner" {
     $field: bool enable_simultaneous_cpu_gpu_mpu;
     $field: bool zero_barrier_cross_fetch;
     $mtd: "new"(bool enable_simultaneous_cpu_gpu_mpu <- true, bool zero_barrier_cross_fetch <- true) -> HeteroMeshPartitioner;
-    $mtd: "partition_layers_and_experts"($mut self, Module model, float64 cpu_pct <- 0.20, float64 gpu_pct <- 0.60, float64 mpu_pct <- 0.20) -> void;
-    $mtd: "enable_direct_cross_tier_fetch"($mut self, bool gpu_reads_cpu_dram <- true, bool cpu_reads_gpu_vram <- true) -> void;
+    $mtd: "partition_layers_and_experts"(Module model, float64 cpu_pct <- 0.20, float64 gpu_pct <- 0.60, float64 mpu_pct <- 0.20) -> void;
+    $mtd: "enable_direct_cross_tier_fetch"(bool gpu_reads_cpu_dram <- true, bool cpu_reads_gpu_vram <- true) -> void;
 }
 
 # DDP/FSDP Communication Hooks & FX/Compiler Pass Hooks ($std::hooks)
 $cls: "DistributedCommHooks" {
-    $mtd: "register_comm_hook"($mut self, &mut DistributedDataParallel ddp, Any state, Fn[Any(Any, Any)] hook) -> RemovableHandle;
+    $mtd: "register_comm_hook"(&mut DistributedDataParallel ddp, Any state, Fn[Any(Any, Any)] hook) -> RemovableHandle;
     $mtd: "fp16_compress_hook"(Any state, Any bucket) -> Any;
     $mtd: "bf16_compress_hook"(Any state, Any bucket) -> Any;
     $mtd: "powerSGD_comm_hook"(Any state, Any bucket) -> Any;
-    $mtd: "register_fx_pass_hook"($mut self, str pass_name, Fn[void(&FxGraphModule)] hook) -> RemovableHandle;
+    $mtd: "register_fx_pass_hook"(str pass_name, Fn[void(&FxGraphModule)] hook) -> RemovableHandle;
 }
 
 $export: {

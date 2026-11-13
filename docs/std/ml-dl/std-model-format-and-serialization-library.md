@@ -199,16 +199,16 @@ $struct: TensorView {                          # read-only window into an artifa
     u8 ndim;
     u64 nbytes;
     bool is_zero_copy;
-    $mtd:"as_span_u8"($self_ref) -> Span[u8];
-    $mtd:"to_tensor"($self_ref, $vmem_tier tier) -> Result[Tensor, MdlError];     # materialize into tier (copies if not zero-copy)
+    $mtd:"as_span_u8"() -> Span[u8];
+    $mtd:"to_tensor"($vmem_tier tier) -> Result[Tensor, MdlError];     # materialize into tier (copies if not zero-copy)
 }
 
 $cls: "VtsView" {                              # result of mmap_vts; dropping it unmaps
-    $mtd:"tensor_count"($self_ref) -> u64;
-    $mtd:"names"($self_ref) -> $list[str];
-    $mtd:"get"($self_ref, &str name) -> Option[TensorView];                       # O(log n) via sorted name table
-    $mtd:"metadata"($self_ref) -> &VtsMetadata;
-    $mtd:"prefetch"($self_ref, &$list[str] names, $vmem_tier tier) -> $handle[Result[void, MdlError]];   # madvise(WILLNEED)-class
+    $mtd:"tensor_count"() -> u64;
+    $mtd:"names"() -> $list[str];
+    $mtd:"get"(&str name) -> Option[TensorView];                       # O(log n) via sorted name table
+    $mtd:"metadata"() -> &VtsMetadata;
+    $mtd:"prefetch"(&$list[str] names, $vmem_tier tier) -> $handle[Result[void, MdlError]];   # madvise(WILLNEED)-class
 }
 
 # ---- weights (.vts) ----
@@ -326,15 +326,15 @@ The JSON is parsed by [`$std::$file::json`](../file/std-file-json-jsonl-library.
 ```vetra
 $cls: "ModelShardWriter" {
     $static $method: "create"(str dir, str stem, f64 shard_max_gb, SaveOptions opts) -> Result[ModelShardWriter, MdlError];
-    $mtd:"add_tensor"(&mut self, str name, &Tensor t) -> Result[void, MdlError];          # ERR_MDL_DUPLICATE_TENSOR on repeat; slab written immediately (streaming)
-    $mtd:"finish"(self) -> Result[ModelArtifactInfo, MdlError];                           # writes trailers, index.vjson, renames .tmp files atomically (index last)
+    $mtd:"add_tensor"(str name, &Tensor t) -> Result[void, MdlError];          # ERR_MDL_DUPLICATE_TENSOR on repeat; slab written immediately (streaming)
+    $mtd:"finish"() -> Result[ModelArtifactInfo, MdlError];                           # writes trailers, index.vjson, renames .tmp files atomically (index last)
 }
 
 $cls: "ModelShardReader" {
     $static $method: "open"(str index_or_shard_path, LoadOptions opts) -> Result[ModelShardReader, MdlError];
-    $mtd:"tensor_names"($self_ref) -> $list[str];
-    $mtd:"read"($self_ref, &str name) -> Result[Tensor, MdlError];                        # ASYNC; opens the owning shard lazily
-    $mtd:"shard_of"($self_ref, &str name) -> Option[str];
+    $mtd:"tensor_names"() -> $list[str];
+    $mtd:"read"(&str name) -> Result[Tensor, MdlError];                        # ASYNC; opens the owning shard lazily
+    $mtd:"shard_of"(&str name) -> Option[str];
 }
 ```
 

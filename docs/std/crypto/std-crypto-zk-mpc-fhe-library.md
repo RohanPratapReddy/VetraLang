@@ -5,7 +5,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Every operation in this library that can take more than a few tens of microseconds (proving, verifying a non-trivial proof, key generation, homomorphic multiplication, bootstrapping, every MPC network round) is **`ASYNC`**: it returns a `$handle[Result[T, E]]`, runs its MSM/NTT kernels as `$routine`s (CPU SIMD or GPU `$pu`) and never parks the calling worker. Short, bounded, allocation-free CPU work (group addition, scalar arithmetic, ciphertext addition, encoding) is **`COMPUTE`** (runs on the caller, wait-free, never parks; the term is defined in [`collections-and-data-structures.md`](../../conventions/collections-and-data-structures.md)). The only **`SYNC-GATE`** operations in this library are the constant-time zeroization of secret material (`$secure_zero`, run from `$drop` of `Zeroizing[T]`) and constant-time comparisons; both are minimal Vetra-internal gates and never block on I/O.
-- **NOTE (syntax)**: associated functions use the `Type::name(...)` form, methods use `value.name(...)`; the receiver notation `&self` / `&mut self` of the pre-existing text is retained (the owner has not yet chosen a receiver notation; see the gap log R2-F1-01).
+- **NOTE (syntax)**: associated functions use the `Type::name(...)` form, methods use `value.name(...)`; the receiver notation read-only operations / mutating operations of the pre-existing text is retained (the owner has not yet chosen a receiver notation; see the gap log R2-F1-01).
 
 ---
 
@@ -42,11 +42,11 @@
 | **`$std::crypto::mpc::share`** | `SecretSharing`, `FeldmanVss`, `PedersenVss`, `BeaverTriple` | `ShamirSecretShare` (hash-kdf), `PrimeField` | secret shares in `Zeroizing[...]` (`$tier1_secure_sram`, an alias of canonical `$tier1_vram` per the alias table in [`containers-and-constants.md`](../../conventions/containers-and-constants.md), else mlocked `$tier2_dram`) |
 | **`$std::crypto::mpc::sign`** | `MpcThresholdSigner`, `DkgSession`, FSM `mpc_threshold_sign_fsm` | FROST primitives of [`dh-ecc` Section 3](std-crypto-dh-ecc-library.md) | nonces never leave `Zeroizing[...]` |
 | **`$std::crypto::mpc::psi`** | `PsiProtocol` (ECDH-PSI, OPRF-based) | `Ristretto255`, `MerkleTree` | hash tables `$tier2_dram` |
-| **`$std::crypto::fhe::paillier`** | `PaillierCipher` | `CtBigUint<LIMBS>`, safe-prime generation | `$tier2_dram` |
+| **`$std::crypto::fhe::paillier`** | `PaillierCipher` | `CtBigUint[LIMBS]`, safe-prime generation | `$tier2_dram` |
 | **`$std::crypto::fhe::rlwe`** | `BfvContext`, `BgvContext`, `CkksContext`, `RlweKeyChain` | `NttPlan`, RNS base (`RnsBase`), `OsCsprng` / `ChaCha20Rng` | NTT plans `$tier0_cache`, ciphertexts `$tier2_dram`, key-switch keys `$tier1_vram` |
 | **`$std::crypto::fhe::tfhe`** | `TfheBoolGate`, `TfheUint`, `TfheKeys`, `LookupTable` | `NttPlan` / FFT, `ChaCha20Rng` | bootstrapping key (~tens of MiB) pinned `$tier1_vram` / `$tier2_dram` |
 
-- **Relation to `std-crypto-library.md`**: `Zeroizing[T]`, `SecretKey<BYTES>`, `HardwareCryptoCaps`, `constant_time_compare` are defined in [`std-crypto-library.md`](std-crypto-library.md); every secret in this library (witnesses, blinding factors, nonces, shares, secret keys) is held in `Zeroizing[...]` and is wiped by a `SYNC-GATE` `$secure_zero` on `$drop`.
+- **Relation to `std-crypto-library.md`**: `Zeroizing[T]`, `SecretKey[BYTES]`, `HardwareCryptoCaps`, `constant_time_compare` are defined in [`std-crypto-library.md`](std-crypto-library.md); every secret in this library (witnesses, blinding factors, nonces, shares, secret keys) is held in `Zeroizing[...]` and is wiped by a `SYNC-GATE` `$secure_zero` on `$drop`.
 - **Relation to `dh-ecc`**: single-signer FROST/MuSig2 primitives (`FrostSigner`) and group types are in [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md); this library adds the multi-party orchestration (DKG, round state machine, blame) around them.
 - **No trusted dealer in defaults**: every default constructor is transparent (Bulletproofs, STARK) or takes an explicit `SrsHandle`; Groth16 `Groth16Setup::ceremony_contribute` is the only API that produces toxic waste and it is `$unsafe_legacy`-gated for single-party use (see 3.7).
 
@@ -81,8 +81,8 @@ $enum: SecurityLevel : uint8 { Bits80Legacy = 0, Bits112 = 1, Bits128 = 2, Bits1
 # Wire-format proof container. `bytes` is canonical, versioned, and length-prefixed: [u8 version][u8 system_id][u16 curve_id][u32 payload_len][payload].
 $struct: ProofBytes {
     $buf[u8] bytes;
-    $fn:"system_id"(&self) -> u8;
-    $fn:"len"(&self) -> usize;
+    $fn:"system_id"() -> u8;
+    $fn:"len"() -> usize;
     $fn:"from_wire"(&$buf[u8] raw) -> Result[ProofBytes, ZkMpcFheError];   # COMPUTE; validates header + length, never trusts payload_len beyond raw.len()
 }
 
@@ -95,7 +95,7 @@ $struct: SrsHandle {
     $buf[u8, 32] blake3_digest;    # integrity digest checked on every load
     $fn:"load"(string path, ZkCurve curve, Option[u32] min_degree <- Option::None) -> $handle[Result[SrsHandle, ZkProofError]];   # ASYNC: file read + subgroup checks (batched)
     $fn:"load_trusted_setup_eip4844"(string path) -> $handle[Result[SrsHandle, ZkProofError]];   # ASYNC: 4096 G1 Lagrange + 65 G2 monomial points
-    $fn:"unload"(&mut self) -> void;                                                          # COMPUTE: releases the $vmem region
+    $fn:"unload"() -> void;                                                          # COMPUTE: releases the $vmem region
 }
 
 # Execution knobs shared by every prover. All fields have defaults; none changes the produced proof (only where/how it is computed).
@@ -132,7 +132,7 @@ $class: "RistrettoOps" {
     $fn:"mul"(&$buf[u8, 32] point, &$buf[u8, 32] scalar) -> Result[$buf[u8, 32], ZkMpcFheError];   # constant-time variable-base multiplication; non-canonical point -> ERR_ZK_MPC_FHE_INVALID_POINT
     $fn:"add"(&$buf[u8, 32] a, &$buf[u8, 32] b) -> Result[$buf[u8, 32], ZkMpcFheError];
     $fn:"sub"(&$buf[u8, 32] a, &$buf[u8, 32] b) -> Result[$buf[u8, 32], ZkMpcFheError];
-    $fn:"msm"(&$list<$buf[u8, 32]> points, &$list<$buf[u8, 32]> scalars) -> $handle[Result[$buf[u8, 32], ZkMpcFheError]];   # ASYNC: Pippenger (window c ~ log2(n) - 3), runs on GPU above ~2^12 points
+    $fn:"msm"(&$list[$buf[u8, 32]] points, &$list[$buf[u8, 32]] scalars) -> $handle[Result[$buf[u8, 32], ZkMpcFheError]];   # ASYNC: Pippenger (window c ~ log2(n) - 3), runs on GPU above ~2^12 points
 }
 ```
 
@@ -285,22 +285,22 @@ $class: "FiatShamirTranscript" {
     # Merlin-compatible domain-separated transcript sponge (Strobe / SHAKE256)
     $fn:"new"(string domain_label) -> FiatShamirTranscript;                                            # COMPUTE; default backend Shake256
     $fn:"with_backend"(string domain_label, TranscriptBackend backend) -> FiatShamirTranscript;        # COMPUTE
-    $fn:"append_message"(&mut self, string label, &$buf[u8] data) -> $void;                            # COMPUTE; encodes label_len || label || data_len(LE32) || data
-    $fn:"append_u64"(&mut self, string label, u64 value) -> $void;                                     # COMPUTE; 8-byte little endian
-    $fn:"append_point"(&mut self, string label, ZkCurve curve, &$buf[u8] point) -> Result[$void, ZkMpcFheError];   # COMPUTE; validates canonical encoding, rejects the identity (ERR_ZK_MPC_FHE_INVALID_POINT)
-    $fn:"append_scalar"(&mut self, string label, ZkCurve curve, &$buf[u8, 32] scalar) -> Result[$void, ZkMpcFheError];   # COMPUTE; rejects scalar >= group order
-    $fn:"challenge_bytes"(&mut self, string label, &mut $buf[u8] dest) -> $void;                       # COMPUTE; any length (XOF)
-    $fn:"challenge_scalar"(&mut self, string label) -> $buf[u8, 32];                                   # COMPUTE; 64 bytes of XOF output reduced mod the group order (bias < 2^-250)
-    $fn:"fork"(&self, string branch_label) -> FiatShamirTranscript;                                    # COMPUTE; deep copy bound to a branch label (parallel sub-proofs)
-    $fn:"witness_rng"(&self, string label, &$buf[u8, 32] witness_secret, &mut OsCsprng rng) -> ChaCha20Rng;   # COMPUTE; Merlin "TranscriptRngBuilder": rekey with witness bytes + fresh entropy so a repeated transcript never repeats nonces
-    $fn:"clone_state"(&self) -> FiatShamirTranscript;                                                  # COMPUTE; identical to `fork` without a label (verifier replays)
+    $fn:"append_message"(string label, &$buf[u8] data) -> $void;                            # COMPUTE; encodes label_len || label || data_len(LE32) || data
+    $fn:"append_u64"(string label, u64 value) -> $void;                                     # COMPUTE; 8-byte little endian
+    $fn:"append_point"(string label, ZkCurve curve, &$buf[u8] point) -> Result[$void, ZkMpcFheError];   # COMPUTE; validates canonical encoding, rejects the identity (ERR_ZK_MPC_FHE_INVALID_POINT)
+    $fn:"append_scalar"(string label, ZkCurve curve, &$buf[u8, 32] scalar) -> Result[$void, ZkMpcFheError];   # COMPUTE; rejects scalar >= group order
+    $fn:"challenge_bytes"(string label, &mut $buf[u8] dest) -> $void;                       # COMPUTE; any length (XOF)
+    $fn:"challenge_scalar"(string label) -> $buf[u8, 32];                                   # COMPUTE; 64 bytes of XOF output reduced mod the group order (bias < 2^-250)
+    $fn:"fork"(string branch_label) -> FiatShamirTranscript;                                    # COMPUTE; deep copy bound to a branch label (parallel sub-proofs)
+    $fn:"witness_rng"(string label, &$buf[u8, 32] witness_secret, &mut OsCsprng rng) -> ChaCha20Rng;   # COMPUTE; Merlin "TranscriptRngBuilder": rekey with witness bytes + fresh entropy so a repeated transcript never repeats nonces
+    $fn:"clone_state"() -> FiatShamirTranscript;                                                  # COMPUTE; identical to `fork` without a label (verifier replays)
 }
 ```
 
 - **Domain separation**: the prover and the verifier must construct the transcript with the same `domain_label` (e.g. `"Vetra.Bulletproofs.RangeProof.v1"`); a mismatch yields different challenges and the verifier reports `ERR_ZK_PROOF_TRANSCRIPT_LABEL_MISMATCH` only when the proof header (`ProofBytes.system_id`) disagrees with the verifier's label; otherwise the failure is the generic `ERR_ZK_MPC_FHE_INVALID_PROOF` (the verifier cannot distinguish a wrong label from a wrong witness).
 - **Hedged nonces**: every prover that samples blinding factors takes them from `witness_rng(...)`, never from `OsCsprng` alone: a broken RNG then leaks nothing because the stream is also keyed by the witness (Merlin construction, equivalent to RFC 6979 hedging).
 - **Complexity**: absorbing `n` bytes is one Keccak-f[1600] permutation per 136 B (SHAKE256 rate) ≈ 1.2-1.6 cycles/byte with AVX-512 / ARMv8.2-SHA3; `challenge_scalar` costs 1 permutation.
-- **Execution class**: all methods `COMPUTE`; a transcript is `&mut self` (single owner), `fork` gives independent copies that may be moved to other `$routine`s (`Send`).
+- **Execution class**: all methods `COMPUTE`; a transcript is mutating (single owner), `fork` gives independent copies that may be moved to other `$routine`s (`Send`).
 
 ## 3.2 Pedersen commitments (`PedersenCommitment`, `VectorPedersen`)
 
@@ -318,9 +318,9 @@ $struct: PedersenCommitment {
     $fn:"sub_commitments"(&PedersenCommitment a, &PedersenCommitment b) -> PedersenCommitment;                     # COMPUTE
     $fn:"scale"(&PedersenCommitment a, &$buf[u8, 32] k) -> PedersenCommitment;                                      # COMPUTE; Com(k*v, k*r)
     $fn:"add_public_value"(&PedersenCommitment a, u64 delta) -> PedersenCommitment;                                 # COMPUTE; Com(v + delta, r) (public additions leave the blinding unchanged)
-    $fn:"verify_opening"(&self, u64 value, &$buf[u8, 32] blinding_r) -> Result[$void, ZkProofError];               # COMPUTE; compares the recomputed point with constant_time_compare
+    $fn:"verify_opening"(u64 value, &$buf[u8, 32] blinding_r) -> Result[$void, ZkProofError];               # COMPUTE; compares the recomputed point with constant_time_compare
     $fn:"generator_h"() -> $buf[u8, 32];                                                                            # COMPUTE: the second generator H (cached constant)
-    $fn:"to_bytes"(&self) -> $buf[u8, 32];
+    $fn:"to_bytes"() -> $buf[u8, 32];
     $fn:"from_bytes"(&$buf[u8, 32] raw) -> Result[PedersenCommitment, ZkMpcFheError];                                # COMPUTE; canonical-Ristretto check
 }
 
@@ -328,7 +328,7 @@ $struct: PedersenCommitment {
 $struct: VectorPedersen {
     u32 length;
     $fn:"setup"(u32 length, string domain_label) -> VectorPedersen;                                                 # COMPUTE up to length 4096 (one hash_to_group per generator); larger tables are built once and cached in $tier2_dram
-    $fn:"commit"(&self, &$list<$buf[u8, 32]> values, &$buf[u8, 32] blinding_r) -> $handle[Result[$buf[u8, 32], ZkMpcFheError]];   # ASYNC: one Pippenger MSM of size length + 1
+    $fn:"commit"(&$list[$buf[u8, 32]] values, &$buf[u8, 32] blinding_r) -> $handle[Result[$buf[u8, 32], ZkMpcFheError]];   # ASYNC: one Pippenger MSM of size length + 1
 }
 ```
 
@@ -343,7 +343,7 @@ $class: "SchnorrSigmaProof" {
     $fn:"verify_dlog"(string label, &$buf[u8, 32] public_y, &$buf[u8, 64] proof) -> Result[$void, ZkProofError];                # COMPUTE: 1 double-base mul (Straus), ~110 us
     $fn:"prove_dlog_base"(string label, &$buf[u8, 32] witness_x, &$buf[u8, 32] base_b, &$buf[u8, 32] public_y) -> Result[$buf[u8, 64], ZkProofError];   # COMPUTE: y = x*B for an arbitrary base (e.g. B = H for Pedersen excess proofs)
     $fn:"verify_dlog_base"(string label, &$buf[u8, 32] base_b, &$buf[u8, 32] public_y, &$buf[u8, 64] proof) -> Result[$void, ZkProofError];
-    $fn:"batch_verify_dlog"(&$list<$buf[u8, 32]> ys, &$list<$buf[u8, 64]> proofs, string label, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: random-linear-combination, one MSM of size 2n+1; failure is ERR_ZK_PROOF_BATCH_VERIFY_FAILED
+    $fn:"batch_verify_dlog"(&$list[$buf[u8, 32]] ys, &$list[$buf[u8, 64]] proofs, string label, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: random-linear-combination, one MSM of size 2n+1; failure is ERR_ZK_PROOF_BATCH_VERIFY_FAILED
 }
 
 # Chaum-Pedersen: proves log_G(A) == log_B(C) (same secret x with A = x*G and C = x*B) without revealing x. Used for VRF proofs, verifiable decryption and threshold-share validity.
@@ -354,14 +354,14 @@ $class: "DleqProof" {
 
 # Disjunction (CDS94): proves "I know x with y0 = x*G OR I know x with y1 = x*G" and hides which branch holds. Used for ring-style and plaintext-in-set proofs.
 $class: "OrProof" {
-    $fn:"prove"(string label, u8 known_branch, &$buf[u8, 32] witness_x, &$list<$buf[u8, 32]> public_ys, &mut OsCsprng rng) -> Result[$buf[u8], ZkProofError];   # COMPUTE for <= 8 branches else ASYNC variant `prove_async`; ERR_ZK_PROOF_OR_BRANCH_INVALID if known_branch >= len
-    $fn:"verify"(string label, &$list<$buf[u8, 32]> public_ys, &$buf[u8] proof) -> Result[$void, ZkProofError];
+    $fn:"prove"(string label, u8 known_branch, &$buf[u8, 32] witness_x, &$list[$buf[u8, 32]] public_ys, &mut OsCsprng rng) -> Result[$buf[u8], ZkProofError];   # COMPUTE for <= 8 branches else ASYNC variant `prove_async`; ERR_ZK_PROOF_OR_BRANCH_INVALID if known_branch >= len
+    $fn:"verify"(string label, &$list[$buf[u8, 32]] public_ys, &$buf[u8] proof) -> Result[$void, ZkProofError];
 }
 
 # Conjunction: proves k independent discrete-log statements with one shared challenge (proof size k*32 + 32).
 $class: "AndProof" {
-    $fn:"prove"(string label, &$list<$buf[u8, 32]> witnesses, &$list<$buf[u8, 32]> public_ys) -> Result[$buf[u8], ZkProofError];
-    $fn:"verify"(string label, &$list<$buf[u8, 32]> public_ys, &$buf[u8] proof) -> Result[$void, ZkProofError];
+    $fn:"prove"(string label, &$list[$buf[u8, 32]] witnesses, &$list[$buf[u8, 32]] public_ys) -> Result[$buf[u8], ZkProofError];
+    $fn:"verify"(string label, &$list[$buf[u8, 32]] public_ys, &$buf[u8] proof) -> Result[$void, ZkProofError];
 }
 ```
 
@@ -382,21 +382,21 @@ $struct: BulletproofGens {
 $class: "BulletproofRangeProof" {
     # Proves committed v in [0, 2^n_bits) via O(log n) Inner Product Argument without trusted setup
     $fn:"prove_u64"(u64 amount, &$buf[u8, 32] blinding, u8 n_bits, Option[Deadline] deadline <- Option::None) -> $handle[Result[(PedersenCommitment, BulletproofRangeProof), ZkProofError]];   # ASYNC: ~2.5-4 ms for n=64 (CPU, AVX-512 IFMA), ~1 ms on GPU MSM
-    $fn:"verify"(&self, &PedersenCommitment com, u8 n_bits) -> $handle[Result[$void, ZkProofError]];     # ASYNC: one MSM of size 2n + 2*log2(n) + 7 (~1 ms for n = 64)
+    $fn:"verify"(&PedersenCommitment com, u8 n_bits) -> $handle[Result[$void, ZkProofError]];     # ASYNC: one MSM of size 2n + 2*log2(n) + 7 (~1 ms for n = 64)
     # Aggregated proof for m commitments: proof size grows only by 2 group elements per doubling of m
-    $fn:"prove_aggregated"(&$list<u64> amounts, &$list<$buf[u8, 32]> blindings, u8 n_bits) -> $handle[Result[($list<PedersenCommitment>, BulletproofRangeProof), ZkProofError]];   # ASYNC; m must be a power of two (pad with zero-value commitments)
-    $fn:"verify_aggregated"(&self, &$list<PedersenCommitment> coms, u8 n_bits) -> $handle[Result[$void, ZkProofError]];
-    $fn:"batch_verify"(&$list<BulletproofRangeProof> proofs, &$list<PedersenCommitment> coms, u8 n_bits, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: one MSM across the batch (~35% cheaper per proof at batch size 64)
+    $fn:"prove_aggregated"(&$list[u64] amounts, &$list[$buf[u8, 32]] blindings, u8 n_bits) -> $handle[Result[($list[PedersenCommitment], BulletproofRangeProof), ZkProofError]];   # ASYNC; m must be a power of two (pad with zero-value commitments)
+    $fn:"verify_aggregated"(&$list[PedersenCommitment] coms, u8 n_bits) -> $handle[Result[$void, ZkProofError]];
+    $fn:"batch_verify"(&$list[BulletproofRangeProof] proofs, &$list[PedersenCommitment] coms, u8 n_bits, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: one MSM across the batch (~35% cheaper per proof at batch size 64)
     $fn:"size_bytes"(u8 n_bits, u32 m) -> usize;                    # COMPUTE: (2*ceil(log2(n_bits*m)) + 9) * 32
-    $fn:"to_bytes"(&self) -> ProofBytes;                            # COMPUTE
+    $fn:"to_bytes"() -> ProofBytes;                            # COMPUTE
     $fn:"from_bytes"(&$buf[u8] raw) -> Result[BulletproofRangeProof, ZkMpcFheError];   # COMPUTE: canonical-scalar and canonical-point checks
 }
 
 # Bulletproofs for arbitrary R1CS statements (arithmetic circuits): used for shuffles, set membership and confidential assets.
 $class: "BulletproofR1cs" {
-    $fn:"new_prover"(&BulletproofGens gens, &$list<PedersenCommitment> input_commitments_hint) -> BulletproofR1cs;   # COMPUTE
-    $fn:"prove"(&mut self, &R1csBuilder cs, &$list<$buf[u8, 32]> witness) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: O(n log n) with n = multiplication gates
-    $fn:"verify"(&R1csBuilder cs, &BulletproofGens gens, &$list<PedersenCommitment> inputs, &$buf[u8] proof) -> $handle[Result[$void, ZkProofError]];   # ASYNC: O(n) single MSM
+    $fn:"new_prover"(&BulletproofGens gens, &$list[PedersenCommitment] input_commitments_hint) -> BulletproofR1cs;   # COMPUTE
+    $fn:"prove"(&R1csBuilder cs, &$list[$buf[u8, 32]] witness) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: O(n log n) with n = multiplication gates
+    $fn:"verify"(&R1csBuilder cs, &BulletproofGens gens, &$list[PedersenCommitment] inputs, &$buf[u8] proof) -> $handle[Result[$void, ZkProofError]];   # ASYNC: O(n) single MSM
 }
 ```
 
@@ -412,17 +412,17 @@ $struct: KzgOpening { BlsG1Point proof; $buf[u8, 32] eval_y; }
 
 $class: "KzgCommitment" {
     # Kate-Zaverucha-Goldberg polynomial commitment on BLS12-381
-    $fn:"commit_poly"(SrsHandle srs, &$list<CtBigUint<4>> coeffs) -> $handle[Result[BlsG1Point, ZkProofError]];                         # ASYNC: MSM of size deg+1 over [tau^i]G1 (monomial basis)
-    $fn:"open_at"(SrsHandle srs, &$list<CtBigUint<4>> coeffs, &CtBigUint<4> z_eval_pt) -> $handle[Result[(CtBigUint<4>, BlsG1Point), ZkProofError]];   # ASYNC: Horner evaluation + synthetic division by (X - z) + MSM
-    $fn:"verify_opening"(&BlsG1Point com, &CtBigUint<4> z, &CtBigUint<4> eval_y, &BlsG1Point pi, SrsHandle srs) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 2 pairings: e(C - y*G1, G2) == e(pi, [tau]G2 - z*G2) (~1.2 ms single core)
+    $fn:"commit_poly"(SrsHandle srs, &$list[CtBigUint[4]] coeffs) -> $handle[Result[BlsG1Point, ZkProofError]];                         # ASYNC: MSM of size deg+1 over [tau^i]G1 (monomial basis)
+    $fn:"open_at"(SrsHandle srs, &$list[CtBigUint[4]] coeffs, &CtBigUint[4] z_eval_pt) -> $handle[Result[(CtBigUint[4], BlsG1Point), ZkProofError]];   # ASYNC: Horner evaluation + synthetic division by (X - z) + MSM
+    $fn:"verify_opening"(&BlsG1Point com, &CtBigUint[4] z, &CtBigUint[4] eval_y, &BlsG1Point pi, SrsHandle srs) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 2 pairings: e(C - y*G1, G2) == e(pi, [tau]G2 - z*G2) (~1.2 ms single core)
     # Batch opening of several polynomials at one point and batch verification of independent openings (random linear combination, 2 pairings in total)
-    $fn:"open_batch_same_point"(SrsHandle srs, &$list<$list<CtBigUint<4>>> polys, &CtBigUint<4> z, &CtBigUint<4> gamma) -> $handle[Result[($list<CtBigUint<4>>, BlsG1Point), ZkProofError]];
-    $fn:"verify_batch"(&$list<BlsG1Point> coms, &$list<CtBigUint<4>> zs, &$list<CtBigUint<4>> ys, &$list<BlsG1Point> pis, SrsHandle srs, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];
+    $fn:"open_batch_same_point"(SrsHandle srs, &$list[$list[CtBigUint[4]]] polys, &CtBigUint[4] z, &CtBigUint[4] gamma) -> $handle[Result[($list[CtBigUint[4]], BlsG1Point), ZkProofError]];
+    $fn:"verify_batch"(&$list[BlsG1Point] coms, &$list[CtBigUint[4]] zs, &$list[CtBigUint[4]] ys, &$list[BlsG1Point] pis, SrsHandle srs, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];
     # EIP-4844 blob helpers (4096 field elements of 32 bytes = 131072-byte blob; Lagrange-basis SRS, bit-reversed evaluation domain)
     $fn:"blob_to_commitment"(SrsHandle srs, &$buf[u8] blob) -> $handle[Result[BlsG1Point, ZkProofError]];           # ASYNC: MSM of size 4096 (~25 ms CPU, ~3 ms GPU)
     $fn:"compute_blob_proof"(SrsHandle srs, &$buf[u8] blob, &BlsG1Point commitment) -> $handle[Result[BlsG1Point, ZkProofError]];
     $fn:"verify_blob_proof"(SrsHandle srs, &$buf[u8] blob, &BlsG1Point commitment, &BlsG1Point proof) -> $handle[Result[$void, ZkProofError]];
-    $fn:"compute_point_eval_proof"(SrsHandle srs, &$buf[u8] blob, &CtBigUint<4> z) -> $handle[Result[KzgOpening, ZkProofError]];   # barycentric evaluation when z is in the domain: ERR_ZK_PROOF_EVAL_POINT_IN_DOMAIN is returned only if the caller sets `forbid_domain_points`
+    $fn:"compute_point_eval_proof"(SrsHandle srs, &$buf[u8] blob, &CtBigUint[4] z) -> $handle[Result[KzgOpening, ZkProofError]];   # barycentric evaluation when z is in the domain: ERR_ZK_PROOF_EVAL_POINT_IN_DOMAIN is returned only if the caller sets `forbid_domain_points`
 }
 ```
 
@@ -443,19 +443,19 @@ $struct: PlonkVerifyingKey { $buf[u8] bytes; u32 rows_pow2; u32 num_public_input
 
 $class: "PlonkCircuitBuilder" {
     $fn:"new"(u32 max_rows_pow2) -> PlonkCircuitBuilder;                                           # COMPUTE; max rows 2^max_rows_pow2 (<= 2^28 on BLS12-381, bounded by the SRS)
-    $fn:"add_mul_gate"(&mut self, u32 wire_a, u32 wire_b, u32 wire_c) -> $void;                    # COMPUTE: c = a * b
-    $fn:"add_add_gate"(&mut self, u32 wire_a, u32 wire_b, u32 wire_c) -> $void;                    # COMPUTE: c = a + b
-    $fn:"add_const_gate"(&mut self, u32 wire, &CtBigUint<4> value) -> $void;                       # COMPUTE: wire == value
-    $fn:"add_boolean_gate"(&mut self, u32 wire) -> $void;                                          # COMPUTE: wire * (wire - 1) == 0
-    $fn:"add_custom_gate"(&mut self, &$list<CtBigUint<4>> selectors, &$list<u32> wires) -> Result[$void, ZkProofError];   # COMPUTE; selectors define qL, qR, qO, qM, qC (+ optional extra selectors for width-4 UltraPlonk rows)
-    $fn:"add_lookup"(&mut self, u32 wire, &$list<CtBigUint<4>> table) -> Result[$void, ZkProofError];   # COMPUTE: plookup argument (table padded to a power of two)
-    $fn:"connect"(&mut self, u32 wire_x, u32 wire_y) -> Result[$void, ZkProofError];               # COMPUTE: copy constraint x == y (wire permutation sigma)
-    $fn:"constrain_public_input"(&mut self, u32 row_idx) -> $void;
-    $fn:"compile"(&self, SrsHandle srs) -> $handle[Result[(PlonkProvingKey, PlonkVerifyingKey), ZkProofError]];   # ASYNC: preprocessing (selector + permutation polynomial commitments)
-    $fn:"prove"(&self, &$list<CtBigUint<4>> witness) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: dominated by ~9 MSMs of size n and ~30 NTTs of size 4n; refuses an unsatisfied witness (ERR_ZK_PROOF_CIRCUIT_UNSATISFIED)
-    $fn:"verify"(&$buf[u8] vk_bytes, &$list<CtBigUint<4>> pub_inputs, &$buf[u8] proof_bytes) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 2 pairings + ~16 G1 scalar multiplications (~2 ms)
-    $fn:"num_rows"(&self) -> u32;                                                                  # COMPUTE
-    $fn:"estimate"(&self, SrsHandle srs) -> PlonkCostEstimate;                                      # COMPUTE: gates, MSM sizes, peak $vmem bytes per tier
+    $fn:"add_mul_gate"(u32 wire_a, u32 wire_b, u32 wire_c) -> $void;                    # COMPUTE: c = a * b
+    $fn:"add_add_gate"(u32 wire_a, u32 wire_b, u32 wire_c) -> $void;                    # COMPUTE: c = a + b
+    $fn:"add_const_gate"(u32 wire, &CtBigUint[4] value) -> $void;                       # COMPUTE: wire == value
+    $fn:"add_boolean_gate"(u32 wire) -> $void;                                          # COMPUTE: wire * (wire - 1) == 0
+    $fn:"add_custom_gate"(&$list[CtBigUint[4]] selectors, &$list[u32] wires) -> Result[$void, ZkProofError];   # COMPUTE; selectors define qL, qR, qO, qM, qC (+ optional extra selectors for width-4 UltraPlonk rows)
+    $fn:"add_lookup"(u32 wire, &$list[CtBigUint[4]] table) -> Result[$void, ZkProofError];   # COMPUTE: plookup argument (table padded to a power of two)
+    $fn:"connect"(u32 wire_x, u32 wire_y) -> Result[$void, ZkProofError];               # COMPUTE: copy constraint x == y (wire permutation sigma)
+    $fn:"constrain_public_input"(u32 row_idx) -> $void;
+    $fn:"compile"(SrsHandle srs) -> $handle[Result[(PlonkProvingKey, PlonkVerifyingKey), ZkProofError]];   # ASYNC: preprocessing (selector + permutation polynomial commitments)
+    $fn:"prove"(&$list[CtBigUint[4]] witness) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: dominated by ~9 MSMs of size n and ~30 NTTs of size 4n; refuses an unsatisfied witness (ERR_ZK_PROOF_CIRCUIT_UNSATISFIED)
+    $fn:"verify"(&$buf[u8] vk_bytes, &$list[CtBigUint[4]] pub_inputs, &$buf[u8] proof_bytes) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 2 pairings + ~16 G1 scalar multiplications (~2 ms)
+    $fn:"num_rows"() -> u32;                                                                  # COMPUTE
+    $fn:"estimate"(SrsHandle srs) -> PlonkCostEstimate;                                      # COMPUTE: gates, MSM sizes, peak $vmem bytes per tier
 }
 
 $struct: PlonkCostEstimate { u32 rows; u64 msm_points; u64 ntt_ops; u64 peak_tier2_bytes; u64 peak_tier1_bytes; }
@@ -473,11 +473,11 @@ $struct: R1csTerm { u32 var; $buf[u8, 32] coeff; }          # coefficient little
 
 $class: "R1csBuilder" {
     $fn:"new"(ZkCurve curve) -> Result[R1csBuilder, ZkMpcFheError];                              # COMPUTE; Bls12_381 or Bn254
-    $fn:"alloc_public"(&mut self) -> u32;                                                        # COMPUTE
-    $fn:"alloc_private"(&mut self) -> u32;
-    $fn:"add_constraint"(&mut self, &$list<R1csTerm> a, &$list<R1csTerm> b, &$list<R1csTerm> c) -> Result[$void, ZkProofError];   # COMPUTE: <A,z> * <B,z> == <C,z>
-    $fn:"num_constraints"(&self) -> u32;
-    $fn:"is_satisfied"(&self, &$list<CtBigUint<4>> assignment) -> bool;                          # COMPUTE: debugging helper, O(nnz)
+    $fn:"alloc_public"() -> u32;                                                        # COMPUTE
+    $fn:"alloc_private"() -> u32;
+    $fn:"add_constraint"(&$list[R1csTerm] a, &$list[R1csTerm] b, &$list[R1csTerm] c) -> Result[$void, ZkProofError];   # COMPUTE: <A,z> * <B,z> == <C,z>
+    $fn:"num_constraints"() -> u32;
+    $fn:"is_satisfied"(&$list[CtBigUint[4]] assignment) -> bool;                          # COMPUTE: debugging helper, O(nnz)
 }
 
 $struct: Groth16ProvingKey   { $buf[u8] bytes; u32 num_constraints; u32 num_public; }
@@ -491,15 +491,15 @@ $class: "Groth16Setup" {
 }
 
 $class: "Groth16Prover" {
-    $fn:"prove"(&Groth16ProvingKey pk, &R1csBuilder cs, &$list<CtBigUint<4>> assignment, &mut OsCsprng rng, ProverConfig cfg <- ProverConfig {}) -> $handle[Result[ProofBytes, ZkProofError]];   # ASYNC: 3 MSMs over G1, 1 over G2, 7 NTTs of size n (~ n log n); rerandomized with fresh (r, s) so proofs of the same statement differ
+    $fn:"prove"(&Groth16ProvingKey pk, &R1csBuilder cs, &$list[CtBigUint[4]] assignment, &mut OsCsprng rng, ProverConfig cfg <- ProverConfig {}) -> $handle[Result[ProofBytes, ZkProofError]];   # ASYNC: 3 MSMs over G1, 1 over G2, 7 NTTs of size n (~ n log n); rerandomized with fresh (r, s) so proofs of the same statement differ
 }
 
 $cls: "Groth16Verifier" {
     $static $method: "from_vk_bytes"(&$buf[u8] vk_bytes) -> Result[Groth16Verifier, ZkMpcFheError];                # COMPUTE: validates every vk element is in the prime-order subgroup
-    $mtd:"verify"(&self, &$buf[u8] proof_bytes, $list<$list<u8>> public_inputs) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 3 Miller loops + 1 final exponentiation (e(alpha, beta) is precomputed in `prepare`) + MSM over |public_inputs| IC points
-    $mtd:"verify_batch"(&self, $list<$buf[u8]> proofs, $list<$list<$list<u8>>> public_inputs, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: random linear combination, n+2 Miller loops, 1 final exponentiation
-    $mtd:"prepare"(&mut self) -> $void;                                                                              # COMPUTE: caches the prepared vk (e(alpha, beta), -gamma, -delta line functions)
-    $mtd:"proof_len"(&self) -> usize;                                                                               # COMPUTE: 192 (BLS12-381 compressed) / 128 (BN254 compressed) / 256 (BN254 uncompressed EVM encoding)
+    $mtd:"verify"(&$buf[u8] proof_bytes, $list[$list[u8]] public_inputs) -> $handle[Result[$void, ZkProofError]];   # ASYNC: 3 Miller loops + 1 final exponentiation (e(alpha, beta) is precomputed in `prepare`) + MSM over |public_inputs| IC points
+    $mtd:"verify_batch"($list[$buf[u8]] proofs, $list[$list[$list[u8]]] public_inputs, &mut OsCsprng rng) -> $handle[Result[$void, ZkProofError]];   # ASYNC: random linear combination, n+2 Miller loops, 1 final exponentiation
+    $mtd:"prepare"() -> $void;                                                                              # COMPUTE: caches the prepared vk (e(alpha, beta), -gamma, -delta line functions)
+    $mtd:"proof_len"() -> usize;                                                                               # COMPUTE: 192 (BLS12-381 compressed) / 128 (BN254 compressed) / 256 (BN254 uncompressed EVM encoding)
 }
 ```
 
@@ -519,26 +519,26 @@ $struct: FriParams {
     u8 folding_factor_log2;     # 1 (fold by 2) .. 4 (fold by 16)
     u32 final_poly_degree_log2; # FRI stops when the polynomial has degree < 2^this (default 5)
     HashAlg merkle_hash;        # Blake3_256 (default, fastest) or Poseidon2 (recursion-friendly)
-    $fn:"conjectured_security_bits"(&self) -> u32;   # COMPUTE: num_queries * log2(blowup) + grinding_bits
-    $fn:"proven_security_bits"(&self) -> u32;        # COMPUTE: Johnson-bound estimate: num_queries * log2(blowup) / 2 + grinding_bits (capped by the extension-field size)
+    $fn:"conjectured_security_bits"() -> u32;   # COMPUTE: num_queries * log2(blowup) + grinding_bits
+    $fn:"proven_security_bits"() -> u32;        # COMPUTE: Johnson-bound estimate: num_queries * log2(blowup) / 2 + grinding_bits (capped by the extension-field size)
 }
 
 # Algebraic Intermediate Representation: width columns, a transition constraint polynomial and boundary constraints.
 $trait: Air {
-    $fn:"trace_width"(&self) -> u32;
-    $fn:"constraint_degree"(&self) -> u32;     # max total degree of the transition constraints (2..8)
-    $fn:"evaluate_transition"(&self, &$list<u64> current_row, &$list<u64> next_row, &mut $list<u64> out_residuals) -> $void;   # COMPUTE; all residuals must be 0
-    $fn:"boundary_constraints"(&self) -> $list<(u32, u64, u64)>;   # (column, row, value)
+    $fn:"trace_width"() -> u32;
+    $fn:"constraint_degree"() -> u32;     # max total degree of the transition constraints (2..8)
+    $fn:"evaluate_transition"(&$list[u64] current_row, &$list[u64] next_row, &mut $list[u64] out_residuals) -> $void;   # COMPUTE; all residuals must be 0
+    $fn:"boundary_constraints"() -> $list[(u32, u64, u64)];   # (column, row, value)
 }
 
-$struct: AirTrace { $list<$list<u64>> columns; u32 rows_log2; }
+$struct: AirTrace { $list[$list[u64]] columns; u32 rows_log2; }
 
 $class: "FriStarkProver" {
     # Post-quantum transparent STARK prover via Reed-Solomon LDE & FRI folding over Goldilocks field
-    $fn:"prove_air_trace"(u32 blowup_factor, &$list<$list<u64>> execution_trace) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: legacy convenience form (default FriParams, generic AIR from the trace shape)
+    $fn:"prove_air_trace"(u32 blowup_factor, &$list[$list[u64]] execution_trace) -> $handle[Result[$buf[u8], ZkProofError]];   # ASYNC: legacy convenience form (default FriParams, generic AIR from the trace shape)
     $fn:"prove"(&dyn Air air, &AirTrace trace, FriParams params, ProverConfig cfg <- ProverConfig {}) -> $handle[Result[ProofBytes, ZkProofError]];   # ASYNC: O(T * B * log(T * B)) with trace length T and blowup B; LDE columns held in $tier1_vram/$tier2_dram
-    $fn:"verify_stark"(&$buf[u8] proof_bytes, &$list<u64> public_boundary) -> $handle[Result[$void, ZkProofError]];            # ASYNC: O(num_queries * log^2(T * B)) hashes (a few ms)
-    $fn:"verify"(&dyn Air air, &ProofBytes proof, FriParams params, &$list<u64> public_boundary) -> $handle[Result[$void, ZkProofError]];
+    $fn:"verify_stark"(&$buf[u8] proof_bytes, &$list[u64] public_boundary) -> $handle[Result[$void, ZkProofError]];            # ASYNC: O(num_queries * log^2(T * B)) hashes (a few ms)
+    $fn:"verify"(&dyn Air air, &ProofBytes proof, FriParams params, &$list[u64] public_boundary) -> $handle[Result[$void, ZkProofError]];
     $fn:"estimate"(&dyn Air air, u32 rows_log2, FriParams params) -> StarkCostEstimate;       # COMPUTE: proof bytes, peak bytes per $vmem tier, NTT size
 }
 
@@ -580,10 +580,10 @@ $struct: MpcPartyConfig {
 
 # Authenticated, confidential, ordered point-to-point channel between parties. Implementations: TLS 1.3 (std-ssl-tls-library.md), QUIC streams, in-process loopback for tests.
 $trait: MpcChannel {
-    $fn:"send"(&mut self, u16 to_party, &$buf[u8] msg) -> $handle[Result[$void, MpcError]];          # ASYNC
-    $fn:"recv"(&mut self, u16 from_party) -> $handle[Result[$buf[u8], MpcError]];                     # ASYNC
-    $fn:"broadcast_consistent"(&mut self, &$buf[u8] msg) -> $handle[Result[$list<$buf[u8]>, MpcError]];   # ASYNC: echo-broadcast; all honest parties get the same vector or abort (needed by DKG / blame)
-    $fn:"close"(&mut self) -> $void;                                                                 # COMPUTE
+    $fn:"send"(u16 to_party, &$buf[u8] msg) -> $handle[Result[$void, MpcError]];          # ASYNC
+    $fn:"recv"(u16 from_party) -> $handle[Result[$buf[u8], MpcError]];                     # ASYNC
+    $fn:"broadcast_consistent"(&$buf[u8] msg) -> $handle[Result[$list[$buf[u8]], MpcError]];   # ASYNC: echo-broadcast; all honest parties get the same vector or abort (needed by DKG / blame)
+    $fn:"close"() -> $void;                                                                 # COMPUTE
 }
 ```
 
@@ -601,10 +601,10 @@ $enum: OtExtensionKind : uint8 { Iknp = 0, Kos15 = 1, SilentVole = 2 }   # Iknp:
 
 $class: "OtExtension" {
     # Turns kappa = 128 base OTs into millions of 1-out-of-2 string OTs using only AES-NI/ARMv8-CE and hashing (~10-20 M OT/s per core).
-    $fn:"run_sender"(&mut dyn MpcChannel ch, u16 peer, OtExtensionKind kind, &$list<($buf[u8, 16], $buf[u8, 16])> messages) -> $handle[Result[$void, MpcError]];   # ASYNC: sender holds message pairs
-    $fn:"run_receiver"(&mut dyn MpcChannel ch, u16 peer, OtExtensionKind kind, &$buf[u8] choice_bits) -> $handle[Result[$list<$buf[u8, 16]>, MpcError]];          # ASYNC: receiver obtains one message per choice bit (bit-packed)
-    $fn:"random_ot_sender"(&mut dyn MpcChannel ch, u16 peer, u32 count) -> $handle[Result[$list<($buf[u8, 16], $buf[u8, 16])>, MpcError]];                        # ASYNC: correlated/random OT (feeds GMW AND gates and Beaver-triple generation)
-    $fn:"random_ot_receiver"(&mut dyn MpcChannel ch, u16 peer, &$buf[u8] choice_bits) -> $handle[Result[$list<$buf[u8, 16]>, MpcError]];
+    $fn:"run_sender"(&mut dyn MpcChannel ch, u16 peer, OtExtensionKind kind, &$list[($buf[u8, 16], $buf[u8, 16])] messages) -> $handle[Result[$void, MpcError]];   # ASYNC: sender holds message pairs
+    $fn:"run_receiver"(&mut dyn MpcChannel ch, u16 peer, OtExtensionKind kind, &$buf[u8] choice_bits) -> $handle[Result[$list[$buf[u8, 16]], MpcError]];          # ASYNC: receiver obtains one message per choice bit (bit-packed)
+    $fn:"random_ot_sender"(&mut dyn MpcChannel ch, u16 peer, u32 count) -> $handle[Result[$list[($buf[u8, 16], $buf[u8, 16])], MpcError]];                        # ASYNC: correlated/random OT (feeds GMW AND gates and Beaver-triple generation)
+    $fn:"random_ot_receiver"(&mut dyn MpcChannel ch, u16 peer, &$buf[u8] choice_bits) -> $handle[Result[$list[$buf[u8, 16]], MpcError]];
 }
 ```
 
@@ -620,11 +620,11 @@ $enum: GateKind : uint8 { And = 0, Xor = 1, Xnor = 2, Not = 3, Or = 4, Nand = 5,
 $struct: NetlistIr {
     u32 num_gates;
     u32 num_wires;
-    $list<u32> input_bits;        # bits per input value (party 0 first)
-    $list<u32> output_bits;
-    $list<(GateKind, u32, u32, u32)> gates;   # (kind, in_a, in_b, out); Not has in_b == in_a; Mux uses three inputs via a MUX expansion into AND/XOR
+    $list[u32] input_bits;        # bits per input value (party 0 first)
+    $list[u32] output_bits;
+    $list[(GateKind, u32, u32, u32)] gates;   # (kind, in_a, in_b, out); Not has in_b == in_a; Mux uses three inputs via a MUX expansion into AND/XOR
     $fn:"parse"(string bristol_text) -> Result[NetlistIr, MpcError];          # COMPUTE; ERR_ZK_MPC_FHE_NETLIST_PARSE_ERROR on syntax errors, ERR_MPC_NETLIST_CYCLE on a combinational loop, ERR_MPC_NETLIST_UNSUPPORTED_GATE for unknown kinds
-    $fn:"and_count"(&self) -> u64;                                            # COMPUTE: number of AND-type gates (the only gates that cost communication/ciphertexts)
+    $fn:"and_count"() -> u64;                                            # COMPUTE: number of AND-type gates (the only gates that cost communication/ciphertexts)
 }
 
 $struct: GarbledCircuit {
@@ -633,15 +633,15 @@ $struct: GarbledCircuit {
     $buf[u8, 32] netlist_digest;     # H(netlist), checked on evaluate (ERR_MPC_GARBLED_TABLE_INVALID on mismatch)
 }
 
-$struct: GarblerSecrets { Zeroizing[$buf[u8, 16]] delta; $list<($buf[u8, 16], $buf[u8, 16])> input_labels; }   # global free-XOR offset delta (LSB = 1) and the (label0, label1) pairs of the garbler's inputs
+$struct: GarblerSecrets { Zeroizing[$buf[u8, 16]] delta; $list[($buf[u8, 16], $buf[u8, 16])] input_labels; }   # global free-XOR offset delta (LSB = 1) and the (label0, label1) pairs of the garbler's inputs
 
 $class: "YaoGarbledCircuit" {
     # Half-gates (Zahur-Rosulek-Evans 2015) + free-XOR (Kolesnikov-Schneider 2008) + point-and-permute + fixed-key AES hash (JustGarble / Guo et al. 2020 tweakable circular-correlation-robust hash)
     $fn:"garble"(&NetlistIr netlist, &mut OsCsprng rng) -> $handle[Result[(GarbledCircuit, GarblerSecrets), MpcError]];                 # ASYNC: ~15-25 ns per AND gate per core (AES-NI); parallel over topological levels
-    $fn:"encode_inputs"(&GarblerSecrets secrets, u32 input_index, &$buf[u8] bits) -> Result[$list<$buf[u8, 16]>, MpcError];            # COMPUTE: selects the label matching each of the garbler's own input bits
-    $fn:"evaluate"(&GarbledCircuit gc, &NetlistIr netlist, $list<$buf[u8, 16]> active_labels) -> $handle[Result[$buf[u8], MpcError]];  # ASYNC: ~10-15 ns per AND gate; returns the decoded output bits, ERR_MPC_LABEL_DECODE_FAILED if an output label matches neither label
+    $fn:"encode_inputs"(&GarblerSecrets secrets, u32 input_index, &$buf[u8] bits) -> Result[$list[$buf[u8, 16]], MpcError];            # COMPUTE: selects the label matching each of the garbler's own input bits
+    $fn:"evaluate"(&GarbledCircuit gc, &NetlistIr netlist, $list[$buf[u8, 16]] active_labels) -> $handle[Result[$buf[u8], MpcError]];  # ASYNC: ~10-15 ns per AND gate; returns the decoded output bits, ERR_MPC_LABEL_DECODE_FAILED if an output label matches neither label
     $fn:"transfer_evaluator_inputs"(&mut dyn MpcChannel ch, u16 peer, &GarblerSecrets secrets, u32 input_index) -> $handle[Result[$void, MpcError]];   # ASYNC: one OT per evaluator input bit (OtExtension)
-    $fn:"evaluator_obtain_labels"(&mut dyn MpcChannel ch, u16 peer, &$buf[u8] choice_bits) -> $handle[Result[$list<$buf[u8, 16]>, MpcError]];     # ASYNC
+    $fn:"evaluator_obtain_labels"(&mut dyn MpcChannel ch, u16 peer, &$buf[u8] choice_bits) -> $handle[Result[$list[$buf[u8, 16]], MpcError]];     # ASYNC
     $fn:"run_two_party"(&mut dyn MpcChannel ch, u16 peer, &NetlistIr netlist, SecurityModel model, &$buf[u8] my_input_bits, bool i_am_garbler) -> $handle[Result[$buf[u8], MpcError]];   # ASYNC: end-to-end driver (garble, send tables, OT, evaluate, decode); Malicious = authenticated garbling / cut-and-choose depending on `model`
 }
 ```
@@ -659,27 +659,27 @@ $enum: ShareRing : uint8 { Z2k64 = 0, FrBls12_381 = 1, FrRistretto255 = 2, GF2_1
 $struct: Share { u16 index; ShareRing ring; Zeroizing[$buf[u8, 32]] value; }
 
 $class: "SecretSharing" {
-    $fn:"additive_split"(ShareRing ring, &$buf[u8, 32] secret, u16 n, &mut OsCsprng rng) -> Result[$list<Share>, MpcError];       # COMPUTE: n-1 random shares + 1 correction share
-    $fn:"additive_reconstruct"(&$list<Share> shares) -> Result[Zeroizing[$buf[u8, 32]], MpcError];                                 # COMPUTE
-    $fn:"shamir_split"(ShareRing ring, &$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[$list<Share>, MpcError];   # COMPUTE: polynomial of degree threshold-1 with f(0) = secret, shares f(1..n); ERR_MPC_THRESHOLD_INVALID if threshold == 0 or > n
-    $fn:"shamir_reconstruct"(&$list<Share> shares) -> Result[Zeroizing[$buf[u8, 32]], MpcError];                                   # COMPUTE: Lagrange at 0 (O(k^2)); duplicates -> ERR_MPC_PARTY_ID_INVALID
-    $fn:"lagrange_coefficient"(ShareRing ring, u16 i, &$list<u16> signer_set) -> Result[$buf[u8, 32], MpcError];                   # COMPUTE: lambda_i = prod_{j != i} j / (j - i); used by threshold signing
+    $fn:"additive_split"(ShareRing ring, &$buf[u8, 32] secret, u16 n, &mut OsCsprng rng) -> Result[$list[Share], MpcError];       # COMPUTE: n-1 random shares + 1 correction share
+    $fn:"additive_reconstruct"(&$list[Share] shares) -> Result[Zeroizing[$buf[u8, 32]], MpcError];                                 # COMPUTE
+    $fn:"shamir_split"(ShareRing ring, &$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[$list[Share], MpcError];   # COMPUTE: polynomial of degree threshold-1 with f(0) = secret, shares f(1..n); ERR_MPC_THRESHOLD_INVALID if threshold == 0 or > n
+    $fn:"shamir_reconstruct"(&$list[Share] shares) -> Result[Zeroizing[$buf[u8, 32]], MpcError];                                   # COMPUTE: Lagrange at 0 (O(k^2)); duplicates -> ERR_MPC_PARTY_ID_INVALID
+    $fn:"lagrange_coefficient"(ShareRing ring, u16 i, &$list[u16] signer_set) -> Result[$buf[u8, 32], MpcError];                   # COMPUTE: lambda_i = prod_{j != i} j / (j - i); used by threshold signing
     $fn:"add_shares"(&Share a, &Share b) -> Result[Share, MpcError];                                                              # COMPUTE: local, linear
     $fn:"scale_share"(&Share a, &$buf[u8, 32] public_k) -> Share;                                                                  # COMPUTE
 }
 
 # Feldman VSS: commitments C_j = a_j * G to the coefficients allow each recipient to check its share; binding but only computationally hiding.
-$struct: FeldmanCommitments { $list<$buf[u8, 32]> coeff_commitments; }
+$struct: FeldmanCommitments { $list[$buf[u8, 32]] coeff_commitments; }
 
 $class: "FeldmanVss" {
-    $fn:"deal"(&$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[($list<Share>, FeldmanCommitments), MpcError];   # COMPUTE: n + threshold fixed-base muls
+    $fn:"deal"(&$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[($list[Share], FeldmanCommitments), MpcError];   # COMPUTE: n + threshold fixed-base muls
     $fn:"verify_share"(&Share share, &FeldmanCommitments comms) -> Result[$void, MpcError];                                       # COMPUTE: share*G == sum_j index^j * C_j (one MSM of size threshold); ERR_MPC_SHARE_VERIFICATION_FAILED
 }
 
 # Pedersen VSS: perfectly hiding (uses the Pedersen second generator H); the basis of FROST-DKG-style key generation without trusted dealer.
 $class: "PedersenVss" {
-    $fn:"deal"(&$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[($list<(Share, Share)>, $list<$buf[u8, 32]>), MpcError];   # COMPUTE: (share, blinding share) pairs + commitments
-    $fn:"verify_share"(&Share share, &Share blinding_share, &$list<$buf[u8, 32]> commitments) -> Result[$void, MpcError];        # COMPUTE
+    $fn:"deal"(&$buf[u8, 32] secret, u16 threshold, u16 n, &mut OsCsprng rng) -> Result[($list[(Share, Share)], $list[$buf[u8, 32]]), MpcError];   # COMPUTE: (share, blinding share) pairs + commitments
+    $fn:"verify_share"(&Share share, &Share blinding_share, &$list[$buf[u8, 32]] commitments) -> Result[$void, MpcError];        # COMPUTE
 }
 ```
 
@@ -694,18 +694,18 @@ $struct: BeaverTriple { Share a; Share b; Share c; }   # c = a * b (shared); eac
 
 $class: "BeaverPool" {
     $fn:"new"(ShareRing ring, MpcPartyConfig cfg) -> BeaverPool;                                                                   # COMPUTE
-    $fn:"generate_ot"(&mut self, &mut dyn MpcChannel ch, u32 count) -> $handle[Result[$void, MpcError]];                                # ASYNC: Gilboa multiplication from random OTs (2 parties), ~64 OTs per Z2k64 triple
-    $fn:"generate_he"(&mut self, &mut dyn MpcChannel ch, &BfvContext he, u32 count) -> $handle[Result[$void, MpcError]];               # ASYNC: BFV-based triples (n parties), SPDZ-style sacrifice check in Malicious mode
-    $fn:"available"(&self) -> u64;                                                                                                 # COMPUTE
-    $fn:"take"(&mut self) -> Result[BeaverTriple, MpcError];                                                                       # COMPUTE: ERR_MPC_BEAVER_TRIPLES_EXHAUSTED when empty
+    $fn:"generate_ot"(&mut dyn MpcChannel ch, u32 count) -> $handle[Result[$void, MpcError]];                                # ASYNC: Gilboa multiplication from random OTs (2 parties), ~64 OTs per Z2k64 triple
+    $fn:"generate_he"(&mut dyn MpcChannel ch, &BfvContext he, u32 count) -> $handle[Result[$void, MpcError]];               # ASYNC: BFV-based triples (n parties), SPDZ-style sacrifice check in Malicious mode
+    $fn:"available"() -> u64;                                                                                                 # COMPUTE
+    $fn:"take"() -> Result[BeaverTriple, MpcError];                                                                       # COMPUTE: ERR_MPC_BEAVER_TRIPLES_EXHAUSTED when empty
 }
 
 $class: "ArithmeticMpc" {
     $fn:"new"(MpcPartyConfig cfg, ShareRing ring) -> ArithmeticMpc;                                                                # COMPUTE
-    $fn:"input"(&mut self, &mut dyn MpcChannel ch, u16 owner, Option[$buf[u8, 32]] value) -> $handle[Result[Share, MpcError]];           # ASYNC: owner secret-shares its value, others receive their share
-    $fn:"mul"(&mut self, &mut dyn MpcChannel ch, &mut BeaverPool pool, &Share x, &Share y) -> $handle[Result[Share, MpcError]];        # ASYNC: one round: open d = x - a and e = y - b, z = c + d*b + e*a (+ d*e at party 1)
-    $fn:"open"(&mut self, &mut dyn MpcChannel ch, &Share x) -> $handle[Result[$buf[u8, 32], MpcError]];                                # ASYNC: broadcast shares and reconstruct; in Malicious mode followed by a batched MAC check (ERR_MPC_MAC_CHECK_FAILED)
-    $fn:"open_checked"(&mut self, &mut dyn MpcChannel ch, &$list<Share> xs) -> $handle[Result[$list<$buf[u8, 32]>, MpcError]];        # ASYNC: SPDZ-style: reveals xs then verifies sum_i r_i * (mac_i - alpha * x_i) == 0 with one random combination
+    $fn:"input"(&mut dyn MpcChannel ch, u16 owner, Option[$buf[u8, 32]] value) -> $handle[Result[Share, MpcError]];           # ASYNC: owner secret-shares its value, others receive their share
+    $fn:"mul"(&mut dyn MpcChannel ch, &mut BeaverPool pool, &Share x, &Share y) -> $handle[Result[Share, MpcError]];        # ASYNC: one round: open d = x - a and e = y - b, z = c + d*b + e*a (+ d*e at party 1)
+    $fn:"open"(&mut dyn MpcChannel ch, &Share x) -> $handle[Result[$buf[u8, 32], MpcError]];                                # ASYNC: broadcast shares and reconstruct; in Malicious mode followed by a batched MAC check (ERR_MPC_MAC_CHECK_FAILED)
+    $fn:"open_checked"(&mut dyn MpcChannel ch, &$list[Share] xs) -> $handle[Result[$list[$buf[u8, 32]], MpcError]];        # ASYNC: SPDZ-style: reveals xs then verifies sum_i r_i * (mac_i - alpha * x_i) == 0 with one random combination
 }
 ```
 
@@ -726,24 +726,24 @@ $enum: FrostCiphersuite : uint8 { Ristretto255Sha512 = 0, Ed25519Sha512 = 1, Sec
 $class: "MpcThresholdSigner" {
     $fn:"new"(u32 threshold, u32 total_parties, u32 party_id) -> Result[MpcThresholdSigner, MpcError];                             # COMPUTE: threshold == 0 or > total_parties -> ERR_MPC_THRESHOLD_INVALID; party_id not in 1..=total -> ERR_MPC_PARTY_ID_INVALID
     $fn:"with_key"(KeyPackage key, FrostCiphersuite suite) -> Result[MpcThresholdSigner, MpcError];                                 # COMPUTE
-    $fn:"round1_commit"(&mut self, &mut OsCsprng rng) -> Result[(SigningNonces, SigningCommitment), MpcError];                      # COMPUTE: samples (d_i, e_i) hedged by the key share; D_i = d_i*G, E_i = e_i*G (2 fixed-base muls, ~90 us); the legacy `msg` argument moved to round 2 (RFC 9591 binds the message only in round 2)
-    $fn:"round2_share"(&mut self, SigningNonces nonces, &$buf[u8] msg, &$list<SigningCommitment> commitments) -> Result[SignatureShare, MpcError];   # COMPUTE: rho_i = H1(i, msg, B); R = sum(D_j + rho_j*E_j); c = H2(R, Y, msg); z_i = d_i + e_i*rho_i + lambda_i*s_i*c; consumes the nonces; ERR_MPC_SIGNING_SET_INVALID if |commitments| < threshold
-    $fn:"verify_share"(&self, &SignatureShare share, &SigningCommitment commit, &$list<SigningCommitment> commitments, &$buf[u8] msg) -> Result[$void, MpcError];   # COMPUTE: z_i*G == D_i + rho_i*E_i + c*lambda_i*Y_i; failing share -> ERR_MPC_BLAME_DETECTED naming party_id
-    $fn:"combine_signature"(&self, &$list<SignatureShare> shares, &$list<SigningCommitment> commitments, &$buf[u8] msg) -> Result[$buf[u8, 64], MpcError];   # COMPUTE: z = sum z_i; signature (R, z); the output is verified before it is returned (one Schnorr verify, ~110 us); a bad share without a prior verify_share -> single generic ERR_ZK_MPC_FHE_INVALID_PROOF
+    $fn:"round1_commit"(&mut OsCsprng rng) -> Result[(SigningNonces, SigningCommitment), MpcError];                      # COMPUTE: samples (d_i, e_i) hedged by the key share; D_i = d_i*G, E_i = e_i*G (2 fixed-base muls, ~90 us); the legacy `msg` argument moved to round 2 (RFC 9591 binds the message only in round 2)
+    $fn:"round2_share"(SigningNonces nonces, &$buf[u8] msg, &$list[SigningCommitment] commitments) -> Result[SignatureShare, MpcError];   # COMPUTE: rho_i = H1(i, msg, B); R = sum(D_j + rho_j*E_j); c = H2(R, Y, msg); z_i = d_i + e_i*rho_i + lambda_i*s_i*c; consumes the nonces; ERR_MPC_SIGNING_SET_INVALID if |commitments| < threshold
+    $fn:"verify_share"(&SignatureShare share, &SigningCommitment commit, &$list[SigningCommitment] commitments, &$buf[u8] msg) -> Result[$void, MpcError];   # COMPUTE: z_i*G == D_i + rho_i*E_i + c*lambda_i*Y_i; failing share -> ERR_MPC_BLAME_DETECTED naming party_id
+    $fn:"combine_signature"(&$list[SignatureShare] shares, &$list[SigningCommitment] commitments, &$buf[u8] msg) -> Result[$buf[u8, 64], MpcError];   # COMPUTE: z = sum z_i; signature (R, z); the output is verified before it is returned (one Schnorr verify, ~110 us); a bad share without a prior verify_share -> single generic ERR_ZK_MPC_FHE_INVALID_PROOF
     $fn:"verify_signature"(FrostCiphersuite suite, &$buf[u8, 32] group_public_key, &$buf[u8] msg, &$buf[u8, 64] sig) -> Result[$void, MpcError];   # COMPUTE: ordinary single-signer Schnorr/EdDSA verification of the aggregate signature (~110 us)
-    $fn:"sign_session"(&mut self, &mut dyn MpcChannel ch, &$buf[u8] msg, &$list<u16> signer_set) -> $handle[Result[$buf[u8, 64], MpcError]];   # ASYNC: runs the whole FSM `mpc_threshold_sign_fsm` (two network rounds + coordinator aggregation) and returns the signature
+    $fn:"sign_session"(&mut dyn MpcChannel ch, &$buf[u8] msg, &$list[u16] signer_set) -> $handle[Result[$buf[u8, 64], MpcError]];   # ASYNC: runs the whole FSM `mpc_threshold_sign_fsm` (two network rounds + coordinator aggregation) and returns the signature
 }
 
 # Distributed key generation without a trusted dealer (FROST-DKG = Pedersen DKG with Schnorr proofs of knowledge of the constant terms).
-$struct: DkgRound1Package { u16 sender; $list<$buf[u8, 32]> coeff_commitments; $buf[u8, 64] pok_signature; }
+$struct: DkgRound1Package { u16 sender; $list[$buf[u8, 32]] coeff_commitments; $buf[u8, 64] pok_signature; }
 $struct: DkgRound2Package { u16 sender; u16 receiver; $buf[u8] encrypted_share; }   # share f_sender(receiver) encrypted to the receiver (HPKE / the channel's AEAD)
 
 $class: "DkgSession" {
     $fn:"new"(MpcPartyConfig cfg, FrostCiphersuite suite, SessionId sid) -> Result[DkgSession, MpcError];                           # COMPUTE
-    $fn:"round1"(&mut self, &mut OsCsprng rng) -> Result[DkgRound1Package, MpcError];                                               # COMPUTE: random polynomial of degree t-1, commitments, PoK of the constant term
-    $fn:"round2"(&mut self, &$list<DkgRound1Package> all_round1) -> Result[$list<DkgRound2Package>, MpcError];                      # COMPUTE: verifies every PoK; encrypts shares; mismatch -> ERR_MPC_COMMITMENT_MISMATCH / ERR_MPC_DKG_COMPLAINT_UPHELD
-    $fn:"finalize"(&mut self, &$list<DkgRound2Package> received) -> Result[KeyPackage, MpcError];                                   # COMPUTE: sums received shares, Feldman-verifies each; group key Y = sum of constant-term commitments
-    $fn:"run"(&mut self, &mut dyn MpcChannel ch) -> $handle[Result[KeyPackage, MpcError]];                                              # ASYNC: both rounds over `broadcast_consistent` + private sends
+    $fn:"round1"(&mut OsCsprng rng) -> Result[DkgRound1Package, MpcError];                                               # COMPUTE: random polynomial of degree t-1, commitments, PoK of the constant term
+    $fn:"round2"(&$list[DkgRound1Package] all_round1) -> Result[$list[DkgRound2Package], MpcError];                      # COMPUTE: verifies every PoK; encrypts shares; mismatch -> ERR_MPC_COMMITMENT_MISMATCH / ERR_MPC_DKG_COMPLAINT_UPHELD
+    $fn:"finalize"(&$list[DkgRound2Package] received) -> Result[KeyPackage, MpcError];                                   # COMPUTE: sums received shares, Feldman-verifies each; group key Y = sum of constant-term commitments
+    $fn:"run"(&mut dyn MpcChannel ch) -> $handle[Result[KeyPackage, MpcError]];                                              # ASYNC: both rounds over `broadcast_consistent` + private sends
 }
 
 $struct: $state_mpc_keygen_r1   { u32 parties_joined; u32 threshold_t; }
@@ -779,9 +779,9 @@ $stmac: ($name <- "mpc_threshold_sign_fsm"; $model <- deterministic-finite-autom
 $enum: PsiVariant : uint8 { EcdhDh = 0, KkrtOprf = 1 }   # EcdhDh: semi-honest, O(n) group elements; KkrtOprf: batched OPRF over OT extension, fastest for large sets
 
 $class: "PsiProtocol" {
-    $fn:"run_sender"(&mut dyn MpcChannel ch, u16 peer, PsiVariant variant, &$list<$buf[u8]> items, SecurityModel model) -> $handle[Result[$void, MpcError]];    # ASYNC: sender learns nothing but |receiver set|
-    $fn:"run_receiver"(&mut dyn MpcChannel ch, u16 peer, PsiVariant variant, &$list<$buf[u8]> items, SecurityModel model) -> $handle[Result[$list<$buf[u8]>, MpcError]];   # ASYNC: receiver learns the intersection only
-    $fn:"cardinality_only"(&mut dyn MpcChannel ch, u16 peer, &$list<$buf[u8]> items) -> $handle[Result[u64, MpcError]];                                       # ASYNC: PSI-cardinality (shuffled second round)
+    $fn:"run_sender"(&mut dyn MpcChannel ch, u16 peer, PsiVariant variant, &$list[$buf[u8]] items, SecurityModel model) -> $handle[Result[$void, MpcError]];    # ASYNC: sender learns nothing but |receiver set|
+    $fn:"run_receiver"(&mut dyn MpcChannel ch, u16 peer, PsiVariant variant, &$list[$buf[u8]] items, SecurityModel model) -> $handle[Result[$list[$buf[u8]], MpcError]];   # ASYNC: receiver learns the intersection only
+    $fn:"cardinality_only"(&mut dyn MpcChannel ch, u16 peer, &$list[$buf[u8]] items) -> $handle[Result[u64, MpcError]];                                       # ASYNC: PSI-cardinality (shuffled second round)
 }
 ```
 
@@ -816,27 +816,27 @@ A context whose `sum(coeff_modulus_bits)` exceeds the table row (for the request
 Public key `n = p*q` (two safe or strong primes of `modulus_bits / 2` bits), `g = n + 1`; ciphertext `c = (1 + m*n) * r^n mod n^2` with fresh `r in Z*_n`. Properties: `E(m1) * E(m2) mod n^2 == E(m1 + m2 mod n)`, `E(m)^k mod n^2 == E(k*m mod n)`.
 
 ```vetra
-$struct: PaillierPublicKey  { $buf[u8] n_bytes; u32 modulus_bits; $fn:"to_bytes"(&self) -> $buf[u8]; $fn:"from_bytes"(&$buf[u8] raw) -> Result[PaillierPublicKey, ZkMpcFheError]; }
+$struct: PaillierPublicKey  { $buf[u8] n_bytes; u32 modulus_bits; $fn:"to_bytes"() -> $buf[u8]; $fn:"from_bytes"(&$buf[u8] raw) -> Result[PaillierPublicKey, ZkMpcFheError]; }
 $struct: PaillierSecretKey  { Zeroizing[$buf[u8]] lambda_mu_crt; }     # (p, q, CRT precomputation); never serialised without an explicit seal (SecretKey::seal)
 $struct: PaillierCiphertext { $buf[u8] bytes; }                        # exactly 2 * modulus_bits / 8 bytes, big-endian, < n^2
 
 $class: "PaillierCipher" {
     # Partially Homomorphic: E(m1) * E(m2) mod n^2 == E(m1 + m2)
     $fn:"keygen"(u32 modulus_bits, &mut OsCsprng rng) -> $handle[Result[(PaillierPublicKey, Zeroizing[PaillierSecretKey]), FheError]];   # ASYNC: prime search ~0.2-1.2 s for 2048 bits on one core (parallel Miller-Rabin over $routine workers); modulus_bits < 2048 -> ERR_ZK_MPC_FHE_INSECURE_PARAMETERS unless $unsafe_legacy
-    $fn:"encrypt"(&PaillierPublicKey pk, &CtBigUint<16> plaintext, &mut OsCsprng rng) -> $handle[Result[PaillierCiphertext, FheError]];   # ASYNC: one modexp r^n mod n^2 (~2.5 ms at 2048-bit n; pre-computable pool of r^n values via `precompute_randomness`); plaintext >= n -> ERR_FHE_PLAINTEXT_OUT_OF_RANGE
-    $fn:"precompute_randomness"(&PaillierPublicKey pk, u32 count, &mut OsCsprng rng) -> $handle[Result[$list<$buf[u8]>, FheError]];       # ASYNC: batch of r^n factors so that an online `encrypt_with_factor` costs one multiplication
-    $fn:"encrypt_with_factor"(&PaillierPublicKey pk, &CtBigUint<16> plaintext, &$buf[u8] r_pow_n) -> Result[PaillierCiphertext, FheError];   # COMPUTE: (1 + m*n) * r^n mod n^2 (~6 us); the factor is single-use (reuse is the caller's responsibility and breaks semantic security)
+    $fn:"encrypt"(&PaillierPublicKey pk, &CtBigUint[16] plaintext, &mut OsCsprng rng) -> $handle[Result[PaillierCiphertext, FheError]];   # ASYNC: one modexp r^n mod n^2 (~2.5 ms at 2048-bit n; pre-computable pool of r^n values via `precompute_randomness`); plaintext >= n -> ERR_FHE_PLAINTEXT_OUT_OF_RANGE
+    $fn:"precompute_randomness"(&PaillierPublicKey pk, u32 count, &mut OsCsprng rng) -> $handle[Result[$list[$buf[u8]], FheError]];       # ASYNC: batch of r^n factors so that an online `encrypt_with_factor` costs one multiplication
+    $fn:"encrypt_with_factor"(&PaillierPublicKey pk, &CtBigUint[16] plaintext, &$buf[u8] r_pow_n) -> Result[PaillierCiphertext, FheError];   # COMPUTE: (1 + m*n) * r^n mod n^2 (~6 us); the factor is single-use (reuse is the caller's responsibility and breaks semantic security)
     $fn:"add_ciphertexts"(&PaillierPublicKey pk, &PaillierCiphertext ct_a, &PaillierCiphertext ct_b) -> Result[PaillierCiphertext, FheError];   # COMPUTE: one modular multiplication mod n^2 (~6 us at 4096 bits via Montgomery CIOS)
-    $fn:"add_plain"(&PaillierPublicKey pk, &PaillierCiphertext ct, &CtBigUint<16> k) -> Result[PaillierCiphertext, FheError];                  # COMPUTE: ct * (1 + k*n) mod n^2 (no fresh randomness: not re-randomized)
-    $fn:"mul_plain"(&PaillierPublicKey pk, &PaillierCiphertext ct, &CtBigUint<16> k) -> $handle[Result[PaillierCiphertext, FheError]];       # ASYNC: ct^k mod n^2 (square-and-multiply; ~log2(k) modmuls)
+    $fn:"add_plain"(&PaillierPublicKey pk, &PaillierCiphertext ct, &CtBigUint[16] k) -> Result[PaillierCiphertext, FheError];                  # COMPUTE: ct * (1 + k*n) mod n^2 (no fresh randomness: not re-randomized)
+    $fn:"mul_plain"(&PaillierPublicKey pk, &PaillierCiphertext ct, &CtBigUint[16] k) -> $handle[Result[PaillierCiphertext, FheError]];       # ASYNC: ct^k mod n^2 (square-and-multiply; ~log2(k) modmuls)
     $fn:"rerandomize"(&PaillierPublicKey pk, &PaillierCiphertext ct, &mut OsCsprng rng) -> $handle[Result[PaillierCiphertext, FheError]];     # ASYNC: ct * r^n mod n^2 (unlinkability of re-published tallies)
-    $fn:"decrypt"(&PaillierSecretKey sk, &PaillierCiphertext ct) -> $handle[Result[CtBigUint<16>, FheError]];                              # ASYNC: CRT decryption (~4x faster than the textbook; ~1.4 ms for 2048-bit n); constant-time; ct not in Z*_{n^2} -> ERR_FHE_DECRYPTION_FAILED (single generic variant)
+    $fn:"decrypt"(&PaillierSecretKey sk, &PaillierCiphertext ct) -> $handle[Result[CtBigUint[16], FheError]];                              # ASYNC: CRT decryption (~4x faster than the textbook; ~1.4 ms for 2048-bit n); constant-time; ct not in Z*_{n^2} -> ERR_FHE_DECRYPTION_FAILED (single generic variant)
 }
 
 # Threshold Paillier (n-out-of-N decryption): shares of lambda are produced by a DkgSession-like dealer-less protocol; any t parties produce partial decryptions with a DLEQ validity proof.
 $class: "PaillierThreshold" {
     $fn:"partial_decrypt"(&Zeroizing[$buf[u8]] key_share, &PaillierCiphertext ct, &PaillierPublicKey pk) -> $handle[Result[($buf[u8], $buf[u8, 64]), FheError]];   # ASYNC: (partial value, DLEQ-style proof of correct exponentiation)
-    $fn:"combine_partials"(&PaillierPublicKey pk, &$list<(u16, $buf[u8])> partials, u16 threshold) -> $handle[Result[CtBigUint<16>, FheError]];   # ASYNC
+    $fn:"combine_partials"(&PaillierPublicKey pk, &$list[(u16, $buf[u8])] partials, u16 threshold) -> $handle[Result[CtBigUint[16], FheError]];   # ASYNC
 }
 ```
 
@@ -852,28 +852,28 @@ $enum: RlweScheme : uint8 { Bfv = 0, Bgv = 1, Ckks = 2 }
 $struct: RlweParams {
     RlweScheme scheme;
     u32 poly_mod_degree_n;               # power of two in [1024, 65536]; slots: N (BFV/BGV, as 2 x N/2 matrix) or N/2 (CKKS)
-    $list<u8> coeff_modulus_bits;        # RNS primes q_i, each NTT-friendly (q_i = 1 mod 2N); CKKS: [special_last, scale_bits..., first]
+    $list[u8] coeff_modulus_bits;        # RNS primes q_i, each NTT-friendly (q_i = 1 mod 2N); CKKS: [special_last, scale_bits..., first]
     u64 plain_modulus;                   # BFV/BGV t (e.g. 65537 = 2^16 + 1; batching requires t = 1 mod 2N); 0 for CKKS
     u8 scale_bits;                       # CKKS scaling factor Delta = 2^scale_bits (typ. 40)
     SecurityLevel security;              # default Bits128
     $fn:"preset_bfv_4096"() -> RlweParams;           # N=4096, log q = 109 (36,36,37), t = 65537; depth ~ 2-3
     $fn:"preset_bfv_8192"() -> RlweParams;           # N=8192, log q = 218 (43,44,44,44,43), t = 65537; depth ~ 6-8
     $fn:"preset_ckks_16384"() -> RlweParams;         # N=16384, log q = 438 = 60 + 8 x 40 + 58, scale 2^40; depth 8
-    $fn:"validate"(&self) -> Result[$void, ZkMpcFheError];    # COMPUTE: HE-standard bound, NTT-friendliness, distinct primes
+    $fn:"validate"() -> Result[$void, ZkMpcFheError];    # COMPUTE: HE-standard bound, NTT-friendliness, distinct primes
 }
 
-$struct: RlweCiphertext { RlweScheme scheme; u8 size; u8 level; f64 scale; $buf[u8] bytes; u64 params_digest; $fn:"serialized_len"(&self) -> usize; }   # size 2 normally, 3 after an unrelinearized multiply
+$struct: RlweCiphertext { RlweScheme scheme; u8 size; u8 level; f64 scale; $buf[u8] bytes; u64 params_digest; $fn:"serialized_len"() -> usize; }   # size 2 normally, 3 after an unrelinearized multiply
 $struct: RlwePlaintext  { RlweScheme scheme; $buf[u8] bytes; f64 scale; }
 
 $struct: RlweSecretKey   { Zeroizing[$buf[u8]] ternary_coeffs; u64 params_digest; }
 $struct: RlwePublicKey   { $buf[u8] bytes_seeded; u64 params_digest; }        # `a` polynomial replaced by its 32-byte seed: halves the size
 $struct: RlweRelinKeys   { $buf[u8] bytes; u8 decomposition_bits; }          # key-switch key for s^2 -> s, ~ (levels * dnum) * 2 polynomials; kept in $tier1_vram when a GPU is present
-$struct: RlweGaloisKeys  { $buf[u8] bytes; $list<i32> steps; }               # one key-switch key per rotation step (power-of-two steps by default: log2(N/2) keys)
+$struct: RlweGaloisKeys  { $buf[u8] bytes; $list[i32] steps; }               # one key-switch key per rotation step (power-of-two steps by default: log2(N/2) keys)
 
 $class: "RlweKeyChain" {
     $fn:"generate"(&RlweParams params, &mut OsCsprng rng) -> $handle[Result[(RlweSecretKey, RlwePublicKey), FheError]];                  # ASYNC: ~10-60 ms (N = 8192..16384)
     $fn:"gen_relin_keys"(&RlweSecretKey sk, &mut OsCsprng rng) -> $handle[Result[RlweRelinKeys, FheError]];                              # ASYNC
-    $fn:"gen_galois_keys"(&RlweSecretKey sk, &$list<i32> steps, &mut OsCsprng rng) -> $handle[Result[RlweGaloisKeys, FheError]];          # ASYNC: steps for rotations (and conjugation as step 0 for CKKS)
+    $fn:"gen_galois_keys"(&RlweSecretKey sk, &$list[i32] steps, &mut OsCsprng rng) -> $handle[Result[RlweGaloisKeys, FheError]];          # ASYNC: steps for rotations (and conjugation as step 0 for CKKS)
     $fn:"seal_secret"(&RlweSecretKey sk, &$buf[u8, 32] wrapping_key) -> $buf[u8];                                                          # COMPUTE: AEAD-wrap for storage
     $fn:"unseal_secret"(&$buf[u8] sealed, &$buf[u8, 32] wrapping_key) -> Result[RlweSecretKey, ZkMpcFheError];                             # COMPUTE
 }
@@ -890,34 +890,34 @@ BFV scales the message by `floor(q/t)` and keeps noise in the least significant 
 $class: "BfvContext" {
     $fn:"new"(u32 poly_mod_degree, u64 plain_modulus) -> Result[BfvContext, ZkMpcFheError];                    # COMPUTE: builds NTT tables and the RNS base (cached by parameter digest; first call ~2-8 ms); chooses the HE-standard coefficient modulus for N
     $fn:"with_params"(RlweParams params) -> Result[BfvContext, ZkMpcFheError];                                 # COMPUTE: explicit modulus chain; ERR_FHE_PARAMS_INSECURE / ERR_FHE_MODULUS_CHAIN_INVALID
-    $fn:"keygen"(&self, &mut OsCsprng rng) -> $handle[Result[(RlweSecretKey, RlwePublicKey, RlweRelinKeys), FheError]];   # ASYNC
-    $fn:"encode_i64"(&self, &$list<i64> values) -> Result[RlwePlaintext, FheError];                           # COMPUTE: inverse NTT over Z_t (batching); ERR_FHE_SLOT_COUNT_EXCEEDED, ERR_FHE_PLAINTEXT_OUT_OF_RANGE for |v| >= t/2
-    $fn:"decode_i64"(&self, &RlwePlaintext pt) -> $list<i64>;                                                  # COMPUTE
-    $fn:"encrypt_i64"(&self, &RlwePublicKey pk, &$list<i64> values, &mut OsCsprng rng) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: ~0.4 ms at N = 4096 (one NTT-domain public-key encryption)
-    $fn:"decrypt_i64"(&self, &RlweSecretKey sk, &RlweCiphertext ct) -> Result[$list<i64>, FheError];           # COMPUTE for N <= 8192 (~0.1 ms; larger N use `decrypt_i64_async`); ERR_FHE_NOISE_TOO_LARGE if the noise budget is exhausted
-    $fn:"decrypt_i64_async"(&self, &RlweSecretKey sk, &RlweCiphertext ct) -> $handle[Result[$list<i64>, FheError]];   # ASYNC: inverse NTT + CRT reconstruction offloaded to $tier1_vram for N >= 16384
-    $fn:"add_ct"(&self, &RlweCiphertext a, &RlweCiphertext b) -> Result[RlweCiphertext, FheError];             # COMPUTE: O(N*L) coefficient-wise add (L = RNS limbs), no noise growth beyond +1 bit
-    $fn:"sub_ct"(&self, &RlweCiphertext a, &RlweCiphertext b) -> Result[RlweCiphertext, FheError];             # COMPUTE
-    $fn:"negate"(&self, &RlweCiphertext a) -> RlweCiphertext;                                                  # COMPUTE
-    $fn:"add_plain"(&self, &RlweCiphertext a, &RlwePlaintext p) -> Result[RlweCiphertext, FheError];           # COMPUTE
-    $fn:"mul_plain"(&self, &RlweCiphertext a, &RlwePlaintext p) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC (~0.15 ms at N = 8192): NTT product; noise growth ~ log2(N * t) bits
-    $fn:"mul_ct"(&self, &RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];     # ASYNC: tensor product with RNS base extension; result has size 3 (ERR_FHE_CIPHERTEXT_SIZE_INVALID if later used without relinearize)
-    $fn:"relinearize"(&self, &RlweRelinKeys rk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: key switch s^2 -> s, ~1-3 ms at N = 8192; ERR_FHE_RELIN_KEY_MISSING
-    $fn:"mul_relin"(&self, &RlweRelinKeys rk, &RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: fused multiply + relinearize
-    $fn:"square"(&self, &RlweRelinKeys rk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];     # ASYNC
-    $fn:"rotate_rows"(&self, &RlweGaloisKeys gk, &RlweCiphertext a, i32 steps) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: Galois automorphism + key switch; ERR_FHE_GALOIS_KEY_MISSING
-    $fn:"rotate_columns"(&self, &RlweGaloisKeys gk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];           # ASYNC: swaps the two rows of slots
-    $fn:"sum_slots"(&self, &RlweGaloisKeys gk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];                # ASYNC: log2(N/2) rotate+add (all slots hold the total)
-    $fn:"noise_budget_bits"(&self, &RlweSecretKey sk, &RlweCiphertext ct) -> Result[i32, FheError];            # COMPUTE: needs the secret key; <= 0 means decryption would be wrong (ERR_ZK_MPC_FHE_NOISE_BUDGET_EXHAUSTED for BFV when an op would drive it below 0)
-    $fn:"mod_switch_down"(&self, &RlweCiphertext a) -> Result[RlweCiphertext, FheError];                       # COMPUTE: drops one RNS limb, shrinks the ciphertext; keeps the noise ratio
+    $fn:"keygen"(&mut OsCsprng rng) -> $handle[Result[(RlweSecretKey, RlwePublicKey, RlweRelinKeys), FheError]];   # ASYNC
+    $fn:"encode_i64"(&$list[i64] values) -> Result[RlwePlaintext, FheError];                           # COMPUTE: inverse NTT over Z_t (batching); ERR_FHE_SLOT_COUNT_EXCEEDED, ERR_FHE_PLAINTEXT_OUT_OF_RANGE for |v| >= t/2
+    $fn:"decode_i64"(&RlwePlaintext pt) -> $list[i64];                                                  # COMPUTE
+    $fn:"encrypt_i64"(&RlwePublicKey pk, &$list[i64] values, &mut OsCsprng rng) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: ~0.4 ms at N = 4096 (one NTT-domain public-key encryption)
+    $fn:"decrypt_i64"(&RlweSecretKey sk, &RlweCiphertext ct) -> Result[$list[i64], FheError];           # COMPUTE for N <= 8192 (~0.1 ms; larger N use `decrypt_i64_async`); ERR_FHE_NOISE_TOO_LARGE if the noise budget is exhausted
+    $fn:"decrypt_i64_async"(&RlweSecretKey sk, &RlweCiphertext ct) -> $handle[Result[$list[i64], FheError]];   # ASYNC: inverse NTT + CRT reconstruction offloaded to $tier1_vram for N >= 16384
+    $fn:"add_ct"(&RlweCiphertext a, &RlweCiphertext b) -> Result[RlweCiphertext, FheError];             # COMPUTE: O(N*L) coefficient-wise add (L = RNS limbs), no noise growth beyond +1 bit
+    $fn:"sub_ct"(&RlweCiphertext a, &RlweCiphertext b) -> Result[RlweCiphertext, FheError];             # COMPUTE
+    $fn:"negate"(&RlweCiphertext a) -> RlweCiphertext;                                                  # COMPUTE
+    $fn:"add_plain"(&RlweCiphertext a, &RlwePlaintext p) -> Result[RlweCiphertext, FheError];           # COMPUTE
+    $fn:"mul_plain"(&RlweCiphertext a, &RlwePlaintext p) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC (~0.15 ms at N = 8192): NTT product; noise growth ~ log2(N * t) bits
+    $fn:"mul_ct"(&RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];     # ASYNC: tensor product with RNS base extension; result has size 3 (ERR_FHE_CIPHERTEXT_SIZE_INVALID if later used without relinearize)
+    $fn:"relinearize"(&RlweRelinKeys rk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: key switch s^2 -> s, ~1-3 ms at N = 8192; ERR_FHE_RELIN_KEY_MISSING
+    $fn:"mul_relin"(&RlweRelinKeys rk, &RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: fused multiply + relinearize
+    $fn:"square"(&RlweRelinKeys rk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];     # ASYNC
+    $fn:"rotate_rows"(&RlweGaloisKeys gk, &RlweCiphertext a, i32 steps) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: Galois automorphism + key switch; ERR_FHE_GALOIS_KEY_MISSING
+    $fn:"rotate_columns"(&RlweGaloisKeys gk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];           # ASYNC: swaps the two rows of slots
+    $fn:"sum_slots"(&RlweGaloisKeys gk, &RlweCiphertext a) -> $handle[Result[RlweCiphertext, FheError]];                # ASYNC: log2(N/2) rotate+add (all slots hold the total)
+    $fn:"noise_budget_bits"(&RlweSecretKey sk, &RlweCiphertext ct) -> Result[i32, FheError];            # COMPUTE: needs the secret key; <= 0 means decryption would be wrong (ERR_ZK_MPC_FHE_NOISE_BUDGET_EXHAUSTED for BFV when an op would drive it below 0)
+    $fn:"mod_switch_down"(&RlweCiphertext a) -> Result[RlweCiphertext, FheError];                       # COMPUTE: drops one RNS limb, shrinks the ciphertext; keeps the noise ratio
 }
 
 $class: "BgvContext" {
     # Same API surface as BfvContext (new / with_params / keygen / encode_i64 / encrypt_i64 / decrypt_i64 / add_ct / sub_ct / mul_ct / relinearize / rotate_rows / sum_slots / noise_budget_bits); differs in noise handling:
     $fn:"new"(u32 poly_mod_degree, u64 plain_modulus) -> Result[BgvContext, ZkMpcFheError];
-    $fn:"mul_relin_modswitch"(&self, &RlweRelinKeys rk, &RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: multiply, relinearize, then modulus-switch (the BGV rescale that keeps noise ~constant per level)
-    $fn:"mod_switch_to_next"(&self, &RlweCiphertext a) -> Result[RlweCiphertext, FheError];                    # COMPUTE
-    $fn:"level"(&self, &RlweCiphertext a) -> u8;                                                               # COMPUTE: remaining levels
+    $fn:"mul_relin_modswitch"(&RlweRelinKeys rk, &RlweCiphertext a, &RlweCiphertext b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: multiply, relinearize, then modulus-switch (the BGV rescale that keeps noise ~constant per level)
+    $fn:"mod_switch_to_next"(&RlweCiphertext a) -> Result[RlweCiphertext, FheError];                    # COMPUTE
+    $fn:"level"(&RlweCiphertext a) -> u8;                                                               # COMPUTE: remaining levels
 }
 ```
 
@@ -934,23 +934,23 @@ $class: "CkksContext" {
     # Approximate RLWE FHE for privacy-preserving ML tensor dot-products & inference
     $fn:"new"(u32 poly_mod_degree_n, u32 scale_bits) -> Result[CkksContext, ZkMpcFheError];                    # COMPUTE: default chain [60, scale_bits x depth, 60] for the largest depth within the HE-standard bound; ERR_ZK_MPC_FHE_INVALID_POLY_PARAMS / ERR_FHE_PARAMS_INSECURE
     $fn:"with_params"(RlweParams params) -> Result[CkksContext, ZkMpcFheError];
-    $fn:"keygen"(&self, &mut OsCsprng rng) -> $handle[Result[(RlweSecretKey, RlwePublicKey, RlweRelinKeys), FheError]];   # ASYNC
-    $fn:"encode_vec_f64"(&self, &$list<f64> plain_vec, u8 level, f64 scale) -> Result[RlwePlaintext, FheError];   # COMPUTE: canonical embedding (inverse FFT), N/2 slots; ERR_FHE_SLOT_COUNT_EXCEEDED
-    $fn:"encrypt_vec_f64"(&self, &$list<f64> plain_vec) -> $handle[Result[RlweCiphertext, FheError]];          # ASYNC: encrypts under the context's current public key (`encrypt_vec_f64_pk` takes an explicit key)
-    $fn:"encrypt_vec_f64_pk"(&self, &RlwePublicKey pk, &$list<f64> plain_vec, &mut OsCsprng rng) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC
-    $fn:"decrypt_vec_f64"(&self, &RlweSecretKey sk, &RlweCiphertext ct) -> Result[$list<f64>, FheError];        # COMPUTE; DO NOT publish the result to an untrusted party; see decrypt_vec_f64_flooded
-    $fn:"decrypt_vec_f64_flooded"(&self, &RlweSecretKey sk, &RlweCiphertext ct, u8 flood_bits, &mut OsCsprng rng) -> Result[$list<f64>, FheError];   # COMPUTE: adds Gaussian noise of 2^-flood_bits relative magnitude (IND-CPA-D mitigation); ERR_FHE_PRECISION_LOSS_EXCEEDED if flooding would drop below `min_bits`
-    $fn:"eval_add"(&self, &RlweCiphertext ct_a, &RlweCiphertext ct_b) -> Result[RlweCiphertext, FheError];     # COMPUTE: scales must match within 2^-20 relative, else ERR_FHE_SCALE_MISMATCH; levels are aligned automatically by modulus switching the higher one
-    $fn:"eval_sub"(&self, &RlweCiphertext ct_a, &RlweCiphertext ct_b) -> Result[RlweCiphertext, FheError];     # COMPUTE
-    $fn:"eval_mul_plain"(&self, &RlweCiphertext ct, &RlwePlaintext pt) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: scale becomes Delta^2; call `rescale`
-    $fn:"eval_mul_relinearize"(&self, &RlweCiphertext ct_a, &RlweCiphertext ct_b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: tensor + relinearize (uses the context relin keys); result scale Delta_a * Delta_b; ERR_FHE_RELIN_KEY_MISSING / ERR_FHE_SCALE_OVERFLOW
-    $fn:"rescale"(&self, &RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];                      # ASYNC: divides by the last RNS prime (~Delta), level -= 1; ERR_FHE_LEVEL_EXHAUSTED when no level remains
-    $fn:"rotate"(&self, &RlweGaloisKeys gk, &RlweCiphertext ct, i32 steps) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: cyclic slot rotation by `steps`
-    $fn:"conjugate"(&self, &RlweGaloisKeys gk, &RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];         # ASYNC: complex conjugation of every slot
-    $fn:"dot_product"(&self, &RlweRelinKeys rk, &RlweGaloisKeys gk, &RlweCiphertext a, &RlweCiphertext b, u32 length) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: multiply, rescale, then log2(length) rotate+add (the inner product lands in every slot)
-    $fn:"poly_eval"(&self, &RlweRelinKeys rk, &RlweCiphertext ct, &$list<f64> coeffs) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: Paterson-Stockmeyer, depth ceil(log2(deg + 1)); used for activation approximations (sigmoid, ReLU polynomial, GELU)
-    $fn:"precision_bits"(&self, &RlweSecretKey sk, &RlweCiphertext ct, &$list<f64> expected) -> CkksPrecision;  # COMPUTE: testing helper (needs the secret key)
-    $fn:"bootstrap_refresh"(&self, &RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];            # ASYNC: homomorphic decryption (CoeffToSlot -> EvalMod -> SlotToCoeff); restores levels (needs the bootstrapping keys: ERR_FHE_BOOTSTRAP_KEY_MISSING); ~10-30 s single-core at N = 2^16, ~0.3-1 s on a GPU $pu
+    $fn:"keygen"(&mut OsCsprng rng) -> $handle[Result[(RlweSecretKey, RlwePublicKey, RlweRelinKeys), FheError]];   # ASYNC
+    $fn:"encode_vec_f64"(&$list[f64] plain_vec, u8 level, f64 scale) -> Result[RlwePlaintext, FheError];   # COMPUTE: canonical embedding (inverse FFT), N/2 slots; ERR_FHE_SLOT_COUNT_EXCEEDED
+    $fn:"encrypt_vec_f64"(&$list[f64] plain_vec) -> $handle[Result[RlweCiphertext, FheError]];          # ASYNC: encrypts under the context's current public key (`encrypt_vec_f64_pk` takes an explicit key)
+    $fn:"encrypt_vec_f64_pk"(&RlwePublicKey pk, &$list[f64] plain_vec, &mut OsCsprng rng) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC
+    $fn:"decrypt_vec_f64"(&RlweSecretKey sk, &RlweCiphertext ct) -> Result[$list[f64], FheError];        # COMPUTE; DO NOT publish the result to an untrusted party; see decrypt_vec_f64_flooded
+    $fn:"decrypt_vec_f64_flooded"(&RlweSecretKey sk, &RlweCiphertext ct, u8 flood_bits, &mut OsCsprng rng) -> Result[$list[f64], FheError];   # COMPUTE: adds Gaussian noise of 2^-flood_bits relative magnitude (IND-CPA-D mitigation); ERR_FHE_PRECISION_LOSS_EXCEEDED if flooding would drop below `min_bits`
+    $fn:"eval_add"(&RlweCiphertext ct_a, &RlweCiphertext ct_b) -> Result[RlweCiphertext, FheError];     # COMPUTE: scales must match within 2^-20 relative, else ERR_FHE_SCALE_MISMATCH; levels are aligned automatically by modulus switching the higher one
+    $fn:"eval_sub"(&RlweCiphertext ct_a, &RlweCiphertext ct_b) -> Result[RlweCiphertext, FheError];     # COMPUTE
+    $fn:"eval_mul_plain"(&RlweCiphertext ct, &RlwePlaintext pt) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: scale becomes Delta^2; call `rescale`
+    $fn:"eval_mul_relinearize"(&RlweCiphertext ct_a, &RlweCiphertext ct_b) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: tensor + relinearize (uses the context relin keys); result scale Delta_a * Delta_b; ERR_FHE_RELIN_KEY_MISSING / ERR_FHE_SCALE_OVERFLOW
+    $fn:"rescale"(&RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];                      # ASYNC: divides by the last RNS prime (~Delta), level -= 1; ERR_FHE_LEVEL_EXHAUSTED when no level remains
+    $fn:"rotate"(&RlweGaloisKeys gk, &RlweCiphertext ct, i32 steps) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: cyclic slot rotation by `steps`
+    $fn:"conjugate"(&RlweGaloisKeys gk, &RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];         # ASYNC: complex conjugation of every slot
+    $fn:"dot_product"(&RlweRelinKeys rk, &RlweGaloisKeys gk, &RlweCiphertext a, &RlweCiphertext b, u32 length) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: multiply, rescale, then log2(length) rotate+add (the inner product lands in every slot)
+    $fn:"poly_eval"(&RlweRelinKeys rk, &RlweCiphertext ct, &$list[f64] coeffs) -> $handle[Result[RlweCiphertext, FheError]];   # ASYNC: Paterson-Stockmeyer, depth ceil(log2(deg + 1)); used for activation approximations (sigmoid, ReLU polynomial, GELU)
+    $fn:"precision_bits"(&RlweSecretKey sk, &RlweCiphertext ct, &$list[f64] expected) -> CkksPrecision;  # COMPUTE: testing helper (needs the secret key)
+    $fn:"bootstrap_refresh"(&RlweCiphertext ct) -> $handle[Result[RlweCiphertext, FheError]];            # ASYNC: homomorphic decryption (CoeffToSlot -> EvalMod -> SlotToCoeff); restores levels (needs the bootstrapping keys: ERR_FHE_BOOTSTRAP_KEY_MISSING); ~10-30 s single-core at N = 2^16, ~0.3-1 s on a GPU $pu
 }
 ```
 
@@ -974,7 +974,7 @@ TFHE encrypts small messages as LWE samples; every gate is followed by a **progr
 $struct: TfheClientKey { Zeroizing[$buf[u8]] lwe_secret; Zeroizing[$buf[u8]] glwe_secret; u64 params_digest; }
 $struct: TfheServerKey { $buf[u8] bootstrapping_key; $buf[u8] keyswitching_key; u64 params_digest; }   # public: lets the server evaluate gates without learning plaintexts; tens of MiB, pinned in $tier2_dram (GPU: $tier1_vram)
 $struct: TfheBit       { $buf[u8] lwe_ciphertext; }                 # one encrypted Boolean
-$struct: LookupTable   { u8 message_bits; $list<u8> entries; $fn:"from_fn"(u8 message_bits, $fn(u8) -> u8 f) -> Result[LookupTable, FheError]; }   # COMPUTE; entries.len() == 2^message_bits else ERR_FHE_LUT_INVALID
+$struct: LookupTable   { u8 message_bits; $list[u8] entries; $fn:"from_fn"(u8 message_bits, $fn(u8) -> u8 f) -> Result[LookupTable, FheError]; }   # COMPUTE; entries.len() == 2^message_bits else ERR_FHE_LUT_INVALID
 
 $class: "TfheBoolGate" {
     $fn:"keygen"(&mut OsCsprng rng) -> $handle[Result[(TfheClientKey, TfheServerKey), FheError]];              # ASYNC: ~0.5-3 s (bootstrapping key generation); the server key is derived and can be distributed
@@ -987,14 +987,14 @@ $class: "TfheBoolGate" {
     $fn:"xor"(&TfheServerKey server_key, &TfheBit a, &TfheBit b) -> $handle[Result[TfheBit, FheError]];          # ASYNC
     $fn:"xnor"(&TfheServerKey server_key, &TfheBit a, &TfheBit b) -> $handle[Result[TfheBit, FheError]];         # ASYNC
     $fn:"mux"(&TfheServerKey server_key, &TfheBit sel, &TfheBit a, &TfheBit b) -> $handle[Result[TfheBit, FheError]];   # ASYNC: 2 PBS (select = (sel AND a) OR (NOT sel AND b) with shared bootstrap)
-    $fn:"apply_lut_batch"(&TfheServerKey server_key, &$list<TfheBit> inputs, &$list<(GateKind, u32, u32)> gates) -> $handle[Result[$list<TfheBit>, FheError]];   # ASYNC: evaluates one topological level of independent gates as parallel PBS $routines (used by execute_tfhe_level_pipeline); gate operands index into `inputs`
+    $fn:"apply_lut_batch"(&TfheServerKey server_key, &$list[TfheBit] inputs, &$list[(GateKind, u32, u32)] gates) -> $handle[Result[$list[TfheBit], FheError]];   # ASYNC: evaluates one topological level of independent gates as parallel PBS $routines (used by execute_tfhe_level_pipeline); gate operands index into `inputs`
     $fn:"apply_lut"(&TfheServerKey server_key, &TfheBit packed_message, &LookupTable lut) -> $handle[Result[TfheBit, FheError]];   # ASYNC: programmable bootstrap evaluating `lut` on a message_bits-wide encrypted value in the same PBS that cleans noise
 }
 
 # Encrypted unsigned integers in radix representation (2-bit message + 2-bit carry per LWE digit by default).
 $enum: TfheUintWidth : uint8 { U8 = 8, U16 = 16, U32 = 32, U64 = 64, U128 = 128 }
 
-$struct: TfheUint { TfheUintWidth width; $list<$buf[u8]> digits; bool carries_clean; }
+$struct: TfheUint { TfheUintWidth width; $list[$buf[u8]] digits; bool carries_clean; }
 
 $class: "TfheUintOps" {
     $fn:"encrypt"(&TfheClientKey ck, TfheUintWidth width, &$buf[u8] value_le, &mut OsCsprng rng) -> Result[TfheUint, FheError];                # COMPUTE (width/2 LWE samples)
@@ -1021,7 +1021,7 @@ $class: "TfheUintOps" {
 
 ```vetra
 # vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
-$fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> trace) -> $handle[Result[$buf[u8], ZkProofError]] {
+$fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list[$list[u64]] trace) -> $handle[Result[$buf[u8], ZkProofError]] {
     $pl: (serial, SIME) {
         $stage: "low_degree_reed_solomon_extension" {
             # Coset NTT evaluation over Goldilocks field p = 2^64 - 2^32 + 1 (size T * blowup, generator 7 coset)
@@ -1034,7 +1034,7 @@ $fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> t
 }
 
 # Gate-level parallelism for TFHE: independent gates of one topological level run as parallel PBS $routines; levels are separated by $latch barriers.
-$fn: "execute_tfhe_level_pipeline"(&TfheServerKey sk, &$list<TfheBit> level_inputs, &$list<(GateKind, u32, u32)> level_gates) -> $handle[Result[$list<TfheBit>, FheError]] {
+$fn: "execute_tfhe_level_pipeline"(&TfheServerKey sk, &$list[TfheBit] level_inputs, &$list[(GateKind, u32, u32)] level_gates) -> $handle[Result[$list[TfheBit], FheError]] {
     $pl: ($name <- "pl_tfhe_gate_level"; $threading <- MIME; $pipelining <- parallel; $issue_width <- 8) {
         $stage: "gather_operands"   { }   # copy operand LWE samples into a $tier0_cache-resident batch
         $stage: "batched_pbs"       { }   # one blind rotation per gate; the bootstrapping key stays pinned in $tier1_vram / $tier2_dram
@@ -1117,18 +1117,18 @@ $export: {
 
 | Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Execution class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `FiatShamirTranscript` | Owns 200-byte Strobe/Keccak sponge (`$tier0_cache`) | `&mut self`; `fork` yields independent copies (`Send`) | O(len) | `COMPUTE` | Deterministic; cloneable for forkable transcripts |
+| `FiatShamirTranscript` | Owns 200-byte Strobe/Keccak sponge (`$tier0_cache`) | mutating operations; `fork` yields independent copies (`Send`) | O(len) | `COMPUTE` | Deterministic; cloneable for forkable transcripts |
 | `PedersenCommitment` | 32-byte value (Copy) | `Send + Sync` | commit O(1) fixed-base muls | `COMPUTE` | Homomorphic add/sub/scale |
 | `Sigma*` proofs | stateless | `Send + Sync` | 1-4 scalar muls | `COMPUTE` (batch `ASYNC`) | Challenges from transcript |
 | `BulletproofRangeProof` | Owns compressed curve points & IPA scalars; generators shared in `$tier2_dram` | `Send + Sync` | Prove O(n log n); Verify O(n) via single MSM | `ASYNC` | Proof size ~672 B for 64-bit range |
-| `KzgCommitment` / `PlonkCircuitBuilder` | SRS cached in `$tier1_vram` or `$tier2_dram` (shared read-only) | `verify*` is `&self` (`Send + Sync`) | KZG open O(d) MSM; verify O(1) (2 pairings) | `ASYNC` | Batch-verifies multiple openings |
-| `Groth16Prover` / `Groth16Verifier` | Proving key `$tier2_dram`; prepared vk (`alpha, beta, gamma, delta`) per verifier | verifier `Send + Sync`; `prepare` takes `&mut self` | prove O(n log n); verify O(\|pub_inputs\| + 3 Miller loops) | `ASYNC` | Constant proof size (192 B on BLS12-381, 128 B on BN254 compressed) |
+| `KzgCommitment` / `PlonkCircuitBuilder` | SRS cached in `$tier1_vram` or `$tier2_dram` (shared read-only) | `verify*` is read-only operations (`Send + Sync`) | KZG open O(d) MSM; verify O(1) (2 pairings) | `ASYNC` | Batch-verifies multiple openings |
+| `Groth16Prover` / `Groth16Verifier` | Proving key `$tier2_dram`; prepared vk (`alpha, beta, gamma, delta`) per verifier | verifier `Send + Sync`; `prepare` takes mutating operations | prove O(n log n); verify O(\|pub_inputs\| + 3 Miller loops) | `ASYNC` | Constant proof size (192 B on BLS12-381, 128 B on BN254 compressed) |
 | `FriStarkProver` | Uses `$tier1_vram` for LDE & Merkle layers, spills `$tier3_cxl` / `$tier5_storage` | `prove` parallelizes across `$routine` / GPU | O(T * B log(T * B)) | `ASYNC` | Post-quantum, transparent (no SRS) |
 | `OtExtension` / `YaoGarbledCircuit` | Bit matrices `$tier0_cache`, tables streamed | `&mut dyn MpcChannel` per peer | O(n) AES calls | `ASYNC` | 32 B per AND gate (half-gates) |
-| `SecretSharing` / `*Vss` / `BeaverPool` | Shares in `Zeroizing` | `&mut self` for pools | Shamir split O(n*t), reconstruct O(k^2) | `COMPUTE` (pool generation `ASYNC`) | Triples are single-use |
-| `MpcThresholdSigner` | `KeyPackage` in `Zeroizing`; nonces consumed by value | `&mut self` per signer | ~2 fixed-base muls (round 1), ~1 mul + MSM (round 2) | `COMPUTE` steps, `sign_session` `ASYNC` | Nonce reuse impossible by construction |
+| `SecretSharing` / `*Vss` / `BeaverPool` | Shares in `Zeroizing` | mutating operations for pools | Shamir split O(n*t), reconstruct O(k^2) | `COMPUTE` (pool generation `ASYNC`) | Triples are single-use |
+| `MpcThresholdSigner` | `KeyPackage` in `Zeroizing`; nonces consumed by value | mutating operations per signer | ~2 fixed-base muls (round 1), ~1 mul + MSM (round 2) | `COMPUTE` steps, `sign_session` `ASYNC` | Nonce reuse impossible by construction |
 | `PaillierCipher` | Keys `Zeroizing` (secret) / shared (public) | `Send + Sync` for ops; secret key `&` borrowed only | add 1 modmul; encrypt/decrypt 1 modexp | `COMPUTE` (add) / `ASYNC` | 2x ciphertext expansion |
-| `BfvContext` / `BgvContext` / `CkksContext` | NTT plans `$tier0_cache`; ciphertexts `$tier2_dram`; relin/Galois keys `$tier1_vram` when GPU | `&self` ops (`Send + Sync`); secret key `Zeroizing` | O(N log N) per homomorphic mul; O(N * L) per add | `COMPUTE` (add/sub/encode) / `ASYNC` (mul, rotate, bootstrap) | `bootstrap_refresh` resets level / noise |
+| `BfvContext` / `BgvContext` / `CkksContext` | NTT plans `$tier0_cache`; ciphertexts `$tier2_dram`; relin/Galois keys `$tier1_vram` when GPU | read-only operations ops (`Send + Sync`); secret key `Zeroizing` | O(N log N) per homomorphic mul; O(N * L) per add | `COMPUTE` (add/sub/encode) / `ASYNC` (mul, rotate, bootstrap) | `bootstrap_refresh` resets level / noise |
 | `TfheBoolGate` / `TfheUintOps` | Server key pinned `$tier1_vram`/`$tier2_dram` (tens of MiB) | stateless over `server_key`; `Send + Sync` | ~5-25 ms per PBS gate (CPU) | `ASYNC` | Exact arbitrary-depth boolean circuits |
 
 ## 7.2 Normative edge cases
@@ -1196,7 +1196,7 @@ $fn:"example_confidential_transfer"() -> Result[$void, ZkProofError] {
     $var: (PedersenCommitment c_chg, Zeroizing[$buf[u8, 32]] r_chg) <-- PedersenCommitment::commit_random_u64(35u64, &mut rng);
 
     # 1. Range proofs (each output in [0, 2^64)) -- aggregated: one 736-byte proof for both outputs
-    $var: ($list<PedersenCommitment> outs, BulletproofRangeProof rp) <-- BulletproofRangeProof::prove_aggregated(
+    $var: ($list[PedersenCommitment] outs, BulletproofRangeProof rp) <-- BulletproofRangeProof::prove_aggregated(
         &[60u64, 35u64], &[*r_bob.borrow(), *r_chg.borrow()], 64u8).await?;
     rp.verify_aggregated(&outs, 64u8).await?;
 
@@ -1218,14 +1218,14 @@ $fn:"example_confidential_transfer"() -> Result[$void, ZkProofError] {
 $fn:"example_kzg_open_and_verify"() -> Result[$void, ZkProofError] {
     $var: SrsHandle srs <- SrsHandle::load("srs/bls12_381_powers_of_tau_2^12.srs", ZkCurve::Bls12_381, Option::Some(1023u32)).await?;
     # p(X) = 3 + 5X + 7X^2 (coefficients little endian)
-    $var: $list<CtBigUint<4>> coeffs <- [CtBigUint<4>::from_u64(3u64), CtBigUint<4>::from_u64(5u64), CtBigUint<4>::from_u64(7u64)];
+    $var: $list[CtBigUint[4]] coeffs <- [CtBigUint[4]::from_u64(3u64), CtBigUint[4]::from_u64(5u64), CtBigUint[4]::from_u64(7u64)];
     $var: BlsG1Point com <- KzgCommitment::commit_poly(srs, &coeffs).await?;
-    $var: CtBigUint<4> z <- CtBigUint<4>::from_u64(10u64);
-    $var: (CtBigUint<4> y, BlsG1Point pi) <-- KzgCommitment::open_at(srs, &coeffs, &z).await?;
-    assert_eq(y, CtBigUint<4>::from_u64(753u64));            # 3 + 50 + 700
+    $var: CtBigUint[4] z <- CtBigUint[4]::from_u64(10u64);
+    $var: (CtBigUint[4] y, BlsG1Point pi) <-- KzgCommitment::open_at(srs, &coeffs, &z).await?;
+    assert_eq(y, CtBigUint[4]::from_u64(753u64));            # 3 + 50 + 700
     KzgCommitment::verify_opening(&com, &z, &y, &pi, srs).await?;
     # a wrong evaluation must fail
-    $var: CtBigUint<4> wrong <- CtBigUint<4>::from_u64(754u64);
+    $var: CtBigUint[4] wrong <- CtBigUint[4]::from_u64(754u64);
     assert_true(KzgCommitment::verify_opening(&com, &z, &wrong, &pi, srs).await.is_err());
     $ret Ok(());
 }
@@ -1256,7 +1256,7 @@ $fn:"example_frost_two_of_three"(&mut dyn MpcChannel ch1, &mut dyn MpcChannel ch
     $var: OsCsprng rng <- OsCsprng::new();
     $var: (SigningNonces n1, SigningCommitment cm1) <-- s1.round1_commit(&mut rng)?;
     $var: (SigningNonces n3, SigningCommitment cm3) <-- s3.round1_commit(&mut rng)?;
-    $var: $list<SigningCommitment> all_commits <- [cm1, cm3];
+    $var: $list[SigningCommitment] all_commits <- [cm1, cm3];
     $var: $buf[u8] msg <- b"pay 5 to carol";
 
     $var: SignatureShare z1 <- s1.round2_share(n1, &msg, &all_commits)?;     # n1 is moved: it cannot be reused
@@ -1277,8 +1277,8 @@ $fn:"example_ckks_encrypted_dot_product"() -> Result[$void, FheError] {
     $var: (RlweSecretKey sk, RlwePublicKey pk, RlweRelinKeys rk) <-- ctx.keygen(&mut rng).await?;
     $var: RlweGaloisKeys gk <- RlweKeyChain::gen_galois_keys(&sk, &[1i32, 2i32, 4i32, 8i32], &mut rng).await?;
 
-    $var: $list<f64> x <- [0.5, -1.25, 2.0, 3.5, 0.0, 1.0, -0.75, 4.0];
-    $var: $list<f64> w <- [1.0, 2.0, -1.0, 0.5, 9.0, 0.25, 4.0, -2.0];       # model weights kept by the server (plaintext)
+    $var: $list[f64] x <- [0.5, -1.25, 2.0, 3.5, 0.0, 1.0, -0.75, 4.0];
+    $var: $list[f64] w <- [1.0, 2.0, -1.0, 0.5, 9.0, 0.25, 4.0, -2.0];       # model weights kept by the server (plaintext)
 
     $var: RlweCiphertext ct_x <- ctx.encrypt_vec_f64_pk(&pk, &x, &mut rng).await?;
     $var: RlwePlaintext pt_w <- ctx.encode_vec_f64(&w, ct_x.level, ct_x.scale)?;
@@ -1293,7 +1293,7 @@ $fn:"example_ckks_encrypted_dot_product"() -> Result[$void, FheError] {
     }
 
     # client side: flooded decryption protects the key if the plaintext result is forwarded
-    $var: $list<f64> out <- ctx.decrypt_vec_f64_flooded(&sk, &acc, 25u8, &mut rng)?;
+    $var: $list[f64] out <- ctx.decrypt_vec_f64_flooded(&sk, &acc, 25u8, &mut rng)?;
     # x . w = 0.5 - 2.5 - 2.0 + 1.75 + 0.0 + 0.25 - 3.0 - 8.0 = -13.0
     assert_close(out[0], -13.0, 1.0e-4, 1.0e-4);
     $ret Ok(());
@@ -1328,16 +1328,16 @@ $fn:"example_paillier_tally"() -> Result[$void, FheError] {
     $var: OsCsprng rng <- OsCsprng::new();
     $var: (PaillierPublicKey pk, Zeroizing[PaillierSecretKey] sk) <-- PaillierCipher::keygen(2048u32, &mut rng).await?;
 
-    $var: $list<u64> ballots <- [1u64, 0u64, 1u64, 1u64, 0u64];                 # 1 = yes
-    $var: PaillierCiphertext tally <- PaillierCipher::encrypt(&pk, &CtBigUint<16>::from_u64(0u64), &mut rng).await?;
+    $var: $list[u64] ballots <- [1u64, 0u64, 1u64, 1u64, 0u64];                 # 1 = yes
+    $var: PaillierCiphertext tally <- PaillierCipher::encrypt(&pk, &CtBigUint[16]::from_u64(0u64), &mut rng).await?;
     for b in ballots {
-        $var: PaillierCiphertext ct <- PaillierCipher::encrypt(&pk, &CtBigUint<16>::from_u64(b), &mut rng).await?;
+        $var: PaillierCiphertext ct <- PaillierCipher::encrypt(&pk, &CtBigUint[16]::from_u64(b), &mut rng).await?;
         tally <- PaillierCipher::add_ciphertexts(&pk, &tally, &ct)?;
     }
     # unlinkability of the published tally
     tally <- PaillierCipher::rerandomize(&pk, &tally, &mut rng).await?;
-    $var: CtBigUint<16> total <- PaillierCipher::decrypt(sk.borrow(), &tally).await?;
-    assert_eq(total, CtBigUint<16>::from_u64(3u64));
+    $var: CtBigUint[16] total <- PaillierCipher::decrypt(sk.borrow(), &tally).await?;
+    assert_eq(total, CtBigUint[16]::from_u64(3u64));
     $ret Ok(());
 }
 ```
@@ -1426,7 +1426,7 @@ $test: "bulletproof_64bit_rejects_out_of_range_and_bad_width" {
 $test: "shamir_vss_threshold_and_feldman_verify" {
     $var: OsCsprng rng <- OsCsprng::new();
     $var: $buf[u8, 32] secret <- ScalarOps::from_u64(424242u64);
-    $var: ($list<Share> shares, FeldmanCommitments comms) <-- FeldmanVss::deal(&secret, 3u16, 5u16, &mut rng)?;
+    $var: ($list[Share] shares, FeldmanCommitments comms) <-- FeldmanVss::deal(&secret, 3u16, 5u16, &mut rng)?;
     for s in &shares { FeldmanVss::verify_share(s, &comms)?; }
     $var: Zeroizing[$buf[u8, 32]] rec <- SecretSharing::shamir_reconstruct(&[shares[0].clone(), shares[2].clone(), shares[4].clone()])?;
     assert_eq(*rec.borrow(), secret);
@@ -1455,8 +1455,8 @@ $test: "garbled_and_gate_two_party" {
     $var: NetlistIr nl <- NetlistIr::parse("1 3\n2 1 1\n1 1\n\n2 1 0 1 2 AND\n")?;
     $var: OsCsprng rng <- OsCsprng::new();
     $var: (GarbledCircuit gc, GarblerSecrets gs) <-- YaoGarbledCircuit::garble(&nl, &mut rng).await?;
-    $var: $list<$buf[u8, 16]> alice <- YaoGarbledCircuit::encode_inputs(&gs, 0u32, &[1u8])?;
-    $var: $list<$buf[u8, 16]> bob <- [gs.input_labels[1].1];                         # Bob's bit = 1 (label for 1; obtained through OT in a real run)
+    $var: $list[$buf[u8, 16]] alice <- YaoGarbledCircuit::encode_inputs(&gs, 0u32, &[1u8])?;
+    $var: $list[$buf[u8, 16]] bob <- [gs.input_labels[1].1];                         # Bob's bit = 1 (label for 1; obtained through OT in a real run)
     $var: $buf[u8] out <- YaoGarbledCircuit::evaluate(&gc, &nl, [alice[0], bob[0]]).await?;
     assert_eq(out[0] & 1u8, 1u8);
 }

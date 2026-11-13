@@ -243,25 +243,25 @@ $struct: TypeInfo {
     $field: *const VTable vtable;               # null for non-polymorphic types
     $field: *const fn(*void) drop_fn;           # null if trivially destructible
 
-    $fn:"name"(&self) -> str { $ret self.canonical_name; }
-    $fn:"short_name"(&self) -> str;             # last path segment without generic arguments
-    $fn:"demangled_name"(&self) -> String;      # identical to name(); kept for C++ parity
-    $fn:"hash_code"(&self) -> u64 { $ret self.hash_id; }
-    $fn:"before"(&self, &TypeInfo rhs) -> bool { $ret self.hash_id < rhs.hash_id; }     # total order for sorted containers; unrelated to inheritance
-    $fn:"equals"(&self, &TypeInfo rhs) -> bool { $ret self.hash_id == rhs.hash_id; }
-    $fn:"is_derived_from"(&self, &TypeInfo candidate_base) -> bool {
-        $ret (self.preorder - candidate_base.preorder) < candidate_base.subtree_size && candidate_base.preorder <= self.preorder;
+    $fn:"name"() -> str { $ret $cslf.canonical_name; }
+    $fn:"short_name"() -> str;             # last path segment without generic arguments
+    $fn:"demangled_name"() -> String;      # identical to name(); kept for C++ parity
+    $fn:"hash_code"() -> u64 { $ret $cslf.hash_id; }
+    $fn:"before"(&TypeInfo rhs) -> bool { $ret $cslf.hash_id < rhs.hash_id; }     # total order for sorted containers; unrelated to inheritance
+    $fn:"equals"(&TypeInfo rhs) -> bool { $ret $cslf.hash_id == rhs.hash_id; }
+    $fn:"is_derived_from"(&TypeInfo candidate_base) -> bool {
+        $ret ($cslf.preorder - candidate_base.preorder) < candidate_base.subtree_size && candidate_base.preorder <= $cslf.preorder;
     }
-    $fn:"implements"(&self, &TypeInfo trait_info) -> bool;      # per-class sorted trait_table binary search, O(log k)
-    $fn:"is_polymorphic"(&self) -> bool { $ret (self.flags & 0x08) != 0; }
+    $fn:"implements"(&TypeInfo trait_info) -> bool;      # per-class sorted trait_table binary search, O(log k)
+    $fn:"is_polymorphic"() -> bool { $ret ($cslf.flags & 0x08) != 0; }
 }
 
 $struct: TypeIndex {
     $field: *const TypeInfo info_ptr;
     $fn:"from_info"(&TypeInfo info) -> TypeIndex;
     $fn:"of"[T]() -> TypeIndex;                 # TypeIndex::from_info($typeid[T])
-    $fn:"hash_code"(&self) -> u64;
-    $fn:"name"(&self) -> str;
+    $fn:"hash_code"() -> u64;
+    $fn:"name"() -> str;
     # Eq, Ord (by hash_id then canonical_name), Hash, Copy, Send, Sync
 }
 
@@ -303,7 +303,7 @@ $fn:"dispatch_by_runtime_type"(const &DeviceBase dev, &HashMap[TypeIndex, Handle
 ## 3.2 `Any`-style type-erased values (Rust `core::any`, C++ `std::any`)
 
 ```vetra
-$trait: Any { $fn:"type_id"(&self) -> TypeIndex; }       # blanket-implemented for every 'static-equivalent type (no borrowed fields)
+$trait: Any { $fn:"type_id"() -> TypeIndex; }       # blanket-implemented for every 'static-equivalent type (no borrowed fields)
 $fn:"any_downcast_ref"[T](&dyn Any a) -> Option[&T];     # Some iff type_id == TypeIndex::of[T]()
 $fn:"any_downcast_mut"[T](&mut dyn Any a) -> Option[&mut T];
 $fn:"any_downcast"[T](Box[dyn Any] b) -> Result[Box[T], Box[dyn Any]];
@@ -628,9 +628,10 @@ $fn:"describe"[T](&T v) -> String {
 $struct: HandlerTable { $field: HashMap[TypeIndex, Fn[(&dyn Any) -> Result[void, AnyError]]] by_type; }
 
 $fn:"register"[T: Any](&mut HandlerTable t, Fn[(&T) -> Result[void, AnyError]] f) -> void {
-    t.by_type.insert(TypeIndex::of[T](), |a| {
+    $fn:"handle"(&dyn Any a) -> Result[void, AnyError] {
         $match any_downcast_ref[T](a) { Some(x) => f(x), $none => Err(AnyError::from(BadCast { message: "handler type mismatch" })) }
-    });
+    }
+    t.by_type.insert(TypeIndex::of[T](), handle);     # multi-line body: a named $fn bound to a value, not a $lambda
 }
 
 $fn:"dispatch"(&HandlerTable t, &dyn Any msg) -> Result[void, AnyError] {

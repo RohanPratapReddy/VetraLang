@@ -148,14 +148,14 @@ $cls: "KMeans" {
     $field: usize n_features_in_; $field: Option[$arr[str]] feature_names_in_;
     $mtd: "new"(usize n_clusters <- 8u, str init <- "k-means++", str n_init <- "auto", u32 max_iter <- 300u, float64 tol <- 1e-4,
                 u8 verbose <- 0u, Option[u64] random_state <- None, bool copy_x <- true, str algorithm <- "lloyd") -> KMeans;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[KMeans, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];     # (m, k) distances to centers
-    $mtd: "score"($self_ref, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, ClusterManifoldError]; # -inertia on X
-    $mtd: "get_feature_names_out"($self_ref) -> $arr[str];                                           # "kmeans0".."kmeans{k-1}"
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[KMeans, ClusterManifoldError]];
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[KMeans, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];     # (m, k) distances to centers
+    $mtd: "score"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, ClusterManifoldError]; # -inertia on X
+    $mtd: "get_feature_names_out"() -> $arr[str];                                           # "kmeans0".."kmeans{k-1}"
+    $mtd: "fit_async"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[KMeans, ClusterManifoldError]];
 }
 
 $cls: "MiniBatchKMeans" {
@@ -163,11 +163,11 @@ $cls: "MiniBatchKMeans" {
     $mtd: "new"(usize n_clusters <- 8u, str init <- "k-means++", u32 max_iter <- 100u, usize batch_size <- 1024u, u8 verbose <- 0u,
                 bool compute_labels <- true, Option[u64] random_state <- None, float64 tol <- 0.0, u32 max_no_improvement <- 10u,
                 Option[usize] init_size <- None, str n_init <- "auto", float64 reassignment_ratio <- 0.01) -> MiniBatchKMeans;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[MiniBatchKMeans, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[MiniBatchKMeans, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[MiniBatchKMeans, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[MiniBatchKMeans, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
 }
 
 $cls: "BisectingKMeans" {
@@ -175,9 +175,9 @@ $cls: "BisectingKMeans" {
     $mtd: "new"(usize n_clusters <- 8u, str init <- "random", u32 n_init <- 1u, Option[u64] random_state <- None, u32 max_iter <- 300u,
                 u8 verbose <- 0u, float64 tol <- 1e-4, bool copy_x <- true, str algorithm <- "lloyd",
                 str bisecting_strategy <- "biggest_inertia") -> BisectingKMeans;          # "biggest_inertia" | "largest_cluster"
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[BisectingKMeans, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[BisectingKMeans, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 
 $struct: DendrogramNode { $var: left_child: i64; $var: right_child: i64; $var: distance: float64; $var: sample_count: usize; }
@@ -192,17 +192,17 @@ $cls: "AffinityPropagation" {
     $field: $arr[i64] labels_; $field: Mat[float64] affinity_matrix_; $field: u32 n_iter_;
     $mtd: "new"(float64 damping <- 0.5, u32 max_iter <- 200u, u32 convergence_iter <- 15u, bool copy <- true,
                 Option[float64] preference <- None, str affinity <- "euclidean", u8 verbose <- 0u, Option[u64] random_state <- None) -> AffinityPropagation;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[AffinityPropagation, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[AffinityPropagation, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
 }
 
 $cls: "MeanShift" {
     $field: Mat[float64] cluster_centers_; $field: $arr[i64] labels_; $field: u32 n_iter_;
     $mtd: "new"(Option[float64] bandwidth <- None, Option[Mat[float64]] seeds <- None, bool bin_seeding <- false, u32 min_bin_freq <- 1u,
                 bool cluster_all <- true, Option[usize] n_jobs <- None, u32 max_iter <- 300u) -> MeanShift;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[MeanShift, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[MeanShift, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
 }
 
 $cls: "SpectralClustering" {
@@ -210,8 +210,8 @@ $cls: "SpectralClustering" {
     $mtd: "new"(usize n_clusters <- 8u, str eigen_solver <- "arpack", Option[usize] n_components <- None, Option[u64] random_state <- None,
                 u32 n_init <- 10u, float64 gamma <- 1.0, str affinity <- "rbf", u32 n_neighbors <- 10u, float64 eigen_tol <- 0.0,
                 str assign_labels <- "kmeans", u32 degree <- 3u, float64 coef0 <- 1.0, Option[usize] n_jobs <- None, u8 verbose <- 0u) -> SpectralClustering;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SpectralClustering, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SpectralClustering, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
 }
 
 $cls: "SpectralBiclustering" {
@@ -219,10 +219,10 @@ $cls: "SpectralBiclustering" {
     $field: Mat[bool] rows_; $field: Mat[bool] columns_;
     $mtd: "new"(usize n_clusters <- 3u, str method <- "bistochastic", usize n_components <- 6u, usize n_best <- 3u, str svd_method <- "randomized",
                 Option[usize] n_svd_vecs <- None, bool mini_batch <- false, str init <- "k-means++", u32 n_init <- 10u, Option[u64] random_state <- None) -> SpectralBiclustering;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SpectralBiclustering, ClusterManifoldError];
-    $mtd: "get_indices"($self_ref, usize i) -> ($arr[usize] row_indices, $arr[usize] column_indices);
-    $mtd: "get_shape"($self_ref, usize i) -> (usize, usize);
-    $mtd: "get_submatrix"($self_ref, usize i, &Mat[float64] data) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SpectralBiclustering, ClusterManifoldError];
+    $mtd: "get_indices"(usize i) -> ($arr[usize] row_indices, $arr[usize] column_indices);
+    $mtd: "get_shape"(usize i) -> (usize, usize);
+    $mtd: "get_submatrix"(usize i, &Mat[float64] data) -> Mat[float64];
 }
 
 $cls: "SpectralCoclustering" {
@@ -230,10 +230,10 @@ $cls: "SpectralCoclustering" {
     $field: Mat[bool] rows_; $field: Mat[bool] columns_;
     $mtd: "new"(usize n_clusters <- 3u, str svd_method <- "randomized", Option[usize] n_svd_vecs <- None, bool mini_batch <- false,
                 str init <- "k-means++", u32 n_init <- 10u, Option[u64] random_state <- None) -> SpectralCoclustering;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SpectralCoclustering, ClusterManifoldError];
-    $mtd: "get_indices"($self_ref, usize i) -> ($arr[usize] row_indices, $arr[usize] column_indices);
-    $mtd: "get_shape"($self_ref, usize i) -> (usize, usize);
-    $mtd: "get_submatrix"($self_ref, usize i, &Mat[float64] data) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SpectralCoclustering, ClusterManifoldError];
+    $mtd: "get_indices"(usize i) -> ($arr[usize] row_indices, $arr[usize] column_indices);
+    $mtd: "get_shape"(usize i) -> (usize, usize);
+    $mtd: "get_submatrix"(usize i, &Mat[float64] data) -> Mat[float64];
 }
 
 $cls: "AgglomerativeClustering" {
@@ -241,8 +241,8 @@ $cls: "AgglomerativeClustering" {
     $field: usize n_leaves_; $field: usize n_connected_components_; $field: Option[$arr[float64]] distances_;
     $mtd: "new"(Option[usize] n_clusters <- Some(2u), str metric <- "euclidean", Option[str] cache_dir <- None, Option[SparseMat[float64]] connectivity <- None,
                 str compute_full_tree <- "auto", str linkage <- "ward", Option[float64] distance_threshold <- None, bool compute_distances <- false) -> AgglomerativeClustering;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[AgglomerativeClustering, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[AgglomerativeClustering, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
 }
 
 $cls: "FeatureAgglomeration" {
@@ -250,17 +250,17 @@ $cls: "FeatureAgglomeration" {
     $mtd: "new"(Option[usize] n_clusters <- Some(2u), str metric <- "euclidean", Option[str] cache_dir <- None, Option[SparseMat[float64]] connectivity <- None,
                 str compute_full_tree <- "auto", str linkage <- "ward", str pooling_func <- "mean", Option[float64] distance_threshold <- None,
                 bool compute_distances <- false) -> FeatureAgglomeration;       # pooling_func: "mean" | "median" | "max" | "min"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[FeatureAgglomeration, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] Xt) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[FeatureAgglomeration, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] Xt) -> Result[Mat[float64], ClusterManifoldError];
 }
 
 $cls: "DBSCAN" {
     $field: $graph[ReachabilityEdge] neighbor_graph_; $field: $arr[i64] labels_; $field: $arr[usize] core_sample_indices_; $field: Mat[float64] components_;
     $mtd: "new"(float64 eps <- 0.5, usize min_samples <- 5u, str metric <- "euclidean", str algorithm <- "auto", usize leaf_size <- 30u,
                 Option[float64] p <- None, Option[usize] n_jobs <- None) -> DBSCAN;    # algorithm: "auto" | "ball_tree" | "kd_tree" | "brute"
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[DBSCAN, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[DBSCAN, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X, Option[&$arr[float64]] sample_weight <- None) -> Result[$arr[i64], ClusterManifoldError];
 }
 
 $cls: "HDBSCAN" {
@@ -269,10 +269,10 @@ $cls: "HDBSCAN" {
     $mtd: "new"(usize min_cluster_size <- 5u, Option[usize] min_samples <- None, float64 cluster_selection_epsilon <- 0.0, Option[usize] max_cluster_size <- None,
                 str metric <- "euclidean", float64 alpha <- 1.0, str algorithm <- "auto", usize leaf_size <- 40u, str cluster_selection_method <- "eom",
                 bool allow_single_cluster <- false, bool store_centers <- false, Option[usize] n_jobs <- None) -> HDBSCAN;     # method: "eom" | "leaf"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[HDBSCAN, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "dbscan_clustering"($self_ref, float64 cut_distance, usize min_cluster_size <- 5u) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "approximate_predict"($self_ref, &Mat[float64] X_new) -> Result[($arr[i64], $arr[float64]), ClusterManifoldError]; # labels, strengths
+    $mtd: "fit"(&Mat[float64] X) -> Result[HDBSCAN, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "dbscan_clustering"(float64 cut_distance, usize min_cluster_size <- 5u) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "approximate_predict"(&Mat[float64] X_new) -> Result[($arr[i64], $arr[float64]), ClusterManifoldError]; # labels, strengths
 }
 
 $cls: "OPTICS" {
@@ -281,16 +281,16 @@ $cls: "OPTICS" {
     $mtd: "new"(usize min_samples <- 5u, float64 max_eps <- 1e308, str metric <- "minkowski", float64 p <- 2.0, str cluster_method <- "xi",
                 Option[float64] eps <- None, float64 xi <- 0.05, bool predecessor_correction <- true, Option[float64] min_cluster_size <- None,
                 str algorithm <- "auto", usize leaf_size <- 30u, Option[usize] n_jobs <- None) -> OPTICS;   # cluster_method: "xi" | "dbscan"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[OPTICS, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[OPTICS, ClusterManifoldError];
 }
 
 $cls: "Birch" {
     $field: $tree[CfTreeNode] cf_tree_; $field: Mat[float64] subcluster_centers_; $field: $arr[i64] labels_; $field: $arr[i64] subcluster_labels_; $field: Mat[float64] root_;
     $mtd: "new"(float64 threshold <- 0.5, usize branching_factor <- 50u, Option[usize] n_clusters <- Some(3u), bool compute_labels <- true) -> Birch;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[Birch, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[Birch, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[Birch, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[Birch, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 
 # scikit-learn module-level functions (sklearn.cluster.*); estimators above are thin wrappers over these
@@ -328,16 +328,16 @@ $cls: "GaussianMixture" {
     $mtd: "new"(usize n_components <- 1u, str covariance_type <- "full", float64 tol <- 1e-3, float64 reg_covar <- 1e-6, u32 max_iter <- 100u, u32 n_init <- 1u,
                 str init_params <- "kmeans", Option[$arr[float64]] weights_init <- None, Option[Mat[float64]] means_init <- None, Option[Tensor[float64]] precisions_init <- None,
                 Option[u64] random_state <- None, bool warm_start <- false, u8 verbose <- 0u, u32 verbose_interval <- 10u) -> GaussianMixture;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[GaussianMixture, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];   # per-sample log-likelihood
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];                 # mean log-likelihood
-    $mtd: "bic"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
-    $mtd: "aic"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
-    $mtd: "n_parameters"($self_ref) -> usize;
-    $mtd: "sample"($self_ref, usize n_samples <- 1u, Option[u64] random_state <- None) -> Result[(Mat[float64] X, $arr[i64] y), ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[GaussianMixture, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];   # per-sample log-likelihood
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];                 # mean log-likelihood
+    $mtd: "bic"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "aic"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "n_parameters"() -> usize;
+    $mtd: "sample"(usize n_samples <- 1u, Option[u64] random_state <- None) -> Result[(Mat[float64] X, $arr[i64] y), ClusterManifoldError];
 }
 
 $cls: "BayesianGaussianMixture" {
@@ -348,13 +348,13 @@ $cls: "BayesianGaussianMixture" {
                 str init_params <- "kmeans", str weight_concentration_prior_type <- "dirichlet_process", Option[float64] weight_concentration_prior <- None,
                 Option[float64] mean_precision_prior <- None, Option[$arr[float64]] mean_prior <- None, Option[float64] degrees_of_freedom_prior <- None,
                 Option[Tensor[float64]] covariance_prior <- None, Option[u64] random_state <- None, bool warm_start <- false, u8 verbose <- 0u) -> BayesianGaussianMixture;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[BayesianGaussianMixture, ClusterManifoldError];
-    $mtd: "fit_predict"($self_mut, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
-    $mtd: "sample"($self_ref, usize n_samples <- 1u) -> Result[(Mat[float64] X, $arr[i64] y), ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[BayesianGaussianMixture, ClusterManifoldError];
+    $mtd: "fit_predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "sample"(usize n_samples <- 1u) -> Result[(Mat[float64] X, $arr[i64] y), ClusterManifoldError];
 }
 ```
 
@@ -382,53 +382,53 @@ $cls: "BayesianGaussianMixture" {
 $cls: "EmpiricalCovariance" {
     $field: Mat[float64] covariance_; $field: Mat[float64] precision_; $field: $arr[float64] location_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false) -> EmpiricalCovariance;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[EmpiricalCovariance, ClusterManifoldError];
-    $mtd: "mahalanobis"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];     # squared distances
-    $mtd: "score"($self_ref, &Mat[float64] X_test) -> Result[float64, ClusterManifoldError];             # mean log-likelihood of X_test
-    $mtd: "error_norm"($self_ref, &Mat[float64] comp_cov, str norm <- "frobenius", bool scaling <- true, bool squared <- true) -> float64;
-    $mtd: "get_precision"($self_ref) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X) -> Result[EmpiricalCovariance, ClusterManifoldError];
+    $mtd: "mahalanobis"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];     # squared distances
+    $mtd: "score"(&Mat[float64] X_test) -> Result[float64, ClusterManifoldError];             # mean log-likelihood of X_test
+    $mtd: "error_norm"(&Mat[float64] comp_cov, str norm <- "frobenius", bool scaling <- true, bool squared <- true) -> float64;
+    $mtd: "get_precision"() -> Mat[float64];
 }
 $cls: "EllipticEnvelope" {
     $field: float64 offset_; $field: Mat[float64] covariance_; $field: Mat[float64] precision_; $field: $arr[float64] location_; $field: $arr[bool] support_; $field: $arr[float64] dist_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false, Option[float64] support_fraction <- None, float64 contamination <- 0.1, Option[u64] random_state <- None) -> EllipticEnvelope;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[EllipticEnvelope, ClusterManifoldError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];             # +1 inlier, -1 outlier
-    $mtd: "decision_function"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[EllipticEnvelope, ClusterManifoldError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], ClusterManifoldError];             # +1 inlier, -1 outlier
+    $mtd: "decision_function"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
 }
 $cls: "GraphicalLasso" {
     $field: Mat[float64] covariance_; $field: Mat[float64] precision_; $field: $arr[float64] location_; $field: u32 n_iter_; $field: $arr[float64] costs_;
     $mtd: "new"(float64 alpha <- 0.01, str mode <- "cd", float64 covariance_tol <- 1e-4, float64 tol <- 1e-4, float64 enet_tol <- 1e-4, u32 max_iter <- 100u,
                 u8 verbose <- 0u, bool assume_centered <- false, bool eps_to_alpha_shift <- false) -> GraphicalLasso;       # mode: "cd" | "lars"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[GraphicalLasso, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[GraphicalLasso, ClusterManifoldError];
 }
 $cls: "GraphicalLassoCV" {
     $field: float64 alpha_; $field: Mat[float64] precision_; $field: Mat[float64] covariance_; $field: $arr[float64] alphas_; $field: Mat[float64] cv_results_;
     $mtd: "new"(u32 alphas <- 4u, u32 n_refinements <- 4u, u32 cv <- 5u, float64 tol <- 1e-4, float64 enet_tol <- 1e-4, u32 max_iter <- 100u, str mode <- "cd",
                 Option[usize] n_jobs <- None, u8 verbose <- 0u, bool eps_to_alpha_shift <- false, bool assume_centered <- false) -> GraphicalLassoCV;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[GraphicalLassoCV, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[GraphicalLassoCV, ClusterManifoldError];
 }
 $cls: "LedoitWolf" {
     $field: float64 shrinkage_; $field: Mat[float64] covariance_; $field: Mat[float64] precision_; $field: $arr[float64] location_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false, usize block_size <- 1000u) -> LedoitWolf;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[LedoitWolf, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[LedoitWolf, ClusterManifoldError];
 }
 $cls: "MinCovDet" {
     $field: Mat[float64] covariance_; $field: $arr[bool] support_; $field: $arr[float64] location_; $field: $arr[float64] raw_location_; $field: Mat[float64] raw_covariance_; $field: $arr[float64] dist_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false, Option[float64] support_fraction <- None, Option[u64] random_state <- None) -> MinCovDet;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[MinCovDet, ClusterManifoldError];
-    $mtd: "correct_covariance"($self_ref, &Mat[float64] data) -> Mat[float64];
-    $mtd: "reweight_covariance"($self_mut, &Mat[float64] data) -> (Mat[float64], $arr[float64], $arr[bool]);
+    $mtd: "fit"(&Mat[float64] X) -> Result[MinCovDet, ClusterManifoldError];
+    $mtd: "correct_covariance"(&Mat[float64] data) -> Mat[float64];
+    $mtd: "reweight_covariance"(&Mat[float64] data) -> (Mat[float64], $arr[float64], $arr[bool]);
 }
 $cls: "OAS" {
     $field: float64 shrinkage_; $field: Mat[float64] covariance_; $field: Mat[float64] precision_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false) -> OAS;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[OAS, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[OAS, ClusterManifoldError];
 }
 $cls: "ShrunkCovariance" {
     $field: Mat[float64] covariance_; $field: Mat[float64] precision_;
     $mtd: "new"(bool store_precision <- true, bool assume_centered <- false, float64 shrinkage <- 0.1) -> ShrunkCovariance;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[ShrunkCovariance, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[ShrunkCovariance, ClusterManifoldError];
 }
 
 # sklearn.covariance module-level functions
@@ -457,98 +457,98 @@ $cls: "PCA" {
     $mtd: "new"(Option[usize] n_components <- None, Option[float64] n_components_variance <- None, bool n_components_mle <- false, bool copy <- true, bool whiten <- false,
                 str svd_solver <- "auto", float64 tol <- 0.0, Option[u32] iterated_power <- None, u32 n_oversamples <- 10u,
                 str power_iteration_normalizer <- "auto", Option[u64] random_state <- None) -> PCA;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[PCA, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "get_covariance"($self_ref) -> Mat[float64];
-    $mtd: "get_precision"($self_ref) -> Mat[float64];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];   # probabilistic PCA log-likelihood
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[PCA, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "get_covariance"() -> Mat[float64];
+    $mtd: "get_precision"() -> Mat[float64];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];   # probabilistic PCA log-likelihood
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
 }
 $cls: "IncrementalPCA" {
     $field: Mat[float64] components_; $field: $arr[float64] explained_variance_; $field: $arr[float64] explained_variance_ratio_; $field: $arr[float64] singular_values_;
     $field: $arr[float64] mean_; $field: $arr[float64] var_; $field: float64 noise_variance_; $field: usize n_samples_seen_;
     $mtd: "new"(Option[usize] n_components <- None, bool whiten <- false, bool copy <- true, Option[usize] batch_size <- None) -> IncrementalPCA;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[IncrementalPCA, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[IncrementalPCA, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[IncrementalPCA, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[IncrementalPCA, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "KernelPCA" {
     $field: Mat[float64] eigenvectors_; $field: $arr[float64] eigenvalues_; $field: Mat[float64] dual_coef_; $field: Mat[float64] X_transformed_fit_; $field: Mat[float64] X_fit_;
     $mtd: "new"(Option[usize] n_components <- None, str kernel <- "linear", Option[float64] gamma <- None, u32 degree <- 3u, float64 coef0 <- 1.0, float64 alpha <- 1.0,
                 bool fit_inverse_transform <- false, str eigen_solver <- "auto", float64 tol <- 0.0, Option[u32] max_iter <- None, Option[u32] iterated_power <- None,
                 bool remove_zero_eig <- false, Option[u64] random_state <- None, bool copy_x <- true, Option[usize] n_jobs <- None) -> KernelPCA;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[KernelPCA, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];   # needs fit_inverse_transform
+    $mtd: "fit"(&Mat[float64] X) -> Result[KernelPCA, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];   # needs fit_inverse_transform
 }
 $cls: "SparsePCA" {
     $field: Mat[float64] components_; $field: $arr[float64] error_; $field: $arr[float64] mean_; $field: u32 n_iter_;
     $mtd: "new"(Option[usize] n_components <- None, float64 alpha <- 1.0, float64 ridge_alpha <- 0.01, u32 max_iter <- 1000u, float64 tol <- 1e-8, str method <- "lars",
                 Option[usize] n_jobs <- None, Option[Mat[float64]] u_init <- None, Option[Mat[float64]] v_init <- None, u8 verbose <- 0u, Option[u64] random_state <- None) -> SparsePCA;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SparsePCA, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SparsePCA, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "MiniBatchSparsePCA" {
     $field: Mat[float64] components_; $field: $arr[float64] mean_; $field: u32 n_iter_; $field: u64 n_steps_;
     $mtd: "new"(Option[usize] n_components <- None, float64 alpha <- 1.0, float64 ridge_alpha <- 0.01, u32 max_iter <- 100u, usize batch_size <- 3u, str method <- "lars",
                 Option[usize] n_jobs <- None, u8 verbose <- 0u, bool shuffle <- true, Option[u64] random_state <- None, float64 tol <- 1e-3, u32 max_no_improvement <- 10u) -> MiniBatchSparsePCA;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchSparsePCA, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchSparsePCA, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[MiniBatchSparsePCA, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[MiniBatchSparsePCA, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "TruncatedSVD" {
     $field: Mat[float64] components_; $field: $arr[float64] explained_variance_; $field: $arr[float64] explained_variance_ratio_; $field: $arr[float64] singular_values_;
     $mtd: "new"(usize n_components <- 2u, str algorithm <- "randomized", u32 n_iter <- 5u, u32 n_oversamples <- 10u, str power_iteration_normalizer <- "auto",
                 Option[u64] random_state <- None, float64 tol <- 0.0) -> TruncatedSVD;
-    $mtd: "fit"($self_mut, &SparseMat[float64] X) -> Result[TruncatedSVD, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] Xt) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&SparseMat[float64] X) -> Result[TruncatedSVD, ClusterManifoldError];
+    $mtd: "fit_transform"(&SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] Xt) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "NMF" {
     $field: Mat[float64] components_; $field: float64 reconstruction_err_; $field: usize n_components_; $field: u32 n_iter_;
     $mtd: "new"(Option[usize] n_components <- None, str init <- "nndsvda", str solver <- "cd", str beta_loss <- "frobenius", float64 tol <- 1e-4, u32 max_iter <- 200u,
                 Option[u64] random_state <- None, float64 alpha_w <- 0.0, float64 alpha_h <- 0.0, float64 l1_ratio <- 0.0, u8 verbose <- 0u, bool shuffle <- false) -> NMF;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[NMF, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X, Option[Mat[float64]] w_init <- None, Option[Mat[float64]] h_init <- None) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] W) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[NMF, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X, Option[Mat[float64]] w_init <- None, Option[Mat[float64]] h_init <- None) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] W) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "MiniBatchNMF" {
     $field: Mat[float64] components_; $field: float64 reconstruction_err_; $field: u32 n_iter_; $field: u64 n_steps_;
     $mtd: "new"(Option[usize] n_components <- None, str init <- "nndsvda", usize batch_size <- 1024u, str beta_loss <- "frobenius", float64 tol <- 1e-4, u32 max_no_improvement <- 10u,
                 u32 max_iter <- 200u, float64 alpha_w <- 0.0, float64 alpha_h <- 0.0, float64 l1_ratio <- 0.0, bool fresh_restarts <- false, float64 forget_factor <- 0.7,
                 bool transform_max_iter_default <- true, Option[u64] random_state <- None, u8 verbose <- 0u) -> MiniBatchNMF;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchNMF, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchNMF, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] W) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[MiniBatchNMF, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[MiniBatchNMF, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] W) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "FastICA" {
     $field: Mat[float64] components_; $field: Mat[float64] mixing_; $field: $arr[float64] mean_; $field: Mat[float64] whitening_; $field: u32 n_iter_;
     $mtd: "new"(Option[usize] n_components <- None, str algorithm <- "parallel", str whiten <- "unit-variance", str fun <- "logcosh", float64 fun_alpha <- 1.0,
                 u32 max_iter <- 200u, float64 tol <- 1e-4, Option[Mat[float64]] w_init <- None, Option[u64] random_state <- None) -> FastICA;
                 # whiten: "unit-variance" | "arbitrary-variance" | "none"; fun: "logcosh" | "exp" | "cube"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[FastICA, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X, bool copy <- true) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X, bool copy <- true) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[FastICA, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X, bool copy <- true) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X, bool copy <- true) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "FactorAnalysis" {
     $field: Mat[float64] components_; $field: $arr[float64] noise_variance_; $field: $arr[float64] loglike_; $field: $arr[float64] mean_; $field: u32 n_iter_;
     $mtd: "new"(Option[usize] n_components <- None, float64 tol <- 1e-2, bool copy <- true, u32 max_iter <- 1000u, Option[$arr[float64]] noise_variance_init <- None,
                 str svd_method <- "randomized", u32 iterated_power <- 3u, Option[str] rotation <- None, Option[u64] random_state <- None) -> FactorAnalysis;  # rotation: "varimax" | "quartimax"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[FactorAnalysis, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "get_covariance"($self_ref) -> Mat[float64];
-    $mtd: "get_precision"($self_ref) -> Mat[float64];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[FactorAnalysis, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "get_covariance"() -> Mat[float64];
+    $mtd: "get_precision"() -> Mat[float64];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], ClusterManifoldError];
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
 }
 $cls: "DictionaryLearning" {
     $field: Mat[float64] components_; $field: $arr[float64] error_; $field: u32 n_iter_;
@@ -556,9 +556,9 @@ $cls: "DictionaryLearning" {
                 str transform_algorithm <- "omp", Option[usize] transform_n_nonzero_coefs <- None, Option[float64] transform_alpha <- None, Option[usize] n_jobs <- None,
                 Option[Mat[float64]] code_init <- None, Option[Mat[float64]] dict_init <- None, u8 verbose <- 0u, Option[u64] random_state <- None,
                 bool positive_code <- false, bool positive_dict <- false, u32 transform_max_iter <- 1000u) -> DictionaryLearning;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[DictionaryLearning, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[DictionaryLearning, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "MiniBatchDictionaryLearning" {
     $field: Mat[float64] components_; $field: u32 n_iter_; $field: u64 n_steps_;
@@ -566,14 +566,14 @@ $cls: "MiniBatchDictionaryLearning" {
                 Option[usize] n_jobs <- None, Option[Mat[float64]] dict_init <- None, u8 verbose <- 0u, bool shuffle <- true, Option[u64] random_state <- None,
                 str transform_algorithm <- "omp", Option[usize] transform_n_nonzero_coefs <- None, Option[float64] transform_alpha <- None, bool positive_code <- false,
                 bool positive_dict <- false, u32 transform_max_iter <- 1000u, float64 tol <- 1e-3, u32 max_no_improvement <- 10u) -> MiniBatchDictionaryLearning;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchDictionaryLearning, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[MiniBatchDictionaryLearning, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[MiniBatchDictionaryLearning, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[MiniBatchDictionaryLearning, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "SparseCoder" {
     $mtd: "new"(&Mat[float64] dictionary, str transform_algorithm <- "omp", Option[usize] transform_n_nonzero_coefs <- None, Option[float64] transform_alpha <- None,
                 bool split_sign <- false, Option[usize] n_jobs <- None, bool positive_code <- false, u32 transform_max_iter <- 1000u) -> SparseCoder;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "LatentDirichletAllocation" {
     $field: Mat[float64] components_; $field: Mat[float64] exp_dirichlet_component_; $field: float64 bound_; $field: u32 n_batch_iter_; $field: u32 n_iter_; $field: u32 n_features_in_;
@@ -581,11 +581,11 @@ $cls: "LatentDirichletAllocation" {
                 float64 learning_decay <- 0.7, float64 learning_offset <- 10.0, u32 max_iter <- 10u, usize batch_size <- 128u, u32 evaluate_every <- -1,
                 u64 total_samples <- 1000000u, float64 perp_tol <- 1e-1, float64 mean_change_tol <- 1e-3, u32 max_doc_update_iter <- 100u,
                 Option[usize] n_jobs <- None, u8 verbose <- 0u, Option[u64] random_state <- None) -> LatentDirichletAllocation;   # learning_method: "batch" | "online"
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[LatentDirichletAllocation, ClusterManifoldError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[LatentDirichletAllocation, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];     # (m, n_components) normalized doc-topic distributions
-    $mtd: "score"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];              # approximate log-likelihood (ELBO)
-    $mtd: "perplexity"($self_ref, &Mat[float64] X) -> Result[float64, ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[LatentDirichletAllocation, ClusterManifoldError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[LatentDirichletAllocation, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];     # (m, n_components) normalized doc-topic distributions
+    $mtd: "score"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];              # approximate log-likelihood (ELBO)
+    $mtd: "perplexity"(&Mat[float64] X) -> Result[float64, ClusterManifoldError];
 }
 
 # sklearn.decomposition module-level functions
@@ -612,46 +612,46 @@ $cls: "TSNE" {
     $mtd: "new"(usize n_components <- 2u, float64 perplexity <- 30.0, float64 early_exaggeration <- 12.0, str learning_rate <- "auto", u32 max_iter <- 1000u,
                 u32 n_iter_without_progress <- 300u, float64 min_grad_norm <- 1e-7, str metric <- "euclidean", str init <- "pca", u8 verbose <- 0u,
                 Option[u64] random_state <- None, str method <- "barnes_hut", float64 angle <- 0.5, Option[usize] n_jobs <- None) -> TSNE;
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[TSNE, ClusterManifoldError];
-    $mtd: "fit_transform_async"($self_mut, &Mat[float64] X) -> $handle[Result[Mat[float64], ClusterManifoldError]];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[TSNE, ClusterManifoldError];
+    $mtd: "fit_transform_async"(&Mat[float64] X) -> $handle[Result[Mat[float64], ClusterManifoldError]];
 }
 $cls: "Isomap" {
     $field: $graph[ManifoldEdge] geodesic_graph_; $field: Mat[float64] embedding_; $field: Mat[float64] dist_matrix_; $field: usize n_components_;
     $mtd: "new"(u32 n_neighbors <- 5u, Option[float64] radius <- None, usize n_components <- 2u, str eigen_solver <- "auto", float64 tol <- 0.0, Option[u32] max_iter <- None,
                 str path_method <- "auto", str neighbors_algorithm <- "auto", str metric <- "minkowski", float64 p <- 2.0, Option[usize] n_jobs <- None) -> Isomap;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[Isomap, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "reconstruction_error"($self_ref) -> float64;
+    $mtd: "fit"(&Mat[float64] X) -> Result[Isomap, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "reconstruction_error"() -> float64;
 }
 $cls: "LocallyLinearEmbedding" {
     $field: $graph[ManifoldEdge] knn_graph_; $field: Mat[float64] embedding_; $field: float64 reconstruction_error_;
     $mtd: "new"(u32 n_neighbors <- 5u, usize n_components <- 2u, float64 reg <- 1e-3, str eigen_solver <- "auto", float64 tol <- 1e-6, u32 max_iter <- 100u,
                 str method <- "standard", float64 hessian_tol <- 1e-4, float64 modified_tol <- 1e-12, str neighbors_algorithm <- "auto",
                 Option[u64] random_state <- None, Option[usize] n_jobs <- None) -> LocallyLinearEmbedding;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[LocallyLinearEmbedding, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[LocallyLinearEmbedding, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "MDS" {
     $field: Mat[float64] embedding_; $field: float64 stress_; $field: Mat[float64] dissimilarity_matrix_; $field: u32 n_iter_;
     $mtd: "new"(usize n_components <- 2u, bool metric <- true, u32 n_init <- 4u, u32 max_iter <- 300u, u8 verbose <- 0u, float64 eps <- 1e-3, Option[usize] n_jobs <- None,
                 Option[u64] random_state <- None, str dissimilarity <- "euclidean", bool normalized_stress <- false) -> MDS;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&Mat[float64]] init <- None) -> Result[MDS, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X, Option[&Mat[float64]] init <- None) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X, Option[&Mat[float64]] init <- None) -> Result[MDS, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X, Option[&Mat[float64]] init <- None) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "ClassicalMDS" {              # Torgerson scaling: eigen-decomposition of the double-centered squared distance matrix
     $field: Mat[float64] embedding_; $field: $arr[float64] eigenvalues_;
     $mtd: "new"(usize n_components <- 2u, str metric <- "euclidean") -> ClassicalMDS;
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "SpectralEmbedding" {
     $field: $graph[ManifoldEdge] affinity_graph_; $field: Mat[float64] embedding_; $field: Mat[float64] affinity_matrix_;
     $mtd: "new"(usize n_components <- 2u, str affinity <- "nearest_neighbors", Option[float64] gamma <- None, Option[u64] random_state <- None,
                 Option[str] eigen_solver <- None, float64 eigen_tol <- 0.0, Option[u32] n_neighbors <- None, Option[usize] n_jobs <- None) -> SpectralEmbedding;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SpectralEmbedding, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SpectralEmbedding, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $fn: "trustworthiness"(&Mat[float64] X, &Mat[float64] X_embedded, u32 n_neighbors <- 5u, str metric <- "euclidean") -> Result[float64, ClusterManifoldError];
 $fn: "smacof"(&Mat[float64] dissimilarities, bool metric <- true, usize n_components <- 2u, Option[Mat[float64]] init <- None, u32 n_init <- 8u, u32 max_iter <- 300u,
@@ -664,18 +664,18 @@ $fn: "spectral_embedding"(&Mat[float64] adjacency, usize n_components <- 8u, str
 $cls: "GaussianRandomProjection" {
     $field: Mat[float64] components_; $field: usize n_components_; $field: Option[Mat[float64]] inverse_components_;
     $mtd: "new"(str n_components <- "auto", float64 eps <- 0.1, bool compute_inverse_components <- false, Option[u64] random_state <- None) -> GaussianRandomProjection;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[GaussianRandomProjection, ClusterManifoldError];
-    $mtd: "fit_transform"($self_mut, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[GaussianRandomProjection, ClusterManifoldError];
+    $mtd: "fit_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&Mat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $cls: "SparseRandomProjection" {
     $field: SparseMat[float64] components_; $field: usize n_components_; $field: float64 density_; $field: Option[Mat[float64]] inverse_components_;
     $mtd: "new"(str n_components <- "auto", Option[float64] density <- None, float64 eps <- 0.1, bool dense_output <- false, bool compute_inverse_components <- false,
                 Option[u64] random_state <- None) -> SparseRandomProjection;     # density None => 1/sqrt(n_features) (Li, Hastie, Church)
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[SparseRandomProjection, ClusterManifoldError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[SparseMat[float64], ClusterManifoldError];
-    $mtd: "inverse_transform"($self_ref, &SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
+    $mtd: "fit"(&Mat[float64] X) -> Result[SparseRandomProjection, ClusterManifoldError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[SparseMat[float64], ClusterManifoldError];
+    $mtd: "inverse_transform"(&SparseMat[float64] X) -> Result[Mat[float64], ClusterManifoldError];
 }
 $fn: "johnson_lindenstrauss_min_dim"(usize n_samples, float64 eps <- 0.1) -> Result[usize, ClusterManifoldError];     # 4 ln(n) / (eps^2/2 - eps^3/3)
 ```
@@ -746,14 +746,14 @@ Each `fit` drives the machine: `start` enters `$state_clu_init`; estimators that
 
 | Component | Fit Complexity | Transform / Predict Complexity | Ownership (`$tree` / `$graph`) | Thread-Safety | Execution class |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `KMeans` / `MiniBatchKMeans` | `O(n_init * iters * n k d)` | `O(m k d)` | Owns `cluster_centers_`, `labels_` | `partial_fit` `$self_mut`; `predict` concurrent-safe | fit `ASYNC`/`COMPUTE`; predict `COMPUTE` |
-| `DBSCAN` / `HDBSCAN` | `O(n log n)` (spatial index) / `O(n^2)` brute | `fit_predict` only (transductive); `HDBSCAN.approximate_predict` `O(m log n)` | Owns `$graph[ReachabilityEdge]` / `$tree[CondensedTreeNode]` | `fit_predict` `$self_mut` | `ASYNC` (neighbour sweeps farmed) |
-| `AgglomerativeClustering` | `O(n^2 log n)` (or `O(n^2)` Ward/NN-chain) | `fit_predict` only | Owns `$tree[DendrogramNode]` | `fit_predict` `$self_mut` | `COMPUTE` (yields) |
-| `SpectralClustering` | `O(n^2)` affinity + eigsh `O(n k^2 * iters)` | `fit_predict` only | Owns `$graph[AffinityEdge]` | `fit_predict` `$self_mut` | `ASYNC` (affinity blocks) |
+| `KMeans` / `MiniBatchKMeans` | `O(n_init * iters * n k d)` | `O(m k d)` | Owns `cluster_centers_`, `labels_` | `partial_fit` mutating; `predict` concurrent-safe | fit `ASYNC`/`COMPUTE`; predict `COMPUTE` |
+| `DBSCAN` / `HDBSCAN` | `O(n log n)` (spatial index) / `O(n^2)` brute | `fit_predict` only (transductive); `HDBSCAN.approximate_predict` `O(m log n)` | Owns `$graph[ReachabilityEdge]` / `$tree[CondensedTreeNode]` | `fit_predict` mutating | `ASYNC` (neighbour sweeps farmed) |
+| `AgglomerativeClustering` | `O(n^2 log n)` (or `O(n^2)` Ward/NN-chain) | `fit_predict` only | Owns `$tree[DendrogramNode]` | `fit_predict` mutating | `COMPUTE` (yields) |
+| `SpectralClustering` | `O(n^2)` affinity + eigsh `O(n k^2 * iters)` | `fit_predict` only | Owns `$graph[AffinityEdge]` | `fit_predict` mutating | `ASYNC` (affinity blocks) |
 | `GaussianMixture` (EM) | `O(iters * n k d^2)` (full cov) | `O(m k d^2)` | Owns `weights_`, `means_`, `covariances_` | `predict_proba` / `bic` concurrent-safe | fit `ASYNC` over `n_init` |
 | `PCA` / `TruncatedSVD` | `O(min(n d^2, d n^2))` or `O(n d k)` (randomized) | `O(m d k)` | Owns `components_`, `singular_values_` | `transform` / `inverse_transform` concurrent-safe | fit `ASYNC` for large GEMMs |
 | `NMF` | `O(iters * n d k)` | `O(iters_t * m d k)` | Owns `components_` | `transform` concurrent-safe | fit `ASYNC` |
-| `TSNE` (`barnes_hut`) | `O(max_iter * n log n)` | `fit_transform` only (no out-of-sample `transform`) | Owns `$graph[ManifoldEdge]` `attraction_graph_` | `fit_transform` `$self_mut` | `ASYNC` |
+| `TSNE` (`barnes_hut`) | `O(max_iter * n log n)` | `fit_transform` only (no out-of-sample `transform`) | Owns `$graph[ManifoldEdge]` `attraction_graph_` | `fit_transform` mutating | `ASYNC` |
 | `Isomap` / `LLE` / `SpectralEmbedding` | `O(n^2 log n)` / `O(n k^3 + n^2)` / `O(n^2)` | `O(m n)` per out-of-sample point | Own `$graph[ManifoldEdge]` | `transform` concurrent-safe | `ASYNC` |
 
 ## 4.3 Edge Cases & Numerical Stability

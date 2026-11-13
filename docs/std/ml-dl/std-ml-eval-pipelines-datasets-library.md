@@ -17,39 +17,39 @@ $cls: "Pipeline" {
     $field: $list[(String, BaseEstimator)] steps;
     $field: $dict[String, BaseEstimator] named_steps;
     $mtd: "new"(&$list[(String, BaseEstimator)] steps) -> Pipeline;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] y <- None) -> Pipeline;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Mat[float64];
-    $mtd: "score"($self_ref, &Mat[float64] X, &$arr[float64] y) -> float64;
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] y <- None) -> Pipeline;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "predict"(&Mat[float64] X) -> $arr[float64];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Mat[float64];
+    $mtd: "score"(&Mat[float64] X, &$arr[float64] y) -> float64;
 }
 
 $cls: "FeatureUnion" {
     $field: $list[(String, TransformerMixin)] transformer_list;
     $mtd: "new"(&$list[(String, TransformerMixin)] transformer_list, Option[$dict[String, float64]] transformer_weights <- None) -> FeatureUnion;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] y <- None) -> FeatureUnion;
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] y <- None) -> FeatureUnion;
+    $mtd: "transform"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "ColumnTransformer" {
     $field: $graph[PipelineStepNode] route_dag_;
     $field: $list[(String, TransformerMixin, $list[String])] transformers;
     $mtd: "new"(&$list[(String, TransformerMixin, $list[String])] transformers, str remainder <- "drop", bool verbose_feature_names_out <- true) -> ColumnTransformer;
-    $mtd: "fit"($self_mut, &DataFrame X, Option[&$arr[float64]] y <- None) -> ColumnTransformer;
-    $mtd: "transform"($self_ref, &DataFrame X) -> Mat[float64];
-    $mtd: "get_feature_names_out"($self_ref) -> $list[String];
+    $mtd: "fit"(&DataFrame X, Option[&$arr[float64]] y <- None) -> ColumnTransformer;
+    $mtd: "transform"(&DataFrame X) -> Mat[float64];
+    $mtd: "get_feature_names_out"() -> $list[String];
 }
 
 $cls: "TransformedTargetRegressor" {
     $mtd: "new"[E: RegressorMixin, T: TransformerMixin](E regressor, T transformer) -> TransformedTargetRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> TransformedTargetRegressor;
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> TransformedTargetRegressor;
+    $mtd: "predict"(&Mat[float64] X) -> $arr[float64];
 }
 
 $cls: "FrozenEstimator" { # Prevents re-fitting when wrapped inside CalibratedClassifierCV, StackingClassifier, or $ppl $ml_lane
     $field: BaseEstimator estimator;
     $mtd: "new"[E: BaseEstimator](E estimator) -> FrozenEstimator;
-    $mtd: "fit"($self_mut, &Mat[float64] X, Option[&$arr[float64]] y <- None) -> FrozenEstimator;
+    $mtd: "fit"(&Mat[float64] X, Option[&$arr[float64]] y <- None) -> FrozenEstimator;
 }
 
 # Collision-Free Hybrid ML + DL Pipeline & $static Freeze Adapter for $ppl Containers
@@ -65,7 +65,7 @@ $cls: "HybridMlDlPipeline" {
     $field: Option[$static BaseEstimator] ml_post_head;
     $field: str bridge_policy;                        # "StraightThrough" | "FeatureConditionerStopGrad"
     $mtd: "new"(Option[$static Pipeline] ml_pre_steps, Any dl_backbone, Option[$static BaseEstimator] ml_post_head <- None, str bridge_policy <- "FeatureConditionerStopGrad") -> Result[HybridMlDlPipeline, MlError];
-    $mtd: "validate_non_overlapping_lanes"($self_ref) -> Result[void, MlError]; # Ensures zero key/scheduler overlap between $pl ML & $ppl DL
+    $mtd: "validate_non_overlapping_lanes"() -> Result[void, MlError]; # Ensures zero key/scheduler overlap between $pl ML & $ppl DL
 }
 
 $fn: "make_pipeline"(&$list[BaseEstimator] steps) -> Pipeline;
@@ -79,8 +79,8 @@ $fn: "make_column_transformer"(&$list[(String, TransformerMixin, $list[String])]
 
 ```vetra
 $trait: BaseCrossValidator {
-    $fn:"split"(&self, &Mat[float64] X, Option[&$arr[i64]] y <- None, Option[&$arr[i64]] groups <- None) -> $list[($arr[usize] train_idx, $arr[usize] test_idx)];
-    $fn:"get_n_splits"(&self) -> u32;
+    $fn:"split"(&Mat[float64] X, Option[&$arr[i64]] y <- None, Option[&$arr[i64]] groups <- None) -> $list[($arr[usize] train_idx, $arr[usize] test_idx)];
+    $fn:"get_n_splits"() -> u32;
 }
 
 $cls: "KFold"                 { $mtd: "new"(u32 n_splits <- 5u, bool shuffle <- false, Option[u64] random_state <- None) -> KFold; }
@@ -105,21 +105,21 @@ $cls: "ParameterSampler" { $mtd: "new"(&$dict[String, Any] param_distributions, 
 $cls: "GridSearchCV" {
     $field: BaseEstimator best_estimator_; $field: $dict[String, Any] best_params_; $field: float64 best_score_; $field: $dict[String, Any] cv_results_;
     $mtd: "new"[E: BaseEstimator, CV: BaseCrossValidator](E estimator, $dict[String, $list[Any]] param_grid, str scoring <- "accuracy", CV cv) -> GridSearchCV;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[i64]] groups <- None) -> GridSearchCV;
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[i64]] groups <- None) -> GridSearchCV;
+    $mtd: "predict"(&Mat[float64] X) -> $arr[i64];
 }
 
 $cls: "RandomizedSearchCV" {
     $field: BaseEstimator best_estimator_; $field: $dict[String, Any] best_params_; $field: float64 best_score_;
     $mtd: "new"[E: BaseEstimator, CV: BaseCrossValidator](E estimator, $dict[String, Any] param_distributions, usize n_iter <- 10u, str scoring <- "accuracy", CV cv) -> RandomizedSearchCV;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> RandomizedSearchCV;
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> RandomizedSearchCV;
+    $mtd: "predict"(&Mat[float64] X) -> $arr[i64];
 }
 
-$cls: "HalvingGridSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, $list[Any]] param_grid, u32 factor <- 3u, u32 cv <- 5u) -> HalvingGridSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingGridSearchCV; }
-$cls: "HalvingRandomSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, Any] param_distributions, u32 factor <- 3u, u32 cv <- 5u) -> HalvingRandomSearchCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> HalvingRandomSearchCV; }
-$cls: "TunedThresholdClassifierCV" { $field: float64 best_threshold_; $mtd: "new"[E: ClassifierMixin](E estimator, str scoring <- "balanced_accuracy", u32 cv <- 5u) -> TunedThresholdClassifierCV; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> TunedThresholdClassifierCV; }
-$cls: "FixedThresholdClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, float64 threshold <- 0.5) -> FixedThresholdClassifier; $mtd: "predict"($self_ref, &Mat[float64] X) -> $arr[i64]; }
+$cls: "HalvingGridSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, $list[Any]] param_grid, u32 factor <- 3u, u32 cv <- 5u) -> HalvingGridSearchCV; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> HalvingGridSearchCV; }
+$cls: "HalvingRandomSearchCV" { $field: $tree[CandidateBracketNode] bracket_tree_; $field: BaseEstimator best_estimator_; $mtd: "new"[E: BaseEstimator](E estimator, $dict[String, Any] param_distributions, u32 factor <- 3u, u32 cv <- 5u) -> HalvingRandomSearchCV; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> HalvingRandomSearchCV; }
+$cls: "TunedThresholdClassifierCV" { $field: float64 best_threshold_; $mtd: "new"[E: ClassifierMixin](E estimator, str scoring <- "balanced_accuracy", u32 cv <- 5u) -> TunedThresholdClassifierCV; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> TunedThresholdClassifierCV; }
+$cls: "FixedThresholdClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, float64 threshold <- 0.5) -> FixedThresholdClassifier; $mtd: "predict"(&Mat[float64] X) -> $arr[i64]; }
 
 $cls: "ModelSelectionOps" {
     $mtd: "train_test_split"(&Mat[float64] X, &$arr[float64] y, float64 test_size <- 0.25, bool shuffle <- true, Option[&$arr[i64]] stratify <- None, Option[u64] random_state <- None) -> (Mat[float64] X_train, Mat[float64] X_test, $arr[float64] y_train, $arr[float64] y_test);
@@ -199,8 +199,8 @@ $cls: "ValidationCurveDisplay"  { $mtd: "from_estimator"[E: BaseEstimator](E est
 # Calibration & Inspection ($std::ml::calibration, inspection)
 $cls: "CalibratedClassifierCV" {
     $mtd: "new"[E: ClassifierMixin](E estimator, str method <- "sigmoid", u32 cv <- 5u) -> CalibratedClassifierCV;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> CalibratedClassifierCV;
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Mat[float64];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> CalibratedClassifierCV;
+    $mtd: "predict_proba"(&Mat[float64] X) -> Mat[float64];
 }
 
 $cls: "InspectionOps" {
@@ -366,7 +366,7 @@ $struct: PipelineOptions {
 }
 
 $mtd:"new_with"(&$list[(String, BaseEstimator)] steps, PipelineOptions opts) -> Result[Pipeline, MlError];
-$mtd:"fit_async"($self_mut, &Mat[float64] X, Option[&$arr[float64]] y <- None, $dict[String, Any] fit_params <- {}) -> $handle[Result[Pipeline, MlError]];
+$mtd:"fit_async"(&Mat[float64] X, Option[&$arr[float64]] y <- None, $dict[String, Any] fit_params <- {}) -> $handle[Result[Pipeline, MlError]];
 ```
 
 > **PENDING CONVENTION (R2-E3-04)**: scikit-learn's metadata routing (`set_fit_request`, `set_score_request`, `MetadataRouter`) has no Vetra convention. Proposed form used here: explicit `$dict[String, Any]` parameters keyed `"step__name"`; a typed `$route` declaration is deferred.
@@ -380,7 +380,7 @@ $cls: "ColumnSelector" {                       # sklearn.compose.make_column_sel
     $static $method: "by_names"(&$list[str] names) -> ColumnSelector;
     $static $method: "by_indices"(&$list[usize] idx) -> ColumnSelector;
     $static $method: "by_mask"(&$arr[bool] mask) -> ColumnSelector;
-    $mtd:"resolve"($self_ref, &DataFrame X) -> Result[$list[usize], MlError];
+    $mtd:"resolve"(&DataFrame X) -> Result[$list[usize], MlError];
 }
 
 $struct: ColumnTransformerOptions {
@@ -474,7 +474,7 @@ $cls: "SearchSpace" {                           # distributions for RandomizedSe
     $static $method: "log_uniform"(float64 low, float64 high) -> SearchSpace;       # base-e log, low > 0
     $static $method: "int_uniform"(i64 low, i64 high_inclusive) -> SearchSpace;
     $static $method: "normal"(float64 mean, float64 std) -> SearchSpace;
-    $mtd:"sample"($self_ref, &mut Philox rng) -> Any;
+    $mtd:"sample"(&mut Philox rng) -> Any;
 }
 
 $cls: "HalvingOptions" {
@@ -492,8 +492,8 @@ Constructors taking the option structs (the short `new(...)` forms of Section 2 
 $mtd:"new_with"[E: BaseEstimator, CV: BaseCrossValidator](E estimator, $dict[String, $list[Any]] param_grid, CV cv, SearchOptions opts) -> GridSearchCV;                 # GridSearchCV
 $mtd:"new_with"[E: BaseEstimator, CV: BaseCrossValidator](E estimator, $dict[String, SearchSpace] param_distributions, usize n_iter, CV cv, SearchOptions opts) -> RandomizedSearchCV;  # RandomizedSearchCV
 $mtd:"new_with"[E: BaseEstimator](E estimator, $dict[String, $list[Any]] param_grid, HalvingOptions h, CvSpec cv, SearchOptions opts) -> HalvingGridSearchCV;
-$mtd:"best_params_"($self_ref) -> &$dict[String, Any];   $mtd:"best_score_"($self_ref) -> float64;   $mtd:"best_index_"($self_ref) -> usize;
-$mtd:"cv_results_"($self_ref) -> CvResults;              $mtd:"best_estimator_"($self_ref) -> &BaseEstimator;
+$mtd:"best_params_"() -> &$dict[String, Any];   $mtd:"best_score_"() -> float64;   $mtd:"best_index_"() -> usize;
+$mtd:"cv_results_"() -> CvResults;              $mtd:"best_estimator_"() -> &BaseEstimator;
 ```
 
 `HalvingGridSearchCV`/`HalvingRandomSearchCV` take `HalvingOptions`; rung `i` evaluates the surviving `ceil(n_candidates / factor^i)` candidates with `min_resources * factor^i` resources, bracket data is recorded in `$tree[CandidateBracketNode]`; every rung's candidate fits run in parallel on `$pl`.
@@ -688,9 +688,9 @@ Numerics: `euclidean_distances` uses the `|x|^2 - 2 x.y + |y|^2` expansion in `f
 
 | Component | Complexity | Ownership & State | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `Pipeline::fit` / `predict` | Sum of step complexities | Owns `step_dag_` (`$graph[PipelineStepNode]`) | `fit` mutates `&mut self`; `predict`/`transform` concurrent-safe | `MlError` (`E9600` if unfitted) |
+| `Pipeline::fit` / `predict` | Sum of step complexities | Owns `step_dag_` (`$graph[PipelineStepNode]`) | `fit` mutates the estimator; `predict`/`transform` concurrent-safe | `MlError` (`E9600` if unfitted) |
 | `ColumnTransformer::transform` | `O(sum(transformer_cost))` | Routes column slices via `route_dag_` | Concurrent-safe after `fit` | `MlError::DimensionMismatchError` (missing column) |
-| `GridSearchCV::fit` | `O(\|grid\| · n_splits · fit_cost)` | Clones unfitted estimator per `(candidate, fold)` via `$pl` | Parallel across folds/candidates on `$tc`; `&mut self` at root | `MlEvalError::ERR_MLEVAL_ALL_FITS_FAILED`, `ERR_MLEVAL_INVALID_PARAM_GRID` |
+| `GridSearchCV::fit` | `O(\|grid\| · n_splits · fit_cost)` | Clones unfitted estimator per `(candidate, fold)` via `$pl` | Parallel across folds/candidates on `$tc`; mutating at root | `MlEvalError::ERR_MLEVAL_ALL_FITS_FAILED`, `ERR_MLEVAL_INVALID_PARAM_GRID` |
 | `HalvingGridSearchCV::fit` | `O(log_factor(N) · fit_cost)` | Tracks brackets in `$tree[CandidateBracketNode]` | Parallel within each resource rung | `MlEvalError` |
 | `MlMetrics::roc_auc_score` | `O(n log n)` | Pure; allocates sorted score buffer | Thread-safe | `MlEvalError::ERR_MLEVAL_UNDEFINED_METRIC` (single-class `y_true`) |
 | `InspectionOps::permutation_importance` | `O(n_repeats · d · predict_cost)` | Pure over `&estimator` | Parallel across features/repeats | `MlError` |

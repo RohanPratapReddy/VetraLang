@@ -217,10 +217,10 @@ $struct: OptimizeResult { $arr[float64] x; bool success; i32 status; str message
 $struct: Bounds { $arr[float64] lb; $arr[float64] ub; bool keep_feasible <- false; }   # keep_feasible: iterates never leave the box (interior-point projections)
 $struct: LinearConstraint { Mat[float64] A; $arr[float64] lb; $arr[float64] ub; }       # lb <= A x <= ub
 $struct: NonlinearConstraint { Fn[$arr[float64](&$arr[float64])] fun; $arr[float64] lb; $arr[float64] ub; Option[Fn[Mat[float64](&$arr[float64])]] jac <- None; }
-$trait: HessianUpdateStrategy { $fn:"initialize"($self_mut, usize n, str approx_type) -> void; $fn:"update"($self_mut, &$arr[float64] delta_x, &$arr[float64] delta_grad) -> void; }
+$trait: HessianUpdateStrategy { $fn:"initialize"(usize n, str approx_type) -> void; $fn:"update"(&$arr[float64] delta_x, &$arr[float64] delta_grad) -> void; }
 $struct: BFGS { float64 exception_strategy_min_curvature <- 1e-8; bool skip_update_on_small_curvature <- true; }   # damped BFGS (Powell damping) when y^T s < 0.2 s^T B s in constrained mode
 $struct: SR1 { float64 min_denominator <- 1e-8; }     # symmetric rank-one update, skipped when |s^T (y - B s)| < min_denominator * ||s|| ||y - B s||
-$struct: LbfgsInvHessProduct { usize m; $arr[$arr[float64]] sk; $arr[$arr[float64]] yk; $mtd: "matvec"($self_ref, &$arr[float64] v) -> $arr[float64]; }
+$struct: LbfgsInvHessProduct { usize m; $arr[$arr[float64]] sk; $arr[$arr[float64]] yk; $mtd: "matvec"(&$arr[float64] v) -> $arr[float64]; }
 
 $cls: "SciPyOptimizeSuite" {
     # All minimize methods: Nelder-Mead, Powell, CG, BFGS, Newton-CG, L-BFGS-B, TNC, COBYLA, COBYQA, SLSQP, trust-constr, dogleg, trust-ncg, trust-exact, trust-krylov
@@ -277,9 +277,9 @@ $enum: OdrJob { ExplicitOdr, ExplicitOls, ImplicitOdr, FullFit, RestartFromPrevi
 
 $cls: ($name <- "ODR") {
     $static $mtd: "new"(&OdrData data, &OdrModel model, &$arr[float64] beta0) -> Result[ODR, OdrError];
-    $mtd: "set_job"($self_mut, OdrJob job) -> void;
-    $mtd: "run"($self_mut) -> Result[OdrOutput, OdrError];
-    $mtd: "restart"($self_mut, u32 iter <- 10u) -> Result[OdrOutput, OdrError];
+    $mtd: "set_job"(OdrJob job) -> void;
+    $mtd: "run"() -> Result[OdrOutput, OdrError];
+    $mtd: "restart"(u32 iter <- 10u) -> Result[OdrOutput, OdrError];
 }
 
 # Large-Scale Machine Learning Convex, Coordinate-Descent, SGD/SAGA & SMO QP Solvers (backing $std::ml)
@@ -472,7 +472,8 @@ $import: {
 
 $fn: "entry_roots_optimize_demo"() -> i32 {
     # 1. Solve x - cos(x) == 0 on [0, 1] via TOMS748 (Dottie number ~ 0.7390851332151607)
-    $var: SolverReport[float64] dottie <- RootFinder1D::solve_bracket(|float64 x| -> float64 { $ret x - cos(x); }, 0.0, 1.0, RootMethod1D::TOMS748).unwrap();
+    $var: auto lam_1 <- $lambda(float64 x): x - cos(x);
+    $var: SolverReport[float64] dottie <- RootFinder1D::solve_bracket(lam_1, 0.0, 1.0, RootMethod1D::TOMS748).unwrap();
 
     # 2. Minimize 2D Rosenbrock function via L-BFGS
     $var: OptResult res <- LocalOptimizer::minimize(
@@ -502,15 +503,19 @@ $fn: "lp_assignment_kkt"() -> Result[$void, RootsOptimizeError] {
     assert_true(cols == [1u, 0u, 2u]);
 
     # SLSQP: minimize (x - 1)^2 + (y - 2.5)^2  s.t.  x - 2y + 2 >= 0, -x - 2y + 6 >= 0, -x + 2y + 2 >= 0, x,y >= 0  (scipy tutorial) -> (1.4, 1.7)
+    $var: auto lam_7 <- $lambda(&$arr[float64] p): -(p[0] - 2.0 * p[1] + 2.0);
+    $var: auto lam_8 <- $lambda(&$arr[float64] p): -(-p[0] - 2.0 * p[1] + 6.0);
+    $var: auto lam_9 <- $lambda(&$arr[float64] p): -(-p[0] + 2.0 * p[1] + 2.0);
     $var: OptConstraints cons <- OptConstraints {
         ineq_g <- [
-            |&$arr[float64] p| -> float64 { $ret -(p[0] - 2.0 * p[1] + 2.0); },
-            |&$arr[float64] p| -> float64 { $ret -(-p[0] - 2.0 * p[1] + 6.0); },
-            |&$arr[float64] p| -> float64 { $ret -(-p[0] + 2.0 * p[1] + 2.0); }
+            lam_7,
+            lam_8,
+            lam_9
         ],
         lower_bounds <- Some([0.0, 0.0])
     };
-    $var: OptResult sq <- execute_constrained_slsqp_pipeline(|&$arr[float64] p| -> float64 { $ret (p[0] - 1.0) * (p[0] - 1.0) + (p[1] - 2.5) * (p[1] - 2.5); }, &[2.0, 0.0], cons)?;
+    $var: auto lam_2 <- $lambda(&$arr[float64] p): (p[0] - 1.0) * (p[0] - 1.0) + (p[1] - 2.5) * (p[1] - 2.5);
+    $var: OptResult sq <- execute_constrained_slsqp_pipeline(lam_2, &[2.0, 0.0], cons)?;
     assert_true(abs(sq.x_opt[0] - 1.4) < 1e-6 && abs(sq.x_opt[1] - 1.7) < 1e-6);
     $ret Ok(());
 }
@@ -521,9 +526,11 @@ $fn: "lp_assignment_kkt"() -> Result[$void, RootsOptimizeError] {
 $fn: "fit_global_roots"() -> Result[$void, RootsOptimizeError] {
     # curve_fit y = a exp(-b x), noiseless data from (a, b) = (2.5, 1.3)
     $var: $arr[float64] xs <- linspace(0.0, 4.0, 40u);
-    $var: $arr[float64] ys <- xs.map(|float64 x| -> float64 { $ret 2.5 * exp(-1.3 * x); });
+    $var: auto lam_3 <- $lambda(float64 x): 2.5 * exp(-1.3 * x);
+    $var: $arr[float64] ys <- xs.map(lam_3);
     $var: SciPyOptimizeSuite suite <- SciPyOptimizeSuite {};
-    $var: ($arr[float64] popt, Mat[float64] pcov) <-- suite.curve_fit(|float64 x, &$arr[float64] p| -> float64 { $ret p[0] * exp(-p[1] * x); }, &xs, &ys, &[1.0, 1.0])?;
+    $var: auto lam_4 <- $lambda(float64 x, &$arr[float64] p): p[0] * exp(-p[1] * x);
+    $var: ($arr[float64] popt, Mat[float64] pcov) <-- suite.curve_fit(lam_4, &xs, &ys, &[1.0, 1.0])?;
     assert_true(abs(popt[0] - 2.5) < 1e-8 && abs(popt[1] - 1.3) < 1e-8);
 
     # Global: 5-D Rastrigin (global minimum 0 at the origin, ~10^5 local minima) by CMA-ES, 4 restarts handled internally (IPOP)
@@ -698,26 +705,30 @@ Elementwise finders evaluate `f` on the whole lane vector per iteration (one cal
 
 ```vetra
 $test: "advmath_roots_and_lbfgs_smoke" {
+    $var: auto lam_10 <- $lambda(float64 x): x * x - 2.0;
     $var: SolverReport[float64] r <- RootFinder1D::solve_bracket(
-        |float64 x| -> float64 { $ret x * x - 2.0; }, 1.0, 2.0, RootMethod1D::BrentQ
+        lam_10, 1.0, 2.0, RootMethod1D::BrentQ
     ).unwrap();
     assert_true(abs(r.result - 1.4142135623730951) < 1e-12);
 
+    $var: auto lam_11 <- $lambda(&$arr[float64] x): (x[0] - 3.0) * (x[0] - 3.0) + (x[1] + 2.0) * (x[1] + 2.0);
     $var: OptResult opt <- LocalOptimizer::minimize(
-        |&$arr[float64] x| -> float64 { $ret (x[0] - 3.0) * (x[0] - 3.0) + (x[1] + 2.0) * (x[1] + 2.0); },
+        lam_11,
         [0.0, 0.0], LocalOptMethod::LBFGS
     ).unwrap();
     assert_true(abs(opt.x_opt[0] - 3.0) < 1e-6 && abs(opt.x_opt[1] + 2.0) < 1e-6);
 }
 
 $test: "advmath_bracket_same_sign_error" {
-    $var: Result[SolverReport[float64], RootsOptimizeError] r <- RootFinder1D::solve_bracket(|float64 x| -> float64 { $ret x * x + 1.0; }, -1.0, 1.0);
+    $var: auto lam_5 <- $lambda(float64 x): x * x + 1.0;
+    $var: Result[SolverReport[float64], RootsOptimizeError] r <- RootFinder1D::solve_bracket(lam_5, -1.0, 1.0);
     assert_eq(r.unwrap_err(), RootsOptimizeError::ERR_ROOTS_OPTIMIZE_BRACKET_SAME_SIGN);
 }
 
 $test: "advmath_newton_multiple_root_detection" {
     # f = (x - 1)^3 has a triple root: plain Newton is linear (rate 2/3); the solver must still converge to 1e-8 within 60 evals
-    $var: SolverReport[float64] r <- RootFinder1D::solve_newton_dual(|Dual64 x| -> Dual64 { $ret (x - 1.0) * (x - 1.0) * (x - 1.0); }, 3.0).unwrap();
+    $var: auto lam_6 <- $lambda(Dual64 x): (x - 1.0) * (x - 1.0) * (x - 1.0);
+    $var: SolverReport[float64] r <- RootFinder1D::solve_newton_dual(lam_6, 3.0).unwrap();
     assert_true(abs(r.result - 1.0) < 1e-5 && r.fn_evals <= 60u);
 }
 

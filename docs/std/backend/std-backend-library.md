@@ -5,7 +5,7 @@
 - **NOTE**: Integrates seamlessly with [`$std::net`](../net/std-net-library.md), [`$std::http`](../net/std-http-client-library.md) (`Requests`/`HTTPX`/`urllib3`/`curl_cffi` client & `ASGITransport`/`WSGITransport` testing), [`$std::browser`](../net/std-browser-scraping-library.md) (`Playwright`/`Selenium` E2E verification), [`$std::db`](../db/std-db-library.md) (`Psycopg2/3`, `asyncpg`, `PyMySQL`, `mysqlclient`, `oracledb`, `pyodbc`), [`$std::sqlalchemy`](../db/std-db-sqlalchemy-library.md), [`$std::orm`](../db/std-db-orm-library.md) (`Peewee`/`Tortoise`/`Pony`/`SQLObject`), [`$std::nosql`](../db/std-db-nosql-library.md) (`PyMongo`/`MongoEngine`/`Redis`/`Cassandra`/`Neo4j`), [`$std::devtools::webui`](../devtools/std-devtools-webui-library.md), [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md), [`$std::daemon`](../systems/std-daemon-library.md), [`$std::crypto`](../crypto/std-crypto-library.md) (7-file TLS 1.3, AEAD, JWT/EdDSA/ES256, Argon2id, PQ KEMs), [`$std::$file::json`](../file/std-file-json-jsonl-library.md), and [`$std::$file::binaryfmt`](../file/std-file-sqlite-hdf5-binary-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: Types are spelled in the conventions form: `str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`, with the angle `$list<T>`/`$map<K, V>`/`json<T>` forms of this package retained (as in the sibling api/fullstack documents). Receivers use the dominant `&self`/`&mut self` form (gap `R2-A5-02`). **Execution classes**: everything that can wait (listening, accepting, body streaming, DI async factories, ACME, proxy forwarding, lifespan hooks) is `ASYNC` and returns `$handle[...]`; header/cookie/JSON accessors, limiter acquire/release, DI cached resolves and config constructors are `COMPUTE`. This package has no `SYNC-GATE` of its own; the only gates reached through it are the TLS key-material zeroization and the durability fence of certificate persistence, both owned by `$std::crypto` / `$std::fs`. All former `Result[T, string]` signatures are `Result[T, BackendError]`.
+- **NOTE (round 2)**: Types are spelled in the conventions form: `str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`, with `$list[T]`/`$map[K, V]`/`json[T]`. Methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`). **Execution classes**: everything that can wait (listening, accepting, body streaming, DI async factories, ACME, proxy forwarding, lifespan hooks) is `ASYNC` and returns `$handle[...]`; header/cookie/JSON accessors, limiter acquire/release, DI cached resolves and config constructors are `COMPUTE`. This package has no `SYNC-GATE` of its own; the only gates reached through it are the TLS key-material zeroization and the durability fence of certificate persistence, both owned by `$std::crypto` / `$std::fs`. All former `Result[T, string]` signatures are `Result[T, BackendError]`.
 
 ## Table of contents
 
@@ -46,7 +46,7 @@
 | **1** | [`std-backend-library.md`](std-backend-library.md) | Umbrella (`$std::backend`), `http`, `middleware`, `di` | `$pkg: "std-backend"`, HTTP/1.1–3 + TLS 1.3 ALPN/SNI, composable `Middleware` stack (CORS/CSRF/CSP/Compression/RateLimit/CircuitBreaker), `DiContainer` (`Singleton`/`Scoped`/`Transient`), `$stmac: backend_server_lifecycle_fsm`, `$export`, 4 full-stack worked examples |
 | **2** | [`std-backend-fullstack-library.md`](std-backend-fullstack-library.md) | `fullstack` | Next.js/React-class App & Pages File-System Router (`[slug]`, `[...catchAll]`, `(groups)`, `@slots`, `(.)intercept`), **React Server Components (`RSC` Flight Stream)**, **`$@ServerAction`** signed RPC boundary, `SSG` / `ISR` (`revalidate_tag`/`path`) / **Partial Prerendering (`PPR`)** / Streaming SSR, Edge Middleware, `cookies()`/`headers()`/`draft_mode()` |
 | **3** | [`std-backend-api-library.md`](std-backend-api-library.md) | `api` | FastAPI-class `$@Get`/`$@Post`/`$@WebSocket`, `Path`/`Query`/`Header`/`JsonBody`/`Multipart`/`Depends` extractors, Pydantic-style `$@Schema` validator -> RFC 9457 `ProblemDetails`, zero-config **OpenAPI 3.1 + Swagger/ReDoc**, Radix Router, `BackgroundTasks`, GraphQL + `DataLoader` + WS Subscriptions, gRPC HTTP/2 + Reflection, `WsHub`, `SseStream`, HMAC Webhooks |
-| **4** | [`std-backend-orm-auth-library.md`](std-backend-orm-auth-library.md) | `orm`, `auth`, `admin` | Django-class `$@Model` ORM (`PostgreSQL`/`MySQL`/`SQLite`), Async `QuerySet<M>` (`select_related`, `prefetch_related`, `annotate`, `F`, `Q`, keyset pagination, `SAVEPOINT`), AST `makemigrations`/`MigrationStep`, `Argon2id`/`JWT`/`OAuth2`/`OIDC` PKCE/Passkeys/Sessions/TOTP/**RBAC+ABAC**, `$@AdminModel` CRUD + Audit Log |
+| **4** | [`std-backend-orm-auth-library.md`](std-backend-orm-auth-library.md) | `orm`, `auth`, `admin` | Django-class `$@Model` ORM (`PostgreSQL`/`MySQL`/`SQLite`), Async `QuerySet[M]` (`select_related`, `prefetch_related`, `annotate`, `F`, `Q`, keyset pagination, `SAVEPOINT`), AST `makemigrations`/`MigrationStep`, `Argon2id`/`JWT`/`OAuth2`/`OIDC` PKCE/Passkeys/Sessions/TOTP/**RBAC+ABAC**, `$@AdminModel` CRUD + Audit Log |
 | **5** | [`std-backend-workers-library.md`](std-backend-workers-library.md) | `workers` | Celery/Temporal-style Durable `TaskQueue` (`DLQ`, backoff, `chain`/`group`/`chord` DAGs), `$stmac: workflow_execution_fsm`, Distributed-Lock Cron, Transactional Outbox/CDC, `SingleflightCache` + Bloom, BM25 Full-Text Search, Email Templates, Zero-Socket `BackendTestClient`, OpenTelemetry/Prometheus/K8s Probes |
 | **6** | [`std-backend-desktop-library.md`](std-backend-desktop-library.md) | `desktop` | Tauri/Electron-class `$@DesktopCommand` Typed Webview <-> Native IPC Bridge, Scoped Capability ACL (`fs:scope`, `net:allowlist`), AppDirs + SQLite/SQLCipher + OS `KeychainVault`, CRDT Offline-First Sync, Managed Sidecars, Single-Instance + Deep-Link (`myapp://`) Router, Signed Ed25519 Auto-Updater (`desktop_updater_fsm`), Offload Workers |
 
@@ -117,7 +117,7 @@ $enum: HttpVersion { Http11, Http2, Http3Quic }
 $struct: TlsServerConfig {
     str cert_pem_path;
     str key_pem_path;
-    $list<str> alpn_protocols; # ["h3", "h2", "http/1.1"]
+    $list[str] alpn_protocols; # ["h3", "h2", "http/1.1"]
     bool enable_0rtt_quic;
     bool enable_hot_cert_reload;
     Option[SSLContext] ssl_context;       # Python stdlib `ssl.SSLContext` bridge ($std::ssl)
@@ -125,7 +125,7 @@ $struct: TlsServerConfig {
     Option[str] client_ca_pem_path;       # mutual TLS: verify client certificates against this CA bundle
     ClientAuth client_auth <- ClientAuth::None;
     bool ocsp_stapling <- true;           # staple a cached OCSP response (refreshed asynchronously)
-    $list<str> min_version_and_ciphers;   # default: TLS 1.2+ AEAD suites only, TLS 1.3 preferred
+    $list[str] min_version_and_ciphers;   # default: TLS 1.2+ AEAD suites only, TLS 1.3 preferred
 }
 
 $enum: ClientAuth { None, Request, Require }
@@ -135,48 +135,48 @@ $struct: HttpRequest {
     HttpVersion version;
     str path;
     str raw_query;
-    $map<str, str> headers;
-    $map<str, str> path_params;
+    $map[str, str] headers;
+    $map[str, str] path_params;
     $buf[u8] body_bytes;
     str trace_id;
     Option[str] client_ip;
 
-    $fn:"header"(&self, str name) -> Option[str];                       # COMPUTE: case-insensitive; repeated headers joined with ", " (except Set-Cookie)
-    $fn:"header_all"(&self, str name) -> $list<str>;                    # COMPUTE: every occurrence in arrival order
-    $fn:"cookie"(&self, str name) -> Option[str];                       # COMPUTE
-    $fn:"json<T>"(&self) -> Result[T, BackendError];                    # COMPUTE over the buffered body (ERR_BACKEND_PROTOCOL_VIOLATION on malformed JSON is mapped to 400 by the router)
-    $fn:"query_pairs"(&self) -> $list<(str, str)>;                      # COMPUTE: percent-decoded, order preserved, repeated keys kept
-    $fn:"body_stream"(&mut self) -> BodyStream;                         # COMPUTE: switches to streaming mode; `body_bytes` stays empty
-    $fn:"remote_addr"(&self) -> Option[SocketAddress];                  # COMPUTE: transport peer (not the X-Forwarded value)
-    $fn:"is_upgrade"(&self, str protocol) -> bool;                      # COMPUTE: `Connection: upgrade` + `Upgrade: websocket|h2c`
-    $fn:"extension<T>"(&self) -> Option[T];                             # COMPUTE: typed request-scoped state set by middleware (Express `req.locals`, Axum Extensions)
+    $fn:"header"(str name) -> Option[str];                       # COMPUTE: case-insensitive; repeated headers joined with ", " (except Set-Cookie)
+    $fn:"header_all"(str name) -> $list[str];                    # COMPUTE: every occurrence in arrival order
+    $fn:"cookie"(str name) -> Option[str];                       # COMPUTE
+    $fn:"json[T]"() -> Result[T, BackendError];                    # COMPUTE over the buffered body (ERR_BACKEND_PROTOCOL_VIOLATION on malformed JSON is mapped to 400 by the router)
+    $fn:"query_pairs"() -> $list[(str, str)];                      # COMPUTE: percent-decoded, order preserved, repeated keys kept
+    $fn:"body_stream"() -> BodyStream;                         # COMPUTE: switches to streaming mode; `body_bytes` stays empty
+    $fn:"remote_addr"() -> Option[SocketAddress];                  # COMPUTE: transport peer (not the X-Forwarded value)
+    $fn:"is_upgrade"(str protocol) -> bool;                      # COMPUTE: `Connection: upgrade` + `Upgrade: websocket|h2c`
+    $fn:"extension[T]"() -> Option[T];                             # COMPUTE: typed request-scoped state set by middleware (Express `req.locals`, Axum Extensions)
 }
 
 $struct: HttpResponse {
     u16 status_code;
-    $map<str, str> headers;
+    $map[str, str] headers;
     $buf[u8] body;
 
-    $fn:"ok_json<T>"(T &payload) -> HttpResponse;
+    $fn:"ok_json[T]"(T &payload) -> HttpResponse;
     $fn:"html"(str markup) -> HttpResponse;
     $fn:"text"(str plain) -> HttpResponse;
     $fn:"status"(u16 code, str body_str) -> HttpResponse;
     $fn:"redirect"(str location, u16 code) -> HttpResponse;
-    $fn:"set_cookie"(&mut self, str name, str val, bool http_only, bool secure, str same_site) -> $void;
+    $fn:"set_cookie"(str name, str val, bool http_only, bool secure, str same_site) -> $void;
     $fn:"stream"(u16 code, BodyProducer producer) -> HttpResponse;       # chunked / HTTP/2 DATA streaming; `producer.next()` is ASYNC
-    $fn:"with_trailer"(self, str name, str value) -> HttpResponse;       # HTTP trailers (gRPC status, checksums); HTTP/1.1 requires `TE: trailers`
-    $fn:"informational"(u16 code, $map<str, str> headers) -> $void;      # 103 Early Hints / 100 Continue emitted before the final response
+    $fn:"with_trailer"(str name, str value) -> HttpResponse;       # HTTP trailers (gRPC status, checksums); HTTP/1.1 requires `TE: trailers`
+    $fn:"informational"(u16 code, $map[str, str] headers) -> $void;      # 103 Early Hints / 100 Continue emitted before the final response
 }
 
 $class: "HttpServer" {
     $fn:"bind"(str addr_port) -> HttpServer;                                                    # COMPUTE: records the listener; the socket is opened by `serve`
-    $fn:"with_tls"(self, TlsServerConfig tls) -> HttpServer;
-    $fn:"with_http3_quic"(self, bool enabled) -> HttpServer;
-    $fn:"layer"(self, Middleware mw) -> HttpServer;
-    $fn:"with_graceful_shutdown"(self, u64 drain_timeout_ms) -> HttpServer;
-    $fn:"with_limits"(self, ServerLimits limits) -> HttpServer;                                 # Section 6.2
-    $fn:"with_listener"(self, ListenerConfig cfg) -> HttpServer;                                # Section 2.3
-    $fn:"serve"(self, $fn(HttpRequest) -> HttpResponse root_handler) -> $handle[Result[$void, BackendError]];   # ASYNC: completes after drain
+    $fn:"with_tls"(TlsServerConfig tls) -> HttpServer;
+    $fn:"with_http3_quic"(bool enabled) -> HttpServer;
+    $fn:"layer"(Middleware mw) -> HttpServer;
+    $fn:"with_graceful_shutdown"(u64 drain_timeout_ms) -> HttpServer;
+    $fn:"with_limits"(ServerLimits limits) -> HttpServer;                                 # Section 6.2
+    $fn:"with_listener"(ListenerConfig cfg) -> HttpServer;                                # Section 2.3
+    $fn:"serve"($fn(HttpRequest) -> HttpResponse root_handler) -> $handle[Result[$void, BackendError]];   # ASYNC: completes after drain
 }
 ```
 
@@ -214,12 +214,12 @@ $enum: CompressionAlg { Zstd, Brotli, Gzip }
 $enum: DiLifetime     { Singleton, ScopedPerRequest, Transient }
 
 $struct: CorsPolicy {
-    $list<str> allow_origins;
-    $list<HttpMethod> allow_methods;
-    $list<str> allow_headers;
+    $list[str] allow_origins;
+    $list[HttpMethod] allow_methods;
+    $list[str] allow_headers;
     bool allow_credentials;
     u32 max_age_secs;
-    $list<str> expose_headers;
+    $list[str] expose_headers;
     bool allow_private_network <- false;     # Access-Control-Allow-Private-Network
 }
 
@@ -227,7 +227,7 @@ $class: "Middleware" {
     $fn:"cors"(CorsPolicy policy) -> Middleware;
     $fn:"csrf_double_submit"(str cookie_name, str header_name) -> Middleware;
     $fn:"security_headers"(str csp_policy, bool hsts_preload) -> Middleware;
-    $fn:"compression"($list<CompressionAlg> priority_order, u32 min_bytes) -> Middleware;
+    $fn:"compression"($list[CompressionAlg] priority_order, u32 min_bytes) -> Middleware;
     $fn:"rate_limit_token_bucket"(u32 max_tokens, f64 refill_per_sec) -> Middleware;
     $fn:"circuit_breaker"(u32 failure_threshold, u64 open_window_ms) -> Middleware;
     $fn:"request_timeout"(u64 timeout_ms) -> Middleware;
@@ -236,7 +236,7 @@ $class: "Middleware" {
     $fn:"trace_context"() -> Middleware;                                                       # W3C `traceparent`/`tracestate` extract + inject
     $fn:"body_limit"(u64 max_bytes) -> Middleware;                                             # per-route override of ServerLimits.max_body_bytes
     $fn:"decompress_request"(u64 max_ratio, u64 max_output_bytes) -> Middleware;               # `Content-Encoding: gzip|br|zstd`; zip-bomb guard
-    $fn:"trusted_proxies"($list<str> cidrs, ForwardedMode mode) -> Middleware;                 # RFC 7239 `Forwarded` / `X-Forwarded-*` / PROXY protocol v1/v2
+    $fn:"trusted_proxies"($list[str] cidrs, ForwardedMode mode) -> Middleware;                 # RFC 7239 `Forwarded` / `X-Forwarded-*` / PROXY protocol v1/v2
     $fn:"catch_panic"() -> Middleware;                                                         # $recover at the request boundary: panic -> 500 ProblemDetails, connection stays usable
     $fn:"normalize_path"(TrailingSlash policy) -> Middleware;                                  # redirect / strip / append trailing slash
     $fn:"static_files"(str url_prefix, str root_dir, StaticOptions opts) -> Middleware;        # see Section 6.2
@@ -248,23 +248,23 @@ $enum: ForwardedMode { Rfc7239, XForwarded, ProxyProtocol, Auto }
 $enum: TrailingSlash { Strip, Append, Redirect }
 $struct: StaticOptions {
     bool precompressed <- true; bool index_html <- true; u32 cache_max_age_secs <- 3600; bool immutable_fingerprinted <- true; bool follow_symlinks <- false;
-    bool etag_strong <- true; bool last_modified <- true; $map<str, str> mime_overrides; bool directory_listing <- false;
+    bool etag_strong <- true; bool last_modified <- true; $map[str, str] mime_overrides; bool directory_listing <- false;
 }
 
-$struct: Next { $fn:"run"(self, HttpRequest req) -> $handle[HttpResponse]; }                   # the rest of the chain: ASYNC, call at most once
+$struct: Next { $fn:"run"(HttpRequest req) -> $handle[HttpResponse]; }                   # the rest of the chain: ASYNC, call at most once
 
 $class: "DiContainer" {
     $fn:"new"() -> DiContainer;
-    $fn:"register<T>"(&mut self, DiLifetime lifetime, $fn(&DiContainer) -> T factory) -> $void;
-    $fn:"register_async<T>"(&mut self, DiLifetime lifetime, $fn(&DiContainer) -> $handle[Result[T, BackendError]] factory) -> $void;   # async factories (pool open, config fetch)
-    $fn:"register_named<T>"(&mut self, str key, DiLifetime lifetime, $fn(&DiContainer) -> T factory) -> $void;
-    $fn:"override_for_test<T>"(&mut self, T mock_instance) -> $void;
-    $fn:"resolve<T>"(&self) -> Result[T, BackendError];                                         # COMPUTE for cached/sync providers
-    $fn:"resolve_async<T>"(&self) -> $handle[Result[T, BackendError]];                          # ASYNC for async factories
-    $fn:"resolve_all<T>"(&self) -> $list<T>;                                                    # multi-binding (every provider of T, registration order)
-    $fn:"verify_acyclic"(&self) -> Result[$void, BackendError];
-    $fn:"verify_lifetimes"(&self) -> Result[$void, BackendError];                               # captive-dependency check (Singleton -> Scoped is illegal)
-    $fn:"begin_scope"(&self) -> DiScope;                                                        # one scope per request; `Drop` runs scoped disposers in reverse creation order
+    $fn:"register[T]"(DiLifetime lifetime, $fn(&DiContainer) -> T factory) -> $void;
+    $fn:"register_async[T]"(DiLifetime lifetime, $fn(&DiContainer) -> $handle[Result[T, BackendError]] factory) -> $void;   # async factories (pool open, config fetch)
+    $fn:"register_named[T]"(str key, DiLifetime lifetime, $fn(&DiContainer) -> T factory) -> $void;
+    $fn:"override_for_test[T]"(T mock_instance) -> $void;
+    $fn:"resolve[T]"() -> Result[T, BackendError];                                         # COMPUTE for cached/sync providers
+    $fn:"resolve_async[T]"() -> $handle[Result[T, BackendError]];                          # ASYNC for async factories
+    $fn:"resolve_all[T]"() -> $list[T];                                                    # multi-binding (every provider of T, registration order)
+    $fn:"verify_acyclic"() -> Result[$void, BackendError];
+    $fn:"verify_lifetimes"() -> Result[$void, BackendError];                               # captive-dependency check (Singleton -> Scoped is illegal)
+    $fn:"begin_scope"() -> DiScope;                                                        # one scope per request; `Drop` runs scoped disposers in reverse creation order
 }
 ```
 
@@ -297,14 +297,14 @@ $struct: ListenerConfig {
 
 ```vetra
 $class: "Lifespan" {
-    $fn:"on_startup"(&mut self, str name, $fn() -> $handle[Result[$void, BackendError]] hook) -> $void;    # ASGI lifespan.startup / Spring SmartLifecycle.start
-    $fn:"on_shutdown"(&mut self, str name, $fn() -> $handle[Result[$void, BackendError]] hook) -> $void;   # reverse registration order; each bounded by `hook_timeout_ms`
-    $fn:"hook_timeout_ms"(&mut self, u64 ms) -> $void;
+    $fn:"on_startup"(str name, $fn() -> $handle[Result[$void, BackendError]] hook) -> $void;    # ASGI lifespan.startup / Spring SmartLifecycle.start
+    $fn:"on_shutdown"(str name, $fn() -> $handle[Result[$void, BackendError]] hook) -> $void;   # reverse registration order; each bounded by `hook_timeout_ms`
+    $fn:"hook_timeout_ms"(u64 ms) -> $void;
 }
 
 $struct: AppConfig {
     str profile <- "default";                  # `VETRA_PROFILE` (Spring `spring.profiles.active`, Django settings module)
-    $map<str, str> values;                     # layered: defaults < config file (`$std::file` TOML/YAML) < `.env` < environment < CLI flags
+    $map[str, str] values;                     # layered: defaults < config file (`$std::file` TOML/YAML) < `.env` < environment < CLI flags
 }
 
 $fn:"load_config"(str base_path, str profile) -> $handle[Result[AppConfig, BackendError]];                     # ASYNC (reads files); layering mirrors std-devtools-cli-library.md `ConfigLayers`
@@ -399,7 +399,7 @@ $struct: CreateOrderReq {
 }
 
 $@Post(path <- "/orders", status <- 201, tags <- ["Orders"])
-$async $fn:"create_order"(JsonBody<CreateOrderReq> payload, Depends<OrderService> svc) -> Result[HttpResponse, ProblemDetails] {
+$async $fn:"create_order"(JsonBody[CreateOrderReq] payload, Depends[OrderService] svc) -> Result[HttpResponse, ProblemDetails] {
     $ret Ok(HttpResponse::ok_json(&(await svc.place_order(&payload.data))?));
 }
 ```
@@ -416,8 +416,8 @@ $struct: Invoice {
     str status;
 }
 
-$async $fn:"overdue_invoices"() -> Result[$list<Invoice>, OrmError] {
-    $var: $list<Invoice> overdue <- await Invoice::objects()
+$async $fn:"overdue_invoices"() -> Result[$list[Invoice], OrmError] {
+    $var: $list[Invoice] overdue <- await Invoice::objects()
         .filter(Q::eq("status", "OVERDUE") & Q::gt("amount_cents", 0))
         .select_related(["account"])
         .order_by("-id")
@@ -445,8 +445,8 @@ $async $fn:"main_server"() -> Result[$void, BackendError] {
     $var: AppConfig cfg <- await load_config("/etc/shop/config", "prod")?;
 
     $var: DiContainer di <- DiContainer::new();
-    di.register_async<PgPool>(DiLifetime::Singleton, ($fn(&DiContainer c) -> $handle[Result[PgPool, BackendError]] { $ret open_pool(cfg.values["db_url"]); }));
-    di.register<OrderService>(DiLifetime::ScopedPerRequest, ($fn(&DiContainer c) -> OrderService { $ret OrderService::new(c.resolve<PgPool>().unwrap()); }));
+    di.register_async[PgPool](DiLifetime::Singleton, ($fn(&DiContainer c) -> $handle[Result[PgPool, BackendError]] { $ret open_pool(cfg.values["db_url"]); }));
+    di.register[OrderService](DiLifetime::ScopedPerRequest, $lambda(&DiContainer c): OrderService::new(c.resolve[PgPool]().unwrap()));
     di.verify_acyclic()?;
     di.verify_lifetimes()?;
 
@@ -518,8 +518,8 @@ $enum: AcmeKeyType   { EcdsaP256, EcdsaP384, Rsa2048, Rsa3072, Ed25519 }
 
 $struct: AcmeConfig {
     str directory_url <- "https://acme-v02.api.letsencrypt.org/directory";
-    $list<str> domains;                                   # SAN list; wildcard names require Dns01
-    $list<str> contact_emails;
+    $list[str] domains;                                   # SAN list; wildcard names require Dns01
+    $list[str] contact_emails;
     AcmeChallenge challenge <- AcmeChallenge::TlsAlpn01;
     AcmeKeyType key_type <- AcmeKeyType::EcdsaP256;
     Option[AcmeExternalAccount] eab;                      # External Account Binding (RFC 8555 7.3.4) for commercial CAs
@@ -533,10 +533,10 @@ $struct: AcmeExternalAccount { str kid; $buf[u8] hmac_key; }
 
 $class: "AcmeClient" {
     $fn:"new"(AcmeConfig cfg) -> Result[AcmeClient, BackendError];                                     # COMPUTE
-    $fn:"ensure_certificate"(&mut self) -> $handle[Result[CertBundle, BackendError]];                  # ASYNC: new-account (idempotent), new-order, authorizations, challenge, finalize (CSR), download chain
-    $fn:"renewal_due"(&self) -> $handle[Result[Option[u64], BackendError]];                            # ASYNC: unix time at which to renew (ARI window or expiry - renew_before_expiry_days)
-    $fn:"revoke"(&mut self, CertBundle cert, u8 reason_code) -> $handle[Result[$void, BackendError]];  # ASYNC: RFC 8555 7.6
-    $fn:"challenge_responder"(&self) -> AcmeResponder;                                                 # plugs into HttpServer: serves /.well-known/acme-challenge/<token> or the acme-tls/1 ALPN cert
+    $fn:"ensure_certificate"() -> $handle[Result[CertBundle, BackendError]];                  # ASYNC: new-account (idempotent), new-order, authorizations, challenge, finalize (CSR), download chain
+    $fn:"renewal_due"() -> $handle[Result[Option[u64], BackendError]];                            # ASYNC: unix time at which to renew (ARI window or expiry - renew_before_expiry_days)
+    $fn:"revoke"(CertBundle cert, u8 reason_code) -> $handle[Result[$void, BackendError]];  # ASYNC: RFC 8555 7.6
+    $fn:"challenge_responder"() -> AcmeResponder;                                                 # plugs into HttpServer: serves /.well-known/acme-challenge/<token> or the acme-tls/1 ALPN cert
 }
 ```
 
@@ -558,9 +558,9 @@ $struct: LimiterConfig {
 
 $class: "AdaptiveLimiter" {
     $fn:"new"(LimiterConfig cfg) -> AdaptiveLimiter;
-    $fn:"acquire"(&self, Priority prio) -> Result[LimiterPermit, BackendError];     # COMPUTE: atomic counter vs limit; Err(ERR_BACKEND_OVERLOADED(retry_after_ms)) when full for this priority
-    $fn:"release"(&self, LimiterPermit permit, u64 rtt_us, bool dropped) -> $void;  # COMPUTE: feeds the estimator
-    $fn:"limit"(&self) -> u32;                                                       # COMPUTE: current concurrency limit
+    $fn:"acquire"(Priority prio) -> Result[LimiterPermit, BackendError];     # COMPUTE: atomic counter vs limit; Err(ERR_BACKEND_OVERLOADED(retry_after_ms)) when full for this priority
+    $fn:"release"(LimiterPermit permit, u64 rtt_us, bool dropped) -> $void;  # COMPUTE: feeds the estimator
+    $fn:"limit"() -> u32;                                                       # COMPUTE: current concurrency limit
 }
 
 $enum: Priority { Critical, High, Normal, Low, Background }
@@ -671,11 +671,11 @@ $struct: UpstreamTarget { str url; u32 weight <- 1; bool backup <- false; }
 
 $class: "ReverseProxyUpstream" {
     $fn:"new"(str upstream_base_url, u64 timeout_ms) -> Result[ReverseProxyUpstream, BackendError];
-    $fn:"forward"(&ReverseProxyUpstream self, HttpRequest req) -> $handle[Result[HttpResponse, BackendError]];          # ASYNC
-    $fn:"with_health_check"(&mut ReverseProxyUpstream self, str path, u64 interval_ms) -> $void;
-    $fn:"with_targets"(&mut self, $list<UpstreamTarget> targets, LbPolicy policy) -> $void;
-    $fn:"with_retries"(&mut self, u32 max_retries, f64 retry_budget_ratio) -> $void;                                     # retry only idempotent methods, budget = 20 % of recent requests
-    $fn:"with_websocket_passthrough"(&mut self, bool enabled) -> $void;                                                  # Upgrade: both directions pumped as raw bytes
+    $fn:"forward"(HttpRequest req) -> $handle[Result[HttpResponse, BackendError]];          # ASYNC
+    $fn:"with_health_check"(str path, u64 interval_ms) -> $void;
+    $fn:"with_targets"($list[UpstreamTarget] targets, LbPolicy policy) -> $void;
+    $fn:"with_retries"(u32 max_retries, f64 retry_budget_ratio) -> $void;                                     # retry only idempotent methods, budget = 20 % of recent requests
+    $fn:"with_websocket_passthrough"(bool enabled) -> $void;                                                  # Upgrade: both directions pumped as raw bytes
 }
 
 $class: "ZeroCopySendfileHandler" {
@@ -755,13 +755,13 @@ $class: "ZeroCopySendfileHandler" {
 ```vetra
 $test: "di_detects_cycle_and_captive_dependency" {
     $var: DiContainer di <- DiContainer::new();
-    di.register<ServiceA>(DiLifetime::Singleton, ($fn(&DiContainer c) -> ServiceA { $ret ServiceA::new(c.resolve<ServiceB>().unwrap()); }));
-    di.register<ServiceB>(DiLifetime::Singleton, ($fn(&DiContainer c) -> ServiceB { $ret ServiceB::new(c.resolve<ServiceA>().unwrap()); }));
+    di.register[ServiceA](DiLifetime::Singleton, $lambda(&DiContainer c): ServiceA::new(c.resolve[ServiceB]().unwrap()));
+    di.register[ServiceB](DiLifetime::Singleton, $lambda(&DiContainer c): ServiceB::new(c.resolve[ServiceA]().unwrap()));
     assert_eq(di.verify_acyclic().err().map(backend_error_http_status), Some(500u16));
 
     $var: DiContainer d2 <- DiContainer::new();
-    d2.register<ReqCtx>(DiLifetime::ScopedPerRequest, ($fn(&DiContainer c) -> ReqCtx { $ret ReqCtx::new(); }));
-    d2.register<Cache>(DiLifetime::Singleton, ($fn(&DiContainer c) -> Cache { $ret Cache::new(c.resolve<ReqCtx>().unwrap()); }));
+    d2.register[ReqCtx](DiLifetime::ScopedPerRequest, $lambda(&DiContainer c): ReqCtx::new());
+    d2.register[Cache](DiLifetime::Singleton, $lambda(&DiContainer c): Cache::new(c.resolve[ReqCtx]().unwrap()));
     $match (d2.verify_lifetimes()) {
         Err(BackendError::ERR_BACKEND_DI_CAPTIVE_DEPENDENCY(_)) => {},
         other => { $panic("expected captive dependency, got {other}"); }
@@ -777,7 +777,7 @@ $test: "request_smuggling_cl_te_rejected" {
 
 $test: "adaptive_limiter_sheds_background_first" {
     $var: AdaptiveLimiter l <- AdaptiveLimiter::new(LimiterConfig { initial_limit: 10u, ..LimiterConfig::default() });
-    $var: $list<LimiterPermit> held <- [];
+    $var: $list[LimiterPermit] held <- [];
     for (i in 0..6) { held.push(l.acquire(Priority::Normal).unwrap()); }
     assert(l.acquire(Priority::Background).is_err());       # background cut at 0.6 * limit
     assert(l.acquire(Priority::Critical).is_ok());

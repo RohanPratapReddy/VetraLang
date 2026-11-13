@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Universal Microkernel Primitives & Capability Security Library (`$std::kernel`, aliased as `$std::sys::kernel`). It provides capability-based access control (CNode, CapTable, revocation trees, untyped-memory retyping), multi-level page table spaces, synchronous/asynchronous IPC rendezvous ports and notifications, and real-time Thread Control Block (TCB) schedulers. For kernel development tooling (UKI/ISO packing, QEMU+GDB test harness, PML4/5 `W^X` auditor, Lockdep cycle checker, eBPF/ftrace & kdump symbolizer), see [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (execution model)**: Vetra is Hyper-Async. Kernel-facing operations that wait for another party (IPC rendezvous, `call`, notification wait, thread join, large revocations) are `ASYNC`: at the userspace boundary they return `$handle[Result[T, KernelError]]` and the calling `$routine` suspends - the kernel thread is parked in `BlockedOnIpc` and woken by the partner's commit (`$intr`/`$intr_cycle` style completion), nobody spins. Pure computations (rights algebra `verify`, address arithmetic, TCB/EDF admission tests, translation of an already-mapped address, `PageTableEntry` bit packing) are `COMPUTE`. The **only** `SYNC-GATE`s are the minimal in-kernel commits the brief allows: (a) the page-table/TLB commit of `map_page`/`unmap_page`/`protect_range`/`map_huge_page` (single entry publish + shootdown ack), (b) the capability/ECC trap path and the atomic revocation-flag commit of `CapabilityManager::revoke` (the root is poisoned atomically; descendants are then swept incrementally and preemptibly), (c) the top-half ISR acknowledge and the context-switch register-save commit, (d) the atomic rendezvous slot commit of `IpcPort` (message handoff between sender and receiver), and (e) constant-time zeroization of frames on retype/unmap. Section 1.1 tabulates every group. The first-round `Result<T, string>` signatures are replaced by the typed [`KernelError`](#9-typed-error-model-kernelerror).
+- **NOTE (execution model)**: Vetra is Hyper-Async. Kernel-facing operations that wait for another party (IPC rendezvous, `call`, notification wait, thread join, large revocations) are `ASYNC`: at the userspace boundary they return `$handle[Result[T, KernelError]]` and the calling `$routine` suspends - the kernel thread is parked in `BlockedOnIpc` and woken by the partner's commit (`$intr`/`$intr_cycle` style completion), nobody spins. Pure computations (rights algebra `verify`, address arithmetic, TCB/EDF admission tests, translation of an already-mapped address, `PageTableEntry` bit packing) are `COMPUTE`. The **only** `SYNC-GATE`s are the minimal in-kernel commits the brief allows: (a) the page-table/TLB commit of `map_page`/`unmap_page`/`protect_range`/`map_huge_page` (single entry publish + shootdown ack), (b) the capability/ECC trap path and the atomic revocation-flag commit of `CapabilityManager::revoke` (the root is poisoned atomically; descendants are then swept incrementally and preemptibly), (c) the top-half ISR acknowledge and the context-switch register-save commit, (d) the atomic rendezvous slot commit of `IpcPort` (message handoff between sender and receiver), and (e) constant-time zeroization of frames on retype/unmap. Section 1.1 tabulates every group. The first-round `Result[T, string]` signatures are replaced by the typed [`KernelError`](#9-typed-error-model-kernelerror).
 
 ## Table of contents
 1. Architecture, memory tiers & execution classes
@@ -153,15 +153,15 @@ $class: "AddressSpaceManager" {
     $field: u16 asid;
 
     $fn:"new"() -> AddressSpaceManager;
-    $fn:"map_page"(&mut self, u64 virt_addr, u64 phys_addr, CapabilityRights rights) -> $handle[Result[void, KernelError]];
-    $fn:"map_page_ex"(&mut self, u64 virt_addr, u64 phys_addr, CapabilityRights rights, MemoryType mt) -> $handle[Result[void, KernelError]];
-    $fn:"map_huge_page"(&mut self, u64 virt, u64 phys, PageSize size, CapabilityRights rights) -> $handle[Result[void, KernelError]];
-    $fn:"unmap_page"(&mut self, u64 virt_addr) -> $handle[Result[void, KernelError]];
-    $fn:"protect_range"(&mut self, u64 virt_start, u64 page_count, CapabilityRights new_rights) -> $handle[Result[void, KernelError]];
-    $fn:"translate"(&self, u64 virt_addr) -> Result[VmMappingInfo, KernelError];
-    $fn:"handle_page_fault"(&mut self, u64 faulting_address, u32 error_code) -> bool;
-    $fn:"broadcast_tlb_shootdown"(&self, u64 virt_addr, u64 page_count) -> $handle[void];
-    $fn:"switch_to"(&self) -> void;                                                                 # load root (CR3/TTBR0/SATP) with the ASID/PCID, no flush when ASID is live
+    $fn:"map_page"(u64 virt_addr, u64 phys_addr, CapabilityRights rights) -> $handle[Result[void, KernelError]];
+    $fn:"map_page_ex"(u64 virt_addr, u64 phys_addr, CapabilityRights rights, MemoryType mt) -> $handle[Result[void, KernelError]];
+    $fn:"map_huge_page"(u64 virt, u64 phys, PageSize size, CapabilityRights rights) -> $handle[Result[void, KernelError]];
+    $fn:"unmap_page"(u64 virt_addr) -> $handle[Result[void, KernelError]];
+    $fn:"protect_range"(u64 virt_start, u64 page_count, CapabilityRights new_rights) -> $handle[Result[void, KernelError]];
+    $fn:"translate"(u64 virt_addr) -> Result[VmMappingInfo, KernelError];
+    $fn:"handle_page_fault"(u64 faulting_address, u32 error_code) -> bool;
+    $fn:"broadcast_tlb_shootdown"(u64 virt_addr, u64 page_count) -> $handle[void];
+    $fn:"switch_to"() -> void;                                                                 # load root (CR3/TTBR0/SATP) with the ASID/PCID, no flush when ASID is live
 }
 ```
 
@@ -194,23 +194,23 @@ $class: "IpcPort" {
     $field: u32 port_id;
 
     $fn:"create"(u32 port_id) -> IpcPort;
-    $fn:"send_rendezvous"(&self, IpcMessage msg) -> $handle[Result[void, KernelError]];                   # suspends until receiver arrives
-    $fn:"receive_rendezvous"(&self) -> $handle[Result[IpcMessage, KernelError]];
-    $fn:"call"(&self, IpcMessage request) -> $handle[Result[IpcMessage, KernelError]];                    # Atomic send + receive (single-use reply capability)
-    $fn:"send_timeout"(&self, IpcMessage msg, u64 timeout_ns) -> $handle[Result[void, KernelError]];
-    $fn:"receive_timeout"(&self, u64 timeout_ns) -> $handle[Result[IpcMessage, KernelError]];
-    $fn:"try_send"(&self, IpcMessage msg) -> Result[bool, KernelError];                                    # non-blocking: Ok(false) if no receiver waiting
-    $fn:"reply_and_wait"(&self, IpcMessage reply) -> $handle[Result[IpcMessage, KernelError]];            # seL4-style ReplyRecv
-    $fn:"close"(&self) -> void;                                                                            # wakes all waiters with ERR_KERNEL_IPC_PORT_CLOSED
+    $fn:"send_rendezvous"(IpcMessage msg) -> $handle[Result[void, KernelError]];                   # suspends until receiver arrives
+    $fn:"receive_rendezvous"() -> $handle[Result[IpcMessage, KernelError]];
+    $fn:"call"(IpcMessage request) -> $handle[Result[IpcMessage, KernelError]];                    # Atomic send + receive (single-use reply capability)
+    $fn:"send_timeout"(IpcMessage msg, u64 timeout_ns) -> $handle[Result[void, KernelError]];
+    $fn:"receive_timeout"(u64 timeout_ns) -> $handle[Result[IpcMessage, KernelError]];
+    $fn:"try_send"(IpcMessage msg) -> Result[bool, KernelError];                                    # non-blocking: Ok(false) if no receiver waiting
+    $fn:"reply_and_wait"(IpcMessage reply) -> $handle[Result[IpcMessage, KernelError]];            # seL4-style ReplyRecv
+    $fn:"close"() -> void;                                                                            # wakes all waiters with ERR_KERNEL_IPC_PORT_CLOSED
 }
 
 $struct: NotificationWord { u64 bits; }
 
 $class: "NotificationObject" {
     $fn:"create"() -> NotificationObject;
-    $fn:"signal"(&self, u64 badge_bits) -> Result[void, KernelError];                    # atomic OR into the word; wakes a waiter; never blocks (usable from ISR top half)
-    $fn:"wait"(&self) -> $handle[Result[u64, KernelError]];                              # returns and clears the word
-    $fn:"poll"(&self) -> u64;
+    $fn:"signal"(u64 badge_bits) -> Result[void, KernelError];                    # atomic OR into the word; wakes a waiter; never blocks (usable from ISR top half)
+    $fn:"wait"() -> $handle[Result[u64, KernelError]];                              # returns and clears the word
+    $fn:"poll"() -> u64;
 }
 ```
 
@@ -251,16 +251,16 @@ $struct: ThreadControlBlock {
 $struct: SchedulerStats { u64 context_switches; u64 deadline_misses; u64 preemptions; $arr[u64, 8] runq_depth_per_core; u64 max_sched_latency_ns; }
 
 $class: "ThreadScheduler" {
-    $fn:"admit_thread"(&mut self, ThreadControlBlock tcb) -> Result[void, KernelError];
-    $fn:"schedule_next"(&mut self) -> Option[u64];                                       # Returns next thread_id to context-switch (kernel-internal SYNC-GATE)
-    $fn:"yield_current"(&mut self) -> $handle[void];
-    $fn:"set_edf_deadline"(&mut self, u64 thread_id, u64 deadline_ns, u64 wcet_ns) -> Result[void, KernelError];
-    $fn:"set_periodic"(&mut self, u64 thread_id, u64 period_ns, u64 wcet_ns) -> Result[void, KernelError];     # runs the admission test
-    $fn:"admission_test"(&self, &$list<(u64, u64)> period_wcet_pairs) -> bool;                                   # COMPUTE: sum(C/T) <= 1 (EDF) with per-core partitioning
-    $fn:"pin_to_core"(&mut self, u64 thread_id, u32 core_id) -> Result[void, KernelError];
-    $fn:"preempt_now"(&mut self) -> void;
-    $fn:"set_priority"(&mut self, u64 thread_id, u32 priority) -> Result[void, KernelError];
-    $fn:"stats"(&self) -> SchedulerStats;
+    $fn:"admit_thread"(ThreadControlBlock tcb) -> Result[void, KernelError];
+    $fn:"schedule_next"() -> Option[u64];                                       # Returns next thread_id to context-switch (kernel-internal SYNC-GATE)
+    $fn:"yield_current"() -> $handle[void];
+    $fn:"set_edf_deadline"(u64 thread_id, u64 deadline_ns, u64 wcet_ns) -> Result[void, KernelError];
+    $fn:"set_periodic"(u64 thread_id, u64 period_ns, u64 wcet_ns) -> Result[void, KernelError];     # runs the admission test
+    $fn:"admission_test"(&$list[(u64, u64)] period_wcet_pairs) -> bool;                                   # COMPUTE: sum(C/T) <= 1 (EDF) with per-core partitioning
+    $fn:"pin_to_core"(u64 thread_id, u32 core_id) -> Result[void, KernelError];
+    $fn:"preempt_now"() -> void;
+    $fn:"set_priority"(u64 thread_id, u32 priority) -> Result[void, KernelError];
+    $fn:"stats"() -> SchedulerStats;
 }
 ```
 
@@ -369,9 +369,9 @@ $class: "NanoRegWindowFastpath" {
 
 ```vetra
 $class: "IrqControl" {
-    $fn:"bind_irq"(&mut self, Capability irq_control_cap, u32 irq_number, NotificationObject notif, u64 badge) -> Result[Capability, KernelError];   # returns an IrqHandler capability
-    $fn:"ack_irq"(&mut self, Capability irq_handler_cap) -> Result[void, KernelError];                                                              # unmask after the user-level driver handled it
-    $fn:"unbind_irq"(&mut self, Capability irq_handler_cap) -> Result[void, KernelError];
+    $fn:"bind_irq"(Capability irq_control_cap, u32 irq_number, NotificationObject notif, u64 badge) -> Result[Capability, KernelError];   # returns an IrqHandler capability
+    $fn:"ack_irq"(Capability irq_handler_cap) -> Result[void, KernelError];                                                              # unmask after the user-level driver handled it
+    $fn:"unbind_irq"(Capability irq_handler_cap) -> Result[void, KernelError];
 }
 ```
 

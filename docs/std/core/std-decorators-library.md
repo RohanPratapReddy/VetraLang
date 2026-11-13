@@ -6,7 +6,7 @@
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
 - **NOTE (execution model)**: decorator *expansion* is a compile-time (`$comptime`) transformation and has no run-time execution class of its own. The expanded hooks inherit the execution class of the decorated target: pure-local `COMPUTE` for a plain `$fn`; `ASYNC` (hooks run inside the target's `$handle[T]` continuation, completing through `$intr` / `$intr_cycle`) when the target is an `$async $fn`, `$routine` or `$micro_routine`. No hook introduces a SYNC-GATE; the library decorators that look blocking (`Retry` backoff, `RateLimit` token wait) are `ASYNC` suspend points (`$await` on a timer/token `$handle`), never thread parking. `Timed` reads the monotonic hardware clock (wait-free `COMPUTE`).
 - **NOTE (errors)**: runtime-observable failures use `DecoratorError` (band `E14060..E14079`); expansion-time failures are symbolic compile diagnostics (`E_DEC_*`), mapped in Section 13.3. The legacy ordinals `ERR_DEC_001`..`ERR_DEC_007` survive as the mapping table there.
-- **NOTE (receivers)**: method signatures keep the `$method` / `$ins` form found in this file (owner has not chosen the final receiver notation, `R2-A3-09`).
+- **NOTE (receivers)**: method signatures carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`.
 
 ## TABLE OF CONTENTS
 
@@ -200,7 +200,7 @@ $struct: DecoratorChainEntry {
 
 $struct: ComposedDecoratorConfig {
     $name: string;
-    $chain: $list<DecoratorChainEntry>;
+    $chain: $list[DecoratorChainEntry];
     $lowering: DecoratorLoweringMode;
 }
 ```
@@ -216,22 +216,22 @@ $cls: ($name <- "SimpleDecoratorBuilder") {
     $attr: spec: DecoratorSpec;
 
     $build: (string name) {
-        $ins.spec = DecoratorSpec { $name: name; $order: CompositionOrder.BottomUpStack; $preserve_meta: true; $zero_cost: true; };
+        $cslf.spec = DecoratorSpec { $name: name; $order: CompositionOrder.BottomUpStack; $preserve_meta: true; $zero_cost: true; };
     }
 
-    $method: "for_targets"(Arr[DecoratorTargetScope:8] scopes) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "before"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "after"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "around"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "on_error"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "finally"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
-    $method: "build"() -> DecoratorSpec { $ret $ins.spec; }
+    $method: "for_targets"(Arr[DecoratorTargetScope:8] scopes) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "before"($fn hook) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "after"($fn hook) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "around"($fn hook) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "on_error"($fn hook) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "finally"($fn hook) -> SimpleDecoratorBuilder { $ret $cslf; }
+    $method: "build"() -> DecoratorSpec { $ret $cslf.spec; }
 
     $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "FunctionDecoratorAdapter") {
-    $attr: phases: $list<HookPhase>;
+    $attr: phases: $list[HookPhase];
     $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
@@ -262,7 +262,7 @@ $cls: ($name <- "StmacSupervisionDecorator") {
 
 $cls: ($name <- "DecoratorComposer") {
     $attr: config: ComposedDecoratorConfig;
-    $method: "append"(DecoratorSpec dec) -> DecoratorComposer { $ret $ins; }
+    $method: "append"(DecoratorSpec dec) -> DecoratorComposer { $ret $cslf; }
     $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
@@ -296,7 +296,7 @@ $dec: "<DecoratorName>"(<optional_typed_params_with_defaults>) for [<AllowedTarg
 | **`$finally`** | `Function`, `Routine`, `UsageBlock` | `$ctx` | Guaranteed cleanup, mutex/channel release |
 | **`$mix_fields`** | `Struct`, `Class` | Target layout builder | Injecting shared `$id`, timestamps, `@align(64)`, headers |
 | **`$mix_methods`** | `Class` | Target class interface | Injecting `.serialize()`, `.lock()`, `.metrics()` |
-| **`$on_init`** | `Struct`, `Class` | Newly constructed `$ins` | Post-build field validation & registration |
+| **`$on_init`** | `Struct`, `Class` | Newly constructed `$cslf` | Post-build field validation & registration |
 | **`$wrap_container`** | `Container` | Container config (`cap`, `tier`) | Upgrading `$arr`/`$buf` into ring/deque/bounded |
 | **`$on_push` / `$on_pop`** | `Container` | Element `item` | Bounds checks, filtering, counters, `$tc` push notify |
 | **`$on_enter_state` / `$on_exit_state` / `$on_transition`** | `StateMachine` | `$from_state`, `$to_state` (`&$state_*`) | Transition logging, invariants, supervisor triggers |
@@ -340,7 +340,7 @@ Rules: a `$dec` is *declared* once and *applied* any number of times; each appli
 | `$finally` | always, last | `$ctx` | nothing (cannot change result or suppress a panic) | inner before outer | runs, then failure continues |
 | `$mix_fields` | at expansion, on `Struct`/`Class` | layout builder | adds fields | declaration order of decorators | collisions: `E_DEC_MIXIN_COLLISION` |
 | `$mix_methods` | at expansion, on `Class` | class interface | adds methods | same | same |
-| `$on_init` | after construction | `$ins` | may validate/register; returns `Result` | same | constructor `Err` propagates |
+| `$on_init` | after construction | `$cslf` | may validate/register; returns `Result` | same | constructor `Err` propagates |
 | `$wrap_container` / `$on_push` / `$on_pop` | container policy / per element | config, `item` | `$ret Skip` drops the item | decl order | must be non-blocking |
 | `$on_enter_state` / `$on_exit_state` / `$on_transition` | `$stmac` events | `$from_state`, `$to_state` | `$ret Veto` blocks the transition (guards only) | decl order | `E_DEC_STMAC_INVALID` if non-`$struct` state |
 | `$on_stage` / `$on_stall` / `$on_flush` | `$pl` events | stage id, `$latch` | none (observe only) | decl order | n/a |
@@ -388,7 +388,7 @@ $var: DecoratorSpec WithTraceHeader <- dec_from_struct("TraceHeader", align_byte
 # 3. From a Class -> MetricsMixin decorator:
 $cls: ($name <- "MetricsMixin") {
     $attr: call_count: atomic[uint64];
-    $method: "get_calls"() -> uint64 { $ret $ins.call_count.load(); }
+    $method: "get_calls"() -> uint64 { $ret $cslf.call_count.load(); }
 }
 $var: DecoratorSpec WithMetrics <- dec_from_class("MetricsMixin");
 
@@ -502,7 +502,7 @@ $stmac: ($name <- "stmac_around_invocation_fsm"; $model <- "finite-state-machine
 
 ```vetra
 $fn:"dec_compose"(DecoratorSpec a, DecoratorSpec b) -> ComposedDecoratorConfig {}
-$fn:"dec_chain"($list<DecoratorSpec> chain) -> ComposedDecoratorConfig {}
+$fn:"dec_chain"($list[DecoratorSpec] chain) -> ComposedDecoratorConfig {}
 $fn:"dec_conditional"(bool cond, DecoratorSpec then_dec, DecoratorSpec else_dec) -> DecoratorSpec {}
 
 $dec: "Timed"(string unit <- "us") for [Function, Routine, Pipeline, UsageBlock] {
@@ -955,7 +955,7 @@ $struct: OrderEvent { $order_id: uint64; $amount_cents: int64; }
 
 $dec: "Counted"() for [Class] {
     $mix_fields: { $field: Atomic[u64] call_count <- Atomic::new(0u64); }
-    $mix_methods: { $method: "calls"() -> u64 { $ret $ins.call_count.load(Relaxed); } }
+    $mix_methods: { $method: "calls"() -> u64 { $ret $cslf.call_count.load(Relaxed); } }
 }
 ```
 

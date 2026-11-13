@@ -50,31 +50,31 @@
 $struct: Ipv4Addr { $buf[u8, 4] octets;
     $static $fn:"new"(u8 a, u8 b, u8 c, u8 d) -> Ipv4Addr;
     $static $fn:"parse"(&str s) -> Result[Ipv4Addr, NetError];                       # strict dotted-quad: no leading zeros ("010" rejected, avoids octal ambiguity), no whitespace; ERR_NET_ADDR_PARSE
-    $fn:"is_loopback"(&self) -> bool;  $fn:"is_private"(&self) -> bool;             # 127/8; 10/8, 172.16/12, 192.168/16
-    $fn:"is_link_local"(&self) -> bool;  $fn:"is_multicast"(&self) -> bool;         # 169.254/16; 224/4
-    $fn:"is_broadcast"(&self) -> bool;  $fn:"is_unspecified"(&self) -> bool;  $fn:"is_documentation"(&self) -> bool;   # 255.255.255.255; 0.0.0.0; 192.0.2/24, 198.51.100/24, 203.0.113/24
-    $fn:"is_global"(&self) -> bool;                                                 # not private/loopback/link-local/CGNAT 100.64/10/benchmarking 198.18/15/reserved 240/4
-    $fn:"to_ipv6_mapped"(&self) -> Ipv6Addr;                                        # ::ffff:a.b.c.d
-    $fn:"to_u32_be"(&self) -> u32;
-    $fn:"to_string"(&self) -> string;
+    $fn:"is_loopback"() -> bool;  $fn:"is_private"() -> bool;             # 127/8; 10/8, 172.16/12, 192.168/16
+    $fn:"is_link_local"() -> bool;  $fn:"is_multicast"() -> bool;         # 169.254/16; 224/4
+    $fn:"is_broadcast"() -> bool;  $fn:"is_unspecified"() -> bool;  $fn:"is_documentation"() -> bool;   # 255.255.255.255; 0.0.0.0; 192.0.2/24, 198.51.100/24, 203.0.113/24
+    $fn:"is_global"() -> bool;                                                 # not private/loopback/link-local/CGNAT 100.64/10/benchmarking 198.18/15/reserved 240/4
+    $fn:"to_ipv6_mapped"() -> Ipv6Addr;                                        # ::ffff:a.b.c.d
+    $fn:"to_u32_be"() -> u32;
+    $fn:"to_string"() -> string;
 }
 $struct: Ipv6Addr { $buf[u8, 16] octets;
     $static $fn:"parse"(&str s) -> Result[Ipv6Addr, NetError];                       # RFC 5952 canonical output; accepts "::", embedded IPv4 tail, rejects zone ids (carried by SocketAddr.scope_id)
-    $fn:"is_loopback"(&self) -> bool;  $fn:"is_unspecified"(&self) -> bool;  $fn:"is_multicast"(&self) -> bool;
-    $fn:"is_unique_local"(&self) -> bool;  $fn:"is_unicast_link_local"(&self) -> bool;          # fc00::/7 ; fe80::/10
-    $fn:"to_ipv4_mapped"(&self) -> Option[Ipv4Addr];
-    $fn:"segments"(&self) -> $arr[u16, 8];
-    $fn:"to_string"(&self) -> string;
+    $fn:"is_loopback"() -> bool;  $fn:"is_unspecified"() -> bool;  $fn:"is_multicast"() -> bool;
+    $fn:"is_unique_local"() -> bool;  $fn:"is_unicast_link_local"() -> bool;          # fc00::/7 ; fe80::/10
+    $fn:"to_ipv4_mapped"() -> Option[Ipv4Addr];
+    $fn:"segments"() -> $arr[u16, 8];
+    $fn:"to_string"() -> string;
 }
 $enum: IpAddr { V4(Ipv4Addr), V6(Ipv6Addr) }
 $struct: IpNet { IpAddr addr; u8 prefix_len;
     $static $fn:"parse"(&str cidr) -> Result[IpNet, NetError];                       # "10.0.0.0/8", "2001:db8::/32"
-    $fn:"contains"(&self, &IpAddr a) -> bool;
-    $fn:"network"(&self) -> IpAddr;  $fn:"broadcast"(&self) -> Option[IpAddr];  $fn:"netmask"(&self) -> IpAddr;
-    $fn:"hosts"(&self) -> $iter[IpAddr];                                            # generator; skips network/broadcast for IPv4 prefixes <= /30
-    $fn:"subnets"(&self, u8 new_prefix) -> Result[$iter[IpNet], NetError];
-    $fn:"supernet"(&self) -> Option[IpNet];
-    $fn:"overlaps"(&self, &IpNet o) -> bool;
+    $fn:"contains"(&IpAddr a) -> bool;
+    $fn:"network"() -> IpAddr;  $fn:"broadcast"() -> Option[IpAddr];  $fn:"netmask"() -> IpAddr;
+    $fn:"hosts"() -> $iter[IpAddr];                                            # generator; skips network/broadcast for IPv4 prefixes <= /30
+    $fn:"subnets"(u8 new_prefix) -> Result[$iter[IpNet], NetError];
+    $fn:"supernet"() -> Option[IpNet];
+    $fn:"overlaps"(&IpNet o) -> bool;
 }
 $fn:"aggregate_cidrs"(&$list[IpNet] nets) -> $list[IpNet];                          # collapse/merge adjacent and covered prefixes (Python ipaddress.collapse_addresses)
 
@@ -84,8 +84,8 @@ $struct: SocketAddr {
     $field: Option[u32] scope_id;        # IPv6 zone / interface index (fe80::1%eth0)
     $field: Option[u32] flowinfo;
     $static $fn:"parse"(&str s) -> Result[SocketAddr, NetError];                    # "1.2.3.4:80", "[::1]:443", "[fe80::1%2]:22"
-    $fn:"ip"(&self) -> IpAddr;
-    $fn:"is_ipv6"(&self) -> bool;
+    $fn:"ip"() -> IpAddr;
+    $fn:"is_ipv6"() -> bool;
 }
 ```
 
@@ -98,35 +98,35 @@ $class: "TcpStream" {
     $static $fn:"connect"(SocketAddr addr) -> $handle[Result[TcpStream, NetError]];                                   # ASYNC
     $static $fn:"connect_timeout"(SocketAddr addr, u64 timeout_ms) -> $handle[Result[TcpStream, NetError]];           # ASYNC; ERR_NET_TIMED_OUT
     $static $fn:"connect_host"(&str host, u16 port, ConnectOptions opts <- ConnectOptions::default()) -> $handle[Result[TcpStream, NetError]];   # ASYNC: resolve + Happy Eyeballs v2 (RFC 8305: IPv6 first, 250 ms stagger, resolution delay 50 ms)
-    $fn:"read"(&mut self, &mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];                                    # ASYNC; Ok(0) = peer FIN
-    $fn:"read_exact"(&mut self, &mut $buf[u8] buffer) -> $handle[Result[$void, NetError]];                            # ASYNC; ERR_NET_UNEXPECTED_EOF if FIN first
-    $fn:"read_vectored"(&mut self, &mut $list[$buf[u8]] bufs) -> $handle[Result[u64, NetError]];                      # readv / io_uring READV
-    $fn:"peek"(&self, &mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];                                        # MSG_PEEK
-    $fn:"write"(&mut self, &$buf[u8] buffer) -> $handle[Result[u64, NetError]];                                       # ASYNC; may write fewer bytes than buffer.len()
-    $fn:"write_all"(&mut self, &$buf[u8] buffer) -> $handle[Result[$void, NetError]];                                 # ASYNC; loops until done
-    $fn:"write_vectored"(&mut self, &$list[$buf[u8]] bufs) -> $handle[Result[u64, NetError]];                         # writev
-    $fn:"send_zerocopy"(&mut self, &$buf[u8] buffer) -> $handle[Result[$void, NetError]];                             # ASYNC: MSG_ZEROCOPY / io_uring SEND_ZC; completes when the NIC no longer references the pages (buffer must stay alive: the handle owns a borrow token)
-    $fn:"sendfile"(&mut self, &FileHandle file, u64 offset, u64 count) -> $handle[Result[u64, NetError]];             # ASYNC: sendfile(2)/splice; kernel-side copy
-    $fn:"flush"(&mut self) -> $handle[Result[$void, NetError]];                                                       # drains user-space write queue (not an fsync of the peer)
-    $fn:"shutdown"(&mut self, ShutdownHow how) -> $handle[Result[$void, NetError]];                                   # ASYNC
-    $fn:"split"(self) -> (TcpReadHalf, TcpWriteHalf);                                                                 # COMPUTE; independent full-duplex halves
-    $fn:"close"(self) -> void;                                                                                        # COMPUTE: immediate release
-    $fn:"local_addr"(&self) -> Result[SocketAddr, NetError];                                                          # COMPUTE
-    $fn:"peer_addr"(&self) -> Result[SocketAddr, NetError];
-    $fn:"set_nodelay"(&mut self, bool enable) -> Result[$void, NetError];                                             # TCP_NODELAY (COMPUTE: one setsockopt)
-    $fn:"set_keepalive"(&mut self, Option[KeepAlive] ka) -> Result[$void, NetError];
-    $fn:"set_linger"(&mut self, Option[u32] seconds) -> Result[$void, NetError];
-    $fn:"set_recv_buffer_size"(&mut self, u32 bytes) -> Result[$void, NetError];
-    $fn:"set_send_buffer_size"(&mut self, u32 bytes) -> Result[$void, NetError];
-    $fn:"set_user_timeout"(&mut self, u32 ms) -> Result[$void, NetError];                                             # TCP_USER_TIMEOUT (Linux)
-    $fn:"set_congestion_control"(&mut self, &str algo) -> Result[$void, NetError];                                    # "cubic", "bbr", "reno"
-    $fn:"set_tos"(&mut self, u8 tos) -> Result[$void, NetError];                                                      # DSCP/ECN
-    $fn:"set_ttl"(&mut self, u32 ttl) -> Result[$void, NetError];
-    $fn:"set_quickack"(&mut self, bool on) -> Result[$void, NetError];
-    $fn:"set_cork"(&mut self, bool on) -> Result[$void, NetError];                                                    # TCP_CORK / TCP_NOPUSH
-    $fn:"set_fastopen_connect"(&mut self, bool on) -> Result[$void, NetError];
-    $fn:"tcp_info"(&self) -> Result[TcpInfo, NetError];                                                               # TCP_INFO (rtt, cwnd, retrans...)
-    $fn:"take_error"(&mut self) -> Option[NetError];                                                                  # SO_ERROR
+    $fn:"read"(&mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];                                    # ASYNC; Ok(0) = peer FIN
+    $fn:"read_exact"(&mut $buf[u8] buffer) -> $handle[Result[$void, NetError]];                            # ASYNC; ERR_NET_UNEXPECTED_EOF if FIN first
+    $fn:"read_vectored"(&mut $list[$buf[u8]] bufs) -> $handle[Result[u64, NetError]];                      # readv / io_uring READV
+    $fn:"peek"(&mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];                                        # MSG_PEEK
+    $fn:"write"(&$buf[u8] buffer) -> $handle[Result[u64, NetError]];                                       # ASYNC; may write fewer bytes than buffer.len()
+    $fn:"write_all"(&$buf[u8] buffer) -> $handle[Result[$void, NetError]];                                 # ASYNC; loops until done
+    $fn:"write_vectored"(&$list[$buf[u8]] bufs) -> $handle[Result[u64, NetError]];                         # writev
+    $fn:"send_zerocopy"(&$buf[u8] buffer) -> $handle[Result[$void, NetError]];                             # ASYNC: MSG_ZEROCOPY / io_uring SEND_ZC; completes when the NIC no longer references the pages (buffer must stay alive: the handle owns a borrow token)
+    $fn:"sendfile"(&FileHandle file, u64 offset, u64 count) -> $handle[Result[u64, NetError]];             # ASYNC: sendfile(2)/splice; kernel-side copy
+    $fn:"flush"() -> $handle[Result[$void, NetError]];                                                       # drains user-space write queue (not an fsync of the peer)
+    $fn:"shutdown"(ShutdownHow how) -> $handle[Result[$void, NetError]];                                   # ASYNC
+    $fn:"split"() -> (TcpReadHalf, TcpWriteHalf);                                                                 # COMPUTE; independent full-duplex halves
+    $fn:"close"() -> void;                                                                                        # COMPUTE: immediate release
+    $fn:"local_addr"() -> Result[SocketAddr, NetError];                                                          # COMPUTE
+    $fn:"peer_addr"() -> Result[SocketAddr, NetError];
+    $fn:"set_nodelay"(bool enable) -> Result[$void, NetError];                                             # TCP_NODELAY (COMPUTE: one setsockopt)
+    $fn:"set_keepalive"(Option[KeepAlive] ka) -> Result[$void, NetError];
+    $fn:"set_linger"(Option[u32] seconds) -> Result[$void, NetError];
+    $fn:"set_recv_buffer_size"(u32 bytes) -> Result[$void, NetError];
+    $fn:"set_send_buffer_size"(u32 bytes) -> Result[$void, NetError];
+    $fn:"set_user_timeout"(u32 ms) -> Result[$void, NetError];                                             # TCP_USER_TIMEOUT (Linux)
+    $fn:"set_congestion_control"(&str algo) -> Result[$void, NetError];                                    # "cubic", "bbr", "reno"
+    $fn:"set_tos"(u8 tos) -> Result[$void, NetError];                                                      # DSCP/ECN
+    $fn:"set_ttl"(u32 ttl) -> Result[$void, NetError];
+    $fn:"set_quickack"(bool on) -> Result[$void, NetError];
+    $fn:"set_cork"(bool on) -> Result[$void, NetError];                                                    # TCP_CORK / TCP_NOPUSH
+    $fn:"set_fastopen_connect"(bool on) -> Result[$void, NetError];
+    $fn:"tcp_info"() -> Result[TcpInfo, NetError];                                                               # TCP_INFO (rtt, cwnd, retrans...)
+    $fn:"take_error"() -> Option[NetError];                                                                  # SO_ERROR
 }
 $struct: ConnectOptions { u64 connect_timeout_ms <- 10000u64; Option[SocketAddr] bind_local; Option[string] bind_device; bool happy_eyeballs <- true; bool fastopen <- false; bool mptcp <- false; }
 $struct: KeepAlive { u32 idle_secs <- 7200u32; u32 interval_secs <- 75u32; u32 probes <- 9u32; }
@@ -136,11 +136,11 @@ $struct: TcpInfo { u32 rtt_us; u32 rttvar_us; u32 snd_cwnd; u32 snd_mss; u32 ret
 $class: "TcpListener" {
     $static $fn:"bind"(SocketAddr addr) -> Result[TcpListener, NetError];                                             # COMPUTE: bind + listen (backlog 128)
     $static $fn:"bind_with"(SocketAddr addr, ListenOptions opts) -> Result[TcpListener, NetError];
-    $fn:"accept"(&self) -> $handle[Result[(TcpStream, SocketAddr), NetError]];                                        # ASYNC; accept4(SOCK_NONBLOCK|SOCK_CLOEXEC)
-    $fn:"accept_multishot"(&self) -> $handle[$stream[Result[(TcpStream, SocketAddr), NetError]]];                     # ASYNC: one io_uring multishot-accept SQE feeds a stream
-    $fn:"incoming"(&self) -> $stream[Result[TcpStream, NetError]];
-    $fn:"local_addr"(&self) -> Result[SocketAddr, NetError];
-    $fn:"local_port"(&self) -> u16;
+    $fn:"accept"() -> $handle[Result[(TcpStream, SocketAddr), NetError]];                                        # ASYNC; accept4(SOCK_NONBLOCK|SOCK_CLOEXEC)
+    $fn:"accept_multishot"() -> $handle[$stream[Result[(TcpStream, SocketAddr), NetError]]];                     # ASYNC: one io_uring multishot-accept SQE feeds a stream
+    $fn:"incoming"() -> $stream[Result[TcpStream, NetError]];
+    $fn:"local_addr"() -> Result[SocketAddr, NetError];
+    $fn:"local_port"() -> u16;
 }
 $struct: ListenOptions { i32 backlog <- 128; bool reuse_addr <- true; bool reuse_port <- false; bool only_v6 <- false; bool defer_accept <- false; bool fastopen <- false; Option[string] bind_device; }
 ```
@@ -153,27 +153,27 @@ Execution classes: `connect*`, `read*`, `write*`, `send_zerocopy`, `sendfile`, `
 $class: "UdpSocket" {
     $static $fn:"bind"(SocketAddr addr) -> Result[UdpSocket, NetError];                                               # COMPUTE
     $static $fn:"bind_with"(SocketAddr addr, UdpOptions opts) -> Result[UdpSocket, NetError];
-    $fn:"connect"(&mut self, SocketAddr peer) -> Result[$void, NetError];                                             # COMPUTE: sets default peer + kernel filters other sources
-    $fn:"send_to"(&self, &$buf[u8] data, SocketAddr target) -> $handle[Result[u64, NetError]];                        # ASYNC; datagram is atomic: all or nothing
-    $fn:"recv_from"(&self, &mut $buf[u8] buffer) -> $handle[Result[(u64, SocketAddr), NetError]];                     # ASYNC; datagram larger than buffer is truncated (MSG_TRUNC reported by recv_msg)
-    $fn:"send"(&self, &$buf[u8] data) -> $handle[Result[u64, NetError]];                                              # connected socket
-    $fn:"recv"(&self, &mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];
-    $fn:"recv_msg"(&self, &mut $buf[u8] buffer, &mut RecvMeta meta) -> $handle[Result[u64, NetError]];                # recvmsg with ancillary data (pktinfo, ECN, TTL, timestamp, truncation flag)
-    $fn:"send_batch"(&self, &$list[UdpPacket] pkts) -> $handle[Result[u32, NetError]];                                # sendmmsg / io_uring batch; returns number sent
-    $fn:"recv_batch"(&self, &mut $list[UdpPacket] pkts) -> $handle[Result[u32, NetError]];                            # recvmmsg
-    $fn:"send_gso"(&self, &$buf[u8] data, u16 segment_size, SocketAddr target) -> $handle[Result[u64, NetError]];     # UDP_SEGMENT: one syscall, N wire datagrams
-    $fn:"set_gro"(&mut self, bool on) -> Result[$void, NetError];                                                     # UDP_GRO receive coalescing
-    $fn:"set_broadcast"(&mut self, bool on) -> Result[$void, NetError];
-    $fn:"join_multicast_v4"(&mut self, Ipv4Addr group, Ipv4Addr iface) -> Result[$void, NetError];
-    $fn:"leave_multicast_v4"(&mut self, Ipv4Addr group, Ipv4Addr iface) -> Result[$void, NetError];
-    $fn:"join_multicast_v6"(&mut self, Ipv6Addr group, u32 iface_index) -> Result[$void, NetError];
-    $fn:"leave_multicast_v6"(&mut self, Ipv6Addr group, u32 iface_index) -> Result[$void, NetError];
-    $fn:"set_multicast_loop"(&mut self, bool on) -> Result[$void, NetError];
-    $fn:"set_multicast_ttl"(&mut self, u32 ttl) -> Result[$void, NetError];
-    $fn:"set_recv_ecn"(&mut self, bool on) -> Result[$void, NetError];
-    $fn:"set_dont_fragment"(&mut self, bool on) -> Result[$void, NetError];                                           # IP_MTU_DISCOVER=DO / IPV6_DONTFRAG (QUIC PMTU)
-    $fn:"local_addr"(&self) -> Result[SocketAddr, NetError];
-    $fn:"local_port"(&self) -> u16;
+    $fn:"connect"(SocketAddr peer) -> Result[$void, NetError];                                             # COMPUTE: sets default peer + kernel filters other sources
+    $fn:"send_to"(&$buf[u8] data, SocketAddr target) -> $handle[Result[u64, NetError]];                        # ASYNC; datagram is atomic: all or nothing
+    $fn:"recv_from"(&mut $buf[u8] buffer) -> $handle[Result[(u64, SocketAddr), NetError]];                     # ASYNC; datagram larger than buffer is truncated (MSG_TRUNC reported by recv_msg)
+    $fn:"send"(&$buf[u8] data) -> $handle[Result[u64, NetError]];                                              # connected socket
+    $fn:"recv"(&mut $buf[u8] buffer) -> $handle[Result[u64, NetError]];
+    $fn:"recv_msg"(&mut $buf[u8] buffer, &mut RecvMeta meta) -> $handle[Result[u64, NetError]];                # recvmsg with ancillary data (pktinfo, ECN, TTL, timestamp, truncation flag)
+    $fn:"send_batch"(&$list[UdpPacket] pkts) -> $handle[Result[u32, NetError]];                                # sendmmsg / io_uring batch; returns number sent
+    $fn:"recv_batch"(&mut $list[UdpPacket] pkts) -> $handle[Result[u32, NetError]];                            # recvmmsg
+    $fn:"send_gso"(&$buf[u8] data, u16 segment_size, SocketAddr target) -> $handle[Result[u64, NetError]];     # UDP_SEGMENT: one syscall, N wire datagrams
+    $fn:"set_gro"(bool on) -> Result[$void, NetError];                                                     # UDP_GRO receive coalescing
+    $fn:"set_broadcast"(bool on) -> Result[$void, NetError];
+    $fn:"join_multicast_v4"(Ipv4Addr group, Ipv4Addr iface) -> Result[$void, NetError];
+    $fn:"leave_multicast_v4"(Ipv4Addr group, Ipv4Addr iface) -> Result[$void, NetError];
+    $fn:"join_multicast_v6"(Ipv6Addr group, u32 iface_index) -> Result[$void, NetError];
+    $fn:"leave_multicast_v6"(Ipv6Addr group, u32 iface_index) -> Result[$void, NetError];
+    $fn:"set_multicast_loop"(bool on) -> Result[$void, NetError];
+    $fn:"set_multicast_ttl"(u32 ttl) -> Result[$void, NetError];
+    $fn:"set_recv_ecn"(bool on) -> Result[$void, NetError];
+    $fn:"set_dont_fragment"(bool on) -> Result[$void, NetError];                                           # IP_MTU_DISCOVER=DO / IPV6_DONTFRAG (QUIC PMTU)
+    $fn:"local_addr"() -> Result[SocketAddr, NetError];
+    $fn:"local_port"() -> u16;
 }
 $struct: UdpOptions { bool reuse_addr <- false; bool reuse_port <- false; u32 recv_buffer <- 4194304u32; u32 send_buffer <- 4194304u32; bool only_v6 <- false; Option[string] bind_device; }
 $struct: UdpPacket { $buf[u8] data; SocketAddr peer; Option[u16] segment_size; }
@@ -189,16 +189,16 @@ $struct: UnixAddr { Option[string] path; Option[$buf[u8]] abstract_name; }      
 $class: "UnixStream" {
     $static $fn:"connect"(&UnixAddr addr) -> $handle[Result[UnixStream, NetError]];
     $static $fn:"pair"() -> Result[(UnixStream, UnixStream), NetError];                         # socketpair
-    $fn:"read"(&mut self, &mut $buf[u8] b) -> $handle[Result[u64, NetError]];
-    $fn:"write"(&mut self, &$buf[u8] b) -> $handle[Result[u64, NetError]];
-    $fn:"send_fds"(&mut self, &$buf[u8] data, &$list[FileHandle] fds) -> $handle[Result[u64, NetError]];        # SCM_RIGHTS
-    $fn:"recv_fds"(&mut self, &mut $buf[u8] data, usize max_fds) -> $handle[Result[(u64, $list[FileHandle]), NetError]];
-    $fn:"peer_cred"(&self) -> Result[PeerCred, NetError];                                                      # SO_PEERCRED / LOCAL_PEERCRED: pid, uid, gid
+    $fn:"read"(&mut $buf[u8] b) -> $handle[Result[u64, NetError]];
+    $fn:"write"(&$buf[u8] b) -> $handle[Result[u64, NetError]];
+    $fn:"send_fds"(&$buf[u8] data, &$list[FileHandle] fds) -> $handle[Result[u64, NetError]];        # SCM_RIGHTS
+    $fn:"recv_fds"(&mut $buf[u8] data, usize max_fds) -> $handle[Result[(u64, $list[FileHandle]), NetError]];
+    $fn:"peer_cred"() -> Result[PeerCred, NetError];                                                      # SO_PEERCRED / LOCAL_PEERCRED: pid, uid, gid
 }
 $struct: PeerCred { u32 pid; u32 uid; u32 gid; }
-$class: "UnixListener" { $static $fn:"bind"(&UnixAddr addr) -> Result[UnixListener, NetError]; $fn:"accept"(&self) -> $handle[Result[(UnixStream, UnixAddr), NetError]]; }
-$class: "UnixDatagram" { $static $fn:"bind"(&UnixAddr addr) -> Result[UnixDatagram, NetError]; $fn:"send_to"(&self, &$buf[u8] d, &UnixAddr t) -> $handle[Result[u64, NetError]]; $fn:"recv_from"(&self, &mut $buf[u8] b) -> $handle[Result[(u64, UnixAddr), NetError]]; }
-$class: "UnixSeqPacket" { $static $fn:"connect"(&UnixAddr a) -> $handle[Result[UnixSeqPacket, NetError]]; $fn:"send"(&self, &$buf[u8] m) -> $handle[Result[u64, NetError]]; $fn:"recv"(&self, &mut $buf[u8] b) -> $handle[Result[u64, NetError]]; }   # message boundaries preserved
+$class: "UnixListener" { $static $fn:"bind"(&UnixAddr addr) -> Result[UnixListener, NetError]; $fn:"accept"() -> $handle[Result[(UnixStream, UnixAddr), NetError]]; }
+$class: "UnixDatagram" { $static $fn:"bind"(&UnixAddr addr) -> Result[UnixDatagram, NetError]; $fn:"send_to"(&$buf[u8] d, &UnixAddr t) -> $handle[Result[u64, NetError]]; $fn:"recv_from"(&mut $buf[u8] b) -> $handle[Result[(u64, UnixAddr), NetError]]; }
+$class: "UnixSeqPacket" { $static $fn:"connect"(&UnixAddr a) -> $handle[Result[UnixSeqPacket, NetError]]; $fn:"send"(&$buf[u8] m) -> $handle[Result[u64, NetError]]; $fn:"recv"(&mut $buf[u8] b) -> $handle[Result[u64, NetError]]; }   # message boundaries preserved
 ```
 Windows maps `UnixStream`/`UnixListener` to `AF_UNIX` (Windows 10 1803+); fd passing is Unix-only (`ERR_NET_UNSUPPORTED_PLATFORM`).
 
@@ -209,10 +209,10 @@ $fn:"lookup_host"(&str host, u16 port) -> $handle[Result[$list[SocketAddr], NetE
 $class: "Resolver" {
     $static $fn:"system"() -> Result[Resolver, NetError];                                                # /etc/resolv.conf, nsswitch, search domains, ndots
     $static $fn:"new"(ResolverConfig cfg) -> Resolver;
-    $fn:"resolve_ip"(&self, &str name) -> $handle[Result[$list[IpAddr], NetError]];                      # A + AAAA in parallel
-    $fn:"query"(&self, &str name, DnsRecordType t) -> $handle[Result[$list[DnsRecord], NetError]];       # A, AAAA, CNAME, MX, TXT, SRV, NS, PTR, CAA, HTTPS/SVCB, SOA
-    $fn:"reverse"(&self, IpAddr ip) -> $handle[Result[$list[string], NetError]];
-    $fn:"flush_cache"(&self) -> void;
+    $fn:"resolve_ip"(&str name) -> $handle[Result[$list[IpAddr], NetError]];                      # A + AAAA in parallel
+    $fn:"query"(&str name, DnsRecordType t) -> $handle[Result[$list[DnsRecord], NetError]];       # A, AAAA, CNAME, MX, TXT, SRV, NS, PTR, CAA, HTTPS/SVCB, SOA
+    $fn:"reverse"(IpAddr ip) -> $handle[Result[$list[string], NetError]];
+    $fn:"flush_cache"() -> void;
 }
 $struct: ResolverConfig { $list[SocketAddr] nameservers; $list[string] search; u8 ndots <- 1u8; u64 timeout_ms <- 5000u64; u8 attempts <- 2u8; bool use_tcp_fallback <- true; DnsTransport transport <- DnsTransport::Udp; bool cache <- true; u32 cache_size <- 1024u32; bool validate_dnssec <- false; }
 $enum: DnsTransport : u8 { Udp = 0, Tcp = 1, Tls = 2, Https = 3 }       # DoT (RFC 7858), DoH (RFC 8484)
@@ -326,29 +326,29 @@ $struct: AddrInfo {
 
 $cls: "Socket" {
     $static $method: "new"(AddressFamily family <- AddressFamily::AF_INET, SocketKind kind <- SocketKind::SOCK_STREAM, u32 proto <- 0u32) -> Result[Socket, SocketTimeoutError];
-    $mtd:"bind"(&mut self, SocketAddr addr) -> Result[$void, SocketTimeoutError];
-    $mtd:"listen"(&mut self, i32 backlog <- 128) -> Result[$void, SocketTimeoutError];
-    $mtd:"accept"(&mut self) -> Result[(Socket, SocketAddr), SocketTimeoutError];
-    $mtd:"connect"(&mut self, SocketAddr addr) -> Result[$void, SocketTimeoutError];
-    $mtd:"connect_ex"(&mut self, SocketAddr addr) -> i32;
-    $mtd:"send"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[usize, SocketTimeoutError];
-    $mtd:"sendall"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[$void, SocketTimeoutError];
-    $mtd:"recv"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result[$buf[u8], SocketTimeoutError];
-    $mtd:"recvfrom"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result[($buf[u8], SocketAddr), SocketTimeoutError];
-    $mtd:"sendto"(&mut self, &$buf[u8] data, SocketAddr addr) -> Result[usize, SocketTimeoutError];
-    $mtd:"setsockopt"(&mut self, SocketOptionLevel level, u32 optname, i32 value) -> Result[$void, NetError];
-    $mtd:"getsockopt"(&self, SocketOptionLevel level, u32 optname) -> Result[i32, NetError];
-    $mtd:"settimeout"(&mut self, Option[f64] timeout_secs) -> void;
-    $mtd:"setblocking"(&mut self, bool flag) -> void;
-    $mtd:"shutdown"(&mut self, i32 how) -> void;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"bind"(SocketAddr addr) -> Result[$void, SocketTimeoutError];
+    $mtd:"listen"(i32 backlog <- 128) -> Result[$void, SocketTimeoutError];
+    $mtd:"accept"() -> Result[(Socket, SocketAddr), SocketTimeoutError];
+    $mtd:"connect"(SocketAddr addr) -> Result[$void, SocketTimeoutError];
+    $mtd:"connect_ex"(SocketAddr addr) -> i32;
+    $mtd:"send"(&$buf[u8] data, u32 flags <- 0u32) -> Result[usize, SocketTimeoutError];
+    $mtd:"sendall"(&$buf[u8] data, u32 flags <- 0u32) -> Result[$void, SocketTimeoutError];
+    $mtd:"recv"(usize bufsize, u32 flags <- 0u32) -> Result[$buf[u8], SocketTimeoutError];
+    $mtd:"recvfrom"(usize bufsize, u32 flags <- 0u32) -> Result[($buf[u8], SocketAddr), SocketTimeoutError];
+    $mtd:"sendto"(&$buf[u8] data, SocketAddr addr) -> Result[usize, SocketTimeoutError];
+    $mtd:"setsockopt"(SocketOptionLevel level, u32 optname, i32 value) -> Result[$void, NetError];
+    $mtd:"getsockopt"(SocketOptionLevel level, u32 optname) -> Result[i32, NetError];
+    $mtd:"settimeout"(Option[f64] timeout_secs) -> void;
+    $mtd:"setblocking"(bool flag) -> void;
+    $mtd:"shutdown"(i32 how) -> void;
+    $mtd:"close"() -> void;
 }
 
-$cls: "TCPServer"          { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[TCPServer, NetError]; $mtd:"serve_forever"(&mut self) -> void; $mtd:"shutdown"(&mut self) -> void; }
-$cls: "UDPServer"          { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[UDPServer, NetError]; $mtd:"serve_forever"(&mut self) -> void; }
-$cls: "ThreadingTCPServer" { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[ThreadingTCPServer, NetError]; $mtd:"serve_forever"(&mut self) -> void; }
-$trait: StreamRequestHandler   { $fn:"handle"(&mut self) -> void; }
-$trait: DatagramRequestHandler { $fn:"handle"(&mut self) -> void; }
+$cls: "TCPServer"          { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[TCPServer, NetError]; $mtd:"serve_forever"() -> void; $mtd:"shutdown"() -> void; }
+$cls: "UDPServer"          { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[UDPServer, NetError]; $mtd:"serve_forever"() -> void; }
+$cls: "ThreadingTCPServer" { $static $method: "new"(SocketAddr addr, Any handler_cls) -> Result[ThreadingTCPServer, NetError]; $mtd:"serve_forever"() -> void; }
+$trait: StreamRequestHandler   { $fn:"handle"() -> void; }
+$trait: DatagramRequestHandler { $fn:"handle"() -> void; }
 
 $fn:"create_connection"(SocketAddr addr, Option[f64] timeout <- None, Option[SocketAddr] source_address <- None) -> Result[Socket, SocketTimeoutError];
 $fn:"create_server"(SocketAddr addr, AddressFamily family <- AddressFamily::AF_INET, i32 backlog <- 128, bool reuse_port <- false) -> Result[Socket, NetError];
@@ -368,15 +368,15 @@ $fn:"ntohs"(u16 x) -> u16;
 # ==========================================
 # 2D. Twisted Event-Driven Networking ($std::net::twisted)
 # ==========================================
-$cls: "TwistedFailure" { $field: str error_type; $field: str message; $mtd:"getErrorMessage"(&self) -> str; }
+$cls: "TwistedFailure" { $field: str error_type; $field: str message; $mtd:"getErrorMessage"() -> str; }
 
 $cls: "Deferred"[T] {
     $static $method: "new"() -> Deferred[T];
-    $mtd:"addCallback"(&mut self, fn(T) -> Any cb) -> Self;
-    $mtd:"addErrback"(&mut self, fn(&TwistedFailure) -> Any eb) -> Self;
-    $mtd:"addBoth"(&mut self, fn(Any) -> Any cb) -> Self;
-    $mtd:"callback"(&mut self, T result) -> void;
-    $mtd:"errback"(&mut self, TwistedFailure fail) -> void;
+    $mtd:"addCallback"(fn(T) -> Any cb) -> Self;
+    $mtd:"addErrback"(fn(&TwistedFailure) -> Any eb) -> Self;
+    $mtd:"addBoth"(fn(Any) -> Any cb) -> Self;
+    $mtd:"callback"(T result) -> void;
+    $mtd:"errback"(TwistedFailure fail) -> void;
 }
 
 $cls: "DeferredList" {
@@ -384,35 +384,35 @@ $cls: "DeferredList" {
 }
 
 $trait: TwistedProtocol {
-    $fn:"connectionMade"(&mut self) -> void;
-    $fn:"dataReceived"(&mut self, &$buf[u8] data) -> void;
-    $fn:"connectionLost"(&mut self, Option[TwistedFailure] reason <- None) -> void;
+    $fn:"connectionMade"() -> void;
+    $fn:"dataReceived"(&$buf[u8] data) -> void;
+    $fn:"connectionLost"(Option[TwistedFailure] reason <- None) -> void;
 }
 
-$cls: "LineReceiver"        $impl TwistedProtocol { $mtd:"sendLine"(&mut self, &$buf[u8] line) -> void; $mtd:"lineReceived"(&mut self, &$buf[u8] line) -> void; $mtd:"connectionMade"(&mut self) -> void; $mtd:"dataReceived"(&mut self, &$buf[u8] d) -> void; $mtd:"connectionLost"(&mut self, Option[TwistedFailure] r <- None) -> void; }
-$cls: "NetstringReceiver"   $impl TwistedProtocol { $mtd:"sendString"(&mut self, &$buf[u8] s) -> void; $mtd:"stringReceived"(&mut self, &$buf[u8] s) -> void; $mtd:"connectionMade"(&mut self) -> void; $mtd:"dataReceived"(&mut self, &$buf[u8] d) -> void; $mtd:"connectionLost"(&mut self, Option[TwistedFailure] r <- None) -> void; }
-$cls: "Int32StringReceiver" $impl TwistedProtocol { $mtd:"sendString"(&mut self, &$buf[u8] s) -> void; $mtd:"stringReceived"(&mut self, &$buf[u8] s) -> void; $mtd:"connectionMade"(&mut self) -> void; $mtd:"dataReceived"(&mut self, &$buf[u8] d) -> void; $mtd:"connectionLost"(&mut self, Option[TwistedFailure] r <- None) -> void; }
+$cls: "LineReceiver"        $impl TwistedProtocol { $mtd:"sendLine"(&$buf[u8] line) -> void; $mtd:"lineReceived"(&$buf[u8] line) -> void; $mtd:"connectionMade"() -> void; $mtd:"dataReceived"(&$buf[u8] d) -> void; $mtd:"connectionLost"(Option[TwistedFailure] r <- None) -> void; }
+$cls: "NetstringReceiver"   $impl TwistedProtocol { $mtd:"sendString"(&$buf[u8] s) -> void; $mtd:"stringReceived"(&$buf[u8] s) -> void; $mtd:"connectionMade"() -> void; $mtd:"dataReceived"(&$buf[u8] d) -> void; $mtd:"connectionLost"(Option[TwistedFailure] r <- None) -> void; }
+$cls: "Int32StringReceiver" $impl TwistedProtocol { $mtd:"sendString"(&$buf[u8] s) -> void; $mtd:"stringReceived"(&$buf[u8] s) -> void; $mtd:"connectionMade"() -> void; $mtd:"dataReceived"(&$buf[u8] d) -> void; $mtd:"connectionLost"(Option[TwistedFailure] r <- None) -> void; }
 
-$cls: "TwistedFactory"            { $mtd:"buildProtocol"(&mut self, SocketAddr addr) -> Box[$dyn TwistedProtocol]; }
-$cls: "ServerFactory"             { $mtd:"buildProtocol"(&mut self, SocketAddr addr) -> Box[$dyn TwistedProtocol]; }
-$cls: "ClientFactory"             { $mtd:"buildProtocol"(&mut self, SocketAddr addr) -> Box[$dyn TwistedProtocol]; $mtd:"clientConnectionFailed"(&mut self, TwistedFailure reason) -> void; }
-$cls: "ReconnectingClientFactory" { $field: f64 delay; $field: f64 maxDelay; $mtd:"resetDelay"(&mut self) -> void; }
+$cls: "TwistedFactory"            { $mtd:"buildProtocol"(SocketAddr addr) -> Box[$dyn TwistedProtocol]; }
+$cls: "ServerFactory"             { $mtd:"buildProtocol"(SocketAddr addr) -> Box[$dyn TwistedProtocol]; }
+$cls: "ClientFactory"             { $mtd:"buildProtocol"(SocketAddr addr) -> Box[$dyn TwistedProtocol]; $mtd:"clientConnectionFailed"(TwistedFailure reason) -> void; }
+$cls: "ReconnectingClientFactory" { $field: f64 delay; $field: f64 maxDelay; $mtd:"resetDelay"() -> void; }
 
-$cls: "TCP4ServerEndpoint" { $static $method: "new"(&Reactor reactor, u16 port, str interface <- "") -> TCP4ServerEndpoint; $mtd:"listen"(&mut self, &ServerFactory protocolFactory) -> Deferred[Any]; }
-$cls: "TCP4ClientEndpoint" { $static $method: "new"(&Reactor reactor, str host, u16 port, f64 timeout <- 30.0) -> TCP4ClientEndpoint; $mtd:"connect"(&mut self, &ClientFactory protocolFactory) -> Deferred[Box[$dyn TwistedProtocol]]; }
-$cls: "SSL4ServerEndpoint" { $static $method: "new"(&Reactor reactor, u16 port, &SSLContext ctx) -> SSL4ServerEndpoint; $mtd:"listen"(&mut self, &ServerFactory protocolFactory) -> Deferred[Any]; }
-$cls: "SSL4ClientEndpoint" { $static $method: "new"(&Reactor reactor, str host, u16 port, &SSLContext ctx) -> SSL4ClientEndpoint; $mtd:"connect"(&mut self, &ClientFactory protocolFactory) -> Deferred[Box[$dyn TwistedProtocol]]; }
+$cls: "TCP4ServerEndpoint" { $static $method: "new"(&Reactor reactor, u16 port, str interface <- "") -> TCP4ServerEndpoint; $mtd:"listen"(&ServerFactory protocolFactory) -> Deferred[Any]; }
+$cls: "TCP4ClientEndpoint" { $static $method: "new"(&Reactor reactor, str host, u16 port, f64 timeout <- 30.0) -> TCP4ClientEndpoint; $mtd:"connect"(&ClientFactory protocolFactory) -> Deferred[Box[$dyn TwistedProtocol]]; }
+$cls: "SSL4ServerEndpoint" { $static $method: "new"(&Reactor reactor, u16 port, &SSLContext ctx) -> SSL4ServerEndpoint; $mtd:"listen"(&ServerFactory protocolFactory) -> Deferred[Any]; }
+$cls: "SSL4ClientEndpoint" { $static $method: "new"(&Reactor reactor, str host, u16 port, &SSLContext ctx) -> SSL4ClientEndpoint; $mtd:"connect"(&ClientFactory protocolFactory) -> Deferred[Box[$dyn TwistedProtocol]]; }
 
-$cls: "LoopingCall" { $static $method: "new"(fn() -> void f) -> LoopingCall; $mtd:"start"(&mut self, f64 interval, bool now <- true) -> Deferred[void]; $mtd:"stop"(&mut self) -> void; }
+$cls: "LoopingCall" { $static $method: "new"(fn() -> void f) -> LoopingCall; $mtd:"start"(f64 interval, bool now <- true) -> Deferred[void]; $mtd:"stop"() -> void; }
 
 $cls: "Reactor" {
     $static $method: "default"() -> Reactor;
-    $mtd:"listenTCP"(&mut self, u16 port, &ServerFactory factory, str interface <- "") -> void;
-    $mtd:"connectTCP"(&mut self, str host, u16 port, &ClientFactory factory) -> void;
-    $mtd:"listenUDP"(&mut self, u16 port, Box[$dyn TwistedProtocol] protocol) -> void;
-    $mtd:"callLater"(&mut self, f64 delay, fn() -> void callable) -> void;
-    $mtd:"run"(&mut self) -> void;
-    $mtd:"stop"(&mut self) -> void;
+    $mtd:"listenTCP"(u16 port, &ServerFactory factory, str interface <- "") -> void;
+    $mtd:"connectTCP"(str host, u16 port, &ClientFactory factory) -> void;
+    $mtd:"listenUDP"(u16 port, Box[$dyn TwistedProtocol] protocol) -> void;
+    $mtd:"callLater"(f64 delay, fn() -> void callable) -> void;
+    $mtd:"run"() -> void;
+    $mtd:"stop"() -> void;
 }
 $cls: "SelectReactor" { $static $method: "new"() -> Reactor; }
 $cls: "EpollReactor"  { $static $method: "new"() -> Reactor; }
@@ -422,13 +422,13 @@ $cls: "IOCPReactor"   { $static $method: "new"() -> Reactor; }
 # 2E. Scapy Packet Manipulation, Crafting & Sniffing ($std::net::scapy)
 # ==========================================
 $trait: Packet {
-    $fn:"build"(&self) -> $buf[u8];
-    $fn:"show"(&self) -> str;
-    $fn:"summary"(&self) -> str;
-    $fn:"stack"(&self, Box[$dyn Packet] upper) -> PacketStack;
+    $fn:"build"() -> $buf[u8];
+    $fn:"show"() -> str;
+    $fn:"summary"() -> str;
+    $fn:"stack"(Box[$dyn Packet] upper) -> PacketStack;
 }
 
-$cls: "PacketStack" $impl Packet { $mtd:"build"(&self) -> $buf[u8]; $mtd:"show"(&self) -> str; $mtd:"summary"(&self) -> str; $mtd:"stack"(&self, Box[$dyn Packet] upper) -> PacketStack; }
+$cls: "PacketStack" $impl Packet { $mtd:"build"() -> $buf[u8]; $mtd:"show"() -> str; $mtd:"summary"() -> str; $mtd:"stack"(Box[$dyn Packet] upper) -> PacketStack; }
 $cls: "Ether"   $impl Packet { $field: str dst; $field: str src; $field: u16 type_id; $static $method: "new"(str dst <- "ff:ff:ff:ff:ff:ff", str src <- "") -> Ether; }
 $cls: "Dot1Q"   $impl Packet { $field: u16 vlan; $field: u8 prio; $static $method: "new"(u16 vlan <- 1u16) -> Dot1Q; }
 $cls: "ARP"     $impl Packet { $field: u16 op; $field: str hwsrc; $field: str psrc; $field: str hwdst; $field: str pdst; $static $method: "new"(str pdst <- "", u16 op <- 1u16) -> ARP; }
@@ -445,12 +445,12 @@ $cls: "BOOTP"   $impl Packet { $field: u8 op; $field: str chaddr; $static $metho
 $cls: "DHCP"    $impl Packet { $field: $list[(str, Any)] options; $static $method: "new"() -> DHCP; }
 $cls: "Raw"     $impl Packet { $field: $buf[u8] load; $static $method: "new"(&$buf[u8] load) -> Raw; }
 
-$cls: "PacketList"  { $field: $list[Box[$dyn Packet]] res; $mtd:"summary"(&self) -> str; $mtd:"filter"(&self, fn(&$dyn Packet) -> bool pred) -> PacketList; }
-$cls: "SndRcvList"  { $field: $list[(Box[$dyn Packet], Box[$dyn Packet])] pairs; $mtd:"summary"(&self) -> str; }
+$cls: "PacketList"  { $field: $list[Box[$dyn Packet]] res; $mtd:"summary"() -> str; $mtd:"filter"(fn(&$dyn Packet) -> bool pred) -> PacketList; }
+$cls: "SndRcvList"  { $field: $list[(Box[$dyn Packet], Box[$dyn Packet])] pairs; $mtd:"summary"() -> str; }
 $cls: "AsyncSniffer" {
     $static $method: "new"(str filter <- "", Option[str] iface <- None, Option[fn(&$dyn Packet) -> void] prn <- None, bool store <- true) -> AsyncSniffer;
-    $mtd:"start"(&mut self) -> Result[void, ScapyInterfaceError];
-    $mtd:"stop"(&mut self, bool join <- true) -> PacketList;
+    $mtd:"start"() -> Result[void, ScapyInterfaceError];
+    $mtd:"stop"(bool join <- true) -> PacketList;
 }
 
 $fn:"scapy_send"(&$dyn Packet pkt, Option[str] iface <- None, u32 count <- 1u32, f64 inter <- 0.0) -> Result[void, ScapyInterfaceError];
@@ -539,18 +539,18 @@ $class: "DpdkPort" {
 
     $static $fn:"init"(u16 port, u16 rx_queues, u16 tx_queues) -> $handle[Result[DpdkPort, DpdkError]];            # ASYNC (legacy form; default DpdkPortConfig)
     $static $fn:"init_with"(u16 port, DpdkPortConfig cfg) -> $handle[Result[DpdkPort, DpdkError]];                  # ASYNC: EAL + mempool + queue setup + start; link-up wait is an async handle
-    $fn:"burst_rx"(&mut self, &mut $arr[DpdkPacketHeader, [32]] packets) -> u16;                                    # COMPUTE: non-blocking poll, returns 0..32
-    $fn:"burst_rx_queue"(&mut self, u16 queue, &mut $arr[DpdkPacketHeader, [32]] packets) -> u16;
-    $fn:"burst_tx"(&mut self, &$arr[DpdkPacketHeader, [32]] packets) -> u16;                                        # COMPUTE: returns number accepted by the TX ring; caller retries the rest
-    $fn:"packet_data"(&self, &DpdkPacketHeader h) -> &$buf[u8];                                                     # zero-copy view into the mbuf
-    $fn:"alloc_mbufs"(&mut self, u16 n, &mut $list[MbufRef] out) -> u16;
-    $fn:"free_mbufs"(&mut self, &$list[MbufRef] mb) -> void;
-    $fn:"stats"(&self) -> DpdkStats;                                                                                # COMPUTE; counters (ipackets, opackets, ibytes, obytes, imissed, ierrors, oerrors, rx_nombuf)
-    $fn:"link_status"(&self) -> $handle[DpdkLinkStatus];                                                            # ASYNC
-    $fn:"install_flow_rule"(&mut self, FlowRule rule) -> $handle[Result[FlowHandle, DpdkError]];                    # ASYNC: rte_flow (match eth/ip/udp/tcp fields -> queue/drop/mark/RSS)
-    $fn:"remove_flow_rule"(&mut self, FlowHandle h) -> $handle[Result[$void, DpdkError]];
-    $fn:"set_promiscuous"(&mut self, bool on) -> $handle[Result[$void, DpdkError]];
-    $fn:"stop"(&mut self) -> $handle[Result[$void, DpdkError]];                                                     # ASYNC: drains queues, releases DMA mappings (strict ordering)
+    $fn:"burst_rx"(&mut $arr[DpdkPacketHeader, [32]] packets) -> u16;                                    # COMPUTE: non-blocking poll, returns 0..32
+    $fn:"burst_rx_queue"(u16 queue, &mut $arr[DpdkPacketHeader, [32]] packets) -> u16;
+    $fn:"burst_tx"(&$arr[DpdkPacketHeader, [32]] packets) -> u16;                                        # COMPUTE: returns number accepted by the TX ring; caller retries the rest
+    $fn:"packet_data"(&DpdkPacketHeader h) -> &$buf[u8];                                                     # zero-copy view into the mbuf
+    $fn:"alloc_mbufs"(u16 n, &mut $list[MbufRef] out) -> u16;
+    $fn:"free_mbufs"(&$list[MbufRef] mb) -> void;
+    $fn:"stats"() -> DpdkStats;                                                                                # COMPUTE; counters (ipackets, opackets, ibytes, obytes, imissed, ierrors, oerrors, rx_nombuf)
+    $fn:"link_status"() -> $handle[DpdkLinkStatus];                                                            # ASYNC
+    $fn:"install_flow_rule"(FlowRule rule) -> $handle[Result[FlowHandle, DpdkError]];                    # ASYNC: rte_flow (match eth/ip/udp/tcp fields -> queue/drop/mark/RSS)
+    $fn:"remove_flow_rule"(FlowHandle h) -> $handle[Result[$void, DpdkError]];
+    $fn:"set_promiscuous"(bool on) -> $handle[Result[$void, DpdkError]];
+    $fn:"stop"() -> $handle[Result[$void, DpdkError]];                                                     # ASYNC: drains queues, releases DMA mappings (strict ordering)
 }
 $struct: DpdkStats { u64 ipackets; u64 opackets; u64 ibytes; u64 obytes; u64 imissed; u64 ierrors; u64 oerrors; u64 rx_nombuf; }
 $struct: DpdkLinkStatus { u32 speed_mbps; bool full_duplex; bool up; bool autoneg; }
@@ -570,11 +570,11 @@ $struct: XdpConfig { u32 frame_size <- 4096u32; u32 frame_count <- 4096u32; u32 
 $enum: XdpMode : u8 { Generic = 0, Native = 1, Offload = 2 }
 $class: "XdpSocket" {
     $static $fn:"create"(&str ifname, XdpConfig cfg) -> $handle[Result[XdpSocket, DpdkError]];                      # ASYNC: UMEM registration, ring mmap, bind; loads default XDP redirect program or the supplied one
-    $fn:"rx_burst"(&mut self, &mut $list[XdpFrame] out, u16 max) -> u16;                                           # COMPUTE: consumes RX ring, refills fill ring
-    $fn:"tx_burst"(&mut self, &$list[XdpFrame] frames) -> u16;                                                      # COMPUTE: produces TX ring
-    $fn:"kick"(&self) -> $handle[Result[$void, DpdkError]];                                                         # ASYNC: sendto() wakeup when need_wakeup flag set (the only syscall on the data path)
-    $fn:"reclaim"(&mut self) -> u32;                                                                                # COMPUTE: completion ring -> free frames
-    $fn:"stats"(&self) -> XdpStats;
+    $fn:"rx_burst"(&mut $list[XdpFrame] out, u16 max) -> u16;                                           # COMPUTE: consumes RX ring, refills fill ring
+    $fn:"tx_burst"(&$list[XdpFrame] frames) -> u16;                                                      # COMPUTE: produces TX ring
+    $fn:"kick"() -> $handle[Result[$void, DpdkError]];                                                         # ASYNC: sendto() wakeup when need_wakeup flag set (the only syscall on the data path)
+    $fn:"reclaim"() -> u32;                                                                                # COMPUTE: completion ring -> free frames
+    $fn:"stats"() -> XdpStats;
 }
 $struct: XdpFrame { u64 umem_offset; u32 len; }
 $struct: XdpStats { u64 rx_dropped; u64 rx_invalid_descs; u64 tx_invalid_descs; u64 rx_ring_full; u64 rx_fill_ring_empty; u64 tx_ring_empty; }
@@ -621,51 +621,51 @@ $enum: CongestionController : u8 { NewReno = 0, Cubic = 1, Bbr = 2, BbrV2 = 3 }
 $class: "QuicEndpoint" {
     $static $fn:"client"(SocketAddr bind, Shared[QuicConfig] cfg) -> Result[QuicEndpoint, QuicError];               # COMPUTE: binds UDP socket
     $static $fn:"server"(SocketAddr bind, Shared[QuicConfig] cfg) -> Result[QuicEndpoint, QuicError];
-    $fn:"connect"(&self, SocketAddr remote, &str server_name) -> $handle[Result[QuicConnection, QuicError]];       # ASYNC: completes at handshake confirmation (or at 0-RTT availability with connect_0rtt)
-    $fn:"connect_0rtt"(&self, SocketAddr remote, &str server_name) -> $handle[Result[(QuicConnection, bool), QuicError]];   # ASYNC: bool = early data accepted-able (ticket present)
-    $fn:"accept"(&self) -> $handle[Result[Option[QuicConnection], QuicError]];                                      # ASYNC; None after close()
-    $fn:"local_addr"(&self) -> Result[SocketAddr, QuicError];
-    $fn:"set_server_config"(&self, Shared[QuicConfig] cfg) -> void;                                                 # hot reload for new connections
-    $fn:"close"(&self, u64 error_code, &str reason) -> $handle[Result[$void, QuicError]];                           # ASYNC: stop accepting, CONNECTION_CLOSE to all, wait for drain
-    $fn:"stats"(&self) -> QuicEndpointStats;
+    $fn:"connect"(SocketAddr remote, &str server_name) -> $handle[Result[QuicConnection, QuicError]];       # ASYNC: completes at handshake confirmation (or at 0-RTT availability with connect_0rtt)
+    $fn:"connect_0rtt"(SocketAddr remote, &str server_name) -> $handle[Result[(QuicConnection, bool), QuicError]];   # ASYNC: bool = early data accepted-able (ticket present)
+    $fn:"accept"() -> $handle[Result[Option[QuicConnection], QuicError]];                                      # ASYNC; None after close()
+    $fn:"local_addr"() -> Result[SocketAddr, QuicError];
+    $fn:"set_server_config"(Shared[QuicConfig] cfg) -> void;                                                 # hot reload for new connections
+    $fn:"close"(u64 error_code, &str reason) -> $handle[Result[$void, QuicError]];                           # ASYNC: stop accepting, CONNECTION_CLOSE to all, wait for drain
+    $fn:"stats"() -> QuicEndpointStats;
 }
 
 $class: "QuicConnection" {
-    $fn:"open_bi"(&self) -> $handle[Result[(QuicSendStream, QuicRecvStream), QuicError]];                           # ASYNC: waits for MAX_STREAMS credit
-    $fn:"open_uni"(&self) -> $handle[Result[QuicSendStream, QuicError]];
-    $fn:"accept_bi"(&self) -> $handle[Result[(QuicSendStream, QuicRecvStream), QuicError]];                         # ASYNC: next peer-initiated bidirectional stream
-    $fn:"accept_uni"(&self) -> $handle[Result[QuicRecvStream, QuicError]];
-    $fn:"send_datagram"(&self, &$buf[u8] data) -> Result[$void, QuicError];                                         # COMPUTE: enqueue; ERR_QUIC_DATAGRAM_TOO_LARGE if > max_datagram_size(); may be dropped under congestion
-    $fn:"recv_datagram"(&self) -> $handle[Result[$buf[u8], QuicError]];                                             # ASYNC
-    $fn:"max_datagram_size"(&self) -> Option[u16];
-    $fn:"remote_addr"(&self) -> SocketAddr;
-    $fn:"rtt"(&self) -> u64;                                                                                        # smoothed RTT in microseconds
-    $fn:"stats"(&self) -> QuicConnStats;
-    $fn:"alpn"(&self) -> Option[string];
-    $fn:"peer_transport_params"(&self) -> &QuicTransportParams;
-    $fn:"export_keying_material"(&self, &$buf[u8] label, &$buf[u8] context, usize len) -> Result[Zeroizing[$buf[u8]], QuicError];
-    $fn:"migrate"(&self, SocketAddr new_local) -> $handle[Result[$void, QuicError]];                                # ASYNC: path validation (PATH_CHALLENGE/RESPONSE) before switching
-    $fn:"rebind"(&self) -> $handle[Result[$void, QuicError]];                                                       # NAT rebinding probe
-    $fn:"update_keys"(&self) -> $handle[Result[$void, QuicError]];                                                  # 1-RTT key update (RFC 9001 6)
-    $fn:"close"(&self, u64 error_code, &str reason) -> void;                                                        # COMPUTE: queues CONNECTION_CLOSE; enters closing/draining
-    $fn:"closed"(&self) -> $handle[QuicCloseReason];                                                                # ASYNC: resolves at the end of the drain period (3 x PTO)
+    $fn:"open_bi"() -> $handle[Result[(QuicSendStream, QuicRecvStream), QuicError]];                           # ASYNC: waits for MAX_STREAMS credit
+    $fn:"open_uni"() -> $handle[Result[QuicSendStream, QuicError]];
+    $fn:"accept_bi"() -> $handle[Result[(QuicSendStream, QuicRecvStream), QuicError]];                         # ASYNC: next peer-initiated bidirectional stream
+    $fn:"accept_uni"() -> $handle[Result[QuicRecvStream, QuicError]];
+    $fn:"send_datagram"(&$buf[u8] data) -> Result[$void, QuicError];                                         # COMPUTE: enqueue; ERR_QUIC_DATAGRAM_TOO_LARGE if > max_datagram_size(); may be dropped under congestion
+    $fn:"recv_datagram"() -> $handle[Result[$buf[u8], QuicError]];                                             # ASYNC
+    $fn:"max_datagram_size"() -> Option[u16];
+    $fn:"remote_addr"() -> SocketAddr;
+    $fn:"rtt"() -> u64;                                                                                        # smoothed RTT in microseconds
+    $fn:"stats"() -> QuicConnStats;
+    $fn:"alpn"() -> Option[string];
+    $fn:"peer_transport_params"() -> &QuicTransportParams;
+    $fn:"export_keying_material"(&$buf[u8] label, &$buf[u8] context, usize len) -> Result[Zeroizing[$buf[u8]], QuicError];
+    $fn:"migrate"(SocketAddr new_local) -> $handle[Result[$void, QuicError]];                                # ASYNC: path validation (PATH_CHALLENGE/RESPONSE) before switching
+    $fn:"rebind"() -> $handle[Result[$void, QuicError]];                                                       # NAT rebinding probe
+    $fn:"update_keys"() -> $handle[Result[$void, QuicError]];                                                  # 1-RTT key update (RFC 9001 6)
+    $fn:"close"(u64 error_code, &str reason) -> void;                                                        # COMPUTE: queues CONNECTION_CLOSE; enters closing/draining
+    $fn:"closed"() -> $handle[QuicCloseReason];                                                                # ASYNC: resolves at the end of the drain period (3 x PTO)
 }
 
 $class: "QuicSendStream" {
-    $fn:"write"(&mut self, &$buf[u8] data) -> $handle[Result[u64, QuicError]];                                      # ASYNC: completes when accepted into the send buffer (stream + connection flow control)
-    $fn:"write_all"(&mut self, &$buf[u8] data) -> $handle[Result[$void, QuicError]];
-    $fn:"finish"(&mut self) -> Result[$void, QuicError];                                                            # COMPUTE: queues FIN
-    $fn:"reset"(&mut self, u64 error_code) -> void;                                                                 # RESET_STREAM
-    $fn:"stopped"(&self) -> $handle[Option[u64]];                                                                   # ASYNC: peer STOP_SENDING error code
-    $fn:"set_priority"(&mut self, i32 priority) -> void;                                                            # RFC 9218 urgency 0..7 + incremental
-    $fn:"id"(&self) -> u64;
+    $fn:"write"(&$buf[u8] data) -> $handle[Result[u64, QuicError]];                                      # ASYNC: completes when accepted into the send buffer (stream + connection flow control)
+    $fn:"write_all"(&$buf[u8] data) -> $handle[Result[$void, QuicError]];
+    $fn:"finish"() -> Result[$void, QuicError];                                                            # COMPUTE: queues FIN
+    $fn:"reset"(u64 error_code) -> void;                                                                 # RESET_STREAM
+    $fn:"stopped"() -> $handle[Option[u64]];                                                                   # ASYNC: peer STOP_SENDING error code
+    $fn:"set_priority"(i32 priority) -> void;                                                            # RFC 9218 urgency 0..7 + incremental
+    $fn:"id"() -> u64;
 }
 $class: "QuicRecvStream" {
-    $fn:"read"(&mut self, &mut $buf[u8] buf) -> $handle[Result[Option[u64], QuicError]];                            # ASYNC; None = FIN received
-    $fn:"read_chunk"(&mut self, usize max) -> $handle[Result[Option[QuicChunk], QuicError]];                        # zero-copy: chunk holds a refcounted slab of packet payload
-    $fn:"read_to_end"(&mut self, usize limit) -> $handle[Result[$buf[u8], QuicError]];                              # ERR_QUIC_STREAM_LIMIT if > limit
-    $fn:"stop"(&mut self, u64 error_code) -> void;                                                                  # STOP_SENDING
-    $fn:"id"(&self) -> u64;
+    $fn:"read"(&mut $buf[u8] buf) -> $handle[Result[Option[u64], QuicError]];                            # ASYNC; None = FIN received
+    $fn:"read_chunk"(usize max) -> $handle[Result[Option[QuicChunk], QuicError]];                        # zero-copy: chunk holds a refcounted slab of packet payload
+    $fn:"read_to_end"(usize limit) -> $handle[Result[$buf[u8], QuicError]];                              # ERR_QUIC_STREAM_LIMIT if > limit
+    $fn:"stop"(u64 error_code) -> void;                                                                  # STOP_SENDING
+    $fn:"id"() -> u64;
 }
 $struct: QuicChunk { u64 offset; $buf[u8] data; }
 $struct: QuicTransportParams { u64 max_idle_timeout_ms; u16 max_udp_payload_size; u64 initial_max_data; u64 initial_max_streams_bidi; u64 initial_max_streams_uni; Option[u64] max_datagram_frame_size; bool disable_active_migration; }
@@ -811,9 +811,9 @@ Adds native Go-style `$netpoller` multiplexing and hardware DPDK parallel `$nano
 ```vetra
 $class: "AsyncNetPoller" {
     $attr: backend: string;   # "io_uring" | "epoll" | "kqueue" | "iocp" | "dpdk_pmd"
-    $fn:"poll_once"(&mut self, u32 timeout_us) -> u32;               # number of completions harvested; 0 timeout = pure poll
-    $fn:"register"(&mut self, &RawHandle h, Interest interest) -> Result[PollToken, NetError];
-    $fn:"deregister"(&mut self, PollToken t) -> Result[$void, NetError];
+    $fn:"poll_once"(u32 timeout_us) -> u32;               # number of completions harvested; 0 timeout = pure poll
+    $fn:"register"(&RawHandle h, Interest interest) -> Result[PollToken, NetError];
+    $fn:"deregister"(PollToken t) -> Result[$void, NetError];
 }
 $struct: Interest { bool readable; bool writable; bool priority; bool error; }
 $struct: PollToken { u64 id; }
@@ -822,15 +822,15 @@ $class: "RoutinePerConnectionServer" {
     $attr: worker_pool_name: string;
     $attr: max_concurrent_routines: u64;
     $attr: high_watermark: u64;           # accepts are shed above this (default 90 % of max)
-    $fn:"serve"(&self, TcpListener listener) -> $handle[Result[$void, NetError]];
-    $fn:"stats"(&self) -> ServerStats;
+    $fn:"serve"(TcpListener listener) -> $handle[Result[$void, NetError]];
+    $fn:"stats"() -> ServerStats;
 }
 $struct: ServerStats { u64 active; u64 accepted; u64 shed; u64 completed; }
 
 $class: "DpdkNanoPacketPipeline" {
     $attr: port: DpdkPort;
     $attr: pipeline_width: u8;
-    $fn:"run_burst_workers"(&mut self, u16 rss_queue) -> $handle[Result[$void, DpdkError]];
+    $fn:"run_burst_workers"(u16 rss_queue) -> $handle[Result[$void, DpdkError]];
 }
 ```
 
@@ -1015,10 +1015,10 @@ $enum: DpdkError : u16 {
 | `UdpSocket` | Owns datagram FD | `Send + Sync`; `send_to`/`recv_from` atomic per datagram | O(len); batch O(n) per syscall | ASYNC | Max UDP payload 65507 B (IPv4) |
 | `Unix*` | Owns FD (+ path unlinked on listener `$drop` unless `abstract`) | as TCP | O(len) | ASYNC | fds received are owned `FileHandle`s |
 | `Resolver` | Cache `$tier2_dram` (default 1024 entries, LRU, TTL-aware) | `Send + Sync` | one RTT per cache miss | ASYNC | |
-| `TlsStream` | see TLS doc | `&mut self` for `read`/`write` | O(len) | ASYNC | Backed by `$std::ssl` |
+| `TlsStream` | see TLS doc | mutating operations for `read`/`write` | O(len) | ASYNC | Backed by `$std::ssl` |
 | `Deferred[T]` | Single-assignment async callback chain | Reactor-thread affine (`$routine` safe) | O(callbacks) | ASYNC | Cancelling fires `CancelledError` errback |
 | `QuicEndpoint` | Owns UDP socket(s), connection table (hash by CID), retry/reset keys | `Send + Sync` (internal sharding by CID) | O(1) per packet demux | ASYNC | one `$routine` per connection |
-| `QuicConnection` / streams | Owns packet-number spaces, send/recv buffers (bounded by flow-control windows), TLS session | `&self` methods thread-safe; stream halves `&mut` single owner | AEAD per packet; loss detection O(sent packets in flight) | ASYNC | memory bounded by `initial_max_data` |
+| `QuicConnection` / streams | Owns packet-number spaces, send/recv buffers (bounded by flow-control windows), TLS session | read-only methods are thread-safe; stream halves `&mut` single owner | AEAD per packet; loss detection O(sent packets in flight) | ASYNC | memory bounded by `initial_max_data` |
 | `DpdkPort` | Owns NIC RX/TX descriptor rings & DMA mempool | One lcore / `$nano_routine` per `(port, queue_id)` (lock-free) | O(burst_size), zero syscalls | COMPUTE poll / ASYNC control | Requires hugepages + VFIO/UIO |
 | `XdpSocket` | UMEM + 4 rings | single owner per queue | O(burst); one `kick` syscall if need_wakeup | COMPUTE / ASYNC | |
 

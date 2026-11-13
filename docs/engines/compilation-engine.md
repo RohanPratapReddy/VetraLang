@@ -888,25 +888,25 @@ $impl: CompilerBootstrapper {
     }
 
     # ASYNC: each stage is a build subprocess; `await` parks only the caller.
-    $async $fn:"run_full_bootstrap_cycle"(&mut self) -> Result[bool, CompileError] {
-        await self.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles stage1_boot.vtra
-        await self.compile_stage(1, 2)?;     # Stage 1 compiles the Final Compiler (optimizing)
-        await self.compile_stage(2, 3)?;     # Stage 2 compiles the same sources (validation)
-        $ret Ok(self.verify_reproducibility());
+    $async $fn:"run_full_bootstrap_cycle"() -> Result[bool, CompileError] {
+        await $cslf.compile_stage(0, 1)?;     # Stage 0 (asm seed) compiles stage1_boot.vtra
+        await $cslf.compile_stage(1, 2)?;     # Stage 1 compiles the Final Compiler (optimizing)
+        await $cslf.compile_stage(2, 3)?;     # Stage 2 compiles the same sources (validation)
+        $ret Ok($cslf.verify_reproducibility());
     }
 
-    $async $fn:"compile_stage"(&mut self, uint8 source_stage, uint8 target_stage) -> Result[$void, CompileError] {
-        self.current_stage = target_stage;
+    $async $fn:"compile_stage"(uint8 source_stage, uint8 target_stage) -> Result[$void, CompileError] {
+        $cslf.current_stage = target_stage;
         # Invocation: stage[source_stage] compiler build --source=src/ -O3 --deterministic -o bin/stage<target>
-        $var: ProcessOutput out <- await run_stage_compiler(&self.stages[source_stage as usize], target_stage)?;
-        self.stages[target_stage as usize].binary_sha256 <- sha256_file(out.output_path)?;
+        $var: ProcessOutput out <- await run_stage_compiler(&$cslf.stages[source_stage as usize], target_stage)?;
+        $cslf.stages[target_stage as usize].binary_sha256 <- sha256_file(out.output_path)?;
         $ret Ok($void);
     }
 
-    $fn:"verify_reproducibility"(&mut self) -> bool {
+    $fn:"verify_reproducibility"() -> bool {
         # Compares Stage 2 and Stage 3 only (Section 11.1); constant-time comparison is not required (public data).
-        $var: bool match_ok <- (self.stages[2].binary_sha256 == self.stages[3].binary_sha256);
-        self.is_verified = match_ok;
+        $var: bool match_ok <- ($cslf.stages[2].binary_sha256 == $cslf.stages[3].binary_sha256);
+        $cslf.is_verified = match_ok;
         $ret match_ok;
     }
 }
@@ -986,7 +986,7 @@ $fn:"dispatch_top"(SensorNode n) -> u64 {
 
 $cls: "MetricAccumulator" {
     $static $mtd:"new"() -> MetricAccumulator { $ret MetricAccumulator {}; }
-    $mtd:"accumulate_helper"($cslf, u64 v) -> u64 { $ret leaf_hash(v); }
+    $mtd:"accumulate_helper"(u64 v) -> u64 { $ret leaf_hash(v); }
 }
 
 $struct: SensorNode { u64 reading_id; }

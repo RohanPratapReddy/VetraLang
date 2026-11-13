@@ -4,7 +4,7 @@
 - **NOTE**: For low-level systems containers (`Vector`, `SmallVec`, `Deque`, `HashMap`, `BTreeMap`, `BinaryHeap`, `ConcurrentHashMap`, `LockFreeQueue`), see [`std-collections-library.md`](std-collections-library.md). The language-level container conventions (`$list`, `$dict`, `$set`, `$deque`, tuples) are in [`collections-and-data-structures.md`](../../conventions/collections-and-data-structures.md); iterator vocabulary (`Iterator`, `DoubleEndedIterator`, `FromIterator`, `Extend`, `IntoIterator`) is owned by [`std-iterators-and-algorithms-library.md`](std-iterators-and-algorithms-library.md) and is reused here, not redefined.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx__`) is **strictly forbidden** (`E0801`-`E0808`). Collection protocol hooks map to Vetra `$trait` methods (`iter()`, `next()`, `len()`, `contains()`, `get_item()`, `set_item()`, `del_item()`, `missing()`, `reversed()`, `hash()`, `call()`). Inside classes the anti-dunder forms `$_x` / `x_$` are used for private members.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2)**: the 18 legacy ordinal ids `ERR_COL_001`..`ERR_COL_018` are retired as *codes*. Recoverable failures that already exist in the shared collection vocabulary are reported with [`CollectionError`](../../conventions/collections-and-data-structures.md) (`E13260..E13279`) or [`StdCollectionError`](std-collections-library.md) (`E13280..E13299`); the remaining ABC-protocol failures are the typed `$enum` [`CollectionAbcError`](#134-error-enum-collectionabcerror-e13371e13376) (`E13371..E13376`). The legacy ordinals survive only as the mapping table of section 13.4. Receiver notation of the signature tables is `&self` / `&mut self` (dominant form of the std tree; the owner has not chosen the final notation, gap `R2-A5-02`).
+- **NOTE (round 2)**: the 18 legacy ordinal ids `ERR_COL_001`..`ERR_COL_018` are retired as *codes*. Recoverable failures that already exist in the shared collection vocabulary are reported with [`CollectionError`](../../conventions/collections-and-data-structures.md) (`E13260..E13279`) or [`StdCollectionError`](std-collections-library.md) (`E13280..E13299`); the remaining ABC-protocol failures are the typed `$enum` [`CollectionAbcError`](#134-error-enum-collectionabcerror-e13371e13376) (`E13371..E13376`). The legacy ordinals survive only as the mapping table of section 13.4. Signature tables carry no receiver parameter (the instance is reached through `$cslf` in bodies); read-only versus mutating operations are stated in each contract.
 
 ## Table of contents
 
@@ -105,7 +105,7 @@ Every ABC is defined as a Vetra `$trait` with structural satisfaction, virtual `
 | **`Container[T]`** | `contains(x: Any) -> bool` | — | — |
 | **`Hashable`** | `hash() -> int64` | — | — |
 | **`Iterable[T]`** | `iter() -> Iterator[T]` | — | — |
-| **`Iterator[T]`** | `next() -> T`, `iter() -> Iterator[T]` | `iter() -> $self` | `Iterable[T]` |
+| **`Iterator[T]`** | `next() -> T`, `iter() -> Iterator[T]` | `iter() -> Self` | `Iterable[T]` |
 | **`Reversible[T]`** | `reversed() -> Iterator[T]` | — | `Iterable[T]` |
 | **`Generator[Y, S, R]`** | `send(val: S) -> Y`, `throw(exc) -> Y` | `iter()`, `next()`, `close()` | `Iterator[Y]` |
 | **`Sized`** | `len() -> int64` | — | — |
@@ -126,90 +126,90 @@ Every ABC is defined as a Vetra `$trait` with structural satisfaction, virtual `
 | **`Awaitable[T]`** | `await() -> Generator[Any, $none, T]` | — | — |
 | **`Coroutine[Y, S, R]`** | `send(val: S) -> Y`, `throw(exc) -> Y` | `await()`, `close()` | `Awaitable[R]` |
 | **`AsyncIterable[T]`** | `aiter() -> AsyncIterator[T]` | — | — |
-| **`AsyncIterator[T]`** | `anext() -> Awaitable[T]`, `aiter()` | `aiter() -> $self` | `AsyncIterable[T]` |
+| **`AsyncIterator[T]`** | `anext() -> Awaitable[T]`, `aiter()` | `aiter() -> Self` | `AsyncIterable[T]` |
 | **`AsyncGenerator[Y, S]`** | `asend(val: S) -> Awaitable[Y]`, `athrow(exc) -> Awaitable[Y]` | `aiter()`, `anext()`, `aclose()` | `AsyncIterator[Y]` |
 
 ## 3.1 Trait declarations (normative signatures)
 
 ```vetra
-$trait: Container[T]      { $fn:"contains"(&self, &T x) -> bool; }
-$trait: Hashable          { $fn:"hash"(&self) -> int64; }
-$trait: Sized             { $fn:"len"(&self) -> int64; }
-$trait: Iterable[T]       { $fn:"iter"(&self) -> Iterator[T]; }
-$trait: Reversible[T]: Iterable[T] { $fn:"reversed"(&self) -> Iterator[T]; }
-$trait: Callable[P, R]    { $fn:"call"(&self, P args) -> R; }
+$trait: Container[T]      { $fn:"contains"(&T x) -> bool; }
+$trait: Hashable          { $fn:"hash"() -> int64; }
+$trait: Sized             { $fn:"len"() -> int64; }
+$trait: Iterable[T]       { $fn:"iter"() -> Iterator[T]; }
+$trait: Reversible[T]: Iterable[T] { $fn:"reversed"() -> Iterator[T]; }
+$trait: Callable[P, R]    { $fn:"call"(P args) -> R; }
 
 $trait: Collection[T]: Sized + Iterable[T] + Container[T] {}
 
 $trait: Sequence[T]: Reversible[T] + Collection[T] {
-    $fn:"get_item"(&self, int64 index) -> Result[T, CollectionAbcError];     # negative index counts from the end
-    $fn:"get_slice"(&self, int64 start, int64 stop, int64 step = 1) -> Result[$list[T], CollectionAbcError];
+    $fn:"get_item"(int64 index) -> Result[T, CollectionAbcError];     # negative index counts from the end
+    $fn:"get_slice"(int64 start, int64 stop, int64 step = 1) -> Result[$list[T], CollectionAbcError];
     # mixins (defaulted, may be overridden for speed)
-    $fn:"contains"(&self, &T x) -> bool;                                    # O(n) linear scan through iter()
-    $fn:"index"(&self, &T val, int64 start = 0, Option[int64] stop = $none) -> Result[int64, CollectionAbcError];
-    $fn:"count"(&self, &T val) -> int64;
-    $fn:"reversed"(&self) -> Iterator[T];                                    # indexes len-1 .. 0 through get_item
+    $fn:"contains"(&T x) -> bool;                                    # O(n) linear scan through iter()
+    $fn:"index"(&T val, int64 start = 0, Option[int64] stop = $none) -> Result[int64, CollectionAbcError];
+    $fn:"count"(&T val) -> int64;
+    $fn:"reversed"() -> Iterator[T];                                    # indexes len-1 .. 0 through get_item
 }
 
 $trait: MutableSequence[T]: Sequence[T] {
-    $fn:"set_item"(&mut self, int64 index, T val) -> Result[void, CollectionAbcError];
-    $fn:"del_item"(&mut self, int64 index) -> Result[void, CollectionAbcError];
-    $fn:"insert"(&mut self, int64 index, T val) -> Result[void, CollectionError];
-    $fn:"append"(&mut self, T val) -> Result[void, CollectionError];         # insert(len, val)
-    $fn:"clear"(&mut self) -> void;                                          # repeated pop() until empty
-    $fn:"reverse"(&mut self) -> void;                                        # swaps through get_item/set_item
-    $fn:"extend"[I: Iterable[T]](&mut self, I values) -> Result[void, CollectionError];
-    $fn:"pop"(&mut self, int64 index = -1) -> Result[T, CollectionAbcError]; # ERR_COLABC_EMPTY_CONTAINER if empty
-    $fn:"remove"(&mut self, &T val) -> Result[void, CollectionAbcError];     # ERR_COLABC_VALUE_NOT_FOUND
-    $fn:"iadd"[I: Iterable[T]](&mut self, I values) -> Result[void, CollectionError];
+    $fn:"set_item"(int64 index, T val) -> Result[void, CollectionAbcError];
+    $fn:"del_item"(int64 index) -> Result[void, CollectionAbcError];
+    $fn:"insert"(int64 index, T val) -> Result[void, CollectionError];
+    $fn:"append"(T val) -> Result[void, CollectionError];         # insert(len, val)
+    $fn:"clear"() -> void;                                          # repeated pop() until empty
+    $fn:"reverse"() -> void;                                        # swaps through get_item/set_item
+    $fn:"extend"[I: Iterable[T]](I values) -> Result[void, CollectionError];
+    $fn:"pop"(int64 index = -1) -> Result[T, CollectionAbcError]; # ERR_COLABC_EMPTY_CONTAINER if empty
+    $fn:"remove"(&T val) -> Result[void, CollectionAbcError];     # ERR_COLABC_VALUE_NOT_FOUND
+    $fn:"iadd"[I: Iterable[T]](I values) -> Result[void, CollectionError];
 }
 
 $trait: Set[T]: Collection[T] {
-    $fn:"le"(&self, &Set[T] other) -> bool;       $fn:"lt"(&self, &Set[T] other) -> bool;
-    $fn:"ge"(&self, &Set[T] other) -> bool;       $fn:"gt"(&self, &Set[T] other) -> bool;
-    $fn:"eq"(&self, &Set[T] other) -> bool;       $fn:"ne"(&self, &Set[T] other) -> bool;
-    $fn:"and"(&self, &Set[T] other) -> $set[T];   $fn:"or"(&self, &Set[T] other) -> $set[T];
-    $fn:"sub"(&self, &Set[T] other) -> $set[T];   $fn:"xor"(&self, &Set[T] other) -> $set[T];
-    $fn:"isdisjoint"(&self, &Set[T] other) -> bool;
+    $fn:"le"(&Set[T] other) -> bool;       $fn:"lt"(&Set[T] other) -> bool;
+    $fn:"ge"(&Set[T] other) -> bool;       $fn:"gt"(&Set[T] other) -> bool;
+    $fn:"eq"(&Set[T] other) -> bool;       $fn:"ne"(&Set[T] other) -> bool;
+    $fn:"and"(&Set[T] other) -> $set[T];   $fn:"or"(&Set[T] other) -> $set[T];
+    $fn:"sub"(&Set[T] other) -> $set[T];   $fn:"xor"(&Set[T] other) -> $set[T];
+    $fn:"isdisjoint"(&Set[T] other) -> bool;
 }
 
 $trait: MutableSet[T]: Set[T] {
-    $fn:"add"(&mut self, T v) -> Result[void, CollectionError];
-    $fn:"discard"(&mut self, &T v) -> void;                                   # never fails
-    $fn:"remove"(&mut self, &T v) -> Result[void, CollectionAbcError];        # ERR_COLABC_VALUE_NOT_FOUND
-    $fn:"pop"(&mut self) -> Result[T, CollectionAbcError];                    # ERR_COLABC_EMPTY_CONTAINER
-    $fn:"clear"(&mut self) -> void;
-    $fn:"ior"(&mut self, &Set[T] other) -> void;  $fn:"iand"(&mut self, &Set[T] other) -> void;
-    $fn:"ixor"(&mut self, &Set[T] other) -> void; $fn:"isub"(&mut self, &Set[T] other) -> void;
+    $fn:"add"(T v) -> Result[void, CollectionError];
+    $fn:"discard"(&T v) -> void;                                   # never fails
+    $fn:"remove"(&T v) -> Result[void, CollectionAbcError];        # ERR_COLABC_VALUE_NOT_FOUND
+    $fn:"pop"() -> Result[T, CollectionAbcError];                    # ERR_COLABC_EMPTY_CONTAINER
+    $fn:"clear"() -> void;
+    $fn:"ior"(&Set[T] other) -> void;  $fn:"iand"(&Set[T] other) -> void;
+    $fn:"ixor"(&Set[T] other) -> void; $fn:"isub"(&Set[T] other) -> void;
 }
 
 $trait: Mapping[K, V]: Collection[K] {
-    $fn:"get_item"(&self, &K key) -> Result[&V, CollectionError];             # ERR_COLL_KEY_MISSING
-    $fn:"get"(&self, &K key, V default) -> V;                                 # never fails
-    $fn:"keys"(&self) -> KeysView[K];
-    $fn:"items"(&self) -> ItemsView[K, V];
-    $fn:"values"(&self) -> ValuesView[V];
+    $fn:"get_item"(&K key) -> Result[&V, CollectionError];             # ERR_COLL_KEY_MISSING
+    $fn:"get"(&K key, V default) -> V;                                 # never fails
+    $fn:"keys"() -> KeysView[K];
+    $fn:"items"() -> ItemsView[K, V];
+    $fn:"values"() -> ValuesView[V];
 }
 
 $trait: MutableMapping[K, V]: Mapping[K, V] {
-    $fn:"set_item"(&mut self, K key, V val) -> Result[void, CollectionError];
-    $fn:"del_item"(&mut self, &K key) -> Result[void, CollectionError];       # ERR_COLL_KEY_MISSING
-    $fn:"pop"(&mut self, &K key) -> Result[V, CollectionError];
-    $fn:"popitem"(&mut self) -> Result[Tuple[K, V], CollectionAbcError];      # ERR_COLABC_EMPTY_CONTAINER
-    $fn:"clear"(&mut self) -> void;
-    $fn:"update"[I: Iterable[Tuple[K, V]]](&mut self, I other) -> Result[void, CollectionError];
-    $fn:"setdefault"(&mut self, K key, V default) -> Result[&V, CollectionError];
+    $fn:"set_item"(K key, V val) -> Result[void, CollectionError];
+    $fn:"del_item"(&K key) -> Result[void, CollectionError];       # ERR_COLL_KEY_MISSING
+    $fn:"pop"(&K key) -> Result[V, CollectionError];
+    $fn:"popitem"() -> Result[Tuple[K, V], CollectionAbcError];      # ERR_COLABC_EMPTY_CONTAINER
+    $fn:"clear"() -> void;
+    $fn:"update"[I: Iterable[Tuple[K, V]]](I other) -> Result[void, CollectionError];
+    $fn:"setdefault"(K key, V default) -> Result[&V, CollectionError];
 }
 
 $trait: Buffer {
-    $fn:"buffer"(&self, int32 flags) -> Result[memoryview, CollectionAbcError];
-    $fn:"release_buffer"(&self, memoryview view) -> Result[void, CollectionAbcError];
+    $fn:"buffer"(int32 flags) -> Result[memoryview, CollectionAbcError];
+    $fn:"release_buffer"(memoryview view) -> Result[void, CollectionAbcError];
 }
 
 $trait: Generator[Y, S, R]: Iterator[Y] {
-    $fn:"send"(&mut self, S val) -> Result[Option[Y], CollectionAbcError];
-    $fn:"throw"(&mut self, AnyError exc) -> Result[Option[Y], CollectionAbcError];
-    $fn:"close"(&mut self) -> void;
+    $fn:"send"(S val) -> Result[Option[Y], CollectionAbcError];
+    $fn:"throw"(AnyError exc) -> Result[Option[Y], CollectionAbcError];
+    $fn:"close"() -> void;
 }
 ```
 
@@ -228,10 +228,10 @@ $trait: Generator[Y, S, R]: Iterator[Y] {
 | `MutableSequence.pop` | `get_item` then `del_item` | O(n) shift | tail pop of `$list` |
 | `MutableSet.pop` | first element of `iter()` then `discard` | O(1) typical | n/a |
 | `Mapping.get` | `get_item` catching `ERR_COLL_KEY_MISSING` | O(lookup) | n/a |
-| `Mapping.keys/items/values` | zero-copy views holding `&self` (borrow-checked) | O(1) construct | n/a |
+| `Mapping.keys/items/values` | zero-copy views holding a shared borrow of the mapping (borrow-checked) | O(1) construct | n/a |
 | `MutableMapping.update` | repeated `set_item` | O(m) | bulk reserve |
 | `MutableMapping.setdefault` | `get_item` then `set_item` | 2 lookups | single-probe entry API |
-| `Set.and/or/sub/xor` | `contains` + `iter` of `self`/`other` | O(min(n,m)) for `and` with O(1) contains | n/a |
+| `Set.and/or/sub/xor` | `contains` + `iter` of `$cslf`/`other` | O(min(n,m)) for `and` with O(1) contains | n/a |
 | `Set.le/lt/ge/gt/eq` | cardinality check then subset scan | O(n) | n/a |
 
 ## 3.3 Virtual subclassing: `register`
@@ -333,20 +333,20 @@ $class: "Counter"[K: Hash + Eq] impl MutableMapping[K, int64] {
     $fn:"from_iter"[I: Iterable[K]](I it) -> Counter[K];
     $fn:"from_map"(&Mapping[K, int64] m) -> Counter[K];
     $fn:"with_capacity"(int64 n) -> Result[Counter[K], CollectionError];     # ERR_COLL_ALLOC / ERR_COLL_CAPACITY_OVERFLOW
-    $fn:"get_item"(&self, &K key) -> int64;                                  # missing -> 0, never inserts
-    $fn:"set_item"(&mut self, K key, int64 count) -> void;
-    $fn:"del_item"(&mut self, &K key) -> void;                               # missing key is a no-op (Python semantics)
-    $fn:"elements"(&self) -> Iterator[K];
-    $fn:"most_common"(&self, Option[int64] n = $none) -> $list[Tuple[K, int64]];
-    $fn:"least_common"(&self, Option[int64] n = $none) -> $list[Tuple[K, int64]];   # Vetra addition, same cost
-    $fn:"update"[S: Iterable[K] | Mapping[K, int64]](&mut self, S src) -> void;
-    $fn:"subtract"[S: Iterable[K] | Mapping[K, int64]](&mut self, S src) -> void;
-    $fn:"total"(&self) -> int64;
-    $fn:"positive"(&self) -> Counter[K];                                     # unary +c
-    $fn:"negated_nonpositive"(&self) -> Counter[K];                          # unary -c
-    $fn:"copy"(&self) -> Counter[K];
-    $fn:"clear"(&mut self) -> void;
-    $fn:"len"(&self) -> int64;                                               # number of distinct keys (incl. zero/negative counts)
+    $fn:"get_item"(&K key) -> int64;                                  # missing -> 0, never inserts
+    $fn:"set_item"(K key, int64 count) -> void;
+    $fn:"del_item"(&K key) -> void;                               # missing key is a no-op (Python semantics)
+    $fn:"elements"() -> Iterator[K];
+    $fn:"most_common"(Option[int64] n = $none) -> $list[Tuple[K, int64]];
+    $fn:"least_common"(Option[int64] n = $none) -> $list[Tuple[K, int64]];   # Vetra addition, same cost
+    $fn:"update"[S: Iterable[K] | Mapping[K, int64]](S src) -> void;
+    $fn:"subtract"[S: Iterable[K] | Mapping[K, int64]](S src) -> void;
+    $fn:"total"() -> int64;
+    $fn:"positive"() -> Counter[K];                                     # unary +c
+    $fn:"negated_nonpositive"() -> Counter[K];                          # unary -c
+    $fn:"copy"() -> Counter[K];
+    $fn:"clear"() -> void;
+    $fn:"len"() -> int64;                                               # number of distinct keys (incl. zero/negative counts)
     $fn:"fromkeys"(Iterable[K] it, int64 v) -> Result[Counter[K], CollectionAbcError];  # always Err(ERR_COLABC_INVALID_ARGUMENT)
 }
 ```
@@ -358,15 +358,15 @@ Counts are `int64` with **checked** arithmetic in `update`/`+`: overflow is a `$
 $class: "OrderedDict"[K: Hash + Eq, V] impl MutableMapping[K, V] + Reversible[K] {
     $fn:"new"() -> OrderedDict[K, V];
     $fn:"from_pairs"[I: Iterable[Tuple[K, V]]](I it) -> OrderedDict[K, V];
-    $fn:"move_to_end"(&mut self, K key, bool last = true) -> Result[void, CollectionError];
-    $fn:"popitem"(&mut self, bool last = true) -> Result[Tuple[K, V], CollectionAbcError];
-    $fn:"first"(&self) -> Option[Tuple[&K, &V]];                             # Vetra addition (Java 21 SequencedMap.firstEntry)
-    $fn:"last"(&self) -> Option[Tuple[&K, &V]];
-    $fn:"put_first"(&mut self, K key, V val) -> void;                        # Java 21 SequencedMap.putFirst
-    $fn:"put_last"(&mut self, K key, V val) -> void;
-    $fn:"reversed"(&self) -> Iterator[K];
-    $fn:"eq_ordered"(&self, &OrderedDict[K, V] other) -> bool;               # the == operator for two OrderedDict
-    $fn:"merge"(&self, &Mapping[K, V] other) -> OrderedDict[K, V];           # the | operator
+    $fn:"move_to_end"(K key, bool last = true) -> Result[void, CollectionError];
+    $fn:"popitem"(bool last = true) -> Result[Tuple[K, V], CollectionAbcError];
+    $fn:"first"() -> Option[Tuple[&K, &V]];                             # Vetra addition (Java 21 SequencedMap.firstEntry)
+    $fn:"last"() -> Option[Tuple[&K, &V]];
+    $fn:"put_first"(K key, V val) -> void;                        # Java 21 SequencedMap.putFirst
+    $fn:"put_last"(K key, V val) -> void;
+    $fn:"reversed"() -> Iterator[K];
+    $fn:"eq_ordered"(&OrderedDict[K, V] other) -> bool;               # the == operator for two OrderedDict
+    $fn:"merge"(&Mapping[K, V] other) -> OrderedDict[K, V];           # the | operator
 }
 ```
 Layout: SwissTable control bytes (16 byte SIMD group) + per-entry `{key, value, prev: u32, next: u32}` arena indices; `move_to_end` rewires four indices (O(1), no rehash). `==` between two `OrderedDict` is O(N) in insertion order; `OrderedDict == Dict` ignores order.
@@ -377,9 +377,9 @@ Layout: SwissTable control bytes (16 byte SIMD group) + per-entry `{key, value, 
 $class: "defaultdict"[K: Hash + Eq, V] impl MutableMapping[K, V] {
     $field: Option[Fn[() -> V]] default_factory;
     $fn:"new"(Option[Fn[() -> V]] factory) -> defaultdict[K, V];
-    $fn:"get_item"(&mut self, K key) -> Result[&mut V, CollectionError];     # miss: factory() inserted; no factory -> ERR_COLL_KEY_MISSING
-    $fn:"missing"(&mut self, K key) -> Result[&mut V, CollectionError];      # hook called by get_item on miss; overridable in subclasses
-    $fn:"copy"(&self) -> defaultdict[K, V];
+    $fn:"get_item"(K key) -> Result[&mut V, CollectionError];     # miss: factory() inserted; no factory -> ERR_COLL_KEY_MISSING
+    $fn:"missing"(K key) -> Result[&mut V, CollectionError];      # hook called by get_item on miss; overridable in subclasses
+    $fn:"copy"() -> defaultdict[K, V];
 }
 ```
 Factories that panic leave the dictionary unchanged (the insert happens after the factory returns). A factory is invoked at most once per miss; with `$std::sync` wrappers, concurrent misses of the same key from two routines each call the factory once and the second insert is discarded (use `ConcurrentHashMap.entry().or_insert_with` for exactly-once).
@@ -390,12 +390,12 @@ Factories that panic leave the dictionary unchanged (the insert happens after th
 $class: "ChainMap"[K: Hash + Eq, V] impl MutableMapping[K, V] {
     $field: $list[MutableMapping[K, V]] maps;
     $fn:"new"($list[MutableMapping[K, V]] maps) -> ChainMap[K, V];
-    $fn:"new_child"(&self, Option[MutableMapping[K, V]] m = $none) -> ChainMap[K, V];   # prepends m (or a fresh empty map)
-    $fn:"parents"(&self) -> ChainMap[K, V];                                  # maps[1:]
-    $fn:"get_item"(&self, &K key) -> Result[&V, CollectionError];
-    $fn:"set_item"(&mut self, K key, V val) -> Result[void, CollectionAbcError];  # writes maps[0]; ERR_COLABC_EMPTY_CONTAINER if maps empty
-    $fn:"del_item"(&mut self, &K key) -> Result[void, CollectionAbcError];   # only maps[0]
-    $fn:"flatten"(&self) -> $dict[K, V];                                     # Vetra addition: one materialised dict, O(total)
+    $fn:"new_child"(Option[MutableMapping[K, V]] m = $none) -> ChainMap[K, V];   # prepends m (or a fresh empty map)
+    $fn:"parents"() -> ChainMap[K, V];                                  # maps[1:]
+    $fn:"get_item"(&K key) -> Result[&V, CollectionError];
+    $fn:"set_item"(K key, V val) -> Result[void, CollectionAbcError];  # writes maps[0]; ERR_COLABC_EMPTY_CONTAINER if maps empty
+    $fn:"del_item"(&K key) -> Result[void, CollectionAbcError];   # only maps[0]
+    $fn:"flatten"() -> $dict[K, V];                                     # Vetra addition: one materialised dict, O(total)
 }
 ```
 `ChainMap` holds *borrowed* layers (`&mut` reborrow through `$rc`/`$arc` handles when layers are shared); mutating a layer through another handle while a `ChainMap` iterator is live is rejected statically for `&mut` borrows and detected dynamically for shared handles via `mod_epoch` (section 9).
@@ -405,17 +405,17 @@ $class: "ChainMap"[K: Hash + Eq, V] impl MutableMapping[K, V] {
 ```vetra
 $class: "BoundedDeque"[T] impl MutableSequence[T] {
     $fn:"new"(Option[int64] maxlen = $none) -> Result[BoundedDeque[T], CollectionAbcError];  # negative maxlen -> ERR_COLABC_INVALID_ARGUMENT
-    $fn:"append"(&mut self, T x) -> void;                 $fn:"appendleft"(&mut self, T x) -> void;
-    $fn:"pop"(&mut self) -> Result[T, CollectionAbcError];   $fn:"popleft"(&mut self) -> Result[T, CollectionAbcError];
-    $fn:"extend"[I: Iterable[T]](&mut self, I it) -> void;    $fn:"extendleft"[I: Iterable[T]](&mut self, I it) -> void;
-    $fn:"rotate"(&mut self, int64 n = 1) -> void;
-    $fn:"insert"(&mut self, int64 i, T x) -> Result[void, CollectionError];  # ERR_COLL_FULL when len == maxlen
-    $fn:"remove"(&mut self, &T v) -> Result[void, CollectionAbcError];
-    $fn:"index"(&self, &T v, int64 start = 0, Option[int64] stop = $none) -> Result[int64, CollectionAbcError];
-    $fn:"count"(&self, &T v) -> int64;                    $fn:"reverse"(&mut self) -> void;
-    $fn:"maxlen"(&self) -> Option[int64];                 $fn:"copy"(&self) -> BoundedDeque[T];
-    $fn:"as_slices"(&self) -> Tuple[&[T], &[T]];          # the two contiguous halves of the ring (zero-copy)
-    $fn:"make_contiguous"(&mut self) -> &mut [T];         # O(n) rotate so the ring is one slice
+    $fn:"append"(T x) -> void;                 $fn:"appendleft"(T x) -> void;
+    $fn:"pop"() -> Result[T, CollectionAbcError];   $fn:"popleft"() -> Result[T, CollectionAbcError];
+    $fn:"extend"[I: Iterable[T]](I it) -> void;    $fn:"extendleft"[I: Iterable[T]](I it) -> void;
+    $fn:"rotate"(int64 n = 1) -> void;
+    $fn:"insert"(int64 i, T x) -> Result[void, CollectionError];  # ERR_COLL_FULL when len == maxlen
+    $fn:"remove"(&T v) -> Result[void, CollectionAbcError];
+    $fn:"index"(&T v, int64 start = 0, Option[int64] stop = $none) -> Result[int64, CollectionAbcError];
+    $fn:"count"(&T v) -> int64;                    $fn:"reverse"() -> void;
+    $fn:"maxlen"() -> Option[int64];                 $fn:"copy"() -> BoundedDeque[T];
+    $fn:"as_slices"() -> Tuple[&[T], &[T]];          # the two contiguous halves of the ring (zero-copy)
+    $fn:"make_contiguous"() -> &mut [T];         # O(n) rotate so the ring is one slice
 }
 ```
 `maxlen == 0` is valid and discards every append. With a power-of-two `maxlen` the ring index is `head & (maxlen-1)`; otherwise a conditional subtract (no division).
@@ -430,13 +430,13 @@ Generated type members (all COMPUTE): `new(positional..., keyword...)`, `make(it
 $class: "UserDict"[K: Hash + Eq, V] impl MutableMapping[K, V] {
     $field: $dict[K, V] data;
     $fn:"new"(Option[Mapping[K, V]] initial = $none) -> UserDict[K, V];
-    $fn:"copy"(&self) -> UserDict[K, V];                                     # re-wraps via the subclass constructor
+    $fn:"copy"() -> UserDict[K, V];                                     # re-wraps via the subclass constructor
     $fn:"fromkeys"[I: Iterable[K]](I keys, V value) -> UserDict[K, V];
 }
 $class: "UserList"[T] impl MutableSequence[T] {
     $field: $list[T] data;
     $fn:"new"(Option[Iterable[T]] initial = $none) -> UserList[T];
-    $fn:"copy"(&self) -> UserList[T];     $fn:"sort"(&mut self, Option[Fn[(&T) -> Any]] key = $none, bool reverse = false) -> void;
+    $fn:"copy"() -> UserList[T];     $fn:"sort"(Option[Fn[(&T) -> Any]] key = $none, bool reverse = false) -> void;
 }
 $class: "UserString" impl Sequence[char32] + Hashable {
     $field: string data;
@@ -448,7 +448,7 @@ $class: "UserString" impl Sequence[char32] + Hashable {
 
 ## 6.8 Views and `ByteString` / `Buffer`
 
-`KeysView[K]`, `ItemsView[K, V]`, `ValuesView[V]` are zero-copy borrows of the parent mapping (`$borrow` of `&self`); they are *live*: reflecting later mutations is a borrow error for `&mut` parents (so a view cannot outlive a mutation) and defined for `$arc`-shared parents (views observe the current state, iteration detects mutation by `mod_epoch`). `KeysView` and `ItemsView` implement the full `Set` algebra (`keys() & other`, `keys() - other`, `items() | other` ...) producing `$set` values; `ValuesView` is a plain `Collection` (values need not be hashable). `ByteString` is `Sequence[uint8]` whose `get_item(slice)` returns the same byte-string type; `Buffer.buffer(flags)` returns a `memoryview` pinned against reallocation until `release_buffer`; `flags` use the PEP 3118 bit meanings (`WRITABLE = 1`, `FORMAT = 2`, `ND = 4`, `STRIDES = 8`, `C_CONTIGUOUS = 16`, `F_CONTIGUOUS = 32`, `ANY_CONTIGUOUS = 64`).
+`KeysView[K]`, `ItemsView[K, V]`, `ValuesView[V]` are zero-copy borrows of the parent mapping (a shared `$borrow` of the mapping); they are *live*: reflecting later mutations is a borrow error for `&mut` parents (so a view cannot outlive a mutation) and defined for `$arc`-shared parents (views observe the current state, iteration detects mutation by `mod_epoch`). `KeysView` and `ItemsView` implement the full `Set` algebra (`keys() & other`, `keys() - other`, `items() | other` ...) producing `$set` values; `ValuesView` is a plain `Collection` (values need not be hashable). `ByteString` is `Sequence[uint8]` whose `get_item(slice)` returns the same byte-string type; `Buffer.buffer(flags)` returns a `memoryview` pinned against reallocation until `release_buffer`; `flags` use the PEP 3118 bit meanings (`WRITABLE = 1`, `FORMAT = 2`, `ND = 4`, `STRIDES = 8`, `C_CONTIGUOUS = 16`, `F_CONTIGUOUS = 32`, `ANY_CONTIGUOUS = 64`).
 
 ---
 
@@ -490,14 +490,14 @@ $class: "LruCache"[K: Hash + Eq, V] {
 
     $fn:"new"(int64 capacity) -> LruCache[K, V] { $ret LruCache { map: OrderedDict::new(), capacity: capacity }; }
 
-    $fn:"get"(&mut self, &K key) -> Option[&V] {
-        if (self.map.move_to_end(key.clone(), true).is_err()) { $ret $none; }   # absent: ERR_COLL_KEY_MISSING ignored
-        $ret self.map.last().map(|e| e.1);
+    $fn:"get"(&K key) -> Option[&V] {
+        if ($cslf.map.move_to_end(key.clone(), true).is_err()) { $ret $none; }   # absent: ERR_COLL_KEY_MISSING ignored
+        $ret $cslf.map.last().map($lambda(e): e.1);
     }
 
-    $fn:"put"(&mut self, K key, V val) -> void {
-        self.map.put_last(key, val);
-        if (self.map.len() > self.capacity) { $var: _ <- self.map.popitem(false); }   # evict least-recent (FIFO end)
+    $fn:"put"(K key, V val) -> void {
+        $cslf.map.put_last(key, val);
+        if ($cslf.map.len() > $cslf.capacity) { $var: _ <- $cslf.map.popitem(false); }   # evict least-recent (FIFO end)
     }
 }
 
@@ -544,9 +544,9 @@ $cls: $name <- "SortedPairs" impl Mapping[string, i64] {
     $var: $list[Tuple[string, i64]] rows;                                      # sorted by key
     $mtd: $init($list[Tuple[string, i64]] sorted_rows) { $cslf.rows <- sorted_rows; }
     $mtd: $name <- "len"() -> int64 { $ret $cslf.rows.len(); }
-    $mtd: $name <- "iter"() -> Iterator[string] { $ret $cslf.rows.iter().map(|r| r.0.clone()); }
+    $mtd: $name <- "iter"() -> Iterator[string] { $ret $cslf.rows.iter().map($lambda(r): r.0.clone()); }
     $mtd: $name <- "get_item"(&string k) -> Result[&i64, CollectionError] {
-        $match $cslf.rows.binary_search_by_key(k, |r| &r.0) {
+        $match $cslf.rows.binary_search_by_key(k, $lambda(r): &r.0) {
             Ok(i)  => { $ret Ok(&$cslf.rows[i].1); },
             Err(_) => { $ret Err(CollectionError::ERR_COLL_KEY_MISSING); }
         }
@@ -591,7 +591,7 @@ Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAc
 
 # 10. MEMORY, TIERS AND THREAD-SAFETY
 
-- **Single-writer / shared-reader**: `Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `BoundedDeque`, `UserDict`, `UserList`, and `UserString` are `Send` when their `K`/`V`/`T` elements are `Send`, and `Sync` for shared `&self` reads only. Concurrent mutation requires `$std::sync::Mutex` or `$std::sync::RwLock` (see [`std-sync-library.md`](std-sync-library.md)). There is **no GIL** and no implicit locking (unlike CPython `collections.deque`, whose individual operations are atomic under the GIL); `BoundedDeque.append`/`popleft` from two routines without a lock is a data race and rejected by the borrow/`Send` rules unless wrapped.
+- **Single-writer / shared-reader**: `Counter`, `OrderedDict`, `defaultdict`, `ChainMap`, `BoundedDeque`, `UserDict`, `UserList`, and `UserString` are `Send` when their `K`/`V`/`T` elements are `Send`, and `Sync` for shared read-only operations only. Concurrent mutation requires `$std::sync::Mutex` or `$std::sync::RwLock` (see [`std-sync-library.md`](std-sync-library.md)). There is **no GIL** and no implicit locking (unlike CPython `collections.deque`, whose individual operations are atomic under the GIL); `BoundedDeque.append`/`popleft` from two routines without a lock is a data race and rejected by the borrow/`Send` rules unless wrapped.
 - **`$vmem` arena placement**: all backing nodes and ring buffers are allocated in `$vmem.$tier2_dram` via the thread-local slab allocator; `BoundedDeque` with `maxlen != None` pre-allocates a single contiguous circular buffer of `maxlen * size_of[T]()` bytes with zero reallocations after construction. Memory per entry: `OrderedDict` = `size_of[K] + size_of[V] + 8` (two `u32` links) + 1 control byte (7/8 max load, so ~1.14x slots); `Counter` = `size_of[K] + 8` + 1; `ChainMap` = one pointer + handle per layer, no entry copies.
 - **Ownership**: `namedtuple` records are immutable value types (`Copy` if all fields are `Copy`); `ChainMap` holds borrowed or reference-counted handles to underlying `MutableMapping` layers without cloning their entries; views borrow their parent.
 - **Allocation failure**: constructors with an explicit capacity are fallible (`Result[..., CollectionError]`: `ERR_COLL_ALLOC`, `ERR_COLL_CAPACITY_OVERFLOW`); growth in mutators (`update`, `append` on an unbounded deque) `$panic`s on OOM exactly as `$list.push` does, with a `try_*` twin where the conventions define one.
@@ -641,24 +641,24 @@ Java `AbstractList`/`AbstractMap` correspond to inheriting the mixins; `RandomAc
 | Type / Method | Signature | Returns | Errors | Complexity |
 | :--- | :--- | :--- | :--- | :-: |
 | `Counter.new` | `Counter[K].new()` / `.from_iter(Iterable[K])` / `.from_map(Mapping[K, int64])` | `Counter[K]` | `ERR_COLABC_UNHASHABLE` (dynamic keys) | O(n) |
-| `Counter.elements` | `elements(&self) -> Iterator[K]` | `Iterator[K]` | – | O(1) per step; O(total) full |
-| `Counter.most_common` | `most_common(&self, n: Option[int64] = $none) -> $list[Tuple[K, int64]]` | `$list[Tuple[K, int64]]` | – | O(N log n) / O(N log N) if `$none` |
-| `Counter.update` / `subtract` | `update(&mut self, src)` / `subtract(&mut self, src)` | `void` | `ERR_COLABC_UNHASHABLE` | O(m) |
-| `Counter.total` | `total(&self) -> int64` | `int64` | – | O(N) |
-| `OrderedDict.move_to_end` | `move_to_end(&mut self, key: K, last: bool = true) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COLL_KEY_MISSING` | O(1) |
-| `OrderedDict.popitem` | `popitem(&mut self, last: bool = true) -> Result[Tuple[K, V], CollectionAbcError]` | `Result[Tuple[K, V], CollectionAbcError]` | `ERR_COLABC_EMPTY_CONTAINER` | O(1) |
-| `OrderedDict.reversed` | `reversed(&self) -> Iterator[K]` | `Iterator[K]` | `ERR_STDCOL_CONCURRENT_MODIFICATION` on `next()` after mutation | O(1) per step |
-| `defaultdict.get_item` | `get_item(&mut self, key: K) -> Result[&mut V, CollectionError]` | `Result[&mut V, CollectionError]` | `ERR_COLL_KEY_MISSING`, `ERR_COLABC_UNHASHABLE` | O(1) avg |
-| `ChainMap.new_child` | `new_child(&self, m: Option[MutableMapping[K, V]] = $none) -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) (L = number of maps) |
-| `ChainMap.parents` | `parents(&self) -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) |
+| `Counter.elements` | `elements() -> Iterator[K]` | `Iterator[K]` | – | O(1) per step; O(total) full |
+| `Counter.most_common` | `most_common(n: Option[int64] = $none) -> $list[Tuple[K, int64]]` | `$list[Tuple[K, int64]]` | – | O(N log n) / O(N log N) if `$none` |
+| `Counter.update` / `subtract` | `update(src)` / `subtract(src)` | `void` | `ERR_COLABC_UNHASHABLE` | O(m) |
+| `Counter.total` | `total() -> int64` | `int64` | – | O(N) |
+| `OrderedDict.move_to_end` | `move_to_end(key: K, last: bool = true) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COLL_KEY_MISSING` | O(1) |
+| `OrderedDict.popitem` | `popitem(last: bool = true) -> Result[Tuple[K, V], CollectionAbcError]` | `Result[Tuple[K, V], CollectionAbcError]` | `ERR_COLABC_EMPTY_CONTAINER` | O(1) |
+| `OrderedDict.reversed` | `reversed() -> Iterator[K]` | `Iterator[K]` | `ERR_STDCOL_CONCURRENT_MODIFICATION` on `next()` after mutation | O(1) per step |
+| `defaultdict.get_item` | `get_item(key: K) -> Result[&mut V, CollectionError]` | `Result[&mut V, CollectionError]` | `ERR_COLL_KEY_MISSING`, `ERR_COLABC_UNHASHABLE` | O(1) avg |
+| `ChainMap.new_child` | `new_child(m: Option[MutableMapping[K, V]] = $none) -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) (L = number of maps) |
+| `ChainMap.parents` | `parents() -> ChainMap[K, V]` | `ChainMap[K, V]` | – | O(L) |
 | `ChainMap.get_item` | as `Mapping` | `Result[&V, CollectionError]` | `ERR_COLL_KEY_MISSING` | O(L) |
-| `BoundedDeque.append` / `appendleft` | `append(&mut self, x: T)` / `appendleft(&mut self, x: T)` | `void` | – | O(1) |
-| `BoundedDeque.pop` / `popleft` | `pop(&mut self) -> Result[T, CollectionAbcError]` / `popleft(...)` | `Result[T, CollectionAbcError]` | `ERR_COLABC_EMPTY_CONTAINER` | O(1) |
-| `BoundedDeque.rotate` | `rotate(&mut self, n: int64 = 1) -> void` | `void` | – | O(min(\|n\|, len)) |
-| `BoundedDeque.insert` | `insert(&mut self, i: int64, x: T) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COLL_FULL` | O(n) |
+| `BoundedDeque.append` / `appendleft` | `append(x: T)` / `appendleft(x: T)` | `void` | – | O(1) |
+| `BoundedDeque.pop` / `popleft` | `pop() -> Result[T, CollectionAbcError]` / `popleft(...)` | `Result[T, CollectionAbcError]` | `ERR_COLABC_EMPTY_CONTAINER` | O(1) |
+| `BoundedDeque.rotate` | `rotate(n: int64 = 1) -> void` | `void` | – | O(min(\|n\|, len)) |
+| `BoundedDeque.insert` | `insert(i: int64, x: T) -> Result[void, CollectionError]` | `Result[void, CollectionError]` | `ERR_COLL_FULL` | O(n) |
 | `BoundedDeque.index` / `remove` | as `Sequence` | `Result[int64 \| void, CollectionAbcError]` | `ERR_COLABC_VALUE_NOT_FOUND`, `ERR_COLABC_INVALID_ARGUMENT` (bad `start`/`stop`; legacy `ERR_COL_017`) | O(n) |
 | `ABC.register` | `Trait.register[ImplT]() -> void` | `void` | `E_ABC_ABSTRACT_MISSING` (compile) | O(1) compile/init |
-| `Buffer.release_buffer` | `release_buffer(&self, view) -> Result[void, CollectionAbcError]` | `Result[void, CollectionAbcError]` | `ERR_COLABC_BUFFER_LOCKED` | O(1) |
+| `Buffer.release_buffer` | `release_buffer(view) -> Result[void, CollectionAbcError]` | `Result[void, CollectionAbcError]` | `ERR_COLABC_BUFFER_LOCKED` | O(1) |
 | `Generator.send` / `throw` / `close` | section 4.2 | `Result[Option[Y], CollectionAbcError]` | `ERR_COLABC_PROTOCOL_STATE` | O(resume) |
 
 ## 13.2 Edge Cases & Behavioral Invariants

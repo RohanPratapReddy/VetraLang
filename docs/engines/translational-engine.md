@@ -1214,7 +1214,7 @@ $async $fn:"ffi_cblas_gemm_hyper_async"($ref Slice[float32] a, $ref Slice[float3
 | `verify_translation_equivalence` | `$fn:"verify_translation_equivalence"(str src, str dst, str src_lang, str dst_lang) -> Result[bool, TranslateError]` | ASYNC | `O(cases * VIR)` | Isolated worker per run | No persistent state; cleans temp `.vmar` |
 | `dlpack_borrow_vmem` | `$fn:"dlpack_borrow_vmem"[T]($ref Tensor[T] t) -> Result[$own DLManagedTensor, TranslateError]` | COMPUTE (pin = SYNC-GATE) | `O(1)` | Pins the address-reference table entry | Foreign consumer borrows `$vmem` until `deleter` fires |
 | `dlpack_from_capsule` | `$fn:"dlpack_from_capsule"[T](PyCapsule c) -> Result[Tensor[T], TranslateError]` | COMPUTE | `O(1)` | GIL held for the capsule rename only | Takes the producer's `deleter`; capsule renamed `used_dltensor` |
-| `bridge.attach_thread` | `$fn:"attach_thread"(&self) -> Result[ThreadGuard, TranslateError]` | COMPUTE | `O(1)` | per-thread | guard detaches on drop |
+| `bridge.attach_thread` | `$fn:"attach_thread"() -> Result[ThreadGuard, TranslateError]` | COMPUTE | `O(1)` | per-thread | guard detaches on drop |
 | `cache_probe` | `$fn:"cache_probe"(CacheKey k) -> Option[CacheEntry]` | COMPUTE (file stat) | `O(1)` | lock-free read | read-only mapping of artifacts |
 
 ## 18.3 ABI Safety, Failure Modes & Edge Cases

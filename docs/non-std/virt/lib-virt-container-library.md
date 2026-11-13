@@ -21,7 +21,7 @@
 The `$lib::virt::container` non-standard package library (`$installed`) provides an exhaustive Linux/POSIX operating system-level virtualization and containerization framework. It implements kernel namespace isolation (`PID`, `NET`, `MOUNT`, `IPC`, `UTS`, `USER`, `CGROUP`, and `TIME`), atomic filesystem pivoting via `pivot_root`, multi-layered OverlayFS image management with OCI whiteout handling, OCI-runtime-spec-compatible lifecycle (`create` / `start` / `kill` / `delete` / `state`), rootless operation, and virtualized network topology creation (veth/bridge/netns) without requiring full hardware machine emulation.
 
 - **NOTE (execution model)**: Vetra is Hyper-Async. Every operation that waits on the kernel or another process (child exit, namespace teardown, network setup handshakes, image layer extraction, `stop` grace periods, hook processes) is **`ASYNC`** and returns `$handle[Result[T, ContainerError]]`; completion is delivered through `$intr` / `$intr_cycle` (children are watched via `pidfd`, not `waitpid` blocking). Pure computations (flag arithmetic, config validation, path canonicalisation, state-machine guards) are **`COMPUTE`**. The `SYNC-GATE`s reachable from this library are engine/backend-owned only: the **capability trap** raised when a privileged syscall (`unshare`, `mount`, `pivot_root`, `setns`, netlink `RTM_NEWLINK`) is attempted without the matching `$cap_*` token (`R2-F3-08`), and the **constant-time zeroization** of container secret mounts on teardown. The library defines no gate of its own.
-- **NOTE**: receivers keep the dominant `&self` / `&mut self` spelling (`R2-A3-09`); local bindings use `$var: T x <- expr;`; fixed-capacity arrays of the original draft (`[$str; 16]`) are replaced by `$list<string>` with explicit validation limits in `ContainerConfig`.
+- **NOTE**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). local bindings use `$var: T x <- expr;`; fixed-capacity arrays of the original draft (`[$str; 16]`) are replaced by `$list[string]` with explicit validation limits in `ContainerConfig`.
 
 ### OS Namespace Virtualization Scope
 ```text
@@ -66,16 +66,16 @@ $struct: NamespaceMask {
     bool new_cgroup;    # CLONE_NEWCGROUP (0x02000000)
     bool new_time;      # CLONE_NEWTIME   (0x00000080; applies to children, via unshare only)
 
-    $fn:"to_clone_flags"(&self) -> u32 {
+    $fn:"to_clone_flags"() -> u32 {
         $var: u32 flags <- 0u32;
-        if (self.new_pid)    { flags <- flags | 0x20000000u32; }
-        if (self.new_net)    { flags <- flags | 0x40000000u32; }
-        if (self.new_mount)  { flags <- flags | 0x00020000u32; }
-        if (self.new_user)   { flags <- flags | 0x10000000u32; }
-        if (self.new_ipc)    { flags <- flags | 0x08000000u32; }
-        if (self.new_uts)    { flags <- flags | 0x04000000u32; }
-        if (self.new_cgroup) { flags <- flags | 0x02000000u32; }
-        if (self.new_time)   { flags <- flags | 0x00000080u32; }
+        if ($cslf.new_pid)    { flags <- flags | 0x20000000u32; }
+        if ($cslf.new_net)    { flags <- flags | 0x40000000u32; }
+        if ($cslf.new_mount)  { flags <- flags | 0x00020000u32; }
+        if ($cslf.new_user)   { flags <- flags | 0x10000000u32; }
+        if ($cslf.new_ipc)    { flags <- flags | 0x08000000u32; }
+        if ($cslf.new_uts)    { flags <- flags | 0x04000000u32; }
+        if ($cslf.new_cgroup) { flags <- flags | 0x02000000u32; }
+        if ($cslf.new_time)   { flags <- flags | 0x00000080u32; }
         $ret flags;
     }
 }
@@ -146,17 +146,17 @@ $struct: PortMapping {
 # Hooks (OCI): executed by the runtime in the runtime namespace at defined points
 $struct: Hook {
     string path;
-    $list<string> args;
-    $list<string> env;
+    $list[string] args;
+    $list[string] env;
     u32 timeout_s;                 # 0 = no timeout (not recommended)
 }
 
 $struct: Hooks {
-    $list<Hook> create_runtime;    # after namespaces created, before pivot_root
-    $list<Hook> create_container;  # inside the container namespaces, before pivot_root
-    $list<Hook> start_container;   # before the user process is exec'd
-    $list<Hook> poststart;         # after exec, in the runtime namespace
-    $list<Hook> poststop;          # after delete of the container process
+    $list[Hook] create_runtime;    # after namespaces created, before pivot_root
+    $list[Hook] create_container;  # inside the container namespaces, before pivot_root
+    $list[Hook] start_container;   # before the user process is exec'd
+    $list[Hook] poststart;         # after exec, in the runtime namespace
+    $list[Hook] poststop;          # after delete of the container process
 }
 
 # Container execution configuration
@@ -165,23 +165,23 @@ $struct: ContainerConfig {
     string rootfs_path;
     string hostname;
     string entrypoint_cmd;
-    $list<string> entrypoint_args;          # <= 4096 entries, total <= ARG_MAX/2
-    $list<string> environment_vars;         # "KEY=VALUE"
+    $list[string] entrypoint_args;          # <= 4096 entries, total <= ARG_MAX/2
+    $list[string] environment_vars;         # "KEY=VALUE"
     NamespaceMask namespaces;
-    $list<UidMapping> uid_maps;             # <= 340 lines (kernel limit 5 before 4.15, 340 after)
-    $list<UidMapping> gid_maps;
-    $list<MountEntry> mounts;
-    $list<DeviceNode> devices;
-    $list<RlimitSpec> rlimits;
-    $list<Capability> capabilities_keep;    # empty = drop all
+    $list[UidMapping] uid_maps;             # <= 340 lines (kernel limit 5 before 4.15, 340 after)
+    $list[UidMapping] gid_maps;
+    $list[MountEntry] mounts;
+    $list[DeviceNode] devices;
+    $list[RlimitSpec] rlimits;
+    $list[Capability] capabilities_keep;    # empty = drop all
     bool no_new_privs;                      # default true
     bool read_only_rootfs;
-    $list<string> masked_paths;             # default: /proc/kcore, /proc/keys, /proc/timer_list, /proc/sched_debug, /sys/firmware, ...
-    $list<string> readonly_paths;           # default: /proc/bus, /proc/fs, /proc/irq, /proc/sys, /proc/sysrq-trigger
+    $list[string] masked_paths;             # default: /proc/kcore, /proc/keys, /proc/timer_list, /proc/sched_debug, /sys/firmware, ...
+    $list[string] readonly_paths;           # default: /proc/bus, /proc/fs, /proc/irq, /proc/sys, /proc/sysrq-trigger
     Option[string] cgroup_path;             # e.g. "vetra/ctr-7f3a"; limits via lib-virt-cgroup-library.md
     NetworkMode network_mode;
     Option[VethPair] veth;
-    $list<PortMapping> ports;
+    $list[PortMapping] ports;
     Hooks hooks;
     string workdir;                         # inside the container
     u32 uid;                                # uid of the entrypoint inside the container (default 0)
@@ -338,16 +338,16 @@ $class: "NamespaceController" {
         $ret NamespaceController { active_containers: 0u32 };
     }
 
-    $fn:"unshare_namespaces"(&self, NamespaceMask mask) -> bool;                                                          # original: COMPUTE-looking wrapper; real call is unshare_checked
-    $fn:"unshare_checked"(&self, NamespaceMask mask) -> Result[void, ContainerError];                                     # COMPUTE: one unshare(2) syscall, non-blocking; ERR_CONTAINER_UNSHARE_FAILED / CAPABILITY_DENIED
-    $fn:"clone_into"(&self, NamespaceMask mask, string entry_fn_name) -> $handle[Result[u32, ContainerError]];             # ASYNC; clone3(CLONE_PIDFD|CLONE_INTO_CGROUP), returns host pid
-    $fn:"setns"(&self, u32 target_pid, NamespaceMask which) -> Result[void, ContainerError];                              # COMPUTE: setns(2) per namespace via /proc/<pid>/ns/*; ERR_CONTAINER_SETNS_FAILED
-    $fn:"configure_user_mappings"(&self, u32 target_pid, $list<UidMapping> uid_maps, $list<UidMapping> gid_maps) -> Result[void, ContainerError];   # COMPUTE; writes setgroups=deny, gid_map, uid_map (in that order); falls back to the setuid helpers newuidmap/newgidmap when the caller is unprivileged and the ranges come from /etc/subuid
+    $fn:"unshare_namespaces"(NamespaceMask mask) -> bool;                                                          # original: COMPUTE-looking wrapper; real call is unshare_checked
+    $fn:"unshare_checked"(NamespaceMask mask) -> Result[void, ContainerError];                                     # COMPUTE: one unshare(2) syscall, non-blocking; ERR_CONTAINER_UNSHARE_FAILED / CAPABILITY_DENIED
+    $fn:"clone_into"(NamespaceMask mask, string entry_fn_name) -> $handle[Result[u32, ContainerError]];             # ASYNC; clone3(CLONE_PIDFD|CLONE_INTO_CGROUP), returns host pid
+    $fn:"setns"(u32 target_pid, NamespaceMask which) -> Result[void, ContainerError];                              # COMPUTE: setns(2) per namespace via /proc/<pid>/ns/*; ERR_CONTAINER_SETNS_FAILED
+    $fn:"configure_user_mappings"(u32 target_pid, $list[UidMapping] uid_maps, $list[UidMapping] gid_maps) -> Result[void, ContainerError];   # COMPUTE; writes setgroups=deny, gid_map, uid_map (in that order); falls back to the setuid helpers newuidmap/newgidmap when the caller is unprivileged and the ranges come from /etc/subuid
 }
 
 # OverlayFS Multi-Layer Mount Manager
 $class: "OverlayFsMount" {
-    $field: $list<string> lower_dirs;      # topmost lower first; kernel limit: 500 layers, mount-option string <= 1 page
+    $field: $list[string] lower_dirs;      # topmost lower first; kernel limit: 500 layers, mount-option string <= 1 page
     $field: string upper_dir;
     $field: string work_dir;               # must be on the same filesystem as upper_dir, empty
     $field: string merged_dir;
@@ -357,12 +357,12 @@ $class: "OverlayFsMount" {
         $ret OverlayFsMount { lower_dirs: [], upper_dir: upper, work_dir: work, merged_dir: merged, is_mounted: false };
     }
 
-    $fn:"add_lower"(&mut self, string dir) -> void;                                                                        # COMPUTE
-    $fn:"mount_overlay"(&mut self) -> bool;                                                                                # original; see mount_checked
-    $fn:"mount_checked"(&mut self) -> Result[void, ContainerError];                                                        # COMPUTE: mount -t overlay overlay -o lowerdir=...,upperdir=...,workdir=...[,metacopy=on,index=off,userxattr] merged; ERR_CONTAINER_OVERLAY_MOUNT_FAILED
-    $fn:"unmount_overlay"(&mut self) -> bool;                                                                              # original; see unmount_async
-    $fn:"unmount_async"(&mut self) -> $handle[Result[void, ContainerError]];                                               # ASYNC; umount2(MNT_DETACH) then waits for busy references to drain
-    $fn:"apply_layer"(&mut self, ImageLayer layer) -> $handle[Result[u64, ContainerError]];                                # ASYNC; extract the tar into a new lower dir verifying diff_id; honours whiteouts
+    $fn:"add_lower"(string dir) -> void;                                                                        # COMPUTE
+    $fn:"mount_overlay"() -> bool;                                                                                # original; see mount_checked
+    $fn:"mount_checked"() -> Result[void, ContainerError];                                                        # COMPUTE: mount -t overlay overlay -o lowerdir=...,upperdir=...,workdir=...[,metacopy=on,index=off,userxattr] merged; ERR_CONTAINER_OVERLAY_MOUNT_FAILED
+    $fn:"unmount_overlay"() -> bool;                                                                              # original; see unmount_async
+    $fn:"unmount_async"() -> $handle[Result[void, ContainerError]];                                               # ASYNC; umount2(MNT_DETACH) then waits for busy references to drain
+    $fn:"apply_layer"(ImageLayer layer) -> $handle[Result[u64, ContainerError]];                                # ASYNC; extract the tar into a new lower dir verifying diff_id; honours whiteouts
 }
 
 # Container Instance Lifecycle Engine
@@ -377,21 +377,21 @@ $class: "ContainerInstance" {
     }
 
     $static $fn:"validate"(&ContainerConfig cfg) -> Result[void, ContainerError];                                          # COMPUTE; ERR_CONTAINER_INVALID_CONFIG (mapping overlaps, relative paths, > 340 map lines, stop_timeout == 0 ...)
-    $fn:"create"(&mut self) -> $handle[Result[ContainerState, ContainerError]];                                            # ASYNC; steps 1-5 of invariant 1; stops before exec (state `created`)
-    $fn:"start"(&mut self) -> $handle[Result[ContainerState, ContainerError]];                                             # ASYNC; releases the init from the exec fifo, runs poststart hooks
-    $fn:"pivot_rootfs"(&self, string new_root, string put_old) -> bool;                                                    # original; see pivot_checked
-    $fn:"pivot_checked"(&self, string new_root, string put_old) -> Result[void, ContainerError];                           # COMPUTE: sys_pivot_root + umount2(put_old, MNT_DETACH); runs inside the new mount namespace
-    $fn:"spawn"(&mut self) -> bool;                                                                                        # original; equivalent to create + start
-    $fn:"exec"(&self, string cmd, $list<string> args, $list<string> env, bool terminal) -> $handle[Result[i32, ContainerError]];   # ASYNC; setns into the running container's namespaces + cgroup (docker exec); returns exit code
-    $fn:"pause"(&mut self) -> $handle[Result[void, ContainerError]];                                                       # ASYNC; cgroup.freeze = 1, resolves at `frozen 1`
-    $fn:"resume"(&mut self) -> $handle[Result[void, ContainerError]];                                                      # ASYNC
-    $fn:"terminate"(&mut self, u32 signal) -> bool;                                                                        # original; see stop
-    $fn:"stop"(&mut self) -> $handle[Result[i32, ContainerError]];                                                         # ASYNC; config.stop_signal, then SIGKILL after stop_timeout_ms; returns exit code; ERR_CONTAINER_STOP_TIMEOUT only if even SIGKILL did not reap
-    $fn:"kill"(&mut self, i32 signal) -> Result[void, ContainerError];                                                     # COMPUTE: pidfd_send_signal to init; no waiting
-    $fn:"delete"(&mut self, bool force) -> $handle[Result[void, ContainerError]];                                          # ASYNC; teardown: mounts, veth, cgroup, rootfs scratch; poststop hooks
-    $fn:"state"(&self) -> ContainerState;                                                                                  # COMPUTE
-    $fn:"wait"(&self) -> $handle[Result[i32, ContainerError]];                                                             # ASYNC; resolves on pidfd readiness with the exit code
-    $fn:"setup_network"(&mut self) -> $handle[Result[VethPair, ContainerError]];                                           # ASYNC; create veth, move one end to the netns (RTM_NEWLINK + IFLA_NET_NS_PID), assign address, add default route
+    $fn:"create"() -> $handle[Result[ContainerState, ContainerError]];                                            # ASYNC; steps 1-5 of invariant 1; stops before exec (state `created`)
+    $fn:"start"() -> $handle[Result[ContainerState, ContainerError]];                                             # ASYNC; releases the init from the exec fifo, runs poststart hooks
+    $fn:"pivot_rootfs"(string new_root, string put_old) -> bool;                                                    # original; see pivot_checked
+    $fn:"pivot_checked"(string new_root, string put_old) -> Result[void, ContainerError];                           # COMPUTE: sys_pivot_root + umount2(put_old, MNT_DETACH); runs inside the new mount namespace
+    $fn:"spawn"() -> bool;                                                                                        # original; equivalent to create + start
+    $fn:"exec"(string cmd, $list[string] args, $list[string] env, bool terminal) -> $handle[Result[i32, ContainerError]];   # ASYNC; setns into the running container's namespaces + cgroup (docker exec); returns exit code
+    $fn:"pause"() -> $handle[Result[void, ContainerError]];                                                       # ASYNC; cgroup.freeze = 1, resolves at `frozen 1`
+    $fn:"resume"() -> $handle[Result[void, ContainerError]];                                                      # ASYNC
+    $fn:"terminate"(u32 signal) -> bool;                                                                        # original; see stop
+    $fn:"stop"() -> $handle[Result[i32, ContainerError]];                                                         # ASYNC; config.stop_signal, then SIGKILL after stop_timeout_ms; returns exit code; ERR_CONTAINER_STOP_TIMEOUT only if even SIGKILL did not reap
+    $fn:"kill"(i32 signal) -> Result[void, ContainerError];                                                     # COMPUTE: pidfd_send_signal to init; no waiting
+    $fn:"delete"(bool force) -> $handle[Result[void, ContainerError]];                                          # ASYNC; teardown: mounts, veth, cgroup, rootfs scratch; poststop hooks
+    $fn:"state"() -> ContainerState;                                                                                  # COMPUTE
+    $fn:"wait"() -> $handle[Result[i32, ContainerError]];                                                             # ASYNC; resolves on pidfd readiness with the exit code
+    $fn:"setup_network"() -> $handle[Result[VethPair, ContainerError]];                                           # ASYNC; create veth, move one end to the netns (RTM_NEWLINK + IFLA_NET_NS_PID), assign address, add default route
 }
 ```
 

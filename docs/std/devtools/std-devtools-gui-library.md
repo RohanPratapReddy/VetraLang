@@ -4,7 +4,7 @@
 - **NOTE**: Builds complete high-level GUI development, inspection, accessibility, native OS desktop shell, and automated pixel-regression tools on top of [`$std::disp`](../graphics-flow/std-disp-library.md) (`window`, `surface`, `canvas`, `event`, `compositor`) and [`$std::graphics`](../graphics-flow/std-graphics-library.md) (`MSDF` fonts, HDR tone mapping, `spring`/Bezier animation). For Tauri/Electron-class native IPC commands, capability ACLs, SQLCipher local DB, OS Keyring, and signed auto-updaters, see [`$std::backend::desktop`](../backend/std-backend-desktop-library.md). Covers **Retained Widget Tree**, **Immediate-Mode `ImmediateUiFrame`**, **MVU / Fine-Grained Signal UI**, **Constraint/Flex/Grid Box-Model Debugger**, **HiDPI & Color-Managed (`sRGB` / `Display-P3` / `Rec.2020` / `scRGB`) Design Token Studio**, **Font Atlas & Motion Scrubber**, **Native Menus / System Tray / OS Dialogs / Drag-and-Drop / Clipboard / IME / App Bundler (`.app`/DMG, MSIX, AppImage/Flatpak)**, **Live Detachable Widget & State Inspector**, **Overdraw & Frame-Time Overlay HUD**, **Accessibility Tree Bridge & Auditor (`Windows UIA`, `Linux AT-SPI2`, `macOS NSAccessibility`)**, and **Synthetic Input + GPU SSIM Snapshot Testing**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2, execution model)**: UI-thread work is `COMPUTE`: widget-tree mutation, layout, immediate-mode widget calls (`button`, `slider_f32`, ...), hit-testing, `GuiRect` math, colour conversion, tree auditing. Anything that waits for the GPU, the display, the OS shell or a child process is `ASYNC` and returns `$handle[Result[T, GuiError]]`: `RetainedApp::run_frame` (completes at present/vsync), file/message dialogs, clipboard, `NativeShell`/`NativeTray` operations that cross to the OS, `A11yTreeBridge::sync_to_os_tree`, `SnapshotHarness::*` (GPU readback), `AppBundler::package_bundle` (spawns packagers and signers), `ColorAndFontStudio::validate_hidpi_assets` (reads files). The library adds **no `SYNC-GATE`**: frame submission uses the `$std::disp` present path and the `$vmem` page-table commit used by texture upload; both are owned by those libraries. All former `Result[T, string]` signatures are `Result[T, DevtoolsGuiError]`; `Option<T>` spellings are `Option[T]`; pointer-style parameters (`RetainedApp *app`) are references (`&RetainedApp app`); receivers use the dominant `&self`/`&mut self` form (gap `R2-A5-02`).
+- **NOTE (round 2, execution model)**: UI-thread work is `COMPUTE`: widget-tree mutation, layout, immediate-mode widget calls (`button`, `slider_f32`, ...), hit-testing, `GuiRect` math, colour conversion, tree auditing. Anything that waits for the GPU, the display, the OS shell or a child process is `ASYNC` and returns `$handle[Result[T, GuiError]]`: `RetainedApp::run_frame` (completes at present/vsync), file/message dialogs, clipboard, `NativeShell`/`NativeTray` operations that cross to the OS, `A11yTreeBridge::sync_to_os_tree`, `SnapshotHarness::*` (GPU readback), `AppBundler::package_bundle` (spawns packagers and signers), `ColorAndFontStudio::validate_hidpi_assets` (reads files). The library adds **no `SYNC-GATE`**: frame submission uses the `$std::disp` present path and the `$vmem` page-table commit used by texture upload; both are owned by those libraries. All former `Result[T, string]` signatures are `Result[T, DevtoolsGuiError]`; `Option[T]` spellings are `Option[T]`; pointer-style parameters (`RetainedApp *app`) are references (`&RetainedApp app`); methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`).
 
 ## Table of contents
 
@@ -37,7 +37,7 @@ $struct: GuiWidgetNode {
     GuiRect padding;
     bool is_focused;
     bool dirty_paint;
-    $list<GuiWidgetNode> children;
+    $list[GuiWidgetNode] children;
     Option[string] a11y_label;            # accessible name (UIA Name / AT-SPI name / AXTitle)
     Option[A11yRole] a11y_role;           # semantic role; derived from widget_kind when None
     bool interactive;                     # focusable / actionable (drives target-size and focus-ring audits)
@@ -45,12 +45,12 @@ $struct: GuiWidgetNode {
 
 $class: "RetainedApp" {
     $fn:"new"(string title, u32 width_px, u32 height_px) -> RetainedApp;
-    $fn:"root_node"(&self) -> &GuiWidgetNode;                                       # COMPUTE
-    $fn:"invalidate_widget"(&mut self, u64 widget_id) -> $void;                     # COMPUTE: marks dirty (layout and/or paint)
-    $fn:"run_frame"(&mut self) -> $handle[Result[FrameStats, DevtoolsGuiError]];    # ASYNC: input -> update -> layout -> paint -> GPU submit; completes at present
-    $fn:"set_scale_factor"(&mut self, float32 scale) -> $void;                      # COMPUTE: 1.0..4.0 logical->physical
-    $fn:"request_redraw"(&self) -> $void;                                           # COMPUTE: thread-safe, coalesced (wakes the loop)
-    $fn:"find_widget"(&self, u64 widget_id) -> Option[&GuiWidgetNode];              # COMPUTE: O(1) through the id index
+    $fn:"root_node"() -> &GuiWidgetNode;                                       # COMPUTE
+    $fn:"invalidate_widget"(u64 widget_id) -> $void;                     # COMPUTE: marks dirty (layout and/or paint)
+    $fn:"run_frame"() -> $handle[Result[FrameStats, DevtoolsGuiError]];    # ASYNC: input -> update -> layout -> paint -> GPU submit; completes at present
+    $fn:"set_scale_factor"(float32 scale) -> $void;                      # COMPUTE: 1.0..4.0 logical->physical
+    $fn:"request_redraw"() -> $void;                                           # COMPUTE: thread-safe, coalesced (wakes the loop)
+    $fn:"find_widget"(u64 widget_id) -> Option[&GuiWidgetNode];              # COMPUTE: O(1) through the id index
 }
 
 $struct: FrameStats { float32 frame_time_ms; float32 layout_ms; float32 paint_cpu_ms; u32 widgets_laid_out; u32 widgets_painted; u32 dirty_rects; }
@@ -61,24 +61,24 @@ $class: "ImmediateUiFrame" {
     $field: u64 active_id;
     $field: u32 draw_call_count;
 
-    $fn:"push_id"(&mut self, string scope_id) -> $void;
-    $fn:"pop_id"(&mut self) -> $void;
-    $fn:"begin_window"(&mut self, string title, &mut GuiRect bounds) -> bool;
-    $fn:"end_window"(&mut self) -> $void;
-    $fn:"button"(&mut self, string label) -> bool;
-    $fn:"slider_f32"(&mut self, string label, &mut float32 val, float32 min_v, float32 max_v) -> bool;
-    $fn:"plot_sparkline"(&mut self, string label, $list<float32> samples) -> $void;
-    $fn:"checkbox"(&mut self, string label, &mut bool value) -> bool;
-    $fn:"text_input"(&mut self, string label, &mut string value) -> bool;
-    $fn:"combo"(&mut self, string label, &mut u32 selected, $list<string> items) -> bool;
-    $fn:"label"(&mut self, string text) -> $void;
-    $fn:"same_line"(&mut self) -> $void;
-    $fn:"separator"(&mut self) -> $void;
-    $fn:"begin_table"(&mut self, string id, u32 columns) -> bool;
-    $fn:"end_table"(&mut self) -> $void;
-    $fn:"tooltip"(&mut self, string text) -> $void;
-    $fn:"is_item_hovered"(&self) -> bool;
-    $fn:"is_item_active"(&self) -> bool;
+    $fn:"push_id"(string scope_id) -> $void;
+    $fn:"pop_id"() -> $void;
+    $fn:"begin_window"(string title, &mut GuiRect bounds) -> bool;
+    $fn:"end_window"() -> $void;
+    $fn:"button"(string label) -> bool;
+    $fn:"slider_f32"(string label, &mut float32 val, float32 min_v, float32 max_v) -> bool;
+    $fn:"plot_sparkline"(string label, $list[float32] samples) -> $void;
+    $fn:"checkbox"(string label, &mut bool value) -> bool;
+    $fn:"text_input"(string label, &mut string value) -> bool;
+    $fn:"combo"(string label, &mut u32 selected, $list[string] items) -> bool;
+    $fn:"label"(string text) -> $void;
+    $fn:"same_line"() -> $void;
+    $fn:"separator"() -> $void;
+    $fn:"begin_table"(string id, u32 columns) -> bool;
+    $fn:"end_table"() -> $void;
+    $fn:"tooltip"(string text) -> $void;
+    $fn:"is_item_hovered"() -> bool;
+    $fn:"is_item_active"() -> bool;
 }
 ```
 
@@ -90,21 +90,21 @@ $class: "ImmediateUiFrame" {
 ```vetra
 $trait: UiProgram[M] {
     $fn:"init"() -> (Self, Cmd[M]);
-    $fn:"update"(&mut self, M msg) -> Cmd[M];            # pure state transition; side effects are returned as `Cmd`, never performed inline
-    $fn:"view"(&self) -> View[M];                                # pure function of state; diffed against the previous tree
-    $fn:"subscriptions"(&self) -> $list<Sub[M]>;                 # timers, window events, async streams, keyboard shortcuts
+    $fn:"update"(M msg) -> Cmd[M];            # pure state transition; side effects are returned as `Cmd`, never performed inline
+    $fn:"view"() -> View[M];                                # pure function of state; diffed against the previous tree
+    $fn:"subscriptions"() -> $list[Sub[M]];                 # timers, window events, async streams, keyboard shortcuts
 }
 
 $class: "Cmd"[M] {
     $fn:"none"() -> Cmd[M];
     $fn:"perform"($handle[M] task) -> Cmd[M];                            # run an async task, deliver its result as a message (iced `Task::perform`, Elm `Cmd`)
-    $fn:"batch"($list<Cmd[M]> cmds) -> Cmd[M];
+    $fn:"batch"($list[Cmd[M]] cmds) -> Cmd[M];
 }
 
 $class: "Signal"[T] {                                                    # fine-grained reactive cell (Solid/Leptos/Slint property)
     $fn:"new"(T initial) -> Signal[T];
-    $fn:"get"(&self) -> T;                                               # COMPUTE: tracks the current effect/derived value
-    $fn:"set"(&self, T v) -> $void;                                      # COMPUTE: marks dependents dirty; propagation is glitch-free (topological order)
+    $fn:"get"() -> T;                                               # COMPUTE: tracks the current effect/derived value
+    $fn:"set"(T v) -> $void;                                      # COMPUTE: marks dependents dirty; propagation is glitch-free (topological order)
     $fn:"derived"($fn() -> T f) -> Signal[T];                            # memoised computed value
     $fn:"effect"($fn() -> $void f) -> EffectHandle;                      # re-runs when any read signal changes
 }
@@ -125,26 +125,26 @@ $struct: SpringCurveParams {
     float64 stiffness_k;
     float64 damping_c; # Critical damping when c = 2 * sqrt(m * k)
 
-    $fn:"sample_displacement"(&self, float64 t_sec) -> float64;
-    $fn:"damping_ratio_zeta"(&self) -> float64;
-    $fn:"settle_time"(&self, float64 epsilon) -> float64;                 # time until |x| <= epsilon * x0 (underdamped: ln(1/epsilon) / (zeta * omega_n))
-    $fn:"is_overdamped"(&self) -> bool;                                   # zeta > 1
+    $fn:"sample_displacement"(float64 t_sec) -> float64;
+    $fn:"damping_ratio_zeta"() -> float64;
+    $fn:"settle_time"(float64 epsilon) -> float64;                 # time until |x| <= epsilon * x0 (underdamped: ln(1/epsilon) / (zeta * omega_n))
+    $fn:"is_overdamped"() -> bool;                                   # zeta > 1
 }
 
 $class: "BoxLayoutDebugger" {
     $fn:"capture_layout_tree"(&GuiWidgetNode root) -> string; # Emits annotated JSON + bounds overlay pass
-    $fn:"find_clipped_or_overlapping"(&GuiWidgetNode root) -> $list<Diagnostic>;
+    $fn:"find_clipped_or_overlapping"(&GuiWidgetNode root) -> $list[Diagnostic];
     $fn:"explain_constraints"(&GuiWidgetNode root, u64 widget_id) -> string;     # which parent constraints/flex factors produced this size (Flutter inspector "constraints" tab)
-    $fn:"find_unbounded_axes"(&GuiWidgetNode root) -> $list<Diagnostic>;         # infinite-extent child inside a scroll/flex parent (Flutter "unbounded height" class of bug)
+    $fn:"find_unbounded_axes"(&GuiWidgetNode root) -> $list[Diagnostic];         # infinite-extent child inside a scroll/flex parent (Flutter "unbounded height" class of bug)
 }
 
 $class: "ColorAndFontStudio" {
-    $fn:"validate_hidpi_assets"(string asset_dir, $list<float32> required_scales) -> $handle[Result[$list<Diagnostic>, DevtoolsGuiError]]; # e.g., [1.0, 1.5, 2.0, 3.0]; ASYNC (reads files)
+    $fn:"validate_hidpi_assets"(string asset_dir, $list[float32] required_scales) -> $handle[Result[$list[Diagnostic], DevtoolsGuiError]]; # e.g., [1.0, 1.5, 2.0, 3.0]; ASYNC (reads files)
     $fn:"convert_color_gamut"(float32 r, float32 g, float32 b, ColorGamut src, ColorGamut dst) -> (float32, float32, float32);
     $fn:"inspect_msdf_font_atlas"(string ttf_or_otf_path, u32 px_range) -> $handle[Result[string, DevtoolsGuiError]];
     $fn:"contrast_ratio"(u32 fg_rgba, u32 bg_rgba) -> float64;                   # WCAG 2.x relative-luminance ratio; alpha composited over bg
     $fn:"apca_lightness_contrast"(u32 fg_rgba, u32 bg_rgba) -> float64;           # APCA Lc (informative, WCAG 3 draft)
-    $fn:"audit_tokens"(&DesignTokens tokens, &ContrastPolicy policy) -> $list<Diagnostic>;   # every text/background token pair against the policy
+    $fn:"audit_tokens"(&DesignTokens tokens, &ContrastPolicy policy) -> $list[Diagnostic];   # every text/background token pair against the policy
 }
 
 $struct: ContrastPolicy { float64 normal_text_min <- 4.5; float64 large_text_min <- 3.0; float64 non_text_min <- 3.0; }       # WCAG 2.2 AA (1.4.3, 1.4.11)
@@ -168,14 +168,14 @@ $struct: ContrastPolicy { float64 normal_text_min <- 4.5; float64 large_text_min
 
 ```vetra
 $struct: DesignTokens {
-    $map<string, u32> colors_rgba;                    # semantic names: "text.primary", "surface.raised", "accent"
-    $map<string, float32> spacing;                    # 4-pt grid: "space.1" = 4
-    $map<string, FontSpec> typography;
-    $map<string, float32> radii;
-    $map<string, MotionSpec> motion;                  # duration/easing/spring per semantic action
+    $map[string, u32] colors_rgba;                    # semantic names: "text.primary", "surface.raised", "accent"
+    $map[string, float32] spacing;                    # 4-pt grid: "space.1" = 4
+    $map[string, FontSpec] typography;
+    $map[string, float32] radii;
+    $map[string, MotionSpec] motion;                  # duration/easing/spring per semantic action
 }
 
-$struct: FontSpec { string family; float32 size_pt; u16 weight; float32 line_height; float32 letter_spacing_em; $list<string> fallbacks; $list<(string, i32)> features; }   # OpenType features: ("liga",1) ("tnum",1)
+$struct: FontSpec { string family; float32 size_pt; u16 weight; float32 line_height; float32 letter_spacing_em; $list[string] fallbacks; $list[(string, i32)] features; }   # OpenType features: ("liga",1) ("tnum",1)
 $struct: MotionSpec { u32 duration_ms; Easing easing; Option[SpringCurveParams] spring; bool respect_reduced_motion <- true; }
 $enum: Easing { Linear, EaseIn, EaseOut, EaseInOut, CubicBezier(float32, float32, float32, float32), Spring }
 ```
@@ -189,22 +189,22 @@ $enum: Easing { Linear, EaseIn, EaseOut, EaseInOut, CubicBezier(float32, float32
 # 3. NATIVE DESKTOP SHELL & PACKAGING (`gui::shell`)
 
 ```vetra
-$struct: FileDialogFilter { string label; $list<string> extensions; }
+$struct: FileDialogFilter { string label; $list[string] extensions; }
 
 $class: "NativeShell" {
-    $fn:"set_menubar"($list<string> top_menu_json) -> $handle[Result[$void, DevtoolsGuiError]];
-    $fn:"show_open_file_dialog"(string title, $list<FileDialogFilter> filters, bool allow_multi) -> $handle[Result[Option[$list<string>], DevtoolsGuiError]];   # None = cancelled
-    $fn:"show_save_file_dialog"(string title, $list<FileDialogFilter> filters, Option[string] default_name) -> $handle[Result[Option[string], DevtoolsGuiError]];
-    $fn:"show_message"(string title, string body, MessageLevel level, $list<string> buttons) -> $handle[Result[u32, DevtoolsGuiError]];
+    $fn:"set_menubar"($list[string] top_menu_json) -> $handle[Result[$void, DevtoolsGuiError]];
+    $fn:"show_open_file_dialog"(string title, $list[FileDialogFilter] filters, bool allow_multi) -> $handle[Result[Option[$list[string]], DevtoolsGuiError]];   # None = cancelled
+    $fn:"show_save_file_dialog"(string title, $list[FileDialogFilter] filters, Option[string] default_name) -> $handle[Result[Option[string], DevtoolsGuiError]];
+    $fn:"show_message"(string title, string body, MessageLevel level, $list[string] buttons) -> $handle[Result[u32, DevtoolsGuiError]];
     $fn:"clipboard_read_text"() -> $handle[Result[string, DevtoolsGuiError]];
     $fn:"clipboard_write_text"(string text) -> $handle[Result[$void, DevtoolsGuiError]];
-    $fn:"clipboard_read_formats"() -> $handle[Result[$list<ClipboardFormat>, DevtoolsGuiError]];    # text/plain, text/html, image/png, text/uri-list, application/x-vetra-*
+    $fn:"clipboard_read_formats"() -> $handle[Result[$list[ClipboardFormat], DevtoolsGuiError]];    # text/plain, text/html, image/png, text/uri-list, application/x-vetra-*
     $fn:"register_global_hotkey"(string chord, $fn() -> $void on_trigger) -> $handle[Result[u64, DevtoolsGuiError]];
     $fn:"attach_ime_cursor_rect"(u64 window_id, GuiRect caret_rect) -> $void;
     $fn:"set_window_icon"(u64 window_id, &$buf[u8] png) -> $handle[Result[$void, DevtoolsGuiError]];
     $fn:"request_attention"(u64 window_id, bool critical) -> $void;                  # taskbar flash / dock bounce / urgency hint
     $fn:"set_cursor"(CursorIcon icon) -> $void;
-    $fn:"monitors"() -> $list<MonitorInfo>;                                          # COMPUTE: cached; hot-plug events arrive as input events
+    $fn:"monitors"() -> $list[MonitorInfo];                                          # COMPUTE: cached; hot-plug events arrive as input events
 }
 
 $struct: MonitorInfo { u32 id; GuiRect bounds; float32 scale_factor; u32 refresh_millihz; bool primary; ColorGamut gamut; bool hdr; }
@@ -214,9 +214,9 @@ $enum: CursorIcon { Default, Pointer, Text, Crosshair, ResizeNs, ResizeEw, Resiz
 
 $class: "NativeTray" {
     $fn:"create"(string tooltip, string icon_png_path) -> $handle[Result[NativeTray, DevtoolsGuiError]];
-    $fn:"set_context_menu"(&mut self, $list<string> item_labels) -> $void;
-    $fn:"set_icon"(&mut self, string icon_png_path) -> $void;
-    $fn:"on_activate"(&mut self, $fn(TrayEvent) -> $void handler) -> $void;
+    $fn:"set_context_menu"($list[string] item_labels) -> $void;
+    $fn:"set_icon"(string icon_png_path) -> $void;
+    $fn:"on_activate"($fn(TrayEvent) -> $void handler) -> $void;
 }
 
 $enum: TrayEvent { LeftClick, RightClick, DoubleClick, MenuItem(u32) }
@@ -233,8 +233,8 @@ $struct: BundleSigning {
 $class: "AppBundler" {
     $fn:"package_bundle"(DesktopBundleTarget target, string binary_path, string manifest_toml, string out_dir) -> $handle[Result[string, DevtoolsGuiError]];   # ASYNC: returns the artefact path
     $fn:"package_signed"(DesktopBundleTarget target, string binary_path, string manifest_toml, string out_dir, BundleSigning signing) -> $handle[Result[string, DevtoolsGuiError]];
-    $fn:"validate_manifest"(string manifest_toml, DesktopBundleTarget target) -> $list<Diagnostic>;     # COMPUTE: required keys per target (bundle id, version, icons, entitlements, capabilities)
-    $fn:"audit_bundle"(string artefact_path) -> $handle[Result[$list<Diagnostic>, DevtoolsGuiError]];  # ASYNC: unsigned binaries, missing hardened runtime, world-writable files, bundled debug symbols, undeclared libraries
+    $fn:"validate_manifest"(string manifest_toml, DesktopBundleTarget target) -> $list[Diagnostic];     # COMPUTE: required keys per target (bundle id, version, icons, entitlements, capabilities)
+    $fn:"audit_bundle"(string artefact_path) -> $handle[Result[$list[Diagnostic], DevtoolsGuiError]];  # ASYNC: unsigned binaries, missing hardened runtime, world-writable files, bundled debug symbols, undeclared libraries
 }
 ```
 
@@ -257,8 +257,8 @@ $enum: InputEvent {
     Touch(u64, TouchPhase, float32, float32, float32),                   # id, phase, x, y, force
     Gesture(GestureKind, float32, float32),                              # kind, value_a, value_b
     FocusChanged(bool),
-    DropHover($list<string>, float32, float32),                          # mime_types, x, y
-    Drop($list<DropItem>, float32, float32),                             # items, x, y
+    DropHover($list[string], float32, float32),                          # mime_types, x, y
+    Drop($list[DropItem], float32, float32),                             # items, x, y
     ScaleChanged(float32),
     ThemeChanged(bool)                                        # true = dark
 }
@@ -269,10 +269,10 @@ $enum: GestureKind { Pinch, Rotate, PanScroll, SmartMagnify, LongPress, Swipe }
 $struct: DropItem { string mime_type; Option[string] path; Option[$buf[u8]] bytes; }
 
 $class: "FocusManager" {
-    $fn:"focus"(&mut self, u64 widget_id) -> bool;                                   # COMPUTE
-    $fn:"focus_next"(&mut self, bool reverse) -> Option[u64];                        # Tab order: explicit `tab_index` then document order; skips non-interactive and disabled; wraps within the modal scope
-    $fn:"push_focus_scope"(&mut self, u64 container_id) -> $void;                    # modal dialogs trap focus; `pop_focus_scope` restores the previous owner
-    $fn:"focused"(&self) -> Option[u64];
+    $fn:"focus"(u64 widget_id) -> bool;                                   # COMPUTE
+    $fn:"focus_next"(bool reverse) -> Option[u64];                        # Tab order: explicit `tab_index` then document order; skips non-interactive and disabled; wraps within the modal scope
+    $fn:"push_focus_scope"(u64 container_id) -> $void;                    # modal dialogs trap focus; `pop_focus_scope` restores the previous owner
+    $fn:"focused"() -> Option[u64];
 }
 ```
 
@@ -304,16 +304,16 @@ $struct: OverlayHudMetrics {
 
 $class: "WidgetInspector" {
     $fn:"open_detachable_window"(&RetainedApp target_app) -> $handle[Result[WidgetInspector, DevtoolsGuiError]];
-    $fn:"pick_widget_at_cursor"(&self, float32 x, float32 y) -> Option[GuiWidgetNode];
-    $fn:"live_edit_property"(&mut self, u64 widget_id, string prop_name, string new_val) -> Result[$void, DevtoolsGuiError];
-    $fn:"toggle_overdraw_heatmap"(&mut self, bool enabled) -> $void;
-    $fn:"read_hud_metrics"(&self) -> OverlayHudMetrics;
-    $fn:"toggle_repaint_rainbow"(&mut self, bool enabled) -> $void;                  # tint each repainted layer with a cycling colour (Flutter "repaint rainbow")
-    $fn:"toggle_layout_bounds"(&mut self, bool enabled) -> $void;                    # draw padding/margin/baseline overlays
-    $fn:"toggle_slow_animations"(&mut self, float32 factor) -> $void;                # time dilation 1x..10x for motion review
-    $fn:"dump_widget_tree"(&self, DumpFormat fmt) -> string;                         # Json | Text (Flutter `debugDumpApp`)
-    $fn:"record_frames"(&mut self, u32 n) -> $handle[Result[$list<FrameStats>, DevtoolsGuiError]];   # ASYNC: captures n frames of timing
-    $fn:"subscribe_events"(&mut self, $fn(InspectorEvent) -> $void h) -> u64;        # widget created/removed/rebuilt, property changed
+    $fn:"pick_widget_at_cursor"(float32 x, float32 y) -> Option[GuiWidgetNode];
+    $fn:"live_edit_property"(u64 widget_id, string prop_name, string new_val) -> Result[$void, DevtoolsGuiError];
+    $fn:"toggle_overdraw_heatmap"(bool enabled) -> $void;
+    $fn:"read_hud_metrics"() -> OverlayHudMetrics;
+    $fn:"toggle_repaint_rainbow"(bool enabled) -> $void;                  # tint each repainted layer with a cycling colour (Flutter "repaint rainbow")
+    $fn:"toggle_layout_bounds"(bool enabled) -> $void;                    # draw padding/margin/baseline overlays
+    $fn:"toggle_slow_animations"(float32 factor) -> $void;                # time dilation 1x..10x for motion review
+    $fn:"dump_widget_tree"(DumpFormat fmt) -> string;                         # Json | Text (Flutter `debugDumpApp`)
+    $fn:"record_frames"(u32 n) -> $handle[Result[$list[FrameStats], DevtoolsGuiError]];   # ASYNC: captures n frames of timing
+    $fn:"subscribe_events"($fn(InspectorEvent) -> $void h) -> u64;        # widget created/removed/rebuilt, property changed
 }
 
 $enum: DumpFormat { Json, Text }
@@ -339,7 +339,7 @@ $struct: A11yIssue {
 
 $class: "A11yTreeBridge" {
     $fn:"sync_to_os_tree"(&GuiWidgetNode root) -> $handle[Result[$void, DevtoolsGuiError]];
-    $fn:"audit_tree"(&GuiWidgetNode root) -> $list<A11yIssue>;                        # COMPUTE
+    $fn:"audit_tree"(&GuiWidgetNode root) -> $list[A11yIssue];                        # COMPUTE
     $fn:"announce"(string message, AnnouncePriority prio) -> $void;                   # live-region notification (UIA `RaiseNotificationEvent`, AT-SPI `announcement`, NSAccessibility `AnnouncementRequested`)
     $fn:"set_focus_follows"(bool on) -> $void;
 }
@@ -404,14 +404,14 @@ $struct: SnapshotOptions {
     float64 min_ssim <- 0.995;              # default threshold (previously hard-coded in the FSM guards)
     u32 max_diff_pixels <- 0;               # absolute allowance in addition to SSIM
     Option[GuiRect] region;                 # compare only a sub-rectangle
-    $list<GuiRect> ignore_regions;          # clocks, carets, animated content
+    $list[GuiRect] ignore_regions;          # clocks, carets, animated content
     bool update_baseline <- false;          # `VETRA_UPDATE_SNAPSHOTS=1` also enables
     bool freeze_time <- true;               # fixed `now()`, caret blink off, animations stepped by a fake clock
     string font_dir;                        # bundled fonts only: no system font fallback in CI
 }
 
 $class: "SnapshotHarness" {
-    $fn:"replay_pointer_and_keys"(&RetainedApp app, $list<string> event_script) -> $handle[Result[$void, DevtoolsGuiError]];
+    $fn:"replay_pointer_and_keys"(&RetainedApp app, $list[string] event_script) -> $handle[Result[$void, DevtoolsGuiError]];
     $fn:"assert_gui_snapshot"(&RetainedApp app, string baseline_png, float32 scale_factor, float64 min_ssim) -> $handle[Result[$void, DevtoolsGuiError]];
     $fn:"assert_gui_snapshot_with"(&RetainedApp app, string baseline_png, SnapshotOptions opts) -> $handle[Result[$void, DevtoolsGuiError]];
     $fn:"ssim"(&$buf[u8] a_rgba, &$buf[u8] b_rgba, u32 w, u32 h) -> float64;           # COMPUTE: Wang et al. SSIM, 11x11 Gaussian window (sigma 1.5), K1=0.01, K2=0.03, on luma
@@ -555,9 +555,9 @@ $test: "a11y_audit_flags_unlabelled_small_button" {
             widget_id: 2u64, widget_kind: "Button", debug_label: None,
             computed_bounds: GuiRect { x: 8.0f32, y: 8.0f32, width: 16.0f32, height: 16.0f32 }, padding: GuiRect { x: 0.0f32, y: 0.0f32, width: 0.0f32, height: 0.0f32 },
             is_focused: false, dirty_paint: false, a11y_label: None, a11y_role: Some(A11yRole::Button), interactive: true, children: [] }] };
-    $var: $list<A11yIssue> issues <- A11yTreeBridge::audit_tree(&root);
-    assert(issues.iter().any(($fn(&A11yIssue i) -> bool { $ret i.rule_id == "MISSING_LABEL" && i.widget_id == 2u64; })));
-    assert(issues.iter().any(($fn(&A11yIssue i) -> bool { $ret i.rule_id == "TARGET_TOO_SMALL"; })));
+    $var: $list[A11yIssue] issues <- A11yTreeBridge::audit_tree(&root);
+    assert(issues.iter().any($lambda(&A11yIssue i): i.rule_id == "MISSING_LABEL" && i.widget_id == 2u64));
+    assert(issues.iter().any($lambda(&A11yIssue i): i.rule_id == "TARGET_TOO_SMALL"));
 }
 
 $test: "gamut_roundtrip_srgb_p3" {
@@ -594,7 +594,7 @@ at $env:$path::$default <- "std.devtools.gui" get {
     "ImmediateUiFrame", "GuiRect", "A11yTreeBridge", "RetainedApp"
 }
 
-$fn:"draw_perf_overlay"(&mut ImmediateUiFrame ui, $list<float32> frame_times) -> $void {
+$fn:"draw_perf_overlay"(&mut ImmediateUiFrame ui, $list[float32] frame_times) -> $void {
     $var: GuiRect rect <- GuiRect(x: 16.0f32, y: 16.0f32, width: 280.0f32, height: 140.0f32);
     $if (ui.begin_window("Frame Telemetry", &mut rect)) {
         ui.plot_sparkline("Frame ms", frame_times);
@@ -629,19 +629,19 @@ $enum: CounterMsg { Inc, Dec, LoadSaved, Loaded(i64) }
 
 $impl: UiProgram[CounterMsg] for Counter {
     $fn:"init"() -> (Counter, Cmd[CounterMsg]) { $ret (Counter { value: 0i64, loading: false }, Cmd::perform(load_saved_async().map(CounterMsg::Loaded))); }
-    $fn:"update"(&mut self, CounterMsg msg) -> Cmd[CounterMsg] {
+    $fn:"update"(CounterMsg msg) -> Cmd[CounterMsg] {
         $match (msg) {
-            CounterMsg::Inc       => { self.value += 1i64; },
-            CounterMsg::Dec       => { self.value -= 1i64; },
-            CounterMsg::LoadSaved => { self.loading = true; $ret Cmd::perform(load_saved_async().map(CounterMsg::Loaded)); },
-            CounterMsg::Loaded(v) => { self.value = v; self.loading = false; }
+            CounterMsg::Inc       => { $cslf.value += 1i64; },
+            CounterMsg::Dec       => { $cslf.value -= 1i64; },
+            CounterMsg::LoadSaved => { $cslf.loading = true; $ret Cmd::perform(load_saved_async().map(CounterMsg::Loaded)); },
+            CounterMsg::Loaded(v) => { $cslf.value = v; $cslf.loading = false; }
         }
         $ret Cmd::none();
     }
-    $fn:"view"(&self) -> View[CounterMsg] {
-        $ret column([button("-", CounterMsg::Dec), text(format("{}", self.value)), button("+", CounterMsg::Inc)]);
+    $fn:"view"() -> View[CounterMsg] {
+        $ret column([button("-", CounterMsg::Dec), text(format("{}", $cslf.value)), button("+", CounterMsg::Inc)]);
     }
-    $fn:"subscriptions"(&self) -> $list<Sub[CounterMsg]> { $ret []; }
+    $fn:"subscriptions"() -> $list[Sub[CounterMsg]] { $ret []; }
 }
 ```
 

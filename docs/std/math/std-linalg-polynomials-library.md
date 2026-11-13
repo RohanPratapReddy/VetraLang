@@ -78,24 +78,24 @@ $struct: Poly[T <- float64] {
 
     $mtd: "from_coeffs"(&$arr[T] c, PolyBasis basis <- PolyBasis::PowerMonomial) -> Poly[T];
     $mtd: "from_roots"(&$arr[cmplx-float64] roots, T leading_scale <- 1.0) -> Poly[cmplx-float64];
-    $mtd: "degree"($self_ref) -> i64;
-    $mtd: "convert_basis"($self_ref, PolyBasis target) -> Poly[T];
-    $mtd: "to_desc"($self_ref) -> $arr[T];               # descending order for $std::advmath::roots
+    $mtd: "degree"() -> i64;
+    $mtd: "convert_basis"(PolyBasis target) -> Poly[T];
+    $mtd: "to_desc"() -> $arr[T];               # descending order for $std::advmath::roots
     $mtd: "from_desc"(&$arr[T] c_desc) -> Poly[T];
-    $fn:"eval"($self_ref, T x) -> T;       # Horner / Clenshaw recurrence
-    $fn:"eval_many"($self_ref, &$arr[T] xs) -> $arr[T];   # vectorised, SIMD lanes across xs
-    $fn:"polyval_matrix"($self_ref, &Mat[float64] A) -> Mat[float64];
-    $fn:"add"($self_ref, &Poly[T] rhs) -> Poly[T];
-    $fn:"sub"($self_ref, &Poly[T] rhs) -> Poly[T];
-    $fn:"mul"($self_ref, &Poly[T] rhs) -> Poly[T]; # Auto-dispatches Karatsuba or FFT/NTT
-    $fn:"divmod"($self_ref, &Poly[T] divisor) -> Result[(Poly[T] quotient, Poly[T] remainder), PolyAlgebraError];
-    $fn:"compose"($self_ref, &Poly[T] inner_q) -> Poly[T];
-    $fn:"deriv"($self_ref, u32 order <- 1) -> Poly[T];
-    $fn:"integ"($self_ref, u32 order <- 1, T const_c <- 0.0) -> Poly[T];
-    $fn:"roots"($self_ref) -> Result[$arr[cmplx-float64], PolyAlgebraError]; # Aberth-Ehrlich / Companion
-    $fn:"taylor_shift"($self_ref, T a) -> Poly[T];        # p(x + a) in the monomial basis, O(d^2) (or O(d log d) via FFT for exact types)
-    $fn:"reverse"($self_ref) -> Poly[T];                  # x^d p(1/x)
-    $fn:"root_bound_cauchy"($self_ref) -> float64;        # 1 + max|c_i/c_d|; Fujiwara bound via root_bound_fujiwara
+    $fn:"eval"(T x) -> T;       # Horner / Clenshaw recurrence
+    $fn:"eval_many"(&$arr[T] xs) -> $arr[T];   # vectorised, SIMD lanes across xs
+    $fn:"polyval_matrix"(&Mat[float64] A) -> Mat[float64];
+    $fn:"add"(&Poly[T] rhs) -> Poly[T];
+    $fn:"sub"(&Poly[T] rhs) -> Poly[T];
+    $fn:"mul"(&Poly[T] rhs) -> Poly[T]; # Auto-dispatches Karatsuba or FFT/NTT
+    $fn:"divmod"(&Poly[T] divisor) -> Result[(Poly[T] quotient, Poly[T] remainder), PolyAlgebraError];
+    $fn:"compose"(&Poly[T] inner_q) -> Poly[T];
+    $fn:"deriv"(u32 order <- 1) -> Poly[T];
+    $fn:"integ"(u32 order <- 1, T const_c <- 0.0) -> Poly[T];
+    $fn:"roots"() -> Result[$arr[cmplx-float64], PolyAlgebraError]; # Aberth-Ehrlich / Companion
+    $fn:"taylor_shift"(T a) -> Poly[T];        # p(x + a) in the monomial basis, O(d^2) (or O(d log d) via FFT for exact types)
+    $fn:"reverse"() -> Poly[T];                  # x^d p(1/x)
+    $fn:"root_bound_cauchy"() -> float64;        # 1 + max|c_i/c_d|; Fujiwara bound via root_bound_fujiwara
 }
 
 $struct: PartialFractionTerm {
@@ -159,26 +159,26 @@ $enum: PolyDomainError : uint16 {
 
 $trait: ABCPolyBase[T] {
     $fn:"basis_name"() -> str;
-    $fn:"domain"(&self) -> (float64, float64);
-    $fn:"window"(&self) -> (float64, float64);
-    $fn:"symbol"(&self) -> str;
-    $fn:"mapparms"(&self) -> (float64 offset, float64 scale);
-    $fn:"has_samecoef"(&self, &Self other) -> bool;
-    $fn:"has_samedomain"(&self, &Self other) -> bool;
-    $fn:"has_sametype"(&self, &Any other) -> bool;
-    $fn:"has_samewindow"(&self, &Self other) -> bool;
-    $fn:"degree"(&self) -> usize;
-    $fn:"trim"(&self, float64 tol <- 0.0) -> Self;
-    $fn:"truncate"(&self, usize size) -> Self;
-    $fn:"cutdeg"(&self, usize deg) -> Self;
-    $fn:"deriv"(&self, usize m <- 1) -> Self;
-    $fn:"integ"(&self, usize m <- 1, &$arr[T] k <- [], Option[T] lbnd <- None) -> Self;
-    $fn:"roots"(&self) -> $arr[cmplx-float64];
-    $fn:"linspace"(&self, usize n <- 100, Option[(float64, float64)] domain <- None) -> ($arr[float64] x, $arr[T] y);
-    $fn:"convert"[Target](&self, Option[(float64, float64)] domain <- None, Option[(float64, float64)] window <- None) -> Target;
-    $fn:"copy"(&self) -> Self;
-    $fn:"call"(&self, T x) -> T;                    # numpy __call__: evaluates after mapping x from domain to window
-    $fn:"add"(&self, &Self rhs) -> Result[Self, PolyDomainError];   # + (also sub, mul, divmod/floordiv/mod, pow)
+    $fn:"domain"() -> (float64, float64);
+    $fn:"window"() -> (float64, float64);
+    $fn:"symbol"() -> str;
+    $fn:"mapparms"() -> (float64 offset, float64 scale);
+    $fn:"has_samecoef"(&Self other) -> bool;
+    $fn:"has_samedomain"(&Self other) -> bool;
+    $fn:"has_sametype"(&Any other) -> bool;
+    $fn:"has_samewindow"(&Self other) -> bool;
+    $fn:"degree"() -> usize;
+    $fn:"trim"(float64 tol <- 0.0) -> Self;
+    $fn:"truncate"(usize size) -> Self;
+    $fn:"cutdeg"(usize deg) -> Self;
+    $fn:"deriv"(usize m <- 1) -> Self;
+    $fn:"integ"(usize m <- 1, &$arr[T] k <- [], Option[T] lbnd <- None) -> Self;
+    $fn:"roots"() -> $arr[cmplx-float64];
+    $fn:"linspace"(usize n <- 100, Option[(float64, float64)] domain <- None) -> ($arr[float64] x, $arr[T] y);
+    $fn:"convert"[Target](Option[(float64, float64)] domain <- None, Option[(float64, float64)] window <- None) -> Target;
+    $fn:"copy"() -> Self;
+    $fn:"call"(T x) -> T;                    # numpy __call__: evaluates after mapping x from domain to window
+    $fn:"add"(&Self rhs) -> Result[Self, PolyDomainError];   # + (also sub, mul, divmod/floordiv/mod, pow)
 }
 ```
 
@@ -209,8 +209,8 @@ $cls: ($name <- "Polynomial[T]"; $impl <- "ABCPolyBase[T]") {
 $cls: ($name <- "Poly1d") {
     $attr: coeffs: $arr[float64]; $attr: order: usize; $attr: variable: str; $attr: r: $arr[cmplx-float64];
     $mtd: "new"(&$arr[float64] c_or_r, bool r <- false, str variable <- "x") -> Poly1d;
-    $mtd: "deriv"($self_ref, usize m <- 1) -> Poly1d;
-    $mtd: "integ"($self_ref, usize m <- 1, float64 k <- 0.0) -> Poly1d;
+    $mtd: "deriv"(usize m <- 1) -> Poly1d;
+    $mtd: "integ"(usize m <- 1, float64 k <- 0.0) -> Poly1d;
 }
 ```
 
@@ -256,20 +256,20 @@ $struct: PolyRational[T <- float64] {
     Poly[T] numerator;
     Poly[T] denominator;
 
-    $mtd: "simplify_canonical"($self_ref) -> Result[PolyRational[T], PolyAlgebraError];
-    $fn:"eval"($self_ref, T x) -> T;
-    $fn:"add"($self_ref, &PolyRational[T] rhs) -> PolyRational[T];
-    $fn:"mul"($self_ref, &PolyRational[T] rhs) -> PolyRational[T];
-    $fn:"deriv"($self_ref) -> PolyRational[T];
+    $mtd: "simplify_canonical"() -> Result[PolyRational[T], PolyAlgebraError];
+    $fn:"eval"(T x) -> T;
+    $fn:"add"(&PolyRational[T] rhs) -> PolyRational[T];
+    $fn:"mul"(&PolyRational[T] rhs) -> PolyRational[T];
+    $fn:"deriv"() -> PolyRational[T];
 }
 
 $struct: FiniteFieldPoly {
     u64 prime_modulus_p;
     $arr[u64] coeffs_mod_p;
 
-    $mtd: "mul_ntt"($self_ref, &FiniteFieldPoly rhs) -> FiniteFieldPoly;
-    $mtd: "gcd_monic"($self_ref, &FiniteFieldPoly rhs) -> FiniteFieldPoly;
-    $mtd: "is_irreducible_rabin"($self_ref) -> bool;
+    $mtd: "mul_ntt"(&FiniteFieldPoly rhs) -> FiniteFieldPoly;
+    $mtd: "gcd_monic"(&FiniteFieldPoly rhs) -> FiniteFieldPoly;
+    $mtd: "is_irreducible_rabin"() -> bool;
 }
 
 $struct: SturmReport { u32 root_count; bool reliable; u32 sequence_len; }
@@ -388,7 +388,8 @@ $fn: "integrate_with_leggauss"(Fn[float64(float64)] f, float64 a, float64 b, u32
 
 $fn: "chebyshev_interpolant_abs"() -> Chebyshev[float64] {
     # Interpolate |x| at 128 Chebyshev points; max error ~ O(1/n) because |x| is not smooth at 0
-    $ret chebinterpolate(|x| abs(x), 127);
+    $var: auto lam_1 <- $lambda(x): abs(x);
+    $ret chebinterpolate(lam_1, 127);
 }
 ```
 

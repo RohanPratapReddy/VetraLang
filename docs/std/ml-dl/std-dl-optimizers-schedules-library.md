@@ -102,13 +102,13 @@ Hyper-parameter conventions common to all optimizers (PyTorch parity): `lr` may 
 
 ```vetra
 $trait: Optimizer {
-    $fn:"zero_grad"($mut self, bool set_to_none <- true) -> void;
-    $fn:"step"($mut self, Option[Fn[$preg[float32]()]] closure <- None) -> Result[Option[float64], NonParametricContainerError];
-    $fn:"add_param_group"($mut self, &$pdict[str, Any] param_group) -> Result[void, NonParametricContainerError];
-    $fn:"state_dict"($self_ref) -> $pdict[str, Any];
-    $fn:"load_state_dict"($mut self, &$pdict[str, Any] state_dict) -> void;
-    $fn:"register_step_pre_hook"($mut self, Fn[void(&mut Self)] hook) -> RemovableHandle;
-    $fn:"register_step_post_hook"($mut self, Fn[void(&mut Self)] hook) -> RemovableHandle;
+    $fn:"zero_grad"(bool set_to_none <- true) -> void;
+    $fn:"step"(Option[Fn[$preg[float32]()]] closure <- None) -> Result[Option[float64], NonParametricContainerError];
+    $fn:"add_param_group"(&$pdict[str, Any] param_group) -> Result[void, NonParametricContainerError];
+    $fn:"state_dict"() -> $pdict[str, Any];
+    $fn:"load_state_dict"(&$pdict[str, Any] state_dict) -> void;
+    $fn:"register_step_pre_hook"(Fn[void(&mut Self)] hook) -> RemovableHandle;
+    $fn:"register_step_post_hook"(Fn[void(&mut Self)] hook) -> RemovableHandle;
 }
 
 $cls: "SGD"      { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-3, float64 momentum <- 0.0, float64 dampening <- 0.0, float64 weight_decay <- 0.0, bool nesterov <- false) -> SGD; }
@@ -131,23 +131,23 @@ $cls: "AdaptiveGradClipper" {
     $field: float64 clip_factor;
     $field: float64 eps;
     $mtd: "new"(float64 clip_factor <- 0.01, float64 eps <- 1e-3, bool scale_invariant <- true) -> AdaptiveGradClipper;
-    $mtd: "clip_gradients"($self_ref, &$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads) -> float64;
+    $mtd: "clip_gradients"(&$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads) -> float64;
 }
 
 $cls: "SAMOptimizer" {
     $field: float64 rho;
     $field: bool adaptive;
     $mtd: "new"(&$plist[$param[float32]] params, float64 rho <- 0.05, bool adaptive <- false) -> SAMOptimizer;
-    $mtd: "first_step"($mut self, bool zero_grad <- true) -> void;
-    $mtd: "second_step"($mut self, Any base_optimizer, bool zero_grad <- true) -> void;
+    $mtd: "first_step"(bool zero_grad <- true) -> void;
+    $mtd: "second_step"(Any base_optimizer, bool zero_grad <- true) -> void;
 }
 
 $cls: "SophiaG" {
     $field: float64 lr;
     $field: float64 rho;
     $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-4, (float64, float64) betas <- (0.965, 0.99), float64 rho <- 0.04, float64 weight_decay <- 0.1, u32 hessian_interval_k <- 10u) -> SophiaG;
-    $mtd: "update_hessian"($mut self, &$plist[$preg[float32]] hutchinson_diag) -> void;
-    $mtd: "step"($mut self, bool bs_scaled <- true) -> void;
+    $mtd: "update_hessian"(&$plist[$preg[float32]] hutchinson_diag) -> void;
+    $mtd: "step"(bool bs_scaled <- true) -> void;
 }
 
 $cls: "PerturbedSGD" {
@@ -155,15 +155,15 @@ $cls: "PerturbedSGD" {
     $field: float64 saddle_grad_threshold;
     $field: float64 noise_radius;
     $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 0.01, float64 momentum <- 0.9, float64 saddle_grad_threshold <- 1e-4, float64 noise_radius <- 1e-2) -> PerturbedSGD;
-    $mtd: "step"($mut self) -> bool;
+    $mtd: "step"() -> bool;
 }
 
 # PyTorch Learning Rate Schedulers (torch.optim.lr_scheduler) & SWA / EMA (torch.optim.swa_utils)
 $trait: LRScheduler {
-    $fn:"step"($mut self, Option[u64] epoch <- None) -> void;
-    $fn:"get_last_lr"($self_ref) -> $arr[float64];
-    $fn:"state_dict"($self_ref) -> $dict;
-    $fn:"load_state_dict"($mut self, &$dict state_dict) -> void;
+    $fn:"step"(Option[u64] epoch <- None) -> void;
+    $fn:"get_last_lr"() -> $arr[float64];
+    $fn:"state_dict"() -> $dict;
+    $fn:"load_state_dict"(&$dict state_dict) -> void;
 }
 
 $cls: "LambdaLR"                 { $mtd: "new"(Optimizer opt, Fn[float64(u64)] lr_lambda) -> LambdaLR; }
@@ -178,14 +178,14 @@ $cls: "CosineAnnealingLR"        { $mtd: "new"(Optimizer opt, u64 T_max, float64
 $cls: "CosineAnnealingWarmRestarts"{ $mtd: "new"(Optimizer opt, u64 T_0, u64 T_mult <- 1u, float64 eta_min <- 0.0) -> CosineAnnealingWarmRestarts; }
 $cls: "ChainedScheduler"         { $mtd: "new"(&$arr[LRScheduler] schedulers) -> ChainedScheduler; }
 $cls: "SequentialLR"             { $mtd: "new"(Optimizer opt, &$arr[LRScheduler] schedulers, &$arr[u64] milestones) -> SequentialLR; }
-$cls: "ReduceLROnPlateau"        { $mtd: "new"(Optimizer opt, str mode <- "min", float64 factor <- 0.1, u32 patience <- 10u, float64 threshold <- 1e-4) -> ReduceLROnPlateau; $mtd: "step_metric"($mut self, float64 metrics) -> void; }
+$cls: "ReduceLROnPlateau"        { $mtd: "new"(Optimizer opt, str mode <- "min", float64 factor <- 0.1, u32 patience <- 10u, float64 threshold <- 1e-4) -> ReduceLROnPlateau; $mtd: "step_metric"(float64 metrics) -> void; }
 $cls: "CyclicLR"                 { $mtd: "new"(Optimizer opt, float64 base_lr, float64 max_lr, u64 step_size_up <- 2000u, str mode <- "triangular") -> CyclicLR; }
 $cls: "OneCycleLR"               { $mtd: "new"(Optimizer opt, float64 max_lr, u64 total_steps, float64 pct_start <- 0.3, str anneal_strategy <- "cos") -> OneCycleLR; }
 
 $cls: "AveragedModel" { # SWA / EMA shadow parameters backed by $pbuf containers
     $field: Module module; $field: $pbuf[i64] n_averaged;
     $mtd: "new"(Module model, Option[float64] ema_decay <- None, bool use_buffers <- false) -> AveragedModel;
-    $mtd: "update_parameters"($mut self, &Module model) -> void;
+    $mtd: "update_parameters"(&Module model) -> void;
     $static $method: "get_ema_multi_avg_fn"(float64 decay <- 0.999) -> Fn[void(&$plist[$mut $pbuf[float32]], &$plist[$param[float32]])];
     $static $method: "get_swa_multi_avg_fn"() -> Fn[void(&$plist[$mut $pbuf[float32]], &$plist[$param[float32]])];
     $static $method: "update_bn"(Any loader, $mut Module model) -> void;
@@ -204,12 +204,12 @@ $cls: "AdaBelief"        { $mtd: "new"(&$plist[$param[float32]] params, float64 
 $cls: "Adan"             { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-3, (float64, float64, float64) betas <- (0.98, 0.92, 0.99), float64 eps <- 1e-8, float64 weight_decay <- 0.0, bool no_prox <- false) -> Adan; }
 $cls: "Lookahead"        { $mtd: "new"(Optimizer inner, u32 k <- 5u, float64 alpha <- 0.5) -> Lookahead; }                                         # slow weights every k fast steps
 $cls: "ScheduleFreeAdamW"{ $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 2.5e-3, (float64, float64) betas <- (0.9, 0.999), float64 eps <- 1e-8, float64 weight_decay <- 0.0, u32 warmup_steps <- 0u, float64 r <- 0.0, float64 weight_lr_power <- 2.0) -> ScheduleFreeAdamW;
-                           $mtd: "train"($mut self) -> void; $mtd: "eval"($mut self) -> void; }                                                      # must switch to eval() before evaluating (swaps to the averaged x)
+                           $mtd: "train"() -> void; $mtd: "eval"() -> void; }                                                      # must switch to eval() before evaluating (swaps to the averaged x)
 $cls: "Shampoo"          { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-1, float64 momentum <- 0.0, float64 weight_decay <- 0.0, float64 epsilon <- 1e-4, u32 update_freq <- 1u) -> Shampoo; }       # Kronecker-factored preconditioner
 $cls: "Soap"             { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 3e-3, (float64, float64) betas <- (0.95, 0.95), float64 weight_decay <- 0.01, u32 precondition_frequency <- 10u, usize max_precond_dim <- 10000u) -> Soap; }
 $cls: "Prodigy"          { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1.0, (float64, float64) betas <- (0.9, 0.999), float64 beta3_opt <- 0.0, float64 eps <- 1e-8, float64 weight_decay <- 0.0, float64 d0 <- 1e-6) -> Prodigy; }              # parameter-free LR estimation
 $cls: "LionTorch"        { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-4, (float64, float64) betas <- (0.9, 0.99), float64 weight_decay <- 0.0) -> LionTorch; }                # sign of interpolated momentum
-$cls: "ZeroRedundancyOptimizer" { $mtd: "new"(&$plist[$param[float32]] params, Any optimizer_class, &$pdict[str, Any] defaults) -> ZeroRedundancyOptimizer; $mtd: "consolidate_state_dict"($self_ref, u32 to_rank <- 0u) -> $handle[void]; }  # see distributed doc; optimizer state sharded over ranks via $pshard
+$cls: "ZeroRedundancyOptimizer" { $mtd: "new"(&$plist[$param[float32]] params, Any optimizer_class, &$pdict[str, Any] defaults) -> ZeroRedundancyOptimizer; $mtd: "consolidate_state_dict"(u32 to_rank <- 0u) -> $handle[void]; }  # see distributed doc; optimizer state sharded over ranks via $pshard
 ```
 
 (`TorchAdafactor` is `torch.optim.Adafactor`; the Keras `Adafactor` of Section 2 keeps its name, so there is no duplicate symbol. `Lion` of Section 2 is the Keras class; `LionTorch` is its `torch-optimizer` twin; the two are numerically identical for equal hyper-parameters.)
@@ -218,8 +218,8 @@ $cls: "ZeroRedundancyOptimizer" { $mtd: "new"(&$plist[$param[float32]] params, A
 
 ```vetra
 $trait: GradientTransformation {
-    $fn:"init"($self_ref, &$plist[$param[float32]] params) -> $pdict[str, $preg[float32]];
-    $fn:"update"($self_ref, &$plist[$preg[float32]] grads, $mut $pdict[str, $preg[float32]] state, Option[&$plist[$param[float32]]] params <- None) -> $plist[$preg[float32]];
+    $fn:"init"(&$plist[$param[float32]] params) -> $pdict[str, $preg[float32]];
+    $fn:"update"(&$plist[$preg[float32]] grads, $mut $pdict[str, $preg[float32]] state, Option[&$plist[$param[float32]]] params <- None) -> $plist[$preg[float32]];
 }
 $cls: "ChainTransform"          { $mtd: "new"(&$arr[GradientTransformation] steps) -> ChainTransform; }                            # optax.chain
 $cls: "ClipByGlobalNorm"        { $mtd: "new"(float64 max_norm, float64 norm_type <- 2.0, bool error_if_nonfinite <- false) -> ClipByGlobalNorm; }   # clip_grad_norm_
@@ -262,7 +262,7 @@ $struct: OneCycleOptions   { Option[u64] epochs <- None; Option[u64] steps_per_e
 
 ```vetra
 # Learning Rate Schedules (tf.keras.optimizers.schedules)
-$trait: LearningRateSchedule { $fn:"call"($self_ref, u64 step) -> float64; $fn:"get_config"($self_ref) -> $dict; }
+$trait: LearningRateSchedule { $fn:"call"(u64 step) -> float64; $fn:"get_config"() -> $dict; }
 $cls: "ExponentialDecay"        { $mtd: "new"(float64 initial_learning_rate, u64 decay_steps, float64 decay_rate, bool staircase <- false) -> ExponentialDecay; }
 $cls: "PiecewiseConstantDecay"  { $mtd: "new"(&$arr[u64] boundaries, &$arr[float64] values) -> PiecewiseConstantDecay; }
 $cls: "PolynomialDecay"         { $mtd: "new"(float64 initial_learning_rate, u64 decay_steps, float64 end_learning_rate <- 0.0001, float64 power <- 1.0, bool cycle <- false) -> PolynomialDecay; }
@@ -272,9 +272,9 @@ $cls: "CosineDecayRestarts"     { $mtd: "new"(float64 initial_learning_rate, u64
 
 # Keras Optimizers (apply_gradients operates strictly on ($preg/$pslice grad, $param var) pairs)
 $trait: KerasOptimizer {
-    $fn:"apply_gradients"($mut self, &$arr[(Any grad_preg_or_pslice, Any var_param)] grads_and_vars) -> Result[void, NonParametricContainerError];
-    $fn:"minimize"($mut self, Fn[$preg[float32]()] loss_fn, &$plist[$param[float32]] var_list, Option[&mut GradientTape] tape <- None) -> Result[void, NonParametricContainerError];
-    $fn:"finalize_variable_values"($mut self, &$plist[$mut $param[float32]] var_list) -> void; # Overwrites EMA weights if use_ema=true
+    $fn:"apply_gradients"(&$arr[(Any grad_preg_or_pslice, Any var_param)] grads_and_vars) -> Result[void, NonParametricContainerError];
+    $fn:"minimize"(Fn[$preg[float32]()] loss_fn, &$plist[$param[float32]] var_list, Option[&mut GradientTape] tape <- None) -> Result[void, NonParametricContainerError];
+    $fn:"finalize_variable_values"(&$plist[$mut $param[float32]] var_list) -> void; # Overwrites EMA weights if use_ema=true
 }
 
 $cls: "KerasSGD"        { $mtd: "new"(float64 learning_rate <- 0.01, float64 momentum <- 0.0, bool nesterov <- false, Option[float64] clipnorm <- None, Option[float64] global_clipnorm <- None) -> KerasSGD; }
@@ -292,11 +292,11 @@ $cls: "LossScaleOptimizer" { $mtd: "new"(KerasOptimizer inner_optimizer, bool dy
 
 # Keras Callbacks (tf.keras.callbacks)
 $trait: Callback {
-    $fn:"on_train_begin"($mut self, &$dict logs) -> void;
-    $fn:"on_epoch_begin"($mut self, u32 epoch, &$dict logs) -> void;
-    $fn:"on_train_batch_end"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"on_epoch_end"($mut self, u32 epoch, &$dict logs) -> void;
-    $fn:"on_train_end"($mut self, &$dict logs) -> void;
+    $fn:"on_train_begin"(&$dict logs) -> void;
+    $fn:"on_epoch_begin"(u32 epoch, &$dict logs) -> void;
+    $fn:"on_train_batch_end"(u64 batch, &$dict logs) -> void;
+    $fn:"on_epoch_end"(u32 epoch, &$dict logs) -> void;
+    $fn:"on_train_end"(&$dict logs) -> void;
 }
 $cls: "CallbackList"              { $mtd: "new"(&$arr[Callback] callbacks) -> CallbackList; }
 $cls: "History"                   { $field: $dict history; $field: $arr[u32] epoch; }
@@ -316,9 +316,9 @@ $cls: "SwapEMAWeights"            { $mtd: "new"(bool swap_on_epoch <- false) -> 
 
 # Stateful Streaming Metrics (tf.keras.metrics; accumulator state held in non-grad $pbuf containers)
 $trait: Metric {
-    $fn:"update_state"($mut self, &TorchTensor[Any] y_true, &TorchTensor[Any] y_pred, Option[&TorchTensor[float32]] sample_weight <- None) -> void;
-    $fn:"result"($self_ref) -> TorchTensor[float32];
-    $fn:"reset_state"($mut self) -> void;
+    $fn:"update_state"(&TorchTensor[Any] y_true, &TorchTensor[Any] y_pred, Option[&TorchTensor[float32]] sample_weight <- None) -> void;
+    $fn:"result"() -> TorchTensor[float32];
+    $fn:"reset_state"() -> void;
 }
 $cls: "MeanMetric"                    { $field: $pbuf[float64] total; $field: $pbuf[float64] count; $mtd: "new"(str name <- "mean") -> MeanMetric; }
 $cls: "SumMetric"                     { $field: $pbuf[float64] total; $mtd: "new"(str name <- "sum") -> SumMetric; }
@@ -365,10 +365,10 @@ $cls: "Perplexity"                    { $mtd: "new"(bool from_logits <- false, O
 # Optimizer Runtime Hooks ($std::hooks::ml_dl parity)
 $cls: "OptimizerHookBridge" {
     $field: bool with_kwargs;
-    $mtd: "register_step_pre_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
-    $mtd: "register_step_post_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
-    $mtd: "register_state_dict_pre_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
-    $mtd: "register_load_state_dict_post_hook"($mut self, &mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
+    $mtd: "register_step_pre_hook"(&mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_step_post_hook"(&mut Optimizer opt, Fn[void(&Optimizer, &Any, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_state_dict_pre_hook"(&mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
+    $mtd: "register_load_state_dict_post_hook"(&mut Optimizer opt, Fn[void(&Optimizer)] hook) -> RemovableHandle;
 }
 
 $export: {
@@ -402,17 +402,17 @@ $export: {
 
 ```vetra
 $trait: CallbackFull {                                   # complete Callback hook set (extends Callback of the block above)
-    $fn:"on_batch_begin"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"on_batch_end"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"on_train_batch_begin"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"on_epoch_begin"($mut self, u32 epoch, &$dict logs) -> void;
-    $fn:"on_test_begin"($mut self, &$dict logs) -> void;   $fn:"on_test_end"($mut self, &$dict logs) -> void;
-    $fn:"on_test_batch_begin"($mut self, u64 batch, &$dict logs) -> void;   $fn:"on_test_batch_end"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"on_predict_begin"($mut self, &$dict logs) -> void;  $fn:"on_predict_end"($mut self, &$dict logs) -> void;
-    $fn:"on_predict_batch_begin"($mut self, u64 batch, &$dict logs) -> void;   $fn:"on_predict_batch_end"($mut self, u64 batch, &$dict logs) -> void;
-    $fn:"set_model"($mut self, &KerasModel model) -> void;
-    $fn:"set_params"($mut self, &$dict params) -> void;
-    $fn:"stop_training"($self_ref) -> bool;
+    $fn:"on_batch_begin"(u64 batch, &$dict logs) -> void;
+    $fn:"on_batch_end"(u64 batch, &$dict logs) -> void;
+    $fn:"on_train_batch_begin"(u64 batch, &$dict logs) -> void;
+    $fn:"on_epoch_begin"(u32 epoch, &$dict logs) -> void;
+    $fn:"on_test_begin"(&$dict logs) -> void;   $fn:"on_test_end"(&$dict logs) -> void;
+    $fn:"on_test_batch_begin"(u64 batch, &$dict logs) -> void;   $fn:"on_test_batch_end"(u64 batch, &$dict logs) -> void;
+    $fn:"on_predict_begin"(&$dict logs) -> void;  $fn:"on_predict_end"(&$dict logs) -> void;
+    $fn:"on_predict_batch_begin"(u64 batch, &$dict logs) -> void;   $fn:"on_predict_batch_end"(u64 batch, &$dict logs) -> void;
+    $fn:"set_model"(&KerasModel model) -> void;
+    $fn:"set_params"(&$dict params) -> void;
+    $fn:"stop_training"() -> bool;
 }
 
 $struct: KerasOptimizerBase {
@@ -445,9 +445,9 @@ $cls: "PearsonCorrelation"                  { $mtd: "new"(i32 axis <- -1) -> Pea
 $cls: "MeanTensor"                          { $field: $pbuf[float64] total; $field: $pbuf[float64] count; $mtd: "new"(Option[$arr[usize]] shape <- None) -> MeanTensor; }
 $cls: "TopKAccuracyAtK"                     { $mtd: "new"(u32 k <- 5u, bool sparse <- true) -> TopKAccuracyAtK; }
 $cls: "MetricCollection"                    { $mtd: "new"(&$dict[str, Metric] metrics, Option[str] prefix <- None, Option[str] postfix <- None) -> MetricCollection;
-                                              $mtd: "update_all"($mut self, &TorchTensor[Any] y_true, &TorchTensor[Any] y_pred) -> void;
-                                              $mtd: "compute_all"($self_ref) -> $dict[str, TorchTensor[float32]];
-                                              $mtd: "result_synced"($self_ref) -> $handle[$dict[str, TorchTensor[float32]]]; }      # all-reduce of every $pbuf accumulator (ASYNC)
+                                              $mtd: "update_all"(&TorchTensor[Any] y_true, &TorchTensor[Any] y_pred) -> void;
+                                              $mtd: "compute_all"() -> $dict[str, TorchTensor[float32]];
+                                              $mtd: "result_synced"() -> $handle[$dict[str, TorchTensor[float32]]]; }      # all-reduce of every $pbuf accumulator (ASYNC)
 $cls: "ClasswiseWrapper"                    { $mtd: "new"(Metric inner, Option[&$arr[str]] labels <- None) -> ClasswiseWrapper; }
 $cls: "BootstrapWrapper"                    { $mtd: "new"(Metric inner, usize num_bootstraps <- 10u, Option[u64] seed <- None) -> BootstrapWrapper; }
 ```
@@ -479,13 +479,13 @@ Metric aggregation contract: every accumulator is a `$pbuf[float64]` (sums, coun
 
 | Component | Complexity (per step) | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `SGD` / `Momentum` | `O(P)` | `$param` weights + optional `$preg` momentum buffer | Exclusive `&mut self` | `NonParametricContainerError` |
-| `Adam` / `AdamW` / `NAdam` / `RAdam` | `O(P)` | `$param` + 2×`$preg` (`m_t`, `v_t`, optional `v_max`) | Exclusive `&mut self`; fused `@param.chg` kernel | `NonParametricContainerError`, `NanOrInfGradientOverflowError` |
-| `SparseAdam` | `O(nnz)` | Consumes `$pslice` sparse grads; updates active rows only | Exclusive `&mut self` | `NonParametricContainerError` |
-| `Muon` | `O(P + ns_steps · d²)` | Newton–Schulz orthogonalization scratch in `$preg` | Exclusive `&mut self` | `NonParametricContainerError` |
+| `SGD` / `Momentum` | `O(P)` | `$param` weights + optional `$preg` momentum buffer | Exclusive (mutating operation) | `NonParametricContainerError` |
+| `Adam` / `AdamW` / `NAdam` / `RAdam` | `O(P)` | `$param` + 2×`$preg` (`m_t`, `v_t`, optional `v_max`) | Exclusive (mutating operation); fused `@param.chg` kernel | `NonParametricContainerError`, `NanOrInfGradientOverflowError` |
+| `SparseAdam` | `O(nnz)` | Consumes `$pslice` sparse grads; updates active rows only | Exclusive (mutating operation) | `NonParametricContainerError` |
+| `Muon` | `O(P + ns_steps · d²)` | Newton–Schulz orthogonalization scratch in `$preg` | Exclusive (mutating operation) | `NonParametricContainerError` |
 | `LBFGS` | `O(history_size · P)` | `$preg` history ring `(s_k, y_k)` | Single-thread closure evaluation | `NonParametricContainerError` |
 | `LRScheduler::step` | `O(num_param_groups)` | Mutates `ParamGroup::lr` in-place | Same thread as optimizer `step()` | — |
-| `AveragedModel::update_parameters` | `O(P)` | Shadow weights in `$pbuf` (non-grad) | Exclusive `&mut self` | — |
+| `AveragedModel::update_parameters` | `O(P)` | Shadow weights in `$pbuf` (non-grad) | Exclusive (mutating operation) | — |
 | `Metric::update_state` / `result` | `O(batch)` / `O(1)` | Accumulators in `$pbuf` | Thread-local or rank-synchronized | `ShapeMismatchForwardError` |
 
 ## 3.3 Edge Cases & Invariants
@@ -587,7 +587,7 @@ $fn: build_param_groups(&Module net) -> Result[AdamW, DlOptimError] {
     }
     $var: AdamW opt <- AdamW::new(&decay, 3e-4, (0.9, 0.95), 1e-8, 0.1, false);
     opt.add_param_group(&$pdict::from([("params", no_decay), ("weight_decay", 0.0)]))
-        .map_err(|e| DlOptimError::ERR_OPT_GROUP_OPTION_UNKNOWN)?;
+        .map_err($lambda(e): DlOptimError::ERR_OPT_GROUP_OPTION_UNKNOWN)?;
     $ret Ok(opt);
 }
 
@@ -599,7 +599,7 @@ $fn: chained_step(&$plist[$param[float32]] params, $mut $plist[$preg[float32]] g
         ScaleByLearningRate::new(WarmupCosineLR_schedule(2000u, 100000u, 3e-4))
     ]);
     $var: Optimizer opt <- optimizer_from_chain(chain, params);
-    opt.step(None).map_err(|e| DlOptimError::ERR_OPT_STATE_DICT_MISMATCH)?;
+    opt.step(None).map_err($lambda(e): DlOptimError::ERR_OPT_STATE_DICT_MISMATCH)?;
     $ret Ok(());
 }
 
@@ -621,7 +621,7 @@ $test: "scheduler_golden_curves" {
 }
 ```
 
-> **PENDING CONVENTION (R2-E4-06)**: `.map_err(|e| ...)` closure form and `WarmupCosineLR_schedule(..)` as a `LearningRateSchedule` constructor helper are illustrative (see R2-E4-04 for closure syntax); the schedule is a `LearningRateSchedule` implemented by `WarmupCosineLR` for the Keras-style `ScaleByLearningRate`.
+> **PENDING CONVENTION (R2-E4-06)**: `.map_err($lambda(e): ...)` lambda form and `WarmupCosineLR_schedule(..)` as a `LearningRateSchedule` constructor helper are illustrative; the schedule is a `LearningRateSchedule` implemented by `WarmupCosineLR` for the Keras-style `ScaleByLearningRate`.
 
 ### Migration table (PyTorch / Keras / optax -> Vetra)
 

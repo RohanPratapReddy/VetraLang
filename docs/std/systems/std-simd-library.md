@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines 128, 256, and 512-bit explicit vectorization types (`f32x16`, `i64x8`), shuffle masks, horizontal reductions, gather/scatter, masked memory access, ISA feature dispatch and AVX-512 / ARM SVE / RISC-V V hardware mappings for `$std::simd`, plus the scalable-vector model, the intrinsic-level escape hatch (`$std::arch`) and the reference kernels (memchr, UTF-8 validation, base64, dot products, GEMM micro-kernel, prefix sum, histogram, sorting network).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (E4001).
-- **NOTE (round 2)**: Vector and mask types are `Copy` value types (registers); the previous revision's `$arr[T, N]: name;` field spelling is `$arr[T, N] name;`, `void` is `$void`, and every method now has an explicit `&self` receiver (the previous signatures omitted the receiver; the dominant `&self` form of the conventions is used, gap `R2-A5-02`). **Execution class**: *every* vector operation in this library is `COMPUTE` -- straight-line register instructions with no I/O, no allocation, no waiting and no `$handle`; the only potentially long-running API is the optional **data-parallel driver** `simd_par_for_each`/`simd_par_reduce` (Section 11.3) which is `ASYNC` because it schedules chunks on the `$tc` worker pool. There is **no `SYNC-GATE`** in this module: `vzeroupper`, `sfence` (non-temporal store completion) and similar instructions are ordering/ABI hygiene instructions issued by the compiler or by explicit `COMPUTE` calls, not engine gates. All errors are `SimdError` (`@error_band("E10980..E10999")`, Section 14) and only appear in the *checked* (`try_*`) forms; the default forms are total (wrapping/saturating/defined-result) or trap in debug builds exactly like integer overflow checks do (`$overflow_checks`).
+- **NOTE (round 2)**: Vector and mask types are `Copy` value types (registers); the previous revision's `$arr[T, N]: name;` field spelling is `$arr[T, N] name;`, `void` is `$void`, and methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`). **Execution class**: *every* vector operation in this library is `COMPUTE` -- straight-line register instructions with no I/O, no allocation, no waiting and no `$handle`; the only potentially long-running API is the optional **data-parallel driver** `simd_par_for_each`/`simd_par_reduce` (Section 11.3) which is `ASYNC` because it schedules chunks on the `$tc` worker pool. There is **no `SYNC-GATE`** in this module: `vzeroupper`, `sfence` (non-temporal store completion) and similar instructions are ordering/ABI hygiene instructions issued by the compiler or by explicit `COMPUTE` calls, not engine gates. All errors are `SimdError` (`@error_band("E10980..E10999")`, Section 14) and only appear in the *checked* (`try_*`) forms; the default forms are total (wrapping/saturating/defined-result) or trap in debug builds exactly like integer overflow checks do (`$overflow_checks`).
 
 ## Table of contents
 
@@ -59,24 +59,24 @@ $struct: f32x16 {
 
     $fn:"splat"(f32 val) -> f32x16;
     $fn:"load_aligned"(&$buf[f32] source, u64 offset) -> f32x16;
-    $fn:"store_aligned"(&self, &mut $buf[f32] dest, u64 offset) -> $void;
+    $fn:"store_aligned"(&mut $buf[f32] dest, u64 offset) -> $void;
 
-    $fn:"add"(&self, &f32x16 other) -> f32x16;
-    $fn:"sub"(&self, &f32x16 other) -> f32x16;
-    $fn:"mul"(&self, &f32x16 other) -> f32x16;
-    $fn:"div"(&self, &f32x16 other) -> f32x16;
-    $fn:"fma"(&self, &f32x16 mult, &f32x16 acc) -> f32x16; # Fused multiply-add: (self * mult) + acc
-    $fn:"reduce_sum"(&self) -> f32;
-    $fn:"reduce_max"(&self) -> f32;
+    $fn:"add"(&f32x16 other) -> f32x16;
+    $fn:"sub"(&f32x16 other) -> f32x16;
+    $fn:"mul"(&f32x16 other) -> f32x16;
+    $fn:"div"(&f32x16 other) -> f32x16;
+    $fn:"fma"(&f32x16 mult, &f32x16 acc) -> f32x16; # Fused multiply-add: ($cslf * mult) + acc
+    $fn:"reduce_sum"() -> f32;
+    $fn:"reduce_max"() -> f32;
 }
 
 $struct: i64x8 {
     $arr[i64, 8] elements;
 
     $fn:"splat"(i64 val) -> i64x8;
-    $fn:"add"(&self, &i64x8 other) -> i64x8;
-    $fn:"bitwise_and"(&self, &i64x8 other) -> i64x8;
-    $fn:"bitwise_or"(&self, &i64x8 other) -> i64x8;
+    $fn:"add"(&i64x8 other) -> i64x8;
+    $fn:"bitwise_and"(&i64x8 other) -> i64x8;
+    $fn:"bitwise_or"(&i64x8 other) -> i64x8;
 }
 ```
 
@@ -90,8 +90,8 @@ $struct: f32x4 {
     $arr[f32, 4] lanes;
     $fn:"splat"(f32 val) -> f32x4;
     $fn:"load_aligned"(*const f32 ptr) -> f32x4;
-    $fn:"store_aligned"(&self, *mut f32 ptr) -> $void;
-    $fn:"fma"(&self, f32x4 b, f32x4 c) -> f32x4;
+    $fn:"store_aligned"(*mut f32 ptr) -> $void;
+    $fn:"fma"(f32x4 b, f32x4 c) -> f32x4;
 }
 
 $struct: i32x4 {
@@ -101,7 +101,7 @@ $struct: i32x4 {
 
 $struct: u8x16 {
     $arr[u8, 16] lanes;
-    $fn:"cmpeq_mask"(&self, u8x16 other) -> u16;
+    $fn:"cmpeq_mask"(u8x16 other) -> u16;
 }
 
 # 256-bit SIMD Register Types ($std::simd::v256)
@@ -109,16 +109,16 @@ $struct: f32x8 {
     $arr[f32, 8] lanes;
     $fn:"splat"(f32 val) -> f32x8;
     $fn:"load_aligned"(*const f32 ptr) -> f32x8;
-    $fn:"store_aligned"(&self, *mut f32 ptr) -> $void;
-    $fn:"fma"(&self, f32x8 b, f32x8 c) -> f32x8;
-    $fn:"reduce_add"(&self) -> f32;
+    $fn:"store_aligned"(*mut f32 ptr) -> $void;
+    $fn:"fma"(f32x8 b, f32x8 c) -> f32x8;
+    $fn:"reduce_add"() -> f32;
 }
 
 $struct: f64x4 {
     $arr[f64, 4] lanes;
     $fn:"splat"(f64 val) -> f64x4;
-    $fn:"fma"(&self, f64x4 b, f64x4 c) -> f64x4;
-    $fn:"reduce_add"(&self) -> f64;
+    $fn:"fma"(f64x4 b, f64x4 c) -> f64x4;
+    $fn:"reduce_add"() -> f64;
 }
 
 $struct: i64x4 {
@@ -253,7 +253,7 @@ Comparison semantics: signed/unsigned follow the element type (SSE/AVX2 lack uns
 | :--- | :--- | :--- |
 | and / or / xor / not / and-not | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not`, `and_not` (`a & !b`) | on float vectors operate on the bit pattern (`vandps`) |
 | ternary logic | `ternary(a, b, c, imm8)` | AVX-512 `vpternlogd` (any 3-input boolean function in one instruction); emulated with and/or elsewhere |
-| shift by constant | `shl_const::<N>`, `shr_const::<N>` (logical for unsigned, arithmetic for signed), `sar_const`, `rotl_const`, `rotr_const` | shift counts `>= element bits` produce **0** (logical) / sign fill (arithmetic) for the *variable* forms, constant forms require `N < bits` at compile time |
+| shift by constant | `shl_const[N]`, `shr_const[N]` (logical for unsigned, arithmetic for signed), `sar_const`, `rotl_const`, `rotr_const` | shift counts `>= element bits` produce **0** (logical) / sign fill (arithmetic) for the *variable* forms, constant forms require `N < bits` at compile time |
 | per-lane variable shift | `shl_var`, `shr_var`, `sar_var`, `rotl_var`, `rotr_var` | `vpsllvd/q` (AVX2 32/64-bit), `vpsllvw` (AVX-512BW); `ushl/sshl` (NEON); `lsl/lsr/asr` (SVE); `vsll/vsrl/vsra` (RVV); 8-bit lanes emulated |
 | funnel shift | `funnel_shl(a, b, n)`, `funnel_shr` | AVX-512 VBMI2 `vpshld/vpshrd`; emulated |
 | population count | `popcount` | AVX-512 BITALG (8/16-bit), VPOPCNTDQ (32/64-bit); NEON `cnt` (8-bit) + widening; SVE `cnt`; RVV Zvbb `vcpop`; otherwise nibble-LUT (`pshufb`) + `psadbw` |
@@ -380,8 +380,8 @@ Lookup tables are the key primitive for popcount, base64, hex, UTF-8 classificat
 | f32 <-> f8 | `to_e4m3`, `to_e5m2`, `from_e4m3`, `from_e5m2` | saturating by default (OCP FP8); AVX10.2 `vcvt*2phf8` / Hopper-class on GPUs |
 | widen/narrow | Section 4.4 | |
 | f64 <-> f32 | `to_f32_pair`, `to_f64_lo/hi` | |
-| fixed-point | `to_fixed::<FRAC>`, `from_fixed::<FRAC>` | scaled round |
-| bitcast | `bitcast::<W>(v)` | reinterpret bits, same total width, no instruction |
+| fixed-point | `to_fixed[FRAC]`, `from_fixed[FRAC]` | scaled round |
+| bitcast | `bitcast[W](v)` | reinterpret bits, same total width, no instruction |
 | zero/sign extend bytes | `u8_to_u32_lanes`, `i8_to_i32_lanes` | `pmovzxbd` / `ushll` chains |
 | mask <-> bitmask <-> vector | `Mask::to_bitmask`, `from_bitmask`, `to_vector`, `from_vector` | all-ones lane vector <-> predicate register |
 
@@ -395,18 +395,18 @@ Branch-free algorithms utilizing vector masks:
 $struct: m32x16 {
     u16 bitmask;
 
-    $fn:"select"(&self, f32x16 if_true, f32x16 if_false) -> f32x16;
-    $fn:"any"(&self) -> bool;
-    $fn:"all"(&self) -> bool;
-    $fn:"none"(&self) -> bool;
-    $fn:"count"(&self) -> u32;                         # popcount
-    $fn:"first_set"(&self) -> Option[u32];             # tzcnt / svbrka+cntp / vfirst
-    $fn:"last_set"(&self) -> Option[u32];
-    $fn:"and"(&self, &m32x16 o) -> m32x16;  $fn:"or"(&self, &m32x16 o) -> m32x16;  $fn:"xor"(&self, &m32x16 o) -> m32x16;  $fn:"not"(&self) -> m32x16;
+    $fn:"select"(f32x16 if_true, f32x16 if_false) -> f32x16;
+    $fn:"any"() -> bool;
+    $fn:"all"() -> bool;
+    $fn:"none"() -> bool;
+    $fn:"count"() -> u32;                         # popcount
+    $fn:"first_set"() -> Option[u32];             # tzcnt / svbrka+cntp / vfirst
+    $fn:"last_set"() -> Option[u32];
+    $fn:"and"(&m32x16 o) -> m32x16;  $fn:"or"(&m32x16 o) -> m32x16;  $fn:"xor"(&m32x16 o) -> m32x16;  $fn:"not"() -> m32x16;
     $fn:"from_count"(u32 n) -> m32x16;                 # first n lanes set (tail masks: `(1 << n) - 1`, `svwhilelt`, RVV `vsetvl` implicit)
-    $fn:"to_bitmask"(&self) -> u64;
+    $fn:"to_bitmask"() -> u64;
     $fn:"from_bitmask"(u64 bits) -> m32x16;
-    $fn:"prefix_mask_before_first"(&self) -> m32x16;   # lanes strictly before the first set lane (SVE `brkb`, `blsmsk`)
+    $fn:"prefix_mask_before_first"() -> m32x16;   # lanes strictly before the first set lane (SVE `brkb`, `blsmsk`)
 }
 
 $fn:"vector_blend"(m32x16 mask, f32x16 a, f32x16 b) -> f32x16;
@@ -468,7 +468,7 @@ $fn:"vla_saxpy"(f32 a, *const f32 x, *mut f32 y, u64 n) -> $void {
         $var: SveF32 vx <- SimdMem::masked_load(x + i, &pg, &SveF32::zero());
         $var: SveF32 vy <- SimdMem::masked_load(y + i, &pg, &SveF32::zero());
         SimdMem::masked_store(&vx.fma_masked(&pg, &SveF32::splat(a), &vy), y + i, &pg);
-        i <- i + (Scalable::lanes::<f32>() as u64);
+        i <- i + (Scalable::lanes[f32]() as u64);
     }
 }
 ```
@@ -536,7 +536,7 @@ $enum: SimdIsaFeature {
 $fn:"cpu_has_simd_feature"(SimdIsaFeature feat) -> bool;
 $fn:"active_vector_width_bits"() -> u32; # Returns 128, 256, 512, or SVE VL
 $fn:"preferred_vector_width_bits"() -> u32;        # what the dispatcher selects for f32 loops (256 on AVX-512 parts with licence-based down-clocking, 512 elsewhere)
-$fn:"detected_features"() -> $list<SimdIsaFeature>;
+$fn:"detected_features"() -> $list[SimdIsaFeature];
 $fn:"os_enabled"(SimdIsaFeature feat) -> bool;      # CPUID says yes AND the OS enabled the state (XGETBV XCR0 bits 1,2,5,6,7; AMX XTILEDATA permission; SVE `prctl(PR_SVE_SET_VL)`)
 ```
 
@@ -545,7 +545,7 @@ Detection sources: x86 `CPUID` leaves 1, 7 (sub-leaves 0 and 1), `0xD`, `0x14`, 
 ## 10.2 Function multiversioning and dispatch
 
 ```vetra
-$struct: SimdDispatch[F] { $list<(SimdIsaFeature, F)> candidates; F fallback; }        # first candidate whose feature set is present wins; `fallback` is the baseline ISA body
+$struct: SimdDispatch[F] { $list[(SimdIsaFeature, F)] candidates; F fallback; }        # first candidate whose feature set is present wins; `fallback` is the baseline ISA body
 
 $class: "Dispatcher" {
     $fn:"resolve"[F](&SimdDispatch[F] d) -> F;                                # COMPUTE: run once, cache in a function pointer (IFUNC-style); idempotent, thread-safe (relaxed atomic store of the same value)
@@ -762,13 +762,13 @@ $fn:"memchr_u8x32"(&[u8] hay, u8 needle) -> Option[u64] {
     $var: u8x32 pat <- u8x32::splat(needle);
     $var: u64 i <- 0u;
     while (i + 32u <= hay.len()) {
-        $var: u8x32 chunk <- SimdMem::load_unaligned::<u8x32, u8>(hay.as_ptr() + i);
+        $var: u8x32 chunk <- SimdMem::load_unaligned[u8x32, u8](hay.as_ptr() + i);
         $var: u64 bits <- SimdCmp::eq(&chunk, &pat).to_bitmask();      # pmovmskb
         $if (bits != 0u) { $ret Some(i + (bits.trailing_zeros() as u64)); }
         i <- i + 32u;
     }
     # tail: masked load never reads past the slice
-    $var: u8x32 chunk <- SimdMem::load_slice_or::<u8x32, u8>(hay[i..], 0u8);
+    $var: u8x32 chunk <- SimdMem::load_slice_or[u8x32, u8](hay[i..], 0u8);
     $var: u64 bits <- SimdCmp::eq(&chunk, &pat).to_bitmask() & ((1u64 << (hay.len() - i)) - 1u64);
     $ret $if (bits != 0u) { Some(i + (bits.trailing_zeros() as u64)) } $else { None };
 }
@@ -790,10 +790,10 @@ $fn:"dot_f32"(&[f32] a, &[f32] b) -> f32 {
     $var: f32x16 acc2 <- f32x16::splat(0.0);  $var: f32x16 acc3 <- f32x16::splat(0.0);      # 4 independent accumulators hide the 4-cycle FMA latency
     $var: u64 i <- 0u;
     while (i + 64u <= a.len()) {
-        acc0 <- SimdMem::load_unaligned::<f32x16, f32>(a.as_ptr() + i).fma(SimdMem::load_unaligned::<f32x16, f32>(b.as_ptr() + i), acc0);
-        acc1 <- SimdMem::load_unaligned::<f32x16, f32>(a.as_ptr() + i + 16u).fma(SimdMem::load_unaligned::<f32x16, f32>(b.as_ptr() + i + 16u), acc1);
-        acc2 <- SimdMem::load_unaligned::<f32x16, f32>(a.as_ptr() + i + 32u).fma(SimdMem::load_unaligned::<f32x16, f32>(b.as_ptr() + i + 32u), acc2);
-        acc3 <- SimdMem::load_unaligned::<f32x16, f32>(a.as_ptr() + i + 48u).fma(SimdMem::load_unaligned::<f32x16, f32>(b.as_ptr() + i + 48u), acc3);
+        acc0 <- SimdMem::load_unaligned[f32x16, f32](a.as_ptr() + i).fma(SimdMem::load_unaligned[f32x16, f32](b.as_ptr() + i), acc0);
+        acc1 <- SimdMem::load_unaligned[f32x16, f32](a.as_ptr() + i + 16u).fma(SimdMem::load_unaligned[f32x16, f32](b.as_ptr() + i + 16u), acc1);
+        acc2 <- SimdMem::load_unaligned[f32x16, f32](a.as_ptr() + i + 32u).fma(SimdMem::load_unaligned[f32x16, f32](b.as_ptr() + i + 32u), acc2);
+        acc3 <- SimdMem::load_unaligned[f32x16, f32](a.as_ptr() + i + 48u).fma(SimdMem::load_unaligned[f32x16, f32](b.as_ptr() + i + 48u), acc3);
         i <- i + 64u;
     }
     $var: f32 total <- acc0.add(&acc1).add(&acc2.add(&acc3)).reduce_sum();
@@ -855,22 +855,22 @@ $enum: SimdError {
 $struct: i32x16 {
     $arr[i32, 16] lanes;
     $fn:"splat"(i32 val) -> i32x16;
-    $fn:"add"(&self, i32x16 other) -> i32x16;
-    $fn:"cmp_gt"(&self, i32x16 other) -> m32x16;
+    $fn:"add"(i32x16 other) -> i32x16;
+    $fn:"cmp_gt"(i32x16 other) -> m32x16;
 }
 
 $struct: f64x8 {
     $arr[f64, 8] lanes;
     $fn:"splat"(f64 val) -> f64x8;
-    $fn:"fma"(&self, f64x8 mult, f64x8 acc) -> f64x8;
-    $fn:"reduce_sum"(&self) -> f64;
+    $fn:"fma"(f64x8 mult, f64x8 acc) -> f64x8;
+    $fn:"reduce_sum"() -> f64;
 }
 
 $struct: m64x8 {
     u8 bitmask;
-    $fn:"select"(&self, f64x8 if_true, f64x8 if_false) -> f64x8;
-    $fn:"any"(&self) -> bool;
-    $fn:"all"(&self) -> bool;
+    $fn:"select"(f64x8 if_true, f64x8 if_false) -> f64x8;
+    $fn:"any"() -> bool;
+    $fn:"all"() -> bool;
 }
 
 $fn:"load_unaligned_f32x16"(*const f32 ptr) -> f32x16;
@@ -916,7 +916,7 @@ All fixed-size SIMD types are `Copy` value types with zero heap allocation and z
 | Capability | C (Intrinsics) | C++ | Python | Rust | Java | Vetra |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Portable SIMD vectors | `<immintrin.h>` / `<arm_neon.h>` | `std::experimental::simd` (P0214) / `std::simd` (C++26) | `numpy` vectorized ops | `std::simd` (`portable_simd`) | `jdk.incubator.vector` | `f32x4`, `f32x8`, `f32x16`, `f64x8` |
-| Predicated masks | `__mmask16` / `svbool_t` | `simd_mask<T>` | boolean ndarray mask | `Mask<T, N>` | `VectorMask<E>` | `m32x16`, `m64x8` |
+| Predicated masks | `__mmask16` / `svbool_t` | `simd_mask[T]` | boolean ndarray mask | `Mask[T, N]` | `VectorMask[E]` | `m32x16`, `m64x8` |
 | FMA | `_mm512_fmadd_ps` | `std::fma` | `numpy` ufunc | `SimdFloat::mul_add` | `FloatVector.fma` | `.fma(mult, acc)` |
 | CPU feature dispatch | `__builtin_cpu_supports` | `<immintrin.h>` + cpuid | `cpuinfo` | `is_x86_feature_detected!` | `VectorSpecies.ofPreferred` | `cpu_has_simd_feature` |
 | Gather/scatter | `_mm512_i32gather_ps` | `simd` `partial_load` | `numpy` fancy indexing | `Simd::gather_or` | `fromArray(.., indexMap)` | `SimdMem::gather` / `scatter` |
@@ -927,7 +927,7 @@ All fixed-size SIMD types are `Copy` value types with zero heap allocation and z
 | Matrix tiles | `_tile_dpbf16ps` | none | none | `core::arch` amx (unstable) | none | `MatrixTile` |
 | Auto-dispatch/multiversion | `target_clones`, ifunc | `[[gnu::target_clones]]` | none | `multiversion` crate | JIT | `Dispatcher`, `@multiversion` (PENDING R2-A4-09) |
 | Vector math (libm) | SVML / SLEEF | SVML via compiler | `numpy` (SVML) | `sleef` crate | `jdk.incubator.vector` lanewise math | `SimdMathPrecision` family |
-| Not provided | x87 FPU stack, MMX (`__m64`), `_mm_empty` | `<xmmintrin.h>` legacy MMX types | -- | `Simd<T, N>` for arbitrary N (non power-of-two lane counts) | auto-vectorisation reports (`-XX:+PrintAssembly`) | lane counts that are not powers of two; MMX |
+| Not provided | x87 FPU stack, MMX (`__m64`), `_mm_empty` | `<xmmintrin.h>` legacy MMX types | -- | `Simd[T, N]` for arbitrary N (non power-of-two lane counts) | auto-vectorisation reports (`-XX:+PrintAssembly`) | lane counts that are not powers of two; MMX |
 
 Migration notes: `_mm512_loadu_ps(p)` -> `load_unaligned_f32x16(p)`; `_mm512_fmadd_ps(a,b,c)` -> `a.fma(b, c)`; `_mm512_cmp_ps_mask(a,b,_CMP_LT_OQ)` -> `SimdCmp::lt(a, b)`; `_mm512_mask_blend_ps(k,a,b)` -> `m.select(b, a)`; `_mm256_movemask_epi8` -> `Mask::to_bitmask`; `_mm_shuffle_epi8` -> `lookup16`; Rust `Simd::<f32, 16>::from_slice` -> `load_slice_or`; Java `FloatVector.SPECIES_512` -> `f32x16`; `svwhilelt_b32(i, n)` -> `Scalable::while_lt(i, n)`; `__builtin_cpu_supports("avx2")` -> `cpu_has_simd_feature(SimdIsaFeature::Avx2)`.
 
@@ -983,12 +983,12 @@ $test: "simd_shift_count_ge_width_is_zero" {
 
 $bench: "simd_dot_f32_1m" {
     $var: $buf[f32] a <- random_f32(1048576u64);   $var: $buf[f32] b <- random_f32(1048576u64);
-    bench_iter(|| { dot_f32(a.as_slice(), b.as_slice()) });         # compute-bound target on AVX-512: >= 80% of peak L2-resident FMA throughput
+    bench_iter($lambda: dot_f32(a.as_slice(), b.as_slice()));         # compute-bound target on AVX-512: >= 80% of peak L2-resident FMA throughput
 }
 
 $bench: "simd_saxpy_256m_bandwidth" {
     $var: $buf[f32] x <- random_f32(268435456u64);   $var: $buf[f32] y <- random_f32(268435456u64);
-    bench_iter(|| { saxpy_512(2.0, x.as_ptr(), y.as_mut_ptr(), 268435456u64) });   # bandwidth-bound: report GiB/s vs STREAM triad
+    bench_iter($lambda: saxpy_512(2.0, x.as_ptr(), y.as_mut_ptr(), 268435456u64));   # bandwidth-bound: report GiB/s vs STREAM triad
 }
 ```
 

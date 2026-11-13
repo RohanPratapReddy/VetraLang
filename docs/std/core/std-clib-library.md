@@ -673,7 +673,7 @@ at $env:$path::$default <- "std.clib" get { "c_fopen", "c_fgets", "c_fclose" }
 $async $fn:"count_lines"(string path) -> Result[u64, ClibError] {
     $var: CFileStream f <- await c_fopen(path, "r")?;
     $var: u64 lines <- 0u;
-    $var: $list<u8> buf <- $list<u8>.with_capacity(4096u);
+    $var: $list[u8] buf <- $list[u8].with_capacity(4096u);
     while ((await c_fgets(&mut buf, &f)).is_some()) { lines <- lines + 1u; }
     $ret Ok(lines);          # f is closed by $drop here
 }

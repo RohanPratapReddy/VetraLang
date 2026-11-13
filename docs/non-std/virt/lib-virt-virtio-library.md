@@ -21,7 +21,7 @@
 The `$lib::virt::virtio` non-standard package library implements the VirtIO v1.2 paravirtualization standard (OASIS), on the *device side* (a VMM/hypervisor serving devices to a guest) and a minimal *driver side* (for Vetra guests and for testing a device against a driver). It defines high-throughput, zero-copy communication rings between guest operating systems and host hypervisors. The library provides implementations of split virtqueue rings, packed virtqueue rings, the PCI (modern) and MMIO transports with the device-status handshake and feature negotiation, event notification file descriptors (`ioeventfd` and `irqfd`), vhost-user client/backend plumbing, and core paravirtualized devices including `virtio-net` (network interface), `virtio-blk` (block storage), `virtio-balloon` (memory balancing), `virtio-console`, `virtio-rng` and `virtio-vsock`.
 
 - **NOTE (execution model)**: Vetra is Hyper-Async. A virtqueue is a lock-free shared-memory ring: `pop`/`push` on a ring that is already populated is **`COMPUTE`** (plain loads/stores plus the barrier rules of §7). Anything that waits for the guest (a kick on an empty available ring), for the backend (TAP/AF_XDP/`io_uring`/NVMe completion), or for a vhost-user peer is **`ASYNC`** and returns `$handle[...]`, completing via `$intr` / `$intr_cycle`; the `ioeventfd` doorbell is turned into an awaited event, never a blocking `read` on an OS thread. The `SYNC-GATE`s relevant here are engine/hardware-owned: the **top-half ISR acknowledgement** for host interrupts that carry the guest's `irqfd`, the **TLB/page-table commit** performed by the hypervisor when the guest memory map changes (`VHOST_USER_SET_MEM_TABLE`), and the **capability trap** for privileged backends (TAP creation, `/dev/vhost-net`, `/dev/vhost-vsock`). No virtio API defines a gate of its own.
-- **NOTE**: receivers keep the dominant `&self` / `&mut self` spelling (`R2-A3-09`); `Atomic[T]` ring indices use the memory orders defined in [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §15.1.2; wire structs are `@repr(C)` (`@repr(packed)` where the spec packs), multi-byte fields are **little-endian on the wire** regardless of host byte order (VirtIO 1.x), converted with `to_le_bytes`/`from_le_bytes`/`to_le`/`from_le` from [`std-memory-ops-and-casting-library.md`](../../std/core/std-memory-ops-and-casting-library.md).
+- **NOTE**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). `Atomic[T]` ring indices use the memory orders defined in [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §15.1.2; wire structs are `@repr(C)` (`@repr(packed)` where the spec packs), multi-byte fields are **little-endian on the wire** regardless of host byte order (VirtIO 1.x), converted with `to_le_bytes`/`from_le_bytes`/`to_le`/`from_le` from [`std-memory-ops-and-casting-library.md`](../../std/core/std-memory-ops-and-casting-library.md).
 
 ### Virtqueue Split Ring Architecture
 ```text
@@ -75,13 +75,13 @@ $struct: VringDesc {
     u16 next;               # Next descriptor index in buffer chain
 }
 
-# Available Ring Buffer (Guest -> Host requests);  [PENDING R2-H1-05: the trailing `ring` array is a flexible-array / guest-memory view, modelled as $list<u16>] `ring` has queue_size entries (power of two <= 32768); the
+# Available Ring Buffer (Guest -> Host requests);  [PENDING R2-H1-05: the trailing `ring` array is a flexible-array / guest-memory view, modelled as $list[u16]] `ring` has queue_size entries (power of two <= 32768); the
 # fixed 256 of the original draft is the default queue size, not a limit of the layout
 @repr(C)
 $struct: VringAvail {
     u16 flags;              # VRING_AVAIL_F_NO_INTERRUPT (1)
     u16 idx;
-    $list<u16> ring;        # queue_size entries (lives in guest memory; modelled as a view)
+    $list[u16] ring;        # queue_size entries (lives in guest memory; modelled as a view)
     u16 used_event;         # only with VIRTIO_F_RING_EVENT_IDX
 }
 
@@ -96,7 +96,7 @@ $struct: VringUsedElem {
 $struct: VringUsed {
     u16 flags;              # VRING_USED_F_NO_NOTIFY (1)
     u16 idx;
-    $list<VringUsedElem> ring;
+    $list[VringUsedElem] ring;
     u16 avail_event;        # only with VIRTIO_F_RING_EVENT_IDX
 }
 
@@ -169,8 +169,8 @@ $struct: IoVec {
 # A popped request: head index + translated chain
 $struct: DescriptorChain {
     u16 head;
-    $list<IoVec> readable;  # driver->device buffers, must precede all writable ones (spec 2.7.4)
-    $list<IoVec> writable;
+    $list[IoVec] readable;  # driver->device buffers, must precede all writable ones (spec 2.7.4)
+    $list[IoVec] writable;
     u32 total_readable;
     u32 total_writable;
 }
@@ -446,29 +446,29 @@ $class: "VirtQueue" {
 
     $static $fn:"with_config"(QueueConfig cfg, &GuestMemoryMap mem) -> Result[VirtQueue, VirtioError];                   # COMPUTE; validates queue_size (power of two, <= 32768) and alignment of the three areas (16/2/4 bytes; packed: 16/4/4); ERR_VIRTIO_INVALID_QUEUE_SIZE, ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED
 
-    $fn:"configure_rings"(&mut self, u64 desc_gpa, u64 avail_gpa, u64 used_gpa) -> void {
-        self.desc_table_gpa <- desc_gpa;
-        self.avail_ring_gpa <- avail_gpa;
-        self.used_ring_gpa <- used_gpa;
+    $fn:"configure_rings"(u64 desc_gpa, u64 avail_gpa, u64 used_gpa) -> void {
+        $cslf.desc_table_gpa <- desc_gpa;
+        $cslf.avail_ring_gpa <- avail_gpa;
+        $cslf.used_ring_gpa <- used_gpa;
     }
 
-    $fn:"pop_available_descriptor"(&mut self) -> u16;                                                                      # original (returns the next head index; see pop)
-    $fn:"pop"(&mut self, &GuestMemoryMap mem) -> Result[Option[DescriptorChain], VirtioError];                             # COMPUTE: reads avail.idx (acquire), fetches ring[last_avail % size], walks the chain (bounded by queue_size, detects loops, validates read-before-write ordering, handles INDIRECT tables), translates every GPA through `mem` (bounds + permission check); None = no new buffers; ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP / DESCRIPTOR_OUT_OF_BOUNDS / MALFORMED_REQUEST / INDIRECT_TABLE_INVALID
-    $fn:"push_used_element"(&mut self, u32 head_id, u32 written_len) -> void;                                              # original; see push_used
-    $fn:"push_used"(&mut self, u16 head, u32 written_len) -> Result[void, VirtioError];                                    # COMPUTE: writes used.ring[last_used % size] = {head, len}, then a release barrier, then used.idx += 1
-    $fn:"should_notify"(&self) -> bool;                                                                                     # COMPUTE: EVENT_IDX: vring_need_event(used_event, new_idx, old_idx); else !(avail.flags & NO_INTERRUPT)
-    $fn:"notify_guest"(&self) -> Result[void, VirtioError];                                                                # COMPUTE: write 1 to the irqfd (an 8-byte eventfd increment, non-blocking) or inject the MSI-X message
-    $fn:"wait_for_kick"(&self) -> $handle[Result[u64, VirtioError]];                                                       # ASYNC: resolves when the guest rang the doorbell (ioeventfd readable); returns the kick count
-    $fn:"enable_device_notifications"(&mut self, bool enable) -> void;                                                     # COMPUTE: clears/sets VRING_USED_F_NO_NOTIFY (or avail_event under EVENT_IDX); callers disable kicks while draining a batch, then re-enable and re-check for a lost wakeup
-    $fn:"pending"(&self) -> u16;                                                                                            # COMPUTE: avail.idx - last_avail_idx (mod 2^16)
-    $fn:"reset"(&mut self) -> void;                                                                                         # COMPUTE: indices to 0 (device reset)
+    $fn:"pop_available_descriptor"() -> u16;                                                                      # original (returns the next head index; see pop)
+    $fn:"pop"(&GuestMemoryMap mem) -> Result[Option[DescriptorChain], VirtioError];                             # COMPUTE: reads avail.idx (acquire), fetches ring[last_avail % size], walks the chain (bounded by queue_size, detects loops, validates read-before-write ordering, handles INDIRECT tables), translates every GPA through `mem` (bounds + permission check); None = no new buffers; ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP / DESCRIPTOR_OUT_OF_BOUNDS / MALFORMED_REQUEST / INDIRECT_TABLE_INVALID
+    $fn:"push_used_element"(u32 head_id, u32 written_len) -> void;                                              # original; see push_used
+    $fn:"push_used"(u16 head, u32 written_len) -> Result[void, VirtioError];                                    # COMPUTE: writes used.ring[last_used % size] = {head, len}, then a release barrier, then used.idx += 1
+    $fn:"should_notify"() -> bool;                                                                                     # COMPUTE: EVENT_IDX: vring_need_event(used_event, new_idx, old_idx); else !(avail.flags & NO_INTERRUPT)
+    $fn:"notify_guest"() -> Result[void, VirtioError];                                                                # COMPUTE: write 1 to the irqfd (an 8-byte eventfd increment, non-blocking) or inject the MSI-X message
+    $fn:"wait_for_kick"() -> $handle[Result[u64, VirtioError]];                                                       # ASYNC: resolves when the guest rang the doorbell (ioeventfd readable); returns the kick count
+    $fn:"enable_device_notifications"(bool enable) -> void;                                                     # COMPUTE: clears/sets VRING_USED_F_NO_NOTIFY (or avail_event under EVENT_IDX); callers disable kicks while draining a batch, then re-enable and re-check for a lost wakeup
+    $fn:"pending"() -> u16;                                                                                            # COMPUTE: avail.idx - last_avail_idx (mod 2^16)
+    $fn:"reset"() -> void;                                                                                         # COMPUTE: indices to 0 (device reset)
 }
 
 # Concrete ring implementations selected by VirtQueue / VirtioPciTransport
 $class: "SplitVirtqueue" {
     $static $fn:"new"(QueueConfig cfg, &GuestMemoryMap mem) -> Result[SplitVirtqueue, VirtioError];                        # COMPUTE
-    $fn:"pop"(&mut self) -> Result[Option[DescriptorChain], VirtioError];                                                   # COMPUTE
-    $fn:"push_used"(&mut self, u16 head, u32 len) -> Result[void, VirtioError];                                            # COMPUTE
+    $fn:"pop"() -> Result[Option[DescriptorChain], VirtioError];                                                   # COMPUTE
+    $fn:"push_used"(u16 head, u32 len) -> Result[void, VirtioError];                                            # COMPUTE
 }
 
 $class: "PackedVirtqueue" {
@@ -476,17 +476,17 @@ $class: "PackedVirtqueue" {
     $field: bool used_wrap_counter;
 
     $static $fn:"new"(QueueConfig cfg, &GuestMemoryMap mem) -> Result[PackedVirtqueue, VirtioError];                       # COMPUTE
-    $fn:"pop"(&mut self) -> Result[Option[DescriptorChain], VirtioError];                                                   # COMPUTE: a descriptor is available when (flags.AVAIL == avail_wrap_counter) && (flags.USED != avail_wrap_counter)
-    $fn:"push_used"(&mut self, u16 buffer_id, u32 len) -> Result[void, VirtioError];                                       # COMPUTE: writes id,len then (after a release barrier) flags with AVAIL == USED == used_wrap_counter; toggles used_wrap_counter on wrap (state `$state_vq_packed_wrapped`)
+    $fn:"pop"() -> Result[Option[DescriptorChain], VirtioError];                                                   # COMPUTE: a descriptor is available when (flags.AVAIL == avail_wrap_counter) && (flags.USED != avail_wrap_counter)
+    $fn:"push_used"(u16 buffer_id, u32 len) -> Result[void, VirtioError];                                       # COMPUTE: writes id,len then (after a release barrier) flags with AVAIL == USED == used_wrap_counter; toggles used_wrap_counter on wrap (state `$state_vq_packed_wrapped`)
 }
 
 # Guest memory view used by every device to translate GPAs
 $class: "GuestMemoryMap" {
     $static $fn:"new"() -> GuestMemoryMap;                                                                                  # COMPUTE
-    $fn:"add_region"(&mut self, u64 gpa, u64 size, u64 host_addr, bool read_only) -> Result[void, VirtioError];            # COMPUTE; ERR_VIRTIO_MEMORY_TABLE_INVALID on overlap
-    $fn:"translate"(&self, u64 gpa, u64 len, bool write) -> Result[u64, VirtioError];                                      # COMPUTE: O(log R) region lookup; the range [gpa, gpa+len) must lie wholly inside ONE region (overflow-checked); ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED
-    $fn:"read_obj"[T](&self, u64 gpa) -> Result[T, VirtioError];                                                            # COMPUTE; volatile read + endian conversion for wire structs
-    $fn:"write_obj"[T](&self, u64 gpa, T val) -> Result[void, VirtioError];                                                 # COMPUTE
+    $fn:"add_region"(u64 gpa, u64 size, u64 host_addr, bool read_only) -> Result[void, VirtioError];            # COMPUTE; ERR_VIRTIO_MEMORY_TABLE_INVALID on overlap
+    $fn:"translate"(u64 gpa, u64 len, bool write) -> Result[u64, VirtioError];                                      # COMPUTE: O(log R) region lookup; the range [gpa, gpa+len) must lie wholly inside ONE region (overflow-checked); ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED
+    $fn:"read_obj"[T](u64 gpa) -> Result[T, VirtioError];                                                            # COMPUTE; volatile read + endian conversion for wire structs
+    $fn:"write_obj"[T](u64 gpa, T val) -> Result[void, VirtioError];                                                 # COMPUTE
 }
 
 $fn:"vring_need_event"(u16 event_idx, u16 new_idx, u16 old_idx) -> bool;                                                  # COMPUTE (free function): (u16)(new_idx - event_idx - 1) < (u16)(new_idx - old_idx)
@@ -494,12 +494,12 @@ $fn:"vring_need_event"(u16 event_idx, u16 new_idx, u16 old_idx) -> bool;        
 # Transport: modern PCI (common cfg + notify + ISR + device cfg capabilities)
 $class: "VirtioPciTransport" {
     $static $fn:"new"(u32 device_id, u64 device_features, u16 num_queues) -> VirtioPciTransport;                           # COMPUTE; vendor 0x1AF4, PCI device id 0x1040 + device_id, subsystem = device_id
-    $fn:"mmio_read"(&self, u64 offset, u8 size) -> u64;                                                                     # COMPUTE: common-cfg registers (device_feature_select/device_feature, driver_feature_select/driver_feature, msix_config, num_queues, device_status, config_generation, queue_select, queue_size, queue_msix_vector, queue_enable, queue_notify_off, queue_desc/avail/used 64-bit)
-    $fn:"mmio_write"(&mut self, u64 offset, u8 size, u64 value) -> Result[void, VirtioError];                              # COMPUTE: drives virtio_device_status_fsm; writing a status with FEATURES_OK validates the feature set (ERR_VIRTIO_FEATURE_NEGOTIATION_FAILED -> device clears FEATURES_OK)
-    $fn:"status"(&self) -> u8;                                                                                              # COMPUTE
-    $fn:"queue"(&mut self, u16 index) -> Option[&mut VirtQueue];                                                            # COMPUTE; Some only after queue_enable and DRIVER_OK
-    $fn:"signal_config_change"(&mut self) -> Result[void, VirtioError];                                                     # COMPUTE: bumps config_generation and raises the config interrupt
-    $fn:"set_needs_reset"(&mut self) -> void;                                                                               # COMPUTE: sets DEVICE_NEEDS_RESET (64) + config interrupt
+    $fn:"mmio_read"(u64 offset, u8 size) -> u64;                                                                     # COMPUTE: common-cfg registers (device_feature_select/device_feature, driver_feature_select/driver_feature, msix_config, num_queues, device_status, config_generation, queue_select, queue_size, queue_msix_vector, queue_enable, queue_notify_off, queue_desc/avail/used 64-bit)
+    $fn:"mmio_write"(u64 offset, u8 size, u64 value) -> Result[void, VirtioError];                              # COMPUTE: drives virtio_device_status_fsm; writing a status with FEATURES_OK validates the feature set (ERR_VIRTIO_FEATURE_NEGOTIATION_FAILED -> device clears FEATURES_OK)
+    $fn:"status"() -> u8;                                                                                              # COMPUTE
+    $fn:"queue"(u16 index) -> Option[&mut VirtQueue];                                                            # COMPUTE; Some only after queue_enable and DRIVER_OK
+    $fn:"signal_config_change"() -> Result[void, VirtioError];                                                     # COMPUTE: bumps config_generation and raises the config interrupt
+    $fn:"set_needs_reset"() -> void;                                                                               # COMPUTE: sets DEVICE_NEEDS_RESET (64) + config interrupt
 }
 
 
@@ -522,14 +522,14 @@ $class: "VirtioNetDevice" {
     }
 
     $static $fn:"with_backend"($buf[u8, 6] mac, NetBackendConfig cfg) -> $handle[Result[VirtioNetDevice, VirtioError]];  # ASYNC: opens/configures the TAP (TUNSETIFF IFF_TAP|IFF_NO_PI|IFF_VNET_HDR, TUNSETVNETHDRSZ=12), optional /dev/vhost-net or AF_XDP socket; needs $cap_net_admin
-    $fn:"offered_features"(&self) -> u64;                                                                                   # COMPUTE: VIRTIO_NET_F_CSUM(0), GUEST_CSUM(1), MTU(3), MAC(5), GUEST_TSO4/6(7,8), GUEST_ECN(9), GUEST_UFO(10), HOST_TSO4/6(11,12), HOST_ECN(13), HOST_UFO(14), MRG_RXBUF(15), STATUS(16), CTRL_VQ(17), CTRL_RX(18), CTRL_VLAN(19), MQ(22), CTRL_MAC_ADDR(23) | common bits
-    $fn:"transmit_frame"(&mut self, &$buf[u8] frame_data) -> bool;                                                        # original (copy a host frame into guest RX descriptors is receive; this name kept: see tx_poll / rx_inject)
-    $fn:"receive_frame"(&mut self, &$buf[u8] frame_data) -> bool;                                                          # original
-    $fn:"tx_poll"(&mut self, &GuestMemoryMap mem, u32 budget) -> Result[u32, VirtioError];                                  # COMPUTE: pops up to `budget` TX chains, strips the 12-byte virtio_net_hdr, applies NEEDS_CSUM (compute at csum_start/csum_offset) and GSO segmentation if the backend lacks offloads, hands frames to the backend, pushes used (len = 0), notifies once per batch; returns packets sent
-    $fn:"rx_inject"(&mut self, &GuestMemoryMap mem, &$buf[u8] frame) -> Result[bool, VirtioError];                          # COMPUTE: writes header (+ num_buffers) and frame into one or, with MRG_RXBUF, several RX buffers; false (and a counted drop) when the guest has no RX buffers posted
-    $fn:"run"(&mut self) -> $handle[Result[void, VirtioError]];                                                             # ASYNC: event loop: awaits TX kicks and backend readability, polls with budget 256 and yields (`$yield`) between batches; completes on reset/shutdown
-    $fn:"set_link"(&mut self, bool up) -> void;                                                                             # COMPUTE: VIRTIO_NET_S_LINK_UP in config space + config-change interrupt
-    $fn:"counters"(&self) -> DeviceCounters;                                                                                # COMPUTE
+    $fn:"offered_features"() -> u64;                                                                                   # COMPUTE: VIRTIO_NET_F_CSUM(0), GUEST_CSUM(1), MTU(3), MAC(5), GUEST_TSO4/6(7,8), GUEST_ECN(9), GUEST_UFO(10), HOST_TSO4/6(11,12), HOST_ECN(13), HOST_UFO(14), MRG_RXBUF(15), STATUS(16), CTRL_VQ(17), CTRL_RX(18), CTRL_VLAN(19), MQ(22), CTRL_MAC_ADDR(23) | common bits
+    $fn:"transmit_frame"(&$buf[u8] frame_data) -> bool;                                                        # original (copy a host frame into guest RX descriptors is receive; this name kept: see tx_poll / rx_inject)
+    $fn:"receive_frame"(&$buf[u8] frame_data) -> bool;                                                          # original
+    $fn:"tx_poll"(&GuestMemoryMap mem, u32 budget) -> Result[u32, VirtioError];                                  # COMPUTE: pops up to `budget` TX chains, strips the 12-byte virtio_net_hdr, applies NEEDS_CSUM (compute at csum_start/csum_offset) and GSO segmentation if the backend lacks offloads, hands frames to the backend, pushes used (len = 0), notifies once per batch; returns packets sent
+    $fn:"rx_inject"(&GuestMemoryMap mem, &$buf[u8] frame) -> Result[bool, VirtioError];                          # COMPUTE: writes header (+ num_buffers) and frame into one or, with MRG_RXBUF, several RX buffers; false (and a counted drop) when the guest has no RX buffers posted
+    $fn:"run"() -> $handle[Result[void, VirtioError]];                                                             # ASYNC: event loop: awaits TX kicks and backend readability, polls with budget 256 and yields (`$yield`) between batches; completes on reset/shutdown
+    $fn:"set_link"(bool up) -> void;                                                                             # COMPUTE: VIRTIO_NET_S_LINK_UP in config space + config-change interrupt
+    $fn:"counters"() -> DeviceCounters;                                                                                # COMPUTE
 }
 
 # VirtIO Block Storage Device (virtio-blk)
@@ -551,11 +551,11 @@ $class: "VirtioBlockDevice" {
     }
 
     $static $fn:"with_backend"(BlockBackendConfig cfg) -> $handle[Result[VirtioBlockDevice, VirtioError]];               # ASYNC: opens the image (O_DIRECT optional), sizes it, creates the io_uring instance(s)
-    $fn:"process_io_request"(&mut self, VirtioBlockRequest req, &mut $buf[u8] buffer) -> u8;                              # original: synchronous-looking request body (status byte); the real data path is handle_request
-    $fn:"handle_request"(&mut self, DescriptorChain chain, &GuestMemoryMap mem) -> $handle[Result[u8, VirtioError]];        # ASYNC: parses {header(16B, readable), data segments, status(1B, writable)}; READ/WRITE become io_uring readv/writev at sector*512; FLUSH -> fsync (a strict durability fence, SYNC-GATE owned by the engine) only if writeback_cache; DISCARD/WRITE_ZEROES -> fallocate(PUNCH_HOLE|ZERO_RANGE); completion writes the status byte, then push_used
-    $fn:"run"(&mut self) -> $handle[Result[void, VirtioError]];                                                             # ASYNC: per-queue loop: await kick, drain with notifications suppressed, submit all requests as one io_uring batch, re-enable notifications, check for a late arrival (lost-wakeup guard)
-    $fn:"resize"(&mut self, u64 new_sectors) -> Result[void, VirtioError];                                                  # COMPUTE: updates capacity, config-change interrupt
-    $fn:"counters"(&self) -> DeviceCounters;                                                                                # COMPUTE
+    $fn:"process_io_request"(VirtioBlockRequest req, &mut $buf[u8] buffer) -> u8;                              # original: synchronous-looking request body (status byte); the real data path is handle_request
+    $fn:"handle_request"(DescriptorChain chain, &GuestMemoryMap mem) -> $handle[Result[u8, VirtioError]];        # ASYNC: parses {header(16B, readable), data segments, status(1B, writable)}; READ/WRITE become io_uring readv/writev at sector*512; FLUSH -> fsync (a strict durability fence, SYNC-GATE owned by the engine) only if writeback_cache; DISCARD/WRITE_ZEROES -> fallocate(PUNCH_HOLE|ZERO_RANGE); completion writes the status byte, then push_used
+    $fn:"run"() -> $handle[Result[void, VirtioError]];                                                             # ASYNC: per-queue loop: await kick, drain with notifications suppressed, submit all requests as one io_uring batch, re-enable notifications, check for a late arrival (lost-wakeup guard)
+    $fn:"resize"(u64 new_sectors) -> Result[void, VirtioError];                                                  # COMPUTE: updates capacity, config-change interrupt
+    $fn:"counters"() -> DeviceCounters;                                                                                # COMPUTE
 }
 
 # VirtIO Dynamic Memory Balloon Device (virtio-balloon)
@@ -574,45 +574,45 @@ $class: "VirtioBalloonDevice" {
         };
     }
 
-    $fn:"set_target_pages"(&mut self, u64 target) -> void {
-        self.target_balloon_pages <- target;
+    $fn:"set_target_pages"(u64 target) -> void {
+        $cslf.target_balloon_pages <- target;
     }
 
-    $fn:"process_inflate"(&mut self, DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];             # COMPUTE: the guest lists PFNs (u32, in 4 KiB units) it gave away; the host madvise(MADV_DONTNEED)s each page (or marks it free for the hypervisor `Vm.protect`)
-    $fn:"process_deflate"(&mut self, DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];             # COMPUTE
-    $fn:"request_stats"(&mut self) -> $handle[Result[$list<(u16, u64)>, VirtioError]];                                      # ASYNC: stats queue round trip: tags VIRTIO_BALLOON_S_SWAP_IN(0), SWAP_OUT, MAJFLT, MINFLT, MEMFREE(4), MEMTOT(5), AVAIL(6), CACHES(7), HTLB_PGALLOC, HTLB_PGFAIL
-    $fn:"report_free_pages"(&mut self, DescriptorChain chain, &GuestMemoryMap mem) -> Result[u64, VirtioError];            # COMPUTE: free-page reporting (VIRTIO_BALLOON_F_REPORTING) of >= pageblock-order ranges; bytes reclaimed
-    $fn:"deflate_on_oom"(&self) -> bool;                                                                                    # COMPUTE: VIRTIO_BALLOON_F_DEFLATE_ON_OOM negotiated
+    $fn:"process_inflate"(DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];             # COMPUTE: the guest lists PFNs (u32, in 4 KiB units) it gave away; the host madvise(MADV_DONTNEED)s each page (or marks it free for the hypervisor `Vm.protect`)
+    $fn:"process_deflate"(DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];             # COMPUTE
+    $fn:"request_stats"() -> $handle[Result[$list[(u16, u64)], VirtioError]];                                      # ASYNC: stats queue round trip: tags VIRTIO_BALLOON_S_SWAP_IN(0), SWAP_OUT, MAJFLT, MINFLT, MEMFREE(4), MEMTOT(5), AVAIL(6), CACHES(7), HTLB_PGALLOC, HTLB_PGFAIL
+    $fn:"report_free_pages"(DescriptorChain chain, &GuestMemoryMap mem) -> Result[u64, VirtioError];            # COMPUTE: free-page reporting (VIRTIO_BALLOON_F_REPORTING) of >= pageblock-order ranges; bytes reclaimed
+    $fn:"deflate_on_oom"() -> bool;                                                                                    # COMPUTE: VIRTIO_BALLOON_F_DEFLATE_ON_OOM negotiated
 }
 
 # VirtIO console (virtio-console: RX queue 0, TX queue 1; with MULTIPORT, control queues 2,3)
 $class: "VirtioConsoleDevice" {
     $static $fn:"new"(u16 cols, u16 rows) -> VirtioConsoleDevice;                                                           # COMPUTE; VIRTIO_CONSOLE_F_SIZE
-    $fn:"guest_write"(&mut self, &GuestMemoryMap mem) -> Result[$buf[u8], VirtioError];                                     # COMPUTE: drains TX chains into one host buffer
-    $fn:"host_write"(&mut self, &GuestMemoryMap mem, &$buf[u8] bytes) -> Result[u32, VirtioError];                          # COMPUTE: fills RX chains; bytes consumed (backpressure: remainder stays with the caller)
-    $fn:"run"(&mut self, $queue[$buf[u8]] from_host, $queue[$buf[u8]] to_host) -> $handle[Result[void, VirtioError]];       # ASYNC
+    $fn:"guest_write"(&GuestMemoryMap mem) -> Result[$buf[u8], VirtioError];                                     # COMPUTE: drains TX chains into one host buffer
+    $fn:"host_write"(&GuestMemoryMap mem, &$buf[u8] bytes) -> Result[u32, VirtioError];                          # COMPUTE: fills RX chains; bytes consumed (backpressure: remainder stays with the caller)
+    $fn:"run"($queue[$buf[u8]] from_host, $queue[$buf[u8]] to_host) -> $handle[Result[void, VirtioError]];       # ASYNC
 }
 
 # VirtIO entropy source
 $class: "VirtioRngDevice" {
     $static $fn:"new"() -> VirtioRngDevice;                                                                                 # COMPUTE
-    $fn:"handle_request"(&mut self, DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];                # COMPUTE: fills every writable segment from the host CSPRNG (getrandom); bytes written; a rate limiter (token bucket) bounds a hostile guest's draw on host entropy
+    $fn:"handle_request"(DescriptorChain chain, &GuestMemoryMap mem) -> Result[u32, VirtioError];                # COMPUTE: fills every writable segment from the host CSPRNG (getrandom); bytes written; a rate limiter (token bucket) bounds a hostile guest's draw on host entropy
 }
 
 # VirtIO socket (AF_VSOCK, guest<->host without a NIC)
 $class: "VirtioVsockDevice" {
     $static $fn:"new"(u64 guest_cid) -> VirtioVsockDevice;                                                                 # COMPUTE; host CID is 2; CIDs 0,1 reserved, 0xFFFFFFFF (= -1U) invalid
-    $fn:"listen"(&mut self, u32 port) -> Result[$queue[u64], VirtioError];                                                  # COMPUTE: returns the accept queue of connection ids
-    $fn:"connect_to_guest"(&mut self, u32 port) -> $handle[Result[u64, VirtioError]];                                       # ASYNC: sends OP_REQUEST (op 1), awaits OP_RESPONSE (op 2) with credit info; the 44-byte header (src_cid, dst_cid, src_port, dst_port, len, type, op, flags, buf_alloc, fwd_cnt) is `@repr(C)`
+    $fn:"listen"(u32 port) -> Result[$queue[u64], VirtioError];                                                  # COMPUTE: returns the accept queue of connection ids
+    $fn:"connect_to_guest"(u32 port) -> $handle[Result[u64, VirtioError]];                                       # ASYNC: sends OP_REQUEST (op 1), awaits OP_RESPONSE (op 2) with credit info; the 44-byte header (src_cid, dst_cid, src_port, dst_port, len, type, op, flags, buf_alloc, fwd_cnt) is `@repr(C)`
 }
 
 # vhost-user (out-of-process device backend over a UNIX socket)
 $class: "VhostUserClient" {
     $static $fn:"connect"(string socket_path) -> $handle[Result[VhostUserClient, VirtioError]];                              # ASYNC; ERR_VIRTIO_VHOST_USER_SOCKET_CLOSED
-    $fn:"negotiate"(&mut self, u64 virtio_features, u64 protocol_features) -> $handle[Result[u64, VirtioError]];            # ASYNC: GET_FEATURES/SET_FEATURES, GET_PROTOCOL_FEATURES/SET_PROTOCOL_FEATURES; ERR_VIRTIO_VHOST_USER_PROTOCOL_ERROR
-    $fn:"set_mem_table"(&mut self, &$list<VhostMemRegion> regions) -> $handle[Result[void, VirtioError]];                  # ASYNC: SET_MEM_TABLE with memfds as SCM_RIGHTS ancillary data; the backend mmaps them (zero copy)
-    $fn:"set_vring"(&mut self, u16 index, QueueConfig cfg, i32 kick_fd, i32 call_fd) -> $handle[Result[void, VirtioError]];  # ASYNC: SET_VRING_NUM/ADDR/BASE/KICK/CALL/ENABLE
-    $fn:"get_vring_base"(&mut self, u16 index) -> $handle[Result[u16, VirtioError]];                                         # ASYNC: stops the ring and returns the last avail index (needed for migration/handover)
+    $fn:"negotiate"(u64 virtio_features, u64 protocol_features) -> $handle[Result[u64, VirtioError]];            # ASYNC: GET_FEATURES/SET_FEATURES, GET_PROTOCOL_FEATURES/SET_PROTOCOL_FEATURES; ERR_VIRTIO_VHOST_USER_PROTOCOL_ERROR
+    $fn:"set_mem_table"(&$list[VhostMemRegion] regions) -> $handle[Result[void, VirtioError]];                  # ASYNC: SET_MEM_TABLE with memfds as SCM_RIGHTS ancillary data; the backend mmaps them (zero copy)
+    $fn:"set_vring"(u16 index, QueueConfig cfg, i32 kick_fd, i32 call_fd) -> $handle[Result[void, VirtioError]];  # ASYNC: SET_VRING_NUM/ADDR/BASE/KICK/CALL/ENABLE
+    $fn:"get_vring_base"(u16 index) -> $handle[Result[u16, VirtioError]];                                         # ASYNC: stops the ring and returns the last avail index (needed for migration/handover)
 }
 ```
 
@@ -717,8 +717,8 @@ $async $fn:"blk_queue_loop"(&mut VirtQueue q, &GuestMemoryMap mem, BlockBackend 
     while (true) {
         $await q.wait_for_kick()?;                      # ioeventfd turned into an awaited event
         q.enable_device_notifications(false);           # suppress further kicks while draining
-        $var: $list<$handle[Result[u8, VirtioError]]> inflight <- [];
-        $var: $list<u16> heads <- [];
+        $var: $list[$handle[Result[u8, VirtioError]]] inflight <- [];
+        $var: $list[u16] heads <- [];
         while (true) {
             $match: q.pop(mem)? {
                 Some(chain) => {

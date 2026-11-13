@@ -9,7 +9,7 @@
 - **NOTE (execution model)**: Vetra is Hyper-Async. All store I/O (`open`, tensor/block reads, conversion) is `ASYNC` (non-`_async` signatures below are in *awaited form*, see section 1.1; reuse of gap `R2-F4-02`); parsing, sandboxed unpickling and bound checking are `COMPUTE`; the only `SYNC-GATE` is constant-time zeroization of decoded secret buffers. No API here blocks an OS thread.
 - **NOTE (memory tiers)**: tensor slabs are mapped or copied into `$vmem` at the requested tier (`$tier0_cache`, `$tier1_vram`, `$tier2_dram`, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage`; default `$tier2_dram`, `$tier1_vram` for GPU-bound weights). Files that exceed the tier capacity stay `$tier5_storage`-backed (`mmap`) and page in on demand.
 - **NOTE (error type)**: all fallible APIs return `ExternalStoreError` (section 6, `@error_band("E8890..E8899")`). The 12 legacy ids `ERR_EXT_001`..`ERR_EXT_024` are kept as the *legacy-id* column of the mapping table in section 6.
-> **PENDING CONVENTION (R2-F5-07)**: this file keeps its round-1 spellings (`$cls: ($name <- ...)`, `$var:` struct fields, `Vec[...]`/`Map[...]`, `mut &self`, `$std:$file:stores` namespace separator); they are not defined in conventions and are retained pending the owner's receiver/notation decision (see R2-A3-09,24,25). Only new sections add `$iter[...]` and `$handle` forms from the conventions. Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
+> **PENDING CONVENTION (R2-F5-07)**: this file keeps its round-1 spellings (`$cls: ($name <- ...)`, `$var:` struct fields, `Vec[...]`/`Map[...]`, `$std:$file:stores` namespace separator); they are not defined in conventions and are retained pending the owner's receiver/notation decision (see R2-A3-09,24,25). Only new sections add `$iter[...]` and `$handle` forms from the conventions. Every `$stmac` state MUST strictly be declared as an individual `$struct: $state_*` (`E4001`).
 
 ---
 
@@ -163,42 +163,42 @@ $struct: ExternalTensorDesc {
 
 $cls: ($name <- "PyTorchArchive") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[PyTorchArchive, ExternalStoreError];
-    $method: "tensor_names"(&self) -> Vec[string];
-    $method: "read_tensor_vmem"(mut &self, str name, uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
-    $method: "to_vts"(mut &self, str out_vts_path, float32 shard_max_gb <- 4.0f) -> Result[$void, ExternalStoreError];
+    $method: "tensor_names"() -> Vec[string];
+    $method: "read_tensor_vmem"(str name, uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "to_vts"(str out_vts_path, float32 shard_max_gb <- 4.0f) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "ShardedSafetensorsStore") {
     $static $method: "open"(str path_or_index_json, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[ShardedSafetensorsStore, ExternalStoreError];
-    $method: "metadata"(&self) -> &Map[string, string];
-    $method: "tensors"(&self) -> Vec[ExternalTensorDesc];
-    $method: "mmap_to_vmem"(mut &self, str tensor_name, uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "metadata"() -> &Map[string, string];
+    $method: "tensors"() -> Vec[ExternalTensorDesc];
+    $method: "mmap_to_vmem"(str tensor_name, uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
     $static $method: "write_sharded"(str out_dir, const &Map[string, $vmem_handle] weights, float32 shard_max_gb <- 4.0f) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "JoblibStore") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[JoblibStore, ExternalStoreError];
-    $method: "estimator_fqn"(&self) -> string;
-    $method: "to_vml"(mut &self, str out_vml_path) -> Result[$void, ExternalStoreError];
+    $method: "estimator_fqn"() -> string;
+    $method: "to_vml"(str out_vml_path) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "GgufStore") {
     $static $method: "open_mmap"(str path, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[GgufStore, ExternalStoreError];
-    $method: "kv_metadata"(&self) -> &Map[string, Any];
-    $method: "tensors"(&self) -> Vec[ExternalTensorDesc];
-    $method: "to_vts"(mut &self, str out_vts_path) -> Result[$void, ExternalStoreError];
+    $method: "kv_metadata"() -> &Map[string, Any];
+    $method: "tensors"() -> Vec[ExternalTensorDesc];
+    $method: "to_vts"(str out_vts_path) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "OnnxStore") {
     $static $method: "open"(str path, Option[str] external_data_dir <- None) -> Result[OnnxStore, ExternalStoreError];
-    $method: "opset_version"(&self) -> uint32;
-    $method: "to_vtg"(mut &self, str out_vtg_path) -> Result[$void, ExternalStoreError];
+    $method: "opset_version"() -> uint32;
+    $method: "to_vtg"(str out_vtg_path) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "TfliteStore") {
     $static $method: "open_checked"(str path) -> Result[TfliteStore, ExternalStoreError];
-    $method: "subgraph_count"(&self) -> uint32;
-    $method: "to_vtg"(mut &self, str out_vtg_path) -> Result[$void, ExternalStoreError];
+    $method: "subgraph_count"() -> uint32;
+    $method: "to_vtg"(str out_vtg_path) -> Result[$void, ExternalStoreError];
 }
 ```
 
@@ -263,45 +263,45 @@ $cls: ($name <- "StoreCommon") {
 }
 $cls: ($name <- "KerasStore") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[KerasStore, ExternalStoreError];
-    $method: "config_json"(&self) -> str;
-    $method: "layer_names"(&self) -> Vec[string];
-    $method: "to_vtg"(mut &self, str out_vtg_path) -> Result[$void, ExternalStoreError];
+    $method: "config_json"() -> str;
+    $method: "layer_names"() -> Vec[string];
+    $method: "to_vtg"(str out_vtg_path) -> Result[$void, ExternalStoreError];
 }
 $cls: ($name <- "TfSavedModelStore") {
     $static $method: "open_dir"(str dir, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[TfSavedModelStore, ExternalStoreError];
-    $method: "signatures"(&self) -> Vec[string];
-    $method: "variables"(&self) -> Vec[ExternalTensorDesc];
-    $method: "mmap_to_vmem"(mut &self, str tensor_name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "signatures"() -> Vec[string];
+    $method: "variables"() -> Vec[ExternalTensorDesc];
+    $method: "mmap_to_vmem"(str tensor_name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
 }
 $cls: ($name <- "PmmlStore") {
     $static $method: "open"(str path) -> Result[PmmlStore, ExternalStoreError];
-    $method: "model_kinds"(&self) -> Vec[string];
-    $method: "to_vml"(mut &self, str out_vml_path) -> Result[$void, ExternalStoreError];
+    $method: "model_kinds"() -> Vec[string];
+    $method: "to_vml"(str out_vml_path) -> Result[$void, ExternalStoreError];
 }
 $cls: ($name <- "CoreMlStore") {
     $static $method: "open"(str path) -> Result[CoreMlStore, ExternalStoreError];
-    $method: "specification_version"(&self) -> uint32;
-    $method: "to_vtg"(mut &self, str out_vtg_path) -> Result[$void, ExternalStoreError];
+    $method: "specification_version"() -> uint32;
+    $method: "to_vtg"(str out_vtg_path) -> Result[$void, ExternalStoreError];
 }
 $cls: ($name <- "TreeEnsembleStore") {
     $static $method: "open"(str path, ExternalStoreFormat fmt <- ExternalStoreFormat::AutoDetect) -> Result[TreeEnsembleStore, ExternalStoreError];
-    $method: "to_vml"(mut &self, str out_vml_path) -> Result[$void, ExternalStoreError];
+    $method: "to_vml"(str out_vml_path) -> Result[$void, ExternalStoreError];
 }
 $cls: ($name <- "NpyStore") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[NpyStore, ExternalStoreError];
-    $method: "arrays"(&self) -> Vec[ExternalTensorDesc];
-    $method: "mmap_to_vmem"(mut &self, str name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "arrays"() -> Vec[ExternalTensorDesc];
+    $method: "mmap_to_vmem"(str name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
 }
 $cls: ($name <- "OnnxStoreExt") {
-    $method: "unsupported_ops"(&self) -> Vec[string];
-    $method: "external_data_files"(&self) -> Vec[string];
-    $method: "input_specs"(&self) -> Vec[ExternalTensorDesc];
+    $method: "unsupported_ops"() -> Vec[string];
+    $method: "external_data_files"() -> Vec[string];
+    $method: "input_specs"() -> Vec[ExternalTensorDesc];
 }
 $cls: ($name <- "GgufStoreExt") {
     $static $method: "open_split"(str first_shard_path, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[GgufStore, ExternalStoreError];
-    $method: "architecture"(&self) -> string;
-    $method: "alignment"(&self) -> uint32;
-    $method: "dequantize_to_vmem"(mut &self, str tensor_name, str out_dtype <- "float32", uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "architecture"() -> string;
+    $method: "alignment"() -> uint32;
+    $method: "dequantize_to_vmem"(str tensor_name, str out_dtype <- "float32", uint8 vmem_tier <- $vmem.$tier1_vram) -> Result[$vmem_handle, ExternalStoreError];
 }
 ```
 
@@ -317,20 +317,20 @@ $cls: ($name <- "GgufStoreExt") {
 $cls: ($name <- "ProtoSchema") {
     $static $method: "from_proto_file"(str proto_path) -> Result[ProtoSchema, ExternalStoreError];
     $static $method: "from_descriptor_set"(const &[uint8] fds_bytes) -> Result[ProtoSchema, ExternalStoreError];
-    $method: "decode_pb"(&self, str message_name, const &[uint8] raw_pb) -> Result[DynamicProtoMessage, ExternalStoreError];
-    $method: "decode_pbtxt"(&self, str message_name, str pbtxt) -> Result[DynamicProtoMessage, ExternalStoreError];
-    $method: "encode_pb"(&self, const &DynamicProtoMessage msg) -> Result[Vec[uint8], ExternalStoreError];
+    $method: "decode_pb"(str message_name, const &[uint8] raw_pb) -> Result[DynamicProtoMessage, ExternalStoreError];
+    $method: "decode_pbtxt"(str message_name, str pbtxt) -> Result[DynamicProtoMessage, ExternalStoreError];
+    $method: "encode_pb"(const &DynamicProtoMessage msg) -> Result[Vec[uint8], ExternalStoreError];
 }
 
 $cls: ($name <- "FlatBufStore") {
     $static $method: "open_checked"(str bin_path, Option[str] bfbs_schema_path <- None) -> Result[FlatBufStore, ExternalStoreError];
-    $method: "to_vzbuf"(mut &self, str out_vzbuf_path) -> Result[$void, ExternalStoreError];
+    $method: "to_vzbuf"(str out_vzbuf_path) -> Result[$void, ExternalStoreError];
 }
 
 $cls: ($name <- "AvroContainerFile") {
     $static $method: "open"(str path) -> Result[AvroContainerFile, ExternalStoreError];
-    $method: "schema_json"(&self) -> str;
-    $method: "iter_records"(mut &self) -> Vec[Map[string, Any]];
+    $method: "schema_json"() -> str;
+    $method: "iter_records"() -> Vec[Map[string, Any]];
     $static $method: "write"(str path, str schema_json, const &[Map[string, Any]] records, str codec <- "zstd") -> Result[$void, ExternalStoreError];
 }
 ```
@@ -346,12 +346,12 @@ $cls: ($name <- "AvroContainerFile") {
 
 ```vetra
 $cls: ($name <- "ProtoSchemaExt") {
-    $method: "to_json"(&self, const &DynamicProtoMessage msg, bool emit_defaults <- false) -> Result[str, ExternalStoreError];
-    $method: "from_json"(&self, str message_name, str json) -> Result[DynamicProtoMessage, ExternalStoreError];
-    $method: "message_names"(&self) -> Vec[string];
-    $method: "field_descriptors"(&self, str message_name) -> Result[Vec[string], ExternalStoreError];
-    $method: "decode_delimited"(&self, str message_name, const &[uint8] raw) -> Result[Vec[DynamicProtoMessage], ExternalStoreError];     # length-delimited stream (varint prefix)
-    $method: "encode_text"(&self, const &DynamicProtoMessage msg) -> Result[str, ExternalStoreError];
+    $method: "to_json"(const &DynamicProtoMessage msg, bool emit_defaults <- false) -> Result[str, ExternalStoreError];
+    $method: "from_json"(str message_name, str json) -> Result[DynamicProtoMessage, ExternalStoreError];
+    $method: "message_names"() -> Vec[string];
+    $method: "field_descriptors"(str message_name) -> Result[Vec[string], ExternalStoreError];
+    $method: "decode_delimited"(str message_name, const &[uint8] raw) -> Result[Vec[DynamicProtoMessage], ExternalStoreError];     # length-delimited stream (varint prefix)
+    $method: "encode_text"(const &DynamicProtoMessage msg) -> Result[str, ExternalStoreError];
 }
 ```
 
@@ -366,9 +366,9 @@ Primitive types `null, boolean, int, long (zigzag varint), float, double, bytes,
 
 ```vetra
 $cls: ($name <- "AvroContainerFileExt") {
-    $method: "iter_records_stream"(mut &self) -> $iter[Result[Map[string, Any], ExternalStoreError]];          # ASYNC refill per block
-    $method: "codec"(&self) -> string;
-    $method: "block_count"(&self) -> uint64;
+    $method: "iter_records_stream"() -> $iter[Result[Map[string, Any], ExternalStoreError]];          # ASYNC refill per block
+    $method: "codec"() -> string;
+    $method: "block_count"() -> uint64;
     $static $method: "decode_with_reader_schema"(const &[uint8] datum, str writer_schema_json, str reader_schema_json) -> Result[Any, ExternalStoreError];
     $static $method: "fingerprint_crc64"(str canonical_schema_json) -> uint64;
 }
@@ -412,27 +412,27 @@ $enum: SciStoreKind { NetCdfClassic, NetCdf4, Fits, StataDta, SpssSav, SasBdat, 
 $cls: ($name <- "StatPackageStore") {
     # Stata .dta (format 117/118/119), SPSS .sav/.zsav, SAS .sas7bdat/.xpt
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[StatPackageStore, ExternalStoreError];
-    $method: "variable_labels"(&self) -> Map[string, string];
-    $method: "value_labels"(&self) -> Map[string, Map[int64, string]];
-    $method: "to_dataframe"(mut &self) -> Result[DataFrame, ExternalStoreError];                    # ASYNC (block reads)
+    $method: "variable_labels"() -> Map[string, string];
+    $method: "value_labels"() -> Map[string, Map[int64, string]];
+    $method: "to_dataframe"() -> Result[DataFrame, ExternalStoreError];                    # ASYNC (block reads)
 }
 $cls: ($name <- "NetCdfStore") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[NetCdfStore, ExternalStoreError];   # CDF-1/2/5 parsed natively, NetCDF-4 via HDF5 delegation
-    $method: "dimensions"(&self) -> Map[string, uint64];
-    $method: "variables"(&self) -> Vec[ExternalTensorDesc];
-    $method: "global_attributes"(&self) -> Map[string, Any];
-    $method: "read_variable_vmem"(mut &self, str name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "dimensions"() -> Map[string, uint64];
+    $method: "variables"() -> Vec[ExternalTensorDesc];
+    $method: "global_attributes"() -> Map[string, Any];
+    $method: "read_variable_vmem"(str name, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
 }
 $cls: ($name <- "FitsStore") {
     $static $method: "open"(str path, const &StoreSandboxPolicy policy <- StoreSandboxPolicy{}) -> Result[FitsStore, ExternalStoreError];
-    $method: "hdu_count"(&self) -> uint32;
-    $method: "header"(&self, uint32 hdu) -> Result[Map[string, Any], ExternalStoreError];          # 80-byte cards, 2880-byte blocks
-    $method: "read_image_vmem"(mut &self, uint32 hdu, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
+    $method: "hdu_count"() -> uint32;
+    $method: "header"(uint32 hdu) -> Result[Map[string, Any], ExternalStoreError];          # 80-byte cards, 2880-byte blocks
+    $method: "read_image_vmem"(uint32 hdu, uint8 vmem_tier <- $vmem.$tier2_dram) -> Result[$vmem_handle, ExternalStoreError];
 }
 $cls: ($name <- "SstableSnapshotReaderExt") {
-    $method: "properties"(&self) -> Map[string, string];                                           # table properties block: num_entries, data_size, compression_name, filter_policy_name
-    $method: "iter_keys"(mut &self, Option[const &[uint8]] prefix <- None) -> $iter[Result[Vec[uint8], ExternalStoreError]];
-    $method: "may_contain"(&self, const &[uint8] key) -> bool;                                      # consults the Bloom/Ribbon filter block only (false positives possible)
+    $method: "properties"() -> Map[string, string];                                           # table properties block: num_entries, data_size, compression_name, filter_policy_name
+    $method: "iter_keys"(Option[const &[uint8]] prefix <- None) -> $iter[Result[Vec[uint8], ExternalStoreError]];
+    $method: "may_contain"(const &[uint8] key) -> bool;                                      # consults the Bloom/Ribbon filter block only (false positives possible)
 }
 ```
 RocksDB block-based table (read-only): footer `(metaindex handle, index handle, padding, format_version, magic 0x88e241b785f4cff7)` (48 B for legacy, 53 B with checksum type for versions >= 1), blocks `contents + 1 B compression type + 4 B masked CRC32C` (types `none, snappy, zlib, bzip2, lz4, lz4hc, xpress, zstd`; checksum types `crc32c, xxhash, xxhash64, xxh3`), index block (binary search by separator key, optional partitioned index / two-level), filter block (full or partitioned Bloom/Ribbon), properties block. Only SST files are read: `MANIFEST`, `WAL` and `CURRENT` are never parsed (a live database is not opened). LMDB `data.mdb`: meta pages (two, choose the higher `txnid`), page size from `mm_psize`, B+tree branch/leaf/overflow pages, read-only traversal of the main DB and named sub-DBs with every page number bounds- and cycle-checked (visited-page bitmap); `lock.mdb` is never created.
@@ -622,12 +622,12 @@ $export: {
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `ShardedSafetensorsStore` | Memory-maps (`mmap`) shard files zero-copy into `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (read-only tensor views) | Header parse O(tensors); tensor slice O(1) | Validates JSON header size & non-overlapping offsets before mapping |
-| `PyTorchArchive` / `JoblibStore` | Opens ZIP/pickle stream inside **non-executing** opcode VM | `&mut self` during audit/decode | O(opcodes) | Never invokes Python `eval`, `os.system`, or arbitrary `__reduce__` |
+| `PyTorchArchive` / `JoblibStore` | Opens ZIP/pickle stream inside **non-executing** opcode VM | mutating operations during audit/decode | O(opcodes) | Never invokes Python `eval`, `os.system`, or arbitrary `__reduce__` |
 | `GgufStore` / `OnnxStore` / `TfliteStore` | `mmap`-backed tensor/graph reader | `Send + Sync` | O(tensors) | Validates quantization block alignment & external `.onnx_data` bounds |
 | `TfSavedModelStore` / `KerasStore` / `NpyStore` | Maps variable/weight files read-only | `Send + Sync` (views) | O(tensors) | `.index` bundle tables are bounds-checked like SST blocks |
-| `StatPackageStore` / `NetCdfStore` / `FitsStore` | Streams blocks; metadata owned | `&mut self` for reads | O(blocks) | zip-ratio and element-count limits apply |
+| `StatPackageStore` / `NetCdfStore` / `FitsStore` | Streams blocks; metadata owned | mutating operations for reads | O(blocks) | zip-ratio and element-count limits apply |
 | `SstableSnapshotReader` / LMDB reader | Read-only mapping, no locks created | `Send + Sync` (immutable) | O(log n) point, O(n) scan | live databases are not opened (no `MANIFEST`/WAL parse) |
-| `ProtoSchema` / `AvroContainerFile` | Owns compiled `.proto`/Avro schema | `ProtoSchema` is `Send + Sync`; `AvroContainerFile` reader is `&mut self` | O(wire_bytes) | Enforces recursion depth cap (`<= 100`) on nested messages |
+| `ProtoSchema` / `AvroContainerFile` | Owns compiled `.proto`/Avro schema | `ProtoSchema` is `Send + Sync`; `AvroContainerFile` reader is mutating operations | O(wire_bytes) | Enforces recursion depth cap (`<= 100`) on nested messages |
 
 ## 7.2 Security & Edge-Case Invariants
 

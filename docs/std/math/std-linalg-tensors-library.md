@@ -2,7 +2,7 @@
 
 - **NOTE**: Member #4 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::tensors`, `$std::linalg::tensors::networks`, `$std::linalg::ndarray_ops` (full NumPy array manipulation, stride tricks, `nditer`, sorting/searching/counting, set routines, statistics & histograms), `$std::linalg::ndimage` (complete `scipy.ndimage` N-D filtering, Fourier filters, morphology, distance transforms, interpolation & measurements), and `$std::linalg::torch_tensor_ops` (exhaustive PyTorch `TorchTensorOps` joining/splitting/scatter/gather/pointwise/special/reductions/cumulative/histograms + `NestedTensor`/`MaskedTensor`/`NamedTensor`/`TensorQuantOps`) mapped to AVX-512/AMX and GPU Tensor/WMMA cores (`$tier1_vram`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (round 2)**: every error is the typed `$enum` [`TensorAlgebraError`](#15-error-model-tensoralgebraerror-band-e12320e12339) (`@error_band("E12320..E12339")`, variants `ERR_TENSOR_ALGEBRA_*`); the bare variant names of the earlier draft are retired. Method receivers keep the dominant `$self_ref` / `$mut self` / `&$self` forms of this file (owner has not chosen the final receiver notation; gap `R2-D4-01`). Execution classes (`COMPUTE` / `ASYNC` / `SYNC-GATE`) are stated in section 7.
+- **NOTE (round 2)**: every error is the typed `$enum` [`TensorAlgebraError`](#15-error-model-tensoralgebraerror-band-e12320e12339) (`@error_band("E12320..E12339")`, variants `ERR_TENSOR_ALGEBRA_*`); the bare variant names of the earlier draft are retired. Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Execution classes (`COMPUTE` / `ASYNC` / `SYNC-GATE`) are stated in section 7.
 
 ## Table of contents
 
@@ -60,30 +60,30 @@ $struct: Tensor[T <- float64, R <- 0u] {
 
     # Accessors added in round 2 (layout/ownership details in section 8)
     $mtd: "from_flat"(&$arr[u64] shape, &$arr[T] row_major_values) -> Result[Tensor[T, R], TensorAlgebraError];
-    $mtd: "get"($self_ref, &$arr[i64] index) -> Result[T, TensorAlgebraError];
-    $mtd: "set"($mut self, &$arr[i64] index, T value) -> Result[void, TensorAlgebraError];
-    $mtd: "layout"($self_ref) -> TensorLayout;
-    $mtd: "to_dyn"($self_ref) -> Tensor[T, 0u];                    # rank-typed -> dynamic rank, metadata only
-    $mtd: "cast"[U]($self_ref) -> Tensor[U, R];                    # explicit element-type conversion (the only way dtypes mix)
+    $mtd: "get"(&$arr[i64] index) -> Result[T, TensorAlgebraError];
+    $mtd: "set"(&$arr[i64] index, T value) -> Result[void, TensorAlgebraError];
+    $mtd: "layout"() -> TensorLayout;
+    $mtd: "to_dyn"() -> Tensor[T, 0u];                    # rank-typed -> dynamic rank, metadata only
+    $mtd: "cast"[U]() -> Tensor[U, R];                    # explicit element-type conversion (the only way dtypes mix)
 
     # Creation, Reshaping & Slicing
     $mtd: "zeros"(&$arr[u64] shape) -> Tensor[T, R];
     $mtd: "ones"(&$arr[u64] shape) -> Tensor[T, R];
     $mtd: "full"(&$arr[u64] shape, T val) -> Tensor[T, R];
     $mtd: "eye_order2"(u64 n) -> Tensor[T, 2u];
-    $mtd: "slice"($self_ref, &$arr[$range[i64]] axis_ranges) -> Tensor[T, R];
-    $mtd: "permute"($self_ref, &$arr[u32] axis_order) -> Tensor[T, R];
-    $mtd: "reshape"($self_ref, &$arr[u64] new_shape) -> Tensor[T, 0u];
-    $mtd: "unfold_mode_n"($self_ref, u32 mode_n) -> Mat[T]; # X_(n) matricization
-    $mtd: "mode_n_product"($self_ref, u32 mode_n, &Mat[T] U) -> Tensor[T, 0u];
+    $mtd: "slice"(&$arr[$range[i64]] axis_ranges) -> Tensor[T, R];
+    $mtd: "permute"(&$arr[u32] axis_order) -> Tensor[T, R];
+    $mtd: "reshape"(&$arr[u64] new_shape) -> Tensor[T, 0u];
+    $mtd: "unfold_mode_n"(u32 mode_n) -> Mat[T]; # X_(n) matricization
+    $mtd: "mode_n_product"(u32 mode_n, &Mat[T] U) -> Tensor[T, 0u];
 
     # Elementwise Add / Sub / Mul / Div / Pow & Reductions
-    $fn:"add"($self_ref, &Tensor[T, R] rhs) -> Tensor[T, R];     # Broadcast-aware
-    $fn:"sub"($self_ref, &Tensor[T, R] rhs) -> Tensor[T, R];
-    $fn:"mul"($self_ref, &Tensor[T, R] rhs) -> Tensor[T, R];     # Hadamard elementwise
-    $fn:"div"($self_ref, &Tensor[T, R] rhs) -> Tensor[T, R];     # Broadcast elementwise division
-    $fn:"sum"($self_ref, &$arr[u32] axes <- []) -> Tensor[T, 0u];
-    $fn:"frobenius_norm"($self_ref) -> float64;
+    $fn:"add"(&Tensor[T, R] rhs) -> Tensor[T, R];     # Broadcast-aware
+    $fn:"sub"(&Tensor[T, R] rhs) -> Tensor[T, R];
+    $fn:"mul"(&Tensor[T, R] rhs) -> Tensor[T, R];     # Hadamard elementwise
+    $fn:"div"(&Tensor[T, R] rhs) -> Tensor[T, R];     # Broadcast elementwise division
+    $fn:"sum"(&$arr[u32] axes <- []) -> Tensor[T, 0u];
+    $fn:"frobenius_norm"() -> float64;
 }
 
 $struct: CpParafacResult  { $arr[float64] weights_lambda; $arr[Mat[float64]] factors_U; float64 fit_error; }
@@ -131,7 +131,7 @@ $cls: "Broadcast" {
 $cls: "NdIter" {
     $attr: multi_index: Option[$arr[usize]]; $attr: itersize: usize; $attr: finished: bool;
     $mtd: "new"(const &$arr[Tensor[Any, 0u]] op, &$arr[str] flags <- ["buffered"], str order <- "K") -> NdIter;
-    $mtd: "iternext"($mut self) -> bool;
+    $mtd: "iternext"() -> bool;
 }
 
 $cls: "TensorArrayOps" {
@@ -355,36 +355,36 @@ $cls: "NestedTensor" {
     # Jagged / ragged dimension tensor (`torch.nested`)
     $mtd: "nested_tensor"(&$arr[TorchTensor[float64]] tensor_list, Option[TensorDType] dtype <- None, Option[TensorDevice] device <- None, bool requires_grad <- false) -> NestedTensor;
     $mtd: "as_nested_tensor"(&$arr[TorchTensor[float64]] tensor_list, Option[TensorDType] dtype <- None) -> NestedTensor;
-    $mtd: "to_padded_tensor"(&$self, float64 padding, Option[$arr[i64]] output_size <- None) -> TorchTensor[float64];
-    $mtd: "unbind"(&$self, i64 dim <- 0) -> $arr[TorchTensor[float64]];
-    $mtd: "offsets"(&$self) -> TorchTensor[i64];
-    $mtd: "lengths"(&$self) -> TorchTensor[i64];
+    $mtd: "to_padded_tensor"(float64 padding, Option[$arr[i64]] output_size <- None) -> TorchTensor[float64];
+    $mtd: "unbind"(i64 dim <- 0) -> $arr[TorchTensor[float64]];
+    $mtd: "offsets"() -> TorchTensor[i64];
+    $mtd: "lengths"() -> TorchTensor[i64];
 }
 
 $cls: "MaskedTensor" {
     # Explicitly masked numeric tensor (`torch.masked`)
     $mtd: "masked_tensor"(&TorchTensor[float64] data, &TorchTensor[bool] mask, bool requires_grad <- false) -> MaskedTensor;
-    $mtd: "get_data"(&$self) -> TorchTensor[float64];
-    $mtd: "get_mask"(&$self) -> TorchTensor[bool];
-    $mtd: "to_tensor"(&$self, float64 value) -> TorchTensor[float64];
-    $mtd: "sum"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "mean"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "prod"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "std"(&$self, Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "var"(&$self, Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "amax"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
-    $mtd: "amin"(&$self, Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "get_data"() -> TorchTensor[float64];
+    $mtd: "get_mask"() -> TorchTensor[bool];
+    $mtd: "to_tensor"(float64 value) -> TorchTensor[float64];
+    $mtd: "sum"(Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "mean"(Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "prod"(Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "std"(Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "var"(Option[$arr[i64]] dim <- None, bool unbiased <- true, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "amax"(Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
+    $mtd: "amin"(Option[$arr[i64]] dim <- None, bool keepdim <- false) -> MaskedTensor;
 }
 
 $cls: "NamedTensor" {
     # Dimension-labeled tensor view (`names=("batch", "row", "col")`)
     $mtd: "refine_names"(&TorchTensor[float64] input, &$arr[Option[str]] names) -> NamedTensor;
-    $mtd: "rename"(&$self, &$arr[Option[str]] names) -> NamedTensor;
-    $mtd: "align_to"(&$self, &$arr[str] order) -> NamedTensor;
-    $mtd: "align_as"(&$self, &NamedTensor other) -> NamedTensor;
-    $mtd: "flatten_dims"(&$self, &$arr[str] dims, str out_dim) -> NamedTensor;
-    $mtd: "unflatten_dim"(&$self, str dim, &$arr[(str, usize)] namedshape) -> NamedTensor;
-    $mtd: "names"(&$self) -> $arr[Option[str]];
+    $mtd: "rename"(&$arr[Option[str]] names) -> NamedTensor;
+    $mtd: "align_to"(&$arr[str] order) -> NamedTensor;
+    $mtd: "align_as"(&NamedTensor other) -> NamedTensor;
+    $mtd: "flatten_dims"(&$arr[str] dims, str out_dim) -> NamedTensor;
+    $mtd: "unflatten_dim"(str dim, &$arr[(str, usize)] namedshape) -> NamedTensor;
+    $mtd: "names"() -> $arr[Option[str]];
 }
 
 $cls: "TensorQuantOps" {
@@ -562,13 +562,13 @@ $struct: BlockSparseCsfTensor[T <- float64] { # Compressed Sparse Fiber (CSF) N-
     $arr[$arr[u64]] fptr;          # fiber pointer arrays per mode
     $arr[$arr[u64]] fids;          # fiber index arrays per mode
     $arr[T] vals;
-    $mtd: "to_dense"($self_ref) -> Tensor[T, 0u];
+    $mtd: "to_dense"() -> Tensor[T, 0u];
 }
 
 $cls: "TensorNetworkMpo" {         # Matrix Product Operator / DMRG sweep engine
     $attr: sites_w: $arr[Tensor[float64, 4u]];
-    $mtd: "apply_to_mps"($self_ref, &TensorTrainResult mps, float64 rel_eps <- 1e-10) -> TensorTrainResult;
-    $mtd: "dmrg_two_site_ground_state"($self_ref, u32 max_bond_dim <- 64u, u32 sweeps <- 10u) -> (float64 energy, TensorTrainResult mps);
+    $mtd: "apply_to_mps"(&TensorTrainResult mps, float64 rel_eps <- 1e-10) -> TensorTrainResult;
+    $mtd: "dmrg_two_site_ground_state"(u32 max_bond_dim <- 64u, u32 sweeps <- 10u) -> (float64 energy, TensorTrainResult mps);
 }
 ```
 
@@ -630,10 +630,10 @@ $struct: TensorLayout {
     $arr[u64] shape;
     $arr[i64] strides;                    # element strides, may be negative or 0 (broadcast)
     u64 offset <- 0u;
-    $mtd:"is_contiguous_c"($self_ref) -> bool;
-    $mtd:"is_contiguous_f"($self_ref) -> bool;
-    $mtd:"numel"($self_ref) -> u64;
-    $mtd:"max_reachable_index"($self_ref) -> i64;      # used by as_strided bounds check
+    $mtd:"is_contiguous_c"() -> bool;
+    $mtd:"is_contiguous_f"() -> bool;
+    $mtd:"numel"() -> u64;
+    $mtd:"max_reachable_index"() -> i64;      # used by as_strided bounds check
 }
 ```
 
@@ -1093,7 +1093,8 @@ $test: "tensor_decompositions_and_curvature" {
     ghz.set([0u, 0u, 0u], 1.0);
     ghz.set([1u, 1u, 1u], 1.0);
     assert_true(abs(TensorDecompositionsExt::cayley_hyperdeterminant(&ghz).unwrap() - 1.0) < 1e-15);
-    $var: RiemannCurvatureTensorFull c <- CurvatureExact::compute_riemann_curvature_ad(|$arr[TaylorJet] x| sphere_metric_jet(&x), &[pi_v / 3.0, 0.7]).unwrap();
+    $var: auto lam_1 <- $lambda($arr[TaylorJet] x): sphere_metric_jet(&x);
+    $var: RiemannCurvatureTensorFull c <- CurvatureExact::compute_riemann_curvature_ad(lam_1, &[pi_v / 3.0, 0.7]).unwrap();
     assert_true(abs(c.ricci_scalar - 2.0) < 1e-12);
     assert_true(c.einstein_tensor_G.frobenius_norm() < 1e-12);
     assert_true(c.weyl_C.is_none());

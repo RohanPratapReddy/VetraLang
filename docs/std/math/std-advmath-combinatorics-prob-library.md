@@ -164,13 +164,13 @@ Parameter domains and closed-form moments (the contract every `Distribution` imp
 
 ```vetra
 $trait: Distribution {
-    $fn:"mean"($self_ref) -> float64;
-    $fn:"variance"($self_ref) -> float64;
-    $fn:"entropy"($self_ref) -> float64;
-    $fn:"cdf"($self_ref, float64 x) -> float64;
-    $fn:"sf"($self_ref, float64 x) -> float64;
-    $fn:"ppf"($self_ref, float64 q) -> float64;
-    $fn:"mgf"($self_ref, float64 t) -> float64;
+    $fn:"mean"() -> float64;
+    $fn:"variance"() -> float64;
+    $fn:"entropy"() -> float64;
+    $fn:"cdf"(float64 x) -> float64;
+    $fn:"sf"(float64 x) -> float64;
+    $fn:"ppf"(float64 q) -> float64;
+    $fn:"mgf"(float64 t) -> float64;
 }
 
 $struct: BetaDist     { float64 alpha; float64 beta; } # Implements Distribution + pdf(x)
@@ -187,9 +187,9 @@ $cls: "BayesUpdater" {
 
 $cls: "MarkovChain" {
     $field: Mat[float64] transition_P;      # Row-stochastic transition matrix P[i, j]
-    $mtd: "n_step_transition"($self_ref, u64 steps_n) -> Mat[float64];   # P^n by repeated squaring, O(d^3 log n)
-    $mtd: "stationary_distribution"($self_ref) -> Result[$arr[float64], CombinatoricsProbError]; # solves pi P = pi, sum pi = 1 by the GTH (Grassmann-Taksar-Heyman) elimination: no subtractions, backward stable; non-unique (reducible) chains return ERR_COMBINATORICS_PROB_NO_CONVERGENCE
-    $mtd: "absorbing_fundamental_matrix"($self_ref) -> (Mat[float64] N_fundamental, $arr[float64] expected_steps_to_absorb);  # N = (I - Q)^-1 over the transient block Q; expected steps t = N * 1; absorption probabilities B = N * R
+    $mtd: "n_step_transition"(u64 steps_n) -> Mat[float64];   # P^n by repeated squaring, O(d^3 log n)
+    $mtd: "stationary_distribution"() -> Result[$arr[float64], CombinatoricsProbError]; # solves pi P = pi, sum pi = 1 by the GTH (Grassmann-Taksar-Heyman) elimination: no subtractions, backward stable; non-unique (reducible) chains return ERR_COMBINATORICS_PROB_NO_CONVERGENCE
+    $mtd: "absorbing_fundamental_matrix"() -> (Mat[float64] N_fundamental, $arr[float64] expected_steps_to_absorb);  # N = (I - Q)^-1 over the transient block Q; expected steps t = N * 1; absorption probabilities B = N * R
 }
 
 $cls: "ProbabilitySuite" {
@@ -218,9 +218,11 @@ $export: {
 
 ## 2A. Complete `scipy.stats` (`$std::advmath::combinatorics_prob`) & `scipy.cluster` (`$std::advmath::cluster`) Parity
 
+> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> mut &T` builder-style returns (chaining on the instance) were left as written; the owner removed receivers from signatures but gave no spelling for a mutable-self return. See `.dmp/.oth/round3/pending-decisions.md`.
+
 ```vetra
-$trait: RvContinuous { $fn:"pdf"(&self, float64 x) -> float64; $fn:"logpdf"(&self, float64 x) -> float64; $fn:"cdf"(&self, float64 x) -> float64; $fn:"sf"(&self, float64 x) -> float64; $fn:"ppf"(&self, float64 q) -> float64; $fn:"isf"(&self, float64 q) -> float64; $fn:"moment"(&self, u32 n) -> float64; $fn:"stats"(&self, str moments <- "mv") -> $arr[float64]; $fn:"fit"(&self, &$arr[float64] data) -> $arr[float64]; }
-$trait: RvDiscrete   { $fn:"pmf"(&self, i64 k) -> float64; $fn:"logpmf"(&self, i64 k) -> float64; $fn:"cdf"(&self, i64 k) -> float64; $fn:"ppf"(&self, float64 q) -> i64; $fn:"expect"(&self) -> float64; }
+$trait: RvContinuous { $fn:"pdf"(float64 x) -> float64; $fn:"logpdf"(float64 x) -> float64; $fn:"cdf"(float64 x) -> float64; $fn:"sf"(float64 x) -> float64; $fn:"ppf"(float64 q) -> float64; $fn:"isf"(float64 q) -> float64; $fn:"moment"(u32 n) -> float64; $fn:"stats"(str moments <- "mv") -> $arr[float64]; $fn:"fit"(&$arr[float64] data) -> $arr[float64]; }
+$trait: RvDiscrete   { $fn:"pmf"(i64 k) -> float64; $fn:"logpmf"(i64 k) -> float64; $fn:"cdf"(i64 k) -> float64; $fn:"ppf"(float64 q) -> i64; $fn:"expect"() -> float64; }
 $struct: RvHistogram { $arr[float64] hist; $arr[float64] bin_edges; } # Empirical distribution over binned histogram
 $struct: CensoredData { $arr[float64] uncensored; $arr[float64] left; $arr[float64] right; $arr[(float64, float64)] interval; }
 
@@ -229,16 +231,16 @@ $struct: CensoredData { $arr[float64] uncensored; $arr[float64] left; $arr[float
 #   gumbel_l/r, genextreme, skewnorm, studentized_range, dirichlet, wishart, invwishart, multivariate_normal, multivariate_t, matrix_normal
 # - Discrete (20+): binom, poisson, geom, nbinom, hypergeom, randint, bernoulli, boltzmann, planck, skellam, zipf, multinomial
 
-$trait: QmcEngine { $fn:"random"(&mut self, usize n <- 1u) -> Mat[float64]; $fn:"fast_forward"(&mut self, usize n) -> &mut Self; $fn:"reset"(&mut self) -> &mut Self; }
-$cls: ($name <- "Sobol"; $impl <- "QmcEngine") { $mtd: "random_base2"($mut self, u32 m) -> Mat[float64]; }
+$trait: QmcEngine { $fn:"random"(usize n <- 1u) -> Mat[float64]; $fn:"fast_forward"(usize n) -> &mut Self; $fn:"reset"() -> &mut Self; }
+$cls: ($name <- "Sobol"; $impl <- "QmcEngine") { $mtd: "random_base2"(u32 m) -> Mat[float64]; }
 $cls: ($name <- "Halton"; $impl <- "QmcEngine") {}
 $cls: ($name <- "LatinHypercube"; $impl <- "QmcEngine") {}
-$cls: ($name <- "PoissonDisk"; $impl <- "QmcEngine") { $mtd: "fill_space"($mut self) -> Mat[float64]; }
+$cls: ($name <- "PoissonDisk"; $impl <- "QmcEngine") { $mtd: "fill_space"() -> Mat[float64]; }
 
 $cls: ($name <- "GaussianKDE") {
     $static $method: "new"(&Mat[float64] dataset, Option[float64] bw_method <- None) -> GaussianKDE;
-    $mtd: "evaluate"($self_ref, &Mat[float64] points) -> $arr[float64];
-    $mtd: "resample"($self_ref, usize size) -> Mat[float64];
+    $mtd: "evaluate"(&Mat[float64] points) -> $arr[float64];
+    $mtd: "resample"(usize size) -> Mat[float64];
 }
 
 $cls: "SciPyStatsSuite" {
@@ -273,15 +275,15 @@ $cls: "ClusterVQ" {
 
 $cls: ($name <- "ClusterNode") {
     $attr: id: usize; $attr: left: Option[Box[ClusterNode]]; $attr: right: Option[Box[ClusterNode]]; $attr: dist: float64; $attr: count: usize;
-    $mtd: "is_leaf"($self_ref) -> bool;
-    $mtd: "pre_order"($self_ref) -> $arr[usize];
+    $mtd: "is_leaf"() -> bool;
+    $mtd: "pre_order"() -> $arr[usize];
 }
 
 $cls: ($name <- "DisjointSet") {
-    $mtd: "add"($mut self, usize x) -> void;
-    $mtd: "merge"($mut self, usize x, usize y) -> bool;
-    $mtd: "connected"($self_ref, usize x, usize y) -> bool;
-    $mtd: "subsets"($self_ref) -> $arr[$arr[usize]];
+    $mtd: "add"(usize x) -> void;
+    $mtd: "merge"(usize x, usize y) -> bool;
+    $mtd: "connected"(usize x, usize y) -> bool;
+    $mtd: "subsets"() -> $arr[$arr[usize]];
 }
 
 $cls: "ClusterHierarchy" {
@@ -335,9 +337,9 @@ $cls: "ClusteringEvalMetrics" {
 
 # Reparameterized Deep Learning Distribution & Bijector Kernels ($std::advmath::dl_distributions — torch.distributions & TFP parity)
 $trait: BijectorTransform {
-    $fn:"forward"(&self, &Mat[float64] x) -> Mat[float64];
-    $fn:"inverse"(&self, &Mat[float64] y) -> Mat[float64];
-    $fn:"log_abs_det_jacobian"(&self, &Mat[float64] x, &Mat[float64] y) -> $arr[float64]; # Exp, Sigmoid, Affine, StickBreaking, Tanh, Softplus, LowerCholesky, ComposeTransform
+    $fn:"forward"(&Mat[float64] x) -> Mat[float64];
+    $fn:"inverse"(&Mat[float64] y) -> Mat[float64];
+    $fn:"log_abs_det_jacobian"(&Mat[float64] x, &Mat[float64] y) -> $arr[float64]; # Exp, Sigmoid, Affine, StickBreaking, Tanh, Softplus, LowerCholesky, ComposeTransform
 }
 
 $cls: "TorchDistributionEngine" {
@@ -551,16 +553,16 @@ $cls: "CopulaModel" {
     $attr: dim: u32;
     $attr: theta_or_corr: Mat[float64];
     $mtd: "fit"(&Mat[float64] u_uniform, CopulaFamily family) -> Result[CopulaModel, CombinatoricsProbError];
-    $mtd: "pdf"($self_ref, &Mat[float64] u) -> $arr[float64];
-    $mtd: "sample"($self_ref, u64 n_samples, u64 seed <- 0u) -> Mat[float64];
+    $mtd: "pdf"(&Mat[float64] u) -> $arr[float64];
+    $mtd: "sample"(u64 n_samples, u64 seed <- 0u) -> Mat[float64];
 }
 
 $cls: "HiddenMarkovModel" {
     $attr: start_prob: $arr[float64];
     $attr: trans_mat: Mat[float64];
     $attr: emission_params: Mat[float64];
-    $mtd: "viterbi"($self_ref, &$arr[u32] obs) -> ($arr[u32] state_seq, float64 log_prob);
-    $mtd: "forward_backward"($self_ref, &$arr[u32] obs) -> (Mat[float64] gamma_posteriors, float64 log_likelihood);
+    $mtd: "viterbi"(&$arr[u32] obs) -> ($arr[u32] state_seq, float64 log_prob);
+    $mtd: "forward_backward"(&$arr[u32] obs) -> (Mat[float64] gamma_posteriors, float64 log_likelihood);
 }
 
 $fn:"factorial_checked"(u64 n) -> Result[u128, CombinatoricsProbError]; # Err(FactorialOverflowU128) for n > 34
@@ -594,7 +596,7 @@ HMM numerics: `forward_backward` uses per-step scaling `c_t = 1 / sum_i alpha_t(
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CombinatoricsProbError` -> `@error_band("E12080..E12099")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
-- **Thread-safety & Ownership**: `Combinatorics`, `ProbabilitySuite`, `SciPyStatsSuite`, and `ClusterHierarchy` are stateless & `$sync`-safe; `QmcEngine` (`Sobol`, `Halton`) mutates its internal counter (`&mut self`) and should be cloned/fast-forwarded per `$worker_pool` lane.
+- **Thread-safety & Ownership**: `Combinatorics`, `ProbabilitySuite`, `SciPyStatsSuite`, and `ClusterHierarchy` are stateless & `$sync`-safe; `QmcEngine` (`Sobol`, `Halton`) mutates its internal counter (mutating operation) and should be cloned/fast-forwarded per `$worker_pool` lane.
 
 ```vetra
 $test: "advmath_combinatorics_and_stats_smoke" {
@@ -618,7 +620,7 @@ $test: "advmath_combinatorics_and_stats_smoke" {
 | sampling (`rvs`) | COMPUTE per draw; ASYNC for bulk `n >= 2^20` | none | caller buffer | `&mut Rng` exclusive |
 | `HypothesisTestReport` closed-form tests | COMPUTE | `ERR_..._DEGENERATE_SAMPLE`, `ERR_..._DIM_MISMATCH`, `ERR_..._EMPTY_INPUT` | `O(n)` ranks/sorts | pure |
 | `bootstrap`, `permutation_test`, `monte_carlo_test`, `sample_mcmc_nuts*`, `kmeans`, `linkage` | ASYNC (`$handle`) when `n_resamples * n >= 2^22` else COMPUTE | adds `ERR_..._CANCELLED`, `ERR_..._MCMC_DIVERGENT_ENERGY_TRANSITION` | resample buffers `$tier2_dram`; `linkage` condensed matrix `n(n-1)/2 * 8 B` | lanes use `jumped()` RNG streams |
-| `GaussianKDE`, `QmcEngine` | COMPUTE (`evaluate` is `O(n m d)`; ASYNC above `2^26` kernel evaluations) | `ERR_..._SINGULAR_COVARIANCE` (KDE bandwidth) | dataset borrowed | `QmcEngine` is `&mut self` |
+| `GaussianKDE`, `QmcEngine` | COMPUTE (`evaluate` is `O(n m d)`; ASYNC above `2^26` kernel evaluations) | `ERR_..._SINGULAR_COVARIANCE` (KDE bandwidth) | dataset borrowed | `QmcEngine` has mutating operations |
 
 ## 5.4 Additional tests and benchmarks
 

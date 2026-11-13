@@ -4,7 +4,7 @@
 - **NOTE**: Provides exhaustive Web UI/UX engineering primitives: fine-grained reactive Signals/Effects, keyed LIS VDOM & streaming SSR/Hydration/Islands/Resumability, CSSOM specificity & `@layer` cascade, W3C Design Tokens + OKLCH gamut mapping, Flexbox/Grid/Subgrid layout box inspection, Radix `Router` + View Transitions + `FLIP`/WAAPI animations, Web Components & `ShadowRoot`, Schema `FormStore` & ICU i18n/RTL, static + live DOM **WCAG 2.2 / APCA / ARIA 1.2 / Keyboard-Nav** auditing, ESM/WASM **HMR** bundler, SourceMap v3, Core Web Vitals (`LCP`, `INP`, `CLS`) telemetry, security headers (CSP/Trusted Types), PWA manifest/service-worker generation and Web Platform observers. Pairs with server-rendered RSC/App-Router/ISR backends in [`$std::backend::fullstack`](../backend/std-backend-fullstack-library.md) and live multi-browser E2E UI automation/DOM testing in [`$std::browser`](../net/std-browser-scraping-library.md) (`Playwright` / `Selenium`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
-- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`; `Signal<T>` / `$list<T>` / `$map<K, V>` angle forms are retained, and the odd `$list<VAttr>: attrs;` struct field spelling of the previous revision is normalised to `$list<VAttr> attrs;`). Receivers use `&self`/`&mut self` (gap `R2-A5-02`). Former `Result[.., string]` returns are `Result[.., WebuiError]` (Section 13). **Execution classes**: signal reads/writes, VDOM diffing, SSR string rendering, CSS/token/contrast computation, ICU formatting and all auditors are `COMPUTE` (pure, no waiting); `stream_with_suspense`, router navigation with data loaders, `HmrServer`, `SourceMapV3` file output, bundling, form submission and every `HeadlessDomHarness` interaction that flushes tasks are `ASYNC` and return `$handle[T]`. This module has **no `SYNC-GATE`**.
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`; `Signal[T]` / `$list[T]` / `$map[K, V]` square-bracket forms are used, and the odd `$list[VAttr]: attrs;` struct field spelling of the previous revision is normalised to `$list[VAttr] attrs;`). Methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`). Former `Result[.., string]` returns are `Result[.., WebuiError]` (Section 13). **Execution classes**: signal reads/writes, VDOM diffing, SSR string rendering, CSS/token/contrast computation, ICU formatting and all auditors are `COMPUTE` (pure, no waiting); `stream_with_suspense`, router navigation with data loaders, `HmrServer`, `SourceMapV3` file output, bundling, form submission and every `HeadlessDomHarness` interaction that flushes tasks are `ASYNC` and return `$handle[T]`. This module has **no `SYNC-GATE`**.
 
 ## Table of contents
 
@@ -31,11 +31,11 @@
 
 | Module Group | Core Types & Capabilities | Primary Targets |
 | :--- | :--- | :--- |
-| **`webui::reactive`** | `Signal<T>`, `Derived<T>`, `Effect`, `Resource<T>`, `Store<T>`, `batch_updates`, `untrack`, dependency graph cycle guard | Zero-glitch Glitch-Free DAG Reactivity |
+| **`webui::reactive`** | `Signal[T]`, `Derived[T]`, `Effect`, `Resource[T]`, `Store[T]`, `batch_updates`, `untrack`, dependency graph cycle guard | Zero-glitch Glitch-Free DAG Reactivity |
 | **`webui::dom`** | `VNode`, `KeyedReconciler` (LIS move diff), `StreamingSsrRenderer`, `IslandBoundary`, `QrlChunk`, `CustomElement` / `ShadowRoot`, `PlatformObservers` | Browser DOM / Streaming SSR / Islands |
-| **`webui::component`** | `Component`, `Context<T>`, `ErrorBoundary`, `Suspense`, lifecycle, `Portal`, `Transition` scheduling lanes | Component model |
+| **`webui::component`** | `Component`, `Context[T]`, `ErrorBoundary`, `Suspense`, lifecycle, `Portal`, `Transition` scheduling lanes | Component model |
 | **`webui::style`** | `CssSpecificity`, `CssCascadeResolver`, `DesignTokenCompiler` (`light`/`dark`/`hc`), `OklchColor`, `LayoutBoxInspector` (Flex/Grid/Subgrid), `ContainerQuery`, `AnchorPosition` | CSSOM / Design Systems / Colorimetry |
-| **`webui::ux`** | `RadixRouter`, `ViewTransitionSpec`, `FlipAnimator`, `WaapiTrack`, `FormStore<T>`, `IcuFormatter`, `BidiChecker`, `Navigator` | Navigation / Motion / Forms / L10n |
+| **`webui::ux`** | `RadixRouter`, `ViewTransitionSpec`, `FlipAnimator`, `WaapiTrack`, `FormStore[T]`, `IcuFormatter`, `BidiChecker`, `Navigator` | Navigation / Motion / Forms / L10n |
 | **`webui::a11y`** | `WcagContrastChecker` (WCAG 2.2 + APCA), `AriaValidator` (ARIA 1.2), `FocusAudit` (roving tabindex, focus traps, 24px target size) | Automated Accessibility & UX QA |
 | **`webui::platform`** | `SecurityHeaders`, `CspBuilder`, `TrustedTypesPolicy`, `WebManifest`, `ServiceWorkerGen`, `CacheStrategy` | Security / PWA |
 | **`webui::bundler`** | `ModuleGraph`, `HmrRuntime`, `SourceMapV3`, `CoreWebVitalsCollector` (`LCP`/`INP`/`CLS`), `HeadlessDomHarness` | Build / HMR / Telemetry / Testing |
@@ -46,51 +46,51 @@ Memory: VDOM trees, signal graphs and the module graph live in `$vmem.$tier2_dra
 
 # 2. REACTIVE GRAPH, KEYED VDOM & STREAMING SSR / ISLANDS (`webui::reactive`, `webui::dom`)
 
-## 2.1 Fine-grained glitch-free signals (`Signal<T>`, `Derived<T>`, `Effect`)
+## 2.1 Fine-grained glitch-free signals (`Signal[T]`, `Derived[T]`, `Effect`)
 
 ```vetra
-$class: "Signal<T>" {
+$class: "Signal[T]" {
     $field: u64 signal_id;
     $field: T current_value;
     $field: u64 version;
 
-    $fn:"new"(T initial) -> Signal<T>;
-    $fn:"get"(&self) -> T;                       # Auto-tracks inside active Derived/Effect
-    $fn:"get_untracked"(&self) -> T;             # Reads without subscribing
-    $fn:"set"(&mut self, T next_value) -> $void;
-    $fn:"update"(&mut self, $fn(T) -> T mutator) -> $void;
-    $fn:"set_if_changed"(&mut self, T next_value) -> bool;     # structural equality gate; returns whether subscribers were notified
-    $fn:"subscribe"(&self, $fn(T) -> $void cb) -> Subscription;
+    $fn:"new"(T initial) -> Signal[T];
+    $fn:"get"() -> T;                       # Auto-tracks inside active Derived/Effect
+    $fn:"get_untracked"() -> T;             # Reads without subscribing
+    $fn:"set"(T next_value) -> $void;
+    $fn:"update"($fn(T) -> T mutator) -> $void;
+    $fn:"set_if_changed"(T next_value) -> bool;     # structural equality gate; returns whether subscribers were notified
+    $fn:"subscribe"($fn(T) -> $void cb) -> Subscription;
 }
 
-$struct: Subscription { u64 id; $fn:"cancel"(&mut self) -> $void; }
+$struct: Subscription { u64 id; $fn:"cancel"() -> $void; }
 
-$class: "Derived<T>" {
-    $fn:"memo"($fn() -> T compute_fn) -> Derived<T>;
-    $fn:"get"(&self) -> T;
-    $fn:"subscriber_count"(&self) -> u32;
+$class: "Derived[T]" {
+    $fn:"memo"($fn() -> T compute_fn) -> Derived[T];
+    $fn:"get"() -> T;
+    $fn:"subscriber_count"() -> u32;
 }
 
 $class: "Effect" {
     $fn:"watch"($fn() -> $void effect_fn) -> Effect;
-    $fn:"on_cleanup"(&self, $fn() -> $void cleanup_fn) -> $void;
-    $fn:"dispose"(&mut self) -> $void;
+    $fn:"on_cleanup"($fn() -> $void cleanup_fn) -> $void;
+    $fn:"dispose"() -> $void;
 }
 
-$class: "Resource<T>" {                                   # async data source (React Suspense / Solid createResource / SWR)
-    $fn:"new"($fn() -> $handle[Result[T, WebuiError]] fetcher) -> Resource<T>;
-    $fn:"state"(&self) -> ResourceState;                  # Pending | Ready | Errored | Refreshing
-    $fn:"read"(&self) -> Option[T];                       # inside a Suspense boundary: suspends when Pending
-    $fn:"refetch"(&mut self) -> $handle[$void];
-    $fn:"mutate"(&mut self, T optimistic) -> $void;
+$class: "Resource[T]" {                                   # async data source (React Suspense / Solid createResource / SWR)
+    $fn:"new"($fn() -> $handle[Result[T, WebuiError]] fetcher) -> Resource[T];
+    $fn:"state"() -> ResourceState;                  # Pending | Ready | Errored | Refreshing
+    $fn:"read"() -> Option[T];                       # inside a Suspense boundary: suspends when Pending
+    $fn:"refetch"() -> $handle[$void];
+    $fn:"mutate"(T optimistic) -> $void;
 }
 $enum: ResourceState { Pending, Ready, Errored, Refreshing }
 
-$class: "Store<T>" {                                      # nested reactive object (Solid createStore / Vue reactive)
-    $fn:"new"(T initial) -> Store<T>;
-    $fn:"path_get"(&self, str json_pointer) -> Option[str];
-    $fn:"path_set"(&mut self, str json_pointer, str value_json) -> Result[$void, WebuiError];
-    $fn:"snapshot"(&self) -> T;
+$class: "Store[T]" {                                      # nested reactive object (Solid createStore / Vue reactive)
+    $fn:"new"(T initial) -> Store[T];
+    $fn:"path_get"(str json_pointer) -> Option[str];
+    $fn:"path_set"(str json_pointer, str value_json) -> Result[$void, WebuiError];
+    $fn:"snapshot"() -> T;
 }
 
 $fn:"batch_updates"($fn() -> $void tx_body) -> $void;
@@ -119,8 +119,8 @@ $struct: VAttr { str key; str value; bool is_event; }
 $struct: VNode {
     str tag;
     Option[str] key;
-    $list<VAttr> attrs;
-    $list<VNode> children;
+    $list[VAttr] attrs;
+    $list[VNode] children;
     Option[str] text_content;
     Option[HydrationMode] island_mode;
     Option[str] ns;               # "svg" | "math" | None (html namespace)
@@ -142,7 +142,7 @@ $enum: DomPatchOp {
 
 $class: "KeyedReconciler" {
     # Uses head/tail skip + O(n log n) Longest Increasing Subsequence to minimize DOM moves
-    $fn:"diff"(Option[&VNode] prev, Option[&VNode] next) -> $list<DomPatchOp>;      # COMPUTE
+    $fn:"diff"(Option[&VNode] prev, Option[&VNode] next) -> $list[DomPatchOp];      # COMPUTE
 }
 
 $class: "StreamingSsrRenderer" {
@@ -156,8 +156,8 @@ $struct: SsrOptions { bool include_hydration_markers; bool allow_unsafe_html; u6
 $struct: WebComponentSpec {
     str tag_name; # Must contain hyphen (e.g., "ui-data-grid")
     EncapsulationMode shadow_mode;
-    $list<str> observed_attributes;
-    $list<str> adopted_stylesheets;
+    $list[str] observed_attributes;
+    $list[str] adopted_stylesheets;
     bool form_associated;
     bool delegates_focus;
     Option[str] slot_assignment;      # "named" | "manual"
@@ -173,10 +173,10 @@ Reconciler rules: keys are compared as strings; equal-tag nodes patch in place; 
 ```vetra
 $enum: ObserverKind { Intersection, Resize, Mutation, Performance, ReportingApi }
 
-$struct: ObserverSpec { ObserverKind kind; str target_selector; $map<str, str> options; u32 handler_id; }
+$struct: ObserverSpec { ObserverKind kind; str target_selector; $map[str, str] options; u32 handler_id; }
 
 $class: "PlatformObservers" {
-    $fn:"register"(&mut self, ObserverSpec spec) -> u32;
+    $fn:"register"(ObserverSpec spec) -> u32;
     $fn:"intersection_hydration_trigger"(f64 root_margin_px, f64 threshold) -> ObserverSpec;
 }
 ```
@@ -189,22 +189,22 @@ $class: "PlatformObservers" {
 
 ```vetra
 $trait: Component {
-    $fn:"view"(&self, &ComponentCtx ctx) -> VNode;                        # COMPUTE: runs inside a tracking scope
+    $fn:"view"(&ComponentCtx ctx) -> VNode;                        # COMPUTE: runs inside a tracking scope
 }
 
 $class: "ComponentCtx" {
-    $fn:"on_mount"(&self, $fn() -> $void cb) -> $void;                    # after first commit (client only)
-    $fn:"on_cleanup"(&self, $fn() -> $void cb) -> $void;                  # unmount
-    $fn:"use_context"(&self, &str key) -> Option[$buf[u8]];               # typed accessor generated by Context<T>
-    $fn:"provide_context"(&self, str key, $buf[u8] value) -> $void;
-    $fn:"id"(&self) -> str;                                               # stable hydration-safe unique id (useId)
-    $fn:"defer"(&self, TaskLane lane, $fn() -> $void task) -> $void;
+    $fn:"on_mount"($fn() -> $void cb) -> $void;                    # after first commit (client only)
+    $fn:"on_cleanup"($fn() -> $void cb) -> $void;                  # unmount
+    $fn:"use_context"(&str key) -> Option[$buf[u8]];               # typed accessor generated by Context[T]
+    $fn:"provide_context"(str key, $buf[u8] value) -> $void;
+    $fn:"id"() -> str;                                               # stable hydration-safe unique id (useId)
+    $fn:"defer"(TaskLane lane, $fn() -> $void task) -> $void;
 }
 
-$class: "Context<T>" {
-    $fn:"new"(str key, T default_value) -> Context<T>;
-    $fn:"provide"(&self, &ComponentCtx ctx, T value) -> $void;
-    $fn:"consume"(&self, &ComponentCtx ctx) -> T;
+$class: "Context[T]" {
+    $fn:"new"(str key, T default_value) -> Context[T];
+    $fn:"provide"(&ComponentCtx ctx, T value) -> $void;
+    $fn:"consume"(&ComponentCtx ctx) -> T;
 }
 
 $enum: TaskLane { Sync, InputContinuous, Default, Transition, Idle }       # scheduling priorities (React lanes)
@@ -234,14 +234,14 @@ $struct: CssSpecificity {
     u16 class_attr_pseudo;
     u16 type_pseudo_elem;
 
-    $fn:"compare"(&self, &CssSpecificity other) -> i8;
+    $fn:"compare"(&CssSpecificity other) -> i8;
     $fn:"of_selector"(str selector) -> Result[CssSpecificity, WebuiError];     # `:is/:not/:has` take the max of args; `:where` = 0; CSS Selectors 4
 }
 
 $enum: CascadeOrigin { UserAgent, User, Author, AuthorImportant, UserImportant, UserAgentImportant, Transition, Animation }
 
 $class: "CssCascadeResolver" {
-    $fn:"resolve"(&$list<CssDeclaration> decls, &$list<str> layer_order) -> $map<str, CssDeclaration>;   # origin > !important inversion > @layer order (unlayered wins over layered) > scope proximity > specificity > source order
+    $fn:"resolve"(&$list[CssDeclaration] decls, &$list[str] layer_order) -> $map[str, CssDeclaration];   # origin > !important inversion > @layer order (unlayered wins over layered) > scope proximity > specificity > source order
 }
 
 $struct: CssDeclaration { str property; str value; CascadeOrigin origin; Option[str] layer; CssSpecificity specificity; u32 source_order; bool important; Option[str] scope_root; }
@@ -253,14 +253,14 @@ $struct: OklchColor {
     f64 alpha;  # [0.0 .. 1.0]
 
     $fn:"from_srgb_hex"(str hex) -> Result[OklchColor, WebuiError];
-    $fn:"to_srgb_hex"(&self) -> str;
-    $fn:"to_display_p3_css"(&self) -> str;
-    $fn:"to_css"(&self) -> str;                              # `oklch(0.7 0.1 250 / 0.5)`
-    $fn:"is_inside_srgb_gamut"(&self) -> bool;
-    $fn:"gamut_map_srgb"(&self) -> OklchColor; # CSS Color 4 chroma-reduction gamut mapping
-    $fn:"mix"(&self, &OklchColor other, f64 t, HueInterpolation hue) -> OklchColor;      # color-mix(in oklch, ...)
-    $fn:"relative"(&self, f64 dl, f64 dc, f64 dh) -> OklchColor;                         # `oklch(from c calc(l + dl) ...)`
-    $fn:"delta_e_ok"(&self, &OklchColor other) -> f64;                                   # Euclidean distance in OKLab
+    $fn:"to_srgb_hex"() -> str;
+    $fn:"to_display_p3_css"() -> str;
+    $fn:"to_css"() -> str;                              # `oklch(0.7 0.1 250 / 0.5)`
+    $fn:"is_inside_srgb_gamut"() -> bool;
+    $fn:"gamut_map_srgb"() -> OklchColor; # CSS Color 4 chroma-reduction gamut mapping
+    $fn:"mix"(&OklchColor other, f64 t, HueInterpolation hue) -> OklchColor;      # color-mix(in oklch, ...)
+    $fn:"relative"(f64 dl, f64 dc, f64 dh) -> OklchColor;                         # `oklch(from c calc(l + dl) ...)`
+    $fn:"delta_e_ok"(&OklchColor other) -> f64;                                   # Euclidean distance in OKLab
 }
 $enum: HueInterpolation { Shorter, Longer, Increasing, Decreasing }
 ```
@@ -285,12 +285,12 @@ $struct: DesignToken {
 $class: "DesignTokenCompiler" {
     $fn:"from_file"(str w3c_tokens_json_path) -> $handle[Result[DesignTokenCompiler, WebuiError]];      # ASYNC (reads file)
     $fn:"from_json"(str tokens_json) -> Result[DesignTokenCompiler, WebuiError];                        # COMPUTE
-    $fn:"emit_css_variables"(&self, str selector_root) -> str;
+    $fn:"emit_css_variables"(str selector_root) -> str;
     $fn:"emit_fluid_clamp"(f64 min_px, f64 max_px, f64 min_vw, f64 max_vw) -> str;
-    $fn:"emit_tailwind_theme"(&self) -> str;                                  # theme extension object (JSON)
-    $fn:"emit_typed_constants"(&self, str module_name) -> str;                # Vetra source of `$const` tokens
-    $fn:"validate_contrast"(&self, ContrastLevel level) -> $list<Diagnostic>;
-    $fn:"resolve"(&self, str path) -> Result[str, WebuiError];                # follows aliases
+    $fn:"emit_tailwind_theme"() -> str;                                  # theme extension object (JSON)
+    $fn:"emit_typed_constants"(str module_name) -> str;                # Vetra source of `$const` tokens
+    $fn:"validate_contrast"(ContrastLevel level) -> $list[Diagnostic];
+    $fn:"resolve"(str path) -> Result[str, WebuiError];                # follows aliases
 }
 ```
 
@@ -305,7 +305,7 @@ $struct: AnchorPositionSpec { str anchor_name; str position_area; str fallbacks;
 $class: "CssModernFeatures" {
     $fn:"supports"(str feature_query) -> bool;                            # table of Baseline status for `@supports`-style checks (build-time data)
     $fn:"lower_nesting"(str css) -> str;                                  # CSS nesting -> flat rules (for old targets)
-    $fn:"lower_has_selector"(str css) -> $list<Diagnostic>;               # flags `:has()` use below Baseline target
+    $fn:"lower_has_selector"(str css) -> $list[Diagnostic];               # flags `:has()` use below Baseline target
 }
 ```
 
@@ -325,15 +325,15 @@ $struct: ComputedLayoutBox {
     BoxRect margin_box;
     bool has_horizontal_overflow;
     bool has_cls_shift_risk;
-    $list<str> grid_track_sizes;
+    $list[str] grid_track_sizes;
     Option[str] container_type;          # "inline-size" | "size" | "normal"
     Option[f64] baseline;
 }
 
 $class: "LayoutBoxInspector" {
-    $fn:"inspect_subtree"(u64 root_dom_id, f64 viewport_w, f64 viewport_h) -> $list<ComputedLayoutBox>;      # COMPUTE: layout simulation (Taffy-class flex/grid solver)
-    $fn:"find_overflow_offenders"($list<ComputedLayoutBox> boxes, f64 viewport_w) -> $list<Diagnostic>;
-    $fn:"cls_risk_report"(&$list<ComputedLayoutBox> boxes) -> $list<Diagnostic>;   # images/iframes without intrinsic size or aspect-ratio, late-injected content above fold
+    $fn:"inspect_subtree"(u64 root_dom_id, f64 viewport_w, f64 viewport_h) -> $list[ComputedLayoutBox];      # COMPUTE: layout simulation (Taffy-class flex/grid solver)
+    $fn:"find_overflow_offenders"($list[ComputedLayoutBox] boxes, f64 viewport_w) -> $list[Diagnostic];
+    $fn:"cls_risk_report"(&$list[ComputedLayoutBox] boxes) -> $list[Diagnostic];   # images/iframes without intrinsic size or aspect-ratio, late-injected content above fold
 }
 ```
 
@@ -349,7 +349,7 @@ Layout simulation follows CSS Flexbox L1 (resolve flexible lengths with min/max 
 $struct: RouteNode {
     str pattern; # Radix URLPattern: "/orgs/:orgId/settings/*"
     Option[HydrationMode] mode;
-    $list<RouteNode> children;
+    $list[RouteNode] children;
     Option[str] loader_id;          # data loader run before render (parallel with parent loaders)
     Option[str] guard_id;           # returns allow | redirect(url) | deny
 }
@@ -362,11 +362,11 @@ $struct: FlipSnapshot {
 }
 
 $class: "RadixRouter" {
-    $fn:"compile"($list<RouteNode> routes) -> Result[RadixRouter, WebuiError];
-    $fn:"match_url"(&self, str url_path) -> Option[$map<str, str>];
+    $fn:"compile"($list[RouteNode] routes) -> Result[RadixRouter, WebuiError];
+    $fn:"match_url"(str url_path) -> Option[$map[str, str]];
     $fn:"view_transition_css"(str transition_name, FlipSnapshot flip) -> str;
-    $fn:"navigate"(&mut self, str url, NavigationKind kind) -> $handle[Result[$void, WebuiError]];     # ASYNC: guards + loaders, then history update
-    $fn:"link_prefetch_policy"(&self, str url) -> PrefetchPolicy;
+    $fn:"navigate"(str url, NavigationKind kind) -> $handle[Result[$void, WebuiError]];     # ASYNC: guards + loaders, then history update
+    $fn:"link_prefetch_policy"(str url) -> PrefetchPolicy;
 }
 $enum: NavigationKind { Push, Replace, Traverse, Reload }
 $enum: PrefetchPolicy { None, Hover, Viewport, Intent, Eager }
@@ -374,12 +374,12 @@ $enum: PrefetchPolicy { None, Hover, Viewport, Intent, Eager }
 $struct: ViewTransitionSpec { str name; str old_animation; str new_animation; bool respect_reduced_motion; }
 
 $class: "FlipAnimator" {
-    $fn:"first"(&mut self, u64 node_id, BoxRect rect) -> $void;
-    $fn:"last_and_play"(&mut self, u64 node_id, BoxRect rect, FlipSnapshot opts) -> WaapiTrack;
+    $fn:"first"(u64 node_id, BoxRect rect) -> $void;
+    $fn:"last_and_play"(u64 node_id, BoxRect rect, FlipSnapshot opts) -> WaapiTrack;
 }
 
-$struct: WaapiKeyframe { f64 offset; $map<str, str> props; Option[str] easing; }
-$struct: WaapiTrack { u64 node_id; $list<WaapiKeyframe> keyframes; f64 duration_ms; f64 delay_ms; str fill; u32 iterations; }
+$struct: WaapiKeyframe { f64 offset; $map[str, str] props; Option[str] easing; }
+$struct: WaapiTrack { u64 node_id; $list[WaapiKeyframe] keyframes; f64 duration_ms; f64 delay_ms; str fill; u32 iterations; }
 ```
 
 Match rules: static > `:param` > `*` (same priority as the backend routers); `:param` supports a regex suffix `:id(\d+)` (linear-time class only); trailing slash policy configurable. View transitions: `document.startViewTransition()` is emitted only when `ViewTransitionSpec.respect_reduced_motion` is false or `prefers-reduced-motion: no-preference`; cross-document transitions use `@view-transition { navigation: auto; }`. Animations: only `transform`/`opacity`/`filter` are composited (compositor-only keyframes); the linter `W_WEBUI_LAYOUT_ANIMATION` flags keyframes that animate `top/left/width/height/margin`.
@@ -389,18 +389,18 @@ Match rules: static > `:param` > `*` (same priority as the backend routers); `:p
 ```vetra
 $struct: FormFieldError { str field_path; str message; }
 
-$class: "FormStore<T>" {
+$class: "FormStore[T]" {
     $field: T draft_values;
     $field: bool is_dirty;
     $field: bool is_submitting;
-    $field: $list<FormFieldError> errors;
+    $field: $list[FormFieldError] errors;
 
-    $fn:"new"(T initial_state, $fn(&T) -> $list<FormFieldError> validator) -> FormStore<T>;
-    $fn:"set_field"(&mut self, str path, str raw_val) -> $void;
-    $fn:"touch"(&mut self, str path) -> $void;
-    $fn:"reset"(&mut self) -> $void;
-    $fn:"field_errors"(&self, str path) -> $list<str>;
-    $fn:"submit_optimistic"(&mut self, $fn(&T) -> $handle[Result[$void, str]] rpc_fn) -> $handle[Result[$void, WebuiError]]; # ASYNC; Rolls back on Err
+    $fn:"new"(T initial_state, $fn(&T) -> $list[FormFieldError] validator) -> FormStore[T];
+    $fn:"set_field"(str path, str raw_val) -> $void;
+    $fn:"touch"(str path) -> $void;
+    $fn:"reset"() -> $void;
+    $fn:"field_errors"(str path) -> $list[str];
+    $fn:"submit_optimistic"($fn(&T) -> $handle[Result[$void, str]] rpc_fn) -> $handle[Result[$void, WebuiError]]; # ASYNC; Rolls back on Err
 }
 ```
 
@@ -410,17 +410,17 @@ Validation timing modes: `on_blur` (default), `on_change`, `on_submit`; async va
 
 ```vetra
 $class: "IcuFormatter" {
-    $fn:"format_message"(str locale_bcp47, str icu_pattern, $map<str, str> args) -> Result[str, WebuiError];   # MessageFormat 2 subset: {n, plural, one{..} other{..}}, select, selectordinal, number/date/time skeletons
+    $fn:"format_message"(str locale_bcp47, str icu_pattern, $map[str, str] args) -> Result[str, WebuiError];   # MessageFormat 2 subset: {n, plural, one{..} other{..}}, select, selectordinal, number/date/time skeletons
     $fn:"is_rtl_locale"(str locale_bcp47) -> bool;
-    $fn:"audit_logical_css_properties"(str css_source) -> $list<Diagnostic>; # Flags margin-left vs margin-inline-start
+    $fn:"audit_logical_css_properties"(str css_source) -> $list[Diagnostic]; # Flags margin-left vs margin-inline-start
     $fn:"plural_category"(str locale_bcp47, f64 n) -> str;                  # CLDR: zero|one|two|few|many|other
     $fn:"format_number"(str locale_bcp47, f64 v, str style) -> str;
     $fn:"format_relative_time"(str locale_bcp47, i64 delta, str unit) -> str;
-    $fn:"format_list"(str locale_bcp47, &$list<str> items, str kind) -> str;
+    $fn:"format_list"(str locale_bcp47, &$list[str] items, str kind) -> str;
 }
 
 $class: "BidiChecker" {
-    $fn:"audit_text"(str text, str base_direction) -> $list<Diagnostic>;      # UAX #9 isolates, Trojan-Source controls (U+202A..U+202E, U+2066..U+2069)
+    $fn:"audit_text"(str text, str base_direction) -> $list[Diagnostic];      # UAX #9 isolates, Trojan-Source controls (U+202A..U+202E, U+2066..U+2069)
 }
 ```
 
@@ -442,15 +442,15 @@ $struct: ContrastMetrics {
 
 $class: "A11yAuditor" {
     $fn:"compute_contrast"(OklchColor fg, OklchColor bg) -> ContrastMetrics;
-    $fn:"audit_vdom_accessibility"(&VNode root, $list<ComputedLayoutBox> boxes) -> $list<Diagnostic>;
+    $fn:"audit_vdom_accessibility"(&VNode root, $list[ComputedLayoutBox] boxes) -> $list[Diagnostic];
     $fn:"check_wcag_target_size"(ComputedLayoutBox target) -> bool; # WCAG 2.2 SC 2.5.8 (>= 24x24 CSS px)
-    $fn:"verify_keyboard_focus_order"(&VNode root) -> $list<Diagnostic>; # Flags positive tabindex, missing focus-trap escape, missing skip-link
-    $fn:"verify_reduced_motion_fallback"(str css_source) -> $list<Diagnostic>;
-    $fn:"validate_aria"(&VNode root) -> $list<Diagnostic>;               # ARIA 1.2 roles/states/properties: allowed attributes per role, required owned elements, required parent, valid idref, prohibited names
+    $fn:"verify_keyboard_focus_order"(&VNode root) -> $list[Diagnostic]; # Flags positive tabindex, missing focus-trap escape, missing skip-link
+    $fn:"verify_reduced_motion_fallback"(str css_source) -> $list[Diagnostic];
+    $fn:"validate_aria"(&VNode root) -> $list[Diagnostic];               # ARIA 1.2 roles/states/properties: allowed attributes per role, required owned elements, required parent, valid idref, prohibited names
     $fn:"accessible_name"(&VNode root, u64 node_id) -> Option[str];     # Accessible Name and Description Computation 1.2
-    $fn:"landmark_report"(&VNode root) -> $list<Diagnostic>;           # one main, labelled duplicate landmarks, heading order skips
-    $fn:"check_focus_visible"(str css_source) -> $list<Diagnostic>;     # SC 2.4.7/2.4.11/2.4.13 focus appearance
-    $fn:"check_forced_colors"(str css_source) -> $list<Diagnostic>;     # @media (forced-colors: active) usage of system colours
+    $fn:"landmark_report"(&VNode root) -> $list[Diagnostic];           # one main, labelled duplicate landmarks, heading order skips
+    $fn:"check_focus_visible"(str css_source) -> $list[Diagnostic];     # SC 2.4.7/2.4.11/2.4.13 focus appearance
+    $fn:"check_forced_colors"(str css_source) -> $list[Diagnostic];     # @media (forced-colors: active) usage of system colours
 }
 ```
 
@@ -465,29 +465,29 @@ Limits: static audits cannot judge meaning (alt text quality) or user flows; the
 ```vetra
 $class: "CspBuilder" {
     $fn:"new"() -> CspBuilder;
-    $fn:"default_src"(&mut self, $list<str> sources) -> $void;
-    $fn:"script_src_nonce"(&mut self) -> str;                              # returns a fresh 128-bit base64 nonce, adds 'nonce-..' and 'strict-dynamic'
-    $fn:"require_trusted_types_for_script"(&mut self) -> $void;
-    $fn:"report_to"(&mut self, str group) -> $void;
-    $fn:"build"(&self) -> str;
-    $fn:"audit"(str policy) -> $list<Diagnostic>;                          # flags 'unsafe-inline', 'unsafe-eval', wildcards, missing object-src/base-uri
+    $fn:"default_src"($list[str] sources) -> $void;
+    $fn:"script_src_nonce"() -> str;                              # returns a fresh 128-bit base64 nonce, adds 'nonce-..' and 'strict-dynamic'
+    $fn:"require_trusted_types_for_script"() -> $void;
+    $fn:"report_to"(str group) -> $void;
+    $fn:"build"() -> str;
+    $fn:"audit"(str policy) -> $list[Diagnostic];                          # flags 'unsafe-inline', 'unsafe-eval', wildcards, missing object-src/base-uri
 }
 
 $class: "SecurityHeaders" {
-    $fn:"recommended"(bool hsts_preload) -> $map<str, str>;               # CSP, HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, COOP/COEP/CORP, X-Frame-Options (legacy)
+    $fn:"recommended"(bool hsts_preload) -> $map[str, str];               # CSP, HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, COOP/COEP/CORP, X-Frame-Options (legacy)
 }
 
-$struct: TrustedTypesPolicy { str name; $list<str> sinks; }              # innerHTML/outerHTML/document.write/script.src/eval
+$struct: TrustedTypesPolicy { str name; $list[str] sinks; }              # innerHTML/outerHTML/document.write/script.src/eval
 
-$struct: WebManifest { str name; str short_name; str start_url; str display; str theme_color; str background_color; $list<ManifestIcon> icons; $list<ManifestShortcut> shortcuts; str scope; Option[str] id; }
+$struct: WebManifest { str name; str short_name; str start_url; str display; str theme_color; str background_color; $list[ManifestIcon] icons; $list[ManifestShortcut] shortcuts; str scope; Option[str] id; }
 $struct: ManifestIcon { str src; str sizes; str mime; str purpose; }
 $struct: ManifestShortcut { str name; str url; }
 
 $enum: CacheStrategy { CacheFirst, NetworkFirst, StaleWhileRevalidate, NetworkOnly, CacheOnly }
 
 $class: "ServiceWorkerGen" {
-    $fn:"generate"(&$list<(str, CacheStrategy)> route_strategies, &$list<str> precache_urls, str build_id) -> str;   # Workbox-class worker source; versioned cache names; skipWaiting opt-in
-    $fn:"audit_offline_readiness"(&$list<str> urls) -> $list<Diagnostic>;
+    $fn:"generate"(&$list[(str, CacheStrategy)] route_strategies, &$list[str] precache_urls, str build_id) -> str;   # Workbox-class worker source; versioned cache names; skipWaiting opt-in
+    $fn:"audit_offline_readiness"(&$list[str] urls) -> $list[Diagnostic];
 }
 ```
 
@@ -502,7 +502,7 @@ The HTML renderer applies the CSP nonce to every inline `<script>`/`<style>` it 
 ```vetra
 $struct: $state_hmr_cold         { u32 entrypoints; }
 $struct: $state_hmr_graph_ready  { u32 module_count; u64 cold_build_ms; }
-$struct: $state_hmr_invalidating { str changed_file; $list<str> affected_boundaries; }
+$struct: $state_hmr_invalidating { str changed_file; $list[str] affected_boundaries; }
 $struct: $state_hmr_pushing_ws   { u32 connected_clients; str update_hash; }
 $struct: $state_hmr_full_reload  { str reason; }
 
@@ -523,19 +523,19 @@ $stmac: ($name <- "webui_hmr_fsm"; $model <- deterministic-finite-automaton) {
     $transition: (from: $state_hmr_full_reload,  to: $state_hmr_graph_ready,  on: reloaded);
 }
 
-$struct: ModuleNode { str id; $list<str> imports; $list<str> dynamic_imports; u64 content_hash; bool accepts_hmr; bool side_effect_free; }
+$struct: ModuleNode { str id; $list[str] imports; $list[str] dynamic_imports; u64 content_hash; bool accepts_hmr; bool side_effect_free; }
 
 $class: "ModuleGraph" {
-    $fn:"build"(&$list<str> entrypoints, &BundlerOptions opts) -> $handle[Result[ModuleGraph, WebuiError]];     # ASYNC: parallel parse (one routine per module)
-    $fn:"affected_boundaries"(&self, str changed_file) -> $list<str>;       # nearest accepting ancestors (HMR boundaries)
-    $fn:"tree_shake"(&mut self) -> u32;                                      # removes unreachable exports via sideEffects flags; returns bytes saved
-    $fn:"split_chunks"(&self, ChunkStrategy strat) -> $list<Chunk>;
-    $fn:"topological_order"(&self) -> Result[$list<str>, WebuiError];        # ErrModuleCycle for non-ESM-live-binding cycles
+    $fn:"build"(&$list[str] entrypoints, &BundlerOptions opts) -> $handle[Result[ModuleGraph, WebuiError]];     # ASYNC: parallel parse (one routine per module)
+    $fn:"affected_boundaries"(str changed_file) -> $list[str];       # nearest accepting ancestors (HMR boundaries)
+    $fn:"tree_shake"() -> u32;                                      # removes unreachable exports via sideEffects flags; returns bytes saved
+    $fn:"split_chunks"(ChunkStrategy strat) -> $list[Chunk];
+    $fn:"topological_order"() -> Result[$list[str], WebuiError];        # ErrModuleCycle for non-ESM-live-binding cycles
 }
 
-$struct: BundlerOptions { str target; bool minify; bool sourcemap; $map<str, str> define; $list<str> external; bool wasm_support; bool css_modules; }
+$struct: BundlerOptions { str target; bool minify; bool sourcemap; $map[str, str] define; $list[str] external; bool wasm_support; bool css_modules; }
 $enum: ChunkStrategy { Single, PerEntry, VendorSplit, PerRoute }
-$struct: Chunk { str name; $list<str> modules; u64 bytes; str hash; }
+$struct: Chunk { str name; $list[str] modules; u64 bytes; str hash; }
 ```
 
 HMR protocol (Vite-compatible shape): WebSocket messages `{type: "update", updates: [{path, acceptedPath, timestamp}]}`, `full-reload`, `error` (diagnostic + frame), `css-update`; modules call `hot.accept(deps, cb)` / `hot.dispose(cb)` / `hot.data`; state-preserving refresh for components is done by re-running `view` with the previous `Signal` graph when the component module accepts itself (Fast-Refresh equivalent: signal values survive, effects re-created).
@@ -558,37 +558,37 @@ $struct: VitalsAttribution { str element_selector; str url; u64 resource_load_de
 
 $class: "SourceMapV3" {
     $fn:"new"(str generated_file) -> SourceMapV3;
-    $fn:"add_mapping"(&mut self, u32 gen_line, u32 gen_col, str src_file, u32 src_line, u32 src_col, Option[str] name) -> $void;
-    $fn:"to_json"(&self) -> str;
-    $fn:"lookup_original"(&self, u32 gen_line, u32 gen_col) -> Option[SourceSpan];
-    $fn:"compose"(&self, &SourceMapV3 upstream) -> SourceMapV3;              # chain maps through multiple transforms
+    $fn:"add_mapping"(u32 gen_line, u32 gen_col, str src_file, u32 src_line, u32 src_col, Option[str] name) -> $void;
+    $fn:"to_json"() -> str;
+    $fn:"lookup_original"(u32 gen_line, u32 gen_col) -> Option[SourceSpan];
+    $fn:"compose"(&SourceMapV3 upstream) -> SourceMapV3;              # chain maps through multiple transforms
     $fn:"from_json"(str json) -> Result[SourceMapV3, WebuiError];
-    $fn:"inline_sources"(&mut self, &$list<(str, str)> sources) -> $void;    # sourcesContent
+    $fn:"inline_sources"(&$list[(str, str)] sources) -> $void;    # sourcesContent
 }
 
 $class: "HmrServer" {
     $fn:"start"(str root_dir, str entry_html, u16 port) -> $handle[Result[HmrServer, WebuiError]];       # ASYNC
-    $fn:"inject_css_patch"(&mut self, str css_id, str new_css) -> $handle[$void];
-    $fn:"collect_vitals"(&self) -> CoreWebVitalsReport;
-    $fn:"stop"(&mut self) -> $handle[$void];
+    $fn:"inject_css_patch"(str css_id, str new_css) -> $handle[$void];
+    $fn:"collect_vitals"() -> CoreWebVitalsReport;
+    $fn:"stop"() -> $handle[$void];
 }
 
 $class: "CoreWebVitalsCollector" {
-    $fn:"classify"(&CoreWebVitalsReport r) -> $map<str, str>;                # metric -> "good"|"needs-improvement"|"poor" (2500/4000, 200/500, 0.1/0.25)
-    $fn:"budget_check"(&CoreWebVitalsReport r, &PerfBudget b) -> $list<Diagnostic>;
+    $fn:"classify"(&CoreWebVitalsReport r) -> $map[str, str];                # metric -> "good"|"needs-improvement"|"poor" (2500/4000, 200/500, 0.1/0.25)
+    $fn:"budget_check"(&CoreWebVitalsReport r, &PerfBudget b) -> $list[Diagnostic];
 }
 $struct: PerfBudget { u64 max_js_gzip_bytes; f64 max_lcp_ms; f64 max_inp_ms; f64 max_cls; }
 
 $class: "HeadlessDomHarness" {
     $fn:"mount"(VNode root, f64 viewport_w, f64 viewport_h) -> HeadlessDomHarness;
-    $fn:"click_selector"(&mut self, str css_selector) -> $handle[Result[$void, WebuiError]];         # ASYNC: dispatches pointer + click events, flushes the effect queue
-    $fn:"type_text"(&mut self, str css_selector, str text) -> $handle[Result[$void, WebuiError]];
-    $fn:"press_key"(&mut self, str key_spec) -> $handle[Result[$void, WebuiError]];                # "Tab", "Shift+Tab", "Enter"
-    $fn:"query_role_name"(&self, str aria_role, str accessible_name) -> Option[u64];
-    $fn:"inner_text"(&self, u64 node_id) -> str;
-    $fn:"advance_time"(&mut self, u64 ms) -> $void;                                              # virtual clock for timers/transitions
-    $fn:"snapshot_html"(&self) -> str;
-    $fn:"assert_no_a11y_violations"(&self) -> $void;
+    $fn:"click_selector"(str css_selector) -> $handle[Result[$void, WebuiError]];         # ASYNC: dispatches pointer + click events, flushes the effect queue
+    $fn:"type_text"(str css_selector, str text) -> $handle[Result[$void, WebuiError]];
+    $fn:"press_key"(str key_spec) -> $handle[Result[$void, WebuiError]];                # "Tab", "Shift+Tab", "Enter"
+    $fn:"query_role_name"(str aria_role, str accessible_name) -> Option[u64];
+    $fn:"inner_text"(u64 node_id) -> str;
+    $fn:"advance_time"(u64 ms) -> $void;                                              # virtual clock for timers/transitions
+    $fn:"snapshot_html"() -> str;
+    $fn:"assert_no_a11y_violations"() -> $void;
 }
 ```
 
@@ -604,10 +604,8 @@ $class: "HeadlessDomHarness" {
 at $env:$path::$default <- "std.devtools.webui" get .
 
 $fn:"render_theme_toggle_island"(bool initial_dark) -> VNode {
-    $var: Signal<bool> is_dark <- Signal<bool>::new(initial_dark);
-    $var: Derived<str> label <- Derived<str>::memo(|| {
-        $if (is_dark.get()) { "Switch to Light Theme" } $else { "Switch to Dark Theme" }
-    });
+    $var: Signal[bool] is_dark <- Signal[bool]::new(initial_dark);
+    $var: Derived[str] label <- Derived[str]::memo($lambda: $if (is_dark.get()) { "Switch to Light Theme" } $else { "Switch to Dark Theme" });
 
     $ret VNode {
         tag: "button",
@@ -640,7 +638,7 @@ $test: "webui_island_a11y_and_ssr_smoke" {
 ```vetra
 $fn:"build_theme"(str tokens_json) -> Result[str, WebuiError] {
     $var: DesignTokenCompiler c <- DesignTokenCompiler::from_json(tokens_json)?;
-    $var: $list<Diagnostic> bad <- c.validate_contrast(ContrastLevel::AA_Normal);
+    $var: $list[Diagnostic] bad <- c.validate_contrast(ContrastLevel::AA_Normal);
     $if (!bad.is_empty()) { $ret Err(WebuiError::ErrA11yViolationCount(bad.len() as u32)); }
     $ret Ok(c.emit_css_variables(":root") + c.emit_fluid_clamp(16.0, 20.0, 320.0, 1280.0));
 }
@@ -657,15 +655,15 @@ $test: "webui_oklch_gamut_map_in_srgb" {
 ## 9.3 Resource + Suspense + error boundary (SSR streamed)
 
 ```vetra
-$struct: UserCard { Resource<User> user; }
+$struct: UserCard { Resource[User] user; }
 
 $impl: Component for UserCard {
-    $fn:"view"(&self, &ComponentCtx ctx) -> VNode {
+    $fn:"view"(&ComponentCtx ctx) -> VNode {
         $ret ErrorBoundary::boundary(
             ($fn(WebuiError e, $fn() -> $void reset) -> VNode { p_with_retry("could not load user", reset) }),
             Suspense::boundary(
                 skeleton("user-card"),
-                $match (self.user.read()) {
+                $match ($cslf.user.read()) {
                     Some(u) => { card(u.name, u.avatar_url) },
                     None    => { skeleton("user-card") }
                 },
@@ -745,7 +743,7 @@ $fn:"webui_error_message"(WebuiError err) -> str;
 The band `E10640..E10659` is now fully allocated (20 of 20).
 
 **Edge cases**:
-- `Signal<T>` / `Derived<T>` enforce glitch-free topological propagation inside `batch_updates`: a `Derived` node whose two dependencies both change in one batch evaluates **once**, never twice with a stale intermediate state.
+- `Signal[T]` / `Derived[T]` enforce glitch-free topological propagation inside `batch_updates`: a `Derived` node whose two dependencies both change in one batch evaluates **once**, never twice with a stale intermediate state.
 - `KeyedReconciler.diff` requires unique `key` strings among sibling `VNode`s; duplicate keys emit a `Warning` diagnostic and fall back to positional diffing.
 - `OklchColor.gamut_map_srgb` reduces chroma `c` via binary search at fixed lightness `l` and hue `h_deg` until `is_inside_srgb_gamut() == true` (matching CSS Color Module Level 4). `l >= 1` maps to white and `l <= 0` to black without searching.
 - `A11yAuditor.check_wcag_target_size` enforces `>= 24x24 CSS px` (WCAG 2.2 SC 2.5.8) for interactive elements unless inline within a sentence of text, or an undersized target has equivalent spacing (a 24 px circle centred on it does not intersect another target).
@@ -760,8 +758,8 @@ The band `E10640..E10659` is now fully allocated (20 of 20).
 
 | Type | Send | Sync | Ownership | Time Complexity |
 | :--- | :-: | :-: | :--- | :--- |
-| `Signal<T>` / `Derived<T>` | no | no (UI/render thread) | Owns reactive value & subscriber set | `O(1)` read; `O(S)` topological notify |
-| `Resource<T>` | no | no | Owns in-flight handle + cache | `O(1)` read |
+| `Signal[T]` / `Derived[T]` | no | no (UI/render thread) | Owns reactive value & subscriber set | `O(1)` read; `O(S)` topological notify |
+| `Resource[T]` | no | no | Owns in-flight handle + cache | `O(1)` read |
 | `KeyedReconciler` | yes | yes | Stateless VDOM differ | `O(N log N)` LIS move minimization |
 | `StreamingSsrRenderer` | yes | yes | Stateless | `O(N)` nodes |
 | `DesignTokenCompiler` | yes | yes | Owns parsed W3C token graph | `O(T)` emit (`T` tokens) |
@@ -779,7 +777,7 @@ The band `E10640..E10659` is now fully allocated (20 of 20).
 
 | Capability | C / C++ | Python | Rust | Java | Vetra |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Signals + Keyed VDOM | none | `Reflex` / `NiceGUI` | `leptos` / `sycamore` / `dioxus` | Vaadin | `Signal<T>`, `KeyedReconciler` |
+| Signals + Keyed VDOM | none | `Reflex` / `NiceGUI` | `leptos` / `sycamore` / `dioxus` | Vaadin | `Signal[T]`, `KeyedReconciler` |
 | Design Tokens + OKLCH | none | `colormath` | `palette` / `style-dictionary` | none | `DesignTokenCompiler`, `OklchColor` |
 | WCAG / APCA / ARIA Audit | `axe-core` (JS) | `axe-selenium` | custom | `axe-core-java` | `A11yAuditor` |
 | ESM HMR + SourceMap v3 | `esbuild` (Go) | none | `rolldown` / `parcel_sourcemap` | none | `HmrServer`, `SourceMapV3` |
@@ -792,7 +790,7 @@ The band `E10640..E10659` is now fully allocated (20 of 20).
 | Web Vitals | `web-vitals` (JS) | none | none | none | `CoreWebVitalsReport` |
 | Not provided | -- | `Jinja2` templating (see std-backend), `Django` forms | `wasm-bindgen`/`js-sys` bridges (targets-md WASM docs) | JSF/Swing | -- |
 
-Migration notes: React `useState` -> `Signal<T>`; `useMemo` -> `Derived<T>::memo`; `useEffect` -> `Effect::watch` + `on_cleanup`; `useId` -> `ComponentCtx::id`; `Suspense`/`lazy`/`use(promise)` -> `Suspense` + `Resource`; Vue `ref/computed/watch` -> `Signal/Derived/Effect`; Svelte stores -> `Signal` + `subscribe`; Lit `ReactiveElement` -> `WebComponentSpec`; Astro `client:*` directives -> `HydrationMode`; Qwik `$()` closures -> `ResumableQrl`; Vite `import.meta.hot` -> `HmrRuntime`; axe-core rules -> `A11yAuditor::validate_aria`.
+Migration notes: React `useState` -> `Signal[T]`; `useMemo` -> `Derived[T]::memo`; `useEffect` -> `Effect::watch` + `on_cleanup`; `useId` -> `ComponentCtx::id`; `Suspense`/`lazy`/`use(promise)` -> `Suspense` + `Resource`; Vue `ref/computed/watch` -> `Signal/Derived/Effect`; Svelte stores -> `Signal` + `subscribe`; Lit `ReactiveElement` -> `WebComponentSpec`; Astro `client:*` directives -> `HydrationMode`; Qwik `$()` closures -> `ResumableQrl`; Vite `import.meta.hot` -> `HmrRuntime`; axe-core rules -> `A11yAuditor::validate_aria`.
 
 ---
 
@@ -814,14 +812,14 @@ Migration notes: React `useState` -> `Signal<T>`; `useMemo` -> `Derived<T>::memo
 
 ```vetra
 $test: "webui_diamond_glitch_free" {
-    $var: Signal<i64> a <- Signal<i64>::new(1);
-    $var: Derived<i64> b <- Derived<i64>::memo(|| a.get() + 1);
-    $var: Derived<i64> c <- Derived<i64>::memo(|| a.get() * 2);
+    $var: Signal[i64] a <- Signal[i64]::new(1);
+    $var: Derived[i64] b <- Derived[i64]::memo($lambda: a.get() + 1);
+    $var: Derived[i64] c <- Derived[i64]::memo($lambda: a.get() * 2);
     $var: u32 evals <- 0u;
-    $var: Derived<i64> d <- Derived<i64>::memo(|| { evals <- evals + 1u; b.get() + c.get() });
+    $var: Derived[i64] d <- Derived[i64]::memo($lambda: evals <- evals + 1u; $ret b.get() + c.get());
     assert_eq(d.get(), 4);
     evals <- 0u;
-    batch_updates(|| { a.set(10); });
+    batch_updates($lambda: a.set(10));
     assert_eq(d.get(), 31);
     assert_eq(evals, 1u);                                  # exactly one evaluation after the batch
 }
@@ -829,8 +827,8 @@ $test: "webui_diamond_glitch_free" {
 $test: "webui_keyed_move_minimal_ops" {
     $var: VNode prev <- ul_of(["a", "b", "c", "d"]);
     $var: VNode next <- ul_of(["d", "a", "b", "c"]);
-    $var: $list<DomPatchOp> ops <- KeyedReconciler::diff(Some(&prev), Some(&next));
-    assert_eq(ops.iter().filter(|o| o.is_move()).count(), 1u);     # LIS keeps a,b,c in place, moves d once
+    $var: $list[DomPatchOp] ops <- KeyedReconciler::diff(Some(&prev), Some(&next));
+    assert_eq(ops.iter().filter($lambda(o): o.is_move()).count(), 1u);     # LIS keeps a,b,c in place, moves d once
 }
 
 $test: "webui_sourcemap_roundtrip" {
@@ -860,4 +858,4 @@ $export: {
 }
 ```
 
-> **PENDING CONVENTION (R2-G1-05)**: generic traits and `$impl: Trait for Type` (`Component`, `Context<T>`): see [R2-G1-05](../devtools/std-devtools-tui-library.md) (same notation). **PENDING CONVENTION (R2-G1-03)**: `$stream[T]` used by `render_to_stream` (see the API library). **PENDING CONVENTION (R2-G1-06)**: DOM-event / browser-API bridge types (`SourceSpan`, `Subscription`, `Diagnostic`) are shared with `std-devtools-library.md`; the WASM-side `js-sys`-class FFI for real browsers is specified in `targets.md` and not duplicated here; Rust `wasm-bindgen`, C++ `emscripten::val`, Java `TeaVM`/`JSweet`, Python `Pyodide`/`js` module.
+> **PENDING CONVENTION (R2-G1-05)**: generic traits and `$impl: Trait for Type` (`Component`, `Context[T]`): see [R2-G1-05](../devtools/std-devtools-tui-library.md) (same notation). **PENDING CONVENTION (R2-G1-03)**: `$stream[T]` used by `render_to_stream` (see the API library). **PENDING CONVENTION (R2-G1-06)**: DOM-event / browser-API bridge types (`SourceSpan`, `Subscription`, `Diagnostic`) are shared with `std-devtools-library.md`; the WASM-side `js-sys`-class FFI for real browsers is specified in `targets.md` and not duplicated here; Rust `wasm-bindgen`, C++ `emscripten::val`, Java `TeaVM`/`JSweet`, Python `Pyodide`/`js` module.

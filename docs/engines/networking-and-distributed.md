@@ -48,7 +48,7 @@ The five declarative fields above are the original contract. The runtime library
 | `Socket.send_async` | `($ref Buffer[uint8] src, SendFlags f <- SendFlags::NONE) -> $handle[Result[usize, DistError]]` | ASYNC; partial writes are reported, never silently retried | `O(1)` post | `ERR_DIST_RESET`, `ERR_DIST_BACKPRESSURE`, `ERR_DIST_MSG_TOO_LARGE` | `send()` / `sendmsg()` / `MSG_ZEROCOPY` |
 | `Socket.sendmsg_async` / `recvmsg_async` | scatter/gather `$list[IoVec]` + ancillary data (`pktinfo`, `timestamp`, `scm_rights`) | ASYNC | `O(iov)` | as above | `sendmsg()` / `recvmsg()` |
 | `Socket.shutdown_async` | `(Shutdown how) -> $handle[Result[$void, DistError]]` (`READ`, `WRITE`, `BOTH`) | ASYNC | `O(1)` | `ERR_DIST_NOT_CONNECTED` | `shutdown()` |
-| `Socket.close` | `($own self) -> $handle[$void]`; also runs on `$drop` | ASYNC (linger honoured by `$tc`, not by blocking) | `O(1)` | none | `close()` |
+| `Socket.close` | `() -> $handle[$void]` (consumes the instance); also runs on `$drop` | ASYNC (linger honoured by `$tc`, not by blocking) | `O(1)` | none | `close()` |
 | `Socket.local_addr` / `peer_addr` | `() -> Result[SocketAddr, DistError]` | COMPUTE | `O(1)` | `ERR_DIST_NOT_CONNECTED` | `getsockname()` / `getpeername()` |
 | `Socket.set_opt` / `get_opt` | `(SockOpt opt) -> Result[$void, DistError]` / `(SockOptKind k) -> Result[SockOpt, DistError]` | COMPUTE (control-plane syscall batched by the netpoller) | `O(1)` | `ERR_DIST_UNSUPPORTED`, `ERR_DIST_INVALID_STATE` | `setsockopt()` / `getsockopt()` |
 | `Socket.cancel_all` | `() -> usize` (completes every pending handle with `ERR_DIST_ABORTED`) | COMPUTE | `O(pending)` | none | `IORING_OP_ASYNC_CANCEL` |
@@ -955,9 +955,9 @@ $test: "raft_election_safety_under_partitions" {
         net.advance(ms: 800);
         $if (net.sim_time_ms() > 60_000) { $break; }
     }
-    $var: $list[uint64] terms <- nodes.iter().map(|n| n.current_term()).collect();
-    assert_exact(net.history().leaders_per_term().all(|c| c <= 1));       # Election Safety
-    assert_exact(terms.iter().all(|t| *t >= 1));
+    $var: $list[uint64] terms <- nodes.iter().map($lambda(n): n.current_term()).collect();
+    assert_exact(net.history().leaders_per_term().all($lambda(c): c <= 1));       # Election Safety
+    assert_exact(terms.iter().all($lambda(t): *t >= 1));
 }
 
 $bench: "raft_quorum_commit_3node_1kib"(iterations: 100000, warmup: 5000) {
@@ -998,7 +998,7 @@ $stmac: ($name <- "rdma_quorum_fsm"; $model <- "finite-state-machines") {
 
 $async $fn:"replicate_rdma_block"($mut_ref RaftNode node, $ref RdmaQp qp, uint256 remote_addr) -> Result[uint64, DistError] {
     $own Buffer[uint8] staging <- vmem_alloc[uint8](4096, $tier2_dram, 64)
-        .map_err(|_| DistError::ERR_DIST_ALLOC_FAILED)?;
+        .map_err($lambda(_): DistError::ERR_DIST_ALLOC_FAILED)?;
     usize n = $await rdma_read_remote(&qp, remote_addr, &mut staging)?;
     $if (n == 0) {
         $ret Err(DistError::ERR_DIST_EMPTY_PAYLOAD);

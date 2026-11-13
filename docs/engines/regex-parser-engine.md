@@ -488,7 +488,7 @@ $cls: "ParallelRegexWorkerPool" {
     $field: pool_name: str;
     $field: chunk_bytes: uint32;          # default 262144 (fits L2 together with the transition table)
     # ASYNC: splits the haystack into overlapped windows, one $micro_routine per window, results merged in order via $rob
-    $mtd:"scan_parallel"(&self, &$buf[u8] haystack, &CompiledRegex re) -> $handle[Result[$list[MatchSpan], RegexError]];
+    $mtd:"scan_parallel"(&$buf[u8] haystack, &CompiledRegex re) -> $handle[Result[$list[MatchSpan], RegexError]];
 }
 
 # One dependent load per byte over a flat [state][256] table: next = transitions[(state << 8) | byte]

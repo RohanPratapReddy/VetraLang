@@ -84,7 +84,7 @@ $struct: TscSnapshot {
 }
 
 $impl: TscSnapshot {
-    $fn:"to_nanos"(&self, u64 tsc) -> u64;                # O(1): one 64x32->96-bit multiply + shift; saturating if tsc < tsc0 (CPU migration glitch)
+    $fn:"to_nanos"(u64 tsc) -> u64;                # O(1): one 64x32->96-bit multiply + shift; saturating if tsc < tsc0 (CPU migration glitch)
     $fn:"from_frequency"(f64 tsc_hz, u64 tsc0, u64 ns0) -> TscSnapshot;
 }
 ```
@@ -236,7 +236,7 @@ $class: "HierarchicalTimerWheel" {
     $field: u32 wheel_levels;
     $fn:"new"(u64 tick_resolution_ns) -> HierarchicalTimerWheel;
     $fn:"schedule_after"(Duration delay, u64 task_token) -> u64;
-    $fn:"advance_to"(Instant now_inst) -> $list<u64>;
+    $fn:"advance_to"(Instant now_inst) -> $list[u64];
 }
 
 $pl: ($name <- "tsc_timer_wheel_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
@@ -254,15 +254,15 @@ $enum: Weekday : u8 { Monday = 1, Tuesday = 2, Wednesday = 3, Thursday = 4, Frid
 $enum: Month   : u8 { January = 1, February = 2, March = 3, April = 4, May = 5, June = 6, July = 7, August = 8, September = 9, October = 10, November = 11, December = 12 }
 
 $impl: Weekday {
-    $fn:"succ"(&self) -> Weekday;
-    $fn:"pred"(&self) -> Weekday;
-    $fn:"num_days_from_monday"(&self) -> u8;      # 0..6
-    $fn:"num_days_from_sunday"(&self) -> u8;      # 0..6
+    $fn:"succ"() -> Weekday;
+    $fn:"pred"() -> Weekday;
+    $fn:"num_days_from_monday"() -> u8;      # 0..6
+    $fn:"num_days_from_sunday"() -> u8;      # 0..6
 }
 $impl: Month {
-    $fn:"length"(&self, i32 year) -> u8;          # 28..31
-    $fn:"succ"(&self) -> Month;
-    $fn:"pred"(&self) -> Month;
+    $fn:"length"(i32 year) -> u8;          # 28..31
+    $fn:"succ"() -> Month;
+    $fn:"pred"() -> Month;
 }
 
 $const: i64 SECS_PER_MIN  <- 60;
@@ -289,21 +289,21 @@ $impl: Date {
     $fn:"from_ordinal"(i32 year, u16 ordinal) -> Result[Date, TimeError];                 # 1..=366
     $fn:"from_iso_week"(i32 iso_year, u8 week, Weekday wd) -> Result[Date, TimeError];    # ISO 8601 week date
     $fn:"from_unix_days"(i64 days) -> Result[Date, TimeError];                            # days since 1970-01-01 (civil_from_days)
-    $fn:"to_unix_days"(&self) -> i64;                                                     # days_from_civil, branch-free
-    $fn:"weekday"(&self) -> Weekday;
-    $fn:"ordinal"(&self) -> u16;                                                          # 1..=366
-    $fn:"iso_week"(&self) -> (i32, u8);                                                   # (iso_year, week 1..=53)
-    $fn:"is_leap_year"(&self) -> bool;
-    $fn:"days_in_month"(&self) -> u8;
-    $fn:"add_days"(&self, i64 n) -> Result[Date, TimeError];
-    $fn:"add_months"(&self, i32 n) -> Result[Date, TimeError];                            # day clamps to month end (Jan 31 + 1 month = Feb 28/29)
-    $fn:"add_years"(&self, i32 n) -> Result[Date, TimeError];                             # Feb 29 + 1 year = Feb 28
-    $fn:"days_until"(&self, &Date other) -> i64;
-    $fn:"months_until"(&self, &Date other) -> i64;                                        # whole months (Java ChronoUnit.MONTHS.between)
-    $fn:"first_day_of_month"(&self) -> Date;
-    $fn:"last_day_of_month"(&self) -> Date;
-    $fn:"next_weekday"(&self, Weekday wd) -> Date;                                        # strictly after self (TemporalAdjusters.next)
-    $fn:"previous_or_same_weekday"(&self, Weekday wd) -> Date;
+    $fn:"to_unix_days"() -> i64;                                                     # days_from_civil, branch-free
+    $fn:"weekday"() -> Weekday;
+    $fn:"ordinal"() -> u16;                                                          # 1..=366
+    $fn:"iso_week"() -> (i32, u8);                                                   # (iso_year, week 1..=53)
+    $fn:"is_leap_year"() -> bool;
+    $fn:"days_in_month"() -> u8;
+    $fn:"add_days"(i64 n) -> Result[Date, TimeError];
+    $fn:"add_months"(i32 n) -> Result[Date, TimeError];                            # day clamps to month end (Jan 31 + 1 month = Feb 28/29)
+    $fn:"add_years"(i32 n) -> Result[Date, TimeError];                             # Feb 29 + 1 year = Feb 28
+    $fn:"days_until"(&Date other) -> i64;
+    $fn:"months_until"(&Date other) -> i64;                                        # whole months (Java ChronoUnit.MONTHS.between)
+    $fn:"first_day_of_month"() -> Date;
+    $fn:"last_day_of_month"() -> Date;
+    $fn:"next_weekday"(Weekday wd) -> Date;                                        # strictly after `$cslf` (TemporalAdjusters.next)
+    $fn:"previous_or_same_weekday"(Weekday wd) -> Date;
     $fn:"nth_weekday_of_month"(i32 year, Month m, Weekday wd, i8 n) -> Result[Date, TimeError];   # n = 1..5, or -1 for the last (C++ year_month_weekday_last)
 }
 
@@ -317,9 +317,9 @@ $struct: TimeOfDay {
 $impl: TimeOfDay {
     $fn:"from_hms_nano"(u8 h, u8 m, u8 s, u32 nano) -> Result[TimeOfDay, TimeError];
     $fn:"midnight"() -> TimeOfDay;
-    $fn:"nanos_of_day"(&self) -> u64;
+    $fn:"nanos_of_day"() -> u64;
     $fn:"from_nanos_of_day"(u64 n) -> Result[TimeOfDay, TimeError];
-    $fn:"add"(&self, SignedDuration d) -> (TimeOfDay, i64);                               # wraps; second value = day carry (C++ hh_mm_ss + duration)
+    $fn:"add"(SignedDuration d) -> (TimeOfDay, i64);                               # wraps; second value = day carry (C++ hh_mm_ss + duration)
 }
 
 $struct: CivilDateTime {
@@ -329,11 +329,11 @@ $struct: CivilDateTime {
 
 $impl: CivilDateTime {
     $fn:"new"(Date d, TimeOfDay t) -> CivilDateTime;
-    $fn:"add"(&self, SignedDuration d) -> Result[CivilDateTime, TimeError];               # wall-clock arithmetic: ignores zone rules
-    $fn:"signed_duration_since"(&self, &CivilDateTime other) -> SignedDuration;
-    $fn:"to_unix_nanos_assuming_utc"(&self) -> i128;
-    $fn:"at_offset"(&self, TimeZoneOffset off) -> OffsetDateTime;
-    $fn:"in_zone"(&self, &TimeZone tz, Disambiguation d) -> Result[ZonedDateTime, TimeError];
+    $fn:"add"(SignedDuration d) -> Result[CivilDateTime, TimeError];               # wall-clock arithmetic: ignores zone rules
+    $fn:"signed_duration_since"(&CivilDateTime other) -> SignedDuration;
+    $fn:"to_unix_nanos_assuming_utc"() -> i128;
+    $fn:"at_offset"(TimeZoneOffset off) -> OffsetDateTime;
+    $fn:"in_zone"(&TimeZone tz, Disambiguation d) -> Result[ZonedDateTime, TimeError];
 }
 
 $struct: Period {                                  # calendar-based amount (Java Period, jiff Span without time units)
@@ -345,8 +345,8 @@ $struct: Period {                                  # calendar-based amount (Java
 $impl: Period {
     $fn:"of"(i32 y, i32 m, i32 d) -> Period;
     $fn:"between"(&Date a, &Date b) -> Period;     # normalised so months < 12 and |days| < 31, sign-consistent
-    $fn:"normalized"(&self) -> Period;
-    $fn:"apply_to"(&self, &Date d) -> Result[Date, TimeError];   # years/months first (end-of-month clamp), then days
+    $fn:"normalized"() -> Period;
+    $fn:"apply_to"(&Date d) -> Result[Date, TimeError];   # years/months first (end-of-month clamp), then days
 }
 ```
 
@@ -364,11 +364,11 @@ $struct: OffsetDateTime {                          # a CivilDateTime with a fixe
 
 $impl: OffsetDateTime {
     $fn:"from_instant"(&SystemTime t, TimeZoneOffset off) -> OffsetDateTime;
-    $fn:"to_system_time"(&self) -> SystemTime;
-    $fn:"to_utc"(&self) -> DateTimeUtc;
-    $fn:"with_offset_same_instant"(&self, TimeZoneOffset off) -> OffsetDateTime;
-    $fn:"with_offset_same_local"(&self, TimeZoneOffset off) -> OffsetDateTime;
-    $fn:"to_rfc3339"(&self) -> string;
+    $fn:"to_system_time"() -> SystemTime;
+    $fn:"to_utc"() -> DateTimeUtc;
+    $fn:"with_offset_same_instant"(TimeZoneOffset off) -> OffsetDateTime;
+    $fn:"with_offset_same_local"(TimeZoneOffset off) -> OffsetDateTime;
+    $fn:"to_rfc3339"() -> string;
     $fn:"parse_rfc3339"(string s) -> Result[OffsetDateTime, TimeError];
 }
 
@@ -387,14 +387,14 @@ $struct: ZonedDateTime {                           # instant + IANA zone: the on
 $impl: ZonedDateTime {
     $fn:"now"(&TimeZone tz) -> ZonedDateTime;
     $fn:"from_local"(&CivilDateTime local, &TimeZone tz, Disambiguation d) -> Result[ZonedDateTime, TimeError];
-    $fn:"local"(&self) -> CivilDateTime;           # civil reading in `zone` at `instant`
-    $fn:"offset"(&self) -> TimeZoneOffset;
-    $fn:"is_dst"(&self) -> bool;
-    $fn:"add_calendar"(&self, &Period p) -> Result[ZonedDateTime, TimeError];             # civil arithmetic then re-resolve (keeps wall-clock time across DST)
-    $fn:"add_exact"(&self, SignedDuration d) -> Result[ZonedDateTime, TimeError];         # instant arithmetic (adds real elapsed time)
-    $fn:"in_zone"(&self, &TimeZone other) -> ZonedDateTime;                               # same instant, different zone
-    $fn:"start_of_day"(&self) -> Result[ZonedDateTime, TimeError];                        # midnight may not exist (e.g. America/Sao_Paulo 2018): returns first valid instant of the day
-    $fn:"to_rfc9557"(&self) -> string;             # 2026-11-12T19:42:26+01:00[Europe/Berlin]
+    $fn:"local"() -> CivilDateTime;           # civil reading in `zone` at `instant`
+    $fn:"offset"() -> TimeZoneOffset;
+    $fn:"is_dst"() -> bool;
+    $fn:"add_calendar"(&Period p) -> Result[ZonedDateTime, TimeError];             # civil arithmetic then re-resolve (keeps wall-clock time across DST)
+    $fn:"add_exact"(SignedDuration d) -> Result[ZonedDateTime, TimeError];         # instant arithmetic (adds real elapsed time)
+    $fn:"in_zone"(&TimeZone other) -> ZonedDateTime;                               # same instant, different zone
+    $fn:"start_of_day"() -> Result[ZonedDateTime, TimeError];                        # midnight may not exist (e.g. America/Sao_Paulo 2018): returns first valid instant of the day
+    $fn:"to_rfc9557"() -> string;             # 2026-11-12T19:42:26+01:00[Europe/Berlin]
 }
 ```
 
@@ -405,10 +405,10 @@ $class: "TzDatabase" {
     $fn:"load_system"() -> Result[Shared[TzDatabase], TimeError];             # /usr/share/zoneinfo, $ZONEINFO, macOS /var/db/timezone, Windows CLDR windowsZones mapping
     $fn:"load_dir"(str path) -> Result[Shared[TzDatabase], TimeError];
     $fn:"from_bundle"(&[u8] tzif_archive) -> Result[Shared[TzDatabase], TimeError];     # bundled copy for $baremetal / containers without zoneinfo
-    $fn:"version"(&self) -> str;                                                         # e.g. "2025b"
-    $fn:"zone_names"(&self) -> $iter[str];
-    $fn:"get"(&self, str name) -> Result[TimeZone, TimeError];                           # ERR_TIME_TZ_UNKNOWN
-    $fn:"links"(&self) -> $iter[(str, str)];                                             # backward-compatible aliases (US/Eastern -> America/New_York)
+    $fn:"version"() -> str;                                                         # e.g. "2025b"
+    $fn:"zone_names"() -> $iter[str];
+    $fn:"get"(str name) -> Result[TimeZone, TimeError];                           # ERR_TIME_TZ_UNKNOWN
+    $fn:"links"() -> $iter[(str, str)];                                             # backward-compatible aliases (US/Eastern -> America/New_York)
 }
 
 $class: "TimeZone" {
@@ -416,11 +416,11 @@ $class: "TimeZone" {
     $fn:"fixed"(TimeZoneOffset off) -> TimeZone;
     $fn:"named"(str iana_name) -> Result[TimeZone, TimeError];                           # uses the process default TzDatabase
     $fn:"system"() -> Result[TimeZone, TimeError];                                       # $TZ, /etc/localtime, Windows registry, macOS
-    $fn:"name"(&self) -> str;
-    $fn:"offset_at"(&self, &SystemTime t) -> TimeOffsetInfo;                             # COMPUTE: binary search over the transition table, then POSIX-footer rule
-    $fn:"resolve_local"(&self, &CivilDateTime local, Disambiguation d) -> Result[SystemTime, TimeError];
-    $fn:"next_transition"(&self, &SystemTime after) -> Option[ZoneTransition];
-    $fn:"transitions_between"(&self, &SystemTime from, &SystemTime to) -> $iter[ZoneTransition];
+    $fn:"name"() -> str;
+    $fn:"offset_at"(&SystemTime t) -> TimeOffsetInfo;                             # COMPUTE: binary search over the transition table, then POSIX-footer rule
+    $fn:"resolve_local"(&CivilDateTime local, Disambiguation d) -> Result[SystemTime, TimeError];
+    $fn:"next_transition"(&SystemTime after) -> Option[ZoneTransition];
+    $fn:"transitions_between"(&SystemTime from, &SystemTime to) -> $iter[ZoneTransition];
 }
 
 $struct: TimeOffsetInfo {
@@ -456,14 +456,14 @@ $const: SystemTime UNIX_EPOCH <- SystemTime { unix_secs: 0, nanos: 0u };
 $impl: SystemTime {
     $fn:"now"() -> SystemTime;                                                           # COMPUTE: SystemClock read (vDSO)
     $fn:"from_unix_nanos"(i128 ns) -> Result[SystemTime, TimeError];
-    $fn:"to_unix_nanos"(&self) -> i128;
-    $fn:"duration_since"(&self, &SystemTime earlier) -> Result[Duration, TimeError];     # ERR_TIME_CLOCK_WENT_BACKWARDS when earlier > self (clocks are not monotonic)
-    $fn:"signed_duration_since"(&self, &SystemTime other) -> SignedDuration;
-    $fn:"checked_add"(&self, Duration d) -> Option[SystemTime];
-    $fn:"checked_sub"(&self, Duration d) -> Option[SystemTime];
-    $fn:"elapsed"(&self) -> Result[Duration, TimeError];
-    $fn:"to_datetime_utc"(&self) -> DateTimeUtc;
-    $fn:"to_rfc3339"(&self) -> string;
+    $fn:"to_unix_nanos"() -> i128;
+    $fn:"duration_since"(&SystemTime earlier) -> Result[Duration, TimeError];     # ERR_TIME_CLOCK_WENT_BACKWARDS when earlier > `$cslf` (clocks are not monotonic)
+    $fn:"signed_duration_since"(&SystemTime other) -> SignedDuration;
+    $fn:"checked_add"(Duration d) -> Option[SystemTime];
+    $fn:"checked_sub"(Duration d) -> Option[SystemTime];
+    $fn:"elapsed"() -> Result[Duration, TimeError];
+    $fn:"to_datetime_utc"() -> DateTimeUtc;
+    $fn:"to_rfc3339"() -> string;
 }
 ```
 
@@ -574,7 +574,7 @@ $struct: TaiClock            { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u
 $struct: GpsClock            { $fn:"now_ns"() -> u64; $fn:"resolution_ns"() -> u64; $fn:"is_monotonic"() -> bool; }
 
 $fn:"clock_resolution"(ClockId id) -> Result[Duration, TimeError];          # clock_getres
-$fn:"clock_names"() -> $list<str>;                                           # platform clocks actually present
+$fn:"clock_names"() -> $list[str];                                           # platform clocks actually present
 ```
 
 - `now_ns` of `SystemClock`/`UtcClock`/`TaiClock` is nanoseconds since their own epoch (Unix 1970 / UTC-with-leap / TAI 1970); values below `2^64 ns` hold until year `2554`; for wider ranges use `SystemTime` (i64 seconds).
@@ -598,7 +598,7 @@ $fn:"clock_names"() -> $list<str>;                                           # p
 | `div_duration_f64(Duration)` | `f64` | none (`+inf` for zero divisor) | O(1) |
 | `is_zero()` | `bool` | none | O(1) |
 | `abs_diff(Duration)` | `Duration` | none | O(1) |
-| `round_to(Duration unit)` / `floor_to` / `ceil_to` | `Duration` | none (`unit` zero returns `self`) | O(1) |
+| `round_to(Duration unit)` / `floor_to` / `ceil_to` | `Duration` | none (`unit` zero returns `$cslf`) | O(1) |
 | operators `+` `-` `*` `/` | `Duration` | `$panic` on overflow/underflow (as Rust); use `checked_*`/`saturating_*` for total forms | O(1) |
 | `to_signed()` | `Result[SignedDuration, TimeError]` | `ERR_TIME_DURATION_ARITH_OVERFLOW` above `i64::MAX` secs | O(1) |
 | `Duration::parse(str)` / `to_string_human()` | `Result[Duration, TimeError]` / `string` | `ERR_TIME_PARSE_MISMATCH` | O(n) |
@@ -616,14 +616,14 @@ $struct: SignedDuration {                          # signed amounts for differen
 $impl: SignedDuration {
     $fn:"from_secs"(i64 s) -> SignedDuration;
     $fn:"from_nanos_i128"(i128 ns) -> Result[SignedDuration, TimeError];
-    $fn:"as_nanos_i128"(&self) -> i128;
-    $fn:"abs"(&self) -> SignedDuration;
-    $fn:"neg"(&self) -> SignedDuration;
-    $fn:"signum"(&self) -> i8;
-    $fn:"checked_add"(&self, SignedDuration o) -> Option[SignedDuration];
-    $fn:"checked_sub"(&self, SignedDuration o) -> Option[SignedDuration];
-    $fn:"to_unsigned"(&self) -> Result[Duration, TimeError];            # ERR_TIME_DURATION_ARITH_OVERFLOW for negative values
-    $fn:"as_secs_f64"(&self) -> f64;
+    $fn:"as_nanos_i128"() -> i128;
+    $fn:"abs"() -> SignedDuration;
+    $fn:"neg"() -> SignedDuration;
+    $fn:"signum"() -> i8;
+    $fn:"checked_add"(SignedDuration o) -> Option[SignedDuration];
+    $fn:"checked_sub"(SignedDuration o) -> Option[SignedDuration];
+    $fn:"to_unsigned"() -> Result[Duration, TimeError];            # ERR_TIME_DURATION_ARITH_OVERFLOW for negative values
+    $fn:"as_secs_f64"() -> f64;
 }
 ```
 
@@ -634,7 +634,7 @@ $impl: SignedDuration {
 | Signature | Returns | Errors | Notes |
 | :--- | :--- | :--- | :--- |
 | `Instant::now()` | `Instant` | none | Backed by `SteadyClock`; never decreases across threads (global fence-ordered `RDTSCP`) |
-| `elapsed()` | `Duration` | none | `now() - self`, saturating at zero |
+| `elapsed()` | `Duration` | none | `now() - $cslf`, saturating at zero |
 | `duration_since(&Instant)` | `Duration` | none | Saturates to zero if `earlier` is later (Rust >= 1.60 semantics) |
 | `checked_duration_since(&Instant)` | `Option[Duration]` | `None` if `earlier` is later | |
 | `checked_add(Duration)` / `checked_sub(Duration)` | `Option[Instant]` | `None` on overflow | |
@@ -724,7 +724,7 @@ $enum: TimeError : uint16 {
 | - | `ERR_TIME_TZ_DATA_CORRUPT` | TZif header/count mismatch, non-monotonic transitions, bad POSIX footer |
 | - | `ERR_TIME_LOCAL_NONEXISTENT` | `Disambiguation::Reject` and the local time falls in a DST gap |
 | - | `ERR_TIME_LOCAL_AMBIGUOUS` | `Disambiguation::Reject` and the local time occurs twice |
-| - | `ERR_TIME_CLOCK_WENT_BACKWARDS` | `SystemTime::duration_since` with `earlier > self` (wall clock stepped back) |
+| - | `ERR_TIME_CLOCK_WENT_BACKWARDS` | `SystemTime::duration_since` with `earlier > $cslf` (wall clock stepped back) |
 | - | `ERR_TIME_TIMED_OUT` | `timeout_handle` or a `Deadline`-bound wait expired (maps to `TimeoutError`) |
 | - | `ERR_TIME_CANCELLED` | `CancelToken` fired during a sleep/tick (maps to `CancelledError`) |
 | - | `ERR_TIME_PERMISSION_DENIED` | `set_system_time`/PTP adjust without privilege |
@@ -824,11 +824,11 @@ A hashed hierarchical timing wheel (Varghese & Lauck): `wheel_levels` levels of 
 $impl: HierarchicalTimerWheel {
     $fn:"with_levels"(u64 tick_resolution_ns, u32 levels) -> Result[HierarchicalTimerWheel, TimeError];   # levels 1..=11; range = tick * 64^levels
     $fn:"schedule_at"(Instant when, u64 task_token) -> Result[u64, TimeError];                         # returns a cancel handle; ERR_TIME_TIMER_CAPACITY
-    $fn:"cancel"(&mut self, u64 handle) -> bool;                                                       # O(1) via intrusive doubly linked list
-    $fn:"reschedule"(&mut self, u64 handle, Duration new_delay) -> bool;
-    $fn:"next_expiry"(&self) -> Option[Instant];                                                       # lower bound; used to program the one-shot hardware timer
-    $fn:"len"(&self) -> u64;
-    $fn:"clear"(&mut self) -> $list<u64>;
+    $fn:"cancel"(u64 handle) -> bool;                                                       # O(1) via intrusive doubly linked list
+    $fn:"reschedule"(u64 handle, Duration new_delay) -> bool;
+    $fn:"next_expiry"() -> Option[Instant];                                                       # lower bound; used to program the one-shot hardware timer
+    $fn:"len"() -> u64;
+    $fn:"clear"() -> $list[u64];
 }
 ```
 
@@ -851,9 +851,9 @@ $enum: MissedTickBehavior : u8 {
 $class: "Interval" {
     $fn:"new"(Duration period, MissedTickBehavior behaviour <- MissedTickBehavior::Burst) -> Result[Interval, TimeError];    # period must be > 0
     $fn:"starting_at"(Instant first, Duration period, MissedTickBehavior b) -> Result[Interval, TimeError];
-    $fn:"tick"(&mut self, Option[CancelToken] cancel <- Option::None) -> $handle[Result[Instant, TimeError]];              # ASYNC: completes at the next scheduled tick; the first tick is immediate
-    $fn:"reset"(&mut self) -> $void;                                                                                       # next tick one period from now
-    $fn:"period"(&self) -> Duration;
+    $fn:"tick"(Option[CancelToken] cancel <- Option::None) -> $handle[Result[Instant, TimeError]];              # ASYNC: completes at the next scheduled tick; the first tick is immediate
+    $fn:"reset"() -> $void;                                                                                       # next tick one period from now
+    $fn:"period"() -> Duration;
 }
 
 $struct: Stopwatch {
@@ -861,10 +861,10 @@ $struct: Stopwatch {
     $field: Duration accumulated;
     $field: bool running;
     $fn:"start"() -> Stopwatch;
-    $fn:"stop"(&mut self) -> Duration;
-    $fn:"resume"(&mut self) -> $void;
-    $fn:"elapsed"(&self) -> Duration;
-    $fn:"lap"(&mut self) -> Duration;
+    $fn:"stop"() -> Duration;
+    $fn:"resume"() -> $void;
+    $fn:"elapsed"() -> Duration;
+    $fn:"lap"() -> Duration;
 }
 ```
 
@@ -876,13 +876,13 @@ $struct: Stopwatch {
 ```vetra
 $class: "DelayQueue"[T] {
     $fn:"new"() -> DelayQueue[T];
-    $fn:"insert"(&mut self, T value, Duration delay) -> DelayKey;                 # O(log n) heap; or O(1) when backed by the wheel (DelayQueue::with_wheel)
-    $fn:"insert_at"(&mut self, T value, Instant when) -> DelayKey;
-    $fn:"remove"(&mut self, DelayKey key) -> Option[T];
-    $fn:"reset"(&mut self, DelayKey key, Duration delay) -> bool;
-    $fn:"next"(&mut self, Option[CancelToken] cancel <- Option::None) -> $handle[Option[T]];   # ASYNC: yields the next expired element, None when empty
-    $fn:"len"(&self) -> u64;
-    $fn:"peek_deadline"(&self) -> Option[Instant];
+    $fn:"insert"(T value, Duration delay) -> DelayKey;                 # O(log n) heap; or O(1) when backed by the wheel (DelayQueue::with_wheel)
+    $fn:"insert_at"(T value, Instant when) -> DelayKey;
+    $fn:"remove"(DelayKey key) -> Option[T];
+    $fn:"reset"(DelayKey key, Duration delay) -> bool;
+    $fn:"next"(Option[CancelToken] cancel <- Option::None) -> $handle[Option[T]];   # ASYNC: yields the next expired element, None when empty
+    $fn:"len"() -> u64;
+    $fn:"peek_deadline"() -> Option[Instant];
 }
 ```
 
@@ -895,17 +895,17 @@ $class: "DelayQueue"[T] {
 ```vetra
 $class: "PtpClock" {
     $fn:"open"(str device_path) -> $handle[Result[PtpClock, TimeError]];                       # ASYNC (/dev/ptpN, Linux `PTP_CLOCK_GETCAPS`); ERR_TIME_PERMISSION_DENIED / CLOCK_UNAVAILABLE
-    $fn:"now"(&self) -> SystemTime;                                                              # COMPUTE: `clock_gettime(FD_TO_CLOCKID(fd))`
-    $fn:"cross_timestamp"(&self) -> Result[(SystemTime, SystemTime), TimeError];               # (system, device) pair via PTP_SYS_OFFSET_PRECISE / EXTENDED
-    $fn:"adjust_frequency_ppb"(&self, i64 ppb) -> $handle[Result[$void, TimeError]];           # ASYNC; clamps to the device `max_adj`
-    $fn:"step"(&self, SignedDuration offset) -> $handle[Result[$void, TimeError]];
-    $fn:"capabilities"(&self) -> PtpCaps;                                                        # max_adj, n_alarm, n_ext_ts, n_per_out, pps
+    $fn:"now"() -> SystemTime;                                                              # COMPUTE: `clock_gettime(FD_TO_CLOCKID(fd))`
+    $fn:"cross_timestamp"() -> Result[(SystemTime, SystemTime), TimeError];               # (system, device) pair via PTP_SYS_OFFSET_PRECISE / EXTENDED
+    $fn:"adjust_frequency_ppb"(i64 ppb) -> $handle[Result[$void, TimeError]];           # ASYNC; clamps to the device `max_adj`
+    $fn:"step"(SignedDuration offset) -> $handle[Result[$void, TimeError]];
+    $fn:"capabilities"() -> PtpCaps;                                                        # max_adj, n_alarm, n_ext_ts, n_per_out, pps
 }
 
 $class: "ClockDiscipline" {
     $fn:"new"(DisciplineConfig cfg) -> ClockDiscipline;
-    $fn:"observe"(&mut self, SignedDuration offset_from_reference, Duration path_delay) -> DisciplineAction;   # PLL/FLL step: returns Slew(ppb) | Step(SignedDuration) | Hold
-    $fn:"state"(&self) -> DisciplineState;
+    $fn:"observe"(SignedDuration offset_from_reference, Duration path_delay) -> DisciplineAction;   # PLL/FLL step: returns Slew(ppb) | Step(SignedDuration) | Hold
+    $fn:"state"() -> DisciplineState;
 }
 
 $enum: DisciplineState : u8 { Unsynchronised = 0, Acquiring = 1, Locked = 2, Holdover = 3 }
@@ -958,10 +958,10 @@ $enum: DisciplineAction {
 $class: "LeapSecondTable" {
     $fn:"load_file"(str path) -> $handle[Result[LeapSecondTable, TimeError]];             # IERS/IETF leap-seconds.list
     $fn:"from_kernel"() -> Result[LeapSecondTable, TimeError];                            # adjtimex TAI offset (current value only)
-    $fn:"tai_minus_utc"(&self, &SystemTime t) -> Result[i16, TimeError];                  # ERR_TIME_LEAP_TABLE_EXPIRED past `expires`
-    $fn:"expires"(&self) -> SystemTime;
-    $fn:"to_tai"(&self, &SystemTime t) -> Result[SystemTime, TimeError];
-    $fn:"from_tai"(&self, &SystemTime t) -> Result[SystemTime, TimeError];
+    $fn:"tai_minus_utc"(&SystemTime t) -> Result[i16, TimeError];                  # ERR_TIME_LEAP_TABLE_EXPIRED past `expires`
+    $fn:"expires"() -> SystemTime;
+    $fn:"to_tai"(&SystemTime t) -> Result[SystemTime, TimeError];
+    $fn:"from_tai"(&SystemTime t) -> Result[SystemTime, TimeError];
 }
 ```
 

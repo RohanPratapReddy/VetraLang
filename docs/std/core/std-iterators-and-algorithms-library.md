@@ -93,7 +93,7 @@ $fn:"prev"[Iter](Iter it, i64 n <- 1) -> Iter;
 
 ## 2.2 Vetra iterator traits and the mapping from C++ iterator categories
 
-The conventions define the single-pass protocol `$trait: Iterator[T] { next(&mut self) -> Option[T]; size_hint(&self) -> ($tuple[uint64, Option[uint64]]) }` and the opaque `$iter[T]` produced by `$yld` generators ([`collections-and-data-structures.md`](../../conventions/collections-and-data-structures.md) Section 12). The category tags of Section 1 are *capability markers* layered on top of it: a type's category is derived from the traits it implements, so generic algorithms can be written either C++-style (`[Iter]` + category concept) or Rust-style (`[I: Iterator[T]]`).
+The conventions define the single-pass protocol `$trait: Iterator[T] { next() -> Option[T]; size_hint() -> ($tuple[uint64, Option[uint64]]) }` and the opaque `$iter[T]` produced by `$yld` generators ([`collections-and-data-structures.md`](../../conventions/collections-and-data-structures.md) Section 12). The category tags of Section 1 are *capability markers* layered on top of it: a type's category is derived from the traits it implements, so generic algorithms can be written either C++-style (`[Iter]` + category concept) or Rust-style (`[I: Iterator[T]]`).
 
 | Capability trait | Adds | Category it corresponds to | Implemented by |
 | :--- | :--- | :--- | :--- |
@@ -104,7 +104,7 @@ The conventions define the single-pass protocol `$trait: Iterator[T] { next(&mut
 | `RandomAccessIterator[T]` | `nth(n)` in `O(1)`, `get(i)`, `+`/`-` offsets | `RandomAccessIteratorTag` | slice/`Vector`/`Deque` iterators, `Range[int]` |
 | `ContiguousIterator[T]` | `as_slice() -> &[T]` | `ContiguousIteratorTag` | `Vector`, `$arr`, `$vec`, `String` byte iterators |
 | `OutputIterator[T]` | `put(T)` | `OutputIteratorTag` | `BackInsertIterator`, `FrontInsertIterator`, `InsertIterator`, `SliceWriter` |
-| `IntoIterator` | `into_iter(self) -> I` | range-for entry | all collections (`&c` -> `iter()`, `&mut c` -> `iter_mut()`) |
+| `IntoIterator` | `into_iter() -> I` | range-for entry | all collections (`&c` -> `iter()`, `&mut c` -> `iter_mut()`) |
 | `FromIterator[T]` | `from_iter(I it) -> Self` | `collect[C]()` target | every collection, `str`, `Result[C, E]`, `Option[C]` |
 | `Extend[T]` | `extend(I it)` | | every growable collection |
 | `Sum[T]`, `Product[T]` | `sum()`, `product()` targets | | all numeric types, `Option`/`Result` of them |
@@ -112,14 +112,14 @@ The conventions define the single-pass protocol `$trait: Iterator[T] { next(&mut
 ```vetra
 $trait: FusedIterator[T]: Iterator[T] {}
 $trait: DoubleEndedIterator[T]: Iterator[T] {
-    $fn:"next_back"(&mut self) -> Option[T];
-    $fn:"nth_back"(&mut self, u64 n) -> Option[T];
+    $fn:"next_back"() -> Option[T];
+    $fn:"nth_back"(u64 n) -> Option[T];
 }
-$trait: ExactSizeIterator[T]: Iterator[T] { $fn:"len"(&self) -> u64; }
-$trait: IntoIterator[T] { $fn:"into_iter"(self) -> $iter[T]; }
+$trait: ExactSizeIterator[T]: Iterator[T] { $fn:"len"() -> u64; }
+$trait: IntoIterator[T] { $fn:"into_iter"() -> $iter[T]; }
 $trait: FromIterator[T] { $fn:"from_iter"[I: Iterator[T]](I it) -> Self; }
-$trait: Extend[T] { $fn:"extend"[I: Iterator[T]](&mut self, I it) -> void; }
-$trait: OutputIterator[T] { $fn:"put"(&mut self, T value) -> void; }
+$trait: Extend[T] { $fn:"extend"[I: Iterator[T]](I it) -> void; }
+$trait: OutputIterator[T] { $fn:"put"(T value) -> void; }
 
 # Generator form: any $yld function is an Iterator + FusedIterator; the compiler derives size_hint = (0, None) unless bounded by an @size_hint attribute.
 $fn:"collatz"(u64 start) -> $iter[u64] {
@@ -132,7 +132,7 @@ $fn:"collatz"(u64 start) -> $iter[u64] {
 }
 ```
 
-Execution class: iterator adaptors and consumers over in-memory data are pure-local `COMPUTE`. An iterator whose `next` must wait for data (stream readers, channel receivers, `$std::io` line iterators) implements `$trait: AsyncIterator[T] { next(&mut self) -> $handle[Option[T]] }`, is consumed with `for await (x in s)` or `s.next().await`, and every adaptor below has an `async_` twin only where the semantics differ (`async_map` with an async closure, `buffered(n)`, `merge`); there is no hidden blocking `next`.
+Execution class: iterator adaptors and consumers over in-memory data are pure-local `COMPUTE`. An iterator whose `next` must wait for data (stream readers, channel receivers, `$std::io` line iterators) implements `$trait: AsyncIterator[T] { next() -> $handle[Option[T]] }`, is consumed with `for await (x in s)` or `s.next().await`, and every adaptor below has an `async_` twin only where the semantics differ (`async_map` with an async closure, `buffered(n)`, `merge`); there is no hidden blocking `next`.
 
 ### 2.2.1 Iterator invalidation rules (compile-time borrow errors, `E2000` range)
 
@@ -223,18 +223,18 @@ Java `Collectors` equivalents (expressed as downstream collector values passed t
 $struct: Purchase { $field: u64 user; $field: u64 cents; $field: str sku; }
 
 $fn:"top_spenders"(Vector[Purchase] purchases) -> Vector[(u64, u64)] {
-    purchases.sort_by_key(|p| { $ret p.user; });
+    purchases.sort_by_key($lambda(p): p.user);
     $var: Vector[(u64, u64)] totals <- purchases
         .iter()
-        .group_by(|p| { $ret p.user; })
-        .map(|(user, run)| { $ret (user, run.map(|p| { $ret p.cents; }).sum()); })
+        .group_by($lambda(p): p.user)
+        .map($lambda(user, run): (user, run.map($lambda(p): p.cents).sum()))
         .collect[Vector[(u64, u64)]]();
-    $ret totals.into_iter().k_largest_by_key(3u, |t| { $ret t.1; }).collect[Vector[(u64, u64)]]();
+    $ret totals.into_iter().k_largest_by_key(3u, $lambda(t): t.1).collect[Vector[(u64, u64)]]();
 }
 
 $test: "group_by_sums_runs" {
     $var: Vector[u32] v <- Vector[u32]::from_slice(&[1u32, 1u32, 2u32, 3u32, 3u32, 3u32]);
-    $var: Vector[(u32, u64)] runs <- v.iter().group_by(|x| { $ret *x; }).map(|(k, r)| { $ret (k, r.count()); }).collect[Vector[(u32, u64)]]();
+    $var: Vector[(u32, u64)] runs <- v.iter().group_by($lambda(x): *x).map($lambda(k, r): (k, r.count())).collect[Vector[(u32, u64)]]();
     $assert(runs == Vector[(u32, u64)]::from_slice(&[(1u32, 2u64), (2u32, 1u64), (3u32, 3u64)]));
 }
 ```
@@ -279,7 +279,7 @@ $const: ParallelUnsequencedPolicy par_unseq <- ParallelUnsequencedPolicy {};
 - **Determinism**: `sort`/`stable_sort`/`transform`/`copy`/`find` results are identical for every policy (`find` returns the *first* match for all policies; `find_any` is the unordered variant). `reduce` and `transform_reduce` change float association under `par*`; use `reduce_ordered` (fixed balanced tree over fixed chunk boundaries, independent of worker count) when bitwise reproducibility is required, and `accumulate` for strict left-to-right.
 - **Aliasing**: `par*` over a range that overlaps its output (other than exactly in-place for `transform`) is a compile-time borrow error.
 - **Cancellation**: dropping the returned `$handle` cancels outstanding chunks (cooperative at chunk boundaries).
-- **Custom policies**: `$trait: ExecutionPolicy { $const: ExecutionPolicyKind KIND; $fn:"grain"(&self) -> u64; $fn:"max_workers"(&self) -> u32; }`; `par.with_grain(1024u)`, `par.on(&worker_pool)`, `par_unseq.with_max_workers(8u)` build derived policies. A GPU offload policy `gpu(stream)` is provided by the device libraries (`$std::gpu`) and also returns `$handle[R]`.
+- **Custom policies**: `$trait: ExecutionPolicy { $const: ExecutionPolicyKind KIND; $fn:"grain"() -> u64; $fn:"max_workers"() -> u32; }`; `par.with_grain(1024u)`, `par.on(&worker_pool)`, `par_unseq.with_max_workers(8u)` build derived policies. A GPU offload policy `gpu(stream)` is provided by the device libraries (`$std::gpu`) and also returns `$handle[R]`.
 
 
 ---
@@ -349,12 +349,12 @@ Comparator contract: every comparison argument must be a strict weak ordering (`
 ```vetra
 $async $fn:"normalise_and_rank"(Vector[f32] samples) -> Result[Vector[u32], IterError] {
     $var: f32 mean <- reduce(par, samples.begin(), samples.end(), 0.0f32).await? / samples.len() as f32;
-    transform(par_unseq, samples.begin(), samples.end(), samples.begin(), |x| { $ret x - mean; }).await?;
+    transform(par_unseq, samples.begin(), samples.end(), samples.begin(), $lambda(x): x - mean).await?;
     $var: Vector[u32] order <- Vector[u32]::with_capacity(samples.len());
     order.resize(samples.len(), 0u32);
     iota(order.begin(), order.end(), 0u32);
     # sort indices by value, stable so equal samples keep input order
-    stable_sort_by_key(par, order.begin(), order.end(), |i| { $ret OrderedFloat[f32]::new(samples[*i as u64]); }).await?;
+    stable_sort_by_key(par, order.begin(), order.end(), $lambda(i): OrderedFloat[f32]::new(samples[*i as u64])).await?;
     $ret Ok(order);
 }
 ```
@@ -594,7 +594,7 @@ $test: "sort_policies_agree" {
 
 $test: "stable_sort_preserves_equal_key_order" {
     $var: Vector[(u8, u32)] v <- Vector[(u8, u32)]::from_slice(&[(1u8, 0u32), (0u8, 1u32), (1u8, 2u32), (0u8, 3u32)]);
-    stable_sort_by_key(&mut v, |p| { $ret p.0; });
+    stable_sort_by_key(&mut v, $lambda(p): p.0);
     $assert(v == Vector[(u8, u32)]::from_slice(&[(0u8, 1u32), (0u8, 3u32), (1u8, 0u32), (1u8, 2u32)]));
 }
 
@@ -615,7 +615,7 @@ $test: "midpoint_no_overflow_and_gcd_zero" {
 
 $test: "par_panic_surfaces_as_worker_fault" {
     $var: Vector[u32] v <- Vector[u32]::from_iter(0u32..100000u32);
-    $var: Result[$void, IterError] r <- for_each(par, v.begin(), v.end(), |x| { if (*x == 77777u32) { $panic("boom"); } }).await_blocking_in_test();
+    $var: Result[$void, IterError] r <- for_each(par, v.begin(), v.end(), $lambda(x): if (*x == 77777u32) { $panic("boom"); }).await_blocking_in_test();
     $assert(r == Err(IterError::ERR_ITER_WORKER_FAULT));
 }
 

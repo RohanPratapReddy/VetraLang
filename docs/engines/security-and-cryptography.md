@@ -650,14 +650,14 @@ $async $fn:"encrypt_bulk_with_seed_gate"($ref AeadKey key, $ref Arr[uint8:12] no
 
 | Symbol | Signature (normative) | Exec class | Complexity | Thread-Safety | Memory Ownership |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| `OsCsprng::fill_bytes` (library; engine row formerly `csprng_fill`) | `$fn:"fill_bytes"(&self, $mut_ref Slice[uint8] out) -> Result[$void, CryptoRngError]` | COMPUTE after one-time ASYNC seed gate | `O(N)` | Lock-free per-core ChaCha20 DRBG | Writes in-place into caller `out`; wipes/reseeds on fork |
+| `OsCsprng::fill_bytes` (library; engine row formerly `csprng_fill`) | `$fn:"fill_bytes"($mut_ref Slice[uint8] out) -> Result[$void, CryptoRngError]` | COMPUTE after one-time ASYNC seed gate | `O(N)` | Lock-free per-core ChaCha20 DRBG | Writes in-place into caller `out`; wipes/reseeds on fork |
 | `ct_eq` | `$const_time $fn:"ct_eq"($ref Slice[uint8] a, $ref Slice[uint8] b) -> CtChoice` | COMPUTE | `O(N)` | Pure stateless | Reads only; zero secret-dependent branches or cache loads |
-| `AesGcm::seal` (library; engine row formerly `aead_seal`) | `$fn:"seal"(&self, $ref Slice[uint8] nonce, $ref Slice[uint8] pt, $ref Slice[uint8] aad) -> Result[$buf[u8], CipherError]` / `seal_in_place_detached(...) -> Result[Arr[uint8:16], CipherError]` | COMPUTE (`< 1 KiB`), ASYNC (bulk, `*_async` form returns `$handle[T]`) | `O(N)` | `&self`: safe to share if nonces unique per call | `AeadKey` pinned in `$tier1_secure_sram`; `NonceGuard` rejects reuse (`CipherError::NonceReuse`) |
-| `AesGcm::open` | `$const_time $fn:"open"(&self, $ref Slice[uint8] nonce, $ref Slice[uint8] ct_tag, $ref Slice[uint8] aad) -> Result[Zeroizing[$buf[u8]], CipherError]` | COMPUTE / ASYNC (bulk) | `O(N)` | Stateless | Zeroizes output buffer on tag mismatch (`CipherError::TagMismatch`, `E7422`) |
+| `AesGcm::seal` (library; engine row formerly `aead_seal`) | `$fn:"seal"($ref Slice[uint8] nonce, $ref Slice[uint8] pt, $ref Slice[uint8] aad) -> Result[$buf[u8], CipherError]` / `seal_in_place_detached(...) -> Result[Arr[uint8:16], CipherError]` | COMPUTE (`< 1 KiB`), ASYNC (bulk, `*_async` form returns `$handle[T]`) | `O(N)` | read-only operation: safe to share if nonces unique per call | `AeadKey` pinned in `$tier1_secure_sram`; `NonceGuard` rejects reuse (`CipherError::NonceReuse`) |
+| `AesGcm::open` | `$const_time $fn:"open"($ref Slice[uint8] nonce, $ref Slice[uint8] ct_tag, $ref Slice[uint8] aad) -> Result[Zeroizing[$buf[u8]], CipherError]` | COMPUTE / ASYNC (bulk) | `O(N)` | Stateless | Zeroizes output buffer on tag mismatch (`CipherError::TagMismatch`, `E7422`) |
 | `secure_zero` | `$fn:"secure_zero"($mut_ref Slice[uint8] buf) -> $void` | **SYNC-GATE (constant-time zeroization)** | `O(N)` | Volatile compiler barrier | Guaranteed not elided by DCE (`-O3` safe) |
 | `SecretVault::open` | `$fn:"open"(usize bytes, VaultPolicy p) -> Result[SecretVault, SecurityEngineError]` | ASYNC (pinning may fault); page-table commit is SYNC-GATE | `O(pages)` | Single owner | Owns locked pages; `$drop` wipes then unpins |
 | `Tamper::on_trap` | `$intr:"on_tamper"(uint32 code, uint32 domain) -> $void` | SYNC-GATE (capability/ECC trap) | `O(slots)` | Top-half only | Wipes registered slots |
-| `EnclaveSession::call` | `$async $fn:"call"[A, R](&self, Ecall id, A args) -> Result[R, SecurityEngineError]` | ASYNC | `O(copy)` | per-enclave TCS pool | args copied in, results copied out |
+| `EnclaveSession::call` | `$async $fn:"call"[A, R](Ecall id, A args) -> Result[R, SecurityEngineError]` | ASYNC | `O(copy)` | per-enclave TCS pool | args copied in, results copied out |
 
 ## 11.3 Side-Channel Invariants, Failure Modes & Edge Cases
 

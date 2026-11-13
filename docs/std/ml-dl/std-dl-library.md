@@ -109,6 +109,9 @@ at $env:$path::$default <- "std.keras" get { "KerasLayer", "KerasModel", "KerasS
 
 # 2. THE 9 PARAMETRIC CONTAINERS & STRICT GRADIENT EXCLUSIVITY (`$std::dl::containers`)
 
+> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
+
+
 ```vetra
 @error_band("E6001..E6099")
 $enum: DlError {
@@ -156,50 +159,50 @@ $enum: BackpropMode {
 $cls: "NonParametricContainerError" {
     $field: str container_kind;
     $field: str symbol_name;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "PplStaticViolationError" {
     $field: str pipeline_name;
     $field: str non_static_symbol;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "GradientPathCutError" {
     $field: str stage_name;
     $field: str reason;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "PplMlDlCollisionError" {
     $field: str ml_symbol;
     $field: str dl_symbol;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "UnfrozenMlInPplError" {
     $field: str estimator_name;
     $field: str state_name;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "GradientOverflowNanError" {
     $field: str layer_name;
     $field: float64 grad_scale;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 $cls: "SyntheticGradDivergenceError" {
     $field: str critic_stage_id;
     $field: float64 critic_mse;
-    $mtd: "code"($self_ref) -> DlError;
-    $mtd: "message"($self_ref) -> str;
+    $mtd: "code"() -> DlError;
+    $mtd: "message"() -> str;
 }
 
 # Weights Update & Backpropagation Engine Integration Surface (backed by weights-update-and-backpropagation-engine.md)
@@ -207,33 +210,33 @@ $cls: "GradientFlowAuditor" {
     $field: float64 vanish_floor;
     $field: float64 explode_ceiling;
     $mtd: "new"(float64 vanish_floor <- 1e-7, float64 explode_ceiling <- 1e3) -> GradientFlowAuditor;
-    $mtd: "mean_gradient_snr"($self_ref, &$plist[$preg[float32]] grads) -> float64;
+    $mtd: "mean_gradient_snr"(&$plist[$preg[float32]] grads) -> float64;
 }
 
 $cls: "ReversibleResidualBlock" {
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleResidualBlock;
-    $mtd: "forward"($mut self, &$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
-    $mtd: "reconstruct_and_vjp"($mut self, &$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
+    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 
 $cls: "SyntheticGradientCritic" {
     $field: str stage_id;
     $field: u32 warmup_vjp_steps;
     $mtd: "new"(str stage_id, usize hidden_dim, Option[usize] num_classes <- None, u32 warmup_vjp_steps <- 200u, float64 max_mse_threshold <- 50.0) -> SyntheticGradientCritic;
-    $mtd: "predict_grad"($self_ref, &$preg[float32] h_out) -> $preg[float32];
+    $mtd: "predict_grad"(&$preg[float32] h_out) -> $preg[float32];
 }
 
 $cls: "FeedbackAlignmentBridge" {
     $field: $pbuf[float32] fixed_feedback_b;
     $mtd: "new"(usize in_err_dim, usize layer_dim, float64 std_scale <- 0.05) -> FeedbackAlignmentBridge;
-    $mtd: "propagate_error"($self_ref, &$preg[float32] error_signal, &$preg[float32] act_deriv) -> $preg[float32];
+    $mtd: "propagate_error"(&$preg[float32] error_signal, &$preg[float32] act_deriv) -> $preg[float32];
 }
 
 $cls: "ForwardForwardTrainer" {
     $field: float64 threshold_theta;
     $mtd: "new"(&$arr[usize] layer_dims, float64 threshold_theta <- 2.0) -> ForwardForwardTrainer;
-    $mtd: "train_batch"($mut self, &TorchTensor[float32] x_real, &TorchTensor[i64] y_real, usize num_classes <- 10u, float64 lr <- 0.03) -> float64;
-    $mtd: "predict"($self_ref, &TorchTensor[float32] x, usize num_classes <- 10u) -> TorchTensor[i64];
+    $mtd: "train_batch"(&TorchTensor[float32] x_real, &TorchTensor[i64] y_real, usize num_classes <- 10u, float64 lr <- 0.03) -> float64;
+    $mtd: "predict"(&TorchTensor[float32] x, usize num_classes <- 10u) -> TorchTensor[i64];
 }
 
 # 1. $param (Learnable Weight Container — nn.Parameter / tf.Variable(trainable=true))
@@ -244,13 +247,13 @@ $cls: "ParamContainer"[T] {
 
     $mtd: "new"(TorchTensor[T] data, bool requires_grad <- true) -> ParamContainer[T];
     $mtd: "uninitialized"(Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> ParamContainer[T];
-    $mtd: "materialize"($mut self, &$arr[usize] shape) -> void;
-    $mtd: "zero_grad"($mut self, bool set_to_none <- true) -> void;
-    $mtd: "detach"($self_ref) -> TorchTensor[T];
-    $mtd: "freeze"($mut self) -> void;
-    $mtd: "unfreeze"($mut self) -> void;
-    $mtd: "register_hook"($mut self, Fn[$preg[T](&$preg[T])] hook) -> RemovableHandle;
-    $mtd: "register_post_accumulate_grad_hook"($mut self, Fn[void(&$param[T])] hook) -> RemovableHandle;
+    $mtd: "materialize"(&$arr[usize] shape) -> void;
+    $mtd: "zero_grad"(bool set_to_none <- true) -> void;
+    $mtd: "detach"() -> TorchTensor[T];
+    $mtd: "freeze"() -> void;
+    $mtd: "unfreeze"() -> void;
+    $mtd: "register_hook"(Fn[$preg[T](&$preg[T])] hook) -> RemovableHandle;
+    $mtd: "register_post_accumulate_grad_hook"(Fn[void(&$param[T])] hook) -> RemovableHandle;
 }
 
 # 2. $pbuf (Parametric State Buffer — nn.Buffer / register_buffer / tf.Variable(trainable=false))
@@ -259,8 +262,8 @@ $cls: "ParamBufferContainer"[T] {
     $field: bool persistent;
 
     $mtd: "new"(TorchTensor[T] data, bool persistent <- true) -> ParamBufferContainer[T];
-    $mtd: "ema_update"($mut self, &$param[T] weight, float64 decay <- 0.999) -> void;
-    $mtd: "copy_from"($mut self, &TorchTensor[T] src) -> void;
+    $mtd: "ema_update"(&$param[T] weight, float64 decay <- 0.999) -> void;
+    $mtd: "copy_from"(&TorchTensor[T] src) -> void;
 }
 
 # 3. $preg (Parametric Hardware Register — GradientTape activations, save_for_backward, .grad, m_t/v_t, AMP master weights)
@@ -270,27 +273,27 @@ $cls: "ParamRegisterContainer"[T] {
 
     $mtd: "alloc_grad_slot"(const &$param[T] target) -> ParamRegisterContainer[T];
     $mtd: "alloc_moment_pair"(const &$param[T] target) -> (ParamRegisterContainer[T] m1, ParamRegisterContainer[T] m2);
-    $mtd: "zero_register"($mut self) -> void;
+    $mtd: "zero_register"() -> void;
 }
 
 # 4 & 5. $plist & $pdict (Trackable Parameter/Module List & Dict — nn.ParameterList / nn.ParameterDict / ModuleList / ModuleDict)
 $cls: "ParamListContainer"[T] {
     $field: $plist[T] items;
     $mtd: "new"(&$arr[T] values) -> ParamListContainer[T];
-    $mtd: "append"($mut self, T item) -> &mut Self;
-    $mtd: "extend"($mut self, &$arr[T] values) -> &mut Self;
-    $mtd: "insert"($mut self, usize index, T item) -> void;
-    $mtd: "len"($self_ref) -> usize;
+    $mtd: "append"(T item) -> &mut Self;
+    $mtd: "extend"(&$arr[T] values) -> &mut Self;
+    $mtd: "insert"(usize index, T item) -> void;
+    $mtd: "len"() -> usize;
 }
 
 $cls: "ParamDictContainer"[V] {
     $field: $pdict[str, V] entries;
     $mtd: "new"() -> ParamDictContainer[V];
-    $mtd: "update"($mut self, &$pdict[str, V] other) -> void;
-    $mtd: "keys"($self_ref) -> $arr[str];
-    $mtd: "values"($self_ref) -> $arr[V];
-    $mtd: "items"($self_ref) -> $arr[(str, V)];
-    $mtd: "pop"($mut self, str key) -> Result[V, DlError];
+    $mtd: "update"(&$pdict[str, V] other) -> void;
+    $mtd: "keys"() -> $arr[str];
+    $mtd: "values"() -> $arr[V];
+    $mtd: "items"() -> $arr[(str, V)];
+    $mtd: "pop"(str key) -> Result[V, DlError];
 }
 
 # 6. $pshard (Distributed Sharded Parameter — DTensor / FSDP FlatParameter / TF MirroredVariable & ShardedVariable)
@@ -302,27 +305,27 @@ $cls: "ShardedParamContainer"[T] {
     $field: VariableSynchronization synchronization;
     $field: VariableAggregation aggregation;
 
-    $mtd: "redistribute"($self_ref, &$arr[str] placements) -> ShardedParamContainer[T];
-    $mtd: "to_local"($self_ref) -> $param[T];
-    $mtd: "full_tensor"($self_ref) -> TorchTensor[T];
+    $mtd: "redistribute"(&$arr[str] placements) -> ShardedParamContainer[T];
+    $mtd: "to_local"() -> $param[T];
+    $mtd: "full_tensor"() -> TorchTensor[T];
 }
 
 # 7. $pslice (Sparse Indexed-Slice Parametric Container — tf.IndexedSlices / PyTorch sparse Embedding grad)
 $cls: "SparseSliceContainer"[T] {
     $field: $pslice[T] slice;
     $mtd: "new"(&TorchTensor[T] values, &TorchTensor[i64] indices, &$arr[usize] dense_shape) -> SparseSliceContainer[T];
-    $mtd: "coalesce"($self_ref) -> SparseSliceContainer[T];
-    $mtd: "scatter_into_param"($self_ref, $mut $param[T] target_weight, float64 lr) -> void;
+    $mtd: "coalesce"() -> SparseSliceContainer[T];
+    $mtd: "scatter_into_param"($mut $param[T] target_weight, float64 lr) -> void;
 }
 
 # 8. $parray (Differentiable Loop Sequence Container — tf.TensorArray / compiled scan step tape)
 $cls: "DiffTensorArray"[T] {
     $field: $parray[T] trace;
     $mtd: "new"(TensorDType dtype, usize size <- 0u, bool dynamic_size <- false, bool clear_after_read <- true, Option[$arr[usize]] element_shape <- None) -> DiffTensorArray[T];
-    $mtd: "write"($mut self, usize index, &$preg[T] value) -> &mut Self;
-    $mtd: "read"($self_ref, usize index) -> $preg[T];
-    $mtd: "stack"($self_ref) -> $preg[T];
-    $mtd: "concat"($self_ref) -> $preg[T];
+    $mtd: "write"(usize index, &$preg[T] value) -> &mut Self;
+    $mtd: "read"(usize index) -> $preg[T];
+    $mtd: "stack"() -> $preg[T];
+    $mtd: "concat"() -> $preg[T];
 }
 
 $cls: "ParametricGradGuard" {
@@ -342,9 +345,9 @@ $cls: "ParamPipelineContainer"[T] {
     $field: str schedule_kind; # "gpipe" | "1f1b" | "interleaved_1f1b" | "zero_bubble"
     $field: $static $dict[str, Any] static_config_metadata;
     $mtd: "compile_from_flowchart"(str name, Any flowchart_ir, str schedule_kind <- "1f1b") -> Result[ParamPipelineContainer[T], PplStaticViolationError];
-    $mtd: "forward_backward_step"($mut self, &$preg[Any] inputs, &TorchTensor[Any] targets) -> Result[float64, DlError];
-    $mtd: "parameters"($self_ref) -> $plist[$param[Any]];
-    $mtd: "buffers"($self_ref) -> $plist[$pbuf[Any]];
+    $mtd: "forward_backward_step"(&$preg[Any] inputs, &TorchTensor[Any] targets) -> Result[float64, DlError];
+    $mtd: "parameters"() -> $plist[$param[Any]];
+    $mtd: "buffers"() -> $plist[$pbuf[Any]];
 }
 
 # Hybrid ML ($std::ml) + DL ($std::dl) Disjoint Lane Types inside $ppl / $parampipeline
@@ -356,38 +359,38 @@ $cls: "MlStaticExpertAdapter" {
     $field: $static Any frozen_estimator;
     $field: HybridGradPolicy grad_policy;
     $mtd: "new"(str lane_key, &$static Any frozen_estimator, HybridGradPolicy grad_policy <- HybridGradPolicy::StraightThrough) -> Result[MlStaticExpertAdapter, UnfrozenMlInPplError];
-    $mtd: "eval_static_host"($self_ref, &$static Mat[float64] x_tab) -> $static Mat[float64];
+    $mtd: "eval_static_host"(&$static Mat[float64] x_tab) -> $static Mat[float64];
 }
 
 $cls: "ExpertSlotRegistry" {
-    $mtd: "reserve_ml_range"($mut self, usize start_idx, usize end_idx, &$arr[str] ml_keys) -> Result[void, PplMlDlCollisionError];
-    $mtd: "reserve_dl_range"($mut self, usize start_idx, usize end_idx, &$arr[str] dl_keys) -> Result[void, PplMlDlCollisionError];
-    $mtd: "verify_disjoint"($self_ref) -> Result[void, PplMlDlCollisionError];
+    $mtd: "reserve_ml_range"(usize start_idx, usize end_idx, &$arr[str] ml_keys) -> Result[void, PplMlDlCollisionError];
+    $mtd: "reserve_dl_range"(usize start_idx, usize end_idx, &$arr[str] dl_keys) -> Result[void, PplMlDlCollisionError];
+    $mtd: "verify_disjoint"() -> Result[void, PplMlDlCollisionError];
 }
 
 $cls: "HybridPipelineRegistry" {
     $field: ExpertSlotRegistry slot_registry;
-    $mtd: "register_dl_module"($mut self, str key, Module module) -> Result[void, PplMlDlCollisionError]; # Enforces "dl::*" prefix
-    $mtd: "register_frozen_ml"($mut self, str key, MlStaticExpertAdapter ml_adapter) -> Result[void, DlError]; # Enforces "ml::*" prefix & frozen $static state
-    $mtd: "assert_no_overlap_or_cutoff"($self_ref) -> Result[void, DlError];
+    $mtd: "register_dl_module"(str key, Module module) -> Result[void, PplMlDlCollisionError]; # Enforces "dl::*" prefix
+    $mtd: "register_frozen_ml"(str key, MlStaticExpertAdapter ml_adapter) -> Result[void, DlError]; # Enforces "ml::*" prefix & frozen $static state
+    $mtd: "assert_no_overlap_or_cutoff"() -> Result[void, DlError];
 }
 
 # PyTorch torch.autograd Guards, Custom Functions & Functional AD ($std::dl::autograd)
 $cls: "AutogradContext" {
     $field: $parray[Any] saved_tensors;
-    $mtd: "save_for_backward"($mut self, &$arr[$preg[Any]] tensors) -> void;
-    $mtd: "mark_non_differentiable"($mut self, &$arr[$preg[Any]] outputs) -> void;
-    $mtd: "set_materialize_grads"($mut self, bool value) -> void;
+    $mtd: "save_for_backward"(&$arr[$preg[Any]] tensors) -> void;
+    $mtd: "mark_non_differentiable"(&$arr[$preg[Any]] outputs) -> void;
+    $mtd: "set_materialize_grads"(bool value) -> void;
 }
 $trait: AutogradFunction {
     $fn:"forward"($mut AutogradContext ctx, &$arr[$preg[Any]] inputs) -> $preg[Any];
     $fn:"backward"(&AutogradContext ctx, &$preg[Any] grad_output) -> $arr[Option[$preg[Any]]];
 }
-$cls: "NoGradGuard"        { $mtd: "enter"() -> NoGradGuard; $mtd: "$exit"($mut self) -> void; }
-$cls: "EnableGradGuard"    { $mtd: "enter"() -> EnableGradGuard; $mtd: "$exit"($mut self) -> void; }
-$cls: "InferenceModeGuard" { $mtd: "enter"(bool mode <- true) -> InferenceModeGuard; $mtd: "$exit"($mut self) -> void; }
-$cls: "SetGradEnabled"     { $mtd: "enter"(bool mode) -> SetGradEnabled; $mtd: "$exit"($mut self) -> void; }
-$cls: "DetectAnomalyGuard" { $mtd: "enter"(bool check_nan <- true) -> DetectAnomalyGuard; $mtd: "$exit"($mut self) -> void; }
+$cls: "NoGradGuard"        { $mtd: "enter"() -> NoGradGuard; $mtd: "$exit"() -> void; }
+$cls: "EnableGradGuard"    { $mtd: "enter"() -> EnableGradGuard; $mtd: "$exit"() -> void; }
+$cls: "InferenceModeGuard" { $mtd: "enter"(bool mode <- true) -> InferenceModeGuard; $mtd: "$exit"() -> void; }
+$cls: "SetGradEnabled"     { $mtd: "enter"(bool mode) -> SetGradEnabled; $mtd: "$exit"() -> void; }
+$cls: "DetectAnomalyGuard" { $mtd: "enter"(bool check_nan <- true) -> DetectAnomalyGuard; $mtd: "$exit"() -> void; }
 $cls: "AutogradFunctional" {
     $mtd: "vjp"(Fn[$preg[float32](&$preg[float32])] func, &$preg[float32] inputs, Option[&$preg[float32]] v <- None, bool create_graph <- false) -> ($preg[float32] out, $preg[float32] vjp_out);
     $mtd: "jvp"(Fn[$preg[float32](&$preg[float32])] func, &$preg[float32] inputs, Option[&$preg[float32]] v <- None, bool create_graph <- false) -> ($preg[float32] out, $preg[float32] jvp_out);
@@ -413,30 +416,30 @@ $cls: "AutogradEngine" {
 
 # Tensor-level hooks and graph introspection (Tensor.register_hook, retain_grad, grad_fn, saved_tensors_hooks)
 $cls: "PregHandle"[T] {                                    # methods available on every $preg[T] with a tape node
-    $mtd: "register_hook"($mut self, Fn[Option[$preg[T]](&$preg[T])] hook) -> RemovableHandle;     # may return a replacement gradient
-    $mtd: "retain_grad"($mut self) -> void;                # keep .grad for a non-leaf
-    $mtd: "grad_fn_name"($self_ref) -> Option[str];
-    $mtd: "next_functions"($self_ref) -> $arr[(Option[str], usize)];
-    $mtd: "version"($self_ref) -> u64;                     # in-place version counter checked by save_for_backward (ERR_DL_INPLACE_VERSION_CONFLICT)
-    $mtd: "detach"($self_ref) -> TorchTensor[T];
-    $mtd: "requires_grad_"($mut self, bool flag <- true) -> void;
+    $mtd: "register_hook"(Fn[Option[$preg[T]](&$preg[T])] hook) -> RemovableHandle;     # may return a replacement gradient
+    $mtd: "retain_grad"() -> void;                # keep .grad for a non-leaf
+    $mtd: "grad_fn_name"() -> Option[str];
+    $mtd: "next_functions"() -> $arr[(Option[str], usize)];
+    $mtd: "version"() -> u64;                     # in-place version counter checked by save_for_backward (ERR_DL_INPLACE_VERSION_CONFLICT)
+    $mtd: "detach"() -> TorchTensor[T];
+    $mtd: "requires_grad_"(bool flag <- true) -> void;
 }
 $cls: "SavedTensorsHooks" {                                # torch.autograd.graph.saved_tensors_hooks (e.g. offload to $tier3_cxl / $tier5_storage)
     $mtd: "enter"(Fn[Any(&TorchTensor[Any])] pack_hook, Fn[TorchTensor[Any](&Any)] unpack_hook) -> SavedTensorsHooks;
-    $mtd: "$exit"($mut self) -> void;
+    $mtd: "$exit"() -> void;
 }
-$cls: "SaveOnCpuHooks" { $mtd: "enter"(VmemTier offload_tier <- VmemTier::Tier3Cxl, bool pin_memory <- true) -> SaveOnCpuHooks; $mtd: "$exit"($mut self) -> void; }   # torch.autograd.graph.save_on_cpu
+$cls: "SaveOnCpuHooks" { $mtd: "enter"(VmemTier offload_tier <- VmemTier::Tier3Cxl, bool pin_memory <- true) -> SaveOnCpuHooks; $mtd: "$exit"() -> void; }   # torch.autograd.graph.save_on_cpu
 
 # Forward-mode AD with dual numbers (torch.autograd.forward_ad, tf.autodiff.ForwardAccumulator)
 $cls: "ForwardAdLevel" {
     $mtd: "enter"() -> ForwardAdLevel;
     $mtd: "make_dual"(&TorchTensor[float32] primal, &TorchTensor[float32] tangent) -> TorchTensor[float32];
     $mtd: "unpack_dual"(&TorchTensor[float32] dual) -> (TorchTensor[float32] primal, Option[TorchTensor[float32]] tangent);
-    $mtd: "$exit"($mut self) -> void;
+    $mtd: "$exit"() -> void;
 }
 $cls: "ForwardAccumulator" {                               # tf.autodiff.ForwardAccumulator
     $mtd: "new"(Any primals, Any tangents) -> ForwardAccumulator;
-    $mtd: "jvp"($self_ref, Any primals, UnconnectedGradients unconnected_gradients <- UnconnectedGradients::NoGradient) -> Any;
+    $mtd: "jvp"(Any primals, UnconnectedGradients unconnected_gradients <- UnconnectedGradients::NoGradient) -> Any;
 }
 
 # Numerical gradient verification (torch.autograd.gradcheck / gradgradcheck)
@@ -484,50 +487,50 @@ Notes: transforms compose (`vmap(grad(f))` gives per-sample gradients; `jacfwd(j
 # 3. PYTORCH `nn.Module` & TENSORFLOW / KERAS `TfVariable` / `GradientTape` / `Model` CORE (`$std::dl::nn`, `tf`, `keras`)
 
 ```vetra
-$cls: "RemovableHandle" { $mtd: "remove"($mut self) -> void; }
+$cls: "RemovableHandle" { $mtd: "remove"() -> void; }
 
 $trait: Module {
-    $fn:"forward"($self_ref, const &$arr[TorchTensor[Any]] inputs) -> TorchTensor[Any];
-    $fn:"parameters"($self_ref, bool recurse <- true) -> $arr[&$param[Any]];
-    $fn:"named_parameters"($self_ref, str prefix <- "", bool recurse <- true) -> $arr[(str, &$param[Any])];
-    $fn:"buffers"($self_ref, bool recurse <- true) -> $arr[&$pbuf[Any]];
-    $fn:"named_buffers"($self_ref, str prefix <- "", bool recurse <- true) -> $arr[(str, &$pbuf[Any])];
-    $fn:"named_registers"($self_ref) -> $arr[(str, &$preg[Any])];
-    $fn:"children"($self_ref) -> $arr[&Module];
-    $fn:"modules"($self_ref) -> $arr[&Module];
-    $fn:"named_modules"($self_ref) -> $arr[(str, &Module)];
-    $fn:"register_parameter"($mut self, str name, Option[$param[Any]] param) -> Result[void, NonParametricContainerError];
-    $fn:"register_buffer"($mut self, str name, Option[$pbuf[Any]] tensor, bool persistent <- true) -> Result[void, NonParametricContainerError];
-    $fn:"register_forward_pre_hook"($mut self, Fn[Option[Any](&Module, &$arr[TorchTensor[Any]])] hook, bool prepend <- false, bool with_kwargs <- false) -> RemovableHandle;
-    $fn:"register_forward_hook"($mut self, Fn[Option[Any](&Module, &$arr[TorchTensor[Any]], &TorchTensor[Any])] hook, bool prepend <- false, bool with_kwargs <- false, bool always_call <- false) -> RemovableHandle;
-    $fn:"register_full_backward_pre_hook"($mut self, Fn[Option[$arr[$preg[Any]]](&Module, &$arr[$preg[Any]])] hook, bool prepend <- false) -> RemovableHandle;
-    $fn:"register_full_backward_hook"($mut self, Fn[Option[$arr[$preg[Any]]](&Module, &$arr[$preg[Any]], &$arr[$preg[Any]])] hook, bool prepend <- false) -> RemovableHandle;
-    $fn:"register_state_dict_pre_hook"($mut self, Fn[void(&Module, str, bool)] hook) -> RemovableHandle;
-    $fn:"register_state_dict_post_hook"($mut self, Fn[void(&Module, &$pdict[str, Any], str, &Any)] hook) -> RemovableHandle;
-    $fn:"register_load_state_dict_pre_hook"($mut self, Fn[void(&Module, &$pdict[str, Any], str, bool, bool, &$arr[str], &$arr[str])] hook) -> RemovableHandle;
-    $fn:"register_load_state_dict_post_hook"($mut self, Fn[void(&Module, &Any)] hook) -> RemovableHandle;
-    $fn:"state_dict"($self_ref, bool keep_vars <- false) -> $pdict[str, Any];
-    $fn:"load_state_dict"($mut self, &$pdict[str, Any] state_dict, bool strict <- true, bool assign <- false) -> ($arr[str] missing_keys, $arr[str] unexpected_keys);
-    $fn:"train"($mut self, bool mode <- true) -> &mut Self;
-    $fn:"eval"($mut self) -> &mut Self;
-    $fn:"requires_grad_"($mut self, bool requires_grad <- true) -> &mut Self;
-    $fn:"zero_grad"($mut self, bool set_to_none <- true) -> void;
-    $fn:"to"($mut self, Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> &mut Self;
-    $fn:"apply"($mut self, Fn[void(&mut Module)] fn_init) -> &mut Self;
-    $fn:"share_memory"($mut self) -> &mut Self;
+    $fn:"forward"(const &$arr[TorchTensor[Any]] inputs) -> TorchTensor[Any];
+    $fn:"parameters"(bool recurse <- true) -> $arr[&$param[Any]];
+    $fn:"named_parameters"(str prefix <- "", bool recurse <- true) -> $arr[(str, &$param[Any])];
+    $fn:"buffers"(bool recurse <- true) -> $arr[&$pbuf[Any]];
+    $fn:"named_buffers"(str prefix <- "", bool recurse <- true) -> $arr[(str, &$pbuf[Any])];
+    $fn:"named_registers"() -> $arr[(str, &$preg[Any])];
+    $fn:"children"() -> $arr[&Module];
+    $fn:"modules"() -> $arr[&Module];
+    $fn:"named_modules"() -> $arr[(str, &Module)];
+    $fn:"register_parameter"(str name, Option[$param[Any]] param) -> Result[void, NonParametricContainerError];
+    $fn:"register_buffer"(str name, Option[$pbuf[Any]] tensor, bool persistent <- true) -> Result[void, NonParametricContainerError];
+    $fn:"register_forward_pre_hook"(Fn[Option[Any](&Module, &$arr[TorchTensor[Any]])] hook, bool prepend <- false, bool with_kwargs <- false) -> RemovableHandle;
+    $fn:"register_forward_hook"(Fn[Option[Any](&Module, &$arr[TorchTensor[Any]], &TorchTensor[Any])] hook, bool prepend <- false, bool with_kwargs <- false, bool always_call <- false) -> RemovableHandle;
+    $fn:"register_full_backward_pre_hook"(Fn[Option[$arr[$preg[Any]]](&Module, &$arr[$preg[Any]])] hook, bool prepend <- false) -> RemovableHandle;
+    $fn:"register_full_backward_hook"(Fn[Option[$arr[$preg[Any]]](&Module, &$arr[$preg[Any]], &$arr[$preg[Any]])] hook, bool prepend <- false) -> RemovableHandle;
+    $fn:"register_state_dict_pre_hook"(Fn[void(&Module, str, bool)] hook) -> RemovableHandle;
+    $fn:"register_state_dict_post_hook"(Fn[void(&Module, &$pdict[str, Any], str, &Any)] hook) -> RemovableHandle;
+    $fn:"register_load_state_dict_pre_hook"(Fn[void(&Module, &$pdict[str, Any], str, bool, bool, &$arr[str], &$arr[str])] hook) -> RemovableHandle;
+    $fn:"register_load_state_dict_post_hook"(Fn[void(&Module, &Any)] hook) -> RemovableHandle;
+    $fn:"state_dict"(bool keep_vars <- false) -> $pdict[str, Any];
+    $fn:"load_state_dict"(&$pdict[str, Any] state_dict, bool strict <- true, bool assign <- false) -> ($arr[str] missing_keys, $arr[str] unexpected_keys);
+    $fn:"train"(bool mode <- true) -> &mut Self;
+    $fn:"eval"() -> &mut Self;
+    $fn:"requires_grad_"(bool requires_grad <- true) -> &mut Self;
+    $fn:"zero_grad"(bool set_to_none <- true) -> void;
+    $fn:"to"(Option[TensorDevice] device <- None, Option[TensorDType] dtype <- None) -> &mut Self;
+    $fn:"apply"(Fn[void(&mut Module)] fn_init) -> &mut Self;
+    $fn:"share_memory"() -> &mut Self;
 }
 
 $cls: "Sequential" {
     $field: $plist[Module] layers;
     $mtd: "new"(&$arr[Module] modules) -> Sequential;
-    $mtd: "append"($mut self, Module m) -> &mut Self;
-    $mtd: "forward"($self_ref, &TorchTensor[Any] x) -> TorchTensor[Any];
+    $mtd: "append"(Module m) -> &mut Self;
+    $mtd: "forward"(&TorchTensor[Any] x) -> TorchTensor[Any];
 }
-$cls: "ModuleList"    { $field: $plist[Module] modules; $mtd: "new"(&$arr[Module] modules) -> ModuleList; $mtd: "append"($mut self, Module m) -> &mut Self; $mtd: "extend"($mut self, &$arr[Module] ms) -> &mut Self; }
-$cls: "ModuleDict"    { $field: $pdict[str, Module] modules; $mtd: "new"() -> ModuleDict; $mtd: "update"($mut self, &$pdict[str, Module] ms) -> void; }
-$cls: "ParameterList" { $field: $plist[$param[Any]] params; $mtd: "new"(&$arr[$param[Any]] ps) -> ParameterList; $mtd: "append"($mut self, $param[Any] p) -> &mut Self; }
-$cls: "ParameterDict" { $field: $pdict[str, $param[Any]] params; $mtd: "new"() -> ParameterDict; $mtd: "update"($mut self, &$pdict[str, $param[Any]] ps) -> void; }
-$trait: LazyModuleMixin { $fn:"initialize_parameters"($mut self, &TorchTensor[Any] input) -> void; $fn:"has_uninitialized_params"($self_ref) -> bool; }
+$cls: "ModuleList"    { $field: $plist[Module] modules; $mtd: "new"(&$arr[Module] modules) -> ModuleList; $mtd: "append"(Module m) -> &mut Self; $mtd: "extend"(&$arr[Module] ms) -> &mut Self; }
+$cls: "ModuleDict"    { $field: $pdict[str, Module] modules; $mtd: "new"() -> ModuleDict; $mtd: "update"(&$pdict[str, Module] ms) -> void; }
+$cls: "ParameterList" { $field: $plist[$param[Any]] params; $mtd: "new"(&$arr[$param[Any]] ps) -> ParameterList; $mtd: "append"($param[Any] p) -> &mut Self; }
+$cls: "ParameterDict" { $field: $pdict[str, $param[Any]] params; $mtd: "new"() -> ParameterDict; $mtd: "update"(&$pdict[str, $param[Any]] ps) -> void; }
+$trait: LazyModuleMixin { $fn:"initialize_parameters"(&TorchTensor[Any] input) -> void; $fn:"has_uninitialized_params"() -> bool; }
 
 # TensorFlow Core ($std::dl::tf) — TfVariable, GradientTape, TfFunction, TfModule
 $cls: "TfVariable"[T] {
@@ -535,10 +538,10 @@ $cls: "TfVariable"[T] {
     $field: Option[$pbuf[T]] non_trainable_slot;
     $field: bool trainable;
     $mtd: "new"(TorchTensor[T] initial_value, bool trainable <- true, Option[str] name <- None, VariableSynchronization synchronization <- VariableSynchronization::AUTO, VariableAggregation aggregation <- VariableAggregation::NONE) -> TfVariable[T];
-    $mtd: "assign"($mut self, &TorchTensor[T] value) -> void;
-    $mtd: "assign_add"($mut self, &TorchTensor[T] delta) -> void;
-    $mtd: "assign_sub"($mut self, &TorchTensor[T] delta) -> void;
-    $mtd: "read_value"($self_ref) -> TorchTensor[T];
+    $mtd: "assign"(&TorchTensor[T] value) -> void;
+    $mtd: "assign_add"(&TorchTensor[T] delta) -> void;
+    $mtd: "assign_sub"(&TorchTensor[T] delta) -> void;
+    $mtd: "read_value"() -> TorchTensor[T];
 }
 
 $cls: "GradientTape" {
@@ -547,57 +550,57 @@ $cls: "GradientTape" {
     $field: $plist[Any] watched_parametric_slots;
 
     $mtd: "new"(bool persistent <- false, bool watch_accessed_variables <- true) -> GradientTape;
-    $mtd: "watch"($mut self, Any parametric_tensor) -> Result[void, NonParametricContainerError]; # ONLY $param/$pbuf/$preg/$plist/$pdict/$pshard/$pslice/$parray/$ppl allowed!
-    $mtd: "stop_recording"($mut self) -> void;
-    $mtd: "gradient"($mut self, &$preg[Any] target, &$arr[Any] sources, Option[&$preg[Any]] output_gradients <- None) -> Result[$arr[Option[$preg[Any]]], NonParametricContainerError];
-    $mtd: "jacobian"($mut self, &$preg[Any] target, Any source, bool experimental_use_pfor <- true) -> $preg[Any];
-    $mtd: "batch_jacobian"($mut self, &$preg[Any] target, Any source) -> $preg[Any];
+    $mtd: "watch"(Any parametric_tensor) -> Result[void, NonParametricContainerError]; # ONLY $param/$pbuf/$preg/$plist/$pdict/$pshard/$pslice/$parray/$ppl allowed!
+    $mtd: "stop_recording"() -> void;
+    $mtd: "gradient"(&$preg[Any] target, &$arr[Any] sources, Option[&$preg[Any]] output_gradients <- None) -> Result[$arr[Option[$preg[Any]]], NonParametricContainerError];
+    $mtd: "jacobian"(&$preg[Any] target, Any source, bool experimental_use_pfor <- true) -> $preg[Any];
+    $mtd: "batch_jacobian"(&$preg[Any] target, Any source) -> $preg[Any];
 }
 
 $struct: InputSpec { $arr[Option[i64]] shape; Option[TensorDType] dtype <- None; Option[str] name <- None; }
 $cls: "ConcreteFunction" { $mtd: "call"(&$arr[TorchTensor[Any]] args) -> $arr[TorchTensor[Any]]; $mtd: "structured_input_signature"() -> $arr[InputSpec]; }
 $cls: "TfFunction" { $mtd: "trace"(Fn[Any(&$arr[TorchTensor[Any]])] func, &$arr[InputSpec] input_signature <- [], bool jit_compile <- false, bool reduce_retracing <- false) -> ConcreteFunction; }
-$trait: TfModule { $fn:"trainable_variables"($self_ref) -> $arr[&$param[Any]]; $fn:"variables"($self_ref) -> $arr[Any]; $fn:"submodules"($self_ref) -> $arr[&TfModule]; }
+$trait: TfModule { $fn:"trainable_variables"() -> $arr[&$param[Any]]; $fn:"variables"() -> $arr[Any]; $fn:"submodules"() -> $arr[&TfModule]; }
 
 # Keras Core ($std::dl::keras) — Input, KerasTensor, Layer, Model, Sequential
 $struct: KerasTensor { $arr[Option[i64]] shape; TensorDType dtype; str name; }
 $cls: "KerasInput" { $static $method: "input"(&$arr[Option[i64]] shape, Option[usize] batch_size <- None, TensorDType dtype <- TensorDType::Float32, bool ragged <- false, bool sparse <- false) -> KerasTensor; }
 
 $trait: KerasLayer {
-    $fn:"build"($mut self, &$arr[Option[i64]] input_shape) -> void;
-    $fn:"call"($self_ref, &TorchTensor[Any] inputs, bool training <- false, Option[&TorchTensor[bool]] mask <- None) -> TorchTensor[Any];
-    $fn:"compute_output_shape"($self_ref, &$arr[Option[i64]] input_shape) -> $arr[Option[i64]];
-    $fn:"add_weight"($mut self, &$arr[usize] shape, str initializer <- "glorot_uniform", Option[str] regularizer <- None, Option[str] constraint <- None, bool trainable <- true) -> Any; # $param if trainable else $pbuf
-    $fn:"add_loss"($mut self, &$preg[float32] loss_val) -> void;
-    $fn:"add_metric"($mut self, &$preg[float32] value, str name) -> void;
-    $fn:"trainable_weights"($self_ref) -> $arr[&$param[Any]];
-    $fn:"non_trainable_weights"($self_ref) -> $arr[&$pbuf[Any]];
-    $fn:"get_config"($self_ref) -> $dict;
+    $fn:"build"(&$arr[Option[i64]] input_shape) -> void;
+    $fn:"call"(&TorchTensor[Any] inputs, bool training <- false, Option[&TorchTensor[bool]] mask <- None) -> TorchTensor[Any];
+    $fn:"compute_output_shape"(&$arr[Option[i64]] input_shape) -> $arr[Option[i64]];
+    $fn:"add_weight"(&$arr[usize] shape, str initializer <- "glorot_uniform", Option[str] regularizer <- None, Option[str] constraint <- None, bool trainable <- true) -> Any; # $param if trainable else $pbuf
+    $fn:"add_loss"(&$preg[float32] loss_val) -> void;
+    $fn:"add_metric"(&$preg[float32] value, str name) -> void;
+    $fn:"trainable_weights"() -> $arr[&$param[Any]];
+    $fn:"non_trainable_weights"() -> $arr[&$pbuf[Any]];
+    $fn:"get_config"() -> $dict;
 }
 
 $cls: "KerasModel" {
     $field: $plist[KerasLayer] layers;
     $mtd: "new"(&$arr[KerasTensor] inputs, &$arr[KerasTensor] outputs, Option[str] name <- None) -> KerasModel;
-    $mtd: "compile"($mut self, Any optimizer, Any loss, Option[$arr[Any]] metrics <- None, bool run_eagerly <- false, bool jit_compile <- true) -> void;
-    $mtd: "fit"($mut self, Any x, Option[Any] y <- None, usize batch_size <- 32u, u32 epochs <- 1u, Option[$arr[Any]] callbacks <- None, float64 validation_split <- 0.0, Option[Any] validation_data <- None) -> Any;
-    $mtd: "evaluate"($self_ref, Any x, Option[Any] y <- None, usize batch_size <- 32u) -> $dict;
-    $mtd: "predict"($self_ref, Any x, usize batch_size <- 32u) -> TorchTensor[Any];
-    $mtd: "train_on_batch"($mut self, Any x, Any y) -> $dict;
-    $mtd: "test_on_batch"($self_ref, Any x, Any y) -> $dict;
-    $mtd: "predict_on_batch"($self_ref, Any x) -> TorchTensor[Any];
-    $mtd: "save"($self_ref, str filepath) -> Result[void, DlError];
-    $mtd: "save_weights"($self_ref, str filepath) -> Result[void, DlError];
-    $mtd: "load_weights"($mut self, str filepath, bool skip_mismatch <- false) -> Result[void, DlError];
-    $mtd: "summary"($self_ref) -> str;
-    $mtd: "get_layer"($self_ref, Option[str] name <- None, Option[usize] index <- None) -> &KerasLayer;
+    $mtd: "compile"(Any optimizer, Any loss, Option[$arr[Any]] metrics <- None, bool run_eagerly <- false, bool jit_compile <- true) -> void;
+    $mtd: "fit"(Any x, Option[Any] y <- None, usize batch_size <- 32u, u32 epochs <- 1u, Option[$arr[Any]] callbacks <- None, float64 validation_split <- 0.0, Option[Any] validation_data <- None) -> Any;
+    $mtd: "evaluate"(Any x, Option[Any] y <- None, usize batch_size <- 32u) -> $dict;
+    $mtd: "predict"(Any x, usize batch_size <- 32u) -> TorchTensor[Any];
+    $mtd: "train_on_batch"(Any x, Any y) -> $dict;
+    $mtd: "test_on_batch"(Any x, Any y) -> $dict;
+    $mtd: "predict_on_batch"(Any x) -> TorchTensor[Any];
+    $mtd: "save"(str filepath) -> Result[void, DlError];
+    $mtd: "save_weights"(str filepath) -> Result[void, DlError];
+    $mtd: "load_weights"(str filepath, bool skip_mismatch <- false) -> Result[void, DlError];
+    $mtd: "summary"() -> str;
+    $mtd: "get_layer"(Option[str] name <- None, Option[usize] index <- None) -> &KerasLayer;
     $mtd: "clone_model"(&KerasModel model) -> KerasModel;
 }
 
 $cls: "KerasSequential" {
     $mtd: "new"(&$arr[KerasLayer] layers, Option[str] name <- None) -> KerasSequential;
-    $mtd: "add"($mut self, KerasLayer layer) -> void;
-    $mtd: "pop"($mut self) -> KerasLayer;
-    $mtd: "as_model"($self_ref) -> KerasModel;
+    $mtd: "add"(KerasLayer layer) -> void;
+    $mtd: "pop"() -> KerasLayer;
+    $mtd: "as_model"() -> KerasModel;
 }
 ```
 
@@ -622,8 +625,8 @@ $cls: "ModuleExtras" {                                                  # remain
 
 # torch.nn.utils.parametrize: re-express a parameter as a differentiable function of an underlying tensor (orthogonal, spectral-norm, weight-norm)
 $trait: Parametrization {
-    $fn:"forward"($self_ref, &$preg[float32] x) -> $preg[float32];
-    $fn:"right_inverse"($self_ref, &$preg[float32] w) -> $preg[float32];
+    $fn:"forward"(&$preg[float32] x) -> $preg[float32];
+    $fn:"right_inverse"(&$preg[float32] w) -> $preg[float32];
 }
 $cls: "Parametrize" {
     $mtd: "register_parametrization"($mut Module m, str tensor_name, Parametrization p, bool unsafe_ <- false) -> Result[void, DlError];     # ERR_DL_PARAMETRIZATION_INVALID
@@ -633,16 +636,16 @@ $cls: "Parametrize" {
 }
 
 # Lazy/uninitialized and meta parameters (UninitializedParameter, UninitializedBuffer, torch.device("meta"))
-$cls: "MetaInit" { $mtd: "enter"() -> MetaInit; $mtd: "$exit"($mut self) -> void; }   # modules built inside have shape/dtype but no storage
+$cls: "MetaInit" { $mtd: "enter"() -> MetaInit; $mtd: "$exit"() -> void; }   # modules built inside have shape/dtype but no storage
 
 # Keras training-loop customization points (Model.train_step / test_step / compute_loss / metrics)
 $trait: KerasTrainable {
-    $fn:"train_step"($mut self, Any data) -> $dict;                  # default: forward, compute_loss, backward, optimizer.apply_gradients, update compiled metrics
-    $fn:"test_step"($mut self, Any data) -> $dict;
-    $fn:"predict_step"($self_ref, Any data) -> TorchTensor[Any];
-    $fn:"compute_loss"($self_ref, Option[Any] x, Any y, Any y_pred, Option[Any] sample_weight) -> $preg[float32];
-    $fn:"metrics"($self_ref) -> $arr[&Any];
-    $fn:"reset_metrics"($mut self) -> void;
+    $fn:"train_step"(Any data) -> $dict;                  # default: forward, compute_loss, backward, optimizer.apply_gradients, update compiled metrics
+    $fn:"test_step"(Any data) -> $dict;
+    $fn:"predict_step"(Any data) -> TorchTensor[Any];
+    $fn:"compute_loss"(Option[Any] x, Any y, Any y_pred, Option[Any] sample_weight) -> $preg[float32];
+    $fn:"metrics"() -> $arr[&Any];
+    $fn:"reset_metrics"() -> void;
 }
 $cls: "KerasModelExt" {
     $mtd: "get_weights"(&KerasModel m) -> $arr[TorchTensor[Any]];
@@ -700,7 +703,7 @@ $cls: "HeteroComputeCoordinator" {
     $field: bool enable_mpu_npu_tiles;
     $field: bool barrier_free_vmem_cross_fetch;
     $mtd: "new"(bool enable_cpu_cores <- true, bool enable_gpu_cores <- true, bool enable_mpu_npu_tiles <- true) -> HeteroComputeCoordinator;
-    $mtd: "partition_model_across_all_silicon"($mut self, Module model, float64 cpu_ratio <- 0.25, float64 gpu_ratio <- 0.55, float64 mpu_ratio <- 0.20) -> void;
+    $mtd: "partition_model_across_all_silicon"(Module model, float64 cpu_ratio <- 0.25, float64 gpu_ratio <- 0.55, float64 mpu_ratio <- 0.20) -> void;
 }
 
 # vmem tier placement: $tier1_vram (decorator form removed; not defined by conventions, R2-D5-02)
@@ -805,7 +808,7 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `$param[T]` / `ParamContainer` | `O(1)` metadata; `O(N)` materialize/zero | Owns logical `$vmem` weight slab via `__vetragot__` | Concurrent reads safe; optimizer `step` requires exclusive `$mut self` | `NonParametricContainerError`, `UninitializedLazyParameterError` |
+| `$param[T]` / `ParamContainer` | `O(1)` metadata; `O(N)` materialize/zero | Owns logical `$vmem` weight slab via `__vetragot__` | Concurrent reads safe; optimizer `step` is a mutating operation and requires exclusive access | `NonParametricContainerError`, `UninitializedLazyParameterError` |
 | `$pbuf[T]` / `ParamBufferContainer` | `O(N)` `ema_update` / `copy_from` | Owns non-grad `$vmem` buffer; excluded from VJP tape | Concurrent reads safe in `eval()`; `train()` mutates running stats | `NonParametricContainerError` |
 | `$preg[T]` / `ParamRegisterContainer` | `O(1)` slot bind; `O(N)` zero | Ephemeral `$vmem` register/HBM3 slot; freed after `step()` | Thread/stream-local during backward; reduction across ranks | `GradientOverflowNanError` (`E6006`) |
 | `$pshard[T]` / `ShardedParamContainer` | `O(N / world_size)` local; `O(N)` `full_tensor()` | Owns local shard; `full_tensor()` allocates temporary gather | Collective sync via `VariableSynchronization` | `StateDictKeyMismatchError` |
@@ -813,7 +816,7 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 | `$parray[T]` / `DiffTensorArray` | `O(1)` read/write; `O(T · N)` `stack()`/`concat()` | Owns step slots; `clear_after_read: true` frees on VJP consume | Single-stream sequential scan | `GradientPathCutError` |
 | `$ppl[T]` / `ParamPipelineContainer` | `O(microbatches · stages)` | Owns stage activations + `$static` frozen non-`$p*` captures | Stage-parallel (`1f1b` / `zero_bubble`); disjoint `ml::`/`dl::` lanes | `PplStaticViolationError`, `PplMlDlCollisionError` (`E6004`), `UnfrozenMlInPplError` (`E6005`) |
 | `GradientTape` | `O(ops)` record; `O(ops)` reverse | Holds `$plist` references to watched `$p*` slots | Single-tape thread; `persistent: true` allows multiple `gradient()` calls | `GradientTapeAlreadyConsumedError`, `NonParametricContainerError` |
-| `Module::load_state_dict` | `O(params + buffers)` | Copies tensors or assigns `$vmem` handles (`assign: true`) | Exclusive `&mut self` required | `StateDictKeyMismatchError` |
+| `Module::load_state_dict` | `O(params + buffers)` | Copies tensors or assigns `$vmem` handles (`assign: true`) | Exclusive access required (mutating operation) | `StateDictKeyMismatchError` |
 
 ## 6.3 Error Code & Diagnostic Matrix
 
@@ -902,10 +905,11 @@ $fn: verify_parametric_tape(&$param[float32] w, &TorchTensor[float32] x) -> Resu
 $import: { $std::dl; }
 
 $fn: per_sample_grads(&Module model, &$pdict[str, $preg[float32]] params, &TorchTensor[float32] xs, &TorchTensor[i64] ys) -> Result[$pdict[str, $preg[float32]], DlError] {
-    $var: Fn[$preg[float32](&$arr[$preg[float32]])] loss_fn <- |args| {
+    $fn: sample_loss(&$arr[$preg[float32]] args) -> $preg[float32] {
         $var: TorchTensor[float32] logits <- FuncTransforms::functional_call(model, params, [args[0]], false)?;
         $ret cross_entropy(logits, args[1]);
-    };
+    }
+    $var: Fn[$preg[float32](&$arr[$preg[float32]])] loss_fn <- sample_loss;
     $var: Fn[$arr[$preg[float32]](&$arr[$preg[float32]])] g <- FuncTransforms::grad(loss_fn, [0u], false);
     $var: Fn[$preg[float32](&$arr[$preg[float32]])] batched <- FuncTransforms::vmap(g, [Some(0), Some(0)], Some(0), "error", None);
     $ret Ok(batched([xs, ys]));        # one gradient per sample, never a Python-style loop
@@ -917,7 +921,7 @@ $test: "custom_fn_gradcheck" {
 }
 ```
 
-> **PENDING CONVENTION (R2-E4-04)**: closure literal `|args| { ... }` is used for `Fn[...]` values; conventions define lambda syntax elsewhere (`std-functional-dataclasses-library.md`); if that spelling differs, follow it.
+> **NOTE (closures)**: the multi-statement loss body is defined as a `$fn` (`sample_loss`) and bound to the `Fn[...]` variable, per the lambda best practice (conventions struct,classes-and-functions Section 30.1).
 
 ### 6.5.2 Migration table (PyTorch / TensorFlow / JAX -> Vetra)
 

@@ -587,7 +587,7 @@ Vetra categorizes all exportable constructs into an exhaustive 22-type taxonomy.
 ```json
 {
    "$obj": "All class definitions, meta-classes, and instantiated singleton objects",
-   "$fn": "All function declarations, async routines, generators, and method closures",
+   "$fn": "All function declarations, async routines, generators, and method lambdas",
    "$struct": "All struct data definitions, memory-aligned records, and SIMD packed layouts",
    "$enum": "All enumerations, tagged unions, and algebraic data types",
    "$const": "All immutable constants and compile-time evaluation (comptime) literals",
@@ -1100,7 +1100,7 @@ Within the 22-category `$export` specification, multi-scale concurrency primitiv
 | **`$routine`, `$micro_routine`, `$nano_routine`, `$pico_routine`** | **`$fn`** | `$export: { $fn: { "session_orchestrator": true, "decode_hdr": true }; }` |
 | **Pipelined DAGs (`$pl`), `$pipelining: serial / parallel`** | **`$pl`** | `$export: { $pl: { "bulk_pkt_superscalar": true }; }` |
 | **`$worker_pool`, `$traffic_controller` (`$tc`), `$rob`** | **`$obj`** / **`$struct`** | `$export: { $obj: { "packet_fabric_pool": true, "bulk_fabric_tc": true }; }` |
-| **Typed `$chan<T>`, `$deque[work_steal]`, `$chan_ring<T>`** | **`$queue`** | `$export: { $queue: { "ingress_ch": true, "worker_local_dq": true }; }` |
+| **Typed `$chan[T]`, `$deque[work_steal]`, `$chan_ring[T]`** | **`$queue`** | `$export: { $queue: { "ingress_ch": true, "worker_local_dq": true }; }` |
 
 ```vetra
 $export: {
@@ -1276,7 +1276,7 @@ $module: quantum_simulation_pipeline
 $import: $std::linalg
 $import: $std::tensor
 
-$fn: "hamiltonian_evolution"($mat<cmplx-f64, 4, 4> H, $vec<cmplx-f64, 4> psi0, f64 dt) -> $vec<cmplx-f64, 4> {
+$fn: "hamiltonian_evolution"($mat[cmplx-f64, 4, 4] H, $vec[cmplx-f64, 4] psi0, f64 dt) -> $vec[cmplx-f64, 4] {
     $var: U <- $expm(H * (-1.0 * $complex::I * dt)) # Unitary time evolution operator
     $var: psi_t <- U @ psi0                         # Matrix-vector propagation
     $ret psi_t

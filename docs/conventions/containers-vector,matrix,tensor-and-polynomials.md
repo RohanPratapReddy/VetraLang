@@ -46,10 +46,10 @@ In Vetra, vectors, matrices, tensors, and polynomials are not external third-par
 ```mermaid
 flowchart TD;
     subgraph LanguageContainers["Vetra Native Mathematical Containers"];
-        VEC["$vec<T, N>\nRank-1 Algebraic Vector\nContiguous SIMD-Aligned"];
-        MAT["$mat<T, R, C>\nRank-2 Algebraic Matrix\nStrided Row/Col-Major"];
-        TENSOR["$tensor<T, [Dims...]>\nRank-N Multidimensional Tensor\nStrided View / Zero-Copy"];
-        POLY["$poly<T, Deg>\nPolynomial Container\nCoefficient Vector & Dual Basis"];
+        VEC["$vec[T, N]\nRank-1 Algebraic Vector\nContiguous SIMD-Aligned"];
+        MAT["$mat[T, R, C]\nRank-2 Algebraic Matrix\nStrided Row/Col-Major"];
+        TENSOR["$tensor[T, [Dims...]]\nRank-N Multidimensional Tensor\nStrided View / Zero-Copy"];
+        POLY["$poly[T, Deg]\nPolynomial Container\nCoefficient Vector & Dual Basis"];
     end;
 
     subgraph MemoryBacking["Hardware & Memory Subsystem Mapping"];
@@ -71,10 +71,10 @@ flowchart TD;
 
 | Container Token | Mathematical Rank | Default Memory Layout | Static Sizing Syntax | Dynamic Sizing Syntax | Primary Operators & Keywords |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`$vec`** | 1 (1D) | Contiguous 1D buffer, 64-byte cache/SIMD aligned | `$vec<T, N>` | `$vec<T>` | `*@` (dot), `@*` (Hadamard), `@@` (dyadic), `%*` (cross), `+++` (prefix sum), `<<&s` (shift), `<<&r` (roll) |
-| **`$mat`** | 2 (2D) | 2D strided buffer (Row-Major standard, Col-Major BLAS view) | `$mat<T, R, C>` | `$mat<T>` | `@` (matmul), `@*` (Hadamard), `*@` (Frobenius inner), `@@` (Kronecker), `$eigval`, `$eigvec`, `**` (power), `$inv`, `$det`, `$trace` |
-| **`$tensor`** | $N$ ($N \ge 0$) | Arbitrary strided layout ($\mathbf{s} \in \mathbb{N}^N$, $\mathbf{w} \in \mathbb{Z}^N$) | `$tensor<T, [D0, D1, ...]>` | `$tensor<T, Rank>` | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv` (zero-memory diagonal), `$einsum` |
-| **`$poly`** | 1 (Algebraic) | Coefficient vector `$vec<T, Deg+1>` over specified basis | `$poly<T, Deg>` | `$poly<T>` | `+`, `-`, `*` (Cauchy/FFT convolution), `/` & `%` (Euclidean `divmod`), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
+| **`$vec`** | 1 (1D) | Contiguous 1D buffer, 64-byte cache/SIMD aligned | `$vec[T, N]` | `$vec[T]` | `*@` (dot), `@*` (Hadamard), `@@` (dyadic), `%*` (cross), `+++` (prefix sum), `<<&s` (shift), `<<&r` (roll) |
+| **`$mat`** | 2 (2D) | 2D strided buffer (Row-Major standard, Col-Major BLAS view) | `$mat[T, R, C]` | `$mat[T]` | `@` (matmul), `@*` (Hadamard), `*@` (Frobenius inner), `@@` (Kronecker), `$eigval`, `$eigvec`, `**` (power), `$inv`, `$det`, `$trace` |
+| **`$tensor`** | $N$ ($N \ge 0$) | Arbitrary strided layout ($\mathbf{s} \in \mathbb{N}^N$, $\mathbf{w} \in \mathbb{Z}^N$) | `$tensor[T, [D0, D1, ...]]` | `$tensor[T, Rank]` | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv` (zero-memory diagonal), `$einsum` |
+| **`$poly`** | 1 (Algebraic) | Coefficient vector `$vec[T, Deg+1]` over specified basis | `$poly[T, Deg]` | `$poly[T]` | `+`, `-`, `*` (Cauchy/FFT convolution), `/` & `%` (Euclidean `divmod`), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
 
 
 ---
@@ -87,18 +87,18 @@ The `$vec` container represents a 1-dimensional mathematical vector over a scala
 
 ```vetra
 # Compile-time fixed-size 3D and 4D vectors
-$var: v3 <- $vec<f64, 3>[1.0, 2.0, 3.0];
-$var: v4 <- $vec<f32, 4>[0.0, 1.0, 0.0, 1.0];
+$var: v3 <- $vec[f64, 3][1.0, 2.0, 3.0];
+$var: v4 <- $vec[f32, 4][0.0, 1.0, 0.0, 1.0];
 
 # Dynamic heap/vmem allocated vector
-$var: v_dyn <- $vec<f32>::with_capacity(1024);
+$var: v_dyn <- $vec[f32]::with_capacity(1024);
 
 # Factory constructors
-$var: v_zeros <- $vec<f64, 5>::zeros();
-$var: v_ones  <- $vec<f64, 5>::ones();
-$var: v_unit  <- $vec<f64, 4>::unit_basis(2);           # [0.0, 0.0, 1.0, 0.0]
-$var: v_line  <- $vec<f32>::linspace(0.0, 10.0, 50);   # 50 uniformly spaced points
-$var: v_range <- $vec<i32>::range(0, 100, 2);           # [0, 2, 4, ..., 98]
+$var: v_zeros <- $vec[f64, 5]::zeros();
+$var: v_ones  <- $vec[f64, 5]::ones();
+$var: v_unit  <- $vec[f64, 4]::unit_basis(2);           # [0.0, 0.0, 1.0, 0.0]
+$var: v_line  <- $vec[f32]::linspace(0.0, 10.0, 50);   # 50 uniformly spaced points
+$var: v_range <- $vec[i32]::range(0, 100, 2);           # [0, 2, 4, ..., 98]
 ```
 
 ## 2.2 Vector Algebraic Operations
@@ -107,8 +107,8 @@ $var: v_range <- $vec<i32>::range(0, 100, 2);           # [0, 2, 4, ..., 98]
 Standard arithmetic operators `+` and `-` operate elementwise with SIMD vectorization. Scalar multiplication and division use `*` and `/`:
 
 ```vetra
-$var: a <- $vec<f64, 3>[1.0, 2.0, 3.0];
-$var: b <- $vec<f64, 3>[4.0, 5.0, 6.0];
+$var: a <- $vec[f64, 3][1.0, 2.0, 3.0];
+$var: b <- $vec[f64, 3][4.0, 5.0, 6.0];
 
 $var: c_add <- a + b;       # [5.0, 7.0, 9.0]
 $var: c_sub <- b - a;       # [3.0, 3.0, 3.0]
@@ -121,8 +121,8 @@ The dot product computes the algebraic scalar product:
 $$\mathbf{u} \cdot \mathbf{v} = \sum_{i=1}^N u_i v_i \quad \text{or} \quad \sum_{i=1}^N \overline{u_i} v_i \text{ (complex conjugate)}$$
 
 ```vetra
-$var: u <- $vec<f64, 3>[1.0, 3.0, -5.0];
-$var: v <- $vec<f64, 3>[4.0, -2.0, -1.0];
+$var: u <- $vec[f64, 3][1.0, 3.0, -5.0];
+$var: v <- $vec[f64, 3][4.0, -2.0, -1.0];
 
 # Operator syntax
 $var: dot_res <- u *@ v;    # 1*4 + 3*(-2) + (-5)*(-1) = 4 - 6 + 5 = 3.0
@@ -139,10 +139,10 @@ $var: hadamard <- u @* v;   # [4.0, -6.0, 5.0]
 ```
 
 ### 2.2.4 Outer / Dyadic Product (`@@` or `$tprod`)
-Computes the tensor product of two rank-1 vectors, yielding a rank-2 matrix $M_{ij} = u_i v_j \in \$mat<T, N, M>$:
+Computes the tensor product of two rank-1 vectors, yielding a rank-2 matrix $M_{ij} = u_i v_j \in \$mat[T, N, M]$:
 
 ```vetra
-$var: outer_mat <- u @@ v;  # Result is $mat<f64, 3, 3>
+$var: outer_mat <- u @@ v;  # Result is $mat[f64, 3, 3]
 ```
 
 ### 2.2.5 Vector Cross Product (`%*` or `$cross`)
@@ -150,15 +150,15 @@ Supported for 3-dimensional vectors in $\mathbb{R}^3$ (and 7-dimensional octonio
 $$\mathbf{u} \times \mathbf{v} = (u_2 v_3 - u_3 v_2)\mathbf{i} + (u_3 v_1 - u_1 v_3)\mathbf{j} + (u_1 v_2 - u_2 v_1)\mathbf{k}$$
 
 ```vetra
-$var: i_hat <- $vec<f64, 3>[1.0, 0.0, 0.0];
-$var: j_hat <- $vec<f64, 3>[0.0, 1.0, 0.0];
+$var: i_hat <- $vec[f64, 3][1.0, 0.0, 0.0];
+$var: j_hat <- $vec[f64, 3][0.0, 1.0, 0.0];
 $var: k_hat <- i_hat %* j_hat;  # [0.0, 0.0, 1.0]
 ```
 
 ### 2.2.6 Vector Norms, Normalization & Geometric Projections
 
 ```vetra
-$var: v <- $vec<f64, 3>[3.0, -4.0, 0.0];
+$var: v <- $vec[f64, 3][3.0, -4.0, 0.0];
 
 $var: l1_norm   <- v.norm_l1();      # |3| + |-4| + |0| = 7.0
 $var: l2_norm   <- v.norm();         # sqrt(3^2 + (-4)^2 + 0^2) = 5.0 (Euclidean)
@@ -177,7 +177,7 @@ $var: rej_u_on_v  <- u.reject_from(v);
 Vetra's basic stream operators (`++`, `+++`, `--`, `---`) and shift/rotate operators (`<<&s`, `>>&s`, `<<&r`, `>>&r`) extrapolate directly to vectors:
 
 ```vetra
-$var: v_raw <- $vec<i32, 5>[1, 2, 3, 4, 5];
+$var: v_raw <- $vec[i32, 5][1, 2, 3, 4, 5];
 
 # Cumulative prefix sum (+++) and prefix difference (---)
 $var: v_cumsum <- +++v_raw;          # [1, 3, 6, 10, 15]
@@ -192,13 +192,13 @@ $var: v_roll_right <- v_raw >>&r 1;  # [5, 1, 2, 3, 4]
 
 ## 2.3 `$vec` API Reference, Numerics & Execution Classes
 
-**Execution class (applies to every `$vec`, `$mat`, `$tensor`, `$poly` operation in this document).** None of these operations is a SYNC-GATE: they are pure value computations. A fixed-size operation on register-resident data (`$vec<T, N>` with `N * sizeof(T) <= 64`) is an inline SIMD sequence that never yields. An operation on dynamic data above the dispatch threshold (default `4096` elements for `$vec`, `64 x 64` for `$mat`) or on data in `$tier1_vram`/`$tier3_cxl`/`$tier5_storage` is **ASYNC**: it returns `$handle[$vec<T, N>]` (or the matching result type) and completes through `$intr_cycle`; `await` obtains the value without blocking an OS thread. Host-visible reads of accelerator results never use blocking synchronisation (`E9006`, `ERR_TENSOR_IMPLICIT_SYNC_VIOLATION`).
+**Execution class (applies to every `$vec`, `$mat`, `$tensor`, `$poly` operation in this document).** None of these operations is a SYNC-GATE: they are pure value computations. A fixed-size operation on register-resident data (`$vec[T, N]` with `N * sizeof(T) <= 64`) is an inline SIMD sequence that never yields. An operation on dynamic data above the dispatch threshold (default `4096` elements for `$vec`, `64 x 64` for `$mat`) or on data in `$tier1_vram`/`$tier3_cxl`/`$tier5_storage` is **ASYNC**: it returns `$handle[$vec[T, N]]` (or the matching result type) and completes through `$intr_cycle`; `await` obtains the value without blocking an OS thread. Host-visible reads of accelerator results never use blocking synchronisation (`E9006`, `ERR_TENSOR_IMPLICIT_SYNC_VIOLATION`).
 
-**Memory and tiers.** `$vec<T, N>` with static `N` is a value type (stack or register). `$vec<T>` allocates in `$vmem.$tier2_dram` by default, 64-byte aligned, capacity rounded up to a multiple of the SIMD width (so loops need no scalar tail on AVX-512/SVE2); `with_capacity(n)` reserves without initialising. GPU-resident vectors use `$tier1_vram`; vectors pinned for DMA use `PageLockedBuffer` ([`containers-and-constants.md`](containers-and-constants.md) Section 6.3). Binary operations allocate a new result unless the left operand is a unique `$own` temporary (in which case the buffer is reused); `.add_assign` forms (`v += w`) never allocate.
+**Memory and tiers.** `$vec[T, N]` with static `N` is a value type (stack or register). `$vec[T]` allocates in `$vmem.$tier2_dram` by default, 64-byte aligned, capacity rounded up to a multiple of the SIMD width (so loops need no scalar tail on AVX-512/SVE2); `with_capacity(n)` reserves without initialising. GPU-resident vectors use `$tier1_vram`; vectors pinned for DMA use `PageLockedBuffer` ([`containers-and-constants.md`](containers-and-constants.md) Section 6.3). Binary operations allocate a new result unless the left operand is a unique `$own` temporary (in which case the buffer is reused); `.add_assign` forms (`v += w`) never allocate.
 
 | API (method / operator) | Signature | Result | Time | Notes / errors |
 | :--- | :--- | :--- | :---: | :--- |
-| `$vec<T,N>[a, b, ...]` | literal | `$vec<T,N>` | `O(N)` | element count != `N` is a compile error |
+| `$vec[T,N][a, b, ...]` | literal | `$vec[T,N]` | `O(N)` | element count != `N` is a compile error |
 | `::zeros()`, `::ones()`, `::full(x)` | `() -> $vec` | `$vec` | `O(N)` | |
 | `::unit_basis(k)` | `(usize) -> $vec` | `e_k` | `O(N)` | `k >= N` -> `E9115` (`ERR_TENSOR_AXIS_OUT_OF_RANGE`) |
 | `::linspace(a, b, n)` | `(T, T, usize) -> $vec` | `n` points, both ends included | `O(n)` | `n = 1` yields `[a]`; step `(b-a)/(n-1)` computed once, element `i` = `a + i*step` (last element forced to `b`) |
@@ -209,8 +209,8 @@ $var: v_roll_right <- v_raw >>&r 1;  # [5, 1, 2, 3, 4]
 | `*`, `/` by scalar | `($vec, T) -> $vec` | | `O(N)` | division by `0.0` follows IEEE (`inf`/`nan`), integer division by 0 traps |
 | `*@` / `$dotprod` | `($vec, $vec) -> T` | `sum conj(u_i) v_i` | `O(N)` | `E9101`; fixed-tree reduction (below) |
 | `@*` / `$elemul` | `($vec, $vec) -> $vec` | Hadamard | `O(N)` | `E9101` |
-| `@@` / `$tprod` | `($vec<T,N>, $vec<T,M>) -> $mat<T,N,M>` | outer product | `O(NM)` | |
-| `%*` / `$cross` | `($vec<T,3>, $vec<T,3>) -> $vec<T,3>` | | `O(1)` | dimension not 3 or 7 -> `E9109` |
+| `@@` / `$tprod` | `($vec[T,N], $vec[T,M]) -> $mat[T,N,M]` | outer product | `O(NM)` | |
+| `%*` / `$cross` | `($vec[T,3], $vec[T,3]) -> $vec[T,3]` | | `O(1)` | dimension not 3 or 7 -> `E9109` |
 | `.norm()` / `.norm_l1()` / `.norm_inf()` | `() -> T_real` | `l2`, `l1`, `linf` | `O(N)` | overflow-safe scaled accumulation |
 | `.norm_p(p)` | `(f64) -> T_real` | `(sum |v_i|^p)^(1/p)` | `O(N)` | `p < 1` is a quasi-norm; `p = 0` -> `E9120` |
 | `.normalized()` | `() -> $vec` | `v / ||v||` | `O(N)` | zero vector -> `E9110` (`ERR_VEC_ZERO_NORM`) |
@@ -218,7 +218,7 @@ $var: v_roll_right <- v_raw >>&r 1;  # [5, 1, 2, 3, 4]
 | `.angle(w)` | `($vec) -> T_real` | `atan2(||u x v||, u.v)` (3-D) / `acos(clamp(u.v/(|u||v|), -1, 1))` | `O(N)` | zero operand -> `E9110` |
 | `.sum()`, `.prod()`, `.mean()`, `.var(ddof)` | reductions | `T` | `O(N)` | fixed-tree pairwise summation |
 | `.min()`, `.max()`, `.argmin()`, `.argmax()` | reductions | `T` / `usize` | `O(N)` | NaN propagates (`min`/`max`), first index on ties |
-| `.sort()`, `.argsort()` | | sorted copy / index `$vec<usize>` | `O(N log N)` | stable (merge) by default; NaN sorts last |
+| `.sort()`, `.argsort()` | | sorted copy / index `$vec[usize]` | `O(N log N)` | stable (merge) by default; NaN sorts last |
 | `.lerp(w, t)` | `($vec, T) -> $vec` | `(1-t) v + t w` | `O(N)` | |
 | `.clamp(lo, hi)` | | elementwise | `O(N)` | `lo > hi` -> `E9120` |
 | `+++v`, `---v` | prefix sum / difference | `$vec` | `O(N)` (SIMD prefix scan, `log2(lanes)` shuffles per block) | |
@@ -231,17 +231,17 @@ $var: v_roll_right <- v_raw >>&r 1;  # [5, 1, 2, 3, 4]
 
 **Overflow-safe norm.** `.norm()` scales by `max|v_i|` (or uses a three-accumulator `small/medium/big` scheme as LAPACK `dnrm2`) so that `v = [1e200, 1e200]` yields `1.414e200` not `inf`, and `[1e-200, 1e-200]` yields `1.414e-200` not `0`.
 
-**Complex vectors.** For `$vec<cmplx-T, N>`: `u *@ v = sum conj(u_i) v_i` (conjugate-first, as `numpy.vdot`, BLAS `zdotc`); the unconjugated bilinear product is `.dotu(v)` (BLAS `zdotu`; `numpy.dot`). `.norm()` is `sqrt(u *@ u)` and is real and non-negative.
+**Complex vectors.** For `$vec[cmplx-T, N]`: `u *@ v = sum conj(u_i) v_i` (conjugate-first, as `numpy.vdot`, BLAS `zdotc`); the unconjugated bilinear product is `.dotu(v)` (BLAS `zdotu`; `numpy.dot`). `.norm()` is `sqrt(u *@ u)` and is real and non-negative.
 
 > **PENDING CONVENTION (R2-A2-09)**: the method names in the table above beyond those already used in this document (`norm_p`, `angle`, `dist`, `axpy`, `dotu`, `sum_kahan`, `to_tier`, `from_fn`, `full`, `argsort`, `lerp`, `clamp`) are the proposed `$vec` library surface; their keyword-style `$name(...)` aliases follow the same rule as `$dotprod`/`$elemul`.
 
 **Worked example: stable orthonormalisation (modified Gram-Schmidt) and angle.**
 
 ```vetra
-$fn:"mgs_orthonormalize"(&$list[$vec<f64, 4>] basis) -> Result[$list[$vec<f64, 4>], AlgebraFailure] {
-    $var: $list[$vec<f64, 4>] q <- [];
+$fn:"mgs_orthonormalize"(&$list[$vec[f64, 4]] basis) -> Result[$list[$vec[f64, 4]], AlgebraFailure] {
+    $var: $list[$vec[f64, 4]] q <- [];
     for (b in basis) {
-        $var: $vec<f64, 4> w <- b;
+        $var: $vec[f64, 4] w <- b;
         for (qk in q) {
             w <- w - (qk *@ w) * qk;                 # subtract component along each earlier q_k immediately (modified GS)
         }
@@ -253,18 +253,18 @@ $fn:"mgs_orthonormalize"(&$list[$vec<f64, 4>] basis) -> Result[$list[$vec<f64, 4
 }
 
 $test: "mgs_produces_orthonormal_basis" {
-    $var: $list[$vec<f64, 4>] input <- [
-        $vec<f64, 4>[1.0, 1.0, 0.0, 0.0],
-        $vec<f64, 4>[1.0, 0.0, 1.0, 0.0],
-        $vec<f64, 4>[0.0, 1.0, 1.0, 1.0]
+    $var: $list[$vec[f64, 4]] input <- [
+        $vec[f64, 4][1.0, 1.0, 0.0, 0.0],
+        $vec[f64, 4][1.0, 0.0, 1.0, 0.0],
+        $vec[f64, 4][0.0, 1.0, 1.0, 1.0]
     ];
-    $var: $list[$vec<f64, 4>] q <- mgs_orthonormalize(input).unwrap();
+    $var: $list[$vec[f64, 4]] q <- mgs_orthonormalize(input).unwrap();
     for (i in 0..3) {
         assert_true(abs(q[i].norm() - 1.0) < 1e-14);
         for (j in 0..i) { assert_true(abs(q[i] *@ q[j]) < 1e-14); }
     }
-    $var: $vec<f64, 3> a <- $vec<f64, 3>[1.0, 0.0, 0.0];
-    $var: $vec<f64, 3> b <- $vec<f64, 3>[1.0, 1.0, 0.0];
+    $var: $vec[f64, 3] a <- $vec[f64, 3][1.0, 0.0, 0.0];
+    $var: $vec[f64, 3] b <- $vec[f64, 3][1.0, 1.0, 0.0];
     assert_true(abs(a.angle(b) - 0.7853981633974483) < 1e-15);   # 45 degrees = pi/4
 }
 ```
@@ -292,19 +292,19 @@ The `$mat` container represents a 2-dimensional mathematical matrix over scalar 
 
 ```vetra
 # 3x3 Matrix compile-time static definition
-$var: A <- $mat<f64, 3, 3>[
+$var: A <- $mat[f64, 3, 3][
     [1.0, 2.0, 3.0],
     [0.0, 1.0, 4.0],
     [5.0, 6.0, 0.0]
 ];
 
 # Dynamic rectangular matrix
-$var: M_dyn <- $mat<f32>::with_shape(128, 256);
+$var: M_dyn <- $mat[f32]::with_shape(128, 256);
 
 # Factory constructors
-$var: I3     <- $mat<f64, 3, 3>::eye();                   # Identity matrix
-$var: Z_mat  <- $mat<f64, 4, 4>::zeros();                 # Zero matrix
-$var: D_mat  <- $mat<f64, 3, 3>::diag($vec[2.0, 5.0, 9.0]); # Diagonal matrix
+$var: I3     <- $mat[f64, 3, 3]::eye();                   # Identity matrix
+$var: Z_mat  <- $mat[f64, 4, 4]::zeros();                 # Zero matrix
+$var: D_mat  <- $mat[f64, 3, 3]::diag($vec[2.0, 5.0, 9.0]); # Diagonal matrix
 ```
 
 ## 3.2 Matrix Multiplication, Vectors & Contractions
@@ -313,27 +313,27 @@ $var: D_mat  <- $mat<f64, 3, 3>::diag($vec[2.0, 5.0, 9.0]); # Diagonal matrix
 Evaluates $C = A B$ where $A \in \mathbb{R}^{M \times K}$ and $B \in \mathbb{R}^{K \times N}$ yielding $C \in \mathbb{R}^{M \times N}$:
 
 ```vetra
-$var: B <- $mat<f64, 3, 2>[
+$var: B <- $mat[f64, 3, 2][
     [1.0, 2.0],
     [3.0, 4.0],
     [5.0, 6.0]
 ];
 
 # Matrix @ Matrix multiplication
-$var: C <- A @ B;                           # Result is $mat<f64, 3, 2>
+$var: C <- A @ B;                           # Result is $mat[f64, 3, 2]
 $var: C_kw <- $matmul(A, B);
 
 # Matrix @ Vector linear map (yielding a $vec)
-$var: x <- $vec<f64, 3>[1.0, 0.5, -2.0];
-$var: y <- A @ x;                           # Result is $vec<f64, 3>
+$var: x <- $vec[f64, 3][1.0, 0.5, -2.0];
+$var: y <- A @ x;                           # Result is $vec[f64, 3]
 ```
 
 ### 3.2.2 Elementwise Hadamard Multiplication (`@*` or `$elemul`)
 Performs entry-by-entry multiplication: $C_{ij} = A_{ij} B_{ij}$. Requires matching matrix dimensions:
 
 ```vetra
-$var: A1 <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]];
-$var: A2 <- $mat<f64, 2, 2>[[5.0, 6.0], [7.0, 8.0]];
+$var: A1 <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]];
+$var: A2 <- $mat[f64, 2, 2][[5.0, 6.0], [7.0, 8.0]];
 $var: H  <- A1 @* A2;                       # [[5.0, 12.0], [21.0, 32.0]]
 ```
 
@@ -346,16 +346,16 @@ $var: frob_scalar <- A1 *@ A2;              # 5 + 12 + 21 + 32 = 70.0
 ```
 
 ### 3.2.4 Kronecker Product (`@@` or `$tprod`)
-Computes the block matrix Kronecker product $A \otimes B \in \$mat<T, R_A R_B, C_A C_B>$:
+Computes the block matrix Kronecker product $A \otimes B \in \$mat[T, R_A R_B, C_A C_B]$:
 
 ```vetra
-$var: K <- A1 @@ A2;                        # Result is $mat<f64, 4, 4>
+$var: K <- A1 @@ A2;                        # Result is $mat[f64, 4, 4]
 ```
 
 ## 3.3 Linear Solvers, Inverses, Decompositions & Eigensystems
 
 ```vetra
-$var: S <- $mat<f64, 3, 3>[
+$var: S <- $mat[f64, 3, 3][
     [4.0, 1.0, 2.0],
     [1.0, 5.0, 3.0],
     [2.0, 3.0, 6.0]
@@ -372,7 +372,7 @@ $var: inv_S  <- $inv(S);                    # Exact inverse S^(-1) (O(N^3) LU)
 $var: pinv_S <- $pinv(S);                   # Moore-Penrose pseudo-inverse (SVD)
 
 # Solving Linear System S * x = b directly without explicit inversion
-$var: b <- $vec<f64, 3>[7.0, 8.0, 9.0];
+$var: b <- $vec[f64, 3][7.0, 8.0, 9.0];
 $var: x_sol <- $solve(S, b);                # Solves via Cholesky/LU forward-back substitution
 
 # Matrix powers and matrix exponential
@@ -380,7 +380,7 @@ $var: S_sq  <- S ** 2;                      # S @ S
 $var: exp_S <- $expm(S);                    # Matrix exponential e^S via Padé approximation
 
 # Eigensolvers
-$var: lambda_vals <- $eigval(S);            # Returns $vec<f64, 3> of eigenvalues
+$var: lambda_vals <- $eigval(S);            # Returns $vec[f64, 3] of eigenvalues
 $var: (vals, vecs) <- $eigvec(S);           # Returns (eigenvalues: $vec, eigenvectors: $mat)
 
 # Matrix Decompositions
@@ -392,7 +392,7 @@ $var: (U, Sigma, V_T) <- S.decomp_svd();    # Singular Value Decomposition S = U
 
 ## 3.4 `$mat` API Reference, Layouts, Flop Counts, Conditioning & LAPACK/BLAS Mapping
 
-**Layouts (`$layout` of a `$mat`).** Row-major is the Vetra default and the layout of literals. The layout is part of the type for static matrices (`$mat<f64, 3, 3>` is row-major) and a runtime field for dynamic ones; operations choose the best kernel for the pair of layouts and never silently transpose-copy more than one operand.
+**Layouts (`$layout` of a `$mat`).** Row-major is the Vetra default and the layout of literals. The layout is part of the type for static matrices (`$mat[f64, 3, 3]` is row-major) and a runtime field for dynamic ones; operations choose the best kernel for the pair of layouts and never silently transpose-copy more than one operand.
 
 | Layout | Storage | Index `(i, j)` offset | Use |
 | :--- | :--- | :--- | :--- |
@@ -407,18 +407,18 @@ A *view* (`A[r0..r1, c0..c1]`, `.row(i)`, `.col(j)`, `.diag()`, `.T`) borrows th
 | API | Signature | Result | Flops / time | Notes / errors |
 | :--- | :--- | :--- | :---: | :--- |
 | `::eye()`, `::zeros()`, `::ones()`, `::diag(v)` | factories | `$mat` | `O(RC)` | |
-| `::with_shape(r, c)` | dynamic allocate, uninitialised | `$mat<T>` | `O(1)` | read before write is a compile-time lint |
-| `A @ B` / `$matmul` | `($mat<M,K>, $mat<K,N>) -> $mat<M,N>` | | `2MKN` | inner mismatch -> `E9102` |
-| `A @ x` | `($mat<M,N>, $vec<N>) -> $vec<M>` | | `2MN` | `E9102` |
-| `x @ A` | `($vec<M>, $mat<M,N>) -> $vec<N>` | row-vector times matrix | `2MN` | used for Markov chains (state-machines.md 3.3) |
+| `::with_shape(r, c)` | dynamic allocate, uninitialised | `$mat[T]` | `O(1)` | read before write is a compile-time lint |
+| `A @ B` / `$matmul` | `($mat[M,K], $mat[K,N]) -> $mat[M,N]` | | `2MKN` | inner mismatch -> `E9102` |
+| `A @ x` | `($mat[M,N], $vec[N]) -> $vec[M]` | | `2MN` | `E9102` |
+| `x @ A` | `($vec[M], $mat[M,N]) -> $vec[N]` | row-vector times matrix | `2MN` | used for Markov chains (state-machines.md 3.3) |
 | `A @* B`, `A + B`, `A - B`, `alpha * A` | elementwise | | `RC` | shape mismatch -> `E9101`-class (`ERR_VEC_DIM_MISMATCH` used for equal-shape checks) |
-| `A ** k` | `($mat<N,N>, i64) -> $mat<N,N>` | integer power by binary exponentiation | `2N^3 * floor(log2 k)` | `k < 0` needs `$inv`; non-square -> `E9103` |
+| `A ** k` | `($mat[N,N], i64) -> $mat[N,N]` | integer power by binary exponentiation | `2N^3 * floor(log2 k)` | `k < 0` needs `$inv`; non-square -> `E9103` |
 | `.transpose()`/`.T`, `.adjoint()`/`.H` | | view | `O(1)` | |
-| `$det(A)` | `($mat<N,N>) -> T` | via LU | `2N^3/3` | non-square `E9103`; for `N <= 3` closed form |
+| `$det(A)` | `($mat[N,N]) -> T` | via LU | `2N^3/3` | non-square `E9103`; for `N <= 3` closed form |
 | `$trace(A)` | | sum of diagonal | `N` | `E9103` |
 | `$inv(A)` | | `A^-1` via LU | `2N^3` | `E9104` (zero pivot) / `E9111` (`rcond < eps`) |
 | `$pinv(A)` | | Moore-Penrose via SVD | `~ 4MN^2 + 8N^3` | rank cutoff `max(M,N) * sigma_max * eps` |
-| `$solve(A, b)` | `($mat<N,N>, $vec<N> \| $mat<N,K>) -> same` | solves `A x = b` | `2N^3/3 + 2N^2` (LU) / `N^3/3` (Cholesky if SPD detected) | `E9104`/`E9111`; no explicit inverse formed |
+| `$solve(A, b)` | `($mat[N,N], $vec[N] \| $mat[N,K]) -> same` | solves `A x = b` | `2N^3/3 + 2N^2` (LU) / `N^3/3` (Cholesky if SPD detected) | `E9104`/`E9111`; no explicit inverse formed |
 | `$expm(A)` | | matrix exponential, Pade(13) + scaling & squaring | `~ (6 + log2 ||A||) * 2N^3` | |
 | `$eigval(A)`, `$eigvec(A)` | | eigenvalues / `(vals, vecs)` | `~ 10N^3` (general, QR) / `4N^3/3 + O(N^2)` (symmetric tridiagonal) | non-square `E9103`; iteration limit `E9112` |
 | `.decomp_lu()` | `() -> ($mat, $mat, $mat)` | `P A = L U`, partial pivoting | `2N^3/3` | |
@@ -447,15 +447,15 @@ A *view* (`A[r0..r1, c0..c1]`, `.row(i)`, `.col(j)`, `.diag()`, `.T`) borrows th
 | Few extreme eigenvalues of a large sparse matrix | Lanczos / Arnoldi (`$std::linalg`) | `O(nnz)` per iteration |
 | Repeated solves with the same `A` | factor once (`decomp_lu`), back-substitute `2N^2` per right-hand side | |
 
-**Eigenvalue result type.** For a real `$mat<T, N, N>` `$eigval` returns `$vec<cmplx-T, N>` (conjugate pairs adjacent, ordered by descending modulus); when the matrix is known to be symmetric/Hermitian the eigenvalues are real and returned as `$vec<T, N>` in ascending order with orthonormal eigenvectors. The examples in Section 3.3 (`S` symmetric) use the real form; the companion-matrix example in Section 5.2 uses the complex form.
+**Eigenvalue result type.** For a real `$mat[T, N, N]` `$eigval` returns `$vec[cmplx-T, N]` (conjugate pairs adjacent, ordered by descending modulus); when the matrix is known to be symmetric/Hermitian the eigenvalues are real and returned as `$vec[T, N]` in ascending order with orthonormal eigenvectors. The examples in Section 3.3 (`S` symmetric) use the real form; the companion-matrix example in Section 5.2 uses the complex form.
 
-> **PENDING CONVENTION (R2-A2-10)**: how a matrix is *statically* marked symmetric/Hermitian (a `.sym()` view type? a `$mat<T,N,N,sym>` parameter?) is not defined; both forms above are proposed. Until chosen, `$eigval(S)` on an unmarked matrix returns the complex form and `S.sym().eigval()` / the std `eigh` returns the real form.
+> **PENDING CONVENTION (R2-A2-10)**: how a matrix is *statically* marked symmetric/Hermitian (a `.sym()` view type? a `$mat[T,N,N,sym]` parameter?) is not defined; both forms above are proposed. Until chosen, `$eigval(S)` on an unmarked matrix returns the complex form and `S.sym().eigval()` / the std `eigh` returns the real form.
 
 **Worked example: polynomial least squares through QR versus the normal equations.**
 
 ```vetra
-$fn:"vandermonde"(&$vec<f64> x, usize degree) -> $mat<f64> {
-    $var: $mat<f64> V <- $mat<f64>::with_shape(x.len(), degree + 1);
+$fn:"vandermonde"(&$vec[f64] x, usize degree) -> $mat[f64] {
+    $var: $mat[f64] V <- $mat[f64]::with_shape(x.len(), degree + 1);
     for (i in 0..x.len()) {
         $var: f64 acc <- 1.0;
         for (j in 0..=degree) { V[i, j] <- acc; acc <- acc * x[i]; }
@@ -463,18 +463,18 @@ $fn:"vandermonde"(&$vec<f64> x, usize degree) -> $mat<f64> {
     $ret V;
 }
 
-$fn:"polyfit_qr"(&$vec<f64> x, &$vec<f64> y, usize degree) -> Result[$poly<f64>, AlgebraFailure] {
-    $var: $mat<f64> V <- vandermonde(x, degree);
-    $var: ($mat<f64>, $mat<f64>) qr <- V.decomp_qr();                  # V = Q R
-    $var: $vec<f64> qty <- qr.0.T @ y;                                  # Q^T y
-    $var: $vec<f64> coeffs <- $solve(qr.1[0..=degree, 0..=degree], qty[0..=degree])?;   # back-substitution, R c = Q^T y
-    $ret Ok($poly<f64>::from_coeffs(coeffs));
+$fn:"polyfit_qr"(&$vec[f64] x, &$vec[f64] y, usize degree) -> Result[$poly[f64], AlgebraFailure] {
+    $var: $mat[f64] V <- vandermonde(x, degree);
+    $var: ($mat[f64], $mat[f64]) qr <- V.decomp_qr();                  # V = Q R
+    $var: $vec[f64] qty <- qr.0.T @ y;                                  # Q^T y
+    $var: $vec[f64] coeffs <- $solve(qr.1[0..=degree, 0..=degree], qty[0..=degree])?;   # back-substitution, R c = Q^T y
+    $ret Ok($poly[f64]::from_coeffs(coeffs));
 }
 
 $test: "polyfit_recovers_exact_cubic" {
-    $var: $vec<f64> xs <- $vec<f64>::linspace(-1.0, 1.0, 21);
-    $var: $vec<f64> ys <- $vec<f64>::from_fn(21, fn(usize i) -> f64 { $ret 2.0 + 3.0 * xs[i] - 5.0 * xs[i] * xs[i] + xs[i] * xs[i] * xs[i]; });
-    $var: $poly<f64> p <- polyfit_qr(xs, ys, 3).unwrap();
+    $var: $vec[f64] xs <- $vec[f64]::linspace(-1.0, 1.0, 21);
+    $var: $vec[f64] ys <- $vec[f64]::from_fn(21, $lambda(usize i): 2.0 + 3.0 * xs[i] - 5.0 * xs[i] * xs[i] + xs[i] * xs[i] * xs[i]);
+    $var: $poly[f64] p <- polyfit_qr(xs, ys, 3).unwrap();
     assert_true(abs(p.coeff[0] - 2.0) < 1e-12 && abs(p.coeff[1] - 3.0) < 1e-12);
     assert_true(abs(p.coeff[2] + 5.0) < 1e-12 && abs(p.coeff[3] - 1.0) < 1e-12);
 }
@@ -510,10 +510,10 @@ The `$tensor` container generalizes vectors (rank 1) and matrices (rank 2) to **
 
 ```vetra
 # 4D Batched Image Tensor: [Batch, Channels, Height, Width]
-$var: img_batch <- $tensor<f32, [32, 3, 224, 224]>::zeros();
+$var: img_batch <- $tensor[f32, [32, 3, 224, 224]]::zeros();
 
 # Rank-3 Dynamic Tensor
-$var: T_dyn <- $tensor<f32, 3>::with_shape([16, 64, 128]);
+$var: T_dyn <- $tensor[f32, 3]::with_shape([16, 64, 128]);
 
 # Strided View & Slicing (Zero-Copy)
 # Takes batch index 0, all channels, spatial crop [32..160, 32..160]
@@ -526,8 +526,8 @@ $var: crop_view <- img_batch[0, .., 32..160, 32..160];
 When applied to rank $N \ge 3$ tensors, `@` automatically performs batched matrix multiplication across the trailing 2 dimensions while broadcasting the leading batch dimensions:
 
 ```vetra
-$var: Q <- $tensor<f32, [8, 12, 128, 64]>::randn();  # [Batch, Heads, Seq_Q, Dim]
-$var: K <- $tensor<f32, [8, 12, 64, 128]>::randn();  # [Batch, Heads, Dim, Seq_K]
+$var: Q <- $tensor[f32, [8, 12, 128, 64]]::randn();  # [Batch, Heads, Seq_Q, Dim]
+$var: K <- $tensor[f32, [8, 12, 64, 128]]::randn();  # [Batch, Heads, Dim, Seq_K]
 
 $var: Attn_Scores <- Q @ K;                          # Yields [8, 12, 128, 128]
 ```
@@ -537,8 +537,8 @@ Broadcasting follows the standard right-aligned dimension alignment law:
 $$\text{Dimensions match if } D_A = D_B \text{ or } D_A = 1 \text{ or } D_B = 1$$
 
 ```vetra
-$var: A_feat <- $tensor<f32, [32, 64, 1, 1]>::randn();
-$var: B_bias <- $tensor<f32, [1,  64, 28, 28]>::randn();
+$var: A_feat <- $tensor[f32, [32, 64, 1, 1]]::randn();
+$var: B_bias <- $tensor[f32, [1,  64, 28, 28]]::randn();
 
 $var: Fused <- A_feat @* B_bias;                     # Broadcasts to [32, 64, 28, 28]
 ```
@@ -547,7 +547,7 @@ $var: Fused <- A_feat @* B_bias;                     # Broadcasts to [32, 64, 28
 Converts an $N$-D tensor into an $(N+1)$-D or $(N+M)$-D virtual diagonal tensor without allocating memory. The underlying storage stride is set to zero for non-diagonal axes, evaluating off-diagonal indices to `0.0` inside registers:
 
 ```vetra
-$var: diag_vec <- $vec<f32, 4>[2.0, 4.0, 6.0, 8.0];
+$var: diag_vec <- $vec[f32, 4][2.0, 4.0, 6.0, 8.0];
 
 # Virtual diagonal matrix: 4x4 matrix using only 4 elements of memory!
 $var: D_virt <- $diagconv(diag_vec, axis: 0);        # Rank-2 view, Delta_Bytes = 0
@@ -572,7 +572,7 @@ $var: Mode2_Prod <- $einsum("ijk,jl->ilk", Tensor_3D, Matrix_M);
 
 ## 4.3 `$tensor` Layout, Views, Dtypes, Contraction Planning & Hardware Lowering
 
-**Descriptor.** A `$tensor<T, [D0, ..., D(N-1)]>` is the pair *(storage, view descriptor)*. The view descriptor is `{ data_ptr, rank N, shape d[N], strides s[N] (signed, in elements), offset, dtype, tier, flags }`; element `(i_0, ..., i_(N-1))` lives at `offset + sum_k i_k * s_k`. A contiguous row-major tensor has `s_k = prod_(j>k) d_j` (for `[32, 3, 224, 224]`: strides `[150528, 50176, 224, 1]`). Strides may be **zero** (broadcast / `$diagconv` axes) or **negative** (flip), which is why a tensor view is not always contiguous; `.is_contiguous()` is the `O(rank)` check that kernels use to select the fast path.
+**Descriptor.** A `$tensor[T, [D0, ..., D(N-1)]]` is the pair *(storage, view descriptor)*. The view descriptor is `{ data_ptr, rank N, shape d[N], strides s[N] (signed, in elements), offset, dtype, tier, flags }`; element `(i_0, ..., i_(N-1))` lives at `offset + sum_k i_k * s_k`. A contiguous row-major tensor has `s_k = prod_(j>k) d_j` (for `[32, 3, 224, 224]`: strides `[150528, 50176, 224, 1]`). Strides may be **zero** (broadcast / `$diagconv` axes) or **negative** (flip), which is why a tensor view is not always contiguous; `.is_contiguous()` is the `O(rank)` check that kernels use to select the fast path.
 
 | View operation | Result | Copies? | Cost | Condition / error |
 | :--- | :--- | :---: | :---: | :--- |
@@ -631,21 +631,21 @@ Kernel selection is by (dtype, shape, contiguity, tier); tiles are padded to har
 **Worked example: multi-head self-attention with `$tensor`.** Shapes `[B, H, S, D] = [8, 12, 128, 64]`; the two batched matmuls cost `2*B*H*S*S*D = 2*8*12*128*128*64 = 201,326,592` FLOPs each (0.40 GFLOP total, `B*H*S*S = 1,572,864` score elements = 6 MiB in `f32`).
 
 ```vetra
-$fn:"mha_scores_softmax_context"(&$tensor<f32, [8, 12, 128, 64]> q,
-                                  &$tensor<f32, [8, 12, 128, 64]> k,
-                                  &$tensor<f32, [8, 12, 128, 64]> v) -> $handle[$tensor<f32, [8, 12, 128, 64]>] {
+$fn:"mha_scores_softmax_context"(&$tensor[f32, [8, 12, 128, 64]] q,
+                                  &$tensor[f32, [8, 12, 128, 64]] k,
+                                  &$tensor[f32, [8, 12, 128, 64]] v) -> $handle[$tensor[f32, [8, 12, 128, 64]]] {
     $const: f32 SCALE <- 0.125;                                  # 1 / sqrt(64)
-    $var: $tensor<f32, [8, 12, 128, 128]> scores <- $einsum("bhqd,bhkd->bhqk", q, k) * SCALE;
+    $var: $tensor[f32, [8, 12, 128, 128]] scores <- $einsum("bhqd,bhkd->bhqk", q, k) * SCALE;
     # numerically stable softmax over the last axis: subtract the row max
-    $var: $tensor<f32, [8, 12, 128, 1]> row_max <- scores.max(axis: 3, keepdims: true);
-    $var: $tensor<f32, [8, 12, 128, 128]> e <- (scores - row_max).exp();
-    $var: $tensor<f32, [8, 12, 128, 128]> probs <- e / e.sum(axis: 3, keepdims: true);
+    $var: $tensor[f32, [8, 12, 128, 1]] row_max <- scores.max(axis: 3, keepdims: true);
+    $var: $tensor[f32, [8, 12, 128, 128]] e <- (scores - row_max).exp();
+    $var: $tensor[f32, [8, 12, 128, 128]] probs <- e / e.sum(axis: 3, keepdims: true);
     $ret $einsum("bhqk,bhkd->bhqd", probs, v);                  # ASYNC: handle completes on $intr_cycle
 }
 
 $test: "softmax_rows_sum_to_one" {
-    $var: $tensor<f32, [2, 3, 4, 5]> x <- $tensor<f32, [2, 3, 4, 5]>::randn();
-    $var: $tensor<f32, [2, 3, 4, 5]> p <- (x - x.max(axis: 3, keepdims: true)).exp();
+    $var: $tensor[f32, [2, 3, 4, 5]] x <- $tensor[f32, [2, 3, 4, 5]]::randn();
+    $var: $tensor[f32, [2, 3, 4, 5]] p <- (x - x.max(axis: 3, keepdims: true)).exp();
     p <- p / p.sum(axis: 3, keepdims: true);
     assert_true(abs(p.sum(axis: 3).max() - 1.0) < 1e-5 && abs(p.sum(axis: 3).min() - 1.0) < 1e-5);
 }
@@ -671,14 +671,14 @@ $test: "softmax_rows_sum_to_one" {
 
 # 5. POLYNOMIAL CONVENTIONS: `$poly`
 
-In Vetra, polynomial algebra is tightly integrated with vector and matrix containers. A polynomial $P(x) = \sum_{k=0}^n c_k x^k$ can be manipulated either through its underlying coefficient vector `$vec<T, N>` or through the specialized algebraic container `$poly<T>`:
+In Vetra, polynomial algebra is tightly integrated with vector and matrix containers. A polynomial $P(x) = \sum_{k=0}^n c_k x^k$ can be manipulated either through its underlying coefficient vector `$vec[T, N]` or through the specialized algebraic container `$poly[T]`:
 
 ```vetra
 # P(x) = 2 + 3x - 5x^2 + x^3
-$var: p1 <- $poly<f64>[2.0, 3.0, -5.0, 1.0];
+$var: p1 <- $poly[f64][2.0, 3.0, -5.0, 1.0];
 
 # Constructing from roots: (x - 1)(x - 2)(x - 3) = -6 + 11x - 6x^2 + x^3
-$var: p2 <- $poly<f64>::from_roots([1.0, 2.0, 3.0]);
+$var: p2 <- $poly[f64]::from_roots([1.0, 2.0, 3.0]);
 ```
 
 ## 5.1 Polynomial Arithmetic, Convolutions & Division
@@ -707,8 +707,8 @@ $var: p_prod <- p1 * p2;            # Degree: deg(p1) + deg(p2)
 Computes quotient $Q(x)$ and remainder $R(x)$ such that $P(x) = Q(x) D(x) + R(x)$ with $\deg(R) < \deg(D)$:
 
 ```vetra
-$var: num <- $poly<f64>[-4.0, 0.0, 1.0];    # x^2 - 4
-$var: den <- $poly<f64>[-2.0, 1.0];         # x - 2
+$var: num <- $poly[f64][-4.0, 0.0, 1.0];    # x^2 - 4
+$var: den <- $poly[f64][-2.0, 1.0];         # x - 2
 
 $var: q <- num / den;                       # Quotient: x + 2
 $var: r <- num % den;                       # Remainder: 0
@@ -744,26 +744,26 @@ $$C(P) = \begin{bmatrix} 0 & 0 & \dots & 0 & -c_0 \\ 1 & 0 & \dots & 0 & -c_1 \\
 
 ```vetra
 # Computes companion matrix
-$var: comp_mat <- $companion(p1);           # Returns $mat<f64, 3, 3>
+$var: comp_mat <- $companion(p1);           # Returns $mat[f64, 3, 3]
 
 # Solves roots via eigenvalue solver
-$var: roots <- $eigval(comp_mat);           # Returns $vec<cmplx-f64, 3>
+$var: roots <- $eigval(comp_mat);           # Returns $vec[cmplx-f64, 3]
 
 # Direct keyword call
 $var: direct_roots <- $roots(p1);
 ```
 
 ## 5.3 Matrix Functional Calculus & Cayley–Hamilton Theorem
-A polynomial can be evaluated directly on a square matrix $A \in \$mat<T, N, N>$:
+A polynomial can be evaluated directly on a square matrix $A \in \$mat[T, N, N]$:
 $$P(A) = c_0 I_N + c_1 A + c_2 A^2 + \dots + c_n A^n$$
 Evaluated efficiently via Horner's matrix rule or Paterson–Stockmeyer algorithm:
 
 ```vetra
-$var: A_sq <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]];
-$var: poly_eval <- p1(A_sq);                # Evaluates P(A) -> $mat<f64, 2, 2>
+$var: A_sq <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]];
+$var: poly_eval <- p1(A_sq);                # Evaluates P(A) -> $mat[f64, 2, 2]
 
 # Characteristic Polynomial: p_A(lambda) = det(lambda * I - A)
-$var: char_poly <- $charpoly(A_sq);         # Returns $poly<f64, 2>
+$var: char_poly <- $charpoly(A_sq);         # Returns $poly[f64, 2]
 
 # Cayley-Hamilton Theorem: A matrix satisfies its own characteristic polynomial: char_poly(A) == 0
 $var: cayley_hamilton_zero <- char_poly(A_sq); # Yields $mat::zeros(2, 2)
@@ -771,9 +771,9 @@ $var: cayley_hamilton_zero <- char_poly(A_sq); # Yields $mat::zeros(2, 2)
 
 ## 5.4 `$poly` Numerics: Bases, Evaluation, Exactness, Interpolation, Roots & Bounds
 
-**Coefficient domains.** `$poly<T>` is defined over a commutative ring/field `T`: floating point (`f32`/`f64`/`f128`, `cmplx-*`), exact integers (`i64`/`i128`/`int*` -- coefficients overflow like the scalar type, checked in `$debug`, wrapping in `$release` unless the checked variant is used), exact rationals (`$ratio[i128]`, [`std-numerics-library.md`](../std/math/std-numerics-library.md)), and finite fields `Z/pZ` (`$modint[p]`, used by NTT multiplication and for exact GCD/factorisation). Division `/`, `%`, `/*`, `*/` require a *field* (or a monic divisor over a ring); over `i64` a non-monic divisor yields `E9108`-class domain failure only for the zero divisor, and pseudo-division (`prem`) is provided for ring coefficients.
+**Coefficient domains.** `$poly[T]` is defined over a commutative ring/field `T`: floating point (`f32`/`f64`/`f128`, `cmplx-*`), exact integers (`i64`/`i128`/`int*` -- coefficients overflow like the scalar type, checked in `$debug`, wrapping in `$release` unless the checked variant is used), exact rationals (`$ratio[i128]`, [`std-numerics-library.md`](../std/math/std-numerics-library.md)), and finite fields `Z/pZ` (`$modint[p]`, used by NTT multiplication and for exact GCD/factorisation). Division `/`, `%`, `/*`, `*/` require a *field* (or a monic divisor over a ring); over `i64` a non-monic divisor yields `E9108`-class domain failure only for the zero divisor, and pseudo-division (`prem`) is provided for ring coefficients.
 
-**Normal form.** A polynomial is stored with its leading coefficient non-zero; operations trim trailing zero coefficients (`deg(0) = -inf`, represented as the empty coefficient vector, `.degree()` returns `Option[usize]`). Static-degree `$poly<T, Deg>` operations that would exceed `Deg` (e.g. `*` of two degree-`Deg` polynomials) are rejected at compile time or return `E9117` (`ERR_POLY_DEGREE_OVERFLOW`) when the degree is dynamic.
+**Normal form.** A polynomial is stored with its leading coefficient non-zero; operations trim trailing zero coefficients (`deg(0) = -inf`, represented as the empty coefficient vector, `.degree()` returns `Option[usize]`). Static-degree `$poly[T, Deg]` operations that would exceed `Deg` (e.g. `*` of two degree-`Deg` polynomials) are rejected at compile time or return `E9117` (`ERR_POLY_DEGREE_OVERFLOW`) when the degree is dynamic.
 
 **Bases.** The default basis is the monomial basis `{1, x, x^2, ...}`. Orthogonal bases are selected by a basis parameter in the std library (`$std::linalg::polynomials`, [`std-linalg-polynomials-library.md`](../std/math/std-linalg-polynomials-library.md)): Chebyshev `T_n`, `U_n`; Legendre `P_n`; Laguerre `L_n`; Hermite `H_n` (physicists'/probabilists'). Conversions between bases are `O(n^2)` (or `O(n log n)` for Chebyshev <-> monomial through FFT) and **numerically ill-conditioned** for large `n`; keep a fit in the basis it was computed in.
 
@@ -809,33 +809,36 @@ Interpolating `1/(1 + 25 x^2)` on 21 equispaced points of `[-1, 1]` oscillates w
 **Roots and bounds.** Closed forms exist only up to degree 4 (Abel-Ruffini): degree 5 and above are solved numerically. Methods: companion-matrix eigenvalues (`$roots`, `O(n^3)`, `n <= ~50` robustly), Jenkins-Traub (`O(n^2)`, the standard for dense low degree), Aberth-Ehrlich simultaneous iteration (`O(n^2)` per sweep, cubic convergence), Laguerre, Durand-Kerner. Root *conditioning* is poor for clustered/multiple roots: Wilkinson's polynomial `prod_(k=1..20) (x - k)` has roots that move by `O(1)` (some become complex) under an absolute perturbation of `2^-23` (relative `5.7e-10`) of the single coefficient `-210` of `x^19`. Bounds that help bracketing: Cauchy `|z| <= 1 + max_k |c_k / c_n|`; Fujiwara `|z| <= 2 max_k |c_(n-k) / c_n|^(1/k)`; Descartes' rule (positive real roots <= sign changes of the coefficient sequence); Sturm sequences count real roots in `(a, b]` exactly (`$sturm_count`). Newton polishing (`z <- z - p(z)/p'(z)`, 1-2 steps against the original polynomial) restores accuracy lost by the companion-matrix route.
 
 ```vetra
-$fn:"chebyshev_nodes"(usize n, f64 a, f64 b) -> $vec<f64> {
-    $ret $vec<f64>::from_fn(n + 1, fn(usize k) -> f64 {
-        $var: f64 t <- cos((2.0 * (k as f64) + 1.0) * pi / (2.0 * (n as f64) + 2.0));
-        $ret 0.5 * (a + b) + 0.5 * (b - a) * t;
-    });
+# Two statements would need braces in a lambda: per the best practice (R3-4) the body is a named $fn and the lambda only calls it
+$fn:"chebyshev_node"(usize k, usize n, f64 a, f64 b) -> f64 {
+    $var: f64 t <- cos((2.0 * (k as f64) + 1.0) * pi / (2.0 * (n as f64) + 2.0));
+    $ret 0.5 * (a + b) + 0.5 * (b - a) * t;
 }
 
-$fn:"newton_interpolate"(&$vec<f64> xs, &$vec<f64> ys) -> $poly<f64> {
+$fn:"chebyshev_nodes"(usize n, f64 a, f64 b) -> $vec[f64] {
+    $ret $vec[f64]::from_fn(n + 1, $lambda(usize k): chebyshev_node(k, n, a, b));
+}
+
+$fn:"newton_interpolate"(&$vec[f64] xs, &$vec[f64] ys) -> $poly[f64] {
     # divided-difference table, in place; coefficients of the Newton form
-    $var: $vec<f64> c <- ys.clone();
+    $var: $vec[f64] c <- ys.clone();
     $var: usize n <- xs.len();
     for (j in 1..n) {
         for (i in (j..n).rev()) { c[i] <- (c[i] - c[i - 1]) / (xs[i] - xs[i - j]); }
     }
     # expand Newton form to the monomial basis by Horner from the highest term
-    $var: $poly<f64> p <- $poly<f64>[c[n - 1]];
+    $var: $poly[f64] p <- $poly[f64][c[n - 1]];
     for (k in (0..(n - 1)).rev()) {
-        p <- p * $poly<f64>[-xs[k], 1.0] + $poly<f64>[c[k]];
+        p <- p * $poly[f64][-xs[k], 1.0] + $poly[f64][c[k]];
     }
     $ret p;
 }
 
 $fn:"runge"(f64 x) -> f64 { $ret 1.0 / (1.0 + 25.0 * x * x); }
 
-$fn:"max_interp_err"(&$vec<f64> xs) -> f64 {
-    $var: $vec<f64> ys <- $vec<f64>::from_fn(xs.len(), fn(usize i) -> f64 { $ret runge(xs[i]); });
-    $var: $poly<f64> p <- newton_interpolate(xs, ys);
+$fn:"max_interp_err"(&$vec[f64] xs) -> f64 {
+    $var: $vec[f64] ys <- $vec[f64]::from_fn(xs.len(), $lambda(usize i): runge(xs[i]));
+    $var: $poly[f64] p <- newton_interpolate(xs, ys);
     $var: f64 worst <- 0.0;
     for (i in 0..=400) {
         $var: f64 x <- -1.0 + 2.0 * (i as f64) / 400.0;
@@ -845,16 +848,16 @@ $fn:"max_interp_err"(&$vec<f64> xs) -> f64 {
 }
 
 $test: "chebyshev_interpolation_beats_equispaced_for_runge_function" {
-    $var: f64 e_equi <- max_interp_err($vec<f64>::linspace(-1.0, 1.0, 21));
+    $var: f64 e_equi <- max_interp_err($vec[f64]::linspace(-1.0, 1.0, 21));
     $var: f64 e_cheb <- max_interp_err(chebyshev_nodes(20, -1.0, 1.0));
     assert_true(e_cheb < 0.1 * e_equi);             # equispaced degree 20 max error is about 59.8; Chebyshev about 0.015
 }
 
 $test: "wilkinson_root_sensitivity" {
-    $var: $poly<f64> w <- $poly<f64>::from_roots($vec<f64>::range(1.0, 21.0, 1.0));
-    $var: $poly<f64> w_pert <- w;
+    $var: $poly[f64] w <- $poly[f64]::from_roots($vec[f64]::range(1.0, 21.0, 1.0));
+    $var: $poly[f64] w_pert <- w;
     w_pert.coeff[19] <- w_pert.coeff[19] - 1.1920928955078125e-7;   # -210 - 2^-23 (Wilkinson's perturbation)
-    $var: $vec<cmplx-f64> r <- $roots(w_pert);
+    $var: $vec[cmplx-f64] r <- $roots(w_pert);
     $var: bool any_complex <- false;
     for (z in r) { if (abs(z.im) > 0.1) { any_complex <- true; } }
     assert_true(any_complex);
@@ -865,8 +868,8 @@ $test: "wilkinson_root_sensitivity" {
 
 | Concept | NumPy | SymPy | Boost.Math / C++ | Rust | Java (Commons Math) | Vetra |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| build from coefficients | `np.polynomial.Polynomial([2,3,-5,1])` | `Poly(x**3-5*x**2+3*x+2)` | `polynomial<double>{...}` | `Polynomial::new` (crates) | `PolynomialFunction` | `$poly<f64>[2.0, 3.0, -5.0, 1.0]` (low degree first) |
-| from roots | `P.fromroots` | `Poly.from_list` of factors | manual | `from_roots` | manual | `$poly<f64>::from_roots([...])` |
+| build from coefficients | `np.polynomial.Polynomial([2,3,-5,1])` | `Poly(x**3-5*x**2+3*x+2)` | `polynomial<double>{...}` | `Polynomial::new` (crates) | `PolynomialFunction` | `$poly[f64][2.0, 3.0, -5.0, 1.0]` (low degree first) |
+| from roots | `P.fromroots` | `Poly.from_list` of factors | manual | `from_roots` | manual | `$poly[f64]::from_roots([...])` |
 | evaluate | `p(x)` / `polyval` | `p.eval(x)` | `p(x)` | `.eval` | `.value` | `p(x)` |
 | `+ - *` | operators | operators | operators | operators | `add/subtract/multiply` | `+ - *` |
 | divmod | `P.__divmod__` / `polydiv` | `div(p, q)` | `quotient_remainder` | crates | n/a | `/`, `%`, `$poly::divmod` |
@@ -1061,7 +1064,7 @@ Fallible operations return `Result[T, AlgebraFailure]` (ASYNC ones return `$hand
 | `E9114` | `ERR_TENSOR_RESHAPE_SIZE_MISMATCH` | compile / run | `reshape`/`view` where the product of the new shape differs from `numel`, or a `view` of incompatible strides. |
 | `E9115` | `ERR_TENSOR_AXIS_OUT_OF_RANGE` | compile / run | Axis index >= rank, repeated axis, or a non-permutation passed to `permute`; `unit_basis(k)` with `k >= N`. |
 | `E9116` | `ERR_TENSOR_DTYPE_UNSUPPORTED` | compile / dispatch | Operation/dtype/target combination without a kernel (e.g. `$eigval` on integers). |
-| `E9117` | `ERR_POLY_DEGREE_OVERFLOW` | compile / run | Result degree exceeds the static `Deg` of `$poly<T, Deg>`. |
+| `E9117` | `ERR_POLY_DEGREE_OVERFLOW` | compile / run | Result degree exceeds the static `Deg` of `$poly[T, Deg]`. |
 | `E9118` | `ERR_POLY_ROOTS_NOT_CONVERGED` | run | `$roots` iteration limit reached without meeting the residual tolerance. |
 | `E9119` | `ERR_MAT_NOT_SYMMETRIC` | run | Symmetric/Hermitian-only routine on a matrix with `||A - A^H||_F > tol * ||A||_F`. |
 | `E9120` | `ERR_ARG_OUT_OF_DOMAIN` | compile / run | Scalar argument out of domain: `range` step 0, `norm_p` with `p = 0`, `clamp` with `lo > hi`. |
@@ -1078,9 +1081,9 @@ The following self-contained pure-Vetra program demonstrates the synergy of `$ve
 ```vetra
 at $env:$path::$default <- "std.io.console"  get { "println" }
 
-$fn:"verify_cayley_hamilton"(&$mat<f64, 3, 3> A) -> Result[bool, AlgebraFailure] {
-    $var: $poly<f64> p_char <- $charpoly(A);                   # det(lambda I - A) = l^3 - 6 l^2 + 10 l - 4 for the matrix below
-    $var: $mat<f64, 3, 3> z <- p_char(A);                       # Paterson-Stockmeyer, P(A)
+$fn:"verify_cayley_hamilton"(&$mat[f64, 3, 3] A) -> Result[bool, AlgebraFailure] {
+    $var: $poly[f64] p_char <- $charpoly(A);                   # det(lambda I - A) = l^3 - 6 l^2 + 10 l - 4 for the matrix below
+    $var: $mat[f64, 3, 3] z <- p_char(A);                       # Paterson-Stockmeyer, P(A)
     $var: f64 resid <- z.norm(fro) / A.norm(fro);
     $ret Ok(resid < 1e-12);
 }
@@ -1089,20 +1092,20 @@ $fn:"main"() -> i32 {
     println("=== Vetra Vector, Matrix, Tensor & Polynomial Integration ===");
 
     # 1. Vector operations
-    $var: $vec<f64, 3> u <- $vec<f64, 3>[1.0, 2.0, 3.0];
-    $var: $vec<f64, 3> v <- $vec<f64, 3>[4.0, 5.0, 6.0];
+    $var: $vec[f64, 3] u <- $vec[f64, 3][1.0, 2.0, 3.0];
+    $var: $vec[f64, 3] v <- $vec[f64, 3][4.0, 5.0, 6.0];
     $var: f64 dot_prod <- u *@ v;                               # 32.0
-    $var: $vec<f64, 3> cross_prod <- u %* v;                    # [-3.0, 6.0, -3.0]
-    $var: $mat<f64, 3, 3> outer_prod <- u @@ v;
+    $var: $vec[f64, 3] cross_prod <- u %* v;                    # [-3.0, 6.0, -3.0]
+    $var: $mat[f64, 3, 3] outer_prod <- u @@ v;
     println("u.v = {}, u x v = {}", dot_prod, cross_prod);
 
     # 2. Matrix operations & spectral resolution (tridiagonal 1-D Laplacian)
-    $var: $mat<f64, 3, 3> A <- $mat<f64, 3, 3>[
+    $var: $mat[f64, 3, 3] A <- $mat[f64, 3, 3][
         [2.0, -1.0, 0.0],
         [-1.0, 2.0, -1.0],
         [0.0, -1.0, 2.0]
     ];
-    $var: $vec<cmplx-f64, 3> eigenvals <- $eigval(A);           # 2 - sqrt(2), 2, 2 + sqrt(2)
+    $var: $vec[cmplx-f64, 3] eigenvals <- $eigval(A);           # 2 - sqrt(2), 2, 2 + sqrt(2)
     $var: f64 tr_A <- $trace(A);                                # 6.0
     $var: f64 det_A <- $det(A);                                 # 4.0
     println("trace = {}, det = {}", tr_A, det_A);
@@ -1112,10 +1115,10 @@ $fn:"main"() -> i32 {
     println("Cayley-Hamilton holds: {}", ch_ok);
 
     # 4. Tensor operations & Einstein summation
-    $var: $tensor<f32, [2, 3, 4]> T1 <- $tensor<f32, [2, 3, 4]>::ones();
-    $var: $tensor<f32, [2, 4, 5]> T2 <- $tensor<f32, [2, 4, 5]>::ones();
-    $var: $tensor<f32, [2, 3, 5]> T_batched <- T1 @ T2;         # every entry is 4.0
-    $var: $tensor<f32, [2, 3, 5]> contracted <- $einsum("bij,bjk->bik", T1, T2);
+    $var: $tensor[f32, [2, 3, 4]] T1 <- $tensor[f32, [2, 3, 4]]::ones();
+    $var: $tensor[f32, [2, 4, 5]] T2 <- $tensor[f32, [2, 4, 5]]::ones();
+    $var: $tensor[f32, [2, 3, 5]] T_batched <- T1 @ T2;         # every entry is 4.0
+    $var: $tensor[f32, [2, 3, 5]] contracted <- $einsum("bij,bjk->bik", T1, T2);
 
     println("Computation successfully concluded with zero errors.");
     $ret 0;
@@ -1139,10 +1142,10 @@ Hand-checked values: for `A` above the characteristic polynomial is `lambda^3 - 
 
 | Concept | Vetra | C | C++ | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1D vector | `$vec<T, N>` / `$vec<T>` | `T[N]` / `T*`, BLAS vectors | `std::valarray`, `Eigen::Vector`, `std::span` | `numpy.ndarray` (1D) | `nalgebra::SVector`/`DVector`, `ndarray::Array1` | `double[]`, EJML `DMatrixRMaj` (column), Commons Math `ArrayRealVector` |
-| 2D matrix | `$mat<T, R, C>` / `$mat<T>` | `T[R][C]`, CBLAS / LAPACKE | `Eigen::Matrix`, `std::mdspan`, Armadillo | `numpy.ndarray` (2D), `scipy.sparse` | `nalgebra::Matrix`, `ndarray::Array2` | EJML `SimpleMatrix`, Commons Math `RealMatrix` |
-| N-D tensor | `$tensor<T, [Dims...]>` | manual strides | `xtensor`, `Eigen::Tensor`, `std::mdspan` | `torch.Tensor`, `numpy`, `jax.Array` | `ndarray::ArrayD`, `burn`, `candle` | ND4J, DJL `NDArray` |
-| Polynomial | `$poly<T, Deg>` / `$poly<T>` | manual array | `boost::math::tools::polynomial` | `numpy.polynomial`, `sympy.Poly` | `polynomial` / `poly` crates | Apache Commons Math `PolynomialFunction` |
+| 1D vector | `$vec[T, N]` / `$vec[T]` | `T[N]` / `T*`, BLAS vectors | `std::valarray`, `Eigen::Vector`, `std::span` | `numpy.ndarray` (1D) | `nalgebra::SVector`/`DVector`, `ndarray::Array1` | `double[]`, EJML `DMatrixRMaj` (column), Commons Math `ArrayRealVector` |
+| 2D matrix | `$mat[T, R, C]` / `$mat[T]` | `T[R][C]`, CBLAS / LAPACKE | `Eigen::Matrix`, `std::mdspan`, Armadillo | `numpy.ndarray` (2D), `scipy.sparse` | `nalgebra::Matrix`, `ndarray::Array2` | EJML `SimpleMatrix`, Commons Math `RealMatrix` |
+| N-D tensor | `$tensor[T, [Dims...]]` | manual strides | `xtensor`, `Eigen::Tensor`, `std::mdspan` | `torch.Tensor`, `numpy`, `jax.Array` | `ndarray::ArrayD`, `burn`, `candle` | ND4J, DJL `NDArray` |
+| Polynomial | `$poly[T, Deg]` / `$poly[T]` | manual array | `boost::math::tools::polynomial` | `numpy.polynomial`, `sympy.Poly` | `polynomial` / `poly` crates | Apache Commons Math `PolynomialFunction` |
 | Matrix multiply | `@` / `$matmul` | `cblas_?gemm` | `A * B` (Eigen), `std::linalg::matrix_product` (C++26) | `@`, `np.matmul` | `.dot()`, `a * b` (nalgebra) | `.mult()`, `multiply` |
 | Elementwise product | `@*` / `$elemul` | loop | `.cwiseProduct`, `array * array` | `*` | `component_mul`, `*` (ndarray) | `elementMult` |
 | Dot / inner product | `*@` / `$dotprod` | `cblas_?dot` | `.dot()` | `np.dot`, `np.vdot` | `.dot()` | `dotProduct` |
@@ -1158,7 +1161,7 @@ Hand-checked values: for `A` above the characteristic polynomial is `lambda^3 - 
 | Operation | Time complexity | Space / Allocation | Ownership & Thread-Safety | Execution class |
 | :--- | :--- | :--- | :--- | :--- |
 | `$vec` `+`, `-`, `@*`, `*@`, `+++` | `O(N)` SIMD | New `$vec` or scalar (`*@` = `O(1)` extra) | Immutable `&` inputs; `Send`+`Sync` for read views | inline (small) / ASYNC (large, device) |
-| `$mat` `A @ B` (`M x K @ K x N`) | `O(MKN)` tiled, `2MKN` flops | New `$mat<T, M, N>` in `$vmem` | Read-only borrows of `A`, `B`; accelerator stream-safe | ASYNC |
+| `$mat` `A @ B` (`M x K @ K x N`) | `O(MKN)` tiled, `2MKN` flops | New `$mat[T, M, N]` in `$vmem` | Read-only borrows of `A`, `B`; accelerator stream-safe | ASYNC |
 | `decomp_lu` / `qr` / `svd` / `$inv` / `$eigval` | `O(N^3)` | Output factor matrices / vectors | Allocates factor buffers; pure functional | ASYNC |
 | `$solve` (after factorisation) | `O(N^2)` per right-hand side | solution only | pure | inline / ASYNC |
 | `$diagconv(v)` | `O(1)` | **0 bytes** (virtual strided view) | Borrows `v`; lifetime tied to `v` | inline |
@@ -1174,15 +1177,15 @@ No operation in this document is a SYNC-GATE; the only gates on this path belong
 
 ## 10.3 Edge Cases & Diagnostic Guarantees
 
-1. **0-D Scalar Tensor**: `$tensor<T, []>` has rank 0 and 1 element; broadcasting aligns trailing dimensions with `1`; a rank-0 operand broadcasts against every shape.
-2. **Empty containers**: `$vec<T>` of length 0 is valid (`.sum()` = 0, `.prod()` = 1, `.min()`/`.max()`/`.argmax()` -> `ERR_ARG_OUT_OF_DOMAIN`, `.norm()` = 0, `.normalized()` -> `E9110`); `$mat<T>` with a zero extent is valid and `A @ B` with `K = 0` yields the `M x N` zero matrix; `$tensor` with any zero extent has `numel = 0` and never touches storage.
+1. **0-D Scalar Tensor**: `$tensor[T, []]` has rank 0 and 1 element; broadcasting aligns trailing dimensions with `1`; a rank-0 operand broadcasts against every shape.
+2. **Empty containers**: `$vec[T]` of length 0 is valid (`.sum()` = 0, `.prod()` = 1, `.min()`/`.max()`/`.argmax()` -> `ERR_ARG_OUT_OF_DOMAIN`, `.norm()` = 0, `.normalized()` -> `E9110`); `$mat[T]` with a zero extent is valid and `A @ B` with `K = 0` yields the `M x N` zero matrix; `$tensor` with any zero extent has `numel = 0` and never touches storage.
 3. **Singular & near-singular matrices**: `$inv(A)` raises `E9104` on an exact zero pivot and `E9111` when `rcond < eps`; use `$pinv(A)` for rank-deficient least-squares solutions (it never fails on rank).
 4. **Cross product dimension**: `%*` / `$cross` is defined strictly for R^3 and R^7 (`E9109` otherwise).
 5. **Complex inner product**: for `cmplx-*` vectors `u *@ v` conjugates the first operand (`sum conj(u_i) v_i`) to preserve positive-definiteness of `||u||_2^2 = u *@ u`.
 6. **NaN / Inf**: elementwise operations follow IEEE-754 and propagate `nan`/`inf`; factorisations check for non-finite input first and fail with `E9112`-class `ERR_MAT_NOT_CONVERGED` rather than looping; `.argmax()` treats `nan` as the maximum (first index).
 7. **Leading zero coefficients in `$poly`**: trailing high-degree zeros are trimmed during degree normalisation (`deg(0)` = `-inf`, empty coefficient vector); division by it is `E9108`.
 8. **Aliasing**: `A <- A @ B` is legal (the engine writes into a temporary and swaps); BLAS-style in-place `C += A @ B` is `C.gemm_acc(A, B)`; a view overlapping the destination of a write is a borrow error, not undefined behaviour.
-9. **Integer containers**: `$vec<i32>`/`$mat<i64>` arithmetic wraps per the scalar rule in `$release` and traps in `$debug`; `$inv`/`$eigval` on integer matrices are `E9116` (convert with `.cast[f64]()` first); `$det` over integers is exact via the Bareiss fraction-free algorithm.
+9. **Integer containers**: `$vec[i32]`/`$mat[i64]` arithmetic wraps per the scalar rule in `$release` and traps in `$debug`; `$inv`/`$eigval` on integer matrices are `E9116` (convert with `.cast[f64]()` first); `$det` over integers is exact via the Bareiss fraction-free algorithm.
 10. **Determinism**: reductions use a fixed pairwise tree (Section 2.3); `$einsum` plans are deterministic given shapes; accelerator kernels that are not bit-reproducible (atomics-based reductions) are excluded under the `realtime` build profile (deterministic execution).
 
 ## 10.4 Platform, Performance & Testing Guidance
@@ -1194,30 +1197,30 @@ No operation in this document is a SYNC-GATE; the only gates on this path belong
 ```vetra
 $test: "algebraic_identities_property_check" {
     for (trial in 0..200) {
-        $var: $mat<f64, 4, 4> A <- $mat<f64, 4, 4>::randn(seed: trial);
-        $var: $mat<f64, 4, 4> B <- $mat<f64, 4, 4>::randn(seed: trial + 1000);
-        $var: $mat<f64, 4, 4> lhs <- (A @ B).T;
-        $var: $mat<f64, 4, 4> rhs <- B.T @ A.T;
+        $var: $mat[f64, 4, 4] A <- $mat[f64, 4, 4]::randn(seed: trial);
+        $var: $mat[f64, 4, 4] B <- $mat[f64, 4, 4]::randn(seed: trial + 1000);
+        $var: $mat[f64, 4, 4] lhs <- (A @ B).T;
+        $var: $mat[f64, 4, 4] rhs <- B.T @ A.T;
         assert_true((lhs - rhs).norm(fro) < 1e-12 * (1.0 + lhs.norm(fro)));
-        $var: Result[$mat<f64, 4, 4>, AlgebraFailure] inv <- $inv(A);
+        $var: Result[$mat[f64, 4, 4], AlgebraFailure] inv <- $inv(A);
         if (inv.is_ok()) {
-            $var: f64 resid <- (A @ inv.unwrap() - $mat<f64, 4, 4>::eye()).norm(fro);
+            $var: f64 resid <- (A @ inv.unwrap() - $mat[f64, 4, 4]::eye()).norm(fro);
             assert_true(resid < 1e-9 * A.cond(2));            # error bound kappa * eps
         }
     }
 }
 
 $test: "error_paths" {
-    $var: $mat<f64> M <- $mat<f64>::zeros_shape(3, 4);
+    $var: $mat[f64] M <- $mat[f64]::zeros_shape(3, 4);
     assert_eq($det(M).unwrap_err(), AlgebraFailure::Core(ERR_MAT_NON_SQUARE));
-    assert_eq($inv($mat<f64, 2, 2>::zeros()).unwrap_err(), AlgebraFailure::Core(ERR_MAT_SINGULAR));
-    assert_eq($vec<f64>::range(0.0, 1.0, 0.0).unwrap_err(), AlgebraFailure::Ext(ContainerAlgebraError::ERR_ARG_OUT_OF_DOMAIN));
+    assert_eq($inv($mat[f64, 2, 2]::zeros()).unwrap_err(), AlgebraFailure::Core(ERR_MAT_SINGULAR));
+    assert_eq($vec[f64]::range(0.0, 1.0, 0.0).unwrap_err(), AlgebraFailure::Ext(ContainerAlgebraError::ERR_ARG_OUT_OF_DOMAIN));
 }
 
 $bench: "gemm_f32_1024"(iterations: 20, warmup: 3) {
-    $var: $mat<f32> A <- $mat<f32>::randn_shape(1024, 1024, seed: 1);
-    $var: $mat<f32> B <- $mat<f32>::randn_shape(1024, 1024, seed: 2);
-    for (i in 0..iterations) { $var: $mat<f32> C <- A @ B; }
+    $var: $mat[f32] A <- $mat[f32]::randn_shape(1024, 1024, seed: 1);
+    $var: $mat[f32] B <- $mat[f32]::randn_shape(1024, 1024, seed: 2);
+    for (i in 0..iterations) { $var: $mat[f32] C <- A @ B; }
     # report 2 * 1024^3 = 2.147e9 FLOP per iteration; compare against the machine peak above
 }
 ```

@@ -11,15 +11,20 @@
 
 ---
 
-# 1. CLASS INSTANCES & ENCAPSULATION ($cls, $ins, $attr, $method)
+# 1. CLASS INSTANCES & ENCAPSULATION ($cls, $cslf, $attr, $mtd / $method)
 
 Vetra provides high-performance, zero-overhead object-oriented programming compiled directly to static dispatch tables and inline methods.
 
-## 1.1 Instance Reference ($ins)
+## 1.1 Instance Reference (`$cslf`, normative, R3-1)
 
-> **PENDING CONVENTION (R2-A3-24)**: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) spells the instance reference `$cslf`, the method `$mtd`, the constructor `$init(*args, **kwargs)` and the class header `$cls:$name <- "X"{`; this document (and the keyword reference) spells them `$ins`, `$method`, `$build`/`$init`, `$cls: ($name <- "X")`. Both families are kept; the owner must pick one canonical spelling and declare the other an alias.
-- `$ins`: Serves as the explicit instance reference (equivalent to `self` or `this`) inside class methods and constructors.
-- All member access to encapsulated attributes and sibling methods is resolved through `$ins`.
+> **PENDING CONVENTION (R2-A3-24)**: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) spells the method `$mtd`, the constructor `$init(*args, **kwargs)` and the class header `$cls:$name <- "X"{`; this document (and the keyword reference) spells them `$method`, `$build`/`$init`, `$cls: ($name <- "X")`. Both families are kept; the owner must pick one canonical spelling and declare the other an alias. The instance reference is **not** part of that open question any more: it is `$cslf` (R3-1, below).
+
+**Receiver rule (owner decision R3-1, normative).** Methods take **no explicit receiver parameter**. A `$mtd` / `$method` signature lists only the method's own parameters; `&self`, `&mut self`, `$self_ref`, `$self`, `$ins`, `$ref self`, `mut $ref self` and bare `self` do not appear in any signature, trait method declaration or operator declaration. Inside the body of an instance method (including `$init`, `$build`, `$attr`, `$drop`, `$operator`, `$prop` accessors and `$impl` methods) the object is reached through `$cslf` (class self): `$cslf.attr`, `$cslf.helper(...)`, `$ret $cslf;`. The full definition (what `$cslf` denotes, `$static` methods, `$fslf` for function modification) is in [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 4.5.
+
+- `$cslf`: the instance reference (the role `self` plays in Python and `this` plays in C++/Java) inside instance methods and constructors; it is an implicit name, never a parameter.
+- All member access to encapsulated attributes and sibling methods is resolved through `$cslf`.
+- `$ins` is the retired spelling of the same thing; see the `$ins` row of [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md) (PENDING `R3-RECV-02`: remove or keep as a lexer alias).
+- Whether a method only reads or also mutates the object is not written in the signature. It is stated in the method's contract text, and the borrow checker classifies the method by how its body uses `$cslf` (read-only access versus mutating access through `$cslf`); callers need exclusive access to the object for a mutating method and shared access for a read-only one.
 
 ## 1.2 Attribute Declarations ($attr)
 - `$attr`: Declares encapsulated state fields within a class, supporting explicit type declarations, default initializers, and visibility scopes.
@@ -35,16 +40,16 @@ $cls: ($name <- "TelemetrySensor"){
     $attr: calibration_factor: float64 = 1.0;
     $attr: reading_cache: Arr[float64:128];
 
-    # Instance method using $ins
+    # Instance method using $cslf
     $method: "read"(float64 raw_voltage) -> float64 {
-        float64 calibrated = raw_voltage * $ins.calibration_factor;
-        $ins.reading_cache[0] = calibrated;
+        float64 calibrated = raw_voltage * $cslf.calibration_factor;
+        $cslf.reading_cache[0] = calibrated;
         $ret calibrated;
     }
 
     # Method mutating instance state
     $method: "set_calibration"(float64 new_factor) {
-        $ins.calibration_factor = new_factor;
+        $cslf.calibration_factor = new_factor;
     }
 }
 ```
@@ -57,9 +62,9 @@ To prevent class methods and attributes from ever accidentally forming `__member
 - **Combined Protection (`$_member_$`)**: Combining both yields **`$_member_$`**—never `__member__`—while Phase-0 engine-only `__xxx__` dunders remain 100% forbidden inside all classes and functions (`E0801` / `E0802`).
 ## 1.5 Member Kinds and Visibility (Reference Table)
 
-| Member | Declaration | Receives `$ins`? | Visibility default | Notes | Upstream analogue |
+| Member | Declaration | Receives `$cslf`? | Visibility default | Notes | Upstream analogue |
 | :--- | :--- | :-: | :--- | :--- | :--- |
-| Instance attribute | `$attr: name: T [= default];` | via `$ins.name` | module-private | default initialisers run in declaration order before the `$build` body | C++ data member, Java field, Python instance attribute, Rust struct field |
+| Instance attribute | `$attr: name: T [= default];` | via `$cslf.name` | module-private | default initialisers run in declaration order before the `$build` body | C++ data member, Java field, Python instance attribute, Rust struct field |
 | Static attribute | `$static $attr: name: T = init;` | no | module-private | one per class, lazily initialised exactly once, thread-safe (see Section 5.1) | C++ `static`, Java `static`, Python class attribute, Rust `static` |
 | Instance method | `$method: "name"(args) -> R { ... }` | yes | module-private | statically dispatched unless overridden (Section 1.6) | C++ non-virtual/virtual member, Java instance method |
 | Static method | `$static $method: ...` | no | module-private | callable as `Class.name(...)` | C++ `static`, Java `static`, Python `@staticmethod` |
@@ -67,11 +72,11 @@ To prevent class methods and attributes from ever accidentally forming `__member
 | Destructor | `$drop` | yes | n/a | exactly once, reverse construction order (Section 12.2) | C++ dtor, Java `AutoCloseable`/`Cleaner`, Python `__del__`, Rust `Drop` |
 | Operator | `$operator: "@"(...)` | yes | as class | closed operator table (Section 10.2) | C++ `operator+`, Python `__add__`, Rust `impl Add` |
 | Call operator | `$operator: "$call"(...)` | yes | as class | makes instances callable | C++ `operator()`, Python `__call__`, Rust `Fn*` |
-| Property (computed attribute) | `$prop: "name" { get; set; }` | yes | as class | accessor pair, no storage; `get` is `&self`, `set` takes `mut &self`; may be `ASYNC` only if declared `$async` | C#/Kotlin/Python `@property`, Java getter/setter |
+| Property (computed attribute) | `$prop: "name" { get; set; }` | yes | as class | accessor pair, no storage; `get` is a read-only accessor and `set` a mutating accessor (both reach the object through `$cslf`); may be `ASYNC` only if declared `$async` | C#/Kotlin/Python `@property`, Java getter/setter |
 | Nested class | `$cls` inside `$cls` | no implicit outer | as outer | explicit `outer: &Outer` attribute when needed (no hidden outer pointer) | Java static nested (inner classes with hidden `this$0` are not provided), C++ nested class |
 | Associated constant | `$const NAME: T = v;` inside `$cls`/`$trait` | no | as class | evaluated at compile time | C++ `static constexpr`, Rust associated `const` |
 
-> **PENDING CONVENTION (R2-A3-27)**: `$prop` (accessor pair) and the nested-`$cls` rule are proposed; `$const` inside classes and `$operator "$call"` follow the dominant spelling in sibling docs. `$method`/`$mtd`, `$init`/`$build` and `$ins`/`$cslf` are alias families in `struct,classes-and-functions.md` and the keyword reference; this document uses the long forms `$method`, `$ins`.
+> **PENDING CONVENTION (R2-A3-27)**: `$prop` (accessor pair) and the nested-`$cls` rule are proposed; `$const` inside classes and `$operator "$call"` follow the dominant spelling in sibling docs. `$method`/`$mtd`, `$init`/`$build` and `$cslf`/`$cslf` are alias families in `struct,classes-and-functions.md` and the keyword reference; this document uses the long forms `$method`, `$cslf`.
 
 **Visibility modifiers** (single table; full rules in [`modules-and-package-manager.md`](modules-and-package-manager.md) Section 6.2 and the dunder doc):
 
@@ -93,7 +98,7 @@ There is no `friend`; a class that must expose internals to a sibling uses `$pub
 - **Layout**: fields are laid out in declaration order **unless** the compiler reorders them to minimise padding (default `@repr(auto)`; stable only within one build); `@repr(C)` fixes declaration order and C alignment for FFI; `@repr(packed)` removes padding (unaligned access rules apply); `@align(N)` raises alignment (cache-line `64`, `$vmem` page `4096`).
 - **Header**: a non-polymorphic `$cls` has **no** header: `size = layout(fields)`. A polymorphic `$cls` (declares or inherits a virtual `$method`, or implements a trait used through `dyn`) stores one `vptr` (8 bytes) at offset 0; derived classes append fields after the parent's fields.
 - **Single inheritance only**: a class has at most one `$parent`; code reuse across unrelated classes uses traits with default methods (Java/Rust model). C++ multiple and virtual inheritance, the diamond problem, `this`-pointer adjustment thunks and Python's C3 MRO are therefore **not provided**; a class may implement any number of traits.
-- **Empty classes** have size `0` as members/bases (empty-base optimisation is the rule, not an optimisation), size `1` only as standalone objects with identity (`$ins` address) required.
+- **Empty classes** have size `0` as members/bases (empty-base optimisation is the rule, not an optimisation), size `1` only as standalone objects with identity (`$cslf` address) required.
 - **Dispatch kinds**:
 
 | Call form | Resolution | Cost (typical) | Condition |
@@ -129,15 +134,15 @@ $cls: ($name <- "ConnectionPool") {
 
     $build: (uint16 size) -> Result[ConnectionPool, PoolError] {
         $if (size == 0u || size > 4096u) { $ret Err(PoolError::ERR_POOL_BAD_SIZE); }
-        $ins.size = size;
+        $cslf.size = size;
         for ($var: uint16 i in 0..size) {
-            $ins.workers.push(spawn_worker().map_err(|_| PoolError::ERR_POOL_SPAWN)?);   # on Err: workers already pushed are dropped in reverse
+            $cslf.workers.push(spawn_worker().map_err($lambda(_): PoolError::ERR_POOL_SPAWN)?);   # on Err: workers already pushed are dropped in reverse
         }
-        $ret Ok($ins);
+        $ret Ok($cslf);
     }
 
     $drop {
-        for ($var: usize i in 0..$ins.workers.len()) { $ins.workers[$ins.workers.len() - 1 - i].stop(); }   # reverse start order
+        for ($var: usize i in 0..$cslf.workers.len()) { $cslf.workers[$cslf.workers.len() - 1 - i].stop(); }   # reverse start order
     }
 }
 ```
@@ -186,10 +191,10 @@ $cls: ($name <- "NetworkChannel"){
 
     # Generalized meta-builder constructor
     $build: (str host_ip, uint16 port_num, bool tls_enabled) {
-        $ins.host = host_ip;
-        $ins.port = port_num;
-        $ins.is_secure = tls_enabled;
-        log("NetworkChannel built for: ", $ins.host, ":", $ins.port);
+        $cslf.host = host_ip;
+        $cslf.port = port_num;
+        $cslf.is_secure = tls_enabled;
+        log("NetworkChannel built for: ", $cslf.host, ":", $cslf.port);
     }
 }
 
@@ -319,7 +324,7 @@ $test: "flags_reject_unknown_bits" {
 
 ## 5.1 Static Methods & Attributes ($static)
 The `$static` keyword modifies attributes and methods based on context:
-1. **Inside a Class**: A `$static` method does not receive an `$ins` reference and can be invoked directly through the class namespace without allocating an instance.
+1. **Inside a Class**: A `$static` method has no `$cslf` (using it there is `ERR_OOP_015`) and can be invoked directly through the class namespace without allocating an instance.
 2. **Static Attributes**: Shared globally across all class instances in immutable `$vmem.$tier0_cache` or mutable `$vmem.$tier2_dram`.
 3. **Before a Global / Local Variable**: Declares the variable to be completely **immutable** after initialization.
 
@@ -417,12 +422,12 @@ $cls: ($name <- "ManagedDevice"){
     $attr: active_state: &$void;
 
     $build: () {
-        $ins.active_state = &$state_standby;
+        $cslf.active_state = &$state_standby;
     }
 
     $method: "activate"() {
         # Atomic transition to individual state struct
-        $ins.active_state = &$state_active;
+        $cslf.active_state = &$state_active;
     }
 }
 ```
@@ -439,14 +444,14 @@ $cls: ($name <- "StreamProcessor") {
     $attr: out_ch: $chan[uint64];
 
     $build: (string name, uint16 hyperthreads) {
-        $ins.pool_id = name;
+        $cslf.pool_id = name;
         $worker_pool: name { $hyperthreads: hyperthreads; $threads: hyperthreads / 2; };
     }
 
     # Async micro-routine method bound to instance worker pool
     $async $micro_routine $method: "ingest_packet"($own $buf[PIPO:1500] frame) -> uint64 {
         $var: uint64 digest <- ~> $nano_routine:"fast_hash"(frame);
-        $ins.out_ch <- digest;
+        $cslf.out_ch <- digest;
         $ret digest;
     }
 }
@@ -529,10 +534,10 @@ Custom mathematical objects, physical state representations, and domain-specific
 
 | Overloaded Operator | Syntax Form | Method Signature in `$cls` / `$struct` | Semantic Role |
 | :--- | :--- | :--- | :--- |
-| **Matrix Multiplication** | `a @ b` or `$matmul(a, b)` | `$operator: "@"($ref self, &Rhs other) -> Output` | 2D matrix multiplication or batched trailing GEMM. |
-| **Elementwise Multiplication** | `a @* b` or `$elemul(a, b)` | `$operator: "@*"($ref self, &Rhs other) -> Output` | Elementwise Hadamard product with broadcasting. |
-| **Tensor Product** | `a @@ b` or `$tprod(a, b)` | `$operator: "@@"($ref self, &Rhs other) -> Output` | Kronecker outer product expanding rank. |
-| **Dot Product / Contraction** | `a *@ b` or `$dotprod(a, b)` | `$operator: "*@"($ref self, &Rhs other) -> Output` | Inner product, Frobenius contraction, or vector dot. |
+| **Matrix Multiplication** | `a @ b` or `$matmul(a, b)` | `$operator: "@"(&Rhs other) -> Output` | 2D matrix multiplication or batched trailing GEMM. |
+| **Elementwise Multiplication** | `a @* b` or `$elemul(a, b)` | `$operator: "@*"(&Rhs other) -> Output` | Elementwise Hadamard product with broadcasting. |
+| **Tensor Product** | `a @@ b` or `$tprod(a, b)` | `$operator: "@@"(&Rhs other) -> Output` | Kronecker outer product expanding rank. |
+| **Dot Product / Contraction** | `a *@ b` or `$dotprod(a, b)` | `$operator: "*@"(&Rhs other) -> Output` | Inner product, Frobenius contraction, or vector dot. |
 
 ```vetra
 $cls: ($name <- "CustomMatrix") {
@@ -541,23 +546,23 @@ $cls: ($name <- "CustomMatrix") {
     $attr: buffer: Arr[float32:1024];
 
     # Overloading matrix multiplication @
-    $operator: "@"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        $ret TensorEngine::dispatch_matmul(self, other);
+    $operator: "@"(const &CustomMatrix other) -> CustomMatrix {
+        $ret TensorEngine::dispatch_matmul($cslf, other);
     }
 
     # Overloading elementwise Hadamard product @*
-    $operator: "@*"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        $ret TensorEngine::dispatch_elemul(self, other);
+    $operator: "@*"(const &CustomMatrix other) -> CustomMatrix {
+        $ret TensorEngine::dispatch_elemul($cslf, other);
     }
 
     # Overloading tensor / Kronecker product @@
-    $operator: "@@"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        $ret TensorEngine::dispatch_tprod(self, other);
+    $operator: "@@"(const &CustomMatrix other) -> CustomMatrix {
+        $ret TensorEngine::dispatch_tprod($cslf, other);
     }
 
     # Overloading inner Frobenius product *@
-    $operator: "*@"($ref self, const &CustomMatrix other) -> float32 {
-        $ret TensorEngine::dispatch_dotprod(self, other);
+    $operator: "*@"(const &CustomMatrix other) -> float32 {
+        $ret TensorEngine::dispatch_dotprod($cslf, other);
     }
 }
 ```
@@ -570,12 +575,12 @@ Every overload is an ordinary pure method (no hidden state, no I/O); execution c
 
 | Group | Operators | Method form | Notes |
 | :--- | :--- | :--- | :--- |
-| Arithmetic | `+ - * / % **` | `$operator: "+"($ref self, const &Rhs r) -> Out` | `**` is exponentiation; `//` floor division and `/*`, `*/` (GCF/LCM) are separate operators overloadable under the same rule |
-| Unary | `-x`, `~x`, `!x` (logical not on non-`bool` is **not** overloadable) | `$operator: "neg"($ref self) -> Out` / `"~"` | |
+| Arithmetic | `+ - * / % **` | `$operator: "+"(const &Rhs r) -> Out` | `**` is exponentiation; `//` floor division and `/*`, `*/` (GCF/LCM) are separate operators overloadable under the same rule |
+| Unary | `-x`, `~x`, `!x` (logical not on non-`bool` is **not** overloadable) | `$operator: "neg"() -> Out` / `"~"` | |
 | Bitwise / shift | `& | ^ << >>` | as arithmetic | |
-| Compound assignment | `+= -= *= /= %= &= |= ^= <<= >>=` | optional `$operator: "+="(mut $ref self, const &Rhs r)`; if absent, `a += b` lowers to `a <- a + b` | enables in-place algorithms (no temporary) |
+| Compound assignment | `+= -= *= /= %= &= |= ^= <<= >>=` | optional `$operator: "+="(const &Rhs r)`; if absent, `a += b` lowers to `a <- a + b` | enables in-place algorithms (no temporary) |
 | Comparison | `== != < <= > >=` | `"=="` and `"<"` (or a single `cmp -> Ordering`); `!=`, `>`, `<=`, `>=` are derived | `==` must be an equivalence relation, `cmp` a total order; floating-point members break totality (use `total_cmp`) |
-| Index | `a[i]`, `a[i] <- v` | `$operator: "[]"($ref self, Idx i) -> &Out` and `"[]="` | bounds checking is the implementer's duty; out-of-bounds must `$panic` (never return garbage) |
+| Index | `a[i]`, `a[i] <- v` | `$operator: "[]"(Idx i) -> &Out` and `"[]="` | bounds checking is the implementer's duty; out-of-bounds must `$panic` (never return garbage) |
 | Call | `a(args)` | `$operator: "$call"(...)` | |
 | Tensor/algebra | `@ @* @@ *@ %*` | Section 10 table | `%*` cross product only for `$vec` of dimension 3/7 |
 | Conversion | `T::$from(x)`, `x.$into()`, `T::$try_from(x)` | `$impl: From[S] for T` / `TryFrom[S] for T` | no implicit user-defined conversions except lossless numeric widening |
@@ -594,12 +599,12 @@ Every overload is an ordinary pure method (no hidden state, no I/O); execution c
 $cls: ($name <- "Money") {
     $attr: cents: int64;
 
-    $operator: "+"($ref self, const &Money other) -> Money {
-        $ret Money.$build($ins.cents.checked_add(other.cents).expect("money overflow"));   # explicit overflow policy
+    $operator: "+"(const &Money other) -> Money {
+        $ret Money.$build($cslf.cents.checked_add(other.cents).expect("money overflow"));   # explicit overflow policy
     }
-    $operator: "=="($ref self, const &Money other) -> bool { $ret $ins.cents == other.cents; }
-    $operator: "<"($ref self, const &Money other) -> bool { $ret $ins.cents < other.cents; }
-    $operator: "+="(mut $ref self, const &Money other) -> $void { $ins.cents = $ins.cents.checked_add(other.cents).expect("money overflow"); }
+    $operator: "=="(const &Money other) -> bool { $ret $cslf.cents == other.cents; }
+    $operator: "<"(const &Money other) -> bool { $ret $cslf.cents < other.cents; }
+    $operator: "+="(const &Money other) -> $void { $cslf.cents = $cslf.cents.checked_add(other.cents).expect("money overflow"); }
 }
 ```
 
@@ -608,7 +613,7 @@ $cls: ($name <- "Money") {
 
 | Feature | Rule | Upstream |
 | :--- | :--- | :--- |
-| Required and provided methods | `$fn:"name"(&self) -> R;` (required) / with body (default method) | Java default methods, Rust provided methods, C++ concepts + CRTP defaults |
+| Required and provided methods | `$fn:"name"() -> R;` (required; no receiver parameter, the body reaches the object through `$cslf`) / with body (default method) | Java default methods, Rust provided methods, C++ concepts + CRTP defaults |
 | Supertraits | `$trait: B: A { ... }` (as `InnerProductSpace: LinearSpace`); `B` implies `A` | Java `extends`, Rust supertraits |
 | Associated types / constants | `$type: Item;` / `$const N: usize;` inside a trait | Rust associated items, C++ `typename T::value_type` |
 | Generic traits | `$trait: Convert[S, T]` | Rust generics, Java generic interfaces |
@@ -621,52 +626,102 @@ $cls: ($name <- "Money") {
 
 Mixins are expressed as traits with default methods; there is no Python-style multiple inheritance of state.
 
+## 10.4 Generic Arguments, Indexing and Slicing: the `[...]` Disambiguation (normative, R3-2)
+
+Owner decision R3-2: angle-bracket generics are **not** Vetra. Generic arguments are written in square brackets, the same bracket pair that Python-style indexing and slicing use. `<` and `>` are only the comparison operators and the `->` / `<-` arrows; they never open or close a generic argument list (so `a < b > c` has no generic reading, and nested closers such as `>>` cannot be mis-lexed: `$list[$list[i32]]` closes with `]]`).
+
+| Role of `[...]` | Where it is legal | Examples |
+| :--- | :--- | :--- |
+| Generic arguments | directly after a type, trait, alias or generic-function name | `$list[T]`, `$dict[K, V]`, `$vec[f64, 4]`, `$mat[f64, 3, 3]`, `$poly[f64]`, `$tensor[f32, [8, 12]]`, `Result[T, E]`, `Option[T]`, `Box[dyn X]`, `Zeroizing[T]`, `CtBigUint[16]`, `$arr[u8, 64]` / `Arr[u8:64]`, `$trait: Convert[S, T]`, `$fn:"max"[T: Ord](T a, T b) -> T` |
+| Generic parameter declaration | after the declared name in `$fn`, `$struct`, `$cls`, `$trait`, `$impl[...]` headers | `$struct: SpanView['a, T]`, `$fn: "pick"['a](&'a str l, &'a str r) -> &'a str`, `$impl[T: A]: B for T` |
+| Indexing | directly after a value expression | `xs[i]`, `M[r, c]`, `T[b, c, .., ..]`, `names[i][j]` |
+| Slicing | directly after a value expression, with `:` or a range operator | `xs[a:b]`, `xs[:n]`, `buf[0:64]`, `xs[a..b]`, `xs[a..=b]` |
+| List / array literal | at the start of an expression (nothing precedes it) | `[a, b, c]`, `[0u8; 64]` (see [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Section 6.7) |
+
+**Disambiguation rules (applied by the parser in this order).**
+
+1. **Position first.** In a *type position* (after the `:` of a declaration, a parameter type, after `->`, after `as`, in `$impl` / `$trait` / `$struct` / `$cls` headers, in `$type:` aliases, and inside another generic argument list) a `[` that follows a name is always a generic argument list. In an *expression position* a `[` that follows a value expression is an index or slice; a `[` that begins an expression is a list/array literal.
+2. **Name resolution second.** In an expression position, a name followed by `[` is a generic argument list when the name resolves to a type, trait, alias or generic function (`$fn` declared with a `[...]` parameter list); it is an index when the name resolves to a value (variable, field, parameter, call result). `$list[i32]::new()` and `max[i32](a, b)` therefore take generic arguments, while `xs[i]` indexes.
+3. **Statement start.** A statement that begins `Name[...]` is a declaration when the closing `]` is followed by an identifier (`Arr[int32:8] v <- [0; 8];`, `$mat[f64, 2, 2] M;`) and an expression statement otherwise (`xs[i] <- v;`, `xs[i].run();`).
+4. **Argument kinds.** Inside a generic argument list each argument is parsed as a type, a `$comptime` constant expression or a lifetime according to the corresponding declared parameter (`T`, `const N: usize`, `'a`); `$vec[T, N + 1]` evaluates `N + 1` at compile time. Inside an index list every argument is a value expression, a `:` / `..` slice bound, or the ellipsis `..`.
+5. **Inference, no turbofish.** Vetra has no `::<T>` call form. Generic arguments of a call are inferred from the arguments and the expected result type; explicit arguments use the same bracket form after the function name (`parse[u32](s)`), and the call parentheses follow the closing `]`.
+
+Edge cases (all normative):
+
+```vetra
+# Type position: generic arguments (rule 1)
+$var: $list[$list[i32]] grid <- $list[$list[i32]]::new();          # nested; closes with ]]
+$var: $vec[f64, 3] v <- $vec[f64, 3][1.0, 2.0, 3.0];               # type, then the element literal after a fully applied type
+$var: $mat[f64, 3, 3] R <- $mat[f64, 3, 3]::eye();                 # const generics, one bracket list
+$arr: $name <- "frame" <- $arr[u8, 64];                            # const generic array type (also Arr[u8:64])
+
+# Expression position: index / slice (rules 1-2)
+$var: i32 first <- $list[i32]::from(raw)[0];                       # Type[T] (generic) followed by [i] (index on the call result)
+$var: i32 cell  <- grid[2][3];                                     # value, then value: two indexes
+$var: $list[i32] row <- grid[2][1:4];                              # index, then slice
+$var: f64 e <- M[1, 2];                                            # multi-axis index
+
+# Inference without turbofish (rule 5)
+$fn:"larger"[T: Ord](T a, T b) -> T { $ret a > b ? a : b; }
+$var: i64 m <- larger(3i64, 9i64);                                 # T inferred
+$var: i64 n <- larger[i64](3, 9);                                  # T explicit
+
+# Statement start (rule 3)
+Arr[int32:8] samples <- [0; 8];                                    # declaration: identifier follows ]
+samples[0] <- 5;                                                   # expression statement
+```
+
+**Ambiguity diagnostic.** A bracket form that rules 1-4 cannot classify (for example a name that is simultaneously a type and a value in the same scope, or a `[` after a name whose kind is unknown because the import is unresolved) is a compile error. The diagnostic is `PENDING-CODE (R3-GEN-01)`: no registry number has been assigned; the proposal is a new member in the syntax/declaration/parse band `E0600`–`E0800` of the registry (see [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) Section 8) and the entry is recorded in `.dmp/.oth/round3/pending-codes.md`. A `$cslf` / value shadowing a type name is therefore best avoided; rename the value.
+
+Indexing and slicing semantics (bounds checks, `[a:b]` versus `[a..b]` ranges, ellipsis for tensors) are defined in [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 13.5 and Section 13.2 and in the container documents; this section only fixes which of the roles a `[` plays.
+
+
 
 ---
 
 # 11. ALGEBRAIC TRAITS & METAPROGRAMMING FOR `$vec`, `$mat`, `$tensor`, `$poly`
 
-> **PENDING CONVENTION (R2-A3-25)**: the examples below use angle-bracket generics (`LinearSpace<T>`, `$vec<f64, 3>`) as found in this file and the containers doc, while every other trait/generic declaration in the std docs uses `[T]`; per the round-2 rule the existing form is kept and the owner must decide whether `<...>` is an accepted alias of `[...]` for containers/traits.
+> **Resolved (R3-2)**: generic arguments use square brackets everywhere (`LinearSpace[T]`, `$vec[f64, 3]`); angle-bracket generics are not Vetra. Disambiguation against indexing/slicing: Section 10.4. Operator declarations take no receiver parameter (R3-1); `$cslf` is the left operand inside the body.
 
 Vetra's type system provides algebraic traits and compile-time reflection for first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
 ```vetra
 # Defining the LinearSpace Trait
-$trait: LinearSpace<T> {
+$trait: LinearSpace[T] {
     $fn: "zero"() -> Self;
-    $operator: "+"($ref self, &Self other) -> Self;
-    $operator: "-"($ref self, &Self other) -> Self;
-    $operator: "*"($ref self, T scalar) -> Self;
+    $operator: "+"(&Self other) -> Self;
+    $operator: "-"(&Self other) -> Self;
+    $operator: "*"(T scalar) -> Self;
 }
 
 # Defining InnerProductSpace Trait
-$trait: InnerProductSpace<T>: LinearSpace<T> {
-    $operator: "*@"($ref self, &Self other) -> T; # Inner / Dot product
-    $fn: "norm"($ref self) -> T {
-        $ret (*@ self).sqrt();
+$trait: InnerProductSpace[T]: LinearSpace[T] {
+    $operator: "*@"(&Self other) -> T; # Inner / Dot product
+    $fn: "norm"() -> T {
+        $ret (*@ $cslf).sqrt();
     }
 }
 
 # Defining CrossProductSpace Trait for 3D/7D Vectors
 $trait: CrossProductSpace {
-    $operator: "%*"($ref self, &Self other) -> Self; # Cross product
+    $operator: "%*"(&Self other) -> Self; # Cross product
 }
 
 # Custom Quaternion Struct Overloading Linear Algebra Primitives
 $struct: Quaternion {
     $field: w: f64,
-    $field: v: $vec<f64, 3>
+    $field: v: $vec[f64, 3]
 }
 
 $impl: Quaternion {
-    $fn: "new"(f64 w, $vec<f64, 3> v) -> Quaternion {
+    $fn: "new"(f64 w, $vec[f64, 3] v) -> Quaternion {
         $ret Quaternion { w: w, v: v }
     }
 
     # Quaternion multiplication using vector dot and cross products
-    $operator: "*"($ref self, &Quaternion q2) -> Quaternion {
-        $var: scalar_part <- self.w * q2.w - (self.v *@ q2.v)
-        $var: vector_part <- (q2.v * self.w) + (self.v * q2.w) + (self.v %* q2.v)
+    $operator: "*"(&Quaternion q2) -> Quaternion {
+        $var: scalar_part <- $cslf.w * q2.w - ($cslf.v *@ q2.v)
+        $var: vector_part <- (q2.v * $cslf.w) + ($cslf.v * q2.w) + ($cslf.v %* q2.v)
         $ret Quaternion::new(scalar_part, vector_part)
     }
 }
@@ -682,13 +737,13 @@ $impl: Quaternion {
 | Feature | Vetra | C | C++ | Python | Rust | Java |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Value aggregate | `$struct` | `struct` | `struct` | `@dataclass` | `struct` | `record` / class |
-| Polymorphic class | `$cls` (`$attr`, `$method`, `$ins`) | manual vtable | `class` (`virtual`) | `class` | `struct` + `impl` + `dyn Trait` | `class` |
+| Polymorphic class | `$cls` (`$attr`, `$method`, `$cslf`) | manual vtable | `class` (`virtual`) | `class` | `struct` + `impl` + `dyn Trait` | `class` |
 | Interface / contract | `$trait` + `$impl` | function-ptr struct | concepts / pure virtual | `Protocol` / `ABC` | `trait` + `impl` | `interface` |
-| Self reference | `$ins` (in `$cls`), `self` (in `$impl`) | explicit `T* self` | `this` | `self` | `self` / `&self` / `&mut self` | `this` |
+| Self reference | `$cslf` (in `$cls` and `$impl` bodies; never a parameter) | explicit `T* self` | `this` | `self` | `self` / `&self` / `&mut self` | `this` |
 | Constructor / Destructor | `$init` / `$build` & `$drop` | manual | `T()` / `~T()` | `__init__` / `__del__` | `new()` / `Drop::drop` | `T()` / `AutoCloseable` |
 | Privacy / Encapsulation | `$_` (non-inheritable), `_$` (internal) | `static` / opaque ptr | `public`/`protected`/`private` | `_x` / `__x` | `pub` / `pub(crate)` / private | `public`/`protected`/`private` |
 | RTTI & downcast | `$typeid`, `dyn_cast[T]` (`vtable[-1]`) | None | `typeid`, `dynamic_cast` | `type()`, `isinstance()` | `Any::type_id`, `downcast_ref` | `getClass()`, `instanceof` |
-| Generics / Templates | `[T, N]`, `$template`, `$spec` | `_Generic` / macros | `template<...>` | `Generic[T]` | `<T: Trait>` | `<T extends ...>` (erased) |
+| Generics / Templates | `[T, N]` square-bracket arguments (Section 10.4), `$template`, `$spec` | `_Generic` / macros | `template<...>` | `Generic[T]` | `<T: Trait>` | `<T extends ...>` (erased) |
 | Compile-time reflection | `$comptime` + `$fields_of[T]()` / `$methods_of[T]()` + `$@derive(...)` | `_Generic` | `std::meta` (C++26) / type traits | Runtime `inspect` | Proc macros | Annotation processors |
 | Inheritance control | `$abstract`, `$override`, `$final`, `$sealed ... $permits` | None | `virtual = 0`, `override`, `final` | `@abstractmethod`, `@override`, `@final` | Trait bounds / sealed pattern | `abstract`, `@Override`, `final`, `sealed` |
 
@@ -708,12 +763,12 @@ $impl: Quaternion {
 
 ```vetra
 $sealed $cls: Codec $permits [JsonCodec, CborCodec] {
-    $abstract $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8];
-    $final $method: "version"($ins) -> uint32 { $ret 1u; }
+    $abstract $method: "encode"(payload: &[uint8]) -> $own $list[uint8];
+    $final $method: "version"() -> uint32 { $ret 1u; }
 }
 
 $final $cls: JsonCodec inherits "Codec" {
-    $override $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8] {
+    $override $method: "encode"(payload: &[uint8]) -> $own $list[uint8] {
         $ret serialize_json(payload);
     }
 }
@@ -842,7 +897,7 @@ Type-checker diagnostics of the `E1000`–`E1999` band; the symbolic ordinal ids
 | `ERR_OOP_012` | trait is not object-safe but used as `dyn Trait` |
 | `ERR_OOP_013` | slicing: derived value assigned to a base-typed value |
 | `ERR_OOP_014` | `$abstract` method called from a `$build` |
-| `ERR_OOP_015` | `$static $method` refers to `$ins` |
+| `ERR_OOP_015` | `$static $method` refers to `$cslf` |
 | `ERR_OOP_016` | cyclic inheritance |
 | `ERR_OOP_017` | `$build` of a subclass omits a required parent `$build` call |
 | `ERR_OOP_018` | duplicate attribute/method name (within a class or between a class and an inherited non-overridden member) |
@@ -880,7 +935,7 @@ $test: "drop_order_is_reverse_of_construction_normal_and_unwind" {
     }                                                         # logs: child-drop-body, child-attrs-reverse, parent-drop
     assert_eq(log.entries(), ["P+", "A1+", "A2+", "C+", "C-", "A2-", "A1-", "P-"]);
     log.clear();
-    $var: r <- catch_unwind(|| { $var: Child c <- Child.$build(&log); $panic("boom"); });
+    $var: r <- catch_unwind($lambda: $var: Child c <- Child.$build(&log); $panic("boom"););
     assert_true(r.is_err());
     assert_eq(log.entries(), ["P+", "A1+", "A2+", "C+", "C-", "A2-", "A1-", "P-"]);    # unwind runs the same sequence
 }
@@ -922,7 +977,7 @@ Test matrix: run under `--sanitize=undefined,address`; verify no vptr is emitted
 
 ## 12.10 Platform and Concurrency Notes
 - `vptr` and `TypeInfo` are position-independent (relative relocations) for `-C relocation-model=pic`; on ARM64 with pointer authentication (`PAC`) vtable pointers are signed (`pacda`) and authenticated on load (`autda`), and on x86-64 with CET shadow stacks virtual calls are indirect-branch-tracking compatible (`endbr64` at every virtual-method entry).
-- A class value is `Send` if all its attributes are; `Sync` if `&T` access is safe from multiple routines (no non-atomic interior mutability). Hyper-async scheduling may migrate a routine between hyperthreads at any `$await`, so `$ins` references must not be cached in thread-local storage across `$await`.
+- A class value is `Send` if all its attributes are; `Sync` if `&T` access is safe from multiple routines (no non-atomic interior mutability). Hyper-async scheduling may migrate a routine between hyperthreads at any `$await`, so `$cslf` references must not be cached in thread-local storage across `$await`.
 - `$drop` runs on the routine that releases the last owner; types that must be dropped on a specific hyperthread (device handles) declare `@drop_on(owner_pool)` and are dropped via a message to that pool (ASYNC).
 - GPU/TPU: classes used in kernels must be `@repr(C)`, non-polymorphic, without `$drop`; virtual dispatch is not available on device targets.
 

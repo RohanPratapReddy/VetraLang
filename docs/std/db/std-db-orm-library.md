@@ -75,22 +75,22 @@ Surface triaged: peewee 3.x core (`Database`, `Model`, `Field` family, `ModelSel
 $enum: PeeweeJoinType { INNER, LEFT_OUTER, RIGHT_OUTER, FULL, CROSS }
 
 $cls: "PeeweeDatabase" {
-    $mtd:"connect"(&mut self, bool reuse_if_open <- false) -> Result[bool, DbOperationalError];
-    $mtd:"close"(&mut self) -> bool;
-    $mtd:"execute_sql"(&mut self, str sql, Option[&$list[Any]] params <- None) -> Result[Box[dyn DbApiCursor], DbError];
-    $mtd:"create_tables"(&mut self, &$list[str] model_names, bool safe <- true) -> Result[void, DbError];
-    $mtd:"drop_tables"(&mut self, &$list[str] model_names, bool safe <- true) -> Result[void, DbError];
-    $mtd:"atomic"(&mut self) -> Result[void, DbError];
-    $mtd:"transaction"(&mut self) -> Result[void, DbError];
-    $mtd:"savepoint"(&mut self) -> Result[void, DbError];
-    $mtd:"manual_commit"(&mut self) -> Result[void, DbError];
-    $mtd:"batch_commit"(&mut self, &$list[Any] iterable, u32 n) -> Result[void, DbError];
+    $mtd:"connect"(bool reuse_if_open <- false) -> Result[bool, DbOperationalError];
+    $mtd:"close"() -> bool;
+    $mtd:"execute_sql"(str sql, Option[&$list[Any]] params <- None) -> Result[Box[dyn DbApiCursor], DbError];
+    $mtd:"create_tables"(&$list[str] model_names, bool safe <- true) -> Result[void, DbError];
+    $mtd:"drop_tables"(&$list[str] model_names, bool safe <- true) -> Result[void, DbError];
+    $mtd:"atomic"() -> Result[void, DbError];
+    $mtd:"transaction"() -> Result[void, DbError];
+    $mtd:"savepoint"() -> Result[void, DbError];
+    $mtd:"manual_commit"() -> Result[void, DbError];
+    $mtd:"batch_commit"(&$list[Any] iterable, u32 n) -> Result[void, DbError];
 }
 
 $cls: "PeeweePostgresqlDatabase" { $field: PeeweeDatabase base; $static $method: "new"(str database, Option[str] user <- None, Option[str] password <- None, str host <- "localhost", u16 port <- 5432u16) -> PeeweePostgresqlDatabase; }
 $cls: "PeeweeMySQLDatabase"      { $field: PeeweeDatabase base; $static $method: "new"(str database, str user, str password, str host <- "localhost", u16 port <- 3306u16) -> PeeweeMySQLDatabase; }
 $cls: "PeeweeSqliteDatabase"     { $field: PeeweeDatabase base; $static $method: "new"(str database, Option[$dict[str, str]] pragmas <- None) -> PeeweeSqliteDatabase; }
-$cls: "PeeweeDatabaseProxy"      { $mtd:"initialize"(&mut self, PeeweeDatabase obj) -> void; }
+$cls: "PeeweeDatabaseProxy"      { $mtd:"initialize"(PeeweeDatabase obj) -> void; }
 
 $cls: "PeeweeField"              { $field: str column_name; $field: bool null; $field: bool index; $field: bool unique; }
 $cls: "PeeweeAutoField"          { $field: PeeweeField base; }
@@ -108,31 +108,31 @@ $cls: "PeeweeCase" { $static $method: "new"(Option[Any] predicate, &$list[(Any, 
 $cls: "PeeweeFn"   { $static $method: "call"(str sql_fn_name, &$list[Any] args) -> Any; }
 
 $cls: "PeeweeModelSelect" {
-    $mtd:"where"(&self, Any expressions) -> PeeweeModelSelect;
-    $mtd:"join"(&self, str dest, PeeweeJoinType join_type <- PeeweeJoinType::INNER, Option[Any] on <- None) -> PeeweeModelSelect;
-    $mtd:"switch"(&self, str model) -> PeeweeModelSelect;
-    $mtd:"order_by"(&self, &$list[Any] fields) -> PeeweeModelSelect;
-    $mtd:"group_by"(&self, &$list[Any] fields) -> PeeweeModelSelect;
-    $mtd:"having"(&self, Any expr) -> PeeweeModelSelect;
-    $mtd:"limit"(&self, u64 val) -> PeeweeModelSelect;
-    $mtd:"offset"(&self, u64 val) -> PeeweeModelSelect;
-    $mtd:"paginate"(&self, u32 page, u32 paginate_by <- 20u32) -> PeeweeModelSelect;
-    $mtd:"for_update"(&self, bool nowait <- false) -> PeeweeModelSelect;
-    $mtd:"dicts"(&self) -> Result[$list[$dict[str, Any]], DbError];
-    $mtd:"tuples"(&self) -> Result[$list[$list[Any]], DbError];
-    $mtd:"scalar"(&self, bool as_tuple <- false) -> Result[Option[Any], DbError];
-    $mtd:"get"(&mut self) -> Result[Any, NoResultFound];
-    $mtd:"count"(&mut self) -> Result[u64, DbError];
-    $mtd:"exists"(&mut self) -> Result[bool, DbError];
+    $mtd:"where"(Any expressions) -> PeeweeModelSelect;
+    $mtd:"join"(str dest, PeeweeJoinType join_type <- PeeweeJoinType::INNER, Option[Any] on <- None) -> PeeweeModelSelect;
+    $mtd:"switch"(str model) -> PeeweeModelSelect;
+    $mtd:"order_by"(&$list[Any] fields) -> PeeweeModelSelect;
+    $mtd:"group_by"(&$list[Any] fields) -> PeeweeModelSelect;
+    $mtd:"having"(Any expr) -> PeeweeModelSelect;
+    $mtd:"limit"(u64 val) -> PeeweeModelSelect;
+    $mtd:"offset"(u64 val) -> PeeweeModelSelect;
+    $mtd:"paginate"(u32 page, u32 paginate_by <- 20u32) -> PeeweeModelSelect;
+    $mtd:"for_update"(bool nowait <- false) -> PeeweeModelSelect;
+    $mtd:"dicts"() -> Result[$list[$dict[str, Any]], DbError];
+    $mtd:"tuples"() -> Result[$list[$list[Any]], DbError];
+    $mtd:"scalar"(bool as_tuple <- false) -> Result[Option[Any], DbError];
+    $mtd:"get"() -> Result[Any, NoResultFound];
+    $mtd:"count"() -> Result[u64, DbError];
+    $mtd:"exists"() -> Result[bool, DbError];
 }
 
-$cls: "PeeweeModelInsert" { $mtd:"on_conflict"(&self, str action <- "IGNORE", Option[&$list[str]] conflict_target <- None) -> PeeweeModelInsert; $mtd:"execute"(&mut self) -> Result[Any, DbError]; }
-$cls: "PeeweeModelUpdate" { $mtd:"where"(&self, Any expr) -> PeeweeModelUpdate; $mtd:"execute"(&mut self) -> Result[u64, DbError]; }
-$cls: "PeeweeModelDelete" { $mtd:"where"(&self, Any expr) -> PeeweeModelDelete; $mtd:"execute"(&mut self) -> Result[u64, DbError]; }
+$cls: "PeeweeModelInsert" { $mtd:"on_conflict"(str action <- "IGNORE", Option[&$list[str]] conflict_target <- None) -> PeeweeModelInsert; $mtd:"execute"() -> Result[Any, DbError]; }
+$cls: "PeeweeModelUpdate" { $mtd:"where"(Any expr) -> PeeweeModelUpdate; $mtd:"execute"() -> Result[u64, DbError]; }
+$cls: "PeeweeModelDelete" { $mtd:"where"(Any expr) -> PeeweeModelDelete; $mtd:"execute"() -> Result[u64, DbError]; }
 
 $cls: "PeeweeModel" {
-    $mtd:"save"(&mut self, bool force_insert <- false) -> Result[u64, DbError];
-    $mtd:"delete_instance"(&mut self, bool recursive <- false) -> Result[u64, DbError];
+    $mtd:"save"(bool force_insert <- false) -> Result[u64, DbError];
+    $mtd:"delete_instance"(bool recursive <- false) -> Result[u64, DbError];
     $static $method: "select"(&$list[Any] fields <- []) -> PeeweeModelSelect;
     $static $method: "create"(&$dict[str, Any] query) -> Result[PeeweeModel, DbError];
     $static $method: "get_or_create"(&$dict[str, Any] defaults, &$dict[str, Any] kwargs) -> Result[(PeeweeModel, bool), DbError];
@@ -141,7 +141,7 @@ $cls: "PeeweeModel" {
     $static $method: "bulk_update"(&$list[PeeweeModel] model_list, &$list[str] fields, Option[u32] batch_size <- None) -> Result[u64, DbError];
 }
 
-$cls: "PeeweeMigrator"           { $mtd:"add_column"(&self, str table, str col_name, PeeweeField field) -> Any; $mtd:"drop_column"(&self, str table, str col_name) -> Any; $mtd:"rename_column"(&self, str table, str old_name, str new_name) -> Any; $mtd:"add_index"(&self, str table, &$list[str] cols, bool unique <- false) -> Any; }
+$cls: "PeeweeMigrator"           { $mtd:"add_column"(str table, str col_name, PeeweeField field) -> Any; $mtd:"drop_column"(str table, str col_name) -> Any; $mtd:"rename_column"(str table, str old_name, str new_name) -> Any; $mtd:"add_index"(str table, &$list[str] cols, bool unique <- false) -> Any; }
 $cls: "PeeweeSqliteMigrator"     { $field: PeeweeMigrator base; }
 $cls: "PeeweePostgresqlMigrator" { $field: PeeweeMigrator base; }
 
@@ -157,68 +157,68 @@ Additional core surface (continuation of the same `$std::peewee` export; each a 
 ```vetra
 $enum: PeeweeConflictAction { Ignore, Replace, Update, Nothing }
 
-$cls: "PeeweeExpression"  { $static $method: "eq_col"(str qualified_column, Any v) -> PeeweeExpression; $mtd:"alias"(&self, str name) -> PeeweeExpression; $mtd:"asc"(&self) -> PeeweeExpression; $mtd:"desc"(&self) -> PeeweeExpression; $mtd:"nulls_first"(&self) -> PeeweeExpression; $mtd:"nulls_last"(&self) -> PeeweeExpression; $mtd:"in_"(&self, Any rhs) -> PeeweeExpression; $mtd:"not_in"(&self, Any rhs) -> PeeweeExpression; $mtd:"between"(&self, Any lo, Any hi) -> PeeweeExpression; $mtd:"is_null"(&self, bool is_null <- true) -> PeeweeExpression; $mtd:"contains"(&self, str s) -> PeeweeExpression; $mtd:"startswith"(&self, str s) -> PeeweeExpression; $mtd:"endswith"(&self, str s) -> PeeweeExpression; $mtd:"regexp"(&self, str pattern) -> PeeweeExpression; $mtd:"cast"(&self, str sql_type) -> PeeweeExpression; }
+$cls: "PeeweeExpression"  { $static $method: "eq_col"(str qualified_column, Any v) -> PeeweeExpression; $mtd:"alias"(str name) -> PeeweeExpression; $mtd:"asc"() -> PeeweeExpression; $mtd:"desc"() -> PeeweeExpression; $mtd:"nulls_first"() -> PeeweeExpression; $mtd:"nulls_last"() -> PeeweeExpression; $mtd:"in_"(Any rhs) -> PeeweeExpression; $mtd:"not_in"(Any rhs) -> PeeweeExpression; $mtd:"between"(Any lo, Any hi) -> PeeweeExpression; $mtd:"is_null"(bool is_null <- true) -> PeeweeExpression; $mtd:"contains"(str s) -> PeeweeExpression; $mtd:"startswith"(str s) -> PeeweeExpression; $mtd:"endswith"(str s) -> PeeweeExpression; $mtd:"regexp"(str pattern) -> PeeweeExpression; $mtd:"cast"(str sql_type) -> PeeweeExpression; }
 $cls: "PeeweeWindow"      { $static $method: "new"(Option[&$list[Any]] partition_by <- None, Option[&$list[Any]] order_by <- None, Option[str] start <- None, Option[str] end <- None, str frame_type <- "ROWS", Option[str] alias <- None) -> PeeweeWindow; }
-$cls: "PeeweeCTE"         { $mtd:"union_all"(&self, PeeweeCTE other) -> PeeweeCTE; $mtd:"columns"(&self, &$list[str] names) -> PeeweeCTE; }
+$cls: "PeeweeCTE"         { $mtd:"union_all"(PeeweeCTE other) -> PeeweeCTE; $mtd:"columns"(&$list[str] names) -> PeeweeCTE; }
 $cls: "PeeweeSql"         { $static $method: "new"($const str sql, Option[&$list[Any]] params <- None) -> PeeweeSql; $static $method: "try_new"(&str sql, Option[&$list[Any]] params <- None) -> Result[PeeweeSql, DbError]; }  # raw fragment; params stay bound; try_new = runtime string, rejected in strict profile (section 12)
 $cls: "PeeweeValue"       { $static $method: "new"(Any v) -> PeeweeValue; }
 $cls: "PeeweeCompositeKey"{ $static $method: "new"(&$list[str] field_names) -> PeeweeCompositeKey; }
 $cls: "PeeweeCheck"       { $static $method: "new"(str constraint_sql) -> PeeweeCheck; }
 $cls: "PeeweeModelAlias"  { $static $method: "new"(str model, Option[str] alias <- None) -> PeeweeModelAlias; }
-$cls: "PeeweeTable"       { $static $method: "new"(str name, Option[&$list[str]] columns <- None, Option[str] schema <- None) -> PeeweeTable; $mtd:"bind"(&mut self, PeeweeDatabase db) -> PeeweeTable; }
+$cls: "PeeweeTable"       { $static $method: "new"(str name, Option[&$list[str]] columns <- None, Option[str] schema <- None) -> PeeweeTable; $mtd:"bind"(PeeweeDatabase db) -> PeeweeTable; }
 
 $cls: "PeeweeDatabaseExt" {
-    $mtd:"connection_context"(&mut self) -> Result[$void, DbError];                  # ASYNC scope: open on enter, close on exit
-    $mtd:"atomic_run"[T](&mut self, fn() -> Result[T, DbError] work) -> $handle[Result[T, DbError]];   # closure form of atomic(): BEGIN/SAVEPOINT, commit on Ok, rollback on Err
-    $mtd:"bind"(&mut self, &$list[str] models, bool bind_refs <- true, bool bind_backrefs <- true) -> void;
-    $mtd:"bind_ctx"(&mut self, &$list[str] models) -> Result[$void, DbError];
-    $mtd:"begin"(&mut self, Option[str] lock_type <- None) -> Result[$void, DbError];   # SQLite: DEFERRED / IMMEDIATE / EXCLUSIVE
-    $mtd:"commit"(&mut self) -> Result[$void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[$void, DbError];
-    $mtd:"in_transaction"(&self) -> bool;
-    $mtd:"is_closed"(&self) -> bool;
-    $mtd:"last_insert_id"(&mut self, Box[dyn DbApiCursor] cursor, Option[str] query_type <- None) -> Result[Any, DbError];
-    $mtd:"rows_affected"(&self, Box[dyn DbApiCursor] cursor) -> u64;
-    $mtd:"get_tables"(&mut self, Option[str] schema <- None) -> Result[$list[str], DbError];
-    $mtd:"get_columns"(&mut self, str table, Option[str] schema <- None) -> Result[$list[PeeweeColumnMetadata], DbError];
-    $mtd:"get_indexes"(&mut self, str table, Option[str] schema <- None) -> Result[$list[PeeweeIndexMetadata], DbError];
-    $mtd:"get_foreign_keys"(&mut self, str table, Option[str] schema <- None) -> Result[$list[PeeweeForeignKeyMetadata], DbError];
-    $mtd:"table_exists"(&mut self, str table, Option[str] schema <- None) -> Result[bool, DbError];
-    $mtd:"sequence_exists"(&mut self, str seq) -> Result[bool, DbError];
-    $mtd:"set_time_zone"(&mut self, str tz) -> Result[$void, DbError];                # PostgreSQL / MySQL
+    $mtd:"connection_context"() -> Result[$void, DbError];                  # ASYNC scope: open on enter, close on exit
+    $mtd:"atomic_run"[T](fn() -> Result[T, DbError] work) -> $handle[Result[T, DbError]];   # closure form of atomic(): BEGIN/SAVEPOINT, commit on Ok, rollback on Err
+    $mtd:"bind"(&$list[str] models, bool bind_refs <- true, bool bind_backrefs <- true) -> void;
+    $mtd:"bind_ctx"(&$list[str] models) -> Result[$void, DbError];
+    $mtd:"begin"(Option[str] lock_type <- None) -> Result[$void, DbError];   # SQLite: DEFERRED / IMMEDIATE / EXCLUSIVE
+    $mtd:"commit"() -> Result[$void, DbError];
+    $mtd:"rollback"() -> Result[$void, DbError];
+    $mtd:"in_transaction"() -> bool;
+    $mtd:"is_closed"() -> bool;
+    $mtd:"last_insert_id"(Box[dyn DbApiCursor] cursor, Option[str] query_type <- None) -> Result[Any, DbError];
+    $mtd:"rows_affected"(Box[dyn DbApiCursor] cursor) -> u64;
+    $mtd:"get_tables"(Option[str] schema <- None) -> Result[$list[str], DbError];
+    $mtd:"get_columns"(str table, Option[str] schema <- None) -> Result[$list[PeeweeColumnMetadata], DbError];
+    $mtd:"get_indexes"(str table, Option[str] schema <- None) -> Result[$list[PeeweeIndexMetadata], DbError];
+    $mtd:"get_foreign_keys"(str table, Option[str] schema <- None) -> Result[$list[PeeweeForeignKeyMetadata], DbError];
+    $mtd:"table_exists"(str table, Option[str] schema <- None) -> Result[bool, DbError];
+    $mtd:"sequence_exists"(str seq) -> Result[bool, DbError];
+    $mtd:"set_time_zone"(str tz) -> Result[$void, DbError];                # PostgreSQL / MySQL
 }
 $struct: PeeweeColumnMetadata     { str name; str data_type; bool null; bool primary_key; str table; Option[str] default_expr; }
 $struct: PeeweeIndexMetadata      { str name; str table; $list[str] columns; bool unique; Option[str] sql; }
 $struct: PeeweeForeignKeyMetadata { str column; str dest_table; str dest_column; str table; }
 
 $cls: "PeeweeModelSelectExt" {
-    $mtd:"join_from"(&self, str src, str dest, PeeweeJoinType join_type <- PeeweeJoinType::INNER, Option[Any] on <- None, Option[str] attr <- None) -> PeeweeModelSelect;
-    $mtd:"window"(&self, &$list[PeeweeWindow] windows) -> PeeweeModelSelect;
-    $mtd:"with_cte"(&self, &$list[PeeweeCTE] ctes) -> PeeweeModelSelect;
-    $mtd:"cte"(&self, str name, bool recursive <- false, Option[&$list[str]] columns <- None) -> PeeweeCTE;
-    $mtd:"distinct"(&self, Option[&$list[Any]] on <- None) -> PeeweeModelSelect;          # DISTINCT ON is PostgreSQL only
-    $mtd:"union_all"(&self, PeeweeModelSelect other) -> PeeweeModelSelect;
-    $mtd:"union"(&self, PeeweeModelSelect other) -> PeeweeModelSelect;
-    $mtd:"intersect"(&self, PeeweeModelSelect other) -> PeeweeModelSelect;
-    $mtd:"except_"(&self, PeeweeModelSelect other) -> PeeweeModelSelect;
-    $mtd:"lateral"(&self) -> PeeweeModelSelect;
-    $mtd:"for_update"(&self, Option[&$list[str]] of_ <- None, bool nowait <- false, bool skip_locked <- false) -> PeeweeModelSelect;
-    $mtd:"objects"(&self, Option[str] constructor <- None) -> PeeweeModelSelect;
-    $mtd:"namedtuples"(&self) -> Result[$list[$dict[str, Any]], DbError];
-    $mtd:"iterator"(&mut self, u32 chunk <- 1000u32) -> $iter[Any];                        # ASYNC per chunk; O(chunk) memory
-    $mtd:"peek"(&mut self, u32 n <- 1u32) -> Result[$list[Any], DbError];
-    $mtd:"first"(&mut self, u32 n <- 1u32) -> Result[Option[Any], DbError];
-    $mtd:"get_or_none"(&mut self) -> Result[Option[Any], DbError];
-    $mtd:"sql"(&self) -> (str, $list[Any]);                                                  # (sql, params) COMPUTE
-    $mtd:"explain"(&mut self, bool analyze <- false) -> Result[str, DbError];
+    $mtd:"join_from"(str src, str dest, PeeweeJoinType join_type <- PeeweeJoinType::INNER, Option[Any] on <- None, Option[str] attr <- None) -> PeeweeModelSelect;
+    $mtd:"window"(&$list[PeeweeWindow] windows) -> PeeweeModelSelect;
+    $mtd:"with_cte"(&$list[PeeweeCTE] ctes) -> PeeweeModelSelect;
+    $mtd:"cte"(str name, bool recursive <- false, Option[&$list[str]] columns <- None) -> PeeweeCTE;
+    $mtd:"distinct"(Option[&$list[Any]] on <- None) -> PeeweeModelSelect;          # DISTINCT ON is PostgreSQL only
+    $mtd:"union_all"(PeeweeModelSelect other) -> PeeweeModelSelect;
+    $mtd:"union"(PeeweeModelSelect other) -> PeeweeModelSelect;
+    $mtd:"intersect"(PeeweeModelSelect other) -> PeeweeModelSelect;
+    $mtd:"except_"(PeeweeModelSelect other) -> PeeweeModelSelect;
+    $mtd:"lateral"() -> PeeweeModelSelect;
+    $mtd:"for_update"(Option[&$list[str]] of_ <- None, bool nowait <- false, bool skip_locked <- false) -> PeeweeModelSelect;
+    $mtd:"objects"(Option[str] constructor <- None) -> PeeweeModelSelect;
+    $mtd:"namedtuples"() -> Result[$list[$dict[str, Any]], DbError];
+    $mtd:"iterator"(u32 chunk <- 1000u32) -> $iter[Any];                        # ASYNC per chunk; O(chunk) memory
+    $mtd:"peek"(u32 n <- 1u32) -> Result[$list[Any], DbError];
+    $mtd:"first"(u32 n <- 1u32) -> Result[Option[Any], DbError];
+    $mtd:"get_or_none"() -> Result[Option[Any], DbError];
+    $mtd:"sql"() -> (str, $list[Any]);                                                  # (sql, params) COMPUTE
+    $mtd:"explain"(bool analyze <- false) -> Result[str, DbError];
 }
 
 $cls: "PeeweeModelInsertExt" {
-    $mtd:"returning"(&self, &$list[Any] cols) -> PeeweeModelInsert;                         # PostgreSQL, SQLite >= 3.35, MariaDB >= 10.5
-    $mtd:"on_conflict_ignore"(&self) -> PeeweeModelInsert;
-    $mtd:"on_conflict_replace"(&self) -> PeeweeModelInsert;
-    $mtd:"on_conflict_update"(&self, Option[&$list[str]] conflict_target <- None, Option[&$dict[str, Any]] update <- None, Option[&$list[str]] preserve <- None, Option[Any] where <- None, Option[Any] conflict_where <- None, Option[str] conflict_constraint <- None) -> PeeweeModelInsert;
-    $mtd:"as_rowcount"(&self) -> PeeweeModelInsert;
+    $mtd:"returning"(&$list[Any] cols) -> PeeweeModelInsert;                         # PostgreSQL, SQLite >= 3.35, MariaDB >= 10.5
+    $mtd:"on_conflict_ignore"() -> PeeweeModelInsert;
+    $mtd:"on_conflict_replace"() -> PeeweeModelInsert;
+    $mtd:"on_conflict_update"(Option[&$list[str]] conflict_target <- None, Option[&$dict[str, Any]] update <- None, Option[&$list[str]] preserve <- None, Option[Any] where <- None, Option[Any] conflict_where <- None, Option[str] conflict_constraint <- None) -> PeeweeModelInsert;
+    $mtd:"as_rowcount"() -> PeeweeModelInsert;
 }
 
 $cls: "PeeweeModelExt" {
@@ -240,10 +240,10 @@ $cls: "PeeweeModelExt" {
     $static $method: "truncate_table"(bool restart_identity <- false, bool cascade <- false) -> Result[$void, DbError];
     $static $method: "table_exists"() -> Result[bool, DbError];
     $static $method: "add_index"(&$list[str] fields, bool unique <- false) -> Result[$void, DbError];
-    $mtd:"is_dirty"(&self) -> bool;
-    $mtd:"dirty_fields"(&self) -> $list[str];
-    $mtd:"get_id"(&self) -> Any;
-    $mtd:"refresh"(&mut self) -> Result[$void, DbError];
+    $mtd:"is_dirty"() -> bool;
+    $mtd:"dirty_fields"() -> $list[str];
+    $mtd:"get_id"() -> Any;
+    $mtd:"refresh"() -> Result[$void, DbError];
 }
 ```
 
@@ -254,7 +254,7 @@ $cls: "PeeweeBigAutoField"        { $field: PeeweeField base; }
 $cls: "PeeweeIdentityField"       { $field: PeeweeField base; str generate_always <- "BY DEFAULT"; }
 $cls: "PeeweeBigIntegerField"     { $field: PeeweeField base; }
 $cls: "PeeweeSmallIntegerField"   { $field: PeeweeField base; }
-$cls: "PeeweeBitField"            { $field: PeeweeField base; $mtd:"flag"(&self, u64 value) -> PeeweeExpression; }
+$cls: "PeeweeBitField"            { $field: PeeweeField base; $mtd:"flag"(u64 value) -> PeeweeExpression; }
 $cls: "PeeweeBigBitField"         { $field: PeeweeField base; }
 $cls: "PeeweeDoubleField"         { $field: PeeweeField base; }
 $cls: "PeeweeFixedCharField"      { $static $method: "new"(u32 max_length) -> PeeweeFixedCharField; }
@@ -266,7 +266,7 @@ $cls: "PeeweeDateField"           { $field: PeeweeField base; }
 $cls: "PeeweeTimeField"           { $field: PeeweeField base; }
 $cls: "PeeweeTimestampField"      { $static $method: "new"(u32 resolution <- 1u32, bool utc <- false) -> PeeweeTimestampField; }
 $cls: "PeeweeIPField"             { $field: PeeweeField base; }
-$cls: "PeeweeDeferredForeignKey"  { $static $method: "new"(str rel_model_name, Option[str] related_name <- None) -> PeeweeDeferredForeignKey; $mtd:"set_model"(&mut self, str model) -> void; }
+$cls: "PeeweeDeferredForeignKey"  { $static $method: "new"(str rel_model_name, Option[str] related_name <- None) -> PeeweeDeferredForeignKey; $mtd:"set_model"(str model) -> void; }
 ```
 
 ## 3.2 `playhouse.*` Extensions
@@ -275,70 +275,70 @@ $cls: "PeeweeDeferredForeignKey"  { $static $method: "new"(str rel_model_name, O
 # playhouse.pool
 $cls: "PeeweePooledDatabase" {
     $static $method: "new"(PeeweeDatabase inner, u32 max_connections <- 20u32, f64 stale_timeout_s <- 300.0, f64 timeout_s <- 0.0) -> PeeweePooledDatabase;   # timeout 0 = fail fast, None-equivalent -1 = wait forever
-    $mtd:"manual_close"(&mut self) -> Result[$void, DbError];       # really close the connection (not return to pool)
-    $mtd:"close_idle"(&mut self) -> u32;
-    $mtd:"close_stale"(&mut self, Option[f64] age_s <- None) -> u32;
-    $mtd:"close_all"(&mut self) -> u32;
+    $mtd:"manual_close"() -> Result[$void, DbError];       # really close the connection (not return to pool)
+    $mtd:"close_idle"() -> u32;
+    $mtd:"close_stale"(Option[f64] age_s <- None) -> u32;
+    $mtd:"close_all"() -> u32;
 }
 
 # playhouse.sqlite_ext
 $cls: "PeeweeSqliteExtDatabase" {
     $field: PeeweeSqliteDatabase base;
-    $mtd:"register_function"(&mut self, str name, fn(&$list[Any]) -> Any f, i32 num_params <- -1, bool deterministic <- true) -> void;
-    $mtd:"register_aggregate"(&mut self, str name, Any aggregate_cls, i32 num_params <- -1) -> void;
-    $mtd:"register_collation"(&mut self, str name, fn(str, str) -> i32 f) -> void;
-    $mtd:"load_extension"(&mut self, str path) -> Result[$void, DbError];                  # gated by sandbox policy (section 12)
-    $mtd:"pragma"(&mut self, str key, Option[Any] value <- None, bool permanent <- false) -> Result[Any, DbError];
-    $mtd:"backup"(&mut self, PeeweeSqliteDatabase dest, u32 pages <- 100u32) -> Result[$void, DbError];
-    $mtd:"backup_to_file"(&mut self, str filename) -> Result[$void, DbError];
-    $mtd:"checkpoint"(&mut self, str mode <- "PASSIVE") -> Result[$void, DbError];
+    $mtd:"register_function"(str name, fn(&$list[Any]) -> Any f, i32 num_params <- -1, bool deterministic <- true) -> void;
+    $mtd:"register_aggregate"(str name, Any aggregate_cls, i32 num_params <- -1) -> void;
+    $mtd:"register_collation"(str name, fn(str, str) -> i32 f) -> void;
+    $mtd:"load_extension"(str path) -> Result[$void, DbError];                  # gated by sandbox policy (section 12)
+    $mtd:"pragma"(str key, Option[Any] value <- None, bool permanent <- false) -> Result[Any, DbError];
+    $mtd:"backup"(PeeweeSqliteDatabase dest, u32 pages <- 100u32) -> Result[$void, DbError];
+    $mtd:"backup_to_file"(str filename) -> Result[$void, DbError];
+    $mtd:"checkpoint"(str mode <- "PASSIVE") -> Result[$void, DbError];
 }
 $cls: "PeeweeFTS5Model"  { $static $method: "search"(str term, Option[f64] weights <- None, bool with_score <- false, bool score_alias <- true, Option[str] explicit_ordering <- None) -> PeeweeModelSelect; $static $method: "match"(str term) -> PeeweeExpression; $static $method: "bm25"(Option[&$list[f64]] weights <- None) -> PeeweeExpression; $static $method: "rank"() -> PeeweeExpression; $static $method: "rebuild"() -> Result[$void, DbError]; $static $method: "optimize"() -> Result[$void, DbError]; $static $method: "integrity_check"() -> Result[$void, DbError]; }
-$cls: "PeeweeSqliteJSONField" { $field: PeeweeField base; $mtd:"extract"(&self, str path) -> PeeweeExpression; $mtd:"set"(&self, str path, Any v) -> PeeweeExpression; $mtd:"remove"(&self, str path) -> PeeweeExpression; $mtd:"json_type"(&self, Option[str] path <- None) -> PeeweeExpression; $mtd:"length"(&self, Option[str] path <- None) -> PeeweeExpression; $mtd:"children"(&self) -> PeeweeModelSelect; $mtd:"tree"(&self) -> PeeweeModelSelect; }
+$cls: "PeeweeSqliteJSONField" { $field: PeeweeField base; $mtd:"extract"(str path) -> PeeweeExpression; $mtd:"set"(str path, Any v) -> PeeweeExpression; $mtd:"remove"(str path) -> PeeweeExpression; $mtd:"json_type"(Option[str] path <- None) -> PeeweeExpression; $mtd:"length"(Option[str] path <- None) -> PeeweeExpression; $mtd:"children"() -> PeeweeModelSelect; $mtd:"tree"() -> PeeweeModelSelect; }
 $cls: "PeeweeRowIDField" { $field: PeeweeField base; }
 $cls: "PeeweeSearchField" { $field: PeeweeField base; bool unindexed <- false; }
 
 # playhouse.postgres_ext
-$cls: "PeeweePostgresqlExtDatabase" { $field: PeeweePostgresqlDatabase base; $mtd:"cursor_server_side"(&mut self, str name) -> Result[Box[dyn DbApiCursor], DbError]; $mtd:"register_hstore"(&mut self) -> Result[$void, DbError]; }
-$cls: "PeeweeArrayField"      { $static $method: "new"(str field_class <- "IntegerField", u8 dimensions <- 1u8, bool convert_values <- false) -> PeeweeArrayField; $mtd:"contains"(&self, Any v) -> PeeweeExpression; $mtd:"contains_any"(&self, &$list[Any] v) -> PeeweeExpression; $mtd:"any_"(&self, Any v) -> PeeweeExpression; $mtd:"slice"(&self, i32 lo, i32 hi) -> PeeweeExpression; }
-$cls: "PeeweeHStoreField"      { $field: PeeweeField base; $mtd:"keys"(&self) -> PeeweeExpression; $mtd:"values"(&self) -> PeeweeExpression; $mtd:"items"(&self) -> PeeweeExpression; $mtd:"slice"(&self, &$list[str] keys) -> PeeweeExpression; $mtd:"exists"(&self, str key) -> PeeweeExpression; $mtd:"defined"(&self, str key) -> PeeweeExpression; $mtd:"update"(&self, &$dict[str, str] d) -> PeeweeExpression; $mtd:"delete"(&self, &$list[str] keys) -> PeeweeExpression; $mtd:"contains"(&self, Any v) -> PeeweeExpression; }
-$cls: "PeeweeJSONBField"       { $field: PeeweeField base; $mtd:"path"(&self, &$list[str] keys) -> PeeweeExpression; $mtd:"contains"(&self, Any v) -> PeeweeExpression; $mtd:"contains_any"(&self, &$list[str] keys) -> PeeweeExpression; $mtd:"contains_all"(&self, &$list[str] keys) -> PeeweeExpression; $mtd:"has_key"(&self, str key) -> PeeweeExpression; }
-$cls: "PeeweeTSVectorField"    { $field: PeeweeField base; $mtd:"match"(&self, str query, str language <- "english", bool plain <- false) -> PeeweeExpression; }
+$cls: "PeeweePostgresqlExtDatabase" { $field: PeeweePostgresqlDatabase base; $mtd:"cursor_server_side"(str name) -> Result[Box[dyn DbApiCursor], DbError]; $mtd:"register_hstore"() -> Result[$void, DbError]; }
+$cls: "PeeweeArrayField"      { $static $method: "new"(str field_class <- "IntegerField", u8 dimensions <- 1u8, bool convert_values <- false) -> PeeweeArrayField; $mtd:"contains"(Any v) -> PeeweeExpression; $mtd:"contains_any"(&$list[Any] v) -> PeeweeExpression; $mtd:"any_"(Any v) -> PeeweeExpression; $mtd:"slice"(i32 lo, i32 hi) -> PeeweeExpression; }
+$cls: "PeeweeHStoreField"      { $field: PeeweeField base; $mtd:"keys"() -> PeeweeExpression; $mtd:"values"() -> PeeweeExpression; $mtd:"items"() -> PeeweeExpression; $mtd:"slice"(&$list[str] keys) -> PeeweeExpression; $mtd:"exists"(str key) -> PeeweeExpression; $mtd:"defined"(str key) -> PeeweeExpression; $mtd:"update"(&$dict[str, str] d) -> PeeweeExpression; $mtd:"delete"(&$list[str] keys) -> PeeweeExpression; $mtd:"contains"(Any v) -> PeeweeExpression; }
+$cls: "PeeweeJSONBField"       { $field: PeeweeField base; $mtd:"path"(&$list[str] keys) -> PeeweeExpression; $mtd:"contains"(Any v) -> PeeweeExpression; $mtd:"contains_any"(&$list[str] keys) -> PeeweeExpression; $mtd:"contains_all"(&$list[str] keys) -> PeeweeExpression; $mtd:"has_key"(str key) -> PeeweeExpression; }
+$cls: "PeeweeTSVectorField"    { $field: PeeweeField base; $mtd:"match"(str query, str language <- "english", bool plain <- false) -> PeeweeExpression; }
 $cls: "PeeweeDateTimeTZField" { $field: PeeweeField base; }
 $cls: "PeeweeIntervalField"   { $field: PeeweeField base; }
 
 # playhouse.migrate: SchemaMigrator operations (all lazy Operation values, executed by peewee_migrate)
 $cls: "PeeweeSchemaMigrator" {
     $static $method: "from_database"(PeeweeDatabase db) -> PeeweeSchemaMigrator;
-    $mtd:"add_column"(&self, str table, str col_name, PeeweeField field) -> Any;
-    $mtd:"drop_column"(&self, str table, str col_name, bool cascade <- true) -> Any;
-    $mtd:"rename_column"(&self, str table, str old_name, str new_name) -> Any;
-    $mtd:"add_not_null"(&self, str table, str column) -> Any;
-    $mtd:"drop_not_null"(&self, str table, str column) -> Any;
-    $mtd:"add_column_default"(&self, str table, str column, Any default) -> Any;
-    $mtd:"drop_column_default"(&self, str table, str column) -> Any;
-    $mtd:"alter_column_type"(&self, str table, str column, PeeweeField field, Option[str] cast <- None) -> Any;
-    $mtd:"rename_table"(&self, str old_name, str new_name) -> Any;
-    $mtd:"add_index"(&self, str table, &$list[str] columns, bool unique <- false, Option[str] using_ <- None) -> Any;
-    $mtd:"drop_index"(&self, str table, str index_name) -> Any;
-    $mtd:"add_constraint"(&self, str table, str name, str constraint) -> Any;
-    $mtd:"add_unique"(&self, str table, &$list[str] columns) -> Any;
-    $mtd:"drop_constraint"(&self, str table, str name) -> Any;
-    $mtd:"add_foreign_key_constraint"(&self, str table, str column_name, str rel_table, str rel_column, Option[str] on_delete <- None, Option[str] on_update <- None) -> Any;
+    $mtd:"add_column"(str table, str col_name, PeeweeField field) -> Any;
+    $mtd:"drop_column"(str table, str col_name, bool cascade <- true) -> Any;
+    $mtd:"rename_column"(str table, str old_name, str new_name) -> Any;
+    $mtd:"add_not_null"(str table, str column) -> Any;
+    $mtd:"drop_not_null"(str table, str column) -> Any;
+    $mtd:"add_column_default"(str table, str column, Any default) -> Any;
+    $mtd:"drop_column_default"(str table, str column) -> Any;
+    $mtd:"alter_column_type"(str table, str column, PeeweeField field, Option[str] cast <- None) -> Any;
+    $mtd:"rename_table"(str old_name, str new_name) -> Any;
+    $mtd:"add_index"(str table, &$list[str] columns, bool unique <- false, Option[str] using_ <- None) -> Any;
+    $mtd:"drop_index"(str table, str index_name) -> Any;
+    $mtd:"add_constraint"(str table, str name, str constraint) -> Any;
+    $mtd:"add_unique"(str table, &$list[str] columns) -> Any;
+    $mtd:"drop_constraint"(str table, str name) -> Any;
+    $mtd:"add_foreign_key_constraint"(str table, str column_name, str rel_table, str rel_column, Option[str] on_delete <- None, Option[str] on_update <- None) -> Any;
 }
 
 # playhouse.shortcuts / hybrid / signals / reflection / dataset / db_url / kv / test_utils
 $fn:"update_model_from_dict"(&mut PeeweeModel instance, &$dict[str, Any] data, bool ignore_unknown <- false) -> PeeweeModel;
 $fn:"model_to_dict_ex"(&PeeweeModel model, bool recurse <- true, bool backrefs <- false, Option[&$list[str]] only <- None, Option[&$list[str]] exclude <- None, u8 max_depth <- 0u8, bool extra_attrs_ok <- false) -> $dict[str, Any];
-$cls: "PeeweeReconnectMixin" { $mtd:"reconnect_errors"(&self) -> $list[str]; }                        # retry once on stale connection (ERR_ORM_STALE_CONNECTION otherwise)
+$cls: "PeeweeReconnectMixin" { $mtd:"reconnect_errors"() -> $list[str]; }                        # retry once on stale connection (ERR_ORM_STALE_CONNECTION otherwise)
 $cls: "PeeweeHybridProperty" { $static $method: "new"(fn(&Any) -> Any inst_fn, Option[fn(Any) -> PeeweeExpression] expr_fn <- None) -> PeeweeHybridProperty; }
 $cls: "PeeweeSignalModel"    { $static $method: "pre_save"(fn(&PeeweeModel, bool created) -> void handler) -> void; $static $method: "post_save"(fn(&PeeweeModel, bool created) -> void handler) -> void; $static $method: "pre_delete"(fn(&PeeweeModel) -> void handler) -> void; $static $method: "post_delete"(fn(&PeeweeModel) -> void handler) -> void; $static $method: "pre_init"(fn(&PeeweeModel) -> void handler) -> void; }
 $fn:"peewee_generate_models"(PeeweeDatabase db, Option[&$list[str]] schema <- None, Option[&$list[str]] table_names <- None) -> Result[$dict[str, str], DbError];     # reflection (Introspector)
 $fn:"peewee_pwiz"(PeeweeDatabase db, Option[&$list[str]] tables <- None, bool views <- false, Option[str] schema <- None) -> Result[str, DbError];                     # emit model source text
 $fn:"peewee_connect_url"(str url, &$dict[str, Any] connect_params <- {}) -> Result[PeeweeDatabase, DbError];                                                              # db_url.connect: postgres://, postgresext://, mysql://, sqlite:///, sqliteext://, cockroachdb://
-$cls: "PeeweeKeyValue"       { $static $method: "new"(Option[str] key_field <- None, Option[str] value_field <- None, Option[PeeweeDatabase] database <- None, str table_name <- "keyvalue") -> PeeweeKeyValue; $mtd:"get"(&mut self, str key, Option[Any] default <- None) -> Result[Option[Any], DbError]; $mtd:"set"(&mut self, str key, Any v) -> Result[$void, DbError]; $mtd:"pop"(&mut self, str key) -> Result[Option[Any], DbError]; }
-$cls: "PeeweeDataSet"         { $static $method: "new"(str url) -> PeeweeDataSet; $mtd:"tables"(&self) -> $list[str]; $mtd:"freeze"(&mut self, str fmt <- "json") -> Result[str, DbError]; $mtd:"thaw"(&mut self, str table, str fmt, str data) -> Result[u64, DbError]; }
-$cls: "PeeweeQueryCounter"    { $static $method: "new"(PeeweeDatabase db) -> PeeweeQueryCounter; $mtd:"count"(&self) -> u32; }      # test_utils.count_queries
+$cls: "PeeweeKeyValue"       { $static $method: "new"(Option[str] key_field <- None, Option[str] value_field <- None, Option[PeeweeDatabase] database <- None, str table_name <- "keyvalue") -> PeeweeKeyValue; $mtd:"get"(str key, Option[Any] default <- None) -> Result[Option[Any], DbError]; $mtd:"set"(str key, Any v) -> Result[$void, DbError]; $mtd:"pop"(str key) -> Result[Option[Any], DbError]; }
+$cls: "PeeweeDataSet"         { $static $method: "new"(str url) -> PeeweeDataSet; $mtd:"tables"() -> $list[str]; $mtd:"freeze"(str fmt <- "json") -> Result[str, DbError]; $mtd:"thaw"(str table, str fmt, str data) -> Result[u64, DbError]; }
+$cls: "PeeweeQueryCounter"    { $static $method: "new"(PeeweeDatabase db) -> PeeweeQueryCounter; $mtd:"count"() -> u32; }      # test_utils.count_queries
 ```
 
 ## 3.3 Model `Meta`
@@ -369,7 +369,7 @@ $async $fn:"record_visit"(PeeweeDatabase db, str page, u64 now_ms) -> Result[u64
     $var: PeeweeModelInsert ins <- PeeweeModel::insert(&{ "page": page, "hits": 1, "last_seen_ms": now_ms })
         .on_conflict_update(Some(&["page"]), Some(&{ "hits": PeeweeFn::call("COALESCE", &[]) }), Some(&["last_seen_ms"]), None, None, None)
         .returning(&["hits"]);
-    $var: $list[$dict[str, Any]] rows <- db.atomic_run(|| ins.dicts()).await?;
+    $var: $list[$dict[str, Any]] rows <- db.atomic_run($lambda: ins.dicts()).await?;
     $ret rows[0]["hits"].as_u64();
 }
 ```
@@ -383,7 +383,7 @@ Surface triaged: `tortoise.Tortoise`, `tortoise.models.{Model, Manager}`, `torto
 ## 4.1 Core API
 
 ```vetra
-$cls: "TortoiseQ"        { $static $method: "new"(&$list[TortoiseQ] children <- [], str join_type <- "AND") -> TortoiseQ; $mtd:"invert"($self_ref) -> TortoiseQ; }
+$cls: "TortoiseQ"        { $static $method: "new"(&$list[TortoiseQ] children <- [], str join_type <- "AND") -> TortoiseQ; $mtd:"invert"() -> TortoiseQ; }
 $cls: "TortoiseF"        { $static $method: "new"(str name) -> TortoiseF; }
 $cls: "TortoiseSubquery" { $static $method: "new"(TortoiseQuerySet queryset) -> TortoiseSubquery; }
 $cls: "TortoisePrefetch" { $static $method: "new"(str relation, Option[TortoiseQuerySet] queryset <- None, Option[str] to_attr <- None) -> TortoisePrefetch; }
@@ -401,41 +401,41 @@ $cls: "TortoiseJSONField"      { $field: bool null; }
 $cls: "TortoiseForeignKeyField"{ $static $method: "new"(str model_name, Option[str] related_name <- None, str on_delete <- "CASCADE") -> TortoiseForeignKeyField; }
 $cls: "TortoiseOneToOneField"  { $static $method: "new"(str model_name, Option[str] related_name <- None) -> TortoiseOneToOneField; }
 $cls: "TortoiseManyToManyField"{ $static $method: "new"(str model_name, Option[str] related_name <- None, Option[str] through <- None) -> TortoiseManyToManyField; }
-$cls: "TortoiseReverseRelation"[T] { $async $mtd:"all"($self_ref) -> Result[$list[T], DbError]; }
+$cls: "TortoiseReverseRelation"[T] { $async $mtd:"all"() -> Result[$list[T], DbError]; }
 $cls: "TortoiseFields"         { $field: str module_ns; }
 
 $cls: "TortoiseQuerySet" {
-    $mtd:"filter"(&self, &$dict[str, Any] kwargs) -> TortoiseQuerySet;
-    $mtd:"exclude"(&self, &$dict[str, Any] kwargs) -> TortoiseQuerySet;
-    $mtd:"order_by"(&self, &$list[str] orderings) -> TortoiseQuerySet;
-    $mtd:"limit"(&self, u64 limit) -> TortoiseQuerySet;
-    $mtd:"offset"(&self, u64 offset) -> TortoiseQuerySet;
-    $mtd:"select_related"(&self, &$list[str] fields) -> TortoiseQuerySet;
-    $mtd:"prefetch_related"(&self, &$list[Any] args) -> TortoiseQuerySet;
-    $mtd:"annotate"(&self, &$dict[str, Any] kwargs) -> TortoiseQuerySet;
-    $mtd:"select_for_update"(&self, bool nowait <- false, bool skip_locked <- false) -> TortoiseQuerySet;
-    $mtd:"only"(&self, &$list[str] fields) -> TortoiseQuerySet;
-    $mtd:"distinct"(&self) -> TortoiseQuerySet;
-    $async $mtd:"all"(&mut self) -> Result[$list[TortoiseModel], DbError];
-    $async $mtd:"first"(&mut self) -> Result[Option[TortoiseModel], DbError];
-    $async $mtd:"get"(&mut self) -> Result[TortoiseModel, NoResultFound];
-    $async $mtd:"get_or_none"(&mut self) -> Result[Option[TortoiseModel], DbError];
-    $async $mtd:"count"(&mut self) -> Result[u64, DbError];
-    $async $mtd:"exists"(&mut self) -> Result[bool, DbError];
-    $async $mtd:"values"(&mut self, &$list[str] fields) -> Result[$list[$dict[str, Any]], DbError];
-    $async $mtd:"values_list"(&mut self, &$list[str] fields, bool flat <- false) -> Result[$list[Any], DbError];
-    $async $mtd:"update"(&mut self, &$dict[str, Any] kwargs) -> Result[u64, DbError];
-    $async $mtd:"delete"(&mut self) -> Result[u64, DbError];
+    $mtd:"filter"(&$dict[str, Any] kwargs) -> TortoiseQuerySet;
+    $mtd:"exclude"(&$dict[str, Any] kwargs) -> TortoiseQuerySet;
+    $mtd:"order_by"(&$list[str] orderings) -> TortoiseQuerySet;
+    $mtd:"limit"(u64 limit) -> TortoiseQuerySet;
+    $mtd:"offset"(u64 offset) -> TortoiseQuerySet;
+    $mtd:"select_related"(&$list[str] fields) -> TortoiseQuerySet;
+    $mtd:"prefetch_related"(&$list[Any] args) -> TortoiseQuerySet;
+    $mtd:"annotate"(&$dict[str, Any] kwargs) -> TortoiseQuerySet;
+    $mtd:"select_for_update"(bool nowait <- false, bool skip_locked <- false) -> TortoiseQuerySet;
+    $mtd:"only"(&$list[str] fields) -> TortoiseQuerySet;
+    $mtd:"distinct"() -> TortoiseQuerySet;
+    $async $mtd:"all"() -> Result[$list[TortoiseModel], DbError];
+    $async $mtd:"first"() -> Result[Option[TortoiseModel], DbError];
+    $async $mtd:"get"() -> Result[TortoiseModel, NoResultFound];
+    $async $mtd:"get_or_none"() -> Result[Option[TortoiseModel], DbError];
+    $async $mtd:"count"() -> Result[u64, DbError];
+    $async $mtd:"exists"() -> Result[bool, DbError];
+    $async $mtd:"values"(&$list[str] fields) -> Result[$list[$dict[str, Any]], DbError];
+    $async $mtd:"values_list"(&$list[str] fields, bool flat <- false) -> Result[$list[Any], DbError];
+    $async $mtd:"update"(&$dict[str, Any] kwargs) -> Result[u64, DbError];
+    $async $mtd:"delete"() -> Result[u64, DbError];
 }
 
-$cls: "TortoiseManager" { $mtd:"get_queryset"($self_ref) -> TortoiseQuerySet; }
+$cls: "TortoiseManager" { $mtd:"get_queryset"() -> TortoiseQuerySet; }
 
 $cls: "TortoiseModel" {
     $static $field: TortoiseManager objects;
-    $async $mtd:"save"(&mut self, Option[&$list[str]] update_fields <- None) -> Result[void, DbError];
-    $async $mtd:"delete"(&mut self) -> Result[void, DbError];
-    $async $mtd:"refresh_from_db"(&mut self, Option[&$list[str]] fields <- None) -> Result[void, DbError];
-    $async $mtd:"fetch_related"(&mut self, &$list[str] args) -> Result[void, DbError];
+    $async $mtd:"save"(Option[&$list[str]] update_fields <- None) -> Result[void, DbError];
+    $async $mtd:"delete"() -> Result[void, DbError];
+    $async $mtd:"refresh_from_db"(Option[&$list[str]] fields <- None) -> Result[void, DbError];
+    $async $mtd:"fetch_related"(&$list[str] args) -> Result[void, DbError];
     $static $async $method: "create"(&$dict[str, Any] kwargs) -> Result[TortoiseModel, DbError];
     $static $async $method: "get_or_create"(&$dict[str, Any] defaults, &$dict[str, Any] kwargs) -> Result[(TortoiseModel, bool), DbError];
     $static $async $method: "bulk_create"(&$list[TortoiseModel] objects, Option[u32] batch_size <- None) -> Result[void, DbError];
@@ -472,8 +472,8 @@ $cls: "TortoiseIntEnumField"   { $static $method: "new"(str enum_type) -> Tortoi
 # endswith, iendswith, iexact, range, search; JSON paths use field__key__subkey__lookup.
 $enum: TortoiseLookup { Exact, Not, Gt, Gte, Lt, Lte, In, NotIn, IsNull, NotIsNull, Contains, IContains, StartsWith, IStartsWith, EndsWith, IEndsWith, IExact, Range, Search }
 
-$cls: "TortoiseQExt" { $mtd:"and_"(&self, TortoiseQ other) -> TortoiseQ; $mtd:"or_"(&self, TortoiseQ other) -> TortoiseQ; $mtd:"negate"(&self) -> TortoiseQ; $mtd:"resolve_sql"(&self, str model) -> (str, $list[Any]); }
-$cls: "TortoiseFunction" { $static $method: "new"(str name, &$list[Any] args) -> TortoiseFunction; $mtd:"over"(&self, Option[&$list[str]] partition_by <- None, Option[&$list[str]] order_by <- None) -> TortoiseFunction; }
+$cls: "TortoiseQExt" { $mtd:"and_"(TortoiseQ other) -> TortoiseQ; $mtd:"or_"(TortoiseQ other) -> TortoiseQ; $mtd:"negate"() -> TortoiseQ; $mtd:"resolve_sql"(str model) -> (str, $list[Any]); }
+$cls: "TortoiseFunction" { $static $method: "new"(str name, &$list[Any] args) -> TortoiseFunction; $mtd:"over"(Option[&$list[str]] partition_by <- None, Option[&$list[str]] order_by <- None) -> TortoiseFunction; }
 $cls: "TortoiseRawSQL"   { $static $method: "new"(str sql) -> TortoiseRawSQL; }                         # no params: use TortoiseQuerySet::raw with params instead
 $cls: "TortoiseCase"     { $static $method: "new"(&$list[(TortoiseQ, Any)] whens, Option[Any] default <- None) -> TortoiseCase; }
 # tortoise.functions: Count, Sum, Min, Max, Avg, Coalesce, Concat, Length, Lower, Upper, Trim, Substring, Reverse, Now, Cast(by Function)
@@ -487,18 +487,18 @@ $fn:"tortoise_concat"(&$list[Any] parts) -> TortoiseFunction;
 
 $cls: "TortoiseQuerySetExt" {
     $static $method: "for_model"(str model_name) -> TortoiseQuerySet;                              # queryset factory by registered model name
-    $mtd:"try_filter"(&self, &$dict[str, Any] kwargs) -> Result[TortoiseQuerySet, DbError];        # validating form of filter: ERR_ORM_LOOKUP_INVALID on unknown field/lookup
-    $mtd:"group_by"(&self, &$list[str] fields) -> TortoiseQuerySet;
-    $mtd:"in_bulk"(&self, &$list[Any] id_list, Option[str] field_name <- None) -> $handle[Result[$dict[Any, TortoiseModel], DbError]];
-    $mtd:"raw"(&self, str sql, Option[&$list[Any]] params <- None) -> TortoiseQuerySet;            # params bound, never interpolated
-    $mtd:"using_db"(&self, str connection_name) -> TortoiseQuerySet;
-    $mtd:"select_for_update"(&self, bool nowait <- false, bool skip_locked <- false, Option[&$list[str]] of_ <- None, bool no_key <- false) -> TortoiseQuerySet;
-    $mtd:"sql"(&self) -> (str, $list[Any]);                                                      # COMPUTE
-    $async $mtd:"explain"(&mut self) -> Result[Any, DbError];
-    $async $mtd:"earliest"(&mut self, &$list[str] orderings) -> Result[Option[TortoiseModel], DbError];
-    $async $mtd:"latest"(&mut self, &$list[str] orderings) -> Result[Option[TortoiseModel], DbError];
-    $async $mtd:"aggregate"(&mut self, &$dict[str, TortoiseFunction] exprs) -> Result[$dict[str, Any], DbError];
-    $async $mtd:"iterate"(&mut self, u32 chunk <- 1000u32) -> $stream[TortoiseModel];            # keyset cursor or server-side cursor; O(chunk) memory
+    $mtd:"try_filter"(&$dict[str, Any] kwargs) -> Result[TortoiseQuerySet, DbError];        # validating form of filter: ERR_ORM_LOOKUP_INVALID on unknown field/lookup
+    $mtd:"group_by"(&$list[str] fields) -> TortoiseQuerySet;
+    $mtd:"in_bulk"(&$list[Any] id_list, Option[str] field_name <- None) -> $handle[Result[$dict[Any, TortoiseModel], DbError]];
+    $mtd:"raw"(str sql, Option[&$list[Any]] params <- None) -> TortoiseQuerySet;            # params bound, never interpolated
+    $mtd:"using_db"(str connection_name) -> TortoiseQuerySet;
+    $mtd:"select_for_update"(bool nowait <- false, bool skip_locked <- false, Option[&$list[str]] of_ <- None, bool no_key <- false) -> TortoiseQuerySet;
+    $mtd:"sql"() -> (str, $list[Any]);                                                      # COMPUTE
+    $async $mtd:"explain"() -> Result[Any, DbError];
+    $async $mtd:"earliest"(&$list[str] orderings) -> Result[Option[TortoiseModel], DbError];
+    $async $mtd:"latest"(&$list[str] orderings) -> Result[Option[TortoiseModel], DbError];
+    $async $mtd:"aggregate"(&$dict[str, TortoiseFunction] exprs) -> Result[$dict[str, Any], DbError];
+    $async $mtd:"iterate"(u32 chunk <- 1000u32) -> $stream[TortoiseModel];            # keyset cursor or server-side cursor; O(chunk) memory
 }
 
 $cls: "TortoiseModelExt" {
@@ -506,9 +506,9 @@ $cls: "TortoiseModelExt" {
     $static $async $method: "bulk_create_ex"(&$list[TortoiseModel] objects, Option[u32] batch_size <- None, bool ignore_conflicts <- false, Option[&$list[str]] update_fields <- None, Option[&$list[str]] on_conflict <- None) -> Result[$void, DbError];
     $static $async $method: "in_bulk"(&$list[Any] ids) -> Result[$dict[Any, TortoiseModel], DbError];
     $static $method: "describe"(bool serializable <- true) -> $dict[str, Any];
-    $mtd:"clone"(&self, Option[Any] pk <- None) -> TortoiseModel;
-    $async $mtd:"update_from_dict"(&mut self, &$dict[str, Any] data) -> Result[TortoiseModel, DbError];
-    $async $mtd:"save_ex"(&mut self, Option[&$list[str]] update_fields <- None, Option[str] using_db <- None, bool force_create <- false, bool force_update <- false) -> Result[$void, DbError];
+    $mtd:"clone"(Option[Any] pk <- None) -> TortoiseModel;
+    $async $mtd:"update_from_dict"(&$dict[str, Any] data) -> Result[TortoiseModel, DbError];
+    $async $mtd:"save_ex"(Option[&$list[str]] update_fields <- None, Option[str] using_db <- None, bool force_create <- false, bool force_update <- false) -> Result[$void, DbError];
 }
 
 $cls: "TortoiseMeta" { $field: bool abstract; $field: Option[str] table; $field: Option[str] schema; $field: Option[str] table_description; $field: $list[$list[str]] unique_together; $field: $list[$list[str]] indexes; $field: $list[str] ordering; $field: Option[str] manager; $field: Option[str] app; }
@@ -563,7 +563,7 @@ Golden rendering (PostgreSQL dialect): `User.filter(name__icontains="x").limit(3
 
 ```vetra
 $async $fn:"place_order"(u64 user_id, u64 sku_id, u32 qty) -> Result[u64, DbError] {
-    $ret tortoise_atomic(None, || {
+    $fn:"place_order_tx"() -> Result[u64, DbError] {     # multi-line body: named $fn bound by name (best practice, no brace lambda)
         # lock the stock row so concurrent buyers serialize on it
         $var: Option[TortoiseModel] stock <- TortoiseQuerySet::for_model("Stock")
             .filter(&{ "sku_id": sku_id }).select_for_update(false, false, None, false).first().await?;
@@ -573,7 +573,8 @@ $async $fn:"place_order"(u64 user_id, u64 sku_id, u32 qty) -> Result[u64, DbErro
             .update(&{ "on_hand": TortoiseF::new("on_hand") - qty }).await?;       # F-expression: single UPDATE, no read-modify-write race
         $var: TortoiseModel o <- TortoiseModel::create(&{ "user_id": user_id, "sku_id": sku_id, "qty": qty }).await?;
         $ret Ok(o.get_u64("id"));
-    }).await;
+    }
+    $ret tortoise_atomic(None, place_order_tx).await;
 }
 ```
 
@@ -592,37 +593,37 @@ Surface triaged: `pony.orm` (`Database`, `Entity`, attributes, `db_session`, `se
 $cls: "PonyRequired"     [T] { $field: T value; }
 $cls: "PonyOptional"     [T] { $field: Option[T] value; }
 $cls: "PonyPrimaryKey"   [T] { $field: T value; bool auto; }
-$cls: "PonySet"          [T] { $field: str reverse; $mtd:"add"(&mut self, T item) -> void; $mtd:"remove"(&mut self, T item) -> void; $mtd:"select"($self_ref, fn(&T) -> bool pred) -> PonyQuery[T]; }
+$cls: "PonySet"          [T] { $field: str reverse; $mtd:"add"(T item) -> void; $mtd:"remove"(T item) -> void; $mtd:"select"(fn(&T) -> bool pred) -> PonyQuery[T]; }
 $cls: "PonyCompositeKey"     { $static $method: "new"(&$list[str] attrs) -> PonyCompositeKey; }
 $cls: "PonyJson"             { $field: Any data; }
 $cls: "PonyPredicateExpr"    { $field: str ast_sql_ir; }
 
 $cls: "PonyQuery"[T] {
-    $mtd:"filter"(&self, fn(&T) -> bool pred) -> PonyQuery[T];
-    $mtd:"order_by"(&self, &$list[Any] exprs) -> PonyQuery[T];
-    $mtd:"limit"(&self, u64 limit, u64 offset <- 0u64) -> $list[T];
-    $mtd:"page"(&self, u32 pagenum, u32 pagesize <- 10u32) -> $list[T];
-    $mtd:"first"(&mut self) -> Option[T];
-    $mtd:"get"(&mut self) -> Option[T];
-    $mtd:"exists"(&mut self) -> bool;
-    $mtd:"count"(&mut self) -> u64;
-    $mtd:"sum"(&mut self) -> f64;
-    $mtd:"avg"(&mut self) -> f64;
-    $mtd:"for_update"(&self, bool nowait <- false) -> PonyQuery[T];
-    $mtd:"prefetch"(&self, &$list[str] attrs) -> PonyQuery[T];
-    $mtd:"to_sql"($self_ref) -> str;
+    $mtd:"filter"(fn(&T) -> bool pred) -> PonyQuery[T];
+    $mtd:"order_by"(&$list[Any] exprs) -> PonyQuery[T];
+    $mtd:"limit"(u64 limit, u64 offset <- 0u64) -> $list[T];
+    $mtd:"page"(u32 pagenum, u32 pagesize <- 10u32) -> $list[T];
+    $mtd:"first"() -> Option[T];
+    $mtd:"get"() -> Option[T];
+    $mtd:"exists"() -> bool;
+    $mtd:"count"() -> u64;
+    $mtd:"sum"() -> f64;
+    $mtd:"avg"() -> f64;
+    $mtd:"for_update"(bool nowait <- false) -> PonyQuery[T];
+    $mtd:"prefetch"(&$list[str] attrs) -> PonyQuery[T];
+    $mtd:"to_sql"() -> str;
 }
 
 $cls: "PonyEntity" {
-    $mtd:"set"(&mut self, &$dict[str, Any] kwargs) -> void;
-    $mtd:"delete"(&mut self) -> void;
-    $mtd:"to_dict"($self_ref, Option[&$list[str]] only <- None, bool related_objects <- false) -> $dict[str, Any];
+    $mtd:"set"(&$dict[str, Any] kwargs) -> void;
+    $mtd:"delete"() -> void;
+    $mtd:"to_dict"(Option[&$list[str]] only <- None, bool related_objects <- false) -> $dict[str, Any];
 }
 
 $cls: "PonyDatabase" {
-    $mtd:"bind"(&mut self, str provider, str filename_or_host, bool create_db <- false) -> Result[void, DbOperationalError];
-    $mtd:"generate_mapping"(&mut self, bool create_tables <- false, bool check_tables <- true) -> Result[void, DbError];
-    $mtd:"execute"(&mut self, str sql, Option[&$dict[str, Any]] globals <- None) -> Result[Box[dyn DbApiCursor], DbError];
+    $mtd:"bind"(str provider, str filename_or_host, bool create_db <- false) -> Result[void, DbOperationalError];
+    $mtd:"generate_mapping"(bool create_tables <- false, bool check_tables <- true) -> Result[void, DbError];
+    $mtd:"execute"(str sql, Option[&$dict[str, Any]] globals <- None) -> Result[Box[dyn DbApiCursor], DbError];
 }
 
 $fn:"pony_select"[T](fn(&T) -> Any gen_expr) -> PonyQuery[T];
@@ -655,28 +656,28 @@ $cls: "PonyEntityExt" {
     $static $method: "select_random"(u32 limit) -> $list[PonyEntity];
     $static $method: "get_for_update"(&$dict[str, Any] kwargs) -> Option[PonyEntity];
     $static $method: "exists"(&$dict[str, Any] kwargs) -> bool;
-    $mtd:"load"(&mut self, Option[&$list[str]] attrs <- None) -> void;                           # fetch lazy attributes
-    $mtd:"flush"(&mut self) -> Result[$void, DbError];
-    $mtd:"get_pk"($self_ref) -> Any;
-    $mtd:"before_insert"(&mut self) -> void;      # hooks, overridable
-    $mtd:"after_insert"(&mut self) -> void;
-    $mtd:"before_update"(&mut self) -> void;
-    $mtd:"after_update"(&mut self) -> void;
-    $mtd:"before_delete"(&mut self) -> void;
-    $mtd:"after_delete"(&mut self) -> void;
+    $mtd:"load"(Option[&$list[str]] attrs <- None) -> void;                           # fetch lazy attributes
+    $mtd:"flush"() -> Result[$void, DbError];
+    $mtd:"get_pk"() -> Any;
+    $mtd:"before_insert"() -> void;      # hooks, overridable
+    $mtd:"after_insert"() -> void;
+    $mtd:"before_update"() -> void;
+    $mtd:"after_update"() -> void;
+    $mtd:"before_delete"() -> void;
+    $mtd:"after_delete"() -> void;
 }
 
 $cls: "PonyQueryExt"[T] {
-    $mtd:"where"(&self, fn(&T) -> bool pred) -> PonyQuery[T];
-    $mtd:"random"(&self, u32 limit) -> $list[T];
-    $mtd:"fetch"(&mut self, Option[u64] limit <- None, u64 offset <- 0u64) -> $list[T];
-    $mtd:"min"(&mut self) -> Option[Any];
-    $mtd:"max"(&mut self) -> Option[Any];
-    $mtd:"group_concat"(&mut self, str sep <- ",", bool distinct <- false) -> str;
-    $mtd:"distinct"(&self) -> PonyQuery[T];
-    $mtd:"without_distinct"(&self) -> PonyQuery[T];
-    $mtd:"show"(&self) -> str;                       # result table as text
-    $mtd:"delete"(&mut self, bool bulk <- false) -> u64;   # bulk=true: single DELETE, no hooks, no identity-map update
+    $mtd:"where"(fn(&T) -> bool pred) -> PonyQuery[T];
+    $mtd:"random"(u32 limit) -> $list[T];
+    $mtd:"fetch"(Option[u64] limit <- None, u64 offset <- 0u64) -> $list[T];
+    $mtd:"min"() -> Option[Any];
+    $mtd:"max"() -> Option[Any];
+    $mtd:"group_concat"(str sep <- ",", bool distinct <- false) -> str;
+    $mtd:"distinct"() -> PonyQuery[T];
+    $mtd:"without_distinct"() -> PonyQuery[T];
+    $mtd:"show"() -> str;                       # result table as text
+    $mtd:"delete"(bool bulk <- false) -> u64;   # bulk=true: single DELETE, no hooks, no identity-map update
 }
 
 # session options and database providers
@@ -712,13 +713,14 @@ Golden rendering (PostgreSQL): `select(c.name for c in Customer if c.age > 18 an
 
 ```vetra
 $async $fn:"promote_active_customers"(PonyDatabase db, u32 min_orders) -> Result[u64, DbError] {
-    $ret pony_db_session(|| {
+    $fn:"promote_tx"() -> Result[u64, DbError] {     # multi-line body: named $fn bound by name (best practice, no brace lambda)
         # captured min_orders becomes a bound parameter; c.orders is a Set, count() compiles to a correlated COUNT
-        $var: $list[Any] rows <- pony_select(|c: &Customer| c.status == "active" && c.orders.count() >= min_orders).fetch(Some(500), 0)?;
+        $var: $list[Any] rows <- pony_select($lambda(&Customer c): c.status == "active" && c.orders.count() >= min_orders).fetch(Some(500), 0)?;
         $var: u64 n <- 0u64;
         $for c in rows { c.set(&{ "status": "vip" }); n <- n + 1u64; }       # optimistic check adds WHERE status = 'active'
         $ret Ok(n);
-    }, true, 3u8).await;                                                    # optimistic=true, retry up to 3 times
+    }
+    $ret pony_db_session(promote_tx, true, 3u8).await;                                                    # optimistic=true, retry up to 3 times
 }
 ```
 
@@ -733,7 +735,7 @@ Surface triaged: `sqlobject.{SQLObject, sqlhub, col, joins, sqlbuilder, dbconnec
 ```vetra
 # B. SQLObject ($std::sqlobject): Classic Table-to-Class Active Record ORM
 # ==========================================
-$cls: "SqlHub"                 { $mtd:"set_thread_connection"(&mut self, Box[dyn DbApiConnection] conn) -> void; $mtd:"get_connection"($self_ref) -> Box[dyn DbApiConnection]; }
+$cls: "SqlHub"                 { $mtd:"set_thread_connection"(Box[dyn DbApiConnection] conn) -> void; $mtd:"get_connection"() -> Box[dyn DbApiConnection]; }
 $cls: "StringCol"              { $static $method: "new"(Option[u32] length <- None, bool unique <- false) -> StringCol; }
 $cls: "IntCol"                 { $field: Option[i64] default_val; }
 $cls: "FloatCol"               { $field: Option[f64] default_val; }
@@ -742,16 +744,16 @@ $cls: "DateTimeCol"            { $field: Option[str] default_val; }
 $cls: "ForeignKeyCol"          { $static $method: "new"(str foreign_key_cls, Option[str] cascade <- None) -> ForeignKeyCol; }
 $cls: "MultipleJoin"           { $static $method: "new"(str other_cls) -> MultipleJoin; }
 $cls: "RelatedJoin"            { $static $method: "new"(str other_cls, Option[str] intermediate_table <- None) -> RelatedJoin; }
-$cls: "SQLObjectSelectResults" { $mtd:"filter"($self_ref, Any condition) -> SQLObjectSelectResults; $mtd:"orderBy"($self_ref, str col) -> SQLObjectSelectResults; $mtd:"limit"($self_ref, u64 count) -> $list[SQLObject]; $mtd:"count"($self_ref) -> u64; }
+$cls: "SQLObjectSelectResults" { $mtd:"filter"(Any condition) -> SQLObjectSelectResults; $mtd:"orderBy"(str col) -> SQLObjectSelectResults; $mtd:"limit"(u64 count) -> $list[SQLObject]; $mtd:"count"() -> u64; }
 
 $cls: "SQLObject" {
     $static $method: "createTable"(bool ifNotExists <- true) -> Result[void, DbError];
     $static $method: "dropTable"(bool ifExists <- true) -> Result[void, DbError];
     $static $method: "select"(Option[Any] clause <- None, Option[str] orderBy <- None) -> SQLObjectSelectResults;
     $static $method: "get"(i64 id) -> Result[SQLObject, NoResultFound];
-    $mtd:"set"(&mut self, &$dict[str, Any] kwargs) -> Result[void, DbError];
-    $mtd:"sync"(&mut self) -> Result[void, DbError];
-    $mtd:"destroySelf"(&mut self) -> Result[void, DbError];
+    $mtd:"set"(&$dict[str, Any] kwargs) -> Result[void, DbError];
+    $mtd:"sync"() -> Result[void, DbError];
+    $mtd:"destroySelf"() -> Result[void, DbError];
 }
 
 $fn:"connection_for_uri"(str uri, bool debug <- false) -> Result[Box[dyn DbApiConnection], DbOperationalError];
@@ -798,23 +800,23 @@ $cls: "SQLObjectExt" {
     $static $method: "clearTable"() -> Result[$void, DbError];
     $static $method: "createTableSQL"() -> $list[str];                                  # COMPUTE; DDL text, one entry per statement
     $static $method: "dropTableSQL"() -> str;
-    $mtd:"syncUpdate"(&mut self) -> Result[$void, DbError];                              # flush lazyUpdate
-    $mtd:"expire"(&mut self) -> void;
-    $mtd:"id"($self_ref) -> i64;
-    $mtd:"sqlmeta"($self_ref) -> SqlMeta;
+    $mtd:"syncUpdate"() -> Result[$void, DbError];                              # flush lazyUpdate
+    $mtd:"expire"() -> void;
+    $mtd:"id"() -> i64;
+    $mtd:"sqlmeta"() -> SqlMeta;
 }
 
 $cls: "SQLObjectSelectResultsExt" {
-    $mtd:"distinct"($self_ref) -> SQLObjectSelectResults;
-    $mtd:"reversed"($self_ref) -> SQLObjectSelectResults;
-    $mtd:"getOne"(&mut self, Option[SQLObject] default <- None) -> Result[SQLObject, DbError];
-    $mtd:"sum"(&mut self, str col) -> Result[Option[Any], DbError];
-    $mtd:"min"(&mut self, str col) -> Result[Option[Any], DbError];
-    $mtd:"max"(&mut self, str col) -> Result[Option[Any], DbError];
-    $mtd:"avg"(&mut self, str col) -> Result[Option[Any], DbError];
-    $mtd:"throughTo"($self_ref, str attr) -> SQLObjectSelectResults;
-    $mtd:"lazyColumns"($self_ref, bool on <- true) -> SQLObjectSelectResults;
-    $mtd:"sql"($self_ref) -> str;
+    $mtd:"distinct"() -> SQLObjectSelectResults;
+    $mtd:"reversed"() -> SQLObjectSelectResults;
+    $mtd:"getOne"(Option[SQLObject] default <- None) -> Result[SQLObject, DbError];
+    $mtd:"sum"(str col) -> Result[Option[Any], DbError];
+    $mtd:"min"(str col) -> Result[Option[Any], DbError];
+    $mtd:"max"(str col) -> Result[Option[Any], DbError];
+    $mtd:"avg"(str col) -> Result[Option[Any], DbError];
+    $mtd:"throughTo"(str attr) -> SQLObjectSelectResults;
+    $mtd:"lazyColumns"(bool on <- true) -> SQLObjectSelectResults;
+    $mtd:"sql"() -> str;
 }
 
 # SQLBuilder: expression namespace Model.q.<column>, operators and statements
@@ -837,8 +839,8 @@ $enum: SqlObjectEvent { RowCreate, RowCreated, RowUpdate, RowUpdated, RowDestroy
 $fn:"so_listen"(SqlObjectEvent ev, str cls, fn(Any) -> void handler) -> void;
 
 # inheritance / versioning / admin
-$cls: "InheritableSQLObject" { $field: Option[str] child_name; $mtd:"get_child"(&mut self) -> Result[SQLObject, DbError]; }
-$cls: "SqlObjectVersioning"  { $static $method: "new"(Option[str] suffix <- None) -> SqlObjectVersioning; $mtd:"versions"(&mut self) -> Result[$list[SQLObject], DbError]; $mtd:"restore"(&mut self, i64 version_id) -> Result[$void, DbError]; }
+$cls: "InheritableSQLObject" { $field: Option[str] child_name; $mtd:"get_child"() -> Result[SQLObject, DbError]; }
+$cls: "SqlObjectVersioning"  { $static $method: "new"(Option[str] suffix <- None) -> SqlObjectVersioning; $mtd:"versions"() -> Result[$list[SQLObject], DbError]; $mtd:"restore"(i64 version_id) -> Result[$void, DbError]; }
 $cls: "SqlObjectAdmin" {
     $static $async $method: "create"(&$list[str] classes, bool if_not_exists <- true) -> Result[$void, DbError];
     $static $method: "sql"(&$list[str] classes) -> $list[str];                         # print DDL
@@ -1035,15 +1037,17 @@ $test: "orm_in_memory_sqlite_atomic_savepoint" {
     $var: PeeweeSqliteDatabase db <- PeeweeSqliteDatabase::new(":memory:", None);
     db.connect(true)?;
     db.execute_sql("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER)", None)?;
-    db.atomic_run(|| {
+    $fn:"inner_tx"() -> Result[$void, DbError] {
+        db.execute_sql("INSERT INTO t (v) VALUES (2)", None)?;
+        $ret Err(DbError::from_kind(OrmErrorKind::ERR_ORM_INTEGRITY_VIOLATION));
+    }
+    $fn:"outer_tx"() -> Result[$void, DbError] {
         db.execute_sql("INSERT INTO t (v) VALUES (1)", None)?;
-        $var: Result[$void, DbError] inner <- db.atomic_run(|| {                 # nested -> SAVEPOINT
-            db.execute_sql("INSERT INTO t (v) VALUES (2)", None)?;
-            $ret Err(DbError::from_kind(OrmErrorKind::ERR_ORM_INTEGRITY_VIOLATION));
-        });
+        $var: Result[$void, DbError] inner <- db.atomic_run(inner_tx);          # nested -> SAVEPOINT
         assert_true(inner.is_err());                                             # inner rolled back to savepoint only
         $ret Ok(());
-    })?;
+    }
+    db.atomic_run(outer_tx)?;
     $var: $list[$list[Any]] rows <- db.execute_sql("SELECT v FROM t", None)?.fetchall()?;
     assert_eq(rows.len(), 1usize);                                               # only v = 1 survived
     db.close();

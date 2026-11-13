@@ -273,7 +273,7 @@ $struct: $state_jsonl_rotated_reopened {
 $struct: GeoJsonFeatureCollection {
     $field: Arr[float64:4] bbox_wgs84;
     $field: usize feature_count;
-    $fn:"validate_rfc7946_right_hand_rule"(&self) -> Result[void, JsonError];
+    $fn:"validate_rfc7946_right_hand_rule"() -> Result[void, JsonError];
 }
 
 # vmem tier placement: $tier0_cache (decorator form removed; not defined by conventions, R2-D5-02)
@@ -377,7 +377,7 @@ $cls: ($name <- "JsonStreamWriter") {
 }
 
 # ---------- typed derive (reuses $@ser decorators of std-serialization) ----------
-$trait: JsonSerialize   { $fn:"to_json"(&self) -> Result[JsonValue, JsonError]; }          # blanket impl for every T: $std::serialize::Serialize
+$trait: JsonSerialize   { $fn:"to_json"() -> Result[JsonValue, JsonError]; }          # blanket impl for every T: $std::serialize::Serialize
 $trait: JsonDeserialize { $fn:"from_json"(const &JsonValue v) -> Result[Self, JsonError]; } # blanket impl for every T: $std::serialize::Deserialize
 # Field decorators honoured: $@ser(rename: "x"), rename_all, skip, skip_if, default, flatten, deny_unknown, with, redact.
 # Missing required field -> ERR_JSON_MISSING_FIELD; wrong JSON type for the field -> ERR_JSON_TYPE_MISMATCH (path of the field in the error).
@@ -477,12 +477,12 @@ I/O failures (`ENOENT`, `EIO`, ...) are `IoError` ([`std-io-library.md`](../core
 
 | Type / Class | Ownership & memory | Thread-safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `JsonDocument` | owns structural tape (8 B/node) + string arena in `$tier2_dram`; mmap variant borrows pages | `Sync` for reads; patch/merge need `&mut self` | parse O(bytes) (~2-4 GB/s with AVX-512 / ~1.5 GB/s NEON); `pointer` O(depth x keys) object / O(1) array; object key lookup O(log k) over sorted-key side index built lazily after 16 members | zero-copy string views valid while the document lives |
+| `JsonDocument` | owns structural tape (8 B/node) + string arena in `$tier2_dram`; mmap variant borrows pages | `Sync` for reads; patch/merge need mutating operations | parse O(bytes) (~2-4 GB/s with AVX-512 / ~1.5 GB/s NEON); `pointer` O(depth x keys) object / O(1) array; object key lookup O(log k) over sorted-key side index built lazily after 16 members | zero-copy string views valid while the document lives |
 | `JsonValue` tree | owns heap nodes | `Send`; `Sync` if immutable (`$frozen`) | build O(n) | `JsonDocument::to_owned` O(n) |
-| `IJsonParser` / `JsonPullReader` | bounded ring buffer (default 64 KiB, `$tier0_cache`-sized chunks) | `&mut self` | O(1) RAM, O(bytes) I/O | `skip_children` is O(subtree bytes) with no allocation |
-| `JsonlStreamReader` / `JsonlAppender` | owns fd + checkpoint (inode, offset, line) | `&mut self`; advisory `flock` for single writer | O(line bytes) | crash recovery truncates a torn final line |
-| `JsonSchemaValidator` | compiled keyword program, `.rodata`-like immutable | `Sync`; `validate` takes `&self` | O(instance nodes x applicable keywords); `$ref` resolved at compile time | share across routines; no per-validation allocation except error collection |
-| `JsonConfigEditor` | owns the original source text + span table | `&mut self` | edit O(span) + O(n) re-index of following spans | `to_string` is O(n) |
+| `IJsonParser` / `JsonPullReader` | bounded ring buffer (default 64 KiB, `$tier0_cache`-sized chunks) | mutating operations | O(1) RAM, O(bytes) I/O | `skip_children` is O(subtree bytes) with no allocation |
+| `JsonlStreamReader` / `JsonlAppender` | owns fd + checkpoint (inode, offset, line) | mutating operations; advisory `flock` for single writer | O(line bytes) | crash recovery truncates a torn final line |
+| `JsonSchemaValidator` | compiled keyword program, `.rodata`-like immutable | `Sync`; `validate` is read-only | O(instance nodes x applicable keywords); `$ref` resolved at compile time | share across routines; no per-validation allocation except error collection |
+| `JsonConfigEditor` | owns the original source text + span table | mutating operations | edit O(span) + O(n) re-index of following spans | `to_string` is O(n) |
 
 ## 8.4 Edge cases & normative behaviours
 

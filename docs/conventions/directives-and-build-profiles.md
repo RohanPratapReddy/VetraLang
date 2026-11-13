@@ -824,9 +824,9 @@ Vetra defines build directives and pragmas governing the execution of `$vec`, `$
 @simd_align(64)
 @poly_opt("fft_threshold: 64")
 @linalg_backend("accelerator")
-$fn:"spectral_signal_analysis"($vec<f64, 1024> signal, $mat<f64, 1024, 1024> kernel_mat) -> $vec<f64, 1024> {
+$fn:"spectral_signal_analysis"($vec[f64, 1024] signal, $mat[f64, 1024, 1024] kernel_mat) -> $vec[f64, 1024] {
     $var: filtered <- kernel_mat @ signal         # Accelerated matrix-vector product
-    $var: p_filt   <- $poly<f64>::from_vec(filtered)
+    $var: p_filt   <- $poly[f64]::from_vec(filtered)
     $var: p_sq     <- p_filt * p_filt             # Dispatches to FFT polynomial convolution
     $ret p_sq.to_vec()
 }
@@ -846,7 +846,7 @@ Execution class: all four are compile-time hints; the operations they steer are 
 ```vetra
 @simd_align(64)
 @linalg_backend("auto")
-$fn:"solve_normal_equations"($mat<f64, 512, 64> X, $vec<f64, 512> y) -> $vec<f64, 64> {
+$fn:"solve_normal_equations"($mat[f64, 512, 64] X, $vec[f64, 512] y) -> $vec[f64, 64] {
     '''Least squares via the normal equations: (X^T X) w = X^T y. Raises E9104 / E9105 on singular or non positive definite Gram matrices.'''
     $var: gram <- X.T @ X;               # 64 x 64, symmetric positive semi-definite
     $var: rhs  <- X.T @ y;               # 64

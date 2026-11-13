@@ -73,7 +73,7 @@ The complete method set of `Result[T, E]` and `Option[T]` is declared in [`std-e
 | Vetra | Semantics (invariants) | Rust | C++23 `std::expected` / `optional` | Java | Python |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `is_ok` / `is_err` | tag test; no side effect | `is_ok` / `is_err` | `has_value()` | `Optional.isPresent` | `isinstance` on a result wrapper |
-| `ok()` / `err()` | consumes self; discards the other side (runs its `$drop` exactly once) | `ok` / `err` | `value_or` / `error()` | n/a | n/a |
+| `ok()` / `err()` | consumes the value; discards the other side (runs its `$drop` exactly once) | `ok` / `err` | `value_or` / `error()` | n/a | n/a |
 | `map(f)` | applies `f` to `Ok` only; `Err` passes through bit-identical | `map` | `transform` | `Optional.map` | n/a |
 | `map_err(f)` | applies `f` to `Err` only; used to cross error layers | `map_err` | `transform_error` | n/a | `raise X from e` |
 | `and_then(f)` | `f: T -> Result[U, E]`; short-circuits on `Err` (monadic bind) | `and_then` | `and_then` | `flatMap` | n/a |
@@ -93,7 +93,7 @@ The complete method set of `Result[T, E]` and `Option[T]` is declared in [`std-e
 
 ## 1.5 `?` / `$try`: Exact Desugaring
 
-For `expr?` with `expr: Result[T, SrcE]` inside a `$fn`/`$mtd`/closure whose return type is `Result[U, TgtE]`:
+For `expr?` with `expr: Result[T, SrcE]` inside a `$fn`/`$mtd`/`$lambda` whose return type is `Result[U, TgtE]`:
 
 ```text
 match (expr) {
@@ -110,7 +110,7 @@ Rules:
 4. In an `$async` function the function's `$handle[Result[U, TgtE]]` completes with the `Err`; `?` never blocks and never suspends by itself. `$await h?` first awaits (the awaiting itself is ASYNC) then applies `?` to the produced `Result`.
 5. In `$main`, a `Result[void, E]` return is mapped to the process exit status by Section 2.7.
 6. `?` is not allowed in a `$iter[T]` generator body (the item type is `T`, not `Result`); write generators over `Result[T, E]` items instead (`$iter[Result[T, E]]`) and `$yld Err(x)` explicitly.
-7. `?` inside a closure applies to the closure's own return type, never to the enclosing function.
+7. `?` inside a `$lambda` applies to the lambda's own return type, never to the enclosing function.
 8. `$try expr` is the prefix spelling with identical semantics; both lower to the same HIR node, so diagnostics (`E0382`, `E1000` family) are identical.
 
 ```vetra
@@ -128,12 +128,12 @@ $impl: FromError[FileError] for LoadError {
 $fn:"load_port"(str path) -> Result[uint16, LoadError] {
     $var: FileHandle f <- open_telemetry_file(path)?;      # FileError -> LoadError via FromError
     $defer { f.close(); }                                  # runs on both `?` early-return and normal return
-    $var: Config cfg <- parse_config(f).map_err(|_| LoadError::ERR_LOAD_PARSE)?;
+    $var: Config cfg <- parse_config(f).map_err($lambda(_): LoadError::ERR_LOAD_PARSE)?;
     $ret cfg.port().ok_or(LoadError::ERR_LOAD_SCHEMA);
 }
 ```
 
-> **PENDING CONVENTION (R2-A3-12)**: the closure literal `|args| expr` used in `map_err(|_| ...)` is the dominant sibling-doc form but closure/lambda notation is not defined in `docs/conventions/`; until it is, treat it as shorthand for an anonymous `$fn`.
+> **Resolved (R3-4)**: the anonymous function literal is `$lambda{$name}(*args, **kwargs)?: body` (`map_err($lambda(_): ...)`); the former `|args| expr` closure spelling is not Vetra. Definition: [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 30.1.
 
 ## 1.6 Error Trait, Causal Chains and Context
 
@@ -193,14 +193,14 @@ Python 3.11 `ExceptionGroup`/`except*`, Java `Throwable.addSuppressed`, and Go `
 $struct: ErrorGroup {
     $field: str message;
     $field: Vec[AnyError] errors;          # insertion order = completion order is NOT used; order is by task index
-    $fn:"len"(&self) -> usize;
-    $fn:"find"[E: Error](&self) -> Option[&E];        # first member of type E
-    $fn:"split"[E: Error](self) -> (Vec[E], Option[ErrorGroup]);   # `except*` analogue
+    $fn:"len"() -> usize;                                   # read-only
+    $fn:"find"[E: Error]() -> Option[&E];                    # read-only; first member of type E
+    $fn:"split"[E: Error]() -> (Vec[E], Option[ErrorGroup]); # consumes the group; `except*` analogue
 }
 
 $impl: Error for ErrorGroup {
-    $fn:"code"(&self) -> i32 { $ret self.errors[0].code(); }             # first member's code (groups are never empty)
-    $fn:"message"(&self) -> String { $ret f"{self.message}: {self.errors.len()} errors"; }
+    $fn:"code"() -> i32 { $ret $cslf.errors[0].code(); }             # first member's code (groups are never empty)
+    $fn:"message"() -> String { $ret f"{$cslf.message}: {$cslf.errors.len()} errors"; }
 }
 
 $fn:"collect_all"[Iter, T, E: Error](Iter results) -> Result[Vec[T], ErrorGroup];
@@ -296,7 +296,7 @@ $handle: "h_worker" <- $async $fn:"worker_job"(){
 
 ```vetra
 $fn:"run_plugin"(&Plugin p, &Request req) -> Result[Response, PluginFailure] {
-    $var: r <- catch_unwind(|| p.handle(req));          # fence: a plugin bug must not take the host down
+    $var: r <- catch_unwind($lambda: p.handle(req));          # fence: a plugin bug must not take the host down
     match (r) {
         case Ok(resp):  $ret Ok(resp);
         case Err(pay): {
@@ -327,7 +327,7 @@ $fn:"run_plugin"(&Plugin p, &Request req) -> Result[Response, PluginFailure] {
 | `void` / `int32` | `0` / value truncated to `0..127` (values `>= 128` reserved for signal exits) |
 | `Result[void, E]` | `Ok` -> `0`; `Err(e)` -> diagnostic `[E####] message` (with causal chain) on `stderr`, exit `1` |
 | `Result[int32, E]` | `Ok(n)` -> `n`; `Err` as above |
-| implements `$trait: Termination` (`fn report(self) -> ExitCode`) | as returned (analogue of Rust `Termination`, Java `System.exit`, C `exit`) |
+| implements `$trait: Termination` (`fn report() -> ExitCode`, consuming the value) | as returned (analogue of Rust `Termination`, Java `System.exit`, C `exit`) |
 
 An uncaught `$panic` in the main routine: unwinding completes (phase 2), then exit `101`; `-C panic=abort`: `134` (`128 + SIGABRT`); fatal hardware trap: `128 + signo` (`SIGSEGV` -> `139`, `SIGILL` -> `132`, `SIGFPE` -> `136`). The CLI-level exit-code groups are in [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) §5.3. Exit status `101` for panics and `ExitCode` registry (`sysexits.h` parity: `64` usage, `65` data, `66` no input, `69` unavailable, `70` software, `73` cannot create, `74` I/O, `75` temp-fail, `77` permission, `78` config) follow the `ExitCode` enum registered in Section 8.13 (`E13620..E13649`, `discr: "external"`).
 
@@ -719,7 +719,7 @@ $async $fn:"fetch_all"(Vec[str] urls) -> Result[Vec[Bytes], ErrorGroup] {
     $var: Vec[$handle[Result[Bytes, NetError]]] hs <- Vec::new();
     for ($var: usize i in 0..urls.len()) { hs.push(http_get(urls[i])); }     # all started immediately (ASYNC)
     $var: Vec[Result[Bytes, NetError]] done <- $await join_all(hs);          # completion via $intr_cycle
-    $ret collect_all(done.into_iter().map(|r| r.map_err(AnyError::new)));
+    $ret collect_all(done.into_iter().map($lambda(r): r.map_err(AnyError::new)));
 }
 ```
 

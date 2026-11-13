@@ -116,7 +116,7 @@ $enum: MemoryDomain {
 $enum: LeakKind {
     DefiniteUnfreed,         # Reachable pointer lost and never freed
     PossibleInteriorPtr,     # Only interior offset references remain
-    RefCountCycle,           # Shared<T> cycle without Weak<T> breaker
+    RefCountCycle,           # Shared[T] cycle without Weak[T] breaker
     MonotonicGrowthDrift,    # Live bytes grow monotonically across repeated steady-state runs
     GpuUnfreedBuffer,        # Device VRAM buffer / stream / texture never destroyed
     DoubleFreeOrUaf          # Duplicate free or dangling access caught by shadow tags
@@ -269,7 +269,7 @@ $struct: LeakReport {
     uint32 definite_leaks;
     uint32 cycles_detected;
     uint32 drift_warnings;
-    $list<LeakRecord> records;
+    $list[LeakRecord] records;
 }
 
 $struct: EfficiencyScorecard {
@@ -281,7 +281,7 @@ $struct: EfficiencyScorecard {
     float64 parallel_scaling_efficiency_pct;
     float64 arithmetic_intensity_flop_per_byte;
     BottleneckBound primary_bottleneck;
-    $list<string> recommendations;
+    $list[string] recommendations;
 }
 
 $struct: FullProfileBundle {
@@ -325,14 +325,14 @@ $cls: ($name <- "TimeAndSpaceComplexityEstimator") {
     $attr: strategy: SamplingStrategy;
     $attr: time_budget_ms: uint64;
     $attr: max_ram_cap_bytes: uint64;
-    $attr: samples: $list<SubSamplePoint>;
+    $attr: samples: $list[SubSamplePoint];
 
     $build: (SamplingStrategy strategy, uint64 time_budget_ms) {
-        $ins.strategy = strategy;
-        $ins.time_budget_ms = time_budget_ms;
+        $cslf.strategy = strategy;
+        $cslf.time_budget_ms = time_budget_ms;
     }
 
-    $method: "run_subsample_sweep"[Arg]($fn target_fn, $fn gen_input_of_size, $list<uint64> sizes) -> ComplexityFitResult {}
+    $method: "run_subsample_sweep"[Arg]($fn target_fn, $fn gen_input_of_size, $list[uint64] sizes) -> ComplexityFitResult {}
     $method: "extrapolate"(ComplexityFitResult fit, uint64 target_n, uint64 sla_ns, uint64 ram_cap, uint64 vram_cap) -> ExtrapolationForecast {}
 }
 
@@ -348,8 +348,8 @@ $cls: ($name <- "LeakDetector") {
 
 $cls: ($name <- "EfficiencyAnalyzer") {
     $method: "evaluate"(CpuUsageSnapshot cpu, GpuUsageSnapshot gpu, MemoryUsageSnapshot mem) -> EfficiencyScorecard {}
-    $method: "scaling_sweep"[F](F parallel_fn, $list<uint16> worker_counts) -> $list<float64> {}
-    $method: "scan_false_sharing"() -> $list<string> {}
+    $method: "scaling_sweep"[F](F parallel_fn, $list[uint16] worker_counts) -> $list[float64] {}
+    $method: "scan_false_sharing"() -> $list[string] {}
 }
 
 $cls: ($name <- "CodeProfiler") {
@@ -393,7 +393,7 @@ $cls: ($name <- "ProfileReportExporter") {
 - **Call-Site Stack Ledger (`$vmem.$tier0_cache`)**: Lightweight hash table maps `(alloc_ptr -> {size, domain, stack_hash, timestamp})` across system heap (`malloc`), `$std::mem` custom allocators (`Arena`/`Slab`/`Buddy`), `$routine` stack expansions, `$micro_frame` slabs, and GPU device allocations (`GpuGlobalVram`, `GpuPinnedHost`).
 - **Leak Classification Rules**:
   1. **`DefiniteUnfreed` / `GpuUnfreedBuffer`**: Allocations created inside the captured region still live after scope teardown without escaping via return value or channel handoff.
-  2. **`RefCountCycle`**: Walks live `Shared<T>` graphs using trial decrement / Tarjan SCC detection to locate uncollected cycles missing `Weak<T>`.
+  2. **`RefCountCycle`**: Walks live `Shared[T]` graphs using trial decrement / Tarjan SCC detection to locate uncollected cycles missing `Weak[T]`.
   3. **`MonotonicGrowthDrift`**: Executes repeated warmup/steady iterations (`check_steady_state_drift`); uses Theil-Sen linear slope check on post-GC/post-iteration live bytes to prove leak-free stability (`slope ~ 0`) vs. slow leak (`slope > 0 bytes/iter`).
 - **Efficiency & False-Sharing Diagnostics**:
   - Computes **Arithmetic Intensity** $I = \text{FLOPs} / \text{Bytes\_Transferred}$ to place code cleanly on the hardware CPU/GPU **Roofline**.
@@ -498,11 +498,11 @@ $fn:"profile_code"[F](string label, F workload_fn, uint32 warmup <- 5, uint32 it
 $fn:"benchmark_fn"[F](F workload_fn, uint32 warmup <- 10, uint32 iters <- 1000) -> TimingStats {}
 $fn:"measure_cpu_gpu_usage"[F](F workload_fn) -> (CpuUsageSnapshot, GpuUsageSnapshot) {}
 $fn:"measure_ram_vram"[F](F workload_fn) -> MemoryUsageSnapshot {}
-$fn:"estimate_complexity"($fn target_fn, $fn gen_input, $list<uint64> sizes, SamplingStrategy strat <- SamplingStrategy::GeometricDoubling) -> ComplexityFitResult {}
+$fn:"estimate_complexity"($fn target_fn, $fn gen_input, $list[uint64] sizes, SamplingStrategy strat <- SamplingStrategy::GeometricDoubling) -> ComplexityFitResult {}
 $fn:"extrapolate_cost"(ComplexityFitResult fit, uint64 target_n, uint64 sla_ns, uint64 ram_cap, uint64 vram_cap) -> ExtrapolationForecast {}
 $fn:"detect_leaks"[F](F workload_fn, bool track_gpu_vram <- true) -> LeakReport {}
 $fn:"analyze_efficiency"(CpuUsageSnapshot cpu, GpuUsageSnapshot gpu, MemoryUsageSnapshot mem) -> EfficiencyScorecard {}
-$fn:"scaling_sweep"[F](F parallel_fn, $list<uint16> workers) -> $list<float64> {}
+$fn:"scaling_sweep"[F](F parallel_fn, $list[uint16] workers) -> $list[float64] {}
 $fn:"export_report"(FullProfileBundle bundle, ReportFormat fmt, string path) -> Result[bool, string] {}
 ```
 
@@ -545,7 +545,7 @@ $dec: "LeakCheck"(bool track_gpu_vram <- true, bool fail_on_leak <- true) for [F
     }
 }
 
-$dec: "EstimateComplexity"($list<uint64> sizes <- [128, 256, 512, 1024, 4096], uint64 target_n <- 1_000_000) for [Function, Routine, Pipeline] {
+$dec: "EstimateComplexity"($list[uint64] sizes <- [128, 256, 512, 1024, 4096], uint64 target_n <- 1_000_000) for [Function, Routine, Pipeline] {
     $before: { log("Running sub-sampling complexity sweep across sizes:", sizes); }
 }
 
@@ -622,32 +622,32 @@ $struct: ProfilerSchedule { u32 wait <- 0u; u32 warmup <- 1u; u32 active <- 3u; 
 
 $cls: "DlTraceProfiler" {
     $mtd: "new"(&$arr[ProfilerActivity] activities, &ProfilerSchedule schedule, bool record_shapes <- false, bool profile_memory <- false, bool with_stack <- false, bool with_flops <- false) -> DlTraceProfiler;
-    $mtd: "start"($mut self) -> void;
-    $mtd: "step"($mut self) -> void;
-    $mtd: "stop"($mut self) -> void;
+    $mtd: "start"() -> void;
+    $mtd: "step"() -> void;
+    $mtd: "stop"() -> void;
     $mtd: "record_function"(str name, Fn[void()] body) -> void;
-    $mtd: "export_chrome_trace"($self_ref, str path) -> void;
-    $mtd: "export_stacks"($self_ref, str path, str metric <- "self_cuda_time_total") -> void;
-    $mtd: "key_averages"($self_ref, bool group_by_input_shape <- false, bool group_by_stack_n <- 0u) -> $list[$dict];
+    $mtd: "export_chrome_trace"(str path) -> void;
+    $mtd: "export_stacks"(str path, str metric <- "self_cuda_time_total") -> void;
+    $mtd: "key_averages"(bool group_by_input_shape <- false, bool group_by_stack_n <- 0u) -> $list[$dict];
 }
 
 $cls: "FlopCounterMode" {
     $mtd: "new"(bool display <- true, u32 depth <- 2u) -> FlopCounterMode;
-    $mtd: "get_total_flops"($self_ref) -> u64;
-    $mtd: "get_flop_counts"($self_ref) -> $dict;
+    $mtd: "get_total_flops"() -> u64;
+    $mtd: "get_flop_counts"() -> $dict;
 }
 
 $cls: "SummaryWriter" {
     $mtd: "new"(str log_dir <- "runs/", u64 flush_secs <- 120u) -> SummaryWriter;
-    $mtd: "add_scalar"($mut self, str tag, float64 scalar_value, u64 global_step) -> void;
-    $mtd: "add_scalars"($mut self, str main_tag, $dict tag_scalar_dict, u64 global_step) -> void;
-    $mtd: "add_histogram"($mut self, str tag, &$param[float32] values, u64 global_step) -> void;
-    $mtd: "add_image"($mut self, str tag, &TorchTensor[uint8] img_tensor, u64 global_step) -> void;
-    $mtd: "add_hparams"($mut self, $dict hparam_dict, $dict metric_dict) -> void;
-    $mtd: "add_text"($mut self, str tag, str text_string, u64 global_step) -> void;
-    $mtd: "add_embedding"($mut self, &TorchTensor[float32] mat, Option[$list[str]] metadata <- None, u64 global_step <- 0u) -> void;
-    $mtd: "flush"($mut self) -> void;
-    $mtd: "close"($mut self) -> void;
+    $mtd: "add_scalar"(str tag, float64 scalar_value, u64 global_step) -> void;
+    $mtd: "add_scalars"(str main_tag, $dict tag_scalar_dict, u64 global_step) -> void;
+    $mtd: "add_histogram"(str tag, &$param[float32] values, u64 global_step) -> void;
+    $mtd: "add_image"(str tag, &TorchTensor[uint8] img_tensor, u64 global_step) -> void;
+    $mtd: "add_hparams"($dict hparam_dict, $dict metric_dict) -> void;
+    $mtd: "add_text"(str tag, str text_string, u64 global_step) -> void;
+    $mtd: "add_embedding"(&TorchTensor[float32] mat, Option[$list[str]] metadata <- None, u64 global_step <- 0u) -> void;
+    $mtd: "flush"() -> void;
+    $mtd: "close"() -> void;
 }
 ```
 
@@ -789,10 +789,10 @@ $test: "complexity_classifies_linear_and_quadratic" {
 }
 
 $test: "bench_detects_2x_regression_and_ignores_noise" {
-    $var: BenchResult base <- bench("fast", || black_box(sum_range(1000)), BenchConfig::default()).await.unwrap();
-    $var: BenchResult slow <- bench("slow", || { black_box(sum_range(1000)); black_box(sum_range(1000)); }, BenchConfig::default()).await.unwrap();
+    $var: BenchResult base <- bench("fast", $lambda: black_box(sum_range(1000)), BenchConfig::default()).await.unwrap();
+    $var: BenchResult slow <- bench("slow", $lambda: black_box(sum_range(1000)); black_box(sum_range(1000)), BenchConfig::default()).await.unwrap();
     assert_eq(bench_compare(&base, &slow, 0.05), ChangeVerdict::Regressed);
-    $var: BenchResult again <- bench("fast", || black_box(sum_range(1000)), BenchConfig::default()).await.unwrap();
+    $var: BenchResult again <- bench("fast", $lambda: black_box(sum_range(1000)), BenchConfig::default()).await.unwrap();
     assert_eq(bench_compare(&base, &again, 0.05), ChangeVerdict::Unchanged);
 }
 ```
@@ -941,9 +941,9 @@ $cls: "HookProfilerBridge" {
     $field: bool capture_flops;
     $field: bool capture_vmem_migrations;
 
-    $mtd: "attach_module_probe"($mut self, &Module m) -> RemovableHandle;
-    $mtd: "attach_slab_migration_probe"($mut self, u64 slab_id) -> RemovableHandle;
-    $mtd: "detach_all"($mut self) -> u64;
+    $mtd: "attach_module_probe"(&Module m) -> RemovableHandle;
+    $mtd: "attach_slab_migration_probe"(u64 slab_id) -> RemovableHandle;
+    $mtd: "detach_all"() -> u64;
 }
 ```
 
@@ -1029,9 +1029,9 @@ The ordinals are names only (error document section 8.9): they never appear as n
 ```vetra
 $test: "leak_detector_flags_linear_leak_and_passes_clean_code" {
     $var: $list[$buf[u8]] sink <- $list::new();
-    $var: LeakReport bad <- detect_leaks(|| { sink.push($buf[u8].new(1024u)); }, false).await.unwrap();
+    $var: LeakReport bad <- detect_leaks($lambda: sink.push($buf[u8].new(1024u)), false).await.unwrap();
     assert_true(bad.definite_leaks > 0 || bad.drift_warnings > 0);
-    $var: LeakReport good <- detect_leaks(|| { $var: $buf[u8] tmp <- $buf[u8].new(1024u); black_box(tmp); }, false).await.unwrap();
+    $var: LeakReport good <- detect_leaks($lambda: $var: $buf[u8] tmp <- $buf[u8].new(1024u); black_box(tmp), false).await.unwrap();
     assert_eq(good.total_leaked_cpu_bytes, 0u64);
 }
 

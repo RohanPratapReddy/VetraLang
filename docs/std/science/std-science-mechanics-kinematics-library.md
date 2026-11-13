@@ -424,11 +424,11 @@ $struct: JointSpec {
 
 $cls: "ArticulatedTree" {
     $mtd: "build"(&$arr[JointSpec] joints) -> Result[ArticulatedTree, MechanicsError];
-    $mtd: "inverse_dynamics_rnea"(&ArticulatedTree self, &$arr[float64] q, &$arr[float64] qd, &$arr[float64] qdd, Arr[float64:3] gravity <- [0.0, 0.0, -9.80665]) -> Result[$arr[float64], MechanicsError];
-    $mtd: "mass_matrix_crba"(&ArticulatedTree self, &$arr[float64] q) -> Result[Mat[float64], MechanicsError];
-    $mtd: "forward_dynamics_aba"(&ArticulatedTree self, &$arr[float64] q, &$arr[float64] qd, &$arr[float64] tau, Arr[float64:3] gravity <- [0.0, 0.0, -9.80665]) -> Result[$arr[float64], MechanicsError];
-    $mtd: "frame_jacobian"(&ArticulatedTree self, &$arr[float64] q, u32 joint_index) -> Result[Mat[float64], MechanicsError];
-    $mtd: "total_energy"(&ArticulatedTree self, &$arr[float64] q, &$arr[float64] qd) -> float64;
+    $mtd: "inverse_dynamics_rnea"(&$arr[float64] q, &$arr[float64] qd, &$arr[float64] qdd, Arr[float64:3] gravity <- [0.0, 0.0, -9.80665]) -> Result[$arr[float64], MechanicsError];
+    $mtd: "mass_matrix_crba"(&$arr[float64] q) -> Result[Mat[float64], MechanicsError];
+    $mtd: "forward_dynamics_aba"(&$arr[float64] q, &$arr[float64] qd, &$arr[float64] tau, Arr[float64:3] gravity <- [0.0, 0.0, -9.80665]) -> Result[$arr[float64], MechanicsError];
+    $mtd: "frame_jacobian"(&$arr[float64] q, u32 joint_index) -> Result[Mat[float64], MechanicsError];
+    $mtd: "total_energy"(&$arr[float64] q, &$arr[float64] qd) -> float64;
 }
 
 $cls: "MultibodyWorld" {

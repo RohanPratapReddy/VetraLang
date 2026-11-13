@@ -393,7 +393,7 @@ __tc_rings__           <- { $p0_slots: 4096; $p1_slots: 16384; $p2_slots: 65536;
 __vm_tierup__          <- { $t1_to_t2: 1000; $t2_to_t3_osr: 10000; };
 __dbg_ttd__            <- { $enable_reverse_step: true; $trace_ring_mb: 512; };
 __wube_mode__          <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
-__wube_clip__          <- { $policy: "agc"; $lambda: 0.01; $init_scale: 65536.0; };
+__wube_clip__          <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };   # key renamed from `$lambda` to `$agc_rate` because `$lambda` is now the lambda keyword (R3-LAM-05 resolved)
 __wube_ckpt__          <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
 __wube_jit__           <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; };
 __wube_preg_slot_map__ <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram) ];
@@ -624,7 +624,7 @@ Each registered dunder is owned by exactly one engine document, which defines it
 | `__tc_rings__` | [`execution-engine.md`](../engines/execution-engine.md) | `$p0_slots`, `$p1_slots`, `$p2_slots: u32` (each rounded up to a power of two) |
 | `__vm_tierup__` | [`interpreter-engine.md`](../engines/interpreter-engine.md) | `$t1_to_t2: u32`, `$t2_to_t3_osr: u32` (invocation/back-edge counts) |
 | `__dbg_ttd__` | [`debug-engine.md`](../engines/debug-engine.md) | `$enable_reverse_step: bool`, `$trace_ring_mb: u32` |
-| `__wube_*__` | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `$paradigm`, `$locking`, `$policy`, `$lambda`, `$init_scale`, `$strategy`, `$sqrt_segments`, `$offload_tier` |
+| `__wube_*__` | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `$paradigm`, `$locking`, `$policy`, `$agc_rate`, `$init_scale`, `$strategy`, `$sqrt_segments`, `$offload_tier` |
 | `__nete_*__` | [`network-engine.md`](../engines/network-engine.md) | schemas in the network engine |
 | `__dbe_*__` | [`database-engine.md`](../engines/database-engine.md) | schemas in the database engine |
 | `__mk_*__` | [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | schemas in the build-system document |
@@ -662,14 +662,14 @@ Vetra has no user-visible special-method namespace: protocol behaviour is attach
 | `__new__` | static `$mtd` factory + `$init` | no separate allocation hook |
 | `__init__`, `__del__` | `$init`, `$drop` | |
 | `__repr__`, `__str__` | `$repr`, `$str` | |
-| `__bytes__`, `__format__` | `$impl: Display`/`Binary` trait methods, `fmt(&self, f)` | formatting library |
+| `__bytes__`, `__format__` | `$impl: Display`/`Binary` trait methods, `fmt(f)` (read-only method, object reached via `$cslf`) | formatting library |
 | `__lt__`, `__le__`, `__gt__`, `__ge__`, `__eq__`, `__ne__` | `PartialOrd`/`PartialEq` (`$derive`) | see [`collections-and-data-structures.md`](collections-and-data-structures.md) Section 10 |
 | `__hash__` | `Hash` trait | |
 | `__bool__` | explicit conditions (`.is_empty()`, `!= 0`) | no user-definable implicit truthiness |
 | `__call__`, `__len__` | `$call`, `$len` | |
-| `__getitem__`, `__setitem__`, `__delitem__` | `Index`, `IndexMut`, `remove(&mut self, key)` method | |
+| `__getitem__`, `__setitem__`, `__delitem__` | `Index`, `IndexMut`, `remove(key)` method (mutating access through `$cslf`) | |
 | `__iter__`, `__next__`, `__reversed__` | `Iterator`, `IntoIterator`, `DoubleEndedIterator`; `$yld` generators | |
-| `__contains__` | `contains(&self, &T) -> bool` / `Contains` trait | |
+| `__contains__` | `contains(&T) -> bool` / `Contains` trait | |
 | `__add__`, `__sub__`, `__mul__`, `__truediv__`, `__floordiv__`, `__mod__`, `__pow__`, `__neg__`, `__abs__` | operator traits `Add`, `Sub`, `Mul`, `Div`, `FloorDiv` (`//`), `Rem`, `Pow` (`**`), `Neg`, `Abs` | `//` is floor division only |
 | `__matmul__`, `__rmatmul__` | `@` / `$matmul` | tensor engine |
 | `__and__`, `__or__`, `__xor__`, `__invert__`, shifts | `BitAnd`, `BitOr`, `BitXor`, `Not`, `Shl`, `Shr` | |

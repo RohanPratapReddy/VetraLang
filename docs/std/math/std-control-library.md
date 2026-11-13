@@ -184,8 +184,8 @@ $struct: TimeBase {
     TimeDomainKind kind;
     float64 dt;                             # 0.0 => ContinuousTime; > 0.0 => Ts; -1.0 => unspecified discrete Ts
     PolyVarNotation var_symbol <- PolyVarNotation::LaplaceS;
-    $mtd:"is_continuous"($self_ref) -> bool { $ret self.kind == TimeDomainKind::ContinuousTime; }
-    $mtd:"is_discrete"($self_ref) -> bool { $ret self.kind == TimeDomainKind::DiscreteTime; }
+    $mtd:"is_continuous"() -> bool { $ret $cslf.kind == TimeDomainKind::ContinuousTime; }
+    $mtd:"is_discrete"() -> bool { $ret $cslf.kind == TimeDomainKind::DiscreteTime; }
 }
 
 $struct: TimeDelaySpec {
@@ -214,25 +214,25 @@ $struct: TransferFunction {
 
     $mtd:"siso"(&$arr[float64] num_coeffs, &$arr[float64] den_coeffs, float64 dt <- 0.0, float64 io_delay <- 0.0) -> TransferFunction;
     $mtd:"mimo"(&$arr[$arr[$arr[float64]]] num_mat, &$arr[$arr[$arr[float64]]] den_mat, float64 dt <- 0.0) -> TransferFunction;
-    $mtd:"eval"($self_ref, cmplx-float64 s_or_z) -> Mat[cmplx-float64];
-    $mtd:"freqresp"($self_ref, &$arr[float64] omega_rad_s) -> $arr[Mat[cmplx-float64]];
-    $mtd:"poles"($self_ref) -> $arr[cmplx-float64];
-    $mtd:"zeros"($self_ref) -> $arr[cmplx-float64];
-    $mtd:"dcgain"($self_ref) -> Mat[float64];
-    $mtd:"is_proper"($self_ref) -> bool;
-    $mtd:"relative_degree"($self_ref) -> Mat[i32]; # deg(den) - deg(num) per (i, j) channel
-    $mtd:"minreal"($self_ref, float64 tol <- 1e-9) -> TransferFunction;
-    $mtd:"pade"($self_ref, u32 order_n <- 3u, Option[u32] num_order <- None) -> TransferFunction;
-    $mtd:"to_zpk"($self_ref) -> ZeroPoleGain;
-    $mtd:"to_ss"($self_ref, SsRealizationKind form <- SsRealizationKind::ControllableCanonical) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"to_laplace_siso"($self_ref) -> Result[LaplaceRational, ControlDomainError];
-    $mtd:"to_z_siso"($self_ref) -> Result[ZRational, ControlDomainError];
-    $mtd:"add"($self_ref, &TransferFunction other) -> Result[TransferFunction, ControlDomainError];
-    $mtd:"sub"($self_ref, &TransferFunction other) -> Result[TransferFunction, ControlDomainError];
-    $mtd:"mul"($self_ref, &TransferFunction other) -> Result[TransferFunction, ControlDomainError]; # Series cascade G1 * G2
-    $mtd:"div"($self_ref, &TransferFunction other) -> Result[TransferFunction, ControlDomainError];
-    $mtd:"inv"($self_ref) -> Result[TransferFunction, ControlDomainError];
-    $mtd:"negate"($self_ref) -> TransferFunction;
+    $mtd:"eval"(cmplx-float64 s_or_z) -> Mat[cmplx-float64];
+    $mtd:"freqresp"(&$arr[float64] omega_rad_s) -> $arr[Mat[cmplx-float64]];
+    $mtd:"poles"() -> $arr[cmplx-float64];
+    $mtd:"zeros"() -> $arr[cmplx-float64];
+    $mtd:"dcgain"() -> Mat[float64];
+    $mtd:"is_proper"() -> bool;
+    $mtd:"relative_degree"() -> Mat[i32]; # deg(den) - deg(num) per (i, j) channel
+    $mtd:"minreal"(float64 tol <- 1e-9) -> TransferFunction;
+    $mtd:"pade"(u32 order_n <- 3u, Option[u32] num_order <- None) -> TransferFunction;
+    $mtd:"to_zpk"() -> ZeroPoleGain;
+    $mtd:"to_ss"(SsRealizationKind form <- SsRealizationKind::ControllableCanonical) -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"to_laplace_siso"() -> Result[LaplaceRational, ControlDomainError];
+    $mtd:"to_z_siso"() -> Result[ZRational, ControlDomainError];
+    $mtd:"add"(&TransferFunction other) -> Result[TransferFunction, ControlDomainError];
+    $mtd:"sub"(&TransferFunction other) -> Result[TransferFunction, ControlDomainError];
+    $mtd:"mul"(&TransferFunction other) -> Result[TransferFunction, ControlDomainError]; # Series cascade G1 * G2
+    $mtd:"div"(&TransferFunction other) -> Result[TransferFunction, ControlDomainError];
+    $mtd:"inv"() -> Result[TransferFunction, ControlDomainError];
+    $mtd:"negate"() -> TransferFunction;
 }
 
 $struct: ZeroPoleGain {
@@ -246,10 +246,10 @@ $struct: ZeroPoleGain {
     SignalPortSpec ports;
 
     $mtd:"siso"(&$arr[cmplx-float64] z, &$arr[cmplx-float64] p, float64 k, float64 dt <- 0.0) -> ZeroPoleGain;
-    $mtd:"eval"($self_ref, cmplx-float64 s_or_z) -> Mat[cmplx-float64];
-    $mtd:"to_tf"($self_ref) -> TransferFunction;
-    $mtd:"to_ss"($self_ref) -> StateSpaceSystem;
-    $mtd:"minreal"($self_ref, float64 tol <- 1e-9) -> ZeroPoleGain;
+    $mtd:"eval"(cmplx-float64 s_or_z) -> Mat[cmplx-float64];
+    $mtd:"to_tf"() -> TransferFunction;
+    $mtd:"to_ss"() -> StateSpaceSystem;
+    $mtd:"minreal"(float64 tol <- 1e-9) -> ZeroPoleGain;
 }
 
 $struct: FrequencyResponseData {
@@ -261,8 +261,8 @@ $struct: FrequencyResponseData {
 
     $mtd:"from_system"(&TransferFunction sys, &$arr[float64] omega_rad_s) -> FrequencyResponseData;
     $mtd:"from_fft_sweep"(&$arr[float64] excitation_u, &$arr[float64] response_y, float64 fs_hz, u32 nfft <- 4096u) -> FrequencyResponseData;
-    $mtd:"eval_interp"($self_ref, float64 omega) -> Mat[cmplx-float64];
-    $mtd:"fit_transfer_function"($self_ref, u32 num_order, u32 den_order) -> TransferFunction; # Vector Fitting / Levy
+    $mtd:"eval_interp"(float64 omega) -> Mat[cmplx-float64];
+    $mtd:"fit_transfer_function"(u32 num_order, u32 den_order) -> TransferFunction; # Vector Fitting / Levy
 }
 
 $cls: "DelayModeler" {
@@ -347,31 +347,31 @@ $struct: StateSpaceSystem {
 
     $mtd:"create"(Mat[float64] A, Mat[float64] B, Mat[float64] C, Mat[float64] D, float64 dt <- 0.0) -> Result[StateSpaceSystem, ControlDomainError];
     $mtd:"from_signals_lti"(const &LinearStateSpace lti) -> StateSpaceSystem;
-    $mtd:"to_signals_lti"($self_ref) -> LinearStateSpace;
-    $mtd:"is_discrete"($self_ref) -> bool;
-    $mtd:"is_descriptor"($self_ref) -> bool { $ret self.E_descriptor.is_some(); }
-    $mtd:"eval"($self_ref, cmplx-float64 s_or_z) -> Mat[cmplx-float64]; # C (sE - A)^-1 B + D
-    $mtd:"poles"($self_ref) -> $arr[cmplx-float64];
-    $mtd:"tzero"($self_ref) -> $arr[cmplx-float64]; # MIMO Rosenbrock system-matrix transmission zeros via QZ
-    $mtd:"dcgain"($self_ref) -> Result[Mat[float64], ControlDomainError];
-    $mtd:"similarity_transform"($self_ref, &Mat[float64] T) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"to_tf"($self_ref) -> TransferFunction;
-    $mtd:"to_zpk"($self_ref) -> ZeroPoleGain;
-    $mtd:"to_laplace_matrix"($self_ref) -> $arr[$arr[LaplaceRational]];
-    $mtd:"c2d"($self_ref, float64 Ts, DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold, float64 prewarp_rad_s <- 0.0) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"d2c"($self_ref, DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold, float64 prewarp_rad_s <- 0.0) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"d2d"($self_ref, float64 new_Ts, DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"minreal"($self_ref, float64 tol <- 1e-9) -> StateSpaceSystem;
-    $mtd:"bind_stmac"($self_ref, $string sm_name) -> $stmac;
+    $mtd:"to_signals_lti"() -> LinearStateSpace;
+    $mtd:"is_discrete"() -> bool;
+    $mtd:"is_descriptor"() -> bool { $ret $cslf.E_descriptor.is_some(); }
+    $mtd:"eval"(cmplx-float64 s_or_z) -> Mat[cmplx-float64]; # C (sE - A)^-1 B + D
+    $mtd:"poles"() -> $arr[cmplx-float64];
+    $mtd:"tzero"() -> $arr[cmplx-float64]; # MIMO Rosenbrock system-matrix transmission zeros via QZ
+    $mtd:"dcgain"() -> Result[Mat[float64], ControlDomainError];
+    $mtd:"similarity_transform"(&Mat[float64] T) -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"to_tf"() -> TransferFunction;
+    $mtd:"to_zpk"() -> ZeroPoleGain;
+    $mtd:"to_laplace_matrix"() -> $arr[$arr[LaplaceRational]];
+    $mtd:"c2d"(float64 Ts, DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold, float64 prewarp_rad_s <- 0.0) -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"d2c"(DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold, float64 prewarp_rad_s <- 0.0) -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"d2d"(float64 new_Ts, DiscretizeMethod method <- DiscretizeMethod::ZeroOrderHold) -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"minreal"(float64 tol <- 1e-9) -> StateSpaceSystem;
+    $mtd:"bind_stmac"($string sm_name) -> $stmac;
     # Zero-allocation single step for sampled-data loops: x_next = A x + B u ; y = C x + D u (discrete systems). Callers pass preallocated outputs.
-    $mtd:"advance"($self_ref, &$arr[float64] x_k, &$arr[float64] u_k, $mut $arr[float64] x_next, $mut $arr[float64] y_k) -> void;   # O(n^2 + n m + p n), COMPUTE
+    $mtd:"advance"(&$arr[float64] x_k, &$arr[float64] u_k, $mut $arr[float64] x_next, $mut $arr[float64] y_k) -> void;   # O(n^2 + n m + p n), COMPUTE
 }
 
 $struct: DescriptorStateSpace {
     StateSpaceSystem base_ss;               # Guaranteed E_descriptor.is_some()
     $mtd:"from_improper_tf"(&TransferFunction improper_G) -> DescriptorStateSpace;
-    $mtd:"reduce_index1_dae"($self_ref) -> Result[StateSpaceSystem, ControlDomainError];
-    $mtd:"generalized_eigenvalues"($self_ref) -> $arr[cmplx-float64]; # QZ generalized eig(A, E)
+    $mtd:"reduce_index1_dae"() -> Result[StateSpaceSystem, ControlDomainError];
+    $mtd:"generalized_eigenvalues"() -> $arr[cmplx-float64]; # QZ generalized eig(A, E)
 }
 
 $cls: "LaplaceStateSpaceEngine" {
@@ -600,18 +600,18 @@ $cls: "PidController" {
     $field: bool is_manual_mode;
 
     $mtd: "create"(PidGains gains, float64 Ts) -> PidController;
-    $mtd: "update"($self_mut, float64 setpoint_r, float64 measurement_y, float64 ff_bias <- 0.0) -> float64;
-    $mtd: "bumpless_transfer_to_auto"($self_mut, float64 current_manual_u, float64 current_r, float64 current_y) -> void;
-    $mtd: "to_tf"($self_ref) -> TransferFunction;
-    $mtd: "to_ss"($self_ref) -> StateSpaceSystem;
-    $mtd: "reset"($self_mut) -> void;
+    $mtd: "update"(float64 setpoint_r, float64 measurement_y, float64 ff_bias <- 0.0) -> float64;
+    $mtd: "bumpless_transfer_to_auto"(float64 current_manual_u, float64 current_r, float64 current_y) -> void;
+    $mtd: "to_tf"() -> TransferFunction;
+    $mtd: "to_ss"() -> StateSpaceSystem;
+    $mtd: "reset"() -> void;
 }
 
 $cls: "Pid2DofController" {
     # Explicit 2-DOF transfer realization C_fb(s) and C_ff(s) with independent setpoint tracking vs disturbance rejection
     $field: PidGains gains;
-    $mtd: "to_two_port_tf"($self_ref) -> (TransferFunction ref_channel_Cr, TransferFunction meas_channel_Cy);
-    $mtd: "to_ss"($self_ref) -> StateSpaceSystem; # 2 inputs [r, y], 1 output u
+    $mtd: "to_two_port_tf"() -> (TransferFunction ref_channel_Cr, TransferFunction meas_channel_Cy);
+    $mtd: "to_ss"() -> StateSpaceSystem; # 2 inputs [r, y], 1 output u
 }
 
 $struct: FopdtPlantParams { float64 dc_gain_K; float64 time_constant_T; float64 dead_time_L; }
@@ -638,7 +638,7 @@ $cls: "SmithPredictor" {
     $field: TransferFunction delay_free_model_G0;
     $field: float64 modeled_dead_time_sec;
     $field: TransferFunction robustness_filter_F;
-    $mtd: "step"($self_mut, float64 setpoint_r, float64 measured_y, float64 Ts) -> float64;
+    $mtd: "step"(float64 setpoint_r, float64 measured_y, float64 Ts) -> float64;
 }
 
 $cls: "InternalModelController" {
@@ -776,8 +776,8 @@ $cls: "LuenbergerObserver" {
     $field: Mat[float64] L_gain;
     $field: $arr[float64] x_hat;
     $mtd: "design_by_poles"(const &StateSpaceSystem sys, &$arr[cmplx-float64] observer_poles) -> Result[LuenbergerObserver, ControlDomainError];
-    $mtd: "step"($self_mut, &$arr[float64] u_k, &$arr[float64] y_k, float64 dt_or_Ts) -> $arr[float64];
-    $mtd: "to_observer_ss"($self_ref) -> StateSpaceSystem; # Inputs: [u; y], Output: x_hat
+    $mtd: "step"(&$arr[float64] u_k, &$arr[float64] y_k, float64 dt_or_Ts) -> $arr[float64];
+    $mtd: "to_observer_ss"() -> StateSpaceSystem; # Inputs: [u; y], Output: x_hat
 }
 
 $cls: "ReducedOrderObserver" {
@@ -786,7 +786,7 @@ $cls: "ReducedOrderObserver" {
     $field: Mat[float64] L_reduced; $field: Mat[float64] T_state_perm;
     $field: $arr[float64] z_hat;
     $mtd: "design_gopinath"(const &StateSpaceSystem sys, &$arr[cmplx-float64] reduced_poles) -> Result[ReducedOrderObserver, ControlDomainError];
-    $mtd: "step"($self_mut, &$arr[float64] u_k, &$arr[float64] y_k, float64 dt_or_Ts) -> $arr[float64];
+    $mtd: "step"(&$arr[float64] u_k, &$arr[float64] y_k, float64 dt_or_Ts) -> $arr[float64];
 }
 
 $cls: "DisturbanceObserver" {
@@ -795,7 +795,7 @@ $cls: "DisturbanceObserver" {
     $field: Mat[float64] L_aug;
     $mtd: "design_dob"(const &StateSpaceSystem sys, const &Mat[float64] B_dist, &$arr[cmplx-float64] aug_poles) -> Result[DisturbanceObserver, ControlDomainError];
     $mtd: "design_adrc_eso"(u32 relative_order_r, float64 observer_bw_wo, float64 input_gain_b0) -> DisturbanceObserver;
-    $mtd: "estimate_disturbance"($self_mut, &$arr[float64] u_k, &$arr[float64] y_k, float64 dt) -> ($arr[float64] x_hat, $arr[float64] d_hat);
+    $mtd: "estimate_disturbance"(&$arr[float64] u_k, &$arr[float64] y_k, float64 dt) -> ($arr[float64] x_hat, $arr[float64] d_hat);
 }
 
 $cls: "KalmanFilterSS" {
@@ -804,8 +804,8 @@ $cls: "KalmanFilterSS" {
     $field: Mat[float64] P_cov; $field: $arr[float64] x_hat;
     $mtd: "lqe"(const &Mat[float64] A, const &Mat[float64] G_noise, const &Mat[float64] C, const &Mat[float64] Q, const &Mat[float64] R, Option[&Mat[float64]] N <- None) -> Result[LqeSolution, ControlDomainError];
     $mtd: "dlqe"(const &Mat[float64] A, const &Mat[float64] G_noise, const &Mat[float64] C, const &Mat[float64] Q, const &Mat[float64] R) -> Result[LqeSolution, ControlDomainError];
-    $mtd: "predict"($self_mut, &$arr[float64] u_k) -> void;
-    $mtd: "update_joseph_form"($self_mut, &$arr[float64] y_k) -> ($arr[float64] x_post, $arr[float64] innovation);
+    $mtd: "predict"(&$arr[float64] u_k) -> void;
+    $mtd: "update_joseph_form"(&$arr[float64] y_k) -> ($arr[float64] x_post, $arr[float64] innovation);
 }
 
 $cls: "SeparationPrincipleRegulator" {
@@ -816,7 +816,7 @@ $cls: "SeparationPrincipleRegulator" {
     $mtd: "reg"(const &StateSpaceSystem plant, const &Mat[float64] K_c, const &Mat[float64] L_o) -> SeparationPrincipleRegulator;
     $mtd: "lqg"(const &StateSpaceSystem plant, const &Mat[float64] Q_state, const &Mat[float64] R_ctrl, const &Mat[float64] Q_proc, const &Mat[float64] R_meas) -> Result[SeparationPrincipleRegulator, ControlDomainError];
     $mtd: "lqg_ltr"(const &StateSpaceSystem plant, const &Mat[float64] K_or_L_target, float64 recovery_rho_q, LtrRecoveryChannel side <- LtrRecoveryChannel::PlantInputRecovery) -> Result[SeparationPrincipleRegulator, ControlDomainError];
-    $mtd: "verify_separation_principle"($self_ref, const &StateSpaceSystem plant) -> ($arr[cmplx-float64] cl_poles, float64 max_eigen_discrepancy);
+    $mtd: "verify_separation_principle"(const &StateSpaceSystem plant) -> ($arr[cmplx-float64] cl_poles, float64 max_eigen_discrepancy);
 }
 ```
 
@@ -884,12 +884,12 @@ $cls: "MpcController" {
     $field: MpcConstraints constraints;
 
     $mtd: "create"(const &StateSpaceSystem discrete_sys, u32 Np, u32 Nc, const &Mat[float64] Q, const &Mat[float64] R, MpcConstraints cons) -> MpcController;
-    $mtd: "compute_control"($self_mut, &$arr[float64] x_curr, &$arr[float64] u_prev, &Mat[float64] y_ref_window) -> Result[($arr[float64] u_opt0, $arr[float64] opt_traj), ControlDomainError];
+    $mtd: "compute_control"(&$arr[float64] x_curr, &$arr[float64] u_prev, &Mat[float64] y_ref_window) -> Result[($arr[float64] u_opt0, $arr[float64] opt_traj), ControlDomainError];
 }
 
 $cls: "NonlinearMpc" {
     $field: NonlinearStateSpace nl_plant;
-    $mtd: "solve_multiple_shooting"($self_mut, &$arr[float64] x0, &Mat[float64] x_ref_traj, u32 Np, float64 dt, Fn[float64(&$arr[float64], &$arr[float64])] stage_cost) -> Result[Mat[float64], ControlDomainError];
+    $mtd: "solve_multiple_shooting"(&$arr[float64] x0, &Mat[float64] x_ref_traj, u32 Np, float64 dt, Fn[float64(&$arr[float64], &$arr[float64])] stage_cost) -> Result[Mat[float64], ControlDomainError];
 }
 
 $cls: "ClfCbfQpSafetyFilter" {
@@ -897,7 +897,7 @@ $cls: "ClfCbfQpSafetyFilter" {
     $field: Fn[$arr[float64](&$arr[float64])] lie_Lf_h;
     $field: Fn[Mat[float64](&$arr[float64])] lie_Lg_h;
     $field: Fn[float64(float64)] class_k_alpha;
-    $mtd: "filter_control"($self_ref, &$arr[float64] x_curr, &$arr[float64] u_nominal, float64 barrier_h_val) -> Result[($arr[float64] u_safe, bool filter_active), ControlDomainError];
+    $mtd: "filter_control"(&$arr[float64] x_curr, &$arr[float64] u_nominal, float64 barrier_h_val) -> Result[($arr[float64] u_safe, bool filter_active), ControlDomainError];
 }
 
 $cls: "NonlinearControlEngine" {
@@ -1141,7 +1141,8 @@ $var: SmithPredictor smith <- SmithPredictor {
 
 # 2. Propagate sensor disturbance through closed-loop impulse response using $std::signals::convolve (`ControlConvolutionBridge`)
 $var: $arr[float64] t_grid_sec <- linspace(0.0, 120.0, 2401u);              # dt = 0.05 s, matching the controller period
-$var: $arr[float64] disturbance_step <- t_grid_sec.map(|float64 t| -> float64 { if (t >= 10.0) { $ret 1.0; } $ret 0.0; });
+$var: auto lam_step <- $lambda(float64 t): (t >= 10.0) ? 1.0 : 0.0;
+$var: $arr[float64] disturbance_step <- t_grid_sec.map(lam_step);
 $var: $arr[float64] d_impulse_resp <- ControlTransformBridge::inverse_laplace_impulse(
     ControlTransformBridge::tf_to_laplace_rational(G0).unwrap(), &t_grid_sec, InvLaplaceMethod::AnalyticPfeResidues
 );
@@ -1238,7 +1239,7 @@ assert_true(abs(g.kp - 1.2121212121212122) < 1e-9 && abs(g.kp / g.ki - 12.0) < 1
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ControlDomainError` -> `@error_band("E12220..E12239")` (18 of 20 codes used; `E12238..E12239` are free headroom). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
-- **Thread-Safety & Ownership**: `TransferFunction` and `StateSpaceSystem` own their coefficient matrices in `$vmem.$tier0_cache` / `$tier2_dram` and are `$sync`-safe when read-only; `PidController` and `MpcController` hold per-loop integrator/horizon state (`&mut self`).
+- **Thread-Safety & Ownership**: `TransferFunction` and `StateSpaceSystem` own their coefficient matrices in `$vmem.$tier0_cache` / `$tier2_dram` and are `$sync`-safe when read-only; `PidController` and `MpcController` hold per-loop integrator/horizon state (mutating operations).
 
 ## 10.2 Worst-case execution time contracts of the runtime-loop objects
 

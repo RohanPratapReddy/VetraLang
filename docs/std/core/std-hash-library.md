@@ -4,7 +4,7 @@
 - **NOTE (execution model)**: every function in this document is pure-local `COMPUTE` (no blocking, no SYNC-GATE; the hardware `CRC32`/`PCLMULQDQ`/`PMULL` instructions are ordinary arithmetic, not gates). The only `ASYNC` operations are the `*_async` bulk forms that read from a `$tier3_cxl` / `$tier4_zram` / `$tier5_storage` backed buffer or file (`hash_file_async`, `bulk_build_async`, `reserve_async`): they return `$handle[...]` and complete via `$intr` / `$intr_cycle`. Errors use `HashError` (band `E14240..E14259`, Section 9.3).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code (engine-only dunders are in the closed registry of [`dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
-- **NOTE (receivers)**: stateful types in this document write explicit `&self` / `&mut self` receivers (the dominant existing form in this file); the owner has not yet chosen the final receiver notation (see `R2-A3-09`).
+- **NOTE (receivers)**: stateful types in this document carry no receiver parameter (owner rule R3-1); read-only and mutating operations are stated in each contract.
 
 ## TABLE OF CONTENTS
 
@@ -67,22 +67,22 @@
 
 ```vetra
 $trait: Hasher {
-    $fn:"write"(&mut self, &$buf[u8] bytes) -> void;
-    $fn:"write_u8"(&mut self, u8 v) -> void { self.write(&v.to_le_bytes()); }
-    $fn:"write_u16"(&mut self, u16 v) -> void { self.write(&v.to_le_bytes()); }
-    $fn:"write_u32"(&mut self, u32 v) -> void { self.write(&v.to_le_bytes()); }
-    $fn:"write_u64"(&mut self, u64 v) -> void { self.write(&v.to_le_bytes()); }
-    $fn:"write_u128"(&mut self, u128 v) -> void { self.write(&v.to_le_bytes()); }
-    $fn:"write_usize"(&mut self, u64 v) -> void { self.write_u64(v); }       # always 8 bytes: layout-independent
-    $fn:"write_str"(&mut self, &str s) -> void { self.write(s.as_bytes()); self.write_u8(0xFFu8); }   # prefix-free
-    $fn:"finish"(&self) -> u64;                                              # does not consume: may be called repeatedly
+    $fn:"write"(&$buf[u8] bytes) -> void;
+    $fn:"write_u8"(u8 v) -> void { $cslf.write(&v.to_le_bytes()); }
+    $fn:"write_u16"(u16 v) -> void { $cslf.write(&v.to_le_bytes()); }
+    $fn:"write_u32"(u32 v) -> void { $cslf.write(&v.to_le_bytes()); }
+    $fn:"write_u64"(u64 v) -> void { $cslf.write(&v.to_le_bytes()); }
+    $fn:"write_u128"(u128 v) -> void { $cslf.write(&v.to_le_bytes()); }
+    $fn:"write_usize"(u64 v) -> void { $cslf.write_u64(v); }       # always 8 bytes: layout-independent
+    $fn:"write_str"(&str s) -> void { $cslf.write(s.as_bytes()); $cslf.write_u8(0xFFu8); }   # prefix-free
+    $fn:"finish"() -> u64;                                              # does not consume: may be called repeatedly
 }
 
 $trait: BuildHasher {
     $type: Hasher_: Hasher;
-    $fn:"build_hasher"(&self) -> Self::Hasher_;
-    $fn:"hash_one"[T: Hashable](&self, &T value) -> u64 {
-        $var: Self::Hasher_ h <- self.build_hasher();
+    $fn:"build_hasher"() -> Self::Hasher_;
+    $fn:"hash_one"[T: Hashable](&T value) -> u64 {
+        $var: Self::Hasher_ h <- $cslf.build_hasher();
         value.hash(&mut h);
         $ret h.finish();
     }
@@ -96,7 +96,7 @@ $trait: HashStable: Hasher { }      # marker: finish() output is frozen for a gi
 | Multi-byte writes are little-endian | identical output on x86-64, ARM64 and big-endian targets (a deliberate deviation from C++ `std::hash`, whose output is implementation-defined) |
 | `write_str` appends `0xFF` | `("ab","c")` and `("a","bc")` hash differently (the byte `0xFF` never occurs in valid UTF-8); mirrors Rust `Hasher::write_str` |
 | Length prefixing | slices/`$list`/`$buf` of `T` write `len as u64` first, then each element; an `Option[T]` writes the discriminant `u8` first |
-| `finish(&self)` is idempotent | calling it twice returns the same value; further `write*` calls continue the stream (Rust `Hasher` semantics) |
+| `finish()` is idempotent | calling it twice returns the same value; further `write*` calls continue the stream (Rust `Hasher` semantics) |
 | `HashStable` hashers | `XxHash3Stream`, `MurmurHash3`, `CityHash`, `Fnv1a*`, `Wyhash`, `SipHasher13/24` *when constructed with an explicit key*, and all CRCs. `DefaultBuildHasher` and `FoldHasher::randomized()` are NOT stable |
 | `Hashable` contract | `a == b` implies `hash(a) == hash(b)` for any `Hasher`; floats hash their canonicalized bit pattern (`-0.0` and `+0.0` both hash as `+0.0`, all NaN payloads hash as the quiet NaN `0x7FF8000000000000`) and are not `Equatable`-total, so `f64` is `Hashable` only through `OrderedFloat` |
 
@@ -139,9 +139,9 @@ $struct: Hash128 {
     u64 low64;
     u64 high64;
 
-    $fn:"to_bytes_be"(&self) -> $arr[u8, 16];       # canonical big-endian (high64 first), as printed by xxh128sum
+    $fn:"to_bytes_be"() -> $arr[u8, 16];       # canonical big-endian (high64 first), as printed by xxh128sum
     $fn:"from_bytes_be"(&$arr[u8, 16] b) -> Hash128;
-    $fn:"to_hex"(&self) -> string;                  # 32 lowercase hex chars
+    $fn:"to_hex"() -> string;                  # 32 lowercase hex chars
 }
 
 $class: "XxHash3" {
@@ -268,8 +268,8 @@ $class: "Crc64" {                                        # ECMA-182 / NVMe CRC64
 $enum: Crc64Variant : u8 { Nvme = 0, Xz = 1, Ecma182 = 2 }
 $class: "CrcCustom" {                                    # arbitrary Rocksoft-model CRC (widths 1..64)
     $fn:"new"(u8 width, u64 poly, u64 init, bool refin, bool refout, u64 xorout) -> Result[CrcCustom, HashError];
-    $fn:"compute"(&self, &$buf[u8] data) -> u64;
-    $fn:"table"(&self) -> &$arr[u64, 256];               # generated at construction, O(256 * width/8)
+    $fn:"compute"(&$buf[u8] data) -> u64;
+    $fn:"table"() -> &$arr[u64, 256];               # generated at construction, O(256 * width/8)
 }
 $class: "Adler32" {                                       # RFC 1950: a = 1 + sum(bytes) mod 65521, b = sum(a) mod 65521
     $fn:"compute"(&$buf[u8] data) -> u32;                 # Adler32("Wikipedia") == 0x11E60398
@@ -297,24 +297,24 @@ $fn:"try_jump_hash"(u64 key, u32 num_buckets) -> Result[u32, HashError];
 
 $class: "RendezvousHasher"[N: Hashable] {
     $fn:"new"() -> RendezvousHasher[N];
-    $fn:"add_node"(&mut self, N node, f64 weight <- 1.0) -> void;
-    $fn:"remove_node"(&mut self, &N node) -> bool;
-    $fn:"pick"(&self, &$buf[u8] key) -> Option[&N];
-    $fn:"pick_n"(&self, &$buf[u8] key, u32 n) -> $list[&N];             # top-n scores: replica placement
+    $fn:"add_node"(N node, f64 weight <- 1.0) -> void;
+    $fn:"remove_node"(&N node) -> bool;
+    $fn:"pick"(&$buf[u8] key) -> Option[&N];
+    $fn:"pick_n"(&$buf[u8] key, u32 n) -> $list[&N];             # top-n scores: replica placement
 }
 
 $class: "MaglevTable"[N: Hashable] {
     $fn:"build"($list[N] nodes, u32 table_size <- 65537u) -> Result[MaglevTable[N], HashError];   # table_size must be prime
-    $fn:"lookup"(&self, &$buf[u8] key) -> &N;
-    $fn:"rebuild_async"(&self, $list[N] new_nodes) -> $handle[Result[MaglevTable[N], HashError]];  # ASYNC for very large M
+    $fn:"lookup"(&$buf[u8] key) -> &N;
+    $fn:"rebuild_async"($list[N] new_nodes) -> $handle[Result[MaglevTable[N], HashError]];  # ASYNC for very large M
 }
 
 $class: "HashRing"[N: Hashable] {
     $fn:"new"(u32 vnodes_per_weight <- 160u) -> HashRing[N];
-    $fn:"add"(&mut self, N node, u32 weight <- 1u) -> void;
-    $fn:"remove"(&mut self, &N node) -> bool;
-    $fn:"locate"(&self, &$buf[u8] key) -> Option[&N];
-    $fn:"locate_n"(&self, &$buf[u8] key, u32 n) -> $list[&N];           # n distinct physical nodes clockwise
+    $fn:"add"(N node, u32 weight <- 1u) -> void;
+    $fn:"remove"(&N node) -> bool;
+    $fn:"locate"(&$buf[u8] key) -> Option[&N];
+    $fn:"locate_n"(&$buf[u8] key, u32 n) -> $list[&N];           # n distinct physical nodes clockwise
 }
 ```
 
@@ -337,19 +337,19 @@ $class: "BloomFilter"[T: Hashable] {
 
     $fn:"new"(u64 expected_elements, f64 false_positive_rate) -> Result[BloomFilter[T], HashError];
     $fn:"with_bits"(u64 bit_count, u32 k) -> Result[BloomFilter[T], HashError];
-    $fn:"insert"(&mut self, &T item) -> bool;                       # returns true if any bit changed (item was definitely new)
-    $fn:"contains"(&self, &T item) -> bool;
-    $fn:"insert_batch"(&mut self, &$buf[T] items) -> u64;           # prefetches probe lines; returns number of newly set items
-    $fn:"contains_batch"(&self, &$buf[T] items, &mut $buf[bool] out) -> void;
-    $fn:"clear"(&mut self) -> void;
-    $fn:"union_with"(&mut self, &BloomFilter[T] other) -> Result[$void, HashError];       # bitwise OR (same m, k, seed)
-    $fn:"intersect_with"(&mut self, &BloomFilter[T] other) -> Result[$void, HashError];   # bitwise AND: upper-bounds true intersection
-    $fn:"estimated_items"(&self) -> f64;                            # -(m/k) ln(1 - X/m), X = popcount
-    $fn:"estimated_fpp"(&self) -> f64;                              # (X/m)^k
-    $fn:"fill_ratio"(&self) -> f64;
-    $fn:"to_bytes"(&self) -> $buf[u8];                              # versioned wire format (magic "VBF1", m, k, seed, words LE)
+    $fn:"insert"(&T item) -> bool;                       # returns true if any bit changed (item was definitely new)
+    $fn:"contains"(&T item) -> bool;
+    $fn:"insert_batch"(&$buf[T] items) -> u64;           # prefetches probe lines; returns number of newly set items
+    $fn:"contains_batch"(&$buf[T] items, &mut $buf[bool] out) -> void;
+    $fn:"clear"() -> void;
+    $fn:"union_with"(&BloomFilter[T] other) -> Result[$void, HashError];       # bitwise OR (same m, k, seed)
+    $fn:"intersect_with"(&BloomFilter[T] other) -> Result[$void, HashError];   # bitwise AND: upper-bounds true intersection
+    $fn:"estimated_items"() -> f64;                            # -(m/k) ln(1 - X/m), X = popcount
+    $fn:"estimated_fpp"() -> f64;                              # (X/m)^k
+    $fn:"fill_ratio"() -> f64;
+    $fn:"to_bytes"() -> $buf[u8];                              # versioned wire format (magic "VBF1", m, k, seed, words LE)
     $fn:"from_bytes"(&$buf[u8] b) -> Result[BloomFilter[T], HashError];
-    $fn:"place"(&mut self, $vmem_tier tier) -> $handle[Result[$void, HashError]];            # ASYNC tier migration
+    $fn:"place"($vmem_tier tier) -> $handle[Result[$void, HashError]];            # ASYNC tier migration
 }
 ```
 
@@ -368,10 +368,10 @@ One cache-line (512-bit) block is selected by the first hash, then all `k` bits 
 ```vetra
 $class: "BlockedBloomFilter"[T: Hashable] {
     $fn:"new"(u64 expected_elements, f64 false_positive_rate) -> Result[BlockedBloomFilter[T], HashError];
-    $fn:"insert"(&mut self, &T item) -> bool;
-    $fn:"contains"(&self, &T item) -> bool;
-    $fn:"union_with"(&mut self, &BlockedBloomFilter[T] other) -> Result[$void, HashError];
-    $fn:"block_count"(&self) -> u64;
+    $fn:"insert"(&T item) -> bool;
+    $fn:"contains"(&T item) -> bool;
+    $fn:"union_with"(&BlockedBloomFilter[T] other) -> Result[$void, HashError];
+    $fn:"block_count"() -> u64;
 }
 ```
 
@@ -381,10 +381,10 @@ $class: "BlockedBloomFilter"[T: Hashable] {
 ```vetra
 $class: "CountingBloomFilter"[T: Hashable] {
     $fn:"new"(u64 expected_elements, f64 false_positive_rate) -> Result[CountingBloomFilter[T], HashError];
-    $fn:"insert"(&mut self, &T item) -> void;
-    $fn:"remove"(&mut self, &T item) -> bool;               # false if any of the k counters was already 0 (item cannot be present)
-    $fn:"contains"(&self, &T item) -> bool;
-    $fn:"saturated_slots"(&self) -> u64;
+    $fn:"insert"(&T item) -> void;
+    $fn:"remove"(&T item) -> bool;               # false if any of the k counters was already 0 (item cannot be present)
+    $fn:"contains"(&T item) -> bool;
+    $fn:"saturated_slots"() -> u64;
 }
 ```
 
@@ -395,12 +395,12 @@ Supports insertions, lookups, and explicit deletions of items using partial-key 
 $class: "CuckooFilter"[T: Hashable] {
     $fn:"new"(u64 capacity) -> CuckooFilter[T];             # capacity rounded up to power-of-two buckets; fingerprint 16 bit
     $fn:"with_fingerprint_bits"(u64 capacity, u8 bits) -> Result[CuckooFilter[T], HashError];     # bits in 4..=32
-    $fn:"insert"(&mut self, &T item) -> bool;               # false when the 500-kick relocation chain is exhausted (filter must grow; state unchanged)
-    $fn:"contains"(&self, &T item) -> bool;
-    $fn:"delete"(&mut self, &T item) -> bool;               # only items previously inserted may be deleted (otherwise false negatives for others)
-    $fn:"count"(&self) -> u64;
-    $fn:"load_factor"(&self) -> f64;
-    $fn:"grow"(&mut self) -> Result[$void, HashError];      # doubles buckets; rebuilds from fingerprints (stash re-inserted)
+    $fn:"insert"(&T item) -> bool;               # false when the 500-kick relocation chain is exhausted (filter must grow; state unchanged)
+    $fn:"contains"(&T item) -> bool;
+    $fn:"delete"(&T item) -> bool;               # only items previously inserted may be deleted (otherwise false negatives for others)
+    $fn:"count"() -> u64;
+    $fn:"load_factor"() -> f64;
+    $fn:"grow"() -> Result[$void, HashError];      # doubles buckets; rebuilds from fingerprints (stash re-inserted)
 }
 ```
 
@@ -411,8 +411,8 @@ Immutable, constructed from a complete key set in `O(n)` expected time by hyperg
 $class: "BinaryFuseFilter"[T: Hashable] {
     $fn:"build"(&$buf[T] keys, u8 fingerprint_bits <- 8u) -> Result[BinaryFuseFilter[T], HashError];   # duplicates must be removed first (dedup_sorted helper); peeling failure retries 10 seeds
     $fn:"bulk_build_async"(&$buf[T] keys_far, u8 fingerprint_bits <- 8u) -> $handle[Result[BinaryFuseFilter[T], HashError]];   # ASYNC (large sets)
-    $fn:"contains"(&self, &T item) -> bool;
-    $fn:"size_in_bytes"(&self) -> u64;
+    $fn:"contains"(&T item) -> bool;
+    $fn:"size_in_bytes"() -> u64;
 }
 ```
 `ERR_HASH_FILTER_CONSTRUCTION_FAILED` is returned when 10 successive seeds fail to peel (almost always duplicate keys).
@@ -433,14 +433,14 @@ $class: "HyperLogLog" {
 
     $fn:"new"() -> HyperLogLog;                                     # p = 14, packed, sparse start
     $fn:"with_precision"(u8 p, HllLayout layout <- HllLayout::Packed6) -> Result[HyperLogLog, HashError];
-    $fn:"add"[T: Hashable](&mut self, &T item) -> void;             # XxHash3.hash64 then rank of the trailing bits
-    $fn:"add_hash"(&mut self, u64 h) -> void;                       # caller-supplied 64-bit hash
-    $fn:"estimate_cardinality"(&self) -> u64;
-    $fn:"standard_error"(&self) -> f64;
-    $fn:"merge"(&mut self, &HyperLogLog other) -> Result[$void, HashError];   # max per register; different p: the higher p is folded down
-    $fn:"intersect_estimate"(&self, &HyperLogLog other) -> u64;              # inclusion-exclusion; error grows as the overlap shrinks
-    $fn:"clear"(&mut self) -> void;
-    $fn:"to_bytes"(&self) -> $buf[u8];  $fn:"from_bytes"(&$buf[u8] b) -> Result[HyperLogLog, HashError];
+    $fn:"add"[T: Hashable](&T item) -> void;             # XxHash3.hash64 then rank of the trailing bits
+    $fn:"add_hash"(u64 h) -> void;                       # caller-supplied 64-bit hash
+    $fn:"estimate_cardinality"() -> u64;
+    $fn:"standard_error"() -> f64;
+    $fn:"merge"(&HyperLogLog other) -> Result[$void, HashError];   # max per register; different p: the higher p is folded down
+    $fn:"intersect_estimate"(&HyperLogLog other) -> u64;              # inclusion-exclusion; error grows as the overlap shrinks
+    $fn:"clear"() -> void;
+    $fn:"to_bytes"() -> $buf[u8];  $fn:"from_bytes"(&$buf[u8] b) -> Result[HyperLogLog, HashError];
 }
 ```
 
@@ -458,13 +458,13 @@ $class: "CountMinSketch" {
 
     $fn:"new"(f64 epsilon, f64 delta) -> Result[CountMinSketch, HashError];
     $fn:"with_dims"(u32 depth, u32 width, CmsCounter counter <- CmsCounter::U64) -> Result[CountMinSketch, HashError];
-    $fn:"add"(&mut self, &$buf[u8] item, u64 count) -> void;               # saturating add (ERR_HASH_COUNTER_OVERFLOW reported via saturated_cells())
-    $fn:"add_conservative"(&mut self, &$buf[u8] item, u64 count) -> void;  # conservative update: only raises counters equal to the current minimum (tighter overestimate)
-    $fn:"estimate_frequency"(&self, &$buf[u8] item) -> u64;
-    $fn:"merge"(&mut self, &CountMinSketch other) -> Result[$void, HashError];
-    $fn:"decay"(&mut self, f64 factor) -> void;                            # multiply all counters (sliding-window approximations)
-    $fn:"saturated_cells"(&self) -> u64;
-    $fn:"inner_product"(&self, &CountMinSketch other) -> Result[u64, HashError];   # join-size estimate
+    $fn:"add"(&$buf[u8] item, u64 count) -> void;               # saturating add (ERR_HASH_COUNTER_OVERFLOW reported via saturated_cells())
+    $fn:"add_conservative"(&$buf[u8] item, u64 count) -> void;  # conservative update: only raises counters equal to the current minimum (tighter overestimate)
+    $fn:"estimate_frequency"(&$buf[u8] item) -> u64;
+    $fn:"merge"(&CountMinSketch other) -> Result[$void, HashError];
+    $fn:"decay"(f64 factor) -> void;                            # multiply all counters (sliding-window approximations)
+    $fn:"saturated_cells"() -> u64;
+    $fn:"inner_product"(&CountMinSketch other) -> Result[u64, HashError];   # join-size estimate
 }
 ```
 
@@ -475,9 +475,9 @@ Metwally et al. stream-summary: `k` counters (hash map plus min-heap, or the buc
 $struct: TopKEntry[T] { T item; u64 count; u64 error; }
 $class: "TopK"[T: Hashable + Equatable] {
     $fn:"new"(u32 k) -> Result[TopK[T], HashError];
-    $fn:"offer"(&mut self, T item, u64 weight <- 1u) -> Option[T];          # returns the evicted item if one was replaced
-    $fn:"top"(&self, u32 n) -> $list[TopKEntry[T]];                         # descending by count
-    $fn:"merge"(&mut self, &TopK[T] other) -> void;                         # Agarwal et al. mergeable summaries
+    $fn:"offer"(T item, u64 weight <- 1u) -> Option[T];          # returns the evicted item if one was replaced
+    $fn:"top"(u32 n) -> $list[TopKEntry[T]];                         # descending by count
+    $fn:"merge"(&TopK[T] other) -> void;                         # Agarwal et al. mergeable summaries
 }
 ```
 
@@ -486,10 +486,10 @@ $class: "TopK"[T: Hashable + Equatable] {
 ```vetra
 $class: "MinHash" {                                          # estimates Jaccard similarity with error ~ 1/sqrt(num_perm)
     $fn:"new"(u32 num_perm <- 128u, u64 seed <- 1u) -> MinHash;
-    $fn:"update"(&mut self, &$buf[u8] token) -> void;
-    $fn:"jaccard"(&self, &MinHash other) -> Result[f64, HashError];
-    $fn:"merge"(&mut self, &MinHash other) -> Result[$void, HashError];     # union signature (elementwise min)
-    $fn:"lsh_bands"(&self, u32 bands) -> Result[$list[u64], HashError];     # band hashes for LSH bucketing; bands * rows == num_perm
+    $fn:"update"(&$buf[u8] token) -> void;
+    $fn:"jaccard"(&MinHash other) -> Result[f64, HashError];
+    $fn:"merge"(&MinHash other) -> Result[$void, HashError];     # union signature (elementwise min)
+    $fn:"lsh_bands"(u32 bands) -> Result[$list[u64], HashError];     # band hashes for LSH bucketing; bands * rows == num_perm
 }
 $class: "SimHash64" {                                        # Charikar fingerprint: similar documents differ in few bits
     $fn:"fingerprint"[I: Iterator[Item: (&$buf[u8], i32)]](I weighted_features) -> u64;
@@ -585,10 +585,10 @@ $stmac: ($name <- "bloom_filter_lifecycle_fsm"; $model <- "probabilistic-filter"
 $class: "XxHash3Stream" {
     $fn:"new"(u64 seed <- 0u) -> XxHash3Stream;
     $fn:"new_with_secret"(&$buf[u8] secret) -> Result[XxHash3Stream, HashError];   # ERR_HASH_UNSUPPORTED_SEED_LENGTH if secret < 136 B
-    $fn:"update"(&mut self, &$buf[u8] chunk) -> void;
-    $fn:"digest64"(&self) -> u64;
-    $fn:"digest128"(&self) -> Hash128;
-    $fn:"reset"(&mut self) -> void;
+    $fn:"update"(&$buf[u8] chunk) -> void;
+    $fn:"digest64"() -> u64;
+    $fn:"digest128"() -> Hash128;
+    $fn:"reset"() -> void;
 }
 
 $fn:"hash_file_async"(&str path, HashAlgo algo, u64 seed <- 0u) -> $handle[Result[HashDigest, HashError]];   # ASYNC: streams 1 MiB windows from $tier5_storage
@@ -643,7 +643,7 @@ Legacy tolerance: `CuckooFilter.insert` returns `bool` (not `Result`) because fa
 
 ## 9.4 Thread-Safety, Hardware Notes & Parity
 
-- **Stateless hashers** (`XxHash3`, `MurmurHash3`, `CityHash`, `Crc*`, `Adler32`, `Wyhash`, `jump_hash`) are pure, wait-free, and `Send + Sync`. `XxHash3Stream` and probabilistic structures (`BloomFilter`, `CuckooFilter`, `HyperLogLog`, `CountMinSketch`, ...) are `Send` and `Sync` for `&self` queries; concurrent writes require `$std::sync::RwLock` or thread-local sketches combined via `merge()`. `AtomicBloomFilter[T]` (the same bit array with `fetch_or(Relaxed)` inserts) is lock-free for concurrent `insert`/`contains` because bit-setting is monotone.
+- **Stateless hashers** (`XxHash3`, `MurmurHash3`, `CityHash`, `Crc*`, `Adler32`, `Wyhash`, `jump_hash`) are pure, wait-free, and `Send + Sync`. `XxHash3Stream` and probabilistic structures (`BloomFilter`, `CuckooFilter`, `HyperLogLog`, `CountMinSketch`, ...) are `Send` and `Sync` for read-only queries; concurrent writes require `$std::sync::RwLock` or thread-local sketches combined via `merge()`. `AtomicBloomFilter[T]` (the same bit array with `fetch_or(Relaxed)` inserts) is lock-free for concurrent `insert`/`contains` because bit-setting is monotone.
 - **Hardware acceleration**: `Crc32c` lowers to `crc32q` (x86-64 SSE4.2) / `crc32cx` (AArch64); `Crc64*` use `PCLMULQDQ` (x86-64) / `PMULL` (AArch64) 128-byte folding; `XxHash3` lowers to AVX2/AVX-512/NEON vector lanes for inputs `> 240 B`; bit counts use `POPCNT` / `CNT`. ISA detection happens once at program start through the capability table; output is bit-identical on every path (verified by the dispatch-equivalence test in Section 13).
 - **Determinism / numerics**: every frozen hasher defines results for any input length and alignment (unaligned loads are explicit-LE reads); estimators (`estimated_items`, HLL, CMS) use `f64` with the operation order fixed in the spec (no fused-multiply-add contraction in the estimator formulas), so estimates are bit-reproducible across x86-64 and ARM64.
 - **Security note**: all `$std::hash` functions are **non-cryptographic**; use `$std::crypto::hash` (`BLAKE3`, `SHA-256`) or the keyed `SipHasher13` (default `HashMap` hasher) for adversarial/HashDoS inputs.

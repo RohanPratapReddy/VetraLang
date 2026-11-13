@@ -115,7 +115,7 @@ $const: float64 IMPEDANCE_VAC_Z0 <- 376.730313412;          # Ohms
 # Compile-time SI Dimensional Quantity [L^l M^m T^t I^i Theta^th N^n J^j]
 $struct: Quantity[i8 L <- 0, i8 M <- 0, i8 T <- 0, i8 I <- 0, i8 TH <- 0, i8 N <- 0, i8 J <- 0] {
     float64 si_value;
-    $fn:"convert_to"($self_ref, float64 unit_scale) -> float64;
+    $fn:"convert_to"(float64 unit_scale) -> float64;
 }
 ```
 
@@ -177,11 +177,11 @@ $struct: UnitDef { $string symbol; float64 si_scale; float64 si_offset; SiDimens
 $cls: "UnitRegistry" {
     # COMPUTE, O(length of expression); registry is immutable after construction (`$sync`-safe); custom units via `with_unit`
     $mtd: "default"() -> UnitRegistry;
-    $mtd: "parse"($self_ref, &$string expr) -> Result[UnitDef, ScienceSimError];
-    $mtd: "convert"($self_ref, float64 value, &$string from_unit, &$string to_unit) -> Result[float64, ScienceSimError];   # ERR_SCI_DIMENSIONAL_MISMATCH_FAULT if dims differ
-    $mtd: "to_base_units"($self_ref, &DimensionedScalar q) -> DimensionedScalar;
-    $mtd: "with_unit"($self_ref, UnitDef def) -> Result[UnitRegistry, ScienceSimError];
-    $mtd: "is_compatible"($self_ref, &$string a, &$string b) -> bool;
+    $mtd: "parse"(&$string expr) -> Result[UnitDef, ScienceSimError];
+    $mtd: "convert"(float64 value, &$string from_unit, &$string to_unit) -> Result[float64, ScienceSimError];   # ERR_SCI_DIMENSIONAL_MISMATCH_FAULT if dims differ
+    $mtd: "to_base_units"(&DimensionedScalar q) -> DimensionedScalar;
+    $mtd: "with_unit"(UnitDef def) -> Result[UnitRegistry, ScienceSimError];
+    $mtd: "is_compatible"(&$string a, &$string b) -> bool;
 }
 
 $cls: "ConstantsTable" {
@@ -342,10 +342,10 @@ $struct: DimensionedScalar {
     float64 std_uncertainty_si <- 0.0;
     SiDimensionExponents dims;
 
-    $fn:"mul"($self_ref, &DimensionedScalar rhs) -> DimensionedScalar;
-    $fn:"div"($self_ref, &DimensionedScalar rhs) -> DimensionedScalar;
-    $fn:"add"($self_ref, &DimensionedScalar rhs) -> Result[DimensionedScalar, ScienceSimError];
-    $mtd: "is_dimensionless"($self_ref) -> bool;
+    $fn:"mul"(&DimensionedScalar rhs) -> DimensionedScalar;
+    $fn:"div"(&DimensionedScalar rhs) -> DimensionedScalar;
+    $fn:"add"(&DimensionedScalar rhs) -> Result[DimensionedScalar, ScienceSimError];
+    $mtd: "is_dimensionless"() -> bool;
 }
 
 $struct: BuckinghamPiGroup {
@@ -472,7 +472,7 @@ $struct: UncertaintyValue {
     float64 nominal;
     float64 std_uncertainty;
     float64 coverage_k <- 2.0;     # k=2 -> ~95.45% confidence interval
-    $mtd: "ci_bounds"($self_ref) -> (float64 lo, float64 hi);
+    $mtd: "ci_bounds"() -> (float64 lo, float64 hi);
 }
 
 $struct: MultiPhysicsCouplingSpec {
@@ -522,7 +522,8 @@ $test: "science_units_constants_gum" {
 
     # GUM: y = x1 * x2, x1 = 10 +- 0.1, x2 = 5 +- 0.05 -> u_c = 0.7071
     $var: $arr[GumInput] in <- [GumInput { name: "x1", mean: 10.0, std_uncertainty: 0.1 }, GumInput { name: "x2", mean: 5.0, std_uncertainty: 0.05 }];
-    $var: GumResult r <- GumEngine::propagate(fn(&$arr[float64] x) -> float64 { $ret x[0] * x[1]; }, &in, None, 0.9545, false).unwrap();
+    $var: auto lam_1 <- $lambda(&$arr[float64] x): x[0] * x[1];
+    $var: GumResult r <- GumEngine::propagate(lam_1, &in, None, 0.9545, false).unwrap();
     assert_close(r.y, 50.0, 1e-14, 0.0, "y");
     assert_close(r.u_combined, 0.7071067811865476, 1e-12, 0.0, "u_c");
     assert_close(r.coverage_k, 2.0, 1e-2, 0.0, "k at p=0.9545 (infinite dof)");
@@ -530,7 +531,8 @@ $test: "science_units_constants_gum" {
 
 $bench: "gum_monte_carlo_1e6"(iterations: 5, warmup: 1) {
     $var: $arr[GumInput] in <- [GumInput { name: "x", mean: 1.0, std_uncertainty: 0.01 }];
-    $var: (float64, float64, float64, float64) mc <- GumEngine::monte_carlo(fn(&$arr[float64] x) -> float64 { $ret x[0] * x[0]; }, &in, 1000000u64, 7u64, 0.9545).unwrap();
+    $var: auto lam_2 <- $lambda(&$arr[float64] x): x[0] * x[0];
+    $var: (float64, float64, float64, float64) mc <- GumEngine::monte_carlo(lam_2, &in, 1000000u64, 7u64, 0.9545).unwrap();
     black_box(&mc);
 }
 ```

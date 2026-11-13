@@ -111,29 +111,29 @@ $struct: AtomicU64 {
 
 $impl: AtomicU64 {
     $fn:"new"(u64 initial) -> AtomicU64;                                                # COMPUTE, const-evaluable
-    $fn:"load"(&self, MemoryOrder order) -> u64;                                         # COMPUTE, wait-free
-    $fn:"store"(&self, u64 val, MemoryOrder order) -> $void;                             # COMPUTE, wait-free
-    $fn:"swap"(&self, u64 val, MemoryOrder order) -> u64;                                # COMPUTE; `xchg` / `swpal`
-    $fn:"compare_exchange"(&self, u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result[u64, u64];
-    $fn:"compare_exchange_weak"(&self, u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result[u64, u64];
-    $fn:"fetch_add"(&self, u64 delta, MemoryOrder order) -> u64;                         # returns previous; wraps on overflow (never UB)
-    $fn:"fetch_sub"(&self, u64 delta, MemoryOrder order) -> u64;
-    $fn:"fetch_and"(&self, u64 mask, MemoryOrder order) -> u64;
-    $fn:"fetch_or"(&self, u64 mask, MemoryOrder order) -> u64;
-    $fn:"fetch_xor"(&self, u64 mask, MemoryOrder order) -> u64;
-    $fn:"fetch_nand"(&self, u64 mask, MemoryOrder order) -> u64;
-    $fn:"fetch_min"(&self, u64 val, MemoryOrder order) -> u64;
-    $fn:"fetch_max"(&self, u64 val, MemoryOrder order) -> u64;
-    $fn:"fetch_update"[F](&self, MemoryOrder set_order, MemoryOrder fetch_order, F f) -> Result[u64, u64];   # CAS loop; f: u64 -> Option[u64]
-    $fn:"bit_set"(&self, u32 bit, MemoryOrder order) -> bool;                            # returns previous bit; `lock bts` / `ldset`
-    $fn:"bit_clear"(&self, u32 bit, MemoryOrder order) -> bool;
-    $fn:"bit_toggle"(&self, u32 bit, MemoryOrder order) -> bool;
-    $fn:"wait"(&self, u64 old, MemoryOrder order) -> $handle[$void];                     # ASYNC: parks the routine while value == old (futex-word backed)
-    $fn:"notify_one"(&self) -> $void;                                                    # COMPUTE: wakes one parked waiter
-    $fn:"notify_all"(&self) -> $void;
+    $fn:"load"(MemoryOrder order) -> u64;                                         # COMPUTE, wait-free
+    $fn:"store"(u64 val, MemoryOrder order) -> $void;                             # COMPUTE, wait-free
+    $fn:"swap"(u64 val, MemoryOrder order) -> u64;                                # COMPUTE; `xchg` / `swpal`
+    $fn:"compare_exchange"(u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result[u64, u64];
+    $fn:"compare_exchange_weak"(u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result[u64, u64];
+    $fn:"fetch_add"(u64 delta, MemoryOrder order) -> u64;                         # returns previous; wraps on overflow (never UB)
+    $fn:"fetch_sub"(u64 delta, MemoryOrder order) -> u64;
+    $fn:"fetch_and"(u64 mask, MemoryOrder order) -> u64;
+    $fn:"fetch_or"(u64 mask, MemoryOrder order) -> u64;
+    $fn:"fetch_xor"(u64 mask, MemoryOrder order) -> u64;
+    $fn:"fetch_nand"(u64 mask, MemoryOrder order) -> u64;
+    $fn:"fetch_min"(u64 val, MemoryOrder order) -> u64;
+    $fn:"fetch_max"(u64 val, MemoryOrder order) -> u64;
+    $fn:"fetch_update"[F](MemoryOrder set_order, MemoryOrder fetch_order, F f) -> Result[u64, u64];   # CAS loop; f: u64 -> Option[u64]
+    $fn:"bit_set"(u32 bit, MemoryOrder order) -> bool;                            # returns previous bit; `lock bts` / `ldset`
+    $fn:"bit_clear"(u32 bit, MemoryOrder order) -> bool;
+    $fn:"bit_toggle"(u32 bit, MemoryOrder order) -> bool;
+    $fn:"wait"(u64 old, MemoryOrder order) -> $handle[$void];                     # ASYNC: parks the routine while value == old (futex-word backed)
+    $fn:"notify_one"() -> $void;                                                    # COMPUTE: wakes one parked waiter
+    $fn:"notify_all"() -> $void;
     $fn:"is_lock_free"() -> bool;                                                        # $comptime constant per target
-    $fn:"into_inner"(self) -> u64;                                                       # consumes; no atomic access needed
-    $fn:"get_mut"(&mut self) -> &mut u64;                                                # exclusive access without atomics
+    $fn:"into_inner"() -> u64;                                                       # consumes; no atomic access needed
+    $fn:"get_mut"() -> &mut u64;                                                # exclusive access without atomics
 }
 
 ```
@@ -153,14 +153,14 @@ $struct: AtomicPtr[T] {
 $impl: AtomicPtr[T] {
     $fn:"new"(*mut T p) -> AtomicPtr[T];
     $fn:"null"() -> AtomicPtr[T];
-    $fn:"load"(&self, MemoryOrder order) -> *mut T;
-    $fn:"store"(&self, *mut T val, MemoryOrder order) -> $void;
-    $fn:"swap"(&self, *mut T val, MemoryOrder order) -> *mut T;
-    $fn:"compare_exchange"(&self, *mut T expected, *mut T desired, MemoryOrder success, MemoryOrder failure) -> Result[*mut T, *mut T];
-    $fn:"compare_exchange_weak"(&self, *mut T expected, *mut T desired, MemoryOrder success, MemoryOrder failure) -> Result[*mut T, *mut T];
-    $fn:"fetch_update"[F](&self, MemoryOrder set_order, MemoryOrder fetch_order, F f) -> Result[*mut T, *mut T];
-    $fn:"fetch_byte_add"(&self, usize offset, MemoryOrder order) -> *mut T;
-    $fn:"fetch_byte_sub"(&self, usize offset, MemoryOrder order) -> *mut T;
+    $fn:"load"(MemoryOrder order) -> *mut T;
+    $fn:"store"(*mut T val, MemoryOrder order) -> $void;
+    $fn:"swap"(*mut T val, MemoryOrder order) -> *mut T;
+    $fn:"compare_exchange"(*mut T expected, *mut T desired, MemoryOrder success, MemoryOrder failure) -> Result[*mut T, *mut T];
+    $fn:"compare_exchange_weak"(*mut T expected, *mut T desired, MemoryOrder success, MemoryOrder failure) -> Result[*mut T, *mut T];
+    $fn:"fetch_update"[F](MemoryOrder set_order, MemoryOrder fetch_order, F f) -> Result[*mut T, *mut T];
+    $fn:"fetch_byte_add"(usize offset, MemoryOrder order) -> *mut T;
+    $fn:"fetch_byte_sub"(usize offset, MemoryOrder order) -> *mut T;
 }
 
 $struct: AtomicFlag {
@@ -168,9 +168,9 @@ $struct: AtomicFlag {
 }
 
 $impl: AtomicFlag {
-    $fn:"test_and_set"(&self, MemoryOrder order) -> bool;     # C `atomic_flag_test_and_set`; always lock-free
-    $fn:"clear"(&self, MemoryOrder order) -> $void;
-    $fn:"test"(&self, MemoryOrder order) -> bool;             # C++20
+    $fn:"test_and_set"(MemoryOrder order) -> bool;     # C `atomic_flag_test_and_set`; always lock-free
+    $fn:"clear"(MemoryOrder order) -> $void;
+    $fn:"test"(MemoryOrder order) -> bool;             # C++20
 }
 
 $struct: CachePadded[T] {
@@ -267,12 +267,12 @@ $class: "MpmcRingBuffer"[T] {
     $field: CachePadded[AtomicU64] tail;         # enqueue position
 
     $fn:"new"(u64 requested_capacity) -> Result[MpmcRingBuffer[T], SyncError];   # ERR_SYNC_INVALID_PARTY_COUNT never; ERR_SYNC_UNSUPPORTED_WIDTH when capacity > 2^31
-    $fn:"push"(&self, T item) -> bool;           # COMPUTE, lock-free; false = full (the item is consumed: use try_push to get it back)
-    $fn:"try_push"(&self, T item) -> Result[$void, Unsent[T]];   # returns the item on Full
-    $fn:"pop"(&self) -> Option[T];               # COMPUTE, lock-free; None = empty
-    $fn:"is_empty"(&self) -> bool;               # approximate under concurrency
-    $fn:"len"(&self) -> u64;                     # approximate, never exceeds capacity
-    $fn:"capacity"(&self) -> u64;
+    $fn:"push"(T item) -> bool;           # COMPUTE, lock-free; false = full (the item is consumed: use try_push to get it back)
+    $fn:"try_push"(T item) -> Result[$void, Unsent[T]];   # returns the item on Full
+    $fn:"pop"() -> Option[T];               # COMPUTE, lock-free; None = empty
+    $fn:"is_empty"() -> bool;               # approximate under concurrency
+    $fn:"len"() -> u64;                     # approximate, never exceeds capacity
+    $fn:"capacity"() -> u64;
 }
 
 $struct: Unsent[T] {
@@ -297,17 +297,17 @@ $class: "SpscRing"[T] {
     $field: $buf[u8] storage;
 
     $fn:"new"(u64 requested_capacity) -> Result[SpscRing[T], SyncError];
-    $fn:"split"(self) -> (SpscProducer[T], SpscConsumer[T]);       # endpoints are Send, not Sync: single producer/consumer by construction
+    $fn:"split"() -> (SpscProducer[T], SpscConsumer[T]);       # endpoints are Send, not Sync: single producer/consumer by construction
 }
 
 $impl: SpscProducer[T] {
-    $fn:"push"(&mut self, T item) -> Result[$void, Unsent[T]];      # COMPUTE, wait-free; ISR-safe
-    $fn:"free_slots"(&self) -> u64;
+    $fn:"push"(T item) -> Result[$void, Unsent[T]];      # COMPUTE, wait-free; ISR-safe
+    $fn:"free_slots"() -> u64;
 }
 $impl: SpscConsumer[T] {
-    $fn:"pop"(&mut self) -> Option[T];                              # COMPUTE, wait-free
-    $fn:"peek"(&self) -> Option[&T];
-    $fn:"pop_batch"(&mut self, &mut $buf[T] out, u64 max) -> u64;   # one acquire load per batch
+    $fn:"pop"() -> Option[T];                              # COMPUTE, wait-free
+    $fn:"peek"() -> Option[&T];
+    $fn:"pop_batch"(&mut $buf[T] out, u64 max) -> u64;   # one acquire load per batch
 }
 
 $class: "MpscQueue"[T] {
@@ -316,8 +316,8 @@ $class: "MpscQueue"[T] {
     $field: *mut MpscNode[T] tail;                       # consumer-private
 
     $fn:"new"() -> MpscQueue[T];
-    $fn:"push"(&self, T item) -> $void;                  # COMPUTE, wait-free (one `swap` + one release store); allocates one node from `$std::mem` slab
-    $fn:"pop"(&mut self) -> Result[Option[T], SyncError];# ERR_SYNC_INCONSISTENT when a producer is mid-push (queue "inconsistent" window); retry
+    $fn:"push"(T item) -> $void;                  # COMPUTE, wait-free (one `swap` + one release store); allocates one node from `$std::mem` slab
+    $fn:"pop"() -> Result[Option[T], SyncError];# ERR_SYNC_INCONSISTENT when a producer is mid-push (queue "inconsistent" window); retry
 }
 ```
 
@@ -330,9 +330,9 @@ $class: "MpscQueue"[T] {
 $class: "TreiberStack"[T] {
     $field: AtomicU128 head;                     # {ptr, tag}: DCAS defeats ABA without reclamation of the node address
     $fn:"new"() -> TreiberStack[T];
-    $fn:"push"(&self, T item) -> $void;          # COMPUTE, lock-free
-    $fn:"pop"(&self) -> Option[T];               # COMPUTE, lock-free
-    $fn:"is_empty"(&self) -> bool;
+    $fn:"push"(T item) -> $void;          # COMPUTE, lock-free
+    $fn:"pop"() -> Option[T];               # COMPUTE, lock-free
+    $fn:"is_empty"() -> bool;
 }
 
 $class: "MsQueue"[T] {                           # Michael-Scott two-lock-free queue, nodes protected by an EpochDomain
@@ -340,8 +340,8 @@ $class: "MsQueue"[T] {                           # Michael-Scott two-lock-free q
     $field: AtomicPtr[MsNode[T]] tail;
     $field: Shared[EpochDomain] domain;
     $fn:"new"(Shared[EpochDomain] domain) -> MsQueue[T];
-    $fn:"push"(&self, T item) -> $void;          # COMPUTE, lock-free; helps advance a lagging tail
-    $fn:"pop"(&self) -> Option[T];               # COMPUTE, lock-free
+    $fn:"push"(T item) -> $void;          # COMPUTE, lock-free; helps advance a lagging tail
+    $fn:"pop"() -> Option[T];               # COMPUTE, lock-free
 }
 ```
 
@@ -356,10 +356,10 @@ $class: "StealDeque"[T] {
     $field: AtomicPtr[DequeBuffer[T]] buffer;    # grows by doubling; old buffers retired through an EpochDomain
 
     $fn:"new"(u64 initial_capacity) -> StealDeque[T];
-    $fn:"push"(&self, T item) -> $void;          # OWNER ONLY; COMPUTE, wait-free apart from growth
-    $fn:"pop"(&self) -> Option[T];               # OWNER ONLY; LIFO end; one `SeqCst` fence on the last-element race
-    $fn:"steal"(&self) -> StealResult[T];        # any thread; FIFO end; lock-free
-    $fn:"len"(&self) -> u64;                     # approximate
+    $fn:"push"(T item) -> $void;          # OWNER ONLY; COMPUTE, wait-free apart from growth
+    $fn:"pop"() -> Option[T];               # OWNER ONLY; LIFO end; one `SeqCst` fence on the last-element race
+    $fn:"steal"() -> StealResult[T];        # any thread; FIFO end; lock-free
+    $fn:"len"() -> u64;                     # approximate
 }
 
 $enum: StealResult[T] {
@@ -386,18 +386,18 @@ Lock-free structures must not free a node another thread may still dereference. 
 $class: "HazardDomain" {
     $field: u32 max_hazards_per_worker;
     $fn:"new"(u32 slots_per_worker, u32 max_workers) -> Result[HazardDomain, SyncError];
-    $fn:"protect_ptr"(&self, *const void ptr) -> Result[u64, SyncError];     # slot index; ERR_SYNC_HAZARD_EXHAUSTED when the worker's K slots are full
-    $fn:"protect"[T](&self, &AtomicPtr[T] src) -> Result[HazardGuard[T], SyncError];   # load-publish-validate loop, lock-free
-    $fn:"clear"(&self, u64 slot) -> $void;
-    $fn:"retire_ptr"(&self, *mut void ptr, $fn(*mut void) -> $void deleter) -> $void;
-    $fn:"scan_and_reclaim"(&self) -> u64;                                     # returns number of nodes freed
-    $fn:"pending"(&self) -> u64;
+    $fn:"protect_ptr"(*const void ptr) -> Result[u64, SyncError];     # slot index; ERR_SYNC_HAZARD_EXHAUSTED when the worker's K slots are full
+    $fn:"protect"[T](&AtomicPtr[T] src) -> Result[HazardGuard[T], SyncError];   # load-publish-validate loop, lock-free
+    $fn:"clear"(u64 slot) -> $void;
+    $fn:"retire_ptr"(*mut void ptr, $fn(*mut void) -> $void deleter) -> $void;
+    $fn:"scan_and_reclaim"() -> u64;                                     # returns number of nodes freed
+    $fn:"pending"() -> u64;
 }
 
 $struct: HazardGuard[T] {
     $field: *mut T ptr;
     $field: u64 slot;
-    $fn:"get"(&self) -> *mut T;
+    $fn:"get"() -> *mut T;
 }
 ```
 
@@ -408,20 +408,20 @@ $struct: HazardGuard[T] {
 ```vetra
 $class: "EpochDomain" {
     $fn:"new"() -> EpochDomain;
-    $fn:"register"(&self) -> EpochHandle;                     # per worker; cheap, cached in the routine control block
-    $fn:"collect"(&self) -> u64;                              # advance the global epoch if all pinned workers observed it; returns bytes freed
+    $fn:"register"() -> EpochHandle;                     # per worker; cheap, cached in the routine control block
+    $fn:"collect"() -> u64;                              # advance the global epoch if all pinned workers observed it; returns bytes freed
 }
 
 $impl: EpochHandle {
-    $fn:"pin"(&self) -> EpochGuard;                           # COMPUTE: local epoch <- global epoch (1 load, 1 store, 1 SeqCst fence on the first pin of a nesting)
-    $fn:"is_pinned"(&self) -> bool;
+    $fn:"pin"() -> EpochGuard;                           # COMPUTE: local epoch <- global epoch (1 load, 1 store, 1 SeqCst fence on the first pin of a nesting)
+    $fn:"is_pinned"() -> bool;
 }
 
 $impl: EpochGuard {
-    $fn:"defer"[F](&self, F destroy) -> $void;                # runs destroy after two epochs; F: FnOnce() -> $void + Send
-    $fn:"defer_destroy"[T](&self, *mut T ptr) -> $void;
-    $fn:"flush"(&self) -> $void;                              # push local garbage to the global queue
-    $fn:"repin"(&mut self) -> $void;                          # re-observe the global epoch (long loops)
+    $fn:"defer"[F](F destroy) -> $void;                # runs destroy after two epochs; F: FnOnce() -> $void + Send
+    $fn:"defer_destroy"[T](*mut T ptr) -> $void;
+    $fn:"flush"() -> $void;                              # push local garbage to the global queue
+    $fn:"repin"() -> $void;                          # re-observe the global epoch (long loops)
 }
 ```
 
@@ -432,18 +432,18 @@ $impl: EpochGuard {
 $class: "RcuCell"[T] {
     $field: AtomicPtr[RcuBox[T]] current;
     $fn:"new"(T initial) -> RcuCell[T];
-    $fn:"read"(&self) -> RcuReadGuard[T];                     # COMPUTE, wait-free: acquire load + reader-section registration (no writes to shared lines)
-    $fn:"update"[F](&self, F f) -> $handle[$void];            # ASYNC: copy-update-publish, then waits one grace period before freeing the old value
-    $fn:"replace"(&self, T next) -> $handle[$void];
-    $fn:"synchronize"(&self) -> $handle[$void];               # ASYNC: completes when all pre-existing readers are quiescent
+    $fn:"read"() -> RcuReadGuard[T];                     # COMPUTE, wait-free: acquire load + reader-section registration (no writes to shared lines)
+    $fn:"update"[F](F f) -> $handle[$void];            # ASYNC: copy-update-publish, then waits one grace period before freeing the old value
+    $fn:"replace"(T next) -> $handle[$void];
+    $fn:"synchronize"() -> $handle[$void];               # ASYNC: completes when all pre-existing readers are quiescent
 }
 
 $class: "AtomicShared"[T] {                                   # ArcSwap analogue
     $fn:"new"(Shared[T] initial) -> AtomicShared[T];
-    $fn:"load"(&self) -> Shared[T];                           # lock-free; hazard-slot protected increment of the strong count
-    $fn:"store"(&self, Shared[T] v) -> $void;
-    $fn:"swap"(&self, Shared[T] v) -> Shared[T];
-    $fn:"compare_and_swap"(&self, &Shared[T] current, Shared[T] next) -> Result[Shared[T], Shared[T]];
+    $fn:"load"() -> Shared[T];                           # lock-free; hazard-slot protected increment of the strong count
+    $fn:"store"(Shared[T] v) -> $void;
+    $fn:"swap"(Shared[T] v) -> Shared[T];
+    $fn:"compare_and_swap"(&Shared[T] current, Shared[T] next) -> Result[Shared[T], Shared[T]];
 }
 ```
 
@@ -606,24 +606,24 @@ $fn:"broadcast"[T: Clone](u64 capacity) -> Result[(BroadcastSender[T], Broadcast
 $fn:"watch"[T](T initial) -> (WatchSender[T], WatchReceiver[T]);
 
 $impl: Sender[T] {
-    $fn:"send"(&self, T value, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, Unsent[T]]];   # ASYNC
-    $fn:"try_send"(&self, T value) -> Result[$void, Unsent[T]];       # COMPUTE; reason is ERR_SYNC_CHANNEL_FULL or ERR_SYNC_CHANNEL_CLOSED
-    $fn:"close"(&self) -> $void;                                       # COMPUTE, idempotent
-    $fn:"is_closed"(&self) -> bool;
-    $fn:"len"(&self) -> u64;
-    $fn:"capacity"(&self) -> Option[u64];                              # None for unbounded
-    $fn:"clone"(&self) -> Sender[T];                                   # MPMC: senders are cheap `Shared` handles
-    $fn:"downgrade"(&self) -> WeakSender[T];                           # does not keep the channel open
+    $fn:"send"(T value, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, Unsent[T]]];   # ASYNC
+    $fn:"try_send"(T value) -> Result[$void, Unsent[T]];       # COMPUTE; reason is ERR_SYNC_CHANNEL_FULL or ERR_SYNC_CHANNEL_CLOSED
+    $fn:"close"() -> $void;                                       # COMPUTE, idempotent
+    $fn:"is_closed"() -> bool;
+    $fn:"len"() -> u64;
+    $fn:"capacity"() -> Option[u64];                              # None for unbounded
+    $fn:"clone"() -> Sender[T];                                   # MPMC: senders are cheap `Shared` handles
+    $fn:"downgrade"() -> WeakSender[T];                           # does not keep the channel open
 }
 
 $impl: Receiver[T] {
-    $fn:"recv"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, SyncError]];   # ASYNC
-    $fn:"try_recv"(&self) -> Result[T, SyncError];                     # COMPUTE; ERR_SYNC_CHANNEL_EMPTY or ERR_SYNC_DISCONNECTED
-    $fn:"recv_batch"(&self, &mut $buf[T] out, u64 max, Option[Deadline] deadline <- Option::None) -> $handle[Result[u64, SyncError]];   # ASYNC; drains up to max items in one wake-up
-    $fn:"iter"(&self) -> $iter[T];                                     # blocking-style iteration via `$await` inside an $async consumer: ends on ERR_SYNC_DISCONNECTED
-    $fn:"close"(&self) -> $void;
-    $fn:"len"(&self) -> u64;
-    $fn:"clone"(&self) -> Receiver[T];                                 # work-sharing consumers; each item delivered to exactly one receiver
+    $fn:"recv"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, SyncError]];   # ASYNC
+    $fn:"try_recv"() -> Result[T, SyncError];                     # COMPUTE; ERR_SYNC_CHANNEL_EMPTY or ERR_SYNC_DISCONNECTED
+    $fn:"recv_batch"(&mut $buf[T] out, u64 max, Option[Deadline] deadline <- Option::None) -> $handle[Result[u64, SyncError]];   # ASYNC; drains up to max items in one wake-up
+    $fn:"iter"() -> $iter[T];                                     # blocking-style iteration via `$await` inside an $async consumer: ends on ERR_SYNC_DISCONNECTED
+    $fn:"close"() -> $void;
+    $fn:"len"() -> u64;
+    $fn:"clone"() -> Receiver[T];                                 # work-sharing consumers; each item delivered to exactly one receiver
 }
 ```
 
@@ -638,12 +638,12 @@ $impl: Receiver[T] {
 ```vetra
 $class: "SelectMultiplexer" {
     $fn:"new"() -> SelectMultiplexer;
-    $fn:"recv_arm"[T](&mut self, &Receiver[T] rx) -> u32;                       # returns arm index
-    $fn:"send_arm"[T](&mut self, &Sender[T] tx, T value) -> u32;
-    $fn:"timeout_arm"(&mut self, Duration d) -> u32;
-    $fn:"cancel_arm"(&mut self, CancelToken token) -> u32;
-    $fn:"select"(&mut self) -> $handle[SelectOutcome];                          # ASYNC: completes with the winning arm
-    $fn:"try_select"(&mut self) -> Option[SelectOutcome];                       # COMPUTE: one fair poll round
+    $fn:"recv_arm"[T](&Receiver[T] rx) -> u32;                       # returns arm index
+    $fn:"send_arm"[T](&Sender[T] tx, T value) -> u32;
+    $fn:"timeout_arm"(Duration d) -> u32;
+    $fn:"cancel_arm"(CancelToken token) -> u32;
+    $fn:"select"() -> $handle[SelectOutcome];                          # ASYNC: completes with the winning arm
+    $fn:"try_select"() -> Option[SelectOutcome];                       # COMPUTE: one fair poll round
 }
 
 $struct: SelectOutcome {
@@ -654,10 +654,10 @@ $struct: SelectOutcome {
 $class: "RoutineWaitGroup" {
     $field: CachePadded[AtomicU64] counter;
     $fn:"new"() -> RoutineWaitGroup;
-    $fn:"add"(&self, u64 n) -> $void;                                           # COMPUTE; add before spawning
-    $fn:"done"(&self) -> $void;                                                 # COMPUTE; counter underflow is a $panic (ERR_SYNC_INVALID_PARTY_COUNT in Result forms)
-    $fn:"wait"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC
-    $fn:"count"(&self) -> u64;
+    $fn:"add"(u64 n) -> $void;                                           # COMPUTE; add before spawning
+    $fn:"done"() -> $void;                                                 # COMPUTE; counter underflow is a $panic (ERR_SYNC_INVALID_PARTY_COUNT in Result forms)
+    $fn:"wait"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC
+    $fn:"count"() -> u64;
 }
 ```
 
@@ -696,10 +696,10 @@ $stmac: ($name <- "worker_pool_coord_fsm"; $model <- "finite-state-machines") {
 ```vetra
 $class: "WorkerPoolCoordinator" {
     $fn:"new"(u32 workers, u64 deque_capacity) -> Result[WorkerPoolCoordinator, SyncError];
-    $fn:"submit"(&self, $fn() -> $void task, u8 priority <- 1u) -> Result[$void, SyncError];   # COMPUTE: push to the submitting worker's StealDeque or the global injector
-    $fn:"steal_round"(&self, u32 thief) -> StealResult[$fn() -> $void];                        # random victim order, up to `workers - 1` probes
-    $fn:"shutdown"(&self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC: drains queues then joins workers
-    $fn:"stats"(&self) -> PoolStats;
+    $fn:"submit"($fn() -> $void task, u8 priority <- 1u) -> Result[$void, SyncError];   # COMPUTE: push to the submitting worker's StealDeque or the global injector
+    $fn:"steal_round"(u32 thief) -> StealResult[$fn() -> $void];                        # random victim order, up to `workers - 1` probes
+    $fn:"shutdown"(Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC: drains queues then joins workers
+    $fn:"stats"() -> PoolStats;
 }
 ```
 
@@ -714,31 +714,31 @@ $class: "SpinLock"[T] {
     $field: AtomicBool locked;
     $field: T data;
     $fn:"new"(T value) -> SpinLock[T];
-    $fn:"lock"(&self) -> SpinGuard[T];                 # COMPUTE: busy-waits with exponential `spin_loop_hint`; bounded spin (default 2^10 iterations) then falls back to `$yield`-free OS `sched_yield`
-    $fn:"try_lock"(&self) -> Option[SpinGuard[T]];     # COMPUTE
+    $fn:"lock"() -> SpinGuard[T];                 # COMPUTE: busy-waits with exponential `spin_loop_hint`; bounded spin (default 2^10 iterations) then falls back to `$yield`-free OS `sched_yield`
+    $fn:"try_lock"() -> Option[SpinGuard[T]];     # COMPUTE
 }
 
 $class: "TicketLock"[T] {                              # FIFO fair; two counters on separate lines
     $field: CachePadded[AtomicU32] next_ticket;
     $field: CachePadded[AtomicU32] now_serving;
     $field: T data;
-    $fn:"lock"(&self) -> TicketGuard[T];
-    $fn:"try_lock"(&self) -> Option[TicketGuard[T]];
+    $fn:"lock"() -> TicketGuard[T];
+    $fn:"try_lock"() -> Option[TicketGuard[T]];
 }
 
 $class: "McsLock"[T] {                                 # queue lock: each waiter spins on its own cache line
     $field: AtomicPtr[McsNode] tail;
     $field: T data;
-    $fn:"lock"(&self, &mut McsNode node) -> McsGuard[T];
+    $fn:"lock"(&mut McsNode node) -> McsGuard[T];
 }
 
 $class: "RwSpinLock"[T] {
     $field: AtomicU32 state;                           # bit 31 = writer, bit 30 = writer-waiting, bits 0..29 = reader count
     $field: T data;
-    $fn:"read"(&self) -> ReadGuard[T];
-    $fn:"write"(&self) -> WriteGuard[T];
-    $fn:"try_read"(&self) -> Option[ReadGuard[T]];
-    $fn:"try_write"(&self) -> Option[WriteGuard[T]];
+    $fn:"read"() -> ReadGuard[T];
+    $fn:"write"() -> WriteGuard[T];
+    $fn:"try_read"() -> Option[ReadGuard[T]];
+    $fn:"try_write"() -> Option[WriteGuard[T]];
 }
 ```
 
@@ -755,18 +755,18 @@ $class: "SeqLock"[T: Copy] {
     $field: T data_slot;
 
     $fn:"new"(T initial) -> SeqLock[T];
-    $fn:"read_optimistic"(&self) -> T;                 # COMPUTE, obstruction-free: retries while a writer is active
-    $fn:"write_exclusive"(&self, T updated) -> $void;  # COMPUTE: writers must be serialised externally (single writer or a SpinLock)
-    $fn:"try_read"(&self, u32 max_retries) -> Result[T, SyncError];   # ERR_SYNC_WAIT_TIMEOUT after max_retries
+    $fn:"read_optimistic"() -> T;                 # COMPUTE, obstruction-free: retries while a writer is active
+    $fn:"write_exclusive"(T updated) -> $void;  # COMPUTE: writers must be serialised externally (single writer or a SpinLock)
+    $fn:"try_read"(u32 max_retries) -> Result[T, SyncError];   # ERR_SYNC_WAIT_TIMEOUT after max_retries
 }
 
 $class: "StampedLock"[T] {                             # Java StampedLock analogue
-    $fn:"write_lock"(&self) -> $handle[Stamp];         # ASYNC
-    $fn:"read_lock"(&self) -> $handle[Stamp];          # ASYNC
-    $fn:"try_optimistic_read"(&self) -> Stamp;         # COMPUTE; returns 0 when a writer holds the lock
-    $fn:"validate"(&self, Stamp s) -> bool;            # COMPUTE: acquire-fence + seq compare
-    $fn:"try_convert_to_write"(&self, Stamp s) -> Option[Stamp];
-    $fn:"unlock"(&self, Stamp s) -> Result[$void, SyncError];       # ERR_SYNC_LOCK_NOT_OWNED on a stale/foreign stamp
+    $fn:"write_lock"() -> $handle[Stamp];         # ASYNC
+    $fn:"read_lock"() -> $handle[Stamp];          # ASYNC
+    $fn:"try_optimistic_read"() -> Stamp;         # COMPUTE; returns 0 when a writer holds the lock
+    $fn:"validate"(Stamp s) -> bool;            # COMPUTE: acquire-fence + seq compare
+    $fn:"try_convert_to_write"(Stamp s) -> Option[Stamp];
+    $fn:"unlock"(Stamp s) -> Result[$void, SyncError];       # ERR_SYNC_LOCK_NOT_OWNED on a stale/foreign stamp
 }
 ```
 
@@ -781,23 +781,23 @@ $struct: Once {
 }
 $impl: Once {
     $fn:"new"() -> Once;
-    $fn:"call_once"[F](&self, F init) -> $handle[Result[$void, SyncError]];   # ASYNC for losers; the winner runs `init` inline on its own routine; ERR_SYNC_POISONED after a panicking init
-    $fn:"is_completed"(&self) -> bool;                 # COMPUTE: one Acquire load
+    $fn:"call_once"[F](F init) -> $handle[Result[$void, SyncError]];   # ASYNC for losers; the winner runs `init` inline on its own routine; ERR_SYNC_POISONED after a panicking init
+    $fn:"is_completed"() -> bool;                 # COMPUTE: one Acquire load
 }
 
 $class: "OnceCell"[T] {
     $fn:"new"() -> OnceCell[T];
-    $fn:"get"(&self) -> Option[&T];                    # COMPUTE, wait-free once initialised
-    $fn:"set"(&self, T value) -> Result[$void, T];     # COMPUTE: Err(value) when already set
-    $fn:"get_or_init"[F](&self, F init) -> $handle[&T];       # ASYNC for losers; init panics reset the cell (retryable)
-    $fn:"get_or_try_init"[E, F](&self, F init) -> $handle[Result[&T, E]];     # init returns Result; Err leaves the cell empty
-    $fn:"take"(&mut self) -> Option[T];
-    $fn:"into_inner"(self) -> Option[T];
+    $fn:"get"() -> Option[&T];                    # COMPUTE, wait-free once initialised
+    $fn:"set"(T value) -> Result[$void, T];     # COMPUTE: Err(value) when already set
+    $fn:"get_or_init"[F](F init) -> $handle[&T];       # ASYNC for losers; init panics reset the cell (retryable)
+    $fn:"get_or_try_init"[E, F](F init) -> $handle[Result[&T, E]];     # init returns Result; Err leaves the cell empty
+    $fn:"take"() -> Option[T];
+    $fn:"into_inner"() -> Option[T];
 }
 
 $class: "LazyLock"[T] {
     $fn:"new"($fn() -> T init) -> LazyLock[T];         # const-evaluable
-    $fn:"force"(&self) -> $handle[&T];                 # ASYNC for losers; a panicking init poisons the lazy forever
+    $fn:"force"() -> $handle[&T];                 # ASYNC for losers; a panicking init poisons the lazy forever
 }
 ```
 
@@ -813,9 +813,9 @@ $struct: Parker {
 }
 $impl: Parker {
     $fn:"new"() -> Parker;
-    $fn:"park"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC: consumes the permit or parks the routine
-    $fn:"unpark"(&self) -> $void;                      # COMPUTE, wait-free: sets the permit, wakes the parked routine; ISR-callable (the top-half wake publish is the SYNC-GATE)
-    $fn:"unparker"(&self) -> Unparker;                 # cheap Send + Sync handle
+    $fn:"park"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC: consumes the permit or parks the routine
+    $fn:"unpark"() -> $void;                      # COMPUTE, wait-free: sets the permit, wakes the parked routine; ISR-callable (the top-half wake publish is the SYNC-GATE)
+    $fn:"unparker"() -> Unparker;                 # cheap Send + Sync handle
 }
 ```
 
@@ -826,19 +826,19 @@ $impl: Parker {
 ```vetra
 $class: "Phaser" {                                     # Java Phaser analogue: dynamic parties, tiered
     $fn:"new"(u32 initial_parties) -> Phaser;
-    $fn:"register"(&self) -> Result[u32, SyncError];   # returns the current phase; ERR_SYNC_PHASE_TERMINATED once terminated
-    $fn:"arrive"(&self) -> Result[u32, SyncError];     # COMPUTE: signal without waiting; returns the arrival phase
-    $fn:"arrive_and_await"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[u32, SyncError]];   # ASYNC
-    $fn:"arrive_and_deregister"(&self) -> Result[u32, SyncError];
-    $fn:"await_advance"(&self, u32 phase) -> $handle[Result[u32, SyncError]];     # ASYNC
-    $fn:"phase"(&self) -> u32;
-    $fn:"is_terminated"(&self) -> bool;
-    $fn:"force_termination"(&self) -> $void;
+    $fn:"register"() -> Result[u32, SyncError];   # returns the current phase; ERR_SYNC_PHASE_TERMINATED once terminated
+    $fn:"arrive"() -> Result[u32, SyncError];     # COMPUTE: signal without waiting; returns the arrival phase
+    $fn:"arrive_and_await"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[u32, SyncError]];   # ASYNC
+    $fn:"arrive_and_deregister"() -> Result[u32, SyncError];
+    $fn:"await_advance"(u32 phase) -> $handle[Result[u32, SyncError]];     # ASYNC
+    $fn:"phase"() -> u32;
+    $fn:"is_terminated"() -> bool;
+    $fn:"force_termination"() -> $void;
 }
 
 $class: "Exchanger"[T] {
     $fn:"new"() -> Exchanger[T];
-    $fn:"exchange"(&self, T mine, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, SyncError]];   # ASYNC: pairs two routines and swaps values
+    $fn:"exchange"(T mine, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, SyncError]];   # ASYNC: pairs two routines and swaps values
 }
 ```
 
@@ -850,11 +850,11 @@ $class: "Exchanger"[T] {
 ```vetra
 $class: "LongAdder" {
     $fn:"new"() -> LongAdder;
-    $fn:"add"(&self, i64 x) -> $void;                  # COMPUTE: base CAS, else per-worker cell; contention-free in the common case
-    $fn:"increment"(&self) -> $void;
-    $fn:"sum"(&self) -> i64;                           # COMPUTE: O(cells); NOT an atomic snapshot (concurrent adds may be partially visible)
-    $fn:"reset"(&self) -> $void;
-    $fn:"sum_then_reset"(&self) -> i64;
+    $fn:"add"(i64 x) -> $void;                  # COMPUTE: base CAS, else per-worker cell; contention-free in the common case
+    $fn:"increment"() -> $void;
+    $fn:"sum"() -> i64;                           # COMPUTE: O(cells); NOT an atomic snapshot (concurrent adds may be partially visible)
+    $fn:"reset"() -> $void;
+    $fn:"sum_then_reset"() -> i64;
 }
 ```
 
@@ -871,19 +871,19 @@ The trailing `deadline`/`cancel` parameter convention of [`language-keywords-and
 ```vetra
 $class: "CancelSource" {
     $fn:"new"() -> CancelSource;
-    $fn:"token"(&self) -> CancelToken;
-    $fn:"cancel"(&self) -> $void;                      # COMPUTE, idempotent; wakes every waiter (ASYNC completions) via the waiter list
-    $fn:"is_cancelled"(&self) -> bool;
+    $fn:"token"() -> CancelToken;
+    $fn:"cancel"() -> $void;                      # COMPUTE, idempotent; wakes every waiter (ASYNC completions) via the waiter list
+    $fn:"is_cancelled"() -> bool;
 }
 
 $class: "CancelToken" {
     $fn:"none"() -> CancelToken;                       # never cancelled; zero allocation
-    $fn:"is_cancelled"(&self) -> bool;                 # one relaxed atomic load (~1 ns)
-    $fn:"cancelled"(&self) -> $handle[$void];          # ASYNC: completes on cancellation
-    $fn:"child"(&self) -> CancelToken;                 # cancelled when the parent is, or individually
-    $fn:"clone"(&self) -> CancelToken;                 # shares state
-    $fn:"register"[F](&self, F callback) -> CancelRegistration;   # callback runs once on cancel (Rust tokio-util CancellationToken, C++ std::stop_callback)
-    $fn:"throw_if_cancelled"(&self) -> Result[$void, SyncError]; # ERR_SYNC_CANCELLED
+    $fn:"is_cancelled"() -> bool;                 # one relaxed atomic load (~1 ns)
+    $fn:"cancelled"() -> $handle[$void];          # ASYNC: completes on cancellation
+    $fn:"child"() -> CancelToken;                 # cancelled when the parent is, or individually
+    $fn:"clone"() -> CancelToken;                 # shares state
+    $fn:"register"[F](F callback) -> CancelRegistration;   # callback runs once on cancel (Rust tokio-util CancellationToken, C++ std::stop_callback)
+    $fn:"throw_if_cancelled"() -> Result[$void, SyncError]; # ERR_SYNC_CANCELLED
 }
 ```
 
@@ -904,20 +904,20 @@ $class: "CancelToken" {
 ```vetra
 $class: "RoutineLocal"[T] {
     $fn:"new"($fn() -> T init) -> RoutineLocal[T];     # const-evaluable; `init` runs lazily once per routine on first access
-    $fn:"with"[R](&self, $fn(&mut T) -> R f) -> R;     # COMPUTE; the reference must not escape `f`
-    $fn:"get"(&self) -> T;                             # T: Clone
-    $fn:"set"(&self, T value) -> Option[T];            # returns the previous value
-    $fn:"take"(&self) -> Option[T];
-    $fn:"remove"(&self) -> $void;
-    $fn:"inherit_on_spawn"(&mut self, bool enabled) -> $void;
+    $fn:"with"[R]($fn(&mut T) -> R f) -> R;     # COMPUTE; the reference must not escape `f`
+    $fn:"get"() -> T;                             # T: Clone
+    $fn:"set"(T value) -> Option[T];            # returns the previous value
+    $fn:"take"() -> Option[T];
+    $fn:"remove"() -> $void;
+    $fn:"inherit_on_spawn"(bool enabled) -> $void;
 }
 
 $class: "ThreadLocal"[T] {
     $fn:"new"($fn() -> T init) -> ThreadLocal[T];
-    $fn:"with"[R](&self, $fn(&mut T) -> R f) -> R;
-    $fn:"get"(&self) -> T;
-    $fn:"set"(&self, T value) -> Option[T];
-    $fn:"remove"(&self) -> $void;
+    $fn:"with"[R]($fn(&mut T) -> R f) -> R;
+    $fn:"get"() -> T;
+    $fn:"set"(T value) -> Option[T];
+    $fn:"remove"() -> $void;
 }
 ```
 
@@ -940,29 +940,29 @@ $obj:"TrafficControllerBarrier" {
 
     $fn:"new"(u64 parties) -> Result[TrafficControllerBarrier, SyncError];
     $fn:"with_leader"[F](u64 parties, F leader_action) -> Result[TrafficControllerBarrier, SyncError];   # leader_action runs once per phase on the last arriver before release
-    $fn:"arrive_and_wait"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[u64, SyncError]];   # ASYNC; returns the arrival index (0 = leader)
-    $fn:"arrive_and_wait_timeout"(&self, u64 timeout_ns) -> $handle[Result[u64, SyncError]];   # ASYNC; legacy spelling of deadline = Deadline::after(timeout_ns)
-    $fn:"arrive_and_drop"(&self) -> Result[$void, SyncError];     # COMPUTE: reduces the party count for this and later phases
-    $fn:"reset"(&self) -> $void;                                   # breaks the barrier: waiters complete with ERR_SYNC_BROKEN_BARRIER, then a new cycle begins
-    $fn:"generation"(&self) -> u64;
-    $fn:"parties"(&self) -> u64;
-    $fn:"is_broken"(&self) -> bool;
+    $fn:"arrive_and_wait"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[u64, SyncError]];   # ASYNC; returns the arrival index (0 = leader)
+    $fn:"arrive_and_wait_timeout"(u64 timeout_ns) -> $handle[Result[u64, SyncError]];   # ASYNC; legacy spelling of deadline = Deadline::after(timeout_ns)
+    $fn:"arrive_and_drop"() -> Result[$void, SyncError];     # COMPUTE: reduces the party count for this and later phases
+    $fn:"reset"() -> $void;                                   # breaks the barrier: waiters complete with ERR_SYNC_BROKEN_BARRIER, then a new cycle begins
+    $fn:"generation"() -> u64;
+    $fn:"parties"() -> u64;
+    $fn:"is_broken"() -> bool;
 }
 
 $obj:"CountingSemaphore" {
     $fn:"new"(u64 initial_permits, u64 max_permits) -> Result[CountingSemaphore, SyncError];
-    $fn:"acquire"(&self, u64 permits, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC; FIFO-fair
-    $fn:"try_acquire"(&self, u64 permits) -> bool;                 # COMPUTE
-    $fn:"release"(&self, u64 permits) -> Result[$void, SyncError]; # COMPUTE; ERR_SYNC_SEMAPHORE_OVERFLOW above max_permits
-    $fn:"available"(&self) -> u64;
-    $fn:"drain"(&self) -> u64;                                     # takes every available permit
+    $fn:"acquire"(u64 permits, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC; FIFO-fair
+    $fn:"try_acquire"(u64 permits) -> bool;                 # COMPUTE
+    $fn:"release"(u64 permits) -> Result[$void, SyncError]; # COMPUTE; ERR_SYNC_SEMAPHORE_OVERFLOW above max_permits
+    $fn:"available"() -> u64;
+    $fn:"drain"() -> u64;                                     # takes every available permit
 }
 
 $obj:"CountDownLatch" {
     $fn:"new"(u64 count) -> CountDownLatch;
-    $fn:"count_down"(&self) -> $void;                              # COMPUTE; idempotent at zero
-    $fn:"wait"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC
-    $fn:"count"(&self) -> u64;
+    $fn:"count_down"() -> $void;                              # COMPUTE; idempotent at zero
+    $fn:"wait"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, SyncError]];   # ASYNC
+    $fn:"count"() -> u64;
 }
 ```
 
@@ -1183,18 +1183,18 @@ $class: "RequestStats" {
     $field: LongAdder errors;
     $field: SeqLock[StatsSnapshot] published;
 
-    $fn:"record"(&self, bool ok) -> $void {
-        self.requests.increment();
-        if (!ok) { self.errors.increment(); }
+    $fn:"record"(bool ok) -> $void {
+        $cslf.requests.increment();
+        if (!ok) { $cslf.errors.increment(); }
     }
-    $fn:"publish"(&self, f64 p99_ms) -> $void {                # single publisher routine
-        self.published.write_exclusive(StatsSnapshot {
-            requests: self.requests.sum() as u64,
-            errors:   self.errors.sum() as u64,
+    $fn:"publish"(f64 p99_ms) -> $void {                # single publisher routine
+        $cslf.published.write_exclusive(StatsSnapshot {
+            requests: $cslf.requests.sum() as u64,
+            errors:   $cslf.errors.sum() as u64,
             p99_ms:   p99_ms
         });
     }
-    $fn:"snapshot"(&self) -> StatsSnapshot { $ret self.published.read_optimistic(); }   # wait-free for readers in the common case
+    $fn:"snapshot"() -> StatsSnapshot { $ret $cslf.published.read_optimistic(); }   # wait-free for readers in the common case
 }
 ```
 
@@ -1260,9 +1260,7 @@ $test: "mpmc_ring_fifo_and_full" {
 
 $test: "once_cell_reentrancy_detected" {
     $var: OnceCell[u32] cell <- OnceCell::new();
-    $var: auto r <- await cell.get_or_try_init(|| -> Result[u32, SyncError] {
-        $ret Err(SyncError::ERR_SYNC_ONCE_REENTRANT);     # stands for an initialiser that re-entered `cell`
-    });
+    $var: auto r <- await cell.get_or_try_init($lambda: Err(SyncError::ERR_SYNC_ONCE_REENTRANT));     # stands for an initialiser that re-entered `cell`
     assert_eq(r, Err(SyncError::ERR_SYNC_ONCE_REENTRANT));
     assert_true(cell.get().is_none());
 }

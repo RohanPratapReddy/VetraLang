@@ -154,22 +154,22 @@ $cls: "DeadNeuronMonitor" {
     $field: $pbuf[float64] zero_rate_ema;
     $field: float64 dead_threshold;
     $mtd: "new"(usize num_features, float64 threshold <- 0.99, float64 ema_decay <- 0.95) -> DeadNeuronMonitor;
-    $mtd: "observe"($mut self, &$preg[float32] post_act) -> float64;
-    $mtd: "dead_mask"($self_ref) -> TorchTensor[bool];
+    $mtd: "observe"(&$preg[float32] post_act) -> float64;
+    $mtd: "dead_mask"() -> TorchTensor[bool];
 }
 
 $cls: "VarianceScalingVerifier" {
     # Verifies fan_in/fan_out gain and 1/sqrt(2*L) residual output scaling before step 0
     $mtd: "verify_residual_init"(&$ppl[Any] pipeline, &ResidualHighwayConfig cfg) -> Result[float64, DlError];
-    $mtd: "apply_deepnorm_scaling"($self_ref, $mut $plist[$param[float32]] resid_weights, u32 num_layers) -> float64;
+    $mtd: "apply_deepnorm_scaling"($mut $plist[$param[float32]] resid_weights, u32 num_layers) -> float64;
 }
 
 $cls: "ResidualGradientHighway" {
     $field: ResidualHighwayConfig config;
     $field: $param[float32] gate_alpha;  # Active trainable scalar (ReZero) or vector (LayerScale)
     $mtd: "new"(ResidualHighwayConfig cfg, usize hidden_dim) -> ResidualGradientHighway;
-    $mtd: "forward"($mut self, &$preg[float32] residual_x, &$preg[float32] branch_fx) -> $preg[float32];
-    $mtd: "guaranteed_min_jacobian_singular_value"($self_ref) -> float64;
+    $mtd: "forward"(&$preg[float32] residual_x, &$preg[float32] branch_fx) -> $preg[float32];
+    $mtd: "guaranteed_min_jacobian_singular_value"() -> float64;
 }
 
 $cls: "GradientFlowAuditor" {
@@ -178,10 +178,10 @@ $cls: "GradientFlowAuditor" {
     $field: float64 explode_ceiling;
 
     $mtd: "new"(float64 vanish_floor <- 1e-7, float64 explode_ceiling <- 1e3) -> GradientFlowAuditor;
-    $mtd: "audit_pipeline"($mut self, &$ppl[Any] model, &$plist[$preg[float32]] grads) -> $arr[LayerGradientStats];
-    $mtd: "vanishing_layers"($self_ref, &$arr[LayerGradientStats] stats) -> $arr[str];
-    $mtd: "exploding_layers"($self_ref, &$arr[LayerGradientStats] stats) -> $arr[str];
-    $mtd: "mean_gradient_snr"($self_ref, &$arr[LayerGradientStats] stats) -> float64;
+    $mtd: "audit_pipeline"(&$ppl[Any] model, &$plist[$preg[float32]] grads) -> $arr[LayerGradientStats];
+    $mtd: "vanishing_layers"(&$arr[LayerGradientStats] stats) -> $arr[str];
+    $mtd: "exploding_layers"(&$arr[LayerGradientStats] stats) -> $arr[str];
+    $mtd: "mean_gradient_snr"(&$arr[LayerGradientStats] stats) -> float64;
 }
 ```
 
@@ -222,21 +222,21 @@ User-defined differentiable ops implement `$trait: CustomVjp`, which is a librar
 
 ```vetra
 $trait: CustomVjp[In, Out] {
-    $fn:"forward"($ref self, $ref In x, $mut_ref SaveCtx ctx) -> Out;
-    $fn:"backward"($ref self, $ref SaveCtx ctx, $ref Out grad_out) -> In;     # returns grad wrt x
-    $fn:"jvp"($ref self, $ref In x, $ref In tangent) -> Option[Out];          # optional forward-mode rule
+    $fn:"forward"($ref In x, $mut_ref SaveCtx ctx) -> Out;
+    $fn:"backward"($ref SaveCtx ctx, $ref Out grad_out) -> In;     # returns grad wrt x
+    $fn:"jvp"($ref In x, $ref In tangent) -> Option[Out];          # optional forward-mode rule
 }
 
 $cls: "ClampSte" {
     $field: float32 lo;
     $field: float32 hi;
-    $mtd: "forward"($ref self, &$preg[float32] x, $mut_ref SaveCtx ctx) -> $preg[float32] {
+    $mtd: "forward"(&$preg[float32] x, $mut_ref SaveCtx ctx) -> $preg[float32] {
         ctx.save(x);
-        $ret x.clamp(self.lo, self.hi);
+        $ret x.clamp($cslf.lo, $cslf.hi);
     }
-    $mtd: "backward"($ref self, $ref SaveCtx ctx, &$preg[float32] g) -> $preg[float32] {
+    $mtd: "backward"($ref SaveCtx ctx, &$preg[float32] g) -> $preg[float32] {
         $var: $preg[float32] x <- ctx.saved(0);
-        $ret g * ((x >= self.lo) & (x <= self.hi)).to_float32();                 # gradient passes only inside the range
+        $ret g * ((x >= $cslf.lo) & (x <= $cslf.hi)).to_float32();                 # gradient passes only inside the range
     }
 }
 ```
@@ -282,7 +282,7 @@ $cls: "AdaptiveGradClipper" {
     $field: bool scale_invariant_to_weight_norm;
 
     $mtd: "new"(float64 clip_factor <- 0.01, float64 eps <- 1e-3, bool scale_invariant <- true) -> AdaptiveGradClipper;
-    $mtd: "clip_gradients"($self_ref, &$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads) -> float64;
+    $mtd: "clip_gradients"(&$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads) -> float64;
 }
 
 $cls: "SAMOptimizer" {
@@ -292,9 +292,9 @@ $cls: "SAMOptimizer" {
     $field: $plist[$preg[float32]] $_perturbation_scratch; # Non-inheritable $_ internal buffer
 
     $mtd: "new"(&$plist[$param[float32]] params, float64 rho <- 0.05, bool adaptive <- false) -> SAMOptimizer;
-    $mtd: "first_step"($mut self, bool zero_grad <- true) -> void;
-    $mtd: "second_step"($mut self, Any base_optimizer, bool zero_grad <- true) -> void;
-    $mtd: "commit_preg_inplace_$"($mut self, float64 step_scale) -> void; # Internal _$ non-object-callable helper
+    $mtd: "first_step"(bool zero_grad <- true) -> void;
+    $mtd: "second_step"(Any base_optimizer, bool zero_grad <- true) -> void;
+    $mtd: "commit_preg_inplace_$"(float64 step_scale) -> void; # Internal _$ non-object-callable helper
 }
 
 $cls: "SophiaG" {
@@ -307,8 +307,8 @@ $cls: "SophiaG" {
     $field: $plist[$preg[float32]] $_hessian_diag_slots;
 
     $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-4, (float64, float64) betas <- (0.965, 0.99), float64 rho <- 0.04, float64 weight_decay <- 0.1, u32 hessian_interval_k <- 10u) -> SophiaG;
-    $mtd: "update_hessian"($mut self, &$plist[$preg[float32]] hutchinson_diag) -> void;
-    $mtd: "step"($mut self, bool bs_scaled <- true) -> Result[void, GradientOverflowNanError];
+    $mtd: "update_hessian"(&$plist[$preg[float32]] hutchinson_diag) -> void;
+    $mtd: "step"(bool bs_scaled <- true) -> Result[void, GradientOverflowNanError];
 }
 
 $cls: "PerturbedSGD" {
@@ -319,7 +319,7 @@ $cls: "PerturbedSGD" {
     $field: float64 noise_radius;
 
     $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 0.01, float64 momentum <- 0.9, float64 saddle_grad_threshold <- 1e-4, float64 noise_radius <- 1e-2) -> PerturbedSGD;
-    $mtd: "step"($mut self) -> bool; # Returns true when saddle-escape perturbation was injected
+    $mtd: "step"() -> bool; # Returns true when saddle-escape perturbation was injected
 }
 
 $cls: "WeightsUpdateEngine" {
@@ -331,9 +331,9 @@ $cls: "WeightsUpdateEngine" {
     $field: bool raise_on_nan;
 
     $mtd: "new"(BackpropMode mode <- BackpropMode::ReverseAutodiffVJP, float64 max_global_norm <- 1.0, Option[float64] value_clip <- None, Option[AdaptiveGradClipper] agc <- None, bool raise_on_nan <- true) -> WeightsUpdateEngine;
-    $mtd: "clip_and_audit_preg"($mut self, &$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads, float64 inv_loss_scale <- 1.0) -> Result[float64, GradientOverflowNanError];
-    $mtd: "apply_atomic_param_chg"($mut self, $mut $plist[$param[float32]] params, &$plist[$preg[float32]] deltas) -> Result[u64, NonParametricContainerError];
-    $mtd: "$_unscale_preg_slots_$"($mut self, $mut $plist[$preg[float32]] grads, float64 inv_scale) -> bool;
+    $mtd: "clip_and_audit_preg"(&$plist[$param[float32]] params, $mut $plist[$preg[float32]] grads, float64 inv_loss_scale <- 1.0) -> Result[float64, GradientOverflowNanError];
+    $mtd: "apply_atomic_param_chg"($mut $plist[$param[float32]] params, &$plist[$preg[float32]] deltas) -> Result[u64, NonParametricContainerError];
+    $mtd: "$_unscale_preg_slots_$"($mut $plist[$preg[float32]] grads, float64 inv_scale) -> bool;
 }
 ```
 
@@ -347,7 +347,7 @@ $cls: "WeightsUpdateEngine" {
 | `WeightsUpdateEngine.clip_and_audit_preg` | COMPUTE | `O(P)` | `GradientOverflowNanError` (`E6006`) |
 | `WeightsUpdateEngine.apply_atomic_param_chg` | ASYNC; single `__pipeline__` slot commit gate publishes the update | `O(P)` | `NonParametricContainerError` (`E6001`) |
 
-`P` = number of parameters in the group. Thread-safety: an optimizer instance is owned by one training routine; `step` calls on the same instance are serialised by `$mut self`; separate instances over disjoint `ParamGroup`s run concurrently. Memory: optimizer state lives in `$preg` slabs placed by the Phase-0 slot map (`$tier2_dram` default for moments); no step allocates (all scratch is pre-sized at construction; `_perturbation_scratch`, `_hessian_diag_slots`).
+`P` = number of parameters in the group. Thread-safety: an optimizer instance is owned by one training routine; `step` calls on the same instance are serialised by the exclusive (mutating) access the borrow checker requires for `step`; separate instances over disjoint `ParamGroup`s run concurrently. Memory: optimizer state lives in `$preg` slabs placed by the Phase-0 slot map (`$tier2_dram` default for moments); no step allocates (all scratch is pre-sized at construction; `_perturbation_scratch`, `_hessian_diag_slots`).
 
 ---
 
@@ -438,6 +438,8 @@ Instead of storing every activation tensor $h_0 \dots h_L$ ($O(L \cdot B \cdot S
    $$y_1 = x_1 + F(x_2), \qquad y_2 = x_2 + G(y_1)$$
    During backward VJP, exact input activations are reconstructed algebraically on the fly ($x_2 = y_2 - G(y_1),\ x_1 = y_1 - F(x_2)$), giving **$O(1)$ activation memory** independent of depth $L$ without storing intermediate checkpoints.
 
+> **PENDING CONVENTION (R3-RECV-03)**: the `-> &mut Self` builder returns below keep their spelling until the owner decides how a chaining builder returns its own instance after receiver removal (also applies to `attach_critic`).
+
 ```vetra
 $struct: SelectiveCheckpointEntry {
     str op_name;
@@ -451,9 +453,9 @@ $cls: "SelectiveCheckpointPlan" {
     $field: float64 max_vram_fraction;
 
     $mtd: "new"(bool binomial_sqrt_schedule <- true, float64 max_vram_fraction <- 0.70) -> SelectiveCheckpointPlan;
-    $mtd: "add_rule"($mut self, str op_name, CheckpointTierPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
-    $mtd: "wrap_ppl_stage"($self_ref, str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
-    $mtd: "estimated_vram_savings_ratio"($self_ref) -> float64;
+    $mtd: "add_rule"(str op_name, CheckpointTierPolicy policy, u64 approx_bytes <- 0u) -> &mut Self;
+    $mtd: "wrap_ppl_stage"(str stage_id, Fn[$preg[float32]($preg[float32])] stage_fn, $preg[float32] x) -> $preg[float32];
+    $mtd: "estimated_vram_savings_ratio"() -> float64;
 }
 
 $cls: "ReversibleResidualBlock" {
@@ -461,8 +463,8 @@ $cls: "ReversibleResidualBlock" {
     $field: Any g_branch;
 
     $mtd: "new"(Any f_branch, Any g_branch) -> ReversibleResidualBlock;
-    $mtd: "forward"($mut self, &$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
-    $mtd: "reconstruct_and_vjp"($mut self, &$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
+    $mtd: "forward"(&$preg[float32] x1, &$preg[float32] x2) -> ($preg[float32], $preg[float32]);
+    $mtd: "reconstruct_and_vjp"(&$preg[float32] y1, &$preg[float32] y2, &$preg[float32] dy1, &$preg[float32] dy2) -> ($preg[float32], $preg[float32]);
 }
 ```
 
@@ -491,8 +493,8 @@ $cls: "SyntheticGradientCritic" {
     $field: float64 $_tape_secret_seed; # Non-inheritable $_ internal entropy seed
 
     $mtd: "new"(str stage_id, usize hidden_dim, Option[usize] num_classes <- None, u32 warmup_vjp_steps <- 200u, float64 max_mse_threshold <- 50.0) -> SyntheticGradientCritic;
-    $mtd: "predict_grad"($self_ref, &$preg[float32] h_out, Option[&TorchTensor[i64]] cond_label <- None) -> $preg[float32];
-    $mtd: "update_critic_bootstrap"($mut self, &$preg[float32] h_out, &$preg[float32] bootstrap_target_grad, float64 critic_lr <- 1e-3) -> Result[float64, SyntheticGradDivergenceError];
+    $mtd: "predict_grad"(&$preg[float32] h_out, Option[&TorchTensor[i64]] cond_label <- None) -> $preg[float32];
+    $mtd: "update_critic_bootstrap"(&$preg[float32] h_out, &$preg[float32] bootstrap_target_grad, float64 critic_lr <- 1e-3) -> Result[float64, SyntheticGradDivergenceError];
 }
 
 $cls: "SyntheticGradientEngine" {
@@ -500,8 +502,8 @@ $cls: "SyntheticGradientEngine" {
     $field: LockingSemantics unlock_mode;
 
     $mtd: "new"(LockingSemantics unlock_mode <- LockingSemantics::UpdateUnlocked) -> SyntheticGradientEngine;
-    $mtd: "attach_critic"($mut self, SyntheticGradientCritic critic) -> &mut Self;
-    $mtd: "step_unlocked_stage"($mut self, usize stage_idx, $mut Any layer_module, &$preg[float32] h_in, float64 lr) -> Result[$preg[float32], SyntheticGradDivergenceError];
+    $mtd: "attach_critic"(SyntheticGradientCritic critic) -> &mut Self;
+    $mtd: "step_unlocked_stage"(usize stage_idx, $mut Any layer_module, &$preg[float32] h_in, float64 lr) -> Result[$preg[float32], SyntheticGradDivergenceError];
 }
 ```
 
@@ -518,14 +520,14 @@ $cls: "FeedbackAlignmentBridge" {
     $field: FeedbackAlignmentKind kind;
     $field: $pbuf[float32] fixed_feedback_b; # Non-grad random matrix B_l (eliminates W_l^T symmetry)
     $mtd: "new"(FeedbackAlignmentKind kind, usize in_err_dim, usize layer_dim, float64 std_scale <- 0.05) -> FeedbackAlignmentBridge;
-    $mtd: "propagate_error"($self_ref, &$preg[float32] error_signal, &$preg[float32] act_deriv) -> $preg[float32];
+    $mtd: "propagate_error"(&$preg[float32] error_signal, &$preg[float32] act_deriv) -> $preg[float32];
 }
 
 $cls: "FeedbackAlignmentEngine" {
     $field: FeedbackAlignmentKind mode;
     $field: $plist[FeedbackAlignmentBridge] bridges;
     $mtd: "new"(FeedbackAlignmentKind mode <- FeedbackAlignmentKind::DFA) -> FeedbackAlignmentEngine;
-    $mtd: "backward_local_alignment"($self_ref, &$preg[float32] output_error, &$plist[$preg[float32]] act_derivs) -> $plist[$preg[float32]];
+    $mtd: "backward_local_alignment"(&$preg[float32] output_error, &$plist[$preg[float32]] act_derivs) -> $plist[$preg[float32]];
 }
 ```
 
@@ -540,8 +542,8 @@ The **Forward-Forward (`FF`) Engine** replaces the forward-backward pair complet
 $cls: "GoodnessMetric" {
     $field: float64 threshold_theta;
     $mtd: "new"(float64 threshold_theta <- 2.0) -> GoodnessMetric;
-    $mtd: "compute_goodness"($self_ref, &$preg[float32] hidden_h) -> $preg[float32]; # Mean/Sum h^2
-    $mtd: "ff_contrastive_loss"($self_ref, &$preg[float32] g_pos, &$preg[float32] g_neg) -> $preg[float32];
+    $mtd: "compute_goodness"(&$preg[float32] hidden_h) -> $preg[float32]; # Mean/Sum h^2
+    $mtd: "ff_contrastive_loss"(&$preg[float32] g_pos, &$preg[float32] g_neg) -> $preg[float32];
 }
 
 $cls: "ForwardForwardLayer" {
@@ -550,16 +552,16 @@ $cls: "ForwardForwardLayer" {
     $field: GoodnessMetric goodness;
 
     $mtd: "new"(usize in_features, usize out_features, float64 threshold_theta <- 2.0) -> ForwardForwardLayer;
-    $mtd: "strip_layer_norm"($self_ref, &$preg[float32] h) -> $preg[float32]; # Passes unit-direction only upward
-    $mtd: "train_local_dual_pass"($mut self, &$preg[float32] x_pos, &$preg[float32] x_neg, float64 lr <- 0.03) -> ($preg[float32], $preg[float32], float64);
+    $mtd: "strip_layer_norm"(&$preg[float32] h) -> $preg[float32]; # Passes unit-direction only upward
+    $mtd: "train_local_dual_pass"(&$preg[float32] x_pos, &$preg[float32] x_neg, float64 lr <- 0.03) -> ($preg[float32], $preg[float32], float64);
 }
 
 $cls: "ForwardForwardEngine" {
     $field: $plist[ForwardForwardLayer] layers;
     $mtd: "new"(&$plist[ForwardForwardLayer] layers) -> ForwardForwardEngine;
-    $mtd: "overlay_label"($self_ref, &TorchTensor[float32] x, &TorchTensor[i64] label_ids, usize num_classes <- 10u) -> TorchTensor[float32];
-    $mtd: "train_batch"($mut self, &TorchTensor[float32] x_real, &TorchTensor[i64] y_real, usize num_classes <- 10u, float64 lr <- 0.03) -> float64;
-    $mtd: "predict"($self_ref, &TorchTensor[float32] x, usize num_classes <- 10u) -> TorchTensor[i64];
+    $mtd: "overlay_label"(&TorchTensor[float32] x, &TorchTensor[i64] label_ids, usize num_classes <- 10u) -> TorchTensor[float32];
+    $mtd: "train_batch"(&TorchTensor[float32] x_real, &TorchTensor[i64] y_real, usize num_classes <- 10u, float64 lr <- 0.03) -> float64;
+    $mtd: "predict"(&TorchTensor[float32] x, usize num_classes <- 10u) -> TorchTensor[i64];
 }
 
 $cls: "PredictiveCodingNetwork" {
@@ -568,7 +570,7 @@ $cls: "PredictiveCodingNetwork" {
     $field: u32 infer_steps;
     $field: float64 infer_rate;
     $mtd: "new"(&$arr[usize] dims, u32 infer_steps <- 20u, float64 infer_rate <- 0.1) -> PredictiveCodingNetwork;
-    $mtd: "relax_and_update"($mut self, &TorchTensor[float32] x_obs, &TorchTensor[float32] y_target, float64 weight_lr <- 1e-3) -> float64;
+    $mtd: "relax_and_update"(&TorchTensor[float32] x_obs, &TorchTensor[float32] y_target, float64 weight_lr <- 1e-3) -> float64;
 }
 
 $cls: "EquilibriumPropEngine" {
@@ -576,7 +578,7 @@ $cls: "EquilibriumPropEngine" {
     $field: float64 beta_nudge;
     $field: u32 settle_steps;
     $mtd: "new"(float64 beta_nudge <- 0.1, u32 settle_steps <- 30u) -> EquilibriumPropEngine;
-    $mtd: "contrastive_hebbian_step"($mut self, $mut Any energy_model, &TorchTensor[float32] x, &TorchTensor[float32] y, float64 lr <- 1e-3) -> float64;
+    $mtd: "contrastive_hebbian_step"($mut Any energy_model, &TorchTensor[float32] x, &TorchTensor[float32] y, float64 lr <- 1e-3) -> float64;
 }
 ```
 
@@ -607,7 +609,7 @@ Per [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variab
 | Dunder (`__xxx__`) | Inner Len | SIMD Slot Format | Unique Phase-0 Engine Target |
 | :--- | :-: | :-: | :--- |
 | **`__wube_mode__`** | `9` | `128-bit` (`<= 12` ch) | Active credit-assignment paradigm (`vjp_ppl`, `ckpt_vjp`, `reversible`, `dni_unlock`, `dfa`, `ff_dual`, `pc`, `ep`) |
-| **`__wube_clip__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 global gradient clipping policy (`l2_norm`, `agc`, `value`, `agc_lambda`) & initial AMP `GradScaler` factor |
+| **`__wube_clip__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 global gradient clipping policy (`l2_norm`, `agc`, `value`, `agc_rate`) & initial AMP `GradScaler` factor |
 | **`__wube_ckpt__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 selective checkpoint policy (`sqrt_l`, `selective`, `reversible`) & async tier offload threshold |
 | **`__wube_dni__`** | `8` | `128-bit` (`<= 12` ch) | Phase-0 Synthetic Gradient (`DNI`) critic warmup steps, target EMA decay, and `UpdateUnlocked` / `BackwardUnlocked` mode |
 | **`__wube_ff__`** | `7` | `128-bit` (`<= 12` ch) | Phase-0 Forward-Forward goodness threshold $\theta$, dual-pass pairing policy, and unit L2 strip-norm toggle |
@@ -622,7 +624,7 @@ Per [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variab
 # TOP-LEVEL PHASE-0 ENGINE BOOTSTRAP (Executed BEFORE step 0, JIT & $main)
 # ==============================================================================
 __wube_mode__             <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
-__wube_clip__             <- { $policy: "agc"; $lambda: 0.01; $init_scale: 65536.0; };
+__wube_clip__             <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };
 __wube_ckpt__             <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
 __wube_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; $fuse_param_chg: true; };
 __wube_preg_slot_map__    <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram), ($slot: "ckpt_boundary", $tier: $tier3_cxl) ];
@@ -649,15 +651,15 @@ Leveraging Vetra's 256-bit Unified Virtual Memory (`$vmem`, [`memory-safety.md`]
 ```vetra
 $cls: "VmemBackpropOptimizer" {
     $field: str address_mode; # "compact_64" | "medium_128" | "extended_256"
-    $mtd: "configure_step_arena"($mut self, u64 arena_bytes) -> void;
-    $mtd: "prefetch_ckpt_tier"($mut self, &$preg[float32] handle, str from_tier, str to_tier) -> void;
-    $mtd: "compact_moe_grad_slabs"($mut self, float64 frag_threshold <- 0.25) -> bool;
-    $mtd: "enable_elastic_compute_and_storage_routing"($mut self, float64 gpu_high_wm <- 0.85, float64 cpu_high_wm <- 0.85, bool spill_to_storage <- true) -> void;
-    $mtd: "configure_hetero_coexec_mesh"($mut self, bool enable_cpu_amx <- true, bool enable_gpu_tensorcore <- true, bool enable_mpu_npu <- true, bool barrier_free_cross_fetch <- true) -> void;
-    $mtd: "bind_quantized_base_pbuf"($mut self, u64 slab_id, str quant_format, u32 bits, bool mpk_readonly) -> bool;
-    $mtd: "alloc_qlora_adapter_param"($mut self, u64 base_slab_id, u32 rank, str dtype <- "bf16") -> u64;
-    $mtd: "page_adamw8bit_async"($mut self, u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
-    $mtd: "advance_tc_shadow_ring"($mut self, u64 tc_step, bool dni_shield, bool ff_speculative) -> u64;
+    $mtd: "configure_step_arena"(u64 arena_bytes) -> void;
+    $mtd: "prefetch_ckpt_tier"(&$preg[float32] handle, str from_tier, str to_tier) -> void;
+    $mtd: "compact_moe_grad_slabs"(float64 frag_threshold <- 0.25) -> bool;
+    $mtd: "enable_elastic_compute_and_storage_routing"(float64 gpu_high_wm <- 0.85, float64 cpu_high_wm <- 0.85, bool spill_to_storage <- true) -> void;
+    $mtd: "configure_hetero_coexec_mesh"(bool enable_cpu_amx <- true, bool enable_gpu_tensorcore <- true, bool enable_mpu_npu <- true, bool barrier_free_cross_fetch <- true) -> void;
+    $mtd: "bind_quantized_base_pbuf"(u64 slab_id, str quant_format, u32 bits, bool mpk_readonly) -> bool;
+    $mtd: "alloc_qlora_adapter_param"(u64 base_slab_id, u32 rank, str dtype <- "bf16") -> u64;
+    $mtd: "page_adamw8bit_async"(u64 opt_slab_id, str from_tier, str to_tier, u64 tc_target) -> bool;
+    $mtd: "advance_tc_shadow_ring"(u64 tc_step, bool dni_shield, bool ff_speculative) -> u64;
 }
 ```
 
@@ -689,8 +691,8 @@ $cls: "QloraBackpropAdapter" {
     $field: float64 lora_alpha;
     $field: bool enable_dora;
 
-    $mtd: "dequantize_tile_sram"($ref self, u64 tile_idx, bool double_quant <- true) -> &$tier0_cache;
-    $mtd: "backward_adapter_only"($mut self, &$pbuf grad_out, u64 tc_coord) -> bool;
+    $mtd: "dequantize_tile_sram"(u64 tile_idx, bool double_quant <- true) -> &$tier0_cache;
+    $mtd: "backward_adapter_only"(&$pbuf grad_out, u64 tc_coord) -> bool;
 }
 
 $cls: "FakeQuantSteKernel" {
@@ -699,8 +701,8 @@ $cls: "FakeQuantSteKernel" {
     $field: i64 qmax;
     $field: bool learnable_lsq_scale;
 
-    $mtd: "forward_fake_quant"($ref self, &$pbuf x, float64 scale, i64 zp) -> &$pbuf;
-    $mtd: "backward_ste_clamp"($mut self, &$pbuf grad_out, &$pbuf x_saved, float64 scale) -> &$pbuf;
+    $mtd: "forward_fake_quant"(&$pbuf x, float64 scale, i64 zp) -> &$pbuf;
+    $mtd: "backward_ste_clamp"(&$pbuf grad_out, &$pbuf x_saved, float64 scale) -> &$pbuf;
 }
 
 $cls: "Fp8DelayedScaleTracker" {
@@ -708,8 +710,8 @@ $cls: "Fp8DelayedScaleTracker" {
     $field: float64 margin;
     $field: bool nvfp4_micro_scale;
 
-    $mtd: "record_amax_async"($mut self, float64 tile_amax, u64 tc_coord) -> void;
-    $mtd: "compute_next_scale"($ref self, str fp8_dtype) -> float64; # "fp8_e4m3" | "fp8_e5m2" | "nvfp4"
+    $mtd: "record_amax_async"(float64 tile_amax, u64 tc_coord) -> void;
+    $mtd: "compute_next_scale"(str fp8_dtype) -> float64; # "fp8_e4m3" | "fp8_e5m2" | "nvfp4"
 }
 
 $cls: "PagedQuantOptimizer" {
@@ -718,16 +720,16 @@ $cls: "PagedQuantOptimizer" {
     $field: float64 lr;
     $field: float64 weight_decay;
 
-    $mtd: "prefetch_opt_tile_async"($mut self, u64 param_slab_id, u64 tc_coord) -> bool;
-    $mtd: "step_quantized_update"($mut self, u64 param_slab_id, &$pbuf grad_tile, u64 tc_coord) -> bool;
+    $mtd: "prefetch_opt_tile_async"(u64 param_slab_id, u64 tc_coord) -> bool;
+    $mtd: "step_quantized_update"(u64 param_slab_id, &$pbuf grad_tile, u64 tc_coord) -> bool;
 }
 
 $cls: "QuantActivationCheckpoint" {
     $field: str ckpt_quant_dtype; # "fp8_e4m3" | "int8" | "nf4"
     $field: bool compress_kv_cache;
 
-    $mtd: "compress_and_evict"($mut self, &$pbuf act_tensor, u64 layer_id, u64 tc_coord) -> u64;
-    $mtd: "prefetch_and_dequant"($mut self, u64 ckpt_slab_id, u64 tc_coord) -> &$tier0_cache;
+    $mtd: "compress_and_evict"(&$pbuf act_tensor, u64 layer_id, u64 tc_coord) -> u64;
+    $mtd: "prefetch_and_dequant"(u64 ckpt_slab_id, u64 tc_coord) -> &$tier0_cache;
 }
 ```
 
@@ -749,9 +751,9 @@ $cls: "WubeTimeCoordScheduler" {
     $field: bool dni_critical_window;        # true while a DNI critic update is in flight (shields it from EBR reclamation)
     $field: bool ff_speculative_enabled;     # true when FF positive/negative passes may overlap across lanes
 
-    $mtd: "issue_async_tc_lane"($mut self, u64 layer_id, bool allow_ff) -> u64;
-    $mtd: "spawn_exp_clones_pow2"($mut self, u32 k, u64 origin_qbase_slab) -> u32;
-    $mtd: "record_origin_delta_cow"($mut self, u64 origin_slab, &$pbuf delta_adapter, u64 tc_coord) -> bool;
+    $mtd: "issue_async_tc_lane"(u64 layer_id, bool allow_ff) -> u64;
+    $mtd: "spawn_exp_clones_pow2"(u32 k, u64 origin_qbase_slab) -> u32;
+    $mtd: "record_origin_delta_cow"(u64 origin_slab, &$pbuf delta_adapter, u64 tc_coord) -> bool;
 }
 
 $cls: "WubeAsyncShadowRing" {
@@ -759,8 +761,8 @@ $cls: "WubeAsyncShadowRing" {
     $field: u64 got_epoch;
     $field: float64 bg_bw_cap_pct; # <= 15% background cap for EBR & paging
 
-    $mtd: "enqueue_grad_and_page"($mut self, u64 grad_slab, u64 opt8_slab, u64 tc_coord) -> u32;
-    $mtd: "reclaim_stale_quant_ebr"($mut self, u64 safe_epoch) -> u64;
+    $mtd: "enqueue_grad_and_page"(u64 grad_slab, u64 opt8_slab, u64 tc_coord) -> u32;
+    $mtd: "reclaim_stale_quant_ebr"(u64 safe_epoch) -> u64;
 }
 ```
 
@@ -783,8 +785,8 @@ Hook execution classes and payloads: all hooks run on the routine that produced 
 ```vetra
 $cls: "WubeHookDispatcher" {
     $field: HookGuard active_hooks;
-    $mtd: "attach_vjp_hook"($mut self, str phase, Fn[void(&HookContext, &$pbuf)] cb) -> RemovableHandle;
-    $mtd: "attach_saved_tensors_quant_offload"($mut self, str quant_dtype <- "fp8_e4m3") -> SavedTensorsHooksGuard;
+    $mtd: "attach_vjp_hook"(str phase, Fn[void(&HookContext, &$pbuf)] cb) -> RemovableHandle;
+    $mtd: "attach_saved_tensors_quant_offload"(str quant_dtype <- "fp8_e4m3") -> SavedTensorsHooksGuard;
 }
 ```
 

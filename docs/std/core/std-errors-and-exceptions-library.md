@@ -151,8 +151,8 @@ $struct: Backtrace {
     $fn:"capture"() -> Backtrace;         # Respects LG_BACKTRACE env var
     $fn:"force_capture"() -> Backtrace;   # Unconditional walk
     $fn:"disabled"() -> Backtrace;        # Zero-cost sentinel
-    $fn:"resolve_symbols"(&mut self) -> void;
-    $fn:"format_pretty"(&self) -> String;
+    $fn:"resolve_symbols"() -> void;
+    $fn:"format_pretty"() -> String;
 }
 
 $struct: FixItSuggestion {
@@ -170,19 +170,19 @@ $struct: DiagnosticReport {
     $field: Vec[FixItSuggestion] suggestions;
     $field: Option[Backtrace] backtrace;
 
-    $fn:"render_ansi"(&self) -> String;
-    $fn:"to_json"(&self) -> String;
-    $fn:"emit"(&self) -> void;
+    $fn:"render_ansi"() -> String;
+    $fn:"to_json"() -> String;
+    $fn:"emit"() -> void;
 }
 
 $trait: Error {
-    $fn:"code"(&self) -> i32;
-    $fn:"message"(&self) -> String;
-    $fn:"source"(&self) -> Option[&dyn Error];
-    $fn:"category"(&self) -> &ErrorCategory;
-    $fn:"is_transient"(&self) -> bool;
-    $fn:"backtrace"(&self) -> Option[&Backtrace];
-    $fn:"diagnostic"(&self) -> DiagnosticReport;
+    $fn:"code"() -> i32;
+    $fn:"message"() -> String;
+    $fn:"source"() -> Option[&dyn Error];
+    $fn:"category"() -> &ErrorCategory;
+    $fn:"is_transient"() -> bool;
+    $fn:"backtrace"() -> Option[&Backtrace];
+    $fn:"diagnostic"() -> DiagnosticReport;
 }
 
 # Dynamic type-erased error wrapper preserving full causal chain & downcasting
@@ -192,21 +192,21 @@ $struct: AnyError {
 
     $fn:"new"[E: Error](E err) -> AnyError;
     $fn:"msg"(String text) -> AnyError;
-    $fn:"context"(self, String ctx_msg) -> AnyError;
-    $fn:"with_context"[F](self, F msg_fn) -> AnyError;
-    $fn:"source"(&self) -> Option[&dyn Error];
-    $fn:"chain"(&self) -> ErrorChain;
-    $fn:"root_cause"(&self) -> &dyn Error;
-    $fn:"is"[E: Error](&self) -> bool;
-    $fn:"downcast_ref"[E: Error](&self) -> Option[&E];
-    $fn:"downcast"[E: Error](self) -> Result[E, AnyError];
-    $fn:"backtrace"(&self) -> &Backtrace;
+    $fn:"context"(String ctx_msg) -> AnyError;
+    $fn:"with_context"[F](F msg_fn) -> AnyError;
+    $fn:"source"() -> Option[&dyn Error];
+    $fn:"chain"() -> ErrorChain;
+    $fn:"root_cause"() -> &dyn Error;
+    $fn:"is"[E: Error]() -> bool;
+    $fn:"downcast_ref"[E: Error]() -> Option[&E];
+    $fn:"downcast"[E: Error]() -> Result[E, AnyError];
+    $fn:"backtrace"() -> &Backtrace;
 }
 
 $struct: ErrorChain {
     $field: Option[&dyn Error] cursor;
-    $fn:"next"(&mut self) -> Option[&dyn Error];
-    $fn:"collect_messages"(&self) -> Vec[String];
+    $fn:"next"() -> Option[&dyn Error];
+    $fn:"collect_messages"() -> Vec[String];
 }
 
 $struct: WithContext[E: Error] {
@@ -222,11 +222,11 @@ $struct: WithContext[E: Error] {
 
 ```vetra
 $impl: SourceLocation {
-    $fn:"line"(&self) -> u32 { $ret self.line_no; }
-    $fn:"column"(&self) -> u32 { $ret self.col_no; }
-    $fn:"file_name"(&self) -> str { $ret self.file_path; }
-    $fn:"function_name"(&self) -> str { $ret self.function_name; }
-    $fn:"to_string"(&self) -> String;                  # "path/file.vt:42:9 in fn_name"
+    $fn:"line"() -> u32 { $ret $cslf.line_no; }
+    $fn:"column"() -> u32 { $ret $cslf.col_no; }
+    $fn:"file_name"() -> str { $ret $cslf.file_path; }
+    $fn:"function_name"() -> str { $ret $cslf.function_name; }
+    $fn:"to_string"() -> String;                  # "path/file.vt:42:9 in fn_name"
 }
 ```
 
@@ -255,16 +255,16 @@ $impl: SourceLocation {
 
 ```vetra
 $impl: AnyError {
-    $fn:"with_suppressed"(self, AnyError other) -> AnyError;       # Java addSuppressed: a cleanup error raised while another error is in flight
-    $fn:"suppressed"(&self) -> &[AnyError];
-    $fn:"add_note"(self, String note) -> AnyError;                  # Python 3.11 BaseException.add_note
-    $fn:"notes"(&self) -> &[String];
-    $fn:"is_transient"(&self) -> bool;                              # delegates to the inner error
-    $fn:"downcast_mut"[E: Error](&mut self) -> Option[&mut E];
-    $fn:"into_inner"(self) -> $own dyn Error;
+    $fn:"with_suppressed"(AnyError other) -> AnyError;       # Java addSuppressed: a cleanup error raised while another error is in flight
+    $fn:"suppressed"() -> &[AnyError];
+    $fn:"add_note"(String note) -> AnyError;                  # Python 3.11 BaseException.add_note
+    $fn:"notes"() -> &[String];
+    $fn:"is_transient"() -> bool;                              # delegates to the inner error
+    $fn:"downcast_mut"[E: Error]() -> Option[&mut E];
+    $fn:"into_inner"() -> $own dyn Error;
     $fn:"from_boxed"($own dyn Error e) -> AnyError;
-    $fn:"type_id"(&self) -> TypeId;
-    $fn:"code"(&self) -> i32;                                       # inner error's registry code
+    $fn:"type_id"() -> TypeId;
+    $fn:"code"() -> i32;                                       # inner error's registry code
 }
 
 $type: ErrorBox <- AnyError;                                        # historic alias used in thread-safety statements of this document
@@ -289,17 +289,17 @@ $struct: ErrorGroup {
 
 $impl: ErrorGroup {
     $fn:"new"(str message, Vec[AnyError] errors) -> Option[ErrorGroup];       # None for an empty vector: a group is never empty
-    $fn:"len"(&self) -> usize;
-    $fn:"find"[E: Error](&self) -> Option[&E];                                  # first member of type E
-    $fn:"split"[E: Error](self) -> (Vec[E], Option[ErrorGroup]);                # Python `except*` analogue: matching members, remainder group
-    $fn:"flatten"(self) -> ErrorGroup;                                          # inlines nested groups
-    $fn:"with_suppressed"(self, AnyError e) -> ErrorGroup;
+    $fn:"len"() -> usize;
+    $fn:"find"[E: Error]() -> Option[&E];                                  # first member of type E
+    $fn:"split"[E: Error]() -> (Vec[E], Option[ErrorGroup]);                # Python `except*` analogue: matching members, remainder group
+    $fn:"flatten"() -> ErrorGroup;                                          # inlines nested groups
+    $fn:"with_suppressed"(AnyError e) -> ErrorGroup;
 }
 
 $impl: Error for ErrorGroup {
-    $fn:"code"(&self) -> i32 { $ret self.errors[0].code(); }
-    $fn:"message"(&self) -> String { $ret f"{self.message}: {self.errors.len()} errors"; }
-    $fn:"is_transient"(&self) -> bool { $ret self.errors.iter().all(|e| e.is_transient()); }
+    $fn:"code"() -> i32 { $ret $cslf.errors[0].code(); }
+    $fn:"message"() -> String { $ret f"{$cslf.message}: {$cslf.errors.len()} errors"; }
+    $fn:"is_transient"() -> bool { $ret $cslf.errors.iter().all($lambda(e): e.is_transient()); }
 }
 
 $fn:"collect_all"[Iter, T, E: Error](Iter results) -> Result[Vec[T], ErrorGroup];       # unlike try_collect, never short-circuits
@@ -315,17 +315,17 @@ $fn:"traverse"[T, U, E, F](Vec[T] xs, F f) -> Result[Vec[U], E];                
 
 ```vetra
 $impl: Backtrace {
-    $fn:"len"(&self) -> usize;
-    $fn:"frames"(&self) -> &[StackFrame];
-    $fn:"skip"(&self, usize n) -> Backtrace;                          # drops the innermost n frames (hides library internals)
-    $fn:"to_json"(&self) -> String;
-    $fn:"resolve_symbols_async"(&mut self) -> $handle[Result[$void, ErrorsLibError]];   # ASYNC form: ERR_ERRORS_BACKTRACE_UNSUPPORTED when the target has no unwind info
+    $fn:"len"() -> usize;
+    $fn:"frames"() -> &[StackFrame];
+    $fn:"skip"(usize n) -> Backtrace;                          # drops the innermost n frames (hides library internals)
+    $fn:"to_json"() -> String;
+    $fn:"resolve_symbols_async"() -> $handle[Result[$void, ErrorsLibError]];   # ASYNC form: ERR_ERRORS_BACKTRACE_UNSUPPORTED when the target has no unwind info
 }
 
 $impl: StackFrame {
-    $fn:"description"(&self) -> String;                               # std::stacktrace_entry::description
-    $fn:"source_file"(&self) -> Option[str];
-    $fn:"source_line"(&self) -> Option[u32];
+    $fn:"description"() -> String;                               # std::stacktrace_entry::description
+    $fn:"source_file"() -> Option[str];
+    $fn:"source_line"() -> Option[u32];
 }
 
 $fn:"walk_stack"[F](F visitor) -> $void;                            # lazy walk (Java StackWalker): visitor returns ControlFlow[$void, $void]; stops at the first Break
@@ -413,22 +413,22 @@ $enum: Option[T] {
 }
 
 $impl: Option[T] {
-    $fn:"is_some"(&self) -> bool;
-    $fn:"is_none"(&self) -> bool;
-    $fn:"unwrap"(self) -> T;
-    $fn:"expect"(self, str msg) -> T;
-    $fn:"unwrap_or"(self, T fallback) -> T;
-    $fn:"unwrap_or_else"[F](self, F f) -> T;
-    $fn:"unwrap_or_default"(self) -> T;
-    $unsafe $fn:"unwrap_unchecked"(self) -> T;
-    $fn:"map"[U, F](self, F f) -> Option[U];
-    $fn:"and_then"[U, F](self, F f) -> Option[U];
-    $fn:"or_else"[F](self, F f) -> Option[T];
-    $fn:"ok_or"[E](self, E err) -> Result[T, E];
-    $fn:"ok_or_else"[E, F](self, F err_fn) -> Result[T, E];
-    $fn:"filter"[P](self, P pred) -> Option[T];
-    $fn:"take"(&mut self) -> Option[T];
-    $fn:"replace"(&mut self, T val) -> Option[T];
+    $fn:"is_some"() -> bool;
+    $fn:"is_none"() -> bool;
+    $fn:"unwrap"() -> T;
+    $fn:"expect"(str msg) -> T;
+    $fn:"unwrap_or"(T fallback) -> T;
+    $fn:"unwrap_or_else"[F](F f) -> T;
+    $fn:"unwrap_or_default"() -> T;
+    $unsafe $fn:"unwrap_unchecked"() -> T;
+    $fn:"map"[U, F](F f) -> Option[U];
+    $fn:"and_then"[U, F](F f) -> Option[U];
+    $fn:"or_else"[F](F f) -> Option[T];
+    $fn:"ok_or"[E](E err) -> Result[T, E];
+    $fn:"ok_or_else"[E, F](F err_fn) -> Result[T, E];
+    $fn:"filter"[P](P pred) -> Option[T];
+    $fn:"take"() -> Option[T];
+    $fn:"replace"(T val) -> Option[T];
 }
 
 @error_band("E13540..E13559", discr: "external")
@@ -438,46 +438,46 @@ $enum: Result[T, E] {
 }
 
 $impl: Result[T, E] {
-    $fn:"is_ok"(&self) -> bool;
-    $fn:"is_err"(&self) -> bool;
-    $fn:"ok"(self) -> Option[T];
-    $fn:"err"(self) -> Option[E];
-    $fn:"as_ref"(&self) -> Result[&T, &E];
-    $fn:"as_mut"(&mut self) -> Result[&mut T, &mut E];
+    $fn:"is_ok"() -> bool;
+    $fn:"is_err"() -> bool;
+    $fn:"ok"() -> Option[T];
+    $fn:"err"() -> Option[E];
+    $fn:"as_ref"() -> Result[&T, &E];
+    $fn:"as_mut"() -> Result[&mut T, &mut E];
 
     # Unwrapping
-    $fn:"unwrap"(self) -> T;                       # $panic if Err
-    $fn:"unwrap_err"(self) -> E;                   # $panic if Ok
-    $fn:"expect"(self, str msg) -> T;
-    $fn:"unwrap_or"(self, T fallback) -> T;
-    $fn:"unwrap_or_else"[F](self, F f) -> T;
-    $fn:"unwrap_or_default"(self) -> T;
-    $unsafe $fn:"unwrap_unchecked"(self) -> T;
+    $fn:"unwrap"() -> T;                       # $panic if Err
+    $fn:"unwrap_err"() -> E;                   # $panic if Ok
+    $fn:"expect"(str msg) -> T;
+    $fn:"unwrap_or"(T fallback) -> T;
+    $fn:"unwrap_or_else"[F](F f) -> T;
+    $fn:"unwrap_or_default"() -> T;
+    $unsafe $fn:"unwrap_unchecked"() -> T;
 
     # Monadic transforms
-    $fn:"map"[U, F](self, F f) -> Result[U, E];
-    $fn:"map_err"[E2, F](self, F f) -> Result[T, E2];
-    $fn:"map_or"[U, F](self, U default_val, F f) -> U;
-    $fn:"map_or_else"[U, D, F](self, D err_fn, F ok_fn) -> U;
-    $fn:"and"[U](self, Result[U, E] other) -> Result[U, E];
-    $fn:"or"[E2](self, Result[T, E2] other) -> Result[T, E2];
-    $fn:"and_then"[U, F](self, F f) -> Result[U, E];
-    $fn:"or_else"[E2, F](self, F f) -> Result[T, E2];
-    $fn:"inspect"[F](&self, F f) -> &Self;
-    $fn:"inspect_err"[F](&self, F f) -> &Self;
-    $fn:"transpose"(self) -> Option[Result[T, E]]; # When T is Option[U]
-    $fn:"flatten"(self) -> Result[T, E];           # When T is Result[U, E]
+    $fn:"map"[U, F](F f) -> Result[U, E];
+    $fn:"map_err"[E2, F](F f) -> Result[T, E2];
+    $fn:"map_or"[U, F](U default_val, F f) -> U;
+    $fn:"map_or_else"[U, D, F](D err_fn, F ok_fn) -> U;
+    $fn:"and"[U](Result[U, E] other) -> Result[U, E];
+    $fn:"or"[E2](Result[T, E2] other) -> Result[T, E2];
+    $fn:"and_then"[U, F](F f) -> Result[U, E];
+    $fn:"or_else"[E2, F](F f) -> Result[T, E2];
+    $fn:"inspect"[F](F f) -> &Self;
+    $fn:"inspect_err"[F](F f) -> &Self;
+    $fn:"transpose"() -> Option[Result[T, E]]; # When T is Option[U]
+    $fn:"flatten"() -> Result[T, E];           # When T is Result[U, E]
 
     # Context & Exception Bridging
-    $fn:"context"(self, String ctx_msg) -> Result[T, AnyError];
-    $fn:"with_context"[F](self, F ctx_fn) -> Result[T, AnyError];
-    $fn:"into_exception"(self) -> T;               # Unwraps Ok or $throws E as Exception
+    $fn:"context"(String ctx_msg) -> Result[T, AnyError];
+    $fn:"with_context"[F](F ctx_fn) -> Result[T, AnyError];
+    $fn:"into_exception"() -> T;               # Unwraps Ok or $throws E as Exception
 }
 
 # C++23 <expected> Vocabulary Interop Alias
 $struct: Unexpected[E] {
     $field: E value;
-    $fn:"error"(&self) -> &E;
+    $fn:"error"() -> &E;
 }
 
 $enum: Expected[T, E] {
@@ -500,38 +500,38 @@ When evaluating `expr?` inside a function returning `Result[T, TargetErr]`:
 
 ```vetra
 $impl: Option[T] {
-    $fn:"is_some_and"[P](self, P pred) -> bool;
-    $fn:"is_none_or"[P](self, P pred) -> bool;
-    $fn:"map_or"[U, F](self, U default_val, F f) -> U;
-    $fn:"map_or_else"[U, D, F](self, D default_fn, F f) -> U;
-    $fn:"and"[U](self, Option[U] other) -> Option[U];
-    $fn:"or"(self, Option[T] other) -> Option[T];
-    $fn:"xor"(self, Option[T] other) -> Option[T];
-    $fn:"zip"[U](self, Option[U] other) -> Option[(T, U)];
-    $fn:"unzip"[A, B](self) -> (Option[A], Option[B]);               # when T is (A, B)
-    $fn:"flatten"(self) -> Option[T];                                 # when T is Option[U]
-    $fn:"transpose"(self) -> Result[Option[T], E];                    # when T is Result[U, E]
-    $fn:"insert"(&mut self, T val) -> &mut T;
-    $fn:"get_or_insert"(&mut self, T val) -> &mut T;
-    $fn:"get_or_insert_with"[F](&mut self, F f) -> &mut T;
-    $fn:"as_ref"(&self) -> Option[&T];
-    $fn:"as_mut"(&mut self) -> Option[&mut T];
-    $fn:"as_deref"(&self) -> Option[&DerefTarget[T]];
-    $fn:"inspect"[F](self, F f) -> Option[T];
-    $fn:"cloned"(self) -> Option[T];                                  # from Option[&T]
-    $fn:"iter"(&self) -> $iter[&T];                                   # 0 or 1 item
-    $fn:"expect_none"(self, str msg) -> $void;
+    $fn:"is_some_and"[P](P pred) -> bool;
+    $fn:"is_none_or"[P](P pred) -> bool;
+    $fn:"map_or"[U, F](U default_val, F f) -> U;
+    $fn:"map_or_else"[U, D, F](D default_fn, F f) -> U;
+    $fn:"and"[U](Option[U] other) -> Option[U];
+    $fn:"or"(Option[T] other) -> Option[T];
+    $fn:"xor"(Option[T] other) -> Option[T];
+    $fn:"zip"[U](Option[U] other) -> Option[(T, U)];
+    $fn:"unzip"[A, B]() -> (Option[A], Option[B]);               # when T is (A, B)
+    $fn:"flatten"() -> Option[T];                                 # when T is Option[U]
+    $fn:"transpose"() -> Result[Option[T], E];                    # when T is Result[U, E]
+    $fn:"insert"(T val) -> &mut T;
+    $fn:"get_or_insert"(T val) -> &mut T;
+    $fn:"get_or_insert_with"[F](F f) -> &mut T;
+    $fn:"as_ref"() -> Option[&T];
+    $fn:"as_mut"() -> Option[&mut T];
+    $fn:"as_deref"() -> Option[&DerefTarget[T]];
+    $fn:"inspect"[F](F f) -> Option[T];
+    $fn:"cloned"() -> Option[T];                                  # from Option[&T]
+    $fn:"iter"() -> $iter[&T];                                   # 0 or 1 item
+    $fn:"expect_none"(str msg) -> $void;
 }
 
 $impl: Result[T, E] {
-    $fn:"is_ok_and"[P](self, P pred) -> bool;
-    $fn:"is_err_and"[P](self, P pred) -> bool;
-    $fn:"expect_err"(self, str msg) -> E;
-    $fn:"iter"(&self) -> $iter[&T];
-    $fn:"copied"(self) -> Result[T, E];                               # from Result[&T, E]
-    $fn:"cloned"(self) -> Result[T, E];
-    $fn:"into_ok_or_err"(self) -> T;                                  # when T == E
-    $fn:"to_option_chain"(self) -> Option[T];                         # alias of ok() used in pipelines
+    $fn:"is_ok_and"[P](P pred) -> bool;
+    $fn:"is_err_and"[P](P pred) -> bool;
+    $fn:"expect_err"(str msg) -> E;
+    $fn:"iter"() -> $iter[&T];
+    $fn:"copied"() -> Result[T, E];                               # from Result[&T, E]
+    $fn:"cloned"() -> Result[T, E];
+    $fn:"into_ok_or_err"() -> T;                                  # when T == E
+    $fn:"to_option_chain"() -> Option[T];                         # alias of ok() used in pipelines
 }
 ```
 
@@ -564,15 +564,15 @@ $enum: ConfigLoadError : uint16 {
 }
 
 $impl: Error for ConfigLoadError {
-    $fn:"code"(&self) -> i32 { $ret (*self) as i32; }
-    $fn:"message"(&self) -> String {
-        match (self) {
+    $fn:"code"() -> i32 { $ret ($cslf) as i32; }
+    $fn:"message"() -> String {
+        match () {
             case ConfigLoadError::ERR_CFGL_IO:     $ret String::from("cannot read configuration");
             case ConfigLoadError::ERR_CFGL_PARSE:  $ret String::from("configuration is not valid text");
             case ConfigLoadError::ERR_CFGL_SCHEMA: $ret String::from("configuration violates the schema");
         }
     }
-    $fn:"is_transient"(&self) -> bool { $ret *self == ConfigLoadError::ERR_CFGL_IO; }
+    $fn:"is_transient"() -> bool { $ret $cslf == ConfigLoadError::ERR_CFGL_IO; }
 }
 
 $impl: FromError[ErrorCode] for ConfigLoadError {
@@ -581,9 +581,9 @@ $impl: FromError[ErrorCode] for ConfigLoadError {
 
 $fn:"read_port"(str path) -> Result[u16, AnyError] {
     $var: String text <- $std::fs::read_to_string(path)
-        .map_err(|ec| ConfigLoadError::from_err(ec))
+        .map_err($lambda(ec): ConfigLoadError::from_err(ec))
         .context(f"reading {path}")?;
-    $var: u16 port <- text.trim().parse_u16().map_err(|_| ConfigLoadError::ERR_CFGL_PARSE)?;
+    $var: u16 port <- text.trim().parse_u16().map_err($lambda(_): ConfigLoadError::ERR_CFGL_PARSE)?;
     $ret Ok(port);
 }
 ```
@@ -634,16 +634,16 @@ $cls: ($name <- "Exception") {
     $attr: loc: SourceLocation;
     $attr: bt: Option[Backtrace];
 
-    $method: "what"() -> StringView { $ret $ins.message.as_view(); }
-    $method: "location"() -> SourceLocation { $ret $ins.loc; }
-    $method: "backtrace"() -> Option[&Backtrace] { $ret $ins.bt.as_ref(); }
+    $method: "what"() -> StringView { $ret $cslf.message.as_view(); }
+    $method: "location"() -> SourceLocation { $ret $cslf.loc; }
+    $method: "backtrace"() -> Option[&Backtrace] { $ret $cslf.bt.as_ref(); }
 }
 
 $cls: ($name <- "BadException"; $parent <- "Exception") {}
 
 $cls: ($name <- "NestedException") {
     $attr: inner: ExceptionPtr;
-    $method: "nested_ptr"() -> ExceptionPtr { $ret $ins.inner; }
+    $method: "nested_ptr"() -> ExceptionPtr { $ret $cslf.inner; }
     $method: "rethrow_nested"() -> void;
 }
 
@@ -671,7 +671,7 @@ $cls: ($name <- "CancelledError";  $parent <- "RuntimeError") {}
 # System & I/O subtree
 $cls: ($name <- "SystemError";     $parent <- "RuntimeError") {
     $attr: ec: ErrorCode;
-    $method: "code"() -> ErrorCode { $ret $ins.ec; }
+    $method: "code"() -> ErrorCode { $ret $cslf.ec; }
 }
 $cls: ($name <- "IoFailure";       $parent <- "SystemError") {}
 $cls: ($name <- "FilesystemError"; $parent <- "SystemError") {
@@ -698,7 +698,7 @@ $cls: ($name <- "BadWeakPtr";          $parent <- "Exception") {}
 # Type-erased ExceptionPtr runtime API (<exception>)
 $struct: ExceptionPtr {
     $field: *void opaque_unwind_obj;
-    $fn:"is_null"(&self) -> bool;
+    $fn:"is_null"() -> bool;
 }
 
 $fn:"current_exception"() -> ExceptionPtr;
@@ -801,11 +801,11 @@ $cls: ($name <- "OutOfMemoryFault";      $parent <- "BadAlloc")     {}
 
 ```vetra
 $impl: ExceptionPtr {
-    $fn:"is_null"(&self) -> bool;
-    $fn:"rethrow"(self) -> !;                                     # ERR_ERRORS_EXCEPTION_PTR_NULL ($panic) when null
-    $fn:"type_id"(&self) -> Option[TypeId];
-    $fn:"what"(&self) -> Option[String];
-    $fn:"clone"(&self) -> ExceptionPtr;                           # O(1): reference-counted; safe across threads
+    $fn:"is_null"() -> bool;
+    $fn:"rethrow"() -> !;                                     # ERR_ERRORS_EXCEPTION_PTR_NULL ($panic) when null
+    $fn:"type_id"() -> Option[TypeId];
+    $fn:"what"() -> Option[String];
+    $fn:"clone"() -> ExceptionPtr;                           # O(1): reference-counted; safe across threads
 }
 
 $fn:"nested_exceptions"(&Exception e) -> $iter[ExceptionPtr];     # walks `NestedException` links outermost first (C++ `rethrow_if_nested` loop)
@@ -959,21 +959,21 @@ $struct: ErrorCode {
     $field: i32 val;
     $field: *const ErrorCategory cat;
 
-    $fn:"value"(&self) -> i32 { $ret self.val; }
-    $fn:"category"(&self) -> &ErrorCategory { $ret *self.cat; }
-    $fn:"message"(&self) -> String { $ret self.cat.message(self.val); }
-    $fn:"default_error_condition"(&self) -> ErrorCondition;
-    $fn:"is_error"(&self) -> bool { $ret self.val != 0; }
-    $fn:"clear"(&mut self) -> $void { self.val <- 0; }
+    $fn:"value"() -> i32 { $ret $cslf.val; }
+    $fn:"category"() -> &ErrorCategory { $ret *$cslf.cat; }
+    $fn:"message"() -> String { $ret $cslf.cat.message($cslf.val); }
+    $fn:"default_error_condition"() -> ErrorCondition;
+    $fn:"is_error"() -> bool { $ret $cslf.val != 0; }
+    $fn:"clear"() -> $void { $cslf.val <- 0; }
 }
 
 $struct: ErrorCondition {
     $field: i32 val;
     $field: *const ErrorCategory cat;
 
-    $fn:"value"(&self) -> i32 { $ret self.val; }
-    $fn:"category"(&self) -> &ErrorCategory { $ret *self.cat; }
-    $fn:"message"(&self) -> String { $ret self.cat.message(self.val); }
+    $fn:"value"() -> i32 { $ret $cslf.val; }
+    $fn:"category"() -> &ErrorCategory { $ret *$cslf.cat; }
+    $fn:"message"() -> String { $ret $cslf.cat.message($cslf.val); }
 }
 
 $fn:"generic_category"() -> &ErrorCategory;
@@ -1025,17 +1025,17 @@ $fn:"from_ntstatus"(uint32 status) -> ErrorCode;
 ```vetra
 $trait: IsErrorCodeEnum {                                      # C++ std::is_error_code_enum + make_error_code ADL hook in one trait
     $fn:"category"() -> &ErrorCategory;
-    $fn:"to_i32"(&self) -> i32;
+    $fn:"to_i32"() -> i32;
 }
 
 $impl: ErrorCode {
     $fn:"from_enum"[E: IsErrorCodeEnum](E e) -> ErrorCode;       # ErrorCode { val: e.to_i32(), cat: E::category() }
-    $fn:"equals_condition"(&self, &ErrorCondition c) -> bool;    # category.equivalent(value, c) || c.category.equivalent(self, c.value)
-    $fn:"native"(&self) -> i64;                                  # raw platform value when category is system_category
+    $fn:"equals_condition"(&ErrorCondition c) -> bool;    # category.equivalent(value, c) || c.category.equivalent(self, c.value)
+    $fn:"native"() -> i64;                                  # raw platform value when category is system_category
 }
 
 $impl: ErrorCategory {
-    $fn:"instance_id"(&self) -> u64;                             # category identity is address equality; id is for diagnostics/serialisation
+    $fn:"instance_id"() -> u64;                             # category identity is address equality; id is for diagnostics/serialisation
 }
 ```
 
@@ -1096,7 +1096,7 @@ $struct: ScopeGuard[F] {
     $field: bool active;
 
     $fn:"new"(F cb, ScopeExitTrigger trig) -> ScopeGuard[F];
-    $fn:"dismiss"(&mut self) -> $void { self.active <- false; }
+    $fn:"dismiss"() -> $void { $cslf.active <- false; }
 }
 ```
 
@@ -1145,7 +1145,7 @@ Design checklist for authors of std/third-party libraries:
 
 ```vetra
 $trait: Termination {
-    $fn:"report"(self) -> ExitCode;                      # analogue of Rust Termination
+    $fn:"report"() -> ExitCode;                      # analogue of Rust Termination
 }
 
 $struct: ExitCode { $field: u8 code; }                   # 0..=255; the sysexits.h registry enum lives in $std::devtools::cli (ExitCode band E13620..E13649)
@@ -1178,17 +1178,17 @@ $fn:"panic_count"() -> u32;
 $struct: AssertUnwindSafe[T] { $field: T inner; }                    # opt-in wrapper: asserts the caller handles torn state
 
 $impl: PanicPayload {
-    $fn:"downcast_ref"[E: Error](&self) -> Option[&E];
-    $fn:"downcast"[E: Error](self) -> Result[E, PanicPayload];
-    $fn:"message_str"(&self) -> Option[str];
+    $fn:"downcast_ref"[E: Error]() -> Option[&E];
+    $fn:"downcast"[E: Error]() -> Result[E, PanicPayload];
+    $fn:"message_str"() -> Option[str];
 }
 
 $struct: PoisonError[G] {                                             # a lock guard dropped while panicking poisons the lock
     $field: G guard;                                                  # recover with into_inner(): the data may be torn
 }
 $impl: PoisonError[G] {
-    $fn:"into_inner"(self) -> G;
-    $fn:"get_ref"(&self) -> &G;
+    $fn:"into_inner"() -> G;
+    $fn:"get_ref"() -> &G;
 }
 $enum: TryLockFailure[G] {                                            # Rust std::sync::TryLockError (renamed: not a registry error enum)
     Poisoned(PoisonError[G]),
@@ -1348,7 +1348,7 @@ $struct: RetryPolicy {
     $field: BackoffKind backoff;
     $field: JitterKind jitter;
 
-    $fn:"execute"[T, E: Error, F](&self, F op) -> Result[T, E];
+    $fn:"execute"[T, E: Error, F](F op) -> Result[T, E];
 }
 
 $struct: CircuitBreakerConfig {
@@ -1364,14 +1364,14 @@ $struct: CircuitBreaker {
     $field: atomic uint64 opened_at_ns;
 
     $fn:"new"(CircuitBreakerConfig cfg) -> CircuitBreaker;
-    $fn:"call"[T, E: Error, F](&mut self, F op) -> Result[T, AnyError];
-    $fn:"trip_open"(&mut self) -> void;
-    $fn:"reset"(&mut self) -> void;
+    $fn:"call"[T, E: Error, F](F op) -> Result[T, AnyError];
+    $fn:"trip_open"() -> void;
+    $fn:"reset"() -> void;
 }
 
 $struct: BulkheadGuard {
     $field: uint32 max_concurrent;
-    $fn:"acquire"(&self, uint64 timeout_ms) -> Result[BulkheadPermit, TimeoutError];
+    $fn:"acquire"(uint64 timeout_ms) -> Result[BulkheadPermit, TimeoutError];
 }
 ```
 
@@ -1412,12 +1412,12 @@ $enum: ResilienceError : uint16 {
 
 ```vetra
 $impl: RetryPolicy {
-    $fn:"execute"[T, F](&self, F op, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];
+    $fn:"execute"[T, F](F op, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];
     # ASYNC. Retries only while the error's `is_transient()` is true (or `retry_if` says so), up to max_attempts, sleeping per the table above with `$std::time::sleep`
     # (never blocking a thread). Exhaustion returns ERR_RESILIENCE_RETRY_EXHAUSTED with the last error as `source()`. Non-transient errors return immediately and unchanged.
-    $fn:"with_retry_if"[P](self, P pred) -> RetryPolicy;
-    $fn:"with_budget"(self, RetryBudget b) -> RetryPolicy;
-    $fn:"delay_for"(&self, u32 attempt, u64 prev_sleep_ms) -> Duration;     # pure; used by tests and the $@ Retry decorator
+    $fn:"with_retry_if"[P](P pred) -> RetryPolicy;
+    $fn:"with_budget"(RetryBudget b) -> RetryPolicy;
+    $fn:"delay_for"(u32 attempt, u64 prev_sleep_ms) -> Duration;     # pure; used by tests and the $@ Retry decorator
 }
 
 $struct: RetryBudget {                                  # token bucket limiting retry amplification (Finagle/gRPC retry budget)
@@ -1432,24 +1432,24 @@ $struct: RetryBudget {                                  # token bucket limiting 
 ```vetra
 $impl: BulkheadGuard {
     $fn:"new"(u32 max_concurrent, u32 max_queue) -> BulkheadGuard;
-    $fn:"acquire"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[BulkheadPermit, AnyError]];   # ASYNC; ERR_RESILIENCE_BULKHEAD_FULL when the wait queue is also full
-    $fn:"try_acquire"(&self) -> Option[BulkheadPermit];     # COMPUTE
-    $fn:"available"(&self) -> u32;
+    $fn:"acquire"(Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[BulkheadPermit, AnyError]];   # ASYNC; ERR_RESILIENCE_BULKHEAD_FULL when the wait queue is also full
+    $fn:"try_acquire"() -> Option[BulkheadPermit];     # COMPUTE
+    $fn:"available"() -> u32;
 }
-$impl: BulkheadPermit { $fn:"drop"(&mut self) -> $void; }   # RAII: releases the slot, wakes the next waiter FIFO
+$impl: BulkheadPermit { $fn:"drop"() -> $void; }   # RAII: releases the slot, wakes the next waiter FIFO
 
 $struct: RateLimiter {                                      # GCRA / token bucket
     $field: u64 rate_per_sec;
     $field: u64 burst;
     $fn:"new"(u64 rate_per_sec, u64 burst) -> RateLimiter;
-    $fn:"try_acquire"(&self, u64 permits) -> Result[$void, Duration];                       # Err(wait) says when to retry; COMPUTE, lock-free (one CAS on the theoretical arrival time)
-    $fn:"acquire"(&self, u64 permits, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, AnyError]];   # ASYNC: sleeps exactly the missing time
+    $fn:"try_acquire"(u64 permits) -> Result[$void, Duration];                       # Err(wait) says when to retry; COMPUTE, lock-free (one CAS on the theoretical arrival time)
+    $fn:"acquire"(u64 permits, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, AnyError]];   # ASYNC: sleeps exactly the missing time
 }
 
 $struct: Hedge {                                            # tail-latency hedged request (Dean & Barroso, "The Tail at Scale")
     $field: Duration delay;                                 # start the 2nd attempt after this long without a result (typically p95)
     $field: u32 max_extra;                                  # extra concurrent attempts
-    $fn:"run"[T, F](&self, F op, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];   # first success wins, others are cancelled; all failed -> ERR_RESILIENCE_HEDGE_ALL_FAILED (ErrorGroup source)
+    $fn:"run"[T, F](F op, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];   # first success wins, others are cancelled; all failed -> ERR_RESILIENCE_HEDGE_ALL_FAILED (ErrorGroup source)
 }
 
 $fn:"with_fallback"[T, F, G](F primary, G fallback) -> $handle[Result[T, AnyError]];       # runs fallback on Err; both failing -> ERR_RESILIENCE_FALLBACK_FAILED with an ErrorGroup
@@ -1480,8 +1480,8 @@ $enum: JoinError {
 }
 
 $impl: Error for JoinError {
-    $fn:"message"(&self) -> String;
-    $fn:"is_transient"(&self) -> bool { $ret matches(self, JoinError::TimedOut); }
+    $fn:"message"() -> String;
+    $fn:"is_transient"() -> bool { $ret matches(JoinError::TimedOut); }
 }
 
 $fn:"join_all"[T, E](Vec[$handle[Result[T, E]]] hs) -> $handle[Vec[Result[T, E]]];          # ASYNC fan-in; completion order irrelevant, results in input order
@@ -1557,9 +1557,9 @@ $struct: FaultInjector {
 
 ```vetra
 $impl: FaultInjector {
-    $fn:"arm_after"(&self, str fault_site, u32 calls, AnyError err) -> $void;          # fail on the Nth call
-    $fn:"arm_probability"(&self, str fault_site, f64 p, u64 seed, AnyError err) -> $void;   # deterministic with the seed
-    $fn:"hits"(&self, str fault_site) -> u64;
+    $fn:"arm_after"(str fault_site, u32 calls, AnyError err) -> $void;          # fail on the Nth call
+    $fn:"arm_probability"(str fault_site, f64 p, u64 seed, AnyError err) -> $void;   # deterministic with the seed
+    $fn:"hits"(str fault_site) -> u64;
 }
 $fn:"assert_err_kind"[T, E: Error](Result[T, E] res, i32 expected_code) -> $void;       # compares registry codes, not messages
 $fn:"assert_transient"[T, E: Error](Result[T, E] res) -> $void;
@@ -1749,17 +1749,17 @@ $enum: AuthError : uint16 {
 }
 
 $impl: Error for AuthError {
-    $fn:"code"(&self) -> i32 { $ret (*self) as i32; }
-    $fn:"message"(&self) -> String {
-        match (self) {
+    $fn:"code"() -> i32 { $ret ($cslf) as i32; }
+    $fn:"message"() -> String {
+        match () {
             case AuthError::InvalidCredentials: $ret String::from("Invalid credentials provided");
             case AuthError::TokenExpired:       $ret String::from("Session token has expired");
             case AuthError::RateLimited:        $ret String::from("Authentication rate limit exceeded");
             case AuthError::BackingStoreDown:   $ret String::from("Identity backing store unreachable");
         }
     }
-    $fn:"is_transient"(&self) -> bool {
-        $ret (*self == AuthError::RateLimited) || (*self == AuthError::BackingStoreDown);
+    $fn:"is_transient"() -> bool {
+        $ret ($cslf == AuthError::RateLimited) || ($cslf == AuthError::BackingStoreDown);
     }
 }
 
@@ -1779,10 +1779,10 @@ When callers need structured fields (`user_id`, `shard_id`, `retry_after_ms`) AN
 ```vetra
 $struct: CustomErrorBuilder {
     $fn:"new"(str err_id, String msg) -> CustomErrorBuilder;
-    $fn:"with_code"(self, i32 code) -> CustomErrorBuilder;
-    $fn:"with_cause"[E: Error](self, E inner) -> CustomErrorBuilder;
-    $fn:"with_transient"(self, bool retryable) -> CustomErrorBuilder;
-    $fn:"build"(self) -> AnyError;
+    $fn:"with_code"(i32 code) -> CustomErrorBuilder;
+    $fn:"with_cause"[E: Error](E inner) -> CustomErrorBuilder;
+    $fn:"with_transient"(bool retryable) -> CustomErrorBuilder;
+    $fn:"build"() -> AnyError;
 }
 
 $struct: ShardQueryError {
@@ -1793,15 +1793,15 @@ $struct: ShardQueryError {
 }
 
 $impl: Error for ShardQueryError {
-    $fn:"code"(&self) -> i32 { $ret 60201; }          # example band E60200..E60219 (documentation block), never a library code
-    $fn:"message"(&self) -> String {
-        $ret format("Shard {} failed executing '{}'", self.shard_id, self.query_name);
+    $fn:"code"() -> i32 { $ret 60201; }          # example band E60200..E60219 (documentation block), never a library code
+    $fn:"message"() -> String {
+        $ret format("Shard {} failed executing '{}'", $cslf.shard_id, $cslf.query_name);
     }
-    $fn:"source"(&self) -> Option[&dyn Error] {
-        if (self.cause.is_some()) { $ret Some(self.cause.unwrap().inner.as_ref()); }
+    $fn:"source"() -> Option[&dyn Error] {
+        if ($cslf.cause.is_some()) { $ret Some($cslf.cause.unwrap().inner.as_ref()); }
         $ret None;
     }
-    $fn:"is_transient"(&self) -> bool { $ret true; }
+    $fn:"is_transient"() -> bool { $ret true; }
 }
 ```
 
@@ -1815,9 +1815,9 @@ $cls: ($name <- "LedgerCommitException"; $parent <- "RuntimeError") {
     $attr: tx_digest: String;
 
     $method: "what"() -> StringView {
-        $ret format("LedgerCommitException[epoch={}]: {}", $ins.ledger_epoch, $ins.message).as_view();
+        $ret format("LedgerCommitException[epoch={}]: {}", $cslf.ledger_epoch, $cslf.message).as_view();
     }
-    $method: "epoch"() -> uint64 { $ret $ins.ledger_epoch; }
+    $method: "epoch"() -> uint64 { $ret $cslf.ledger_epoch; }
 }
 
 $cls: ($name <- "QuorumLostException"; $parent <- "LedgerCommitException") {
@@ -1849,7 +1849,7 @@ Bind domain numeric error codes cleanly into `<system_error>` (`ErrorCode` / `Er
 ```vetra
 $cls: ($name <- "CustomErrorCategory"; $parent <- "ErrorCategory") {
     $attr: domain_name: str;
-    $method: "name"() -> str { $ret $ins.domain_name; }
+    $method: "name"() -> str { $ret $cslf.domain_name; }
     $method: "message"(i32 code_val) -> String;
     $method: "default_error_condition"(i32 code_val) -> ErrorCondition;
 }
@@ -2261,7 +2261,7 @@ $bench: "any_error_wrap_without_backtrace"(iterations: 5_000_000, warmup: 100_00
 }
 ```
 
-- **Property tests**: `Result::map_err(f).map_err(g) == map_err(|e| g(f(e)))`; `Option -> Result -> Option` round-trips; `errno` translation tables are total over `0..=133` and idempotent through `Errc`; `ErrorChain` length equals the number of `context` calls plus one.
+- **Property tests**: `Result::map_err(f).map_err(g) == map_err($lambda(e): g(f(e)))`; `Option -> Result -> Option` round-trips; `errno` translation tables are total over `0..=133` and idempotent through `Errc`; `ErrorChain` length equals the number of `context` calls plus one.
 - **Fuzzing**: `$fuzz: "from_errno"` over all `i32`; `$fuzz: "diagnostic_json"` ensures `to_json` always parses back (balanced escaping).
 - **Verification**: `vetra test --panic=unwind` and `--panic=abort` must agree on every `?`-only test; panic tests run only under unwind.
 

@@ -774,25 +774,25 @@ $cls: "BootstrapDebugger" {
     }
 
     # Records one pass; returns false (never panics) when the 64-slot table is full.
-    $mtd:"audit_pass"(&mut self, str pass_name, Arr[u8:32] pre_hash, Arr[u8:32] post_hash, u32 pruned_count) -> bool {
-        if (self.recorded_passes_count >= 64) { $ret false; }
-        self.pass_records[self.recorded_passes_count as usize] = CompilerPassTraceRecord {
-            pass_index: self.recorded_passes_count as u16,
+    $mtd:"audit_pass"(str pass_name, Arr[u8:32] pre_hash, Arr[u8:32] post_hash, u32 pruned_count) -> bool {
+        if ($cslf.recorded_passes_count >= 64) { $ret false; }
+        $cslf.pass_records[$cslf.recorded_passes_count as usize] = CompilerPassTraceRecord {
+            pass_index: $cslf.recorded_passes_count as u16,
             pass_name: pass_name,
             pre_pass_ir_hash: pre_hash,
             post_pass_ir_hash: post_hash,
             instructions_eliminated: pruned_count
         };
-        self.recorded_passes_count += 1;
+        $cslf.recorded_passes_count += 1;
         $ret true;
     }
 
     # Compares per-function .text hashes of two stages; returns the index of the first
     # diverging function or -1 when all `count` functions match. O(count) hash compares.
-    $mtd:"bisect_miscompilation"(&mut self, &Arr[Arr[u8:32]:32] stage2_hashes, &Arr[Arr[u8:32]:32] stage3_hashes, u32 count) -> i32 {
+    $mtd:"bisect_miscompilation"(&Arr[Arr[u8:32]:32] stage2_hashes, &Arr[Arr[u8:32]:32] stage3_hashes, u32 count) -> i32 {
         for ($var: u32 i in 0..count) {
             if (stage2_hashes[i as usize] != stage3_hashes[i as usize]) {
-                self.miscompilation_found = true;
+                $cslf.miscompilation_found = true;
                 $ret i as i32;
             }
         }
@@ -822,7 +822,7 @@ C06   | [FLUSH]  | [FLUSH]  | pkt#104        | -        | pkt#102         | ROB 
 ```
 
 ## 13.3 `$chan` / `$select` Wait-For Deadlock Detector & `$tc` Work-Steal Heatmaps
-- **Wait-For Cycle Graph**: Periodically traverses blocked `$routine` and `$micro_routine` wait nodes across `$chan<T>` queues and `$select` arms, flagging circular waits (`R_a -> ch1 -> R_b -> ch2 -> R_a`) immediately with exact line attribution.
+- **Wait-For Cycle Graph**: Periodically traverses blocked `$routine` and `$micro_routine` wait nodes across `$chan[T]` queues and `$select` arms, flagging circular waits (`R_a -> ch1 -> R_b -> ch2 -> R_a`) immediately with exact line attribution.
 - **`dbg_tc_heatmap`**: Visualizes per-SMT-hyperthread Chase-Lev deque depths, sibling vs. cross-socket `$steal` frequencies, `$tc` watermark stall durations, **simultaneous `CPU + GPU + MPU` co-execution utilization lanes**, live **`CPU ↔ GPU ↔ MPU` compute-offload / `RAM/VRAM ↔ Storage` spill events** (`anti_oom`, `anti_cpufull`, `anti_gpufull`), barrier-free cross-fetch traffic (`GPU -> CPU DRAM`, `CPU -> GPU VRAM`, `MPU -> DRAM/VRAM`), **host/VPS-wide multi-`.vtra` `task_namespace_id` occupancy, `2^k` exponential clone spawn / minimal-traffic despawn timelines (`$got_shard_clone`, `$tc_worker_clone`, `$sp_mover_clone`), clone heartbeat failover (`E8311`), hardware ECC `CE`/`DUE` scrub & page-retirement counters (`E8312`), `PWR_FAIL` flush telemetry (`E8313`), single-slot lossless AEAD checkpoint compression ratios / `$boot_hot_ckpt_zone` TTLs (`E8314`), async `$async_shadow_ring` queue latency, shadow EBR flip duration (`ns`), `$anti_thrash_cooldown_us` hysteresis windows, `bg_bw_cap_pct <= 15%` bandwidth enforcement, and any `L1`–`L5` catastrophic fallback / `$tier5_storage` WAL activations (`E8309`)** emitted lock-free by `dbg_trace_elastic_route(...)`.
 
 ## 13.4 Hardware-Assisted DWARF/DAP Telemetry & Reverse-Execution Pipeline (`$pl`)
@@ -847,7 +847,7 @@ $pl: ($name <- "dap_telemetry_inspect_pipeline"; $threading <- SISE; $pipelining
 - **Directive Filtering**: Watch expressions and `$breakpoint` resolvers inspect the active `$iffn`/`$ifcls`/`$ifstruct`...`$endif` state from DWARF compile-unit tables so disabled branches are grayed out / unbreakable with explicit `BreakpointUnverified_InactiveDirective` status.
 
 ## 14.2 Two Pseudo-Parallel-Concurrent Debugger Workers with Slight Delta ($\Delta$) (`__par_dep__` / `__dep_delta__`)
-- **Worker 1 (`Debugger Lead Symbol & Relocation Indexer`, cursor $t + \Delta$)**: Runs slightly ahead of interactive stepping/inspection (`__dep_delta__`) to populate `ConcurrentFwdSymTable`, DWARF v5 DIE cross-references, and JIT symbol maps—ensuring that watch expressions, `$eval` probes, conditional breakpoints, and type previews referencing `$fn`/`$cls`/`$struct`/containers declared *further down in the file* resolve instantaneously even before execution reaches those source lines.
+- **Worker 1 (`Debugger Lead Symbol & Relocation Indexer`, cursor $t + \Delta$)**: Runs slightly ahead of interactive stepping/inspection (`__dep_delta__`) to populate `ConcurrentFwdSymTable`, DWARF v5 DIE cross-references, and JIT symbol maps—ensuring that watch expressions, `$inptreval` probes, conditional breakpoints, and type previews referencing `$fn`/`$cls`/`$struct`/containers declared *further down in the file* resolve instantaneously even before execution reaches those source lines.
 - **Worker 2 (`Debugger Trailing Stepper & TTD Rewinder`, cursor $t$)**: Trails by $\Delta$ driving single-instruction/source stepping, `DR0`–`DR7`/`DBGBVR` hardware traps, and Time-Travel Debugging (`rewind`/`replay`) with zero dependency-order failures.
 - **Phase-0 Control & Best Practice**: Honors `__par_dep__` (`"on"`/`"off"`) and `__dep_delta__` ([dunder-variables-and-special-identifiers.md](../conventions/dunder-variables-and-special-identifiers.md)). Keeping independent types/helpers at the top and dependent logic below remains best practice so live watches and stack traces match natural reading order.
 
@@ -1123,7 +1123,7 @@ The symbol indexer (Section 1.1, item 1) consumes the following sections. Missin
 | `.debug_str` / `.debug_str_offsets` / `.debug_addr` | string and address indirection (`DW_FORM_strx`, `DW_FORM_addrx`) | compact info | n/a |
 | `.debug_rnglists` / `.debug_loclists` | PC ranges and location lists (`DW_LLE_*`) | optimized-code variable locations, inlined ranges | `<optimized out>` |
 | `.debug_aranges` / `.debug_names` | address -> CU and name -> DIE indexes (DWARF 5 `.debug_names`, accelerated lookup) | `O(log n)` address/name lookup | index built lazily on first attach (cost: one pass over `.debug_info`) |
-| `.debug_macro` | macro definitions (`-g3`-class) | `$macro` expansion display in `$eval` | macros shown unexpanded |
+| `.debug_macro` | macro definitions (`-g3`-class) | `$macro` expansion display in `$inptreval` | macros shown unexpanded |
 | `.debug_frame` / `.eh_frame` / `.eh_frame_hdr` | CFI | unwinding (Section 4.1), `.eh_frame_hdr` binary-search table gives `O(log n)` FDE lookup | unwind through frame pointer only (`ERR_DEBUG_UNWIND_FAILED` on loss of chain) |
 | `.debug_types` (DWARF 4) / type units | type deduplication across CUs | smaller info | n/a |
 | `.debug_sup` / `.gnu_debugaltlink` | supplementary file shared across binaries (`dwz`) | dedup | n/a |
@@ -1359,7 +1359,7 @@ All collectors honor the session `$rate_limiter`; exceeding `profile_overhead_pc
 
 # 24. `DebugSession` API REFERENCE & `DebugError`
 
-Module path: `$std::debug` (see [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md)); the commands of Sections 2-9 are the same operations seen through the `dbg.*` command object. Receivers use the `&self` / `&mut self` form used throughout the engine documents.
+Module path: `$std::debug` (see [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md)); the commands of Sections 2-9 are the same operations seen through the `dbg.*` command object. Method signatures carry no explicit receiver; inside bodies the instance is reached through `$cslf` (see [`struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md) Section 4.5).
 
 ## 24.1 Types
 
@@ -1441,27 +1441,27 @@ $cls: "DebugSession" {
     $static $mtd:"attach"(AttachSpec spec) -> $handle[Result[DebugSession, DebugError]];
     $static $mtd:"open_core"(str path) -> $handle[Result[DebugSession, DebugError]];       # read-only
 
-    $mtd:"negotiate"(&mut self, ClientCaps caps) -> ServerCaps;                             # COMPUTE
-    $mtd:"set_breakpoint"(&mut self, BreakpointSpec spec) -> $handle[Result[u32, DebugError]];      # O(1) + one patch commit
-    $mtd:"clear_breakpoint"(&mut self, u32 bp_id) -> $handle[Result[$void, DebugError]];
-    $mtd:"arm_hw_watchpoint"(&mut self, u64 vmem_addr, u32 size) -> $handle[Result[WatchSlot, DebugError]];
-    $mtd:"set_watchpoint"(&mut self, WatchSpec spec) -> $handle[Result[WatchSlot, DebugError]];
-    $mtd:"arm_all"(&mut self) -> $handle[Result[u32, DebugError]];                          # batch arm, returns count armed
+    $mtd:"negotiate"(ClientCaps caps) -> ServerCaps;                             # COMPUTE
+    $mtd:"set_breakpoint"(BreakpointSpec spec) -> $handle[Result[u32, DebugError]];      # O(1) + one patch commit
+    $mtd:"clear_breakpoint"(u32 bp_id) -> $handle[Result[$void, DebugError]];
+    $mtd:"arm_hw_watchpoint"(u64 vmem_addr, u32 size) -> $handle[Result[WatchSlot, DebugError]];
+    $mtd:"set_watchpoint"(WatchSpec spec) -> $handle[Result[WatchSlot, DebugError]];
+    $mtd:"arm_all"() -> $handle[Result[u32, DebugError]];                          # batch arm, returns count armed
 
-    $mtd:"resume"(&mut self, Option[u64] handle_id) -> $handle[Result[StopEvent, DebugError]];     # completes at next stop
-    $mtd:"step"(&mut self, u64 handle_id, StepScope scope, StepGranularity g) -> $handle[Result[StopEvent, DebugError]];
-    $mtd:"interrupt"(&mut self) -> $handle[Result[StopEvent, DebugError]];
-    $mtd:"reverse_continue"(&mut self) -> $handle[Result[StopEvent, DebugError]];           # needs TTD
-    $mtd:"rewind_step"(&mut self, u64 handle_id, StepScope scope) -> $handle[Result[StopEvent, DebugError]];
+    $mtd:"resume"(Option[u64] handle_id) -> $handle[Result[StopEvent, DebugError]];     # completes at next stop
+    $mtd:"step"(u64 handle_id, StepScope scope, StepGranularity g) -> $handle[Result[StopEvent, DebugError]];
+    $mtd:"interrupt"() -> $handle[Result[StopEvent, DebugError]];
+    $mtd:"reverse_continue"() -> $handle[Result[StopEvent, DebugError]];           # needs TTD
+    $mtd:"rewind_step"(u64 handle_id, StepScope scope) -> $handle[Result[StopEvent, DebugError]];
 
-    $mtd:"stack"(&self, u64 handle_id, u32 start, u32 count) -> $handle[Result[$list[Frame], DebugError]];
-    $mtd:"regs"(&self, u64 handle_id) -> $handle[Result[RegisterFile, DebugError]];
-    $mtd:"read_mem"(&self, u64 vmem_addr, u64 len) -> $handle[Result[$buf[u8], DebugError]];   # logical addresses only
-    $mtd:"write_mem"(&mut self, u64 vmem_addr, &$buf[u8] bytes) -> $handle[Result[$void, DebugError]];
-    $mtd:"eval"(&self, FrameId f, str expr, EvalContext ctx) -> $handle[Result[DebugValue, DebugError]];
-    $mtd:"stream_watchpoint_events"(&mut self, WatchSlot slot) -> $handle[TraceStream];
-    $mtd:"dump_core"(&self, str path, DumpKind kind) -> $handle[Result[DumpInfo, DebugError]];
-    $mtd:"detach"(&mut self, bool terminate) -> $handle[Result[$void, DebugError]];         # removes all patches first
+    $mtd:"stack"(u64 handle_id, u32 start, u32 count) -> $handle[Result[$list[Frame], DebugError]];
+    $mtd:"regs"(u64 handle_id) -> $handle[Result[RegisterFile, DebugError]];
+    $mtd:"read_mem"(u64 vmem_addr, u64 len) -> $handle[Result[$buf[u8], DebugError]];   # logical addresses only
+    $mtd:"write_mem"(u64 vmem_addr, &$buf[u8] bytes) -> $handle[Result[$void, DebugError]];
+    $mtd:"eval"(FrameId f, str expr, EvalContext ctx) -> $handle[Result[DebugValue, DebugError]];
+    $mtd:"stream_watchpoint_events"(WatchSlot slot) -> $handle[TraceStream];
+    $mtd:"dump_core"(str path, DumpKind kind) -> $handle[Result[DumpInfo, DebugError]];
+    $mtd:"detach"(bool terminate) -> $handle[Result[$void, DebugError]];         # removes all patches first
 }
 ```
 

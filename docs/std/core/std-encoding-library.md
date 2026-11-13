@@ -61,8 +61,8 @@ $enum: JsonType {
     Integer(i64),
     Float(f64),
     StringVal(string),
-    ArrayVal($list<JsonValue>),
-    ObjectVal($dict<string, JsonValue>)
+    ArrayVal($list[JsonValue]),
+    ObjectVal($dict[string, JsonValue])
 }
 
 $class: "JsonValue" {
@@ -78,7 +78,7 @@ $class: "JsonValue" {
     $fn:"is_null"() -> bool;
     $fn:"kind"() -> JsonKind;
     $fn:"len"() -> u64;                                              # array length / object member count / string byte length
-    $fn:"keys"() -> $list<string>;                                   # object member order is the document order
+    $fn:"keys"() -> $list[string];                                   # object member order is the document order
     $fn:"get_path"(string pointer) -> Option[&JsonValue];            # RFC 6901 pointer ("/a/b/0"); "" is the root
     $fn:"to_owned"() -> JsonValue;                                   # detaches from the parser tape (deep copy)
 }
@@ -136,9 +136,9 @@ $class: "JsonParser" {
 ```vetra
 $class: "JsonStreamParser" {
     $fn:"new"(JsonOptions opts) -> JsonStreamParser;
-    $fn:"feed"(&mut self, &$buf[u8] chunk, bool final <- false) -> Result[$void, EncodingError];
-    $fn:"next_event"(&mut self) -> Option[Result[JsonEvent, EncodingError]];     # drains events produced by feed(); never blocks
-    $fn:"from_reader_async"(&mut self, $handle[Reader] r) -> $handle[Result[$void, EncodingError]];   # ASYNC pump
+    $fn:"feed"(&$buf[u8] chunk, bool final <- false) -> Result[$void, EncodingError];
+    $fn:"next_event"() -> Option[Result[JsonEvent, EncodingError]];     # drains events produced by feed(); never blocks
+    $fn:"from_reader_async"($handle[Reader] r) -> $handle[Result[$void, EncodingError]];   # ASYNC pump
 }
 ```
 
@@ -169,20 +169,20 @@ $struct: ProtoField { u32 number; u8 wire_type; }
 
 $class: "ProtoReader" {                                                    # zero-copy wire reader
     $fn:"new"(&$buf[u8] data) -> ProtoReader;
-    $fn:"next_field"(&mut self) -> Option[Result[ProtoField, EncodingError]];
-    $fn:"read_varint"(&mut self) -> Result[u64, EncodingError];
-    $fn:"read_fixed32"(&mut self) -> Result[u32, EncodingError];
-    $fn:"read_fixed64"(&mut self) -> Result[u64, EncodingError];
-    $fn:"read_bytes"(&mut self) -> Result[&$buf[u8], EncodingError];       # borrowed slice into the input: len prefix validated against remaining
-    $fn:"skip_field"(&mut self, ProtoField f) -> Result[$void, EncodingError];
-    $fn:"remaining"(&self) -> u64;
+    $fn:"next_field"() -> Option[Result[ProtoField, EncodingError]];
+    $fn:"read_varint"() -> Result[u64, EncodingError];
+    $fn:"read_fixed32"() -> Result[u32, EncodingError];
+    $fn:"read_fixed64"() -> Result[u64, EncodingError];
+    $fn:"read_bytes"() -> Result[&$buf[u8], EncodingError];       # borrowed slice into the input: len prefix validated against remaining
+    $fn:"skip_field"(ProtoField f) -> Result[$void, EncodingError];
+    $fn:"remaining"() -> u64;
 }
 $class: "ProtoWriter" {
     $fn:"new"() -> ProtoWriter;
-    $fn:"write_varint_field"(&mut self, u32 number, u64 v) -> void;
-    $fn:"write_bytes_field"(&mut self, u32 number, &$buf[u8] data) -> void;
-    $fn:"write_packed_u32"(&mut self, u32 number, &$buf[u32] vs) -> void;   # proto3 default packed repeated scalars
-    $fn:"finish"(self) -> $buf[u8];
+    $fn:"write_varint_field"(u32 number, u64 v) -> void;
+    $fn:"write_bytes_field"(u32 number, &$buf[u8] data) -> void;
+    $fn:"write_packed_u32"(u32 number, &$buf[u32] vs) -> void;   # proto3 default packed repeated scalars
+    $fn:"finish"() -> $buf[u8];
 }
 ```
 Worked wire examples: field 1 = varint 150 encodes to `08 96 01`; `300` varint = `AC 02`; zigzag maps `0,-1,1,-2` to `0,1,2,3`. Typed messages (`.proto` schema, `$@derive(Message)`, `oneof`, `map<K,V>`, services) belong to the gRPC/protobuf layer in the backend docs; this codec is the wire layer. Unknown fields are preserved by the reader's `skip_field` into an `UnknownFields` list when the derive requests it.
@@ -210,7 +210,7 @@ $class: "CborCodec" {                          # RFC 8949 Concise Binary Object 
     $fn:"loads_value"(&$buf[u8] data) -> Result[CborValue, EncodingError];     # dynamic tree incl. tags and simple values
 }
 $enum: CborValue {
-    Uint(u64), Nint(u64), Bytes($buf[u8]), Text(string), Array($list<CborValue>), Map($list<(CborValue, CborValue)>),
+    Uint(u64), Nint(u64), Bytes($buf[u8]), Text(string), Array($list[CborValue]), Map($list[(CborValue, CborValue)]),
     Tag(u64, Box[CborValue]), Simple(u8), Float(f64), Bool(bool), Null, Undefined
 }
 ```
@@ -280,8 +280,8 @@ $class: "PercentCodec" {                                               # RFC 398
     $fn:"encode"(&str s, PercentSet set) -> string;                    # UTF-8 bytes of non-set characters become %XX (uppercase hex)
     $fn:"decode"(&str s) -> Result[$buf[u8], EncodingError];           # bad %XX -> ERR_ENC_INVALID_BASE_N
     $fn:"decode_utf8"(&str s) -> Result[string, EncodingError];
-    $fn:"form_encode"(&$list<(string, string)> pairs) -> string;       # application/x-www-form-urlencoded: space -> '+'
-    $fn:"form_decode"(&str s) -> Result[$list<(string, string)>, EncodingError];
+    $fn:"form_encode"(&$list[(string, string)] pairs) -> string;       # application/x-www-form-urlencoded: space -> '+'
+    $fn:"form_decode"(&str s) -> Result[$list[(string, string)], EncodingError];
 }
 $enum: PercentSet : u8 { Unreserved = 0, Path = 1, Query = 2, Userinfo = 3, FormUrlEncoded = 4 }   # Unreserved = ALPHA DIGIT - . _ ~
 ```
@@ -297,10 +297,10 @@ $class: "UnicodeTranscoder" {                  # Python codecs module parity + B
     $fn:"decode_with_policy"(&$buf[u8] bytes, string encoding, CodecErrorPolicy errors) -> Result[string, EncodingError];
     $fn:"validate_utf8"(&$buf[u8] bytes) -> bool;
     $fn:"utf8_valid_prefix"(&$buf[u8] bytes) -> u64;                   # length of the longest valid prefix (Utf8Error.valid_up_to)
-    $fn:"utf8_to_utf16"(string utf8_str) -> $list<u16>;
-    $fn:"utf16_to_utf8"(&$list<u16> utf16_words) -> Result[string, EncodingError];   # lone surrogate -> ERR_ENC_INVALID_UTF8_SEQUENCE
-    $fn:"utf8_to_utf32"(string utf8_str) -> $list<u32>;
-    $fn:"utf32_to_utf8"(&$list<u32> scalars) -> Result[string, EncodingError];       # > U+10FFFF or surrogate -> ERR_ENC_INVALID_UTF8_SEQUENCE
+    $fn:"utf8_to_utf16"(string utf8_str) -> $list[u16];
+    $fn:"utf16_to_utf8"(&$list[u16] utf16_words) -> Result[string, EncodingError];   # lone surrogate -> ERR_ENC_INVALID_UTF8_SEQUENCE
+    $fn:"utf8_to_utf32"(string utf8_str) -> $list[u32];
+    $fn:"utf32_to_utf8"(&$list[u32] scalars) -> Result[string, EncodingError];       # > U+10FFFF or surrogate -> ERR_ENC_INVALID_UTF8_SEQUENCE
     $fn:"detect_bom"(&$buf[u8] bytes) -> Option[(string, u64)];        # (encoding label, BOM length); longest match first (UTF-32LE before UTF-16LE)
     $fn:"transcode_stream_async"($handle[Reader] src, string from, string to, CodecErrorPolicy errors) -> $handle[Result[$handle[Reader], EncodingError]];   # ASYNC pipeline stage
     $fn:"lookup"(string label) -> Result[&CodecInfo, EncodingError];   # case/space-insensitive label match; unknown -> ERR_ENC_UNKNOWN_CHARSET
@@ -571,15 +571,15 @@ $const: $arr[u8:4] BOM_UTF32_BE <- [0x00, 0x00, 0xFE, 0xFF];
 
 $class: "IncrementalEncoder" {
     $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result[IncrementalEncoder, EncodingError];
-    $fn:"encode"(&mut self, string chunk, bool final <- false) -> Result[$buf[u8], EncodingError];
-    $fn:"reset"(&mut self) -> void;
+    $fn:"encode"(string chunk, bool final <- false) -> Result[$buf[u8], EncodingError];
+    $fn:"reset"() -> void;
 }
 
 $class: "IncrementalDecoder" {
     $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result[IncrementalDecoder, EncodingError];
-    $fn:"decode"(&mut self, &$buf[u8] chunk, bool final <- false) -> Result[string, EncodingError];   # incomplete trailing sequence is buffered until the next chunk
-    $fn:"reset"(&mut self) -> void;
-    $fn:"pending_bytes"(&self) -> u32;                                  # 0..=3 buffered bytes of a partial code point (UTF-8), up to 7 for stateful CJK encodings
+    $fn:"decode"(&$buf[u8] chunk, bool final <- false) -> Result[string, EncodingError];   # incomplete trailing sequence is buffered until the next chunk
+    $fn:"reset"() -> void;
+    $fn:"pending_bytes"() -> u32;                                  # 0..=3 buffered bytes of a partial code point (UTF-8), up to 7 for stateful CJK encodings
 }
 ```
 UTF-16/32 decoders without a BOM and without an explicit endianness default to little-endian (`utf-16` label) per the WHATWG standard; with a BOM the BOM is consumed and selects endianness.

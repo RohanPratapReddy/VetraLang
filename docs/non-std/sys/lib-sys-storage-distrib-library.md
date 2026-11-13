@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Every operation that touches the network, a disk tier (`$tier5_storage`), a replica quorum or an object store is **`ASYNC`** and returns `$handle[Result[T, SysStoreError]]`, completing via `$intr` / `$intr_cycle`. Pure in-memory operations (hot-cache lookups, shard routing, ID generation, vector distance kernels, index search on a resident graph) are **`COMPUTE`**. The only `SYNC-GATE` reachable from this library is the **strict durability fence** (`fsync`/`fdatasync`/`O_DSYNC` barrier) that the engine owns and that `WalMode::SyncEveryCommit` waits on; the library never issues its own gate. Each API group states its class in an `Exec` column or inline comment.
-- **NOTE (receivers/generics)**: `&self` / `&mut self` follow the dominant sibling spelling (`R2-A3-09`); `$class: "X"[V]` generic classes and `$list<T>` containers keep the forms already used by this file.
+- **NOTE (receivers/generics)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). `$class: "X"[V]` generic classes and `$list[T]` containers use square brackets.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::store`, package `"lib.sys.store"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.store" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: cluster membership/placement feeding the shard map: [`lib-sys-cluster-library.md`](lib-sys-cluster-library.md); queue/WAL streaming: [`lib-sys-mq-streaming-library.md`](lib-sys-mq-streaming-library.md); `$vmem` tiering: [`vmem-engine.md`](../../conventions/containers-and-constants.md); database engine internals (WAL, LSM): [`database-engine.md`](../../engines/database-engine.md); hashing primitives: [`std-hash-library.md`](../../std/core/std-hash-library.md); error registry: [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
@@ -85,16 +85,16 @@ $struct: CacheStats {
 $class: "DistributedCacheManager"[V] {
     $static $fn:"new"(u64 hot_cache_capacity_bytes, u64 cold_cache_capacity_bytes) -> DistributedCacheManager[V];   # COMPUTE; W-TinyLFU defaults
     $static $fn:"with_config"(CacheConfig cfg) -> Result[DistributedCacheManager[V], SysStoreError];                  # COMPUTE; ERR_SYS_STORE_UNAVAILABLE if the cold dir cannot be opened
-    $fn:"get"(&self, string key) -> Option[V];                                                                          # COMPUTE; hot tier only, never touches disk
-    $fn:"get_async"(&self, string key) -> $handle[Option[V]];                                                           # ASYNC; hot then cold (promotes cold hits)
-    $fn:"put"(&self, string key, V value, u64 ttl_ms) -> void;                                                          # COMPUTE; ttl_ms == 0 uses default_ttl_ms; eviction runs inline (O(1))
-    $fn:"put_checked"(&self, string key, V value, u64 ttl_ms) -> Result[void, SysStoreError];                           # COMPUTE; ERR_SYS_STORE_VALUE_TOO_LARGE
-    $fn:"get_or_load"(&self, string key, u64 ttl_ms, $handle[Result[V, SysStoreError]] loader) -> $handle[Result[V, SysStoreError]];   # ASYNC; singleflight: concurrent misses on one key share one loader
-    $fn:"invalidate"(&self, string key) -> void;                                                                        # COMPUTE; both tiers (cold tombstone is written asynchronously)
-    $fn:"invalidate_prefix"(&self, string prefix) -> $handle[u64];                                                      # ASYNC; returns entries removed
-    $fn:"touch"(&self, string key, u64 ttl_ms) -> bool;                                                                 # COMPUTE; extend TTL without reading the value
-    $fn:"stats"(&self) -> CacheStats;                                                                                   # COMPUTE
-    $fn:"flush_cold"(&self) -> $handle[Result[void, SysStoreError]];                                                    # ASYNC; durability fence on the cold log
+    $fn:"get"(string key) -> Option[V];                                                                          # COMPUTE; hot tier only, never touches disk
+    $fn:"get_async"(string key) -> $handle[Option[V]];                                                           # ASYNC; hot then cold (promotes cold hits)
+    $fn:"put"(string key, V value, u64 ttl_ms) -> void;                                                          # COMPUTE; ttl_ms == 0 uses default_ttl_ms; eviction runs inline (O(1))
+    $fn:"put_checked"(string key, V value, u64 ttl_ms) -> Result[void, SysStoreError];                           # COMPUTE; ERR_SYS_STORE_VALUE_TOO_LARGE
+    $fn:"get_or_load"(string key, u64 ttl_ms, $handle[Result[V, SysStoreError]] loader) -> $handle[Result[V, SysStoreError]];   # ASYNC; singleflight: concurrent misses on one key share one loader
+    $fn:"invalidate"(string key) -> void;                                                                        # COMPUTE; both tiers (cold tombstone is written asynchronously)
+    $fn:"invalidate_prefix"(string prefix) -> $handle[u64];                                                      # ASYNC; returns entries removed
+    $fn:"touch"(string key, u64 ttl_ms) -> bool;                                                                 # COMPUTE; extend TTL without reading the value
+    $fn:"stats"() -> CacheStats;                                                                                   # COMPUTE
+    $fn:"flush_cold"() -> $handle[Result[void, SysStoreError]];                                                    # ASYNC; durability fence on the cold log
 }
 ```
 
@@ -132,28 +132,28 @@ $struct: ShardRange {
 $struct: ShardMap {
     u64 epoch;                         # increases on every resharding step
     ShardStrategy strategy;
-    $list<ShardRoute> shards;
-    $list<ShardRange> ranges;          # RangeSharding only
-    $dict<string, u32> directory;      # DirectorySharding: tenant/key -> shard_id
+    $list[ShardRoute] shards;
+    $list[ShardRange] ranges;          # RangeSharding only
+    $dict[string, u32] directory;      # DirectorySharding: tenant/key -> shard_id
     u32 hash_slots;                    # HashSharding: fixed slot count (default 16384, Redis Cluster compatible CRC16 or xxh3 slot hash)
 }
 
 $struct: ScatterResult {
-    $list<$buf[u8]> rows;
-    $list<(u32, SysStoreError)> shard_errors;   # partial failures when allow_partial is true
+    $list[$buf[u8]] rows;
+    $list[(u32, SysStoreError)] shard_errors;   # partial failures when allow_partial is true
 }
 
 $class: "ShardedStorageRouter" {
-    $static $fn:"new"(ShardStrategy strategy, $list<ShardRoute> shards) -> ShardedStorageRouter;      # COMPUTE
+    $static $fn:"new"(ShardStrategy strategy, $list[ShardRoute] shards) -> ShardedStorageRouter;      # COMPUTE
     $static $fn:"from_map"(ShardMap map) -> ShardedStorageRouter;                                       # COMPUTE
-    $fn:"route_key"(&self, string routing_key) -> ShardRoute;                                           # COMPUTE; O(1) hash/directory, O(log S) range
-    $fn:"route_checked"(&self, string routing_key) -> Result[ShardRoute, SysStoreError];                # COMPUTE; ERR_SYS_STORE_SHARD_NOT_FOUND
-    $fn:"route_keys"(&self, &$list<string> keys) -> $dict<u32, $list<string>>;                          # COMPUTE; groups keys per shard for batched multi-get
-    $fn:"execute_scatter_gather"(&self, string sql_query) -> $list<$buf[u8]>;                           # original signature (fails whole on any shard error); see scatter_async
-    $fn:"scatter_async"(&self, string sql_query, bool allow_partial, u64 timeout_ms) -> $handle[Result[ScatterResult, SysStoreError]];   # ASYNC; one request per shard, concurrent, bounded by timeout_ms
-    $fn:"apply_map"(&mut self, ShardMap map) -> Result[void, SysStoreError];                            # COMPUTE; ERR_SYS_STORE_SHARD_MAP_STALE if map.epoch <= current
-    $fn:"split_range"(&self, string at_key, u32 new_shard_id) -> ShardMap;                              # COMPUTE; produces the next epoch's map (does not move data)
-    $fn:"migrating"(&self) -> $list<u32>;                                                               # COMPUTE; shard ids with an in-flight resharding
+    $fn:"route_key"(string routing_key) -> ShardRoute;                                           # COMPUTE; O(1) hash/directory, O(log S) range
+    $fn:"route_checked"(string routing_key) -> Result[ShardRoute, SysStoreError];                # COMPUTE; ERR_SYS_STORE_SHARD_NOT_FOUND
+    $fn:"route_keys"(&$list[string] keys) -> $dict[u32, $list[string]];                          # COMPUTE; groups keys per shard for batched multi-get
+    $fn:"execute_scatter_gather"(string sql_query) -> $list[$buf[u8]];                           # original signature (fails whole on any shard error); see scatter_async
+    $fn:"scatter_async"(string sql_query, bool allow_partial, u64 timeout_ms) -> $handle[Result[ScatterResult, SysStoreError]];   # ASYNC; one request per shard, concurrent, bounded by timeout_ms
+    $fn:"apply_map"(ShardMap map) -> Result[void, SysStoreError];                            # COMPUTE; ERR_SYS_STORE_SHARD_MAP_STALE if map.epoch <= current
+    $fn:"split_range"(string at_key, u32 new_shard_id) -> ShardMap;                              # COMPUTE; produces the next epoch's map (does not move data)
+    $fn:"migrating"() -> $list[u32];                                                               # COMPUTE; shard ids with an in-flight resharding
 }
 ```
 
@@ -177,14 +177,14 @@ $struct: SnowflakeLayout {
 $class: "DistributedIdGenerator" {
     $static $fn:"new"() -> DistributedIdGenerator;                                                      # COMPUTE; default layout
     $static $fn:"with_layout"(SnowflakeLayout layout) -> Result[DistributedIdGenerator, SysStoreError]; # COMPUTE; ERR_SYS_STORE_INVALID_WORKER_ID is raised at generate time, ERR_SYS_STORE_INTERNAL for a layout that does not sum to 63
-    $fn:"generate_snowflake"(&self, u16 worker_node_id) -> SnowflakeId;                                 # COMPUTE; spins/waits within the same ms on overflow
-    $fn:"generate_snowflake_checked"(&self, u16 worker_node_id) -> Result[SnowflakeId, SysStoreError];  # COMPUTE; ERR_SYS_STORE_INVALID_WORKER_ID (> 1023), ERR_SYS_STORE_SNOWFLAKE_CLOCK_ROLLBACK
-    $fn:"generate_uuidv7"(&self) -> string;                                                             # COMPUTE; RFC 9562 v7 canonical text
-    $fn:"generate_uuidv7_bytes"(&self) -> $buf[u8, 16];                                                 # COMPUTE
-    $fn:"generate_ulid"(&self) -> string;                                                               # COMPUTE; 26-char Crockford base32, monotonic within the same ms
-    $fn:"generate_tsid"(&self, u16 node_id) -> u64;                                                     # COMPUTE; 42-bit ms + 22-bit (node|counter)
-    $fn:"parse_snowflake"(&self, SnowflakeId id) -> (u64, u16, u16);                                    # COMPUTE; (timestamp_ms_unix, worker, sequence)
-    $fn:"timestamp_of_uuidv7"(&self, string uuid) -> Result[u64, SysStoreError];                        # COMPUTE; unix ms from the first 48 bits
+    $fn:"generate_snowflake"(u16 worker_node_id) -> SnowflakeId;                                 # COMPUTE; spins/waits within the same ms on overflow
+    $fn:"generate_snowflake_checked"(u16 worker_node_id) -> Result[SnowflakeId, SysStoreError];  # COMPUTE; ERR_SYS_STORE_INVALID_WORKER_ID (> 1023), ERR_SYS_STORE_SNOWFLAKE_CLOCK_ROLLBACK
+    $fn:"generate_uuidv7"() -> string;                                                             # COMPUTE; RFC 9562 v7 canonical text
+    $fn:"generate_uuidv7_bytes"() -> $buf[u8, 16];                                                 # COMPUTE
+    $fn:"generate_ulid"() -> string;                                                               # COMPUTE; 26-char Crockford base32, monotonic within the same ms
+    $fn:"generate_tsid"(u16 node_id) -> u64;                                                     # COMPUTE; 42-bit ms + 22-bit (node|counter)
+    $fn:"parse_snowflake"(SnowflakeId id) -> (u64, u16, u16);                                    # COMPUTE; (timestamp_ms_unix, worker, sequence)
+    $fn:"timestamp_of_uuidv7"(string uuid) -> Result[u64, SysStoreError];                        # COMPUTE; unix ms from the first 48 bits
 }
 ```
 
@@ -231,15 +231,15 @@ $struct: SearchOptions {
 $class: "HnswVectorIndex" {
     $static $fn:"new"(u32 vector_dimensions, u32 max_connections_m, u32 ef_construction) -> HnswVectorIndex;   # COMPUTE; Cosine, F32
     $static $fn:"with_params"(HnswParams p) -> Result[HnswVectorIndex, SysStoreError];                          # COMPUTE
-    $fn:"insert"(&mut self, VectorEmbedding embedding) -> void;                                                 # COMPUTE; original (rejects wrong dimension with ERR_SYS_STORE_VECTOR_DIMENSION_MISMATCH via insert_checked)
-    $fn:"insert_checked"(&mut self, VectorEmbedding embedding) -> Result[u64, SysStoreError];                   # COMPUTE; returns the internal label; replaces an existing document_id
-    $fn:"insert_batch"(&mut self, &$list<VectorEmbedding> batch) -> $handle[Result[u64, SysStoreError]];        # ASYNC; parallel build across routines; returns count
-    $fn:"delete"(&mut self, string document_id) -> bool;                                                        # COMPUTE; tombstone (graph repair deferred to compact)
-    $fn:"search_knn"(&self, &$buf[f32] query_vector, u32 k) -> $list<(string, f32)>;                            # COMPUTE; Returns (doc_id, distance)
-    $fn:"search_with"(&self, &$buf[f32] query_vector, u32 k, SearchOptions o) -> Result[$list<SearchHit>, SysStoreError];   # COMPUTE
-    $fn:"len"(&self) -> u64;                                                                                    # COMPUTE; live (non-tombstoned) elements
-    $fn:"compact"(&mut self) -> $handle[Result[u64, SysStoreError]];                                            # ASYNC; rebuilds neighbour lists around tombstones, returns removed count
-    $fn:"save"(&self, string path) -> $handle[Result[u64, SysStoreError]];                                      # ASYNC; bytes written; single-file format with CRC32C per section
+    $fn:"insert"(VectorEmbedding embedding) -> void;                                                 # COMPUTE; original (rejects wrong dimension with ERR_SYS_STORE_VECTOR_DIMENSION_MISMATCH via insert_checked)
+    $fn:"insert_checked"(VectorEmbedding embedding) -> Result[u64, SysStoreError];                   # COMPUTE; returns the internal label; replaces an existing document_id
+    $fn:"insert_batch"(&$list[VectorEmbedding] batch) -> $handle[Result[u64, SysStoreError]];        # ASYNC; parallel build across routines; returns count
+    $fn:"delete"(string document_id) -> bool;                                                        # COMPUTE; tombstone (graph repair deferred to compact)
+    $fn:"search_knn"(&$buf[f32] query_vector, u32 k) -> $list[(string, f32)];                            # COMPUTE; Returns (doc_id, distance)
+    $fn:"search_with"(&$buf[f32] query_vector, u32 k, SearchOptions o) -> Result[$list[SearchHit], SysStoreError];   # COMPUTE
+    $fn:"len"() -> u64;                                                                                    # COMPUTE; live (non-tombstoned) elements
+    $fn:"compact"() -> $handle[Result[u64, SysStoreError]];                                            # ASYNC; rebuilds neighbour lists around tombstones, returns removed count
+    $fn:"save"(string path) -> $handle[Result[u64, SysStoreError]];                                      # ASYNC; bytes written; single-file format with CRC32C per section
     $static $fn:"load"(string path) -> $handle[Result[HnswVectorIndex, SysStoreError]];                         # ASYNC
 }
 
@@ -253,9 +253,9 @@ $struct: IvfPqParams {
 }
 
 $class: "IvfPqIndex" {
-    $static $fn:"train"(&$list<VectorEmbedding> sample, IvfPqParams p) -> $handle[Result[IvfPqIndex, SysStoreError]];   # ASYNC; k-means for coarse + PQ codebooks (needs >= 39 * nlist training vectors)
-    $fn:"add"(&mut self, VectorEmbedding e) -> Result[u64, SysStoreError];                                      # COMPUTE; assigns to nearest list, stores residual PQ code
-    $fn:"search"(&self, &$buf[f32] q, u32 k, u32 nprobe, u32 rerank) -> Result[$list<SearchHit>, SysStoreError];   # COMPUTE; ADC scan, exact re-rank of the top `rerank` from full vectors when stored
+    $static $fn:"train"(&$list[VectorEmbedding] sample, IvfPqParams p) -> $handle[Result[IvfPqIndex, SysStoreError]];   # ASYNC; k-means for coarse + PQ codebooks (needs >= 39 * nlist training vectors)
+    $fn:"add"(VectorEmbedding e) -> Result[u64, SysStoreError];                                      # COMPUTE; assigns to nearest list, stores residual PQ code
+    $fn:"search"(&$buf[f32] q, u32 k, u32 nprobe, u32 rerank) -> Result[$list[SearchHit], SysStoreError];   # COMPUTE; ADC scan, exact re-rank of the top `rerank` from full vectors when stored
 }
 ```
 
@@ -279,7 +279,7 @@ $struct: BlobObjectMetadata {
     string object_key;
     u64 total_bytes;
     string content_type;
-    $list<S3MultipartChunk>: chunks;
+    $list[S3MultipartChunk]: chunks;
 }
 
 $struct: ObjectInfo {
@@ -292,14 +292,14 @@ $struct: ObjectInfo {
 }
 
 $struct: ListPage {
-    $list<ObjectInfo> objects;
-    $list<string> common_prefixes;     # delimiter roll-up ("folders")
+    $list[ObjectInfo] objects;
+    $list[string] common_prefixes;     # delimiter roll-up ("folders")
     Option[string] next_continuation_token;
 }
 
 $struct: PutOptions {
     Option[string] content_type;
-    $dict<string, string> user_metadata;
+    $dict[string, string] user_metadata;
     Option[string] if_match;           # conditional write: ETag precondition
     Option[string] if_none_match;      # "*" = create-only
     string checksum_algorithm;         # "SHA256" | "CRC32C" | "CRC64NVME" | "" (default "SHA256")
@@ -321,24 +321,24 @@ $struct: BlobConfig {
 $class: "BlobObjectStore" {
     $static $fn:"new"(string endpoint_url, string bucket_name) -> BlobObjectStore;                                   # COMPUTE; default BlobConfig
     $static $fn:"with_config"(BlobConfig cfg) -> BlobObjectStore;                                                    # COMPUTE
-    $fn:"initiate_multipart"(&self, string object_key) -> Result[string, string];                                    # original signature (blocking-looking form kept for source compat; executes as ASYNC when awaited via initiate_multipart_async)
-    $fn:"initiate_multipart_async"(&self, string object_key, PutOptions o) -> $handle[Result[string, SysStoreError]];  # ASYNC; returns upload_id
-    $fn:"upload_part"(&self, string upload_id, u32 part_num, &$buf[u8] data) -> Result[S3MultipartChunk, string];    # original signature
-    $fn:"upload_part_async"(&self, string upload_id, u32 part_num, &$buf[u8] data) -> $handle[Result[S3MultipartChunk, SysStoreError]];  # ASYNC; zero-copy from $buf, per-part checksum header
-    $fn:"complete_multipart"(&self, string upload_id, $list<S3MultipartChunk> parts) -> Result[BlobObjectMetadata, string];   # original signature
-    $fn:"complete_multipart_async"(&self, string upload_id, $list<S3MultipartChunk> parts) -> $handle[Result[BlobObjectMetadata, SysStoreError]];   # ASYNC
-    $fn:"abort_multipart"(&self, string upload_id) -> $handle[Result[void, SysStoreError]];                          # ASYNC; releases stored parts
-    $fn:"list_parts"(&self, string upload_id) -> $handle[Result[$list<S3MultipartChunk>, SysStoreError]];            # ASYNC; for resume after a crash
-    $fn:"put_object"(&self, string object_key, &$buf[u8] data, PutOptions o) -> $handle[Result[ObjectInfo, SysStoreError]];   # ASYNC; single PUT up to 5 GiB; automatic multipart above part_size_bytes via put_stream
-    $fn:"put_stream"(&self, string object_key, $stream[$buf[u8]] chunks, PutOptions o) -> $handle[Result[BlobObjectMetadata, SysStoreError]];  # ASYNC; bounded memory = concurrency * part_size
-    $fn:"get_object_range"(&self, string object_key, u64 start_byte, u64 end_byte) -> Result[$buf[u8], string];      # original signature
-    $fn:"get_range_async"(&self, string object_key, u64 start_byte, u64 end_byte) -> $handle[Result[$buf[u8], SysStoreError]];  # ASYNC; HTTP Range (inclusive end); ERR_SYS_STORE_RANGE_INVALID
-    $fn:"head_object"(&self, string object_key) -> $handle[Result[ObjectInfo, SysStoreError]];                       # ASYNC
-    $fn:"delete_object"(&self, string object_key) -> $handle[Result[void, SysStoreError]];                           # ASYNC; idempotent (404 is success)
-    $fn:"copy_object"(&self, string src_key, string dst_key, Option[string] if_match) -> $handle[Result[ObjectInfo, SysStoreError]];   # ASYNC; server-side; > 5 GiB uses UploadPartCopy
-    $fn:"list_objects"(&self, string prefix, Option[string] delimiter, Option[string] continuation_token, u32 max_keys) -> $handle[Result[ListPage, SysStoreError]];   # ASYNC; ListObjectsV2
-    $fn:"presign_get"(&self, string object_key, u64 expires_s) -> string;                                            # COMPUTE; SigV4 query-string signature, max 7 days
-    $fn:"presign_put"(&self, string object_key, u64 expires_s, Option[string] content_type) -> string;               # COMPUTE
+    $fn:"initiate_multipart"(string object_key) -> Result[string, string];                                    # original signature (blocking-looking form kept for source compat; executes as ASYNC when awaited via initiate_multipart_async)
+    $fn:"initiate_multipart_async"(string object_key, PutOptions o) -> $handle[Result[string, SysStoreError]];  # ASYNC; returns upload_id
+    $fn:"upload_part"(string upload_id, u32 part_num, &$buf[u8] data) -> Result[S3MultipartChunk, string];    # original signature
+    $fn:"upload_part_async"(string upload_id, u32 part_num, &$buf[u8] data) -> $handle[Result[S3MultipartChunk, SysStoreError]];  # ASYNC; zero-copy from $buf, per-part checksum header
+    $fn:"complete_multipart"(string upload_id, $list[S3MultipartChunk] parts) -> Result[BlobObjectMetadata, string];   # original signature
+    $fn:"complete_multipart_async"(string upload_id, $list[S3MultipartChunk] parts) -> $handle[Result[BlobObjectMetadata, SysStoreError]];   # ASYNC
+    $fn:"abort_multipart"(string upload_id) -> $handle[Result[void, SysStoreError]];                          # ASYNC; releases stored parts
+    $fn:"list_parts"(string upload_id) -> $handle[Result[$list[S3MultipartChunk], SysStoreError]];            # ASYNC; for resume after a crash
+    $fn:"put_object"(string object_key, &$buf[u8] data, PutOptions o) -> $handle[Result[ObjectInfo, SysStoreError]];   # ASYNC; single PUT up to 5 GiB; automatic multipart above part_size_bytes via put_stream
+    $fn:"put_stream"(string object_key, $stream[$buf[u8]] chunks, PutOptions o) -> $handle[Result[BlobObjectMetadata, SysStoreError]];  # ASYNC; bounded memory = concurrency * part_size
+    $fn:"get_object_range"(string object_key, u64 start_byte, u64 end_byte) -> Result[$buf[u8], string];      # original signature
+    $fn:"get_range_async"(string object_key, u64 start_byte, u64 end_byte) -> $handle[Result[$buf[u8], SysStoreError]];  # ASYNC; HTTP Range (inclusive end); ERR_SYS_STORE_RANGE_INVALID
+    $fn:"head_object"(string object_key) -> $handle[Result[ObjectInfo, SysStoreError]];                       # ASYNC
+    $fn:"delete_object"(string object_key) -> $handle[Result[void, SysStoreError]];                           # ASYNC; idempotent (404 is success)
+    $fn:"copy_object"(string src_key, string dst_key, Option[string] if_match) -> $handle[Result[ObjectInfo, SysStoreError]];   # ASYNC; server-side; > 5 GiB uses UploadPartCopy
+    $fn:"list_objects"(string prefix, Option[string] delimiter, Option[string] continuation_token, u32 max_keys) -> $handle[Result[ListPage, SysStoreError]];   # ASYNC; ListObjectsV2
+    $fn:"presign_get"(string object_key, u64 expires_s) -> string;                                            # COMPUTE; SigV4 query-string signature, max 7 days
+    $fn:"presign_put"(string object_key, u64 expires_s, Option[string] content_type) -> string;               # COMPUTE
 }
 ```
 
@@ -355,7 +355,7 @@ $enum: WalMode : u8 { SyncEveryCommit = 0, GroupCommit = 1, Async = 2 }   # Sync
 
 $struct: ReplicaSetConfig {
     string group_id;
-    $list<string> replicas;            # endpoints; odd count recommended
+    $list[string] replicas;            # endpoints; odd count recommended
     u32 election_timeout_ms_min;       # default 150
     u32 election_timeout_ms_max;       # default 300 (randomised per election)
     u32 heartbeat_interval_ms;         # default 50
@@ -379,13 +379,13 @@ $struct: WriteReceipt {
 
 $class: "ReplicatedLog" {
     $static $fn:"open"(ReplicaSetConfig cfg, string data_dir) -> $handle[Result[ReplicatedLog, SysStoreError]];   # ASYNC; replays the WAL, rejects a corrupt tail with ERR_SYS_STORE_WAL_CORRUPT unless repair is enabled
-    $fn:"propose"(&self, &$buf[u8] entry) -> $handle[Result[WriteReceipt, SysStoreError]];                         # ASYNC; resolves after majority persisted + applied; ERR_SYS_STORE_NOT_LEADER on followers, ERR_SYS_STORE_QUORUM_NOT_REACHED on timeout
-    $fn:"read_index"(&self) -> $handle[Result[u64, SysStoreError]];                                               # ASYNC; leader confirms leadership via heartbeat round, returns the commit index to wait for
-    $fn:"leader"(&self) -> Option[string];                                                                         # COMPUTE; local view
-    $fn:"snapshot"(&self) -> $handle[Result[LogPosition, SysStoreError]];                                          # ASYNC; compacts WAL segments below the snapshot into an immutable LSM/Parquet snapshot on $tier5_storage
-    $fn:"transfer_leadership"(&self, string target) -> $handle[Result[void, SysStoreError]];                       # ASYNC
-    $fn:"add_replica"(&self, string endpoint) -> $handle[Result[void, SysStoreError]];                             # ASYNC; single-server membership change (one at a time)
-    $fn:"remove_replica"(&self, string endpoint) -> $handle[Result[void, SysStoreError]];                          # ASYNC
+    $fn:"propose"(&$buf[u8] entry) -> $handle[Result[WriteReceipt, SysStoreError]];                         # ASYNC; resolves after majority persisted + applied; ERR_SYS_STORE_NOT_LEADER on followers, ERR_SYS_STORE_QUORUM_NOT_REACHED on timeout
+    $fn:"read_index"() -> $handle[Result[u64, SysStoreError]];                                               # ASYNC; leader confirms leadership via heartbeat round, returns the commit index to wait for
+    $fn:"leader"() -> Option[string];                                                                         # COMPUTE; local view
+    $fn:"snapshot"() -> $handle[Result[LogPosition, SysStoreError]];                                          # ASYNC; compacts WAL segments below the snapshot into an immutable LSM/Parquet snapshot on $tier5_storage
+    $fn:"transfer_leadership"(string target) -> $handle[Result[void, SysStoreError]];                       # ASYNC
+    $fn:"add_replica"(string endpoint) -> $handle[Result[void, SysStoreError]];                             # ASYNC; single-server membership change (one at a time)
+    $fn:"remove_replica"(string endpoint) -> $handle[Result[void, SysStoreError]];                          # ASYNC
 }
 ```
 
@@ -541,7 +541,7 @@ at $env:$path::$installed <- "lib.sys.store" get { "HnswVectorIndex", "VectorEmb
 $fn:"query_semantic_memory"(&$buf[f32] query_embedding) -> void {
     $var: HnswVectorIndex index <- HnswVectorIndex.new(1536, 16, 200);
 
-    $var: $list<(string, f32)> top_results <- index.search_knn(query_embedding, 5);
+    $var: $list[(string, f32)] top_results <- index.search_knn(query_embedding, 5);
     for ((doc_id, dist) in top_results) {
         $std::io::println("Match: {doc_id} (Cosine Distance: {dist})");
     }
@@ -679,17 +679,17 @@ Not provided: multi-key distributed transactions / 2PC (use a database engine; s
 ```vetra
 $test: "snowflake_unique_and_monotone_under_contention" {
     $var: DistributedIdGenerator gen <- DistributedIdGenerator.new();
-    $var: $list<$handle[$list<u64>]> hs <- [];
+    $var: $list[$handle[$list[u64]]] hs <- [];
     for (t in 0..16) {
         hs.push($spawn {
-            $var: $list<u64> out <- [];
+            $var: $list[u64] out <- [];
             for (i in 0..100000) { out.push(gen.generate_snowflake_checked(1u16).unwrap().raw_bits); }
             $ret out;
         });
     }
-    $var: $set<u64> seen <- {};
+    $var: $set[u64] seen <- {};
     for (h in hs) {
-        $var: $list<u64> ids <- h.await_blocking_in_test();
+        $var: $list[u64] ids <- h.await_blocking_in_test();
         for (k in 1..ids.len()) { assert(ids[k] > ids[k - 1]); }     # strictly increasing within one thread
         for (id in ids) { assert(seen.insert(id)); }                  # globally unique (same worker id: the CAS state serializes)
     }

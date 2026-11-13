@@ -204,7 +204,7 @@ Division and modulus: `/` follows the division rule of [`operations.md`](operati
 | Min / max / clamp | `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)` | `lo > hi` traps |
 | Power | `pow(x, e: uint32) -> T`, `checked_pow` | Exponentiation by squaring, $O(\log e)$; the `**` operator is the same function |
 | Division helpers | `div_ceil(a, b)`, `next_multiple_of(a, m)`, `midpoint(a, b)` | `midpoint` never overflows |
-| Byte conversion | `to_le_bytes(x) -> [uint8; N]`, `to_be_bytes`, `to_ne_bytes`, `from_le_bytes`, `from_be_bytes`, `from_ne_bytes` | Zero-allocation; the only endianness API for wire formats |
+| Byte conversion | `to_le_bytes(x) -> Arr[uint8:N]`, `to_be_bytes`, `to_ne_bytes`, `from_le_bytes`, `from_be_bytes`, `from_ne_bytes` | Zero-allocation; the only endianness API for wire formats |
 | Number theory | `gcd` (`/*`), `lcm` (`*/`), `mod_pow(b, e, m)`, `mod_inv(a, m) -> Option[T]`, `is_prime(x)` (deterministic Miller-Rabin to `2^64`, probabilistic beyond) | `/*` and `*/` are the operators of [`operations.md`](operations.md) §2.6 |
 
 ### 1.7.3 Wide-Integer Notes (`int128`..`int8k`, `uint128`..`uint16k`)
@@ -580,9 +580,9 @@ Notation: `N` = capacity (elements), `E` = element type. Every buffer exposes `c
 | Topology | Write ops | Read ops | Order guarantee | Full / empty behavior | Concurrency class |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `SISO` | `push(e)` (shift-in at head) | `pop() -> Option[E]` (shift-out at tail after `N` clocks) | Exactly `N`-clock delay, order preserved | `push` on a primed line displaces the oldest (it is a delay line, never "full") | Single producer, single consumer; wait-free |
-| `SIPO` | `push(e)` serial | `read_parallel() -> [E; N]` (valid once `len == N`), `pop_all()` | Position = arrival order | `read_parallel` before fill returns the partial window and sets `valid = false` | SPSC; wait-free |
-| `PIPO` | `load_parallel([E; N])` (atomic, one clock) | `read_parallel() -> [E; N]` | Whole-word atomic update | Never full; each load replaces the content | Single writer; readers see whole words (seqlock or copy-on-write publish) |
-| `PISO` | `load_parallel([E; N])` | `pop() -> Option[E]` serial | Index `0` first | `load_parallel` while not drained returns `Err(BufBusy)` unless `$overwrite_on_load: true` | SPSC; wait-free |
+| `SIPO` | `push(e)` serial | `read_parallel() -> Arr[E:N]` (valid once `len == N`), `pop_all()` | Position = arrival order | `read_parallel` before fill returns the partial window and sets `valid = false` | SPSC; wait-free |
+| `PIPO` | `load_parallel(Arr[E:N])` (atomic, one clock) | `read_parallel() -> Arr[E:N]` | Whole-word atomic update | Never full; each load replaces the content | Single writer; readers see whole words (seqlock or copy-on-write publish) |
+| `PISO` | `load_parallel(Arr[E:N])` | `pop() -> Option[E]` serial | Index `0` first | `load_parallel` while not drained returns `Err(BufBusy)` unless `$overwrite_on_load: true` | SPSC; wait-free |
 | `FIFO` | `push(e)`, `try_push(e) -> bool`, `push_overwrite(e)` | `pop()`, `try_pop() -> Option[E]`, `peek()` | First in, first out | Full: `try_push` returns `false`, `push` parks the routine (never the OS thread), `push_overwrite` drops the oldest | SPSC wait-free ring; MPMC with `$@BoundedMpmcChanRing` |
 | `LIFO` | `push(e)`, `try_push` | `pop()`, `try_pop`, `peek()` | Last in, first out | Overflow: `try_push` false / `$panic` on `push` in `$dev` | Single owner (stack); concurrent use needs `$@` decorator |
 | `LILO` | `push(e)` | `pop()` drains oldest-first but the *last written* is the last drained | Tail-anchored sequential order | Same as FIFO | SPSC |
@@ -605,7 +605,7 @@ BUF[FIFO:uint64:1024]   frame_fifo { $ring_overwrite: false; $block_on_full: tru
 $fn:"on_sample_clock"(uint8 bit_byte) -> void {
     spi_deserializer.push(bit_byte);
     $if (spi_deserializer.len() == 8) {
-        $var: [uint8; 8] word = spi_deserializer.read_parallel();
+        $var: Arr[uint8:8] word = spi_deserializer.read_parallel();
         $var: uint64 frame = $std::mem::from_le_bytes_u64(word);
         $if (!frame_fifo.try_push(frame)) {
             $std::metrics::counter_inc("rx_frame_dropped");      # reject policy: count, never block the ISR path
@@ -664,12 +664,13 @@ $ppl: ($name <- "moe_block_pipeline"; $deps <- [$std::dl, $std::flowchart]) {
 
 ## 6.1. Fixed-Size & Bounded Arrays
 
-- Syntax: `Arr[dtype:size] <name>;`
+- Syntax: `Arr[dtype:size] <name>;`; with an initialiser `Arr[dtype:size] <name> <- [value; size];` (repeat literal) or `<- [a, b, c];` (element list), Section 6.7.
 - Statically allocated contiguous memory buffer guarantee zero heap indirection and zero boundary reallocation overhead.
 
 ```vetra
 Arr[int32:8] int_vector <- [10, 20, 30, 40, 50, 60, 70, 80];
-Arr[float64:1024] audio_samples;
+Arr[float64:1024] audio_samples;                  # zero-fill, same as [0.0; 1024]
+Arr[uint8:64] key_block <- [0u8; 64];             # repeat literal: canonical way to define an array at the start (Section 6.7)
 ```
 
 ## 6.2. Multi-Dimensional & Tensor Layouts
@@ -716,10 +717,10 @@ Tensors and multi-dimensional arrays interact directly with the [Tensor Engine](
 
 ## 6.5. First-Class Mathematical Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
 The language core defines native mathematical container types ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
-- **`$vec<T, N>` / `$vec<T>`**: Contiguous SIMD-aligned buffer; maps directly to hardware vector registers (AVX-512/NEON/SVE2); supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, and prefix scans `+++`.
-- **`$mat<T, R, C>` / `$mat<T>`**: 2D strided array; supports row-major standard and column-major BLAS views; hardware tile acceleration on AMX/Tensor Cores; supports matrix product `@`, Hadamard `@*`, Frobenius inner `*@`, and decompositions.
-- **`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`**: Generalized $N$-D tensor with strided views, broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
-- **`$poly<T, Deg>` / `$poly<T>`**: Dual-basis polynomial container backed by coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots`, and matrix functional calculus $P(A)$.
+- **`$vec[T, N]` / `$vec[T]`**: Contiguous SIMD-aligned buffer; maps directly to hardware vector registers (AVX-512/NEON/SVE2); supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, and prefix scans `+++`.
+- **`$mat[T, R, C]` / `$mat[T]`**: 2D strided array; supports row-major standard and column-major BLAS views; hardware tile acceleration on AMX/Tensor Cores; supports matrix product `@`, Hadamard `@*`, Frobenius inner `*@`, and decompositions.
+- **`$tensor[T, [Dims...]]` / `$tensor[T, Rank]`**: Generalized $N$-D tensor with strided views, broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`.
+- **`$poly[T, Deg]` / `$poly[T]`**: Dual-basis polynomial container backed by coefficient vector `$vec[T, Deg+1]`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, formal calculus `$deriv`/`$integ`, root finding `$roots`, and matrix functional calculus $P(A)$.
 
 ## 6.6. Array Operation Reference & Layout
 
@@ -727,9 +728,9 @@ The language core defines native mathematical container types ([`containers-vect
 
 | Operation | Signature | Behavior / Complexity |
 | :--- | :--- | :--- |
-| Length / shape | `len()`, `shape() -> [uint64; R]`, `rank()`, `strides()`, `is_empty()` | $O(1)$, all compile-time constants for `Arr` |
+| Length / shape | `len()`, `shape() -> Arr[uint64:R]`, `rank()`, `strides()`, `is_empty()` | $O(1)$, all compile-time constants for `Arr` |
 | Indexing | `a[i]`, `a[i0][i1]`, `a[i..j]` (borrowed sub-slice `&[T]`), `a[i..=j]`, `a[..]` | Slice is zero-copy; out-of-range traps |
-| Construction | `Arr::zeros()`, `Arr::filled(v)`, `Arr::from_fn(\|idx\| ...)`, literal `[a, b, c]` | Uninitialized declaration (`Arr[float64:1024] x;`) zero-fills (never indeterminate) unless `$uninit` is given on a `$unsafe` allocation |
+| Construction | canonical: repeat literal `[v; N]` (`[0u8; 64]`) and element list `[a, b, c]` (Section 6.7); index-dependent: `Arr::from_fn($lambda(idx): ...)`; `Arr::zeros()` / `Arr::filled(v)` are non-canonical aliases of `[0; N]` / `[v; N]` | Uninitialized declaration (`Arr[float64:1024] x;`) is the zero-fill repeat `[0.0; 1024]` (never indeterminate) unless `$uninit` is given on a `$unsafe` allocation |
 | Fill / copy | `fill(v)`, `copy_from(&[T])`, `swap(i, j)`, `reverse()`, `rotate_left(k)` | $O(N)$; `copy_from` requires equal length (`E1000`-range) |
 | Iteration | `for x in a`, `iter()`, `iter_mut()`, `chunks(k)`, `windows(k)`, `zip(b)`, `enumerate()` | Lazy, no allocation |
 | Reductions | `sum()`, `product()`, `min()`, `max()`, `any(pred)`, `all(pred)`, `+++a` (prefix sum), `---a` (prefix difference) | SIMD-vectorized; float `sum()` is pairwise summation (error $O(\log N)$ ulp) unless `$fast_math` |
@@ -761,6 +762,43 @@ $test: "arr_prefix_and_slice" {
     assert_true(v.get(4).is_none());
 }
 ```
+
+## 6.7. Array Literals: `[value; N]` Repeat Form and `[a, b, c]` Element List (normative, R3-3)
+
+Owner decision R3-3: the repeat-array literal `[value; N]` (for example `[0u8; 64]`) is **the canonical way to define and initialise a fixed-size array at its declaration**; `[a, b, c]` is the element-list literal.
+
+| Literal | Meaning | Type produced | Example |
+| :--- | :--- | :--- | :--- |
+| `[a, b, c]` | element list: exactly the listed elements, in order | `Arr[T:3]` (`T` unified over the elements) | `Arr[int32:4] v <- [10, 20, 30, 40];` |
+| `[value; N]` | repeat: `N` elements, every slot initialised from `value` | `Arr[T:N]` | `Arr[uint8:64] buf <- [0u8; 64];` |
+| `[[v; C]; R]` | nested repeat: `R` rows of `C` elements | `Arr[T:R, C]` | `Arr[float32:4, 4] Z <- [[0.0; 4]; 4];` |
+| `[]` | empty list; needs an expected type | `Arr[T:0]` | `Arr[int32:0] none <- [];` |
+
+Semantics of the repeat form:
+
+1. **`N` is a `$comptime` constant** of integer type: an integer literal, a `$const`, a constant-generic parameter (`const N: usize`) or a constant expression over them. A run-time `N` is a compile error; use a `$list[T]` (`$list[T]::with_len(n, value)`-style library helpers) for run-time lengths.
+2. **Copy types: copied `N` times.** `value` is evaluated **once**, then its bit pattern is copied into all `N` slots (`[0u8; 64]` is one `memset`-class store, vectorised and hoisted by the optimiser). `value` must be `Copy`.
+3. **Non-Copy types: one value per slot, produced by a `$fn` / `$lambda`.** `value` is then a zero-argument `$lambda` or a `$fn` value, called exactly `N` times in index order `0..N`, each call initialising one slot: `Arr[$list[u8]:4] rows <- [($lambda: $list[u8]::new()); 4];` (the lambda is parenthesised so that the `;` before `N` is not read as a statement separator inside the lambda body). A non-Copy `value` that is not a callable is rejected: the same owned value cannot occupy several slots (the move rules, `E0382`, apply; the dedicated diagnostic is `PENDING-CODE (R3-ARR-01)`).
+4. **`N = 0` is allowed** and yields an empty array of size `0` (alignment of `T` kept); `value` is type-checked but not evaluated and, for a callable, never called.
+5. **Maximum size.** `N * sizeof(T)` must not exceed the target's maximum object size (target descriptor in [`docs/vetra/targets.md`](../vetra/targets.md); on GPU/TPU/embedded targets the limit of the addressed memory region applies). Beyond `$stack_limit` (default `64 KiB`) the array is placed in `$vmem.$tier2_dram` automatically (Section 6.6). Over the limit is a compile error (`PENDING-CODE (R3-ARR-01)`).
+6. **Declared-type adaptation.** With an explicit element type the literal adapts its element: `Arr[uint8:64] a <- [0; 64];`. Without one (`$var: a <- [0u8; 64];`) the element type comes from the suffix and the length from `N`: `Arr[uint8:64]`.
+7. **Bare declaration.** A declaration without an initialiser (`Arr[float64:1024] x;`) is shorthand for the zero-fill repeat `[0.0; 1024]` (every element `T::default()`), unless `$uninit` is given on a `$unsafe` allocation. For a non-zero start value, write the repeat literal.
+8. **Indexed initialisation.** A value that depends on the slot index is not a repeat: use `Arr::from_fn($lambda(idx): f(idx))` (library function, `N` taken from the declared type). The spellings `Arr::zeros()` and `Arr::filled(v)` are non-canonical library aliases of `[0; N]` and `[v; N]`; new code uses the literal.
+9. **Cross-language.** C `T a[N] = {0}` / designated initialisers, C++ `std::array<T, N> a{}` / `a.fill(v)`, Java `new T[N]` (+ `Arrays.fill`), Python `[v] * N` (aliases one object for mutable `v`; Vetra's non-Copy rule prevents that), Rust `[v; N]` (the closest form; Vetra's non-Copy case uses a callable instead of Rust's `const` block).
+
+```vetra
+$const: usize:FRAME <- 64;
+Arr[uint8:64]      key_block  <- [0u8; 64];            # canonical: define at the start
+Arr[uint8:FRAME]   scratch    <- [0xFF; FRAME];        # N from a $const
+Arr[float32:4, 4]  identity   <- [[0.0; 4]; 4];        # nested repeat, then set the diagonal
+Arr[$list[u8]:4]   per_lane   <- [($lambda: $list[u8]::new()); 4];   # non-Copy: one fresh list per slot
+Arr[int32:0]       nothing    <- [0; 0];               # N = 0 allowed
+Arr[int32:5]       squares    <- Arr::from_fn($lambda(idx): (idx * idx) as int32);   # index-dependent, not a repeat
+```
+
+> **PENDING CONVENTION (R3-ARR-03)**: a lambda used as the repeat value must be parenthesised (`[($lambda: make()); N]`) because the repeat `;` and the lambda's own statement separator `;` would otherwise clash; owner confirmation needed.
+
+> **PENDING CONVENTION (R3-ARR-02)**: the container produced by an *untyped* element-list literal `[a, b, c]` (no declared target type) is proposed to be the fixed array `Arr[T:N]`; a declared `$list[T]` target makes it a list. The owner has not fixed the untyped default.
 
 ---
 
@@ -932,7 +970,7 @@ Iteration invalidation: structural mutation (`push`, `insert`, `remove`, rehash)
 $fn:"build_index"($list[(str, str)] edges) -> $dict[str, $set[str]] {
     $var: $dict[str, $set[str]] idx <- {};
     for (src, dst) in edges {
-        idx.entry(src).or_insert_with(|| { $set[str]::new() }).insert(dst);
+        idx.entry(src).or_insert_with($lambda: $set[str]::new()).insert(dst);
     }
     $ret idx;
 }
@@ -1177,7 +1215,7 @@ To support Go-style concurrency alongside microprocessor-style execution at zero
 | **`$micro_frame`**   | `128 B - 512 B` (fixed `$struct`) | `$tier0_cache` / `$tier1_vram` (alias `$tier1_hbm`) | Compact 16-bit `$tny-ptr` continuation state ID, live local variables, `$chan` wait node.                     |
 | **`$nano_reg_ctx`**  | `64 B` (1 cache line / reg file)  | Hardware GPR / SIMD regs      | Immediate operands, predicate mask bits (`k0-k7`), and 64-bit return slot; zero heap allocation.              |
 
-## 11.2. Typed Lock-Free Channels (`$chan<T>`) & Worker Pools (`$worker_pool`)
+## 11.2. Typed Lock-Free Channels (`$chan[T]`) & Worker Pools (`$worker_pool`)
 
 ```vetra
 # Unbuffered synchronous rendezvous channel (cap: 0)
@@ -1303,7 +1341,7 @@ Every buffer, register bank, array (`$arr`, `$buf`), dynamic collection (`$list`
 # 13. TYPE ALIASES, NOMINAL NEWTYPES, UNIONS, NEVER TYPE & PAYLOAD ENUMS (`GAP-CONV-12`, `GAP-SD-02`)
 
 ## 13.1. Transparent Type Aliases (`$type`)
-- **Syntax**: `$type: Alias = Target;` (or generic `$type: StringMap<V> = $dict[str, V];`).
+- **Syntax**: `$type: Alias = Target;` (or generic `$type: StringMap[V] = $dict[str, V];`).
 - **Semantics**: `Alias` is **transparently identical** to `Target`—values of `Alias` and `Target` are freely interchangeable without casting, and `$typeid(Alias) == $typeid(Target)`.
 - **Rules & Error Codes**:
   1. Recursive/cyclic `$type` definitions without indirection (e.g., `$type: Bad = (Bad, int32);`) are rejected at compile time with `E1000`-range `CyclicTypeAlias`.
@@ -1338,7 +1376,7 @@ Vetra formally supports **two** complementary `$enum` error/variant patterns:
 2. **C-ABI `u16` Code `$enum` + Paired `$struct` with `.kind()`**:
    - Used across `$std::db`, `$std::file`, `$std::net`, and `$std::crypto` where fixed `u16` error codes and flat ABI structs are required:
      - Define `$enum: FooErrorKind : uint16 { NotFound = 1, Timeout = 2, ... }`.
-     - Define `$struct: FooError { FooErrorKind kind; uint16 code; str message; }` with `$mtd: kind(&self) -> FooErrorKind { $ret self.kind; }`.
+     - Define `$struct: FooError { FooErrorKind kind; uint16 code; str message; }` with `$mtd: kind() -> FooErrorKind { $ret $cslf.kind; }`.
 
 ```vetra
 # 1. Transparent type alias & nominal newtype
@@ -1372,7 +1410,7 @@ $enum: StorageErrorKind : uint16 {
 $struct: StorageError {
     StorageErrorKind _kind;
     str message;
-    $mtd: kind(&self) -> StorageErrorKind { $ret self._kind; }
+    $mtd: kind() -> StorageErrorKind { $ret $cslf._kind; }
 }
 
 # 5. Diverging never type (!) / $never
@@ -1425,7 +1463,7 @@ $fn:"layout_probe"() -> void {
 | `T::try_from(x) -> Result[T, TryFromError]` | Range-checked conversion | `Err` carries the offending value and the target range |
 | `(T)x` / `x as T` | Explicit cast: integer→integer **wraps** (modulo `2^W`, sign-extends from signed sources), float→integer **saturates** (`NaN → 0`), integer→float rounds to nearest-even, float→float rounds to nearest-even (overflow → `inf`), `char32`→integer exact, integer→`char32` only via `from_u32` | never UB; `$overflow_checks` does **not** trap casts (use `try_from` for checked) |
 | `$std::cast::checked` / `saturating` / `wrapping` | Library cast with an explicit policy | `Option`/clamped/wrapped |
-| `bit_cast[T](x)` | Reinterpret bits between same-size types (`float32`↔`uint32`, `[uint8;4]`↔`uint32`) | size mismatch is a compile-time error |
+| `bit_cast[T](x)` | Reinterpret bits between same-size types (`float32`↔`uint32`, `Arr[uint8:4]`↔`uint32`) | size mismatch is a compile-time error |
 
 Lossless implicit widening set: `intN → intM` (`M > N`), `uintN → uintM` (`M > N`), `uintN → intM` (`M > N`), `intN → floatM` and `uintN → floatM` when every value of the source is exactly representable (`int8`/`uint8` → `float16`, `int16`/`uint16` → `float32`, `int32`/`uint32` → `float64`, `int64`/`uint64` → `float128`), `floatN → floatM` (`M > N` in both exponent and mantissa width), `float` → `cmplx-float` of the same width, `$own str` → `&str`, `Arr[T:N]` → `&[T]`, `&mut T` → `&T`, `T` → `Option[T]` is **not** implicit (write `Some(x)`). Mixing signed and unsigned operands of the same width, or any narrowing, is explicit. Arithmetic on mixed implicit-widened operands is performed at the wider type; comparisons between signed and unsigned of different widths are exact (never wrap-then-compare). `bool` has no numeric conversion: use `if`/`select` or `(uint8)(b)` which is exactly `0`/`1`.
 

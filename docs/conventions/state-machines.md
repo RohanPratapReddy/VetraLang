@@ -515,10 +515,10 @@ $matrix: ($name <- "regime_p"; $dim <- [3, 3]){
     [0.35, 0.35, 0.30]
 }
 
-$fn:"stationary_by_power_iteration"($mat<f64, 3, 3> P, f64 tol <- 1e-12) -> Result[$vec<f64, 3>, StmacError] {
-    $var: $vec<f64, 3> pi <- $vec<f64, 3>[1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
+$fn:"stationary_by_power_iteration"($mat[f64, 3, 3] P, f64 tol <- 1e-12) -> Result[$vec[f64, 3], StmacError] {
+    $var: $vec[f64, 3] pi <- $vec[f64, 3][1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
     for (iter in 0..100_000) {
-        $var: $vec<f64, 3> next <- pi @ P;                 # row-vector times matrix
+        $var: $vec[f64, 3] next <- pi @ P;                 # row-vector times matrix
         $var: f64 delta <- (next - pi).norm_inf();
         pi <- next;
         if (delta < tol) { $ret Ok(pi); }
@@ -527,7 +527,7 @@ $fn:"stationary_by_power_iteration"($mat<f64, 3, 3> P, f64 tol <- 1e-12) -> Resu
 }
 
 $test: "regime_chain_stationary_distribution" {
-    $var: $vec<f64, 3> pi <- stationary_by_power_iteration(regime_p).unwrap();
+    $var: $vec[f64, 3] pi <- stationary_by_power_iteration(regime_p).unwrap();
     assert_true(abs(pi[0] - 70.0 / 131.0) < 1e-9);
     assert_true(abs(pi[1] - 49.0 / 131.0) < 1e-9);
     assert_true(abs(pi[2] - 12.0 / 131.0) < 1e-9);
@@ -799,18 +799,18 @@ $stmac: ($name <- "heat_diffusion_mesh"; $model <- local space-time approximated
 **Boundary conditions** are expressed as additional states: `$state_cell_dirichlet` (fixed `temperature`, no update), `$state_cell_neumann` (mirror neighbour), `$state_cell_interior`; a cell machine's `$init` is chosen per cell by the mesh generator. Heat-equation test: with uniform `T = 100` interior, Dirichlet `T = 0` borders and `k*dt = 0.2`, the total thermal energy `sum(T)` must be non-increasing every step (discrete maximum principle); assert it in `$test:`.
 
 ```vetra
-$fn:"grid_sum"($mat<f64, 18, 18> g) -> f64 {
+$fn:"grid_sum"($mat[f64, 18, 18] g) -> f64 {
     $var: f64 acc <- 0.0;
     for (i in 0..18) { for (j in 0..18) { acc += g[i, j]; } }
     $ret acc;
 }
 
 $test: "ftcs_total_energy_nonincreasing" {
-    $var: $mat<f64, 18, 18> t_grid <- $mat<f64, 18, 18>::zeros();     # border rows/cols stay 0 (Dirichlet)
+    $var: $mat[f64, 18, 18] t_grid <- $mat[f64, 18, 18]::zeros();     # border rows/cols stay 0 (Dirichlet)
     for (i in 1..17) { for (j in 1..17) { t_grid[i, j] <- 100.0; } }
     $var: f64 prev <- grid_sum(t_grid);
     for (step in 0..500) {
-        $var: $mat<f64, 18, 18> nxt <- t_grid;
+        $var: $mat[f64, 18, 18] nxt <- t_grid;
         for (i in 1..17) { for (j in 1..17) {
             $var: f64 lap <- t_grid[i-1, j] + t_grid[i+1, j] + t_grid[i, j-1] + t_grid[i, j+1] - 4.0 * t_grid[i, j];
             nxt[i, j] <- t_grid[i, j] + 0.2 * lap;

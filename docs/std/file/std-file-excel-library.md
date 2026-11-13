@@ -138,17 +138,17 @@ $struct: CellCoord {
     $field: uint32 row;            # 0-based (0..1_048_575)
     $field: uint16 col;            # 0-based (0..16_383, A..XFD)
     $fn:"from_a1"(str a1_addr) -> Result[CellCoord, ExcelError];            # COMPUTE; accepts "B2", "$B$2"; ERR_EXCEL_INVALID_CELL_COORD
-    $fn:"to_a1"(&self) -> String;
+    $fn:"to_a1"() -> String;
     $fn:"from_r1c1"(str r1c1, &CellCoord origin) -> Result[CellCoord, ExcelError];   # "R[-1]C[2]" relative to `origin`
 }
 
 $struct: CellRange {
     $field: CellCoord start; $field: CellCoord end;
     $fn:"from_a1"(str a1_range) -> Result[CellRange, ExcelError];            # "A1:C10", "A:A", "1:3", "Sheet2!A1:B2" (sheet part returned separately by `parse_qualified`)
-    $fn:"intersects"(&self, &CellRange other) -> bool;
-    $fn:"contains"(&self, &CellCoord c) -> bool;
-    $fn:"to_a1"(&self) -> String;
-    $fn:"cell_count"(&self) -> u64;
+    $fn:"intersects"(&CellRange other) -> bool;
+    $fn:"contains"(&CellCoord c) -> bool;
+    $fn:"to_a1"() -> String;
+    $fn:"cell_count"() -> u64;
 }
 
 $struct: FontSpec {
@@ -302,7 +302,7 @@ $fn:"serial_to_datetime"(float64 serial, bool date1904) -> Result[$std::time::Ci
 - **Date system**: the 1900 system treats `1900` as a leap year (serial `60` = `1900-02-29`, a phantom date) for Lotus compatibility; serials `1..59` map to `1900-01-01..02-28`, serial `61` = `1900-03-01`; serial `0` is displayed as `1900-01-00`. The 1904 system (Mac) starts at `1904-01-01 = 0` (difference `1462` days). `datetime_to_serial` and `serial_to_datetime` reproduce both; the phantom date round-trips on `.xlsx` read/write unchanged.
 - **Cell write rules**: `Text` starting with `=` is stored as text (type `s`/`inlineStr`), never as a formula, unless the caller passes `CellValue::Formula`; this is the formula-injection guard of Section 9.4. `Number` values `NaN`/`Infinity` are rejected with `ERR_EXCEL_LIMIT_EXCEEDED` because Excel cannot store them; the writer maps them to `#NUM!` only when `coerce_nonfinite <- true` in `SaveOptions`.
 - **DOM edits and references**: `insert_rows`/`delete_cols` shift references everywhere (formulas in every sheet, defined names, merged ranges, validations, conditional formats, tables, charts' series ranges, print areas, hyperlinks, comments), like Excel; a formula that referenced a deleted range becomes `#REF!` text (`Formula` keeps the original tokens so that `undo`-style tooling can restore).
-- **Threading**: a `Workbook` is `&mut self` for edits (single owner); parallel *read* access to disjoint worksheets of a loaded workbook is allowed through `Workbook::split_sheets()` (each `Worksheet` becomes independently borrowable; the workbook-level style table is read-only during the split).
+- **Threading**: a `Workbook` is mutated by editing operations (single owner); parallel *read* access to disjoint worksheets of a loaded workbook is allowed through `Workbook::split_sheets()` (each `Worksheet` becomes independently borrowable; the workbook-level style table is read-only during the split).
 
 ---
 
@@ -729,12 +729,12 @@ $export: {
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Execution class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `Workbook` | In-memory DOM of all sheets, styles, SST, charts (`$tier2_dram`) | `&mut self` for edits; `&self` read-only; `split_sheets()` for parallel disjoint-sheet reads | O(cells) RAM | DOM `COMPUTE`; open/save/recalc `ASYNC` | Use `XlsxStreamWriter` for >100k rows |
+| `Workbook` | In-memory DOM of all sheets, styles, SST, charts (`$tier2_dram`) | mutating operations for edits; read-only operations; `split_sheets()` for parallel disjoint-sheet reads | O(cells) RAM | DOM `COMPUTE`; open/save/recalc `ASYNC` | Use `XlsxStreamWriter` for >100k rows |
 | `Worksheet` | Row-chunk vector; merged/validation/table lists | borrowed from the workbook | cell access O(1) amortised | `COMPUTE` | |
-| `XlsxStreamWriter` | Constant-memory streaming ZIP64 + inline/SST writer | `&mut self`; sequential row append only | O(1) RAM, O(cells) I/O | `ASYNC` | `finish()` emits styles, rels, and ZIP64 EOCD |
-| `XlsxStreamReader` | Streaming XML pull parser over sheet XML + sharedStrings | `&mut self` | O(SST offsets) + O(row_width) RAM | `ASYNC` | Avoids loading full DOM |
+| `XlsxStreamWriter` | Constant-memory streaming ZIP64 + inline/SST writer | mutating operations; sequential row append only | O(1) RAM, O(cells) I/O | `ASYNC` | `finish()` emits styles, rels, and ZIP64 EOCD |
+| `XlsxStreamReader` | Streaming XML pull parser over sheet XML + sharedStrings | mutating operations | O(SST offsets) + O(row_width) RAM | `ASYNC` | Avoids loading full DOM |
 | `Formula` | Immutable AST (`$tier2_dram`) | `Send + Sync` | parse O(len), evaluate O(operands) | `COMPUTE` | |
-| `ExcelPackage` | Owns file handle / mmap | `&mut self` for `replace_part` | O(parts) | `ASYNC` | Patch one part without a DOM load |
+| `ExcelPackage` | Owns file handle / mmap | mutating operations for `replace_part` | O(parts) | `ASYNC` | Patch one part without a DOM load |
 
 ## 9.4 Edge Cases & Normative Behaviors
 

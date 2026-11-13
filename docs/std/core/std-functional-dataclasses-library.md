@@ -42,7 +42,7 @@
 
 `$vmem` has six canonical tiers (`$tier0_cache` .. `$tier5_storage`; aliases per [`containers-and-constants.md`](../../conventions/containers-and-constants.md)). Memoization tables and weak control blocks default to `$tier2_dram`; `lru_cache(tier <- $tier3_cxl)` moves the table to CXL memory for large caches (ASYNC migration on first use, logical addresses unchanged).
 
-Notation used below: named arguments at call sites are written `name <- value`; positional variadics `...T xs` and keyword variadics `**kwargs` follow [`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) §3.4. Receivers are written `&self` / `&mut self` (dominant form; final notation pending, `R2-A3-09`).
+Notation used below: named arguments at call sites are written `name <- value`; positional variadics `...T xs` and keyword variadics `**kwargs` follow [`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) §3.4. Signatures carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`.
 
 ---
 
@@ -140,9 +140,9 @@ Hooks: `missing(value: T) -> Option[Self]` (Python `_missing_`), `next_value(nam
 ```vetra
 $struct: CacheInfo { u64 hits; u64 misses; Option[u64] maxsize; u64 currsize; }
 $trait: Cached[R] {
-    $fn:"cache_info"(&self) -> CacheInfo;
-    $fn:"cache_clear"(&mut self) -> void;
-    $fn:"cache_parameters"(&self) -> CacheParameters;      # { maxsize, typed, share, tier }
+    $fn:"cache_info"() -> CacheInfo;
+    $fn:"cache_clear"() -> void;
+    $fn:"cache_parameters"() -> CacheParameters;      # { maxsize, typed, share, tier }
 }
 $fn:"partial"[F](F f, ...any args, **kwargs) -> Partial[F];
 $fn:"reduce"[T, Acc](Fn(Acc, T) -> Acc f, Iterable[T] it, Option[Acc] initial <- None) -> Result[Acc, FunctoolsError];
@@ -187,12 +187,12 @@ Vetra's primary resource mechanism is deterministic scope exit (`$defer`, `$drop
 
 ```vetra
 $trait: AbstractContextManager[T] {
-    $fn:"enter"(&mut self) -> Result[T, AnyError];
-    $fn:"exit"(&mut self, Option[&AnyError] exc) -> Result[bool, AnyError];   # true = the context handled (suppressed) exc
+    $fn:"enter"() -> Result[T, AnyError];
+    $fn:"exit"(Option[&AnyError] exc) -> Result[bool, AnyError];   # true = the context handled (suppressed) exc
 }
 $trait: AbstractAsyncContextManager[T] {
-    $fn:"aenter"(&mut self) -> $handle[Result[T, AnyError]];                  # ASYNC
-    $fn:"aexit"(&mut self, Option[&AnyError] exc) -> $handle[Result[bool, AnyError]];   # ASYNC
+    $fn:"aenter"() -> $handle[Result[T, AnyError]];                  # ASYNC
+    $fn:"aexit"(Option[&AnyError] exc) -> $handle[Result[bool, AnyError]];   # ASYNC
 }
 ```
 
@@ -294,7 +294,7 @@ $cls: $name <- "Version" {
     $var: InitVar[bool] strict <- false;
 
     $mtd: "post_init"(bool strict) -> Result[$void, FunctoolsError] {
-        if (strict && self.pre != "" ) { $ret Err(FunctoolsError::ERR_FUNC_INVALID_ARGUMENT); }
+        if (strict && $cslf.pre != "" ) { $ret Err(FunctoolsError::ERR_FUNC_INVALID_ARGUMENT); }
         $ret Ok(());
     }
 }
@@ -334,7 +334,7 @@ $fn:"fib"(u64 n) -> u64 {
 
 $fn:"powers"() -> Result[u64, FunctoolsError] {
     $var: Partial[$fn(u64, u64) -> u64] pow2 <- partial(pow_u64, 2u);      # binds base = 2
-    $ret reduce(|acc, x| acc + pow2(x), 0u64..10u64, Some(0u64));           # sum of 2^0..2^9 = 1023
+    $ret reduce($lambda(acc, x): acc + pow2(x), 0u64..10u64, Some(0u64));           # sum of 2^0..2^9 = 1023
 }
 ```
 
@@ -344,7 +344,7 @@ at $env:$path::$default <- "std.functional" get { "batched", "groupby", "islice"
 
 $fn:"first_batches_of_even_squares"() -> Result[$list[$list[u64]], FunctoolsError] {
     $var: $iter[u64] evens <- count(0u, 2u);                                 # infinite
-    $var: $iter[u64] sq <- evens.map(|x| x * x);
+    $var: $iter[u64] sq <- evens.map($lambda(x): x * x);
     $var: $iter[u64] head <- islice(sq, 0u, Some(10u), 1u)?;                 # first 10
     $ret Ok(batched(head, 4u, false).collect());                              # [[0,4,16,36],[64,100,144,196],[256,324]]
 }
@@ -359,7 +359,7 @@ $fn:"install_all"(&$list[str] pkgs) -> Result[$void, AnyError] {
     $var: ExitStack stack <- ExitStack::new();
     for (p in pkgs) {
         install(p)?;                                       # on Err: stack drops here, rollbacks below run LIFO
-        stack.callback(|| uninstall(p));                   # registered only after success of install(p)
+        stack.callback($lambda: uninstall(p));                   # registered only after success of install(p)
     }
     stack.pop_all();                                       # commit: callbacks transferred to a temporary and discarded
     $ret Ok(());
@@ -413,7 +413,7 @@ $static_assert(CONNECT_SIG.bind().is_err(), "ERR_FUNC_BIND_FAILED: missing host"
 | `itertools.islice` | `islice[T](it, start, stop, step)` | `Result[$iter[T], FunctoolsError]` | `ERR_FUNC_INVALID_SLICE` | O(start) skip |
 | `copy.deepcopy` | `deepcopy[T: DeepClone](&x: T, memo: Option[&mut $dict[u64, any]] = None)` | `Result[T, FunctoolsError]` | `ERR_FUNC_COPY_FAILED` | O(V + E) graph |
 | `weakref.WeakRef` | `WeakRef.new[T](&obj: Rc[T], cb: Option[Fn(WeakRef[T])] = None)` | `Result[WeakRef[T], FunctoolsError]` | `ERR_FUNC_NOT_WEAKREFABLE` | O(1) |
-| `contextlib.ExitStack` | `enter_context(&mut self, cm)` / `callback(&mut self, fn)` / `pop_all(&mut self)` | `Result[T, AnyError]` | `ERR_FUNC_CONTEXT_PROTOCOL` | O(1) push, O(k) unwind |
+| `contextlib.ExitStack` | `enter_context(cm)` / `callback(fn)` / `pop_all()` | `Result[T, AnyError]` | `ERR_FUNC_CONTEXT_PROTOCOL` | O(1) push, O(k) unwind |
 | `inspect.signature` | `signature[F]()` (`$comptime`) | `Signature` | `ERR_FUNC_BIND_FAILED` (on `bind`) | O(params) |
 | `dataclasses.replace` | `replace[T](&T, **changes)` | `Result[T, FunctoolsError]` | `ERR_FUNC_INVALID_ARGUMENT` | O(fields) |
 
@@ -535,8 +535,8 @@ $test: "lru_cache_evicts_least_recently_used" {
 
 $test: "reduce_empty_without_initial_errors" {
     $var: $list[i32] empty <- [];
-    $assert(reduce(|a, b| a + b, empty.iter(), None) == Err(FunctoolsError::ERR_FUNC_EMPTY_REDUCE));
-    $assert(reduce(|a, b| a + b, empty.iter(), Some(0)) == Ok(0));
+    $assert(reduce($lambda(a, b): a + b, empty.iter(), None) == Err(FunctoolsError::ERR_FUNC_EMPTY_REDUCE));
+    $assert(reduce($lambda(a, b): a + b, empty.iter(), Some(0)) == Ok(0));
 }
 
 $test: "batched_strict_rejects_short_tail" {

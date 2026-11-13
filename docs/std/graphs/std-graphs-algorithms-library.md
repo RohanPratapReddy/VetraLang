@@ -247,14 +247,14 @@ $fn: "eccentricity"[V, E](&Graph[V, E] g, Option[&V] v <- None) -> Result[$dict[
 $cls: "ContractionHierarchies" {
     $static $method: "preprocess"(const &DirectedCsrGraph[u32, f64] g) -> ContractionHierarchies;
     $static $method: "preprocess_async"(const &DirectedCsrGraph[u32, f64] g, AlgoCtx ctx <- AlgoCtx::default()) -> $handle[Result[ContractionHierarchies, GraphAlgoError]];
-    $mtd:"shortest_path_query"($self_ref, u32 s, u32 t) -> Result[Option[(f64 dist, $list[u32] path)], GraphAlgoError];
-    $mtd:"one_to_many"($self_ref, u32 s, &$list[u32] targets) -> Result[$arr[f64], GraphAlgoError];                          # bucket-based, O((|T|+1) * search_space)
-    $mtd:"graph_epoch"($self_ref) -> u64;
+    $mtd:"shortest_path_query"(u32 s, u32 t) -> Result[Option[(f64 dist, $list[u32] path)], GraphAlgoError];
+    $mtd:"one_to_many"(u32 s, &$list[u32] targets) -> Result[$arr[f64], GraphAlgoError];                          # bucket-based, O((|T|+1) * search_space)
+    $mtd:"graph_epoch"() -> u64;
 }
 
 $cls: "AltLandmarkIndex" {
     $static $method: "build_avoid_landmarks"(const &DirectedCsrGraph[u32, f64] g, u32 num_landmarks <- 16u) -> AltLandmarkIndex;
-    $mtd:"astar_query"($self_ref, u32 s, u32 t) -> Result[Option[(f64 dist, $list[u32] path)], GraphAlgoError];
+    $mtd:"astar_query"(u32 s, u32 t) -> Result[Option[(f64 dist, $list[u32] path)], GraphAlgoError];
 }
 ```
 
@@ -849,7 +849,7 @@ $fn:"analyze_social_and_flow_networks"() -> Result[f64, NetworkXUnfeasible] {
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `dijkstra_*` / `a_star_path` | `COMPUTE` | `O((V + E) log V)` | Allocates `dist` & `parent` maps; graph borrowed `&` | Pure; concurrent queries safe | `NetworkXNoPath`, `NodeNotFound`, `ERR_GALGO_NEGATIVE_WEIGHT_EDGE` |
 | `delta_stepping` | `ASYNC` (`n_jobs != 1`) | `O(V + E + d_max l_max)` | Per-lane bucket arrays in `$tier0_cache`; `dist` shared atomics | Lock-free; result deterministic | `ERR_GALGO_INVALID_ARGUMENT` |
-| `ContractionHierarchies::shortest_path_query` | `COMPUTE` | `O(h²)` (`< 1 ms` on continental road graphs) | Owns shortcut CSR in `$vmem` | Concurrent queries safe (`&self`) | `None` if unreachable; `ERR_GALGO_INDEX_STALE` |
+| `ContractionHierarchies::shortest_path_query` | `COMPUTE` | `O(h²)` (`< 1 ms` on continental road graphs) | Owns shortcut CSR in `$vmem` | Concurrent queries safe (read-only operation) | `None` if unreachable; `ERR_GALGO_INDEX_STALE` |
 | `bellman_ford_path` / `floyd_warshall` | `COMPUTE` (`floyd_warshall_async` for `V > 4096`) | `O(VE)` / `O(V³)` | `floyd_warshall` returns `DenseAdjMatrixGraph` (`O(V²)`) | Pure; concurrent reads safe | `NegativeCycleError`, `ERR_GALGO_SIZE_LIMIT` |
 | `dinic_max_flow` / `push_relabel_hlpp` | `COMPUTE` / `ASYNC` | `O(E sqrt(V))` unit / `O(V² sqrt(E))` | Allocates residual level/excess arrays | Pure over `&DiGraph` | `NetworkXUnfeasible` (`s == t` or invalid capacity), `ERR_GALGO_CAPACITY_INVALID` |
 | `network_simplex_min_cost_flow` | `COMPUTE` | pseudo-polynomial in practice, `O(V E log V)` typical | Spanning-tree basis arrays | Pure | `ERR_GALGO_DEMAND_IMBALANCE`, `NetworkXUnfeasible` |

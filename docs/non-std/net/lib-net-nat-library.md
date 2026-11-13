@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model, round 2)**: Vetra is Hyper-Async. The per-packet fast path (`translate_forward`, `translate_reverse`, `lookup_by_flow`, `create_binding`, checksum adjustment, `compute_effective_permissions`) is **`COMPUTE`**: it runs inline on the calling `$nano_routine`/`$pico_routine`, touches only pre-allocated slab memory and atomics, and never parks. Management operations that talk to the kernel, to a peer, or to a NAT-control protocol (`revoke_session`, `PortMappingService::*`, `export_flows`, table resize) are **`ASYNC`** and return `$handle[Result[T, NatError]]`. The only synchronous part of any call here is the **top-half ISR acknowledge plus atomic pipeline-slot commit** performed by `nat-revoke` (`SYNC-GATE`, < 50 ns); the library adds no other gates.
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Former `Result[T, string]` / `Option<T>` spellings are now `Result[T, NatError]` / `Option[T]`.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Former `Result[T, string]` / `Option<T>` spellings are now `Result[T, NatError]` / `Option[T]`.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::net::nat`, package `"lib.net.nat"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.net.nat" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: edge ingress / firewall that fronts this engine: [`lib-net-edge-library.md`](lib-net-edge-library.md); socket/packet types: [`$std::net`](../../std/net/std-net-library.md); interrupt delivery for `nat-revoke`: [`std-interrupts-library.md`](../../std/systems/std-interrupts-library.md); network engine data path: [`network-engine.md`](../../engines/network-engine.md); sandbox/cluster use of per-tenant NAT scopes: [`lib-sys-cluster-library.md`](../sys/lib-sys-cluster-library.md), [`lib-virt-container-library.md`](../virt/lib-virt-container-library.md).
@@ -163,7 +163,7 @@ $struct: PortRange { u16 lo; u16 hi; }
 
 $struct: NatPoolConfig {
     NatMode mode;
-    $list<string> external_addresses;         # pool; "198.51.100.0/28" expands to /28 hosts
+    $list[string] external_addresses;         # pool; "198.51.100.0/28" expands to /28 hosts
     PortRange ports;                          # default 1024..65535; 0..1023 never allocated unless explicit
     MappingBehavior mapping;                  # default EndpointIndependent
     FilteringBehavior filtering;              # default AddressPortDependent
@@ -247,8 +247,8 @@ $class: "StatefulNatEngine" {
     $fn:"revoke_session"(u64 binding_id) -> $handle[Result[void, NatError]];                        # ASYNC (top half SYNC-GATE): CRITICAL interrupt
     $fn:"reap_expired_sessions"() -> u64;                                                           # COMPUTE: bounded work per call (budget parameter on reap_expired_budgeted)
     $fn:"reap_expired_budgeted"(u32 max_entries) -> u64;                                            # COMPUTE: for tick $pico_routine
-    $fn:"stats"(&self) -> NatStats;                                                                 # COMPUTE
-    $fn:"export_flows"(u32 max_records) -> $handle[Result[$list<FlowExportRecord>, NatError]];      # ASYNC: drains the event ring to a collector
+    $fn:"stats"() -> NatStats;                                                                 # COMPUTE
+    $fn:"export_flows"(u32 max_records) -> $handle[Result[$list[FlowExportRecord], NatError]];      # ASYNC: drains the event ring to a collector
     $fn:"resize_table"(u64 new_max_bindings) -> $handle[Result[void, NatError]];                    # ASYNC: allocates the new slab, rehashes incrementally, atomically swaps
     $fn:"flush"() -> $handle[Result[u64, NatError]];                                                # ASYNC: revokes every binding in the engine; returns count
 }

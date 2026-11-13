@@ -83,8 +83,8 @@ $struct: Ray {
 $struct: AABB {
     Vec3 min;
     Vec3 max;
-    $fn:"surface_area"($self_ref) -> float32;
-    $fn:"grow"($self_mut, Vec3 pt) -> void;
+    $fn:"surface_area"() -> float32;
+    $fn:"grow"(Vec3 pt) -> void;
     $fn:"union_box"(AABB a, AABB b) -> AABB;
 }
 
@@ -113,14 +113,14 @@ $struct: Frustum{ Arr[Vec4:6] planes; }   # Left, Right, Bottom, Top, Near, Far
 $struct: CubicBezier2 {
     Vec2 p0; Vec2 p1; Vec2 p2; Vec2 p3;
 
-    $fn:"eval"($self_ref, float32 t) -> Vec2;                  # Exact De Casteljau
-    $fn:"derivative"($self_ref, float32 t) -> Vec2;            # 3*((1-t)^2(p1-p0) + ...)
-    $fn:"second_derivative"($self_ref, float32 t) -> Vec2;
-    $fn:"curvature"($self_ref, float32 t) -> float32;
-    $fn:"split"($self_ref, float32 t) -> (CubicBezier2, CubicBezier2);
-    $fn:"tight_aabb"($self_ref) -> AABB;
-    $fn:"build_arc_length_lut"($self_ref, u32 steps <- 64) -> ArcLengthTable;
-    $fn:"flatten"($self_ref, float32 tolerance_px <- 0.25) -> $list[Vec2];
+    $fn:"eval"(float32 t) -> Vec2;                  # Exact De Casteljau
+    $fn:"derivative"(float32 t) -> Vec2;            # 3*((1-t)^2(p1-p0) + ...)
+    $fn:"second_derivative"(float32 t) -> Vec2;
+    $fn:"curvature"(float32 t) -> float32;
+    $fn:"split"(float32 t) -> (CubicBezier2, CubicBezier2);
+    $fn:"tight_aabb"() -> AABB;
+    $fn:"build_arc_length_lut"(u32 steps <- 64) -> ArcLengthTable;
+    $fn:"flatten"(float32 tolerance_px <- 0.25) -> $list[Vec2];
 }
 
 $struct: CubicBezier3   { Vec3 p0; Vec3 p1; Vec3 p2; Vec3 p3; }
@@ -167,10 +167,10 @@ $cls: "TiledRasterizer2D3D" {
     $attr: $tile_size: u8;     # Default 16x16 cache-resident tile
     $attr: $aa_mode: AaMode;
 
-    $mtd: "draw_line_wu"($self_mut, Vec2 a, Vec2 b, LinearRgba color, float32 thickness <- 1.0) -> void;
-    $mtd: "fill_bezier_path"($self_mut, $list[CubicBezier2] contours, WindingRule rule, LinearRgba color) -> void;
-    $mtd: "blit_msdf_glyph"($self_mut, &Texture2D msdf_atlas, AABB dst, float32 px_range, LinearRgba color) -> void;
-    $mtd: "rasterize_mesh_tiled"($self_mut, &IndexedMesh mesh, &Mat4x4 mvp, &ShaderProgram frag, &$worker_pool pool) -> void;
+    $mtd: "draw_line_wu"(Vec2 a, Vec2 b, LinearRgba color, float32 thickness <- 1.0) -> void;
+    $mtd: "fill_bezier_path"($list[CubicBezier2] contours, WindingRule rule, LinearRgba color) -> void;
+    $mtd: "blit_msdf_glyph"(&Texture2D msdf_atlas, AABB dst, float32 px_range, LinearRgba color) -> void;
+    $mtd: "rasterize_mesh_tiled"(&IndexedMesh mesh, &Mat4x4 mvp, &ShaderProgram frag, &$worker_pool pool) -> void;
 }
 ```
 
@@ -301,8 +301,8 @@ $struct: GpuGraphicsCapabilities {
     $vram_bytes: u64;                   # Bound to $vmem.$tier1_vram
     $nvidia: Option[NvidiaGpuCaps];
     $amd: Option[AmdGpuCaps];
-    $fn:"select_optimal_upscaler"($self_ref, bool path_traced) -> UpscaleBackend;
-    $fn:"select_optimal_vfg"($self_ref) -> OpticalFlowBackend;
+    $fn:"select_optimal_upscaler"(bool path_traced) -> UpscaleBackend;
+    $fn:"select_optimal_vfg"() -> OpticalFlowBackend;
 }
 
 $cls: "GpuCapsDetector" {
@@ -340,13 +340,13 @@ $cls: "DlssUpscaler" {
     $attr: $preset: DlssModelPreset;
     $attr: $drs_min_scale: float32;     # e.g. 0.50 when DynamicBudget active
     $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[DlssUpscaler, GraphicsError];
-    $mtd: "render_resolution"($self_ref) -> (u32, u32);
-    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
+    $mtd: "render_resolution"() -> (u32, u32);
+    $mtd: "execute"(&TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 
 $cls: "DlssRayReconstruction" {
     $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, DlssModelPreset preset <- DlssModelPreset::TransformerRayReconK) -> Result[DlssRayReconstruction, GraphicsError];
-    $mtd: "denoise_and_upscale"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
+    $mtd: "denoise_and_upscale"(&TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 
 $cls: "FsrUpscaler" {
@@ -354,7 +354,7 @@ $cls: "FsrUpscaler" {
     $attr: $use_fsr4_ml_wmma: bool;
     $attr: $rcas_sharpness: float32;    # [0.0 .. 1.0]
     $mtd: "init"(&GpuGraphicsCapabilities caps, u32 display_w, u32 display_h, UpscaleQuality q) -> Result[FsrUpscaler, GraphicsError];
-    $mtd: "execute"($self_mut, &TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
+    $mtd: "execute"(&TemporalUpscaleInputs inp, &mut FrameBufferHdr out_hdr) -> Result[void, GraphicsError];
 }
 ```
 
@@ -383,11 +383,9 @@ $cls: "VariableFrameGenerator" {
     $attr: $scene_cut_threshold: float32;
 
     $mtd: "init"(&GpuGraphicsCapabilities caps, &Swapchain swapchain, VfgGenerationMode mode) -> Result[VariableFrameGenerator, GraphicsError];
-    $mtd: "begin_native_frame"($self_mut, u64 frame_idx) -> void;   # Emits Reflex / Anti-Lag 2 SimStart sync
-    $mtd: "compute_adaptive_count"($self_ref, float32 native_frame_ms, u32 vrr_min_hz, u32 vrr_max_hz) -> VfgFrameDecision;
-    $mtd: "generate_and_present"(
-        $self_mut,
-        &FrameBufferHdr hudless_prev,
+    $mtd: "begin_native_frame"(u64 frame_idx) -> void;   # Emits Reflex / Anti-Lag 2 SimStart sync
+    $mtd: "compute_adaptive_count"(float32 native_frame_ms, u32 vrr_min_hz, u32 vrr_max_hz) -> VfgFrameDecision;
+    $mtd: "generate_and_present"(&FrameBufferHdr hudless_prev,
         &FrameBufferHdr hudless_curr,
         &TemporalUpscaleInputs motion_depth_pair,
         Option[&Framebuffer] ui_overlay,
@@ -702,17 +700,17 @@ $struct: Path {
     $list[Vec2] points;
     $list[float32] conic_weights;
     FillType fill;
-    $mtd:"move_to"(&mut self, Vec2 p) -> void;     $mtd:"line_to"(&mut self, Vec2 p) -> void;
-    $mtd:"quad_to"(&mut self, Vec2 c, Vec2 p) -> void;     $mtd:"cubic_to"(&mut self, Vec2 c1, Vec2 c2, Vec2 p) -> void;
-    $mtd:"arc_to"(&mut self, Vec2 center, float32 rx, float32 ry, float32 rot, float32 start, float32 sweep) -> void;  # SVG arc -> cubics
-    $mtd:"close"(&mut self) -> void;
-    $mtd:"bounds"($self_ref) -> AABB;                                     # tight (curve extrema), not control-point box
-    $mtd:"contains"($self_ref, Vec2 p) -> bool;                           # per FillType
-    $mtd:"transform"($self_ref, &Mat3x3 m) -> Path;
-    $mtd:"flatten"($self_ref, float32 tolerance_px <- 0.25) -> $list[$list[Vec2]];
-    $mtd:"simplify"($self_ref) -> Path;                                   # resolve self-overlaps into a non-overlapping winding path
-    $mtd:"op"($self_ref, &Path other, PathOp op) -> Result[Path, GraphicsError];   # Union, Intersect, Difference, Xor, ReverseDifference
-    $mtd:"stroke_to_path"($self_ref, &StrokeStyle st) -> Path;
+    $mtd:"move_to"(Vec2 p) -> void;     $mtd:"line_to"(Vec2 p) -> void;
+    $mtd:"quad_to"(Vec2 c, Vec2 p) -> void;     $mtd:"cubic_to"(Vec2 c1, Vec2 c2, Vec2 p) -> void;
+    $mtd:"arc_to"(Vec2 center, float32 rx, float32 ry, float32 rot, float32 start, float32 sweep) -> void;  # SVG arc -> cubics
+    $mtd:"close"() -> void;
+    $mtd:"bounds"() -> AABB;                                     # tight (curve extrema), not control-point box
+    $mtd:"contains"(Vec2 p) -> bool;                           # per FillType
+    $mtd:"transform"(&Mat3x3 m) -> Path;
+    $mtd:"flatten"(float32 tolerance_px <- 0.25) -> $list[$list[Vec2]];
+    $mtd:"simplify"() -> Path;                                   # resolve self-overlaps into a non-overlapping winding path
+    $mtd:"op"(&Path other, PathOp op) -> Result[Path, GraphicsError];   # Union, Intersect, Difference, Xor, ReverseDifference
+    $mtd:"stroke_to_path"(&StrokeStyle st) -> Path;
     $static $method: "from_svg_d"(&str d) -> Result[Path, GraphicsError];          # SVG path-data grammar, all 20 commands
 }
 
@@ -736,19 +734,19 @@ $struct: Paint {
 
 $cls: "Canvas" {
     $static $method: "for_framebuffer"(&mut FrameBuffer[LinearRgba] fb, ColorSpace cs <- ColorSpace::LinearSrgb) -> Canvas;
-    $mtd:"save"(&mut self) -> u32;          $mtd:"restore"(&mut self) -> Result[void, GraphicsError];       # unbalanced restore -> ERR_GFX_INVALID_PARAMETER
-    $mtd:"translate"(&mut self, float32 dx, float32 dy) -> void;   $mtd:"scale"(&mut self, float32 sx, float32 sy) -> void;
-    $mtd:"rotate"(&mut self, float32 radians) -> void;             $mtd:"concat"(&mut self, &Mat3x3 m) -> void;
-    $mtd:"clip_path"(&mut self, &Path p, bool aa <- true) -> void; $mtd:"clip_rect"(&mut self, AABB r) -> void;
-    $mtd:"draw_path"(&mut self, &Path p, &Paint paint) -> void;
-    $mtd:"draw_rect"(&mut self, AABB r, &Paint paint) -> void;     $mtd:"draw_round_rect"(&mut self, AABB r, float32 rx, float32 ry, &Paint paint) -> void;
-    $mtd:"draw_circle"(&mut self, Vec2 c, float32 r, &Paint paint) -> void;
-    $mtd:"draw_line"(&mut self, Vec2 a, Vec2 b, &Paint paint) -> void;
-    $mtd:"draw_image"(&mut self, &Image img, AABB dst, ImageFilter filter <- ImageFilter::Bilinear, &Paint paint) -> void;
-    $mtd:"draw_glyph_run"(&mut self, &GlyphRun run, Vec2 origin, &Paint paint) -> void;          # glyphs pre-shaped by the text layer
-    $mtd:"draw_shadow"(&mut self, &Path p, float32 blur_sigma, Vec2 offset, LinearRgba color) -> void;
-    $mtd:"save_layer"(&mut self, AABB bounds, &Paint paint) -> u32;                               # group opacity / blend isolation
-    $mtd:"flush_async"(&mut self) -> $handle[Result[void, GraphicsError]];                        # GPU backend: submit recorded display list
+    $mtd:"save"() -> u32;          $mtd:"restore"() -> Result[void, GraphicsError];       # unbalanced restore -> ERR_GFX_INVALID_PARAMETER
+    $mtd:"translate"(float32 dx, float32 dy) -> void;   $mtd:"scale"(float32 sx, float32 sy) -> void;
+    $mtd:"rotate"(float32 radians) -> void;             $mtd:"concat"(&Mat3x3 m) -> void;
+    $mtd:"clip_path"(&Path p, bool aa <- true) -> void; $mtd:"clip_rect"(AABB r) -> void;
+    $mtd:"draw_path"(&Path p, &Paint paint) -> void;
+    $mtd:"draw_rect"(AABB r, &Paint paint) -> void;     $mtd:"draw_round_rect"(AABB r, float32 rx, float32 ry, &Paint paint) -> void;
+    $mtd:"draw_circle"(Vec2 c, float32 r, &Paint paint) -> void;
+    $mtd:"draw_line"(Vec2 a, Vec2 b, &Paint paint) -> void;
+    $mtd:"draw_image"(&Image img, AABB dst, ImageFilter filter <- ImageFilter::Bilinear, &Paint paint) -> void;
+    $mtd:"draw_glyph_run"(&GlyphRun run, Vec2 origin, &Paint paint) -> void;          # glyphs pre-shaped by the text layer
+    $mtd:"draw_shadow"(&Path p, float32 blur_sigma, Vec2 offset, LinearRgba color) -> void;
+    $mtd:"save_layer"(AABB bounds, &Paint paint) -> u32;                               # group opacity / blend isolation
+    $mtd:"flush_async"() -> $handle[Result[void, GraphicsError]];                        # GPU backend: submit recorded display list
 }
 ```
 
@@ -873,33 +871,33 @@ $struct: TextureDesc { u32 width; u32 height; u32 depth_or_layers <- 1u; u8 mips
 
 $cls: "Device" {
     $static $method: "create_async"(BackendKind kind, Option[&GpuGraphicsCapabilities] caps <- None, bool validation <- false) -> $handle[Result[Device, GraphicsError]];
-    $mtd:"create_buffer"($self_ref, &BufferDesc d) -> Result[Buffer, GraphicsError];
-    $mtd:"create_texture"($self_ref, &TextureDesc d) -> Result[Texture, GraphicsError];
-    $mtd:"create_render_pipeline"($self_ref, &RenderPipelineDesc d) -> Result[RenderPipeline, GraphicsError];
-    $mtd:"create_compute_pipeline"($self_ref, &ComputePipelineDesc d) -> Result[ComputePipeline, GraphicsError];
-    $mtd:"create_fence"($self_ref) -> Fence;
-    $mtd:"queue"($self_ref, QueueKind k) -> Queue;
-    $mtd:"write_buffer_async"($self_ref, &Buffer b, u64 offset, Span[u8] data) -> $handle[Result[void, GraphicsError]];   # via staging $tier2_dram + DMA
-    $mtd:"read_buffer_async"($self_ref, &Buffer b, u64 offset, u64 len) -> $handle[Result[$buf[u8], GraphicsError]];
-    $mtd:"memory_stats"($self_ref) -> DeviceMemoryStats;                 # bytes per tier, fragmentation, residency
+    $mtd:"create_buffer"(&BufferDesc d) -> Result[Buffer, GraphicsError];
+    $mtd:"create_texture"(&TextureDesc d) -> Result[Texture, GraphicsError];
+    $mtd:"create_render_pipeline"(&RenderPipelineDesc d) -> Result[RenderPipeline, GraphicsError];
+    $mtd:"create_compute_pipeline"(&ComputePipelineDesc d) -> Result[ComputePipeline, GraphicsError];
+    $mtd:"create_fence"() -> Fence;
+    $mtd:"queue"(QueueKind k) -> Queue;
+    $mtd:"write_buffer_async"(&Buffer b, u64 offset, Span[u8] data) -> $handle[Result[void, GraphicsError]];   # via staging $tier2_dram + DMA
+    $mtd:"read_buffer_async"(&Buffer b, u64 offset, u64 len) -> $handle[Result[$buf[u8], GraphicsError]];
+    $mtd:"memory_stats"() -> DeviceMemoryStats;                 # bytes per tier, fragmentation, residency
 }
 
 $cls: "Queue" {
-    $mtd:"submit_async"($self_ref, &$list[CommandBuffer] cmds, &$list[Fence] wait, &$list[Fence] signal) -> $handle[Result[void, GraphicsError]];
+    $mtd:"submit_async"(&$list[CommandBuffer] cmds, &$list[Fence] wait, &$list[Fence] signal) -> $handle[Result[void, GraphicsError]];
 }
 
 $cls: "Fence" {
-    $mtd:"wait_async"($self_ref, u64 value, u64 timeout_ns <- 0u64) -> $handle[Result[void, GraphicsError]];   # ERR_GFX_TIMEOUT on expiry
-    $mtd:"completed_value"($self_ref) -> u64;                                                                   # atomic load, non-blocking
+    $mtd:"wait_async"(u64 value, u64 timeout_ns <- 0u64) -> $handle[Result[void, GraphicsError]];   # ERR_GFX_TIMEOUT on expiry
+    $mtd:"completed_value"() -> u64;                                                                   # atomic load, non-blocking
 }
 
 $cls: "CommandEncoder" {
-    $mtd:"begin_render_pass"(&mut self, &RenderPassDesc d) -> RenderPassEncoder;
-    $mtd:"begin_compute_pass"(&mut self) -> ComputePassEncoder;
-    $mtd:"copy_buffer_to_buffer"(&mut self, &Buffer src, u64 so, &Buffer dst, u64 dof, u64 len) -> void;
-    $mtd:"copy_buffer_to_texture"(&mut self, &Buffer src, &Texture dst, &TextureCopyRegion r) -> void;
-    $mtd:"blit_generate_mips"(&mut self, &Texture t) -> void;
-    $mtd:"finish"(self) -> Result[CommandBuffer, GraphicsError];       # validation layer reports ERR_GFX_RESOURCE_STATE here
+    $mtd:"begin_render_pass"(&RenderPassDesc d) -> RenderPassEncoder;
+    $mtd:"begin_compute_pass"() -> ComputePassEncoder;
+    $mtd:"copy_buffer_to_buffer"(&Buffer src, u64 so, &Buffer dst, u64 dof, u64 len) -> void;
+    $mtd:"copy_buffer_to_texture"(&Buffer src, &Texture dst, &TextureCopyRegion r) -> void;
+    $mtd:"blit_generate_mips"(&Texture t) -> void;
+    $mtd:"finish"() -> Result[CommandBuffer, GraphicsError];       # validation layer reports ERR_GFX_RESOURCE_STATE here
 }
 ```
 
@@ -914,11 +912,11 @@ Shaders are Vetra compute/graphics kernels compiled by the backend to SPIR-V / D
 ```vetra
 $cls: "RenderGraph" {
     $static $method: "new"(&Device dev) -> RenderGraph;
-    $mtd:"import_texture"(&mut self, &Texture t, ResourceState initial) -> TextureHandle;
-    $mtd:"create_transient"(&mut self, &TextureDesc d) -> TextureHandle;                     # lifetime = first..last use
-    $mtd:"add_pass"(&mut self, str name, QueueKind q, &$list[TextureHandle] reads, &$list[TextureHandle] writes, Fn[void(&mut CommandEncoder)] record) -> void;
-    $mtd:"compile"(self) -> Result[CompiledGraph, GraphicsError];
-    $mtd:"execute_async"($self_ref, &CompiledGraph g, &Queue q) -> $handle[Result[FrameStats, GraphicsError]];
+    $mtd:"import_texture"(&Texture t, ResourceState initial) -> TextureHandle;
+    $mtd:"create_transient"(&TextureDesc d) -> TextureHandle;                     # lifetime = first..last use
+    $mtd:"add_pass"(str name, QueueKind q, &$list[TextureHandle] reads, &$list[TextureHandle] writes, Fn[void(&mut CommandEncoder)] record) -> void;
+    $mtd:"compile"() -> Result[CompiledGraph, GraphicsError];
+    $mtd:"execute_async"(&CompiledGraph g, &Queue q) -> $handle[Result[FrameStats, GraphicsError]];
 }
 ```
 
@@ -935,7 +933,7 @@ $fn:"gpu_blur_and_read"(&Image src) -> Result[$buf[u8], GraphicsError] {
     $await dev.write_buffer_async(&staging_for(&dev, src)?, 0u64, src.data.as_span())?;
     $var: RenderGraph g <- RenderGraph::new(&dev);
     $var: TextureHandle h <- g.import_texture(&tex, ResourceState::Undefined);
-    g.add_pass("blur", QueueKind::Compute, [h], [h], |enc| { enc.begin_compute_pass().dispatch(blur_pipeline(&dev)?, src.width / 8u, src.height / 8u, 1u); });
+    g.add_pass("blur", QueueKind::Compute, [h], [h], ($lambda(enc): enc.begin_compute_pass().dispatch(blur_pipeline(&dev)?, src.width / 8u, src.height / 8u, 1u)));
     $var: CompiledGraph cg <- g.compile()?;
     $await g.execute_async(&cg, &dev.queue(QueueKind::Compute))?;
     $ret $await dev.read_buffer_async(&readback_of(&tex), 0u64, (src.width * src.height * 4u) as u64);
@@ -1031,12 +1029,12 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 
 | Component | Complexity | Memory Ownership (`$vmem`) | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `BvhTree::build_sah_binned` / `pack_mbvh8` | `O(N log N)` build; `O(log N)` 8-wide SIMD ray | Contiguous 64B-aligned `$arr` in `$tier1_vram` / `$tier2_dram` | Concurrent ray queries safe (`&self`) | `Result[..., GraphicsError]` (`ERR_GFX_EMPTY_INPUT`) |
+| `BvhTree::build_sah_binned` / `pack_mbvh8` | `O(N log N)` build; `O(log N)` 8-wide SIMD ray | Contiguous 64B-aligned `$arr` in `$tier1_vram` / `$tier2_dram` | Concurrent ray queries safe (read-only operation) | `Result[..., GraphicsError]` (`ERR_GFX_EMPTY_INPUT`) |
 | `MarchingCubes3D::extract` | `O(V_x · V_y · V_z)` cells | Returns owned `IndexedMesh` (`weld_vertices: true` hashes corners) | Parallel cell evaluation on `$tc` | — |
 | `PathTracerPipeline::render_tiles` | `O(pixels · spp · bounces · log N)` | Mutates `&mut FrameBufferHdr` in `$tier1_vram` | Tile-parallel (`MIME`) across GPU SMs / CPU SIMD | — |
 | `SvgfDenoiser::filter_atrous` | `O(iterations · pixels)` | Ping-pong `$pbuf` / `$tier1_vram` history buffers | Single pipeline stream | — |
 | `VariableFrameGenerator::generate_and_present` | `O(pixels)` optical flow + synthesis | Reads `prev_hudless` & `upscaled_hdr`; presents to `&mut Swapchain` | Presentation thread | `Result[VfgFrameDecision, GraphicsError]` |
-| `SkeletonRig::solve_ik_fabrik` | `O(iters · chain_len)` | Mutates joint transforms in-place | Exclusive `&mut self` | — |
+| `SkeletonRig::solve_ik_fabrik` | `O(iters · chain_len)` | Mutates joint transforms in-place | Exclusive (mutating operation) | — |
 
 ## 15.3 Edge Cases & Rendering Invariants
 

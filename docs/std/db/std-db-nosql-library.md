@@ -44,80 +44,80 @@ $struct: DeleteResult     { u64 deleted_count; bool acknowledged; }
 $struct: BulkWriteResult  { u64 inserted_count; u64 matched_count; u64 modified_count; u64 deleted_count; u64 upserted_count; bool acknowledged; }
 
 $cls: "MongoCursor" {
-    $mtd:"sort"(&self, str key_or_list, MongoIndexDirection direction <- MongoIndexDirection::ASCENDING) -> MongoCursor;
-    $mtd:"limit"(&self, i64 limit) -> MongoCursor;
-    $mtd:"skip"(&self, i64 skip) -> MongoCursor;
-    $mtd:"batch_size"(&self, u32 batch_size) -> MongoCursor;
-    $mtd:"hint"(&self, str index_name) -> MongoCursor;
-    $mtd:"to_list"(&mut self, Option[u64] length <- None) -> Result[$list[$dict[str, Any]], PyMongoError];
-    $mtd:"next"(&mut self) -> Result[Option[$dict[str, Any]], PyMongoError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"sort"(str key_or_list, MongoIndexDirection direction <- MongoIndexDirection::ASCENDING) -> MongoCursor;
+    $mtd:"limit"(i64 limit) -> MongoCursor;
+    $mtd:"skip"(i64 skip) -> MongoCursor;
+    $mtd:"batch_size"(u32 batch_size) -> MongoCursor;
+    $mtd:"hint"(str index_name) -> MongoCursor;
+    $mtd:"to_list"(Option[u64] length <- None) -> Result[$list[$dict[str, Any]], PyMongoError];
+    $mtd:"next"() -> Result[Option[$dict[str, Any]], PyMongoError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncMongoCursor" {
-    $mtd:"sort"(&self, str key, MongoIndexDirection direction <- MongoIndexDirection::ASCENDING) -> AsyncMongoCursor;
-    $mtd:"limit"(&self, i64 limit) -> AsyncMongoCursor;
-    $async $mtd:"to_list"(&mut self, Option[u64] length <- None) -> Result[$list[$dict[str, Any]], PyMongoError];
+    $mtd:"sort"(str key, MongoIndexDirection direction <- MongoIndexDirection::ASCENDING) -> AsyncMongoCursor;
+    $mtd:"limit"(i64 limit) -> AsyncMongoCursor;
+    $async $mtd:"to_list"(Option[u64] length <- None) -> Result[$list[$dict[str, Any]], PyMongoError];
 }
 
-$cls: "MongoCommandCursor" { $mtd:"to_list"(&mut self) -> Result[$list[$dict[str, Any]], PyMongoError]; }
-$cls: "MongoChangeStream"  { $mtd:"next"(&mut self) -> Result[Option[$dict[str, Any]], PyMongoError]; $field: Option[$dict[str, Any]] resume_token; $mtd:"close"(&mut self) -> void; }
+$cls: "MongoCommandCursor" { $mtd:"to_list"() -> Result[$list[$dict[str, Any]], PyMongoError]; }
+$cls: "MongoChangeStream"  { $mtd:"next"() -> Result[Option[$dict[str, Any]], PyMongoError]; $field: Option[$dict[str, Any]] resume_token; $mtd:"close"() -> void; }
 
 $cls: "MongoClientSession" {
     $field: bool in_transaction;
-    $mtd:"start_transaction"(&mut self, Option[ReadConcern] read_concern <- None, Option[WriteConcern] write_concern <- None, Option[ReadPreference] read_preference <- None) -> Result[$void, PyMongoError];
-    $mtd:"commit_transaction"(&mut self) -> Result[$void, PyMongoError];
-    $mtd:"abort_transaction"(&mut self) -> Result[$void, PyMongoError];
-    $mtd:"with_transaction"(&mut self, fn(&mut MongoClientSession) -> Result[Any, PyMongoError] callback) -> Result[Any, PyMongoError];
-    $mtd:"end_session"(&mut self) -> void;
+    $mtd:"start_transaction"(Option[ReadConcern] read_concern <- None, Option[WriteConcern] write_concern <- None, Option[ReadPreference] read_preference <- None) -> Result[$void, PyMongoError];
+    $mtd:"commit_transaction"() -> Result[$void, PyMongoError];
+    $mtd:"abort_transaction"() -> Result[$void, PyMongoError];
+    $mtd:"with_transaction"(fn(&mut MongoClientSession) -> Result[Any, PyMongoError] callback) -> Result[Any, PyMongoError];
+    $mtd:"end_session"() -> void;
 }
 
-$cls: "GridOut" { $field: BsonObjectId _id; $field: Option[str] filename; $field: u64 length; $mtd:"read"(&mut self, Option[u64] size <- None) -> Result[$buf[u8], PyMongoError]; }
-$cls: "GridIn"  { $field: BsonObjectId _id; $mtd:"write"(&mut self, &$buf[u8] data) -> Result[$void, PyMongoError]; $mtd:"close"(&mut self) -> Result[$void, PyMongoError]; }
-$cls: "GridFS"  { $static $method: "new"(&MongoDatabase database, str collection <- "fs") -> GridFS; $mtd:"put"(&mut self, &$buf[u8] data, Option[str] filename <- None) -> Result[BsonObjectId, PyMongoError]; $mtd:"get"(&mut self, BsonObjectId file_id) -> Result[GridOut, PyMongoError]; $mtd:"delete"(&mut self, BsonObjectId file_id) -> Result[$void, PyMongoError]; }
-$cls: "GridFSBucket" { $static $method: "new"(&MongoDatabase db, str bucket_name <- "fs") -> GridFSBucket; $mtd:"upload_from_stream"(&mut self, str filename, &$buf[u8] source) -> Result[BsonObjectId, PyMongoError]; $mtd:"open_download_stream"(&mut self, BsonObjectId file_id) -> Result[GridOut, PyMongoError]; }
+$cls: "GridOut" { $field: BsonObjectId _id; $field: Option[str] filename; $field: u64 length; $mtd:"read"(Option[u64] size <- None) -> Result[$buf[u8], PyMongoError]; }
+$cls: "GridIn"  { $field: BsonObjectId _id; $mtd:"write"(&$buf[u8] data) -> Result[$void, PyMongoError]; $mtd:"close"() -> Result[$void, PyMongoError]; }
+$cls: "GridFS"  { $static $method: "new"(&MongoDatabase database, str collection <- "fs") -> GridFS; $mtd:"put"(&$buf[u8] data, Option[str] filename <- None) -> Result[BsonObjectId, PyMongoError]; $mtd:"get"(BsonObjectId file_id) -> Result[GridOut, PyMongoError]; $mtd:"delete"(BsonObjectId file_id) -> Result[$void, PyMongoError]; }
+$cls: "GridFSBucket" { $static $method: "new"(&MongoDatabase db, str bucket_name <- "fs") -> GridFSBucket; $mtd:"upload_from_stream"(str filename, &$buf[u8] source) -> Result[BsonObjectId, PyMongoError]; $mtd:"open_download_stream"(BsonObjectId file_id) -> Result[GridOut, PyMongoError]; }
 
 $cls: "MongoCollection" {
     $field: str name;
-    $mtd:"insert_one"(&mut self, &$dict[str, Any] doc, Option[&MongoClientSession] session <- None) -> Result[InsertOneResult, DuplicateKeyError];
-    $mtd:"insert_many"(&mut self, &$list[$dict[str, Any]] docs, bool ordered <- true) -> Result[InsertManyResult, BulkWriteError];
-    $mtd:"find_one"(&self, Option[$dict[str, Any]] filter <- None, Option[$dict[str, Any]] projection <- None) -> Result[Option[$dict[str, Any]], PyMongoError];
-    $mtd:"find"(&self, Option[$dict[str, Any]] filter <- None, Option[$dict[str, Any]] projection <- None) -> MongoCursor;
-    $mtd:"update_one"(&mut self, &$dict[str, Any] filter, &$dict[str, Any] update, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
-    $mtd:"update_many"(&mut self, &$dict[str, Any] filter, &$dict[str, Any] update, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
-    $mtd:"replace_one"(&mut self, &$dict[str, Any] filter, &$dict[str, Any] replacement, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
-    $mtd:"delete_one"(&mut self, &$dict[str, Any] filter) -> Result[DeleteResult, PyMongoError];
-    $mtd:"delete_many"(&mut self, &$dict[str, Any] filter) -> Result[DeleteResult, PyMongoError];
-    $mtd:"find_one_and_update"(&mut self, &$dict[str, Any] filter, &$dict[str, Any] update, bool return_document_after <- false, bool upsert <- false) -> Result[Option[$dict[str, Any]], PyMongoError];
-    $mtd:"bulk_write"(&mut self, &$list[Any] requests, bool ordered <- true) -> Result[BulkWriteResult, BulkWriteError];
-    $mtd:"aggregate"(&self, &$list[$dict[str, Any]] pipeline) -> Result[MongoCommandCursor, PyMongoError];
-    $mtd:"watch"(&self, Option[&$list[$dict[str, Any]]] pipeline <- None, str full_document <- "default") -> Result[MongoChangeStream, PyMongoError];
-    $mtd:"count_documents"(&self, &$dict[str, Any] filter) -> Result[u64, PyMongoError];
-    $mtd:"distinct"(&self, str key, Option[$dict[str, Any]] filter <- None) -> Result[$list[Any], PyMongoError];
-    $mtd:"create_index"(&mut self, &$list[(str, MongoIndexDirection)] keys, bool unique <- false) -> Result[str, PyMongoError];
-    $mtd:"create_indexes"(&mut self, &$list[MongoIndexModel] indexes) -> Result[$list[str], PyMongoError];
+    $mtd:"insert_one"(&$dict[str, Any] doc, Option[&MongoClientSession] session <- None) -> Result[InsertOneResult, DuplicateKeyError];
+    $mtd:"insert_many"(&$list[$dict[str, Any]] docs, bool ordered <- true) -> Result[InsertManyResult, BulkWriteError];
+    $mtd:"find_one"(Option[$dict[str, Any]] filter <- None, Option[$dict[str, Any]] projection <- None) -> Result[Option[$dict[str, Any]], PyMongoError];
+    $mtd:"find"(Option[$dict[str, Any]] filter <- None, Option[$dict[str, Any]] projection <- None) -> MongoCursor;
+    $mtd:"update_one"(&$dict[str, Any] filter, &$dict[str, Any] update, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
+    $mtd:"update_many"(&$dict[str, Any] filter, &$dict[str, Any] update, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
+    $mtd:"replace_one"(&$dict[str, Any] filter, &$dict[str, Any] replacement, bool upsert <- false) -> Result[UpdateResult, PyMongoError];
+    $mtd:"delete_one"(&$dict[str, Any] filter) -> Result[DeleteResult, PyMongoError];
+    $mtd:"delete_many"(&$dict[str, Any] filter) -> Result[DeleteResult, PyMongoError];
+    $mtd:"find_one_and_update"(&$dict[str, Any] filter, &$dict[str, Any] update, bool return_document_after <- false, bool upsert <- false) -> Result[Option[$dict[str, Any]], PyMongoError];
+    $mtd:"bulk_write"(&$list[Any] requests, bool ordered <- true) -> Result[BulkWriteResult, BulkWriteError];
+    $mtd:"aggregate"(&$list[$dict[str, Any]] pipeline) -> Result[MongoCommandCursor, PyMongoError];
+    $mtd:"watch"(Option[&$list[$dict[str, Any]]] pipeline <- None, str full_document <- "default") -> Result[MongoChangeStream, PyMongoError];
+    $mtd:"count_documents"(&$dict[str, Any] filter) -> Result[u64, PyMongoError];
+    $mtd:"distinct"(str key, Option[$dict[str, Any]] filter <- None) -> Result[$list[Any], PyMongoError];
+    $mtd:"create_index"(&$list[(str, MongoIndexDirection)] keys, bool unique <- false) -> Result[str, PyMongoError];
+    $mtd:"create_indexes"(&$list[MongoIndexModel] indexes) -> Result[$list[str], PyMongoError];
 }
 
 $cls: "MongoDatabase" {
     $field: str name;
-    $mtd:"get_collection"($self_ref, str name, Option[CodecOptions] codec_options <- None) -> MongoCollection;
-    $mtd:"list_collection_names"($self_ref) -> Result[$list[str], PyMongoError];
-    $mtd:"command"(&mut self, &$dict[str, Any] command) -> Result[$dict[str, Any], PyMongoError];
-    $mtd:"drop_collection"(&mut self, str name_or_collection) -> Result[$void, PyMongoError];
+    $mtd:"get_collection"(str name, Option[CodecOptions] codec_options <- None) -> MongoCollection;
+    $mtd:"list_collection_names"() -> Result[$list[str], PyMongoError];
+    $mtd:"command"(&$dict[str, Any] command) -> Result[$dict[str, Any], PyMongoError];
+    $mtd:"drop_collection"(str name_or_collection) -> Result[$void, PyMongoError];
 }
 
 $cls: "MongoClient" {
     $static $method: "new"(str host <- "mongodb://localhost:27017", u32 max_pool_size <- 100u32) -> Result[MongoClient, PyMongoError];
-    $mtd:"get_database"($self_ref, str name) -> MongoDatabase;
-    $mtd:"list_database_names"($self_ref) -> Result[$list[str], PyMongoError];
-    $mtd:"start_session"(&mut self, bool causal_consistency <- true) -> Result[MongoClientSession, PyMongoError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"get_database"(str name) -> MongoDatabase;
+    $mtd:"list_database_names"() -> Result[$list[str], PyMongoError];
+    $mtd:"start_session"(bool causal_consistency <- true) -> Result[MongoClientSession, PyMongoError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncMongoClient" {
     $static $method: "new"(str host <- "mongodb://localhost:27017", u32 max_pool_size <- 100u32) -> Result[AsyncMongoClient, PyMongoError];
-    $mtd:"get_database"($self_ref, str name) -> MongoDatabase;
-    $async $mtd:"close"(&mut self) -> void;
+    $mtd:"get_database"(str name) -> MongoDatabase;
+    $async $mtd:"close"() -> void;
 }
 
 # ==========================================
@@ -142,28 +142,28 @@ $cls: "MeGeoPointField"         { $field: bool required; }
 $cls: "MongoEngineQ" { $static $method: "new"(&$dict[str, Any] query) -> MongoEngineQ; }
 
 $cls: "MongoEngineQuerySet" {
-    $mtd:"filter"(&self, &$dict[str, Any] kwargs) -> MongoEngineQuerySet;
-    $mtd:"order_by"(&self, &$list[str] keys) -> MongoEngineQuerySet;
-    $mtd:"limit"(&self, u64 n) -> MongoEngineQuerySet;
-    $mtd:"skip"(&self, u64 n) -> MongoEngineQuerySet;
-    $mtd:"first"(&mut self) -> Result[Option[MongoEngineDocument], PyMongoError];
-    $mtd:"get"(&mut self) -> Result[MongoEngineDocument, NoResultFound];
-    $mtd:"all"(&mut self) -> Result[$list[MongoEngineDocument], PyMongoError];
-    $mtd:"count"(&mut self) -> Result[u64, PyMongoError];
-    $mtd:"update"(&mut self, &$dict[str, Any] kwargs) -> Result[u64, PyMongoError];
-    $mtd:"delete"(&mut self) -> Result[u64, PyMongoError];
-    $mtd:"to_json"(&mut self) -> Result[str, PyMongoError];
+    $mtd:"filter"(&$dict[str, Any] kwargs) -> MongoEngineQuerySet;
+    $mtd:"order_by"(&$list[str] keys) -> MongoEngineQuerySet;
+    $mtd:"limit"(u64 n) -> MongoEngineQuerySet;
+    $mtd:"skip"(u64 n) -> MongoEngineQuerySet;
+    $mtd:"first"() -> Result[Option[MongoEngineDocument], PyMongoError];
+    $mtd:"get"() -> Result[MongoEngineDocument, NoResultFound];
+    $mtd:"all"() -> Result[$list[MongoEngineDocument], PyMongoError];
+    $mtd:"count"() -> Result[u64, PyMongoError];
+    $mtd:"update"(&$dict[str, Any] kwargs) -> Result[u64, PyMongoError];
+    $mtd:"delete"() -> Result[u64, PyMongoError];
+    $mtd:"to_json"() -> Result[str, PyMongoError];
 }
 
-$cls: "EmbeddedDocument"    { $mtd:"validate"($self_ref) -> Result[$void, PyMongoError]; $mtd:"to_mongo"($self_ref) -> $dict[str, Any]; }
+$cls: "EmbeddedDocument"    { $mtd:"validate"() -> Result[$void, PyMongoError]; $mtd:"to_mongo"() -> $dict[str, Any]; }
 $cls: "MongoEngineDocument" {
     $static $field: MongoEngineQuerySet objects;
-    $mtd:"validate"($self_ref) -> Result[$void, PyMongoError];
-    $mtd:"save"(&mut self, bool validate <- true, bool cascade <- false) -> Result[&mut MongoEngineDocument, PyMongoError];
-    $mtd:"delete"(&mut self) -> Result[$void, PyMongoError];
-    $mtd:"modify"(&mut self, &$dict[str, Any] update) -> Result[bool, PyMongoError];
-    $mtd:"clean"(&mut self) -> Result[$void, PyMongoError];
-    $mtd:"to_json"($self_ref) -> str;
+    $mtd:"validate"() -> Result[$void, PyMongoError];
+    $mtd:"save"(bool validate <- true, bool cascade <- false) -> Result[&mut MongoEngineDocument, PyMongoError];
+    $mtd:"delete"() -> Result[$void, PyMongoError];
+    $mtd:"modify"(&$dict[str, Any] update) -> Result[bool, PyMongoError];
+    $mtd:"clean"() -> Result[$void, PyMongoError];
+    $mtd:"to_json"() -> str;
 }
 $cls: "DynamicDocument" { $field: MongoEngineDocument base; }
 
@@ -182,7 +182,7 @@ $fn:"mongoengine_disconnect"(str alias <- "default") -> void;
 
 The non-`Async*` classes (`MongoClient`, `Redis`, `CassandraSession`, `Neo4jDriver`, ...) are written in **awaited form**: the signature shows the type after `.await`; a call inside a `$async $fn` is `coll.insert_one(&doc).await?` and the waiting `$routine` parks, not the OS thread. The `Async*` twins give the explicit `$async $mtd` signatures so independent operations can be launched together and joined. This is the convention already adopted for [`std-db-library.md`](std-db-library.md) §8.1.
 
-> **PENDING CONVENTION (R2-F4-02)**: awaited-form signatures for non-`Async*` driver classes (reused; see std-db-library.md). **PENDING CONVENTION (R2-F4-01)**: `$own dyn Trait` is used for owned trait objects in place of `Box<dyn Trait>` (reused). **PENDING CONVENTION (R2-F5-04)**: the dynamic value type `Any` (BSON value / Redis reply / CQL value / Bolt value) is kept as in the round-1 text; proposed definition: a closed `$enum` per store (`BsonValue`, `RespValue`, `CqlValue`, `BoltValue`) with `Any` as a documented alias of the store-appropriate enum. C: `bson_value_t` / `redisReply*` / `CassValue*`; C++: `bsoncxx::types::bson_value::view`, `sw::redis::OptionalString`; Java: `org.bson.BsonValue`, `Object`; Python: `Any`; Rust: `bson::Bson` / `redis::Value` / `scylla::frame::value::CqlValue`.
+> **PENDING CONVENTION (R2-F4-02)**: awaited-form signatures for non-`Async*` driver classes (reused; see std-db-library.md). **PENDING CONVENTION (R2-F4-01)**: `$own dyn Trait` is used for owned trait objects in place of `Box[dyn Trait]` (reused). **PENDING CONVENTION (R2-F5-04)**: the dynamic value type `Any` (BSON value / Redis reply / CQL value / Bolt value) is kept as in the round-1 text; proposed definition: a closed `$enum` per store (`BsonValue`, `RespValue`, `CqlValue`, `BoltValue`) with `Any` as a documented alias of the store-appropriate enum. C: `bson_value_t` / `redisReply*` / `CassValue*`; C++: `bsoncxx::types::bson_value::view`, `sw::redis::OptionalString`; Java: `org.bson.BsonValue`, `Object`; Python: `Any`; Rust: `bson::Bson` / `redis::Value` / `scylla::frame::value::CqlValue`.
 
 Error mapping (all fallible methods return one of these structs; every struct carries `u16 code` equal to the `NoSqlErrorKind` value and `str message`):
 
@@ -258,13 +258,13 @@ $struct: MongoClientOptions {
 }
 $class: "MongoClientExt" {
     $static $fn:"connect_with"(&str uri, &MongoClientOptions opts) -> $handle[Result[MongoClient, PyMongoError]];   # ASYNC: runs SDAM discovery
-    $fn:"topology_description"(&self) -> $dict[str, Any];                                                            # COMPUTE: snapshot (servers, types, rtt, set name)
-    $fn:"add_command_listener"(&mut $self, $own dyn CommandListener listener) -> void;                               # COMPUTE: command monitoring (started/succeeded/failed)
-    $fn:"add_sdam_listener"(&mut $self, $own dyn SdamListener listener) -> void;
-    $fn:"drop_database"(&mut $self, &str name) -> $handle[Result[$void, PyMongoError]];                              # ASYNC
+    $fn:"topology_description"() -> $dict[str, Any];                                                            # COMPUTE: snapshot (servers, types, rtt, set name)
+    $fn:"add_command_listener"($own dyn CommandListener listener) -> void;                               # COMPUTE: command monitoring (started/succeeded/failed)
+    $fn:"add_sdam_listener"($own dyn SdamListener listener) -> void;
+    $fn:"drop_database"(&str name) -> $handle[Result[$void, PyMongoError]];                              # ASYNC
 }
-$trait: CommandListener { $fn:"started"(&self, &$dict[str, Any] event) -> void; $fn:"succeeded"(&self, &$dict[str, Any] event) -> void; $fn:"failed"(&self, &$dict[str, Any] event) -> void; }
-$trait: SdamListener     { $fn:"server_changed"(&self, &$dict[str, Any] event) -> void; }
+$trait: CommandListener { $fn:"started"(&$dict[str, Any] event) -> void; $fn:"succeeded"(&$dict[str, Any] event) -> void; $fn:"failed"(&$dict[str, Any] event) -> void; }
+$trait: SdamListener     { $fn:"server_changed"(&$dict[str, Any] event) -> void; }
 ```
 Write-concern rules: `w = 0` (unacknowledged) returns `acknowledged = false` and never `DuplicateKey`; `w` > number of voting members times out with `WriteConcernError`; `j = true` waits for the on-disk journal. Retryable-write detail: `retryWrites` needs a session with a monotonically increasing `txnNumber` (the driver creates an implicit session); `update_many`, `delete_many` and ordered `bulk_write` with those ops are not retried.
 
@@ -280,24 +280,24 @@ $struct: FindOptions {
 }
 
 $class: "MongoCollectionExt" {
-    $fn:"insert_many_ex"(&mut $self, &$list[$dict[str, Any]] docs, bool ordered, bool bypass_document_validation, Option[&MongoClientSession] session) -> $handle[Result[InsertManyResult, BulkWriteError]];
-    $fn:"find_ex"(&self, &$dict[str, Any] filter, &FindOptions opts, Option[&MongoClientSession] session) -> MongoCursor;                   # COMPUTE: lazy; I/O on first batch
-    $fn:"find_one_and_replace"(&mut $self, &$dict[str, Any] filter, &$dict[str, Any] replacement, ReturnDocument rd, bool upsert, Option[$dict[str, Any]] sort) -> $handle[Result[Option[$dict[str, Any]], PyMongoError]];
-    $fn:"find_one_and_delete"(&mut $self, &$dict[str, Any] filter, Option[$dict[str, Any]] sort) -> $handle[Result[Option[$dict[str, Any]], PyMongoError]];
-    $fn:"estimated_document_count"(&self) -> $handle[Result[u64, PyMongoError]];                                                           # metadata count, O(1)
-    $fn:"rename"(&mut $self, &str new_name, bool drop_target) -> $handle[Result[$void, PyMongoError]];
-    $fn:"drop"(&mut $self) -> $handle[Result[$void, PyMongoError]];
-    $fn:"list_indexes"(&self) -> MongoCommandCursor;
-    $fn:"drop_index"(&mut $self, &str name) -> $handle[Result[$void, PyMongoError]];
-    $fn:"create_search_index"(&mut $self, &$dict[str, Any] definition) -> $handle[Result[str, PyMongoError]];                           # Atlas Search / vector search (server feature)
-    $fn:"options"(&self) -> $handle[Result[$dict[str, Any], PyMongoError]];
-    $fn:"with_options"(&self, Option[ReadConcern] rc, Option[WriteConcern] wc, Option[ReadPreference] rp, Option[CodecOptions] co) -> MongoCollection;   # COMPUTE
+    $fn:"insert_many_ex"(&$list[$dict[str, Any]] docs, bool ordered, bool bypass_document_validation, Option[&MongoClientSession] session) -> $handle[Result[InsertManyResult, BulkWriteError]];
+    $fn:"find_ex"(&$dict[str, Any] filter, &FindOptions opts, Option[&MongoClientSession] session) -> MongoCursor;                   # COMPUTE: lazy; I/O on first batch
+    $fn:"find_one_and_replace"(&$dict[str, Any] filter, &$dict[str, Any] replacement, ReturnDocument rd, bool upsert, Option[$dict[str, Any]] sort) -> $handle[Result[Option[$dict[str, Any]], PyMongoError]];
+    $fn:"find_one_and_delete"(&$dict[str, Any] filter, Option[$dict[str, Any]] sort) -> $handle[Result[Option[$dict[str, Any]], PyMongoError]];
+    $fn:"estimated_document_count"() -> $handle[Result[u64, PyMongoError]];                                                           # metadata count, O(1)
+    $fn:"rename"(&str new_name, bool drop_target) -> $handle[Result[$void, PyMongoError]];
+    $fn:"drop"() -> $handle[Result[$void, PyMongoError]];
+    $fn:"list_indexes"() -> MongoCommandCursor;
+    $fn:"drop_index"(&str name) -> $handle[Result[$void, PyMongoError]];
+    $fn:"create_search_index"(&$dict[str, Any] definition) -> $handle[Result[str, PyMongoError]];                           # Atlas Search / vector search (server feature)
+    $fn:"options"() -> $handle[Result[$dict[str, Any], PyMongoError]];
+    $fn:"with_options"(Option[ReadConcern] rc, Option[WriteConcern] wc, Option[ReadPreference] rp, Option[CodecOptions] co) -> MongoCollection;   # COMPUTE
 }
 $class: "MongoDatabaseExt" {
-    $fn:"create_collection"(&mut $self, &str name, &$dict[str, Any] options) -> $handle[Result[MongoCollection, PyMongoError]];       # capped, timeseries, clustered, validator, collation, changeStreamPreAndPostImages
-    $fn:"list_collections"(&self, Option[$dict[str, Any]] filter) -> MongoCommandCursor;
-    $fn:"watch"(&self, Option[&$list[$dict[str, Any]]] pipeline) -> $handle[Result[MongoChangeStream, PyMongoError]];
-    $fn:"aggregate"(&self, &$list[$dict[str, Any]] pipeline) -> $handle[Result[MongoCommandCursor, PyMongoError]];                      # $currentOp, $listLocalSessions, $listSessions
+    $fn:"create_collection"(&str name, &$dict[str, Any] options) -> $handle[Result[MongoCollection, PyMongoError]];       # capped, timeseries, clustered, validator, collation, changeStreamPreAndPostImages
+    $fn:"list_collections"(Option[$dict[str, Any]] filter) -> MongoCommandCursor;
+    $fn:"watch"(Option[&$list[$dict[str, Any]]] pipeline) -> $handle[Result[MongoChangeStream, PyMongoError]];
+    $fn:"aggregate"(&$list[$dict[str, Any]] pipeline) -> $handle[Result[MongoCommandCursor, PyMongoError]];                      # $currentOp, $listLocalSessions, $listSessions
 }
 ```
 Index types: single/compound `ASCENDING`/`DESCENDING`, `TEXT` (one text index per collection; weights, `default_language`), `HASHED`, `GEO2D`, `GEOSPHERE` (2dsphere), wildcard (`$**`), TTL (`expire_after_seconds`, background thread removes every 60 s), partial (`partialFilterExpression`), sparse, unique, collation, hidden, clustered. `create_index` returns the generated name `key1_1_key2_-1`. Index builds are commit-quorum based on 4.4+ (`commitQuorum`). Update operators accepted by `update_*`: `$set, $unset, $setOnInsert, $inc, $mul, $min, $max, $rename, $currentDate, $addToSet, $pop, $pull, $pullAll, $push` (with `$each, $slice, $sort, $position`), `$bit`; an update document that mixes operators and plain fields returns `InvalidDocument`. Aggregation stages understood by the pipeline validator (not interpreted client-side): `$match, $project, $addFields/$set, $unset, $group, $sort, $limit, $skip, $unwind, $lookup, $graphLookup, $facet, $bucket, $bucketAuto, $count, $sortByCount, $replaceRoot/$replaceWith, $merge, $out, $sample, $geoNear, $setWindowFields, $densify, $fill, $unionWith, $redact, $search, $vectorSearch, $changeStream`.
@@ -355,16 +355,16 @@ $class: "MongoEngineSignals" {
     $static $fn:"disconnect"(u64 id) -> bool;
 }
 $enum: SignalKind { PreInit, PostInit, PreSave, PreSavePostValidation, PostSave, PreDelete, PostDelete, PreBulkInsert, PostBulkInsert }
-$trait: SignalHandler { $fn:"call"(&self, &mut MongoEngineDocument doc, &$dict[str, Any] kwargs) -> void; }
+$trait: SignalHandler { $fn:"call"(&mut MongoEngineDocument doc, &$dict[str, Any] kwargs) -> void; }
 $class: "MongoEngineQuerySetExt" {
-    $fn:"only"(&self, &$list[str] fields) -> MongoEngineQuerySet;
-    $fn:"exclude"(&self, &$list[str] fields) -> MongoEngineQuerySet;
-    $fn:"select_related"(&self, u8 max_depth) -> MongoEngineQuerySet;
-    $fn:"distinct"(&mut $self, &str field) -> $handle[Result[$list[Any], PyMongoError]];
-    $fn:"aggregate"(&mut $self, &$list[$dict[str, Any]] pipeline) -> $handle[Result[MongoCommandCursor, PyMongoError]];
-    $fn:"explain"(&mut $self) -> $handle[Result[$dict[str, Any], PyMongoError]];
-    $fn:"upsert_one"(&mut $self, &$dict[str, Any] kwargs) -> $handle[Result[MongoEngineDocument, PyMongoError]];
-    $fn:"modify"(&mut $self, &$dict[str, Any] update, bool upsert, bool return_new) -> $handle[Result[Option[MongoEngineDocument], PyMongoError]];
+    $fn:"only"(&$list[str] fields) -> MongoEngineQuerySet;
+    $fn:"exclude"(&$list[str] fields) -> MongoEngineQuerySet;
+    $fn:"select_related"(u8 max_depth) -> MongoEngineQuerySet;
+    $fn:"distinct"(&str field) -> $handle[Result[$list[Any], PyMongoError]];
+    $fn:"aggregate"(&$list[$dict[str, Any]] pipeline) -> $handle[Result[MongoCommandCursor, PyMongoError]];
+    $fn:"explain"() -> $handle[Result[$dict[str, Any], PyMongoError]];
+    $fn:"upsert_one"(&$dict[str, Any] kwargs) -> $handle[Result[MongoEngineDocument, PyMongoError]];
+    $fn:"modify"(&$dict[str, Any] update, bool upsert, bool return_new) -> $handle[Result[Option[MongoEngineDocument], PyMongoError]];
 }
 ```
 Note: every `MongoEngineQuerySet`/`MongoEngineDocument` method that executes (`first/get/all/count/save/delete/modify/update`) is ASYNC and written in awaited form; building the queryset is COMPUTE and lazy (no I/O until iteration).
@@ -376,116 +376,116 @@ Note: every `MongoEngineQuerySet`/`MongoEngineDocument` method that executes (`f
 ## 2.0 Core classes
 
 ```vetra
-$cls: "RedisConnectionPool"      { $static $method: "from_url"(str url, u32 max_connections <- 64u32) -> Result[RedisConnectionPool, RedisError]; $mtd:"disconnect"(&mut self) -> void; }
-$cls: "AsyncRedisConnectionPool" { $static $method: "from_url"(str url, u32 max_connections <- 64u32) -> Result[AsyncRedisConnectionPool, RedisError]; $async $mtd:"disconnect"(&mut self) -> void; }
+$cls: "RedisConnectionPool"      { $static $method: "from_url"(str url, u32 max_connections <- 64u32) -> Result[RedisConnectionPool, RedisError]; $mtd:"disconnect"() -> void; }
+$cls: "AsyncRedisConnectionPool" { $static $method: "from_url"(str url, u32 max_connections <- 64u32) -> Result[AsyncRedisConnectionPool, RedisError]; $async $mtd:"disconnect"() -> void; }
 $cls: "BlockingConnectionPool"   { $field: RedisConnectionPool base; $field: u32 timeout_secs; }
-$cls: "RedisScanIter"            { $mtd:"next_batch"(&mut self) -> Result[$list[str], RedisError]; }
-$cls: "RedisScript"              { $field: str sha; $mtd:"call"(&mut self, &$list[str] keys <- [], &$list[Any] args <- []) -> Result[Any, RedisError]; }
+$cls: "RedisScanIter"            { $mtd:"next_batch"() -> Result[$list[str], RedisError]; }
+$cls: "RedisScript"              { $field: str sha; $mtd:"call"(&$list[str] keys <- [], &$list[Any] args <- []) -> Result[Any, RedisError]; }
 
 $cls: "RedisLock" {
-    $mtd:"acquire"(&mut self, bool blocking <- true, Option[f64] blocking_timeout <- None) -> Result[bool, RedisLockError];
-    $mtd:"release"(&mut self) -> Result[$void, RedisLockError];
-    $mtd:"extend"(&mut self, f64 additional_time, bool replace_ttl <- false) -> Result[bool, RedisLockError];
-    $mtd:"owned"($self_ref) -> Result[bool, RedisError];
+    $mtd:"acquire"(bool blocking <- true, Option[f64] blocking_timeout <- None) -> Result[bool, RedisLockError];
+    $mtd:"release"() -> Result[$void, RedisLockError];
+    $mtd:"extend"(f64 additional_time, bool replace_ttl <- false) -> Result[bool, RedisLockError];
+    $mtd:"owned"() -> Result[bool, RedisError];
 }
 
 $cls: "AsyncRedisLock" {
-    $async $mtd:"acquire"(&mut self, bool blocking <- true) -> Result[bool, RedisLockError];
-    $async $mtd:"release"(&mut self) -> Result[$void, RedisLockError];
-    $async $mtd:"extend"(&mut self, f64 additional_time) -> Result[bool, RedisLockError];
+    $async $mtd:"acquire"(bool blocking <- true) -> Result[bool, RedisLockError];
+    $async $mtd:"release"() -> Result[$void, RedisLockError];
+    $async $mtd:"extend"(f64 additional_time) -> Result[bool, RedisLockError];
 }
 
 $cls: "RedisPubSub" {
-    $mtd:"subscribe"(&mut self, &$list[str] channels) -> Result[$void, RedisError];
-    $mtd:"psubscribe"(&mut self, &$list[str] patterns) -> Result[$void, RedisError];
-    $mtd:"unsubscribe"(&mut self, &$list[str] channels) -> Result[$void, RedisError];
-    $mtd:"get_message"(&mut self, bool ignore_subscribe_messages <- false, f64 timeout <- 0.0) -> Result[Option[$dict[str, Any]], RedisError];
-    $mtd:"listen"(&mut self) -> Result[$list[$dict[str, Any]], RedisError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"subscribe"(&$list[str] channels) -> Result[$void, RedisError];
+    $mtd:"psubscribe"(&$list[str] patterns) -> Result[$void, RedisError];
+    $mtd:"unsubscribe"(&$list[str] channels) -> Result[$void, RedisError];
+    $mtd:"get_message"(bool ignore_subscribe_messages <- false, f64 timeout <- 0.0) -> Result[Option[$dict[str, Any]], RedisError];
+    $mtd:"listen"() -> Result[$list[$dict[str, Any]], RedisError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncRedisPubSub" {
-    $async $mtd:"subscribe"(&mut self, &$list[str] channels) -> Result[$void, RedisError];
-    $async $mtd:"get_message"(&mut self, bool ignore_subscribe_messages <- false, f64 timeout <- 0.0) -> Result[Option[$dict[str, Any]], RedisError];
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"subscribe"(&$list[str] channels) -> Result[$void, RedisError];
+    $async $mtd:"get_message"(bool ignore_subscribe_messages <- false, f64 timeout <- 0.0) -> Result[Option[$dict[str, Any]], RedisError];
+    $async $mtd:"aclose"() -> void;
 }
 
 $cls: "RedisPipeline" {
-    $mtd:"set"(&mut self, str name, Any value, Option[u64] ex <- None) -> &mut RedisPipeline;
-    $mtd:"get"(&mut self, str name) -> &mut RedisPipeline;
-    $mtd:"incr"(&mut self, str name, i64 amount <- 1i64) -> &mut RedisPipeline;
-    $mtd:"hset"(&mut self, str name, &$dict[str, Any] mapping) -> &mut RedisPipeline;
-    $mtd:"zadd"(&mut self, str name, &$dict[str, f64] mapping) -> &mut RedisPipeline;
-    $mtd:"watch"(&mut self, &$list[str] names) -> Result[$void, RedisError];
-    $mtd:"multi"(&mut self) -> void;
-    $mtd:"execute"(&mut self, bool raise_on_error <- true) -> Result[$list[Any], WatchError];
-    $mtd:"reset"(&mut self) -> void;
+    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &mut RedisPipeline;
+    $mtd:"get"(str name) -> &mut RedisPipeline;
+    $mtd:"incr"(str name, i64 amount <- 1i64) -> &mut RedisPipeline;
+    $mtd:"hset"(str name, &$dict[str, Any] mapping) -> &mut RedisPipeline;
+    $mtd:"zadd"(str name, &$dict[str, f64] mapping) -> &mut RedisPipeline;
+    $mtd:"watch"(&$list[str] names) -> Result[$void, RedisError];
+    $mtd:"multi"() -> void;
+    $mtd:"execute"(bool raise_on_error <- true) -> Result[$list[Any], WatchError];
+    $mtd:"reset"() -> void;
 }
 
 $cls: "AsyncRedisPipeline" {
-    $mtd:"set"(&mut self, str name, Any value, Option[u64] ex <- None) -> &mut AsyncRedisPipeline;
-    $mtd:"get"(&mut self, str name) -> &mut AsyncRedisPipeline;
-    $async $mtd:"watch"(&mut self, &$list[str] names) -> Result[$void, RedisError];
-    $mtd:"multi"(&mut self) -> void;
-    $async $mtd:"execute"(&mut self) -> Result[$list[Any], WatchError];
+    $mtd:"set"(str name, Any value, Option[u64] ex <- None) -> &mut AsyncRedisPipeline;
+    $mtd:"get"(str name) -> &mut AsyncRedisPipeline;
+    $async $mtd:"watch"(&$list[str] names) -> Result[$void, RedisError];
+    $mtd:"multi"() -> void;
+    $async $mtd:"execute"() -> Result[$list[Any], WatchError];
 }
 
 $cls: "Redis" {
     $static $method: "new"(str host <- "localhost", u16 port <- 6379u16, u8 db <- 0u8, Option[str] password <- None, bool decode_responses <- false) -> Result[Redis, RedisError];
-    $mtd:"ping"(&mut self) -> Result[bool, RedisError];
-    $mtd:"get"(&mut self, str name) -> Result[Option[Any], RedisError];
-    $mtd:"set"(&mut self, str name, Any value, Option[u64] ex <- None, Option[u64] px <- None, bool nx <- false, bool xx <- false) -> Result[bool, RedisError];
-    $mtd:"delete"(&mut self, &$list[str] names) -> Result[u64, RedisError];
-    $mtd:"expire"(&mut self, str name, u64 time) -> Result[bool, RedisError];
-    $mtd:"incrby"(&mut self, str name, i64 amount <- 1i64) -> Result[i64, RedisError];
-    $mtd:"hset"(&mut self, str name, &$dict[str, Any] mapping) -> Result[u64, RedisError];
-    $mtd:"hgetall"(&mut self, str name) -> Result[$dict[str, Any], RedisError];
-    $mtd:"lpush"(&mut self, str name, &$list[Any] values) -> Result[u64, RedisError];
-    $mtd:"rpop"(&mut self, str name, Option[u32] count <- None) -> Result[Option[Any], RedisError];
-    $mtd:"sadd"(&mut self, str name, &$list[Any] values) -> Result[u64, RedisError];
-    $mtd:"zadd"(&mut self, str name, &$dict[str, f64] mapping) -> Result[u64, RedisError];
-    $mtd:"zrange"(&mut self, str name, i64 start, i64 end, bool withscores <- false) -> Result[$list[Any], RedisError];
-    $mtd:"zpopmin"(&mut self, str name, u32 count <- 1u32) -> Result[$list[(str, f64)], RedisError];
-    $mtd:"xadd"(&mut self, str name, &$dict[str, Any] fields, str id <- "*", Option[u64] maxlen <- None) -> Result[str, RedisError];
-    $mtd:"xread"(&mut self, &$dict[str, str] streams, Option[u32] count <- None, Option[u64] block <- None) -> Result[$list[Any], RedisError];
-    $mtd:"xreadgroup"(&mut self, str groupname, str consumername, &$dict[str, str] streams, Option[u32] count <- None) -> Result[$list[Any], RedisError];
-    $mtd:"xack"(&mut self, str name, str groupname, &$list[str] ids) -> Result[u64, RedisError];
-    $mtd:"xpending"(&mut self, str name, str groupname) -> Result[$dict[str, Any], RedisError];
-    $mtd:"xautoclaim"(&mut self, str name, str groupname, str consumername, u64 min_idle_time, str start_id <- "0-0") -> Result[Any, RedisError];
-    $mtd:"pfadd"(&mut self, str name, &$list[Any] values) -> Result[bool, RedisError];
-    $mtd:"geoadd"(&mut self, str name, &$list[(f64, f64, str)] values) -> Result[u64, RedisError];
-    $mtd:"publish"(&mut self, str channel, Any message) -> Result[u64, RedisError];
-    $mtd:"scan_iter"(&mut self, Option[str] match_pattern <- None, Option[u32] count <- None) -> RedisScanIter;
-    $mtd:"pipeline"(&mut self, bool transaction <- true) -> RedisPipeline;
-    $mtd:"pubsub"(&mut self) -> RedisPubSub;
-    $mtd:"lock"(&mut self, str name, Option[f64] timeout <- None) -> RedisLock;
-    $mtd:"register_script"(&mut self, str script) -> RedisScript;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"ping"() -> Result[bool, RedisError];
+    $mtd:"get"(str name) -> Result[Option[Any], RedisError];
+    $mtd:"set"(str name, Any value, Option[u64] ex <- None, Option[u64] px <- None, bool nx <- false, bool xx <- false) -> Result[bool, RedisError];
+    $mtd:"delete"(&$list[str] names) -> Result[u64, RedisError];
+    $mtd:"expire"(str name, u64 time) -> Result[bool, RedisError];
+    $mtd:"incrby"(str name, i64 amount <- 1i64) -> Result[i64, RedisError];
+    $mtd:"hset"(str name, &$dict[str, Any] mapping) -> Result[u64, RedisError];
+    $mtd:"hgetall"(str name) -> Result[$dict[str, Any], RedisError];
+    $mtd:"lpush"(str name, &$list[Any] values) -> Result[u64, RedisError];
+    $mtd:"rpop"(str name, Option[u32] count <- None) -> Result[Option[Any], RedisError];
+    $mtd:"sadd"(str name, &$list[Any] values) -> Result[u64, RedisError];
+    $mtd:"zadd"(str name, &$dict[str, f64] mapping) -> Result[u64, RedisError];
+    $mtd:"zrange"(str name, i64 start, i64 end, bool withscores <- false) -> Result[$list[Any], RedisError];
+    $mtd:"zpopmin"(str name, u32 count <- 1u32) -> Result[$list[(str, f64)], RedisError];
+    $mtd:"xadd"(str name, &$dict[str, Any] fields, str id <- "*", Option[u64] maxlen <- None) -> Result[str, RedisError];
+    $mtd:"xread"(&$dict[str, str] streams, Option[u32] count <- None, Option[u64] block <- None) -> Result[$list[Any], RedisError];
+    $mtd:"xreadgroup"(str groupname, str consumername, &$dict[str, str] streams, Option[u32] count <- None) -> Result[$list[Any], RedisError];
+    $mtd:"xack"(str name, str groupname, &$list[str] ids) -> Result[u64, RedisError];
+    $mtd:"xpending"(str name, str groupname) -> Result[$dict[str, Any], RedisError];
+    $mtd:"xautoclaim"(str name, str groupname, str consumername, u64 min_idle_time, str start_id <- "0-0") -> Result[Any, RedisError];
+    $mtd:"pfadd"(str name, &$list[Any] values) -> Result[bool, RedisError];
+    $mtd:"geoadd"(str name, &$list[(f64, f64, str)] values) -> Result[u64, RedisError];
+    $mtd:"publish"(str channel, Any message) -> Result[u64, RedisError];
+    $mtd:"scan_iter"(Option[str] match_pattern <- None, Option[u32] count <- None) -> RedisScanIter;
+    $mtd:"pipeline"(bool transaction <- true) -> RedisPipeline;
+    $mtd:"pubsub"() -> RedisPubSub;
+    $mtd:"lock"(str name, Option[f64] timeout <- None) -> RedisLock;
+    $mtd:"register_script"(str script) -> RedisScript;
+    $mtd:"close"() -> void;
 }
 $cls: "StrictRedis" { $field: Redis base; }
 
 $cls: "AsyncRedis" {
     $static $method: "from_url"(str url, bool decode_responses <- false) -> Result[AsyncRedis, RedisError];
-    $async $mtd:"get"(&mut self, str name) -> Result[Option[Any], RedisError];
-    $async $mtd:"set"(&mut self, str name, Any value, Option[u64] ex <- None, bool nx <- false) -> Result[bool, RedisError];
-    $async $mtd:"xadd"(&mut self, str name, &$dict[str, Any] fields) -> Result[str, RedisError];
-    $async $mtd:"xreadgroup"(&mut self, str groupname, str consumername, &$dict[str, str] streams) -> Result[$list[Any], RedisError];
-    $mtd:"pipeline"(&mut self, bool transaction <- true) -> AsyncRedisPipeline;
-    $mtd:"pubsub"(&mut self) -> AsyncRedisPubSub;
-    $mtd:"lock"(&mut self, str name, Option[f64] timeout <- None) -> AsyncRedisLock;
-    $async $mtd:"aclose"(&mut self) -> void;
+    $async $mtd:"get"(str name) -> Result[Option[Any], RedisError];
+    $async $mtd:"set"(str name, Any value, Option[u64] ex <- None, bool nx <- false) -> Result[bool, RedisError];
+    $async $mtd:"xadd"(str name, &$dict[str, Any] fields) -> Result[str, RedisError];
+    $async $mtd:"xreadgroup"(str groupname, str consumername, &$dict[str, str] streams) -> Result[$list[Any], RedisError];
+    $mtd:"pipeline"(bool transaction <- true) -> AsyncRedisPipeline;
+    $mtd:"pubsub"() -> AsyncRedisPubSub;
+    $mtd:"lock"(str name, Option[f64] timeout <- None) -> AsyncRedisLock;
+    $async $mtd:"aclose"() -> void;
 }
 
 $cls: "RedisSentinel" {
     $static $method: "new"(&$list[(str, u16)] sentinels, f64 socket_timeout <- 0.5) -> RedisSentinel;
-    $mtd:"master_for"(&self, str service_name) -> Result[Redis, RedisError];
-    $mtd:"slave_for"(&self, str service_name) -> Result[Redis, RedisError];
+    $mtd:"master_for"(str service_name) -> Result[Redis, RedisError];
+    $mtd:"slave_for"(str service_name) -> Result[Redis, RedisError];
 }
 
 $cls: "RedisCluster" {
     $static $method: "new"(str host, u16 port <- 6379u16) -> Result[RedisCluster, RedisError];
-    $mtd:"get_nodes"($self_ref) -> $list[$dict[str, Any]];
-    $mtd:"keyslot"($self_ref, str key) -> u16;
+    $mtd:"get_nodes"() -> $list[$dict[str, Any]];
+    $mtd:"keyslot"(str key) -> u16;
 }
 
 $fn:"redis_from_url"(str url, Option[&RedisConnectionPool] connection_pool <- None, bool decode_responses <- false) -> Result[Redis, RedisError];
@@ -509,10 +509,10 @@ $struct: RetryPolicy { u32 max_attempts; f64 base_backoff; f64 cap_backoff; bool
 
 $class: "RedisExt" {
     $static $fn:"connect_with"(&str url, &RedisOptions opts) -> $handle[Result[Redis, RedisError]];             # ASYNC
-    $fn:"execute_command"(&mut $self, &$list[Any] argv) -> $handle[Result[Any, RedisError]];                       # ASYNC: raw RESP command escape hatch
-    $fn:"client_tracking"(&mut $self, bool on, &$list[str] prefixes) -> $handle[Result[$void, RedisError]];        # RESP3 client-side caching (BCAST with prefixes)
-    $fn:"hello"(&mut $self, RespVersion v) -> $handle[Result[$dict[str, Any], RedisError]];
-    $fn:"close_gracefully"(&mut $self) -> $handle[Result[$void, RedisError]];                                      # ASYNC: sends QUIT, drains replies
+    $fn:"execute_command"(&$list[Any] argv) -> $handle[Result[Any, RedisError]];                       # ASYNC: raw RESP command escape hatch
+    $fn:"client_tracking"(bool on, &$list[str] prefixes) -> $handle[Result[$void, RedisError]];        # RESP3 client-side caching (BCAST with prefixes)
+    $fn:"hello"(RespVersion v) -> $handle[Result[$dict[str, Any], RedisError]];
+    $fn:"close_gracefully"() -> $handle[Result[$void, RedisError]];                                      # ASYNC: sends QUIT, drains replies
 }
 ```
 
@@ -545,15 +545,15 @@ All commands are ASYNC (awaited form on `Redis`, explicit `$async` on `AsyncRedi
 
 ```vetra
 $class: "RedisClusterExt" {
-    $fn:"execute_on_node"(&mut $self, &str node_id, &$list[Any] argv) -> $handle[Result[Any, RedisError]];
-    $fn:"pipeline_cluster"(&mut $self) -> AsyncRedisPipeline;                                                           # COMPUTE: node-grouped
-    $fn:"refresh_slots"(&mut $self) -> $handle[Result[$void, RedisError]];
+    $fn:"execute_on_node"(&str node_id, &$list[Any] argv) -> $handle[Result[Any, RedisError]];
+    $fn:"pipeline_cluster"() -> AsyncRedisPipeline;                                                           # COMPUTE: node-grouped
+    $fn:"refresh_slots"() -> $handle[Result[$void, RedisError]];
     $static $fn:"keyslot_of"(&$buf[u8] key) -> u16;                                                                     # COMPUTE; honours {hash tags}
 }
 $class: "RedisSentinelExt" {
-    $fn:"discover_master"(&self, &str service_name) -> $handle[Result[(str, u16), RedisError]];
-    $fn:"discover_slaves"(&self, &str service_name) -> $handle[Result[$list[(str, u16)], RedisError]];
-    $fn:"sentinel_masters"(&self) -> $handle[Result[$list[$dict[str, Any]], RedisError]];
+    $fn:"discover_master"(&str service_name) -> $handle[Result[(str, u16), RedisError]];
+    $fn:"discover_slaves"(&str service_name) -> $handle[Result[$list[(str, u16)], RedisError]];
+    $fn:"sentinel_masters"() -> $handle[Result[$list[$dict[str, Any]], RedisError]];
 }
 ```
 
@@ -606,12 +606,12 @@ $class: "RedisTx" {
 $enum: ConsistencyLevel { ANY, ONE, TWO, THREE, QUORUM, ALL, LOCAL_QUORUM, EACH_QUORUM, SERIAL, LOCAL_SERIAL, LOCAL_ONE }
 $enum: BatchType        { LOGGED, UNLOGGED, COUNTER }
 
-$trait: AuthProvider        { $fn:"new_authenticator"($self_ref, str host) -> Any; }
-$cls: "PlainTextAuthProvider" $impl AuthProvider { $static $method: "new"(str username, str password) -> PlainTextAuthProvider; $mtd:"new_authenticator"($self_ref, str host) -> Any; }
+$trait: AuthProvider        { $fn:"new_authenticator"(str host) -> Any; }
+$cls: "PlainTextAuthProvider" $impl AuthProvider { $static $method: "new"(str username, str password) -> PlainTextAuthProvider; $mtd:"new_authenticator"(str host) -> Any; }
 
-$trait: LoadBalancingPolicy     { $fn:"make_query_plan"($self_ref, Option[str] working_keyspace, Any query) -> $list[str]; }
-$cls: "DCAwareRoundRobinPolicy" $impl LoadBalancingPolicy { $static $method: "new"(str local_dc) -> DCAwareRoundRobinPolicy; $mtd:"make_query_plan"($self_ref, Option[str] working_keyspace, Any query) -> $list[str]; }
-$cls: "TokenAwarePolicy"        $impl LoadBalancingPolicy { $static $method: "new"($own dyn LoadBalancingPolicy child_policy) -> TokenAwarePolicy; $mtd:"make_query_plan"($self_ref, Option[str] working_keyspace, Any query) -> $list[str]; }
+$trait: LoadBalancingPolicy     { $fn:"make_query_plan"(Option[str] working_keyspace, Any query) -> $list[str]; }
+$cls: "DCAwareRoundRobinPolicy" $impl LoadBalancingPolicy { $static $method: "new"(str local_dc) -> DCAwareRoundRobinPolicy; $mtd:"make_query_plan"(Option[str] working_keyspace, Any query) -> $list[str]; }
+$cls: "TokenAwarePolicy"        $impl LoadBalancingPolicy { $static $method: "new"($own dyn LoadBalancingPolicy child_policy) -> TokenAwarePolicy; $mtd:"make_query_plan"(Option[str] working_keyspace, Any query) -> $list[str]; }
 
 $cls: "CassandraRetryPolicy"    { $field: str policy_name; }
 $cls: "FallthroughRetryPolicy"  { $field: CassandraRetryPolicy base; }
@@ -628,21 +628,21 @@ $cls: "SimpleStatement" {
 }
 $cls: "CqlPreparedStatement" {
     $field: str query_string;
-    $mtd:"bind"($self_ref, &$list[Any] values) -> BoundStatement;
+    $mtd:"bind"(&$list[Any] values) -> BoundStatement;
 }
 $cls: "BoundStatement" {
     $field: ConsistencyLevel consistency_level;
-    $mtd:"bind"(&mut self, &$list[Any] values) -> &mut BoundStatement;
+    $mtd:"bind"(&$list[Any] values) -> &mut BoundStatement;
 }
 $cls: "BatchStatement" {
     $static $method: "new"(BatchType batch_type <- BatchType::LOGGED, ConsistencyLevel consistency_level <- ConsistencyLevel::LOCAL_QUORUM) -> BatchStatement;
-    $mtd:"add"(&mut self, Any statement, Option[&$list[Any]] parameters <- None) -> &mut BatchStatement;
-    $mtd:"clear"(&mut self) -> void;
+    $mtd:"add"(Any statement, Option[&$list[Any]] parameters <- None) -> &mut BatchStatement;
+    $mtd:"clear"() -> void;
 }
 
 $cls: "PagedResult"             { $field: $list[Any] current_rows; $field: Option[$buf[u8]] paging_state; }
-$cls: "CassandraResultSet"      { $mtd:"one"(&mut self) -> Option[Any]; $mtd:"all"(&mut self) -> $list[Any]; $mtd:"current_rows"($self_ref) -> $list[Any]; $mtd:"has_more_pages"($self_ref) -> bool; $mtd:"fetch_next_page"(&mut self) -> PagedResult; }
-$cls: "CassandraResponseFuture" { $mtd:"result"(&mut self) -> Result[CassandraResultSet, CassandraNoHostAvailable]; $mtd:"add_callback"(&mut self, fn(CassandraResultSet) -> void cb) -> void; }
+$cls: "CassandraResultSet"      { $mtd:"one"() -> Option[Any]; $mtd:"all"() -> $list[Any]; $mtd:"current_rows"() -> $list[Any]; $mtd:"has_more_pages"() -> bool; $mtd:"fetch_next_page"() -> PagedResult; }
+$cls: "CassandraResponseFuture" { $mtd:"result"() -> Result[CassandraResultSet, CassandraNoHostAvailable]; $mtd:"add_callback"(fn(CassandraResultSet) -> void cb) -> void; }
 
 $struct: CqlUserType      { str keyspace; str name; $dict[str, Any] field_values; }
 $struct: KeyspaceMetadata { str name; $dict[str, Any] tables; str replication_strategy; }
@@ -650,21 +650,21 @@ $struct: ClusterMetadata  { str cluster_name; $dict[str, KeyspaceMetadata] keysp
 
 $cls: "CassandraSession" {
     $field: Option[str] keyspace;
-    $mtd:"set_keyspace"(&mut self, str keyspace) -> Result[$void, CassandraNoHostAvailable];
-    $mtd:"execute"(&mut self, Any query, Option[Any] parameters <- None, f64 timeout <- 10.0) -> Result[CassandraResultSet, CassandraNoHostAvailable];
-    $mtd:"execute_async"(&mut self, Any query, Option[Any] parameters <- None) -> CassandraResponseFuture;
-    $mtd:"prepare"(&mut self, str query) -> Result[CqlPreparedStatement, CassandraNoHostAvailable];
-    $mtd:"shutdown"(&mut self) -> void;
+    $mtd:"set_keyspace"(str keyspace) -> Result[$void, CassandraNoHostAvailable];
+    $mtd:"execute"(Any query, Option[Any] parameters <- None, f64 timeout <- 10.0) -> Result[CassandraResultSet, CassandraNoHostAvailable];
+    $mtd:"execute_async"(Any query, Option[Any] parameters <- None) -> CassandraResponseFuture;
+    $mtd:"prepare"(str query) -> Result[CqlPreparedStatement, CassandraNoHostAvailable];
+    $mtd:"shutdown"() -> void;
 }
 
 $cls: "CassandraCluster" {
     $field: ClusterMetadata metadata;
     $static $method: "new"(&$list[str] contact_points, u16 port <- 9042u16, Option[$own dyn AuthProvider] auth_provider <- None, u8 protocol_version <- 5u8) -> CassandraCluster;
-    $mtd:"connect"(&mut self, Option[str] keyspace <- None) -> Result[CassandraSession, CassandraNoHostAvailable];
-    $mtd:"shutdown"(&mut self) -> void;
+    $mtd:"connect"(Option[str] keyspace <- None) -> Result[CassandraSession, CassandraNoHostAvailable];
+    $mtd:"shutdown"() -> void;
 }
 
-$cls: "CqlModel" { $static $method: "create"(&$dict[str, Any] kwargs) -> Result[CqlModel, CassandraNoHostAvailable]; $mtd:"save"(&mut self) -> Result[$void, CassandraNoHostAvailable]; }
+$cls: "CqlModel" { $static $method: "create"(&$dict[str, Any] kwargs) -> Result[CqlModel, CassandraNoHostAvailable]; $mtd:"save"() -> Result[$void, CassandraNoHostAvailable]; }
 $fn:"cql_sync_table"(str model_cls) -> Result[$void, CassandraNoHostAvailable];
 
 # ==========================================
@@ -682,53 +682,53 @@ $struct: QueryCounters     { u64 nodes_created; u64 nodes_deleted; u64 relations
 $struct: Notification      { str code; str title; str description; str severity; }
 $struct: ResultSummary     { str query; QueryCounters counters; $list[Notification] notifications; i64 result_available_after_ms; }
 
-$cls: "Neo4jRecord" { $mtd:"data"($self_ref) -> $dict[str, Any]; $mtd:"keys"($self_ref) -> $list[str]; $mtd:"values"($self_ref) -> $list[Any]; $mtd:"get"($self_ref, str key) -> Option[Any]; }
+$cls: "Neo4jRecord" { $mtd:"data"() -> $dict[str, Any]; $mtd:"keys"() -> $list[str]; $mtd:"values"() -> $list[Any]; $mtd:"get"(str key) -> Option[Any]; }
 $struct: EagerResult { $list[Neo4jRecord] records; ResultSummary summary; $list[str] keys; }
 
 $cls: "Neo4jResult" {
-    $mtd:"single"(&mut self, bool strict <- false) -> Result[Option[Neo4jRecord], Neo4jError];
-    $mtd:"data"(&mut self) -> Result[$list[$dict[str, Any]], Neo4jError];
-    $mtd:"graph"(&mut self) -> Result[Neo4jGraph, Neo4jError];
-    $mtd:"consume"(&mut self) -> Result[ResultSummary, Neo4jError];
+    $mtd:"single"(bool strict <- false) -> Result[Option[Neo4jRecord], Neo4jError];
+    $mtd:"data"() -> Result[$list[$dict[str, Any]], Neo4jError];
+    $mtd:"graph"() -> Result[Neo4jGraph, Neo4jError];
+    $mtd:"consume"() -> Result[ResultSummary, Neo4jError];
 }
 $cls: "AsyncNeo4jResult" {
-    $async $mtd:"single"(&mut self) -> Result[Option[Neo4jRecord], Neo4jError];
-    $async $mtd:"data"(&mut self) -> Result[$list[$dict[str, Any]], Neo4jError];
-    $async $mtd:"consume"(&mut self) -> Result[ResultSummary, Neo4jError];
+    $async $mtd:"single"() -> Result[Option[Neo4jRecord], Neo4jError];
+    $async $mtd:"data"() -> Result[$list[$dict[str, Any]], Neo4jError];
+    $async $mtd:"consume"() -> Result[ResultSummary, Neo4jError];
 }
 
-$cls: "Neo4jTransaction"       { $mtd:"run"(&mut self, str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError]; $mtd:"commit"(&mut self) -> Result[$void, Neo4jError]; $mtd:"rollback"(&mut self) -> Result[$void, Neo4jError]; }
-$cls: "ManagedTransaction"     { $mtd:"run"(&mut self, str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError]; }
-$cls: "AsyncManagedTransaction"{ $async $mtd:"run"(&mut self, str query, Option[$dict[str, Any]] parameters <- None) -> Result[AsyncNeo4jResult, Neo4jError]; }
+$cls: "Neo4jTransaction"       { $mtd:"run"(str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError]; $mtd:"commit"() -> Result[$void, Neo4jError]; $mtd:"rollback"() -> Result[$void, Neo4jError]; }
+$cls: "ManagedTransaction"     { $mtd:"run"(str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError]; }
+$cls: "AsyncManagedTransaction"{ $async $mtd:"run"(str query, Option[$dict[str, Any]] parameters <- None) -> Result[AsyncNeo4jResult, Neo4jError]; }
 
 $cls: "Neo4jSession" {
-    $mtd:"run"(&mut self, str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError];
-    $mtd:"execute_read"(&mut self, fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
-    $mtd:"execute_write"(&mut self, fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
-    $mtd:"begin_transaction"(&mut self) -> Result[Neo4jTransaction, Neo4jError];
-    $mtd:"last_bookmarks"($self_ref) -> Neo4jBookmarks;
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"run"(str query, Option[$dict[str, Any]] parameters <- None) -> Result[Neo4jResult, Neo4jError];
+    $mtd:"execute_read"(fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
+    $mtd:"execute_write"(fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
+    $mtd:"begin_transaction"() -> Result[Neo4jTransaction, Neo4jError];
+    $mtd:"last_bookmarks"() -> Neo4jBookmarks;
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncNeo4jSession" {
-    $async $mtd:"run"(&mut self, str query, Option[$dict[str, Any]] parameters <- None) -> Result[AsyncNeo4jResult, Neo4jError];
-    $async $mtd:"execute_read"(&mut self, fn(&mut AsyncManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
-    $async $mtd:"execute_write"(&mut self, fn(&mut AsyncManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"run"(str query, Option[$dict[str, Any]] parameters <- None) -> Result[AsyncNeo4jResult, Neo4jError];
+    $async $mtd:"execute_read"(fn(&mut AsyncManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
+    $async $mtd:"execute_write"(fn(&mut AsyncManagedTransaction) -> Result[Any, Neo4jError] work) -> Result[Any, Neo4jError];
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "Neo4jDriver" {
-    $mtd:"session"(&mut self, Option[str] database <- None, RoutingControl default_access_mode <- RoutingControl::WRITE, Option[Neo4jBookmarks] bookmarks <- None) -> Neo4jSession;
-    $mtd:"execute_query"(&mut self, str query, Option[$dict[str, Any]] parameters <- None, str database <- "neo4j", RoutingControl routing <- RoutingControl::WRITE) -> Result[EagerResult, Neo4jError];
-    $mtd:"verify_connectivity"(&mut self) -> Result[$void, Neo4jError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"session"(Option[str] database <- None, RoutingControl default_access_mode <- RoutingControl::WRITE, Option[Neo4jBookmarks] bookmarks <- None) -> Neo4jSession;
+    $mtd:"execute_query"(str query, Option[$dict[str, Any]] parameters <- None, str database <- "neo4j", RoutingControl routing <- RoutingControl::WRITE) -> Result[EagerResult, Neo4jError];
+    $mtd:"verify_connectivity"() -> Result[$void, Neo4jError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncNeo4jDriver" {
-    $mtd:"session"(&mut self, Option[str] database <- None, RoutingControl default_access_mode <- RoutingControl::WRITE) -> AsyncNeo4jSession;
-    $async $mtd:"execute_query"(&mut self, str query, Option[$dict[str, Any]] parameters <- None, str database <- "neo4j") -> Result[EagerResult, Neo4jError];
-    $async $mtd:"verify_connectivity"(&mut self) -> Result[$void, Neo4jError];
-    $async $mtd:"close"(&mut self) -> void;
+    $mtd:"session"(Option[str] database <- None, RoutingControl default_access_mode <- RoutingControl::WRITE) -> AsyncNeo4jSession;
+    $async $mtd:"execute_query"(str query, Option[$dict[str, Any]] parameters <- None, str database <- "neo4j") -> Result[EagerResult, Neo4jError];
+    $async $mtd:"verify_connectivity"() -> Result[$void, Neo4jError];
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "GraphDatabase"      { $static $method: "driver"(str uri, Neo4jAuth auth) -> Result[Neo4jDriver, Neo4jError]; }
@@ -756,18 +756,18 @@ $enum: WriteType { Simple, Batch, UnloggedBatch, Counter, BatchLog, Cas, View, C
 $struct: ExecutionInfo { Option[str] trace_id; $list[str] warnings; Option[$dict[str, $buf[u8]]] custom_payload; Option[$buf[u8]] paging_state; str coordinator; u32 attempts; }
 
 $class: "CassandraResultSetExt" {
-    $fn:"was_applied"(&self) -> bool;                                          # COMPUTE: LWT [applied]
-    $fn:"fetch_next_page_async"(&mut $self) -> $handle[Result[PagedResult, CassandraNoHostAvailable]];   # ASYNC
-    $fn:"execution_info"(&self) -> ExecutionInfo;
-    $fn:"column_names"(&self) -> $list[str];
+    $fn:"was_applied"() -> bool;                                          # COMPUTE: LWT [applied]
+    $fn:"fetch_next_page_async"() -> $handle[Result[PagedResult, CassandraNoHostAvailable]];   # ASYNC
+    $fn:"execution_info"() -> ExecutionInfo;
+    $fn:"column_names"() -> $list[str];
 }
 $class: "CassandraSessionExt" {
-    $fn:"execute_with"(&mut $self, Any query, Option[$list[Any]] params, &ExecutionProfile profile, Option[SerialConsistency] serial, bool trace, Option[$buf[u8]] paging_state) -> $handle[Result[CassandraResultSet, CassandraNoHostAvailable]];
-    $fn:"execute_concurrent"(&mut $self, &$list[(Any, $list[Any])] statements_and_params, u32 concurrency) -> $handle[$list[Result[CassandraResultSet, CassandraNoHostAvailable]]];   # ASYNC bounded fan-out (default concurrency 100, cassandra.concurrent.execute_concurrent)
-    $fn:"add_execution_profile"(&mut $self, &str name, ExecutionProfile profile) -> void;
-    $fn:"get_execution_profile"(&self, &str name) -> Option[ExecutionProfile];
-    $fn:"refresh_schema_metadata"(&mut $self) -> $handle[Result[$void, CassandraNoHostAvailable]];
-    $fn:"register_udt"(&mut $self, &str keyspace, &str udt_name, &str vetra_struct_name) -> Result[$void, CassandraNoHostAvailable];   # COMPUTE: maps UDT <-> $struct
+    $fn:"execute_with"(Any query, Option[$list[Any]] params, &ExecutionProfile profile, Option[SerialConsistency] serial, bool trace, Option[$buf[u8]] paging_state) -> $handle[Result[CassandraResultSet, CassandraNoHostAvailable]];
+    $fn:"execute_concurrent"(&$list[(Any, $list[Any])] statements_and_params, u32 concurrency) -> $handle[$list[Result[CassandraResultSet, CassandraNoHostAvailable]]];   # ASYNC bounded fan-out (default concurrency 100, cassandra.concurrent.execute_concurrent)
+    $fn:"add_execution_profile"(&str name, ExecutionProfile profile) -> void;
+    $fn:"get_execution_profile"(&str name) -> Option[ExecutionProfile];
+    $fn:"refresh_schema_metadata"() -> $handle[Result[$void, CassandraNoHostAvailable]];
+    $fn:"register_udt"(&str keyspace, &str udt_name, &str vetra_struct_name) -> Result[$void, CassandraNoHostAvailable];   # COMPUTE: maps UDT <-> $struct
 }
 ```
 
@@ -810,14 +810,14 @@ $struct: BoltDuration { i64 months; i64 days; i64 seconds; i32 nanoseconds; }
 
 $class: "Neo4jDriverExt" {
     $static $fn:"driver_with"(&str uri, Neo4jAuth auth, &DriverConfig cfg) -> $handle[Result[Neo4jDriver, Neo4jError]];    # ASYNC: initial routing table fetch
-    $fn:"execute_query_ex"(&mut $self, &str query, Option[$dict[str, Any]] params, &str database, RoutingControl routing, Option[&str] impersonated_user, Option[&TransactionConfig] tx_config) -> $handle[Result[EagerResult, Neo4jError]];
-    $fn:"get_server_info"(&mut $self) -> $handle[Result[$dict[str, Any], Neo4jError]];
-    $fn:"supports_multi_db"(&mut $self) -> $handle[Result[bool, Neo4jError]];
-    $fn:"verify_authentication"(&mut $self, Option[Neo4jAuth] auth) -> $handle[Result[bool, Neo4jError]];
+    $fn:"execute_query_ex"(&str query, Option[$dict[str, Any]] params, &str database, RoutingControl routing, Option[&str] impersonated_user, Option[&TransactionConfig] tx_config) -> $handle[Result[EagerResult, Neo4jError]];
+    $fn:"get_server_info"() -> $handle[Result[$dict[str, Any], Neo4jError]];
+    $fn:"supports_multi_db"() -> $handle[Result[bool, Neo4jError]];
+    $fn:"verify_authentication"(Option[Neo4jAuth] auth) -> $handle[Result[bool, Neo4jError]];
 }
 $class: "Neo4jSessionExt" {
-    $fn:"run_with_config"(&mut $self, &str query, Option[$dict[str, Any]] params, &TransactionConfig cfg) -> $handle[Result[Neo4jResult, Neo4jError]];     # auto-commit transaction
-    $fn:"execute_read_cfg"(&mut $self, fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work, &TransactionConfig cfg) -> $handle[Result[Any, Neo4jError]];
+    $fn:"run_with_config"(&str query, Option[$dict[str, Any]] params, &TransactionConfig cfg) -> $handle[Result[Neo4jResult, Neo4jError]];     # auto-commit transaction
+    $fn:"execute_read_cfg"(fn(&mut ManagedTransaction) -> Result[Any, Neo4jError] work, &TransactionConfig cfg) -> $handle[Result[Any, Neo4jError]];
 }
 ```
 Cypher result consumption: `Neo4jResult` is a lazy cursor; the driver keeps the connection until the result is consumed or the session closes (a second `run` in the same session first buffers the first result, `fetch_size` at a time). Neo4j-compatible servers (Memgraph, Amazon Neptune openCypher over Bolt, FalkorDB, Kuzu via Bolt) work with `bolt://` where the server implements Bolt 4.4+.
@@ -950,15 +950,15 @@ $enum: NoSqlErrorKind : u16 {
 | Type / Class | Ownership & Pool Lifecycle | Thread-Safety | Complexity / Notes |
 | :--- | :--- | :--- | :--- |
 | `MongoClient` / `AsyncMongoClient` | Owns SDAM topology monitor + per-server connection pools | `Send + Sync`; share 1 client per process | O(1) pooled op; auto-retries retryable writes |
-| `Redis` / `AsyncRedis` | Owns RESP2/RESP3 pool + PubSub/Pipeline buffers | `Send + Sync` (connection-pooled); `Pipeline` is `&mut self` | Pipeline batches N commands into 1 RTT |
+| `Redis` / `AsyncRedis` | Owns RESP2/RESP3 pool + PubSub/Pipeline buffers | `Send + Sync` (connection-pooled); `Pipeline` is mutating operations | Pipeline batches N commands into 1 RTT |
 | `CassandraCluster` / `CassandraSession` | Owns token-ring metadata + per-host async pools | `Send + Sync`; share 1 `CassandraSession` per keyspace | `TokenAwarePolicy` routes directly to replica owner |
-| `Neo4jDriver` / `AsyncNeo4jDriver` | Owns Bolt v5 routing table + connection pool | `Send + Sync`; `Neo4jSession` is `&mut self` | `execute_read`/`execute_write` auto-retry `TransientTxError` |
-| `MongoClientSession` | Owns `lsid` + `txnNumber`; one operation at a time | `&mut self` (not shareable across routines while in a transaction) | server-side session expires after 30 min idle |
-| `MongoCursor` / `MongoChangeStream` | Owns server cursor id; `killCursors` on `$drop` (ASYNC, best effort) | `&mut self` | batch prefetch of one batch ahead |
-| `RedisPubSub` | Owns one dedicated connection (never pooled) | `&mut self` | auto re-subscribe after reconnect; messages between disconnect and resubscribe are lost (Pub/Sub is at-most-once) |
-| `RedisLock` | Holds a token; `Drop` does NOT release (release is ASYNC and may fail) | `&mut self` | explicit `release`; `$defer`-style helper `with_lock` releases on all exits |
+| `Neo4jDriver` / `AsyncNeo4jDriver` | Owns Bolt v5 routing table + connection pool | `Send + Sync`; `Neo4jSession` is mutating operations | `execute_read`/`execute_write` auto-retry `TransientTxError` |
+| `MongoClientSession` | Owns `lsid` + `txnNumber`; one operation at a time | mutating operations (not shareable across routines while in a transaction) | server-side session expires after 30 min idle |
+| `MongoCursor` / `MongoChangeStream` | Owns server cursor id; `killCursors` on `$drop` (ASYNC, best effort) | mutating operations | batch prefetch of one batch ahead |
+| `RedisPubSub` | Owns one dedicated connection (never pooled) | mutating operations | auto re-subscribe after reconnect; messages between disconnect and resubscribe are lost (Pub/Sub is at-most-once) |
+| `RedisLock` | Holds a token; `Drop` does NOT release (release is ASYNC and may fail) | mutating operations | explicit `release`; `$defer`-style helper `with_lock` releases on all exits |
 | `CassandraSession` | Per-host pools, `C` connections each (protocol v3+ multiplexes 32768 streams per connection) | `Send + Sync` | `execute_concurrent` bounds in-flight requests |
-| `GridFSBucket` streams | Owns upload id / download cursor | `&mut self` | chunk size 255 KiB |
+| `GridFSBucket` streams | Owns upload id / download cursor | mutating operations | chunk size 255 KiB |
 
 ## 6.3 Edge Cases & Normative Behaviors
 

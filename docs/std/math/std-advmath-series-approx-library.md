@@ -2,7 +2,7 @@
 
 - **NOTE**: Member #6 of the **`std-advmath`** Standard Library Package ([`std-advanced-math-library.md`](std-advanced-math-library.md), `$default` scope). Defines `$std::advmath::series_expansions`, `$std::advmath::sequences_series`, `$std::advmath::approx` (with full **`scipy.interpolate`** parity), and `$std::advmath::special` (with full **`scipy.special`** parity).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (round 2)**: every error is the typed `$enum` [`SeriesApproxError`](#12-error-model-seriesapproxerror-band-e12200e12219) (`@error_band("E12200..E12219")`); bare variant names of the earlier draft are retired. Method receivers use the dominant `$self_ref` / `$mut self` form of this file (owner has not chosen the final receiver notation; gap `R2-D4-01`). Every blocking-looking API states its execution class in section 6 (`COMPUTE`, `ASYNC`; no `SYNC-GATE`).
+- **NOTE (round 2)**: every error is the typed `$enum` [`SeriesApproxError`](#12-error-model-seriesapproxerror-band-e12200e12219) (`@error_band("E12200..E12219")`); bare variant names of the earlier draft are retired. Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Every blocking-looking API states its execution class in section 6 (`COMPUTE`, `ASYNC`; no `SYNC-GATE`).
 
 ## Table of contents
 
@@ -46,20 +46,20 @@ $struct: PowerSeries {
     $arr[float64] coeffs;                   # c_k multiplying (x - x0)^k for k = 0..N
     $opt[float64] radius_of_convergence;
 
-    $mtd:"eval_horner"($self_ref, float64 x) -> float64;
-    $mtd:"lagrange_error_bound"($self_ref, float64 x, float64 max_deriv_N1) -> float64;
-    $mtd:"derivative"($self_ref) -> PowerSeries;
-    $mtd:"antiderivative"($self_ref, float64 const_c <- 0.0) -> PowerSeries;
-    $mtd:"compose"($self_ref, &PowerSeries inner_g) -> PowerSeries;
-    $mtd:"invert_revert"($self_ref) -> PowerSeries; # Lagrange Inversion Theorem
+    $mtd:"eval_horner"(float64 x) -> float64;
+    $mtd:"lagrange_error_bound"(float64 x, float64 max_deriv_N1) -> float64;
+    $mtd:"derivative"() -> PowerSeries;
+    $mtd:"antiderivative"(float64 const_c <- 0.0) -> PowerSeries;
+    $mtd:"compose"(&PowerSeries inner_g) -> PowerSeries;
+    $mtd:"invert_revert"() -> PowerSeries; # Lagrange Inversion Theorem
 }
 
 $struct: LaurentSeries {
     float64 center_z0;
     i32 min_power_neg_m;
     $arr[cmplx-float64] coeffs;
-    $mtd:"residue_c_minus_1"($self_ref) -> cmplx-float64;
-    $mtd:"eval"($self_ref, cmplx-float64 z) -> cmplx-float64;
+    $mtd:"residue_c_minus_1"() -> cmplx-float64;
+    $mtd:"eval"(cmplx-float64 z) -> cmplx-float64;
 }
 
 $cls: "ExpansionCatalog" {
@@ -109,16 +109,16 @@ $enum: InfiniteSumAccel       { Auto, EulerMaclaurin, WynnEpsilon, ShanksIterate
 $struct: ArithmeticProgression {
     float64 first_a1;
     float64 diff_d;
-    $mtd:"nth_term"($self_ref, u64 n) -> float64;
-    $mtd:"sum_first_n"($self_ref, u64 n) -> float64;
+    $mtd:"nth_term"(u64 n) -> float64;
+    $mtd:"sum_first_n"(u64 n) -> float64;
 }
 
 $struct: GeometricProgression {
     float64 first_a1;
     float64 ratio_r;
-    $mtd:"nth_term"($self_ref, u64 n) -> float64;
-    $mtd:"sum_first_n"($self_ref, u64 n) -> float64;
-    $mtd:"sum_infinite"($self_ref) -> $opt[float64]; # None if |r| >= 1
+    $mtd:"nth_term"(u64 n) -> float64;
+    $mtd:"sum_first_n"(u64 n) -> float64;
+    $mtd:"sum_infinite"() -> $opt[float64]; # None if |r| >= 1
 }
 
 $struct: HarmonicSeries {
@@ -156,23 +156,23 @@ $enum: RbfKernel      { ThinPlateSpline, Gaussian, Multiquadric, PolyharmonicSpl
 $struct: PadeRational {
     $arr[float64] num_p;
     $arr[float64] den_q;
-    $mtd:"eval"($self_ref, float64 x) -> float64;
+    $mtd:"eval"(float64 x) -> float64;
 }
 
 $struct: AaaRational {                      # Adaptive Antoulas-Anderson barycentric rational approximant
     $arr[cmplx-float64] support_pts_z;
     $arr[cmplx-float64] func_vals_f;
     $arr[cmplx-float64] weights_w;
-    $mtd:"eval"($self_ref, cmplx-float64 z) -> cmplx-float64;
-    $mtd:"poles_and_residues"($self_ref) -> ($arr[cmplx-float64] poles, $arr[cmplx-float64] residues);
+    $mtd:"eval"(cmplx-float64 z) -> cmplx-float64;
+    $mtd:"poles_and_residues"() -> ($arr[cmplx-float64] poles, $arr[cmplx-float64] residues);
 }
 
 $cls: "BarycentricChebyshev" {
     $mtd: "fit"(Fn[float64(float64)] f, float64 a, float64 b, u32 degree_N <- 32u) -> BarycentricChebyshev;
     $mtd: "fit_adaptive"(Fn[float64(float64)] f, float64 a, float64 b, float64 tol <- 1e-13) -> BarycentricChebyshev; # Automatic chop!
-    $mtd: "eval"($self_ref, float64 x) -> float64;
-    $mtd: "roots"($self_ref) -> $arr[float64];
-    $mtd: "integrate_domain"($self_ref) -> float64;
+    $mtd: "eval"(float64 x) -> float64;
+    $mtd: "roots"() -> $arr[float64];
+    $mtd: "integrate_domain"() -> float64;
 }
 
 $cls: "RationalApprox" {
@@ -242,7 +242,7 @@ $export: {
 ```vetra
 $cls: ($name <- "Interp1d") {
     $mtd: "new"(&$arr[float64] x, &$arr[float64] y, str kind <- "linear", bool bounds_error <- true) -> Interp1d;
-    $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64];
+    $mtd: "eval"(&$arr[float64] x_new) -> $arr[float64];
 }
 
 $cls: ($name <- "BSpline") {
@@ -251,10 +251,10 @@ $cls: ($name <- "BSpline") {
     $static $method: "make_interp_spline"(&$arr[float64] x, &$arr[float64] y, u32 k <- 3u) -> BSpline;
     $static $method: "make_lsq_spline"(&$arr[float64] x, &$arr[float64] y, &$arr[float64] t, u32 k <- 3u) -> BSpline;
     $static $method: "make_smoothing_spline"(&$arr[float64] x, &$arr[float64] y, Option[float64] lam <- None) -> BSpline;
-    $mtd: "eval"($self_ref, &$arr[float64] x, u32 nu <- 0u) -> $arr[float64];
-    $mtd: "derivative"($self_ref, u32 nu <- 1u) -> BSpline;
-    $mtd: "antiderivative"($self_ref, u32 nu <- 1u) -> BSpline;
-    $mtd: "integrate"($self_ref, float64 a, float64 b) -> float64;
+    $mtd: "eval"(&$arr[float64] x, u32 nu <- 0u) -> $arr[float64];
+    $mtd: "derivative"(u32 nu <- 1u) -> BSpline;
+    $mtd: "antiderivative"(u32 nu <- 1u) -> BSpline;
+    $mtd: "integrate"(float64 a, float64 b) -> float64;
 }
 
 # Full scipy.interpolate Classes & Functions:
@@ -302,7 +302,7 @@ $enum: SeriesApproxError : uint16 {
 
 $struct: ContinuedFraction {
     Fn[(float64 a_k, float64 b_k)(u32)] coeff_generator;
-    $mtd: "eval_modified_lentz"($self_ref, float64 b0, float64 tol <- 1e-15, u32 max_depth <- 1000u) -> Result[float64, SeriesApproxError];
+    $mtd: "eval_modified_lentz"(float64 b0, float64 tol <- 1e-15, u32 max_depth <- 1000u) -> Result[float64, SeriesApproxError];
 }
 
 $struct: $state_series_uninitialized {
@@ -372,27 +372,27 @@ $fn: "execute_remez_aaa_approx_pipeline"(Fn[float64(float64)] f, float64 a, floa
 $struct: HypergeometricPfq {
     $arr[float64] upper_a;
     $arr[float64] lower_b;
-    $mtd: "eval"($self_ref, cmplx-float64 z, float64 tol <- 1e-14) -> Result[cmplx-float64, SeriesApproxError];
+    $mtd: "eval"(cmplx-float64 z, float64 tol <- 1e-14) -> Result[cmplx-float64, SeriesApproxError];
 }
 
 $struct: AsymptoticStirlingSeries {
     u32 max_terms;
-    $mtd: "log_gamma_asymp"($self_ref, float64 x) -> float64;
-    $mtd: "factorial_ratio"($self_ref, u64 n, u64 k) -> float64;
+    $mtd: "log_gamma_asymp"(float64 x) -> float64;
+    $mtd: "factorial_ratio"(u64 n, u64 k) -> float64;
 }
 
 # Core scipy.interpolate classes
 $cls: ($name <- "CubicSpline") {
     $attr: c: Mat[float64]; $attr: x: $arr[float64];
     $static $method: "new"(&$arr[float64] x, &$arr[float64] y, SplineBoundary bc <- SplineBoundary::NotAKnot, bool extrapolate <- true) -> Result[CubicSpline, SeriesApproxError];
-    $mtd: "eval"($self_ref, &$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64];
-    $mtd: "integrate"($self_ref, float64 a, float64 b) -> float64;
+    $mtd: "eval"(&$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64];
+    $mtd: "integrate"(float64 a, float64 b) -> float64;
 }
-$cls: ($name <- "PchipInterpolator")   { $static $method: "new"(&$arr[float64] x, &$arr[float64] y, bool extrapolate <- true) -> PchipInterpolator; $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64]; }
-$cls: ($name <- "Akima1DInterpolator") { $static $method: "new"(&$arr[float64] x, &$arr[float64] y) -> Akima1DInterpolator; $mtd: "eval"($self_ref, &$arr[float64] x_new) -> $arr[float64]; }
-$cls: ($name <- "RegularGridInterpolator") { $static $method: "new"(&$arr[$arr[float64]] points, &Tensor[float64, 0u] values, str method <- "linear") -> RegularGridInterpolator; $mtd: "eval"($self_ref, &Mat[float64] xi) -> $arr[float64]; }
-$cls: ($name <- "RBFInterpolator")     { $static $method: "new"(&Mat[float64] y, &$arr[float64] d, RbfKernel kernel <- RbfKernel::ThinPlateSpline, float64 smoothing <- 0.0) -> RBFInterpolator; $mtd: "eval"($self_ref, &Mat[float64] x) -> $arr[float64]; }
-$cls: ($name <- "PPoly")               { $attr: c: Mat[float64]; $attr: x: $arr[float64]; $mtd: "eval"($self_ref, &$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64]; }
+$cls: ($name <- "PchipInterpolator")   { $static $method: "new"(&$arr[float64] x, &$arr[float64] y, bool extrapolate <- true) -> PchipInterpolator; $mtd: "eval"(&$arr[float64] x_new) -> $arr[float64]; }
+$cls: ($name <- "Akima1DInterpolator") { $static $method: "new"(&$arr[float64] x, &$arr[float64] y) -> Akima1DInterpolator; $mtd: "eval"(&$arr[float64] x_new) -> $arr[float64]; }
+$cls: ($name <- "RegularGridInterpolator") { $static $method: "new"(&$arr[$arr[float64]] points, &Tensor[float64, 0u] values, str method <- "linear") -> RegularGridInterpolator; $mtd: "eval"(&Mat[float64] xi) -> $arr[float64]; }
+$cls: ($name <- "RBFInterpolator")     { $static $method: "new"(&Mat[float64] y, &$arr[float64] d, RbfKernel kernel <- RbfKernel::ThinPlateSpline, float64 smoothing <- 0.0) -> RBFInterpolator; $mtd: "eval"(&Mat[float64] x) -> $arr[float64]; }
+$cls: ($name <- "PPoly")               { $attr: c: Mat[float64]; $attr: x: $arr[float64]; $mtd: "eval"(&$arr[float64] x_new, u32 nu <- 0u) -> $arr[float64]; }
 
 # Key scipy.special typed signatures
 $fn:"gammainc"(float64 a, float64 x) -> float64;
@@ -466,19 +466,19 @@ $struct: TaylorJet {
 
     $mtd:"variable"(float64 x0, u32 order_N) -> TaylorJet;            # c = [x0, 1, 0, ...]
     $mtd:"constant"(float64 v, u32 order_N) -> TaylorJet;
-    $mtd:"degree"($self_ref) -> u32;
-    $mtd:"add"($self_ref, &TaylorJet o) -> TaylorJet;                 # O(N)
-    $mtd:"neg"($self_ref) -> TaylorJet;
-    $mtd:"mul"($self_ref, &TaylorJet o) -> TaylorJet;                 # truncated Cauchy product, O(N^2)
-    $mtd:"div"($self_ref, &TaylorJet o) -> Result[TaylorJet, SeriesApproxError];   # ERR_SERIES_APPROX_POLE_ON_INTERVAL if o.c[0] == 0
-    $mtd:"exp"($self_ref) -> TaylorJet;
-    $mtd:"ln"($self_ref) -> Result[TaylorJet, SeriesApproxError];     # c[0] > 0 required
-    $mtd:"powf"($self_ref, float64 alpha) -> Result[TaylorJet, SeriesApproxError];
-    $mtd:"sqrt"($self_ref) -> Result[TaylorJet, SeriesApproxError];
-    $mtd:"sin_cos"($self_ref) -> (TaylorJet sin, TaylorJet cos);      # coupled recurrence, one pass
-    $mtd:"atan"($self_ref) -> TaylorJet;
-    $mtd:"derivative"($self_ref) -> TaylorJet;                        # drops one order of accuracy
-    $mtd:"eval"($self_ref, float64 x) -> float64;                     # Horner, O(N)
+    $mtd:"degree"() -> u32;
+    $mtd:"add"(&TaylorJet o) -> TaylorJet;                 # O(N)
+    $mtd:"neg"() -> TaylorJet;
+    $mtd:"mul"(&TaylorJet o) -> TaylorJet;                 # truncated Cauchy product, O(N^2)
+    $mtd:"div"(&TaylorJet o) -> Result[TaylorJet, SeriesApproxError];   # ERR_SERIES_APPROX_POLE_ON_INTERVAL if o.c[0] == 0
+    $mtd:"exp"() -> TaylorJet;
+    $mtd:"ln"() -> Result[TaylorJet, SeriesApproxError];     # c[0] > 0 required
+    $mtd:"powf"(float64 alpha) -> Result[TaylorJet, SeriesApproxError];
+    $mtd:"sqrt"() -> Result[TaylorJet, SeriesApproxError];
+    $mtd:"sin_cos"() -> (TaylorJet sin, TaylorJet cos);      # coupled recurrence, one pass
+    $mtd:"atan"() -> TaylorJet;
+    $mtd:"derivative"() -> TaylorJet;                        # drops one order of accuracy
+    $mtd:"eval"(float64 x) -> float64;                     # Horner, O(N)
 }
 ```
 
@@ -598,7 +598,7 @@ $fn:"richardson_extrapolate"(&$arr[float64] seq, float64 p, float64 ratio <- 2.0
 
 $struct: WynnEpsilonTable {
     $arr[$arr[float64]] columns;                        # columns[0] = eps_{-1} (zeros), columns[1] = S_n, ...
-    $mtd:"best_estimate"($self_ref) -> (float64 value, float64 error_estimate);   # last even-column entry vs previous even column
+    $mtd:"best_estimate"() -> (float64 value, float64 error_estimate);   # last even-column entry vs previous even column
 }
 ```
 
@@ -624,12 +624,12 @@ $struct: ChebyshevSeries {
     $arr[float64] coeff;                                # a_0..a_n
     $mtd:"fit"(Fn[float64(float64)] f, float64 a, float64 b, u32 n) -> ChebyshevSeries;
     $mtd:"fit_adaptive"(Fn[float64(float64)] f, float64 a, float64 b, float64 tol <- 1e-13) -> Result[ChebyshevSeries, SeriesApproxError];
-    $mtd:"eval_clenshaw"($self_ref, float64 x) -> float64;
-    $mtd:"derivative"($self_ref) -> ChebyshevSeries;     # b_{k-1} = b_{k+1} + 2 k a_k
-    $mtd:"antiderivative"($self_ref) -> ChebyshevSeries;
-    $mtd:"integrate_domain"($self_ref) -> float64;       # Clenshaw-Curtis: 2 a_{2j}/(1-4j^2) summed over j
-    $mtd:"roots"($self_ref) -> Result[$arr[float64], SeriesApproxError];   # colleague-matrix eigenvalues, O(n^3), see std-linalg-decompositions
-    $mtd:"to_power_series"($self_ref) -> PowerSeries;    # ill-conditioned beyond n ~ 30; diagnostic only
+    $mtd:"eval_clenshaw"(float64 x) -> float64;
+    $mtd:"derivative"() -> ChebyshevSeries;     # b_{k-1} = b_{k+1} + 2 k a_k
+    $mtd:"antiderivative"() -> ChebyshevSeries;
+    $mtd:"integrate_domain"() -> float64;       # Clenshaw-Curtis: 2 a_{2j}/(1-4j^2) summed over j
+    $mtd:"roots"() -> Result[$arr[float64], SeriesApproxError];   # colleague-matrix eigenvalues, O(n^3), see std-linalg-decompositions
+    $mtd:"to_power_series"() -> PowerSeries;    # ill-conditioned beyond n ~ 30; diagnostic only
 }
 ```
 
@@ -656,7 +656,8 @@ AAA builds a barycentric rational `r(z) = (sum_j w_j f_j / (z - z_j)) / (sum_j w
 ```vetra
 # Remez minimax of exp on [0,1], then check the equioscillation level
 $fn:"remez_demo"() -> Result[float64, SeriesApproxError] {
-    $var: auto r <- RationalApprox::minimax_remez(|float64 x| exp(x), 0.0, 1.0, 1u)?;
+    $var: auto lam_1 <- $lambda(float64 x): exp(x);
+    $var: auto r <- RationalApprox::minimax_remez(lam_1, 0.0, 1.0, 1u)?;
     # r.best_poly.coeffs = [0.8940665837, 1.7182818285], r.max_err_E = 0.1059334163
     $ret r.max_err_E;
 }
@@ -752,19 +753,19 @@ $cls: "PPolyOps" {
 
 $cls: "FloaterHormannInterpolator" {
     $static $method: "new"(&$arr[float64] points, &$arr[float64] values, u32 d <- 3u) -> Result[FloaterHormannInterpolator, SeriesApproxError];   # barycentric rational, no real poles
-    $mtd: "eval"($self_ref, &$arr[float64] x) -> $arr[float64];
+    $mtd: "eval"(&$arr[float64] x) -> $arr[float64];
 }
 
 $cls: "UnivariateSpline" {
     $static $method: "new"(&$arr[float64] x, &$arr[float64] y, Option[&$arr[float64]] w <- None, u32 k <- 3u, Option[float64] s <- None) -> Result[UnivariateSpline, SeriesApproxError];
-    $mtd: "eval"($self_ref, &$arr[float64] x, u32 nu <- 0u) -> $arr[float64];
-    $mtd: "derivative"($self_ref, u32 n <- 1u) -> UnivariateSpline;
-    $mtd: "antiderivative"($self_ref, u32 n <- 1u) -> UnivariateSpline;
-    $mtd: "integral"($self_ref, float64 a, float64 b) -> float64;
-    $mtd: "roots"($self_ref) -> $arr[float64];
-    $mtd: "get_knots"($self_ref) -> $arr[float64];
-    $mtd: "get_residual"($self_ref) -> float64;
-    $mtd: "set_smoothing_factor"($mut self, float64 s) -> void;
+    $mtd: "eval"(&$arr[float64] x, u32 nu <- 0u) -> $arr[float64];
+    $mtd: "derivative"(u32 n <- 1u) -> UnivariateSpline;
+    $mtd: "antiderivative"(u32 n <- 1u) -> UnivariateSpline;
+    $mtd: "integral"(float64 a, float64 b) -> float64;
+    $mtd: "roots"() -> $arr[float64];
+    $mtd: "get_knots"() -> $arr[float64];
+    $mtd: "get_residual"() -> float64;
+    $mtd: "set_smoothing_factor"(float64 s) -> void;
 }
 $cls: "InterpolatedUnivariateSpline" { $static $method: "new"(&$arr[float64] x, &$arr[float64] y, u32 k <- 3u) -> Result[UnivariateSpline, SeriesApproxError]; }
 $cls: "LSQUnivariateSpline"          { $static $method: "new"(&$arr[float64] x, &$arr[float64] y, &$arr[float64] t, u32 k <- 3u) -> Result[UnivariateSpline, SeriesApproxError]; }
@@ -958,7 +959,8 @@ $test: "series_acceleration_reference_values" {
 }
 
 $test: "series_remez_and_special_identities" {
-    $var: auto r <- RationalApprox::minimax_remez(|float64 x| exp(x), 0.0, 1.0, 1u).unwrap();
+    $var: auto lam_2 <- $lambda(float64 x): exp(x);
+    $var: auto r <- RationalApprox::minimax_remez(lam_2, 0.0, 1.0, 1u).unwrap();
     assert_true(abs(r.max_err_E - 0.1059334163) < 1e-9);
     assert_true(abs(r.best_poly.coeffs[1] - (e_v - 1.0)) < 1e-12);
     assert_true(abs(erf(1.0) - 0.8427007929497149) < 1e-15);
@@ -973,8 +975,9 @@ $test: "series_remez_and_special_identities" {
 }
 
 $bench: "special_gamma_bessel_throughput"(iterations: 200, warmup: 20) {
+    $var: auto lam_3 <- $lambda(float64 x): gamma(x * 0.1) + bessel_j(2.5, x);
     $var: Vec[float64] xs <- Vec::linspace(0.1, 150.0, 1_000_000u64);
-    black_box(xs.map(|float64 x| gamma(x * 0.1) + bessel_j(2.5, x)));
+    black_box(xs.map(lam_3));
 }
 
 $bench: "chebyshev_fit_adaptive_runge"(iterations: 50, warmup: 5) {

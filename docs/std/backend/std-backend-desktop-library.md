@@ -4,7 +4,7 @@
 - **NOTE**: Provides Tauri / Electron-class native desktop backend tooling backing [`$std::devtools::webui`](../devtools/std-devtools-webui-library.md) Webviews and [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md) native windows: typed **`$@DesktopCommand` Webview <-> Native IPC bridge**, **Scoped Capability ACL Manifest** (`fs:scope`, `net:allowlist`, `shell:deny`), window/tray/menu/dialog/notification/clipboard/global-shortcut controls, cross-platform **AppDirs + SQLite WAL / SQLCipher encrypted DB**, OS **Keyring / Keychain / Credential Locker (`KeychainVault`)**, **CRDT Offline-First Sync Engine**, managed **Sidecar child-process supervisor**, **Single-Instance + Deep-Link URI (`myapp://`) Router**, **Cryptographically Signed Ed25519 Auto-Updater (`desktop_updater_fsm`)**, crash reporting, and `$tc` background CPU/GPU worker offload.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: Types are spelled in the conventions form (`str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`; the angle `$list<T>` form of the package is retained). Receivers use the dominant `&self`/`&mut self` form (gap `R2-A5-02`; the former `$self_ref`/`&$self` spellings are retired). **Execution classes**: every call that crosses the Webview boundary, the OS credential store, the network, the file system or a child process is `ASYNC` (returns `$handle[Result[T, DesktopError]]`; only the awaiting routine parks, the GUI thread is never blocked); `CapabilityManifest::check_access`, `AppDirs::resolve`, window property getters and `NativeTheme::current` are `COMPUTE`. The package adds **no `SYNC-GATE`**; the only gates reached through it are the constant-time zeroization of secrets and the durability fence used by the updater and `EncryptedLocalDb` commits (both owned by `$std::crypto` / `$std::fs`). All former `Result[T, string]` signatures are `Result[T, DesktopError]`.
+- **NOTE (round 2)**: Types are spelled in the conventions form (`str`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`). Methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`). **Execution classes**: every call that crosses the Webview boundary, the OS credential store, the network, the file system or a child process is `ASYNC` (returns `$handle[Result[T, DesktopError]]`; only the awaiting routine parks, the GUI thread is never blocked); `CapabilityManifest::check_access`, `AppDirs::resolve`, window property getters and `NativeTheme::current` are `COMPUTE`. The package adds **no `SYNC-GATE`**; the only gates reached through it are the constant-time zeroization of secrets and the durability fence used by the updater and `EncryptedLocalDb` commits (both owned by `$std::crypto` / `$std::fs`). All former `Result[T, string]` signatures are `Result[T, DesktopError]`.
 
 ## Table of contents
 
@@ -28,28 +28,28 @@
 ```vetra
 $struct: CapabilityRule {
     str capability_id;    # e.g., "fs:read", "vault:read", "net:fetch", "shell:spawn"
-    $list<str> allow_patterns; # e.g., ["$APPDATA/projects/**", "https://api.example.com/*"]
-    $list<str> deny_patterns;
+    $list[str] allow_patterns; # e.g., ["$APPDATA/projects/**", "https://api.example.com/*"]
+    $list[str] deny_patterns;
 }
 
 $class: "CapabilityManifest" {
     # Rejects unauthorized Webview invoke() calls even if XSS occurs inside rendered HTML/JS
     $fn:"from_toml"(str capabilities_toml_path) -> $handle[Result[CapabilityManifest, DesktopError]];   # ASYNC (reads the file)
-    $fn:"check_access"(&self, str capability_id, str target_resource) -> bool;                        # COMPUTE
-    $fn:"check_command"(&self, str window_label, str origin, str command) -> Result[$void, DesktopError]; # COMPUTE: per-window + per-origin command gate (Section 1.2)
-    $fn:"merge"(&mut self, CapabilityManifest other) -> $void;                                        # additive; a deny in either wins
+    $fn:"check_access"(str capability_id, str target_resource) -> bool;                        # COMPUTE
+    $fn:"check_command"(str window_label, str origin, str command) -> Result[$void, DesktopError]; # COMPUTE: per-window + per-origin command gate (Section 1.2)
+    $fn:"merge"(CapabilityManifest other) -> $void;                                        # additive; a deny in either wins
 }
 
 $class: "DesktopApp" {
     $fn:"builder"(str bundle_id, CapabilityManifest acl) -> DesktopApp;
-    $fn:"emit_to_window"(&self, str window_label, str event_name, str json_payload) -> $handle[Result[$void, DesktopError]];       # ASYNC: queued to the webview's message loop
-    $fn:"invoke_raw"(&self, str cmd_name, str args_json, &$buf[u8] binary_buf) -> $handle[Result[str, DesktopError]];                # ASYNC
-    $fn:"spawn_offload_worker"(&self, str job_name, $fn() -> $void work_fn) -> $handle[Result[$void, DesktopError]]; # Runs off GUI thread via $tc
-    $fn:"run"(self) -> $handle[Result[i32, DesktopError]];                                                           # ASYNC: runs the native event loop (must be called on the main thread on macOS) until exit; returns the exit code
-    $fn:"exit"(&self, i32 code) -> $void;                                                                              # COMPUTE: requests a graceful event-loop exit (after `on_exit_requested` hooks)
-    $fn:"listen"(&self, str event_name, $fn(str json_payload) -> $void handler) -> ListenerId;                         # COMPUTE: register an event listener (webview -> native)
-    $fn:"unlisten"(&self, ListenerId id) -> $void;
-    $fn:"windows"(&self) -> WindowManager;                                                                            # COMPUTE: the window manager of this app
+    $fn:"emit_to_window"(str window_label, str event_name, str json_payload) -> $handle[Result[$void, DesktopError]];       # ASYNC: queued to the webview's message loop
+    $fn:"invoke_raw"(str cmd_name, str args_json, &$buf[u8] binary_buf) -> $handle[Result[str, DesktopError]];                # ASYNC
+    $fn:"spawn_offload_worker"(str job_name, $fn() -> $void work_fn) -> $handle[Result[$void, DesktopError]]; # Runs off GUI thread via $tc
+    $fn:"run"() -> $handle[Result[i32, DesktopError]];                                                           # ASYNC: runs the native event loop (must be called on the main thread on macOS) until exit; returns the exit code
+    $fn:"exit"(i32 code) -> $void;                                                                              # COMPUTE: requests a graceful event-loop exit (after `on_exit_requested` hooks)
+    $fn:"listen"(str event_name, $fn(str json_payload) -> $void handler) -> ListenerId;                         # COMPUTE: register an event listener (webview -> native)
+    $fn:"unlisten"(ListenerId id) -> $void;
+    $fn:"windows"() -> WindowManager;                                                                            # COMPUTE: the window manager of this app
 }
 
 $struct: ListenerId { u64 id; }                                                                                     # opaque registration token for listen/on_event/on_click/...
@@ -67,8 +67,8 @@ $async $fn:"unlock_workspace_secret"(str key_name, KeychainVault &vault) -> Resu
 | Aspect | Rule |
 | :--- | :--- |
 | Registration | `$@DesktopCommand` runs at `$compile` time over `$meta` reflection: it registers the function in the app's command table under its `$fn` name (snake_case; the Webview side calls `invoke("unlock_workspace_secret", {...})`) and generates the argument decoder and the result encoder |
-| Arguments | named JSON object; each parameter type must be `$@Schema`-serialisable (scalars, `Option[T]`, `$list<T>`, structs, enums); `&$buf[u8]` parameters receive a binary side-channel frame (no base64); unknown fields -> `ERR_DESKTOP_IPC_PAYLOAD_INVALID` |
-| Injected parameters | `DesktopApp &app`, `WindowHandle &window`, `KeychainVault &vault`, `State<T> &state` are supplied by the router, not by the Webview (they do not appear in the generated TypeScript) |
+| Arguments | named JSON object; each parameter type must be `$@Schema`-serialisable (scalars, `Option[T]`, `$list[T]`, structs, enums); `&$buf[u8]` parameters receive a binary side-channel frame (no base64); unknown fields -> `ERR_DESKTOP_IPC_PAYLOAD_INVALID` |
+| Injected parameters | `DesktopApp &app`, `WindowHandle &window`, `KeychainVault &vault`, `State[T] &state` are supplied by the router, not by the Webview (they do not appear in the generated TypeScript) |
 | Return | any serialisable `T`, or `Result[T, E]` where `E` is serialisable; errors reach the Webview as `{ code: "E10xxx", name: "ERR_DESKTOP_...", message }` |
 | Execution | commands declared `$async` (or returning `$handle[T]`) run as `$routine`s on the `$tc` pool; plain `$fn` commands run inline on the IPC routine (never on the GUI thread); long CPU work should use `spawn_offload_worker` |
 | Type generation | `vetra desktop gen-bindings` emits `.d.ts` + typed `invoke` wrappers from the command table (Tauri `specta`/`ts-rs` equivalent) |
@@ -77,8 +77,8 @@ $async $fn:"unlock_workspace_secret"(str key_name, KeychainVault &vault) -> Resu
 
 ```vetra
 $class: "IpcChannel"[T] {
-    $fn:"send"(&self, T item) -> $handle[Result[$void, DesktopError]];       # ASYNC: back-pressured by the webview ack window (default 64 frames)
-    $fn:"close"(&self) -> $void;
+    $fn:"send"(T item) -> $handle[Result[$void, DesktopError]];       # ASYNC: back-pressured by the webview ack window (default 64 frames)
+    $fn:"close"() -> $void;
 }
 
 $@DesktopCommand(capability <- "fs:read")
@@ -138,53 +138,53 @@ $struct: WindowConfig {
     bool incognito <- false;           # ephemeral webview data store
 }
 
-$enum: WindowEvent { CloseRequested, Resized(u32, u32), Moved(i32, i32), Focused(bool), ScaleFactorChanged(f64), ThemeChanged(Theme), DragDrop($list<str>), Destroyed }
+$enum: WindowEvent { CloseRequested, Resized(u32, u32), Moved(i32, i32), Focused(bool), ScaleFactorChanged(f64), ThemeChanged(Theme), DragDrop($list[str]), Destroyed }
 $enum: Theme { Light, Dark }
 
 $class: "WindowManager" {
-    $fn:"create"(&self, WindowConfig cfg) -> $handle[Result[WindowHandle, DesktopError]];
-    $fn:"get"(&self, str label) -> Option[WindowHandle];                                         # COMPUTE
-    $fn:"close"(&self, str label) -> $handle[Result[$void, DesktopError]];                      # raises CloseRequested first; a handler may veto
-    $fn:"on_event"(&self, str label, $fn(WindowEvent) -> $void handler) -> ListenerId;           # COMPUTE: registration
-    $fn:"save_state"(&self) -> $handle[Result[$void, DesktopError]];                            # window-state plugin: size/position/maximised/monitor per label
-    $fn:"restore_state"(&self) -> $handle[Result[$void, DesktopError]];                         # clamps to currently connected monitors
+    $fn:"create"(WindowConfig cfg) -> $handle[Result[WindowHandle, DesktopError]];
+    $fn:"get"(str label) -> Option[WindowHandle];                                         # COMPUTE
+    $fn:"close"(str label) -> $handle[Result[$void, DesktopError]];                      # raises CloseRequested first; a handler may veto
+    $fn:"on_event"(str label, $fn(WindowEvent) -> $void handler) -> ListenerId;           # COMPUTE: registration
+    $fn:"save_state"() -> $handle[Result[$void, DesktopError]];                            # window-state plugin: size/position/maximised/monitor per label
+    $fn:"restore_state"() -> $handle[Result[$void, DesktopError]];                         # clamps to currently connected monitors
 }
 
 $class: "WindowHandle" {
-    $fn:"set_title"(&self, str title) -> $handle[Result[$void, DesktopError]];
-    $fn:"set_size"(&self, u32 w, u32 h) -> $handle[Result[$void, DesktopError]];
-    $fn:"maximize"(&self) -> $handle[Result[$void, DesktopError]];
-    $fn:"minimize"(&self) -> $handle[Result[$void, DesktopError]];
-    $fn:"set_fullscreen"(&self, bool on) -> $handle[Result[$void, DesktopError]];
-    $fn:"set_always_on_top"(&self, bool on) -> $handle[Result[$void, DesktopError]];
-    $fn:"eval_js"(&self, str script) -> $handle[Result[str, DesktopError]];                     # requires `window:eval`; results JSON-encoded
-    $fn:"print"(&self) -> $handle[Result[$void, DesktopError]];
-    $fn:"scale_factor"(&self) -> f64;                                                           # COMPUTE
-    $fn:"is_visible"(&self) -> bool;                                                            # COMPUTE
+    $fn:"set_title"(str title) -> $handle[Result[$void, DesktopError]];
+    $fn:"set_size"(u32 w, u32 h) -> $handle[Result[$void, DesktopError]];
+    $fn:"maximize"() -> $handle[Result[$void, DesktopError]];
+    $fn:"minimize"() -> $handle[Result[$void, DesktopError]];
+    $fn:"set_fullscreen"(bool on) -> $handle[Result[$void, DesktopError]];
+    $fn:"set_always_on_top"(bool on) -> $handle[Result[$void, DesktopError]];
+    $fn:"eval_js"(str script) -> $handle[Result[str, DesktopError]];                     # requires `window:eval`; results JSON-encoded
+    $fn:"print"() -> $handle[Result[$void, DesktopError]];
+    $fn:"scale_factor"() -> f64;                                                           # COMPUTE
+    $fn:"is_visible"() -> bool;                                                            # COMPUTE
 }
 
-$struct: MenuItemSpec { str id; str text; Option[str] accelerator; bool enabled <- true; Option[bool] checked; Option[$list<MenuItemSpec>] submenu; }   # accelerator: "CmdOrCtrl+Shift+P"
+$struct: MenuItemSpec { str id; str text; Option[str] accelerator; bool enabled <- true; Option[bool] checked; Option[$list[MenuItemSpec]] submenu; }   # accelerator: "CmdOrCtrl+Shift+P"
 
 $enum: TrayClick { Left(i32, i32), Right(i32, i32), Double(i32, i32) }                           # screen position of the click
 
 $class: "TrayIcon" {
-    $fn:"create"(str id, &$buf[u8] icon_png, str tooltip, $list<MenuItemSpec> menu) -> $handle[Result[TrayIcon, DesktopError]];   # Linux without a StatusNotifier host -> ERR_DESKTOP_NOT_SUPPORTED
-    $fn:"set_icon"(&self, &$buf[u8] icon_png) -> $handle[Result[$void, DesktopError]];
-    $fn:"on_click"(&self, $fn(TrayClick) -> $void handler) -> ListenerId;                       # left/right/double, with position
+    $fn:"create"(str id, &$buf[u8] icon_png, str tooltip, $list[MenuItemSpec] menu) -> $handle[Result[TrayIcon, DesktopError]];   # Linux without a StatusNotifier host -> ERR_DESKTOP_NOT_SUPPORTED
+    $fn:"set_icon"(&$buf[u8] icon_png) -> $handle[Result[$void, DesktopError]];
+    $fn:"on_click"($fn(TrayClick) -> $void handler) -> ListenerId;                       # left/right/double, with position
 }
 
 $class: "NativeMenu" {
-    $fn:"set_app_menu"(&self, $list<MenuItemSpec> items) -> $handle[Result[$void, DesktopError]];      # macOS global menu bar / window menu on Windows+Linux
-    $fn:"on_item"(&self, $fn(str item_id) -> $void handler) -> ListenerId;
+    $fn:"set_app_menu"($list[MenuItemSpec] items) -> $handle[Result[$void, DesktopError]];      # macOS global menu bar / window menu on Windows+Linux
+    $fn:"on_item"($fn(str item_id) -> $void handler) -> ListenerId;
 }
 
 $class: "NativeDialog" {
-    $fn:"open_file"(DialogOptions opts) -> $handle[Result[Option[$list<str>], DesktopError]];       # None = cancelled
+    $fn:"open_file"(DialogOptions opts) -> $handle[Result[Option[$list[str]], DesktopError]];       # None = cancelled
     $fn:"save_file"(DialogOptions opts) -> $handle[Result[Option[str], DesktopError]];
-    $fn:"message"(str title, str body, DialogLevel level, $list<str> buttons) -> $handle[Result[u32, DesktopError]];   # index of the pressed button
+    $fn:"message"(str title, str body, DialogLevel level, $list[str] buttons) -> $handle[Result[u32, DesktopError]];   # index of the pressed button
 }
 
-$struct: DialogOptions { str title; $list<(str, $list<str>)> filters; Option[str] default_path; bool multiple <- false; bool directory <- false; }
+$struct: DialogOptions { str title; $list[(str, $list[str])] filters; Option[str] default_path; bool multiple <- false; bool directory <- false; }
 $enum: DialogLevel { Info, Warning, Error }
 
 $class: "NotificationCenter" {
@@ -217,7 +217,7 @@ $class: "PowerMonitor" {
 }
 
 $class: "Autostart" {
-    $fn:"enable"(Option[$list<str>] args) -> $handle[Result[$void, DesktopError]];   # HKCU\...\Run / LaunchAgents plist (SMAppService) / ~/.config/autostart/*.desktop
+    $fn:"enable"(Option[$list[str]] args) -> $handle[Result[$void, DesktopError]];   # HKCU\...\Run / LaunchAgents plist (SMAppService) / ~/.config/autostart/*.desktop
     $fn:"disable"() -> $handle[Result[$void, DesktopError]];
     $fn:"is_enabled"() -> $handle[Result[bool, DesktopError]];
 }
@@ -246,12 +246,12 @@ $class: "AppDirs" {
 $class: "EncryptedLocalDb" {
     # Opens local SQLite WAL with SQLCipher AES-256-GCM page encryption
     $fn:"open_sqlcipher"(str db_path, str master_key_hex) -> $handle[Result[EncryptedLocalDb, DesktopError]];
-    $fn:"execute_sql"(&mut self, str sql, $list<str> bind_params) -> $handle[Result[u64, DesktopError]];
-    $fn:"query"(&self, str sql, $list<str> bind_params) -> $handle[Result[$list<$map<str, str>>, DesktopError]];
-    $fn:"rekey"(&mut self, str new_master_key_hex) -> $handle[Result[$void, DesktopError]];                 # PRAGMA rekey; atomic page rewrite, resumable
-    $fn:"migrate"(&mut self, $list<Migration> steps) -> $handle[Result[u32, DesktopError]];                 # PRAGMA user_version based; each step in one transaction
-    $fn:"backup_to"(&self, str dest_path) -> $handle[Result[$void, DesktopError]];                          # online backup API, re-encrypted with the same key
-    $fn:"close"(self) -> $handle[Result[$void, DesktopError]];                                              # checkpoint WAL, zeroise key
+    $fn:"execute_sql"(str sql, $list[str] bind_params) -> $handle[Result[u64, DesktopError]];
+    $fn:"query"(str sql, $list[str] bind_params) -> $handle[Result[$list[$map[str, str]], DesktopError]];
+    $fn:"rekey"(str new_master_key_hex) -> $handle[Result[$void, DesktopError]];                 # PRAGMA rekey; atomic page rewrite, resumable
+    $fn:"migrate"($list[Migration] steps) -> $handle[Result[u32, DesktopError]];                 # PRAGMA user_version based; each step in one transaction
+    $fn:"backup_to"(str dest_path) -> $handle[Result[$void, DesktopError]];                          # online backup API, re-encrypted with the same key
+    $fn:"close"() -> $handle[Result[$void, DesktopError]];                                              # checkpoint WAL, zeroise key
 }
 
 $struct: Migration { u32 version; str sql; }
@@ -259,20 +259,20 @@ $struct: Migration { u32 version; str sql; }
 $class: "KeychainVault" {
     # Bridges macOS Keychain, Windows Credential Locker, and Linux Secret Service D-Bus
     $fn:"open_system_vault"() -> $handle[Result[KeychainVault, DesktopError]];
-    $fn:"set_secret"(&mut self, str service_id, str account_key, str secret_val) -> $handle[Result[$void, DesktopError]];
-    $fn:"get_secret"(&self, str service_id, str account_key) -> $handle[Result[str, DesktopError]];
-    $fn:"delete_secret"(&mut self, str service_id, str account_key) -> $handle[Result[$void, DesktopError]];
-    $fn:"set_secret_bytes"(&mut self, str service_id, str account_key, &$buf[u8] secret) -> $handle[Result[$void, DesktopError]];
-    $fn:"get_secret_bytes"(&self, str service_id, str account_key) -> $handle[Result[$buf[u8], DesktopError]];   # zeroised on drop
-    $fn:"list_accounts"(&self, str service_id) -> $handle[Result[$list<str>, DesktopError]];
+    $fn:"set_secret"(str service_id, str account_key, str secret_val) -> $handle[Result[$void, DesktopError]];
+    $fn:"get_secret"(str service_id, str account_key) -> $handle[Result[str, DesktopError]];
+    $fn:"delete_secret"(str service_id, str account_key) -> $handle[Result[$void, DesktopError]];
+    $fn:"set_secret_bytes"(str service_id, str account_key, &$buf[u8] secret) -> $handle[Result[$void, DesktopError]];
+    $fn:"get_secret_bytes"(str service_id, str account_key) -> $handle[Result[$buf[u8], DesktopError]];   # zeroised on drop
+    $fn:"list_accounts"(str service_id) -> $handle[Result[$list[str], DesktopError]];
 }
 
 $class: "OfflineCrdtSync" {
     $fn:"new"(str local_replica_id, str remote_sync_url) -> OfflineCrdtSync;
-    $fn:"record_local_mutation"(&mut self, str table, str row_pk, u64 hlc_ts, str patch_json) -> $void;     # COMPUTE: appended to the local op log
-    $fn:"sync_delta_bidirectional"(&mut self) -> $handle[Result[(u32, u32), DesktopError]];                 # (pushed_ops, merged_ops)
-    $fn:"pending_ops"(&self) -> u64;                                                                        # COMPUTE
-    $fn:"set_conflict_policy"(&mut self, str table, ConflictPolicy policy) -> $void;
+    $fn:"record_local_mutation"(str table, str row_pk, u64 hlc_ts, str patch_json) -> $void;     # COMPUTE: appended to the local op log
+    $fn:"sync_delta_bidirectional"() -> $handle[Result[(u32, u32), DesktopError]];                 # (pushed_ops, merged_ops)
+    $fn:"pending_ops"() -> u64;                                                                        # COMPUTE
+    $fn:"set_conflict_policy"(str table, ConflictPolicy policy) -> $void;
 }
 
 $enum: ConflictPolicy { LastWriterWinsHlc, FieldLevelLww, MultiValueRegister, Custom }
@@ -340,32 +340,32 @@ $stmac: ($name <- "desktop_updater_fsm"; $model <- "deterministic-finite-automat
 ```vetra
 $class: "SidecarSupervisor" {
     # Spawns bundled helper binaries inside OS Job Object / cgroup so crash never leaves orphan processes
-    $fn:"spawn_managed"(str binary_name, $list<str> args) -> $handle[Result[SidecarSupervisor, DesktopError]];
-    $fn:"terminate_gracefully"(&mut self, u64 timeout_ms) -> $handle[Result[$void, DesktopError]];
-    $fn:"stdout_lines"(&mut self) -> $iter[str];                                          # async iteration of the sidecar's stdout (line framed)
-    $fn:"send_stdin"(&mut self, &$buf[u8] data) -> $handle[Result[$void, DesktopError]];
-    $fn:"restart_policy"(&mut self, u32 max_restarts, u64 period_ms) -> $void;            # same budget semantics as std-daemon ChildSupervisor
+    $fn:"spawn_managed"(str binary_name, $list[str] args) -> $handle[Result[SidecarSupervisor, DesktopError]];
+    $fn:"terminate_gracefully"(u64 timeout_ms) -> $handle[Result[$void, DesktopError]];
+    $fn:"stdout_lines"() -> $iter[str];                                          # async iteration of the sidecar's stdout (line framed)
+    $fn:"send_stdin"(&$buf[u8] data) -> $handle[Result[$void, DesktopError]];
+    $fn:"restart_policy"(u32 max_restarts, u64 period_ms) -> $void;            # same budget semantics as std-daemon ChildSupervisor
 }
 
 $class: "SingleInstanceRouter" {
-    $fn:"acquire_or_forward_argv"(str mutex_id, $list<str> argv) -> $handle[Result[bool, DesktopError]]; # false => handed to primary instance
+    $fn:"acquire_or_forward_argv"(str mutex_id, $list[str] argv) -> $handle[Result[bool, DesktopError]]; # false => handed to primary instance
     $fn:"register_deep_link_scheme"(str scheme, $fn(str full_uri) -> $void on_open) -> $handle[Result[$void, DesktopError]]; # "myapp://"
 }
 
 $class: "AutoUpdater" {
     $fn:"new"(str manifest_url, str ed25519_pubkey_b64) -> AutoUpdater;
-    $fn:"check_download_and_verify"(&mut self) -> $handle[Result[bool, DesktopError]];
-    $fn:"apply_and_relaunch"(&mut self) -> $handle[Result[$void, DesktopError]];
-    $fn:"set_channel"(&mut self, str channel) -> $void;                                   # "stable" | "beta" | "nightly"
-    $fn:"on_progress"(&mut self, $fn(u64 downloaded, u64 total) -> $void h) -> ListenerId;
-    $fn:"rollback"(&mut self) -> $handle[Result[$void, DesktopError]];                   # restore the previous bundle kept as `<app>.previous`
+    $fn:"check_download_and_verify"() -> $handle[Result[bool, DesktopError]];
+    $fn:"apply_and_relaunch"() -> $handle[Result[$void, DesktopError]];
+    $fn:"set_channel"(str channel) -> $void;                                   # "stable" | "beta" | "nightly"
+    $fn:"on_progress"($fn(u64 downloaded, u64 total) -> $void h) -> ListenerId;
+    $fn:"rollback"() -> $handle[Result[$void, DesktopError]];                   # restore the previous bundle kept as `<app>.previous`
 }
 
-$struct: CrashReportConfig { str upload_url; bool require_consent <- true; $list<str> scrub_patterns; u64 max_dump_bytes <- 33554432u; bool include_logs <- false; }
+$struct: CrashReportConfig { str upload_url; bool require_consent <- true; $list[str] scrub_patterns; u64 max_dump_bytes <- 33554432u; bool include_logs <- false; }
 
 $class: "CrashReporter" {
     $fn:"install"(CrashReportConfig cfg) -> Result[$void, DesktopError];                  # COMPUTE: registers the trap handler through `$std::errors::traps`; no allocation at crash time
-    $fn:"pending_reports"() -> $handle[Result[$list<str>, DesktopError]];                 # minidump files written by previous crashed sessions
+    $fn:"pending_reports"() -> $handle[Result[$list[str], DesktopError]];                 # minidump files written by previous crashed sessions
     $fn:"upload"(str report_path) -> $handle[Result[$void, DesktopError]];                # only with consent; multipart POST, retried with backoff
 }
 ```
@@ -390,9 +390,9 @@ $test: "desktop_capability_scope_guard_smoke" {
 $class: "SharedMemIpcChannel" {
     # Zero-copy ring buffer between native Vetra backend and Webview ArrayBuffer / GPU canvas
     $fn:"create"(str channel_id, u64 ring_bytes) -> Result[SharedMemIpcChannel, DesktopError];          # COMPUTE (shm_open + mmap)
-    $fn:"write_frame"(&mut self, &$buf[u8] payload) -> $handle[Result[u64, DesktopError]];                # ASYNC: parks while the ring is full; returns the frame sequence number
-    $fn:"try_write_frame"(&mut self, &$buf[u8] payload) -> Result[Option[u64], DesktopError];             # COMPUTE: Ok(None) when full
-    $fn:"close"(&mut self) -> $void;
+    $fn:"write_frame"(&$buf[u8] payload) -> $handle[Result[u64, DesktopError]];                # ASYNC: parks while the ring is full; returns the frame sequence number
+    $fn:"try_write_frame"(&$buf[u8] payload) -> Result[Option[u64], DesktopError];             # COMPUTE: Ok(None) when full
+    $fn:"close"() -> $void;
 }
 ```
 
@@ -564,16 +564,14 @@ at $env:$path::$default <- "std.backend.desktop" get {
     "SingleInstanceRouter", "AutoUpdater", "DesktopError"
 }
 
-$async $fn:"desktop_main"($list<str> argv) -> Result[i32, DesktopError] {
+$async $fn:"desktop_main"($list[str] argv) -> Result[i32, DesktopError] {
     $var: bool primary <- await SingleInstanceRouter::acquire_or_forward_argv("com.vetra.studio", argv)?;
     $if (!primary) { $ret Err(DesktopError::ERR_DESKTOP_SECONDARY_INSTANCE_FORWARDED); }   # caller exits 0
 
     $var: CapabilityManifest acl <- await CapabilityManifest::from_toml("capabilities/default.toml")?;
     $var: DesktopApp app <- DesktopApp::builder("com.vetra.studio", acl);
 
-    await SingleInstanceRouter::register_deep_link_scheme("studio", ($fn(str uri) -> $void {
-        app.emit_to_window("main", "deep-link", format("\"{}\"", uri));
-    }))?;
+    await SingleInstanceRouter::register_deep_link_scheme("studio", $lambda(str uri): app.emit_to_window("main", "deep-link", format("\"{}\"", uri)))?;
 
     $var: WindowManager wm <- app.windows();
     await wm.restore_state()?;

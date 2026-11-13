@@ -15,7 +15,7 @@
 +-------------------------------------------------------------------------------------------------------------+
 |  std-crypto Package ($default Scope -> Vault/Intrinsics + 7 Specialized Cryptographic Specs = 8 Files)      |
 |                                                                                                             |
-|  [std-crypto-library.md]                      Umbrella $pkg: "std-crypto", HardwareCryptoCaps, Zeroizing<T>,|
+|  [std-crypto-library.md]                      Umbrella $pkg: "std-crypto", HardwareCryptoCaps, Zeroizing[T],|
 |   │                                           PyCA exceptions, ConstantTime, Fernet, crypto_cipher_session  |
 |   ├── std-crypto-math-rng-library.md          ::math & ::rng (CtBigUint, F_p, NTT, DRBGs, Secrets)          |
 |   ├── std-crypto-hash-kdf-library.md          ::hash/::mac/::kdf/::twofactor (PyCA Hash/XOF, HMAC/CMAC, TOTP)|
@@ -33,8 +33,8 @@ Related documents outside the package: socket TLS/DTLS in [`std-ssl-tls-library.
 
 | # | Member Spec File | Sub-Namespaces Exported | Primary Domain Coverage |
 | :-: | :--- | :--- | :--- |
-| **1** | [`std-crypto-library.md`](std-crypto-library.md) | Umbrella (`$std::crypto`), `hw`, `secure_mem`, `ct`, `exceptions`, `enclave` | `$pkg: "std-crypto"`, `HardwareCryptoCaps`, `Zeroizing<T>` / `SecretKey<N>` / `SecretBox` / `mlock`, `SecureAlloc` (guard pages), PyCA `UnsupportedAlgorithm` / `_Reasons` / `InvalidTag` / `InvalidSignature` / `InvalidToken` (`E7001..E7010`), `ConstantTime` (`bytes_eq`) + `Choice`/`CtOption`, `Fernet` / `MultiFernet`, FIPS 140-3 `KAT`, HSM `PKCS#11`, TPM `2.0`, OS key stores, `$stmac: crypto_cipher_session_fsm` |
-| **2** | [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md) | `math`, `rng`, `secrets` | `CtBigUint<LIMBS>` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `PrimeGen` (`generate_safe_prime`/`next_prime`/`gcd_ct`/`mod_exp_crt`); `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Python `Secrets` parity |
+| **1** | [`std-crypto-library.md`](std-crypto-library.md) | Umbrella (`$std::crypto`), `hw`, `secure_mem`, `ct`, `exceptions`, `enclave` | `$pkg: "std-crypto"`, `HardwareCryptoCaps`, `Zeroizing[T]` / `SecretKey[N]` / `SecretBox` / `mlock`, `SecureAlloc` (guard pages), PyCA `UnsupportedAlgorithm` / `_Reasons` / `InvalidTag` / `InvalidSignature` / `InvalidToken` (`E7001..E7010`), `ConstantTime` (`bytes_eq`) + `Choice`/`CtOption`, `Fernet` / `MultiFernet`, FIPS 140-3 `KAT`, HSM `PKCS#11`, TPM `2.0`, OS key stores, `$stmac: crypto_cipher_session_fsm` |
+| **2** | [`std-crypto-math-rng-library.md`](std-crypto-math-rng-library.md) | `math`, `rng`, `secrets` | `CtBigUint[LIMBS]` (Montgomery CIOS, Barrett, `pow_mod` ladder, Bernstein–Yang `divstep`), `PrimeField<P>`, `Fp2`/`Fp6`/`Fp12`, `Gf2mPoly`, `NttPlan`, `PrimeGen` (`generate_safe_prime`/`next_prime`/`gcd_ct`/`mod_exp_crt`); `OsCsprng`, NIST SP 800-90A `CtrDrbgAes256` / `HmacDrbgSha512`, `ChaCha20Rng`, SP 800-90B `EntropyHealthMonitor`, Python `Secrets` parity |
 | **3** | [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md) | `hash`, `mac`, `kdf`, `twofactor` | Complete PyCA `Hash` / `XOFHash` / `HashAlgorithm` (`SHA1`..`SHA512_256`, `SHA3_*`, `SHAKE128/256`, `BLAKE2b/s`, `SM3`, `MD5`), `Hashlib` (`file_digest`/`pbkdf2_hmac`), **`BLAKE3`**, `Poseidon2Hash`, `MerkleTree`; `HMAC`, `CMAC`, `Poly1305`, `Kmac128/256`, `GHASH`, `SipHash24`; `PBKDF2HMAC`, `Scrypt`, `Argon2id`, `HKDF`, `HKDFExpand`, `ConcatKDFHash`/`HMAC`, `KBKDFHMAC`/`CMAC`, `X963KDF`, `BcryptKdf`, `BalloonHash`, `ShamirSecretShare`; **`HOTP` & `TOTP`** |
 | **4** | [`std-crypto-symmetric-library.md`](std-crypto-symmetric-library.md) | `cipher`, `fernet`, `padding`, `keywrap` | `Fernet`/`MultiFernet`, streaming PyCA `Cipher` / `CipherContext` / `AEADCipherContext`, algorithms (`AES`, `AES128`, `AES256`, `Camellia`, `ChaCha20`, `SM4`, `TripleDES`, decrepit `CAST5`/`SEED`/`Blowfish`/`ARC4`/`IDEA`), modes (`CBC`/`CTR`/`OFB`/`CFB`/`CFB8`/`GCM`/`XTS`/`ECB`), one-shot AEADs (`AESGCM`, `AESGCMSIV`, `AESOCB3`, `AESSIV`, `AESCCM`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Ascon128a`), `PKCS7`/`ANSIX923`, `aes_key_wrap*`, `AesXts`, `FpeFf1`, `NonceGuard`, `CiphertextEnvelope` |
 | **5** | [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md) | `dh`, `ecc`, `asymmetric::utils` | PyCA `dh` (`generate_parameters`/`DHParameters`/`DHPrivateKey`/`DHPublicKey`/Numbers), `FfdheGroup`, `HpkeContext`; PyCA `ec` (all 18 named curves `SECP192R1..521R1`, `SECP256K1`, `SECT*`, `BrainpoolP*`, `ECDSA`, `ECDH`, `EllipticCurvePrivateKey`/`PublicKey`), `Prehashed`, `encode_dss_signature`/`decode_dss_signature`; `Ed25519PrivateKey`/`448`, `X25519PrivateKey`/`448`; `Ristretto255`, `Bls12_381`, `Bn254`, `MuSig2`, `FrostThreshold`, `EcVrf` |
@@ -112,7 +112,7 @@ at $env:$path::$default <- "std.crypto.enclave" get { "HsmPkcs11Session", "Tpm2C
 | No `==` on secrets | the compiler lint `$lint_secret_eq` (error under `$release`) rejects `==`/`!=` where either operand is `Zeroizing`/`SecretKey` or carries the `$secret` taint; use `ConstantTime::bytes_eq` |
 | Constant-time marking | `[$const_time]` functions have no secret-dependent branch, no secret-indexed load/store, no variable-latency instruction on secret operands (no `div` on x86-64 with secret divisor; `mul` allowed; on ARM64 `DIT` is set for the duration) |
 | Fail closed | verification APIs return `Err(...)` or `false`, never a partial plaintext; AEAD `open` wipes the output buffer on failure |
-| One-shot vs streaming | one-shot calls are `COMPUTE` on in-memory data; streaming contexts are `&mut self` and single-owner; `*_async` forms stream from far tiers |
+| One-shot vs streaming | one-shot calls are `COMPUTE` on in-memory data; streaming contexts are mutating and single-owner; `*_async` forms stream from far tiers |
 | Algorithm agility | algorithms are `$enum`/types, never strings, except in PyCA-compat shims (`Hashlib::new("sha256")`) which return `ERR_REASONS_UNSUPPORTED_HASH` on unknown names |
 | Provider selection | a process-wide `CryptoProvider` picks backends (portable / hw / FIPS / HSM-backed); see 2.7 |
 
@@ -146,8 +146,8 @@ $struct: HardwareCryptoCaps {
     bool cet_ibt_shstk;          # control-flow protection available
 
     $fn:"detect"() -> HardwareCryptoCaps;                                        # COMPUTE; cached after first call (cpuid / getauxval(AT_HWCAP*) / IsProcessorFeaturePresent)
-    $fn:"has_feature"(&self, &str name) -> bool;                                 # COMPUTE; names are the field names above plus "avx512ifma", "neon", "sve2_aes"
-    $fn:"summary"(&self) -> string;                                              # COMPUTE; e.g. "x86-64: aes_ni vaes_avx512 sha_ni vpclmulqdq gfni rdseed adx_bmi2"
+    $fn:"has_feature"(&str name) -> bool;                                 # COMPUTE; names are the field names above plus "avx512ifma", "neon", "sve2_aes"
+    $fn:"summary"() -> string;                                              # COMPUTE; e.g. "x86-64: aes_ni vaes_avx512 sha_ni vpclmulqdq gfni rdseed adx_bmi2"
 }
 
 $enum: CryptoBackend : u8 { PORTABLE = 0, X86_AESNI = 1, X86_VAES = 2, ARM64_CE = 3, GPU_OFFLOAD = 4, HSM = 5, FIPS_MODULE = 6 }
@@ -167,34 +167,34 @@ $class: "Zeroizing[T]" {
 
     $fn:"new"(T secret_val) -> Zeroizing[T];                       # COMPUTE; locks pages (mlock/VirtualLock); under default profile falls back with $warn, under fips_only returns/aborts per 2.9
     $fn:"try_new"(T secret_val) -> Result[Zeroizing[T], CryptoError];   # COMPUTE; ERR_CRYPTO_MLOCK_FAILED / ERR_CRYPTO_TIER_FORBIDDEN
-    $fn:"borrow"(&self) -> &T;
-    $fn:"borrow_mut"(&mut self) -> &mut T;
-    $fn:"zeroize_now"(&mut self) -> void;                          # SYNC-GATE (constant-time zeroization): non-elidable $secure_zero fence
-    $fn:"into_inner_unlocked"(self) -> T;                          # explicit escape hatch, flagged by lint $lint_secret_escape
+    $fn:"borrow"() -> &T;
+    $fn:"borrow_mut"() -> &mut T;
+    $fn:"zeroize_now"() -> void;                          # SYNC-GATE (constant-time zeroization): non-elidable $secure_zero fence
+    $fn:"into_inner_unlocked"() -> T;                          # explicit escape hatch, flagged by lint $lint_secret_escape
 }
 
-$struct: SecretKey<const BYTES: u32> {
+$struct: SecretKey[const BYTES: u32] {
     Zeroizing[$buf[u8, BYTES]] inner;
-    $fn:"generate"() -> SecretKey<BYTES>;                          # COMPUTE; OS CSPRNG
-    $fn:"from_slice"(&$buf[u8] s) -> Result[SecretKey<BYTES>, CryptoError];   # ERR_CRYPTO_INVALID_LENGTH
+    $fn:"generate"() -> SecretKey[BYTES];                          # COMPUTE; OS CSPRNG
+    $fn:"from_slice"(&$buf[u8] s) -> Result[SecretKey[BYTES], CryptoError];   # ERR_CRYPTO_INVALID_LENGTH
 }
 
 # Opaque secret holder: no Debug/Display/Serialize, only explicit exposure (Rust secrecy::SecretBox/ExposeSecret)
-$class: "SecretBox<T>" {
-    $fn:"new"(T v) -> SecretBox<T>;
-    $fn:"expose_secret"(&self) -> &T;                              # grep-able call site; audited by $lint_secret_escape
-    $fn:"expose_secret_mut"(&mut self) -> &mut T;
+$class: "SecretBox[T]" {
+    $fn:"new"(T v) -> SecretBox[T];
+    $fn:"expose_secret"() -> &T;                              # grep-able call site; audited by $lint_secret_escape
+    $fn:"expose_secret_mut"() -> &mut T;
 }
 
 # Marker trait: types whose $drop wipes owned memory (Rust ZeroizeOnDrop); derive with $derive(ZeroizeOnDrop)
-$trait: Zeroize { $fn:"zeroize"(&mut self) -> void; }              # SYNC-GATE
+$trait: Zeroize { $fn:"zeroize"() -> void; }              # SYNC-GATE
 $trait: ZeroizeOnDrop { }
 
 $fn:"secure_zero_slice"(&mut $buf[u8] target) -> void;             # SYNC-GATE; non-elidable memory barrier + volatile wipe (OPENSSL_cleanse / sodium_memzero / explicit_bzero / SecureZeroMemory / memset_s)
 $fn:"secure_zero_array"[T](&mut $buf[T] target) -> void;           # SYNC-GATE; typed element wipe (e.g. limbs of CtBigUint)
 ```
 
-Design notes: `Zeroizing<T>` is not `Clone` (copying a secret creates an unwiped copy); `clone_secret(&self) -> Zeroizing<T>` is explicit and logs a `$trace` audit event. `$repr`/`$str` emit `Zeroizing(<redacted>)`; `$serde` derive on a field of `Zeroizing<T>` is a compile error unless `#[serde(expose_secret)]` is spelled 
+Design notes: `Zeroizing[T]` is not `Clone` (copying a secret creates an unwiped copy); `clone_secret() -> Zeroizing[T]` is explicit and logs a `$trace` audit event. `$repr`/`$str` emit `Zeroizing(<redacted>)`; `$serde` derive on a field of `Zeroizing[T]` is a compile error unless `#[serde(expose_secret)]` is spelled 
 
 > **PENDING CONVENTION (R2-F3-03)**: field-level opt-in attribute `#[serde(expose_secret)]` is Rust-style and not defined in conventions; proposed Vetra form `$@serialize(expose_secret)`.
 
@@ -223,16 +223,16 @@ $fn:"ct_sub_le"[$const_time](&mut $buf[u8] a, &$buf[u8] b) -> void; # sodium_sub
 $fn:"ct_xor_bytes"[$const_time](&mut $buf[u8] dst, &$buf[u8] a, &$buf[u8] b) -> usize;   # Go subtle.XORBytes; returns min(len)
 
 # Choice / CtOption (Rust subtle): a secret-dependent boolean that cannot be branched on by accident
-$struct: Choice { u8 v; $fn:"from_u8"[$const_time](u8 b) -> Choice; $fn:"unwrap_u8"(&self) -> u8; $fn:"not"[$const_time](&self) -> Choice; $fn:"and"[$const_time](&self, Choice o) -> Choice; $fn:"or"[$const_time](&self, Choice o) -> Choice; }
-$struct: CtOption<T> { T value; Choice is_some;
-    $fn:"new"[$const_time](T v, Choice is_some) -> CtOption<T>;
-    $fn:"unwrap_or"[$const_time](self, T default) -> T;
-    $fn:"into_option"(self) -> Option[T];          # declassifies: the branch happens here, outside the CT region
+$struct: Choice { u8 v; $fn:"from_u8"[$const_time](u8 b) -> Choice; $fn:"unwrap_u8"() -> u8; $fn:"not"[$const_time]() -> Choice; $fn:"and"[$const_time](Choice o) -> Choice; $fn:"or"[$const_time](Choice o) -> Choice; }
+$struct: CtOption[T] { T value; Choice is_some;
+    $fn:"new"[$const_time](T v, Choice is_some) -> CtOption[T];
+    $fn:"unwrap_or"[$const_time](T default) -> T;
+    $fn:"into_option"() -> Option[T];          # declassifies: the branch happens here, outside the CT region
 }
-$trait: ConditionallySelectable { $fn:"conditional_select"[$const_time](&Self a, &Self b, Choice c) -> Self; $fn:"conditional_assign"[$const_time](&mut self, &Self o, Choice c) -> void; }
-$trait: ConstantTimeEq { $fn:"ct_eq"[$const_time](&self, &Self o) -> Choice; }
-$trait: ConstantTimeGreater { $fn:"ct_gt"[$const_time](&self, &Self o) -> Choice; }
-$trait: ConstantTimeLess { $fn:"ct_lt"[$const_time](&self, &Self o) -> Choice; }
+$trait: ConditionallySelectable { $fn:"conditional_select"[$const_time](&Self a, &Self b, Choice c) -> Self; $fn:"conditional_assign"[$const_time](&Self o, Choice c) -> void; }
+$trait: ConstantTimeEq { $fn:"ct_eq"[$const_time](&Self o) -> Choice; }
+$trait: ConstantTimeGreater { $fn:"ct_gt"[$const_time](&Self o) -> Choice; }
+$trait: ConstantTimeLess { $fn:"ct_lt"[$const_time](&Self o) -> Choice; }
 
 $fn:"bytes_eq"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;       # PyCA constant_time.bytes_eq
 $cls: "ConstantTime" {
@@ -261,12 +261,12 @@ $struct: SecureAllocOpts {
     bool seal_after_init    <- false;  # mseal(2)-style: mapping may not be remapped or unmapped by later syscalls
 }
 $class: "SecureRegion" {
-    $fn:"as_slice"(&self) -> &$buf[u8];
-    $fn:"as_mut_slice"(&mut self) -> &mut $buf[u8];
-    $fn:"protect_noaccess"(&mut self) -> void;      # sodium_mprotect_noaccess: PROT_NONE until needed
-    $fn:"protect_readonly"(&mut self) -> void;      # sodium_mprotect_readonly
-    $fn:"protect_readwrite"(&mut self) -> void;     # sodium_mprotect_readwrite
-    $fn:"len"(&self) -> usize;
+    $fn:"as_slice"() -> &$buf[u8];
+    $fn:"as_mut_slice"() -> &mut $buf[u8];
+    $fn:"protect_noaccess"() -> void;      # sodium_mprotect_noaccess: PROT_NONE until needed
+    $fn:"protect_readonly"() -> void;      # sodium_mprotect_readonly
+    $fn:"protect_readwrite"() -> void;     # sodium_mprotect_readwrite
+    $fn:"len"() -> usize;
 }
 ```
 
@@ -279,7 +279,7 @@ $fn:"secure_random_bytes"(&mut $buf[u8] dest) -> Result[$void, CryptoError];    
 $fn:"secure_random_bytes_async"(&mut $buf[u8] dest) -> $handle[Result[$void, CryptoError]];   # ASYNC: completes when the kernel pool is initialised (getrandom blocking semantics, never busy-waits)
 $fn:"random_u32_uniform"(u32 upper_bound) -> u32;                                 # libsodium randombytes_uniform / Java nextInt(bound): unbiased (rejection sampling), COMPUTE
 $fn:"random_u64"() -> u64;
-$fn:"random_bytes_deterministic"(&mut $buf[u8] dest, &SecretKey<32> seed) -> void;   # randombytes_buf_deterministic: ChaCha20 keystream for tests/derivations only
+$fn:"random_bytes_deterministic"(&mut $buf[u8] dest, &SecretKey[32] seed) -> void;   # randombytes_buf_deterministic: ChaCha20 keystream for tests/derivations only
 
 # ISO/IEC 7816-4 padding (sodium_pad / sodium_unpad): constant-time w.r.t. the unpadded length
 $fn:"pad_iso7816"[$const_time](&mut $list[u8] buf, usize block_size) -> Result[usize, CryptoError];
@@ -302,9 +302,9 @@ $struct: Aes256GcmContext {
     $buf[u8, 12]: iv_nonce;
 
     $fn:"init"(&$buf[u8, 32] secret_key, &$buf[u8, 12] nonce) -> Aes256GcmContext;
-    $fn:"encrypt"(&self, &$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] auth_tag) -> Result[$void, CryptoError];    # COMPUTE
-    $fn:"decrypt"(&self, &$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] auth_tag, &mut $buf[u8] plaintext) -> Result[$void, CryptoError];     # COMPUTE; ERR_CRYPTO_VERIFICATION_FAILED, plaintext zeroed
-    $fn:"encrypt_async"(&self, &$buf[u8] plaintext_far, &$buf[u8] aad, &mut $buf[u8] ciphertext_far, &mut $buf[u8, 16] auth_tag) -> $handle[Result[$void, CryptoError]];   # ASYNC: far-tier bodies, 1 MiB windows
+    $fn:"encrypt"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] auth_tag) -> Result[$void, CryptoError];    # COMPUTE
+    $fn:"decrypt"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] auth_tag, &mut $buf[u8] plaintext) -> Result[$void, CryptoError];     # COMPUTE; ERR_CRYPTO_VERIFICATION_FAILED, plaintext zeroed
+    $fn:"encrypt_async"(&$buf[u8] plaintext_far, &$buf[u8] aad, &mut $buf[u8] ciphertext_far, &mut $buf[u8, 16] auth_tag) -> $handle[Result[$void, CryptoError]];   # ASYNC: far-tier bodies, 1 MiB windows
 }
 
 $struct: ChaCha20Poly1305Context {
@@ -312,15 +312,15 @@ $struct: ChaCha20Poly1305Context {
     $buf[u8, 12]: nonce;
 
     $fn:"init"(&$buf[u8, 32] secret_key, &$buf[u8, 12] nonce) -> ChaCha20Poly1305Context;
-    $fn:"seal"(&self, &$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] tag) -> Result[$void, CryptoError];
-    $fn:"open"(&self, &$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] tag, &mut $buf[u8] plaintext) -> Result[$void, CryptoError];
+    $fn:"seal"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] tag) -> Result[$void, CryptoError];
+    $fn:"open"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] tag, &mut $buf[u8] plaintext) -> Result[$void, CryptoError];
 }
 
-$struct: Sha256Digest { $buf[u8, 32]: bytes; $fn:"to_hex_string"(&self) -> string; }
+$struct: Sha256Digest { $buf[u8, 32]: bytes; $fn:"to_hex_string"() -> string; }
 $class: "Sha256Hasher" {
     $fn:"new"() -> Sha256Hasher;
-    $fn:"update"(&mut self, &$buf[u8] data) -> void;
-    $fn:"finalize"(self) -> Sha256Digest;
+    $fn:"update"(&$buf[u8] data) -> void;
+    $fn:"finalize"() -> Sha256Digest;
 }
 ```
 
@@ -350,15 +350,15 @@ The umbrella re-exports the thin high-level helpers below (full APIs in the memb
 | :--- | :--- | :--- |
 | `crypto::sha256(&$buf[u8]) -> Sha256Digest` | one-shot | `::hash` |
 | `crypto::hmac_sha256(&$buf[u8] key, &$buf[u8] msg) -> $buf[u8, 32]` | one-shot MAC | `::mac` |
-| `crypto::seal(&SecretKey<32>, &$buf[u8] plaintext, &$buf[u8] aad) -> $list[u8]` | XChaCha20-Poly1305 with random 24-byte nonce prefix (libsodium `crypto_secretbox_easy`/AEAD) | `::cipher` |
-| `crypto::open(&SecretKey<32>, &$buf[u8] sealed, &$buf[u8] aad) -> Result[Zeroizing<$list[u8]>, CryptoError]` | inverse | `::cipher` |
+| `crypto::seal(&SecretKey[32], &$buf[u8] plaintext, &$buf[u8] aad) -> $list[u8]` | XChaCha20-Poly1305 with random 24-byte nonce prefix (libsodium `crypto_secretbox_easy`/AEAD) | `::cipher` |
+| `crypto::open(&SecretKey[32], &$buf[u8] sealed, &$buf[u8] aad) -> Result[Zeroizing[$list[u8]], CryptoError]` | inverse | `::cipher` |
 | `crypto::sign(&Ed25519PrivateKey, &$buf[u8]) -> $buf[u8, 64]` / `crypto::verify` | libsodium `crypto_sign_detached` | `::ecc` |
 | `crypto::box_seal(&X25519PublicKey, &$buf[u8]) -> $list[u8]` | sealed box (`crypto_box_seal`): ephemeral X25519 + XSalsa20-Poly1305/XChaCha20 | `::dh` |
 | `crypto::kx_client_session_keys` / `kx_server_session_keys` | libsodium `crypto_kx` | `::dh` |
 | `crypto::secretstream_*` | libsodium `crypto_secretstream_xchacha20poly1305` chunked authenticated stream with rekeying and TAG_{MESSAGE,PUSH,REKEY,FINAL} | `::cipher` |
-| `crypto::pwhash_str(&Zeroizing<string> pw) -> string` / `pwhash_verify` | libsodium `crypto_pwhash_str` (Argon2id, encoded `$argon2id$...`) | `::kdf` |
-| `crypto::shorthash(&$buf[u8], &SecretKey<16>) -> u64` | SipHash-2-4 (`crypto_shorthash`) | `::mac` |
-| `crypto::auth(&SecretKey<32>, &$buf[u8]) -> $buf[u8, 32]` / `auth_verify` | HMAC-SHA-512-256 (`crypto_auth`) | `::mac` |
+| `crypto::pwhash_str(&Zeroizing[string] pw) -> string` / `pwhash_verify` | libsodium `crypto_pwhash_str` (Argon2id, encoded `$argon2id$...`) | `::kdf` |
+| `crypto::shorthash(&$buf[u8], &SecretKey[16]) -> u64` | SipHash-2-4 (`crypto_shorthash`) | `::mac` |
+| `crypto::auth(&SecretKey[32], &$buf[u8]) -> $buf[u8, 32]` / `auth_verify` | HMAC-SHA-512-256 (`crypto_auth`) | `::mac` |
 
 ---
 
@@ -557,7 +557,7 @@ assert_true(EcVrf::verify(&vrf_pk, b"epoch-4096", &beta, &pi));
 at $env:$path::$default <- "std.crypto.kdf" get .
 
 $var: Zeroizing[$buf[u8, 32]] master_key <- Argon2::derive_key(b"passphrase", &salt_16, mem_kib <- 65536u, iters <- 3u, lanes <- 4u)?;
-$var: $list<SecretShare> shares <- ShamirSecretShare::split(master_key.borrow(), threshold_k <- 3u, total_n <- 5u)?;
+$var: $list[SecretShare] shares <- ShamirSecretShare::split(master_key.borrow(), threshold_k <- 3u, total_n <- 5u)?;
 $var: Zeroizing[$buf[u8]] recovered <- ShamirSecretShare::combine(&shares[0..3])?;
 ```
 
@@ -641,23 +641,23 @@ $struct: Pkcs11KeyHandle { u64 object_handle; string label; $buf[u8] id; bool pr
 
 $class: "Pkcs11Module" {
     $static $fn:"load"(&str module_path) -> $handle[Result[Pkcs11Module, CryptoEnclaveError]];       # ASYNC (dlopen + C_Initialize); ERR_CRYPTO_ENCLAVE_MODULE_LOAD_FAILED
-    $fn:"slots"(&self, bool token_present_only <- true) -> $handle[Result[$list[Pkcs11SlotInfo], CryptoEnclaveError]];   # ASYNC (C_GetSlotList + C_GetTokenInfo)
-    $fn:"mechanisms"(&self, u32 slot_id) -> $handle[Result[$list[Pkcs11Mechanism], CryptoEnclaveError]];            # ASYNC (C_GetMechanismList)
-    $fn:"finalize"(self) -> $handle[Result[$void, CryptoEnclaveError]];                              # ASYNC (C_Finalize)
+    $fn:"slots"(bool token_present_only <- true) -> $handle[Result[$list[Pkcs11SlotInfo], CryptoEnclaveError]];   # ASYNC (C_GetSlotList + C_GetTokenInfo)
+    $fn:"mechanisms"(u32 slot_id) -> $handle[Result[$list[Pkcs11Mechanism], CryptoEnclaveError]];            # ASYNC (C_GetMechanismList)
+    $fn:"finalize"() -> $handle[Result[$void, CryptoEnclaveError]];                              # ASYNC (C_Finalize)
 }
 
 $class: "HsmPkcs11Session" {
     $static $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing[string] user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];   # ASYNC (legacy one-call form)
     $static $fn:"open_slot_async"(&Pkcs11Module m, u32 slot_id, &Zeroizing[string] user_pin) -> $handle[Result[HsmPkcs11Session, CryptoEnclaveError]];       # ASYNC; ERR_CRYPTO_ENCLAVE_LOGIN_FAILED
-    $fn:"find_key"(&self, &str label) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];                       # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_FOUND
-    $fn:"sign_with_resident_key"(&self, string key_label, &$buf[u8] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];    # ASYNC (legacy form, mechanism chosen from key type)
-    $fn:"sign_with_resident_key_async"(&self, &str key_label, Pkcs11Mechanism mech, &$buf[u8] data) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_USABLE
-    $fn:"decrypt"(&self, &Pkcs11KeyHandle k, Pkcs11Mechanism mech, &$buf[u8] ct) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];   # ASYNC
-    $fn:"generate_keypair"(&mut self, &str label, Pkcs11Mechanism gen_mech, &$buf[u8] params) -> $handle[Result[(Pkcs11KeyHandle, Pkcs11KeyHandle), CryptoEnclaveError]];   # ASYNC; private half non-extractable
-    $fn:"wrap_key"(&self, &Pkcs11KeyHandle wrapping, &Pkcs11KeyHandle target) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_EXTRACTABLE unless CKA_EXTRACTABLE
-    $fn:"derive_ecdh"(&self, &Pkcs11KeyHandle priv, &$buf[u8] peer_public) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];   # ASYNC; derived key stays inside token
-    $fn:"generate_random"(&self, usize n) -> $handle[Result[$buf[u8], CryptoEnclaveError]];                          # ASYNC (C_GenerateRandom)
-    $fn:"logout_async"(&mut self) -> $handle[Result[$void, CryptoEnclaveError]];                                      # ASYNC
+    $fn:"find_key"(&str label) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];                       # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_FOUND
+    $fn:"sign_with_resident_key"(string key_label, &$buf[u8] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];    # ASYNC (legacy form, mechanism chosen from key type)
+    $fn:"sign_with_resident_key_async"(&str key_label, Pkcs11Mechanism mech, &$buf[u8] data) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_USABLE
+    $fn:"decrypt"(&Pkcs11KeyHandle k, Pkcs11Mechanism mech, &$buf[u8] ct) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];   # ASYNC
+    $fn:"generate_keypair"(&str label, Pkcs11Mechanism gen_mech, &$buf[u8] params) -> $handle[Result[(Pkcs11KeyHandle, Pkcs11KeyHandle), CryptoEnclaveError]];   # ASYNC; private half non-extractable
+    $fn:"wrap_key"(&Pkcs11KeyHandle wrapping, &Pkcs11KeyHandle target) -> $handle[Result[$buf[u8], CryptoEnclaveError]];   # ASYNC; ERR_CRYPTO_ENCLAVE_KEY_NOT_EXTRACTABLE unless CKA_EXTRACTABLE
+    $fn:"derive_ecdh"(&Pkcs11KeyHandle priv, &$buf[u8] peer_public) -> $handle[Result[Pkcs11KeyHandle, CryptoEnclaveError]];   # ASYNC; derived key stays inside token
+    $fn:"generate_random"(usize n) -> $handle[Result[$buf[u8], CryptoEnclaveError]];                          # ASYNC (C_GenerateRandom)
+    $fn:"logout_async"() -> $handle[Result[$void, CryptoEnclaveError]];                                      # ASYNC
 }
 ```
 
@@ -673,15 +673,15 @@ $struct: Tpm2Quote { $buf[u8] attest; $buf[u8] signature; $buf[u8, 32] qualifyin
 
 $class: "Tpm2Context" {
     $static $fn:"open"(&str device <- "/dev/tpmrm0") -> $handle[Result[Tpm2Context, CryptoEnclaveError]];
-    $fn:"get_random"(&self, usize n) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
-    $fn:"pcr_read"(&self, &Tpm2PcrSelection sel) -> $handle[Result[$list[$buf[u8, 32]], CryptoEnclaveError]];
-    $fn:"create_primary_ecc"(&self, Hierarchy h <- Hierarchy::OWNER) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];       # SRK-style P-256 primary, restricted decrypt
-    $fn:"create_signing_key"(&self, &Tpm2KeyHandle parent, &Tpm2Policy policy) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];   # private area wrapped by parent; fixedTPM|fixedParent|sensitiveDataOrigin
-    $fn:"sign"(&self, &Tpm2KeyHandle k, &$buf[u8, 32] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
-    $fn:"seal"(&self, &Tpm2KeyHandle parent, &Zeroizing[$buf[u8]] secret, &Tpm2Policy policy) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
-    $fn:"unseal"(&self, &Tpm2KeyHandle parent, &$buf[u8] blob) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];       # ERR_CRYPTO_ENCLAVE_TPM_POLICY_FAILED when PCRs differ
-    $fn:"quote"(&self, &Tpm2KeyHandle ak, &Tpm2PcrSelection sel, &$buf[u8, 32] qualifying_nonce) -> $handle[Result[Tpm2Quote, CryptoEnclaveError]];
-    $fn:"nv_write"(&self, u32 nv_index, &$buf[u8] data) -> $handle[Result[$void, CryptoEnclaveError]];
+    $fn:"get_random"(usize n) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
+    $fn:"pcr_read"(&Tpm2PcrSelection sel) -> $handle[Result[$list[$buf[u8, 32]], CryptoEnclaveError]];
+    $fn:"create_primary_ecc"(Hierarchy h <- Hierarchy::OWNER) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];       # SRK-style P-256 primary, restricted decrypt
+    $fn:"create_signing_key"(&Tpm2KeyHandle parent, &Tpm2Policy policy) -> $handle[Result[Tpm2KeyHandle, CryptoEnclaveError]];   # private area wrapped by parent; fixedTPM|fixedParent|sensitiveDataOrigin
+    $fn:"sign"(&Tpm2KeyHandle k, &$buf[u8, 32] digest) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
+    $fn:"seal"(&Tpm2KeyHandle parent, &Zeroizing[$buf[u8]] secret, &Tpm2Policy policy) -> $handle[Result[$buf[u8], CryptoEnclaveError]];
+    $fn:"unseal"(&Tpm2KeyHandle parent, &$buf[u8] blob) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];       # ERR_CRYPTO_ENCLAVE_TPM_POLICY_FAILED when PCRs differ
+    $fn:"quote"(&Tpm2KeyHandle ak, &Tpm2PcrSelection sel, &$buf[u8, 32] qualifying_nonce) -> $handle[Result[Tpm2Quote, CryptoEnclaveError]];
+    $fn:"nv_write"(u32 nv_index, &$buf[u8] data) -> $handle[Result[$void, CryptoEnclaveError]];
 }
 
 $class: "Tpm2EnclaveQuote" {
@@ -698,10 +698,10 @@ $enum: KeyStoreKind : u8 { LINUX_KEYRING = 0, SECRET_SERVICE = 1, MACOS_KEYCHAIN
 $struct: KeyStoreEntry { string alias; string kind; u64 created_ns; bool hardware_backed; }
 $class: "KeyStore" {
     $static $fn:"open"(KeyStoreKind k, &str location) -> $handle[Result[KeyStore, CryptoEnclaveError]];       # ASYNC (may prompt / unlock)
-    $fn:"put_secret"(&mut self, &str alias, &Zeroizing[$buf[u8]] secret) -> $handle[Result[$void, CryptoEnclaveError]];
-    $fn:"get_secret"(&self, &str alias) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];            # ERR_CRYPTO_ENCLAVE_KEYSTORE_NO_ENTRY / _LOCKED
-    $fn:"aliases"(&self) -> $handle[Result[$list[KeyStoreEntry], CryptoEnclaveError]];
-    $fn:"delete"(&mut self, &str alias) -> $handle[Result[$void, CryptoEnclaveError]];
+    $fn:"put_secret"(&str alias, &Zeroizing[$buf[u8]] secret) -> $handle[Result[$void, CryptoEnclaveError]];
+    $fn:"get_secret"(&str alias) -> $handle[Result[Zeroizing[$buf[u8]], CryptoEnclaveError]];            # ERR_CRYPTO_ENCLAVE_KEYSTORE_NO_ENTRY / _LOCKED
+    $fn:"aliases"() -> $handle[Result[$list[KeyStoreEntry], CryptoEnclaveError]];
+    $fn:"delete"(&str alias) -> $handle[Result[$void, CryptoEnclaveError]];
 }
 ```
 Linux backend: kernel keyring (`add_key`, `keyctl_read`, user/session/persistent keyrings) uses `KEY_SPEC_USER_KEYRING`, keys never swap; Secret Service via D-Bus; Windows DPAPI `CryptProtectData` (user/machine scope) and CNG `NCryptCreatePersistedKey` with `MS_PLATFORM_CRYPTO_PROVIDER` (TPM-backed); macOS `SecItemAdd` with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and, for `MACOS_SECURE_ENCLAVE`, P-256 keys generated inside the Secure Enclave (non-exportable).
@@ -744,13 +744,13 @@ $fn:"tee_verify_evidence"(&TeeEvidence e, &$buf[u8, 64] expected_report_data, &$
 | Type / Primitive | Ownership & Memory Tier | Thread-Safety | Complexity / Cost | Exec class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `HardwareCryptoCaps` | Stack value (`Copy`); probed once via `cpuid` / `getauxval` | `Send + Sync`; immutable snapshot | O(1) cached after first call | COMPUTE | Also exposes `riscv_zk`, `sm3_sm4_hw` via `has_feature(str name)` |
-| `Zeroizing<T>` | Owns `T` in `mlock`-ed `$tier1_secure_sram` or `$tier2_dram` (`MADV_DONTDUMP`); `$secure_zero` on `$drop` | `Send` if `T: Send`; `Sync` if `T: Sync`; `borrow_mut` requires `&mut` | `new`/`drop` O(sizeof(T)) | COMPUTE; wipe = SYNC-GATE | No `Copy`, no `Display`; `$repr` emits `Zeroizing(<redacted>)` |
-| `SecretKey<BYTES>` | Fixed-size `Zeroizing<$buf[u8, BYTES]>` | `Send + Sync` (read-only borrow) | O(BYTES) on drop | COMPUTE | Compile-time length checked |
-| `SecretBox<T>` | like `Zeroizing<T>` plus no-format guarantee | same | O(1) | COMPUTE | `expose_secret` is lint-audited |
+| `Zeroizing[T]` | Owns `T` in `mlock`-ed `$tier1_secure_sram` or `$tier2_dram` (`MADV_DONTDUMP`); `$secure_zero` on `$drop` | `Send` if `T: Send`; `Sync` if `T: Sync`; `borrow_mut` requires `&mut` | `new`/`drop` O(sizeof(T)) | COMPUTE; wipe = SYNC-GATE | No `Copy`, no `Display`; `$repr` emits `Zeroizing(<redacted>)` |
+| `SecretKey[BYTES]` | Fixed-size `Zeroizing[$buf[u8, BYTES]]` | `Send + Sync` (read-only borrow) | O(BYTES) on drop | COMPUTE | Compile-time length checked |
+| `SecretBox[T]` | like `Zeroizing[T]` plus no-format guarantee | same | O(1) | COMPUTE | `expose_secret` is lint-audited |
 | `SecureRegion` | guard-paged, locked mapping | `Send`; not `Sync` (protection flags are per mapping) | mmap + 2 guard pages; page-aligned | COMPUTE; wipe SYNC-GATE | 3 pages minimum footprint (12 KiB at 4 KiB pages) |
-| `Choice`, `CtOption<T>` | stack values | `Send + Sync` | O(1) | COMPUTE | converting to `bool` requires `declassify` |
-| `Aes256GcmContext` / `ChaCha20Poly1305Context` | Owns expanded key schedule in locked memory; zeroed on `$drop` | `&self` for `encrypt`/`decrypt` with distinct nonces; **not** safe to reuse `(key, nonce)` | O(n) payload + O(1) key expansion | COMPUTE (+ ASYNC `_async`) | Prefer `AESGCM`/`ChaCha20Poly1305` in `::cipher` for new code |
-| `Sha256Hasher` | Owns 104-byte compression state on stack | `&mut self` for `update` | O(n) | COMPUTE | `finalize()` consumes state |
+| `Choice`, `CtOption[T]` | stack values | `Send + Sync` | O(1) | COMPUTE | converting to `bool` requires `declassify` |
+| `Aes256GcmContext` / `ChaCha20Poly1305Context` | Owns expanded key schedule in locked memory; zeroed on `$drop` | read-only operations for `encrypt`/`decrypt` with distinct nonces; **not** safe to reuse `(key, nonce)` | O(n) payload + O(1) key expansion | COMPUTE (+ ASYNC `_async`) | Prefer `AESGCM`/`ChaCha20Poly1305` in `::cipher` for new code |
+| `Sha256Hasher` | Owns 104-byte compression state on stack | mutating operations for `update` | O(n) | COMPUTE | `finalize()` consumes state |
 | `Pkcs11Module` | Owns dlopen handle and `CK_FUNCTION_LIST` | `Send + Sync` (Cryptoki `CKF_OS_LOCKING_OK`) | load ~ms | ASYNC | one `C_Initialize` per process; refcounted |
 | `HsmPkcs11Session` | Owns native PKCS#11 session handle; logs out & closes on `$drop` | one in-flight command per session (internal queue) | IPC / USB / PCIe latency (0.2–50 ms per op) | ASYNC | Private key material never enters host DRAM |
 | `Tpm2Context` / `Tpm2EnclaveQuote` | Handle to `/dev/tpmrm0` or TBS | Thread-safe per command (resource manager serialises) | ~5–50 ms hardware TPM round-trip (ECC sign ~30 ms) | ASYNC | Attests PCR bank with 32-byte nonce |
@@ -777,7 +777,7 @@ $fn:"tee_verify_evidence"(&TeeEvidence e, &$buf[u8, 64] expected_report_data, &$
 
 | Concept | Vetra (`$std::crypto`) | C (`OpenSSL 3` / `libsodium`) | C++ (`Botan` / `Crypto++`) | Python (`cryptography` / `secrets`) | Rust (`ring` / `zeroize` / `subtle`) | Java (`JCA` / `javax.crypto`) | Go (`crypto/*`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Locked zero-on-drop | `Zeroizing<T>` | `OPENSSL_cleanse` / `sodium_malloc` / `OPENSSL_secure_malloc` | `Botan::secure_vector<u8>` | `bytearray` (no mlock) | `zeroize::Zeroizing<T>` | `Arrays.fill` / `Destroyable` | none (GC) |
+| Locked zero-on-drop | `Zeroizing[T]` | `OPENSSL_cleanse` / `sodium_malloc` / `OPENSSL_secure_malloc` | `Botan::secure_vector<u8>` | `bytearray` (no mlock) | `zeroize::Zeroizing[T]` | `Arrays.fill` / `Destroyable` | none (GC) |
 | Guard pages | `SecureAlloc`/`SecureRegion` | `sodium_malloc`/`sodium_mprotect_*` | `Botan::Locking_Allocator` | N/A | `memsec`/`secrets` crate | N/A | N/A |
 | Constant-time eq | `constant_time_compare` / `ConstantTime::bytes_eq` | `CRYPTO_memcmp` / `sodium_memcmp` | `Botan::constant_time_compare` | `hmac.compare_digest` / `constant_time.bytes_eq` | `subtle::ConstantTimeEq` | `MessageDigest.isEqual` | `subtle.ConstantTimeCompare` |
 | CT select/copy | `ct_select_*`, `ct_conditional_copy` | `constant_time_select` (OpenSSL internal) | `CT::Mask` | N/A | `ConditionallySelectable` | N/A | `subtle.ConstantTimeSelect`/`ConstantTimeCopy` |
@@ -796,7 +796,7 @@ Not provided (consciously): Python GIL-related `hmac` caching, OpenSSL `ENGINE` 
 
 ## 7.5 Platform Notes & Test / Benchmark Guidance
 
-- **Linux**: `secure_random_bytes` uses `getrandom(2)` (no FD exhaustion); `Zeroizing<T>` uses `mlock(2)` + `madvise(MADV_DONTDUMP)` to exclude secrets from core dumps; `SecureAlloc` uses `memfd_secret(2)` when `secret_mem_fd` is set (kernel 5.14+) and `mseal(2)` (6.10+) for `seal_after_init`.
+- **Linux**: `secure_random_bytes` uses `getrandom(2)` (no FD exhaustion); `Zeroizing[T]` uses `mlock(2)` + `madvise(MADV_DONTDUMP)` to exclude secrets from core dumps; `SecureAlloc` uses `memfd_secret(2)` when `secret_mem_fd` is set (kernel 5.14+) and `mseal(2)` (6.10+) for `seal_after_init`.
 - **Windows**: uses `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)` and `VirtualLock`; `RtlSecureZeroMemory` semantics for `$secure_zero`; WER dump exclusion via `WerRegisterExcludedMemoryBlock`.
 - **macOS / BSD**: uses `SecRandomCopyBytes` / `arc4random_buf` and `mlock(2)`; `memset_s` for wipe; FreeBSD `MADV_NOCORE`.
 - **x86-64 / ARM64**: on x86-64 `rdrand`/`rdseed` are *mixed in* but never the sole source (SP 800-90C); on ARM64 `RNDRRS` likewise. DIT/DOITM discipline in 2.3.
@@ -832,7 +832,7 @@ $test: "iso7816_pad_roundtrip" {
 $test: "secure_region_guard_traps" {
     $var: SecureRegion r <- SecureAlloc::alloc(64, SecureAllocOpts::default())?;
     r.protect_readonly();
-    assert_trap_cap(|| r.as_mut_slice()[0] <- 1u8);       # capability trap, not UB
+    assert_trap_cap($lambda: r.as_mut_slice()[0] <- 1u8);       # capability trap, not UB
 }
 
 $bench: "aes256_gcm_1mib_throughput" {
@@ -860,11 +860,11 @@ $bench: "ct_compare_32b" {
 | C `if (memcmp(tag, exp, 16) == 0)` | `ConstantTime::bytes_eq(&tag, &exp)` |
 | C `sodium_malloc(n)` / `sodium_free` | `SecureAlloc::alloc(n)` / `$drop` |
 | C `RAND_bytes(buf, n)` | `secure_random_bytes(&mut buf)?` |
-| C++ `std::vector<uint8_t>` for keys | `Zeroizing<$list[u8]>` |
-| Java `byte[] key; ... Arrays.fill(key,0)` | `SecretKey<N>` (auto-wipe) |
+| C++ `std::vector<uint8_t>` for keys | `Zeroizing[$list[u8]]` |
+| Java `byte[] key; ... Arrays.fill(key,0)` | `SecretKey[N]` (auto-wipe) |
 | Java `KeyStore.getInstance("PKCS12")` | `KeyStore::open(KeyStoreKind::PKCS12_FILE, path)` |
 | Python `hmac.compare_digest(a,b)` | `ConstantTime::bytes_eq(&a, &b)` |
 | Python `secrets.randbelow(n)` | `random_u32_uniform(n)` |
-| Rust `Zeroizing<Vec<u8>>` | `Zeroizing<$list[u8]>` |
+| Rust `Zeroizing[Vec[u8]]` | `Zeroizing[$list[u8]]` |
 | Rust `subtle::Choice` | `Choice` |
-| Rust `secrecy::SecretBox` | `SecretBox<T>` |
+| Rust `secrecy::SecretBox` | `SecretBox[T]` |

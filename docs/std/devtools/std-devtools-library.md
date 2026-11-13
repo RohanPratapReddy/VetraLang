@@ -5,7 +5,7 @@
 - **NOTE**: It bridges and supercharges existing runtime and hardware primitives in [`$std::disp`](../graphics-flow/std-disp-library.md), [`$std::graphics`](../graphics-flow/std-graphics-library.md), [`$std::io`](../core/std-io-library.md), [`$std::firmware`](../systems/std-firmware-library.md), [`$std::daemon`](../systems/std-daemon-library.md), [`$std::kernel`](../systems/std-kernel-library.md), [`$std::engine`](../systems/std-engine-library.md), [`$std::driver`](../systems/std-driver-library.md), [`$std::bus`](../systems/std-bus-library.md), and [`$std::profiler`](../core/std-profiler-library.md), and pairs directly with server/desktop application backends in [`$std::backend`](../backend/std-backend-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2, execution model)**: Host/dev-time tooling under the Hyper-Async model. `COMPUTE`: span arithmetic, diagnostic rendering (`render_ansi`, `to_sarif_json`, `to_lsp_diagnostic_json`), ignore-rule matching, frame encoding/decoding, build-graph hashing of in-memory buffers, `TelemetryStream::try_publish`. `ASYNC` (returns `$handle[Result[T, DevtoolsError]]`): `FileWatcher::poll_batch`/`add_root`, `TelemetryStream::connect`/`publish`/`subscribe` delivery, `WorkbenchBuildGraph::execute_topological_parallel`, remote-cache access, `LspDiagnosticBridge` I/O, every spawn of an external tool. The package adds **no `SYNC-GATE`**: ring publication uses ordinary release/acquire atomics (the `__pipeline__` slot commit is not involved), and the durability fence for cache writes is owned by `$std::fs`. All former `Result[T, string]` signatures are `Result[T, DevtoolsError]`; `Option<T>`/`$chan<T>` spellings are `Option[T]`/`$chan[T]`; receivers use the dominant `&self`/`&mut self` form (gap `R2-A5-02`).
+- **NOTE (round 2, execution model)**: Host/dev-time tooling under the Hyper-Async model. `COMPUTE`: span arithmetic, diagnostic rendering (`render_ansi`, `to_sarif_json`, `to_lsp_diagnostic_json`), ignore-rule matching, frame encoding/decoding, build-graph hashing of in-memory buffers, `TelemetryStream::try_publish`. `ASYNC` (returns `$handle[Result[T, DevtoolsError]]`): `FileWatcher::poll_batch`/`add_root`, `TelemetryStream::connect`/`publish`/`subscribe` delivery, `WorkbenchBuildGraph::execute_topological_parallel`, remote-cache access, `LspDiagnosticBridge` I/O, every spawn of an external tool. The package adds **no `SYNC-GATE`**: ring publication uses ordinary release/acquire atomics (the `__pipeline__` slot commit is not involved), and the durability fence for cache writes is owned by `$std::fs`. All former `Result[T, string]` signatures are `Result[T, DevtoolsError]`; `Option[T]`/`$chan[T]` spellings are `Option[T]`/`$chan[T]`; methods take no explicit receiver (owner rule R3-1; bodies reach the instance through `$cslf`).
 
 ## Table of contents
 
@@ -144,8 +144,8 @@ $struct: SourceSpan {
 
 $struct: CodeFix {
     string title;
-    $list<SourceSpan>: replace_spans;
-    $list<string>: replacements;
+    $list[SourceSpan]: replace_spans;
+    $list[string]: replacements;
     bool is_safe_auto_apply;
 }
 
@@ -153,19 +153,19 @@ $struct: Diagnostic {
     string code;               # e.g., "A11Y-CONTRAST-001", "FW-STACK-04", "DRV-DMA-BOUNDS"
     Severity severity;
     string headline;
-    $list<SourceSpan>: primary_spans;
-    $list<SourceSpan>: secondary_notes;
+    $list[SourceSpan]: primary_spans;
+    $list[SourceSpan]: secondary_notes;
     Option[string] help_text;
-    $list<CodeFix>: fixes;
+    $list[CodeFix]: fixes;
     Option[string] doc_url;                # rule documentation (SARIF `helpUri`, LSP `codeDescription.href`)
-    $list<string> tags;                    # "unnecessary" | "deprecated" (LSP DiagnosticTag), "security", "a11y", ...
+    $list[string] tags;                    # "unnecessary" | "deprecated" (LSP DiagnosticTag), "security", "a11y", ...
     Option[string] fingerprint;            # stable hash for baselining/dedup (SARIF `partialFingerprints`)
 
-    $fn:"render_ansi"(&self, u16 terminal_width, bool color_enabled) -> string;       # COMPUTE
-    $fn:"to_sarif_json"(&self) -> string;                                              # COMPUTE
-    $fn:"to_lsp_diagnostic_json"(&self) -> string;                                     # COMPUTE
-    $fn:"batch_to_sarif"($list<Diagnostic> &diags) -> string;                          # COMPUTE: one `run` (used by the CLI example)
-    $fn:"validate"(&self, &$list<SourceFileView> files) -> Result[$void, DevtoolsError]; # COMPUTE: every span in range, on UTF-8 char boundaries, line/col consistent with byte offsets
+    $fn:"render_ansi"(u16 terminal_width, bool color_enabled) -> string;       # COMPUTE
+    $fn:"to_sarif_json"() -> string;                                              # COMPUTE
+    $fn:"to_lsp_diagnostic_json"() -> string;                                     # COMPUTE
+    $fn:"batch_to_sarif"($list[Diagnostic] &diags) -> string;                          # COMPUTE: one `run` (used by the CLI example)
+    $fn:"validate"(&$list[SourceFileView] files) -> Result[$void, DevtoolsError]; # COMPUTE: every span in range, on UTF-8 char boundaries, line/col consistent with byte offsets
 }
 
 $struct: SourceFileView { string path; string text; }
@@ -188,20 +188,20 @@ $struct: FileWatchEvent {
 }
 
 $class: "FileWatcher" {
-    $field: $list<string> watch_roots;
-    $field: $list<string> include_globs;
-    $field: $list<string> ignore_globs;
+    $field: $list[string] watch_roots;
+    $field: $list[string] include_globs;
+    $field: $list[string] ignore_globs;
     $field: u64 debounce_ms;
 
     $fn:"new"(u64 debounce_ms) -> FileWatcher;
-    $fn:"add_root"(&mut self, string dir, bool recursive) -> $handle[Result[$void, DevtoolsError]];   # ASYNC: registers kernel watches (recursive roots are walked)
-    $fn:"remove_root"(&mut self, string dir) -> $handle[Result[$void, DevtoolsError]];
-    $fn:"poll_batch"(&mut self, u64 timeout_ms) -> $handle[Result[$list<FileWatchEvent>, DevtoolsError]];   # ASYNC: parks until events arrive or the timeout elapses (empty list)
-    $fn:"respect_gitignore"(&mut self, bool on) -> $void;               # `.gitignore`/`.ignore`/`.git/info/exclude`/global excludes with gitignore precedence (later rule wins, `!` negation, trailing `/` = dirs only, `**`)
-    $fn:"watch_attributes"(&mut self, bool on) -> $void;
-    $fn:"follow_symlinks"(&mut self, bool on) -> $void;                  # default false; loops detected by (dev, inode)
-    $fn:"set_backend"(&mut self, WatchBackend backend) -> $void;
-    $fn:"rescan"(&mut self, string root) -> $handle[Result[$list<FileWatchEvent>, DevtoolsError]];     # after Overflow: synthesises Created/Removed/Modified from a directory diff
+    $fn:"add_root"(string dir, bool recursive) -> $handle[Result[$void, DevtoolsError]];   # ASYNC: registers kernel watches (recursive roots are walked)
+    $fn:"remove_root"(string dir) -> $handle[Result[$void, DevtoolsError]];
+    $fn:"poll_batch"(u64 timeout_ms) -> $handle[Result[$list[FileWatchEvent], DevtoolsError]];   # ASYNC: parks until events arrive or the timeout elapses (empty list)
+    $fn:"respect_gitignore"(bool on) -> $void;               # `.gitignore`/`.ignore`/`.git/info/exclude`/global excludes with gitignore precedence (later rule wins, `!` negation, trailing `/` = dirs only, `**`)
+    $fn:"watch_attributes"(bool on) -> $void;
+    $fn:"follow_symlinks"(bool on) -> $void;                  # default false; loops detected by (dev, inode)
+    $fn:"set_backend"(WatchBackend backend) -> $void;
+    $fn:"rescan"(string root) -> $handle[Result[$list[FileWatchEvent], DevtoolsError]];     # after Overflow: synthesises Created/Removed/Modified from a directory diff
 }
 
 $enum: WatchBackend { Auto, Inotify, Fanotify, FsEvents, Kqueue, ReadDirectoryChanges, Poll(u64 interval_ms) }
@@ -269,12 +269,12 @@ $class: "TelemetryStream" {
 
     $fn:"create_ring"(string channel_name, u64 capacity_bytes) -> Result[TelemetryStream, DevtoolsError];         # COMPUTE: shared-memory ring (`$tier2_dram`, `shm_open`/section)
     $fn:"connect"(string endpoint_uri) -> $handle[Result[TelemetryStream, DevtoolsError]];                         # ASYNC (socket/WebSocket handshake)
-    $fn:"publish"(&mut self, TelemetryFrame frame) -> $handle[Result[$void, DevtoolsError]];                       # ASYNC: remote endpoints; ring endpoints complete immediately
-    $fn:"try_publish"(&mut self, TelemetryFrame frame) -> Result[$void, DevtoolsError];                            # COMPUTE: lock-free ring push, never parks (use from ISR bottom halves / RTT readers)
-    $fn:"subscribe"(&mut self, $list<TelemetryChannelKind> filter) -> $chan[TelemetryFrame];                       # delivered through a `$chan[T]`; `recv` is ASYNC
-    $fn:"set_ring_policy"(&mut self, RingPolicy p) -> $void;
-    $fn:"stats"(&self) -> TelemetryStats;                                                                          # COMPUTE
-    $fn:"resume_from"(&mut self, u64 last_seq) -> $handle[Result[u64, DevtoolsError]];                             # ASYNC: remote replay of frames > last_seq still in the producer ring; returns frames recovered
+    $fn:"publish"(TelemetryFrame frame) -> $handle[Result[$void, DevtoolsError]];                       # ASYNC: remote endpoints; ring endpoints complete immediately
+    $fn:"try_publish"(TelemetryFrame frame) -> Result[$void, DevtoolsError];                            # COMPUTE: lock-free ring push, never parks (use from ISR bottom halves / RTT readers)
+    $fn:"subscribe"($list[TelemetryChannelKind] filter) -> $chan[TelemetryFrame];                       # delivered through a `$chan[T]`; `recv` is ASYNC
+    $fn:"set_ring_policy"(RingPolicy p) -> $void;
+    $fn:"stats"() -> TelemetryStats;                                                                          # COMPUTE
+    $fn:"resume_from"(u64 last_seq) -> $handle[Result[u64, DevtoolsError]];                             # ASYNC: remote replay of frames > last_seq still in the producer ring; returns frames recovered
 }
 
 $struct: TelemetryStats { u64 published; u64 dropped_frames; u64 bytes; u64 subscribers; u64 max_lag_frames; }
@@ -393,13 +393,13 @@ $async $fn:"firmware_monitor_tui"(string elf_path, string svd_path) -> Result[$v
     $var: tui.TerminalSession term <- tui.TerminalSession::enter_raw(alt_screen <- true, mouse <- true)?;
     $var: tui.CellBuffer front <- tui.CellBuffer::new(term.size());
     $var: tui.CellBuffer back <- tui.CellBuffer::new(term.size());
-    $var: $list<string> rtt_lines <- [];
+    $var: $list[string] rtt_lines <- [];
 
     $loop {
-        $var: $list<u8> chunk <- probe.rtt_read_channel(0u);
+        $var: $list[u8] chunk <- probe.rtt_read_channel(0u);
         $if (chunk.len() > 0u) { rtt_lines.push(string::from_utf8_lossy(&chunk)); }
 
-        $var: $list<tui.Rect> panes <- tui.Layout::horizontal([
+        $var: $list[tui.Rect] panes <- tui.Layout::horizontal([
             tui.Constraint::Percentage(35), tui.Constraint::Fill(1)
         ]).split(back.area());
 
@@ -432,7 +432,7 @@ $struct: UxAuditCli {
 
 $fn:"main"() -> ExitCode {
     $var: UxAuditCli args <- UxAuditCli::parse_env();
-    $var: $list<Diagnostic> diags <- DesignTokenCompiler::from_file(args.tokens_json)
+    $var: $list[Diagnostic] diags <- DesignTokenCompiler::from_file(args.tokens_json)
         .validate_contrast(ContrastLevel::from_str(args.wcag_level));
 
     $if (args.json_output) {
@@ -468,7 +468,7 @@ at $env:$path::$default <- "std.devtools.gui" get .
 
 $test: "checkout_dialog_visual_and_a11y_regression" {
     $var: gui.RetainedApp app <- build_checkout_app();
-    $var: $list<gui.A11yIssue> a11y_issues <- gui.A11yTreeBridge::audit_tree(&app.root_node());
+    $var: $list[gui.A11yIssue] a11y_issues <- gui.A11yTreeBridge::audit_tree(&app.root_node());
     assert_eq(a11y_issues.len(), 0u);
 
     gui.SnapshotHarness::assert_gui_snapshot(
@@ -493,16 +493,16 @@ $async $fn:"dev_loop"(string root) -> Result[$void, DevtoolsError] {
     $var: TelemetryStream tele <- TelemetryStream::create_ring("workbench", 4194304u64)?;
 
     $loop {
-        $var: $list<FileWatchEvent> evs <- await w.poll_batch(1000u64)?;
+        $var: $list[FileWatchEvent] evs <- await w.poll_batch(1000u64)?;
         $if (evs.is_empty()) { $continue; }
-        $if (evs.iter().any(($fn(&FileWatchEvent e) -> bool { $ret e.kind == WatchEventKind::Overflow; }))) {
+        $if (evs.iter().any($lambda(&FileWatchEvent e): e.kind == WatchEventKind::Overflow)) {
             evs = await w.rescan(root)?;
         }
-        g.mark_dirty(evs.iter().map(($fn(&FileWatchEvent e) -> string { $ret e.path.clone(); })).collect());
+        g.mark_dirty(evs.iter().map($lambda(&FileWatchEvent e): e.path.clone()).collect());
         $match (await g.execute_topological_parallel(16u16)) {
             Ok(n)    => { tele.try_publish(status_frame("built", n))?; },
             Err(DevtoolsError::ERR_DEVTOOLS_BUILD_STEP_FAILED(failed)) => {
-                $var: $list<Diagnostic> diags <- g.collect_diagnostics();
+                $var: $list[Diagnostic] diags <- g.collect_diagnostics();
                 $std::io::println("{}", LspDiagnosticBridge::publish_diagnostics_jsonrpc("file:///ws/main.vt", &diags));
                 tele.try_publish(status_frame("failed", failed))?;
             },
@@ -523,40 +523,40 @@ $enum: SandboxMode { None, TempDirOnly, Namespaced }          # Namespaced = Lin
 
 $struct: BuildTask {
     string id;
-    $list<string> command;                 # argv, no shell
-    $list<string> inputs;                  # files and globs (hashed by content)
-    $list<string> outputs;
-    $list<string> depends_on;              # task ids
-    $map<string, string> env;              # only these variables enter the action key
+    $list[string] command;                 # argv, no shell
+    $list[string] inputs;                  # files and globs (hashed by content)
+    $list[string] outputs;
+    $list[string] depends_on;              # task ids
+    $map[string, string] env;              # only these variables enter the action key
     string tool_version;                   # compiler/linter version string (part of the key)
     bool cacheable <- true;
 }
 
 $class: "WorkbenchBuildGraph" {
     $fn:"new"(string cache_dir) -> WorkbenchBuildGraph;
-    $fn:"add_task"(&mut self, BuildTask task) -> Result[$void, DevtoolsError];                    # COMPUTE: duplicate id -> ERR_DEVTOOLS_BUILD_GRAPH_CYCLE("invalid graph: duplicate task id ...") (the variant covers all graph-structure errors)
-    $fn:"validate"(&self) -> Result[$void, DevtoolsError];                                          # COMPUTE: unknown dependency or cycle -> ERR_DEVTOOLS_BUILD_GRAPH_CYCLE with the offending path; also run implicitly by execute_topological_parallel
-    $fn:"compute_blake3_input_digest"(&self, $list<string> source_files) -> $handle[Result[string, DevtoolsError]];     # ASYNC (reads files); hex digest
-    $fn:"execute_topological_parallel"(&mut self, u16 max_workers) -> $handle[Result[u32, DevtoolsError]];             # ASYNC: returns the number of tasks executed (cache hits excluded); first failure carries the failed-task count
-    $fn:"mark_dirty"(&mut self, $list<string> changed_paths) -> $void;                            # COMPUTE: invalidates tasks whose inputs changed (reverse-dependency walk)
-    $fn:"set_remote_cache"(&mut self, Option[string] endpoint, CacheMode mode) -> $void;          # Bazel Remote Execution API v2 compatible CAS + ActionCache
-    $fn:"set_failure_policy"(&mut self, FailurePolicy p) -> $void;
-    $fn:"set_sandbox"(&mut self, SandboxMode m) -> $void;
-    $fn:"explain"(&self, string task_id) -> string;                                               # COMPUTE: which input/env/tool change invalidated the task (first differing component of the action key)
-    $fn:"collect_diagnostics"(&self) -> $list<Diagnostic>;                                        # COMPUTE: parsed from tool output (rustc/clang/gcc JSON or SARIF) of failed tasks
-    $fn:"critical_path"(&self) -> $list<string>;                                                  # COMPUTE: longest dependency chain by recorded durations
-    $fn:"prune_cache"(&mut self, u64 max_bytes) -> $handle[Result[u64, DevtoolsError]];           # ASYNC: LRU eviction; returns bytes freed
+    $fn:"add_task"(BuildTask task) -> Result[$void, DevtoolsError];                    # COMPUTE: duplicate id -> ERR_DEVTOOLS_BUILD_GRAPH_CYCLE("invalid graph: duplicate task id ...") (the variant covers all graph-structure errors)
+    $fn:"validate"() -> Result[$void, DevtoolsError];                                          # COMPUTE: unknown dependency or cycle -> ERR_DEVTOOLS_BUILD_GRAPH_CYCLE with the offending path; also run implicitly by execute_topological_parallel
+    $fn:"compute_blake3_input_digest"($list[string] source_files) -> $handle[Result[string, DevtoolsError]];     # ASYNC (reads files); hex digest
+    $fn:"execute_topological_parallel"(u16 max_workers) -> $handle[Result[u32, DevtoolsError]];             # ASYNC: returns the number of tasks executed (cache hits excluded); first failure carries the failed-task count
+    $fn:"mark_dirty"($list[string] changed_paths) -> $void;                            # COMPUTE: invalidates tasks whose inputs changed (reverse-dependency walk)
+    $fn:"set_remote_cache"(Option[string] endpoint, CacheMode mode) -> $void;          # Bazel Remote Execution API v2 compatible CAS + ActionCache
+    $fn:"set_failure_policy"(FailurePolicy p) -> $void;
+    $fn:"set_sandbox"(SandboxMode m) -> $void;
+    $fn:"explain"(string task_id) -> string;                                               # COMPUTE: which input/env/tool change invalidated the task (first differing component of the action key)
+    $fn:"collect_diagnostics"() -> $list[Diagnostic];                                        # COMPUTE: parsed from tool output (rustc/clang/gcc JSON or SARIF) of failed tasks
+    $fn:"critical_path"() -> $list[string];                                                  # COMPUTE: longest dependency chain by recorded durations
+    $fn:"prune_cache"(u64 max_bytes) -> $handle[Result[u64, DevtoolsError]];           # ASYNC: LRU eviction; returns bytes freed
 }
 
 $class: "LspDiagnosticBridge" {
-    $fn:"publish_diagnostics_jsonrpc"(string file_uri, &$list<Diagnostic> diags) -> string;     # COMPUTE: `textDocument/publishDiagnostics` notification (with `Content-Length` framing via `frame_message`)
+    $fn:"publish_diagnostics_jsonrpc"(string file_uri, &$list[Diagnostic] diags) -> string;     # COMPUTE: `textDocument/publishDiagnostics` notification (with `Content-Length` framing via `frame_message`)
     $fn:"frame_message"(string json) -> string;                                                  # `Content-Length: N\r\n\r\n<json>` (N in bytes)
-    $fn:"code_actions"(string file_uri, &SourceSpan range, &$list<Diagnostic> diags) -> string;  # COMPUTE: `textDocument/codeAction` response from CodeFix (quickfix kind, `isPreferred` for safe fixes)
-    $fn:"serve_stdio"(&mut self, &DiagnosticSource src) -> $handle[Result[$void, DevtoolsError]]; # ASYNC: minimal LSP server (initialize, didOpen/didChange/didSave, publishDiagnostics pull+push, shutdown/exit)
+    $fn:"code_actions"(string file_uri, &SourceSpan range, &$list[Diagnostic] diags) -> string;  # COMPUTE: `textDocument/codeAction` response from CodeFix (quickfix kind, `isPreferred` for safe fixes)
+    $fn:"serve_stdio"(&DiagnosticSource src) -> $handle[Result[$void, DevtoolsError]]; # ASYNC: minimal LSP server (initialize, didOpen/didChange/didSave, publishDiagnostics pull+push, shutdown/exit)
 }
 
 $class: "SarifReportAggregator" {
-    $fn:"merge_runs"(&$list<$list<Diagnostic>> tool_runs) -> string;
+    $fn:"merge_runs"(&$list[$list[Diagnostic]] tool_runs) -> string;
     $fn:"baseline"(string sarif_json, string baseline_sarif_json) -> string;                     # sets `baselineState: new|unchanged|absent|updated` using fingerprints
 }
 ```
@@ -667,7 +667,7 @@ $test: "watcher_debounces_atomic_save" {
     write_file(d.path().join("a.vt.swp"), "x");
     write_file(d.path().join("a.vt.tmp"), "new");
     rename(d.path().join("a.vt.tmp"), d.path().join("a.vt"));
-    $var: $list<FileWatchEvent> evs <- w.poll_batch(500u64).await_blocking_in_test().unwrap();
+    $var: $list[FileWatchEvent] evs <- w.poll_batch(500u64).await_blocking_in_test().unwrap();
     assert_eq(evs.len(), 1u64);
     assert_eq(evs[0].kind, WatchEventKind::Modified);
     assert(evs[0].path.ends_with("a.vt"));

@@ -163,6 +163,10 @@ Hardware-accelerated mathematical containers with first-class matrix and polynom
 - **Docstrings**: a first-statement `'''...'''` or `"""..."""` literal in a module, `$fn`, `$mtd`, `$cls`, `$struct`, `$trait`, `$enum` or `$stmac` is exposed as `$doc` (and via `$std::reflect`), normalised like Python's `inspect.cleandoc`, and stripped in `$release` unless `$keep_docs: true`.
 - **Return / yield**: `$ret` returns; `$yld` is the generator yield (Python `yield` semantics); `$yield` is the cooperative scheduler yield and is a different thing. Bare `ret`, `yld` and `yield` are ordinary identifiers, not keywords (`E0811` if used as statements).
 - **Result types**: `Result[T, E]` and `Option[T]` (bracket form; the error type is mandatory). Angle brackets (`Result<T, E>`) are not valid Vetra.
+- **Generics use square brackets** (R3-2): `$list[T]`, `$dict[K, V]`, `$vec[f64, 4]`, `$mat[f64, 3, 3]`, `$tensor[f32, [8, 12]]`. The same `[...]` also indexes and slices (`xs[i]`, `xs[a:b]`); type position versus expression position decides which (rules in `docs/conventions/oop-and-meta-programming.md` Section 10.4).
+- **No receiver parameter** (R3-1): methods and functions never list `&self` / `&mut self` / `self`; the instance is `$cslf` inside class method bodies, `$fslf` is the original function inside `@fn` modifications (`docs/conventions/struct,classes-and-functions.md` Section 4.5).
+- **Array literals** (R3-3): `[value; N]` (`[0u8; 64]`) is the canonical way to define a fixed-size array at its declaration; `[a, b, c]` is the element list (`docs/conventions/datatypes,buffers,registers-and-containers.md` Section 6.7).
+- **Lambdas** (R3-4): `$lambda{$name}(*args, **kwargs)?: body`; one line without braces (statements separated by `;`); if it needs braces, define a `$fn` and bind it instead (`docs/conventions/struct,classes-and-functions.md` Section 30.1). `|x| expr` is not Vetra.
 - **Memory tiers**: six `$vmem` tiers, `$tier0_cache` to `$tier5_storage`; other `$tier*` spellings are aliases of these.
 
 ---

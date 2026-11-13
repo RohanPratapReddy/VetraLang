@@ -188,16 +188,16 @@ $struct: Match {
         $ret None;
     }
 
-    $fn:"all_groups"() -> $list<string> {
-        $var: $list<string> result <- [];
+    $fn:"all_groups"() -> $list[string] {
+        $var: $list[string] result <- [];
         for (g in groups) {
             result.push(g.value);
         }
         $ret result;
     }
 
-    $fn:"to_dict"() -> $dict<string, string> {
-        $var: $dict<string, string> map <- {};
+    $fn:"to_dict"() -> $dict[string, string] {
+        $var: $dict[string, string] map <- {};
         for ((k, v) in named_groups) {
             if (v.participated) { map.insert(k, v.value); }
         }
@@ -247,7 +247,7 @@ $class: "Pattern" {
     $fn:"shortest_match"(string text) -> Option[u64];                          # end of the earliest-ending match
     $fn:"match_prefix"(string text) -> Option[Match];                          # anchored at offset 0 (Python re.match)
     $fn:"fullmatch"(string text) -> Option[Match];                             # must span the whole text (Python re.fullmatch)
-    $fn:"findall"(string text) -> $list<Match>;
+    $fn:"findall"(string text) -> $list[Match];
     $fn:"finditer"(string text) -> MatchIterator;
     $fn:"finditer_views"(string text) -> MatchIterator;                        # Match.matched_text borrows the haystack (valid until next())
     $fn:"captures_len"() -> u32;                                               # number of groups including group 0
@@ -255,9 +255,9 @@ $class: "Pattern" {
     $fn:"group_index"(string name) -> Option[u32];
 
     # Splitting
-    $fn:"split"(string text, u32 max_split) -> $list<string>;                  # max_split == 0: unlimited (Python semantics, captures NOT included)
-    $fn:"split_keep_captures"(string text, u32 max_split) -> $list<string>;    # Python re.split with capturing groups
-    $fn:"splitn"(string text, u32 n) -> $list<string>;                         # at most n pieces (Rust splitn)
+    $fn:"split"(string text, u32 max_split) -> $list[string];                  # max_split == 0: unlimited (Python semantics, captures NOT included)
+    $fn:"split_keep_captures"(string text, u32 max_split) -> $list[string];    # Python re.split with capturing groups
+    $fn:"splitn"(string text, u32 n) -> $list[string];                         # at most n pieces (Rust splitn)
 
     # String & Buffer Substitution
     $fn:"sub"(string replacement, string text, u32 count) -> Result[string, RegexError];   # template: $1 ${name} $$ / \1 \g<name> \\ ; count 0 = all
@@ -313,7 +313,7 @@ Implemented as one multi-pattern DFA (shared prefix literals through Aho-Corasic
 
 ```vetra
 $test: "sub_template_named_and_numbered" {
-    $var: Pattern p <- Pattern.must_compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})", RegexFlags::None);
+    $var: Pattern p <- Pattern.must_compile(r"(?P[y]\d{4})-(?P[m]\d{2})-(?P[d]\d{2})", RegexFlags::None);
     assert_eq(p.sub("${d}/${m}/${y}", "due 2026-11-13!", 0).unwrap(), "due 13/11/2026!");
     assert_eq(p.sub("$1$1", "2026-11-13", 0).unwrap(), "20262026");
     assert_eq(p.sub("${missing}", "2026-11-13", 0), Err(RegexError::ERR_RE_INVALID_CAPTURE_GROUP));
@@ -417,17 +417,17 @@ $class: "GrepEngine" {
     $field: GrepConfig config;
 
     $fn:"new"(Pattern pattern, GrepConfig config) -> GrepEngine;
-    $fn:"search_string"(string content) -> $list<GrepLineMatch>;                                    # COMPUTE
-    $fn:"search_file"(string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]];       # ASYNC
-    $fn:"search_directory"(string dir_path, bool recursive) -> $handle[Result[$list<GrepLineMatch>, RegexError]];   # ASYNC, parallel
+    $fn:"search_string"(string content) -> $list[GrepLineMatch];                                    # COMPUTE
+    $fn:"search_file"(string file_path) -> $handle[Result[$list[GrepLineMatch], RegexError]];       # ASYNC
+    $fn:"search_directory"(string dir_path, bool recursive) -> $handle[Result[$list[GrepLineMatch], RegexError]];   # ASYNC, parallel
     $fn:"search_directory_streaming"(string dir_path, bool recursive, &mut dyn GrepSink sink) -> $handle[Result[GrepSummary, RegexError]];   # ASYNC, bounded memory
     $fn:"count_matches"(string file_path) -> $handle[Result[u64, RegexError]];                     # ASYNC
 }
 
 $trait: GrepSink {
-    $fn:"on_match"(&mut self, &GrepLineMatch m) -> bool;     # return false to stop the whole search
-    $fn:"on_file_begin"(&mut self, str path) -> void;
-    $fn:"on_file_end"(&mut self, str path, u64 matches) -> void;
+    $fn:"on_match"(&GrepLineMatch m) -> bool;     # return false to stop the whole search
+    $fn:"on_file_begin"(str path) -> void;
+    $fn:"on_file_end"(str path, u64 matches) -> void;
 }
 ```
 
@@ -445,9 +445,9 @@ $fn:"is_match"(string pattern, string text, RegexFlags flags) -> Result[bool, Re
 $fn:"search"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
 $fn:"match_prefix"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
 $fn:"fullmatch"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
-$fn:"findall"(string pattern, string text, RegexFlags flags) -> Result[$list<Match>, RegexError];
+$fn:"findall"(string pattern, string text, RegexFlags flags) -> Result[$list[Match], RegexError];
 $fn:"finditer"(string pattern, string text, RegexFlags flags) -> Result[MatchIterator, RegexError];
-$fn:"split"(string pattern, string text, u32 max_split, RegexFlags flags) -> Result[$list<string>, RegexError];
+$fn:"split"(string pattern, string text, u32 max_split, RegexFlags flags) -> Result[$list[string], RegexError];
 $fn:"sub"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> Result[string, RegexError];
 $fn:"subn"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> Result[(string, u64), RegexError];
 $fn:"escape"(string raw_string) -> string;
@@ -456,9 +456,9 @@ $fn:"cache_info"() -> (u64 hits, u64 misses, u64 size, u64 capacity);
 $fn:"set_cache_capacity"(u64 entries) -> void;
 
 # Linux Grep System Utilities (ASYNC: file I/O)
-$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> $handle[Result[$list<GrepLineMatch>, RegexError]];
-$fn:"vgrep"(string pattern, string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]]; # Inverted
-$fn:"igrep"(string pattern, string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]]; # Case-insensitive
+$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> $handle[Result[$list[GrepLineMatch], RegexError]];
+$fn:"vgrep"(string pattern, string file_path) -> $handle[Result[$list[GrepLineMatch], RegexError]]; # Inverted
+$fn:"igrep"(string pattern, string file_path) -> $handle[Result[$list[GrepLineMatch], RegexError]]; # Case-insensitive
 ```
 
 The module-level functions return `Result` because the pattern string is runtime data (Python raises `re.error`; Rust `Regex::new` returns `Result`); a failing compile is never cached. `escape` quotes exactly the characters `\ . + * ? ( ) | [ ] { } ^ $ # & - ~` and whitespace (so the result is safe in `Extended` mode and inside classes), and leaves all other bytes, including non-ASCII, untouched.
@@ -709,7 +709,7 @@ at $env:$path::$default <- "std.regex" get { "Pattern", "RegexFlags" }
 $fn:"process_log_entry"(string log_line) -> string {
     # Named group regex pattern
     $var: Pattern pat <- Pattern.must_compile(
-        r"(?P<date>\d{4}-\d{2}-\d{2})\s+(?P<level>[A-Z]+)\s+(?P<msg>.*)",
+        r"(?P[date]\d{4}-\d{2}-\d{2})\s+(?P[level][A-Z]+)\s+(?P[msg].*)",
         RegexFlags::None
     );
 
@@ -728,7 +728,7 @@ $fn:"process_log_entry"(string log_line) -> string {
 # Dynamic replacement with callback function
 $fn:"mask_sensitive_data"(string text) -> string {
     $var: Pattern ssn_pat <- Pattern.must_compile(r"\d{3}-\d{2}-\d{4}", RegexFlags::None);
-    $ret ssn_pat.sub_func(fn(Match m) -> string { $ret "***-**-****"; }, text);
+    $ret ssn_pat.sub_func($lambda(m): "***-**-****", text);
 }
 ```
 
@@ -751,7 +751,7 @@ $async $fn:"audit_server_logs"(string log_file_path) -> void {
     $var: Pattern pat <- Pattern.must_compile("HTTP/200 OK", RegexFlags::None);
     $var: GrepEngine engine <- GrepEngine.new(pat, cfg);
 
-    $var: Result[$list<GrepLineMatch>, RegexError] res <- await engine.search_file(log_file_path);
+    $var: Result[$list[GrepLineMatch], RegexError] res <- await engine.search_file(log_file_path);
     $match (res) {
         Ok(matches) => {
             for (m in matches) {
@@ -850,7 +850,7 @@ $enum: RegexError : u16 {
 $impl: RegexError {
     # lossless wrapper used by the engine API of regex-parser-engine.md section 19
     $fn:"from_engine"(RegexEngineError e) -> RegexError;       # table below; PREFILTER_BUILD maps to ERR_RE_SIZE_LIMIT_EXCEEDED
-    $fn:"engine_code"(&self) -> Option[u16];                    # the original E9290..E9298 code when the value came from the engine, else None
+    $fn:"engine_code"() -> Option[u16];                    # the original E9290..E9298 code when the value came from the engine, else None
 }
 ```
 

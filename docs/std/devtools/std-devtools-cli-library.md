@@ -4,7 +4,7 @@
 - **NOTE**: Provides exhaustive Command Line Interface tooling: declarative `$@Cli` / `$@Command` / `$@Arg` / `$@Subcommand` derive decorators & runtime `CommandBuilder` parser, POSIX short/GNU long/negatable/variadic flags, nested subcommands & `ArgGroup` constraints, Damerau–Levenshtein typo suggestions, layered `CLI > Env > LocalConfig > UserConfig > Default` config precedence, auto-wrapped `--help` + `roff`/`mdoc` Manpage + Markdown docs generators, native shell completions (`bash`, `zsh`, `fish`, `powershell`, `nushell`, `elvish`), `NO_COLOR`/TTY/CI detection, rich ANSI `Table` / `Tree` / `$tc`-backed `MultiProgress` / `Spinner` / Myers `DiffPrinter` / `Pager`, interactive Prompts (`Input`, `Password`, `Confirm`, `Select`, `MultiSelect`, `FuzzySelect`, `Editor`), full `ReplEditor` (Vi/Emacs, persistent history, live syntax highlighting), and standardized `sysexits` + dual `--format json|yaml|table` reporting.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2, execution model)**: Parsing, help/man/completion rendering, table/tree/diff formatting, `TerminalEnv::detect` and `ProgressBar::inc` are `COMPUTE` (pure or one atomic update; never park). Everything that waits for a human or the OS is `ASYNC` and returns `$handle[Result[T, CliError]]`: every `Prompt::*`, `ReplEditor::read_line`, `open_pager`, `LayeredConfig::resolve` (reads files), `edit_in_external_editor`, `Terminal` queries with a reply (`query_cursor_position`, OSC replies). This library has **no `SYNC-GATE`**; raw-mode `termios` changes are single syscalls made inside the `TerminalGuard` RAII scope and the guard restores the mode unconditionally on `Drop` (also on `$panic` unwind). All former `Result[T, string]`/`Result[.., Diagnostic]` signatures are now `Result[T, CliError]` (`CliError::to_diagnostic()` converts to the umbrella [`Diagnostic`](std-devtools-library.md)); `Option<T>` spellings are `Option[T]`.
+- **NOTE (round 2, execution model)**: Parsing, help/man/completion rendering, table/tree/diff formatting, `TerminalEnv::detect` and `ProgressBar::inc` are `COMPUTE` (pure or one atomic update; never park). Everything that waits for a human or the OS is `ASYNC` and returns `$handle[Result[T, CliError]]`: every `Prompt::*`, `ReplEditor::read_line`, `open_pager`, `LayeredConfig::resolve` (reads files), `edit_in_external_editor`, `Terminal` queries with a reply (`query_cursor_position`, OSC replies). This library has **no `SYNC-GATE`**; raw-mode `termios` changes are single syscalls made inside the `TerminalGuard` RAII scope and the guard restores the mode unconditionally on `Drop` (also on `$panic` unwind). All former `Result[T, string]`/`Result[.., Diagnostic]` signatures are now `Result[T, CliError]` (`CliError::to_diagnostic()` converts to the umbrella [`Diagnostic`](std-devtools-library.md)); `Option[T]` spellings are `Option[T]`.
 
 ## Table of contents
 
@@ -29,7 +29,7 @@
 ## 1.1 Derive Decorators (`$@Cli`, `$@Command`, `$@Arg`, `$@Subcommand`)
 
 ```vetra
-# Decorators auto-generate `parse_env()`, `parse_from($list<string>)`, and `command_spec()`
+# Decorators auto-generate `parse_env()`, `parse_from($list[string])`, and `command_spec()`
 $@Cli(name <- "mytool", version <- "2.1.0", about <- "Unified build & deploy CLI")
 $struct: DeployCli {
     $@Arg(short <- 'v', long <- "verbose", action <- "count")
@@ -86,7 +86,7 @@ $enum: DeploySubcommand {
 ```vetra
 $enum: ArgAction { Set, Append, SetTrue, SetFalse, Count, Help, Version }
 
-$enum: ValueTypeSpec { AnyString, IntRange(i64 min, i64 max), FloatRange(float64 min, float64 max), PathExists, Enum($list<string> choices), RegexMatch(string pattern), DurationStr, SocketAddr, FileReadable, DirWritable, Url, IpAddr, ByteSize, Custom($fn(string) -> Result[string, string] f) }
+$enum: ValueTypeSpec { AnyString, IntRange(i64 min, i64 max), FloatRange(float64 min, float64 max), PathExists, Enum($list[string] choices), RegexMatch(string pattern), DurationStr, SocketAddr, FileReadable, DirWritable, Url, IpAddr, ByteSize, Custom($fn(string) -> Result[string, string] f) }
 
 $struct: ArgDef {
     string id;
@@ -98,56 +98,56 @@ $struct: ArgDef {
     bool required;
     bool global;               # Propagates down into nested subcommands
     Option[string] default_val;
-    $list<string> conflicts_with;
-    $list<string> requires;
+    $list[string] conflicts_with;
+    $list[string] requires;
     string help_text;
     Option[(u32, u32)] num_args;        # inclusive arity range; None = action default
     Option[char] value_delimiter;
-    $list<string> aliases;
+    $list[string] aliases;
     bool hidden;
     Option[string] help_heading;
 }
 
 $struct: ArgGroup {
     string group_id;
-    $list<string> member_arg_ids;
+    $list[string] member_arg_ids;
     bool required;
     bool multiple_allowed; # false = mutually exclusive
 }
 
 $struct: ParsedMatches {
     string matched_subcommand_path;
-    $map<string, $list<string>> raw_values;
-    $list<string> trailing_passthrough; # Args after `--`
+    $map[string, $list[string]] raw_values;
+    $list[string] trailing_passthrough; # Args after `--`
 
-    $fn:"get_one"(&self, string id) -> Option[string];          # COMPUTE
-    $fn:"get_many"(&self, string id) -> $list<string>;
-    $fn:"get_count"(&self, string id) -> u32;
-    $fn:"get_flag"(&self, string id) -> bool;
-    $fn:"value_source"(&self, string id) -> ValueSource;         # where the value came from
-    $fn:"subcommand"(&self) -> Option[(string, &ParsedMatches)];
-    $fn:"contains"(&self, string id) -> bool;
+    $fn:"get_one"(string id) -> Option[string];          # COMPUTE
+    $fn:"get_many"(string id) -> $list[string];
+    $fn:"get_count"(string id) -> u32;
+    $fn:"get_flag"(string id) -> bool;
+    $fn:"value_source"(string id) -> ValueSource;         # where the value came from
+    $fn:"subcommand"() -> Option[(string, &ParsedMatches)];
+    $fn:"contains"(string id) -> bool;
 }
 
 $enum: ValueSource { CommandLine, Env, ConfigFile, Default, Absent }
 
 $class: "CommandBuilder" {
     $fn:"new"(string name) -> CommandBuilder;
-    $fn:"version"(self, string semver) -> CommandBuilder;
-    $fn:"about"(self, string desc) -> CommandBuilder;
-    $fn:"long_about"(self, string desc) -> CommandBuilder;
-    $fn:"after_help"(self, string text) -> CommandBuilder;
-    $fn:"arg"(self, ArgDef a) -> CommandBuilder;
-    $fn:"group"(self, ArgGroup g) -> CommandBuilder;
-    $fn:"subcommand"(self, CommandBuilder sub) -> CommandBuilder;
-    $fn:"alias"(self, string name) -> CommandBuilder;
-    $fn:"subcommand_required"(self, bool required) -> CommandBuilder;
-    $fn:"allow_external_subcommands"(self, bool on) -> CommandBuilder;   # `git`-style `mytool foo` -> `mytool-foo` on PATH
-    $fn:"infer_subcommands"(self, bool on) -> CommandBuilder;            # unique-prefix abbreviations (`dep` -> `deploy`)
-    $fn:"parse_args"(&self, $list<string> argv) -> Result[ParsedMatches, CliError];             # COMPUTE
-    $fn:"parse_known_args"(&self, $list<string> argv) -> Result[(ParsedMatches, $list<string>), CliError];   # argparse parse_known_args: unknown tokens returned
-    $fn:"validate_spec"(&self) -> Result[$void, CliError];                                         # clap `debug_assert`: duplicate ids/shorts, dangling conflicts/requires/groups, positional order
-    $fn:"suggest_typo"(string unknown_token, $list<string> candidates) -> Option[string]; # Damerau-Levenshtein
+    $fn:"version"(string semver) -> CommandBuilder;
+    $fn:"about"(string desc) -> CommandBuilder;
+    $fn:"long_about"(string desc) -> CommandBuilder;
+    $fn:"after_help"(string text) -> CommandBuilder;
+    $fn:"arg"(ArgDef a) -> CommandBuilder;
+    $fn:"group"(ArgGroup g) -> CommandBuilder;
+    $fn:"subcommand"(CommandBuilder sub) -> CommandBuilder;
+    $fn:"alias"(string name) -> CommandBuilder;
+    $fn:"subcommand_required"(bool required) -> CommandBuilder;
+    $fn:"allow_external_subcommands"(bool on) -> CommandBuilder;   # `git`-style `mytool foo` -> `mytool-foo` on PATH
+    $fn:"infer_subcommands"(bool on) -> CommandBuilder;            # unique-prefix abbreviations (`dep` -> `deploy`)
+    $fn:"parse_args"($list[string] argv) -> Result[ParsedMatches, CliError];             # COMPUTE
+    $fn:"parse_known_args"($list[string] argv) -> Result[(ParsedMatches, $list[string]), CliError];   # argparse parse_known_args: unknown tokens returned
+    $fn:"validate_spec"() -> Result[$void, CliError];                                         # clap `debug_assert`: duplicate ids/shorts, dangling conflicts/requires/groups, positional order
+    $fn:"suggest_typo"(string unknown_token, $list[string] candidates) -> Option[string]; # Damerau-Levenshtein
 }
 ```
 
@@ -196,10 +196,10 @@ $enum: ExitCode : uint16 {
 
 $class: "LayeredConfig" {
     # Resolves with strict priority: CliFlag > EnvVar > ProjectFile (.toml/.yaml) > UserConfig > Default
-    $fn:"resolve"(string app_name, &ParsedMatches matches, Option[string] project_cfg_path) -> $handle[Result[$map<string, string>, CliError]];   # ASYNC: reads files
+    $fn:"resolve"(string app_name, &ParsedMatches matches, Option[string] project_cfg_path) -> $handle[Result[$map[string, string], CliError]];   # ASYNC: reads files
     $fn:"user_config_dir"(string app_name) -> Option[string];                                       # COMPUTE: $XDG_CONFIG_HOME/<app> | ~/.config/<app> | ~/Library/Application Support/<app> | %APPDATA%\<app>
-    $fn:"discover_project_file"(string start_dir, $list<string> names) -> $handle[Result[Option[string], CliError]];   # ASYNC: walks parents until a `.git`/filesystem root (Cargo/ESLint-style)
-    $fn:"explain"(&self, string key) -> $list<(ValueSource, string)>;                                # every layer's value for `key`, highest precedence first (`git config --show-origin`)
+    $fn:"discover_project_file"(string start_dir, $list[string] names) -> $handle[Result[Option[string], CliError]];   # ASYNC: walks parents until a `.git`/filesystem root (Cargo/ESLint-style)
+    $fn:"explain"(string key) -> $list[(ValueSource, string)];                                # every layer's value for `key`, highest precedence first (`git config --show-origin`)
 }
 
 $class: "CliDocGen" {
@@ -208,7 +208,7 @@ $class: "CliDocGen" {
     $fn:"generate_markdown_reference"(&CommandBuilder cmd) -> string;
     $fn:"generate_shell_completion"(&CommandBuilder cmd, ShellKind shell) -> string;
     $fn:"generate_dynamic_completion_script"(&CommandBuilder cmd, ShellKind shell) -> string;      # script that calls `<tool> --complete <shell> <words...>` at TAB time (clap_complete dynamic)
-    $fn:"complete"(&CommandBuilder cmd, $list<string> words, u32 cursor_word) -> $list<Completion>;  # COMPUTE: what `--complete` prints
+    $fn:"complete"(&CommandBuilder cmd, $list[string] words, u32 cursor_word) -> $list[Completion];  # COMPUTE: what `--complete` prints
 }
 
 $struct: Completion { string value; Option[string] description; CompletionKind kind; }
@@ -245,33 +245,33 @@ $struct: TerminalEnv {
 $enum: OutputFormat { HumanTable, JsonCompact, JsonPretty, Yaml, Csv, Tsv, NdJson }
 
 $class: "CliTable" {
-    $fn:"new"($list<string> headers) -> CliTable;
-    $fn:"add_row"(&mut self, $list<string> cells) -> $void;
-    $fn:"set_border_unicode"(&mut self, bool rounded) -> $void;
-    $fn:"render_formatted"(&self, OutputFormat fmt) -> string;
-    $fn:"set_column_align"(&mut self, u32 col, Align align) -> $void;             # Left | Right | Center (numbers right-aligned by default)
-    $fn:"set_max_width"(&mut self, u16 cols) -> $void;                             # wrap/truncate cells (ellipsis `…`) to fit
+    $fn:"new"($list[string] headers) -> CliTable;
+    $fn:"add_row"($list[string] cells) -> $void;
+    $fn:"set_border_unicode"(bool rounded) -> $void;
+    $fn:"render_formatted"(OutputFormat fmt) -> string;
+    $fn:"set_column_align"(u32 col, Align align) -> $void;             # Left | Right | Center (numbers right-aligned by default)
+    $fn:"set_max_width"(u16 cols) -> $void;                             # wrap/truncate cells (ellipsis `…`) to fit
 }
 
 $enum: Align { Left, Right, Center }
 
 $class: "ProgressBar" {
     $fn:"new"(u64 total_units, string template_str) -> ProgressBar;
-    $fn:"inc"(&self, u64 delta) -> $void;      # Atomic lock-free update safe across $tc worker pools
-    $fn:"set_message"(&self, string msg) -> $void;
-    $fn:"eta_seconds"(&self) -> float64;
-    $fn:"throughput_per_sec"(&self) -> float64;
-    $fn:"finish_with_message"(&self, string msg) -> $void;
-    $fn:"set_position"(&self, u64 pos) -> $void;
-    $fn:"abandon"(&self) -> $void;                                              # leave the bar on screen in its current state
-    $fn:"suspend"(&self, $fn() -> $void f) -> $void;                            # hide the bar while `f` prints (indicatif `suspend`) so logs do not tear it
+    $fn:"inc"(u64 delta) -> $void;      # Atomic lock-free update safe across $tc worker pools
+    $fn:"set_message"(string msg) -> $void;
+    $fn:"eta_seconds"() -> float64;
+    $fn:"throughput_per_sec"() -> float64;
+    $fn:"finish_with_message"(string msg) -> $void;
+    $fn:"set_position"(u64 pos) -> $void;
+    $fn:"abandon"() -> $void;                                              # leave the bar on screen in its current state
+    $fn:"suspend"($fn() -> $void f) -> $void;                            # hide the bar while `f` prints (indicatif `suspend`) so logs do not tear it
 }
 
 $class: "MultiProgress" {
     $fn:"new"() -> MultiProgress;
-    $fn:"add_bar"(&mut self, ProgressBar bar) -> u32;
-    $fn:"add_spinner"(&mut self, string label, $list<string> frames) -> u32;
-    $fn:"remove"(&mut self, u32 id) -> $void;
+    $fn:"add_bar"(ProgressBar bar) -> u32;
+    $fn:"add_spinner"(string label, $list[string] frames) -> u32;
+    $fn:"remove"(u32 id) -> $void;
 }
 
 $class: "DiffPrinter" {
@@ -294,11 +294,11 @@ $class: "Prompt" {
     $fn:"input"(string label, Option[string] default_val, $fn(string) -> Result[$void, string] validate) -> $handle[Result[string, CliError]];
     $fn:"password"(string label, bool show_asterisks) -> $handle[Result[string, CliError]];
     $fn:"confirm"(string label, bool default_yes) -> $handle[Result[bool, CliError]];
-    $fn:"select"(string label, $list<string> options, u32 default_idx) -> $handle[Result[u32, CliError]];
-    $fn:"multi_select"(string label, $list<string> options, $list<u32> defaults) -> $handle[Result[$list<u32>, CliError]];
-    $fn:"fuzzy_select"(string label, $list<string> options) -> $handle[Result[u32, CliError]];
+    $fn:"select"(string label, $list[string] options, u32 default_idx) -> $handle[Result[u32, CliError]];
+    $fn:"multi_select"(string label, $list[string] options, $list[u32] defaults) -> $handle[Result[$list[u32], CliError]];
+    $fn:"fuzzy_select"(string label, $list[string] options) -> $handle[Result[u32, CliError]];
     $fn:"edit_in_external_editor"(string initial_text, string extension) -> $handle[Result[string, CliError]];
-    $fn:"autocomplete"(string label, $fn(string) -> $list<string> suggest) -> $handle[Result[string, CliError]];   # inquire `Text` with suggestions
+    $fn:"autocomplete"(string label, $fn(string) -> $list[string] suggest) -> $handle[Result[string, CliError]];   # inquire `Text` with suggestions
     $fn:"date"(string label, Option[string] default_iso) -> $handle[Result[string, CliError]];                      # ISO-8601 date with calendar picker where supported
     $fn:"path"(string label, bool must_exist) -> $handle[Result[string, CliError]];                                 # tab-completes file names
 }
@@ -316,7 +316,7 @@ $class: "Prompt" {
 $enum: EditMode { Emacs, ViInsert, ViNormal }
 
 $struct: $state_repl_reading    { $id: 0; string current_line; u32 cursor_byte; }
-$struct: $state_repl_completing { $id: 1; string prefix; $list<string> candidates; u32 active_idx; }
+$struct: $state_repl_completing { $id: 1; string prefix; $list[string] candidates; u32 active_idx; }
 $struct: $state_repl_history_s  { $id: 2; string reverse_search_query; Option[u32] match_idx; }
 $struct: $state_repl_executing  { $id: 3; string submitted_cmd; u64 exec_start_ns; }
 $struct: $state_repl_multiline_cont { $id: 4; u32 unclosed_delimiter_depth; string accumulated_lines; }
@@ -359,16 +359,16 @@ $stmac: ($name <- "cli_repl_fsm"; $model <- "deterministic-finite-automaton") {
 
 $class: "ReplEditor" {
     $fn:"new"(string prompt_str, EditMode mode, Option[string] history_file) -> ReplEditor;
-    $fn:"set_highlighter"(&mut self, $fn(string) -> string ansi_highlight_fn) -> $void;
-    $fn:"set_completer"(&mut self, $fn(string, u32) -> $list<string> complete_fn) -> $void;
-    $fn:"read_line"(&mut self) -> $handle[Result[Option[string], CliError]]; # ASYNC; None on Ctrl+D EOF
-    $fn:"set_hinter"(&mut self, $fn(string) -> Option[string] hint_fn) -> $void;                  # fish-style grey suggestion, accepted with Right/End
-    $fn:"set_validator"(&mut self, $fn(string) -> LineValidation f) -> $void;                      # Complete | Incomplete (-> multiline) | Invalid(msg)
-    $fn:"set_history_limit"(&mut self, u32 max_entries) -> $void;                                   # default 10000; dedupe consecutive duplicates
-    $fn:"add_history"(&mut self, string line) -> $void;
-    $fn:"save_history"(&self) -> $handle[Result[$void, CliError]];                                  # ASYNC: atomic write (temp + rename), mode 0600
-    $fn:"bind_key"(&mut self, string chord, EditorCommand cmd) -> $void;                            # "C-x C-e" opens $EDITOR (readline `edit-and-execute-command`)
-    $fn:"external_printer"(&self) -> ExternalPrinter;                                               # print above the prompt from other routines without tearing the line
+    $fn:"set_highlighter"($fn(string) -> string ansi_highlight_fn) -> $void;
+    $fn:"set_completer"($fn(string, u32) -> $list[string] complete_fn) -> $void;
+    $fn:"read_line"() -> $handle[Result[Option[string], CliError]]; # ASYNC; None on Ctrl+D EOF
+    $fn:"set_hinter"($fn(string) -> Option[string] hint_fn) -> $void;                  # fish-style grey suggestion, accepted with Right/End
+    $fn:"set_validator"($fn(string) -> LineValidation f) -> $void;                      # Complete | Incomplete (-> multiline) | Invalid(msg)
+    $fn:"set_history_limit"(u32 max_entries) -> $void;                                   # default 10000; dedupe consecutive duplicates
+    $fn:"add_history"(string line) -> $void;
+    $fn:"save_history"() -> $handle[Result[$void, CliError]];                                  # ASYNC: atomic write (temp + rename), mode 0600
+    $fn:"bind_key"(string chord, EditorCommand cmd) -> $void;                            # "C-x C-e" opens $EDITOR (readline `edit-and-execute-command`)
+    $fn:"external_printer"() -> ExternalPrinter;                                               # print above the prompt from other routines without tearing the line
 }
 
 $enum: LineValidation { Complete, Incomplete, Invalid(string) }
@@ -405,7 +405,7 @@ $test: "cli_parser_typo_and_completions" {
 ```vetra
 at $env:$path::$default <- "std.devtools.cli" get { "DeployCli", "LayeredConfig", "CliTable", "OutputFormat", "ProgressBar", "TerminalEnv", "CliError", "ExitCode", "cli_error_to_exit_code" }
 
-$async $fn:"run_deploy"($list<string> argv) -> ExitCode {
+$async $fn:"run_deploy"($list[string] argv) -> ExitCode {
     $var: Result[DeployCli, CliError] parsed <- DeployCli::parse_from(argv);
     $match (parsed) {
         Err(CliError::ERR_CLI_DISPLAY_HELP) => { $ret ExitCode::OK; },        # help text already printed
@@ -413,7 +413,7 @@ $async $fn:"run_deploy"($list<string> argv) -> ExitCode {
         Ok(cli) => {
             $var: TerminalEnv env <- TerminalEnv::detect();
             $var: ParsedMatches m <- DeployCli::command_spec().parse_args(argv).unwrap();
-            $var: $map<string, string> cfg <- (await LayeredConfig::resolve("mytool", &m, Some("mytool.toml"))).unwrap_or($map::new());
+            $var: $map[string, string] cfg <- (await LayeredConfig::resolve("mytool", &m, Some("mytool.toml"))).unwrap_or($map::new());
 
             $var: ProgressBar bar <- ProgressBar::new(100u64, "{spinner} [{bar:30}] {pos}/{len} {msg}");
             for (step in 0..100) { bar.inc(1u64); await $std::time::sleep_ms(10u32); }
@@ -522,7 +522,7 @@ $fn:"cli_error_to_exit_code"(CliError err) -> ExitCode;
 ```vetra
 $struct: TreeNode {
     string label;
-    $list<TreeNode> children;
+    $list[TreeNode] children;
 }
 
 $class: "CliTree" {
@@ -670,7 +670,7 @@ $test: "unicode_width_cjk_emoji" {
 
 $bench: "parse_100_args"(iterations: 200, warmup: 20) {
     $var: CommandBuilder app <- big_app(500);
-    $var: $list<string> argv <- synthetic_argv(100);
+    $var: $list[string] argv <- synthetic_argv(100);
     for (i in 0..10000) { black_box(app.parse_args(argv.clone())); }
 }
 ```

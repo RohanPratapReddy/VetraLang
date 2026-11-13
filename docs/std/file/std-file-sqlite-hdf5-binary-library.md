@@ -153,12 +153,12 @@ $cls: ($name <- "SqliteRow") {
 }
 
 $cls: ($name <- "SqliteBlob") {
-    $method: "read"(&mut self, Option[usize] length <- None) -> $handle[Result[Vec[uint8], BinaryStoreError]];
-    $method: "write"(&mut self, const &[uint8] data) -> $handle[Result[usize, BinaryStoreError]];            # cannot change blob size (SQLite incremental blob I/O)
-    $method: "seek"(&mut self, int64 offset, int32 origin <- 0i32) -> Result[usize, BinaryStoreError];
-    $method: "tell"(&self) -> usize;
-    $method: "len"(&self) -> usize;
-    $method: "close"(&mut self) -> void;
+    $method: "read"(Option[usize] length <- None) -> $handle[Result[Vec[uint8], BinaryStoreError]];
+    $method: "write"(const &[uint8] data) -> $handle[Result[usize, BinaryStoreError]];            # cannot change blob size (SQLite incremental blob I/O)
+    $method: "seek"(int64 offset, int32 origin <- 0i32) -> Result[usize, BinaryStoreError];
+    $method: "tell"() -> usize;
+    $method: "len"() -> usize;
+    $method: "close"() -> void;
 }
 
 $cls: ($name <- "SqlitePrepareProtocol") { $field: bool prepared; }
@@ -404,14 +404,14 @@ $cls: ($name <- "ModelCheckpointIo") {
 
 $cls: ($name <- "TfRecordWriter") {
     $static $method: "open"(str path, TFRecordCompression compression <- TFRecordCompression::None) -> $handle[Result[TfRecordWriter, BinaryStoreError]];
-    $method: "write_record"(&mut self, const &$buf[u8] serialized_example) -> Result[void, BinaryStoreError];      # COMPUTE: framing + masked CRC32C into the write buffer
-    $method: "flush"(&mut self) -> $handle[Result[void, BinaryStoreError]];
-    $method: "close"(&mut self) -> $handle[Result[void, BinaryStoreError]];
+    $method: "write_record"(const &$buf[u8] serialized_example) -> Result[void, BinaryStoreError];      # COMPUTE: framing + masked CRC32C into the write buffer
+    $method: "flush"() -> $handle[Result[void, BinaryStoreError]];
+    $method: "close"() -> $handle[Result[void, BinaryStoreError]];
 }
 
 $cls: ($name <- "TfRecordReader") {
     $static $method: "open"(str path, TFRecordCompression compression <- TFRecordCompression::None) -> $handle[Result[TfRecordReader, BinaryStoreError]];
-    $method: "next_record"(&mut self) -> $handle[Result[Option[Vec[uint8]], BinaryStoreError]];
+    $method: "next_record"() -> $handle[Result[Option[Vec[uint8]], BinaryStoreError]];
 }
 ```
 
@@ -487,14 +487,14 @@ SQLite semantics are those of SQLite 3.45+ file format 4 (page size 512..65536, 
 $struct: SqliteSession { $field: uint64 id; }
 
 $impl: SqliteFile {
-    $fn:"session_new"(&self, str schema <- "main") -> Result[SqliteSession, BinaryStoreError];
-    $fn:"session_attach"(&self, &SqliteSession s, Option[str] table) -> Result[void, BinaryStoreError];       # None = all tables
-    $fn:"session_changeset"(&self, &SqliteSession s) -> $handle[Result[Vec[uint8], BinaryStoreError]];
-    $fn:"apply_changeset"(&self, const &[uint8] changeset, Option[Fn(str) -> bool] table_filter, Fn(int32, str) -> int32 conflict) -> $handle[Result[void, BinaryStoreError]];
-    $fn:"optimize"(&self) -> $handle[Result[void, BinaryStoreError]];                                           # PRAGMA optimize (analysis_limit 1000)
-    $fn:"integrity_check"(&self, bool quick) -> $handle[Result[Vec[String], BinaryStoreError]];                 # ["ok"] when sound; each line is a problem otherwise
-    $fn:"foreign_key_check"(&self) -> $handle[Result[Vec[SqliteRow], BinaryStoreError]];
-    $fn:"vacuum_into"(&self, str path) -> $handle[Result[void, BinaryStoreError]];                              # VACUUM INTO: consistent compacted copy, no exclusive lock on source
+    $fn:"session_new"(str schema <- "main") -> Result[SqliteSession, BinaryStoreError];
+    $fn:"session_attach"(&SqliteSession s, Option[str] table) -> Result[void, BinaryStoreError];       # None = all tables
+    $fn:"session_changeset"(&SqliteSession s) -> $handle[Result[Vec[uint8], BinaryStoreError]];
+    $fn:"apply_changeset"(const &[uint8] changeset, Option[Fn(str) -> bool] table_filter, Fn(int32, str) -> int32 conflict) -> $handle[Result[void, BinaryStoreError]];
+    $fn:"optimize"() -> $handle[Result[void, BinaryStoreError]];                                           # PRAGMA optimize (analysis_limit 1000)
+    $fn:"integrity_check"(bool quick) -> $handle[Result[Vec[String], BinaryStoreError]];                 # ["ok"] when sound; each line is a problem otherwise
+    $fn:"foreign_key_check"() -> $handle[Result[Vec[SqliteRow], BinaryStoreError]];
+    $fn:"vacuum_into"(str path) -> $handle[Result[void, BinaryStoreError]];                              # VACUUM INTO: consistent compacted copy, no exclusive lock on source
 }
 ```
 
@@ -699,9 +699,9 @@ File-system failures (`ENOENT`, `EACCES`, `EIO`, ...) are `FsErrorKind` values o
 | `SqliteFile` / `SqliteCursor` | Owns `sqlite3*` connection + WAL handle; checkpoints & closes on `$drop` | Serialized per connection (DB lane); `SqliteCursor` borrows `&mut SqliteFile`; many connections may read concurrently in WAL | Index lookup O(log N); WAL append O(pages) | Prepared statements cached in LRU (`cached_statements`) |
 | `SafeTensorsFile` / `NpyFile` | `mmap`-backed zero-copy view into `$vmem.$tier2_dram` / `$tier1_vram` | `Send + Sync` (read-only) | Header parse O(tensors); slice O(1) | Never allocates host copy on GPUDirect DMA; the mapping outlives all views (`$ref(&$vmem)` is tied to the file lifetime) |
 | `Hdf5File` / `Hdf5Dataset` | Owns HDF5 file handle & chunk cache | Internal lock; one writer, many readers with SWMR | Hyperslab read O(chunks) | Supports deflate/shuffle/fletcher32/lzf/zstd chunked datasets |
-| `DbmDatabase` / `ShelfStore` | Owns key-value file handle; flushes on `$drop` | `&mut self` for writes | O(1) hash / O(log N) B-tree | Supports `ndbm`, `gdbm`, `sqlite3` backends |
-| `StructCodec` / `BinReader` / `BinWriter` | Owns only format/offset state | `&mut self` | O(bytes) | compile once, reuse |
-| `TfRecordReader`/`Writer` | Owns file + CRC state | `&mut self` | O(bytes), CRC32C at ~10-20 GB/s (SSE4.2 `crc32` / ARMv8 CRC) | |
+| `DbmDatabase` / `ShelfStore` | Owns key-value file handle; flushes on `$drop` | mutating operations for writes | O(1) hash / O(log N) B-tree | Supports `ndbm`, `gdbm`, `sqlite3` backends |
+| `StructCodec` / `BinReader` / `BinWriter` | Owns only format/offset state | mutating operations | O(bytes) | compile once, reuse |
+| `TfRecordReader`/`Writer` | Owns file + CRC state | mutating operations | O(bytes), CRC32C at ~10-20 GB/s (SSE4.2 `crc32` / ARMv8 CRC) | |
 
 | Case | Required Behavior |
 | :--- | :--- |

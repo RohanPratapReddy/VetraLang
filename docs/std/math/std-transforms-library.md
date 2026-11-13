@@ -71,7 +71,7 @@ $struct: FourierSeriesCoeffs {
     $list[cmplx-float64] c_k;       # Complex exponential harmonics [-N..+N]
     FourierSymmetry symmetry;
     float64 parseval_total_power;
-    $fn:"synthesize"($self_ref, float64 t, GibbsFilter filter <- GibbsFilter::None) -> float64;
+    $fn:"synthesize"(float64 t, GibbsFilter filter <- GibbsFilter::None) -> float64;
 }
 
 $fn:"compute_fourier_series"(Fn[float64(float64)] x_t, float64 period_T, u32 max_harmonics, float64 t0 <- 0.0) -> FourierSeriesCoeffs;
@@ -128,10 +128,10 @@ $cls: "FftPlan" {
     # Precomputes twiddle factors, bit-reversal / Rader / Bluestein tables in $vmem.$tier0_cache
     $mtd: "create_1d"(usize n, FftNormMode norm <- FftNormMode::Backward, FftAlgorithm algo <- FftAlgorithm::AutoOptimal) -> Result[FftPlan, TransformError];
     $mtd: "create_nd"($list[usize] dims, FftNormMode norm <- FftNormMode::Backward) -> Result[FftPlan, str];
-    $mtd: "forward"($self_ref, &$arr[cmplx-float64] inp, &mut $arr[cmplx-float64] out) -> void;
-    $mtd: "inverse"($self_ref, &$arr[cmplx-float64] inp, &mut $arr[cmplx-float64] out) -> void;
-    $mtd: "forward_real"($self_ref, &$arr[float64] real_inp, &mut $arr[cmplx-float64] half_spec) -> void;
-    $mtd: "inverse_real"($self_ref, &$arr[cmplx-float64] half_spec, &mut $arr[float64] real_out) -> void;
+    $mtd: "forward"(&$arr[cmplx-float64] inp, &mut $arr[cmplx-float64] out) -> void;
+    $mtd: "inverse"(&$arr[cmplx-float64] inp, &mut $arr[cmplx-float64] out) -> void;
+    $mtd: "forward_real"(&$arr[float64] real_inp, &mut $arr[cmplx-float64] half_spec) -> void;
+    $mtd: "inverse_real"(&$arr[cmplx-float64] half_spec, &mut $arr[float64] real_out) -> void;
 }
 ```
 
@@ -275,11 +275,11 @@ $struct: LaplaceRational {
     LaplaceRocKind roc_kind;
     float64 roc_sigma_min;
     float64 roc_sigma_max;
-    $fn:"eval"($self_ref, cmplx-float64 s) -> cmplx-float64;
-    $fn:"is_bibo_stable"($self_ref) -> bool;
-    $fn:"initial_value"($self_ref) -> Result[float64, TransformError];
-    $fn:"final_value"($self_ref) -> Result[float64, TransformError];
-    $fn:"to_discrete"($self_ref, float64 Ts, DiscretizeMethod method, float64 prewarp_hz <- 0.0) -> ZRational;
+    $fn:"eval"(cmplx-float64 s) -> cmplx-float64;
+    $fn:"is_bibo_stable"() -> bool;
+    $fn:"initial_value"() -> Result[float64, TransformError];
+    $fn:"final_value"() -> Result[float64, TransformError];
+    $fn:"to_discrete"(float64 Ts, DiscretizeMethod method, float64 prewarp_hz <- 0.0) -> ZRational;
 }
 
 $cls: "LaplaceSolver" {
@@ -343,17 +343,17 @@ $struct: ZRegionOfConvergence {
     ZRocKind kind;
     float64 r_inner;
     float64 r_outer;
-    $fn:"contains_unit_circle"($self_ref) -> bool;
-    $fn:"intersect"($self_ref, &ZRegionOfConvergence other) -> Option[ZRegionOfConvergence];
+    $fn:"contains_unit_circle"() -> bool;
+    $fn:"intersect"(&ZRegionOfConvergence other) -> Option[ZRegionOfConvergence];
 }
 
 $struct: ZRational {
     $list[cmplx-float64] b_coeffs;   # Numerator in z^-1 (or z)
     $list[cmplx-float64] a_coeffs;   # Denominator in z^-1 (or z)
     ZRegionOfConvergence roc;
-    $fn:"eval"($self_ref, cmplx-float64 z) -> cmplx-float64;
-    $fn:"freq_response_dtft"($self_ref, &$arr[float64] omega_rad) -> $arr[cmplx-float64];
-    $fn:"jury_is_stable"($self_ref) -> bool;
+    $fn:"eval"(cmplx-float64 z) -> cmplx-float64;
+    $fn:"freq_response_dtft"(&$arr[float64] omega_rad) -> $arr[cmplx-float64];
+    $fn:"jury_is_stable"() -> bool;
 }
 
 $cls: "ZTransformSolver" {
@@ -438,7 +438,7 @@ $cls: "RadonHoughEngine" {
 $cls: "OverlapSaveConvolver" {
     $attr: block_size: usize;
     $mtd: "new"(&$arr[float64] impulse_ir, usize block_size) -> Result[OverlapSaveConvolver, TransformError];
-    $mtd: "process_block"($self_mut, &$arr[float64] input_chunk) -> $arr[float64];
+    $mtd: "process_block"(&$arr[float64] input_chunk) -> $arr[float64];
 }
 ```
 
@@ -464,7 +464,7 @@ $cls: "WaveletEngineEx" {
     $mtd: "dwt_2d"(&Mat[float64] img, $string wavelet, WaveletMode mode) -> Result[(Mat[float64] ll, Mat[float64] lh, Mat[float64] hl, Mat[float64] hh), TransformError];
     $mtd: "cwt"(&$arr[float64] x, &$arr[float64] scales, $string wavelet, float64 sampling_period <- 1.0) -> Result[($arr[$arr[cmplx-float64]] coefs, $arr[float64] freqs), TransformError];
 }
-$struct: WaveletPacketTree { u32 max_level; $list[$arr[float64]] nodes; $fn:"best_basis"($self_ref, $string cost <- "shannon") -> $list[$string]; }
+$struct: WaveletPacketTree { u32 max_level; $list[$arr[float64]] nodes; $fn:"best_basis"($string cost <- "shannon") -> $list[$string]; }
 
 $fn:"dwt_2d"(&Mat[float64] img, $string wavelet) -> Result[(Mat[float64] ll, Mat[float64] lh, Mat[float64] hl, Mat[float64] hh), TransformError];
 $fn:"hilbert_analytic"(&$arr[float64] x) -> $arr[cmplx-float64];      # x_a = ifft(fft(x) * h), h[0] = h[N/2] = 1, h[1..N/2) = 2, h[N/2+1..) = 0
@@ -558,8 +558,9 @@ $export: {
 at $env:$path::$default <- "std.transforms" get .
 
 # Square wave continuous Fourier series on period T = 2.0 with Lanczos Gibbs smoothing
+$var: auto lam_4 <- $lambda(float64 t): (t < 1.0) ? 1.0 : -1.0;
 $var: FourierSeriesCoeffs fs <- compute_fourier_series(
-    fn(float64 t) -> float64 { $ret (t < 1.0) ? 1.0 : -1.0; },
+    lam_4,
     period_T <- 2.0, max_harmonics <- 31
 );
 $var: float64 smoothed <- fs.synthesize(0.02, GibbsFilter::LanczosSigma);
@@ -581,8 +582,9 @@ plan.inverse(&spectrum, &mut roundtrip_out);
 
 # Real-time streaming FIR room-reverb convolution inside a SIMD $pipeline ($pl)
 $var: OverlapSaveConvolver conv <- OverlapSaveConvolver::new(&room_impulse_ir, block_size <- 1024)?;
+$var: auto lam_1 <- $lambda($arr[float64] chunk): conv.process_block(&chunk);
 $pipeline: ($name <- "dsp_fft_filter_pl"; $threading <- SIME; $pipelining <- parallel) {
-    $stage: "convolve" <- fn($arr[float64] chunk) -> $arr[float64] { $ret conv.process_block(&chunk); };
+    $stage: "convolve" <- lam_1;
 }
 $var: $arr[float64] wet_audio <- dry_audio_chunk |> dsp_fft_filter_pl;
 ```
@@ -602,8 +604,9 @@ $var: LaplaceRational H_s <- LaplaceRational {
 assert(H_s.is_bibo_stable() === true);
 
 # 1. Exact continuous step response via Numerical Talbot Contour Inverse Laplace on s^-1 * H(s)
+$var: auto lam_5 <- $lambda(cmplx-float64 s): H_s.eval(s) / s;
 $var: $arr[float64] step_t <- LaplaceSolver::inverse_numeric(
-    fn(cmplx-float64 s) -> cmplx-float64 { $ret H_s.eval(s) / s; },
+    lam_5,
     &t_grid, InvLaplaceMethod::TalbotContour
 );
 
@@ -612,8 +615,9 @@ $var: ZRational H_z <- H_s.to_discrete(Ts <- 0.01, DiscretizeMethod::PrewarpedTu
 assert(H_z.roc.contains_unit_circle() && H_z.jury_is_stable());
 
 $var: $arr[cmplx-float64] h_n_residue <- ZTransformSolver::inverse_rational(&H_z, 0, 127, InvZMethod::PartialFractionRoc);
+$var: auto lam_6 <- $lambda(cmplx-float64 z): H_z.eval(z);
 $var: $arr[cmplx-float64] h_n_contour <- ZTransformSolver::inverse_contour(
-    fn(cmplx-float64 z) -> cmplx-float64 { $ret H_z.eval(z); }, contour_radius_R <- 1.0, 0, 127
+    lam_6, contour_radius_R <- 1.0, 0, 127
 );
 ```
 
@@ -622,7 +626,8 @@ $var: $arr[cmplx-float64] h_n_contour <- ZTransformSolver::inverse_contour(
 at $env:$path::$default <- "std.transforms" get .
 
 $var: $arr[cmplx-float64] analytic <- hilbert_analytic(&am_fm_sensor);
-$var: $arr[float64] inst_envelope <- analytic.map(fn(cmplx-float64 v) { $ret v.abs(); });
+$var: auto lam_2 <- $lambda(cmplx-float64 v): v.abs();
+$var: $arr[float64] inst_envelope <- analytic.map(lam_2);
 
 $var: ($arr[float64] ll, $arr[float64] lh, $arr[float64] hl, $arr[float64] hh) <- dwt_2d(&img_slab, "db4").unwrap();
 $var: $arr[float64] sinogram <- radon(&phantom_256x256, &theta_180_deg);
@@ -722,7 +727,8 @@ $test: "transforms_oracles" {
     assert_close(c[0], 5.0, 1e-14, 0.0, "dct0"); assert_close(c[1], -2.2304425, 1e-7, 0.0, "dct1");
     assert_close(c[2], 0.0, 0.0, 1e-14, "dct2"); assert_close(c[3], -0.15851267, 1e-7, 0.0, "dct3");
     # Talbot inverse of 1/(s+1) at t = 1 is e^-1
-    $var: $arr[float64] y <- LaplaceSolver::inverse_numeric(fn(cmplx-float64 s) -> cmplx-float64 { $ret 1.0+0.0i / (s + 1.0+0.0i); }, &[1.0], InvLaplaceMethod::TalbotContour);
+    $var: auto lam_3 <- $lambda(cmplx-float64 s): 1.0+0.0i / (s + 1.0+0.0i);
+    $var: $arr[float64] y <- LaplaceSolver::inverse_numeric(lam_3, &[1.0], InvLaplaceMethod::TalbotContour);
     assert_close(y[0], 0.36787944117144233, 1e-12, 0.0, "talbot");
     # Error cases
     assert_eq(fft(&[], None, &default).unwrap_err(), TransformError::ERR_XFORM_EMPTY_INPUT_SIGNAL);

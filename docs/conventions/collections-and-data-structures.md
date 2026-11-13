@@ -5,9 +5,7 @@
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 - **NOTE**: For the unified, exhaustive catalog of **every** container construct (hardware registers/buffers, built-in collections, `$std::collections`, concurrency/pipeline primitives, allocators, smart pointers) and **all** constants (including `bool`/`$bool`), see `containers-and-constants.md`. For dedicated **graph & tree containers, algorithms, and store formats** (`Graph`, `DiGraph`, `DAG`, `StaticCsrGraph`, `AVL`/`RB`/`Treap`/`B+`/`LinkCutTree`/`SuffixTree`/`MerkleTree`, `.vgr`/`GraphML`/`DOT`/`Newick`), see [`std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md), [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md), and [`std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md).
 - **NOTE (execution model)**: Every collection operation in this document is **non-blocking CPU work executed on the calling routine** (class `COMPUTE`: it never parks the routine and is never one of the minimal `SYNC-GATE`s). Operations that can genuinely wait (a full/empty `$queue`, growth of a backing slab into a slow `$vmem` tier, spill/persist) have an `*_async` form returning `$handle[T]` that completes via `$intr` / `$intr_cycle`. Where a table lists an `Exec` column, `COMPUTE` / `ASYNC` / `SYNC-GATE` are the only legal values. No collection method is a `SYNC-GATE`; the only gates touched indirectly are the TLB/page-table commit performed by `$vmem` when a slab grows, and the atomic slot commit of `__pipeline__` when a `$queue` wakeup is scheduled (both engine-owned, never user-callable).
-- **NOTE (receiver notation)**: Method signatures in this file use the dominant existing `&self` / `&mut self` receiver form and `out: &mut T` out-parameters. The owner has not yet fixed a final receiver notation; see `R2-A5-02` in the gap log. The notation is cosmetic: it is not rewritten here.
-
-> **PENDING CONVENTION (R2-A5-02)**: receiver mutability notation (`&self` / `&mut self` / `out: &mut T`) is not defined by the conventions; the dominant existing usage is followed and documented here.
+- **NOTE (receiver notation, R3-1)**: method signatures in this file declare **no receiver parameter**; inside bodies the object is `$cslf` (see [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 4.5). Whether an operation only reads or also mutates the collection is stated in its contract text (read-only versus mutating access through `$cslf`), not in the signature. `out: &mut T` out-parameters are ordinary reference parameters and are unaffected.
 
 ## Table of Contents
 
@@ -69,7 +67,7 @@ $fn:"rolling_median_filter"(&mut $list[float32] samples, uint64 window) -> $list
     for (w in samples.windows(window)) {
         scratch.clear();
         scratch.extend_from_slice(w);
-        scratch.sort_unstable_by(|a, b| { $ret a.total_cmp(b); });
+        scratch.sort_unstable_by($lambda(a, b): a.total_cmp(b));
         out.push(scratch[window / 2]);
     }
 
@@ -117,7 +115,7 @@ Notation: `COMPUTE` = non-blocking, runs on the caller; `amort.` = amortized. "P
 | Views | `as_slice() -> &[T]`, `as_mut_slice()`, `slice(s, e)`, `split_at(i) -> (&[T], &[T])`, `split_at_mut`, `chunks(n)`, `chunks_exact(n)`, `rchunks(n)`, `windows(n)`, `split(pred)`, `concat()` (`$list[$list[T]]`), `join(sep)` | `chunks(0)`/`windows(0)` panic | `O(1)` per view | views borrow the list |
 | Convert | `into_boxed_slice() -> $own [T]`, `leak() -> &'static mut [T]` | `leak` forfeits `$drop` (explicit, `$unsafe`-free but lint `W_LEAK`) | `O(1)` | |
 | Compare | `eq`, `cmp`, `partial_cmp`, lexicographic; `hash` (`T: Hash`) | | `O(len)` | |
-| Bytes | `$list[uint8]::from_utf8(self) -> Result[str, Utf8Error]`, `as_bytes()` | | `O(len)` | see [`strings-and-encoding.md`](strings-and-encoding.md) |
+| Bytes | `$list[uint8]::from_utf8(bytes) -> Result[str, Utf8Error]`, `as_bytes()` | | `O(len)` | see [`strings-and-encoding.md`](strings-and-encoding.md) |
 
 - **Concurrency class**: single-owner. `&$list[T]` is `Sync` if `T: Sync`; `&mut` is exclusive. Sharing across routines requires `$frozen` (Section 11.3), `$arc`, or a channel. `Send` if `T: Send`.
 - **Panic safety**: on a panic inside a user callback (`retain`, `sort_by`, `dedup_by`, `drain` consumer, `extend` iterator), the list is left in a valid state: elements that were already moved out are logically forgotten, never double-dropped (the length is set to the committed prefix before each callback and restored by a drop guard).
@@ -431,7 +429,7 @@ $var: Option[RoutineHandle] stolen <- sibling_worker_dq.steal_top();
 - Exec: `COMPUTE`; none of these touch `__pipeline__` directly; an idle worker parks via `$yield` / the scheduler, not by spinning here.
 
 ## 6.2 Wait-Free MPMC Channel Rings (`$chan_ring`) & Cache-Line Padded Worker Arrays
-- **`$chan_ring[T]`**: Sequence-stamped Vyukov bounded ring buffer using separate cache-line padded `head` and `tail` counters, guaranteeing lock-free safe delivery for `$chan<T>` multi-producer/multi-consumer workloads.
+- **`$chan_ring[T]`**: Sequence-stamped Vyukov bounded ring buffer using separate cache-line padded `head` and `tail` counters, guaranteeing lock-free safe delivery for `$chan[T]` multi-producer/multi-consumer workloads.
 - **`$padded_array[T, align: 64]`**: Automatically aligns every element to a 64-byte hardware cache line boundary (`@align(64)`), preventing SMT sibling false sharing when tracking per-worker metrics or active `$nano_routine` states.
 
 | Concurrent Collection | Algorithm | Contention Model | Time Complexity | False-Sharing Mitigation |
@@ -482,7 +480,7 @@ $var: Mat[float32] D <- $diagconv(diag_elements); # (4) -> (4, 4) diagonal view 
 $var: Tensor[float32:3] M_batched <- $einsum("bij,bjk->bik", T1, T2);
 ```
 
-- Shape/strides: a tensor view is `{ ptr, shape: [u64; N], strides: [i64; N], offset }`; `$diagconv` of a length-`n` vector yields shape `[n, n]` with strides `[s, 0]` plus a diagonal-mask flag so reads off the diagonal return the type's zero without touching memory and writes off the diagonal are rejected (`E9000`-range tensor-engine diagnostic `ERR_TENSOR_DIAG_WRITE`, see [`tensor-engine.md`](../engines/tensor-engine.md)).
+- Shape/strides: a tensor view is `{ ptr, shape: Arr[u64:N], strides: Arr[i64:N], offset }`; `$diagconv` of a length-`n` vector yields shape `[n, n]` with strides `[s, 0]` plus a diagonal-mask flag so reads off the diagonal return the type's zero without touching memory and writes off the diagonal are rejected (`E9000`-range tensor-engine diagnostic `ERR_TENSOR_DIAG_WRITE`, see [`tensor-engine.md`](../engines/tensor-engine.md)).
 - Tensor operators are `ASYNC` when the operands live on `$tier1_vram` (they enqueue a kernel and return `$handle[Tensor[...]]`; `await` on the handle) and `COMPUTE` when both operands are host-resident and small (`< 4 KiB` result, no kernel launch); the tensor engine documents the dispatch threshold.
 - Rank mismatch in `@` (inner dims differ) is a compile-time shape error when shapes are `$const` generic arguments, else a runtime `Err` in the `Result`-returning `try_matmul` form (`E9000`-range).
 
@@ -494,23 +492,23 @@ The core language grammar specifies native first-class container types for algeb
 
 | Container Token | Mathematical Concept | Collection Protocol & Slicing | Primary Operators |
 | :--- | :--- | :--- | :--- |
-| **`$vec<T, N>` / `$vec<T>`** | 1D Algebraic Vector | Random-access 1D indexing `v[i]`, range slicing `v[start..end:stride]`, SIMD contiguous iterator. | `*@` (dot), `%*` (cross), `@*` (Hadamard), `@@` (dyadic outer), `+++` (prefix sum), `<<&s` (shift), `<<&r` (roll) |
-| **`$mat<T, R, C>` / `$mat<T>`** | 2D Algebraic Matrix | 2D coordinate indexing `M[r, c]`, row/column slicing `M[r, ..]` or `M[.., c]`, sub-block tiling. | `@` (matmul), `@*` (Hadamard), `*@` (Frobenius inner), `@@` (Kronecker), `**` (power), `$eigval`, `$eigvec` |
-| **`$tensor<T, [Dims...]>`** | $N$-D Strided Tensor | Arbitrary multi-axis slicing `T[b, c, .., ..]`, Ellipsis expansion `T[..., 0]`, zero-copy strided views. | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv`, `$einsum` |
-| **`$poly<T, Deg>` / `$poly<T>`** | Algebraic Polynomial | Degree-indexed coefficient buffer `P[k]`, dual basis support (Monomial, Chebyshev, Legendre). | `+`, `-`, `*` (Cauchy/FFT product), `/` & `%` (Euclidean divmod), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
+| **`$vec[T, N]` / `$vec[T]`** | 1D Algebraic Vector | Random-access 1D indexing `v[i]`, range slicing `v[start..end:stride]`, SIMD contiguous iterator. | `*@` (dot), `%*` (cross), `@*` (Hadamard), `@@` (dyadic outer), `+++` (prefix sum), `<<&s` (shift), `<<&r` (roll) |
+| **`$mat[T, R, C]` / `$mat[T]`** | 2D Algebraic Matrix | 2D coordinate indexing `M[r, c]`, row/column slicing `M[r, ..]` or `M[.., c]`, sub-block tiling. | `@` (matmul), `@*` (Hadamard), `*@` (Frobenius inner), `@@` (Kronecker), `**` (power), `$eigval`, `$eigvec` |
+| **`$tensor[T, [Dims...]]`** | $N$-D Strided Tensor | Arbitrary multi-axis slicing `T[b, c, .., ..]`, Ellipsis expansion `T[..., 0]`, zero-copy strided views. | `@` (batch matmul), `@*` (broadcast), `@@` (tensor product), `*@` (contraction), `$diagconv`, `$einsum` |
+| **`$poly[T, Deg]` / `$poly[T]`** | Algebraic Polynomial | Degree-indexed coefficient buffer `P[k]`, dual basis support (Monomial, Chebyshev, Legendre). | `+`, `-`, `*` (Cauchy/FFT product), `/` & `%` (Euclidean divmod), `/*` (GCD), `*/` (LCM), `$deriv`, `$integ`, `$roots` |
 
 ```vetra
 # Vector, Matrix, and Tensor collection instantiation
-$var: v <- $vec<f64, 4>[1.0, 2.0, 3.0, 4.0]
-$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
-$var: T <- $tensor<f32, [4, 16, 64, 64]>::zeros()
+$var: v <- $vec[f64, 4][1.0, 2.0, 3.0, 4.0]
+$var: M <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]]
+$var: T <- $tensor[f32, [4, 16, 64, 64]]::zeros()
 
 # Polynomial collection over coefficient vector
-$var: p <- $poly<f64>[2.0, -3.0, 1.0]          # Represents x^2 - 3x + 2
+$var: p <- $poly[f64][2.0, -3.0, 1.0]          # Represents x^2 - 3x + 2
 $var: roots <- $roots(p)                       # [1.0, 2.0] via companion matrix eigensolver
 ```
 
-- Collection protocol: all four implement `Index`, `IndexMut`, `$iter`, `Clone`, `Eq` (exact; use `approx_eq(&other, rel_tol, abs_tol)` for floats), `Display`; `$vec<T, N>` with compile-time `N` is a value type living in registers/stack for `N * size_of[T] <= 256 B` (spills to a `$tier2_dram` slab beyond that); dynamic `$vec<T>` owns a slab like `$list`.
+- Collection protocol: all four implement `Index`, `IndexMut`, `$iter`, `Clone`, `Eq` (exact; use `approx_eq(&other, rel_tol, abs_tol)` for floats), `Display`; `$vec[T, N]` with compile-time `N` is a value type living in registers/stack for `N * size_of[T] <= 256 B` (spills to a `$tier2_dram` slab beyond that); dynamic `$vec[T]` owns a slab like `$list`.
 - Float-keyed use: `$vec`/`$mat` are NOT `Hash`/`Ord` when `T` is `float32`/`float64` (NaN); wrap `T` in `OrderedFloat[T]` to use as map keys.
 - Platform: dense kernels are dispatched by the tensor engine to AVX2/AVX-512 (x86-64), NEON/SVE2/SME (AArch64), PTX/RDNA/CDNA on GPU; results of floating-point reductions are deterministic given fixed `$tc` worker count and `$deterministic` mode (pairwise/tree reduction with fixed association), otherwise reduction order may vary run to run.
 
@@ -546,22 +544,22 @@ $impl: LruCache[K, V] {
         $ret LruCache { map: $dict::with_capacity(cap), recency: $linked_list::new(), cap: cap };
     }
 
-    $fn: "get"(&mut self, &K k) -> Option[&V] {
-        $match: self.map.get(k) {
-            Some(v) => { self.touch(k); $ret Some(v); },
+    $fn: "get"(&K k) -> Option[&V] {
+        $match: $cslf.map.get(k) {
+            Some(v) => { $cslf.touch(k); $ret Some(v); },
             None    => { $ret None; },
         }
     }
 
-    $fn: "put"(&mut self, K k, V v) {
-        if (self.map.len() >= self.cap && !self.map.contains(&k)) {
-            $match: self.recency.pop_back() {
-                Some(old) => { self.map.remove(&old); },
+    $fn: "put"(K k, V v) {
+        if ($cslf.map.len() >= $cslf.cap && !$cslf.map.contains(&k)) {
+            $match: $cslf.recency.pop_back() {
+                Some(old) => { $cslf.map.remove(&old); },
                 None      => {},
             }
         }
-        self.map.insert(k.clone(), v);
-        self.touch(&k);
+        $cslf.map.insert(k.clone(), v);
+        $cslf.touch(&k);
     }
 }
 ```
@@ -571,7 +569,7 @@ $impl: LruCache[K, V] {
 | Source construct | Vetra |
 | :--- | :--- |
 | C `T arr[n]; realloc` / C++ `std::vector<T>` / Java `ArrayList<T>` / Python `list` / Rust `Vec<T>` | `$list[T]` |
-| C++ `std::array<T, N>`, Rust `[T; N]`, C array | `Arr[T:N]` (fixed-size, struct file Section "ARRAYS") |
+| C++ `std::array<T, N>`, Rust `[T; N]` / `[v; N]`, C array `T a[N] = {0}`, Python `[v] * N` | `Arr[T:N]` (fixed-size, struct file Section "ARRAYS"), initialised at the start with the repeat literal `[v; N]` (`[0u8; 64]`) or the element list `[a, b, c]` ([`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Section 6.7) |
 | C++ `std::tuple`, Python `tuple`, Rust `(A, B)` | `$tuple[A, B]` |
 | C++ `std::list`/`std::forward_list`, Java `LinkedList`, Rust `LinkedList` | `$linked_list[T]` (chunked) |
 | C++ `std::unordered_map`, Java `HashMap`, Rust `HashMap`, Python `dict` (unordered use) | `$hash_table[K, V]` |
@@ -594,13 +592,13 @@ Associative and ordered collections enforce compile-time key and element constra
 
 | Trait | Required Methods / Supertraits | Invariant | Primary Consumers |
 | :--- | :--- | :--- | :--- |
-| **`$trait: PartialEq`** | `eq(&self, other: &Self) -> bool`, default `ne(&self, other: &Self) -> bool` | Symmetry and transitivity (reflexivity not required; e.g., `float32`/`float64` `NaN != NaN`) | `==`, `!=` operators |
+| **`$trait: PartialEq`** | `eq(other: &Self) -> bool`, default `ne(other: &Self) -> bool` | Symmetry and transitivity (reflexivity not required; e.g., `float32`/`float64` `NaN != NaN`) | `==`, `!=` operators |
 | **`$trait: Eq`** | Supertrait: `PartialEq` (marker trait) | Total equivalence: `a == a` MUST hold for all `a` | `$hash_table`, `$dict`, `$set`, `Ord` |
-| **`$trait: PartialOrd`** | Supertrait: `PartialEq`; `partial_cmp(&self, other: &Self) -> Option[Ordering]` | Partial order (`Less \| Equal \| Greater \| None`) | `<`, `<=`, `>`, `>=` operators |
-| **`$trait: Ord`** | Supertraits: `Eq + PartialOrd`; `cmp(&self, other: &Self) -> Ordering` | Total strict weak ordering; `cmp` MUST agree with `Eq` | `$btree_map`, `BTreeSet`, `$heap`, `sort()` |
-| **`$trait: Hash`** | `hash[H: Hasher](&self, state: &mut H) -> void` | Hash-Eq contract: `a == b` MUST imply `a.hash(s) == b.hash(s)` | `$hash_table[K, V]`, `$dict[K, V]`, `$set[T]` |
-| **`$trait: Borrow[Q]`** | `borrow(&self) -> &Q` | `Eq`/`Hash`/`Ord` of `Q` MUST agree with the owner's | borrowed-key lookup (`String` key, `&str` query) |
-| **`$trait: Hasher`** | `write(&mut self, bytes: &[uint8])`, `finish(&self) -> uint64`, provided `write_u32`, `write_u64`, ... | `finish` is deterministic for identical write sequences | `$hash_table[K, V, H]`, `with_hasher` |
+| **`$trait: PartialOrd`** | Supertrait: `PartialEq`; `partial_cmp(other: &Self) -> Option[Ordering]` | Partial order (`Less \| Equal \| Greater \| None`) | `<`, `<=`, `>`, `>=` operators |
+| **`$trait: Ord`** | Supertraits: `Eq + PartialOrd`; `cmp(other: &Self) -> Ordering` | Total strict weak ordering; `cmp` MUST agree with `Eq` | `$btree_map`, `BTreeSet`, `$heap`, `sort()` |
+| **`$trait: Hash`** | `hash[H: Hasher](state: &mut H) -> void` | Hash-Eq contract: `a == b` MUST imply `a.hash(s) == b.hash(s)` | `$hash_table[K, V]`, `$dict[K, V]`, `$set[T]` |
+| **`$trait: Borrow[Q]`** | `borrow() -> &Q` | `Eq`/`Hash`/`Ord` of `Q` MUST agree with the owner's | borrowed-key lookup (`String` key, `&str` query) |
+| **`$trait: Hasher`** | `write(bytes: &[uint8])` (mutating: absorbs bytes into the hasher state through `$cslf`), `finish() -> uint64` (read-only), provided `write_u32`, `write_u64`, ... | `finish` is deterministic for identical write sequences | `$hash_table[K, V, H]`, `with_hasher` |
 
 1. **Collection Trait Bounds**:
    - `$hash_table[K, V]`, `$dict[K, V]`, and `$set[T]` require `K: Eq + Hash` (and `T: Eq + Hash`). Passing a key type that does not implement both `Eq` and `Hash` is rejected at compile time with an `E1000`-range trait-bound error.
@@ -625,15 +623,15 @@ $struct: CaseInsensitiveTag {
 }
 
 $impl: PartialEq for CaseInsensitiveTag {
-    $fn: "eq"(&self, other: &CaseInsensitiveTag) -> bool {
-        $ret self.raw.to_lower() == other.raw.to_lower();
+    $fn: "eq"(other: &CaseInsensitiveTag) -> bool {
+        $ret $cslf.raw.to_lower() == other.raw.to_lower();
     }
 }
 $impl: Eq for CaseInsensitiveTag {}
 
 $impl: Hash for CaseInsensitiveTag {
-    $fn: "hash"[H: Hasher](&self, state: &mut H) -> void {
-        self.raw.to_lower().hash(state);
+    $fn: "hash"[H: Hasher](state: &mut H) -> void {
+        $cslf.raw.to_lower().hash(state);
     }
 }
 
@@ -660,7 +658,7 @@ routes.insert(EndpointKey { host_id: 42u, port: 8443u16 }, "edge-01");
 ## 11.3 Immutable / Frozen Qualifier (`$frozen`, `$frozen_set`)
    - `$frozen` is a collection type/value modifier (`$frozen $list[T]`, `$frozen $dict[K, V]`, `$frozen $set[T]`, `$frozen $btree_map[K, V]`) that produces a deeply immutable, thread-safe (`Send + Sync`) collection.
    - `$frozen_set[T]` is the canonical shorthand for `$frozen $set[T]`. Unlike mutable `$set[T]`, `$frozen_set[T]` implements `Eq + Hash` (when `T: Eq + Hash`) and may be used directly as a key in `$hash_table` or `$dict`.
-   - Static `$frozen` literals are placed in `$rodata`; runtime-frozen collections (`col.freeze()`) seal their `$vmem` backing slab read-only and reject any `&mut self` mutation (`push`, `insert`, `remove`, `clear`) at compile time with an `E2000`-range immutability diagnostic.
+   - Static `$frozen` literals are placed in `$rodata`; runtime-frozen collections (`col.freeze()`) seal their `$vmem` backing slab read-only and reject any mutating operation, i.e. mutating access through `$cslf` (`push`, `insert`, `remove`, `clear`) at compile time with an `E2000`-range immutability diagnostic.
    - `freeze()` is a one-way `$vmem` protection change on the slab (page-table permission commit: one `SYNC-GATE`, TLB/page-table commit, bounded by `O(pages)`); `freeze_async() -> $handle[$frozen $list[T]]` is the form to use for slabs larger than `2 MiB` so the shootdown IPIs are batched off the caller. The frozen hash is computed lazily once and cached in the header (`u64`), making `$frozen_set` keys `O(1)` to hash after the first use.
    - **Edge Cases**:
      - Attempting to instantiate `$btree_map` or `$heap` with `float32`/`float64` keys directly fails the `Ord` bound (`E1000`-range); wrap with `OrderedFloat[f64]`.
@@ -711,7 +709,7 @@ $fn:"latency_between"(&$btree_map[uint64, float64] series, uint64 t0, uint64 t1)
 
 # 12. ITERATION, VIEWS, SLICING & ADAPTORS
 
-- **Iterator trait**: `$trait: Iterator[T] { next(&mut self) -> Option[T]; size_hint(&self) -> ($tuple[uint64, Option[uint64]]) }`. `$iter[T]` is the opaque generator/iterator type produced by `$yld` generators and by every adaptor. `for (x in c)` desugars to `into_iter()` (by value), `iter()` (`for (x in &c)`), `iter_mut()` (`for (x in &mut c)`).
+- **Iterator trait**: `$trait: Iterator[T] { next() -> Option[T]; size_hint() -> ($tuple[uint64, Option[uint64]]) }` (`next` is a mutating method: it advances the iterator through `$cslf`; `size_hint` is read-only). `$iter[T]` is the opaque generator/iterator type produced by `$yld` generators and by every adaptor. `for (x in c)` desugars to `into_iter()` (by value), `iter()` (`for (x in &c)`), `iter_mut()` (`for (x in &mut c)`).
 - **Adaptors** (lazy, zero-allocation, fused at `$comptime` when the chain is statically known): `map(f)`, `filter(p)`, `filter_map(f)`, `flat_map(f)`, `flatten()`, `enumerate()`, `zip(other)`, `chain(other)`, `take(n)`, `skip(n)`, `take_while(p)`, `skip_while(p)`, `step_by(n)`, `peekable()`, `rev()` (double-ended only), `cloned()`, `copied()`, `inspect(f)`, `scan(init, f)`, `windows`/`chunks` (slice views), `cycle()`, `fuse()`.
 - **Consumers** (eager): `collect[C]()` (into `$list`, `$hash_table`, `$dict`, `$set`, `$btree_map`, `str`, `Result[C, E]`, `Option[C]`), `fold(init, f)`, `reduce(f)`, `sum()`, `product()`, `count()`, `min()`, `max()`, `min_by_key(f)`, `max_by(cmp)`, `all(p)`, `any(p)`, `find(p)`, `position(p)`, `last()`, `nth(n)`, `for_each(f)`, `partition(p) -> ($tuple[C, C])`, `unzip()`.
 - **Views**: slices `&[T]` / `&mut [T]` are `{ ptr, len }` fat borrows of any contiguous collection; `xs[a..b]`, `xs[a..=b]`, `xs[..b]`, `xs[a..]`, `xs[..]`, and strided `xs[a..b:s]` (for `$vec`). Slicing is `O(1)`, bounds-checked (`panic` / `get_range`).
@@ -722,10 +720,8 @@ $fn:"latency_between"(&$btree_map[uint64, float64] series, uint64 t0, uint64 t1)
 $fn:"error_rate"(&$list[Event] events) -> float64 {
     $var: ($tuple[uint64, uint64]) (bad, total) <- events
         .iter()
-        .filter(|e| { $ret e.ts > 0u; })
-        .fold((0u, 0u), |acc, e| {
-            $ret (acc.0 + (if (e.is_error) { 1u } else { 0u }), acc.1 + 1u);
-        });
+        .filter($lambda(e): e.ts > 0u)
+        .fold((0u, 0u), $lambda(acc, e): (acc.0 + (if (e.is_error) { 1u } else { 0u }), acc.1 + 1u));
     $ret bad as float64 / total as float64;
 }
 
@@ -737,7 +733,7 @@ for (e in events.iter()) { by_user.entry(e.user.clone()).or_default().push(e.id)
 
 # 13. ALLOCATION, GROWTH, TIER PLACEMENT & FAILURE MODES
 
-- **Allocator parameter**: every growable collection takes an optional allocator type argument (`$list[T, A]`, default `A = $vmem_default`), where `A` implements `$trait: Allocator { alloc(&self, layout) -> Result[ptr, AllocError]; dealloc(&self, ptr, layout); grow(...); shrink(...) }` (see [`containers-and-constants.md`](containers-and-constants.md) allocators). `$list::new_in(alloc)` / `with_capacity_in(n, alloc)`.
+- **Allocator parameter**: every growable collection takes an optional allocator type argument (`$list[T, A]`, default `A = $vmem_default`), where `A` implements `$trait: Allocator { alloc(layout) -> Result[ptr, AllocError]; dealloc(ptr, layout); grow(...); shrink(...) }` (see [`containers-and-constants.md`](containers-and-constants.md) allocators). `$list::new_in(alloc)` / `with_capacity_in(n, alloc)`.
 - **Tier hints**: `xs.place($tier3_cxl)` records a placement hint; `xs.place_async($tier5_storage) -> $handle[Result[$void, CollectionError]]` migrates the slab (ASYNC; logical addresses stay invariant, readers are redirected through `__addr_trans_table__`). Aliases such as `$tier1_hbm`, `$tier2_ram`, `$tier1_gpucache` are accepted and resolve to their canonical tier (alias table in `containers-and-constants.md`); the deprecated `$tier3_gpuram`/`$tier3_nvme` spellings emit `W_DEPRECATED_TIER_ALIAS`.
 - **Failure modes**: (1) capacity overflow (`n * size_of[T]` exceeds `isize::MAX`) -> `ERR_COLL_CAPACITY_OVERFLOW`; (2) allocator failure -> `ERR_COLL_ALLOC` (infallible APIs `$panic`, `try_*` return the error); (3) `$vmem` exhaustion with `$stackpointer`-managed anti-OOM spill -> allocation succeeds on a lower tier instead of failing, as the engine contract states; (4) ECC uncorrectable error in a slab page -> page retired by the engine, access traps with the VMEM diagnostics (`E8312` family, see error registry Section 8.6), never silently corrupting a collection.
 - **Zeroization**: collections of secret material (`$list[uint8]` in a secure region, keys in `$hash_table`) use `$tier1_secure_sram`-class (alias of `$tier1_vram` secure region) with zero-on-drop; `clear()`/`drop` of such a slab is a `constant-time zeroization` `SYNC-GATE` (one of the permitted minimal gates).

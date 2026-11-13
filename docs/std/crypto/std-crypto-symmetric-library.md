@@ -78,7 +78,7 @@ $struct: AeadKey {
 
     $static $fn:"generate"(AeadAlg alg, &mut OsCsprng rng) -> AeadKey;                # COMPUTE; fills key_len(alg) random bytes
     $static $fn:"from_bytes"(AeadAlg alg, &$buf[u8] raw) -> Result[AeadKey, CipherError];  # BadKeyLength on size mismatch
-    $fn:"alg"(&self) -> AeadAlg;
+    $fn:"alg"() -> AeadAlg;
 }
 
 # Uniform one-shot interface implemented by every AEAD type in section 3.
@@ -88,57 +88,57 @@ $trait: Aead {
     $static $fn:"tag_len"() -> usize;
 
     # Combined mode: output = ciphertext || tag. COMPUTE, in-lane, yields every 64 KiB.
-    $fn:"seal"(&self, &$buf[u8] nonce, &$buf[u8] plaintext, &$buf[u8] aad) -> Result[$buf[u8], CipherError];
-    $fn:"open"[$const_time](&self, &$buf[u8] nonce, &$buf[u8] ct_with_tag, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError];
+    $fn:"seal"(&$buf[u8] nonce, &$buf[u8] plaintext, &$buf[u8] aad) -> Result[$buf[u8], CipherError];
+    $fn:"open"[$const_time](&$buf[u8] nonce, &$buf[u8] ct_with_tag, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError];
 
     # Detached mode: tag returned separately (fixed 16 B arrays for the 16-byte-tag algorithms).
-    $fn:"seal_detached"(&self, &$buf[u8] nonce, &mut $buf[u8] buffer, &$buf[u8] aad) -> Result[$buf[u8], CipherError];     # encrypts in place, returns tag
-    $fn:"open_detached"[$const_time](&self, &$buf[u8] nonce, &mut $buf[u8] buffer, &$buf[u8] aad, &$buf[u8] tag) -> Result[void, CipherError]; # decrypts in place only after verification
+    $fn:"seal_detached"(&$buf[u8] nonce, &mut $buf[u8] buffer, &$buf[u8] aad) -> Result[$buf[u8], CipherError];     # encrypts in place, returns tag
+    $fn:"open_detached"[$const_time](&$buf[u8] nonce, &mut $buf[u8] buffer, &$buf[u8] aad, &$buf[u8] tag) -> Result[void, CipherError]; # decrypts in place only after verification
 
     # ASYNC twins: identical parameters (inputs are moved into the task), result via $handle.
-    $fn:"seal_async"(&self, $own $buf[u8] nonce, $own $buf[u8] plaintext, $own $buf[u8] aad) -> $handle[Result[$buf[u8], CipherError]];
-    $fn:"open_async"(&self, $own $buf[u8] nonce, $own $buf[u8] ct_with_tag, $own $buf[u8] aad) -> $handle[Result[Zeroizing[$buf[u8]], CipherError]];
+    $fn:"seal_async"($own $buf[u8] nonce, $own $buf[u8] plaintext, $own $buf[u8] aad) -> $handle[Result[$buf[u8], CipherError]];
+    $fn:"open_async"($own $buf[u8] nonce, $own $buf[u8] ct_with_tag, $own $buf[u8] aad) -> $handle[Result[Zeroizing[$buf[u8]], CipherError]];
 }
 
 # --- PyCA-shaped algorithm / mode / context traits (used by the streaming `Cipher`, section 4) ---
 $trait: CipherAlgorithm {
-    $fn:"name"(&self) -> str;
-    $fn:"key_sizes"(&self) -> $buf[usize];
-    $fn:"key_size"(&self) -> usize;
+    $fn:"name"() -> str;
+    $fn:"key_sizes"() -> $buf[usize];
+    $fn:"key_size"() -> usize;
 }
 
 $trait: BlockCipherAlgorithm : CipherAlgorithm {
-    $fn:"block_size"(&self) -> usize;
+    $fn:"block_size"() -> usize;
 }
 
 $trait: Mode {
-    $fn:"name"(&self) -> str;
-    $fn:"validate_for_algorithm"(&self, &dyn CipherAlgorithm algorithm) -> Result[void, UnsupportedAlgorithm];
+    $fn:"name"() -> str;
+    $fn:"validate_for_algorithm"(&dyn CipherAlgorithm algorithm) -> Result[void, UnsupportedAlgorithm];
 }
 
-$trait: ModeWithInitializationVector : Mode { $fn:"initialization_vector"(&self) -> $buf[u8]; }
-$trait: ModeWithTweak                : Mode { $fn:"tweak"(&self) -> $buf[u8]; }
-$trait: ModeWithNonce                : Mode { $fn:"nonce"(&self) -> $buf[u8]; }
-$trait: ModeWithAuthenticationTag    : ModeWithInitializationVector { $fn:"tag"(&self) -> Option[$buf[u8]]; $fn:"min_tag_length"(&self) -> usize; }
+$trait: ModeWithInitializationVector : Mode { $fn:"initialization_vector"() -> $buf[u8]; }
+$trait: ModeWithTweak                : Mode { $fn:"tweak"() -> $buf[u8]; }
+$trait: ModeWithNonce                : Mode { $fn:"nonce"() -> $buf[u8]; }
+$trait: ModeWithAuthenticationTag    : ModeWithInitializationVector { $fn:"tag"() -> Option[$buf[u8]]; $fn:"min_tag_length"() -> usize; }
 
 $trait: CipherContext {
-    $fn:"update"(&mut self, &$buf[u8] data) -> Result[$buf[u8], AlreadyFinalized];
-    $fn:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];   # buf must be >= len(data) + block_size - 1
-    $fn:"finalize"(&mut self) -> Result[$buf[u8], AlreadyFinalized];
-    $fn:"finalize_into"(&mut self, &mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];
-    $fn:"reset_nonce"(&mut self, &$buf[u8] nonce) -> Result[void, AlreadyFinalized];                       # CTR/ChaCha20 only: re-key the counter block without re-expanding keys
+    $fn:"update"(&$buf[u8] data) -> Result[$buf[u8], AlreadyFinalized];
+    $fn:"update_into"(&$buf[u8] data, &mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];   # buf must be >= len(data) + block_size - 1
+    $fn:"finalize"() -> Result[$buf[u8], AlreadyFinalized];
+    $fn:"finalize_into"(&mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];
+    $fn:"reset_nonce"(&$buf[u8] nonce) -> Result[void, AlreadyFinalized];                       # CTR/ChaCha20 only: re-key the counter block without re-expanding keys
 }
 
 $trait: AEADCipherContext {
-    $fn:"authenticate_additional_data"(&mut self, &$buf[u8] data) -> Result[void, AlreadyUpdated];        # must precede first update
+    $fn:"authenticate_additional_data"(&$buf[u8] data) -> Result[void, AlreadyUpdated];        # must precede first update
 }
 
 $trait: AEADEncryptionContext : CipherContext, AEADCipherContext {
-    $fn:"tag"(&self) -> Result[$buf[u8], NotYetFinalized];
+    $fn:"tag"() -> Result[$buf[u8], NotYetFinalized];
 }
 
 $trait: AEADDecryptionContext : CipherContext, AEADCipherContext {
-    $fn:"finalize_with_tag"(&mut self, &$buf[u8] tag) -> Result[$buf[u8], InvalidTag];
+    $fn:"finalize_with_tag"(&$buf[u8] tag) -> Result[$buf[u8], InvalidTag];
 }
 ```
 
@@ -163,9 +163,9 @@ $struct: CiphertextEnvelope {
     $buf[u8] nonce;
     $buf[u8] ciphertext_and_tag;
 
-    $fn:"to_bytes"(&self) -> $buf[u8];
+    $fn:"to_bytes"() -> $buf[u8];
     $static $fn:"from_bytes"(&$buf[u8] wire) -> Result[CiphertextEnvelope, CipherError];   # EnvelopeMalformed on bad version/alg/length
-    $fn:"aad_for_binding"(&self) -> $buf[u8];                  # format_version || alg || key_id || nonce, authenticated as AAD
+    $fn:"aad_for_binding"() -> $buf[u8];                  # format_version || alg || key_id || nonce, authenticated as AAD
 }
 ```
 
@@ -181,13 +181,13 @@ $class: "Aes128Gcm" $impl Aead {
 $class: "Aes256Gcm" $impl Aead {
     $static $fn:"new"(&$buf[u8, 32] key) -> Aes256Gcm;
     $static $fn:"new_with_tag_len"(&$buf[u8, 32] key, usize tag_len) -> Result[Aes256Gcm, CipherError];
-    $fn:"seal_with_iv"(&self, &$buf[u8] iv_any_len, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError];  # non-96-bit IV via GHASH J0; legacy interop only
+    $fn:"seal_with_iv"(&$buf[u8] iv_any_len, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError];  # non-96-bit IV via GHASH J0; legacy interop only
 }
 
 $class: "Aes256GcmSiv" $impl Aead {
     $static $fn:"new"(&$buf[u8, 32] key) -> Aes256GcmSiv;
-    $fn:"seal_envelope"(&self, &$buf[u8] aad, &$buf[u8] plaintext, &mut NonceGuard guard) -> Result[CiphertextEnvelope, CipherError];
-    $fn:"open_envelope"[$const_time](&self, &$buf[u8] aad, &CiphertextEnvelope env) -> Result[Zeroizing[$buf[u8]], CipherError];
+    $fn:"seal_envelope"(&$buf[u8] aad, &$buf[u8] plaintext, &mut NonceGuard guard) -> Result[CiphertextEnvelope, CipherError];
+    $fn:"open_envelope"[$const_time](&$buf[u8] aad, &CiphertextEnvelope env) -> Result[Zeroizing[$buf[u8]], CipherError];
 }
 $class: "Aes128GcmSiv" $impl Aead { $static $fn:"new"(&$buf[u8, 16] key) -> Aes128GcmSiv; }
 
@@ -198,8 +198,8 @@ $class: "ChaCha20Poly1305" $impl Aead {
 
 $class: "XChaCha20Poly1305" $impl Aead {
     $static $fn:"new"(&$buf[u8, 32] key) -> XChaCha20Poly1305;
-    $fn:"seal_random_nonce"(&self, &mut OsCsprng rng, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError]; # output = nonce(24) || ct || tag
-    $fn:"open_prefixed_nonce"[$const_time](&self, &$buf[u8] nonce_ct_tag, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError];
+    $fn:"seal_random_nonce"(&mut OsCsprng rng, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError]; # output = nonce(24) || ct || tag
+    $fn:"open_prefixed_nonce"[$const_time](&$buf[u8] nonce_ct_tag, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError];
 }
 
 $class: "Aes128Ccm" $impl Aead { $static $fn:"new"(&$buf[u8, 16] key, usize tag_len <- 16usize) -> Result[Aes128Ccm, CipherError]; }
@@ -222,12 +222,12 @@ $class: "Ascon128a" $impl Aead {
 $class: "AesSiv" {
     $static $fn:"new"(&$buf[u8] key) -> Result[AesSiv, CipherError];                 # 32, 48 or 64 bytes (two AES keys)
     $static $fn:"generate_key"(u32 bit_length, &mut OsCsprng rng) -> AeadKey;       # 256, 384 or 512
-    $fn:"encrypt"(&self, &$buf[u8] data, &$list<$buf[u8]> associated_data) -> Result[$buf[u8], CipherError];   # <= 126 components, else InputTooLong
-    $fn:"decrypt"[$const_time](&self, &$buf[u8] data, &$list<$buf[u8]> associated_data) -> Result[Zeroizing[$buf[u8]], CipherError];
+    $fn:"encrypt"(&$buf[u8] data, &$list[$buf[u8]] associated_data) -> Result[$buf[u8], CipherError];   # <= 126 components, else InputTooLong
+    $fn:"decrypt"[$const_time](&$buf[u8] data, &$list[$buf[u8]] associated_data) -> Result[Zeroizing[$buf[u8]], CipherError];
 }
 ```
 
-**Execution class**: `seal`/`open` = `COMPUTE`; `*_async` = `ASYNC`. **Complexity**: `O(n)` time, `O(1)` extra memory (detached/in-place) or `O(n)` output. **Thread-safety**: each type holds only expanded round keys (AES-256: 240 B; GHASH/POLYVAL `H` powers up to `H^8` = 128 B; ChaCha20: the 32 B key) and is `&self`-shared across routines; per-call state is stack-local.
+**Execution class**: `seal`/`open` = `COMPUTE`; `*_async` = `ASYNC`. **Complexity**: `O(n)` time, `O(1)` extra memory (detached/in-place) or `O(n)` output. **Thread-safety**: each type holds only expanded round keys (AES-256: 240 B; GHASH/POLYVAL `H` powers up to `H^8` = 128 B; ChaCha20: the 32 B key) and is read-only operations-shared across routines; per-call state is stack-local.
 
 ## 3.3 PyCA-parity one-shot AEAD classes
 
@@ -237,38 +237,38 @@ These keep Python `cryptography.hazmat.primitives.ciphers.aead` signatures (nonc
 $class: "AESGCM" {
     $static $fn:"generate_key"(u32 bit_length) -> $buf[u8];                            # 128, 192, 256
     $static $fn:"new"(&$buf[u8] key) -> Result[AESGCM, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 $class: "AESGCMSIV" {
     $static $fn:"generate_key"(u32 bit_length) -> $buf[u8];
     $static $fn:"new"(&$buf[u8] key) -> Result[AESGCMSIV, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 $class: "AESOCB3" {
     $static $fn:"generate_key"(u32 bit_length) -> $buf[u8];
     $static $fn:"new"(&$buf[u8] key) -> Result[AESOCB3, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];       # nonce 12..15 B
-    $fn:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];       # nonce 12..15 B
+    $fn:"decrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 $class: "AESSIV" {
     $static $fn:"generate_key"(u32 bit_length) -> $buf[u8];                            # 256, 384, 512
     $static $fn:"new"(&$buf[u8] key) -> Result[AESSIV, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8] data, Option[$list<$buf[u8]>] associated_data) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8] data, Option[$list<$buf[u8]>] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8] data, Option[$list[$buf[u8]]] associated_data) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8] data, Option[$list[$buf[u8]]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 $class: "AESCCM" {
     $static $fn:"generate_key"(u32 bit_length) -> $buf[u8];
     $static $fn:"new"(&$buf[u8] key, usize tag_length <- 16usize) -> Result[AESCCM, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 $class: "ChaCha20Poly1305Pyca" {                                                       # exported as ChaCha20Poly1305 inside $std::crypto::fernet-compat; native class above is the primary
     $static $fn:"generate_key"() -> $buf[u8];
     $static $fn:"new"(&$buf[u8] key) -> Result[ChaCha20Poly1305Pyca, InvalidKey];
-    $fn:"encrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8, 12] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
+    $fn:"encrypt"(&$buf[u8, 12] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8, 12] nonce, &$buf[u8] data, Option[$buf[u8]] associated_data) -> Result[$buf[u8], InvalidTag];
 }
 ```
 
@@ -321,8 +321,8 @@ $class: "XTS"  $impl ModeWithTweak                { $static $fn:"new"(&$buf[u8, 
 $class: "ECB"  $impl Mode                         { $static $fn:"new"() -> ECB; }
 $class: "GCM"  $impl ModeWithAuthenticationTag {
     $static $fn:"new"(&$buf[u8] iv, Option[$buf[u8]] tag <- None, usize min_tag_length <- 16usize) -> GCM;   # tag required for decryption, None for encryption
-    $fn:"tag"(&self) -> Option[$buf[u8]];
-    $fn:"min_tag_length"(&self) -> usize;
+    $fn:"tag"() -> Option[$buf[u8]];
+    $fn:"min_tag_length"() -> usize;
 }
 $class: "CCM"  $impl ModeWithAuthenticationTag { $static $fn:"new"(&$buf[u8] nonce, usize tag_length <- 16usize, u64 message_length) -> CCM; }   # CCM needs total length up front
 $class: "OCB3" $impl ModeWithAuthenticationTag { $static $fn:"new"(&$buf[u8] nonce, Option[$buf[u8]] tag <- None) -> OCB3; }
@@ -333,14 +333,14 @@ Mode validation (`validate_for_algorithm`): `CBC`/`OFB`/`CFB`/`CFB8`/`GCM`/`CCM`
 ```vetra
 $class: "Cipher" {
     $static $fn:"new"(&dyn CipherAlgorithm algorithm, Option[&dyn Mode] mode) -> Result[Cipher, UnsupportedAlgorithm];
-    $fn:"encryptor"(&self) -> Result[$own dyn CipherContext, UnsupportedAlgorithm];
-    $fn:"decryptor"(&self) -> Result[$own dyn CipherContext, UnsupportedAlgorithm];
-    $fn:"aead_encryptor"(&self) -> Result[$own dyn AEADEncryptionContext, UnsupportedAlgorithm];
-    $fn:"aead_decryptor"(&self) -> Result[$own dyn AEADDecryptionContext, UnsupportedAlgorithm];
+    $fn:"encryptor"() -> Result[$own dyn CipherContext, UnsupportedAlgorithm];
+    $fn:"decryptor"() -> Result[$own dyn CipherContext, UnsupportedAlgorithm];
+    $fn:"aead_encryptor"() -> Result[$own dyn AEADEncryptionContext, UnsupportedAlgorithm];
+    $fn:"aead_decryptor"() -> Result[$own dyn AEADDecryptionContext, UnsupportedAlgorithm];
 }
 ```
 
-`update` is `COMPUTE`; a context is `&mut self` exclusive (one routine at a time). A context consumed by `finalize` rejects any later call with `AlreadyFinalized`; `authenticate_additional_data` after the first `update` returns `AlreadyUpdated`; `tag` before `finalize` returns `NotYetFinalized`. A GCM decryptor releases plaintext from `update` **before** the tag is known (this is inherent to the streaming PyCA API); Vetra therefore marks `AEADDecryptionContext::update` output as `$tainted` until `finalize_with_tag` succeeds, and the documented safe path for untrusted data is `Aead::open` or `StreamOpener` (section 6).
+`update` is `COMPUTE`; a context is a mutating operation exclusive (one routine at a time). A context consumed by `finalize` rejects any later call with `AlreadyFinalized`; `authenticate_additional_data` after the first `update` returns `AlreadyUpdated`; `tag` before `finalize` returns `NotYetFinalized`. A GCM decryptor releases plaintext from `update` **before** the tag is known (this is inherent to the streaming PyCA API); Vetra therefore marks `AEADDecryptionContext::update` output as `$tainted` until `finalize_with_tag` succeeds, and the documented safe path for untrusted data is `Aead::open` or `StreamOpener` (section 6).
 
 | Streaming mode | Parallelizable (enc/dec) | Padding | Error propagation | Notes |
 | :--- | :---: | :---: | :--- | :--- |
@@ -359,10 +359,10 @@ $class: "Cipher" {
 # IEEE 1619 / NIST SP 800-38E sector-tweaked disk encryption. Key = two independent AES keys.
 $class: "AesXts" {
     $static $fn:"new"(&$buf[u8] xts_key) -> Result[AesXts, CipherError];              # 32 B (AES-128-XTS) or 64 B (AES-256-XTS); equal halves -> KeyHalvesEqual
-    $fn:"encrypt_sector"(&self, u64 sector_lba, &mut $buf[u8] sector_512_or_4096) -> Result[void, CipherError];   # in place; >= 16 B; ciphertext stealing for non-multiples
-    $fn:"decrypt_sector"(&self, u64 sector_lba, &mut $buf[u8] sector_512_or_4096) -> Result[void, CipherError];
-    $fn:"encrypt_extent_async"(&self, u64 first_lba, u32 sector_size, $own $buf[u8] data) -> $handle[Result[$buf[u8], CipherError]];   # bulk, parallel over sectors
-    $fn:"decrypt_extent_async"(&self, u64 first_lba, u32 sector_size, $own $buf[u8] data) -> $handle[Result[$buf[u8], CipherError]];
+    $fn:"encrypt_sector"(u64 sector_lba, &mut $buf[u8] sector_512_or_4096) -> Result[void, CipherError];   # in place; >= 16 B; ciphertext stealing for non-multiples
+    $fn:"decrypt_sector"(u64 sector_lba, &mut $buf[u8] sector_512_or_4096) -> Result[void, CipherError];
+    $fn:"encrypt_extent_async"(u64 first_lba, u32 sector_size, $own $buf[u8] data) -> $handle[Result[$buf[u8], CipherError]];   # bulk, parallel over sectors
+    $fn:"decrypt_extent_async"(u64 first_lba, u32 sector_size, $own $buf[u8] data) -> $handle[Result[$buf[u8], CipherError]];
 }
 ```
 
@@ -380,10 +380,10 @@ $class: "AesKeyWrap" {
 # NIST SP 800-38G format-preserving encryption. FF1 (10 Feistel rounds). FF3-1 only under crypto_legacy (see below).
 $class: "FpeFf1" {
     $static $fn:"new"(&$buf[u8] key, u32 radix) -> Result[FpeFf1, CipherError];            # radix 2..65536; key 16/24/32 B
-    $fn:"encrypt_digits"(&self, &$buf[u8] tweak, string plaintext_digits) -> Result[string, CipherError];
-    $fn:"decrypt_digits"(&self, &$buf[u8] tweak, string ciphertext_digits) -> Result[string, CipherError];
-    $fn:"encrypt_symbols"(&self, &$buf[u8] tweak, &$buf[u32] symbols) -> Result[$buf[u32], CipherError];
-    $fn:"decrypt_symbols"(&self, &$buf[u8] tweak, &$buf[u32] symbols) -> Result[$buf[u32], CipherError];
+    $fn:"encrypt_digits"(&$buf[u8] tweak, string plaintext_digits) -> Result[string, CipherError];
+    $fn:"decrypt_digits"(&$buf[u8] tweak, string ciphertext_digits) -> Result[string, CipherError];
+    $fn:"encrypt_symbols"(&$buf[u8] tweak, &$buf[u32] symbols) -> Result[$buf[u32], CipherError];
+    $fn:"decrypt_symbols"(&$buf[u8] tweak, &$buf[u32] symbols) -> Result[$buf[u32], CipherError];
 }
 
 $class: "AesCbc" {
@@ -395,8 +395,8 @@ $class: "AesCbc" {
 
 $class: "AesCtr" {
     $static $fn:"new"(&$buf[u8] key, &$buf[u8, 16] nonce) -> Result[AesCtr, CipherError];
-    $fn:"process"(&mut self, &$buf[u8] data) -> $buf[u8];                          # XOR key stream; same call encrypts and decrypts
-    $fn:"seek_block"(&mut self, u64 block_index);                                  # random access
+    $fn:"process"(&$buf[u8] data) -> $buf[u8];                          # XOR key stream; same call encrypts and decrypts
+    $fn:"seek_block"(u64 block_index);                                  # random access
 }
 ```
 
@@ -408,19 +408,19 @@ FPE specifics: FF1 requires `radix^minlen >= 1 000 000` (domain at least one mil
 $enum: Padding : u8 { Pkcs7 = 0, Iso7816 = 1, AnsiX923 = 2, Iso10126 = 3, Zero = 4, None = 5 }
 
 $trait: PaddingContext {
-    $fn:"update"(&mut self, &$buf[u8] data) -> Result[$buf[u8], AlreadyFinalized];
-    $fn:"finalize"(&mut self) -> Result[$buf[u8], AlreadyFinalized];
+    $fn:"update"(&$buf[u8] data) -> Result[$buf[u8], AlreadyFinalized];
+    $fn:"finalize"() -> Result[$buf[u8], AlreadyFinalized];
 }
 
 $class: "PKCS7" {
     $static $fn:"new"(usize block_size_bits) -> Result[PKCS7, InvalidKey];          # 8..2040, multiple of 8 (PyCA convention: bits)
-    $fn:"padder"(&self) -> $own dyn PaddingContext;
-    $fn:"unpadder"(&self) -> $own dyn PaddingContext;                                # finalize() fails with ValueError-equivalent BadPadding (constant time)
+    $fn:"padder"() -> $own dyn PaddingContext;
+    $fn:"unpadder"() -> $own dyn PaddingContext;                                # finalize() fails with ValueError-equivalent BadPadding (constant time)
 }
 $class: "ANSIX923" {
     $static $fn:"new"(usize block_size_bits) -> Result[ANSIX923, InvalidKey];
-    $fn:"padder"(&self) -> $own dyn PaddingContext;
-    $fn:"unpadder"(&self) -> $own dyn PaddingContext;
+    $fn:"padder"() -> $own dyn PaddingContext;
+    $fn:"unpadder"() -> $own dyn PaddingContext;
 }
 
 $class: "PaddingScheme" {
@@ -449,15 +449,15 @@ All are `COMPUTE` (`O(6 * n/8)` AES invocations for KW). `unwrap` on ICV mismatc
 ```vetra
 $class: "XSalsa20" {
     $static $fn:"new"(&$buf[u8, 32] key, &$buf[u8, 24] nonce) -> XSalsa20;
-    $fn:"xor_keystream"(&mut self, &$buf[u8] input) -> $buf[u8];
+    $fn:"xor_keystream"(&$buf[u8] input) -> $buf[u8];
 }
-$class: "Salsa20" { $static $fn:"new"(&$buf[u8, 32] key, &$buf[u8, 8] nonce) -> Salsa20; $fn:"xor_keystream"(&mut self, &$buf[u8] input) -> $buf[u8]; }
+$class: "Salsa20" { $static $fn:"new"(&$buf[u8, 32] key, &$buf[u8, 8] nonce) -> Salsa20; $fn:"xor_keystream"(&$buf[u8] input) -> $buf[u8]; }
 
 # NaCl / libsodium crypto_secretbox (XSalsa20-Poly1305), wire = tag(16) || ciphertext
 $class: "SecretBox" {
     $static $fn:"new"(&$buf[u8, 32] key) -> SecretBox;
-    $fn:"seal"(&self, &$buf[u8, 24] nonce, &$buf[u8] plaintext) -> $buf[u8];
-    $fn:"open"[$const_time](&self, &$buf[u8, 24] nonce, &$buf[u8] boxed) -> Result[Zeroizing[$buf[u8]], CipherError];
+    $fn:"seal"(&$buf[u8, 24] nonce, &$buf[u8] plaintext) -> $buf[u8];
+    $fn:"open"[$const_time](&$buf[u8, 24] nonce, &$buf[u8] boxed) -> Result[Zeroizing[$buf[u8]], CipherError];
 }
 
 $enum: StreamAlg { XChaCha20Poly1305Stream, AesGcmHkdfStream, AesCtrHmacStream }
@@ -466,14 +466,14 @@ $enum: StreamAlg { XChaCha20Poly1305Stream, AesGcmHkdfStream, AesCtrHmacStream }
 $class: "StreamSealer" {
     # Tink StreamingAead / libsodium secretstream / Java AEAD streaming
     $static $fn:"new"(&AeadKey key, StreamAlg alg <- StreamAlg::XChaCha20Poly1305Stream, u32 segment_size <- 65536u) -> Result[(StreamSealer, $buf[u8]), CipherError];   # returns header (random nonce prefix / HKDF salt)
-    $fn:"seal_segment"(&mut self, &$buf[u8] pt, &$buf[u8] aad, bool last) -> Result[$buf[u8], CipherError];
-    $fn:"seal_segment_async"(&mut self, $own $buf[u8] pt, $own $buf[u8] aad, bool last) -> $handle[Result[$buf[u8], CipherError]];   # ordering preserved: counter assigned at call time
-    $fn:"rekey"(&mut self) -> Result[void, CipherError];            # secretstream REKEY tag: ratchet key and reset counter
+    $fn:"seal_segment"(&$buf[u8] pt, &$buf[u8] aad, bool last) -> Result[$buf[u8], CipherError];
+    $fn:"seal_segment_async"($own $buf[u8] pt, $own $buf[u8] aad, bool last) -> $handle[Result[$buf[u8], CipherError]];   # ordering preserved: counter assigned at call time
+    $fn:"rekey"() -> Result[void, CipherError];            # secretstream REKEY tag: ratchet key and reset counter
 }
 $class: "StreamOpener" {
     $static $fn:"new"(&AeadKey key, StreamAlg alg, &$buf[u8] header) -> Result[StreamOpener, CipherError];
-    $fn:"open_segment"[$const_time](&mut self, &$buf[u8] ct, &$buf[u8] aad) -> Result[($buf[u8], bool), CipherError];  # truncation detected via `last` flag
-    $fn:"open_segment_async"(&mut self, $own $buf[u8] ct, $own $buf[u8] aad) -> $handle[Result[($buf[u8], bool), CipherError]];
+    $fn:"open_segment"[$const_time](&$buf[u8] ct, &$buf[u8] aad) -> Result[($buf[u8], bool), CipherError];  # truncation detected via `last` flag
+    $fn:"open_segment_async"($own $buf[u8] ct, $own $buf[u8] aad) -> $handle[Result[($buf[u8], bool), CipherError]];
 }
 ```
 
@@ -482,17 +482,17 @@ Guarantees: segment reordering, duplication, deletion in the middle and truncati
 Adapters for the async streaming layer:
 
 ```vetra
-$trait: ChunkSource { $fn:"read_chunk"(&mut self, u32 max_bytes) -> $handle[Result[$buf[u8], CipherError]]; }   # empty = EOF
-$trait: ChunkSink   { $fn:"write_chunk"(&mut self, $own $buf[u8] data) -> $handle[Result[void, CipherError]]; }
+$trait: ChunkSource { $fn:"read_chunk"(u32 max_bytes) -> $handle[Result[$buf[u8], CipherError]]; }   # empty = EOF
+$trait: ChunkSink   { $fn:"write_chunk"($own $buf[u8] data) -> $handle[Result[void, CipherError]]; }
 
 $class: "SealingWriter" {          # Java CipherOutputStream analogue, but fail-closed
     $static $fn:"new"(&AeadKey key, $own dyn ChunkSink sink, StreamAlg alg <- StreamAlg::XChaCha20Poly1305Stream) -> $handle[Result[SealingWriter, CipherError]];
-    $fn:"write"(&mut self, &$buf[u8] data) -> $handle[Result[usize, CipherError]];
-    $fn:"finish"(&mut self) -> $handle[Result[void, CipherError]];         # emits the final (last == true) segment, then zeroizes
+    $fn:"write"(&$buf[u8] data) -> $handle[Result[usize, CipherError]];
+    $fn:"finish"() -> $handle[Result[void, CipherError]];         # emits the final (last == true) segment, then zeroizes
 }
 $class: "OpeningReader" {
     $static $fn:"new"(&AeadKey key, $own dyn ChunkSource src, StreamAlg alg) -> $handle[Result[OpeningReader, CipherError]];
-    $fn:"read"(&mut self, u32 max_bytes) -> $handle[Result[$buf[u8], CipherError]];   # returns only authenticated plaintext; EOF is signalled only after the authenticated last segment
+    $fn:"read"(u32 max_bytes) -> $handle[Result[$buf[u8], CipherError]];   # returns only authenticated plaintext; EOF is signalled only after the authenticated last segment
 }
 ```
 
@@ -509,21 +509,21 @@ $class: "Fernet" {
     $static $fn:"generate_key"(&mut OsCsprng rng) -> Zeroizing[string];                 # base64url(32 random bytes)
     $static $fn:"new"(&$buf[u8] key_b64url) -> Result[Fernet, InvalidKey];
     $static $fn:"from_raw_key"(&$buf[u8, 32] key) -> Fernet;
-    $fn:"encrypt"(&self, &$buf[u8] data) -> $buf[u8];                                    # token as ASCII bytes
-    $fn:"encrypt_at_time"(&self, &$buf[u8] data, u64 current_time) -> $buf[u8];
-    $fn:"decrypt"(&self, &$buf[u8] token, Option[u64] ttl <- None) -> Result[$buf[u8], InvalidToken];
-    $fn:"decrypt_at_time"(&self, &$buf[u8] token, Option[u64] ttl, u64 current_time) -> Result[$buf[u8], InvalidToken];
-    $fn:"extract_timestamp"(&self, &$buf[u8] token) -> Result[u64, InvalidToken];
+    $fn:"encrypt"(&$buf[u8] data) -> $buf[u8];                                    # token as ASCII bytes
+    $fn:"encrypt_at_time"(&$buf[u8] data, u64 current_time) -> $buf[u8];
+    $fn:"decrypt"(&$buf[u8] token, Option[u64] ttl <- None) -> Result[$buf[u8], InvalidToken];
+    $fn:"decrypt_at_time"(&$buf[u8] token, Option[u64] ttl, u64 current_time) -> Result[$buf[u8], InvalidToken];
+    $fn:"extract_timestamp"(&$buf[u8] token) -> Result[u64, InvalidToken];
 }
 
 $class: "MultiFernet" {
     $static $fn:"new"($list[Fernet] fernets) -> Result[MultiFernet, InvalidKey];        # empty list -> InvalidKey; first key encrypts, all may decrypt
-    $fn:"encrypt"(&self, &$buf[u8] msg) -> $buf[u8];
-    $fn:"encrypt_at_time"(&self, &$buf[u8] msg, u64 current_time) -> $buf[u8];
-    $fn:"rotate"(&self, &$buf[u8] msg) -> Result[$buf[u8], InvalidToken];                # decrypt with any key (no TTL), re-encrypt with the primary key at the original timestamp
-    $fn:"decrypt"(&self, &$buf[u8] msg, Option[u64] ttl <- None) -> Result[$buf[u8], InvalidToken];
-    $fn:"decrypt_at_time"(&self, &$buf[u8] msg, Option[u64] ttl, u64 current_time) -> Result[$buf[u8], InvalidToken];
-    $fn:"extract_timestamp"(&self, &$buf[u8] msg) -> Result[u64, InvalidToken];
+    $fn:"encrypt"(&$buf[u8] msg) -> $buf[u8];
+    $fn:"encrypt_at_time"(&$buf[u8] msg, u64 current_time) -> $buf[u8];
+    $fn:"rotate"(&$buf[u8] msg) -> Result[$buf[u8], InvalidToken];                # decrypt with any key (no TTL), re-encrypt with the primary key at the original timestamp
+    $fn:"decrypt"(&$buf[u8] msg, Option[u64] ttl <- None) -> Result[$buf[u8], InvalidToken];
+    $fn:"decrypt_at_time"(&$buf[u8] msg, Option[u64] ttl, u64 current_time) -> Result[$buf[u8], InvalidToken];
+    $fn:"extract_timestamp"(&$buf[u8] msg) -> Result[u64, InvalidToken];
 }
 ```
 
@@ -545,18 +545,18 @@ The native-error mapping is `TokenExpired`/`TokenMalformed` (both map to `Invali
 ```vetra
 $class: "NonceGuard" {
     $static $fn:"new_monotonic_96"(u32 sender_prefix) -> NonceGuard;
-    $fn:"next_nonce_12"(&mut self) -> Result[$buf[u8, 12], CipherError];             # CounterExhausted before 2^64 wrap
-    $fn:"remember"(&mut self, &AeadKey key, &$buf[u8] nonce) -> Result[void, CipherError];   # explicit reuse check for externally-supplied nonces (NonceReuse)
-    $fn:"messages_sealed"(&self) -> u64;
-    $fn:"fork_epoch_check"(&mut self) -> Result[void, CipherError];                 # fails after VM snapshot-restore / fork (epoch changed): counters could repeat
+    $fn:"next_nonce_12"() -> Result[$buf[u8, 12], CipherError];             # CounterExhausted before 2^64 wrap
+    $fn:"remember"(&AeadKey key, &$buf[u8] nonce) -> Result[void, CipherError];   # explicit reuse check for externally-supplied nonces (NonceReuse)
+    $fn:"messages_sealed"() -> u64;
+    $fn:"fork_epoch_check"() -> Result[void, CipherError];                 # fails after VM snapshot-restore / fork (epoch changed): counters could repeat
 }
 $class: "NonceCounter" {
     $static $fn:"new"(u32 prefix, u64 start <- 0u) -> NonceCounter;
-    $fn:"next"(&mut self) -> Result[$buf[u8, 12], CipherError];
+    $fn:"next"() -> Result[$buf[u8, 12], CipherError];
 }
 $class: "KeyUsageMeter" {                                      # SP 800-38D invocation / byte caps per key
     $static $fn:"for_alg"(AeadAlg alg, bool random_nonces) -> KeyUsageMeter;
-    $fn:"record"(&mut self, u64 bytes) -> Result[KeyUsageState, CipherError];   # KeyUsageLimit at 100%; soft threshold at 90%
+    $fn:"record"(u64 bytes) -> Result[KeyUsageState, CipherError];   # KeyUsageLimit at 100%; soft threshold at 90%
 }
 $enum: KeyUsageState { Ok, SoftLimit, HardLimit }
 ```
@@ -570,8 +570,8 @@ GCM, GCM-SIV, ChaCha20-Poly1305, OCB3 are **not key-committing**: one ciphertext
 ```vetra
 $class: "CommittingAead" {
     $static $fn:"new"(AeadAlg alg, &AeadKey key) -> CommittingAead;      # derives (enc_key, commit_tag) = HKDF-SHA-256(key, "vetra-commit-v1", nonce)
-    $fn:"seal"(&self, &$buf[u8] nonce, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError];   # output = commitment(32) || ct || tag
-    $fn:"open"[$const_time](&self, &$buf[u8] nonce, &$buf[u8] wire, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError]; # KeyCommitmentFailure when the commitment mismatches
+    $fn:"seal"(&$buf[u8] nonce, &$buf[u8] pt, &$buf[u8] aad) -> Result[$buf[u8], CipherError];   # output = commitment(32) || ct || tag
+    $fn:"open"[$const_time](&$buf[u8] nonce, &$buf[u8] wire, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], CipherError]; # KeyCommitmentFailure when the commitment mismatches
 }
 ```
 
@@ -702,13 +702,13 @@ Newly added variants in this revision: `BadTagLength`..`Cancelled` (7432-7440); 
 
 | Type | Ownership | Thread-safety | Complexity |
 | :--- | :--- | :--- | :--- |
-| AEAD types (`Aes256Gcm`, `ChaCha20Poly1305`, ...) | Owns expanded round keys (AES-256: 240 B) in locked memory | `seal`/`open` take `&self` -> safe to share across routines if nonces are unique per call | O(n); AES-NI/VAES+VPCLMULQDQ/ARMv8-CE selected at startup, bitsliced constant-time fallback |
-| Streaming context (`CipherContext`) | Owns running state (counter/IV, GHASH/Poly1305 accumulator) | `&mut self` exclusive | O(n), constant memory |
-| `StreamSealer`/`StreamOpener` | Owns segment counter + key | `&mut self` exclusive; async variants serialize on a per-stream ticket | O(n), one segment of memory |
-| `AesXts` | Two expanded keys | `&self` | O(n); sector number is the tweak |
-| `FpeFf1` | Owns key + radix | `&self` | O(rounds * len) |
-| `Fernet`/`MultiFernet` | Owns 32 B key (2 x 16) | `&self` | O(n) |
-| `NonceGuard`/`NonceCounter` | Owns counter | `&mut self` exclusive | O(1) |
+| AEAD types (`Aes256Gcm`, `ChaCha20Poly1305`, ...) | Owns expanded round keys (AES-256: 240 B) in locked memory | `seal`/`open` take read-only operations -> safe to share across routines if nonces are unique per call | O(n); AES-NI/VAES+VPCLMULQDQ/ARMv8-CE selected at startup, bitsliced constant-time fallback |
+| Streaming context (`CipherContext`) | Owns running state (counter/IV, GHASH/Poly1305 accumulator) | mutating operations exclusive | O(n), constant memory |
+| `StreamSealer`/`StreamOpener` | Owns segment counter + key | mutating operations exclusive; async variants serialize on a per-stream ticket | O(n), one segment of memory |
+| `AesXts` | Two expanded keys | read-only operations | O(n); sector number is the tweak |
+| `FpeFf1` | Owns key + radix | read-only operations | O(rounds * len) |
+| `Fernet`/`MultiFernet` | Owns 32 B key (2 x 16) | read-only operations | O(n) |
+| `NonceGuard`/`NonceCounter` | Owns counter | mutating operations exclusive | O(1) |
 
 ## 11.3 Edge cases
 
@@ -776,8 +776,8 @@ $fn:"reencrypt_sector"(&AesXts old, &AesXts new_xts, u64 lba, &mut $buf[u8] sect
 ## 12.4 Fernet rotation
 
 ```vetra
-$fn:"rotate_tokens"(&MultiFernet mf, &$list<$buf[u8]> tokens) -> Result[$list<$buf[u8]>, InvalidToken] {
-    $var: $list<$buf[u8]> out <- $list::new();
+$fn:"rotate_tokens"(&MultiFernet mf, &$list[$buf[u8]] tokens) -> Result[$list[$buf[u8]], InvalidToken] {
+    $var: $list[$buf[u8]] out <- $list::new();
     $for t in tokens { out.push(mf.rotate(t)?); }
     $ret out;
 }

@@ -124,11 +124,11 @@ $cls: ($name <- "XmlDocument") {             # lxml.etree XPath/XSD/RelaxNG/XSLT
 }
 
 $trait: HtmlEventCallbacks {                 # Python html.parser.HTMLParser parity
-    $fn:"handle_starttag"(&mut self, str tag, const &[(String, Option[String])] attrs) -> void;
-    $fn:"handle_endtag"(&mut self, str tag) -> void;
-    $fn:"handle_data"(&mut self, str data) -> void;
-    $fn:"handle_comment"(&mut self, str data) -> void;
-    $fn:"handle_decl"(&mut self, str decl) -> void;
+    $fn:"handle_starttag"(str tag, const &[(String, Option[String])] attrs) -> void;
+    $fn:"handle_endtag"(str tag) -> void;
+    $fn:"handle_data"(str data) -> void;
+    $fn:"handle_comment"(str data) -> void;
+    $fn:"handle_decl"(str decl) -> void;
 }
 
 $cls: ($name <- "HtmlDocument") {            # BeautifulSoup + WHATWG HTML5 + XSS sanitizer
@@ -203,40 +203,40 @@ $export: {
 
 ```vetra
 # BeautifulSoup4
-$cls: "NavigableString" { $field: str value; $mtd:"strip"($self_ref) -> str; }
+$cls: "NavigableString" { $field: str value; $mtd:"strip"() -> str; }
 $cls: "BsComment"       { $field: str value; }
-$cls: "ResultSet"       { $field: $list[BsTag] items; $mtd:"len"($self_ref) -> usize; }
+$cls: "ResultSet"       { $field: $list[BsTag] items; $mtd:"len"() -> usize; }
 $cls: "SoupStrainer"    { $static $method: "new"(Option[str] name <- None, Option[$dict[str, str]] attrs <- None) -> SoupStrainer; }
 
 $cls: "BsTag" {
     $field: str name;
     $field: $dict[str, Any] attrs;
     $field: Option[str] string;
-    $mtd:"get_text"($self_ref, str separator <- "", bool strip <- false) -> str;
-    $mtd:"find"($self_ref, Option[str] name <- None, Option[$dict[str, str]] attrs <- None) -> Option[BsTag];
-    $mtd:"find_all"($self_ref, Option[str] name <- None, Option[$dict[str, str]] attrs <- None, Option[usize] limit <- None) -> ResultSet;
-    $mtd:"select"($self_ref, str selector) -> $list[BsTag];
-    $mtd:"select_one"($self_ref, str selector) -> Option[BsTag];
-    $mtd:"decompose"(&mut self) -> void;
-    $mtd:"extract"(&mut self) -> BsTag;
+    $mtd:"get_text"(str separator <- "", bool strip <- false) -> str;
+    $mtd:"find"(Option[str] name <- None, Option[$dict[str, str]] attrs <- None) -> Option[BsTag];
+    $mtd:"find_all"(Option[str] name <- None, Option[$dict[str, str]] attrs <- None, Option[usize] limit <- None) -> ResultSet;
+    $mtd:"select"(str selector) -> $list[BsTag];
+    $mtd:"select_one"(str selector) -> Option[BsTag];
+    $mtd:"decompose"() -> void;
+    $mtd:"extract"() -> BsTag;
 }
 
 $cls: "BeautifulSoup" {
     $static $method: "new"(str markup, str features <- "lxml", Option[SoupStrainer] parse_only <- None) -> Result[BeautifulSoup, XmlParseError];
-    $mtd:"find"($self_ref, Option[str] name <- None, Option[$dict[str, str]] attrs <- None) -> Option[BsTag];
-    $mtd:"find_all"($self_ref, Option[str] name <- None, Option[$dict[str, str]] attrs <- None, bool recursive <- true) -> ResultSet;
-    $mtd:"select"($self_ref, str selector) -> $list[BsTag];
-    $mtd:"select_one"($self_ref, str selector) -> Option[BsTag];
-    $mtd:"prettify"($self_ref) -> str;
-    $mtd:"get_text"($self_ref, str separator <- "", bool strip <- false) -> str;
-    $mtd:"new_tag"(&mut self, str name, Option[$dict[str, str]] attrs <- None) -> BsTag;
+    $mtd:"find"(Option[str] name <- None, Option[$dict[str, str]] attrs <- None) -> Option[BsTag];
+    $mtd:"find_all"(Option[str] name <- None, Option[$dict[str, str]] attrs <- None, bool recursive <- true) -> ResultSet;
+    $mtd:"select"(str selector) -> $list[BsTag];
+    $mtd:"select_one"(str selector) -> Option[BsTag];
+    $mtd:"prettify"() -> str;
+    $mtd:"get_text"(str separator <- "", bool strip <- false) -> str;
+    $mtd:"new_tag"(str name, Option[$dict[str, str]] attrs <- None) -> BsTag;
 }
 
 # lxml (etree & html)
-$cls: "LxmlXPath"     { $static $method: "new"(str path, Option[$dict[str, str]] namespaces <- None) -> Result[LxmlXPath, XmlParseError]; $mtd:"evaluate"($self_ref, &XmlElement node) -> Any; }
-$cls: "LxmlXSLT"      { $static $method: "new"(&XmlElement xslt_doc) -> Result[LxmlXSLT, XmlParseError]; $mtd:"apply"($self_ref, &ElementTree doc) -> ElementTree; }
-$cls: "LxmlXMLSchema" { $static $method: "new"(&XmlElement schema_doc) -> Result[LxmlXMLSchema, XmlParseError]; $mtd:"validate"($self_ref, &ElementTree doc) -> bool; }
-$cls: "LxmlRelaxNG"   { $static $method: "new"(&XmlElement relaxng_doc) -> Result[LxmlRelaxNG, XmlParseError]; $mtd:"validate"($self_ref, &ElementTree doc) -> bool; }
+$cls: "LxmlXPath"     { $static $method: "new"(str path, Option[$dict[str, str]] namespaces <- None) -> Result[LxmlXPath, XmlParseError]; $mtd:"evaluate"(&XmlElement node) -> Any; }
+$cls: "LxmlXSLT"      { $static $method: "new"(&XmlElement xslt_doc) -> Result[LxmlXSLT, XmlParseError]; $mtd:"apply"(&ElementTree doc) -> ElementTree; }
+$cls: "LxmlXMLSchema" { $static $method: "new"(&XmlElement schema_doc) -> Result[LxmlXMLSchema, XmlParseError]; $mtd:"validate"(&ElementTree doc) -> bool; }
+$cls: "LxmlRelaxNG"   { $static $method: "new"(&XmlElement relaxng_doc) -> Result[LxmlRelaxNG, XmlParseError]; $mtd:"validate"(&ElementTree doc) -> bool; }
 
 $cls: "LxmlEtree" {
     $static $method: "fromstring"(str text, Option[XmlSecurityPolicy] sec <- None) -> Result[XmlElement, XmlParseError];
@@ -252,36 +252,36 @@ $cls: "LxmlHtml" {
 }
 
 # Selectolax (lexbor & modest C engines)
-$cls: "SelectolaxSelector" { $static $method: "new"(str query) -> SelectolaxSelector; $mtd:"matches"($self_ref, &SelectolaxNode node) -> bool; }
+$cls: "SelectolaxSelector" { $static $method: "new"(str query) -> SelectolaxSelector; $mtd:"matches"(&SelectolaxNode node) -> bool; }
 
 $cls: "SelectolaxNode" {
     $field: str tag;
     $field: $dict[str, Option[str]] attributes;
     $field: Option[str] html;
-    $mtd:"text"($self_ref, bool deep <- true, str separator <- "", bool strip <- false) -> str;
-    $mtd:"css"($self_ref, str query) -> $list[SelectolaxNode];
-    $mtd:"css_first"($self_ref, str query) -> Option[SelectolaxNode];
-    $mtd:"parent"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"child"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"next"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"prev"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"decompose"(&mut self, bool recursive <- true) -> void;
+    $mtd:"text"(bool deep <- true, str separator <- "", bool strip <- false) -> str;
+    $mtd:"css"(str query) -> $list[SelectolaxNode];
+    $mtd:"css_first"(str query) -> Option[SelectolaxNode];
+    $mtd:"parent"() -> Option[SelectolaxNode];
+    $mtd:"child"() -> Option[SelectolaxNode];
+    $mtd:"next"() -> Option[SelectolaxNode];
+    $mtd:"prev"() -> Option[SelectolaxNode];
+    $mtd:"decompose"(bool recursive <- true) -> void;
 }
 
 $cls: "SelectolaxParser" {
     $static $method: "new"(str html, bool detect_encoding <- true) -> SelectolaxParser;
-    $mtd:"css"($self_ref, str query) -> $list[SelectolaxNode];
-    $mtd:"css_first"($self_ref, str query) -> Option[SelectolaxNode];
-    $mtd:"text"($self_ref, bool deep <- true, str separator <- "", bool strip <- false) -> str;
-    $mtd:"body"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"head"($self_ref) -> Option[SelectolaxNode];
-    $mtd:"strip_tags"(&mut self, &$list[str] tags, bool recursive <- false) -> void;
-    $mtd:"unwrap_tags"(&mut self, &$list[str] tags) -> void;
-    $mtd:"merge_text_nodes"(&mut self) -> void;
+    $mtd:"css"(str query) -> $list[SelectolaxNode];
+    $mtd:"css_first"(str query) -> Option[SelectolaxNode];
+    $mtd:"text"(bool deep <- true, str separator <- "", bool strip <- false) -> str;
+    $mtd:"body"() -> Option[SelectolaxNode];
+    $mtd:"head"() -> Option[SelectolaxNode];
+    $mtd:"strip_tags"(&$list[str] tags, bool recursive <- false) -> void;
+    $mtd:"unwrap_tags"(&$list[str] tags) -> void;
+    $mtd:"merge_text_nodes"() -> void;
 }
 
-$cls: "LexborHTMLParser" { $static $method: "new"(str html) -> LexborHTMLParser; $mtd:"css"($self_ref, str q) -> $list[SelectolaxNode]; $mtd:"css_first"($self_ref, str q) -> Option[SelectolaxNode]; }
-$cls: "ModestHTMLParser" { $static $method: "new"(str html) -> ModestHTMLParser; $mtd:"css"($self_ref, str q) -> $list[SelectolaxNode]; $mtd:"css_first"($self_ref, str q) -> Option[SelectolaxNode]; }
+$cls: "LexborHTMLParser" { $static $method: "new"(str html) -> LexborHTMLParser; $mtd:"css"(str q) -> $list[SelectolaxNode]; $mtd:"css_first"(str q) -> Option[SelectolaxNode]; }
+$cls: "ModestHTMLParser" { $static $method: "new"(str html) -> ModestHTMLParser; $mtd:"css"(str q) -> $list[SelectolaxNode]; $mtd:"css_first"(str q) -> Option[SelectolaxNode]; }
 
 # Trafilatura Automatic Web Article & Metadata Extraction
 $struct: TrafilaturaDocument {
@@ -393,19 +393,19 @@ $fn: "entry_xml_html_worked_example"() -> i32 {
 ```vetra
 # ---------- SAX push parser (Java SAX2 / expat / Python xml.sax) ----------
 $trait: XmlSaxHandler {
-    $fn:"start_document"(&mut self) -> void;
-    $fn:"end_document"(&mut self) -> void;
-    $fn:"start_element"(&mut self, str ns_uri, str local_name, str qname, const &[(QName, String)] attrs) -> void;
-    $fn:"end_element"(&mut self, str ns_uri, str local_name, str qname) -> void;
-    $fn:"characters"(&mut self, str text) -> void;
-    $fn:"ignorable_whitespace"(&mut self, str text) -> void;
-    $fn:"processing_instruction"(&mut self, str target, str data) -> void;
-    $fn:"start_prefix_mapping"(&mut self, str prefix, str uri) -> void;
-    $fn:"end_prefix_mapping"(&mut self, str prefix) -> void;
-    $fn:"skipped_entity"(&mut self, str name) -> void;
-    $fn:"warning"(&mut self, XmlParseError e) -> void;
-    $fn:"error"(&mut self, XmlParseError e) -> void;        # recoverable (e.g. validity error)
-    $fn:"fatal_error"(&mut self, XmlParseError e) -> void;  # well-formedness: parse stops, Err returned
+    $fn:"start_document"() -> void;
+    $fn:"end_document"() -> void;
+    $fn:"start_element"(str ns_uri, str local_name, str qname, const &[(QName, String)] attrs) -> void;
+    $fn:"end_element"(str ns_uri, str local_name, str qname) -> void;
+    $fn:"characters"(str text) -> void;
+    $fn:"ignorable_whitespace"(str text) -> void;
+    $fn:"processing_instruction"(str target, str data) -> void;
+    $fn:"start_prefix_mapping"(str prefix, str uri) -> void;
+    $fn:"end_prefix_mapping"(str prefix) -> void;
+    $fn:"skipped_entity"(str name) -> void;
+    $fn:"warning"(XmlParseError e) -> void;
+    $fn:"error"(XmlParseError e) -> void;        # recoverable (e.g. validity error)
+    $fn:"fatal_error"(XmlParseError e) -> void;  # well-formedness: parse stops, Err returned
 }
 $cls: ($name <- "XmlSaxParser") {
     $static $method: "new"(XmlSecurityPolicy sec) -> XmlSaxParser;
@@ -631,11 +631,11 @@ Detail: a `fatal_error` of the SAX/pull parsers carries `XmlParseError.position 
 
 | Type / Class | Ownership & memory | Thread-safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `XmlDocument` / `HtmlDocument` / `SelectolaxParser` | owns an arena (`FlatDomNodeArena`, 32-byte `CompactDomNode`s, string table) in `$tier2_dram`; frees in O(1) on `$drop` | `&self` queries are `Sync`; `&mut self` mutations exclusive | parse O(bytes) (~300-600 MB/s HTML, ~0.8-1.5 GB/s XML with SIMD scanning); CSS query O(nodes x selector complexity), id lookup O(1) via hash | node handles (`XmlNodeRef`, `HtmlNodeRef`) are generation-tagged indices: use after the owning document is dropped or the node removed -> `ERR_XML_HTML_MALFORMED`, never UB |
-| `XmlPullReader` / `XmlSaxParser` | 64 KiB window + element stack (depth <= `max_tree_depth`) | `&mut self` | O(1) RAM, O(bytes) | suited to multi-GB feeds |
-| `XmlStreamWriter` | O(depth) open-element stack | `&mut self` | O(bytes) | output always well-formed or an error |
+| `XmlDocument` / `HtmlDocument` / `SelectolaxParser` | owns an arena (`FlatDomNodeArena`, 32-byte `CompactDomNode`s, string table) in `$tier2_dram`; frees in O(1) on `$drop` | read-only operations queries are `Sync`; mutating operations mutations exclusive | parse O(bytes) (~300-600 MB/s HTML, ~0.8-1.5 GB/s XML with SIMD scanning); CSS query O(nodes x selector complexity), id lookup O(1) via hash | node handles (`XmlNodeRef`, `HtmlNodeRef`) are generation-tagged indices: use after the owning document is dropped or the node removed -> `ERR_XML_HTML_MALFORMED`, never UB |
+| `XmlPullReader` / `XmlSaxParser` | 64 KiB window + element stack (depth <= `max_tree_depth`) | mutating operations | O(1) RAM, O(bytes) | suited to multi-GB feeds |
+| `XmlStreamWriter` | O(depth) open-element stack | mutating operations | O(bytes) | output always well-formed or an error |
 | `Trafilatura`, `sanitize_*`, `FeedParser` | stateless | `Sync` | O(nodes) | no global caches except compiled-selector LRU |
-| `PlistDocument` | owns typed tree | `&self` read, `&mut self` write | O(bytes) | binary writer deduplicates equal strings/data (object table) |
+| `PlistDocument` | owns typed tree | read-only operations read, mutating operations write | O(bytes) | binary writer deduplicates equal strings/data (object table) |
 | `XPathExpr`, `XmlSchemaSet`, `XmlCatalog` | immutable compiled | `Sync` | evaluation O(nodes x steps) | share across routines |
 
 ## 6.4 Security and edge-case rules

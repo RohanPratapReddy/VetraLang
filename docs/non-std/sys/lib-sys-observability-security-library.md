@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model, round 2)**: Vetra is Hyper-Async. Instrument updates and log emission on the hot path are **`COMPUTE`** (one atomic add or one ring-slot claim, never a syscall, never parking). Everything that crosses a process or network boundary — OTLP/Prometheus push, certificate renewal, OCSP fetch, audit-ledger append — is **`ASYNC`** (`$handle[Result[T, SysSecError]]`). The audit ledger append completes only after the **strict durability fence** (`SYNC-GATE`, executed by the ledger flusher routine on `$vmem.$tier5_storage`, never on the caller); the constant-time zeroization of secret material on drop is the second gate this library relies on. No other synchronous gate is introduced.
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Former `Option<T>` is `Option[T]`; `Result[T, string]` signatures are `Result[T, SysSecError]`.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Former `Option<T>` is `Option[T]`; `Result[T, string]` signatures are `Result[T, SysSecError]`.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::sec`, package `"lib.sys.sec"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.sec" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: X.509/PKI primitives: [`std-crypto-x509-pki-library.md`](../../std/crypto/std-crypto-x509-pki-library.md); TLS stacks: [`std-ssl-tls-library.md`](../../std/crypto/std-ssl-tls-library.md); signing/hashing: [`std-crypto-library.md`](../../std/crypto/std-crypto-library.md), [`std-crypto-hash-kdf-library.md`](../../std/crypto/std-crypto-hash-kdf-library.md); logging/profiling in std: [`std-profiler-library.md`](../../std/core/std-profiler-library.md); error/trap model: [`std-errors-and-exceptions-library.md`](../../std/core/std-errors-and-exceptions-library.md); interrupt telemetry: [`std-interrupts-library.md`](../../std/systems/std-interrupts-library.md); sandbox quarantine cells: [`lib-sys-proc-sandbox-library.md`](lib-sys-proc-sandbox-library.md); enclave attestation sources: [`lib-virt-enclave-library.md`](../virt/lib-virt-enclave-library.md); security engine: [`security-and-cryptography.md`](../../engines/security-and-cryptography.md).
@@ -53,7 +53,7 @@
 $struct: MetricPoint {
     string metric_name;
     f64 value;
-    $dict<string, string>: labels;
+    $dict[string, string]: labels;
     u64 timestamp_ns;
 }
 
@@ -68,24 +68,24 @@ $struct: TraceSpan {
     string operation_name;
     u64 start_time_ns;
     u64 end_time_ns;
-    $dict<string, string>: attributes;
+    $dict[string, string]: attributes;
     SpanKind kind;
     SpanStatus status;
     u8 trace_flags;                           # bit 0 = sampled (W3C)
     Option[string] trace_state;               # W3C tracestate, <= 512 bytes, <= 32 members
-    $list<SpanEvent> events;
-    $list<SpanLink> links;
+    $list[SpanEvent] events;
+    $list[SpanLink] links;
 }
 
-$struct: SpanEvent { string name; u64 time_ns; $dict<string, string> attributes; }
-$struct: SpanLink  { string trace_id; string span_id; $dict<string, string> attributes; }
+$struct: SpanEvent { string name; u64 time_ns; $dict[string, string] attributes; }
+$struct: SpanLink  { string trace_id; string span_id; $dict[string, string] attributes; }
 
 $struct: TraceContext {                        # parsed `traceparent: 00-<trace_id>-<span_id>-<flags>`
     string trace_id;
     string span_id;
     u8 flags;
     Option[string] trace_state;
-    $dict<string, string> baggage;             # W3C baggage, <= 180 members, <= 8192 bytes
+    $dict[string, string] baggage;             # W3C baggage, <= 180 members, <= 8192 bytes
 }
 
 $enum: HistogramKind {
@@ -98,17 +98,17 @@ $struct: MetricOptions {
     string unit;                               # UCUM, e.g. "s", "By", "1"
     string description;
     HistogramKind histogram_kind;              # histograms only
-    $list<f64> explicit_bounds;                # sorted ascending, finite
+    $list[f64] explicit_bounds;                # sorted ascending, finite
     u32 max_label_cardinality;                 # per metric name, default 10000; excess folds into {overflow="true"}
 }
 
 $class: "MetricsCollector" {
-    $fn:"increment_counter"(string name, f64 delta, $dict<string, string> labels) -> void;            # COMPUTE: monotonic; delta < 0 is ignored and counted in self-metrics
-    $fn:"set_gauge"(string name, f64 value, $dict<string, string> labels) -> void;                    # COMPUTE
-    $fn:"record_histogram"(string name, f64 sample, $dict<string, string> labels) -> void;            # COMPUTE: NaN is dropped, +-Inf lands in the overflow bucket
+    $fn:"increment_counter"(string name, f64 delta, $dict[string, string] labels) -> void;            # COMPUTE: monotonic; delta < 0 is ignored and counted in self-metrics
+    $fn:"set_gauge"(string name, f64 value, $dict[string, string] labels) -> void;                    # COMPUTE
+    $fn:"record_histogram"(string name, f64 sample, $dict[string, string] labels) -> void;            # COMPUTE: NaN is dropped, +-Inf lands in the overflow bucket
     $fn:"register"(string name, MetricOptions options) -> Result[void, SysSecError];                   # COMPUTE: ERR_SYS_SEC_INVALID_CONFIG on bad bounds / duplicate type
-    $fn:"snapshot"(&self) -> $list<MetricPoint>;                                                       # COMPUTE: consistent per-metric snapshot, no stop-the-world
-    $fn:"render_prometheus"(&self, bool openmetrics) -> string;                                        # COMPUTE: text exposition 0.0.4 or OpenMetrics 1.0 (# EOF, _created, exemplars)
+    $fn:"snapshot"() -> $list[MetricPoint];                                                       # COMPUTE: consistent per-metric snapshot, no stop-the-world
+    $fn:"render_prometheus"(bool openmetrics) -> string;                                        # COMPUTE: text exposition 0.0.4 or OpenMetrics 1.0 (# EOF, _created, exemplars)
     $fn:"export_otlp"(string endpoint, string protocol) -> $handle[Result[u32, SysSecError]];         # ASYNC: "grpc" | "http/protobuf"; returns data points sent
     $fn:"serve_scrape"(string bind_addr) -> $handle[Result[void, SysSecError]];                        # ASYNC: /metrics endpoint until cancelled
 }
@@ -117,8 +117,8 @@ $class: "DistributedTracer" {
     $fn:"start_span"(string operation_name, Option[string] parent_id) -> TraceSpan;                    # COMPUTE: ids from a per-core CSPRNG-seeded counter-mixed generator
     $fn:"start_span_from"(string operation_name, &TraceContext remote, SpanKind kind) -> TraceSpan;    # COMPUTE: continues a remote trace
     $fn:"end_span"(&mut TraceSpan span) -> void;                                                       # COMPUTE: stamps end time and enqueues to the span ring when sampled
-    $fn:"inject"(&self, &TraceSpan span, &mut $dict<string, string> carrier) -> void;                  # COMPUTE: writes traceparent / tracestate / baggage
-    $fn:"extract"(&self, &$dict<string, string> carrier) -> Result[Option[TraceContext], SysSecError]; # COMPUTE: malformed header -> ERR_SYS_SEC_INVALID_TRACE_CONTEXT
+    $fn:"inject"(&TraceSpan span, &mut $dict[string, string] carrier) -> void;                  # COMPUTE: writes traceparent / tracestate / baggage
+    $fn:"extract"(&$dict[string, string] carrier) -> Result[Option[TraceContext], SysSecError]; # COMPUTE: malformed header -> ERR_SYS_SEC_INVALID_TRACE_CONTEXT
     $fn:"set_sampler"(Sampler sampler) -> void;                                                        # COMPUTE
     $fn:"flush"() -> $handle[Result[u32, SysSecError]];                                                # ASYNC: forces export of buffered spans
 }
@@ -158,7 +158,7 @@ $struct: LogRecord {
     u64 timestamp_ns;
     LogLevel level;
     string message;
-    $dict<string, string> fields;
+    $dict[string, string] fields;
     Option[string] trace_id;                  # auto-filled from the current span
     Option[string] span_id;
     string target;                            # module path / logger name
@@ -175,28 +175,28 @@ $struct: LogPolicy {
     LogLevel min_level;
     u32 ring_capacity;                        # per-core slots, power of two, default 8192
     u32 rate_limit_per_sec;                   # per (target, level) token bucket; excess counted, 1 summary line/sec
-    $list<RedactionRule> redaction;
+    $list[RedactionRule] redaction;
     bool include_caller;
     string format;                            # "json" | "logfmt" | "otlp"
 }
 
 $class: "StructuredLogger" {
-    $fn:"log"(LogLevel level, string message, $dict<string, string> context_fields) -> void;           # COMPUTE: ring slot claim + format on the collector, not the caller
+    $fn:"log"(LogLevel level, string message, $dict[string, string] context_fields) -> void;           # COMPUTE: ring slot claim + format on the collector, not the caller
     $fn:"configure"(LogPolicy policy) -> Result[void, SysSecError];                                     # COMPUTE
-    $fn:"with_fields"(&self, $dict<string, string> fields) -> StructuredLogger;                         # COMPUTE: child logger (MDC-like), immutable merge
+    $fn:"with_fields"($dict[string, string] fields) -> StructuredLogger;                         # COMPUTE: child logger (MDC-like), immutable merge
     $fn:"flush"() -> $handle[Result[u32, SysSecError]];                                                 # ASYNC: drains rings to sinks
 }
 
 $enum: RevocationMode { None, SoftFail, HardFail, Staple }
 
 $struct: PkiPolicy {
-    $list<$buf[u8]> trust_anchors;            # DER root certificates
+    $list[$buf[u8]] trust_anchors;            # DER root certificates
     RevocationMode revocation;                # default SoftFail for OCSP outage, HardFail for CRL on high-security profiles
     u32 clock_skew_seconds;                   # default 300
     u32 max_chain_depth;                      # default 8
     bool require_san;                         # CN-only matching is rejected when true (default true, RFC 6125)
     Option[string] spiffe_trust_domain;       # when set, URI SAN must be spiffe://<domain>/...
-    $list<string> allowed_key_algorithms;     # e.g. ["ed25519", "ecdsa-p256", "rsa-3072+"]
+    $list[string] allowed_key_algorithms;     # e.g. ["ed25519", "ecdsa-p256", "rsa-3072+"]
 }
 
 $struct: CertInfo {
@@ -205,9 +205,9 @@ $struct: CertInfo {
     string serial_hex;
     u64 not_before;
     u64 not_after;
-    $list<string> dns_sans;
-    $list<string> uri_sans;
-    $list<string> ip_sans;
+    $list[string] dns_sans;
+    $list[string] uri_sans;
+    $list[string] ip_sans;
     string key_algorithm;
     $arr[u8, 32] sha256_fingerprint;
 }
@@ -215,11 +215,11 @@ $struct: CertInfo {
 $class: "PkiClient" {
     $fn:"new"(PkiPolicy policy) -> Result[PkiClient, SysSecError];                                                  # COMPUTE: parses anchors
     $fn:"verify_peer_certificate"(&$buf[u8] der_cert, string expected_common_name) -> $handle[Result[bool, SysSecError]]; # ASYNC (may fetch OCSP/CRL); legacy single-cert form
-    $fn:"verify_chain"(&$list<$buf[u8]> chain_der, string server_name, u64 now_unix) -> $handle[Result[CertInfo, SysSecError]]; # ASYNC: full RFC 5280 path validation + SAN match + revocation
-    $fn:"verify_chain_offline"(&$list<$buf[u8]> chain_der, string server_name, u64 now_unix) -> Result[CertInfo, SysSecError]; # COMPUTE: no network, no revocation (stapled response optional)
+    $fn:"verify_chain"(&$list[$buf[u8]] chain_der, string server_name, u64 now_unix) -> $handle[Result[CertInfo, SysSecError]]; # ASYNC: full RFC 5280 path validation + SAN match + revocation
+    $fn:"verify_chain_offline"(&$list[$buf[u8]] chain_der, string server_name, u64 now_unix) -> Result[CertInfo, SysSecError]; # COMPUTE: no network, no revocation (stapled response optional)
     $fn:"renew_certificate"(string cert_id) -> $handle[Result[$buf[u8], SysSecError]];                              # ASYNC: Step-CA/ACME (RFC 8555) order; returns new leaf DER
     $fn:"watch_and_renew"(string cert_id, f64 renew_at_fraction) -> $handle[Result[void, SysSecError]];             # ASYNC: renews at 2/3 of lifetime (default 0.66) with jitter, hot-swaps into the TLS acceptor
-    $fn:"spiffe_id"(&self, &CertInfo cert) -> Option[string];                                                       # COMPUTE
+    $fn:"spiffe_id"(&CertInfo cert) -> Option[string];                                                       # COMPUTE
 }
 
 $struct: SecretLease { string lease_id; u64 expires_at; bool renewable; u64 max_ttl_s; }
@@ -272,7 +272,7 @@ $struct: AuditEntry {
 $struct: AuditProof {                         # Merkle inclusion proof (RFC 9162 style) against a signed tree head
     u64 leaf_index;
     u64 tree_size;
-    $list<$arr[u8, 32]> path;
+    $list[$arr[u8, 32]] path;
     $arr[u8, 32] root_hash;
     $arr[u8, 64] root_signature;
 }
@@ -287,9 +287,9 @@ $class: "FaultTriageGatekeeper" {
 $class: "AuditLedger" {
     $fn:"open"(string path, &$arr[u8, 32] signing_seed) -> Result[AuditLedger, SysSecError];          # COMPUTE: replays + verifies the chain on open (O(N)); ERR_SYS_SEC_AUDIT_CHAIN_BROKEN(index) on tamper
     $fn:"append"(SecurityFaultRecord record) -> $handle[Result[AuditEntry, SysSecError]];             # ASYNC (durability fence by the flusher)
-    $fn:"verify_range"(&self, u64 from_index, u64 to_index) -> Result[void, SysSecError];             # COMPUTE
-    $fn:"prove_inclusion"(&self, u64 index) -> Result[AuditProof, SysSecError];                       # COMPUTE
-    $fn:"signed_tree_head"(&self) -> AuditProof;                                                      # COMPUTE: periodic checkpoint for external witnesses
+    $fn:"verify_range"(u64 from_index, u64 to_index) -> Result[void, SysSecError];             # COMPUTE
+    $fn:"prove_inclusion"(u64 index) -> Result[AuditProof, SysSecError];                       # COMPUTE
+    $fn:"signed_tree_head"() -> AuditProof;                                                      # COMPUTE: periodic checkpoint for external witnesses
 }
 ```
 
@@ -473,7 +473,7 @@ at $env:$path::$installed <- "lib.sys.sec" get {
     "DistributedTracer", "TraceSpan", "SpanKind", "MetricsCollector", "StructuredLogger", "LogLevel", "SysSecError"
 }
 
-$async $fn:"handle_http"(&$dict<string, string> headers, &$buf[u8] body, DistributedTracer tracer, MetricsCollector m, StructuredLogger log) -> Result[u16, SysSecError] {
+$async $fn:"handle_http"(&$dict[string, string] headers, &$buf[u8] body, DistributedTracer tracer, MetricsCollector m, StructuredLogger log) -> Result[u16, SysSecError] {
     $var: Option[TraceContext] remote <- tracer.extract(headers)?;                   # COMPUTE; malformed header -> Err(ERR_SYS_SEC_INVALID_TRACE_CONTEXT)
     $var: TraceSpan span <- tracer.start_span("GET /orders", None);
     $match (remote) {
@@ -496,7 +496,7 @@ $async $fn:"handle_http"(&$dict<string, string> headers, &$buf[u8] body, Distrib
 ```vetra
 at $env:$path::$installed <- "lib.sys.sec" get { "PkiClient", "PkiPolicy", "RevocationMode", "CertInfo", "SysSecError" }
 
-$async $fn:"authorize_peer"(&$list<$buf[u8]> chain, $list<$buf[u8]> roots) -> Result[string, SysSecError] {
+$async $fn:"authorize_peer"(&$list[$buf[u8]] chain, $list[$buf[u8]] roots) -> Result[string, SysSecError] {
     $var: PkiClient pki <- PkiClient.new(PkiPolicy(
         trust_anchors: roots, revocation: RevocationMode.SoftFail, clock_skew_seconds: 300, max_chain_depth: 6,
         require_san: true, spiffe_trust_domain: Some("prod.example.org"), allowed_key_algorithms: ["ed25519", "ecdsa-p256"]
@@ -610,7 +610,7 @@ Not provided: full APM UIs/backends, eBPF-based auto-instrumentation (use [`$std
 ```vetra
 $test: "traceparent_roundtrip_and_rejects_zero_ids" {
     $var: DistributedTracer tr <- DistributedTracer();
-    $var: $dict<string, string> carrier <- {};
+    $var: $dict[string, string] carrier <- {};
     $var: TraceSpan s <- tr.start_span("op", None);
     tr.inject(&s, &mut carrier);
     $var: TraceContext ctx <- tr.extract(&carrier).unwrap().unwrap();

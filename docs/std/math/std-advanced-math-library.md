@@ -156,7 +156,7 @@ $struct: SolverTolerance {
     u32 stall_window <- 50u;                     # 0 disables Stalled detection
     Reproducibility repro <- Reproducibility::BitExact;
 
-    $mtd: "validate"($self_ref) -> Result[$void, AdvMathError];   # checks the table in Section 2.1; every solver calls it first
+    $mtd: "validate"() -> Result[$void, AdvMathError];   # checks the table in Section 2.1; every solver calls it first
     $mtd: "default"() -> SolverTolerance;
 }
 
@@ -210,9 +210,9 @@ Machine epsilon per precision (`eps` = spacing at 1.0): `Float32` `2^-23 ~ 1.19e
 $struct: CancelToken {
     $atomic[bool] flag;                              # relaxed load once per outer iteration; set with release store
     $mtd: "new"() -> CancelToken;
-    $mtd: "cancel"($self_ref) -> void;               # COMPUTE: a single atomic store, never blocks
-    $mtd: "is_cancelled"($self_ref) -> bool;
-    $mtd: "child"($self_ref) -> CancelToken;         # cancelled when the parent is; used by nested solvers (e.g. DE inside a shooting loop)
+    $mtd: "cancel"() -> void;               # COMPUTE: a single atomic store, never blocks
+    $mtd: "is_cancelled"() -> bool;
+    $mtd: "child"() -> CancelToken;         # cancelled when the parent is; used by nested solvers (e.g. DE inside a shooting loop)
 }
 
 $struct: SolverBudget {
@@ -222,7 +222,7 @@ $struct: SolverBudget {
 
 $trait: SolverCallback {
     # Called once per accepted outer iteration on the solver's own routine; must be COMPUTE and short (< 50 us typical).
-    $fn:"on_iteration"($self_mut, u64 iter, float64 estimated_error, &$arr[float64] x) -> bool;   # return false to stop with Cancelled
+    $fn:"on_iteration"(u64 iter, float64 estimated_error, &$arr[float64] x) -> bool;   # return false to stop with Cancelled
 }
 
 $enum: FailurePolicy { ReturnReport, Strict }        # Strict converts any non-Converged status into Err(ERR_ADV_MATH_CONVERGENCE_FAILED)
@@ -326,7 +326,8 @@ $fn:"stiff_with_timeout"(Fn[$arr[float64](float64, &$arr[float64])] rhs, &$arr[f
     $var: $handle[Result[OdeResult, DiffEqError]] h <- OdeSolver::solve_ivp_async(rhs, [0.0, 1e5], y0, OdeMethod::RadauIIA5, OdeTolerance::default(), [], Some(tok.child()));
     $var: Option[Result[OdeResult, DiffEqError]] done <- $await ($std::time::timeout(h, 2_000_000_000u));   # 2 s, parks the routine only
     if (done.is_none()) { tok.cancel(); $ret Err(AdvMathError::ERR_ADV_MATH_CANCELLED); }
-    $ret done.unwrap().map_err(|e| -> AdvMathError { AdvMathError::ERR_ADV_MATH_CONVERGENCE_FAILED });
+    $var: auto lam_5 <- $lambda(e): AdvMathError::ERR_ADV_MATH_CONVERGENCE_FAILED;
+    $ret done.unwrap().map_err(lam_5);
 }
 ```
 
@@ -351,15 +352,17 @@ $export: {
 
 # 4. PACKAGE-WIDE END-TO-END WORKED EXAMPLES
 
-Closures use the canonical `|T x| -> R { ... }` form ([`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) Section 30).
+Closures are one-line `$lambda(T x): expr` values bound to a variable before they are passed as arguments (the body runs to the end of the line); multi-statement bodies are named `$fn`s; lambda return types are inferred in these examples (PENDING R3-LAM-02) ([`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) Section 30).
 
 ## 4.1 Example 1 — Limits, Forward/Reverse Auto-Diff, `Taylor`/`Maclaurin` + Adaptive `GK21` & 3D Mesh Volume
 ```vetra
 at $env:$path::$default <- "std.advmath" get .
 
 # 1. Resolve indeterminate limits (sin(x) - x)/x^3 -> -1/6 and (1 + 1/n)^n -> e via Wynn-Epsilon
-$var: LimitReport lim_sinc3 <- limits.limit_eval(|float64 x| -> float64 { $ret (sin(x) - x) / (x * x * x); }, 0.0);
-$var: float64 e_approx <- limits.limit_sequence_accel(|u64 n| -> float64 { $ret pow(1.0 + 1.0 / (n as float64), n as float64); });
+$var: auto lam_1 <- $lambda(float64 x): (sin(x) - x) / (x * x * x);
+$var: LimitReport lim_sinc3 <- limits.limit_eval(lam_1, 0.0);
+$var: auto lam_2 <- $lambda(u64 n): pow(1.0 + 1.0 / (n as float64), n as float64);
+$var: float64 e_approx <- limits.limit_sequence_accel(lam_2);
 assert_true(abs(lim_sinc3.value + 1.0 / 6.0) < 1e-6);   # direct evaluation near 0 cancels catastrophically; the extrapolation does not
 
 # 2. Extract exact 9th-order Maclaurin series of sin(x) and Padé [4/4] acceleration + Reverse-Mode Auto-Diff gradient
@@ -367,7 +370,8 @@ $var: PowerSeries sin_mac <- series_expansions.ExpansionCatalog::maclaurin_sin(9
 $var: PadeRational pade_sin <- series_expansions.taylor_to_pade(&sin_mac, 4u, 4u);
 
 # 3. Adaptive Gauss-Kronrod GK21 improper integral + 3D Closed Mesh Divergence Volume & Area
-$var: SolverReport[float64] gauss_int <- integrate.quad_gk(|float64 x| -> float64 { $ret exp(-x * x); }, -f64::INFINITY, f64::INFINITY);
+$var: auto lam_3 <- $lambda(float64 x): exp(-x * x);
+$var: SolverReport[float64] gauss_int <- integrate.quad_gk(lam_3, -f64::INFINITY, f64::INFINITY);
 assert_true(abs(gauss_int.result - 1.7724538509055159) < 1e-12);     # sqrt(pi)
 $var: (float64 vol, float64 surf_area) <-- geometry_measure.mesh_signed_volume_area(&closed_turbine_mesh);
 ```
@@ -380,7 +384,8 @@ at $env:$path::$default <- "std.advmath" get .
 $var: u128 s1 <- sequences_series.sum_natural_numbers(1000u);   # 500500
 $var: u128 s2 <- sequences_series.sum_squares(1000u);           # 333833500
 $var: u128 s3 <- sequences_series.sum_cubes(1000u);             # 250500250000 == s1^2
-$var: float64 basel <- sequences_series.euler_maclaurin_sum(|float64 k| -> float64 { $ret 1.0 / (k * k); }, 1u);
+$var: auto lam_4 <- $lambda(float64 k): 1.0 / (k * k);
+$var: float64 basel <- sequences_series.euler_maclaurin_sum(lam_4, 1u);
 
 # 2. Vector field divergence, curl & Helmholtz-Hodge decomposition F = -grad(phi) + curl(A) + h
 $var: HelmholtzResult hh <- fields.helmholtz_hodge_decompose(&velocity_grid_3d);
@@ -425,27 +430,31 @@ This example chains four members: `optimize` finds a local minimiser, `diff` sup
 at $env:$path::$default <- "std.advmath" get .
 
 $fn:"certified_minimum_rosenbrock"() -> Result[(Interval64, Interval64), AdvMathError] {
-    $var: auto f <- |&$arr[float64] p| -> float64 {
+    $fn:"rosenbrock"(&$arr[float64] p) -> float64 {     # multi-statement body: a named $fn bound to a variable, not a $lambda
         $var: float64 a <- 1.0 - p[0];
         $var: float64 b <- p[1] - p[0] * p[0];
         $ret a * a + 100.0 * b * b;
-    };
+    }
+    $var: auto f <- rosenbrock;
 
     # 1. Local solve (COMPUTE on this routine; 2-D, a few dozen iterations)
     $var: OptResult loc <- LocalOptimizer::minimize(f, [-1.2, 1.0], LocalOptMethod::LBFGS);
 
     # 2. Polish grad f = 0 with a damped Newton on the AD gradient (quadratic convergence near the minimiser)
+    $var: auto lam_6 <- $lambda(&$arr[float64] p): DiffEngine::grad(f, p);
     $var: SolverReport[$arr[float64]] pol <- RootFinderND::solve_system(
-        |&$arr[float64] p| -> $arr[float64] { $ret DiffEngine::grad(f, p); },
+        lam_6,
         &loc.x_opt, RootMethodND::MultivarNewtonArmijo, SolverTolerance { abs_tol <- 1e-14, rel_tol <- 1e-12, max_iters <- 50u }
     );
     if (!pol.converged) { $ret Err(AdvMathError::ERR_ADV_MATH_CONVERGENCE_FAILED); }
 
     # 3. Rigorous enclosure of each coordinate: Krawczyk on the 1-D reductions p0 -> d/dp0 f(p0, p1*) over a 1e-6 box
     $var: ValidatedNumericsEngine eng <- ValidatedNumericsEngine::new();
+    $var: auto lam_7 <- $lambda(Interval64 x): interval_stationarity_d0(x, pol.result[1]);
+    $var: auto lam_8 <- $lambda(Interval64 x): interval_stationarity_d0_prime(x, pol.result[1]);
     $var: (bool ok0, Interval64 enc0) <-- eng.krawczyk_root_enclosure(
-        |Interval64 x| -> Interval64 { $ret interval_stationarity_d0(x, pol.result[1]); },
-        |Interval64 x| -> Interval64 { $ret interval_stationarity_d0_prime(x, pol.result[1]); },
+        lam_7,
+        lam_8,
         Interval64::hull(pol.result[0] - 1e-6, pol.result[0] + 1e-6)
     );
     if (!ok0) { $ret Err(AdvMathError::ERR_ADV_MATH_CERTIFICATE_FAILED); }
@@ -473,28 +482,28 @@ $struct: Interval64 {
     $mtd: "point"(float64 x) -> Interval64;                    # [x, x]
     $mtd: "empty"() -> Interval64;
     $mtd: "entire"() -> Interval64;
-    $mtd: "width"($self_ref) -> float64;                        # sup_hi - inf_lo rounded up
-    $mtd: "radius"($self_ref) -> float64;                       # width / 2 rounded up
-    $mtd: "midpoint"($self_ref) -> float64;
-    $mtd: "mig"($self_ref) -> float64;                          # smallest |x|, x in interval
-    $mtd: "mag"($self_ref) -> float64;                          # largest |x|
-    $mtd: "contains"($self_ref, float64 x) -> bool;
-    $mtd: "subset_of"($self_ref, &Interval64 other) -> bool;
-    $mtd: "interior_of"($self_ref, &Interval64 other) -> bool; # strict containment (Krawczyk test)
-    $mtd: "is_empty"($self_ref) -> bool;
-    $mtd: "intersect"($self_ref, &Interval64 other) -> Interval64;
-    $mtd: "hull_with"($self_ref, &Interval64 other) -> Interval64;
-    $mtd: "bisect"($self_ref) -> (Interval64, Interval64);
-    $fn:"add"($self_ref, &Interval64 rhs) -> Interval64;
-    $fn:"sub"($self_ref, &Interval64 rhs) -> Interval64;
-    $fn:"mul"($self_ref, &Interval64 rhs) -> Interval64;
-    $fn:"div"($self_ref, &Interval64 rhs) -> Result[Interval64, AdvMathError];
-    $fn:"div_extended"($self_ref, &Interval64 rhs) -> (Interval64, Option[Interval64]);   # Kaucher/two-interval split when 0 is interior
-    $fn:"sqr"($self_ref) -> Interval64;                         # tighter than mul(self, self): [0, ...] when 0 inside
-    $fn:"pow_int"($self_ref, i32 n) -> Result[Interval64, AdvMathError];
-    $fn:"abs"($self_ref) -> Interval64;
-    $fn:"min"($self_ref, &Interval64 rhs) -> Interval64;
-    $fn:"max"($self_ref, &Interval64 rhs) -> Interval64;
+    $mtd: "width"() -> float64;                        # sup_hi - inf_lo rounded up
+    $mtd: "radius"() -> float64;                       # width / 2 rounded up
+    $mtd: "midpoint"() -> float64;
+    $mtd: "mig"() -> float64;                          # smallest |x|, x in interval
+    $mtd: "mag"() -> float64;                          # largest |x|
+    $mtd: "contains"(float64 x) -> bool;
+    $mtd: "subset_of"(&Interval64 other) -> bool;
+    $mtd: "interior_of"(&Interval64 other) -> bool; # strict containment (Krawczyk test)
+    $mtd: "is_empty"() -> bool;
+    $mtd: "intersect"(&Interval64 other) -> Interval64;
+    $mtd: "hull_with"(&Interval64 other) -> Interval64;
+    $mtd: "bisect"() -> (Interval64, Interval64);
+    $fn:"add"(&Interval64 rhs) -> Interval64;
+    $fn:"sub"(&Interval64 rhs) -> Interval64;
+    $fn:"mul"(&Interval64 rhs) -> Interval64;
+    $fn:"div"(&Interval64 rhs) -> Result[Interval64, AdvMathError];
+    $fn:"div_extended"(&Interval64 rhs) -> (Interval64, Option[Interval64]);   # Kaucher/two-interval split when 0 is interior
+    $fn:"sqr"() -> Interval64;                         # tighter than mul(x, x): [0, ...] when 0 inside
+    $fn:"pow_int"(i32 n) -> Result[Interval64, AdvMathError];
+    $fn:"abs"() -> Interval64;
+    $fn:"min"(&Interval64 rhs) -> Interval64;
+    $fn:"max"(&Interval64 rhs) -> Interval64;
 }
 
 $struct: DecoratedInterval {
@@ -508,10 +517,10 @@ $struct: AffineForm {
     $arr[(u32 noise_id, float64 coeff)] noise_terms;
     float64 rounding_rad;
     $mtd: "from_interval"(Interval64 x, u32 fresh_noise_id) -> AffineForm;
-    $mtd: "to_interval"($self_ref) -> Interval64;
-    $mtd: "add"($self_ref, &AffineForm rhs) -> AffineForm;                  # exact on shared noise symbols
-    $mtd: "mul"($self_ref, &AffineForm rhs) -> AffineForm;                  # nonlinear residual -> one fresh noise symbol
-    $mtd: "compact"($self_mut, u32 max_terms <- 64u) -> void;               # merge smallest terms into rounding_rad
+    $mtd: "to_interval"() -> Interval64;
+    $mtd: "add"(&AffineForm rhs) -> AffineForm;                  # exact on shared noise symbols
+    $mtd: "mul"(&AffineForm rhs) -> AffineForm;                  # nonlinear residual -> one fresh noise symbol
+    $mtd: "compact"(u32 max_terms <- 64u) -> void;               # merge smallest terms into rounding_rad
 }
 
 $struct: $state_math_interval_validated {
@@ -623,25 +632,25 @@ $cls: "MultiPrecisionContext" {
     $attr: flags: MpFlags;             # sticky; cleared by clear_flags()
 
     $mtd: "new"(u32 mantissa_bits <- 256u) -> Result[MultiPrecisionContext, AdvMathError];
-    $mtd: "with_rounding"($self_ref, MpRounding r) -> MultiPrecisionContext;
-    $mtd: "clear_flags"($self_mut) -> void;
-    $mtd: "from_f64"($self_ref, float64 x) -> ArbitraryMpFloat;          # exact
-    $mtd: "from_str"($self_ref, &str decimal) -> Result[ArbitraryMpFloat, AdvMathError];
-    $mtd: "to_f64"($self_ref, &ArbitraryMpFloat x) -> float64;           # correctly rounded
-    $mtd: "to_decimal"($self_ref, &ArbitraryMpFloat x, u32 digits) -> $string;
-    $mtd: "add"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;   # all arithmetic correctly rounded to mantissa_bits
-    $mtd: "sub"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;
-    $mtd: "mul"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;
-    $mtd: "div"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;   # x/0 sets flags.divzero and returns +-inf
-    $mtd: "fma"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b, &ArbitraryMpFloat c) -> ArbitraryMpFloat;   # single rounding
-    $mtd: "sqrt"($self_ref, &ArbitraryMpFloat a) -> ArbitraryMpFloat;
-    $mtd: "exp"($self_ref, &ArbitraryMpFloat a) -> ArbitraryMpFloat;
-    $mtd: "log"($self_ref, &ArbitraryMpFloat a) -> ArbitraryMpFloat;
-    $mtd: "sin_cos"($self_ref, &ArbitraryMpFloat a) -> (ArbitraryMpFloat, ArbitraryMpFloat);
-    $mtd: "pi"($self_ref) -> ArbitraryMpFloat;                           # Chudnovsky / binary splitting, cached per precision
-    $mtd: "euler_e"($self_ref) -> ArbitraryMpFloat;
-    $mtd: "cmp"($self_ref, &ArbitraryMpFloat a, &ArbitraryMpFloat b) -> i32;
-    $mtd: "dot_exact"($self_ref, &$arr[float64] a, &$arr[float64] b) -> float64;   # accumulate in mantissa_bits, round once
+    $mtd: "with_rounding"(MpRounding r) -> MultiPrecisionContext;
+    $mtd: "clear_flags"() -> void;
+    $mtd: "from_f64"(float64 x) -> ArbitraryMpFloat;          # exact
+    $mtd: "from_str"(&str decimal) -> Result[ArbitraryMpFloat, AdvMathError];
+    $mtd: "to_f64"(&ArbitraryMpFloat x) -> float64;           # correctly rounded
+    $mtd: "to_decimal"(&ArbitraryMpFloat x, u32 digits) -> $string;
+    $mtd: "add"(&ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;   # all arithmetic correctly rounded to mantissa_bits
+    $mtd: "sub"(&ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;
+    $mtd: "mul"(&ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;
+    $mtd: "div"(&ArbitraryMpFloat a, &ArbitraryMpFloat b) -> ArbitraryMpFloat;   # x/0 sets flags.divzero and returns +-inf
+    $mtd: "fma"(&ArbitraryMpFloat a, &ArbitraryMpFloat b, &ArbitraryMpFloat c) -> ArbitraryMpFloat;   # single rounding
+    $mtd: "sqrt"(&ArbitraryMpFloat a) -> ArbitraryMpFloat;
+    $mtd: "exp"(&ArbitraryMpFloat a) -> ArbitraryMpFloat;
+    $mtd: "log"(&ArbitraryMpFloat a) -> ArbitraryMpFloat;
+    $mtd: "sin_cos"(&ArbitraryMpFloat a) -> (ArbitraryMpFloat, ArbitraryMpFloat);
+    $mtd: "pi"() -> ArbitraryMpFloat;                           # Chudnovsky / binary splitting, cached per precision
+    $mtd: "euler_e"() -> ArbitraryMpFloat;
+    $mtd: "cmp"(&ArbitraryMpFloat a, &ArbitraryMpFloat b) -> i32;
+    $mtd: "dot_exact"(&$arr[float64] a, &$arr[float64] b) -> float64;   # accumulate in mantissa_bits, round once
 }
 
 # Directed-rounding IEEE-1788 Interval64 transcendentals
@@ -719,9 +728,11 @@ $test: "advmath_interval_dependency_and_affine" {
 
 $test: "advmath_krawczyk_sqrt2" {
     $var: ValidatedNumericsEngine eng <- ValidatedNumericsEngine::new();
+    $var: auto lam_9 <- $lambda(Interval64 x): x.sqr().sub(&Interval64::point(2.0));
+    $var: auto lam_10 <- $lambda(Interval64 x): x.mul(&Interval64::point(2.0));
     $var: (bool unique, Interval64 enc) <-- eng.krawczyk_root_enclosure(
-        |Interval64 x| -> Interval64 { $ret x.sqr().sub(&Interval64::point(2.0)); },
-        |Interval64 x| -> Interval64 { $ret x.mul(&Interval64::point(2.0)); },
+        lam_9,
+        lam_10,
         Interval64::hull(1.0, 2.0)
     );
     assert_true(unique && enc.contains(1.4142135623730951) && enc.width() < 1e-12);

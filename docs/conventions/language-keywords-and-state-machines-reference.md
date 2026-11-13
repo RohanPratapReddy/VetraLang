@@ -1,6 +1,6 @@
 # VETRA (`.vtra`) — CANONICAL LANGUAGE GRAMMAR, KEYWORDS & STATE MACHINES REFERENCE MANUAL
 
-- **NOTE**: This reference manual represents the canonical specification for the foundational building blocks of Vetra, including buffer/register topologies, execution threading architectures, data types, the native keyword dictionary (101 base entries plus the decorator, directive and console-I/O keyword families), escape sequences, all 11 computational state machine models, and the full operator matrix.
+- **NOTE**: This reference manual represents the canonical specification for the foundational building blocks of Vetra, including buffer/register topologies, execution threading architectures, data types, the native keyword dictionary (104 base entries (the earlier 101 plus `$cslf`, `$fslf`, `$lambda`) plus the decorator, directive and console-I/O keyword families), escape sequences, all 11 computational state machine models, and the full operator matrix.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Special Phase-0 engine-only `__xxx__` identifiers (`12`/`28`/`60` char width law, closed registry, zero class/function exceptions) and class anti-dunder visibility markers (`$_` / `_$`) are defined in [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md).
 - **NOTE**: Semicolons (`;`) are optional at balanced end-of-line (`EOL`) across Compiler, Interpreter, and Debugger (though explicit `;` remains Vetra's best practice; [`constants,notations-and-operators.md`](constants,notations-and-operators.md)). Furthermore, with Phase-0 **`__par_dep__ <- "on"`** (default), 2 pseudo-parallel-concurrent $\Delta$-offset workers allow `$fn`/`$cls`/`$struct`/containers in any top-to-bottom source order (while keeping independent definitions at the top and dependent ones below remains best practice). Hardware/software/customizable interrupts (`intr`, `$@ InterruptHandler`, `$@ CustomInterrupt`, `InterruptDisableGuard`, `IsrErrorBridge`) are specified in [`std-interrupts-library.md`](../std/systems/std-interrupts-library.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
@@ -162,7 +162,7 @@ $store: $nvme_tier <- store(type: "direct_nvme", level: 5, size: 2TB);
 
 # 4. THE CANONICAL NATIVE KEYWORDS DICTIONARY (keywords)
 
-The core language grammar is driven by an authoritative set of native keywords (101 base entries below: the control/low-level/memory/concurrency core, the parametric `$p*` ML containers, plus tensor & linear algebra keywords `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, `$einsum`, and containers `$vec`, `$mat`, `$tensor`; the earlier "89" / "78" counts in drafts were stale and are superseded). Resolution, shadowing and context rules are in §18; the triage of every upstream reserved word (C23, C++23, Java 21, Python 3.13, Rust 2024) is in §17:
+The core language grammar is driven by an authoritative set of native keywords (104 base entries below, including `$cslf`, `$fslf`, `$lambda`: the control/low-level/memory/concurrency core, the parametric `$p*` ML containers, plus tensor & linear algebra keywords `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, `$einsum`, and containers `$vec`, `$mat`, `$tensor`; the earlier "89" / "78" counts in drafts were stale and are superseded). Resolution, shadowing and context rules are in §18; the triage of every upstream reserved word (C23, C++23, Java 21, Python 3.13, Rust 2024) is in §17:
 
 - **Return / yield keywords (normative)**: the only return keyword is `$ret`; the only generator-yield keyword is `$yld`; the cooperative-scheduler yield is `$yield`. `$ret` and `$yld` are *sigil-only* keywords: unlike the dual `$kw` / `kw` rows below, the bare spellings `ret`, `yld` and `yield` are **not** reserved and may be used as ordinary identifiers (variables, fields, function names). A bare `ret x;` / `yld x;` / `yield x;` *statement* is diagnosed as `E0811` (`E_LEGACY_RETURN_YIELD_KEYWORD`) with a fix-it to `$ret` / `$yld`. The `$return:` spelling is likewise undefined and diagnosed with the same code.
 
@@ -223,7 +223,10 @@ The core language grammar is driven by an authoritative set of native keywords (
 | **`$method`** / **`method`**             | Native Keyword      | to define class function can be defined inside class or outside of class for a given class instance.                                                                                                                                                                                                                                                               |
 | **`$build`** / **`build`**               | Native Keyword      | builtin to convert anything to an generalized class or function or enum,...                                                                                                                                                                                                                                                                                        |
 | **`$attr`** / **`attr`**                 | Native Keyword      | to define class variables or constants can be defined inside class or outside of class for a given class instance.                                                                                                                                                                                                                                                 |
-| **`$ins`** / **`ins`**                   | Native Keyword      | to define for class object instance within class works just like self inside python                                                                                                                                                                                                                                                                                |
+| **`$cslf`** / **`cslf`** | Native Keyword | class self (R3-1): the implicit instance reference inside a non-static method body (the role of Python `self`); never written as a parameter; defined in `struct,classes-and-functions.md` Section 4.5 |
+| **`$fslf`** / **`fslf`** | Native Keyword | function self (R3-1): the original function's value inside an `@fn` modification body (`struct,classes-and-functions.md` Section 3.2) |
+| **`$lambda`** / **`lambda`** | Native Keyword | anonymous function literal `$lambda{$name}(*args, **kwargs)?: body` (R3-4): optional name, optional parameter list, single-line body without braces (statements separated by `;`); if it needs braces define a `$fn` and bind it; `struct,classes-and-functions.md` Section 30.1 |
+| **`$ins`** / **`ins`** | Retired spelling | former class-instance keyword; replaced by `$cslf` (R3-1); `PENDING R3-RECV-02`: remove from the lexer table or keep as an alias |
 | **`$async`** / **`async`**               | Native Keyword      | to define for asynchronous callbacks and returns and communication for any given function or class                                                                                                                                                                                                                                                                 |
 | **`$static`** / **`static`**             | Native Keyword      | depends on context a static method inside class means it doesnot depend on class and can be called directly without instantiating class object and same goes for static attribute. if static is defined before a variable then it is immutable.                                                                                                                    |
 | **`$typeid`** / **`typeid`**             | Native Keyword      | Run-Time Type Information (RTTI) operator returning `&TypeInfo` from `.rodata` or polymorphic `vtable[-1]` (whereas C forgets types post-compile); raises `BadTypeId` on null polymorphic dereference                                                                                                                                                              |
@@ -266,9 +269,9 @@ The core language grammar is driven by an authoritative set of native keywords (
 | **`$eigvec`** / **`eigvec`**             | Native Keyword      | intrinsic eigenvector modal matrix solver for square matrices and trailing matrix blocks                                                                                                                                                                                                                                                                             |
 | **`$diagconv`** / **`diagconv`**         | Native Keyword      | zero-memory virtual diagonal tensor conversion ($n$-D to $(n+k)$-D) via Tensor Engine virtual strided view mapping ($\Delta \text{Bytes} = 0$)                                                                                                                                                                                                                      |
 | **`$einsum`** / **`einsum`**             | Native Keyword      | Einstein summation convention over multi-tensor equations parsed via the native Regex Parser Engine and compiled into optimal contraction trees                                                                                                                                                                                                                     |
-| **`$vec`** / **`vec`**                   | Native Keyword      | rank-1 algebraic vector container (`$vec<T, N>` / `$vec<T>`) supporting SIMD alignment, geometric dot/cross products (`*@`, `%*`), Hadamard scaling (`@*`), and prefix scans (`containers-vector,matrix,tensor-and-polynomials.md`)                                                                                                                            |
-| **`$mat`** / **`mat`**                   | Native Keyword      | rank-2 algebraic matrix container (`$mat<T, R, C>` / `$mat<T>`) supporting strided layouts, matrix multiplication (`@`), Hadamard (`@*`), Frobenius inner (`*@`), decompositions, eigensolvers, and matrix calculus                                                                                                                                               |
-| **`$tensor`** / **`tensor`**             | Native Keyword      | rank-$N$ generalized multidimensional tensor container (`$tensor<T, [Dims...]>` / `$tensor<T, Rank>`) supporting zero-copy strided views, batch `@`, broadcasting `@*`, outer `@@`, contraction `*@`, zero-memory diagonal `$diagconv`, and `$einsum`                                                                                                          |
+| **`$vec`** / **`vec`**                   | Native Keyword      | rank-1 algebraic vector container (`$vec[T, N]` / `$vec[T]`) supporting SIMD alignment, geometric dot/cross products (`*@`, `%*`), Hadamard scaling (`@*`), and prefix scans (`containers-vector,matrix,tensor-and-polynomials.md`)                                                                                                                            |
+| **`$mat`** / **`mat`**                   | Native Keyword      | rank-2 algebraic matrix container (`$mat[T, R, C]` / `$mat[T]`) supporting strided layouts, matrix multiplication (`@`), Hadamard (`@*`), Frobenius inner (`*@`), decompositions, eigensolvers, and matrix calculus                                                                                                                                               |
+| **`$tensor`** / **`tensor`**             | Native Keyword      | rank-$N$ generalized multidimensional tensor container (`$tensor[T, [Dims...]]` / `$tensor[T, Rank]`) supporting zero-copy strided views, batch `@`, broadcasting `@*`, outer `@@`, contraction `*@`, zero-memory diagonal `$diagconv`, and `$einsum`                                                                                                          |
 
 ### Concrete Keyword Ingestion Examples:
 
@@ -325,9 +328,9 @@ $stmac: ($name <- "pulse_fsm"; $model <- "finite-state-machines") {
 }
 
 # Linear Algebra & Polynomial Containers ($vec, $mat, $tensor)
-$var: v3 <- $vec<f64, 3>[1.0, 2.0, 3.0]
-$var: M3 <- $mat<f64, 3, 3>::eye()
-$var: T4 <- $tensor<f32, [8, 3, 224, 224]>::zeros()
+$var: v3 <- $vec[f64, 3][1.0, 2.0, 3.0]
+$var: M3 <- $mat[f64, 3, 3]::eye()
+$var: T4 <- $tensor[f32, [8, 3, 224, 224]]::zeros()
 $var: v_res <- M3 @ v3
 $var: v_dot <- v3 *@ v_res
 ```
@@ -811,7 +814,7 @@ Vetra adopts the C++20/Rust sequentially-consistent data-race-free (SC-DRF) memo
 - **Happens-Before ($A \prec B$) Axioms**:
   1. **Sequenced-Before**: Within a single routine, statement $A$ before $B$ implies $A \prec B$.
   2. **Atomic Release-Acquire**: An atomic `store(Release | AcqRel | SeqCst)` on `X` synchronizes-with an atomic `load(Acquire | AcqRel | SeqCst)` on `X` that reads the stored value (or a later value in the release sequence).
-  3. **Channel Synchronization (`$chan`)**: Sending message `m` on `$chan<T>` happens-before receiving `m` from `$chan<T>`; for a bounded channel of capacity `C`, the `k`-th receive happens-before the `(k+C)`-th send completes.
+  3. **Channel Synchronization (`$chan`)**: Sending message `m` on `$chan[T]` happens-before receiving `m` from `$chan[T]`; for a bounded channel of capacity `C`, the `k`-th receive happens-before the `(k+C)`-th send completes.
   4. **Routine Spawn & Join (`$routine`)**: Spawning `$spawn` / `~>` happens-before the child routine's entry; child routine termination happens-before `$await` / `join()` returning.
   5. **Lock Synchronization**: `Mutex.unlock` synchronizes-with the next `Mutex.lock` of the same mutex; `SyncLatch.count_down` to zero synchronizes-with every `wait()` return; barrier phase completion likewise ([`std-concurrency-library.md`](../std/core/std-concurrency-library.md)).
   6. **Async Handles**: completion of a `$handle[T]` (value produced or `$intr` delivered) happens-before the `$await` on it returning; a `CancelSource.cancel()` happens-before every `CancelToken.is_cancelled()` that observes `true`.
@@ -1044,10 +1047,10 @@ Every reserved word of the five reference languages is triaged against Vetra. `C
 | `except` `finally` `try` `raise` | COVERED | `$except`/`$catch`, `$finally`/`$defer`, `$try`, `$throw`/`$panic` | conditional doc §6.4 |
 | `for` `while` | COVERED | `$for` `$while` | plus `from..to`, range and `in` forms |
 | `from` `import` | COVERED | `$import` / `$use` ; `$from` used in iteration ranges |  |
-| `global` `nonlocal` | N-A | explicit captures (`$move`, closure capture rules) and `$static` | no implicit rebinding of outer scopes |
+| `global` `nonlocal` | N-A | explicit captures (`$move`, `$lambda` capture rules) and `$static` | no implicit rebinding of outer scopes |
 | `in` | COVERED | `for (x in c)`; membership test via `.contains(x)` | `in` is not a general infix operator |
 | `is` | N-A | `===` on references compares bit-exact address values | identity == bit-exact reference equality |
-| `lambda` | COVERED | closures `\|args\| { $ret e; }`, `$move \|args\|` | struct-and-functions doc §Closures |
+| `lambda` | COVERED | `$lambda{$name}(*args, **kwargs)?: body`, `$move $lambda(...)` (R3-4) | struct-and-functions doc Section 30.1 |
 | `return` | COVERED | `$ret` (bare `ret` is E0811) |  |
 | `with` | N-A | `$defer` / RAII `$drop` scope guards | no context-manager protocol |
 | `yield` | COVERED | `$yld` (generator) vs `$yield` (scheduler) | E0811 for bare `yield` |
@@ -1059,7 +1062,7 @@ Every reserved word of the five reference languages is triaged against Vetra. `C
 | `as` `break` `continue` `else` `if` `in` `loop` `while` `for` `return` | COVERED | same names, `$ret` for return |  |
 | `async` `await` | COVERED | `$async` `$await` |  |
 | `const` `static` | COVERED | `$const` `$static` (`static` before a variable makes it immutable, §4 table) |  |
-| `crate` `self` `super` `Self` | COVERED | `$pkg`/`$pub(pkg)`; `$self`/`&self`; `$super`; `Self` | receiver notation pending owner decision |
+| `crate` `self` `super` `Self` | COVERED | `$pkg`/`$pub(pkg)`; `$cslf` (no receiver parameter, R3-1); `$super`; `Self` | receiver notation fixed by R3-1 |
 | `dyn` | COVERED | `$dyn` / `dyn_cast` | oop doc |
 | `enum` `struct` `trait` `impl` `fn` `type` | COVERED | `$enum` `$struct` `$trait` `$impl` `$fn`; type alias per datatypes doc |  |
 | `extern` | COVERED | `$extern: "C"` |  |
@@ -1086,7 +1089,7 @@ Every reserved word of the five reference languages is triaged against Vetra. `C
 | `yield` (switch-expression) | COVERED | arm value is the arm expression; generators use `$yld` |  |
 | `goto` `const` (reserved, unused) | COVERED | `goto` is defined (restricted, conditional doc §5.6) |  |
 | `class` `interface` `enum` `record` `sealed` `permits` `non-sealed` | COVERED | `$cls` `$trait` `$enum` `$struct`/`$newtype` `$sealed ... $permits` | oop doc |
-| `extends` `implements` `super` `this` | COVERED | `$parent`/`$super`, `$impl`, `$self`/`$ins` |  |
+| `extends` `implements` `super` `this` | COVERED | `$parent`/`$super`, `$impl`, `$cslf` |  |
 | `abstract` `final` `static` `native` `strictfp` `transient` `volatile` `synchronized` | GAP | `$abstract` `$final` `$static` `$extern`; `strictfp` default semantics; `transient`/`volatile`/`synchronized` map to `$atomic`, `Mutex`, `read_volatile` and serialization attributes | R2-A1-17: no `volatile`/`transient` qualifier keyword; library forms only |
 | `public` `protected` `private` | COVERED | `$pub` / `$pub(pkg)` / `$_` and `_$` anti-dunder privacy | protected not provided (use `$pub(super)`) |
 | `package` `import` | COVERED | `$pkg` `$import` |  |
@@ -1130,7 +1133,7 @@ Every reserved word of the five reference languages is triaged against Vetra. `C
 | `consteval` `constexpr` `constinit` | COVERED | `$comptime`, `$const`, `$static` | no distinct consteval/constinit |
 | `co_await` `co_return` `co_yield` | N-A | `$await` `$ret` `$yld` | stackful/stackless routines instead of C++ coroutine frames |
 | `decltype` `auto` | N-A | inference + `type_name_of[T]()` |  |
-| `this` `mutable` `using` `typeid` `asm` | COVERED | `$self`; interior mutability `Cell`; `$use`; `$typeid`; inline asm only in `docs/vetra` bootstrap and `$unsafe` blocks |  |
+| `this` `mutable` `using` `typeid` `asm` | COVERED | `$cslf`; interior mutability `Cell`; `$use`; `$typeid`; inline asm only in `docs/vetra` bootstrap and `$unsafe` blocks |  |
 | `and` `or` `not` `xor` `bitand` `bitor` `compl` `and_eq` `or_eq` `xor_eq` `not_eq` | N-A | `&&` `||` `!` `^^` `&` `|` `~` and compound ops | alternative tokens not provided |
 | `<=>`, `std::strong_ordering` | COVERED | `<=>` -> `Ordering` / `Option[Ordering]` | constants doc §13.3 |
 | `export` (modules) `import` `module` | COVERED | `$export` `$import` `$module` |  |
@@ -1165,7 +1168,7 @@ Every reserved word of the five reference languages is triaged against Vetra. `C
 3. **Shadowing**: a `$var`/parameter/field/function named like a `$`-keyword is `E0801`-class illegal; naming a local like a *bare* alias in expression position is allowed but linted (`L_SHADOWS_KEYWORD_ALIAS`), because `if`/`for`/`while` aliases are statement-position only.
 4. **Type words** (`int32`, `float64`, `str`, `cmplx-float32`, `pu`, `mem`, `store`, `Arr`, `BUF`, `REG`) are resolved by the declaration parser; they can be shadowed only by explicit `$type` aliases within a module, never by variables.
 5. **Namespaces**: loop labels (`'x`), `$`-keywords, bare identifiers, decorators (`$@ name`), attributes (`@name`), directives (`$ifxxx`) and Phase-0 dunders (`__xxx__`, engine-only) occupy separate lexical namespaces; collisions across them are impossible by sigil.
-6. **Keyword families by role** (for the lexer's token classes): control flow (`$if`..`$call`/`$ret`), low-level branch (`$cmp`, `$j*`, `$hlt`, `$goto`, `$label`), exceptions (`$try`, `$catch`, `$except`, `$error`), memory (`$alloc` family, `$page`, `$vpage`, `$tny-ptr`), concurrency (`$async`, `$await`, `$ack`, `$threads`, `$routine`, `$yield`), declarations (`$fn`, `$cls`, `$struct`, `$enum`, `$method`, `$attr`, `$ins`, `$build`, `$namespace`, `$assign`), containers (`$list`...`$hash_table`, `$vec`, `$mat`, `$tensor`), hardware sync (`$trigger`, `$clock`, `$counter`, `$en`, `$dis-en`, `$statemachine`), ML parametric (`$param`..`$ppl`), tensor algebra (`$matmul`..`$einsum`), runtime services (`$gc`, `$dfrag`, `$process`, `$start`, `$pause`, `$restart`, `$count`).
+6. **Keyword families by role** (for the lexer's token classes): control flow (`$if`..`$call`/`$ret`), low-level branch (`$cmp`, `$j*`, `$hlt`, `$goto`, `$label`), exceptions (`$try`, `$catch`, `$except`, `$error`), memory (`$alloc` family, `$page`, `$vpage`, `$tny-ptr`), concurrency (`$async`, `$await`, `$ack`, `$threads`, `$routine`, `$yield`), declarations (`$fn`, `$lambda`, `$cls`, `$struct`, `$enum`, `$method`, `$attr`, `$cslf`, `$fslf`, `$build`, `$namespace`, `$assign`), containers (`$list`...`$hash_table`, `$vec`, `$mat`, `$tensor`), hardware sync (`$trigger`, `$clock`, `$counter`, `$en`, `$dis-en`, `$statemachine`), ML parametric (`$param`..`$ppl`), tensor algebra (`$matmul`..`$einsum`), runtime services (`$gc`, `$dfrag`, `$process`, `$start`, `$pause`, `$restart`, `$count`).
 7. **Forward compatibility**: new keywords are introduced only with the `$` sigil, so adding a keyword can never break existing identifiers (Rust-edition style problems `async`/`try`/`gen` do not occur); bare aliases are added only after an edition boundary (`$edition` in `registrar.pkg.yml`).
 8. **Tooling**: `vetra explain E0811` and `vetra fmt` rewrite deprecated spellings; `vetra check --strict-phase0` additionally rejects `__xxx__` anywhere in user code.
 

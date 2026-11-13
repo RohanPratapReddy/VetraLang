@@ -828,14 +828,14 @@ $cls: "EarlyBootstrapAllocator" {
     }
 
     # alignment MUST be a power of two (checked with a debug assertion)
-    $fn: "allocate"(&mut self, size: $u64, alignment: $u64) -> $u64 {
+    $fn: "allocate"(size: $u64, alignment: $u64) -> $u64 {
         $var: $u64 mask <- alignment - 1;
-        $var: $u64 aligned <- (self.offset + mask) & !mask;
+        $var: $u64 aligned <- ($cslf.offset + mask) & !mask;
         $var: $u64 next_offset <- aligned + size;
         if (next_offset > 16777216) {
             $ret 0;                          # early boot OOM: caller raises ERR_EXEC_BOOT_ARENA_EXHAUSTED
         }
-        self.offset <- next_offset;
+        $cslf.offset <- next_offset;
         $ret aligned;
     }
 }
@@ -876,23 +876,23 @@ $cls: "RuntimeBootstrapper" {
         };
     }
 
-    $fn: "bootstrap_runtime"(&mut self) -> $bool {
-        self.probe_cpu_architecture();       # Step 1: CPUID / MIDR_EL1 / ID_AA64*
-        self.initialize_vmem();              # Step 2: page tables, tier pools
-        self.ignite_schedulers();            # Step 3: H-T-W-R workers, $tc
-        self.is_ignited <- $true;
+    $fn: "bootstrap_runtime"() -> $bool {
+        $cslf.probe_cpu_architecture();       # Step 1: CPUID / MIDR_EL1 / ID_AA64*
+        $cslf.initialize_vmem();              # Step 2: page tables, tier pools
+        $cslf.ignite_schedulers();            # Step 3: H-T-W-R workers, $tc
+        $cslf.is_ignited <- $true;
         $ret $true;
     }
 
-    $fn: "probe_cpu_architecture"(&mut self) {
+    $fn: "probe_cpu_architecture"() {
         # Execute CPUID or read ARM MIDR/ID registers (see Section 11.3)
     }
 
-    $fn: "initialize_vmem"(&mut self) {
+    $fn: "initialize_vmem"() {
         # Map the 256-bit universal address space into hardware page tables
     }
 
-    $fn: "ignite_schedulers"(&mut self) {
+    $fn: "ignite_schedulers"() {
         # Spawn SISE/SIME/MISE/MIME handles and start the Traffic Controller
     }
 }
@@ -987,7 +987,7 @@ $test: "hook_attach_detach_is_semantics_preserving" {
 
     $var: u64 calls <- 0u64;
     $var: RemovableHandle h <- register_fn_hook("square", FnHookPoint::PreCall,
-        |ctx, args| { calls <- calls + 1u64; $ret None; }, HookPriority { level: 0 })?;
+        $lambda(ctx, args): calls <- calls + 1u64; $ret None, HookPriority { level: 0 })?;
     assert_eq(square(12i64), 144i64);
     assert_eq(calls, 1u64);
 
@@ -1030,7 +1030,7 @@ $test: "slab_write_hook_sees_every_store" {
     $own Buffer[u32] buf <- vmem_alloc[u32](16usize, $tier2_dram, 64)?;
     $var: u64 writes <- 0u64;
     $var: RemovableHandle h <- register_slab_watch_hook(&buf, DataSlabHookPoint::OnWrite,
-        |ctx, view| { writes <- writes + 1u64; }, HookPriority { level: 0 })?;
+        $lambda(ctx, view): writes <- writes + 1u64, HookPriority { level: 0 })?;
     $var: usize i <- 0usize;
     while (i < 16usize) { buf[i] <- i as u32; i <- i + 1usize; }
     assert_eq(writes, 16u64);
@@ -1038,7 +1038,7 @@ $test: "slab_write_hook_sees_every_store" {
 }
 ```
 
-> **PENDING CONVENTION (R2-AFIX-02)**: the argument shape of `register_slab_watch_hook` and the closure form `|ctx, args| { ... }` follow the proposed forms in [`std-hooks-library.md`](../std/core/std-hooks-library.md); the lambda syntax itself is unresolved in conventions.
+> **PENDING CONVENTION (R2-AFIX-02)**: the argument shape of `register_slab_watch_hook` and the hook callbacks are written as `$lambda(ctx, args): ...` per owner decision R3-4 (`struct,classes-and-functions.md` Section 30.1); the argument shape follows the proposed forms in [`std-hooks-library.md`](../std/core/std-hooks-library.md).
 
 Upstream parity: CPython `sys.monitoring` events (`PY_START`, `LINE`, `BRANCH`, `RAISE`) map to `PreCall`/`OnBranchSelect`/`OnRaise`; JVMTI `FieldModification` watches map to `OnWrite` slab watches (but are per-slab, not per-field, and hardware-assisted via MPK/`DR0..DR3` where available); V8 `Debugger.setBreakpoint` maps to `AroundCall` with the debugger of [`debug-engine.md`](debug-engine.md).
 

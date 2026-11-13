@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines **`$std::ssl`** (Python `ssl` standard-library parity), **`$std::openssl`** (complete `pyOpenSSL`: `OpenSSL.SSL`, `OpenSSL.crypto`, `OpenSSL.rand` parity), **`$std::net::tls`** (socket & BIO TLS transport bindings), and **`$std::certifi`** (CA root bundle & OS trust store discovery), registered natively inside Vetra's **`$default`** standard library (spec `#109`).
 - **NOTE**: Cryptographic primitives, constant-time operations (`$const_time`), key serialization (`PEM`/`DER`/`PKCS#12`), X.509 builders, OCSP, and RFC 5280 `PolicyBuilder`/`ServerVerifier` live in [`$std::crypto`](std-crypto-library.md) and [`std-crypto-x509-pki-library.md`](std-crypto-x509-pki-library.md) without duplication, with zero-copy TLS record rings and `$tier1_secure_sram` session-ticket caching backed by [`network-engine.md`](../../engines/network-engine.md).
 - **NOTE (execution model)**: Vetra is Hyper-Async. All socket-touching operations (handshake, record read/write, shutdown, OCSP/CRL fetch, trust-store load) are `ASYNC` (`$handle[T]`, completed via `$intr`/`$intr_cycle`); sans-I/O state machines, record AEAD, key schedule and getters are `COMPUTE`; the only `SYNC-GATE` is constant-time zeroization of traffic secrets/ticket keys. Section 4.0 lists the class of every API group. Traffic secrets, ticket keys and private keys live in `$tier1_secure_sram` (alias) or `mlock`-ed `$tier2_dram` and never on `$tier3_cxl`/`$tier4_zram`/`$tier5_storage`.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`, `$tls`, `&self`). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`, `$tls`, read-only operations). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
 ## Table of contents
@@ -168,11 +168,11 @@ $struct: SSLSession {
 # ==========================================
 $cls: "MemoryBIO" {
     $static $method: "new"() -> MemoryBIO;
-    $mtd:"pending"(&self) -> usize;
-    $mtd:"eof"(&self) -> bool;
-    $mtd:"read"(&mut self, Option[usize] size <- None) -> $buf[u8];
-    $mtd:"write"(&mut self, &$buf[u8] data) -> usize;
-    $mtd:"write_eof"(&mut self) -> void;
+    $mtd:"pending"() -> usize;
+    $mtd:"eof"() -> bool;
+    $mtd:"read"(Option[usize] size <- None) -> $buf[u8];
+    $mtd:"write"(&$buf[u8] data) -> usize;
+    $mtd:"write_eof"() -> void;
 }
 
 $cls: "SSLContext" {
@@ -189,24 +189,24 @@ $cls: "SSLContext" {
     $field: bool post_handshake_auth;
 
     $static $method: "new"(SSLMethod protocol <- SSLMethod::PROTOCOL_TLS_CLIENT) -> Result[SSLContext, SSLError];
-    $mtd:"load_cert_chain"(&mut self, str certfile, Option[str] keyfile <- None, Option[&$buf[u8]] password <- None) -> Result[void, SSLError];
-    $mtd:"load_verify_locations"(&mut self, Option[str] cafile <- None, Option[str] capath <- None, Option[&$buf[u8]] cadata <- None) -> Result[void, SSLError];
-    $mtd:"load_default_certs"(&mut self, Purpose purpose <- Purpose::SERVER_AUTH) -> Result[void, SSLError];
-    $mtd:"set_default_verify_paths"(&mut self) -> Result[void, SSLError];
-    $mtd:"set_ciphers"(&mut self, str cipherlist) -> Result[void, SSLError];
-    $mtd:"get_ciphers"(&self) -> $list[CipherSuiteInfo];
-    $mtd:"set_alpn_protocols"(&mut self, &$list[str] alpn_protocols) -> Result[void, SSLError];
-    $mtd:"set_npn_protocols"(&mut self, &$list[str] npn_protocols) -> Result[void, SSLError];
-    $mtd:"set_ecdh_curve"(&mut self, str curve_name) -> Result[void, SSLError];
-    $mtd:"load_dh_params"(&mut self, str path) -> Result[void, SSLError];
-    $mtd:"set_servername_callback"(&mut self, Option[fn(&SSLSocket, Option[str], &SSLContext) -> Option[AlertDescription]] callback) -> void;
-    $mtd:"set_psk_client_callback"(&mut self, fn(Option[str]) -> (Option[str], $buf[u8]) callback) -> void;
-    $mtd:"set_psk_server_callback"(&mut self, fn(str) -> $buf[u8] callback, Option[str] identity_hint <- None) -> void;
-    $mtd:"wrap_socket"(&self, TcpStream sock, bool server_side <- false, bool do_handshake_on_connect <- true, bool suppress_ragged_eofs <- true, Option[str] server_hostname <- None, Option[SSLSession] session <- None) -> Result[SSLSocket, SSLError];
-    $mtd:"wrap_bio"(&self, MemoryBIO incoming, MemoryBIO outgoing, bool server_side <- false, Option[str] server_hostname <- None, Option[SSLSession] session <- None) -> Result[SSLObject, SSLError];
-    $mtd:"get_ca_certs"(&self, bool binary_form <- false) -> $list[Certificate];
-    $mtd:"cert_store_stats"(&self) -> $dict[str, u64];
-    $mtd:"session_stats"(&self) -> $dict[str, u64];
+    $mtd:"load_cert_chain"(str certfile, Option[str] keyfile <- None, Option[&$buf[u8]] password <- None) -> Result[void, SSLError];
+    $mtd:"load_verify_locations"(Option[str] cafile <- None, Option[str] capath <- None, Option[&$buf[u8]] cadata <- None) -> Result[void, SSLError];
+    $mtd:"load_default_certs"(Purpose purpose <- Purpose::SERVER_AUTH) -> Result[void, SSLError];
+    $mtd:"set_default_verify_paths"() -> Result[void, SSLError];
+    $mtd:"set_ciphers"(str cipherlist) -> Result[void, SSLError];
+    $mtd:"get_ciphers"() -> $list[CipherSuiteInfo];
+    $mtd:"set_alpn_protocols"(&$list[str] alpn_protocols) -> Result[void, SSLError];
+    $mtd:"set_npn_protocols"(&$list[str] npn_protocols) -> Result[void, SSLError];
+    $mtd:"set_ecdh_curve"(str curve_name) -> Result[void, SSLError];
+    $mtd:"load_dh_params"(str path) -> Result[void, SSLError];
+    $mtd:"set_servername_callback"(Option[fn(&SSLSocket, Option[str], &SSLContext) -> Option[AlertDescription]] callback) -> void;
+    $mtd:"set_psk_client_callback"(fn(Option[str]) -> (Option[str], $buf[u8]) callback) -> void;
+    $mtd:"set_psk_server_callback"(fn(str) -> $buf[u8] callback, Option[str] identity_hint <- None) -> void;
+    $mtd:"wrap_socket"(TcpStream sock, bool server_side <- false, bool do_handshake_on_connect <- true, bool suppress_ragged_eofs <- true, Option[str] server_hostname <- None, Option[SSLSession] session <- None) -> Result[SSLSocket, SSLError];
+    $mtd:"wrap_bio"(MemoryBIO incoming, MemoryBIO outgoing, bool server_side <- false, Option[str] server_hostname <- None, Option[SSLSession] session <- None) -> Result[SSLObject, SSLError];
+    $mtd:"get_ca_certs"(bool binary_form <- false) -> $list[Certificate];
+    $mtd:"cert_store_stats"() -> $dict[str, u64];
+    $mtd:"session_stats"() -> $dict[str, u64];
 }
 
 $cls: "SSLSocket" {
@@ -215,29 +215,29 @@ $cls: "SSLSocket" {
     $field: Option[SSLSession] session;
     $field: bool session_reused;
 
-    $mtd:"context"(&self) -> &SSLContext;
-    $mtd:"do_handshake"(&mut self, bool block <- false) -> Result[void, SSLError];
-    $mtd:"getpeercert"(&self, bool binary_form <- false) -> Option[Certificate];
-    $mtd:"get_verified_chain"(&self) -> $list[$buf[u8]];
-    $mtd:"get_unverified_chain"(&self) -> $list[$buf[u8]];
-    $mtd:"cipher"(&self) -> Option[(str, str, u32)];
-    $mtd:"shared_ciphers"(&self) -> Option[$list[(str, str, u32)]];
-    $mtd:"compression"(&self) -> Option[str];
-    $mtd:"get_channel_binding"(&self, str cb_type <- "tls-unique") -> Result[Option[$buf[u8]], SSLError];
-    $mtd:"selected_alpn_protocol"(&self) -> Option[str];
-    $mtd:"selected_npn_protocol"(&self) -> Option[str];
-    $mtd:"version"(&self) -> Option[str];
-    $mtd:"pending"(&self) -> usize;
-    $mtd:"verify_client_post_handshake"(&mut self) -> Result[void, SSLError];
-    $mtd:"unwrap"(&mut self) -> Result[TcpStream, SSLError];
-    $mtd:"read"(&mut self, usize len <- 1024usize, Option[&mut $buf[u8]] buffer <- None) -> Result[$buf[u8], SSLError];
-    $mtd:"write"(&mut self, &$buf[u8] data) -> Result[usize, SSLError];
-    $mtd:"recv"(&mut self, usize buflen <- 4096usize, u32 flags <- 0u32) -> Result[$buf[u8], SSLError];
-    $mtd:"recv_into"(&mut self, &mut $buf[u8] buffer, Option[usize] nbytes <- None, u32 flags <- 0u32) -> Result[usize, SSLError];
-    $mtd:"send"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[usize, SSLError];
-    $mtd:"sendall"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[void, SSLError];
-    $mtd:"sendfile"(&mut self, str file_path, u64 offset <- 0u64, Option[u64] count <- None) -> Result[u64, SSLError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"context"() -> &SSLContext;
+    $mtd:"do_handshake"(bool block <- false) -> Result[void, SSLError];
+    $mtd:"getpeercert"(bool binary_form <- false) -> Option[Certificate];
+    $mtd:"get_verified_chain"() -> $list[$buf[u8]];
+    $mtd:"get_unverified_chain"() -> $list[$buf[u8]];
+    $mtd:"cipher"() -> Option[(str, str, u32)];
+    $mtd:"shared_ciphers"() -> Option[$list[(str, str, u32)]];
+    $mtd:"compression"() -> Option[str];
+    $mtd:"get_channel_binding"(str cb_type <- "tls-unique") -> Result[Option[$buf[u8]], SSLError];
+    $mtd:"selected_alpn_protocol"() -> Option[str];
+    $mtd:"selected_npn_protocol"() -> Option[str];
+    $mtd:"version"() -> Option[str];
+    $mtd:"pending"() -> usize;
+    $mtd:"verify_client_post_handshake"() -> Result[void, SSLError];
+    $mtd:"unwrap"() -> Result[TcpStream, SSLError];
+    $mtd:"read"(usize len <- 1024usize, Option[&mut $buf[u8]] buffer <- None) -> Result[$buf[u8], SSLError];
+    $mtd:"write"(&$buf[u8] data) -> Result[usize, SSLError];
+    $mtd:"recv"(usize buflen <- 4096usize, u32 flags <- 0u32) -> Result[$buf[u8], SSLError];
+    $mtd:"recv_into"(&mut $buf[u8] buffer, Option[usize] nbytes <- None, u32 flags <- 0u32) -> Result[usize, SSLError];
+    $mtd:"send"(&$buf[u8] data, u32 flags <- 0u32) -> Result[usize, SSLError];
+    $mtd:"sendall"(&$buf[u8] data, u32 flags <- 0u32) -> Result[void, SSLError];
+    $mtd:"sendfile"(str file_path, u64 offset <- 0u64, Option[u64] count <- None) -> Result[u64, SSLError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "SSLObject" {
@@ -246,23 +246,23 @@ $cls: "SSLObject" {
     $field: Option[SSLSession] session;
     $field: bool session_reused;
 
-    $mtd:"context"(&self) -> &SSLContext;
-    $mtd:"do_handshake"(&mut self) -> Result[void, SSLError];
-    $mtd:"getpeercert"(&self, bool binary_form <- false) -> Option[Certificate];
-    $mtd:"get_verified_chain"(&self) -> $list[$buf[u8]];
-    $mtd:"get_unverified_chain"(&self) -> $list[$buf[u8]];
-    $mtd:"cipher"(&self) -> Option[(str, str, u32)];
-    $mtd:"shared_ciphers"(&self) -> Option[$list[(str, str, u32)]];
-    $mtd:"compression"(&self) -> Option[str];
-    $mtd:"get_channel_binding"(&self, str cb_type <- "tls-unique") -> Result[Option[$buf[u8]], SSLError];
-    $mtd:"selected_alpn_protocol"(&self) -> Option[str];
-    $mtd:"selected_npn_protocol"(&self) -> Option[str];
-    $mtd:"version"(&self) -> Option[str];
-    $mtd:"pending"(&self) -> usize;
-    $mtd:"verify_client_post_handshake"(&mut self) -> Result[void, SSLError];
-    $mtd:"unwrap"(&mut self) -> Result[MemoryBIO, SSLError];
-    $mtd:"read"(&mut self, usize len <- 1024usize, Option[&mut $buf[u8]] buffer <- None) -> Result[$buf[u8], SSLError];
-    $mtd:"write"(&mut self, &$buf[u8] data) -> Result[usize, SSLError];
+    $mtd:"context"() -> &SSLContext;
+    $mtd:"do_handshake"() -> Result[void, SSLError];
+    $mtd:"getpeercert"(bool binary_form <- false) -> Option[Certificate];
+    $mtd:"get_verified_chain"() -> $list[$buf[u8]];
+    $mtd:"get_unverified_chain"() -> $list[$buf[u8]];
+    $mtd:"cipher"() -> Option[(str, str, u32)];
+    $mtd:"shared_ciphers"() -> Option[$list[(str, str, u32)]];
+    $mtd:"compression"() -> Option[str];
+    $mtd:"get_channel_binding"(str cb_type <- "tls-unique") -> Result[Option[$buf[u8]], SSLError];
+    $mtd:"selected_alpn_protocol"() -> Option[str];
+    $mtd:"selected_npn_protocol"() -> Option[str];
+    $mtd:"version"() -> Option[str];
+    $mtd:"pending"() -> usize;
+    $mtd:"verify_client_post_handshake"() -> Result[void, SSLError];
+    $mtd:"unwrap"() -> Result[MemoryBIO, SSLError];
+    $mtd:"read"(usize len <- 1024usize, Option[&mut $buf[u8]] buffer <- None) -> Result[$buf[u8], SSLError];
+    $mtd:"write"(&$buf[u8] data) -> Result[usize, SSLError];
 }
 
 # ==========================================
@@ -320,7 +320,7 @@ $enum: OpenSslX509StoreFlags { CRL_CHECK, CRL_CHECK_ALL, IGNORE_CRITICAL, X509_S
 
 $cls: "OpenSslSession" {
     $static $method: "new"() -> OpenSslSession;
-    $mtd:"to_stdlib_session"(&self) -> SSLSession;
+    $mtd:"to_stdlib_session"() -> SSLSession;
 }
 
 $cls: "OpenSslPKey" {
@@ -330,13 +330,13 @@ $cls: "OpenSslPKey" {
     $static $field: u32 TYPE_EC;
 
     $static $method: "new"() -> OpenSslPKey;
-    $mtd:"generate_key"(&mut self, u32 key_type, u32 bits) -> Result[void, OpenSslError];
+    $mtd:"generate_key"(u32 key_type, u32 bits) -> Result[void, OpenSslError];
     $static $method: "from_cryptography_key"(&PrivateKeyTypes key) -> Result[OpenSslPKey, OpenSslError];
     $static $method: "from_cryptography_public_key"(&PublicKeyTypes key) -> Result[OpenSslPKey, OpenSslError];
-    $mtd:"to_cryptography_key"(&self) -> Result[PrivateKeyTypes, OpenSslError];
-    $mtd:"bits"(&self) -> u32;
-    $mtd:"type"(&self) -> u32;
-    $mtd:"check"(&self) -> Result[bool, OpenSslError];
+    $mtd:"to_cryptography_key"() -> Result[PrivateKeyTypes, OpenSslError];
+    $mtd:"bits"() -> u32;
+    $mtd:"type"() -> u32;
+    $mtd:"check"() -> Result[bool, OpenSslError];
 }
 
 $cls: "OpenSslX509Name" {
@@ -348,118 +348,118 @@ $cls: "OpenSslX509Name" {
     $field: str commonName;
     $field: str emailAddress;
 
-    $mtd:"hash"(&self) -> u64;
-    $mtd:"der"(&self) -> $buf[u8];
-    $mtd:"get_components"(&self) -> $list[($buf[u8], $buf[u8])];
+    $mtd:"hash"() -> u64;
+    $mtd:"der"() -> $buf[u8];
+    $mtd:"get_components"() -> $list[($buf[u8], $buf[u8])];
 }
 
 $cls: "OpenSslX509Extension" {
     $static $method: "new"(str type_name, bool critical, str value, Option[OpenSslX509] subject <- None, Option[OpenSslX509] issuer <- None) -> Result[OpenSslX509Extension, OpenSslError];
-    $mtd:"get_critical"(&self) -> bool;
-    $mtd:"get_short_name"(&self) -> $buf[u8];
-    $mtd:"get_data"(&self) -> $buf[u8];
+    $mtd:"get_critical"() -> bool;
+    $mtd:"get_short_name"() -> $buf[u8];
+    $mtd:"get_data"() -> $buf[u8];
 }
 
 $cls: "OpenSslX509" {
     $static $method: "new"() -> OpenSslX509;
     $static $method: "from_cryptography"(&Certificate cert) -> OpenSslX509;
-    $mtd:"to_cryptography"(&self) -> Certificate;
-    $mtd:"get_version"(&self) -> u32;
-    $mtd:"set_version"(&mut self, u32 version) -> Result[void, OpenSslError];
-    $mtd:"get_serial_number"(&self) -> u128;
-    $mtd:"set_serial_number"(&mut self, u128 serial) -> void;
-    $mtd:"get_subject"(&self) -> OpenSslX509Name;
-    $mtd:"set_subject"(&mut self, &OpenSslX509Name subject) -> void;
-    $mtd:"get_issuer"(&self) -> OpenSslX509Name;
-    $mtd:"set_issuer"(&mut self, &OpenSslX509Name issuer) -> void;
-    $mtd:"get_pubkey"(&self) -> Result[OpenSslPKey, OpenSslError];
-    $mtd:"set_pubkey"(&mut self, &OpenSslPKey pkey) -> void;
-    $mtd:"get_notBefore"(&self) -> Option[$buf[u8]];
-    $mtd:"set_notBefore"(&mut self, &$buf[u8] when_asn1) -> Result[void, OpenSslError];
-    $mtd:"get_notAfter"(&self) -> Option[$buf[u8]];
-    $mtd:"set_notAfter"(&mut self, &$buf[u8] when_asn1) -> Result[void, OpenSslError];
-    $mtd:"has_expired"(&self) -> bool;
-    $mtd:"gmtime_adj_notBefore"(&mut self, i64 amount_seconds) -> void;
-    $mtd:"gmtime_adj_notAfter"(&mut self, i64 amount_seconds) -> void;
-    $mtd:"sign"(&mut self, &OpenSslPKey pkey, str digest) -> Result[void, OpenSslError];
-    $mtd:"digest"(&self, str digest_name) -> Result[$buf[u8], OpenSslError];
-    $mtd:"subject_name_hash"(&self) -> u64;
-    $mtd:"get_extension_count"(&self) -> u32;
-    $mtd:"get_extension"(&self, u32 index) -> Result[OpenSslX509Extension, OpenSslError];
-    $mtd:"add_extensions"(&mut self, &$list[OpenSslX509Extension] extensions) -> void;
+    $mtd:"to_cryptography"() -> Certificate;
+    $mtd:"get_version"() -> u32;
+    $mtd:"set_version"(u32 version) -> Result[void, OpenSslError];
+    $mtd:"get_serial_number"() -> u128;
+    $mtd:"set_serial_number"(u128 serial) -> void;
+    $mtd:"get_subject"() -> OpenSslX509Name;
+    $mtd:"set_subject"(&OpenSslX509Name subject) -> void;
+    $mtd:"get_issuer"() -> OpenSslX509Name;
+    $mtd:"set_issuer"(&OpenSslX509Name issuer) -> void;
+    $mtd:"get_pubkey"() -> Result[OpenSslPKey, OpenSslError];
+    $mtd:"set_pubkey"(&OpenSslPKey pkey) -> void;
+    $mtd:"get_notBefore"() -> Option[$buf[u8]];
+    $mtd:"set_notBefore"(&$buf[u8] when_asn1) -> Result[void, OpenSslError];
+    $mtd:"get_notAfter"() -> Option[$buf[u8]];
+    $mtd:"set_notAfter"(&$buf[u8] when_asn1) -> Result[void, OpenSslError];
+    $mtd:"has_expired"() -> bool;
+    $mtd:"gmtime_adj_notBefore"(i64 amount_seconds) -> void;
+    $mtd:"gmtime_adj_notAfter"(i64 amount_seconds) -> void;
+    $mtd:"sign"(&OpenSslPKey pkey, str digest) -> Result[void, OpenSslError];
+    $mtd:"digest"(str digest_name) -> Result[$buf[u8], OpenSslError];
+    $mtd:"subject_name_hash"() -> u64;
+    $mtd:"get_extension_count"() -> u32;
+    $mtd:"get_extension"(u32 index) -> Result[OpenSslX509Extension, OpenSslError];
+    $mtd:"add_extensions"(&$list[OpenSslX509Extension] extensions) -> void;
 }
 
 $cls: "OpenSslX509Req" {
     $static $method: "new"() -> OpenSslX509Req;
     $static $method: "from_cryptography"(&CertificateSigningRequest csr) -> OpenSslX509Req;
-    $mtd:"to_cryptography"(&self) -> CertificateSigningRequest;
-    $mtd:"get_version"(&self) -> u32;
-    $mtd:"set_version"(&mut self, u32 version) -> Result[void, OpenSslError];
-    $mtd:"get_subject"(&self) -> OpenSslX509Name;
-    $mtd:"set_subject"(&mut self, &OpenSslX509Name subject) -> void;
-    $mtd:"get_pubkey"(&self) -> Result[OpenSslPKey, OpenSslError];
-    $mtd:"set_pubkey"(&mut self, &OpenSslPKey pkey) -> void;
-    $mtd:"get_extensions"(&self) -> $list[OpenSslX509Extension];
-    $mtd:"add_extensions"(&mut self, &$list[OpenSslX509Extension] extensions) -> void;
-    $mtd:"sign"(&mut self, &OpenSslPKey pkey, str digest) -> Result[void, OpenSslError];
-    $mtd:"verify"(&self, &OpenSslPKey pkey) -> Result[bool, OpenSslError];
+    $mtd:"to_cryptography"() -> CertificateSigningRequest;
+    $mtd:"get_version"() -> u32;
+    $mtd:"set_version"(u32 version) -> Result[void, OpenSslError];
+    $mtd:"get_subject"() -> OpenSslX509Name;
+    $mtd:"set_subject"(&OpenSslX509Name subject) -> void;
+    $mtd:"get_pubkey"() -> Result[OpenSslPKey, OpenSslError];
+    $mtd:"set_pubkey"(&OpenSslPKey pkey) -> void;
+    $mtd:"get_extensions"() -> $list[OpenSslX509Extension];
+    $mtd:"add_extensions"(&$list[OpenSslX509Extension] extensions) -> void;
+    $mtd:"sign"(&OpenSslPKey pkey, str digest) -> Result[void, OpenSslError];
+    $mtd:"verify"(&OpenSslPKey pkey) -> Result[bool, OpenSslError];
 }
 
 $cls: "OpenSslRevoked" {
     $static $method: "new"() -> OpenSslRevoked;
-    $mtd:"get_serial"(&self) -> Option[$buf[u8]];
-    $mtd:"set_serial"(&mut self, &$buf[u8] hex_bytes) -> Result[void, OpenSslError];
-    $mtd:"get_rev_date"(&self) -> Option[$buf[u8]];
-    $mtd:"set_rev_date"(&mut self, &$buf[u8] when_asn1) -> Result[void, OpenSslError];
-    $mtd:"get_reason"(&self) -> Option[str];
-    $mtd:"set_reason"(&mut self, Option[str] reason) -> Result[void, OpenSslError];
-    $mtd:"all_reasons"(&self) -> $list[str];
+    $mtd:"get_serial"() -> Option[$buf[u8]];
+    $mtd:"set_serial"(&$buf[u8] hex_bytes) -> Result[void, OpenSslError];
+    $mtd:"get_rev_date"() -> Option[$buf[u8]];
+    $mtd:"set_rev_date"(&$buf[u8] when_asn1) -> Result[void, OpenSslError];
+    $mtd:"get_reason"() -> Option[str];
+    $mtd:"set_reason"(Option[str] reason) -> Result[void, OpenSslError];
+    $mtd:"all_reasons"() -> $list[str];
 }
 
 $cls: "OpenSslCRL" {
     $static $method: "new"() -> OpenSslCRL;
     $static $method: "from_cryptography"(&CertificateRevocationList crl) -> OpenSslCRL;
-    $mtd:"to_cryptography"(&self) -> CertificateRevocationList;
-    $mtd:"get_issuer"(&self) -> OpenSslX509Name;
-    $mtd:"get_revoked"(&self) -> $list[OpenSslRevoked];
-    $mtd:"add_revoked"(&mut self, OpenSslRevoked revoked) -> void;
-    $mtd:"export"(&self, &OpenSslX509 cert, &OpenSslPKey key, OpenSslFiletype fmt <- OpenSslFiletype::FILETYPE_PEM, u32 days <- 100u32, str digest <- "sha256") -> Result[$buf[u8], OpenSslError];
+    $mtd:"to_cryptography"() -> CertificateRevocationList;
+    $mtd:"get_issuer"() -> OpenSslX509Name;
+    $mtd:"get_revoked"() -> $list[OpenSslRevoked];
+    $mtd:"add_revoked"(OpenSslRevoked revoked) -> void;
+    $mtd:"export"(&OpenSslX509 cert, &OpenSslPKey key, OpenSslFiletype fmt <- OpenSslFiletype::FILETYPE_PEM, u32 days <- 100u32, str digest <- "sha256") -> Result[$buf[u8], OpenSslError];
 }
 
 $cls: "OpenSslX509Store" {
     $static $method: "new"() -> OpenSslX509Store;
-    $mtd:"add_cert"(&mut self, &OpenSslX509 cert) -> Result[void, OpenSslError];
-    $mtd:"add_crl"(&mut self, &OpenSslCRL crl) -> Result[void, OpenSslError];
-    $mtd:"set_flags"(&mut self, u64 flags) -> Result[void, OpenSslError];
-    $mtd:"set_time"(&mut self, u64 vfy_time_utc) -> Result[void, OpenSslError];
-    $mtd:"load_locations"(&mut self, Option[str] cafile <- None, Option[str] capath <- None) -> Result[void, OpenSslError];
+    $mtd:"add_cert"(&OpenSslX509 cert) -> Result[void, OpenSslError];
+    $mtd:"add_crl"(&OpenSslCRL crl) -> Result[void, OpenSslError];
+    $mtd:"set_flags"(u64 flags) -> Result[void, OpenSslError];
+    $mtd:"set_time"(u64 vfy_time_utc) -> Result[void, OpenSslError];
+    $mtd:"load_locations"(Option[str] cafile <- None, Option[str] capath <- None) -> Result[void, OpenSslError];
 }
 
 $cls: "OpenSslX509StoreContext" {
     $static $method: "new"(&OpenSslX509Store store, &OpenSslX509 certificate, Option[&$list[OpenSslX509]] chain <- None) -> OpenSslX509StoreContext;
-    $mtd:"set_store"(&mut self, &OpenSslX509Store store) -> void;
-    $mtd:"verify_certificate"(&self) -> Result[void, X509StoreContextError];
-    $mtd:"get_verified_chain"(&self) -> Result[$list[OpenSslX509], X509StoreContextError];
+    $mtd:"set_store"(&OpenSslX509Store store) -> void;
+    $mtd:"verify_certificate"() -> Result[void, X509StoreContextError];
+    $mtd:"get_verified_chain"() -> Result[$list[OpenSslX509], X509StoreContextError];
 }
 
 $cls: "OpenSslPKCS12" {
-    $mtd:"get_certificate"(&self) -> Option[OpenSslX509];
-    $mtd:"set_certificate"(&mut self, Option[&OpenSslX509] cert) -> void;
-    $mtd:"get_privatekey"(&self) -> Option[OpenSslPKey];
-    $mtd:"set_privatekey"(&mut self, Option[&OpenSslPKey] pkey) -> void;
-    $mtd:"get_ca_certificates"(&self) -> Option[$list[OpenSslX509]];
-    $mtd:"set_ca_certificates"(&mut self, Option[&$list[OpenSslX509]] cacerts) -> void;
-    $mtd:"get_friendlyname"(&self) -> Option[$buf[u8]];
-    $mtd:"set_friendlyname"(&mut self, Option[&$buf[u8]] name) -> void;
-    $mtd:"export"(&self, Option[&$buf[u8]] passphrase <- None, i32 iter_count <- 2048, i32 maciter_count <- 1) -> Result[$buf[u8], OpenSslError];
+    $mtd:"get_certificate"() -> Option[OpenSslX509];
+    $mtd:"set_certificate"(Option[&OpenSslX509] cert) -> void;
+    $mtd:"get_privatekey"() -> Option[OpenSslPKey];
+    $mtd:"set_privatekey"(Option[&OpenSslPKey] pkey) -> void;
+    $mtd:"get_ca_certificates"() -> Option[$list[OpenSslX509]];
+    $mtd:"set_ca_certificates"(Option[&$list[OpenSslX509]] cacerts) -> void;
+    $mtd:"get_friendlyname"() -> Option[$buf[u8]];
+    $mtd:"set_friendlyname"(Option[&$buf[u8]] name) -> void;
+    $mtd:"export"(Option[&$buf[u8]] passphrase <- None, i32 iter_count <- 2048, i32 maciter_count <- 1) -> Result[$buf[u8], OpenSslError];
 }
 
 $cls: "OpenSslPKCS7" {
-    $mtd:"type_is_signed"(&self) -> bool;
-    $mtd:"type_is_enveloped"(&self) -> bool;
-    $mtd:"type_is_signedAndEnveloped"(&self) -> bool;
-    $mtd:"type_is_data"(&self) -> bool;
-    $mtd:"get_certificates"(&self) -> $list[OpenSslX509];
+    $mtd:"type_is_signed"() -> bool;
+    $mtd:"type_is_enveloped"() -> bool;
+    $mtd:"type_is_signedAndEnveloped"() -> bool;
+    $mtd:"type_is_data"() -> bool;
+    $mtd:"get_certificates"() -> $list[OpenSslX509];
 }
 
 $cls: "OpenSslCrypto" {
@@ -482,87 +482,87 @@ $cls: "OpenSslCrypto" {
 
 $cls: "OpenSslContext" {
     $static $method: "new"(OpenSslMethod method <- OpenSslMethod::TLS_METHOD) -> Result[OpenSslContext, OpenSslError];
-    $mtd:"set_cipher_list"(&mut self, str cipher_list) -> Result[void, OpenSslError];
-    $mtd:"set_ciphersuites"(&mut self, str ciphersuites) -> Result[void, OpenSslError];
-    $mtd:"use_certificate"(&mut self, &OpenSslX509 cert) -> Result[void, OpenSslError];
-    $mtd:"use_certificate_file"(&mut self, str certfile, OpenSslFiletype filetype <- OpenSslFiletype::FILETYPE_PEM) -> Result[void, OpenSslError];
-    $mtd:"use_certificate_chain_file"(&mut self, str certfile) -> Result[void, OpenSslError];
-    $mtd:"add_extra_chain_cert"(&mut self, &OpenSslX509 cert) -> Result[void, OpenSslError];
-    $mtd:"use_privatekey"(&mut self, &OpenSslPKey pkey) -> Result[void, OpenSslError];
-    $mtd:"use_privatekey_file"(&mut self, str keyfile, OpenSslFiletype filetype <- OpenSslFiletype::FILETYPE_PEM) -> Result[void, OpenSslError];
-    $mtd:"check_privatekey"(&self) -> Result[void, OpenSslError];
-    $mtd:"load_verify_locations"(&mut self, Option[str] cafile <- None, Option[str] capath <- None) -> Result[void, OpenSslError];
-    $mtd:"set_default_verify_paths"(&mut self) -> Result[void, OpenSslError];
-    $mtd:"set_verify"(&mut self, u64 mode, Option[fn(&OpenSslConnection, &OpenSslX509, i32, i32, bool) -> bool] callback <- None) -> void;
-    $mtd:"set_verify_depth"(&mut self, u32 depth) -> void;
-    $mtd:"set_options"(&mut self, u64 options) -> u64;
-    $mtd:"set_mode"(&mut self, u64 mode) -> u64;
-    $mtd:"set_min_proto_version"(&mut self, TLSVersion version) -> Result[void, OpenSslError];
-    $mtd:"set_max_proto_version"(&mut self, TLSVersion version) -> Result[void, OpenSslError];
-    $mtd:"set_session_id"(&mut self, &$buf[u8] buf) -> Result[void, OpenSslError];
-    $mtd:"set_session_cache_mode"(&mut self, u64 mode) -> u64;
-    $mtd:"set_timeout"(&mut self, u64 timeout_secs) -> u64;
-    $mtd:"get_timeout"(&self) -> u64;
-    $mtd:"set_tmp_ecdh"(&mut self, str curve_name) -> Result[void, OpenSslError];
-    $mtd:"load_tmp_dh"(&mut self, str dhfile) -> Result[void, OpenSslError];
-    $mtd:"set_tlsext_servername_callback"(&mut self, fn(&OpenSslConnection) -> void callback) -> void;
-    $mtd:"set_alpn_protos"(&mut self, &$list[str] protos) -> Result[void, OpenSslError];
-    $mtd:"set_alpn_select_callback"(&mut self, fn(&OpenSslConnection, $list[str]) -> str callback) -> void;
-    $mtd:"set_ocsp_server_callback"(&mut self, fn(&OpenSslConnection, Any) -> $buf[u8] callback, Any data) -> void;
-    $mtd:"set_ocsp_client_callback"(&mut self, fn(&OpenSslConnection, $buf[u8], Any) -> bool callback, Any data) -> void;
-    $mtd:"set_cookie_generate_callback"(&mut self, fn(&OpenSslConnection) -> $buf[u8] callback) -> void;
-    $mtd:"set_cookie_verify_callback"(&mut self, fn(&OpenSslConnection, &$buf[u8]) -> bool callback) -> void;
-    $mtd:"set_keylog_callback"(&mut self, fn(&OpenSslConnection, str) -> void callback) -> void;
-    $mtd:"set_info_callback"(&mut self, fn(&OpenSslConnection, i32, i32) -> void callback) -> void;
-    $mtd:"set_passwd_cb"(&mut self, fn(i32, bool, Any) -> $buf[u8] callback, Any userdata <- None) -> void;
-    $mtd:"get_cert_store"(&self) -> &OpenSslX509Store;
-    $mtd:"load_client_ca"(&mut self, str cafile) -> Result[void, OpenSslError];
+    $mtd:"set_cipher_list"(str cipher_list) -> Result[void, OpenSslError];
+    $mtd:"set_ciphersuites"(str ciphersuites) -> Result[void, OpenSslError];
+    $mtd:"use_certificate"(&OpenSslX509 cert) -> Result[void, OpenSslError];
+    $mtd:"use_certificate_file"(str certfile, OpenSslFiletype filetype <- OpenSslFiletype::FILETYPE_PEM) -> Result[void, OpenSslError];
+    $mtd:"use_certificate_chain_file"(str certfile) -> Result[void, OpenSslError];
+    $mtd:"add_extra_chain_cert"(&OpenSslX509 cert) -> Result[void, OpenSslError];
+    $mtd:"use_privatekey"(&OpenSslPKey pkey) -> Result[void, OpenSslError];
+    $mtd:"use_privatekey_file"(str keyfile, OpenSslFiletype filetype <- OpenSslFiletype::FILETYPE_PEM) -> Result[void, OpenSslError];
+    $mtd:"check_privatekey"() -> Result[void, OpenSslError];
+    $mtd:"load_verify_locations"(Option[str] cafile <- None, Option[str] capath <- None) -> Result[void, OpenSslError];
+    $mtd:"set_default_verify_paths"() -> Result[void, OpenSslError];
+    $mtd:"set_verify"(u64 mode, Option[fn(&OpenSslConnection, &OpenSslX509, i32, i32, bool) -> bool] callback <- None) -> void;
+    $mtd:"set_verify_depth"(u32 depth) -> void;
+    $mtd:"set_options"(u64 options) -> u64;
+    $mtd:"set_mode"(u64 mode) -> u64;
+    $mtd:"set_min_proto_version"(TLSVersion version) -> Result[void, OpenSslError];
+    $mtd:"set_max_proto_version"(TLSVersion version) -> Result[void, OpenSslError];
+    $mtd:"set_session_id"(&$buf[u8] buf) -> Result[void, OpenSslError];
+    $mtd:"set_session_cache_mode"(u64 mode) -> u64;
+    $mtd:"set_timeout"(u64 timeout_secs) -> u64;
+    $mtd:"get_timeout"() -> u64;
+    $mtd:"set_tmp_ecdh"(str curve_name) -> Result[void, OpenSslError];
+    $mtd:"load_tmp_dh"(str dhfile) -> Result[void, OpenSslError];
+    $mtd:"set_tlsext_servername_callback"(fn(&OpenSslConnection) -> void callback) -> void;
+    $mtd:"set_alpn_protos"(&$list[str] protos) -> Result[void, OpenSslError];
+    $mtd:"set_alpn_select_callback"(fn(&OpenSslConnection, $list[str]) -> str callback) -> void;
+    $mtd:"set_ocsp_server_callback"(fn(&OpenSslConnection, Any) -> $buf[u8] callback, Any data) -> void;
+    $mtd:"set_ocsp_client_callback"(fn(&OpenSslConnection, $buf[u8], Any) -> bool callback, Any data) -> void;
+    $mtd:"set_cookie_generate_callback"(fn(&OpenSslConnection) -> $buf[u8] callback) -> void;
+    $mtd:"set_cookie_verify_callback"(fn(&OpenSslConnection, &$buf[u8]) -> bool callback) -> void;
+    $mtd:"set_keylog_callback"(fn(&OpenSslConnection, str) -> void callback) -> void;
+    $mtd:"set_info_callback"(fn(&OpenSslConnection, i32, i32) -> void callback) -> void;
+    $mtd:"set_passwd_cb"(fn(i32, bool, Any) -> $buf[u8] callback, Any userdata <- None) -> void;
+    $mtd:"get_cert_store"() -> &OpenSslX509Store;
+    $mtd:"load_client_ca"(str cafile) -> Result[void, OpenSslError];
 }
 
 $cls: "OpenSslConnection" {
     $static $method: "new"(&OpenSslContext context, Option[TcpStream] socket <- None) -> Result[OpenSslConnection, OpenSslError];
-    $mtd:"set_connect_state"(&mut self) -> void;
-    $mtd:"set_accept_state"(&mut self) -> void;
-    $mtd:"do_handshake"(&mut self) -> Result[void, OpenSslError];
-    $mtd:"connect"(&mut self, SocketAddr addr) -> Result[void, OpenSslError];
-    $mtd:"connect_ex"(&mut self, SocketAddr addr) -> i32;
-    $mtd:"accept"(&mut self) -> Result[(OpenSslConnection, SocketAddr), OpenSslError];
-    $mtd:"recv"(&mut self, usize bufsiz, u32 flags <- 0u32) -> Result[$buf[u8], OpenSslError];
-    $mtd:"send"(&mut self, &$buf[u8] buf, u32 flags <- 0u32) -> Result[usize, OpenSslError];
-    $mtd:"sendall"(&mut self, &$buf[u8] buf) -> Result[void, OpenSslError];
-    $mtd:"bio_read"(&mut self, usize bufsiz) -> Result[$buf[u8], WantReadError];
-    $mtd:"bio_write"(&mut self, &$buf[u8] buf) -> Result[usize, WantWriteError];
-    $mtd:"bio_shutdown"(&mut self) -> void;
-    $mtd:"pending"(&self) -> usize;
-    $mtd:"shutdown"(&mut self) -> Result[bool, OpenSslError];
-    $mtd:"sock_shutdown"(&mut self, i32 how) -> void;
-    $mtd:"get_shutdown"(&self) -> u32;
-    $mtd:"set_shutdown"(&mut self, u32 state) -> void;
-    $mtd:"renegotiate"(&mut self) -> Result[bool, OpenSslError];
-    $mtd:"renegotiate_pending"(&self) -> bool;
-    $mtd:"total_renegotiations"(&self) -> u32;
-    $mtd:"verify_client_post_handshake"(&mut self) -> Result[void, OpenSslError];
-    $mtd:"get_peer_certificate"(&self) -> Option[OpenSslX509];
-    $mtd:"get_peer_cert_chain"(&self) -> Option[$list[OpenSslX509]];
-    $mtd:"get_verified_chain"(&self) -> Option[$list[OpenSslX509]];
-    $mtd:"get_cipher_name"(&self) -> Option[str];
-    $mtd:"get_cipher_version"(&self) -> Option[str];
-    $mtd:"get_cipher_bits"(&self) -> Option[u32];
-    $mtd:"get_cipher_list"(&self, u32 idx <- 0u32) -> Option[str];
-    $mtd:"get_protocol_version"(&self) -> TLSVersion;
-    $mtd:"get_protocol_version_name"(&self) -> str;
-    $mtd:"get_session"(&self) -> Option[OpenSslSession];
-    $mtd:"set_session"(&mut self, &OpenSslSession session) -> Result[void, OpenSslError];
-    $mtd:"set_tlsext_host_name"(&mut self, &$buf[u8] name) -> Result[void, OpenSslError];
-    $mtd:"get_servername"(&self) -> Option[$buf[u8]];
-    $mtd:"get_alpn_proto_negotiated"(&self) -> $buf[u8];
-    $mtd:"export_keying_material"[$const_time](&self, &$buf[u8] label, usize olen, Option[&$buf[u8]] context <- None) -> Result[$buf[u8], OpenSslError];
-    $mtd:"request_ocsp"(&mut self) -> Result[void, OpenSslError];
-    $mtd:"get_finished"(&self) -> $buf[u8];
-    $mtd:"get_peer_finished"(&self) -> $buf[u8];
-    $mtd:"DTLSv1_listen"(&mut self) -> Result[$buf[u8], OpenSslError];
-    $mtd:"DTLSv1_get_timeout"(&self) -> Option[f64];
-    $mtd:"DTLSv1_handle_timeout"(&mut self) -> bool;
+    $mtd:"set_connect_state"() -> void;
+    $mtd:"set_accept_state"() -> void;
+    $mtd:"do_handshake"() -> Result[void, OpenSslError];
+    $mtd:"connect"(SocketAddr addr) -> Result[void, OpenSslError];
+    $mtd:"connect_ex"(SocketAddr addr) -> i32;
+    $mtd:"accept"() -> Result[(OpenSslConnection, SocketAddr), OpenSslError];
+    $mtd:"recv"(usize bufsiz, u32 flags <- 0u32) -> Result[$buf[u8], OpenSslError];
+    $mtd:"send"(&$buf[u8] buf, u32 flags <- 0u32) -> Result[usize, OpenSslError];
+    $mtd:"sendall"(&$buf[u8] buf) -> Result[void, OpenSslError];
+    $mtd:"bio_read"(usize bufsiz) -> Result[$buf[u8], WantReadError];
+    $mtd:"bio_write"(&$buf[u8] buf) -> Result[usize, WantWriteError];
+    $mtd:"bio_shutdown"() -> void;
+    $mtd:"pending"() -> usize;
+    $mtd:"shutdown"() -> Result[bool, OpenSslError];
+    $mtd:"sock_shutdown"(i32 how) -> void;
+    $mtd:"get_shutdown"() -> u32;
+    $mtd:"set_shutdown"(u32 state) -> void;
+    $mtd:"renegotiate"() -> Result[bool, OpenSslError];
+    $mtd:"renegotiate_pending"() -> bool;
+    $mtd:"total_renegotiations"() -> u32;
+    $mtd:"verify_client_post_handshake"() -> Result[void, OpenSslError];
+    $mtd:"get_peer_certificate"() -> Option[OpenSslX509];
+    $mtd:"get_peer_cert_chain"() -> Option[$list[OpenSslX509]];
+    $mtd:"get_verified_chain"() -> Option[$list[OpenSslX509]];
+    $mtd:"get_cipher_name"() -> Option[str];
+    $mtd:"get_cipher_version"() -> Option[str];
+    $mtd:"get_cipher_bits"() -> Option[u32];
+    $mtd:"get_cipher_list"(u32 idx <- 0u32) -> Option[str];
+    $mtd:"get_protocol_version"() -> TLSVersion;
+    $mtd:"get_protocol_version_name"() -> str;
+    $mtd:"get_session"() -> Option[OpenSslSession];
+    $mtd:"set_session"(&OpenSslSession session) -> Result[void, OpenSslError];
+    $mtd:"set_tlsext_host_name"(&$buf[u8] name) -> Result[void, OpenSslError];
+    $mtd:"get_servername"() -> Option[$buf[u8]];
+    $mtd:"get_alpn_proto_negotiated"() -> $buf[u8];
+    $mtd:"export_keying_material"[$const_time](&$buf[u8] label, usize olen, Option[&$buf[u8]] context <- None) -> Result[$buf[u8], OpenSslError];
+    $mtd:"request_ocsp"() -> Result[void, OpenSslError];
+    $mtd:"get_finished"() -> $buf[u8];
+    $mtd:"get_peer_finished"() -> $buf[u8];
+    $mtd:"DTLSv1_listen"() -> Result[$buf[u8], OpenSslError];
+    $mtd:"DTLSv1_get_timeout"() -> Option[f64];
+    $mtd:"DTLSv1_handle_timeout"() -> bool;
 }
 
 $cls: "OpenSslRand" {
@@ -622,15 +622,15 @@ $struct: TlsClientConfig {
     $static $fn:"builder"(TlsProfile p <- TlsProfile::INTERMEDIATE) -> TlsClientConfigBuilder;             # COMPUTE
 }
 $class: "TlsClientConfigBuilder" {
-    $fn:"with_versions"(self, $list[TLSVersion] v) -> Self;
-    $fn:"with_groups"(self, $list[NamedGroup] g) -> Self;
-    $fn:"with_alpn"(self, $list[string] a) -> Self;
-    $fn:"with_trust_store"(self, Shared[TrustStore] t) -> Self;
-    $fn:"with_client_auth_pem"(self, &$buf[u8] chain_pem, &Zeroizing[$buf[u8]] key_pem) -> Result[Self, TlsError];
-    $fn:"with_early_data"(self, EarlyDataPolicy p) -> Self;
-    $fn:"with_ech"(self, EchConfigList l) -> Self;
-    $fn:"with_pinned_spki_sha256"(self, $list[$buf[u8, 32]] pins) -> Self;                                   # HPKP-style pinning in-process (not the deprecated HTTP header)
-    $fn:"build"(self) -> Result[Shared[TlsClientConfig], TlsError];                                          # validates combinations (ERR_TLS_CONFIG_INVALID)
+    $fn:"with_versions"($list[TLSVersion] v) -> Self;
+    $fn:"with_groups"($list[NamedGroup] g) -> Self;
+    $fn:"with_alpn"($list[string] a) -> Self;
+    $fn:"with_trust_store"(Shared[TrustStore] t) -> Self;
+    $fn:"with_client_auth_pem"(&$buf[u8] chain_pem, &Zeroizing[$buf[u8]] key_pem) -> Result[Self, TlsError];
+    $fn:"with_early_data"(EarlyDataPolicy p) -> Self;
+    $fn:"with_ech"(EchConfigList l) -> Self;
+    $fn:"with_pinned_spki_sha256"($list[$buf[u8, 32]] pins) -> Self;                                   # HPKP-style pinning in-process (not the deprecated HTTP header)
+    $fn:"build"() -> Result[Shared[TlsClientConfig], TlsError];                                          # validates combinations (ERR_TLS_CONFIG_INVALID)
 }
 
 $struct: TlsServerConfig {
@@ -665,35 +665,35 @@ All builders and getters are `COMPUTE`. Defaults of `TlsProfile`: MODERN = TLS 1
 ```vetra
 $class: "TlsConnector" {
     $static $fn:"new"(Shared[TlsClientConfig] cfg) -> TlsConnector;                                           # COMPUTE
-    $fn:"connect"(&self, &str server_name, TcpStream tcp) -> $handle[Result[TlsStream, TlsError]];           # ASYNC: full handshake over an established TCP stream
-    $fn:"connect_addr"(&self, &str server_name, SocketAddr addr) -> $handle[Result[TlsStream, TlsError]];    # ASYNC: TCP connect (Happy Eyeballs) + handshake
-    $fn:"connect_early"(&self, &str server_name, TcpStream tcp, &$buf[u8] early_data) -> $handle[Result[TlsStream, TlsError]];   # ASYNC: 0-RTT when a resumable ticket allows it, else 1-RTT fallback with early_data resent after handshake
-    $fn:"connect_stream"[S: AsyncReadWrite](&self, &str server_name, S io) -> $handle[Result[TlsStream[S], TlsError]];   # ASYNC: TLS over any byte stream (tunnels, in-memory pipes)
+    $fn:"connect"(&str server_name, TcpStream tcp) -> $handle[Result[TlsStream, TlsError]];           # ASYNC: full handshake over an established TCP stream
+    $fn:"connect_addr"(&str server_name, SocketAddr addr) -> $handle[Result[TlsStream, TlsError]];    # ASYNC: TCP connect (Happy Eyeballs) + handshake
+    $fn:"connect_early"(&str server_name, TcpStream tcp, &$buf[u8] early_data) -> $handle[Result[TlsStream, TlsError]];   # ASYNC: 0-RTT when a resumable ticket allows it, else 1-RTT fallback with early_data resent after handshake
+    $fn:"connect_stream"[S: AsyncReadWrite](&str server_name, S io) -> $handle[Result[TlsStream[S], TlsError]];   # ASYNC: TLS over any byte stream (tunnels, in-memory pipes)
 }
 $class: "TlsAcceptor" {
     $static $fn:"new"(Shared[TlsServerConfig] cfg) -> TlsAcceptor;
-    $fn:"accept"(&self, TcpStream tcp) -> $handle[Result[TlsStream, TlsError]];                              # ASYNC
-    $fn:"accept_lazy"(&self, TcpStream tcp) -> $handle[Result[LazyConfigAcceptor, TlsError]];                # ASYNC: reads ClientHello only, lets the caller pick a config by SNI/ALPN (rustls LazyConfigAcceptor)
+    $fn:"accept"(TcpStream tcp) -> $handle[Result[TlsStream, TlsError]];                              # ASYNC
+    $fn:"accept_lazy"(TcpStream tcp) -> $handle[Result[LazyConfigAcceptor, TlsError]];                # ASYNC: reads ClientHello only, lets the caller pick a config by SNI/ALPN (rustls LazyConfigAcceptor)
 }
 $class: "LazyConfigAcceptor" {
-    $fn:"client_hello"(&self) -> &ClientHelloInfo;                                                           # COMPUTE: sni, alpn, supported_groups, signature_schemes, cipher_suites
-    $fn:"finish"(self, Shared[TlsServerConfig] cfg) -> $handle[Result[TlsStream, TlsError]];                 # ASYNC
+    $fn:"client_hello"() -> &ClientHelloInfo;                                                           # COMPUTE: sni, alpn, supported_groups, signature_schemes, cipher_suites
+    $fn:"finish"(Shared[TlsServerConfig] cfg) -> $handle[Result[TlsStream, TlsError]];                 # ASYNC
 }
 $struct: ClientHelloInfo { Option[string] server_name; $list[string] alpn; $list[u16] cipher_suites; $list[u16] supported_groups; $list[u16] signature_schemes; bool has_ech_outer; }
 
 $class: "TlsStream[S]" {                                           # implements AsyncRead + AsyncWrite
-    $fn:"read"(&mut self, &mut $buf[u8] buf) -> $handle[Result[usize, TlsError]];                            # ASYNC; Ok(0) = clean close_notify (not truncation)
-    $fn:"write"(&mut self, &$buf[u8] buf) -> $handle[Result[usize, TlsError]];                               # ASYNC; plaintext fragmented into <= 16384 B records
-    $fn:"write_all"(&mut self, &$buf[u8] buf) -> $handle[Result[$void, TlsError]];
-    $fn:"flush"(&mut self) -> $handle[Result[$void, TlsError]];
-    $fn:"shutdown"(&mut self) -> $handle[Result[$void, TlsError]];                                           # ASYNC: send close_notify, optionally wait for peer's (TLS 1.3: need not wait)
-    $fn:"split"(self) -> (TlsReadHalf[S], TlsWriteHalf[S]);                                                  # full-duplex split; key-update coordination internal
-    $fn:"info"(&self) -> &TlsConnectionInfo;                                                                 # COMPUTE
-    $fn:"export_keying_material"(&self, &$buf[u8] label, Option[&$buf[u8]] context, usize len) -> Result[Zeroizing[$buf[u8]], TlsError];   # COMPUTE (RFC 5705 / RFC 8446 7.5)
-    $fn:"channel_binding"(&self, ChannelBindingType t) -> Result[$buf[u8], TlsError];                        # COMPUTE: tls-server-end-point (RFC 5929), tls-exporter (RFC 9266); tls-unique only for TLS <= 1.2 with EMS
-    $fn:"send_key_update"(&mut self, bool request_peer_update) -> $handle[Result[$void, TlsError]];          # ASYNC (TLS 1.3 KeyUpdate)
-    $fn:"send_early_data_accepted"(&self) -> bool;
-    $fn:"into_inner"(self) -> S;                                                                             # only after shutdown; secrets wiped
+    $fn:"read"(&mut $buf[u8] buf) -> $handle[Result[usize, TlsError]];                            # ASYNC; Ok(0) = clean close_notify (not truncation)
+    $fn:"write"(&$buf[u8] buf) -> $handle[Result[usize, TlsError]];                               # ASYNC; plaintext fragmented into <= 16384 B records
+    $fn:"write_all"(&$buf[u8] buf) -> $handle[Result[$void, TlsError]];
+    $fn:"flush"() -> $handle[Result[$void, TlsError]];
+    $fn:"shutdown"() -> $handle[Result[$void, TlsError]];                                           # ASYNC: send close_notify, optionally wait for peer's (TLS 1.3: need not wait)
+    $fn:"split"() -> (TlsReadHalf[S], TlsWriteHalf[S]);                                                  # full-duplex split; key-update coordination internal
+    $fn:"info"() -> &TlsConnectionInfo;                                                                 # COMPUTE
+    $fn:"export_keying_material"(&$buf[u8] label, Option[&$buf[u8]] context, usize len) -> Result[Zeroizing[$buf[u8]], TlsError];   # COMPUTE (RFC 5705 / RFC 8446 7.5)
+    $fn:"channel_binding"(ChannelBindingType t) -> Result[$buf[u8], TlsError];                        # COMPUTE: tls-server-end-point (RFC 5929), tls-exporter (RFC 9266); tls-unique only for TLS <= 1.2 with EMS
+    $fn:"send_key_update"(bool request_peer_update) -> $handle[Result[$void, TlsError]];          # ASYNC (TLS 1.3 KeyUpdate)
+    $fn:"send_early_data_accepted"() -> bool;
+    $fn:"into_inner"() -> S;                                                                             # only after shutdown; secrets wiped
 }
 
 $struct: TlsConnectionInfo {
@@ -721,23 +721,23 @@ Backpressure/`$tc`: each `TlsStream` registers its record ring with the traffic 
 ## 4.3 Certificate resolution, client authentication, trust
 
 ```vetra
-$trait: CertResolver { $fn:"resolve"(&self, &ClientHelloInfo hello) -> Option[Shared[CertifiedKey]]; }          # COMPUTE (fast path) ; ACME-backed resolvers fetch on a background $routine
+$trait: CertResolver { $fn:"resolve"(&ClientHelloInfo hello) -> Option[Shared[CertifiedKey]]; }          # COMPUTE (fast path) ; ACME-backed resolvers fetch on a background $routine
 $struct: CertifiedKey { $list[$buf[u8]] chain_der; Shared[$dyn TlsSigningKey] key; Option[$buf[u8]] ocsp_staple; Option[$buf[u8]] sct_list; }
-$trait: TlsSigningKey { $fn:"scheme"(&self) -> SignatureScheme;  $fn:"sign"(&self, &$buf[u8] message) -> $handle[Result[$buf[u8], TlsError]]; }   # ASYNC so HSM/TPM/KMS-held keys (Pkcs11, Tpm2Context in std-crypto-library.md section 6) can sign CertificateVerify
-$class: "SniCertResolver" { $static $fn:"new"() -> SniCertResolver; $fn:"add"(&mut self, &str dns_name, Shared[CertifiedKey] ck) -> Result[$void, TlsError]; $fn:"set_default"(&mut self, Shared[CertifiedKey] ck) -> void; }   # exact + wildcard "*.example.com"
+$trait: TlsSigningKey { $fn:"scheme"() -> SignatureScheme;  $fn:"sign"(&$buf[u8] message) -> $handle[Result[$buf[u8], TlsError]]; }   # ASYNC so HSM/TPM/KMS-held keys (Pkcs11, Tpm2Context in std-crypto-library.md section 6) can sign CertificateVerify
+$class: "SniCertResolver" { $static $fn:"new"() -> SniCertResolver; $fn:"add"(&str dns_name, Shared[CertifiedKey] ck) -> Result[$void, TlsError]; $fn:"set_default"(Shared[CertifiedKey] ck) -> void; }   # exact + wildcard "*.example.com"
 
-$trait: ClientCertVerifier { $fn:"offer_client_auth"(&self) -> bool;  $fn:"client_auth_mandatory"(&self) -> bool;
-                             $fn:"root_hint_subjects"(&self) -> $list[$buf[u8]];
-                             $fn:"verify_client_cert"(&self, &$list[$buf[u8]] chain_der, u64 now_unix) -> $handle[Result[ClientIdentity, TlsError]]; }   # ASYNC (OCSP/CRL fetch)
+$trait: ClientCertVerifier { $fn:"offer_client_auth"() -> bool;  $fn:"client_auth_mandatory"() -> bool;
+                             $fn:"root_hint_subjects"() -> $list[$buf[u8]];
+                             $fn:"verify_client_cert"(&$list[$buf[u8]] chain_der, u64 now_unix) -> $handle[Result[ClientIdentity, TlsError]]; }   # ASYNC (OCSP/CRL fetch)
 $class: "WebPkiClientVerifier" { $static $fn:"builder"(Shared[TrustStore] roots) -> WebPkiClientVerifierBuilder; }     # PolicyBuilder-based (see std-crypto-x509-pki-library.md)
 
 $class: "TrustStore" {
     $static $fn:"platform"() -> $handle[Result[TrustStore, TlsError]];     # ASYNC: loads OS roots (Linux /etc/ssl/certs, macOS Security.framework, Windows Root store)
     $static $fn:"certifi"() -> TrustStore;                                  # COMPUTE: embedded Mozilla bundle
     $static $fn:"from_pem"(&$buf[u8] pem) -> Result[TrustStore, TlsError];
-    $fn:"add_der"(&mut self, &$buf[u8] der) -> Result[$void, TlsError];
-    $fn:"len"(&self) -> usize;
-    $fn:"subjects"(&self) -> $list[$buf[u8]];
+    $fn:"add_der"(&$buf[u8] der) -> Result[$void, TlsError];
+    $fn:"len"() -> usize;
+    $fn:"subjects"() -> $list[$buf[u8]];
 }
 ```
 
@@ -746,14 +746,14 @@ Hostname verification follows RFC 9525 (supersedes RFC 6125): SAN `dNSName` entr
 ## 4.4 Session resumption, ticket keys, 0-RTT anti-replay
 
 ```vetra
-$trait: SessionStore { $fn:"put"(&self, &SessionKey k, TlsSessionValue v) -> void;  $fn:"take"(&self, &SessionKey k) -> Option[TlsSessionValue]; }   # take(): TLS 1.3 tickets are single-use by default (privacy)
+$trait: SessionStore { $fn:"put"(&SessionKey k, TlsSessionValue v) -> void;  $fn:"take"(&SessionKey k) -> Option[TlsSessionValue]; }   # take(): TLS 1.3 tickets are single-use by default (privacy)
 $class: "InMemorySessionStore" { $static $fn:"new"(usize capacity) -> InMemorySessionStore; }                          # LRU, per-server_name buckets
 $class: "TicketKeyRing" {
     $static $fn:"new"(u64 rotation_period_secs <- 43200u64, u32 retained <- 3u32) -> TicketKeyRing;                    # default 12 h rotation, keep 3 keys; keys 32 B AEAD (AES-256-GCM / ChaCha20-Poly1305), stored in $tier1_secure_sram
-    $fn:"rotate_now"(&self) -> void;
-    $fn:"share_from"(&self, &SecretKey<32> cluster_seed) -> void;                                                      # multi-node: all nodes derive the same ring from a shared seed + epoch (HKDF)
+    $fn:"rotate_now"() -> void;
+    $fn:"share_from"(&SecretKey[32] cluster_seed) -> void;                                                      # multi-node: all nodes derive the same ring from a shared seed + epoch (HKDF)
 }
-$trait: AntiReplay { $fn:"check_and_record"(&self, &$buf[u8] binder_or_ticket_id, u64 age_ms) -> bool; }                # true = fresh
+$trait: AntiReplay { $fn:"check_and_record"(&$buf[u8] binder_or_ticket_id, u64 age_ms) -> bool; }                # true = fresh
 $class: "StrikeRegister" { $static $fn:"new"(u64 window_secs <- 10u64, usize capacity <- 1_000_000usize) -> StrikeRegister; }   # single-use ticket id Bloom+set within the allowed ticket-age window (RFC 8446 8.2)
 ```
 
@@ -776,11 +776,11 @@ $class: "TlsKeyLog" { $static $fn:"to_file"(&str path) -> $handle[Result[TlsKeyL
 $class: "QuicTlsSession" {
     $static $fn:"new_client"(Shared[TlsClientConfig] cfg, &str server_name, &$buf[u8] transport_params) -> Result[QuicTlsSession, TlsError];
     $static $fn:"new_server"(Shared[TlsServerConfig] cfg, &$buf[u8] transport_params) -> Result[QuicTlsSession, TlsError];
-    $fn:"read_handshake"(&mut self, EncryptionLevel level, &$buf[u8] data) -> Result[$void, TlsError];             # COMPUTE: feed CRYPTO frame bytes
-    $fn:"write_handshake"(&mut self, &mut $list[u8] out) -> Option[KeyChange];                                     # COMPUTE: next CRYPTO bytes + optional new level secrets
-    $fn:"peer_transport_params"(&self) -> Option[&$buf[u8]];
-    $fn:"next_1rtt_keys"(&mut self) -> Option[QuicKeys];                                                           # key update derivation (RFC 9001 6)
-    $fn:"is_handshaking"(&self) -> bool;
+    $fn:"read_handshake"(EncryptionLevel level, &$buf[u8] data) -> Result[$void, TlsError];             # COMPUTE: feed CRYPTO frame bytes
+    $fn:"write_handshake"(&mut $list[u8] out) -> Option[KeyChange];                                     # COMPUTE: next CRYPTO bytes + optional new level secrets
+    $fn:"peer_transport_params"() -> Option[&$buf[u8]];
+    $fn:"next_1rtt_keys"() -> Option[QuicKeys];                                                           # key update derivation (RFC 9001 6)
+    $fn:"is_handshaking"() -> bool;
 }
 $enum: EncryptionLevel : u8 { INITIAL = 0, EARLY_DATA = 1, HANDSHAKE = 2, APPLICATION = 3 }
 ```
@@ -1097,9 +1097,9 @@ $struct: SSLError {
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Exec class | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `SSLContext` / `OpenSslContext` / `TlsClientConfig` / `TlsServerConfig` | Owns cert store, private key (locked), cipher config (`Shared` refcounted) | `Send + Sync` once configured; mutating setters take `&mut self`; configs are immutable | Setup O(certs); `wrap_socket` O(1) | COMPUTE / ASYNC loaders | Share one config across all accepted connections |
-| `SSLSocket` / `TlsStream` | Owns underlying stream + TLS record buffers (one 16 KiB read + one 16 KiB write record, `$tier2_dram`); sends `close_notify` on `$drop` (best effort) | `&mut self` for `read`/`write`; `split()` for full duplex | O(len) AEAD record framing; AES-256-GCM 4–8 GB/s/core with VAES, ChaCha20-Poly1305 1.5–3 GB/s/core with AVX2 | ASYNC | Max TLS record payload = 16 KiB (`record_size_limit` may shrink) |
-| `SSLObject` + `MemoryBIO` / `QuicTlsSession` | Sans-I/O state machine; zero OS sockets | `&mut self` | O(len) | COMPUTE | Ideal for `io_uring` / `epoll` / QUIC stacks |
+| `SSLContext` / `OpenSslContext` / `TlsClientConfig` / `TlsServerConfig` | Owns cert store, private key (locked), cipher config (`Shared` refcounted) | `Send + Sync` once configured; mutating setters take mutating operations; configs are immutable | Setup O(certs); `wrap_socket` O(1) | COMPUTE / ASYNC loaders | Share one config across all accepted connections |
+| `SSLSocket` / `TlsStream` | Owns underlying stream + TLS record buffers (one 16 KiB read + one 16 KiB write record, `$tier2_dram`); sends `close_notify` on `$drop` (best effort) | mutating operations for `read`/`write`; `split()` for full duplex | O(len) AEAD record framing; AES-256-GCM 4–8 GB/s/core with VAES, ChaCha20-Poly1305 1.5–3 GB/s/core with AVX2 | ASYNC | Max TLS record payload = 16 KiB (`record_size_limit` may shrink) |
+| `SSLObject` + `MemoryBIO` / `QuicTlsSession` | Sans-I/O state machine; zero OS sockets | mutating operations | O(len) | COMPUTE | Ideal for `io_uring` / `epoll` / QUIC stacks |
 | `SSLSession` / `TlsSessionValue` | Immutable session ticket / master secret (locked memory) | `Send + Sync` | O(1) | COMPUTE | `0-RTT` early data disabled by default (replay risk) |
 | `TicketKeyRing` | Keys in `$tier1_secure_sram`, rotation timer on a background `$routine` | `Send + Sync` (RCU-style swap) | O(1) per ticket | COMPUTE | keys zeroized at expiry (SYNC-GATE) |
 | `TrustStore` | Parsed anchors, `$tier2_dram` (~150 KB for the Mozilla bundle) | `Send + Sync` immutable | lookup O(log n) by subject hash | COMPUTE; `platform()` ASYNC | |

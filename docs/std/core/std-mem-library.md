@@ -67,16 +67,16 @@ $struct: AllocStats {
 
 $trait: Allocator {
     # allocate `layout.size` bytes aligned to `layout.align`; contents uninitialized
-    $fn:"allocate"(&mut self, Layout layout) -> Result[NonNull[u8], MemError];
-    $fn:"allocate_zeroed"(&mut self, Layout layout) -> Result[NonNull[u8], MemError];       # default: allocate + mem_zero
+    $fn:"allocate"(Layout layout) -> Result[NonNull[u8], MemError];
+    $fn:"allocate_zeroed"(Layout layout) -> Result[NonNull[u8], MemError];       # default: allocate + mem_zero
     # `layout` MUST equal the layout used at allocation (debug profile checks, ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR)
-    $fn:"deallocate"(&mut self, NonNull[u8] ptr, Layout layout) -> void;
-    $fn:"deallocate_checked"(&mut self, NonNull[u8] ptr, Layout layout) -> Result[void, MemError];   # debug-profile validation variant (double free / foreign pointer / layout mismatch)
-    $fn:"grow"(&mut self, NonNull[u8] ptr, Layout old, Layout new) -> Result[NonNull[u8], MemError];     # preserves old.size bytes
-    $fn:"shrink"(&mut self, NonNull[u8] ptr, Layout old, Layout new) -> Result[NonNull[u8], MemError];
-    $fn:"owns"(&self, NonNull[u8] ptr) -> bool;                                          # O(1) range test; false for foreign pointers
-    $fn:"stats"(&self) -> AllocStats;
-    $fn:"kind"(&self) -> AllocatorKind;
+    $fn:"deallocate"(NonNull[u8] ptr, Layout layout) -> void;
+    $fn:"deallocate_checked"(NonNull[u8] ptr, Layout layout) -> Result[void, MemError];   # debug-profile validation variant (double free / foreign pointer / layout mismatch)
+    $fn:"grow"(NonNull[u8] ptr, Layout old, Layout new) -> Result[NonNull[u8], MemError];     # preserves old.size bytes
+    $fn:"shrink"(NonNull[u8] ptr, Layout old, Layout new) -> Result[NonNull[u8], MemError];
+    $fn:"owns"(NonNull[u8] ptr) -> bool;                                          # O(1) range test; false for foreign pointers
+    $fn:"stats"() -> AllocStats;
+    $fn:"kind"() -> AllocatorKind;
 }
 
 $struct: TierPolicy {
@@ -260,7 +260,7 @@ $class: "GuardedAllocator" {      # electric-fence style: guard pages + 8-byte c
 
 All smart pointers are `$drop`-driven RAII (conventions: lifecycle order in [`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) section 4.4). Move semantics are the default; `Shared.clone` is an explicit, counted copy.
 
-## 4.1 Exclusive Zero-Cost Pointer (`Unique<T>`)
+## 4.1 Exclusive Zero-Cost Pointer (`Unique[T]`)
 Strict single-owner semantic with deterministic RAII deallocation (`sizeof == pointer`, no refcount, no header):
 ```vetra
 $class: "Unique"[T] {
@@ -270,15 +270,15 @@ $class: "Unique"[T] {
     $fn:"new_in"[A: Allocator](T value, &mut A alloc) -> Result[Unique[T], MemError];
     $fn:"get"() -> &T;
     $fn:"get_mut"() -> &mut T;
-    $fn:"into_inner"(Unique[T] self) -> T;                                   # moves the value out and frees the box
-    $fn:"leak"(Unique[T] self) -> &mut T;                                    # never freed; for process-lifetime singletons
-    $fn:"into_raw"(Unique[T] self) -> *mut T;
+    $fn:"into_inner"() -> T;                                   # moves the value out and frees the box
+    $fn:"leak"() -> &mut T;                                    # never freed; for process-lifetime singletons
+    $fn:"into_raw"() -> *mut T;
     $fn:"from_raw"(*mut T ptr) -> Unique[T];                                 # $unsafe: ptr must come from into_raw of the same allocator
-    $fn:"drop_secret"(Unique[T] self) -> void;                               # constant-time zero (secure_zero) then free; the SYNC-GATE of section 1.1
+    $fn:"drop_secret"() -> void;                               # constant-time zero (secure_zero) then free; the SYNC-GATE of section 1.1
 }
 ```
 
-## 4.2 Thread-Safe Atomic Reference Counted Pointer (`Shared<T>`)
+## 4.2 Thread-Safe Atomic Reference Counted Pointer (`Shared[T]`)
 Enables shared ownership across concurrent threads using atomic increment/decrement on the reference block. Layout: `[strong: u64][weak: u64][value]` in one allocation; the weak count includes one implicit weak held by all strong owners together (so the block is freed when `weak` hits 0). `clone`: `strong.fetch_add(1, Relaxed)` (overflow check at `u64::MAX/2`, `ERR_MEM_SHARED_REFCOUNT_OVERFLOW`); drop: `strong.fetch_sub(1, Release)`; last owner issues an `Acquire` fence, drops `T`, then releases the implicit weak.
 
 ```vetra
@@ -288,29 +288,29 @@ $class: "Shared"[T] {
 
     $fn:"new"(T value) -> Result[Shared[T], MemError];
     $fn:"new_cyclic"(fn(&Weak[T]) -> T build) -> Result[Shared[T], MemError];     # self-referential graphs without leaks
-    $fn:"clone"(&Shared[T] self) -> Shared[T];
-    $fn:"strong_count"(&Shared[T] self) -> u64;
-    $fn:"weak_count"(&Shared[T] self) -> u64;
-    $fn:"downgrade"(&Shared[T] self) -> Weak[T];
+    $fn:"clone"() -> Shared[T];
+    $fn:"strong_count"() -> u64;
+    $fn:"weak_count"() -> u64;
+    $fn:"downgrade"() -> Weak[T];
     $fn:"ptr_eq"(&Shared[T] a, &Shared[T] b) -> bool;
-    $fn:"get_mut"(&mut Shared[T] self) -> Option[&mut T];                         # Some only when strong == 1 and weak == 0
-    $fn:"make_mut"(&mut Shared[T] self) -> &mut T;                                # clone-on-write when shared (T: Clone)
-    $fn:"try_unwrap"(Shared[T] self) -> Result[T, Shared[T]];                     # Ok when sole owner
+    $fn:"get_mut"() -> Option[&mut T];                         # Some only when strong == 1 and weak == 0
+    $fn:"make_mut"() -> &mut T;                                # clone-on-write when shared (T: Clone)
+    $fn:"try_unwrap"() -> Result[T, Shared[T]];                     # Ok when sole owner
 }
 
 $class: "Weak"[T] {
     $field: *mut T raw_ptr;
     $field: *mut $atomic[u64] ref_count;
 
-    $fn:"upgrade"(&Weak[T] self) -> Option[Shared[T]];                            # CAS loop on strong: never resurrects a dropped value
-    $fn:"strong_count"(&Weak[T] self) -> u64;
-    $fn:"clone"(&Weak[T] self) -> Weak[T];
+    $fn:"upgrade"() -> Option[Shared[T]];                            # CAS loop on strong: never resurrects a dropped value
+    $fn:"strong_count"() -> u64;
+    $fn:"clone"() -> Weak[T];
 }
 ```
 
 `Shared[T]` provides **no interior mutability**: mutate shared data through `Shared[Guarded[T]]` ([`std-concurrency-library.md`](std-concurrency-library.md); `Guarded[T]` is the data-owning mutex, `Mutex[T]` in sibling docs is its alias) or the safety cells of [`$std::memops::safety`](std-memory-ops-and-casting-library.md). Single-thread-only counting (`Rc`) is intentionally not provided as a separate type: the compiler lowers the counts to non-atomic operations when escape analysis proves that no clone of the `Shared` ever crosses a routine boundary (an optimisation visible only in performance, no source annotation), keeping one type.
 
-## 4.3 Pinned Memory Pointer (`Pinned<T>`)
+## 4.3 Pinned Memory Pointer (`Pinned[T]`)
 Guarantees that the underlying value will never be moved or relocated in virtual memory, essential for asynchronous DMA operations and self-referential `$async` frames:
 ```vetra
 $class: "Pinned"[T] {
@@ -318,9 +318,9 @@ $class: "Pinned"[T] {
 
     $fn:"pin"(T value) -> Result[Pinned[T], MemError];
     $fn:"pin_in"[A: Allocator](T value, &mut A alloc) -> Result[Pinned[T], MemError];
-    $fn:"as_ref"(&Pinned[T] self) -> &T;
-    $fn:"as_mut"(&mut Pinned[T] self) -> &mut T;                 # allowed only for T: Unpin; otherwise an $unsafe projection
-    $fn:"into_unpinned"(Pinned[T] self) -> Option[T];            # Some only for T: Unpin
+    $fn:"as_ref"() -> &T;
+    $fn:"as_mut"() -> &mut T;                 # allowed only for T: Unpin; otherwise an $unsafe projection
+    $fn:"into_unpinned"() -> Option[T];            # Some only for T: Unpin
 }
 ```
 A `Pinned[T]` marks the `$vmem` slot non-relocatable (section 11.2), so a background `vmem_compact_*` pass never moves it; dropping runs `T::$drop` in place and then unpins.

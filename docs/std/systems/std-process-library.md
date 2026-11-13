@@ -3,7 +3,8 @@
 - **NOTE**: This specification defines the complete Standard Process, Inter-Process Communication & Hardware Affinity Library (`$std::process`, aliased as `$std::ipc` and `$std::os`). It encompasses subprocess management, piped I/O, shared memory rings, Unix domain sockets, CPU core pinning, NUMA topology binding, resource limits, process groups/sessions, and OS signals.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2, execution model)**: Every operation that can wait for the OS or for another process (`spawn`, `output`, `wait`, `send`/`recv` on a full/empty ring, `connect`, `accept`, `send_with_fd`) is `ASYNC`: it returns a `$handle[Result[T, ProcessError]]` and parks only the awaiting routine. Every call that is one non-blocking syscall (`kill`, `try_wait`, `getrlimit`, `sched_setaffinity`, `try_send`) is `COMPUTE`. This library contains **no `SYNC-GATE`**: the only synchronous gate it touches is the top-half signal acknowledge that lives in [`$std::errors::traps`](../core/std-errors-and-exceptions-library.md) (Section 5.2 below). All former `Result[T, string]` signatures are now `Result[T, ProcessError]` (Section 10.1); all former `Option<T>` spellings are `Option[T]`.
+- **NOTE (round 2, execution model)**: Every operation that can wait for the OS or for another process (`spawn`, `output`, `wait`, `send`/`recv` on a full/empty ring, `connect`, `accept`, `send_with_fd`) is `ASYNC`: it returns a `$handle[Result[T, ProcessError]]` and parks only the awaiting routine. Every call that is one non-blocking syscall (`kill`, `try_wait`, `getrlimit`, `sched_setaffinity`, `try_send`) is `COMPUTE`. This library contains **no `SYNC-GATE`**: the only synchronous gate it touches is the top-half signal acknowledge that lives in [`$std::errors::traps`](../core/std-errors-and-exceptions-library.md) (Section 5.2 below). All former `Result[T, string]` signatures are now `Result[T, ProcessError]` (Section 10.1); all former `Option[T]` spellings are `Option[T]`.
+> **PENDING CONVENTION (R3-RECV-03)**: `Command` builder methods return `&mut` of their own type (the former `&mut Self` chaining form); with receivers removed the chaining return spelling is undecided and left unchanged.
 - **NOTE (scope)**: `$std::process` is the portable *OS-level* process library. The engine-level `$process` object, the `start`/`pause`/`restart` verbs, `Pid`, `ProcState` and the `$pl`/`$ppl` pipeline integration are specified in [`../../engines/process-and-hardware-control.md`](../../engines/process-and-hardware-control.md); namespaces, cgroups, seccomp and Landlock sandboxing are in [`../../non-std/sys/lib-sys-proc-sandbox-library.md`](../../non-std/sys/lib-sys-proc-sandbox-library.md); Vetra-native distributed IPC (RPC, queues) is in [`../../non-std/sys/lib-sys-ipc-library.md`](../../non-std/sys/lib-sys-ipc-library.md). `fork()`/`vfork()` are **Not provided** (Section 12): a process image is created only by `spawn` (`posix_spawn`/`clone3`+`execveat`/`CreateProcessW`).
 
 ## Table of contents
@@ -169,27 +170,27 @@ $class: "PipelineChild" {
 
 ```vetra
 $class: "CommandExt" {
-    $fn:"current_dir"(&mut Command self, string dir) -> &mut Command;
-    $fn:"env_clear"(&mut Command self) -> &mut Command;
-    $fn:"env_remove"(&mut Command self, string key) -> &mut Command;
-    $fn:"arg0"(&mut Command self, string name) -> &mut Command;                       # argv[0] override (Rust CommandExt::arg0)
-    $fn:"uid"(&mut Command self, u32 uid) -> &mut Command;                              # setuid in child (POSIX)
-    $fn:"gid"(&mut Command self, u32 gid) -> &mut Command;
-    $fn:"groups"(&mut Command self, $list[u32] gids) -> &mut Command;                   # setgroups
-    $fn:"umask"(&mut Command self, u32 mask) -> &mut Command;
-    $fn:"process_group"(&mut Command self, u32 pgid) -> &mut Command;                   # 0 = new group led by the child (setpgid)
-    $fn:"new_session"(&mut Command self) -> &mut Command;                               # setsid
-    $fn:"pass_fd"(&mut Command self, i32 parent_fd, i32 child_fd) -> &mut Command;      # dup parent_fd to child_fd (>= 3)
-    $fn:"kill_on_drop"(&mut Command self, bool v) -> &mut Command;                      # tokio kill_on_drop; default false
-    $fn:"parent_death_signal"(&mut Command self, Option[SignalType] sig) -> &mut Command; # Linux PR_SET_PDEATHSIG
-    $fn:"rlimit"(&mut Command self, RlimitResource r, u64 soft, u64 hard) -> &mut Command;
-    $fn:"niceness"(&mut Command self, i32 nice) -> &mut Command;                        # setpriority(PRIO_PROCESS)
-    $fn:"affinity"(&mut Command self, CpuMask mask) -> &mut Command;                    # applied before exec: child starts on the right cores
-    $fn:"pre_exec"(&mut Command self, fn() -> Result[$void, ProcessError] hook) -> &mut Command; # runs after clone, before exec; see restrictions below
-    $fn:"spawn_in_new_pgid"(&mut Command self) -> $handle[Result[ChildProcess, ProcessError]];
-    $fn:"raw_arg"(&mut Command self, string text) -> &mut Command;                     # Windows only; else ERR_PROC_NOT_SUPPORTED at spawn
-    $fn:"creation_flags"(&mut Command self, u32 flags) -> &mut Command;                 # Windows CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS
-    $fn:"job_object"(&mut Command self, JobObject job) -> &mut Command;                 # Windows: assign child to a Job Object atomically
+    $fn:"current_dir"(string dir) -> &mut Command;
+    $fn:"env_clear"() -> &mut Command;
+    $fn:"env_remove"(string key) -> &mut Command;
+    $fn:"arg0"(string name) -> &mut Command;                       # argv[0] override (Rust CommandExt::arg0)
+    $fn:"uid"(u32 uid) -> &mut Command;                              # setuid in child (POSIX)
+    $fn:"gid"(u32 gid) -> &mut Command;
+    $fn:"groups"($list[u32] gids) -> &mut Command;                   # setgroups
+    $fn:"umask"(u32 mask) -> &mut Command;
+    $fn:"process_group"(u32 pgid) -> &mut Command;                   # 0 = new group led by the child (setpgid)
+    $fn:"new_session"() -> &mut Command;                               # setsid
+    $fn:"pass_fd"(i32 parent_fd, i32 child_fd) -> &mut Command;      # dup parent_fd to child_fd (>= 3)
+    $fn:"kill_on_drop"(bool v) -> &mut Command;                      # tokio kill_on_drop; default false
+    $fn:"parent_death_signal"(Option[SignalType] sig) -> &mut Command; # Linux PR_SET_PDEATHSIG
+    $fn:"rlimit"(RlimitResource r, u64 soft, u64 hard) -> &mut Command;
+    $fn:"niceness"(i32 nice) -> &mut Command;                        # setpriority(PRIO_PROCESS)
+    $fn:"affinity"(CpuMask mask) -> &mut Command;                    # applied before exec: child starts on the right cores
+    $fn:"pre_exec"(fn() -> Result[$void, ProcessError] hook) -> &mut Command; # runs after clone, before exec; see restrictions below
+    $fn:"spawn_in_new_pgid"() -> $handle[Result[ChildProcess, ProcessError]];
+    $fn:"raw_arg"(string text) -> &mut Command;                     # Windows only; else ERR_PROC_NOT_SUPPORTED at spawn
+    $fn:"creation_flags"(u32 flags) -> &mut Command;                 # Windows CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS
+    $fn:"job_object"(JobObject job) -> &mut Command;                 # Windows: assign child to a Job Object atomically
 }
 ```
 
@@ -379,16 +380,16 @@ $fn:"set_resource_limit"(string resource_name, u64 soft_limit, u64 hard_limit) -
 $class: "SignalSet" {
     $fn:"empty"() -> SignalSet;
     $fn:"of"($list[SignalType] sigs) -> SignalSet;
-    $fn:"add"(&mut self, SignalType s) -> &mut SignalSet;
-    $fn:"remove"(&mut self, SignalType s) -> &mut SignalSet;
-    $fn:"contains"(&self, SignalType s) -> bool;
+    $fn:"add"(SignalType s) -> &mut SignalSet;
+    $fn:"remove"(SignalType s) -> &mut SignalSet;
+    $fn:"contains"(SignalType s) -> bool;
 }
 
 $class: "SignalStream" {
     $fn:"subscribe"(SignalSet set) -> Result[SignalStream, ProcessError];                # COMPUTE: installs the top half for each member (idempotent, ref-counted)
-    $fn:"next"(&mut self) -> $handle[Result[SignalType, ProcessError]];                  # ASYNC: parks until a subscribed signal arrives (Rust tokio::signal, Python signal.sigwait)
-    $fn:"next_timeout"(&mut self, u32 timeout_ms) -> $handle[Result[Option[SignalType], ProcessError]]; # sigtimedwait
-    $fn:"pending"(&self) -> SignalSet;                                                   # COMPUTE: sigpending
+    $fn:"next"() -> $handle[Result[SignalType, ProcessError]];                  # ASYNC: parks until a subscribed signal arrives (Rust tokio::signal, Python signal.sigwait)
+    $fn:"next_timeout"(u32 timeout_ms) -> $handle[Result[Option[SignalType], ProcessError]]; # sigtimedwait
+    $fn:"pending"() -> SignalSet;                                                   # COMPUTE: sigpending
 }
 
 $fn:"block_signals"(SignalSet set) -> Result[SignalGuard, ProcessError];               # COMPUTE: pthread_sigmask(SIG_BLOCK); the guard restores on Drop
@@ -867,15 +868,15 @@ Legacy-name aliases (`ErrBinaryNotFound` ... `ErrNotSupported`) are accepted by 
 
 ```vetra
 $class: "ChildProcessExt" {
-    $fn:"wait_timeout"(&mut ChildProcess self, u32 timeout_ms) -> $handle[Result[Option[ExitStatus], ProcessError]];   # ASYNC
-    $fn:"wait_with_rusage"(&mut ChildProcess self) -> $handle[Result[(ExitStatus, ResourceUsage), ProcessError]];      # ASYNC: wait4/waitid+getrusage
-    $fn:"send_signal"(&ChildProcess self, SignalType sig) -> Result[$void, ProcessError];                              # COMPUTE: pidfd_send_signal
-    $fn:"kill_process_group"(&ChildProcess self) -> Result[$void, ProcessError];                                       # COMPUTE: killpg / TerminateJobObject
-    $fn:"take_stdin"(&mut ChildProcess self) -> Option[$std::io::Writer];                                              # COMPUTE: transfers ownership; dropping it closes the child's stdin (EOF)
-    $fn:"take_stdout"(&mut ChildProcess self) -> Option[$std::io::Reader];
-    $fn:"take_stderr"(&mut ChildProcess self) -> Option[$std::io::Reader];
-    $fn:"wait_group"(&mut ChildProcess self) -> $handle[Result[$list[ExitStatus], ProcessError]];                     # ASYNC: wait for every member of the child's group (Job Object active-process-zero)
-    $fn:"pidfd"(&ChildProcess self) -> Result[i32, ProcessError];                                                     # Linux >= 5.3; else ERR_PROC_NOT_SUPPORTED
+    $fn:"wait_timeout"(u32 timeout_ms) -> $handle[Result[Option[ExitStatus], ProcessError]];   # ASYNC
+    $fn:"wait_with_rusage"() -> $handle[Result[(ExitStatus, ResourceUsage), ProcessError]];      # ASYNC: wait4/waitid+getrusage
+    $fn:"send_signal"(SignalType sig) -> Result[$void, ProcessError];                              # COMPUTE: pidfd_send_signal
+    $fn:"kill_process_group"() -> Result[$void, ProcessError];                                       # COMPUTE: killpg / TerminateJobObject
+    $fn:"take_stdin"() -> Option[$std::io::Writer];                                              # COMPUTE: transfers ownership; dropping it closes the child's stdin (EOF)
+    $fn:"take_stdout"() -> Option[$std::io::Reader];
+    $fn:"take_stderr"() -> Option[$std::io::Reader];
+    $fn:"wait_group"() -> $handle[Result[$list[ExitStatus], ProcessError]];                     # ASYNC: wait for every member of the child's group (Job Object active-process-zero)
+    $fn:"pidfd"() -> Result[i32, ProcessError];                                                     # Linux >= 5.3; else ERR_PROC_NOT_SUPPORTED
 }
 
 $class: "ProcessAffinityManagerExt" {

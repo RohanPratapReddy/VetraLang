@@ -243,7 +243,7 @@ $class: "HashMap"[K: Hashable + Equatable, V] {
 | Construct | `new()`, `with_capacity(u64 n)`, `with_hasher(H h)`, `with_capacity_and_hasher(u64 n, H h)`, `from_iter[I: $iter[(K, V)]](I it)` | `with_capacity` allocates `ceil_pow2(n * 8 / 7)` buckets | `O(1)` / `O(n)` | no allocation for `new()` |
 | Construct | `try_with_capacity(u64 n) -> Result[HashMap[K, V, H], CollectionError]` | `ERR_COLL_CAPACITY_OVERFLOW`, `ERR_COLL_ALLOC` | `O(1)` | |
 | Query | `get(&K k) -> Option[&V]`, `get_key_value(&K k) -> Option[(&K, &V)]`, `contains_key(&K k) -> bool`, `len()`, `is_empty()`, `capacity()` | | `O(1)` avg | key may be any `Q` with `K: Borrow[Q]` (e.g. `str` lookup in `HashMap[String, V]`) |
-| Query | `get_many_mut[M: u32](&mut self, [&K; M] ks) -> Option[[&mut V; M]]` | `None` if any key missing or two keys are equal | `O(M^2)` | disjoint exclusive borrows |
+| Query | `get_many_mut[M: u32]([&K; M] ks) -> Option[[&mut V; M]]` | `None` if any key missing or two keys are equal | `O(M^2)` | disjoint exclusive borrows |
 | Mutate | `insert(K k, V v) -> Option[V]` | returns the displaced value; the *old key is kept* | amort. `O(1)` | |
 | Mutate | `try_insert(K k, V v) -> Result[&mut V, OccupiedError[K, V]]` | `Err` when present, value not moved in | | |
 | Mutate | `remove(&K k) -> Option[V]`, `remove_entry(&K k) -> Option[(K, V)]` | tombstone (`0xFE`) unless the group still has an `EMPTY` byte, then the slot is reset to `EMPTY` directly | `O(1)` avg | |
@@ -273,7 +273,7 @@ $enum: Entry[K, V] {
 $fn:"word_histogram"(&[str] words) -> HashMap[str, u64] {
     $var: HashMap[str, u64] counts <- HashMap[str, u64]::with_capacity(words.len());
     for (w in words.iter()) {
-        counts.entry(*w).and_modify(|c| { *c <- *c + 1u; }).or_insert(1u);
+        counts.entry(*w).and_modify($lambda(c): *c <- *c + 1u).or_insert(1u);
     }
     $ret counts;
 }
@@ -281,7 +281,7 @@ $fn:"word_histogram"(&[str] words) -> HashMap[str, u64] {
 
 ## 3.2 Hashers, DoS resistance and key requirements
 
-- **`Hasher` / `BuildHasher` traits**: `$trait: Hasher { write(&mut self, &[u8] bytes); write_u64(&mut self, u64 v); finish(&self) -> u64 }`, `$trait: BuildHasher { type H: Hasher; build_hasher(&self) -> H }`. Keys implement `Hashable`, derived by `@derive(Hashable)` (field-wise, order-sensitive) and consistent with `Equatable` (`a == b => hash(a) == hash(b)`; violating it is a logic error that loses entries, never UB).
+- **`Hasher` / `BuildHasher` traits**: `$trait: Hasher { write(&[u8] bytes); write_u64(u64 v); finish() -> u64 }`, `$trait: BuildHasher { type H: Hasher; build_hasher() -> H }`. Keys implement `Hashable`, derived by `@derive(Hashable)` (field-wise, order-sensitive) and consistent with `Equatable` (`a == b => hash(a) == hash(b)`; violating it is a logic error that loses entries, never UB).
 - **Default hasher** `DefaultHasher`: SipHash-1-3 keyed with a per-table 128-bit seed drawn from the CSPRNG at `new()` (HashDoS resistant). Seed failure raises `ERR_STDCOL_HASH_SEED`. `FoldHasher` (non-keyed-per-key fast path, 8 B/cycle) and `Xxh3Hasher` (see [`std-hash-library.md`](std-hash-library.md)) are opt-in via the `H` parameter; `IdentityHasher` is for already-hashed keys (`u64` ids from `Slab`).
 - **Float keys**: `float32/float64` are not `Hashable`; wrap in `OrderedFloat[F]` (total order, all NaNs equal, `-0.0 == +0.0`) or `$frozen`-quantise before use (conventions 16.4).
 - **Iteration + mutation**: mutation of structure during iteration is rejected at compile time; there is no `ConcurrentModificationException` in single-owner containers. `ERR_STDCOL_CONCURRENT_MODIFICATION` exists only for the dynamic (`$any`/FFI) path where the borrow checker cannot see the aliasing.
@@ -305,7 +305,7 @@ $class: "BTreeMap"[K: Comparable, V] {
     $fn:"remove"(&K key) -> Option[V];
     $fn:"range"(Bound[K] lo, Bound[K] hi) -> $iter[(&K, &V)];
     $fn:"try_range"(Bound[K] lo, Bound[K] hi) -> Result[$iter[(&K, &V)], StdCollectionError];   # ERR_STDCOL_INVALID_RANGE
-    $fn:"range_query"(&K start_bound, &K end_bound) -> $list<(&K, &V)>;   # legacy allocating form, kept for compatibility
+    $fn:"range_query"(&K start_bound, &K end_bound) -> $list[(&K, &V)];   # legacy allocating form, kept for compatibility
     $fn:"min_entry"() -> Option[(&K, &V)];
     $fn:"max_entry"() -> Option[(&K, &V)];
 }
@@ -443,7 +443,7 @@ The heap is an implicit 4-ary array heap (children of `i` at `4i+1 .. 4i+4`), so
 $struct: RunHead { $field: u64 key; $field: u32 run; $field: u32 pos; }
 
 $fn:"k_way_merge"(&[Vector[u64]] runs) -> Vector[u64] {
-    $var: BinaryHeap[RunHead] heap <- BinaryHeap[RunHead]::with_cmp(|a, b| { $ret b.key.cmp(&a.key); });   # reversed => min-heap
+    $var: BinaryHeap[RunHead] heap <- BinaryHeap[RunHead]::with_cmp($lambda(a, b): b.key.cmp(&a.key));   # reversed => min-heap
     $var: u64 total <- 0u;
     for ((i, r) in runs.iter().enumerate()) {
         total <- total + r.len();
@@ -484,7 +484,7 @@ $async $fn:"drain_pipeline"(&BoundedQueue[Frame] q, &ConcurrentHashMap[u64, Flow
     loop {
         $match: q.pop_wait().await {
             Ok(frame) => {
-                flows.entry_and_modify(frame.flow_id, |s| { s.bytes <- s.bytes + frame.len as u64; });
+                flows.entry_and_modify(frame.flow_id, $lambda(s): s.bytes <- s.bytes + frame.len as u64);
                 handled <- handled + 1u;
             },
             Err(e) => { if (e == CollectionError::ERR_COLL_CLOSED) { break; } $ret Err(e); }
@@ -603,7 +603,7 @@ $stmac: ($name <- "hash_map_rehash_fsm"; $model <- "collection-lifecycle") {
 High-concurrency wait-free and lock-free containers designed for H-T-W-R multi-scale `$routine`, `$micro_routine`, and `$nano_routine` worker pools under `$tc` schedulers:
 
 - **`ChaseLevWorkStealingDeque[T]`**: Cache-padded dynamic circular deque allowing O(1) wait-free owner LIFO push/pop and lock-free FIFO remote thief steals across SMT hyperthreads.
-- **`LockFreeChannelRing[T]`**: Bounded MPMC sequence-tagged ring buffer powering `$chan<T>` and `$tc` `$p0`/`$p1`/`$p2` priority lanes for asynchronous routine pools.
+- **`LockFreeChannelRing[T]`**: Bounded MPMC sequence-tagged ring buffer powering `$chan[T]` and `$tc` `$p0`/`$p1`/`$p2` priority lanes for asynchronous routine pools.
 - **`CachePaddedWorkerArray[T]`**: Forces 64-byte hardware cache line alignment (`@align(64)`) per worker slot to eliminate cross-core false sharing when scaling `$micro_routine` and `$nano_routine` execution.
 
 ```vetra
@@ -851,8 +851,8 @@ Registry follow-up: both `StdCollectionError` (`E13280..E13299`) and the sibling
 
 ## 10.4 Thread-Safety, Memory Ownership & Platform Notes
 
-- **Ownership**: all containers own their elements and invoke `$drop` on each element in reverse/slot order when cleared or dropped. `get(&K)` returns a borrow-checked `Option<&V>` tied to `&self` lifetime.
-- **Thread-safety**: `Vector`, `SmallVec`, `Deque`, `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet`, and `BinaryHeap` are `Send` (if `T`/`K`/`V` are `Send`) and `Sync` for immutable `&self` reads. `RingBuffer`, `LockFreeQueue`, and `ConcurrentHashMap` are `Send + Sync` for concurrent mutation. `ChaseLevWorkStealingDeque` requires single-owner `push_bottom`/`pop_bottom` and allows multi-thread `steal_top`.
+- **Ownership**: all containers own their elements and invoke `$drop` on each element in reverse/slot order when cleared or dropped. `get(&K)` returns a borrow-checked `Option[&V]` tied to the lifetime of the container borrow.
+- **Thread-safety**: `Vector`, `SmallVec`, `Deque`, `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet`, and `BinaryHeap` are `Send` (if `T`/`K`/`V` are `Send`) and `Sync` for read-only operations. `RingBuffer`, `LockFreeQueue`, and `ConcurrentHashMap` are `Send + Sync` for concurrent mutation. `ChaseLevWorkStealingDeque` requires single-owner `push_bottom`/`pop_bottom` and allows multi-thread `steal_top`.
 - **SIMD & Cache-Line Notes**: `HashMap` uses AVX2 (`_mm256_cmpeq_epi8` / 32-slot) or SSE2/NEON (`16`-slot) group probing; on scalar targets it falls back to SWAR 8-byte bit-twiddling (`0x80` high-bit mask). `RingBuffer` aligns `write_cursor` and `read_cursor` to 64-byte (`@align(64)`) boundaries to prevent false sharing.
 
 ## 10.5 Parity with Other Standard Libraries

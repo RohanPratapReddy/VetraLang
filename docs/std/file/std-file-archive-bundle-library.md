@@ -550,9 +550,9 @@ I/O failures of the underlying file system (`ENOSPC`, `EACCES`, ...) are surface
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `ZipFile` / `TarFile` / `ArchiveReader` | Owns open file handle & decompression ring buffer; closes on `$drop` | `&mut self` for sequential read; `ZipFile` random-access entries can be read concurrently if cloned handle | Central dir O(entries); stream O(bytes) | Streaming extraction uses O(1) RAM (window + 2 chunks) |
-| `ArchiveWriter` | Owns buffered compressor + staging temp file; `finish()` commits central dir | `&mut self` | O(bytes) | Deterministic mode sorts paths & pins `mtime = 0` |
-| `Compressor`/`Decompressor` | Owns codec state (zstd ctx ~ `window + 3 * block`, xz ~ `10.5 * dict`) | `&mut self` | O(n) | `reset` reuses allocations |
+| `ZipFile` / `TarFile` / `ArchiveReader` | Owns open file handle & decompression ring buffer; closes on `$drop` | mutating operations for sequential read; `ZipFile` random-access entries can be read concurrently if cloned handle | Central dir O(entries); stream O(bytes) | Streaming extraction uses O(1) RAM (window + 2 chunks) |
+| `ArchiveWriter` | Owns buffered compressor + staging temp file; `finish()` commits central dir | mutating operations | O(bytes) | Deterministic mode sorts paths & pins `mtime = 0` |
+| `Compressor`/`Decompressor` | Owns codec state (zstd ctx ~ `window + 3 * block`, xz ~ `10.5 * dict`) | mutating operations | O(n) | `reset` reuses allocations |
 | `ContentDefinedChunker` | Stateless FastCDC rolling Gear hash | `Send + Sync` | O(file_size) | Average chunk size `avg_kb`, bounded `[min_kb, max_kb]` |
 
 | Case | Required Behavior |

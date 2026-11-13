@@ -32,7 +32,7 @@ $enum: PublicFormat { SubjectPublicKeyInfo, PKCS1, OpenSSH, Raw, CompressedPoint
 $enum: ParameterFormat { PKCS3 }
 
 $trait: KeySerializationEncryption {
-    $fn:"encryption_name"($self_ref) -> str;
+    $fn:"encryption_name"() -> str;
 }
 
 $cls: "NoEncryption" {
@@ -46,9 +46,9 @@ $cls: "BestAvailableEncryption" {
 
 $cls: "KeySerializationEncryptionBuilder" {
     $mtd: "new"() -> KeySerializationEncryptionBuilder;
-    $mtd: "private_format"($self_ref, PrivateFormat fmt) -> &Self;
-    $mtd: "kdf_hmac"($self_ref, HashAlgorithm hmac_hash) -> &Self;
-    $mtd: "build"($self_ref, &$buf[u8] password) -> KeySerializationEncryption;
+    $mtd: "private_format"(PrivateFormat fmt) -> &Self;
+    $mtd: "kdf_hmac"(HashAlgorithm hmac_hash) -> &Self;
+    $mtd: "build"(&$buf[u8] password) -> KeySerializationEncryption;
 }
 
 # Universal Key & Parameter Loaders (auto-dispatches RSA, DSA, EC, Ed25519, Ed448, X25519, X448, DH, ML-KEM, ML-DSA)
@@ -67,35 +67,35 @@ $fn:"load_ssh_private_key"(&$buf[u8] data, Option[&$buf[u8]] password <- None) -
 $fn:"load_ssh_public_identity"(&$buf[u8] data) -> Result[Any, CryptoError];
 
 $cls: "SSHCertificate" {
-    $mtd: "serial"($self_ref) -> u64;
-    $mtd: "key_id"($self_ref) -> str;
-    $mtd: "nonce"($self_ref) -> $buf[u8];
-    $mtd: "valid_after"($self_ref) -> u64;
-    $mtd: "valid_before"($self_ref) -> u64;
-    $mtd: "cert_type"($self_ref) -> SSHCertificateType;
-    $mtd: "valid_principals"($self_ref) -> $list[str];
-    $mtd: "critical_options"($self_ref) -> $dict[str, str];
-    $mtd: "extensions"($self_ref) -> $dict[str, str];
-    $mtd: "public_key"($self_ref) -> PublicKeyTypes;
-    $mtd: "signature_key"($self_ref) -> PublicKeyTypes;
-    $mtd: "verify_cert_signature"($self_ref) -> Result[void, InvalidSignature];
-    $mtd: "public_bytes"($self_ref) -> $buf[u8];
+    $mtd: "serial"() -> u64;
+    $mtd: "key_id"() -> str;
+    $mtd: "nonce"() -> $buf[u8];
+    $mtd: "valid_after"() -> u64;
+    $mtd: "valid_before"() -> u64;
+    $mtd: "cert_type"() -> SSHCertificateType;
+    $mtd: "valid_principals"() -> $list[str];
+    $mtd: "critical_options"() -> $dict[str, str];
+    $mtd: "extensions"() -> $dict[str, str];
+    $mtd: "public_key"() -> PublicKeyTypes;
+    $mtd: "signature_key"() -> PublicKeyTypes;
+    $mtd: "verify_cert_signature"() -> Result[void, InvalidSignature];
+    $mtd: "public_bytes"() -> $buf[u8];
     $static $method: "from_bytes"(&$buf[u8] data) -> Result[SSHCertificate, CryptoError];
 }
 
 $cls: "SSHCertificateBuilder" {
     $mtd: "new"() -> SSHCertificateBuilder;
-    $mtd: "serial"($mut self, u64 serial) -> Self;
-    $mtd: "type"($mut self, SSHCertificateType cert_type) -> Self;
-    $mtd: "key_id"($mut self, str key_id) -> Self;
-    $mtd: "valid_after"($mut self, u64 unix_secs) -> Self;
-    $mtd: "valid_before"($mut self, u64 unix_secs) -> Self;
-    $mtd: "valid_principals"($mut self, &$list[str] principals) -> Self;
-    $mtd: "add_critical_option"($mut self, str name, str value) -> Self;
-    $mtd: "add_extension"($mut self, str name, str value) -> Self;
-    $mtd: "public_key"($mut self, &PublicKeyTypes public_key) -> Self;
-    $mtd: "valid_for_all_principals"($mut self) -> Self;
-    $mtd: "sign"($self_ref, &PrivateKeyTypes ca_private_key) -> Result[SSHCertificate, CryptoError];
+    $mtd: "serial"(u64 serial) -> Self;
+    $mtd: "type"(SSHCertificateType cert_type) -> Self;
+    $mtd: "key_id"(str key_id) -> Self;
+    $mtd: "valid_after"(u64 unix_secs) -> Self;
+    $mtd: "valid_before"(u64 unix_secs) -> Self;
+    $mtd: "valid_principals"(&$list[str] principals) -> Self;
+    $mtd: "add_critical_option"(str name, str value) -> Self;
+    $mtd: "add_extension"(str name, str value) -> Self;
+    $mtd: "public_key"(&PublicKeyTypes public_key) -> Self;
+    $mtd: "valid_for_all_principals"() -> Self;
+    $mtd: "sign"(&PrivateKeyTypes ca_private_key) -> Result[SSHCertificate, CryptoError];
 }
 
 # PKCS#12 (.p12 / .pfx) & PKCS#7 / CMS Signing
@@ -120,17 +120,17 @@ $enum: PBES { PBESv1SHA1And3KeyTripleDESCBC, PBESv2SHA256AndAES256CBC }
 
 $cls: "PKCS7SignatureBuilder" {
     $mtd: "new"(Option[&$buf[u8]] data <- None, &$list[(Certificate, PrivateKeyTypes, HashAlgorithm)] signers <- [], &$list[Certificate] additional_certs <- []) -> PKCS7SignatureBuilder;
-    $mtd: "set_data"($mut self, &$buf[u8] data) -> Self;
-    $mtd: "add_signer"($mut self, &Certificate cert, &PrivateKeyTypes private_key, &HashAlgorithm hash_algorithm, Option[AsymmetricPadding] rsa_padding <- None) -> Self;
-    $mtd: "add_certificate"($mut self, &Certificate certificate) -> Self;
-    $mtd: "sign"($self_ref, Encoding encoding, &$list[PKCS7Options] options <- []) -> Result[$buf[u8], CryptoError];
+    $mtd: "set_data"(&$buf[u8] data) -> Self;
+    $mtd: "add_signer"(&Certificate cert, &PrivateKeyTypes private_key, &HashAlgorithm hash_algorithm, Option[AsymmetricPadding] rsa_padding <- None) -> Self;
+    $mtd: "add_certificate"(&Certificate certificate) -> Self;
+    $mtd: "sign"(Encoding encoding, &$list[PKCS7Options] options <- []) -> Result[$buf[u8], CryptoError];
 }
 
 $cls: "PKCS7EnvelopeBuilder" {
     $mtd: "new"() -> PKCS7EnvelopeBuilder;
-    $mtd: "set_data"($mut self, &$buf[u8] data) -> Self;
-    $mtd: "add_recipient"($mut self, &Certificate certificate) -> Self;
-    $mtd: "encrypt"($self_ref, Encoding encoding, &$list[PKCS7Options] options <- []) -> Result[$buf[u8], CryptoError];
+    $mtd: "set_data"(&$buf[u8] data) -> Self;
+    $mtd: "add_recipient"(&Certificate certificate) -> Self;
+    $mtd: "encrypt"(Encoding encoding, &$list[PKCS7Options] options <- []) -> Result[$buf[u8], CryptoError];
 }
 
 $fn:"load_pem_pkcs7_certificates"(&$buf[u8] data) -> Result[$list[Certificate], CryptoError];
@@ -347,13 +347,13 @@ $cls: "NameAttribute" {
     $field: ObjectIdentifier oid;
     $field: str value;
     $mtd: "new"(ObjectIdentifier oid, str value) -> NameAttribute;
-    $mtd: "rfc4514_string"($self_ref) -> str;
+    $mtd: "rfc4514_string"() -> str;
 }
 
 $cls: "RelativeDistinguishedName" {
     $mtd: "new"(&$list[NameAttribute] attributes) -> RelativeDistinguishedName;
-    $mtd: "get_attributes_for_oid"($self_ref, &ObjectIdentifier oid) -> $list[NameAttribute];
-    $mtd: "rfc4514_string"($self_ref) -> str;
+    $mtd: "get_attributes_for_oid"(&ObjectIdentifier oid) -> $list[NameAttribute];
+    $mtd: "rfc4514_string"() -> str;
 }
 
 $cls: "Name" {
@@ -361,13 +361,13 @@ $cls: "Name" {
     $mtd: "new"(&$list[NameAttribute] attributes) -> Name;
     $mtd: "from_rdns"(&$list[RelativeDistinguishedName] rdns) -> Name;
     $static $method: "from_rfc4514_string"(str data) -> Result[Name, CryptoError];
-    $mtd: "get_attributes_for_oid"($self_ref, &ObjectIdentifier oid) -> $list[NameAttribute];
-    $mtd: "rfc4514_string"($self_ref, Option[$dict[ObjectIdentifier, str]] attr_name_overrides <- None) -> str;
-    $mtd: "public_bytes"($self_ref) -> $buf[u8];
+    $mtd: "get_attributes_for_oid"(&ObjectIdentifier oid) -> $list[NameAttribute];
+    $mtd: "rfc4514_string"(Option[$dict[ObjectIdentifier, str]] attr_name_overrides <- None) -> str;
+    $mtd: "public_bytes"() -> $buf[u8];
 }
 
 # GeneralName Hierarchy
-$trait: GeneralName { $fn:"value_str"($self_ref) -> str; }
+$trait: GeneralName { $fn:"value_str"() -> str; }
 $cls: "DNSName"                    { $field: str value; $mtd: "new"(str value) -> DNSName; }
 $cls: "RFC822Name"                 { $field: str value; $mtd: "new"(str value) -> RFC822Name; }
 $cls: "DirectoryName"              { $field: Name value; $mtd: "new"(Name value) -> DirectoryName; }
@@ -412,8 +412,8 @@ Rows marked (Vetra) are static fields added to the classes (`SignatureAlgorithmO
 
 ```vetra
 $trait: ExtensionType {
-    $fn:"oid"($self_ref) -> ObjectIdentifier;
-    $fn:"public_bytes"($self_ref) -> $buf[u8];
+    $fn:"oid"() -> ObjectIdentifier;
+    $fn:"public_bytes"() -> $buf[u8];
 }
 
 $cls: "Extension"[T: ExtensionType] {
@@ -423,15 +423,15 @@ $cls: "Extension"[T: ExtensionType] {
 }
 
 $cls: "Extensions" {
-    $mtd: "get_extension_for_oid"($self_ref, &ObjectIdentifier oid) -> Result[Extension[Any], ExtensionNotFound];
-    $mtd: "get_extension_for_class"($self_ref, str ext_class_name) -> Result[Extension[Any], ExtensionNotFound];
+    $mtd: "get_extension_for_oid"(&ObjectIdentifier oid) -> Result[Extension[Any], ExtensionNotFound];
+    $mtd: "get_extension_for_class"(str ext_class_name) -> Result[Extension[Any], ExtensionNotFound];
 }
 
 $cls: "BasicConstraints"     { $field: bool ca; $field: Option[u32] path_length; $mtd: "new"(bool ca, Option[u32] path_length <- None) -> BasicConstraints; }
 $cls: "KeyUsage"             { $field: bool digital_signature; $field: bool content_commitment; $field: bool key_encipherment; $field: bool data_encipherment; $field: bool key_agreement; $field: bool key_cert_sign; $field: bool crl_sign; $field: bool encipher_only; $field: bool decipher_only; $mtd: "new"(bool digital_signature, bool content_commitment, bool key_encipherment, bool data_encipherment, bool key_agreement, bool key_cert_sign, bool crl_sign, bool encipher_only, bool decipher_only) -> KeyUsage; }
 $cls: "ExtendedKeyUsage"     { $field: $list[ObjectIdentifier] usages; $mtd: "new"(&$list[ObjectIdentifier] usages) -> ExtendedKeyUsage; }
-$cls: "SubjectAlternativeName" { $mtd: "new"(&$list[GeneralName] general_names) -> SubjectAlternativeName; $mtd: "get_values_for_type"($self_ref, str kind) -> $list[Any]; }
-$cls: "IssuerAlternativeName"  { $mtd: "new"(&$list[GeneralName] general_names) -> IssuerAlternativeName; $mtd: "get_values_for_type"($self_ref, str kind) -> $list[Any]; }
+$cls: "SubjectAlternativeName" { $mtd: "new"(&$list[GeneralName] general_names) -> SubjectAlternativeName; $mtd: "get_values_for_type"(str kind) -> $list[Any]; }
+$cls: "IssuerAlternativeName"  { $mtd: "new"(&$list[GeneralName] general_names) -> IssuerAlternativeName; $mtd: "get_values_for_type"(str kind) -> $list[Any]; }
 $cls: "SubjectKeyIdentifier" { $field: $buf[u8] digest; $static $method: "from_public_key"(&PublicKeyTypes public_key) -> SubjectKeyIdentifier; }
 $cls: "AuthorityKeyIdentifier" { $field: Option[$buf[u8]] key_identifier; $field: Option[$list[GeneralName]] authority_cert_issuer; $field: Option[u128] authority_cert_serial_number; $static $method: "from_issuer_public_key"(&PublicKeyTypes public_key) -> AuthorityKeyIdentifier; $static $method: "from_issuer_subject_key_identifier"(&SubjectKeyIdentifier ski) -> AuthorityKeyIdentifier; }
 $cls: "AccessDescription"    { $field: ObjectIdentifier access_method; $field: GeneralName access_location; $mtd: "new"(ObjectIdentifier method, GeneralName location) -> AccessDescription; }
@@ -458,7 +458,7 @@ $cls: "CertificateIssuer"    { $mtd: "new"(&$list[GeneralName] general_names) ->
 $cls: "InvalidityDate"       { $field: u64 invalidity_date_unix; $mtd: "new"(u64 date_unix) -> InvalidityDate; }
 $cls: "CRLNumber"            { $field: u128 crl_number; $mtd: "new"(u128 crl_number) -> CRLNumber; }
 $cls: "DeltaCRLIndicator"    { $field: u128 crl_number; $mtd: "new"(u128 crl_number) -> DeltaCRLIndicator; }
-$cls: "GeneralNames"         { $mtd: "new"(&$list[GeneralName] general_names) -> GeneralNames; $mtd: "get_values_for_type"($self_ref, str kind) -> $list[Any]; }
+$cls: "GeneralNames"         { $mtd: "new"(&$list[GeneralName] general_names) -> GeneralNames; $mtd: "get_values_for_type"(str kind) -> $list[Any]; }
 $cls: "SubjectDirectoryAttributes" { $mtd: "new"(&$list[Attribute] attributes) -> SubjectDirectoryAttributes; }
 $cls: "PolicyMapping"        { $field: ObjectIdentifier issuer_domain_policy; $field: ObjectIdentifier subject_domain_policy; $mtd: "new"(ObjectIdentifier issuer_policy, ObjectIdentifier subject_policy) -> PolicyMapping; }
 $cls: "PolicyMappings"       { $mtd: "new"(&$list[PolicyMapping] mappings) -> PolicyMappings; }
@@ -473,10 +473,10 @@ $cls: "ExemptFromOCSP"       { $mtd: "new"() -> ExemptFromOCSP; }
 $enum: LogEntryType { X509_CERTIFICATE, PRE_CERTIFICATE }
 $enum: CtVersion { v1 }
 $cls: "SignedCertificateTimestamp" {
-    $mtd: "version"($self_ref) -> CtVersion;
-    $mtd: "log_id"($self_ref) -> $buf[u8];
-    $mtd: "timestamp"($self_ref) -> u64;
-    $mtd: "entry_type"($self_ref) -> LogEntryType;
+    $mtd: "version"() -> CtVersion;
+    $mtd: "log_id"() -> $buf[u8];
+    $mtd: "timestamp"() -> u64;
+    $mtd: "entry_type"() -> LogEntryType;
 }
 $cls: "SignedCertificateTimestamps" {
     $mtd: "new"(&$list[SignedCertificateTimestamp] scts) -> SignedCertificateTimestamps;
@@ -487,104 +487,104 @@ $cls: "PrecertificateSignedCertificateTimestamps" {
 
 # CSR Attributes
 $cls: "Attribute" { $field: ObjectIdentifier oid; $field: $buf[u8] value; $field: u32 tag; }
-$cls: "Attributes" { $mtd: "get_attribute_for_oid"($self_ref, &ObjectIdentifier oid) -> Result[Attribute, AttributeNotFound]; }
+$cls: "Attributes" { $mtd: "get_attribute_for_oid"(&ObjectIdentifier oid) -> Result[Attribute, AttributeNotFound]; }
 
 # Core X.509 Certificate, CSR, CRL & Builders
-$cls: "PublicKeyInfo" { $field: ObjectIdentifier algorithm_oid; $mtd: "fingerprint"($self_ref, &HashAlgorithm hash_alg) -> $buf[u8]; }
+$cls: "PublicKeyInfo" { $field: ObjectIdentifier algorithm_oid; $mtd: "fingerprint"(&HashAlgorithm hash_alg) -> $buf[u8]; }
 
 $cls: "Certificate" {
-    $mtd: "fingerprint"($self_ref, &HashAlgorithm algorithm) -> $buf[u8];
-    $mtd: "serial_number"($self_ref) -> u128;
-    $mtd: "version"($self_ref) -> X509Version;
-    $mtd: "public_key"($self_ref) -> PublicKeyTypes;
-    $mtd: "public_key_algorithm_oid"($self_ref) -> ObjectIdentifier;
-    $mtd: "not_valid_before_utc"($self_ref) -> u64;
-    $mtd: "not_valid_after_utc"($self_ref) -> u64;
-    $mtd: "issuer"($self_ref) -> Name;
-    $mtd: "subject"($self_ref) -> Name;
-    $mtd: "signature_hash_algorithm"($self_ref) -> Option[HashAlgorithm];
-    $mtd: "signature_algorithm_oid"($self_ref) -> ObjectIdentifier;
-    $mtd: "signature_algorithm_parameters"($self_ref) -> Option[AsymmetricPadding];
-    $mtd: "extensions"($self_ref) -> Extensions;
-    $mtd: "signature"($self_ref) -> $buf[u8];
-    $mtd: "tbs_certificate_bytes"($self_ref) -> $buf[u8];
-    $mtd: "tbs_precertificate_bytes"($self_ref) -> Result[$buf[u8], CryptoError];
-    $mtd: "verify_directly_issued_by"($self_ref, &Certificate issuer) -> Result[void, CryptoError];
-    $mtd: "public_bytes"($self_ref, Encoding encoding) -> $buf[u8];
+    $mtd: "fingerprint"(&HashAlgorithm algorithm) -> $buf[u8];
+    $mtd: "serial_number"() -> u128;
+    $mtd: "version"() -> X509Version;
+    $mtd: "public_key"() -> PublicKeyTypes;
+    $mtd: "public_key_algorithm_oid"() -> ObjectIdentifier;
+    $mtd: "not_valid_before_utc"() -> u64;
+    $mtd: "not_valid_after_utc"() -> u64;
+    $mtd: "issuer"() -> Name;
+    $mtd: "subject"() -> Name;
+    $mtd: "signature_hash_algorithm"() -> Option[HashAlgorithm];
+    $mtd: "signature_algorithm_oid"() -> ObjectIdentifier;
+    $mtd: "signature_algorithm_parameters"() -> Option[AsymmetricPadding];
+    $mtd: "extensions"() -> Extensions;
+    $mtd: "signature"() -> $buf[u8];
+    $mtd: "tbs_certificate_bytes"() -> $buf[u8];
+    $mtd: "tbs_precertificate_bytes"() -> Result[$buf[u8], CryptoError];
+    $mtd: "verify_directly_issued_by"(&Certificate issuer) -> Result[void, CryptoError];
+    $mtd: "public_bytes"(Encoding encoding) -> $buf[u8];
 }
 
 $cls: "CertificateBuilder" {
     $mtd: "new"() -> CertificateBuilder;
-    $mtd: "issuer_name"($mut self, Name name) -> Self;
-    $mtd: "subject_name"($mut self, Name name) -> Self;
-    $mtd: "public_key"($mut self, &PublicKeyTypes key) -> Self;
-    $mtd: "serial_number"($mut self, u128 number) -> Self;
-    $mtd: "not_valid_before"($mut self, u64 time_utc) -> Self;
-    $mtd: "not_valid_after"($mut self, u64 time_utc) -> Self;
-    $mtd: "add_extension"($mut self, &ExtensionType extval, bool critical) -> Self;
-    $mtd: "sign"($self_ref, &PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[Certificate, CryptoError];
+    $mtd: "issuer_name"(Name name) -> Self;
+    $mtd: "subject_name"(Name name) -> Self;
+    $mtd: "public_key"(&PublicKeyTypes key) -> Self;
+    $mtd: "serial_number"(u128 number) -> Self;
+    $mtd: "not_valid_before"(u64 time_utc) -> Self;
+    $mtd: "not_valid_after"(u64 time_utc) -> Self;
+    $mtd: "add_extension"(&ExtensionType extval, bool critical) -> Self;
+    $mtd: "sign"(&PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[Certificate, CryptoError];
 }
 
 $cls: "CertificateSigningRequest" {
-    $mtd: "public_key"($self_ref) -> PublicKeyTypes;
-    $mtd: "subject"($self_ref) -> Name;
-    $mtd: "signature_hash_algorithm"($self_ref) -> Option[HashAlgorithm];
-    $mtd: "signature_algorithm_oid"($self_ref) -> ObjectIdentifier;
-    $mtd: "signature_algorithm_parameters"($self_ref) -> Option[AsymmetricPadding];
-    $mtd: "extensions"($self_ref) -> Extensions;
-    $mtd: "attributes"($self_ref) -> Attributes;
-    $mtd: "signature"($self_ref) -> $buf[u8];
-    $mtd: "tbs_certrequest_bytes"($self_ref) -> $buf[u8];
-    $mtd: "is_signature_valid"($self_ref) -> bool;
-    $mtd: "public_bytes"($self_ref, Encoding encoding) -> $buf[u8];
+    $mtd: "public_key"() -> PublicKeyTypes;
+    $mtd: "subject"() -> Name;
+    $mtd: "signature_hash_algorithm"() -> Option[HashAlgorithm];
+    $mtd: "signature_algorithm_oid"() -> ObjectIdentifier;
+    $mtd: "signature_algorithm_parameters"() -> Option[AsymmetricPadding];
+    $mtd: "extensions"() -> Extensions;
+    $mtd: "attributes"() -> Attributes;
+    $mtd: "signature"() -> $buf[u8];
+    $mtd: "tbs_certrequest_bytes"() -> $buf[u8];
+    $mtd: "is_signature_valid"() -> bool;
+    $mtd: "public_bytes"(Encoding encoding) -> $buf[u8];
 }
 
 $cls: "CertificateSigningRequestBuilder" {
     $mtd: "new"() -> CertificateSigningRequestBuilder;
-    $mtd: "subject_name"($mut self, Name name) -> Self;
-    $mtd: "add_extension"($mut self, &ExtensionType extval, bool critical) -> Self;
-    $mtd: "add_attribute"($mut self, ObjectIdentifier oid, &$buf[u8] value) -> Self;
-    $mtd: "sign"($self_ref, &PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[CertificateSigningRequest, CryptoError];
+    $mtd: "subject_name"(Name name) -> Self;
+    $mtd: "add_extension"(&ExtensionType extval, bool critical) -> Self;
+    $mtd: "add_attribute"(ObjectIdentifier oid, &$buf[u8] value) -> Self;
+    $mtd: "sign"(&PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[CertificateSigningRequest, CryptoError];
 }
 
 $cls: "RevokedCertificate" {
-    $mtd: "serial_number"($self_ref) -> u128;
-    $mtd: "revocation_date_utc"($self_ref) -> u64;
-    $mtd: "extensions"($self_ref) -> Extensions;
+    $mtd: "serial_number"() -> u128;
+    $mtd: "revocation_date_utc"() -> u64;
+    $mtd: "extensions"() -> Extensions;
 }
 
 $cls: "RevokedCertificateBuilder" {
     $mtd: "new"() -> RevokedCertificateBuilder;
-    $mtd: "serial_number"($mut self, u128 number) -> Self;
-    $mtd: "revocation_date"($mut self, u64 time_utc) -> Self;
-    $mtd: "add_extension"($mut self, &ExtensionType extval, bool critical) -> Self;
-    $mtd: "build"($self_ref) -> RevokedCertificate;
+    $mtd: "serial_number"(u128 number) -> Self;
+    $mtd: "revocation_date"(u64 time_utc) -> Self;
+    $mtd: "add_extension"(&ExtensionType extval, bool critical) -> Self;
+    $mtd: "build"() -> RevokedCertificate;
 }
 
 $cls: "CertificateRevocationList" {
-    $mtd: "issuer"($self_ref) -> Name;
-    $mtd: "last_update_utc"($self_ref) -> u64;
-    $mtd: "next_update_utc"($self_ref) -> Option[u64];
-    $mtd: "extensions"($self_ref) -> Extensions;
-    $mtd: "signature_hash_algorithm"($self_ref) -> Option[HashAlgorithm];
-    $mtd: "signature_algorithm_oid"($self_ref) -> ObjectIdentifier;
-    $mtd: "signature_algorithm_parameters"($self_ref) -> Option[AsymmetricPadding];
-    $mtd: "signature"($self_ref) -> $buf[u8];
-    $mtd: "tbs_certlist_bytes"($self_ref) -> $buf[u8];
-    $mtd: "revoked_certificates"($self_ref) -> $list[RevokedCertificate];
-    $mtd: "is_signature_valid"($self_ref, &PublicKeyTypes public_key) -> bool;
-    $mtd: "get_revoked_certificate_by_serial_number"($self_ref, u128 serial_number) -> Option[RevokedCertificate];
-    $mtd: "public_bytes"($self_ref, Encoding encoding) -> $buf[u8];
+    $mtd: "issuer"() -> Name;
+    $mtd: "last_update_utc"() -> u64;
+    $mtd: "next_update_utc"() -> Option[u64];
+    $mtd: "extensions"() -> Extensions;
+    $mtd: "signature_hash_algorithm"() -> Option[HashAlgorithm];
+    $mtd: "signature_algorithm_oid"() -> ObjectIdentifier;
+    $mtd: "signature_algorithm_parameters"() -> Option[AsymmetricPadding];
+    $mtd: "signature"() -> $buf[u8];
+    $mtd: "tbs_certlist_bytes"() -> $buf[u8];
+    $mtd: "revoked_certificates"() -> $list[RevokedCertificate];
+    $mtd: "is_signature_valid"(&PublicKeyTypes public_key) -> bool;
+    $mtd: "get_revoked_certificate_by_serial_number"(u128 serial_number) -> Option[RevokedCertificate];
+    $mtd: "public_bytes"(Encoding encoding) -> $buf[u8];
 }
 
 $cls: "CertificateRevocationListBuilder" {
     $mtd: "new"() -> CertificateRevocationListBuilder;
-    $mtd: "issuer_name"($mut self, Name issuer_name) -> Self;
-    $mtd: "last_update"($mut self, u64 last_update_utc) -> Self;
-    $mtd: "next_update"($mut self, u64 next_update_utc) -> Self;
-    $mtd: "add_extension"($mut self, &ExtensionType extval, bool critical) -> Self;
-    $mtd: "add_revoked_certificate"($mut self, RevokedCertificate revoked_certificate) -> Self;
-    $mtd: "sign"($self_ref, &PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[CertificateRevocationList, CryptoError];
+    $mtd: "issuer_name"(Name issuer_name) -> Self;
+    $mtd: "last_update"(u64 last_update_utc) -> Self;
+    $mtd: "next_update"(u64 next_update_utc) -> Self;
+    $mtd: "add_extension"(&ExtensionType extval, bool critical) -> Self;
+    $mtd: "add_revoked_certificate"(RevokedCertificate revoked_certificate) -> Self;
+    $mtd: "sign"(&PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None, Option[AsymmetricPadding] rsa_padding <- None) -> Result[CertificateRevocationList, CryptoError];
 }
 
 $fn:"random_serial_number"() -> u128;
@@ -611,46 +611,46 @@ $cls: "SingleResponse" {
 }
 
 $cls: "OCSPRequest" {
-    $mtd: "issuer_name_hash"($self_ref) -> $buf[u8];
-    $mtd: "issuer_key_hash"($self_ref) -> $buf[u8];
-    $mtd: "hash_algorithm"($self_ref) -> HashAlgorithm;
-    $mtd: "serial_number"($self_ref) -> u128;
-    $mtd: "extensions"($self_ref) -> Extensions;
-    $mtd: "public_bytes"($self_ref, Encoding encoding) -> $buf[u8];
+    $mtd: "issuer_name_hash"() -> $buf[u8];
+    $mtd: "issuer_key_hash"() -> $buf[u8];
+    $mtd: "hash_algorithm"() -> HashAlgorithm;
+    $mtd: "serial_number"() -> u128;
+    $mtd: "extensions"() -> Extensions;
+    $mtd: "public_bytes"(Encoding encoding) -> $buf[u8];
 }
 
 $cls: "OCSPRequestBuilder" {
     $mtd: "new"() -> OCSPRequestBuilder;
-    $mtd: "add_certificate"($mut self, &Certificate cert, &Certificate issuer, &HashAlgorithm algorithm) -> Self;
-    $mtd: "add_extension"($mut self, &ExtensionType extval, bool critical) -> Self;
-    $mtd: "build"($self_ref) -> OCSPRequest;
+    $mtd: "add_certificate"(&Certificate cert, &Certificate issuer, &HashAlgorithm algorithm) -> Self;
+    $mtd: "add_extension"(&ExtensionType extval, bool critical) -> Self;
+    $mtd: "build"() -> OCSPRequest;
 }
 
 $cls: "OCSPResponse" {
-    $mtd: "response_status"($self_ref) -> OCSPResponseStatus;
-    $mtd: "certificate_status"($self_ref) -> OCSPCertStatus;
-    $mtd: "serial_number"($self_ref) -> u128;
-    $mtd: "this_update_utc"($self_ref) -> u64;
-    $mtd: "next_update_utc"($self_ref) -> Option[u64];
-    $mtd: "produced_at_utc"($self_ref) -> u64;
-    $mtd: "responder_key_hash"($self_ref) -> Option[$buf[u8]];
-    $mtd: "responder_name"($self_ref) -> Option[Name];
-    $mtd: "signature_hash_algorithm"($self_ref) -> Option[HashAlgorithm];
-    $mtd: "signature_algorithm_oid"($self_ref) -> ObjectIdentifier;
-    $mtd: "signature"($self_ref) -> $buf[u8];
-    $mtd: "tbs_response_bytes"($self_ref) -> $buf[u8];
-    $mtd: "single_extensions"($self_ref) -> Extensions;
-    $mtd: "responses"($self_ref) -> $list[SingleResponse];
-    $mtd: "certificates"($self_ref) -> $list[Certificate];
-    $mtd: "public_bytes"($self_ref, Encoding encoding) -> $buf[u8];
+    $mtd: "response_status"() -> OCSPResponseStatus;
+    $mtd: "certificate_status"() -> OCSPCertStatus;
+    $mtd: "serial_number"() -> u128;
+    $mtd: "this_update_utc"() -> u64;
+    $mtd: "next_update_utc"() -> Option[u64];
+    $mtd: "produced_at_utc"() -> u64;
+    $mtd: "responder_key_hash"() -> Option[$buf[u8]];
+    $mtd: "responder_name"() -> Option[Name];
+    $mtd: "signature_hash_algorithm"() -> Option[HashAlgorithm];
+    $mtd: "signature_algorithm_oid"() -> ObjectIdentifier;
+    $mtd: "signature"() -> $buf[u8];
+    $mtd: "tbs_response_bytes"() -> $buf[u8];
+    $mtd: "single_extensions"() -> Extensions;
+    $mtd: "responses"() -> $list[SingleResponse];
+    $mtd: "certificates"() -> $list[Certificate];
+    $mtd: "public_bytes"(Encoding encoding) -> $buf[u8];
 }
 
 $cls: "OCSPResponseBuilder" {
     $mtd: "new"() -> OCSPResponseBuilder;
-    $mtd: "add_response"($mut self, &Certificate cert, &Certificate issuer, &HashAlgorithm algorithm, OCSPCertStatus cert_status, u64 this_update_utc, Option[u64] next_update_utc, Option[u64] revocation_time_utc, Option[ReasonFlags] revocation_reason) -> Self;
-    $mtd: "responder_id"($mut self, str encoding_kind, &Certificate responder_cert) -> Self;
-    $mtd: "certificates"($mut self, &$list[Certificate] certs) -> Self;
-    $mtd: "sign"($self_ref, &PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None) -> Result[OCSPResponse, CryptoError];
+    $mtd: "add_response"(&Certificate cert, &Certificate issuer, &HashAlgorithm algorithm, OCSPCertStatus cert_status, u64 this_update_utc, Option[u64] next_update_utc, Option[u64] revocation_time_utc, Option[ReasonFlags] revocation_reason) -> Self;
+    $mtd: "responder_id"(str encoding_kind, &Certificate responder_cert) -> Self;
+    $mtd: "certificates"(&$list[Certificate] certs) -> Self;
+    $mtd: "sign"(&PrivateKeyTypes private_key, Option[&HashAlgorithm] algorithm <- None) -> Result[OCSPResponse, CryptoError];
     $static $method: "build_unsuccessful"(OCSPResponseStatus response_status) -> OCSPResponse;
 }
 
@@ -673,9 +673,9 @@ $cls: "ExtensionPolicy" {
     $static $method: "permit_all"() -> ExtensionPolicy;
     $static $method: "webpki_defaults_ca"() -> ExtensionPolicy;
     $static $method: "webpki_defaults_ee"() -> ExtensionPolicy;
-    $mtd: "require_present"(&mut self, ObjectIdentifier oid, Criticality criticality, Option[ExtensionValidator] validator <- None) -> Self;
-    $mtd: "may_be_present"(&mut self, ObjectIdentifier oid, Criticality criticality, Option[ExtensionValidator] validator <- None) -> Self;
-    $mtd: "require_not_present"(&mut self, ObjectIdentifier oid) -> Self;
+    $mtd: "require_present"(ObjectIdentifier oid, Criticality criticality, Option[ExtensionValidator] validator <- None) -> Self;
+    $mtd: "may_be_present"(ObjectIdentifier oid, Criticality criticality, Option[ExtensionValidator] validator <- None) -> Self;
+    $mtd: "require_not_present"(ObjectIdentifier oid) -> Self;
 }
 $cls: "CriticalityWarningPolicy" { $static $method: "strict"() -> CriticalityWarningPolicy; }
 
@@ -692,27 +692,27 @@ $struct: VerificationResult {
 }
 
 $cls: "ServerVerifier" {
-    $mtd: "policy"($self_ref) -> Policy;
-    $mtd: "store"($self_ref) -> Store;
-    $mtd: "verify"($self_ref, &Certificate leaf, &$list[Certificate] intermediates) -> Result[$list[Certificate], VerificationError];
-    $mtd: "verify_detailed"($self_ref, &Certificate leaf, &$list[Certificate] intermediates) -> Result[VerificationResult, VerificationError];
+    $mtd: "policy"() -> Policy;
+    $mtd: "store"() -> Store;
+    $mtd: "verify"(&Certificate leaf, &$list[Certificate] intermediates) -> Result[$list[Certificate], VerificationError];
+    $mtd: "verify_detailed"(&Certificate leaf, &$list[Certificate] intermediates) -> Result[VerificationResult, VerificationError];
 }
 
 $cls: "ClientVerifier" {
-    $mtd: "policy"($self_ref) -> Policy;
-    $mtd: "store"($self_ref) -> Store;
-    $mtd: "verify"($self_ref, &Certificate leaf, &$list[Certificate] intermediates) -> Result[VerifiedClient, VerificationError];
+    $mtd: "policy"() -> Policy;
+    $mtd: "store"() -> Store;
+    $mtd: "verify"(&Certificate leaf, &$list[Certificate] intermediates) -> Result[VerifiedClient, VerificationError];
 }
 
 $cls: "PolicyBuilder" {
     $mtd: "new"() -> PolicyBuilder;
-    $mtd: "time"($mut self, u64 validation_time_utc) -> Self;
-    $mtd: "store"($mut self, Store new_store) -> Self;
-    $mtd: "max_chain_depth"($mut self, u32 max_depth) -> Self;
-    $mtd: "extension_policies"($mut self, Option[ExtensionPolicy] ca_ext_policy, Option[ExtensionPolicy] ee_ext_policy) -> Self;
-    $mtd: "enable_profile"($mut self, str profile_name) -> Self;
-    $mtd: "build_server_verifier"($self_ref, &GeneralName subject) -> ServerVerifier;
-    $mtd: "build_client_verifier"($self_ref) -> ClientVerifier;
+    $mtd: "time"(u64 validation_time_utc) -> Self;
+    $mtd: "store"(Store new_store) -> Self;
+    $mtd: "max_chain_depth"(u32 max_depth) -> Self;
+    $mtd: "extension_policies"(Option[ExtensionPolicy] ca_ext_policy, Option[ExtensionPolicy] ee_ext_policy) -> Self;
+    $mtd: "enable_profile"(str profile_name) -> Self;
+    $mtd: "build_server_verifier"(&GeneralName subject) -> ServerVerifier;
+    $mtd: "build_client_verifier"() -> ClientVerifier;
 }
 
 # Backward-compatible ASN.1 & X.509 helper classes
@@ -761,19 +761,19 @@ Signature-algorithm selection in `sign`: `algorithm <- None` selects the key's n
 
 ```vetra
 $impl: Certificate {                                       # additive inherent methods of Certificate
-    $fn: "not_valid_before"(&self) -> u64;            # alias of not_valid_before_utc, unix seconds
-    $fn: "is_valid_at"(&self, u64 unix_secs) -> bool;
-    $fn: "is_self_issued"(&self) -> bool;             # subject == issuer (byte-wise DER Name compare)
-    $fn: "is_ca"(&self) -> bool;
-    $fn: "key_usage_allows"(&self, str usage) -> bool;     # "digital_signature", "key_cert_sign", ...
-    $fn: "san_dns_names"(&self) -> $list[str];
-    $fn: "san_ip_addresses"(&self) -> $list[str];
-    $fn: "ocsp_urls"(&self) -> $list[str];            # from AIA
-    $fn: "ca_issuer_urls"(&self) -> $list[str];
-    $fn: "crl_urls"(&self) -> $list[str];
-    $fn: "embedded_scts"(&self) -> Result[$list[SignedCertificateTimestamp], X509PkiError];
-    $fn: "spki_sha256"(&self) -> $buf[u8, 32];
-    $fn: "to_text"(&self) -> str;                     # `openssl x509 -text` style dump, for diagnostics only (not parseable)
+    $fn: "not_valid_before"() -> u64;            # alias of not_valid_before_utc, unix seconds
+    $fn: "is_valid_at"(u64 unix_secs) -> bool;
+    $fn: "is_self_issued"() -> bool;             # subject == issuer (byte-wise DER Name compare)
+    $fn: "is_ca"() -> bool;
+    $fn: "key_usage_allows"(str usage) -> bool;     # "digital_signature", "key_cert_sign", ...
+    $fn: "san_dns_names"() -> $list[str];
+    $fn: "san_ip_addresses"() -> $list[str];
+    $fn: "ocsp_urls"() -> $list[str];            # from AIA
+    $fn: "ca_issuer_urls"() -> $list[str];
+    $fn: "crl_urls"() -> $list[str];
+    $fn: "embedded_scts"() -> Result[$list[SignedCertificateTimestamp], X509PkiError];
+    $fn: "spki_sha256"() -> $buf[u8, 32];
+    $fn: "to_text"() -> str;                     # `openssl x509 -text` style dump, for diagnostics only (not parseable)
 }
 ```
 
@@ -815,11 +815,11 @@ $impl: Store {                                             # additive members (c
     $static $fn:"from_pem_bundle"(&$buf[u8] pem) -> Result[Store, X509PkiError];
     $static $fn:"system_async"() -> $handle[Result[Store, X509PkiError]];           # ASYNC: reads OS stores (Linux /etc/ssl/certs, Windows ROOT, macOS Keychain) via $std::fs / platform APIs
     $static $fn:"mozilla_bundle"() -> Store;                                        # embedded Mozilla/CCADB root list shipped with the toolchain (certifi parity)
-    $fn:"len"(&self) -> usize;
-    $fn:"find_by_subject"(&self, &Name subject) -> $list[Certificate];
-    $fn:"find_by_ski"(&self, &$buf[u8] ski) -> $list[Certificate];
-    $fn:"with_added"(&self, &Certificate anchor) -> Store;                          # persistent (copy-on-write) update; stores are immutable
-    $fn:"contains"(&self, &Certificate cert) -> bool;
+    $fn:"len"() -> usize;
+    $fn:"find_by_subject"(&Name subject) -> $list[Certificate];
+    $fn:"find_by_ski"(&$buf[u8] ski) -> $list[Certificate];
+    $fn:"with_added"(&Certificate anchor) -> Store;                          # persistent (copy-on-write) update; stores are immutable
+    $fn:"contains"(&Certificate cert) -> bool;
 }
 
 $enum: RevocationMode { Off, OcspOnly, CrlOnly, PreferOcsp, PreferCrl, RequireStaple }
@@ -866,25 +866,25 @@ Anything that touches the network is `ASYNC`. Pure path validation with a preloa
 $cls: "RevocationChecker" {
     $static $fn:"new"(RevocationPolicy policy) -> RevocationChecker;
     # ASYNC: fetches OCSP (HTTP POST/GET RFC 6960 Appendix A) and/or CRL, validates responder authority, checks nonce, thisUpdate/nextUpdate
-    $fn:"check_async"(&self, &Certificate cert, &Certificate issuer) -> $handle[Result[RevocationStatus, X509PkiError]];
-    $fn:"check_chain_async"(&self, &$list[Certificate] chain) -> $handle[Result[$list[RevocationStatus], X509PkiError]];
-    $fn:"check_stapled"(&self, &Certificate cert, &Certificate issuer, &$buf[u8] ocsp_der, u64 now_unix) -> Result[RevocationStatus, X509PkiError];   # COMPUTE
-    $fn:"cache"(&self) -> &RevocationCache;
+    $fn:"check_async"(&Certificate cert, &Certificate issuer) -> $handle[Result[RevocationStatus, X509PkiError]];
+    $fn:"check_chain_async"(&$list[Certificate] chain) -> $handle[Result[$list[RevocationStatus], X509PkiError]];
+    $fn:"check_stapled"(&Certificate cert, &Certificate issuer, &$buf[u8] ocsp_der, u64 now_unix) -> Result[RevocationStatus, X509PkiError];   # COMPUTE
+    $fn:"cache"() -> &RevocationCache;
 }
 
 $enum: RevocationStatus { Good, Revoked(ReasonFlags, u64), Unknown, Unavailable }
 
 $cls: "RevocationCache" {
     $static $fn:"new"(usize max_entries <- 4096usize) -> RevocationCache;           # LRU in $tier2_dram; entries expire at min(nextUpdate, fetched + max_response_age)
-    $fn:"insert_ocsp"(&self, &OCSPResponse resp);
-    $fn:"insert_crl"(&self, &CertificateRevocationList crl);
-    $fn:"evict_expired"(&self, u64 now_unix) -> usize;
+    $fn:"insert_ocsp"(&OCSPResponse resp);
+    $fn:"insert_crl"(&CertificateRevocationList crl);
+    $fn:"evict_expired"(u64 now_unix) -> usize;
 }
 
 # Extended verifier entry points (methods of ServerVerifier / ClientVerifier)
 $impl: ServerVerifier {
-    $fn:"verify_async"(&self, &Certificate leaf, &$list[Certificate] intermediates, &RevocationChecker rc) -> $handle[Result[VerificationResult, VerificationError]];
-    $fn:"verify_with_staple"(&self, &Certificate leaf, &$list[Certificate] intermediates, &$buf[u8] stapled_ocsp, &$list[$buf[u8]] stapled_scts) -> Result[VerificationResult, VerificationError];   # COMPUTE
+    $fn:"verify_async"(&Certificate leaf, &$list[Certificate] intermediates, &RevocationChecker rc) -> $handle[Result[VerificationResult, VerificationError]];
+    $fn:"verify_with_staple"(&Certificate leaf, &$list[Certificate] intermediates, &$buf[u8] stapled_ocsp, &$list[$buf[u8]] stapled_scts) -> Result[VerificationResult, VerificationError];   # COMPUTE
 }
 ```
 
@@ -907,7 +907,7 @@ $struct: CtLog { $buf[u8] log_id; $buf[u8] public_key_der; str url; u64 not_afte
 
 $cls: "CtLogList" {
     $static $fn:"from_json"(&$buf[u8] log_list_json) -> Result[CtLogList, X509PkiError];     # Chrome/Apple log-list schema v3
-    $fn:"find"(&self, &$buf[u8] log_id) -> Option[CtLog];
+    $fn:"find"(&$buf[u8] log_id) -> Option[CtLog];
 }
 
 $fn:"verify_sct"(&SignedCertificateTimestamp sct, &Certificate cert, Option[&Certificate] issuer, &CtLogList logs) -> Result[void, X509PkiError];   # SctInvalid; COMPUTE
@@ -925,10 +925,10 @@ OpenSSH certificates (PROTOCOL.certkeys) are *not* X.509: they carry a key type 
 
 ```vetra
 $impl: SSHCertificate {
-    $fn:"is_valid_for_principal"(&self, str principal, u64 now_unix) -> Result[void, X509PkiError];   # SshCertInvalid: window, type, principal match
-    $fn:"critical_option"(&self, str name) -> Option[str];
-    $fn:"fingerprint_sha256"(&self) -> str;              # "SHA256:" + unpadded base64, `ssh-keygen -l` parity
-    $fn:"is_trusted_by"(&self, &$list[PublicKeyTypes] trusted_cas) -> bool;
+    $fn:"is_valid_for_principal"(str principal, u64 now_unix) -> Result[void, X509PkiError];   # SshCertInvalid: window, type, principal match
+    $fn:"critical_option"(str name) -> Option[str];
+    $fn:"fingerprint_sha256"() -> str;              # "SHA256:" + unpadded base64, `ssh-keygen -l` parity
+    $fn:"is_trusted_by"(&$list[PublicKeyTypes] trusted_cas) -> bool;
 }
 $fn:"ssh_public_key_fingerprint"(&PublicKeyTypes key, &HashAlgorithm h) -> str;
 $fn:"parse_authorized_keys"(&$buf[u8] data) -> Result[$list[SshAuthorizedKey], X509PkiError];
@@ -952,12 +952,12 @@ $enum: CmsContentType { Data, SignedData, EnvelopedData, DigestedData, Encrypted
 $cls: "CmsMessage" {
     $static $fn:"from_der"(&$buf[u8] der) -> Result[CmsMessage, X509PkiError];            # CmsInvalid
     $static $fn:"from_pem"(&$buf[u8] pem) -> Result[CmsMessage, X509PkiError];
-    $fn:"content_type"(&self) -> CmsContentType;
-    $fn:"certificates"(&self) -> $list[Certificate];
-    $fn:"signers"(&self) -> $list[CmsSignerInfo];
-    $fn:"verify"(&self, &Store trust, &Policy policy, Option[&$buf[u8]] detached_content) -> Result[$buf[u8], X509PkiError];   # returns the signed content; COMPUTE
-    $fn:"decrypt"(&self, &Certificate recipient, &PrivateKeyTypes key) -> Result[Zeroizing[$buf[u8]], X509PkiError];            # EnvelopedData / AuthEnvelopedData
-    $fn:"verify_async"(&self, &Store trust, &Policy policy, &RevocationChecker rc, Option[$own $buf[u8]] detached_content) -> $handle[Result[$buf[u8], X509PkiError]];
+    $fn:"content_type"() -> CmsContentType;
+    $fn:"certificates"() -> $list[Certificate];
+    $fn:"signers"() -> $list[CmsSignerInfo];
+    $fn:"verify"(&Store trust, &Policy policy, Option[&$buf[u8]] detached_content) -> Result[$buf[u8], X509PkiError];   # returns the signed content; COMPUTE
+    $fn:"decrypt"(&Certificate recipient, &PrivateKeyTypes key) -> Result[Zeroizing[$buf[u8]], X509PkiError];            # EnvelopedData / AuthEnvelopedData
+    $fn:"verify_async"(&Store trust, &Policy policy, &RevocationChecker rc, Option[$own $buf[u8]] detached_content) -> $handle[Result[$buf[u8], X509PkiError]];
 }
 
 $struct: CmsSignerInfo {
@@ -970,22 +970,22 @@ $struct: CmsSignerInfo {
 
 $cls: "CmsEnvelopeBuilder" {
     $static $fn:"new"() -> CmsEnvelopeBuilder;
-    $mtd: "set_data"($mut self, &$buf[u8] data) -> Self;
-    $mtd: "add_recipient"($mut self, &Certificate cert) -> Self;                     # KeyTransRecipientInfo (RSA-OAEP or ECDH ephemeral-static KeyAgreeRecipientInfo)
-    $mtd: "content_cipher"($mut self, AeadAlg alg) -> Self;                          # AES-256-GCM default; AES-256-CBC only under crypto_legacy for old S/MIME clients
-    $mtd: "build"($self_ref, Encoding encoding) -> Result[$buf[u8], X509PkiError];
+    $mtd: "set_data"(&$buf[u8] data) -> Self;
+    $mtd: "add_recipient"(&Certificate cert) -> Self;                     # KeyTransRecipientInfo (RSA-OAEP or ECDH ephemeral-static KeyAgreeRecipientInfo)
+    $mtd: "content_cipher"(AeadAlg alg) -> Self;                          # AES-256-GCM default; AES-256-CBC only under crypto_legacy for old S/MIME clients
+    $mtd: "build"(Encoding encoding) -> Result[$buf[u8], X509PkiError];
 }
 
 # RFC 3161 Time-Stamp Protocol
 $cls: "TimeStampRequest" {
     $static $fn:"new"(&$buf[u8] message_digest, HashAlgorithm alg, Option[u128] nonce <- None, bool cert_req <- true, Option[ObjectIdentifier] policy <- None) -> TimeStampRequest;
-    $fn:"public_bytes"(&self) -> $buf[u8];
+    $fn:"public_bytes"() -> $buf[u8];
 }
 $cls: "TimeStampToken" {
     $static $fn:"from_der"(&$buf[u8] der) -> Result[TimeStampToken, X509PkiError];
-    $fn:"gen_time_unix_nanos"(&self) -> u128;
-    $fn:"message_imprint"(&self) -> ($buf[u8], HashAlgorithm);
-    $fn:"verify"(&self, &$buf[u8] original_digest, &Store tsa_trust, u64 now_unix) -> Result[void, X509PkiError];     # TimestampInvalid: imprint, TSA EKU `timeStamping` critical, nonce
+    $fn:"gen_time_unix_nanos"() -> u128;
+    $fn:"message_imprint"() -> ($buf[u8], HashAlgorithm);
+    $fn:"verify"(&$buf[u8] original_digest, &Store tsa_trust, u64 now_unix) -> Result[void, X509PkiError];     # TimestampInvalid: imprint, TSA EKU `timeStamping` critical, nonce
 }
 ```
 
@@ -1060,7 +1060,7 @@ $enum: X509PkiError : u16 {
 | :--- | :--- | :--- | :--- | :--- |
 | `Certificate` / `CertificateRevocationList` | Immutable parsed ASN.1 + raw TBS bytes (`Shared` internally) | `Send + Sync`; cheap `clone()` | Parse O(n); `public_bytes` O(n) | Retains exact original DER for signature verification |
 | `Store` | Immutable trust-anchor index (hashed by `Subject` + `SKI`) | `Send + Sync` | Build O(anchors); lookup O(1) | Share one `Store` across all TLS/verifier workers |
-| `ServerVerifier` / `ClientVerifier` | Holds `Store` + `Policy` | `Send + Sync`; `verify()` takes `&self` | O(depth * sig_verify), bounded by `max_chain_depth` (default 6) | Exponential path-search capped against chain-bomb DoS |
+| `ServerVerifier` / `ClientVerifier` | Holds `Store` + `Policy` | `Send + Sync`; `verify()` is read-only | O(depth * sig_verify), bounded by `max_chain_depth` (default 6) | Exponential path-search capped against chain-bomb DoS |
 | `RevocationChecker` / `RevocationCache` | Owns LRU map in `$tier2_dram` | `Send + Sync`, sharded locks (16 shards) | O(1) amortized | in-flight fetches de-duplicated per `(issuer, serial)` |
 | `PKCS12Bundle` | Owns decrypted `PrivateKeyTypes` (zeroized on `$drop`) + certs | `Send` | O(certs + PBKDF2_iters) | Validates PKCS#12 MAC before returning key |
 | `SSHCertificate` | Immutable OpenSSH wire cert | `Send + Sync` | O(1) verify | Checks `valid_after <= now < valid_before` |

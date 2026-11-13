@@ -104,10 +104,10 @@ $cls: "IoUringWaitFreeReactor" {
     $field: u64 $_cq_head_$;
 
     $static $mtd: "boot"(NetEngineConfig cfg) -> Result[IoUringWaitFreeReactor, NetEngineError];
-    $mtd:"submit_rx_batch"(&mut self, &$list[u64] mbuf_vmem_addrs) -> u32;          # O(k) batch / 0 syscalls in SQPOLL
-    $mtd:"submit_tx_zerocopy"(&mut self, u64 fd_handle, &$buf[u8] vmem_slice) -> Result[u64, NetEngineError];
-    $mtd:"drain_cq_batch"(&mut self, u32 max_events) -> u32;                         # Single atomic load acquire
-    $mtd:"shutdown"(&mut self) -> $void;
+    $mtd:"submit_rx_batch"(&$list[u64] mbuf_vmem_addrs) -> u32;          # O(k) batch / 0 syscalls in SQPOLL
+    $mtd:"submit_tx_zerocopy"(u64 fd_handle, &$buf[u8] vmem_slice) -> Result[u64, NetEngineError];
+    $mtd:"drain_cq_batch"(u32 max_events) -> u32;                         # Single atomic load acquire
+    $mtd:"shutdown"() -> $void;
 }
 
 # 2. O(1) Insert / Cancel / Tick Cascaded Timing Wheel
@@ -116,9 +116,9 @@ $cls: "HierarchicalTimingWheel" {
     $field: u64 active_timers;
 
     $static $mtd: "new"(u32 wheel_slots <- 4096u32) -> HierarchicalTimingWheel;
-    $mtd:"schedule"(&mut self, u64 delay_ms, u64 conn_or_req_id) -> u64;             # O(1)
-    $mtd:"cancel"(&mut self, u64 timer_handle) -> bool;                              # O(1) intrusive unlink
-    $mtd:"advance_ticks"(&mut self, u64 now_ms, &$list[u64] out_expired) -> u32;     # O(1) amortized per expired timer
+    $mtd:"schedule"(u64 delay_ms, u64 conn_or_req_id) -> u64;             # O(1)
+    $mtd:"cancel"(u64 timer_handle) -> bool;                              # O(1) intrusive unlink
+    $mtd:"advance_ticks"(u64 now_ms, &$list[u64] out_expired) -> u32;     # O(1) amortized per expired timer
 }
 
 # 3. O(1) SIMD-Probed SwissTable Connection Pool & JA3/H2 Template Vault
@@ -128,10 +128,10 @@ $cls: "SwissConnPool" {
     $field: u64 cache_misses;
 
     $static $mtd: "new"(u32 initial_buckets <- 1024u32, u32 max_idle_per_host <- 32u32) -> SwissConnPool;
-    $mtd:"acquire_slot"(&mut self, u64 host_port_alpn_hash) -> Option[u64];           # 16-byte SIMD tag probe -> O(1)
-    $mtd:"release_slot"(&mut self, u64 host_port_alpn_hash, u64 conn_fd) -> bool;
-    $mtd:"lookup_ja3_rodata_template"(&self, u32 browser_profile_id) -> &$buf[u8]; # O(1) zero-alloc ClientHello template
-    $mtd:"evict_idle_expired"(&mut self, &$list[u64] expired_conns) -> u32;
+    $mtd:"acquire_slot"(u64 host_port_alpn_hash) -> Option[u64];           # 16-byte SIMD tag probe -> O(1)
+    $mtd:"release_slot"(u64 host_port_alpn_hash, u64 conn_fd) -> bool;
+    $mtd:"lookup_ja3_rodata_template"(u32 browser_profile_id) -> &$buf[u8]; # O(1) zero-alloc ClientHello template
+    $mtd:"evict_idle_expired"(&$list[u64] expired_conns) -> u32;
 }
 
 # 4. O(N / W) Zero-Copy SWAR/AVX2 HTTP & HPACK Scanner
@@ -141,9 +141,9 @@ $cls: "SimdHttpFrameScanner" {
     $field: u32 simd_lane_bytes;   # 16 (SSE/NEON), 32 (AVX2), 64 (AVX-512)
 
     $static $mtd: "new"(u32 simd_lane_bytes <- 32u32) -> SimdHttpFrameScanner;
-    $mtd:"scan_headers_inplace"(&self, &$buf[u8] rx_slab, &mut $list[(HttpSliceSpan, HttpSliceSpan)] out_headers) -> Result[u32, NetEngineError];
-    $mtd:"decode_hpack_huffman_simd"(&self, &$buf[u8] hpack_bytes, &mut $buf[u8] out_arena) -> Result[u32, NetEngineError];
-    $mtd:"parse_chunk_lengths_fast"(&self, &$buf[u8] rx_slab) -> Result[u64, NetEngineError];
+    $mtd:"scan_headers_inplace"(&$buf[u8] rx_slab, &mut $list[(HttpSliceSpan, HttpSliceSpan)] out_headers) -> Result[u32, NetEngineError];
+    $mtd:"decode_hpack_huffman_simd"(&$buf[u8] hpack_bytes, &mut $buf[u8] out_arena) -> Result[u32, NetEngineError];
+    $mtd:"parse_chunk_lengths_fast"(&$buf[u8] rx_slab) -> Result[u64, NetEngineError];
 }
 
 # 5. Compact 24-Byte Stride Structure-of-Arrays (SoA) DOM Arena & Single-Pass Extractor
@@ -161,11 +161,11 @@ $cls: "FlatDomNodeArena" {
     $field: u64 arena_bytes_capacity;
 
     $static $mtd: "new"(u32 initial_nodes <- 4096u32) -> FlatDomNodeArena;
-    $mtd:"parse_html_linear"(&mut self, &$buf[u8] html_bytes) -> Result[u32, NetEngineError];     # O(N) Lexbor/lxml speed
-    $mtd:"select_css_bitset"(&self, str css_selector) -> $list[u32];                       # Linear O(N) bitmask filter
-    $mtd:"eval_xpath_compiled"(&self, str xpath_expr) -> $list[u32];
-    $mtd:"extract_main_text_density"(&self) -> str;                                        # O(N) time, O(1) extra space (Trafilatura)
-    $mtd:"reset_reuse"(&mut self) -> $void;                                                     # O(1) bump-pointer reset (zero free())
+    $mtd:"parse_html_linear"(&$buf[u8] html_bytes) -> Result[u32, NetEngineError];     # O(N) Lexbor/lxml speed
+    $mtd:"select_css_bitset"(str css_selector) -> $list[u32];                       # Linear O(N) bitmask filter
+    $mtd:"eval_xpath_compiled"(str xpath_expr) -> $list[u32];
+    $mtd:"extract_main_text_density"() -> str;                                        # O(N) time, O(1) extra space (Trafilatura)
+    $mtd:"reset_reuse"() -> $void;                                                     # O(1) bump-pointer reset (zero free())
 }
 
 # 6. 10-Bit/URL Lock-Free Cuckoo Frontier Filter & Zero-Copy Packet Ring
@@ -174,15 +174,15 @@ $cls: "CuckooUrlFilter" {
     $field: u64 inserted_count;
 
     $static $mtd: "with_capacity"(u64 expected_urls, u8 fingerprint_bits <- 12u8) -> CuckooUrlFilter;                    # ~1.5-2 bytes per URL (Section 14.2 gives the false-positive trade-off)
-    $mtd:"test_and_insert_xxh3"(&mut self, str canonical_url) -> bool;                         # True if newly seen (a false return may be a false positive, Section 14.2); O(1) bounded
-    $mtd:"contains"(&self, str canonical_url) -> bool;                                     # O(1) worst-case (<= 8 tag probes)
+    $mtd:"test_and_insert_xxh3"(str canonical_url) -> bool;                         # True if newly seen (a false return may be a false positive, Section 14.2); O(1) bounded
+    $mtd:"contains"(str canonical_url) -> bool;                                     # O(1) worst-case (<= 8 tag probes)
 }
 
 $cls: "ZeroCopyPacketRing" {
     $field: u32 slot_stride_bytes;
-    $mtd:"attach_dma_rx_ring"(&mut self, u64 vmem_ring_addr, u32 ring_slots) -> Result[$void, NetEngineError];
-    $mtd:"slice_l2_l4_offsets"(&self, u32 slot_idx) -> (u16 eth_off, u16 ip_off, u16 l4_off, u16 payload_off); # O(1)
-    $mtd:"compile_bpf_jit_filter"(&mut self, str filter_expr) -> Result[u64, NetEngineError];
+    $mtd:"attach_dma_rx_ring"(u64 vmem_ring_addr, u32 ring_slots) -> Result[$void, NetEngineError];
+    $mtd:"slice_l2_l4_offsets"(u32 slot_idx) -> (u16 eth_off, u16 ip_off, u16 l4_off, u16 payload_off); # O(1)
+    $mtd:"compile_bpf_jit_filter"(str filter_expr) -> Result[u64, NetEngineError];
 }
 ```
 
@@ -701,18 +701,18 @@ $test: "h2_rapid_reset_is_contained" {
 ```vetra
 $cls: "NetReactor" {
     $static $mtd:"boot_with"(ReactorBackendKind kind, NetEngineConfig cfg) -> $handle[Result[NetReactor, NetEngineError]];
-    $mtd:"backend_info"(&self) -> BackendInfo;                                                         # COMPUTE
-    $mtd:"listen"(&mut self, SocketAddr addr, u32 backlog) -> Result[$own Listener, NetEngineError];  # COMPUTE; registration async inside
-    $async $mtd:"accept"(&mut self, &mut Listener l) -> Result[$own NetStream, NetEngineError];
-    $async $mtd:"connect_and_register"(&mut self, SocketAddr peer) -> Result[$own NetStream, NetEngineError];
-    $async $mtd:"recv_zc"(&mut self, &mut NetStream s, usize max_bytes) -> Result[$own MbufSlice, NetEngineError];
-    $async $mtd:"send_zc"(&mut self, &mut NetStream s, $own MbufSlice data) -> Result[usize, NetEngineError];
-    $async $mtd:"shutdown_write"(&mut self, &mut NetStream s) -> Result[$void, NetEngineError];
-    $async $mtd:"close"(&mut self, $own NetStream s) -> Result[$void, NetEngineError];
-    $mtd:"set_opt"(&mut self, &mut NetStream s, SockOpt opt) -> Result[$void, NetEngineError];        # no-op on unsupported options
-    $mtd:"metrics"(&self) -> NetMetrics;                                                               # wait-free snapshot
-    $mtd:"health"(&self) -> NetHealth;
-    $async $mtd:"shutdown"(&mut self) -> Result[$void, NetEngineError];                                # drains in-flight I/O, releases DMA rings
+    $mtd:"backend_info"() -> BackendInfo;                                                         # COMPUTE
+    $mtd:"listen"(SocketAddr addr, u32 backlog) -> Result[$own Listener, NetEngineError];  # COMPUTE; registration async inside
+    $async $mtd:"accept"(&mut Listener l) -> Result[$own NetStream, NetEngineError];
+    $async $mtd:"connect_and_register"(SocketAddr peer) -> Result[$own NetStream, NetEngineError];
+    $async $mtd:"recv_zc"(&mut NetStream s, usize max_bytes) -> Result[$own MbufSlice, NetEngineError];
+    $async $mtd:"send_zc"(&mut NetStream s, $own MbufSlice data) -> Result[usize, NetEngineError];
+    $async $mtd:"shutdown_write"(&mut NetStream s) -> Result[$void, NetEngineError];
+    $async $mtd:"close"($own NetStream s) -> Result[$void, NetEngineError];
+    $mtd:"set_opt"(&mut NetStream s, SockOpt opt) -> Result[$void, NetEngineError];        # no-op on unsupported options
+    $mtd:"metrics"() -> NetMetrics;                                                               # wait-free snapshot
+    $mtd:"health"() -> NetHealth;
+    $async $mtd:"shutdown"() -> Result[$void, NetEngineError];                                # drains in-flight I/O, releases DMA rings
 }
 
 $struct: BackendInfo { ReactorBackendKind kind; u64 capability_mask; $list[str] unsupported_opts; bool zero_copy_tx; bool zero_copy_rx; u32 cores; }

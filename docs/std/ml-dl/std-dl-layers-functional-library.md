@@ -4,7 +4,7 @@
 - **NOTE**: All trainable layer weights live in **`$param`**, running stats & masks live in **`$pbuf`**, sub-layer collections live in **`$plist` / `$pdict`**, sparse embeddings emit **`$pslice`**, sequence unrolls use **`$parray`**, and intermediate activations/gradients live in **`$preg`**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden.
 
-- **NOTE (round 2)**: printed `-> R` constructors and `forward`s are shorthand; the effective type of `new` and `forward` is `Result[R, DlLayerError]` (`PENDING CONVENTION R2-E2-01`, defined in [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md)). Receiver notation is the dominant form of this file (`&self`, `$self_ref`; `R2-A5-02`). Layers whose constructor lists only the first few arguments of the upstream signature (`Conv2d`, `MaxPool2d`, ...) accept the remaining upstream options through the option structs of Sections 1.1 and 3.2.
+- **NOTE (round 2)**: printed `-> R` constructors and `forward`s are shorthand; the effective type of `new` and `forward` is `Result[R, DlLayerError]` (`PENDING CONVENTION R2-E2-01`, defined in [`std-dl-distributed-compiler-deploy-library.md`](std-dl-distributed-compiler-deploy-library.md)). Methods carry no explicit receiver parameter; the instance is reached through `$cslf` in bodies. Layers whose constructor lists only the first few arguments of the upstream signature (`Conv2d`, `MaxPool2d`, ...) accept the remaining upstream options through the option structs of Sections 1.1 and 3.2.
 
 ## Table of contents
 
@@ -70,8 +70,8 @@ Numbered `E6270`..`E6293` in declaration order. `DlError::ShapeMismatchForwardEr
 
 ```vetra
 # Linear, Bilinear, Identity & Merge Layers
-$cls: "Identity"     { $mtd: "new"() -> Identity; $mtd: "forward"($self_ref, &$preg[float32] x) -> $preg[float32]; }
-$cls: "Linear"       { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in_features, usize out_features, bool bias <- true) -> Linear; $mtd: "forward"($self_ref, &$preg[float32] x) -> $preg[float32]; }
+$cls: "Identity"     { $mtd: "new"() -> Identity; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
+$cls: "Linear"       { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in_features, usize out_features, bool bias <- true) -> Linear; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
 $cls: "LazyLinear"   { $mtd: "new"(usize out_features, bool bias <- true) -> LazyLinear; }
 $cls: "Bilinear"     { $field: $param[float32] weight; $field: Option[$param[float32]] bias; $mtd: "new"(usize in1, usize in2, usize out_features, bool bias <- true) -> Bilinear; }
 $cls: "Dense"        { $field: $param[float32] kernel; $field: Option[$param[float32]] bias; $mtd: "new"(usize units, Option[str] activation <- None, bool use_bias <- true) -> Dense; }
@@ -166,9 +166,9 @@ $cls: "WeightNormalization"  { $mtd: "new"(KerasLayer layer, i32 data_init_axis 
 $cls: "CategoryEncoding"     { $mtd: "new"(usize num_tokens, str output_mode <- "multi_hot") -> CategoryEncoding; }
 $cls: "Discretization"       { $field: $pbuf[float64] bin_boundaries; $mtd: "new"(&$arr[float64] bin_boundaries) -> Discretization; }
 $cls: "Hashing"              { $mtd: "new"(usize num_bins) -> Hashing; }
-$cls: "IntegerLookup"        { $field: $pbuf[i64] vocab; $mtd: "new"(Option[usize] max_tokens <- None) -> IntegerLookup; $mtd: "adapt"($mut self, Any data) -> void; }
-$cls: "StringLookup"         { $field: $pbuf[str] vocab; $mtd: "new"(Option[usize] max_tokens <- None) -> StringLookup; $mtd: "adapt"($mut self, Any data) -> void; }
-$cls: "NormalizationLayer"   { $field: $pbuf[float32] mean; $field: $pbuf[float32] variance; $mtd: "new"(i32 axis <- -1) -> NormalizationLayer; $mtd: "adapt"($mut self, Any data) -> void; }
+$cls: "IntegerLookup"        { $field: $pbuf[i64] vocab; $mtd: "new"(Option[usize] max_tokens <- None) -> IntegerLookup; $mtd: "adapt"(Any data) -> void; }
+$cls: "StringLookup"         { $field: $pbuf[str] vocab; $mtd: "new"(Option[usize] max_tokens <- None) -> StringLookup; $mtd: "adapt"(Any data) -> void; }
+$cls: "NormalizationLayer"   { $field: $pbuf[float32] mean; $field: $pbuf[float32] variance; $mtd: "new"(i32 axis <- -1) -> NormalizationLayer; $mtd: "adapt"(Any data) -> void; }
 $cls: "RandomFlip"           { $mtd: "new"(str mode <- "horizontal_and_vertical") -> RandomFlip; }
 $cls: "RandomRotation"       { $mtd: "new"(float64 factor) -> RandomRotation; }
 $cls: "RandomZoom"           { $mtd: "new"(float64 height_factor) -> RandomZoom; }
@@ -291,9 +291,9 @@ $fn:"count_parameters"(&Module m, bool trainable_only <- true) -> usize;
 
 ```vetra
 # Recurrent Neural Networks (use $parray for unrolled differentiable sequence states)
-$cls: "RNN"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, str nonlinearity <- "tanh", bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> RNN; $mtd: "forward"($self_ref, &$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
-$cls: "LSTM"         { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false, usize proj_size <- 0u) -> LSTM; $mtd: "forward"($self_ref, &$preg[float32] input, Option[(&$preg[float32], &$preg[float32])] hx <- None) -> ($preg[float32] output, ($preg[float32] h_n, $preg[float32] c_n)); }
-$cls: "GRU"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> GRU; $mtd: "forward"($self_ref, &$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
+$cls: "RNN"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, str nonlinearity <- "tanh", bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> RNN; $mtd: "forward"(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
+$cls: "LSTM"         { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false, usize proj_size <- 0u) -> LSTM; $mtd: "forward"(&$preg[float32] input, Option[(&$preg[float32], &$preg[float32])] hx <- None) -> ($preg[float32] output, ($preg[float32] h_n, $preg[float32] c_n)); }
+$cls: "GRU"          { $field: $plist[$param[float32]] all_weights; $mtd: "new"(usize input_size, usize hidden_size, usize num_layers <- 1u, bool bias <- true, bool batch_first <- false, float64 dropout <- 0.0, bool bidirectional <- false) -> GRU; $mtd: "forward"(&$preg[float32] input, Option[&$preg[float32]] hx <- None) -> ($preg[float32] output, $preg[float32] h_n); }
 $cls: "RNNCell"      { $mtd: "new"(usize input_size, usize hidden_size, str nonlinearity <- "tanh") -> RNNCell; }
 $cls: "LSTMCell"     { $mtd: "new"(usize input_size, usize hidden_size) -> LSTMCell; }
 $cls: "GRUCell"      { $mtd: "new"(usize input_size, usize hidden_size) -> GRUCell; }
@@ -302,14 +302,14 @@ $cls: "SimpleRNNCell"{ $mtd: "new"(usize units, str activation <- "tanh") -> Sim
 $cls: "StackedRNNCells"{ $field: $plist[KerasLayer] cells; $mtd: "new"(&$arr[KerasLayer] cells) -> StackedRNNCells; }
 $cls: "Bidirectional"{ $mtd: "new"(KerasLayer layer, str merge_mode <- "concat") -> Bidirectional; }
 $cls: "TimeDistributed"{ $mtd: "new"(KerasLayer layer) -> TimeDistributed; }
-$cls: "PackedSequence"{ $field: $preg[float32] data; $field: $arr[i64] batch_sizes; $mtd: "pack_padded_sequence"(&$preg[float32] input, &$arr[i64] lengths, bool batch_first <- false, bool enforce_sorted <- true) -> PackedSequence; $mtd: "pad_packed_sequence"(&$self, bool batch_first <- false, float64 padding_value <- 0.0) -> ($preg[float32] padded, $arr[i64] lengths); }
+$cls: "PackedSequence"{ $field: $preg[float32] data; $field: $arr[i64] batch_sizes; $mtd: "pack_padded_sequence"(&$preg[float32] input, &$arr[i64] lengths, bool batch_first <- false, bool enforce_sorted <- true) -> PackedSequence; $mtd: "pad_packed_sequence"(bool batch_first <- false, float64 padding_value <- 0.0) -> ($preg[float32] padded, $arr[i64] lengths); }
 
 # Attention, Flash SDPA, Transformers & $ppl LLM / Mixture-of-Experts (MoE) / SSM Building Blocks
 $enum: SdpaBackend { MATH, FLASH_ATTENTION, EFFICIENT_ATTENTION, CUDNN_ATTENTION }
 $cls: "MultiheadAttention" {
     $field: $param[float32] in_proj_weight; $field: Option[$param[float32]] in_proj_bias; $field: Linear out_proj;
     $mtd: "new"(usize embed_dim, usize num_heads, float64 dropout <- 0.0, bool bias <- true, Option[usize] kdim <- None, Option[usize] vdim <- None, bool batch_first <- false) -> MultiheadAttention;
-    $mtd: "forward"($self_ref, &$preg[float32] query, &$preg[float32] key, &$preg[float32] value, Option[&$pbuf[bool]] attn_mask <- None, bool need_weights <- true, bool is_causal <- false) -> ($preg[float32] attn_out, Option[$preg[float32]] attn_weights);
+    $mtd: "forward"(&$preg[float32] query, &$preg[float32] key, &$preg[float32] value, Option[&$pbuf[bool]] attn_mask <- None, bool need_weights <- true, bool is_causal <- false) -> ($preg[float32] attn_out, Option[$preg[float32]] attn_weights);
 }
 $cls: "KerasMultiHeadAttention"{ $mtd: "new"(usize num_heads, usize key_dim, Option[usize] value_dim <- None, float64 dropout <- 0.0) -> KerasMultiHeadAttention; }
 $cls: "KerasAttention"         { $mtd: "new"(bool use_scale <- false, str score_mode <- "dot") -> KerasAttention; }
@@ -321,32 +321,32 @@ $cls: "Transformer"            { $mtd: "new"(usize d_model <- 512u, usize nhead 
 $cls: "AdditiveAttention"      { $mtd: "new"(bool use_scale <- true) -> AdditiveAttention; }
 $cls: "RotaryPositionEmbedding"{ $field: $pbuf[float32] cos_cached; $field: $pbuf[float32] sin_cached; $mtd: "new"(usize dim, usize max_seq_len <- 4096u, float64 base <- 10000.0) -> RotaryPositionEmbedding; }
 $cls: "RotaryEmbeddingYaRN"    { $field: $pbuf[float32] cos_cached; $field: $pbuf[float32] sin_cached; $mtd: "new"(usize dim, usize original_max_position_embeddings <- 4096u, float64 factor <- 8.0, float64 base <- 10000.0) -> RotaryEmbeddingYaRN; }
-$cls: "StaticKVCache"          { $field: $pbuf[float16] k_cache; $field: $pbuf[float16] v_cache; $mtd: "new"(usize max_batch, usize num_kv_heads, usize max_seq_len, usize head_dim) -> StaticKVCache; $mtd: "update"($mut self, usize cache_pos, &$preg[float16] k_val, &$preg[float16] v_val) -> ($pbuf[float16] keys, $pbuf[float16] values); }
+$cls: "StaticKVCache"          { $field: $pbuf[float16] k_cache; $field: $pbuf[float16] v_cache; $mtd: "new"(usize max_batch, usize num_kv_heads, usize max_seq_len, usize head_dim) -> StaticKVCache; $mtd: "update"(usize cache_pos, &$preg[float16] k_val, &$preg[float16] v_val) -> ($pbuf[float16] keys, $pbuf[float16] values); }
 $cls: "SlidingWindowMask"      { $field: $pbuf[bool] mask; $mtd: "new"(usize seq_len, usize window_size) -> SlidingWindowMask; }
-$cls: "GroupedQueryAttention"  { $field: Linear q_proj; $field: Linear k_proj; $field: Linear v_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize num_kv_heads, bool qkv_bias <- false) -> GroupedQueryAttention; $mtd: "forward"($self_ref, &$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16]; }
+$cls: "GroupedQueryAttention"  { $field: Linear q_proj; $field: Linear k_proj; $field: Linear v_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize num_kv_heads, bool qkv_bias <- false) -> GroupedQueryAttention; $mtd: "forward"(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16]; }
 $cls: "MultiHeadLatentAttention"{ $field: Linear kv_a_proj; $field: Linear kv_b_proj; $field: Linear q_proj; $field: Linear o_proj; $mtd: "new"(usize d_model, usize num_heads, usize kv_lora_rank, usize q_lora_rank) -> MultiHeadLatentAttention; }
-$cls: "SwiGLUFFN"              { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> SwiGLUFFN; $mtd: "forward"($self_ref, &$preg[float16] x) -> $preg[float16]; }
+$cls: "SwiGLUFFN"              { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> SwiGLUFFN; $mtd: "forward"(&$preg[float16] x) -> $preg[float16]; }
 $cls: "GeGLUFFN"               { $field: Linear gate_proj; $field: Linear up_proj; $field: Linear down_proj; $mtd: "new"(usize d_model, usize hidden_dim) -> GeGLUFFN; }
-$cls: "TopKRouter"             { $field: $param[float32] gate_weight; $mtd: "new"(usize d_model, usize num_experts, usize top_k <- 2u, bool norm_topk_prob <- true) -> TopKRouter; $mtd: "forward"($self_ref, &$preg[float16] hidden) -> ($pslice[float16] dispatch, $preg[float32] aux_load_balance_loss); }
+$cls: "TopKRouter"             { $field: $param[float32] gate_weight; $mtd: "new"(usize d_model, usize num_experts, usize top_k <- 2u, bool norm_topk_prob <- true) -> TopKRouter; $mtd: "forward"(&$preg[float16] hidden) -> ($pslice[float16] dispatch, $preg[float32] aux_load_balance_loss); }
 $cls: "MoEExpertGroup"         { $field: $plist[SwiGLUFFN] experts; $mtd: "new"(usize num_experts, usize d_model, usize hidden_dim) -> MoEExpertGroup; }
-$cls: "MixtureOfExpertsLayer"  { $field: TopKRouter router; $field: MoEExpertGroup expert_group; $field: Option[SwiGLUFFN] shared_expert; $mtd: "new"(usize d_model, usize hidden_dim, usize num_experts, usize top_k <- 2u, float64 capacity_factor <- 1.25) -> MixtureOfExpertsLayer; $mtd: "forward"($self_ref, &$preg[float16] x) -> ($preg[float16] out, $preg[float32] aux_loss); }
-$cls: "DlDiffExpertSlot"       { $field: str slot_key; $field: Module expert_module; $mtd: "new"(str slot_key, Module expert_module) -> DlDiffExpertSlot; $mtd: "forward"($self_ref, &$preg[float32] x) -> $preg[float32]; }
-$cls: "MlStaticExpertSlot"     { $field: str slot_key; $field: $static Any frozen_ml_estimator; $field: str bridge_policy; $mtd: "new"(str slot_key, &$static Any frozen_ml_estimator, str bridge_policy <- "StraightThrough") -> MlStaticExpertSlot; $mtd: "forward_ste"($self_ref, &$preg[float32] x) -> $preg[float32]; }
+$cls: "MixtureOfExpertsLayer"  { $field: TopKRouter router; $field: MoEExpertGroup expert_group; $field: Option[SwiGLUFFN] shared_expert; $mtd: "new"(usize d_model, usize hidden_dim, usize num_experts, usize top_k <- 2u, float64 capacity_factor <- 1.25) -> MixtureOfExpertsLayer; $mtd: "forward"(&$preg[float16] x) -> ($preg[float16] out, $preg[float32] aux_loss); }
+$cls: "DlDiffExpertSlot"       { $field: str slot_key; $field: Module expert_module; $mtd: "new"(str slot_key, Module expert_module) -> DlDiffExpertSlot; $mtd: "forward"(&$preg[float32] x) -> $preg[float32]; }
+$cls: "MlStaticExpertSlot"     { $field: str slot_key; $field: $static Any frozen_ml_estimator; $field: str bridge_policy; $mtd: "new"(str slot_key, &$static Any frozen_ml_estimator, str bridge_policy <- "StraightThrough") -> MlStaticExpertSlot; $mtd: "forward_ste"(&$preg[float32] x) -> $preg[float32]; }
 $cls: "StraightThroughBridge"  { $mtd: "combine"(&$preg[float32] router_probs, &$static Any frozen_ml_expert, &$plist[SwiGLUFFN] dl_experts, &$pslice[float32] dispatch) -> $preg[float32]; }
-$cls: "HybridResidualSpine"    { $field: Linear dl_proj; $mtd: "new"(usize ml_out_dim, usize d_model) -> HybridResidualSpine; $mtd: "forward"($self_ref, &$preg[float32] x_dl, &$static Mat[float64] ml_static_feat) -> $preg[float32]; }
-$cls: "HybridExpertRouter"     { $field: $param[float32] w_gate; $field: usize num_ml_slots; $field: usize num_dl_slots; $mtd: "new"(usize d_model, usize num_ml_slots, usize num_dl_slots, usize top_k <- 2u) -> HybridExpertRouter; $mtd: "route"($self_ref, &$preg[float32] x) -> ($pslice[float32] dispatch_indices, $preg[float32] gate_probs); }
+$cls: "HybridResidualSpine"    { $field: Linear dl_proj; $mtd: "new"(usize ml_out_dim, usize d_model) -> HybridResidualSpine; $mtd: "forward"(&$preg[float32] x_dl, &$static Mat[float64] ml_static_feat) -> $preg[float32]; }
+$cls: "HybridExpertRouter"     { $field: $param[float32] w_gate; $field: usize num_ml_slots; $field: usize num_dl_slots; $mtd: "new"(usize d_model, usize num_ml_slots, usize num_dl_slots, usize top_k <- 2u) -> HybridExpertRouter; $mtd: "route"(&$preg[float32] x) -> ($pslice[float32] dispatch_indices, $preg[float32] gate_probs); }
 $cls: "HybridMixtureOfExpertsLayer" {
     $field: HybridExpertRouter router;
     $field: $pdict[str, DlDiffExpertSlot] dl_lane_experts;    # Prefixed "dl::*" — trainable via optimizer
     $field: $static $dict ml_lane_experts;                    # Prefixed "ml::*" — frozen $static, excluded from named_parameters()
     $field: HybridResidualSpine residual_bridge;
     $mtd: "new"(HybridExpertRouter router, &$arr[DlDiffExpertSlot] dl_experts, &$static $arr[MlStaticExpertSlot] ml_experts, HybridResidualSpine residual_bridge) -> HybridMixtureOfExpertsLayer;
-    $mtd: "forward"($self_ref, &$preg[float32] x_dl, &$static Mat[float64] x_tab) -> ($preg[float32] out, $preg[float32] aux_loss);
+    $mtd: "forward"(&$preg[float32] x_dl, &$static Mat[float64] x_tab) -> ($preg[float32] out, $preg[float32] aux_loss);
 }
 $cls: "MambaSSMBlock"          { $field: $param[float32] a_log; $field: $param[float32] d_skip; $field: Linear in_proj; $field: Linear out_proj; $mtd: "new"(usize d_model, usize d_state <- 16u, usize d_conv <- 4u, usize expand <- 2u) -> MambaSSMBlock; }
 
 # Embeddings ($pslice sparse gradients), Dropout & Noise
-$cls: "Embedding"        { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, Option[usize] padding_idx <- None, bool sparse <- false) -> Embedding; $mtd: "forward"($self_ref, &TorchTensor[i64] indices) -> $preg[float32]; }
+$cls: "Embedding"        { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, Option[usize] padding_idx <- None, bool sparse <- false) -> Embedding; $mtd: "forward"(&TorchTensor[i64] indices) -> $preg[float32]; }
 $cls: "EmbeddingBag"     { $field: $param[float32] weight; $mtd: "new"(usize num_embeddings, usize embedding_dim, str mode <- "mean", bool sparse <- false) -> EmbeddingBag; }
 $cls: "Dropout"          { $mtd: "new"(float64 p <- 0.5, bool inplace <- false) -> Dropout; }
 $cls: "Dropout1d"        { $mtd: "new"(float64 p <- 0.5) -> Dropout1d; }
@@ -474,9 +474,9 @@ $cls: "NNFunctional" {
 }
 
 # All 22 PyTorch Losses + All 19 Keras Losses (explicitly declared)
-$cls: "L1Loss"                        { $mtd: "new"(str reduction <- "mean") -> L1Loss; $mtd: "call"($self_ref, &$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
-$cls: "MSELoss"                       { $mtd: "new"(str reduction <- "mean") -> MSELoss; $mtd: "call"($self_ref, &$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
-$cls: "CrossEntropyLoss"              { $mtd: "new"(str reduction <- "mean", float64 label_smoothing <- 0.0) -> CrossEntropyLoss; $mtd: "call"($self_ref, &$preg[float32] input, &TorchTensor[i64] target) -> $preg[float32]; }
+$cls: "L1Loss"                        { $mtd: "new"(str reduction <- "mean") -> L1Loss; $mtd: "call"(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
+$cls: "MSELoss"                       { $mtd: "new"(str reduction <- "mean") -> MSELoss; $mtd: "call"(&$preg[float32] input, &TorchTensor[float32] target) -> $preg[float32]; }
+$cls: "CrossEntropyLoss"              { $mtd: "new"(str reduction <- "mean", float64 label_smoothing <- 0.0) -> CrossEntropyLoss; $mtd: "call"(&$preg[float32] input, &TorchTensor[i64] target) -> $preg[float32]; }
 $cls: "CTCLoss"                       { $mtd: "new"(i64 blank <- 0, str reduction <- "mean", bool zero_infinity <- false) -> CTCLoss; }
 $cls: "NLLLoss"                       { $mtd: "new"(str reduction <- "mean") -> NLLLoss; }
 $cls: "PoissonNLLLoss"                { $mtd: "new"(bool log_input <- true) -> PoissonNLLLoss; }
@@ -534,7 +534,7 @@ $cls: "NNInit" {
     $mtd: "calculate_gain"(str nonlinearity, Option[float64] param <- None) -> float64;
 }
 
-$trait: KerasInitializer { $fn:"call"(&self, &$arr[usize] shape, TensorDType dtype <- TensorDType::Float32) -> $param[float32]; }
+$trait: KerasInitializer { $fn:"call"(&$arr[usize] shape, TensorDType dtype <- TensorDType::Float32) -> $param[float32]; }
 $cls: "GlorotUniform"    { $mtd: "new"(Option[u64] seed <- None) -> GlorotUniform; }
 $cls: "GlorotNormal"     { $mtd: "new"(Option[u64] seed <- None) -> GlorotNormal; }
 $cls: "HeUniform"        { $mtd: "new"(Option[u64] seed <- None) -> HeUniform; }
@@ -551,13 +551,13 @@ $cls: "ZerosInit"        { $mtd: "new"() -> ZerosInit; }
 $cls: "OnesInit"         { $mtd: "new"() -> OnesInit; }
 $cls: "IdentityInit"     { $mtd: "new"(float64 gain <- 1.0) -> IdentityInit; }
 
-$trait: KerasRegularizer      { $fn:"call"(&self, &$param[float32] x) -> $preg[float32]; }
+$trait: KerasRegularizer      { $fn:"call"(&$param[float32] x) -> $preg[float32]; }
 $cls: "L1Regularizer"         { $mtd: "new"(float64 l1 <- 0.01) -> L1Regularizer; }
 $cls: "L2Regularizer"         { $mtd: "new"(float64 l2 <- 0.01) -> L2Regularizer; }
 $cls: "L1L2Regularizer"       { $mtd: "new"(float64 l1 <- 0.0, float64 l2 <- 0.0) -> L1L2Regularizer; }
 $cls: "OrthogonalRegularizer" { $mtd: "new"(float64 factor <- 0.01, str mode <- "rows") -> OrthogonalRegularizer; }
 
-$trait: KerasConstraint  { $fn:"call"(&self, &$param[float32] w) -> $param[float32]; }
+$trait: KerasConstraint  { $fn:"call"(&$param[float32] w) -> $param[float32]; }
 $cls: "MaxNormConstraint"    { $mtd: "new"(float64 max_value <- 2.0, i32 axis <- 0) -> MaxNormConstraint; }
 $cls: "MinMaxNormConstraint" { $mtd: "new"(float64 min_value <- 0.0, float64 max_value <- 1.0, float64 rate <- 1.0, i32 axis <- 0) -> MinMaxNormConstraint; }
 $cls: "NonNegConstraint"     { $mtd: "new"() -> NonNegConstraint; }
@@ -753,7 +753,7 @@ $cls: "TransformerBlock" implements Module {
         $ret blk;
     }
 
-    $mtd: "forward"($self_ref, &$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
+    $mtd: "forward"(&$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
         $var: $preg[float16] h <- x + $cslf.attn.forward($cslf.attn_norm.forward(x), kv_cache);
         $ret h + $cslf.ffn.forward($cslf.ffn_norm.forward(h));
     }
@@ -799,7 +799,7 @@ $cls: "BasicBlock" implements Module {
             act: ReLU::new(false)?
         });
     }
-    $mtd: "forward"($self_ref, &$preg[float32] x) -> Result[$preg[float32], DlLayerError] {
+    $mtd: "forward"(&$preg[float32] x) -> Result[$preg[float32], DlLayerError] {
         $var: $preg[float32] h <- $cslf.act.forward(&$cslf.bn1.forward(&$cslf.conv1.forward(x)?)?)?;
         h <- $cslf.bn2.forward(&$cslf.conv2.forward(&h)?)?;
         $ret $cslf.act.forward(&(h + x));

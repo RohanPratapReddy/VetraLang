@@ -21,62 +21,62 @@ $enum: SaPoolKind       { QueuePool, NullPool, StaticPool, AssertionPool, AsyncA
 $enum: SaIsolationLevel { Autocommit, ReadUncommitted, ReadCommitted, RepeatableRead, Serializable }
 
 $cls: "SaPool" {
-    $mtd:"size"($self_ref) -> u32;
-    $mtd:"checkedin"($self_ref) -> u32;
-    $mtd:"checkedout"($self_ref) -> u32;
-    $mtd:"overflow"($self_ref) -> i32;
-    $mtd:"dispose"(&mut self) -> void;
+    $mtd:"size"() -> u32;
+    $mtd:"checkedin"() -> u32;
+    $mtd:"checkedout"() -> u32;
+    $mtd:"overflow"() -> i32;
+    $mtd:"dispose"() -> void;
 }
 $cls: "QueuePool"            { $field: SaPool base; }
 $cls: "NullPool"             { $field: SaPool base; }
 $cls: "StaticPool"           { $field: SaPool base; }
 $cls: "AsyncAdaptedQueuePool"{ $field: SaPool base; }
 
-$cls: "SaTransaction"         { $mtd:"commit"(&mut self) -> Result[void, DbError]; $mtd:"rollback"(&mut self) -> Result[void, DbError]; $mtd:"is_active"($self_ref) -> bool; }
+$cls: "SaTransaction"         { $mtd:"commit"() -> Result[void, DbError]; $mtd:"rollback"() -> Result[void, DbError]; $mtd:"is_active"() -> bool; }
 $cls: "SaRootTransaction"     { $field: SaTransaction tx; }
 $cls: "SaNestedTransaction"   { $field: SaTransaction tx; $field: str savepoint_name; }
-$cls: "SaTwoPhaseTransaction" { $field: SaTransaction tx; $mtd:"prepare"(&mut self) -> Result[void, DbError]; }
+$cls: "SaTwoPhaseTransaction" { $field: SaTransaction tx; $mtd:"prepare"() -> Result[void, DbError]; }
 
 $cls: "SaConnection" {
-    $mtd:"execute"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[SaCursorResult, DbError];
-    $mtd:"scalar"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[Option[Any], DbError];
-    $mtd:"scalars"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[SaScalarResult, DbError];
-    $mtd:"begin"(&mut self) -> Result[SaRootTransaction, DbError];
-    $mtd:"begin_nested"(&mut self) -> Result[SaNestedTransaction, DbError];
-    $mtd:"begin_twophase"(&mut self, Option[str] xid <- None) -> Result[SaTwoPhaseTransaction, DbError];
-    $mtd:"in_transaction"($self_ref) -> bool;
-    $mtd:"execution_options"(&mut self, Option[SaIsolationLevel] isolation_level <- None, bool stream_results <- false) -> &mut SaConnection;
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"execute"(Any statement, Option[Any] parameters <- None) -> Result[SaCursorResult, DbError];
+    $mtd:"scalar"(Any statement, Option[Any] parameters <- None) -> Result[Option[Any], DbError];
+    $mtd:"scalars"(Any statement, Option[Any] parameters <- None) -> Result[SaScalarResult, DbError];
+    $mtd:"begin"() -> Result[SaRootTransaction, DbError];
+    $mtd:"begin_nested"() -> Result[SaNestedTransaction, DbError];
+    $mtd:"begin_twophase"(Option[str] xid <- None) -> Result[SaTwoPhaseTransaction, DbError];
+    $mtd:"in_transaction"() -> bool;
+    $mtd:"execution_options"(Option[SaIsolationLevel] isolation_level <- None, bool stream_results <- false) -> &mut SaConnection;
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncSaConnection" {
-    $async $mtd:"execute"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[SaCursorResult, DbError];
-    $async $mtd:"scalar"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[Option[Any], DbError];
-    $async $mtd:"scalars"(&mut self, Any statement, Option[Any] parameters <- None) -> Result[SaScalarResult, DbError];
-    $async $mtd:"begin"(&mut self) -> Result[SaRootTransaction, DbError];
-    $async $mtd:"begin_nested"(&mut self) -> Result[SaNestedTransaction, DbError];
-    $async $mtd:"run_sync"(&mut self, fn(&mut SaConnection) -> Any sync_fn) -> Result[Any, DbError];
-    $async $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $async $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $async $mtd:"close"(&mut self) -> void;
+    $async $mtd:"execute"(Any statement, Option[Any] parameters <- None) -> Result[SaCursorResult, DbError];
+    $async $mtd:"scalar"(Any statement, Option[Any] parameters <- None) -> Result[Option[Any], DbError];
+    $async $mtd:"scalars"(Any statement, Option[Any] parameters <- None) -> Result[SaScalarResult, DbError];
+    $async $mtd:"begin"() -> Result[SaRootTransaction, DbError];
+    $async $mtd:"begin_nested"() -> Result[SaNestedTransaction, DbError];
+    $async $mtd:"run_sync"(fn(&mut SaConnection) -> Any sync_fn) -> Result[Any, DbError];
+    $async $mtd:"commit"() -> Result[void, DbError];
+    $async $mtd:"rollback"() -> Result[void, DbError];
+    $async $mtd:"close"() -> void;
 }
 
 $cls: "SaEngine" {
     $field: SaDialectKind dialect;
     $field: SaPool pool;
-    $mtd:"connect"(&mut self) -> Result[SaConnection, DbOperationalError];
-    $mtd:"begin"(&mut self) -> Result[SaConnection, DbOperationalError];
-    $mtd:"raw_connection"(&mut self) -> Result[$own dyn DbApiConnection, DbOperationalError];   # PENDING CONVENTION R2-F4-01 (owned trait object)
-    $mtd:"dispose"(&mut self) -> void;
+    $mtd:"connect"() -> Result[SaConnection, DbOperationalError];
+    $mtd:"begin"() -> Result[SaConnection, DbOperationalError];
+    $mtd:"raw_connection"() -> Result[$own dyn DbApiConnection, DbOperationalError];   # PENDING CONVENTION R2-F4-01 (owned trait object)
+    $mtd:"dispose"() -> void;
 }
 
 $cls: "AsyncSaEngine" {
     $field: SaDialectKind dialect;
-    $mtd:"connect"(&mut self) -> Result[AsyncSaConnection, DbOperationalError];
-    $mtd:"begin"(&mut self) -> Result[AsyncSaConnection, DbOperationalError];
-    $async $mtd:"dispose"(&mut self) -> void;
+    $mtd:"connect"() -> Result[AsyncSaConnection, DbOperationalError];
+    $mtd:"begin"() -> Result[AsyncSaConnection, DbOperationalError];
+    $async $mtd:"dispose"() -> void;
 }
 
 $fn:"sa_create_engine"(str url, bool echo <- false, u32 pool_size <- 5u32, u32 max_overflow <- 10u32, f64 pool_timeout <- 30.0, bool pool_pre_ping <- true, SaPoolKind poolclass <- SaPoolKind::QueuePool) -> Result[SaEngine, DbError];
@@ -89,7 +89,7 @@ $fn:"sa_engine_from_config"(&$dict[str, str] configuration, str prefix <- "sqlal
 # 2. SCHEMA, TYPES, CONSTRAINTS & REFLECTION (`sqlalchemy::schema`, `sqlalchemy::types`)
 
 ```vetra
-$cls: "SaType"        { $field: str sql_name; $mtd:"compile"($self_ref, SaDialectKind dialect) -> str; }
+$cls: "SaType"        { $field: str sql_name; $mtd:"compile"(SaDialectKind dialect) -> str; }
 $cls: "SaInteger"     { $field: SaType base; }
 $cls: "SaBigInteger"  { $field: SaType base; }
 $cls: "SaSmallInteger"{ $field: SaType base; }
@@ -123,29 +123,29 @@ $cls: "SaTable" {
     $field: Option[str] schema;
     $field: $dict[str, SaColumn] c;
     $static $method: "new"(str name, &mut SaMetaData metadata, &$list[SaColumn] columns) -> SaTable;
-    $mtd:"insert"($self_ref) -> SaInsert;
-    $mtd:"update"($self_ref) -> SaUpdate;
-    $mtd:"delete"($self_ref) -> SaDelete;
-    $mtd:"select"($self_ref) -> SaSelect;
-    $mtd:"create"(&self, &mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
-    $mtd:"drop"(&self, &mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
+    $mtd:"insert"() -> SaInsert;
+    $mtd:"update"() -> SaUpdate;
+    $mtd:"delete"() -> SaDelete;
+    $mtd:"select"() -> SaSelect;
+    $mtd:"create"(&mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
+    $mtd:"drop"(&mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
 }
 
 $cls: "SaMetaData" {
     $field: $dict[str, SaTable] tables;
     $static $method: "new"(Option[str] schema <- None) -> SaMetaData;
-    $mtd:"create_all"(&self, &mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
-    $mtd:"drop_all"(&self, &mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
-    $mtd:"reflect"(&mut self, &mut SaEngine bind, Option[str] schema <- None, bool views <- false) -> Result[void, DbError];
+    $mtd:"create_all"(&mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
+    $mtd:"drop_all"(&mut SaEngine bind, bool checkfirst <- true) -> Result[void, DbError];
+    $mtd:"reflect"(&mut SaEngine bind, Option[str] schema <- None, bool views <- false) -> Result[void, DbError];
 }
 
 $cls: "SaInspector" {
-    $mtd:"get_table_names"(&self, Option[str] schema <- None) -> Result[$list[str], DbError];
-    $mtd:"get_columns"(&self, str table_name, Option[str] schema <- None) -> Result[$list[$dict[str, Any]], DbError];
-    $mtd:"get_pk_constraint"(&self, str table_name) -> Result[$dict[str, Any], DbError];
-    $mtd:"get_foreign_keys"(&self, str table_name) -> Result[$list[$dict[str, Any]], DbError];
-    $mtd:"get_indexes"(&self, str table_name) -> Result[$list[$dict[str, Any]], DbError];
-    $mtd:"has_table"(&self, str table_name, Option[str] schema <- None) -> Result[bool, DbError];
+    $mtd:"get_table_names"(Option[str] schema <- None) -> Result[$list[str], DbError];
+    $mtd:"get_columns"(str table_name, Option[str] schema <- None) -> Result[$list[$dict[str, Any]], DbError];
+    $mtd:"get_pk_constraint"(str table_name) -> Result[$dict[str, Any], DbError];
+    $mtd:"get_foreign_keys"(str table_name) -> Result[$list[$dict[str, Any]], DbError];
+    $mtd:"get_indexes"(str table_name) -> Result[$list[$dict[str, Any]], DbError];
+    $mtd:"has_table"(str table_name, Option[str] schema <- None) -> Result[bool, DbError];
 }
 
 $fn:"sa_inspect"(Any subject) -> Result[SaInspector, DbError];
@@ -157,80 +157,80 @@ $fn:"sa_inspect"(Any subject) -> Result[SaInspector, DbError];
 
 ```vetra
 $cls: "SaColumnElement" {
-    $mtd:"label"($self_ref, str name) -> SaColumnElement;
-    $mtd:"cast"($self_ref, SaType typ) -> SaColumnElement;
-    $mtd:"asc"($self_ref) -> SaColumnElement;
-    $mtd:"desc"($self_ref) -> SaColumnElement;
-    $mtd:"in_"($self_ref, &$list[Any] values) -> SaColumnElement;
-    $mtd:"is_"($self_ref, Option[Any] other) -> SaColumnElement;
-    $mtd:"like"($self_ref, str pattern) -> SaColumnElement;
-    $mtd:"ilike"($self_ref, str pattern) -> SaColumnElement;
-    $mtd:"between"($self_ref, Any left, Any right) -> SaColumnElement;
+    $mtd:"label"(str name) -> SaColumnElement;
+    $mtd:"cast"(SaType typ) -> SaColumnElement;
+    $mtd:"asc"() -> SaColumnElement;
+    $mtd:"desc"() -> SaColumnElement;
+    $mtd:"in_"(&$list[Any] values) -> SaColumnElement;
+    $mtd:"is_"(Option[Any] other) -> SaColumnElement;
+    $mtd:"like"(str pattern) -> SaColumnElement;
+    $mtd:"ilike"(str pattern) -> SaColumnElement;
+    $mtd:"between"(Any left, Any right) -> SaColumnElement;
 }
 
 $cls: "SaBindParam"  { $static $method: "new"(str key, Option[Any] value <- None, Option[SaType] typ <- None) -> SaBindParam; }
-$cls: "SaTextClause" { $mtd:"bindparams"(&self, &$dict[str, Any] params) -> SaTextClause; $mtd:"columns"(&self, &$list[SaColumn] cols) -> SaTextClause; }
-$cls: "SaCTE"        { $field: str name; $mtd:"alias"($self_ref, Option[str] name <- None) -> SaAlias; }
-$cls: "SaSubquery"   { $field: $dict[str, SaColumnElement] c; $mtd:"alias"($self_ref, Option[str] name <- None) -> SaAlias; }
+$cls: "SaTextClause" { $mtd:"bindparams"(&$dict[str, Any] params) -> SaTextClause; $mtd:"columns"(&$list[SaColumn] cols) -> SaTextClause; }
+$cls: "SaCTE"        { $field: str name; $mtd:"alias"(Option[str] name <- None) -> SaAlias; }
+$cls: "SaSubquery"   { $field: $dict[str, SaColumnElement] c; $mtd:"alias"(Option[str] name <- None) -> SaAlias; }
 $cls: "SaAlias"      { $field: $dict[str, SaColumnElement] c; }
-$cls: "SaJoin"       { $mtd:"select"($self_ref) -> SaSelect; }
-$cls: "SaCase"       { $mtd:"otherwise"(&self, Any result) -> SaColumnElement; }
+$cls: "SaJoin"       { $mtd:"select"() -> SaSelect; }
+$cls: "SaCase"       { $mtd:"otherwise"(Any result) -> SaColumnElement; }
 
 $cls: "SaSelect" {
-    $mtd:"where"(&self, SaColumnElement criterion) -> SaSelect;
-    $mtd:"select_from"(&self, Any from_obj) -> SaSelect;
-    $mtd:"join"(&self, Any target, Option[SaColumnElement] onclause <- None, bool isouter <- false, bool full <- false) -> SaSelect;
-    $mtd:"outerjoin"(&self, Any target, Option[SaColumnElement] onclause <- None) -> SaSelect;
-    $mtd:"group_by"(&self, &$list[SaColumnElement] clauses) -> SaSelect;
-    $mtd:"having"(&self, SaColumnElement criterion) -> SaSelect;
-    $mtd:"order_by"(&self, &$list[SaColumnElement] clauses) -> SaSelect;
-    $mtd:"distinct"(&self) -> SaSelect;
-    $mtd:"limit"(&self, u64 limit) -> SaSelect;
-    $mtd:"offset"(&self, u64 offset) -> SaSelect;
-    $mtd:"cte"(&self, Option[str] name <- None, bool recursive <- false) -> SaCTE;
-    $mtd:"subquery"(&self, Option[str] name <- None) -> SaSubquery;
-    $mtd:"options"(&self, &$list[SaLoaderOption] opts) -> SaSelect;
-    $mtd:"with_for_update"(&self, bool nowait <- false, bool skip_locked <- false, bool read <- false) -> SaSelect;
-    $mtd:"compile"($self_ref, Option[SaDialectKind] dialect <- None) -> str;
-    $mtd:"compile_checked"($self_ref, Option[SaDialectKind] dialect <- None) -> Result[str, SqlAlchemyError];   # ERR_SQL_ALCHEMY_COMPILE on unsupported constructs
+    $mtd:"where"(SaColumnElement criterion) -> SaSelect;
+    $mtd:"select_from"(Any from_obj) -> SaSelect;
+    $mtd:"join"(Any target, Option[SaColumnElement] onclause <- None, bool isouter <- false, bool full <- false) -> SaSelect;
+    $mtd:"outerjoin"(Any target, Option[SaColumnElement] onclause <- None) -> SaSelect;
+    $mtd:"group_by"(&$list[SaColumnElement] clauses) -> SaSelect;
+    $mtd:"having"(SaColumnElement criterion) -> SaSelect;
+    $mtd:"order_by"(&$list[SaColumnElement] clauses) -> SaSelect;
+    $mtd:"distinct"() -> SaSelect;
+    $mtd:"limit"(u64 limit) -> SaSelect;
+    $mtd:"offset"(u64 offset) -> SaSelect;
+    $mtd:"cte"(Option[str] name <- None, bool recursive <- false) -> SaCTE;
+    $mtd:"subquery"(Option[str] name <- None) -> SaSubquery;
+    $mtd:"options"(&$list[SaLoaderOption] opts) -> SaSelect;
+    $mtd:"with_for_update"(bool nowait <- false, bool skip_locked <- false, bool read <- false) -> SaSelect;
+    $mtd:"compile"(Option[SaDialectKind] dialect <- None) -> str;
+    $mtd:"compile_checked"(Option[SaDialectKind] dialect <- None) -> Result[str, SqlAlchemyError];   # ERR_SQL_ALCHEMY_COMPILE on unsupported constructs
 }
 
 $cls: "SaInsert" {
-    $mtd:"values"(&self, &$dict[str, Any] vals) -> SaInsert;
-    $mtd:"returning"(&self, &$list[SaColumnElement] cols) -> SaInsert;
-    $mtd:"on_conflict_do_nothing"(&self, Option[&$list[str]] index_elements <- None) -> SaInsert;
-    $mtd:"on_conflict_do_update"(&self, &$list[str] index_elements, &$dict[str, Any] set_) -> SaInsert;
+    $mtd:"values"(&$dict[str, Any] vals) -> SaInsert;
+    $mtd:"returning"(&$list[SaColumnElement] cols) -> SaInsert;
+    $mtd:"on_conflict_do_nothing"(Option[&$list[str]] index_elements <- None) -> SaInsert;
+    $mtd:"on_conflict_do_update"(&$list[str] index_elements, &$dict[str, Any] set_) -> SaInsert;
 }
 
 $cls: "SaUpdate" {
-    $mtd:"where"(&self, SaColumnElement criterion) -> SaUpdate;
-    $mtd:"values"(&self, &$dict[str, Any] vals) -> SaUpdate;
-    $mtd:"returning"(&self, &$list[SaColumnElement] cols) -> SaUpdate;
+    $mtd:"where"(SaColumnElement criterion) -> SaUpdate;
+    $mtd:"values"(&$dict[str, Any] vals) -> SaUpdate;
+    $mtd:"returning"(&$list[SaColumnElement] cols) -> SaUpdate;
 }
 
 $cls: "SaDelete" {
-    $mtd:"where"(&self, SaColumnElement criterion) -> SaDelete;
-    $mtd:"returning"(&self, &$list[SaColumnElement] cols) -> SaDelete;
+    $mtd:"where"(SaColumnElement criterion) -> SaDelete;
+    $mtd:"returning"(&$list[SaColumnElement] cols) -> SaDelete;
 }
 
-$cls: "SaRowMapping"   { $mtd:"get"($self_ref, str key) -> Option[Any]; $mtd:"keys"($self_ref) -> $list[str]; }
-$cls: "SaRow"          { $field: SaRowMapping _mapping; $mtd:"tuple"($self_ref) -> $list[Any]; }
-$cls: "SaScalarResult" { $mtd:"all"(&mut self) -> $list[Any]; $mtd:"first"(&mut self) -> Option[Any]; $mtd:"one"(&mut self) -> Result[Any, DbError]; $mtd:"one_or_none"(&mut self) -> Result[Option[Any], DbError]; $mtd:"unique"(&mut self) -> &mut SaScalarResult; }
-$cls: "SaMappingResult"{ $mtd:"all"(&mut self) -> $list[SaRowMapping]; $mtd:"first"(&mut self) -> Option[SaRowMapping]; $mtd:"one"(&mut self) -> Result[SaRowMapping, DbError]; }
+$cls: "SaRowMapping"   { $mtd:"get"(str key) -> Option[Any]; $mtd:"keys"() -> $list[str]; }
+$cls: "SaRow"          { $field: SaRowMapping _mapping; $mtd:"tuple"() -> $list[Any]; }
+$cls: "SaScalarResult" { $mtd:"all"() -> $list[Any]; $mtd:"first"() -> Option[Any]; $mtd:"one"() -> Result[Any, DbError]; $mtd:"one_or_none"() -> Result[Option[Any], DbError]; $mtd:"unique"() -> &mut SaScalarResult; }
+$cls: "SaMappingResult"{ $mtd:"all"() -> $list[SaRowMapping]; $mtd:"first"() -> Option[SaRowMapping]; $mtd:"one"() -> Result[SaRowMapping, DbError]; }
 
 $cls: "SaResult" {
-    $mtd:"all"(&mut self) -> $list[SaRow];
-    $mtd:"first"(&mut self) -> Option[SaRow];
-    $mtd:"one"(&mut self) -> Result[SaRow, DbError];
-    $mtd:"one_or_none"(&mut self) -> Result[Option[SaRow], DbError];
-    $mtd:"scalar"(&mut self) -> Option[Any];
-    $mtd:"scalar_one"(&mut self) -> Result[Any, DbError];
-    $mtd:"scalar_one_or_none"(&mut self) -> Result[Option[Any], DbError];
-    $mtd:"scalars"(&mut self, u32 index <- 0u32) -> SaScalarResult;
-    $mtd:"mappings"(&mut self) -> SaMappingResult;
-    $mtd:"unique"(&mut self) -> &mut SaResult;
-    $mtd:"partitions"(&mut self, Option[u32] size <- None) -> $list[$list[SaRow]];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"all"() -> $list[SaRow];
+    $mtd:"first"() -> Option[SaRow];
+    $mtd:"one"() -> Result[SaRow, DbError];
+    $mtd:"one_or_none"() -> Result[Option[SaRow], DbError];
+    $mtd:"scalar"() -> Option[Any];
+    $mtd:"scalar_one"() -> Result[Any, DbError];
+    $mtd:"scalar_one_or_none"() -> Result[Option[Any], DbError];
+    $mtd:"scalars"(u32 index <- 0u32) -> SaScalarResult;
+    $mtd:"mappings"() -> SaMappingResult;
+    $mtd:"unique"() -> &mut SaResult;
+    $mtd:"partitions"(Option[u32] size <- None) -> $list[$list[SaRow]];
+    $mtd:"close"() -> void;
 }
 $cls: "SaCursorResult" { $field: SaResult result; $field: i64 rowcount; $field: $list[Any] inserted_primary_key; }
 
@@ -265,7 +265,7 @@ $fn:"sa_bindparam"(str key, Option[Any] value <- None) -> SaBindParam;
 $cls: "SaRegistry" {
     $field: SaMetaData metadata;
     $static $method: "new"(Option[SaMetaData] metadata <- None) -> SaRegistry;
-    $mtd:"configure"(&mut self, bool cascade <- false) -> void;
+    $mtd:"configure"(bool cascade <- false) -> void;
 }
 
 $cls: "DeclarativeBase" {
@@ -290,58 +290,58 @@ $cls: "SaEventBus" {
 $cls: "SaSessionTransaction" {
     $field: bool is_active;
     $field: bool nested;
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
 }
 
 $cls: "SaSession" {
     $field: bool autoflush;
     $field: bool expire_on_commit;
-    $mtd:"add"(&mut self, Any instance) -> void;
-    $mtd:"add_all"(&mut self, &$list[Any] instances) -> void;
-    $mtd:"delete"(&mut self, Any instance) -> Result[void, DbError];
-    $mtd:"merge"(&mut self, Any instance, bool load <- true) -> Result[Any, DbError];
-    $mtd:"get"(&mut self, str entity_name, Any ident, Option[&$list[SaLoaderOption]] options <- None) -> Result[Option[Any], DbError];
-    $mtd:"get_one"(&mut self, str entity_name, Any ident) -> Result[Any, DbError];
-    $mtd:"execute"(&mut self, Any statement, Option[Any] params <- None) -> Result[SaResult, DbError];
-    $mtd:"scalar"(&mut self, Any statement, Option[Any] params <- None) -> Result[Option[Any], DbError];
-    $mtd:"scalars"(&mut self, Any statement, Option[Any] params <- None) -> Result[SaScalarResult, DbError];
-    $mtd:"flush"(&mut self, Option[&$list[Any]] objects <- None) -> Result[void, DbError];
-    $mtd:"refresh"(&mut self, Any instance, Option[&$list[str]] attribute_names <- None) -> Result[void, DbError];
-    $mtd:"expire"(&mut self, Any instance) -> void;
-    $mtd:"expire_all"(&mut self) -> void;
-    $mtd:"expunge"(&mut self, Any instance) -> void;
-    $mtd:"expunge_all"(&mut self) -> void;
-    $mtd:"begin"(&mut self) -> Result[SaSessionTransaction, DbError];
-    $mtd:"begin_nested"(&mut self) -> Result[SaSessionTransaction, DbError];
-    $mtd:"bulk_insert_mappings"(&mut self, str mapper_cls, &$list[$dict[str, Any]] mappings) -> Result[void, DbError];
-    $mtd:"bulk_update_mappings"(&mut self, str mapper_cls, &$list[$dict[str, Any]] mappings) -> Result[void, DbError];
-    $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"add"(Any instance) -> void;
+    $mtd:"add_all"(&$list[Any] instances) -> void;
+    $mtd:"delete"(Any instance) -> Result[void, DbError];
+    $mtd:"merge"(Any instance, bool load <- true) -> Result[Any, DbError];
+    $mtd:"get"(str entity_name, Any ident, Option[&$list[SaLoaderOption]] options <- None) -> Result[Option[Any], DbError];
+    $mtd:"get_one"(str entity_name, Any ident) -> Result[Any, DbError];
+    $mtd:"execute"(Any statement, Option[Any] params <- None) -> Result[SaResult, DbError];
+    $mtd:"scalar"(Any statement, Option[Any] params <- None) -> Result[Option[Any], DbError];
+    $mtd:"scalars"(Any statement, Option[Any] params <- None) -> Result[SaScalarResult, DbError];
+    $mtd:"flush"(Option[&$list[Any]] objects <- None) -> Result[void, DbError];
+    $mtd:"refresh"(Any instance, Option[&$list[str]] attribute_names <- None) -> Result[void, DbError];
+    $mtd:"expire"(Any instance) -> void;
+    $mtd:"expire_all"() -> void;
+    $mtd:"expunge"(Any instance) -> void;
+    $mtd:"expunge_all"() -> void;
+    $mtd:"begin"() -> Result[SaSessionTransaction, DbError];
+    $mtd:"begin_nested"() -> Result[SaSessionTransaction, DbError];
+    $mtd:"bulk_insert_mappings"(str mapper_cls, &$list[$dict[str, Any]] mappings) -> Result[void, DbError];
+    $mtd:"bulk_update_mappings"(str mapper_cls, &$list[$dict[str, Any]] mappings) -> Result[void, DbError];
+    $mtd:"commit"() -> Result[void, DbError];
+    $mtd:"rollback"() -> Result[void, DbError];
+    $mtd:"close"() -> void;
 }
 
 $cls: "AsyncSaSession" {
-    $mtd:"add"(&mut self, Any instance) -> void;
-    $mtd:"add_all"(&mut self, &$list[Any] instances) -> void;
-    $async $mtd:"delete"(&mut self, Any instance) -> Result[void, DbError];
-    $async $mtd:"merge"(&mut self, Any instance, bool load <- true) -> Result[Any, DbError];
-    $async $mtd:"get"(&mut self, str entity_name, Any ident) -> Result[Option[Any], DbError];
-    $async $mtd:"execute"(&mut self, Any statement, Option[Any] params <- None) -> Result[SaResult, DbError];
-    $async $mtd:"scalar"(&mut self, Any statement, Option[Any] params <- None) -> Result[Option[Any], DbError];
-    $async $mtd:"scalars"(&mut self, Any statement, Option[Any] params <- None) -> Result[SaScalarResult, DbError];
-    $async $mtd:"flush"(&mut self) -> Result[void, DbError];
-    $async $mtd:"refresh"(&mut self, Any instance) -> Result[void, DbError];
-    $async $mtd:"commit"(&mut self) -> Result[void, DbError];
-    $async $mtd:"rollback"(&mut self) -> Result[void, DbError];
-    $async $mtd:"close"(&mut self) -> void;
+    $mtd:"add"(Any instance) -> void;
+    $mtd:"add_all"(&$list[Any] instances) -> void;
+    $async $mtd:"delete"(Any instance) -> Result[void, DbError];
+    $async $mtd:"merge"(Any instance, bool load <- true) -> Result[Any, DbError];
+    $async $mtd:"get"(str entity_name, Any ident) -> Result[Option[Any], DbError];
+    $async $mtd:"execute"(Any statement, Option[Any] params <- None) -> Result[SaResult, DbError];
+    $async $mtd:"scalar"(Any statement, Option[Any] params <- None) -> Result[Option[Any], DbError];
+    $async $mtd:"scalars"(Any statement, Option[Any] params <- None) -> Result[SaScalarResult, DbError];
+    $async $mtd:"flush"() -> Result[void, DbError];
+    $async $mtd:"refresh"(Any instance) -> Result[void, DbError];
+    $async $mtd:"commit"() -> Result[void, DbError];
+    $async $mtd:"rollback"() -> Result[void, DbError];
+    $async $mtd:"close"() -> void;
 }
 
-$cls: "SessionMaker"      { $mtd:"call"($self_ref) -> Result[SaSession, DbError]; }
-$cls: "AsyncSessionMaker" { $mtd:"call"($self_ref) -> Result[AsyncSaSession, DbError]; }
-$cls: "ScopedSession"     { $mtd:"call"($self_ref) -> Result[SaSession, DbError]; $mtd:"remove"(&mut self) -> void; }
+$cls: "SessionMaker"      { $mtd:"call"() -> Result[SaSession, DbError]; }
+$cls: "AsyncSessionMaker" { $mtd:"call"() -> Result[AsyncSaSession, DbError]; }
+$cls: "ScopedSession"     { $mtd:"call"() -> Result[SaSession, DbError]; $mtd:"remove"() -> void; }
 
-$cls: "AlembicConfig"     { $static $method: "new"(str ini_file) -> AlembicConfig; $mtd:"set_main_option"(&mut self, str name, str val) -> void; }
+$cls: "AlembicConfig"     { $static $method: "new"(str ini_file) -> AlembicConfig; $mtd:"set_main_option"(str name, str val) -> void; }
 $cls: "AlembicOperations" {
     $static $method: "upgrade"(&AlembicConfig cfg, str revision <- "head") -> Result[void, DbError];
     $static $method: "downgrade"(&AlembicConfig cfg, str revision) -> Result[void, DbError];
@@ -440,57 +440,57 @@ Execution classes (all of sections 1-7): building statements (`sa_select`, `.whe
 $enum: SaFrameKind { Rows, Range, Groups }
 $struct: SaFrameBound { Option[i64] offset; bool unbounded; bool current_row; }     # offset None + unbounded = UNBOUNDED, current_row = CURRENT ROW
 $cls: "SaWindow" {
-    $mtd:"partition_by"(&self, &$list[SaColumnElement] cols) -> SaWindow;
-    $mtd:"order_by"(&self, &$list[SaColumnElement] cols) -> SaWindow;
-    $mtd:"frame"(&self, SaFrameKind kind, SaFrameBound start, SaFrameBound end) -> SaWindow;
-    $mtd:"exclude"(&self, str mode) -> SaWindow;                                    # "current row" | "group" | "ties" | "no others"
+    $mtd:"partition_by"(&$list[SaColumnElement] cols) -> SaWindow;
+    $mtd:"order_by"(&$list[SaColumnElement] cols) -> SaWindow;
+    $mtd:"frame"(SaFrameKind kind, SaFrameBound start, SaFrameBound end) -> SaWindow;
+    $mtd:"exclude"(str mode) -> SaWindow;                                    # "current row" | "group" | "ties" | "no others"
 }
 $cls: "SaColumnElementExt" {
-    $mtd:"over"($self_ref, Option[SaWindow] window <- None) -> SaColumnElement;
-    $mtd:"filter"($self_ref, SaColumnElement criterion) -> SaColumnElement;         # aggregate FILTER (WHERE ...)
-    $mtd:"within_group"($self_ref, &$list[SaColumnElement] order_by) -> SaColumnElement;   # percentile_cont / mode / string_agg ordering
-    $mtd:"collate"($self_ref, str collation) -> SaColumnElement;
-    $mtd:"op"($self_ref, str operator, SaColumnElement rhs) -> SaColumnElement;     # custom operator (e.g. "@>", "&&", "<->")
-    $mtd:"contains"($self_ref, Any other) -> SaColumnElement;
-    $mtd:"startswith"($self_ref, str prefix, bool autoescape <- false) -> SaColumnElement;
-    $mtd:"endswith"($self_ref, str suffix, bool autoescape <- false) -> SaColumnElement;
-    $mtd:"regexp_match"($self_ref, str pattern, Option[str] flags <- None) -> SaColumnElement;
-    $mtd:"concat"($self_ref, Any other) -> SaColumnElement;
-    $mtd:"is_distinct_from"($self_ref, Any other) -> SaColumnElement;
-    $mtd:"is_not_distinct_from"($self_ref, Any other) -> SaColumnElement;
-    $mtd:"not_in"($self_ref, &$list[Any] values) -> SaColumnElement;
-    $mtd:"nulls_first"($self_ref) -> SaColumnElement;
-    $mtd:"nulls_last"($self_ref) -> SaColumnElement;
-    $mtd:"any_"($self_ref) -> SaColumnElement;
-    $mtd:"all_"($self_ref) -> SaColumnElement;
-    $mtd:"distinct"($self_ref) -> SaColumnElement;
+    $mtd:"over"(Option[SaWindow] window <- None) -> SaColumnElement;
+    $mtd:"filter"(SaColumnElement criterion) -> SaColumnElement;         # aggregate FILTER (WHERE ...)
+    $mtd:"within_group"(&$list[SaColumnElement] order_by) -> SaColumnElement;   # percentile_cont / mode / string_agg ordering
+    $mtd:"collate"(str collation) -> SaColumnElement;
+    $mtd:"op"(str operator, SaColumnElement rhs) -> SaColumnElement;     # custom operator (e.g. "@>", "&&", "<->")
+    $mtd:"contains"(Any other) -> SaColumnElement;
+    $mtd:"startswith"(str prefix, bool autoescape <- false) -> SaColumnElement;
+    $mtd:"endswith"(str suffix, bool autoescape <- false) -> SaColumnElement;
+    $mtd:"regexp_match"(str pattern, Option[str] flags <- None) -> SaColumnElement;
+    $mtd:"concat"(Any other) -> SaColumnElement;
+    $mtd:"is_distinct_from"(Any other) -> SaColumnElement;
+    $mtd:"is_not_distinct_from"(Any other) -> SaColumnElement;
+    $mtd:"not_in"(&$list[Any] values) -> SaColumnElement;
+    $mtd:"nulls_first"() -> SaColumnElement;
+    $mtd:"nulls_last"() -> SaColumnElement;
+    $mtd:"any_"() -> SaColumnElement;
+    $mtd:"all_"() -> SaColumnElement;
+    $mtd:"distinct"() -> SaColumnElement;
 }
 $cls: "SaLateral"   { $field: $dict[str, SaColumnElement] c; }
-$cls: "SaValues"    { $mtd:"data"(&self, &$list[$list[Any]] rows) -> SaValues; $mtd:"alias"($self_ref, str name) -> SaAlias; }
+$cls: "SaValues"    { $mtd:"data"(&$list[$list[Any]] rows) -> SaValues; $mtd:"alias"(str name) -> SaAlias; }
 $cls: "SaTableSample" { $static $method: "new"(Any selectable, f64 percent, Option[str] method <- None) -> SaTableSample; }
-$cls: "SaExists"    { $mtd:"where"(&self, SaColumnElement criterion) -> SaExists; $mtd:"correlate"(&self, &$list[Any] froms) -> SaExists; }
+$cls: "SaExists"    { $mtd:"where"(SaColumnElement criterion) -> SaExists; $mtd:"correlate"(&$list[Any] froms) -> SaExists; }
 
 $cls: "SaSelectExt" {
-    $mtd:"lateral"($self_ref, Option[str] name <- None) -> SaLateral;
-    $mtd:"scalar_subquery"($self_ref) -> SaColumnElement;
-    $mtd:"exists"($self_ref) -> SaExists;
-    $mtd:"correlate"(&self, &$list[Any] froms) -> SaSelect;
-    $mtd:"correlate_except"(&self, &$list[Any] froms) -> SaSelect;
-    $mtd:"fetch"(&self, u64 count, bool with_ties <- false, bool percent <- false) -> SaSelect;     # FETCH FIRST n ROWS ONLY | WITH TIES
-    $mtd:"distinct_on"(&self, &$list[SaColumnElement] cols) -> SaSelect;                            # PostgreSQL DISTINCT ON
-    $mtd:"slice"(&self, u64 start, u64 stop) -> SaSelect;
-    $mtd:"add_columns"(&self, &$list[SaColumnElement] cols) -> SaSelect;
-    $mtd:"with_only_columns"(&self, &$list[SaColumnElement] cols) -> SaSelect;
-    $mtd:"column_descriptions"($self_ref) -> $list[$dict[str, Any]];
-    $mtd:"execution_options"(&self, &SaExecutionOptions opts) -> SaSelect;
-    $mtd:"prefix_with"(&self, str hint) -> SaSelect;
-    $mtd:"with_hint"(&self, SaTable table, str text, Option[SaDialectKind] dialect <- None) -> SaSelect;   # MSSQL/Oracle/MySQL table hints
-    $mtd:"intersect"(&self, SaSelect other) -> SaSelect;
-    $mtd:"intersect_all"(&self, SaSelect other) -> SaSelect;
-    $mtd:"except_"(&self, SaSelect other) -> SaSelect;
-    $mtd:"except_all"(&self, SaSelect other) -> SaSelect;
-    $mtd:"union_"(&self, SaSelect other) -> SaSelect;
-    $mtd:"union_all_"(&self, SaSelect other) -> SaSelect;
+    $mtd:"lateral"(Option[str] name <- None) -> SaLateral;
+    $mtd:"scalar_subquery"() -> SaColumnElement;
+    $mtd:"exists"() -> SaExists;
+    $mtd:"correlate"(&$list[Any] froms) -> SaSelect;
+    $mtd:"correlate_except"(&$list[Any] froms) -> SaSelect;
+    $mtd:"fetch"(u64 count, bool with_ties <- false, bool percent <- false) -> SaSelect;     # FETCH FIRST n ROWS ONLY | WITH TIES
+    $mtd:"distinct_on"(&$list[SaColumnElement] cols) -> SaSelect;                            # PostgreSQL DISTINCT ON
+    $mtd:"slice"(u64 start, u64 stop) -> SaSelect;
+    $mtd:"add_columns"(&$list[SaColumnElement] cols) -> SaSelect;
+    $mtd:"with_only_columns"(&$list[SaColumnElement] cols) -> SaSelect;
+    $mtd:"column_descriptions"() -> $list[$dict[str, Any]];
+    $mtd:"execution_options"(&SaExecutionOptions opts) -> SaSelect;
+    $mtd:"prefix_with"(str hint) -> SaSelect;
+    $mtd:"with_hint"(SaTable table, str text, Option[SaDialectKind] dialect <- None) -> SaSelect;   # MSSQL/Oracle/MySQL table hints
+    $mtd:"intersect"(SaSelect other) -> SaSelect;
+    $mtd:"intersect_all"(SaSelect other) -> SaSelect;
+    $mtd:"except_"(SaSelect other) -> SaSelect;
+    $mtd:"except_all"(SaSelect other) -> SaSelect;
+    $mtd:"union_"(SaSelect other) -> SaSelect;
+    $mtd:"union_all_"(SaSelect other) -> SaSelect;
 }
 
 $fn:"sa_over"(SaColumnElement fn_call, Option[&$list[SaColumnElement]] partition_by <- None, Option[&$list[SaColumnElement]] order_by <- None) -> SaColumnElement;
@@ -525,28 +525,28 @@ $enum: SaGenericFunction {
 
 # ---------- DML forms ----------
 $cls: "SaInsertExt" {
-    $mtd:"from_select"(&self, &$list[str] names, SaSelect select, bool include_defaults <- true) -> SaInsert;
-    $mtd:"inline"(&self) -> SaInsert;
-    $mtd:"with_cte"(&self, SaCTE cte) -> SaInsert;
-    $mtd:"on_duplicate_key_update"(&self, &$dict[str, Any] set_) -> SaInsert;                       # MySQL/MariaDB dialect
-    $mtd:"on_conflict_do_update_where"(&self, &$list[str] index_elements, &$dict[str, Any] set_, SaColumnElement where_) -> SaInsert;
-    $mtd:"on_conflict_on_constraint"(&self, str constraint_name) -> SaInsert;                      # PostgreSQL
-    $mtd:"values_many"(&self, &$list[$dict[str, Any]] rows) -> SaInsert;                           # multi-VALUES
+    $mtd:"from_select"(&$list[str] names, SaSelect select, bool include_defaults <- true) -> SaInsert;
+    $mtd:"inline"() -> SaInsert;
+    $mtd:"with_cte"(SaCTE cte) -> SaInsert;
+    $mtd:"on_duplicate_key_update"(&$dict[str, Any] set_) -> SaInsert;                       # MySQL/MariaDB dialect
+    $mtd:"on_conflict_do_update_where"(&$list[str] index_elements, &$dict[str, Any] set_, SaColumnElement where_) -> SaInsert;
+    $mtd:"on_conflict_on_constraint"(str constraint_name) -> SaInsert;                      # PostgreSQL
+    $mtd:"values_many"(&$list[$dict[str, Any]] rows) -> SaInsert;                           # multi-VALUES
 }
 $cls: "SaUpdateExt" {
-    $mtd:"from_"(&self, &$list[Any] froms) -> SaUpdate;                                              # UPDATE .. FROM (PG/SQLite/MSSQL)
-    $mtd:"ordered_values"(&self, &$list[(str, Any)] pairs) -> SaUpdate;                              # MySQL SET order matters
-    $mtd:"with_hint"(&self, str text) -> SaUpdate;
-    $mtd:"execution_options"(&self, &SaExecutionOptions opts) -> SaUpdate;
+    $mtd:"from_"(&$list[Any] froms) -> SaUpdate;                                              # UPDATE .. FROM (PG/SQLite/MSSQL)
+    $mtd:"ordered_values"(&$list[(str, Any)] pairs) -> SaUpdate;                              # MySQL SET order matters
+    $mtd:"with_hint"(str text) -> SaUpdate;
+    $mtd:"execution_options"(&SaExecutionOptions opts) -> SaUpdate;
 }
 $cls: "SaDeleteExt" {
-    $mtd:"using"(&self, &$list[Any] froms) -> SaDelete;                                              # DELETE .. USING (PG), multi-table (MySQL)
-    $mtd:"with_hint"(&self, str text) -> SaDelete;
+    $mtd:"using"(&$list[Any] froms) -> SaDelete;                                              # DELETE .. USING (PG), multi-table (MySQL)
+    $mtd:"with_hint"(str text) -> SaDelete;
 }
-$cls: "SaMerge"  { $static $method: "new"(SaTable target, Any source, SaColumnElement on) -> SaMerge; $mtd:"when_matched_update"(&self, &$dict[str, Any] set_) -> SaMerge; $mtd:"when_matched_delete"(&self) -> SaMerge; $mtd:"when_not_matched_insert"(&self, &$dict[str, Any] vals) -> SaMerge; }   # MERGE (Oracle/MSSQL/PG 15+)
+$cls: "SaMerge"  { $static $method: "new"(SaTable target, Any source, SaColumnElement on) -> SaMerge; $mtd:"when_matched_update"(&$dict[str, Any] set_) -> SaMerge; $mtd:"when_matched_delete"() -> SaMerge; $mtd:"when_not_matched_insert"(&$dict[str, Any] vals) -> SaMerge; }   # MERGE (Oracle/MSSQL/PG 15+)
 
 # ---------- DDL constructs ----------
-$cls: "SaDDLElement" { $mtd:"compile"($self_ref, Option[SaDialectKind] dialect <- None) -> str; $mtd:"execute_if"(&self, SaDialectKind dialect) -> SaDDLElement; }
+$cls: "SaDDLElement" { $mtd:"compile"(Option[SaDialectKind] dialect <- None) -> str; $mtd:"execute_if"(SaDialectKind dialect) -> SaDDLElement; }
 $fn:"sa_create_table"(SaTable t, bool if_not_exists <- false) -> SaDDLElement;
 $fn:"sa_drop_table"(SaTable t, bool if_exists <- false) -> SaDDLElement;
 $fn:"sa_create_index"(SaIndex i, bool if_not_exists <- false) -> SaDDLElement;
@@ -560,9 +560,9 @@ $cls: "SaIdentity"   { $static $method: "new"(bool always <- false, i64 start <-
 $cls: "SaServerDefault" { $static $method: "new"(str sqltext) -> SaServerDefault; }
 $cls: "SaTypeDecorator" {                                                                               # user-defined column types
     $field: SaType impl_type;
-    $mtd:"process_bind_param"(&self, Any value, SaDialectKind dialect) -> Result[Any, DbDataError];
-    $mtd:"process_result_value"(&self, Any value, SaDialectKind dialect) -> Result[Any, DbDataError];
-    $mtd:"cache_ok"($self_ref) -> bool;                                                                 # must be true for statement-cache eligibility
+    $mtd:"process_bind_param"(Any value, SaDialectKind dialect) -> Result[Any, DbDataError];
+    $mtd:"process_result_value"(Any value, SaDialectKind dialect) -> Result[Any, DbDataError];
+    $mtd:"cache_ok"() -> bool;                                                                 # must be true for statement-cache eligibility
 }
 $cls: "SaDialectTypes" {                                                                                # dialect-specific types
     $static $method: "pg_jsonb"() -> SaType;  $static $method: "pg_hstore"() -> SaType;  $static $method: "pg_inet"() -> SaType;  $static $method: "pg_cidr"() -> SaType;
@@ -655,40 +655,40 @@ $struct: SaMapperArgs {
 
 # ---------- Session depth ----------
 $cls: "SaSessionExt" {
-    $mtd:"no_autoflush"(&mut self) -> SaNoAutoflushGuard;                       # RAII: restores autoflush on $drop
-    $mtd:"in_transaction"($self_ref) -> bool;
-    $mtd:"in_nested_transaction"($self_ref) -> bool;
-    $mtd:"is_modified"($self_ref, Any instance, bool include_collections <- true) -> bool;
-    $mtd:"new_instances"($self_ref) -> $set[Any];
-    $mtd:"dirty_instances"($self_ref) -> $set[Any];
-    $mtd:"deleted_instances"($self_ref) -> $set[Any];
-    $mtd:"identity_map_len"($self_ref) -> u64;
-    $mtd:"get_bind"($self_ref, Option[str] mapper <- None) -> Option[SaEngine];
-    $mtd:"connection"(&mut self) -> Result[SaConnection, DbError];
-    $mtd:"stream"(&mut self, Any statement, Option[Any] params <- None) -> $iter[Result[SaRow, DbError]];       # server-side cursor; ASYNC form on AsyncSaSession
-    $mtd:"refresh_with_for_update"(&mut self, Any instance, bool nowait <- false, bool skip_locked <- false) -> Result[void, DbError];
-    $mtd:"enable_relationship_loading"(&mut self, Any instance) -> void;
-    $mtd:"bulk_save_objects"(&mut self, &$list[Any] objects, bool return_defaults <- false) -> Result[void, DbError];
-    $mtd:"invalidate"(&mut self) -> void;
-    $mtd:"reset"(&mut self) -> void;
+    $mtd:"no_autoflush"() -> SaNoAutoflushGuard;                       # RAII: restores autoflush on $drop
+    $mtd:"in_transaction"() -> bool;
+    $mtd:"in_nested_transaction"() -> bool;
+    $mtd:"is_modified"(Any instance, bool include_collections <- true) -> bool;
+    $mtd:"new_instances"() -> $set[Any];
+    $mtd:"dirty_instances"() -> $set[Any];
+    $mtd:"deleted_instances"() -> $set[Any];
+    $mtd:"identity_map_len"() -> u64;
+    $mtd:"get_bind"(Option[str] mapper <- None) -> Option[SaEngine];
+    $mtd:"connection"() -> Result[SaConnection, DbError];
+    $mtd:"stream"(Any statement, Option[Any] params <- None) -> $iter[Result[SaRow, DbError]];       # server-side cursor; ASYNC form on AsyncSaSession
+    $mtd:"refresh_with_for_update"(Any instance, bool nowait <- false, bool skip_locked <- false) -> Result[void, DbError];
+    $mtd:"enable_relationship_loading"(Any instance) -> void;
+    $mtd:"bulk_save_objects"(&$list[Any] objects, bool return_defaults <- false) -> Result[void, DbError];
+    $mtd:"invalidate"() -> void;
+    $mtd:"reset"() -> void;
     $mtd:"close_all"() -> void;
-    $mtd:"make_transient"(&mut self, Any instance) -> void;
-    $mtd:"make_transient_to_detached"(&mut self, Any instance) -> void;
+    $mtd:"make_transient"(Any instance) -> void;
+    $mtd:"make_transient_to_detached"(Any instance) -> void;
 }
 $cls: "AsyncSaSessionExt" {
-    $async $mtd:"stream"(&mut self, Any statement, Option[Any] params <- None) -> $iter[Result[SaRow, DbError]];
-    $async $mtd:"stream_scalars"(&mut self, Any statement) -> $iter[Result[Any, DbError]];
-    $async $mtd:"run_sync"(&mut self, fn(&mut SaSession) -> Any sync_fn) -> Result[Any, DbError];
-    $async $mtd:"begin"(&mut self) -> Result[SaSessionTransaction, DbError];
-    $async $mtd:"begin_nested"(&mut self) -> Result[SaSessionTransaction, DbError];
-    $async $mtd:"connection"(&mut self) -> Result[AsyncSaConnection, DbError];
-    $async $mtd:"get_one"(&mut self, str entity_name, Any ident) -> Result[Any, DbError];
-    $async $mtd:"expire_all_async"(&mut self) -> void;
-    $async $mtd:"aclose"(&mut self) -> void;
-    $mtd:"awaitable_attrs"($self_ref, Any instance) -> SaAwaitableAttrs;         # AsyncAttrs: `await obj.awaitable_attrs.orders`
+    $async $mtd:"stream"(Any statement, Option[Any] params <- None) -> $iter[Result[SaRow, DbError]];
+    $async $mtd:"stream_scalars"(Any statement) -> $iter[Result[Any, DbError]];
+    $async $mtd:"run_sync"(fn(&mut SaSession) -> Any sync_fn) -> Result[Any, DbError];
+    $async $mtd:"begin"() -> Result[SaSessionTransaction, DbError];
+    $async $mtd:"begin_nested"() -> Result[SaSessionTransaction, DbError];
+    $async $mtd:"connection"() -> Result[AsyncSaConnection, DbError];
+    $async $mtd:"get_one"(str entity_name, Any ident) -> Result[Any, DbError];
+    $async $mtd:"expire_all_async"() -> void;
+    $async $mtd:"aclose"() -> void;
+    $mtd:"awaitable_attrs"(Any instance) -> SaAwaitableAttrs;         # AsyncAttrs: `await obj.awaitable_attrs.orders`
 }
-$cls: "AsyncScopedSession" { $mtd:"call"($self_ref) -> Result[AsyncSaSession, DbError]; $async $mtd:"remove"(&mut self) -> void; $static $method: "new"(AsyncSessionMaker factory, fn() -> u64 scopefunc) -> AsyncScopedSession; }
-$cls: "SaAwaitableAttrs" { $async $mtd:"load"(&self, str attr) -> Result[Any, DbError]; }
+$cls: "AsyncScopedSession" { $mtd:"call"() -> Result[AsyncSaSession, DbError]; $async $mtd:"remove"() -> void; $static $method: "new"(AsyncSessionMaker factory, fn() -> u64 scopefunc) -> AsyncScopedSession; }
+$cls: "SaAwaitableAttrs" { $async $mtd:"load"(str attr) -> Result[Any, DbError]; }
 $fn:"sa_make_transient"(Any instance) -> void;
 $fn:"sa_make_transient_to_detached"(Any instance) -> void;
 $fn:"sa_close_all_sessions"() -> void;
@@ -721,7 +721,7 @@ $cls: "AlembicOp" {
     $static $method: "get_bind"() -> SaConnection;
     $static $method: "f"(str name) -> str;                                                                     # naming-convention token
 }
-$cls: "AlembicBatchOps" { $mtd:"add_column"(&mut self, SaColumn c) -> void; $mtd:"drop_column"(&mut self, str name) -> void; $mtd:"alter_column"(&mut self, str name, Option[SaType] type_ <- None, Option[bool] nullable <- None) -> void; $mtd:"create_index"(&mut self, str name, &$list[str] cols) -> void; $mtd:"drop_constraint"(&mut self, str name) -> void; }
+$cls: "AlembicBatchOps" { $mtd:"add_column"(SaColumn c) -> void; $mtd:"drop_column"(str name) -> void; $mtd:"alter_column"(str name, Option[SaType] type_ <- None, Option[bool] nullable <- None) -> void; $mtd:"create_index"(str name, &$list[str] cols) -> void; $mtd:"drop_constraint"(str name) -> void; }
 $cls: "AlembicCommand" {
     $static $method: "init"(&AlembicConfig cfg, str directory, str template <- "generic") -> Result[void, DbError];
     $static $method: "current"(&AlembicConfig cfg, bool verbose <- false) -> Result[$list[str], DbError];

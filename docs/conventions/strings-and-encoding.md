@@ -447,24 +447,24 @@ The string subsystem provides native serialization, pretty-printing, and algebra
 
 ```vetra
 # 1. Vector Formatting
-$var: v <- $vec<f64, 3>[1.5, -2.25, 0.0]
+$var: v <- $vec[f64, 3][1.5, -2.25, 0.0]
 $var: str_v <- v.to_string(precision: 2)           # "[1.50, -2.25, 0.00]"
 
 # 2. Matrix Formatting & LaTeX Generation
-$var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
+$var: M <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]]
 $var: str_m <- M.to_string()                       # "[[1.0, 2.0], [3.0, 4.0]]"
 $var: ltx_m <- M.to_latex()                        # "\begin{bmatrix} 1.0 & 2.0 \\ 3.0 & 4.0 \end{bmatrix}"
 
 # 3. Polynomial Algebraic String Parsing & Formatting
-$var: p <- $poly<f64>[2.0, -3.0, 1.0]              # x^2 - 3x + 2
+$var: p <- $poly[f64][2.0, -3.0, 1.0]              # x^2 - 3x + 2
 $var: str_p <- p.to_algebraic_string()             # "x^2 - 3x + 2"
 
 # Parsing polynomial string representation into $poly container
-$var: parsed_p <- $poly<f64>::parse("3x^3 - 5x + 4")
+$var: parsed_p <- $poly[f64]::parse("3x^3 - 5x + 4")
 $var: deg <- parsed_p.degree()                     # 3
 ```
 
-Parsing contract: `$poly<T>::parse(&str) -> Result[$poly<T>, ParseError]` accepts terms `c`, `cx`, `x^n`, `cx^n` joined by `+`/`-`, optional spaces, integer exponents `>= 0`; `ParseError { column: uint64, expected: str }` points at the first offending column. `$vec`/`$mat`/`$tensor` provide `from_str` for the exact format `to_string` emits (round-trip guarantee for finite values; `NaN`/`Inf` round-trip as `nan`/`inf`/`-inf`).
+Parsing contract: `$poly[T]::parse(&str) -> Result[$poly[T], ParseError]` accepts terms `c`, `cx`, `x^n`, `cx^n` joined by `+`/`-`, optional spaces, integer exponents `>= 0`; `ParseError { column: uint64, expected: str }` points at the first offending column. `$vec`/`$mat`/`$tensor` provide `from_str` for the exact format `to_string` emits (round-trip guarantee for finite values; `NaN`/`Inf` round-trip as `nan`/`inf`/`-inf`).
 
 ---
 
@@ -510,7 +510,7 @@ Parsing contract: `$poly<T>::parse(&str) -> Result[$poly<T>, ParseError]` accept
 | **Translate** | `translate(s, table: &$dict[char32, Option[str]]) -> $own str`, `remove_chars(s, set)` | `None` deletes the character | $O(N)$ | Allocates |
 | **Transcoding** | `to_utf16(s: &str) -> $list[char16]`, `to_utf32(s: &str) -> $list[char32]` | Emits U+FFFD replacement or `Result` error on unpaired surrogates | $O(N)$ SIMD | Allocates target container in `$vmem` |
 | **Encode/decode to named charsets** | `encode(s, charset: &str, errors: ErrorPolicy) -> Result[$list[uint8], EncodeError]`, `decode(bytes, charset, errors) -> Result[$own str, DecodeError]` | Charsets: `utf-8`, `utf-16le/be`, `utf-32le/be`, `latin-1`, `windows-1252`, `ascii`, `shift_jis`, `gbk`, ... (table in [`std-encoding-library.md`](../std/core/std-encoding-library.md)); policies `strict`/`replace`/`ignore`/`escape` | $O(N)$ | Allocates |
-| **C string interop** | `to_cstr(s) -> Result[$own CString, NulError]`, `CStr::from_ptr(p: *const char8) -> &CStr` (`$unsafe`), `CStr::to_str(&self) -> Result[&str, Utf8Error]`, `c_strlen(p)` | `to_cstr` fails if `s` contains `\0` | $O(N)$ | `CString` owns a NUL-terminated copy |
+| **C string interop** | `to_cstr(s) -> Result[$own CString, NulError]`, `CStr::from_ptr(p: *const char8) -> &CStr` (`$unsafe`), `CStr::to_str() -> Result[&str, Utf8Error]` (read-only method), `c_strlen(p)` | `to_cstr` fails if `s` contains `\0` | $O(N)$ | `CString` owns a NUL-terminated copy |
 | **Hash** | `hash(s, hasher)`, `hash_ignore_ascii_case(s)` | Hashes the bytes (not the capacity) so equal strings hash equal; default hasher is SipHash-1-3-keyed per process (HashDoS-safe) | $O(N)$ | Read-only |
 
 ## 9.3 Specialized String & Byte Literal Forms (`GAP-CONV-03`)
@@ -520,7 +520,7 @@ In addition to standard UTF-8 literals (`"..."`), raw strings (`r"..."`), and mu
 | Literal Form | Resulting Type | Storage & Lifetime | Encoding & Escape Rules | Primary Use Case |
 | :--- | :--- | :--- | :--- | :--- |
 | **`f"..."`** | `$own str` (or static `&str` if `$comptime`-pure) | `$vmem.$tier2_dram` (or `$rodata` if folded) | Full UTF-8; `{expr}` and `{expr:fmt}` interpolation; `{{`/`}}` literal braces | Compile-time checked formatting & CLI/log output |
-| **`b"..."` / `br"..."`** | `&[uint8]` (coerces to `[uint8; N]`) | `$rodata` (program lifetime, `$static`) | ASCII (`0x00`–`0x7F`) + `\xNN` byte escapes only; `br"..."` disables escapes | Binary protocols, magic headers, SIMD byte tables |
+| **`b"..."` / `br"..."`** | `&[uint8]` (coerces to `Arr[uint8:N]`) | `$rodata` (program lifetime, `$static`) | ASCII (`0x00`–`0x7F`) + `\xNN` byte escapes only; `br"..."` disables escapes | Binary protocols, magic headers, SIMD byte tables |
 | **`c"..."` / `cr"..."`** | `&CStr` (`$std::ffi::CStr`) | `$rodata` (program lifetime, auto-appended `\0`) | Valid UTF-8 or non-zero `\xNN`; **interior `\0` forbidden** | Zero-copy NUL-terminated C FFI (`*const char8`) |
 
 1. **Compile-Time Checked `f"..."` Interpolation**:
@@ -559,7 +559,7 @@ $fn:"word_frequencies"(&str text) -> $dict[$own str, uint64] {
     $var: $dict[$own str, uint64] counts <- {};
     $var: $own str normalized <- $std::unicode::nfc(text);      # Section 10.1
     for token in normalized.split_whitespace() {
-        $var: &str word <- token.trim_matches(|c| { !c.is_alphanumeric() });
+        $var: &str word <- token.trim_matches($lambda(c): !c.is_alphanumeric());
         $if (word.is_empty()) { $continue; }
         $var: $own str key <- word.casefold();                  # Unicode-correct, not to_lower
         counts[key] <- counts.get(key).unwrap_or(0) + 1;
@@ -583,7 +583,7 @@ $fn:"read_lines"(&mut TcpStream sock, uint64 max_line) -> Result[$list[$own str]
     $var: $list[$own str] lines <- [];
     $var: Utf8Decoder dec <- Utf8Decoder::new();
     $var: $own str pending <- "";
-    $var: [uint8; 4096] buf;
+    $var: Arr[uint8:4096] buf;
     $loop {
         $var: n <- await sock.read(&mut buf)?;                 # ASYNC: returns $handle[uint64]
         $if (n == 0) { $break; }

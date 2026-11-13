@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete syntax, mathematical semantics, multi-scale comparisons, cumulative arithmetic, in-buffer bit shifts/rotations, multi-level assignments, and pointer/reference operators of **Vetra**.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE**: For the unified, exhaustive catalog of **all** constants (`$const`, `$static`, `$enum`, `$comptime`/`$eval`, `bool`/`$bool`, literals, numeric bounds, `$vmem`/ISA/compiler/diagnostic constants) and **all** language/stdlib containers, see `containers-and-constants.md`.
+- **NOTE**: For the unified, exhaustive catalog of **all** constants (`$const`, `$static`, `$enum`, `$comptime`/`$cmplreval`, `bool`/`$bool`, literals, numeric bounds, `$vmem`/ISA/compiler/diagnostic constants) and **all** language/stdlib containers, see `containers-and-constants.md`.
 
 ## Table of Contents
 1. Mathematical constants & complex notations (1.1 pi/e, 1.2 complex, 1.3 constant parity table, 1.4 imaginary-unit lexing & complex operators)
@@ -18,7 +18,7 @@
 10. Standard I/O, `printf`/`scanf`, `print`/`input` (10.1-10.3, 10.4 execution class, errors, migration)
 11. Tensor, matrix & Einstein operators (11.1 shapes, diagnostics, overload map)
 12. First-class algebraic containers & polynomial conventions
-13. `!==`, ranges, `<=>`, compound-assignment matrix
+13. `!==`, ranges, `<=>`, compound-assignment matrix, 13.5 the `[...]` operator (indexing, slicing, generic arguments, array literals)
 14. Operator precedence, cross-language inventory, edge cases (14.1-14.4)
 
 ---
@@ -702,7 +702,7 @@ The operator grammar integrates asynchronous routine spawning, lock-free channel
 | **`~>`** | Async Routine Spawn | Unary prefix / Binary | Low (Statement) | Dispatches `$routine`, `$micro_routine`, or `$nano_routine` asynchronously onto the target `$worker_pool` or default `$tc`. |
 | **`\|>`** | Serial Pipeline Stage Pipe | Binary Infix (Left) | Medium-Low | Connects sequential scalar pipeline stages through a clocked/triggered inter-stage `$latch` (`$pipelining: serial`). |
 | **`\|\|>`** | Parallel Superscalar Pipe | Binary Infix (Left) | Medium-Low | Fans out stage outputs across `W`-wide superscalar worker lanes / reservation stations retired by `$rob` (`$pipelining: parallel`). |
-| **`<-`** | Channel Send / Recv | Binary Infix | Assignment | Context-typed overload: `ch <- val` pushes into `$chan<T>`; `x <- ch` pulls atomically from `$chan<T>`. |
+| **`<-`** | Channel Send / Recv | Binary Infix | Assignment | Context-typed overload: `ch <- val` pushes into `$chan[T]`; `x <- ch` pulls atomically from `$chan[T]`. |
 | **`<&>`** | Atomic Work-Steal | Binary Infix | Assignment | Transfers half-deque batch from victim worker's Chase-Lev tail to thief worker (`victim_dq <&> thief_dq`). |
 | **`>>\|`** | Pipeline Data Forward | Binary Infix | Medium | Bypasses computed value across `$latch` boundaries directly to dependent downstream ALU/worker operand (`EX >>\| ID`). |
 
@@ -882,6 +882,7 @@ Across Vetra's **Compiler** ([compilation-engine.md](../engines/compilation-engi
 2. **Multi-Line Span Continuation**: Parenthesized conditions, slice/index chains, argument lists, and lines trailing with a binary/pipeline operator continue cleanly onto subsequent lines without emitting a premature `$TOK_SEMI`.
 3. **Single-Line Multiple Statements**: Explicit `;` remains required when packing two or more statements onto the same physical line (`$var: i32 a <- 1; $var: i32 b <- 2;`).
 4. **Best-Practice Style Law**: Although omitting trailing `;` is 100% valid everywhere (compiler, REPL/interpreter, and debugger), **ending every standalone statement with an explicit semicolon (`;`) remains Vetra's strongly recommended Best Practice** for unambiguous visual diffs, strict industrial lint profiles (`--pedantic-semi` / `$pedantic_semi: true`), and polyglot C/Rust readability.
+5. **Lambda bodies (R3-4)**: the body of a `$lambda` after its `:` is the rest of the logical line. In it `;` separates the lambda's own statements (`$lambda(int32 x): total += x; $ret total;`), so a lambda that is an argument ends at the first `,` / `)` / `]` / `}` at depth 0, and a lambda bound to a variable ends at the EOL of the binding statement. A lambda that needs braces should be a `$fn` instead (best practice, [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 30.1).
 
 ```vetra
 # Valid in Compiler, Interpreter & Debugger (EOL acts as implicit statement boundary):
@@ -1083,17 +1084,17 @@ User types hook these operators with `$operator: "<tok>"` ([`oop-and-meta-progra
 > **PENDING CONVENTION (R2-A4-04)**: `oop-and-meta-programming.md` Section 10 enumerates `$operator:` hooks only for arithmetic (`+ - *`) and tensor operators (`@ @* @@ *@ %*`). Hooks for shifts/rotates, indexing `[]`, call `()`, comparison (`== === <=>`), `//`, `%`, `**`, `~`, `!` are proposed to use the same `$operator: "<token>"` spelling with the receiver convention of `struct,classes-and-functions.md`. See `gaps/A4.md`.
 
 ```vetra
-$fn:"conformable_chain"($mat<f32, 64, 128> A, $mat<f32, 128, 32> B, $mat<f32, 32, 16> C) -> $mat<f32, 64, 16> {
+$fn:"conformable_chain"($mat[f32, 64, 128] A, $mat[f32, 128, 32] B, $mat[f32, 32, 16] C) -> $mat[f32, 64, 16] {
     '''Static shapes are verified at compile time; a mismatch is E9102 before any code is generated.'''
     $ret (A @ B) @ C;                       # (64x128)(128x32) -> 64x32, then (64x32)(32x16) -> 64x16
 }
 
 $test: "tensor_operator_shapes" {
-    $var: $vec<f64, 3> x <- $vec<f64, 3>[1.0, 0.0, 0.0];
-    $var: $vec<f64, 3> y <- $vec<f64, 3>[0.0, 1.0, 0.0];
+    $var: $vec[f64, 3] x <- $vec[f64, 3][1.0, 0.0, 0.0];
+    $var: $vec[f64, 3] y <- $vec[f64, 3][0.0, 1.0, 0.0];
     $std::testing::assert_eq(x *@ y, 0.0);                       # orthogonal
-    $std::testing::assert_eq(x %* y, $vec<f64, 3>[0.0, 0.0, 1.0]);
-    $var: $mat<f64, 3, 3> d <- x @@ y;                           # outer product
+    $std::testing::assert_eq(x %* y, $vec[f64, 3][0.0, 0.0, 1.0]);
+    $var: $mat[f64, 3, 3] d <- x @@ y;                           # outer product
     $std::testing::assert_eq(d[0, 1], 1.0);
 }
 ```
@@ -1111,10 +1112,10 @@ In addition to scalar arithmetic and matrix operators, Vetra defines native math
 
 | Container / Operator | Type Signature / Notation | Description & Algebraic Properties |
 | :--- | :--- | :--- |
-| **`$vec`** | `$vec<T, N>` (static) / `$vec<T>` (dynamic) | Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, norms, and prefix scans `+++`. |
-| **`$mat`** | `$mat<T, R, C>` (static) / `$mat<T>` (dynamic) | Rank-2 algebraic matrix with strided layout; supports matrix multiply `@`, Hadamard `@*`, Frobenius inner `*@`, Kronecker `@@`, matrix power `**`, and eigensolvers `$eigval`/`$eigvec`. |
-| **`$tensor`** | `$tensor<T, [Dims...]>` / `$tensor<T, Rank>` | Rank-$N$ tensor; supports multi-axis broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`. |
-| **`$poly`** | `$poly<T, Deg>` / `$poly<T>` | Polynomial container represented over coefficient vector `$vec<T, Deg+1>`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, and calculus `$deriv`/`$integ`. |
+| **`$vec`** | `$vec[T, N]` (static) / `$vec[T]` (dynamic) | Rank-1 algebraic vector with 64-byte SIMD alignment; supports dot `*@`, cross `%*`, Hadamard `@*`, dyadic outer `@@`, norms, and prefix scans `+++`. |
+| **`$mat`** | `$mat[T, R, C]` (static) / `$mat[T]` (dynamic) | Rank-2 algebraic matrix with strided layout; supports matrix multiply `@`, Hadamard `@*`, Frobenius inner `*@`, Kronecker `@@`, matrix power `**`, and eigensolvers `$eigval`/`$eigvec`. |
+| **`$tensor`** | `$tensor[T, [Dims...]]` / `$tensor[T, Rank]` | Rank-$N$ tensor; supports multi-axis broadcasting `@*`, batch `@`, contraction `*@`, zero-memory diagonal view `$diagconv`, and Einstein summation `$einsum`. |
+| **`$poly`** | `$poly[T, Deg]` / `$poly[T]` | Polynomial container represented over coefficient vector `$vec[T, Deg+1]`; supports Cauchy convolution `*`, Euclidean `divmod` (`/`, `%`), GCD `/*`, LCM `*/`, and calculus `$deriv`/`$integ`. |
 | **`%*`** or **`$cross`** | Vector Cross Product | $\mathbf{u} \times \mathbf{v} \in \mathbb{R}^3$ (or 7D octonionic cross product $\mathbb{R}^7$). |
 | **`/*`** (Polynomial) | Polynomial GCD | Greatest Common Divisor polynomial $P /* Q$ via Euclidean polynomial division algorithm. |
 | **`*/`** (Polynomial) | Polynomial LCM | Least Common Multiple polynomial $P */ Q = (P \cdot Q) / (P /* Q)$. |
@@ -1124,22 +1125,22 @@ In addition to scalar arithmetic and matrix operators, Vetra defines native math
 
 ```vetra
 # Vector cross product and dyadic outer product
-$var: u <- $vec<f64, 3>[1.0, 0.0, 0.0]
-$var: v <- $vec<f64, 3>[0.0, 1.0, 0.0]
+$var: u <- $vec[f64, 3][1.0, 0.0, 0.0]
+$var: v <- $vec[f64, 3][0.0, 1.0, 0.0]
 $var: w_cross <- u %* v                            # [0.0, 0.0, 1.0]
-$var: M_dyadic <- u @@ v                           # $mat<f64, 3, 3>
+$var: M_dyadic <- u @@ v                           # $mat[f64, 3, 3]
 
 # Polynomial Cauchy product, GCD, and formal calculus
-$var: p1 <- $poly<f64>[2.0, -3.0, 1.0]             # x^2 - 3x + 2 = (x-1)(x-2)
-$var: p2 <- $poly<f64>[-1.0, 1.0]                  # x - 1
+$var: p1 <- $poly[f64][2.0, -3.0, 1.0]             # x^2 - 3x + 2 = (x-1)(x-2)
+$var: p2 <- $poly[f64][-1.0, 1.0]                  # x - 1
 $var: p_gcd <- p1 /* p2                            # GCD yields x - 1
 $var: p_lcm <- p1 */ p2                            # LCM yields x^2 - 3x + 2
 $var: dp <- $deriv(p1)                             # 2x - 3
 $var: rts <- $roots(p1)                            # [1.0, 2.0]
 
 # Matrix functional calculus: P(A) on square matrix
-$var: A <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
-$var: poly_on_mat <- p1(A)                         # Evaluates A^2 - 3A + 2I -> $mat<f64, 2, 2>
+$var: A <- $mat[f64, 2, 2][[1.0, 2.0], [3.0, 4.0]]
+$var: poly_on_mat <- p1(A)                         # Evaluates A^2 - 3A + 2I -> $mat[f64, 2, 2]
 ```
 
 
@@ -1220,6 +1221,29 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
 
 ---
 
+## 13.5 The Square-Bracket Operator `[...]`: Indexing, Slicing, Generic Arguments and Literals (R3-2, R3-3)
+
+Owner decision R3-2: Vetra uses square brackets for generic arguments **and** for Python-style indexing and slicing; angle brackets are never generic delimiters (`<`, `>` stay the comparison operators). One bracket pair therefore plays four roles, selected by position (the complete parser rules, edge cases and the ambiguity diagnostic are normative in [`oop-and-meta-programming.md`](oop-and-meta-programming.md) Section 10.4):
+
+| Form | Role | Position | Example |
+| :--- | :--- | :--- | :--- |
+| `T[args]` | generic arguments | after a type / trait / alias / generic-function name; always in type position | `$list[T]`, `$mat[f64, 3, 3]`, `Result[T, E]`, `$arr[u8, 64]` |
+| `v[i]`, `v[i, j]`, `v[.., k]` | indexing (multi-axis with commas, ellipsis `..`) | after a value expression | `xs[i]`, `M[r, c]`, `T[b, c, .., ..]` |
+| `v[a:b]`, `v[:n]`, `v[a..b]`, `v[a..=b]` | slicing (colon form of the struct document Section 12.3, or the range operators of Section 13.2) | after a value expression | `buf[0:64]`, `xs[a..b]` |
+| `[a, b, c]`, `[v; N]` | list / array literal | at the start of an expression | `[10, 20, 30]`, `[0u8; 64]` |
+
+- **Precedence.** Indexing, slicing and generic-argument application are all level 1 of the table in Section 14.1 (postfix, left to right); they bind tighter than every unary and binary operator, so `-xs[i] ** 2` is `((-(xs[i])) ** 2)`.
+- **Literals.** `[a, b, c]` is the element-list literal; `[value; N]` is the repeat literal and **the canonical way to define a fixed-size array at its declaration** (R3-3): `N` is a `$comptime` integer constant, `value` is copied `N` times for `Copy` types and produced once per slot by a `$fn` / `$lambda` for non-`Copy` types, `N = 0` is allowed, and the maximum size is the target's maximum object size. Full semantics and edge cases: [`datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) Section 6.7.
+- **Comparison chains are unaffected.** Because `<` / `>` are no longer bracket candidates, `a < b > c` has only the comparison reading (and is rejected as a chained comparison, Section 3.3c); `$list[$list[i32]]` closes with `]]`, never `>>`.
+
+```vetra
+$var: $list[i32] xs <- [3, 1, 4, 1, 5];                 # type position: generic argument; value position: literal
+$var: i32 a <- xs[0];                                   # index
+$var: $list[i32] mid <- xs[1:4];                        # slice
+Arr[uint8:16] iv <- [0u8; 16];                          # repeat literal
+$var: bool ok <- xs[0] < xs[1] && xs[2] > xs[3];        # < and > are only comparisons
+```
+
 # 14. OPERATOR PRECEDENCE, CROSS-LANGUAGE COMPARISON & EDGE CASES
 
 ## 14.1 Unified Operator Precedence & Associativity Table (Highest to Lowest)
@@ -1256,6 +1280,7 @@ Notes that follow from the table:
 4. **`~>` is low**: `~> f(x) + 1` is `~> (f(x) + 1)`; to spawn only the call and then use its result write `$await (~> f(x)) + 1`.
 5. **Assignment is an expression** with the value of the stored result, right associative: `a <- b <- 0` sets both.
 6. **Ternary nests to the right**: `a ? b : c ? d : e` is `a ? b : (c ? d : e)`.
+7. **`$lambda` is a primary expression with a greedy body**: `$lambda{$name}(*args, **kwargs)?: body` (R3-4, [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Section 30.1) behaves like a primary expression whose body extends to the end of the logical line or to the first `,` / `)` / `]` / `}` at depth 0, so it ranks below every operator in the table (it never appears as an operand without parentheses). `[` after a name is generic arguments or an index per Section 13.5.
 
 Golden precedence tests (each line: source, then the fully parenthesised parse that the compiler must produce with `vetra check --dump-ast=parens`):
 

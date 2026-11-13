@@ -2,7 +2,7 @@
 
 - **NOTE**: Member #2 of the **`std-linalg`** Standard Library Package ([`std-matrix-tensor-library.md`](std-matrix-tensor-library.md), `$default` scope). Defines `$std::linalg::vectors`, `$std::linalg::matrices`, `$std::linalg::structured`, `$std::linalg::sparse` (full `scipy.sparse` 7-format parity), `$std::linalg::csgraph` (full `scipy.sparse.csgraph` parity), and low-level BLAS/LAPACK bridges. For high-level property graphs, DAG/flow/community/matching algorithms, specialized trees, and graph/tree store formats, see [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md) and [`std-graphs-algorithms-library.md`](../graphs/std-graphs-algorithms-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE (round 2)**: every error is the typed `$enum` [`LinalgMatrixError`](#10-error-model-linalgmatrixerror-band-e12340e12359) (`@error_band("E12340..E12359")`, variants `ERR_LINALG_MATRIX_*`); bare variant names and `$string` errors of the earlier draft are retired. Receivers keep the dominant `$self_ref` / `$mut self` form (owner has not chosen the final notation; gap `R2-D4-01`). Execution classes are stated in section 6.
+- **NOTE (round 2)**: every error is the typed `$enum` [`LinalgMatrixError`](#10-error-model-linalgmatrixerror-band-e12340e12359) (`@error_band("E12340..E12359")`, variants `ERR_LINALG_MATRIX_*`); bare variant names and `$string` errors of the earlier draft are retired. Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Execution classes are stated in section 6.
 
 ## Table of contents
 
@@ -42,9 +42,9 @@ $cls: "Vec[T]" {
     $mtd: "ones"(u64 len) -> Vec[T];
     $mtd: "linspace"(float64 start, float64 stop, u64 count) -> Vec[float64];
     $mtd: "basis_e"(u64 len, u64 unit_idx) -> Vec[T];
-    $mtd: "norm"($self_ref, float64 p <- 2.0) -> float64;
-    $mtd: "normalize"($self_ref) -> Vec[T];
-    $mtd: "slice"($self_ref, $range[i64] r, i64 step <- 1) -> VecView[T];
+    $mtd: "norm"(float64 p <- 2.0) -> float64;
+    $mtd: "normalize"() -> Vec[T];
+    $mtd: "slice"($range[i64] r, i64 step <- 1) -> VecView[T];
 }
 
 $fn:"dot_product"[T](&Vec[T] u, &Vec[T] v) -> T;
@@ -94,29 +94,29 @@ $cls: "Mat[T]" {
     $mtd: "companion"(&$arr[T] monic_desc_coeffs) -> Mat[T];
 
     # Indexing, Slicing & Structural Views
-    $fn:"at"($self_ref, i64 r, i64 c) -> T;
-    $fn:"slice"($self_ref, $range[i64] rows, $range[i64] cols, i64 row_step <- 1, i64 col_step <- 1) -> MatView[T];
-    $fn:"slice_mut"($mut self, $range[i64] rows, $range[i64] cols) -> MatViewMut[T];
-    $fn:"mask_rows"($self_ref, &$arr[bool] mask) -> Mat[T];
-    $fn:"transpose"($self_ref) -> Mat[T];
-    $fn:"adjoint_hermitian"($self_ref) -> Mat[T];
-    $fn:"triu"($self_ref, i64 k <- 0) -> Mat[T];
-    $fn:"tril"($self_ref, i64 k <- 0) -> Mat[T];
+    $fn:"at"(i64 r, i64 c) -> T;
+    $fn:"slice"($range[i64] rows, $range[i64] cols, i64 row_step <- 1, i64 col_step <- 1) -> MatView[T];
+    $fn:"slice_mut"($range[i64] rows, $range[i64] cols) -> MatViewMut[T];
+    $fn:"mask_rows"(&$arr[bool] mask) -> Mat[T];
+    $fn:"transpose"() -> Mat[T];
+    $fn:"adjoint_hermitian"() -> Mat[T];
+    $fn:"triu"(i64 k <- 0) -> Mat[T];
+    $fn:"tril"(i64 k <- 0) -> Mat[T];
 
     # Core Matrix Arithmetic & Properties
-    $fn:"add"($self_ref, &Mat[T] rhs) -> Mat[T];
-    $fn:"sub"($self_ref, &Mat[T] rhs) -> Mat[T];
-    $fn:"hadamard_mul"($self_ref, &Mat[T] rhs) -> Mat[T];
-    $fn:"elem_div"($self_ref, &Mat[T] rhs) -> Mat[T];
-    $fn:"matmul"($self_ref, &Mat[T] rhs) -> Mat[T];
-    $fn:"matpow"($self_ref, i64 power_k) -> Mat[T];
-    $fn:"inv"($self_ref) -> Result[Mat[T], LinalgMatrixError];
-    $fn:"left_div"($self_ref, &Mat[T] rhs_b) -> Mat[T];   # Solves self * X = rhs_b
-    $fn:"right_div"($self_ref, &Mat[T] denom_A) -> Mat[T];# Solves X * denom_A = self
-    $fn:"det"($self_ref) -> T;
-    $fn:"trace"($self_ref) -> T;
-    $fn:"rank"($self_ref, float64 tol <- -1.0) -> u64;     # tol < 0: sigma_max * max(m, n) * eps
-    $fn:"cond_report"($self_ref) -> MatrixCondReport;
+    $fn:"add"(&Mat[T] rhs) -> Mat[T];
+    $fn:"sub"(&Mat[T] rhs) -> Mat[T];
+    $fn:"hadamard_mul"(&Mat[T] rhs) -> Mat[T];
+    $fn:"elem_div"(&Mat[T] rhs) -> Mat[T];
+    $fn:"matmul"(&Mat[T] rhs) -> Mat[T];
+    $fn:"matpow"(i64 power_k) -> Mat[T];
+    $fn:"inv"() -> Result[Mat[T], LinalgMatrixError];
+    $fn:"left_div"(&Mat[T] rhs_b) -> Mat[T];   # Solves this * X = rhs_b
+    $fn:"right_div"(&Mat[T] denom_A) -> Mat[T];# Solves X * denom_A = this
+    $fn:"det"() -> T;
+    $fn:"trace"() -> T;
+    $fn:"rank"(float64 tol <- -1.0) -> u64;     # tol < 0: sigma_max * max(m, n) * eps
+    $fn:"cond_report"() -> MatrixCondReport;
 }
 
 $cls: "MatrixSpecialOps" {
@@ -168,20 +168,20 @@ $cls: "SparseMat[T]" {
     $field: SparseFormat fmt;
     $field: u64 rows; $field: u64 cols;
     $mtd: "from_coo"(u64 rows, u64 cols, &$arr[u64] r_idx, &$arr[u64] c_idx, &$arr[T] vals, SparseFormat target <- SparseFormat::CSR) -> SparseMat[T];
-    $mtd: "tocsr"($self_ref) -> SparseMat[T];    $mtd: "tocsc"($self_ref) -> SparseMat[T];
-    $mtd: "tocoo"($self_ref) -> SparseMat[T];    $mtd: "tobsr"($self_ref, Option[(u64, u64)] blocksize) -> SparseMat[T];
-    $mtd: "todia"($self_ref) -> SparseMat[T];    $mtd: "todok"($self_ref) -> SparseMat[T];
-    $mtd: "tolil"($self_ref) -> SparseMat[T];
-    $mtd: "toarray"($self_ref) -> Mat[T];        $mtd: "todense"($self_ref) -> Mat[T];
-    $mtd: "diagonal"($self_ref, i64 k <- 0) -> Vec[T];
-    $mtd: "setdiag"($mut self, &Vec[T] values, i64 k <- 0) -> void;
-    $mtd: "sum_duplicates"($mut self) -> void;    $mtd: "eliminate_zeros"($mut self) -> void;
-    $mtd: "sort_indices"($mut self) -> void;      $mtd: "prune"($mut self) -> void;
-    $mtd: "multiply"($self_ref, &SparseMat[T] other) -> SparseMat[T];
-    $mtd: "power"($self_ref, u64 n) -> SparseMat[T];
-    $mtd: "spmv"($self_ref, &Vec[T] x) -> Vec[T];
-    $mtd: "spmm"($self_ref, &Mat[T] B) -> Mat[T];
-    $mtd: "to_dense"($self_ref) -> Mat[T];
+    $mtd: "tocsr"() -> SparseMat[T];    $mtd: "tocsc"() -> SparseMat[T];
+    $mtd: "tocoo"() -> SparseMat[T];    $mtd: "tobsr"(Option[(u64, u64)] blocksize) -> SparseMat[T];
+    $mtd: "todia"() -> SparseMat[T];    $mtd: "todok"() -> SparseMat[T];
+    $mtd: "tolil"() -> SparseMat[T];
+    $mtd: "toarray"() -> Mat[T];        $mtd: "todense"() -> Mat[T];
+    $mtd: "diagonal"(i64 k <- 0) -> Vec[T];
+    $mtd: "setdiag"(&Vec[T] values, i64 k <- 0) -> void;
+    $mtd: "sum_duplicates"() -> void;    $mtd: "eliminate_zeros"() -> void;
+    $mtd: "sort_indices"() -> void;      $mtd: "prune"() -> void;
+    $mtd: "multiply"(&SparseMat[T] other) -> SparseMat[T];
+    $mtd: "power"(u64 n) -> SparseMat[T];
+    $mtd: "spmv"(&Vec[T] x) -> Vec[T];
+    $mtd: "spmm"(&Mat[T] B) -> Mat[T];
+    $mtd: "to_dense"() -> Mat[T];
 }
 
 $cls: "SparseBuilders" {
@@ -335,8 +335,8 @@ $struct: ToeplitzCirculantMat[T <- float64] {
     $arr[T] first_row;
     bool is_circulant <- false;
 
-    $mtd: "matvec_fft"($self_ref, &Vec[T] x) -> Vec[T];
-    $mtd: "solve_levinson_durbin"($self_ref, &Vec[T] rhs) -> Result[Vec[T], LinalgMatrixError];
+    $mtd: "matvec_fft"(&Vec[T] x) -> Vec[T];
+    $mtd: "solve_levinson_durbin"(&Vec[T] rhs) -> Result[Vec[T], LinalgMatrixError];
 }
 
 $struct: MatrixConditionReport {
@@ -451,14 +451,14 @@ $type: MatrixCondReport <- MatrixConditionReport;
 $struct: BlockMatrix2x2[T <- float64] {
     Mat[T] A11; Mat[T] A12;
     Mat[T] A21; Mat[T] A22;
-    $mtd: "schur_complement_11"($self_ref) -> Result[Mat[T], LinalgMatrixError]; # A22 - A21 * A11^-1 * A12
-    $mtd: "to_dense"($self_ref) -> Mat[T];
+    $mtd: "schur_complement_11"() -> Result[Mat[T], LinalgMatrixError]; # A22 - A21 * A11^-1 * A12
+    $mtd: "to_dense"() -> Mat[T];
 }
 
 $struct: MatrixPencil[T <- float64] {
     Mat[T] A;
     Mat[T] B;                      # Generalized pencil A - lambda * B
-    $mtd: "eval_at"($self_ref, T lambda) -> Mat[T];
+    $mtd: "eval_at"(T lambda) -> Mat[T];
 }
 ```
 

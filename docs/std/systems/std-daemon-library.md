@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Universal Daemon Supervision & Process Orchestration Library (`$std::daemon`, aliased as `$std::sys::daemon`). It provides background process detachment, exclusive PID file locking, systemd-notify watchdog heartbeats, socket activation, journald/syslog logging sinks, signal bus traps, privilege dropping, child-process supervision trees and supervisor lifecycle state management. For daemon development tools (`systemd`/SCM/`launchd`/`seccomp` generators, live control-socket inspector, dry-run config linter, watchdog chaos harness), see [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md); for distributed background job queues, durable workflows, and cron leases, see [`$std::backend::workers`](../backend/std-backend-workers-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (round 2, execution model)**: Hyper-Async with no gates of its own. `ASYNC` (returns `$handle[Result[T, DaemonError]]`): `daemonize`, `PidLock::acquire_wait`, `DaemonControlSocket::accept_command`, `WorkerPoolDrainGuard::drain_all_workers`, `Supervisor::run`, `ChildSupervisor::stop_all`, `JournalSink::flush`. `COMPUTE` (one non-blocking syscall or pure computation): `PidLock::try_acquire`, `SystemdNotifier::notify` (one non-blocking `sendmsg` on a datagram socket), `SignalBusDispatcher::on_*` registration, `drop_privileges*`, `listen_fds`. The only synchronous gate involved is the signal-top-half acknowledge owned by [`$std::errors::traps`](../core/std-errors-and-exceptions-library.md) and used through [`$std::process::signals`](std-process-library.md); this library adds none. Former `Result[T, string]` signatures are `Result[T, DaemonError]`; `Option<T>`/`$list<T>` spellings are `Option[T]`/`$list[T]`.
+- **NOTE (round 2, execution model)**: Hyper-Async with no gates of its own. `ASYNC` (returns `$handle[Result[T, DaemonError]]`): `daemonize`, `PidLock::acquire_wait`, `DaemonControlSocket::accept_command`, `WorkerPoolDrainGuard::drain_all_workers`, `Supervisor::run`, `ChildSupervisor::stop_all`, `JournalSink::flush`. `COMPUTE` (one non-blocking syscall or pure computation): `PidLock::try_acquire`, `SystemdNotifier::notify` (one non-blocking `sendmsg` on a datagram socket), `SignalBusDispatcher::on_*` registration, `drop_privileges*`, `listen_fds`. The only synchronous gate involved is the signal-top-half acknowledge owned by [`$std::errors::traps`](../core/std-errors-and-exceptions-library.md) and used through [`$std::process::signals`](std-process-library.md); this library adds none. Former `Result[T, string]` signatures are `Result[T, DaemonError]`; `Option[T]`/`$list[T]` spellings are `Option[T]`/`$list[T]`.
 - **NOTE (no `fork`)**: Vetra programs are multi-routine and multi-threaded from first instruction, so the classic double-`fork()` is unsound and is **Not provided** ([`std-process-library.md`](std-process-library.md) Section 13). `daemonize` is implemented as *re-exec detach*: the foreground process spawns itself (`Command::new(current_exe)`, `new_session()`, stdio to `StdioTarget`, marker env `VETRA_DAEMON_CHILD=1`), waits on a readiness pipe for the child's `Ready` (or its early exit), then exits `0`; the child continues as the daemon. Under a service manager that already detached the process (`Type=notify`/`exec`, launchd, SCM) `daemonize` is a no-op and `Ready` goes to the manager.
 
 ## Table of contents
@@ -69,7 +69,7 @@ $class: "PidLock" {
 
     $fn:"acquire"(string file_path) -> Result[PidLock, DaemonError];                           # COMPUTE: open + flock(LOCK_EX|LOCK_NB); fails fast with ERR_DAEMON_PID_LOCK_HELD
     $fn:"acquire_wait"(string file_path, u32 timeout_ms) -> $handle[Result[PidLock, DaemonError]]; # ASYNC: retries until the previous instance exits (rolling restarts)
-    $fn:"release"(&mut PidLock self) -> $void;                                                 # COMPUTE: unlink-then-unlock is forbidden; unlock-then-unlink only when still the owner
+    $fn:"release"() -> $void;                                                 # COMPUTE: unlink-then-unlock is forbidden; unlock-then-unlink only when still the owner
     $fn:"read_owner_pid"() -> Option[u32];                                                     # COMPUTE
 }
 ```
@@ -160,7 +160,7 @@ $class: "DaemonSupervisor" {
     $field: SystemdNotifier notifier;
 
     $fn:"new"(DaemonConfig config) -> DaemonSupervisor;
-    $fn:"daemonize"(&mut DaemonSupervisor self) -> $handle[Result[$void, DaemonError]];  # ASYNC: re-exec detach, Section 2.1
+    $fn:"daemonize"() -> $handle[Result[$void, DaemonError]];  # ASYNC: re-exec detach, Section 2.1
     $fn:"run_supervised"(fn() -> $void worker_routine) -> $handle[Result[$void, DaemonError]]; # ASYNC: runs worker_routine as a $routine, drives the lifecycle FSM, completes on drain
 }
 ```
@@ -278,7 +278,7 @@ $class: "WorkerPoolDrainGuard" {
     $fn:"drain_all_workers"(string pool_name) -> $handle[Result[RoutineCheckpointSnapshot, DaemonError]] {
         # ASYNC: parks until the pool is empty, the grace deadline passes (ERR_DAEMON_DRAIN_TIMEOUT)
         # or the checkpoint cannot be written (ERR_DAEMON_CHECKPOINT_FAILED).
-        $ret self.drain_impl(pool_name);
+        $ret $cslf.drain_impl(pool_name);
     }
 }
 ```
@@ -326,10 +326,10 @@ $struct: SupervisorSpec {
 
 $class: "ChildSupervisor" {
     $fn:"new"(SupervisorSpec spec) -> ChildSupervisor;                                            # COMPUTE
-    $fn:"run"(&mut self) -> $handle[Result[$void, DaemonError]];                                  # ASYNC: starts children in order, restarts per policy; completes on stop or ERR_DAEMON_RESTART_BUDGET_EXHAUSTED
-    $fn:"stop_all"(&mut self) -> $handle[Result[$void, DaemonError]];                             # ASYNC: reverse start order, SIGTERM then SIGKILL after grace
-    $fn:"restart_child"(&mut self, string name) -> $handle[Result[$void, DaemonError]];           # ASYNC
-    $fn:"status"(&self) -> $list[ChildStatus];                                                    # COMPUTE
+    $fn:"run"() -> $handle[Result[$void, DaemonError]];                                  # ASYNC: starts children in order, restarts per policy; completes on stop or ERR_DAEMON_RESTART_BUDGET_EXHAUSTED
+    $fn:"stop_all"() -> $handle[Result[$void, DaemonError]];                             # ASYNC: reverse start order, SIGTERM then SIGKILL after grace
+    $fn:"restart_child"(string name) -> $handle[Result[$void, DaemonError]];           # ASYNC
+    $fn:"status"() -> $list[ChildStatus];                                                    # COMPUTE
 }
 
 $struct: ChildStatus { string name; Option[u32] pid; u32 restarts; Option[ExitStatus] last_exit; ChildHealth health; u64 uptime_ms; }
@@ -465,10 +465,7 @@ $async $fn:"start_system_service"() -> Result[$void, DaemonError] {
 
     $var: DaemonSupervisor supervisor <- DaemonSupervisor.new(cfg);
     await supervisor.daemonize()?;                       # ASYNC: re-exec detach; returns in the child once Ready is possible
-    await supervisor.run_supervised(($fn() -> $void {
-        # Main daemon service loop
-        $std::io::println("Service running in background.");
-    }))?;
+    await supervisor.run_supervised($lambda: $std::io::println("Service running in background."))?;   # main daemon service loop
     $ret Ok(());
 }
 ```
@@ -482,11 +479,7 @@ at $env:$path::$default <- "std.daemon" get {
 
 $async $fn:"run_managed_service"(DaemonSupervisor sup) -> Result[$void, DaemonError] {
     $var: SystemdNotifier notifier <- SystemdNotifier.new();
-    SignalBusDispatcher.on_reload(($fn() -> $void {
-        notifier.notify(ServiceNotification.Reloading);
-        # Reload config atomically here
-        notifier.notify(ServiceNotification.Ready);
-    }))?;
+    SignalBusDispatcher.on_reload($lambda: notifier.notify(ServiceNotification.Reloading); notifier.notify(ServiceNotification.Ready))?;   # reload config atomically between the two notifications
 
     $var: DaemonControlSocket ctl <- DaemonControlSocket.bind("/run/telemetry.sock", 0o660)?;
     notifier.notify(ServiceNotification.Ready)?;
@@ -609,8 +602,8 @@ $enum: DaemonStateName { Unconfigured, Detached, Running, Reloading, Draining, S
 
 $class: "PidLockExt" {
     $fn:"try_acquire_stale_safe"(string file_path) -> Result[PidLock, DaemonError]; # COMPUTE: verifies start-time of the recorded pid before declaring the lock stale
-    $fn:"write_pid_atomic"(&mut PidLock self, u32 pid) -> Result[$void, DaemonError]; # temp file + rename within the same directory
-    $fn:"is_held"(&PidLock self) -> bool;
+    $fn:"write_pid_atomic"(u32 pid) -> Result[$void, DaemonError]; # temp file + rename within the same directory
+    $fn:"is_held"() -> bool;
 }
 
 $class: "SystemdNotifierExt" {
@@ -620,7 +613,7 @@ $class: "SystemdNotifierExt" {
     $fn:"extend_timeout"(u64 usec) -> Result[bool, DaemonError];              # EXTEND_TIMEOUT_USEC= (slow start/stop)
     $fn:"store_fds"(string name, $list[i32] fds) -> Result[bool, DaemonError]; # FDSTORE=1 + SCM_RIGHTS
     $fn:"barrier"(u32 timeout_ms) -> $handle[Result[$void, DaemonError]];     # ASYNC: BARRIER=1 with a pipe; returns when the manager closed it (all prior messages processed)
-    $fn:"stop_watchdog_loop"(&mut SystemdNotifier self) -> $void;
+    $fn:"stop_watchdog_loop"() -> $void;
     $fn:"watchdog_interval_ms"() -> Option[u64];                             # WATCHDOG_USEC/1000 when WATCHDOG_PID is unset or equals getpid()
 }
 
@@ -633,10 +626,10 @@ $class: "SignalBusDispatcherExt" {
 
 $class: "DaemonControlSocket" {
     $fn:"bind"(string socket_path, u32 mode_octal) -> Result[DaemonControlSocket, DaemonError];                   # COMPUTE
-    $fn:"allow_peers"(&mut DaemonControlSocket self, $list[u32] uids, $list[u32] gids) -> $void;                  # SO_PEERCRED allow-list; default = daemon's own uid + root
-    $fn:"accept_command"(&mut DaemonControlSocket self, u32 timeout_ms) -> $handle[Result[Option[string], DaemonError]]; # ASYNC
-    $fn:"reply_status"(&mut DaemonControlSocket self, DaemonStatusSnapshot status) -> Result[$void, DaemonError];
-    $fn:"close"(&mut DaemonControlSocket self) -> $void;
+    $fn:"allow_peers"($list[u32] uids, $list[u32] gids) -> $void;                  # SO_PEERCRED allow-list; default = daemon's own uid + root
+    $fn:"accept_command"(u32 timeout_ms) -> $handle[Result[Option[string], DaemonError]]; # ASYNC
+    $fn:"reply_status"(DaemonStatusSnapshot status) -> Result[$void, DaemonError];
+    $fn:"close"() -> $void;
 }
 ```
 

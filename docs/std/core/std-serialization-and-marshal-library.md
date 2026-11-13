@@ -167,7 +167,7 @@ $struct: SerializeOptions {
 
 # Core decoupled traits (data model <-> format backend)
 $trait: Serialize {
-    $method: "serialize"[S: Serializer](&self, mut &S ser) -> Result[$void, SerializeError];
+    $method: "serialize"[S: Serializer](mut &S ser) -> Result[$void, SerializeError];
 }
 
 $trait: Deserialize {
@@ -175,7 +175,7 @@ $trait: Deserialize {
 }
 
 $trait: Marshal {
-    $method: "marshal_bytes"(&self, bool deterministic <- true) -> Result[Vector[uint8], SerializeError];
+    $method: "marshal_bytes"(bool deterministic <- true) -> Result[Vector[uint8], SerializeError];
     $static $method: "unmarshal_bytes"(const &[uint8] raw) -> Result[Self, SerializeError];
 }
 
@@ -185,25 +185,25 @@ $trait: ZeroCopyView {
 }
 
 $trait: Serializer {
-    $method: "write_bool"(mut &self, bool v) -> Result[$void, SerializeError];
-    $method: "write_i64"(mut &self, int64 v) -> Result[$void, SerializeError];
-    $method: "write_u64"(mut &self, uint64 v) -> Result[$void, SerializeError];
-    $method: "write_f64"(mut &self, float64 v) -> Result[$void, SerializeError];
-    $method: "write_str"(mut &self, str v) -> Result[$void, SerializeError];
-    $method: "write_bytes"(mut &self, const &[uint8] v) -> Result[$void, SerializeError];
-    $method: "begin_struct"(mut &self, str name, uint32 field_count) -> Result[$void, SerializeError];
-    $method: "write_field"[T: Serialize](mut &self, uint16 id, str name, const &T val) -> Result[$void, SerializeError];
-    $method: "end_struct"(mut &self) -> Result[$void, SerializeError];
+    $method: "write_bool"(bool v) -> Result[$void, SerializeError];
+    $method: "write_i64"(int64 v) -> Result[$void, SerializeError];
+    $method: "write_u64"(uint64 v) -> Result[$void, SerializeError];
+    $method: "write_f64"(float64 v) -> Result[$void, SerializeError];
+    $method: "write_str"(str v) -> Result[$void, SerializeError];
+    $method: "write_bytes"(const &[uint8] v) -> Result[$void, SerializeError];
+    $method: "begin_struct"(str name, uint32 field_count) -> Result[$void, SerializeError];
+    $method: "write_field"[T: Serialize](uint16 id, str name, const &T val) -> Result[$void, SerializeError];
+    $method: "end_struct"() -> Result[$void, SerializeError];
 }
 
 $trait: Deserializer {
-    $method: "read_bool"(mut &self) -> Result[bool, SerializeError];
-    $method: "read_i64"(mut &self) -> Result[int64, SerializeError];
-    $method: "read_u64"(mut &self) -> Result[uint64, SerializeError];
-    $method: "read_f64"(mut &self) -> Result[float64, SerializeError];
-    $method: "read_str"(mut &self) -> Result[string, SerializeError];
-    $method: "read_bytes"(mut &self) -> Result[Vector[uint8], SerializeError];
-    $method: "read_struct"[T: Deserialize](mut &self, str expected_name) -> Result[T, SerializeError];
+    $method: "read_bool"() -> Result[bool, SerializeError];
+    $method: "read_i64"() -> Result[int64, SerializeError];
+    $method: "read_u64"() -> Result[uint64, SerializeError];
+    $method: "read_f64"() -> Result[float64, SerializeError];
+    $method: "read_str"() -> Result[string, SerializeError];
+    $method: "read_bytes"() -> Result[Vector[uint8], SerializeError];
+    $method: "read_struct"[T: Deserialize](str expected_name) -> Result[T, SerializeError];
 }
 ```
 
@@ -287,9 +287,9 @@ Decoders enforce every limit *before* allocating (`reserve` is requested only af
 # Closed TypeRegistry for safe polymorphic $trait / $cls deserialization (never arbitrary code exec)
 $cls: ($name <- "TypeRegistry") {
     $static $method: "new"() -> TypeRegistry;
-    $method: "register"[T: Serialize + Deserialize](mut &self, str type_fqn) -> void;
-    $method: "is_registered"(&self, str type_fqn) -> bool;
-    $method: "seal"(mut &self) -> void;        # Freezes registry before untrusted network decode
+    $method: "register"[T: Serialize + Deserialize](str type_fqn) -> void;
+    $method: "is_registered"(str type_fqn) -> bool;
+    $method: "seal"() -> void;        # Freezes registry before untrusted network decode
 }
 
 # Self-relative zero-copy arena types for .vzbuf
@@ -298,9 +298,9 @@ $struct: RelSlice[T] { $var: rel_offset: int64; $var: len: uint64; }
 
 $cls: ($name <- "ArenaBuilder") {
     $static $method: "new"(uint64 initial_cap <- 4096u, uint8 vmem_tier <- $vmem.$tier2_dram) -> ArenaBuilder;
-    $method: "alloc_struct"[T: ZeroCopyView](mut &self, const &T val) -> Result[RelPtr[T], SerializeError];
-    $method: "alloc_slice"[T](mut &self, const &[T] items) -> Result[RelSlice[T], SerializeError];
-    $method: "write_vzbuf"(mut &self, str path, const &SerializeOptions opts <- SerializeOptions{}) -> $handle[Result[$void, SerializeError]];
+    $method: "alloc_struct"[T: ZeroCopyView](const &T val) -> Result[RelPtr[T], SerializeError];
+    $method: "alloc_slice"[T](const &[T] items) -> Result[RelSlice[T], SerializeError];
+    $method: "write_vzbuf"(str path, const &SerializeOptions opts <- SerializeOptions{}) -> $handle[Result[$void, SerializeError]];
 }
 
 # High-level object, arena & marshal APIs

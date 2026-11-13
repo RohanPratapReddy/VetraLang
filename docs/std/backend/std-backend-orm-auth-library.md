@@ -72,7 +72,7 @@ $enum: IsolationLevel { ReadUncommitted, ReadCommitted, RepeatableRead, Serializ
 $struct: DbPoolConfig {
     DbBackendKind backend;
     string primary_dsn;
-    $list<string> read_replica_dsns;
+    $list[string] read_replica_dsns;
     u32 max_connections        <- 32u32;
     u32 min_idle               <- 2u32;
     u64 acquire_timeout_ms     <- 5000u64;
@@ -86,15 +86,15 @@ $struct: DbPoolConfig {
 
 # Declarative Model base & Manager (Django ORM parity; pairs with $std::sqlalchemy & $std::orm)
 $trait: Model {
-    $fn:"save"(&mut self, Option[$list<string>] update_fields <- None, bool force_insert <- false) -> $handle[Result[void, OrmAuthError]];
-    $fn:"delete"(&mut self) -> $handle[Result[u64, OrmAuthError]];             # returns rows removed incl. cascades
-    $fn:"refresh_from_db"(&mut self, Option[$list<string>] fields <- None) -> $handle[Result[void, OrmAuthError]];
-    $fn:"full_clean"(&self) -> Result[void, ValidationErrors];                 # COMPUTE: field validators + clean() + unique checks deferred to save
-    $fn:"pk"(&self) -> Any;
+    $fn:"save"(Option[$list[string]] update_fields <- None, bool force_insert <- false) -> $handle[Result[void, OrmAuthError]];
+    $fn:"delete"() -> $handle[Result[u64, OrmAuthError]];             # returns rows removed incl. cascades
+    $fn:"refresh_from_db"(Option[$list[string]] fields <- None) -> $handle[Result[void, OrmAuthError]];
+    $fn:"full_clean"() -> Result[void, ValidationErrors];                 # COMPUTE: field validators + clean() + unique checks deferred to save
+    $fn:"pk"() -> Any;
     $fn:"meta"() -> &ModelMeta;
 }
 
-$struct: ValidationErrors { $map<string, $list<string>> by_field; $list<string> non_field; }
+$struct: ValidationErrors { $map[string, $list[string]] by_field; $list[string] non_field; }
 ```
 
 > **PENDING CONVENTION (R2-G2-06)**: the decorators `$@Model` and `$@AdminModel` named in the module overview have no definition in `docs/conventions/`; they are proposed as declarative class decorators that register the class with the ORM/admin metadata tables (equivalent of Django `class Meta` + app registry). The trait/class forms below are normative regardless of the decorator spelling.
@@ -109,7 +109,7 @@ Every field class carries `ModelField base` (column name, null/blank, index, uni
 $cls: "ModelField" {
     $field: string db_column;  $field: bool null;  $field: bool blank;  $field: bool db_index;
     $field: bool unique;       $field: bool primary_key;  $field: Option[Any] default_val;
-    $field: $list<string> validators;  $field: Option[$list<(Any, string)>] choices;
+    $field: $list[string] validators;  $field: Option[$list[(Any, string)]] choices;
     $field: Option[string] db_comment; $field: bool editable <- true;
 }
 $cls: "CharField"      { $field: ModelField base; $field: u32 max_length; }
@@ -165,22 +165,22 @@ $cls: "ManyToManyField"{ $field: string to_model; $field: Option[string] through
 $struct: ModelMeta {
     string db_table;
     string app_label;
-    $list<string> ordering;                 # "-created_at", "id"
+    $list[string] ordering;                 # "-created_at", "id"
     bool managed <- true;                   # false: ORM never emits DDL (legacy tables / views)
     bool abstract_model <- false;
     Option[string] proxy_of;                # proxy models share the parent's table
-    $list<IndexDef> indexes;
-    $list<ConstraintDef> constraints;
-    $list<$list<string>> unique_together;   # legacy; prefer UniqueConstraint
+    $list[IndexDef] indexes;
+    $list[ConstraintDef] constraints;
+    $list[$list[string]] unique_together;   # legacy; prefer UniqueConstraint
     Option[string] db_tablespace;
-    $list<string> default_permissions <- ["add", "change", "delete", "view"];
+    $list[string] default_permissions <- ["add", "change", "delete", "view"];
 }
 
 $struct: IndexDef {
     string name;
-    $list<string> fields;                   # "-col" for DESC
+    $list[string] fields;                   # "-col" for DESC
     Option[Q] condition;                    # partial index (PG, SQLite)
-    $list<string> include;                  # covering columns (PG INCLUDE, SQL Server style)
+    $list[string] include;                  # covering columns (PG INCLUDE, SQL Server style)
     Option[string] method;                  # "btree" | "hash" | "gin" | "gist" | "brin" (PG)
     bool concurrently <- false;             # CREATE INDEX CONCURRENTLY (PG); migration marked non-atomic
 }
@@ -189,7 +189,7 @@ $enum: ConstraintKind { Unique, Check, Exclusion }
 $struct: ConstraintDef {
     ConstraintKind kind;
     string name;
-    $list<string> fields;
+    $list[string] fields;
     Option[Q] condition;                    # CHECK predicate or partial-unique predicate
     bool deferrable <- false;               # DEFERRABLE INITIALLY DEFERRED (PG)
     Option[string] exclusion_sql;           # PG EXCLUDE USING gist (...), validated at migrate time
@@ -231,40 +231,40 @@ $class: "Q" {
     $fn:"gte"(string field, Any val) -> Q;
     $fn:"lt"(string field, Any val) -> Q;
     $fn:"lte"(string field, Any val) -> Q;
-    $fn:"in_list"(string field, &$list<Any> vals) -> Q;
+    $fn:"in_list"(string field, &$list[Any] vals) -> Q;
     $fn:"range"(string field, Any lo, Any hi) -> Q;
     $fn:"icontains"(string field, string substr) -> Q;
     $fn:"startswith"(string field, string prefix) -> Q;
     $fn:"is_null"(string field) -> Q;
     $fn:"lookup"(string path_with_lookup, Any val) -> Q;       # generic "owner__name__icontains"
-    $fn:"and"(self, Q other) -> Q;
-    $fn:"or"(self, Q other) -> Q;
-    $fn:"not"(self) -> Q;
+    $fn:"and"(Q other) -> Q;
+    $fn:"or"(Q other) -> Q;
+    $fn:"not"() -> Q;
 }
 
 $class: "F" {                                                   # column reference, evaluated in SQL (no read-modify-write race)
     $fn:"col"(string field_name) -> F;
-    $fn:"add"(self, Any rhs) -> F;
-    $fn:"sub"(self, Any rhs) -> F;
-    $fn:"mul"(self, Any rhs) -> F;
-    $fn:"div"(self, Any rhs) -> F;
-    $fn:"modulo"(self, Any rhs) -> F;
-    $fn:"neg"(self) -> F;
-    $fn:"asc"(self, bool nulls_first <- false) -> OrderTerm;
-    $fn:"desc"(self, bool nulls_first <- false) -> OrderTerm;
+    $fn:"add"(Any rhs) -> F;
+    $fn:"sub"(Any rhs) -> F;
+    $fn:"mul"(Any rhs) -> F;
+    $fn:"div"(Any rhs) -> F;
+    $fn:"modulo"(Any rhs) -> F;
+    $fn:"neg"() -> F;
+    $fn:"asc"(bool nulls_first <- false) -> OrderTerm;
+    $fn:"desc"(bool nulls_first <- false) -> OrderTerm;
 }
 
 $cls: "Value"             { $static $method: "new"(Any value) -> Value; }
 $cls: "When"              { $static $method: "new"(Q condition, Any then) -> When; }
-$cls: "Case"              { $static $method: "new"(&$list<When> cases, Option[Any] default <- None) -> Case; }
+$cls: "Case"              { $static $method: "new"(&$list[When] cases, Option[Any] default <- None) -> Case; }
 $cls: "ExpressionWrapper" { $static $method: "new"(Any expression, ModelField output_field) -> ExpressionWrapper; }
 $cls: "OuterRef"          { $static $method: "new"(string name) -> OuterRef; }
 $cls: "Subquery"          { $static $method: "new"(Any queryset) -> Subquery; }
 $cls: "Exists"            { $static $method: "new"(Any queryset) -> Exists; }
-$cls: "Coalesce"          { $static $method: "new"(&$list<Any> exprs) -> Coalesce; }
+$cls: "Coalesce"          { $static $method: "new"(&$list[Any] exprs) -> Coalesce; }
 $cls: "Cast"              { $static $method: "new"(Any expr, ModelField to_type) -> Cast; }
-$cls: "Window"            { $static $method: "new"(Any expression, Option[&$list<string>] partition_by <- None, Option[&$list<string>] order_by <- None, Option[string] frame <- None) -> Window; }
-$cls: "FuncExpr"          { $static $method: "new"(string function_name, &$list<Any> expressions) -> FuncExpr; }
+$cls: "Window"            { $static $method: "new"(Any expression, Option[&$list[string]] partition_by <- None, Option[&$list[string]] order_by <- None, Option[string] frame <- None) -> Window; }
+$cls: "FuncExpr"          { $static $method: "new"(string function_name, &$list[Any] expressions) -> FuncExpr; }
 $cls: "Count"             { $static $method: "new"(string expression, bool distinct <- false, Option[Q] filter <- None) -> Count; }
 $cls: "Sum"               { $static $method: "new"(string expression, Option[Q] filter <- None) -> Sum; }
 $cls: "Avg"               { $static $method: "new"(string expression, Option[Q] filter <- None) -> Avg; }
@@ -280,7 +280,7 @@ Window functions provided through `FuncExpr`/`Window`: `RowNumber`, `Rank`, `Den
 
 ```vetra
 $struct: PageResult[M] {
-    $list<M> items;
+    $list[M] items;
     Option[string] next_keyset_cursor;
     Option[string] prev_keyset_cursor;
     u64 total_estimate;                      # reltuples-style estimate; exact count only via count()
@@ -290,63 +290,63 @@ $struct: OrderTerm { string expr; bool descending; Option[bool] nulls_first; }
 
 $class: "QuerySet[M]" {
     # ---- COMPUTE builders (immutable, return a new QuerySet) ----
-    $fn:"filter"(self, Q predicate) -> QuerySet[M];
-    $fn:"exclude"(self, Q predicate) -> QuerySet[M];
-    $fn:"order_by"(self, string col_expr) -> QuerySet[M];                     # "-created_at" for DESC; "?" = random()
-    $fn:"order_by_terms"(self, &$list<OrderTerm> terms) -> QuerySet[M];
-    $fn:"reverse"(self) -> QuerySet[M];
-    $fn:"select_related"(self, $list<string> fk_paths) -> QuerySet[M];       # emits SQL LEFT JOIN
-    $fn:"prefetch_related"(self, $list<string> m2m_paths) -> QuerySet[M];    # batched IN (...) eliminating N+1
-    $fn:"annotate"(self, string alias, Any agg_expr) -> QuerySet[M];
-    $fn:"alias"(self, string alias, Any expr) -> QuerySet[M];                 # like annotate but not selected
-    $fn:"only"(self, &$list<string> fields) -> QuerySet[M];
-    $fn:"defer"(self, &$list<string> fields) -> QuerySet[M];
-    $fn:"distinct"(self, Option[$list<string>] on_fields <- None) -> QuerySet[M];   # DISTINCT ON (PG)
-    $fn:"union"(self, &$list<QuerySet[M]> other_qs, bool all <- false) -> QuerySet[M];
-    $fn:"intersection"(self, &$list<QuerySet[M]> other_qs) -> QuerySet[M];
-    $fn:"difference"(self, &$list<QuerySet[M]> other_qs) -> QuerySet[M];
-    $fn:"select_for_update"(self, bool nowait <- false, bool skip_locked <- false, bool no_key <- false, Option[$list<string>] of_tables <- None) -> QuerySet[M];
-    $fn:"using"(self, string alias) -> QuerySet[M];
-    $fn:"limit"(self, u64 count) -> QuerySet[M];
-    $fn:"offset"(self, u64 count) -> QuerySet[M];
-    $fn:"none"(self) -> QuerySet[M];                                          # always empty, issues no SQL
-    $fn:"raw_where"(self, string sql, &$list<Any> params) -> QuerySet[M];     # parameter binding only; string interpolation impossible by type
-    $fn:"extra_cte"(self, string name, Any queryset) -> QuerySet[M];          # WITH [RECURSIVE]
+    $fn:"filter"(Q predicate) -> QuerySet[M];
+    $fn:"exclude"(Q predicate) -> QuerySet[M];
+    $fn:"order_by"(string col_expr) -> QuerySet[M];                     # "-created_at" for DESC; "?" = random()
+    $fn:"order_by_terms"(&$list[OrderTerm] terms) -> QuerySet[M];
+    $fn:"reverse"() -> QuerySet[M];
+    $fn:"select_related"($list[string] fk_paths) -> QuerySet[M];       # emits SQL LEFT JOIN
+    $fn:"prefetch_related"($list[string] m2m_paths) -> QuerySet[M];    # batched IN (...) eliminating N+1
+    $fn:"annotate"(string alias, Any agg_expr) -> QuerySet[M];
+    $fn:"alias"(string alias, Any expr) -> QuerySet[M];                 # like annotate but not selected
+    $fn:"only"(&$list[string] fields) -> QuerySet[M];
+    $fn:"defer"(&$list[string] fields) -> QuerySet[M];
+    $fn:"distinct"(Option[$list[string]] on_fields <- None) -> QuerySet[M];   # DISTINCT ON (PG)
+    $fn:"union"(&$list[QuerySet[M]] other_qs, bool all <- false) -> QuerySet[M];
+    $fn:"intersection"(&$list[QuerySet[M]] other_qs) -> QuerySet[M];
+    $fn:"difference"(&$list[QuerySet[M]] other_qs) -> QuerySet[M];
+    $fn:"select_for_update"(bool nowait <- false, bool skip_locked <- false, bool no_key <- false, Option[$list[string]] of_tables <- None) -> QuerySet[M];
+    $fn:"using"(string alias) -> QuerySet[M];
+    $fn:"limit"(u64 count) -> QuerySet[M];
+    $fn:"offset"(u64 count) -> QuerySet[M];
+    $fn:"none"() -> QuerySet[M];                                          # always empty, issues no SQL
+    $fn:"raw_where"(string sql, &$list[Any] params) -> QuerySet[M];     # parameter binding only; string interpolation impossible by type
+    $fn:"extra_cte"(string name, Any queryset) -> QuerySet[M];          # WITH [RECURSIVE]
 
     # ---- ASYNC terminals ----
-    $fn:"fetch_all"(self) -> $handle[Result[$list<M>, OrmAuthError]];
-    $fn:"iterator"(self, u32 chunk_size <- 2000u32) -> $handle[Result[$stream[M], OrmAuthError]];   # server-side cursor, O(chunk) memory
-    $fn:"first"(self) -> $handle[Result[Option[M], OrmAuthError]];
-    $fn:"last"(self) -> $handle[Result[Option[M], OrmAuthError]];
-    $fn:"get"(self, Q predicate) -> $handle[Result[M, OrmAuthError]];        # ERR_ORM_AUTH_NO_RESULT_FOUND / ERR_ORM_AUTH_MULTIPLE_OBJECTS
-    $fn:"create"(self, &$dict<string, Any> fields) -> $handle[Result[M, OrmAuthError]];
-    $fn:"get_or_create"(self, &$dict<string, Any> defaults, Q lookup) -> $handle[Result[(M, bool), OrmAuthError]];
-    $fn:"update_or_create"(self, &$dict<string, Any> defaults, Q lookup) -> $handle[Result[(M, bool), OrmAuthError]];
-    $fn:"bulk_create"(self, &$list<M> objs, Option[u32] batch_size <- None, bool ignore_conflicts <- false, Option[UpsertSpec] upsert <- None) -> $handle[Result[$list<M>, OrmAuthError]];
-    $fn:"bulk_update"(self, &$list<M> objs, &$list<string> fields, Option[u32] batch_size <- None) -> $handle[Result[u64, OrmAuthError]];
-    $fn:"aggregate"(self, &$dict<string, Any> kwargs) -> $handle[Result[$dict<string, Any>, OrmAuthError]];
-    $fn:"values"(self, &$list<string> fields) -> $handle[Result[$list<$dict<string, Any>>, OrmAuthError]];
-    $fn:"values_list"(self, &$list<string> fields, bool flat <- false) -> $handle[Result[$list<Any>, OrmAuthError]];
-    $fn:"in_bulk"(self, &$list<Any> id_list) -> $handle[Result[$dict<Any, M>, OrmAuthError]];
-    $fn:"exists"(self) -> $handle[Result[bool, OrmAuthError]];
-    $fn:"count"(self) -> $handle[Result[u64, OrmAuthError]];
-    $fn:"update"(self, &$dict<string, Any> fields) -> $handle[Result[u64, OrmAuthError]];
-    $fn:"update_f"(self, string field, F expr) -> $handle[Result[u64, OrmAuthError]];
-    $fn:"delete"(self) -> $handle[Result[u64, OrmAuthError]];
-    $fn:"explain"(self, bool analyze <- false) -> $handle[Result[string, OrmAuthError]];
-    $fn:"paginate_keyset"(self, Option[string] cursor, u32 page_size) -> $handle[Result[PageResult[M], OrmAuthError]];
-    $fn:"paginate_offset"(self, u64 page, u32 page_size) -> $handle[Result[PageResult[M], OrmAuthError]];
-    $fn:"to_sql"(self) -> Result[(string, $list<Any>), OrmAuthError];         # COMPUTE: SQL text + bind parameters for audit/golden tests
+    $fn:"fetch_all"() -> $handle[Result[$list[M], OrmAuthError]];
+    $fn:"iterator"(u32 chunk_size <- 2000u32) -> $handle[Result[$stream[M], OrmAuthError]];   # server-side cursor, O(chunk) memory
+    $fn:"first"() -> $handle[Result[Option[M], OrmAuthError]];
+    $fn:"last"() -> $handle[Result[Option[M], OrmAuthError]];
+    $fn:"get"(Q predicate) -> $handle[Result[M, OrmAuthError]];        # ERR_ORM_AUTH_NO_RESULT_FOUND / ERR_ORM_AUTH_MULTIPLE_OBJECTS
+    $fn:"create"(&$dict[string, Any] fields) -> $handle[Result[M, OrmAuthError]];
+    $fn:"get_or_create"(&$dict[string, Any] defaults, Q lookup) -> $handle[Result[(M, bool), OrmAuthError]];
+    $fn:"update_or_create"(&$dict[string, Any] defaults, Q lookup) -> $handle[Result[(M, bool), OrmAuthError]];
+    $fn:"bulk_create"(&$list[M] objs, Option[u32] batch_size <- None, bool ignore_conflicts <- false, Option[UpsertSpec] upsert <- None) -> $handle[Result[$list[M], OrmAuthError]];
+    $fn:"bulk_update"(&$list[M] objs, &$list[string] fields, Option[u32] batch_size <- None) -> $handle[Result[u64, OrmAuthError]];
+    $fn:"aggregate"(&$dict[string, Any] kwargs) -> $handle[Result[$dict[string, Any], OrmAuthError]];
+    $fn:"values"(&$list[string] fields) -> $handle[Result[$list[$dict[string, Any]], OrmAuthError]];
+    $fn:"values_list"(&$list[string] fields, bool flat <- false) -> $handle[Result[$list[Any], OrmAuthError]];
+    $fn:"in_bulk"(&$list[Any] id_list) -> $handle[Result[$dict[Any, M], OrmAuthError]];
+    $fn:"exists"() -> $handle[Result[bool, OrmAuthError]];
+    $fn:"count"() -> $handle[Result[u64, OrmAuthError]];
+    $fn:"update"(&$dict[string, Any] fields) -> $handle[Result[u64, OrmAuthError]];
+    $fn:"update_f"(string field, F expr) -> $handle[Result[u64, OrmAuthError]];
+    $fn:"delete"() -> $handle[Result[u64, OrmAuthError]];
+    $fn:"explain"(bool analyze <- false) -> $handle[Result[string, OrmAuthError]];
+    $fn:"paginate_keyset"(Option[string] cursor, u32 page_size) -> $handle[Result[PageResult[M], OrmAuthError]];
+    $fn:"paginate_offset"(u64 page, u32 page_size) -> $handle[Result[PageResult[M], OrmAuthError]];
+    $fn:"to_sql"() -> Result[(string, $list[Any]), OrmAuthError];         # COMPUTE: SQL text + bind parameters for audit/golden tests
 }
 
-$struct: UpsertSpec { $list<string> conflict_fields; $list<string> update_fields; bool do_nothing <- false; }   # ON CONFLICT / ON DUPLICATE KEY / INSERT OR REPLACE
+$struct: UpsertSpec { $list[string] conflict_fields; $list[string] update_fields; bool do_nothing <- false; }   # ON CONFLICT / ON DUPLICATE KEY / INSERT OR REPLACE
 
 $class: "ModelManager[M]" {
-    $fn:"get_queryset"(&self) -> QuerySet[M];
-    $fn:"all"(&self) -> QuerySet[M];
-    $fn:"create"(&mut self, &$dict<string, Any> fields) -> $handle[Result[M, OrmAuthError]];
-    $fn:"using"(&self, string alias) -> QuerySet[M];
-    $fn:"from_raw"(&self, string sql, &$list<Any> params) -> $handle[Result[$list<M>, OrmAuthError]];
+    $fn:"get_queryset"() -> QuerySet[M];
+    $fn:"all"() -> QuerySet[M];
+    $fn:"create"(&$dict[string, Any] fields) -> $handle[Result[M, OrmAuthError]];
+    $fn:"using"(string alias) -> QuerySet[M];
+    $fn:"from_raw"(string sql, &$list[Any] params) -> $handle[Result[$list[M], OrmAuthError]];
 }
 ```
 
@@ -364,20 +364,20 @@ $class: "ModelManager[M]" {
 ```vetra
 $class: "DbTransaction" {
     $fn:"begin_atomic"(DbBackendKind kind, IsolationLevel level <- IsolationLevel::ReadCommitted, bool read_only <- false) -> $handle[Result[DbTransaction, OrmAuthError]];
-    $fn:"savepoint"(&mut self, string name) -> $handle[Result[void, OrmAuthError]];
-    $fn:"rollback_to"(&mut self, string name) -> $handle[Result[void, OrmAuthError]];
-    $fn:"release_savepoint"(&mut self, string name) -> $handle[Result[void, OrmAuthError]];
-    $fn:"commit"(self) -> $handle[Result[void, OrmAuthError]];
-    $fn:"rollback"(self) -> $handle[Result[void, OrmAuthError]];
-    $fn:"on_commit"(&mut self, $fn() -> void hook) -> void;                   # runs after a durable COMMIT (outbox kick, cache invalidation)
-    $fn:"set_isolation"(&mut self, IsolationLevel level) -> $handle[Result[void, OrmAuthError]];   # only before the first statement
+    $fn:"savepoint"(string name) -> $handle[Result[void, OrmAuthError]];
+    $fn:"rollback_to"(string name) -> $handle[Result[void, OrmAuthError]];
+    $fn:"release_savepoint"(string name) -> $handle[Result[void, OrmAuthError]];
+    $fn:"commit"() -> $handle[Result[void, OrmAuthError]];
+    $fn:"rollback"() -> $handle[Result[void, OrmAuthError]];
+    $fn:"on_commit"($fn() -> void hook) -> void;                   # runs after a durable COMMIT (outbox kick, cache invalidation)
+    $fn:"set_isolation"(IsolationLevel level) -> $handle[Result[void, OrmAuthError]];   # only before the first statement
 }
 
 $trait: DbRouter {
-    $fn:"db_for_read"(&self, string model_name) -> Option[string];
-    $fn:"db_for_write"(&self, string model_name) -> Option[string];
-    $fn:"allow_relation"(&self, string model_a, string model_b) -> Option[bool];
-    $fn:"allow_migrate"(&self, string db_alias, string app_label, string model_name) -> Option[bool];
+    $fn:"db_for_read"(string model_name) -> Option[string];
+    $fn:"db_for_write"(string model_name) -> Option[string];
+    $fn:"allow_relation"(string model_a, string model_b) -> Option[bool];
+    $fn:"allow_migrate"(string db_alias, string app_label, string model_name) -> Option[bool];
 }
 ```
 
@@ -413,7 +413,7 @@ $struct: MigrationStep {
     bool requires_table_rewrite;
     bool atomic <- true;                       # false for CREATE INDEX CONCURRENTLY and MySQL DDL
     string checksum_sha256;                    # over normalised up_sql + down_sql
-    $list<string> depends_on;                  # migration graph edges
+    $list[string] depends_on;                  # migration graph edges
     MigrationRisk risk;
 }
 
@@ -473,13 +473,13 @@ $stmac: ($name <- "orm_migration_fsm"; $model <- finite-state-machines) {
 
 ```vetra
 $class: "MigrationRunner" {
-    $fn:"makemigrations"(string models_dir, string out_migrations_dir) -> $handle[Result[$list<MigrationStep>, $list<Diagnostic>]];
-    $fn:"plan"(string migrations_dir, Option[string] target_id) -> $handle[Result[$list<MigrationStep>, OrmAuthError]];     # dry run, prints risk per step
+    $fn:"makemigrations"(string models_dir, string out_migrations_dir) -> $handle[Result[$list[MigrationStep], $list[Diagnostic]]];
+    $fn:"plan"(string migrations_dir, Option[string] target_id) -> $handle[Result[$list[MigrationStep], OrmAuthError]];     # dry run, prints risk per step
     $fn:"migrate_up"(string migrations_dir, u64 lock_timeout_ms) -> $handle[Result[u32, OrmAuthError]];
     $fn:"migrate_online"(string migrations_dir, OnlineMigrationOptions opts) -> $handle[Result[u32, OrmAuthError]];
     $fn:"rollback_to"(string target_migration_id) -> $handle[Result[void, OrmAuthError]];
     $fn:"squash"(string from_id, string to_id) -> $handle[Result[MigrationStep, OrmAuthError]];
-    $fn:"check_drift"(string models_dir) -> $handle[Result[$list<Diagnostic>, OrmAuthError]];   # model graph vs live schema (CI gate)
+    $fn:"check_drift"(string models_dir) -> $handle[Result[$list[Diagnostic], OrmAuthError]];   # model graph vs live schema (CI gate)
 }
 
 $struct: OnlineMigrationOptions {
@@ -544,7 +544,7 @@ $enum: JwtAlg      { EdDSA, ES256, ES384, RS256, PS256, HS256, HS384, HS512 }
 
 $struct: JwtClaims {
     string sub;
-    $list<string> roles;
+    $list[string] roles;
     u64 exp_unix;
     Option[string] jti;
     Option[string] iss;
@@ -552,17 +552,17 @@ $struct: JwtClaims {
     Option[u64] nbf_unix;
     Option[u64] iat_unix;
     Option[string] nonce;
-    $map<string, string> extra;           # private claims (string-valued; nested JSON via JsonValue extension)
+    $map[string, string] extra;           # private claims (string-valued; nested JSON via JsonValue extension)
 }
 
 $struct: JwtValidation {
-    $list<JwtAlg> allowed_algs;           # REQUIRED non-empty; "none" can never be listed
+    $list[JwtAlg] allowed_algs;           # REQUIRED non-empty; "none" can never be listed
     Option[string] issuer;
-    $list<string> audiences;
+    $list[string] audiences;
     u64 leeway_secs <- 30u64;
     bool require_exp <- true;
     bool require_nbf <- false;
-    $list<string> required_claims;
+    $list[string] required_claims;
     Option[u64] max_age_secs;             # reject tokens whose iat is older than this
 }
 
@@ -570,9 +570,9 @@ $struct: Jwk { string kid; string kty; string alg; string use_; $buf[u8] public_
 
 $class: "JwtCodec" {
     $fn:"sign"(JwtAlg alg, &JwtClaims claims, string private_key_pem, Option[string] kid <- None) -> Result[string, OrmAuthError];                 # COMPUTE
-    $fn:"verify"(&string token, &$list<Jwk> keys, &JwtValidation v) -> Result[JwtClaims, OrmAuthError];                                               # COMPUTE
+    $fn:"verify"(&string token, &$list[Jwk] keys, &JwtValidation v) -> Result[JwtClaims, OrmAuthError];                                               # COMPUTE
     $fn:"verify_with_jwks"(&string token, string jwks_url_or_json, &JwtValidation v) -> $handle[Result[JwtClaims, OrmAuthError]];                     # ASYNC on cache miss
-    $fn:"decode_unverified_header"(&string token) -> Result[$map<string, string>, OrmAuthError];                                                       # for kid routing only
+    $fn:"decode_unverified_header"(&string token) -> Result[$map[string, string], OrmAuthError];                                                       # for kid routing only
     $fn:"refresh_jwks"(string jwks_url) -> $handle[Result[u32, OrmAuthError]];                                                                          # returns keys loaded
 }
 ```
@@ -587,24 +587,24 @@ $struct: OidcProviderConfig {
     string client_id;
     Option[string] client_secret;                         # None for public clients (PKCE only)
     string redirect_uri;
-    $list<string> scopes <- ["openid", "profile", "email"];
+    $list[string] scopes <- ["openid", "profile", "email"];
     bool use_pkce <- true;                                # S256 only; "plain" is not supported
 }
 
 $struct: OidcAuthRequest { string url; string state; string nonce; string code_verifier; }
-$struct: TokenSet { string access_token; Option[string] id_token; Option[string] refresh_token; u64 expires_in_secs; string token_type; $list<string> scope; }
+$struct: TokenSet { string access_token; Option[string] id_token; Option[string] refresh_token; u64 expires_in_secs; string token_type; $list[string] scope; }
 
 $class: "OidcClient" {
     $fn:"discover"(string issuer) -> $handle[Result[OidcProviderConfig, OrmAuthError]];
-    $fn:"build_pkce_auth_url"(string issuer, string client_id, string redirect_uri, $list<string> scopes) -> OidcAuthRequest;          # COMPUTE (random state/nonce/verifier via CSPRNG)
+    $fn:"build_pkce_auth_url"(string issuer, string client_id, string redirect_uri, $list[string] scopes) -> OidcAuthRequest;          # COMPUTE (random state/nonce/verifier via CSPRNG)
     $fn:"exchange_code_pkce"(&OidcAuthRequest req, string returned_state, string code) -> $handle[Result[TokenSet, OrmAuthError]];     # checks state in constant time first
     $fn:"validate_id_token"(&TokenSet ts, &OidcAuthRequest req) -> $handle[Result[JwtClaims, OrmAuthError]];                            # iss/aud/exp/nonce/at_hash/c_hash
     $fn:"refresh"(&string refresh_token) -> $handle[Result[TokenSet, OrmAuthError]];
-    $fn:"client_credentials"(&$list<string> scopes) -> $handle[Result[TokenSet, OrmAuthError]];
-    $fn:"device_authorization"(&$list<string> scopes) -> $handle[Result[DeviceCodeGrant, OrmAuthError]];                                # RFC 8628
-    $fn:"userinfo"(&string access_token) -> $handle[Result[$map<string, string>, OrmAuthError]];
+    $fn:"client_credentials"(&$list[string] scopes) -> $handle[Result[TokenSet, OrmAuthError]];
+    $fn:"device_authorization"(&$list[string] scopes) -> $handle[Result[DeviceCodeGrant, OrmAuthError]];                                # RFC 8628
+    $fn:"userinfo"(&string access_token) -> $handle[Result[$map[string, string], OrmAuthError]];
     $fn:"revoke"(&string token, bool is_refresh) -> $handle[Result[void, OrmAuthError]];                                                 # RFC 7009
-    $fn:"introspect"(&string token) -> $handle[Result[$map<string, string>, OrmAuthError]];                                              # RFC 7662
+    $fn:"introspect"(&string token) -> $handle[Result[$map[string, string], OrmAuthError]];                                              # RFC 7662
 }
 
 $struct: DeviceCodeGrant { string device_code; string user_code; string verification_uri; u64 expires_in_secs; u64 interval_secs; }
@@ -647,8 +647,8 @@ $struct: SessionConfig {
 $enum: SessionBackendKind { InMemory, Redis, Postgres, SignedCookie }
 
 $class: "SessionStore" {
-    $fn:"create_session"(&SessionConfig cfg, string subject_id, $map<string, string> data) -> $handle[Result[string, OrmAuthError]];
-    $fn:"load_session"(&string session_id) -> $handle[Result[Option[$map<string, string>], OrmAuthError]];
+    $fn:"create_session"(&SessionConfig cfg, string subject_id, $map[string, string] data) -> $handle[Result[string, OrmAuthError]];
+    $fn:"load_session"(&string session_id) -> $handle[Result[Option[$map[string, string]], OrmAuthError]];
     $fn:"touch"(&string session_id) -> $handle[Result[void, OrmAuthError]];
     $fn:"rotate_id"(&string session_id) -> $handle[Result[string, OrmAuthError]];
     $fn:"invalidate_session"(&string session_id) -> $handle[Result[void, OrmAuthError]];
@@ -676,7 +676,7 @@ $class: "TotpMfa" {
     $fn:"verify_code_rfc6238"(&string base32_secret, &string code, u8 window_skew) -> bool;                  # constant-time compare
     $fn:"verify_and_consume"(&string subject_id, &string base32_secret, &string code, &TotpParams p) -> $handle[Result[bool, OrmAuthError]];   # blocks code reuse within the window
     $fn:"hotp"(&$buf[u8] secret, u64 counter, u8 digits, OtpHash hash) -> string;                           # RFC 4226 (COMPUTE)
-    $fn:"generate_recovery_codes"(u8 count <- 10u8) -> $list<string>;                                       # 80-bit codes, displayed once; only hashes are stored
+    $fn:"generate_recovery_codes"(u8 count <- 10u8) -> $list[string];                                       # 80-bit codes, displayed once; only hashes are stored
 }
 ```
 
@@ -695,14 +695,14 @@ $struct: PasskeyCredential {
     u32 sign_count;
     bool backup_eligible;
     bool backup_state;
-    $list<string> transports;           # usb, nfc, ble, internal, hybrid
+    $list[string] transports;           # usb, nfc, ble, internal, hybrid
     AttestationFormat fmt;
 }
 
 $class: "WebAuthnPasskey" {
     $fn:"begin_registration"(string rp_id, string user_id, string user_name) -> $handle[Result[string, OrmAuthError]];                    # challenge JSON (32-byte CSPRNG, stored single-use, 5 min TTL)
     $fn:"finish_registration"(string challenge_json, string client_attestation_json) -> $handle[Result[PasskeyCredential, OrmAuthError]];
-    $fn:"begin_authentication"(string rp_id, Option[$list<$buf[u8]>] allow_credentials, UserVerification uv <- UserVerification::Preferred) -> $handle[Result[string, OrmAuthError]];
+    $fn:"begin_authentication"(string rp_id, Option[$list[$buf[u8]]] allow_credentials, UserVerification uv <- UserVerification::Preferred) -> $handle[Result[string, OrmAuthError]];
     $fn:"verify_assertion"(string challenge_json, &PasskeyCredential stored, string assertion_json) -> $handle[Result[bool, OrmAuthError]];
 }
 ```
@@ -714,16 +714,16 @@ Verification (W3C WebAuthn L3): origin and `rpIdHash` check, `type`, challenge e
 ```vetra
 $class: "RbacPolicy" {
     $fn:"new"() -> RbacPolicy;
-    $fn:"grant_role_permission"(&mut self, string role, string action, string resource_kind) -> void;
-    $fn:"revoke_role_permission"(&mut self, string role, string action, string resource_kind) -> void;
-    $fn:"add_role_inheritance"(&mut self, string child_role, string parent_role) -> Result[void, OrmAuthError];   # cycles rejected
-    $fn:"add_abac_row_rule"(&mut self, string resource_kind, $fn(&JwtClaims, string) -> bool predicate) -> void;
-    $fn:"authorize"(&self, &JwtClaims actor, string action, string resource_kind, string owner_id) -> bool;
-    $fn:"explain"(&self, &JwtClaims actor, string action, string resource_kind, string owner_id) -> AuthzDecision;
-    $fn:"model_permissions"(string model_name) -> $list<string>;                                                   # "add_x","change_x","delete_x","view_x"
+    $fn:"grant_role_permission"(string role, string action, string resource_kind) -> void;
+    $fn:"revoke_role_permission"(string role, string action, string resource_kind) -> void;
+    $fn:"add_role_inheritance"(string child_role, string parent_role) -> Result[void, OrmAuthError];   # cycles rejected
+    $fn:"add_abac_row_rule"(string resource_kind, $fn(&JwtClaims, string) -> bool predicate) -> void;
+    $fn:"authorize"(&JwtClaims actor, string action, string resource_kind, string owner_id) -> bool;
+    $fn:"explain"(&JwtClaims actor, string action, string resource_kind, string owner_id) -> AuthzDecision;
+    $fn:"model_permissions"(string model_name) -> $list[string];                                                   # "add_x","change_x","delete_x","view_x"
 }
 
-$struct: AuthzDecision { bool allowed; $list<string> matched_roles; Option[string] denying_rule; }
+$struct: AuthzDecision { bool allowed; $list[string] matched_roles; Option[string] denying_rule; }
 ```
 
 Decision semantics: **deny by default**; a request is allowed iff some role of the actor (after inheritance closure) holds `(action, resource_kind)` **and** every ABAC rule registered for that kind returns true (rules are conjunctive; a rule panic counts as deny). Wildcard `*` is allowed for `action` only for roles explicitly flagged `superuser`. `explain` is for audit logs and tests; its output never includes claim values.
@@ -804,24 +804,24 @@ Rename table from the first-round names (kept as deprecated aliases for one rele
 ```vetra
 $struct: AdminModelConfig {
     string model_name;
-    $list<string> list_display_fields;
-    $list<string> search_fields;                 # lowered to icontains OR-chain or Postgres full-text
-    $list<string> list_filter_fields;
-    $list<string> readonly_fields;
-    $list<string> ordering;
+    $list[string] list_display_fields;
+    $list[string] search_fields;                 # lowered to icontains OR-chain or Postgres full-text
+    $list[string] list_filter_fields;
+    $list[string] readonly_fields;
+    $list[string] ordering;
     u32 list_per_page <- 100u32;
     bool record_audit_diff_log;
-    $list<AdminAction> actions;                  # bulk actions, e.g. "delete_selected"
-    $map<string, string> field_widgets;          # field -> "textarea" | "datepicker" | "json" | "autocomplete"
+    $list[AdminAction] actions;                  # bulk actions, e.g. "delete_selected"
+    $map[string, string] field_widgets;          # field -> "textarea" | "datepicker" | "json" | "autocomplete"
 }
 
 $struct: AdminAction { string name; string description; string required_permission; }
 
 $class: "AdminSite" {
     $fn:"new"(string title, string base_path, &RbacPolicy policy) -> AdminSite;        # e.g., "/admin"
-    $fn:"register_model"(&mut self, AdminModelConfig cfg) -> void;
-    $fn:"unregister_model"(&mut self, string model_name) -> void;
-    $fn:"to_api_router"(&self) -> ApiRouter;       # GET list/detail, POST create, PATCH update, DELETE, POST actions/<name>, GET history/<pk>
+    $fn:"register_model"(AdminModelConfig cfg) -> void;
+    $fn:"unregister_model"(string model_name) -> void;
+    $fn:"to_api_router"() -> ApiRouter;       # GET list/detail, POST create, PATCH update, DELETE, POST actions/<name>, GET history/<pk>
 }
 
 $struct: AuditRecord {
@@ -831,7 +831,7 @@ $struct: AuditRecord {
     string action;               # "create" | "update" | "delete" | "action:<name>" | "login" | "permission_change"
     string model_name;
     string object_pk;
-    $map<string, (string, string)> field_diff;   # field -> (before, after); secrets masked
+    $map[string, (string, string)] field_diff;   # field -> (before, after); secrets masked
     $buf[u8] prev_hash;          # SHA-256 of previous record (hash chain)
     $buf[u8] this_hash;          # SHA-256(prev_hash || canonical record bytes)
 }
@@ -887,7 +887,7 @@ The auth/admin symbols are exported by the additive block in Section 15.
 | `RbacPolicy` | yes | yes (immutable post-setup) | Owns role-permission & ABAC maps | `O(1)` role check + `O(A)` ABAC rules | COMPUTE |
 | `AuditLog` | yes | yes (single writer routine, MPSC ingest) | Owns segment files | `O(1)` append; `O(n)` verify | ASYNC |
 
-Memory/allocation: a `QuerySet` node is 32-96 bytes in an arena freed when the last clone drops; `fetch_all` allocates one contiguous `$list<M>` plus per-row string/`$buf` bodies in `$tier2_dram`; `iterator` keeps `O(chunk_size)` rows live. No ORM call allocates on `$tier3_cxl`/`$tier4_zram` implicitly; very large result sets should be consumed via `iterator`.
+Memory/allocation: a `QuerySet` node is 32-96 bytes in an arena freed when the last clone drops; `fetch_all` allocates one contiguous `$list[M]` plus per-row string/`$buf` bodies in `$tier2_dram`; `iterator` keeps `O(chunk_size)` rows live. No ORM call allocates on `$tier3_cxl`/`$tier4_zram` implicitly; very large result sets should be consumed via `iterator`.
 
 ---
 
@@ -971,7 +971,7 @@ $test: "auth_argon2_rbac_and_totp_smoke" {
 
     $var: RbacPolicy pol <- RbacPolicy::new();
     pol.grant_role_permission("editor", "update", "Article");
-    pol.add_abac_row_rule("Article", |claims, owner| { claims.sub === owner || claims.roles.contains("admin") });
+    pol.add_abac_row_rule("Article", $lambda(claims, owner): claims.sub === owner || claims.roles.contains("admin"));
     $var: JwtClaims actor <- JwtClaims { sub: "u_42", roles: ["editor"], exp_unix: 9999999999u64, jti: None,
                                          iss: None, aud: None, nbf_unix: None, iat_unix: None, nonce: None, extra: {} };
     assert_true(pol.authorize(&actor, "update", "Article", "u_42"));
@@ -1005,7 +1005,7 @@ $async $fn:"transfer_and_list"(QuerySet[Invoice] qs, Option[string] cursor) -> R
 ## 14.3 Refresh rotation + JWT verification middleware
 
 ```vetra
-$async $fn:"authenticate_bearer"(&string token, &$list<Jwk> keys) -> Result[JwtClaims, OrmAuthError] {
+$async $fn:"authenticate_bearer"(&string token, &$list[Jwk] keys) -> Result[JwtClaims, OrmAuthError] {
     $var: JwtValidation v <- JwtValidation(
         allowed_algs: [JwtAlg::EdDSA, JwtAlg::ES256], issuer: Some("https://id.example.org"),
         audiences: ["vetra-api"], leeway_secs: 30u64, require_exp: true, require_nbf: false,

@@ -512,11 +512,11 @@ $fn:"compute_eigenvalues"(matrix.Mat4x4 input) -> f32x16 {
     $ret matrix.solve_eigen(input);
 }
 
-$fn:"tensor_algebra_pipeline"($mat<f32, 64, 64> A, $mat<f32, 64, 64> B, $vec<f32, 64> v) -> $mat<f32, 64, 64> {
+$fn:"tensor_algebra_pipeline"($mat[f32, 64, 64] A, $mat[f32, 64, 64] B, $vec[f32, 64] v) -> $mat[f32, 64, 64] {
     $var: C <- A @ B;                                        # Matrix multiplication
     $var: D <- $diagconv(v);                                 # Zero-memory virtual diagonal
     $var: R <- $einsum("ij,jk->ik", C, D);                   # Regex-parsed einsum contraction
-    $var: p <- $poly<f32>[1.0, 0.0, -1.0];                   # x^2 - 1
+    $var: p <- $poly[f32][1.0, 0.0, -1.0];                   # x^2 - 1
     $var: R_poly <- p(R);                                    # Matrix polynomial evaluation P(R)
     $ret R_poly;
 }

@@ -50,8 +50,8 @@ $struct: VersionInfo {
     str pre;               # SemVer pre-release tag: "", "alpha.1", "rc.2"
     str build;             # SemVer build metadata (ignored in precedence)
 
-    $fn:"cmp"(&self, &VersionInfo other) -> Ordering;      # SemVer 2.0 precedence; build metadata ignored
-    $fn:"to_string"(&self) -> str;                         # "1.4.0-rc.2+sha.5114f85"
+    $fn:"cmp"(&VersionInfo other) -> Ordering;      # SemVer 2.0 precedence; build metadata ignored
+    $fn:"to_string"() -> str;                         # "1.4.0-rc.2+sha.5114f85"
 }
 
 $struct: FutureFeature {
@@ -60,10 +60,10 @@ $struct: FutureFeature {
     Option[VersionInfo] mandatory;         # release in which it becomes always-on; None = still opt-in
     u64 compiler_flag;                     # bit index in the module's feature mask (0..63)
 
-    $fn:"is_mandatory"(&self) -> bool { $ret self.mandatory.is_some(); }
-    $fn:"get_optional_release"(&self) -> VersionInfo { $ret self.optional; }
-    $fn:"get_mandatory_release"(&self) -> Option[VersionInfo] { $ret self.mandatory; }
-    $fn:"repr"(&self) -> str { $ret "FutureFeature({self.optional.to_string()}, {self.mandatory}, {self.compiler_flag})"; }
+    $fn:"is_mandatory"() -> bool { $ret $cslf.mandatory.is_some(); }
+    $fn:"get_optional_release"() -> VersionInfo { $ret $cslf.optional; }
+    $fn:"get_mandatory_release"() -> Option[VersionInfo] { $ret $cslf.mandatory; }
+    $fn:"repr"() -> str { $ret "FutureFeature({$cslf.optional.to_string()}, {$cslf.mandatory}, {$cslf.compiler_flag})"; }
 }
 
 $fn:"vetra_version"() -> VersionInfo $comptime;           # the compiling toolchain version
@@ -116,7 +116,7 @@ $struct: ForwardRef {
     bool is_argument;              # appears as a parameter annotation
     bool is_class;                 # appears as a class-level annotation
 
-    $fn:"evaluate"(&self, Option[$dict[str, TypeRef]] extra_names <- None, Option[$list[TypeRef]] type_params <- None, Option[$typeid_t] owner <- None, AnnotationFormat format <- AnnotationFormat::Value) -> Result[TypeRef, TypingError];
+    $fn:"evaluate"(Option[$dict[str, TypeRef]] extra_names <- None, Option[$list[TypeRef]] type_params <- None, Option[$typeid_t] owner <- None, AnnotationFormat format <- AnnotationFormat::Value) -> Result[TypeRef, TypingError];
     # Resolves arg against the module's declaration table, extra_names and type_params; unresolved + format == Value -> ERR_TYPE_UNRESOLVED_FORWARD_REF
 }
 
@@ -250,7 +250,7 @@ $fn:"type_params_of"[T]() -> $list[TypeParam] $comptime;
 # 5. `$std::types` — TYPE DESCRIPTORS, NAMESPACES & READ-ONLY VIEWS
 
 - **`SimpleNamespace(**kwargs)`**: a mutable attribute bag backed by an ordered `$dict[str, any]` in `$vmem.$tier2_dram`, with structural equality and `repr()`. It exists for dynamic-config glue; typed code should use a `$struct`. Attribute access is by name through `get(name)`/`set(name, value)` (no `.name` sugar, no runtime reflection).
-- **`MappingProxyType(mapping)`**: read-only dynamic view over a mapping: it exposes only `&self` methods (`get`, `contains`, `iter`, `len`, `keys`, `values`, `items`, `copy`), so mutation is a **compile error** for typed code; on the `$any` path a mutating call fails with `ERR_TYPE_READONLY_VIOLATION`. It still reflects later mutations made through the original mutable owner (a *live view*, the owner is borrowed shared while the proxy lives, which the borrow checker enforces).
+- **`MappingProxyType(mapping)`**: read-only dynamic view over a mapping: it exposes only read-only methods (`get`, `contains`, `iter`, `len`, `keys`, `values`, `items`, `copy`), so mutation is a **compile error** for typed code; on the `$any` path a mutating call fails with `ERR_TYPE_READONLY_VIOLATION`. It still reflects later mutations made through the original mutable owner (a *live view*, the owner is borrowed shared while the proxy lives, which the borrow checker enforces).
 - **`GenericAlias(origin, args)`**: `$comptime` descriptor of an applied generic (`$list[i64]`, `$dict[str, f64]`) with `.origin`, `.args`, `.parameters`, `.unpacked`; the runtime mirror exists only with `$rtti`.
 - **`UnionType`**: descriptor of a closed sum (`$enum` variants / `Variant[A, B]`) with `.args`; there is no anonymous structural union at run time.
 - **Singleton & VM Runtime Types**: `NoneType` (the type of `None`/unit `()`), `EllipsisType` (range-rest marker `..`), `NotImplementedType` (not provided: operators return `Option`/`Result` instead of a sentinel), `CellType` (closure capture cell: compile-time only), `CodeType`, `FrameType`, `TracebackType` (debug-info descriptors, available with debug info; `TracebackType` is the `Backtrace` of the errors library), `FunctionType`, `MethodType`, `ModuleType` (all `$comptime` descriptors of the corresponding declarations).
@@ -408,7 +408,7 @@ $fn:"load_user"(&$dict[str, any] raw) -> Result[UserRecord, TypingError] {
 at $env:$path::$default <- "std.typing" get { "Protocol", "runtime_checkable", "TypeIs" }
 
 $@ runtime_checkable
-$trait: Closeable { $fn:"close"(&mut self) -> void; }          # structural: any type with `close` conforms
+$trait: Closeable { $fn:"close"() -> void; }          # structural: any type with `close` conforms
 
 $fn:"close_all"[T: Closeable](&mut $list[T] xs) -> void { for (x in xs.iter_mut()) { x.close(); } }
 
@@ -490,7 +490,7 @@ Not provided (with reason): `Literal[...]` types (use `$enum` or const generics;
 at $env:$path::$default <- "std.typing" get { "Protocol", "runtime_checkable", "TypeIs", "get_annotations", "AnnotationFormat", "enable_future_feature", "TypingError", "MappingProxyType", "SimpleNamespace" }
 
 $@ runtime_checkable
-$trait: Closeable { $fn:"close"(&mut self) -> void; }
+$trait: Closeable { $fn:"close"() -> void; }
 
 $fn:"is_str"(Variant[str, i64] val) -> TypeIs[str] {
     $ret val.is::<str>();

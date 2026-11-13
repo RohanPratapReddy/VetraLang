@@ -7,7 +7,7 @@
 - **NOTE (execution model)**: Vetra is Hyper-Async. Execution classes used in this document: **`COMPUTE`** (pure local arithmetic on in-memory operands, never blocks: every scalar multiplication, DH, sign, verify, pairing, hash-to-curve), **`ASYNC`** (returns `$handle[T]` and completes through `$intr`/`$intr_cycle`: the `*_async` forms that stream far-tier buffers, batch/multi-scalar jobs fanned out over the worker pool, key generation while the entropy pool is unseeded, DKG/signing rounds that wait for peer messages) and **`SYNC-GATE`** (only constant-time zeroization of scalars/nonces and the capability/ECC trap raised on an invalid-curve or locked-page violation). Nothing in this library is a blocking call.
 - **NOTE (memory tiers)**: Scalars, seeds, nonces and HPKE keys live in locked `$tier1_secure_sram` (alias of the secure region of `$tier1_vram`) when present, else `mlock`-ed `$tier2_dram`; public points, signatures and transcripts are ordinary buffers that may sit in any of the six tiers (`$tier0_cache` .. `$tier5_storage`). See [`std-crypto-library.md`](std-crypto-library.md) §1.3 and §2.4 for the shared API rules.
 - **NOTE (error type)**: `Result[T, DhEccError]` in earlier drafts of this file was shorthand for the library error; all fallible APIs below return `DhEccError` (§6.1) or one of the PyCA error structs (`InvalidKey`, `InvalidSignature`, `UnsupportedAlgorithm`) defined in [`std-crypto-library.md`](std-crypto-library.md) §4.
-> **PENDING CONVENTION (R2-F5-01)**: trait objects (`&dyn Trait`, `$own dyn Trait`) and the `$self_ref` receiver are kept in the dominant existing spelling; see R2-F3-04 and R2-F4-01 (`$own dyn Trait` owned form adopted here).
+> **PENDING CONVENTION (R2-F5-01)**: trait objects (`&dyn Trait`, `$own dyn Trait`) are kept in the dominant existing spelling; see R2-F3-04 and R2-F4-01 (`$own dyn Trait` owned form adopted here).
 > **PENDING CONVENTION (R2-F5-02)**: capability token `$cap_accel_public_msm` and the `dual_use` lint-suppression argument are proposed here (namespace per R2-F3-01).
 - **NOTE (two ECDSA/EdDSA surfaces)**: `Ecdsa`, `Ed25519Signer`, `X25519`, `X448` are the compact *one-shot* surface (raw byte buffers, curve chosen by `EllipticCurveId`). `ECDSA`/`ECDH`/`EllipticCurve*`/`Ed25519PrivateKey`/`X25519PrivateKey`... in §5 are the *typed object* surface (PyCA shape). Both share one implementation; the one-shot surface is a thin wrapper that builds the typed key from raw bytes.
 
@@ -43,8 +43,8 @@ $class: "HpkeContext" {
     # RFC 9180 Hybrid Public Key Encryption (KEM + HKDF-SHA256 + AES-256-GCM / ChaCha20-Poly1305)
     $fn:"setup_sender"(HpkeMode mode, &$buf[u8] recipient_pk, &$buf[u8] info) -> Result[($buf[u8], HpkeContext), DhEccError]; # Returns (enc_kem, ctx)
     $fn:"setup_receiver"(HpkeMode mode, &$buf[u8] enc_kem, &$buf[u8] recipient_sk, &$buf[u8] info) -> Result[HpkeContext, DhEccError];
-    $fn:"seal"(&mut $self, &$buf[u8] aad, &$buf[u8] pt) -> Result[$buf[u8], DhEccError];
-    $fn:"open"(&mut $self, &$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], DhEccError];
+    $fn:"seal"(&$buf[u8] aad, &$buf[u8] pt) -> Result[$buf[u8], DhEccError];
+    $fn:"open"(&$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], DhEccError];
 }
 ```
 
@@ -114,10 +114,10 @@ $class: "HpkeContext" {
                                      Option[&$buf[u8]] psk, Option[&$buf[u8]] psk_id, Option[&$buf[u8]] sender_sk) -> Result[($buf[u8], HpkeContext), DhEccError];
     $static $fn:"setup_receiver_suite"(&HpkeSuite suite, HpkeMode mode, &$buf[u8] enc_kem, &$buf[u8] recipient_sk, &$buf[u8] info,
                                        Option[&$buf[u8]] psk, Option[&$buf[u8]] psk_id, Option[&$buf[u8]] sender_pk) -> Result[HpkeContext, DhEccError];
-    $fn:"export"(&self, &$buf[u8] exporter_context, usize len) -> Result[Zeroizing[$buf[u8]], DhEccError];   # secret export, len <= 255 * Nh
-    $fn:"seal_async"(&mut $self, &$buf[u8] aad, &$buf[u8] pt_far) -> $handle[Result[$buf[u8], DhEccError]];    # ASYNC: far-tier plaintext
-    $fn:"open_async"(&mut $self, &$buf[u8] aad, &$buf[u8] ct_far) -> $handle[Result[Zeroizing[$buf[u8]], DhEccError]]; # ASYNC
-    $fn:"seq"(&self) -> u64;
+    $fn:"export"(&$buf[u8] exporter_context, usize len) -> Result[Zeroizing[$buf[u8]], DhEccError];   # secret export, len <= 255 * Nh
+    $fn:"seal_async"(&$buf[u8] aad, &$buf[u8] pt_far) -> $handle[Result[$buf[u8], DhEccError]];    # ASYNC: far-tier plaintext
+    $fn:"open_async"(&$buf[u8] aad, &$buf[u8] ct_far) -> $handle[Result[Zeroizing[$buf[u8]], DhEccError]]; # ASYNC
+    $fn:"seq"() -> u64;
     $static $fn:"single_shot_seal"(&HpkeSuite suite, &$buf[u8] recipient_pk, &$buf[u8] info, &$buf[u8] aad, &$buf[u8] pt) -> Result[($buf[u8], $buf[u8]), DhEccError];  # (enc, ct), RFC 9180 §6.1
     $static $fn:"single_shot_open"(&HpkeSuite suite, &$buf[u8] enc, &$buf[u8] recipient_sk, &$buf[u8] info, &$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], DhEccError];
 }
@@ -195,13 +195,13 @@ $test: "hpke_roundtrip_and_aad_binding" {
 $enum: EllipticCurveId { NistP256, NistP384, NistP521, Secp256k1, Curve25519, Ed25519, Bls12_381, Bn254 }
 
 $struct: WeierstrassPoint {
-    CtBigUint<8> x;
-    CtBigUint<8> y;
-    CtBigUint<8> z; # Jacobian projective Z (complete addition formula avoids point-at-infinity branch)
+    CtBigUint[8] x;
+    CtBigUint[8] y;
+    CtBigUint[8] z; # Jacobian projective Z (complete addition formula avoids point-at-infinity branch)
 
-    $fn:"scalar_mul_ct"[$const_time]($self_ref, &$buf[u8] scalar) -> WeierstrassPoint;
-    $fn:"add_complete"[$const_time]($self_ref, &WeierstrassPoint rhs) -> WeierstrassPoint;
-    $fn:"to_compressed_sec1"($self_ref) -> $buf[u8];
+    $fn:"scalar_mul_ct"[$const_time](&$buf[u8] scalar) -> WeierstrassPoint;
+    $fn:"add_complete"[$const_time](&WeierstrassPoint rhs) -> WeierstrassPoint;
+    $fn:"to_compressed_sec1"() -> $buf[u8];
     $fn:"hash_to_curve_sswu"(EllipticCurveId curve, &$buf[u8] msg, &$buf[u8] dst) -> WeierstrassPoint; # RFC 9380
 }
 
@@ -209,7 +209,7 @@ $class: "Ristretto255" {
     # Prime-order cofactor-1 quotient group over Curve25519 eliminating malleability/small-subgroup bugs
     $fn:"hash_from_uniform_bytes"(&$buf[u8, 64] wide_hash) -> $buf[u8, 32];
     $fn:"scalar_mul_base"[$const_time](&$buf[u8, 32] scalar) -> $buf[u8, 32];
-    $fn:"multiscalar_mul_pippenger"(&$list<$buf[u8, 32]> scalars, &$list<$buf[u8, 32]> points) -> Result[$buf[u8, 32], DhEccError];
+    $fn:"multiscalar_mul_pippenger"(&$list[$buf[u8, 32]] scalars, &$list[$buf[u8, 32]] points) -> Result[$buf[u8, 32], DhEccError];
 }
 ```
 
@@ -223,8 +223,8 @@ $struct: BlsSig     { BlsG2Point point; }
 $class: "Bls12_381" {
     $fn:"optimal_ate_pairing"(&BlsG1Point p, &BlsG2Point q) -> Fp12;
     $fn:"sign_pop"(&$buf[u8, 32] sk, &$buf[u8] msg) -> BlsSig;
-    $fn:"aggregate_signatures"(&$list<BlsSig> sigs) -> Result[BlsSig, DhEccError];
-    $fn:"verify_aggregate"(&$list<BlsG1Point> pks, &$list<$buf[u8]> msgs, &BlsSig agg_sig) -> bool; # Multi-pairing check
+    $fn:"aggregate_signatures"(&$list[BlsSig] sigs) -> Result[BlsSig, DhEccError];
+    $fn:"verify_aggregate"(&$list[BlsG1Point] pks, &$list[$buf[u8]] msgs, &BlsSig agg_sig) -> bool; # Multi-pairing check
 }
 ```
 
@@ -254,9 +254,9 @@ $class: "EcPointOps" {
     $static $fn:"negate"[$const_time](&WeierstrassPoint p) -> WeierstrassPoint;
     $static $fn:"double"[$const_time](&WeierstrassPoint p) -> WeierstrassPoint;
     $static $fn:"affine"(&WeierstrassPoint p, EllipticCurveId curve) -> ($buf[u8], $buf[u8]);                       # one field inversion (Bernstein-Yang divstep)
-    $static $fn:"batch_to_affine"(&$list<WeierstrassPoint> pts, EllipticCurveId curve) -> $list<($buf[u8], $buf[u8])>;  # Montgomery's trick: 1 inversion + 3(n-1) mults
+    $static $fn:"batch_to_affine"(&$list[WeierstrassPoint] pts, EllipticCurveId curve) -> $list[($buf[u8], $buf[u8])];  # Montgomery's trick: 1 inversion + 3(n-1) mults
     $static $fn:"double_scalar_mul_vartime"(&WeierstrassPoint p, &$buf[u8] a, &WeierstrassPoint q, &$buf[u8] b) -> WeierstrassPoint;   # Shamir/Straus; PUBLIC scalars only (verification)
-    $static $fn:"msm_async"(&$list<WeierstrassPoint> pts, &$list<$buf[u8]> scalars) -> $handle[Result[WeierstrassPoint, DhEccError]];  # ASYNC: Pippenger fanned over workers
+    $static $fn:"msm_async"(&$list[WeierstrassPoint] pts, &$list[$buf[u8]] scalars) -> $handle[Result[WeierstrassPoint, DhEccError]];  # ASYNC: Pippenger fanned over workers
 }
 ```
 `double_scalar_mul_vartime` and `msm_async` accept only public scalars (signature verification, commitment checks); they are not `[$const_time]` and the compiler lint `$lint_secret_escape` rejects `Zeroizing` arguments. Invalid encodings return `DhEccError::PointNotOnCurve` (equation fails), `LowOrderPoint` (order divides the cofactor) or `InvalidKey` (bad prefix/length/coordinate `>= p`).
@@ -264,7 +264,7 @@ $class: "EcPointOps" {
 ## 2.5 Ed25519 / Ed448 point decompression and Elligator 2
 
 - `EdwardsPoint::decompress` recovers `x` from `y` by a square-root on `(y^2-1)/(d y^2+1)` (`p ≡ 5 mod 8` Atkin-style for Ed25519, `p ≡ 3 mod 4` for Ed448); the sign bit selects the root; the encoding `x = 0` with sign bit set is rejected (non-canonical); `y >= p` is rejected.
-- Elligator 2 (RFC 9380 `curve25519_XMD:SHA-512_ELL2_RO_`/`NU_`) is exposed through `hash_to_curve`; the *uniform-representative* form used by obfuscated key exchange (Tor ntor-v3 / Elligator-squared) is `Elligator2::representative(&$buf[u8, 32] pk) -> Option[$buf[u8, 32]]` (about half of all points have one) and `Elligator2::from_representative`. Key pairs for obfuscated handshakes must be regenerated until a representative exists (expected 2 tries): `Elligator2::keygen_with_representative(&mut OsCsprng) -> (Zeroizing<$buf[u8, 32]>, $buf[u8, 32], $buf[u8, 32])`.
+- Elligator 2 (RFC 9380 `curve25519_XMD:SHA-512_ELL2_RO_`/`NU_`) is exposed through `hash_to_curve`; the *uniform-representative* form used by obfuscated key exchange (Tor ntor-v3 / Elligator-squared) is `Elligator2::representative(&$buf[u8, 32] pk) -> Option[$buf[u8, 32]]` (about half of all points have one) and `Elligator2::from_representative`. Key pairs for obfuscated handshakes must be regenerated until a representative exists (expected 2 tries): `Elligator2::keygen_with_representative(&mut OsCsprng) -> (Zeroizing[$buf[u8, 32]], $buf[u8, 32], $buf[u8, 32])`.
 
 ```vetra
 $class: "Elligator2" {
@@ -286,7 +286,7 @@ $enum: H2cSuite {
 $class: "HashToCurve" {
     $static $fn:"hash_to_curve"(H2cSuite suite, &$buf[u8] msg, &$buf[u8] dst) -> Result[WeierstrassPoint, DhEccError];   # RO: two field elems, add, clear cofactor
     $static $fn:"encode_to_curve"(H2cSuite suite, &$buf[u8] msg, &$buf[u8] dst) -> Result[WeierstrassPoint, DhEccError]; # NU: one field elem (not uniform; not indistinguishable)
-    $static $fn:"hash_to_field"(H2cSuite suite, &$buf[u8] msg, &$buf[u8] dst, usize count) -> Result[$list<$buf[u8]>, DhEccError];
+    $static $fn:"hash_to_field"(H2cSuite suite, &$buf[u8] msg, &$buf[u8] dst, usize count) -> Result[$list[$buf[u8]], DhEccError];
     $static $fn:"expand_message_xmd"(&dyn HashAlgorithm h, &$buf[u8] msg, &$buf[u8] dst, usize len) -> Result[$buf[u8], DhEccError];
     $static $fn:"expand_message_xof"(&dyn ExtendableOutputFunction xof, &$buf[u8] msg, &$buf[u8] dst, usize len, usize k) -> Result[$buf[u8], DhEccError];
 }
@@ -305,9 +305,9 @@ $class: "BlsSignatures" {
     $static $fn:"verify"(BlsVariant v, &BlsG1Point pk, &$buf[u8] msg, &BlsSig sig) -> bool;
     $static $fn:"pop_prove"(&$buf[u8, 32] sk) -> BlsSig;
     $static $fn:"pop_verify"(&BlsG1Point pk, &BlsSig proof) -> bool;
-    $static $fn:"fast_aggregate_verify"(&$list<BlsG1Point> pks, &$buf[u8] msg, &BlsSig agg) -> bool;                   # same message, PoP-registered keys only: one pairing pair
-    $static $fn:"aggregate_verify_async"(&$list<BlsG1Point> pks, &$list<$buf[u8]> msgs, &BlsSig agg) -> $handle[bool]; # ASYNC: n+1 Miller loops across workers, one final exponentiation
-    $static $fn:"batch_verify_async"(&$list<(BlsG1Point, $buf[u8], BlsSig)> items, &mut OsCsprng rng) -> $handle[bool]; # ASYNC: random-linear-combination batch (64-bit blinders)
+    $static $fn:"fast_aggregate_verify"(&$list[BlsG1Point] pks, &$buf[u8] msg, &BlsSig agg) -> bool;                   # same message, PoP-registered keys only: one pairing pair
+    $static $fn:"aggregate_verify_async"(&$list[BlsG1Point] pks, &$list[$buf[u8]] msgs, &BlsSig agg) -> $handle[bool]; # ASYNC: n+1 Miller loops across workers, one final exponentiation
+    $static $fn:"batch_verify_async"(&$list[(BlsG1Point, $buf[u8], BlsSig)] items, &mut OsCsprng rng) -> $handle[bool]; # ASYNC: random-linear-combination batch (64-bit blinders)
     $static $fn:"subgroup_check_g1"(&BlsG1Point p) -> bool;
     $static $fn:"subgroup_check_g2"(&BlsG2Point p) -> bool;
 }
@@ -339,8 +339,8 @@ $class: "SchnorrBip340" {
 $class: "FrostThreshold" {
     # RFC 9591 t-of-n Threshold Schnorr signatures with DKG & partial signature aggregation
     $fn:"dkg_round1"(u16 participant_id, u16 threshold_t, u16 max_n, &mut OsCsprng rng) -> Result[string, DhEccError];
-    $fn:"sign_round2_share"(string key_pkg, &$list<string> commitments, &$buf[u8] msg) -> Result[string, DhEccError];
-    $fn:"aggregate"(string pubkey_pkg, &$list<string> shares, &$buf[u8] msg) -> Result[$buf[u8, 64], DhEccError];
+    $fn:"sign_round2_share"(string key_pkg, &$list[string] commitments, &$buf[u8] msg) -> Result[string, DhEccError];
+    $fn:"aggregate"(string pubkey_pkg, &$list[string] shares, &$buf[u8] msg) -> Result[$buf[u8, 64], DhEccError];
 }
 
 $struct: VrfOutput { $buf[u8, 64]: beta_hash; }
@@ -381,7 +381,7 @@ $class: "Ecdsa" {
     $static $fn:"sign_der"[$const_time](EllipticCurveId curve, &$buf[u8] sk, &$buf[u8] msg_digest) -> Result[$buf[u8], DhEccError];
     $static $fn:"verify_der"(EllipticCurveId curve, &$buf[u8] pk_sec1, &$buf[u8] msg_digest, &$buf[u8] sig_der) -> bool;
     $static $fn:"verify_strict"(EllipticCurveId curve, &$buf[u8] pk_sec1, &$buf[u8] msg_digest, &$buf[u8] sig) -> bool;     # rejects high-S
-    $static $fn:"batch_verify_async"(&$list<EcdsaItem> items) -> $handle[$list<bool>];                                      # ASYNC: per-item results, workers
+    $static $fn:"batch_verify_async"(&$list[EcdsaItem] items) -> $handle[$list[bool]];                                      # ASYNC: per-item results, workers
 }
 $struct: EcdsaItem { EllipticCurveId curve; $buf[u8] pk_sec1; $buf[u8] digest; $buf[u8] sig; }
 ```
@@ -395,8 +395,8 @@ $class: "Eddsa" {
     $static $fn:"sign"[$const_time](EddsaVariant v, &$buf[u8] seed, &$buf[u8] msg, &$buf[u8] context) -> Result[$buf[u8], DhEccError];     # context: empty for Pure; 1..255 B required for Ctx; optional for Ed448/Ph
     $static $fn:"verify_strict"(EddsaVariant v, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] context, &$buf[u8] sig) -> bool;
     $static $fn:"verify_cofactored"(EddsaVariant v, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] context, &$buf[u8] sig) -> bool;                # [8][S]B = [8]R + [8][k]A (RFC 8032 permits both)
-    $static $fn:"verify_batch_async"(&$list<EddsaItem> items, &mut OsCsprng rng) -> $handle[bool];                                       # ASYNC: single multi-scalar check with 128-bit random blinders; true only if ALL valid (falls back to per-item on false: verify_batch_detail_async)
-    $static $fn:"verify_batch_detail_async"(&$list<EddsaItem> items, &mut OsCsprng rng) -> $handle[$list<bool>];
+    $static $fn:"verify_batch_async"(&$list[EddsaItem] items, &mut OsCsprng rng) -> $handle[bool];                                       # ASYNC: single multi-scalar check with 128-bit random blinders; true only if ALL valid (falls back to per-item on false: verify_batch_detail_async)
+    $static $fn:"verify_batch_detail_async"(&$list[EddsaItem] items, &mut OsCsprng rng) -> $handle[$list[bool]];
 }
 $struct: EddsaItem { EddsaVariant variant; $buf[u8] pk; $buf[u8] msg; $buf[u8] context; $buf[u8] sig; }
 ```
@@ -408,13 +408,13 @@ Pure Ed25519 signs `SHA-512(prefix || M)`-derived nonces with `prefix = SHA-512(
 - MuSig2 rounds: `key_agg` (key aggregation coefficients with the second-distinct-key exception, tweakable for taproot: `key_agg_tweak(agg_ctx, tweak, is_xonly)`), `nonce_gen` (two nonces `(k1, k2)`; the secret nonce is `Zeroizing` and consumed by value, so reuse is a compile error), `nonce_agg`, `partial_sign` (consumes `sec_nonce`), `partial_sig_verify` (per-participant blame), `partial_sig_agg`. A partial signature that fails `partial_sig_verify` yields `MuSig2NonceFault` naming the signer index through `$stmac` fault state.
 
 ```vetra
-$struct: MuSig2KeyAggContext { $buf[u8, 33] agg_pk; $list<$buf[u8, 32]> coefficients; bool parity; $buf[u8, 32] tacc; }
+$struct: MuSig2KeyAggContext { $buf[u8, 33] agg_pk; $list[$buf[u8, 32]] coefficients; bool parity; $buf[u8, 32] tacc; }
 $struct: MuSig2SecNonce { Zeroizing[$buf[u8, 64]] k; $buf[u8, 33] pk; }
 
 $class: "MuSig2Rounds" {
-    $static $fn:"key_agg_ctx"(&$list<$buf[u8, 33]> pubkeys) -> Result[MuSig2KeyAggContext, DhEccError];
+    $static $fn:"key_agg_ctx"(&$list[$buf[u8, 33]] pubkeys) -> Result[MuSig2KeyAggContext, DhEccError];
     $static $fn:"nonce_gen_v2"(&mut OsCsprng rng, Option[&$buf[u8, 32]] sk, &MuSig2KeyAggContext ctx, &$buf[u8] msg) -> ($buf[u8, 66], MuSig2SecNonce);
-    $static $fn:"nonce_agg"(&$list<$buf[u8, 66]> pubnonces) -> Result[$buf[u8, 66], DhEccError];
+    $static $fn:"nonce_agg"(&$list[$buf[u8, 66]] pubnonces) -> Result[$buf[u8, 66], DhEccError];
     $static $fn:"partial_sign_v2"(MuSig2SecNonce sec_nonce, &$buf[u8, 32] sk, &MuSig2KeyAggContext ctx, &$buf[u8, 66] agg_nonce, &$buf[u8] msg) -> Result[$buf[u8, 32], DhEccError];   # sec_nonce MOVED in and wiped (SYNC-GATE)
     $static $fn:"partial_sig_verify"(&$buf[u8, 32] psig, &$buf[u8, 66] pubnonce, &$buf[u8, 33] pk, &MuSig2KeyAggContext ctx, &$buf[u8, 66] agg_nonce, &$buf[u8] msg) -> bool;
 }
@@ -428,11 +428,11 @@ $class: "MuSig2Rounds" {
 $enum: FrostSuite { Ed25519Sha512, Ed448Shake256, Ristretto255Sha512, P256Sha256, Secp256k1Sha256 }
 
 $class: "FrostRounds" {
-    $static $fn:"dealer_keygen"(FrostSuite suite, u16 t, u16 n, &mut OsCsprng rng) -> Result[$list<string>, DhEccError];   # key packages, one per id
-    $static $fn:"dkg_round2"(string round1_secret_pkg, &$list<string> round1_packages) -> Result[$list<string>, DhEccError];
-    $static $fn:"dkg_finalize"(string round2_secret_pkg, &$list<string> round1_packages, &$list<string> round2_packages) -> Result[(string, string), DhEccError];   # (key_package, public_key_package)
+    $static $fn:"dealer_keygen"(FrostSuite suite, u16 t, u16 n, &mut OsCsprng rng) -> Result[$list[string], DhEccError];   # key packages, one per id
+    $static $fn:"dkg_round2"(string round1_secret_pkg, &$list[string] round1_packages) -> Result[$list[string], DhEccError];
+    $static $fn:"dkg_finalize"(string round2_secret_pkg, &$list[string] round1_packages, &$list[string] round2_packages) -> Result[(string, string), DhEccError];   # (key_package, public_key_package)
     $static $fn:"commit"(string key_pkg, &mut OsCsprng rng) -> (string, string);                                           # (signing_nonces: secret, single use; commitments: public)
-    $static $fn:"sign_round2_with_nonces"(string key_pkg, string signing_nonces, &$list<string> commitments, &$buf[u8] msg) -> Result[string, DhEccError];   # nonces MOVED in and wiped
+    $static $fn:"sign_round2_with_nonces"(string key_pkg, string signing_nonces, &$list[string] commitments, &$buf[u8] msg) -> Result[string, DhEccError];   # nonces MOVED in and wiped
     $static $fn:"verify_group_signature"(string pubkey_pkg, &$buf[u8] msg, &$buf[u8, 64] sig) -> bool;
 }
 ```
@@ -448,8 +448,8 @@ at $env:$path::$default <- "std.crypto.ecc" get .
 
 $struct: SignedEntry { $buf[u8, 32] author_pk; $buf[u8] body; $buf[u8, 64] sig; }
 
-$async $fn:"validate_block"(&$list<SignedEntry> entries, &mut OsCsprng rng) -> Result[$void, DhEccError] {
-    $var: $list<EddsaItem> items <- [];
+$async $fn:"validate_block"(&$list[SignedEntry] entries, &mut OsCsprng rng) -> Result[$void, DhEccError] {
+    $var: $list[EddsaItem] items <- [];
     for (entry in entries) {
         items.push(EddsaItem {
             variant <- EddsaVariant::Ed25519Pure, pk <- entry.author_pk.to_vec(),
@@ -459,7 +459,7 @@ $async $fn:"validate_block"(&$list<SignedEntry> entries, &mut OsCsprng rng) -> R
     $var: bool all_ok <- $await Eddsa::verify_batch_async(&items, rng);
     $if (all_ok) { $ret Ok(()); }
     # slow path: identify the culprit for blame
-    $var: $list<bool> each <- $await Eddsa::verify_batch_detail_async(&items, rng);
+    $var: $list[bool] each <- $await Eddsa::verify_batch_detail_async(&items, rng);
     $var: usize bad_count <- 0usize;
     for (ok in &each) { $if (!ok) { bad_count <- bad_count + 1usize; } }
     $ret Err(DhEccError::InvalidSignature);
@@ -544,40 +544,40 @@ $stmac: ($name <- "EccAndFrostThresholdStateMachine"; $model <- deterministic-fi
 # ==========================================
 $cls: "DHParameterNumbers" {
     $static $method: "new"(Vec[u8] p, Vec[u8] g, Option[Vec[u8]] q <- None) -> DHParameterNumbers;
-    $mtd:"parameters"(&self) -> DHParameters;
+    $mtd:"parameters"() -> DHParameters;
 }
 
 $cls: "DHPublicNumbers" {
     $static $method: "new"(Vec[u8] y, &DHParameterNumbers parameter_numbers) -> DHPublicNumbers;
-    $mtd:"public_key"(&self) -> DHPublicKey;
+    $mtd:"public_key"() -> DHPublicKey;
 }
 
 $cls: "DHPrivateNumbers" {
     $static $method: "new"(Vec[u8] x, &DHPublicNumbers public_numbers) -> DHPrivateNumbers;
-    $mtd:"private_key"(&self) -> DHPrivateKey;
+    $mtd:"private_key"() -> DHPrivateKey;
 }
 
 $cls: "DHParameters" {
-    $mtd:"generate_private_key"(&self) -> DHPrivateKey;
-    $mtd:"parameter_bytes"(&self, Encoding encoding, ParameterFormat format) -> Vec[u8];
-    $mtd:"parameter_numbers"(&self) -> DHParameterNumbers;
+    $mtd:"generate_private_key"() -> DHPrivateKey;
+    $mtd:"parameter_bytes"(Encoding encoding, ParameterFormat format) -> Vec[u8];
+    $mtd:"parameter_numbers"() -> DHParameterNumbers;
 }
 
 $cls: "DHPublicKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"parameters"(&self) -> DHParameters;
-    $mtd:"public_numbers"(&self) -> DHPublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"eq"(&self, &DHPublicKey other) -> bool;
+    $mtd:"key_size"() -> usize;
+    $mtd:"parameters"() -> DHParameters;
+    $mtd:"public_numbers"() -> DHPublicNumbers;
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"eq"(&DHPublicKey other) -> bool;
 }
 
 $cls: "DHPrivateKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"public_key"(&self) -> DHPublicKey;
-    $mtd:"parameters"(&self) -> DHParameters;
-    $mtd:"exchange"[$const_time](&self, &DHPublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
-    $mtd:"private_numbers"(&self) -> DHPrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"key_size"() -> usize;
+    $mtd:"public_key"() -> DHPublicKey;
+    $mtd:"parameters"() -> DHParameters;
+    $mtd:"exchange"[$const_time](&DHPublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
+    $mtd:"private_numbers"() -> DHPrivateNumbers;
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"dh_generate_parameters"(u32 generator, u32 key_size) -> Result[DHParameters, InvalidKey];
@@ -590,8 +590,8 @@ $cls: "GroupDh" {
 # B. PyCA Elliptic Curves, Named Curves, ECDH & ECDSA (asymmetric.ec)
 # ==========================================
 $trait: EllipticCurve {
-    $fn:"name"(&self) -> str;
-    $fn:"key_size"(&self) -> usize;
+    $fn:"name"() -> str;
+    $fn:"key_size"() -> usize;
 }
 
 $cls: "SECP192R1"       $impl EllipticCurve { $mtd:"name"() -> str { $ret "secp192r1"; }       $mtd:"key_size"() -> usize { $ret 192usize; } }
@@ -615,19 +615,19 @@ $cls: "BrainpoolP384R1" $impl EllipticCurve { $mtd:"name"() -> str { $ret "brain
 $cls: "BrainpoolP512R1" $impl EllipticCurve { $mtd:"name"() -> str { $ret "brainpoolP512r1"; } $mtd:"key_size"() -> usize { $ret 512usize; } }
 
 $trait: EllipticCurveSignatureAlgorithm {
-    $fn:"algorithm"(&self) -> &dyn HashAlgorithm;
+    $fn:"algorithm"() -> &dyn HashAlgorithm;
 }
 
 $cls: "Prehashed" {
     $static $method: "new"(&dyn HashAlgorithm algorithm) -> Prehashed;
-    $mtd:"digest_size"(&self) -> usize;
+    $mtd:"digest_size"() -> usize;
 }
 
 $cls: "ECDSA" $impl EllipticCurveSignatureAlgorithm {
     $static $method: "new"(&dyn HashAlgorithm algorithm) -> ECDSA;
     $static $method: "new_prehashed"(&Prehashed prehashed) -> ECDSA;
-    $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $mtd:"deterministic"(&self, bool enable) -> ECDSA;
+    $mtd:"algorithm"() -> &dyn HashAlgorithm;
+    $mtd:"deterministic"(bool enable) -> ECDSA;
 }
 
 $cls: "ECDH" {
@@ -636,32 +636,32 @@ $cls: "ECDH" {
 
 $cls: "EllipticCurvePublicNumbers" {
     $static $method: "new"(Vec[u8] x, Vec[u8] y, &dyn EllipticCurve curve) -> EllipticCurvePublicNumbers;
-    $mtd:"public_key"(&self) -> Result[EllipticCurvePublicKey, InvalidKey];
+    $mtd:"public_key"() -> Result[EllipticCurvePublicKey, InvalidKey];
 }
 
 $cls: "EllipticCurvePrivateNumbers" {
     $static $method: "new"(Vec[u8] private_value, &EllipticCurvePublicNumbers public_numbers) -> EllipticCurvePrivateNumbers;
-    $mtd:"private_key"(&self) -> Result[EllipticCurvePrivateKey, InvalidKey];
+    $mtd:"private_key"() -> Result[EllipticCurvePrivateKey, InvalidKey];
 }
 
 $cls: "EllipticCurvePublicKey" {
-    $mtd:"curve"(&self) -> &dyn EllipticCurve;
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"public_numbers"(&self) -> EllipticCurvePublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Result[$void, InvalidSignature];
+    $mtd:"curve"() -> &dyn EllipticCurve;
+    $mtd:"key_size"() -> usize;
+    $mtd:"public_numbers"() -> EllipticCurvePublicNumbers;
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"verify"(&$buf[u8] signature, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Result[$void, InvalidSignature];
     $static $method: "from_encoded_point"(&dyn EllipticCurve curve, &$buf[u8] data) -> Result[EllipticCurvePublicKey, InvalidKey];
-    $mtd:"eq"(&self, &EllipticCurvePublicKey other) -> bool;
+    $mtd:"eq"(&EllipticCurvePublicKey other) -> bool;
 }
 
 $cls: "EllipticCurvePrivateKey" {
-    $mtd:"curve"(&self) -> &dyn EllipticCurve;
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"public_key"(&self) -> EllipticCurvePublicKey;
-    $mtd:"exchange"[$const_time](&self, &ECDH algorithm, &EllipticCurvePublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Vec[u8];
-    $mtd:"private_numbers"(&self) -> EllipticCurvePrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"curve"() -> &dyn EllipticCurve;
+    $mtd:"key_size"() -> usize;
+    $mtd:"public_key"() -> EllipticCurvePublicKey;
+    $mtd:"exchange"[$const_time](&ECDH algorithm, &EllipticCurvePublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
+    $mtd:"sign"[$const_time](&$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Vec[u8];
+    $mtd:"private_numbers"() -> EllipticCurvePrivateNumbers;
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"ec_generate_private_key"(&dyn EllipticCurve curve) -> Result[EllipticCurvePrivateKey, UnsupportedAlgorithm];
@@ -675,60 +675,60 @@ $fn:"decode_dss_signature"(&$buf[u8] signature) -> Result[(Vec[u8], Vec[u8]), In
 # ==========================================
 $cls: "Ed25519PublicKey" {
     $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result[Ed25519PublicKey, InvalidKey];
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"public_bytes_raw"(&self) -> Vec[u8];
-    $mtd:"verify"(&self, &$buf[u8, 64] signature, &$buf[u8] data) -> Result[$void, InvalidSignature];
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"public_bytes_raw"() -> Vec[u8];
+    $mtd:"verify"(&$buf[u8, 64] signature, &$buf[u8] data) -> Result[$void, InvalidSignature];
 }
 $cls: "Ed25519PrivateKey" {
     $static $method: "generate"() -> Ed25519PrivateKey;
     $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result[Ed25519PrivateKey, InvalidKey];
-    $mtd:"public_key"(&self) -> Ed25519PublicKey;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data) -> Vec[u8];
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
-    $mtd:"private_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_key"() -> Ed25519PublicKey;
+    $mtd:"sign"[$const_time](&$buf[u8] data) -> Vec[u8];
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"private_bytes_raw"() -> Vec[u8];
 }
 
 $cls: "Ed448PublicKey" {
     $static $method: "from_public_bytes"(&$buf[u8, 57] data) -> Result[Ed448PublicKey, InvalidKey];
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"public_bytes_raw"(&self) -> Vec[u8];
-    $mtd:"verify"(&self, &$buf[u8, 114] signature, &$buf[u8] data) -> Result[$void, InvalidSignature];
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"public_bytes_raw"() -> Vec[u8];
+    $mtd:"verify"(&$buf[u8, 114] signature, &$buf[u8] data) -> Result[$void, InvalidSignature];
 }
 $cls: "Ed448PrivateKey" {
     $static $method: "generate"() -> Ed448PrivateKey;
     $static $method: "from_private_bytes"(&$buf[u8, 57] data) -> Result[Ed448PrivateKey, InvalidKey];
-    $mtd:"public_key"(&self) -> Ed448PublicKey;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data) -> Vec[u8];
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
-    $mtd:"private_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_key"() -> Ed448PublicKey;
+    $mtd:"sign"[$const_time](&$buf[u8] data) -> Vec[u8];
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"private_bytes_raw"() -> Vec[u8];
 }
 
 $cls: "X25519PublicKey" {
     $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result[X25519PublicKey, InvalidKey];
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"public_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"public_bytes_raw"() -> Vec[u8];
 }
 $cls: "X25519PrivateKey" {
     $static $method: "generate"() -> X25519PrivateKey;
     $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result[X25519PrivateKey, InvalidKey];
-    $mtd:"public_key"(&self) -> X25519PublicKey;
-    $mtd:"exchange"[$const_time](&self, &X25519PublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
-    $mtd:"private_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_key"() -> X25519PublicKey;
+    $mtd:"exchange"[$const_time](&X25519PublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"private_bytes_raw"() -> Vec[u8];
 }
 
 $cls: "X448PublicKey" {
     $static $method: "from_public_bytes"(&$buf[u8, 56] data) -> Result[X448PublicKey, InvalidKey];
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"public_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"public_bytes_raw"() -> Vec[u8];
 }
 $cls: "X448PrivateKey" {
     $static $method: "generate"() -> X448PrivateKey;
     $static $method: "from_private_bytes"(&$buf[u8, 56] data) -> Result[X448PrivateKey, InvalidKey];
-    $mtd:"public_key"(&self) -> X448PublicKey;
-    $mtd:"exchange"[$const_time](&self, &X448PublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
-    $mtd:"private_bytes_raw"(&self) -> Vec[u8];
+    $mtd:"public_key"() -> X448PublicKey;
+    $mtd:"exchange"[$const_time](&X448PublicKey peer_public_key) -> Result[Vec[u8], InvalidKey];
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"private_bytes_raw"() -> Vec[u8];
 }
 
 # ==========================================
@@ -820,7 +820,7 @@ $export: {
 | `Ed25519*`/`Ed448*` | PEM/DER SPKI (OIDs 1.3.101.112 / 1.3.101.113); `Raw`; OpenSSH | PEM/DER PKCS8; `Raw` (seed); OpenSSH | RFC 8410; raw lengths 32/57 (public), 32/57 (private seed) |
 | `X25519*`/`X448*` | PEM/DER SPKI (1.3.101.110 / 1.3.101.111); `Raw` | PEM/DER PKCS8; `Raw` | `Raw` private = unclamped 32/56 bytes |
 
-An invalid combination (for example `Raw` with PKCS8) returns `InvalidKey` with a symbolic reason, matching PyCA `ValueError`. Private-key serialization produces `Zeroizing<Vec<u8>>` when the encoding is unencrypted; the result must be explicitly declassified to persist.
+An invalid combination (for example `Raw` with PKCS8) returns `InvalidKey` with a symbolic reason, matching PyCA `ValueError`. Private-key serialization produces `Zeroizing[Vec[u8]]` when the encoding is unencrypted; the result must be explicitly declassified to persist.
 
 ---
 
@@ -861,10 +861,10 @@ $enum: DhEccError : u16 {
 | Type / Class | Ownership & Zeroization | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `DHParameters` / `FfdheGroup` | Immutable safe-prime `(p, g, q)` | `Send + Sync`; share across threads | `dh_generate_parameters` O(bits³); `exchange` O(bits³) | Prefer `GroupDh::rfc7919` over ad-hoc generation |
-| `X25519PrivateKey` / `X448PrivateKey` | Locked 32B/56B scalar, `$secure_zero` on `$drop` | `&self` for `exchange`/`public_key`: safe to share | O(1) fixed-time Montgomery ladder (~45 µs X25519) | Clamping & all-zero shared-secret check mandatory |
-| `HpkeContext` | Owns AEAD key + 64-bit sequence counter in locked memory | `&mut self` for `seal`/`open` (strictly sequential nonce) | O(len) per message + O(1) setup | `setup_sender`/`setup_receiver` zeroize ephemeral KEM secret |
-| `EllipticCurvePrivateKey` | Locked scalar; no `Copy` | `&self` for `sign`/`exchange` | P-256 ~50 µs; P-384 ~180 µs; P-521 ~400 µs | `sign` uses RFC 6979 deterministic nonce by default |
-| `Ed25519PrivateKey` / `Ed448PrivateKey` | Locked seed + derived prefix; zeroed on `$drop` | `&self` for `sign` | Ed25519 sign ~25 µs, verify ~65 µs | `verify_strict` enforces canonical `S < L` and cofactor clearing |
+| `X25519PrivateKey` / `X448PrivateKey` | Locked 32B/56B scalar, `$secure_zero` on `$drop` | read-only operations for `exchange`/`public_key`: safe to share | O(1) fixed-time Montgomery ladder (~45 µs X25519) | Clamping & all-zero shared-secret check mandatory |
+| `HpkeContext` | Owns AEAD key + 64-bit sequence counter in locked memory | mutating operations for `seal`/`open` (strictly sequential nonce) | O(len) per message + O(1) setup | `setup_sender`/`setup_receiver` zeroize ephemeral KEM secret |
+| `EllipticCurvePrivateKey` | Locked scalar; no `Copy` | read-only operations for `sign`/`exchange` | P-256 ~50 µs; P-384 ~180 µs; P-521 ~400 µs | `sign` uses RFC 6979 deterministic nonce by default |
+| `Ed25519PrivateKey` / `Ed448PrivateKey` | Locked seed + derived prefix; zeroed on `$drop` | read-only operations for `sign` | Ed25519 sign ~25 µs, verify ~65 µs | `verify_strict` enforces canonical `S < L` and cofactor clearing |
 | `Bls12_381` | Stateless static methods over compressed G1 (48B) / G2 (96B) | `Send + Sync` | Pairing ~1.2 ms; multi-pairing amortizes final exponentiation | Proofs-of-Possession (`sign_pop`) prevent rogue-key attacks |
 | `HashToCurve` / `EcPointOps` / `BlsSignatures` | Stateless; public inputs only (except `sign`/`pop_prove` whose `sk` is `Zeroizing`) | `Send + Sync` | hash_to_curve P-256 ~25 µs; BLS `verify` ~1.4 ms; `batch_verify_async` amortized ~0.35 ms/sig at n = 128 | `msm_async`: Pippenger window `c = log2(n) - 2`, O(n / log n) group adds |
 | `Eddsa::verify_batch_async` | Public data only; blinders from `OsCsprng` | `Send + Sync` | ~1.9x faster than n single verifies at n >= 64 | all-or-nothing; per-item fallback on failure |

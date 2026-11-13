@@ -502,10 +502,10 @@ $struct: PplLoweringConfig {
 
 $cls: "PplPipelineHandle" {
     $attr: $ppl_ref: &$ppl;
-    $mtd: "forward_backward_microbatches"($self_mut, Any input_tokens, Any target_labels) -> Result[float64, FlowchartError];
-    $mtd: "assert_all_non_param_static"($self_ref) -> Result[void, FlowchartError];
-    $mtd: "parameters"($self_ref) -> $plist[$param[Any]];
-    $mtd: "buffers"($self_ref) -> $plist[$pbuf[Any]];
+    $mtd: "forward_backward_microbatches"(Any input_tokens, Any target_labels) -> Result[float64, FlowchartError];
+    $mtd: "assert_all_non_param_static"() -> Result[void, FlowchartError];
+    $mtd: "parameters"() -> $plist[$param[Any]];
+    $mtd: "buffers"() -> $plist[$pbuf[Any]];
 }
 ```
 
@@ -648,21 +648,21 @@ $cls: "FlowchartGraph" {
     $mtd: "load_mmd_file"(str path, $dict[str, Any] node_bindings <- {}) -> Result[FlowchartGraph, FlowchartError];
 
     # Validation & Static Analysis (Tarjan SCC, Dominators, Borrow-Check, Port Types)
-    $mtd: "validate"($self_ref) -> ValidationReport;
+    $mtd: "validate"() -> ValidationReport;
 
     # Compiling & Materializing directly into runnable $pl / $pipeline container
-    $mtd: "to_pipeline"($self_ref, $dict[str, Any] passed_bindings, str pipeline_mode <- "parallel") -> Result[$pipeline, FlowchartError];
+    $mtd: "to_pipeline"($dict[str, Any] passed_bindings, str pipeline_mode <- "parallel") -> Result[$pipeline, FlowchartError];
 
     # Live Switching, Telemetry & Exporters
-    $mtd: "to_mermaid"($self_ref, bool highlight_hot_path <- false) -> str;
-    $mtd: "to_dot"($self_ref) -> str;
-    $mtd: "to_svg"($self_ref, LayoutEngine engine <- LayoutEngine::Dagre) -> str;
-    $mtd: "to_json_ir"($self_ref) -> str;
+    $mtd: "to_mermaid"(bool highlight_hot_path <- false) -> str;
+    $mtd: "to_dot"() -> str;
+    $mtd: "to_svg"(LayoutEngine engine <- LayoutEngine::Dagre) -> str;
+    $mtd: "to_json_ir"() -> str;
     $static $method: "from_json_ir"(str ir) -> Result[FlowchartGraph, FlowchartLibError];
     $mtd: "load_mmd_file_async"(str path, $dict[str, Any] node_bindings <- {}) -> $handle[Result[FlowchartGraph, FlowchartLibError]];
-    $mtd: "to_ansi_ascii"($self_ref) -> str;
-    $mtd: "to_ansi_box"($self_ref, BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> str;
-    $mtd: "display"($self_ref, BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> void;
+    $mtd: "to_ansi_ascii"() -> str;
+    $mtd: "to_ansi_box"(BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> str;
+    $mtd: "display"(BoxStyle style <- BoxStyle::UnicodeRounded, AnsiTheme theme <- AnsiTheme::DarkSlate) -> void;
 }
 
 # Simple Flowchart Display & Compilation Helper Functions
@@ -672,21 +672,21 @@ $fn: "compile_from_mermaid"(FlowchartGraph raw_mermaid, $dict[str, Any] $bind <-
 
 $cls: "FlowchartPipelineHandle" {
     $attr: $pipeline_ref: &$pl;
-    $mtd: "exec"($self_mut, Any input_payload) -> Result[Any, FlowchartError];
-    $mtd: "switch_variant"($self_mut, str switch_group_id, str target_variant) -> Result[uint64, FlowchartLibError];     # ASYNC (drains in-flight tokens); switch_variant_async -> $handle[...]
-    $mtd: "active_variant"($self_ref, str switch_group_id) -> Option[str];
-    $mtd: "resume_gate"($self_mut, str gate_node_id, Any approval_token) -> Result[void, FlowchartError];
-    $mtd: "last_trace"($self_ref) -> FlowchartExecutionTrace;
-    $mtd: "variant_metrics"($self_ref, str switch_group_id) -> $list[VariantStats];
+    $mtd: "exec"(Any input_payload) -> Result[Any, FlowchartError];
+    $mtd: "switch_variant"(str switch_group_id, str target_variant) -> Result[uint64, FlowchartLibError];     # ASYNC (drains in-flight tokens); switch_variant_async -> $handle[...]
+    $mtd: "active_variant"(str switch_group_id) -> Option[str];
+    $mtd: "resume_gate"(str gate_node_id, Any approval_token) -> Result[void, FlowchartError];
+    $mtd: "last_trace"() -> FlowchartExecutionTrace;
+    $mtd: "variant_metrics"(str switch_group_id) -> $list[VariantStats];
 }
 
 $cls: "FlowchartBuilder" {
     $attr: $graph: FlowchartGraph;
     $mtd: "begin"(str name, FlowDirection dir <- FlowDirection::LeftRight) -> FlowchartBuilder;
-    $mtd: "add_node"($self_mut, FlowNode node) -> &mut FlowchartBuilder;
-    $mtd: "connect"($self_mut, str from_id, str to_id, LinkKind kind <- LinkKind::Standard, str guard <- "") -> &mut FlowchartBuilder;
-    $mtd: "add_switch_group"($self_mut, SwitchGroup sg) -> &mut FlowchartBuilder;
-    $mtd: "build"($self_own) -> Result[FlowchartGraph, FlowchartError];
+    $mtd: "add_node"(FlowNode node) -> &mut FlowchartBuilder;
+    $mtd: "connect"(str from_id, str to_id, LinkKind kind <- LinkKind::Standard, str guard <- "") -> &mut FlowchartBuilder;
+    $mtd: "add_switch_group"(SwitchGroup sg) -> &mut FlowchartBuilder;
+    $mtd: "build"() -> Result[FlowchartGraph, FlowchartError];
 }
 
 $cls: "FlowchartCompilerBridge" {
@@ -846,7 +846,7 @@ $fn: build_and_render() -> Result[(String, String, String), FlowchartLibError] {
     b.connect("read", "check", LinkKind::Standard, "");
     b.connect("check", "save", LinkKind::Standard, "ok == true");
     b.connect("check", "dlq",  LinkKind::ErrorDetour, "ok == false");
-    $var: FlowchartGraph g <- b.build().map_err(|e| FlowchartLibError::ERR_FCL_INTERNAL)?;
+    $var: FlowchartGraph g <- b.build().map_err($lambda(e): FlowchartLibError::ERR_FCL_INTERNAL)?;
 
     $var: ValidationReport rep <- g.validate();
     assert_true(rep.$is_valid);
@@ -955,7 +955,7 @@ $stmac: ($name <- "session_auth_fsm"; $model <- "finite-state-machines") {
 # External class, container, and function passed INTO the flowchart
 $cls: "RateLimiter" {
     $attr: $max_rps: u32;
-    $mtd: "allow"($self_mut, u64 client_id) -> bool { $ret client_id != 0; }
+    $mtd: "allow"(u64 client_id) -> bool { $ret client_id != 0; }
 }
 
 $fn:"enrich_record"(OrderItem item, u32 tax_bps) -> CleanOrder {
@@ -1207,25 +1207,25 @@ $cls: "FlowchartHookBridge" {
     $field: HookGuard guard;
 
     $mtd: "new"() -> FlowchartHookBridge;
-    $mtd: "register_node_pre_hook"($self_mut, str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
-    $mtd: "register_node_post_hook"($self_mut, str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
-    $mtd: "register_node_error_hook"($self_mut, str graph_name, str node_id, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
-    $mtd: "register_subgraph_enter_hook"($self_mut, str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
-    $mtd: "register_subgraph_exit_hook"($self_mut, str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
-    $mtd: "register_edge_transfer_hook"($self_mut, str graph_name, str edge_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
-    $mtd: "register_guard_eval_hook"($self_mut, str graph_name, str edge_id, Fn[void(&FlowchartHookContext, bool)] hook) -> RemovableHandle;
-    $mtd: "register_cycle_iter_hook"($self_mut, str graph_name, str cycle_id, Fn[bool(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
-    $mtd: "register_jump_unwind_hook"($self_mut, str graph_name, str label_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
-    $mtd: "register_switch_variant_hook"($self_mut, str switch_group, Fn[void(&FlowchartHookContext, str, u64)] hook) -> RemovableHandle;
-    $mtd: "register_canary_route_hook"($self_mut, str switch_group, Fn[void(&FlowchartHookContext, str, float64)] hook) -> RemovableHandle;
-    $mtd: "register_mirror_tap_hook"($self_mut, str switch_group, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
-    $mtd: "register_circuit_breaker_trip_hook"($self_mut, str switch_group, Fn[void(&FlowchartHookContext, str)] hook) -> RemovableHandle;
-    $mtd: "register_fork_scatter_hook"($self_mut, str graph_name, str fork_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
-    $mtd: "register_join_gather_hook"($self_mut, str graph_name, str join_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
-    $mtd: "register_ppl_vjp_stage_hook"($self_mut, str ppl_name, str stage_id, Fn[void(&FlowchartHookContext, &$preg[Any])] hook) -> RemovableHandle;
-    $mtd: "register_mermaid_parse_hook"($self_mut, Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
-    $mtd: "register_sugiyama_layout_hook"($self_mut, Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
-    $mtd: "register_render_emit_hook"($self_mut, Fn[Option[str](&FlowchartHookContext, str)] hook) -> RemovableHandle;
+    $mtd: "register_node_pre_hook"(str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_node_post_hook"(str graph_name, str node_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_node_error_hook"(str graph_name, str node_id, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_subgraph_enter_hook"(str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_subgraph_exit_hook"(str graph_name, str subgraph_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_edge_transfer_hook"(str graph_name, str edge_id, Fn[Option[Any](&FlowchartHookContext, Any)] hook) -> RemovableHandle;
+    $mtd: "register_guard_eval_hook"(str graph_name, str edge_id, Fn[void(&FlowchartHookContext, bool)] hook) -> RemovableHandle;
+    $mtd: "register_cycle_iter_hook"(str graph_name, str cycle_id, Fn[bool(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_jump_unwind_hook"(str graph_name, str label_id, Fn[void(&FlowchartHookContext)] hook) -> RemovableHandle;
+    $mtd: "register_switch_variant_hook"(str switch_group, Fn[void(&FlowchartHookContext, str, u64)] hook) -> RemovableHandle;
+    $mtd: "register_canary_route_hook"(str switch_group, Fn[void(&FlowchartHookContext, str, float64)] hook) -> RemovableHandle;
+    $mtd: "register_mirror_tap_hook"(str switch_group, Fn[void(&FlowchartHookContext, &Any)] hook) -> RemovableHandle;
+    $mtd: "register_circuit_breaker_trip_hook"(str switch_group, Fn[void(&FlowchartHookContext, str)] hook) -> RemovableHandle;
+    $mtd: "register_fork_scatter_hook"(str graph_name, str fork_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_join_gather_hook"(str graph_name, str join_id, Fn[void(&FlowchartHookContext, u32)] hook) -> RemovableHandle;
+    $mtd: "register_ppl_vjp_stage_hook"(str ppl_name, str stage_id, Fn[void(&FlowchartHookContext, &$preg[Any])] hook) -> RemovableHandle;
+    $mtd: "register_mermaid_parse_hook"(Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
+    $mtd: "register_sugiyama_layout_hook"(Fn[void(&FlowchartHookContext, &FlowchartGraph)] hook) -> RemovableHandle;
+    $mtd: "register_render_emit_hook"(Fn[Option[str](&FlowchartHookContext, str)] hook) -> RemovableHandle;
 }
 ```
 

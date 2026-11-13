@@ -75,17 +75,17 @@ $cls: "SimdBPlusPageIndex" {
     $field: u8 height;
 
     $static $method: "create"(u32 page_bytes <- 16384u32) -> SimdBPlusPageIndex;
-    $mtd:"search_simd"($self_ref, &$buf[u8] key) -> Option[u64];                     # AVX2 16-key comparison -> O(log_B N)
-    $mtd:"insert_split"(&mut self, &$buf[u8] key, u64 row_rid) -> Result[void, DbIntegrityError];
-    $mtd:"range_scan_leaf"($self_ref, &$buf[u8] low_key, &$buf[u8] high_key, &mut $list[u64] out_rids) -> u32;
+    $mtd:"search_simd"(&$buf[u8] key) -> Option[u64];                     # AVX2 16-key comparison -> O(log_B N)
+    $mtd:"insert_split"(&$buf[u8] key, u64 row_rid) -> Result[void, DbIntegrityError];
+    $mtd:"range_scan_leaf"(&$buf[u8] low_key, &$buf[u8] high_key, &mut $list[u64] out_rids) -> u32;
 }
 
 $cls: "AdaptiveRadixTree" {
     $field: u64 entry_count;
     $static $method: "new"() -> AdaptiveRadixTree;
-    $mtd:"get_art"($self_ref, &$buf[u8] key) -> Option[u64];                         # O(k) path-compressed Node4/16/48/256
-    $mtd:"insert_art"(&mut self, &$buf[u8] key, u64 val_ptr) -> void;                # O(k)
-    $mtd:"prefix_scan"($self_ref, &$buf[u8] prefix, &mut $list[u64] out_vals) -> u32;
+    $mtd:"get_art"(&$buf[u8] key) -> Option[u64];                         # O(k) path-compressed Node4/16/48/256
+    $mtd:"insert_art"(&$buf[u8] key, u64 val_ptr) -> void;                # O(k)
+    $mtd:"prefix_scan"(&$buf[u8] prefix, &mut $list[u64] out_vals) -> u32;
 }
 
 # 2. O(1) Scan-Resistant S3-FIFO Buffer Pool & ~7-bit Ribbon LSM Engine
@@ -95,9 +95,9 @@ $cls: "S3FifoBufferPool" {
     $field: u64 miss_count;
 
     $static $method: "new"(u64 pool_bytes, u32 page_bytes <- 4096u32) -> Result[S3FifoBufferPool, VmemErrc];
-    $mtd:"pin_page"(&mut self, u64 page_id) -> Result[*u8, DbOperationalError];       # O(1) Small/Main/Ghost ring check
-    $mtd:"unpin_page"(&mut self, u64 page_id, bool dirty) -> void;
-    $mtd:"evict_one_o1"(&mut self) -> Option[u64];                                   # O(1) scan-resistant eviction
+    $mtd:"pin_page"(u64 page_id) -> Result[*u8, DbOperationalError];       # O(1) Small/Main/Ghost ring check
+    $mtd:"unpin_page"(u64 page_id, bool dirty) -> void;
+    $mtd:"evict_one_o1"() -> Option[u64];                                   # O(1) scan-resistant eviction
 }
 
 $cls: "LsmRibbonStore" {
@@ -105,47 +105,47 @@ $cls: "LsmRibbonStore" {
     $field: u32 level_count;
 
     $static $method: "open"(str wal_dir, f64 bits_per_key <- 7.2) -> Result[LsmRibbonStore, DbOperationalError];
-    $mtd:"put_amortized_o1"(&mut self, &$buf[u8] key, &$buf[u8] val) -> Result[void, DbOperationalError];
-    $mtd:"may_contain_ribbon"($self_ref, &$buf[u8] key) -> bool;                     # 30% smaller than Bloom -> O(1)
-    $mtd:"get_tiered"($self_ref, &$buf[u8] key) -> Result[Option[$buf[u8]], DbOperationalError];
-    $mtd:"compact_background"(&mut self) -> Result[u64, DbOperationalError];
+    $mtd:"put_amortized_o1"(&$buf[u8] key, &$buf[u8] val) -> Result[void, DbOperationalError];
+    $mtd:"may_contain_ribbon"(&$buf[u8] key) -> bool;                     # 30% smaller than Bloom -> O(1)
+    $mtd:"get_tiered"(&$buf[u8] key) -> Result[Option[$buf[u8]], DbOperationalError];
+    $mtd:"compact_background"() -> Result[u64, DbOperationalError];
 }
 
 # 3. Pipelined Binary Wire Codec, 1024-Row SIMD Query JIT & Kahn O(V+E) Unit-of-Work
 $cls: "ZeroCopyWireFramer" {
     $field: u32 iovec_batch_limit;
     $static $method: "new"(u32 batch_limit <- 512u32) -> ZeroCopyWireFramer;
-    $mtd:"encode_binary_params_iovec"(&mut self, &$list[Any] params, &mut $buf[u8] out_slab) -> u32; # Zero per-param alloc
-    $mtd:"flush_pipeline_batch"(&mut self, u64 socket_fd) -> Result[u32, DbOperationalError];        # O(1*RTT + N/B)
-    $mtd:"decode_resp3_bson_cql_view"($self_ref, &$buf[u8] rx_slab) -> u32;                          # Zero-copy view slices
+    $mtd:"encode_binary_params_iovec"(&$list[Any] params, &mut $buf[u8] out_slab) -> u32; # Zero per-param alloc
+    $mtd:"flush_pipeline_batch"(u64 socket_fd) -> Result[u32, DbOperationalError];        # O(1*RTT + N/B)
+    $mtd:"decode_resp3_bson_cql_view"(&$buf[u8] rx_slab) -> u32;                          # Zero-copy view slices
 }
 
 $cls: "JitVectorizedExecutor" {
     $field: u32 batch_rows;       # Default 1024 rows pinned in $tier0_cache
     $static $method: "compile_ast_plan"(str sql_or_pony_ir) -> Result[JitVectorizedExecutor, DbProgrammingError];
-    $mtd:"exec_batch_filter_agg"(&mut self, &$buf[u8] col_batch, &mut $buf[u8] out_mask_and_aggs) -> u64; # O(N) vectorized SIMD
+    $mtd:"exec_batch_filter_agg"(&$buf[u8] col_batch, &mut $buf[u8] out_mask_and_aggs) -> u64; # O(N) vectorized SIMD
 }
 
 $cls: "BitsetUnitOfWork" {
     $field: u32 entity_count;
-    $mtd:"mark_dirty_bit"(&mut self, u32 entity_slot, u8 field_idx) -> void;                         # O(1) bit OR on u64 mask
-    $mtd:"count_dirty_tzcnt"($self_ref, u32 entity_slot) -> u32;                                     # Hardware popcnt -> O(1)
-    $mtd:"topo_sort_kahn_dml"(&mut self, &$list[(u32, u32)] fk_edges, &mut $list[u32] out_order) -> Result[void, DbIntegrityError]; # O(V+E)
+    $mtd:"mark_dirty_bit"(u32 entity_slot, u8 field_idx) -> void;                         # O(1) bit OR on u64 mask
+    $mtd:"count_dirty_tzcnt"(u32 entity_slot) -> u32;                                     # Hardware popcnt -> O(1)
+    $mtd:"topo_sort_kahn_dml"(&$list[(u32, u32)] fk_edges, &mut $list[u32] out_order) -> Result[void, DbIntegrityError]; # O(V+E)
 }
 
 # 4. Wait-Free EBR MVCC & Compressed Sparse Row (CSR) Graph Traversal
 $cls: "EpochMvccStore" {
     $field: u64 global_epoch;
-    $mtd:"begin_snapshot_waitfree"(&mut self) -> u64;                                                # O(1), zero reader locks
-    $mtd:"commit_tx_ssi_validate"(&mut self, u64 tx_id) -> Result[u64, StaleDataError];
-    $mtd:"reclaim_dead_versions"(&mut self, u64 min_active_epoch) -> u64;
+    $mtd:"begin_snapshot_waitfree"() -> u64;                                                # O(1), zero reader locks
+    $mtd:"commit_tx_ssi_validate"(u64 tx_id) -> Result[u64, StaleDataError];
+    $mtd:"reclaim_dead_versions"(u64 min_active_epoch) -> u64;
 }
 
 $cls: "CsrGraphEngine" {
     $field: u64 vertex_count;
     $field: u64 edge_count;
-    $mtd:"build_from_edges"(&mut self, u64 num_v, &$list[(u32, u32)] edges) -> void;                 # O(V + E) space
-    $mtd:"bfs_direction_optimizing"($self_ref, u32 root_v, u32 max_hops, &mut $list[u32] out_visited) -> u64; # Top-down/bottom-up
+    $mtd:"build_from_edges"(u64 num_v, &$list[(u32, u32)] edges) -> void;                 # O(V + E) space
+    $mtd:"bfs_direction_optimizing"(u32 root_v, u32 max_hops, &mut $list[u32] out_visited) -> u64; # Top-down/bottom-up
 }
 ```
 
@@ -531,31 +531,31 @@ $enum: IsolationLevel  : u8 { ReadCommitted, Snapshot, Serializable }
 
 $cls: "DbHandle" {
     $static $mtd:"open"(str path, DbEngineConfig cfg) -> $handle[Result[DbHandle, DbEngineError]];       # ASYNC (recovery runs inside)
-    $mtd:"begin"(&mut self, IsolationLevel iso <- IsolationLevel::Snapshot, bool read_only <- false) -> Result[Transaction, DbEngineError];  # local, O(1) snapshot acquire
+    $mtd:"begin"(IsolationLevel iso <- IsolationLevel::Snapshot, bool read_only <- false) -> Result[Transaction, DbEngineError];  # local, O(1) snapshot acquire
     $static $mtd:"current"() -> Option[DbHandle];         # process-default engine used by $intr / $intr_cycle handlers
-    $mtd:"wal"(&self) -> WalRing;                         # engine runtime handles (replace direct __dbe_* access)
-    $mtd:"epoch_gc"(&self) -> EpochGc;
-    $mtd:"checkpoint"(&mut self) -> $handle[Result[u64, DbEngineError]];   # ASYNC; returns redo LSN
-    $mtd:"close"(&mut self) -> $handle[Result[$void, DbEngineError]];      # ASYNC; drains WAL, final checkpoint
+    $mtd:"wal"() -> WalRing;                         # engine runtime handles (replace direct __dbe_* access)
+    $mtd:"epoch_gc"() -> EpochGc;
+    $mtd:"checkpoint"() -> $handle[Result[u64, DbEngineError]];   # ASYNC; returns redo LSN
+    $mtd:"close"() -> $handle[Result[$void, DbEngineError]];      # ASYNC; drains WAL, final checkpoint
 }
 
 $cls: "Transaction" {
-    $mtd:"exec"(&mut self, str sql, &$list[Any] params <- []) -> Result[u64, DbEngineError];                  # ASYNC: awaits completion, parking only the calling routine (never the OS thread); use exec_async to overlap
-    $mtd:"exec_async"(&mut self, str sql, &$list[Any] params <- []) -> $handle[Result[u64, DbEngineError]];   # ASYNC
-    $mtd:"query"(&mut self, str sql, &$list[Any] params <- []) -> $handle[Result[Cursor, DbEngineError]];     # ASYNC
-    $mtd:"savepoint"(&mut self, str name) -> Result[$void, DbEngineError];
-    $mtd:"rollback_to"(&mut self, str name) -> Result[$void, DbEngineError];
-    $mtd:"commit_async"(&mut self, DurabilityLevel durability <- DurabilityLevel::Strict) -> $handle[Result[u64, DbEngineError]];   # ASYNC; Strict ends in the durability-fence SYNC-GATE
-    $mtd:"rollback"(&mut self) -> Result[$void, DbEngineError];
+    $mtd:"exec"(str sql, &$list[Any] params <- []) -> Result[u64, DbEngineError];                  # ASYNC: awaits completion, parking only the calling routine (never the OS thread); use exec_async to overlap
+    $mtd:"exec_async"(str sql, &$list[Any] params <- []) -> $handle[Result[u64, DbEngineError]];   # ASYNC
+    $mtd:"query"(str sql, &$list[Any] params <- []) -> $handle[Result[Cursor, DbEngineError]];     # ASYNC
+    $mtd:"savepoint"(str name) -> Result[$void, DbEngineError];
+    $mtd:"rollback_to"(str name) -> Result[$void, DbEngineError];
+    $mtd:"commit_async"(DurabilityLevel durability <- DurabilityLevel::Strict) -> $handle[Result[u64, DbEngineError]];   # ASYNC; Strict ends in the durability-fence SYNC-GATE
+    $mtd:"rollback"() -> Result[$void, DbEngineError];
 }
 
 $cls: "Cursor" {
-    $mtd:"next_batch"(&mut self, u32 max_rows <- 1024u32) -> $handle[Result[Option[RowBatch], DbEngineError]];  # ASYNC, zero-copy RowBatch view
-    $mtd:"close"(&mut self) -> void;
+    $mtd:"next_batch"(u32 max_rows <- 1024u32) -> $handle[Result[Option[RowBatch], DbEngineError]];  # ASYNC, zero-copy RowBatch view
+    $mtd:"close"() -> void;
 }
 
-$cls: "WalRing"  { $mtd:"quarantine_lsn"(&self, u64 lsn) -> void; $mtd:"mark_durable"(&self, u64 lsn) -> void; $mtd:"durable_lsn"(&self) -> u64; }
-$cls: "EpochGc"  { $mtd:"reclaim_expired_epochs"(&self, u64 tick_ns) -> u64; $mtd:"min_active_epoch"(&self) -> u64; }
+$cls: "WalRing"  { $mtd:"quarantine_lsn"(u64 lsn) -> void; $mtd:"mark_durable"(u64 lsn) -> void; $mtd:"durable_lsn"() -> u64; }
+$cls: "EpochGc"  { $mtd:"reclaim_expired_epochs"(u64 tick_ns) -> u64; $mtd:"min_active_epoch"() -> u64; }
 
 $fn:"run_in_transaction_retry"[T](DbHandle db, IsolationLevel iso, u32 max_attempts, $fn(&mut Transaction) -> Result[T, DbEngineError] body) -> $handle[Result[T, DbEngineError]];   # ASYNC
 ```

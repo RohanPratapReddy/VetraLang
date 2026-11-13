@@ -22,7 +22,7 @@ The `$lib::virt::enclave` non-standard package library (`$installed`) provides a
 
 - **NOTE (scope vs `$std::crypto`)**: this library is the *platform* side (TEE detection, launch measurement, evidence, sealing-key derivation, secret release). General-purpose primitives (AES-GCM, ECDSA verification, hashing, TLS) come from [`std-crypto-library.md`](../../std/crypto/std-crypto-library.md) and [`std-ssl-tls-library.md`](../../std/crypto/std-ssl-tls-library.md); the in-process crypto-enclave abstraction that lives there is `CryptoEnclaveError` (band `E7070..E7099`) and is **unrelated** to this library's `EnclaveError` (band `E10880..E10899`, below).
 - **NOTE (execution model)**: Vetra is Hyper-Async. Hardware/firmware round trips that can take milliseconds (quote generation through the security processor or Quoting Enclave, collateral fetch from Intel PCS / AMD KDS, `EINIT`, large `EADD`/`PVALIDATE` batches, secret release over the network) are **`ASYNC`** and return `$handle[Result[T, EnclaveError]]`. Pure operations (digest comparison, policy evaluation over already-fetched collateral, report-data construction, struct parsing) are **`COMPUTE`**. The `SYNC-GATE`s that this library depends on are engine/backend-owned: the **capability/ECC trap** (a privileged TEE instruction attempted without the `$cap_*` token or a hardware integrity error on an encrypted page), the **constant-time zeroization** (`destroy`, failed unseal, key drop), and the **TLB/page-table commit** performed by `$vmem` when enclave pages are mapped. The library defines no gate of its own.
-- **NOTE**: receivers keep the dominant `&self` / `&mut self` spelling (`R2-A3-09`); secret byte strings use `Zeroizing[T]` (the engine form, see follow-up B4) so they are wiped on drop.
+- **NOTE**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). secret byte strings use `Zeroizing[T]` (the engine form, see follow-up B4) so they are wiped on drop.
 
 ### Enclave Memory Protection & Remote Attestation Topology
 ```text
@@ -79,7 +79,7 @@ $struct: EnclaveMeasurement {
     $buf[u8, 48] measurement_digest;    # MRENCLAVE (first 32 bytes, rest zero), MRTD, SNP MEASUREMENT or PCR0 (48 bytes)
     $buf[u8, 48] signer_digest;         # MRSIGNER (32 B, zero padded) or SNP author/ID key digest
     u8 digest_len;                      # 32 (SGX) or 48
-    $list<$buf[u8, 48]> runtime_registers;   # TDX RTMR[0..3], Nitro PCR extensions, CCA REM[0..3]; empty on SGX/SNP
+    $list[$buf[u8, 48]] runtime_registers;   # TDX RTMR[0..3], Nitro PCR extensions, CCA REM[0..3]; empty on SGX/SNP
 }
 
 # Cryptographically signed hardware attestation quote
@@ -89,10 +89,10 @@ $struct: AttestationQuote {
     u8 tee_type;                        # 0 = SGX, 0x81 = TDX (as in the DCAP header), 0 for SNP (report has no TEE type)
     EnclaveMeasurement measurement;
     $buf[u8, 64] report_data;           # Nonce / User data hashed into quote
-    $list<u8> signature;                # ECDSA signature r||s: 64 B (P-256, SGX/TDX) or 96 B (P-384, SNP/Nitro); length is authoritative
+    $list[u8] signature;                # ECDSA signature r||s: 64 B (P-256, SGX/TDX) or 96 B (P-384, SNP/Nitro); length is authoritative
     u8 signature_alg;                   # 1 = ECDSA-P256-SHA256, 2 = ECDSA-P384-SHA384
     u32 cert_chain_len;                 # bytes of the PCK / VCEK certificate chain embedded or referenced
-    $list<u8> raw;                      # canonical serialized evidence exactly as signed (for forwarding to a remote verifier)
+    $list[u8] raw;                      # canonical serialized evidence exactly as signed (for forwarding to a remote verifier)
     u64 tcb_svn;                        # SNP: TCB version; SGX/TDX: composite CPUSVN hash id (0 if not reported)
     bool debug;                         # SGX attributes.DEBUG / TDX TD attributes.DEBUG / SNP policy.DEBUG
 }
@@ -133,7 +133,7 @@ $struct: EnclaveInitConfig {
 
 # What this host can do
 $struct: TeeCapabilities {
-    $list<u8> platforms;                # detected platform_type values
+    $list[u8] platforms;                # detected platform_type values
     bool sgx2_edmm;                     # dynamic memory (EAUG/EMODPR/EMODT) supported
     bool snp_vlek;                      # VLEK (cloud-signed) endorsement available
     bool tdx_quote_service;             # quote generation service reachable (vsock/TDVMCALL)
@@ -143,8 +143,8 @@ $struct: TeeCapabilities {
 
 # Verifier policy (what evidence must satisfy)
 $struct: AttestationPolicy {
-    $list<$buf[u8, 48]> allowed_measurements;    # empty = any (only for tests; production policies must be non-empty)
-    $list<$buf[u8, 48]> allowed_signers;
+    $list[$buf[u8, 48]] allowed_measurements;    # empty = any (only for tests; production policies must be non-empty)
+    $list[$buf[u8, 48]] allowed_signers;
     u64 min_tcb;
     u16 min_isv_svn;
     bool allow_debug;                   # false = ERR_ENCLAVE_DEBUG_ENCLAVE_REJECTED
@@ -158,7 +158,7 @@ $struct: VerificationResult {
     u8 tcb_status;                      # 0 UpToDate, 1 SWHardeningNeeded, 2 ConfigurationNeeded, 3 OutOfDate, 4 Revoked
     EnclaveMeasurement measurement;
     $buf[u8, 64] report_data;
-    $list<string> advisory_ids;         # Intel-SA-xxxxx / AMD-SB-xxxx advisories that apply
+    $list[string] advisory_ids;         # Intel-SA-xxxxx / AMD-SB-xxxx advisories that apply
 }
 ```
 
@@ -294,16 +294,16 @@ $class: "ConfidentialEnclaveManager" {
 
     $static $fn:"detect"() -> TeeCapabilities;                                                                            # COMPUTE: CPUID leaf 0x12 (SGX) / 0x21 "IntelTDX    " (TDX) / 0x8000001F bits 1,4 (SEV, SNP) plus device-node probes; no privilege needed
     $static $fn:"create"(string id, EnclaveInitConfig cfg) -> $handle[Result[ConfidentialEnclaveManager, EnclaveError]];  # ASYNC; ECREATE / SNP_LAUNCH_START; ERR_ENCLAVE_TEE_NOT_SUPPORTED, ERR_ENCLAVE_CAPABILITY_DENIED
-    $fn:"load_enclave_page"(&mut self, u64 phys_addr, &$buf[u8] data, u8 page_type) -> bool;                              # original: false once locked; see load_page
-    $fn:"load_page"(&mut self, u64 lin_addr, &$buf[u8, 4096] data, EnclavePageMetadata meta) -> Result[void, EnclaveError];   # COMPUTE: one EADD/EEXTEND(x16)/launch-update ioctl per page; ERR_ENCLAVE_MEASUREMENT_ALREADY_LOCKED, ERR_ENCLAVE_PAGE_ERROR
-    $fn:"load_pages_async"(&mut self, &$list<(u64, $buf[u8, 4096], EnclavePageMetadata)> pages) -> $handle[Result[u32, EnclaveError]];   # ASYNC; batched (SNP_LAUNCH_UPDATE takes ranges); returns pages added
-    $fn:"finalize_measurement"(&mut self) -> EnclaveMeasurement;                                                          # original; see finalize_async
-    $fn:"finalize_async"(&mut self) -> $handle[Result[EnclaveMeasurement, EnclaveError]];                                 # ASYNC; EINIT (needs a valid SIGSTRUCT + launch token on FLC-less systems) / TDH.MR.FINALIZE / SNP_LAUNCH_FINISH
-    $fn:"extend_runtime_register"(&mut self, u8 index, &$buf[u8, 48] data) -> Result[void, EnclaveError];                 # COMPUTE; TDX RTMR[index] extend (TDG.MR.RTMR.EXTEND), Nitro PCR extend; ERR_ENCLAVE_UNSUPPORTED via INVALID_STATE on SGX/SNP
-    $fn:"measurement"(&self) -> EnclaveMeasurement;                                                                       # COMPUTE
-    $fn:"enter"(&mut self, u32 tcs_index, u64 ecall_id, &$buf[u8] arg) -> $handle[Result[$buf[u8], EnclaveError]];        # ASYNC; EENTER/ERESUME loop: AEX is handled transparently (re-entered via ERESUME) and counted; ERR_ENCLAVE_ENTRY_FAILED on a storm (> 1_000_000 AEX/s)
-    $fn:"augment_pages"(&mut self, u64 lin_addr, u32 count) -> $handle[Result[void, EnclaveError]];                       # ASYNC; SGX2 EDMM: EAUG + EACCEPT; ERR_ENCLAVE_EPC_OUT_OF_MEMORY
-    $fn:"destroy"(&mut self) -> $handle[Result[void, EnclaveError]];                                                      # ASYNC; reclaim all pages; scrubbing is a constant-time zeroization (SYNC-GATE, engine-owned)
+    $fn:"load_enclave_page"(u64 phys_addr, &$buf[u8] data, u8 page_type) -> bool;                              # original: false once locked; see load_page
+    $fn:"load_page"(u64 lin_addr, &$buf[u8, 4096] data, EnclavePageMetadata meta) -> Result[void, EnclaveError];   # COMPUTE: one EADD/EEXTEND(x16)/launch-update ioctl per page; ERR_ENCLAVE_MEASUREMENT_ALREADY_LOCKED, ERR_ENCLAVE_PAGE_ERROR
+    $fn:"load_pages_async"(&$list[(u64, $buf[u8, 4096], EnclavePageMetadata)] pages) -> $handle[Result[u32, EnclaveError]];   # ASYNC; batched (SNP_LAUNCH_UPDATE takes ranges); returns pages added
+    $fn:"finalize_measurement"() -> EnclaveMeasurement;                                                          # original; see finalize_async
+    $fn:"finalize_async"() -> $handle[Result[EnclaveMeasurement, EnclaveError]];                                 # ASYNC; EINIT (needs a valid SIGSTRUCT + launch token on FLC-less systems) / TDH.MR.FINALIZE / SNP_LAUNCH_FINISH
+    $fn:"extend_runtime_register"(u8 index, &$buf[u8, 48] data) -> Result[void, EnclaveError];                 # COMPUTE; TDX RTMR[index] extend (TDG.MR.RTMR.EXTEND), Nitro PCR extend; ERR_ENCLAVE_UNSUPPORTED via INVALID_STATE on SGX/SNP
+    $fn:"measurement"() -> EnclaveMeasurement;                                                                       # COMPUTE
+    $fn:"enter"(u32 tcs_index, u64 ecall_id, &$buf[u8] arg) -> $handle[Result[$buf[u8], EnclaveError]];        # ASYNC; EENTER/ERESUME loop: AEX is handled transparently (re-entered via ERESUME) and counted; ERR_ENCLAVE_ENTRY_FAILED on a storm (> 1_000_000 AEX/s)
+    $fn:"augment_pages"(u64 lin_addr, u32 count) -> $handle[Result[void, EnclaveError]];                       # ASYNC; SGX2 EDMM: EAUG + EACCEPT; ERR_ENCLAVE_EPC_OUT_OF_MEMORY
+    $fn:"destroy"() -> $handle[Result[void, EnclaveError]];                                                      # ASYNC; reclaim all pages; scrubbing is a constant-time zeroization (SYNC-GATE, engine-owned)
 }
 
 # Hardware Remote Attestation Engine
@@ -315,27 +315,27 @@ $class: "AttestationClient" {
     }
 
     $static $fn:"open"(u8 platform_type) -> Result[AttestationClient, EnclaveError];                                      # COMPUTE: opens /dev/sev-guest, /dev/tdx_guest (or /dev/tdx-guest), /dev/nsm, or the AESM/QGS socket; ERR_ENCLAVE_DEVICE_UNAVAILABLE
-    $fn:"generate_quote"(&self, &$buf[u8, 64] report_data) -> AttestationQuote;                                           # original; see generate_quote_async
-    $fn:"generate_quote_async"(&self, $buf[u8, 64] report_data) -> $handle[Result[AttestationQuote, EnclaveError]];       # ASYNC (1-10 ms: EREPORT + QE3 / TDG.MR.REPORT + QGS / SNP_GUEST_REQUEST); ERR_ENCLAVE_QUOTE_GENERATION_FAILED
-    $fn:"verify_quote"(&self, AttestationQuote quote, &$buf[u8] manufacturer_root_cert) -> bool;                          # original; see verify_evidence
-    $fn:"verify_evidence"(&self, &AttestationQuote quote, &AttestationPolicy policy, Option[$buf[u8, 64]] expected_report_data) -> $handle[Result[VerificationResult, EnclaveError]];   # ASYNC; fetches/validates collateral (PCS/PCCS, AMD KDS), then runs the verification steps below
-    $fn:"fetch_collateral"(&self, &AttestationQuote quote) -> $handle[Result[$list<u8>, EnclaveError]];                   # ASYNC; PCK CRL, TCB Info, QE Identity (Intel) / VCEK + cert chain (AMD); cacheable for max_collateral_age_s
+    $fn:"generate_quote"(&$buf[u8, 64] report_data) -> AttestationQuote;                                           # original; see generate_quote_async
+    $fn:"generate_quote_async"($buf[u8, 64] report_data) -> $handle[Result[AttestationQuote, EnclaveError]];       # ASYNC (1-10 ms: EREPORT + QE3 / TDG.MR.REPORT + QGS / SNP_GUEST_REQUEST); ERR_ENCLAVE_QUOTE_GENERATION_FAILED
+    $fn:"verify_quote"(AttestationQuote quote, &$buf[u8] manufacturer_root_cert) -> bool;                          # original; see verify_evidence
+    $fn:"verify_evidence"(&AttestationQuote quote, &AttestationPolicy policy, Option[$buf[u8, 64]] expected_report_data) -> $handle[Result[VerificationResult, EnclaveError]];   # ASYNC; fetches/validates collateral (PCS/PCCS, AMD KDS), then runs the verification steps below
+    $fn:"fetch_collateral"(&AttestationQuote quote) -> $handle[Result[$list[u8], EnclaveError]];                   # ASYNC; PCK CRL, TCB Info, QE Identity (Intel) / VCEK + cert chain (AMD); cacheable for max_collateral_age_s
     $static $fn:"report_data_for_key"(&$buf[u8] public_key, &$buf[u8] nonce) -> $buf[u8, 64];                            # COMPUTE: SHA-512(len(pk) || pk || nonce); binds a TLS/KEM public key to the evidence (RA-TLS pattern)
 }
 
 # Hardware-Fused Data Sealing & Cryptographic Persistence Engine
 $class: "SealingKeyEngine" {
     $static $fn:"derive_sealing_key"(u16 key_policy, &$buf[u8, 32] key_id) -> Result[Zeroizing[$buf[u8, 32]], EnclaveError];   # COMPUTE: EGETKEY(SEAL_KEY) or SNP MSG_KEY_REQ; the key never leaves the enclave/guest and is wiped on drop
-    $fn:"seal_data"(&self, &$buf[u8] plaintext, u16 key_policy) -> SealedDataEnvelope;                                    # original: returns the envelope; the ciphertext is written to the output buffer of seal_checked
-    $fn:"seal_checked"(&self, &$buf[u8] plaintext, &$buf[u8] aad, u16 key_policy, u16 isv_svn) -> Result[(SealedDataEnvelope, $buf[u8]), EnclaveError];   # COMPUTE: fresh random key_id per blob, AES-256-GCM, 12-byte random IV, aad authenticated
-    $fn:"unseal_data"(&self, SealedDataEnvelope envelope, &$buf[u8] ciphertext) -> $buf[u8];                              # original; see unseal_checked
-    $fn:"unseal_checked"(&self, &SealedDataEnvelope envelope, &$buf[u8] ciphertext, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], EnclaveError];   # COMPUTE: constant-time tag check; ERR_ENCLAVE_SEAL_AUTH_TAG_INVALID, ERR_ENCLAVE_ROLLBACK_DETECTED when envelope.isv_svn > current ISVSVN
+    $fn:"seal_data"(&$buf[u8] plaintext, u16 key_policy) -> SealedDataEnvelope;                                    # original: returns the envelope; the ciphertext is written to the output buffer of seal_checked
+    $fn:"seal_checked"(&$buf[u8] plaintext, &$buf[u8] aad, u16 key_policy, u16 isv_svn) -> Result[(SealedDataEnvelope, $buf[u8]), EnclaveError];   # COMPUTE: fresh random key_id per blob, AES-256-GCM, 12-byte random IV, aad authenticated
+    $fn:"unseal_data"(SealedDataEnvelope envelope, &$buf[u8] ciphertext) -> $buf[u8];                              # original; see unseal_checked
+    $fn:"unseal_checked"(&SealedDataEnvelope envelope, &$buf[u8] ciphertext, &$buf[u8] aad) -> Result[Zeroizing[$buf[u8]], EnclaveError];   # COMPUTE: constant-time tag check; ERR_ENCLAVE_SEAL_AUTH_TAG_INVALID, ERR_ENCLAVE_ROLLBACK_DETECTED when envelope.isv_svn > current ISVSVN
 }
 
 # Secret release after successful attestation (key-broker client)
 $class: "SecretReleaseClient" {
     $static $fn:"new"(string broker_url) -> SecretReleaseClient;                                                          # COMPUTE
-    $fn:"request_secret"(&self, string secret_id, &AttestationQuote evidence, &$buf[u8] ephemeral_public_key) -> $handle[Result[Zeroizing[$buf[u8]], EnclaveError]];   # ASYNC; broker verifies evidence against policy and returns the secret HPKE-encrypted to ephemeral_public_key; ERR_ENCLAVE_POLICY_VIOLATION
+    $fn:"request_secret"(string secret_id, &AttestationQuote evidence, &$buf[u8] ephemeral_public_key) -> $handle[Result[Zeroizing[$buf[u8]], EnclaveError]];   # ASYNC; broker verifies evidence against policy and returns the secret HPKE-encrypted to ephemeral_public_key; ERR_ENCLAVE_POLICY_VIOLATION
 }
 ```
 
@@ -436,7 +436,7 @@ $async $fn:"provision_and_seal"(string broker_url, &$buf[u8] ephemeral_pub, &$bu
 }
 ```
 
-> **PENDING CONVENTION (R2-H1-01)**: `Zeroizing[T]` is used in the engine spelling (the `std-crypto-library.md` file still has `Zeroizing<T>`, follow-ups B4/F2); `$buf[u8, N].zeroed()/.filled()/.from(...)` follow `R2-H1-02`; `persist_sealed` and `expected_mrtd()` are application code.
+> **PENDING CONVENTION (R2-H1-01)**: `Zeroizing[T]` is used in the engine spelling (the `std-crypto-library.md` file may still show the older angle spelling, follow-ups B4/F2); `$buf[u8, N].zeroed()/.filled()/.from(...)` follow `R2-H1-02`; `persist_sealed` and `expected_mrtd()` are application code.
 
 ---
 

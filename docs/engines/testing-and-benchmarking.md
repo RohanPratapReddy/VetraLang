@@ -177,7 +177,7 @@ $impl: Db {
 }
 
 $impl: $drop for Db {
-    $fn: "drop"(&mut self) { self.h.close(); $std::fs::remove_dir_all(self.path); }
+    $fn: "drop"() { $cslf.h.close(); $std::fs::remove_dir_all($cslf.path); }
 }
 
 $comptime $for ($var: (str, uint32) t in [("tiny", 1), ("small", 64), ("big", 4096)]) {
@@ -693,7 +693,7 @@ $async $fn:"run_suite_hyper_async"(TestRegistry reg, uint64 seed) -> Result[Suit
 | `black_box` | `$fn:"black_box"[T](T val) -> T` | `O(1)` | Pure compiler fence | Prevents DCE / constant-folding in `$bench`; identity at run time |
 | `fuzz_input_bytes` | `$fn:"fuzz_input_bytes"($ref FuzzCtx ctx) -> Slice[uint8]` | `O(1)` | Per-worker isolated | Borrows fuzzer-managed `$vmem` input page |
 | `smt_prove` | `$fn:"smt_prove"($ref VerifyGoal goal) -> Result[ProofCert, VerifyCounterexample]` | Decidable/bounded | Stateless solver process | Returns counterexample witness on failure |
-| `TestRunner::run` | `$async $fn:"run"(&self, RunConfig cfg) -> Result[SuiteReport, TestError]` | `O(tests)` | Shards onto `$worker_pool` | owns report; ASYNC (`$handle[SuiteReport]`) |
+| `TestRunner::run` | `$async $fn:"run"(RunConfig cfg) -> Result[SuiteReport, TestError]` | `O(tests)` | Shards onto `$worker_pool` | owns report; ASYNC (`$handle[SuiteReport]`) |
 
 ### 9.2.1 Normative Assertion Rules & `$match` Test-Arm Semantics (`GAP-ML-03`, `GAP-ML-06`)
 1. **Floating-Point Tolerance (`assert_close(a, b, rtol, atol)`)**:
@@ -791,7 +791,7 @@ A property test states a law over *all* inputs of a type and lets the engine sea
 | `stateful(model, commands)` | state-machine property: random command sequences against a model, checking `model == real` after each step | proptest-state-machine, Hypothesis `RuleBasedStateMachine`, QuickCheck `quickcheck-state-machine` |
 
 ## 10.2 Execution, Shrinking & Reproducibility
-- `check(cases: 256, seed: auto, max_shrink_steps: 4096, gen, |args| property)`: runs `cases` random cases (ASYNC across `--test-threads`); the seed is printed and persisted with each failure in `tests/prop/regressions/<test>.seeds`, replayed first on the next run (proptest persistence, Hypothesis example database).
+- `check(cases: 256, seed: auto, max_shrink_steps: 4096, gen, $lambda(args): property)`: runs `cases` random cases (ASYNC across `--test-threads`); the seed is printed and persisted with each failure in `tests/prop/regressions/<test>.seeds`, replayed first on the next run (proptest persistence, Hypothesis example database).
 - **Shrinking** is *integrated*: every generator carries its own shrinker (integers toward 0 by binary search, collections by removing chunks then shrinking elements, enums toward the first variant), as in Hypothesis/proptest, so `map`/`filter` preserve shrinkability without user code.
 - Failures report the minimal case, the original case, the seed and the shrink path length.
 
@@ -802,7 +802,7 @@ $test: "sort_is_sorted_and_a_permutation" {
     prop::check(cases: 512, gen: prop::vec_of(prop::any[int32](), 0..=64), |Vec[int32] xs| {
         $var: Vec[int32] ys <- xs.clone();
         ys.sort();
-        assert_true(ys.windows(2).all(|w| w[0] <= w[1]), "sorted");
+        assert_true(ys.windows(2).all($lambda(w): w[0] <= w[1]), "sorted");
         assert_eq(multiset(&xs), multiset(&ys));                     # permutation law
         assert_eq(ys.sort_clone(), ys);                              # idempotence
     });
@@ -849,21 +849,21 @@ Vetra has no runtime monkeypatching (modules are immutable after link, [`imports
 
 ## 12.1 `@mock` trait doubles
 `@mock($trait: Clock)` on a `$trait` generates `MockClock` implementing it with recordable expectations:
-- `expect(Method).times(n | at_least(n) | never).with(matchers...).returns(v | |args| expr)`; unmet expectations fail at `$drop` of the mock (gmock `EXPECT_CALL`, Mockito `verify`, `mockall`).
-- Argument matchers: `eq(v)`, `any()`, `lt(v)`, `pred(|x| ...)`, `matches(pattern)`; ordering with `in_sequence(seq)`.
+- `expect(Method).times(n | at_least(n) | never).with(matchers...).returns(v | $lambda(args): expr)`; unmet expectations fail at `$drop` of the mock (gmock `EXPECT_CALL`, Mockito `verify`, `mockall`).
+- Argument matchers: `eq(v)`, `any()`, `lt(v)`, `pred($lambda(x): ...)`, `matches(pattern)`; ordering with `in_sequence(seq)`.
 - Strict vs lenient: unexpected calls panic by default (`strict`); `.lenient()` records and returns `Default`.
 - Execution class: a mock method call is `COMPUTE`; an `async` trait method mock returns a ready `$handle[T]` (or a pending one controlled by the test: `pending().resolve_later()`).
 
 ```vetra
 @mock
 $trait: Mailer {
-    $async $fn: "send"(&self, str to, str body) -> Result[$void, MailError];
+    $async $fn: "send"(str to, str body) -> Result[$void, MailError];
 }
 
 $test: "retry_policy_sends_exactly_three_times" {
     $var: MockMailer m <- MockMailer::new();
-    m.expect(Mailer::send).with(eq("a@example.org"), any()).times(3).returns(|_| Err(MailError::Timeout));
-    $var: Result[$void, MailError] r <- await retry(3, || m.send("a@example.org", "hi"));
+    m.expect(Mailer::send).with(eq("a@example.org"), any()).times(3).returns($lambda(_): Err(MailError::Timeout));
+    $var: Result[$void, MailError] r <- await retry(3, $lambda: m.send("a@example.org", "hi"));
     assert_err(r);
 }                                   # m.$drop(): fails the test if send was not called exactly 3 times
 ```
@@ -1012,7 +1012,7 @@ $enum: TestError : uint16 {
 | `TEST_P` / `INSTANTIATE_TEST_SUITE_P` | gtest | `$comptime $for` generating `$test` items (Section 1.5) |
 | `EXPECT_*` (non-fatal) | gtest | `$std::testing::soft { ... }` |
 | `ASSERT_NEAR(a, b, eps)` | gtest | `assert_close(a, b, 0.0, eps)` |
-| `EXPECT_DEATH(stmt, regex)` | gtest | `assert_panics_with(|| stmt, "text")` or `@should_panic` |
+| `EXPECT_DEATH(stmt, regex)` | gtest | `assert_panics_with($lambda: stmt, "text")` or `@should_panic` |
 | `TEST_CASE(..., "[tag]")` / `SECTION` | Catch2 | `$test` + `@tags`; sections as separate tests sharing a `$once` fixture |
 | `@Test @Timeout @ParameterizedTest @Disabled` | JUnit 5 | `$test`, `@timeout`, `$comptime $for`, `@ignore` |
 | `assertAll(...)` | JUnit | `$std::testing::soft` |

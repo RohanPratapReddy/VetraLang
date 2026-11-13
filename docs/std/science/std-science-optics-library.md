@@ -43,7 +43,7 @@ $struct: AbcdRayMatrix {
     $mtd: "curved_mirror"(float64 R_m) -> AbcdRayMatrix;
     $mtd: "dielectric_interface"(float64 n1, float64 n2, float64 R_m <- f64::INFINITY) -> AbcdRayMatrix;
     $mtd: "chain"(&$arr[AbcdRayMatrix] elements) -> AbcdRayMatrix;
-    $mtd: "cavity_is_stable"($self_ref) -> bool;
+    $mtd: "cavity_is_stable"() -> bool;
 }
 
 $struct: EtalonMetrics { float64 fsr_hz; float64 finesse; float64 fwhm_hz; float64 max_transmission; }
@@ -125,7 +125,7 @@ $struct: OpticalSurface { float64 radius_m; float64 n_after; float64 thickness_t
 
 ```vetra
 $struct: JonesVector { cmplx-float64 ex; cmplx-float64 ey; }
-$struct: StokesVector { float64 i; float64 q; float64 u; float64 v; $fn:"dop"($self_ref) -> float64; }
+$struct: StokesVector { float64 i; float64 q; float64 u; float64 v; $fn:"dop"() -> float64; }
 
 $cls: "PolarizationEngine" {
     # All COMPUTE, O(1). Jones matrices are 2x2 Mat[cmplx-float64]; Mueller 4x4 Mat[float64]
@@ -203,8 +203,8 @@ $struct: SellmeierMaterial {
     $string glass_name;                     # e.g., "N-BK7", "FusedSilica"
     Arr[float64:3] coeff_B;
     Arr[float64:3] coeff_C_um2;
-    $mtd: "refractive_index"($self_ref, float64 wavelength_um) -> Result[float64, OpticsError];
-    $mtd: "group_index"($self_ref, float64 wavelength_um) -> float64;
+    $mtd: "refractive_index"(float64 wavelength_um) -> Result[float64, OpticsError];
+    $mtd: "group_index"(float64 wavelength_um) -> float64;
 }
 
 $struct: GaussianBeamqParam {
@@ -212,9 +212,9 @@ $struct: GaussianBeamqParam {
     float64 wavelength_m;
     float64 waist_w0_m;
     float64 rayleigh_range_zR_m;
-    $mtd: "transform_abcd"($self_ref, &Mat[float64] abcd_2x2) -> GaussianBeamqParam;
-    $mtd: "spot_radius_at_z"($self_ref, float64 z_m) -> float64;
-    $mtd: "gouy_phase_rad"($self_ref, float64 z_m) -> float64;
+    $mtd: "transform_abcd"(&Mat[float64] abcd_2x2) -> GaussianBeamqParam;
+    $mtd: "spot_radius_at_z"(float64 z_m) -> float64;
+    $mtd: "gouy_phase_rad"(float64 z_m) -> float64;
 }
 
 $struct: ThinFilmLayer {

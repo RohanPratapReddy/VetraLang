@@ -105,14 +105,14 @@ $struct: MaybeUninit[T] {
     $fn:"uninit"() -> MaybeUninit[T];
     $fn:"zeroed"() -> MaybeUninit[T];
     $fn:"new"(T val) -> MaybeUninit[T];
-    $fn:"write"(mut &self, T val) -> mut &T;
-    $fn:"as_ptr"(&self) -> *const T;
-    $fn:"as_mut_ptr"(mut &self) -> *mut T;
-    $unsafe $fn:"assume_init"(self) -> T;
-    $unsafe $fn:"assume_init_read"(&self) -> T;
-    $unsafe $fn:"assume_init_ref"(&self) -> &T;
-    $unsafe $fn:"assume_init_mut"(mut &self) -> mut &T;
-    $unsafe $fn:"assume_init_drop"(mut &self) -> void;
+    $fn:"write"(T val) -> mut &T;
+    $fn:"as_ptr"() -> *const T;
+    $fn:"as_mut_ptr"() -> *mut T;
+    $unsafe $fn:"assume_init"() -> T;
+    $unsafe $fn:"assume_init_read"() -> T;
+    $unsafe $fn:"assume_init_ref"() -> &T;
+    $unsafe $fn:"assume_init_mut"() -> mut &T;
+    $unsafe $fn:"assume_init_drop"() -> void;
 }
 
 # Prevents automatic $drop at scope exit when ownership moves into custom arena/union
@@ -156,9 +156,9 @@ $struct: DiscriminantValue[E] { $field: u64 raw; }
 
 $struct: UnsafeCell[T] {                    # the only language-sanctioned way to mutate through &T; base of Cell/RefCell/Atomic
     $fn:"new"(T val) -> UnsafeCell[T];
-    $fn:"get"(&self) -> *mut T;
-    $fn:"get_mut"(mut &self) -> mut &T;
-    $fn:"into_inner"(self) -> T;
+    $fn:"get"() -> *mut T;
+    $fn:"get_mut"() -> mut &T;
+    $fn:"into_inner"() -> T;
 }
 
 $struct: PhantomData[T] {}                  # zero-sized marker: variance, drop-check and auto-trait (Send/Sync) influence without storage
@@ -214,11 +214,11 @@ $struct: Layout {
     $fn:"new"[T]() -> Layout;
     $fn:"for_value"[T](const &T val) -> Layout;
     $fn:"array"[T](usize count) -> Result[Layout, MemOpError];
-    $fn:"size"(&self) -> usize;
-    $fn:"align"(&self) -> usize;
-    $fn:"extend"(&self, Layout next) -> Result[(Layout, usize), MemOpError];
-    $fn:"pad_to_align"(&self) -> Layout;
-    $fn:"dangling"(&self) -> NonNull[uint8];
+    $fn:"size"() -> usize;
+    $fn:"align"() -> usize;
+    $fn:"extend"(Layout next) -> Result[(Layout, usize), MemOpError];
+    $fn:"pad_to_align"() -> Layout;
+    $fn:"dangling"() -> NonNull[uint8];
 }
 
 # Compile-time & dynamic layout queries
@@ -264,10 +264,10 @@ $struct: NonNull[T] {
     $fn:"new"(*mut T ptr) -> Option[NonNull[T]];
     $unsafe $fn:"new_unchecked"(*mut T ptr) -> NonNull[T];
     $fn:"dangling"() -> NonNull[T];
-    $fn:"as_ptr"(&self) -> *mut T;
-    $unsafe $fn:"as_ref"(&self) -> &T;
-    $unsafe $fn:"as_mut"(mut &self) -> mut &T;
-    $fn:"cast"[U](&self) -> NonNull[U];
+    $fn:"as_ptr"() -> *mut T;
+    $unsafe $fn:"as_ref"() -> &T;
+    $unsafe $fn:"as_mut"() -> mut &T;
+    $fn:"cast"[U]() -> NonNull[U];
 }
 
 # Strict Provenance pointer manipulation over logical $vmem ONLY (never exposes raw physical RAM/CPU/GPU/Storage addresses; E8307 if raw physical probed)
@@ -297,11 +297,11 @@ $struct: Pin[P] {
     $fn:"new"(P ptr) -> Pin[P];                    # Compile error unless *P : Unpin
     $unsafe $fn:"new_unchecked"(P ptr) -> Pin[P];
     $fn:"into_inner"(Pin[P] p) -> P;
-    $fn:"as_ref"(&self) -> Pin[&Target];
-    $fn:"as_mut"(mut &self) -> Pin[mut &Target];
-    $fn:"get_ref"(&self) -> &Target;
-    $fn:"get_mut"(mut &self) -> mut &Target;
-    $unsafe $fn:"map_unchecked_mut"[U, F](mut &self, F f) -> Pin[mut &U];
+    $fn:"as_ref"() -> Pin[&Target];
+    $fn:"as_mut"() -> Pin[mut &Target];
+    $fn:"get_ref"() -> &Target;
+    $fn:"get_mut"() -> mut &Target;
+    $unsafe $fn:"map_unchecked_mut"[U, F](F f) -> Pin[mut &U];
 }
 
 # 16-bit $tny-ptr slab-local pointer narrowing & checked widening
@@ -538,25 +538,25 @@ Checked interior mutability primitives (`Cell`, `RefCell`, `OnceCell`, `LazyCell
 # Interior mutability with compile/runtime aliasing checks
 $struct: Cell[T: Copy] {
     $fn:"new"(T val) -> Cell[T];
-    $fn:"get"(&self) -> T;
-    $fn:"set"(&self, T val) -> void;
-    $fn:"replace"(&self, T val) -> T;
-    $fn:"swap"(&self, &Cell[T] other) -> void;
+    $fn:"get"() -> T;
+    $fn:"set"(T val) -> void;
+    $fn:"replace"(T val) -> T;
+    $fn:"swap"(&Cell[T] other) -> void;
 }
 
 $struct: RefCell[T] {
     $fn:"new"(T val) -> RefCell[T];
-    $fn:"borrow"(&self) -> Ref[T];                     # $panic on active mutable borrow
-    $fn:"try_borrow"(&self) -> Result[Ref[T], BorrowError];
-    $fn:"borrow_mut"(&self) -> RefMut[T];              # $panic on any active borrow
-    $fn:"try_borrow_mut"(&self) -> Result[RefMut[T], BorrowMutError];
+    $fn:"borrow"() -> Ref[T];                     # $panic on active mutable borrow
+    $fn:"try_borrow"() -> Result[Ref[T], BorrowError];
+    $fn:"borrow_mut"() -> RefMut[T];              # $panic on any active borrow
+    $fn:"try_borrow_mut"() -> Result[RefMut[T], BorrowMutError];
 }
 
 $struct: OnceCell[T] {
     $fn:"new"() -> OnceCell[T];
-    $fn:"get"(&self) -> Option[&T];
-    $fn:"set"(&self, T val) -> Result[$void, T];
-    $fn:"get_or_init"[F](&self, F init_fn) -> &T;
+    $fn:"get"() -> Option[&T];
+    $fn:"set"(T val) -> Result[$void, T];
+    $fn:"get_or_init"[F](F init_fn) -> &T;
 }
 
 $struct: LazyCell[T, F] {
@@ -582,7 +582,7 @@ $struct: LeakSnapshot {
     $field: usize live_allocations;
     $field: usize live_bytes;
     $fn:"capture"() -> LeakSnapshot;
-    $fn:"delta_bytes"(&self, &LeakSnapshot baseline) -> isize;
+    $fn:"delta_bytes"(&LeakSnapshot baseline) -> isize;
 }
 ```
 
@@ -591,11 +591,11 @@ $struct: LeakSnapshot {
 | Type | Additional methods | Panics / errors | Notes |
 | :--- | :--- | :--- | :--- |
 | `Cell[T: Copy]` | `take() -> T` (`T: Default`), `into_inner()`, `update(Fn(T) -> T) -> T`, `from(T)`, `as_ptr()` | none | `!Sync`; `Cell[T]` is `UnsafeCell[T]` + `T: Copy` get/set |
-| `RefCell[T]` | `replace(T) -> T`, `replace_with(Fn(&mut T) -> T) -> T`, `swap(&RefCell[T])`, `take()`, `into_inner()`, `get_mut(mut &self) -> mut &T` (static exclusivity: no runtime flag), `try_borrow*`; guards: `Ref::map`, `Ref::map_split`, `Ref::clone`, `RefMut::map`, `RefMut::map_split` | `borrow`/`borrow_mut` `$panic` with the first conflicting borrow site recorded (debug); `try_*` return `BorrowError`/`BorrowMutError` (`ERR_MEM_BORROW_CONFLICT`) | state word: `0` free, `n > 0` readers, `-1` writer; `isize` counter, overflow of readers is `$panic` |
+| `RefCell[T]` | `replace(T) -> T`, `replace_with(Fn(&mut T) -> T) -> T`, `swap(&RefCell[T])`, `take()`, `into_inner()`, `get_mut() -> mut &T` (static exclusivity: no runtime flag), `try_borrow*`; guards: `Ref::map`, `Ref::map_split`, `Ref::clone`, `RefMut::map`, `RefMut::map_split` | `borrow`/`borrow_mut` `$panic` with the first conflicting borrow site recorded (debug); `try_*` return `BorrowError`/`BorrowMutError` (`ERR_MEM_BORROW_CONFLICT`) | state word: `0` free, `n > 0` readers, `-1` writer; `isize` counter, overflow of readers is `$panic` |
 | `OnceCell[T]` | `get_mut`, `take`, `into_inner`, `get_or_try_init[E](Fn() -> Result[T, E]) -> Result[&T, E]`, `set` returns `Err(val)` if already set | re-entrant `get_or_init` from inside its own initialiser `$panic`s (`ERR_MEM_ONCE_REENTRANT`) | thread-safe counterparts: `OnceLock`/`LazyLock` in [`std-sync-library.md`](std-sync-library.md) |
 | `LazyCell[T, F]` | `get(&LazyCell) -> Option[&T]` (no forcing), `force_mut`, `into_inner() -> Result[T, F]` | init panic poisons the cell: later `force` `$panic`s with the original payload | `Deref` forces |
 | `UnsafeCell[T]` | Section 2.1 | | |
-| `Pin[P]` | `Pin::static_ref(&T)`, `set(mut &self, Target)` (drops and replaces in place), `as_deref_mut`, `into_ref`, `Pin::new` requires `Target: Unpin` | `new_unchecked` contract: the pointee is never moved or invalidated before its `$drop` has run | self-referential `$async` frames are pinned by the scheduler; user code needs `Pin` only for manual state machines and intrusive lists |
+| `Pin[P]` | `Pin::static_ref(&T)`, `set(Target)` (drops and replaces in place), `as_deref_mut`, `into_ref`, `Pin::new` requires `Target: Unpin` | `new_unchecked` contract: the pointee is never moved or invalidated before its `$drop` has run | self-referential `$async` frames are pinned by the scheduler; user code needs `Pin` only for manual state machines and intrusive lists |
 | `PhantomPinned` | marker that makes a type `!Unpin` | | |
 
 ```vetra
@@ -603,8 +603,8 @@ $struct: LeakSnapshot {
 $class: "RouteTable" {
     $field: OnceCell[HashMap[str, u16]] cache;
 
-    $fn:"lookup"(&self, str host) -> Result[Option[u16], MemOpError] {
-        $var: &HashMap[str, u16] t <- self.cache.get_or_try_init(|| { $ret load_routes_from_rodata(); })?;
+    $fn:"lookup"(str host) -> Result[Option[u16], MemOpError] {
+        $var: &HashMap[str, u16] t <- $cslf.cache.get_or_try_init($lambda: load_routes_from_rodata())?;
         $ret Ok(t.get(&host).copied());
     }
 }
@@ -624,7 +624,7 @@ $fn:"swap_halves"[T](mut &[T] xs) -> Result[$void, MemOpError] {
 $struct: TypeId { $field: u128 hash; $fn:"of"[T]() -> TypeId; }                 # stable within one build; never persisted (use schema fingerprints for storage)
 
 $trait: Any {                                                                    # implemented automatically by every 'static (lifetime-free) type
-    $fn:"type_id"(&self) -> TypeId;
+    $fn:"type_id"() -> TypeId;
 }
 
 $fn:"any_is"[T](const &dyn Any a) -> bool;
@@ -716,12 +716,12 @@ $struct: PodCastError {
 
 | Trait | Signature | Contract | Rust / C++ / Java / Python parity |
 | :--- | :--- | :--- | :--- |
-| `From[S]` / `Into[D]` | `from(S) -> Self`, `into(self) -> D` (blanket `Into` from `From`) | infallible, lossless, side-effect free, `O(size)` | `From`/`Into`; C++ converting constructor; Java `valueOf`/widening |
+| `From[S]` / `Into[D]` | `from(S) -> Self`, `into() -> D` (blanket `Into` from `From`) | infallible, lossless, side-effect free, `O(size)` | `From`/`Into`; C++ converting constructor; Java `valueOf`/widening |
 | `TryFrom[S]` / `TryInto[D]` | `try_from(S) -> Result[Self, E]` | fallible but pure; `E` is `CastError` for numerics | `TryFrom`; C++ `narrow` (GSL); Java `Math.toIntExact` |
-| `AsRef[T]` / `AsMut[T]` | `as_ref(&self) -> &T` | cheap reference-to-reference conversion | `AsRef`; C++ `operator const T&`; Python `__fspath__`-style |
-| `Borrow[B]` / `ToOwned` | `borrow(&self) -> &B`, `to_owned(&self) -> Owned` | `Borrow` guarantees `Hash`/`Eq`/`Ord` agree with the owned type (used by `HashMap` lookups) | `Borrow`/`ToOwned`/`Cow` |
+| `AsRef[T]` / `AsMut[T]` | `as_ref() -> &T` | cheap reference-to-reference conversion | `AsRef`; C++ `operator const T&`; Python `__fspath__`-style |
+| `Borrow[B]` / `ToOwned` | `borrow() -> &B`, `to_owned() -> Owned` | `Borrow` guarantees `Hash`/`Eq`/`Ord` agree with the owned type (used by `HashMap` lookups) | `Borrow`/`ToOwned`/`Cow` |
 | `FromStr` | `from_str(&str) -> Result[Self, E]` | text parse, see strings library | `FromStr`, `std::from_chars`, `int()` |
-| `Display` -> `ToString` | `to_string(&self) -> String` | blanket impl | `ToString`, `std::to_string`, `str()` |
+| `Display` -> `ToString` | `to_string() -> String` | blanket impl | `ToString`, `std::to_string`, `str()` |
 | `Default` | `default() -> Self` | | `Default`, value-initialisation |
 
 Numeric casting matrix of the **library** functions (Section 8), complementing the language `as` operator (which truncates integers two's-complement and rounds int->float to nearest-even, see [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) narrowing row):
@@ -770,8 +770,8 @@ $enum: RoundingMode : uint8 {
 }
 
 # Lossless trait conversions (never fail at runtime)
-$trait: IntoVal[Dst] { $fn:"into_val"(self) -> Dst; }
-$trait: TryIntoVal[Dst, E] { $fn:"try_into_val"(self) -> Result[Dst, E]; }
+$trait: IntoVal[Dst] { $fn:"into_val"() -> Dst; }
+$trait: TryIntoVal[Dst, E] { $fn:"try_into_val"() -> Result[Dst, E]; }
 
 $fn:"static_cast"[Dst, Src](Src val) -> Dst;
 $fn:"lossless_into"[Dst, Src](Src val) -> Dst;

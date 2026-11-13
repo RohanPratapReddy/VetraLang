@@ -342,8 +342,8 @@ vetra profile target/release/ingest --cpu --vmem-heatmap --leaks=fail \
 $import: { $std::profiler; $std::io; }
 
 $fn: ci_profile_gate() -> int32 {
-    $var: bundle = $std::profiler::profile_code("ingest_batch", || { ingest_batch(sample()); }, 5, 100);
-    $var: leaks = $std::profiler::detect_leaks(|| { ingest_batch(sample()); }, true);
+    $var: bundle = $std::profiler::profile_code("ingest_batch", $lambda: ingest_batch(sample()), 5, 100);
+    $var: leaks = $std::profiler::detect_leaks($lambda: ingest_batch(sample()), true);
     $if (leaks.leaked_bytes > 0) {
         $std::io::eprintln(f"[ERR_PROF_004] leaked {leaks.leaked_bytes} bytes");
         $ret 4;

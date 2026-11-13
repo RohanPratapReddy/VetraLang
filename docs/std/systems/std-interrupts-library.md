@@ -4,7 +4,8 @@
 - **NOTE**: Reuses `$std::driver::irq::IsrVector` ([`std-driver-library.md`](std-driver-library.md)), `$std::errors::traps::HardwareFault` / `SignalKind` / `CircuitBreaker` / `SupervisionPolicy` ([`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md)), and `$std::kernel::cap::Capability` ([`std-kernel-library.md`](std-kernel-library.md)) without redefining them.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. Semicolons (`;`) are optional at balanced end-of-line (`EOL`) boundaries across Compiler, Interpreter, and Debugger, with trailing `;` shown as Best Practice.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$atomic[T]`, `$fn(...)` function types); the old `string`, `Option<T>`, `void`, bare `fn(...)`, `atomic u64` and `$arr[T, N]: name` spellings were normalised, and the non-canonical `$tier1_sram` spelling is replaced by the canonical `$tier0_cache` (the alias table of the containers doc maps `$tier1_sram` to tier 0 on-die SRAM). The legacy struct-style `InterruptError` set `E8201..E8218` is retained as the reserved legacy block; new diagnostics live in the typed enum `InterruptExtError` (`E8240..E8269`, Section 14). The vector enums `X86Vector` and `RiscVExceptionCause` are `discr: "external"` (architectural numbers, not registry codes). **Execution classes** (Hyper-Async contract, full table in Section 10.1): arithmetic/encode/`cli`/`sti`/queue-enqueue operations are `COMPUTE`; controller programming, IPIs with completion, awaiting an interrupt, bottom-half work and test harness calls are `ASYNC` (`$handle[T]`, completion via `$intr`/`$intr_cycle`); the **only SYNC-GATE operations** are the top-half acknowledge/EOI, the descriptor-table / TLB / interrupt-remap commit, the idle instruction (`HLT`/`WFI`), the atomic `__pipeline__` wake-slot commit, and the capability/ECC trap translation path. Section 10 explains how a hard-IRQ top half completes a `$handle` without ever blocking.
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`, `$atomic[T]`, `$fn(...)` function types); the old `string`, `Option[T]`, `void`, bare `fn(...)`, `atomic u64` and `$arr[T, N]: name` spellings were normalised, and the non-canonical `$tier1_sram` spelling is replaced by the canonical `$tier0_cache` (the alias table of the containers doc maps `$tier1_sram` to tier 0 on-die SRAM). The legacy struct-style `InterruptError` set `E8201..E8218` is retained as the reserved legacy block; new diagnostics live in the typed enum `InterruptExtError` (`E8240..E8269`, Section 14). The vector enums `X86Vector` and `RiscVExceptionCause` are `discr: "external"` (architectural numbers, not registry codes). **Execution classes** (Hyper-Async contract, full table in Section 10.1): arithmetic/encode/`cli`/`sti`/queue-enqueue operations are `COMPUTE`; controller programming, IPIs with completion, awaiting an interrupt, bottom-half work and test harness calls are `ASYNC` (`$handle[T]`, completion via `$intr`/`$intr_cycle`); the **only SYNC-GATE operations** are the top-half acknowledge/EOI, the descriptor-table / TLB / interrupt-remap commit, the idle instruction (`HLT`/`WFI`), the atomic `__pipeline__` wake-slot commit, and the capability/ECC trap translation path. Section 10 explains how a hard-IRQ top half completes a `$handle` without ever blocking.
+> **PENDING CONVENTION (R3-RECV-03)**: `CustomInterruptBuilder` builder methods return `&mut` of their own type (the former `&mut Self` chaining form); with receivers removed the chaining return spelling is undecided and left unchanged.
 
 ## Table of contents
 
@@ -148,7 +149,7 @@ $class: "InterruptDisableGuard" {
     $fn:"is_irq_enabled"() -> bool;
     $fn:"in_interrupt"() -> bool;
     $fn:"current_context"() -> InterruptContext;
-    $fn:"drop"(&mut InterruptDisableGuard self) -> $void;
+    $fn:"drop"() -> $void;
 }
 
 $fn:"cpu_interrupts_enable"() -> $void;
@@ -511,9 +512,9 @@ $class: "InterruptSimulator" {          # Deterministic HIL/software test harnes
     $fn:"fire_vector"(u32 vector_id, u64 err_code <- 0, u64 fault_addr <- 0) -> Result[IrqReturn, InterruptError];
     $fn:"inject_storm"(u32 vector_id, u32 burst_count) -> Result[u32, InterruptError];
     $fn:"inject_spurious"(u32 spurious_vec <- 255) -> $void;
-    $fn:"is_masked"(&self, u32 vector_id) -> bool;                       # controller mask state as the simulated top half left it
-    $fn:"complete_bottom_half"(&mut self, u32 vector_id) -> $void;       # runs the queued bottom half and applies `unmask_after_service`
-    $fn:"set_arch"(&mut self, ArchTarget arch) -> $void;                 # simulate x86-64 / AArch64 / RISC-V / Cortex-M nesting rules (Section 12.1)
+    $fn:"is_masked"(u32 vector_id) -> bool;                       # controller mask state as the simulated top half left it
+    $fn:"complete_bottom_half"(u32 vector_id) -> $void;       # runs the queued bottom half and applies `unmask_after_service`
+    $fn:"set_arch"(ArchTarget arch) -> $void;                 # simulate x86-64 / AArch64 / RISC-V / Cortex-M nesting rules (Section 12.1)
 }
 ```
 
@@ -692,10 +693,7 @@ $fn:"demo_custom_interrupt_pipeline"() -> Result[$void, InterruptError] {
         .storm_limit_hz(100000)
         .top_half(sensor_top_half)
         .bottom_half(sensor_bottom_half)
-        .on_error($fn(InterruptError err) -> IrqReturn {
-            eprintln("IRQ bottom-half isolated error: {}", err.message());
-            $ret IrqReturn::Handled;
-        })
+        .on_error($lambda(InterruptError err): eprintln("IRQ bottom-half isolated error: {}", err.message()); $ret IrqReturn::Handled)
         .build()?;
 
     sensor_irq.arm()?;
@@ -716,10 +714,7 @@ at $env:$path::$default <- "std.interrupts" get { "IdtBuilder", "LocalApic", "X8
 $fn:"safe_mmio_probe"(u64 probe_addr) -> Result[u64, HardwareFault] {
     # Translates CPU #PF (14) / #GP (13) / #AC (17) traps into typed Result instead of kernel panic
     $try {
-        $var: u64 val <- IsrErrorBridge::run_trap_guarded($fn() -> u64 {
-            $var: *const u64 ptr <- probe_addr as *const u64;
-            $ret *ptr;
-        })?;
+        $var: u64 val <- IsrErrorBridge::run_trap_guarded($lambda: *(probe_addr as *const u64))?;
         $ret Ok(val);
     } $catch (HardwareFault fault) {
         eprintln("Caught hardware trap vec={} addr={:#x}", fault.signal as u16, fault.fault_address);
@@ -743,12 +738,12 @@ $struct: IrqCompletion {
 
 $class: "IrqAwaiter" {
     $fn:"for_vector"(u32 vector_id, u32 ring_cap <- 256) -> Result[IrqAwaiter, InterruptError];          # COMPUTE: allocates the per-vector SPSC ring in $tier0_cache/$tier2_dram
-    $fn:"next"(&mut self) -> $handle[Result[IrqCompletion, InterruptError]];                              # ASYNC: completes at the next event; ready-handle fast path if one is already queued
-    $fn:"next_batch"(&mut self, u32 max) -> $handle[Result[$list<IrqCompletion>, InterruptError]];        # ASYNC: drains up to `max` events (NAPI-style coalescing for the consumer)
-    $fn:"try_next"(&mut self) -> Option[IrqCompletion];                                                   # COMPUTE: non-parking poll
-    $fn:"lost_events"(&self) -> u64;                                                                       # COMPUTE: ring-overflow counter (top half never blocks; it drops and counts)
-    $fn:"timeout"(&mut self, u64 timeout_ns) -> $void;                                                    # deadline applied to subsequent `next` handles (E8204-class IrqMaskTimeoutError on expiry)
-    $fn:"close"(&mut self) -> $handle[$void];                                                              # ASYNC: unmask-safe teardown, waits for an in-flight top half (synchronize_irq)
+    $fn:"next"() -> $handle[Result[IrqCompletion, InterruptError]];                              # ASYNC: completes at the next event; ready-handle fast path if one is already queued
+    $fn:"next_batch"(u32 max) -> $handle[Result[$list[IrqCompletion], InterruptError]];        # ASYNC: drains up to `max` events (NAPI-style coalescing for the consumer)
+    $fn:"try_next"() -> Option[IrqCompletion];                                                   # COMPUTE: non-parking poll
+    $fn:"lost_events"() -> u64;                                                                       # COMPUTE: ring-overflow counter (top half never blocks; it drops and counts)
+    $fn:"timeout"(u64 timeout_ns) -> $void;                                                    # deadline applied to subsequent `next` handles (E8204-class IrqMaskTimeoutError on expiry)
+    $fn:"close"() -> $handle[$void];                                                              # ASYNC: unmask-safe teardown, waits for an in-flight top half (synchronize_irq)
 }
 
 $fn:"irq_wait"(u32 vector_id, u64 timeout_ns) -> $handle[Result[IrqCompletion, InterruptError]];      # one-shot convenience over IrqAwaiter
@@ -807,21 +802,21 @@ $struct: IrqDomainSpec {
 
 $class: "IrqDomain" {
     $fn:"create"(IrqDomainSpec spec) -> Result[IrqDomain, InterruptError];                              # COMPUTE
-    $fn:"map"(&mut self, u32 hwirq) -> Result[u32, InterruptError];                                    # allocates a virq; ErrVectorCollision-class VectorCollisionError (E8202) if mapped
-    $fn:"unmap"(&mut self, u32 virq) -> $void;
-    $fn:"translate"(&self, &$list<u32> firmware_cells) -> Result[(u32, TriggerMode), InterruptError];  # devicetree `interrupts = <GIC_SPI 5 IRQ_TYPE_LEVEL_HIGH>` / ACPI GSI -> (hwirq, trigger)
-    $fn:"alloc_hierarchy"(&mut self, u32 count) -> Result[$list<u32>, InterruptError];                 # allocate `count` vectors through every parent domain atomically (rollback on partial failure)
-    $fn:"set_flow"(&mut self, u32 virq, FlowKind flow) -> $void;
+    $fn:"map"(u32 hwirq) -> Result[u32, InterruptError];                                    # allocates a virq; ErrVectorCollision-class VectorCollisionError (E8202) if mapped
+    $fn:"unmap"(u32 virq) -> $void;
+    $fn:"translate"(&$list[u32] firmware_cells) -> Result[(u32, TriggerMode), InterruptError];  # devicetree `interrupts = <GIC_SPI 5 IRQ_TYPE_LEVEL_HIGH>` / ACPI GSI -> (hwirq, trigger)
+    $fn:"alloc_hierarchy"(u32 count) -> Result[$list[u32], InterruptError];                 # allocate `count` vectors through every parent domain atomically (rollback on partial failure)
+    $fn:"set_flow"(u32 virq, FlowKind flow) -> $void;
 }
 
 $class: "IrqDesc" {
-    $fn:"virq"(&self) -> u32;
-    $fn:"domain"(&self) -> &IrqDomain;
-    $fn:"stats"(&self) -> IrqTelemetryStats;
-    $fn:"affinity"(&self) -> u64;                                                                       # CPU mask (<= 64 CPUs per word; wider machines use $list<u64>)
-    $fn:"is_shared"(&self) -> bool;
-    $fn:"wake_enabled"(&self) -> bool;                                                                  # armed as a system wake source
-    $fn:"enable_wake"(&mut self, bool on) -> Result[$void, InterruptError];
+    $fn:"virq"() -> u32;
+    $fn:"domain"() -> &IrqDomain;
+    $fn:"stats"() -> IrqTelemetryStats;
+    $fn:"affinity"() -> u64;                                                                       # CPU mask (<= 64 CPUs per word; wider machines use $list[u64])
+    $fn:"is_shared"() -> bool;
+    $fn:"wake_enabled"() -> bool;                                                                  # armed as a system wake source
+    $fn:"enable_wake"(bool on) -> Result[$void, InterruptError];
 }
 ```
 
@@ -854,9 +849,9 @@ $class: "ApicTimer" {
 
 $class: "Hpet" {
     $fn:"map"(u64 phys_base) -> Result[Hpet, InterruptError];
-    $fn:"enable_legacy_replacement"(&mut self) -> Result[$void, InterruptError];         # routes comparator 0 -> IRQ0, 1 -> IRQ8
-    $fn:"read_counter"(&self) -> u64;
-    $fn:"periodic"(&mut self, u8 comparator, u64 period_ticks, u32 gsi) -> Result[$void, InterruptError];
+    $fn:"enable_legacy_replacement"() -> Result[$void, InterruptError];         # routes comparator 0 -> IRQ0, 1 -> IRQ8
+    $fn:"read_counter"() -> u64;
+    $fn:"periodic"(u8 comparator, u64 period_ticks, u32 gsi) -> Result[$void, InterruptError];
 }
 
 $class: "Pit8254" {
@@ -865,10 +860,10 @@ $class: "Pit8254" {
 
 $class: "GicV3Its" {                              # Interrupt Translation Service: MSI -> LPI
     $fn:"init"(u64 its_phys, $buf[u8] cmd_queue_mem) -> Result[GicV3Its, InterruptError];
-    $fn:"map_device"(&mut self, u32 device_id, u16 event_bits) -> $handle[Result[$void, InterruptError]];   # MAPD
-    $fn:"map_event"(&mut self, u32 device_id, u32 event_id, u32 lpi, u16 collection) -> $handle[Result[$void, InterruptError]];   # MAPTI
-    $fn:"move_event"(&mut self, u32 device_id, u32 event_id, u16 new_collection) -> $handle[Result[$void, InterruptError]];       # MOVI (affinity)
-    $fn:"sync"(&mut self) -> $handle[Result[$void, InterruptError]];                    # INVALL / SYNC command completes translation changes (the commit)
+    $fn:"map_device"(u32 device_id, u16 event_bits) -> $handle[Result[$void, InterruptError]];   # MAPD
+    $fn:"map_event"(u32 device_id, u32 event_id, u32 lpi, u16 collection) -> $handle[Result[$void, InterruptError]];   # MAPTI
+    $fn:"move_event"(u32 device_id, u32 event_id, u16 new_collection) -> $handle[Result[$void, InterruptError]];       # MOVI (affinity)
+    $fn:"sync"() -> $handle[Result[$void, InterruptError]];                    # INVALL / SYNC command completes translation changes (the commit)
 }
 
 $class: "GicV2Controller" {                       # legacy 8-CPU GICv2 (GICD/GICC MMIO)
@@ -882,13 +877,13 @@ $class: "RiscvImsic" {                            # RISC-V AIA Incoming MSI Cont
     $fn:"init"(u64 imsic_base, u32 hart) -> Result[RiscvImsic, InterruptError];
     $fn:"enable_id"(u32 eiid, u8 priority <- 0) -> Result[$void, InterruptError];        # eidelivery/eithreshold/eie CSRs (indirect via siselect/sireg)
     $fn:"claim"() -> u32;                                                                # csrrw stopei: returns (EIID<<16 | priority), 0 = none
-    $fn:"msi_address"(&self) -> u64;                                                     # address a device writes the EIID to
+    $fn:"msi_address"() -> u64;                                                     # address a device writes the EIID to
 }
 
 $class: "RiscvAplic" {                            # AIA Advanced PLIC: wired interrupts -> MSI or direct delivery
     $fn:"init"(u64 aplic_base, u32 num_sources) -> Result[RiscvAplic, InterruptError];
     $fn:"configure_source"(u32 src, TriggerMode trig, u32 target_hart, u32 eiid) -> Result[$void, InterruptError];   # sourcecfg + target (MSI mode)
-    $fn:"set_domain_mode"(&mut self, AplicMode mode) -> Result[$void, InterruptError];   # Direct | Msi
+    $fn:"set_domain_mode"(AplicMode mode) -> Result[$void, InterruptError];   # Direct | Msi
 }
 $enum: AplicMode { Direct, Msi }
 
@@ -907,10 +902,10 @@ $struct: IrteEntry { u16 source_id; u8 vector; u32 destination_apic_id; bool x2a
 
 $class: "InterruptRemapper" {
     $fn:"enable"(u64 irt_phys, u16 entries_log2) -> $handle[Result[InterruptRemapper, InterruptError]];     # ASYNC: programs IRTA + SIRTP, waits for IRTPS via the global status register
-    $fn:"alloc_irte"(&mut self, u16 count) -> Result[u16, InterruptError];                             # contiguous IRTE block (MSI multi-message needs power of two)
-    $fn:"set_irte"(&mut self, u16 index, IrteEntry e) -> $handle[Result[$void, InterruptError]];       # write + IEC (invalidation) + wait descriptor: SYNC-GATE completion
-    $fn:"free_irte"(&mut self, u16 index, u16 count) -> $void;
-    $fn:"compose_msi"(&self, u16 index, bool subhandle_valid) -> (u64, u32);                           # (MSI address with Interrupt-Format bit 4, MSI data = subhandle)
+    $fn:"alloc_irte"(u16 count) -> Result[u16, InterruptError];                             # contiguous IRTE block (MSI multi-message needs power of two)
+    $fn:"set_irte"(u16 index, IrteEntry e) -> $handle[Result[$void, InterruptError]];       # write + IEC (invalidation) + wait descriptor: SYNC-GATE completion
+    $fn:"free_irte"(u16 index, u16 count) -> $void;
+    $fn:"compose_msi"(u16 index, bool subhandle_valid) -> (u64, u32);                           # (MSI address with Interrupt-Format bit 4, MSI data = subhandle)
 }
 ```
 
@@ -936,17 +931,17 @@ $enum: IpiKind { Reschedule, CallFunction, CallFunctionSingle, TlbShootdown, Sto
 
 $class: "IpiService" {
     $fn:"send"(u32 target_cpu, IpiKind kind) -> Result[$void, InterruptError];                         # COMPUTE: ICR/GICD_SGIR/MSIP write (posted)
-    $fn:"send_mask"(&$list<u32> cpus, IpiKind kind) -> Result[$void, InterruptError];
-    $fn:"call_function"(&$list<u32> cpus, $fn() -> $void f, bool wait) -> $handle[Result[$void, InterruptError]];   # ASYNC when wait = true: completes after every target ran `f` (never from hard-IRQ context)
-    $fn:"shootdown"(&TlbRange range, &$list<u32> cpus) -> $handle[Result[$void, InterruptError]];     # TLB shootdown; the ack counter reaching zero is the SYNC-GATE (page-table change is not visible-complete before)
+    $fn:"send_mask"(&$list[u32] cpus, IpiKind kind) -> Result[$void, InterruptError];
+    $fn:"call_function"(&$list[u32] cpus, $fn() -> $void f, bool wait) -> $handle[Result[$void, InterruptError]];   # ASYNC when wait = true: completes after every target ran `f` (never from hard-IRQ context)
+    $fn:"shootdown"(&TlbRange range, &$list[u32] cpus) -> $handle[Result[$void, InterruptError]];     # TLB shootdown; the ack counter reaching zero is the SYNC-GATE (page-table change is not visible-complete before)
 }
 
 $struct: TlbRange { u64 start; u64 end; u16 asid_or_pcid; bool global; }
 
 $class: "NmiWatchdog" {
     $fn:"enable"(u64 period_ms <- 10000, NmiSource source <- NmiSource::PerfCounterCycles) -> Result[NmiWatchdog, InterruptError];
-    $fn:"touch"(&mut self) -> $void;                                                                   # per-CPU: called from the scheduler tick; a CPU that does not touch within `period_ms` gets a hard-lockup report
-    $fn:"disable"(&mut self) -> $void;
+    $fn:"touch"() -> $void;                                                                   # per-CPU: called from the scheduler tick; a CPU that does not touch within `period_ms` gets a hard-lockup report
+    $fn:"disable"() -> $void;
 }
 $enum: NmiSource { PerfCounterCycles, Hpet, ArmPmuOverflow, RiscvSbiTimer, ExternalButton }
 ```
@@ -958,12 +953,12 @@ Rules: shootdown IPIs are batched per `mmu_gather`; a CPU receiving a shootdown 
 ```vetra
 $enum: AffinityPolicy { Fixed, SpreadPerQueue, FollowConsumer, NumaLocal, Balanced }
 
-$struct: IrqAffinity { AffinityPolicy policy; $list<u32> cpus; Option[u32] numa_node; bool managed; }
+$struct: IrqAffinity { AffinityPolicy policy; $list[u32] cpus; Option[u32] numa_node; bool managed; }
 
 $class: "IrqAffinityManager" {
-    $fn:"apply"(&mut self, u32 virq, IrqAffinity a) -> $handle[Result[$void, InterruptError]];         # ASYNC: reprograms the controller; moving an interrupt between CPUs uses the "move at next interrupt" protocol (x86: move cleanup vector; GIC: ITS MOVI / GICD_IROUTER)
-    $fn:"spread_msix"(&mut self, &MsiXTable t, u16 queues, u32 numa_node) -> $handle[Result[$list<u32>, InterruptError]];    # one vector per CPU/queue, siblings (SMT) share a vector when queues < CPUs (managed affinity)
-    $fn:"isolate_cpus"(&mut self, &$list<u32> cpus) -> Result[$void, InterruptError];                   # removes CPUs from every `Balanced` set (isolcpus/irqaffinity=, real-time)
+    $fn:"apply"(u32 virq, IrqAffinity a) -> $handle[Result[$void, InterruptError]];         # ASYNC: reprograms the controller; moving an interrupt between CPUs uses the "move at next interrupt" protocol (x86: move cleanup vector; GIC: ITS MOVI / GICD_IROUTER)
+    $fn:"spread_msix"(&MsiXTable t, u16 queues, u32 numa_node) -> $handle[Result[$list[u32], InterruptError]];    # one vector per CPU/queue, siblings (SMT) share a vector when queues < CPUs (managed affinity)
+    $fn:"isolate_cpus"(&$list[u32] cpus) -> Result[$void, InterruptError];                   # removes CPUs from every `Balanced` set (isolcpus/irqaffinity=, real-time)
 }
 ```
 
@@ -1069,9 +1064,9 @@ $struct: IrqLatencySample { u32 vector_id; u64 asserted_tsc; u64 top_half_entry_
 
 $class: "IrqLatencyProbe" {
     $fn:"enable"(u32 vector_id, u32 samples) -> Result[IrqLatencyProbe, InterruptError];                 # per-vector ring of samples, written from the top half with `rdtsc`/`CNTVCT_EL0`
-    $fn:"histogram"(&self, u32 bucket_ns, u32 buckets) -> $list<u64>;                                    # HDR-style log/linear buckets
-    $fn:"percentile"(&self, f64 p) -> u64;                                                              # ns
-    $fn:"worst_case"(&self) -> IrqLatencySample;
+    $fn:"histogram"(u32 bucket_ns, u32 buckets) -> $list[u64];                                    # HDR-style log/linear buckets
+    $fn:"percentile"(f64 p) -> u64;                                                              # ns
+    $fn:"worst_case"() -> IrqLatencySample;
 }
 ```
 
@@ -1146,14 +1141,14 @@ $test: "interrupts_awaiter_ring_overflow_counts_and_resumes" {
     $var: IrqCompletion first <- await aw.next()?;
     assert_eq(first.sequence, 0u64);
     assert_eq(aw.lost_events(), 6u64);                       # top half dropped 6 and still ACKed
-    $var: $list<IrqCompletion> rest <- await aw.next_batch(8u32)?;
+    $var: $list[IrqCompletion] rest <- await aw.next_batch(8u32)?;
     assert_eq(rest.len(), 3u32);
 }
 
 $test: "interrupts_level_line_masked_until_serviced" {
     $var: InterruptSimulator sim <- InterruptSimulator::new();
     $var: CustomInterrupt irq <- CustomInterruptBuilder::new("lvl").allocate_dynamic_vector().trigger(TriggerMode::LevelHigh)
-        .top_half($fn(const &InterruptFrame f) -> IrqReturn { IrqReturn::WakeBottomHalf }).build()?;
+        .top_half($lambda(const &InterruptFrame f): IrqReturn::WakeBottomHalf).build()?;
     await irq.arm()?;
     sim.bind(&irq);
     sim.fire_vector(irq.vector_id)?;
@@ -1164,7 +1159,7 @@ $test: "interrupts_level_line_masked_until_serviced" {
 
 $bench: "interrupts_top_half_enqueue" {
     $var: IrqAwaiter aw <- IrqAwaiter::for_vector(0x42u32, 1024u32).unwrap();
-    bench_iter(|| { aw.simulate_top_half(IrqEventPayload { vector_id: 0x42u32, timestamp_ns: 0u64, device_status_word: 1u64, user_ctx_ptr: 0u64 }) });   # target < 40 ns
+    bench_iter($lambda: aw.simulate_top_half(IrqEventPayload { vector_id: 0x42u32, timestamp_ns: 0u64, device_status_word: 1u64, user_ctx_ptr: 0u64 }));   # target < 40 ns
 }
 ```
 

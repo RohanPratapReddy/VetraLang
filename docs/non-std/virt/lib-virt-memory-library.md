@@ -2,7 +2,7 @@
 
 > **NOTE (round 2)**: This file was rewritten from the earlier drifted form (`$return`, `$let`, `//` comments, `$field: x: $u64`, four-backtick fences, `$export {` without a category, stub bodies returning constants such as `0x80000000 + offset`) into canonical Vetra. The namespace is `$lib::virt::mmu` (package `"lib.virt.mmu"`); the file name and the error prefix `ERR_VIRT_MEMORY_*` use the older `memory` spelling, and `$lib::virt::memory` is accepted as an alias of `$lib::virt::mmu`. Classes that the old thread-safety table and export list referenced but never defined (`MemoryBalloonController`, `DirtyBitmapTracker`) are now specified.
 > **NOTE (execution model)**: Vetra is Hyper-Async. The **page-table commit** (the release-store that publishes a leaf entry plus the local `INVEPT`/`TLBI IPAS2E1IS` that makes it architecturally visible) is the only `SYNC-GATE` in this library (it is the "TLB/page-table commit" gate of the execution model, `< 1 us`). Everything that waits on *other* hardware threads or devices is **`ASYNC`** (`$handle[Result[T, VirtMemoryError]]`): TLB shootdown completion across vCPUs, page population/zeroing, balloon inflate/deflate, dirty-log harvest with write-protection, DMA map with pinning, IOMMU invalidation-queue completion, post-copy page fetch. Pure table walks, bit-field decoding and address arithmetic are **`COMPUTE`**.
-> **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Inherent methods of plain data structs are declared in `$impl:` blocks (conventions: `struct,classes-and-functions.md` Section 2.5).
+> **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Inherent methods of plain data structs are declared in `$impl:` blocks (conventions: `struct,classes-and-functions.md` Section 2.5).
 
 ## Table of contents
 
@@ -94,19 +94,19 @@ $struct: EptPte {
 }
 
 $impl: EptPte {
-    $fn:"is_read"(&self) -> bool { $ret (self.raw_value & 0x01) != 0; }
-    $fn:"is_write"(&self) -> bool { $ret (self.raw_value & 0x02) != 0; }
-    $fn:"is_execute"(&self) -> bool { $ret (self.raw_value & 0x04) != 0; }
-    $fn:"is_present"(&self) -> bool { $ret (self.raw_value & 0x07) != 0; }          # present iff any of R/W/X is set
-    $fn:"is_large_page"(&self) -> bool { $ret (self.raw_value & 0x80) != 0; }
-    $fn:"is_accessed"(&self) -> bool { $ret (self.raw_value & 0x100) != 0; }
-    $fn:"is_dirty"(&self) -> bool { $ret (self.raw_value & 0x200) != 0; }
-    $fn:"physical_address"(&self) -> u64 { $ret self.raw_value & 0x000FFFFFFFFFF000; }
-    $fn:"memory_type"(&self) -> u8 { $ret ((self.raw_value >> 3) & 0x07) as u8; }
-    $fn:"is_misconfigured"(&self) -> bool {
+    $fn:"is_read"() -> bool { $ret ($cslf.raw_value & 0x01) != 0; }
+    $fn:"is_write"() -> bool { $ret ($cslf.raw_value & 0x02) != 0; }
+    $fn:"is_execute"() -> bool { $ret ($cslf.raw_value & 0x04) != 0; }
+    $fn:"is_present"() -> bool { $ret ($cslf.raw_value & 0x07) != 0; }          # present iff any of R/W/X is set
+    $fn:"is_large_page"() -> bool { $ret ($cslf.raw_value & 0x80) != 0; }
+    $fn:"is_accessed"() -> bool { $ret ($cslf.raw_value & 0x100) != 0; }
+    $fn:"is_dirty"() -> bool { $ret ($cslf.raw_value & 0x200) != 0; }
+    $fn:"physical_address"() -> u64 { $ret $cslf.raw_value & 0x000FFFFFFFFFF000; }
+    $fn:"memory_type"() -> u8 { $ret (($cslf.raw_value >> 3) & 0x07) as u8; }
+    $fn:"is_misconfigured"() -> bool {
         # EPT misconfiguration: W without R, or reserved memory type (2, 3, 7), or X-only without hardware support
-        $var: u64 rwx <- self.raw_value & 0x07;
-        $var: u8 mt <- self.memory_type();
+        $var: u64 rwx <- $cslf.raw_value & 0x07;
+        $var: u8 mt <- $cslf.memory_type();
         $ret (rwx != 0 && (rwx & 0x01) == 0 && (rwx & 0x02) != 0) || mt == 2 || mt == 3 || mt == 7;
     }
 }
@@ -116,13 +116,13 @@ $struct: GuestPhysicalAddress {
 }
 
 $impl: GuestPhysicalAddress {
-    $fn:"pml4_index"(&self) -> u16 { $ret ((self.address >> 39) & 0x1FF) as u16; }
-    $fn:"pdpt_index"(&self) -> u16 { $ret ((self.address >> 30) & 0x1FF) as u16; }
-    $fn:"pd_index"(&self) -> u16   { $ret ((self.address >> 21) & 0x1FF) as u16; }
-    $fn:"pt_index"(&self) -> u16   { $ret ((self.address >> 12) & 0x1FF) as u16; }
-    $fn:"page_offset"(&self) -> u16{ $ret (self.address & 0xFFF) as u16; }
-    $fn:"is_aligned"(&self, PageSize size) -> bool {
-        $ret (self.address & ((1u64 << (12 + 9 * (size as u8))) - 1)) == 0;
+    $fn:"pml4_index"() -> u16 { $ret (($cslf.address >> 39) & 0x1FF) as u16; }
+    $fn:"pdpt_index"() -> u16 { $ret (($cslf.address >> 30) & 0x1FF) as u16; }
+    $fn:"pd_index"() -> u16   { $ret (($cslf.address >> 21) & 0x1FF) as u16; }
+    $fn:"pt_index"() -> u16   { $ret (($cslf.address >> 12) & 0x1FF) as u16; }
+    $fn:"page_offset"() -> u16{ $ret ($cslf.address & 0xFFF) as u16; }
+    $fn:"is_aligned"(PageSize size) -> bool {
+        $ret ($cslf.address & ((1u64 << (12 + 9 * (size as u8))) - 1)) == 0;
     }
 }
 
@@ -351,20 +351,20 @@ $class: "ExtendedPageTable" {
     $fn:"new"() -> ExtendedPageTable;                                                                          # COMPUTE: Intel EPT, 4-level, WB, allocates + zeroes the root page from $tier2 frames (legacy form)
     $fn:"with_config"(SlatConfig config) -> Result[ExtendedPageTable, VirtMemoryError];                        # COMPUTE: validates arch/levels/features against host capability MSRs (ERR_VIRT_MEMORY_NOT_SUPPORTED)
 
-    $fn:"map_page_4k"(&mut self, GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError];       # SYNC-GATE (page-table commit): walks PML4->PDPT->PD->PT, creates intermediate tables on demand (zeroed, WB), publishes the leaf with a release store
-    $fn:"map_large_page_2m"(&mut self, GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError]; # SYNC-GATE: leaf in the PD with PS=1, requires 2 MiB alignment of both addresses
-    $fn:"map_large_page_1g"(&mut self, GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError]; # SYNC-GATE: leaf in the PDPT with PS=1, requires 1 GiB alignment and host support (IA32_VMX_EPT_VPID_CAP bit 17)
-    $fn:"map_range"(&mut self, GuestPhysicalAddress gpa, HostPhysicalAddress hpa, u64 length, u32 prot_flags) -> $handle[Result[u64, VirtMemoryError]]; # ASYNC: chooses the largest legal page size per aligned sub-range, commits in batches, one invalidation per batch; returns pages mapped
-    $fn:"unmap"(&mut self, GuestPhysicalAddress gpa, PageSize size) -> $handle[Result[HostPhysicalAddress, VirtMemoryError]]; # ASYNC: clears the leaf (page-table commit gate) then awaits INVEPT + vCPU TLB-shootdown acknowledgement before the frame may be freed
-    $fn:"protect"(&mut self, GuestPhysicalAddress gpa, PageSize size, u32 prot_flags) -> $handle[Result[void, VirtMemoryError]]; # ASYNC: permission change; lowering permissions requires shootdown, raising does not
-    $fn:"translate_gpa"(&self, GuestPhysicalAddress gpa) -> Result[HostPhysicalAddress, VirtMemoryError];     # COMPUTE: software walk; ERR_VIRT_MEMORY_PAGE_NOT_MAPPED(gpa) if not present; honours large leaves (adds the in-page offset of the leaf size)
-    $fn:"lookup_leaf"(&self, GuestPhysicalAddress gpa) -> Option[EptLeafInfo];                                 # COMPUTE: raw entry + level + permissions + A/D
-    $fn:"split_large_page"(&mut self, GuestPhysicalAddress gpa) -> $handle[Result[void, VirtMemoryError]];    # ASYNC: 2 MiB -> 512 x 4 KiB (1 GiB -> 512 x 2 MiB): new table filled first, parent entry swapped atomically (break-before-make avoided), then INVEPT
-    $fn:"coalesce"(&mut self, GuestPhysicalAddress gpa) -> $handle[Result[bool, VirtMemoryError]];            # ASYNC: collapse a fully-populated, uniform-permission, contiguous 512-entry table into a large leaf; Ok(false) when ineligible
-    $fn:"invalidate"(&mut self, bool all_contexts) -> $handle[Result[void, VirtMemoryError]];                 # ASYNC: INVEPT single/all-context (or TLBI IPAS2E1IS / VMID flush), completes after every vCPU has re-entered
-    $fn:"reclaim_balloon_page"(&mut self, GuestPhysicalAddress gpa) -> $handle[Result[bool, VirtMemoryError]]; # ASYNC: invalidate EPT entry and return physical frame to host allocator (see MemoryBalloonController)
-    $fn:"stats"(&self) -> SlatStats;                                                                           # COMPUTE
-    $fn:"destroy"(&mut self) -> $handle[Result[void, VirtMemoryError]];                                       # ASYNC: unmaps everything, frees intermediate tables after the final shootdown
+    $fn:"map_page_4k"(GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError];       # SYNC-GATE (page-table commit): walks PML4->PDPT->PD->PT, creates intermediate tables on demand (zeroed, WB), publishes the leaf with a release store
+    $fn:"map_large_page_2m"(GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError]; # SYNC-GATE: leaf in the PD with PS=1, requires 2 MiB alignment of both addresses
+    $fn:"map_large_page_1g"(GuestPhysicalAddress gpa, HostPhysicalAddress hpa, bool read, bool write, bool exec) -> Result[bool, VirtMemoryError]; # SYNC-GATE: leaf in the PDPT with PS=1, requires 1 GiB alignment and host support (IA32_VMX_EPT_VPID_CAP bit 17)
+    $fn:"map_range"(GuestPhysicalAddress gpa, HostPhysicalAddress hpa, u64 length, u32 prot_flags) -> $handle[Result[u64, VirtMemoryError]]; # ASYNC: chooses the largest legal page size per aligned sub-range, commits in batches, one invalidation per batch; returns pages mapped
+    $fn:"unmap"(GuestPhysicalAddress gpa, PageSize size) -> $handle[Result[HostPhysicalAddress, VirtMemoryError]]; # ASYNC: clears the leaf (page-table commit gate) then awaits INVEPT + vCPU TLB-shootdown acknowledgement before the frame may be freed
+    $fn:"protect"(GuestPhysicalAddress gpa, PageSize size, u32 prot_flags) -> $handle[Result[void, VirtMemoryError]]; # ASYNC: permission change; lowering permissions requires shootdown, raising does not
+    $fn:"translate_gpa"(GuestPhysicalAddress gpa) -> Result[HostPhysicalAddress, VirtMemoryError];     # COMPUTE: software walk; ERR_VIRT_MEMORY_PAGE_NOT_MAPPED(gpa) if not present; honours large leaves (adds the in-page offset of the leaf size)
+    $fn:"lookup_leaf"(GuestPhysicalAddress gpa) -> Option[EptLeafInfo];                                 # COMPUTE: raw entry + level + permissions + A/D
+    $fn:"split_large_page"(GuestPhysicalAddress gpa) -> $handle[Result[void, VirtMemoryError]];    # ASYNC: 2 MiB -> 512 x 4 KiB (1 GiB -> 512 x 2 MiB): new table filled first, parent entry swapped atomically (break-before-make avoided), then INVEPT
+    $fn:"coalesce"(GuestPhysicalAddress gpa) -> $handle[Result[bool, VirtMemoryError]];            # ASYNC: collapse a fully-populated, uniform-permission, contiguous 512-entry table into a large leaf; Ok(false) when ineligible
+    $fn:"invalidate"(bool all_contexts) -> $handle[Result[void, VirtMemoryError]];                 # ASYNC: INVEPT single/all-context (or TLBI IPAS2E1IS / VMID flush), completes after every vCPU has re-entered
+    $fn:"reclaim_balloon_page"(GuestPhysicalAddress gpa) -> $handle[Result[bool, VirtMemoryError]]; # ASYNC: invalidate EPT entry and return physical frame to host allocator (see MemoryBalloonController)
+    $fn:"stats"() -> SlatStats;                                                                           # COMPUTE
+    $fn:"destroy"() -> $handle[Result[void, VirtMemoryError]];                                       # ASYNC: unmaps everything, frees intermediate tables after the final shootdown
 }
 
 $struct: EptLeafInfo {
@@ -388,12 +388,12 @@ $struct: SlatStats {
 # Guest memory layout manager (memslots; KVM_SET_USER_MEMORY_REGION equivalent)
 $class: "GuestMemoryMap" {
     $fn:"new"(&mut ExtendedPageTable slat) -> GuestMemoryMap;                                                 # COMPUTE
-    $fn:"add_slot"(&mut self, MemSlot slot) -> Result[void, VirtMemoryError];                                 # COMPUTE: ERR_VIRT_MEMORY_MEMSLOT_OVERLAP / UNALIGNED_ADDRESS (4 KiB alignment of gpa, size and hva, and gpa % 4K == hva % 4K)
-    $fn:"remove_slot"(&mut self, u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                     # ASYNC: unmaps its GPA range, shoots down, frees
-    $fn:"move_slot"(&mut self, u32 slot_id, u64 new_guest_phys_start) -> $handle[Result[void, VirtMemoryError]]; # ASYNC (PCI BAR remap)
-    $fn:"find_slot"(&self, u64 gpa) -> Option[MemSlot];                                                       # COMPUTE: binary search by guest_phys_start, O(log S)
-    $fn:"gpa_to_hva"(&self, GuestPhysicalAddress gpa) -> Result[u64, VirtMemoryError];                        # COMPUTE: for device emulation reads/writes (ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE)
-    $fn:"set_log_dirty"(&mut self, u32 slot_id, bool enabled) -> $handle[Result[void, VirtMemoryError]];     # ASYNC: enabling write-protects the slot (or arms PML/DBM) then shoots down
+    $fn:"add_slot"(MemSlot slot) -> Result[void, VirtMemoryError];                                 # COMPUTE: ERR_VIRT_MEMORY_MEMSLOT_OVERLAP / UNALIGNED_ADDRESS (4 KiB alignment of gpa, size and hva, and gpa % 4K == hva % 4K)
+    $fn:"remove_slot"(u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                     # ASYNC: unmaps its GPA range, shoots down, frees
+    $fn:"move_slot"(u32 slot_id, u64 new_guest_phys_start) -> $handle[Result[void, VirtMemoryError]]; # ASYNC (PCI BAR remap)
+    $fn:"find_slot"(u64 gpa) -> Option[MemSlot];                                                       # COMPUTE: binary search by guest_phys_start, O(log S)
+    $fn:"gpa_to_hva"(GuestPhysicalAddress gpa) -> Result[u64, VirtMemoryError];                        # COMPUTE: for device emulation reads/writes (ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE)
+    $fn:"set_log_dirty"(u32 slot_id, bool enabled) -> $handle[Result[void, VirtMemoryError]];     # ASYNC: enabling write-protects the slot (or arms PML/DBM) then shoots down
 }
 
 # IOMMU Device Passthrough & Remapping Manager
@@ -403,13 +403,13 @@ $class: "IommuDeviceManager" {
     $field: u64 interrupt_remapping_table;
 
     $fn:"new"() -> IommuDeviceManager;                                                                        # COMPUTE: detects VT-d / AMD-Vi / SMMUv3 (ERR_VIRT_MEMORY_IOMMU_NOT_AVAILABLE)
-    $fn:"assign_pci_device"(&mut self, u16 bdf, u16 domain_id, u64 ept_root) -> Result[bool, VirtMemoryError]; # COMPUTE: programs one context entry (the invalidation it needs is queued, not awaited; use assign_device_group for the awaited form); ERR_VIRT_MEMORY_INVALID_PCI_BDF / IOMMU_GROUP_BUSY
-    $fn:"assign_device_group"(&mut self, u16 bdf, u16 domain_id, u64 ept_root) -> $handle[Result[$list<u16>, VirtMemoryError]]; # ASYNC: binds every function of the IOMMU group (VFIO container semantics), returns BDFs bound
-    $fn:"detach_pci_device"(&mut self, u16 bdf) -> $handle[Result[void, VirtMemoryError]];                    # ASYNC: clears the context entry, queued-invalidation drain (context + IOTLB + device-IOTLB), waits for CMD_SYNC / wait descriptor
-    $fn:"dma_map"(&mut self, u16 domain_id, u64 iova, u64 host_virt, u64 length, u32 prot) -> $handle[Result[void, VirtMemoryError]]; # ASYNC: pins pages (charged to RLIMIT_MEMLOCK / memory cgroup, ERR_VIRT_MEMORY_PIN_LIMIT_EXCEEDED), populates second-level table, IOTLB flush
-    $fn:"dma_unmap"(&mut self, u16 domain_id, u64 iova, u64 length) -> $handle[Result[u64, VirtMemoryError]];  # ASYNC: unpin after invalidation completes; returns bytes unmapped (may unmap more if a large page was split)
-    $fn:"remap_msi_interrupt"(&mut self, u16 bdf, u8 guest_vector, u32 host_cpu_apic_id) -> Result[u32, VirtMemoryError]; # COMPUTE: programs the IRTE (posted-interrupt descriptor when available); returns the remappable-format message data
-    $fn:"stats"(&self) -> IommuStats;                                                                         # COMPUTE
+    $fn:"assign_pci_device"(u16 bdf, u16 domain_id, u64 ept_root) -> Result[bool, VirtMemoryError]; # COMPUTE: programs one context entry (the invalidation it needs is queued, not awaited; use assign_device_group for the awaited form); ERR_VIRT_MEMORY_INVALID_PCI_BDF / IOMMU_GROUP_BUSY
+    $fn:"assign_device_group"(u16 bdf, u16 domain_id, u64 ept_root) -> $handle[Result[$list[u16], VirtMemoryError]]; # ASYNC: binds every function of the IOMMU group (VFIO container semantics), returns BDFs bound
+    $fn:"detach_pci_device"(u16 bdf) -> $handle[Result[void, VirtMemoryError]];                    # ASYNC: clears the context entry, queued-invalidation drain (context + IOTLB + device-IOTLB), waits for CMD_SYNC / wait descriptor
+    $fn:"dma_map"(u16 domain_id, u64 iova, u64 host_virt, u64 length, u32 prot) -> $handle[Result[void, VirtMemoryError]]; # ASYNC: pins pages (charged to RLIMIT_MEMLOCK / memory cgroup, ERR_VIRT_MEMORY_PIN_LIMIT_EXCEEDED), populates second-level table, IOTLB flush
+    $fn:"dma_unmap"(u16 domain_id, u64 iova, u64 length) -> $handle[Result[u64, VirtMemoryError]];  # ASYNC: unpin after invalidation completes; returns bytes unmapped (may unmap more if a large page was split)
+    $fn:"remap_msi_interrupt"(u16 bdf, u8 guest_vector, u32 host_cpu_apic_id) -> Result[u32, VirtMemoryError]; # COMPUTE: programs the IRTE (posted-interrupt descriptor when available); returns the remappable-format message data
+    $fn:"stats"() -> IommuStats;                                                                         # COMPUTE
 }
 
 $struct: IommuStats {
@@ -426,18 +426,18 @@ $class: "EptViolationHandler" {
     $field: u64 out_of_memory_traps;
 
     $fn:"new"() -> EptViolationHandler;                                                                       # COMPUTE
-    $fn:"decode"(&self, NestedArch arch, u64 gpa_raw, u64 qualification) -> NestedFault;                      # COMPUTE: architecture-specific exit info -> NestedFault
-    $fn:"handle_violation"(&mut self, ept: &mut ExtendedPageTable, u64 gpa_raw, u64 qualification) -> $handle[Result[bool, VirtMemoryError]]; # ASYNC: classification below; page population/zeroing runs off the vCPU thread and the vCPU parks only its own routine
+    $fn:"decode"(NestedArch arch, u64 gpa_raw, u64 qualification) -> NestedFault;                      # COMPUTE: architecture-specific exit info -> NestedFault
+    $fn:"handle_violation"(ept: &mut ExtendedPageTable, u64 gpa_raw, u64 qualification) -> $handle[Result[bool, VirtMemoryError]]; # ASYNC: classification below; page population/zeroing runs off the vCPU thread and the vCPU parks only its own routine
 }
 
 # Memory balloon (virtio-balloon: inflate/deflate, free-page hinting/reporting, statistics)
 $class: "MemoryBalloonController" {
     $fn:"new"(&mut ExtendedPageTable ept, &GuestMemoryMap map) -> MemoryBalloonController;                    # COMPUTE
-    $fn:"set_target_pages"(&mut self, u64 target_4k_pages) -> Result[void, VirtMemoryError];                   # COMPUTE: ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID(target) when target > guest RAM or below the guest's reported minimum
-    $fn:"inflate"(&mut self, u64 pages) -> $handle[Result[u64, VirtMemoryError]];                              # ASYNC: guest-provided PFNs from the inflate virtqueue are unmapped (never pinned/DMA/SR-IOV pages) and returned to the host; returns pages reclaimed
-    $fn:"deflate"(&mut self, u64 pages) -> $handle[Result[u64, VirtMemoryError]];                              # ASYNC: frames are re-backed on guest touch (or eagerly when deflate_on_oom)
-    $fn:"free_page_report"(&mut self, $list<u64> gpfn_ranges) -> $handle[Result[u64, VirtMemoryError]];        # ASYNC: free page reporting/hinting: MADV_DONTNEED-style discard of ranges the guest says are free (orders >= pageblock, default 2 MiB)
-    $fn:"stats"(&self) -> BalloonStats;                                                                        # COMPUTE: guest-reported swap in/out, major/minor faults, free/total memory, hugetlb allocs (virtio stats vq)
+    $fn:"set_target_pages"(u64 target_4k_pages) -> Result[void, VirtMemoryError];                   # COMPUTE: ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID(target) when target > guest RAM or below the guest's reported minimum
+    $fn:"inflate"(u64 pages) -> $handle[Result[u64, VirtMemoryError]];                              # ASYNC: guest-provided PFNs from the inflate virtqueue are unmapped (never pinned/DMA/SR-IOV pages) and returned to the host; returns pages reclaimed
+    $fn:"deflate"(u64 pages) -> $handle[Result[u64, VirtMemoryError]];                              # ASYNC: frames are re-backed on guest touch (or eagerly when deflate_on_oom)
+    $fn:"free_page_report"($list[u64] gpfn_ranges) -> $handle[Result[u64, VirtMemoryError]];        # ASYNC: free page reporting/hinting: MADV_DONTNEED-style discard of ranges the guest says are free (orders >= pageblock, default 2 MiB)
+    $fn:"stats"() -> BalloonStats;                                                                        # COMPUTE: guest-reported swap in/out, major/minor faults, free/total memory, hugetlb allocs (virtio stats vq)
 }
 
 $struct: BalloonStats {
@@ -496,11 +496,11 @@ $struct: DirtyBitmap {
 
 $class: "DirtyBitmapTracker" {
     $fn:"new"(DirtyMode mode, &GuestMemoryMap map) -> Result[DirtyBitmapTracker, VirtMemoryError];             # COMPUTE: ERR_VIRT_MEMORY_NOT_SUPPORTED when mode needs missing hardware (e.g. Pml on AMD)
-    $fn:"start"(&mut self, u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                            # ASYNC: arm tracking (write-protect/clear A-D/enable PML) + shootdown
-    $fn:"harvest"(&mut self, u32 slot_id, u64 first_page, u64 page_count) -> $handle[Result[DirtyBitmap, VirtMemoryError]]; # ASYNC: atomically fetch-and-clear dirty bits (word-wise exchange with 0), re-arm protection for the harvested range; ERR_VIRT_MEMORY_INVALID_DIRTY_BITMAP_RANGE(page) if out of the slot
-    $fn:"peek"(&self, u32 slot_id) -> Result[DirtyBitmap, VirtMemoryError];                                    # COMPUTE: non-destructive snapshot
-    $fn:"count_dirty"(&self, &DirtyBitmap bm) -> u64;                                                          # COMPUTE: popcount (AVX-512 VPOPCNTQ / NEON CNT)
-    $fn:"stop"(&mut self, u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                             # ASYNC: restore normal permissions, drain PML buffers
+    $fn:"start"(u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                            # ASYNC: arm tracking (write-protect/clear A-D/enable PML) + shootdown
+    $fn:"harvest"(u32 slot_id, u64 first_page, u64 page_count) -> $handle[Result[DirtyBitmap, VirtMemoryError]]; # ASYNC: atomically fetch-and-clear dirty bits (word-wise exchange with 0), re-arm protection for the harvested range; ERR_VIRT_MEMORY_INVALID_DIRTY_BITMAP_RANGE(page) if out of the slot
+    $fn:"peek"(u32 slot_id) -> Result[DirtyBitmap, VirtMemoryError];                                    # COMPUTE: non-destructive snapshot
+    $fn:"count_dirty"(&DirtyBitmap bm) -> u64;                                                          # COMPUTE: popcount (AVX-512 VPOPCNTQ / NEON CNT)
+    $fn:"stop"(u32 slot_id) -> $handle[Result[void, VirtMemoryError]];                             # ASYNC: restore normal permissions, drain PML buffers
 }
 ```
 

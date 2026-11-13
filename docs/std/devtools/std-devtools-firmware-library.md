@@ -75,14 +75,14 @@ $struct: TargetProfile {
     FloatAbi float_abi;
     Endianness endian <- Endianness::Little;
     string cpu;                   # "cortex-m4", "cortex-m33", "sifive-e31"
-    $list<string> features;       # "dsp", "fpv5-d16", "mve.fp", "zicsr", "zba"
+    $list[string] features;       # "dsp", "fpv5-d16", "mve.fp", "zicsr", "zba"
     u32 nvic_priority_bits;       # 2..8 (number of implemented NVIC priority bits)
     u32 num_irqs;
     bool has_mpu;
     u32 mpu_regions;
     bool has_cache;
     u32 flash_wait_state_default;
-    $list<MemoryRegionDef> default_regions;
+    $list[MemoryRegionDef] default_regions;
     $fn:"lookup"(string chip_or_cpu) -> Result[TargetProfile, DevtoolsFirmwareError];    # COMPUTE: builtin table + user-registered targets
 }
 ```
@@ -114,16 +114,16 @@ $struct: SectionPlacement {
 $class: "LinkerScriptBuilder" {
     $fn:"new"(TargetArch arch) -> LinkerScriptBuilder;
     $fn:"from_profile"(&TargetProfile p) -> LinkerScriptBuilder;
-    $fn:"add_region"(&mut self, MemoryRegionDef region) -> void;
-    $fn:"place_section"(&mut self, SectionPlacement placement) -> void;
-    $fn:"set_entry"(&mut self, string symbol) -> void;                                            # "Reset_Handler"
-    $fn:"set_stack_and_heap"(&mut self, u32 main_stack_bytes, u32 heap_bytes, bool enable_stack_canary_paint) -> void;
-    $fn:"set_stack_region"(&mut self, string region_name, bool grows_down <- true) -> void;
-    $fn:"set_vector_table_align"(&mut self, u64 align_bytes) -> void;                             # >= 4 * (16 + N_irq) rounded up to power of two (VTOR rule)
-    $fn:"reserve_bootloader_slots"(&mut self, u64 boot_bytes, u64 slot_bytes, u32 slot_count, u64 scratch_bytes) -> Result[void, DevtoolsFirmwareError];   # MCUboot layout
-    $fn:"validate"(&self) -> $list<Diagnostic>;                                                   # overlap / alignment / VTOR / MPU-granule checks
-    $fn:"emit_gnu_ld"(&self) -> string;
-    $fn:"emit_lld"(&self) -> string;                                                              # LLD accepts the same dialect; PROVIDE/ASSERT lines retained
+    $fn:"add_region"(MemoryRegionDef region) -> void;
+    $fn:"place_section"(SectionPlacement placement) -> void;
+    $fn:"set_entry"(string symbol) -> void;                                            # "Reset_Handler"
+    $fn:"set_stack_and_heap"(u32 main_stack_bytes, u32 heap_bytes, bool enable_stack_canary_paint) -> void;
+    $fn:"set_stack_region"(string region_name, bool grows_down <- true) -> void;
+    $fn:"set_vector_table_align"(u64 align_bytes) -> void;                             # >= 4 * (16 + N_irq) rounded up to power of two (VTOR rule)
+    $fn:"reserve_bootloader_slots"(u64 boot_bytes, u64 slot_bytes, u32 slot_count, u64 scratch_bytes) -> Result[void, DevtoolsFirmwareError];   # MCUboot layout
+    $fn:"validate"() -> $list[Diagnostic];                                                   # overlap / alignment / VTOR / MPU-granule checks
+    $fn:"emit_gnu_ld"() -> string;
+    $fn:"emit_lld"() -> string;                                                              # LLD accepts the same dialect; PROVIDE/ASSERT lines retained
 }
 ```
 
@@ -143,15 +143,15 @@ $struct: ElfReport {
     u64 bss_bytes;
     u64 flash_capacity_bytes;
     u64 ram_capacity_bytes;
-    $list<ElfSymbolBloat> top_flash_symbols;
-    $list<ElfSymbolBloat> top_ram_symbols;
-    $list<ElfSectionInfo> sections;
-    $map<string, u64> bytes_by_module;      # Vetra module / dependency attribution via DWARF + symbol prefix
+    $list[ElfSymbolBloat] top_flash_symbols;
+    $list[ElfSymbolBloat] top_ram_symbols;
+    $list[ElfSectionInfo] sections;
+    $map[string, u64] bytes_by_module;      # Vetra module / dependency attribution via DWARF + symbol prefix
 
-    $fn:"format_memory_bars"(&self) -> string;
-    $fn:"format_sysv_size"(&self) -> string;                                      # GNU `size -A` compatible
-    $fn:"format_berkeley_size"(&self) -> string;                                  # GNU `size` text/data/bss
-    $fn:"assert_fits_budget"(&self) -> Result[void, Diagnostic];
+    $fn:"format_memory_bars"() -> string;
+    $fn:"format_sysv_size"() -> string;                                      # GNU `size -A` compatible
+    $fn:"format_berkeley_size"() -> string;                                  # GNU `size` text/data/bss
+    $fn:"assert_fits_budget"() -> Result[void, Diagnostic];
 }
 
 $struct: ElfDiffEntry { string symbol; i64 delta_bytes; string section; }
@@ -159,7 +159,7 @@ $struct: ElfDiffEntry { string symbol; i64 delta_bytes; string section; }
 $class: "ElfAnalyzer" {
     $fn:"analyze"(string elf_path) -> $handle[Result[ElfReport, DevtoolsFirmwareError]];
     $fn:"analyze_with_map"(string elf_path, string map_path) -> $handle[Result[ElfReport, DevtoolsFirmwareError]];
-    $fn:"diff"(&ElfReport before, &ElfReport after) -> $list<ElfDiffEntry>;       # COMPUTE: CI "size regression" report, sorted by |delta|
+    $fn:"diff"(&ElfReport before, &ElfReport after) -> $list[ElfDiffEntry];       # COMPUTE: CI "size regression" report, sorted by |delta|
     $fn:"stack_watermark"(&mut SwdProbe probe, u64 stack_lo, u64 stack_hi) -> $handle[Result[u32, DevtoolsFirmwareError]];   # scans for the 0xDEADBEEF paint, returns bytes ever used
 }
 ```
@@ -177,16 +177,16 @@ $enum: SvdAccess { ReadOnly, WriteOnly, ReadWrite, WriteOnce, ReadWriteOnce }
 $enum: SvdModifiedWrite { OneToClear, OneToSet, OneToToggle, ZeroToClear, ZeroToSet, ZeroToToggle, Clear, Set, Modify }
 $enum: SvdReadAction { Clear, Set, Modify, ModifyExternal }
 
-$struct: SvdFieldSpec { string name; u8 bit_offset; u8 bit_width; SvdAccess access; Option[SvdModifiedWrite] modified_write; Option[SvdReadAction] read_action; $list<(string, u64)> enumerated_values; }
-$struct: SvdRegisterSpec { string name; u64 address_offset; u8 size_bits; SvdAccess access; u64 reset_value; u64 reset_mask; $list<SvdFieldSpec> fields; Option[(u32, u32)] dim_count_increment; }   # dim arrays expanded
+$struct: SvdFieldSpec { string name; u8 bit_offset; u8 bit_width; SvdAccess access; Option[SvdModifiedWrite] modified_write; Option[SvdReadAction] read_action; $list[(string, u64)] enumerated_values; }
+$struct: SvdRegisterSpec { string name; u64 address_offset; u8 size_bits; SvdAccess access; u64 reset_value; u64 reset_mask; $list[SvdFieldSpec] fields; Option[(u32, u32)] dim_count_increment; }   # dim arrays expanded
 
 $struct: SvdPeripheralSpec {
     string name;
     u64 base_address;
     u32 register_count;
-    $list<u32> irq_numbers;
+    $list[u32] irq_numbers;
     Option[string] derived_from;                     # derivedFrom peripherals share the register map
-    $list<SvdRegisterSpec> registers;
+    $list[SvdRegisterSpec] registers;
 }
 
 $struct: CodegenOptions {
@@ -200,8 +200,8 @@ $struct: CodegenOptions {
 
 $class: "SvdCodegen" {
     # Parses ARM/RISC-V CMSIS-SVD XML and emits zero-cost typed volatile MMIO $struct banks + bitfields
-    $fn:"parse_svd"(string svd_xml_path) -> $handle[Result[$list<SvdPeripheralSpec>, Diagnostic]];
-    $fn:"parse_svd_str"(&string xml) -> Result[$list<SvdPeripheralSpec>, Diagnostic];                    # COMPUTE
+    $fn:"parse_svd"(string svd_xml_path) -> $handle[Result[$list[SvdPeripheralSpec], Diagnostic]];
+    $fn:"parse_svd_str"(&string xml) -> Result[$list[SvdPeripheralSpec], Diagnostic];                    # COMPUTE
     $fn:"generate_mmio_module"(string svd_xml_path, string out_vtra_path) -> $handle[Result[void, DevtoolsFirmwareError]];
     $fn:"generate_with"(string svd_xml_path, string out_vtra_path, &CodegenOptions opts) -> $handle[Result[void, DevtoolsFirmwareError]];
     $fn:"patch_svd"(string svd_xml_path, string yaml_patch_path, string out_svd_path) -> $handle[Result[u32, DevtoolsFirmwareError]];   # svdtools-style fixes for vendor SVD bugs
@@ -224,19 +224,19 @@ $struct: PllConfigSolution {
     float64 usb_hz;
 }
 
-$struct: PllLimits { float64 vco_min_hz; float64 vco_max_hz; float64 pfd_min_hz; float64 pfd_max_hz; (u32, u32) m_range; (u32, u32) n_range; $list<u32> p_values; (u32, u32) q_range; }
+$struct: PllLimits { float64 vco_min_hz; float64 vco_max_hz; float64 pfd_min_hz; float64 pfd_max_hz; (u32, u32) m_range; (u32, u32) n_range; $list[u32] p_values; (u32, u32) q_range; }
 
 $struct: ClockNode { string name; Option[string] parent; float64 min_hz; float64 max_hz; Option[(u32, u32)] divider_range; Option[(u32, u32)] multiplier_range; }
-$struct: ClockTreeSolution { $map<string, float64> frequencies_hz; $list<string> violated_constraints; u32 flash_wait_states; u32 voltage_scale; }
+$struct: ClockTreeSolution { $map[string, float64] frequencies_hz; $list[string] violated_constraints; u32 flash_wait_states; u32 voltage_scale; }
 
 $class: "DeviceTreeAndClockValidator" {
-    $fn:"compile_dts_to_dtb"(string dts_path, string out_dtb_path) -> $handle[Result[void, $list<Diagnostic>]];
+    $fn:"compile_dts_to_dtb"(string dts_path, string out_dtb_path) -> $handle[Result[void, $list[Diagnostic]]];
     $fn:"decompile_dtb"(string dtb_path) -> $handle[Result[string, DevtoolsFirmwareError]];
     $fn:"apply_overlay"(string base_dtb, string overlay_dtbo, string out_dtb) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"check_pinmux_conflicts"(string dts_path) -> $list<Diagnostic>;          # Detects dual peripheral claim on same GPIO pin
+    $fn:"check_pinmux_conflicts"(string dts_path) -> $list[Diagnostic];          # Detects dual peripheral claim on same GPIO pin
     $fn:"solve_pll_dividers"(float64 hse_hz, float64 target_sysclk_hz, float64 usb_48mhz_tol) -> Result[PllConfigSolution, DevtoolsFirmwareError];
     $fn:"solve_pll_with"(float64 src_hz, float64 target_hz, &PllLimits limits, Option[float64] usb_target_hz, float64 usb_tol_ppm) -> Result[PllConfigSolution, DevtoolsFirmwareError];
-    $fn:"solve_clock_tree"(&$list<ClockNode> nodes, &$map<string, float64> targets, &TargetProfile profile) -> Result[ClockTreeSolution, DevtoolsFirmwareError];
+    $fn:"solve_clock_tree"(&$list[ClockNode] nodes, &$map[string, float64] targets, &TargetProfile profile) -> Result[ClockTreeSolution, DevtoolsFirmwareError];
 }
 ```
 
@@ -261,7 +261,7 @@ $struct: McubootSignConfig {
     string private_key_pem_path;
     Option[string] encrypt_pubkey_pem_path;   # AES-128-CTR image encryption (key wrapped with ECIES-X25519 / RSA-OAEP)
     u32 security_counter <- 0u32;             # rollback-protection counter (TLV 0x50)
-    Option[$list<(u8, string)>] dependencies; # (image_index, min_version)
+    Option[$list[(u8, string)]] dependencies; # (image_index, min_version)
     bool pad_to_slot <- true;
     u8 erased_value <- 0xFFu8;                # 0xFF typical NOR flash; 0x00 for some MRAM/EEPROM
 }
@@ -271,7 +271,7 @@ $struct: McubootTlv { u16 tlv_type; $buf[u8] value; bool protected; }
 $struct: McubootImageInfo {
     u32 magic;                 # 0x96f3b83d
     u32 load_addr; u16 hdr_size; u16 protect_tlv_size; u32 img_size; u32 flags;
-    string version; $list<McubootTlv> tlvs; $buf[u8] sha256;
+    string version; $list[McubootTlv] tlvs; $buf[u8] sha256;
 }
 
 $class: "FirmwareImageTool" {
@@ -281,7 +281,7 @@ $class: "FirmwareImageTool" {
     $fn:"inspect_image"(string signed_bin_path) -> $handle[Result[McubootImageInfo, DevtoolsFirmwareError]];
     $fn:"build_delta_patch"(string old_bin_path, string new_bin_path, string out_patch_path) -> $handle[Result[u64, DevtoolsFirmwareError]];
     $fn:"apply_delta_patch"(string old_bin_path, string patch_path, string out_bin_path) -> $handle[Result[u64, DevtoolsFirmwareError]];
-    $fn:"merge_images"(&$list<(u64, string)> addr_and_paths, u8 fill, string out_path) -> $handle[Result[u64, DevtoolsFirmwareError]];   # bootloader + slots -> one factory image
+    $fn:"merge_images"(&$list[(u64, string)] addr_and_paths, u8 fill, string out_path) -> $handle[Result[u64, DevtoolsFirmwareError]];   # bootloader + slots -> one factory image
     $fn:"compress"(string in_path, string out_path, string algo) -> $handle[Result[u64, DevtoolsFirmwareError]];                          # "lz4" | "heatshrink" | "zstd"
 }
 ```
@@ -348,46 +348,46 @@ $class: "SwdProbe" {
     $field: ProbeDriverKind driver;
     $field: u32 swd_clock_khz;
 
-    $fn:"list_probes"() -> $handle[Result[$list<ProbeInfo>, DevtoolsFirmwareError]];
+    $fn:"list_probes"() -> $handle[Result[$list[ProbeInfo], DevtoolsFirmwareError]];
     $fn:"open_first"(string chip_name) -> $handle[Result[SwdProbe, DevtoolsFirmwareError]];
     $fn:"open_serial"(string serial, string chip_name, DebugTransport transport) -> $handle[Result[SwdProbe, DevtoolsFirmwareError]];
-    $fn:"chip_info"(&mut self) -> $handle[Result[ChipInfo, DevtoolsFirmwareError]];
-    $fn:"set_clock_khz"(&mut self, u32 khz) -> $handle[Result[u32, DevtoolsFirmwareError]];      # returns the achieved clock
-    $fn:"connect_under_reset"(&mut self) -> $handle[Result[void, DevtoolsFirmwareError]];        # recovers targets that remap SWD pins
+    $fn:"chip_info"() -> $handle[Result[ChipInfo, DevtoolsFirmwareError]];
+    $fn:"set_clock_khz"(u32 khz) -> $handle[Result[u32, DevtoolsFirmwareError]];      # returns the achieved clock
+    $fn:"connect_under_reset"() -> $handle[Result[void, DevtoolsFirmwareError]];        # recovers targets that remap SWD pins
 
-    $fn:"flash_elf"(&mut self, string elf_path, bool verify) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"flash_bin"(&mut self, string bin_path, u64 addr, bool verify) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"erase_all"(&mut self) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"erase_range"(&mut self, u64 addr, u64 len) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"verify_range"(&mut self, u64 addr, &$buf[u8] expected) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"flash_elf"(string elf_path, bool verify) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"flash_bin"(string bin_path, u64 addr, bool verify) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"erase_all"() -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"erase_range"(u64 addr, u64 len) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"verify_range"(u64 addr, &$buf[u8] expected) -> $handle[Result[void, DevtoolsFirmwareError]];
 
-    $fn:"reset_and_halt"(&mut self) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"reset"(&mut self, ResetKind kind) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"halt"(&mut self) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"resume"(&mut self) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"step"(&mut self) -> $handle[Result[u64, DevtoolsFirmwareError]];                       # returns new PC
-    $fn:"core_state"(&mut self) -> $handle[Result[CoreState, DevtoolsFirmwareError]];
-    $fn:"read_core_reg"(&mut self, u16 reg) -> $handle[Result[u64, DevtoolsFirmwareError]];
-    $fn:"write_core_reg"(&mut self, u16 reg, u64 value) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"reset_and_halt"() -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"reset"(ResetKind kind) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"halt"() -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"resume"() -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"step"() -> $handle[Result[u64, DevtoolsFirmwareError]];                       # returns new PC
+    $fn:"core_state"() -> $handle[Result[CoreState, DevtoolsFirmwareError]];
+    $fn:"read_core_reg"(u16 reg) -> $handle[Result[u64, DevtoolsFirmwareError]];
+    $fn:"write_core_reg"(u16 reg, u64 value) -> $handle[Result[void, DevtoolsFirmwareError]];
 
-    $fn:"read_mem_u32"(&mut self, u64 addr, u32 word_count) -> $handle[Result[$list<u32>, DevtoolsFirmwareError]];
-    $fn:"write_mem_u32"(&mut self, u64 addr, $list<u32> words) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"read_mem_u8"(&mut self, u64 addr, u32 len) -> $handle[Result[$buf[u8], DevtoolsFirmwareError]];
-    $fn:"write_mem_u8"(&mut self, u64 addr, &$buf[u8] bytes) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"set_breakpoint"(&mut self, u64 addr) -> $handle[Result[u32, DevtoolsFirmwareError]];     # FPB hardware comparator id (Cortex-M: 4-8)
-    $fn:"clear_breakpoint"(&mut self, u32 id) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"set_watchpoint"(&mut self, u64 addr, u8 len, bool on_read, bool on_write) -> $handle[Result[u32, DevtoolsFirmwareError]];   # DWT comparator
+    $fn:"read_mem_u32"(u64 addr, u32 word_count) -> $handle[Result[$list[u32], DevtoolsFirmwareError]];
+    $fn:"write_mem_u32"(u64 addr, $list[u32] words) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"read_mem_u8"(u64 addr, u32 len) -> $handle[Result[$buf[u8], DevtoolsFirmwareError]];
+    $fn:"write_mem_u8"(u64 addr, &$buf[u8] bytes) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"set_breakpoint"(u64 addr) -> $handle[Result[u32, DevtoolsFirmwareError]];     # FPB hardware comparator id (Cortex-M: 4-8)
+    $fn:"clear_breakpoint"(u32 id) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"set_watchpoint"(u64 addr, u8 len, bool on_read, bool on_write) -> $handle[Result[u32, DevtoolsFirmwareError]];   # DWT comparator
 
-    $fn:"rtt_attach"(&mut self, Option[u64] control_block_addr) -> $handle[Result[RttInfo, DevtoolsFirmwareError]];
-    $fn:"rtt_read_channel"(&mut self, u32 channel_idx) -> $handle[Result[$list<u8>, DevtoolsFirmwareError]];
-    $fn:"rtt_write_channel"(&mut self, u32 channel_idx, $list<u8> bytes) -> $handle[Result[u32, DevtoolsFirmwareError]];
-    $fn:"swo_start"(&mut self, u32 trace_clk_hz, u32 baud_hz) -> $handle[Result[$chan[ItmPacket], DevtoolsFirmwareError]];
-    $fn:"decode_defmt_stream"(&mut self, string elf_path) -> $handle[Result[$list<DefmtFrame>, DevtoolsFirmwareError]];
-    $fn:"semihosting_poll"(&mut self) -> $handle[Result[Option[SemihostingCall], DevtoolsFirmwareError]];
-    $fn:"start_gdb_server"(&mut self, u16 port) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"rtt_attach"(Option[u64] control_block_addr) -> $handle[Result[RttInfo, DevtoolsFirmwareError]];
+    $fn:"rtt_read_channel"(u32 channel_idx) -> $handle[Result[$list[u8], DevtoolsFirmwareError]];
+    $fn:"rtt_write_channel"(u32 channel_idx, $list[u8] bytes) -> $handle[Result[u32, DevtoolsFirmwareError]];
+    $fn:"swo_start"(u32 trace_clk_hz, u32 baud_hz) -> $handle[Result[$chan[ItmPacket], DevtoolsFirmwareError]];
+    $fn:"decode_defmt_stream"(string elf_path) -> $handle[Result[$list[DefmtFrame], DevtoolsFirmwareError]];
+    $fn:"semihosting_poll"() -> $handle[Result[Option[SemihostingCall], DevtoolsFirmwareError]];
+    $fn:"start_gdb_server"(u16 port) -> $handle[Result[void, DevtoolsFirmwareError]];
 }
 
-$struct: RttInfo { u64 control_block; $list<(u32, string, u32)> up_channels; $list<(u32, string, u32)> down_channels; }   # (index, name, buffer size)
+$struct: RttInfo { u64 control_block; $list[(u32, string, u32)] up_channels; $list[(u32, string, u32)] down_channels; }   # (index, name, buffer size)
 $struct: ItmPacket { u8 port; $buf[u8] payload; u64 timestamp_cycles; }
 $struct: SemihostingCall { u32 op; u64 param_block; }          # SYS_WRITE0 0x04, SYS_WRITEC 0x03, SYS_OPEN 0x01, SYS_EXIT 0x18 ...
 ```
@@ -401,12 +401,12 @@ Flash programming uses **flash algorithms**: position-independent loader blobs (
 `defmt` (deferred formatting) transmits `(string_index: varint, args: raw)` over an RTT up-channel; the format strings live only in the ELF (`.defmt` section, symbols whose *address* is the index). The decoder reconstructs lines on the host:
 
 ```vetra
-$struct: DefmtTable { $map<u32, DefmtEntry> entries; string version; Option[string] timestamp_format; }
-$struct: DefmtEntry { string format; string level; string file; u32 line; $list<string> arg_types; }
+$struct: DefmtTable { $map[u32, DefmtEntry] entries; string version; Option[string] timestamp_format; }
+$struct: DefmtEntry { string format; string level; string file; u32 line; $list[string] arg_types; }
 
 $class: "DefmtDecoder" {
     $fn:"load_table"(string elf_path) -> $handle[Result[DefmtTable, DevtoolsFirmwareError]];
-    $fn:"decode"(&DefmtTable t, &$buf[u8] stream) -> Result[$list<DefmtFrame>, DevtoolsFirmwareError];    # COMPUTE: handles rzCOBS or raw framing, LEB128 varints, bitfield-packed bools
+    $fn:"decode"(&DefmtTable t, &$buf[u8] stream) -> Result[$list[DefmtFrame], DevtoolsFirmwareError];    # COMPUTE: handles rzCOBS or raw framing, LEB128 varints, bitfield-packed bools
 }
 ```
 
@@ -428,8 +428,8 @@ $struct: StackDepthReport {
     u32 max_stack_bytes;
     u32 configured_stack_budget;
     bool has_unbounded_recursion;
-    $list<string> critical_call_chain;
-    $list<string> indirect_call_sites;      # unresolved fn-pointer calls included conservatively
+    $list[string] critical_call_chain;
+    $list[string] indirect_call_sites;      # unresolved fn-pointer calls included conservatively
 }
 
 $struct: WcetReport {
@@ -437,13 +437,13 @@ $struct: WcetReport {
     u64 worst_case_cycles;
     float64 worst_case_us_at_clk;
     bool exceeds_deadline;
-    $list<string> longest_path;             # basic-block labels
+    $list[string] longest_path;             # basic-block labels
     bool bounded;                           # false if a loop lacks a bound
 }
 
 $struct: WcetAnnotations {
-    $map<string, u32> loop_bounds;                  # "fn::loop_label" -> max iterations (from user input, not the compiler)
-    $map<string, $list<string>> indirect_targets;   # call-site -> possible callees
+    $map[string, u32] loop_bounds;                  # "fn::loop_label" -> max iterations (from user input, not the compiler)
+    $map[string, $list[string]] indirect_targets;   # call-site -> possible callees
     u32 flash_wait_states <- 0u32;
     bool icache_enabled <- false;
     bool assume_worst_case_cache <- true;           # every access misses unless the cache model proves a hit
@@ -451,8 +451,8 @@ $struct: WcetAnnotations {
 }
 
 $class: "WcetAnalyzer" {
-    $fn:"analyze_worst_case_stack"(string elf_path, u32 stack_budget_bytes) -> $handle[Result[$list<StackDepthReport>, $list<Diagnostic>]];
-    $fn:"analyze_stack_with"(string elf_path, u32 stack_budget_bytes, &WcetAnnotations ann) -> $handle[Result[$list<StackDepthReport>, $list<Diagnostic>]];
+    $fn:"analyze_worst_case_stack"(string elf_path, u32 stack_budget_bytes) -> $handle[Result[$list[StackDepthReport], $list[Diagnostic]]];
+    $fn:"analyze_stack_with"(string elf_path, u32 stack_budget_bytes, &WcetAnnotations ann) -> $handle[Result[$list[StackDepthReport], $list[Diagnostic]]];
     $fn:"analyze_isr_wcet"(string elf_path, string isr_symbol, float64 cpu_mhz, float64 deadline_us) -> $handle[Result[WcetReport, DevtoolsFirmwareError]];
     $fn:"analyze_isr_wcet_with"(string elf_path, string isr_symbol, float64 cpu_mhz, float64 deadline_us, &WcetAnnotations ann) -> $handle[Result[WcetReport, DevtoolsFirmwareError]];
 }
@@ -474,16 +474,16 @@ $class: "HilHarness" {
     # Boots firmware in QEMU/Renode with virtual UART, SPI, I2C, CAN, GPIO fault injection
     $fn:"boot_renode"(string repl_platform_script, string elf_path) -> $handle[Result[HilHarness, DevtoolsFirmwareError]];
     $fn:"boot_with"(HilConfig cfg) -> $handle[Result[HilHarness, DevtoolsFirmwareError]];
-    $fn:"set_virtual_gpio"(&mut self, string pin_name, bool high) -> void;
-    $fn:"gpio_trace"(&self, string pin_name) -> $list<HilGpioEdge>;
-    $fn:"inject_uart_rx"(&mut self, u8 port, $list<u8> bytes) -> void;
-    $fn:"inject_i2c_nack"(&mut self, u16 addr, u32 after_bytes) -> void;
-    $fn:"inject_bit_flip"(&mut self, u64 addr, u8 bit) -> void;                         # SEU / ECC-fault injection
-    $fn:"advance_virtual_time"(&mut self, u64 microseconds) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"wait_rtt_pattern"(&mut self, string pattern, u64 timeout_ms) -> $handle[Result[string, DevtoolsFirmwareError]];
-    $fn:"snapshot"(&mut self) -> $handle[Result[$buf[u8], DevtoolsFirmwareError]];      # save machine state
-    $fn:"restore"(&mut self, &$buf[u8] snap) -> $handle[Result[void, DevtoolsFirmwareError]];
-    $fn:"shutdown"(self) -> $handle[Result[i32, DevtoolsFirmwareError]];
+    $fn:"set_virtual_gpio"(string pin_name, bool high) -> void;
+    $fn:"gpio_trace"(string pin_name) -> $list[HilGpioEdge];
+    $fn:"inject_uart_rx"(u8 port, $list[u8] bytes) -> void;
+    $fn:"inject_i2c_nack"(u16 addr, u32 after_bytes) -> void;
+    $fn:"inject_bit_flip"(u64 addr, u8 bit) -> void;                         # SEU / ECC-fault injection
+    $fn:"advance_virtual_time"(u64 microseconds) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"wait_rtt_pattern"(string pattern, u64 timeout_ms) -> $handle[Result[string, DevtoolsFirmwareError]];
+    $fn:"snapshot"() -> $handle[Result[$buf[u8], DevtoolsFirmwareError]];      # save machine state
+    $fn:"restore"(&$buf[u8] snap) -> $handle[Result[void, DevtoolsFirmwareError]];
+    $fn:"shutdown"() -> $handle[Result[i32, DevtoolsFirmwareError]];
 }
 ```
 
@@ -692,8 +692,8 @@ $async $fn:"flash_and_log"(string elf_path) -> Result[void, DevtoolsFirmwareErro
     $var: DefmtTable table <- $await DefmtDecoder::load_table(elf_path)?;
     $var: RttInfo rtt <- $await probe.rtt_attach(None)?;
     $loop {
-        $var: $list<u8> bytes <- $await probe.rtt_read_channel(0u32)?;
-        $var: $list<DefmtFrame> frames <- DefmtDecoder::decode(&table, &$buf[u8]::from_list(bytes))?;
+        $var: $list[u8] bytes <- $await probe.rtt_read_channel(0u32)?;
+        $var: $list[DefmtFrame] frames <- DefmtDecoder::decode(&table, &$buf[u8]::from_list(bytes))?;
         for f in frames { $std::io::println("[{f.level}] {f.formatted_line}"); }
         $var: Result[$void, TimeError] _slept <- $await $std::time::sleep(Duration::from_millis(5u64));   # TimeError is deliberately not propagated: a cancelled sleep just ends the poll pause
     }
@@ -704,12 +704,12 @@ $async $fn:"flash_and_log"(string elf_path) -> Result[void, DevtoolsFirmwareErro
 
 ```vetra
 $fn:"plan_168mhz_clocks"(&TargetProfile profile) -> Result[ClockTreeSolution, DevtoolsFirmwareError] {
-    $var: $list<ClockNode> nodes <- [
+    $var: $list[ClockNode] nodes <- [
         ClockNode { name: "HSE", parent: None, min_hz: 4.0e6, max_hz: 26.0e6, divider_range: None, multiplier_range: None },
         ClockNode { name: "SYSCLK", parent: Some("HSE"), min_hz: 1.0e6, max_hz: 168.0e6, divider_range: None, multiplier_range: None },
         ClockNode { name: "APB1", parent: Some("SYSCLK"), min_hz: 0.0, max_hz: 42.0e6, divider_range: Some((1u32, 16u32)), multiplier_range: None }
     ];
-    $var: $map<string, float64> targets <- { "SYSCLK": 168.0e6, "APB1": 42.0e6 };
+    $var: $map[string, float64] targets <- { "SYSCLK": 168.0e6, "APB1": 42.0e6 };
     $ret DeviceTreeAndClockValidator::solve_clock_tree(&nodes, &targets, profile);
 }
 ```

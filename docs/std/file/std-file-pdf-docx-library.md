@@ -6,7 +6,7 @@
 - **NOTE (execution model)**: Vetra is Hyper-Async. File reads/writes (`open`, `save`, `write`), network look-ups (TSA/OCSP) and rendering are `ASYNC`; the non-`_async` signatures of the round-1 classes are in *awaited form* (section 2.1, reuse of gap `R2-F4-02`); parsing, extraction, DOM edits, crypto and redaction planning are `COMPUTE`; the only `SYNC-GATE` is constant-time zeroization of password/key buffers. No API blocks an OS thread.
 - **NOTE (memory tiers)**: the file is memory-mapped (`$tier5_storage`-backed) and pages fault in on demand; decoded streams and rasters live in `$tier2_dram` (default) or `$tier1_vram`; large attachments can be streamed to `$tier3_cxl`/`$tier4_zram` sinks. The six tiers are `$tier0_cache` .. `$tier5_storage` (`OpenOptions.vmem_tier`).
 - **NOTE (errors)**: every fallible API returns `DocumentFormatError` (section 6.1, `@error_band("E8780..E8799")`); the round-1 `FileFormatError`/`SystemError`/`OutOfRange` spellings are folded into it (I/O failures are `IoFailure`, index errors `PageOutOfRange`).
-> **PENDING CONVENTION (R2-F5-07)**: round-1 spellings (`$cls: ($name <- "X")`, `$field:`/`$attr:` members, `Vec[...]`/`Map[...]`/`Arr[float64:6]`, `mut &self`, `String` vs `str`, `$obj:`/`$enum:` grouping in `$export`) are retained verbatim pending the owner's notation decision (R2-A3-09/24/25).
+> **PENDING CONVENTION (R2-F5-07)**: round-1 spellings (`$cls: ($name <- "X")`, `$field:`/`$attr:` members, `Vec[...]`/`Map[...]`/`Arr[float64:6]`, `String` vs `str`, `$obj:`/`$enum:` grouping in `$export`) are retained verbatim pending the owner's notation decision (R2-A3-09/24/25).
 
 ---
 
@@ -273,24 +273,24 @@ $struct: PdfAttachment { $field: String name; $field: Option[String] description
 $struct: PdfLayer { $field: String name; $field: bool default_on; $field: Option[String] intent; }
 
 $cls: ($name <- "PdfDocumentExt") {
-    $method: "outline"(&self) -> Vec[PdfOutlineItem];
-    $method: "set_outline"(mut &self, const &Vec[PdfOutlineItem] items) -> void;
-    $method: "named_destinations"(&self) -> Map[String, uint32];                                  # /Dests dictionary and /Names /Dests name tree (balanced-tree lookup)
-    $method: "page_labels"(&self) -> Vec[String];                                                 # /PageLabels number tree: /D decimal, /R /r roman, /A /a letters, prefix /P, start /St
-    $method: "attachments"(&self) -> Vec[PdfAttachment];                                          # file attachment annotations + /EmbeddedFiles name tree
-    $method: "extract_attachment"(&self, str name) -> Result[Vec[uint8], DocumentFormatError];    # size/ratio-capped; bytes only, never opened
-    $method: "layers"(&self) -> Vec[PdfLayer];                                                    # optional content groups /OCProperties
-    $method: "xmp_metadata"(&self) -> Result[Option[String], DocumentFormatError];                # raw XMP packet (XML parser with entities disabled)
-    $method: "set_xmp_metadata"(mut &self, str xmp_packet) -> Result[$void, DocumentFormatError];
-    $method: "viewer_preferences"(&self) -> Map[String, String];
-    $method: "is_tagged"(&self) -> bool;                                                          # /MarkInfo /Marked true and /StructTreeRoot present
-    $method: "structure_tree_text"(&self) -> Vec[String];                                         # reading order from the structure tree (tagged PDFs)
-    $method: "revisions"(&self) -> Vec[PdfRevision];
-    $method: "strip_revisions"(mut &self) -> void;                                                # flatten history: required after redaction
-    $method: "linearize_to"(&self, str out_path) -> $handle[Result[$void, DocumentFormatError]];  # ASYNC
-    $method: "compress_objects"(mut &self, bool streams, bool object_streams, uint8 level) -> void;
-    $method: "remove_unreferenced"(mut &self) -> uint32;                                          # garbage-collect orphan objects
-    $method: "optimize_images"(mut &self, uint32 max_dpi, uint8 jpeg_quality) -> $handle[Result[uint32, DocumentFormatError]];   # ASYNC, lossy, opt-in
+    $method: "outline"() -> Vec[PdfOutlineItem];
+    $method: "set_outline"(const &Vec[PdfOutlineItem] items) -> void;
+    $method: "named_destinations"() -> Map[String, uint32];                                  # /Dests dictionary and /Names /Dests name tree (balanced-tree lookup)
+    $method: "page_labels"() -> Vec[String];                                                 # /PageLabels number tree: /D decimal, /R /r roman, /A /a letters, prefix /P, start /St
+    $method: "attachments"() -> Vec[PdfAttachment];                                          # file attachment annotations + /EmbeddedFiles name tree
+    $method: "extract_attachment"(str name) -> Result[Vec[uint8], DocumentFormatError];    # size/ratio-capped; bytes only, never opened
+    $method: "layers"() -> Vec[PdfLayer];                                                    # optional content groups /OCProperties
+    $method: "xmp_metadata"() -> Result[Option[String], DocumentFormatError];                # raw XMP packet (XML parser with entities disabled)
+    $method: "set_xmp_metadata"(str xmp_packet) -> Result[$void, DocumentFormatError];
+    $method: "viewer_preferences"() -> Map[String, String];
+    $method: "is_tagged"() -> bool;                                                          # /MarkInfo /Marked true and /StructTreeRoot present
+    $method: "structure_tree_text"() -> Vec[String];                                         # reading order from the structure tree (tagged PDFs)
+    $method: "revisions"() -> Vec[PdfRevision];
+    $method: "strip_revisions"() -> void;                                                # flatten history: required after redaction
+    $method: "linearize_to"(str out_path) -> $handle[Result[$void, DocumentFormatError]];  # ASYNC
+    $method: "compress_objects"(bool streams, bool object_streams, uint8 level) -> void;
+    $method: "remove_unreferenced"() -> uint32;                                          # garbage-collect orphan objects
+    $method: "optimize_images"(uint32 max_dpi, uint8 jpeg_quality) -> $handle[Result[uint32, DocumentFormatError]];   # ASYNC, lossy, opt-in
 }
 $struct: PdfRevision { $field: uint32 index; $field: uint64 end_offset; $field: uint32 objects_changed; $field: bool signed; }
 ```
@@ -326,20 +326,20 @@ $enum: PdfStandardFont : uint8 { Helvetica, HelveticaBold, HelveticaOblique, Hel
 
 $cls: ($name <- "PdfCanvas") {
     $static $method: "for_page"(mut &PageObject page, bool append <- true) -> PdfCanvas;
-    $method: "load_font_ttf"(mut &self, const &[uint8] ttf_or_otf, bool subset <- true) -> Result[PdfFontRef, DocumentFormatError];   # embeds a Type0/CIDFontType2 subset with /ToUnicode
-    $method: "use_standard_font"(mut &self, PdfStandardFont f) -> PdfFontRef;
-    $method: "draw_text"(mut &self, float32 x, float32 y, str text, const &PdfFontRef font, float32 size, Option[(float32, float32, float32)] rgb <- None) -> Result[float32, DocumentFormatError];   # returns advance width in pt; FontError on unencodable glyph
-    $method: "draw_text_box"(mut &self, PdfBBox box, str text, const &PdfFontRef font, float32 size, TextAlignKind align <- TextAlignKind::Left, float32 line_height <- 1.2f) -> Result[uint32, DocumentFormatError];   # greedy line-breaking (UAX #14), returns lines drawn
-    $method: "measure_text"(&self, str text, const &PdfFontRef font, float32 size) -> float32;
-    $method: "draw_line"(mut &self, float32 x0, float32 y0, float32 x1, float32 y1, float32 width, Option[(float32, float32, float32)] rgb <- None) -> void;
-    $method: "draw_rect"(mut &self, PdfBBox r, bool stroke, bool fill, Option[(float32, float32, float32)] stroke_rgb <- None, Option[(float32, float32, float32)] fill_rgb <- None) -> void;
-    $method: "draw_image"(mut &self, const &[uint8] encoded_image, PdfBBox target) -> Result[$void, DocumentFormatError];   # JPEG passthrough (DCTDecode), PNG via Flate + SMask for alpha; MediaUnsupported otherwise
-    $method: "draw_svg_path"(mut &self, str path_d, Option[(float32, float32, float32)] fill_rgb <- None) -> Result[$void, DocumentFormatError];
-    $method: "add_link"(mut &self, PdfBBox rect, str uri) -> void;
-    $method: "add_internal_link"(mut &self, PdfBBox rect, uint32 dest_page, float32 dest_y) -> void;
-    $method: "add_highlight"(mut &self, PdfBBox rect, (float32, float32, float32) rgb, Option[str] note) -> void;
-    $method: "add_watermark_text"(mut &self, str text, float32 size, float32 angle_deg, float32 opacity) -> void;     # ExtGState /ca /CA
-    $method: "finish"(mut &self) -> void;
+    $method: "load_font_ttf"(const &[uint8] ttf_or_otf, bool subset <- true) -> Result[PdfFontRef, DocumentFormatError];   # embeds a Type0/CIDFontType2 subset with /ToUnicode
+    $method: "use_standard_font"(PdfStandardFont f) -> PdfFontRef;
+    $method: "draw_text"(float32 x, float32 y, str text, const &PdfFontRef font, float32 size, Option[(float32, float32, float32)] rgb <- None) -> Result[float32, DocumentFormatError];   # returns advance width in pt; FontError on unencodable glyph
+    $method: "draw_text_box"(PdfBBox box, str text, const &PdfFontRef font, float32 size, TextAlignKind align <- TextAlignKind::Left, float32 line_height <- 1.2f) -> Result[uint32, DocumentFormatError];   # greedy line-breaking (UAX #14), returns lines drawn
+    $method: "measure_text"(str text, const &PdfFontRef font, float32 size) -> float32;
+    $method: "draw_line"(float32 x0, float32 y0, float32 x1, float32 y1, float32 width, Option[(float32, float32, float32)] rgb <- None) -> void;
+    $method: "draw_rect"(PdfBBox r, bool stroke, bool fill, Option[(float32, float32, float32)] stroke_rgb <- None, Option[(float32, float32, float32)] fill_rgb <- None) -> void;
+    $method: "draw_image"(const &[uint8] encoded_image, PdfBBox target) -> Result[$void, DocumentFormatError];   # JPEG passthrough (DCTDecode), PNG via Flate + SMask for alpha; MediaUnsupported otherwise
+    $method: "draw_svg_path"(str path_d, Option[(float32, float32, float32)] fill_rgb <- None) -> Result[$void, DocumentFormatError];
+    $method: "add_link"(PdfBBox rect, str uri) -> void;
+    $method: "add_internal_link"(PdfBBox rect, uint32 dest_page, float32 dest_y) -> void;
+    $method: "add_highlight"(PdfBBox rect, (float32, float32, float32) rgb, Option[str] note) -> void;
+    $method: "add_watermark_text"(str text, float32 size, float32 angle_deg, float32 opacity) -> void;     # ExtGState /ca /CA
+    $method: "finish"() -> void;
 }
 ```
 Fonts: standard 14 are not embedded (WinAnsi only; non-WinAnsi text requires an embedded font, else `FontError`). Embedded fonts are subset by used glyph (`Type0`, `Identity-H`, `/W` widths array, `/CIDToGIDMap Identity`, `/ToUnicode` generated) so text stays searchable/extractable; OpenType CFF uses CIDFontType0. Colour: DeviceGray/RGB/CMYK, ICCBased passthrough, Separation/DeviceN preserved; transparency groups preserved on merge. `PdfWriter::write` options: `compress_objects`, `deterministic_id`, `linearize`, `pdf_version`, `encrypt`, `incremental` (append-only). `merge_page` composes content streams by wrapping both in `q`/`Q` with form XObjects and resource-name remapping to avoid collisions (`/F1` vs `/F1`).
@@ -378,8 +378,8 @@ $cls: ($name <- "PdfSecurity") {
 $enum: PadesProfile : uint8 { BaselineB, BaselineT, BaselineLT, BaselineLTA }
 $enum: DocMdpLevel : uint8 { NoChanges = 1, FormFill = 2, FormFillAndAnnotate = 3 }
 $trait: PdfSigner {
-    $fn:"certificate_chain_der"(&self) -> Vec[Vec[uint8]];
-    $fn:"sign_digest"(&self, const &[uint8] cms_signed_attrs_digest, str hash_alg) -> $handle[Result[Vec[uint8], DocumentFormatError]];   # ASYNC: HSM/remote signer
+    $fn:"certificate_chain_der"() -> Vec[Vec[uint8]];
+    $fn:"sign_digest"(const &[uint8] cms_signed_attrs_digest, str hash_alg) -> $handle[Result[Vec[uint8], DocumentFormatError]];   # ASYNC: HSM/remote signer
 }
 $struct: SignatureOptions {
     $field: PadesProfile profile; $field: Option[String] reason; $field: Option[String] location; $field: Option[String] contact;
@@ -450,13 +450,13 @@ Both formats are OPC zip packages. The shared package layer (`OpcPackage`) imple
 ```vetra
 $cls: ($name <- "OpcPackage") {
     $static $method: "open"(str path, const &OpenOptions opts <- OpenOptions{}) -> Result[OpcPackage, DocumentFormatError];       # ASYNC
-    $method: "parts"(&self) -> Vec[String];
-    $method: "part_bytes"(&self, str part_name) -> Result[Vec[uint8], DocumentFormatError];
-    $method: "relationships"(&self, str source_part) -> Vec[(String, String, String, bool)];                                         # (id, type URI, target, is_external)
-    $method: "has_macros"(&self) -> bool;
-    $method: "strip_macros"(mut &self) -> uint32;                                                                                   # removes vbaProject + macro-enabled content type
-    $method: "verify_package_signatures"(&self, const &Vec[Vec[uint8]] trust_anchors_der) -> Result[Vec[SignatureReport], DocumentFormatError];
-    $method: "save"(&self, str out_path, bool deterministic <- false) -> $handle[Result[$void, DocumentFormatError]];                # ASYNC
+    $method: "parts"() -> Vec[String];
+    $method: "part_bytes"(str part_name) -> Result[Vec[uint8], DocumentFormatError];
+    $method: "relationships"(str source_part) -> Vec[(String, String, String, bool)];                                         # (id, type URI, target, is_external)
+    $method: "has_macros"() -> bool;
+    $method: "strip_macros"() -> uint32;                                                                                   # removes vbaProject + macro-enabled content type
+    $method: "verify_package_signatures"(const &Vec[Vec[uint8]] trust_anchors_der) -> Result[Vec[SignatureReport], DocumentFormatError];
+    $method: "save"(str out_path, bool deterministic <- false) -> $handle[Result[$void, DocumentFormatError]];                # ASYNC
 }
 ```
 
@@ -487,33 +487,33 @@ $struct: DocxHyperlink { $field: usize paragraph_index; $field: String text; $fi
 $struct: DocxTableOpts { $field: Option[String] style_name; $field: bool header_row; $field: Option[Vec[float32]] column_widths_in; $field: bool autofit; }
 
 $cls: ($name <- "DocxDocumentExt") {
-    $method: "styles"(&self) -> Vec[DocxStyleInfo];
-    $method: "style_resolved_properties"(&self, str style_name) -> Result[Map[String, String], DocumentFormatError];               # OoxmlSchemaViolation if the style chain is broken or cyclic
-    $method: "apply_style"(mut &self, usize para_idx, str style_name) -> Result[$void, DocumentFormatError];
-    $method: "list_info"(&self, usize para_idx) -> Option[DocxListInfo];
-    $method: "add_list_item"(mut &self, str text, uint8 level, bool numbered) -> usize;
-    $method: "add_table_ex"(mut &self, const &[Vec[String]] rows, const &DocxTableOpts opts) -> usize;
-    $method: "merge_cells"(mut &self, usize table_idx, usize r0, usize c0, usize r1, usize c1) -> Result[$void, DocumentFormatError];
-    $method: "add_hyperlink"(mut &self, usize para_idx, str text, str uri) -> Result[$void, DocumentFormatError];
-    $method: "hyperlinks"(&self) -> Vec[DocxHyperlink];
-    $method: "add_bookmark"(mut &self, usize para_idx, str name) -> Result[$void, DocumentFormatError];
-    $method: "add_comment"(mut &self, usize para_idx, str author, str initials, str text) -> Result[uint32, DocumentFormatError];
-    $method: "comments"(&self) -> Vec[DocxComment];
-    $method: "footnotes"(&self) -> Vec[DocxFootnote];
-    $method: "add_footnote"(mut &self, usize para_idx, str text) -> Result[uint32, DocumentFormatError];
-    $method: "add_toc"(mut &self, uint8 max_level) -> void;                                                                         # inserts a TOC field + updateFields
-    $method: "insert_page_number_field"(mut &self, usize section_idx, bool in_footer) -> Result[$void, DocumentFormatError];
-    $method: "tracked_changes"(&self) -> Vec[TrackedChange];
-    $method: "reject_all_tracked_changes"(mut &self) -> usize;
-    $method: "accept_change"(mut &self, uint32 id) -> Result[$void, DocumentFormatError];
-    $method: "set_track_changes"(mut &self, bool on, str author) -> void;
-    $method: "paragraphs_text_view"(&self, TextView view) -> Vec[String];
-    $method: "replace_text"(mut &self, str needle, str replacement, bool match_case <- true) -> usize;                              # run-boundary aware: a needle split across runs keeps the first run's formatting
-    $method: "inline_shapes"(&self) -> Vec[(String, uint32, uint32, uint64)];                                                       # (media part, width_emu, height_emu, byte size)
-    $method: "to_markdown"(&self) -> String;                                                                                        # headings, lists, tables (pipe), bold/italic, links
-    $method: "to_plain_text"(&self, TextView view <- TextView::Final) -> String;
-    $method: "has_macros"(&self) -> bool;
-    $method: "protection"(&self) -> Option[String];                                                                                  # w:documentProtection edit mode (readOnly/comments/trackedChanges/forms)
+    $method: "styles"() -> Vec[DocxStyleInfo];
+    $method: "style_resolved_properties"(str style_name) -> Result[Map[String, String], DocumentFormatError];               # OoxmlSchemaViolation if the style chain is broken or cyclic
+    $method: "apply_style"(usize para_idx, str style_name) -> Result[$void, DocumentFormatError];
+    $method: "list_info"(usize para_idx) -> Option[DocxListInfo];
+    $method: "add_list_item"(str text, uint8 level, bool numbered) -> usize;
+    $method: "add_table_ex"(const &[Vec[String]] rows, const &DocxTableOpts opts) -> usize;
+    $method: "merge_cells"(usize table_idx, usize r0, usize c0, usize r1, usize c1) -> Result[$void, DocumentFormatError];
+    $method: "add_hyperlink"(usize para_idx, str text, str uri) -> Result[$void, DocumentFormatError];
+    $method: "hyperlinks"() -> Vec[DocxHyperlink];
+    $method: "add_bookmark"(usize para_idx, str name) -> Result[$void, DocumentFormatError];
+    $method: "add_comment"(usize para_idx, str author, str initials, str text) -> Result[uint32, DocumentFormatError];
+    $method: "comments"() -> Vec[DocxComment];
+    $method: "footnotes"() -> Vec[DocxFootnote];
+    $method: "add_footnote"(usize para_idx, str text) -> Result[uint32, DocumentFormatError];
+    $method: "add_toc"(uint8 max_level) -> void;                                                                         # inserts a TOC field + updateFields
+    $method: "insert_page_number_field"(usize section_idx, bool in_footer) -> Result[$void, DocumentFormatError];
+    $method: "tracked_changes"() -> Vec[TrackedChange];
+    $method: "reject_all_tracked_changes"() -> usize;
+    $method: "accept_change"(uint32 id) -> Result[$void, DocumentFormatError];
+    $method: "set_track_changes"(bool on, str author) -> void;
+    $method: "paragraphs_text_view"(TextView view) -> Vec[String];
+    $method: "replace_text"(str needle, str replacement, bool match_case <- true) -> usize;                              # run-boundary aware: a needle split across runs keeps the first run's formatting
+    $method: "inline_shapes"() -> Vec[(String, uint32, uint32, uint64)];                                                       # (media part, width_emu, height_emu, byte size)
+    $method: "to_markdown"() -> String;                                                                                        # headings, lists, tables (pipe), bold/italic, links
+    $method: "to_plain_text"(TextView view <- TextView::Final) -> String;
+    $method: "has_macros"() -> bool;
+    $method: "protection"() -> Option[String];                                                                                  # w:documentProtection edit mode (readOnly/comments/trackedChanges/forms)
 }
 ```
 Encrypted OOXML (ECMA-376 Agile: CFB container with `EncryptionInfo` + `EncryptedPackage`, AES-256-CBC, SHA-512, 100 000 spin) is decrypted when `password` is given (`WrongPassword` otherwise) and written back only with `save_encrypted(password)`; the older `Standard` encryption (AES-128, SHA-1) is read-only legacy. Binary `.doc`/`.ppt`/`.xls` (OLE2 compound documents) are **not** parsed: `LegacyFormatUnsupported`; use the excel library's CFB reader for `.xls` or convert first.
@@ -528,16 +528,16 @@ $struct: ConversionReport { $field: Vec[String] dropped; $field: Vec[String] app
 $cls: ($name <- "RtfDocument") {
     $static $method: "open"(str path, const &OpenOptions opts <- OpenOptions{}) -> Result[RtfDocument, DocumentFormatError];
     $static $method: "parse"(const &[uint8] bytes, const &OfficeLimits limits) -> Result[RtfDocument, DocumentFormatError];       # COMPUTE
-    $method: "plain_text"(&self) -> String;
-    $method: "to_docx"(&self) -> Result[(DocxDocument, ConversionReport), DocumentFormatError];
-    $method: "save"(&self, str out_path) -> $handle[Result[$void, DocumentFormatError]];
+    $method: "plain_text"() -> String;
+    $method: "to_docx"() -> Result[(DocxDocument, ConversionReport), DocumentFormatError];
+    $method: "save"(str out_path) -> $handle[Result[$void, DocumentFormatError]];
 }
 $cls: ($name <- "OdfDocument") {
     $static $method: "open"(str path, const &OpenOptions opts <- OpenOptions{}) -> Result[OdfDocument, DocumentFormatError];
-    $method: "paragraphs_text"(&self) -> Vec[String];
-    $method: "tables_text"(&self) -> Vec[Vec[Vec[String]]];
-    $method: "metadata"(&self) -> Map[String, String];
-    $method: "to_docx"(&self) -> Result[(DocxDocument, ConversionReport), DocumentFormatError];
+    $method: "paragraphs_text"() -> Vec[String];
+    $method: "tables_text"() -> Vec[Vec[Vec[String]]];
+    $method: "metadata"() -> Map[String, String];
+    $method: "to_docx"() -> Result[(DocxDocument, ConversionReport), DocumentFormatError];
 }
 ```
 
@@ -560,27 +560,27 @@ $struct: PptxChartData { $field: String chart_type; $field: Vec[PptxChartSeries]
 $struct: PptxComment { $field: String author; $field: String date; $field: String text; $field: uint32 slide_idx; }
 
 $cls: ($name <- "PptxPresentationExt") {
-    $method: "shapes"(&self, uint32 slide_idx) -> Result[Vec[PptxShapeInfo], DocumentFormatError];
-    $method: "text_runs"(&self, uint32 slide_idx, uint32 shape_id) -> Result[Vec[Vec[PptxTextRun]], DocumentFormatError];          # paragraphs -> runs
-    $method: "set_shape_text"(mut &self, uint32 slide_idx, uint32 shape_id, str text) -> Result[$void, DocumentFormatError];
-    $method: "set_placeholder_text"(mut &self, uint32 slide_idx, str placeholder_type, str text) -> Result[$void, DocumentFormatError];
-    $method: "add_autoshape"(mut &self, uint32 slide_idx, MsoShapeKind kind, int64 left_emu, int64 top_emu, int64 w_emu, int64 h_emu) -> Result[uint32, DocumentFormatError];
-    $method: "move_shape"(mut &self, uint32 slide_idx, uint32 shape_id, int64 left_emu, int64 top_emu) -> Result[$void, DocumentFormatError];
-    $method: "delete_shape"(mut &self, uint32 slide_idx, uint32 shape_id) -> Result[$void, DocumentFormatError];
-    $method: "delete_slide"(mut &self, uint32 slide_idx) -> Result[$void, DocumentFormatError];
-    $method: "move_slide"(mut &self, uint32 from_idx, uint32 to_idx) -> Result[$void, DocumentFormatError];
-    $method: "duplicate_slide"(mut &self, uint32 slide_idx) -> Result[uint32, DocumentFormatError];                                 # clones the part, remaps relationship ids, notes are cloned
-    $method: "add_chart"(mut &self, uint32 slide_idx, const &PptxChartData data, int64 left_emu, int64 top_emu, int64 w_emu, int64 h_emu) -> Result[uint32, DocumentFormatError];
-    $method: "chart_data"(&self, uint32 slide_idx, uint32 shape_id) -> Result[PptxChartData, DocumentFormatError];
-    $method: "replace_chart_data"(mut &self, uint32 slide_idx, uint32 shape_id, const &PptxChartData data) -> Result[$void, DocumentFormatError];
-    $method: "table_cells"(&self, uint32 slide_idx, uint32 shape_id) -> Result[Vec[Vec[String]], DocumentFormatError];
-    $method: "comments"(&self) -> Vec[PptxComment];
-    $method: "has_animations"(&self, uint32 slide_idx) -> Result[bool, DocumentFormatError];
-    $method: "set_slide_size"(mut &self, int64 width_emu, int64 height_emu) -> void;
-    $method: "background_color"(&self, uint32 slide_idx) -> Option[(uint8, uint8, uint8)];
-    $method: "extract_all_text"(&self) -> Vec[String];                                                                              # slides then notes, reading order by (top, left)
-    $method: "render_slide_async"(&self, uint32 slide_idx, uint32 width_px) -> $handle[Result[Raster, DocumentFormatError]];       # ASYNC: layout-engine rendering of shapes/text/pictures/tables/charts
-    $method: "export_pdf_async"(&self, str out_path) -> $handle[Result[$void, DocumentFormatError]];                                # ASYNC: slides to PDF pages via PdfCanvas
+    $method: "shapes"(uint32 slide_idx) -> Result[Vec[PptxShapeInfo], DocumentFormatError];
+    $method: "text_runs"(uint32 slide_idx, uint32 shape_id) -> Result[Vec[Vec[PptxTextRun]], DocumentFormatError];          # paragraphs -> runs
+    $method: "set_shape_text"(uint32 slide_idx, uint32 shape_id, str text) -> Result[$void, DocumentFormatError];
+    $method: "set_placeholder_text"(uint32 slide_idx, str placeholder_type, str text) -> Result[$void, DocumentFormatError];
+    $method: "add_autoshape"(uint32 slide_idx, MsoShapeKind kind, int64 left_emu, int64 top_emu, int64 w_emu, int64 h_emu) -> Result[uint32, DocumentFormatError];
+    $method: "move_shape"(uint32 slide_idx, uint32 shape_id, int64 left_emu, int64 top_emu) -> Result[$void, DocumentFormatError];
+    $method: "delete_shape"(uint32 slide_idx, uint32 shape_id) -> Result[$void, DocumentFormatError];
+    $method: "delete_slide"(uint32 slide_idx) -> Result[$void, DocumentFormatError];
+    $method: "move_slide"(uint32 from_idx, uint32 to_idx) -> Result[$void, DocumentFormatError];
+    $method: "duplicate_slide"(uint32 slide_idx) -> Result[uint32, DocumentFormatError];                                 # clones the part, remaps relationship ids, notes are cloned
+    $method: "add_chart"(uint32 slide_idx, const &PptxChartData data, int64 left_emu, int64 top_emu, int64 w_emu, int64 h_emu) -> Result[uint32, DocumentFormatError];
+    $method: "chart_data"(uint32 slide_idx, uint32 shape_id) -> Result[PptxChartData, DocumentFormatError];
+    $method: "replace_chart_data"(uint32 slide_idx, uint32 shape_id, const &PptxChartData data) -> Result[$void, DocumentFormatError];
+    $method: "table_cells"(uint32 slide_idx, uint32 shape_id) -> Result[Vec[Vec[String]], DocumentFormatError];
+    $method: "comments"() -> Vec[PptxComment];
+    $method: "has_animations"(uint32 slide_idx) -> Result[bool, DocumentFormatError];
+    $method: "set_slide_size"(int64 width_emu, int64 height_emu) -> void;
+    $method: "background_color"(uint32 slide_idx) -> Option[(uint8, uint8, uint8)];
+    $method: "extract_all_text"() -> Vec[String];                                                                              # slides then notes, reading order by (top, left)
+    $method: "render_slide_async"(uint32 slide_idx, uint32 width_px) -> $handle[Result[Raster, DocumentFormatError]];       # ASYNC: layout-engine rendering of shapes/text/pictures/tables/charts
+    $method: "export_pdf_async"(str out_path) -> $handle[Result[$void, DocumentFormatError]];                                # ASYNC: slides to PDF pages via PdfCanvas
 }
 ```
 
@@ -717,13 +717,13 @@ $enum: DocumentFormatError : u16 {
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `PdfReader` / `PdfDocument` | Owns parsed object graph + lazy-decoded page streams | `&self` page text extraction is thread-safe; `&mut self` for redaction/save | Xref O(objs); text extract O(page_ops) | Incremental save appends new xref without rewriting whole file |
-| `DocxDocument` / `PptxPresentation` | Owns unpacked OOXML DOM + media parts | `&mut self` | O(nodes) | `save()` writes ZIP atomically |
+| `PdfReader` / `PdfDocument` | Owns parsed object graph + lazy-decoded page streams | read-only page text extraction is thread-safe; redaction/save are mutating operations | Xref O(objs); text extract O(page_ops) | Incremental save appends new xref without rewriting whole file |
+| `DocxDocument` / `PptxPresentation` | Owns unpacked OOXML DOM + media parts | mutating operations | O(nodes) | `save()` writes ZIP atomically |
 | `PdfRedactor` | Mutates `PdfDocument` in place | `&mut PdfDocument` | O(page_ops) | Physically removes glyph/path/image operators inside `PdfBBox` |
-| `PdfCanvas` / `PdfWriter` | Owns the content stream being built; embedded font subsets | `&mut self` | O(ops); font subset O(glyphs) | one canvas per page at a time; pages are independent so canvases for different pages run in parallel |
+| `PdfCanvas` / `PdfWriter` | Owns the content stream being built; embedded font subsets | mutating operations | O(ops); font subset O(glyphs) | one canvas per page at a time; pages are independent so canvases for different pages run in parallel |
 | `PdfSignatures` | Borrows the document; private key never copied (signer trait) | `&mut PdfDocument` for sign, `&PdfDocument` for verify | O(file size) hash + signature | signing appends a revision; verification of many files parallelises per file |
 | `PdfRenderer` | Raster owned by caller in the chosen tier | `Send + Sync` (read-only document) | O(page_ops + pixels) | worker pool, one page per task |
-| `OpcPackage` / OOXML DOM | Owns part bytes and parsed parts; untouched parts kept as bytes | `&mut self` | O(parts + nodes) | untouched parts round-trip byte-identically |
+| `OpcPackage` / OOXML DOM | Owns part bytes and parsed parts; untouched parts kept as bytes | mutating operations | O(parts + nodes) | untouched parts round-trip byte-identically |
 
 ## 6.3 Security & Edge-Case Rules
 

@@ -262,7 +262,7 @@ $struct: VirtualDiagTensorView[T] {
 
 $cls: "DiagConvController" {
     $mtd: "convert_to_virtual_diag"(&Tensor[Any] src, usize added_rank) -> VirtualDiagTensorView[Any];
-    $mtd: "materialize_if_mutated"(&mut self, &mut VirtualDiagTensorView[Any]) -> void;
+    $mtd: "materialize_if_mutated"(&mut VirtualDiagTensorView[Any]) -> void;
 }
 ```
 
@@ -329,7 +329,7 @@ $cls: "EinsumContractionPlan" {
     $field: bool can_lower_to_gemm;
 
     $mtd: "compile_plan"(str eq, &$arr[usize] input_ranks) -> Result[EinsumContractionPlan, TensorFailure];
-    $mtd: "execute"(&self, &$arr[&Tensor[Any]] operands) -> Tensor[Any];   # ASYNC launch; the returned tensor is a handle-backed value
+    $mtd: "execute"(&$arr[&Tensor[Any]] operands) -> Tensor[Any];   # ASYNC launch; the returned tensor is a handle-backed value
 }
 
 $fn:"einsum"(str equation, &$arr[&Tensor[Any]] operands) -> Result[Tensor[Any], TensorFailure] {
@@ -461,11 +461,11 @@ $struct: AsyncScalarFuture[T] {
 }
 
 $impl: AsyncScalarFuture[T] {
-    $fn:"is_ready"(&self) -> bool;                                           # COMPUTE: reads the mailbox sequence word (acquire)
-    $fn:"try_get"(&self) -> Result[T, TensorFailure];                        # COMPUTE: Err(ERR_TENSOR_FUTURE_NOT_READY) if pending
-    $fn:"get"(&self) -> $handle[Result[T, TensorFailure]];                   # ASYNC: parks only the calling routine until the stream event
-    $fn:"then"[U](&self, $fn(T) -> U f) -> AsyncScalarFuture[U];             # chains a host callback or a device-side epilogue
-    $fn:"cancel"(&self) -> void;                                             # drops interest; the write still happens (mailbox slot is recycled after the event)
+    $fn:"is_ready"() -> bool;                                           # COMPUTE: reads the mailbox sequence word (acquire)
+    $fn:"try_get"() -> Result[T, TensorFailure];                        # COMPUTE: Err(ERR_TENSOR_FUTURE_NOT_READY) if pending
+    $fn:"get"() -> $handle[Result[T, TensorFailure]];                   # ASYNC: parks only the calling routine until the stream event
+    $fn:"then"[U]($fn(T) -> U f) -> AsyncScalarFuture[U];             # chains a host callback or a device-side epilogue
+    $fn:"cancel"() -> void;                                             # drops interest; the write still happens (mailbox slot is recycled after the event)
 }
 ```
 
@@ -950,7 +950,7 @@ $test: "gpu_and_cpu_fallback_agree_f32" {
     $var: Tensor[float32:2] a <- Tensor[float32:2]::randn([256, 256]);
     $var: Tensor[float32:2] b <- Tensor[float32:2]::randn([256, 256]);
     $var: Tensor[float32:2] g <- ($await (a.clone().to_device() @ b.clone().to_device()).to_host()).unwrap();
-    $var: Tensor[float32:2] c <- ($await force_cpu_fallback(|| { a @ b })).unwrap();
+    $var: Tensor[float32:2] c <- ($await force_cpu_fallback($lambda: a @ b)).unwrap();
     assert(max_abs_diff(&g, &c) < 1e-5);
 }
 

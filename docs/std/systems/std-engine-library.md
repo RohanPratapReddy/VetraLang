@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Universal Virtual Processing Unit & Execution Engine Library (`$std::engine`, aliased as `$std::sys::engine`). It provides architectural register files, direct-threaded bytecode dispatch tables, instruction cycle counters, guest-memory protection, traps, and multi-tier JIT compiler execution pipelines. For engine development tooling (bytecode disassembler, SSA CFG visualizer, JIT IC/OSR/deopt tracer, record-replay, ECS tick profiler), see [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md). The *runtime-level* control surface over the real Vetra VPUs (`$vmem`, `__pipeline__`, `$tc`) is documented in [`execution-engine.md`](../../engines/execution-engine.md); this library is the **user-level virtual processor** (interpreter/JIT engine) that Vetra programs embed - scripting hosts, emulators, query engines, game logic.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
-- **NOTE (execution model)**: Vetra is Hyper-Async. Running guest code is CPU-bound, so it is **cooperatively sliced**: `execute_block`, `run`, and `call` return `$handle[Result[T, EngineError]]` and `$yield` to the scheduler every `quantum_cycles` retired instructions (default 1 000 000, ~0.3-1 ms), so a long-running guest never starves other `$routine`s. A single decode-dispatch-execute step, register and memory accessors, snapshotting of already-materialised state, opcode registration, and all pure helpers are `COMPUTE`. JIT compilation is `ASYNC` and runs on a background compile routine under a low-priority `$tc` class (the interpreter keeps executing the old tier until the new code is installed). The **only** `SYNC-GATE`s in this library are (a) the guest-memory capability/bounds trap commit (`ErrMemoryBoundsFault` is raised on the faulting instruction's retirement - a precise trap), (b) the executable-page seal (`seal_executable`: the page-table permission flip RW -> RX plus instruction-cache/TLB maintenance), and (c) the atomic installation of a new `JitCompilationUnit` entry point (one release-store, `__pipeline__` slot-commit class). Section 1.1 tabulates every group. The first-round `Result<T, string>` signatures are replaced by the typed [`EngineError`](#8-typed-error-model-engineerror).
+- **NOTE (execution model)**: Vetra is Hyper-Async. Running guest code is CPU-bound, so it is **cooperatively sliced**: `execute_block`, `run`, and `call` return `$handle[Result[T, EngineError]]` and `$yield` to the scheduler every `quantum_cycles` retired instructions (default 1 000 000, ~0.3-1 ms), so a long-running guest never starves other `$routine`s. A single decode-dispatch-execute step, register and memory accessors, snapshotting of already-materialised state, opcode registration, and all pure helpers are `COMPUTE`. JIT compilation is `ASYNC` and runs on a background compile routine under a low-priority `$tc` class (the interpreter keeps executing the old tier until the new code is installed). The **only** `SYNC-GATE`s in this library are (a) the guest-memory capability/bounds trap commit (`ErrMemoryBoundsFault` is raised on the faulting instruction's retirement - a precise trap), (b) the executable-page seal (`seal_executable`: the page-table permission flip RW -> RX plus instruction-cache/TLB maintenance), and (c) the atomic installation of a new `JitCompilationUnit` entry point (one release-store, `__pipeline__` slot-commit class). Section 1.1 tabulates every group. The first-round `Result[T, string]` signatures are replaced by the typed [`EngineError`](#8-typed-error-model-engineerror).
 
 ## Table of contents
 1. Architecture, memory tiers & execution classes
@@ -92,26 +92,26 @@ $struct: VpuConfig {
 
 $class: "VirtualProcessor" {
     $field: RegisterBank registers;
-    $field: $list<StackFrame> call_stack;
+    $field: $list[StackFrame] call_stack;
     $field: u64 cycles_executed;
     $field: GuestMemory memory;
 
     $fn:"new"(VpuConfig cfg) -> VirtualProcessor;
-    $fn:"reset"(&mut self) -> void;
-    $fn:"push_frame"(&mut self, u64 return_ip, u32 num_locals) -> Result[void, EngineError];
-    $fn:"pop_frame"(&mut self) -> Option[StackFrame];
-    $fn:"step_one"(&mut self, &InstructionDispatcher disp) -> Result[bool, EngineError];
-    $fn:"run"(&mut self, &InstructionDispatcher disp, u64 entry_pc, u64 max_cycles) -> $handle[Result[u64, EngineError]];
-    $fn:"read_gpr"(&self, u8 reg_idx) -> Result[u64, EngineError];
-    $fn:"write_gpr"(&mut self, u8 reg_idx, u64 val) -> Result[void, EngineError];
-    $fn:"read_vreg"(&self, u8 reg_idx) -> Result[$arr[u8, 64], EngineError];
-    $fn:"write_vreg"(&mut self, u8 reg_idx, $arr[u8, 64] val) -> Result[void, EngineError];
-    $fn:"set_max_stack_depth"(&mut self, u32 max_depth) -> void;
-    $fn:"snapshot_registers"(&self) -> RegisterBank;
-    $fn:"restore_registers"(&mut self, RegisterBank bank) -> void;
-    $fn:"snapshot_full"(&self) -> Result[$buf[u8], EngineError];                       # registers + call stack + guest memory (copy-on-write pages)
-    $fn:"restore_full"(&mut self, &$buf[u8] snapshot) -> Result[void, EngineError];    # ERR_ENGINE_INVALID_SNAPSHOT on version/CRC mismatch
-    $fn:"set_trap_hook"(&mut self, TrapKind kind, $fn(&TrapContext) -> TrapAction hook) -> void;
+    $fn:"reset"() -> void;
+    $fn:"push_frame"(u64 return_ip, u32 num_locals) -> Result[void, EngineError];
+    $fn:"pop_frame"() -> Option[StackFrame];
+    $fn:"step_one"(&InstructionDispatcher disp) -> Result[bool, EngineError];
+    $fn:"run"(&InstructionDispatcher disp, u64 entry_pc, u64 max_cycles) -> $handle[Result[u64, EngineError]];
+    $fn:"read_gpr"(u8 reg_idx) -> Result[u64, EngineError];
+    $fn:"write_gpr"(u8 reg_idx, u64 val) -> Result[void, EngineError];
+    $fn:"read_vreg"(u8 reg_idx) -> Result[$arr[u8, 64], EngineError];
+    $fn:"write_vreg"(u8 reg_idx, $arr[u8, 64] val) -> Result[void, EngineError];
+    $fn:"set_max_stack_depth"(u32 max_depth) -> void;
+    $fn:"snapshot_registers"() -> RegisterBank;
+    $fn:"restore_registers"(RegisterBank bank) -> void;
+    $fn:"snapshot_full"() -> Result[$buf[u8], EngineError];                       # registers + call stack + guest memory (copy-on-write pages)
+    $fn:"restore_full"(&$buf[u8] snapshot) -> Result[void, EngineError];    # ERR_ENGINE_INVALID_SNAPSHOT on version/CRC mismatch
+    $fn:"set_trap_hook"(TrapKind kind, $fn(&TrapContext) -> TrapAction hook) -> void;
 }
 ```
 
@@ -141,13 +141,13 @@ $struct: GuestRegion { u64 base; u64 size; GuestPerm perm; bool shared; Option[s
 
 $class: "GuestMemory" {
     $fn:"new"(u64 ram_bytes) -> GuestMemory;
-    $fn:"map"(&mut self, GuestRegion region) -> Result[void, EngineError];                  # regions must not overlap; RWX rejected unless allow_rwx
-    $fn:"protect"(&mut self, u64 base, u64 size, GuestPerm perm) -> Result[void, EngineError];
-    $fn:"read"(&self, u64 addr, u8 width) -> Result[u64, EngineError];                      # width 1,2,4,8; ERR_ENGINE_MEMORY_BOUNDS_FAULT(addr) on violation
-    $fn:"write"(&mut self, u64 addr, u8 width, u64 val) -> Result[void, EngineError];
-    $fn:"read_bytes"(&self, u64 addr, u64 len) -> Result[$buf[u8], EngineError];
-    $fn:"write_bytes"(&mut self, u64 addr, &$buf[u8] data) -> Result[void, EngineError];
-    $fn:"regions"(&self) -> $list<GuestRegion>;
+    $fn:"map"(GuestRegion region) -> Result[void, EngineError];                  # regions must not overlap; RWX rejected unless allow_rwx
+    $fn:"protect"(u64 base, u64 size, GuestPerm perm) -> Result[void, EngineError];
+    $fn:"read"(u64 addr, u8 width) -> Result[u64, EngineError];                      # width 1,2,4,8; ERR_ENGINE_MEMORY_BOUNDS_FAULT(addr) on violation
+    $fn:"write"(u64 addr, u8 width, u64 val) -> Result[void, EngineError];
+    $fn:"read_bytes"(u64 addr, u64 len) -> Result[$buf[u8], EngineError];
+    $fn:"write_bytes"(u64 addr, &$buf[u8] data) -> Result[void, EngineError];
+    $fn:"regions"() -> $list[GuestRegion];
 }
 ```
 
@@ -176,10 +176,10 @@ $class: "InstructionDispatcher" {
     $fn:"new"() -> InstructionDispatcher;
     $fn:"with_standard_isa"() -> InstructionDispatcher;                                           # registers the reference opcode map below
     $fn:"register_opcode"(u16 opcode, *const void handler_ptr) -> void;
-    $fn:"register_opcode_checked"(&mut self, u16 opcode, *const void handler_ptr, bool privileged) -> Result[void, EngineError];
-    $fn:"execute_block"(&mut self, &mut VirtualProcessor vpu, &$buf[InstructionCell] code_block) -> $handle[Result[u64, EngineError]];   # resolves to cycles executed
-    $fn:"verify_block"(&self, &$buf[InstructionCell] code) -> Result[void, EngineError];       # COMPUTE: structural verifier (Section 3.1)
-    $fn:"stats"(&self) -> DispatchStats;
+    $fn:"register_opcode_checked"(u16 opcode, *const void handler_ptr, bool privileged) -> Result[void, EngineError];
+    $fn:"execute_block"(&mut VirtualProcessor vpu, &$buf[InstructionCell] code_block) -> $handle[Result[u64, EngineError]];   # resolves to cycles executed
+    $fn:"verify_block"(&$buf[InstructionCell] code) -> Result[void, EngineError];       # COMPUTE: structural verifier (Section 3.1)
+    $fn:"stats"() -> DispatchStats;
 }
 ```
 
@@ -233,27 +233,27 @@ $struct: JitCompilationUnit {
     ExecutionTier target_tier;
     $buf[u8] machine_code_bytes;
     u64 entry_point_address;
-    $list<u64> osr_safepoints;
-    $list<DeoptSite> deopt_sites;                    # frame states for every guard
+    $list[u64] osr_safepoints;
+    $list[DeoptSite] deopt_sites;                    # frame states for every guard
     u64 compile_time_us;
 }
 
-$struct: DeoptSite { u64 pc_offset; u64 safepoint_id; $list<(u8, u16)> reg_to_slot; string reason; }
+$struct: DeoptSite { u64 pc_offset; u64 safepoint_id; $list[(u8, u16)] reg_to_slot; string reason; }
 
 $class: "JitCompiler" {
     $fn:"new"(JitPolicy policy) -> JitCompiler;
-    $fn:"compile_tier1"(&self, &$buf[InstructionCell] bytecode) -> $handle[Result[JitCompilationUnit, EngineError]];
-    $fn:"compile_tier2_optimized"(&self, &$buf[InstructionCell] bytecode, $dict<u32, u64> profiling_feedback) -> $handle[Result[JitCompilationUnit, EngineError]];
-    $fn:"install"(&self, JitCompilationUnit unit) -> Result[void, EngineError];                              # atomic entry publish (SYNC-GATE)
-    $fn:"trigger_osr_deopt"(&self, &mut VirtualProcessor vpu, u64 safepoint_id) -> Result[void, EngineError];
-    $fn:"invalidate"(&self, u64 function_id) -> void;                                                        # dependency invalidation (e.g. IC/shape change)
-    $fn:"stats"(&self) -> JitStats;
+    $fn:"compile_tier1"(&$buf[InstructionCell] bytecode) -> $handle[Result[JitCompilationUnit, EngineError]];
+    $fn:"compile_tier2_optimized"(&$buf[InstructionCell] bytecode, $dict[u32, u64] profiling_feedback) -> $handle[Result[JitCompilationUnit, EngineError]];
+    $fn:"install"(JitCompilationUnit unit) -> Result[void, EngineError];                              # atomic entry publish (SYNC-GATE)
+    $fn:"trigger_osr_deopt"(&mut VirtualProcessor vpu, u64 safepoint_id) -> Result[void, EngineError];
+    $fn:"invalidate"(u64 function_id) -> void;                                                        # dependency invalidation (e.g. IC/shape change)
+    $fn:"stats"() -> JitStats;
 }
 
 $struct: JitStats { u64 tier1_compiles; u64 tier2_compiles; u64 deopts; u64 osr_entries; u64 code_bytes_live; u64 cache_evictions; }
 ```
 
-**Tier definitions**: Tier 0 runs the dispatcher with per-function invocation and back-edge counters (one relaxed `u32` increment each). Tier 1 is a **template/baseline JIT**: one pass, each cell expands to a fixed machine-code template, register file stays in memory, inline-cache stubs are emitted; compile cost ~ 1-5 us per cell. Tier 2 is the **optimizing SSA JIT**: bytecode -> CFG -> SSA (Braun et al.), then passes in order: constant folding/propagation, global value numbering, loop-invariant code motion, bounds-check elimination via range analysis, inlining (budgeted by `max_inline_*`, driven by IC type feedback), escape analysis/scalar replacement, strength reduction, 512-bit auto-vectorisation of counted loops onto `VADD`/`VFMA`, linear-scan register allocation with live-range splitting, instruction scheduling; speculation is guarded and every guard has a `DeoptSite`. The profiling feedback dictionary maps `bytecode pc -> observed shape id / hit count` (`$dict<u32, u64>`).
+**Tier definitions**: Tier 0 runs the dispatcher with per-function invocation and back-edge counters (one relaxed `u32` increment each). Tier 1 is a **template/baseline JIT**: one pass, each cell expands to a fixed machine-code template, register file stays in memory, inline-cache stubs are emitted; compile cost ~ 1-5 us per cell. Tier 2 is the **optimizing SSA JIT**: bytecode -> CFG -> SSA (Braun et al.), then passes in order: constant folding/propagation, global value numbering, loop-invariant code motion, bounds-check elimination via range analysis, inlining (budgeted by `max_inline_*`, driven by IC type feedback), escape analysis/scalar replacement, strength reduction, 512-bit auto-vectorisation of counted loops onto `VADD`/`VFMA`, linear-scan register allocation with live-range splitting, instruction scheduling; speculation is guarded and every guard has a `DeoptSite`. The profiling feedback dictionary maps `bytecode pc -> observed shape id / hit count` (`$dict[u32, u64]`).
 
 **OSR (on-stack replacement)**: entry at a loop header safepoint with the interpreter frame mapped into a compiled frame (`osr_safepoints` + the register-to-slot map). **Deoptimization**: on guard failure the runtime materialises the interpreter `StackFrame` locals from `DeoptSite.reg_to_slot`, resumes Tier 0 at the exact bytecode pc (no re-execution of side effects: guards are placed before the effect), bumps the function's deopt counter, and after `max_deopts_per_function` pins the function to Tier 1 (`ERR_ENGINE_DEOPT_STORM` is raised only when `strict_jit` is set, e.g. in tests). Compilation is background: the interpreter keeps running the previous tier; `install` flips the entry pointer atomically, so there is never a half-installed method.
 
@@ -271,10 +271,10 @@ $struct: InlineCacheSlot {
 
 $class: "InlineCacheTable" {
     $fn:"new"(u32 capacity) -> InlineCacheTable;
-    $fn:"lookup"(&self, u64 site_pc, u64 shape_id) -> Option[u64];
-    $fn:"update"(&mut self, u64 site_pc, u64 shape_id, u64 target_addr) -> Result[void, EngineError];      # ERR_ENGINE_IC_TABLE_FULL at capacity with no evictable slot
-    $fn:"invalidate_site"(&mut self, u64 site_pc) -> void;
-    $fn:"slots"(&self) -> $list<InlineCacheSlot>;
+    $fn:"lookup"(u64 site_pc, u64 shape_id) -> Option[u64];
+    $fn:"update"(u64 site_pc, u64 shape_id, u64 target_addr) -> Result[void, EngineError];      # ERR_ENGINE_IC_TABLE_FULL at capacity with no evictable slot
+    $fn:"invalidate_site"(u64 site_pc) -> void;
+    $fn:"slots"() -> $list[InlineCacheSlot];
 }
 
 $class: "JitCodeAllocator" {
@@ -282,11 +282,11 @@ $class: "JitCodeAllocator" {
     $fn:"seal_executable"(*mut u8 ptr, u64 size_bytes) -> Result[void, EngineError];
     $fn:"flush_icache"(*const u8 ptr, u64 size_bytes) -> void;                # Required on ARM64 / RISC-V after JIT emit
     $fn:"free_rx"(*mut u8 ptr, u64 size_bytes) -> void;
-    $fn:"usage"(&self) -> (u64, u64);                                          # (live bytes, capacity); ERR_ENGINE_CODE_CACHE_FULL triggers eviction first
+    $fn:"usage"() -> (u64, u64);                                          # (live bytes, capacity); ERR_ENGINE_CODE_CACHE_FULL triggers eviction first
 }
 ```
 
-`InlineCacheTable::new` returns the **table** (the first-round signature returned a single `InlineCacheSlot`, which was a typo); all methods take `&self`/`&mut self` receivers. The code cache evicts cold Tier 1 units first (LRU by last-entry timestamp sampled by the profiler); a unit with live activations is never evicted (it is retired when its last frame returns).
+`InlineCacheTable::new` returns the **table** (the first-round signature returned a single `InlineCacheSlot`, which was a typo); methods carry no explicit receiver (read-only operations versus mutating operations are stated in each method's contract). The code cache evicts cold Tier 1 units first (LRU by last-entry timestamp sampled by the profiler); a unit with live activations is never evicted (it is retired when its last frame returns).
 
 ---
 
@@ -361,29 +361,29 @@ $struct: PipelineConfig {
 $struct: PipelineStats { u64 cycles; u64 instructions_retired; float64 ipc; u64 stalls_raw; u64 stalls_structural; u64 flushes; u64 mispredicts; }
 
 $class: "HazardDetector" {
-    $fn:"check_raw_hazard"(&self, u8 src_reg, u8 dst_reg) -> bool;                 # RAW: consumer src == in-flight producer dst (r0 never hazards)
-    $fn:"check_war_hazard"(&self, u8 older_src, u8 younger_dst) -> bool;
-    $fn:"check_waw_hazard"(&self, u8 older_dst, u8 younger_dst) -> bool;
-    $fn:"classify"(&self, &InstructionCell older, &InstructionCell younger) -> $list<HazardKind>;
+    $fn:"check_raw_hazard"(u8 src_reg, u8 dst_reg) -> bool;                 # RAW: consumer src == in-flight producer dst (r0 never hazards)
+    $fn:"check_war_hazard"(u8 older_src, u8 younger_dst) -> bool;
+    $fn:"check_waw_hazard"(u8 older_dst, u8 younger_dst) -> bool;
+    $fn:"classify"(&InstructionCell older, &InstructionCell younger) -> $list[HazardKind];
 }
 
 $class: "ForwardingUnit" {
-    $fn:"bypass_ex_to_id"(&mut self, u8 reg_id, u64 value) -> void;
-    $fn:"bypass_mem_to_id"(&mut self, u8 reg_id, u64 value) -> void;
+    $fn:"bypass_ex_to_id"(u8 reg_id, u64 value) -> void;
+    $fn:"bypass_mem_to_id"(u8 reg_id, u64 value) -> void;
 }
 
 $class: "ReorderBuffer" {
     $field: u32 capacity;
     $fn:"new"(u32 capacity) -> ReorderBuffer;
-    $fn:"allocate"(&mut self, &InstructionCell cell) -> Option[u32];                # ROB tag; None when full (dispatch stalls)
-    $fn:"complete"(&mut self, u32 tag, u64 result) -> void;
-    $fn:"commit_in_order"(&mut self) -> u32;                                         # retires up to commit_width in order; returns count
-    $fn:"flush_from"(&mut self, u32 tag) -> u32;                                     # squash tag.. (mispredict/trap), returns squashed count
+    $fn:"allocate"(&InstructionCell cell) -> Option[u32];                # ROB tag; None when full (dispatch stalls)
+    $fn:"complete"(u32 tag, u64 result) -> void;
+    $fn:"commit_in_order"() -> u32;                                         # retires up to commit_width in order; returns count
+    $fn:"flush_from"(u32 tag) -> u32;                                     # squash tag.. (mispredict/trap), returns squashed count
 }
 
 $class: "NanoRoutineScheduler" {
-    $fn:"dispatch_nano_alu"(&mut self, u16 opcode) -> Result[void, EngineError];
-    $fn:"free_ports"(&self) -> u8;
+    $fn:"dispatch_nano_alu"(u16 opcode) -> Result[void, EngineError];
+    $fn:"free_ports"() -> u8;
 }
 
 $class: "PipelinedVpuExecutor" {
@@ -392,9 +392,9 @@ $class: "PipelinedVpuExecutor" {
     $field: bool forwarding_enabled;
 
     $fn:"new"(PipelineConfig cfg) -> PipelinedVpuExecutor;
-    $fn:"dispatch_batch"(&mut self, &$buf[InstructionCell] ops) -> $handle[Result[u64, EngineError]];     # resolves to retired instruction count
-    $fn:"flush_speculative"(&mut self, u32 rob_epoch) -> void;
-    $fn:"stats"(&self) -> PipelineStats;
+    $fn:"dispatch_batch"(&$buf[InstructionCell] ops) -> $handle[Result[u64, EngineError]];     # resolves to retired instruction count
+    $fn:"flush_speculative"(u32 rob_epoch) -> void;
+    $fn:"stats"() -> PipelineStats;
 }
 ```
 
@@ -696,7 +696,7 @@ at $env:$path::$default <- "std.engine" get {
 
 $async $fn:"compile_hot_kernel"(&$buf[InstructionCell] bytecode) -> Result[JitCompilationUnit, EngineError] {
     $var: JitCompiler jit <- JitCompiler::new(JitPolicy::default());
-    $var: $dict<u32, u64> profile <- $dict<u32, u64>::new();
+    $var: $dict[u32, u64] profile <- $dict[u32, u64]::new();
     profile.insert(0, 100_000); # Hot loop at PC 0
     $var: JitCompilationUnit unit <- $await jit.compile_tier2_optimized(bytecode, profile)?;
     JitCodeAllocator::flush_icache(unit.entry_point_address as *const u8, unit.machine_code_bytes.len() as u64);

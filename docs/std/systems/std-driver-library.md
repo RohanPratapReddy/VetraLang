@@ -3,7 +3,7 @@
 - **NOTE**: This specification defines the complete Universal Hardware Driver, MMIO & DMA Framework (`$std::driver`, aliased as `$std::sys::driver`). It provides the driver model (bus/driver/device binding, `probe`/`remove`, managed resources), Memory-Mapped I/O (`MMIO`) register bitfield mappings, PCI Express device configuration (capabilities, MSI-X, AER, SR-IOV, FLR), USB device/host drivers, platform devices (device tree / ACPI), scatter-gather DMA descriptor rings with the IOMMU, power management, hot-plug, a character-device/`ioctl` surface and 24-bit compact ISR vector dispatch. For driver development tooling (MMIO trace/diff viewer, DMA/IOMMU verifier, `VirtPci`/`MockNvme` emulator, IOCTL fuzzer, hot-unplug compliance), see [`$std::devtools::sysdev`](../devtools/std-devtools-sysdev-library.md). Serial buses (I2C/SPI/UART/CAN/GPIO) are in [`std-bus-library.md`](std-bus-library.md); firmware tables (ACPI/UEFI) in [`std-firmware-library.md`](std-firmware-library.md); capabilities, page tables and the microkernel IPC in [`std-kernel-library.md`](std-kernel-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (E4001).
-- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`; raw pointers keep the `*mut T` / `*const T` spelling already used by [`std-memory-ops-and-casting-library.md`](../core/std-memory-ops-and-casting-library.md)). The previous `Result[.., string]` returns are now `Result[.., DriverError]`. Old `$field: $arr[Option<PciBarDescriptor>, 6]: bars` spelling is `$arr[Option[PciBarDescriptor], 6]`. **Execution classes** (Hyper-Async contract): single volatile register accesses (`MmioRegion.read_*`/`write_*`, barriers) are `COMPUTE` (one instruction, never parks, never allocates); everything that waits for hardware or the OS -- PCI config cycles beyond the cached header, `probe`, bus/device enumeration, DMA submit/reap, `wait_*`/`poll_*`, reset, power transitions, USB transfers, IOMMU invalidation waits, hot-plug events -- is `ASYNC` (returns `$handle[T]`, completion via `$intr`/`$intr_cycle`, the routine parks). The **only SYNC-GATE operations** are the minimal gates: (1) the interrupt **top-half acknowledge** (`InterruptController::acknowledge_irq`, `IsrContext::ack`), (2) the **IOMMU page-table/IOTLB commit** (`IommuDomain::map_iova/unmap_iova` final doorbell + invalidation-wait descriptor), (3) the **MMIO/DMA ordering fence** (`MmioRegion::memory_barrier`, `DmaAllocator::sync_*`), (4) the capability/ECC **trap** on a failing config/MMIO read (`ErrDeviceRemoved` all-ones detection), and (5) **constant-time zeroization** of DMA buffers marked secret. Each is annotated `SYNC-GATE` where it appears; nothing else in this module blocks.
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `u8..u64`, `$void`, `Option[T]`, `Result[T, E]`; raw pointers keep the `*mut T` / `*const T` spelling already used by [`std-memory-ops-and-casting-library.md`](../core/std-memory-ops-and-casting-library.md)). The previous `Result[.., string]` returns are now `Result[.., DriverError]`. Old `$field: $arr[Option[PciBarDescriptor], 6]: bars` spelling is `$arr[Option[PciBarDescriptor], 6]`. **Execution classes** (Hyper-Async contract): single volatile register accesses (`MmioRegion.read_*`/`write_*`, barriers) are `COMPUTE` (one instruction, never parks, never allocates); everything that waits for hardware or the OS -- PCI config cycles beyond the cached header, `probe`, bus/device enumeration, DMA submit/reap, `wait_*`/`poll_*`, reset, power transitions, USB transfers, IOMMU invalidation waits, hot-plug events -- is `ASYNC` (returns `$handle[T]`, completion via `$intr`/`$intr_cycle`, the routine parks). The **only SYNC-GATE operations** are the minimal gates: (1) the interrupt **top-half acknowledge** (`InterruptController::acknowledge_irq`, `IsrContext::ack`), (2) the **IOMMU page-table/IOTLB commit** (`IommuDomain::map_iova/unmap_iova` final doorbell + invalidation-wait descriptor), (3) the **MMIO/DMA ordering fence** (`MmioRegion::memory_barrier`, `DmaAllocator::sync_*`), (4) the capability/ECC **trap** on a failing config/MMIO read (`ErrDeviceRemoved` all-ones detection), and (5) **constant-time zeroization** of DMA buffers marked secret. Each is annotated `SYNC-GATE` where it appears; nothing else in this module blocks.
 
 ## Table of contents
 
@@ -76,7 +76,7 @@ $struct: DeviceInfo {
     BusKind bus;
     str name;                            # "0000:3b:00.0", "usb1-1.2", "serial@fe001000"
     Option[u64] parent;                  # bridge / hub / platform bus
-    $list<DeviceResource> resources;
+    $list[DeviceResource] resources;
     u64 dma_mask;                        # bits the device can address (default 32 until set)
     Option[str] numa_node;
     bool removable;
@@ -97,32 +97,32 @@ $enum: DeviceResource {
 $enum: IrqTrigger { EdgeRising, EdgeFalling, EdgeBoth, LevelHigh, LevelLow }
 
 $trait: Driver {
-    $fn:"name"(&self) -> str;
-    $fn:"id_table"(&self) -> $list<DeviceId>;
-    $fn:"probe"(&mut self, &mut Device dev, &DeviceId matched) -> $handle[Result[$void, DriverError]];     # ASYNC; ErrProbeDefer means "retry when a dependency appears"
-    $fn:"remove"(&mut self, &mut Device dev) -> $handle[$void];                                              # ASYNC; must be idempotent and infallible
-    $fn:"shutdown"(&mut self, &mut Device dev) -> $handle[$void];                                            # quiesce DMA before kexec/reboot
-    $fn:"suspend"(&mut self, &mut Device dev, PmMessage msg) -> $handle[Result[$void, DriverError]];
-    $fn:"resume"(&mut self, &mut Device dev) -> $handle[Result[$void, DriverError]];
+    $fn:"name"() -> str;
+    $fn:"id_table"() -> $list[DeviceId];
+    $fn:"probe"(&mut Device dev, &DeviceId matched) -> $handle[Result[$void, DriverError]];     # ASYNC; ErrProbeDefer means "retry when a dependency appears"
+    $fn:"remove"(&mut Device dev) -> $handle[$void];                                              # ASYNC; must be idempotent and infallible
+    $fn:"shutdown"(&mut Device dev) -> $handle[$void];                                            # quiesce DMA before kexec/reboot
+    $fn:"suspend"(&mut Device dev, PmMessage msg) -> $handle[Result[$void, DriverError]];
+    $fn:"resume"(&mut Device dev) -> $handle[Result[$void, DriverError]];
 }
 
 $class: "Device" {
-    $fn:"info"(&self) -> &DeviceInfo;                                                      # COMPUTE
-    $fn:"resource_mem"(&self, u32 index) -> Option[(u64, u64)];                            # COMPUTE
-    $fn:"resource_irq"(&self, u32 index) -> Option[u32];                                   # COMPUTE
-    $fn:"set_dma_mask"(&mut self, u8 bits) -> Result[$void, DriverError];                  # ErrNotSupported when the platform cannot satisfy it
-    $fn:"devres"(&mut self) -> &mut Devres;
-    $fn:"set_drvdata"(&mut self, $buf[u8] data) -> $void;                                  # driver-private state, owned by the device until remove
-    $fn:"drvdata"(&self) -> Option[&$buf[u8]];
-    $fn:"log"(&self, LogLevel level, str msg) -> $void;                                    # prefixed with the device name
+    $fn:"info"() -> &DeviceInfo;                                                      # COMPUTE
+    $fn:"resource_mem"(u32 index) -> Option[(u64, u64)];                            # COMPUTE
+    $fn:"resource_irq"(u32 index) -> Option[u32];                                   # COMPUTE
+    $fn:"set_dma_mask"(u8 bits) -> Result[$void, DriverError];                  # ErrNotSupported when the platform cannot satisfy it
+    $fn:"devres"() -> &mut Devres;
+    $fn:"set_drvdata"($buf[u8] data) -> $void;                                  # driver-private state, owned by the device until remove
+    $fn:"drvdata"() -> Option[&$buf[u8]];
+    $fn:"log"(LogLevel level, str msg) -> $void;                                    # prefixed with the device name
 }
 
 $class: "DriverRegistry" {
-    $fn:"register"(&mut self, Driver drv) -> Result[u32, DriverError];                    # COMPUTE; triggers matching against existing devices (ASYNC probes are queued)
-    $fn:"unregister"(&mut self, str name) -> $handle[$void];                              # ASYNC: unbinds all devices (calls `remove`)
-    $fn:"bind"(&mut self, u64 device_id, str driver_name) -> $handle[Result[$void, DriverError]];    # manual bind (sysfs `bind` equivalent)
-    $fn:"unbind"(&mut self, u64 device_id) -> $handle[Result[$void, DriverError]];
-    $fn:"devices"(&self) -> $list<DeviceInfo>;
+    $fn:"register"(Driver drv) -> Result[u32, DriverError];                    # COMPUTE; triggers matching against existing devices (ASYNC probes are queued)
+    $fn:"unregister"(str name) -> $handle[$void];                              # ASYNC: unbinds all devices (calls `remove`)
+    $fn:"bind"(u64 device_id, str driver_name) -> $handle[Result[$void, DriverError]];    # manual bind (sysfs `bind` equivalent)
+    $fn:"unbind"(u64 device_id) -> $handle[Result[$void, DriverError]];
+    $fn:"devices"() -> $list[DeviceInfo];
 }
 ```
 
@@ -134,17 +134,17 @@ Probe contract: `probe` runs in a routine owned by the device; on `Err(ErrProbeD
 
 ```vetra
 $class: "Devres" {
-    $fn:"map_mem"(&mut self, u32 resource_index) -> Result[MmioRegion, DriverError];                       # auto-unmap on remove/probe failure
-    $fn:"request_irq"(&mut self, u32 irq, $fn(IsrContext) -> IrqReturn top, Option[$fn() -> $void] bottom) -> Result[IrqHandle, DriverError];
-    $fn:"alloc_coherent"(&mut self, u64 size, u64 align) -> Result[CoherentDmaBuffer, DriverError];
-    $fn:"add_action"(&mut self, $fn() -> $void undo) -> $void;                                               # custom cleanup, LIFO
-    $fn:"enable_clock"(&mut self, str name) -> $handle[Result[$void, DriverError]];
-    $fn:"deassert_reset"(&mut self, str name) -> $handle[Result[$void, DriverError]];
-    $fn:"release_all"(&mut self) -> $void;                                                                   # called by the framework; LIFO order
+    $fn:"map_mem"(u32 resource_index) -> Result[MmioRegion, DriverError];                       # auto-unmap on remove/probe failure
+    $fn:"request_irq"(u32 irq, $fn(IsrContext) -> IrqReturn top, Option[$fn() -> $void] bottom) -> Result[IrqHandle, DriverError];
+    $fn:"alloc_coherent"(u64 size, u64 align) -> Result[CoherentDmaBuffer, DriverError];
+    $fn:"add_action"($fn() -> $void undo) -> $void;                                               # custom cleanup, LIFO
+    $fn:"enable_clock"(str name) -> $handle[Result[$void, DriverError]];
+    $fn:"deassert_reset"(str name) -> $handle[Result[$void, DriverError]];
+    $fn:"release_all"() -> $void;                                                                   # called by the framework; LIFO order
 }
 ```
 
-Everything acquired through `Devres` is released in **reverse acquisition order** when `probe` fails or the device is removed -- the guarantee that removes the classic C `goto err_*` ladder (Linux `devm_*`, Rust-for-Linux `Devres<T>`).
+Everything acquired through `Devres` is released in **reverse acquisition order** when `probe` fails or the device is removed -- the guarantee that removes the classic C `goto err_*` ladder (Linux `devm_*`, Rust-for-Linux `Devres[T]`).
 
 ---
 
@@ -159,19 +159,19 @@ $class: "MmioRegion" {
     $field: u64 size_bytes;
 
     $fn:"map"(u64 phys_base, u64 size_bytes) -> Result[MmioRegion, DriverError];       # COMPUTE: mapping is a page-table edit through the kernel VM service; fails with ErrBarUnmapped
-    $fn:"read_u8"(&self, u64 offset) -> u8;
-    $fn:"read_u16"(&self, u64 offset) -> u16;
-    $fn:"read_u32"(&self, u64 offset) -> u32;
-    $fn:"read_u64"(&self, u64 offset) -> u64;
-    $fn:"write_u8"(&self, u64 offset, u8 val) -> $void;
-    $fn:"write_u16"(&self, u64 offset, u16 val) -> $void;
-    $fn:"write_u32"(&self, u64 offset, u32 val) -> $void;
-    $fn:"write_u64"(&self, u64 offset, u64 val) -> $void;
+    $fn:"read_u8"(u64 offset) -> u8;
+    $fn:"read_u16"(u64 offset) -> u16;
+    $fn:"read_u32"(u64 offset) -> u32;
+    $fn:"read_u64"(u64 offset) -> u64;
+    $fn:"write_u8"(u64 offset, u8 val) -> $void;
+    $fn:"write_u16"(u64 offset, u16 val) -> $void;
+    $fn:"write_u32"(u64 offset, u32 val) -> $void;
+    $fn:"write_u64"(u64 offset, u64 val) -> $void;
     $fn:"memory_barrier"() -> $void;                                                   # SYNC-GATE (ordering fence)
 }
 ```
 
-(`MmioRegion` accessors take `&self`: the register file is the shared hardware state, so concurrency control is the driver's lock, not the borrow checker; the old signatures omitted the receiver entirely.)
+(`MmioRegion` accessors are shared-access operations: the register file is the shared hardware state, so concurrency control is the driver's lock, not the borrow checker; signatures carry no receiver.)
 
 ## 3.1 Access rules
 
@@ -195,7 +195,7 @@ $struct: RegDef {
     u8 width_bits;                       # 8 | 16 | 32 | 64
     RegAccess access;                    # RO | WO | RW | W1C | RC | W1S
     u64 reset_value;
-    $list<BitField> fields;
+    $list[BitField] fields;
 }
 
 $enum: RegAccess { RO, WO, RW, W1C, W1S, RC, RW1C }
@@ -203,14 +203,14 @@ $enum: RegAccess { RO, WO, RW, W1C, W1S, RC, RW1C }
 $struct: BitField { str name; u8 lsb; u8 width; RegAccess access; Option[str] enum_name; }
 
 $class: "RegisterBlock" {
-    $fn:"new"(MmioRegion region, $list<RegDef> defs) -> Result[RegisterBlock, DriverError];            # ErrRegisterOverlap on conflicting offsets
-    $fn:"read"(&self, str reg) -> Result[u64, DriverError];                                            # ErrNoSuchRegister
-    $fn:"write"(&self, str reg, u64 value) -> Result[$void, DriverError];                               # ErrRegisterReadOnly for RO
-    $fn:"read_field"(&self, str reg, str field) -> Result[u64, DriverError];
-    $fn:"modify"(&self, str reg, str field, u64 value) -> Result[$void, DriverError];                   # read-modify-write; `W1C`/`RC` fields are never read-modified-written (would clear them) -- the modify writes 0 to those bits
-    $fn:"write_field_only"(&self, str reg, str field, u64 value) -> Result[$void, DriverError];         # write-only form for W1C/WO registers: other fields written as reset value or 0
-    $fn:"wait_for"(&self, str reg, str field, u64 expected, u64 timeout_us) -> $handle[Result[$void, DriverError]];   # ASYNC poll with backoff: spin for <= 2 us, then parks on a timer and re-reads; ErrDmaTimeout-class ErrRegisterTimeout on expiry
-    $fn:"dump"(&self) -> str;                                                                          # decoded register map (for the sysdev MMIO trace viewer)
+    $fn:"new"(MmioRegion region, $list[RegDef] defs) -> Result[RegisterBlock, DriverError];            # ErrRegisterOverlap on conflicting offsets
+    $fn:"read"(str reg) -> Result[u64, DriverError];                                            # ErrNoSuchRegister
+    $fn:"write"(str reg, u64 value) -> Result[$void, DriverError];                               # ErrRegisterReadOnly for RO
+    $fn:"read_field"(str reg, str field) -> Result[u64, DriverError];
+    $fn:"modify"(str reg, str field, u64 value) -> Result[$void, DriverError];                   # read-modify-write; `W1C`/`RC` fields are never read-modified-written (would clear them) -- the modify writes 0 to those bits
+    $fn:"write_field_only"(str reg, str field, u64 value) -> Result[$void, DriverError];         # write-only form for W1C/WO registers: other fields written as reset value or 0
+    $fn:"wait_for"(str reg, str field, u64 expected, u64 timeout_us) -> $handle[Result[$void, DriverError]];   # ASYNC poll with backoff: spin for <= 2 us, then parks on a timer and re-reads; ErrDmaTimeout-class ErrRegisterTimeout on expiry
+    $fn:"dump"() -> str;                                                                          # decoded register map (for the sysdev MMIO trace viewer)
 }
 ```
 
@@ -247,9 +247,9 @@ $class: "PciDevice" {
     $field: u16 subsystem_device;
 
     $fn:"probe"(u8 bus, u8 device, u8 function) -> $handle[Result[PciDevice, DriverError]];        # ASYNC: config cycle; retries a CRS-completed config read (0x0001 vendor) up to 1 s per PCIe spec
-    $fn:"enable_bus_mastering"(&mut self) -> $handle[Result[$void, DriverError]];                    # ASYNC: sets Command.BME; verified by read-back
-    $fn:"map_bar"(&mut self, u8 bar_index) -> Result[MmioRegion, DriverError];
-    $fn:"enable_msix"(&mut self, u16 num_vectors) -> $handle[Result[MsiXTable, DriverError]];        # ASYNC (table programming + masking)
+    $fn:"enable_bus_mastering"() -> $handle[Result[$void, DriverError]];                    # ASYNC: sets Command.BME; verified by read-back
+    $fn:"map_bar"(u8 bar_index) -> Result[MmioRegion, DriverError];
+    $fn:"enable_msix"(u16 num_vectors) -> $handle[Result[MsiXTable, DriverError]];        # ASYNC (table programming + masking)
 }
 ```
 
@@ -270,22 +270,22 @@ $enum: PciExtCapability {
 }
 
 $class: "PciDeviceExt" {
-    $fn:"read_config_u8"(&self, u16 offset) -> $handle[Result[u8, DriverError]];       # ASYNC (ECAM access may be remote on hotplug paths); offsets 0..4095
-    $fn:"read_config_u16"(&self, u16 offset) -> $handle[Result[u16, DriverError]];
-    $fn:"read_config_u32"(&self, u16 offset) -> $handle[Result[u32, DriverError]];
-    $fn:"write_config_u16"(&mut self, u16 offset, u16 val) -> $handle[Result[$void, DriverError]];
-    $fn:"write_config_u32"(&mut self, u16 offset, u32 val) -> $handle[Result[$void, DriverError]];
-    $fn:"find_capability"(&self, u8 cap_id) -> $handle[Option[u8]];                    # walks the capability list (<= 48 entries, loop-guarded)
-    $fn:"find_ext_capability"(&self, u16 ext_id) -> $handle[Option[u16]];              # walks offsets from 0x100
-    $fn:"set_power_state_d0"(&mut self) -> $handle[Result[$void, DriverError]];
-    $fn:"reset_flr"(&mut self) -> $handle[Result[$void, DriverError]];                 # Function-Level Reset (100 ms settle, polls transactions-pending)
-    $fn:"size_bar"(&mut self, u8 bar_index) -> $handle[Result[u64, DriverError]];      # write all-ones, read back, restore (decode disabled during sizing)
-    $fn:"enable_device"(&mut self) -> $handle[Result[$void, DriverError]];             # Command.MEM/IO enable per BAR types
-    $fn:"disable_device"(&mut self) -> $handle[$void];
-    $fn:"set_master"(&mut self, bool on) -> $handle[Result[$void, DriverError]];
-    $fn:"link_status"(&self) -> $handle[Result[PcieLinkStatus, DriverError]];
-    $fn:"enable_msi"(&mut self, u16 vectors) -> $handle[Result[$list<u32>, DriverError]];      # legacy MSI (up to 32, power of two)
-    $fn:"alloc_irq_vectors"(&mut self, u16 min, u16 max, u8 flags) -> $handle[Result[u16, DriverError]];  # flags: MSIX|MSI|INTX, tries in that order (Linux pci_alloc_irq_vectors)
+    $fn:"read_config_u8"(u16 offset) -> $handle[Result[u8, DriverError]];       # ASYNC (ECAM access may be remote on hotplug paths); offsets 0..4095
+    $fn:"read_config_u16"(u16 offset) -> $handle[Result[u16, DriverError]];
+    $fn:"read_config_u32"(u16 offset) -> $handle[Result[u32, DriverError]];
+    $fn:"write_config_u16"(u16 offset, u16 val) -> $handle[Result[$void, DriverError]];
+    $fn:"write_config_u32"(u16 offset, u32 val) -> $handle[Result[$void, DriverError]];
+    $fn:"find_capability"(u8 cap_id) -> $handle[Option[u8]];                    # walks the capability list (<= 48 entries, loop-guarded)
+    $fn:"find_ext_capability"(u16 ext_id) -> $handle[Option[u16]];              # walks offsets from 0x100
+    $fn:"set_power_state_d0"() -> $handle[Result[$void, DriverError]];
+    $fn:"reset_flr"() -> $handle[Result[$void, DriverError]];                 # Function-Level Reset (100 ms settle, polls transactions-pending)
+    $fn:"size_bar"(u8 bar_index) -> $handle[Result[u64, DriverError]];      # write all-ones, read back, restore (decode disabled during sizing)
+    $fn:"enable_device"() -> $handle[Result[$void, DriverError]];             # Command.MEM/IO enable per BAR types
+    $fn:"disable_device"() -> $handle[$void];
+    $fn:"set_master"(bool on) -> $handle[Result[$void, DriverError]];
+    $fn:"link_status"() -> $handle[Result[PcieLinkStatus, DriverError]];
+    $fn:"enable_msi"(u16 vectors) -> $handle[Result[$list[u32], DriverError]];      # legacy MSI (up to 32, power of two)
+    $fn:"alloc_irq_vectors"(u16 min, u16 max, u8 flags) -> $handle[Result[u16, DriverError]];  # flags: MSIX|MSI|INTX, tries in that order (Linux pci_alloc_irq_vectors)
 }
 
 $struct: PcieLinkStatus { u8 speed_gts_x10; u8 width; bool training; bool dll_active; u8 max_speed_gts_x10; u8 max_width; }   # speed in tenths of GT/s: 25, 50, 80, 160, 320, 640
@@ -299,13 +299,13 @@ Rules: the standard header (offsets 0x00-0x3F) is cached at `probe`; reads of ve
 $struct: AerStatus { u32 uncorrectable; u32 correctable; u32 header_log0; u32 header_log1; u32 header_log2; u32 header_log3; bool fatal; }
 
 $class: "PciAdvanced" {
-    $fn:"aer_read_and_clear"(&mut self, &PciDevice dev) -> $handle[Result[AerStatus, DriverError]];          # ASYNC; RW1C status registers cleared after logging
-    $fn:"aer_mask"(&mut self, &PciDevice dev, u32 uncorrectable_mask, u32 correctable_mask) -> $handle[Result[$void, DriverError]];
-    $fn:"sriov_enable"(&mut self, &PciDevice pf, u16 num_vfs) -> $handle[Result[$list<PciAddress>, DriverError]];   # ErrSriovUnsupported; VF BARs derived from the PF's VF BAR array
-    $fn:"sriov_disable"(&mut self, &PciDevice pf) -> $handle[$void];
-    $fn:"ats_enable"(&mut self, &PciDevice dev, u8 stu) -> $handle[Result[$void, DriverError]];             # requires an ATS-capable IOMMU domain
-    $fn:"pasid_enable"(&mut self, &PciDevice dev) -> $handle[Result[u8, DriverError]];                       # returns max PASID width
-    $fn:"dpc_status"(&self, &PciDevice port) -> $handle[Result[u16, DriverError]];                           # Downstream Port Containment trigger status
+    $fn:"aer_read_and_clear"(&PciDevice dev) -> $handle[Result[AerStatus, DriverError]];          # ASYNC; RW1C status registers cleared after logging
+    $fn:"aer_mask"(&PciDevice dev, u32 uncorrectable_mask, u32 correctable_mask) -> $handle[Result[$void, DriverError]];
+    $fn:"sriov_enable"(&PciDevice pf, u16 num_vfs) -> $handle[Result[$list[PciAddress], DriverError]];   # ErrSriovUnsupported; VF BARs derived from the PF's VF BAR array
+    $fn:"sriov_disable"(&PciDevice pf) -> $handle[$void];
+    $fn:"ats_enable"(&PciDevice dev, u8 stu) -> $handle[Result[$void, DriverError]];             # requires an ATS-capable IOMMU domain
+    $fn:"pasid_enable"(&PciDevice dev) -> $handle[Result[u8, DriverError]];                       # returns max PASID width
+    $fn:"dpc_status"(&PciDevice port) -> $handle[Result[u16, DriverError]];                           # Downstream Port Containment trigger status
 }
 ```
 
@@ -335,32 +335,32 @@ $enum: UsbDirection { Out, In }
 $struct: UsbSetupPacket { u8 request_type; u8 request; u16 value; u16 index; u16 length; }
 
 $class: "UsbDevice" {
-    $fn:"descriptor"(&self) -> &UsbDeviceDescriptor;
-    $fn:"speed"(&self) -> UsbSpeed;
-    $fn:"configuration"(&self, u8 index) -> Result[$list<UsbInterfaceDescriptor>, DriverError];
-    $fn:"claim_interface"(&mut self, u8 number) -> $handle[Result[UsbInterface, DriverError]];       # ErrUsbBusy when another driver owns it (detach_kernel_driver option)
-    $fn:"set_configuration"(&mut self, u8 value) -> $handle[Result[$void, DriverError]];
-    $fn:"control_transfer"(&mut self, UsbSetupPacket setup, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
-    $fn:"string_descriptor"(&mut self, u8 index, u16 lang_id) -> $handle[Result[str, DriverError]];  # UTF-16LE -> UTF-8
-    $fn:"reset"(&mut self) -> $handle[Result[$void, DriverError]];
-    $fn:"clear_halt"(&mut self, u8 endpoint) -> $handle[Result[$void, DriverError]];
+    $fn:"descriptor"() -> &UsbDeviceDescriptor;
+    $fn:"speed"() -> UsbSpeed;
+    $fn:"configuration"(u8 index) -> Result[$list[UsbInterfaceDescriptor], DriverError];
+    $fn:"claim_interface"(u8 number) -> $handle[Result[UsbInterface, DriverError]];       # ErrUsbBusy when another driver owns it (detach_kernel_driver option)
+    $fn:"set_configuration"(u8 value) -> $handle[Result[$void, DriverError]];
+    $fn:"control_transfer"(UsbSetupPacket setup, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
+    $fn:"string_descriptor"(u8 index, u16 lang_id) -> $handle[Result[str, DriverError]];  # UTF-16LE -> UTF-8
+    $fn:"reset"() -> $handle[Result[$void, DriverError]];
+    $fn:"clear_halt"(u8 endpoint) -> $handle[Result[$void, DriverError]];
 }
 
 $class: "UsbInterface" {
-    $fn:"bulk_transfer"(&mut self, u8 endpoint, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
-    $fn:"interrupt_transfer"(&mut self, u8 endpoint, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
-    $fn:"submit_async"(&mut self, UsbTransfer xfer) -> $handle[Result[u32, DriverError]];             # streaming URB-style submission (isochronous requires this form)
-    $fn:"set_alt_setting"(&mut self, u8 alt) -> $handle[Result[$void, DriverError]];
-    $fn:"release"(&mut self) -> $handle[$void];
+    $fn:"bulk_transfer"(u8 endpoint, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
+    $fn:"interrupt_transfer"(u8 endpoint, &mut $buf[u8] data, u64 timeout_ms) -> $handle[Result[u32, DriverError]];
+    $fn:"submit_async"(UsbTransfer xfer) -> $handle[Result[u32, DriverError]];             # streaming URB-style submission (isochronous requires this form)
+    $fn:"set_alt_setting"(u8 alt) -> $handle[Result[$void, DriverError]];
+    $fn:"release"() -> $handle[$void];
 }
 
-$struct: UsbTransfer { u8 endpoint; UsbTransferType kind; $buf[u8] buffer; $list<(u32, u32)> iso_packets; u64 timeout_ms; bool short_not_ok; bool zero_packet; }
+$struct: UsbTransfer { u8 endpoint; UsbTransferType kind; $buf[u8] buffer; $list[(u32, u32)] iso_packets; u64 timeout_ms; bool short_not_ok; bool zero_packet; }
 
 $enum: UsbHotplugEvent { Arrived(UsbDeviceDescriptor), Left(u64 device_id) }
 
 $class: "UsbHost" {
-    $fn:"watch"(&mut self, Option[u16] vendor, Option[u16] product) -> $handle[$stream[UsbHotplugEvent]];   # see R2-G1-03
-    $fn:"open"(&self, u16 vendor, u16 product, Option[str] serial) -> $handle[Result[UsbDevice, DriverError]];
+    $fn:"watch"(Option[u16] vendor, Option[u16] product) -> $handle[$stream[UsbHotplugEvent]];   # see R2-G1-03
+    $fn:"open"(u16 vendor, u16 product, Option[str] serial) -> $handle[Result[UsbDevice, DriverError]];
 }
 ```
 
@@ -371,38 +371,38 @@ Semantics: transfers are `ASYNC`; a transfer returning `STALL` maps to `ErrUsbSt
 # 6. PLATFORM DEVICES: DEVICE TREE, ACPI & RESOURCES (`$std::driver::platform`)
 
 ```vetra
-$struct: DtNode { str path; str name; $map<str, $buf[u8]> properties; $list<u64> children; Option[u64] parent; u32 phandle; }
+$struct: DtNode { str path; str name; $map[str, $buf[u8]] properties; $list[u64] children; Option[u64] parent; u32 phandle; }
 
 $class: "DeviceTree" {
     $fn:"parse_fdt"(&$buf[u8] blob) -> Result[DeviceTree, DriverError];                  # COMPUTE; validates header magic 0xD00DFEED, totalsize, version >= 17, structure bounds
-    $fn:"find_compatible"(&self, str compatible) -> $list<u64>;
-    $fn:"read_u32"(&self, u64 node, str prop, u32 index) -> Option[u32];
-    $fn:"read_reg"(&self, u64 node, u32 index) -> Option[(u64, u64)];                    # honours #address-cells / #size-cells and `ranges` translation up the tree
-    $fn:"read_string_list"(&self, u64 node, str prop) -> $list<str>;
-    $fn:"resolve_phandle"(&self, u32 phandle) -> Option[u64];
-    $fn:"interrupt_map"(&self, u64 node, u32 index) -> Option[DeviceResource];           # `interrupt-parent` / `interrupt-map` translation
-    $fn:"overlay_apply"(&mut self, &$buf[u8] dtbo) -> Result[$void, DriverError];
+    $fn:"find_compatible"(str compatible) -> $list[u64];
+    $fn:"read_u32"(u64 node, str prop, u32 index) -> Option[u32];
+    $fn:"read_reg"(u64 node, u32 index) -> Option[(u64, u64)];                    # honours #address-cells / #size-cells and `ranges` translation up the tree
+    $fn:"read_string_list"(u64 node, str prop) -> $list[str];
+    $fn:"resolve_phandle"(u32 phandle) -> Option[u64];
+    $fn:"interrupt_map"(u64 node, u32 index) -> Option[DeviceResource];           # `interrupt-parent` / `interrupt-map` translation
+    $fn:"overlay_apply"(&$buf[u8] dtbo) -> Result[$void, DriverError];
 }
 
 $class: "AcpiDevice" {
-    $fn:"hid"(&self) -> Option[str];                                                     # _HID / _CID
-    $fn:"crs_resources"(&self) -> $handle[Result[$list<DeviceResource>, DriverError]];   # ASYNC: evaluates _CRS (AML interpreter in std-firmware)
-    $fn:"dsd_property"(&self, str key) -> Option[$buf[u8]];                              # _DSD device properties (UUID daffd814-...)
-    $fn:"power_on"(&mut self) -> $handle[Result[$void, DriverError]];                    # _PS0
+    $fn:"hid"() -> Option[str];                                                     # _HID / _CID
+    $fn:"crs_resources"() -> $handle[Result[$list[DeviceResource], DriverError]];   # ASYNC: evaluates _CRS (AML interpreter in std-firmware)
+    $fn:"dsd_property"(str key) -> Option[$buf[u8]];                              # _DSD device properties (UUID daffd814-...)
+    $fn:"power_on"() -> $handle[Result[$void, DriverError]];                    # _PS0
 }
 
 $class: "PlatformBus" {
-    $fn:"enumerate"(&mut self, &DeviceTree dt) -> $list<DeviceInfo>;                     # nodes with a `compatible` and status != "disabled"
-    $fn:"enumerate_acpi"(&mut self) -> $handle[$list<DeviceInfo>];
-    $fn:"get_clock"(&self, &DeviceInfo dev, str name) -> Result[ClockHandle, DriverError];
-    $fn:"get_reset"(&self, &DeviceInfo dev, str name) -> Result[ResetHandle, DriverError];
+    $fn:"enumerate"(&DeviceTree dt) -> $list[DeviceInfo];                     # nodes with a `compatible` and status != "disabled"
+    $fn:"enumerate_acpi"() -> $handle[$list[DeviceInfo]];
+    $fn:"get_clock"(&DeviceInfo dev, str name) -> Result[ClockHandle, DriverError];
+    $fn:"get_reset"(&DeviceInfo dev, str name) -> Result[ResetHandle, DriverError];
 }
 
 $class: "ClockHandle" {
-    $fn:"enable"(&mut self) -> $handle[Result[$void, DriverError]];
-    $fn:"disable"(&mut self) -> $handle[$void];
-    $fn:"set_rate"(&mut self, u64 hz) -> $handle[Result[u64, DriverError]];             # returns achieved rate
-    $fn:"rate"(&self) -> u64;
+    $fn:"enable"() -> $handle[Result[$void, DriverError]];
+    $fn:"disable"() -> $handle[$void];
+    $fn:"set_rate"(u64 hz) -> $handle[Result[u64, DriverError]];             # returns achieved rate
+    $fn:"rate"() -> u64;
 }
 ```
 
@@ -427,9 +427,9 @@ $class: "DmaRingBuffer" {
     $field: $atomic[u32] tail;
 
     $fn:"new"(u32 capacity) -> Result[DmaRingBuffer, DriverError];                          # capacity power of two; descriptor ring allocated coherent
-    $fn:"submit_transfer"(&mut self, u64 physical_address, u32 length, bool interrupt) -> Result[u32, DriverError];   # COMPUTE (descriptor write + release fence); ErrDmaRingFull
-    $fn:"reap_completions"(&mut self) -> $list<u32>;                                       # COMPUTE: harvests slots whose status DONE bit is set (acquire loads)
-    $fn:"wait_completion"(&mut self, u32 slot, u64 timeout_ms) -> $handle[Result[u16, DriverError]];   # ASYNC: parks until the completion IRQ; returns descriptor status; ErrDmaTimeout
+    $fn:"submit_transfer"(u64 physical_address, u32 length, bool interrupt) -> Result[u32, DriverError];   # COMPUTE (descriptor write + release fence); ErrDmaRingFull
+    $fn:"reap_completions"() -> $list[u32];                                       # COMPUTE: harvests slots whose status DONE bit is set (acquire loads)
+    $fn:"wait_completion"(u32 slot, u64 timeout_ms) -> $handle[Result[u16, DriverError]];   # ASYNC: parks until the completion IRQ; returns descriptor status; ErrDmaTimeout
 }
 ```
 
@@ -473,7 +473,7 @@ $class: "DmaAllocator" {
     $fn:"free_coherent"(CoherentDmaBuffer buf) -> $void;                                                           # SYNC-GATE only for secret buffers (constant-time zeroization)
     $fn:"sync_for_device"(&CoherentDmaBuffer buf, DmaDirection dir) -> $void;                                       # SYNC-GATE (cache clean + barrier on non-coherent targets)
     $fn:"sync_for_cpu"(&CoherentDmaBuffer buf, DmaDirection dir) -> $void;                                          # SYNC-GATE (cache invalidate + barrier)
-    $fn:"map_scatter_gather"(&IommuDomain dom, &$buf[u8] host_buf, DmaDirection dir) -> $handle[Result[$list<ScatterGatherEntry>, DriverError]];
+    $fn:"map_scatter_gather"(&IommuDomain dom, &$buf[u8] host_buf, DmaDirection dir) -> $handle[Result[$list[ScatterGatherEntry], DriverError]];
     $fn:"map_single"(&Device dev, &$buf[u8] buf, DmaDirection dir) -> $handle[Result[u64, DriverError]];            # streaming mapping, returns the bus address; bounce buffer (SWIOTLB) when the buffer lies above dma_mask
     $fn:"unmap_single"(&Device dev, u64 bus_addr, u64 len, DmaDirection dir) -> $handle[$void];
     $fn:"pool_create"(&Device dev, u64 block_size, u64 align, u64 boundary) -> Result[DmaPool, DriverError];
@@ -509,7 +509,7 @@ $class: "InterruptController" {
     $fn:"mask_irq"(u32 irq_number) -> $void;
     $fn:"unmask_irq"(u32 irq_number) -> $void;
     $fn:"free_irq"(IrqHandle h) -> $handle[$void];            # ASYNC: waits for in-flight handlers (synchronize_irq)
-    $fn:"set_affinity"(IrqHandle h, $list<u32> cpus) -> Result[$void, DriverError];
+    $fn:"set_affinity"(IrqHandle h, $list[u32] cpus) -> Result[$void, DriverError];
     $fn:"synchronize"(u32 irq_number) -> $handle[$void];
 }
 ```
@@ -643,14 +643,14 @@ Provides hardware IOMMU / VT-d / AMD-Vi / SMMU IOVA domain isolation and zero-ji
 $class: "IommuDomain" {
     $field: u32 domain_id;
     $fn:"create"(u16 pci_bdf) -> $handle[Result[IommuDomain, DriverError]];                       # ASYNC: allocates root/context entries
-    $fn:"map_iova"(&mut self, u64 iova_addr, u64 phys_addr, u64 size_bytes, bool device_writable) -> $handle[Result[$void, DriverError]];    # page-table commit is a SYNC-GATE
-    $fn:"unmap_iova"(&mut self, u64 iova_addr, u64 size_bytes) -> $handle[Result[$void, DriverError]];                                      # IOTLB invalidate + wait descriptor is a SYNC-GATE
-    $fn:"attach_device"(&mut self, u16 pci_bdf) -> $handle[Result[$void, DriverError]];
-    $fn:"detach_device"(&mut self, u16 pci_bdf) -> $handle[$void];
-    $fn:"enable_ats"(&mut self, u16 pci_bdf) -> $handle[Result[$void, DriverError]];
-    $fn:"bind_pasid"(&mut self, u16 pci_bdf, u32 pasid, u64 process_page_table_root) -> $handle[Result[$void, DriverError]];
-    $fn:"fault_handler"(&mut self, $fn(IommuFault) -> $void h) -> $void;                          # DMA remapping fault records
-    $fn:"stats"(&self) -> IommuStats;
+    $fn:"map_iova"(u64 iova_addr, u64 phys_addr, u64 size_bytes, bool device_writable) -> $handle[Result[$void, DriverError]];    # page-table commit is a SYNC-GATE
+    $fn:"unmap_iova"(u64 iova_addr, u64 size_bytes) -> $handle[Result[$void, DriverError]];                                      # IOTLB invalidate + wait descriptor is a SYNC-GATE
+    $fn:"attach_device"(u16 pci_bdf) -> $handle[Result[$void, DriverError]];
+    $fn:"detach_device"(u16 pci_bdf) -> $handle[$void];
+    $fn:"enable_ats"(u16 pci_bdf) -> $handle[Result[$void, DriverError]];
+    $fn:"bind_pasid"(u16 pci_bdf, u32 pasid, u64 process_page_table_root) -> $handle[Result[$void, DriverError]];
+    $fn:"fault_handler"($fn(IommuFault) -> $void h) -> $void;                          # DMA remapping fault records
+    $fn:"stats"() -> IommuStats;
 }
 
 $struct: IommuFault { u16 bdf; u64 iova; bool write; u8 reason; Option[u32] pasid; }
@@ -675,23 +675,23 @@ $enum: PmMessage { SystemSuspend, SystemHibernate, SystemResume, RuntimeSuspend,
 $struct: RuntimePmPolicy { u64 autosuspend_delay_ms; bool wakeup_capable; bool enabled; }
 
 $class: "PowerManager" {
-    $fn:"set_state"(&mut self, &mut Device dev, PowerState target) -> $handle[Result[$void, DriverError]];     # PM Control/Status write + D3hot->D0 recovery delay (10 ms) per PCI PM spec
-    $fn:"runtime_get"(&mut self, &mut Device dev) -> $handle[Result[$void, DriverError]];                       # resume if suspended, take a usage reference
-    $fn:"runtime_put_autosuspend"(&mut self, &mut Device dev) -> $void;                                         # drop reference, start the autosuspend timer
-    $fn:"set_policy"(&mut self, &mut Device dev, RuntimePmPolicy p) -> $void;
-    $fn:"save_config_space"(&mut self, &PciDevice dev) -> $handle[Result[$buf[u8], DriverError]];              # 256 B + extended caps relevant to restore
-    $fn:"restore_config_space"(&mut self, &PciDevice dev, &$buf[u8] saved) -> $handle[Result[$void, DriverError]];
-    $fn:"enable_wake"(&mut self, &mut Device dev, bool on) -> $handle[Result[$void, DriverError]];             # PME# / USB remote wake
-    $fn:"aspm_policy"(&mut self, &PciDevice dev, AspmPolicy p) -> $handle[Result[$void, DriverError]];
+    $fn:"set_state"(&mut Device dev, PowerState target) -> $handle[Result[$void, DriverError]];     # PM Control/Status write + D3hot->D0 recovery delay (10 ms) per PCI PM spec
+    $fn:"runtime_get"(&mut Device dev) -> $handle[Result[$void, DriverError]];                       # resume if suspended, take a usage reference
+    $fn:"runtime_put_autosuspend"(&mut Device dev) -> $void;                                         # drop reference, start the autosuspend timer
+    $fn:"set_policy"(&mut Device dev, RuntimePmPolicy p) -> $void;
+    $fn:"save_config_space"(&PciDevice dev) -> $handle[Result[$buf[u8], DriverError]];              # 256 B + extended caps relevant to restore
+    $fn:"restore_config_space"(&PciDevice dev, &$buf[u8] saved) -> $handle[Result[$void, DriverError]];
+    $fn:"enable_wake"(&mut Device dev, bool on) -> $handle[Result[$void, DriverError]];             # PME# / USB remote wake
+    $fn:"aspm_policy"(&PciDevice dev, AspmPolicy p) -> $handle[Result[$void, DriverError]];
 }
 $enum: AspmPolicy { Disabled, L0s, L1, L0sL1, L1Substates }
 
 $enum: HotplugEvent { Insertion(DeviceInfo), OrderlyRemoval(u64 device_id), SurpriseRemoval(u64 device_id), LinkDown(u64 port_id) }
 
 $class: "HotplugManager" {
-    $fn:"subscribe"(&mut self, BusKind bus) -> $handle[$stream[HotplugEvent]];                                  # see R2-G1-03
-    $fn:"request_eject"(&mut self, u64 device_id) -> $handle[Result[$void, DriverError]];                        # attention-button / `echo 1 > remove` equivalent
-    $fn:"rescan"(&mut self, BusKind bus) -> $handle[$list<DeviceInfo>];
+    $fn:"subscribe"(BusKind bus) -> $handle[$stream[HotplugEvent]];                                  # see R2-G1-03
+    $fn:"request_eject"(u64 device_id) -> $handle[Result[$void, DriverError]];                        # attention-button / `echo 1 > remove` equivalent
+    $fn:"rescan"(BusKind bus) -> $handle[$list[DeviceInfo]];
 }
 ```
 
@@ -711,21 +711,21 @@ $class: "CharDevice" {
 }
 
 $struct: CharDeviceOps {
-    $fn(&mut self, u32 flags) -> $handle[Result[$void, DriverError]] open;
-    $fn(&mut self, &mut $buf[u8], u64 offset) -> $handle[Result[u32, DriverError]] read;
-    $fn(&mut self, &$buf[u8], u64 offset) -> $handle[Result[u32, DriverError]] write;
-    $fn(&mut self, u32 cmd, &mut $buf[u8] arg) -> $handle[Result[i64, DriverError]] ioctl;
-    $fn(&mut self, u64 length, u64 offset) -> $handle[Result[MmioRegion, DriverError]] mmap;
-    $fn(&mut self, u32 events) -> $handle[u32] poll;
-    $fn(&mut self) -> $handle[$void] release;
+    $fn(u32 flags) -> $handle[Result[$void, DriverError]] open;
+    $fn(&mut $buf[u8], u64 offset) -> $handle[Result[u32, DriverError]] read;
+    $fn(&$buf[u8], u64 offset) -> $handle[Result[u32, DriverError]] write;
+    $fn(u32 cmd, &mut $buf[u8] arg) -> $handle[Result[i64, DriverError]] ioctl;
+    $fn(u64 length, u64 offset) -> $handle[Result[MmioRegion, DriverError]] mmap;
+    $fn(u32 events) -> $handle[u32] poll;
+    $fn() -> $handle[$void] release;
 }
 
 $class: "VfioDevice" {
     $fn:"open"(str group_path) -> $handle[Result[VfioDevice, DriverError]];
-    $fn:"map_region"(&mut self, u32 region_index) -> Result[MmioRegion, DriverError];
-    $fn:"irq_eventfd"(&mut self, u32 index, u32 vector) -> $handle[Result[$handle[u64], DriverError]];    # interrupts delivered as a completion handle
-    $fn:"dma_map"(&mut self, u64 iova, &$buf[u8] host, bool writable) -> $handle[Result[$void, DriverError]];   # container-level IOMMU mapping
-    $fn:"reset"(&mut self) -> $handle[Result[$void, DriverError]];
+    $fn:"map_region"(u32 region_index) -> Result[MmioRegion, DriverError];
+    $fn:"irq_eventfd"(u32 index, u32 vector) -> $handle[Result[$handle[u64], DriverError]];    # interrupts delivered as a completion handle
+    $fn:"dma_map"(u64 iova, &$buf[u8] host, bool writable) -> $handle[Result[$void, DriverError]];   # container-level IOMMU mapping
+    $fn:"reset"() -> $handle[Result[$void, DriverError]];
 }
 ```
 
@@ -804,11 +804,11 @@ $struct: SensorState { RegisterBlock regs; DmaRingBuffer ring; IrqHandle irq; }
 $struct: SensorDriver { }
 
 $impl: Driver for SensorDriver {
-    $fn:"name"(&self) -> str { "vt-sensor" }
-    $fn:"id_table"(&self) -> $list<DeviceId> {
+    $fn:"name"() -> str { "vt-sensor" }
+    $fn:"id_table"() -> $list[DeviceId] {
         [ DeviceId { bus: BusKind::Pci, vendor: Some(0x1de1u32), device: Some(0x0042u32), sub_vendor: None, sub_device: None, class_code: None, class_mask: None, compatible: None, driver_data: 1u64 } ]
     }
-    $fn:"probe"(&mut self, &mut Device dev, &DeviceId matched) -> $handle[Result[$void, DriverError]] {
+    $fn:"probe"(&mut Device dev, &DeviceId matched) -> $handle[Result[$void, DriverError]] {
         $var: MmioRegion bar0 <- dev.devres().map_mem(0u32)?;
         $var: RegisterBlock regs <- RegisterBlock::new(bar0, SENSOR_REGS)?;
         await regs.modify("CTRL", "RESET", 1u64)?;
@@ -816,13 +816,13 @@ $impl: Driver for SensorDriver {
         $var: DmaRingBuffer ring <- DmaRingBuffer::new(256u32)?;
         $var: IrqHandle irq <- dev.devres().request_irq(
             dev.resource_irq(0u32).unwrap(),
-            ($fn(IsrContext c) -> IrqReturn { regs.write_field_only("INT_STATUS", "DONE", 1u64); IrqReturn::WakeBottomHalf }),
-            Some($fn() -> $void { process_samples(ring); })
+            $lambda(IsrContext c): regs.write_field_only("INT_STATUS", "DONE", 1u64); $ret IrqReturn::WakeBottomHalf,
+            Some($lambda: process_samples(ring))
         )?;
         dev.set_drvdata(encode_state(SensorState { regs: regs, ring: ring, irq: irq }));
         $ret Ok(());
     }
-    $fn:"remove"(&mut self, &mut Device dev) -> $handle[$void] {
+    $fn:"remove"(&mut Device dev) -> $handle[$void] {
         # IRQ, mapping and DMA memory are released by Devres in reverse order
     }
 }
@@ -881,18 +881,18 @@ The band `E10230..E10259` is fully allocated (30 of 30).
 
 ```vetra
 $class: "MmioRegionExt" {
-    $fn:"read_u32_checked"(&self, u64 offset) -> Result[u32, DriverError];
-    $fn:"write_u32_checked"(&self, u64 offset, u32 val) -> Result[$void, DriverError];
+    $fn:"read_u32_checked"(u64 offset) -> Result[u32, DriverError];
+    $fn:"write_u32_checked"(u64 offset, u32 val) -> Result[$void, DriverError];
     $fn:"fence"(MemoryBarrierKind kind) -> $void;                                           # SYNC-GATE
-    $fn:"unmap"(&mut self) -> $void;
-    $fn:"is_hot_unplugged"(&self, u64 vendor_reg_offset) -> bool; # Checks 0xFFFF_FFFF
+    $fn:"unmap"() -> $void;
+    $fn:"is_hot_unplugged"(u64 vendor_reg_offset) -> bool; # Checks 0xFFFF_FFFF
     $fn:"map_wc"(u64 phys_base, u64 size_bytes) -> Result[MmioRegion, DriverError];         # write-combining (framebuffers, prefetchable BARs)
-    $fn:"copy_to_device"(&self, u64 offset, &$buf[u8] src) -> Result[$void, DriverError];   # width-aware memcpy_toio (never uses `rep movs` on UC mappings where unsafe)
-    $fn:"copy_from_device"(&self, u64 offset, &mut $buf[u8] dst) -> Result[$void, DriverError];
-    $fn:"read_u32_le"(&self, u64 offset) -> u32;
-    $fn:"read_u32_be"(&self, u64 offset) -> u32;
-    $fn:"write_u32_le"(&self, u64 offset, u32 v) -> $void;
-    $fn:"write_u32_be"(&self, u64 offset, u32 v) -> $void;
+    $fn:"copy_to_device"(u64 offset, &$buf[u8] src) -> Result[$void, DriverError];   # width-aware memcpy_toio (never uses `rep movs` on UC mappings where unsafe)
+    $fn:"copy_from_device"(u64 offset, &mut $buf[u8] dst) -> Result[$void, DriverError];
+    $fn:"read_u32_le"(u64 offset) -> u32;
+    $fn:"read_u32_be"(u64 offset) -> u32;
+    $fn:"write_u32_le"(u64 offset, u32 v) -> $void;
+    $fn:"write_u32_be"(u64 offset, u32 v) -> $void;
 }
 ```
 
@@ -989,7 +989,7 @@ $test: "driver_devres_lifo_on_probe_failure" {
 
 $bench: "driver_ring_submit_reap" {
     $var: DmaRingBuffer r <- DmaRingBuffer::new(1024u32).unwrap();
-    bench_iter(|| { r.submit_transfer(0x1000u64, 64u32, $false).unwrap(); r.reap_completions() });   # target < 150 ns (host-side, descriptors pre-completed by the mock)
+    bench_iter($lambda: r.submit_transfer(0x1000u64, 64u32, $false).unwrap(); r.reap_completions());   # target < 150 ns (host-side, descriptors pre-completed by the mock)
 }
 ```
 

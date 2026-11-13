@@ -153,50 +153,50 @@ $struct: TreeStruct {
     usize max_depth;
     usize n_outputs;
     usize n_features;
-    $mtd: "children_left"($self_ref) -> $arr[i64];     # -1 for leaves
-    $mtd: "children_right"($self_ref) -> $arr[i64];
-    $mtd: "feature"($self_ref) -> $arr[i64];
-    $mtd: "threshold"($self_ref) -> $arr[float64];
-    $mtd: "impurity"($self_ref) -> $arr[float64];
-    $mtd: "n_node_samples"($self_ref) -> $arr[usize];
-    $mtd: "weighted_n_node_samples"($self_ref) -> $arr[float64];
-    $mtd: "missing_go_to_left"($self_ref) -> $arr[bool];
-    $mtd: "value"($self_ref) -> Tensor[float64];
-    $mtd: "compute_node_depths"($self_ref) -> $arr[usize];            # O(node_count)
-    $mtd: "compute_feature_importances"($self_ref, bool normalize <- true) -> $arr[float64];
+    $mtd: "children_left"() -> $arr[i64];     # -1 for leaves
+    $mtd: "children_right"() -> $arr[i64];
+    $mtd: "feature"() -> $arr[i64];
+    $mtd: "threshold"() -> $arr[float64];
+    $mtd: "impurity"() -> $arr[float64];
+    $mtd: "n_node_samples"() -> $arr[usize];
+    $mtd: "weighted_n_node_samples"() -> $arr[float64];
+    $mtd: "missing_go_to_left"() -> $arr[bool];
+    $mtd: "value"() -> Tensor[float64];
+    $mtd: "compute_node_depths"() -> $arr[usize];            # O(node_count)
+    $mtd: "compute_feature_importances"(bool normalize <- true) -> $arr[float64];
 }
 
 $cls: "DecisionTreeClassifier" {
     $field: $tree[DecisionNodePayload] tree_container_; $field: TreeStruct tree_; $field: $arr[i64] classes_; $field: $arr[float64] feature_importances_;
     $field: usize n_features_in_; $field: usize n_outputs_;
     $mtd: "new"(str criterion <- "gini", str splitter <- "best", Option[usize] max_depth <- None, usize min_samples_split <- 2u, usize min_samples_leaf <- 1u, float64 ccp_alpha <- 0.0, Option[u64] random_state <- None, Option[usize] max_leaf_nodes <- None, float64 min_impurity_decrease <- 0.0, Option[ClassWeight] class_weight <- None, Option[$arr[i8]] monotonic_cst <- None) -> DecisionTreeClassifier;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[DecisionTreeClassifier, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "predict_log_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "apply"($self_ref, &Mat[float64] X) -> Result[$arr[usize], TreeEnsembleError];            # leaf id per row
-    $mtd: "decision_path"($self_ref, &Mat[float64] X) -> Result[CsrMat[u8], TreeEnsembleError];     # rows x node_count indicator
-    $mtd: "get_depth"($self_ref) -> usize;
-    $mtd: "get_n_leaves"($self_ref) -> usize;
-    $mtd: "score"($self_ref, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, TreeEnsembleError];
-    $mtd: "cost_complexity_pruning_path"($self_ref, &Mat[float64] X, &$arr[i64] y) -> Result[($arr[float64] ccp_alphas, $arr[float64] impurities), TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[DecisionTreeClassifier, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "predict_log_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "apply"(&Mat[float64] X) -> Result[$arr[usize], TreeEnsembleError];            # leaf id per row
+    $mtd: "decision_path"(&Mat[float64] X) -> Result[CsrMat[u8], TreeEnsembleError];     # rows x node_count indicator
+    $mtd: "get_depth"() -> usize;
+    $mtd: "get_n_leaves"() -> usize;
+    $mtd: "score"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, TreeEnsembleError];
+    $mtd: "cost_complexity_pruning_path"(&Mat[float64] X, &$arr[i64] y) -> Result[($arr[float64] ccp_alphas, $arr[float64] impurities), TreeEnsembleError];
 }
 
 $cls: "DecisionTreeRegressor" {
     $field: $tree[DecisionNodePayload] tree_container_; $field: TreeStruct tree_; $field: $arr[float64] feature_importances_;
     $field: usize n_features_in_; $field: usize n_outputs_;
     $mtd: "new"(str criterion <- "squared_error", str splitter <- "best", Option[usize] max_depth <- None, usize min_samples_split <- 2u, usize min_samples_leaf <- 1u, float64 ccp_alpha <- 0.0, Option[u64] random_state <- None, Option[usize] max_leaf_nodes <- None, float64 min_impurity_decrease <- 0.0, Option[$arr[i8]] monotonic_cst <- None) -> DecisionTreeRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[DecisionTreeRegressor, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
-    $mtd: "apply"($self_ref, &Mat[float64] X) -> Result[$arr[usize], TreeEnsembleError];
-    $mtd: "decision_path"($self_ref, &Mat[float64] X) -> Result[CsrMat[u8], TreeEnsembleError];
-    $mtd: "get_depth"($self_ref) -> usize;
-    $mtd: "get_n_leaves"($self_ref) -> usize;
-    $mtd: "cost_complexity_pruning_path"($self_ref, &Mat[float64] X, &$arr[float64] y) -> Result[($arr[float64] ccp_alphas, $arr[float64] impurities), TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[DecisionTreeRegressor, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
+    $mtd: "apply"(&Mat[float64] X) -> Result[$arr[usize], TreeEnsembleError];
+    $mtd: "decision_path"(&Mat[float64] X) -> Result[CsrMat[u8], TreeEnsembleError];
+    $mtd: "get_depth"() -> usize;
+    $mtd: "get_n_leaves"() -> usize;
+    $mtd: "cost_complexity_pruning_path"(&Mat[float64] X, &$arr[float64] y) -> Result[($arr[float64] ccp_alphas, $arr[float64] impurities), TreeEnsembleError];
 }
 
-$cls: "ExtraTreeClassifier" { $field: $tree[DecisionNodePayload] tree_container_; $mtd: "new"(str criterion <- "gini", Option[usize] max_depth <- None, Option[u64] random_state <- None) -> ExtraTreeClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[ExtraTreeClassifier, TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "ExtraTreeRegressor" { $field: $tree[DecisionNodePayload] tree_container_; $mtd: "new"(str criterion <- "squared_error", Option[usize] max_depth <- None, Option[u64] random_state <- None) -> ExtraTreeRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[ExtraTreeRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "ExtraTreeClassifier" { $field: $tree[DecisionNodePayload] tree_container_; $mtd: "new"(str criterion <- "gini", Option[usize] max_depth <- None, Option[u64] random_state <- None) -> ExtraTreeClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[ExtraTreeClassifier, TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "ExtraTreeRegressor" { $field: $tree[DecisionNodePayload] tree_container_; $mtd: "new"(str criterion <- "squared_error", Option[usize] max_depth <- None, Option[u64] random_state <- None) -> ExtraTreeRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[ExtraTreeRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
 
 $fn: "export_text"(const &$tree[DecisionNodePayload] tree, Option[&$list[String]] feature_names <- None, usize max_depth <- 10u, usize decimals <- 2u, bool show_weights <- false) -> String;
 $fn: "export_graphviz"(const &$tree[DecisionNodePayload] tree, Option[&$list[String]] feature_names <- None, Option[&$list[String]] class_names <- None, bool filled <- true, bool rounded <- false, bool proportion <- false, bool impurity <- true) -> String;
@@ -242,79 +242,79 @@ $cls: "RandomForestClassifier" {
     $field: $trees[DecisionTreeClassifier] estimators_; $field: $arr[float64] feature_importances_; $field: Option[float64] oob_score_;
     $field: Option[Mat[float64]] oob_decision_function_; $field: $arr[i64] classes_; $field: usize n_features_in_;
     $mtd: "new"(usize n_estimators <- 100u, str criterion <- "gini", Option[usize] max_depth <- None, str max_features <- "sqrt", bool bootstrap <- true, bool oob_score <- false, Option[usize] max_samples <- None, Option[ClassWeight] class_weight <- None, float64 ccp_alpha <- 0.0, Option[u64] random_state <- None, Option[usize] n_jobs <- None, bool warm_start <- false) -> RandomForestClassifier;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[RandomForestClassifier, TreeEnsembleError];
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[RandomForestClassifier, TreeEnsembleError]];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "apply"($self_ref, &Mat[float64] X) -> Result[Mat[usize], TreeEnsembleError];            # [n_samples, n_estimators] leaf ids
-    $mtd: "decision_path"($self_ref, &Mat[float64] X) -> Result[(CsrMat[u8] indicator, $arr[usize] n_nodes_ptr), TreeEnsembleError];
-    $mtd: "score"($self_ref, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[RandomForestClassifier, TreeEnsembleError];
+    $mtd: "fit_async"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[RandomForestClassifier, TreeEnsembleError]];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "apply"(&Mat[float64] X) -> Result[Mat[usize], TreeEnsembleError];            # [n_samples, n_estimators] leaf ids
+    $mtd: "decision_path"(&Mat[float64] X) -> Result[(CsrMat[u8] indicator, $arr[usize] n_nodes_ptr), TreeEnsembleError];
+    $mtd: "score"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, TreeEnsembleError];
 }
 
 $cls: "RandomForestRegressor" {
     $field: $trees[DecisionTreeRegressor] estimators_; $field: $arr[float64] feature_importances_; $field: Option[float64] oob_score_; $field: Option[$arr[float64]] oob_prediction_;
     $mtd: "new"(usize n_estimators <- 100u, str criterion <- "squared_error", Option[usize] max_depth <- None, float64 max_features <- 1.0, bool bootstrap <- true, bool oob_score <- false, Option[usize] max_samples <- None, Option[u64] random_state <- None, Option[usize] n_jobs <- None, bool warm_start <- false) -> RandomForestRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[RandomForestRegressor, TreeEnsembleError];
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[RandomForestRegressor, TreeEnsembleError]];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
-    $mtd: "predict_quantiles"($self_ref, &Mat[float64] X, &$arr[float64] quantiles) -> Result[Mat[float64], TreeEnsembleError];   # quantile regression forest: weighted leaf-sample quantiles
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[RandomForestRegressor, TreeEnsembleError];
+    $mtd: "fit_async"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[RandomForestRegressor, TreeEnsembleError]];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
+    $mtd: "predict_quantiles"(&Mat[float64] X, &$arr[float64] quantiles) -> Result[Mat[float64], TreeEnsembleError];   # quantile regression forest: weighted leaf-sample quantiles
 }
 
-$cls: "ExtraTreesClassifier" { $field: $trees[ExtraTreeClassifier] estimators_; $field: $arr[float64] feature_importances_; $mtd: "new"(usize n_estimators <- 100u, Option[usize] max_depth <- None, bool bootstrap <- false, bool oob_score <- false, Option[u64] random_state <- None, Option[usize] n_jobs <- None) -> ExtraTreesClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[ExtraTreesClassifier, TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "ExtraTreesRegressor" { $field: $trees[ExtraTreeRegressor] estimators_; $field: $arr[float64] feature_importances_; $mtd: "new"(usize n_estimators <- 100u, Option[usize] max_depth <- None, bool bootstrap <- false, Option[u64] random_state <- None, Option[usize] n_jobs <- None) -> ExtraTreesRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[ExtraTreesRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "ExtraTreesClassifier" { $field: $trees[ExtraTreeClassifier] estimators_; $field: $arr[float64] feature_importances_; $mtd: "new"(usize n_estimators <- 100u, Option[usize] max_depth <- None, bool bootstrap <- false, bool oob_score <- false, Option[u64] random_state <- None, Option[usize] n_jobs <- None) -> ExtraTreesClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[ExtraTreesClassifier, TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "ExtraTreesRegressor" { $field: $trees[ExtraTreeRegressor] estimators_; $field: $arr[float64] feature_importances_; $mtd: "new"(usize n_estimators <- 100u, Option[usize] max_depth <- None, bool bootstrap <- false, Option[u64] random_state <- None, Option[usize] n_jobs <- None) -> ExtraTreesRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[ExtraTreesRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
 
 $cls: "GradientBoostingClassifier" {
     $field: $trees[DecisionTreeRegressor] estimators_; $field: $arr[float64] train_score_; $field: $arr[float64] feature_importances_; $field: usize n_estimators_; $field: Option[$arr[float64]] oob_improvement_;
     $mtd: "new"(str loss <- "log_loss", float64 learning_rate <- 0.1, usize n_estimators <- 100u, float64 subsample <- 1.0, usize max_depth <- 3u, str criterion <- "friedman_mse", Option[usize] n_iter_no_change <- None, float64 validation_fraction <- 0.1, float64 tol <- 1e-4, Option[u64] random_state <- None) -> GradientBoostingClassifier;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[GradientBoostingClassifier, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "decision_function"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];   # raw additive scores (log-odds)
-    $mtd: "staged_predict_proba"($self_ref, &Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
-    $mtd: "staged_decision_function"($self_ref, &Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[GradientBoostingClassifier, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "decision_function"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];   # raw additive scores (log-odds)
+    $mtd: "staged_predict_proba"(&Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
+    $mtd: "staged_decision_function"(&Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
 }
 
 $cls: "GradientBoostingRegressor" {
     $field: $trees[DecisionTreeRegressor] estimators_; $field: $arr[float64] train_score_; $field: $arr[float64] feature_importances_; $field: usize n_estimators_;
     $mtd: "new"(str loss <- "squared_error", float64 learning_rate <- 0.1, usize n_estimators <- 100u, usize max_depth <- 3u, float64 alpha <- 0.9, float64 subsample <- 1.0, Option[usize] n_iter_no_change <- None, float64 validation_fraction <- 0.1, Option[u64] random_state <- None) -> GradientBoostingRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[GradientBoostingRegressor, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
-    $mtd: "staged_predict"($self_ref, &Mat[float64] X) -> Result[$list[$arr[float64]], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[GradientBoostingRegressor, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
+    $mtd: "staged_predict"(&Mat[float64] X) -> Result[$list[$arr[float64]], TreeEnsembleError];
 }
 
 $cls: "HistGradientBoostingClassifier" { # LightGBM-style 256-bin histogram GBDT using $trees & $buf in $vmem.$tier0_cache
     $field: $trees[HistNodePayload] forest_; $field: $buf[uint64:256] hist_bins_; $field: u32 n_iter_; $field: bool is_categorical_;
     $field: $arr[float64] train_score_; $field: Option[$arr[float64]] validation_score_; $field: $arr[i64] classes_; $field: u32 n_trees_per_iteration_;
     $mtd: "new"(str loss <- "log_loss", float64 learning_rate <- 0.1, u32 max_iter <- 100u, usize max_leaf_nodes <- 31u, Option[usize] max_depth <- None, usize min_samples_leaf <- 20u, float64 l2_regularization <- 0.0, usize max_bins <- 255u, Option[$arr[usize]] categorical_features <- None, Option[$arr[i8]] monotonic_cst <- None, Option[$list[$list[usize]]] interaction_cst <- None, Option[bool] early_stopping <- None, str scoring <- "loss", float64 validation_fraction <- 0.1, u32 n_iter_no_change <- 10u, float64 tol <- 1e-7, Option[ClassWeight] class_weight <- None, Option[u64] random_state <- None) -> HistGradientBoostingClassifier;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[HistGradientBoostingClassifier, TreeEnsembleError];
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[HistGradientBoostingClassifier, TreeEnsembleError]];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "decision_function"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "staged_predict_proba"($self_ref, &Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[HistGradientBoostingClassifier, TreeEnsembleError];
+    $mtd: "fit_async"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[HistGradientBoostingClassifier, TreeEnsembleError]];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "decision_function"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "staged_predict_proba"(&Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError];
 }
 
 $cls: "HistGradientBoostingRegressor" {
     $field: $trees[HistNodePayload] forest_; $field: $buf[uint64:256] hist_bins_; $field: u32 n_iter_; $field: $arr[float64] train_score_;
     $mtd: "new"(str loss <- "squared_error", float64 learning_rate <- 0.1, u32 max_iter <- 100u, usize max_leaf_nodes <- 31u, Option[usize] max_depth <- None, usize min_samples_leaf <- 20u, float64 l2_regularization <- 0.0, usize max_bins <- 255u, float64 quantile <- 0.5, Option[$arr[usize]] categorical_features <- None, Option[$arr[i8]] monotonic_cst <- None, Option[bool] early_stopping <- None, u32 n_iter_no_change <- 10u, Option[u64] random_state <- None) -> HistGradientBoostingRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[HistGradientBoostingRegressor, TreeEnsembleError];
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[HistGradientBoostingRegressor, TreeEnsembleError]];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
-    $mtd: "staged_predict"($self_ref, &Mat[float64] X) -> Result[$list[$arr[float64]], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[HistGradientBoostingRegressor, TreeEnsembleError];
+    $mtd: "fit_async"(&Mat[float64] X, &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> $handle[Result[HistGradientBoostingRegressor, TreeEnsembleError]];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
+    $mtd: "staged_predict"(&Mat[float64] X) -> Result[$list[$arr[float64]], TreeEnsembleError];
 }
 
-$cls: "AdaBoostClassifier" { $field: $trees[DecisionTreeClassifier] estimators_; $field: $arr[float64] estimator_weights_; $field: $arr[float64] estimator_errors_; $mtd: "new"(usize n_estimators <- 50u, float64 learning_rate <- 1.0, Option[u64] random_state <- None) -> AdaBoostClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[AdaBoostClassifier, TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "staged_predict"($self_ref, &Mat[float64] X) -> Result[$list[$arr[i64]], TreeEnsembleError]; }
-$cls: "AdaBoostRegressor" { $field: $trees[DecisionTreeRegressor] estimators_; $field: $arr[float64] estimator_weights_; $mtd: "new"(usize n_estimators <- 50u, float64 learning_rate <- 1.0, str loss <- "linear", Option[u64] random_state <- None) -> AdaBoostRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[AdaBoostRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
-$cls: "BaggingClassifier" { $field: $trees[BaseEstimator] estimators_; $field: $list[$arr[usize]] estimators_features_; $field: Option[float64] oob_score_; $mtd: "new"[E: ClassifierMixin](Option[E] estimator <- None, usize n_estimators <- 10u, float64 max_samples <- 1.0, float64 max_features <- 1.0, bool bootstrap <- true, bool bootstrap_features <- false, bool oob_score <- false, Option[u64] random_state <- None) -> BaggingClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[BaggingClassifier, TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "BaggingRegressor" { $field: $trees[BaseEstimator] estimators_; $mtd: "new"[E: RegressorMixin](Option[E] estimator <- None, usize n_estimators <- 10u, float64 max_samples <- 1.0, float64 max_features <- 1.0, bool bootstrap <- true, bool oob_score <- false, Option[u64] random_state <- None) -> BaggingRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[BaggingRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "AdaBoostClassifier" { $field: $trees[DecisionTreeClassifier] estimators_; $field: $arr[float64] estimator_weights_; $field: $arr[float64] estimator_errors_; $mtd: "new"(usize n_estimators <- 50u, float64 learning_rate <- 1.0, Option[u64] random_state <- None) -> AdaBoostClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[AdaBoostClassifier, TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "staged_predict"(&Mat[float64] X) -> Result[$list[$arr[i64]], TreeEnsembleError]; }
+$cls: "AdaBoostRegressor" { $field: $trees[DecisionTreeRegressor] estimators_; $field: $arr[float64] estimator_weights_; $mtd: "new"(usize n_estimators <- 50u, float64 learning_rate <- 1.0, str loss <- "linear", Option[u64] random_state <- None) -> AdaBoostRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[AdaBoostRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "BaggingClassifier" { $field: $trees[BaseEstimator] estimators_; $field: $list[$arr[usize]] estimators_features_; $field: Option[float64] oob_score_; $mtd: "new"[E: ClassifierMixin](Option[E] estimator <- None, usize n_estimators <- 10u, float64 max_samples <- 1.0, float64 max_features <- 1.0, bool bootstrap <- true, bool bootstrap_features <- false, bool oob_score <- false, Option[u64] random_state <- None) -> BaggingClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[BaggingClassifier, TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "BaggingRegressor" { $field: $trees[BaseEstimator] estimators_; $mtd: "new"[E: RegressorMixin](Option[E] estimator <- None, usize n_estimators <- 10u, float64 max_samples <- 1.0, float64 max_features <- 1.0, bool bootstrap <- true, bool oob_score <- false, Option[u64] random_state <- None) -> BaggingRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[BaggingRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
 
-$cls: "VotingClassifier" { $mtd: "new"(&$list[(String, BaseEstimator)] estimators, str voting <- "hard", Option[$arr[float64]] weights <- None, bool flatten_transform <- true) -> VotingClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[VotingClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "VotingRegressor" { $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[$arr[float64]] weights <- None) -> VotingRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[VotingRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "StackingClassifier" { $field: $graph[EnsembleStageEdge] stacking_dag_; $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[BaseEstimator] final_estimator <- None, u32 cv <- 5u, str stack_method <- "auto", bool passthrough <- false) -> StackingClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[StackingClassifier, TreeEnsembleError]; $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[i64] y) -> $handle[Result[StackingClassifier, TreeEnsembleError]]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "StackingRegressor" { $field: $graph[EnsembleStageEdge] stacking_dag_; $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[BaseEstimator] final_estimator <- None, u32 cv <- 5u, bool passthrough <- false) -> StackingRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[StackingRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "VotingClassifier" { $mtd: "new"(&$list[(String, BaseEstimator)] estimators, str voting <- "hard", Option[$arr[float64]] weights <- None, bool flatten_transform <- true) -> VotingClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[VotingClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "VotingRegressor" { $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[$arr[float64]] weights <- None) -> VotingRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[VotingRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "StackingClassifier" { $field: $graph[EnsembleStageEdge] stacking_dag_; $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[BaseEstimator] final_estimator <- None, u32 cv <- 5u, str stack_method <- "auto", bool passthrough <- false) -> StackingClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[StackingClassifier, TreeEnsembleError]; $mtd: "fit_async"(&Mat[float64] X, &$arr[i64] y) -> $handle[Result[StackingClassifier, TreeEnsembleError]]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "StackingRegressor" { $field: $graph[EnsembleStageEdge] stacking_dag_; $mtd: "new"(&$list[(String, BaseEstimator)] estimators, Option[BaseEstimator] final_estimator <- None, u32 cv <- 5u, bool passthrough <- false) -> StackingRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[StackingRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
 
-$cls: "IsolationForest" { $field: $trees[ExtraTreeRegressor] estimators_; $field: float64 offset_; $field: usize max_samples_; $mtd: "new"(usize n_estimators <- 100u, str contamination <- "auto", Option[usize] max_samples <- None, float64 max_features <- 1.0, Option[u64] random_state <- None) -> IsolationForest; $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[IsolationForest, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; $mtd: "decision_function"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
-$cls: "RandomTreesEmbedding" { $field: $trees[ExtraTreeClassifier] estimators_; $mtd: "new"(usize n_estimators <- 100u, usize max_depth <- 5u, bool sparse_output <- true, Option[u64] random_state <- None) -> RandomTreesEmbedding; $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[RandomTreesEmbedding, TreeEnsembleError]; $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[SparseMat[float64], TreeEnsembleError]; }
+$cls: "IsolationForest" { $field: $trees[ExtraTreeRegressor] estimators_; $field: float64 offset_; $field: usize max_samples_; $mtd: "new"(usize n_estimators <- 100u, str contamination <- "auto", Option[usize] max_samples <- None, float64 max_features <- 1.0, Option[u64] random_state <- None) -> IsolationForest; $mtd: "fit"(&Mat[float64] X) -> Result[IsolationForest, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; $mtd: "decision_function"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "RandomTreesEmbedding" { $field: $trees[ExtraTreeClassifier] estimators_; $mtd: "new"(usize n_estimators <- 100u, usize max_depth <- 5u, bool sparse_output <- true, Option[u64] random_state <- None) -> RandomTreesEmbedding; $mtd: "fit"(&Mat[float64] X) -> Result[RandomTreesEmbedding, TreeEnsembleError]; $mtd: "transform"(&Mat[float64] X) -> Result[SparseMat[float64], TreeEnsembleError]; }
 ```
 
 ## 2.1 Forest mechanics
@@ -376,48 +376,48 @@ The constructor variants (`new_goss`, `new_dart`) are separate named constructor
 # 3. MULTI-CLASS/OUTPUT META-ESTIMATORS, SEMI-SUPERVISED, DUMMY & MLP/RBM (`$std::ml::multiclass`, `multioutput`, `semi_supervised`, `dummy`, `neural_network`)
 
 ```vetra
-$cls: "OneVsRestClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> OneVsRestClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[OneVsRestClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "decision_function"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "OneVsOneClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> OneVsOneClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[OneVsOneClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; }
-$cls: "OutputCodeClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, float64 code_size <- 1.5, Option[u64] random_state <- None) -> OutputCodeClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[OutputCodeClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; }
+$cls: "OneVsRestClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> OneVsRestClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[OneVsRestClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "decision_function"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "OneVsOneClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> OneVsOneClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[OneVsOneClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; }
+$cls: "OutputCodeClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, float64 code_size <- 1.5, Option[u64] random_state <- None) -> OutputCodeClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[OutputCodeClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; }
 
-$cls: "MultiOutputRegressor" { $mtd: "new"[E: RegressorMixin](E estimator, Option[usize] n_jobs <- None) -> MultiOutputRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[float64] Y) -> Result[MultiOutputRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "partial_fit"($self_mut, &Mat[float64] X, &Mat[float64] Y) -> Result[MultiOutputRegressor, TreeEnsembleError]; }
-$cls: "MultiOutputClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> MultiOutputClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[i64] Y) -> Result[MultiOutputClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[Mat[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError]; }
-$cls: "ClassifierChain" { $field: $graph[ChainDepEdge] dependency_dag_; $mtd: "new"[E: ClassifierMixin](E base_estimator, str order <- "None", Option[u64] random_state <- None, u32 cv <- 0u) -> ClassifierChain; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[i64] Y) -> Result[ClassifierChain, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[Mat[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "RegressorChain" { $field: $graph[ChainDepEdge] dependency_dag_; $mtd: "new"[E: RegressorMixin](E base_estimator, str order <- "None", Option[u64] random_state <- None) -> RegressorChain; $mtd: "fit"($self_mut, &Mat[float64] X, &Mat[float64] Y) -> Result[RegressorChain, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "MultiOutputRegressor" { $mtd: "new"[E: RegressorMixin](E estimator, Option[usize] n_jobs <- None) -> MultiOutputRegressor; $mtd: "fit"(&Mat[float64] X, &Mat[float64] Y) -> Result[MultiOutputRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; $mtd: "partial_fit"(&Mat[float64] X, &Mat[float64] Y) -> Result[MultiOutputRegressor, TreeEnsembleError]; }
+$cls: "MultiOutputClassifier" { $mtd: "new"[E: ClassifierMixin](E estimator, Option[usize] n_jobs <- None) -> MultiOutputClassifier; $mtd: "fit"(&Mat[float64] X, &Mat[i64] Y) -> Result[MultiOutputClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[Mat[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[$list[Mat[float64]], TreeEnsembleError]; }
+$cls: "ClassifierChain" { $field: $graph[ChainDepEdge] dependency_dag_; $mtd: "new"[E: ClassifierMixin](E base_estimator, str order <- "None", Option[u64] random_state <- None, u32 cv <- 0u) -> ClassifierChain; $mtd: "fit"(&Mat[float64] X, &Mat[i64] Y) -> Result[ClassifierChain, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[Mat[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "RegressorChain" { $field: $graph[ChainDepEdge] dependency_dag_; $mtd: "new"[E: RegressorMixin](E base_estimator, str order <- "None", Option[u64] random_state <- None) -> RegressorChain; $mtd: "fit"(&Mat[float64] X, &Mat[float64] Y) -> Result[RegressorChain, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
 
-$cls: "LabelPropagation" { $field: $graph[DiffusionEdge] affinity_graph_; $field: usize n_iter_; $mtd: "new"(str kernel <- "rbf", float64 gamma <- 20.0, u32 n_neighbors <- 7u, u32 max_iter <- 1000u, float64 tol <- 1e-3) -> LabelPropagation; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[LabelPropagation, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "LabelSpreading" { $field: $graph[DiffusionEdge] affinity_graph_; $field: usize n_iter_; $mtd: "new"(str kernel <- "rbf", float64 gamma <- 20.0, u32 n_neighbors <- 7u, float64 alpha <- 0.2, u32 max_iter <- 30u, float64 tol <- 1e-3) -> LabelSpreading; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[LabelSpreading, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "SelfTrainingClassifier" { $field: $arr[i64] transduction_; $field: usize n_iter_; $mtd: "new"[E: ClassifierMixin](E base_estimator, float64 threshold <- 0.75, str criterion <- "threshold", usize k_best <- 10u, Option[usize] max_iter <- Some(10u), bool verbose <- false) -> SelfTrainingClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[SelfTrainingClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "LabelPropagation" { $field: $graph[DiffusionEdge] affinity_graph_; $field: usize n_iter_; $mtd: "new"(str kernel <- "rbf", float64 gamma <- 20.0, u32 n_neighbors <- 7u, u32 max_iter <- 1000u, float64 tol <- 1e-3) -> LabelPropagation; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[LabelPropagation, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "LabelSpreading" { $field: $graph[DiffusionEdge] affinity_graph_; $field: usize n_iter_; $mtd: "new"(str kernel <- "rbf", float64 gamma <- 20.0, u32 n_neighbors <- 7u, float64 alpha <- 0.2, u32 max_iter <- 30u, float64 tol <- 1e-3) -> LabelSpreading; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[LabelSpreading, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "SelfTrainingClassifier" { $field: $arr[i64] transduction_; $field: usize n_iter_; $mtd: "new"[E: ClassifierMixin](E base_estimator, float64 threshold <- 0.75, str criterion <- "threshold", usize k_best <- 10u, Option[usize] max_iter <- Some(10u), bool verbose <- false) -> SelfTrainingClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[SelfTrainingClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
 
-$cls: "DummyClassifier" { $mtd: "new"(str strategy <- "prior", Option[i64] constant <- None, Option[u64] random_state <- None) -> DummyClassifier; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[DummyClassifier, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
-$cls: "DummyRegressor" { $mtd: "new"(str strategy <- "mean", float64 quantile <- 0.5, Option[float64] constant <- None) -> DummyRegressor; $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[DummyRegressor, TreeEnsembleError]; $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
+$cls: "DummyClassifier" { $mtd: "new"(str strategy <- "prior", Option[i64] constant <- None, Option[u64] random_state <- None) -> DummyClassifier; $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[DummyClassifier, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError]; $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError]; }
+$cls: "DummyRegressor" { $mtd: "new"(str strategy <- "mean", float64 quantile <- 0.5, Option[float64] constant <- None) -> DummyRegressor; $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[DummyRegressor, TreeEnsembleError]; $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError]; }
 
 $cls: "MLPClassifier" {
     $field: $list[Mat[float64]] coefs_; $field: $list[$arr[float64]] intercepts_; $field: $arr[float64] loss_curve_; $field: Option[$arr[float64]] validation_scores_; $field: u32 n_iter_; $field: u32 best_iter_;
     $mtd: "new"(&$arr[usize] hidden_layer_sizes <- [100u], str activation <- "relu", str solver <- "adam", float64 alpha <- 0.0001, usize batch_size <- 200u, float64 learning_rate_init <- 0.001, u32 max_iter <- 200u, bool shuffle <- true, bool early_stopping <- false, float64 validation_fraction <- 0.1, u32 n_iter_no_change <- 10u, Option[u64] random_state <- None) -> MLPClassifier;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[i64] y) -> Result[MLPClassifier, TreeEnsembleError];
-    $mtd: "fit_async"($self_mut, &Mat[float64] X, &$arr[i64] y) -> $handle[Result[MLPClassifier, TreeEnsembleError]];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X, &$arr[i64] y, Option[&$arr[i64]] classes <- None) -> Result[MLPClassifier, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
-    $mtd: "predict_proba"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[i64] y) -> Result[MLPClassifier, TreeEnsembleError];
+    $mtd: "fit_async"(&Mat[float64] X, &$arr[i64] y) -> $handle[Result[MLPClassifier, TreeEnsembleError]];
+    $mtd: "partial_fit"(&Mat[float64] X, &$arr[i64] y, Option[&$arr[i64]] classes <- None) -> Result[MLPClassifier, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[i64], TreeEnsembleError];
+    $mtd: "predict_proba"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
 }
 
 $cls: "MLPRegressor" {
     $field: $list[Mat[float64]] coefs_; $field: $list[$arr[float64]] intercepts_; $field: $arr[float64] loss_curve_; $field: u32 n_iter_;
     $mtd: "new"(&$arr[usize] hidden_layer_sizes <- [100u], str activation <- "relu", str solver <- "adam", float64 alpha <- 0.0001, usize batch_size <- 200u, u32 max_iter <- 200u, bool early_stopping <- false, Option[u64] random_state <- None) -> MLPRegressor;
-    $mtd: "fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[MLPRegressor, TreeEnsembleError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X, &$arr[float64] y) -> Result[MLPRegressor, TreeEnsembleError];
-    $mtd: "predict"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
+    $mtd: "fit"(&Mat[float64] X, &$arr[float64] y) -> Result[MLPRegressor, TreeEnsembleError];
+    $mtd: "partial_fit"(&Mat[float64] X, &$arr[float64] y) -> Result[MLPRegressor, TreeEnsembleError];
+    $mtd: "predict"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];
 }
 
 $cls: "BernoulliRBM" {
     $field: Mat[float64] components_; $field: $arr[float64] intercept_hidden_; $field: $arr[float64] intercept_visible_; $field: Mat[float64] h_samples_;
     $mtd: "new"(usize n_components <- 256u, float64 learning_rate <- 0.1, usize batch_size <- 10u, u32 n_iter <- 10u, Option[u64] random_state <- None) -> BernoulliRBM;
-    $mtd: "fit"($self_mut, &Mat[float64] X) -> Result[BernoulliRBM, TreeEnsembleError];
-    $mtd: "partial_fit"($self_mut, &Mat[float64] X) -> Result[BernoulliRBM, TreeEnsembleError];
-    $mtd: "transform"($self_ref, &Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "gibbs"($self_mut, &Mat[float64] v) -> Result[Mat[float64], TreeEnsembleError];
-    $mtd: "score_samples"($self_ref, &Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];   # pseudo-likelihood
+    $mtd: "fit"(&Mat[float64] X) -> Result[BernoulliRBM, TreeEnsembleError];
+    $mtd: "partial_fit"(&Mat[float64] X) -> Result[BernoulliRBM, TreeEnsembleError];
+    $mtd: "transform"(&Mat[float64] X) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "gibbs"(&Mat[float64] v) -> Result[Mat[float64], TreeEnsembleError];
+    $mtd: "score_samples"(&Mat[float64] X) -> Result[$arr[float64], TreeEnsembleError];   # pseudo-likelihood
 }
 ```
 
@@ -569,14 +569,14 @@ $export: {
 
 | Component | Fit Complexity | Predict Complexity | Ownership (`$vmem` / `$tree`) | Thread-Safety | Exec class |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `DecisionTreeClassifier` / `Regressor` | `O(n d log n)` | `O(m · depth)` | Owns `$tree[DecisionNodePayload]` | `fit` `&mut self`; `predict` concurrent-safe | `COMPUTE` |
+| `DecisionTreeClassifier` / `Regressor` | `O(n d log n)` | `O(m · depth)` | Owns `$tree[DecisionNodePayload]` | `fit` mutating; `predict` concurrent-safe | `COMPUTE` |
 | `RandomForest*` / `ExtraTrees*` | `O(T · n_sub · d_sub log n)` | `O(m · T · depth)` | Owns `$trees[DecisionTree*]`; OOB arrays `O(n)` | Trees built in parallel on `$worker_pool`; `predict` concurrent-safe | fit `ASYNC` (`n_jobs != 1`), predict `COMPUTE` |
 | `GradientBoosting*` | `O(M · n d log n)` | `O(m · M · depth)` | `$trees` + `train_score_` | stage-sequential; predict concurrent-safe | `COMPUTE` |
 | `HistGradientBoosting*` | `O(max_iter · n · d)` (256-bin `$buf`) | `O(m · max_iter · depth)` | Owns `$trees[HistNodePayload]` + `$tier0_cache` `$buf[uint64:256]` | Histogram accumulation parallelized across `$worker_pool` | fit `ASYNC` |
 | `StackingClassifier` / `Regressor` | `O(cv · sum(base_fit) + final_fit)` | `O(sum(base_pred) + final_pred)` | Owns `$graph[EnsembleStageEdge]` | Base estimators fit in parallel; `predict` concurrent-safe | fit `ASYNC` |
 | `IsolationForest` | `O(T · psi log psi)` (`psi = 256`) | `O(m · T · log psi)` | Owns `$trees[ExtraTreeRegressor]` | `predict` / `score_samples` concurrent-safe | fit `COMPUTE`/`ASYNC` |
 | `predict_contrib` (TreeSHAP) | -- | `O(T L D^2)` per row | scratch `O(D^2)` per worker | concurrent-safe | `COMPUTE` |
-| `MLPClassifier` / `Regressor` | `O(epochs · n · sum(layer_ops))` | `O(m · sum(layer_ops))` | Owns `coefs_`, `intercepts_` | `partial_fit` `&mut self`; `predict` concurrent-safe | `COMPUTE` (yields per mini-batch) |
+| `MLPClassifier` / `Regressor` | `O(epochs · n · sum(layer_ops))` | `O(m · sum(layer_ops))` | Owns `coefs_`, `intercepts_` | `partial_fit` mutating; `predict` concurrent-safe | `COMPUTE` (yields per mini-batch) |
 | `LabelPropagation` / `LabelSpreading` | `O(iter · n^2)` dense / `O(iter · n k)` kNN | `O(m n)` | `$graph[DiffusionEdge]` (CSR) | fit exclusive | `COMPUTE` |
 
 ## 6.3 Edge Cases & Invariants

@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model, round 2)**: Vetra is Hyper-Async. This library adds **no synchronous gates of its own**. `ASYNC` (returns `$handle[Result[T, EdgeError]]`, completes via `$intr`/`$intr_cycle`): every DNS network resolution, upstream proxying (`ApiGateway::handle_request`), cache fills/revalidation, active health probes, netlink/nftables commits, WireGuard configuration. `COMPUTE` (pure computation or an atomic operation on the caller's routine, never parks): `LoadBalancer::select_target`, `RateLimiter::acquire`, `DnsResolver::lookup_cached`, route matching, Maglev table lookup, cache key derivation. The only synchronous gate involved anywhere is the capability/ECC trap owned by the engine; it is not part of this API.
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Generic spellings `$list<T>` / `$dict<K, V>` keep this file's existing angle form; `Option[T]` / `Result[T, E]` use brackets.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Generic spellings are `$list[T]` / `$dict[K, V]`; `Option[T]` / `Result[T, E]` use brackets.
 - **NOTE (error model)**: former `Result[T, string]` signatures are `Result[T, EdgeError]`; PascalCase `ErrXxx` members are retained as migration aliases of the `ERR_EDGE_*` members for one cycle (Section 12).
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::net::edge`, package `"lib.net.edge"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.net.edge" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
@@ -96,7 +96,7 @@ $struct: DnsRecord {
 }
 
 $struct: DnsResolverConfig {
-    $list<string> upstream_nameservers;   # "ip", "ip:port", or "https://host/dns-query" for DoH
+    $list[string] upstream_nameservers;   # "ip", "ip:port", or "https://host/dns-query" for DoH
     DnsTransport transport;               # default UdpWithTcpFallback
     u32 timeout_ms;                       # per attempt; default 2000
     u8 attempts;                          # default 3, round-robin across upstreams
@@ -114,22 +114,22 @@ $struct: DnsResolverConfig {
 }
 
 $class: "DnsResolver" {
-    $field: $list<string>: upstream_nameservers;
+    $field: $list[string]: upstream_nameservers;
     $field: u32 timeout_ms;
     $field: bool enable_doh;
     $field: DnsResolverConfig config;
 
-    $fn:"new"($list<string> nameservers) -> DnsResolver;                                        # COMPUTE: builds config with defaults, empty cache
+    $fn:"new"($list[string] nameservers) -> DnsResolver;                                        # COMPUTE: builds config with defaults, empty cache
     $fn:"with_config"(DnsResolverConfig config) -> Result[DnsResolver, EdgeError];              # COMPUTE: validates upstream list / TTL clamps (ERR_EDGE_INVALID_CONFIG)
-    $fn:"resolve_a"(string hostname) -> $handle[Result[$list<string>, EdgeError]];             # ASYNC
-    $fn:"resolve_aaaa"(string hostname) -> $handle[Result[$list<string>, EdgeError]];          # ASYNC
-    $fn:"resolve_srv"(string service_name) -> $handle[Result[$list<DnsRecord>, EdgeError]];    # ASYNC: sorted by priority, weighted-random within priority (RFC 2782)
-    $fn:"resolve"(string name, DnsRecordType rtype) -> $handle[Result[$list<DnsRecord>, EdgeError]]; # ASYNC: generic query (MX/TXT/CAA/HTTPS/...)
-    $fn:"resolve_dual_stack"(string hostname, u16 port) -> $handle[Result[$list<string>, EdgeError]]; # ASYNC: Happy Eyeballs v2 ordering, Section 2.3
-    $fn:"lookup_cached"(string name, DnsRecordType rtype) -> Option[$list<DnsRecord>];         # COMPUTE: fresh entries only
+    $fn:"resolve_a"(string hostname) -> $handle[Result[$list[string], EdgeError]];             # ASYNC
+    $fn:"resolve_aaaa"(string hostname) -> $handle[Result[$list[string], EdgeError]];          # ASYNC
+    $fn:"resolve_srv"(string service_name) -> $handle[Result[$list[DnsRecord], EdgeError]];    # ASYNC: sorted by priority, weighted-random within priority (RFC 2782)
+    $fn:"resolve"(string name, DnsRecordType rtype) -> $handle[Result[$list[DnsRecord], EdgeError]]; # ASYNC: generic query (MX/TXT/CAA/HTTPS/...)
+    $fn:"resolve_dual_stack"(string hostname, u16 port) -> $handle[Result[$list[string], EdgeError]]; # ASYNC: Happy Eyeballs v2 ordering, Section 2.3
+    $fn:"lookup_cached"(string name, DnsRecordType rtype) -> Option[$list[DnsRecord]];         # COMPUTE: fresh entries only
     $fn:"flush_cache"() -> void;                                                                # COMPUTE
     $fn:"flush_name"(string name) -> u32;                                                       # COMPUTE: returns evicted entries (all types, incl. negative)
-    $fn:"stats"(&self) -> DnsCacheStats;                                                        # COMPUTE
+    $fn:"stats"() -> DnsCacheStats;                                                        # COMPUTE
 }
 
 $struct: DnsCacheStats {
@@ -176,7 +176,7 @@ Ladder: configured transport -> (on `ERR_EDGE_DNS_TIMEOUT`) next upstream in rou
 ```vetra
 at $env:$path::$installed <- "lib.net.edge" get { "DnsResolver", "DnsResolverConfig", "DnsTransport", "DnssecMode", "EdgeError" }
 
-$async $fn:"resolve_origin_pool"(string host) -> Result[$list<string>, EdgeError] {
+$async $fn:"resolve_origin_pool"(string host) -> Result[$list[string], EdgeError] {
     $var: DnsResolverConfig cfg <- DnsResolverConfig(
         upstream_nameservers: ["9.9.9.9:853", "149.112.112.112:853"],
         transport: DnsTransport.DoT,
@@ -195,7 +195,7 @@ $async $fn:"resolve_origin_pool"(string host) -> Result[$list<string>, EdgeError
         client_subnet: None
     );
     $var: DnsResolver resolver <- DnsResolver.with_config(cfg)?;
-    $var: $list<string> addrs <- await resolver.resolve_dual_stack(host, 443)?;   # ASYNC, Happy-Eyeballs ordered
+    $var: $list[string] addrs <- await resolver.resolve_dual_stack(host, 443)?;   # ASYNC, Happy-Eyeballs ordered
     $match (resolver.lookup_cached(host, DnsRecordType.AAAA)) {
         Some(records) -> $std::io::println("cached AAAA records: {records.len()}"),
         None -> $std::io::println("no AAAA cached (A-only origin)")
@@ -251,7 +251,7 @@ $struct: HealthCheckPolicy {
     u32 timeout_ms;                     # default 1000
     u32 healthy_threshold;              # consecutive successes to re-admit, default 2
     u32 unhealthy_threshold;            # consecutive failures to eject, default 3
-    $list<u16> expected_statuses;       # default [200..299] expanded
+    $list[u16] expected_statuses;       # default [200..299] expanded
 }
 
 $struct: OutlierPolicy {
@@ -272,7 +272,7 @@ $struct: CircuitBreakerPolicy {
 
 $class: "LoadBalancer" {
     $field: LoadBalancingAlgorithm algorithm;
-    $field: $list<UpstreamTarget>: targets;
+    $field: $list[UpstreamTarget]: targets;
 
     $fn:"new"(LoadBalancingAlgorithm algorithm) -> LoadBalancer;                                  # COMPUTE
     $fn:"add_target"(string host, u16 port, u32 weight) -> void;                                  # COMPUTE: Maglev/Ring tables rebuilt lazily on next select (double-buffered)
@@ -313,24 +313,24 @@ $enum: RouteMatchKind {
 
 $struct: JwtPolicy {
     string issuer;
-    $list<string> audiences;
+    $list[string] audiences;
     string jwks_uri;                    # fetched via $std::http, cached per Cache-Control, rotated on kid miss
     u32 clock_skew_seconds;             # default 60
-    $list<string> required_scopes;
+    $list[string] required_scopes;
 }
 
 $struct: CorsPolicy {
-    $list<string> allowed_origins;      # exact origins or "*" (never combined with allow_credentials)
-    $list<string> allowed_methods;
-    $list<string> allowed_headers;
-    $list<string> exposed_headers;
+    $list[string] allowed_origins;      # exact origins or "*" (never combined with allow_credentials)
+    $list[string] allowed_methods;
+    $list[string] allowed_headers;
+    $list[string] exposed_headers;
     bool allow_credentials;
     u32 max_age_seconds;                # Access-Control-Max-Age, default 600
 }
 
 $struct: RetryPolicy {
     u32 max_attempts;                   # default 2 (1 try + 1 retry)
-    $list<u16> retry_on_statuses;       # default [502, 503, 504]
+    $list[u16] retry_on_statuses;       # default [502, 503, 504]
     bool retry_on_connect_failure;
     bool retry_non_idempotent;          # default false: POST/PATCH never retried unless true
     u32 per_try_timeout_ms;
@@ -340,10 +340,10 @@ $struct: RetryPolicy {
 
 $struct: GatewayRoute {
     string path_pattern;
-    $list<string>: allowed_methods;
+    $list[string]: allowed_methods;
     string target_cluster;
     bool strip_prefix;
-    $dict<string, string>: header_mutations;
+    $dict[string, string]: header_mutations;
     u32 timeout_ms;
     RouteMatchKind match_kind;
     Option[string] host_match;          # SNI / Host header, supports "*.example.com"
@@ -357,14 +357,14 @@ $struct: GatewayRoute {
 }
 
 $class: "ApiGateway" {
-    $field: $list<GatewayRoute>: routes;
-    $field: $dict<string, LoadBalancer>: cluster_balancers;
+    $field: $list[GatewayRoute]: routes;
+    $field: $dict[string, LoadBalancer]: cluster_balancers;
 
     $fn:"new"() -> ApiGateway;                                                                          # COMPUTE
     $fn:"register_route"(GatewayRoute route) -> Result[void, EdgeError];                                # COMPUTE: ERR_EDGE_ROUTE_CONFLICT on identical (host, method, pattern)
     $fn:"bind_cluster"(string cluster_name, LoadBalancer balancer) -> void;                             # COMPUTE
-    $fn:"match_route"(&self, &$std::net::HttpRequest request) -> Option[&GatewayRoute];                 # COMPUTE: O(R) linear; O(log R) via compiled radix index after freeze()
-    $fn:"freeze"(&mut self) -> void;                                                                    # COMPUTE: builds radix/regex-set index; later register_route is rejected
+    $fn:"match_route"(&$std::net::HttpRequest request) -> Option[&GatewayRoute];                 # COMPUTE: O(R) linear; O(log R) via compiled radix index after freeze()
+    $fn:"freeze"() -> void;                                                                    # COMPUTE: builds radix/regex-set index; later register_route is rejected
     $fn:"handle_request"(&mut $std::net::HttpRequest request) -> $handle[$std::net::HttpResponse];      # ASYNC: failures become 4xx/5xx responses, see 4.2
 }
 ```
@@ -421,7 +421,7 @@ $struct: RateLimitDecision {
 
 $class: "RateLimiter" {
     $field: RateLimitPolicy policy;
-    $field: $dict<string, $atomic[u64]>: key_buckets;
+    $field: $dict[string, $atomic[u64]]: key_buckets;
 
     $fn:"new"(RateLimitPolicy policy) -> RateLimiter;                                         # COMPUTE: allocates 2^k shards sized from expected key cardinality
     $fn:"acquire"(string client_key, u64 tokens) -> bool;                                     # COMPUTE: one CAS loop, wait-free in the uncontended case
@@ -469,7 +469,7 @@ $struct: CachePolicy {
     u32 stale_if_error_seconds;
     bool coalesce_requests;                # request collapsing, default true
     u64 max_object_bytes;                  # bigger objects stream through uncached
-    $list<string> vary_ignore;             # headers never part of the secondary key
+    $list[string] vary_ignore;             # headers never part of the secondary key
 }
 
 $enum: CacheOutcome { Hit, Miss, Stale, Revalidated, Bypass, Expired, Coalesced }
@@ -487,7 +487,7 @@ $class: "EdgeCache" {
     $fn:"fetch_or_fill"(&$std::net::HttpRequest request, &mut ApiGateway upstream) -> $handle[Result[$std::net::HttpResponse, EdgeError]]; # ASYNC: conditional GET (If-None-Match / If-Modified-Since), coalesced
     $fn:"purge_url"(string url) -> u32;                                                                               # COMPUTE: returns objects removed
     $fn:"purge_tag"(string surrogate_key) -> u32;                                                                     # COMPUTE: Surrogate-Key / Cache-Tag index
-    $fn:"stats"(&self) -> CacheStats;                                                                                 # COMPUTE
+    $fn:"stats"() -> CacheStats;                                                                                 # COMPUTE
 }
 
 $struct: CacheStats { u64 hits; u64 misses; u64 stale; u64 revalidated; u64 coalesced; u64 bytes_resident; u64 evictions; }
@@ -531,18 +531,18 @@ $struct: FirewallRule {
 $struct: WireGuardPeer {
     $arr[u8, 32] public_key;
     Option[$arr[u8, 32]] preshared_key;
-    $list<string> allowed_ips;         # cryptokey routing table entries
+    $list[string] allowed_ips;         # cryptokey routing table entries
     Option[string] endpoint;           # "host:port"
     u16 persistent_keepalive_s;        # 0 = off; 25 recommended behind NAT
 }
 
 $class: "EdgeGatewayController" {
-    $fn:"apply_firewall_rules"($list<FirewallRule> rules) -> $handle[Result[void, EdgeError]];                       # ASYNC: one atomic nftables transaction (netlink batch), all-or-nothing
+    $fn:"apply_firewall_rules"($list[FirewallRule] rules) -> $handle[Result[void, EdgeError]];                       # ASYNC: one atomic nftables transaction (netlink batch), all-or-nothing
     $fn:"enable_nat_masquerade"(string egress_interface) -> $handle[Result[void, EdgeError]];                        # ASYNC
-    $fn:"configure_wireguard_tunnel"(string interface_name, string private_key, u16 listen_port, $list<string> peers) -> $handle[Result[void, EdgeError]]; # ASYNC (legacy peer-string form)
-    $fn:"configure_wireguard"(string interface_name, &$arr[u8, 32] private_key, u16 listen_port, $list<WireGuardPeer> peers) -> $handle[Result[void, EdgeError]]; # ASYNC: typed form
-    $fn:"validate_rules"(&self, &$list<FirewallRule> rules) -> Result[void, EdgeError];                              # COMPUTE: conflict + CIDR syntax check
-    $fn:"install_xdp_blocklist"(string interface_name, $list<string> cidrs) -> $handle[Result[u32, EdgeError]];     # ASYNC: eBPF LPM-trie map; returns entries loaded
+    $fn:"configure_wireguard_tunnel"(string interface_name, string private_key, u16 listen_port, $list[string] peers) -> $handle[Result[void, EdgeError]]; # ASYNC (legacy peer-string form)
+    $fn:"configure_wireguard"(string interface_name, &$arr[u8, 32] private_key, u16 listen_port, $list[WireGuardPeer] peers) -> $handle[Result[void, EdgeError]]; # ASYNC: typed form
+    $fn:"validate_rules"(&$list[FirewallRule] rules) -> Result[void, EdgeError];                              # COMPUTE: conflict + CIDR syntax check
+    $fn:"install_xdp_blocklist"(string interface_name, $list[string] cidrs) -> $handle[Result[u32, EdgeError]];     # ASYNC: eBPF LPM-trie map; returns entries loaded
     $fn:"flush"() -> $handle[Result[void, EdgeError]];                                                              # ASYNC
 }
 ```
@@ -852,8 +852,8 @@ $enum: EdgeError : uint16 {
 }
 
 $class: "LoadBalancerExt" {
-    $fn:"active_health_check_loop"(&mut LoadBalancer self, string path, u32 interval_ms) -> $handle[Result[void, EdgeError]]; # ASYNC: runs until cancelled
-    $fn:"healthy_target_count"(&LoadBalancer self) -> u32;                                                                      # COMPUTE
+    $fn:"active_health_check_loop"(string path, u32 interval_ms) -> $handle[Result[void, EdgeError]]; # ASYNC: runs until cancelled
+    $fn:"healthy_target_count"() -> u32;                                                                      # COMPUTE
 }
 
 $fn:"edge_error_message"(EdgeError err) -> string;
@@ -936,9 +936,9 @@ $test: "gcra_denies_burst_and_reports_retry_after" {
 $test: "maglev_removal_moves_less_than_two_percent" {
     $var: LoadBalancer lb <- LoadBalancer.new(LoadBalancingAlgorithm.Maglev);
     for (i in 0..10) { lb.add_target("10.0.0.{i}", 80, 100); }
-    $var: $list<string> before <- sample_assignments(&lb, 100000);
+    $var: $list[string] before <- sample_assignments(&lb, 100000);
     lb.remove_target("10.0.0.3", 80);
-    $var: $list<string> after <- sample_assignments(&lb, 100000);
+    $var: $list[string] after <- sample_assignments(&lb, 100000);
     assert(moved_fraction(&before, &after, "10.0.0.3") < 0.02);
 }
 

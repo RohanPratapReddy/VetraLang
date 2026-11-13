@@ -6,7 +6,7 @@
 - **NOTE (memory tiers)**: secret keys, seeds, ratchet chain keys and traffic secrets live in `Zeroizing[...]` on `$tier1_secure_sram` (alias of the secure region of `$tier1_vram`, see [`containers-and-constants.md`](../../conventions/containers-and-constants.md)) when present, otherwise `mlock`-ed `$tier2_dram`; they are never placed on `$tier3_cxl`, `$tier4_zram` or `$tier5_storage` (`ERR_CRYPTO_TIER_FORBIDDEN`, see [`std-crypto-library.md`](std-crypto-library.md)). Public keys, ciphertexts, signatures and signed messages are ordinary buffers and may live on any of the six tiers.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
-- **NOTE (receivers)**: method receivers follow the dominant form of this package (`&self`, `&mut self`, `&mut $self`); the owner has not chosen a final notation (R2-A5-02).
+- **NOTE (receivers)**: methods carry no explicit receiver (R3-1); bodies reach the instance through `$cslf`.
 - **NOTE (RSA/DSA/PyCA items)**: the PyCA-shaped `RSA*`/`DSA*`/padding surface in sections 9 and 10 keeps its own error types (`InvalidKey`, `InvalidSignature`, `InvalidTag`, `X509VerificationError`) defined in [`std-crypto-library.md`](std-crypto-library.md) and [`std-crypto-x509-pki-library.md`](std-crypto-x509-pki-library.md); everything else here returns `PqProtoError` (section 16).
 
 ## Table of Contents
@@ -76,10 +76,10 @@ Security categories (FIPS 203 Table 2): category 1 = at least as hard to break a
 | Type / Class | Ownership & Zeroization | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `MlKem` / `MlDsa` / `SlhDsa` / `FnDsa` | Stateless static ops; secret keys in `Zeroizing[$buf[u8]]` | `Send + Sync` | ML-KEM O(k^2 * n log n) polynomial products via NTT (n = 256); ML-DSA O(k*l*n log n) per attempt, expected 3.85-5.1 attempts; SLH-DSA O(h * 2^(h/d)) hashes per signature | AVX2/AVX-512/NEON NTT kernels chosen at runtime, portable code is the oracle |
-| `RSAPrivateKey` / `DSAPrivateKey` | Locked CRT components (`p, q, dmp1, dmq1, iqmp`), zeroed on `$drop` | `&self` for `sign`/`decrypt` (blinding per call) | RSA-2048 sign ~1.2 ms, verify ~0.04 ms (x86-64 reference core) | `sign` always re-verifies CRT output against `public_key()` |
-| `NoiseHandshake` | Owns chaining key `ck`, hash `h`, ephemeral keys; zeroed on `into_transport()` | `&mut self` | O(1) per handshake message | `into_transport` consumes handshake state |
-| `DoubleRatchetSession` | Owns root key, chain keys, bounded skipped-key cache in locked memory | `&mut self` | O(1) per message + O(skipped) | Evicts oldest skipped keys past `MAX_SKIP` |
-| `Tls13Session` | Owns traffic keys + AEAD state; zeroed on `$drop` | `&mut self` for record encrypt/decrypt | O(len) | Supports `key_update()` without re-handshake |
+| `RSAPrivateKey` / `DSAPrivateKey` | Locked CRT components (`p, q, dmp1, dmq1, iqmp`), zeroed on `$drop` | read-only operations for `sign`/`decrypt` (blinding per call) | RSA-2048 sign ~1.2 ms, verify ~0.04 ms (x86-64 reference core) | `sign` always re-verifies CRT output against `public_key()` |
+| `NoiseHandshake` | Owns chaining key `ck`, hash `h`, ephemeral keys; zeroed on `into_transport()` | mutating operations | O(1) per handshake message | `into_transport` consumes handshake state |
+| `DoubleRatchetSession` | Owns root key, chain keys, bounded skipped-key cache in locked memory | mutating operations | O(1) per message + O(skipped) | Evicts oldest skipped keys past `MAX_SKIP` |
+| `Tls13Session` | Owns traffic keys + AEAD state; zeroed on `$drop` | mutating operations for record encrypt/decrypt | O(len) | Supports `key_update()` without re-handshake |
 
 Memory behaviour: ML-KEM-768 keygen allocates one 2400-byte secret and one 1184-byte public buffer plus ~10 KiB of stack scratch (the `k x k` matrix is generated row by row from SHAKE128 and never materialised whole); ML-DSA-65 sign uses ~28 KiB of scratch for `y`, `w`, `z` and the hint vectors. Neither allocates in the `$no_alloc` profile when the caller supplies output buffers via the `*_into` forms.
 
@@ -130,7 +130,7 @@ $class: "MlKem" {
     $fn:"encaps_internal"(MlKemLevel level, &$buf[u8] ek, &$buf[u8, 32] m) -> Result[($buf[u8], Zeroizing[$buf[u8, 32]]), PqProtoError]; # COMPUTE, FIPS 203 Encaps_internal ($kat only)
     $fn:"decapsulate"[$const_time](MlKemLevel level, &$buf[u8] dk, &$buf[u8] ciphertext) -> Result[Zeroizing[$buf[u8, 32]], PqProtoError];
     $fn:"encapsulate_async"(MlKemLevel level, &$buf[u8] ek, &mut OsCsprng rng) -> $handle[Result[($buf[u8], Zeroizing[$buf[u8, 32]]), PqProtoError]]; # ASYNC (unseeded pool)
-    $fn:"decapsulate_batch_async"(MlKemLevel level, &$buf[u8] dk, &$list<$buf[u8]> cts) -> $handle[Result[$list<Zeroizing[$buf[u8, 32]]>, PqProtoError]]; # ASYNC, worker-pool fan-out, per-item constant time
+    $fn:"decapsulate_batch_async"(MlKemLevel level, &$buf[u8] dk, &$list[$buf[u8]] cts) -> $handle[Result[$list[Zeroizing[$buf[u8, 32]]], PqProtoError]]; # ASYNC, worker-pool fan-out, per-item constant time
 }
 ```
 
@@ -199,7 +199,7 @@ $class: "MlDsa" {
     $fn:"verify_checked"(MlDsaLevel level, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] context, &$buf[u8] sig) -> Result[bool, PqProtoError];
     $fn:"verify_prehash"(MlDsaLevel level, &$buf[u8] pk, &$buf[u8] msg_digest, PreHash ph, &$buf[u8] context, &$buf[u8] sig) -> bool;
     $fn:"verify_mu"(MlDsaLevel level, &$buf[u8] pk, &$buf[u8, 64] mu, &$buf[u8] sig) -> bool;
-    $fn:"verify_batch_async"(MlDsaLevel level, &$list<MlDsaItem> items) -> $handle[$list<bool>];                          # ASYNC, per-item verdicts, no short-circuit
+    $fn:"verify_batch_async"(MlDsaLevel level, &$list[MlDsaItem] items) -> $handle[$list[bool]];                          # ASYNC, per-item verdicts, no short-circuit
 }
 ```
 
@@ -380,9 +380,9 @@ $class: "PqHpke" {
 }
 
 $class: "PqHpkeContext" {
-    $fn:"seal"(&mut self, &$buf[u8] aad, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];             # advances seq; ERR_PQ_HPKE_SEQ_OVERFLOW at 2^(8*Nn) - 1
-    $fn:"open"(&mut self, &$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # ERR_PQ_HPKE_OPEN_FAILED on tag failure (sequence NOT advanced)
-    $fn:"export"(&self, &$buf[u8] exporter_context, usize len) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # len <= 255 * Nh
+    $fn:"seal"(&$buf[u8] aad, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];             # advances seq; ERR_PQ_HPKE_SEQ_OVERFLOW at 2^(8*Nn) - 1
+    $fn:"open"(&$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # ERR_PQ_HPKE_OPEN_FAILED on tag failure (sequence NOT advanced)
+    $fn:"export"(&$buf[u8] exporter_context, usize len) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # len <= 255 * Nh
 }
 ```
 
@@ -422,7 +422,7 @@ $class: "RsaPssOaep" {
 # A. PyCA Asymmetric Padding & Key Unions (asymmetric.padding / types)
 # ==========================================
 $trait: AsymmetricPadding {
-    $fn:"name"(&self) -> str;
+    $fn:"name"() -> str;
 }
 
 $cls: "PKCS1v15" $impl AsymmetricPadding {
@@ -432,7 +432,7 @@ $cls: "PKCS1v15" $impl AsymmetricPadding {
 
 $cls: "MGF1" {
     $static $method: "new"(&dyn HashAlgorithm algorithm) -> MGF1;
-    $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
+    $mtd:"algorithm"() -> &dyn HashAlgorithm;
 }
 
 $cls: "PSS" $impl AsymmetricPadding {
@@ -441,15 +441,15 @@ $cls: "PSS" $impl AsymmetricPadding {
     usize DIGEST_LENGTH <- 0xfffffffdusize;
     $static $method: "new"(&MGF1 mgf, usize salt_length) -> PSS;
     $mtd:"name"() -> str { $ret "EMSA-PSS"; }
-    $mtd:"mgf"(&self) -> &MGF1;
-    $mtd:"salt_length"(&self) -> usize;
+    $mtd:"mgf"() -> &MGF1;
+    $mtd:"salt_length"() -> usize;
 }
 
 $cls: "OAEP" $impl AsymmetricPadding {
     $static $method: "new"(&MGF1 mgf, &dyn HashAlgorithm algorithm, Option[Vec[u8]] label <- None) -> OAEP;
     $mtd:"name"() -> str { $ret "EME-OAEP"; }
-    $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $mtd:"label"(&self) -> Option[Vec[u8]];
+    $mtd:"algorithm"() -> &dyn HashAlgorithm;
+    $mtd:"label"() -> Option[Vec[u8]];
 }
 
 $fn:"calculate_max_pss_salt_length"(&RSAPublicKey key, &dyn HashAlgorithm hash_algorithm) -> usize;
@@ -464,30 +464,30 @@ $enum: PublicKeyTypes  { DHPublicKey, ED25519PublicKey, ED448PublicKey, RSAPubli
 # ==========================================
 $cls: "RSAPublicNumbers" {
     $static $method: "new"(Vec[u8] e, Vec[u8] n) -> Result[RSAPublicNumbers, InvalidKey];
-    $mtd:"public_key"(&self) -> RSAPublicKey;
+    $mtd:"public_key"() -> RSAPublicKey;
 }
 
 $cls: "RSAPrivateNumbers" {
     $static $method: "new"(Vec[u8] p, Vec[u8] q, Vec[u8] d, Vec[u8] dmp1, Vec[u8] dmq1, Vec[u8] iqmp, &RSAPublicNumbers public_numbers) -> Result[RSAPrivateNumbers, InvalidKey];
-    $mtd:"private_key"(&self) -> RSAPrivateKey;
+    $mtd:"private_key"() -> RSAPrivateKey;
 }
 
 $cls: "RSAPublicKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"encrypt"(&self, &$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
-    $mtd:"recover_data_from_signature"(&self, &$buf[u8] signature, &dyn AsymmetricPadding padding, Option[&dyn HashAlgorithm] algorithm) -> Result[Vec[u8], InvalidSignature];
-    $mtd:"public_numbers"(&self) -> RSAPublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"key_size"() -> usize;
+    $mtd:"encrypt"(&$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
+    $mtd:"verify"(&$buf[u8] signature, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
+    $mtd:"recover_data_from_signature"(&$buf[u8] signature, &dyn AsymmetricPadding padding, Option[&dyn HashAlgorithm] algorithm) -> Result[Vec[u8], InvalidSignature];
+    $mtd:"public_numbers"() -> RSAPublicNumbers;
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
 }
 
 $cls: "RSAPrivateKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"public_key"(&self) -> RSAPublicKey;
-    $mtd:"decrypt"[$const_time](&self, &$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
-    $mtd:"private_numbers"(&self) -> RSAPrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"key_size"() -> usize;
+    $mtd:"public_key"() -> RSAPublicKey;
+    $mtd:"decrypt"[$const_time](&$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result[Vec[u8], InvalidKey];
+    $mtd:"sign"[$const_time](&$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
+    $mtd:"private_numbers"() -> RSAPrivateNumbers;
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"rsa_generate_private_key"(u32 public_exponent <- 65537u32, u32 key_size <- 2048u32) -> Result[RSAPrivateKey, InvalidKey];
@@ -521,39 +521,39 @@ FIPS 186-5 (Feb 2023) removed DSA signature *generation* and keeps only verifica
 # ==========================================
 $cls: "DSAParameterNumbers" {
     $static $method: "new"(Vec[u8] p, Vec[u8] q, Vec[u8] g) -> DSAParameterNumbers;
-    $mtd:"parameters"(&self) -> DSAParameters;
+    $mtd:"parameters"() -> DSAParameters;
 }
 
 $cls: "DSAPublicNumbers" {
     $static $method: "new"(Vec[u8] y, &DSAParameterNumbers parameter_numbers) -> DSAPublicNumbers;
-    $mtd:"public_key"(&self) -> DSAPublicKey;
+    $mtd:"public_key"() -> DSAPublicKey;
 }
 
 $cls: "DSAPrivateNumbers" {
     $static $method: "new"(Vec[u8] x, &DSAPublicNumbers public_numbers) -> DSAPrivateNumbers;
-    $mtd:"private_key"(&self) -> DSAPrivateKey;
+    $mtd:"private_key"() -> DSAPrivateKey;
 }
 
 $cls: "DSAParameters" {
-    $mtd:"generate_private_key"(&self) -> DSAPrivateKey;
-    $mtd:"parameter_numbers"(&self) -> DSAParameterNumbers;
+    $mtd:"generate_private_key"() -> DSAPrivateKey;
+    $mtd:"parameter_numbers"() -> DSAParameterNumbers;
 }
 
 $cls: "DSAPublicKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"parameters"(&self) -> DSAParameters;
-    $mtd:"public_numbers"(&self) -> DSAPublicNumbers;
-    $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec[u8];
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
+    $mtd:"key_size"() -> usize;
+    $mtd:"parameters"() -> DSAParameters;
+    $mtd:"public_numbers"() -> DSAPublicNumbers;
+    $mtd:"public_bytes"(Encoding encoding, PublicFormat format) -> Vec[u8];
+    $mtd:"verify"(&$buf[u8] signature, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
 }
 
 $cls: "DSAPrivateKey" {
-    $mtd:"key_size"(&self) -> usize;
-    $mtd:"public_key"(&self) -> DSAPublicKey;
-    $mtd:"parameters"(&self) -> DSAParameters;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
-    $mtd:"private_numbers"(&self) -> DSAPrivateNumbers;
-    $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
+    $mtd:"key_size"() -> usize;
+    $mtd:"public_key"() -> DSAPublicKey;
+    $mtd:"parameters"() -> DSAParameters;
+    $mtd:"sign"[$const_time](&$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[Vec[u8], InvalidKey];
+    $mtd:"private_numbers"() -> DSAPrivateNumbers;
+    $mtd:"private_bytes"(Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec[u8];
 }
 
 $fn:"dsa_generate_parameters"(u32 key_size) -> Result[DSAParameters, InvalidKey];
@@ -569,8 +569,8 @@ The full ASN.1 codec, certificate/CRL/CSR/OCSP/CT/PKCS#7/#12 surfaces and RFC 52
 ```vetra
 $struct: X509CertSpec {
     string common_name;
-    $list<string> san_dns_names;
-    $list<string> san_ip_addrs;
+    $list[string] san_dns_names;
+    $list[string] san_ip_addrs;
     bool is_ca;
     u32 validity_days;
 }
@@ -580,7 +580,7 @@ $enum: PqPrivateFormat { Seed, Expanded, Both }
 $class: "X509CertTool" {
     $fn:"create_self_signed_ed25519"(X509CertSpec spec) -> Result[(string, Zeroizing[string]), PqProtoError]; # (cert_pem, key_pem)
     $fn:"create_self_signed_mldsa"(X509CertSpec spec, MlDsaLevel level, PqPrivateFormat fmt, &mut OsCsprng rng) -> Result[(string, Zeroizing[string]), PqProtoError];
-    $fn:"verify_chain"(string leaf_pem, $list<string> intermediates_pem, string trust_root_pem, string dns_hostname, u64 now_unix) -> Result[$void, PqProtoError];
+    $fn:"verify_chain"(string leaf_pem, $list[string] intermediates_pem, string trust_root_pem, string dns_hostname, u64 now_unix) -> Result[$void, PqProtoError];
     $fn:"verify_ocsp_staple"(&$buf[u8] ocsp_der, string issuer_pem, u64 now_unix) -> Result[$void, PqProtoError];
 }
 ```
@@ -630,7 +630,7 @@ $enum: NoiseHash { Sha256, Sha512, Blake2s, Blake2b }
 
 $struct: NoiseParams {
     NoiseBase base;
-    $list<string> modifiers;     # e.g. ["psk0"], ["psk2"], ["fallback"]
+    $list[string] modifiers;     # e.g. ["psk0"], ["psk2"], ["fallback"]
     NoiseDh dh; NoiseCipher cipher; NoiseHash hash;
 }
 
@@ -643,21 +643,21 @@ $class: "NoiseParamsOps" {
 $class: "NoiseHandshake" {
     $static $fn:"initiator"(NoisePattern pattern, &$buf[u8] s_priv, &$buf[u8] rs_pub) -> NoiseHandshake;
     $static $fn:"responder"(NoisePattern pattern, &$buf[u8] s_priv) -> NoiseHandshake;
-    $static $fn:"new"(&NoiseParams params, bool is_initiator, &$buf[u8] prologue, Option[&$buf[u8]] s_priv, Option[&$buf[u8]] e_priv, Option[&$buf[u8]] rs_pub, Option[&$buf[u8]] re_pub, $list<$buf[u8]> psks, &mut OsCsprng rng) -> Result[NoiseHandshake, PqProtoError];   # e_priv injection for $kat only
-    $fn:"write_message"(&mut $self, &$buf[u8] payload) -> Result[$buf[u8], PqProtoError];
-    $fn:"read_message"(&mut $self, &$buf[u8] msg) -> Result[$buf[u8], PqProtoError];
-    $fn:"is_finished"(&self) -> bool;
-    $fn:"handshake_hash"(&self) -> $buf[u8];                      # channel-binding value h
-    $fn:"remote_static"(&self) -> Option[$buf[u8]];
-    $fn:"into_transport"($self) -> Result[(CipherState, CipherState), PqProtoError]; # (send_cs, recv_cs)
+    $static $fn:"new"(&NoiseParams params, bool is_initiator, &$buf[u8] prologue, Option[&$buf[u8]] s_priv, Option[&$buf[u8]] e_priv, Option[&$buf[u8]] rs_pub, Option[&$buf[u8]] re_pub, $list[$buf[u8]] psks, &mut OsCsprng rng) -> Result[NoiseHandshake, PqProtoError];   # e_priv injection for $kat only
+    $fn:"write_message"(&$buf[u8] payload) -> Result[$buf[u8], PqProtoError];
+    $fn:"read_message"(&$buf[u8] msg) -> Result[$buf[u8], PqProtoError];
+    $fn:"is_finished"() -> bool;
+    $fn:"handshake_hash"() -> $buf[u8];                      # channel-binding value h
+    $fn:"remote_static"() -> Option[$buf[u8]];
+    $fn:"into_transport"() -> Result[(CipherState, CipherState), PqProtoError]; # (send_cs, recv_cs)
 }
 
 $class: "CipherState" {
-    $fn:"encrypt_with_ad"(&mut self, &$buf[u8] ad, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];
-    $fn:"decrypt_with_ad"(&mut self, &$buf[u8] ad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # nonce advances only on success
-    $fn:"rekey"(&mut self) -> void;                               # k = ENCRYPT(k, 2^64-1, "", zeros(32))[0:32]
-    $fn:"set_nonce"(&mut self, u64 n) -> void;                    # out-of-order transports (datagrams)
-    $fn:"nonce"(&self) -> u64;
+    $fn:"encrypt_with_ad"(&$buf[u8] ad, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];
+    $fn:"decrypt_with_ad"(&$buf[u8] ad, &$buf[u8] ct) -> Result[Zeroizing[$buf[u8]], PqProtoError];   # nonce advances only on success
+    $fn:"rekey"() -> void;                               # k = ENCRYPT(k, 2^64-1, "", zeros(32))[0:32]
+    $fn:"set_nonce"(u64 n) -> void;                    # out-of-order transports (datagrams)
+    $fn:"nonce"() -> u64;
 }
 ```
 
@@ -741,11 +741,11 @@ $class: "DoubleRatchetSession" {
     $static $fn:"init_bob_x3dh"(&$buf[u8, 32] shared_sk, &$buf[u8, 32] bob_ratchet_sk, &$buf[u8, 32] bob_ratchet_pk) -> DoubleRatchetSession;
     $static $fn:"x3dh_initiate"(&$buf[u8, 32] ik_a_sk, &$buf[u8, 32] ik_b_pk, &$buf[u8, 32] spk_b_pk, &$buf[u8] spk_b_sig, Option[&$buf[u8, 32]] opk_b_pk, &mut OsCsprng rng) -> Result[(Zeroizing[$buf[u8, 32]], $buf[u8, 32], $buf[u8, 64]), PqProtoError];   # (SK, EK_A pub, AD)
     $static $fn:"pqxdh_initiate"(&PqxdhConfig cfg, &$buf[u8, 32] ik_a_sk, &$buf[u8, 32] ik_b_pk, &$buf[u8, 32] spk_b_pk, &$buf[u8] spk_b_sig, Option[&$buf[u8, 32]] opk_b_pk, &$buf[u8] pqpk_b, &$buf[u8] pqpk_b_sig, &mut OsCsprng rng) -> Result[(Zeroizing[$buf[u8, 32]], $buf[u8], $buf[u8]), PqProtoError];   # (SK, initial-message blob incl. KEM ct, AD)
-    $fn:"ratchet_encrypt"(&mut $self, &$buf[u8] plaintext, &$buf[u8] ad) -> Result[$buf[u8], PqProtoError];
-    $fn:"ratchet_decrypt"(&mut $self, &$buf[u8] msg_wire, &$buf[u8] ad) -> Result[Zeroizing[$buf[u8]], PqProtoError];
-    $fn:"skipped_key_count"(&self) -> u32;
-    $fn:"pq_epoch"(&self) -> u32;
-    $fn:"serialize"(&self) -> Zeroizing[$buf[u8]];               # contains all chain keys; encrypting at rest is the caller's job
+    $fn:"ratchet_encrypt"(&$buf[u8] plaintext, &$buf[u8] ad) -> Result[$buf[u8], PqProtoError];
+    $fn:"ratchet_decrypt"(&$buf[u8] msg_wire, &$buf[u8] ad) -> Result[Zeroizing[$buf[u8]], PqProtoError];
+    $fn:"skipped_key_count"() -> u32;
+    $fn:"pq_epoch"() -> u32;
+    $fn:"serialize"() -> Zeroizing[$buf[u8]];               # contains all chain keys; encrypting at rest is the caller's job
 }
 ```
 
@@ -837,11 +837,11 @@ $enum: PqHybridMode { Off, Eager, Lazy }     # Eager = hybrid share in the first
 $cls: "Tls13Session" {
     $static $method: "connect_with_verifier"(&ServerVerifier verifier, str hostname, bool enable_pq_hybrid <- true) -> Result[Tls13Session, X509VerificationError];   # ASYNC internally
     $static $method: "connect_with_mode"(&ServerVerifier verifier, str hostname, PqHybridMode mode) -> $handle[Result[Tls13Session, X509VerificationError]];          # ASYNC
-    $mtd:"encrypt_record"(&mut self, &$buf[u8] plaintext) -> Vec[u8];
-    $mtd:"decrypt_record"(&mut self, &$buf[u8] ciphertext) -> Result[Vec[u8], InvalidTag];
-    $mtd:"key_update"(&mut self) -> void;
-    $mtd:"negotiated_group"(&self) -> u16;                       # e.g. 0x11EC
-    $mtd:"exporter"(&self, &$buf[u8] label, &$buf[u8] context, usize len) -> Zeroizing[$buf[u8]];   # RFC 8446 section 7.5 (RFC 5705)
+    $mtd:"encrypt_record"(&$buf[u8] plaintext) -> Vec[u8];
+    $mtd:"decrypt_record"(&$buf[u8] ciphertext) -> Result[Vec[u8], InvalidTag];
+    $mtd:"key_update"() -> void;
+    $mtd:"negotiated_group"() -> u16;                       # e.g. 0x11EC
+    $mtd:"exporter"(&$buf[u8] label, &$buf[u8] context, usize len) -> Zeroizing[$buf[u8]];   # RFC 8446 section 7.5 (RFC 5705)
 }
 ```
 
@@ -855,11 +855,11 @@ Format (C2SP age v1): header line `age-encryption.org/v1`, one stanza per recipi
 $struct: AgeOptions { u32 max_work_factor; bool armor; }
 
 $class: "AgeFileVault" {
-    $static $fn:"encrypt_to_recipients"(&$list<string> recipient_x25519_or_pq_pks, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];
+    $static $fn:"encrypt_to_recipients"(&$list[string] recipient_x25519_or_pq_pks, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];
     $static $fn:"decrypt_with_identity"(&$buf[u8] identity_sk, &$buf[u8] ciphertext) -> Result[Zeroizing[$buf[u8]], PqProtoError];
     $static $fn:"encrypt_with_passphrase"(&$buf[u8] passphrase, u32 log2_n, &$buf[u8] pt) -> Result[$buf[u8], PqProtoError];
     $static $fn:"decrypt_with_passphrase"(&$buf[u8] passphrase, &AgeOptions opts, &$buf[u8] ciphertext) -> Result[Zeroizing[$buf[u8]], PqProtoError];
-    $static $fn:"encrypt_stream_async"(&$list<string> recipients, &$buf[u8] src_far, &$buf[u8] dst_far) -> $handle[Result[u64, PqProtoError]];   # ASYNC, per-chunk
+    $static $fn:"encrypt_stream_async"(&$list[string] recipients, &$buf[u8] src_far, &$buf[u8] dst_far) -> $handle[Result[u64, PqProtoError]];   # ASYNC, per-chunk
     $static $fn:"armor"(&$buf[u8] binary) -> string;             # PEM-like "-----BEGIN AGE ENCRYPTED FILE-----"
 }
 ```

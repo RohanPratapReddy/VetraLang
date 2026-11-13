@@ -60,26 +60,26 @@ $enum: RestartPolicy { No, OnFailure, OnAbnormal, OnWatchdog, Always }
 $struct: DaemonManifestSpec {
     string service_name;
     string exec_binary;
-    $list<string> args;
+    $list[string] args;
     string user_account;
     bool protect_system_strict;
     bool memory_deny_write_execute; # Enforces W^X under systemd/seccomp
     u32 watchdog_sec;
-    $list<string> allowed_syscalls; # Emits seccomp-bpf allowlist
+    $list[string] allowed_syscalls; # Emits seccomp-bpf allowlist
     ServiceType service_type <- ServiceType::Notify;      # Notify: daemon calls sd_notify(READY=1) via $std::daemon
     RestartPolicy restart <- RestartPolicy::OnFailure;
     u32 restart_sec <- 2u32;
-    $list<string> capabilities;                           # CAP_NET_BIND_SERVICE ... emitted as Ambient + Bounding set
-    $list<string> read_write_paths;                       # ReadWritePaths= / landlock RW rules
-    $list<string> read_only_paths;
+    $list[string] capabilities;                           # CAP_NET_BIND_SERVICE ... emitted as Ambient + Bounding set
+    $list[string] read_write_paths;                       # ReadWritePaths= / landlock RW rules
+    $list[string] read_only_paths;
     bool private_tmp <- true;
     bool no_new_privileges <- true;
-    $list<string> address_families;                       # RestrictAddressFamilies: AF_UNIX AF_INET AF_INET6
+    $list[string] address_families;                       # RestrictAddressFamilies: AF_UNIX AF_INET AF_INET6
     Option[u64] memory_max_bytes;                         # MemoryMax=
     Option[u32] tasks_max;                                # TasksMax=
     Option[u32] cpu_quota_percent;                        # CPUQuota=
     Option[string] socket_activation;                     # emits .socket unit: "0.0.0.0:8080"
-    $map<string, string> environment;
+    $map[string, string] environment;
 }
 
 $struct: DaemonHealthSnapshot {
@@ -92,7 +92,7 @@ $struct: DaemonHealthSnapshot {
     u32 threads;
     u64 routines_live;                  # live $routine count from the runtime
     u64 pending_handles;                # outstanding $handle (leak indicator)
-    $map<string, u64> custom_counters;
+    $map[string, u64] custom_counters;
 }
 
 $class: "ServiceManifestGen" {
@@ -100,20 +100,20 @@ $class: "ServiceManifestGen" {
     $fn:"emit_systemd_socket"(DaemonManifestSpec spec) -> Option[string];
     $fn:"emit_launchd_plist"(DaemonManifestSpec spec) -> string;
     $fn:"emit_windows_scm_xml"(DaemonManifestSpec spec) -> string;
-    $fn:"emit_seccomp_bpf_filter"(DaemonManifestSpec spec) -> $list<u8>;
-    $fn:"emit_landlock_ruleset"(&DaemonManifestSpec spec) -> $list<LandlockRule>;
-    $fn:"lint"(&DaemonManifestSpec spec) -> $list<Diagnostic>;               # security-posture linter (see below)
+    $fn:"emit_seccomp_bpf_filter"(DaemonManifestSpec spec) -> $list[u8];
+    $fn:"emit_landlock_ruleset"(&DaemonManifestSpec spec) -> $list[LandlockRule];
+    $fn:"lint"(&DaemonManifestSpec spec) -> $list[Diagnostic];               # security-posture linter (see below)
 }
 
-$struct: LandlockRule { string path; $list<string> access; }              # "read_file" | "write_file" | "read_dir" | "make_reg" | "execute" ...
+$struct: LandlockRule { string path; $list[string] access; }              # "read_file" | "write_file" | "read_dir" | "make_reg" | "execute" ...
 
 $class: "DaemonControlInspector" {
     $fn:"connect_control_socket"(string socket_path) -> $handle[Result[DaemonControlInspector, SysdevError]];
-    $fn:"dry_run_config_reload"(&mut self, string new_config_path) -> $handle[Result[void, $list<Diagnostic>]];
-    $fn:"query_health"(&mut self) -> $handle[Result[DaemonHealthSnapshot, SysdevError]];
-    $fn:"send_signal_equivalent"(&mut self, string name) -> $handle[Result[void, SysdevError]];     # "reload" | "rotate-logs" | "dump-state"
-    $fn:"chaos_test_graceful_drain"(&mut self, u32 inflight_requests, u64 max_drain_ms) -> $handle[Result[float64, SysdevError]];
-    $fn:"chaos_test_watchdog"(&mut self, u64 stall_ms) -> $handle[Result[bool, SysdevError]];       # starves the watchdog; asserts the supervisor restarts the daemon
+    $fn:"dry_run_config_reload"(string new_config_path) -> $handle[Result[void, $list[Diagnostic]]];
+    $fn:"query_health"() -> $handle[Result[DaemonHealthSnapshot, SysdevError]];
+    $fn:"send_signal_equivalent"(string name) -> $handle[Result[void, SysdevError]];     # "reload" | "rotate-logs" | "dump-state"
+    $fn:"chaos_test_graceful_drain"(u32 inflight_requests, u64 max_drain_ms) -> $handle[Result[float64, SysdevError]];
+    $fn:"chaos_test_watchdog"(u64 stall_ms) -> $handle[Result[bool, SysdevError]];       # starves the watchdog; asserts the supervisor restarts the daemon
 }
 ```
 
@@ -128,7 +128,7 @@ $class: "DaemonControlInspector" {
 ## 3.1 Bootable UKI/ISO Packer, QEMU Test Runner & Page-Table Auditor
 
 ```vetra
-$struct: KernelUkiImage { string uki_path; string cmdline; u64 image_bytes; $list<string> sections; Option[string] signature_algo; }
+$struct: KernelUkiImage { string uki_path; string cmdline; u64 image_bytes; $list[string] sections; Option[string] signature_algo; }
 
 $enum: BootFirmware { Bios, Uefi, Both }
 
@@ -156,9 +156,9 @@ $enum: PageTableFormat { X86_64_Pml4, X86_64_Pml5, RiscV_Sv39, RiscV_Sv48, RiscV
 
 $class: "PageTableAuditor" {
     # Walks x86_64 PML4/PML5, RISC-V Sv39/Sv48/Sv57 or AArch64 stage-1 root tables verifying W^X, NX, and supervisor boundaries
-    $fn:"audit_root_table"(u64 cr3_or_satp, string phys_mem_dump_path) -> $list<PageTableAuditIssue>;
-    $fn:"audit_with"(PageTableFormat fmt, u64 root, &$buf[u8] phys_dump, u64 dump_base, &AuditPolicy policy) -> Result[$list<PageTableAuditIssue>, SysdevError];
-    $fn:"dump_mappings"(PageTableFormat fmt, u64 root, &$buf[u8] phys_dump, u64 dump_base) -> Result[$list<MappingRecord>, SysdevError];
+    $fn:"audit_root_table"(u64 cr3_or_satp, string phys_mem_dump_path) -> $list[PageTableAuditIssue];
+    $fn:"audit_with"(PageTableFormat fmt, u64 root, &$buf[u8] phys_dump, u64 dump_base, &AuditPolicy policy) -> Result[$list[PageTableAuditIssue], SysdevError];
+    $fn:"dump_mappings"(PageTableFormat fmt, u64 root, &$buf[u8] phys_dump, u64 dump_base) -> Result[$list[MappingRecord], SysdevError];
 }
 
 $struct: AuditPolicy { bool forbid_wx <- true; bool forbid_user_in_kernel_half <- true; bool require_nx_on_data <- true; bool check_smap_smep_bits <- true; bool require_guard_pages <- true; }
@@ -170,12 +170,12 @@ Audit rules per format: **x86-64** leaf PTE with `W=1` and `NX=0` -> `WX`; `U/S=
 ```vetra
 $class: "CapTreeVerifier" {
     # Audits $std::kernel::cap derivation trees for ambient-authority leaks or Grant escalations
-    $fn:"verify_no_privilege_escalation"(string cap_graph_snapshot) -> $list<Diagnostic>;
+    $fn:"verify_no_privilege_escalation"(string cap_graph_snapshot) -> $list[Diagnostic];
     $fn:"verify_attenuation_only"(&CapGraph g) -> Result[void, SysdevError];            # every child rights subset-of parent rights
-    $fn:"find_ambient_authority"(&CapGraph g) -> $list<string>;                         # objects reachable without a capability path
-    $fn:"revocation_closure"(&CapGraph g, u64 root_cap_id) -> $list<u64>;               # what revoke(root) must invalidate
+    $fn:"find_ambient_authority"(&CapGraph g) -> $list[string];                         # objects reachable without a capability path
+    $fn:"revocation_closure"(&CapGraph g, u64 root_cap_id) -> $list[u64];               # what revoke(root) must invalidate
 }
-$struct: CapGraph { $list<CapNode> nodes; $list<(u64, u64)> derive_edges; }
+$struct: CapGraph { $list[CapNode] nodes; $list[(u64, u64)] derive_edges; }
 $struct: CapNode { u64 id; u64 object; u32 rights; u32 badge; u32 depth; bool revoked; }
 ```
 
@@ -187,17 +187,17 @@ $struct: LockCycleEdge { string held_lock; string acquired_lock; string source_l
 $struct: LockdepReport {
     u32 lock_classes_observed;
     u32 cycle_count;
-    $list<LockCycleEdge> cycles;
+    $list[LockCycleEdge] cycles;
     u64 max_irq_off_ns;
-    $list<u64> irq_latency_histogram_us;
-    $list<LockUsageViolation> usage_violations;
+    $list[u64] irq_latency_histogram_us;
+    $list[LockUsageViolation] usage_violations;
 }
 
 $enum: LockUsageKind { IrqSafe, IrqUnsafe, SoftirqSafe, SoftirqUnsafe, ReadRecursion }
 $struct: LockUsageViolation { string lock_class; LockUsageKind kind; string detail; }
 
 $class: "LockdepAnalyzer" {
-    $fn:"analyze"(&$list<LockEvent> events) -> LockdepReport;                          # COMPUTE: class graph, cycle search (Tarjan SCC), IRQ-context rules
+    $fn:"analyze"(&$list[LockEvent] events) -> LockdepReport;                          # COMPUTE: class graph, cycle search (Tarjan SCC), IRQ-context rules
 }
 $struct: LockEvent { u64 ts_ns; u32 cpu; string lock_class; bool acquire; bool irq_enabled; bool in_irq; string loc; }
 
@@ -206,15 +206,15 @@ $class: "KernelTestHarness" {
     $fn:"spawn_qemu_aarch64"(string kernel_elf, u32 memory_mb) -> $handle[Result[KernelTestHarness, SysdevError]];
     $fn:"spawn_qemu_riscv64"(string kernel_elf, u32 memory_mb) -> $handle[Result[KernelTestHarness, SysdevError]];
     $fn:"spawn_with"(&QemuConfig cfg) -> $handle[Result[KernelTestHarness, SysdevError]];
-    $fn:"run_until_marker"(&mut self, string serial_pass_marker, u64 timeout_ms) -> $handle[Result[LockdepReport, SysdevError]];
-    $fn:"attach_ebpf_probe"(&mut self, string kprobe_symbol) -> $handle[Result[void, SysdevError]];
-    $fn:"attach_gdb"(&mut self, u16 port) -> $handle[Result[void, SysdevError]];
-    $fn:"read_phys_mem"(&mut self, u64 paddr, u64 len) -> $handle[Result[$buf[u8], SysdevError]];         # QMP pmemsave / gdb stub; feeds PageTableAuditor
-    $fn:"snapshot"(&mut self, string name) -> $handle[Result[void, SysdevError]];                          # savevm / loadvm for fast repeated runs
-    $fn:"restore"(&mut self, string name) -> $handle[Result[void, SysdevError]];
-    $fn:"inject_nmi"(&mut self) -> $handle[Result[void, SysdevError]];
-    $fn:"shutdown"(self) -> $handle[Result[i32, SysdevError]];                                             # decodes isa-debug-exit (exit = (code << 1) | 1)
-    $fn:"symbolize_kdump_backtrace"(string kernel_elf_with_dwarf, $list<u64> return_addrs) -> $handle[Result[$list<SourceSpan>, SysdevError]];
+    $fn:"run_until_marker"(string serial_pass_marker, u64 timeout_ms) -> $handle[Result[LockdepReport, SysdevError]];
+    $fn:"attach_ebpf_probe"(string kprobe_symbol) -> $handle[Result[void, SysdevError]];
+    $fn:"attach_gdb"(u16 port) -> $handle[Result[void, SysdevError]];
+    $fn:"read_phys_mem"(u64 paddr, u64 len) -> $handle[Result[$buf[u8], SysdevError]];         # QMP pmemsave / gdb stub; feeds PageTableAuditor
+    $fn:"snapshot"(string name) -> $handle[Result[void, SysdevError]];                          # savevm / loadvm for fast repeated runs
+    $fn:"restore"(string name) -> $handle[Result[void, SysdevError]];
+    $fn:"inject_nmi"() -> $handle[Result[void, SysdevError]];
+    $fn:"shutdown"() -> $handle[Result[i32, SysdevError]];                                             # decodes isa-debug-exit (exit = (code << 1) | 1)
+    $fn:"symbolize_kdump_backtrace"(string kernel_elf_with_dwarf, $list[u64] return_addrs) -> $handle[Result[$list[SourceSpan], SysdevError]];
 }
 
 $struct: QemuConfig {
@@ -226,7 +226,7 @@ $struct: QemuConfig {
     bool kvm <- true;            # falls back to TCG when /dev/kvm is unavailable
     bool gdb_stub <- false;
     bool deterministic <- false; # -icount shift=auto,sleep=off -rtc clock=vm: reproducible timing
-    $list<string> extra_args;
+    $list[string] extra_args;
     bool isa_debug_exit <- true; # port 0xf4 / semihosting exit code
 }
 ```
@@ -254,15 +254,15 @@ $enum: CfgFormat { Dot, Mermaid, Json }
 $enum: IrStage { Bytecode, SsaBuild, SsaOptimized, Lir, MachineCode }
 
 $class: "EngineDevInspector" {
-    $fn:"disassemble_bytecode"($list<u8> chunk, bool annotate_stack_depth) -> string;
-    $fn:"assemble"(&string text) -> Result[$list<u8>, SysdevError];                      # COMPUTE: ERR_SYSDEV_BYTECODE_INVALID(line)
+    $fn:"disassemble_bytecode"($list[u8] chunk, bool annotate_stack_depth) -> string;
+    $fn:"assemble"(&string text) -> Result[$list[u8], SysdevError];                      # COMPUTE: ERR_SYSDEV_BYTECODE_INVALID(line)
     $fn:"export_ssa_cfg_mermaid"(string fn_symbol) -> string;
     $fn:"export_cfg"(string fn_symbol, IrStage stage, CfgFormat fmt) -> string;
     $fn:"dump_ir"(string fn_symbol, IrStage stage) -> string;
-    $fn:"capture_jit_trace"(u64 duration_ms) -> $handle[Result[$list<JitTraceEvent>, SysdevError]];
+    $fn:"capture_jit_trace"(u64 duration_ms) -> $handle[Result[$list[JitTraceEvent], SysdevError]];
     $fn:"explain_deopt"(&JitTraceEvent ev) -> string;                                    # maps bailout_reason to guard + source span
-    $fn:"audit_frame_tick_budget"(float64 target_hz, $list<string> system_names) -> $list<Diagnostic>;
-    $fn:"profile_ecs_systems"(u64 frames) -> $handle[Result[$list<SystemTiming>, SysdevError]];
+    $fn:"audit_frame_tick_budget"(float64 target_hz, $list[string] system_names) -> $list[Diagnostic];
+    $fn:"profile_ecs_systems"(u64 frames) -> $handle[Result[$list[SystemTiming], SysdevError]];
 }
 
 $struct: SystemTiming { string system; float64 mean_us; float64 p99_us; float64 budget_us; bool over_budget; }
@@ -273,13 +273,13 @@ Tier semantics match [`std-engine-library.md`](../systems/std-engine-library.md)
 ```vetra
 $class: "DeterministicRecordReplay" {
     $fn:"begin_recording"(string trace_out_path) -> $handle[Result[DeterministicRecordReplay, SysdevError]];
-    $fn:"stop_recording"(&mut self) -> $handle[Result[TraceSummary, SysdevError]];
+    $fn:"stop_recording"() -> $handle[Result[TraceSummary, SysdevError]];
     $fn:"replay_and_verify_identical"(string trace_in_path) -> $handle[Result[bool, SysdevError]];
     $fn:"replay_until"(string trace_in_path, u64 seq) -> $handle[Result[ReplayState, SysdevError]];   # time-travel: stop at event #seq
     $fn:"minimize"(string trace_in_path, string out_path) -> $handle[Result[u64, SysdevError]];       # delta-debug a failing recording
 }
 $struct: TraceSummary { u64 events; u64 bytes; u64 syscalls; u64 nondeterministic_reads; float64 compression_ratio; }
-$struct: ReplayState { u64 seq; u64 pc; $map<string, u64> registers; }
+$struct: ReplayState { u64 seq; u64 pc; $map[string, u64] registers; }
 ```
 
 The recorder captures every source of non-determinism: `RDTSC`/`CNTVCT`, `CPUID` results, PRNG seeds, syscall results and the bytes written into user memory by the kernel, signal delivery points (as retired-instruction counts), thread scheduling decisions (the recorder serialises to one logical core, like `rr`), and `$intr`/`$intr_cycle` completions. Traces are delta+LZ4 compressed (typical 8-20x).
@@ -305,17 +305,17 @@ $struct: MmioTraceRecord {
 
 $class: "MmioTraceLogger" {
     $fn:"attach_bar"(u32 bar_index, u64 bar_base, u64 size_bytes) -> MmioTraceLogger;
-    $fn:"snapshot_diff"(&self) -> $list<MmioTraceRecord>;
-    $fn:"format_bitfield_changes"($list<MmioTraceRecord> records, string svd_or_regmap_json) -> string;
-    $fn:"set_filter"(&mut self, u64 lo, u64 hi, bool reads, bool writes) -> void;
-    $fn:"export_chrome_trace"(&self) -> string;                                          # JSON for Perfetto/chrome://tracing
-    $fn:"overflowed"(&self) -> u64;                                                      # dropped records (ring full)
+    $fn:"snapshot_diff"() -> $list[MmioTraceRecord];
+    $fn:"format_bitfield_changes"($list[MmioTraceRecord] records, string svd_or_regmap_json) -> string;
+    $fn:"set_filter"(u64 lo, u64 hi, bool reads, bool writes) -> void;
+    $fn:"export_chrome_trace"() -> string;                                          # JSON for Perfetto/chrome://tracing
+    $fn:"overflowed"() -> u64;                                                      # dropped records (ring full)
 }
 
 $class: "DmaIommuVerifier" {
-    $fn:"verify_sg_ring"(u64 descriptor_ring_phys, u32 entries, u64 iova_window_base, u64 iova_window_len) -> $list<Diagnostic>;
-    $fn:"verify_descriptor_alignment"(&$list<DmaDescriptor> ring, u32 required_align) -> $list<Diagnostic>;
-    $fn:"check_stale_mappings"(&$list<IovaMapping> live, &$list<DmaDescriptor> in_flight) -> $list<Diagnostic>;     # use-after-unmap
+    $fn:"verify_sg_ring"(u64 descriptor_ring_phys, u32 entries, u64 iova_window_base, u64 iova_window_len) -> $list[Diagnostic];
+    $fn:"verify_descriptor_alignment"(&$list[DmaDescriptor] ring, u32 required_align) -> $list[Diagnostic];
+    $fn:"check_stale_mappings"(&$list[IovaMapping] live, &$list[DmaDescriptor] in_flight) -> $list[Diagnostic];     # use-after-unmap
 }
 $struct: DmaDescriptor { u64 addr; u32 len; u32 flags; bool owned_by_device; }
 $struct: IovaMapping { u64 iova; u64 phys; u64 len; bool read; bool write; }
@@ -326,7 +326,7 @@ $struct: IovaMapping { u64 iova; u64 phys; u64 len; bool read; bool write; }
 ```vetra
 $struct: VirtPciConfig {
     u16 vendor_id; u16 device_id; u8 class_code; u8 subclass; u8 prog_if; u8 revision;
-    $list<u32> bar_sizes;               # power-of-two; bit 0 of the BAR encodes IO vs MEM
+    $list[u32] bar_sizes;               # power-of-two; bit 0 of the BAR encodes IO vs MEM
     u16 msix_table_size <- 0u16;        # 0 = no MSI-X capability
     bool pcie_cap <- true;
     bool aer_cap <- false;              # advanced error reporting capability
@@ -335,32 +335,32 @@ $struct: VirtPciConfig {
 $class: "VirtPciEmulator" {
     $fn:"new"(u16 vendor_id, u16 device_id, u32 bar0_size) -> VirtPciEmulator;
     $fn:"with_config"(VirtPciConfig cfg) -> VirtPciEmulator;
-    $fn:"simulate_bar_write"(&mut self, u64 offset, u32 val) -> void;
-    $fn:"simulate_bar_read"(&mut self, u64 offset) -> u32;
-    $fn:"config_read"(&self, u16 offset, u8 width) -> u32;
-    $fn:"config_write"(&mut self, u16 offset, u32 val, u8 width) -> void;
-    $fn:"inject_msix_interrupt"(&mut self, u16 vector_idx) -> void;
-    $fn:"inject_aer_error"(&mut self, string kind) -> void;                              # "correctable" | "uncorrectable_nonfatal" | "fatal"
-    $fn:"run_surprise_hot_unplug_suite"(&mut self) -> $handle[Result[bool, $list<Diagnostic>]];
-    $fn:"fuzz_ioctl_and_rings"(&mut self, u64 iterations, u64 seed) -> $handle[Result[u64, Diagnostic]];
-    $fn:"fuzz_with"(&mut self, &FuzzConfig cfg) -> $handle[Result[FuzzReport, SysdevError]];
+    $fn:"simulate_bar_write"(u64 offset, u32 val) -> void;
+    $fn:"simulate_bar_read"(u64 offset) -> u32;
+    $fn:"config_read"(u16 offset, u8 width) -> u32;
+    $fn:"config_write"(u16 offset, u32 val, u8 width) -> void;
+    $fn:"inject_msix_interrupt"(u16 vector_idx) -> void;
+    $fn:"inject_aer_error"(string kind) -> void;                              # "correctable" | "uncorrectable_nonfatal" | "fatal"
+    $fn:"run_surprise_hot_unplug_suite"() -> $handle[Result[bool, $list[Diagnostic]]];
+    $fn:"fuzz_ioctl_and_rings"(u64 iterations, u64 seed) -> $handle[Result[u64, Diagnostic]];
+    $fn:"fuzz_with"(&FuzzConfig cfg) -> $handle[Result[FuzzReport, SysdevError]];
 }
 
-$struct: FuzzConfig { u64 iterations; u64 seed; string corpus_dir; bool coverage_guided <- true; u32 max_input_bytes <- 4096u32; $list<string> mutators; u64 timeout_per_case_ms <- 1000u64; }
-$struct: FuzzReport { u64 cases_run; u64 new_coverage_edges; u64 crashes; $list<(u64, string)> crash_seeds; }
+$struct: FuzzConfig { u64 iterations; u64 seed; string corpus_dir; bool coverage_guided <- true; u32 max_input_bytes <- 4096u32; $list[string] mutators; u64 timeout_per_case_ms <- 1000u64; }
+$struct: FuzzReport { u64 cases_run; u64 new_coverage_edges; u64 crashes; $list[(u64, string)] crash_seeds; }
 
 $class: "MockNvmeQueue" {
     $fn:"new"(u16 qid, u16 depth) -> MockNvmeQueue;
-    $fn:"submit"(&mut self, &$buf[u8] sqe_64b) -> Result[u16, SysdevError];              # returns CID
-    $fn:"complete"(&mut self, u16 cid, u16 status) -> void;                              # writes CQE, flips phase tag, raises MSI-X
-    $fn:"doorbell_writes"(&self) -> $list<(u64, u32)>;
+    $fn:"submit"(&$buf[u8] sqe_64b) -> Result[u16, SysdevError];              # returns CID
+    $fn:"complete"(u16 cid, u16 status) -> void;                              # writes CQE, flips phase tag, raises MSI-X
+    $fn:"doorbell_writes"() -> $list[(u64, u32)];
 }
 
 $class: "MockUsbEndpoint" {
     $fn:"new"(u8 address, string kind, u16 max_packet) -> MockUsbEndpoint;               # kind: "bulk" | "interrupt" | "isoch" | "control"
-    $fn:"queue_in"(&mut self, &$buf[u8] data) -> void;
-    $fn:"take_out"(&mut self) -> Option[$buf[u8]];
-    $fn:"inject_stall"(&mut self) -> void;
+    $fn:"queue_in"(&$buf[u8] data) -> void;
+    $fn:"take_out"() -> Option[$buf[u8]];
+    $fn:"inject_stall"() -> void;
 }
 ```
 
@@ -547,7 +547,7 @@ $test: "sysdev_driver_virt_pci_and_systemd_gen" {
 }
 
 $test: "lockdep_detects_ab_ba" {
-    $var: $list<LockEvent> ev <- [
+    $var: $list[LockEvent] ev <- [
         LockEvent { ts_ns: 1u64, cpu: 0u32, lock_class: "A", acquire: true,  irq_enabled: true, in_irq: false, loc: "a.vtra:10" },
         LockEvent { ts_ns: 2u64, cpu: 0u32, lock_class: "B", acquire: true,  irq_enabled: true, in_irq: false, loc: "a.vtra:11" },
         LockEvent { ts_ns: 3u64, cpu: 1u32, lock_class: "B", acquire: true,  irq_enabled: true, in_irq: false, loc: "b.vtra:20" },
@@ -582,7 +582,7 @@ $async $fn:"ci_kernel_gate"(string kernel_elf, string initrd) -> Result[(), Sysd
     $var: $buf[u8] dump <- $await h.read_phys_mem(0u64, 256u64 * 1024u64 * 1024u64)?;
     $var: AuditPolicy pol <- AuditPolicy(forbid_wx: true, forbid_user_in_kernel_half: true, require_nx_on_data: true,
                                          check_smap_smep_bits: true, require_guard_pages: true);
-    $var: $list<PageTableAuditIssue> issues <- PageTableAuditor::audit_with(PageTableFormat::X86_64_Pml4, 0x1000u64, &dump, 0u64, &pol)?;
+    $var: $list[PageTableAuditIssue] issues <- PageTableAuditor::audit_with(PageTableFormat::X86_64_Pml4, 0x1000u64, &dump, 0u64, &pol)?;
     $if (issues.len() > 0usize) { $ret Err(SysdevError::ERR_SYSDEV_PAGE_TABLE_WX_VIOLATION(issues[0].virtual_addr)); }
     $await h.shutdown()?;
     $ret Ok(());
@@ -605,7 +605,7 @@ $async $fn:"drain_under_load"(string sock) -> Result[float64, SysdevError] {
 
 ```vetra
 $async $fn:"inspect_hot_fn"(string sym) -> Result[string, SysdevError] {
-    $var: $list<JitTraceEvent> evs <- $await EngineDevInspector::capture_jit_trace(2000u64)?;
+    $var: $list[JitTraceEvent] evs <- $await EngineDevInspector::capture_jit_trace(2000u64)?;
     for ev in evs {
         $if (ev.event_kind === "DeoptBailout" && ev.fn_name === sym) {
             $std::io::println(EngineDevInspector::explain_deopt(&ev));

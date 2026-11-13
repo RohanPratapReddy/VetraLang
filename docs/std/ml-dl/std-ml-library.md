@@ -6,7 +6,7 @@
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 - **NOTE (execution model, Hyper-Async)**: every estimator method in the `std-ml` collection is class `COMPUTE` (runs on the calling routine and never parks it) except work-farming calls (`n_jobs != 1`, CV folds, grid-search candidates, model persistence), which are `ASYNC` and have an `*_async` twin returning `$handle[Result[T, MlError]]` that completes via `$intr_cycle`. A synchronous-looking name on an `ASYNC` call is sugar for `x_async(...).await?` on the calling routine. **No API of this package is a `SYNC-GATE`**; the only gates touched indirectly are the TLB/page-table commit when a `$vmem` slab grows and the atomic `__pipeline__` slot commit when a fit is scheduled on a `$pl`, both engine-owned. See Section 2.1.
 - **NOTE (error band)**: this document owns `MlError` (`@error_band("E9600..E9619")`). The other `std-ml` members own their own slices (`ClusterManifoldError` `E9570..E9599`, `TreeEnsembleError` `E9620..E9639`, `MlEvalError` `E9660..E9669`, `LinearNeighborsError` `E9690..E9699`; the preprocessing member owns `PreprocError` `E9540..E9569`). Section 2.7 lists the full table.
-- **NOTE (receiver notation)**: signatures here keep the dominant `&self` / `mut &self` method form (gap `R2-A5-02`: conventions define no receiver notation yet). Closure literals (`|x| ...`) are treated as anonymous `$fn` (gap `R2-A3-12`).
+- **NOTE (receiver notation)**: signatures carry no explicit receiver parameter; bodies reach the instance through `$cslf`. Closure literals are written as `$lambda`.
 
 ---
 
@@ -207,47 +207,47 @@ $struct: Bunch {
 }
 
 $trait: BaseEstimator {
-    $fn:"get_params"(&self, bool deep <- true) -> $dict[String, Any];
-    $fn:"set_params"(mut &self, $dict[String, Any] params) -> Result[void, MlError];
-    $fn:"$sklearn_tags"(&self) -> EstimatorTags;
-    $fn:"set_output"(mut &self, OutputFormat transform <- OutputFormat::DefaultArray) -> void;
-    $fn:"clone_unfitted"(&self) -> Self;                       # hyperparameters only; learned `*_` attributes are not copied
+    $fn:"get_params"(bool deep <- true) -> $dict[String, Any];
+    $fn:"set_params"($dict[String, Any] params) -> Result[void, MlError];
+    $fn:"$sklearn_tags"() -> EstimatorTags;
+    $fn:"set_output"(OutputFormat transform <- OutputFormat::DefaultArray) -> void;
+    $fn:"clone_unfitted"() -> Self;                       # hyperparameters only; learned `*_` attributes are not copied
 }
 
 $trait: ClassifierMixin: BaseEstimator {
-    $fn:"fit"(mut &self, const &Mat[float64] X, const &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[void, MlError];
-    $fn:"predict"(&self, const &Mat[float64] X) -> Result[$arr[i64], MlError];
-    $fn:"score"(&self, const &Mat[float64] X, const &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, MlError];
+    $fn:"fit"(const &Mat[float64] X, const &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[void, MlError];
+    $fn:"predict"(const &Mat[float64] X) -> Result[$arr[i64], MlError];
+    $fn:"score"(const &Mat[float64] X, const &$arr[i64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, MlError];
 }
 
 $trait: RegressorMixin: BaseEstimator {
-    $fn:"fit"(mut &self, const &Mat[float64] X, const &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[void, MlError];
-    $fn:"predict"(&self, const &Mat[float64] X) -> Result[$arr[float64], MlError];
-    $fn:"score"(&self, const &Mat[float64] X, const &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, MlError]; # R^2 coefficient
+    $fn:"fit"(const &Mat[float64] X, const &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[void, MlError];
+    $fn:"predict"(const &Mat[float64] X) -> Result[$arr[float64], MlError];
+    $fn:"score"(const &Mat[float64] X, const &$arr[float64] y, Option[&$arr[float64]] sample_weight <- None) -> Result[float64, MlError]; # R^2 coefficient
 }
 
 $trait: TransformerMixin: BaseEstimator {
-    $fn:"fit_transform"(mut &self, const &Mat[float64] X, Option[&$arr[float64]] y <- None) -> Result[Mat[float64], MlError];
-    $fn:"transform"(&self, const &Mat[float64] X) -> Result[Mat[float64], MlError];
+    $fn:"fit_transform"(const &Mat[float64] X, Option[&$arr[float64]] y <- None) -> Result[Mat[float64], MlError];
+    $fn:"transform"(const &Mat[float64] X) -> Result[Mat[float64], MlError];
 }
 
 $trait: ClusterMixin: BaseEstimator {
-    $fn:"fit_predict"(mut &self, const &Mat[float64] X) -> Result[$arr[i64], MlError];
+    $fn:"fit_predict"(const &Mat[float64] X) -> Result[$arr[i64], MlError];
 }
 
 $trait: DensityMixin: BaseEstimator {
-    $fn:"score"(&self, const &Mat[float64] X) -> Result[float64, MlError];
+    $fn:"score"(const &Mat[float64] X) -> Result[float64, MlError];
 }
 
 $trait: OutlierMixin: BaseEstimator {
-    $fn:"fit_predict"(mut &self, const &Mat[float64] X) -> Result[$arr[i64], MlError]; # +1 inlier, -1 outlier
+    $fn:"fit_predict"(const &Mat[float64] X) -> Result[$arr[i64], MlError]; # +1 inlier, -1 outlier
 }
 
 $trait: MetaEstimatorMixin: BaseEstimator {}
-$trait: BiclusterMixin: BaseEstimator { $fn:"get_indices"(&self, usize i) -> ($arr[usize] rows, $arr[usize] cols); $fn:"get_shape"(&self, usize i) -> (usize n_rows, usize n_cols); }
+$trait: BiclusterMixin: BaseEstimator { $fn:"get_indices"(usize i) -> ($arr[usize] rows, $arr[usize] cols); $fn:"get_shape"(usize i) -> (usize n_rows, usize n_cols); }
 $trait: MultiOutputMixin: BaseEstimator {}
-$trait: OneToOneFeatureMixin: BaseEstimator { $fn:"get_feature_names_out"(&self, Option[&$list[String]] input_features <- None) -> $list[String]; }   # n_features_out == n_features_in
-$trait: ClassNamePrefixFeaturesOutMixin: BaseEstimator { $fn:"get_feature_names_out"(&self, Option[&$list[String]] input_features <- None) -> $list[String]; }
+$trait: OneToOneFeatureMixin: BaseEstimator { $fn:"get_feature_names_out"(Option[&$list[String]] input_features <- None) -> $list[String]; }   # n_features_out == n_features_in
+$trait: ClassNamePrefixFeaturesOutMixin: BaseEstimator { $fn:"get_feature_names_out"(Option[&$list[String]] input_features <- None) -> $list[String]; }
 
 $cls: "SklearnUtils" {
     $mtd: "clone"[E: BaseEstimator](const &E estimator, bool safe <- true) -> E;
@@ -350,6 +350,9 @@ Notes: `svd_flip` fixes the sign ambiguity of SVD/eigen decompositions so `PCA`,
 
 Metadata routing lets `sample_weight`, `groups`, `classes` etc. flow through meta-estimators (`Pipeline`, `GridSearchCV`, `cross_validate`, `Stacking*`, `Bagging*`) to the consumers that asked for them. It is off by default (`SklearnGlobalConfig::enable_metadata_routing`).
 
+> **PENDING CONVENTION (R3-RECV-03)**: `-> &mut Self` / `-> &Self` builder/chaining returns are kept as written; with receivers removed, the owner has not defined how a method returns its own instance for chaining.
+
+
 ```vetra
 $enum: MetadataRequest { Unrequested, Requested, Alias }          # sklearn's None / True|False / str alias
 
@@ -357,10 +360,10 @@ $struct: MethodMetadataRequest { str method; $dict[String, MetadataRequest] para
 
 $cls: "MetadataRouter" {
     $mtd: "new"(str owner) -> MetadataRouter;
-    $mtd: "add_self_request"(mut &self, &MethodMetadataRequest req) -> &mut Self;
-    $mtd: "add"(mut &self, str name, &MethodMetadataRequest callee_request, &$dict[String, String] mapping) -> &mut Self;   # mapping = {caller_method: callee_method}
-    $mtd: "validate_metadata"(&self, str method, &$dict[String, Any] params) -> Result[void, MlError];                      # ERR_ML_UNSET_METADATA
-    $mtd: "route_params"(&self, str caller, &$dict[String, Any] params) -> Result[$dict[String, $dict[String, Any]], MlError];   # ERR_ML_METADATA_ROUTING
+    $mtd: "add_self_request"(&MethodMetadataRequest req) -> &mut Self;
+    $mtd: "add"(str name, &MethodMetadataRequest callee_request, &$dict[String, String] mapping) -> &mut Self;   # mapping = {caller_method: callee_method}
+    $mtd: "validate_metadata"(str method, &$dict[String, Any] params) -> Result[void, MlError];                      # ERR_ML_UNSET_METADATA
+    $mtd: "route_params"(str caller, &$dict[String, Any] params) -> Result[$dict[String, $dict[String, Any]], MlError];   # ERR_ML_METADATA_ROUTING
 }
 
 $cls: "MetadataRouting" {
@@ -392,8 +395,8 @@ The conformance suite (`check_estimator`) runs, in this order: constructor store
 ```vetra
 $cls: "Memory" {                                       # joblib.Memory: on-disk memoization of pure transformer fits (Pipeline(memory=...))
     $mtd: "new"(Option[str] location <- None, u32 verbose <- 0u) -> Memory;
-    $mtd: "cache_fit_async"[E: BaseEstimator](&self, E est, const &Mat[float64] X, Option[&$arr[float64]] y) -> $handle[Result[E, MlError]];   # key = hash(params, X digest, y digest); ASYNC (storage I/O)
-    $mtd: "clear"(&self) -> $handle[Result[void, MlError]];
+    $mtd: "cache_fit_async"[E: BaseEstimator](E est, const &Mat[float64] X, Option[&$arr[float64]] y) -> $handle[Result[E, MlError]];   # key = hash(params, X digest, y digest); ASYNC (storage I/O)
+    $mtd: "clear"() -> $handle[Result[void, MlError]];
 }
 
 $struct: ConfigScope { SklearnGlobalConfig previous; }       # dropped => previous config restored (deterministic destructor)
@@ -584,8 +587,8 @@ gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None)
 
 | Method | Precondition | Postcondition | Complexity | Thread-safety |
 | :--- | :--- | :--- | :--- | :--- |
-| `fit(X, y, sample_weight)` | `X` finite (unless tag `allow_nan`), `X.rows == y.len`, state `unfitted` or refit allowed | State `fitted_ready`; learned attributes set | estimator specific, documented per module | Mutates `self`; **not** safe concurrently with any other call on the same object |
-| `predict(X)` | State `fitted_ready`, `X.cols == n_features_in` | Pure; no state change | `O(n·model_size)` | Safe from many threads (shared `&self`) |
+| `fit(X, y, sample_weight)` | `X` finite (unless tag `allow_nan`), `X.rows == y.len`, state `unfitted` or refit allowed | State `fitted_ready`; learned attributes set | estimator specific, documented per module | Mutates the estimator through `$cslf`; **not** safe concurrently with any other call on the same object |
+| `predict(X)` | State `fitted_ready`, `X.cols == n_features_in` | Pure; no state change | `O(n·model_size)` | Safe from many threads (read-only operation) |
 | `transform(X)` | Same as `predict` | Pure | `O(n·d)` | Safe from many threads |
 | `partial_fit` | Estimator tag `supports_partial_fit` | Incremental update | per-batch | Not safe concurrently |
 | `clone_unfitted()` | any state | Fresh object with identical hyperparameters, no learned state | `O(params)` | Safe |
@@ -662,7 +665,7 @@ $fn: validated_weighted_fit(const &Mat[float64] x, const &$arr[float64] y, const
 
 $test: "ridge_conforms_to_estimator_contract" {
     $var: $list[EstimatorCheck] report <- EstimatorChecks::check_estimator(&Ridge::new(1.0), false).unwrap();
-    assert(report.iter().all(|c| c.passed));
+    assert(report.iter().all($lambda(c): c.passed));
 }
 
 $test: "sample_weight_two_equals_duplicated_row" {
@@ -674,7 +677,7 @@ $test: "sample_weight_two_equals_duplicated_row" {
 }
 ```
 
-> **PENDING CONVENTION (R2-A3-12)**: the `|c| c.passed` closure literal above follows the dominant `|x| ...` form already used in sibling std docs; conventions do not yet define closures (logged by A3).
+> **PENDING CONVENTION (R2-A3-12)**: the `$lambda(c): c.passed` lambda above follows the owner's lambda form (conventions Section 30.1).
 
 ## 5.6 Edge cases, numerics and determinism (extended)
 
@@ -692,7 +695,7 @@ $test: "sample_weight_two_equals_duplicated_row" {
 | scikit-learn call | Vetra | Difference |
 | :--- | :--- | :--- |
 | `from sklearn.base import clone; clone(est)` | `SklearnUtils::clone(&est, true)` or `est.clone_unfitted()` | `safe: true` rejects non-estimator parameters |
-| `est.fit(X, y).predict(X)` | `est.fit(&X, &y, None)?; est.predict(&X)?` | `fit` returns `Result`, not `self`; chain via `?` |
+| `est.fit(X, y).predict(X)` | `est.fit(&X, &y, None)?; est.predict(&X)?` | `fit` returns `Result`, not the estimator; chain via `?` |
 | `check_is_fitted(est)` | `SklearnUtils::check_is_fitted(&est, None)?` | typestate: unfitted calls fail with `E9600` |
 | `sklearn.set_config(assume_finite=True)` | `SklearnUtils::set_config(cfg)` | struct instead of kwargs; `config_context` is RAII |
 | `with config_context(...):` | `$var: ConfigScope s <- SklearnUtils::config_context(cfg);` | restored at scope exit |

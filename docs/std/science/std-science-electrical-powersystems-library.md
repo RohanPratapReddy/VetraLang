@@ -3,7 +3,7 @@
 - **NOTE**: Member #5 of the **`std-science`** Standard Library Package ([`std-science-library.md`](std-science-library.md), `$default` scope). Defines `$std::science::circuits`, `$std::science::machines`, and `$std::science::powersystems`, leveraging complex linear algebra in [`$std::linalg`](../math/std-matrix-tensor-library.md) and stiff/non-stiff ODEs in [`$std::advmath::diff_eq`](../math/std-advmath-diffeq-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
-- **NOTE (round 2)**: every error is the typed `$enum` [`PowerSystemsError`](#11-error-model-powersystemserror-band-e12440e12459) (`@error_band("E12440..E12459")`, variants `ERR_POWER_SYSTEMS_*`); the earlier bare variant names are retired. `FaultType` is a classification enum (provisional external band, not an error). Receivers keep the dominant `$self_ref` / `$mtd` forms of this file (owner has not chosen the final notation; gap `R2-D4-01`). Units, sign conventions, execution classes and numeric contracts: section 7.
+- **NOTE (round 2)**: every error is the typed `$enum` [`PowerSystemsError`](#11-error-model-powersystemserror-band-e12440e12459) (`@error_band("E12440..E12459")`, variants `ERR_POWER_SYSTEMS_*`); the earlier bare variant names are retired. `FaultType` is a classification enum (provisional external band, not an error). Methods take no explicit receiver parameter (owner decision R3-1); read-only versus mutating behaviour is stated in each method contract. Units, sign conventions, execution classes and numeric contracts: section 7.
 
 ## Table of contents
 
@@ -67,14 +67,14 @@ $cls: "Transformer3Phase" {
     $field: float64 mva_rating; $field: float64 kv_primary; $field: float64 kv_secondary;
     $field: float64 r_pu; $field: float64 x_pu; $field: float64 rc_pu; $field: float64 xm_pu;
     $field: TransformerWinding vector_group;
-    $fn:"efficiency_and_regulation"($self_ref, float64 load_pu, float64 pf, bool lagging <- true) -> (float64 eff, float64 reg_pct);
-    $fn:"per_unit_series_z"($self_ref) -> cmplx-float64;
+    $fn:"efficiency_and_regulation"(float64 load_pu, float64 pf, bool lagging <- true) -> (float64 eff, float64 reg_pct);
+    $fn:"per_unit_series_z"() -> cmplx-float64;
 }
 
 $cls: "InductionMotorDq0" {
     $mtd: "from_nameplate_kw"(float64 p_kw, u32 poles, float64 v_ll_rms, float64 freq_hz) -> InductionMotorDq0;
-    $mtd: "steady_torque_vs_slip"($self_ref, float64 slip_s) -> (float64 torque_nm, float64 i_stator_a, float64 pf);
-    $mtd: "simulate_dq0_startup"($self_ref, float64 load_torque_nm, Arr[float64:2] t_span) -> OdeResult;
+    $mtd: "steady_torque_vs_slip"(float64 slip_s) -> (float64 torque_nm, float64 i_stator_a, float64 pf);
+    $mtd: "simulate_dq0_startup"(float64 load_torque_nm, Arr[float64:2] t_span) -> OdeResult;
 }
 
 $struct: LoadFlowResult { Vec[float64] v_mag_pu; Vec[float64] v_ang_rad; Vec[cmplx-float64] bus_injections_s; u32 iters; bool converged; }
@@ -277,8 +277,8 @@ $struct: BreakerSpec {
 
 $struct: ParkDq0Transform {
     bool power_invariant <- true;
-    $mtd: "forward"($self_ref, Arr[float64:3] abc, float64 theta_rad) -> Arr[float64:3];
-    $mtd: "inverse"($self_ref, Arr[float64:3] dq0, float64 theta_rad) -> Arr[float64:3];
+    $mtd: "forward"(Arr[float64:3] abc, float64 theta_rad) -> Arr[float64:3];
+    $mtd: "inverse"(Arr[float64:3] dq0, float64 theta_rad) -> Arr[float64:3];
 }
 
 $struct: BodeFrequencyResponse {

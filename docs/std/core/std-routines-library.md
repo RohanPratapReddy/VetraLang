@@ -5,7 +5,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
 - **Interrupt & Bottom-Half Bridge**: Hardware top-half ISRs (`IrqReturn::WakeBottomHalf`) defer execution onto `$routine` / `$micro_routine` / `$nano_routine` `$worker_pool` queues (`ThreadedIrqWorker`) governed by `$tc` watermark backpressure and `$rob` `$flush` squashing via [`$std::interrupts`](../systems/std-interrupts-library.md).
-- **NOTE (round 2)**: the earlier revision declared most classes with placeholder bodies (`{ $ret true; }`, `{ $ret self; }`); they are now *specifications* (signature + contract) because behaviour is defined by the scheduler of section 1.3 and the runtime, not by user-visible bodies. Errors are the typed `$enum` `RoutinesError` (section 14.2); the ordinals `ERR_RTN_001`..`ERR_RTN_006` (cited by [`constants,notations-and-operators.md`](../../conventions/constants,notations-and-operators.md) section on operator execution classes as `ERR_RTN_002`/`ERR_RTN_003`) remain as name aliases in the mapping table. Receivers keep the dominant `$cls`/`$method` form of this document (gap `R2-A3-24`: `$ins` vs `$cslf`). Single-writer FSM states, generics and `Arr[T:N]` array notation are kept as already used here.
+- **NOTE (round 2)**: the earlier revision declared most classes with placeholder bodies (`{ $ret true; }`, `{ $ret $cslf; }`); they are now *specifications* (signature + contract) because behaviour is defined by the scheduler of section 1.3 and the runtime, not by user-visible bodies. Errors are the typed `$enum` `RoutinesError` (section 14.2); the ordinals `ERR_RTN_001`..`ERR_RTN_006` (cited by [`constants,notations-and-operators.md`](../../conventions/constants,notations-and-operators.md) section on operator execution classes as `ERR_RTN_002`/`ERR_RTN_003`) remain as name aliases in the mapping table. Signatures carry no receiver parameter (owner rule R3-1); bodies reach the instance through `$cslf`. Single-writer FSM states, generics and `Arr[T:N]` array notation are kept as already used here.
 
 ## Table of contents
 
@@ -539,7 +539,7 @@ $cls: ($name <- "TrafficControllerGovernor") {
     $attr: metrics: TcWatermarkMetrics;
 
     $build: (TrafficControllerPolicy policy) {
-        $ins.policy = policy;
+        $cslf.policy = policy;
     }
 
     $method: "admit_task"(NanoRegQuantum q) -> TcAdmission;                        # COMPUTE: P0 always Admit; P1/P2 per watermark state
@@ -570,8 +570,8 @@ $cls: ($name <- "ParallelSuperscalarPipeline") {
     $attr: rob: SuperscalarReorderBuffer[uint64];
 
     $build: (uint8 issue_width, bool forwarding_enabled) {
-        $ins.issue_width = issue_width;
-        $ins.forwarding_enabled = forwarding_enabled;
+        $cslf.issue_width = issue_width;
+        $cslf.forwarding_enabled = forwarding_enabled;
     }
 
     $method: "dispatch_wide"(BulkTaskBatchHeader batch) -> $handle[uint64];          # ASYNC: returns retired item count
@@ -595,10 +595,10 @@ $cls: ($name <- "HyperthreadWorkerPool") {
     $attr: steal_topology: StealTopology;
 
     $build: (uint16 hyperthreads, RoutineTier tier) {
-        $ins.hyperthreads = hyperthreads;
-        $ins.os_threads = hyperthreads;
-        $ins.tier = tier;
-        $ins.steal_topology = StealTopology.SmtSiblingFirst;
+        $cslf.hyperthreads = hyperthreads;
+        $cslf.os_threads = hyperthreads;
+        $cslf.tier = tier;
+        $cslf.steal_topology = StealTopology.SmtSiblingFirst;
     }
 
     $method: "resize"(uint16 hyperthreads) -> Result[void, RoutinesError];           # elastic: park/unpark workers, never kills a running routine
@@ -1089,8 +1089,8 @@ $async $fn:"supervise"(BoundedMpmcChanRing[Event] events, StopToken stop) -> Res
 
 $test: "task_scope_failfast_cancels_siblings" {
     $var: TaskScope scope <- TaskScope::new(ScopePolicy::FailFast);
-    $var: JoinHandle[void] slow <- scope.spawn(fn() -> void { await sleep(60_000_000_000u64); });      # 60 s, cancelled early
-    $var: JoinHandle[void] bad  <- scope.spawn(fn() -> void { $panic("boom"); });
+    $var: JoinHandle[void] slow <- scope.spawn($lambda: await sleep(60_000_000_000u64));      # 60 s, cancelled early
+    $var: JoinHandle[void] bad  <- scope.spawn($lambda: $panic("boom"));
     $var: Result[void, RoutinesError] r <- await scope.join();
     assert_eq(r, Err(RoutinesError::ERR_RTN_JOIN_PANICKED));
     assert_eq(await slow.join(), Err(RoutinesError::ERR_RTN_CANCELLED));
@@ -1358,9 +1358,8 @@ $test: "chan_mpmc_no_loss_no_dup" {
     $var: BoundedMpmcChanRing[uint64] ch <- chan_make[uint64](256u64).unwrap();
     $var: TaskScope scope <- TaskScope::new(ScopePolicy::CollectAll);
     for (p in 0..4) {
-        scope.spawn(fn() -> void {
-            for (i in 0..250000) { await ch.send(p as uint64 * 1000000u64 + i as uint64).unwrap(); }
-        });
+        $fn:"producer"() -> void { for (i in 0..250000) { await ch.send(p as uint64 * 1000000u64 + i as uint64).unwrap(); } }   # multi-line capture body: named $fn, not $lambda
+        scope.spawn(producer);
     }
     $var: $list[$handle[uint64]] consumers <- $list::new();
     for (c in 0..4) {

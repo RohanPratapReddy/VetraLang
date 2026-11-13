@@ -83,10 +83,10 @@ $struct: DiscreteSignal[T <- float64] {
     float64 sample_rate_hz;                 # fs = 1 / Ts
     i64 n_start;                            # Sample index of samples[0] (supports non-causal n < 0)
     $string channel_label;
-    $mtd:"duration_sec"($self_ref) -> float64 { $ret (self.samples.len() as float64) / self.sample_rate_hz; }
-    $mtd:"energy"($self_ref) -> float64;    # E = sum |x[n]|^2
-    $mtd:"rms"($self_ref) -> float64;       # sqrt(1/N sum |x[n]|^2)
-    $mtd:"peak_dbfs"($self_ref) -> float64; # 20 * log10(max |x[n]| / full_scale)
+    $mtd:"duration_sec"() -> float64 { $ret ($cslf.samples.len() as float64) / $cslf.sample_rate_hz; }
+    $mtd:"energy"() -> float64;    # E = sum |x[n]|^2
+    $mtd:"rms"() -> float64;       # sqrt(1/N sum |x[n]|^2)
+    $mtd:"peak_dbfs"() -> float64; # 20 * log10(max |x[n]| / full_scale)
 }
 
 $struct: SystemPropertyReport {
@@ -251,14 +251,14 @@ $cls: "SosCascade" {
     $field: float64 overall_gain;
     $field: IirTopology topology;
 
-    $fn:"reset_states"(&mut self) -> void;
-    $fn:"step_sample"(&mut self, float64 x) -> float64;
-    $fn:"filter"(&mut self, &$arr[float64] x) -> $arr[float64];
-    $fn:"filtfilt"($self_ref, &$arr[float64] x, PaddingMode pad <- PaddingMode::GustafssonOdd) -> $arr[float64]; # Exact zero-phase 2N order!
-    $fn:"is_bibo_stable"($self_ref) -> bool; # Checks |a2| < 1 and |a1| < 1 + a2 per biquad (Schur-Cohn 2nd-order)
-    $fn:"freq_response"($self_ref, u32 num_points <- 2048) -> ($arr[float64] freqs_hz, $arr[cmplx-float64] H);
-    $fn:"to_zpk"($self_ref) -> ZpkFilter;
-    $fn:"to_tf"($self_ref) -> TransferFunctionFilter;
+    $fn:"reset_states"() -> void;
+    $fn:"step_sample"(float64 x) -> float64;
+    $fn:"filter"(&$arr[float64] x) -> $arr[float64];
+    $fn:"filtfilt"(&$arr[float64] x, PaddingMode pad <- PaddingMode::GustafssonOdd) -> $arr[float64]; # Exact zero-phase 2N order!
+    $fn:"is_bibo_stable"() -> bool; # Checks |a2| < 1 and |a1| < 1 + a2 per biquad (Schur-Cohn 2nd-order)
+    $fn:"freq_response"(u32 num_points <- 2048) -> ($arr[float64] freqs_hz, $arr[cmplx-float64] H);
+    $fn:"to_zpk"() -> ZpkFilter;
+    $fn:"to_tf"() -> TransferFunctionFilter;
 }
 
 $cls: "StateVariableFilter" {               # Zero-delay feedback Cytomic/Chamberlin SVF (LP + BP + HP + Notch simultaneously!)
@@ -266,8 +266,8 @@ $cls: "StateVariableFilter" {               # Zero-delay feedback Cytomic/Chambe
     $field: float64 q_resonance;
     $field: float64 ic1eq;
     $field: float64 ic2eq;
-    $fn:"set_params_glitchfree"(&mut self, float64 cutoff_hz, float64 q, float64 fs) -> void;
-    $fn:"process_sample"(&mut self, float64 x) -> (float64 lowpass, float64 bandpass, float64 highpass, float64 notch);
+    $fn:"set_params_glitchfree"(float64 cutoff_hz, float64 q, float64 fs) -> void;
+    $fn:"process_sample"(float64 x) -> (float64 lowpass, float64 bandpass, float64 highpass, float64 notch);
 }
 
 $cls: "IirDesigner" {
@@ -342,20 +342,20 @@ $cls: "FirFilter" {
     $field: FirExecTopology exec_topology;
     $field: $arr[float64] delay_line;
 
-    $fn:"step_sample"(&mut self, float64 x) -> float64;
-    $fn:"filter"(&mut self, &$arr[float64] x) -> $arr[float64];
-    $fn:"filtfilt"($self_ref, &$arr[float64] x, PaddingMode pad <- PaddingMode::ReflectOdd) -> $arr[float64];
-    $fn:"to_minimum_phase"($self_ref) -> FirFilter; # Root reflection / Hilbert cepstral spectral factorization
-    $fn:"group_delay_samples"($self_ref) -> float64; # (N - 1) / 2 exact constant for Types I-IV
+    $fn:"step_sample"(float64 x) -> float64;
+    $fn:"filter"(&$arr[float64] x) -> $arr[float64];
+    $fn:"filtfilt"(&$arr[float64] x, PaddingMode pad <- PaddingMode::ReflectOdd) -> $arr[float64];
+    $fn:"to_minimum_phase"() -> FirFilter; # Root reflection / Hilbert cepstral spectral factorization
+    $fn:"group_delay_samples"() -> float64; # (N - 1) / 2 exact constant for Types I-IV
 }
 
 $cls: "CicFilter" {                         # Cascaded Integrator-Comb (zero multipliers!)
     $field: u32 rate_change_R;
     $field: u32 comb_delay_M;               # Usually 1 or 2
     $field: u32 num_stages_N;
-    $fn:"decimate"(&mut self, &$arr[i64] x_hi) -> $arr[i64];
-    $fn:"interpolate"(&mut self, &$arr[i64] x_lo) -> $arr[i64];
-    $fn:"design_droop_compensator"($self_ref, u32 fir_taps, float64 passband_edge_norm) -> FirFilter;
+    $fn:"decimate"(&$arr[i64] x_hi) -> $arr[i64];
+    $fn:"interpolate"(&$arr[i64] x_lo) -> $arr[i64];
+    $fn:"design_droop_compensator"(u32 fir_taps, float64 passband_edge_norm) -> FirFilter;
 }
 
 $cls: "FirDesigner" {
@@ -494,8 +494,8 @@ $cls: "ConvolutionEngine" {
 $cls: "PartitionedConvolverPl" {            # Streaming UPOLS / NUPOLS & OLS / OLA engine inside $pl
     $field: $arr[u32] partition_block_sizes; # Uniform [B] or Geometric [64, 128, 256, 512, 1024] for NUPOLS!
     $mtd: "from_impulse"(&$arr[float64] ir, &$arr[u32] block_schedule) -> PartitionedConvolverPl;
-    $mtd: "process_block"(&mut self, &$arr[float64] input_chunk) -> $arr[float64];
-    $mtd: "bind_pipeline"($self_ref, $pl sink_stream) -> void;      # ASYNC: runs as a $pl stage
+    $mtd: "process_block"(&$arr[float64] input_chunk) -> $arr[float64];
+    $mtd: "bind_pipeline"($pl sink_stream) -> void;      # ASYNC: runs as a $pl stage
 }
 ```
 
@@ -541,15 +541,15 @@ $struct: LinearStateSpace {
     u32 num_inputs_m;
     u32 num_outputs_p;
 
-    $mtd:"step"($self_ref, &$arr[float64] x, &$arr[float64] u, float64 dt_or_Ts) -> ($arr[float64] x_next, $arr[float64] y);
-    $mtd:"to_discrete"($self_ref, float64 Ts, SsDiscretizeMethod method <- SsDiscretizeMethod::ExactZOHPade, float64 prewarp_hz <- 0.0) -> LinearStateSpace;
-    $mtd:"transform_similarity"($self_ref, Mat[float64] T) -> LinearStateSpace;
-    $mtd:"to_canonical"($self_ref, CanonicalForm form) -> (LinearStateSpace sys_canon, Mat[float64] transform_T);
-    $mtd:"balanced_truncate"($self_ref, u32 reduced_order_r) -> (LinearStateSpace reduced, $arr[float64] hankel_singular_values);
-    $mtd:"eigenvalues_poles"($self_ref) -> $arr[cmplx-float64];
-    $mtd:"is_controllable"($self_ref) -> (bool ok, u32 rank, Mat[float64] C_mat);
-    $mtd:"is_observable"($self_ref) -> (bool ok, u32 rank, Mat[float64] O_mat);
-    $mtd:"bind_to_stmac"($self_ref, $string sm_name) -> $stmac; # Generates non-finite continuous linear state systems $stmac!
+    $mtd:"step"(&$arr[float64] x, &$arr[float64] u, float64 dt_or_Ts) -> ($arr[float64] x_next, $arr[float64] y);
+    $mtd:"to_discrete"(float64 Ts, SsDiscretizeMethod method <- SsDiscretizeMethod::ExactZOHPade, float64 prewarp_hz <- 0.0) -> LinearStateSpace;
+    $mtd:"transform_similarity"(Mat[float64] T) -> LinearStateSpace;
+    $mtd:"to_canonical"(CanonicalForm form) -> (LinearStateSpace sys_canon, Mat[float64] transform_T);
+    $mtd:"balanced_truncate"(u32 reduced_order_r) -> (LinearStateSpace reduced, $arr[float64] hankel_singular_values);
+    $mtd:"eigenvalues_poles"() -> $arr[cmplx-float64];
+    $mtd:"is_controllable"() -> (bool ok, u32 rank, Mat[float64] C_mat);
+    $mtd:"is_observable"() -> (bool ok, u32 rank, Mat[float64] O_mat);
+    $mtd:"bind_to_stmac"($string sm_name) -> $stmac; # Generates non-finite continuous linear state systems $stmac!
 }
 
 $cls: "StateSpaceTools" {
@@ -647,9 +647,9 @@ $cls: "GainScheduledMesh" {                 # Multi-model Piecewise-Linear / LPV
     $field: $list[LocalCellModel] cells;
     $field: MeshBlendKernel blend_kernel;
     $mtd: "build_grid"(NonlinearStateSpace nl, &$arr[$arr[float64]] x_grid_axes, &$arr[float64] u_nominal) -> GainScheduledMesh;
-    $mtd: "query_interpolated_lti"($self_ref, &$arr[float64] sched_theta) -> (LinearStateSpace blended_lti, $arr[float64] offset_c);
-    $mtd: "synthesize_gain_scheduled_lqr"(&mut self, Mat[float64] Q, Mat[float64] R) -> $list[Mat[float64]];
-    $mtd: "export_hybrid_stmac"($self_ref, $string sm_name) -> $stmac; # Each local cell maps to a switched $state_* struct!
+    $mtd: "query_interpolated_lti"(&$arr[float64] sched_theta) -> (LinearStateSpace blended_lti, $arr[float64] offset_c);
+    $mtd: "synthesize_gain_scheduled_lqr"(Mat[float64] Q, Mat[float64] R) -> $list[Mat[float64]];
+    $mtd: "export_hybrid_stmac"($string sm_name) -> $stmac; # Each local cell maps to a switched $state_* struct!
 }
 
 $struct: LieLinearizationResult {
@@ -724,11 +724,11 @@ $struct: ConverterMetrics {
 
 $cls: "AdcModel" {
     $field: AdcSpec spec;
-    $fn:"quantize_codes"(&mut self, &$arr[float64] analog_samples) -> $arr[i32];
-    $fn:"quantize_volts"(&mut self, &$arr[float64] analog_samples) -> $arr[float64];
-    $fn:"sample_continuous_with_jitter"(&mut self, ContinuousSignal vin_t, float64 t_start, u64 count) -> $arr[float64];
-    $fn:"measure_ieee1241"($self_ref, &$arr[float64] sine_capture, float64 fs_hz) -> ConverterMetrics;
-    $fn:"bind_bus_dma_capture"(&mut self, $string bus_spi_or_i2s_dev, u32 ring_frames) -> $pl;
+    $fn:"quantize_codes"(&$arr[float64] analog_samples) -> $arr[i32];
+    $fn:"quantize_volts"(&$arr[float64] analog_samples) -> $arr[float64];
+    $fn:"sample_continuous_with_jitter"(ContinuousSignal vin_t, float64 t_start, u64 count) -> $arr[float64];
+    $fn:"measure_ieee1241"(&$arr[float64] sine_capture, float64 fs_hz) -> ConverterMetrics;
+    $fn:"bind_bus_dma_capture"($string bus_spi_or_i2s_dev, u32 ring_frames) -> $pl;
 }
 
 $cls: "DacModel" {
@@ -740,9 +740,9 @@ $cls: "DacModel" {
     $field: float64 slew_rate_v_per_us;
     $field: float64 settling_time_ns;
 
-    $fn:"reconstruct_analog"(&mut self, &$arr[i32] codes, u32 analog_oversample <- 16) -> $arr[float64];
-    $fn:"design_zoh_sinc_compensator"($self_ref, u32 fir_taps <- 31, float64 passband_max_ratio <- 0.45) -> FirFilter; # Compensates 1/sinc(f*Ts) droop!
-    $fn:"bind_bus_dma_playback"(&mut self, $string bus_i2s_or_spi_dev, $pl input_stream) -> void;
+    $fn:"reconstruct_analog"(&$arr[i32] codes, u32 analog_oversample <- 16) -> $arr[float64];
+    $fn:"design_zoh_sinc_compensator"(u32 fir_taps <- 31, float64 passband_max_ratio <- 0.45) -> FirFilter; # Compensates 1/sinc(f*Ts) droop!
+    $fn:"bind_bus_dma_playback"($string bus_i2s_or_spi_dev, $pl input_stream) -> void;
 }
 
 $cls: "ConverterAnalysis" {
@@ -908,19 +908,19 @@ $cls: "Nco" {
     $field: u32 phase_acc;                  # 32-bit phase accumulator, frequency resolution fs/2^32
     $field: u32 phase_inc;
     $mtd: "new"(float64 freq_hz, float64 fs) -> Result[Nco, SignalsError];
-    $mtd: "step"(&mut self) -> cmplx-float64;                 # one sample of exp(j*phase), 2^12-entry table + linear interpolation (SFDR about 100 dBc), O(1), no allocation
-    $mtd: "adjust_frequency"(&mut self, float64 delta_hz) -> void;
+    $mtd: "step"() -> cmplx-float64;                 # one sample of exp(j*phase), 2^12-entry table + linear interpolation (SFDR about 100 dBc), O(1), no allocation
+    $mtd: "adjust_frequency"(float64 delta_hz) -> void;
 }
 
 $cls: "PllSecondOrder" {                   # type-II loop with proportional + integral filter
     $mtd: "new"(float64 loop_bw_norm, float64 damping <- 0.7071) -> Result[PllSecondOrder, SignalsError];     # alpha = 4*zeta*bw/(1+2*zeta*bw+bw^2) form
-    $mtd: "step"(&mut self, cmplx-float64 sample) -> (cmplx-float64 corrected, float64 phase_error);
-    $mtd: "locked"(&self) -> bool;
+    $mtd: "step"(cmplx-float64 sample) -> (cmplx-float64 corrected, float64 phase_error);
+    $mtd: "locked"() -> bool;
 }
 
 $cls: "Agc" {
     $mtd: "new"(float64 target_rms, float64 attack_tc_samples, float64 decay_tc_samples) -> Agc;
-    $mtd: "step"(&mut self, cmplx-float64 x) -> cmplx-float64;
+    $mtd: "step"(cmplx-float64 x) -> cmplx-float64;
 }
 ```
 
@@ -1074,11 +1074,11 @@ at $env:$path::$default <- "std.signals" get .
 at $env:$path::$default <- "std.signals.linearize" get .
 
 # Non-linear pendulum state: x = [theta, omega], dx = [omega, -(g/L)*sin(theta) - b*omega + u]
+$var: auto lam_f <- $lambda(x, u, t): [x[1], -9.81 * sin(x[0]) - 0.15 * x[1] + u[0]];
+$var: auto lam_1 <- $lambda(x, u, t): [x[0]];
 $var: NonlinearStateSpace pendulum_nl <- NonlinearStateSpace {
-    f_dynamics <- |x, u, t| -> $arr[float64] {
-        $ret [x[1], -9.81 * sin(x[0]) - 0.15 * x[1] + u[0]];
-    },
-    h_output <- |x, u, t| -> $arr[float64] { $ret [x[0]]; },
+    f_dynamics <- lam_f,
+    h_output <- lam_1,
     num_states_n <- 2, num_inputs_m <- 1, num_outputs_p <- 1, is_discrete <- false
 };
 
@@ -1167,7 +1167,7 @@ $enum: SignalsError : uint16 {
 
 ## 12.2 Thread-Safety, Memory Ownership & Testing
 
-- **Thread-Safety & Ownership**: `DiscreteSignal[T]` owns its sample `$arr[T]` in `$vmem.$tier0_cache` / `$tier2_dram`. Filter designs (`SosCascade`, `FirFilter`) are immutable and `$sync`-safe; filter *delay states* (`StateVariableFilter`, `nlms_w`) are per-channel mutable state (`&mut self`).
+- **Thread-Safety & Ownership**: `DiscreteSignal[T]` owns its sample `$arr[T]` in `$vmem.$tier0_cache` / `$tier2_dram`. Filter designs (`SosCascade`, `FirFilter`) are immutable and `$sync`-safe; filter *delay states* (`StateVariableFilter`, `nlms_w`) are per-channel mutable state (mutating operations).
 
 ```vetra
 $test: "signals_filter_and_nyquist_smoke" {

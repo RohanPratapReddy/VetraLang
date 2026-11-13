@@ -111,7 +111,7 @@ $struct: CsvDialect {
     $field: Option[String] encoding;             # "utf-8" default; "utf-16le", "latin-1", "windows-1252", ... via $std::encoding (transcoded on the fly)
 
     $fn:"preset"(CsvPreset p) -> CsvDialect;
-    $fn:"validate"(&self) -> Result[void, CsvError];                                   # InvalidDialect: delimiter == quote, delimiter in {CR, LF}, escape == delimiter
+    $fn:"validate"() -> Result[void, CsvError];                                   # InvalidDialect: delimiter == quote, delimiter in {CR, LF}, escape == delimiter
     $fn:"sniff_from_sample"(const &[uint8] sample_bytes) -> Result[CsvDialect, CsvError];   # COMPUTE
 }
 
@@ -160,13 +160,13 @@ $struct: CsvRecordRef['a] {
     $field: &'a [uint8] raw_line;
     $field: Vec[Range[usize]] field_spans;
 
-    $fn:"len"(&self) -> usize;
-    $fn:"get_str"(&self, usize col_idx) -> Result[&'a str, CsvError];                    # OutOfRange -> SchemaMismatch; invalid UTF-8 -> InvalidUtf8
-    $fn:"get_bytes"(&self, usize col_idx) -> Result[&'a [uint8], CsvError];
-    $fn:"get_parsed"[T: FromStr](&self, usize col_idx) -> Result[T, CsvError];           # DeserializeType
-    $fn:"is_null"(&self, usize col_idx) -> bool;                                         # honours dialect.null_string and quoted-vs-unquoted empty
-    $fn:"to_vec"(&self) -> Vec[String];
-    $fn:"position"(&self) -> CsvPosition;
+    $fn:"len"() -> usize;
+    $fn:"get_str"(usize col_idx) -> Result[&'a str, CsvError];                    # OutOfRange -> SchemaMismatch; invalid UTF-8 -> InvalidUtf8
+    $fn:"get_bytes"(usize col_idx) -> Result[&'a [uint8], CsvError];
+    $fn:"get_parsed"[T: FromStr](usize col_idx) -> Result[T, CsvError];           # DeserializeType
+    $fn:"is_null"(usize col_idx) -> bool;                                         # honours dialect.null_string and quoted-vs-unquoted empty
+    $fn:"to_vec"() -> Vec[String];
+    $fn:"position"() -> CsvPosition;
 }
 
 $struct: CsvPosition { $field: uint64 byte; $field: uint64 line; $field: uint64 record; }   # Rust csv::Position parity
@@ -300,7 +300,7 @@ $enum: CsvColumn {
 }
 
 $trait: CsvDeserialize { $fn:"from_csv_record"(const &CsvRecordRef rec) -> Result[Self, CsvError]; }
-$trait: CsvSerialize   { $fn:"to_csv_fields"(&self, mut &CsvWriter out) -> Result[void, CsvError]; }
+$trait: CsvSerialize   { $fn:"to_csv_fields"(mut &CsvWriter out) -> Result[void, CsvError]; }
 
 $cls: ($name <- "FixedWidthWriter") {
     $attr: columns: Vec[FixedWidthColumn];
@@ -451,7 +451,7 @@ $fn: "entry_csv_tsv_worked_example"() -> i32 {
 $async $fn:"sum_column"(str path, str column) -> Result[float64, CsvError] {
     $var: CsvDialect cfg <- CsvDialect::preset(CsvPreset::Rfc4180Strict);
     $var: Vec[ColumnSchema] schema <- infer_csv_schema(path, cfg, 10_000usize).await?;
-    $var: usize ci <- schema.iter().position(|c| c.name == column).ok_or(CsvError::schema_mismatch(column))?;
+    $var: usize ci <- schema.iter().position($lambda(c): c.name == column).ok_or(CsvError::schema_mismatch(column))?;
     $var: CsvReader r <- CsvReader::open(path, cfg).await?;
     $var: float64 total <- 0.0;
     $while true {
@@ -532,8 +532,8 @@ File-system failures (`ENOENT`, `EACCES`, `ENOSPC`, ...) are `FsErrorKind` value
 
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `CsvReader` / `DictReader` | Owns mmap/buffered reader + scratch line buffer; `CsvRecordRef` borrows into scratch until next `next_record()` | `&mut self` (single cursor) | O(bytes) via SIMD quote-parity scan | Zero-allocation per-row iteration with `CsvRecordRef`; 2 x 4 MiB read-ahead |
-| `CsvWriter` / `DictWriter` | Owns temp-file + buffered writer; `flush_atomic()` fsyncs (when durable) & renames | `&mut self` | O(bytes) | Writes `.tmp` then atomic `rename` |
+| `CsvReader` / `DictReader` | Owns mmap/buffered reader + scratch line buffer; `CsvRecordRef` borrows into scratch until next `next_record()` | mutating operations (single cursor) | O(bytes) via SIMD quote-parity scan | Zero-allocation per-row iteration with `CsvRecordRef`; 2 x 4 MiB read-ahead |
+| `CsvWriter` / `DictWriter` | Owns temp-file + buffered writer; `flush_atomic()` fsyncs (when durable) & renames | mutating operations | O(bytes) | Writes `.tmp` then atomic `rename` |
 | `CsvIndex` | Owns offset table (`8 B * rows/stride`) | `Send + Sync` immutable | build O(bytes); lookup O(1) | tier-3 spill above 10^9 rows |
 | `DialectRegistry` | Global thread-safe registry (`RwLock`) | `Send + Sync` | O(1) lookup | Built-in presets: `Rfc4180Strict`, `Excel`, `ExcelTab`, `Unix`, ... |
 | `CsvBatch` | Owns columnar buffers in `$tier2_dram` | `Send` (moved to consumers) | O(rows * cols) | validity bitmap 1 bit/row/col |

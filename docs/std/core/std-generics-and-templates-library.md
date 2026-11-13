@@ -89,7 +89,7 @@ $fn:"collect_into"[Container[_], Iter, T](Iter src) -> Container[T]
 # 3. Generic Associated Type (GAT) inside Trait
 $trait: LendingIterator {
     $type: Item['a] $where (Self: 'a);
-    $fn:"next_ref"['a](mut &'a self) -> Option[Self::Item['a]];
+    $fn:"next_ref"['a]() -> Option[Self::Item['a]];
 }
 
 # 4. Explicit Turbofish Calling vs Partial Inference (_)
@@ -136,12 +136,12 @@ $cls: ($name <- "BoundedCache"[K: Hash + Eq, V, MAX_CAP: usize]) {
     $attr: entries: HashMap[K, V];
 
     $build: () {
-        $ins.entries = HashMap[K, V]::with_capacity(MAX_CAP);
+        $cslf.entries = HashMap[K, V]::with_capacity(MAX_CAP);
     }
 
     $method: "insert_checked"(K key, V value) -> Result[void, LengthError] {
-        if ($ins.entries.len() >= MAX_CAP) { $ret Err(LengthError::new("cache full")); }
-        $ins.entries.insert(key, value);
+        if ($cslf.entries.len() >= MAX_CAP) { $ret Err(LengthError::new("cache full")); }
+        $cslf.entries.insert(key, value);
         $ret Ok(());
     }
 }
@@ -153,12 +153,12 @@ $enum: Either[L, R] {
 }
 
 # Blanket $trait implementation for every T satisfying Debug + Clone
-$trait: PrintableClone { $fn:"print_cloned"(&self) -> Self; }
+$trait: PrintableClone { $fn:"print_cloned"() -> Self; }
 
 $impl[T: Debug + Clone]: PrintableClone for T {
-    $fn:"print_cloned"(&self) -> Self {
-        log_debug(self);
-        $ret self.clone();
+    $fn:"print_cloned"() -> Self {
+        log_debug();
+        $ret $cslf.clone();
     }
 }
 ```
@@ -200,10 +200,10 @@ $async $fn:"fetch_all"[K: Hash + Eq, V: Send](&[K] keys, Fn[$handle[V](K)] loade
 $trait: Codec {
     $type: Item;
     $const: usize FRAME_BYTES;
-    $fn:"encode"(&self, &Self::Item v, &mut $buf[u8] out) -> Result[usize, EncodeError];
-    $fn:"encode_all"(&self, &[Self::Item] vs, &mut $buf[u8] out) -> Result[usize, EncodeError] {     # default body, overridable
+    $fn:"encode"(&Self::Item v, &mut $buf[u8] out) -> Result[usize, EncodeError];
+    $fn:"encode_all"(&[Self::Item] vs, &mut $buf[u8] out) -> Result[usize, EncodeError] {     # default body, overridable
         $var: usize n <- 0u;
-        for (v in vs) { n <- n + self.encode(v, out)?; }
+        for (v in vs) { n <- n + $cslf.encode(v, out)?; }
         $ret Ok(n);
     }
 }
@@ -423,7 +423,7 @@ Beyond parametric polymorphism (`[T]`), Vetra provides hygienic `$template` AST 
 $template: "DefineMetricCounter"($StructName, $CounterType, $LabelStr) {
     $struct: $StructName {
         $field: atomic $CounterType count;
-        $fn:"inc"(&self) -> $CounterType { $ret self.count.fetch_add(1) + 1; }
+        $fn:"inc"() -> $CounterType { $ret $cslf.count.fetch_add(1) + 1; }
         $fn:"label"() -> str { $ret $LabelStr; }
     }
 }
@@ -440,7 +440,7 @@ $build: "SynthesizeFftButterfly"[DType: FloatingPoint, RADIX: usize](vmem_tier: 
 # Static zero-vtable polymorphism via CRTP
 $cls: ($name <- "ComparableBase"[Derived]) {
     $method: "not_equal"(const &Derived rhs) -> bool {
-        $ret !($ins.as_derived().equals(rhs));
+        $ret !($cslf.as_derived().equals(rhs));
     }
 }
 
@@ -464,7 +464,7 @@ Arithmetic operations over large vectors (`y = a * x + b - c`) build a compile-t
 - **Expansion time**: `$template_expand` runs after parsing and before name resolution of the *expanded* items; templates may expand templates (depth limit 64, `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT`).
 - **Spans**: diagnostics inside expanded code point at both the template body and the expansion site (`note: in this expansion of DefineMetricCounter`), the Rust `macro_rules` model.
 - **Templates vs generics**: use `[T]` generics whenever the abstraction can be expressed in types; `$template` is for *declaration synthesis* (defining several items, names, or fields) that generics cannot express.
-- **CRTP specifics**: `as_derived()` is a compile-time cast with no run-time check (`$ins` is statically `Derived`); the derived type must implement the base's required methods or the instantiation fails with `ERR_GEN_CONSTRAINT_UNSATISFIED`. Static polymorphism via CRTP and `dyn Trait` are mutually exclusive on one type hierarchy only by choice, not rule.
+- **CRTP specifics**: `as_derived()` is a compile-time cast with no run-time check (`$cslf` is statically `Derived`); the derived type must implement the base's required methods or the instantiation fails with `ERR_GEN_CONSTRAINT_UNSATISFIED`. Static polymorphism via CRTP and `dyn Trait` are mutually exclusive on one type hierarchy only by choice, not rule.
 
 ---
 
@@ -582,10 +582,10 @@ Combining parameter packs, NTTPs, policies, `if $comptime`, and `$std::routines`
 $struct: EventBus[Events...] {
     $field: TypeList[Events...] registered_types;
 
-    $fn:"emit"[E](mut &self, E event_payload)
+    $fn:"emit"[E](E event_payload)
         $requires (TypeListContains[TypeList[Events...], E] == true)
     {
-        self.dispatch_to_subscribers(event_payload);
+        $cslf.dispatch_to_subscribers(event_payload);
     }
 }
 
@@ -605,7 +605,7 @@ $struct: Metre {}      $struct: Second {}      $struct: MetrePerSecond {}
 $struct: Quantity[Unit] { $field: f64 v; $field: PhantomData[Unit] unit; }
 
 $impl[U]: Add[Quantity[U]] for Quantity[U] {
-    $fn:"add"(self, Quantity[U] rhs) -> Quantity[U] { $ret Quantity[U] { v: self.v + rhs.v, unit: PhantomData {} }; }
+    $fn:"add"(Quantity[U] rhs) -> Quantity[U] { $ret Quantity[U] { v: $cslf.v + rhs.v, unit: PhantomData {} }; }
 }
 $fn:"speed"(Quantity[Metre] d, Quantity[Second] t) -> Quantity[MetrePerSecond] {
     $ret Quantity[MetrePerSecond] { v: d.v / t.v, unit: PhantomData {} };
@@ -629,9 +629,9 @@ $fn:"matmul"[T: Numeric, R: usize, K: usize, C: usize](&Matrix[T, R, K] a, &Matr
 # End-to-End 5: typed builder (state encoded in type parameters; `build` exists only when both are Set)
 $struct: Unset {}   $struct: Set[T] { $field: T value; }
 $struct: ServerBuilder[Host, Port] { $field: Host host; $field: Port port; }
-$impl[P]: ServerBuilder[Unset, P] { $fn:"host"(self, str h) -> ServerBuilder[Set[str], P] { $ret ServerBuilder { host: Set { value: h }, port: self.port }; } }
-$impl[H]: ServerBuilder[H, Unset] { $fn:"port"(self, u16 p) -> ServerBuilder[H, Set[u16]] { $ret ServerBuilder { host: self.host, port: Set { value: p } }; } }
-$impl: ServerBuilder[Set[str], Set[u16]] { $fn:"build"(self) -> Server { $ret Server::new(self.host.value, self.port.value); } }
+$impl[P]: ServerBuilder[Unset, P] { $fn:"host"(str h) -> ServerBuilder[Set[str], P] { $ret ServerBuilder { host: Set { value: h }, port: $cslf.port }; } }
+$impl[H]: ServerBuilder[H, Unset] { $fn:"port"(u16 p) -> ServerBuilder[H, Set[u16]] { $ret ServerBuilder { host: $cslf.host, port: Set { value: p } }; } }
+$impl: ServerBuilder[Set[str], Set[u16]] { $fn:"build"() -> Server { $ret Server::new($cslf.host.value, $cslf.port.value); } }
 ```
 
 ---
@@ -757,7 +757,7 @@ $export: {
 
 - **Object-safety (`dyn Trait`)**: a `$trait` is object-safe iff:
   1. All supertraits are object-safe and `$trait` does not require `Self: Sized` on the trait itself.
-  2. Every dynamically dispatched method takes `&self`, `&mut self`, or `Box[Self]`, has no generic type parameters on the method, and does not return `Self` by value (methods marked `$where (Self: Sized)` are excluded from the vtable and remain callable on concrete types).
+  2. Every dynamically dispatched method reaches the instance through `$cslf` (shared, exclusive, or by `Box[Self]` ownership), has no generic type parameters on the method, and does not return `Self` by value (methods marked `$where (Self: Sized)` are excluded from the vtable and remain callable on concrete types).
   3. Every vtable reserves slot `vtable[-1]` for `&'static TypeInfo` enabling `$typeid` and `dyn_cast`.
 - **Specialization (`$spec`) ordering**: full specialization > partial specialization (more constrained pattern) > primary template. If two partial `$spec` declarations overlap with neither strictly more specialized, compilation fails with `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC`.
 - **Instantiation depth limit**: recursive template/pack expansion defaults to max depth `256` (configurable via `__comp_ir_lowering_flags__`), failing with `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT` instead of hanging `vetrac`.
@@ -848,7 +848,7 @@ The band is **full** (20 of 20). The `ERR_GEN_NNN` ordinals are names only (erro
 ```vetra
 at $env:$path::$default <- "std.generics" get { "PhantomData", "TypeList", "TypeListSortByAlign" }
 
-$trait: Serializable { $fn:"byte_size"(&self) -> usize; }
+$trait: Serializable { $fn:"byte_size"() -> usize; }
 
 $fn:"total_wire_bytes"(items: &[&dyn Serializable]) -> usize {
     $var: usize acc <- 0u;

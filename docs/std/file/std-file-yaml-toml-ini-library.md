@@ -238,8 +238,8 @@ $enum: YamlToken { StreamStart, StreamEnd, Directive(str, $list[str]), DocumentS
 
 $cls: "YamlEmitter" {
     $static $method: "new"(&YamlDumpOptions opts) -> YamlEmitter;
-    $mtd:"emit"(&mut self, YamlEvent ev) -> Result[$void, ConfigError];     # validates event order (ERR_CFG_YAML_SYNTAX on an invalid sequence)
-    $mtd:"finish"(&mut self) -> Result[str, ConfigError];
+    $mtd:"emit"(YamlEvent ev) -> Result[$void, ConfigError];     # validates event order (ERR_CFG_YAML_SYNTAX on an invalid sequence)
+    $mtd:"finish"() -> Result[str, ConfigError];
 }
 ```
 
@@ -252,17 +252,17 @@ $cls: "YamlRtDoc" { $attr: root: YamlNode; $attr: directives: $list[str]; }     
 
 $cls: "YamlRoundTrip" {
     $static $method: "parse"(str yaml_src, &YamlSafetyLimits limits) -> Result[YamlRtDoc, ConfigError];
-    $mtd:"to_string"(&self) -> str;                                                       # byte-exact for unedited documents
-    $mtd:"get"(&self, str dotted) -> Option[&YamlNode];
-    $mtd:"set"(&mut self, str dotted, ConfigValue v) -> Result[$void, ConfigError];       # keeps style/comments of the replaced scalar
-    $mtd:"set_comment_before"(&mut self, str dotted, str text, u8 indent) -> Result[$void, ConfigError];   # yaml_set_comment_before_after_key
-    $mtd:"set_comment_inline"(&mut self, str dotted, str text) -> Result[$void, ConfigError];
-    $mtd:"insert_after"(&mut self, str dotted_anchor_key, str key, ConfigValue v) -> Result[$void, ConfigError];
-    $mtd:"remove"(&mut self, str dotted) -> Result[bool, ConfigError];
-    $mtd:"rename_key"(&mut self, str dotted, str new_key) -> Result[$void, ConfigError];
-    $mtd:"set_indent"(&mut self, u8 mapping, u8 sequence, u8 offset) -> void;             # ruamel yaml.indent(mapping=, sequence=, offset=)
-    $mtd:"documents"(&self) -> $list[YamlRtDoc];
-    $mtd:"documents_mut"(&mut self) -> $list[&mut YamlRtDoc];                              # multi-document streams: one handle per document
+    $mtd:"to_string"() -> str;                                                       # byte-exact for unedited documents
+    $mtd:"get"(str dotted) -> Option[&YamlNode];
+    $mtd:"set"(str dotted, ConfigValue v) -> Result[$void, ConfigError];       # keeps style/comments of the replaced scalar
+    $mtd:"set_comment_before"(str dotted, str text, u8 indent) -> Result[$void, ConfigError];   # yaml_set_comment_before_after_key
+    $mtd:"set_comment_inline"(str dotted, str text) -> Result[$void, ConfigError];
+    $mtd:"insert_after"(str dotted_anchor_key, str key, ConfigValue v) -> Result[$void, ConfigError];
+    $mtd:"remove"(str dotted) -> Result[bool, ConfigError];
+    $mtd:"rename_key"(str dotted, str new_key) -> Result[$void, ConfigError];
+    $mtd:"set_indent"(u8 mapping, u8 sequence, u8 offset) -> void;             # ruamel yaml.indent(mapping=, sequence=, offset=)
+    $mtd:"documents"() -> $list[YamlRtDoc];
+    $mtd:"documents_mut"() -> $list[&mut YamlRtDoc];                              # multi-document streams: one handle per document
 }
 ```
 
@@ -289,7 +289,7 @@ $async $fn:"bump_replicas"(str path, i64 replicas) -> Result[$void, ConfigError]
     $var: str src <- TextFile::read_all_utf8(path).await.map_err(config_io_error)?;
     $var: YamlRtDoc stream <- YamlRoundTrip::parse(&src, &YamlSafetyLimits::default())?;
     $for d in stream.documents_mut() {
-        $if (d.get("kind").and_then(|n| n.value.clone()) == Some("Deployment")) {
+        $if (d.get("kind").and_then($lambda(n): n.value.clone()) == Some("Deployment")) {
             d.set("spec.replicas", ConfigValue::Int(replicas))?;       # comments and quoting around the value are untouched
         }
     }
@@ -349,18 +349,18 @@ $cls: "Tomllib" {
 
 $cls: "TomlEditDoc" {                      # tomlkit / toml_edit parity: lossless CST
     $static $method: "parse"(str s) -> Result[TomlEditDoc, ConfigError];
-    $mtd:"get"(&self, str table_dotted_key) -> Option[&ConfigValue];
-    $mtd:"set"(&mut self, str table_dotted_key, ConfigValue val) -> Result[$void, ConfigError];                           # keeps decor (leading/trailing whitespace, inline comment) of the replaced value
-    $mtd:"set_with_comment"(&mut self, str table_dotted_key, ConfigValue val, str inline_comment) -> $void;
-    $mtd:"remove"(&mut self, str table_dotted_key) -> Result[bool, ConfigError];
-    $mtd:"insert_table"(&mut self, str dotted, bool implicit <- false) -> Result[$void, ConfigError];
-    $mtd:"add_array_of_tables"(&mut self, str key, $list[ConfigValue] tables) -> Result[$void, ConfigError];
-    $mtd:"push_aot_table"(&mut self, str key, ConfigValue table) -> Result[$void, ConfigError];
-    $mtd:"set_comment_before"(&mut self, str dotted, str text) -> Result[$void, ConfigError];
-    $mtd:"sort_table"(&mut self, str dotted, bool recursive <- false) -> Result[$void, ConfigError];
-    $mtd:"keys"(&self, str dotted_table) -> Result[$list[str], ConfigError];
-    $mtd:"to_string_roundtrip"(&self) -> str;                                              # byte-exact for unedited documents
-    $mtd:"to_value"(&self) -> ConfigValue;
+    $mtd:"get"(str table_dotted_key) -> Option[&ConfigValue];
+    $mtd:"set"(str table_dotted_key, ConfigValue val) -> Result[$void, ConfigError];                           # keeps decor (leading/trailing whitespace, inline comment) of the replaced value
+    $mtd:"set_with_comment"(str table_dotted_key, ConfigValue val, str inline_comment) -> $void;
+    $mtd:"remove"(str table_dotted_key) -> Result[bool, ConfigError];
+    $mtd:"insert_table"(str dotted, bool implicit <- false) -> Result[$void, ConfigError];
+    $mtd:"add_array_of_tables"(str key, $list[ConfigValue] tables) -> Result[$void, ConfigError];
+    $mtd:"push_aot_table"(str key, ConfigValue table) -> Result[$void, ConfigError];
+    $mtd:"set_comment_before"(str dotted, str text) -> Result[$void, ConfigError];
+    $mtd:"sort_table"(str dotted, bool recursive <- false) -> Result[$void, ConfigError];
+    $mtd:"keys"(str dotted_table) -> Result[$list[str], ConfigError];
+    $mtd:"to_string_roundtrip"() -> str;                                              # byte-exact for unedited documents
+    $mtd:"to_value"() -> ConfigValue;
 }
 ```
 
@@ -431,28 +431,28 @@ $cls: "ConfigParser" {
 
     $static $method: "new"(IniInterpolationKind interp, bool allow_no_value, bool strict) -> ConfigParser;
     $static $method: "with_options"(&IniOptions opts) -> ConfigParser;
-    $mtd:"read"(&mut self, &$list[str] filenames) -> $handle[Result[$list[str], ConfigError]];                  # ASYNC; returns the files actually read, missing files skipped (as Python)
-    $mtd:"read_file"[R: Reader](&mut self, R fp, str source_name) -> $handle[Result[$void, ConfigError]];       # ASYNC
-    $mtd:"read_string"(&mut self, str ini_text, str source_name) -> Result[$void, ConfigError];                 # COMPUTE
-    $mtd:"read_dict"(&mut self, &$dict[str, $dict[str, str]] dictionary) -> Result[$void, ConfigError];
-    $mtd:"sections"(&self) -> $list[str];
-    $mtd:"has_section"(&self, str section) -> bool;
-    $mtd:"add_section"(&mut self, str section) -> Result[$void, ConfigError];
-    $mtd:"remove_section"(&mut self, str section) -> bool;
-    $mtd:"options"(&self, str section) -> Result[$list[str], ConfigError];
-    $mtd:"has_option"(&self, str section, str option) -> bool;
-    $mtd:"items"(&self, str section, bool raw <- false) -> Result[$list[(str, Option[str])], ConfigError];
-    $mtd:"get"(&self, str section, str option, bool raw, Option[str] fallback) -> Result[str, ConfigError];
-    $mtd:"getint"(&self, str section, str option, bool raw, Option[i64] fallback) -> Result[i64, ConfigError];
-    $mtd:"getfloat"(&self, str section, str option, bool raw, Option[f64] fallback) -> Result[f64, ConfigError];
-    $mtd:"getboolean"(&self, str section, str option, bool raw, Option[bool] fallback) -> Result[bool, ConfigError];
-    $mtd:"getconverted"(&self, str section, str option, str converter, Option[str] fallback) -> Result[ConfigValue, ConfigError];
-    $mtd:"register_converter"(&mut self, str name, fn(str) -> Result[ConfigValue, ConfigError] f) -> void;
-    $mtd:"set"(&mut self, str section, str option, Option[str] value) -> Result[$void, ConfigError];            # value containing '%' under BasicPercent must be escaped as '%%' -> ERR_CFG_INI_INTERPOLATION
-    $mtd:"remove_option"(&mut self, str section, str option) -> Result[bool, ConfigError];
-    $mtd:"write"[W: Writer](&self, &mut W fp, bool space_around_delimiters) -> $handle[Result[$void, ConfigError]];   # ASYNC
-    $mtd:"write_string"(&self, bool space_around_delimiters) -> str;
-    $mtd:"to_value"(&self) -> ConfigValue;                                                                     # {section: {option: value}}; DEFAULT merged per Python semantics
+    $mtd:"read"(&$list[str] filenames) -> $handle[Result[$list[str], ConfigError]];                  # ASYNC; returns the files actually read, missing files skipped (as Python)
+    $mtd:"read_file"[R: Reader](R fp, str source_name) -> $handle[Result[$void, ConfigError]];       # ASYNC
+    $mtd:"read_string"(str ini_text, str source_name) -> Result[$void, ConfigError];                 # COMPUTE
+    $mtd:"read_dict"(&$dict[str, $dict[str, str]] dictionary) -> Result[$void, ConfigError];
+    $mtd:"sections"() -> $list[str];
+    $mtd:"has_section"(str section) -> bool;
+    $mtd:"add_section"(str section) -> Result[$void, ConfigError];
+    $mtd:"remove_section"(str section) -> bool;
+    $mtd:"options"(str section) -> Result[$list[str], ConfigError];
+    $mtd:"has_option"(str section, str option) -> bool;
+    $mtd:"items"(str section, bool raw <- false) -> Result[$list[(str, Option[str])], ConfigError];
+    $mtd:"get"(str section, str option, bool raw, Option[str] fallback) -> Result[str, ConfigError];
+    $mtd:"getint"(str section, str option, bool raw, Option[i64] fallback) -> Result[i64, ConfigError];
+    $mtd:"getfloat"(str section, str option, bool raw, Option[f64] fallback) -> Result[f64, ConfigError];
+    $mtd:"getboolean"(str section, str option, bool raw, Option[bool] fallback) -> Result[bool, ConfigError];
+    $mtd:"getconverted"(str section, str option, str converter, Option[str] fallback) -> Result[ConfigValue, ConfigError];
+    $mtd:"register_converter"(str name, fn(str) -> Result[ConfigValue, ConfigError] f) -> void;
+    $mtd:"set"(str section, str option, Option[str] value) -> Result[$void, ConfigError];            # value containing '%' under BasicPercent must be escaped as '%%' -> ERR_CFG_INI_INTERPOLATION
+    $mtd:"remove_option"(str section, str option) -> Result[bool, ConfigError];
+    $mtd:"write"[W: Writer](&mut W fp, bool space_around_delimiters) -> $handle[Result[$void, ConfigError]];   # ASYNC
+    $mtd:"write_string"(bool space_around_delimiters) -> str;
+    $mtd:"to_value"() -> ConfigValue;                                                                     # {section: {option: value}}; DEFAULT merged per Python semantics
 }
 
 $struct: IniDoc { $field: $list[str] sections; }
@@ -512,10 +512,10 @@ $cls: "DotEnvFile" {
     $static $method: "dotenv_values"(str path) -> $handle[Result[$dict[str, Option[str]], ConfigError]];          # ASYNC
     $static $method: "set_key"(str path, str key, str value, str quote_mode <- "always") -> $handle[Result[$void, ConfigError]];   # ASYNC; creates file (mode 0600); replaces in place; keeps other lines/comments
     $static $method: "unset_key"(str path, str key) -> $handle[Result[bool, ConfigError]];
-    $mtd:"get"(&self, str key) -> Option[str];
-    $mtd:"get_secret"(&self, str key) -> Option[$secret str];
-    $mtd:"to_value"(&self) -> ConfigValue;                                                                       # secret-pattern keys become Secret(..)
-    $mtd:"export_into_process"(&self, bool overwrite_existing) -> usize;                                         # returns number of variables set; COMPUTE + env mutation gate
+    $mtd:"get"(str key) -> Option[str];
+    $mtd:"get_secret"(str key) -> Option[$secret str];
+    $mtd:"to_value"() -> ConfigValue;                                                                       # secret-pattern keys become Secret(..)
+    $mtd:"export_into_process"(bool overwrite_existing) -> usize;                                         # returns number of variables set; COMPUTE + env mutation gate
 }
 ```
 
@@ -535,10 +535,10 @@ $struct: SchemaViolation { $field: str path; $field: str keyword; $field: str me
 $cls: "ConfigSchema" {
     $static $method: "from_json"(str json_schema_text) -> Result[ConfigSchema, ConfigError];            # COMPUTE; schema itself validated
     $static $method: "from_value"(&ConfigValue schema) -> Result[ConfigSchema, ConfigError];
-    $mtd:"validate"(&self, &ConfigValue v) -> $list[SchemaViolation];                                    # all violations, stable order
-    $mtd:"validate_strict"(&self, &ConfigValue v) -> Result[$void, ConfigError];                         # first violation as ERR_CFG_SCHEMA_VIOLATION
-    $mtd:"apply_defaults"(&self, &mut ConfigValue v) -> usize;                                           # inserts schema defaults for missing keys; returns count
-    $mtd:"describe"(&self) -> str;                                                                       # human-readable key list with types and defaults (used for --help)
+    $mtd:"validate"(&ConfigValue v) -> $list[SchemaViolation];                                    # all violations, stable order
+    $mtd:"validate_strict"(&ConfigValue v) -> Result[$void, ConfigError];                         # first violation as ERR_CFG_SCHEMA_VIOLATION
+    $mtd:"apply_defaults"(&mut ConfigValue v) -> usize;                                           # inserts schema defaults for missing keys; returns count
+    $mtd:"describe"() -> str;                                                                       # human-readable key list with types and defaults (used for --help)
 }
 ```
 
@@ -549,7 +549,7 @@ $trait: ConfigDeserialize {
     $fn:"from_config"(&ConfigValue v, &str path) -> Result[Self, ConfigError];
 }
 $trait: ConfigSerialize {
-    $fn:"to_config"(&self) -> ConfigValue;
+    $fn:"to_config"() -> ConfigValue;
 }
 
 $cls: "ConfigLoader" {
@@ -569,12 +569,12 @@ $struct: MergePolicy { $field: SeqMerge sequences; $field: bool null_removes_key
 $struct: ConfigLayer { $field: str name; $field: ConfigValue value; }
 $cls: "ConfigLayers" {
     $static $method: "new"() -> ConfigLayers;
-    $mtd:"add"(&mut self, str name, ConfigValue v) -> void;                           # later layers override earlier ones
-    $mtd:"add_file"(&mut self, str path, bool required) -> $handle[Result[$void, ConfigError]];       # ASYNC; format by extension (.yaml/.yml/.toml/.ini/.cfg/.properties/.env), missing optional file skipped
-    $mtd:"add_env"(&mut self, str prefix, str separator <- "__", bool lowercase_keys <- true) -> void;  # section 7.4
-    $mtd:"add_args"(&mut self, &$list[str] args) -> Result[$void, ConfigError];                        # --a.b=1, --flag, --no-flag, --list=a,b
-    $mtd:"resolve"(&self, &MergePolicy policy) -> ConfigValue;
-    $mtd:"explain"(&self, str dotted) -> $list[(str, ConfigValue)];                                    # which layer supplied/overrode the value
+    $mtd:"add"(str name, ConfigValue v) -> void;                           # later layers override earlier ones
+    $mtd:"add_file"(str path, bool required) -> $handle[Result[$void, ConfigError]];       # ASYNC; format by extension (.yaml/.yml/.toml/.ini/.cfg/.properties/.env), missing optional file skipped
+    $mtd:"add_env"(str prefix, str separator <- "__", bool lowercase_keys <- true) -> void;  # section 7.4
+    $mtd:"add_args"(&$list[str] args) -> Result[$void, ConfigError];                        # --a.b=1, --flag, --no-flag, --list=a,b
+    $mtd:"resolve"(&MergePolicy policy) -> ConfigValue;
+    $mtd:"explain"(str dotted) -> $list[(str, ConfigValue)];                                    # which layer supplied/overrode the value
 }
 ```
 
@@ -601,8 +601,8 @@ $cls: "ConfigDocument" {
     $static $method: "save_atomic_str"(str path, str content) -> $handle[Result[$void, ConfigError]];
     $static $method: "save_atomic_with"(str path, str content, &SaveOptions opts) -> $handle[Result[$void, ConfigError]];
 
-    $mtd:"set_preserving_comments"(&mut self, str dotted_key, ConfigValue val) -> Result[$void, ConfigError];
-    $mtd:"save_atomic"(&self, str path) -> $handle[Result[$void, ConfigError]];
+    $mtd:"set_preserving_comments"(str dotted_key, ConfigValue val) -> Result[$void, ConfigError];
+    $mtd:"save_atomic"(str path) -> $handle[Result[$void, ConfigError]];
 }
 ```
 
@@ -764,11 +764,11 @@ $enum: ConfigFormatError : u16 {
 | Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `YamlCodec` / `YamlParser` | Stateless parser/serializer; returns `ConfigValue`/`YamlNode` tree (arena on `$tier2_dram`) | `Send + Sync` | Parse O(bytes + expanded nodes <= cap) | SafeLoader only (never instantiates arbitrary classes); event parser is O(nesting) |
-| `YamlRoundTrip` / `TomlEditDoc` | Owns lossless CST preserving comments, key order and whitespace | `&self` read; `&mut self` edit | O(bytes); edit O(touched lines) | `to_string()` preserves untouched formatting byte-for-byte |
+| `YamlRoundTrip` / `TomlEditDoc` | Owns lossless CST preserving comments, key order and whitespace | read-only operations read; mutating operations edit | O(bytes); edit O(touched lines) | `to_string()` preserves untouched formatting byte-for-byte |
 | `Tomllib` | Stateless | `Send + Sync` | O(bytes) | duplicate-key detection with a per-table hash set |
-| `ConfigParser` / `PropertiesFile` / `DotEnvFile` | Owns section/key map | `&mut self` write; `&self` read | O(1) lookup; interpolation O(depth * length) | Supports `BasicInterpolation` and `ExtendedInterpolation` |
+| `ConfigParser` / `PropertiesFile` / `DotEnvFile` | Owns section/key map | mutating operations write; read-only operations read | O(1) lookup; interpolation O(depth * length) | Supports `BasicInterpolation` and `ExtendedInterpolation` |
 | `ConfigSchema` | immutable compiled schema | `Send + Sync` | validation O(value size * keywords) | regexes compiled once (linear-time engine) |
-| `ConfigLayers` | owns layer values | `&mut self` build; `&self` resolve | O(total size) | `explain` is O(layers) |
+| `ConfigLayers` | owns layer values | mutating operations build; read-only operations resolve | O(total size) | `explain` is O(layers) |
 
 Resource limits (all configurable): YAML nesting 128, alias dereferences 1024, expanded nodes 1_000_000, scalar 16 MiB, document 256 MiB, documents per stream 100 000; TOML depth 128, document 64 MiB; INI interpolation depth 10; dotenv expansion depth 10; schema validation recursion 64, `$ref` depth 32; all limits exceeded -> `ERR_CFG_LIMIT_EXCEEDED` (or `ERR_CFG_YAML_ALIAS_BOMB` for alias caps), never a crash or unbounded allocation.
 

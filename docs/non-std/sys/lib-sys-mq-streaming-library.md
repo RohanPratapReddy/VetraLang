@@ -4,7 +4,7 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution model, round 2)**: Vetra is Hyper-Async. Every call that touches a broker, a log segment, a replica or a timer is **`ASYNC`** and returns `$handle[Result[T, MqError]]` (completion via `$intr`/`$intr_cycle`). `COMPUTE`: pure functions (topic matching, cron next-fire computation, partitioner, autoscaler arithmetic, record batch encoding/CRC). The **strict durability fence** (`fdatasync`/`FUA` group commit on `$vmem.$tier5_storage`) is the only `SYNC-GATE` the library relies on; it is executed by the partition's flusher routine, never by the caller, so an `append` handle simply completes after the fence (`acks = Durable`) or after replication (`acks = IsrQuorum`) or immediately after the in-memory enqueue (`acks = Leader`).
-- **NOTE (receivers)**: `&self` / `&mut self` receivers follow the dominant sibling spelling (owner receiver decision pending, `R2-A3-09`). Former `Result[T, string]` signatures are `Result[T, MqError]`; `$list<T>` / `$dict<K, V>` keep this file's angle form.
+- **NOTE (receivers)**: Method signatures carry no receiver parameter; the instance is reached through `$cslf` in bodies (owner receiver decision R3-1). Former `Result[T, string]` signatures are `Result[T, MqError]`; `$list[T]` / `$dict[K, V]` use square brackets.
 
 - **PACKAGE SCOPE**: Non-standard ecosystem library (`$lib::sys::mq`, package `"lib.sys.mq"`), installed via `registrar.pkg.yml` and ingested under **`$installed`** scope (`at $env:$path::$installed <- "lib.sys.mq" get ...`), separate from the compiler-embedded `$default` (`$std::*`) standard libraries.
 - **Cross-links**: durable job queues/workflows in the std backend: [`$std::backend::workers`](../../std/backend/std-backend-workers-library.md); same-host low-latency lanes: [`lib-sys-ipc-library.md`](lib-sys-ipc-library.md); replication placement and consensus membership: [`lib-sys-cluster-library.md`](lib-sys-cluster-library.md), [`lib-sys-storage-distrib-library.md`](lib-sys-storage-distrib-library.md); metrics/tracing of lag and throughput: [`lib-sys-observability-security-library.md`](lib-sys-observability-security-library.md); TLS/SASL transports: [`$std::net`](../../std/net/std-net-library.md), [`$std::ssl`](../../std/crypto/std-ssl-tls-library.md); worker pools and traffic controllers: [`std-concurrency-library.md`](../../std/core/std-concurrency-library.md).
@@ -53,7 +53,7 @@ Provides unified interfaces for transient and persistent message queues:
 $struct: MessageEnvelope {
     string message_id;
     string topic_or_routing_key;
-    $dict<string, string>: headers;
+    $dict[string, string]: headers;
     $buf[u8]: payload;
     u64 timestamp_ms;
     u32 redelivery_count;
@@ -122,8 +122,8 @@ $class: "MessageQueueClient" {
 }
 
 $class: "MessageStream" {
-    $fn:"next"(&mut self) -> $handle[Result[Option[MessageEnvelope], MqError]];                           # ASYNC: None = stream closed
-    $fn:"cancel"(&mut self) -> $handle[Result[void, MqError]];                                            # ASYNC
+    $fn:"next"() -> $handle[Result[Option[MessageEnvelope], MqError]];                           # ASYNC: None = stream closed
+    $fn:"cancel"() -> $handle[Result[void, MqError]];                                            # ASYNC
 }
 
 $fn:"topic_matches"(string pattern, string subject, string dialect) -> bool;                              # COMPUTE: dialect = "amqp" | "mqtt" | "nats"
@@ -173,7 +173,7 @@ $struct: StreamRecord {
     u64 timestamp;
     string key;
     $buf[u8]: value;
-    $dict<string, string>: headers;
+    $dict[string, string]: headers;
 }
 
 $enum: Acks {
@@ -206,18 +206,18 @@ $class: "EventStreamPartition" {
     $field: u64 high_watermark;
 
     $fn:"append"(string key, $buf[u8] value) -> $handle[Result[u64, MqError]];                            # ASYNC: returns the assigned offset
-    $fn:"append_batch"($list<StreamRecord> records, Acks acks) -> $handle[Result[u64, MqError]];          # ASYNC: returns first offset; batch is atomic within the partition
-    $fn:"read_from_offset"(u64 start_offset, u32 max_records) -> $handle[Result[$list<StreamRecord>, MqError]]; # ASYNC (storage read; served from page cache in $tier2 when hot)
-    $fn:"read_from_timestamp"(u64 timestamp_ms, u32 max_records) -> $handle[Result[$list<StreamRecord>, MqError]]; # ASYNC: first record with timestamp >= t (time index)
+    $fn:"append_batch"($list[StreamRecord] records, Acks acks) -> $handle[Result[u64, MqError]];          # ASYNC: returns first offset; batch is atomic within the partition
+    $fn:"read_from_offset"(u64 start_offset, u32 max_records) -> $handle[Result[$list[StreamRecord], MqError]]; # ASYNC (storage read; served from page cache in $tier2 when hot)
+    $fn:"read_from_timestamp"(u64 timestamp_ms, u32 max_records) -> $handle[Result[$list[StreamRecord], MqError]]; # ASYNC: first record with timestamp >= t (time index)
     $fn:"commit_offset"(string consumer_group, u64 offset) -> $handle[Result[void, MqError]];             # ASYNC: stored in the internal offsets stream, compacted
     $fn:"committed_offset"(string consumer_group) -> $handle[Result[Option[u64], MqError]];               # ASYNC
-    $fn:"earliest_offset"(&self) -> u64;                                                                  # COMPUTE: log start offset (after retention)
-    $fn:"latest_offset"(&self) -> u64;                                                                    # COMPUTE: high watermark
+    $fn:"earliest_offset"() -> u64;                                                                  # COMPUTE: log start offset (after retention)
+    $fn:"latest_offset"() -> u64;                                                                    # COMPUTE: high watermark
     $fn:"truncate_before"(u64 offset) -> $handle[Result[u64, MqError]];                                   # ASYNC: delete-records; returns new log start
 }
 
 $class: "ConsumerGroupCoordinator" {
-    $fn:"join_group"(string group_id, string stream_name) -> $handle[Result[$list<u32>, MqError]];        # ASYNC: assigned partitions
+    $fn:"join_group"(string group_id, string stream_name) -> $handle[Result[$list[u32], MqError]];        # ASYNC: assigned partitions
     $fn:"heartbeat"(string group_id) -> $handle[Result[bool, MqError]];                                   # ASYNC: false = rebalance pending (call join_group again)
     $fn:"leave_group"(string group_id) -> $handle[Result[void, MqError]];                                 # ASYNC
     $fn:"set_assignor"(string group_id, string assignor) -> void;                                         # COMPUTE: "range" | "round_robin" | "cooperative_sticky"
@@ -261,8 +261,8 @@ $struct: ProducerConfig {
 
 $class: "StreamProducer" {
     $fn:"new"(string stream_name, ProducerConfig cfg) -> $handle[Result[StreamProducer, MqError]];        # ASYNC: obtains (producer_id, epoch) from the coordinator
-    $fn:"send"(string key, $buf[u8] value, $dict<string, string> headers) -> $handle[Result[u64, MqError]]; # ASYNC: returns offset after the configured acks
-    $fn:"partition_for"(&self, string key) -> u32;                                                        # COMPUTE: murmur2(key) & 0x7fffffff % partitions; keyless = sticky batch partitioner
+    $fn:"send"(string key, $buf[u8] value, $dict[string, string] headers) -> $handle[Result[u64, MqError]]; # ASYNC: returns offset after the configured acks
+    $fn:"partition_for"(string key) -> u32;                                                        # COMPUTE: murmur2(key) & 0x7fffffff % partitions; keyless = sticky batch partitioner
     $fn:"flush"() -> $handle[Result[void, MqError]];                                                      # ASYNC
     $fn:"begin"() -> $handle[Result[void, MqError]];                                                      # ASYNC: requires transactional_id (else ERR_MQ_INVALID_CONFIG)
     $fn:"send_offsets_to_transaction"(string group_id, &EventStreamPartition source, u64 next_offset) -> $handle[Result[void, MqError]]; # ASYNC: consumed position joins the transaction
@@ -315,9 +315,9 @@ $struct: ScheduleJob {
 $class: "DistributedScheduler" {
     $fn:"schedule_job"(ScheduleJob job) -> $handle[Result[void, MqError]];                                # ASYNC: validated, persisted, replicated to the scheduler quorum
     $fn:"cancel_job"(string job_id) -> $handle[Result[void, MqError]];                                    # ASYNC
-    $fn:"next_fire_times"(string cron_expression, string timezone, u64 from_ms, u32 count) -> Result[$list<u64>, MqError]; # COMPUTE: validation + dry run
+    $fn:"next_fire_times"(string cron_expression, string timezone, u64 from_ms, u32 count) -> Result[$list[u64], MqError]; # COMPUTE: validation + dry run
     $fn:"schedule_delayed"(string topic, $buf[u8] payload, u64 delay_ms) -> $handle[Result[string, MqError]];  # ASYNC: hierarchical timing wheel, returns job id
-    $fn:"list_jobs"() -> $handle[Result[$list<ScheduleJob>, MqError]];                                    # ASYNC
+    $fn:"list_jobs"() -> $handle[Result[$list[ScheduleJob], MqError]];                                    # ASYNC
 }
 
 $struct: ScalePolicy {
@@ -333,7 +333,7 @@ $struct: ScalePolicy {
 
 $class: "WorkerAutoscaler" {
     $fn:"evaluate_scale"(u64 current_queue_lag, u32 current_workers, u32 target_lag_per_worker) -> u32; # Returns desired worker count   (COMPUTE)
-    $fn:"evaluate_with_policy"(&mut self, ScalePolicy policy, u64 lag, u32 current_workers, u64 now_ms) -> u32; # COMPUTE: applies cooldown, tolerance, step limits, stabilisation window
+    $fn:"evaluate_with_policy"(ScalePolicy policy, u64 lag, u32 current_workers, u64 now_ms) -> u32; # COMPUTE: applies cooldown, tolerance, step limits, stabilisation window
 }
 ```
 
@@ -543,7 +543,7 @@ at $env:$path::$installed <- "lib.sys.mq" get {
 $async $fn:"enrich_orders"(EventStreamPartition input, string out_stream) -> Result[$void, MqError] {
     $var: ConsumerGroupCoordinator grp <- ConsumerGroupCoordinator();
     grp.set_assignor("enricher", "cooperative_sticky");
-    $var: $list<u32> parts <- await grp.join_group("enricher", "orders")?;
+    $var: $list[u32] parts <- await grp.join_group("enricher", "orders")?;
 
     $var: StreamProducer prod <- await StreamProducer.new(out_stream, ProducerConfig(
         acks: Acks.IsrQuorum, idempotent: true, batch_bytes: 65536, linger_ms: 5, compression: "zstd",
@@ -552,7 +552,7 @@ $async $fn:"enrich_orders"(EventStreamPartition input, string out_stream) -> Res
 
     $var: u64 next <- (await input.committed_offset("enricher")?).unwrap_or(input.earliest_offset());
     while (true) {
-        $var: $list<StreamRecord> batch <- await input.read_from_offset(next, 500)?;     # ASYNC
+        $var: $list[StreamRecord] batch <- await input.read_from_offset(next, 500)?;     # ASYNC
         if (batch.is_empty()) { await grp.heartbeat("enricher")?; continue; }
         await prod.begin()?;
         for (rec in batch) {
@@ -694,7 +694,7 @@ Not provided: AMQP 1.0 link-level transfer settle modes, Kafka Streams/ksqlDB DS
 
 ```vetra
 $test: "cron_spring_forward_gap_fires_after_gap" {
-    $var: $list<u64> fires <- DistributedScheduler.next_fire_times("30 2 * * *", "Europe/Berlin", ts("2027-03-27T00:00:00Z"), 2).unwrap();
+    $var: $list[u64] fires <- DistributedScheduler.next_fire_times("30 2 * * *", "Europe/Berlin", ts("2027-03-27T00:00:00Z"), 2).unwrap();
     # 2027-03-28 02:30 local does not exist (02:00 -> 03:00): fires at 03:00 local = 01:00Z
     assert_eq(fires[0], ts("2027-03-28T01:00:00Z"));
 }
@@ -719,7 +719,7 @@ $test: "autoscaler_respects_tolerance_and_cooldown" {
 
 $bench: "stream_append_batch_1kib"(iterations: 100, warmup: 10) {
     $var: EventStreamPartition part <- bench_partition(acks: Acks.IsrQuorum);
-    $var: $list<StreamRecord> batch <- make_records(500, 1024);
+    $var: $list[StreamRecord] batch <- make_records(500, 1024);
     black_box(part.append_batch(batch, Acks.IsrQuorum).await_blocking_in_test());
 }
 ```
