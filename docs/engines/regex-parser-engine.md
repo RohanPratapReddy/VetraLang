@@ -8,7 +8,7 @@
 
 # 1. ARCHITECTURAL MOTIVATION & THEORETICAL FOUNDATIONS
 
-## 1. The Fundamental Bottlenecks in Conventional Regex Engines
+## 1.1 The Fundamental Bottlenecks in Conventional Regex Engines
 Regular expression engines in modern runtime systems generally fall into two categories, both suffering from severe theoretical and operational compromises:
 1. **Backtracking NFAs (Perl, PCRE, Python `re`, JavaScript V8, Java `java.util.regex`)**:
    - Rely on recursive depth-first trial-and-error backtracking.
@@ -20,7 +20,7 @@ Regular expression engines in modern runtime systems generally fall into two cat
    - Conventional engines re-evaluate repetitive sub-targets from scratch on every character, discarding historical evaluation results.
    - When evaluating downstream states, earlier states ($s_0 \dots s_{j-1}$) sit completely idle, wasting CPU register and execution pipeline bandwidth.
 
-## 2. The Registrar Four-Pillar Solution
+## 1.2 The Registrar Four-Pillar Solution
 The Registrar Regex Engine resolves these compromises by combining four synergistic architectural innovations:
 1. **Divergent-State Greedy Parallelization (`is_div`)**: Replaces sequential backtracking with forward parallel wavefront exploration across $k$ components ($n$ matches with $0$ left out, $n-1$ with $1$ left out, $\dots$, $n-k+1$ with $k-1$ left out).
 2. **Cascading Tail-Subgraph Secondary FSA Fallbacks ($s_j \to s_{\text{end}}$)**: If the primary parallel window fails downstream, secondary/tertiary sub-automata evaluate lower match brackets ($\{n-k \dots n-2k+1\}$) strictly from the divergent state $s_j$ to $s_{\text{end}}$, omitting redundant preamble states and governed by `persistancedepth`.
@@ -51,7 +51,7 @@ The compilation pipeline converts textual regular expressions into an augmented 
  (k <= 64 Vector Lanes)       (k > 64 Multi-Core Workers)
 ```
 
-## 1. Divergence Classification Rule (`is_div`)
+## 2.1 Divergence Classification Rule (`is_div`)
 During AST construction, every node in the regex syntax tree is categorized into deterministic or divergent state types:
 - **`is_div = false` (Deterministic Single-Step State)**:
   - Corresponds to exact single characters (`a`), fixed-length strings (`"registrar"`), single character classes (`[0-9]`), or non-repeating sub-expressions.
@@ -66,7 +66,7 @@ During AST construction, every node in the regex syntax tree is categorized into
 
 In strict compliance with language architectural invariants, **every individual state in the automaton MUST strictly be defined as an individual `$struct`**.
 
-## 1. D-FSA Node Struct Definition
+## 3.1 D-FSA Node Struct Definition
 ```vetra
 $struct: $state_regex_node {
     u32 state_id;
@@ -85,7 +85,7 @@ $struct: $state_regex_node {
 }
 ```
 
-## 2. Divergent Fork Descriptor Struct
+## 3.2 Divergent Fork Descriptor Struct
 ```vetra
 $struct: $state_div_fork {
     u32 fork_id;
@@ -97,7 +97,7 @@ $struct: $state_div_fork {
 }
 ```
 
-## 3. Tail-Subgraph Fallback Descriptor ($s_j \to s_{\text{end}}$)
+## 3.3 Tail-Subgraph Fallback Descriptor ($s_j \to s_{\text{end}}$)
 ```vetra
 $struct: $state_fallback_sub_fsa {
     u32 sub_fsa_id;
@@ -109,7 +109,7 @@ $struct: $state_fallback_sub_fsa {
 }
 ```
 
-## 4. Concurrent Pipeline Stage Context
+## 3.4 Concurrent Pipeline Stage Context
 ```vetra
 $struct: $state_pipeline_stage {
     u32 stage_index;                # Corresponds to state index in automaton
@@ -123,7 +123,7 @@ $struct: $state_pipeline_stage {
 
 # 4. GREEDY PARALLELIZATION ALGORITHM ($n$ matches -> $k$ divergent components)
 
-## 1. Mathematical Formulation of Branch Partitioning
+## 4.1 Mathematical Formulation of Branch Partitioning
 When the input stream enters a divergent state $s_j$ (`is_div = true`):
 1. State $s_j$ greedily scans forward, matching the maximal contiguous sequence of $n$ tokens that satisfy its character bitmask.
 2. If $n < \text{min}$, the state immediately fails.
@@ -136,7 +136,7 @@ $$\text{Fork}_2: \text{consumes } n-2 \text{ tokens } \implies 2 \text{ tokens l
 $$\dots$$
 $$\text{Fork}_{k-1}: \text{consumes } n-k+1 \text{ tokens } \implies k-1 \text{ tokens left out for downstream states}$$
 
-## 2. Parallel Wavefront Evaluation
+## 4.2 Parallel Wavefront Evaluation
 Instead of trying $\text{Fork}_0$, failing, backtracking, and trying $\text{Fork}_1$ sequentially:
 - All $k$ forks advance forward simultaneously to state $s_{j+1}$.
 - If state $s_{j+1}$ is a deterministic state (`is_div = false`), all $k$ forks are evaluated against $s_{j+1}$ in a single SIMD vector instruction.
@@ -146,12 +146,12 @@ Instead of trying $\text{Fork}_0$, failing, backtracking, and trying $\text{Fork
 
 # 5. CASCADING TAIL-SUBGRAPH FALLBACKS ($s_j \to s_{\text{end}}$) & PERSISTENCE DEPTH
 
-## 1. The Need for Tiered Fallback
+## 5.1 The Need for Tiered Fallback
 In scenarios where the downstream expression requires an exceptionally small prefix (e.g., a divergent run of $n=1000$ followed by a pattern requiring $n-200$ matches), the initial parallel window $k=64$ ($n \dots n-63$) will not contain the matching length. 
 - Traditional engines backtrack character-by-character 64 times sequentially.
 - Because our pipeline commits forward, we initiate **Cascading Tail-Subgraph FSAs**.
 
-## 2. Tail-Subgraph Instantiation Architecture ($s_j \to s_{\text{end}}$)
+## 5.2 Tail-Subgraph Instantiation Architecture ($s_j \to s_{\text{end}}$)
 To preserve memory and eliminate redundant processing:
 - The fallback FSA is instantiated **strictly for the tail subgraph starting at state $s_j$ and terminating at $s_{\text{end}}$**.
 - States $s_0 \dots s_{j-1}$ are already matched and committed; duplicating them would waste memory and introduce redundant re-evaluations.
@@ -163,7 +163,7 @@ To preserve memory and eliminate redundant processing:
 | **Tier 1 Tail-FSA** | Tail Subgraph ($s_j \to s_{\text{end}}$) | $n - k \dots n - 2k + 1$ | ~10-20% of full automaton |
 | **Tier 2 Tail-FSA** | Tail Subgraph ($s_j \to s_{\text{end}}$) | $n - 2k \dots n - 3k + 1$ | Re-uses Tier 1 allocation |
 
-## 3. Persistence Depth & Lifecycle Management (`persistancedepth`)
+## 5.3 Persistence Depth & Lifecycle Management (`persistancedepth`)
 Allocating and tearing down tail-subgraph state tables on every failure causes heap fragmentation and allocation latency.
 
 ```vetra
@@ -193,10 +193,10 @@ $fn:"handle_fallback_lifecycle"(
 
 # 6. CONCURRENT AUTOMATON PIPELINING (ZERO-IDLE STATE RECYCLING)
 
-## 1. Backtracking-Free Pipelining Principle
+## 6.1 Backtracking-Free Pipelining Principle
 Because divergent states fork forward in parallel and catastrophic failures are handled via tail-subgraph instances, **an active match target never backtracks to earlier states ($s_0 \dots s_{j-1}$)**.
 
-## 2. Hardware Instruction Pipeline Model
+## 6.2 Hardware Instruction Pipeline Model
 Once Target $T_1$ advances from state $s_i$ to $s_{i+1}$, state $s_i$ is completely freed. The engine immediately re-assigns $s_i$ to Candidate Target $T_2$ from the stream:
 
 ```
@@ -206,17 +206,17 @@ Cycle 2:  [s0: Target 3]  [s1: Target 2]  [s2: Target 1]  [s3: Idle    ]
 Cycle 3:  [s0: Target 4]  [s1: Target 3]  [s2: Target 2]  [s3: Target 1] (100% Saturation)
 ```
 
-## 3. Structural Compatibility Constraint
+## 6.3 Structural Compatibility Constraint
 Pipelining is active across identical compiled patterns or patterns sharing structural prefix subgraphs (such as multi-target `find_all`, continuous server log parsing, and DPDK network packet stream analysis).
 
 ---
 
 # 7. RECURRENT STATE MEMORIZATION (`recmemdep` & `comemsz`)
 
-## 1. Redundant Pattern Elimination
+## 7.1 Redundant Pattern Elimination
 In high-throughput data streams, identical tokens (such as timestamps, IP addresses, log severity tags, and HTTP methods) repeatedly traverse the automaton states.
 
-## 2. Recurrent Memory Architecture
+## 7.2 Recurrent Memory Architecture
 Every state $s_j$ maintains local memory buffers:
 - **`recmemdep`**: Maximum count of distinct historical match candidates cached (LRU eviction).
 - **`comemsz`**: Allocated memory block in bytes within `$vmem.$tier0_cache`.
@@ -257,6 +257,8 @@ Incoming Sub-Target at State sj
 
 Across all parallel branches (including any active cascading tail-subgraph forks) that reach `$state_accept`:
 $$\text{Winning Fork} = \operatorname{argmax}_{i} (\text{Fork}_i.\text{matched\_count}) \equiv \operatorname{argmin}_{i} (\text{Fork}_i.\text{left\_out\_count})$$
+
+> **Scope of the formula**: `argmax matched_count` is the winner rule for one greedy divergent state. The general rule (priority-ordered forks, lazy quantifiers, alternation) is "the highest-priority fork that reaches `$state_accept`", specified in Section 16.1; for a single greedy quantifier the two coincide.
 
 ### Early Termination Pruning:
 If $\text{Fork}_0$ ($0$ left out) successfully reaches `$state_accept`, it is mathematically impossible for any other fork to yield a larger greedy match. All lower forks ($\text{Fork}_1 \dots \text{Fork}_{k-1}$) and any queued secondary fallback FSAs are cancelled immediately.
@@ -393,16 +395,16 @@ Scales streaming regex matching across multi-core systems by partitioning large 
 - **`ParallelRegexWorkerPool`**: Distributes overlapped chunk windows across `$worker_pool` SMT siblings with `$pipelining: parallel`, reconciling boundary-spanning matches cleanly inside `$rob`-ordered match streams.
 
 ```vetra
-$class: "ParallelRegexWorkerPool" {
-    $attr: worker_pool_name: string;
-    $attr: chunk_bytes: uint32;
-    $method: "scan_parallel"($buf[u8] haystack, RegexMatcher compiled) -> $list<MatchResult> {
-        $ret [];
-    }
+$cls: "ParallelRegexWorkerPool" {
+    $field: pool_name: str;
+    $field: chunk_bytes: uint32;          # default 262144 (fits L2 together with the transition table)
+    # ASYNC: splits the haystack into overlapped windows, one $micro_routine per window, results merged in order via $rob
+    $mtd:"scan_parallel"(&self, &$buf[u8] haystack, &CompiledRegex re) -> $handle[Result[$list[MatchSpan], RegexError]];
 }
 
-$nano_routine: "nano_dfa_step"(uint32 current_state, uint8 byte_val) -> uint32 {
-    $ret (current_state * 31) ^ byte_val;
+# One dependent load per byte over a flat [state][256] table: next = transitions[(state << 8) | byte]
+$nano_routine: "nano_dfa_step"(&$buf[uint32] transitions, uint32 current_state, uint8 byte_val) -> uint32 {
+    $ret transitions[(current_state << 8) | (byte_val as uint32)];
 }
 
 $pl: DivergentRegexScanPipeline ($mode: $parallel, $topology: $SIME, $tc: "regex_dfa_tc") {
@@ -411,6 +413,8 @@ $pl: DivergentRegexScanPipeline ($mode: $parallel, $topology: $SIME, $tc: "regex
     $stage: GreedyArbitrateStage ($routine: $micro_routine) -> MatchResult;
 }
 ```
+
+**Chunking rule.** For a pattern with bounded maximum match length `L`, adjacent windows overlap by `L - 1` bytes, so every match lies wholly inside at least one window and is attributed to the window that contains its start (duplicates removed by start offset). For unbounded patterns (`a+`, `.*`) each worker records, besides complete matches, an *open run* at its right edge (DFA state vector and start offset); the merge step continues the run into the next window's first bytes, so a match that spans any number of windows is emitted exactly once and in order. Results are reordered in the `$rob` by window index.
 
 
 ---
@@ -460,9 +464,11 @@ $export: {
 
 ---
 
+> **Naming note**: Chapter 23 adds the std-aligned entry points (`regex_compile`, `regex_find_iter`, `regex_find_stream`, ...). `compile_regex`, `find_all_matches` and `match_stream` above remain as thin aliases of them, and `RegexConfig` bundles a `RegexFlags` value with a `RegexLimits` value. The only authoritative `$export` surface for the std-facing functions is the additive block of Chapter 23.
+
 # 13. PRACTICAL TRACE EXAMPLES
 
-## 1. Pathological Stress Test: Pattern `"a+a+b"` on Input `"aaaaab"`
+## 13.1 Pathological Stress Test: Pattern `"a+a+b"` on Input `"aaaaab"`
 - **Input**: `"aaaaab"` (five `'a'`s followed by one `'b'`).
 - **Conventional Backtracking Engine Trace**:
   - $s_0$ (`a+`) greedily consumes all 5 `'a'`s.
@@ -479,7 +485,7 @@ $export: {
     - $\text{Fork}_1$ satisfies $s_1$ (consumes the 1 left out `'a'`), then $s_2$ consumes `'b'` $\implies$ **Reaches Acceptance**.
   - **Result**: Match resolved in **1 parallel clock step**! Zero backtracking.
 
-## 2. Pipelining & Recurrent Memory Trace: Streaming Log Timestamp Parser
+## 13.2 Pipelining & Recurrent Memory Trace: Streaming Log Timestamp Parser
 - **Pattern**: `"\d{4}-\d{2}-\d{2}T\w+"`
 - **Stream**: 100,000 log entries, all starting with `"2026-11-11T"`.
 - **Execution Trace**:
@@ -493,34 +499,34 @@ $export: {
 
 # 14. HYPER-ASYNC STREAMING REGEX PARSING, MINIMAL SYNC GATES, RING-0 `__pipeline__` & RECURSION FALLBACK
 
-The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md)) compiles and matches regular expressions using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (DFA state-table compile & lock commit, `is_div` divergence validation, Ring-0 `__pipeline__` slot commits, and ReDoS PikeVM linear-time fallback), while **everything else**—streaming NFA/DFA match evaluation, SIMD chunk scanning, `$spec_predict` token staging, and `$rate_limiter` pacing—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
+The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md)) compiles and matches regular expressions using a **Hyper-Async with Minimal Internal/Backend Synchronous Gates** architecture ([`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md)): **only** required, necessary, and important Vetra-internal and backend-necessary tasks execute synchronously (only the atomic Ring-0 `__pipeline__` slot commit; DFA compilation, `is_div` validation and the ReDoS PikeVM linear-time fallback are ordinary computations, not gates), while **everything else**—streaming NFA/DFA match evaluation, SIMD chunk scanning, `$spec_predict` token staging, and `$rate_limiter` pacing—executes **asynchronously via interrupts (`$intr`, `$intr_cycle`) and non-blocking async calls (`$async`, `$handle[T]`)**.
 
-## 1. Non-Blocking Asynchronous Streaming Regex Execution
+## 14.1 Non-Blocking Asynchronous Streaming Regex Execution
 - **Non-Blocking Match Streaming**: Text inputs stream asynchronously through NFA/DFA match graphs, yielding match offsets and captures as asynchronous stream iterators without blocking the caller.
 - **Immediate Async Future Handles**: Regex queries over multi-gigabyte logs return asynchronous match handles instantly while execution proceeds across SIMD vector lanes.
 
-## 2. Ring-0 `__pipeline__` Regex Scan Waitlist Coordination
+## 14.2 Ring-0 `__pipeline__` Regex Scan Waitlist Coordination
 - Under massive concurrent text scanning requests or web crawling surges, pending pattern scans are held in the internal Ring-0 waitlist pipeline: **`__pipeline__`**.
 - **Ring-0 Supervisory Isolation**: `__pipeline__` operates within the Ring-0 supervisor boundary, strictly separated from userland `$pl` and `$ppl`.
 - **PB-FCFE Scheduling**: Dispatched on a **Priority-Based First-Come-First-Executed (PB-FCFE)** discipline as prerequisite buffer chunks are ingested.
 
-## 3. Asynchronous Multi-Step Lookahead Token Staging (`$spec_predict`)
+## 14.3 Asynchronous Multi-Step Lookahead Token Staging (`$spec_predict`)
 - Anticipates character stream patterns $K$ steps in advance:
   - **DFA State Pre-Arming**: Pre-computes transitions for the next $K$ character classes into L1 cache tables.
   - **Memory Pre-Staging in Free `$vmem`**: Streams upcoming text chunks from storage into verified-free physical RAM slabs.
   - **Zero-Loss Near-Miss Locality Retention**: If a character mismatch occurs on an alternate branch, the pre-loaded DFA transition states and pre-fetched text chunks are immediately reused by subsequent alternation branches with zero cache eviction overhead.
 
-## 4. Autonomous Regex Rate Limiter (`$rate_limiter`)
+## 14.4 Autonomous Regex Rate Limiter (`$rate_limiter`)
 - An autonomous rate limiter monitors CPU utilization and string buffer backpressure.
 - It dynamically meters regex match thread allocations using non-blocking token buckets, avoiding CPU starvation of background system tasks.
 
-## 5. Catastrophic ReDoS Interception & Synchronous Linear-Time Fallback
+## 14.5 Catastrophic ReDoS Interception & Synchronous Linear-Time Fallback
 - If a pathological pattern with catastrophic backtracking or recursion explosion is encountered:
   1. The Regex Engine intercepts the exponential step count before stack overflow occurs.
   2. Degrades execution to a **deterministic synchronous linear-time fallback mode**: transitions from NFA backtracking to a strict PikeVM DFA simulation in lock-step.
   3. Guarantees $O(N \cdot M)$ worst-case execution time, extracts matches safely, and prevents thread hangs.
 
-## 6. Formal Asynchronous Regex State Machine (`$stmac`)
+## 14.6 Formal Asynchronous Regex State Machine (`$stmac`)
 
 ```vetra
 # Explicit Structs for Each Regex State Machine Phase (E4001 compliance)
@@ -589,28 +595,29 @@ $stmac: AsyncRegexEngineFSM {
 }
 ```
 
-## 7. Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
+## 14.7 Synchronous Gates vs. Asynchronous Interrupt & Call Pipeline
 
 | Execution Path | Classification | Operations & Rationale |
 | :--- | :--- | :--- |
-| **DFA State-Table Compile & Lock Commit** | **Minimal Internal Sync Gate** | Compiles D-FSA transition tables, validates `is_div` bounds, and publishes immutable table pointers atomically before worker lanes read them. |
-| **Ring-0 `__pipeline__` Slot Commit & ReDoS Freeze** | **Minimal Internal Sync Gate** | Commits PB-FCFE scan waitlist slots (`cmpxchg16b`/`ldaxp`) and freezes backtracking NFA lanes on `backtrack_threshold_tripped` for lock-step PikeVM simulation. |
+| **D-FSA Compile & Immutable Publication** | **`ASYNC` compute + pure-local atomic publish (not a gate)** | Compilation is an ordinary `O(M)` computation (`regex_compile` returns `$handle[...]`); the finished, immutable table is published with one atomic release store, so worker lanes either see no table or a complete one. No `SYNC-GATE` is needed because nothing is shared before publication. |
+| **Ring-0 `__pipeline__` Slot Commit** | **Minimal Internal Sync Gate** | Commits the PB-FCFE scan waitlist slot (`cmpxchg16b`/`ldaxp`+`stlxp`/`casp`), `O(1)`, non-allocating. |
+| **ReDoS Interception & PikeVM Lock-Step Fallback** | pure-local deterministic mode (not a gate) | On `backtrack_threshold_tripped` the backtracking lanes are frozen and the same routine runs the PikeVM simulation in lock-step; bounded by `O(N * M)`, may be long, hence it must remain preemptible at chunk boundaries (`$yield`) and is never executed inside a gate. |
 | **Streaming Match Evaluation & SIMD Scanning** | **Hyper-Async (`$async`, `$handle[T]`)** | Chunked log scanning, divergent fork wavefronts, and recurrent-memory (`recmemdep`) captures stream non-blockingly via `$handle[MatchStream]`. |
 | **Chunk Ingestion & Lookahead Pre-Arming** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | `$vmem`/NVMe chunk completions fire `$intr` DFA continuation callbacks; `$intr_cycle` drives `$spec_predict` L1 transition pre-arming and `$rate_limiter` pacing. |
 
 ```vetra
-# Hyper-Async Regex Engine with Minimal DFA-Compile Sync Gate
+# Hyper-Async Regex Engine: handlers reach the runtime through typed handles, never engine dunders
 $intr:"on_chunk_ready"(uint64 scan_job_id, uint32 chunk_idx) -> $void {
-    __regex_rt__.dispatch_simd_dfa_chunk(scan_job_id, chunk_idx);
+    $std::regex::runtime().dispatch_simd_dfa_chunk(scan_job_id, chunk_idx);
 }
 
 $intr_cycle:"regex_rate_and_prearm_tick"(uint64 tick_ns) -> $void {
-    __regex_rt__.prearm_next_dfa_classes(tick_ns);
+    $std::regex::runtime().prearm_next_dfa_classes(tick_ns);
 }
 
-$async $fn:"scan_stream_async"(string pattern, $ref ByteStream input) -> Result[$handle[MatchStream], RegexError] {
-    # Minimal Internal Sync Gate: compile & atomically publish immutable D-FSA table
-    CompiledDfa dfa = RegexCompiler::compile_and_lock_sync(pattern)?;
+$async $fn:"scan_stream_async"(str pattern, $ref ByteStream input) -> Result[$handle[MatchStream], RegexError] {
+    # Compilation is ordinary async compute; the table is published atomically when complete
+    $own CompiledRegex dfa <- await regex_compile(pattern, RegexFlags::DEFAULT, RegexLimits::default())?;
     # Hyper-Async: stream matches non-blockingly across SIMD worker lanes
     $handle[MatchStream] matches <- dfa.match_stream_async(input);
     $ret Ok(matches);
@@ -618,16 +625,16 @@ $async $fn:"scan_stream_async"(string pattern, $ref ByteStream input) -> Result[
 ```
 
 **Failure & Stability Invariants**:
-1. Worker lanes never observe a partially constructed D-FSA transition table because `compile_and_lock_sync` gates publication.
-2. When `backtrack_threshold_tripped` fires, the synchronous PikeVM fallback gate bounds worst-case execution to $O(N \cdot M)$ without stack overflow.
+1. Worker lanes never observe a partially constructed D-FSA transition table because the immutable table is published with a single atomic release store after construction completes.
+2. When `backtrack_threshold_tripped` fires, the lock-step PikeVM fallback bounds worst-case execution to $O(N \cdot M)$ without stack overflow.
 
 ---
 
 # 15. REFERENCE SUPPLEMENT: REGEX API CONTRACTS, SYNTAX PARITY, EDGE CASES & BENCHMARK GUIDANCE
 
-> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md).
+> The authoritative API reference is Chapter 18 (`ENG-API-SIG`); this chapter keeps the cross-language parity matrix and the edge-case catalogue.
 
-## 1. Cross-Language Regex Engine Parity Matrix
+## 15.1 Cross-Language Regex Engine Parity Matrix
 
 | Capability | C | C++ | Python | Rust | Java | Vetra (`RegexEngine`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -638,25 +645,18 @@ $async $fn:"scan_stream_async"(string pattern, $ref ByteStream input) -> Result[
 | Capture groups | `regmatch_t` | `std::smatch` | `Match.group()` | `Captures` | `Matcher.group()` | Zero-copy `MatchSpan` / `CaptureSet` borrowing input |
 | Unicode properties | PCRE2 UCP | Boost.Regex | `regex` `\p{L}` | `unicode-case` / `\p{L}` | `\p{IsAlphabetic}` | Full UTF-8 + Unicode UCD category tables (`\p{...}`) |
 
-## 2. Regex Engine API Reference & Contracts
+## 15.2 API Reference
+See Chapter 18 for `regex_compile`, `regex_is_match`, `regex_find`, `regex_captures`, `regex_find_stream` and the remaining entry points with execution classes, complexity, thread-safety and ownership.
 
-| Symbol | Signature (Proposed) | Complexity | Thread-Safety | Memory Ownership |
-| :--- | :--- | :---: | :--- | :--- |
-| `regex_compile` | `$fn:"regex_compile"(str pattern, RegexFlags flags) -> Result[$own CompiledRegex, RegexError]` | `O(M)` compile | Immutable & `Send` + `Sync` once built | Owns D-FSA tables in `$vmem.$tier2_dram` |
-| `regex_is_match` | `$fn:"regex_is_match"($ref CompiledRegex re, $ref str text) -> bool` | `O(N)` worst-case | Lock-free concurrent reads | Zero heap allocation (stack/register PikeVM) |
-| `regex_find` | `$fn:"regex_find"($ref CompiledRegex re, $ref str text) -> Option[MatchSpan]` | `O(N)` worst-case | Lock-free concurrent reads | `MatchSpan` borrows `text` offsets `[start, end)` |
-| `regex_captures` | `$fn:"regex_captures"($ref CompiledRegex re, $ref str text) -> Option[CaptureSet]` | `O(N * G)` | Thread-local scratch `CaptureSet` | Borrows `text`; zero string copies |
-| `regex_find_stream` | `$async $fn:"regex_find_stream"($ref CompiledRegex re, $ref Stream[uint8] chunks) -> Result[MatchStream, RegexError]` | `O(N)` streaming | Async coroutine safe | Retains only `persistancedepth` boundary window |
+## 15.3 Error Codes, Edge Cases & Required Behavior
 
-## 3. Error Codes, Edge Cases & Required Behavior
-
-1. **Invalid syntax (`RegexError::SyntaxError`)**: Unclosed `(`, `[`, invalid quantifier `{5,2}`, or dangling `\`, returns exact byte offset and diagnostic snippet at compile time (for `$const` patterns) or `Err` at runtime.
+1. **Invalid syntax (`ERR_RE_001` `PATTERN_SYNTAX_ERROR`)**: Unclosed `(`, `[`, invalid quantifier `{5,2}`, or dangling `\`, returns exact byte offset and diagnostic snippet at compile time (for `$const` patterns) or `Err` at runtime.
 2. **Empty pattern `""` or empty match**: Matches at index `0` (`[0, 0)`); `find_all` / `find_stream` MUST advance by at least 1 UTF-8 codepoint after a zero-width match to avoid infinite loops.
 3. **Catastrophic backtracking (`a+a+b`)**: Divergent greedy forks resolve in SIME parallel lanes; if divergence exceeds threshold, `AsyncRegexEngineFSM` engages `$state_aregex_sync_pikevm_fallback` (`O(N*M)` guaranteed).
 4. **Invalid UTF-8 in byte mode vs. text mode**: Text mode (`$str`) validates UTF-8 boundaries and never splits multi-byte codepoints; `RegexFlags::BYTES` allows arbitrary binary scanning.
 5. **Pattern size / DFA state explosion**: Caps compiled DFA cache at `comemsz`; excess states evict LRU cleanly without OOM.
 
-## 4. Pure-Vetra Worked Example: Streaming Log Timestamp Extractor
+## 15.4 Pure-Vetra Worked Example: Streaming Log Timestamp Extractor
 
 ```vetra
 $struct: $state_scan_ready {
@@ -679,7 +679,7 @@ $stmac: ($name <- "log_scan_fsm"; $model <- "finite-state-machines") {
 }
 
 $fn:"extract_iso_timestamps"($ref str log_chunk) -> Result[uint64, RegexError] {
-    $own CompiledRegex re <- regex_compile("\\d{4}-\\d{2}-\\d{2}T\\w+", RegexFlags::DEFAULT)?;
+    $own CompiledRegex re <- await regex_compile("\\d{4}-\\d{2}-\\d{2}T\\w+", RegexFlags::DEFAULT, RegexLimits::default())?;
     Option[MatchSpan] hit = regex_find(&re, log_chunk);
     match (hit) {
         case Some(span): $ret Ok(span.end - span.start);
@@ -688,12 +688,279 @@ $fn:"extract_iso_timestamps"($ref str log_chunk) -> Result[uint64, RegexError] {
 }
 ```
 
-## 5. Performance, Platform & Test Guidance
+## 15.5 Performance, Platform & Test Guidance
 
 - **Performance notes**: Compile patterns once and share `&CompiledRegex` across worker threads; tune `recmemdep` / `comemsz` for repetitive log prefixes; use `regex_is_match` instead of `regex_captures` when capture offsets are not needed.
 - **Platform notes**: x86-64 lowers character-class prefilters to AVX2/AVX-512 `VPCMPESTRI`/`VPTESTMB`; ARM64 uses NEON/SVE2 `CMEQ`/`MATCH`; fallback scalar PikeVM runs identically on all targets.
 - **Test & benchmark guidance**: Include ReDoS pathological inputs (`(a+)+$`, `a?^30 a^30`) in `$test` suites with strict `< 1 ms` timeouts; benchmark GB/s throughput with `$bench`; fuzz pattern compiler with `$fuzz`.
 
-## 6. Cross-Links
+## 15.6 Cross-Links
 [`compilation-engine.md`](compilation-engine.md) · [`network-engine.md`](network-engine.md) · [`../conventions/strings-and-encoding.md`](../conventions/strings-and-encoding.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md)
 
+---
+
+# 16. MATCH SEMANTICS, SYNTAX COVERAGE & FEATURE MATRIX
+
+## 16.1 Match Semantics (Leftmost-First, Priority-Ordered Forks)
+
+The engine implements **leftmost-first** semantics (Perl, PCRE2, Python `re`, Java, Rust `regex`, RE2 default): among all matches that start at the leftmost possible position, the reported one is the match the equivalent backtracking engine would find first. `RegexFlags::LEFTMOST_LONGEST` selects POSIX leftmost-longest instead (`regcomp`/`regexec`, RE2 `longest_match`).
+
+- **Priority order**: every fork carries a priority vector. At a divergent state `s_j` with a greedy quantifier, `Fork_0` (consumes the most tokens) has the highest priority and `Fork_{k-1}` the lowest; for a lazy quantifier (`*?`, `+?`, `??`, `{n,m}?`) the order is reversed. Alternation `a|b` orders `a` before `b`. Nested divergent states concatenate their indices lexicographically.
+- **Winner rule**: the winning fork is the **highest-priority fork that reaches `$state_accept`**. For a single greedy quantifier this coincides with the formula of Section 9 (`argmax matched_count`), and the early-termination pruning rule (`Fork_0` accepts => cancel all lower forks) is exactly "the highest-priority fork accepted". With lazy quantifiers or nested alternations the generalised rule above applies; it is what the PikeVM fallback computes by thread-list order, so both engines return identical captures.
+- **Capture semantics**: captures record the last iteration of a repeated group (`(a|b)+` on `"ab"` captures `"b"`), unmatched groups are `None`, offsets are UTF-8 byte offsets on code point boundaries.
+- **Empty matches**: `find_iter` advances by one scalar value after an empty match; an empty match immediately after a non-empty match at the same position is skipped (Rust/Python 3.7+ behaviour).
+
+## 16.2 Supported Syntax
+
+| Construct | Syntax | Linear-time engine (default) | Bounded-backtrack mode (`RegexFlags::BACKTRACK_BOUNDED`) | Notes / upstream parity |
+| :--- | :--- | :---: | :---: | :--- |
+| Literals, escapes | `a`, `\n \t \r \f \v \a \0`, `\xHH`, `\x{H..}`, `\U{H..}` | yes | yes | `\U{}` follows the Vetra scalar escape; C/PCRE `\x{}` accepted |
+| Character classes | `[a-z]`, `[^..]`, `[[:alpha:]]`, class intersection `[a-z&&[^aeiou]]`, subtraction | yes | yes | POSIX classes as in `regcomp`; `&&` as in Java/Rust |
+| Perl classes | `\d \D \w \W \s \S \h \R \N` | yes (Unicode-aware unless `ASCII_ONLY`) | yes | `\R` = any line break sequence |
+| Unicode properties | `\p{L}`, `\p{Greek}`, `\p{Script=Latin}`, `\p{Nd}`, `\P{..}` | yes | yes | tables from `$std::strings` UCD |
+| Anchors | `^ $ \A \z \Z \b \B \G` | yes (`\G` search-start only) | yes | `\b` is Unicode word boundary by default |
+| Quantifiers greedy | `* + ? {n} {n,} {n,m}` | yes | yes | counted repetition compiled by state expansion, capped by `10_000` states (`ERR_RE_007`) |
+| Quantifiers lazy | `*? +? ?? {n,m}?` | yes | yes | reverses fork priority (Section 16.1) |
+| Quantifiers possessive / atomic groups | `*+ ++ ?+`, `(?>...)` | no (`ERR_RGX_UNSUPPORTED_FEATURE`) | yes | not regular in the leftmost-first capture model; RE2/Rust reject too |
+| Groups | `(..)`, `(?:..)`, `(?P<n>..)`, `(?<n>..)`, `(?'n'..)` | yes | yes | all three named-group spellings accepted |
+| Inline flags | `(?i) (?m) (?s) (?x) (?U) (?u) (?-i) (?i:..)` | yes | yes | `x` = extended/verbose (whitespace and `#` comments ignored) |
+| Alternation | `a\|b` | yes | yes | ordered (leftmost-first) |
+| Backreferences | `\1`, `\k<name>`, `(?P=name)` | no (not regular) | yes | enabling it forfeits the `O(N*M)` guarantee; bounded by the step budget |
+| Lookahead | `(?=..)`, `(?!..)` | no | yes | RE2/Rust reject; DFA-incompatible with capture semantics |
+| Lookbehind | `(?<=..)`, `(?<!..)` | no | yes (bounded length only) | unbounded -> `ERR_RGX_LOOKBEHIND_UNBOUNDED` |
+| Conditionals / recursion / `\K` | `(?(1)a\|b)`, `(?R)`, `\K` | no | partial (`(?(1)..)` and `\K` yes; recursion no) | PCRE2 parity subset |
+| Grapheme cluster | `\X` | yes (Unicode extended grapheme DFA) | yes | UAX #29 |
+| Case folding | `(?i)` | simple case folding (1:1) | simple | full folding (`ß` <-> `ss`) is not applied; documented difference from ICU/Java `CANON_EQ` |
+| Multi-pattern | `RegexSet` | yes (single pass, which patterns matched) | n/a | RE2::Set / Rust `RegexSet` / Hyperscan parity |
+
+## 16.3 Upstream Engine Comparison
+
+| Engine | Strategy | Backrefs | ReDoS-safe | SIMD | Vetra counterpart |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| PCRE2 (+JIT) | backtracking, JIT | yes | no (`match_limit`) | no | `BACKTRACK_BOUNDED` mode with step budget |
+| RE2 | lazy DFA + NFA + one-pass | no | yes | no | default linear engine; `max_mem` = `dfa_size_limit` |
+| Rust `regex` / `regex-automata` | literal prefilter + lazy DFA + PikeVM + bounded backtracker + one-pass | no | yes | `memchr`/Teddy | strategy ladder of Section 17.1 |
+| Hyperscan / Vectorscan | multi-pattern NFA/DFA hybrid, Teddy, streaming | no | yes | AVX2/AVX-512/NEON | `RegexSet` + `MatchStream` + Teddy prefilter |
+| Java `java.util.regex` | backtracking | yes | no | no | `BACKTRACK_BOUNDED` |
+| Python `re` / `regex` | backtracking (`regex` adds fuzzy/recursion) | yes | no | no | `BACKTRACK_BOUNDED`; fuzzy matching not provided |
+| C++ `std::regex` | backtracking (ECMAScript), also POSIX grammars | yes | no | no | ECMAScript escapes accepted; POSIX BRE/ERE via `RegexFlags::POSIX_BASIC`/`POSIX_EXTENDED` |
+| POSIX `regcomp`/`regexec` | NFA/DFA, leftmost-longest | BRE only | varies | no | `LEFTMOST_LONGEST` + POSIX flags |
+| ECMAScript (V8 Irregexp) | backtracking, experimental linear engine | yes | optional | no | same as Java row |
+| Oniguruma / Ruby | backtracking, many encodings | yes | no | no | encodings outside UTF-8/bytes: Not provided |
+
+# 17. MATCHING STRATEGY LADDER, PREFILTERS & MULTI-PATTERN SETS
+
+## 17.1 Engine Selection
+
+The compiler picks the cheapest correct engine per pattern and per haystack (decision is cached in `CompiledRegex`):
+
+| Order | Engine | Chosen when | Per-byte cost | Memory |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | literal / `memmem` | pattern is one literal (or alternation of `<= 64` literals -> Teddy) | `~0.1`-`0.3 ns/B` (SIMD) | `O(L)` |
+| 2 | prefilter + verify | a required literal (prefix, suffix or inner `memmem` anchor) exists; candidates verified by the engines below | skips non-candidate bytes | `O(L)` |
+| 3 | one-pass DFA | pattern is unambiguous at every step (anchored) and captures are requested | `~1`-`2 ns/B` | `O(states * 256)` |
+| 4 | lazy DFA (forward, then reverse for the start of the match) | no captures needed or only the overall span | `~1 ns/B` after warm-up | cache bounded by `dfa_size_limit` (default `2 MiB`), flushed when full; if it thrashes (`>= 1` flush per `10` bytes) fall through to 6 |
+| 5 | bounded backtracker | `pattern_states * haystack_len <= 256 K` bits of visited set | fastest for tiny inputs with captures | visited bitset |
+| 6 | PikeVM (lock-step NFA threads) | always correct fallback, captures, any size | `~20`-`60 ns/B` | `O(M)` threads |
+| 7 | Divergent D-FSA (`SIME` wavefront / `MIME` grid) | pattern has `is_div` states and window `k >= 4` benefits from lanes (Sections 4-8) | lane-parallel | `k` fork records |
+| 8 | backtracking (bounded) | only with `BACKTRACK_BOUNDED` and a feature the linear engines lack | exponential worst case, capped | step budget |
+
+- **Prefilters**: required-literal extraction on the AST (prefix/suffix/inner literal sets up to `64` strings); single literal -> `memchr`/`memmem` (Two-Way with SIMD first-byte filter); `2`-`64` literals -> Teddy (`PSHUFB` nibble masks on x86-64 with SSSE3/AVX2, `TBL` on AArch64) with Aho-Corasick for larger sets. A prefilter whose candidate hit rate exceeds `1/16` bytes is disabled adaptively (`W_RGX_PREFILTER_USELESS`).
+- **Reverse search**: leftmost-first start is found by running the reversed regex backwards from the end found by the forward DFA, so the lazy DFA never needs capture tracking.
+
+## 17.2 `RegexSet` and Streaming
+
+- `RegexSet::new(patterns)` compiles one combined automaton; `matches(text)` returns the set of pattern ids that matched (`$list[u32]`), `O(N)` independent of the number of patterns for the DFA path; `ERR_RGX_SET_TOO_LARGE` when the combined automaton exceeds `size_limit`.
+- `MatchStream` consumes `Stream[uint8]` chunks; it keeps only the DFA state vector plus a boundary window of `persistancedepth` bytes (or the pattern's maximum match length when bounded), so memory is `O(window)` regardless of stream length. A match that spans a chunk boundary is emitted when it completes; matches are delivered in stream order through the `$rob` ordered reorder buffer.
+
+# 18. API REFERENCE (`$std::regex` ENGINE SURFACE)
+
+> **Convention (`ENG-API-SIG`)**: Engine driver APIs are exported under the canonical `$std::compiler`, `$std::vmem`, `$std::runtime`, `$std::debug`, and `$std::testing` module paths defined in [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md); the regex engine surface is `$std::regex` ([`std-regex-library.md`](../std/core/std-regex-library.md)). User code never names a regex engine dunder.
+
+```vetra
+$enum: RegexFlags : u32 {
+    DEFAULT = 0, IGNORE_CASE = 1, MULTILINE = 2, DOT_ALL = 4, EXTENDED = 8, UNGREEDY = 16,
+    ASCII_ONLY = 32, BYTES = 64, LEFTMOST_LONGEST = 128, BACKTRACK_BOUNDED = 256,
+    POSIX_BASIC = 512, POSIX_EXTENDED = 1024
+}
+
+$struct: RegexLimits {
+    $field: size_limit: u64;            # compiled program bytes, default 10485760 (10 MiB)
+    $field: dfa_size_limit: u64;        # lazy-DFA cache bytes, default 2097152 (2 MiB)
+    $field: nest_limit: u32;            # parenthesis nesting, default 250
+    $field: step_budget: u64;           # backtracking steps, default 10000000
+    $field: max_set_patterns: u32;      # default 4096
+}
+
+$struct: MatchSpan { $field: start: u64; $field: end: u64; }            # [start, end) byte offsets
+
+$fn:"regex_compile"(str pattern, RegexFlags flags, RegexLimits limits) -> $handle[Result[$own CompiledRegex, RegexError]];  # ASYNC (pure computation off the caller)
+$fn:"regex_compile_const"(str pattern, RegexFlags flags) -> $own CompiledRegex;           # $comptime: compile error on syntax error
+$fn:"regex_is_match"($ref CompiledRegex re, $ref str text) -> bool;                       # pure-local
+$fn:"regex_find"($ref CompiledRegex re, $ref str text) -> Option[MatchSpan];              # pure-local
+$fn:"regex_find_at"($ref CompiledRegex re, $ref str text, u64 start) -> Option[MatchSpan];
+$fn:"regex_captures"($ref CompiledRegex re, $ref str text) -> Option[CaptureSet];
+$fn:"regex_find_iter"($ref CompiledRegex re, $ref str text) -> $iter[MatchSpan];          # generator, $yld per match
+$fn:"regex_replace"($ref CompiledRegex re, $ref str text, $ref str replacement, u32 limit) -> $own str;   # `$1`, `${name}` expansion
+$fn:"regex_split"($ref CompiledRegex re, $ref str text, u32 limit) -> $list[$ref str];
+$async $fn:"regex_find_stream"($ref CompiledRegex re, $ref Stream[uint8] chunks) -> Result[MatchStream, RegexError];
+```
+
+| API | Execution class | Complexity | Thread-safety | Ownership |
+| :--- | :---: | :---: | :--- | :--- |
+| `regex_compile` | `ASYNC` (compute); publication of the immutable program is one atomic release store, **not** a gate | `O(M)` parse + `O(M * counted)` expansion | result is `Send + Sync` | owns tables in `$tier2_dram` (hot rows in `$tier0_cache`) |
+| `regex_compile_const` | compile time | `O(M)` | n/a | embedded in `.rodata` |
+| `regex_is_match`/`find`/`captures` | pure-local | `O(N * M)` worst case, `O(N)` with DFA | lock-free concurrent reads, per-thread scratch | borrows `text`; no heap allocation on the hot path |
+| `regex_find_stream` | `ASYNC` | `O(N)` streaming | async-safe | retains only the boundary window |
+| `regex_replace`/`split` | pure-local | `O(N + out)` | thread-safe | allocates the result once, capacity estimated from match count |
+
+- **Replacement syntax**: `$0`/`$1`/`${name}`, `$$` literal; an unknown group is `ERR_RE_004`. **Limits**: pattern length `<= size_limit`, nesting `<= nest_limit` (`ERR_RGX_NEST_LIMIT`), counted repetition `<= 1000` unless the expanded state count stays below `10_000`; exceeding `size_limit` is `ERR_RGX_SIZE_LIMIT`.
+- **Thread-local scratch**: `Cache` objects (lazy-DFA state, PikeVM thread lists) are pooled per `CompiledRegex` and checked out lock-free; a `$worker_pool` of `N` workers holds at most `N` caches.
+
+# 19. REGEX ENGINE ERROR REGISTRY (`RegexEngineError`)
+
+User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §13.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row pending, gap `R2-B2-01`). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code; `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
+
+> **PENDING CONVENTION (R2-B2-01)**: `RegexEngineError` -> `E9290..E9299` has no row in §8.12 of the error registry yet (TOOLCHAIN block).
+
+```vetra
+@error_band("E9290..E9299")
+$enum: RegexEngineError : u16 {
+    ERR_RGX_UNSUPPORTED_FEATURE,        # E9290: backref/lookaround/possessive/atomic in linear mode
+    ERR_RGX_STEP_BUDGET_EXCEEDED,       # E9291: bounded backtracker hit step_budget
+    ERR_RGX_NEST_LIMIT,                 # E9292
+    ERR_RGX_SIZE_LIMIT,                 # E9293: compiled program exceeded size_limit
+    ERR_RGX_PREFILTER_BUILD,            # E9294
+    ERR_RGX_STREAM_WINDOW_OVERFLOW,     # E9295
+    ERR_RGX_SET_TOO_LARGE,              # E9296
+    ERR_RGX_LOOKBEHIND_UNBOUNDED,       # E9297
+    ERR_RGX_CANCELLED                   # E9298
+}
+```
+
+| Std id (`std-regex-library.md`) | Engine counterpart | Mapping |
+| :--- | :--- | :--- |
+| `ERR_RE_001` `PATTERN_SYNTAX_ERROR` | parser | exact byte offset + snippet |
+| `ERR_RE_003` `DFA_STATE_LIMIT_EXCEEDED` | lazy-DFA cache | engine falls back to PikeVM first; error only if `size_limit` is also exceeded (`ERR_RGX_SIZE_LIMIT`) |
+| `ERR_RE_005` `BACKREF_DEPTH_EXCEEDED` | bounded backtracker | `ERR_RGX_STEP_BUDGET_EXCEEDED` is reported instead when the budget, not the depth, triggers |
+| `ERR_RE_006` `INVALID_UTF8_INPUT` | text-mode scan | byte mode (`BYTES`) never raises it |
+| `ERR_RE_007` `QUANTIFIER_OVERFLOW` | counted-repetition expander | `{n,m}` above `10_000` states |
+
+# 20. DIVERGENT-ENGINE CONTRACTS AND ALGORITHMIC NOTES
+
+- **Lane count `k`**: `k = min(n - min + 1, MAX_PARALLEL_LANES)`; `MAX_PARALLEL_LANES = 64` (one 512-bit register of 8-bit lane masks, or two `u32x16` registers), `32`/`64` per warp/wavefront on GPU, `16` on 128-bit NEON/SSE targets.
+- **Complexity**: pure divergent wavefront costs `O(N * ceil(k / lanes))` per divergent state; tail fallback tiers cost `O((n/k) * |tail|)` worst case and total `O(N * M)` thanks to the PikeVM bound. Recurrent memoisation reduces repeated-prefix inputs to `O(1)` per hit (hit rate `h` gives expected cost `(1 - h) * miss_cost + h * hash_cost`).
+- **Memoisation safety**: the `memo_cache` stores only *context-free* verified sub-matches (state id + fingerprint of the consumed tokens); entries are invalidated whenever a pattern with backreferences or lookaround is involved, and never cross a `CompiledRegex` boundary. The 64-bit fingerprint is non-cryptographic (xxHash/MetroHash) and a hit is re-verified on a 1/1024 sample in debug builds; adversarial collision resistance is obtained by seeding with a per-process key (`RegexLimits` seed from the CSPRNG) so crafted inputs cannot force collisions.
+- **Determinism**: results are independent of lane count, chunking and thread count (the tests below enforce this); only timing differs.
+- **Memory tiers**: transition tables of hot rows live in `$tier0_cache`, the remainder in `$tier2_dram`; patterns over `dfa_size_limit` never place tables on `$tier1_vram` (GPU scans use a compacted byte-class table of `<= 64 KiB` in shared memory).
+- **Cancellation**: `MatchStream`/`regex_find_iter` check the `CancelToken` at chunk boundaries; `ERR_RGX_CANCELLED`.
+
+# 21. WORKED EXAMPLES
+
+## 21.1 Priority-Correct Lazy Quantifier
+
+```vetra
+$fn:"extract_tag_body"($ref str html) -> Option[$ref str] {
+    # Lazy quantifier: Fork priorities are reversed, so the shortest body wins (leftmost-first)
+    $own CompiledRegex re <- regex_compile_const("<b>(.*?)</b>", RegexFlags::DOT_ALL);
+    Option[CaptureSet] caps = regex_captures(&re, html);
+    match (caps) {
+        case Some(c): $ret c.get(1);
+        case None: $ret None;
+    }
+}
+```
+
+## 21.2 `RegexSet` Router and Async Log Stream
+
+```vetra
+$async $fn:"classify_lines"($ref Stream[uint8] log) -> Result[u64, RegexError] {
+    $var: RegexSet set <- RegexSet::new(["ERROR\\b", "WARN\\b", "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}"])?;
+    $var: u64 hits <- 0u64;
+    $var: MatchStream ms <- await regex_find_stream(&set.as_regex(), log)?;
+    while (true) {
+        Option[MatchSpan] m = await ms.next();
+        match (m) {
+            case Some(span): hits <- hits + 1u64;
+            case None: $ret Ok(hits);
+        }
+    }
+}
+```
+
+## 21.3 Safe Handling of Untrusted Patterns
+
+```vetra
+$fn:"compile_untrusted"(str pattern) -> $handle[Result[$own CompiledRegex, RegexError]] {
+    # Linear engine only (no BACKTRACK_BOUNDED), tight limits: worst case O(N*M) with M <= 64 KiB
+    $var: RegexLimits lim <- RegexLimits {
+        size_limit: 65536u64, dfa_size_limit: 262144u64, nest_limit: 32u32,
+        step_budget: 0u64, max_set_patterns: 1u32
+    };
+    $ret regex_compile(pattern, RegexFlags::DEFAULT, lim);
+}
+```
+
+# 22. TESTS & BENCHMARKS
+
+```vetra
+$test: "rgx_aab_pathological_linear" {
+    $own CompiledRegex re <- regex_compile_const("(a+)+b", RegexFlags::DEFAULT);
+    $var: str hay <- "a".repeat(100000) + "c";
+    $var: Instant t0 <- Instant::now();
+    assert(!regex_is_match(&re, &hay));
+    assert(t0.elapsed() < Duration::from_millis(5));
+}
+
+$test: "rgx_leftmost_first_equals_pikevm" {
+    # Differential test: divergent D-FSA vs PikeVM must return identical spans and captures
+    for (case in corpus("rgx_cases")) {
+        $own CompiledRegex re <- await regex_compile(case.pat, case.flags, RegexLimits::default()).unwrap();
+        assert_eq(find_divergent(&re, &case.text), find_pikevm(&re, &case.text));
+    }
+}
+
+$test: "rgx_lazy_vs_greedy_priority" {
+    $own CompiledRegex g <- regex_compile_const("a+(a*)", RegexFlags::DEFAULT);
+    $own CompiledRegex l <- regex_compile_const("a+?(a*)", RegexFlags::DEFAULT);
+    assert_eq(regex_captures(&g, "aaaa").unwrap().get(1), Some(""));      # a+ is greedy: takes all four, (a*) is empty
+    assert_eq(regex_captures(&l, "aaaa").unwrap().get(1), Some("aaa"));   # a+? takes 1 'a', (a*) takes the rest
+    assert_eq(regex_find(&g, "aaaa"), Some(MatchSpan { start: 0u64, end: 4u64 }));
+}
+
+$test: "rgx_empty_match_advances" {
+    $own CompiledRegex re <- regex_compile_const("x*", RegexFlags::DEFAULT);
+    assert_eq(regex_find_iter(&re, "aa").count(), 3u64);                  # positions 0, 1, 2
+}
+
+$test: "rgx_chunk_boundary_match_streamed" {
+    # a match split across two chunks is emitted exactly once, in order
+    assert_eq(stream_matches("\\d{6}", ["12", "34", "56"]), [MatchSpan { start: 0u64, end: 6u64 }]);
+}
+
+$test: "rgx_backref_requires_bounded_mode" {
+    assert_eq(await regex_compile("(a)\\1", RegexFlags::DEFAULT, RegexLimits::default()),
+              Err(RegexError::from_engine(RegexEngineError::ERR_RGX_UNSUPPORTED_FEATURE)));
+}
+
+$bench: "rgx_literal_alternation_teddy_1gib"(iterations: 5, warmup: 1)  { /? GB/s on 16 literals, target >= 8 GB/s on AVX2 ?/ }
+$bench: "rgx_lazy_dfa_logline_1gib"(iterations: 5, warmup: 1)           { /? GB/s, target >= 1 GB/s per core ?/ }
+$bench: "rgx_pikevm_captures_1mib"(iterations: 20, warmup: 3)           { /? MB/s with 8 captures ?/ }
+$bench: "rgx_divergent_simd_vs_pikevm"(iterations: 20, warmup: 3)       { /? speed-up for a+a+b on 1 MiB runs ?/ }
+```
+
+- **Fuzzing**: `$fuzz` the parser with grammar-aware mutation, and differential-fuzz the divergent engine against PikeVM and (for the common subset) against RE2 and Rust `regex` reference outputs recorded as golden files; assert no panic, no allocation beyond limits, identical spans.
+- **Coverage**: every `$state_regex_*` transition of `regex_automaton_fsm` and every `AsyncRegexEngineFSM` edge, including `backtrack_threshold_tripped`.
+
+# 23. COMPLETE `$export` (ADDITIVE BLOCK FOR CHAPTERS 16-22)
+
+```vetra
+$export: {
+    $enum: { RegexFlags, RegexEngineError };
+    $struct: { RegexLimits, MatchSpan };
+    $fn: {
+        regex_compile, regex_compile_const, regex_is_match, regex_find, regex_find_at,
+        regex_captures, regex_find_iter, regex_replace, regex_split, regex_find_stream
+    };
+}
+```
