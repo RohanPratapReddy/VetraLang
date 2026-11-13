@@ -898,10 +898,11 @@ The compiler picks the cheapest correct engine per pattern and per haystack (dec
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | literal / `memmem` | pattern is one literal (or alternation of `<= 64` literals -> Teddy) | `~0.1`-`0.3 ns/B` (SIMD) | `O(L)` |
 | 2 | prefilter + verify | a required literal (prefix, suffix or inner `memmem` anchor) exists; candidates verified by the engines below | skips non-candidate bytes | `O(L)` |
+| 1 (extended) | Aho-Corasick over **any number** of literals (leftmost-first), exempt from the per-byte ceiling | the whole pattern is an alternation of literals | `O(L)` | `O(sum of lengths)` |
 | 3 | one-pass automaton (capped at `4 * m + 8` states) | pattern is unambiguous at every step (anchored) and captures are requested | `~1`-`2 ns/B` | `O(m * stride)` |
-| 4 | capped lazy DFA (forward, then the **reverse CDA** for the start of the match) | optional accelerator: no captures needed or only the overall span; hard cap `4 * m + 8` states, then permanently disabled for the program (no clear, no thrash cycle) | `~1 ns/B` while enabled | `O(m * stride)`, never exponential |
+| 4 | capped lazy DFA (accelerator for `is_match`, `shortest_match` and skip-ahead; **never produces a span**, RGX-BMB-04) | optional accelerator; hard cap `4 * m + 8` states, then permanently disabled for the program (no clear, no thrash cycle) | `~1 ns/B` while enabled | `O(m * stride)`, never exponential |
 | 5 | CDA dense mode (bit-parallel live set) | `m <= 4096`, empty signature, interval forks only | `O(m / 64)` words per byte | `O(m / 64)` words |
-| 6 | **CDA** (counting divergent automaton; the default linear engine) | always, for the linear class (`k_static <= k_max`) | `O(live forks + m_nd)` per byte | `O(m + n_div * k)` words |
+| 6 | **CDA** (counting divergent automaton; the default linear engine) | always, for the linear class (`k_static <= k_hard`) | `O(live forks + m_nd)` per byte | `O(m + n_div * k)` words |
 | 8 | CDA in **RM mode** (recurrent-memory matcher) | only with `RecurrentMemory` and a feature the regular programs lack (back-reference, look-around, atomic, possessive; conditionals in the Python dialect) | `O(live forks + m_nd)` per byte under budgets | live forks, `cost_budget` / `memory_budget` |
 
 The PikeVM is **not** a rung: it is the oracle of the conformance suite (RGX-CDA-21). Row numbers 5 and 6 keep the numbering of the rule book (RGX-CDA-22); row 7 of the earlier table (the divergent accelerator) is the **lane form** of rows 5, 6 and 8.
@@ -939,7 +940,16 @@ $struct: RegexLimits {
     $field: max_set_patterns: u32;      # default 4096
     $field: max_repeat: u32;            # largest counted-repetition bound, default and maximum 4294967294 (counting states do not expand, RGX-CNT-22)
     $field: memory_budget: u64;         # live bytes of the volatile recurrent memory and sub-run stack, default 67108864 (64 MiB), 0 = unlimited
-    $field: k_max: u32;                 # fork groups per divergent state, default 64, at most 1024 (RGX-CDA-11)
+    $field: k_max: u32;                 # lane width of one vector step, default 64 (RGX-CDA-11)
+    $field: k_hard: u32;                # rejection threshold of k_static in words or entries, default 65536 (RGX-BMB-06)
+    $field: max_work_per_byte: u32;     # static per-byte work ceiling, default 65536 (RGX-BMB-07)
+    $field: compile_work_budget: u64;   # default 64 * |pattern| + 1000000 (RGX-BMB-13)
+    $field: rescan_factor: u32;         # forward iteration rescan budget 4 * L + 4096 (RGX-BMB-03)
+    $field: cost_per_byte: u32;         # RM budget per haystack byte, default 64 (RGX-BMB-14)
+    $field: max_rm_members: u32;        # RM members per PatternSet, default 16
+    $field: max_output_bytes: u64;      # 0 = default 8 * L + 16 MiB (RGX-BMB-23)
+    $field: max_template_expansion: u32; # default 4096
+    $field: cache_bytes: u64;           # facade compile cache, default 67108864 (RGX-BMB-12)
     $field: max_div_states: u32;        # default 4096 (RGX-CDA-08)
     $field: linear_mode: u8;            # 0 StrictLinear (default), 1 Budgeted (RGX-CDA-11)
     $field: capture_scheme: u8;         # 0 Trace (default), 1 Slots (RGX-CDA-20)
@@ -981,7 +991,8 @@ $struct: ParallelPolicy {
     $field: min_parallel_haystacks: u32;         # 8
     $field: chunk_bytes: u64; $field: min_chunk_bytes: u64; $field: max_chunk_bytes: u64;   # 0 (auto) / 256 KiB / 64 MiB; floor 4096
     $field: oversubscribe: u32; $field: theta: u32; $field: runout_limit: u64;               # 4 / 8 / max(4 * chunk, 1 MiB)
-    $field: clone_memory_budget: u64; $field: tenant_max_clones: u32; $field: priority: u8;  # 16 MiB / 8 / 128
+    $field: clone_memory_budget: u64; $field: tenant_max_clones: u32; $field: job_max_clones: u32; $field: priority: u8;  # 16 MiB / 8 / 8 / 128
+    $field: memo_cap: u32; $field: reorder_cap: u64;            # 65536 entries per chunk trace / 64 MiB (RGX-BMB-19)
     $field: idle_timeout_ms: u32; $field: drain_deadline_ms: u32; $field: repair_ratio_max: f32; # 500 / 50 / 0.25
     $field: verify: VerifyMode; $field: fallback: FallbackPolicy;
 }
@@ -1012,6 +1023,7 @@ $fn:"regex_find_traced"($ref CompiledRegex re, $ref str text, FlushMode mode) ->
 $fn:"regex_program_states"($ref CompiledRegex re) -> u32;      # m_cda
 ```
 
+- **Output limits**: `max_output_bytes` (default `8 * L + 16 MiB`), `max_matches`, `max_template_expansion` (4096): `ERR_RGX_OUTPUT_LIMIT_EXCEEDED` before the output is allocated (RGX-BMB-23).
 - **Replacement syntax**: `$0`/`$1`/`${name}`, `$$` literal; an unknown group is `ERR_RE_004` (std-facade-only condition raised by `sub`/`expand`, no engine member). **Limits** (regex-rules.md Section 6): pattern source `<= 1 MiB`, nesting `<= nest_limit` (`ERR_RGX_NEST_LIMIT`), every counted-repetition bound `<= max_repeat` (`ERR_RE_QUANTIFIER_OVERFLOW`, std level only, PENDING R3-RGX-01), compiled program `<= size_limit` including repetition expansion (`ERR_RGX_SIZE_LIMIT`).
 - **Thread-local scratch**: `Cache` objects (capped lazy-DFA tables, the CDA's `N` and `V` fork memory) are pooled per `CompiledRegex` and checked out lock-free; a `$worker_pool` of `N` workers holds at most `N` caches.
 
@@ -1019,7 +1031,7 @@ $fn:"regex_program_states"($ref CompiledRegex re) -> u32;      # m_cda
 
 User-visible std-level failures keep the `ERR_RE_001`-`ERR_RE_008` ids of [`std-regex-library.md`](../std/core/std-regex-library.md) §15.2 carried inside the std exception `RegexError` (`regex_err_kind` = that ordinal). Engine-only conditions use this enum (band `E9290..E9299` in the TOOLCHAIN block; registry row in error-handling §8.12). `RegexError.regex_err_kind` holds either an `ERR_RE_*` ordinal or a `RegexEngineError` code. **Prefix rule**: `ERR_RGX_*` is the real prefix of every engine enum member below; `ERR_RE_*` are retained only as *std-level aliases* (the alias table below gives the one-to-one mapping, and `from_engine` maps in both directions); `RegexError::from_engine(RegexEngineError) -> RegexError` builds the wrapper.
 
-> **Registry**: `RegexEngineError` -> `E9290..E9299` with the **overflow band** `E1-929000000..E1-929000019` (owner rule R3-REG-04, registry 8.5.6; the primary band is full, the 12 new members continue in the mirror of `lo = 9290`) has its row in §8.12 of the error registry (toolchain block). The underlying type is `u64` because overflow codes are `u64`. Members `E1-929000000..E1-929000010` are the clone and partition failures of the rule book (Section 13.9); `ERR_RGX_QUANTIFIER_OVERFLOW` resolves PENDING R3-RGX-01 for the engine; `ERR_RGX_MEMORY_BUDGET_EXCEEDED` is the engine counterpart of the redefined `ERR_RE_MEMORY_BUDGET_EXCEEDED`. Renamed members: `ERR_RGX_STEP_BUDGET_EXCEEDED` -> `ERR_RGX_COST_BUDGET_EXCEEDED` (same code `E9291`).
+> **Registry**: `RegexEngineError` -> `E9290..E9299` with the **overflow band** `E1-929000000..E1-929000019` (owner rule R3-REG-04, registry 8.5.6; the primary band is full, the 14 new members continue in the mirror of `lo = 9290`) has its row in §8.12 of the error registry (toolchain block). The underlying type is `u64` because overflow codes are `u64`. Members `E1-929000000..E1-929000010` are the clone and partition failures of the rule book (Section 13.9); `ERR_RGX_QUANTIFIER_OVERFLOW` resolves PENDING R3-RGX-01 for the engine; `ERR_RGX_MEMORY_BUDGET_EXCEEDED` is the engine counterpart of the redefined `ERR_RE_MEMORY_BUDGET_EXCEEDED`. Renamed members: `ERR_RGX_STEP_BUDGET_EXCEEDED` -> `ERR_RGX_COST_BUDGET_EXCEEDED` (same code `E9291`).
 
 ```vetra
 @error_band("E9290..E9299", overflow: "E1-929000000..E1-929000019")
@@ -1027,7 +1039,7 @@ $enum: RegexEngineError : u64 {
     ERR_RGX_UNSUPPORTED_FEATURE,        # E9290: backref/lookaround/possessive/atomic without RecurrentMemory
     ERR_RGX_COST_BUDGET_EXCEEDED,       # E9291: recurrent-memory cost budget exhausted (was ERR_RGX_STEP_BUDGET_EXCEEDED)
     ERR_RGX_NEST_LIMIT,                 # E9292
-    ERR_RGX_SIZE_LIMIT,                 # E9293: compiled program, k_max, n_div or capture_cap exceeded
+    ERR_RGX_SIZE_LIMIT,                 # E9293: compiled program, k_hard, per-byte work ceiling, n_div or capture_cap exceeded
     ERR_RGX_PREFILTER_BUILD,            # E9294
     ERR_RGX_STREAM_WINDOW_OVERFLOW,     # E9295
     ERR_RGX_SET_TOO_LARGE,              # E9296
@@ -1045,7 +1057,9 @@ $enum: RegexEngineError : u64 {
     ERR_RGX_CLONE_DIVERGENCE = E1-929000008,         # verify = Full: parallel result differs from sequential
     ERR_RGX_SCALE_DOWN_TIMEOUT = E1-929000009,       # drain exceeded drain_deadline_ms (event)
     ERR_RGX_QUANTIFIER_OVERFLOW = E1-929000010,      # counted bound above max_repeat (resolves R3-RGX-01)
-    ERR_RGX_MEMORY_BUDGET_EXCEEDED = E1-929000011    # recurrent memory live bytes above memory_budget (std ERR_RE_MEMORY_BUDGET_EXCEEDED)
+    ERR_RGX_MEMORY_BUDGET_EXCEEDED = E1-929000011,   # recurrent memory live bytes above memory_budget (std ERR_RE_MEMORY_BUDGET_EXCEEDED)
+    ERR_RGX_BOUND_VIOLATED = E1-929000012,           # internal: the run-time bound assertion of RGX-BMB-09 failed (defect of the static analysis)
+    ERR_RGX_OUTPUT_LIMIT_EXCEEDED = E1-929000013     # max_output_bytes, max_matches or max_template_expansion exceeded (std ERR_RE_OUTPUT_LIMIT_EXCEEDED, E14219)
 }
 ```
 
@@ -1268,11 +1282,11 @@ The owner's bomb `(a|b)*a(a|b){20}` needs `2^21` DFA states; the CDA has **7 sta
 
 ## 26.2 Counting, greedy exits as forks, no backtracking
 
-`S_j` increments `catch_counter` once per completed match of the body and takes **no transition before the counter reaches `m`**; `+` is `{1,inf}`, `*` is `{0,inf}`, `?` is `{0,1}` and an unbounded counter saturates at `m`. A greedy state consumes its run first; **only at the state transition** its up-to-`k` exits (counters `c` in `[m, reached]`) become divergent continuation forks that advance in **lock-step, one vector step at a time** (SIME lanes, MIME optional), each fork reading its own offset and carrying its priority rank; the highest-priority fork that reaches the accepting state wins; **lazy** ranks ascend; **possessive/atomic** keep one fork; nested counters re-initialise per outer iteration and compose by lexicographic rank (RGX-CDA-14). Fork windows and tiers are replaced by this single pass (RGX-CDA-15).
+`S_j` increments `catch_counter` once per completed match of the body and takes **no transition before the counter reaches `m`**; `+` is `{1,inf}`, `*` is `{0,inf}`, `?` is `{0,1}` and an unbounded counter saturates at `m`. A greedy state consumes its run first; **only at the state transition** its up-to-`k` exits (counters `c` in `[m, reached]`) become divergent continuation forks. **Normative realisation (RGX-BMB-08): the continuation of exit `c` is spawned at the frontier as the scan reaches its exit offset**, all threads are at the same offset, equal futures merge at every step, and a continuation such as `.*` costs `O(m_nd)` per byte, not `k` times that; the behind-the-frontier SIME lane form (forks reading their own offsets) is an optional accelerator for continuations with `max_len <= 4096`; each fork carries its priority rank; the highest-priority fork that reaches the accepting state wins; **lazy** ranks ascend; **possessive/atomic** keep one fork; nested counters re-initialise per outer iteration and compose by lexicographic rank (RGX-CDA-14). Fork windows and tiers are replaced by this single pass (RGX-CDA-15).
 
 ## 26.3 The volatile recurrent memory and fork forms
 
-The live forks of all divergent states are the **volatile recurrent memory** `V`: short, precise, updated at every match step, bounded by `n_div * k` fork groups. A fork group is up to 64 counters in one word. Forms: **interval** `(c_lo, c_hi, stride)` = `O(1)` words (`a{100000}`, `+`, `*`), **bit set** = `ceil(span / 64)` words (the `k`-th-from-last family; one lock-step shift advances all counters), **list** (variable-width bodies, explicit ranks). `k_static(S_j)` is computed at compile time; `k_max = 64` fork groups (4096 counters) per state; in `StrictLinear` a program outside the linear class is rejected with `ERR_RE_SIZE_LIMIT_EXCEEDED`, in `Budgeted` mode it runs under `cost_budget` / `memory_budget` with deterministic exhaustion; never exponential, never backtracking (RGX-CDA-09..13, RGX-CDA-24, RGX-CDA-25). Back-references, look-around, conditionals, atomic and possessive constructs use the **same fork mechanism** with the extra fork fields (capture signature, look-around verdict): the recurrent-memory matcher (RM mode, rung 8).
+The live forks of all divergent states are the **volatile recurrent memory** `V`: short, precise, updated at every match step, bounded by `n_div * k` fork groups. A fork group is up to 64 counters in one word. Forms: **interval** `(c_lo, c_hi, stride)` = `O(1)` words (`a{100000}`, `+`, `*`), **bit set** = `ceil(span / 64)` words (the `k`-th-from-last family; one lock-step shift advances all counters), **list** (variable-width bodies, explicit ranks). `k_static(S_j)` is computed at compile time in closed form (RGX-BMB-05): **dense** entry (the state is entered at every position: `a{100000}`, `[ab]{5,100000}c`) and **once** entry (`\\Aa{100000}`) are interval forms with `k = 1`; **sparse** entry (`\\b\\w{5,100000}`, the `(a|b)*a(a|b){k}` family) is a bit set of `ceil(span / 64)` words; variable-width bodies are lists of `|e| * (n_b + 1)` entries. The rejection threshold is `k_hard = 65 536` words or entries (`k_max = 64` is only the lane width); in `StrictLinear` a program outside the linear class is rejected with `ERR_RE_SIZE_LIMIT_EXCEEDED`, in `Budgeted` mode it runs under `cost_budget` / `memory_budget` with deterministic exhaustion; never exponential, never backtracking (RGX-CDA-09..13, RGX-CDA-24, RGX-CDA-25). Back-references, look-around, conditionals, atomic and possessive constructs use the **same fork mechanism** with the extra fork fields (capture signature, look-around verdict): the recurrent-memory matcher (RM mode, rung 8).
 
 ```vetra
 $struct: $vrm_entry {                # one fork (48 bytes), RGX-CNT-10
@@ -1298,16 +1312,18 @@ $struct: $state_fork_accepted { u32 fork_id; u64 end_offset; u32 rank; }
 
 ## 26.5 Complexity and captures
 
+> **Round 3 (blow-up register fixes, rule book 7.16)**: iteration without rescan (backward all-matches mode, rescan budget), `origin`-based start recovery, `k_hard`/`W` acceptance, exits at the frontier, single-pass prefilter only, hard cap on eager DFAs (`8 * m + 64` states), per-job RM budgets with `pyre` opt-in, monotone cost, `O(len)` capture trace, output limits, grapheme-safe cuts. See `regex-rules.md` Sections 7.16 and 15.
+
 | Quantity | Bound |
 | :-- | :-- |
-| time, fixed pattern in the linear class | `O(L)`: at most `L * (c1 + m_nd + n_div * k)` word operations; per byte `O(live forks + m_nd)` |
+| time, fixed pattern in the linear class | `O(L)` for one search **and for the whole iteration family** (`find_all`, `replace_all`, `split`, `captures_all`: bounded programs by the overshoot bound, unbounded regular programs by the backward all-matches mode, RGX-BMB-01, 02): at most `L * W` word operations with `W <= max_work_per_byte = 65 536` (RGX-BMB-07); per byte `O(live forks + m_nd)` |
 | space | `O(m + n_div * k)` words, independent of `L` and of the repetition bounds; high-water `<= n_div * k` fork groups |
 | compile | `O(|pattern|)` states, no expansion |
 | captures (`Trace`, default) | extra `O(len(match) * log len(match) * (m_nd + n_div * k))` time, `O((m_nd + n_div * k) * log len(match) + groups)` space; `Slots`: per-fork capture delta of the groups inside the body, capped by `capture_cap` |
 | RM mode | `O(L * (m_nd + n_div * k) * sigs)` under `cost_budget`, `memory_budget` |
 | capped DFA accelerator | `O(L)` time, `O(m * stride)` space |
 
-Captures (RGX-CDA-20): the forward CDA with rank-only forks finds the end, the reverse CDA the start, and a divide-and-conquer trace over `[s, e]` (midpoint list/liveness intersection, first backward-live state of the forward list wins) reads the `Save` instructions of the winning path only. The PikeVM thread-slot memory `O(m * slots)` is not in the default path. PENDING R3-RGX-32 (capture scheme, `k_max`).
+Captures (RGX-CDA-20, RGX-BMB-15): the forward CDA with rank-only forks and `origin` tracking finds the match and its start (no reverse scan, RGX-BMB-04); the captures are recovered by a **checkpointed parent-pointer trace**: one replay of `[s, e)` keeps the ordered live lists at checkpoints every `ceil(sqrt(len))` positions, the winning chain is followed backwards segment by segment (each segment recomputed from its checkpoint) and only `Save` instructions on the chain are read: **time `<= 2 * len(match) * W` = `O(len(match))`, space `O(sqrt(len(match)) * W + groups)`**. The PikeVM thread-slot memory `O(m * slots)` is not in the default path. PENDING R3-RGX-48 (`sqrt` space adopted over `O(len log len)` time).
 
 # 27. PYTHON `re` COMPATIBILITY DIALECT AND THE RECURRENT-MEMORY MATCHER
 

@@ -146,13 +146,22 @@ $struct: RegexOptions {
     u64 dfa_size_limit <- 2097152;       # table bytes of the capped lazy-DFA accelerator (2 MiB); the accelerator also has the state cap 4 * m + 8 and is then PERMANENTLY disabled (no clear, no thrash; rule book RGX-CDA-19)
     u32 nest_limit <- 250;               # parenthesis nesting depth (ERR_RE_NEST_LIMIT_EXCEEDED)
     u32 max_repeat <- 4294967294;        # largest counted-repetition bound: counting states do not expand, so this is a policy knob (RGX-CNT-22); lower it for untrusted patterns
-    u64 cost_budget <- 10000000;         # recurrent-memory cost units per search (entry updates + 4 per allocation, credited on flush); 0 = unlimited (ERR_RE_COST_BUDGET_EXCEEDED)
+    u64 cost_budget <- 10000000;         # recurrent-memory cost units per search (scaled with the haystack and shared per job: job_cost_budget = 4 * cost_budget + cost_per_byte * L, RGX-BMB-14) (entry updates + 4 per allocation, credited on flush); 0 = unlimited (ERR_RE_COST_BUDGET_EXCEEDED)
     u64 memory_budget <- 67108864;       # live bytes of the volatile recurrent memory and sub-run stack, 64 MiB; 0 = unlimited (ERR_RE_MEMORY_BUDGET_EXCEEDED)
-    u32 k_max <- 64;                     # fork groups (64 counters each) per divergent state, at most 1024 (RGX-CDA-11)
+    u32 k_max <- 64;                     # lane width of one vector step (RGX-CDA-11)
     u32 max_div_states <- 4096;          # divergent states per program (RGX-CDA-08)
     LinearMode linear_mode <- LinearMode::StrictLinear;   # outside the linear class: compile-time error (default) or budgeted run
     CaptureScheme capture_scheme <- CaptureScheme::Trace;
     Dialect dialect <- Dialect::Vetra;
+    u32 k_hard <- 65536u32;               # rejection threshold of k_static in words or entries (rule book RGX-BMB-06); k_max stays the lane width
+    u32 max_work_per_byte <- 65536u32;    # static per-byte work ceiling (RGX-BMB-07)
+    u64 compile_work_budget <- 0u64;      # 0 = 64 * |pattern| + 1000000 (RGX-BMB-13)
+    u32 rescan_factor <- 4u32;            # forward iteration rescan budget 4 * L + 4096 bytes per call (RGX-BMB-03)
+    u32 cost_per_byte <- 64u32;           # RM budget per haystack byte (RGX-BMB-14)
+    u32 max_rm_members <- 16u32;          # RM members per PatternSet
+    u64 max_output_bytes <- 0u64;         # 0 = 8 * L + 16 MiB for replace/split/sub (RGX-BMB-23)
+    u32 max_template_expansion <- 4096u32;
+    u64 cache_bytes <- 67108864u64;       # bounded by BYTES: 64 MiB LRU, programs above 1 MiB are not cached (RGX-BMB-12)
 }
 ```
 
@@ -458,7 +467,7 @@ Behaviour: lines are split on `\n` (and `\r\n` with `CrLf`; NUL with `null_data`
 
 # 8. STANDALONE GLOBAL CONVENIENCE FUNCTIONS ($std::regex::*)
 
-Provides top-level ergonomic functions matching Python `re` and Go `regexp`. Each call compiles through a bounded thread-safe LRU cache (default 512 entries, keyed by `(pattern, flags)`), so repeated literal calls do not recompile:
+Provides top-level ergonomic functions matching Python `re` and Go `regexp`. Each call compiles through a bounded thread-safe LRU cache (default 512 entries and 64 MiB: bounded by bytes, RGX-BMB-12; keyed by `(pattern, flags)`), so repeated literal calls do not recompile:
 
 ```vetra
 # Standard regex operations
@@ -473,7 +482,7 @@ $fn:"sub"(string pattern, string replacement, string text, u32 count, RegexFlags
 $fn:"subn"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> Result[(string, u64), RegexError];
 $fn:"escape"(string raw_string) -> string;
 $fn:"purge"() -> void;
-$fn:"cache_info"() -> (u64 hits, u64 misses, u64 size, u64 capacity);
+$fn:"cache_info"() -> (u64 hits, u64 misses, u64 size, u64 capacity, u64 bytes);
 $fn:"set_cache_capacity"(u64 entries) -> void;
 
 # Linux Grep System Utilities (ASYNC: file I/O)
@@ -659,7 +668,7 @@ ISA selection is a runtime dispatch on CPUID/HWCAP (x86-64: AVX-512BW > AVX2 > S
 | group nesting (`nest_limit`) | 250 | `ERR_RE_NEST_LIMIT_EXCEEDED` |
 | capture groups | 65,534 | `ERR_RE_SIZE_LIMIT_EXCEEDED` |
 | repetition count (`max_repeat`) | 4294967294 (policy knob) | `ERR_RE_QUANTIFIER_OVERFLOW` |
-| fork width (`k_max`), divergent states (`max_div_states`) | 64 fork groups, 4096 | `ERR_RE_SIZE_LIMIT_EXCEEDED` in `StrictLinear` |
+| fork width (`k_hard`), divergent states (`max_div_states`), per-byte work (`max_work_per_byte`) | 65536 words or entries, 4096, 65536 | `ERR_RE_SIZE_LIMIT_EXCEEDED` in `StrictLinear` |
 | recurrent memory (`cost_budget`, `memory_budget`) | 10 000 000 units, 64 MiB | `ERR_RE_COST_BUDGET_EXCEEDED`, `ERR_RE_MEMORY_BUDGET_EXCEEDED` (RM programs only) |
 | lazy-DFA accelerator (`dfa_size_limit`, state cap `4 * m + 8`) | 2 MiB tables | accelerator permanently disabled, then CDA (never an error) |
 | recurrent-memory matcher steps / depth | 10^7 / 1024 | `ERR_RE_COST_BUDGET_EXCEEDED` / `ERR_RE_MEMORY_BUDGET_EXCEEDED` |
@@ -846,7 +855,7 @@ $async $fn:"count_errors_in_stream"(&mut dyn Reader src) -> Result[u64, RegexErr
 
 ## 15.1 Complexity & ReDoS Immunity Guarantees
 
-- **Linear-time guarantee**: patterns in the linear class (`k_static <= k_max`, no backreferences / look-around / atomic / possessive) are matched in **`O(len(target))` time for a fixed pattern** (at most `len(target) * (c1 + m_nd + n_div * k)` word operations) and **`O(m + n_div * k)` space** independent of the target and of the repetition bounds (rule book RGX-CDA-06, RGX-CDA-07): no backtracking and no state explosion on adversarial inputs like `(a+)+b`, `(a|aa)+$`, `(x+x+)+y` or `(a|b)*a(a|b){20}` (7 states; a lazy DFA needs `2^21`). Per byte the cost is `O(live forks + m_nd)` thanks to the immediate flush of failed forks (RGX-CDA-FLUSH-01). Patterns outside the linear class are rejected at compile time (`StrictLinear`, `ERR_RE_SIZE_LIMIT_EXCEEDED` with the message `k_static <n> exceeds k_max <k>`) or run under the budgets (`Budgeted`). Backreference/look-around patterns require `RecurrentMemory` and are polynomial and *budgeted* (cost and memory), never exponential.
+- **Linear-time guarantee**: patterns in the linear class (`k_static <= k_hard`, no backreferences / look-around / atomic / possessive) are matched in **`O(len(target))` time for a fixed pattern** for one search and for the whole iteration family (`find_all`, `replace_all`, `split`, `captures_all`; rule book RGX-BMB-01) with the explicit constant `W <= max_work_per_byte = 65 536` word operations per byte and **`O(m + n_div * k)` space** independent of the target and of the repetition bounds (rule book RGX-CDA-06, RGX-CDA-07): no backtracking and no state explosion on adversarial inputs like `(a+)+b`, `(a|aa)+$`, `(x+x+)+y` or `(a|b)*a(a|b){20}` (7 states; a lazy DFA needs `2^21`). Per byte the cost is `O(live forks + m_nd)` thanks to the immediate flush of failed forks (RGX-CDA-FLUSH-01). Patterns outside the linear class are rejected at compile time (`StrictLinear`, `ERR_RE_SIZE_LIMIT_EXCEEDED` with the message `k_static <n> exceeds k_hard <k>`) or run under the budgets (`Budgeted`). Backreference/look-around patterns require `RecurrentMemory` and are polynomial and *budgeted* (cost and memory), never exponential.
 - **Capture resolution** costs `O(m * len(match))` per reported match (the DFA first locates the span). `findall` on a text with `k` matches therefore costs `O(n + sum(m * len_i))`.
 - **Zero-width match advancement**: `findall`, `finditer`, `split`, and `sub` advance by at least 1 UTF-8 scalar value after a zero-width match (`""`) to guarantee termination.
 - **UTF-8 boundary safety**: all `Match.span()` offsets `(start_byte, end_byte)` are guaranteed to lie on valid UTF-8 codepoint boundaries (in `string` mode).
@@ -878,7 +887,8 @@ $enum: RegexError : u16 {
     ERR_RE_STREAM_WINDOW_OVERFLOW = 14215,
     ERR_RE_SET_TOO_LARGE = 14216,
     ERR_RE_LOOKBEHIND_UNBOUNDED = 14217,
-    ERR_RE_CANCELLED = 14218
+    ERR_RE_CANCELLED = 14218,
+    ERR_RE_OUTPUT_LIMIT_EXCEEDED = 14219     # max_output_bytes, max_matches or max_template_expansion exceeded (RGX-BMB-23)
 }
 
 $impl: RegexError {
@@ -910,7 +920,7 @@ $impl: RegexError {
 | (new) | `ERR_RE_LOOKBEHIND_UNBOUNDED` | look-behind body without a finite maximum length (formerly reported as a plain syntax error) |
 | (new) | `ERR_RE_CANCELLED` | search/stream cancelled through the routine stop token (engine `ERR_RGX_CANCELLED`) |
 
-Slot `E14219` is reserved. The ordinals are names only (error document section 8.9).
+Slot `E14219` is now used by `ERR_RE_OUTPUT_LIMIT_EXCEEDED`: **the band `E14200..E14219` is full**; further `RegexError` members would need the overflow mirror `E1-1420000000..` (declared when the first is added). The ordinals are names only (error document section 8.9).
 
 **Engine bridge (follow-up from the engine documents).** [`regex-parser-engine.md`](../../engines/regex-parser-engine.md) section 19 reports engine-only conditions as `RegexEngineError` (band `E9290..E9299`) and wraps them with `RegexError::from_engine`; that function is specified here: `ERR_RGX_UNSUPPORTED_FEATURE` -> `ERR_RE_UNSUPPORTED_FEATURE`, `ERR_RGX_COST_BUDGET_EXCEEDED` -> `ERR_RE_COST_BUDGET_EXCEEDED`, `ERR_RGX_NEST_LIMIT` -> `ERR_RE_NEST_LIMIT_EXCEEDED`, `ERR_RGX_SIZE_LIMIT` and `ERR_RGX_PREFILTER_BUILD` -> `ERR_RE_SIZE_LIMIT_EXCEEDED`, `ERR_RGX_STREAM_WINDOW_OVERFLOW` -> `ERR_RE_STREAM_WINDOW_OVERFLOW`, `ERR_RGX_SET_TOO_LARGE` -> `ERR_RE_SET_TOO_LARGE`, `ERR_RGX_LOOKBEHIND_UNBOUNDED` -> `ERR_RE_LOOKBEHIND_UNBOUNDED`, `ERR_RGX_CANCELLED` -> `ERR_RE_CANCELLED`. The mapping is total and lossless (`engine_code()` returns the original `E929x`), so user code matches on the single std-level `RegexError` enum; the engine doc's wording that `RegexError` carries `regex_err_kind` is realised by the enum discriminant (`E142xx`) plus `engine_code()`. (Cross-file note: the engine document still points at this file's former section 13.2; the error table is now section 15.2.)
 
@@ -1017,12 +1027,13 @@ $enum: DegradeReason : u8 { None = 0, BelowThreshold = 1, NotParallelSafe = 2, P
 
 $struct: ParallelPolicy {
     ParallelMode mode <- ParallelMode::Auto;
-    u32 min_clones <- 1u32;  u32 max_clones <- 0u32;                   # 0 = automatic: min(Pool_max, clone_max_per_host, tenant_max_clones)
+    u32 min_clones <- 1u32;  u32 max_clones <- 0u32;  u32 job_max_clones <- 8u32;                   # 0 = automatic: min(Pool_max, clone_max_per_host, tenant_max_clones)
     u64 min_parallel_bytes <- 4194304u64;  u32 min_parallel_haystacks <- 8u32;     # input-size triggers (RGX-CLONE-40)
     u64 chunk_bytes <- 0u64;  u64 min_chunk_bytes <- 262144u64;  u64 max_chunk_bytes <- 67108864u64;   # 0 = rule of RGX-CLONE-22; explicit floor 4096
     u32 oversubscribe <- 4u32;  u32 theta <- 8u32;                     # chunks per clone; queue depth per clone (elastic formula)
     u64 runout_limit <- 0u64;                                          # 0 = max(4 * chunk_bytes, 1 MiB)
-    u64 clone_memory_budget <- 16777216u64;  u32 tenant_max_clones <- 8u32;  u8 priority <- 128u8;     # per-clone budget, per-tenant cap, PB-FCFE tier
+    u64 clone_memory_budget <- 16777216u64;  u32 tenant_max_clones <- 8u32;  u8 priority <- 128u8;
+    u32 memo_cap <- 65536u32;  u64 reorder_cap <- 67108864u64;     # per-chunk trace entries and ordered-delivery buffer (RGX-BMB-19)     # per-clone budget, per-tenant cap, PB-FCFE tier
     u32 idle_timeout_ms <- 500u32;  u32 drain_deadline_ms <- 50u32;  f32 repair_ratio_max <- 0.25f32;
     VerifyMode verify <- VerifyMode::None;  FallbackPolicy fallback <- FallbackPolicy::Sequential;
 }
@@ -1108,7 +1119,7 @@ $bench: "find_all_parallel_log_1gib"(iterations: 3, warmup: 1) { /? GB/s with 1,
 
 `$std::regex::pyre` mirrors the Python `re` module with Vetra naming (rule book Section 14, rules `RGX-PYC-01..32`): it compiles with `RegexFlags::PythonRe` (`Dialect::PythonRe`) and returns `pyre.Pattern` / `pyre.Match` objects with Python semantics: `$` before a final newline, `\Z` = absolute end, empty matches adjacent to a previous match reported (3.7 rules), `(?P<n>..)` only, unknown ASCII-letter escapes are errors, global inline flags only at the start, fixed-width look-behind, atomic groups and possessive quantifiers (3.11), conditionals `(?(id)yes|no)`, Python's `\d \w \s \b` and case folding, CPython templates, `split`/`findall` shapes, `escape` (3.7+), **code point** offsets. > **PENDING CONVENTION (R3-RGX-30)**: the vectors were generated with CPython 3.14.4 (no 3.13 interpreter was available); re-run the generator under 3.13 before freezing. **PENDING CONVENTION (R3-RGX-25)**: `\N{name}` is not supported (deviation D2). **PENDING CONVENTION (R3-RGX-22)**: conditionals in the default dialect.
 
-Target: CPython `re` 3.13; vectors generated with CPython 3.14.4 (tag `P14` for 3.14-only rows). Python constructs on the linear CDA path: everything except back-references, look-around, conditionals, atomic groups and possessive quantifiers, which use the recurrent-memory matcher under `cost_budget` / `memory_budget`. The same CDA core is used (RGX-CDA-28).
+Target: CPython `re` 3.13; vectors generated with CPython 3.14.4 (tag `P14` for 3.14-only rows). `pyre.compile` takes `rm <- true`: **the module call is the explicit opt-in** to the recurrent-memory matcher (an exception to the global opt-in rule, RGX-BMB-17); budgets are per search and per job (RGX-BMB-14). Python constructs on the linear CDA path: everything except back-references, look-around, conditionals, atomic groups and possessive quantifiers, which use the recurrent-memory matcher under `cost_budget` / `memory_budget`. The same CDA core is used (RGX-CDA-28).
 
 ```vetra
 $enum: PyFlags : u32 {                           # CPython's integer values (RGX-PYC-13)
@@ -1139,7 +1150,7 @@ $class: "Pattern" {                              # pyre.Pattern
     $fn:"flags"() -> u32;  $fn:"groups"() -> u32;  $fn:"groupindex"() -> $map[string, u32];  $fn:"pattern"() -> string;
 }
 
-$fn:"compile"(string pattern, u32 flags <- 0u32) -> Result[Pattern, RegexError];
+$fn:"compile"(string pattern, u32 flags <- 0u32, bool rm <- true) -> Result[Pattern, RegexError];   # rm: the explicit opt-in to the recurrent-memory matcher (RGX-BMB-17); rm <- false rejects back-references, look-around and conditionals with ERR_RE_UNSUPPORTED_FEATURE
 $fn:"match_"(string pattern, string s, u32 flags <- 0u32) -> Result[Option[Match], RegexError];
 $fn:"search"(string pattern, string s, u32 flags <- 0u32) -> Result[Option[Match], RegexError];
 $fn:"fullmatch"(string pattern, string s, u32 flags <- 0u32) -> Result[Option[Match], RegexError];

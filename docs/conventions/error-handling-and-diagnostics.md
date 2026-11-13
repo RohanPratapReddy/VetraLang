@@ -1407,7 +1407,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `CompileError` | `E9220..E9229` | absolute | 10 | `E9220`..`E9229` | 10 | [`engines/compilation-engine.md`](../engines/compilation-engine.md) |
 | `CliToolError` | `E9230..E9269` | absolute, `overflow: E1-923000000..E1-923000019` | 60 | `E9230`..`E1-923000019` | 40 + 20 | [`cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) |
 | `FlowchartError` | `E9270..E9289` | absolute, `overflow: E1-927000000..E1-927000039` | 37 | `E9270`..`E1-927000016` | 20 + 40 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
-| `RegexEngineError` | `E9290..E9299` | absolute, `overflow: E1-929000000..E1-929000019` | 22 | `E9290`..`E1-929000011` | 10 + 20 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
+| `RegexEngineError` | `E9290..E9299` | absolute, `overflow: E1-929000000..E1-929000019` | 24 | `E9290`..`E1-929000013` | 10 + 20 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
 | `DebugError` | `E9400..E9439` | absolute | 19 | `E9400`..`E9418` | 40 | [`engines/debug-engine.md`](../engines/debug-engine.md) |
 | `ExecEngineError` | `E9440..E9459` | absolute | 18 | `E9440`..`E9457` | 20 | [`engines/execution-engine.md`](../engines/execution-engine.md) |
 | `InterpError` | `E9460..E9499` | absolute | 18 | `E9460`..`E9477` | 40 | [`engines/interpreter-engine.md`](../engines/interpreter-engine.md) |
@@ -1560,7 +1560,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `ErrorsLibError` | `E14120..E14139` | absolute | 13 | `E14120`..`E14132` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 | `ResilienceError` | `E14140..E14159` | absolute | 10 | `E14140`..`E14149` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 | `JoinError` | `E14160..E14179` | absolute | 3 | `E14160`..`E14162` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `RegexError` | `E14200..E14219` | absolute | 19 | `E14200`..`E14218` | 20 | [`std/core/std-regex-library.md`](../std/core/std-regex-library.md) |
+| `RegexError` | `E14200..E14219` | absolute | 20 | `E14200`..`E14219` | 20 | [`std/core/std-regex-library.md`](../std/core/std-regex-library.md) |
 | `StreamError` | `E14220..E14239` | absolute | 10 | `E14220`..`E14229` | 20 | [`std/core/std-streams-library.md`](../std/core/std-streams-library.md) |
 | `HashError` | `E14240..E14259` | absolute | 8 | `E14240`..`E14247` | 20 | [`std/core/std-hash-library.md`](../std/core/std-hash-library.md) |
 | `ConcError` | `E14400..E14419` | absolute | 20 | `E14400`..`E14419` | 20 | [`std/core/std-concurrency-library.md`](../std/core/std-concurrency-library.md) |
