@@ -24,6 +24,7 @@
 12. [Open questions](#12-open-questions)
 13. [Self-cloning, partitioning and graceful degradation](#13-self-cloning-partitioning-and-graceful-degradation)
 14. [Python `re` compatibility dialect](#14-python-re-compatibility-dialect)
+15. [Blow-up register](#15-blow-up-register)
 
 Rule-area index (the `<AREA>` part of every rule id):
 
@@ -3092,6 +3093,7 @@ Nothing here blocks the rules above; each item states the choice the rule book m
 | **R3-RGX-30** | Re-run the Python-compat generator under CPython 3.13 (vectors were generated with 3.14.4); selector `PythonRe313` rejecting `\z`. | 3.14.4 run, `P14` tags | PYC |
 | **R3-RGX-31** | Lazy DFA kept only as a **capped optional accelerator** (`4 * m_cda + 8` states) versus removed from the ladder. | capped accelerator | CDA-19 |
 | **R3-RGX-32** | `k_max` default (`64` fork groups) and the capture scheme (Trace default, `Slots` alternative). | `k_max = 64`, Trace | CDA-11, CDA-20 |
+| **R3-RGX-33..43** | Blow-up register findings (Section 15): iteration APIs not proven linear (33), `k_static` interval criterion (34), PRE-07 versus CDA-18 (35), eager DFA cap (36), cache bytes (37), output limits (38), `m_cda` bound statement (39), clone memo/reorder/digest bounds (40), RM per-job budgets and `pyre` opt-in (41), DIV-15 duplicate (42), `\X` parity back-scan (43). | see Section 15.1 and 15.2 | GEN-03, CDA-06, CDA-09, PRE-07, DFA-19, CLONE-25 |
 
 ---
 
@@ -3306,3 +3308,254 @@ This section specifies the **Python compatibility dialect** `Dialect::PythonRe`:
 | D8 | `re.DEBUG` logs through `$std::log` instead of printing to stdout | no hidden stdout |
 | D9 | match offsets are code point indexes only in the `pyre` facade; the engine API stays in bytes | RGX-GEN-06 |
 | D10 | `\z` under a `3.13` target is rejected (selector `PythonRe313`); under the default target it is accepted (`P14`) | version difference |
+
+---
+
+# 15. BLOW-UP REGISTER (REGEX ENGINE, LIBRARY AND CLONES)
+
+This register is **informative**, not normative. It lists every way a regular expression can make the engine grow without bound (states, memory, time, workers, clones), the old guard, the guard of the counting-divergent-automaton design (Sections 7.10, 7.14, 7.15, 13, 14), the bound that is actually proven, and where the guarantee does **not** hold. It replaces the earlier 7-row table. The last column is **empty on purpose**: the owner writes ideas and decisions there. Rows are numbered `BOMB-01..` and numbering is stable.
+
+**One-line complexity statement.** For one search over `L` scalars with a fixed pattern in the linear class the CDA takes `O(L)` time (at most `L * (c1 + m_nd + n_div * k)` word operations) and `O(m + n_div * k)` space independent of `L` and of the repetition bounds, with no backtracking; iteration APIs (`find_all`, `replace_all`, `split`) are `O(L)` per search and **not** proven linear overall (BOMB-08); back-reference programs are polynomial and budgeted per search (BOMB-06); the self-clone layer never changes results but its memory is not bounded by the rules (BOMB-15, BOMB-17).
+
+Status counts: CLOSED = the blow-up cannot happen under the stated assumptions; BOUNDED-BY-BUDGET = it can happen but a deterministic limit stops it; OPEN = the rules do not bound it or contradict themselves.
+
+| Status | Rows |
+| :-- | --: |
+| CLOSED | 5 (BOMB-02, BOMB-07, BOMB-09, BOMB-11, BOMB-22) |
+| BOUNDED-BY-BUDGET | 12 (BOMB-03, BOMB-04, BOMB-05, BOMB-12, BOMB-13, BOMB-14, BOMB-16, BOMB-18, BOMB-19, BOMB-26, BOMB-29, BOMB-32) |
+| OPEN | 15 (BOMB-01, BOMB-06, BOMB-08, BOMB-10, BOMB-15, BOMB-17, BOMB-20, BOMB-21, BOMB-23, BOMB-24, BOMB-25, BOMB-27, BOMB-28, BOMB-30, BOMB-31) |
+| **Total** | **32** |
+
+**Top holes** (most serious first): BOMB-08 iteration APIs are quadratic while GEN-03 and CDA-06 claim linear (R3-RGX-33); BOMB-01 the static `k_static` rule would reject `a{100000}` (R3-RGX-34); BOMB-23 the prefilter verification rule PRE-07 contradicts the single pass of CDA-18 (R3-RGX-35); BOMB-10 eager DFAs are uncapped (R3-RGX-36); BOMB-06 and BOMB-20 RM budgets are per search, not per job, and fail on large inputs (R3-RGX-41).
+
+## 15.1 Register
+
+| ID | Blow-up (what grows) | Example pattern and input | OLD guard (before the CDA redesign) | CURRENT guard under the CDA design | Proven bound (assumptions) | Residual risk / HOLE | Status | Owner ideas / decision |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-: | :-- |
+| BOMB-01 | **Counted repetition**: states, memory, compile time (old); fork memory (new) | `(a{1000}){1000}` or `a{100000}` on `"a" * 100000` | expanded into n copies; `max_repeat` 1000, `size_limit` 10 MiB (RGX-LIM-04, RGX-LIM-05, RGX-NFA-07 old text); `(a{1000}){1000}` rejected | one counting state per repetition, no expansion (RGX-CNT-01, 04, 15); bound `2^32 - 2` (RGX-CNT-22, RGX-LIM-04); fork width `k_static` and `k_max` (RGX-CDA-09..13); `StrictLinear` (RGX-CDA-11) | program size `O(\|pattern\|)`; space `O(m + n_div * k)`; time `O(L)` per search, for a pattern in the linear class (`k_static <= k_max`) | The static rule that decides the interval form (`k = 1`) versus the bit-set form is NOT defined: RGX-CDA-09 class A gives `k_static = ceil(span / 64)` with `span = n_b - m_b + 1`, i.e. `1563` for `a{100000}`, which exceeds `k_max = 64`. Read literally `StrictLinear` would REJECT the headline example and contradict TV-N01 and the claim "a{4000000000} costs one counter". The interval criterion (entry state is run-closed) is only described in prose (RGX-CNT-11). | OPEN | |
+| BOMB-02 | **Lazy DFA state explosion**: states, memory, rebuild time | `(a\|b)*a(a\|b){20}` on random `a`/`b` text (needs `2^21` subset states) | `dfa_size_limit` cache cleared when full, thrash fallback after 3 clears (RGX-DFA-14, RGX-DFA-17); PikeVM fallback | DFA is only an optional accelerator with a hard cap `4 * m_cda + 8` states, permanently disabled when exceeded, no clear, no thrash (RGX-CDA-19, RGX-LIM-06); engine is the CDA with 7 states (RGX-CDA-02, RGX-CDA-12) | accelerator memory `O(m_cda * stride)`; accelerator time `O(L)`; CDA time `O(L)`, space `O(m + n_div * k)` | The "permanent disable" is a one-way flag stored in a program that is otherwise immutable and shared (RGX-ASY-12): it must be an atomic flag (a race only costs speed, not results). The hand-over from a capped-out DFA to the CDA "from the same position" requires translating the DFA state (a set of NFA states) into a CDA configuration; this is stated (RGX-LAD-04) but not specified for programs with counting states (those are excluded from the accelerator by RGX-CNT-20, so the hole is small). | CLOSED | |
+| BOMB-03 | **Large Unicode classes**: states, compile time, per-byte constant | `\p{L}` or `[^a]` under `(?i)`, repeated 1000 times as `(?:\p{L}){1000}` | class items `<= 65535` (RGX-LIM-08); UTF-8 automaton charged to `size_limit` (RGX-UTF-08); repetition multiplied the class automaton | same limits; a counted repetition no longer multiplies the class automaton (RGX-CNT-15); class automaton is part of `m_cda` (RGX-CDA-02) | states per class `O(number of UTF-8 range transitions)` (hundreds for `\p{L}`); compile time `O(items log items)`; per-byte cost `O(m_nd)` where live class states are at most 4 per class position | RGX-CDA-02 states `m_cda <= 2 * \|AST\| + c0`, which is FALSE once classes are counted: one AST node (a class) contributes up to hundreds of states. The theorem constants `m_nd` stay pattern-only but can be `10^3` to `10^5`, so "O(len)" can mean a few MB/s. `(?i)` folding adds at most a small factor per class (`fold_closure`, RGX-UNI-09). | BOUNDED-BY-BUDGET | |
+| BOMB-04 | **Literal prefilters (build and memory)**: memory, compile time | alternation of 64 long literals; `(a\|b)(c\|d)(e\|f)...` whose literal cross product is exponential before the 64 cap | literal sets `<= 64` (RGX-PRE-04), build error `ERR_RGX_PREFILTER_BUILD` (RGX-PRE-06), prefilter disabled when useless (RGX-PRE-09) | unchanged; the prefilter only skips ahead when `N` and `V` are empty (RGX-CDA-18) | Teddy/Aho-Corasick tables `O(sum of literal lengths)`; extraction time `O(\|AST\|)` if the cross product is cut at 64 while it is built | RGX-PRE-04 says "up to 64" but does not say the cross product is cut DURING extraction; an implementation that builds the product then truncates is exponential at compile time. | BOUNDED-BY-BUDGET | |
+| BOMB-05 | **Nesting, pattern length, group count**: parse time, AST memory, capture arrays, per-byte constant | 1 MiB pattern of 250 nested groups; 65534 capture groups; 4096 alternatives each with a counting state | 1 MiB pattern, `nest_limit` 250, 65534 groups (RGX-LIM-01..03) | same limits plus `max_div_states` 4096 (RGX-LIM-15) and `n_div * k * 48` bytes within `memory_budget` at compile time (RGX-CDA-25) | parse `O(\|pattern\|)` with an explicit stack (RGX-LIM-02); program `O(m_cda)`; capture arrays `O(groups)` | Time of the analysis passes (facts, `barrier_bytes`, `k_static`, dominance, one-pass check) is not stated in the rules. The `k_static` analysis for class C is `\|e\| * ceil(n / 64)`: unless computed in closed form it loops `62 500 000` times for `n = 4e9`. At the `size_limit` of 10 MiB `m_nd` can be about `600 000`: the search is `O(L)` in the formal sense but each byte costs up to a million operations (see BOMB-30). | BOUNDED-BY-BUDGET | |
+| BOMB-06 | **Back-references and look-ahead**: time and memory (polynomial of degree `2r`), per call and per job | `(a*)*\1b` on `"a" * 100000`; or `(\w+)\s\1` run by `find_all` over 1 GiB | bounded backtracker: step budget 10 000 000, depth 1024, visited bitset (RGX-BKT-*) | RM mode on the same fork mechanism: `cost_budget`, `memory_budget`, deterministic exhaustion, no partial results (RGX-RMM-01..22, RGX-CDA-23); signature bound (RGX-RMM-06) | time `O(L * (m_nd + n_div * k) * sigs)` with `sigs <= (1 + (n+1)(n+2)/2)^r` for `r` referenced groups; hard stop at `cost_budget` units per search | The budget is per SEARCH CALL, not per API call or per job: `find_all` with `10^6` searches can burn `10^6 * 10 000 000` units. The default `cost_budget` does not scale with the haystack, so any back-reference search over more than about 2.5 MB always fails (availability, not safety). Degree `2r` is still a high polynomial: one search can consume the whole budget on crafted input. | OPEN | |
+| BOMB-07 | **Nested-quantifier bombs (`(a+)+$`)**: time (exponential in backtrackers) | `(a+)+$` on `"a" * 100000 + "!"`; also `(a\|aa)+$`, `(x+x+)+y`, `(a\|a?)+$` | backtracker with budget plus PikeVM hand-off (RGX-RMM-16 old text, RGX-BKT-09) | no backtracking anywhere; counting states and saturated counters; `A = 1` after dominance and first-writer-wins (RGX-CNT-30, RGX-CDA-06, RGX-CDA-24) | one search: `O(L)` time, `O(m + n_div * k)` space; verified by TV-N43..TV-N53 at reduced size against CPython | Closed for ONE search. Iteration over the same pattern can still be quadratic (BOMB-08). The conformance size `N = 100000` was not run (no implementation exists); the reduced-size runs only check results, not complexity. | CLOSED | |
+| BOMB-08 | **Iteration APIs rescan the overshoot (`find_all`, `replace_all`, `split`, `captures_all`)**: time (quadratic) | `a+b\|a` with `find_all` on `"a" * 100000` (no `b`): every search scans to the end to learn that `a+b` fails, then returns `[i, i+1)`; next search restarts at `i+1` | same quadratic behaviour (as RE2 and Rust document); hidden by the claim "linear" | none. RGX-GEN-03 and RGX-CDA-06 state `O(len(target))` "for every API call", which is only true for one search. Memoised parallel merge (RGX-CLONE-26) preserves the same cost | per search `O(L)`; per iteration worst case `O(L * M_matches)` (`O(L^2 / c)` for the example); bounded programs: overshoot `<= max_len` so `O(L * max_len)` | REAL BUG IN THE CLAIM: the theorem is overstated for `find_all`, `replace_all`, `split`, `captures_all`, `StreamMatcher` and `sub`. The reverse-CDA start recovery can also scan back to `pos` on every match. Logged as PENDING R3-RGX-33. | OPEN | |
+| BOMB-09 | **Capture memory `O(m * slots)`**: memory (thread slot tables, up to 65534 groups = 131 070 slots) | `(a)(b)...` with 65534 groups on a 1 MiB match, PikeVM threads each with a slot table | PikeVM copy-on-write slot tables `O(m * slots)` per list (RGX-PIK-04 old text) | Trace scheme: forward CDA with rank-only forks, reverse CDA, divide-and-conquer trace (RGX-CDA-20); PikeVM only as oracle (RGX-CDA-21); alternative `Slots` with `capture_cap` (RGX-CDA-20) | Trace: extra time `O(len(match) * log len(match) * (m_nd + n_div * k))`, space `O((m_nd + n_div * k) * log len(match) + groups)`; no slot tables | Closed for the default scheme. The owner target is `O(len(match))`; the specification delivers `O(len log len)` (PENDING R3-RGX-32). `Slots` keeps `O(m_nd * groups)` for non-divergent states, i.e. the old hole, if selected. For `captures_all` the log factor is paid per match. The Trace recursion is specified in prose only. | CLOSED | |
+| BOMB-10 | **Eager DFA construction (`PatternSet`, `to_bytes`, comptime)**: states, memory, compile time (exponential) | `PatternSet` of `.*a.{k}` members; a `$const` pattern evaluated at compile time | combined multi-pattern DFA (RGX-LAD-09), Hopcroft minimisation of eager forms (RGX-DFA-19); `size_limit` bounds the NFA program only (RGX-LIM-09) | RGX-CDA-19 caps only the lazy accelerator; eager forms have NO stated state cap | none stated: subset construction is `O(2^m)` in the worst case | REAL HOLE: eager DFA construction for sets, serialised programs and `$comptime` programs is uncapped, which contradicts "no exponential states" (RGX-CDA-02). Logged as PENDING R3-RGX-36. | OPEN | |
+| BOMB-11 | **Divergent-fork windows and tiers**: time (quadratic), memory | `a{1,100000}b` with the old windows of 64 counts | windows of `MAX_PARALLEL_LANES = 64`, `ceil((n - min + 1) / k)` tiers, tail subgraphs, `persistancedepth` (RGX-DIV-03..05, 10, 11) | replaced by one-pass lock-step fork groups (RGX-CDA-14, RGX-CDA-15); rules DIV-03, 04, 05, 10, 11 rewritten as aliases; DIV-01, 02, 06..09, 12..15 kept | one pass, `O(n_div * k)` forks, no re-scan | Remaining holes inside the kept rules: RGX-DIV-14 memo cache uses a 64-bit fingerprint (PENDING R3-RGX-09 open); RGX-DIV-15 `ParallelRegexWorkerPool` windows duplicate the clone partitioning of Section 13 (two overlapping schemes; PENDING R3-RGX-42); forks behind the frontier re-read input at their own offsets, which relies on random access to the haystack (not available in copy mode or streams without the window). | CLOSED | |
+| BOMB-12 | **`k_static` overflow**: rejection (StrictLinear) or run-time memory/time (Budgeted) | `(a\|b)*a(a\|b){5000}` (`k_static = 79`), `(?:a\|ab\|abc){2000}`, `((?:a\|aa){1,300}){1,300}` | counts above 1000 were rejected; counts `<= 1000` accepted by expansion (copies of any body) | `StrictLinear` (default): compile-time `ERR_RE_SIZE_LIMIT_EXCEEDED` at the repetition (message `k_static <n> exceeds k_max <k>`); `Budgeted`: forks grow on demand under `cost_budget`/`memory_budget`, deterministic error (RGX-CDA-11, 13, 25) | in the linear class: as BOMB-01; outside: `StrictLinear` has no run-time cost; `Budgeted` is polynomial and budget-limited | COMPATIBILITY REGRESSION: `(?:a\|ab){1000}` was accepted by expansion (`n <= 1000`) and is now rejected (`k_static = \|e\| * ceil(1001 / 64) = 32` is accepted, but `(?:a\|ab\|abc\|abcd){1000}` is rejected). `k_static` is an upper bound, so it also rejects patterns whose live set is small (false rejects). In `Budgeted` mode the error depends on the DATA: an attacker can pick the input that makes a valid pattern fail (denial by error, not by time). | BOUNDED-BY-BUDGET | |
+| BOMB-13 | **Growth of the volatile recurrent memory and cost accounting**: memory `n_div * k * 48` bytes; time per byte | 4096 divergent states each with `k = 64`: 12.6 MB per search per clone | visited bitset `m * (n + 1)` bits (RGX-BKT-03 old) | high-water `<= n_div * k` fork groups (RGX-CDA-07, RGX-CDA-FLUSH-02); `memory_budget` and `cost_budget` for RM and `Budgeted` (RGX-RMM-09, 10); compile-time check (RGX-CDA-25) | space `O(m + n_div * k)`; `cost_net = work + W * (created - flushed)` (RGX-CDA-FLUSH-06) | In `StrictLinear` a regular program must NOT consult any budget (RGX-GEN-03), so the static bound is the only guard: a bug or hole in the `k_static` analysis (BOMB-01, BOMB-12) has no run-time backstop. Cost credit on flush makes `cost_net` non-monotone, so a budget check at a charge can pass after a credit; determinism holds, but the invariant "cost never decreases" is lost. Per-search memory is not charged to `clone_memory_budget` at planning time. | BOUNDED-BY-BUDGET | |
+| BOMB-14 | **Fork flush / compaction cost**: time per byte, allocation churn | `[ab]{1,4000}c` on text where every position spawns 4000 exits that die at the first byte | n/a (new mechanism) | immediate flush, stable compaction, merge of identical futures (RGX-CDA-FLUSH-01..04, 14) | flush `O(1)` per flushed fork; compaction is a prefix sum `O(k)` per step per divergent state; per byte `O(live forks + m_nd)` | The algorithms for "identical future" detection and dominance (RGX-CNT-12) are NOT specified: sorting by rank costs `O(live log live)` per step, hashing needs a set per step. Churn is allowed by the bound: an adversary can make every position spawn and flush `k` forks (`O(L * k)` writes) although the text says "usually far fewer". Compaction runs every step even when nothing died unless the implementation tracks a dirty flag. | BOUNDED-BY-BUDGET | |
+| BOMB-15 | **Self-clone memory multiplication**: memory (clones x private state), reorder buffer, memo entries | 16 clones on `x*` over 1 GiB: memo entries and output are about one entry per byte per chunk | `ParallelRegexWorkerPool` windows (RGX-DIV-15), unbounded results | per-clone private state in `clone_memory_budget` 16 MiB (RGX-CLONE-06, 43); tenant and host caps; reorder buffer `$rob` (RGX-CLONE-51) | private state per clone `O(m + n_div * k + dfa tables + memo + output)`; clones `<= min(Pool_max, host cap, tenant cap)` | The budget (16 MiB) is smaller than the worst-case private state: fork memory alone can reach 12.6 MB and tables 2 MiB. Memo entries are one per `Search` call: an empty-match storm creates about one per byte, i.e. up to `2 GiB` per clone for a 64 MiB chunk; nothing in the rules truncates the memo except the run-out limit. The reorder buffer holds the results of later chunks until chunk 0 finishes and is unbounded. A clone that exceeds the budget is "lost" and re-run, which can cycle until the retry limit. | OPEN | |
+| BOMB-16 | **Chunk-merge cost and repair**: time (repair), serialisation | adversarial cuts where every chunk starts inside a match that hides the next chunk start (`abc\|bcd` at every byte) | overlap windows `L - 1` (RGX-DIV-15) | memoised pure `Search` with ordered merge and repair (RGX-CLONE-24..28); mispredict degradation at `repair_ratio_max` 0.25 (RGX-CLONE-28) | parallel work `<= 2 * W_seq + O(k)`; elapsed `<= W_seq + parallel phase`; merge `O(M log M)` with sorted intervals | Worst case gives no speedup and 2x work until 8 chunks have been observed. The bound is `2 * W_seq` where `W_seq` may itself be quadratic (BOMB-08). The reference checker uses a linear memo scan; the rules do not require an ordered structure. | BOUNDED-BY-BUDGET | |
+| BOMB-17 | **Speculative DFA-state composition**: memory (lane digests), time (repair) | `is_match` over 1 GiB with 16 lanes per chunk | n/a (new) | lanes `<= 16`, coalescence checkpoints every 64 bytes, associative maps (RGX-CLONE-29); allowed only for `n_div * k <= 16` and `m_cda <= 256` (RGX-CDA-27) | per lane configuration `O(m + n_div * k)`; per chunk `lanes * (chunk / 64) * 16 B` of digests; time `O(chunk)` per lane worst case | Digest storage is `16 lanes * 16 B / 64 B = 4 bytes per input byte` per chunk if every checkpoint is kept: 4x the input. The rules do not say that only the latest digest window is kept. Lanes multiply the scan work by up to 16. | OPEN | |
+| BOMB-18 | **Denial of service by clone spawning**: workers, clones, host memory | a tenant submits thousands of parallel jobs; each requests clones | none | tenant cap `tenant_max_clones` 8, host cap `min(16, cores / 2)`, `$tc` OS pressure -> one clone, PB-FCFE queue, `$rate_limiter` (RGX-CLONE-40..44, 47) | clones `<= host cap` globally; per tenant `<= 8` | The cap is per tenant, not per job and not fair between tenants: one tenant can hold 8 clones continuously and starve others. The number of tenants is not bounded here. Spawn requests are an MPSC queue whose depth limit is only `ERR_STMAC_EVENT_RING_FULL`. `E8311` handles pool exhaustion but the regex rules do not say who wins. | BOUNDED-BY-BUDGET | |
+| BOMB-19 | **Chunk-boundary carry and copy-mode windows**: memory (window copies), stream carry | copy mode with `runout_limit = max(4 * chunk, 1 MiB)` on 64 MiB chunks; stream `a.*b` with no `b` | carry window `max(max_lookbehind, 4, span of earliest live thread)` (RGX-ASY-09) | shared mode needs no copy; copy mode window `[c_i - ctx_back, c_{i+1} + runout)` (RGX-CLONE-21, 23); carry holds live forks only (RGX-CDA-FLUSH-08); cut at `max_match_len` 64 KiB (RGX-ASY-10) | copy window `chunk + ctx_back + runout`: up to `5x` the chunk; stream carry `<= max_match_len + ctx_back` plus `n_div * k` forks | A user may set `max_match_len` huge, so the carry is unbounded by the rules. The cut rule changes results (declared deviation, RGX-ASY-10), which is a correctness trade-off not a bound. Copy mode multiplies traffic by up to 5. | BOUNDED-BY-BUDGET | |
+| BOMB-20 | **Python-dialect constructs that force RM**: time, memory; availability | `(?<=a)b`, `(a)\1`, `(a)?(?(1)b\|c)`, `(?>a+)b` on a 100 MB log | n/a (Python itself is exponential or slow) | back-references, look-around, conditionals, atomic/possessive are RM (RGX-PYC-30, RGX-RMM-*); fixed-width look-behind required (RGX-PYC-16) | RM bound of BOMB-06 per search; look-behind `L` costs `L` offsets per position (`O(L * width)` per byte) | RM requires the opt-in `RecurrentMemory` (RGX-SUP-02) but a Python program cannot opt in: `pyre.compile("(?<=a)b")` must either enable RM implicitly (contradicts RGX-RMM-17 "never implicit") or fail, which breaks compatibility. A single-character fixed-width look-behind is expressible without RM (a previous-class assertion) but is classified RM. The default budgets make large-haystack RM searches fail (BOMB-06). PENDING R3-RGX-23 and R3-RGX-24 are the same question. | OPEN | |
+| BOMB-21 | **`PatternSet` / `RegexSet` size and member budgets**: time (sum over members), memory | 4096 members each with a back-reference; or 4096 FSA members run by the multi-CDA | `max_set_patterns` 4096, combined `size_limit` (RGX-LIM-09), "O(n) independent of the number of patterns" (library 5.2) | FSA members by the combined automaton, RM members one by one with their own budgets (RGX-RMM-19); eager DFA: see BOMB-10 | FSA members: per byte `O(sum of live states over members)`; RM members: `members * cost_budget` units | The claim "`O(n)` independent of the number of patterns" holds only for the literal-prefix (Aho-Corasick) part: with the CDA the per-byte cost is the sum of live states, up to the whole program. There is no aggregate budget over members: 4096 RM members can consume `4096 * 10 000 000` units in one call. | OPEN | |
+| BOMB-22 | **Case-insensitive folding and set operations**: class size, compile time | `(?i)[^\p{L}&&\p{Greek}]`, `(?i)` on a 1 MiB literal | class items `<= 65535` counted syntactically (RGX-LIM-08) | same; `fold_closure` (RGX-UNI-09); Python equivalence table (RGX-PYC-19) | folding multiplies a class by at most the size of its largest fold set (small constant); literal under `(?i)` is `O(N)` states, no product | No row-level hole found: set operations are evaluated on range sets in `O(items log items)`; the 65535 limit counts items before evaluation so a nested class can still evaluate to many ranges, but the result is bounded by the 1.1 M scalar universe and charged to `size_limit`. | CLOSED | |
+| BOMB-23 | **Prefilter false-positive storms (verification cost)**: time (quadratic) | pattern `a.*b` (prefilter literal `a`) on `"a" * 1000000` with no `b` | candidates verified by running the program at each candidate with the whole haystack visible (RGX-PRE-07) | RGX-CDA-18: the scan is single-pass and the prefilter only skips when `N` and `V` are empty | with RGX-CDA-18 alone: `O(L)`; with RGX-PRE-07 per-candidate verification: `O(L * candidates)` | INCONSISTENT RULES: RGX-PRE-07 (verify each candidate anchored) and RGX-CDA-18 (one single pass) describe different algorithms; the first is quadratic on this storm. Logged as PENDING R3-RGX-35. | OPEN | |
+| BOMB-24 | **Compile-time cost of adversarial patterns**: compile time, memory | deep alternations `(a\|(a\|(a\|...)))`, 1 MiB literal alternation, huge classes, `k_static` analysis of `{4000000000}` | limits of RGX-LIM-01..05, 08 | same limits plus LIM-15, LIM-16; explicit stacks (RGX-LIM-02); compile is ASYNC (RGX-ASY-03) | parse `O(\|pattern\|)`; construction `O(\|pattern\|)` states; analysis: not stated | No complexity statement for the analysis passes (see BOMB-05) and no compile-time work budget; compile is COMPUTE-class inline (RGX-ASY-03) so a 1 MiB adversarial pattern blocks the calling routine until done (only cooperative `$yield` every 64 KiB, RGX-ASY-05). | OPEN | |
+| BOMB-25 | **Compiled-pattern cache**: memory | a service compiles 512 distinct 10 MiB patterns through the top-level `search` | bounded LRU of 512 entries (library 8) | unchanged (`purge`, `cache_info`, `set_cache_capacity`) | `512 * size of a program`: up to `5 GiB` if each program is near `size_limit` | The cache bounds ENTRIES, not BYTES. `pyre` has the same cache (RGX-PYC-29). | OPEN | |
+| BOMB-26 | **Streaming and carry window growth**: memory, results | `a.*b` in a stream that never contains `b` | carry = max(..., span of earliest live thread) (RGX-ASY-09) | cut at `max_match_len` default 64 KiB, strict mode error (RGX-ASY-10); carry holds live forks only (RGX-CDA-FLUSH-08) | carry `<= max_match_len + ctx_back + n_div * k` words | The default cut changes the result: the match reported is not the leftmost-first match of the whole stream (declared deviation, R3-RGX-17). A caller that raises `max_match_len` removes the bound (see BOMB-19). | BOUNDED-BY-BUDGET | |
+| BOMB-27 | **`\X` grapheme and Unicode tables**: time (quadratic), table loading | `\X` over a run of 1 000 000 regional-indicator scalars; `\p{Script_Extensions=...}` compiled repeatedly | `\X` needs UAX #29 context (RGX-SUP-10); property tables pinned (RGX-UNI-10) | `needs_unbounded_context` makes `\X` shared-mode only (RGX-CLONE-13, 14) | sequential forward scan `O(L)` (parity carried in the state); a search started inside a regional-indicator run needs a backward scan `O(run)` | Every chunk-local search that starts inside a long regional-indicator run (and every `find_at`) pays an `O(run)` backward scan: `O(L^2)` over such inputs. Property-table loading cost (about 1-2 MiB of read-only tables mapped on first use) and per-compile automaton construction for `\p{..}` are not cached by the rules. Logged as PENDING R3-RGX-43. | OPEN | |
+| BOMB-28 | **Output blow-up in `replace_all`, `split`, `find_all`**: memory (output size), time | `x*` with `replace_all("$0$0$0$0...(1000 refs)")` over 100 MB; `find_all("x*")` over 1 GiB (n + 1 spans); `split` on empty matches | none | none (RGX-CLONE-35 expands templates in two passes; no cap) | output `O(L + matches * template length)`; spans `O(matches)` | No `max_output_bytes`, no `max_matches` and no amplification limit: the template `$0` repeated 1000 times multiplies the output by 1000 per match; empty-match storms make `find_all` allocate `16 * (L + 1)` bytes. The parallel path multiplies the transient memory (BOMB-15). Logged as PENDING R3-RGX-38. | OPEN | |
+| BOMB-29 | **RM look-behind and per-position offset loops**: time (factor of the look-behind length) | `(?<=a{1,65535})b` over 1 GiB | bounded look-behind `<= 65535` bytes (RGX-SUP-04), evaluated at `p - k` for every `k` (RGX-BKT-05) | same evaluation as sub-runs of the VRM (RGX-RMM-08); budgeted | time per position `O((max_len - min_len + 1) * body)` | Each position costs up to 65535 sub-run starts, so `L = 1 GiB` costs `7e13` units and always ends in a budget error; the dedup of sub-runs by `(assertion, position, signature)` is per position only (volatile). | BOUNDED-BY-BUDGET | |
+| BOMB-30 | **Per-byte constant: very large programs**: time (huge constant), throughput | alternation of 100 000 distinct 100-byte literals with an adversarial text of repeated prefixes | `O(m * n)` PikeVM bound (RGX-GEN-03 old) | `O(L * (m_nd + n_div * k))` (RGX-CDA-06); Aho-Corasick prefilter only for `<= 64` literals (RGX-PRE-05) | formally `O(L)` for a fixed pattern; concretely `O(L * m_nd)` with `m_nd` up to `m_cda` (`size_limit` allows about `600 000` states) | The word "fixed" hides the constant: an untrusted pattern of 10 MiB is a "fixed pattern" with `m_nd` near `10^5`, giving a throughput of about `10^4` bytes per second. `StrictLinear` has no budget that bounds this (BOMB-13). | OPEN | |
+| BOMB-31 | **Reverse-CDA start recovery**: time | pattern with a long non-matching reverse prefix, `find_all` on long input | reverse DFA from the end (RGX-DFA-18) | reverse CDA from the end, bounded below by `pos` and `e - max_len` (RGX-CDA-19, RGX-CLONE-32) | `O(e - pos)` per match; `O(len(match))` for programs whose reverse run dies at the start | The reverse run continues until its live set is empty or `pos` is reached, which can exceed the match length; summed over matches it can be quadratic (part of BOMB-08). | OPEN | |
+| BOMB-32 | **Fork memory re-reads behind the frontier**: time, cache misses | `a{1,4000}.*z` where 4000 exits each run `.*` at different offsets | n/a | forks read the haystack at their own offsets (RGX-CDA-14); work `<= n_div * k * L` | `O(L * n_div * k)` reads; sequential access per fork | k forks at different offsets over `.*` never merge (same `pc`, different offsets), so the work really is `k * L` for a body that the single-pass NFA would do in `L`: a `k_max = 64` factor over the PikeVM cost, and random access to the haystack is required (not available in streams or copy windows shorter than `k * stride`). | BOUNDED-BY-BUDGET | |
+
+## 15.2 Options for the rows that are OPEN or weakly bounded
+
+Each option is a choice for the owner; **recommended** marks the author's recommendation. Nothing in the engine design was changed by this register.
+
+**BOMB-01 (Counted repetition, OPEN)**
+
+- A: define "run-closed entry" analysis (the entry is the unanchored start or a state whose class contains the body class) and give `k_static = 1` for interval states; bit-set `k_static` only for the others (recommended; small proof, no new mechanism)
+- B: count `k_max` in words of interval/bit-set storage actually allocated at run time and drop the static check for single-token bodies
+- C: raise `k_max` to cover `span / 64` for bounded counts (memory grows with the bound again: weakest)
+
+**BOMB-03 (Large Unicode classes, BOUNDED-BY-BUDGET)**
+
+- A: restate the bound as `m_cda <= 2 * |AST| + c0 + sum of class automaton states` and report `m_cda` in `engine_in_use()` (recommended, honest, no design change)
+- B: cap total class-automaton states with a new limit `max_class_states` (compile error)
+- C: share identical class automata between occurrences (hash-consing) so repetition and copy-paste do not add states
+
+**BOMB-04 (Literal prefilters (build and memory), BOUNDED-BY-BUDGET)**
+
+- A: state that extraction cuts at 64 incrementally and fails closed (no prefilter) when the set would exceed 64 (recommended)
+- B: bound extraction by a work counter charged to `size_limit`
+- C: drop inner/suffix literal extraction (only prefix literals)
+
+**BOMB-05 (Nesting, pattern length, group count, BOUNDED-BY-BUDGET)**
+
+- A: add a normative "all analysis passes are `O(|AST|)` or `O(|AST| log |AST|)`" rule and require closed forms for `k_static` (recommended)
+- B: charge analysis work to a compile budget `compile_cost_budget` with a deterministic error
+- C: lower `size_limit` to 1 MiB for untrusted patterns (policy only)
+
+**BOMB-06 (Back-references and look-ahead, OPEN)**
+
+- A: add a per-job budget `job_cost_budget = cost_budget + per_byte * L` charged across all searches of one API call (recommended)
+- B: scale the per-search budget with the haystack length (`cost_budget_per_byte`)
+- C: keep per-search budgets and document that RM APIs are for trusted or small inputs only
+
+**BOMB-08 (Iteration APIs rescan the overshoot (`find_all`, `replace_all`, `split`, `captures_all`), OPEN)**
+
+- A: state the truth: `O(L)` per search, `O(L * overshoot)` per iteration, `O(L)` iteration for programs with `max_len < infinity` (recommended as the minimum fix)
+- B: one-pass all-matches mode (leftmost-first multi-match in a single scan: needs a restart-safe fork set; research item)
+- C: add `overshoot_budget` per iteration with a deterministic error `ERR_RE_COST_BUDGET_EXCEEDED` for unbounded-overshoot patterns in `StrictLinear`
+
+**BOMB-09 (Capture memory `O(m * slots)`, CLOSED)**
+
+- A: keep Trace and document the log factor (recommended)
+- B: add a linear-time two-pass scheme using checkpointed liveness bit sets (`O(sqrt(len) * m_nd / 64)` space)
+- C: accept `Slots` for patterns with at most 8 groups and use Trace otherwise
+
+**BOMB-10 (Eager DFA construction (`PatternSet`, `to_bytes`, comptime), OPEN)**
+
+- A: apply `dfa_state_cap = 4 * m_cda + 8` to every eager construction and fall back to the multi-CDA (recommended)
+- B: build sets as Aho-Corasick for literal members plus a lock-step multi-CDA for the rest (per-byte cost `O(sum of live states)`)
+- C: shard a set into groups whose eager DFA fits the cap
+
+**BOMB-11 (Divergent-fork windows and tiers, CLOSED)**
+
+- A: delete RGX-DIV-15 and let Section 13 be the only partitioning scheme (recommended)
+- B: keep DIV-15 as the in-engine scan-window rule and make Section 13 reference it
+- C: leave both and document precedence
+
+**BOMB-12 (`k_static` overflow, BOUNDED-BY-BUDGET)**
+
+- A: accept in `StrictLinear` when `k_static <= k_hard (1024)` and the fork memory fits `memory_budget` (recommended)
+- B: give variable-width bodies a tighter static bound (distinct end positions of the body, not `|e|` per counter word)
+- C: keep the strict rejection and publish the rejected families in the diagnostic
+
+**BOMB-13 (Growth of the volatile recurrent memory and cost accounting, BOUNDED-BY-BUDGET)**
+
+- A: keep a hidden run-time safety counter `work <= c * L * (m_nd + n_div * k)` that aborts with a deterministic internal error if the static bound is violated (recommended)
+- B: credit only memory, never cost (monotone cost)
+- C: no change; rely on static analysis plus tests (RGX-TST-29)
+
+**BOMB-14 (Fork flush / compaction cost, BOUNDED-BY-BUDGET)**
+
+- A: specify merge as bitwise OR for interval/bit-set forms and a rank-ordered scan for list forms (no sort, `O(live)`) and a dirty flag for compaction (recommended)
+- B: skip first-step test allocation: test the first scalar before allocating (already a SHOULD in RGX-CDA-FLUSH-01; make it a MUST)
+- C: do not merge in list form (allow duplicates up to `k_max`)
+
+**BOMB-15 (Self-clone memory multiplication, OPEN)**
+
+- A: bound memo entries per chunk (`memo_cap`, default 64 K) and truncate the trace when reached (RGX-CLONE-25 already allows truncation) (recommended)
+- B: bound the reorder buffer and stall dispatch of later chunks (back-pressure)
+- C: make `clone_memory_budget` a hard planning input: refuse parallel plans whose worst-case state exceeds it
+
+**BOMB-16 (Chunk-merge cost and repair, BOUNDED-BY-BUDGET)**
+
+- A: require sorted-interval memo with `O(log M)` lookup (recommended)
+- B: start with a probe of 2 chunks before spawning the full pool
+- C: no change
+
+**BOMB-17 (Speculative DFA-state composition, OPEN)**
+
+- A: keep only the last `D = 64` digests and compare at the moment of the merge (recommended)
+- B: stride 4096 bytes instead of 64
+- C: disable composition (use the memoised search only) except for `is_match` on literal-prefix programs
+
+**BOMB-18 (Denial of service by clone spawning, BOUNDED-BY-BUDGET)**
+
+- A: weighted fair share between tenants by `priority` (recommended: reuse PB-FCFE)
+- B: per-job cap in addition to the per-tenant cap
+- C: leave to the host controller (document the delegation)
+
+**BOMB-19 (Chunk-boundary carry and copy-mode windows, BOUNDED-BY-BUDGET)**
+
+- A: cap `max_match_len` by `memory_budget` (recommended)
+- B: make `runout_limit = 2 * max_len` for bounded programs and `chunk` for unbounded
+- C: forbid copy mode for unbounded programs
+
+**BOMB-20 (Python-dialect constructs that force RM, OPEN)**
+
+- A: `pyre` sets `RecurrentMemory` implicitly with a per-job budget (recommended; document the exception to RMM-17)
+- B: compile fixed single-character look-around into FSA assertions (no RM) and keep RM for the rest
+- C: `pyre` raises `ERR_RE_UNSUPPORTED_FEATURE` unless the caller passes the flag
+
+**BOMB-21 (`PatternSet` / `RegexSet` size and member budgets, OPEN)**
+
+- A: one `job_cost_budget` shared by all members (recommended; same fix as BOMB-06)
+- B: restrict RM members per set (`max_rm_members`, default 16)
+- C: correct the library text to the true bound and leave the rest
+
+**BOMB-23 (Prefilter false-positive storms (verification cost), OPEN)**
+
+- A: delete the per-candidate verification of PRE-07 and keep CDA-18 (recommended)
+- B: keep verification but bound it by `max_len` for bounded programs and by the live-thread rule for unbounded ones
+- C: add a verification work budget that disables the prefilter when verify work exceeds `c * skipped bytes` (Rust style)
+
+**BOMB-24 (Compile-time cost of adversarial patterns, OPEN)**
+
+- A: normative `O(|AST| log |AST|)` bound for every analysis pass plus a compile work counter (recommended)
+- B: compile untrusted patterns only through the ASYNC engine call
+- C: lower the pattern limit to 64 KiB for `compile_with` default options
+
+**BOMB-25 (Compiled-pattern cache, OPEN)**
+
+- A: bound the cache by bytes (`cache_bytes`, default 64 MiB) with LRU eviction (recommended)
+- B: do not cache programs above 1 MiB
+- C: document and leave to the application
+
+**BOMB-26 (Streaming and carry window growth, BOUNDED-BY-BUDGET)**
+
+- A: strict mode as default for RM streams (recommended)
+- B: keep the cut and surface it as a diagnostic event on every cut
+- C: no change
+
+**BOMB-27 (`\X` grapheme and Unicode tables, OPEN)**
+
+- A: cache the parity of the last regional-indicator run per search (one word) and bound the back-scan by the run start index (recommended)
+- B: forbid starting a search inside a cluster (round starts to cluster boundaries) in parallel mode
+- C: document quadratic behaviour for adversarial regional-indicator runs
+
+**BOMB-28 (Output blow-up in `replace_all`, `split`, `find_all`, OPEN)**
+
+- A: `RegexOptions.max_output_bytes` and `max_matches` with a deterministic error variant (recommended)
+- B: streaming APIs only for large inputs (`find_iter`, sink-based `replace`)
+- C: document the amplification and leave limits to the caller
+
+**BOMB-29 (RM look-behind and per-position offset loops, BOUNDED-BY-BUDGET)**
+
+- A: evaluate bounded look-behind as a reversed automaton run once per position (`O(L + body)`) when no signature is involved (recommended)
+- B: lower the look-behind limit to 4096 bytes
+- C: no change
+
+**BOMB-30 (Per-byte constant: very large programs, OPEN)**
+
+- A: extend the Aho-Corasick rung to any number of literals so large alternations are `O(L)` (recommended)
+- B: a search work counter budget `search_work_budget = c * L * (c1 + m_nd + n_div * k)` that rejects patterns whose constant is huge
+- C: lower `size_limit` for untrusted patterns (policy)
+
+**BOMB-31 (Reverse-CDA start recovery, OPEN)**
+
+- A: bound the reverse scan by the forward overshoot (record the earliest live start offset during the forward pass) (recommended)
+- B: bound by `max_len` when finite and fall back to the Trace scheme for unbounded patterns
+- C: no change
+
+**BOMB-32 (Fork memory re-reads behind the frontier, BOUNDED-BY-BUDGET)**
+
+- A: merge forks that reach the same `(pc, offset)` at any step, not only the same step (recommended; reduces `k * L` to `L` for `.*`)
+- B: serialise forks whose continuation is a loop over the same class
+- C: no change
+
+## 15.3 Rule defects found while writing the register (all logged as PENDING)
+
+| Id | Defect | Row |
+| :-- | :-- | :-: |
+| R3-RGX-33 | the theorem `O(len(target))` of RGX-GEN-03 and RGX-CDA-06 is stated for every API call but holds for one search only; iteration rescans the overshoot | BOMB-08, BOMB-31 |
+| R3-RGX-34 | no static criterion for the interval fork form; read literally `k_static` rejects `a{100000}` | BOMB-01, BOMB-12 |
+| R3-RGX-35 | RGX-PRE-07 (verify each candidate) versus RGX-CDA-18 (single pass) | BOMB-23 |
+| R3-RGX-36 | eager DFA constructions (PatternSet, `to_bytes`, comptime) have no state cap | BOMB-10 |
+| R3-RGX-37 | pattern cache bounds entries, not bytes | BOMB-25 |
+| R3-RGX-38 | no output-size or match-count limit for replace, split, find_all | BOMB-28 |
+| R3-RGX-39 | RGX-CDA-02 `m_cda <= 2 * |AST| + c0` is false once classes are counted; the per-byte constant can be `10^5` | BOMB-03, BOMB-05, BOMB-30 |
+| R3-RGX-40 | memo entries, reorder buffer and lane digests are not bounded per clone | BOMB-15, BOMB-17 |
+| R3-RGX-41 | RM budgets are per search and independent of haystack size; `pyre` cannot opt in to RM | BOMB-06, BOMB-20, BOMB-21 |
+| R3-RGX-42 | RGX-DIV-15 `ParallelRegexWorkerPool` duplicates the Section 13 partitioning; RGX-DIV-14 memo fingerprint is 64-bit | BOMB-11 |
+| R3-RGX-43 | `\X` regional-indicator parity needs an `O(run)` backward scan from a mid-run search start | BOMB-27 |
+
