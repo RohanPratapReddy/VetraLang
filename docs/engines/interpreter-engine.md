@@ -249,7 +249,7 @@ $bulk: ($name <- "interp_sise_loop"; $model <- SISE){
     $pu: {$type: "cpu"; $cores: 1; $threads: 1;};
 
     $stage: 1 <- $routine:"realtime_step"(tick){
-        ret sample_sensor_raw(tick);
+        $ret sample_sensor_raw(tick);
     };
 }
 ```
@@ -266,7 +266,7 @@ $bulk: ($name <- "interp_sime_kernel"; $model <- SIME){
     $pu: {$type: "gpu"; $cores: 1024; $threads: 2048;};
 
     $kernel: $fn:"vector_scale"(Arr[float32:2048] data, float32 scale_factor){
-        ret data * scale_factor;     # compiled directly to GPU warp instructions
+        $ret data * scale_factor;     # compiled directly to GPU warp instructions
     }
 }
 ```
@@ -280,9 +280,9 @@ $bulk: ($name <- "interp_mise_arbiter"; $model <- MISE){
     $pu: {$type: "cpu"; $cores: 3; $threads: 3;};
     $target: &actuator_output;
 
-    $stream: 1 <- $fn:"calc_a"(input){ ret input * 1.02; };
-    $stream: 2 <- $fn:"calc_b"(input){ ret input + (input * 0.02); };
-    $stream: 3 <- $fn:"calc_c"(input){ ret input * alpha_const; };
+    $stream: 1 <- $fn:"calc_a"(input){ $ret input * 1.02; };
+    $stream: 2 <- $fn:"calc_b"(input){ $ret input + (input * 0.02); };
+    $stream: 3 <- $fn:"calc_c"(input){ $ret input * alpha_const; };
 
     $vote: (mode: majority_exact, tolerance: 0.005){
         if ($consensus){
@@ -402,9 +402,9 @@ $stmac: ($name <- "interp_device_fsm"; $model <- "finite-state-machines"){
 
 ```vetra
 $pl: ($name <- "interp_stream_pl"){
-    $stage: 1 <- $fn:"ingest"(raw){ ret parse_json(raw); };
-    $stage: 2 <- $fn:"clean"(data){ ret sanitize_records(data); };
-    $stage: 3 <- $fn:"store"(clean_data){ ret db.insert(clean_data); };
+    $stage: 1 <- $fn:"ingest"(raw){ $ret parse_json(raw); };
+    $stage: 2 <- $fn:"clean"(data){ $ret sanitize_records(data); };
+    $stage: 3 <- $fn:"store"(clean_data){ $ret db.insert(clean_data); };
 }
 
 # Single-step piped execution
@@ -732,7 +732,7 @@ The Vetra Interpreter & JIT Engine ([`interpreter-engine.md`](interpreter-engine
 ## 6. Formal Asynchronous Interpreter State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Interpreter State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Interpreter State Machine Phase (E4001 compliance)
 $struct: $state_ainterp_idle {
     $field: timestamp: u64
 }
@@ -801,7 +801,7 @@ $stmac: AsyncInterpreterVMStateFSM {
 | **Hot-Path Profiling & `$spec_predict` Decode** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | Safepoint/PMU counters fire `$intr` tier-up triggers; `$intr_cycle` drives `$spec_predict` operand pre-fetch and token-bucket rate metering. |
 
 ```vetra
-// Hyper-Async Interpreter & JIT Pipeline with Minimal W^X/Deopt Sync Gates
+# Hyper-Async Interpreter & JIT Pipeline with Minimal W^X/Deopt Sync Gates
 $intr:"on_jit_tierup_threshold"(uint32 fn_id, uint64 hot_count) -> $void {
     __interp_jit__.enqueue_tier3_compile_async(fn_id, hot_count);
 }
@@ -811,10 +811,10 @@ $intr_cycle:"vm_rate_and_icache_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"eval_with_jit_async"(VmSession vm, string expr) -> Result[$handle[Value], VmError] {
-    // Hyper-Async: parse and run Tier-1/2 evaluation non-blockingly
+    # Hyper-Async: parse and run Tier-1/2 evaluation non-blockingly
     $handle[Value] res_fut <- vm.eval_async(expr);
-    // Minimal Backend Sync Gate occurs only inside JIT code-page seal (W^X + I-cache sync)
-    ret Ok(res_fut);
+    # Minimal Backend Sync Gate occurs only inside JIT code-page seal (W^X + I-cache sync)
+    $ret Ok(res_fut);
 }
 ```
 
@@ -867,8 +867,8 @@ $async $fn:"eval_with_jit_async"(VmSession vm, string expr) -> Result[$handle[Va
 
 ```vetra
 $fn:"fib"(uint64 n) -> uint64 {
-    if (n < 2) { ret n; }
-    ret fib(n - 1) + fib(n - 2);
+    if (n < 2) { $ret n; }
+    $ret fib(n - 1) + fib(n - 2);
 }
 
 $test: "tier_equivalence_fib" {

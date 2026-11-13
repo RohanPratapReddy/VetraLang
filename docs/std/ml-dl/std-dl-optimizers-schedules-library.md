@@ -299,7 +299,7 @@ $fn: run_optimized_step(
     opt.step(None)?;
     sched.step(None);
     ema.update_parameters(&net);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

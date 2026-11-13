@@ -18,14 +18,14 @@ $struct: CapabilityRule {
 
 $class: "CapabilityManifest" {
     # Rejects unauthorized Webview invoke() calls even if XSS occurs inside rendered HTML/JS
-    $fn:"from_toml"(string capabilities_toml_path) -> Result<CapabilityManifest, $list<Diagnostic>>;
+    $fn:"from_toml"(string capabilities_toml_path) -> Result[CapabilityManifest, $list<Diagnostic>];
     $fn:"check_access"($self_ref, string capability_id, string target_resource) -> bool;
 }
 
 $class: "DesktopApp" {
     $fn:"builder"(string bundle_id, CapabilityManifest acl) -> DesktopApp;
-    $fn:"emit_to_window"(&$self, string window_label, string event_name, string json_payload) -> Result<void, string>;
-    $fn:"invoke_raw"(&$self, string cmd_name, string args_json, &$buf[u8] binary_buf) -> Result<string, string>;
+    $fn:"emit_to_window"(&$self, string window_label, string event_name, string json_payload) -> Result[void, string];
+    $fn:"invoke_raw"(&$self, string cmd_name, string args_json, &$buf[u8] binary_buf) -> Result[string, string];
     $fn:"spawn_offload_worker"(&$self, string job_name, $fn() -> void work_fn) -> void; # Runs off GUI thread via $tc
 }
 ```
@@ -38,27 +38,27 @@ $class: "DesktopApp" {
 $enum: AppDirKind { Config, DataLocal, DataRoaming, Cache, Logs, Documents }
 
 $class: "AppDirs" {
-    $fn:"resolve"(string org_qualifier, string app_name, AppDirKind kind) -> Result<string, string>;
+    $fn:"resolve"(string org_qualifier, string app_name, AppDirKind kind) -> Result[string, string];
 }
 
 $class: "EncryptedLocalDb" {
     # Opens local SQLite WAL with SQLCipher AES-256-GCM page encryption
-    $fn:"open_sqlcipher"(string db_path, string master_key_hex) -> Result<EncryptedLocalDb, string>;
-    $fn:"execute_sql"(&mut $self, string sql, $list<string> bind_params) -> Result<u64, string>;
+    $fn:"open_sqlcipher"(string db_path, string master_key_hex) -> Result[EncryptedLocalDb, string];
+    $fn:"execute_sql"(&mut $self, string sql, $list<string> bind_params) -> Result[u64, string];
 }
 
 $class: "KeychainVault" {
     # Bridges macOS Keychain, Windows Credential Locker, and Linux Secret Service D-Bus
-    $fn:"open_system_vault"() -> Result<KeychainVault, string>;
-    $fn:"set_secret"(&mut $self, string service_id, string account_key, string secret_val) -> Result<void, string>;
-    $fn:"get_secret"($self_ref, string service_id, string account_key) -> Result<string, string>;
-    $fn:"delete_secret"(&mut $self, string service_id, string account_key) -> Result<void, string>;
+    $fn:"open_system_vault"() -> Result[KeychainVault, string];
+    $fn:"set_secret"(&mut $self, string service_id, string account_key, string secret_val) -> Result[void, string];
+    $fn:"get_secret"($self_ref, string service_id, string account_key) -> Result[string, string];
+    $fn:"delete_secret"(&mut $self, string service_id, string account_key) -> Result[void, string];
 }
 
 $class: "OfflineCrdtSync" {
     $fn:"new"(string local_replica_id, string remote_sync_url) -> OfflineCrdtSync;
     $fn:"record_local_mutation"(&mut $self, string table, string row_pk, u64 hlc_ts, string patch_json) -> void;
-    $fn:"sync_delta_bidirectional"(&mut $self) -> Result<(u32, u32), string>; # (pushed_ops, merged_ops)
+    $fn:"sync_delta_bidirectional"(&mut $self) -> Result[(u32, u32), string]; # (pushed_ops, merged_ops)
 }
 ```
 
@@ -97,19 +97,19 @@ $stmac: ($name <- "desktop_updater_fsm"; $model <- deterministic-finite-automato
 ```vetra
 $class: "SidecarSupervisor" {
     # Spawns bundled helper binaries inside OS Job Object / cgroup so crash never leaves orphan processes
-    $fn:"spawn_managed"(string binary_name, $list<string> args) -> Result<SidecarSupervisor, string>;
+    $fn:"spawn_managed"(string binary_name, $list<string> args) -> Result[SidecarSupervisor, string];
     $fn:"terminate_gracefully"(&mut $self, u64 timeout_ms) -> void;
 }
 
 $class: "SingleInstanceRouter" {
-    $fn:"acquire_or_forward_argv"(string mutex_id, $list<string> argv) -> Result<bool, string>; # false => handed to primary instance
-    $fn:"register_deep_link_scheme"(string scheme, $fn(string full_uri) -> void on_open) -> Result<void, string>; # "myapp://"
+    $fn:"acquire_or_forward_argv"(string mutex_id, $list<string> argv) -> Result[bool, string]; # false => handed to primary instance
+    $fn:"register_deep_link_scheme"(string scheme, $fn(string full_uri) -> void on_open) -> Result[void, string]; # "myapp://"
 }
 
 $class: "AutoUpdater" {
     $fn:"new"(string manifest_url, string ed25519_pubkey_b64) -> AutoUpdater;
-    $fn:"check_download_and_verify"(&mut $self) -> Result<bool, string>;
-    $fn:"apply_and_relaunch"(&mut $self) -> Result<void, string>;
+    $fn:"check_download_and_verify"(&mut $self) -> Result[bool, string];
+    $fn:"apply_and_relaunch"(&mut $self) -> Result[void, string];
 }
 
 $test: "desktop_capability_scope_guard_smoke" {
@@ -126,8 +126,8 @@ $test: "desktop_capability_scope_guard_smoke" {
 ```vetra
 $class: "SharedMemIpcChannel" {
     # Zero-copy ring buffer between native Vetra backend and Webview ArrayBuffer / GPU canvas
-    $fn:"create"(string channel_id, u64 ring_bytes) -> Result<SharedMemIpcChannel, string>;
-    $fn:"write_frame"(&mut $self, &$buf[u8] payload) -> Result<u64, string>;
+    $fn:"create"(string channel_id, u64 ring_bytes) -> Result[SharedMemIpcChannel, string];
+    $fn:"write_frame"(&mut $self, &$buf[u8] payload) -> Result[u64, string];
 }
 
 $export: {
@@ -213,14 +213,14 @@ at $env:$path::$default <- "std.backend.desktop" get {
     "AppDirs", "AppDirKind", "KeychainVault", "EncryptedLocalDb", "OfflineCrdtSync"
 }
 
-$fn:"open_local_workspace"() -> Result<EncryptedLocalDb, string> {
+$fn:"open_local_workspace"() -> Result[EncryptedLocalDb, string] {
     $var: string data_dir <- AppDirs::resolve("com.vetra", "studio", AppDirKind::DataLocal)?;
     $var: KeychainVault vault <- KeychainVault::open_system_vault()?;
     $var: string db_key <- vault.get_secret("com.vetra.studio", "sqlcipher_master_key")?;
     $var: EncryptedLocalDb db <- EncryptedLocalDb::open_sqlcipher("{data_dir}/workspace.db", db_key)?;
     $var: OfflineCrdtSync sync <- OfflineCrdtSync::new("laptop-01", "https://sync.example.com");
     sync.sync_delta_bidirectional()?;
-    ret Ok(db);
+    $ret Ok(db);
 }
 ```
 

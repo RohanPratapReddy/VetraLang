@@ -61,7 +61,7 @@ $struct: DiscreteSignal[T <- float64] {
     float64 sample_rate_hz;                 # fs = 1 / Ts
     i64 n_start;                            # Sample index of samples[0] (supports non-causal n < 0)
     $string channel_label;
-    $mtd:"duration_sec"($self_ref) -> float64 { ret (self.samples.len() as float64) / self.sample_rate_hz; }
+    $mtd:"duration_sec"($self_ref) -> float64 { $ret (self.samples.len() as float64) / self.sample_rate_hz; }
     $mtd:"energy"($self_ref) -> float64;    # E = sum |x[n]|^2
     $mtd:"rms"($self_ref) -> float64;       # sqrt(1/N sum |x[n]|^2)
     $mtd:"peak_dbfs"($self_ref) -> float64; # 20 * log10(max |x[n]| / full_scale)
@@ -738,9 +738,9 @@ at $env:$path::$default <- "std.signals.linearize" get .
 # Non-linear pendulum state: x = [theta, omega], dx = [omega, -(g/L)*sin(theta) - b*omega + u]
 $var: NonlinearStateSpace pendulum_nl <- NonlinearStateSpace {
     f_dynamics <- fn(&$arr[float64] x, &$arr[float64] u, float64 t) -> $arr[float64] {
-        ret [x[1], -9.81 * sin(x[0]) - 0.15 * x[1] + u[0]];
+        $ret [x[1], -9.81 * sin(x[0]) - 0.15 * x[1] + u[0]];
     },
-    h_output <- fn(&$arr[float64] x, &$arr[float64] u, float64 t) -> $arr[float64] { ret [x[0]]; },
+    h_output <- fn(&$arr[float64] x, &$arr[float64] u, float64 t) -> $arr[float64] { $ret [x[0]]; },
     num_states_n <- 2u, num_inputs_m <- 1u, num_outputs_p <- 1u, is_discrete <- false
 };
 

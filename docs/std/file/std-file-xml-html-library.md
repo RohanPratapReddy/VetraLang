@@ -187,7 +187,7 @@ $export: {
 # 4B. PYTHON `BeautifulSoup4`, `lxml`, `Selectolax` & `Trafilatura` PARITY
 
 ```vetra
-// BeautifulSoup4
+# BeautifulSoup4
 $cls: "NavigableString" { $field: str value; $mtd:"strip"($self_ref) -> str; }
 $cls: "BsComment"       { $field: str value; }
 $cls: "ResultSet"       { $field: $list[BsTag] items; $mtd:"len"($self_ref) -> usize; }
@@ -217,7 +217,7 @@ $cls: "BeautifulSoup" {
     $mtd:"new_tag"(&mut self, str name, Option[$dict[str, str]] attrs <- None) -> BsTag;
 }
 
-// lxml (etree & html)
+# lxml (etree & html)
 $cls: "LxmlXPath"     { $static $method: "new"(str path, Option[$dict[str, str]] namespaces <- None) -> Result[LxmlXPath, XmlParseError]; $mtd:"evaluate"($self_ref, &XmlElement node) -> Any; }
 $cls: "LxmlXSLT"      { $static $method: "new"(&XmlElement xslt_doc) -> Result[LxmlXSLT, XmlParseError]; $mtd:"apply"($self_ref, &ElementTree doc) -> ElementTree; }
 $cls: "LxmlXMLSchema" { $static $method: "new"(&XmlElement schema_doc) -> Result[LxmlXMLSchema, XmlParseError]; $mtd:"validate"($self_ref, &ElementTree doc) -> bool; }
@@ -236,7 +236,7 @@ $cls: "LxmlHtml" {
     $static $method: "make_links_absolute"(&mut XmlElement elem, str base_url) -> void;
 }
 
-// Selectolax (lexbor & modest C engines)
+# Selectolax (lexbor & modest C engines)
 $cls: "SelectolaxSelector" { $static $method: "new"(str query) -> SelectolaxSelector; $mtd:"matches"($self_ref, &SelectolaxNode node) -> bool; }
 
 $cls: "SelectolaxNode" {
@@ -268,7 +268,7 @@ $cls: "SelectolaxParser" {
 $cls: "LexborHTMLParser" { $static $method: "new"(str html) -> LexborHTMLParser; $mtd:"css"($self_ref, str q) -> $list[SelectolaxNode]; $mtd:"css_first"($self_ref, str q) -> Option[SelectolaxNode]; }
 $cls: "ModestHTMLParser" { $static $method: "new"(str html) -> ModestHTMLParser; $mtd:"css"($self_ref, str q) -> $list[SelectolaxNode]; $mtd:"css_first"($self_ref, str q) -> Option[SelectolaxNode]; }
 
-// Trafilatura Automatic Web Article & Metadata Extraction
+# Trafilatura Automatic Web Article & Metadata Extraction
 $struct: TrafilaturaDocument {
     Option[str] title;
     Option[str] author;

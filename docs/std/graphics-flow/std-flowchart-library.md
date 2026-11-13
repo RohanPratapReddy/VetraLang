@@ -793,11 +793,11 @@ $stmac: ($name <- "session_auth_fsm"; $model <- "finite-state-machines") {
 # External class, container, and function passed INTO the flowchart
 $cls: "RateLimiter" {
     $attr: $max_rps: u32;
-    $mtd: "allow"($self_mut, u64 client_id) -> bool { ret client_id != 0; }
+    $mtd: "allow"($self_mut, u64 client_id) -> bool { $ret client_id != 0; }
 }
 
 $fn:"enrich_record"(OrderItem item, u32 tax_bps) -> CleanOrder {
-    ret CleanOrder { $id: item.id; $total_cents: item.price + ((item.price * tax_bps) // 10000); };
+    $ret CleanOrder { $id: item.id; $total_cents: item.price + ((item.price * tax_bps) // 10000); };
 }
 
 $var: RateLimiter global_limiter <- RateLimiter::new($max_rps <- 10000);

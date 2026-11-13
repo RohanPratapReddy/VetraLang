@@ -42,13 +42,13 @@ $struct: CompressionMetrics {
 }
 
 $interface: CompressStream {
-    $fn:"write_chunk"(&$buf[u8] uncompressed_chunk) -> Result<u64, string>;
-    $fn:"flush"() -> Result<void, string>;
-    $fn:"finish"() -> Result<CompressionMetrics, string>;
+    $fn:"write_chunk"(&$buf[u8] uncompressed_chunk) -> Result[u64, string];
+    $fn:"flush"() -> Result[void, string];
+    $fn:"finish"() -> Result[CompressionMetrics, string];
 }
 
 $interface: DecompressStream {
-    $fn:"read_chunk"(&mut $buf[u8] output_buffer) -> Result<u64, string>;
+    $fn:"read_chunk"(&mut $buf[u8] output_buffer) -> Result[u64, string];
 }
 ```
 
@@ -60,8 +60,8 @@ $interface: DecompressStream {
 Optimized for real-time memory buses and network packet streams:
 ```vetra
 $class: "Lz4Codec" {
-    $fn:"compress"(mut $buf[u8] src, mut $buf[u8] dst) -> Result<u64, string>;
-    $fn:"decompress"(mut $buf[u8] src, mut $buf[u8] dst) -> Result<u64, string>;
+    $fn:"compress"(mut $buf[u8] src, mut $buf[u8] dst) -> Result[u64, string];
+    $fn:"decompress"(mut $buf[u8] src, mut $buf[u8] dst) -> Result[u64, string];
     $fn:"compress_stream"($std::io::Writer sink) -> CompressStream;
 }
 ```
@@ -71,9 +71,9 @@ Combines LZ77 sliding matches with asymmetric numeral systems (tANS):
 ```vetra
 $class: "ZstdCodec" {
     $fn:"new"(CompressionConfig config) -> ZstdCodec;
-    $fn:"compress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result<u64, string>;
-    $fn:"decompress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result<u64, string>;
-    $fn:"train_dictionary"($list<&$buf[u8]> samples, u64 dict_size) -> Result<$buf[u8], string>;
+    $fn:"compress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result[u64, string];
+    $fn:"decompress"(&$buf[u8] src, &mut $buf[u8] dst) -> Result[u64, string];
+    $fn:"train_dictionary"($list<&$buf[u8]> samples, u64 dict_size) -> Result[$buf[u8], string];
 }
 ```
 
@@ -83,24 +83,24 @@ $class: "ZstdCodec" {
 Implements the `deflate`, `snappy`, and `brotli` sub-namespaces alongside full Python stdlib compression parity (`zlib`, `gzip`, `bz2`, `lzma`, `compression.zstd`):
 ```vetra
 $class: "DeflateCodec" {
-    $fn:"compress_gzip"(&$buf[u8] src, u8 level) -> Result<$buf[u8], string>;
-    $fn:"decompress_gzip"(&$buf[u8] src) -> Result<$buf[u8], string>;
+    $fn:"compress_gzip"(&$buf[u8] src, u8 level) -> Result[$buf[u8], string];
+    $fn:"decompress_gzip"(&$buf[u8] src) -> Result[$buf[u8], string];
 }
 
 $class: "SnappyCodec" {
-    $fn:"compress_framed"(&$buf[u8] src) -> Result<$buf[u8], string>;
-    $fn:"uncompress_framed"(&$buf[u8] src) -> Result<$buf[u8], string>;
+    $fn:"compress_framed"(&$buf[u8] src) -> Result[$buf[u8], string];
+    $fn:"uncompress_framed"(&$buf[u8] src) -> Result[$buf[u8], string];
     $fn:"max_compressed_length"(u64 source_bytes) -> u64;
 }
 
 $class: "BrotliCodec" {
-    $fn:"compress_web"(&$buf[u8] src, u32 quality, u32 lgwin) -> Result<$buf[u8], string>;
-    $fn:"decompress_web"(&$buf[u8] src) -> Result<$buf[u8], string>;
+    $fn:"compress_web"(&$buf[u8] src, u32 quality, u32 lgwin) -> Result[$buf[u8], string];
+    $fn:"decompress_web"(&$buf[u8] src) -> Result[$buf[u8], string];
 }
 
 $class: "ZlibCodec" {                          # Python zlib parity
-    $fn:"compress"(&$buf[u8] data, i32 level <- -1, i32 wbits <- 15) -> Result<$buf[u8], string>;
-    $fn:"decompress"(&$buf[u8] data, i32 wbits <- 15) -> Result<$buf[u8], string>;
+    $fn:"compress"(&$buf[u8] data, i32 level <- -1, i32 wbits <- 15) -> Result[$buf[u8], string];
+    $fn:"decompress"(&$buf[u8] data, i32 wbits <- 15) -> Result[$buf[u8], string];
     $fn:"compressobj"(i32 level <- -1, i32 wbits <- 15) -> CompressStream;
     $fn:"decompressobj"(i32 wbits <- 15) -> DecompressStream;
     $fn:"adler32"(&$buf[u8] data, u32 value <- 1) -> u32;
@@ -108,17 +108,17 @@ $class: "ZlibCodec" {                          # Python zlib parity
 }
 
 $class: "GzipFile" {                           # Python gzip.GzipFile / gzip.open parity
-    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result<GzipFile, string>;
-    $fn:"read"(i64 size <- -1) -> Result<$buf[u8], string>;
-    $fn:"write"(&$buf[u8] data) -> Result<u64, string>;
-    $fn:"flush"() -> Result<void, string>;
+    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result[GzipFile, string];
+    $fn:"read"(i64 size <- -1) -> Result[$buf[u8], string];
+    $fn:"write"(&$buf[u8] data) -> Result[u64, string];
+    $fn:"flush"() -> Result[void, string];
     $fn:"close"() -> void;
 }
 
 $class: "Bz2File" {                            # Python bz2.BZ2File / BZ2Compressor / BZ2Decompressor parity
-    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result<Bz2File, string>;
-    $fn:"compress"(&$buf[u8] data, u8 compresslevel <- 9) -> Result<$buf[u8], string>;
-    $fn:"decompress"(&$buf[u8] data) -> Result<$buf[u8], string>;
+    $fn:"open"(string filename, string mode <- "rb", u8 compresslevel <- 9) -> Result[Bz2File, string];
+    $fn:"compress"(&$buf[u8] data, u8 compresslevel <- 9) -> Result[$buf[u8], string];
+    $fn:"decompress"(&$buf[u8] data) -> Result[$buf[u8], string];
     $fn:"close"() -> void;
 }
 
@@ -126,16 +126,16 @@ $enum: LzmaFormat : u8 { FORMAT_AUTO = 0, FORMAT_XZ = 1, FORMAT_ALONE = 2, FORMA
 $enum: LzmaCheck  : u8 { CHECK_NONE = 0, CHECK_CRC32 = 1, CHECK_CRC64 = 4, CHECK_SHA256 = 10 }
 
 $class: "LzmaFile" {                           # Python lzma.LZMAFile / LZMACompressor / LZMADecompressor parity
-    $fn:"open"(string filename, string mode <- "rb", LzmaFormat format <- LzmaFormat::FORMAT_AUTO, LzmaCheck check <- LzmaCheck::CHECK_CRC64) -> Result<LzmaFile, string>;
-    $fn:"compress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_XZ, i32 preset <- 6) -> Result<$buf[u8], string>;
-    $fn:"decompress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_AUTO) -> Result<$buf[u8], string>;
+    $fn:"open"(string filename, string mode <- "rb", LzmaFormat format <- LzmaFormat::FORMAT_AUTO, LzmaCheck check <- LzmaCheck::CHECK_CRC64) -> Result[LzmaFile, string];
+    $fn:"compress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_XZ, i32 preset <- 6) -> Result[$buf[u8], string];
+    $fn:"decompress"(&$buf[u8] data, LzmaFormat format <- LzmaFormat::FORMAT_AUTO) -> Result[$buf[u8], string];
     $fn:"close"() -> void;
 }
 
 $class: "ZstdFile" {                           # Python 3.14 compression.zstd.ZstdFile parity
-    $fn:"open"(string filename, string mode <- "rb", i32 level <- 3, Option<&$buf[u8]> zstd_dict <- None) -> Result<ZstdFile, string>;
-    $fn:"read"(i64 size <- -1) -> Result<$buf[u8], string>;
-    $fn:"write"(&$buf[u8] data) -> Result<u64, string>;
+    $fn:"open"(string filename, string mode <- "rb", i32 level <- 3, Option<&$buf[u8]> zstd_dict <- None) -> Result[ZstdFile, string];
+    $fn:"read"(i64 size <- -1) -> Result[$buf[u8], string];
+    $fn:"write"(&$buf[u8] data) -> Result[u64, string];
     $fn:"close"() -> void;
 }
 ```
@@ -156,14 +156,14 @@ $struct: ArchiveEntry {
 
 $class: "TarArchive" {
     $fn:"create"($std::io::Writer output_stream) -> TarArchive;
-    $fn:"append_file"(string archive_path, &$buf[u8] content) -> Result<void, string>;
-    $fn:"extract_all"(string destination_directory) -> Result<u64, string>;
+    $fn:"append_file"(string archive_path, &$buf[u8] content) -> Result[void, string];
+    $fn:"extract_all"(string destination_directory) -> Result[u64, string];
 }
 
 $class: "ZipArchive" {
-    $fn:"open_central_directory"(&$buf[u8] zip_bytes) -> Result<ZipArchive, string>;
+    $fn:"open_central_directory"(&$buf[u8] zip_bytes) -> Result[ZipArchive, string];
     $fn:"list_entries"() -> $list<ArchiveEntry>;
-    $fn:"extract_entry"(string name) -> Result<$buf[u8], string>;
+    $fn:"extract_entry"(string name) -> Result[$buf[u8], string];
 }
 ```
 
@@ -295,16 +295,16 @@ at $env:$path::$default <- "std.compress" get { "Lz4Codec" }
 
 $fn:"compress_network_packet"(mut $buf[u8] packet_data) -> $buf[u8] {
     $var: $buf[u8] out_buf <- $buf[u8].new(packet_data.len());
-    $var: Result<u64, string> res <- Lz4Codec.compress(packet_data, out_buf);
+    $var: Result[u64, string] res <- Lz4Codec.compress(packet_data, out_buf);
 
     $match (res) {
         Ok(compressed_len) -> {
             $std::io::println("Compressed from {packet_data.len()} to {compressed_len} bytes");
-            ret out_buf.slice(0, compressed_len);
+            $ret out_buf.slice(0, compressed_len);
         },
         Err(err) -> {
             $std::io::println("LZ4 compression failed: {err}");
-            ret packet_data;
+            $ret packet_data;
         }
     }
 }
@@ -392,6 +392,6 @@ $fn:"zstd_roundtrip_check"(&$buf[u8] payload) -> Result[bool, string] {
     $var: u64 c_len <- codec.compress(payload, &mut compressed)?;
     $var: $buf[u8] restored <- $buf[u8].new(payload.len());
     $var: u64 d_len <- codec.decompress(compressed.slice(0u, c_len), &mut restored)?;
-    ret Ok(d_len == payload.len());
+    $ret Ok(d_len == payload.len());
 }
 ```

@@ -61,8 +61,8 @@ $class: "Command" {
     $fn:"stdin"(StdioConfig config) -> &mut Command;
     $fn:"stdout"(StdioConfig config) -> &mut Command;
     $fn:"stderr"(StdioConfig config) -> &mut Command;
-    $fn:"spawn"() -> Result<ChildProcess, string>;
-    $fn:"output"() -> Result<ProcessOutput, string>;
+    $fn:"spawn"() -> Result[ChildProcess, string];
+    $fn:"output"() -> Result[ProcessOutput, string];
 }
 
 $class: "ChildProcess" {
@@ -72,14 +72,14 @@ $class: "ChildProcess" {
     $field: Option<$std::io::Reader>: stderr_pipe;
 
     $fn:"id"() -> u32;
-    $fn:"wait"() -> Result<ExitStatus, string>;
-    $fn:"try_wait"() -> Result<Option<ExitStatus>, string>;
-    $fn:"kill"() -> Result<void, string>;
+    $fn:"wait"() -> Result[ExitStatus, string];
+    $fn:"try_wait"() -> Result[Option<ExitStatus>, string];
+    $fn:"kill"() -> Result[void, string];
 }
 
 # Canonical top-level convenience subprocess helpers (aligned with vetra-cli-architecture-and-commands.md, GAP-CLI-05)
 $fn:"run"(string cmd) -> int32;
-$fn:"run_capture"(string cmd) -> Result<ProcessOutput, ProcessError>;
+$fn:"run_capture"(string cmd) -> Result[ProcessOutput, ProcessError];
 ```
 
 - **`run(cmd: string) -> int32`**: Executes `cmd` via the host shell/process launcher inheriting `stdin`/`stdout`/`stderr`, returning the child's exit status (`0`–`127`, or `128 + signo` on signal termination; returns `-1` if process creation itself fails).
@@ -99,8 +99,8 @@ $class: "SharedMemoryChannel"[T] {
     $field: $atomic[u64]* write_head;
     $field: $atomic[u64]* read_head;
 
-    $fn:"create"(string name, u64 capacity_bytes) -> Result<SharedMemoryChannel[T], string>;
-    $fn:"open"(string name) -> Result<SharedMemoryChannel[T], string>;
+    $fn:"create"(string name, u64 capacity_bytes) -> Result[SharedMemoryChannel[T], string];
+    $fn:"open"(string name) -> Result[SharedMemoryChannel[T], string];
     $fn:"send"(T message) -> bool;
     $fn:"recv"() -> Option<T>;
     $fn:"unlink"() -> void;
@@ -116,10 +116,10 @@ $class: "UnixDomainSocket" {
     $field: string socket_path;
     $field: i32 raw_fd;
 
-    $fn:"bind_listener"(string path) -> Result<UnixDomainSocket, string>;
-    $fn:"connect"(string path) -> Result<UnixDomainSocket, string>;
-    $fn:"send_with_fd"(&$buf[u8] payload, i32 passed_fd) -> Result<u64, string>;
-    $fn:"recv_with_fd"(&mut $buf[u8] buf) -> Result<(u64, Option<i32>), string>;
+    $fn:"bind_listener"(string path) -> Result[UnixDomainSocket, string];
+    $fn:"connect"(string path) -> Result[UnixDomainSocket, string];
+    $fn:"send_with_fd"(&$buf[u8] payload, i32 passed_fd) -> Result[u64, string];
+    $fn:"recv_with_fd"(&mut $buf[u8] buf) -> Result[(u64, Option<i32>), string];
 }
 ```
 
@@ -137,9 +137,9 @@ $struct: CpuMask {
 $class: "ProcessAffinityManager" {
     $fn:"get_current_cpu"() -> u32;
     $fn:"get_numa_node"() -> u32;
-    $fn:"set_thread_affinity"(CpuMask mask) -> Result<void, string>;
-    $fn:"pin_to_core"(u32 core_id) -> Result<void, string>;
-    $fn:"bind_to_numa_node"(u32 numa_node) -> Result<void, string>;
+    $fn:"set_thread_affinity"(CpuMask mask) -> Result[void, string];
+    $fn:"pin_to_core"(u32 core_id) -> Result[void, string];
+    $fn:"bind_to_numa_node"(u32 numa_node) -> Result[void, string];
 }
 ```
 
@@ -157,7 +157,7 @@ $enum: SignalType {
 }
 
 $fn:"register_signal_handler"(SignalType signal, fn(SignalType) -> void handler) -> void;
-$fn:"set_resource_limit"(string resource_name, u64 soft_limit, u64 hard_limit) -> Result<void, string>;
+$fn:"set_resource_limit"(string resource_name, u64 soft_limit, u64 hard_limit) -> Result[void, string];
 ```
 
 ---
@@ -248,12 +248,12 @@ $struct: SmtTopology {
     $smt_enabled: bool;
 }
 
-$fn:"pin_to_smt_sibling"(uint32 core_id, bool use_sibling) -> Result<void, string> {
-    ret Ok(());
+$fn:"pin_to_smt_sibling"(uint32 core_id, bool use_sibling) -> Result[void, string] {
+    $ret Ok(());
 }
 
-$fn:"isolate_worker_cluster"(CpuMask cluster_mask, string pool_name) -> Result<void, string> {
-    ret Ok(());
+$fn:"isolate_worker_cluster"(CpuMask cluster_mask, string pool_name) -> Result[void, string] {
+    $ret Ok(());
 }
 ```
 
@@ -311,7 +311,7 @@ at $env:$path::$default <- "std.process" get { "ProcessAffinityManager" }
 
 $fn:"initialize_isolated_worker"() -> void {
     # Pin current worker thread exclusively to physical CPU core #3
-    $var: Result<void, string> res <- ProcessAffinityManager.pin_to_core(3);
+    $var: Result[void, string] res <- ProcessAffinityManager.pin_to_core(3);
     $match (res) {
         Ok(_) -> {
             u32 current_cpu <- ProcessAffinityManager.get_current_cpu();
@@ -332,7 +332,7 @@ $fn:"run_git_status"() -> void {
     cmd.arg("status").arg("--short");
     cmd.stdout(StdioConfig.Piped);
 
-    $var: Result<ChildProcess, string> child_res <- cmd.spawn();
+    $var: Result[ChildProcess, string] child_res <- cmd.spawn();
     $match (child_res) {
         Ok(child) -> {
             $var: ExitStatus status <- child.wait().unwrap();
@@ -386,21 +386,21 @@ $class: "CommandExt" {
     $fn:"current_dir"(&mut Command self, string dir) -> &mut Command;
     $fn:"env_clear"(&mut Command self) -> &mut Command;
     $fn:"env_remove"(&mut Command self, string key) -> &mut Command;
-    $fn:"pre_exec"(&mut Command self, fn() -> Result<void, ProcessError> hook) -> &mut Command; # Runs after fork, before exec
-    $fn:"spawn_in_new_pgid"(&mut Command self) -> Result<ChildProcess, ProcessError>;
+    $fn:"pre_exec"(&mut Command self, fn() -> Result[void, ProcessError] hook) -> &mut Command; # Runs after fork, before exec
+    $fn:"spawn_in_new_pgid"(&mut Command self) -> Result[ChildProcess, ProcessError];
 }
 
 $class: "ChildProcessExt" {
-    $fn:"wait_timeout"(&mut ChildProcess self, u32 timeout_ms) -> Result<Option<ExitStatus>, ProcessError>;
-    $fn:"wait_with_rusage"(&mut ChildProcess self) -> Result<(ExitStatus, ResourceUsage), ProcessError>;
-    $fn:"send_signal"(&ChildProcess self, SignalType sig) -> Result<void, ProcessError>;
-    $fn:"kill_process_group"(&ChildProcess self) -> Result<void, ProcessError>;
+    $fn:"wait_timeout"(&mut ChildProcess self, u32 timeout_ms) -> Result[Option<ExitStatus>, ProcessError];
+    $fn:"wait_with_rusage"(&mut ChildProcess self) -> Result[(ExitStatus, ResourceUsage), ProcessError];
+    $fn:"send_signal"(&ChildProcess self, SignalType sig) -> Result[void, ProcessError];
+    $fn:"kill_process_group"(&ChildProcess self) -> Result[void, ProcessError];
 }
 
 $class: "ProcessAffinityManagerExt" {
     $fn:"available_cpus"() -> CpuMask;
     $fn:"numa_node_count"() -> u32;
-    $fn:"set_process_affinity"(u32 pid, CpuMask mask) -> Result<void, ProcessError>;
+    $fn:"set_process_affinity"(u32 pid, CpuMask mask) -> Result[void, ProcessError];
     $fn:"get_smt_topology"() -> SmtTopology;
 }
 ```

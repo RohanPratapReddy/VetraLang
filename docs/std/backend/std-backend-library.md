@@ -122,7 +122,7 @@ $struct: HttpRequest {
 
     $fn:"header"($self_ref, string name) -> Option<string>;
     $fn:"cookie"($self_ref, string name) -> Option<string>;
-    $fn:"json<T>"($self_ref) -> Result<T, string>;
+    $fn:"json<T>"($self_ref) -> Result[T, string];
 }
 
 $struct: HttpResponse {
@@ -144,7 +144,7 @@ $class: "HttpServer" {
     $fn:"with_http3_quic"($self, bool enabled) -> HttpServer;
     $fn:"layer"($self, Middleware mw) -> HttpServer;
     $fn:"with_graceful_shutdown"($self, u64 drain_timeout_ms) -> HttpServer;
-    $fn:"serve"($self, $fn(HttpRequest) -> HttpResponse root_handler) -> Result<void, string>;
+    $fn:"serve"($self, $fn(HttpRequest) -> HttpResponse root_handler) -> Result[void, string];
 }
 ```
 
@@ -177,8 +177,8 @@ $class: "DiContainer" {
     $fn:"new"() -> DiContainer;
     $fn:"register<T>"(&mut $self, DiLifetime lifetime, $fn(&DiContainer) -> T factory) -> void;
     $fn:"override_for_test<T>"(&mut $self, T mock_instance) -> void;
-    $fn:"resolve<T>"($self_ref) -> Result<T, string>;
-    $fn:"verify_acyclic"($self_ref) -> Result<void, string>;
+    $fn:"resolve<T>"($self_ref) -> Result[T, string];
+    $fn:"verify_acyclic"($self_ref) -> Result[void, string];
 }
 ```
 
@@ -230,11 +230,11 @@ $export: {
 at $env:$path::$default <- "std.backend.fullstack" get .
 
 $@ServerAction
-$fn:"publish_article"(string slug, string markdown_body) -> Result<void, string> {
+$fn:"publish_article"(string slug, string markdown_body) -> Result[void, string] {
     save_article_to_db(slug, markdown_body)?;
     RevalidateTag::purge("articles-list");
     RevalidateTag::purge_path(format("/blog/{}", slug));
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -249,8 +249,8 @@ $struct: CreateOrderReq {
 }
 
 $@Post(path <- "/orders", status <- 201, tags <- ["Orders"])
-$fn:"create_order"(JsonBody<CreateOrderReq> payload, Depends<OrderService> svc) -> Result<HttpResponse, ProblemDetails> {
-    ret Ok(HttpResponse::ok_json(&svc.place_order(&payload.data)?));
+$fn:"create_order"(JsonBody<CreateOrderReq> payload, Depends<OrderService> svc) -> Result[HttpResponse, ProblemDetails] {
+    $ret Ok(HttpResponse::ok_json(&svc.place_order(&payload.data)?));
 }
 ```
 
@@ -279,8 +279,8 @@ $var: $list<Invoice> overdue <- Invoice::objects()
 at $env:$path::$default <- "std.backend.desktop" get .
 
 $@DesktopCommand(capability <- "vault:read")
-$fn:"unlock_workspace_secret"(string key_name, KeychainVault &vault) -> Result<string, string> {
-    ret vault.get_secret("com.registrar.studio", key_name);
+$fn:"unlock_workspace_secret"(string key_name, KeychainVault &vault) -> Result[string, string] {
+    $ret vault.get_secret("com.registrar.studio", key_name);
 }
 ```
 
@@ -365,13 +365,13 @@ $struct: ServerLimits {
 }
 
 $class: "ReverseProxyUpstream" {
-    $fn:"new"(string upstream_base_url, u64 timeout_ms) -> Result<ReverseProxyUpstream, BackendError>;
-    $fn:"forward"(&ReverseProxyUpstream self, HttpRequest req) -> Result<HttpResponse, BackendError>;
+    $fn:"new"(string upstream_base_url, u64 timeout_ms) -> Result[ReverseProxyUpstream, BackendError];
+    $fn:"forward"(&ReverseProxyUpstream self, HttpRequest req) -> Result[HttpResponse, BackendError];
     $fn:"with_health_check"(&mut ReverseProxyUpstream self, string path, u64 interval_ms) -> void;
 }
 
 $class: "ZeroCopySendfileHandler" {
-    $fn:"serve_file"(string file_path, &HttpRequest req, bool enable_range_requests) -> Result<HttpResponse, BackendError>;
+    $fn:"serve_file"(string file_path, &HttpRequest req, bool enable_range_requests) -> Result[HttpResponse, BackendError];
     $fn:"serve_static_dir"(string url_prefix, string root_dir, u32 cache_max_age_secs) -> $fn(HttpRequest) -> HttpResponse;
 }
 ```

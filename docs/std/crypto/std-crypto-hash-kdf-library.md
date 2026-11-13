@@ -53,7 +53,7 @@ $struct: MerkleProof { u64 leaf_index; $list<$buf[u8, 32]> audit_siblings; }
 $class: "MerkleTree" {
     $fn:"build"(HashAlg alg, &$list<$buf[u8]> leaves) -> MerkleTree;
     $fn:"root_hash"($self_ref) -> $buf[u8, 32];
-    $fn:"prove_inclusion"($self_ref, u64 leaf_idx) -> Result<MerkleProof, string>;
+    $fn:"prove_inclusion"($self_ref, u64 leaf_idx) -> Result[MerkleProof, string];
     $fn:"verify_inclusion"(HashAlg alg, &$buf[u8, 32] root, &$buf[u8] leaf, &MerkleProof proof) -> bool;
 }
 ```
@@ -101,9 +101,9 @@ $enum: Argon2Variant { Argon2d, Argon2i, Argon2id }
 
 $class: "Argon2" {
     # RFC 9106 memory-hard password & key derivation
-    $fn:"hash_encoded"(Argon2Variant v, &$buf[u8] pwd, u32 mem_kib, u32 iters, u32 parallelism) -> Result<string, string>;
+    $fn:"hash_encoded"(Argon2Variant v, &$buf[u8] pwd, u32 mem_kib, u32 iters, u32 parallelism) -> Result[string, string];
     $fn:"verify_encoded"[$const_time](&$buf[u8] pwd, string phc_hash) -> bool;
-    $fn:"derive_key"(&$buf[u8] pwd, &$buf[u8] salt, u32 mem_kib, u32 iters, u32 lanes) -> Result<Zeroizing<$buf[u8, 32]>, string>;
+    $fn:"derive_key"(&$buf[u8] pwd, &$buf[u8] salt, u32 mem_kib, u32 iters, u32 lanes) -> Result[Zeroizing<$buf[u8, 32]>, string];
 }
 
 $class: "Pbkdf2" {
@@ -111,15 +111,15 @@ $class: "Pbkdf2" {
 }
 
 $class: "Scrypt" {
-    $fn:"derive"(&$buf[u8] pwd, &$buf[u8] salt, u32 log_n, u32 r, u32 p, u32 out_len) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"derive"(&$buf[u8] pwd, &$buf[u8] salt, u32 log_n, u32 r, u32 p, u32 out_len) -> Result[Zeroizing<$buf[u8]>, string];
 }
 
 # Finite-Field GF(256) Threshold Secret Sharing (Shamir)
 $struct: SecretShare { u8 share_index_x; $buf[u8] y_bytes; }
 
 $class: "ShamirSecretShare" {
-    $fn:"split"(&$buf[u8] secret, u8 threshold_k, u8 total_n) -> Result<$list<SecretShare>, string>;
-    $fn:"combine"(&$list<SecretShare> k_shares) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"split"(&$buf[u8] secret, u8 threshold_k, u8 total_n) -> Result[$list<SecretShare>, string];
+    $fn:"combine"(&$list<SecretShare> k_shares) -> Result[Zeroizing<$buf[u8]>, string];
 }
 
 $test: "crypto_hash_merkle_and_hkdf_smoke" {
@@ -194,9 +194,9 @@ $stmac: ($name <- "CryptoHashKdfStateMachine"; $model <- deterministic-finite-au
 > Exhaustive standard library surface aligning `$std::crypto::hash`, `$std::crypto::mac`, `$std::crypto::kdf`, and `$std::crypto::twofactor` with Python's `cryptography` (`PyCA`) and `hashlib`. Note: `Poly1305` (`mac`) and `Scrypt` (`kdf`) are defined in Sections 2–3 above and satisfy the MAC and `KeyDerivationFunction` contracts below.
 
 ```vetra
-// ==========================================
-// A. PyCA HashAlgorithm Traits & Concrete Hash Classes (hashes)
-// ==========================================
+# ==========================================
+# A. PyCA HashAlgorithm Traits & Concrete Hash Classes (hashes)
+# ==========================================
 $trait: HashAlgorithm {
     $fn:"name"(&self) -> str;
     $fn:"digest_size"(&self) -> usize;
@@ -209,10 +209,10 @@ $trait: ExtendableOutputFunction {
 
 $trait: HashContext {
     $fn:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $fn:"update"(&mut self, &$buf[u8] data) -> Result<void, AlreadyFinalized>;
-    $fn:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result<usize, AlreadyFinalized>;
-    $fn:"finalize"(&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
-    $fn:"copy"(&self) -> Result<Box<dyn HashContext>, AlreadyFinalized>;
+    $fn:"update"(&mut self, &$buf[u8] data) -> Result[void, AlreadyFinalized];
+    $fn:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];
+    $fn:"finalize"(&mut self) -> Result[Vec<u8>, AlreadyFinalized];
+    $fn:"copy"(&self) -> Result[Box<dyn HashContext>, AlreadyFinalized];
 }
 
 $cls: "SHA1"       $impl HashAlgorithm { $mtd:"name"() -> str { $ret "sha1"; }       $mtd:"digest_size"() -> usize { $ret 20usize; } $mtd:"block_size"() -> Option<usize> { $ret Some(64usize); } }
@@ -231,7 +231,7 @@ $cls: "MD5"        $impl HashAlgorithm { $mtd:"name"() -> str { $ret "md5"; }   
 
 $cls: "BLAKE2b" $impl HashAlgorithm {
     usize digest_size;
-    $static $method: "new"(usize digest_size <- 64usize) -> Result<BLAKE2b, InvalidKey>;
+    $static $method: "new"(usize digest_size <- 64usize) -> Result[BLAKE2b, InvalidKey];
     $mtd:"name"() -> str { $ret "blake2b"; }
     $mtd:"digest_size"() -> usize { $ret self.digest_size; }
     $mtd:"block_size"() -> Option<usize> { $ret Some(128usize); }
@@ -239,7 +239,7 @@ $cls: "BLAKE2b" $impl HashAlgorithm {
 
 $cls: "BLAKE2s" $impl HashAlgorithm {
     usize digest_size;
-    $static $method: "new"(usize digest_size <- 32usize) -> Result<BLAKE2s, InvalidKey>;
+    $static $method: "new"(usize digest_size <- 32usize) -> Result[BLAKE2s, InvalidKey];
     $mtd:"name"() -> str { $ret "blake2s"; }
     $mtd:"digest_size"() -> usize { $ret self.digest_size; }
     $mtd:"block_size"() -> Option<usize> { $ret Some(64usize); }
@@ -262,32 +262,32 @@ $cls: "SHAKE256" $impl HashAlgorithm, ExtendableOutputFunction {
 }
 
 $cls: "Hash" $impl HashContext {
-    $static $method: "new"(&dyn HashAlgorithm algorithm) -> Result<Hash, UnsupportedAlgorithm>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm) -> Result[Hash, UnsupportedAlgorithm];
     $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $mtd:"update"(&mut self, &$buf[u8] data) -> Result<void, AlreadyFinalized>;
-    $mtd:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result<usize, AlreadyFinalized>;
-    $mtd:"finalize"(&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"copy"(&self) -> Result<Hash, AlreadyFinalized>;
+    $mtd:"update"(&mut self, &$buf[u8] data) -> Result[void, AlreadyFinalized];
+    $mtd:"update_into"(&mut self, &$buf[u8] data, &mut $buf[u8] buf) -> Result[usize, AlreadyFinalized];
+    $mtd:"finalize"(&mut self) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"copy"(&self) -> Result[Hash, AlreadyFinalized];
 }
 
 $cls: "XOFHash" {
-    $static $method: "new"(&dyn ExtendableOutputFunction algorithm) -> Result<XOFHash, UnsupportedAlgorithm>;
+    $static $method: "new"(&dyn ExtendableOutputFunction algorithm) -> Result[XOFHash, UnsupportedAlgorithm];
     $mtd:"algorithm"(&self) -> &dyn ExtendableOutputFunction;
-    $mtd:"update"(&mut self, &$buf[u8] data) -> Result<void, AlreadyFinalized>;
-    $mtd:"squeeze"(&mut self, usize length) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"copy"(&self) -> Result<XOFHash, AlreadyFinalized>;
+    $mtd:"update"(&mut self, &$buf[u8] data) -> Result[void, AlreadyFinalized];
+    $mtd:"squeeze"(&mut self, usize length) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"copy"(&self) -> Result[XOFHash, AlreadyFinalized];
 }
 
-// ==========================================
-// B. Python hashlib Standard-Library Parity
-// ==========================================
+# ==========================================
+# B. Python hashlib Standard-Library Parity
+# ==========================================
 $cls: "Hashlib" {
     $static $method: "algorithms_guaranteed"() -> Vec<str>;
     $static $method: "algorithms_available"() -> Vec<str>;
-    $static $method: "new"(str name, &$buf[u8] data <- b"") -> Result<Hash, UnsupportedAlgorithm>;
-    $static $method: "file_digest"(str path, str digest <- "sha256") -> Result<Vec<u8>, UnsupportedAlgorithm>;
-    $static $method: "pbkdf2_hmac"[$const_time](str hash_name, &$buf[u8] password, &$buf[u8] salt, u32 iterations, Option<usize> dklen <- None) -> Result<Vec<u8>, UnsupportedAlgorithm>;
-    $static $method: "scrypt"[$const_time](&$buf[u8] password, &$buf[u8] salt, u32 n, u32 r, u32 p, u64 maxmem <- 33554432u64, usize dklen <- 64usize) -> Result<Vec<u8>, InvalidKey>;
+    $static $method: "new"(str name, &$buf[u8] data <- b"") -> Result[Hash, UnsupportedAlgorithm];
+    $static $method: "file_digest"(str path, str digest <- "sha256") -> Result[Vec<u8>, UnsupportedAlgorithm];
+    $static $method: "pbkdf2_hmac"[$const_time](str hash_name, &$buf[u8] password, &$buf[u8] salt, u32 iterations, Option<usize> dklen <- None) -> Result[Vec<u8>, UnsupportedAlgorithm];
+    $static $method: "scrypt"[$const_time](&$buf[u8] password, &$buf[u8] salt, u32 n, u32 r, u32 p, u64 maxmem <- 33554432u64, usize dklen <- 64usize) -> Result[Vec<u8>, InvalidKey];
     $static $method: "md5"(&$buf[u8] data <- b"", bool usedforsecurity <- true) -> Hash;
     $static $method: "sha1"(&$buf[u8] data <- b"", bool usedforsecurity <- true) -> Hash;
     $static $method: "sha224"(&$buf[u8] data <- b"", bool usedforsecurity <- true) -> Hash;
@@ -302,126 +302,126 @@ $cls: "Hashlib" {
     $static $method: "shake_256"(&$buf[u8] data <- b"") -> XOFHash;
 }
 
-// ==========================================
-// C. PyCA Streaming MACs (HMAC, CMAC, KMAC-128)
-// ==========================================
+# ==========================================
+# C. PyCA Streaming MACs (HMAC, CMAC, KMAC-128)
+# ==========================================
 $cls: "HMAC" {
-    $static $method: "new"[$const_time](&$buf[u8] key, &dyn HashAlgorithm algorithm) -> Result<HMAC, UnsupportedAlgorithm>;
+    $static $method: "new"[$const_time](&$buf[u8] key, &dyn HashAlgorithm algorithm) -> Result[HMAC, UnsupportedAlgorithm];
     $mtd:"algorithm"(&self) -> &dyn HashAlgorithm;
-    $mtd:"update"(&mut self, &$buf[u8] data) -> Result<void, AlreadyFinalized>;
-    $mtd:"copy"(&self) -> Result<HMAC, AlreadyFinalized>;
-    $mtd:"finalize"[$const_time](&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] signature) -> Result<void, InvalidSignature>;
+    $mtd:"update"(&mut self, &$buf[u8] data) -> Result[void, AlreadyFinalized];
+    $mtd:"copy"(&self) -> Result[HMAC, AlreadyFinalized];
+    $mtd:"finalize"[$const_time](&mut self) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] signature) -> Result[void, InvalidSignature];
 }
 
 $cls: "CMAC" {
-    $static $method: "new"[$const_time](&dyn HashAlgorithm algorithm) -> Result<CMAC, UnsupportedAlgorithm>;
-    $static $method: "from_block_cipher"[$const_time](str cipher_name, &$buf[u8] key) -> Result<CMAC, InvalidKey>;
-    $mtd:"update"(&mut self, &$buf[u8] data) -> Result<void, AlreadyFinalized>;
-    $mtd:"copy"(&self) -> Result<CMAC, AlreadyFinalized>;
-    $mtd:"finalize"[$const_time](&mut self) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] signature) -> Result<void, InvalidSignature>;
+    $static $method: "new"[$const_time](&dyn HashAlgorithm algorithm) -> Result[CMAC, UnsupportedAlgorithm];
+    $static $method: "from_block_cipher"[$const_time](str cipher_name, &$buf[u8] key) -> Result[CMAC, InvalidKey];
+    $mtd:"update"(&mut self, &$buf[u8] data) -> Result[void, AlreadyFinalized];
+    $mtd:"copy"(&self) -> Result[CMAC, AlreadyFinalized];
+    $mtd:"finalize"[$const_time](&mut self) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] signature) -> Result[void, InvalidSignature];
 }
 
 $cls: "Kmac128" {
     $static $method: "derive"[$const_time](&$buf[u8] key, &$buf[u8] custom_str, &$buf[u8] msg, usize out_len) -> Vec<u8>;
-    $static $method: "verify"[$const_time](&$buf[u8] key, &$buf[u8] custom_str, &$buf[u8] msg, &$buf[u8] mac) -> Result<void, InvalidSignature>;
+    $static $method: "verify"[$const_time](&$buf[u8] key, &$buf[u8] custom_str, &$buf[u8] msg, &$buf[u8] mac) -> Result[void, InvalidSignature];
 }
 
-// ==========================================
-// D. PyCA Complete KDF Suite (kdf.*)
-// ==========================================
+# ==========================================
+# D. PyCA Complete KDF Suite (kdf.*)
+# ==========================================
 $trait: KeyDerivationFunction {
-    $fn:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $fn:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $fn:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $fn:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "PBKDF2HMAC" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, &$buf[u8] salt, u32 iterations) -> Result<PBKDF2HMAC, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, &$buf[u8] salt, u32 iterations) -> Result[PBKDF2HMAC, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "Argon2id" $impl KeyDerivationFunction {
-    $static $method: "new"(Option<Vec<u8>> salt, usize length, u32 iterations, u32 lanes, u32 memory_cost, Option<Vec<u8>> ad <- None, Option<Vec<u8>> secret <- None) -> Result<Argon2id, InvalidKey>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
-    $mtd:"derive_phc_encoded"[$const_time](&mut self, &$buf[u8] key_material) -> Result<str, AlreadyFinalized>;
-    $static $method: "verify_phc_encoded"[$const_time](&$buf[u8] key_material, str phc_encoded, Option<Vec<u8>> secret <- None) -> Result<void, InvalidKey>;
+    $static $method: "new"(Option<Vec<u8>> salt, usize length, u32 iterations, u32 lanes, u32 memory_cost, Option<Vec<u8>> ad <- None, Option<Vec<u8>> secret <- None) -> Result[Argon2id, InvalidKey];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
+    $mtd:"derive_phc_encoded"[$const_time](&mut self, &$buf[u8] key_material) -> Result[str, AlreadyFinalized];
+    $static $method: "verify_phc_encoded"[$const_time](&$buf[u8] key_material, str phc_encoded, Option<Vec<u8>> secret <- None) -> Result[void, InvalidKey];
 }
 
 $cls: "HKDF" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> salt, Option<Vec<u8>> info) -> Result<HKDF, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> salt, Option<Vec<u8>> info) -> Result[HKDF, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
     $static $method: "extract"[$const_time](&dyn HashAlgorithm algorithm, Option<Vec<u8>> salt, &$buf[u8] key_material) -> Vec<u8>;
 }
 
 $cls: "HKDFExpand" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> info) -> Result<HKDFExpand, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> info) -> Result[HKDFExpand, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "ConcatKDFHash" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> otherinfo) -> Result<ConcatKDFHash, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> otherinfo) -> Result[ConcatKDFHash, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "ConcatKDFHMAC" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> salt, Option<Vec<u8>> otherinfo) -> Result<ConcatKDFHMAC, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> salt, Option<Vec<u8>> otherinfo) -> Result[ConcatKDFHMAC, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $enum: Mode { CounterMode }
 $enum: CounterLocation { BeforeFixed, AfterFixed, MiddleFixed }
 
 $cls: "KBKDFHMAC" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, Mode mode, usize length, u32 rlen, Option<u32> llen, CounterLocation location, Option<Vec<u8>> label, Option<Vec<u8>> context, Option<Vec<u8>> fixed, u32 break_location <- 0u32) -> Result<KBKDFHMAC, InvalidKey>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, Mode mode, usize length, u32 rlen, Option<u32> llen, CounterLocation location, Option<Vec<u8>> label, Option<Vec<u8>> context, Option<Vec<u8>> fixed, u32 break_location <- 0u32) -> Result[KBKDFHMAC, InvalidKey];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "KBKDFCMAC" $impl KeyDerivationFunction {
-    $static $method: "new"(str cipher_algorithm, Mode mode, usize length, u32 rlen, Option<u32> llen, CounterLocation location, Option<Vec<u8>> label, Option<Vec<u8>> context, Option<Vec<u8>> fixed, u32 break_location <- 0u32) -> Result<KBKDFCMAC, InvalidKey>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(str cipher_algorithm, Mode mode, usize length, u32 rlen, Option<u32> llen, CounterLocation location, Option<Vec<u8>> label, Option<Vec<u8>> context, Option<Vec<u8>> fixed, u32 break_location <- 0u32) -> Result[KBKDFCMAC, InvalidKey];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "X963KDF" $impl KeyDerivationFunction {
-    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> sharedinfo) -> Result<X963KDF, UnsupportedAlgorithm>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(&dyn HashAlgorithm algorithm, usize length, Option<Vec<u8>> sharedinfo) -> Result[X963KDF, UnsupportedAlgorithm];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "BcryptKdf" $impl KeyDerivationFunction {
-    $static $method: "new"(u32 rounds, &$buf[u8] salt, usize length) -> Result<BcryptKdf, InvalidKey>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(u32 rounds, &$buf[u8] salt, usize length) -> Result[BcryptKdf, InvalidKey];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
 $cls: "BalloonHash" $impl KeyDerivationFunction {
-    $static $method: "new"(u64 space_cost, u32 time_cost, u32 delta <- 3u32, &$buf[u8] salt, usize length) -> Result<BalloonHash, InvalidKey>;
-    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result<Vec<u8>, AlreadyFinalized>;
-    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result<void, InvalidKey>;
+    $static $method: "new"(u64 space_cost, u32 time_cost, u32 delta <- 3u32, &$buf[u8] salt, usize length) -> Result[BalloonHash, InvalidKey];
+    $mtd:"derive"[$const_time](&mut self, &$buf[u8] key_material) -> Result[Vec<u8>, AlreadyFinalized];
+    $mtd:"verify"[$const_time](&mut self, &$buf[u8] key_material, &$buf[u8] expected_key) -> Result[void, InvalidKey];
 }
 
-// ==========================================
-// E. PyCA Two-Factor Authentication (HOTP & TOTP)
-// ==========================================
+# ==========================================
+# E. PyCA Two-Factor Authentication (HOTP & TOTP)
+# ==========================================
 $cls: "HOTP" {
-    $static $method: "new"(&$buf[u8] key, usize length, &dyn HashAlgorithm algorithm, bool enforce_key_length <- false) -> Result<HOTP, InvalidKey>;
+    $static $method: "new"(&$buf[u8] key, usize length, &dyn HashAlgorithm algorithm, bool enforce_key_length <- false) -> Result[HOTP, InvalidKey];
     $mtd:"generate"[$const_time](&self, u64 counter) -> Vec<u8>;
-    $mtd:"verify"[$const_time](&self, &$buf[u8] hotp, u64 counter) -> Result<void, InvalidToken>;
+    $mtd:"verify"[$const_time](&self, &$buf[u8] hotp, u64 counter) -> Result[void, InvalidToken];
     $mtd:"get_provisioning_uri"(&self, str account_name, u64 counter, Option<str> issuer) -> str;
 }
 
 $cls: "TOTP" {
-    $static $method: "new"(&$buf[u8] key, usize length, &dyn HashAlgorithm algorithm, u64 time_step, bool enforce_key_length <- false) -> Result<TOTP, InvalidKey>;
+    $static $method: "new"(&$buf[u8] key, usize length, &dyn HashAlgorithm algorithm, u64 time_step, bool enforce_key_length <- false) -> Result[TOTP, InvalidKey];
     $mtd:"generate"[$const_time](&self, i64 time) -> Vec<u8>;
-    $mtd:"verify"[$const_time](&self, &$buf[u8] totp, i64 time) -> Result<void, InvalidToken>;
+    $mtd:"verify"[$const_time](&self, &$buf[u8] totp, i64 time) -> Result[void, InvalidToken];
     $mtd:"get_provisioning_uri"(&self, str account_name, Option<str> issuer) -> str;
 }
 

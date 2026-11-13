@@ -55,24 +55,24 @@ $struct: TerminalSize {
 }
 
 $class: "StdinLock" {
-    $fn:"read_line"(&mut string out_buf) -> Result<u64, IoError>;
-    $fn:"read_until"(u8 delim, &mut $buf[u8] out_buf) -> Result<u64, IoError>;
-    $fn:"read_to_end"(&mut $buf[u8] out_buf) -> Result<u64, IoError>;
-    $fn:"read_to_string"(&mut string out_str) -> Result<u64, IoError>;
+    $fn:"read_line"(&mut string out_buf) -> Result[u64, IoError];
+    $fn:"read_until"(u8 delim, &mut $buf[u8] out_buf) -> Result[u64, IoError];
+    $fn:"read_to_end"(&mut $buf[u8] out_buf) -> Result[u64, IoError];
+    $fn:"read_to_string"(&mut string out_str) -> Result[u64, IoError];
     $fn:"unlock"() -> void;
 }
 
 $class: "StdoutLock" {
-    $fn:"write_all"(&$buf[u8] bytes) -> Result<void, IoError>;
-    $fn:"write_str"(str s) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write_all"(&$buf[u8] bytes) -> Result[void, IoError];
+    $fn:"write_str"(str s) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
     $fn:"unlock"() -> void;
 }
 
 $class: "StderrLock" {
-    $fn:"write_all"(&$buf[u8] bytes) -> Result<void, IoError>;
-    $fn:"write_str"(str s) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write_all"(&$buf[u8] bytes) -> Result[void, IoError];
+    $fn:"write_str"(str s) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
     $fn:"unlock"() -> void;
 }
 
@@ -80,30 +80,30 @@ $class: "Stdin" {
     $field: i32 fd;                     # 0
     $field: bool tied_to_stdout;        # true by default (auto-flushes stdout before read)
     $fn:"lock"() -> StdinLock;
-    $fn:"read_line"(&mut string out_buf) -> Result<u64, IoError>;
+    $fn:"read_line"(&mut string out_buf) -> Result[u64, IoError];
     $fn:"is_terminal"() -> bool;
     $fn:"tie_stdout"(bool enable) -> void;
-    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 65536) -> Result<void, IoError>;
+    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 65536) -> Result[void, IoError];
 }
 
 $class: "Stdout" {
     $field: i32 fd;                     # 1
     $field: BufferMode mode;
     $fn:"lock"() -> StdoutLock;
-    $fn:"write_all"(&$buf[u8] bytes) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write_all"(&$buf[u8] bytes) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
     $fn:"is_terminal"() -> bool;
-    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 65536) -> Result<void, IoError>;
+    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 65536) -> Result[void, IoError];
 }
 
 $class: "Stderr" {
     $field: i32 fd;                     # 2
     $field: BufferMode mode;            # BufferMode::Unbuffered by default
     $fn:"lock"() -> StderrLock;
-    $fn:"write_all"(&$buf[u8] bytes) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write_all"(&$buf[u8] bytes) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
     $fn:"is_terminal"() -> bool;
-    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 4096) -> Result<void, IoError>;
+    $fn:"set_buffer_mode"(BufferMode mode, u64 cap_bytes <- 4096) -> Result[void, IoError];
 }
 
 $var: Stdin  stdin;
@@ -122,22 +122,22 @@ $fn:"eprintln"(string fmt <- "", ...any args, string sep <- " ", string end <- "
 $fn:"dbg_print"[T](T value, str expr_label <- "") -> T;
 
 # Prompting interactive input (flushes stdout automatically, strips trailing \r\n / \n by default)
-$fn:"input"(Option[string] prompt <- None, bool strip_newline <- true) -> Result<string, IoError>;
-$fn:"read_line"() -> Result<string, IoError>;
-$fn:"read_until_delim"(u8 delim) -> Result<string, IoError>;
-$fn:"read_lines"() -> Result<$list<string>, IoError>;
-$fn:"read_all_stdin"() -> Result<string, IoError>;
+$fn:"input"(Option[string] prompt <- None, bool strip_newline <- true) -> Result[string, IoError];
+$fn:"read_line"() -> Result[string, IoError];
+$fn:"read_until_delim"(u8 delim) -> Result[string, IoError];
+$fn:"read_lines"() -> Result[$list<string>, IoError];
+$fn:"read_all_stdin"() -> Result[string, IoError];
 
 # Secure zero-echo password entry (disables TTY ECHO, zeroes staging buffer, binds to Tier-1 SRAM)
-$fn:"read_password"(string prompt <- "Password: ") -> Result<$tier1_secure_sram[string], IoError>;
+$fn:"read_password"(string prompt <- "Password: ") -> Result[$tier1_secure_sram[string], IoError];
 
 # Explicit flush & terminal introspection
-$fn:"flush"() -> Result<void, IoError>;
-$fn:"flush_stream"(&mut Writer stream) -> Result<void, IoError>;
-$fn:"flush_all"() -> Result<void, IoError>;
+$fn:"flush"() -> Result[void, IoError];
+$fn:"flush_stream"(&mut Writer stream) -> Result[void, IoError];
+$fn:"flush_all"() -> Result[void, IoError];
 $fn:"is_tty"(i32 fd) -> bool;
-$fn:"terminal_size"() -> Result<TerminalSize, IoError>;
-$fn:"set_buffer_mode"(&mut Writer stream, BufferMode mode, u64 cap_bytes <- 65536) -> Result<void, IoError>;
+$fn:"terminal_size"() -> Result[TerminalSize, IoError];
+$fn:"set_buffer_mode"(&mut Writer stream, BufferMode mode, u64 cap_bytes <- 65536) -> Result[void, IoError];
 $fn:"tie_stdin_to_stdout"(bool enable) -> void;
 ```
 
@@ -149,34 +149,34 @@ $struct: VaArgs { $field: *void pack_ptr; $field: u32 count; }
 # C-style formatted output (format literal verified at compile time against arg arity & dtypes)
 $fn:"printf"(str fmt, *args) -> i32;
 $fn:"fprintf"(&mut Writer stream, str fmt, *args) -> i32;
-$fn:"sprintf"(&mut $buf[u8] dst, str fmt, *args) -> Result<i32, IoError>;
+$fn:"sprintf"(&mut $buf[u8] dst, str fmt, *args) -> Result[i32, IoError];
 $fn:"snprintf"(&mut $buf[u8] dst, u64 max_bytes, str fmt, *args) -> i32;
-$fn:"asprintf"(str fmt, *args) -> Result<string, IoError>;
+$fn:"asprintf"(str fmt, *args) -> Result[string, IoError];
 $fn:"dprintf"(i32 fd, str fmt, *args) -> i32;
 $fn:"vprintf"(str fmt, VaArgs ap) -> i32;
 $fn:"vfprintf"(&mut Writer stream, str fmt, VaArgs ap) -> i32;
-$fn:"vsprintf"(&mut $buf[u8] dst, str fmt, VaArgs ap) -> Result<i32, IoError>;
+$fn:"vsprintf"(&mut $buf[u8] dst, str fmt, VaArgs ap) -> Result[i32, IoError];
 $fn:"vsnprintf"(&mut $buf[u8] dst, u64 max_bytes, str fmt, VaArgs ap) -> i32;
-$fn:"vasprintf"(str fmt, VaArgs ap) -> Result<string, IoError>;
+$fn:"vasprintf"(str fmt, VaArgs ap) -> Result[string, IoError];
 
 # C-style bounds-safe formatted input (auto-flushes stdout for stdin/scanf; returns matched field count or ScanError)
-$fn:"scanf"(str fmt, ...&mut any targets) -> Result<u32, ScanError>;
-$fn:"fscanf"(&mut Reader stream, str fmt, ...&mut any targets) -> Result<u32, ScanError>;
-$fn:"sscanf"(str src, str fmt, ...&mut any targets) -> Result<u32, ScanError>;
-$fn:"vscanf"(str fmt, VaArgs targets) -> Result<u32, ScanError>;
-$fn:"vfscanf"(&mut Reader stream, str fmt, VaArgs targets) -> Result<u32, ScanError>;
-$fn:"vsscanf"(str src, str fmt, VaArgs targets) -> Result<u32, ScanError>;
+$fn:"scanf"(str fmt, ...&mut any targets) -> Result[u32, ScanError];
+$fn:"fscanf"(&mut Reader stream, str fmt, ...&mut any targets) -> Result[u32, ScanError];
+$fn:"sscanf"(str src, str fmt, ...&mut any targets) -> Result[u32, ScanError];
+$fn:"vscanf"(str fmt, VaArgs targets) -> Result[u32, ScanError];
+$fn:"vfscanf"(&mut Reader stream, str fmt, VaArgs targets) -> Result[u32, ScanError];
+$fn:"vsscanf"(str src, str fmt, VaArgs targets) -> Result[u32, ScanError];
 
 # Unformatted character, bounded-line, pushback & errno reporting
-$fn:"getchar"() -> Result<Option<char32>, IoError>;
-$fn:"putchar"(char32 ch) -> Result<void, IoError>;
-$fn:"puts"(str s) -> Result<i32, IoError>;
-$fn:"fputs"(str s, &mut Writer stream) -> Result<i32, IoError>;
-$fn:"gets_s"(&mut $buf[u8] dst) -> Result<Option<u64>, IoError>;
-$fn:"fgets"(&mut $buf[u8] dst, &mut Reader stream) -> Result<Option<u64>, IoError>;
-$fn:"ungetc_byte"(u8 b, &mut Reader stream) -> Result<void, IoError>;
-$fn:"getline"(&mut string out, &mut Reader stream) -> Result<u64, IoError>;
-$fn:"getdelim"(&mut string out, u8 delim, &mut Reader stream) -> Result<u64, IoError>;
+$fn:"getchar"() -> Result[Option<char32>, IoError];
+$fn:"putchar"(char32 ch) -> Result[void, IoError];
+$fn:"puts"(str s) -> Result[i32, IoError];
+$fn:"fputs"(str s, &mut Writer stream) -> Result[i32, IoError];
+$fn:"gets_s"(&mut $buf[u8] dst) -> Result[Option<u64>, IoError];
+$fn:"fgets"(&mut $buf[u8] dst, &mut Reader stream) -> Result[Option<u64>, IoError];
+$fn:"ungetc_byte"(u8 b, &mut Reader stream) -> Result[void, IoError];
+$fn:"getline"(&mut string out, &mut Reader stream) -> Result[u64, IoError];
+$fn:"getdelim"(&mut string out, u8 delim, &mut Reader stream) -> Result[u64, IoError];
 $fn:"perror"(str prefix) -> void;
 ```
 
@@ -184,7 +184,7 @@ $fn:"perror"(str prefix) -> void;
 ```vetra
 at $env:$path::$default <- "std.io.console" get { "print", "println", "input", "printf", "scanf", "flush", "read_line" }
 
-$fn:"main"() -> Result<void, IoError> {
+$fn:"main"() -> Result[void, IoError] {
     $var: string node_id <- input(Some("System Ready. Enter node identifier: "))?;
     println("Node ID confirmed:", node_id, sep <- " -> ", flush <- true);
 
@@ -196,7 +196,7 @@ $fn:"main"() -> Result<void, IoError> {
         Ok(cnt) -> println("Scanned {} fields: ch={}, f={:.3f} GHz", cnt, channel, freq_ghz);
         Err(se) -> eprintln("Scan fault [{}]: {}", se.items_matched, se.message);
     }
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -213,14 +213,14 @@ $struct: IoError {
 }
 
 $interface: Reader {
-    $fn:"read"(&mut $buf[u8] target_buffer) -> Result<u64, IoError>;
-    $fn:"read_exact"(&mut $buf[u8] target_buffer, u64 length) -> Result<void, IoError>;
+    $fn:"read"(&mut $buf[u8] target_buffer) -> Result[u64, IoError];
+    $fn:"read_exact"(&mut $buf[u8] target_buffer, u64 length) -> Result[void, IoError];
 }
 
 $interface: Writer {
-    $fn:"write"(&$buf[u8] source_buffer) -> Result<u64, IoError>;
-    $fn:"write_all"(&$buf[u8] source_buffer) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write"(&$buf[u8] source_buffer) -> Result[u64, IoError];
+    $fn:"write_all"(&$buf[u8] source_buffer) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
 }
 ```
 
@@ -398,8 +398,8 @@ $class: "BufReader"[R: Reader] {
     $field: u64 cap;
 
     $fn:"with_capacity"(u64 cap_bytes, R reader) -> BufReader[R];
-    $fn:"read_until"(u8 delimiter, &mut $buf[u8] out) -> Result<u64, IoError>;
-    $fn:"fill_buf"() -> Result<&$buf[u8], IoError>;
+    $fn:"read_until"(u8 delimiter, &mut $buf[u8] out) -> Result[u64, IoError];
+    $fn:"fill_buf"() -> Result[&$buf[u8], IoError];
     $fn:"consume"(u64 amt) -> void;
 }
 
@@ -407,8 +407,8 @@ $class: "BufWriter"[W: Writer] {
     $field: W inner;
     $field: $buf[u8] staging_buf;
     $fn:"with_capacity"(u64 cap_bytes, W writer) -> BufWriter[W];
-    $fn:"write_all"(&$buf[u8] payload) -> Result<void, IoError>;
-    $fn:"flush"() -> Result<void, IoError>;
+    $fn:"write_all"(&$buf[u8] payload) -> Result[void, IoError];
+    $fn:"flush"() -> Result[void, IoError];
 }
 
 $pl: ($name <- "io_uring_sqpoll_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
@@ -438,11 +438,11 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.io" get { "AsyncIoRing", "AsyncRingConfig", "println" }
 
-$fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result<u64, IoError> {
+$fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result[u64, IoError] {
     $var: AsyncRingConfig cfg <- AsyncRingConfig { sq_entries: 256, cq_entries: 512, kernel_sqpoll: true, registered_buffers_count: 16 };
     $var: AsyncIoRing ring <- AsyncIoRing.init(cfg)?;
     ring.submit_read(fd, target, 0);
-    ret ring.wait_completion();
+    $ret ring.wait_completion();
 }
 ```
 
@@ -454,16 +454,16 @@ $fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result<u64, IoErro
 
 ```vetra
 $interface: Seeker {
-    $fn:"seek"(i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result<u64, IoError>;
-    $fn:"stream_position"() -> Result<u64, IoError>;
+    $fn:"seek"(i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result[u64, IoError];
+    $fn:"stream_position"() -> Result[u64, IoError];
 }
 
 $class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
     $fn:"with_capacity"(u64 cap_bytes, RW inner) -> BufferedRandom[RW];
-    $fn:"read"(&mut self, &mut $buf[u8] dst) -> Result<u64, IoError>;
-    $fn:"write"(&mut self, &$buf[u8] src) -> Result<u64, IoError>;
-    $fn:"seek"(&mut self, i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result<u64, IoError>;
-    $fn:"flush"(&mut self) -> Result<void, IoError>;
+    $fn:"read"(&mut self, &mut $buf[u8] dst) -> Result[u64, IoError];
+    $fn:"write"(&mut self, &$buf[u8] src) -> Result[u64, IoError];
+    $fn:"seek"(&mut self, i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result[u64, IoError];
+    $fn:"flush"(&mut self) -> Result[void, IoError];
 }
 ```
 

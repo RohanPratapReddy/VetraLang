@@ -182,7 +182,7 @@ $struct: $state_md_xss_sanitized_emitted {
 }
 
 $@Hod: "vmem_tier"($tier2_dram)
-$fn: "compile_gfm_markdown_pipeline"(str md_source) -> Result<(String, Vec[TocEntry]), FileFormatError> {
+$fn: "compile_gfm_markdown_pipeline"(str md_source) -> Result[(String, Vec[TocEntry]), FileFormatError] {
     $pl: (serial, SISE) {
         $stage: "block_and_inline_commonmark_parse" {
             # Parse frontmatter, GFM tables, alerts, math blocks, and heading slugs

@@ -24,10 +24,10 @@ $enum: FileError : uint16 {
 
 $fn:"open_telemetry_file"(str path) -> Result[FileHandle, FileError] {
     if (!vfs.exists(path)){
-        ret Err(FileError::NOT_FOUND);
+        $ret Err(FileError::NOT_FOUND);
     }
     FileHandle handle = vfs.open(path);
-    ret Ok(handle);
+    $ret Ok(handle);
 }
 ```
 
@@ -39,7 +39,7 @@ $fn:"load_configuration"(str config_path) -> Result[Config, FileError] {
     # If open fails, returns Err immediately; otherwise assigns FileHandle
     FileHandle file = open_telemetry_file(config_path)?;
     Config cfg = parse_config(file)?;
-    ret Ok(cfg);
+    $ret Ok(cfg);
 }
 ```
 
@@ -49,9 +49,9 @@ $fn:"load_configuration"(str config_path) -> Result[Config, FileError] {
 ```vetra
 $fn:"find_sensor"(uint32 sensor_id) -> Option[SensorRef] {
     if (registry.contains(sensor_id)){
-        ret Some(registry.get(sensor_id));
+        $ret Some(registry.get(sensor_id));
     }
-    ret None;
+    $ret None;
 }
 
 # Matching on Option[T]
@@ -76,7 +76,7 @@ $fn:"divide_exact"(int64 a, int64 b) -> int64 {
     if (b == 0){
         $panic("Fatal Division By Zero encountered in divide_exact() at cycle ", current_cycle());
     }
-    ret a / b;
+    $ret a / b;
 }
 ```
 
@@ -307,12 +307,12 @@ $fn:"read_port"(str config_path) -> Result[uint16, ConfigError] {
     # Err(FileError) is mapped to ConfigError::IO_FAILURE explicitly (no implicit conversion is assumed)
     $var: Result[FileHandle, FileError] opened = open_telemetry_file(config_path);
     match (opened) {
-        case Err(e): ret Err(ConfigError::IO_FAILURE);
+        case Err(e): $ret Err(ConfigError::IO_FAILURE);
         case Ok(file): {
             $var: Option[uint16] port = lookup_port(file);
             match (port) {
-                case Some(p): ret Ok(p);
-                case None: ret Err(ConfigError::MISSING_KEY);
+                case Some(p): $ret Ok(p);
+                case None: $ret Err(ConfigError::MISSING_KEY);
             }
         }
     }

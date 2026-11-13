@@ -29,7 +29,7 @@ $class: "MmioRegion" {
     $field: *mut u8 virtual_mapped_base;
     $field: u64 size_bytes;
 
-    $fn:"map"(u64 phys_base, u64 size_bytes) -> Result<MmioRegion, string>;
+    $fn:"map"(u64 phys_base, u64 size_bytes) -> Result[MmioRegion, string];
     $fn:"read_u8"(u64 offset) -> u8;
     $fn:"read_u16"(u64 offset) -> u16;
     $fn:"read_u32"(u64 offset) -> u32;
@@ -63,10 +63,10 @@ $class: "PciDevice" {
     $field: u8 function;
     $field: $arr[Option<PciBarDescriptor>, 6]: bars;
 
-    $fn:"probe"(u8 bus, u8 device, u8 function) -> Result<PciDevice, string>;
+    $fn:"probe"(u8 bus, u8 device, u8 function) -> Result[PciDevice, string];
     $fn:"enable_bus_mastering"() -> void;
-    $fn:"map_bar"(u8 bar_index) -> Result<MmioRegion, string>;
-    $fn:"enable_msix"(u16 num_vectors) -> Result<void, string>;
+    $fn:"map_bar"(u8 bar_index) -> Result[MmioRegion, string];
+    $fn:"enable_msix"(u16 num_vectors) -> Result[void, string];
 }
 ```
 
@@ -88,8 +88,8 @@ $class: "DmaRingBuffer" {
     $field: $atomic[u32]: head;
     $field: $atomic[u32]: tail;
 
-    $fn:"new"(u32 capacity) -> Result<DmaRingBuffer, string>;
-    $fn:"submit_transfer"(u64 physical_address, u32 length, bool interrupt) -> Result<u32, string>;
+    $fn:"new"(u32 capacity) -> Result[DmaRingBuffer, string];
+    $fn:"submit_transfer"(u64 physical_address, u32 length, bool interrupt) -> Result[u32, string];
     $fn:"reap_completions"() -> $list<u32>;
 }
 ```
@@ -106,7 +106,7 @@ $struct: IsrVector {
 }
 
 $class: "InterruptController" {
-    $fn:"register_irq"(u32 irq_number, fn(IsrVector) -> void top_half_handler, fn() -> void bottom_half_worker) -> Result<void, string>;
+    $fn:"register_irq"(u32 irq_number, fn(IsrVector) -> void top_half_handler, fn() -> void bottom_half_worker) -> Result[void, string];
     $fn:"acknowledge_irq"(u32 irq_number) -> void;
     $fn:"mask_irq"(u32 irq_number) -> void;
     $fn:"unmask_irq"(u32 irq_number) -> void;
@@ -193,9 +193,9 @@ Provides hardware IOMMU / VT-d / SMMU IOVA domain isolation and zero-jitter ISR 
 ```vetra
 $class: "IommuDomain" {
     $field: u32 domain_id;
-    $fn:"create"(u16 pci_bdf) -> Result<IommuDomain, string>;
-    $fn:"map_iova"(u64 iova_addr, u64 phys_addr, u64 size_bytes, bool device_writable) -> Result<void, string>;
-    $fn:"unmap_iova"(u64 iova_addr, u64 size_bytes) -> Result<void, string>;
+    $fn:"create"(u16 pci_bdf) -> Result[IommuDomain, string];
+    $fn:"map_iova"(u64 iova_addr, u64 phys_addr, u64 size_bytes, bool device_writable) -> Result[void, string];
+    $fn:"unmap_iova"(u64 iova_addr, u64 size_bytes) -> Result[void, string];
 }
 
 $pl: ($name <- "pcie_dma_isr_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
@@ -249,7 +249,7 @@ at $env:$path::$default <- "std.driver" get { "PciDevice", "MmioRegion", "DmaRin
 
 $fn:"initialize_ethernet_nic"() -> void {
     # Probe PCIe device at Bus 1, Device 0, Function 0
-    $var: Result<PciDevice, string> nic_res <- PciDevice.probe(1, 0, 0);
+    $var: Result[PciDevice, string] nic_res <- PciDevice.probe(1, 0, 0);
     $match (nic_res) {
         Ok(mut nic) -> {
             # Map BAR 0 MMIO registers
@@ -321,27 +321,27 @@ $struct: CoherentDmaBuffer {
 }
 
 $class: "MmioRegionExt" {
-    $fn:"read_u32_checked"(u64 offset) -> Result<u32, DriverError>;
-    $fn:"write_u32_checked"(u64 offset, u32 val) -> Result<void, DriverError>;
+    $fn:"read_u32_checked"(u64 offset) -> Result[u32, DriverError];
+    $fn:"write_u32_checked"(u64 offset, u32 val) -> Result[void, DriverError];
     $fn:"fence"(MemoryBarrierKind kind) -> void;
     $fn:"unmap"(&mut MmioRegion self) -> void;
     $fn:"is_hot_unplugged"(&MmioRegion self, u64 vendor_reg_offset) -> bool; # Checks 0xFFFF_FFFF
 }
 
 $class: "PciDeviceExt" {
-    $fn:"read_config_u16"(u16 offset) -> Result<u16, DriverError>;
-    $fn:"write_config_u16"(u16 offset, u16 val) -> Result<void, DriverError>;
+    $fn:"read_config_u16"(u16 offset) -> Result[u16, DriverError];
+    $fn:"write_config_u16"(u16 offset, u16 val) -> Result[void, DriverError];
     $fn:"find_capability"(u8 cap_id) -> Option<u8>;
-    $fn:"set_power_state_d0"(&mut PciDevice self) -> Result<void, DriverError>;
-    $fn:"reset_flr"(&mut PciDevice self) -> Result<void, DriverError>; # Function-Level Reset
+    $fn:"set_power_state_d0"(&mut PciDevice self) -> Result[void, DriverError];
+    $fn:"reset_flr"(&mut PciDevice self) -> Result[void, DriverError]; # Function-Level Reset
 }
 
 $class: "DmaAllocator" {
-    $fn:"alloc_coherent"(u64 size_bytes, u64 align_bytes) -> Result<CoherentDmaBuffer, DriverError>;
+    $fn:"alloc_coherent"(u64 size_bytes, u64 align_bytes) -> Result[CoherentDmaBuffer, DriverError];
     $fn:"free_coherent"(CoherentDmaBuffer buf) -> void;
     $fn:"sync_for_device"(CoherentDmaBuffer &buf, DmaDirection dir) -> void;
     $fn:"sync_for_cpu"(CoherentDmaBuffer &buf, DmaDirection dir) -> void;
-    $fn:"map_scatter_gather"(IommuDomain &dom, &$buf[u8] host_buf, DmaDirection dir) -> Result<$list<ScatterGatherEntry>, DriverError>;
+    $fn:"map_scatter_gather"(IommuDomain &dom, &$buf[u8] host_buf, DmaDirection dir) -> Result[$list<ScatterGatherEntry>, DriverError];
 }
 ```
 
@@ -403,13 +403,13 @@ at $env:$path::$default <- "std.driver" get {
     "CoherentDmaBuffer", "MemoryBarrierKind", "DmaDirection"
 }
 
-$fn:"submit_tx_packet"(MmioRegion &regs, DmaRingBuffer &mut ring) -> Result<u32, DriverError> {
+$fn:"submit_tx_packet"(MmioRegion &regs, DmaRingBuffer &mut ring) -> Result[u32, DriverError] {
     $var: CoherentDmaBuffer pkt <- DmaAllocator.alloc_coherent(4096, 4096)?;
     DmaAllocator.sync_for_device(&pkt, DmaDirection.ToDevice);
     $var: u32 slot <- ring.submit_transfer(pkt.iova_addr, 1500, true)?;
     MmioRegionExt.fence(MemoryBarrierKind.Write);
     regs.write_u32(0x0400, slot); # Ring hardware TX doorbell
-    ret Ok(slot);
+    $ret Ok(slot);
 }
 ```
 

@@ -317,7 +317,7 @@ $fn: calibrate_and_check(&Tensor[f32] w) -> Result[void, QuantError] {
 
     $var: f32 max_err <- (w - r).abs().max();
     assert_true(max_err <= qp.max_scale() * 0.5f32 + 1e-6f32);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

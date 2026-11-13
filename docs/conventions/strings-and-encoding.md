@@ -252,22 +252,22 @@ println("LaTeX Export:\n{}", D.to_latex());
 The string subsystem provides native serialization, pretty-printing, and algebraic equation parsing for mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
 ```vetra
-// 1. Vector Formatting
+# 1. Vector Formatting
 $var: v <- $vec<f64, 3>[1.5, -2.25, 0.0]
-$var: str_v <- v.to_string(precision: 2)           // "[1.50, -2.25, 0.00]"
+$var: str_v <- v.to_string(precision: 2)           # "[1.50, -2.25, 0.00]"
 
-// 2. Matrix Formatting & LaTeX Generation
+# 2. Matrix Formatting & LaTeX Generation
 $var: M <- $mat<f64, 2, 2>[[1.0, 2.0], [3.0, 4.0]]
-$var: str_m <- M.to_string()                       // "[[1.0, 2.0], [3.0, 4.0]]"
-$var: ltx_m <- M.to_latex()                        // "\begin{bmatrix} 1.0 & 2.0 \\ 3.0 & 4.0 \end{bmatrix}"
+$var: str_m <- M.to_string()                       # "[[1.0, 2.0], [3.0, 4.0]]"
+$var: ltx_m <- M.to_latex()                        # "\begin{bmatrix} 1.0 & 2.0 \\ 3.0 & 4.0 \end{bmatrix}"
 
-// 3. Polynomial Algebraic String Parsing & Formatting
-$var: p <- $poly<f64>[2.0, -3.0, 1.0]              // x^2 - 3x + 2
-$var: str_p <- p.to_algebraic_string()             // "x^2 - 3x + 2"
+# 3. Polynomial Algebraic String Parsing & Formatting
+$var: p <- $poly<f64>[2.0, -3.0, 1.0]              # x^2 - 3x + 2
+$var: str_p <- p.to_algebraic_string()             # "x^2 - 3x + 2"
 
-// Parsing polynomial string representation into $poly container
+# Parsing polynomial string representation into $poly container
 $var: parsed_p <- $poly<f64>::parse("3x^3 - 5x + 4")
-$var: deg <- parsed_p.degree()                     // 3
+$var: deg <- parsed_p.degree()                     # 3
 ```
 
 

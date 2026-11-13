@@ -167,15 +167,15 @@ $export: {
 at $env:$path::$default <- "std.advmath" get .
 
 # 1. Resolve indeterminate limits (sin(x) - x)/x^3 -> -1/6 and (1 + 1/n)^n -> e via Wynn-Epsilon
-$var: LimitReport lim_sinc3 <- limits.limit_eval(fn(float64 x) { ret (sin(x) - x) / (x * x * x); }, 0.0);
-$var: float64 e_approx <-- limits.limit_sequence_accel(fn(u64 n) { ret pow(1.0 + 1.0 / (n as float64), n as float64); });
+$var: LimitReport lim_sinc3 <- limits.limit_eval(fn(float64 x) { $ret (sin(x) - x) / (x * x * x); }, 0.0);
+$var: float64 e_approx <-- limits.limit_sequence_accel(fn(u64 n) { $ret pow(1.0 + 1.0 / (n as float64), n as float64); });
 
 # 2. Extract exact 9th-order Maclaurin series of sin(x) and Padé [4/4] acceleration + Reverse-Mode Auto-Diff gradient
 $var: PowerSeries sin_mac <- series_expansions.ExpansionCatalog::maclaurin_sin(9u);
 $var: PadeRational pade_sin <- series_expansions.taylor_to_pade(&sin_mac, 4u, 4u);
 
 # 3. Adaptive Gauss-Kronrod GK21 improper integral + 3D Closed Mesh Divergence Volume & Area
-$var: SolverReport[float64] gauss_int <- integrate.quad_gk(fn(float64 x) { ret exp(-x * x); }, -f64::INFINITY, f64::INFINITY);
+$var: SolverReport[float64] gauss_int <- integrate.quad_gk(fn(float64 x) { $ret exp(-x * x); }, -f64::INFINITY, f64::INFINITY);
 $var: (float64 vol, float64 surf_area) <-- geometry_measure.mesh_signed_volume_area(&closed_turbine_mesh);
 ```
 
@@ -187,7 +187,7 @@ at $env:$path::$default <- "std.advmath" get .
 $var: u128 s1 <- sequences_series.sum_natural_numbers(1000u);   # 500500
 $var: u128 s2 <- sequences_series.sum_squares(1000u);           # 333833500
 $var: u128 s3 <- sequences_series.sum_cubes(1000u);             # 250500250000 == s1^2
-$var: float64 basel <- sequences_series.euler_maclaurin_sum(fn(float64 k) { ret 1.0 / (k * k); }, 1u);
+$var: float64 basel <- sequences_series.euler_maclaurin_sum(fn(float64 k) { $ret 1.0 / (k * k); }, 1u);
 
 # 2. Vector field divergence, curl & Helmholtz-Hodge decomposition F = -grad(phi) + curl(A) + h
 $var: HelmholtzResult hh <- fields.helmholtz_hodge_decompose(&velocity_grid_3d);
@@ -206,7 +206,7 @@ at $env:$path::$default <- "std.advmath.diffeq" get .
 # Stiff Robertson kinetics (scales 0.04, 1e4, 3e7 -> RadauIIA5 / Gear BDF)
 $var: OdeResult stiff_sol <- OdeSolver::solve_ivp(
     fn(float64 t, &$arr[float64] y) -> $arr[float64] {
-        ret [-0.04*y[0] + 1e4*y[1]*y[2], 0.04*y[0] - 1e4*y[1]*y[2] - 3e7*y[1]*y[1], 3e7*y[1]*y[1]];
+        $ret [-0.04*y[0] + 1e4*y[1]*y[2], 0.04*y[0] - 1e4*y[1]*y[2] - 3e7*y[1]*y[1], 3e7*y[1]*y[1]];
     },
     t_span <- [0.0, 1e5], y0 <- [1.0, 0.0, 0.0], method <- OdeMethod::RadauIIA5
 );

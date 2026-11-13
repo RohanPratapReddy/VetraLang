@@ -253,7 +253,7 @@ $fn: run_domain_pipeline(
     $var: MelSpectrogram mel <- MelSpectrogram::new(16000u, 400u, 128u);
     $var: TorchTensor[float32] spec <- mel.forward(waveform);
     assert_true(spec.ndim() >= 2);
-    ret Ok(keep_idx);
+    $ret Ok(keep_idx);
 }
 ```
 

@@ -247,13 +247,13 @@ if (voltage > 240){
 # switch / case construct
 switch (packet_type){
     case 0x01:
-        ret "PING";
+        $ret "PING";
     case 0x02:
-        ret "DATA";
+        $ret "DATA";
     case 0xFF:
-        ret "TERMINATE";
+        $ret "TERMINATE";
     else:
-        ret "UNKNOWN";
+        $ret "UNKNOWN";
 }
 ```
 
@@ -483,7 +483,7 @@ call compute_kernel;   # pushes execution address onto stack and branches
 # ...
 label compute_kernel;
 # routine execution
-ret;                   # pops return address and resumes caller
+$ret;                   # pops return address and resumes caller
 ```
 
 ## 4. Concurrency & Asynchronous Primitives (`threads`, `process`, `async`, `await`, `ack`)
@@ -499,7 +499,7 @@ process worker_proc <- start_worker();
 $async $fn: $name <- "fetch_remote_data"(){
     data = await http_client.get(endpoint);
     ack data;          # acknowledge receipt
-    ret data;
+    $ret data;
 }
 
 # Consuming async task
@@ -664,7 +664,7 @@ $bulk: ($name <- "sise_stream_batcher"; $model <- SISE){
     # Memory prefetch burst and cache-line streaming
     $stage: 1 <- $routine:"prefetch_burst"(source_ptr, block_size){
         prefetch(&source_ptr, size <- block_size, stride <- 64); # 64-byte L1 cache-line prefetch
-        ret source_ptr;
+        $ret source_ptr;
     };
 
     # Unrolled sequential streaming processing
@@ -673,7 +673,7 @@ $bulk: ($name <- "sise_stream_batcher"; $model <- SISE){
         for i from 0 to count {
             *(source_ptr + i) <- compute_scalar(*(source_ptr + i));
         }
-        ret source_ptr;
+        $ret source_ptr;
     };
 
     # Zero-copy DMA transfer to output buffer
@@ -695,14 +695,14 @@ $bulk: ($name <- "sime_vector_engine"; $model <- SIME){
     # 1. Broadcast Assignment: Single scalar broadcasted simultaneously to all vector slots
     $fn: $name <- "broadcast_init"(Arr[float32:1024] target_arr, float32 scalar_val){
         scalar_val --> target_arr;     # broadcast scalar to all 1024 elements in 1 clock cycle
-        ret target_arr;
+        $ret target_arr;
     }
 
     # 2. Parallel Streaming Reductions across wide arrays
     $fn: $name <- "vector_reductions"(Arr[float64:4096] data_stream){
         parallel_sum = +++ data_stream;    # parallel SIMD accumulation reduction
         parallel_diff = --- data_stream;   # parallel SIMD differential reduction
-        ret (parallel_sum, parallel_diff);
+        $ret (parallel_sum, parallel_diff);
     }
 
     # 3. Vectorized Shift and Rotate on Buffers
@@ -710,14 +710,14 @@ $bulk: ($name <- "sime_vector_engine"; $model <- SIME){
         stream_buf <<&s 4;                 # value left-shift 4 elements simultaneously
         stream_buf >>&r 2;                 # circular right-rotate 2 elements simultaneously
         clock stream_buf;
-        ret stream_buf;
+        $ret stream_buf;
     }
 
     # 4. Predicated parallel element-wise arithmetic
     $fn: $name <- "vector_clamp"(Arr[float32:2048] vec, float32 floor_val, float32 ceil_val){
         # Parallel SIMD element-wise conditional clamp
         vec <- (vec < floor_val) ? floor_val : ((vec > ceil_val) ? ceil_val : vec);
-        ret vec;
+        $ret vec;
     }
 }
 ```
@@ -734,15 +734,15 @@ $bulk: ($name <- "mise_lockstep_engine"; $model <- MISE){
 
     # Three independent instruction streams concurrently evaluating the same data input
     $stream: 1 <- $fn:"primary_algorithm"(sensor_packet){
-        ret sensor_packet.value * 1.05;
+        $ret sensor_packet.value * 1.05;
     };
 
     $stream: 2 <- $fn:"redundant_algorithm"(sensor_packet){
-        ret sensor_packet.value + (sensor_packet.value * 0.05);
+        $ret sensor_packet.value + (sensor_packet.value * 0.05);
     };
 
     $stream: 3 <- $fn:"analytic_algorithm"(sensor_packet){
-        ret sensor_packet.raw_reading * calibration_constant;
+        $ret sensor_packet.raw_reading * calibration_constant;
     };
 
     # Majority voting logic converging on the single execution target
@@ -783,14 +783,14 @@ $bulk: ($name <- "mime_distributed_grid"; $model <- MIME){
     $handle: "h_filter" <- $async $fn:"filter_worker"(data_chunk){
         filtered = data_chunk |> filter_kernel;
         ack "h_filter";
-        ret filtered;
+        $ret filtered;
     };
 
     # Handle 3: Spectral transformation (FFT)
     $handle: "h_spectral" <- $async $fn:"spectral_worker"(filtered_data){
         spectrum = filtered_data |> audio_fft_pipeline;
         ack "h_spectral";
-        ret spectrum;
+        $ret spectrum;
     };
 
     # Handle 4: Storage egress and persistence
@@ -1481,17 +1481,17 @@ $var: exp_A <- $expm(A)                    # Matrix exponential
 $var: p1 <- $poly<f64>[2.0, -3.0, 1.0]     # x^2 - 3x + 2
 $var: p2 <- $poly<f64>[-1.0, 1.0]          # x - 1
 
-// Polynomial Division & Number Theory
+# Polynomial Division & Number Theory
 $var: (q, r) <- $poly::divmod(p1, p2)      # q = x - 2, r = 0
 $var: p_gcd  <- p1 /* p2                   # GCD: x - 1
 $var: p_lcm  <- p1 */ p2                   # LCM: x^2 - 3x + 2
 
-// Roots & Calculus
+# Roots & Calculus
 $var: rts   <- $roots(p1)                  # [1.0, 2.0]
 $var: dp    <- $deriv(p1)                  # 2x - 3
 $var: int_p <- $integ(p1, const: 0.0)      # 2x - 1.5x^2 + 0.3333x^3
 
-// Matrix Polynomial Evaluation & Cayley-Hamilton Verification
+# Matrix Polynomial Evaluation & Cayley-Hamilton Verification
 $var: M2 <- $mat<f64, 2, 2>[[3.0, 1.0], [0.0, 2.0]]
 $var: p_M2 <- p1(M2)                       # Evaluates P(M2) -> $mat<f64, 2, 2>
 $var: char_M2 <- $charpoly(M2)             # Characteristic polynomial

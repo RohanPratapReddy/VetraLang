@@ -284,7 +284,7 @@ $fn: knn_and_svc_demo(&Mat[float64] X_tr, &$arr[i64] y_tr, &Mat[float64] X_te) -
         SVC::new(1.0, "rbf", 3u, "scale", 0.0, false)
     ]);
     clf.fit(&X_tr, Some(&y_tr));
-    ret Ok(clf.predict(&X_te));
+    $ret Ok(clf.predict(&X_te));
 }
 ```
 

@@ -384,7 +384,7 @@ The Vetra Flowchart Parser & Execution Engine evaluates visual flowchart graphs,
 ## 6. Formal Asynchronous Flowchart State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Flowchart State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Flowchart State Machine Phase (E4001 compliance)
 $struct: $state_aflow_idle {
     $field: timestamp: u64
 }
@@ -460,7 +460,7 @@ $stmac: AsyncFlowchartExecutionFSM {
 | **Join Completion & Branch Pre-Arming** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | Forked branch completions fire `$intr` join-barrier wakeups; `$intr_cycle` drives `$spec_predict` downstream context pre-arming and `$rate_limiter` depth metering. |
 
 ```vetra
-// Hyper-Async Flowchart Engine with Minimal Graph-Validation Sync Gate
+# Hyper-Async Flowchart Engine with Minimal Graph-Validation Sync Gate
 $intr:"on_fork_branch_done"(uint32 join_node_id, uint32 branch_mask) -> $void {
     __flow_rt__.notify_join_barrier(join_node_id, branch_mask);
 }
@@ -470,11 +470,11 @@ $intr_cycle:"flow_fork_rate_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"compile_and_run_flow"(FlowchartIR graph) -> Result[$handle[FlowResult], FlowError] {
-    // Minimal Internal Sync Gate: verify Tarjan SCCs, dominators, and borrow disjointness
+    # Minimal Internal Sync Gate: verify Tarjan SCCs, dominators, and borrow disjointness
     VerifiedGraph verified = graph.verify_cfg_and_borrows_sync()?;
-    // Hyper-Async: dispatch root node and parallel forks via $handle[T]
+    # Hyper-Async: dispatch root node and parallel forks via $handle[T]
     $handle[FlowResult] run_fut <- verified.execute_async();
-    ret Ok(run_fut);
+    $ret Ok(run_fut);
 }
 ```
 
@@ -531,7 +531,7 @@ $fn:"load_diagram"(str source) -> Result[Graph, ParseError] {
     Graph g = flowchart_parse(source)?;
     verify_acyclic_or_loop_guarded(g)?;
     verify_dominators(g)?;
-    ret Ok(g);
+    $ret Ok(g);
 }
 
 $test: "reject_unguarded_self_loop" {

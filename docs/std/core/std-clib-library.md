@@ -79,13 +79,13 @@ $var: *mut CFileStream c_stdout;
 $var: *mut CFileStream c_stderr;
 
 # File Lifecycle, Buffer Control & Error Status
-$fn:"c_fopen"(str path, str mode) -> Result<*mut CFileStream, i32>;
-$fn:"c_freopen"(str path, str mode, *mut CFileStream fp) -> Result<*mut CFileStream, i32>;
+$fn:"c_fopen"(str path, str mode) -> Result[*mut CFileStream, i32];
+$fn:"c_freopen"(str path, str mode, *mut CFileStream fp) -> Result[*mut CFileStream, i32];
 $fn:"c_fclose"(*mut CFileStream fp) -> i32;
 $fn:"c_fflush"(*mut CFileStream fp) -> i32;                    # null flushes all open output streams
 $fn:"c_setbuf"(*mut CFileStream fp, *mut u8 buf) -> void;
 $fn:"c_setvbuf"(*mut CFileStream fp, *mut u8 buf, i32 mode, size_t size) -> i32;
-$fn:"c_tmpfile"() -> Result<*mut CFileStream, i32>;
+$fn:"c_tmpfile"() -> Result[*mut CFileStream, i32];
 $fn:"c_tmpnam_s"(*mut u8 dst, size_t max_len) -> i32;
 $fn:"c_remove"(str path) -> i32;
 $fn:"c_rename"(str old_path, str new_path) -> i32;
@@ -140,8 +140,8 @@ $struct: DivT { $field: i32 quot; $field: i32 rem; }
 $fn:"c_abs"(i32 n) -> i32;
 $fn:"c_llabs"(i64 n) -> i64;
 $fn:"c_div"(i32 num, i32 den) -> DivT;
-$fn:"c_strtol"(str s, i32 base <- 10) -> Result<i64, i32>;
-$fn:"c_strtod"(str s) -> Result<f64, i32>;
+$fn:"c_strtol"(str s, i32 base <- 10) -> Result[i64, i32];
+$fn:"c_strtod"(str s) -> Result[f64, i32];
 $fn:"c_getenv"(str name) -> Option<StringView>;
 $fn:"c_abort"() -> void;
 $fn:"c_exit"(i32 code) -> void;
@@ -249,14 +249,14 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.clib" get { "c_malloc", "c_memset", "c_free", "c_errno" }
 
-$fn:"checked_c_scratch_buffer"(u64 bytes) -> Result<i32, i32> {
+$fn:"checked_c_scratch_buffer"(u64 bytes) -> Result[i32, i32] {
     $var: *mut void raw <- c_malloc(bytes);
     if (raw == null) {
-        ret Err(c_errno());
+        $ret Err(c_errno());
     }
     c_memset(raw, 0, bytes);
     c_free(raw);
-    ret Ok(0);
+    $ret Ok(0);
 }
 ```
 
@@ -350,6 +350,6 @@ $fn:"count_lines"(string path) -> Result[u64, ClibError] {
     $var: u64 lines <- 0u;
     $var: $list<u8> buf <- $list<u8>.with_capacity(4096u);
     while (c_fgets(&mut buf, &f).is_some()) { lines <- lines + 1u; }
-    ret Ok(lines);          # f is closed by $drop here
+    $ret Ok(lines);          # f is closed by $drop here
 }
 ```

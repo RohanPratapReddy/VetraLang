@@ -171,9 +171,9 @@ $async $fn:"tortoise_atomic"(Option[str] connection_name <- None, fn() -> Any bl
 # 3. PONY ORM (GENERATOR-EXPRESSION AST -> SQL COMPILER) & SQLOBJECT
 
 ```vetra
-// ==========================================
-// A. Pony ORM ($std::pony): AST Translation of Generator Predicates into Parameterized SQL
-// ==========================================
+# ==========================================
+# A. Pony ORM ($std::pony): AST Translation of Generator Predicates into Parameterized SQL
+# ==========================================
 $cls: "PonyRequired"     [T] { $field: T value; }
 $cls: "PonyOptional"     [T] { $field: Option[T] value; }
 $cls: "PonyPrimaryKey"   [T] { $field: T value; bool auto; }
@@ -220,9 +220,9 @@ $fn:"pony_flush"() -> Result[void, DbError];
 $fn:"pony_show"(Any entity_or_instance) -> str;
 $fn:"pony_db_session"(fn() -> Any work, bool optimistic <- true, u8 retry <- 0u8) -> Result[Any, DbError];
 
-// ==========================================
-// B. SQLObject ($std::sqlobject): Classic Table-to-Class Active Record ORM
-// ==========================================
+# ==========================================
+# B. SQLObject ($std::sqlobject): Classic Table-to-Class Active Record ORM
+# ==========================================
 $cls: "SqlHub"                 { $mtd:"set_thread_connection"(&mut self, Box<dyn DbApiConnection> conn) -> void; $mtd:"get_connection"($self_ref) -> Box<dyn DbApiConnection>; }
 $cls: "StringCol"              { $static $method: "new"(Option[u32] length <- None, bool unique <- false) -> StringCol; }
 $cls: "IntCol"                 { $field: Option[i64] default_val; }

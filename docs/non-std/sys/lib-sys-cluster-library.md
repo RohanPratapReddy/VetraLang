@@ -37,7 +37,7 @@ $class: "OverlayAddressPlan" {
     $field: $list<AddressBand>: bands;
 
     $fn:"new"() -> OverlayAddressPlan;
-    $fn:"allocate_node_address"(u32 node_type_id, u32 instance_index) -> Result<string, string>;
+    $fn:"allocate_node_address"(u32 node_type_id, u32 instance_index) -> Result[string, string];
     $fn:"release_node_address"(string ip_address) -> void;
     $fn:"get_band_for_ip"(string ip_address) -> Option<string>;
 }
@@ -78,8 +78,8 @@ $class: "ScopeGraph" {
     $field: $dict<string, NodeInstance>: instances;
 
     $fn:"new"() -> ScopeGraph;
-    $fn:"add_scope"(ScopeNode scope) -> Result<void, string>;
-    $fn:"register_instance"(NodeInstance instance) -> Result<void, string>;
+    $fn:"add_scope"(ScopeNode scope) -> Result[void, string];
+    $fn:"register_instance"(NodeInstance instance) -> Result[void, string];
     $fn:"is_route_permitted"(string src_instance_id, string dst_instance_id) -> bool;
 }
 ```
@@ -122,8 +122,8 @@ $struct: ServiceLease {
 }
 
 $class: "ServiceDiscoveryClient" {
-    $fn:"register_service"(ServiceLease lease) -> Result<void, string>;
-    $fn:"renew_lease"(string service_name, string instance_id) -> Result<void, string>;
+    $fn:"register_service"(ServiceLease lease) -> Result[void, string];
+    $fn:"renew_lease"(string service_name, string instance_id) -> Result[void, string];
     $fn:"discover"(string service_name) -> $list<ServiceLease>;
 }
 ```
@@ -262,7 +262,7 @@ $fn:"route_user_to_shard"(string user_id) -> string {
     ring.add_node("shard-primary-02");
     ring.add_node("shard-primary-03");
 
-    ret ring.lookup_node(user_id).unwrap();
+    $ret ring.lookup_node(user_id).unwrap();
 }
 ```
 

@@ -492,18 +492,18 @@ $cls: "TransformerBlock" implements Module {
             ffn: SwiGLUFFN::new(d_model, hidden_dim)
         };
         NNInit::kaiming_uniform_(blk.ffn.gate_proj.weight, 0.0, "fan_in", "silu");
-        ret blk;
+        $ret blk;
     }
 
     $mtd: "forward"($self_ref, &$preg[float16] x, Option[&mut StaticKVCache] kv_cache <- None) -> $preg[float16] {
         $var: $preg[float16] h <- x + $cslf.attn.forward($cslf.attn_norm.forward(x), kv_cache);
-        ret h + $cslf.ffn.forward($cslf.ffn_norm.forward(h));
+        $ret h + $cslf.ffn.forward($cslf.ffn_norm.forward(h));
     }
 }
 
 $fn: clip_and_check(&$plist[$mut $param[float32]] params) -> Result[float64, DlError] {
     $var: float64 norm <- NNUtils::clip_grad_norm_(params, 1.0, 2.0, true)?;
-    ret Ok(norm);
+    $ret Ok(norm);
 }
 ```
 

@@ -274,14 +274,14 @@ $cls: ($name <- "CpuMonitor") {
     $attr: sample_interval_us: uint32;
     $method: "start"() -> void {}
     $method: "stop"() -> CpuUsageSnapshot {}
-    $method: "read_pmu_ipc"() -> float64 { ret 0.0; }
+    $method: "read_pmu_ipc"() -> float64 { $ret 0.0; }
 }
 
 $cls: ($name <- "GpuMonitor") {
     $attr: device_id: uint16;
     $method: "start"(uint16 dev_id) -> void {}
     $method: "stop"() -> GpuUsageSnapshot {}
-    $method: "query_vram_live"() -> uint64 { ret 0; }
+    $method: "query_vram_live"() -> uint64 { $ret 0; }
 }
 
 $cls: ($name <- "MemoryTracker") {
@@ -328,12 +328,12 @@ $cls: ($name <- "CodeProfiler") {
     $attr: enable_leaks: bool;
 
     $method: "run"[F](string label, F workload_fn, uint32 warmup, uint32 iters) -> FullProfileBundle {}
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "ProfileReportExporter") {
-    $method: "export"(FullProfileBundle bundle, ReportFormat fmt, string out_path) -> Result<bool, string> {
-        ret Ok(true);
+    $method: "export"(FullProfileBundle bundle, ReportFormat fmt, string out_path) -> Result[bool, string] {
+        $ret Ok(true);
     }
 }
 ```
@@ -472,7 +472,7 @@ $fn:"extrapolate_cost"(ComplexityFitResult fit, uint64 target_n, uint64 sla_ns, 
 $fn:"detect_leaks"[F](F workload_fn, bool track_gpu_vram <- true) -> LeakReport {}
 $fn:"analyze_efficiency"(CpuUsageSnapshot cpu, GpuUsageSnapshot gpu, MemoryUsageSnapshot mem) -> EfficiencyScorecard {}
 $fn:"scaling_sweep"[F](F parallel_fn, $list<uint16> workers) -> $list<float64> {}
-$fn:"export_report"(FullProfileBundle bundle, ReportFormat fmt, string path) -> Result<bool, string> {}
+$fn:"export_report"(FullProfileBundle bundle, ReportFormat fmt, string path) -> Result[bool, string] {}
 ```
 
 ---
@@ -488,7 +488,7 @@ $dec: "Profile"(bool cpu <- true, bool gpu <- true, bool mem <- true) for [Funct
         log(rep.$label, "time_p50_ns:", rep.$timing.$median_p50_ns, "cpu%:", rep.$cpu.$utilization_pct,
             "gpu_sm%:", rep.$gpu.$sm_occupancy_pct, "ram_peak:", rep.$memory.$cpu_heap_peak_bytes,
             "vram_peak:", rep.$memory.$gpu_vram_peak_bytes);
-        ret $proceed();
+        $ret $proceed();
     }
 }
 
@@ -496,7 +496,7 @@ $dec: "Bench"(uint32 warmup <- 10, uint32 iters <- 500) for [Function, Routine, 
     $around($proceed): {
         $var: TimingStats st <- benchmark_fn($proceed, warmup: warmup, iters: iters);
         log("BENCH p50:", st.$median_p50_ns, "ns | p99:", st.$p99_ns, "ns | ops/s:", st.$ops_per_sec);
-        ret $proceed();
+        $ret $proceed();
     }
 }
 
@@ -510,7 +510,7 @@ $dec: "LeakCheck"(bool track_gpu_vram <- true, bool fail_on_leak <- true) for [F
             log("LEAK DETECTED CPU:", lr.$total_leaked_cpu_bytes, "VRAM:", lr.$total_leaked_gpu_vram_bytes);
             if (fail_on_leak) { $panic("Memory/VRAM leak check failed"); }
         }
-        ret out;
+        $ret out;
     }
 }
 
@@ -525,7 +525,7 @@ $dec: "GpuTrace"(uint16 device_id <- 0) for [Function, Routine, Pipeline, UsageB
         $var: auto out <- $proceed();
         $var: GpuUsageSnapshot gs <- gm.stop();
         log("GPU SM%:", gs.$sm_occupancy_pct, "WarpEff%:", gs.$warp_exec_efficiency_pct, "VRAM_H2D_GBs:", gs.$pcie_h2d_gbps);
-        ret out;
+        $ret out;
     }
 }
 
@@ -542,7 +542,7 @@ $dec: "EfficiencyAudit"(float64 min_ipc <- 1.5) for [Function, Routine, Class, P
 ```vetra
 at $env:$path::$default <- "std.profiler" get .
 
-$fn:"gen_random_array"(uint64 n) -> Arr[float32:n] { ret alloc_random_f32(n); }
+$fn:"gen_random_array"(uint64 n) -> Arr[float32:n] { $ret alloc_random_f32(n); }
 $fn:"candidate_algorithm"(Arr[float32:n] data) -> void { sort_and_transform(data); }
 
 $fn:"run_complexity_forecast"() -> void {
@@ -574,7 +574,7 @@ $@ Profile(cpu <- true, gpu <- true, mem <- true)
 $@ LeakCheck(track_gpu_vram <- true, fail_on_leak <- true)
 $@ EfficiencyAudit(min_ipc <- 2.0)
 $fn:"hybrid_matrix_kernel"(Arr[float32:65536] a, Arr[float32:65536] b) -> float32 {
-    ret gpu_cpu_fused_dot(a, b);
+    $ret gpu_cpu_fused_dot(a, b);
 }
 ```
 

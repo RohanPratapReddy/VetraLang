@@ -511,11 +511,11 @@ Vetra is architected from the silicon abstraction boundary up as a **Hyper-Async
      - Implements dynamic dependency tracking: instructions wait asynchronously in `__pipeline__` until their prerequisite input operands achieve readiness, avoiding thread preemption overhead.
 
 ```vetra
-// engines/execution/src/ring0_pipeline.vtra
-// Internal Ring-0 Supervisory Waitlist Pipeline Implementation
+# engines/execution/src/ring0_pipeline.vtra
+# Internal Ring-0 Supervisory Waitlist Pipeline Implementation
 $struct: PipelineInstructionRecord {
     $var: instruction_id: uint64;
-    $var: priority_tier: uint8;        // 0=Kernel-Critical, 1=Real-Time, 2=Standard, 3=Background
+    $var: priority_tier: uint8;        # 0=Kernel-Critical, 1=Real-Time, 2=Standard, 3=Background
     $var: timestamp_ns: uint64;
     $var: pending_dependencies: uint32;
     $var: kernel_entry_fn: ptr;
@@ -534,12 +534,12 @@ $fn: ring0_pipeline_enqueue(
     pipeline: ptr,
     instr: PipelineInstructionRecord
 ) -> uint64 {
-    // Enqueue instruction into PB-FCFE priority-sorted waitlist ring
+    # Enqueue instruction into PB-FCFE priority-sorted waitlist ring
     $var: enqueued_id: uint64 = instr.instruction_id;
-    // Signal internal interrupt cycle if priority is Kernel-Critical
+    # Signal internal interrupt cycle if priority is Kernel-Critical
     $if (instr.priority_tier == 0) {
         $intr_cycle: fast_preempt {
-            $intr: 0x2A; // Vector 42: Ring-0 Urgent Priority Dispatch
+            $intr: 0x2A; # Vector 42: Ring-0 Urgent Priority Dispatch
         }
     }
     $ret enqueued_id;
@@ -561,7 +561,7 @@ $fn: ring0_pipeline_enqueue(
    - Empirical profiling verifies that over 82% of divergent branches access overlapping memory regions within subsequent execution cycles, guaranteeing that speculative lookahead staging produces zero computational loss.
 
 ```vetra
-// engines/hw_control/src/mpu_prearm_controller.vtra
+# engines/hw_control/src/mpu_prearm_controller.vtra
 $struct: LookaheadPredictionFrame {
     $var: step_horizon: uint32;
     $var: target_pc: uint64;
@@ -572,11 +572,11 @@ $struct: LookaheadPredictionFrame {
 }
 
 $fn: async_prearm_mpu_tiles(frame: LookaheadPredictionFrame) -> bool {
-    // Speculatively arm systolic tensor tiles without halting running compute
+    # Speculatively arm systolic tensor tiles without halting running compute
     $if (frame.confidence_score > 0.75) {
-        // Issue non-blocking pre-arm interrupt to MPU coprocessor
+        # Issue non-blocking pre-arm interrupt to MPU coprocessor
         $intr_cycle: mpu_tile_setup {
-            $intr: 0x3B; // Vector 59: MPU Hardware Tile Pre-Arm
+            $intr: 0x3B; # Vector 59: MPU Hardware Tile Pre-Arm
         }
         $ret true;
     }
@@ -603,7 +603,7 @@ $fn: async_prearm_mpu_tiles(frame: LookaheadPredictionFrame) -> bool {
    - Workload is distributed across workers via a lock-free work-stealing deque architecture, ensuring optimal NUMA node affinity and eliminating synchronization bottlenecks.
 
 ```vetra
-// engines/execution/src/async_rate_limiter.vtra
+# engines/execution/src/async_rate_limiter.vtra
 $struct: TokenBucketRateLimiter {
     $var: capacity_tokens: uint64;
     $var: available_tokens: uint64;
@@ -613,9 +613,9 @@ $struct: TokenBucketRateLimiter {
 }
 
 $fn: acquire_dispatch_permit(limiter: ptr, cost_tokens: uint64) -> bool {
-    // Check if hardware bus is saturated (>92%)
+    # Check if hardware bus is saturated (>92%)
     $if (limiter.bus_saturation_pct > 0.92) {
-        // Hardware saturated: Divert to Ring-0 __pipeline__ waitlist
+        # Hardware saturated: Divert to Ring-0 __pipeline__ waitlist
         $ret false;
     }
     $if (limiter.available_tokens >= cost_tokens) {
@@ -638,9 +638,9 @@ $fn: acquire_dispatch_permit(limiter: ptr, cost_tokens: uint64) -> bool {
    - All state is preserved in the Ring-0 `__pipeline__` waitlist, resuming instantaneously once host OS pressure subsides. Vetra applications will **never freeze, starve, or choke host OS daemons or user processes**.
 
 ```vetra
-// engines/execution/src/tc_os_giveaway.vtra
+# engines/execution/src/tc_os_giveaway.vtra
 $struct: HostFairnessTelemetry {
-    $var: host_cpu_pressure: float32;     // 0.0 to 1.0 host CPU load index
+    $var: host_cpu_pressure: float32;     # 0.0 to 1.0 host CPU load index
     $var: os_context_switch_delay_us: uint32;
     $var: external_process_count: uint32;
     $var: giveaway_active: bool;
@@ -648,11 +648,11 @@ $struct: HostFairnessTelemetry {
 
 $fn: evaluate_os_giveaway(telemetry: ptr) -> bool {
     $if (telemetry.host_cpu_pressure > 0.88) {
-        // High host OS load: Activate priority-based giveaway
+        # High host OS load: Activate priority-based giveaway
         telemetry.giveaway_active = true;
-        // Cooperatively yield current micro-quantum to host OS
+        # Cooperatively yield current micro-quantum to host OS
         $intr_cycle: host_yield {
-            $intr: 0x1F; // Vector 31: Host Scheduler Yield & Giveaway
+            $intr: 0x1F; # Vector 31: Host Scheduler Yield & Giveaway
         }
         $ret true;
     }
@@ -670,7 +670,7 @@ $fn: evaluate_os_giveaway(telemetry: ptr) -> bool {
    - This invariant guarantees zero memory corruption, zero cross-process information leaks, and zero segmentation violations.
 
 ```vetra
-// engines/memory_safety/src/vmem_boundary_guard.vtra
+# engines/memory_safety/src/vmem_boundary_guard.vtra
 $struct: VmemMemoryProbeResult {
     $var: physical_address: uint64;
     $var: span_bytes: uint64;
@@ -680,9 +680,9 @@ $struct: VmemMemoryProbeResult {
 
 $fn: verify_vmem_address_free(probe: VmemMemoryProbeResult) -> bool {
     $if (!probe.is_unallocated_free || probe.host_owner_pid != 0) {
-        // Hard violation: Attempted to touch memory allocated to external process!
+        # Hard violation: Attempted to touch memory allocated to external process!
         $intr_cycle: fatal_vmem_abort {
-            $intr: 0x0E; // Vector 14: Strict Free-Only Memory Fault (E8309)
+            $intr: 0x0E; # Vector 14: Strict Free-Only Memory Fault (E8309)
         }
         $ret false;
     }
@@ -783,12 +783,12 @@ $stmac: $AsyncScaffoldingArchitectureFSM {
 ```vetra
 $fn:"verify_workspace_crate_dag"(uint32 total_specs, uint32 mapped_crates, bool cycle_found) -> Result[bool, str] {
     if (cycle_found) {
-        ret Err("workspace_dag_cycle_detected");
+        $ret Err("workspace_dag_cycle_detected");
     }
     if (mapped_crates < total_specs) {
-        ret Err("missing_spec_to_crate_mapping");
+        $ret Err("missing_spec_to_crate_mapping");
     }
-    ret Ok(true);
+    $ret Ok(true);
 }
 ```
 

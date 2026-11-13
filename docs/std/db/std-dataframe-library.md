@@ -1588,7 +1588,7 @@ $fn:"example_frame_basics"() -> Result[void, ValueError] {
     DataFrame high_rev <- enriched.query("revenue > 110.0 and profit > 45.0", false)?;
     ScalarOrSeriesOrFrame eu_slice <- high_rev.loc.get(IndexSlice::select(["EU", :]), Some(["revenue", "profit"]))?;
     $std::io::println("EU slice rows: {}", eu_slice.shape);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -1621,7 +1621,7 @@ $fn:"example_timeseries_analytics"() -> Result[void, FileFormatError] {
     String html <- summary.style.highlight_max(None, "#d4f7dc", 0).background_gradient("viridis", 0.0, 0.0, 0, None).to_html(true, true);
     ohlc_1h.to_sql("ohlc_hourly", "sqlite:///market.db", "replace", true)?;
     $std::io::println("Styled report bytes: {}", html.len());
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -1653,7 +1653,7 @@ $fn:"example_wallclock_timestamps"() -> Result[void, ValueError] {
     Arr[uint64] be_words <- events["event_utc"].dt.to_wallclock_be();
     $std::io::println("NY DST flag={}, first BE word=0x{:016X}, tz_count={}",
         dsts.iloc.get_scalar(0)?, be_words[0], IanaTzDatabase::count());
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

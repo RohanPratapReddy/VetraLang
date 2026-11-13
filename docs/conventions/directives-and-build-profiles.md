@@ -59,7 +59,7 @@ Vetra provides fine-grained compiler pragmas directing code generation, inlining
 ```vetra
 @inline(always)
 $fn:"fast_matrix_add"(float32 a, float32 b) -> float32 {
-    ret a + b;
+    $ret a + b;
 }
 ```
 
@@ -283,9 +283,9 @@ $iffn(fast_avx512_matmul) {
 $endif
 
 $ifstruct(TelemetryPacketV2)
-    $fn:"decode_packet"(TelemetryPacketV2 pkt) -> u64 { ret pkt.seq_id; }
+    $fn:"decode_packet"(TelemetryPacketV2 pkt) -> u64 { $ret pkt.seq_id; }
 $else
-    $fn:"decode_packet_legacy"(u64 raw_id) -> u64 { ret raw_id; }
+    $fn:"decode_packet_legacy"(u64 raw_id) -> u64 { $ret raw_id; }
 $endif
 ```
 
@@ -309,7 +309,7 @@ $fn:"optimized_transformer_block"(Tensor[float32:3] X, Mat[float32] W, Vec[float
     $var: Tensor[float32:3] proj <- X @ W;                           # Fused matrix multiplication
     $var: Mat[float32] S <- $diagconv(diag_scales);                  # Zero-memory virtual diagonal tensor
     $var: Tensor[float32:3] out <- $einsum("bij,bjk->bik", proj, S); # Compile-time regex-parsed einsum
-    ret out;
+    $ret out;
 }
 ```
 
@@ -364,7 +364,7 @@ $fn:"spectral_signal_analysis"($vec<f64, 1024> signal, $mat<f64, 1024, 1024> ker
 ```vetra
 @cfg(all(target_arch = "x86_64", any(target_feature = "avx512f", target_feature = "avx2"), not(profile = "size_opt")))
 $fn:"simd_fast_path"(Arr[float32:64] buf) -> float32 {
-    ret buf[0];
+    $ret buf[0];
 }
 ```
 

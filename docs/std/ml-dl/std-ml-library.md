@@ -403,7 +403,7 @@ $fn: train_and_persist(&Matrix[f64] x, &$arr[i64] y) -> Result[void, MlError] {
     assert_eq(a.coef(), b.coef());
 
     $std::model::save_vml(a, "artifacts/logreg.vml", compress: "zstd")?;
-    ret Ok(());
+    $ret Ok(());
 }
 
 $test: "predict_before_fit_is_rejected" {

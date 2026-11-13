@@ -43,7 +43,7 @@ $struct: Capability {
 }
 
 $class: "CapabilityManager" {
-    $fn:"mint"(Capability parent_cap, CapabilityRights attenuated_rights, u32 badge) -> Result<Capability, string>;
+    $fn:"mint"(Capability parent_cap, CapabilityRights attenuated_rights, u32 badge) -> Result[Capability, string];
     $fn:"revoke"(Capability root_cap) -> void; # Recursively revokes all derived capabilities
     $fn:"verify"(Capability cap, CapabilityRights required_rights) -> bool;
 }
@@ -70,8 +70,8 @@ $class: "AddressSpaceManager" {
     $field: u64 root_page_table_cr3;
 
     $fn:"new"() -> AddressSpaceManager;
-    $fn:"map_page"(u64 virt_addr, u64 phys_addr, CapabilityRights rights) -> Result<void, string>;
-    $fn:"unmap_page"(u64 virt_addr) -> Result<void, string>;
+    $fn:"map_page"(u64 virt_addr, u64 phys_addr, CapabilityRights rights) -> Result[void, string];
+    $fn:"unmap_page"(u64 virt_addr) -> Result[void, string];
     $fn:"handle_page_fault"(u64 faulting_address, u32 error_code) -> bool;
     $fn:"broadcast_tlb_shootdown"(u64 virt_addr, u64 page_count) -> void;
 }
@@ -95,9 +95,9 @@ $class: "IpcPort" {
     $field: u32 port_id;
 
     $fn:"create"(u32 port_id) -> IpcPort;
-    $fn:"send_rendezvous"(IpcMessage msg) -> Result<void, string>; # Blocks until receiver arrives
-    $fn:"receive_rendezvous"() -> Result<IpcMessage, string>;
-    $fn:"call"(IpcMessage request) -> Result<IpcMessage, string>;  # Atomic send + receive
+    $fn:"send_rendezvous"(IpcMessage msg) -> Result[void, string]; # Blocks until receiver arrives
+    $fn:"receive_rendezvous"() -> Result[IpcMessage, string];
+    $fn:"call"(IpcMessage request) -> Result[IpcMessage, string];  # Atomic send + receive
 }
 ```
 
@@ -236,8 +236,8 @@ $struct: SmtSiblingMap {
 }
 
 $class: "NanoRegWindowFastpath" {
-    $method: "ipc_transfer_6regs"(u64 r0, u64 r1, u64 r2, u64 r3, u64 r4, u64 r5) -> Result<void, string> {
-        ret Ok(());
+    $method: "ipc_transfer_6regs"(u64 r0, u64 r1, u64 r2, u64 r3, u64 r4, u64 r5) -> Result[void, string] {
+        $ret Ok(());
     }
 }
 ```
@@ -291,7 +291,7 @@ at $env:$path::$default <- "std.kernel" get { "CapabilityManager", "Capability",
 
 $fn:"delegate_device_access"(Capability master_device_cap) -> void {
     # Attenuate rights to Read-only and attach badge 0x42
-    $var: Result<Capability, string> client_cap <- CapabilityManager.mint(
+    $var: Result[Capability, string] client_cap <- CapabilityManager.mint(
         master_device_cap,
         CapabilityRights.Read,
         0x42
@@ -362,28 +362,28 @@ $struct: CNodeSlotStats {
 }
 
 $class: "CapabilityManagerExt" {
-    $fn:"derive_badge"(Capability parent, u32 new_badge, CapabilityRights mask) -> Result<Capability, KernelError>;
-    $fn:"move_cap"(u64 src_cnode, u32 src_slot, u64 dst_cnode, u32 dst_slot) -> Result<void, KernelError>;
-    $fn:"delete_cap"(u64 cnode, u32 slot) -> Result<void, KernelError>; # Deletes single slot without revoking siblings
+    $fn:"derive_badge"(Capability parent, u32 new_badge, CapabilityRights mask) -> Result[Capability, KernelError];
+    $fn:"move_cap"(u64 src_cnode, u32 src_slot, u64 dst_cnode, u32 dst_slot) -> Result[void, KernelError];
+    $fn:"delete_cap"(u64 cnode, u32 slot) -> Result[void, KernelError]; # Deletes single slot without revoking siblings
     $fn:"cnode_stats"(u64 cnode) -> CNodeSlotStats;
 }
 
 $class: "AddressSpaceManagerExt" {
-    $fn:"map_huge_page"(&mut AddressSpaceManager self, u64 virt, u64 phys, PageSize size, CapabilityRights rights) -> Result<void, KernelError>;
-    $fn:"protect_range"(&mut AddressSpaceManager self, u64 virt_start, u64 page_count, CapabilityRights new_rights) -> Result<void, KernelError>;
-    $fn:"translate"(&AddressSpaceManager self, u64 virt_addr) -> Result<VmMappingInfo, KernelError>;
+    $fn:"map_huge_page"(&mut AddressSpaceManager self, u64 virt, u64 phys, PageSize size, CapabilityRights rights) -> Result[void, KernelError];
+    $fn:"protect_range"(&mut AddressSpaceManager self, u64 virt_start, u64 page_count, CapabilityRights new_rights) -> Result[void, KernelError];
+    $fn:"translate"(&AddressSpaceManager self, u64 virt_addr) -> Result[VmMappingInfo, KernelError];
 }
 
 $class: "IpcPortExt" {
-    $fn:"send_timeout"(&IpcPort self, IpcMessage msg, u64 timeout_ns) -> Result<void, KernelError>;
-    $fn:"receive_timeout"(&IpcPort self, u64 timeout_ns) -> Result<IpcMessage, KernelError>;
-    $fn:"try_send"(&IpcPort self, IpcMessage msg) -> Result<bool, KernelError>;
-    $fn:"reply_and_wait"(&IpcPort self, IpcMessage reply) -> Result<IpcMessage, KernelError>; # seL4-style ReplyRecv
+    $fn:"send_timeout"(&IpcPort self, IpcMessage msg, u64 timeout_ns) -> Result[void, KernelError];
+    $fn:"receive_timeout"(&IpcPort self, u64 timeout_ns) -> Result[IpcMessage, KernelError];
+    $fn:"try_send"(&IpcPort self, IpcMessage msg) -> Result[bool, KernelError];
+    $fn:"reply_and_wait"(&IpcPort self, IpcMessage reply) -> Result[IpcMessage, KernelError]; # seL4-style ReplyRecv
 }
 
 $class: "ThreadSchedulerExt" {
-    $fn:"set_edf_deadline"(&mut ThreadScheduler self, u64 thread_id, u64 deadline_ns, u64 wcet_ns) -> Result<void, KernelError>;
-    $fn:"pin_to_core"(&mut ThreadScheduler self, u64 thread_id, u32 core_id) -> Result<void, KernelError>;
+    $fn:"set_edf_deadline"(&mut ThreadScheduler self, u64 thread_id, u64 deadline_ns, u64 wcet_ns) -> Result[void, KernelError];
+    $fn:"pin_to_core"(&mut ThreadScheduler self, u64 thread_id, u32 core_id) -> Result[void, KernelError];
     $fn:"preempt_now"(&mut ThreadScheduler self) -> void;
 }
 ```
@@ -444,7 +444,7 @@ at $env:$path::$default <- "std.kernel" get {
     "IpcMessage", "CapabilityRights", "KernelError"
 }
 
-$fn:"run_pager_server"(AddressSpaceManager &mut vm, IpcPort &port) -> Result<void, KernelError> {
+$fn:"run_pager_server"(AddressSpaceManager &mut vm, IpcPort &port) -> Result[void, KernelError] {
     $var: IpcMessage reply <- IpcMessage(
         label: 0,
         fast_registers: [0, 0, 0, 0],
@@ -456,10 +456,10 @@ $fn:"run_pager_server"(AddressSpaceManager &mut vm, IpcPort &port) -> Result<voi
         $var: u64 fault_va <- req.fast_registers[0];
         $var: u64 phys_frame <- 0x0020_0000; # From physical frame allocator
         vm.map_page(fault_va, phys_frame, CapabilityRights.Read | CapabilityRights.Write)
-            .map_err(($fn(string _) -> KernelError { ret KernelError.ErrPageAlreadyMapped; }))?;
+            .map_err(($fn(string _) -> KernelError { $ret KernelError.ErrPageAlreadyMapped; }))?;
         reply.label <- 1;
     }
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

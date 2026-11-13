@@ -102,8 +102,8 @@ $stmac: $MathMldlBootstrapFSM {
 
 ```vetra
 $fn:"verify_math_mldl_bootstrap"(bool tensor_eng_ok, bool wube_ok) -> Result[bool, str] {
-    if (!tensor_eng_ok || !wube_ok) { ret Err("math_mldl_requires_tensor_and_wube"); }
-    ret Ok(true);
+    if (!tensor_eng_ok || !wube_ok) { $ret Err("math_mldl_requires_tensor_and_wube"); }
+    $ret Ok(true);
 }
 ```
 

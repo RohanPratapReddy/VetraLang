@@ -264,8 +264,8 @@ $cls: $name <- "RingWindow" impl Sequence[f64] {
     $var: BoundedDeque[f64] buf;
     $mtd: $init(int64 cap) { $cslf.buf <- BoundedDeque[f64].new(maxlen: cap); }
     $mtd: "push"(f64 v) -> void { $cslf.buf.append(v); }
-    $mtd: "get_item"(int64 idx) -> f64 { ret $cslf.buf.get_item(idx); }
-    $mtd: "len"() -> int64 { ret $cslf.buf.len(); }
+    $mtd: "get_item"(int64 idx) -> f64 { $ret $cslf.buf.get_item(idx); }
+    $mtd: "len"() -> int64 { $ret $cslf.buf.len(); }
 }
 
 $fn: "test_chain_and_window"() -> void {

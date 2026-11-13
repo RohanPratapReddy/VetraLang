@@ -321,9 +321,9 @@ $fn:"httpx_delete"(str url) -> Result[HttpxResponse, RequestException];
 # 4. PYTHON `urllib3` & `curl_cffi` PARITY (`$std::urllib3`, `$std::curl_cffi`)
 
 ```vetra
-// ==========================================
-// A. urllib3 Thread-Safe Connection Pooling & Retries
-// ==========================================
+# ==========================================
+# A. urllib3 Thread-Safe Connection Pooling & Retries
+# ==========================================
 $struct: Urllib3Timeout {
     Option[f64] connect;
     Option[f64] read;
@@ -400,9 +400,9 @@ $cls: "ProxyManager" {
 $fn:"encode_multipart_formdata"(&$dict[str, str] fields, Option[str] boundary <- None) -> ($buf[u8], str);
 $fn:"make_headers"(bool keep_alive <- false, bool accept_encoding <- false, Option[str] user_agent <- None, Option[str] basic_auth <- None, Option[str] proxy_basic_auth <- None, bool disable_cache <- false) -> $dict[str, str];
 
-// ==========================================
-// B. curl_cffi Browser TLS/JA3/HTTP2 Fingerprint Impersonation & WebSockets
-// ==========================================
+# ==========================================
+# B. curl_cffi Browser TLS/JA3/HTTP2 Fingerprint Impersonation & WebSockets
+# ==========================================
 $enum: BrowserType {
     chrome99, chrome100, chrome101, chrome104, chrome107, chrome110, chrome116, chrome119, chrome120, chrome124, chrome131,
     edge99, edge101,
@@ -538,11 +538,11 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.curl_cffi" get { "CurlCffiSession", "BrowserType" }
 
-$fn:"fetch_with_chrome_tls_fp"(str url) -> Result<Any, RequestException> {
+$fn:"fetch_with_chrome_tls_fp"(str url) -> Result[Any, RequestException] {
     $var: CurlCffiSession sess <- CurlCffiSession.new(Some(BrowserType::chrome124), None, None, None, true);
     $var: CurlCffiResponse resp <- sess.get(url)?;
     resp.raise_for_status()?;
-    ret resp.json();
+    $ret resp.json();
 }
 ```
 
@@ -604,7 +604,7 @@ $enum: HttpClientError : u16 {
 ```vetra
 $test: "httpx_mock_transport_redirect_and_json" {
     $var: MockTransport mock <- MockTransport::new(|&HttpxRequest req| -> HttpxResponse {
-        ret HttpxResponse::json(200u16, { "ok": true, "path": req.url.path });
+        $ret HttpxResponse::json(200u16, { "ok": true, "path": req.url.path });
     });
     $var: HttpxClient client <- HttpxClient::with_transport(mock);
     $var: HttpxResponse resp <- client.get("https://api.vetra.local/v1/health")?;
@@ -613,7 +613,7 @@ $test: "httpx_mock_transport_redirect_and_json" {
 
 $bench: "httpx_mock_throughput" {
     $var: MockTransport mock <- MockTransport::new(|&_req| -> HttpxResponse {
-        ret HttpxResponse::bytes(200u16, b"pong");
+        $ret HttpxResponse::bytes(200u16, b"pong");
     });
     $var: HttpxClient client <- HttpxClient::with_transport(mock);
     $var: HttpxResponse _ <- client.get("https://bench.local/ping")?;

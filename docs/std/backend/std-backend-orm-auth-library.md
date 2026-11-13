@@ -24,10 +24,10 @@ $struct: DbPoolConfig {
 
 # Declarative Model base & Manager (Django ORM parity; pairs with $std::sqlalchemy & $std::orm)
 $trait: Model {
-    $fn:"save"(&mut $self, Option<$list<string>> update_fields <- None) -> Result<void, DbError>;
-    $fn:"delete"(&mut $self) -> Result<u64, DbError>;
-    $fn:"refresh_from_db"(&mut $self, Option<$list<string>> fields <- None) -> Result<void, DbError>;
-    $fn:"full_clean"($self_ref) -> Result<void, ValidationError>;
+    $fn:"save"(&mut $self, Option<$list<string>> update_fields <- None) -> Result[void, DbError];
+    $fn:"delete"(&mut $self) -> Result[u64, DbError];
+    $fn:"refresh_from_db"(&mut $self, Option<$list<string>> fields <- None) -> Result[void, DbError];
+    $fn:"full_clean"($self_ref) -> Result[void, ValidationError];
 }
 
 $cls: "ModelField"       { $field: string db_column; $field: bool null; $field: bool blank; $field: bool db_index; $field: bool unique; }
@@ -76,7 +76,7 @@ $cls: "Avg"               { $static $method: "new"(string expression) -> Avg; }
 $cls: "Min"               { $static $method: "new"(string expression) -> Min; }
 $cls: "Max"               { $static $method: "new"(string expression) -> Max; }
 
-$struct: PageResult<M> {
+$struct: PageResult[M] {
     $list<M> items;
     Option<string> next_keyset_cursor;
     u64 total_estimate;
@@ -89,7 +89,7 @@ $class: "QuerySet<M>" {
     $fn:"select_related"($self, $list<string> fk_paths) -> QuerySet<M>;   # Emits SQL LEFT JOIN
     $fn:"prefetch_related"($self, $list<string> m2m_paths) -> QuerySet<M>;# Batched IN(...) eliminating N+1
     $fn:"annotate"($self, string alias, Any agg_expr) -> QuerySet<M>;
-    $fn:"aggregate"($self, &$dict<string, Any> kwargs) -> Result<$dict<string, Any>, DbError>;
+    $fn:"aggregate"($self, &$dict<string, Any> kwargs) -> Result[$dict<string, Any>, DbError];
     $fn:"only"($self, &$list<string> fields) -> QuerySet<M>;
     $fn:"defer"($self, &$list<string> fields) -> QuerySet<M>;
     $fn:"distinct"($self) -> QuerySet<M>;
@@ -97,26 +97,26 @@ $class: "QuerySet<M>" {
     $fn:"select_for_update"($self, bool nowait <- false, bool skip_locked <- false) -> QuerySet<M>;
     $fn:"using"($self, string alias) -> QuerySet<M>;
     $fn:"limit"($self, u64 count) -> QuerySet<M>;
-    $fn:"paginate_keyset"($self, Option<string> cursor, u32 page_size) -> Result<PageResult<M>, string>;
-    $fn:"fetch_all"($self) -> Result<$list<M>, string>;
-    $fn:"get"($self, Q predicate) -> Result<M, NoResultFound>;
-    $fn:"create"($self, &$dict<string, Any> fields) -> Result<M, DbError>;
-    $fn:"get_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result<(M, bool), DbError>;
-    $fn:"update_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result<(M, bool), DbError>;
-    $fn:"bulk_create"($self, &$list<M> objs, Option<u32> batch_size <- None, bool ignore_conflicts <- false) -> Result<$list<M>, DbError>;
-    $fn:"bulk_update"($self, &$list<M> objs, &$list<string> fields, Option<u32> batch_size <- None) -> Result<u64, DbError>;
-    $fn:"values"($self, &$list<string> fields) -> Result<$list<$dict<string, Any>>, DbError>;
-    $fn:"values_list"($self, &$list<string> fields, bool flat <- false) -> Result<$list<Any>, DbError>;
-    $fn:"in_bulk"($self, &$list<Any> id_list) -> Result<$dict<Any, M>, DbError>;
-    $fn:"exists"($self) -> Result<bool, DbError>;
-    $fn:"count"($self) -> Result<u64, DbError>;
-    $fn:"delete"($self) -> Result<u64, DbError>;
-    $fn:"update_f"($self, string field, F expr) -> Result<u64, string>;
+    $fn:"paginate_keyset"($self, Option<string> cursor, u32 page_size) -> Result[PageResult<M>, string];
+    $fn:"fetch_all"($self) -> Result[$list<M>, string];
+    $fn:"get"($self, Q predicate) -> Result[M, NoResultFound];
+    $fn:"create"($self, &$dict<string, Any> fields) -> Result[M, DbError];
+    $fn:"get_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result[(M, bool), DbError];
+    $fn:"update_or_create"($self, &$dict<string, Any> defaults, Q lookup) -> Result[(M, bool), DbError];
+    $fn:"bulk_create"($self, &$list<M> objs, Option<u32> batch_size <- None, bool ignore_conflicts <- false) -> Result[$list<M>, DbError];
+    $fn:"bulk_update"($self, &$list<M> objs, &$list<string> fields, Option<u32> batch_size <- None) -> Result[u64, DbError];
+    $fn:"values"($self, &$list<string> fields) -> Result[$list<$dict<string, Any>>, DbError];
+    $fn:"values_list"($self, &$list<string> fields, bool flat <- false) -> Result[$list<Any>, DbError];
+    $fn:"in_bulk"($self, &$list<Any> id_list) -> Result[$dict<Any, M>, DbError];
+    $fn:"exists"($self) -> Result[bool, DbError];
+    $fn:"count"($self) -> Result[u64, DbError];
+    $fn:"delete"($self) -> Result[u64, DbError];
+    $fn:"update_f"($self, string field, F expr) -> Result[u64, string];
 }
 
 $class: "ModelManager<M>" {
     $fn:"get_queryset"($self_ref) -> QuerySet<M>;
-    $fn:"create"(&mut $self, &$dict<string, Any> fields) -> Result<M, DbError>;
+    $fn:"create"(&mut $self, &$dict<string, Any> fields) -> Result[M, DbError];
     $fn:"using"($self_ref, string alias) -> QuerySet<M>;
 }
 
@@ -136,10 +136,10 @@ $cls: "DjangoOrmSignalBus" {
 }
 
 $class: "DbTransaction" {
-    $fn:"begin_atomic"(DbBackendKind kind) -> Result<DbTransaction, string>;
-    $fn:"savepoint"(&mut $self, string name) -> Result<void, string>;
-    $fn:"rollback_to"(&mut $self, string name) -> Result<void, string>;
-    $fn:"commit"($self) -> Result<void, string>;
+    $fn:"begin_atomic"(DbBackendKind kind) -> Result[DbTransaction, string];
+    $fn:"savepoint"(&mut $self, string name) -> Result[void, string];
+    $fn:"rollback_to"(&mut $self, string name) -> Result[void, string];
+    $fn:"commit"($self) -> Result[void, string];
 }
 ```
 
@@ -173,9 +173,9 @@ $stmac: ($name <- "orm_migration_fsm"; $model <- deterministic-finite-automaton)
 }
 
 $class: "MigrationRunner" {
-    $fn:"makemigrations"(string models_dir, string out_migrations_dir) -> Result<$list<MigrationStep>, $list<Diagnostic>>;
-    $fn:"migrate_up"(string migrations_dir, u64 lock_timeout_ms) -> Result<u32, string>;
-    $fn:"rollback_to"(string target_migration_id) -> Result<void, string>;
+    $fn:"makemigrations"(string models_dir, string out_migrations_dir) -> Result[$list<MigrationStep>, $list<Diagnostic>];
+    $fn:"migrate_up"(string migrations_dir, u64 lock_timeout_ms) -> Result[u32, string];
+    $fn:"rollback_to"(string target_migration_id) -> Result[void, string];
 }
 ```
 
@@ -188,7 +188,7 @@ $enum: PasswordAlg { Argon2id, Scrypt, Bcrypt }
 $enum: JwtAlg      { EdDSA, ES256, RS256, HS256 }
 
 $class: "PasswordHasher" {
-    $fn:"hash_password"(PasswordAlg alg, string raw_password) -> Result<string, string>; # PHC encoded string
+    $fn:"hash_password"(PasswordAlg alg, string raw_password) -> Result[string, string]; # PHC encoded string
     $fn:"verify_password"(string raw_password, string phc_hash) -> bool;                  # Constant-time verify
 }
 
@@ -200,13 +200,13 @@ $struct: JwtClaims {
 }
 
 $class: "JwtCodec" {
-    $fn:"sign"(JwtAlg alg, &JwtClaims claims, string private_key_pem) -> Result<string, string>;
-    $fn:"verify_with_jwks"(string token, string jwks_url_or_json, string audience) -> Result<JwtClaims, string>;
+    $fn:"sign"(JwtAlg alg, &JwtClaims claims, string private_key_pem) -> Result[string, string];
+    $fn:"verify_with_jwks"(string token, string jwks_url_or_json, string audience) -> Result[JwtClaims, string];
 }
 
 $class: "OidcClient" {
     $fn:"build_pkce_auth_url"(string issuer, string client_id, string redirect_uri, $list<string> scopes) -> (string, string); # (url, code_verifier)
-    $fn:"exchange_code_pkce"(string code, string code_verifier) -> Result<JwtClaims, string>;
+    $fn:"exchange_code_pkce"(string code, string code_verifier) -> Result[JwtClaims, string];
 }
 
 $class: "RbacPolicy" {
@@ -317,15 +317,15 @@ $struct: SessionConfig {
 }
 
 $class: "SessionStore" {
-    $fn:"create_session"(SessionConfig &cfg, string subject_id, $map<string, string> data) -> Result<string, OrmAuthError>;
-    $fn:"load_session"(string session_id) -> Result<Option<$map<string, string>>, OrmAuthError>;
-    $fn:"invalidate_session"(string session_id) -> Result<void, OrmAuthError>;
+    $fn:"create_session"(SessionConfig &cfg, string subject_id, $map<string, string> data) -> Result[string, OrmAuthError];
+    $fn:"load_session"(string session_id) -> Result[Option<$map<string, string>>, OrmAuthError];
+    $fn:"invalidate_session"(string session_id) -> Result[void, OrmAuthError];
 }
 
 $class: "WebAuthnPasskey" {
-    $fn:"begin_registration"(string rp_id, string user_id, string user_name) -> Result<string, OrmAuthError>;
-    $fn:"finish_registration"(string challenge_json, string client_attestation_json) -> Result<$buf[u8], OrmAuthError>;
-    $fn:"verify_assertion"(string challenge_json, &$buf[u8] stored_pubkey, string assertion_json) -> Result<bool, OrmAuthError>;
+    $fn:"begin_registration"(string rp_id, string user_id, string user_name) -> Result[string, OrmAuthError];
+    $fn:"finish_registration"(string challenge_json, string client_attestation_json) -> Result[$buf[u8], OrmAuthError];
+    $fn:"verify_assertion"(string challenge_json, &$buf[u8] stored_pubkey, string assertion_json) -> Result[bool, OrmAuthError];
 }
 
 $fn:"orm_auth_error_message"(OrmAuthError err) -> string;
@@ -384,15 +384,15 @@ at $env:$path::$default <- "std.backend.orm" get {
     "DbTransaction", "DbBackendKind", "QuerySet", "Q", "PageResult"
 }
 
-$fn:"transfer_and_list"(QuerySet<Invoice> qs, Option<string> cursor) -> Result<PageResult<Invoice>, string> {
+$fn:"transfer_and_list"(QuerySet<Invoice> qs, Option<string> cursor) -> Result[PageResult<Invoice>, string] {
     $var: DbTransaction tx <- DbTransaction::begin_atomic(DbBackendKind::Postgres)?;
     tx.savepoint("before_batch")?;
-    $var: PageResult<Invoice> page <- qs
+    $var: PageResult[Invoice] page <- qs
         .filter(Q::eq("status", "OPEN"))
         .order_by("-id")
         .paginate_keyset(cursor, 25u32)?;
     tx.commit()?;
-    ret Ok(page);
+    $ret Ok(page);
 }
 ```
 

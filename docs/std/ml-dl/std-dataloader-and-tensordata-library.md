@@ -532,7 +532,7 @@ $fn:"train_epoch_loader"(Dataset[AnyValue] ds, u32 epoch, u32 rank, u32 world) -
 
 # Example 2: TensorFlow tf.data AUTOTUNE Pipeline + Parquet / WebDataset Streaming
 $fn:"build_tf_stream"(&$arr[str] tfrec_files) -> TfDataset[$arr[uint8]] {
-    ret TfDataset::tfrecord_dataset(tfrec_files, num_parallel_reads <- AUTOTUNE)
+    $ret TfDataset::tfrecord_dataset(tfrec_files, num_parallel_reads <- AUTOTUNE)
         .shuffle(buffer_size <- 10000u, seed <- Some(42u))
         .batch(batch_size <- 128u, drop_remainder <- true)
         .prefetch(buffer_size <- AUTOTUNE);
@@ -606,7 +606,7 @@ $fn: build_loader(&Dataset[Sample] ds, &$arr[f64] weights, u64 seed) -> Result[D
         batch_size: 64u, num_workers: 4u, prefetch_factor: 2u,
         drop_last: true, pin_to_vmem: true, deterministic: DeterministicMode::Strict
     };
-    ret Ok(DataLoader::new(ds, sampler, cfg));
+    $ret Ok(DataLoader::new(ds, sampler, cfg));
 }
 
 $test: "loader_is_deterministic_across_worker_counts" {

@@ -262,7 +262,7 @@ $fn: publish_and_restore() -> Result[void, MdlError] {
     # 3. Read back through a zero-copy view and compare logical shapes.
     $var: view <- $std::model::mmap_vts("out/base.vts", vmem_tier: $vmem.$tier2_dram)?;
     assert_eq(view.tensor_count(), weights.len());
-    ret Ok(());
+    $ret Ok(());
 }
 
 $test: "model_format_roundtrip_detects_bitflip" {

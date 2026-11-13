@@ -86,8 +86,8 @@ $struct: Complex[T <- f64] {
 
     $fn:"new"(T r <- 0.0, T i <- 0.0) -> Complex[T];
     $fn:"polar"(T rho, T theta <- 0.0) -> Complex[T];
-    $fn:"real"() -> T { ret re; }
-    $fn:"imag"() -> T { ret im; }
+    $fn:"real"() -> T { $ret re; }
+    $fn:"imag"() -> T { $ret im; }
     $fn:"abs"() -> T;
     $fn:"arg"() -> T;
     $fn:"norm"() -> T;
@@ -287,7 +287,7 @@ $fn:"simulate_gaussian_phasor"(u64 seed) -> Complex[f64] {
     rng.seed(seed);
     $var: NormalDist[f64] gauss <- NormalDist[f64] { mean: 0.0, stddev: 1.0 };
     $var: f64 phase <- gauss.sample(&mut rng) * pi_v;
-    ret cexp(Complex[f64]::new(0.0, phase));
+    $ret cexp(Complex[f64]::new(0.0, phase));
 }
 ```
 
@@ -320,14 +320,14 @@ $enum: NumericsError {
 # Rounding, remainder & exponent manipulation
 $fn:"nearbyint"(f64 x) -> f64;
 $fn:"rint"(f64 x) -> f64;
-$fn:"lrint"(f64 x) -> Result<i64, NumericsError>;
-$fn:"lround"(f64 x) -> Result<i64, NumericsError>;
+$fn:"lrint"(f64 x) -> Result[i64, NumericsError];
+$fn:"lround"(f64 x) -> Result[i64, NumericsError];
 $fn:"fdim"(f64 x, f64 y) -> f64;                          # max(x - y, 0.0)
 $fn:"fmax"(f64 x, f64 y) -> f64;
 $fn:"fmin"(f64 x, f64 y) -> f64;
 $fn:"remquo"(f64 x, f64 y) -> (f64 rem, i32 quo);
 $fn:"scalbn"(f64 x, i32 n) -> f64;
-$fn:"ilogb"(f64 x) -> Result<i32, NumericsError>;
+$fn:"ilogb"(f64 x) -> Result[i32, NumericsError];
 $fn:"logb"(f64 x) -> f64;
 $fn:"isnormal"(f64 x) -> bool;
 $fn:"isunordered"(f64 x, f64 y) -> bool;

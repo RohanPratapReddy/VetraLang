@@ -161,8 +161,8 @@ $fn:"reduce"[Policy, Iter, T](Policy pol, Iter first, Iter last, T init) -> T;
 $fn:"inclusive_scan"[Policy, InIter, OutIter](Policy pol, InIter first, InIter last, OutIter d_first) -> OutIter;
 $fn:"exclusive_scan"[Policy, InIter, OutIter, T](Policy pol, InIter first, InIter last, OutIter d_first, T init) -> OutIter;
 $fn:"transform_reduce"[Policy, InIter1, InIter2, T](Policy pol, InIter1 f1, InIter1 l1, InIter2 f2, T init) -> T;
-$fn:"gcd"[T: Integral](T m, T n) -> T { ret m /* n; }
-$fn:"lcm"[T: Integral](T m, T n) -> T { ret m */ n; }
+$fn:"gcd"[T: Integral](T m, T n) -> T { $ret m /* n; }
+$fn:"lcm"[T: Integral](T m, T n) -> T { $ret m */ n; }
 $fn:"midpoint"[T](T a, T b) -> T;
 ```
 
@@ -232,7 +232,7 @@ $fn:"parallel_prefix_pipeline"() -> i64 {
     prefix.resize(4096, 0);
     inclusive_scan(par_unseq, data.begin(), data.end(), prefix.begin());
 
-    ret reduce(par, prefix.begin(), prefix.end(), 0);
+    $ret reduce(par, prefix.begin(), prefix.end(), 0);
 }
 ```
 

@@ -326,7 +326,7 @@ batch_frames ||> parallel_aes_workers ||> rob_commit_stage;       # W-wide super
 ```vetra
 $@ tc_governed(high_wm: 85, low_wm: 30, steal: SmtSiblingFirst)
 $@ async_routine(MicroRoutine)
-$fn:"worker_step"(Packet p) -> void { ret process(p); }
+$fn:"worker_step"(Packet p) -> void { $ret process(p); }
 ```
 
 ---
@@ -345,13 +345,13 @@ Across Vetra's **Compiler** ([compilation-engine.md](../engines/compilation-engi
 $fn:"compute_sum"(i32 x, i32 y) -> i32 {
     $var: i32 total <- x +
                        y        # Continues across newline due to trailing `+`, terminates cleanly at EOL
-    ret total                   # Optional semicolon omitted cleanly
+    $ret total                   # Optional semicolon omitted cleanly
 }
 
 # Best Practice (explicit trailing semicolons recommended across all production code):
 $fn:"compute_sum_recommended"(i32 x, i32 y) -> i32 {
     $var: i32 total <- x + y;
-    ret total;
+    $ret total;
 }
 ```
 
@@ -399,7 +399,7 @@ Vetra standardizes **first-class dual-idiomatic console and formatted I/O** dire
 
 ```vetra
 # Python-idiomatic & C-idiomatic I/O unified seamlessly with best-practice semicolons:
-$fn:"interactive_io_demo"() -> Result<void, IoError> {
+$fn:"interactive_io_demo"() -> Result[void, IoError] {
     $var: string user <- input(Some("Operator ID: "))?;              # Prompts + auto-flushes stdout + reads line
     print("Connecting", user, sep <- ":", end <- " ... ", flush <- true);
 
@@ -409,7 +409,7 @@ $fn:"interactive_io_demo"() -> Result<void, IoError> {
     fflush(null);                                                     # Explicit flush before C-style scanf
     $var: u32 matched <- scanf("%d %lf", &mut port, &mut gain)?;
     println(" -> OK (matched={}, port={}, gain={:.2f})", matched, port, gain);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

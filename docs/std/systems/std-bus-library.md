@@ -38,10 +38,10 @@ $class: "I2cController" {
     $field: u32 bus_index;
     $field: u32 clock_speed_hz; # e.g. 100_000 (standard), 400_000 (fast), 1_000_000 (fast-plus)
 
-    $fn:"open"(u32 bus_idx, u32 speed_hz) -> Result<I2cController, string>;
-    $fn:"transfer"(I2cTransaction transaction) -> Result<$buf[u8], string>;
-    $fn:"read_register"(u16 dev_addr, u8 reg_addr) -> Result<u8, string>;
-    $fn:"write_register"(u16 dev_addr, u8 reg_addr, u8 value) -> Result<void, string>;
+    $fn:"open"(u32 bus_idx, u32 speed_hz) -> Result[I2cController, string];
+    $fn:"transfer"(I2cTransaction transaction) -> Result[$buf[u8], string];
+    $fn:"read_register"(u16 dev_addr, u8 reg_addr) -> Result[u8, string];
+    $fn:"write_register"(u16 dev_addr, u8 reg_addr, u8 value) -> Result[void, string];
 }
 ```
 
@@ -62,8 +62,8 @@ $struct: SpiConfig {
 }
 
 $class: "SpiBus" {
-    $fn:"open"(u32 bus_idx, u32 cs_pin, SpiConfig config) -> Result<SpiBus, string>;
-    $fn:"transfer_full_duplex"(&$buf[u8] tx_buf, &mut $buf[u8] rx_buf) -> Result<u32, string>;
+    $fn:"open"(u32 bus_idx, u32 cs_pin, SpiConfig config) -> Result[SpiBus, string];
+    $fn:"transfer_full_duplex"(&$buf[u8] tx_buf, &mut $buf[u8] rx_buf) -> Result[u32, string];
 }
 ```
 
@@ -82,9 +82,9 @@ $struct: UartFrameConfig {
 }
 
 $class: "UartChannel" {
-    $fn:"open"(string device_path, UartFrameConfig config) -> Result<UartChannel, string>;
-    $fn:"write"(&$buf[u8] data) -> Result<u64, string>;
-    $fn:"read"(&mut $buf[u8] buffer) -> Result<u64, string>;
+    $fn:"open"(string device_path, UartFrameConfig config) -> Result[UartChannel, string];
+    $fn:"write"(&$buf[u8] data) -> Result[u64, string];
+    $fn:"read"(&mut $buf[u8] buffer) -> Result[u64, string];
 }
 ```
 
@@ -99,9 +99,9 @@ $struct: CanFrame {
 }
 
 $class: "CanBusController" {
-    $fn:"open"(string can_interface, u32 bitrate) -> Result<CanBusController, string>;
-    $fn:"send_frame"(CanFrame frame) -> Result<void, string>;
-    $fn:"receive_frame"() -> Result<CanFrame, string>;
+    $fn:"open"(string can_interface, u32 bitrate) -> Result[CanBusController, string];
+    $fn:"send_frame"(CanFrame frame) -> Result[void, string];
+    $fn:"receive_frame"() -> Result[CanFrame, string];
 }
 ```
 
@@ -132,11 +132,11 @@ $enum: GpioEdge {
 $class: "GpioPin" {
     $field: u32 pin_number;
 
-    $fn:"configure"(u32 pin_number, GpioDirection direction, GpioPull pull) -> Result<GpioPin, string>;
+    $fn:"configure"(u32 pin_number, GpioDirection direction, GpioPull pull) -> Result[GpioPin, string];
     $fn:"set_high"(&mut GpioPin self) -> void;
     $fn:"set_low"(&mut GpioPin self) -> void;
     $fn:"read"(&GpioPin self) -> bool;
-    $fn:"attach_interrupt"(&mut GpioPin self, GpioEdge edge, fn() -> void callback) -> Result<void, string>;
+    $fn:"attach_interrupt"(&mut GpioPin self, GpioEdge edge, fn() -> void callback) -> Result[void, string];
 }
 ```
 
@@ -153,9 +153,9 @@ $struct: I2sBusConfig {
 }
 
 $class: "I2sDmaStream" {
-    $fn:"open"(u32 port_idx, I2sBusConfig cfg) -> Result<I2sDmaStream, string>;
-    $fn:"read_dma_frame"(&mut $buf[i32] pcm_out) -> Result<u32, string>;
-    $fn:"write_dma_frame"(&$buf[i32] pcm_in) -> Result<u32, string>;
+    $fn:"open"(u32 port_idx, I2sBusConfig cfg) -> Result[I2sDmaStream, string];
+    $fn:"read_dma_frame"(&mut $buf[i32] pcm_out) -> Result[u32, string];
+    $fn:"write_dma_frame"(&$buf[i32] pcm_in) -> Result[u32, string];
 }
 ```
 
@@ -298,7 +298,7 @@ $fn:"poll_ambient_temperature"() -> f32 {
     u8 lsb <- i2c.read_register(0x48, 0x01).unwrap();
 
     i16 raw_temp <- ((msb as i16) << 8) | (lsb as i16);
-    ret (raw_temp as f32) * 0.0625;
+    $ret (raw_temp as f32) * 0.0625;
 }
 ```
 
@@ -378,15 +378,15 @@ $struct: I2cBusTiming {
 }
 
 $class: "I2cControllerExt" {
-    $fn:"open_with_timing"(u32 bus_idx, I2cBusTiming timing) -> Result<I2cController, BusError>;
-    $fn:"transfer_checked"(&mut I2cController self, I2cTransaction transaction) -> Result<$buf[u8], BusError>;
-    $fn:"transfer_chain"(&mut I2cController self, $list<I2cTransaction> chain) -> Result<$list<$buf[u8]>, BusError>; # combined transfer with repeated START between elements
+    $fn:"open_with_timing"(u32 bus_idx, I2cBusTiming timing) -> Result[I2cController, BusError];
+    $fn:"transfer_checked"(&mut I2cController self, I2cTransaction transaction) -> Result[$buf[u8], BusError];
+    $fn:"transfer_chain"(&mut I2cController self, $list<I2cTransaction> chain) -> Result[$list<$buf[u8]>, BusError]; # combined transfer with repeated START between elements
     $fn:"scan_bus"(&I2cController self, bool use_quick_command) -> $list<u16>;                 # probes 0x08..=0x77, returns responding addresses
-    $fn:"recover_bus"(&mut I2cController self) -> Result<void, BusError>;                       # 9 SCL pulses + STOP to free a stuck slave
-    $fn:"read_register_block"(&I2cController self, u16 dev_addr, u8 reg_addr, u32 length) -> Result<$buf[u8], BusError>;
-    $fn:"write_register_block"(&mut I2cController self, u16 dev_addr, u8 reg_addr, &$buf[u8] data) -> Result<void, BusError>;
-    $fn:"smbus_transfer"(&mut I2cController self, u16 dev_addr, SmbusProtocol protocol, u8 command, &mut $buf[u8] data, bool use_pec) -> Result<u32, BusError>;
-    $fn:"set_clock_speed"(&mut I2cController self, u32 speed_hz) -> Result<void, BusError>;
+    $fn:"recover_bus"(&mut I2cController self) -> Result[void, BusError];                       # 9 SCL pulses + STOP to free a stuck slave
+    $fn:"read_register_block"(&I2cController self, u16 dev_addr, u8 reg_addr, u32 length) -> Result[$buf[u8], BusError];
+    $fn:"write_register_block"(&mut I2cController self, u16 dev_addr, u8 reg_addr, &$buf[u8] data) -> Result[void, BusError];
+    $fn:"smbus_transfer"(&mut I2cController self, u16 dev_addr, SmbusProtocol protocol, u8 command, &mut $buf[u8] data, bool use_pec) -> Result[u32, BusError];
+    $fn:"set_clock_speed"(&mut I2cController self, u32 speed_hz) -> Result[void, BusError];
     $fn:"close"(&mut I2cController self) -> void;
 }
 ```
@@ -407,13 +407,13 @@ $struct: SpiTransferSegment {
 }
 
 $class: "SpiBusExt" {
-    $fn:"transfer_segments"(&mut SpiBus self, $list<SpiTransferSegment> segments) -> Result<u32, BusError>;
-    $fn:"write_only"(&mut SpiBus self, &$buf[u8] tx) -> Result<u32, BusError>;
-    $fn:"read_only"(&mut SpiBus self, &mut $buf[u8] rx, u8 tx_fill) -> Result<u32, BusError>;
-    $fn:"set_config"(&mut SpiBus self, SpiConfig config) -> Result<void, BusError>;
-    $fn:"set_bit_order"(&mut SpiBus self, SpiBitOrder order) -> Result<void, BusError>;
+    $fn:"transfer_segments"(&mut SpiBus self, $list<SpiTransferSegment> segments) -> Result[u32, BusError];
+    $fn:"write_only"(&mut SpiBus self, &$buf[u8] tx) -> Result[u32, BusError];
+    $fn:"read_only"(&mut SpiBus self, &mut $buf[u8] rx, u8 tx_fill) -> Result[u32, BusError];
+    $fn:"set_config"(&mut SpiBus self, SpiConfig config) -> Result[void, BusError];
+    $fn:"set_bit_order"(&mut SpiBus self, SpiBitOrder order) -> Result[void, BusError];
     $fn:"hold_cs"(&mut SpiBus self, bool hold) -> void;   # manual chip-select for protocols spanning several calls
-    $fn:"transfer_dma"(&mut SpiBus self, &$buf[u8] tx, &mut $buf[u8] rx) -> Result<u32, BusError>; # tx.len() == rx.len(), buffers must be DMA-coherent
+    $fn:"transfer_dma"(&mut SpiBus self, &$buf[u8] tx, &mut $buf[u8] rx) -> Result[u32, BusError]; # tx.len() == rx.len(), buffers must be DMA-coherent
 }
 ```
 
@@ -441,20 +441,20 @@ $struct: UartLineStatus {
 }
 
 $class: "UartChannelExt" {
-    $fn:"read_timeout"(&mut UartChannel self, &mut $buf[u8] buffer, u32 timeout_ms) -> Result<u64, BusError>;
-    $fn:"read_exact"(&mut UartChannel self, &mut $buf[u8] buffer, u32 timeout_ms) -> Result<void, BusError>;
-    $fn:"read_until"(&mut UartChannel self, u8 delimiter, u64 max_len, u32 timeout_ms) -> Result<$buf[u8], BusError>;
-    $fn:"flush_tx"(&mut UartChannel self) -> Result<void, BusError>;     # blocks until the shifter is empty
+    $fn:"read_timeout"(&mut UartChannel self, &mut $buf[u8] buffer, u32 timeout_ms) -> Result[u64, BusError];
+    $fn:"read_exact"(&mut UartChannel self, &mut $buf[u8] buffer, u32 timeout_ms) -> Result[void, BusError];
+    $fn:"read_until"(&mut UartChannel self, u8 delimiter, u64 max_len, u32 timeout_ms) -> Result[$buf[u8], BusError];
+    $fn:"flush_tx"(&mut UartChannel self) -> Result[void, BusError];     # blocks until the shifter is empty
     $fn:"discard_rx"(&mut UartChannel self) -> void;
-    $fn:"send_break"(&mut UartChannel self, u32 duration_ms) -> Result<void, BusError>;
-    $fn:"set_baud_rate"(&mut UartChannel self, u32 baud_rate) -> Result<void, BusError>;
+    $fn:"send_break"(&mut UartChannel self, u32 duration_ms) -> Result[void, BusError];
+    $fn:"set_baud_rate"(&mut UartChannel self, u32 baud_rate) -> Result[void, BusError];
     $fn:"line_status"(&UartChannel self) -> UartLineStatus;
     $fn:"set_rts"(&mut UartChannel self, bool asserted) -> void;
     $fn:"bytes_available"(&UartChannel self) -> u32;
     $fn:"close"(&mut UartChannel self) -> void;
 }
 
-$fn:"uart_baud_divisor"(u32 uart_clock_hz, u32 baud_rate, u8 oversampling) -> Result<u32, BusError>;
+$fn:"uart_baud_divisor"(u32 uart_clock_hz, u32 baud_rate, u8 oversampling) -> Result[u32, BusError];
 $fn:"uart_baud_error_percent"(u32 uart_clock_hz, u32 baud_rate, u8 oversampling) -> f32;
 ```
 
@@ -495,14 +495,14 @@ $struct: CanStatistics {
 $enum: CanErrorState { ErrorActive, ErrorPassive, BusOff }
 
 $class: "CanBusControllerExt" {
-    $fn:"open_fd"(string can_interface, u32 nominal_bitrate, u32 data_bitrate) -> Result<CanBusController, BusError>;
-    $fn:"set_filters"(&mut CanBusController self, $list<CanFilter> filters) -> Result<void, BusError>;
-    $fn:"receive_frame_timeout"(&mut CanBusController self, u32 timeout_ms) -> Result<Option<CanFrame>, BusError>;
+    $fn:"open_fd"(string can_interface, u32 nominal_bitrate, u32 data_bitrate) -> Result[CanBusController, BusError];
+    $fn:"set_filters"(&mut CanBusController self, $list<CanFilter> filters) -> Result[void, BusError];
+    $fn:"receive_frame_timeout"(&mut CanBusController self, u32 timeout_ms) -> Result[Option<CanFrame>, BusError];
     $fn:"error_state"(&CanBusController self) -> CanErrorState;
-    $fn:"restart_from_bus_off"(&mut CanBusController self) -> Result<void, BusError>;
+    $fn:"restart_from_bus_off"(&mut CanBusController self) -> Result[void, BusError];
     $fn:"statistics"(&CanBusController self) -> CanStatistics;
-    $fn:"set_loopback"(&mut CanBusController self, bool enabled) -> Result<void, BusError>;
-    $fn:"set_listen_only"(&mut CanBusController self, bool enabled) -> Result<void, BusError>;
+    $fn:"set_loopback"(&mut CanBusController self, bool enabled) -> Result[void, BusError];
+    $fn:"set_listen_only"(&mut CanBusController self, bool enabled) -> Result[void, BusError];
 }
 ```
 
@@ -523,15 +523,15 @@ $struct: GpioEvent {
 $class: "GpioPinExt" {
     $fn:"toggle"(&mut GpioPin self) -> void;
     $fn:"write"(&mut GpioPin self, GpioLevel level) -> void;
-    $fn:"set_drive"(&mut GpioPin self, GpioDrive drive) -> Result<void, BusError>;
-    $fn:"set_debounce"(&mut GpioPin self, u32 microseconds) -> Result<void, BusError>;
-    $fn:"wait_for_edge"(&mut GpioPin self, GpioEdge edge, u32 timeout_ms) -> Result<Option<GpioEvent>, BusError>;
+    $fn:"set_drive"(&mut GpioPin self, GpioDrive drive) -> Result[void, BusError];
+    $fn:"set_debounce"(&mut GpioPin self, u32 microseconds) -> Result[void, BusError];
+    $fn:"wait_for_edge"(&mut GpioPin self, GpioEdge edge, u32 timeout_ms) -> Result[Option<GpioEvent>, BusError];
     $fn:"detach_interrupt"(&mut GpioPin self) -> void;
     $fn:"release"(&mut GpioPin self) -> void;                  # returns pin to Floating input
 }
 
 $class: "GpioPort" {
-    $fn:"claim"($list<u32> pins, GpioDirection direction) -> Result<GpioPort, BusError>;
+    $fn:"claim"($list<u32> pins, GpioDirection direction) -> Result[GpioPort, BusError];
     $fn:"read_all"(&GpioPort self) -> u64;                      # bit i = pins[i]
     $fn:"write_masked"(&mut GpioPort self, u64 mask, u64 value) -> void; # single atomic BSRR-style write
 }
@@ -587,13 +587,13 @@ Vetra ships all of these in the standard library so that a pure-Vetra firmware o
 ```vetra
 at $env:$path::$default <- "std.bus" get { "SpiBus", "SpiConfig", "SpiMode", "BusError" }
 
-$fn:"read_jedec_id"() -> Result<u32, BusError> {
+$fn:"read_jedec_id"() -> Result[u32, BusError] {
     $var: SpiConfig cfg <- SpiConfig(max_speed_hz: 10_000_000, mode: SpiMode.Mode0, bits_per_word: 8, cs_active_high: false);
     $var: SpiBus flash <- SpiBus.open(0, 0, cfg)?;
     $arr[u8, 4]: tx <- [0x9F, 0x00, 0x00, 0x00];
     $arr[u8, 4]: rx <- [0, 0, 0, 0];
     flash.transfer_full_duplex(&tx, &mut rx)?;
-    ret Ok(((rx[1] as u32) << 16) | ((rx[2] as u32) << 8) | (rx[3] as u32));
+    $ret Ok(((rx[1] as u32) << 16) | ((rx[2] as u32) << 8) | (rx[3] as u32));
 }
 ```
 

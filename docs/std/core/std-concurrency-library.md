@@ -51,8 +51,8 @@ $class: "Thread" {
 
     $fn:"spawn"[Fn](Fn entry, *args) -> Thread;
     $fn:"joinable"() -> bool;
-    $fn:"join"() -> Result<void, string>;
-    $fn:"detach"() -> Result<void, string>;
+    $fn:"join"() -> Result[void, string];
+    $fn:"detach"() -> Result[void, string];
     $fn:"get_id"() -> ThreadId;
     $fn:"hardware_concurrency"() -> u32;
 }
@@ -65,7 +65,7 @@ $class: "JThread" {
     $fn:"spawn"[Fn](Fn entry_with_stop_token, *args) -> JThread;
     $fn:"request_stop"() -> bool;
     $fn:"get_stop_token"() -> StopToken;
-    $fn:"join"() -> Result<void, string>;
+    $fn:"join"() -> Result[void, string];
 }
 
 # this_thread utilities
@@ -216,7 +216,7 @@ $enum: FutureStatus : uint8 {
 
 $class: "Future"[T] {
     $field: *void shared_state;
-    $fn:"get"() -> Result<T, string>;
+    $fn:"get"() -> Result[T, string];
     $fn:"valid"() -> bool;
     $fn:"wait"() -> void;
     $fn:"wait_for"(Duration d) -> FutureStatus;
@@ -225,7 +225,7 @@ $class: "Future"[T] {
 
 $class: "SharedFuture"[T] {
     $field: *void shared_state;
-    $fn:"get"() -> Result<&T, string>;
+    $fn:"get"() -> Result[&T, string];
     $fn:"valid"() -> bool;
     $fn:"wait"() -> void;
 }
@@ -260,7 +260,7 @@ $class: "CountingSemaphore"[LeastMaxValue: i64 <- 65535] {
     $fn:"acquire"() -> void;
     $fn:"try_acquire"() -> bool;
     $fn:"try_acquire_for"(Duration d) -> bool;
-    $fn:"max"() -> i64 { ret LeastMaxValue; }
+    $fn:"max"() -> i64 { $ret LeastMaxValue; }
 }
 
 $type: BinarySemaphore <- CountingSemaphore[1];

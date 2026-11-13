@@ -45,7 +45,7 @@ $class: "PidLock" {
     $field: string lock_file_path;
     $field: i32 lock_fd;
 
-    $fn:"acquire"(string file_path) -> Result<PidLock, string>;
+    $fn:"acquire"(string file_path) -> Result[PidLock, string];
     $fn:"release"(&mut PidLock self) -> void;
     $fn:"read_owner_pid"() -> Option<u32>;
 }
@@ -85,7 +85,7 @@ $class: "SystemdNotifier" {
 $class: "SignalBusDispatcher" {
     $fn:"on_reload"(fn() -> void reload_callback) -> void; # Traps SIGHUP
     $fn:"on_terminate"(fn() -> void drain_callback) -> void; # Traps SIGTERM / SIGINT
-    $fn:"drop_privileges"(ProcessIdentity target_user) -> Result<void, string>;
+    $fn:"drop_privileges"(ProcessIdentity target_user) -> Result[void, string];
 }
 
 $class: "DaemonSupervisor" {
@@ -94,7 +94,7 @@ $class: "DaemonSupervisor" {
     $field: SystemdNotifier notifier;
 
     $fn:"new"(DaemonConfig config) -> DaemonSupervisor;
-    $fn:"daemonize"(&mut DaemonSupervisor self) -> Result<void, string>;
+    $fn:"daemonize"(&mut DaemonSupervisor self) -> Result[void, string];
     $fn:"run_supervised"(fn() -> void worker_routine) -> void;
 }
 ```
@@ -193,8 +193,8 @@ $struct: RoutineCheckpointSnapshot {
 
 $class: "WorkerPoolDrainGuard" {
     $attr: grace_timeout_ms: uint32;
-    $method: "drain_all_workers"(string pool_name) -> Result<RoutineCheckpointSnapshot, string> {
-        ret Ok(RoutineCheckpointSnapshot {
+    $method: "drain_all_workers"(string pool_name) -> Result[RoutineCheckpointSnapshot, string] {
+        $ret Ok(RoutineCheckpointSnapshot {
             $drained_routines: 0;
             $pending_chan_items: 0;
             $checkpoint_path: "/run/worker_checkpoint.bin";
@@ -269,7 +269,7 @@ $fn:"start_system_service"() -> void {
     );
 
     $var: DaemonSupervisor supervisor <- DaemonSupervisor.new(cfg);
-    $var: Result<void, string> res <- supervisor.daemonize();
+    $var: Result[void, string] res <- supervisor.daemonize();
 
     $match (res) {
         Ok(_) -> {
@@ -344,8 +344,8 @@ $struct: DaemonStatusSnapshot {
 }
 
 $class: "PidLockExt" {
-    $fn:"try_acquire_stale_safe"(string file_path) -> Result<PidLock, DaemonError>; # Verifies /proc/<pid> liveness before failing
-    $fn:"write_pid_atomic"(&mut PidLock self, u32 pid) -> Result<void, DaemonError>;
+    $fn:"try_acquire_stale_safe"(string file_path) -> Result[PidLock, DaemonError]; # Verifies /proc/<pid> liveness before failing
+    $fn:"write_pid_atomic"(&mut PidLock self, u32 pid) -> Result[void, DaemonError];
     $fn:"is_held"(&PidLock self) -> bool;
 }
 
@@ -358,16 +358,16 @@ $class: "SystemdNotifierExt" {
 }
 
 $class: "SignalBusDispatcherExt" {
-    $fn:"on_usr1"(fn() -> void log_reopen_cb) -> Result<void, DaemonError>;
-    $fn:"on_usr2"(fn() -> void diag_dump_cb) -> Result<void, DaemonError>;
-    $fn:"block_async_signals"() -> Result<void, DaemonError>; # Blocks signals on worker threads so only signalfd/bus receives them
-    $fn:"drop_privileges_with_policy"(PrivilegeDropPolicy policy) -> Result<void, DaemonError>;
+    $fn:"on_usr1"(fn() -> void log_reopen_cb) -> Result[void, DaemonError];
+    $fn:"on_usr2"(fn() -> void diag_dump_cb) -> Result[void, DaemonError];
+    $fn:"block_async_signals"() -> Result[void, DaemonError]; # Blocks signals on worker threads so only signalfd/bus receives them
+    $fn:"drop_privileges_with_policy"(PrivilegeDropPolicy policy) -> Result[void, DaemonError];
 }
 
 $class: "DaemonControlSocket" {
-    $fn:"bind"(string socket_path, u32 mode_octal) -> Result<DaemonControlSocket, DaemonError>;
-    $fn:"accept_command"(&mut DaemonControlSocket self, u32 timeout_ms) -> Result<Option<string>, DaemonError>;
-    $fn:"reply_status"(&mut DaemonControlSocket self, DaemonStatusSnapshot status) -> Result<void, DaemonError>;
+    $fn:"bind"(string socket_path, u32 mode_octal) -> Result[DaemonControlSocket, DaemonError];
+    $fn:"accept_command"(&mut DaemonControlSocket self, u32 timeout_ms) -> Result[Option<string>, DaemonError];
+    $fn:"reply_status"(&mut DaemonControlSocket self, DaemonStatusSnapshot status) -> Result[void, DaemonError];
     $fn:"close"(&mut DaemonControlSocket self) -> void;
 }
 ```

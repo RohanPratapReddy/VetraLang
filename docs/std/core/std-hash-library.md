@@ -114,7 +114,7 @@ $class: "CountMinSketch" {
     $fn:"new"(f64 epsilon, f64 delta) -> CountMinSketch;
     $fn:"add"(&$buf[u8] item, u64 count) -> void;
     $fn:"estimate_frequency"(&$buf[u8] item) -> u64;
-    $fn:"merge"(&CountMinSketch other) -> Result<void, string>;
+    $fn:"merge"(&CountMinSketch other) -> Result[void, string];
 }
 ```
 
@@ -320,7 +320,7 @@ at $env:$path::$default <- "std.hash" get { "BloomFilter", "XxHash3" }
 $fn:"verify_bloom_no_false_negatives"(&$list<string> keys) -> bool {
     $var: BloomFilter[string] bf <- BloomFilter[string].new(keys.len() + 1u, 0.01);
     for (k in keys) { bf.insert(&k); }
-    for (k in keys) { if (!bf.contains(&k)) { ret false; } }
-    ret true;
+    for (k in keys) { if (!bf.contains(&k)) { $ret false; } }
+    $ret true;
 }
 ```

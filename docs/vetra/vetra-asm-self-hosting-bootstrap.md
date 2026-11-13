@@ -599,9 +599,9 @@ $stmac: ($name <- "boot_hash_gate_fsm"; $model <- "finite-state-machines") {
 $fn:"run_bootstrap_gate"(str stage2_bin, str stage3_bin) -> Result[bool, BootError] {
     bool identical = verify_repro_sha256(stage2_bin, stage3_bin)?;
     if (!identical) {
-        ret Err(BootError::ReproHashMismatch);
+        $ret Err(BootError::ReproHashMismatch);
     }
-    ret Ok(true);
+    $ret Ok(true);
 }
 ```
 

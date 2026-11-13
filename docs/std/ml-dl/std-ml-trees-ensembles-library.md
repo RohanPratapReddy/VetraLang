@@ -286,7 +286,7 @@ $fn: train_tree_ensembles(&Mat[float64] X_tr, &$arr[i64] y_tr, &Mat[float64] X_t
     hgb.fit(&X_tr, &y_tr);
     $var: Mat[float64] probs <- hgb.predict_proba(&X_te);
     assert_eq(probs.rows(), X_te.rows());
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

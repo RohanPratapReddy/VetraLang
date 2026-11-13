@@ -10,9 +10,9 @@
 # 1. MONGODB: `PyMongo` & `MongoEngine` ODM (`$std::pymongo`, `$std::mongoengine`)
 
 ```vetra
-// ==========================================
-// A. BSON Types, Write/Read Concerns & Bulk Operations (PyMongo)
-// ==========================================
+# ==========================================
+# A. BSON Types, Write/Read Concerns & Bulk Operations (PyMongo)
+# ==========================================
 $struct: BsonObjectId   { $buf[u8] oid_bytes_12; str hex; }
 $struct: BsonBinary     { $buf[u8] data; u8 subtype; }
 $struct: BsonDecimal128 { str decimal_str; }
@@ -116,9 +116,9 @@ $cls: "AsyncMongoClient" {
     $async $mtd:"close"(&mut self) -> void;
 }
 
-// ==========================================
-// B. MongoEngine ODM (Schema Documents & Queries)
-// ==========================================
+# ==========================================
+# B. MongoEngine ODM (Schema Documents & Queries)
+# ==========================================
 $enum: MongoEngineCascade { NULLIFY, DENY, CASCADE, PULL, DO_NOTHING }
 
 $cls: "MeStringField"           { $field: Option[u32] max_length; $field: bool required; $field: bool unique; }
@@ -292,9 +292,9 @@ $fn:"redis_from_url"(str url, Option[&RedisConnectionPool] connection_pool <- No
 # 3. APACHE CASSANDRA (`cassandra-driver`) & NEO4J (`neo4j`) DRIVERS
 
 ```vetra
-// ==========================================
-// A. Apache Cassandra (DataStax Official CQL Driver + cqlengine)
-// ==========================================
+# ==========================================
+# A. Apache Cassandra (DataStax Official CQL Driver + cqlengine)
+# ==========================================
 $enum: ConsistencyLevel { ANY, ONE, TWO, THREE, QUORUM, ALL, LOCAL_QUORUM, EACH_QUORUM, SERIAL, LOCAL_SERIAL, LOCAL_ONE }
 $enum: BatchType        { LOGGED, UNLOGGED, COUNTER }
 
@@ -359,9 +359,9 @@ $cls: "CassandraCluster" {
 $cls: "CqlModel" { $static $method: "create"(&$dict[str, Any] kwargs) -> Result[CqlModel, CassandraNoHostAvailable]; $mtd:"save"(&mut self) -> Result[void, CassandraNoHostAvailable]; }
 $fn:"cql_sync_table"(str model_cls) -> Result[void, CassandraNoHostAvailable];
 
-// ==========================================
-// B. Neo4j Official Python Driver (Cypher, Managed Transactions, Graph Types)
-// ==========================================
+# ==========================================
+# B. Neo4j Official Python Driver (Cypher, Managed Transactions, Graph Types)
+# ==========================================
 $enum: RoutingControl { READ, WRITE }
 
 $struct: Neo4jAuth         { str scheme; str principal; str credentials; }

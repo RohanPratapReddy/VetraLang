@@ -50,7 +50,7 @@ $struct: Mat4x4 {
     $arr[f32, [4, 4]]: data;
 
     $fn:"identity"() -> Mat4x4 {
-        ret Mat4x4(data: [
+        $ret Mat4x4(data: [
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
@@ -60,7 +60,7 @@ $struct: Mat4x4 {
 
     $fn:"multiply"(&Mat4x4 other) -> Mat4x4;
     $fn:"transpose"() -> Mat4x4;
-    $fn:"inverse"() -> Result<Mat4x4, string>;
+    $fn:"inverse"() -> Result[Mat4x4, string];
     $fn:"determinant"() -> f32;
 }
 
@@ -221,7 +221,7 @@ at $env:$path::$default <- "std.math" get { "Vec3f", "Quat4", "PI" }
 $fn:"interpolate_camera_pose"(Quat4 q_start, Quat4 q_end, f32 alpha) -> Vec3f {
     $var: Quat4 q_mid <- q_start.slerp(q_end, alpha);
     $var: Vec3f forward <- Vec3f { x: 0.0, y: 0.0, z: -1.0 };
-    ret q_mid.rotate_vec3(forward);
+    $ret q_mid.rotate_vec3(forward);
 }
 ```
 
@@ -262,11 +262,11 @@ $enum: MathError {
 
 ```vetra
 # Exact / checked / wrapping / saturating primitives (generic over every integer width i8..i128, u8..u128)
-$fn:"checked_add"[I](I a, I b) -> Result<I, MathError>;
-$fn:"checked_sub"[I](I a, I b) -> Result<I, MathError>;
-$fn:"checked_mul"[I](I a, I b) -> Result<I, MathError>;
-$fn:"checked_div"[I](I a, I b) -> Result<I, MathError>;   # /0 and MIN / -1 -> Err
-$fn:"checked_pow"[I](I base, u32 exp) -> Result<I, MathError>;
+$fn:"checked_add"[I](I a, I b) -> Result[I, MathError];
+$fn:"checked_sub"[I](I a, I b) -> Result[I, MathError];
+$fn:"checked_mul"[I](I a, I b) -> Result[I, MathError];
+$fn:"checked_div"[I](I a, I b) -> Result[I, MathError];   # /0 and MIN / -1 -> Err
+$fn:"checked_pow"[I](I base, u32 exp) -> Result[I, MathError];
 $fn:"wrapping_add"[I](I a, I b) -> I;
 $fn:"wrapping_mul"[I](I a, I b) -> I;
 $fn:"saturating_add"[I](I a, I b) -> I;
@@ -277,27 +277,27 @@ $fn:"overflowing_mul"[I](I a, I b) -> (I, bool);
 $fn:"widening_mul"[I](I a, I b) -> (I, I);                 # (low, high) double-width product
 
 # Euclidean / floored division (Python // and %, Java floorDiv/floorMod, Rust div_euclid/rem_euclid)
-$fn:"div_floor"[I](I a, I b) -> Result<I, MathError>;
-$fn:"mod_floor"[I](I a, I b) -> Result<I, MathError>;      # sign follows divisor
-$fn:"div_euclid"[I](I a, I b) -> Result<I, MathError>;
-$fn:"rem_euclid"[I](I a, I b) -> Result<I, MathError>;     # always >= 0
-$fn:"div_ceil"[I](I a, I b) -> Result<I, MathError>;
+$fn:"div_floor"[I](I a, I b) -> Result[I, MathError];
+$fn:"mod_floor"[I](I a, I b) -> Result[I, MathError];      # sign follows divisor
+$fn:"div_euclid"[I](I a, I b) -> Result[I, MathError];
+$fn:"rem_euclid"[I](I a, I b) -> Result[I, MathError];     # always >= 0
+$fn:"div_ceil"[I](I a, I b) -> Result[I, MathError];
 
 # Number theory (Python math.gcd/lcm/isqrt/comb/perm/factorial, C++ <numeric> gcd/lcm)
 $fn:"gcd"[I](I a, I b) -> I;                               # gcd(0,0) = 0; binary (Stein) algorithm
-$fn:"lcm"[I](I a, I b) -> Result<I, MathError>;            # overflow -> RangeOverflow
+$fn:"lcm"[I](I a, I b) -> Result[I, MathError];            # overflow -> RangeOverflow
 $fn:"extended_gcd"[I](I a, I b) -> (I g, I x, I y);        # Bezout: a*x + b*y = g
-$fn:"mod_pow"[I](I base, I exp, I modulus) -> Result<I, MathError>;   # square-and-multiply, 128-bit intermediates
-$fn:"mod_inverse"[I](I a, I modulus) -> Result<I, MathError>;         # Err if gcd(a, m) != 1
+$fn:"mod_pow"[I](I base, I exp, I modulus) -> Result[I, MathError];   # square-and-multiply, 128-bit intermediates
+$fn:"mod_inverse"[I](I a, I modulus) -> Result[I, MathError];         # Err if gcd(a, m) != 1
 $fn:"isqrt"[I](I n) -> I;                                  # floor(sqrt(n)), exact for all widths
 $fn:"icbrt"[I](I n) -> I;
-$fn:"ilog2"[I](I n) -> Result<u32, MathError>;             # n == 0 -> InvalidArgument
-$fn:"ilog10"[I](I n) -> Result<u32, MathError>;
-$fn:"factorial"(u32 n) -> Result<u128, MathError>;         # n <= 34 for u128
-$fn:"comb"(u64 n, u64 k) -> Result<u128, MathError>;       # binomial coefficient
-$fn:"perm"(u64 n, u64 k) -> Result<u128, MathError>;
+$fn:"ilog2"[I](I n) -> Result[u32, MathError];             # n == 0 -> InvalidArgument
+$fn:"ilog10"[I](I n) -> Result[u32, MathError];
+$fn:"factorial"(u32 n) -> Result[u128, MathError];         # n <= 34 for u128
+$fn:"comb"(u64 n, u64 k) -> Result[u128, MathError];       # binomial coefficient
+$fn:"perm"(u64 n, u64 k) -> Result[u128, MathError];
 $fn:"is_prime"(u64 n) -> bool;                             # deterministic Miller-Rabin, 7 witnesses
-$fn:"next_power_of_two"[I](I n) -> Result<I, MathError>;
+$fn:"next_power_of_two"[I](I n) -> Result[I, MathError];
 $fn:"is_power_of_two"[I](I n) -> bool;
 
 # Bit utilities (C++ <bit>, Rust count_ones/leading_zeros/rotate_left, Java Integer.bitCount)
@@ -334,7 +334,7 @@ $const: f32 EPSILON_F32  <- 1.1920929e-7;
 
 $fn:"abs"(f64 x) -> f64;
 $fn:"signum"(f64 x) -> f64;                                  # +1.0 / -1.0 (NaN -> NaN); sign of zero is honoured
-$fn:"clamp"(f64 x, f64 lo, f64 hi) -> Result<f64, MathError>;# lo > hi or NaN bound -> InvalidArgument
+$fn:"clamp"(f64 x, f64 lo, f64 hi) -> Result[f64, MathError];# lo > hi or NaN bound -> InvalidArgument
 $fn:"min"(f64 a, f64 b) -> f64;                              # NaN-ignoring (IEEE minNum): min(NaN, 1.0) = 1.0
 $fn:"max"(f64 a, f64 b) -> f64;
 $fn:"minimum"(f64 a, f64 b) -> f64;                          # NaN-propagating (IEEE 754-2019 minimum)
@@ -357,7 +357,7 @@ $fn:"ulps_between"(f64 a, f64 b) -> u64;                     # distance in repre
 $fn:"fsum"(&$arr[f64, [any]] values) -> f64;                 # Shewchuk exact partial sums (Python math.fsum)
 $fn:"kahan_sum"(&$arr[f64, [any]] values) -> f64;
 $fn:"prod"(&$arr[f64, [any]] values) -> f64;
-$fn:"dist"(&$arr[f64, [any]] p, &$arr[f64, [any]] q) -> Result<f64, MathError>;  # Python math.dist, LengthMismatch on unequal rank
+$fn:"dist"(&$arr[f64, [any]] p, &$arr[f64, [any]] q) -> Result[f64, MathError];  # Python math.dist, LengthMismatch on unequal rank
 $fn:"hypot_n"(&$arr[f64, [any]] coords) -> f64;              # Python math.hypot(*coords), scaled to avoid overflow
 ```
 
@@ -394,19 +394,19 @@ $fn:"hypot_n"(&$arr[f64, [any]] coords) -> f64;              # Python math.hypot
 ```vetra
 at $env:$path::$default <- "std.math" get { "checked_mul", "gcd", "lcm", "is_close", "fsum", "isqrt", "MathError" }
 
-$fn:"reduce_ratio"(i64 num, i64 den) -> Result<(i64, i64), MathError> {
+$fn:"reduce_ratio"(i64 num, i64 den) -> Result[(i64, i64), MathError] {
     $var: i64 g <- gcd(num, den);
-    if (g == 0) { ret Err(MathError::InvalidArgument); }
-    ret Ok((num / g, den / g));
+    if (g == 0) { $ret Err(MathError::InvalidArgument); }
+    $ret Ok((num / g, den / g));
 }
 
-$fn:"scaled_area"(i64 w, i64 h, i64 scale) -> Result<i64, MathError> {
+$fn:"scaled_area"(i64 w, i64 h, i64 scale) -> Result[i64, MathError] {
     $var: i64 area <- checked_mul(w, h)?;
-    ret checked_mul(area, scale);          # RangeOverflow propagated with the ? operator
+    $ret checked_mul(area, scale);          # RangeOverflow propagated with the ? operator
 }
 
 $fn:"stable_mean"(&$arr[f64, [any]] xs) -> f64 {
-    ret fsum(xs) / (xs.len() as f64);      # exact partial sums, immune to catastrophic cancellation
+    $ret fsum(xs) / (xs.len() as f64);      # exact partial sums, immune to catastrophic cancellation
 }
 ```
 

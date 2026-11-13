@@ -32,14 +32,14 @@ $class: "TerminalSession" {
     $field: bool raw_mode_active;
     $field: bool alt_screen_active;
 
-    $fn:"enter_raw"(bool alt_screen, bool mouse) -> Result<TerminalSession, string>;
+    $fn:"enter_raw"(bool alt_screen, bool mouse) -> Result[TerminalSession, string];
     $fn:"query_capabilities"($self_ref) -> TerminalCapabilities;
     $fn:"size"($self_ref) -> TerminalSize;
-    $fn:"begin_sync_frame"(&mut $self) -> Result<void, string>; # Writes CSI ?2026h
-    $fn:"end_sync_frame"(&mut $self) -> Result<void, string>;   # Writes CSI ?2026l + flush
-    $fn:"flush_diff"(&mut $self, &CellBuffer prev, &CellBuffer next) -> Result<u32, string>; # Returns cells updated
-    $fn:"set_clipboard_osc52"(&mut $self, string text) -> Result<void, string>;
-    $fn:"send_inline_image"(&mut $self, Rect area, $list<u8> rgba_pixels, u32 img_w, u32 img_h) -> Result<void, string>;
+    $fn:"begin_sync_frame"(&mut $self) -> Result[void, string]; # Writes CSI ?2026h
+    $fn:"end_sync_frame"(&mut $self) -> Result[void, string];   # Writes CSI ?2026l + flush
+    $fn:"flush_diff"(&mut $self, &CellBuffer prev, &CellBuffer next) -> Result[u32, string]; # Returns cells updated
+    $fn:"set_clipboard_osc52"(&mut $self, string text) -> Result[void, string];
+    $fn:"send_inline_image"(&mut $self, Rect area, $list<u8> rgba_pixels, u32 img_w, u32 img_h) -> Result[void, string];
     $fn:"poll_event"(&mut $self, u64 timeout_ms) -> Option<TuiEvent>;
     $fn:"poll_key_timeout"(&mut $self, u64 timeout_ms) -> Option<KeyCode>;
     $fn:"restore"(&mut $self) -> void; # Also called automatically on RAII drop / panic unwind

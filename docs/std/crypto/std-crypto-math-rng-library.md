@@ -17,7 +17,7 @@ $struct: CtBigUint<const LIMBS: u32> {
     $arr[u64, LIMBS]: limbs_le; # Little-endian u64 limbs
 
     $fn:"zero"() -> CtBigUint<LIMBS>;
-    $fn:"from_be_bytes"(&$buf[u8] be) -> Result<CtBigUint<LIMBS>, string>;
+    $fn:"from_be_bytes"(&$buf[u8] be) -> Result[CtBigUint<LIMBS>, string];
     $fn:"to_be_bytes"($self_ref) -> $buf[u8];
     $fn:"ct_eq"[$const_time]($self_ref, &$self other) -> bool;
     $fn:"ct_cswap"[$const_time](bool swap, &mut $self a, &mut $self b) -> void;
@@ -57,7 +57,7 @@ $class: "GaloisBinaryField" {
 
 $class: "NttPlan" {
     # Fast O(N log N) Number-Theoretic Transform over friendly prime Z_q (Kyber 3329, Dilithium 8380417, Goldilocks)
-    $fn:"new"(u32 degree_pow2, u64 prime_q, u64 primitive_root) -> Result<NttPlan, string>;
+    $fn:"new"(u32 degree_pow2, u64 prime_q, u64 primitive_root) -> Result[NttPlan, string];
     $fn:"forward_ntt"($self_ref, &mut $list<u64> coeffs) -> void;
     $fn:"inverse_ntt"($self_ref, &mut $list<u64> evals) -> void;
     $fn:"pointwise_poly_mul"($self_ref, &$list<u64> a_hat, &$list<u64> b_hat) -> $list<u64>;
@@ -65,11 +65,11 @@ $class: "NttPlan" {
 
 $class: "PrimeGen" {
     $fn:"is_probable_prime_bpsw"(CtBigUint<16> &n) -> bool; # Baillie-PSW (Miller-Rabin + strong Lucas)
-    $fn:"generate_safe_prime"(u32 bit_length, &mut OsCsprng rng) -> Result<CtBigUint<32>, string>;
+    $fn:"generate_safe_prime"(u32 bit_length, &mut OsCsprng rng) -> Result[CtBigUint<32>, string];
     $fn:"next_prime"(CtBigUint<16> &start) -> CtBigUint<16>;
     $fn:"gcd_ct"[$const_time](CtBigUint<16> &a, CtBigUint<16> &b) -> CtBigUint<16>;
     $fn:"lcm"(CtBigUint<16> &a, CtBigUint<16> &b) -> CtBigUint<32>;
-    $fn:"mod_exp_crt"[$const_time](CtBigUint<16> &base, CtBigUint<16> &dp, CtBigUint<16> &dq, CtBigUint<16> &p, CtBigUint<16> &q, CtBigUint<16> &qinv) -> Result<CtBigUint<32>, string>; # Garner CRT + fault verify
+    $fn:"mod_exp_crt"[$const_time](CtBigUint<16> &base, CtBigUint<16> &dp, CtBigUint<16> &dq, CtBigUint<16> &p, CtBigUint<16> &q, CtBigUint<16> &qinv) -> Result[CtBigUint<32>, string]; # Garner CRT + fault verify
     $fn:"jacobi_symbol"(CtBigUint<16> &a, CtBigUint<16> &n) -> i8;
 }
 ```
@@ -98,7 +98,7 @@ $cls: "Secrets" {
 ```vetra
 $class: "OsCsprng" {
     # Combines kernel CSPRNG (getrandom / BCryptGenRandom) + hardware RDSEED/RNDR
-    $fn:"fill_bytes"(&mut $self, &mut $buf[u8] dest) -> Result<void, string>;
+    $fn:"fill_bytes"(&mut $self, &mut $buf[u8] dest) -> Result[void, string];
     $fn:"next_u64"(&mut $self) -> u64;
     $fn:"uniform_range_u64"(&mut $self, u64 low_inc, u64 high_exc) -> u64; # Lemire rejection (zero modulo bias)
     $fn:"shuffle<T>"(&mut $self, &mut $list<T> items) -> void;              # Fisher-Yates CSPRNG
@@ -106,9 +106,9 @@ $class: "OsCsprng" {
 
 $class: "CtrDrbgAes256" {
     # NIST SP 800-90A AES-256-CTR DRBG with derivation function & mandatory reseed tracking
-    $fn:"from_entropy"(bool prediction_resistance) -> Result<CtrDrbgAes256, string>;
-    $fn:"reseed"(&mut $self, &$buf[u8] additional_input) -> Result<void, string>;
-    $fn:"generate"(&mut $self, &mut $buf[u8] out, &$buf[u8] add_input) -> Result<void, string>;
+    $fn:"from_entropy"(bool prediction_resistance) -> Result[CtrDrbgAes256, string];
+    $fn:"reseed"(&mut $self, &$buf[u8] additional_input) -> Result[void, string];
+    $fn:"generate"(&mut $self, &mut $buf[u8] out, &$buf[u8] add_input) -> Result[void, string];
 }
 
 $class: "HmacDrbgSha512" {

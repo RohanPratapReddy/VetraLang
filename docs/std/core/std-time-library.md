@@ -34,7 +34,7 @@ $struct: CpuCycles {
     u64 count;
 
     $fn:"to_nanoseconds"(f64 tsc_freq_ghz) -> u64 {
-        ret (count as f64 / tsc_freq_ghz) as u64;
+        $ret (count as f64 / tsc_freq_ghz) as u64;
     }
 }
 ```
@@ -156,7 +156,7 @@ $struct: DateTimeUtc {
     $fn:"now_utc"() -> DateTimeUtc;
     $fn:"from_unix_nanos"(i64 epoch_ns) -> DateTimeUtc;
     $fn:"to_iso8601"() -> string;
-    $fn:"parse_iso8601"(string iso_str) -> Result<DateTimeUtc, string>;
+    $fn:"parse_iso8601"(string iso_str) -> Result[DateTimeUtc, string];
     $fn:"with_offset"(TimeZoneOffset tz) -> DateTimeUtc;
 }
 
@@ -342,9 +342,9 @@ $struct: Deadline {
 $struct: MockClock {
     $field: u64 current_ns;
     $fn:"advance"(Duration d) -> void { $cslf.current_ns <- $cslf.current_ns + d.as_nanos(); }
-    $fn:"now_ns"() -> u64 { ret $cslf.current_ns; }
-    $fn:"resolution_ns"() -> u64 { ret 1u; }
-    $fn:"is_monotonic"() -> bool { ret true; }
+    $fn:"now_ns"() -> u64 { $ret $cslf.current_ns; }
+    $fn:"resolution_ns"() -> u64 { $ret 1u; }
+    $fn:"is_monotonic"() -> bool { $ret true; }
 }
 ```
 

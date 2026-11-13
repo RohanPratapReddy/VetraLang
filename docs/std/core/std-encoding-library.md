@@ -50,8 +50,8 @@ $class: "JsonValue" {
 }
 
 $class: "JsonParser" {
-    $fn:"parse"(string json_text) -> Result<JsonValue, string>;
-    $fn:"parse_simd"(&$buf[u8] json_bytes) -> Result<JsonValue, string>;
+    $fn:"parse"(string json_text) -> Result[JsonValue, string];
+    $fn:"parse_simd"(&$buf[u8] json_bytes) -> Result[JsonValue, string];
     $fn:"stringify"(&JsonValue root_value, bool pretty_print) -> string;
 }
 ```
@@ -64,7 +64,7 @@ $class: "JsonParser" {
 ```vetra
 $class: "ProtobufCodec" {
     $fn:"encode_varint_u64"(u64 value, &mut $buf[u8] output) -> u32;
-    $fn:"decode_varint_u64"(&$buf[u8] input, &mut u64 cursor) -> Result<u64, string>;
+    $fn:"decode_varint_u64"(&$buf[u8] input, &mut u64 cursor) -> Result[u64, string];
     $fn:"encode_zigzag_i64"(i64 value) -> u64;
     $fn:"decode_zigzag_i64"(u64 value) -> i64;
 }
@@ -73,8 +73,8 @@ $class: "ProtobufCodec" {
 ## 2. MessagePack Zero-Copy Codec
 ```vetra
 $class: "MsgPackCodec" {
-    $fn:"serialize"[T](&T object) -> Result<$buf[u8], string>;
-    $fn:"deserialize"[T](&$buf[u8] data) -> Result<T, string>;
+    $fn:"serialize"[T](&T object) -> Result[$buf[u8], string];
+    $fn:"deserialize"[T](&$buf[u8] data) -> Result[T, string];
 }
 ```
 
@@ -89,18 +89,18 @@ $enum: CodecErrorPolicy : u8 { Strict = 0, Ignore = 1, Replace = 2, BackslashRep
 
 $class: "Base64Codec" {
     $fn:"encode"(&$buf[u8] data, bool url_safe) -> string;
-    $fn:"decode"(string base64_str) -> Result<$buf[u8], string>;
+    $fn:"decode"(string base64_str) -> Result[$buf[u8], string];
     $fn:"b32encode"(&$buf[u8] data, bool hex_alphabet <- false) -> string;
-    $fn:"b32decode"(string s, bool casefold <- false) -> Result<$buf[u8], string>;
+    $fn:"b32decode"(string s, bool casefold <- false) -> Result[$buf[u8], string];
     $fn:"b85encode"(&$buf[u8] data, bool adobe_a85 <- false) -> string;
-    $fn:"b85decode"(string s, bool adobe_a85 <- false) -> Result<$buf[u8], string>;
+    $fn:"b85decode"(string s, bool adobe_a85 <- false) -> Result[$buf[u8], string];
     $fn:"z85encode"(&$buf[u8] data) -> string;
-    $fn:"z85decode"(string s) -> Result<$buf[u8], string>;
+    $fn:"z85decode"(string s) -> Result[$buf[u8], string];
 }
 
 $class: "HexCodec" {
     $fn:"encode"(&$buf[u8] data) -> string;
-    $fn:"decode"(string hex_str) -> Result<$buf[u8], string>;
+    $fn:"decode"(string hex_str) -> Result[$buf[u8], string];
     $fn:"crc32"(&$buf[u8] data, u32 value <- 0) -> u32;
     $fn:"crc_hqx"(&$buf[u8] data, u16 init_crc <- 0) -> u16;
     $fn:"quopri_encode"(&$buf[u8] data, bool quotetabs <- false) -> $buf[u8];
@@ -108,13 +108,13 @@ $class: "HexCodec" {
 }
 
 $class: "CborCodec" {                          # RFC 8949 Concise Binary Object Representation (cbor2 parity)
-    $fn:"dumps"[T](&T value) -> Result<$buf[u8], string>;
-    $fn:"loads"[T](&$buf[u8] data) -> Result<T, string>;
+    $fn:"dumps"[T](&T value) -> Result[$buf[u8], string];
+    $fn:"loads"[T](&$buf[u8] data) -> Result[T, string];
 }
 
 $class: "UnicodeTranscoder" {                  # Python codecs module parity + BOM constants
-    $fn:"encode_with_policy"(string text, string encoding, CodecErrorPolicy errors) -> Result<$buf[u8], string>;
-    $fn:"decode_with_policy"(&$buf[u8] bytes, string encoding, CodecErrorPolicy errors) -> Result<string, string>;
+    $fn:"encode_with_policy"(string text, string encoding, CodecErrorPolicy errors) -> Result[$buf[u8], string];
+    $fn:"decode_with_policy"(&$buf[u8] bytes, string encoding, CodecErrorPolicy errors) -> Result[string, string];
     $fn:"validate_utf8"(&$buf[u8] bytes) -> bool;
     $fn:"utf8_to_utf16"(string utf8_str) -> $list<u16>;
     $fn:"utf16_to_utf8"(&$list<u16> utf16_words) -> string;
@@ -252,7 +252,7 @@ $export: {
 at $env:$path::$default <- "std.encoding" get { "JsonParser", "JsonValue" }
 
 $fn:"process_telemetry_payload"(string json_payload) -> void {
-    $var: Result<JsonValue, string> parse_result <- JsonParser.parse(json_payload);
+    $var: Result[JsonValue, string] parse_result <- JsonParser.parse(json_payload);
 
     $match (parse_result) {
         Ok(dom) -> {
@@ -279,14 +279,14 @@ $const: $arr[u8:4] BOM_UTF32_LE <- [0xFF, 0xFE, 0x00, 0x00];
 $const: $arr[u8:4] BOM_UTF32_BE <- [0x00, 0x00, 0xFE, 0xFF];
 
 $class: "IncrementalEncoder" {
-    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result<IncrementalEncoder, EncodingError>;
-    $fn:"encode"(string chunk, bool final <- false) -> Result<$buf[u8], EncodingError>;
+    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result[IncrementalEncoder, EncodingError];
+    $fn:"encode"(string chunk, bool final <- false) -> Result[$buf[u8], EncodingError];
     $fn:"reset"() -> void;
 }
 
 $class: "IncrementalDecoder" {
-    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result<IncrementalDecoder, EncodingError>;
-    $fn:"decode"(&$buf[u8] chunk, bool final <- false) -> Result<string, EncodingError>;
+    $fn:"new"(string encoding, CodecErrorPolicy errors <- CodecErrorPolicy::Strict) -> Result[IncrementalDecoder, EncodingError];
+    $fn:"decode"(&$buf[u8] chunk, bool final <- false) -> Result[string, EncodingError];
     $fn:"reset"() -> void;
 }
 ```
@@ -350,6 +350,6 @@ $fn:"verify_varint_and_b64"() -> Result[bool, string] {
     $var: u64 decoded <- ProtobufCodec.decode_varint_u64(&raw.slice(0u, written), &mut cursor)?;
     $var: string b64 <- Base64Codec.encode(&raw.slice(0u, written), true);
     $var: $buf[u8] unb64 <- Base64Codec.decode(b64)?;
-    ret Ok(decoded == 300u && unb64.len() == written);
+    $ret Ok(decoded == 300u && unb64.len() == written);
 }
 ```

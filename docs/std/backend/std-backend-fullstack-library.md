@@ -41,7 +41,7 @@ $struct: AppRouteEntry {
 }
 
 $class: "AppRouter" {
-    $fn:"scan_app_directory"(string app_dir) -> Result<AppRouter, $list<Diagnostic>>;
+    $fn:"scan_app_directory"(string app_dir) -> Result[AppRouter, $list<Diagnostic>];
     $fn:"resolve_request"($self_ref, string url_path) -> Option<(AppRouteEntry, $map<string, string>)>;
     $fn:"generate_static_params"(string route_id, $fn() -> $list<$map<string, string>> params_fn) -> u32;
 }
@@ -141,8 +141,8 @@ $class: "EdgeMiddleware" {
 $enum: EdgeAction { Next, Rewrite(string internal_path), Redirect(string url, u16 code), RespondImmediate(HttpResponse resp) }
 
 $class: "WebAssetOptimizer" {
-    $fn:"optimize_image"(string src_path, u32 width_px, u8 quality_0_100, string fmt_avif_or_webp) -> Result<HttpResponse, string>;
-    $fn:"subset_woff2_font"(string font_path, string unicode_range, string font_display) -> Result<string, string>;
+    $fn:"optimize_image"(string src_path, u32 width_px, u8 quality_0_100, string fmt_avif_or_webp) -> Result[HttpResponse, string];
+    $fn:"subset_woff2_font"(string font_path, string unicode_range, string font_display) -> Result[string, string];
 }
 
 $test: "fullstack_router_dynamic_and_action_smoke" {
@@ -213,7 +213,7 @@ $struct: MetadataHead {
 }
 
 $class: "StaticSiteGenerator" {
-    $fn:"build_all_static_routes"(AppRouter &router, string out_dir) -> Result<u32, FullstackError>;
+    $fn:"build_all_static_routes"(AppRouter &router, string out_dir) -> Result[u32, FullstackError];
     $fn:"render_metadata_head"(MetadataHead &meta) -> string;
 }
 
@@ -279,7 +279,7 @@ $fn:"render_dashboard_page"(ServerRequestContext ctx) -> HttpResponse {
         flight.push_client_island("DraftBanner", "{}");
     }
     flight.push_client_island("MetricsChart", "{\"range\":\"7d\"}");
-    ret flight.to_http_response();
+    $ret flight.to_http_response();
 }
 ```
 

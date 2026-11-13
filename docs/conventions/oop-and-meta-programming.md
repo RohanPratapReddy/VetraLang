@@ -33,7 +33,7 @@ $cls: ($name <- "TelemetrySensor"){
     $method: "read"(float64 raw_voltage) -> float64 {
         float64 calibrated = raw_voltage * $ins.calibration_factor;
         $ins.reading_cache[0] = calibrated;
-        ret calibrated;
+        $ret calibrated;
     }
 
     # Method mutating instance state
@@ -176,9 +176,9 @@ $cls: ($name <- "MathUtils"){
     # Static method callable without instantiating class
     $static $method: "clamp"(float64 val, float64 min_val, float64 max_val) -> float64 {
         MathUtils.call_counter++;
-        if (val < min_val) ret min_val;
-        if (val > max_val) ret max_val;
-        ret val;
+        if (val < min_val) $ret min_val;
+        if (val > max_val) $ret max_val;
+        $ret val;
     }
 }
 
@@ -196,7 +196,7 @@ The `$void` keyword serves two distinct typing roles:
 $fn:"reset_hardware_bus"() -> $void {
     dis-en intr;
     en intr;
-    ret;
+    $ret;
 }
 
 # Untyped memory reference in $vmem
@@ -283,7 +283,7 @@ $cls: ($name <- "StreamProcessor") {
     $async $micro_routine $method: "ingest_packet"($own $buf[PIPO:1500] frame) -> uint64 {
         $var: uint64 digest <- ~> $nano_routine:"fast_hash"(frame);
         $ins.out_ch <- digest;
-        ret digest;
+        $ret digest;
     }
 }
 ```
@@ -307,11 +307,11 @@ Unlike C—which erases variable and pointer types to raw sizes and `void*` afte
 ## 2. Static vs Polymorphic `$typeid` Evaluation & Checked Downcasting
 ```vetra
 $cls: ($name <- "SensorDevice") {
-    $method: "sample"() -> float64 { ret 0.0; }
+    $method: "sample"() -> float64 { $ret 0.0; }
 }
 $cls: ($name <- "LidarSensor"; $parent <- "SensorDevice") {
     $attr: rpm: uint32 = 600;
-    $method: "sample"() -> float64 { ret 42.5; }
+    $method: "sample"() -> float64 { $ret 42.5; }
 }
 
 $fn:"inspect_sensor"(const &SensorDevice dev) -> void {
@@ -347,22 +347,22 @@ $cls: ($name <- "CustomMatrix") {
 
     # Overloading matrix multiplication @
     $operator: "@"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        ret TensorEngine::dispatch_matmul(self, other);
+        $ret TensorEngine::dispatch_matmul(self, other);
     }
 
     # Overloading elementwise Hadamard product @*
     $operator: "@*"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        ret TensorEngine::dispatch_elemul(self, other);
+        $ret TensorEngine::dispatch_elemul(self, other);
     }
 
     # Overloading tensor / Kronecker product @@
     $operator: "@@"($ref self, const &CustomMatrix other) -> CustomMatrix {
-        ret TensorEngine::dispatch_tprod(self, other);
+        $ret TensorEngine::dispatch_tprod(self, other);
     }
 
     # Overloading inner Frobenius product *@
     $operator: "*@"($ref self, const &CustomMatrix other) -> float32 {
-        ret TensorEngine::dispatch_dotprod(self, other);
+        $ret TensorEngine::dispatch_dotprod(self, other);
     }
 }
 ```

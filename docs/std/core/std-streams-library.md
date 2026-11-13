@@ -87,10 +87,10 @@ $class: "IosBase" {
     $field: i32          float_precision;
     $field: char8        fill_char;
 
-    $fn:"good"() -> bool { ret state == IoStateFlags::GoodBit; }
-    $fn:"eof"() -> bool  { ret (state & IoStateFlags::EofBit) != 0; }
-    $fn:"fail"() -> bool { ret (state & (IoStateFlags::FailBit | IoStateFlags::BadBit)) != 0; }
-    $fn:"bad"() -> bool  { ret (state & IoStateFlags::BadBit) != 0; }
+    $fn:"good"() -> bool { $ret state == IoStateFlags::GoodBit; }
+    $fn:"eof"() -> bool  { $ret (state & IoStateFlags::EofBit) != 0; }
+    $fn:"fail"() -> bool { $ret (state & (IoStateFlags::FailBit | IoStateFlags::BadBit)) != 0; }
+    $fn:"bad"() -> bool  { $ret (state & IoStateFlags::BadBit) != 0; }
     $fn:"clear"(IoStateFlags flags <- IoStateFlags::GoodBit) -> void;
     $fn:"rdstate"() -> IoStateFlags;
     $fn:"setstate"(IoStateFlags flags) -> void;
@@ -100,9 +100,9 @@ $class: "IStream" {
     $field: IosBase base;
     $field: *mut BasicStreamBuf sbuf;
 
-    $fn:"get"() -> Result<u8, IoStateFlags>;
+    $fn:"get"() -> Result[u8, IoStateFlags];
     $fn:"peek"() -> i32;
-    $fn:"getline"(u8 delim <- '\n') -> Result<String, IoStateFlags>;
+    $fn:"getline"(u8 delim <- '\n') -> Result[String, IoStateFlags];
     $fn:"read"(*mut u8 buf, u64 n) -> &mut IStream;
     $fn:"gcount"() -> u64;
     $fn:"ignore"(u64 count <- 1, i32 delim <- -1) -> &mut IStream;
@@ -143,21 +143,21 @@ $fn:"sync_with_stdio"(bool sync <- true) -> bool;
 ```vetra
 $class: "IFStream" {
     $field: IStream base_in;
-    $fn:"open"(str filename, OpenMode mode <- OpenMode::In) -> Result<void, string>;
+    $fn:"open"(str filename, OpenMode mode <- OpenMode::In) -> Result[void, string];
     $fn:"is_open"() -> bool;
     $fn:"close"() -> void;
 }
 
 $class: "OFStream" {
     $field: OStream base_out;
-    $fn:"open"(str filename, OpenMode mode <- (OpenMode::Out | OpenMode::Trunc)) -> Result<void, string>;
+    $fn:"open"(str filename, OpenMode mode <- (OpenMode::Out | OpenMode::Trunc)) -> Result[void, string];
     $fn:"is_open"() -> bool;
     $fn:"close"() -> void;
 }
 
 $class: "FStream" {
     $field: IOStream base_io;
-    $fn:"open"(str filename, OpenMode mode) -> Result<void, string>;
+    $fn:"open"(str filename, OpenMode mode) -> Result[void, string];
     $fn:"is_open"() -> bool;
     $fn:"close"() -> void;
 }

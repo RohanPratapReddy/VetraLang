@@ -198,7 +198,7 @@ $struct: SimdWarpRoutineBatch {
 
 $pico_routine: "sime_predicated_saxpy"(f32x16 a, f32x16 x, f32x16 y, m32x16 mask) -> f32x16 {
     @lane_predicated(mask);
-    ret (a * x) + y;
+    $ret (a * x) + y;
 }
 ```
 

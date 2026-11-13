@@ -65,10 +65,10 @@ $class: "UniversalProcessTable" {
     $field: $dict<u64, ProcessDescriptor>: table;
 
     $fn:"new"() -> UniversalProcessTable;
-    $fn:"admit_process"(string name, NodePortLocator locator, ResourceQuota quota, u32 priority) -> Result<ProcessDescriptor, string>;
+    $fn:"admit_process"(string name, NodePortLocator locator, ResourceQuota quota, u32 priority) -> Result[ProcessDescriptor, string];
     $fn:"get_process"(u64 process_id) -> Option<ProcessDescriptor>;
-    $fn:"update_resource_usage"(u64 process_id, u64 cpu_delta_ns, u64 current_ram) -> Result<void, string>;
-    $fn:"terminate_process"(u64 process_id, i32 signal_code) -> Result<void, string>;
+    $fn:"update_resource_usage"(u64 process_id, u64 cpu_delta_ns, u64 current_ram) -> Result[void, string];
+    $fn:"terminate_process"(u64 process_id, i32 signal_code) -> Result[void, string];
     $fn:"list_processes"() -> $list<ProcessDescriptor>;
 }
 ```
@@ -98,11 +98,11 @@ $class: "VirtualSandboxCell" {
     $field: string sandbox_id;
     $field: SandboxIsolationPolicy policy;
 
-    $fn:"create"(string sandbox_id, SandboxIsolationPolicy policy) -> Result<VirtualSandboxCell, string>;
-    $fn:"execute_task"(string binary_path, $list<string> args) -> Result<i32, string>;
-    $fn:"pause"() -> Result<void, string>;
-    $fn:"resume"() -> Result<void, string>;
-    $fn:"destroy"() -> Result<void, string>;
+    $fn:"create"(string sandbox_id, SandboxIsolationPolicy policy) -> Result[VirtualSandboxCell, string];
+    $fn:"execute_task"(string binary_path, $list<string> args) -> Result[i32, string];
+    $fn:"pause"() -> Result[void, string];
+    $fn:"resume"() -> Result[void, string];
+    $fn:"destroy"() -> Result[void, string];
 }
 ```
 
@@ -127,8 +127,8 @@ $struct: TaskSignalEnvelope {
 
 $class: "ProcessSignalArbiter" {
     $fn:"new"() -> ProcessSignalArbiter;
-    $fn:"dispatch_signal"(TaskSignalEnvelope sig) -> Result<bool, string>;
-    $fn:"drain_and_preempt"(u64 process_id, u32 grace_ms) -> Result<void, string>;
+    $fn:"dispatch_signal"(TaskSignalEnvelope sig) -> Result[bool, string];
+    $fn:"drain_and_preempt"(u64 process_id, u32 grace_ms) -> Result[void, string];
 }
 ```
 
@@ -268,7 +268,7 @@ $fn:"spawn_managed_task"() -> void {
     );
 
     $var: NodePortLocator locator <- NodePortLocator(node_id: "compute-worker-09", port: 9000);
-    $var: Result<ProcessDescriptor, string> proc <- proc_table.admit_process("analytics-worker", locator, quota, 10);
+    $var: Result[ProcessDescriptor, string] proc <- proc_table.admit_process("analytics-worker", locator, quota, 10);
 
     $match (proc) {
         Ok(desc) -> $std::io::println("Admitted process ID: {desc.process_id}"),

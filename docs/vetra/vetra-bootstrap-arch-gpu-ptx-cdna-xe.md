@@ -192,10 +192,10 @@ $stmac: $GpuBootstrapFSM {
 
 ```vetra
 $fn:"select_gpu_backend"(uint32 vendor_id) -> Result[str, str] {
-    if (vendor_id == 0x10DE) { ret Ok("nvptx64"); }
-    if (vendor_id == 0x1002) { ret Ok("amdgcn_cdna"); }
-    if (vendor_id == 0x8086) { ret Ok("spirv64_xe"); }
-    ret Err("unsupported_gpu_vendor");
+    if (vendor_id == 0x10DE) { $ret Ok("nvptx64"); }
+    if (vendor_id == 0x1002) { $ret Ok("amdgcn_cdna"); }
+    if (vendor_id == 0x8086) { $ret Ok("spirv64_xe"); }
+    $ret Err("unsupported_gpu_vendor");
 }
 ```
 

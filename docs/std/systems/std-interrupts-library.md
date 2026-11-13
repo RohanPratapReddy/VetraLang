@@ -267,36 +267,36 @@ $class: "IdtBuilder" {                  # x86-64 256-entry Interrupt Descriptor 
     $field: bool installed;
 
     $fn:"new"() -> IdtBuilder;
-    $fn:"set_gate"(IdtGateConfig cfg) -> Result<void, InterruptError>;
-    $fn:"set_trap_gate"(u16 vec, u64 fn_addr, u8 ist <- 0) -> Result<void, InterruptError>;
-    $fn:"set_user_gate"(u16 vec, u64 fn_addr) -> Result<void, InterruptError>;
-    $fn:"bind_ist_stack"(u8 ist_slot, u64 stack_top_addr, u64 stack_bytes) -> Result<void, InterruptError>;
-    $fn:"load_lidt"() -> Result<void, InterruptError>;
-    $fn:"verify_wx_guards"() -> Result<void, InterruptError>;
+    $fn:"set_gate"(IdtGateConfig cfg) -> Result[void, InterruptError];
+    $fn:"set_trap_gate"(u16 vec, u64 fn_addr, u8 ist <- 0) -> Result[void, InterruptError];
+    $fn:"set_user_gate"(u16 vec, u64 fn_addr) -> Result[void, InterruptError];
+    $fn:"bind_ist_stack"(u8 ist_slot, u64 stack_top_addr, u64 stack_bytes) -> Result[void, InterruptError];
+    $fn:"load_lidt"() -> Result[void, InterruptError];
+    $fn:"verify_wx_guards"() -> Result[void, InterruptError];
 }
 
 $class: "IvtBuilder" {                  # Arch-neutral ARM64 VBAR_EL1 / RISC-V mtvec/stvec / NVIC VTOR builder
     $field: ArchTarget arch;
     $field: u64 table_base_phys;
 
-    $fn:"new"(ArchTarget arch, u64 aligned_base_phys) -> Result<IvtBuilder, InterruptError>;
-    $fn:"register_slot"(u32 slot, u64 handler_addr, u8 priority <- 0x80) -> Result<void, InterruptError>;
-    $fn:"install_vector_base"() -> Result<void, InterruptError>;
+    $fn:"new"(ArchTarget arch, u64 aligned_base_phys) -> Result[IvtBuilder, InterruptError];
+    $fn:"register_slot"(u32 slot, u64 handler_addr, u8 priority <- 0x80) -> Result[void, InterruptError];
+    $fn:"install_vector_base"() -> Result[void, InterruptError];
 }
 
 # Hardware Controller Abstractions
 $interface: IrqControllerChip {
-    $fn:"init"() -> Result<void, InterruptError>;
-    $fn:"mask_irq"(u32 irq_id) -> Result<void, InterruptError>;
-    $fn:"unmask_irq"(u32 irq_id) -> Result<void, InterruptError>;
-    $fn:"set_priority"(u32 irq_id, u8 priority) -> Result<void, InterruptError>;
-    $fn:"set_affinity"(u32 irq_id, u32 target_cpu_mask) -> Result<void, InterruptError>;
+    $fn:"init"() -> Result[void, InterruptError];
+    $fn:"mask_irq"(u32 irq_id) -> Result[void, InterruptError];
+    $fn:"unmask_irq"(u32 irq_id) -> Result[void, InterruptError];
+    $fn:"set_priority"(u32 irq_id, u8 priority) -> Result[void, InterruptError];
+    $fn:"set_affinity"(u32 irq_id, u32 target_cpu_mask) -> Result[void, InterruptError];
     $fn:"send_eoi"(u32 vector_id) -> void;
     $fn:"spurious_count"() -> u64;
 }
 
 $class: "Pic8259" {                     # Dual cascaded legacy PC 8259A PIC (remaps 0x20..0x2F, mask-all helper)
-    $fn:"remap"(u8 master_offset <- 0x20, u8 slave_offset <- 0x28) -> Result<Pic8259, InterruptError>;
+    $fn:"remap"(u8 master_offset <- 0x20, u8 slave_offset <- 0x28) -> Result[Pic8259, InterruptError];
     $fn:"disable_all_for_apic"() -> void;
     $fn:"send_eoi"(u8 irq_line) -> void;
 }
@@ -305,59 +305,59 @@ $class: "LocalApic" {                   # xAPIC (MMIO) / x2APIC (MSR 0x800+) per
     $field: bool x2apic_enabled;
     $field: u32 apic_id;
 
-    $fn:"init"(bool prefer_x2apic <- true) -> Result<LocalApic, InterruptError>;
+    $fn:"init"(bool prefer_x2apic <- true) -> Result[LocalApic, InterruptError];
     $fn:"eoi"() -> void;
     $fn:"set_tpr"(u8 task_priority) -> void;
-    $fn:"start_oneshot_timer"(u8 vector, u64 ticks, u32 divide_cfg <- 0x03) -> Result<void, InterruptError>;
-    $fn:"start_tsc_deadline_timer"(u8 vector, u64 target_tsc) -> Result<void, InterruptError>;
-    $fn:"send_ipi"(u32 dest_apic_id, u8 vector, bool self_include <- false) -> Result<void, InterruptError>;
-    $fn:"broadcast_nmi_excluding_self"() -> Result<void, InterruptError>;
-    $fn:"broadcast_tlb_shootdown"(u64 vaddr, u64 pages) -> Result<void, InterruptError>;
+    $fn:"start_oneshot_timer"(u8 vector, u64 ticks, u32 divide_cfg <- 0x03) -> Result[void, InterruptError];
+    $fn:"start_tsc_deadline_timer"(u8 vector, u64 target_tsc) -> Result[void, InterruptError];
+    $fn:"send_ipi"(u32 dest_apic_id, u8 vector, bool self_include <- false) -> Result[void, InterruptError];
+    $fn:"broadcast_nmi_excluding_self"() -> Result[void, InterruptError];
+    $fn:"broadcast_tlb_shootdown"(u64 vaddr, u64 pages) -> Result[void, InterruptError];
 }
 
 $class: "IoApic" {                      # System-wide external GSI routing (MMIO IOREGSEL / IOWIN)
-    $fn:"map_mmio"(u64 phys_addr, u32 gsi_base) -> Result<IoApic, InterruptError>;
-    $fn:"route_gsi"(u32 gsi, u8 dest_vector, u32 dest_lapic_id, TriggerMode trig, Polarity pol) -> Result<void, InterruptError>;
+    $fn:"map_mmio"(u64 phys_addr, u32 gsi_base) -> Result[IoApic, InterruptError];
+    $fn:"route_gsi"(u32 gsi, u8 dest_vector, u32 dest_lapic_id, TriggerMode trig, Polarity pol) -> Result[void, InterruptError];
     $fn:"mask_gsi"(u32 gsi) -> void;
     $fn:"unmask_gsi"(u32 gsi) -> void;
 }
 
 $class: "MsiXTable" {                   # PCIe Device MSI-X vector allocator & per-queue affinity
-    $fn:"attach_pci_cap"(u64 bar_mmio_base, u16 vector_count) -> Result<MsiXTable, InterruptError>;
-    $fn:"configure_entry"(u16 entry_idx, u8 cpu_vector, u32 target_lapic_id) -> Result<void, InterruptError>;
+    $fn:"attach_pci_cap"(u64 bar_mmio_base, u16 vector_count) -> Result[MsiXTable, InterruptError];
+    $fn:"configure_entry"(u16 entry_idx, u8 cpu_vector, u32 target_lapic_id) -> Result[void, InterruptError];
     $fn:"mask_entry"(u16 entry_idx) -> void;
     $fn:"unmask_entry"(u16 entry_idx) -> void;
 }
 
 $class: "GicV3Controller" {             # ARM64 GICv3 Distributor (GICD), Redistributor (GICR), ITS
-    $fn:"init"(u64 gicd_phys, u64 gicr_phys, Option<u64> its_phys <- None) -> Result<GicV3Controller, InterruptError>;
-    $fn:"enable_spi"(u32 spi_id, u8 priority, TriggerMode trig, u64 affinity_mpidr) -> Result<void, InterruptError>;
+    $fn:"init"(u64 gicd_phys, u64 gicr_phys, Option<u64> its_phys <- None) -> Result[GicV3Controller, InterruptError];
+    $fn:"enable_spi"(u32 spi_id, u8 priority, TriggerMode trig, u64 affinity_mpidr) -> Result[void, InterruptError];
     $fn:"acknowledge_iar1"() -> u32;
     $fn:"end_interrupt_eoir1"(u32 int_id) -> void;
-    $fn:"send_sgi"(u8 sgi_id, u64 target_list_mask) -> Result<void, InterruptError>;
+    $fn:"send_sgi"(u8 sgi_id, u64 target_list_mask) -> Result[void, InterruptError];
 }
 
 $class: "RiscvPlic" {                   # RISC-V Platform-Level Interrupt Controller
-    $fn:"init"(u64 plic_mmio_base, u32 hart_context) -> Result<RiscvPlic, InterruptError>;
+    $fn:"init"(u64 plic_mmio_base, u32 hart_context) -> Result[RiscvPlic, InterruptError];
     $fn:"set_threshold"(u8 thresh) -> void;
-    $fn:"enable_source"(u32 src_id, u8 priority) -> Result<void, InterruptError>;
+    $fn:"enable_source"(u32 src_id, u8 priority) -> Result[void, InterruptError];
     $fn:"claim"() -> u32;
     $fn:"complete"(u32 src_id) -> void;
 }
 
 $class: "RiscvClint" {                  # RISC-V Core-Local Interruptor (MSIP software IPI & MTIMEcmp timer)
-    $fn:"init"(u64 clint_base) -> Result<RiscvClint, InterruptError>;
+    $fn:"init"(u64 clint_base) -> Result[RiscvClint, InterruptError];
     $fn:"set_timer_cmp"(u32 hart_id, u64 mtime_deadline) -> void;
     $fn:"raise_ipi"(u32 hart_id) -> void;
     $fn:"clear_ipi"(u32 hart_id) -> void;
 }
 
 $class: "ArmNvic" {                     # Cortex-M Nested Vectored Interrupt Controller (bit-priority grouping)
-    $fn:"enable_irq"(u16 irq_num) -> Result<void, InterruptError>;
-    $fn:"disable_irq"(u16 irq_num) -> Result<void, InterruptError>;
+    $fn:"enable_irq"(u16 irq_num) -> Result[void, InterruptError];
+    $fn:"disable_irq"(u16 irq_num) -> Result[void, InterruptError];
     $fn:"set_pending"(u16 irq_num) -> void;
     $fn:"clear_pending"(u16 irq_num) -> void;
-    $fn:"set_priority"(u16 irq_num, u8 prio) -> Result<void, InterruptError>;
+    $fn:"set_priority"(u16 irq_num, u8 prio) -> Result[void, InterruptError];
     $fn:"trigger_pendsv"() -> void;
 }
 ```
@@ -392,22 +392,22 @@ $struct: IrqTelemetryStats {
 
 $class: "SharedIrqChain" {              # Chained fan-out for level-triggered shared PCI/platform IRQs
     $field: u32 vector_num;
-    $fn:"attach_handler"(str tag, u8 order, fn(const &InterruptFrame) -> IrqReturn handler) -> Result<u32, InterruptError>;
-    $fn:"detach_handler"(u32 slot_id) -> Result<void, InterruptError>;
+    $fn:"attach_handler"(str tag, u8 order, fn(const &InterruptFrame) -> IrqReturn handler) -> Result[u32, InterruptError];
+    $fn:"detach_handler"(u32 slot_id) -> Result[void, InterruptError];
     $fn:"dispatch"(const &InterruptFrame frame) -> IrqReturn;
 }
 
 $class: "SoftIrqDispatcher" {           # Deferred Software Interrupt vectors + NAPI budget coalescing
-    $fn:"new"(u32 queue_capacity <- 4096) -> Result<SoftIrqDispatcher, InterruptError>;
-    $fn:"raise_softirq"(u32 soft_vec, IrqEventPayload payload) -> Result<void, InterruptError>;
+    $fn:"new"(u32 queue_capacity <- 4096) -> Result[SoftIrqDispatcher, InterruptError];
+    $fn:"raise_softirq"(u32 soft_vec, IrqEventPayload payload) -> Result[void, InterruptError];
     $fn:"poll_budget"(u32 max_budget_items) -> u32;
     $fn:"pending_depth"() -> u32;
 }
 
 $class: "ThreadedIrqWorker" {           # Binds hardware top-half SPSC ring to a Vetra $routine worker
-    $fn:"spawn_for_vector"(u32 vector_id, u32 ring_cap, fn(IrqEventPayload) -> Result<void, AnyError> worker_fn) -> Result<ThreadedIrqWorker, InterruptError>;
+    $fn:"spawn_for_vector"(u32 vector_id, u32 ring_cap, fn(IrqEventPayload) -> Result[void, AnyError] worker_fn) -> Result[ThreadedIrqWorker, InterruptError];
     $fn:"wake_from_top_half"(IrqEventPayload payload) -> bool;
-    $fn:"quiesce_and_join"() -> Result<void, InterruptError>;
+    $fn:"quiesce_and_join"() -> Result[void, InterruptError];
 }
 ```
 
@@ -439,15 +439,15 @@ $class: "CustomInterrupt" {
     $field: CustomInterruptConfig config;
     $field: IrqTelemetryStats telemetry;
 
-    $fn:"arm"() -> Result<void, InterruptError>;
-    $fn:"disarm"() -> Result<void, InterruptError>;
+    $fn:"arm"() -> Result[void, InterruptError];
+    $fn:"disarm"() -> Result[void, InterruptError];
     $fn:"is_armed"() -> bool;
-    $fn:"trigger_sync"(IrqEventPayload payload) -> Result<IrqReturn, InterruptError>;
-    $fn:"trigger_async"(IrqEventPayload payload) -> Result<void, InterruptError>;
-    $fn:"add_pre_hook"(fn(&mut InterruptFrame) -> bool hook) -> Result<u32, InterruptError>;
-    $fn:"add_post_hook"(fn(const &InterruptFrame, IrqReturn) -> void hook) -> Result<u32, InterruptError>;
+    $fn:"trigger_sync"(IrqEventPayload payload) -> Result[IrqReturn, InterruptError];
+    $fn:"trigger_async"(IrqEventPayload payload) -> Result[void, InterruptError];
+    $fn:"add_pre_hook"(fn(&mut InterruptFrame) -> bool hook) -> Result[u32, InterruptError];
+    $fn:"add_post_hook"(fn(const &InterruptFrame, IrqReturn) -> void hook) -> Result[u32, InterruptError];
     $fn:"stats"() -> IrqTelemetryStats;
-    $fn:"unregister"() -> Result<void, InterruptError>;
+    $fn:"unregister"() -> Result[void, InterruptError];
 }
 
 $class: "CustomInterruptBuilder" {
@@ -463,28 +463,28 @@ $class: "CustomInterruptBuilder" {
     $fn:"coalesce_budget"(u32 max_per_burst) -> &mut CustomInterruptBuilder;
     $fn:"storm_limit_hz"(u64 max_hz) -> &mut CustomInterruptBuilder;
     $fn:"top_half"(fn(const &InterruptFrame) -> IrqReturn isr) -> &mut CustomInterruptBuilder;
-    $fn:"bottom_half"(fn(IrqEventPayload) -> Result<void, AnyError> worker) -> &mut CustomInterruptBuilder;
+    $fn:"bottom_half"(fn(IrqEventPayload) -> Result[void, AnyError] worker) -> &mut CustomInterruptBuilder;
     $fn:"on_error"(fn(InterruptError) -> IrqReturn err_cb) -> &mut CustomInterruptBuilder;
-    $fn:"build"() -> Result<CustomInterrupt, InterruptError>;
+    $fn:"build"() -> Result[CustomInterrupt, InterruptError];
 }
 
 $class: "TimerInterrupt" {
-    $fn:"oneshot"(str name, u64 delay_ns, fn(const &InterruptFrame) -> IrqReturn cb) -> Result<CustomInterrupt, InterruptError>;
-    $fn:"periodic"(str name, u64 interval_ns, fn(const &InterruptFrame) -> IrqReturn cb) -> Result<CustomInterrupt, InterruptError>;
-    $fn:"cancel"(&mut CustomInterrupt irq) -> Result<void, InterruptError>;
+    $fn:"oneshot"(str name, u64 delay_ns, fn(const &InterruptFrame) -> IrqReturn cb) -> Result[CustomInterrupt, InterruptError];
+    $fn:"periodic"(str name, u64 interval_ns, fn(const &InterruptFrame) -> IrqReturn cb) -> Result[CustomInterrupt, InterruptError];
+    $fn:"cancel"(&mut CustomInterrupt irq) -> Result[void, InterruptError];
 }
 
 $class: "VirtualIrqLine" {              # Hypervisor / Userspace synthetic IRQ injection line
-    $fn:"create"(str domain, u32 vcpu_id, u32 virq_pin) -> Result<VirtualIrqLine, InterruptError>;
-    $fn:"assert_level"(bool high) -> Result<void, InterruptError>;
-    $fn:"pulse_edge"(IrqEventPayload payload) -> Result<void, InterruptError>;
+    $fn:"create"(str domain, u32 vcpu_id, u32 virq_pin) -> Result[VirtualIrqLine, InterruptError];
+    $fn:"assert_level"(bool high) -> Result[void, InterruptError];
+    $fn:"pulse_edge"(IrqEventPayload payload) -> Result[void, InterruptError];
 }
 
 $class: "InterruptSimulator" {          # Deterministic HIL/software test harness
     $fn:"new"() -> InterruptSimulator;
     $fn:"bind"(&CustomInterrupt irq) -> void;
-    $fn:"fire_vector"(u32 vector_id, u64 err_code <- 0, u64 fault_addr <- 0) -> Result<IrqReturn, InterruptError>;
-    $fn:"inject_storm"(u32 vector_id, u32 burst_count) -> Result<u32, InterruptError>;
+    $fn:"fire_vector"(u32 vector_id, u64 err_code <- 0, u64 fault_addr <- 0) -> Result[IrqReturn, InterruptError];
+    $fn:"inject_storm"(u32 vector_id, u32 burst_count) -> Result[u32, InterruptError];
     $fn:"inject_spurious"(u32 spurious_vec <- 255) -> void;
 }
 ```
@@ -551,8 +551,8 @@ $type: InterruptError <- AnyError;
 
 $class: "IsrErrorBridge" {
     $fn:"translate_cpu_trap"(const &InterruptFrame frame) -> HardwareFault;
-    $fn:"run_trap_guarded"[T, F](F body) -> Result<T, HardwareFault>;
-    $fn:"isolate_bottom_half"[F](u32 vector_id, F work, SupervisionPolicy policy <- SupervisionPolicy::OneForOne) -> Result<void, InterruptHandlerPanic>;
+    $fn:"run_trap_guarded"[T, F](F body) -> Result[T, HardwareFault];
+    $fn:"isolate_bottom_half"[F](u32 vector_id, F work, SupervisionPolicy policy <- SupervisionPolicy::OneForOne) -> Result[void, InterruptHandlerPanic];
     $fn:"emit_dead_letter"(u32 vector_id, AnyError err) -> void;
 }
 
@@ -562,8 +562,8 @@ $class: "InterruptStormBreaker" {       # CircuitBreaker integration auto-maskin
     $field: CircuitBreaker breaker;
 
     $fn:"attach"(u32 vector_id, u64 max_hz, u64 cooldown_ms <- 250) -> InterruptStormBreaker;
-    $fn:"record_irq"(u64 now_ns) -> Result<bool, InterruptStormError>;
-    $fn:"reset_and_unmask"() -> Result<void, InterruptError>;
+    $fn:"record_irq"(u64 now_ns) -> Result[bool, InterruptStormError];
+    $fn:"reset_and_unmask"() -> Result[void, InterruptError];
 }
 ```
 
@@ -644,18 +644,18 @@ at $env:$path::$default <- "std.errors"     get { "CircuitBreaker", "HardwareFau
 $@ IrqNoAllocGuard
 $fn:"sensor_top_half"(const &InterruptFrame frame) -> IrqReturn {
     # Runs $noexcept with zero heap allocation in top-half ISR tier
-    ret IrqReturn::WakeBottomHalf;
+    $ret IrqReturn::WakeBottomHalf;
 }
 
-$fn:"sensor_bottom_half"(IrqEventPayload ev) -> Result<void, AnyError> {
+$fn:"sensor_bottom_half"(IrqEventPayload ev) -> Result[void, AnyError] {
     if (ev.device_status_word == 0xDEADu64) {
-        ret Err(AnyError::msg("sensor DMA parity checksum fault"));
+        $ret Err(AnyError::msg("sensor DMA parity checksum fault"));
     }
     println("Retired IRQ vector={} status={:#x}", ev.vector_id, ev.device_status_word);
-    ret Ok(());
+    $ret Ok(());
 }
 
-$fn:"demo_custom_interrupt_pipeline"() -> Result<void, InterruptError> {
+$fn:"demo_custom_interrupt_pipeline"() -> Result[void, InterruptError] {
     $var: CustomInterrupt sensor_irq <- CustomInterruptBuilder::new("nvme_sensor_irq")
         .allocate_dynamic_vector()
         .trigger(TriggerMode::EdgeRising)
@@ -666,7 +666,7 @@ $fn:"demo_custom_interrupt_pipeline"() -> Result<void, InterruptError> {
         .bottom_half(sensor_bottom_half)
         .on_error(fn(InterruptError err) -> IrqReturn {
             eprintln("IRQ bottom-half isolated error: {}", err.message());
-            ret IrqReturn::Handled;
+            $ret IrqReturn::Handled;
         })
         .build()?;
 
@@ -676,7 +676,7 @@ $fn:"demo_custom_interrupt_pipeline"() -> Result<void, InterruptError> {
     sim.bind(&sensor_irq);
     sim.fire_vector(sensor_irq.vector_id)?;
     sensor_irq.unregister()?;
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -685,17 +685,17 @@ $fn:"demo_custom_interrupt_pipeline"() -> Result<void, InterruptError> {
 ```vetra
 at $env:$path::$default <- "std.interrupts" get { "IdtBuilder", "LocalApic", "X86Vector", "IsrErrorBridge", "InterruptDisableGuard" }
 
-$fn:"safe_mmio_probe"(u64 probe_addr) -> Result<u64, HardwareFault> {
+$fn:"safe_mmio_probe"(u64 probe_addr) -> Result[u64, HardwareFault] {
     # Translates CPU #PF (14) / #GP (13) / #AC (17) traps into typed Result instead of kernel panic
     $try {
         $var: u64 val <- IsrErrorBridge::run_trap_guarded(fn() -> u64 {
             $var: *const u64 ptr <- probe_addr as *const u64;
-            ret *ptr;
+            $ret *ptr;
         })?;
-        ret Ok(val);
+        $ret Ok(val);
     } $catch (HardwareFault fault) {
         eprintln("Caught hardware trap vec={} addr={:#x}", fault.signal as u16, fault.fault_address);
-        ret Err(fault);
+        $ret Err(fault);
     }
 }
 ```

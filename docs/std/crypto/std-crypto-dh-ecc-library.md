@@ -14,29 +14,29 @@ $enum: FfdheGroupSize { Ffdhe2048, Ffdhe3072, Ffdhe4096 }
 
 $class: "FfdheGroup" {
     # RFC 7919 safe-prime finite-field Diffie-Hellman (p = 2q + 1)
-    $fn:"keygen"(FfdheGroupSize size, &mut OsCsprng rng) -> Result<(Zeroizing<$buf[u8]>, $buf[u8]), string>;
-    $fn:"agree"[$const_time](FfdheGroupSize size, &$buf[u8] my_sk, &$buf[u8] peer_pk) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"keygen"(FfdheGroupSize size, &mut OsCsprng rng) -> Result[(Zeroizing<$buf[u8]>, $buf[u8]), string];
+    $fn:"agree"[$const_time](FfdheGroupSize size, &$buf[u8] my_sk, &$buf[u8] peer_pk) -> Result[Zeroizing<$buf[u8]>, string];
 }
 
 $class: "X25519" {
     # RFC 7748 Montgomery curve u^3 + 486662 u^2 + u (clamped scalar, rejects all-zero contributory secrets)
     $fn:"keygen"(&mut OsCsprng rng) -> (Zeroizing<$buf[u8, 32]>, $buf[u8, 32]);
-    $fn:"diffie_hellman"[$const_time](&$buf[u8, 32] my_sk, &$buf[u8, 32] peer_pk) -> Result<Zeroizing<$buf[u8, 32]>, string>;
+    $fn:"diffie_hellman"[$const_time](&$buf[u8, 32] my_sk, &$buf[u8, 32] peer_pk) -> Result[Zeroizing<$buf[u8, 32]>, string];
 }
 
 $class: "X448" {
     $fn:"keygen"(&mut OsCsprng rng) -> (Zeroizing<$buf[u8, 56]>, $buf[u8, 56]);
-    $fn:"diffie_hellman"[$const_time](&$buf[u8, 56] my_sk, &$buf[u8, 56] peer_pk) -> Result<Zeroizing<$buf[u8, 56]>, string>;
+    $fn:"diffie_hellman"[$const_time](&$buf[u8, 56] my_sk, &$buf[u8, 56] peer_pk) -> Result[Zeroizing<$buf[u8, 56]>, string];
 }
 
 $enum: HpkeMode { Base, Psk, Auth, AuthPsk }
 
 $class: "HpkeContext" {
     # RFC 9180 Hybrid Public Key Encryption (KEM + HKDF-SHA256 + AES-256-GCM / ChaCha20-Poly1305)
-    $fn:"setup_sender"(HpkeMode mode, &$buf[u8] recipient_pk, &$buf[u8] info) -> Result<($buf[u8], HpkeContext), string>; # Returns (enc_kem, ctx)
-    $fn:"setup_receiver"(HpkeMode mode, &$buf[u8] enc_kem, &$buf[u8] recipient_sk, &$buf[u8] info) -> Result<HpkeContext, string>;
-    $fn:"seal"(&mut $self, &$buf[u8] aad, &$buf[u8] pt) -> Result<$buf[u8], string>;
-    $fn:"open"(&mut $self, &$buf[u8] aad, &$buf[u8] ct) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"setup_sender"(HpkeMode mode, &$buf[u8] recipient_pk, &$buf[u8] info) -> Result[($buf[u8], HpkeContext), string]; # Returns (enc_kem, ctx)
+    $fn:"setup_receiver"(HpkeMode mode, &$buf[u8] enc_kem, &$buf[u8] recipient_sk, &$buf[u8] info) -> Result[HpkeContext, string];
+    $fn:"seal"(&mut $self, &$buf[u8] aad, &$buf[u8] pt) -> Result[$buf[u8], string];
+    $fn:"open"(&mut $self, &$buf[u8] aad, &$buf[u8] ct) -> Result[Zeroizing<$buf[u8]>, string];
 }
 ```
 
@@ -64,7 +64,7 @@ $class: "Ristretto255" {
     # Prime-order cofactor-1 quotient group over Curve25519 eliminating malleability/small-subgroup bugs
     $fn:"hash_from_uniform_bytes"(&$buf[u8, 64] wide_hash) -> $buf[u8, 32];
     $fn:"scalar_mul_base"[$const_time](&$buf[u8, 32] scalar) -> $buf[u8, 32];
-    $fn:"multiscalar_mul_pippenger"(&$list<$buf[u8, 32]> scalars, &$list<$buf[u8, 32]> points) -> Result<$buf[u8, 32], string>;
+    $fn:"multiscalar_mul_pippenger"(&$list<$buf[u8, 32]> scalars, &$list<$buf[u8, 32]> points) -> Result[$buf[u8, 32], string];
 }
 ```
 
@@ -78,7 +78,7 @@ $struct: BlsSig     { BlsG2Point point; }
 $class: "Bls12_381" {
     $fn:"optimal_ate_pairing"(&BlsG1Point p, &BlsG2Point q) -> Fp12;
     $fn:"sign_pop"(&$buf[u8, 32] sk, &$buf[u8] msg) -> BlsSig;
-    $fn:"aggregate_signatures"(&$list<BlsSig> sigs) -> Result<BlsSig, string>;
+    $fn:"aggregate_signatures"(&$list<BlsSig> sigs) -> Result[BlsSig, string];
     $fn:"verify_aggregate"(&$list<BlsG1Point> pks, &$list<$buf[u8]> msgs, &BlsSig agg_sig) -> bool; # Multi-pairing check
 }
 ```
@@ -89,9 +89,9 @@ $class: "Bls12_381" {
 
 ```vetra
 $class: "Ecdsa" {
-    $fn:"sign_rfc6979"(EllipticCurveId curve, &$buf[u8] sk, &$buf[u8] msg_digest) -> Result<$buf[u8], string>; # Low-S normalized
+    $fn:"sign_rfc6979"(EllipticCurveId curve, &$buf[u8] sk, &$buf[u8] msg_digest) -> Result[$buf[u8], string]; # Low-S normalized
     $fn:"verify"(EllipticCurveId curve, &$buf[u8] pk_sec1, &$buf[u8] msg_digest, &$buf[u8] sig) -> bool;
-    $fn:"recover_pubkey_secp256k1"(&$buf[u8, 32] digest, &$buf[u8, 64] rs_sig, u8 recid_0_to_3) -> Result<$buf[u8, 33], string>;
+    $fn:"recover_pubkey_secp256k1"(&$buf[u8, 32] digest, &$buf[u8, 64] rs_sig, u8 recid_0_to_3) -> Result[$buf[u8, 33], string];
 }
 
 $class: "Ed25519Signer" {
@@ -101,15 +101,15 @@ $class: "Ed25519Signer" {
 }
 
 $class: "SchnorrBip340" {
-    $fn:"sign_xonly"(&$buf[u8, 32] sk, &$buf[u8] msg, &$buf[u8, 32] aux_rand) -> Result<$buf[u8, 64], string>;
+    $fn:"sign_xonly"(&$buf[u8, 32] sk, &$buf[u8] msg, &$buf[u8, 32] aux_rand) -> Result[$buf[u8, 64], string];
     $fn:"verify_xonly"(&$buf[u8, 32] pk_xonly, &$buf[u8] msg, &$buf[u8, 64] sig) -> bool;
 }
 
 $class: "FrostThreshold" {
     # RFC 9591 t-of-n Threshold Schnorr signatures with DKG & partial signature aggregation
-    $fn:"dkg_round1"(u16 participant_id, u16 threshold_t, u16 max_n, &mut OsCsprng rng) -> Result<string, string>;
-    $fn:"sign_round2_share"(string key_pkg, &$list<string> commitments, &$buf[u8] msg) -> Result<string, string>;
-    $fn:"aggregate"(string pubkey_pkg, &$list<string> shares, &$buf[u8] msg) -> Result<$buf[u8, 64], string>;
+    $fn:"dkg_round1"(u16 participant_id, u16 threshold_t, u16 max_n, &mut OsCsprng rng) -> Result[string, string];
+    $fn:"sign_round2_share"(string key_pkg, &$list<string> commitments, &$buf[u8] msg) -> Result[string, string];
+    $fn:"aggregate"(string pubkey_pkg, &$list<string> shares, &$buf[u8] msg) -> Result[$buf[u8, 64], string];
 }
 
 $struct: VrfOutput { $buf[u8, 64]: beta_hash; }
@@ -191,9 +191,9 @@ $stmac: ($name <- "EccAndFrostThresholdStateMachine"; $model <- deterministic-fi
 > Complete PyCA `cryptography.hazmat.primitives.asymmetric.{dh, ec, ed25519, ed448, x25519, x448, utils}` surface in `$std::crypto::dh` and `$std::crypto::ecc`, plus BN254 pairing and BIP-327 MuSig2 threshold Schnorr.
 
 ```vetra
-// ==========================================
-// A. PyCA Diffie-Hellman (asymmetric.dh)
-// ==========================================
+# ==========================================
+# A. PyCA Diffie-Hellman (asymmetric.dh)
+# ==========================================
 $cls: "DHParameterNumbers" {
     $static $method: "new"(Vec<u8> p, Vec<u8> g, Option<Vec<u8>> q <- None) -> DHParameterNumbers;
     $mtd:"parameters"(&self) -> DHParameters;
@@ -227,20 +227,20 @@ $cls: "DHPrivateKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> DHPublicKey;
     $mtd:"parameters"(&self) -> DHParameters;
-    $mtd:"exchange"[$const_time](&self, &DHPublicKey peer_public_key) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"exchange"[$const_time](&self, &DHPublicKey peer_public_key) -> Result[Vec<u8>, InvalidKey];
     $mtd:"private_numbers"(&self) -> DHPrivateNumbers;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
 }
 
-$fn:"dh_generate_parameters"(u32 generator, u32 key_size) -> Result<DHParameters, InvalidKey>;
+$fn:"dh_generate_parameters"(u32 generator, u32 key_size) -> Result[DHParameters, InvalidKey];
 
 $cls: "GroupDh" {
     $static $method: "rfc7919"(FfdheGroupSize size) -> DHParameters;
 }
 
-// ==========================================
-// B. PyCA Elliptic Curves, Named Curves, ECDH & ECDSA (asymmetric.ec)
-// ==========================================
+# ==========================================
+# B. PyCA Elliptic Curves, Named Curves, ECDH & ECDSA (asymmetric.ec)
+# ==========================================
 $trait: EllipticCurve {
     $fn:"name"(&self) -> str;
     $fn:"key_size"(&self) -> usize;
@@ -283,17 +283,17 @@ $cls: "ECDSA" $impl EllipticCurveSignatureAlgorithm {
 }
 
 $cls: "ECDH" {
-    $static $method: "exchange"(&EllipticCurvePrivateKey priv_key, &EllipticCurvePublicKey peer_pub) -> Result<Vec<u8>, InvalidKey>;
+    $static $method: "exchange"(&EllipticCurvePrivateKey priv_key, &EllipticCurvePublicKey peer_pub) -> Result[Vec<u8>, InvalidKey];
 }
 
 $cls: "EllipticCurvePublicNumbers" {
     $static $method: "new"(Vec<u8> x, Vec<u8> y, &dyn EllipticCurve curve) -> EllipticCurvePublicNumbers;
-    $mtd:"public_key"(&self) -> Result<EllipticCurvePublicKey, InvalidKey>;
+    $mtd:"public_key"(&self) -> Result[EllipticCurvePublicKey, InvalidKey];
 }
 
 $cls: "EllipticCurvePrivateNumbers" {
     $static $method: "new"(Vec<u8> private_value, &EllipticCurvePublicNumbers public_numbers) -> EllipticCurvePrivateNumbers;
-    $mtd:"private_key"(&self) -> Result<EllipticCurvePrivateKey, InvalidKey>;
+    $mtd:"private_key"(&self) -> Result[EllipticCurvePrivateKey, InvalidKey];
 }
 
 $cls: "EllipticCurvePublicKey" {
@@ -301,8 +301,8 @@ $cls: "EllipticCurvePublicKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_numbers"(&self) -> EllipticCurvePublicNumbers;
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Result<void, InvalidSignature>;
-    $static $method: "from_encoded_point"(&dyn EllipticCurve curve, &$buf[u8] data) -> Result<EllipticCurvePublicKey, InvalidKey>;
+    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Result[void, InvalidSignature];
+    $static $method: "from_encoded_point"(&dyn EllipticCurve curve, &$buf[u8] data) -> Result[EllipticCurvePublicKey, InvalidKey];
     $mtd:"eq"(&self, &EllipticCurvePublicKey other) -> bool;
 }
 
@@ -310,30 +310,30 @@ $cls: "EllipticCurvePrivateKey" {
     $mtd:"curve"(&self) -> &dyn EllipticCurve;
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> EllipticCurvePublicKey;
-    $mtd:"exchange"[$const_time](&self, &ECDH algorithm, &EllipticCurvePublicKey peer_public_key) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"exchange"[$const_time](&self, &ECDH algorithm, &EllipticCurvePublicKey peer_public_key) -> Result[Vec<u8>, InvalidKey];
     $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn EllipticCurveSignatureAlgorithm signature_algorithm) -> Vec<u8>;
     $mtd:"private_numbers"(&self) -> EllipticCurvePrivateNumbers;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
 }
 
-$fn:"ec_generate_private_key"(&dyn EllipticCurve curve) -> Result<EllipticCurvePrivateKey, UnsupportedAlgorithm>;
-$fn:"ec_derive_private_key"(Vec<u8> private_value, &dyn EllipticCurve curve) -> Result<EllipticCurvePrivateKey, InvalidKey>;
-$fn:"get_curve_for_oid"(&ObjectIdentifier oid) -> Result<Box<dyn EllipticCurve>, UnsupportedAlgorithm>;
+$fn:"ec_generate_private_key"(&dyn EllipticCurve curve) -> Result[EllipticCurvePrivateKey, UnsupportedAlgorithm];
+$fn:"ec_derive_private_key"(Vec<u8> private_value, &dyn EllipticCurve curve) -> Result[EllipticCurvePrivateKey, InvalidKey];
+$fn:"get_curve_for_oid"(&ObjectIdentifier oid) -> Result[Box<dyn EllipticCurve>, UnsupportedAlgorithm];
 $fn:"encode_dss_signature"(Vec<u8> r, Vec<u8> s) -> Vec<u8>;
-$fn:"decode_dss_signature"(&$buf[u8] signature) -> Result<(Vec<u8>, Vec<u8>), InvalidSignature>;
+$fn:"decode_dss_signature"(&$buf[u8] signature) -> Result[(Vec<u8>, Vec<u8>), InvalidSignature];
 
-// ==========================================
-// C. PyCA Edwards & Montgomery Key Classes (ed25519 / ed448 / x25519 / x448)
-// ==========================================
+# ==========================================
+# C. PyCA Edwards & Montgomery Key Classes (ed25519 / ed448 / x25519 / x448)
+# ==========================================
 $cls: "Ed25519PublicKey" {
-    $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result<Ed25519PublicKey, InvalidKey>;
+    $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result[Ed25519PublicKey, InvalidKey];
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
     $mtd:"public_bytes_raw"(&self) -> Vec<u8>;
-    $mtd:"verify"(&self, &$buf[u8, 64] signature, &$buf[u8] data) -> Result<void, InvalidSignature>;
+    $mtd:"verify"(&self, &$buf[u8, 64] signature, &$buf[u8] data) -> Result[void, InvalidSignature];
 }
 $cls: "Ed25519PrivateKey" {
     $static $method: "generate"() -> Ed25519PrivateKey;
-    $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result<Ed25519PrivateKey, InvalidKey>;
+    $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result[Ed25519PrivateKey, InvalidKey];
     $mtd:"public_key"(&self) -> Ed25519PublicKey;
     $mtd:"sign"[$const_time](&self, &$buf[u8] data) -> Vec<u8>;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
@@ -341,14 +341,14 @@ $cls: "Ed25519PrivateKey" {
 }
 
 $cls: "Ed448PublicKey" {
-    $static $method: "from_public_bytes"(&$buf[u8, 57] data) -> Result<Ed448PublicKey, InvalidKey>;
+    $static $method: "from_public_bytes"(&$buf[u8, 57] data) -> Result[Ed448PublicKey, InvalidKey];
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
     $mtd:"public_bytes_raw"(&self) -> Vec<u8>;
-    $mtd:"verify"(&self, &$buf[u8, 114] signature, &$buf[u8] data) -> Result<void, InvalidSignature>;
+    $mtd:"verify"(&self, &$buf[u8, 114] signature, &$buf[u8] data) -> Result[void, InvalidSignature];
 }
 $cls: "Ed448PrivateKey" {
     $static $method: "generate"() -> Ed448PrivateKey;
-    $static $method: "from_private_bytes"(&$buf[u8, 57] data) -> Result<Ed448PrivateKey, InvalidKey>;
+    $static $method: "from_private_bytes"(&$buf[u8, 57] data) -> Result[Ed448PrivateKey, InvalidKey];
     $mtd:"public_key"(&self) -> Ed448PublicKey;
     $mtd:"sign"[$const_time](&self, &$buf[u8] data) -> Vec<u8>;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
@@ -356,36 +356,36 @@ $cls: "Ed448PrivateKey" {
 }
 
 $cls: "X25519PublicKey" {
-    $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result<X25519PublicKey, InvalidKey>;
+    $static $method: "from_public_bytes"(&$buf[u8, 32] data) -> Result[X25519PublicKey, InvalidKey];
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
     $mtd:"public_bytes_raw"(&self) -> Vec<u8>;
 }
 $cls: "X25519PrivateKey" {
     $static $method: "generate"() -> X25519PrivateKey;
-    $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result<X25519PrivateKey, InvalidKey>;
+    $static $method: "from_private_bytes"(&$buf[u8, 32] data) -> Result[X25519PrivateKey, InvalidKey];
     $mtd:"public_key"(&self) -> X25519PublicKey;
-    $mtd:"exchange"[$const_time](&self, &X25519PublicKey peer_public_key) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"exchange"[$const_time](&self, &X25519PublicKey peer_public_key) -> Result[Vec<u8>, InvalidKey];
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
     $mtd:"private_bytes_raw"(&self) -> Vec<u8>;
 }
 
 $cls: "X448PublicKey" {
-    $static $method: "from_public_bytes"(&$buf[u8, 56] data) -> Result<X448PublicKey, InvalidKey>;
+    $static $method: "from_public_bytes"(&$buf[u8, 56] data) -> Result[X448PublicKey, InvalidKey];
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
     $mtd:"public_bytes_raw"(&self) -> Vec<u8>;
 }
 $cls: "X448PrivateKey" {
     $static $method: "generate"() -> X448PrivateKey;
-    $static $method: "from_private_bytes"(&$buf[u8, 56] data) -> Result<X448PrivateKey, InvalidKey>;
+    $static $method: "from_private_bytes"(&$buf[u8, 56] data) -> Result[X448PrivateKey, InvalidKey];
     $mtd:"public_key"(&self) -> X448PublicKey;
-    $mtd:"exchange"[$const_time](&self, &X448PublicKey peer_public_key) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"exchange"[$const_time](&self, &X448PublicKey peer_public_key) -> Result[Vec<u8>, InvalidKey];
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
     $mtd:"private_bytes_raw"(&self) -> Vec<u8>;
 }
 
-// ==========================================
-// D. Pairing-Friendly BN254 & BIP-327 MuSig2
-// ==========================================
+# ==========================================
+# D. Pairing-Friendly BN254 & BIP-327 MuSig2
+# ==========================================
 $cls: "Bn254" {
     $static $method: "g1_mul"(Vec<u8> pt, Vec<u8> scalar) -> Vec<u8>;
     $static $method: "g2_mul"(Vec<u8> pt, Vec<u8> scalar) -> Vec<u8>;
@@ -393,10 +393,10 @@ $cls: "Bn254" {
 }
 
 $cls: "MuSig2" {
-    $static $method: "key_agg"(Vec<Vec<u8>> pubkeys) -> Result<Vec<u8>, InvalidKey>;
+    $static $method: "key_agg"(Vec<Vec<u8>> pubkeys) -> Result[Vec<u8>, InvalidKey];
     $static $method: "nonce_gen"(Vec<u8> sec_key, Vec<u8> agg_pk, Vec<u8> msg) -> (Vec<u8>, Vec<u8>);
     $static $method: "partial_sign"(Vec<u8> sec_nonce, Vec<u8> sec_key, Vec<u8> agg_nonce, Vec<Vec<u8>> pubkeys, Vec<u8> msg) -> Vec<u8>;
-    $static $method: "partial_sig_agg"(Vec<Vec<u8>> partial_sigs, Vec<u8> agg_nonce) -> Result<Vec<u8>, InvalidSignature>;
+    $static $method: "partial_sig_agg"(Vec<Vec<u8>> partial_sigs, Vec<u8> agg_nonce) -> Result[Vec<u8>, InvalidSignature];
 }
 
 $export: {

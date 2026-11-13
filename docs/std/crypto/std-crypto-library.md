@@ -136,7 +136,7 @@ $struct: SecretKey<const BYTES: u32> {
 $fn:"constant_time_compare"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;
 $fn:"ct_select_u8"[$const_time](u8 mask_all_ones_or_zero, u8 if_one, u8 if_zero) -> u8;
 $fn:"ct_conditional_copy"[$const_time](bool flag, &mut $buf[u8] dst, &$buf[u8] src) -> void;
-$fn:"secure_random_bytes"(&mut $buf[u8] dest) -> Result<void, string>; # OS CSPRNG + RDSEED mix
+$fn:"secure_random_bytes"(&mut $buf[u8] dest) -> Result[void, string]; # OS CSPRNG + RDSEED mix
 
 # Backward-compatible top-level context handles (full suite in ::cipher & ::hash specs)
 $struct: Aes256GcmContext {
@@ -144,8 +144,8 @@ $struct: Aes256GcmContext {
     $buf[u8, 12]: iv_nonce;
 
     $fn:"init"(&$buf[u8, 32] secret_key, &$buf[u8, 12] nonce) -> Aes256GcmContext;
-    $fn:"encrypt"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] auth_tag) -> Result<void, string>;
-    $fn:"decrypt"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] auth_tag, &mut $buf[u8] plaintext) -> Result<void, string>;
+    $fn:"encrypt"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] auth_tag) -> Result[void, string];
+    $fn:"decrypt"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] auth_tag, &mut $buf[u8] plaintext) -> Result[void, string];
 }
 
 $struct: ChaCha20Poly1305Context {
@@ -153,8 +153,8 @@ $struct: ChaCha20Poly1305Context {
     $buf[u8, 12]: nonce;
 
     $fn:"init"(&$buf[u8, 32] secret_key, &$buf[u8, 12] nonce) -> ChaCha20Poly1305Context;
-    $fn:"seal"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] tag) -> Result<void, string>;
-    $fn:"open"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] tag, &mut $buf[u8] plaintext) -> Result<void, string>;
+    $fn:"seal"(&$buf[u8] plaintext, &$buf[u8] aad, &mut $buf[u8] ciphertext, &mut $buf[u8, 16] tag) -> Result[void, string];
+    $fn:"open"(&$buf[u8] ciphertext, &$buf[u8] aad, &$buf[u8, 16] tag, &mut $buf[u8] plaintext) -> Result[void, string];
 }
 
 $struct: Sha256Digest { $buf[u8, 32]: bytes; $fn:"to_hex_string"() -> string; }
@@ -318,12 +318,12 @@ $struct: $state_cipher_nonce_exhausted_fault {
 }
 
 $class: "HsmPkcs11Session" {
-    $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing<string> user_pin) -> Result<HsmPkcs11Session, string>;
-    $fn:"sign_with_resident_key"(&$self, string key_label, &$buf[u8] digest) -> Result<$buf[u8], string>;
+    $fn:"open_slot"(string pkcs11_module_path, u32 slot_id, &Zeroizing<string> user_pin) -> Result[HsmPkcs11Session, string];
+    $fn:"sign_with_resident_key"(&$self, string key_label, &$buf[u8] digest) -> Result[$buf[u8], string];
 }
 
 $class: "Tpm2EnclaveQuote" {
-    $fn:"attest_pcr_bank"(u32 pcr_mask, &$buf[u8, 32] qualifying_nonce) -> Result<$buf[u8], string>;
+    $fn:"attest_pcr_bank"(u32 pcr_mask, &$buf[u8, 32] qualifying_nonce) -> Result[$buf[u8], string];
 }
 ```
 
@@ -363,7 +363,7 @@ $class: "Tpm2EnclaveQuote" {
 
 ```vetra
 $fn:"fips_mode_enabled"() -> bool;
-$fn:"fips_run_kat"() -> Result<Fips140SelfTestStatus, InternalError>;
+$fn:"fips_run_kat"() -> Result[Fips140SelfTestStatus, InternalError];
 $fn:"ct_select_u64"[$const_time](u64 mask_all_ones_or_zero, u64 if_one, u64 if_zero) -> u64;
 $fn:"secure_zero_slice"(&mut $buf[u8] target) -> void; # Non-elidable memory barrier + volatile wipe
 ```

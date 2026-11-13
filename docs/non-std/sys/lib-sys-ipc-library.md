@@ -48,9 +48,9 @@ $struct: ControlResponse {
 
 $class: "WireCodec" {
     $fn:"encode_frame"(ControlRequest request, &mut $buf[u8] out_buffer) -> u64;
-    $fn:"decode_frame"(&$buf[u8] in_buffer) -> Result<ControlRequest, string>;
+    $fn:"decode_frame"(&$buf[u8] in_buffer) -> Result[ControlRequest, string];
     $fn:"encode_response"(ControlResponse response, &mut $buf[u8] out_buffer) -> u64;
-    $fn:"decode_response"(&$buf[u8] in_buffer) -> Result<ControlResponse, string>;
+    $fn:"decode_response"(&$buf[u8] in_buffer) -> Result[ControlResponse, string];
 }
 ```
 
@@ -76,7 +76,7 @@ $struct: CapabilityTicket {
 }
 
 $class: "PeerCredentialValidator" {
-    $fn:"get_peer_credentials"(i32 socket_fd) -> Result<PeerCredentials, string>;
+    $fn:"get_peer_credentials"(i32 socket_fd) -> Result[PeerCredentials, string];
     $fn:"verify_ticket"(CapabilityTicket ticket, string requested_op) -> bool;
 }
 ```
@@ -90,8 +90,8 @@ $class: "MultiLaneIpcBroker" {
     $field: string socket_directory;
 
     $fn:"new"(string socket_directory) -> MultiLaneIpcBroker;
-    $fn:"bind_lane"(string lane_name) -> Result<void, string>;
-    $fn:"send_request"(string target_lane, ControlRequest request) -> Result<ControlResponse, string>;
+    $fn:"bind_lane"(string lane_name) -> Result[void, string];
+    $fn:"send_request"(string target_lane, ControlRequest request) -> Result[ControlResponse, string];
     $fn:"register_handler"(string operation, fn(ControlRequest) -> ControlResponse handler) -> void;
 }
 
@@ -106,8 +106,8 @@ $class: "IpcRoutingProxy" {
     $field: $list<IpcProxyRoute>: routes;
 
     $fn:"new"() -> IpcRoutingProxy;
-    $fn:"add_route"(IpcProxyRoute route) -> Result<void, string>;
-    $fn:"forward_with_backpressure"(ControlRequest req) -> Result<ControlResponse, string>;
+    $fn:"add_route"(IpcProxyRoute route) -> Result[void, string];
+    $fn:"forward_with_backpressure"(ControlRequest req) -> Result[ControlResponse, string];
 }
 ```
 
@@ -246,7 +246,7 @@ $fn:"invoke_worker_task"() -> void {
         payload: $buf[u8].new(0)
     );
 
-    $var: Result<ControlResponse, string> res <- broker.send_request("workers", req);
+    $var: Result[ControlResponse, string] res <- broker.send_request("workers", req);
     $match (res) {
         Ok(reply) -> $std::io::println("Worker response: {reply.status_code}"),
         Err(err)   -> $std::io::println("IPC error: {err}")

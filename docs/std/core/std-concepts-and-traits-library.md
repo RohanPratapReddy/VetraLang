@@ -79,11 +79,11 @@ $struct: TypeInfo {
     $field: bool polymorphic_flag;
     $field: &[BaseClassDesc] bases;
 
-    $fn:"name"(&self) -> str { ret self.canonical_name; }
+    $fn:"name"(&self) -> str { $ret self.canonical_name; }
     $fn:"demangled_name"(&self) -> String;
-    $fn:"hash_code"(&self) -> u64 { ret self.hash_id; }
-    $fn:"before"(&self, &TypeInfo rhs) -> bool { ret self.hash_id < rhs.hash_id; }
-    $fn:"equals"(&self, &TypeInfo rhs) -> bool { ret self.hash_id == rhs.hash_id; }
+    $fn:"hash_code"(&self) -> u64 { $ret self.hash_id; }
+    $fn:"before"(&self, &TypeInfo rhs) -> bool { $ret self.hash_id < rhs.hash_id; }
+    $fn:"equals"(&self, &TypeInfo rhs) -> bool { $ret self.hash_id == rhs.hash_id; }
     $fn:"is_derived_from"(&self, &TypeInfo candidate_base) -> bool;
 }
 
@@ -108,7 +108,7 @@ $fn:"dispatch_by_runtime_type"(const &DeviceBase dev, &HashMap[TypeIndex, Handle
     }
     TypeIndex idx = TypeIndex::from_info(dyn_ti);
     if (handlers.contains(&idx)) { handlers.get(&idx)(dev); }
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -130,7 +130,7 @@ Compile-time boolean predicates constraining generic functions, containers, algo
 $fn:"checked_midpoint"[T: Integral](T a, T b) -> T
     $requires (SameAs[T, T] && !is_bool[T]())
 {
-    ret a + ((b - a) // 2);
+    $ret a + ((b - a) // 2);
 }
 ```
 
@@ -259,14 +259,14 @@ at $env:$path::$default <- "std.concepts" get { "Integral", "TotallyOrdered" }
 $concept: HashableKey[T] <- TotallyOrdered[T] && is_trivially_copyable[T]();
 
 $fn:"clamp_val"[T: TotallyOrdered](T v, T lo, T hi) -> T {
-    if (v < lo) { ret lo; }
-    if (v > hi) { ret hi; }
-    ret v;
+    if (v < lo) { $ret lo; }
+    if (v > hi) { $ret hi; }
+    $ret v;
 }
 
 $fn:"clamp_val"[T: Integral](T v, T lo, T hi) -> T {
     # Subsumes TotallyOrdered[T] when T is Integral
-    ret (v < lo) ? lo : ((v > hi) ? hi : v);
+    $ret (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 ```
 

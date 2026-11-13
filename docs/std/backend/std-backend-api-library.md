@@ -100,7 +100,7 @@ $class: "DataLoader<K, V>" {
 }
 
 $class: "GraphQlEngine" {
-    $fn:"from_sdl"(string schema_graphql, GraphQlBudget budget) -> Result<GraphQlEngine, $list<Diagnostic>>;
+    $fn:"from_sdl"(string schema_graphql, GraphQlBudget budget) -> Result[GraphQlEngine, $list<Diagnostic>];
     $fn:"execute"(&self_ref, GraphQlRequest req) -> HttpResponse;
     $fn:"mount_subscription_ws"(&mut $self, &mut ApiRouter router, string ws_path) -> void; # graphql-transport-ws
 }
@@ -115,7 +115,7 @@ $enum: GrpcMethodMode { Unary, ServerStreaming, ClientStreaming, BidiStreaming }
 
 $class: "GrpcRouter" {
     $fn:"new"(bool enable_reflection, bool enable_grpc_web) -> GrpcRouter;
-    $fn:"register_service"(&mut $self, string proto_service_fqn, GrpcMethodMode mode, $fn($buf[u8]) -> Result<$buf[u8], GrpcStatusCode> handler) -> void;
+    $fn:"register_service"(&mut $self, string proto_service_fqn, GrpcMethodMode mode, $fn($buf[u8]) -> Result[$buf[u8], GrpcStatusCode] handler) -> void;
     $fn:"mount_health_service"(&mut $self) -> void; # grpc.health.v1.Health
 }
 ```
@@ -134,13 +134,13 @@ $class: "WsHub" {
 
 $class: "SseStream" {
     $fn:"new"(Option<string> last_event_id) -> SseStream;
-    $fn:"send_event"(&mut $self, string event_id, string event_type, string data_json) -> Result<void, string>;
+    $fn:"send_event"(&mut $self, string event_id, string event_type, string data_json) -> Result[void, string];
 }
 
 $class: "WebhookDispatcher" {
     $fn:"sign_hmac_sha256"(string secret, u64 timestamp_unix, &$buf[u8] body) -> string;
     $fn:"verify_incoming"(string secret, string header_sig, u64 timestamp_unix, &$buf[u8] body, u64 max_skew_secs) -> bool;
-    $fn:"deliver_with_retry"(string target_url, string idempotency_key, string payload_json, u8 max_attempts) -> Result<u16, string>;
+    $fn:"deliver_with_retry"(string target_url, string idempotency_key, string payload_json, u8 max_attempts) -> Result[u16, string];
 }
 
 $test: "api_openapi_and_hmac_webhook_smoke" {
@@ -311,7 +311,7 @@ $fn:"mount_orders_api"() -> ApiRouter {
         &api
     );
     spec.mount_swagger_ui(&mut api, "/docs");
-    ret api;
+    $ret api;
 }
 ```
 

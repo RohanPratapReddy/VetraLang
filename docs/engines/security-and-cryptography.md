@@ -21,7 +21,7 @@ $fn:"constant_time_equals"[$const_time](Arr[uint8:32] a, Arr[uint8:32] b) -> boo
     for (int32 i in 0..32){
         accumulator |= (a[i] ^ b[i]);
     }
-    ret (accumulator == 0);          # evaluates in identical clock cycles regardless of match
+    $ret (accumulator == 0);          # evaluates in identical clock cycles regardless of match
 }
 ```
 
@@ -82,7 +82,7 @@ Vetra natively compiles and dispatches workloads into hardware-isolated Trusted 
 ```vetra
 $enclave: ($name <- "secure_auth_enclave"; $target <- "intel_sgx"){
     $entry: $fn:"verify_biometric_signature"(Arr[uint8:64] sig) -> bool {
-        ret cryptographic_verify(sig);
+        $ret cryptographic_verify(sig);
     };
 }
 ```
@@ -207,7 +207,7 @@ The Vetra Security & Cryptography Engine executes cryptographic ciphers, hashing
 ## 6. Formal Asynchronous Cryptographic State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Crypto State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Crypto State Machine Phase (E4001 compliance)
 $struct: $state_acrypto_idle {
     $field: timestamp: u64
 }
@@ -291,18 +291,18 @@ Vetra's cryptographic runtime follows the **Hyper-Async with Minimal Internal/Ba
 
 ```vetra
 $fn:"encrypt_bulk_with_sync_seed_gate"($ref SecretKey key, $ref Slice[uint8] nonce, $mut_ref Buffer[uint8] buf) -> Result[$handle[Tag16], CryptoError] {
-    // 1. Minimal Backend-Necessary Sync Gate: verify CSPRNG entropy & fork epoch
+    # 1. Minimal Backend-Necessary Sync Gate: verify CSPRNG entropy & fork epoch
     __crypto_verify_entropy_epoch_sync__();
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle coprocessor completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle coprocessor completion
     $handle: "h_aead" <- $async $fn:"async_aead_worker"($ref SecretKey k, $ref Slice[uint8] n, $mut_ref Buffer[uint8] b) -> Result[Tag16, CryptoError] {
         Slice[uint8] empty_aad = Slice[uint8]::empty();
         Tag16 tag = aead_seal(AeadAlg::AES_256_GCM, k, n, &empty_aad, &mut b)?;
         $intr_cycle.notify_crypto_done(tag);
-        ret Ok(tag);
+        $ret Ok(tag);
     }(key, nonce, buf);
 
-    ret Ok("h_aead");
+    $ret Ok("h_aead");
 }
 ```
 
@@ -367,7 +367,7 @@ $stmac: ($name <- "aead_session_fsm"; $model <- "finite-state-machines") {
 $fn:"seal_and_verify_frame"($ref SecretKey key, $ref Slice[uint8] nonce, $mut_ref Buffer[uint8] payload) -> Result[Tag16, CryptoError] {
     Slice[uint8] empty_aad = Slice[uint8]::empty();
     Tag16 tag = aead_seal(AeadAlg::AES_256_GCM, key, nonce, &empty_aad, &mut payload)?;
-    ret Ok(tag);
+    $ret Ok(tag);
 }
 ```
 

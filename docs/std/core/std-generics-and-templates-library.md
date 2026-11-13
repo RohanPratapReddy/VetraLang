@@ -53,7 +53,7 @@ $fn:"collect_into"[Container[_], Iter, T](Iter src) -> Container[T]
 {
     Container[T] out = Container[T]::with_capacity_hint(src.size_hint());
     for (T item in src) { out.push(item); }
-    ret out;
+    $ret out;
 }
 
 # 3. Generic Associated Type (GAT) inside Trait
@@ -76,14 +76,14 @@ Every core language construct natively supports `[...]` generic parameterization
 ## 1. Generic Functions, Methods & Generic Closures
 ```vetra
 $fn:"swap_pair"[A, B]((A, B) p) -> (B, A) {
-    ret (p.1, p.0);
+    $ret (p.1, p.0);
 }
 
 # Generic lambda closure capturing constrained types
 $var generic_clamp = [T: TotallyOrdered](T val, T lo, T hi) -> T {
-    if (val < lo) { ret lo; }
-    if (val > hi) { ret hi; }
-    ret val;
+    if (val < lo) { $ret lo; }
+    if (val > hi) { $ret hi; }
+    $ret val;
 };
 ```
 
@@ -98,9 +98,9 @@ $cls: ($name <- "BoundedCache"[K: Hash + Eq, V, MAX_CAP: usize]) {
     }
 
     $method: "insert_checked"(K key, V value) -> Result[void, LengthError] {
-        if ($ins.entries.len() >= MAX_CAP) { ret Err(LengthError::new("cache full")); }
+        if ($ins.entries.len() >= MAX_CAP) { $ret Err(LengthError::new("cache full")); }
         $ins.entries.insert(key, value);
-        ret Ok(());
+        $ret Ok(());
     }
 }
 
@@ -116,7 +116,7 @@ $trait: PrintableClone { $fn:"print_cloned"(&self) -> Self; }
 $impl[T: Debug + Clone]: PrintableClone for T {
     $fn:"print_cloned"(&self) -> Self {
         log_debug(self);
-        ret self.clone();
+        $ret self.clone();
     }
 }
 ```
@@ -201,10 +201,10 @@ $fn:"fast_serialize"[T](const &T val, mut &[uint8] out) -> Result[usize, CastErr
         # Zero-loop direct SIMD byte copy when T is Pod
         $const: usize sz = size_of[T]();
         mem_copy(out.as_mut_ptr(), (&val) as *const void, sz)?;
-        ret Ok(sz);
+        $ret Ok(sz);
     } else {
         # Falls back to structured serializer trait for nested strings/vecs
-        ret val.encode_fields(out);
+        $ret val.encode_fields(out);
     }
 }
 ```
@@ -229,17 +229,17 @@ Zero-overhead variadic packs `[Args...]` enable arbitrarily typed tuples, struct
 
 ```vetra
 $fn:"pack_len"[Args...]() -> usize {
-    ret sizeof_pack[Args...];
+    $ret sizeof_pack[Args...];
 }
 
 # Unary Right Fold: sums 0..N numeric arguments inline at compile time
 $fn:"sum_all"[Args: Numeric...](Args args...) -> CommonType[Args...] {
-    ret (args + ... + 0);
+    $ret (args + ... + 0);
 }
 
 # Unary Left Boolean Conjunction Fold: validates all predicates
 $fn:"all_true"[Bools...](Bools flags...) -> bool {
-    ret (... && flags);
+    $ret (... && flags);
 }
 
 # Iterate heterogeneously over a variadic pack without tuple allocation
@@ -252,7 +252,7 @@ $struct: IndexSequence[Indices: usize...] {}
 $type: MakeIndexSequence[N: usize] <- IntrinsicMakeIdxSeq[N];
 
 $fn:"apply_tuple"[F, TupleArgs...](F func, (TupleArgs...) tup) -> InvokeResult[F, TupleArgs...] {
-    ret apply_with_seq(func, tup, MakeIndexSequence[sizeof_pack[TupleArgs...]]::new());
+    $ret apply_with_seq(func, tup, MakeIndexSequence[sizeof_pack[TupleArgs...]]::new());
 }
 ```
 
@@ -268,8 +268,8 @@ Beyond parametric polymorphism (`[T]`), Vetra provides hygienic `$template` AST 
 $template: "DefineMetricCounter"($StructName, $CounterType, $LabelStr) {
     $struct: $StructName {
         $field: atomic $CounterType count;
-        $fn:"inc"(&self) -> $CounterType { ret self.count.fetch_add(1) + 1; }
-        $fn:"label"() -> str { ret $LabelStr; }
+        $fn:"inc"(&self) -> $CounterType { $ret self.count.fetch_add(1) + 1; }
+        $fn:"label"() -> str { $ret $LabelStr; }
     }
 }
 
@@ -285,7 +285,7 @@ $build: "SynthesizeFftButterfly"[DType: FloatingPoint, RADIX: usize](vmem_tier: 
 # Static zero-vtable polymorphism via CRTP
 $cls: ($name <- "ComparableBase"[Derived]) {
     $method: "not_equal"(const &Derived rhs) -> bool {
-        ret !($ins.as_derived().equals(rhs));
+        $ret !($ins.as_derived().equals(rhs));
     }
 }
 
@@ -354,7 +354,7 @@ $type: TypeListMap[List, Transformer]     <- MetaMap[List, Transformer];
 $type: TypeListSortByAlign[List]          <- MetaSortAlignDesc[List];  # Minimizes struct padding waste!
 
 # Instantiation-deferred static assertion & metadata reflection
-$comptime $fn:"always_false"[T]() -> bool { ret false; }
+$comptime $fn:"always_false"[T]() -> bool { $ret false; }
 $comptime $fn:"type_name_of"[T]() -> str;
 $comptime $fn:"type_hash_of"[T]() -> uint64;
 
@@ -387,7 +387,7 @@ $struct: EventBus[Events...] {
 $fn:"make_aligned_ring"[T: Send + Copy, N: usize, BoundsPolicy <- StrictBoundsCheck]() -> FixedRing[T, N]
     $requires ((N & (N - 1)) == 0 && N > 0)
 {
-    ret FixedRing[T, N]::new();
+    $ret FixedRing[T, N]::new();
 }
 ```
 
@@ -556,7 +556,7 @@ $trait: Serializable { $fn:"byte_size"(&self) -> usize; }
 $fn:"total_wire_bytes"(items: &[&dyn Serializable]) -> usize {
     $var: usize acc <- 0u;
     for (item in items) { acc <- acc + item.byte_size(); }
-    ret acc;
+    $ret acc;
 }
 ```
 

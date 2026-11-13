@@ -70,8 +70,8 @@ $class: "Optional"[T] {
     $field: bool has_val;
     $field: T storage;
 
-    $fn:"has_value"() -> bool { ret has_val; }
-    $fn:"value"() -> Result<&T, string>;
+    $fn:"has_value"() -> bool { $ret has_val; }
+    $fn:"value"() -> Result[&T, string];
     $fn:"value_or"(T default_val) -> T;
     $fn:"and_then"[Fn](Fn f) -> auto;
     $fn:"transform"[Fn](Fn f) -> auto;
@@ -85,11 +85,11 @@ $struct: BadVariantAccess { $field: str message; }
 
 $class: "Variant"[Types...] {
     $field: u64 active_idx;
-    $fn:"index"() -> u64 { ret active_idx; }
+    $fn:"index"() -> u64 { $ret active_idx; }
     $fn:"valueless_by_exception"() -> bool;
 }
 $fn:"holds_alternative"[T, Types...](&Variant[Types...] v) -> bool;
-$fn:"variant_get"[T, Types...](&Variant[Types...] v) -> Result<&T, BadVariantAccess>;
+$fn:"variant_get"[T, Types...](&Variant[Types...] v) -> Result[&T, BadVariantAccess];
 $fn:"variant_visit"[Visitor, Variants...](Visitor vis, *Variants) -> auto;
 
 # 3. Type-Erased Single Value Any (<any> — RTTI-Safe Alternative to C void*)
@@ -104,7 +104,7 @@ $class: "Any" {
     $fn:"type"() -> &TypeInfo;                # Returns runtime $typeid descriptor of stored value
     $fn:"reset"() -> void;
 }
-$fn:"any_cast"[T](&Any operand) -> Result<&T, BadAnyCast>;
+$fn:"any_cast"[T](&Any operand) -> Result[&T, BadAnyCast];
 $fn:"make_any"[T](*args) -> Any;
 
 # 4. Expected[T, E] (<expected> — C++23, interops natively with Result[T, E])
@@ -114,8 +114,8 @@ $const: UnexpectTag unexpect <- UnexpectTag {};
 
 $class: "Expected"[T, E] {
     $field: bool ok_flag;
-    $fn:"has_value"() -> bool { ret ok_flag; }
-    $fn:"value"() -> Result<&T, E>;
+    $fn:"has_value"() -> bool { $ret ok_flag; }
+    $fn:"value"() -> Result[&T, E];
     $fn:"error"() -> &E;
     $fn:"value_or"(T fallback) -> T;
     $fn:"and_then"[Fn](Fn f) -> auto;
@@ -146,13 +146,13 @@ $struct: ReferenceWrapper[T] {
     $fn:"get"() -> &mut T;
 }
 
-$struct: Plus[T]        { $fn:"apply"(T a, T b) -> T { ret a + b; } }
-$struct: Minus[T]       { $fn:"apply"(T a, T b) -> T { ret a - b; } }
-$struct: Multiplies[T]  { $fn:"apply"(T a, T b) -> T { ret a * b; } }
-$struct: Divides[T]     { $fn:"apply"(T a, T b) -> T { ret a / b; } }
-$struct: EqualTo[T]     { $fn:"apply"(&T a, &T b) -> bool { ret a == b; } }
-$struct: LessCmp[T]     { $fn:"apply"(&T a, &T b) -> bool { ret a < b; } }
-$struct: GreaterCmp[T]  { $fn:"apply"(&T a, &T b) -> bool { ret a > b; } }
+$struct: Plus[T]        { $fn:"apply"(T a, T b) -> T { $ret a + b; } }
+$struct: Minus[T]       { $fn:"apply"(T a, T b) -> T { $ret a - b; } }
+$struct: Multiplies[T]  { $fn:"apply"(T a, T b) -> T { $ret a * b; } }
+$struct: Divides[T]     { $fn:"apply"(T a, T b) -> T { $ret a / b; } }
+$struct: EqualTo[T]     { $fn:"apply"(&T a, &T b) -> bool { $ret a == b; } }
+$struct: LessCmp[T]     { $fn:"apply"(&T a, &T b) -> bool { $ret a < b; } }
+$struct: GreaterCmp[T]  { $fn:"apply"(&T a, &T b) -> bool { $ret a > b; } }
 $struct: Hash[T]        { $fn:"compute"(&T key) -> u64; }
 
 $fn:"invoke"[Fn](Fn f, *args) -> auto;
@@ -164,7 +164,7 @@ $fn:"not_fn"[Pred](Pred p) -> auto;
 ```vetra
 $struct: ChronoDuration[Rep <- i64, Period <- nano] {
     $field: Rep count_val;
-    $fn:"count"() -> Rep { ret count_val; }
+    $fn:"count"() -> Rep { $ret count_val; }
 }
 
 $type: Nanoseconds  <- ChronoDuration[i64, nano];
@@ -176,7 +176,7 @@ $type: Hours        <- ChronoDuration[i64, Ratio[3600, 1]];
 
 $struct: TimePoint[Clock, Dur <- Nanoseconds] {
     $field: Dur d;
-    $fn:"time_since_epoch"() -> Dur { ret d; }
+    $fn:"time_since_epoch"() -> Dur { $ret d; }
 }
 
 $cls: ($name <- "SystemClock")         { $static $method: "now"() -> TimePoint[SystemClock, Nanoseconds]; }
@@ -197,10 +197,10 @@ $struct: SourceLocation {
     $field: u32 col_num;
 
     $static $method: "current"() -> SourceLocation;
-    $fn:"line"() -> u32 { ret line_num; }
-    $fn:"column"() -> u32 { ret col_num; }
-    $fn:"file_name"() -> str { ret file; }
-    $fn:"function_name"() -> str { ret func; }
+    $fn:"line"() -> u32 { $ret line_num; }
+    $fn:"column"() -> u32 { $ret col_num; }
+    $fn:"file_name"() -> str { $ret file; }
+    $fn:"function_name"() -> str { $ret func; }
 }
 ```
 
@@ -262,7 +262,7 @@ at $env:$path::$default <- "std.util" get { "Expected", "SourceLocation", "Stead
 
 $fn:"trace_timed_call"(SourceLocation loc <- SourceLocation::current()) -> u32 {
     $var: auto t0 <- SteadyClock::now();
-    ret loc.line();
+    $ret loc.line();
 }
 ```
 

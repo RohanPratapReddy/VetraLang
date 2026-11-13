@@ -249,12 +249,12 @@ $stmac: $Aarch64BootstrapFSM {
 ```vetra
 $fn:"select_arm64_matmul_isa"(uint64 hwcap2) -> str {
     if ((hwcap2 & 0x0080_0000) != 0) {
-        ret "sme_bfmopa";
+        $ret "sme_bfmopa";
     }
     if ((hwcap2 & 0x0000_0002) != 0) {
-        ret "sve2";
+        $ret "sve2";
     }
-    ret "neon_asimd";
+    $ret "neon_asimd";
 }
 ```
 

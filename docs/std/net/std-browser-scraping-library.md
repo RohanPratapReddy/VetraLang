@@ -356,9 +356,9 @@ $cls: "WebDriverWait" {
 # 4. HIGH-VOLUME CRAWLING: SCRAPY & CRAWLEE (`$std::scrapy`, `$std::crawlee`)
 
 ```vetra
-// ==========================================
-// A. Scrapy Asynchronous Crawling Framework
-// ==========================================
+# ==========================================
+# A. Scrapy Asynchronous Crawling Framework
+# ==========================================
 $cls: "ScrapySelector" {
     $static $method: "new"(Option[str] text <- None, Option[&HtmlResponse] response <- None) -> ScrapySelector;
     $mtd:"css"($self_ref, str query) -> $list[ScrapySelector];
@@ -441,9 +441,9 @@ $cls: "CrawlerProcess" {
     $mtd:"start"(&mut self) -> Result[void, CrawlError];
 }
 
-// ==========================================
-// B. Crawlee for Python Parity ($std::crawlee)
-// ==========================================
+# ==========================================
+# B. Crawlee for Python Parity ($std::crawlee)
+# ==========================================
 $struct: ConcurrencySettings { u32 min_concurrency; u32 max_concurrency; u32 desired_concurrency; }
 $struct: CrawleeConfiguration { str storage_dir; bool purge_on_start; f64 default_request_timeout_secs; }
 $enum: RequestState { UNHANDLED, IN_PROGRESS, HANDLED, ERROR }
@@ -563,14 +563,14 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.crawlee" get { "PlaywrightCrawler", "PlaywrightCrawlingContext" }
 
-$async $fn:"crawl_spa_catalog"(str seed_url) -> Result<void, CrawlError> {
+$async $fn:"crawl_spa_catalog"(str seed_url) -> Result[void, CrawlError] {
     $var: PlaywrightCrawler crawler <- PlaywrightCrawler.new(
         fn(&mut PlaywrightCrawlingContext ctx) -> void {
             ctx.page.wait_for_selector("article.product", "visible", 10000.0);
             ctx.push_data({ "url": ctx.request.url });
             ctx.enqueue_links("a.next-page", Some("LIST"));
         }, true, None);
-    ret crawler.run([seed_url]);
+    $ret crawler.run([seed_url]);
 }
 ```
 

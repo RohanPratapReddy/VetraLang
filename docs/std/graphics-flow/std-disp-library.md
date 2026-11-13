@@ -82,7 +82,7 @@ $class: "WindowHandle" {
     $fn:"close"() -> void;
 }
 
-$fn:"create_window"(WindowConfig config) -> Result<WindowHandle, string>;
+$fn:"create_window"(WindowConfig config) -> Result[WindowHandle, string];
 ```
 
 ---
@@ -127,14 +127,14 @@ $class: "Swapchain" {
     $field: ColorFormat color_format;
     $field: u32 buffer_count; # 2 for double buffering, 3 for triple buffering
 
-    $fn:"acquire_next_frame"(u64 timeout_ns) -> Result<Framebuffer, string>;
-    $fn:"present_frame"(&Framebuffer frame) -> Result<void, string>;
-    $fn:"present_frame_paced"(&Framebuffer frame, u64 target_present_ns) -> Result<void, string>;   # Used by $std::graphics VFG / Flip Metering
+    $fn:"acquire_next_frame"(u64 timeout_ns) -> Result[Framebuffer, string];
+    $fn:"present_frame"(&Framebuffer frame) -> Result[void, string];
+    $fn:"present_frame_paced"(&Framebuffer frame, u64 target_present_ns) -> Result[void, string];   # Used by $std::graphics VFG / Flip Metering
     $fn:"query_vrr_bounds"() -> (u32, u32);   # Returns (min_vrr_hz, max_vrr_hz) for G-SYNC / FreeSync
-    $fn:"resize_buffers"(u32 new_width, u32 new_height) -> Result<void, string>;
+    $fn:"resize_buffers"(u32 new_width, u32 new_height) -> Result[void, string];
 }
 
-$fn:"create_swapchain"(WindowHandle window, PresentMode mode, ColorFormat format, u32 buffer_count) -> Result<Swapchain, string>;
+$fn:"create_swapchain"(WindowHandle window, PresentMode mode, ColorFormat format, u32 buffer_count) -> Result[Swapchain, string];
 ```
 
 ---

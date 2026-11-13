@@ -299,7 +299,7 @@ The Vetra Unified Tensor Engine ([`tensor-engine.md`](tensor-engine.md)) operate
 ## 7. Formal Asynchronous Tensor State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Tensor State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Tensor State Machine Phase (E4001 compliance)
 $struct: $state_atensor_idle {
     $field: timestamp: u64
 }
@@ -381,17 +381,17 @@ $stmac: AsyncTensorCoreLifecycleFSM {
 
 ```vetra
 $fn:"matmul_hyper_async"($ref Tensor[float32] a, $ref Tensor[float32] b, $mut_ref Tensor[float32] out) -> Result[$handle[void], TensorError] {
-    // 1. Minimal Internal Sync Gate: validate shapes & pin physical operand slabs
+    # 1. Minimal Internal Sync Gate: validate shapes & pin physical operand slabs
     __tensor_validate_matmul_shapes_sync__(&a, &b, &out)?;
     PinGuard[float32] pin_out <- vmem_pin[float32](out.buffer_mut())?;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_gemm" <- $async $fn:"async_gemm_dispatch"($ref Tensor[float32] x, $ref Tensor[float32] y, PinGuard[float32] p) -> void {
         u64 stream_slot = __tensor_submit_gemm_async__(x, y, p.ptr());
         $intr_cycle.await_gpu_stream(stream_slot);
     }(a, b, pin_out);
 
-    ret Ok("h_gemm");
+    $ret Ok("h_gemm");
 }
 ```
 
@@ -456,7 +456,7 @@ $stmac: ($name <- "tensor_attn_fsm"; $model <- "finite-state-machines") {
 
 $fn:"compute_scaled_scores"($ref Tensor[float16] q, $ref Tensor[float16] k_t, float32 inv_sqrt_d) -> Result[$own Tensor[float16], TensorError] {
     $own Tensor[float16] logits <- (q @ k_t) @* inv_sqrt_d;
-    ret Ok($move(logits));
+    $ret Ok($move(logits));
 }
 ```
 

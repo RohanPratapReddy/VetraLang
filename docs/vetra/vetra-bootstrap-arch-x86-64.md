@@ -269,10 +269,10 @@ $stmac: $X86BootstrapFSM {
 
 ```vetra
 $fn:"select_x86_matmul_isa"(bool has_amx_bf16, bool has_avx512, bool has_avx2) -> str {
-    if (has_amx_bf16) { ret "amx_tdpbf16ps"; }
-    if (has_avx512)   { ret "avx512_vnni"; }
-    if (has_avx2)     { ret "avx2_fma"; }
-    ret "sse2_baseline";
+    if (has_amx_bf16) { $ret "amx_tdpbf16ps"; }
+    if (has_avx512)   { $ret "avx512_vnni"; }
+    if (has_avx2)     { $ret "avx2_fma"; }
+    $ret "sse2_baseline";
 }
 ```
 

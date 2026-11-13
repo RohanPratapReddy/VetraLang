@@ -141,7 +141,7 @@ $struct: DesignToken {
 }
 
 $class: "DesignTokenCompiler" {
-    $fn:"from_file"(string w3c_tokens_json_path) -> Result<DesignTokenCompiler, string>;
+    $fn:"from_file"(string w3c_tokens_json_path) -> Result[DesignTokenCompiler, string];
     $fn:"emit_css_variables"($self_ref, string selector_root) -> string;
     $fn:"emit_fluid_clamp"(float64 min_px, float64 max_px, float64 min_vw, float64 max_vw) -> string;
     $fn:"validate_contrast"($self_ref, ContrastLevel level) -> $list<Diagnostic>;
@@ -190,7 +190,7 @@ $struct: FlipSnapshot {
 }
 
 $class: "RadixRouter" {
-    $fn:"compile"($list<RouteNode> routes) -> Result<RadixRouter, string>;
+    $fn:"compile"($list<RouteNode> routes) -> Result[RadixRouter, string];
     $fn:"match_url"($self_ref, string url_path) -> Option<$map<string, string>>;
     $fn:"view_transition_css"(string transition_name, FlipSnapshot flip) -> string;
 }
@@ -205,7 +205,7 @@ $class: "FormStore<T>" {
 
     $fn:"new"(T initial_state, $fn(&T) -> $list<FormFieldError> validator) -> FormStore<T>;
     $fn:"set_field"(&mut $self, string path, string raw_val) -> void;
-    $fn:"submit_optimistic"(&mut $self, $fn(&T) -> Result<void, string> rpc_fn) -> Result<void, string>; # Rolls back on Err
+    $fn:"submit_optimistic"(&mut $self, $fn(&T) -> Result[void, string] rpc_fn) -> Result[void, string]; # Rolls back on Err
 }
 
 $class: "IcuFormatter" {
@@ -287,15 +287,15 @@ $class: "SourceMapV3" {
 }
 
 $class: "HmrServer" {
-    $fn:"start"(string root_dir, string entry_html, u16 port) -> Result<HmrServer, string>;
+    $fn:"start"(string root_dir, string entry_html, u16 port) -> Result[HmrServer, string];
     $fn:"inject_css_patch"(&mut $self, string css_id, string new_css) -> void;
     $fn:"collect_vitals"($self_ref) -> CoreWebVitalsReport;
 }
 
 $class: "HeadlessDomHarness" {
     $fn:"mount"(VNode root, float64 viewport_w, float64 viewport_h) -> HeadlessDomHarness;
-    $fn:"click_selector"(&mut $self, string css_selector) -> Result<void, string>;
-    $fn:"type_text"(&mut $self, string css_selector, string text) -> Result<void, string>;
+    $fn:"click_selector"(&mut $self, string css_selector) -> Result[void, string];
+    $fn:"type_text"(&mut $self, string css_selector, string text) -> Result[void, string];
     $fn:"query_role_name"($self_ref, string aria_role, string accessible_name) -> Option<u64>;
     $fn:"assert_no_a11y_violations"($self_ref) -> void;
 }
@@ -314,7 +314,7 @@ $fn:"render_theme_toggle_island"(bool initial_dark) -> VNode {
         $if (is_dark.get()) { "Switch to Light Theme" } $else { "Switch to Dark Theme" }
     });
 
-    ret VNode {
+    $ret VNode {
         tag: "button",
         key: Some("theme-toggle"),
         attrs: [

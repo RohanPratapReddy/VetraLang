@@ -58,7 +58,7 @@ $struct:$name <- "{Struct_Name}"{
 # Scoping a function to a namespace
 @namespace: "{Namespace_Name}"
 $fn: $name <- "{Function_Name}"(*args, **kwargs){
-    ret value;
+    $ret value;
 }
 
 # Scoping a class to a namespace
@@ -232,23 +232,23 @@ field_types = out.$dtypes;
 # Standard function
 $fn: $name <- "{Function_Name}"(*args, **kwargs){
    # function body and function code
-   ret value; # or
-   ret [*values] or
-   ret (*values) or
-   ret {*values} or you may swap it with `yld` which works just like python's yield.
+   $ret value; # or
+   $ret [*values] or
+   $ret (*values) or
+   $ret {*values} or you may swap it with `$yld` which works just like python's yield.
 }
 
 # Micro/nano level routine function
 $fn: $routine:$name <- "{Routine_Name}"(*args, **kwargs){
    # low-latency routine execution
-   ret value;
+   $ret value;
 }
 
 # Asynchronous function
 $async $fn: $name <- "{Async_Function_Name}"(*args, **kwargs){
    res = await some_task();
    ack res;
-   ret res;
+   $ret res;
 }
 ```
 
@@ -277,7 +277,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
     @args: (*args, **kwargs)
     @body: {
         # updated logic for version 0.0.1
-        ret value;
+        $ret value;
     }
 }
 ```
@@ -291,7 +291,7 @@ $overload <- "0.0.1"
 {
     @args: (*args, **kwargs)
     @body: {
-        ret value;
+        $ret value;
     }
 }
 ```
@@ -352,13 +352,13 @@ $cls:$name <- "{Class_Name}"{
 
     # Static method (does not depend on class instance, can be called directly)
     $static $mtd: $name <- "helper"(*args){
-        ret args[0] * 2;
+        $ret args[0] * 2;
     }
 
     # Instance method
     $mtd:$name <- "{Method_Name}"(*args, **kwargs){
         # method body accessing attributes via $cslf
-        ret $cslf.attr1;
+        $ret $cslf.attr1;
     }
 }
 
@@ -387,7 +387,7 @@ $cls: ($name <- "{Child_Class_Name}"; $parent <- "{Parent_Class_Name}"){
     $mtd:$name <- "{Child_Method_Name}"(*args, **kwargs){
         # call parent method:
         parent_res = $super.$mtd:"{Parent_Method}"();
-        ret parent_res;
+        $ret parent_res;
     }
 }
 
@@ -407,7 +407,7 @@ $struct: $name <- "PayloadData"{
 # Standalone functions providing computational logic
 $fn: $name <- "calculate_checksum"(data){
     # checksum calculation routine
-    ret 0xABCD;
+    $ret 0xABCD;
 }
 
 # Composing the class from collection of structs + functions
@@ -424,11 +424,11 @@ $cls: $name <- "NetworkPacket"{
     # Composed functions: methods invoking standalone functions or embedding function logic
     $mtd: $name <- "verify"(){
         checksum = calculate_checksum($cslf.payload.buffer);
-        ret checksum == 0xABCD;
+        $ret checksum == 0xABCD;
     }
 
     $mtd: $name <- "get_header"(){
-        ret $cslf.header;
+        $ret $cslf.header;
     }
 }
 ```
@@ -1322,13 +1322,13 @@ $pl: ($name <- "mem_cpu_manager"; $threading <- SISE){
     $stage: 1 <- $routine:"allocate_pages"(){
         vptr = valloc(65536);          # allocate page-aligned virtual memory
         vpage_entry = vpage(vptr);      # map virtual page table entry
-        ret vptr;
+        $ret vptr;
     };
 
     # Stage 2: Memory zeroing and initialization
     $stage: 2 <- $fn:"zero_memory"(vptr){
         calloc(vptr, 65536);
-        ret vptr;
+        $ret vptr;
     };
 
     # Stage 3: Memory defragmentation and garbage collection maintenance
@@ -1357,13 +1357,13 @@ $pl: ($name <- "buffered_stream_pipeline"; $threading <- SIME){
     $stage: 1 <- $fn:"ingest"(raw_bytes){
         ingress_buf.enqueue(raw_bytes);
         trigger ingress_buf;
-        ret ingress_buf;
+        $ret ingress_buf;
     };
 
     # Stage 2: Parallel value shift and SIME computation
     $stage: 2 <- $fn:"vector_transform"(buf){
         # value right shift across buffer elements
-        ret buf >>&s 1;
+        $ret buf >>&s 1;
     };
 
     # Stage 3: Accumulator register write
@@ -1389,13 +1389,13 @@ $pl: ($name <- "telemetry_hybrid_pipeline"; $threading <- MIME){
     $stage: 1 <- $routine:"hardware_init"(){
         en peripheral_sensor;           # enable sensor peripheral
         intr(0x21);                     # trigger software interrupt ISR
-        ret read_sensor_packet();
+        $ret read_sensor_packet();
     };
 
     # Stage 2: Data packet validation using structured state
     $stage: 2 <- $fn:"validate_packet"(packet){
         if (packet.crc !== 0x00){
-            ret packet;
+            $ret packet;
         } else {
             jmp fault_handler;
         }
@@ -1412,7 +1412,7 @@ $pl: ($name <- "telemetry_hybrid_pipeline"; $threading <- MIME){
         counter.trigger;                # synchronize multi-system counter
         await storage_node.save(data);   # await async I/O
         ack data;                       # acknowledge completion
-        ret data;
+        $ret data;
     };
 }
 ```
@@ -1448,14 +1448,14 @@ $pl: ($name <- "mesh_data_pipeline"; $threading <- MIME){
     # Stage 1: Ingestion routed by traffic controller
     $stage: 1 <- $routine:"tc_ingest"(stream){
         pipeline_tc.route(stream, priority <- p0);
-        ret stream;
+        $ret stream;
     };
 
     # Stage 2: Parallel execution across handles
     $stage: 2 <- $fn:"parallel_compute"(stream){
         scatter(stream, handles: ["h_rx", "h_dsp"], chunk_size: 8192);
         gather(handles: ["h_rx", "h_dsp"], target: processed_buf);
-        ret processed_buf;
+        $ret processed_buf;
     };
 
     # Stage 3: Direct dispatch to egress handle
@@ -1484,7 +1484,7 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
     $stage: 1 <- $routine:"prefetch_stage"(stream_chunk){
         # Prefetch next chunk with read intent and temporal locality
         prefetch_stream(&stream_chunk, $distance <- 1024, $channels <- 2);
-        ret stream_chunk;
+        $ret stream_chunk;
     };
 
     # Stage 2: In-cache transformation utilizing L1/L2 fast cache
@@ -1492,14 +1492,14 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
         processed = chunk |> vectorized_transform;
         # Write back dirty lines without evicting to retain warm cache
         clwb(&processed);
-        ret processed;
+        $ret processed;
     };
 
     # Stage 3: Non-temporal streaming store directly to main memory bypassing L1/L2
     $stage: 3 <- $routine:"streaming_egress"(processed_data){
         stream_store(&egress_buffer, processed_data);
         sfence;                      # drain write-combining buffer to memory
-        ret egress_buffer;
+        $ret egress_buffer;
     };
 }
 ```
@@ -1578,10 +1578,10 @@ hlt telemetry_hybrid_pipeline;
 ```vetra
 $cl: $name <- "dispatch_rules"{
     switch (status_code){
-        case 200: ret "OK";
-        case 404: ret "NOT_FOUND";
-        case 500: ret "SERVER_ERROR";
-        else: ret "UNKNOWN";
+        case 200: $ret "OK";
+        case 404: $ret "NOT_FOUND";
+        case 500: $ret "SERVER_ERROR";
+        else: $ret "UNKNOWN";
     }
 
     # Comparison evaluations: ==, ===, >, >>, >>>, <, <<, <<<, >=, >==, <=, <==
@@ -1595,7 +1595,7 @@ $cl: $name <- "dispatch_rules"{
 
 ```vetra
 @cl: "dispatch_rules".add{
-    case 403: ret "FORBIDDEN";
+    case 403: $ret "FORBIDDEN";
 }
 ```
 
@@ -1716,7 +1716,7 @@ $routine: "session_orchestrator"($chan[Command] cmd_rx, $chan[Status] st_tx) {
 $micro_routine: "execute_cmd"(Command cmd) -> u64 {
     $frame_limit: 256B;
     $var: u64 crc <- $await $nano_routine:"crc64_fast"(cmd.payload_ptr, cmd.len);
-    ret crc;
+    $ret crc;
 }
 
 # Nano-Routine ($nano_routine / $nrtn): register-only zero-allocation quantum
@@ -1724,13 +1724,13 @@ $nano_routine: "crc64_fast"($tny-ptr ptr, u32 len) -> u64 {
     $regs_only: true;
     @tc_priority(p0);
     # Executes inside worker ALU/CRC port without stack push
-    ret hw_crc64(ptr, len);
+    $ret hw_crc64(ptr, len);
 }
 
 # Pico/Warp Routine ($pico_routine): lockstep vector lane execution
 $pico_routine: "mask_normalize"(f32x16 vec, m16 active_mask) -> f32x16 {
     @lane_predicated(active_mask);
-    ret vec * 0.00390625;
+    $ret vec * 0.00390625;
 }
 ```
 
@@ -1783,7 +1783,7 @@ $@ TrafficControllerGovernor($high_watermark <- 85%, $low_watermark <- 30%)
 $@ ParallelSuperscalarPipeline($width <- 8, $forwarding <- true)
 $@ HyperthreadWorkerPool($hyperthreads <- 16, $tier <- MicroRoutine)
 $fn:"bulk_process"(Arr[Packet:4096] pkts) -> Arr[Packet:4096] {
-    ret transform_packets(pkts);
+    $ret transform_packets(pkts);
 }
 ```
 
@@ -1849,21 +1849,21 @@ Functions (`$fn`), classes (`$cls`), and structs (`$struct`) integrate seamlessl
 $fn:"linear_projection"(Tensor[float32:3] X, Mat[float32] W, Vec[float32] bias) -> Tensor[float32:3] {
     # Batched GEMM on trailing 2 dimensions + elementwise bias broadcast
     $var: Tensor[float32:3] Y <- (X @ W) @* bias;
-    ret Y;
+    $ret Y;
 }
 
 $fn:"spectral_diagonal_decompose"(Mat[float32] covariance) -> (Vec[float32], Mat[float32], Mat[float32]) {
     $var: Vec[float32] lams <- $eigval(covariance);   # Eigenvalues
     $var: Mat[float32] vecs <- $eigvec(covariance);   # Eigenvector modal matrix
     $var: Mat[float32] diag <- $diagconv(lams);       # Zero-memory virtual diagonal matrix
-    ret (lams, vecs, diag);
+    $ret (lams, vecs, diag);
 }
 
 $fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[float32:4] V) -> Tensor[float32:4] {
     # Einsum parsed via Regex Parser Engine and compiled into fused TensorCore micro-kernels
     $var: Tensor[float32:4] attn <- $einsum("bhqd,bhkd->bhqk", Q, K);
     $var: Tensor[float32:4] out  <- $einsum("bhqk,bhkd->bhqd", attn, V);
-    ret out;
+    $ret out;
 }
 ```
 
@@ -1876,33 +1876,33 @@ $fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[f
 Functions, structs, and classes declare parameterized signatures and receiver methods for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
 ```vetra
-// 1. Vector Transformations & Projections
+# 1. Vector Transformations & Projections
 $fn: "vector_orthogonal_projection"<T: Float, const N: usize>(
     $vec<T, N> u,
     $vec<T, N> v
 ) -> ($vec<T, N>, $vec<T, N>) {
-    $var: proj <- (u *@ v / (v *@ v)) * v          // Projection of u onto v
-    $var: rej  <- u - proj                         // Orthogonal rejection (perpendicular)
+    $var: proj <- (u *@ v / (v *@ v)) * v          # Projection of u onto v
+    $var: rej  <- u - proj                         # Orthogonal rejection (perpendicular)
     $return: (proj, rej)
 }
 
-// 2. Matrix Linear System Solver & Inversion Receiver
+# 2. Matrix Linear System Solver & Inversion Receiver
 $fn: "solve_linear_system"<T: Float, const N: usize>(
     $mat<T, N, N> A,
     $vec<T, N> b
 ) -> $vec<T, N> {
-    $return: $solve(A, b)                          // Solves A * x = b via LU/Cholesky
+    $return: $solve(A, b)                          # Solves A * x = b via LU/Cholesky
 }
 
-// 3. Matrix Polynomial Receiver Method
+# 3. Matrix Polynomial Receiver Method
 $fn: "evaluate_matrix_poly"<T: Float, const N: usize>(
     $mat<T, N, N> A,
     $poly<T> P
 ) -> $mat<T, N, N> {
-    $return: P(A)                                  // Evaluates P(A) -> $mat<T, N, N>
+    $return: P(A)                                  # Evaluates P(A) -> $mat<T, N, N>
 }
 
-// 4. Tensor Multi-Head Attention Function
+# 4. Tensor Multi-Head Attention Function
 $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, const S: usize, const D: usize>(
     $tensor<T, [B, H, S, D]> Q,
     $tensor<T, [B, H, S, D]> K,

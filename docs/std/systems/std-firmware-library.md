@@ -51,7 +51,7 @@ $class: "BootInfoDescriptor" {
     $field: Option<FramebufferDescriptor>: framebuffer;
     $field: u64 rsdp_pointer;
 
-    $fn:"parse_multiboot2_tags"(u64 multiboot_info_addr) -> Result<BootInfoDescriptor, string>;
+    $fn:"parse_multiboot2_tags"(u64 multiboot_info_addr) -> Result[BootInfoDescriptor, string];
     $fn:"get_total_usable_ram"(&BootInfoDescriptor self) -> u64;
 }
 ```
@@ -75,7 +75,7 @@ $struct: AcpiTableHeader {
 $class: "AcpiParser" {
     $field: u64 xsdt_address;
 
-    $fn:"new"(u64 rsdp_physical_address) -> Result<AcpiParser, string>;
+    $fn:"new"(u64 rsdp_physical_address) -> Result[AcpiParser, string];
     $fn:"find_table"(string signature) -> Option<u64>; # Returns physical pointer to table
     $fn:"parse_madt_lapic_ids"() -> $list<u8>;         # Discovers physical CPU cores
 }
@@ -102,7 +102,7 @@ $struct: CpuFrequencyPolicy {
 }
 
 $class: "PowerStateManager" {
-    $fn:"transition_to_sleep"(SystemPowerState state) -> Result<void, string>;
+    $fn:"transition_to_sleep"(SystemPowerState state) -> Result[void, string];
     $fn:"set_cpu_frequency_policy"(u32 core_id, CpuFrequencyPolicy policy) -> void;
     $fn:"system_reset"() -> void;
 }
@@ -112,7 +112,7 @@ $class: "PowerStateManager" {
 
 ```vetra
 $class: "HardwareWatchdog" {
-    $fn:"initialize"(u32 timeout_seconds) -> Result<HardwareWatchdog, string>;
+    $fn:"initialize"(u32 timeout_seconds) -> Result[HardwareWatchdog, string];
     $fn:"kick"(&HardwareWatchdog self) -> void; # Refreshes watchdog countdown
     $fn:"trigger_panic_dump"(&HardwareWatchdog self, string reason) -> void;
 }
@@ -206,8 +206,8 @@ Provides UEFI Non-Volatile Runtime Variable access and TPM 2.0 PCR digest extens
 
 ```vetra
 $class: "TpmMeasuredBoot" {
-    $fn:"extend_pcr_sha256"(u8 pcr_index, &$arr[u8, 32] measurement_hash) -> Result<void, string>;
-    $fn:"read_pcr_sha256"(u8 pcr_index) -> Result<$arr[u8, 32], string>;
+    $fn:"extend_pcr_sha256"(u8 pcr_index, &$arr[u8, 32] measurement_hash) -> Result[void, string];
+    $fn:"read_pcr_sha256"(u8 pcr_index) -> Result[$arr[u8, 32], string];
 }
 
 $pl: ($name <- "dvfs_thermal_governor_pipeline"; $pipelining <- "serial"; $parallelism <- "SISE") {
@@ -329,22 +329,22 @@ $struct: ThermalZoneReading {
 }
 
 $class: "UefiRuntimeServices" {
-    $fn:"get_variable"(string name, $arr[u8, 16] vendor_guid) -> Result<$buf[u8], FirmwareError>;
-    $fn:"set_variable"(string name, $arr[u8, 16] vendor_guid, UefiVariableAttr attr, &$buf[u8] data) -> Result<void, FirmwareError>;
-    $fn:"query_capsule_capabilities"() -> Result<u64, FirmwareError>;
+    $fn:"get_variable"(string name, $arr[u8, 16] vendor_guid) -> Result[$buf[u8], FirmwareError];
+    $fn:"set_variable"(string name, $arr[u8, 16] vendor_guid, UefiVariableAttr attr, &$buf[u8] data) -> Result[void, FirmwareError];
+    $fn:"query_capsule_capabilities"() -> Result[u64, FirmwareError];
 }
 
 $class: "AcpiParserExt" {
     $fn:"verify_table_checksum"(u64 table_phys_addr) -> bool;
-    $fn:"parse_fadt_pm1a_control"(&AcpiParser self) -> Result<u16, FirmwareError>;
+    $fn:"parse_fadt_pm1a_control"(&AcpiParser self) -> Result[u16, FirmwareError];
     $fn:"parse_hpet_base_addr"(&AcpiParser self) -> Option<u64>;
     $fn:"parse_dmar_iommu_units"(&AcpiParser self) -> $list<u64>; # VT-d DRHD register bases
 }
 
 $class: "PowerStateManagerExt" {
     $fn:"enter_c_state"(CpuCState cstate) -> void; # Executes MWAIT / HLT / WFI
-    $fn:"read_package_thermal_zone"(u32 zone_id) -> Result<ThermalZoneReading, FirmwareError>;
-    $fn:"set_turbo_boost_enabled"(bool enabled) -> Result<void, FirmwareError>;
+    $fn:"read_package_thermal_zone"(u32 zone_id) -> Result[ThermalZoneReading, FirmwareError];
+    $fn:"set_turbo_boost_enabled"(bool enabled) -> Result[void, FirmwareError];
 }
 ```
 
@@ -405,13 +405,13 @@ at $env:$path::$default <- "std.firmware" get {
     "AcpiParser", "AcpiParserExt", "TpmMeasuredBoot", "FirmwareError"
 }
 
-$fn:"verify_platform_firmware"(u64 rsdp_addr, &$arr[u8, 32] kernel_hash) -> Result<u32, FirmwareError> {
+$fn:"verify_platform_firmware"(u64 rsdp_addr, &$arr[u8, 32] kernel_hash) -> Result[u32, FirmwareError] {
     $var: AcpiParser acpi <- AcpiParser.new(rsdp_addr)
-        .map_err(($fn(string _) -> FirmwareError { ret FirmwareError.ErrRsdpNotFound; }))?;
+        .map_err(($fn(string _) -> FirmwareError { $ret FirmwareError.ErrRsdpNotFound; }))?;
     $var: $list<u8> lapics <- acpi.parse_madt_lapic_ids();
     TpmMeasuredBoot.extend_pcr_sha256(8, kernel_hash)
-        .map_err(($fn(string _) -> FirmwareError { ret FirmwareError.ErrTpmPcrExtendFailed; }))?;
-    ret Ok(lapics.len() as u32);
+        .map_err(($fn(string _) -> FirmwareError { $ret FirmwareError.ErrTpmPcrExtendFailed; }))?;
+    $ret Ok(lapics.len() as u32);
 }
 ```
 

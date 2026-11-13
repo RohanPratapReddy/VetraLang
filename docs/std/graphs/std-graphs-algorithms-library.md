@@ -340,9 +340,9 @@ $fn: routing_and_planarity_checks(&DiGraph[u32, f64] g, &Graph[u32, f64] ug) -> 
     # 2. O(V) Boyer-Myrvold planarity test with Kuratowski witness
     $match: boyer_myrvold_planarity(ug) {
         Ok(res) => assert_true(res.is_planar),
-        Err(_non_planar) => { /* K_5 or K_3,3 witness available in PlanarityResult */ }
+        Err(_non_planar) => { /? K_5 or K_3,3 witness available in PlanarityResult ?/ }
     }
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

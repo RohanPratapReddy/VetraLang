@@ -303,16 +303,16 @@ $cls: ($name <- "Exception") {
     $attr: loc: SourceLocation;
     $attr: bt: Option[Backtrace];
 
-    $method: "what"() -> StringView { ret $ins.message.as_view(); }
-    $method: "location"() -> SourceLocation { ret $ins.loc; }
-    $method: "backtrace"() -> Option[&Backtrace] { ret $ins.bt.as_ref(); }
+    $method: "what"() -> StringView { $ret $ins.message.as_view(); }
+    $method: "location"() -> SourceLocation { $ret $ins.loc; }
+    $method: "backtrace"() -> Option[&Backtrace] { $ret $ins.bt.as_ref(); }
 }
 
 $cls: ($name <- "BadException"; $parent <- "Exception") {}
 
 $cls: ($name <- "NestedException") {
     $attr: inner: ExceptionPtr;
-    $method: "nested_ptr"() -> ExceptionPtr { ret $ins.inner; }
+    $method: "nested_ptr"() -> ExceptionPtr { $ret $ins.inner; }
     $method: "rethrow_nested"() -> void;
 }
 
@@ -340,7 +340,7 @@ $cls: ($name <- "CancelledError";  $parent <- "RuntimeError") {}
 # System & I/O subtree
 $cls: ($name <- "SystemError";     $parent <- "RuntimeError") {
     $attr: ec: ErrorCode;
-    $method: "code"() -> ErrorCode { ret $ins.ec; }
+    $method: "code"() -> ErrorCode { $ret $ins.ec; }
 }
 $cls: ($name <- "IoFailure";       $parent <- "SystemError") {}
 $cls: ($name <- "FilesystemError"; $parent <- "SystemError") {
@@ -496,11 +496,11 @@ $struct: ErrorCode {
     $field: i32 val;
     $field: *const ErrorCategory cat;
 
-    $fn:"value"(&self) -> i32 { ret self.val; }
-    $fn:"category"(&self) -> &ErrorCategory { ret *self.cat; }
-    $fn:"message"(&self) -> String { ret self.cat.message(self.val); }
+    $fn:"value"(&self) -> i32 { $ret self.val; }
+    $fn:"category"(&self) -> &ErrorCategory { $ret *self.cat; }
+    $fn:"message"(&self) -> String { $ret self.cat.message(self.val); }
     $fn:"default_error_condition"(&self) -> ErrorCondition;
-    $fn:"is_error"(&self) -> bool { ret self.val != 0; }
+    $fn:"is_error"(&self) -> bool { $ret self.val != 0; }
     $fn:"clear"(mut &self) -> void { self.val = 0; }
 }
 
@@ -508,9 +508,9 @@ $struct: ErrorCondition {
     $field: i32 val;
     $field: *const ErrorCategory cat;
 
-    $fn:"value"(&self) -> i32 { ret self.val; }
-    $fn:"category"(&self) -> &ErrorCategory { ret *self.cat; }
-    $fn:"message"(&self) -> String { ret self.cat.message(self.val); }
+    $fn:"value"(&self) -> i32 { $ret self.val; }
+    $fn:"category"(&self) -> &ErrorCategory { $ret *self.cat; }
+    $fn:"message"(&self) -> String { $ret self.cat.message(self.val); }
 }
 
 $fn:"generic_category"() -> &ErrorCategory;
@@ -546,16 +546,16 @@ $fn:"transactional_upload"(str uri, $own Buf[uint8] payload) -> Result[usize, An
 
     $try {
         usize sent = conn.send_all(&payload)?;
-        ret Ok(sent);
+        $ret Ok(sent);
     } $catch (IoFailure e) when (e.code().value() == Errc::BrokenPipe) {
         log_warn("Transient broken pipe during upload: ", e.what());
         $rethrow;
     } $catch (SystemError | TimeoutError e) {
-        ret Err(AnyError::new(e).context("network transport failure"));
+        $ret Err(AnyError::new(e).context("network transport failure"));
     } $catch (...) {
         ExceptionPtr unknown = current_exception();
         log_error("Unexpected exception captured cleanly.");
-        ret Err(AnyError::msg("unknown exception").context(uri));
+        $ret Err(AnyError::msg("unknown exception").context(uri));
     } $finally {
         conn.flush_metrics();
     }
@@ -764,7 +764,7 @@ $dec: Retry($max_attempts: uint32 = 3, $base_ms: uint64 = 50) {
         uint32 attempt = 0;
         loop {
             $try {
-                ret $proceed();
+                $ret $proceed();
             } $catch (Exception e) {
                 attempt += 1;
                 if (attempt >= $max_attempts) { $rethrow; }
@@ -919,25 +919,25 @@ $enum: AuthError : uint16 {
 }
 
 $impl: Error for AuthError {
-    $fn:"code"(&self) -> i32 { ret (*self) as i32; }
+    $fn:"code"(&self) -> i32 { $ret (*self) as i32; }
     $fn:"message"(&self) -> String {
         match (self) {
-            case AuthError::InvalidCredentials: ret String::from("Invalid credentials provided");
-            case AuthError::TokenExpired:       ret String::from("Session token has expired");
-            case AuthError::RateLimited:        ret String::from("Authentication rate limit exceeded");
-            case AuthError::BackingStoreDown:   ret String::from("Identity backing store unreachable");
+            case AuthError::InvalidCredentials: $ret String::from("Invalid credentials provided");
+            case AuthError::TokenExpired:       $ret String::from("Session token has expired");
+            case AuthError::RateLimited:        $ret String::from("Authentication rate limit exceeded");
+            case AuthError::BackingStoreDown:   $ret String::from("Identity backing store unreachable");
         }
     }
     $fn:"is_transient"(&self) -> bool {
-        ret (*self == AuthError::RateLimited) || (*self == AuthError::BackingStoreDown);
+        $ret (*self == AuthError::RateLimited) || (*self == AuthError::BackingStoreDown);
     }
 }
 
 # Automatic `?` conversion from low-level ErrorCode -> AuthError
 $impl: FromError[ErrorCode] for AuthError {
     $fn:"from_err"(ErrorCode ec) -> AuthError {
-        if (ec.value() == Errc::TimedOut) { ret AuthError::BackingStoreDown; }
-        ret AuthError::InvalidCredentials;
+        if (ec.value() == Errc::TimedOut) { $ret AuthError::BackingStoreDown; }
+        $ret AuthError::InvalidCredentials;
     }
 }
 ```
@@ -963,15 +963,15 @@ $struct: ShardQueryError {
 }
 
 $impl: Error for ShardQueryError {
-    $fn:"code"(&self) -> i32 { ret 7201; }
+    $fn:"code"(&self) -> i32 { $ret 7201; }
     $fn:"message"(&self) -> String {
-        ret format("Shard {} failed executing '{}'", self.shard_id, self.query_name);
+        $ret format("Shard {} failed executing '{}'", self.shard_id, self.query_name);
     }
     $fn:"source"(&self) -> Option[&dyn Error] {
-        if (self.cause.is_some()) { ret Some(self.cause.unwrap().inner.as_ref()); }
-        ret None;
+        if (self.cause.is_some()) { $ret Some(self.cause.unwrap().inner.as_ref()); }
+        $ret None;
     }
-    $fn:"is_transient"(&self) -> bool { ret true; }
+    $fn:"is_transient"(&self) -> bool { $ret true; }
 }
 ```
 
@@ -985,9 +985,9 @@ $cls: ($name <- "LedgerCommitException"; $parent <- "RuntimeError") {
     $attr: tx_digest: String;
 
     $method: "what"() -> StringView {
-        ret format("LedgerCommitException[epoch={}]: {}", $ins.ledger_epoch, $ins.message).as_view();
+        $ret format("LedgerCommitException[epoch={}]: {}", $ins.ledger_epoch, $ins.message).as_view();
     }
-    $method: "epoch"() -> uint64 { ret $ins.ledger_epoch; }
+    $method: "epoch"() -> uint64 { $ret $ins.ledger_epoch; }
 }
 
 $cls: ($name <- "QuorumLostException"; $parent <- "LedgerCommitException") {
@@ -1018,14 +1018,14 @@ Bind domain numeric error codes cleanly into `<system_error>` (`ErrorCode` / `Er
 ```vetra
 $cls: ($name <- "CustomErrorCategory"; $parent <- "ErrorCategory") {
     $attr: domain_name: str;
-    $method: "name"() -> str { ret $ins.domain_name; }
+    $method: "name"() -> str { $ret $ins.domain_name; }
     $method: "message"(i32 code_val) -> String;
     $method: "default_error_condition"(i32 code_val) -> ErrorCondition;
 }
 
 $global static CustomErrorCategory PAYMENT_CAT = CustomErrorCategory { $domain_name: "payment_gateway"; };
 
-$fn:"payment_category"() -> &ErrorCategory { ret &PAYMENT_CAT; }
+$fn:"payment_category"() -> &ErrorCategory { $ret &PAYMENT_CAT; }
 ```
 
 ## 5. Declarative Boilerplate Generation (`$@ DeriveError`, `$@ ErrorCodePrefix`)
@@ -1062,7 +1062,7 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
         $try { rethrow_if_nested(ex); } $catch (Exception inner) {
             log_error("Root cause: ", inner.what());
         }
-        ret DiagnosticReport {
+        $ret DiagnosticReport {
             $error_id: "LEDGER_COMMIT_FAIL";
             $severity: DiagnosticSeverity::Critical;
             $headline: String::from(ex.what());
@@ -1072,7 +1072,7 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
             $backtrace: ex.backtrace().cloned();
         };
     }
-    ret DiagnosticReport {
+    $ret DiagnosticReport {
         $error_id: "OK";
         $severity: DiagnosticSeverity::Info;
         $headline: String::from("Committed");

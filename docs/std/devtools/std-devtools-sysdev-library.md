@@ -42,10 +42,10 @@ $class: "ServiceManifestGen" {
 }
 
 $class: "DaemonControlInspector" {
-    $fn:"connect_control_socket"(string socket_path) -> Result<DaemonControlInspector, string>;
-    $fn:"dry_run_config_reload"(&mut $self, string new_config_path) -> Result<void, $list<Diagnostic>>;
-    $fn:"query_health"(&mut $self) -> Result<DaemonHealthSnapshot, string>;
-    $fn:"chaos_test_graceful_drain"(&mut $self, u32 inflight_requests, u64 max_drain_ms) -> Result<float64, string>;
+    $fn:"connect_control_socket"(string socket_path) -> Result[DaemonControlInspector, string];
+    $fn:"dry_run_config_reload"(&mut $self, string new_config_path) -> Result[void, $list<Diagnostic>];
+    $fn:"query_health"(&mut $self) -> Result[DaemonHealthSnapshot, string];
+    $fn:"chaos_test_graceful_drain"(&mut $self, u32 inflight_requests, u64 max_drain_ms) -> Result[float64, string];
 }
 ```
 
@@ -60,7 +60,7 @@ $struct: KernelUkiImage { string uki_path; string cmdline; u64 image_bytes; }
 
 $class: "KernelImagePacker" {
     $fn:"build_uki"(string kernel_elf, string initrd_cpio, string cmdline) -> KernelUkiImage;
-    $fn:"build_multiboot2_iso"(string kernel_elf, string limine_cfg, string out_iso_path) -> Result<string, string>;
+    $fn:"build_multiboot2_iso"(string kernel_elf, string limine_cfg, string out_iso_path) -> Result[string, string];
 }
 
 $struct: PageTableAuditIssue {
@@ -94,10 +94,10 @@ $struct: LockdepReport {
 }
 
 $class: "KernelTestHarness" {
-    $fn:"spawn_qemu_x86_64"(KernelUkiImage img, u32 memory_mb) -> Result<KernelTestHarness, string>;
-    $fn:"spawn_qemu_aarch64"(string kernel_elf, u32 memory_mb) -> Result<KernelTestHarness, string>;
-    $fn:"run_until_marker"(&mut $self, string serial_pass_marker, u64 timeout_ms) -> Result<LockdepReport, string>;
-    $fn:"attach_ebpf_probe"(&mut $self, string kprobe_symbol) -> Result<void, string>;
+    $fn:"spawn_qemu_x86_64"(KernelUkiImage img, u32 memory_mb) -> Result[KernelTestHarness, string];
+    $fn:"spawn_qemu_aarch64"(string kernel_elf, u32 memory_mb) -> Result[KernelTestHarness, string];
+    $fn:"run_until_marker"(&mut $self, string serial_pass_marker, u64 timeout_ms) -> Result[LockdepReport, string];
+    $fn:"attach_ebpf_probe"(&mut $self, string kprobe_symbol) -> Result[void, string];
     $fn:"symbolize_kdump_backtrace"(string kernel_elf_with_dwarf, $list<u64> return_addrs) -> $list<SourceSpan>;
 }
 ```
@@ -125,8 +125,8 @@ $class: "EngineDevInspector" {
 }
 
 $class: "DeterministicRecordReplay" {
-    $fn:"begin_recording"(string trace_out_path) -> Result<DeterministicRecordReplay, string>;
-    $fn:"replay_and_verify_identical"(string trace_in_path) -> Result<bool, string>;
+    $fn:"begin_recording"(string trace_out_path) -> Result[DeterministicRecordReplay, string];
+    $fn:"replay_and_verify_identical"(string trace_in_path) -> Result[bool, string];
 }
 ```
 
@@ -160,8 +160,8 @@ $class: "VirtPciEmulator" {
     $fn:"new"(u16 vendor_id, u16 device_id, u32 bar0_size) -> VirtPciEmulator;
     $fn:"simulate_bar_write"(&mut $self, u64 offset, u32 val) -> void;
     $fn:"inject_msix_interrupt"(&mut $self, u16 vector_idx) -> void;
-    $fn:"run_surprise_hot_unplug_suite"(&mut $self) -> Result<bool, $list<Diagnostic>>;
-    $fn:"fuzz_ioctl_and_rings"(&mut $self, u64 iterations, u64 seed) -> Result<u64, Diagnostic>;
+    $fn:"run_surprise_hot_unplug_suite"(&mut $self) -> Result[bool, $list<Diagnostic>];
+    $fn:"fuzz_ioctl_and_rings"(&mut $self, u64 iterations, u64 seed) -> Result[u64, Diagnostic];
 }
 
 # Hardware/Driver Compliance Verification FSM

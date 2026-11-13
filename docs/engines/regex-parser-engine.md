@@ -397,12 +397,12 @@ $class: "ParallelRegexWorkerPool" {
     $attr: worker_pool_name: string;
     $attr: chunk_bytes: uint32;
     $method: "scan_parallel"($buf[u8] haystack, RegexMatcher compiled) -> $list<MatchResult> {
-        ret [];
+        $ret [];
     }
 }
 
 $nano_routine: "nano_dfa_step"(uint32 current_state, uint8 byte_val) -> uint32 {
-    ret (current_state * 31) ^ byte_val;
+    $ret (current_state * 31) ^ byte_val;
 }
 
 $pl: DivergentRegexScanPipeline ($mode: $parallel, $topology: $SIME, $tc: "regex_dfa_tc") {
@@ -523,7 +523,7 @@ The Vetra Regex Parser Engine ([`regex-parser-engine.md`](regex-parser-engine.md
 ## 6. Formal Asynchronous Regex State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Regex State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Regex State Machine Phase (E4001 compliance)
 $struct: $state_aregex_idle {
     $field: timestamp: u64
 }
@@ -599,7 +599,7 @@ $stmac: AsyncRegexEngineFSM {
 | **Chunk Ingestion & Lookahead Pre-Arming** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | `$vmem`/NVMe chunk completions fire `$intr` DFA continuation callbacks; `$intr_cycle` drives `$spec_predict` L1 transition pre-arming and `$rate_limiter` pacing. |
 
 ```vetra
-// Hyper-Async Regex Engine with Minimal DFA-Compile Sync Gate
+# Hyper-Async Regex Engine with Minimal DFA-Compile Sync Gate
 $intr:"on_chunk_ready"(uint64 scan_job_id, uint32 chunk_idx) -> $void {
     __regex_rt__.dispatch_simd_dfa_chunk(scan_job_id, chunk_idx);
 }
@@ -609,11 +609,11 @@ $intr_cycle:"regex_rate_and_prearm_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"scan_stream_async"(string pattern, $ref ByteStream input) -> Result[$handle[MatchStream], RegexError] {
-    // Minimal Internal Sync Gate: compile & atomically publish immutable D-FSA table
+    # Minimal Internal Sync Gate: compile & atomically publish immutable D-FSA table
     CompiledDfa dfa = RegexCompiler::compile_and_lock_sync(pattern)?;
-    // Hyper-Async: stream matches non-blockingly across SIMD worker lanes
+    # Hyper-Async: stream matches non-blockingly across SIMD worker lanes
     $handle[MatchStream] matches <- dfa.match_stream_async(input);
-    ret Ok(matches);
+    $ret Ok(matches);
 }
 ```
 
@@ -682,8 +682,8 @@ $fn:"extract_iso_timestamps"($ref str log_chunk) -> Result[uint64, RegexError] {
     $own CompiledRegex re <- regex_compile("\\d{4}-\\d{2}-\\d{2}T\\w+", RegexFlags::DEFAULT)?;
     Option[MatchSpan] hit = regex_find(&re, log_chunk);
     match (hit) {
-        case Some(span): ret Ok(span.end - span.start);
-        case None: ret Ok(0);
+        case Some(span): $ret Ok(span.end - span.start);
+        case None: $ret Ok(0);
     }
 }
 ```

@@ -27,7 +27,7 @@ $class: "RetainedApp" {
     $fn:"new"(string title, u32 width_px, u32 height_px) -> RetainedApp;
     $fn:"root_node"($self_ref) -> &GuiWidgetNode;
     $fn:"invalidate_widget"(&mut $self, u64 widget_id) -> void;
-    $fn:"run_frame"(&mut $self) -> Result<void, string>;
+    $fn:"run_frame"(&mut $self) -> Result[void, string];
 }
 
 # Immediate-Mode UI ("Dear ImGui"-style per-frame zero-retained-tree builder)
@@ -82,23 +82,23 @@ $class: "ColorAndFontStudio" {
 $struct: FileDialogFilter { string label; $list<string> extensions; }
 
 $class: "NativeShell" {
-    $fn:"set_menubar"($list<string> top_menu_json) -> Result<void, string>;
+    $fn:"set_menubar"($list<string> top_menu_json) -> Result[void, string];
     $fn:"show_open_file_dialog"(string title, $list<FileDialogFilter> filters, bool allow_multi) -> Option<$list<string>>;
-    $fn:"clipboard_read_text"() -> Result<string, string>;
-    $fn:"clipboard_write_text"(string text) -> Result<void, string>;
-    $fn:"register_global_hotkey"(string chord, $fn() -> void on_trigger) -> Result<u64, string>;
+    $fn:"clipboard_read_text"() -> Result[string, string];
+    $fn:"clipboard_write_text"(string text) -> Result[void, string];
+    $fn:"register_global_hotkey"(string chord, $fn() -> void on_trigger) -> Result[u64, string];
     $fn:"attach_ime_cursor_rect"(u64 window_id, GuiRect caret_rect) -> void;
 }
 
 $class: "NativeTray" {
-    $fn:"create"(string tooltip, string icon_png_path) -> Result<NativeTray, string>;
+    $fn:"create"(string tooltip, string icon_png_path) -> Result[NativeTray, string];
     $fn:"set_context_menu"(&mut $self, $list<string> item_labels) -> void;
 }
 
 $enum: DesktopBundleTarget { MacOsAppDmg, WindowsMsix, LinuxAppImage, LinuxFlatpak }
 
 $class: "AppBundler" {
-    $fn:"package_bundle"(DesktopBundleTarget target, string binary_path, string manifest_toml, string out_dir) -> Result<string, string>;
+    $fn:"package_bundle"(DesktopBundleTarget target, string binary_path, string manifest_toml, string out_dir) -> Result[string, string];
 }
 ```
 
@@ -119,9 +119,9 @@ $struct: OverlayHudMetrics {
 }
 
 $class: "WidgetInspector" {
-    $fn:"open_detachable_window"(RetainedApp *target_app) -> Result<WidgetInspector, string>;
+    $fn:"open_detachable_window"(RetainedApp *target_app) -> Result[WidgetInspector, string];
     $fn:"pick_widget_at_cursor"(&$self, float32 x, float32 y) -> Option<GuiWidgetNode>;
-    $fn:"live_edit_property"(&mut $self, u64 widget_id, string prop_name, string new_val) -> Result<void, string>;
+    $fn:"live_edit_property"(&mut $self, u64 widget_id, string prop_name, string new_val) -> Result[void, string];
     $fn:"toggle_overdraw_heatmap"(&mut $self, bool enabled) -> void;
     $fn:"read_hud_metrics"($self_ref) -> OverlayHudMetrics;
 }
@@ -138,7 +138,7 @@ $struct: A11yIssue {
 }
 
 $class: "A11yTreeBridge" {
-    $fn:"sync_to_os_tree"(&GuiWidgetNode root) -> Result<void, string>;
+    $fn:"sync_to_os_tree"(&GuiWidgetNode root) -> Result[void, string];
     $fn:"audit_tree"(&GuiWidgetNode root) -> $list<A11yIssue>;
 }
 
@@ -175,7 +175,7 @@ $class: "SnapshotHarness" {
 
 ```vetra
 $@Hod: "vmem_tier"($tier1_vram)
-$fn: "audit_gui_frame_pipeline"(RetainedApp *app, string golden_png) -> Result<OverlayHudMetrics, string> {
+$fn: "audit_gui_frame_pipeline"(RetainedApp *app, string golden_png) -> Result[OverlayHudMetrics, string] {
     $pl: (serial, SIME) {
         $stage: "sync_accessibility_and_layout_boxes" {
             # Verify zero overlapping bounds and sync OS UIA/AT-SPI2 tree

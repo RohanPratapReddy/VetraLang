@@ -260,7 +260,7 @@ $nano_routine: "pinned_irq_poll"(HardwareRegister status_reg) -> uint32 {
     dis-en intr;
     $var: uint32 val <- status_reg.read_volatile();
     en intr;
-    ret val;
+    $ret val;
 }
 ```
 
@@ -306,7 +306,7 @@ Vetra unifies operating system process orchestration, hardware accelerators, and
 ## 6. Formal Process Lifecycle State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Process State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Process State Machine Phase (E4001 compliance)
 $struct: $state_proc_idle {
     $field: timestamp: u64
 }
@@ -381,18 +381,18 @@ $stmac: AsyncProcessLifecycleFSM {
 
 ```vetra
 $fn:"launch_accelerator_with_mmio_gate"(u64 desc_addr, u32 device_id) -> Result[$handle[u64], ProcError] {
-    // 1. Minimal Backend-Necessary Sync Gate: mask local IRQ + MMIO memory barrier
+    # 1. Minimal Backend-Necessary Sync Gate: mask local IRQ + MMIO memory barrier
     dis-en intr;
     __mmio_barrier_sync__(desc_addr);
     en intr;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_dev" <- $async $fn:"await_device_irq"(u32 dev, u64 desc) -> u64 {
         $var: u64 status <- $intr_cycle.await_hw_completion(dev, desc);
-        ret status;
+        $ret status;
     }(device_id, desc_addr);
 
-    ret Ok("h_dev");
+    $ret Ok("h_dev");
 }
 ```
 
@@ -466,9 +466,9 @@ $async $fn:"monitor_and_checkpoint"($ref $process p, $ref $counter clk_ctr) -> R
     uint64 cycles = pmu_read(&clk_ctr);
     if (cycles >= 1000000) {
         uint64 epoch = $await proc_checkpoint(&p, "periodic_slot")?;
-        ret Ok(epoch);
+        $ret Ok(epoch);
     }
-    ret Ok(0);
+    $ret Ok(0);
 }
 ```
 

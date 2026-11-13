@@ -412,7 +412,7 @@ $fn: preprocess_tabular_and_text(
     # 2. Text pipeline: 1-2 gram TF-IDF backed by $tree[u32] radix trie
     $var: TfidfVectorizer tfidf <- TfidfVectorizer::new(true, (1u, 2u), Some(10000u), true);
     $var: SparseMat[float64] X_text <- tfidf.fit_transform(&docs);
-    ret Ok((X_scaled, X_text));
+    $ret Ok((X_scaled, X_text));
 }
 ```
 

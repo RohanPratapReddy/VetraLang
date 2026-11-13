@@ -94,7 +94,7 @@ bb_false:
   br label %bb_join
 
 bb_join:
-  ret void
+  $ret void
 ```
 
 ## 2. First-Class Domain Representations in IR
@@ -672,23 +672,23 @@ Unlike single-pass top-down compilers (such as traditional C) that fail unless e
 3. **Best-Practice Declaration Convention**: Even when `__par_dep__ <- "on"`, **placing independent definitions (`$const`, `$enum`, `$struct`, base `$trait`/`$cls`, leaf `$fn`) at the top and dependent functions/entrypoints at the bottom remains Vetra's strongly recommended Best Practice**—yielding zero Worker-2 synchronization stalls, cleaner architectural readability, and 100% compatibility with strict `__par_dep__ <- "off"` profiles.
 
 ```vetra
-// Top-level Phase-0 Toggle (default: "on", slight Delta: 64 tokens)
+# Top-level Phase-0 Toggle (default: "on", slight Delta: 64 tokens)
 __par_dep__   <- "on"
 __dep_delta__ <- 64u
 
-// Dependent function at TOP calling dependent class/struct/fn defined at BOTTOM (Valid!)
+# Dependent function at TOP calling dependent class/struct/fn defined at BOTTOM (Valid!)
 $fn:"dispatch_top"(SensorNode n) -> u64 {
     $var: MetricAccumulator acc <- MetricAccumulator::new()
     $ret acc.accumulate_helper(n.reading_id)
 }
 
 $cls: "MetricAccumulator" {
-    $static $method: "new"() -> MetricAccumulator { ret MetricAccumulator {}; }
-    $mtd:"accumulate_helper"($self_ref, u64 v) -> u64 { ret leaf_hash(v); }
+    $static $method: "new"() -> MetricAccumulator { $ret MetricAccumulator {}; }
+    $mtd:"accumulate_helper"($self_ref, u64 v) -> u64 { $ret leaf_hash(v); }
 }
 
 $struct: SensorNode { u64 reading_id; }
-$fn:"leaf_hash"(u64 x) -> u64 { ret x ^ 0x9E37_79B9u64; }
+$fn:"leaf_hash"(u64 x) -> u64 { $ret x ^ 0x9E37_79B9u64; }
 ```
 
 ## 1. Formal Dual-Worker Scheduler State Machine (`compiler_dual_delta_fsm`)
@@ -746,7 +746,7 @@ The Vetra Compilation Engine operates as a **Hyper-Async multi-stage compilation
 ## 6. Formal Asynchronous Compiler State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Compiler State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Compiler State Machine Phase (E4001 compliance)
 $struct: $state_acomp_idle {
     $field: timestamp: u64
 }
@@ -816,18 +816,18 @@ $stmac: AsyncCompilerPipelineFSM {
 
 ```vetra
 $fn:"compile_module_graph_hyper_async"($ref ModuleGraph dag) -> Result[$handle[BinaryArtifact], CompileError] {
-    // 1. Minimal Internal Sync Gate: verify acyclic module DAG before parallel dispatch
+    # 1. Minimal Internal Sync Gate: verify acyclic module DAG before parallel dispatch
     __comp_verify_dag_acyclic_sync__(&dag)?;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_build" <- $async $fn:"async_parallel_compile"($ref ModuleGraph g) -> Result[BinaryArtifact, CompileError] {
         Vec[$handle[ObjectUnit]] units <- __comp_dispatch_modules_async__(g);
         Vec[ObjectUnit] linked <- $intr_cycle.await_all(units)?;
-        // 3. Minimal Backend-Necessary Sync Gate: deterministic final link-edit emit
-        ret Ok(__comp_link_emit_sync__(&linked)?);
+        # 3. Minimal Backend-Necessary Sync Gate: deterministic final link-edit emit
+        $ret Ok(__comp_link_emit_sync__(&linked)?);
     }(dag);
 
-    ret Ok("h_build");
+    $ret Ok("h_build");
 }
 ```
 

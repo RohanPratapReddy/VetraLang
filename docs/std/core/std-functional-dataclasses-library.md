@@ -212,7 +212,7 @@ $cls: $name <- "Point2D" {
 
 $@ lru_cache(maxsize <- 64u)
 $fn:"norm_sq"(Point2D p) -> f64 {
-    ret (p.x * p.x) + (p.y * p.y);
+    $ret (p.x * p.x) + (p.y * p.y);
 }
 ```
 

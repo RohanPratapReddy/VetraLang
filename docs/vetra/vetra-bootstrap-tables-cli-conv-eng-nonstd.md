@@ -138,9 +138,9 @@ $stmac: $CliConvEngNonstdBootstrapFSM {
 
 ```vetra
 $fn:"verify_ccen_lowering_order"(bool conv_ok, bool eng_ok, bool cli_ok) -> Result[bool, str] {
-    if (!conv_ok) { ret Err("conventions_must_lower_before_engines"); }
-    if (!eng_ok)  { ret Err("engines_must_lower_before_cli"); }
-    ret Ok(cli_ok);
+    if (!conv_ok) { $ret Err("conventions_must_lower_before_engines"); }
+    if (!eng_ok)  { $ret Err("engines_must_lower_before_cli"); }
+    $ret Ok(cli_ok);
 }
 ```
 

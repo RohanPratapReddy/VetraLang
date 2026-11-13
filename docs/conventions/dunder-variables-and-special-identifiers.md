@@ -105,11 +105,11 @@ $cls:$name <- "SecureLedgerAccount" {
 
     # Internal helper callable via $cslf inside class methods only (Rule 2 suffix _$):
     $mtd: $name <- "verify_salt_$"() -> bool {
-        ret ($cslf.audit_salt_$ != 0) && ($cslf.$_root_seed_$ != 0);
+        $ret ($cslf.audit_salt_$ != 0) && ($cslf.$_root_seed_$ != 0);
     }
 
     $mtd: $name <- "is_valid"() -> bool {
-        ret $cslf.verify_salt_$();   # VALID: internal $cslf call inside owning class
+        $ret $cslf.verify_salt_$();   # VALID: internal $cslf call inside owning class
     }
 }
 ```

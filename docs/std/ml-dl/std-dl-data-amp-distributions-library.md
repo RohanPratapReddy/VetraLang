@@ -335,7 +335,7 @@ $fn: vae_amp_step(
     scaler.step(opt);
     scaler.update(None);
     amp.$exit();
-    ret Ok(loss.item());
+    $ret Ok(loss.item());
 }
 ```
 

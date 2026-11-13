@@ -218,7 +218,7 @@ $fn: cluster_and_embed(&Mat[float64] X) -> Result[(Mat[float64], float64), MlErr
     $var: TSNE tsne <- TSNE::new(2u, 30.0, "barnes_hut", 500u);
     $var: Mat[float64] emb <- tsne.fit_transform(&X_10);
     $var: float64 tw <- trustworthiness(&X_10, &emb, 5u);
-    ret Ok((emb, tw));
+    $ret Ok((emb, tw));
 }
 ```
 

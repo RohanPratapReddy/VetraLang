@@ -356,7 +356,7 @@ $fn: train_fsdp_and_export($mut Module model, &TorchTensor[float32] sample_x) ->
     $var: ExportedProgram ep <- ExportedProgram::export_model(compiled, [sample_x], None);
     OnnxExporter::export(compiled, [sample_x], "artifacts/model.onnx", 18u, true, None)?;
     ProcessGroupOps::destroy_process_group();
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

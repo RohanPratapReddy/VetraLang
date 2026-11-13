@@ -234,8 +234,8 @@ The core language grammar is driven by an authoritative set of native keywords (
 $fn:"demo_control_flow"(i32 val) -> void {
     if (val > 10) {
         switch (val) {
-            case 11: { ret; }
-            case 12: { ret; }
+            case 11: { $ret; }
+            case 12: { $ret; }
         }
     } else {
         while (val < 10) {
@@ -252,7 +252,7 @@ $fn:"demo_low_level"(i32 a, i32 b) -> void {
 label: label_equal;
     hlt;
 label: label_end;
-    ret;
+    $ret;
 }
 
 # Dynamic & Virtual Memory Management (alloc, dealloc, malloc, valloc, vcalloc, page, vpage)
@@ -267,7 +267,7 @@ $fn:"demo_memory"() -> void {
 $async $fn:"fetch_remote_metric"() -> u64 {
     await $std::io::sleep(100);
     ack;
-    ret 42;
+    $ret 42;
 }
 
 # State Machine & Synchronization (statemachine, trigger, clock, counter)
@@ -551,7 +551,7 @@ $worker_pool: "packet_fabric_pool" {
 # 2. Tier 1 Nano-Routine (0-stack, GPR/SIMD register resident, 1-3 cycle dispatch)
 $nano_routine: "decode_hdr"(u64 raw_word) -> u32 {
     @inline;
-    ret (raw_word >&s 32) & 0xFFFF;
+    $ret (raw_word >&s 32) & 0xFFFF;
 }
 
 # 3. Tier 2 Micro-Routine (Stackless FSM coroutine for high-frequency parsing)
@@ -647,7 +647,7 @@ $cls: ($name <- "PacketEngine") {
 # D. Attach $@ onto a Function / Routine & State Machine ($stmac)
 $@ TimedTrace(label <- "PARSE_FN")
 $@ async_routine(MicroRoutine)
-$fn:"parse_one"(PacketItem p) -> uint32 { ret p.$len; }
+$fn:"parse_one"(PacketItem p) -> uint32 { $ret p.$len; }
 
 $struct: $state_fsm_uninit   { $id: 0; $name: "UNINIT";   $boot_seed: uint64; }
 $struct: $state_fsm_ready    { $id: 1; $name: "READY";    $queue_len: uint32; }

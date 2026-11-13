@@ -34,22 +34,22 @@ $struct: SocketAddr {
 }
 
 $class: "TcpStream" {
-    $fn:"connect"(SocketAddr addr) -> Result<TcpStream, string>;
-    $fn:"set_nodelay"(bool enable) -> Result<void, string>;
-    $fn:"read"(&mut $buf[u8] buffer) -> Result<u64, string>;
-    $fn:"write"(&$buf[u8] buffer) -> Result<u64, string>;
+    $fn:"connect"(SocketAddr addr) -> Result[TcpStream, string];
+    $fn:"set_nodelay"(bool enable) -> Result[void, string];
+    $fn:"read"(&mut $buf[u8] buffer) -> Result[u64, string];
+    $fn:"write"(&$buf[u8] buffer) -> Result[u64, string];
     $fn:"close"() -> void;
 }
 
 $class: "TcpListener" {
-    $fn:"bind"(SocketAddr addr) -> Result<TcpListener, string>;
-    $fn:"accept"() -> Result<(TcpStream, SocketAddr), string>;
+    $fn:"bind"(SocketAddr addr) -> Result[TcpListener, string];
+    $fn:"accept"() -> Result[(TcpStream, SocketAddr), string];
 }
 
 $class: "UdpSocket" {
-    $fn:"bind"(SocketAddr addr) -> Result<UdpSocket, string>;
-    $fn:"send_to"(&$buf[u8] data, SocketAddr target) -> Result<u64, string>;
-    $fn:"recv_from"(&mut $buf[u8] buffer) -> Result<(u64, SocketAddr), string>;
+    $fn:"bind"(SocketAddr addr) -> Result[UdpSocket, string];
+    $fn:"send_to"(&$buf[u8] data, SocketAddr target) -> Result[u64, string];
+    $fn:"recv_from"(&mut $buf[u8] buffer) -> Result[(u64, SocketAddr), string];
 }
 ```
 
@@ -60,27 +60,27 @@ $class: "UdpSocket" {
 ```vetra
 $class: "TlsStream" {
     $field: SSLSocket inner_ssl;
-    $fn:"read"(&mut $buf[u8] buffer) -> Result<u64, SSLError>;
-    $fn:"write"(&$buf[u8] buffer) -> Result<u64, SSLError>;
+    $fn:"read"(&mut $buf[u8] buffer) -> Result[u64, SSLError];
+    $fn:"write"(&$buf[u8] buffer) -> Result[u64, SSLError];
     $fn:"peer_certificate"($self_ref) -> Option<Certificate>;
     $fn:"alpn_protocol"($self_ref) -> Option<string>;
-    $fn:"export_keying_material"(&$buf[u8] label, usize len, Option<&$buf[u8]> context) -> Result<$buf[u8], SSLError>;
-    $fn:"shutdown"(&mut $self) -> Result<void, SSLError>;
+    $fn:"export_keying_material"(&$buf[u8] label, usize len, Option<&$buf[u8]> context) -> Result[$buf[u8], SSLError];
+    $fn:"shutdown"(&mut $self) -> Result[void, SSLError];
 }
 
 $class: "TlsConnector" {
     $static $method: "from_ssl_context"(SSLContext ctx) -> TlsConnector;
-    $mtd:"connect"($self_ref, TcpStream stream, string server_hostname) -> Result<TlsStream, SSLError>;
+    $mtd:"connect"($self_ref, TcpStream stream, string server_hostname) -> Result[TlsStream, SSLError];
 }
 
 $class: "TlsAcceptor" {
     $static $method: "from_ssl_context"(SSLContext ctx) -> TlsAcceptor;
-    $mtd:"accept"($self_ref, TcpStream stream) -> Result<TlsStream, SSLError>;
+    $mtd:"accept"($self_ref, TcpStream stream) -> Result[TlsStream, SSLError];
 }
 
-// ==========================================
-// 2C. Python socket & socketserver Stdlib Parity ($std::net::socket)
-// ==========================================
+# ==========================================
+# 2C. Python socket & socketserver Stdlib Parity ($std::net::socket)
+# ==========================================
 $enum: AddressFamily { AF_UNSPEC, AF_INET, AF_INET6, AF_UNIX, AF_PACKET, AF_NETLINK }
 $enum: SocketKind    { SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_RDM, SOCK_SEQPACKET }
 $enum: MsgFlags      { MSG_PEEK, MSG_OOB, MSG_DONTWAIT, MSG_WAITALL }
@@ -95,17 +95,17 @@ $struct: AddrInfo {
 }
 
 $cls: "Socket" {
-    $static $method: "new"(AddressFamily family <- AddressFamily::AF_INET, SocketKind kind <- SocketKind::SOCK_STREAM, u32 proto <- 0u32) -> Result<Socket, SocketTimeoutError>;
-    $mtd:"bind"(&mut self, SocketAddr addr) -> Result<void, SocketTimeoutError>;
-    $mtd:"listen"(&mut self, i32 backlog <- 128) -> Result<void, SocketTimeoutError>;
-    $mtd:"accept"(&mut self) -> Result<(Socket, SocketAddr), SocketTimeoutError>;
-    $mtd:"connect"(&mut self, SocketAddr addr) -> Result<void, SocketTimeoutError>;
+    $static $method: "new"(AddressFamily family <- AddressFamily::AF_INET, SocketKind kind <- SocketKind::SOCK_STREAM, u32 proto <- 0u32) -> Result[Socket, SocketTimeoutError];
+    $mtd:"bind"(&mut self, SocketAddr addr) -> Result[void, SocketTimeoutError];
+    $mtd:"listen"(&mut self, i32 backlog <- 128) -> Result[void, SocketTimeoutError];
+    $mtd:"accept"(&mut self) -> Result[(Socket, SocketAddr), SocketTimeoutError];
+    $mtd:"connect"(&mut self, SocketAddr addr) -> Result[void, SocketTimeoutError];
     $mtd:"connect_ex"(&mut self, SocketAddr addr) -> i32;
-    $mtd:"send"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result<usize, SocketTimeoutError>;
-    $mtd:"sendall"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result<void, SocketTimeoutError>;
-    $mtd:"recv"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result<$buf[u8], SocketTimeoutError>;
-    $mtd:"recvfrom"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result<($buf[u8], SocketAddr), SocketTimeoutError>;
-    $mtd:"sendto"(&mut self, &$buf[u8] data, SocketAddr addr) -> Result<usize, SocketTimeoutError>;
+    $mtd:"send"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[usize, SocketTimeoutError];
+    $mtd:"sendall"(&mut self, &$buf[u8] data, u32 flags <- 0u32) -> Result[void, SocketTimeoutError];
+    $mtd:"recv"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result[$buf[u8], SocketTimeoutError];
+    $mtd:"recvfrom"(&mut self, usize bufsize, u32 flags <- 0u32) -> Result[($buf[u8], SocketAddr), SocketTimeoutError];
+    $mtd:"sendto"(&mut self, &$buf[u8] data, SocketAddr addr) -> Result[usize, SocketTimeoutError];
     $mtd:"setsockopt"(&mut self, SocketOptionLevel level, u32 optname, i32 value) -> Result[void, string];
     $mtd:"getsockopt"($self_ref, SocketOptionLevel level, u32 optname) -> Result[i32, string];
     $mtd:"settimeout"(&mut self, Option[f64] timeout_secs) -> void;
@@ -120,9 +120,9 @@ $cls: "ThreadingTCPServer" { $static $method: "new"(SocketAddr addr, Any handler
 $trait: StreamRequestHandler   { $fn:"handle"(&mut self) -> void; }
 $trait: DatagramRequestHandler { $fn:"handle"(&mut self) -> void; }
 
-$fn:"create_connection"(SocketAddr addr, Option[f64] timeout <- None, Option[SocketAddr] source_address <- None) -> Result<Socket, SocketTimeoutError>;
-$fn:"create_server"(SocketAddr addr, AddressFamily family <- AddressFamily::AF_INET, i32 backlog <- 128, bool reuse_port <- false) -> Result<Socket, string>;
-$fn:"socketpair"(AddressFamily family <- AddressFamily::AF_UNIX, SocketKind kind <- SocketKind::SOCK_STREAM) -> Result<(Socket, Socket), string>;
+$fn:"create_connection"(SocketAddr addr, Option[f64] timeout <- None, Option[SocketAddr] source_address <- None) -> Result[Socket, SocketTimeoutError];
+$fn:"create_server"(SocketAddr addr, AddressFamily family <- AddressFamily::AF_INET, i32 backlog <- 128, bool reuse_port <- false) -> Result[Socket, string];
+$fn:"socketpair"(AddressFamily family <- AddressFamily::AF_UNIX, SocketKind kind <- SocketKind::SOCK_STREAM) -> Result[(Socket, Socket), string];
 $fn:"getaddrinfo"(str host, u16 port, AddressFamily family <- AddressFamily::AF_UNSPEC) -> Result[$list[AddrInfo], string];
 $fn:"getnameinfo"(SocketAddr sockaddr, i32 flags <- 0) -> Result[(str, str), string];
 $fn:"getfqdn"(Option[str] name <- None) -> str;
@@ -135,9 +135,9 @@ $fn:"htons"(u16 x) -> u16;
 $fn:"ntohl"(u32 x) -> u32;
 $fn:"ntohs"(u16 x) -> u16;
 
-// ==========================================
-// 2D. Twisted Event-Driven Networking ($std::net::twisted)
-// ==========================================
+# ==========================================
+# 2D. Twisted Event-Driven Networking ($std::net::twisted)
+# ==========================================
 $cls: "TwistedFailure" { $field: str error_type; $field: str message; $mtd:"getErrorMessage"($self_ref) -> str; }
 
 $cls: "Deferred"[T] {
@@ -188,9 +188,9 @@ $cls: "SelectReactor" { $static $method: "new"() -> Reactor; }
 $cls: "EpollReactor"  { $static $method: "new"() -> Reactor; }
 $cls: "IOCPReactor"   { $static $method: "new"() -> Reactor; }
 
-// ==========================================
-// 2E. Scapy Packet Manipulation, Crafting & Sniffing ($std::net::scapy)
-// ==========================================
+# ==========================================
+# 2E. Scapy Packet Manipulation, Crafting & Sniffing ($std::net::scapy)
+# ==========================================
 $trait: Packet {
     $fn:"build"(&self) -> $buf[u8];
     $fn:"show"(&self) -> str;
@@ -266,7 +266,7 @@ $class: "DpdkPort" {
     $field: $buf[u8] rx_ring;
     $field: $buf[u8] tx_ring;
 
-    $fn:"init"(u16 port, u16 rx_queues, u16 tx_queues) -> Result<DpdkPort, string>;
+    $fn:"init"(u16 port, u16 rx_queues, u16 tx_queues) -> Result[DpdkPort, string];
     $fn:"burst_rx"(&mut $arr[DpdkPacketHeader, [32]] packets) -> u16;
     $fn:"burst_tx"(&$arr[DpdkPacketHeader, [32]] packets) -> u16;
 }
@@ -354,7 +354,7 @@ Adds native Go-style `$netpoller` multiplexing and hardware DPDK parallel `$nano
 ```vetra
 $class: "AsyncNetPoller" {
     $attr: backend: string;   # "io_uring" | "epoll" | "dpdk_pmd"
-    $method: "poll_once"(uint32 timeout_us) -> uint32 { ret 0; }
+    $method: "poll_once"(uint32 timeout_us) -> uint32 { $ret 0; }
 }
 
 $class: "RoutinePerConnectionServer" {
@@ -413,12 +413,12 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.net" get { "TcpListener", "SocketAddr", "RoutinePerConnectionServer" }
 
-$fn:"start_edge_ingress"() -> Result<void, string> {
+$fn:"start_edge_ingress"() -> Result[void, string] {
     $var: SocketAddr addr <- SocketAddr { ipv4_or_v6: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], port: 8443, is_ipv6: false };
     $var: TcpListener listener <- TcpListener.bind(addr)?;
     $var: RoutinePerConnectionServer srv <- RoutinePerConnectionServer { worker_pool_name: "net_p1", max_concurrent_routines: 65536 };
     srv.serve(listener);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

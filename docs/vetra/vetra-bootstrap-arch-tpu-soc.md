@@ -150,10 +150,10 @@ $stmac: $TpuSocBootstrapFSM {
 
 ```vetra
 $fn:"select_soc_coprocessor"(bool has_tpu, bool has_amx, bool has_hvx) -> str {
-    if (has_tpu) { ret "tpu_mxu"; }
-    if (has_amx) { ret "apple_amx_ane"; }
-    if (has_hvx) { ret "hexagon_hvx_1024"; }
-    ret "cpu_neon_fallback";
+    if (has_tpu) { $ret "tpu_mxu"; }
+    if (has_amx) { $ret "apple_amx_ane"; }
+    if (has_hvx) { $ret "hexagon_hvx_1024"; }
+    $ret "cpu_neon_fallback";
 }
 ```
 

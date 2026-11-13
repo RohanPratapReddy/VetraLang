@@ -372,7 +372,7 @@ at $env:$path::$default <- "std.transforms" get .
 
 # Square wave continuous Fourier series on period T = 2.0 with Lanczos Gibbs smoothing
 $var: FourierSeriesCoeffs fs <- compute_fourier_series(
-    fn(float64 t) -> float64 { ret (t < 1.0) ? 1.0 : -1.0; },
+    fn(float64 t) -> float64 { $ret (t < 1.0) ? 1.0 : -1.0; },
     period_T <- 2.0, max_harmonics <- 31
 );
 $var: float64 smoothed <- fs.synthesize(0.02, GibbsFilter::LanczosSigma);
@@ -395,7 +395,7 @@ plan.inverse(&spectrum, &mut roundtrip_out);
 # Real-time streaming FIR room-reverb convolution inside a SIMD $pipeline ($pl)
 $var: OverlapSaveConvolver conv <- OverlapSaveConvolver::new(&room_impulse_ir, block_size <- 1024)?;
 $pipeline: ($name <- "dsp_fft_filter_pl"; $threading <- SIME; $pipelining <- parallel) {
-    $stage: "convolve" <- fn($arr[float64] chunk) -> $arr[float64] { ret conv.process_block(&chunk); };
+    $stage: "convolve" <- fn($arr[float64] chunk) -> $arr[float64] { $ret conv.process_block(&chunk); };
 }
 $var: $arr[float64] wet_audio <- dry_audio_chunk |> dsp_fft_filter_pl;
 ```
@@ -416,7 +416,7 @@ assert(H_s.is_bibo_stable() === true);
 
 # 1. Exact continuous step response via Numerical Talbot Contour Inverse Laplace on s^-1 * H(s)
 $var: $arr[float64] step_t <- LaplaceSolver::inverse_numeric(
-    fn(cmplx-float64 s) -> cmplx-float64 { ret H_s.eval(s) / s; },
+    fn(cmplx-float64 s) -> cmplx-float64 { $ret H_s.eval(s) / s; },
     &t_grid, InvLaplaceMethod::TalbotContour
 );
 
@@ -426,7 +426,7 @@ assert(H_z.roc.contains_unit_circle() && H_z.jury_is_stable());
 
 $var: $arr[cmplx-float64] h_n_residue <- ZTransformSolver::inverse_rational(&H_z, 0, 127, InvZMethod::PartialFractionRoc);
 $var: $arr[cmplx-float64] h_n_contour <- ZTransformSolver::inverse_contour(
-    fn(cmplx-float64 z) -> cmplx-float64 { ret H_z.eval(z); }, contour_radius_R <- 1.0, 0, 127
+    fn(cmplx-float64 z) -> cmplx-float64 { $ret H_z.eval(z); }, contour_radius_R <- 1.0, 0, 127
 );
 ```
 
@@ -435,7 +435,7 @@ $var: $arr[cmplx-float64] h_n_contour <- ZTransformSolver::inverse_contour(
 at $env:$path::$default <- "std.transforms" get .
 
 $var: $arr[cmplx-float64] analytic <- hilbert_analytic(&am_fm_sensor);
-$var: $arr[float64] inst_envelope <- analytic.map(fn(cmplx-float64 v) { ret v.abs(); });
+$var: $arr[float64] inst_envelope <- analytic.map(fn(cmplx-float64 v) { $ret v.abs(); });
 
 $var: ($arr[float64] ll, $arr[float64] lh, $arr[float64] hl, $arr[float64] hh) <-- dwt_2d(&img_slab, "db4");
 $var: $arr[float64] sinogram <- radon(&phantom_256x256, &theta_180_deg);

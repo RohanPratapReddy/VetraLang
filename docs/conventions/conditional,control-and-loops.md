@@ -137,12 +137,12 @@ target_speed <- (overheated) ? safe_speed : maximum_speed;
 ```vetra
 $fn: $name <- "validate_and_process"(buffer){
     # Guard clauses
-    if (buffer == null){ ret -1; }
-    if (buffer.length === 0){ ret 0; }
-    if (buffer.checksum !== compute_crc(buffer)){ ret -2; }
+    if (buffer == null){ $ret -1; }
+    if (buffer.length === 0){ $ret 0; }
+    if (buffer.checksum !== compute_crc(buffer)){ $ret -2; }
 
     # Core execution proceeds unnested
-    ret transform(buffer);
+    $ret transform(buffer);
 }
 ```
 
@@ -156,16 +156,16 @@ $fn: $name <- "validate_and_process"(buffer){
 switch (packet_header.op_code){
     case 0x01:
         handle_ping();
-        ret;
+        $ret;
     case 0x02:
         handle_data_sync();
-        ret;
+        $ret;
     case 0x0F:
         handle_shutdown();
-        ret;
+        $ret;
     else:                            # or default:
         handle_unknown_packet();
-        ret;
+        $ret;
 }
 ```
 
@@ -216,7 +216,7 @@ switch (log_level){
     case 1:
         enable_error_logging();
     else:
-        ret;
+        $ret;
 }
 ```
 
@@ -330,7 +330,7 @@ for idx from 0 to 1000 {
     if (idx > 500){
         break;                       # terminate loop
     }
-    yield idx;                       # yield value to consumer pipeline
+    $yld idx;                       # yield value to consumer pipeline
 }
 ```
 
@@ -368,13 +368,13 @@ jn label_negative_drift;
 
 # Execution paths
 label label_exact_match;
-    ret "EXACT";
+    $ret "EXACT";
 
 label label_underflow_detected;
-    ret "UNDERFLOW";
+    $ret "UNDERFLOW";
 
 label label_negative_drift;
-    ret "NEGATIVE";
+    $ret "NEGATIVE";
 ```
 
 ## 3. Unconditional Jumps (jmp, goto, label)
@@ -392,7 +392,7 @@ label skip_payload;
     log("Payload bypassed.");
 
 label finish;
-    ret;
+    $ret;
 ```
 
 ## 4. Subroutine Call Stack Operations (call, ret)
@@ -406,7 +406,7 @@ log("Hash computed.");
 
 label compute_fast_hash;
     hash_reg = crc32(input_buf);
-    ret;
+    $ret;
 ```
 
 ## 5. Execution Halting & Core Control (hlt)
@@ -524,26 +524,26 @@ $cl: $name <- "ingress_traffic_rules"{
     # Priority arbitration
     switch (packet.priority){
         case 0:
-            ret "FAST_PATH";
+            $ret "FAST_PATH";
         case 1:
-            ret "STANDARD_PATH";
+            $ret "STANDARD_PATH";
         case 2:
-            ret "BULK_PATH";
+            $ret "BULK_PATH";
         else:
-            ret "DROP";
+            $ret "DROP";
     }
 
     # Anomaly detection guard
     if (packet.size >> max_expected_size){
         trigger packet_quarantine;
-        ret "QUARANTINE";
+        $ret "QUARANTINE";
     }
 
     # Exact threshold verification
     if (packet.checksum === expected_checksum){
-        ret "VALID";
+        $ret "VALID";
     } else {
-        ret "INVALID";
+        $ret "INVALID";
     }
 }
 ```
@@ -554,7 +554,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ```vetra
 @cl: "ingress_traffic_rules".add{
     case 3:
-        ret "BACKGROUND_TELEMETRY";
+        $ret "BACKGROUND_TELEMETRY";
 }
 ```
 
@@ -562,7 +562,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ```vetra
 @cl: "ingress_traffic_rules".chg{
     switch (packet.priority){
-        case 0: ret "ULTRA_LOW_LATENCY_PATH";
+        case 0: $ret "ULTRA_LOW_LATENCY_PATH";
     }
 }
 ```
@@ -578,7 +578,7 @@ $cl: $name <- "ingress_traffic_rules"{
 ```vetra
 $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 @cl: "ingress_traffic_rules"{
-    case 0: ret "PRIORITY_OVERRIDE";
+    case 0: $ret "PRIORITY_OVERRIDE";
 }
 ```
 
@@ -587,7 +587,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @cl: "ingress_traffic_rules"{
-    case 0: ret "NAMESPACED_OVERRIDE";
+    case 0: $ret "NAMESPACED_OVERRIDE";
 }
 ```
 
@@ -602,9 +602,9 @@ $pl: ($name <- "routed_data_pl"; $threading <- SIME){
     $stage: 1 <- $routine:"route_stage"(packet){
         decision = ingress_traffic_rules.evaluate(packet);
         if (decision === "DROP"){
-            ret null;
+            $ret null;
         }
-        ret packet;
+        $ret packet;
     };
 }
 
@@ -639,11 +639,11 @@ $bulk: ($name <- "sise_deterministic_flow"; $model <- SISE){
 
     $stage: 1 <- $routine:"process_telemetry"(packet){
         if (packet.id === 0){
-            ret handle_header(packet);
+            $ret handle_header(packet);
         } else if (packet.id > 1000){
-            ret handle_extended(packet);
+            $ret handle_extended(packet);
         } else {
-            ret handle_standard(packet);
+            $ret handle_standard(packet);
         }
     };
 }
@@ -665,7 +665,7 @@ $bulk: ($name <- "vector_predication_engine"; $model <- SIME){
             data = max_val;          # active only for lanes where else-if condition is true
         }
 
-        ret data;
+        $ret data;
     }
 }
 ```
@@ -714,7 +714,7 @@ $bulk: ($name <- "mime_orchestrated_flow"; $model <- MIME){
     $handle: "h_filter" <- $async $fn:"filter_step"(chunk){
         result = chunk |> processing_pipeline;
         ack "h_filter";
-        ret result;
+        $ret result;
     };
 
     $handle: "h_egress" <- $async $fn:"egress_step"(){

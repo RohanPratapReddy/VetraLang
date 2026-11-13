@@ -78,7 +78,7 @@ $class: "CommandBuilder" {
     $fn:"arg"($self, ArgDef a) -> CommandBuilder;
     $fn:"group"($self, ArgGroup g) -> CommandBuilder;
     $fn:"subcommand"($self, CommandBuilder sub) -> CommandBuilder;
-    $fn:"parse_args"($self_ref, $list<string> argv) -> Result<ParsedMatches, Diagnostic>;
+    $fn:"parse_args"($self_ref, $list<string> argv) -> Result[ParsedMatches, Diagnostic];
     $fn:"suggest_typo"(string unknown_token, $list<string> candidates) -> Option<string>; # Damerau-Levenshtein
 }
 ```
@@ -107,7 +107,7 @@ $enum: ExitCode {
 
 $class: "LayeredConfig" {
     # Resolves with strict priority: CliFlag > EnvVar > ProjectFile (.toml/.yaml) > UserConfig > Default
-    $fn:"resolve"(string app_name, &ParsedMatches matches, Option<string> project_cfg_path) -> Result<$map<string, string>, string>;
+    $fn:"resolve"(string app_name, &ParsedMatches matches, Option<string> project_cfg_path) -> Result[$map<string, string>, string];
 }
 
 $class: "CliDocGen" {
@@ -165,20 +165,20 @@ $class: "DiffPrinter" {
     $fn:"side_by_side"(string old_text, string new_text, u16 terminal_width) -> string;
 }
 
-$fn:"open_pager"(string content, string fallback_pager) -> Result<void, string>;
+$fn:"open_pager"(string content, string fallback_pager) -> Result[void, string];
 ```
 
 ## 2. Interactive Prompts (`Input`, `Password`, `Confirm`, `Select`, `MultiSelect`, `FuzzySelect`)
 
 ```vetra
 $class: "Prompt" {
-    $fn:"input"(string label, Option<string> default_val, $fn(string) -> Result<void, string> validate) -> Result<string, string>;
-    $fn:"password"(string label, bool show_asterisks) -> Result<string, string>;
-    $fn:"confirm"(string label, bool default_yes) -> Result<bool, string>;
-    $fn:"select"(string label, $list<string> options, u32 default_idx) -> Result<u32, string>;
-    $fn:"multi_select"(string label, $list<string> options, $list<u32> defaults) -> Result<$list<u32>, string>;
-    $fn:"fuzzy_select"(string label, $list<string> options) -> Result<u32, string>;
-    $fn:"edit_in_external_editor"(string initial_text, string extension) -> Result<string, string>;
+    $fn:"input"(string label, Option<string> default_val, $fn(string) -> Result[void, string] validate) -> Result[string, string];
+    $fn:"password"(string label, bool show_asterisks) -> Result[string, string];
+    $fn:"confirm"(string label, bool default_yes) -> Result[bool, string];
+    $fn:"select"(string label, $list<string> options, u32 default_idx) -> Result[u32, string];
+    $fn:"multi_select"(string label, $list<string> options, $list<u32> defaults) -> Result[$list<u32>, string];
+    $fn:"fuzzy_select"(string label, $list<string> options) -> Result[u32, string];
+    $fn:"edit_in_external_editor"(string initial_text, string extension) -> Result[string, string];
 }
 ```
 
@@ -212,7 +212,7 @@ $class: "ReplEditor" {
     $fn:"new"(string prompt_str, EditMode mode, Option<string> history_file) -> ReplEditor;
     $fn:"set_highlighter"(&mut $self, $fn(string) -> string ansi_highlight_fn) -> void;
     $fn:"set_completer"(&mut $self, $fn(string, u32) -> $list<string> complete_fn) -> void;
-    $fn:"read_line"(&mut $self) -> Result<Option<string>, string>; # None on Ctrl+D EOF
+    $fn:"read_line"(&mut $self) -> Result[Option<string>, string]; # None on Ctrl+D EOF
 }
 ```
 
@@ -229,7 +229,7 @@ $test: "cli_parser_typo_and_completions" {
         .arg(ArgDef { id: "verbose", short_name: Some('v'), long_name: Some("verbose"), action: ArgAction::Count, .. })
         .subcommand(CommandBuilder::new("flash").about("Flash target device"));
 
-    $var: Result<ParsedMatches, Diagnostic> bad <- app.parse_args(["flsh"]);
+    $var: Result[ParsedMatches, Diagnostic] bad <- app.parse_args(["flsh"]);
     assert_true(bad.is_err());
     assert_eq(CommandBuilder::suggest_typo("flsh", ["flash", "build"]), Some("flash"));
 

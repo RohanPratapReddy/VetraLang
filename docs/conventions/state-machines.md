@@ -531,7 +531,7 @@ $pl: ($name <- "controller_pipeline"; $threading <- SIME){
     $stage: 1 <- $routine:"monitor_stage"(raw_signals){
         clock power_sequencer;
         current_state = power_sequencer.$state;
-        ret (raw_signals, current_state);
+        $ret (raw_signals, current_state);
     };
 }
 ```
@@ -559,7 +559,7 @@ $bulk: ($name <- "parallel_fsm_grid"; $model <- SIME){
     $kernel: $fn:"step_agents"(Arr[$struct:FsmReadyState:4096] states, Arr[int32:4096] inputs){
         # Parallel clock tick across all 4096 state machine instances
         clock states;
-        ret states;
+        $ret states;
     }
 }
 ```
@@ -826,7 +826,7 @@ $stmac: ($name <- "tensor_graph_lifecycle_fsm"; $model <- "finite-state-machines
 To maintain the fundamental state-machine struct invariant (`E4001`), the iterative decomposition and polynomial solving pipelines ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)) define every lifecycle phase as an individual `$struct: $state_*`:
 
 ```vetra
-// Explicit Structs for Each Individual Solver State (E4001 compliance)
+# Explicit Structs for Each Individual Solver State (E4001 compliance)
 $struct: $state_solver_init {
     $field: problem_dim: u32,
     $field: tolerance: f64
@@ -853,11 +853,11 @@ $struct: $state_solver_converged {
 }
 
 $struct: $state_solver_faulted {
-    $field: error_code: u32, // E9104 (ERR_MAT_SINGULAR) or E9108 (ERR_POLY_ZERO_DIVISOR)
+    $field: error_code: u32, # E9104 (ERR_MAT_SINGULAR) or E9108 (ERR_POLY_ZERO_DIVISOR)
     $field: failure_reason: str
 }
 
-// Formal State Machine Orchestrating the Spectral / Polynomial Pipeline
+# Formal State Machine Orchestrating the Spectral / Polynomial Pipeline
 $stmac: ($name <- "spectral_polynomial_solver_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_solver_init;
 

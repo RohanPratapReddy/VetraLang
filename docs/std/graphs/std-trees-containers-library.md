@@ -278,7 +278,7 @@ $cls: "MinMaxHeap"[T: Comparable] {
 
 $cls: "RadixHeap"[K: UnsignedIntegral, V] {                             # Monotone integer priority queue O(1) amortized
     $mtd:"push"(&mut self, K key, V val) -> void;                       # Requires key >= last_popped_key
-    $mtd:"pop_min"(&mut self) -> Result<(K, V), HeapUnderflowError>;
+    $mtd:"pop_min"(&mut self) -> Result[(K, V), HeapUnderflowError];
 }
 ```
 
@@ -659,7 +659,7 @@ $fn: persistent_and_crypto_tree_demo() -> Result[void, MerkleProofVerificationEr
     $var: DisjointSetForest dsu <- DisjointSetForest::with_size(4u64);
     dsu.union_sets(0u64, 1u64).unwrap();
     assert_eq(dsu.num_components(), 3u64);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

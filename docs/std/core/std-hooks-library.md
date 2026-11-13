@@ -305,7 +305,7 @@ at $env:$path::$default <- "std.hooks" get .
 $var: HookGuard guard <- HookGuard::new();
 $var: RemovableHandle h_fwd <- register_forward_hook(attn_layer, ($ref mod, $ref inp, $ref out) => {
     # Inspect activation norms without mutating forward output
-    ret None;
+    $ret None;
 }, false, false, false);
 guard.track(h_fwd);
 

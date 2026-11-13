@@ -89,8 +89,8 @@ $stmac: $BackendDevGraphBootstrapFSM {
 
 ```vetra
 $fn:"verify_bdg_stage_ready"(bool core_ready, bool net_ready, bool gpu_stub_ok) -> Result[bool, str] {
-    if (!core_ready || !net_ready) { ret Err("missing_core_or_net_stage1"); }
-    ret Ok(gpu_stub_ok);
+    if (!core_ready || !net_ready) { $ret Err("missing_core_or_net_stage1"); }
+    $ret Ok(gpu_stub_ok);
 }
 ```
 

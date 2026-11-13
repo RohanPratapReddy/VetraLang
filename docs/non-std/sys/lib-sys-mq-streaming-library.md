@@ -35,9 +35,9 @@ $struct: MessageEnvelope {
 }
 
 $class: "MessageQueueClient" {
-    $fn:"connect"(string broker_uri) -> Result<MessageQueueClient, string>;
-    $fn:"publish"(string topic, MessageEnvelope message) -> Result<void, string>;
-    $fn:"subscribe"(string topic_pattern, fn(MessageEnvelope) -> bool callback) -> Result<void, string>;
+    $fn:"connect"(string broker_uri) -> Result[MessageQueueClient, string];
+    $fn:"publish"(string topic, MessageEnvelope message) -> Result[void, string];
+    $fn:"subscribe"(string topic_pattern, fn(MessageEnvelope) -> bool callback) -> Result[void, string];
     $fn:"acknowledge"(string message_id) -> void;
     $fn:"reject"(string message_id, bool requeue_to_dlq) -> void;
 }
@@ -63,9 +63,9 @@ $class: "EventStreamPartition" {
     $field: u32 partition_id;
     $field: u64 high_watermark;
 
-    $fn:"append"(string key, $buf[u8] value) -> Result<u64, string>;
+    $fn:"append"(string key, $buf[u8] value) -> Result[u64, string];
     $fn:"read_from_offset"(u64 start_offset, u32 max_records) -> $list<StreamRecord>;
-    $fn:"commit_offset"(string consumer_group, u64 offset) -> Result<void, string>;
+    $fn:"commit_offset"(string consumer_group, u64 offset) -> Result[void, string];
 }
 
 $class: "ConsumerGroupCoordinator" {
@@ -89,8 +89,8 @@ $struct: ScheduleJob {
 }
 
 $class: "DistributedScheduler" {
-    $fn:"schedule_job"(ScheduleJob job) -> Result<void, string>;
-    $fn:"cancel_job"(string job_id) -> Result<void, string>;
+    $fn:"schedule_job"(ScheduleJob job) -> Result[void, string];
+    $fn:"cancel_job"(string job_id) -> Result[void, string];
 }
 
 $class: "WorkerAutoscaler" {
@@ -188,7 +188,7 @@ $struct: StreamRoutineTopology {
 }
 
 $fn:"launch_partition_pipeline"(EventStreamPartition part, WorkerAutoscaler scaler) -> StreamRoutineTopology {
-    ret StreamRoutineTopology {
+    $ret StreamRoutineTopology {
         $partition_id: part.partition_id;
         $worker_pool_ref: "stream_consume_pool";
         $pipeline_mode: "parallel";
@@ -245,7 +245,7 @@ at $env:$path::$installed <- "lib.sys.mq" get { "EventStreamPartition", "StreamR
 $fn:"produce_order_events"(string order_id, $buf[u8] order_data) -> void {
     $var: EventStreamPartition orders_stream <- EventStreamPartition(stream_name: "orders", partition_id: 0, high_watermark: 0);
 
-    $var: Result<u64, string> append_res <- orders_stream.append(order_id, order_data);
+    $var: Result[u64, string] append_res <- orders_stream.append(order_id, order_data);
     $match (append_res) {
         Ok(offset) -> $std::io::println("Appended order event at log offset: {offset}"),
         Err(err)    -> $std::io::println("Failed to append event: {err}")

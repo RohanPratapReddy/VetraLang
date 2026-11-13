@@ -706,7 +706,7 @@ The Vetra Debug Engine provides non-intrusive introspection across Vetra's **Hyp
 ## 7. Formal Asynchronous Debug State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Debug State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Debug State Machine Phase (E4001 compliance)
 $struct: $state_adbg_idle {
     $field: timestamp: u64
 }
@@ -774,7 +774,7 @@ $stmac: AsyncDebugTelemetryFSM {
 | **PMU Sampling & `$spec_predict` Telemetry** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | PMU overflow counters trigger `$intr` sample capture; `$intr_cycle` drives Ring-0 `__pipeline__` depth snapshots and `$rate_limiter` diagnostics. |
 
 ```vetra
-// Hyper-Async Debug Telemetry with Minimal Hardware-Trap Sync Gate
+# Hyper-Async Debug Telemetry with Minimal Hardware-Trap Sync Gate
 $intr:"on_pmu_overflow"(uint32 core_id, uint64 ip) -> $void {
     __dbg_ring__.push_sample_nonblocking(core_id, ip);
 }
@@ -784,11 +784,11 @@ $intr_cycle:"pipeline_telemetry_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"arm_watchpoint_and_stream"(DebugSession sess, uint64 vmem_addr) -> Result[$handle[TraceStream], DebugError] {
-    // Minimal Backend Sync Gate: arm DR0-DR7 / DBGBVR synchronously before resuming target
+    # Minimal Backend Sync Gate: arm DR0-DR7 / DBGBVR synchronously before resuming target
     sess.arm_hw_watchpoint_sync(vmem_addr, size <- 8)?;
-    // Hyper-Async: stream hit events and DWARF unwinds without blocking target execution
+    # Hyper-Async: stream hit events and DWARF unwinds without blocking target execution
     $handle[TraceStream] stream <- sess.stream_watchpoint_events_async(vmem_addr);
-    ret Ok(stream);
+    $ret Ok(stream);
 }
 ```
 
@@ -848,7 +848,7 @@ $fn:"drain_queue"(Queue q) -> uint32 {
         process(it);
         drained <- drained + 1;
     }
-    ret drained;
+    $ret drained;
 }
 ```
 

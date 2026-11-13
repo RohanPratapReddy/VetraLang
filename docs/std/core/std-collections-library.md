@@ -269,14 +269,14 @@ High-concurrency wait-free and lock-free containers designed for H-T-W-R multi-s
 $class: "ChaseLevWorkStealingDeque"[T] {
     $attr: capacity: uint64;
     $method: "push_bottom"(T item) -> void {}
-    $method: "pop_bottom"() -> Option<T> { ret None; }
-    $method: "steal_top"() -> Option<T> { ret None; }
+    $method: "pop_bottom"() -> Option<T> { $ret None; }
+    $method: "steal_top"() -> Option<T> { $ret None; }
 }
 
 $class: "LockFreeChannelRing"[T] {
     $attr: capacity: uint64;
-    $method: "try_enqueue"(T item) -> bool { ret true; }
-    $method: "try_dequeue"() -> Option<T> { ret None; }
+    $method: "try_enqueue"(T item) -> bool { $ret true; }
+    $method: "try_dequeue"() -> Option<T> { $ret None; }
 }
 
 $class: "CachePaddedWorkerArray"[T] {
@@ -285,9 +285,9 @@ $class: "CachePaddedWorkerArray"[T] {
 
 $class: "ConcurrentHashMap"[K: Hashable + Equatable, V] {
     $attr: shard_count: uint32;
-    $method: "insert"(K key, V value) -> Option<V> { ret None; }
-    $method: "get"(&K key) -> Option<V> { ret None; }
-    $method: "remove"(&K key) -> Option<V> { ret None; }
+    $method: "insert"(K key, V value) -> Option<V> { $ret None; }
+    $method: "get"(&K key) -> Option<V> { $ret None; }
+    $method: "remove"(&K key) -> Option<V> { $ret None; }
 }
 ```
 

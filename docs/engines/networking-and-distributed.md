@@ -58,9 +58,9 @@ $network_driver: ($name <- "dpdk_pmd_port0"){
 $xdp_program: ($name <- "ddos_filter"){
     $action: (pkt) {
         if (pkt.src_ip == blocked_subnet){
-            ret XDP_DROP;            # drops packet directly in NIC hardware ring
+            $ret XDP_DROP;            # drops packet directly in NIC hardware ring
         }
-        ret XDP_PASS;
+        $ret XDP_PASS;
     }
 }
 ```
@@ -251,7 +251,7 @@ The Vetra Distributed & Consensus Engine coordinates multi-node clusters, distri
 ## 7. Formal Asynchronous Distributed State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Distributed State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Distributed State Machine Phase (E4001 compliance)
 $struct: $state_adist_idle {
     $field: timestamp: u64
 }
@@ -328,7 +328,7 @@ $stmac: AsyncDistributedClusterFSM {
 | **NIC/RDMA CQE & Heartbeat Tick** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | RDMA/NIC completion queues fire `$intr` bottom-half handlers; `$intr_cycle` drives Raft election timers, `$spec_predict` log staging, and `$rate_limiter` pacing. |
 
 ```vetra
-// Hyper-Async Distributed Consensus with Minimal Quorum-Fence Sync Gate
+# Hyper-Async Distributed Consensus with Minimal Quorum-Fence Sync Gate
 $intr:"on_rdma_cqe"(uint64 wr_id, uint32 imm_term) -> $void {
     __raft_log__.record_follower_ack(wr_id, imm_term);
 }
@@ -338,12 +338,12 @@ $intr_cycle:"raft_heartbeat_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"replicate_and_commit"(ClusterHandle cl, bytes payload) -> Result[$handle[uint64], NetError] {
-    // Async broadcast across followers via $handle[T]
+    # Async broadcast across followers via $handle[T]
     $handle[bool] quorum_fut <- cl.broadcast_append_entries_async(payload);
     $await quorum_fut?;
-    // Minimal Internal Sync Gate: atomic term-fence & commitIndex advance
+    # Minimal Internal Sync Gate: atomic term-fence & commitIndex advance
     $var: uint64 committed_idx <- cl.commit_quorum_fence_sync()?;
-    ret Ok(committed_idx);
+    $ret Ok(committed_idx);
 }
 ```
 
@@ -417,10 +417,10 @@ $async $fn:"replicate_rdma_block"($mut_ref RaftNode node, $ref RdmaQp qp, uint25
         .map_err(|_| DistError::AllocFailed)?;
     usize n = $await rdma_read_remote(&qp, remote_addr, &mut staging)?;
     if (n == 0) {
-        ret Err(DistError::EmptyPayload);
+        $ret Err(DistError::EmptyPayload);
     }
     uint64 idx = $await raft_propose(&mut node, $move(staging))?;
-    ret Ok(idx);
+    $ret Ok(idx);
 }
 ```
 

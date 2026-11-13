@@ -305,7 +305,7 @@ $struct: AttachmentDescriptor {
 
 # Reusable Decorator Meta Method Signature ($wrap):
 $fn:"$default_wrap_identity"[T](T target) -> T {
-    ret target;
+    $ret target;
 }
 ```
 
@@ -334,13 +334,13 @@ $class: "BoundedMpmcChanRing"[T] {
     $attr: low_watermark: uint8;
     $attr: count: atomic[uint64];
 
-    $fn:"new"(uint64 capacity) -> BoundedMpmcChanRing[T] { ret self; }
-    $fn:"send"(T val) -> bool { ret true; }
-    $fn:"recv"() -> Option<T> { ret None; }
+    $fn:"new"(uint64 capacity) -> BoundedMpmcChanRing[T] { $ret self; }
+    $fn:"send"(T val) -> bool { $ret true; }
+    $fn:"recv"() -> Option<T> { $ret None; }
     $fn:"close"() -> void {}
 
     # $@ Decorator Hook: wraps a target container, class, or function with MPMC channel streaming
-    $fn:"$wrap"[Target](Target target) -> Target { ret target; }
+    $fn:"$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $class: "ChaseLevWorkStealingDeque"[T] {
@@ -348,10 +348,10 @@ $class: "ChaseLevWorkStealingDeque"[T] {
     $attr: worker_owner_id: uint32;
 
     $fn:"push_bottom"(T task) -> void {}
-    $fn:"pop_bottom"() -> Option<T> { ret None; }
-    $fn:"steal_top"() -> Option<T> { ret None; }
+    $fn:"pop_bottom"() -> Option<T> { $ret None; }
+    $fn:"steal_top"() -> Option<T> { $ret None; }
 
-    $fn:"$wrap"[Target](Target target) -> Target { ret target; }
+    $fn:"$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $class: "SuperscalarReorderBuffer"[T] {
@@ -360,12 +360,12 @@ $class: "SuperscalarReorderBuffer"[T] {
     $attr: tail_seq: atomic[uint32];
     $attr: commit_width: uint8;
 
-    $fn:"allocate_slot"() -> uint16 { ret 0; }
+    $fn:"allocate_slot"() -> uint16 { $ret 0; }
     $fn:"mark_completed"(uint16 idx, T value) -> void {}
-    $fn:"retire_in_order"() -> uint8 { ret 0; }
+    $fn:"retire_in_order"() -> uint8 { $ret 0; }
     $fn:"flush_after"(uint32 epoch) -> void {}
 
-    $fn:"$wrap"[Target](Target target) -> Target { ret target; }
+    $fn:"$wrap"[Target](Target target) -> Target { $ret target; }
 }
 ```
 
@@ -395,9 +395,9 @@ $cls: ($name <- "TrafficControllerGovernor") {
         $ins.policy = policy;
     }
 
-    $method: "admit_task"(NanoRegQuantum q) -> bool { ret true; }
-    $method: "balance_smt_steals"() -> uint32 { ret 0; }
-    $method: "check_watermarks"() -> BackpressureAction { ret BackpressureAction.InjectStall; }
+    $method: "admit_task"(NanoRegQuantum q) -> bool { $ret true; }
+    $method: "balance_smt_steals"() -> uint32 { $ret 0; }
+    $method: "check_watermarks"() -> BackpressureAction { $ret BackpressureAction.InjectStall; }
     $method: "route_heavy_workload"(ElasticComputeMemPolicy elastic_cfg) -> SaturationTelemetrySnapshot {
         # Enforces host/VPS singleton arbitration across all attached .vtra task namespaces (prevents E8310 collisions)
         # Spawns 2^k async $tc_worker_clone / GOT / mover clones when ring pressure >= 75%, despawns after cooldown <= 25%
@@ -405,7 +405,7 @@ $cls: ($name <- "TrafficControllerGovernor") {
         # Runs $p2 ECC scrubbing (E8312), periodic single-slot lossless AEAD checkpointing in $boot_hot_ckpt_zone (E8314),
         # immediate delete on clean exit or 30m..7d fault retention, and PWR_FAIL IST1/IST2 drain (E8313)
         # On L1 async ring overflow / clone fault (E8311) -> sibling steal or $p1 inline drain; on L4 GPU/link loss -> zero-drop CPU/DRAM remigration
-        ret SaturationTelemetrySnapshot {
+        $ret SaturationTelemetrySnapshot {
             $cpu_util_pct: 40; $gpu_util_pct: 40; $vram_util_pct: 40; $dram_util_pct: 40;
             $storage_spill_bytes: 0; $rerouted_compute_ops: 0;
         };
@@ -414,19 +414,19 @@ $cls: ($name <- "TrafficControllerGovernor") {
     # Python-style Decorator Entrypoint for $@ TrafficControllerGovernor(...)
     $method: "$wrap"[Target](Target target) -> Target {
         @preserve_meta;
-        ret target;
+        $ret target;
     }
 }
 
 $fn:"tc_route_heavy_workload"(ElasticComputeMemPolicy elastic_cfg) -> SaturationTelemetrySnapshot {
-    ret SaturationTelemetrySnapshot {
+    $ret SaturationTelemetrySnapshot {
         $cpu_util_pct: 40; $gpu_util_pct: 40; $vram_util_pct: 40; $dram_util_pct: 40;
         $storage_spill_bytes: 0; $rerouted_compute_ops: 0;
     };
 }
-$fn:"tc_avoid_halt_on_pressure"(uint8 high_wm_pct <- 85) -> bool { ret true; }
+$fn:"tc_avoid_halt_on_pressure"(uint8 high_wm_pct <- 85) -> bool { $ret true; }
 $fn:"tc_dispatch_hetero_coexec"(BulkTaskBatchHeader batch, HeteroCoExecMeshPolicy mesh_cfg) -> SaturationTelemetrySnapshot {
-    ret SaturationTelemetrySnapshot {
+    $ret SaturationTelemetrySnapshot {
         $cpu_util_pct: 65; $gpu_util_pct: 75; $vram_util_pct: 60; $dram_util_pct: 55;
         $storage_spill_bytes: 0; $rerouted_compute_ops: batch.item_count;
     };
@@ -442,9 +442,9 @@ $cls: ($name <- "ParallelSuperscalarPipeline") {
         $ins.forwarding_enabled = forwarding_enabled;
     }
 
-    $method: "dispatch_wide"(BulkTaskBatchHeader batch) -> uint64 { ret 0; }
+    $method: "dispatch_wide"(BulkTaskBatchHeader batch) -> uint64 { $ret 0; }
     $method: "resolve_forwarding"(StageLatchExMem ex, StageLatchIdEx id) -> ForwardingBypassBus {
-        ret ForwardingBypassBus {
+        $ret ForwardingBypassBus {
             $src_stage: "EX"; $dst_stage: "ID"; $reg_tag: id.rs1_tag;
             $forwarded_value: ex.alu_result; $active_this_cycle: true;
         };
@@ -452,7 +452,7 @@ $cls: ($name <- "ParallelSuperscalarPipeline") {
 
     $method: "$wrap"[Target](Target target) -> Target {
         @preserve_meta;
-        ret target;
+        $ret target;
     }
 }
 
@@ -471,27 +471,27 @@ $cls: ($name <- "HyperthreadWorkerPool") {
 
     $method: "$wrap"[Target](Target target) -> Target {
         @preserve_meta;
-        ret target;
+        $ret target;
     }
 }
 
 $cls: ($name <- "SerialPipelineController") {
     $attr: stages: uint8;
     $attr: forwarding_enabled: bool;
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "UnpipelinedMonolithicRunner") {
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "MultiScaleRoutineEngine") {
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "ChannelSelectMultiplexer") {
-    $method: "poll_ready"(Arr[uint64:64] chan_ids, uint32 timeout_us) -> int32 { ret 0; }
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "poll_ready"(Arr[uint64:64] chan_ids, uint32 timeout_us) -> int32 { $ret 0; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "RoutineWaitGroup") {
@@ -499,17 +499,17 @@ $cls: ($name <- "RoutineWaitGroup") {
     $method: "add"(uint64 delta) -> void {}
     $method: "done"() -> void {}
     $method: "wait"() -> void {}
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "BulkExecutionOrchestrator") {
     $attr: model: ExecutionModel;
     $attr: mode: PipelineMode;
-    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { @preserve_meta; $ret target; }
 }
 
 $cls: ($name <- "CapabilityAttachmentResolver") {
-    $method: "verify_contract"(AttachmentDescriptor desc, AttachTargetKind kind) -> bool { ret true; }
+    $method: "verify_contract"(AttachmentDescriptor desc, AttachTargetKind kind) -> bool { $ret true; }
 }
 ```
 
@@ -684,8 +684,8 @@ $stmac: ($name <- "stmac_capability_attachment_fsm"; $model <- "finite-state-mac
 All functions and decorators below can be invoked directly OR attached via `$@` above target functions, classes, containers, structs, pipelines, state machines, or usage sites:
 
 ```vetra
-$fn:"spawn_routine"[F](F task, string tc_name) -> uint64 { ret 0; }
-$fn:"spawn_micro"[F](F task, string pool_name) -> $tny-ptr { ret 0; }
+$fn:"spawn_routine"[F](F task, string tc_name) -> uint64 { $ret 0; }
+$fn:"spawn_micro"[F](F task, string pool_name) -> $tny-ptr { $ret 0; }
 $fn:"spawn_nano"[F](F quantum, TcPriorityTier prio) -> void {}
 $fn:"spawn_pico_warp"[F](F lane_kernel, uint64 active_mask) -> void {}
 
@@ -693,12 +693,12 @@ $fn:"parallel_for"(uint64 start, uint64 end, uint32 chunk, $nano_routine body) -
 $fn:"bulk_scatter_gather"[T, U](Arr[T:N] inputs, $pl pipe, $tc governor) -> Arr[U:N] {}
 
 $fn:"chan_make"[T](uint64 capacity) -> BoundedMpmcChanRing[T] {}
-$fn:"chan_select"(Arr[uint64:64] handles, uint32 timeout_us) -> int32 { ret 0; }
+$fn:"chan_select"(Arr[uint64:64] handles, uint32 timeout_us) -> int32 { $ret 0; }
 
 $fn:"tc_register_pool"(string pool_name, TrafficControllerPolicy policy) -> void {}
-$fn:"tc_steal_from_sibling"(uint32 core_id) -> bool { ret true; }
+$fn:"tc_steal_from_sibling"(uint32 core_id) -> bool { $ret true; }
 
-$nano_routine: "pipeline_forward_bypass"(StageLatchExMem ex, StageLatchIdEx id) -> uint64 { ret ex.alu_result; }
+$nano_routine: "pipeline_forward_bypass"(StageLatchExMem ex, StageLatchIdEx id) -> uint64 { $ret ex.alu_result; }
 $nano_routine: "pipeline_inject_stall"(uint8 stage_mask, uint16 cycles) -> void {}
 $nano_routine: "pipeline_flush_rob"(uint32 epoch, SuperscalarReorderBuffer[uint64] rob) -> void {}
 
@@ -706,29 +706,29 @@ $nano_routine: "pipeline_flush_rob"(uint32 epoch, SuperscalarReorderBuffer[uint6
 $decorator $fn:"async_routine"(RoutineTier tier) {
     $fn:"wrapper"[Target](Target target) -> Target {
         @preserve_meta;
-        ret $std::routines::scale::wrap_as_tier(target, tier);
+        $ret $std::routines::scale::wrap_as_tier(target, tier);
     }
-    ret wrapper;
+    $ret wrapper;
 }
 
 $decorator $fn:"pipelined"(PipelineMode mode, uint8 width, bool forwarding) {
     $fn:"wrapper"[Target](Target target) -> Target {
         @preserve_meta;
-        ret $std::routines::pipeline::wrap_with_stages(target, mode, width, forwarding);
+        $ret $std::routines::pipeline::wrap_with_stages(target, mode, width, forwarding);
     }
-    ret wrapper;
+    $ret wrapper;
 }
 
 $decorator $fn:"tc_governed"(uint8 high_wm, uint8 low_wm, StealTopology steal) {
     $fn:"wrapper"[Target](Target target) -> Target {
         @preserve_meta;
-        ret $std::routines::tc::attach_governor(target, high_wm, low_wm, steal);
+        $ret $std::routines::tc::attach_governor(target, high_wm, low_wm, steal);
     }
-    ret wrapper;
+    $ret wrapper;
 }
 
 $decorator $fn:"attach_capability"[Cap, Target](Cap capability, Target target) -> Target {
-    ret capability.$wrap(target);
+    $ret capability.$wrap(target);
 }
 ```
 
@@ -748,7 +748,7 @@ $@ TrafficControllerGovernor($high_watermark <- 85%, $low_watermark <- 30%)
 $@ ParallelSuperscalarPipeline($width <- 8, $forwarding <- true)
 $@ HyperthreadWorkerPool($hyperthreads <- 16, $tier <- MicroRoutine)
 $fn:"bulk_transform"(Arr[Packet:4096] pkts) -> Arr[Packet:4096] {
-    ret decode_all(pkts);
+    $ret decode_all(pkts);
 }
 
 # Desugars identically to Python decorator stacking:
@@ -801,7 +801,7 @@ $@ tc_governed(high_wm: 85, low_wm: 30, steal: StealTopology.SmtSiblingFirst)
 $@ pl_parallel_superscalar_rob_8w
 $@ pipelined(mode: PipelineMode.ParallelSuperscalar, width: 8, forwarding: true)
 $fn:"batch_encrypt_blocks"(Arr[u8:65536] blocks) -> Arr[u8:65536] {
-    ret aes_round_transform(blocks);
+    $ret aes_round_transform(blocks);
 }
 
 # Usage-site decoration atop a plain synchronous call & for loop
@@ -824,7 +824,7 @@ $fn:"driver_entry"(Arr[Packet:8192] burst) {
 $@ HyperthreadWorkerPool(hyperthreads: 16, tier: RoutineTier.MicroRoutine)
 $@ stmac_tc_watermark_orchestrator_fsm
 $cls: ($name <- "TelemetryIngestEngine") {
-    $method: "ingest"(Arr[u8:4096] frame) -> bool { ret true; }
+    $method: "ingest"(Arr[u8:4096] frame) -> bool { $ret true; }
 }
 
 $struct: $state_user_idle      { $id: 0; $name: "USER_IDLE"; }

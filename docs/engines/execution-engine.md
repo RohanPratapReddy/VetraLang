@@ -145,7 +145,7 @@ $bulk: ($name <- "sise_realtime_loop"; $model <- SISE){
     $stage: 1 <- $routine:"deterministic_tick"(sample){
         # Zero scheduling jitter; execution latency is cycle-exact
         output = process_sensor_sample(sample);
-        ret output;
+        $ret output;
     };
 }
 ```
@@ -167,7 +167,7 @@ $bulk: ($name <- "sime_vector_engine"; $model <- SIME){
         if (data > max_val){
             data = max_val;          # active only for lanes satisfying condition
         }
-        ret data;
+        $ret data;
     }
 }
 ```
@@ -183,9 +183,9 @@ $bulk: ($name <- "mise_flight_actuator"; $model <- MISE){
     $target: &actuator_flight_surface;
 
     # Triple-modular redundancy execution
-    $stream: 1 <- $fn:"primary_calc"(sensor_input){ ret sensor_input * 1.05; };
-    $stream: 2 <- $fn:"backup_calc"(sensor_input){ ret sensor_input + (sensor_input * 0.05); };
-    $stream: 3 <- $fn:"analytic_calc"(sensor_input){ ret sensor_input * k_gain; };
+    $stream: 1 <- $fn:"primary_calc"(sensor_input){ $ret sensor_input * 1.05; };
+    $stream: 2 <- $fn:"backup_calc"(sensor_input){ $ret sensor_input + (sensor_input * 0.05); };
+    $stream: 3 <- $fn:"analytic_calc"(sensor_input){ $ret sensor_input * k_gain; };
 
     # Lockstep majority voting arbiter
     $vote: (mode: majority_exact, tolerance: 0.001){
@@ -466,9 +466,9 @@ trigger core_engine_fsm(START);      # processes event guard
 
 ```vetra
 $pl: ($name <- "data_ingest_pipeline"){
-    $stage: 1 <- $fn:"read_packets"(raw_input){ ret parse(raw_input); };
-    $stage: 2 <- $fn:"filter_noise"(parsed){ ret filter(parsed, threshold <- 0.05); };
-    $stage: 3 <- $fn:"transform_matrix"(filtered){ ret to_tensor(filtered); };
+    $stage: 1 <- $fn:"read_packets"(raw_input){ $ret parse(raw_input); };
+    $stage: 2 <- $fn:"filter_noise"(parsed){ $ret filter(parsed, threshold <- 0.05); };
+    $stage: 3 <- $fn:"transform_matrix"(filtered){ $ret to_tensor(filtered); };
 }
 
 # Invoking continuous streaming through pipe
@@ -955,7 +955,7 @@ When intense concurrency surges occur, Vetra maintains an internal, privileged s
 ## 9. Universal Asynchronous Interrupt Coordinator State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Individual FSM State (E4001 compliance)
+# Explicit Structs for Each Individual FSM State (E4001 compliance)
 $struct: $state_async_idle {
     $field: timestamp: u64
 }
@@ -1040,7 +1040,7 @@ $struct: $state_async_sync_fallback {
     $field: lock_step_active: bool
 }
 
-// Formal State Machine Orchestrating the Asynchronous Lifecycle
+# Formal State Machine Orchestrating the Asynchronous Lifecycle
 $stmac: UniversalAsyncInterruptCoordinatorFSM {
     $states: [
         $state_async_idle,
@@ -1101,16 +1101,16 @@ $struct: $exec_gate_token {
 }
 
 $fn:"dispatch_with_internal_sync_gate"(u64 task_id, u64 pred_handle) -> $handle[u64] {
-    // 1. Minimal Backend-Necessary Sync Gate: atomic Ring-0 __pipeline__ waitlist slot commit
+    # 1. Minimal Backend-Necessary Sync Gate: atomic Ring-0 __pipeline__ waitlist slot commit
     $var: $exec_gate_token gate <- __pipeline_commit_slot_sync__(task_id, pred_handle);
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_exec" <- $async $fn:"run_async_stage"($exec_gate_token g) -> u64 {
         $var: u64 res <- $intr_cycle.await_completion(g.slot_id, g.epoch);
-        ret res;
+        $ret res;
     }(gate);
 
-    ret "h_exec";
+    $ret "h_exec";
 }
 ```
 
@@ -1181,14 +1181,14 @@ $fn:"run_pipeline"() -> uint64 {
             Option[uint64] v = ch.recv();
             match (v) {
                 case Some(x): total.fetch_add(x);
-                case None: ack "h_cons"; ret;
+                case None: ack "h_cons"; $ret;
             }
         }
     };
 
     await "h_prod";
     await "h_cons";
-    ret total.load();
+    $ret total.load();
 }
 ```
 

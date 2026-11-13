@@ -95,12 +95,12 @@ $class: "StatefulNatEngine" {
     $fn:"new"(u64 max_bindings, u64 timeout_seconds) -> StatefulNatEngine;
     
     # Verb implementations
-    $fn:"create_binding"(ForwardKey fwd_key, string mapped_ip, u16 mapped_port, PermissionMask mask) -> Result<NatBinding, string>;
-    $fn:"translate_forward"(&mut $buf[u8] packet_bytes) -> Result<bool, string>;
-    $fn:"translate_reverse"(&mut $buf[u8] packet_bytes) -> Result<bool, string>;
+    $fn:"create_binding"(ForwardKey fwd_key, string mapped_ip, u16 mapped_port, PermissionMask mask) -> Result[NatBinding, string];
+    $fn:"translate_forward"(&mut $buf[u8] packet_bytes) -> Result[bool, string];
+    $fn:"translate_reverse"(&mut $buf[u8] packet_bytes) -> Result[bool, string];
     $fn:"lookup_by_flow"(FlowKey key) -> Option<NatBinding>;
-    $fn:"elevate_session"(u64 binding_id, PermissionMask new_mask) -> Result<void, string>;
-    $fn:"revoke_session"(u64 binding_id) -> Result<void, string>; # CRITICAL interrupt
+    $fn:"elevate_session"(u64 binding_id, PermissionMask new_mask) -> Result[void, string];
+    $fn:"revoke_session"(u64 binding_id) -> Result[void, string]; # CRITICAL interrupt
     $fn:"reap_expired_sessions"() -> u64;
 }
 ```
@@ -113,7 +113,7 @@ To guarantee absolute security boundaries, permissions across scopes are compute
 
 ```vetra
 $fn:"compute_effective_permissions"(PermissionMask ingress, PermissionMask egress, PermissionMask policy) -> PermissionMask {
-    ret PermissionMask(
+    $ret PermissionMask(
         allowed_operations: ingress.allowed_operations & egress.allowed_operations & policy.allowed_operations,
         security_domain: policy.security_domain,
         is_elevated: ingress.is_elevated & egress.is_elevated & policy.is_elevated
@@ -275,7 +275,7 @@ $fn:"setup_cluster_egress_nat"() -> void {
         is_elevated: false
     );
 
-    $var: Result<NatBinding, string> binding_res <- nat.create_binding(fwd, "203.0.113.5", 10045, mask);
+    $var: Result[NatBinding, string] binding_res <- nat.create_binding(fwd, "203.0.113.5", 10045, mask);
     $match (binding_res) {
         Ok(binding) -> $std::io::println("Allocated NAT Binding #{binding.binding_id}"),
         Err(err)    -> $std::io::println("NAT allocation error: {err}")

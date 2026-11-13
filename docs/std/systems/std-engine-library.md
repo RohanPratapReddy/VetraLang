@@ -98,8 +98,8 @@ $struct: JitCompilationUnit {
 }
 
 $class: "JitCompiler" {
-    $fn:"compile_tier1"(&$buf[InstructionCell] bytecode) -> Result<JitCompilationUnit, string>;
-    $fn:"compile_tier2_optimized"(&$buf[InstructionCell] bytecode, $dict<u32, u64> profiling_feedback) -> Result<JitCompilationUnit, string>;
+    $fn:"compile_tier1"(&$buf[InstructionCell] bytecode) -> Result[JitCompilationUnit, string];
+    $fn:"compile_tier2_optimized"(&$buf[InstructionCell] bytecode, $dict<u32, u64> profiling_feedback) -> Result[JitCompilationUnit, string];
     $fn:"trigger_osr_deopt"(VirtualProcessor vpu, u64 safepoint_id) -> void;
 }
 ```
@@ -204,7 +204,7 @@ $enum: PipelineMode {
 }
 
 $class: "HazardDetector" {
-    $method: "check_raw_hazard"(u8 src_reg, u8 dst_reg) -> bool { ret src_reg == dst_reg; }
+    $method: "check_raw_hazard"(u8 src_reg, u8 dst_reg) -> bool { $ret src_reg == dst_reg; }
 }
 
 $class: "ForwardingUnit" {
@@ -213,7 +213,7 @@ $class: "ForwardingUnit" {
 
 $class: "ReorderBuffer" {
     $attr: capacity: uint32;
-    $method: "commit_in_order"() -> uint32 { ret 0; }
+    $method: "commit_in_order"() -> uint32 { $ret 0; }
 }
 
 $class: "NanoRoutineScheduler" {
@@ -226,7 +226,7 @@ $class: "PipelinedVpuExecutor" {
     $attr: forwarding_enabled: bool;
 
     $method: "dispatch_batch"($buf[InstructionCell] ops) -> uint64 {
-        ret 0;
+        $ret 0;
     }
     $method: "flush_speculative"(uint32 rob_epoch) -> void {}
 }
@@ -352,17 +352,17 @@ $struct: InlineCacheSlot {
 }
 
 $class: "VirtualProcessorExt" {
-    $fn:"step_one"(&mut VirtualProcessor self, InstructionDispatcher &disp) -> Result<bool, EngineError>;
-    $fn:"read_gpr"(&VirtualProcessor self, u8 reg_idx) -> Result<u64, EngineError>;
-    $fn:"write_gpr"(&mut VirtualProcessor self, u8 reg_idx, u64 val) -> Result<void, EngineError>;
+    $fn:"step_one"(&mut VirtualProcessor self, InstructionDispatcher &disp) -> Result[bool, EngineError];
+    $fn:"read_gpr"(&VirtualProcessor self, u8 reg_idx) -> Result[u64, EngineError];
+    $fn:"write_gpr"(&mut VirtualProcessor self, u8 reg_idx, u64 val) -> Result[void, EngineError];
     $fn:"set_max_stack_depth"(&mut VirtualProcessor self, u32 max_depth) -> void;
     $fn:"snapshot_registers"(&VirtualProcessor self) -> RegisterBank;
     $fn:"restore_registers"(&mut VirtualProcessor self, RegisterBank bank) -> void;
 }
 
 $class: "JitCodeAllocator" {
-    $fn:"alloc_rx"(u64 size_bytes) -> Result<*mut u8, EngineError>; # Allocates RW, writes code, flips to RX (W^X)
-    $fn:"seal_executable"(*mut u8 ptr, u64 size_bytes) -> Result<void, EngineError>;
+    $fn:"alloc_rx"(u64 size_bytes) -> Result[*mut u8, EngineError]; # Allocates RW, writes code, flips to RX (W^X)
+    $fn:"seal_executable"(*mut u8 ptr, u64 size_bytes) -> Result[void, EngineError];
     $fn:"flush_icache"(*const u8 ptr, u64 size_bytes) -> void;     # Required on ARM64 / RISC-V after JIT emit
     $fn:"free_rx"(*mut u8 ptr, u64 size_bytes) -> void;
 }
@@ -429,13 +429,13 @@ at $env:$path::$default <- "std.engine" get {
     "JitCompiler", "JitCompilationUnit", "JitCodeAllocator", "InstructionCell"
 }
 
-$fn:"compile_hot_kernel"(&$buf[InstructionCell] bytecode) -> Result<JitCompilationUnit, EngineError> {
+$fn:"compile_hot_kernel"(&$buf[InstructionCell] bytecode) -> Result[JitCompilationUnit, EngineError] {
     $var: $dict<u32, u64> profile <- $dict<u32, u64>.new();
     profile.insert(0, 100_000); # Hot loop at PC 0
     $var: JitCompilationUnit unit <- JitCompiler.compile_tier2_optimized(bytecode, profile)
-        .map_err(($fn(string e) -> EngineError { ret EngineError.ErrJitCompileFailed(e); }))?;
+        .map_err(($fn(string e) -> EngineError { $ret EngineError.ErrJitCompileFailed(e); }))?;
     JitCodeAllocator.flush_icache(unit.entry_point_address as *const u8, unit.machine_code_bytes.len() as u64);
-    ret Ok(unit);
+    $ret Ok(unit);
 }
 ```
 

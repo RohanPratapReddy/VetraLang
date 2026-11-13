@@ -169,7 +169,7 @@ $class: "FileWatcher" {
     $field: u64 debounce_ms;
 
     $fn:"new"(u64 debounce_ms) -> FileWatcher;
-    $fn:"add_root"(&mut $self, string dir, bool recursive) -> Result<void, string>;
+    $fn:"add_root"(&mut $self, string dir, bool recursive) -> Result[void, string];
     $fn:"poll_batch"(&mut $self, u64 timeout_ms) -> $list<FileWatchEvent>;
 }
 ```
@@ -204,9 +204,9 @@ $struct: TelemetryFrame {
 $class: "TelemetryStream" {
     $field: string endpoint_uri; # "mem://ring0", "unix:///run/dev.sock", "ws://127.0.0.1:9229"
 
-    $fn:"create_ring"(string channel_name, u64 capacity_bytes) -> Result<TelemetryStream, string>;
-    $fn:"connect"(string endpoint_uri) -> Result<TelemetryStream, string>;
-    $fn:"publish"(&mut $self, TelemetryFrame frame) -> Result<void, string>;
+    $fn:"create_ring"(string channel_name, u64 capacity_bytes) -> Result[TelemetryStream, string];
+    $fn:"connect"(string endpoint_uri) -> Result[TelemetryStream, string];
+    $fn:"publish"(&mut $self, TelemetryFrame frame) -> Result[void, string];
     $fn:"subscribe"(&mut $self, $list<TelemetryChannelKind> filter) -> $chan<TelemetryFrame>;
 }
 ```
@@ -266,7 +266,7 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.devtools" get .
 
-$fn:"firmware_monitor_tui"(string elf_path, string svd_path) -> Result<void, string> {
+$fn:"firmware_monitor_tui"(string elf_path, string svd_path) -> Result[void, string] {
     $var: firmware.ElfReport elf_rep <- firmware.ElfAnalyzer::analyze(elf_path)?;
     $var: firmware.SwdProbe probe <- firmware.SwdProbe::open_first("STM32H743VI")?;
     probe.flash_elf(elf_path, verify <- true)?;
@@ -290,7 +290,7 @@ $fn:"firmware_monitor_tui"(string elf_path, string svd_path) -> Result<void, str
         front.swap_from(&back);
         $if (term.poll_key_timeout(16u) === Some(tui.KeyCode::Char('q'))) { break; }
     }
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 
@@ -321,7 +321,7 @@ $fn:"main"() -> i32 {
     } $else {
         $for d $in diags { eprintln("{}", d.render_ansi(100u, true)); }
     }
-    ret $if (diags.is_empty()) { ExitCode::OK } $else { ExitCode::DATAERR };
+    $ret $if (diags.is_empty()) { ExitCode::OK } $else { ExitCode::DATAERR };
 }
 ```
 
@@ -368,7 +368,7 @@ $test: "checkout_dialog_visual_and_a11y_regression" {
 $class: "WorkbenchBuildGraph" {
     $fn:"new"(string cache_dir) -> WorkbenchBuildGraph;
     $fn:"compute_blake3_input_digest"(&$self, $list<string> source_files) -> string;
-    $fn:"execute_topological_parallel"(&mut $self, u16 max_workers) -> Result<u32, $list<Diagnostic>>;
+    $fn:"execute_topological_parallel"(&mut $self, u16 max_workers) -> Result[u32, $list<Diagnostic>];
 }
 
 $class: "LspDiagnosticBridge" {

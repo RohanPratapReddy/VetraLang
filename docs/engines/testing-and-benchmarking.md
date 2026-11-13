@@ -88,9 +88,9 @@ For safety-critical systems where software bugs are unacceptable, Vetra incorpor
 ```vetra
 $fn:"safe_divide"(int64 numerator, int64 denominator) -> int64
     $requires(denominator != 0)
-    $ensures(ret * denominator <= numerator)
+    $ensures($ret * denominator <= numerator)
 {
-    ret numerator / denominator;
+    $ret numerator / denominator;
 }
 ```
 
@@ -254,7 +254,7 @@ The Vetra Testing & Benchmarking Engine executes unit, property, fuzz, KAT, and 
 ## 6. Formal Asynchronous Test Harness State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Test State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Test State Machine Phase (E4001 compliance)
 $struct: $state_atest_idle {
     $field: timestamp: u64
 }
@@ -321,7 +321,7 @@ $stmac: AsyncTestHarnessFSM {
 | **PMU Overflow & Elastic Pool Scaling** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | PMU counter overflows fire `$intr` sample aggregation; `$intr_cycle` drives `$spec_predict` hit-rate profiling and elastic worker scale-down. |
 
 ```vetra
-// Hyper-Async Test & Benchmark Harness with Minimal Registry/Trap Sync Gates
+# Hyper-Async Test & Benchmark Harness with Minimal Registry/Trap Sync Gates
 $intr:"on_pmu_bench_sample"(uint32 bench_id, uint64 cycles) -> $void {
     __bench_hist__.record_sample_nonblocking(bench_id, cycles);
 }
@@ -331,11 +331,11 @@ $intr_cycle:"harness_elastic_pool_tick"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"run_suite_hyper_async"(TestRegistry reg, uint64 seed) -> Result[$handle[SuiteReport], TestError] {
-    // Minimal Internal Sync Gate: freeze registry & commit deterministic schedule seed
+    # Minimal Internal Sync Gate: freeze registry & commit deterministic schedule seed
     FrozenSuite suite = reg.freeze_and_seed_sync(seed)?;
-    // Hyper-Async: execute $test/$bench/$fuzz/$kat concurrently via $handle[T]
+    # Hyper-Async: execute $test/$bench/$fuzz/$kat concurrently via $handle[T]
     $handle[SuiteReport] report_fut <- suite.execute_all_async();
-    ret Ok(report_fut);
+    $ret Ok(report_fut);
 }
 ```
 

@@ -49,9 +49,9 @@ $class: "DnsResolver" {
     $field: bool enable_doh;
 
     $fn:"new"($list<string> nameservers) -> DnsResolver;
-    $fn:"resolve_a"(string hostname) -> Result<$list<string>, string>;
-    $fn:"resolve_aaaa"(string hostname) -> Result<$list<string>, string>;
-    $fn:"resolve_srv"(string service_name) -> Result<$list<DnsRecord>, string>;
+    $fn:"resolve_a"(string hostname) -> Result[$list<string>, string];
+    $fn:"resolve_aaaa"(string hostname) -> Result[$list<string>, string];
+    $fn:"resolve_srv"(string service_name) -> Result[$list<DnsRecord>, string];
     $fn:"flush_cache"() -> void;
 }
 ```
@@ -178,9 +178,9 @@ $struct: FirewallRule {
 }
 
 $class: "EdgeGatewayController" {
-    $fn:"apply_firewall_rules"($list<FirewallRule> rules) -> Result<void, string>;
-    $fn:"enable_nat_masquerade"(string egress_interface) -> Result<void, string>;
-    $fn:"configure_wireguard_tunnel"(string interface_name, string private_key, u16 listen_port, $list<string> peers) -> Result<void, string>;
+    $fn:"apply_firewall_rules"($list<FirewallRule> rules) -> Result[void, string];
+    $fn:"enable_nat_masquerade"(string egress_interface) -> Result[void, string];
+    $fn:"configure_wireguard_tunnel"(string interface_name, string private_key, u16 listen_port, $list<string> peers) -> Result[void, string];
 }
 ```
 
@@ -338,7 +338,7 @@ $fn:"initialize_edge_balancer"() -> LoadBalancer {
     lb.add_target("10.0.1.11", 8080, 100);
     lb.add_target("10.0.1.12", 8080, 200); # Higher weight capacity
 
-    ret lb;
+    $ret lb;
 }
 ```
 
@@ -356,7 +356,7 @@ $fn:"enforce_client_rate_limit"(string client_ip) -> bool {
     );
 
     $var: RateLimiter limiter <- RateLimiter.new(policy);
-    ret limiter.acquire(client_ip, 1);
+    $ret limiter.acquire(client_ip, 1);
 }
 ```
 

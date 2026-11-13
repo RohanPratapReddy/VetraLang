@@ -105,9 +105,9 @@ $trait: AsyncDbApiConnection {
 # 3. POSTGRESQL DRIVERS: `psycopg` (`psycopg2`/`psycopg3`) & `asyncpg`
 
 ```vetra
-// ==========================================
-// A. Psycopg 2 / 3 (Sync & Async + COPY + Pipeline + sql.SQL)
-// ==========================================
+# ==========================================
+# A. Psycopg 2 / 3 (Sync & Async + COPY + Pipeline + sql.SQL)
+# ==========================================
 $enum: PsycopgRowKind { TupleRow, DictRow, ClassRow, ScalarRow, KwargsRow }
 $enum: PsycopgTxStatus { Idle, Active, InTrans, InError, Unknown }
 
@@ -251,9 +251,9 @@ $fn:"psycopg_sql"(str template) -> SqlFragment;
 $fn:"psycopg_literal"(Any value) -> SqlLiteral;
 $fn:"psycopg_identifier"(&$list[str] parts) -> SqlIdentifier;
 
-// ==========================================
-// B. asyncpg High-Throughput Async Binary PostgreSQL Driver
-// ==========================================
+# ==========================================
+# B. asyncpg High-Throughput Async Binary PostgreSQL Driver
+# ==========================================
 $struct: AsyncpgServerVersion { u16 major; u16 minor; u16 micro; str releaselevel; }
 
 $cls: "AsyncpgRecord" {
@@ -320,9 +320,9 @@ $async $fn:"asyncpg_create_pool"(Option[str] dsn <- None, u32 min_size <- 10u32,
 # 4. MYSQL & MARIADB (`PyMySQL`, `mysqlclient`, `mysql-connector-python`)
 
 ```vetra
-// ==========================================
-// A. PyMySQL (Pure Vetra / Zero C-FFI Dependencies)
-// ==========================================
+# ==========================================
+# A. PyMySQL (Pure Vetra / Zero C-FFI Dependencies)
+# ==========================================
 $cls: "PyMySqlCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: Option[i64] lastrowid; $mtd:"execute"(&mut self, str query, Option[Any] args <- None) -> Result[&mut PyMySqlCursor, DbError]; $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
 $cls: "PyMySqlDictCursor" $impl DbApiCursor { $field: i64 rowcount; $mtd:"fetchall"(&mut self) -> Result[$list[$dict[str, Any]], DbError]; $mtd:"close"(&mut self) -> void; }
 $cls: "PyMySqlSSCursor"     { $mtd:"read_next"(&mut self) -> Result[Option[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
@@ -345,9 +345,9 @@ $cls: "PyMySqlConnection" $impl DbApiConnection {
 $fn:"pymysql_connect"(str host, u16 port <- 3306u16, str user <- "", str password <- "", str database <- "", bool autocommit <- false) -> Result[PyMySqlConnection, DbOperationalError];
 $fn:"pymysql_escape_string"(str s) -> str;
 
-// ==========================================
-// B. mysqlclient (MySQLdb High-Speed C-API Client)
-// ==========================================
+# ==========================================
+# B. mysqlclient (MySQLdb High-Speed C-API Client)
+# ==========================================
 $cls: "MySqlDbCursor"     $impl DbApiCursor { $field: i64 rowcount; $field: i64 lastrowid; $mtd:"fetchall"(&mut self) -> Result[$list[$list[Any]], DbError]; $mtd:"close"(&mut self) -> void; }
 $cls: "MySqlDbDictCursor"   { $mtd:"fetchall"(&mut self) -> Result[$list[$dict[str, Any]], DbError]; }
 $cls: "MySqlDbSSCursor"     { $mtd:"fetchone"(&mut self) -> Result[Option[$list[Any]], DbError]; }
@@ -365,9 +365,9 @@ $cls: "MySqlDbConnection" $impl DbApiConnection {
 
 $fn:"mysqldb_connect"(str host <- "localhost", str user <- "", str passwd <- "", str db <- "", u16 port <- 3306u16) -> Result[MySqlDbConnection, DbOperationalError];
 
-// ==========================================
-// C. mysql-connector-python (Oracle Official Client & Pool)
-// ==========================================
+# ==========================================
+# C. mysql-connector-python (Oracle Official Client & Pool)
+# ==========================================
 $struct: MySqlConnectorConfig {
     str host;
     u16 port;
@@ -409,9 +409,9 @@ $fn:"mysql_connector_connect"(MySqlConnectorConfig cfg) -> Result[MySqlConnector
 # 5. ORACLE (`python-oracledb`), ODBC / MSSQL (`pyodbc`) & EMBEDDED `$std::sqlite`/`$std::shelve`/`$std::dbm` BRIDGES
 
 ```vetra
-// ==========================================
-// A. python-oracledb (Thin Default & Thick OCI Modes, SODA, AQ, Vector)
-// ==========================================
+# ==========================================
+# A. python-oracledb (Thin Default & Thick OCI Modes, SODA, AQ, Vector)
+# ==========================================
 $enum: OracleDriverMode { Thin, Thick }
 $enum: OracleAuthMode   { AuthDefault, AuthSysdba, AuthSysoper, AuthSysasm, AuthSysbackup }
 
@@ -491,9 +491,9 @@ $fn:"init_oracle_client"(Option[str] lib_dir <- None, Option[str] config_dir <- 
 $fn:"oracledb_connect"(Option[str] user <- None, Option[str] password <- None, Option[str] dsn <- None, OracleAuthMode mode <- OracleAuthMode::AuthDefault) -> Result[OracleConnection, DbOperationalError];
 $fn:"oracledb_create_pool"(str user, str password, str dsn, u32 min <- 1u32, u32 max <- 2u32, u32 increment <- 1u32) -> Result[OracleConnectionPool, DbOperationalError];
 
-// ==========================================
-// B. pyodbc (ODBC & Microsoft SQL Server Standard Driver)
-// ==========================================
+# ==========================================
+# B. pyodbc (ODBC & Microsoft SQL Server Standard Driver)
+# ==========================================
 $enum: OdbcSqlType { SQL_CHAR, SQL_VARCHAR, SQL_WCHAR, SQL_WVARCHAR, SQL_INTEGER, SQL_BIGINT, SQL_DECIMAL, SQL_VARBINARY, SQL_TYPE_TIMESTAMP, SQL_GUID, SQL_SS_VARIANT }
 $enum: OdbcAttr    { SQL_ATTR_CONNECTION_TIMEOUT, SQL_ATTR_ACCESS_MODE, SQL_ATTR_AUTOCOMMIT, SQL_ATTR_TRACE }
 
@@ -535,9 +535,9 @@ $fn:"odbc_drivers"() -> $list[str];
 $fn:"odbc_data_sources"() -> $dict[str, str];
 $fn:"pyodbc_set_pooling"(bool enabled) -> void;
 
-// Note: Built-in SQLite 3 (`$std::sqlite`), Python `shelve` (`$std::shelve`), and `dbm` (`$std::dbm`)
-// full definitions live in `std-file-sqlite-hdf5-binary-library.md` and re-export into `$std::db`:
-// `SqliteFile`, `SqliteCursor`, `SqliteRow`, `SqliteBlob`, `Shelf`, `BsdDbShelf`, `DbfilenameShelf`, `DbmDatabase`.
+# Note: Built-in SQLite 3 (`$std::sqlite`), Python `shelve` (`$std::shelve`), and `dbm` (`$std::dbm`)
+# full definitions live in `std-file-sqlite-hdf5-binary-library.md` and re-export into `$std::db`:
+# `SqliteFile`, `SqliteCursor`, `SqliteRow`, `SqliteBlob`, `Shelf`, `BsdDbShelf`, `DbfilenameShelf`, `DbmDatabase`.
 ```
 
 ---

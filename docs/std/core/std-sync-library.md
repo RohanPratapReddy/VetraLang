@@ -38,7 +38,7 @@ $struct: AtomicU64 {
     $fn:"load"(MemoryOrder order) -> u64;
     $fn:"store"(u64 val, MemoryOrder order) -> void;
     $fn:"fetch_add"(u64 delta, MemoryOrder order) -> u64;
-    $fn:"compare_exchange"(u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result<u64, u64>;
+    $fn:"compare_exchange"(u64 expected, u64 desired, MemoryOrder success, MemoryOrder failure) -> Result[u64, u64];
 }
 
 $fn:"memory_fence"(MemoryOrder order) -> void;
@@ -210,7 +210,7 @@ $export: {
 at $env:$path::$default <- "std.sync" get { "SeqLock", "AtomicU64", "MemoryOrder" }
 
 $fn:"read_shared_clock_calibration"(&SeqLock[u64] cal_lock) -> u64 {
-    ret cal_lock.read_optimistic();
+    $ret cal_lock.read_optimistic();
 }
 ```
 
@@ -292,7 +292,7 @@ $fn:"verify_barrier_and_semaphore"() -> Result[$void, SyncError] {
     $assert(!sem.try_acquire(1));
     sem.release(1)?;
     $assert(sem.try_acquire(1));
-    ret Ok($void);
+    $ret Ok($void);
 }
 ```
 

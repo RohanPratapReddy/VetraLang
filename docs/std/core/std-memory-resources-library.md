@@ -22,7 +22,7 @@
 
 ```vetra
 $class: "Allocator"[T] {
-    $fn:"allocate"(u64 n) -> Result<*mut T, string>;
+    $fn:"allocate"(u64 n) -> Result[*mut T, string];
     $fn:"deallocate"(*mut T p, u64 n) -> void;
 }
 
@@ -31,7 +31,7 @@ $struct: AllocatorTraits[Alloc] {
     $type: Pointer;
     $type: SizeType;
 
-    $fn:"allocate"(&mut Alloc a, u64 n) -> Result<*mut u8, string>;
+    $fn:"allocate"(&mut Alloc a, u64 n) -> Result[*mut u8, string];
     $fn:"deallocate"(&mut Alloc a, *mut u8 p, u64 n) -> void;
     $fn:"construct"[T](&mut Alloc a, *mut T p, *args) -> void;
     $fn:"destroy"[T](&mut Alloc a, *mut T p) -> void;
@@ -95,7 +95,7 @@ $const: NoThrow nothrow <- NoThrow {};
 $struct: BadAlloc            { $field: str message; }
 $struct: BadArrayNewLength   { $field: str message; }
 
-$fn:"allocate_raw"(u64 bytes, AlignVal alignment <- AlignVal { align_bytes: 16 }) -> Result<*mut void, BadAlloc>;
+$fn:"allocate_raw"(u64 bytes, AlignVal alignment <- AlignVal { align_bytes: 16 }) -> Result[*mut void, BadAlloc];
 $fn:"allocate_raw_nothrow"(u64 bytes, NoThrow tag) -> *mut void;
 $fn:"deallocate_raw"(*mut void ptr, u64 bytes, AlignVal alignment) -> void;
 $fn:"set_new_handler"(void handler()) -> void();
@@ -115,7 +115,7 @@ $struct: PoolOptions {
 }
 
 $cls: ($name <- "MemoryResource") {
-    $method: "allocate"(u64 bytes, u64 alignment <- 8) -> Result<*mut void, string>;
+    $method: "allocate"(u64 bytes, u64 alignment <- 8) -> Result[*mut void, string];
     $method: "deallocate"(*mut void p, u64 bytes, u64 alignment <- 8) -> void;
     $method: "is_equal"(&MemoryResource other) -> bool;
 }

@@ -21,11 +21,11 @@ $struct: RetryPolicy {
 }
 
 $class: "TaskQueue" {
-    $fn:"connect"(QueueBrokerKind broker, string dsn) -> Result<TaskQueue, string>;
-    $fn:"enqueue_json"(&mut $self, string queue_name, string task_name, string payload_json, u8 priority, RetryPolicy retry) -> Result<string, string>;
-    $fn:"chain_dag"(&mut $self, $list<string> ordered_task_ids) -> Result<string, string>;
-    $fn:"chord_fanout_join"(&mut $self, $list<string> parallel_ids, string callback_task_name) -> Result<string, string>;
-    $fn:"replay_dlq_task"(&mut $self, string dlq_msg_id) -> Result<void, string>;
+    $fn:"connect"(QueueBrokerKind broker, string dsn) -> Result[TaskQueue, string];
+    $fn:"enqueue_json"(&mut $self, string queue_name, string task_name, string payload_json, u8 priority, RetryPolicy retry) -> Result[string, string];
+    $fn:"chain_dag"(&mut $self, $list<string> ordered_task_ids) -> Result[string, string];
+    $fn:"chord_fanout_join"(&mut $self, $list<string> parallel_ids, string callback_task_name) -> Result[string, string];
+    $fn:"replay_dlq_task"(&mut $self, string dlq_msg_id) -> Result[void, string];
 }
 
 # Durable Crash-Proof Workflow State Machine ($stmac)
@@ -60,13 +60,13 @@ $stmac: ($name <- "workflow_execution_fsm"; $model <- deterministic-finite-autom
 ```vetra
 $class: "CronScheduler" {
     $fn:"new"(string lock_backend_dsn) -> CronScheduler; # Uses distributed advisory lease so only 1 replica executes
-    $fn:"schedule"(&mut $self, string job_name, string cron_6_field, bool prevent_overlap, $fn() -> Result<void, string> job_fn) -> void;
+    $fn:"schedule"(&mut $self, string job_name, string cron_6_field, bool prevent_overlap, $fn() -> Result[void, string] job_fn) -> void;
 }
 
 $class: "TransactionalOutbox" {
     # Appends domain events inside the active DbTransaction and relays reliably via polling/CDC
-    $fn:"stage_event"(DbTransaction &tx, string aggregate_type, string event_type, string payload_json) -> Result<u64, string>;
-    $fn:"relay_pending_batch"(u32 max_batch, $fn(string, string) -> Result<void, string> publisher) -> Result<u32, string>;
+    $fn:"stage_event"(DbTransaction &tx, string aggregate_type, string event_type, string payload_json) -> Result[u64, string];
+    $fn:"relay_pending_batch"(u32 max_batch, $fn(string, string) -> Result[void, string] publisher) -> Result[u32, string];
 }
 ```
 
@@ -78,21 +78,21 @@ $class: "TransactionalOutbox" {
 $class: "SingleflightCache<V>" {
     # Coalesces thundering-herd misses for identical keys + optional Bloom filter for negative keys
     $fn:"new"(u64 max_entries, bool enable_negative_bloom) -> SingleflightCache<V>;
-    $fn:"get_or_compute"(&mut $self, string key, u64 ttl_secs, $fn() -> Result<V, string> loader) -> Result<V, string>;
+    $fn:"get_or_compute"(&mut $self, string key, u64 ttl_secs, $fn() -> Result[V, string] loader) -> Result[V, string];
     $fn:"invalidate_prefix"(&mut $self, string prefix) -> u32;
 }
 
 $struct: SearchHit { string doc_id; float64 bm25_score; $map<string, string> highlights; }
 
 $class: "Bm25SearchIndex" {
-    $fn:"open"(string index_dir, $list<string> indexed_fields) -> Result<Bm25SearchIndex, string>;
+    $fn:"open"(string index_dir, $list<string> indexed_fields) -> Result[Bm25SearchIndex, string];
     $fn:"upsert_document"(&mut $self, string doc_id, $map<string, string> fields) -> void;
     $fn:"search"($self_ref, string query, u32 top_k, Option<string> facet_filter) -> $list<SearchHit>;
 }
 
 $class: "EmailComposer" {
-    $fn:"render_mjml_to_html"(string mjml_template, $map<string, string> vars) -> Result<(string, string), string>; # (html, text)
-    $fn:"send_smtp"(string smtp_uri, string to_addr, string subject, string html_body, string text_body) -> Result<void, string>;
+    $fn:"render_mjml_to_html"(string mjml_template, $map<string, string> vars) -> Result[(string, string), string]; # (html, text)
+    $fn:"send_smtp"(string smtp_uri, string to_addr, string subject, string html_body, string text_body) -> Result[void, string];
 }
 ```
 
@@ -110,7 +110,7 @@ $class: "BackendTestClient" {
 }
 
 $class: "OtelTelemetry" {
-    $fn:"init_otlp_exporter"(string service_name, string grpc_endpoint) -> Result<void, string>;
+    $fn:"init_otlp_exporter"(string service_name, string grpc_endpoint) -> Result[void, string];
     $fn:"export_prometheus_text"() -> string;
     $fn:"mount_k8s_health_probes"(&mut ApiRouter router, $fn() -> bool readiness_check) -> void; # /healthz & /readyz
 }
@@ -132,7 +132,7 @@ $test: "workers_singleflight_cache_and_test_client" {
 
 ```vetra
 $@Hod: "vmem_tier"($tier2_ram)
-$fn: "relay_transactional_outbox_pipeline"(u32 batch_size, $fn(string, string) -> Result<void, string> publish_fn) -> Result<u32, string> {
+$fn: "relay_transactional_outbox_pipeline"(u32 batch_size, $fn(string, string) -> Result[void, string] publish_fn) -> Result[u32, string] {
     $pl: (serial, SISE) {
         $stage: "claim_pending_outbox_rows_skip_locked" {
             # SELECT ... FOR UPDATE SKIP LOCKED batch of uncommitted relay events
@@ -174,8 +174,8 @@ $enum: WorkersError {
 
 $class: "WorkerPool" {
     $fn:"new"(TaskQueue &queue, u32 concurrency) -> WorkerPool;
-    $fn:"register_handler"(&mut WorkerPool self, string task_name, $fn(string) -> Result<void, string> handler) -> void;
-    $fn:"run_until_shutdown"(&mut WorkerPool self, u64 drain_timeout_ms) -> Result<void, WorkersError>;
+    $fn:"register_handler"(&mut WorkerPool self, string task_name, $fn(string) -> Result[void, string] handler) -> void;
+    $fn:"run_until_shutdown"(&mut WorkerPool self, u64 drain_timeout_ms) -> Result[void, WorkersError];
 }
 
 $fn:"workers_error_message"(WorkersError err) -> string;
@@ -235,15 +235,15 @@ at $env:$path::$default <- "std.backend.workers" get {
     "TaskQueue", "QueueBrokerKind", "RetryPolicy", "OtelTelemetry"
 }
 
-$fn:"setup_workers_and_probes"(ApiRouter &mut router) -> Result<TaskQueue, string> {
+$fn:"setup_workers_and_probes"(ApiRouter &mut router) -> Result[TaskQueue, string] {
     $var: TaskQueue q <- TaskQueue::connect(QueueBrokerKind::PostgresSkipLocked, "postgres://localhost/app")?;
-    OtelTelemetry::mount_k8s_health_probes(router, ($fn() -> bool { ret true; }));
+    OtelTelemetry::mount_k8s_health_probes(router, ($fn() -> bool { $ret true; }));
     $var: RetryPolicy retry <- RetryPolicy(
         max_retries: 5, initial_delay_ms: 250u64,
         backoff_multiplier: 2.0, jitter: true, send_to_dlq_on_exhaustion: true
     );
     q.enqueue_json("emails", "send_welcome", "{\"user_id\":42}", 10u8, retry)?;
-    ret Ok(q);
+    $ret Ok(q);
 }
 ```
 

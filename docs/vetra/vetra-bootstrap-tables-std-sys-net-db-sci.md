@@ -104,8 +104,8 @@ $stmac: $SysNetDbSciBootstrapFSM {
 
 ```vetra
 $fn:"verify_snds_bootstrap"(bool intr_ok, bool crypto_ct_ok) -> Result[bool, str] {
-    if (!intr_ok) { ret Err("interrupts_must_lower_before_net_db"); }
-    ret Ok(crypto_ct_ok);
+    if (!intr_ok) { $ret Err("interrupts_must_lower_before_net_db"); }
+    $ret Ok(crypto_ct_ok);
 }
 ```
 

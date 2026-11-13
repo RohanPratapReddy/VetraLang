@@ -44,8 +44,8 @@ $class: "Vector"[T, Alloc <- DefaultAllocator[T]] {
     $fn:"empty"() -> bool;
 
     # Element Access & Mutators
-    $fn:"at"(u64 idx) -> Result<&T, string>;
-    $fn:"at_mut"(u64 idx) -> Result<&mut T, string>;
+    $fn:"at"(u64 idx) -> Result[&T, string];
+    $fn:"at_mut"(u64 idx) -> Result[&mut T, string];
     $fn:"front"() -> Option<&T>;
     $fn:"back"() -> Option<&T>;
     $fn:"data"() -> *const T;
@@ -74,9 +74,9 @@ $struct: StaticArray[T, N: u64] {
     $arr[T, N]: elems;
 
     $fn:"fill"(T val) -> void;
-    $fn:"size"() -> u64 { ret N; }
-    $fn:"empty"() -> bool { ret N == 0; }
-    $fn:"at"(u64 idx) -> Result<&T, string>;
+    $fn:"size"() -> u64 { $ret N; }
+    $fn:"empty"() -> bool { $ret N == 0; }
+    $fn:"at"(u64 idx) -> Result[&T, string];
     $fn:"front"() -> &T;
     $fn:"back"() -> &T;
     $fn:"data"() -> *const T;
@@ -148,7 +148,7 @@ $class: "ChunkedDeque"[T, Alloc <- DefaultAllocator[T]] {
     $fn:"push_back"(T val) -> void;
     $fn:"pop_front"() -> Option<T>;
     $fn:"pop_back"() -> Option<T>;
-    $fn:"at"(u64 idx) -> Result<&T, string>;
+    $fn:"at"(u64 idx) -> Result[&T, string];
     $fn:"size"() -> u64;
     $fn:"empty"() -> bool;
     $fn:"clear"() -> void;
@@ -320,13 +320,13 @@ $struct: BitSet[N: u64] {
     $fn:"any"() -> bool;
     $fn:"none"() -> bool;
     $fn:"count"() -> u64;                # Hardware POPCNT sum of true bits
-    $fn:"size"() -> u64 { ret N; }
+    $fn:"size"() -> u64 { $ret N; }
     $fn:"set"(u64 pos, bool value <- true) -> &mut BitSet[N];
     $fn:"reset"(u64 pos) -> &mut BitSet[N];
     $fn:"reset_all"() -> &mut BitSet[N];
     $fn:"flip"(u64 pos) -> &mut BitSet[N];
     $fn:"flip_all"() -> &mut BitSet[N];
-    $fn:"to_u64"() -> Result<u64, string>;
+    $fn:"to_u64"() -> Result[u64, string];
     $fn:"to_string"(char8 zero_ch <- '0', char8 one_ch <- '1') -> String;
 }
 ```
@@ -346,7 +346,7 @@ $struct: Span[T, Extent: u64 <- dynamic_extent] {
     $fn:"empty"() -> bool;
     $fn:"front"() -> Option<&T>;
     $fn:"back"() -> Option<&T>;
-    $fn:"at"(u64 idx) -> Result<&T, string>;
+    $fn:"at"(u64 idx) -> Result[&T, string];
     $fn:"first"(u64 count) -> Span[T, dynamic_extent];
     $fn:"last"(u64 count) -> Span[T, dynamic_extent];
     $fn:"subspan"(u64 offset, u64 count <- dynamic_extent) -> Span[T, dynamic_extent];

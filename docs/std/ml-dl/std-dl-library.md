@@ -633,13 +633,13 @@ $cls: "ScaleAndShiftFn" implements AutogradFunction {
         $var: &$preg[Any] x <- inputs[0];
         $var: &$preg[Any] scale <- inputs[1];
         ctx.save_for_backward([x, scale]);
-        ret x * scale;
+        $ret x * scale;
     }
 
     $fn:"backward"(&AutogradContext ctx, &$preg[Any] grad_output) -> $arr[Option[$preg[Any]]] {
         $var: &$preg[Any] x <- ctx.saved_tensors.read(0u);
         $var: &$preg[Any] scale <- ctx.saved_tensors.read(1u);
-        ret [Some(grad_output * scale), Some(grad_output * x)];
+        $ret [Some(grad_output * scale), Some(grad_output * x)];
     }
 }
 
@@ -658,7 +658,7 @@ $fn: verify_parametric_tape(&$param[float32] w, &TorchTensor[float32] x) -> Resu
     $var: $preg[float32] loss <- (y * y).sum();
     $var: $arr[Option[$preg[Any]]] grads <- tape.gradient(loss, [w])?;
     assert_true(grads[0].is_some());
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

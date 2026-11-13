@@ -21,9 +21,9 @@
 # 2. PYTHON `ssl` STANDARD LIBRARY PARITY (`$std::ssl`)
 
 ```vetra
-// ==========================================
-// A. Enums, Flags & Feature Capabilities
-// ==========================================
+# ==========================================
+# A. Enums, Flags & Feature Capabilities
+# ==========================================
 $enum: VerifyMode { CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED }
 
 $enum: VerifyFlags {
@@ -158,9 +158,9 @@ $struct: SSLSession {
     bool has_ticket;
 }
 
-// ==========================================
-// B. In-Memory BIO, SSLContext, SSLSocket & SSLObject
-// ==========================================
+# ==========================================
+# B. In-Memory BIO, SSLContext, SSLSocket & SSLObject
+# ==========================================
 $cls: "MemoryBIO" {
     $static $method: "new"() -> MemoryBIO;
     $mtd:"pending"($self_ref) -> usize;
@@ -260,9 +260,9 @@ $cls: "SSLObject" {
     $mtd:"write"(&mut self, &$buf[u8] data) -> Result[usize, SSLError];
 }
 
-// ==========================================
-// C. Trust Store (Certifi) & Python ssl Module Helpers
-// ==========================================
+# ==========================================
+# C. Trust Store (Certifi) & Python ssl Module Helpers
+# ==========================================
 $cls: "Certifi" {
     $static $method: "where"() -> str;
     $static $method: "contents"() -> str;
@@ -289,9 +289,9 @@ $fn:"RAND_status"() -> bool;
 # 3. COMPLETE `pyOpenSSL` PARITY (`$std::openssl`: `OpenSSL.SSL`, `OpenSSL.crypto`, `OpenSSL.rand`)
 
 ```vetra
-// ==========================================
-// A. OpenSSL.SSL Constants, Context, Connection & Session
-// ==========================================
+# ==========================================
+# A. OpenSSL.SSL Constants, Context, Connection & Session
+# ==========================================
 $enum: OpenSslMethod {
     TLS_METHOD,
     TLS_CLIENT_METHOD,
@@ -572,7 +572,7 @@ $cls: "OpenSslRand" {
 # 4. TLS/SSL & DTLS HANDSHAKE STATE MACHINES (`$stmac`) & COMPLETE `$export`
 
 ```vetra
-// Individual state structs for ssl_tls_handshake_fsm
+# Individual state structs for ssl_tls_handshake_fsm
 $struct: $state_ssl_uninitialized   { $id: 0; bool is_server; }
 $struct: $state_ssl_sni_alpn_select { $id: 1; Option[str] sni_host; Option[str] selected_alpn; }
 $struct: $state_ssl_cert_verify     { $id: 2; u32 verify_depth; bool ocsp_stapled; }
@@ -580,7 +580,7 @@ $struct: $state_ssl_established     { $id: 3; str cipher_name; bool session_reus
 $struct: $state_ssl_post_hs_auth    { $id: 4; bool peer_reverified; }
 $struct: $state_ssl_shutdown        { $id: 5; u32 shutdown_flags; }
 
-// Individual state structs for dtls_handshake_fsm
+# Individual state structs for dtls_handshake_fsm
 $struct: $state_dtls_listen_cookie  { $id: 10; $buf[u8] cookie_hmac; }
 $struct: $state_dtls_flight_xmit    { $id: 11; u32 flight_num; f64 timeout_secs; }
 $struct: $state_dtls_epoch_active   { $id: 12; u16 epoch; u64 sequence_num; }
@@ -632,7 +632,7 @@ $export: {
 at $env:$path::$default <- "std.ssl" get { "create_default_context", "Purpose", "TLSVersion", "MemoryBIO" }
 at $env:$path::$default <- "std.net" get { "TcpStream", "SocketAddr" }
 
-$fn:"connect_mtls"(string host, u16 port) -> Result<SSLSocket, SSLError> {
+$fn:"connect_mtls"(string host, u16 port) -> Result[SSLSocket, SSLError] {
     $var: SSLContext ctx <- create_default_context(Purpose::SERVER_AUTH)?;
     ctx.minimum_version <- TLSVersion::TLSv1_3;
     ctx.load_cert_chain("client.pem", Some("client.key"), None)?;
@@ -640,7 +640,7 @@ $fn:"connect_mtls"(string host, u16 port) -> Result<SSLSocket, SSLError> {
 
     $var: TcpStream tcp <- TcpStream.connect(SocketAddr { ip_address: host, port: port })?;
     $var: SSLSocket tls_sock <- ctx.wrap_socket(tcp, false, true, true, Some(host), None)?;
-    ret Ok(tls_sock);
+    $ret Ok(tls_sock);
 }
 ```
 

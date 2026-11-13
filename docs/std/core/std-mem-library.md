@@ -36,7 +36,7 @@ $class: "ArenaAllocator" {
     $field: u64 current_offset;
 
     $fn:"new"(u64 capacity_bytes) -> ArenaAllocator;
-    $fn:"alloc"[T](u64 count) -> Result<*mut T, string>;
+    $fn:"alloc"[T](u64 count) -> Result[*mut T, string];
     $fn:"reset"() -> void;
     $fn:"bytes_allocated"() -> u64;
     $fn:"bytes_remaining"() -> u64;
@@ -53,7 +53,7 @@ $class: "SlabAllocator"[T] {
     $field: *void free_list_head;
 
     $fn:"new"(u64 initial_slabs) -> SlabAllocator[T];
-    $fn:"allocate"() -> Result<*mut T, string>;
+    $fn:"allocate"() -> Result[*mut T, string];
     $fn:"deallocate"(*mut T ptr) -> void;
 }
 ```
@@ -74,7 +74,7 @@ $class: "BuddyAllocator" {
     $field: *mut u8 pool_base;
 
     $fn:"new"(u64 min_size, u64 max_size) -> BuddyAllocator;
-    $fn:"allocate"(u64 size) -> Result<*mut u8, string>;
+    $fn:"allocate"(u64 size) -> Result[*mut u8, string];
     $fn:"deallocate"(*mut u8 ptr) -> void;
 }
 ```
@@ -88,7 +88,7 @@ $class: "PoolAllocator" {
     $field: u64 chunk_size;
     $field: u64 total_chunks;
     $fn:"new"(u64 chunk_bytes, u64 chunk_count) -> PoolAllocator;
-    $fn:"alloc_chunk"() -> Result<*mut u8, string>;
+    $fn:"alloc_chunk"() -> Result[*mut u8, string];
     $fn:"free_chunk"(*mut u8 ptr) -> void;
 }
 
@@ -97,7 +97,7 @@ $class: "StackAllocator" {
     $field: u64 capacity;
     $field: u64 marker_offset;
     $fn:"new"(u64 capacity_bytes) -> StackAllocator;
-    $fn:"push_alloc"(u64 bytes, u64 align) -> Result<*mut u8, string>;
+    $fn:"push_alloc"(u64 bytes, u64 align) -> Result[*mut u8, string];
     $fn:"pop_to_marker"(u64 saved_marker) -> void;
 }
 ```
@@ -170,7 +170,7 @@ $class: "PageLockedBuffer" {
     $field: *mut u8 memory_ptr;
     $field: PageLockDescriptor descriptor;
 
-    $fn:"alloc"(u64 size_bytes, bool use_2mb_hugepages) -> Result<PageLockedBuffer, string>;
+    $fn:"alloc"(u64 size_bytes, bool use_2mb_hugepages) -> Result[PageLockedBuffer, string];
     $fn:"get_bus_address"() -> u64; # Physical address for PCIe DMA controllers
     $fn:"free"() -> void;
 }
@@ -325,7 +325,7 @@ $fn:"render_game_frame"() -> void {
     $var: ArenaAllocator frame_arena <- ArenaAllocator.new(64 * 1024 * 1024);
 
     # Fast sub-nanosecond pointer bump allocations
-    $var: Result<*mut f32, string> vertex_scratch <- frame_arena.alloc[f32](10000);
+    $var: Result[*mut f32, string] vertex_scratch <- frame_arena.alloc[f32](10000);
 
     # Complete zero-cost instantaneous reclamation for next frame
     frame_arena.reset();
@@ -338,7 +338,7 @@ at $env:$path::$default <- "std.mem" get { "PageLockedBuffer" }
 
 $fn:"setup_nic_ring_buffer"() -> void {
     # Allocate 4MB page-locked memory backed by 2MB HugePages
-    $var: Result<PageLockedBuffer, string> dma_buf_res <- PageLockedBuffer.alloc(4 * 1024 * 1024, true);
+    $var: Result[PageLockedBuffer, string] dma_buf_res <- PageLockedBuffer.alloc(4 * 1024 * 1024, true);
 
     $match (dma_buf_res) {
         Ok(buf) -> {

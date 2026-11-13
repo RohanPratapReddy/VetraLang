@@ -26,7 +26,7 @@ flowchart LR
 Executed before user `$main` enters step `0` so zero steady-state allocations occur on hot packet, HTTP, or scraping paths:
 
 ```vetra
-// Top-level Phase-0 Engine Scope ONLY (strictly forbidden inside $fn / $cls / $struct / $export)
+# Top-level Phase-0 Engine Scope ONLY (strictly forbidden inside $fn / $cls / $struct / $export)
 __nete_io__   <- "io_uring_sqpoll";     # 128-bit (L=7 <= 12): wait-free SQPOLL / DPDK PMD backend
 __nete_slab__ <- "2mb_hugepage_64k";    # 128-bit (L=9 <= 12): pre-pinned RX/TX mbuf slabs in $tier2_dram
 __nete_h2__   <- "hpack_qpack_l1_pin";  # 128-bit (L=7 <= 12): pin Huffman + static tables in $tier0_cache
@@ -73,7 +73,7 @@ $struct: NetEngineConfig {
     bool enable_simd_dom_arena;
 }
 
-// 1. O(1) Syscall-Amortized Wait-Free Reactor
+# 1. O(1) Syscall-Amortized Wait-Free Reactor
 $cls: "IoUringWaitFreeReactor" {
     $field: NetEngineConfig $_cfg_$;
     $field: u64 $_sq_tail_$;
@@ -86,7 +86,7 @@ $cls: "IoUringWaitFreeReactor" {
     $mtd:"shutdown"(&mut self) -> void;
 }
 
-// 2. O(1) Insert / Cancel / Tick Cascaded Timing Wheel
+# 2. O(1) Insert / Cancel / Tick Cascaded Timing Wheel
 $cls: "HierarchicalTimingWheel" {
     $field: u64 current_tick_ms;
     $field: u64 active_timers;
@@ -97,7 +97,7 @@ $cls: "HierarchicalTimingWheel" {
     $mtd:"advance_ticks"(&mut self, u64 now_ms, &$list[u64] out_expired) -> u32;     # O(1) amortized per expired timer
 }
 
-// 3. O(1) SIMD-Probed SwissTable Connection Pool & JA3/H2 Template Vault
+# 3. O(1) SIMD-Probed SwissTable Connection Pool & JA3/H2 Template Vault
 $cls: "SwissConnPool" {
     $field: u32 max_idle_per_host;
     $field: u64 cache_hits;
@@ -110,7 +110,7 @@ $cls: "SwissConnPool" {
     $mtd:"evict_idle_expired"(&mut self, &$list[u64] expired_conns) -> u32;
 }
 
-// 4. O(N / W) Zero-Copy SWAR/AVX2 HTTP & HPACK Scanner
+# 4. O(N / W) Zero-Copy SWAR/AVX2 HTTP & HPACK Scanner
 $struct: HttpSliceSpan { u32 offset; u32 len; }
 
 $cls: "SimdHttpFrameScanner" {
@@ -122,7 +122,7 @@ $cls: "SimdHttpFrameScanner" {
     $mtd:"parse_chunk_lengths_fast"(&self, &$buf[u8] rx_slab) -> Result[u64, RequestException];
 }
 
-// 5. Compact 24-Byte Stride Structure-of-Arrays (SoA) DOM Arena & Single-Pass Extractor
+# 5. Compact 24-Byte Stride Structure-of-Arrays (SoA) DOM Arena & Single-Pass Extractor
 $struct: CompactDomNode {
     u32 parent_idx;
     u32 first_child_idx;
@@ -144,7 +144,7 @@ $cls: "FlatDomNodeArena" {
     $mtd:"reset_reuse"(&mut self) -> void;                                                     # O(1) bump-pointer reset (zero free())
 }
 
-// 6. 10-Bit/URL Lock-Free Cuckoo Frontier Filter & Zero-Copy Packet Ring
+# 6. 10-Bit/URL Lock-Free Cuckoo Frontier Filter & Zero-Copy Packet Ring
 $cls: "CuckooUrlFilter" {
     $field: u64 capacity_entries;
     $field: u64 inserted_count;
@@ -281,7 +281,7 @@ The Vetra Network Engine uses a **Hyper-Async with Minimal Internal/Backend Sync
 ## 7. Formal Asynchronous Network State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Network State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Network State Machine Phase (E4001 compliance)
 $struct: $state_anet_idle {
     $field: timestamp: u64
 }
@@ -357,7 +357,7 @@ $stmac: AsyncNetworkEngineFSM {
 | **NIC CQE & Congestion Metering** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | NIC RX/TX completions trigger `$intr` bottom-half packet dispatch; `$intr_cycle` drives `$spec_predict` mbuf pre-staging and `$rate_limiter` congestion pacing. |
 
 ```vetra
-// Hyper-Async Network Pipeline with Minimal Descriptor & Key-Zeroization Sync Gates
+# Hyper-Async Network Pipeline with Minimal Descriptor & Key-Zeroization Sync Gates
 $intr:"on_nic_rx_cqe"(uint32 queue_id, uint32 mbuf_idx) -> $void {
     __nete_io__.dispatch_rx_mbuf(queue_id, mbuf_idx);
 }
@@ -367,10 +367,10 @@ $intr_cycle:"net_rate_meter"(uint64 tick_ns) -> $void {
 }
 
 $async $fn:"serve_connection_async"($own NetReactor reactor, SocketAddr peer) -> Result[$handle[uint64], NetError] {
-    // Minimal Backend Sync Gate: register socket/buffer descriptor once
+    # Minimal Backend Sync Gate: register socket/buffer descriptor once
     $own NetStream stream = reactor.connect_and_register(peer)?;
     $handle[uint64] bytes_fut <- handle_echo_stream($move(stream));
-    ret Ok(bytes_fut);
+    $ret Ok(bytes_fut);
 }
 ```
 
@@ -459,7 +459,7 @@ $async $fn:"handle_echo_stream"($own NetStream stream) -> Result[uint64, NetErro
         total += frame.len();
         $await net_send_zc(&mut stream, $move(frame))?;
     }
-    ret Ok(total);
+    $ret Ok(total);
 }
 ```
 

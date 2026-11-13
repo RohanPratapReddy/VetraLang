@@ -336,7 +336,7 @@ $fn: tune_and_evaluate() -> Result[float64, MlError] {
 
     $var: $arr[i64] preds <- gs.predict(&X_te);
     $var: float64 acc <- MlMetrics::accuracy_score(&y_te, &preds, true);
-    ret Ok(acc);
+    $ret Ok(acc);
 }
 ```
 

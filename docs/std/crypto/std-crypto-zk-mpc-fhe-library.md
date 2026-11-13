@@ -32,14 +32,14 @@ $class: "SchnorrSigmaProof" {
 
 $class: "BulletproofRangeProof" {
     # Proves committed v in [0, 2^n_bits) via O(log n) Inner Product Argument without trusted setup
-    $fn:"prove_u64"(u64 amount, &$buf[u8, 32] blinding, u8 n_bits) -> Result<(PedersenCommitment, BulletproofRangeProof), string>;
+    $fn:"prove_u64"(u64 amount, &$buf[u8, 32] blinding, u8 n_bits) -> Result[(PedersenCommitment, BulletproofRangeProof), string];
     $fn:"verify"($self_ref, &PedersenCommitment com, u8 n_bits) -> bool;
 }
 
 $class: "KzgCommitment" {
     # Kate-Zaverucha-Goldberg polynomial commitment on BLS12-381
-    $fn:"commit_poly"(string srs_path, &$list<CtBigUint<4>> coeffs) -> Result<BlsG1Point, string>;
-    $fn:"open_at"(string srs_path, &$list<CtBigUint<4>> coeffs, &CtBigUint<4> z_eval_pt) -> Result<(CtBigUint<4>, BlsG1Point), string>;
+    $fn:"commit_poly"(string srs_path, &$list<CtBigUint<4>> coeffs) -> Result[BlsG1Point, string];
+    $fn:"open_at"(string srs_path, &$list<CtBigUint<4>> coeffs, &CtBigUint<4> z_eval_pt) -> Result[(CtBigUint<4>, BlsG1Point), string];
     $fn:"verify_opening"(&BlsG1Point com, &CtBigUint<4> z, &CtBigUint<4> eval_y, &BlsG1Point pi) -> bool;
 }
 
@@ -47,13 +47,13 @@ $class: "PlonkCircuitBuilder" {
     $fn:"new"(u32 max_rows_pow2) -> PlonkCircuitBuilder;
     $fn:"add_mul_gate"(&mut $self, u32 wire_a, u32 wire_b, u32 wire_c) -> void;
     $fn:"constrain_public_input"(&mut $self, u32 row_idx) -> void;
-    $fn:"prove"(&$self, &$list<CtBigUint<4>> witness) -> Result<$buf[u8], string>;
+    $fn:"prove"(&$self, &$list<CtBigUint<4>> witness) -> Result[$buf[u8], string];
     $fn:"verify"(&$buf[u8] vk_bytes, &$list<CtBigUint<4>> pub_inputs, &$buf[u8] proof_bytes) -> bool;
 }
 
 $class: "FriStarkProver" {
     # Post-quantum transparent STARK prover via Reed-Solomon LDE & FRI folding over Goldilocks field
-    $fn:"prove_air_trace"(u32 blowup_factor, &$list<$list<u64>> execution_trace) -> Result<$buf[u8], string>;
+    $fn:"prove_air_trace"(u32 blowup_factor, &$list<$list<u64>> execution_trace) -> Result[$buf[u8], string];
     $fn:"verify_stark"(&$buf[u8] proof_bytes, &$list<u64> public_boundary) -> bool;
 }
 ```
@@ -65,8 +65,8 @@ $class: "FriStarkProver" {
 ```vetra
 $class: "BaseObliviousTransfer" {
     # 1-out-of-2 IKNP / SimplestOT protocol
-    $fn:"sender_setup"(&mut OsCsprng rng) -> Result<($buf[u8], $buf[u8]), string>;
-    $fn:"receiver_choose"(bool choice_bit, &$buf[u8] sender_msg) -> Result<($buf[u8], Zeroizing<$buf[u8, 32]>), string>;
+    $fn:"sender_setup"(&mut OsCsprng rng) -> Result[($buf[u8], $buf[u8]), string];
+    $fn:"receiver_choose"(bool choice_bit, &$buf[u8] sender_msg) -> Result[($buf[u8], Zeroizing<$buf[u8, 32]>), string];
 }
 
 $struct: $state_mpc_keygen_r1   { u32 parties_joined; u32 threshold_t; }
@@ -96,16 +96,16 @@ $stmac: ($name <- "mpc_threshold_sign_fsm"; $model <- deterministic-finite-autom
 ```vetra
 $class: "PaillierCipher" {
     # Partially Homomorphic: E(m1) * E(m2) mod n^2 == E(m1 + m2)
-    $fn:"keygen"(u32 modulus_bits, &mut OsCsprng rng) -> Result<($buf[u8], Zeroizing<$buf[u8]>), string>;
+    $fn:"keygen"(u32 modulus_bits, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8]>), string];
     $fn:"encrypt"(&$buf[u8] pk, &CtBigUint<16> plaintext) -> $buf[u8];
     $fn:"add_ciphertexts"(&$buf[u8] pk, &$buf[u8] ct_a, &$buf[u8] ct_b) -> $buf[u8];
-    $fn:"decrypt"(&$buf[u8] sk, &$buf[u8] ct) -> Result<CtBigUint<16>, string>;
+    $fn:"decrypt"(&$buf[u8] sk, &$buf[u8] ct) -> Result[CtBigUint<16>, string];
 }
 
 $class: "CkksContext" {
     # Approximate RLWE FHE for privacy-preserving ML tensor dot-products & inference
-    $fn:"new"(u32 poly_mod_degree_n, u32 scale_bits) -> Result<CkksContext, string>;
-    $fn:"encrypt_vec_f64"(&$self, &$list<float64> plain_vec) -> Result<$buf[u8], string>;
+    $fn:"new"(u32 poly_mod_degree_n, u32 scale_bits) -> Result[CkksContext, string];
+    $fn:"encrypt_vec_f64"(&$self, &$list<float64> plain_vec) -> Result[$buf[u8], string];
     $fn:"eval_add"(&$self, &$buf[u8] ct_a, &$buf[u8] ct_b) -> $buf[u8];
     $fn:"eval_mul_relinearize"(&$self, &$buf[u8] ct_a, &$buf[u8] ct_b) -> $buf[u8];
     $fn:"bootstrap_refresh"(&$self, &$buf[u8] ct) -> $buf[u8];
@@ -133,7 +133,7 @@ $struct: $state_fhe_bootstrapping_refresh {
 }
 
 $@Hod: "vmem_tier"($tier1_vram)
-$fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> trace) -> Result<$buf[u8], string> {
+$fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> trace) -> Result[$buf[u8], string] {
     $pl: (serial, SIME) {
         $stage: "low_degree_reed_solomon_extension" {
             # Coset NTT evaluation over Goldilocks field p = 2^64 - 2^32 + 1
@@ -153,12 +153,12 @@ $fn: "execute_fri_stark_prover_pipeline"(u32 blowup_factor, &$list<$list<u64>> t
 
 ```vetra
 $cls: "Groth16Verifier" {
-    $static $method: "from_vk_bytes"(&$buf[u8] vk_bytes) -> Result<Groth16Verifier, InvalidKey>;
-    $mtd:"verify"(&self, &$buf[u8] proof_bytes, Vec<Vec<u8>> public_inputs) -> Result<bool, InvalidSignature>;
+    $static $method: "from_vk_bytes"(&$buf[u8] vk_bytes) -> Result[Groth16Verifier, InvalidKey];
+    $mtd:"verify"(&self, &$buf[u8] proof_bytes, Vec<Vec<u8>> public_inputs) -> Result[bool, InvalidSignature];
 }
 
 $cls: "BfvContext" {
-    $static $method: "new"(u32 poly_mod_degree, u64 plain_modulus) -> Result<BfvContext, InvalidKey>;
+    $static $method: "new"(u32 poly_mod_degree, u64 plain_modulus) -> Result[BfvContext, InvalidKey];
     $mtd:"encrypt_i64"(&self, Vec<i64> values) -> Vec<u8>;
     $mtd:"add_ct"(&self, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
     $mtd:"mul_ct"(&self, &$buf[u8] a, &$buf[u8] b) -> Vec<u8>;
@@ -178,10 +178,10 @@ $cls: "YaoGarbledCircuit" {
 }
 
 $cls: "MpcThresholdSigner" {
-    $static $method: "new"(u32 threshold, u32 total_parties, u32 party_id) -> Result<MpcThresholdSigner, InvalidKey>;
+    $static $method: "new"(u32 threshold, u32 total_parties, u32 party_id) -> Result[MpcThresholdSigner, InvalidKey];
     $mtd:"round1_commit"(&mut self, &$buf[u8] msg) -> Vec<u8>;
     $mtd:"round2_share"(&mut self, Vec<Vec<u8>> commits) -> Vec<u8>;
-    $mtd:"combine_signature"(&self, Vec<Vec<u8>> shares) -> Result<Vec<u8>, InvalidSignature>;
+    $mtd:"combine_signature"(&self, Vec<Vec<u8>> shares) -> Result[Vec<u8>, InvalidSignature];
 }
 
 $export: {

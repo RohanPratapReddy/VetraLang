@@ -73,8 +73,8 @@ $class: "StructuredLogger" {
 }
 
 $class: "PkiClient" {
-    $fn:"verify_peer_certificate"(&$buf[u8] der_cert, string expected_common_name) -> Result<bool, string>;
-    $fn:"renew_certificate"(string cert_id) -> Result<$buf[u8], string>;
+    $fn:"verify_peer_certificate"(&$buf[u8] der_cert, string expected_common_name) -> Result[bool, string];
+    $fn:"renew_certificate"(string cert_id) -> Result[$buf[u8], string];
 }
 ```
 

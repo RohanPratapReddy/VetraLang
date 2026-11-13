@@ -682,7 +682,7 @@ $fn: polyglot_pipeline(str pt_path, str proto_bytes_path) -> Result[void, Transl
     # 2. Inline C++20 block decoding Protobuf telemetry into a Vetra .vzbuf arena
     $var: arena_path = "work/telemetry.vzbuf";
     $lang_block: ($lang <- "cpp", $mode <- jit_compile, $opt <- 3, $capture <- [&proto_bytes_path, &arena_path]) {
-        // C++20 reads .pb record and writes 64-byte aligned .vzbuf directly in $vmem
+        # C++20 reads .pb record and writes 64-byte aligned .vzbuf directly in $vmem
         vetra::stores::pb_to_vzbuf(proto_bytes_path, arena_path);
     }
 
@@ -758,7 +758,7 @@ The Vetra Translational Engine bridges foreign languages (C, C++, Rust, Python, 
 ## 6. Formal Asynchronous Translational State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Translational State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Translational State Machine Phase (E4001 compliance)
 $struct: $state_atrn_idle {
     $field: timestamp: u64
 }
@@ -839,17 +839,17 @@ $stmac: AsyncTranslationalEngineFSM {
 
 ```vetra
 $fn:"ffi_cblas_gemm_hyper_async"($ref Slice[float32] a, $ref Slice[float32] b, $mut_ref Buffer[float32] out) -> Result[$handle[void], TranslateError] {
-    // 1. Minimal Internal Sync Gate: pin $vmem buffer & verify ABI alignment
+    # 1. Minimal Internal Sync Gate: pin $vmem buffer & verify ABI alignment
     PinGuard[float32] pin_out <- vmem_pin[float32](&out)?;
     __ffi_verify_c_abi_fence_sync__(a.ptr(), b.ptr(), pin_out.ptr())?;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_ffi" <- $async $fn:"async_ffi_trampoline"($ref Slice[float32] x, $ref Slice[float32] y, PinGuard[float32] p) -> void {
         u64 call_id = __ffi_submit_openblas_async__(x.ptr(), y.ptr(), p.ptr());
         $intr_cycle.await_ffi_completion(call_id);
     }(a, b, pin_out);
 
-    ret Ok("h_ffi");
+    $ret Ok("h_ffi");
 }
 ```
 
@@ -914,7 +914,7 @@ $fn:"run_native_crc32"($ref Buffer[uint8] data) -> Result[uint32, TranslateError
     $lang_block: ($lang <- "c", $mode <- ffi_direct, $capture <- [&data, &crc]) {
         crc = vetra_c_crc32(data.ptr, data.len);
     }
-    ret Ok(crc);
+    $ret Ok(crc);
 }
 ```
 

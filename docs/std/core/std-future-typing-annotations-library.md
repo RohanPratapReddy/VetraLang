@@ -309,7 +309,7 @@ $cls: Closeable $extends (Protocol) {
 }
 
 $fn: is_str(val: Union[string, int64]) -> TypeIs[string] {
-    ret typeof(val) == string;
+    $ret typeof(val) == string;
 }
 ```
 

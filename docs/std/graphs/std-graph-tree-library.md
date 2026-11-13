@@ -176,7 +176,7 @@ $cls: "StaticCsrGraph"[V: Hashable + Equatable, E <- f64] {
     $static $method: "from_edge_list"(u64 num_v, &$list[(u32, u32, E)] edges, bool undirected <- true) -> StaticCsrGraph[V, E];
     $mtd:"neighbors_slice"($self_ref, u32 vid) -> Span[u32];             # O(1) zero-copy contiguous borrow view
     $mtd:"weights_slice"($self_ref, u32 vid) -> Span[E];
-    $mtd:"degree_u32"($self_ref, u32 vid) -> u32 { ret (self.row_offsets[vid + 1u64] - self.row_offsets[vid]) as u32; }
+    $mtd:"degree_u32"($self_ref, u32 vid) -> u32 { $ret (self.row_offsets[vid + 1u64] - self.row_offsets[vid]) as u32; }
     $mtd:"has_edge_binary"($self_ref, u32 u, u32 v) -> bool;              # O(log deg(u)) on sorted CSR
     $mtd:"to_scipy_csgraph"($self_ref) -> SparseMat[f64];                 # Zero-copy bridge to $std::linalg::csgraph
 }
@@ -446,7 +446,7 @@ $fn: dag_pma_and_tree_io_demo() -> Result[void, GraphError] {
     $var: DAG[str, f64] dag <- DAG[str, f64]::new();
     dag.add_edge_checked("a", "b", 1.0)?;
     $match: dag.add_edge_checked("b", "a", 1.0) {
-        Err(_cyc) => { /* CycleDetectedError caught deterministically */ },
+        Err(_cyc) => { /? CycleDetectedError caught deterministically ?/ },
         Ok(_)     => $fail("back-edge in DAG must fail"),
     }
 
@@ -461,7 +461,7 @@ $fn: dag_pma_and_tree_io_demo() -> Result[void, GraphError] {
     # 3. Newick phylogenetic tree round-trip
     $var: RoseTree[str] phylo <- TreeIo::parse_newick("(A:0.1,B:0.2)Root;")?;
     assert_true(TreeIo::to_newick(&phylo, true, false).len() > 0u);
-    ret Ok(());
+    $ret Ok(());
 }
 ```
 

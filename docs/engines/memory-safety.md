@@ -150,7 +150,7 @@ $ref(&Arr[int32:256]) reader2 = &sensor_data;
 ```vetra
 $fn:"process_stream"['a]($ref(&'a Arr[float32:1024]) input_slice) -> $ref(&'a float32) {
     # Returns reference bound strictly to lifetime 'a
-    ret &input_slice[0];
+    $ret &input_slice[0];
 }
 ```
 
@@ -211,7 +211,7 @@ $bulk: ($name <- "vmem_sise_loop"; $model <- SISE){
 
     $stage: 1 <- $routine:"cycle_exact_step"($ref(&$vmem) mem_ref){
         # Direct zero-overhead dereference in unified memory
-        ret mem_ref.read_sensor();
+        $ret mem_ref.read_sensor();
     };
 }
 ```
@@ -241,9 +241,9 @@ $bulk: ($name <- "vmem_mise_voter"; $model <- MISE){
     $target: &actuator_vmem_slot;
 
     # Triple modular streams reading same unified $vmem slice
-    $stream: 1 <- $fn:"calc_1"($ref(&input_vmem)){ ret input_vmem * 1.01; };
-    $stream: 2 <- $fn:"calc_2"($ref(&input_vmem)){ ret input_vmem + (input_vmem * 0.01); };
-    $stream: 3 <- $fn:"calc_3"($ref(&input_vmem)){ ret input_vmem * gain_factor; };
+    $stream: 1 <- $fn:"calc_1"($ref(&input_vmem)){ $ret input_vmem * 1.01; };
+    $stream: 2 <- $fn:"calc_2"($ref(&input_vmem)){ $ret input_vmem + (input_vmem * 0.01); };
+    $stream: 3 <- $fn:"calc_3"($ref(&input_vmem)){ $ret input_vmem * gain_factor; };
 
     $vote: (mode: majority_exact){
         $target <- $consensus_value;
@@ -764,7 +764,7 @@ To guarantee that cross-process memory corruption and illegal access can **never
 ## 5. Formal Memory Safety Lifecycle State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Memory State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Memory State Machine Phase (E4001 compliance)
 $struct: $state_vmem_probing_free {
     $field: physical_probe_base: u64,
     $field: scanned_bytes: u64
@@ -840,17 +840,17 @@ $stmac: VmemAsyncMemorySafetyFSM {
 
 ```vetra
 $fn:"migrate_slab_hyper_async"(Buffer[float32] $mut_ref buf, $VmemTier target) -> Result[$handle[void], VmemError] {
-    // 1. Minimal Internal Sync Gate: pin physical PFN & verify free-only boundary
+    # 1. Minimal Internal Sync Gate: pin physical PFN & verify free-only boundary
     PinGuard[float32] pin <- vmem_pin[float32](&buf)?;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle DMA completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle DMA completion
     $handle: "h_mig" <- $async $fn:"dma_transfer_and_flip"(PinGuard[float32] p, $VmemTier dst) -> void {
         vmem_migrate_dma_submit(p, dst);
         $intr_cycle.await_dma_irq(p.slot_id());
-        // PinGuard drops automatically here, releasing __addr_ref_table__
+        # PinGuard drops automatically here, releasing __addr_ref_table__
     }(pin, target);
 
-    ret Ok("h_mig");
+    $ret Ok("h_mig");
 }
 ```
 
@@ -939,7 +939,7 @@ $fn:"stage_tensor_dma"(usize elems) -> Result[uint64, VmemError] {
     vmem_prefetch[float32](&buf, $tier1_vram, 2);
     uint64 stats_bytes = elems * 4;
     # PinGuard drops automatically at scope exit, releasing __addr_ref_table__ pin
-    ret Ok(stats_bytes);
+    $ret Ok(stats_bytes);
 }
 ```
 

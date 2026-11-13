@@ -67,26 +67,26 @@ $struct: Match {
     $dict[string, CaptureGroup]: named_groups;
 
     $fn:"span"() -> (u64, u64) {
-        ret (start_byte, end_byte);
+        $ret (start_byte, end_byte);
     }
 
     $fn:"group"(u32 index) -> Option<string> {
         if (index == 0) {
-            ret Some(matched_text);
+            $ret Some(matched_text);
         }
         for (g in groups) {
             if (g.index == index) {
-                ret Some(g.value);
+                $ret Some(g.value);
             }
         }
-        ret None;
+        $ret None;
     }
 
     $fn:"group_by_name"(string name) -> Option<string> {
         if (named_groups.contains_key(name)) {
-            ret Some(named_groups.get(name).value);
+            $ret Some(named_groups.get(name).value);
         }
-        ret None;
+        $ret None;
     }
 
     $fn:"all_groups"() -> $list<string> {
@@ -94,7 +94,7 @@ $struct: Match {
         for (g in groups) {
             result.push(g.value);
         }
-        ret result;
+        $ret result;
     }
 
     $fn:"to_dict"() -> $dict<string, string> {
@@ -102,7 +102,7 @@ $struct: Match {
         for ((k, v) in named_groups) {
             map.insert(k, v.value);
         }
-        ret map;
+        $ret map;
     }
 }
 ```
@@ -121,7 +121,7 @@ $class: "Pattern" {
     $field: string literal_prefix;     # Initial fixed literal prefix for fast SIMD skipping
 
     # Compilation methods
-    $fn:"compile"(string pattern, RegexFlags flags) -> Result<Pattern, string>;
+    $fn:"compile"(string pattern, RegexFlags flags) -> Result[Pattern, string];
     $fn:"must_compile"(string pattern, RegexFlags flags) -> Pattern;
 
     # Matching & Search routines
@@ -196,9 +196,9 @@ $class: "GrepEngine" {
 
     $fn:"new"(Pattern pattern, GrepConfig config) -> GrepEngine;
     $fn:"search_string"(string content) -> $list<GrepLineMatch>;
-    $fn:"search_file"(string file_path) -> Result<$list<GrepLineMatch>, string>;
-    $fn:"search_directory"(string dir_path, bool recursive) -> Result<$list<GrepLineMatch>, string>;
-    $fn:"count_matches"(string file_path) -> Result<u64, string>;
+    $fn:"search_file"(string file_path) -> Result[$list<GrepLineMatch>, string];
+    $fn:"search_directory"(string dir_path, bool recursive) -> Result[$list<GrepLineMatch>, string];
+    $fn:"count_matches"(string file_path) -> Result[u64, string];
 }
 ```
 
@@ -220,9 +220,9 @@ $fn:"escape"(string raw_string) -> string;
 $fn:"purge"() -> void;
 
 # Linux Grep System Utilities
-$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> Result<$list<GrepLineMatch>, string>;
-$fn:"vgrep"(string pattern, string file_path) -> Result<$list<GrepLineMatch>, string>; # Inverted
-$fn:"igrep"(string pattern, string file_path) -> Result<$list<GrepLineMatch>, string>; # Case-insensitive
+$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> Result[$list<GrepLineMatch>, string];
+$fn:"vgrep"(string pattern, string file_path) -> Result[$list<GrepLineMatch>, string]; # Inverted
+$fn:"igrep"(string pattern, string file_path) -> Result[$list<GrepLineMatch>, string]; # Case-insensitive
 ```
 
 ---
@@ -413,16 +413,16 @@ $fn:"process_log_entry"(string log_line) -> string {
             string date <- match_obj.group_by_name("date").unwrap();
             string lvl  <- match_obj.group_by_name("level").unwrap();
             string msg  <- match_obj.group_by_name("msg").unwrap();
-            ret "Formatted: [{lvl}] on {date} -> {msg}";
+            $ret "Formatted: [{lvl}] on {date} -> {msg}";
         },
-        None -> ret "No Match"
+        None -> $ret "No Match"
     }
 }
 
 # Dynamic replacement with callback function
 $fn:"mask_sensitive_data"(string text) -> string {
     $var: Pattern ssn_pat <- Pattern.must_compile(r"\d{3}-\d{2}-\d{4}", RegexFlags.None);
-    ret ssn_pat.sub_func(($fn(Match m) -> string { ret "***-**-****"; }), text);
+    $ret ssn_pat.sub_func(($fn(Match m) -> string { $ret "***-**-****"; }), text);
 }
 ```
 
@@ -445,7 +445,7 @@ $fn:"audit_server_logs"(string log_file_path) -> void {
     $var: Pattern pat <- Pattern.must_compile("HTTP/200 OK", RegexFlags.None);
     $class: GrepEngine engine <- GrepEngine.new(pat, cfg);
 
-    $var: Result<$list<GrepLineMatch>, string> res <- engine.search_file(log_file_path);
+    $var: Result[$list<GrepLineMatch>, string] res <- engine.search_file(log_file_path);
     $match (res) {
         Ok(matches) -> {
             for (m in matches) {

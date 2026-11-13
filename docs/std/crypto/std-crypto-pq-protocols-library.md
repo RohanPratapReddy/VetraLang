@@ -16,21 +16,21 @@ $enum: SlhDsaParam { Sha2_128s, Sha2_128f, Shake_256f }
 
 $class: "MlKem" {
     # NIST FIPS 203 Module-Lattice Key Encapsulation (IND-CCA2)
-    $fn:"keygen"(MlKemLevel level, &mut OsCsprng rng) -> Result<($buf[u8], Zeroizing<$buf[u8]>), string>; # (ek, dk)
-    $fn:"encapsulate"(MlKemLevel level, &$buf[u8] ek, &mut OsCsprng rng) -> Result<($buf[u8], Zeroizing<$buf[u8, 32]>), string>;
-    $fn:"decapsulate"[$const_time](MlKemLevel level, &$buf[u8] dk, &$buf[u8] ciphertext) -> Result<Zeroizing<$buf[u8, 32]>, string>;
+    $fn:"keygen"(MlKemLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8]>), string]; # (ek, dk)
+    $fn:"encapsulate"(MlKemLevel level, &$buf[u8] ek, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8, 32]>), string];
+    $fn:"decapsulate"[$const_time](MlKemLevel level, &$buf[u8] dk, &$buf[u8] ciphertext) -> Result[Zeroizing<$buf[u8, 32]>, string];
 }
 
 $class: "MlDsa" {
     # NIST FIPS 204 Module-Lattice Digital Signature (hedged & deterministic)
-    $fn:"keygen"(MlDsaLevel level, &mut OsCsprng rng) -> Result<($buf[u8], Zeroizing<$buf[u8]>), string>;
-    $fn:"sign"(MlDsaLevel level, &$buf[u8] sk, &$buf[u8] msg, &$buf[u8] context) -> Result<$buf[u8], string>;
+    $fn:"keygen"(MlDsaLevel level, &mut OsCsprng rng) -> Result[($buf[u8], Zeroizing<$buf[u8]>), string];
+    $fn:"sign"(MlDsaLevel level, &$buf[u8] sk, &$buf[u8] msg, &$buf[u8] context) -> Result[$buf[u8], string];
     $fn:"verify"(MlDsaLevel level, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] context, &$buf[u8] sig) -> bool;
 }
 
 $class: "SlhDsa" {
     # NIST FIPS 205 Stateless Hash-Based Signatures
-    $fn:"sign"(SlhDsaParam param, &$buf[u8] sk, &$buf[u8] msg) -> Result<$buf[u8], string>;
+    $fn:"sign"(SlhDsaParam param, &$buf[u8] sk, &$buf[u8] msg) -> Result[$buf[u8], string];
     $fn:"verify"(SlhDsaParam param, &$buf[u8] pk, &$buf[u8] msg, &$buf[u8] sig) -> bool;
 }
 
@@ -39,15 +39,15 @@ $struct: HybridSk { Zeroizing<$buf[u8, 32]> x25519_sk; Zeroizing<$buf[u8, 2400]>
 $struct: HybridCt { $buf[u8, 32]: x25519_ephem; $buf[u8, 1088]: mlkem768_ct; }
 
 $class: "X25519MlKem768" {
-    $fn:"keygen"() -> Result<(HybridPk, Zeroizing<HybridSk>), string>;
-    $fn:"encapsulate"(&HybridPk pk) -> Result<(HybridCt, Zeroizing<$buf[u8, 32]>), string>;
-    $fn:"decapsulate"(&HybridSk sk, &HybridCt ct) -> Result<Zeroizing<$buf[u8, 32]>, string>;
+    $fn:"keygen"() -> Result[(HybridPk, Zeroizing<HybridSk>), string];
+    $fn:"encapsulate"(&HybridPk pk) -> Result[(HybridCt, Zeroizing<$buf[u8, 32]>), string];
+    $fn:"decapsulate"(&HybridSk sk, &HybridCt ct) -> Result[Zeroizing<$buf[u8, 32]>, string];
 }
 
 $class: "RsaPssOaep" {
-    $fn:"sign_pss_sha256"(&$buf[u8] pkcs8_der, &$buf[u8] msg) -> Result<$buf[u8], string>; # Verifies signature after CRT to prevent Bellcore faults
+    $fn:"sign_pss_sha256"(&$buf[u8] pkcs8_der, &$buf[u8] msg) -> Result[$buf[u8], string]; # Verifies signature after CRT to prevent Bellcore faults
     $fn:"verify_pss_sha256"(&$buf[u8] spki_der, &$buf[u8] msg, &$buf[u8] sig) -> bool;
-    $fn:"encrypt_oaep_sha256"(&$buf[u8] spki_der, &$buf[u8] plaintext, &$buf[u8] label) -> Result<$buf[u8], string>;
+    $fn:"encrypt_oaep_sha256"(&$buf[u8] spki_der, &$buf[u8] plaintext, &$buf[u8] label) -> Result[$buf[u8], string];
 }
 ```
 
@@ -65,9 +65,9 @@ $struct: X509CertSpec {
 }
 
 $class: "X509CertTool" {
-    $fn:"create_self_signed_ed25519"(X509CertSpec spec) -> Result<(string, Zeroizing<string>), string>; # (cert_pem, key_pem)
-    $fn:"verify_chain"(string leaf_pem, $list<string> intermediates_pem, string trust_root_pem, string dns_hostname, u64 now_unix) -> Result<void, string>;
-    $fn:"verify_ocsp_staple"(&$buf[u8] ocsp_der, string issuer_pem, u64 now_unix) -> Result<void, string>;
+    $fn:"create_self_signed_ed25519"(X509CertSpec spec) -> Result[(string, Zeroizing<string>), string]; # (cert_pem, key_pem)
+    $fn:"verify_chain"(string leaf_pem, $list<string> intermediates_pem, string trust_root_pem, string dns_hostname, u64 now_unix) -> Result[void, string];
+    $fn:"verify_ocsp_staple"(&$buf[u8] ocsp_der, string issuer_pem, u64 now_unix) -> Result[void, string];
 }
 ```
 
@@ -81,9 +81,9 @@ $enum: NoisePattern { XX_25519_ChaChaPoly_Sha256, IK_25519_ChaChaPoly_Sha256, NK
 $class: "NoiseHandshake" {
     $fn:"initiator"(NoisePattern pattern, &$buf[u8] s_priv, &$buf[u8] rs_pub) -> NoiseHandshake;
     $fn:"responder"(NoisePattern pattern, &$buf[u8] s_priv) -> NoiseHandshake;
-    $fn:"write_message"(&mut $self, &$buf[u8] payload) -> Result<$buf[u8], string>;
-    $fn:"read_message"(&mut $self, &$buf[u8] msg) -> Result<$buf[u8], string>;
-    $fn:"into_transport"($self) -> Result<(CipherState, CipherState), string>; # (send_cs, recv_cs)
+    $fn:"write_message"(&mut $self, &$buf[u8] payload) -> Result[$buf[u8], string];
+    $fn:"read_message"(&mut $self, &$buf[u8] msg) -> Result[$buf[u8], string];
+    $fn:"into_transport"($self) -> Result[(CipherState, CipherState), string]; # (send_cs, recv_cs)
 }
 
 # Signal Double Ratchet Forward & Post-Compromise Security FSM ($stmac)
@@ -106,13 +106,13 @@ $stmac: ($name <- "double_ratchet_fsm"; $model <- deterministic-finite-automaton
 
 $class: "DoubleRatchetSession" {
     $fn:"init_alice_x3dh"(&$buf[u8, 32] shared_sk, &$buf[u8, 32] bob_ratchet_pk) -> DoubleRatchetSession;
-    $fn:"ratchet_encrypt"(&mut $self, &$buf[u8] plaintext, &$buf[u8] ad) -> Result<$buf[u8], string>;
-    $fn:"ratchet_decrypt"(&mut $self, &$buf[u8] msg_wire, &$buf[u8] ad) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"ratchet_encrypt"(&mut $self, &$buf[u8] plaintext, &$buf[u8] ad) -> Result[$buf[u8], string];
+    $fn:"ratchet_decrypt"(&mut $self, &$buf[u8] msg_wire, &$buf[u8] ad) -> Result[Zeroizing<$buf[u8]>, string];
 }
 
 $class: "AgeFileVault" {
-    $fn:"encrypt_to_recipients"(&$list<string> recipient_x25519_or_pq_pks, &$buf[u8] pt) -> Result<$buf[u8], string>;
-    $fn:"decrypt_with_identity"(&$buf[u8] identity_sk, &$buf[u8] ciphertext) -> Result<Zeroizing<$buf[u8]>, string>;
+    $fn:"encrypt_to_recipients"(&$list<string> recipient_x25519_or_pq_pks, &$buf[u8] pt) -> Result[$buf[u8], string];
+    $fn:"decrypt_with_identity"(&$buf[u8] identity_sk, &$buf[u8] ciphertext) -> Result[Zeroizing<$buf[u8]>, string];
 }
 
 $test: "crypto_pq_mlkem_mldsa_smoke" {
@@ -148,9 +148,9 @@ $struct: $state_dr_tamper_rejected {
 > Exhaustive PyCA `cryptography.hazmat.primitives.asymmetric.{rsa, dsa, padding, types}` surface alongside NIST FIPS 206 `FN-DSA` (`FALCON`) and `Tls13Session` (layered atop [`$std::ssl`](std-ssl-tls-library.md) and [`$std::openssl`](std-ssl-tls-library.md)). For complete X.509 certificates, CRLs, CSRs, OCSP, PKCS#12/PKCS#7, and RFC 5280 trust verification, see [`std-crypto-x509-pki-library.md`](std-crypto-x509-pki-library.md).
 
 ```vetra
-// ==========================================
-// A. PyCA Asymmetric Padding & Key Unions (asymmetric.padding / types)
-// ==========================================
+# ==========================================
+# A. PyCA Asymmetric Padding & Key Unions (asymmetric.padding / types)
+# ==========================================
 $trait: AsymmetricPadding {
     $fn:"name"(&self) -> str;
 }
@@ -187,24 +187,24 @@ $fn:"calculate_max_pss_salt_length"(&RSAPublicKey key, &dyn HashAlgorithm hash_a
 $enum: PrivateKeyTypes { DHPrivateKey, ED25519PrivateKey, ED448PrivateKey, RSAPrivateKey, DSAPrivateKey, ECPrivateKey, X25519PrivateKey, X448PrivateKey }
 $enum: PublicKeyTypes  { DHPublicKey, ED25519PublicKey, ED448PublicKey, RSAPublicKey, DSAPublicKey, ECPublicKey, X25519PublicKey, X448PublicKey }
 
-// ==========================================
-// B. PyCA Complete RSA (asymmetric.rsa)
-// ==========================================
+# ==========================================
+# B. PyCA Complete RSA (asymmetric.rsa)
+# ==========================================
 $cls: "RSAPublicNumbers" {
-    $static $method: "new"(Vec<u8> e, Vec<u8> n) -> Result<RSAPublicNumbers, InvalidKey>;
+    $static $method: "new"(Vec<u8> e, Vec<u8> n) -> Result[RSAPublicNumbers, InvalidKey];
     $mtd:"public_key"(&self) -> RSAPublicKey;
 }
 
 $cls: "RSAPrivateNumbers" {
-    $static $method: "new"(Vec<u8> p, Vec<u8> q, Vec<u8> d, Vec<u8> dmp1, Vec<u8> dmq1, Vec<u8> iqmp, &RSAPublicNumbers public_numbers) -> Result<RSAPrivateNumbers, InvalidKey>;
+    $static $method: "new"(Vec<u8> p, Vec<u8> q, Vec<u8> d, Vec<u8> dmp1, Vec<u8> dmq1, Vec<u8> iqmp, &RSAPublicNumbers public_numbers) -> Result[RSAPrivateNumbers, InvalidKey];
     $mtd:"private_key"(&self) -> RSAPrivateKey;
 }
 
 $cls: "RSAPublicKey" {
     $mtd:"key_size"(&self) -> usize;
-    $mtd:"encrypt"(&self, &$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result<Vec<u8>, InvalidKey>;
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result<void, InvalidSignature>;
-    $mtd:"recover_data_from_signature"(&self, &$buf[u8] signature, &dyn AsymmetricPadding padding, Option<&dyn HashAlgorithm> algorithm) -> Result<Vec<u8>, InvalidSignature>;
+    $mtd:"encrypt"(&self, &$buf[u8] plaintext, &dyn AsymmetricPadding padding) -> Result[Vec<u8>, InvalidKey];
+    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
+    $mtd:"recover_data_from_signature"(&self, &$buf[u8] signature, &dyn AsymmetricPadding padding, Option<&dyn HashAlgorithm> algorithm) -> Result[Vec<u8>, InvalidSignature];
     $mtd:"public_numbers"(&self) -> RSAPublicNumbers;
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
 }
@@ -212,22 +212,22 @@ $cls: "RSAPublicKey" {
 $cls: "RSAPrivateKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> RSAPublicKey;
-    $mtd:"decrypt"[$const_time](&self, &$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result<Vec<u8>, InvalidKey>;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"decrypt"[$const_time](&self, &$buf[u8] ciphertext, &dyn AsymmetricPadding padding) -> Result[Vec<u8>, InvalidKey];
+    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn AsymmetricPadding padding, &dyn HashAlgorithm algorithm) -> Result[Vec<u8>, InvalidKey];
     $mtd:"private_numbers"(&self) -> RSAPrivateNumbers;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
 }
 
-$fn:"rsa_generate_private_key"(u32 public_exponent <- 65537u32, u32 key_size <- 2048u32) -> Result<RSAPrivateKey, InvalidKey>;
+$fn:"rsa_generate_private_key"(u32 public_exponent <- 65537u32, u32 key_size <- 2048u32) -> Result[RSAPrivateKey, InvalidKey];
 $fn:"rsa_crt_iqmp"(Vec<u8> p, Vec<u8> q) -> Vec<u8>;
 $fn:"rsa_crt_dmp1"(Vec<u8> private_exponent, Vec<u8> p) -> Vec<u8>;
 $fn:"rsa_crt_dmq1"(Vec<u8> private_exponent, Vec<u8> q) -> Vec<u8>;
-$fn:"rsa_recover_prime_factors"(Vec<u8> n, Vec<u8> e, Vec<u8> d) -> Result<(Vec<u8>, Vec<u8>), InvalidKey>;
+$fn:"rsa_recover_prime_factors"(Vec<u8> n, Vec<u8> e, Vec<u8> d) -> Result[(Vec<u8>, Vec<u8>), InvalidKey];
 $fn:"rsa_recover_private_exponent"(Vec<u8> e, Vec<u8> p, Vec<u8> q) -> Vec<u8>;
 
-// ==========================================
-// C. PyCA Complete DSA (asymmetric.dsa)
-// ==========================================
+# ==========================================
+# C. PyCA Complete DSA (asymmetric.dsa)
+# ==========================================
 $cls: "DSAParameterNumbers" {
     $static $method: "new"(Vec<u8> p, Vec<u8> q, Vec<u8> g) -> DSAParameterNumbers;
     $mtd:"parameters"(&self) -> DSAParameters;
@@ -253,28 +253,28 @@ $cls: "DSAPublicKey" {
     $mtd:"parameters"(&self) -> DSAParameters;
     $mtd:"public_numbers"(&self) -> DSAPublicNumbers;
     $mtd:"public_bytes"(&self, Encoding encoding, PublicFormat format) -> Vec<u8>;
-    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result<void, InvalidSignature>;
+    $mtd:"verify"(&self, &$buf[u8] signature, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[void, InvalidSignature];
 }
 
 $cls: "DSAPrivateKey" {
     $mtd:"key_size"(&self) -> usize;
     $mtd:"public_key"(&self) -> DSAPublicKey;
     $mtd:"parameters"(&self) -> DSAParameters;
-    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result<Vec<u8>, InvalidKey>;
+    $mtd:"sign"[$const_time](&self, &$buf[u8] data, &dyn HashAlgorithm algorithm) -> Result[Vec<u8>, InvalidKey];
     $mtd:"private_numbers"(&self) -> DSAPrivateNumbers;
     $mtd:"private_bytes"(&self, Encoding encoding, PrivateFormat format, &dyn KeySerializationEncryption encryption_algorithm) -> Vec<u8>;
 }
 
-$fn:"dsa_generate_parameters"(u32 key_size) -> Result<DSAParameters, InvalidKey>;
-$fn:"dsa_generate_private_key"(u32 key_size) -> Result<DSAPrivateKey, InvalidKey>;
+$fn:"dsa_generate_parameters"(u32 key_size) -> Result[DSAParameters, InvalidKey];
+$fn:"dsa_generate_private_key"(u32 key_size) -> Result[DSAPrivateKey, InvalidKey];
 
-// ==========================================
-// D. Post-Quantum FN-DSA (FALCON) & TLS 1.3 Protocol FSM
-// ==========================================
+# ==========================================
+# D. Post-Quantum FN-DSA (FALCON) & TLS 1.3 Protocol FSM
+# ==========================================
 $cls: "FnDsa" {
-    $static $method: "keygen"(u32 security_bits) -> Result<(Vec<u8>, Vec<u8>), InvalidKey>;
+    $static $method: "keygen"(u32 security_bits) -> Result[(Vec<u8>, Vec<u8>), InvalidKey];
     $static $method: "sign"[$const_time](&$buf[u8] sk, &$buf[u8] msg) -> Vec<u8>;
-    $static $method: "verify"(&$buf[u8] pk, &$buf[u8] msg, &$buf[u8] sig) -> Result<void, InvalidSignature>;
+    $static $method: "verify"(&$buf[u8] pk, &$buf[u8] msg, &$buf[u8] sig) -> Result[void, InvalidSignature];
 }
 
 $struct: $state_tls13_start             { $id: 10; $name: "TLS13_START"; }
@@ -296,9 +296,9 @@ $stmac: ($name <- "crypto_tls13_fsm"; $model <- "finite-state-machines") {
 }
 
 $cls: "Tls13Session" {
-    $static $method: "connect_with_verifier"(&ServerVerifier verifier, str hostname, bool enable_pq_hybrid <- true) -> Result<Tls13Session, X509VerificationError>;
+    $static $method: "connect_with_verifier"(&ServerVerifier verifier, str hostname, bool enable_pq_hybrid <- true) -> Result[Tls13Session, X509VerificationError];
     $mtd:"encrypt_record"(&mut self, &$buf[u8] plaintext) -> Vec<u8>;
-    $mtd:"decrypt_record"(&mut self, &$buf[u8] ciphertext) -> Result<Vec<u8>, InvalidTag>;
+    $mtd:"decrypt_record"(&mut self, &$buf[u8] ciphertext) -> Result[Vec<u8>, InvalidTag];
     $mtd:"key_update"(&mut self) -> void;
 }
 

@@ -55,9 +55,9 @@ $cls: ($name <- "HardwareCalibrator") {
 
     $static $method: "clamp"(float64 val, float64 min_val, float64 max_val) -> float64 {
         HardwareCalibrator.call_counter++;
-        if (val < min_val) { ret min_val; }
-        if (val > max_val) { ret max_val; }
-        ret val;
+        if (val < min_val) { $ret min_val; }
+        if (val > max_val) { $ret max_val; }
+        $ret val;
     }
 }
 
@@ -118,7 +118,7 @@ $const: Arr[float32:4] IDENTITY_SCALE <- [1.0, 1.0, 1.0, 1.0];
 $comptime $fn:"pow2_ceil"(u32 x) -> u32 {
     $var: u32 p <- 1;
     while (p < x) { p = p <&s 1; }
-    ret p;
+    $ret p;
 }
 
 $const: u32 RING_CAPACITY <- $eval pow2_ceil(1000);   # Resolved at compile time to 1024
@@ -644,7 +644,7 @@ at $env:$path::$default <- "std.decorators" get { "dec_from_container" }
 $dec: "BoundedTelemetryQueue"(uint64 max_len <- 2048, bool drop_on_full <- true) for [Container] {
     $var: bool saturated <- false;
     $wrap_container: { $capacity <- max_len; $thread_safe <- true; }
-    $on_push(item):  { if ($self.len >= max_len && drop_on_full) { saturated = true; ret Skip; } }
+    $on_push(item):  { if ($self.len >= max_len && drop_on_full) { saturated = true; $ret Skip; } }
 }
 
 # Stacking $@ decorators bottom-up on container declarations
@@ -809,7 +809,7 @@ $fn:"process_telemetry_batch"(Arr[float32:16] samples) -> Result[float64, string
     worker_dq.push_bottom(pkt);
     rx_queue.enqueue(pkt, priority <- 0);
 
-    ret Ok(total);
+    $ret Ok(total);
 }
 
 $export: {

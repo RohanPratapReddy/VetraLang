@@ -765,7 +765,7 @@ The Weights Update & Backpropagation Engine ([`weights-update-and-backpropagatio
 ## 6. Formal Asynchronous Backpropagation State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Backprop State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Backprop State Machine Phase (E4001 compliance)
 $struct: $state_abackprop_idle {
     $field: timestamp: u64
 }
@@ -846,17 +846,17 @@ $stmac: AsyncBackpropCoordinatorFSM {
 
 ```vetra
 $fn:"step_layer_backward_hyper_async"(u32 layer_id, $mut_ref Buffer[float32] grad_buf) -> Result[$handle[void], WubeError] {
-    // 1. Minimal Internal Sync Gate: acquire exclusive gradient-buffer PinGuard
+    # 1. Minimal Internal Sync Gate: acquire exclusive gradient-buffer PinGuard
     PinGuard[float32] grad_pin <- vmem_pin[float32](&grad_buf)?;
 
-    // 2. Everything else runs asynchronously via $async + $intr_cycle completion
+    # 2. Everything else runs asynchronously via $async + $intr_cycle completion
     $handle: "h_bwd" <- $async $fn:"async_vjp_and_adamw"(u32 lid, PinGuard[float32] gp) -> void {
         __wube_launch_vjp__(lid, gp.ptr());
         $intr_cycle.await_kernel_irq(lid);
         __wube_launch_adamw_async__(lid, gp.ptr());
     }(layer_id, grad_pin);
 
-    ret Ok("h_bwd");
+    $ret Ok("h_bwd");
 }
 ```
 
@@ -929,11 +929,11 @@ $async $fn:"train_micro_step"($mut_ref ParamGraph g, $mut_ref ParamGroup p, $ref
     GradStats gs = $await wube_backward(&mut g, loss)?;
     if (!gs.all_finite) {
         wube_rollback_ckpt(&mut g, gs.last_good_ckpt)?;
-        ret Err(WubeError::NonFiniteGradient);
+        $ret Err(WubeError::NonFiniteGradient);
     }
     float32 norm = wube_clip_grads(&mut p, cfg.clip_policy)?;
     $await wube_step(&mut p, cfg)?;
-    ret Ok(norm);
+    $ret Ok(norm);
 }
 ```
 

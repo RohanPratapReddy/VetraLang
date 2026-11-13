@@ -127,10 +127,10 @@ $struct: ErrorCode {
     $field: i32 code_val;
     $field: *const ErrorCategory cat_ptr;
 
-    $fn:"value"() -> i32 { ret code_val; }
+    $fn:"value"() -> i32 { $ret code_val; }
     $fn:"category"() -> &ErrorCategory;
     $fn:"message"() -> String;
-    $fn:"is_error"() -> bool { ret code_val != 0; }
+    $fn:"is_error"() -> bool { $ret code_val != 0; }
     $fn:"clear"() -> void { code_val = 0; }
 }
 
@@ -143,7 +143,7 @@ $struct: ErrorCondition {
 
 $cls: ($name <- "SystemError"; $parent <- "RuntimeError") {
     $attr: ec: ErrorCode;
-    $method: "code"() -> ErrorCode { ret $ins.ec; }
+    $method: "code"() -> ErrorCode { $ret $ins.ec; }
 }
 
 $fn:"generic_category"() -> &ErrorCategory;
@@ -208,11 +208,11 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.exceptions" get { "Errc", "ErrorCode", "make_error_code" }
 
-$fn:"validate_socket_descriptor"(i32 fd) -> Result<i32, ErrorCode> {
+$fn:"validate_socket_descriptor"(i32 fd) -> Result[i32, ErrorCode] {
     if (fd < 0) {
-        ret Err(make_error_code(Errc::BadFileDescriptor));
+        $ret Err(make_error_code(Errc::BadFileDescriptor));
     }
-    ret Ok(fd);
+    $ret Ok(fd);
 }
 ```
 

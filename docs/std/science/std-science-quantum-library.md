@@ -298,11 +298,11 @@ $test: test_quantum_bohr_and_kerr_limits() {
     $assert(e1 < e2 && e1 < -2.1e-18 && e2 > -6.0e-19);
 
     # Valid sub-extremal Kerr black hole
-    Result<KerrBlackHoleProps, QuantumPhysicsError> ok_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 0.9);
+    Result[KerrBlackHoleProps, QuantumPhysicsError] ok_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 0.9);
     $assert(ok_bh.is_ok());
 
     # Super-extremal spin |chi| > 1.0 must fail with NakedSingularitySpinExceedsMass
-    Result<KerrBlackHoleProps, QuantumPhysicsError> bad_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 1.05);
+    Result[KerrBlackHoleProps, QuantumPhysicsError] bad_bh <- OpenQuantumAndRelativityEngine::kerr_black_hole_horizons(1.98847e30, 1.05);
     $assert(bad_bh.is_err());
 
     $arr<float64, 4> p0 <- [0.0, 0.0, 0.0, 0.0];

@@ -794,7 +794,7 @@ $bulk: ($name <- "vector_container_ops"; $model <- SIME){
 
     $kernel: $fn:"vector_scale"(Arr[float32:4096] in_vec, float32 scale){
         result_vector = in_vec * scale;
-        ret result_vector;
+        $ret result_vector;
     }
 }
 ```

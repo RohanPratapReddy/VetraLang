@@ -29,7 +29,7 @@ In Python, writing even a simple parameterized decorator requires three nested c
 $dec: "Retry"(u32 max_tries <- 3, u32 backoff_ms <- 10) for [Function, Routine] {
     $around($proceed): {
         for ($var: u32 attempt <- 1; attempt <= max_tries; attempt++) {
-            try { ret $proceed(); }
+            try { $ret $proceed(); }
             except (Error e) {
                 if (attempt == max_tries) { raise e; }
                 sleep_ms(backoff_ms * attempt);
@@ -193,56 +193,56 @@ $cls: ($name <- "SimpleDecoratorBuilder") {
         $ins.spec = DecoratorSpec { $name: name; $order: CompositionOrder.BottomUpStack; $preserve_meta: true; $zero_cost: true; };
     }
 
-    $method: "for_targets"(Arr[DecoratorTargetScope:8] scopes) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "before"($fn hook) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "after"($fn hook) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "around"($fn hook) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "on_error"($fn hook) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "finally"($fn hook) -> SimpleDecoratorBuilder { ret $ins; }
-    $method: "build"() -> DecoratorSpec { ret $ins.spec; }
+    $method: "for_targets"(Arr[DecoratorTargetScope:8] scopes) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "before"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "after"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "around"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "on_error"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "finally"($fn hook) -> SimpleDecoratorBuilder { $ret $ins; }
+    $method: "build"() -> DecoratorSpec { $ret $ins.spec; }
 
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "FunctionDecoratorAdapter") {
     $attr: phases: $list<HookPhase>;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "StructFieldInjector") {
     $attr: spec: StructMixinSpec;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "ClassCapabilityMixer") {
     $attr: spec: ClassMixinSpec;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "ContainerBehaviorWrapper") {
     $attr: spec: ContainerWrapperSpec;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "PipelineStageDecorator") {
     $attr: spec: PipelineWrapperSpec;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "StmacSupervisionDecorator") {
     $attr: spec: StmacWrapperSpec;
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "DecoratorComposer") {
     $attr: config: ComposedDecoratorConfig;
-    $method: "append"(DecoratorSpec dec) -> DecoratorComposer { ret $ins; }
-    $method: "$wrap"[Target](Target target) -> Target { ret target; }
+    $method: "append"(DecoratorSpec dec) -> DecoratorComposer { $ret $ins; }
+    $method: "$wrap"[Target](Target target) -> Target { $ret target; }
 }
 
 $cls: ($name <- "DecoratorContractVerifier") {
-    $method: "validate"(DecoratorSpec spec, DecoratorTargetScope target_kind) -> Result<bool, string> {
-        ret Ok(true);
+    $method: "validate"(DecoratorSpec spec, DecoratorTargetScope target_kind) -> Result[bool, string] {
+        $ret Ok(true);
     }
 }
 ```
@@ -319,7 +319,7 @@ $var: DecoratorSpec WithTraceHeader <- dec_from_struct("TraceHeader", align_byte
 # 3. From a Class -> MetricsMixin decorator:
 $cls: ($name <- "MetricsMixin") {
     $attr: call_count: atomic[uint64];
-    $method: "get_calls"() -> uint64 { ret $ins.call_count.load(); }
+    $method: "get_calls"() -> uint64 { $ret $ins.call_count.load(); }
 }
 $var: DecoratorSpec WithMetrics <- dec_from_class("MetricsMixin");
 
@@ -340,7 +340,7 @@ $@ TimedAudit
 $@ WithMetrics
 $cls: ($name <- "OrderService") {
     $@ WithParallel8W
-    $fn:"process_batch"($arr[OrderEvent:1024] orders) -> uint32 { ret 1024; }
+    $fn:"process_batch"($arr[OrderEvent:1024] orders) -> uint32 { $ret 1024; }
 }
 ```
 
@@ -443,7 +443,7 @@ $dec: "Timed"(string unit <- "us") for [Function, Routine, Pipeline, UsageBlock]
 }
 
 $dec: "Memoize"(uint32 max_entries <- 1024) for [Function] {
-    $around($proceed): { ret cache_lookup_or_compute(max_entries, $proceed); }
+    $around($proceed): { $ret cache_lookup_or_compute(max_entries, $proceed); }
 }
 
 $dec: "RateLimit"(uint32 ops_per_sec <- 10_000) for [Function, Routine, Container] {
@@ -506,7 +506,7 @@ $@ TrafficControllerGovernor($high_watermark <- 85%, $low_watermark <- 30%)
 $@ FastSafeBulk
 $@ HyperthreadWorkerPool($hyperthreads <- 8, $tier <- MicroRoutine)
 $fn:"bulk_process_records"(Arr[Record:8192] recs) -> uint64 {
-    ret process_all(recs);
+    $ret process_all(recs);
 }
 ```
 
@@ -541,16 +541,16 @@ $dec: "flowchart_parampipeline"(str schedule <- "1f1b", bool force_static <- tru
     $before: { $target.enforce_static_non_parametric(force_static, schedule); }
 }
 $dec: "torch_compile"(str backend <- "inductor", str mode <- "default", bool fullgraph <- true) for [Function, Class, ParamPipeline] {
-    $around($proceed): { ret DlCompiler::compile_callable($proceed, backend, mode, fullgraph); }
+    $around($proceed): { $ret DlCompiler::compile_callable($proceed, backend, mode, fullgraph); }
 }
 $dec: "tf_function"(bool jit_compile <- true, bool reduce_retracing <- true) for [Function, ParamPipeline] {
-    $around($proceed): { ret TfFunction::trace_callable($proceed, jit_compile, reduce_retracing); }
+    $around($proceed): { $ret TfFunction::trace_callable($proceed, jit_compile, reduce_retracing); }
 }
 $dec: "no_grad"() for [Function, UsageBlock] {
-    $around($proceed): { $var: NoGradGuard g <- NoGradGuard::enter(); ret $proceed(); }
+    $around($proceed): { $var: NoGradGuard g <- NoGradGuard::enter(); $ret $proceed(); }
 }
 $dec: "custom_gradient"(str vjp_rule_name) for [Function, Routine] {
-    $around($proceed): { ret AutogradFunction::bind_custom_vjp($proceed, vjp_rule_name); }
+    $around($proceed): { $ret AutogradFunction::bind_custom_vjp($proceed, vjp_rule_name); }
 }
 $dec: "ml_static_lane"(str lane_prefix <- "ml::") for [Class, Struct, ParamPipeline] {
     $before: { $target.freeze_for_ppl_static_lane(lane_prefix); }
@@ -559,7 +559,7 @@ $dec: "dl_diff_lane"(str lane_prefix <- "dl::") for [Class, ParamPipeline] {
     $before: { $target.bind_differentiable_lane(lane_prefix); }
 }
 $dec: "hybrid_ste_bridge"(str bridge_policy <- "StraightThrough") for [Function, ParamPipeline] {
-    $around($proceed): { ret $proceed.with_surrogate_jacobian(bridge_policy); }
+    $around($proceed): { $ret $proceed.with_surrogate_jacobian(bridge_policy); }
 }
 ```
 
@@ -737,8 +737,8 @@ at $env:$path::$default <- "std.decorators" get { "dec_compose", "Timed", "Memoi
 $@ Memoize(max_entries <- 256u)
 $@ Timed(unit <- "ns")
 $fn:"fib_fast"(u64 n) -> u64 {
-    if (n <= 1u) { ret n; }
-    ret fib_fast(n - 1u) + fib_fast(n - 2u);
+    if (n <= 1u) { $ret n; }
+    $ret fib_fast(n - 1u) + fib_fast(n - 2u);
 }
 ```
 

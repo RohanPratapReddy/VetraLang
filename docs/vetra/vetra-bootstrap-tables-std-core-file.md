@@ -114,8 +114,8 @@ $stmac: $CoreFileBootstrapFSM {
 
 ```vetra
 $fn:"verify_core_file_bootstrap"(bool stage0_io_ok, bool stage1_fs_ok) -> Result[bool, str] {
-    if (!stage0_io_ok) { ret Err("stage0_io_syscall_bridge_missing"); }
-    ret Ok(stage1_fs_ok);
+    if (!stage0_io_ok) { $ret Err("stage0_io_syscall_bridge_missing"); }
+    $ret Ok(stage1_fs_ok);
 }
 ```
 

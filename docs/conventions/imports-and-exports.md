@@ -330,7 +330,7 @@ To prevent symbol shadowing and name collisions in complex codebases, imports ca
     at $env:$path::$installed <- "crypto-v1" get "Hasher" alias "FastHasher"
 
     $fn:"compute_hash"(string data) -> string {
-        ret FastHasher.digest(data);
+        $ret FastHasher.digest(data);
     }
 }
 
@@ -386,7 +386,7 @@ Exports class definitions, interfaces, traits, and singleton instances:
 ```vetra
 $class: "NetworkSocket" {
     $field: i32 fd;
-    $fn: "connect"(string addr) -> bool { ret true; }
+    $fn: "connect"(string addr) -> bool { $ret true; }
 }
 
 $export: {

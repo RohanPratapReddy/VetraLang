@@ -24,7 +24,7 @@ flowchart LR
 Evaluated before AST compilation and step `0` so database buffer frames, WAL submission queues, and JIT expression kernels start resident in `$vmem`:
 
 ```vetra
-// Top-level Phase-0 Engine Scope ONLY (strictly forbidden inside $fn / $cls / $struct / $export)
+# Top-level Phase-0 Engine Scope ONLY (strictly forbidden inside $fn / $cls / $struct / $export)
 __dbe_bpool__ <- "s3fifo_2mb_huge";      # 128-bit (L=9 <= 12): lock S3-FIFO buffer frames in $tier2_dram HugePages
 __dbe_wal__   <- "nvme_odirect_group";   # 128-bit (L=7 <= 12): O_DIRECT NVMe group-commit WAL ring ($tier5_storage)
 __dbe_idx__   <- "bplus_art_ribbon";     # 128-bit (L=7 <= 12): SIMD B+Tree + ART + Ribbon SSTable index topology
@@ -69,7 +69,7 @@ $struct: DbEngineConfig {
     bool enable_ebr_mvcc;
 }
 
-// 1. O(log_B N) Cache-Line Aligned SIMD B+Tree & O(k) Adaptive Radix Tree (ART)
+# 1. O(log_B N) Cache-Line Aligned SIMD B+Tree & O(k) Adaptive Radix Tree (ART)
 $cls: "SimdBPlusPageIndex" {
     $field: u32 fanout_b;         # e.g., B = 256 on 16KB hugepage node
     $field: u8 height;
@@ -88,7 +88,7 @@ $cls: "AdaptiveRadixTree" {
     $mtd:"prefix_scan"($self_ref, &$buf[u8] prefix, &mut $list[u64] out_vals) -> u32;
 }
 
-// 2. O(1) Scan-Resistant S3-FIFO Buffer Pool & ~7-bit Ribbon LSM Engine
+# 2. O(1) Scan-Resistant S3-FIFO Buffer Pool & ~7-bit Ribbon LSM Engine
 $cls: "S3FifoBufferPool" {
     $field: u64 total_frames;
     $field: u64 hit_count;
@@ -111,7 +111,7 @@ $cls: "LsmRibbonStore" {
     $mtd:"compact_background"(&mut self) -> Result[u64, DbOperationalError];
 }
 
-// 3. Pipelined Binary Wire Codec, 1024-Row SIMD Query JIT & Kahn O(V+E) Unit-of-Work
+# 3. Pipelined Binary Wire Codec, 1024-Row SIMD Query JIT & Kahn O(V+E) Unit-of-Work
 $cls: "ZeroCopyWireFramer" {
     $field: u32 iovec_batch_limit;
     $static $method: "new"(u32 batch_limit <- 512u32) -> ZeroCopyWireFramer;
@@ -133,7 +133,7 @@ $cls: "BitsetUnitOfWork" {
     $mtd:"topo_sort_kahn_dml"(&mut self, &$list[(u32, u32)] fk_edges, &mut $list[u32] out_order) -> Result[void, DbIntegrityError]; # O(V+E)
 }
 
-// 4. Wait-Free EBR MVCC & Compressed Sparse Row (CSR) Graph Traversal
+# 4. Wait-Free EBR MVCC & Compressed Sparse Row (CSR) Graph Traversal
 $cls: "EpochMvccStore" {
     $field: u64 global_epoch;
     $mtd:"begin_snapshot_waitfree"(&mut self) -> u64;                                                # O(1), zero reader locks
@@ -262,7 +262,7 @@ The Vetra Database Engine uses a **Hyper-Async with Minimal Internal/Backend Syn
 ## 7. Formal Asynchronous Database State Machine (`$stmac`)
 
 ```vetra
-// Explicit Structs for Each Database State Machine Phase (E4001 compliance)
+# Explicit Structs for Each Database State Machine Phase (E4001 compliance)
 $struct: $state_adb_idle {
     $field: timestamp: u64
 }
@@ -339,11 +339,11 @@ $stmac: AsyncDatabaseStorageFSM {
 | **NVMe/GDS CQE & Epoch GC** | **Interrupt-Driven (`$intr`, `$intr_cycle`)** | `io_uring`/DirectStorage completions fire `$intr` bottom-half callbacks; `$intr_cycle` drives MVCC version GC, `$spec_predict` lookahead, and `$rate_limiter` token replenishment. |
 
 ```vetra
-// Hyper-Async DB Pipeline with Minimal Strict-WAL Synchronous Gate
+# Hyper-Async DB Pipeline with Minimal Strict-WAL Synchronous Gate
 $intr:"on_nvme_cqe"(uint64 lsn, uint32 status) -> $void {
     if (status != 0) {
         __dbe_wal__.quarantine_lsn(lsn);
-        ret;
+        $ret;
     }
     __dbe_wal__.mark_durable(lsn);
 }
@@ -355,9 +355,9 @@ $intr_cycle:"mvcc_epoch_gc"(uint64 tick_ns) -> $void {
 $async $fn:"commit_order_async"(DbHandle db, uint64 order_id, int64 cents) -> Result[$handle[uint64], DbError] {
     Transaction tx = db.begin(isolation <- "serializable")?;
     $await tx.exec_async("INSERT INTO orders(id, cents) VALUES (?, ?)", [order_id, cents])?;
-    // Minimal Backend Sync Gate: only Strict WAL fsync barrier blocks the commit tail
+    # Minimal Backend Sync Gate: only Strict WAL fsync barrier blocks the commit tail
     $handle[uint64] lsn_handle <- tx.commit_async(durability <- "Strict")?;
-    ret Ok(lsn_handle);
+    $ret Ok(lsn_handle);
 }
 ```
 
@@ -417,11 +417,11 @@ $fn:"transfer_funds"(DbHandle db, uint64 from_id, uint64 to_id, int64 amount) ->
         if (step.is_ok()) {
             tx.exec("UPDATE acct SET bal = bal + ? WHERE id = ?", [amount, to_id])?;
             Result[bool, DbError] done = tx.commit();
-            if (done.is_ok()) { ret Ok(true); }
+            if (done.is_ok()) { $ret Ok(true); }
         }
         attempt <- attempt + 1;   # tx dropped here => automatic rollback via $drop
     }
-    ret Err(DbError::SERIALIZATION_RETRY_EXHAUSTED);
+    $ret Err(DbError::SERIALIZATION_RETRY_EXHAUSTED);
 }
 ```
 

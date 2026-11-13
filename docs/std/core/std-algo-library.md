@@ -89,11 +89,11 @@ $class: "Graph"[V: Hashable, E: Numeric] {
     # Shortest path & traversal
     $fn:"dijkstra"(V start, V goal) -> PathResult[V];
     $fn:"a_star"(V start, V goal, fn(V, V) -> f64 heuristic) -> PathResult[V];
-    $fn:"bellman_ford"(V start) -> Result<$dict[V, f64], string>; # Detects negative cycles
+    $fn:"bellman_ford"(V start) -> Result[$dict[V, f64], string]; # Detects negative cycles
 
     # Structural decomposition
     $fn:"tarjan_scc"() -> $list<$list[V]>;                       # Strongly connected components
-    $fn:"topological_sort"() -> Result<$list[V], string>;        # Kahn's algorithm
+    $fn:"topological_sort"() -> Result[$list[V], string];        # Kahn's algorithm
     $fn:"kruskal_mst"() -> $list[Edge[V, E]];                    # Minimum Spanning Tree
     $fn:"hopcroft_karp"() -> u64;                                # Maximum bipartite matching
 }
@@ -208,7 +208,7 @@ $struct: ConvexHullResult {
 }
 
 $fn:"graham_scan"($list[Point2D] points) -> ConvexHullResult;
-$fn:"simplex_optimize"(mut $buf[f64] objective, mut $buf[f64] constraints_matrix, mut $buf[f64] rhs) -> Result<$list<f64>, string>;
+$fn:"simplex_optimize"(mut $buf[f64] objective, mut $buf[f64] constraints_matrix, mut $buf[f64] rhs) -> Result[$list<f64>, string];
 
 # Decision-Tree Histogram Split & Manifold Affinity Graph Kernels (backing $std::ml)
 $cls: "FeatureHistogramSplitter" {
@@ -513,10 +513,10 @@ $fn:"verify_sorted_and_searchable"(&mut $list<i64> data) -> Result[bool, string]
     Sorter.timsort[i64](data);
     $var: u64 i <- 1u;
     while (i < data.len()) {
-        if (data[i - 1u] > data[i]) { ret Err("order violated at index {i}"); }
+        if (data[i - 1u] > data[i]) { $ret Err("order violated at index {i}"); }
         i <- i + 1u;
     }
     $var: Result[u64, u64] hit <- Searcher.binary_search[i64](data, data[data.len() / 2u]);
-    ret Ok(hit.is_ok());
+    $ret Ok(hit.is_ok());
 }
 ```

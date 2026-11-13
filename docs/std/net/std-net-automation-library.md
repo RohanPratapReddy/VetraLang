@@ -112,9 +112,9 @@ $cls: "SSHClient" {
 # 3. NETMIKO & NAPALM MULTI-VENDOR DEVICE AUTOMATION (`$std::netmiko`, `$std::napalm`)
 
 ```vetra
-// ==========================================
-// A. Netmiko Multi-Vendor SSH Device Driver
-// ==========================================
+# ==========================================
+# A. Netmiko Multi-Vendor SSH Device Driver
+# ==========================================
 $enum: DevicePlatform {
     cisco_ios, cisco_xe, cisco_nxos, cisco_xr, cisco_asa,
     juniper_junos, arista_eos, paloalto_panos, fortinet, huawei, linux, autodetect
@@ -155,9 +155,9 @@ $cls: "NetmikoFileTransfer" {
 
 $fn:"netmiko_redispatch"(&mut BaseConnection connection, DevicePlatform device_type, bool session_prep <- true) -> Result[void, NetmikoTimeoutException];
 
-// ==========================================
-// B. NAPALM Unified Network Device Abstraction & Transactional Config
-// ==========================================
+# ==========================================
+# B. NAPALM Unified Network Device Abstraction & Transactional Config
+# ==========================================
 $struct: NapalmFacts { str hostname; str vendor; str model; str os_version; str serial_number; str fqdn; f64 uptime; $list[str] interface_list; }
 
 $trait: NetworkDriver {
@@ -289,14 +289,14 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.napalm" get { "get_network_driver", "NetworkDriver" }
 
-$fn:"safe_bgp_rollout"(str switch_ip, str user, str pass, str snippet) -> Result<str, SSHException> {
+$fn:"safe_bgp_rollout"(str switch_ip, str user, str pass, str snippet) -> Result[str, SSHException] {
     $var: Box<dyn NetworkDriver> dev <- get_network_driver("eos")?;
     dev.open()?;
     dev.load_merge_candidate(None, Some(snippet));
     $var: str diff <- dev.compare_config();
     dev.commit_config("automated rollout", true);
     dev.close();
-    ret Ok(diff);
+    $ret Ok(diff);
 }
 ```
 

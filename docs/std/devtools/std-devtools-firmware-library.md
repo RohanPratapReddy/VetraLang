@@ -39,12 +39,12 @@ $struct: ElfReport {
     $list<ElfSymbolBloat> top_ram_symbols;
 
     $fn:"format_memory_bars"($self_ref) -> string;
-    $fn:"assert_fits_budget"($self_ref) -> Result<void, Diagnostic>;
+    $fn:"assert_fits_budget"($self_ref) -> Result[void, Diagnostic];
 }
 
 $class: "ElfAnalyzer" {
-    $fn:"analyze"(string elf_path) -> Result<ElfReport, string>;
-    $fn:"analyze_with_map"(string elf_path, string map_path) -> Result<ElfReport, string>;
+    $fn:"analyze"(string elf_path) -> Result[ElfReport, string];
+    $fn:"analyze_with_map"(string elf_path, string map_path) -> Result[ElfReport, string];
 }
 ```
 
@@ -62,8 +62,8 @@ $struct: SvdPeripheralSpec {
 
 $class: "SvdCodegen" {
     # Parses ARM/RISC-V CMSIS-SVD XML and emits zero-cost typed volatile MMIO $struct banks + bitfields
-    $fn:"parse_svd"(string svd_xml_path) -> Result<$list<SvdPeripheralSpec>, Diagnostic>;
-    $fn:"generate_mmio_module"(string svd_xml_path, string out_vtra_path) -> Result<void, string>;
+    $fn:"parse_svd"(string svd_xml_path) -> Result[$list<SvdPeripheralSpec>, Diagnostic];
+    $fn:"generate_mmio_module"(string svd_xml_path, string out_vtra_path) -> Result[void, string];
 }
 
 $struct: PllConfigSolution {
@@ -76,9 +76,9 @@ $struct: PllConfigSolution {
 }
 
 $class: "DeviceTreeAndClockValidator" {
-    $fn:"compile_dts_to_dtb"(string dts_path, string out_dtb_path) -> Result<void, $list<Diagnostic>>;
+    $fn:"compile_dts_to_dtb"(string dts_path, string out_dtb_path) -> Result[void, $list<Diagnostic>];
     $fn:"check_pinmux_conflicts"(string dts_path) -> $list<Diagnostic>; # Detects dual peripheral claim on same GPIO pin
-    $fn:"solve_pll_dividers"(float64 hse_hz, float64 target_sysclk_hz, float64 usb_48mhz_tol) -> Result<PllConfigSolution, string>;
+    $fn:"solve_pll_dividers"(float64 hse_hz, float64 target_sysclk_hz, float64 usb_48mhz_tol) -> Result[PllConfigSolution, string];
 }
 ```
 
@@ -101,10 +101,10 @@ $struct: McubootSignConfig {
 }
 
 $class: "FirmwareImageTool" {
-    $fn:"convert_from_elf"(string elf_path, FirmwareImageFormat fmt, Option<u32> uf2_family_id, string out_path) -> Result<void, string>;
-    $fn:"sign_mcuboot"(string raw_bin_path, McubootSignConfig cfg, string out_signed_bin) -> Result<string, string>; # Returns SHA-256 hex
-    $fn:"verify_signed_image"(string signed_bin_path, string public_key_pem) -> Result<bool, string>;
-    $fn:"build_delta_patch"(string old_bin_path, string new_bin_path, string out_patch_path) -> Result<u64, string>;
+    $fn:"convert_from_elf"(string elf_path, FirmwareImageFormat fmt, Option<u32> uf2_family_id, string out_path) -> Result[void, string];
+    $fn:"sign_mcuboot"(string raw_bin_path, McubootSignConfig cfg, string out_signed_bin) -> Result[string, string]; # Returns SHA-256 hex
+    $fn:"verify_signed_image"(string signed_bin_path, string public_key_pem) -> Result[bool, string];
+    $fn:"build_delta_patch"(string old_bin_path, string new_bin_path, string out_patch_path) -> Result[u64, string];
 }
 ```
 
@@ -153,15 +153,15 @@ $class: "SwdProbe" {
     $field: ProbeDriverKind driver;
     $field: u32 swd_clock_khz;
 
-    $fn:"open_first"(string chip_name) -> Result<SwdProbe, string>;
-    $fn:"flash_elf"(&mut $self, string elf_path, bool verify) -> Result<void, string>;
-    $fn:"reset_and_halt"(&mut $self) -> Result<void, string>;
-    $fn:"read_mem_u32"(&mut $self, u64 addr, u32 word_count) -> Result<$list<u32>, string>;
-    $fn:"write_mem_u32"(&mut $self, u64 addr, $list<u32> words) -> Result<void, string>;
+    $fn:"open_first"(string chip_name) -> Result[SwdProbe, string];
+    $fn:"flash_elf"(&mut $self, string elf_path, bool verify) -> Result[void, string];
+    $fn:"reset_and_halt"(&mut $self) -> Result[void, string];
+    $fn:"read_mem_u32"(&mut $self, u64 addr, u32 word_count) -> Result[$list<u32>, string];
+    $fn:"write_mem_u32"(&mut $self, u64 addr, $list<u32> words) -> Result[void, string];
     $fn:"rtt_read_channel"(&mut $self, u32 channel_idx) -> $list<u8>;
-    $fn:"rtt_write_channel"(&mut $self, u32 channel_idx, $list<u8> bytes) -> Result<u32, string>;
+    $fn:"rtt_write_channel"(&mut $self, u32 channel_idx, $list<u8> bytes) -> Result[u32, string];
     $fn:"decode_defmt_stream"(&mut $self, string elf_path) -> $list<DefmtFrame>;
-    $fn:"start_gdb_server"(&mut $self, u16 port) -> Result<void, string>;
+    $fn:"start_gdb_server"(&mut $self, u16 port) -> Result[void, string];
 }
 ```
 
@@ -184,16 +184,16 @@ $struct: WcetReport {
 }
 
 $class: "WcetAnalyzer" {
-    $fn:"analyze_worst_case_stack"(string elf_path, u32 stack_budget_bytes) -> Result<$list<StackDepthReport>, $list<Diagnostic>>;
-    $fn:"analyze_isr_wcet"(string elf_path, string isr_symbol, float64 cpu_mhz, float64 deadline_us) -> Result<WcetReport, string>;
+    $fn:"analyze_worst_case_stack"(string elf_path, u32 stack_budget_bytes) -> Result[$list<StackDepthReport>, $list<Diagnostic>];
+    $fn:"analyze_isr_wcet"(string elf_path, string isr_symbol, float64 cpu_mhz, float64 deadline_us) -> Result[WcetReport, string];
 }
 
 $class: "HilHarness" {
     # Boots firmware in QEMU/Renode with virtual UART, SPI, I2C, CAN, GPIO fault injection
-    $fn:"boot_renode"(string repl_platform_script, string elf_path) -> Result<HilHarness, string>;
+    $fn:"boot_renode"(string repl_platform_script, string elf_path) -> Result[HilHarness, string];
     $fn:"set_virtual_gpio"(&mut $self, string pin_name, bool high) -> void;
     $fn:"inject_uart_rx"(&mut $self, u8 port, $list<u8> bytes) -> void;
-    $fn:"wait_rtt_pattern"(&mut $self, string pattern, u64 timeout_ms) -> Result<string, string>;
+    $fn:"wait_rtt_pattern"(&mut $self, string pattern, u64 timeout_ms) -> Result[string, string];
 }
 
 $test: "firmware_stack_budget_and_pll_smoke" {
@@ -306,17 +306,17 @@ at $env:$path::$default <- "std.devtools.firmware" get {
     "McubootSignConfig", "BootSignatureAlg", "WcetAnalyzer"
 }
 
-$fn:"ci_firmware_release_gate"(string elf_path, string key_pem) -> Result<string, string> {
+$fn:"ci_firmware_release_gate"(string elf_path, string key_pem) -> Result[string, string] {
     $var: ElfReport rep <- ElfAnalyzer::analyze(elf_path)?;
     $var: WcetReport wcet <- WcetAnalyzer::analyze_isr_wcet(elf_path, "SysTick_Handler", 168.0, 20.0)?;
-    $if (wcet.exceeds_deadline) { ret Err("SysTick ISR exceeded 20us WCET budget"); }
+    $if (wcet.exceeds_deadline) { $ret Err("SysTick ISR exceeded 20us WCET budget"); }
     FirmwareImageTool::convert_from_elf(elf_path, FirmwareImageFormat::RawBin, None, "build/app.bin")?;
     $var: McubootSignConfig cfg <- McubootSignConfig(
         version_semver: "1.0.0+1", slot_align_bytes: 4096u64,
         header_size_bytes: 512u32, sig_alg: BootSignatureAlg::Ed25519,
         private_key_pem_path: key_pem
     );
-    ret FirmwareImageTool::sign_mcuboot("build/app.bin", cfg, "build/app.signed.bin");
+    $ret FirmwareImageTool::sign_mcuboot("build/app.bin", cfg, "build/app.signed.bin");
 }
 ```
 

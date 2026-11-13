@@ -68,10 +68,10 @@ $type: U32String <- BasicString[char32];
 $type: WString   <- BasicString[char16];
 
 # Checked string-to-number parsing
-$fn:"stoi"(StringView s, u32 base <- 10) -> Result<i32, string>;
-$fn:"stoll"(StringView s, u32 base <- 10) -> Result<i64, string>;
-$fn:"stoul"(StringView s, u32 base <- 10) -> Result<u64, string>;
-$fn:"stod"(StringView s) -> Result<f64, string>;
+$fn:"stoi"(StringView s, u32 base <- 10) -> Result[i32, string];
+$fn:"stoll"(StringView s, u32 base <- 10) -> Result[i64, string];
+$fn:"stoul"(StringView s, u32 base <- 10) -> Result[u64, string];
+$fn:"stod"(StringView s) -> Result[f64, string];
 ```
 
 ---
@@ -88,7 +88,7 @@ $struct: BasicStringView[CharT <- char8] {
     $fn:"from_str"(str s) -> BasicStringView[CharT];
     $fn:"size"() -> u64;
     $fn:"empty"() -> bool;
-    $fn:"at"(u64 idx) -> Result<CharT, string>;
+    $fn:"at"(u64 idx) -> Result[CharT, string];
     $fn:"substr"(u64 pos, u64 count <- npos) -> BasicStringView[CharT];
     $fn:"remove_prefix"(u64 n) -> void;
     $fn:"remove_suffix"(u64 n) -> void;
@@ -160,8 +160,8 @@ $struct: FormatContext {
 # Extensible user formatting hook (analogous to std::formatter<T>)
 $cls: ($name <- "Formatter")[T] {
     $field: FormatSpec spec;
-    $method: "parse"(StringView spec_str) -> Result<void, string>;
-    $method: "format"(&T value, &mut FormatContext ctx) -> Result<void, string>;
+    $method: "parse"(StringView spec_str) -> Result[void, string];
+    $method: "format"(&T value, &mut FormatContext ctx) -> Result[void, string];
 }
 
 $fn:"format"(str fmt, *args) -> String;
@@ -185,9 +185,9 @@ $struct: ScanSpec {
     $field: char8  conv_spec;          # 'd','i','u','o','x','f','e','g','c','s','['
 }
 
-$fn:"parse_printf_spec"(StringView spec_str) -> Result<PrintfFormatSpec, string>;
-$fn:"parse_scan_spec"(StringView spec_str) -> Result<ScanSpec, string>;
-$fn:"sscan"(StringView input_src, str fmt, ...&mut any targets) -> Result<u32, string>;
+$fn:"parse_printf_spec"(StringView spec_str) -> Result[PrintfFormatSpec, string];
+$fn:"parse_scan_spec"(StringView spec_str) -> Result[ScanSpec, string];
+$fn:"sscan"(StringView input_src, str fmt, ...&mut any targets) -> Result[u32, string];
 ```
 
 ---
@@ -250,7 +250,7 @@ $fn:"format_telemetry_line"(i64 node_id, f64 ratio) -> String {
     $var: $arr[u8, 32] raw_id_buf;
     $var: ToCharsResult res <- to_chars_int(&raw_id_buf[0], &raw_id_buf[32], node_id, 16);
     $var: StringView id_view <- StringView::from_str("node_hex");
-    ret format("[{}] latency_ratio={:.4f}", id_view, ratio);
+    $ret format("[{}] latency_ratio={:.4f}", id_view, ratio);
 }
 ```
 

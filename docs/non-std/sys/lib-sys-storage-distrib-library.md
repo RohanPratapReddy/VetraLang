@@ -116,10 +116,10 @@ $struct: BlobObjectMetadata {
 
 $class: "BlobObjectStore" {
     $fn:"new"(string endpoint_url, string bucket_name) -> BlobObjectStore;
-    $fn:"initiate_multipart"(string object_key) -> Result<string, string>;
-    $fn:"upload_part"(string upload_id, u32 part_num, &$buf[u8] data) -> Result<S3MultipartChunk, string>;
-    $fn:"complete_multipart"(string upload_id, $list<S3MultipartChunk> parts) -> Result<BlobObjectMetadata, string>;
-    $fn:"get_object_range"(string object_key, u64 start_byte, u64 end_byte) -> Result<$buf[u8], string>;
+    $fn:"initiate_multipart"(string object_key) -> Result[string, string];
+    $fn:"upload_part"(string upload_id, u32 part_num, &$buf[u8] data) -> Result[S3MultipartChunk, string];
+    $fn:"complete_multipart"(string upload_id, $list<S3MultipartChunk> parts) -> Result[BlobObjectMetadata, string];
+    $fn:"get_object_range"(string object_key, u64 start_byte, u64 end_byte) -> Result[$buf[u8], string];
 }
 ```
 

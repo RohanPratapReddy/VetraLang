@@ -563,9 +563,9 @@ $fn:"try_enum_from_int"[EnumT, IntT](IntT raw_discriminant) -> Result[EnumT, Cas
 # Practical Example:
 $fn:"parse_port_checked"(i64 user_input) -> Result[uint16, CastError] {
     if (!in_range[uint16](user_input)) {
-        ret checked_cast[uint16](user_input);   # Produces CastError(Overflow / SignLoss)
+        $ret checked_cast[uint16](user_input);   # Produces CastError(Overflow / SignLoss)
     }
-    ret checked_cast[uint16](user_input);       # Guaranteed Ok(uint16)
+    $ret checked_cast[uint16](user_input);       # Guaranteed Ok(uint16)
 }
 ```
 
@@ -603,7 +603,7 @@ $struct: NetPacketHdr {   # Compiler proves Pod: packed 8 bytes, zero padding
 
 $fn:"decode_hdr_zero_copy"(const &[uint8] rx_pkt) -> Result[(uint16, uint32), PodCastError] {
     &NetPacketHdr hdr = from_bytes[NetPacketHdr](rx_pkt)?;
-    ret Ok((from_be(hdr.dst_port_be), from_be(hdr.seq_no_be)));
+    $ret Ok((from_be(hdr.dst_port_be), from_be(hdr.seq_no_be)));
 }
 ```
 
