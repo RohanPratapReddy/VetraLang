@@ -1,20 +1,44 @@
 # STANDARD TERMINAL USER INTERFACE (TUI) DEVELOPMENT TOOLS LIBRARY ($std::devtools::tui)
 
 - **NOTE**: This specification defines **`$std::devtools::tui`** (a member module of the [`std-devtools`](std-devtools-library.md) package, registered in **`$default`** via `at $env:$path::$default <- "std.devtools.tui" get .`).
-- **NOTE**: Provides full-stack cross-platform Terminal UI engineering: RAII `TerminalSession` (`termios` / Windows ConPTY VT), Alternate Screen, **Synchronized Output (`CSI ?2026h`)**, **Kitty Keyboard Protocol (`CSI u`)**, **SGR `1006` Mouse & Focus Events**, **Bracketed Paste**, **OSC 8 Hyperlinks & OSC 52 Clipboard**, **Kitty/Sixel Inline Pixel Graphics**, Unicode UAX #29 **Grapheme + `wcwidth`** `Cell` & **Double-Buffered Diff `CellBuffer`**, sub-cell **Braille & Quadrant `Canvas`**, **Constraint/Flex/Grid `Layout` Solver**, modal Vim-style `KeymapTrie`, complete **TUI Widget Toolkit** (`Block`, `Paragraph`, `Table`, `TreeView`, `Tabs`, `List`, `Gauge`, `Sparkline`, `BarChart`, `ScrollView`, `TextArea`, `CommandPalette`, `Modal`, `SplitPane`, `Toast`), and headless **`MockTerminalBackend` + Visual Snapshot Testing**.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
-- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+- **NOTE**: Provides full-stack cross-platform Terminal UI engineering: RAII `TerminalSession` (`termios` / Windows ConPTY VT), Alternate Screen, **Synchronized Output (`CSI ?2026h`)**, **Kitty Keyboard Protocol (`CSI u`)**, **SGR `1006` Mouse & Focus Events**, **Bracketed Paste**, **OSC 8 Hyperlinks & OSC 52 Clipboard**, **Kitty/Sixel Inline Pixel Graphics**, Unicode UAX #29 **Grapheme + `wcwidth`** `Cell` & **Double-Buffered Diff `CellBuffer`**, sub-cell **Braille & Quadrant `Canvas`**, **Constraint/Flex/Grid `Layout` Solver**, modal Vim-style `KeymapTrie`, complete **TUI Widget Toolkit** (`Block`, `Paragraph`, `Table`, `TreeView`, `Tabs`, `List`, `Gauge`, `LineGauge`, `Sparkline`, `BarChart`, `Chart`, `Scrollbar`, `Calendar`, `ScrollView`, `TextArea`, `CommandPalette`, `Modal`, `SplitPane`, `Toast`), an application runtime (`TuiApp` event loop, effects, timers), a **virtual-terminal pane** (`VtPane`: embedded PTY + VT500 parser), a **rich console** layer for non-fullscreen output (styled text, tables, progress bars, prompts), and headless **`MockTerminalBackend` + Visual Snapshot Testing**.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden in user-facing code and converted to the `$xxx` form.
+- **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (E4001).
+- **NOTE (round 2)**: Types follow the conventions form (`str`, `char8`, `u8..u64`, `f64`, `$void`, `Option[T]`, `Result[T, E]`; the angle `$list<T>` collection form of this package is retained); the receivers are `&self`/`&mut self` (gap `R2-A5-02`); all prior `Result[.., string]` signatures now return `Result[.., TuiError]` (Section 12). **Execution classes**: terminal I/O that can wait (`poll_event`, `flush_diff`, `read_line`, PTY reads/writes, clipboard and image output, capability queries that round-trip to the terminal) is `ASYNC` (returns `$handle[T]`, completion through `$intr_cycle`, the routine parks, never an OS thread); drawing into a `CellBuffer`, layout, styling, key-chord matching and every widget `render` is `COMPUTE` (no I/O, no allocation after warm-up). There is **no `SYNC-GATE`** in this module except the terminal-restore in `restore()`, which is performed from the panic/drop path and uses the *minimal synchronous* write of at most one 64-byte escape sequence batch followed by `tcsetattr` (the async runtime may already be torn down); it is documented as the sole blocking-looking operation and is bounded (no unbounded wait).
+
+## Table of contents
+
+1. Terminal session, backends and capabilities (`tui::backend`)
+2. Input: parser, keyboard, mouse, paste, focus, resize (`tui::input`)
+3. Styled text, colors, cells and the diff renderer (`tui::buffer`, `tui::text`)
+4. Sub-cell graphics, charts and inline images (`tui::canvas`, `tui::chart`)
+5. Layout solver (`tui::layout`)
+6. Widget model and widget suite (`tui::widgets`)
+7. Application runtime, focus FSM and keymaps (`tui::app`)
+8. Embedded virtual terminal (`tui::vt`)
+9. Rich console for line-oriented output (`tui::console`)
+10. Headless mock backend and snapshot testing (`tui::test`)
+11. Visual selection mode, `$export` manifest
+12. Typed error model (`TuiError`, `E10620..E10639`) and edge cases
+13. Thread-safety, ownership and complexity
+14. Equivalent features in other languages and migration table
+15. Performance and platform notes
+16. Testing and benchmark guidance
+17. Worked examples
+18. Addendum `$export` declarations
 
 ---
 
-# 1. TERMINAL SESSION, CAPABILITIES & INPUT EVENTS (`tui::backend`, `tui::input`)
+# 1. TERMINAL SESSION, BACKENDS & CAPABILITIES (`tui::backend`)
 
-## 1. Terminal Capabilities & RAII Session (`termios` / ConPTY / Synchronized Frames)
+## 1.1 Capabilities & RAII session (`termios` / ConPTY / Synchronized Frames)
 
 ```vetra
 $struct: TerminalSize { u16 cols; u16 rows; u16 pixel_w; u16 pixel_h; }
 
 $enum: InlineGraphicsProtocol { None, Sixel, KittyImage, ITerm2 }
+
+$enum: ColorDepth { Mono, Ansi16, Ansi256, TrueColor }
 
 $struct: TerminalCapabilities {
     bool truecolor_24bit;
@@ -24,6 +48,14 @@ $struct: TerminalCapabilities {
     bool osc8_hyperlinks;
     bool osc52_clipboard;
     InlineGraphicsProtocol graphics;
+    ColorDepth color_depth;
+    bool bracketed_paste_2004;
+    bool focus_events_1004;
+    bool grapheme_clustering_2027;     # mode 2027: terminal does UAX #29 itself
+    bool styled_underline_4;           # SGR 4:3 curly, 58 underline color
+    bool osc_title;                    # OSC 0/2
+    bool xtversion_reported;           # CSI > 0 q answered
+    Option[str] terminal_name;         # from XTVERSION / TERM_PROGRAM
 }
 
 $class: "TerminalSession" {
@@ -32,31 +64,85 @@ $class: "TerminalSession" {
     $field: bool raw_mode_active;
     $field: bool alt_screen_active;
 
-    $fn:"enter_raw"(bool alt_screen, bool mouse) -> Result[TerminalSession, string];
-    $fn:"query_capabilities"($self_ref) -> TerminalCapabilities;
-    $fn:"size"($self_ref) -> TerminalSize;
-    $fn:"begin_sync_frame"(&mut $self) -> Result[void, string]; # Writes CSI ?2026h
-    $fn:"end_sync_frame"(&mut $self) -> Result[void, string];   # Writes CSI ?2026l + flush
-    $fn:"flush_diff"(&mut $self, &CellBuffer prev, &CellBuffer next) -> Result[u32, string]; # Returns cells updated
-    $fn:"set_clipboard_osc52"(&mut $self, string text) -> Result[void, string];
-    $fn:"send_inline_image"(&mut $self, Rect area, $list<u8> rgba_pixels, u32 img_w, u32 img_h) -> Result[void, string];
-    $fn:"poll_event"(&mut $self, u64 timeout_ms) -> Option<TuiEvent>;
-    $fn:"poll_key_timeout"(&mut $self, u64 timeout_ms) -> Option<KeyCode>;
-    $fn:"restore"(&mut $self) -> void; # Also called automatically on RAII drop / panic unwind
+    $fn:"enter_raw"(bool alt_screen, bool mouse) -> Result[TerminalSession, TuiError];                         # COMPUTE+one blocking tcsetattr (setup path, bounded)
+    $fn:"enter_with"(TerminalSetup setup) -> Result[TerminalSession, TuiError];                                # as enter_raw with full options
+    $fn:"query_capabilities"(&self) -> TerminalCapabilities;                                                   # COMPUTE: cached result of `probe_capabilities`
+    $fn:"probe_capabilities"(&mut self, u64 timeout_ms) -> $handle[Result[TerminalCapabilities, TuiError]];    # ASYNC: DA1/XTVERSION/DECRQM round trips
+    $fn:"size"(&self) -> TerminalSize;
+    $fn:"begin_sync_frame"(&mut self) -> Result[$void, TuiError]; # Writes CSI ?2026h
+    $fn:"end_sync_frame"(&mut self) -> Result[$void, TuiError];   # Writes CSI ?2026l + flush
+    $fn:"flush_diff"(&mut self, &CellBuffer prev, &CellBuffer next) -> $handle[Result[u32, TuiError]]; # ASYNC; Returns cells updated
+    $fn:"set_clipboard_osc52"(&mut self, str text) -> $handle[Result[$void, TuiError]];
+    $fn:"request_clipboard_osc52"(&mut self, u64 timeout_ms) -> $handle[Result[str, TuiError]];                # ASYNC: OSC 52 `?` query (often disabled by terminals)
+    $fn:"send_inline_image"(&mut self, Rect area, &$buf[u8] rgba_pixels, u32 img_w, u32 img_h) -> $handle[Result[$void, TuiError]];
+    $fn:"poll_event"(&mut self, u64 timeout_ms) -> $handle[Option[TuiEvent]];                                  # ASYNC
+    $fn:"poll_key_timeout"(&mut self, u64 timeout_ms) -> $handle[Option[KeyCode]];                             # ASYNC
+    $fn:"set_title"(&mut self, str title) -> $handle[Result[$void, TuiError]];                                 # OSC 2
+    $fn:"set_cursor"(&mut self, Option[(u16, u16)] pos, CursorStyle style) -> $handle[Result[$void, TuiError]];
+    $fn:"bell"(&mut self) -> $void;
+    $fn:"suspend"(&mut self) -> Result[$void, TuiError];                                                       # SIGTSTP-style job control: restore, stop, re-enter on SIGCONT
+    $fn:"restore"(&mut self) -> $void; # Also called automatically on RAII drop / panic unwind
+}
+
+$struct: TerminalSetup {
+    bool alt_screen   <- true;
+    bool mouse        <- false;
+    bool bracketed_paste <- true;
+    bool focus_events <- true;
+    bool kitty_keyboard <- true;       # pushes flags; popped on restore
+    u8   kitty_flags  <- 0b00001011;   # 1 disambiguate, 2 event types, 8 all keys as escapes
+    bool hide_cursor  <- true;
+    bool sync_output  <- true;
+    bool line_wrap_off <- true;        # CSI ?7l
+}
+
+$enum: CursorStyle { Default, BlinkingBlock, SteadyBlock, BlinkingUnderline, SteadyUnderline, BlinkingBar, SteadyBar }
+```
+
+Setup order is symmetric to restore (LIFO): save `termios` -> raw mode (`cfmakeraw`-equivalent but keeping `OPOST` off and `ISIG` configurable) -> `?1049h` alt screen -> `?25l` -> `?2004h` -> `?1004h` -> `>flags u` (kitty push) -> mouse `?1000h ?1002h ?1006h`. `restore()` writes the inverse sequences in reverse order, then `tcsetattr(TCSADRAIN)`. It is also installed in the `$tc` panic hook and in the `SIGTERM`/`SIGINT`/`SIGHUP` handlers (the handler only sets a flag; the routine performs the restore at its next poll, except when the runtime is already unwinding).
+
+## 1.2 Backend abstraction and platforms
+
+```vetra
+$trait: TuiBackend {
+    $fn:"size"(&self) -> TerminalSize;
+    $fn:"write_all"(&mut self, &$buf[u8] bytes) -> $handle[Result[$void, TuiError]];
+    $fn:"read_input"(&mut self, &mut $buf[u8] out, u64 timeout_ms) -> $handle[Result[u32, TuiError]];
+    $fn:"capabilities"(&self) -> TerminalCapabilities;
 }
 ```
 
-## 2. Disambiguated Keyboard, SGR Mouse, Paste & Resize Events
+| Backend | Platform | Input source | Notes |
+| :--- | :--- | :--- | :--- |
+| `PosixBackend` | Linux, macOS, BSD | `/dev/tty` read via the async runtime (epoll/kqueue/io_uring); `SIGWINCH` -> `TuiEvent::Resize` | uses `terminfo` only for cursor-key application mode fallback; modern sequences are emitted directly |
+| `ConPtyBackend` | Windows 10 1809+ | `ENABLE_VIRTUAL_TERMINAL_INPUT` + `WINDOW_BUFFER_SIZE_EVENT` | UTF-8 code page 65001 enforced; legacy console falls back to `Windows Console API` cell writes (no 2026/kitty) |
+| `SshBackend` | any (remote session over `$std::net::ssh`) | channel data, `window-change` request | size from the SSH PTY request |
+| `MockTerminalBackend` | headless | injected events | Section 10 |
+| `SerialBackend` | `$baremetal`/embedded | UART | no mouse, `Ansi16`, 80x24 default; used with [`std-devtools-firmware-library.md`](std-devtools-firmware-library.md) monitors |
+
+Capability detection order: (1) environment (`NO_COLOR`, `COLORTERM=truecolor|24bit`, `TERM`, `TERM_PROGRAM`, `WT_SESSION`, `KITTY_WINDOW_ID`, `TMUX`, `STY`); (2) active probes (DA1 `CSI c`, XTVERSION `CSI > 0 q`, `DECRQM CSI ? 2026 $ p`, kitty `CSI ? u`), each with a timeout (default 150 ms total) -- probes are skipped when `NO_PROBE=1` or stdout is not a tty. Inside `tmux`/`screen` features that need pass-through (OSC 52, images, 2026) are wrapped in DCS pass-through (`ESC P tmux; ...`) and only enabled when `allow-passthrough` is on.
+
+`NO_COLOR`: when set (any non-empty value), colors degrade to `ColorDepth::Mono` while modifiers (bold/underline/reverse) remain. `Style` rendering quantises `Rgb` to the terminal depth using CIEDE2000 nearest in the 256-color cube/greys ramp or the ANSI-16 table (no dithering).
+
+---
+
+# 2. INPUT: PARSER, KEYBOARD, MOUSE, PASTE, FOCUS & RESIZE (`tui::input`)
+
+## 2.1 Disambiguated keyboard, SGR mouse, paste & resize events
 
 ```vetra
-$enum: KeyModifier { None, Shift, Ctrl, Alt, Super, Hyper }
+$enum: KeyModifier { None, Shift, Ctrl, Alt, Super, Hyper, Meta, CapsLock, NumLock }
 
 $enum: KeyCode {
-    Char(char ch),
+    Char(char8 ch),
     Enter, Esc, Tab, BackTab, Backspace, Delete, Insert,
     Home, End, PageUp, PageDown,
     Up, Down, Left, Right,
-    F(u8 num)
+    F(u8 num),                 # F1..F35
+    KeypadChar(char8 ch), KeypadEnter, MediaPlay, MediaPause, MediaStop, MediaNext, MediaPrev,
+    VolumeUp, VolumeDown, VolumeMute,
+    Menu, PrintScreen, ScrollLock, Pause,
+    Modifier(KeyModifier)      # lone modifier key press/release (kitty report-all-keys)
 }
 
 $struct: KeyEvent {
@@ -64,10 +150,13 @@ $struct: KeyEvent {
     u8 modifiers_mask;
     bool is_repeat;
     bool is_release; # Populated when Kitty CSI u report-events is active
+    Option[char8] shifted_key;       # kitty: key produced with Shift (for layout-independent binds)
+    Option[char8] base_layout_key;   # kitty: key on the US layout (so Ctrl+C works on a Cyrillic layout)
+    Option[str] text;                # kitty "report associated text"
 }
 
 $enum: MouseKind { Down, Up, Drag, Moved, ScrollUp, ScrollDown, ScrollLeft, ScrollRight }
-$enum: MouseButton { Left, Right, Middle, None }
+$enum: MouseButton { Left, Right, Middle, None, Back, Forward }
 
 $struct: MouseEvent {
     MouseKind kind;
@@ -75,24 +164,56 @@ $struct: MouseEvent {
     u16 col;
     u16 row;
     u8 modifiers_mask;
+    Option[(u32, u32)] pixel;        # SGR-Pixels 1016 when enabled
 }
 
 $enum: TuiEvent {
     Key(KeyEvent key),
     Mouse(MouseEvent mouse),
     Resize(u16 cols, u16 rows),
-    Paste(string bracketed_text),
+    Paste(str bracketed_text),
     FocusGained,
     FocusLost,
-    Tick
+    Tick,
+    Signal(i32 signo),               # SIGCONT after suspend, SIGUSR1 ...
+    Raw($buf[u8] bytes)              # unparsed input (only when `raw_passthrough` is set)
 }
 ```
 
+Modifier bits in `modifiers_mask` follow the xterm/kitty encoding: Shift = 1, Alt = 2, Ctrl = 4, Super = 8, Hyper = 16, Meta = 32, CapsLock = 64, NumLock = 128.
+
+## 2.2 Input parser
+
+```vetra
+$class: "InputParser" {
+    $fn:"new"(bool kitty_active) -> InputParser;
+    $fn:"feed"(&mut self, &$buf[u8] bytes) -> $list<TuiEvent>;       # COMPUTE; incremental: partial sequences are retained
+    $fn:"flush_timeout"(&mut self) -> $list<TuiEvent>;              # COMPUTE: a lone ESC after `esc_delay_ms` (default 25) becomes Key(Esc)
+    $fn:"reset"(&mut self) -> $void;
+}
+```
+
+The parser is a total, allocation-bounded VT input state machine (states Ground, Escape, EscapeIntermediate, CsiEntry/Param/Intermediate, Ss3, DcsPassthrough, OscString, Utf8Continuation, PasteBody). Invariants: it never panics on arbitrary bytes, malformed sequences are dropped (never stall), a paste body is capped at `max_paste_bytes` (default 16 MiB; excess is discarded and `TuiError::ErrPasteTooLarge` is raised once), CSI parameters are capped at 32 and each at `u32` (no overflow wrap).
+
+| Input (xterm / kitty) | Event |
+| :--- | :--- |
+| `ESC [ A` / `ESC O A` | `Up` (application cursor keys) |
+| `ESC [ 1 ; 5 C` | `Right` + Ctrl |
+| `ESC [ 27 ; 5 ; 13 ~` / `ESC [ 13 ; 5 u` | `Enter` + Ctrl (disambiguated only with kitty) |
+| `ESC [ 97 ; 5 u` | `Char('a')` + Ctrl, `is_release` false |
+| `ESC [ 97 ; 5 : 3 u` | `Char('a')` + Ctrl, release |
+| `ESC [ < 0 ; 12 ; 5 M` | `Mouse(Down, Left, col 11, row 4)` (SGR 1006 is 1-based on the wire) |
+| `ESC [ I` / `ESC [ O` | `FocusGained` / `FocusLost` |
+| `ESC [ 200 ~ ... ESC [ 201 ~` | `Paste(text)` |
+| `ESC [ 8 ; rows ; cols t` | `Resize` (in-band resize, mode 2048) |
+
+Key-chord matching against layout-independent keys: `KeyEvent::matches(&self, &str spec) -> bool` (`"Ctrl+Shift+P"`, `"alt-enter"`, `"<Space>"`, `"F5"`), using `base_layout_key` when the terminal provides it.
+
 ---
 
-# 2. GRAPHEME `CellBuffer` DIFF RENDERER & BRAILLE CANVAS (`tui::buffer`)
+# 3. STYLED TEXT, COLORS, CELLS & THE DIFF RENDERER (`tui::buffer`, `tui::text`)
 
-## 1. Color, Styles, Unicode `wcwidth` & Double-Buffered Diff Engine
+## 3.1 Color, styles, Unicode `wcwidth` & double-buffered diff engine
 
 ```vetra
 $enum: Color {
@@ -106,30 +227,43 @@ $enum: Color {
 $struct: Style {
     Color fg;
     Color bg;
-    u16 modifier_bits; # BOLD=1, DIM=2, ITALIC=4, UNDERLINE=8, DOUBLE_UNDER=16, CURLY_UNDER=32, STRIKE=64, REVERSED=128
-    Option<string> hyperlink_url; # Emits OSC 8 when present
+    Color underline_color;
+    u16 modifier_bits; # BOLD=1, DIM=2, ITALIC=4, UNDERLINE=8, DOUBLE_UNDER=16, CURLY_UNDER=32, STRIKE=64, REVERSED=128, BLINK=256, HIDDEN=512, DOTTED_UNDER=1024, DASHED_UNDER=2048, OVERLINE=4096
+    Option[str] hyperlink_url; # Emits OSC 8 when present
 
     $fn:"default"() -> Style;
     $fn:"fg"(Color c) -> Style;
     $fn:"bg"(Color c) -> Style;
-    $fn:"bold"($self) -> Style;
-    $fn:"italic"($self) -> Style;
-    $fn:"underlined"($self) -> Style;
-    $fn:"link"($self, string osc8_url) -> Style;
+    $fn:"bold"(self) -> Style;
+    $fn:"dim"(self) -> Style;
+    $fn:"italic"(self) -> Style;
+    $fn:"underlined"(self) -> Style;
+    $fn:"reversed"(self) -> Style;
+    $fn:"crossed_out"(self) -> Style;
+    $fn:"link"(self, str osc8_url) -> Style;
+    $fn:"patch"(self, Style other) -> Style;                 # other's non-default fields override
+    $fn:"add_modifier"(self, u16 bits) -> Style;
+    $fn:"remove_modifier"(self, u16 bits) -> Style;
 }
 
 $struct: Cell {
-    string grapheme;  # UAX #29 cluster (handles ZWJ emoji, combining marks)
+    str grapheme;  # UAX #29 cluster (handles ZWJ emoji, combining marks)
     u8 display_width; # 0 (continuation), 1 (narrow), 2 (wide CJK/emoji)
     Style style;
+    bool skip;        # image-covered cell: never overwritten by the diff
 }
 
 $struct: Rect {
     u16 x; u16 y; u16 width; u16 height;
 
-    $fn:"area"($self_ref) -> u32;
-    $fn:"inner"($self_ref, u16 margin_h, u16 margin_v) -> Rect;
-    $fn:"intersect"($self_ref, Rect other) -> Rect;
+    $fn:"area"(&self) -> u32;
+    $fn:"inner"(&self, u16 margin_h, u16 margin_v) -> Rect;
+    $fn:"intersect"(&self, Rect other) -> Rect;
+    $fn:"union"(&self, Rect other) -> Rect;
+    $fn:"contains"(&self, u16 x, u16 y) -> bool;
+    $fn:"left"(&self) -> u16;  $fn:"right"(&self) -> u16;  $fn:"top"(&self) -> u16;  $fn:"bottom"(&self) -> u16;
+    $fn:"clamp"(&self, Rect outer) -> Rect;
+    $fn:"centered"(&self, u16 w, u16 h) -> Rect;
 }
 
 $class: "CellBuffer" {
@@ -137,35 +271,109 @@ $class: "CellBuffer" {
     $field: $list<Cell> cells;
 
     $fn:"new"(TerminalSize size) -> CellBuffer;
-    $fn:"area"($self_ref) -> Rect;
-    $fn:"get"($self_ref, u16 x, u16 y) -> &Cell;
-    $fn:"set_string"(&mut $self, u16 x, u16 y, string text, Style style) -> u16; # Truncates cleanly on wide-char boundary
-    $fn:"fill"(&mut $self, Rect region, Style style) -> void;
-    $fn:"diff_to_ansi"($self_ref, &CellBuffer prev) -> string; # Minimal cursor moves + RLE SGR state
-    $fn:"swap_from"(&mut $self, &CellBuffer next) -> void;
+    $fn:"area"(&self) -> Rect;
+    $fn:"get"(&self, u16 x, u16 y) -> &Cell;
+    $fn:"set_string"(&mut self, u16 x, u16 y, str text, Style style) -> u16; # Truncates cleanly on wide-char boundary
+    $fn:"set_line"(&mut self, u16 x, u16 y, &Line line, u16 max_width) -> u16;
+    $fn:"fill"(&mut self, Rect region, Style style) -> $void;
+    $fn:"clear"(&mut self, Rect region) -> $void;
+    $fn:"resize"(&mut self, TerminalSize size) -> $void;     # preserves overlapping region, marks all dirty
+    $fn:"diff_to_ansi"(&self, &CellBuffer prev) -> str; # Minimal cursor moves + RLE SGR state
+    $fn:"swap_from"(&mut self, &CellBuffer next) -> $void;
+    $fn:"merge"(&mut self, &CellBuffer other, Rect at) -> $void;   # layer compositing for popups
 }
 ```
 
-## 2. Sub-Cell Pixel Graphics (`Braille` 2x4 & `Quadrant` 2x2 Canvas)
+## 3.2 Styled text model (`Span`, `Line`, `Text`)
 
 ```vetra
-$enum: SubcellMarker { Braille, HalfBlock, Quadrant, Dot }
+$struct: Span   { str content; Style style; }
+$struct: Line   { $list<Span> spans; Style style; Alignment alignment; }
+$struct: Text   { $list<Line> lines; Style style; Alignment alignment; }
+$enum:   Alignment { Left, Center, Right }
 
-$class: "TuiCanvas" {
-    $fn:"new"(Rect bounds, float64 x_min, float64 x_max, float64 y_min, float64 y_max, SubcellMarker marker) -> TuiCanvas;
-    $fn:"draw_point"(&mut $self, float64 x, float64 y, Color color) -> void;
-    $fn:"draw_line"(&mut $self, float64 x0, float64 y0, float64 x1, float64 y1, Color color) -> void;
-    $fn:"draw_rect"(&mut $self, float64 x, float64 y, float64 w, float64 h, Color color) -> void;
-    $fn:"draw_circle"(&mut $self, float64 cx, float64 cy, float64 radius, Color color) -> void;
-    $fn:"render"($self_ref, &mut CellBuffer buf) -> void;
+$class: "TextOps" {
+    $fn:"width"(&Line line) -> u32;                                         # COMPUTE: sum of cluster widths
+    $fn:"wrap"(&Text text, u16 width, WrapMode mode) -> Text;               # COMPUTE: UAX #14 line-break opportunities
+    $fn:"truncate"(&Line line, u16 width, str ellipsis) -> Line;            # COMPUTE: cluster-boundary safe
+    $fn:"from_ansi"(str s) -> Text;                                         # parse SGR sequences (Paragraph accepts ANSI)
+    $fn:"from_markdown"(str md) -> Text;                                    # headings, emphasis, code, lists, links (OSC 8)
+    $fn:"highlight"(str source, str language_id) -> Text;                   # tree-sitter-class highlighting via std-devtools syntax queries
+    $fn:"to_plain"(&Text t) -> str;
 }
+
+$enum: WrapMode { None, Word, WordTrim, Char }
 ```
+
+Width rules: `display_width` is computed from East Asian Width + emoji presentation (UTS #51): `Wide`/`Fullwidth` = 2; emoji with VS16 or in ZWJ sequences = 2 per cluster; combining marks/ZWJ/VS = 0 (merged into the previous cluster); control characters are rendered as `^X`/U+FFFD replacement (width 1); ambiguous-width characters follow `ambiguous <- narrow|wide` (default narrow; CJK locales set wide). When the terminal reports mode 2027 the width table is bypassed in favour of the terminal's own clustering and `CellBuffer` uses the `Cell` with `skip`-aware cursor resync after each wide cluster.
+
+## 3.3 Diff algorithm
+
+`diff_to_ansi(prev)` walks rows; for each maximal run of changed cells it emits one `CUP` (`CSI row;col H`) or, when the next changed cell is on the same row and within 4 columns, a `CUF`/spaces-run if cheaper (cost model in bytes). SGR is emitted only on style change (RLE). Wide-cell continuation cells are skipped. Row-level scroll optimisation (`DECSTBM` + `SU`/`SD`) is used when >= 70% of rows equal the previous frame shifted by k lines (`scroll_optimize <- true` default) and the terminal is not in the legacy-console backend. The renderer never writes the bottom-right cell with autowrap enabled (avoids implicit scroll) -- `line_wrap_off` is set instead. `flush_diff` returns the number of cells written; zero-diff frames emit **zero bytes**.
 
 ---
 
-# 3. CONSTRAINT LAYOUT SOLVER, KEYMAP TRIE & WIDGET SUITE (`tui::layout`, `tui::widgets`)
+# 4. SUB-CELL GRAPHICS, CHARTS & INLINE IMAGES (`tui::canvas`, `tui::chart`)
 
-## 1. Linear Constraint / Split Solver
+## 4.1 Sub-cell pixel graphics (`Braille` 2x4 & `Quadrant` 2x2 canvas)
+
+```vetra
+$enum: SubcellMarker { Braille, HalfBlock, Quadrant, Dot, Sextant, Octant }
+
+$class: "TuiCanvas" {
+    $fn:"new"(Rect bounds, f64 x_min, f64 x_max, f64 y_min, f64 y_max, SubcellMarker marker) -> TuiCanvas;
+    $fn:"draw_point"(&mut self, f64 x, f64 y, Color color) -> $void;
+    $fn:"draw_line"(&mut self, f64 x0, f64 y0, f64 x1, f64 y1, Color color) -> $void;
+    $fn:"draw_rect"(&mut self, f64 x, f64 y, f64 w, f64 h, Color color) -> $void;
+    $fn:"draw_circle"(&mut self, f64 cx, f64 cy, f64 radius, Color color) -> $void;
+    $fn:"draw_polyline"(&mut self, &$list<(f64, f64)> pts, Color color) -> $void;
+    $fn:"draw_text"(&mut self, f64 x, f64 y, str text, Style style) -> $void;      # label layer drawn after the pixel layer
+    $fn:"layer"(&mut self) -> $void;                                             # new draw layer (later layers overwrite)
+    $fn:"render"(&self, &mut CellBuffer buf) -> $void;
+}
+```
+
+Resolution: `Braille` 2x4 dots per cell (U+2800..U+28FF), `Quadrant` 2x2 (U+2596..U+259F), `HalfBlock` 1x2 (U+2580/2584), `Sextant` 2x3 (Unicode 13 Symbols for Legacy Computing), `Octant` 2x4 (Unicode 16). Points within one cell share one foreground color (the last drawn); this is the inherent cell-color limit, not a bug. Lines use Bresenham in dot space; circles use the midpoint algorithm.
+
+## 4.2 Charts
+
+```vetra
+$struct: Dataset { str name; $list<(f64, f64)> data; GraphType kind; Style style; SubcellMarker marker; }
+$enum:   GraphType { Scatter, Line, Bar, Step }
+$struct: Axis { str title; f64 min; f64 max; $list<str> labels; Style style; AxisScale scale; }
+$enum:   AxisScale { Linear, Log10, Symlog }
+
+$class: "Chart" {
+    $fn:"new"($list<Dataset> datasets, Axis x, Axis y) -> Chart;
+    $fn:"legend_position"(self, Option[LegendPosition] pos) -> Chart;
+    $fn:"block"(self, Block b) -> Chart;
+    $fn:"hidden_legend_constraints"(self, (Constraint, Constraint) c) -> Chart;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+$enum: LegendPosition { TopLeft, TopRight, BottomLeft, BottomRight, Top, Bottom, Left, Right }
+
+$class: "BarChart" {
+    $fn:"new"($list<(str, u64)> bars) -> BarChart;
+    $fn:"bar_width"(self, u16 w) -> BarChart;
+    $fn:"bar_gap"(self, u16 g) -> BarChart;
+    $fn:"group"(self, $list<BarGroup> groups) -> BarChart;
+    $fn:"direction"(self, Direction d) -> BarChart;                  # Vertical | Horizontal
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+$struct: BarGroup { str label; $list<(str, u64)> bars; }
+```
+
+Auto-axis uses "nice" tick generation (Heckbert); log axes drop non-positive samples (counted in `Chart::dropped_points()`).
+
+## 4.3 Inline images
+
+`TerminalSession::send_inline_image` picks the best of `KittyImage` (chunked 4096-byte base64 payloads, `a=T,f=32,s=W,v=H`, placement by cell rect, `q=2` quiet, deletion on `Drop`), `Sixel` (palette quantised to 256 with median-cut, RLE, DECGRI) and `ITerm2` (OSC 1337 `File=`). Cells covered by an image are flagged `skip` so the text diff does not overdraw them; `None` returns `ErrImageProtocolUnsupported` and callers fall back to `TuiCanvas`. Images are rescaled to the cell pixel size (`TerminalSize.pixel_w / cols`).
+
+---
+
+# 5. LAYOUT SOLVER (`tui::layout`)
+
+## 5.1 Linear constraint / split solver
 
 ```vetra
 $enum: Constraint {
@@ -177,120 +385,351 @@ $enum: Constraint {
     Fill(u16 weight)
 }
 
+$enum: Flex { Legacy, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly }
+
 $class: "Layout" {
     $fn:"horizontal"($list<Constraint> constraints) -> Layout;
     $fn:"vertical"($list<Constraint> constraints) -> Layout;
-    $fn:"gap"($self, u16 gap_cells) -> Layout;
-    $fn:"margin"($self, u16 margin_cells) -> Layout;
-    $fn:"split"($self_ref, Rect area) -> $list<Rect>;
+    $fn:"gap"(self, u16 gap_cells) -> Layout;
+    $fn:"margin"(self, u16 margin_cells) -> Layout;
+    $fn:"flex"(self, Flex mode) -> Layout;
+    $fn:"split"(&self, Rect area) -> $list<Rect>;
+    $fn:"split_with_spacers"(&self, Rect area) -> ($list<Rect>, $list<Rect>);
     $fn:"split_grid"($list<Constraint> rows, $list<Constraint> cols, Rect area) -> $list<$list<Rect>>;
 }
 ```
 
-## 2. Focus State Machine (`$stmac`) & Vim-Style `KeymapTrie`
+Solver: constraints are priority-ordered (strongest first): `Length` > `Min`/`Max` bounds > `Percentage`/`Ratio` > `Fill` (proportional share of remaining space, rounding remainder to the earliest `Fill`s) -- a Cassowary-style linear system of `N` variables solved by an `O(N)` water-filling pass because the constraint graph is a chain (no general simplex needed). Overdetermined layouts shrink the **last** flexible cells first; widths never go negative; the sum of cell widths + gaps equals `area` exactly (invariant tested with property tests).
+
+---
+
+# 6. WIDGET MODEL & WIDGET SUITE (`tui::widgets`)
+
+## 6.1 Widget traits
 
 ```vetra
-$struct: $state_tui_normal  { string active_pane_id; u32 focus_index; }
-$struct: $state_tui_insert  { string editor_id; u32 cursor_line; u32 cursor_col; }
-$struct: $state_tui_command { string cmd_buffer; }
-$struct: $state_tui_palette { string fuzzy_query; u32 selected_match; }
-$struct: $state_tui_modal   { string dialog_id; }
+$trait: Widget {
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;                    # COMPUTE
+}
+
+$trait: StatefulWidget[S] {
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut S state) -> $void;     # COMPUTE; state owned by the app (selection, scroll offsets)
+}
+```
+
+Widgets are immutable value objects rebuilt every frame (immediate mode); persistent UI state lives in explicit `*State` structs. A widget must not allocate per cell and must clip to `area` (a `render` outside `buf.area()` is clipped, never a panic).
+
+## 6.2 Widget suite
+
+```vetra
+$enum: BorderType { Plain, Rounded, Double, Thick, QuadrantInside, None }
+$enum: Borders { None, Top, Right, Bottom, Left, All }          # bitflags combine with `|`
+
+$class: "Block" {
+    $fn:"bordered"() -> Block;
+    $fn:"title"(self, str title_text) -> Block;
+    $fn:"title_alignment"(self, Alignment a) -> Block;
+    $fn:"title_bottom"(self, str t) -> Block;
+    $fn:"borders"(self, u8 mask) -> Block;
+    $fn:"border_type"(self, BorderType kind) -> Block;
+    $fn:"border_style"(self, Style s) -> Block;
+    $fn:"padding"(self, u16 l, u16 r, u16 t, u16 b) -> Block;
+    $fn:"inner_area"(&self, Rect area) -> Rect;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "Paragraph" {
+    $fn:"new"(str text_or_ansi) -> Paragraph;
+    $fn:"from_text"(Text t) -> Paragraph;
+    $fn:"wrap"(self, bool word_wrap) -> Paragraph;
+    $fn:"alignment"(self, Alignment a) -> Paragraph;
+    $fn:"block"(self, Block b) -> Paragraph;
+    $fn:"scroll"(self, u16 offset_y, u16 offset_x) -> Paragraph;
+    $fn:"line_count"(&self, u16 width) -> u32;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$struct: ListState  { Option[u32] selected; u32 offset; }
+$struct: TableState {
+    Option[u32] selected_row; Option[u16] selected_col; u32 offset;
+
+    $fn:"select_next"(&mut self, u32 len) -> $void;       # wraps at the end when `wrap` is set by the widget, else clamps
+    $fn:"select_prev"(&mut self, u32 len) -> $void;
+    $fn:"select"(&mut self, Option[u32] row) -> $void;
+}
+
+$class: "List" {
+    $fn:"new"($list<Line> items) -> List;
+    $fn:"highlight_style"(self, Style s) -> List;
+    $fn:"highlight_symbol"(self, str sym) -> List;
+    $fn:"direction"(self, Direction d) -> List;                     # TopToBottom | BottomToTop
+    $fn:"scroll_padding"(self, u16 n) -> List;
+    $fn:"block"(self, Block b) -> List;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut ListState st) -> $void;
+}
+
+$class: "Table" {
+    $fn:"new"($list<str> headers, $list<$list<str>> rows, $list<Constraint> col_widths) -> Table;
+    $fn:"highlight_row"(self, Option[u32] selected_idx, Style style) -> Table;
+    $fn:"highlight_column"(self, Option[u16] selected_idx, Style style) -> Table;
+    $fn:"column_spacing"(self, u16 n) -> Table;
+    $fn:"footer"(self, $list<str> cells) -> Table;
+    $fn:"block"(self, Block b) -> Table;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut TableState st) -> $void;
+}
+
+$class: "Tabs" {
+    $fn:"new"($list<Line> titles) -> Tabs;
+    $fn:"select"(self, u32 idx) -> Tabs;
+    $fn:"divider"(self, str d) -> Tabs;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "TreeView" {
+    $fn:"new"(str root_label) -> TreeView;
+    $fn:"add_child"(&mut self, u64 parent_id, str label) -> u64;
+    $fn:"toggle_expand"(&mut self, u64 node_id) -> $void;
+    $fn:"expand_all"(&mut self) -> $void;
+    $fn:"selected"(&self) -> Option[u64];
+    $fn:"handle_key"(&mut self, KeyEvent ev) -> bool;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "Sparkline" {
+    $fn:"new"($list<f64> samples) -> Sparkline;
+    $fn:"style"(self, Style s) -> Sparkline;
+    $fn:"max"(self, f64 v) -> Sparkline;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "Gauge" {
+    $fn:"new"(f64 ratio_0_to_1, str label) -> Gauge;
+    $fn:"use_unicode"(self, bool u) -> Gauge;                       # eighth-block precision
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "LineGauge" {
+    $fn:"new"(f64 ratio_0_to_1) -> LineGauge;
+    $fn:"filled_style"(self, Style s) -> LineGauge;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$struct: ScrollbarState { u32 content_length; u32 position; u32 viewport_length; }
+
+$class: "Scrollbar" {
+    $fn:"vertical_right"() -> Scrollbar;
+    $fn:"horizontal_bottom"() -> Scrollbar;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf, &mut ScrollbarState st) -> $void;
+}
+
+$class: "Calendar" {
+    $fn:"month"(i32 year, u8 month, $map<u32, Style> day_styles) -> Calendar;       # day-of-month -> style
+    $fn:"show_weekdays_header"(self, bool s) -> Calendar;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "TextArea" {
+    $fn:"new"() -> TextArea;
+    $fn:"set_text"(&mut self, str s) -> $void;
+    $fn:"text"(&self) -> str;
+    $fn:"enable_syntax_highlight"(&mut self, str language_id) -> $void;
+    $fn:"handle_key"(&mut self, KeyEvent ev) -> bool;
+    $fn:"handle_paste"(&mut self, str text) -> $void;
+    $fn:"undo"(&mut self) -> bool;
+    $fn:"redo"(&mut self) -> bool;
+    $fn:"cursor"(&self) -> (u32, u32);
+    $fn:"set_selection"(&mut self, (u32, u32) from, (u32, u32) to) -> $void;
+    $fn:"copy_selection"(&self) -> Option[str];
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "CommandPalette" {
+    $fn:"new"($list<str> command_names) -> CommandPalette;
+    $fn:"set_query"(&mut self, str fuzzy_query) -> $void;
+    $fn:"ranked_matches"(&self) -> $list<str>;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "Modal" {
+    $fn:"new"(Widget content, (Constraint, Constraint) size) -> Modal;     # centered; dims the underlay with Style::dim
+    $fn:"close_on_esc"(self, bool b) -> Modal;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+
+$class: "SplitPane" {
+    $fn:"horizontal"(f32 ratio) -> SplitPane;
+    $fn:"vertical"(f32 ratio) -> SplitPane;
+    $fn:"drag"(&mut self, MouseEvent ev) -> bool;                          # mouse-resizable divider
+    $fn:"areas"(&self, Rect area) -> (Rect, Rect);
+}
+
+$class: "Toast" {
+    $fn:"new"(str message, u64 ttl_ms, ToastLevel level) -> Toast;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+$enum: ToastLevel { Info, Success, Warning, Error }
+
+$class: "ScrollView" {
+    $fn:"new"(u16 content_w, u16 content_h) -> ScrollView;
+    $fn:"scroll_by"(&mut self, i32 dx, i32 dy) -> $void;
+    $fn:"render_widget"(&mut self, Widget w, Rect area) -> $void;
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+}
+```
+
+Widget behaviour notes: `List`/`Table` keep the selected row within `scroll_padding` of the viewport edges; `Table` column widths use the same `Constraint` solver as `Layout` (`Min`/`Max` honoured); `TextArea` is a rope-backed editor (grapheme-aware cursor, word motion per UAX #29, undo coalescing within 500 ms of typing, bracketed-paste insertion as one undo step, `Ctrl+A/E/K/W/U/Y/Z` emacs defaults, rebindable through `KeymapTrie`); `CommandPalette` ranks with a fuzzy matcher (subsequence match with bonuses for word starts/consecutive characters, fzf-v2 style; `O(N * M)`); `Modal` captures focus until closed; `SplitPane` clamps the ratio to `[0.05, 0.95]`.
+
+---
+
+# 7. APPLICATION RUNTIME, FOCUS FSM & KEYMAPS (`tui::app`)
+
+## 7.1 Event loop
+
+```vetra
+$trait: TuiModel[Msg] {
+    $fn:"update"(&mut self, TuiEvent ev) -> $list<Effect[Msg]>;          # pure state transition; COMPUTE
+    $fn:"view"(&self, Rect area, &mut CellBuffer buf) -> $void;          # COMPUTE: draw the whole frame
+}
+
+$enum: Effect[Msg] { None, Quit, Redraw, Batch($list<Effect[Msg]>), After(u64 delay_ms, Msg msg), Every(u64 period_ms, Msg msg), Spawn($handle[Msg] task), CopyToClipboard(str text), SetTitle(str title), Suspend, ExecExternal(str command, $list<str> args) }
+
+$class: "TuiApp" {
+    $fn:"new"(TerminalSetup setup) -> TuiApp;
+    $fn:"tick_rate"(self, u64 ms) -> TuiApp;                              # 0 = no ticks (event-driven only)
+    $fn:"max_fps"(self, u32 fps) -> TuiApp;                               # default 60, frame coalescing
+    $fn:"run"(self, TuiModel model) -> $handle[Result[TuiModel, TuiError]];   # ASYNC main loop; returns the final model
+}
+```
+
+Loop: `await poll_event(timeout = min(next_timer, frame_budget))` -> `update` -> collect effects -> if the model changed or `Redraw` -> `view` into the back buffer -> `flush_diff(prev, next)` wrapped in a synchronized frame -> swap. Redraws are coalesced to `max_fps`; resize events are debounced one frame. `ExecExternal` suspends the session, runs the child (see [`std-process-library.md`](../systems/std-process-library.md)), then restores and forces a full redraw (like `git commit` opening `$EDITOR`).
+
+## 7.2 Focus state machine (`$stmac`) & Vim-style `KeymapTrie`
+
+```vetra
+$struct: $state_tui_normal  { str active_pane_id; u32 focus_index; }
+$struct: $state_tui_insert  { str editor_id; u32 cursor_line; u32 cursor_col; }
+$struct: $state_tui_command { str cmd_buffer; }
+$struct: $state_tui_palette { str fuzzy_query; u32 selected_match; }
+$struct: $state_tui_modal   { str dialog_id; }
 
 $stmac: ($name <- "tui_mode_fsm"; $model <- deterministic-finite-automaton) {
     $states: [
         $struct:$state_tui_normal, $struct:$state_tui_insert,
         $struct:$state_tui_command, $struct:$state_tui_palette,
-        $struct:$state_tui_modal
+        $struct:$state_tui_modal, $struct:$state_tui_visual_select
     ];
     $init: $struct:$state_tui_normal;
     $transition: (from: $state_tui_normal,  to: $state_tui_insert,  on: enter_insert);
     $transition: (from: $state_tui_normal,  to: $state_tui_command, on: enter_cmd);
     $transition: (from: $state_tui_normal,  to: $state_tui_palette, on: open_palette);
     $transition: (from: $state_tui_normal,  to: $state_tui_modal,   on: open_modal);
+    $transition: (from: $state_tui_normal,  to: $state_tui_visual_select, on: enter_visual);
     $transition: (from: *,                 to: $state_tui_normal,  on: escape);
 }
 
 $class: "KeymapTrie" {
     $fn:"new"() -> KeymapTrie;
-    $fn:"bind"(&mut $self, string chord_seq, string action_id) -> void; # e.g., "g g", "Ctrl+P", "<Space> f f"
-    $fn:"feed"(&mut $self, KeyEvent key) -> Option<string>;
+    $fn:"bind"(&mut self, str chord_seq, str action_id) -> Result[$void, TuiError]; # e.g., "g g", "Ctrl+P", "<Space> f f"; ErrKeymapConflict on prefix clash
+    $fn:"bind_in_mode"(&mut self, str mode, str chord_seq, str action_id) -> Result[$void, TuiError];
+    $fn:"unbind"(&mut self, str chord_seq) -> bool;
+    $fn:"feed"(&mut self, KeyEvent key) -> Option[str];
+    $fn:"pending"(&self) -> $list<KeyEvent>;                  # for a which-key popup
+    $fn:"set_timeout"(&mut self, u64 ms) -> $void;            # ambiguity timeout (default 1000 ms) for prefix-and-complete chords
+    $fn:"completions"(&self) -> $list<(str, str)>;            # (next key, action or "...") under the current prefix
 }
 ```
 
-## 3. Comprehensive TUI Widget Suite
-
-```vetra
-$enum: BorderType { Plain, Rounded, Double, Thick, QuadrantInside, None }
-
-$class: "Block" {
-    $fn:"bordered"() -> Block;
-    $fn:"title"($self, string title_text) -> Block;
-    $fn:"border_type"($self, BorderType kind) -> Block;
-    $fn:"inner_area"($self_ref, Rect area) -> Rect;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "Paragraph" {
-    $fn:"new"(string text_or_ansi) -> Paragraph;
-    $fn:"wrap"($self, bool word_wrap) -> Paragraph;
-    $fn:"block"($self, Block b) -> Paragraph;
-    $fn:"scroll"($self, u16 offset_y, u16 offset_x) -> Paragraph;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "Table" {
-    $fn:"new"($list<string> headers, $list<$list<string>> rows, $list<Constraint> col_widths) -> Table;
-    $fn:"highlight_row"($self, Option<u32> selected_idx, Style style) -> Table;
-    $fn:"block"($self, Block b) -> Table;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "TreeView" {
-    $fn:"new"(string root_label) -> TreeView;
-    $fn:"toggle_expand"(&mut $self, u64 node_id) -> void;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "Sparkline" {
-    $fn:"new"($list<float64> samples) -> Sparkline;
-    $fn:"style"($self, Style s) -> Sparkline;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "Gauge" {
-    $fn:"new"(float64 ratio_0_to_1, string label) -> Gauge;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "TextArea" {
-    $fn:"new"() -> TextArea;
-    $fn:"enable_syntax_highlight"(&mut $self, string language_id) -> void;
-    $fn:"handle_key"(&mut $self, KeyEvent ev) -> bool;
-    $fn:"undo"(&mut $self) -> bool;
-    $fn:"redo"(&mut $self) -> bool;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-
-$class: "CommandPalette" {
-    $fn:"new"($list<string> command_names) -> CommandPalette;
-    $fn:"set_query"(&mut $self, string fuzzy_query) -> void;
-    $fn:"ranked_matches"($self_ref) -> $list<string>;
-    $fn:"render"($self_ref, Rect area, &mut CellBuffer buf) -> void;
-}
-```
+`feed` returns `Some(action)` on a complete chord, `None` while a prefix is pending or on no match (pending state is then reset). Numeric prefixes (`3 j`) are exposed through `count()`.
 
 ---
 
-# 4. HEADLESS MOCK BACKEND & VISUAL SNAPSHOT TESTING (`tui::test`)
+# 8. EMBEDDED VIRTUAL TERMINAL (`tui::vt`)
+
+A pane that hosts another terminal program (tmux/zellij/VS Code terminal pattern).
+
+```vetra
+$class: "VtParser" {
+    $fn:"new"(u16 cols, u16 rows) -> VtParser;
+    $fn:"feed"(&mut self, &$buf[u8] bytes) -> $void;                  # COMPUTE: DEC ANSI parser (Paul Williams VT500 state machine) -> screen model
+    $fn:"screen"(&self) -> &CellBuffer;
+    $fn:"cursor"(&self) -> (u16, u16);
+    $fn:"scrollback"(&self) -> &$list<Line>;
+    $fn:"resize"(&mut self, u16 cols, u16 rows) -> $void;             # reflows scrollback (soft-wrap flags)
+    $fn:"title"(&self) -> Option[str];
+}
+
+$class: "VtPane" {
+    $fn:"spawn"(str program, $list<str> args, u16 cols, u16 rows) -> $handle[Result[VtPane, TuiError]];    # ASYNC: forkpty / ConPTY CreatePseudoConsole
+    $fn:"write_key"(&mut self, KeyEvent ev) -> $handle[Result[$void, TuiError]];                         # encodes the key as the child expects (application cursor mode aware)
+    $fn:"pump"(&mut self) -> $handle[Result[u32, TuiError]];                                             # ASYNC: read child output into the parser
+    $fn:"resize"(&mut self, u16 cols, u16 rows) -> $handle[Result[$void, TuiError]];                     # TIOCSWINSZ / ResizePseudoConsole
+    $fn:"render"(&self, Rect area, &mut CellBuffer buf) -> $void;
+    $fn:"exit_status"(&self) -> Option[i32];
+}
+```
+
+Supported control set: C0, `ESC` sequences, CSI (cursor motion, `ED/EL/ICH/DCH/IL/DL`, `SGR` incl. 38/48/58 `:`/`;` forms, `DECSET/DECRST` 1, 7, 25, 47/1047/1049, 1000-1006, 2004, 2026), OSC 0/2/4/8/10/11/52/133 (shell-integration prompt marks), DCS (swallowed unless sixel passthrough). Unsupported sequences are ignored by state-machine design, never aborting the stream.
+
+---
+
+# 9. RICH CONSOLE FOR LINE-ORIENTED OUTPUT (`tui::console`)
+
+For CLIs that do not take over the screen (Python `rich`, `click.echo`/`colorama`, Rust `indicatif`/`console`/`dialoguer`, Java `JLine`/`picocli.Ansi`).
+
+```vetra
+$class: "Console" {
+    $fn:"stdout"() -> Console;
+    $fn:"stderr"() -> Console;
+    $fn:"force_color"(self, Option[bool] on) -> Console;             # None = autodetect (tty + NO_COLOR/CLICOLOR_FORCE)
+    $fn:"print"(&mut self, &Text t) -> $handle[Result[$void, TuiError]];
+    $fn:"println"(&mut self, str markup) -> $handle[Result[$void, TuiError]];   # `[bold red]text[/]` markup
+    $fn:"print_table"(&mut self, &Table t, u16 width) -> $handle[Result[$void, TuiError]];
+    $fn:"print_json"(&mut self, str json) -> $handle[Result[$void, TuiError]];  # pretty + highlighted
+    $fn:"rule"(&mut self, str title) -> $handle[Result[$void, TuiError]];
+    $fn:"width"(&self) -> u16;                                       # terminal width or 80 when not a tty
+}
+
+$class: "ProgressBar" {
+    $fn:"new"(u64 total, ProgressStyle style) -> ProgressBar;
+    $fn:"inc"(&mut self, u64 n) -> $void;                            # COMPUTE; redraw throttled to 20 Hz on a background routine
+    $fn:"set_message"(&mut self, str msg) -> $void;
+    $fn:"finish"(&mut self) -> $handle[Result[$void, TuiError]];
+}
+$struct: ProgressStyle { str template; $list<str> spinner_frames; u8 bar_width; bool show_eta; bool show_rate; }
+
+$class: "MultiProgress" {
+    $fn:"new"() -> MultiProgress;
+    $fn:"add"(&mut self, ProgressBar pb) -> u32;
+}
+
+$class: "Prompt" {
+    $fn:"confirm"(str question, bool default) -> $handle[Result[bool, TuiError]];
+    $fn:"input"(str question, Option[str] default) -> $handle[Result[str, TuiError]];
+    $fn:"password"(str question) -> $handle[Result[str, TuiError]];             # echo off; returns zeroizing buffer semantics (see $std::crypto Zeroizing)
+    $fn:"select"(str question, &$list<str> options) -> $handle[Result[u32, TuiError]];
+    $fn:"multi_select"(str question, &$list<str> options) -> $handle[Result[$list<u32>, TuiError]];
+}
+```
+
+Not-a-tty behaviour: `Console` strips all escapes; `ProgressBar` prints one line per 5 s (or per `log_interval`) instead of redrawing; `Prompt` returns `ErrNotATty` unless a default is supplied and `non_interactive <- true` (so CI never hangs).
+
+---
+
+# 10. HEADLESS MOCK BACKEND & VISUAL SNAPSHOT TESTING (`tui::test`)
 
 ```vetra
 $class: "MockTerminalBackend" {
     $fn:"new"(u16 cols, u16 rows) -> MockTerminalBackend;
-    $fn:"buffer"(&mut $self) -> &mut CellBuffer;
-    $fn:"to_plain_lines"($self_ref) -> $list<string>;
-    $fn:"to_ansi_snapshot"($self_ref) -> string;
-    $fn:"inject_key"(&mut $self, KeyEvent ev) -> void;
-    $fn:"assert_tui_snapshot"($self_ref, string golden_txt_path) -> void;
+    $fn:"buffer"(&mut self) -> &mut CellBuffer;
+    $fn:"to_plain_lines"(&self) -> $list<str>;
+    $fn:"to_ansi_snapshot"(&self) -> str;
+    $fn:"to_html_snapshot"(&self) -> str;                              # for CI artefacts
+    $fn:"inject_key"(&mut self, KeyEvent ev) -> $void;
+    $fn:"inject_mouse"(&mut self, MouseEvent ev) -> $void;
+    $fn:"inject_paste"(&mut self, str text) -> $void;
+    $fn:"inject_resize"(&mut self, u16 cols, u16 rows) -> $void;
+    $fn:"advance_time"(&mut self, u64 ms) -> $void;                    # drives Tick/After/Every deterministically (virtual clock)
+    $fn:"assert_tui_snapshot"(&self, str golden_txt_path) -> Result[$void, TuiError];   # ErrSnapshotMismatch with a unified diff
 }
 
 $test: "tui_layout_split_and_snapshot" {
@@ -302,9 +741,11 @@ $test: "tui_layout_split_and_snapshot" {
 }
 ```
 
+Snapshot update workflow: `VETRA_UPDATE_SNAPSHOTS=1` rewrites golden files (cli test runner); mismatches report the first differing cell with its style delta. Snapshot files are plain UTF-8 text with an optional `.style` sidecar encoding attributes per run.
+
 ---
 
-# 5. VISUAL SELECTION MODE STATE, DIFF-FLUSH PIPELINE & UNIFIED `$export` MANIFEST
+# 11. VISUAL SELECTION MODE STATE & UNIFIED `$export` MANIFEST
 
 ```vetra
 $struct: $state_tui_visual_select {
@@ -314,12 +755,17 @@ $struct: $state_tui_visual_select {
 }
 
 $export: {
-    TerminalSize, InlineGraphicsProtocol, TerminalCapabilities, TerminalSession,
+    TerminalSize, InlineGraphicsProtocol, ColorDepth, TerminalCapabilities, TerminalSetup, CursorStyle,
+    TerminalSession, TuiBackend, InputParser,
     KeyModifier, KeyCode, KeyEvent, MouseKind, MouseButton, MouseEvent,
-    TuiEvent, Color, Style, Cell, Rect, CellBuffer, SubcellMarker,
-    TuiCanvas, Constraint, Layout, KeymapTrie, BorderType, Block,
-    Paragraph, Table, TreeView, Sparkline, Gauge, TextArea,
-    CommandPalette, MockTerminalBackend, tui_mode_fsm,
+    TuiEvent, Color, Style, Cell, Rect, CellBuffer, Span, Line, Text, Alignment, TextOps, WrapMode,
+    SubcellMarker, TuiCanvas, Dataset, GraphType, Axis, AxisScale, Chart, LegendPosition, BarChart, BarGroup,
+    Constraint, Flex, Layout, Widget, StatefulWidget, KeymapTrie, BorderType, Borders, Block,
+    Paragraph, List, ListState, Table, TableState, Tabs, TreeView, Sparkline, Gauge, LineGauge,
+    Scrollbar, ScrollbarState, Calendar, TextArea, CommandPalette, Modal, SplitPane, Toast, ToastLevel, ScrollView,
+    TuiModel, Effect, TuiApp, VtParser, VtPane,
+    Console, ProgressBar, ProgressStyle, MultiProgress, Prompt,
+    MockTerminalBackend, tui_mode_fsm,
     $state_tui_normal, $state_tui_insert, $state_tui_command,
     $state_tui_palette, $state_tui_modal, $state_tui_visual_select
 };
@@ -327,67 +773,196 @@ $export: {
 
 ---
 
-# 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::tui`)
+# 12. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::tui`)
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `TuiError` -> `@error_band("E10620..E10639")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
 @error_band("E10620..E10639")
 $enum: TuiError {
-    ErrNotATty,                 # Stdin/stdout is not an interactive terminal
-    ErrRawModeFailed(string),   # termios / ConPTY SetConsoleMode failed
-    ErrIoWriteFailed,
-    ErrImageProtocolUnsupported,
-    ErrSnapshotMismatch(string) # MockTerminalBackend golden diff failed
+    ErrNotATty                  <- 10620, # Stdin/stdout is not an interactive terminal
+    ErrRawModeFailed(str)       <- 10621, # termios / ConPTY SetConsoleMode failed
+    ErrIoWriteFailed            <- 10622,
+    ErrImageProtocolUnsupported <- 10623,
+    ErrSnapshotMismatch(str)    <- 10624, # MockTerminalBackend golden diff failed
+    ErrPasteTooLarge(u64)       <- 10625, # bracketed paste exceeded max_paste_bytes
+    ErrKeymapConflict(str)      <- 10626, # chord is a prefix of / prefixed by an existing binding
+    ErrCapabilityProbeTimeout   <- 10627, # terminal never answered DA1 (non-fatal; caps = environment guess)
+    ErrPtySpawnFailed(str)      <- 10628, # VtPane forkpty / CreatePseudoConsole failed
+    ErrTerminalTooSmall(TerminalSize) <- 10629, # below app minimum (cols, rows)
+    ErrInvalidChord(str)        <- 10630, # unparsable chord spec
+    ErrInputEof                 <- 10631, # tty closed (hangup)
+    ErrClipboardDenied          <- 10632, # OSC 52 blocked by the terminal
+    ErrInvalidMarkup(str)       <- 10633, # Console markup `[bold` unterminated
+    ErrPromptAborted            <- 10634  # Ctrl+C / Esc in a Prompt
 }
 
-$fn:"tui_error_message"(TuiError err) -> string;
+$fn:"tui_error_message"(TuiError err) -> str;
 ```
+
+Codes `10635..10639` (5) remain free. `ErrCapabilityProbeTimeout` is returned only from `probe_capabilities`; `enter_raw` swallows it and uses the environment-derived capabilities.
 
 **Edge cases**:
 - `CellBuffer.set_string` checks `display_width` (`wcwidth`) of every UAX #29 grapheme cluster: if a 2-column CJK/emoji character would straddle the right edge of `Rect` or overwrite half of an existing wide char, it cleanly replaces the orphaned cell with a space rather than corrupting terminal cursor alignment.
-- `TerminalSession.restore()` runs unconditionally on `Drop` (including panic unwind) to exit Alternate Screen (`CSI ?1049l`), disable SGR mouse (`CSI ?1006l`), disable bracketed paste (`CSI ?2004l`), and restore original `termios`/ConPTY flags.
-- `TerminalSession.flush_diff` wraps updates in `CSI ?2026h` ... `CSI ?2026l` (Synchronized Output) when supported, eliminating tearing and flicker on 60–120 Hz redraws.
+- `TerminalSession.restore()` runs unconditionally on `Drop` (including panic unwind) to exit Alternate Screen (`CSI ?1049l`), disable SGR mouse (`CSI ?1006l`), disable bracketed paste (`CSI ?2004l`), pop kitty flags (`CSI < u`), show cursor, re-enable autowrap and restore original `termios`/ConPTY flags. Calling it twice is idempotent.
+- `TerminalSession.flush_diff` wraps updates in `CSI ?2026h` ... `CSI ?2026l` (Synchronized Output) when supported, eliminating tearing and flicker on 60-120 Hz redraws.
+- Resize during a frame: the new size is read at the start of the next `view`; the previous buffer is resized with all cells marked dirty (full repaint).
+- A 0x0 or 1xN terminal (SSH during resize) renders nothing and keeps the session alive (`ErrTerminalTooSmall` only when the app declares `min_size`).
+- Mouse coordinates are 1-based on the wire and 0-based in `MouseEvent`; coordinates > 223 require SGR (1006) -- the legacy X10 encoding is not supported.
+- Unrecognised kitty flags from a terminal that ignores `CSI > flags u` are detected by the `CSI ? u` reply; absence leaves `kitty_keyboard_protocol = false` and `Ctrl+I` is then indistinguishable from `Tab` (documented limitation, same as crossterm).
+- Interleaving: while a `TerminalSession` owns the tty, direct writes to stdout from other routines corrupt the display; use `TuiApp::log(str)` which queues text into a scrolling `Paragraph`, or redirect logs to a file (`$std::log` sink).
 
 ---
 
-# 7. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
+# 13. THREAD-SAFETY, OWNERSHIP & COMPLEXITY SUMMARY
 
 | Type | Send | Sync | Ownership | Time Complexity |
 | :--- | :-: | :-: | :--- | :--- |
 | `TerminalSession` | yes | no | Owns raw TTY handle (`Drop` restores) | `O(C)` diff flush (`C` changed cells) |
 | `CellBuffer` | yes | no | Owns `cols * rows` `Cell` vec | `O(W * H)` diff; `O(1)` swap |
-| `Layout` | yes | yes | Stateless constraint solver | `O(N)` Simplex/Cassowary linear split |
+| `Layout` | yes | yes | Stateless constraint solver | `O(N)` linear water-filling split |
 | `KeymapTrie` | yes | no | Owns chord prefix trie | `O(1)` per key feed |
+| `InputParser` | yes | no | Owns partial-sequence buffer (bounded) | `O(n)` bytes |
+| `TextArea` | yes | no | Owns rope + undo stack | `O(log n)` edit, `O(h)` render (`h` visible rows) |
+| `TuiApp` | yes | no | Owns session + model | per frame `O(W * H)` |
+| `VtParser` | yes | no | Owns screen + scrollback (bounded, default 10 000 lines) | `O(n)` bytes |
 | `MockTerminalBackend` | yes | no | Owns virtual `CellBuffer` | `O(W * H)` snapshot |
+
+Memory: `CellBuffer` and scrollback are `$vmem.$tier2_dram`; hot diff rows may live in `$tier0_cache`-resident scratch; there is no GPU involvement (terminal output is byte-oriented). Static widget state is `Send`; widgets themselves are value types.
 
 ---
 
-# 8. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
+# 14. EQUIVALENT FEATURES IN OTHER STANDARD LIBRARIES
 
 | Capability | C / C++ | Python | Rust | Java | Vetra |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | TUI Diff Grid + Widgets | `ncurses` / `FTXUI` | `textual` / `rich` | `ratatui` + `crossterm` | `lanterna` | `TerminalSession`, `CellBuffer`, `Layout` |
 | Kitty `CSI u` + Sync 2026 | `notcurses` | `textual` | `crossterm` / `termwiz` | none | `TerminalCapabilities`, `begin_sync_frame` |
 | Braille / Quadrant Canvas | `notcurses` | `drawille` | `ratatui::widgets::Canvas` | none | `TuiCanvas` |
+| Elm-style app loop | `FTXUI` Component | `textual` App | `ratatui` + `tui-realm` / Bubble-Tea-like crates | none | `TuiModel`, `TuiApp`, `Effect` |
+| Text editor widget | `ncurses` forms | `prompt_toolkit` | `tui-textarea` | `lanterna` TextBox | `TextArea` |
+| Terminal-in-terminal | `libvterm`, `tmux` | `pyte` | `vt100`, `tui-term`, `alacritty_terminal` | `pty4j` | `VtParser`, `VtPane` |
+| Inline images | `notcurses` (sixel/kitty) | `textual-image` | `ratatui-image` | none | `send_inline_image` |
+| Rich output | `fmt` + ANSI | `rich` | `console`, `indicatif`, `owo-colors` | `picocli.Ansi`, `jansi` | `Console`, `ProgressBar`, `Prompt` |
+| Prompts | `readline`, `linenoise` | `prompt_toolkit`, `questionary` | `dialoguer`, `inquire` | `JLine` | `Prompt` |
+| Key parsing | `terminfo` | `readchar` | `crossterm::event` | `JLine KeyMap` | `InputParser`, `KeymapTrie` |
+| Not provided | `curses` window/panel/`form`/`menu` C APIs, `terminfo` capability DB lookup for every escape (modern sequences are emitted directly) | `curses` module, Textual CSS (styling is `Style`/`Layout` code) | `termion` raw tty type | AWT `Console` blocking `readLine` | -- |
+
+Migration notes: `ratatui::Terminal::draw(|f| ...)` -> `TuiApp::run` + `TuiModel::view`; `crossterm::event::poll/read` -> `await poll_event`; `Frame::render_stateful_widget` -> `StatefulWidget::render` with an app-owned state; `curses.wrapper(main)` -> `TerminalSession::enter_raw` + RAII; `rich.print("[b]x[/b]")` -> `Console::println("[bold]x[/]")`; `Layout::default().constraints(...)` -> `Layout::vertical(...)`.
 
 ---
 
-# 9. PERFORMANCE & PLATFORM NOTES
+# 15. PERFORMANCE & PLATFORM NOTES
 
 - **Zero-Flicker Diffing**: `CellBuffer.diff_to_ansi` emits SGR attributes only when `Style` changes from the previous cell (RLE SGR compression) and skips identical cells between `prev` and `next`, keeping typical frame payloads `< 2 KiB` even on `200x60` terminals.
 - **Windows ConPTY**: `TerminalSession.enter_raw` enables `ENABLE_VIRTUAL_TERMINAL_INPUT` and `ENABLE_VIRTUAL_TERMINAL_PROCESSING` and reads `WINDOW_BUFFER_SIZE_EVENT` natively.
+- **Output batching**: one `write` per frame (frame bytes assembled in a reusable `$buf[u8]`); output is never split between a CSI introducer and its final byte; with `TCP`/SSH backends frames are additionally capped at 8 KiB per write so `Ctrl+C` stays responsive.
+- **Width table**: UAX #11/#51 two-stage lookup table (`~8 KiB`), `O(1)` per code point; ASCII fast path skips the table and the grapheme segmenter entirely (`[0x20, 0x7E]` runs are width = byte count).
+- **SIMD**: the ASCII/UTF-8 validation and the cell-equality scan in the diff use the portable vectors of [`std-simd-library.md`](../systems/std-simd-library.md) (SSE2/AVX2 on x86-64, NEON on ARM64), scalar fallback otherwise; identical output on all targets.
+- **Platform matrix**: Linux (xterm-compatible, kitty, WezTerm, foot, Alacritty, GNOME VTE), macOS (Terminal.app lacks 2026/kitty/truecolor-fallback to 256, iTerm2, Ghostty), Windows (Windows Terminal full support; legacy conhost degraded), tmux/screen (pass-through rules above), Linux VT console (`TERM=linux`: 16 colors, no mouse via SGR, `Ansi16`).
 
 ---
 
-# 10. TESTING & BENCHMARK GUIDANCE
+# 16. TESTING & BENCHMARK GUIDANCE
 
 - Drive all widget, layout, and `tui_mode_fsm` tests headlessly via `MockTerminalBackend` with `assert_tui_snapshot`, testing narrow (`40x12`), wide (`160x48`), and CJK/ZWJ-emoji truncation cases.
 - Benchmark `CellBuffer.diff_to_ansi` throughput (frames/s) on a `200x60` grid with 10% and 100% dirty cells.
+- Fuzz `InputParser::feed` and `VtParser::feed` with arbitrary byte streams (no panic, bounded memory, final state returns to Ground after `reset`).
+- Property tests: `Layout::split` sums to `area` exactly; `Rect::intersect` is commutative; `TextOps::truncate(line, w)` has width `<= w` and never splits a cluster.
+
+```vetra
+$test: "tui_input_parser_kitty_ctrl_a_release" {
+    $var: InputParser p <- InputParser::new(true);
+    $var: $list<TuiEvent> evs <- p.feed(b"\x1b[97;5:3u");
+    assert_eq(evs.len(), 1u);
+    $match (evs[0]) {
+        TuiEvent::Key(k) -> { assert_true(k.is_release); assert_eq(k.code, KeyCode::Char('a')); },
+        _                -> { assert_true($false); }
+    }
+}
+
+$test: "tui_wide_char_edge_truncation" {
+    $var: MockTerminalBackend mock <- MockTerminalBackend::new(5u, 1u);
+    mock.buffer().set_string(4u, 0u, "漢", Style::default());       # width 2 does not fit in the last column
+    assert_eq(mock.to_plain_lines()[0], "     ");                    # replaced by a space, no half cell
+}
+
+$bench: "tui_diff_200x60_10pct_dirty" {
+    $var: CellBuffer a <- CellBuffer::new(TerminalSize { cols: 200u16, rows: 60u16, pixel_w: 0u16, pixel_h: 0u16 });
+    $var: CellBuffer b <- a.clone_with_dirty_fraction(0.10);
+    bench_iter(|| { b.diff_to_ansi(&a) });                           # target: < 25 us on one core
+}
+```
 
 ---
 
-# 11. ADDENDUM EXPORT DECLARATIONS ($export)
+# 17. WORKED EXAMPLES
+
+## 17.1 A complete two-pane app with a table, a log gauge and a command palette
+
+```vetra
+$enum: Msg { Noop, Loaded($list<$list<str>> rows) }
+
+$struct: AppModel {
+    $list<$list<str>> rows;
+    TableState table_state;
+    f64 progress;
+    Option[CommandPalette] palette;
+    bool quit;
+}
+
+$impl: TuiModel for AppModel {
+    $fn:"update"(&mut self, TuiEvent ev) -> $list<Effect[Msg]> {
+        $match (ev) {
+            TuiEvent::Key(k) -> {
+                $if (k.matches("q") && self.palette.is_none()) { $ret [Effect::Quit]; }
+                $if (k.matches("Ctrl+P")) { self.palette <- Some(CommandPalette::new(["open", "quit", "reload"])); }
+                $if (k.matches("Down") || k.matches("j")) { self.table_state.select_next(self.rows.len()); }
+                $ret [Effect::Redraw];
+            },
+            TuiEvent::Tick -> { self.progress <- (self.progress + 0.01).min(1.0); $ret [Effect::Redraw]; },
+            _ -> { $ret []; }
+        }
+    }
+
+    $fn:"view"(&self, Rect area, &mut CellBuffer buf) -> $void {
+        $var: $list<Rect> panes <- Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).split(area);
+        Table::new(["name", "state"], self.rows.clone(), [Constraint::Percentage(60), Constraint::Fill(1)])
+            .block(Block::bordered().title("services"))
+            .highlight_row(self.table_state.selected_row, Style::default().reversed())
+            .render(panes[0], buf, &mut self.table_state.clone());
+        Gauge::new(self.progress, "sync").render(panes[1], buf);
+        $if (self.palette.is_some()) {
+            self.palette.unwrap().render(area.centered(60u16, 10u16), buf);
+        }
+    }
+}
+
+$fn:"main"() -> $handle[Result[$void, TuiError]] {
+    $var: AppModel m <- AppModel { rows: [["db", "up"], ["cache", "up"]], table_state: TableState::default(), progress: 0.0, palette: None, quit: $false };
+    await TuiApp::new(TerminalSetup { mouse: $true, .. }).tick_rate(100u64).run(m)?;
+    $ret Ok(());
+}
+```
+
+## 17.2 Line-oriented CLI: progress, table and confirmation
+
+```vetra
+$fn:"report"($list<Row> rows) -> $handle[Result[$void, TuiError]] {
+    $var: Console c <- Console::stdout();
+    await c.rule("Build report");
+    $var: ProgressBar pb <- ProgressBar::new(rows.len() as u64, ProgressStyle::default_bar());
+    $for (r in rows) { process(r); pb.inc(1u64); }
+    await pb.finish();
+    await c.print_table(&to_table(&rows), c.width());
+    $if (await Prompt::confirm("Publish?", $false)?) { await publish(); }
+    $ret Ok(());
+}
+```
+
+---
+
+# 18. ADDENDUM EXPORT DECLARATIONS ($export)
 
 > **Convention (`GAP-EXPORT-002`)**: Additive `$export: { ... }` blocks per module are normatively permitted under [`imports-and-exports.md`](../../conventions/imports-and-exports.md); duplicate symbol exports trigger `ERR_MOD_501`.
 
@@ -397,3 +972,7 @@ $export: {
     $fn: { tui_error_message }
 }
 ```
+
+> **PENDING CONVENTION (R2-G1-04)**: bitflag combination of enum members with `|` (used by `Borders`, `KeyModifier` masks and `Block::borders(u8 mask)`); Rust `bitflags!`, C `enum` + `|`, C++ `std::bitset`/scoped-enum operators, Java `EnumSet`, Python `enum.Flag`. Proposed: an `$enum` with `@bitflags` attribute generating `|`, `&`, `contains`; until defined, masks are plain `u8`/`u16` integers as in `Style.modifier_bits`.
+>
+> **PENDING CONVENTION (R2-G1-05)**: generic traits with type parameters (`TuiModel[Msg]`, `StatefulWidget[S]`) and `$impl: Trait for Type` blocks use the `[T]` generics notation of the conventions; `Effect[Msg]` enum generics follow the same notation (struct-and-classes doc Section on `$impl`).
