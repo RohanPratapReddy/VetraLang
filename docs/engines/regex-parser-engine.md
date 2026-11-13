@@ -1312,11 +1312,11 @@ $struct: $state_fork_accepted { u32 fork_id; u64 end_offset; u32 rank; }
 
 ## 26.5 Complexity and captures
 
-> **Round 3 (blow-up register fixes, rule book 7.16)**: iteration without rescan (backward all-matches mode, rescan budget), `origin`-based start recovery, `k_hard`/`W` acceptance, exits at the frontier, single-pass prefilter only, hard cap on eager DFAs (`8 * m + 64` states), per-job RM budgets with `pyre` opt-in, monotone cost, `O(len)` capture trace, output limits, grapheme-safe cuts. See `regex-rules.md` Sections 7.16 and 15.
+> **Round 3 (blow-up register fixes, rule book 7.16)**: iteration without rescan for bounded and **counter-free** unbounded programs (backward all-matches mode, RGX-BMB-02) and a forward rescan budget `4 * L + 4096` for every other program (RGX-BMB-03), `origin`-based start recovery, `k_hard`/`W` acceptance, exits at the frontier, single-pass prefilter only, hard cap on eager DFAs (`8 * m + 64` states), per-job RM budgets with `pyre` opt-in, monotone cost, `O(len)` capture trace, output limits, grapheme-safe cuts. See `regex-rules.md` Sections 7.16 and 15.
 
 | Quantity | Bound |
 | :-- | :-- |
-| time, fixed pattern in the linear class | `O(L)` for one search **and for the whole iteration family** (`find_all`, `replace_all`, `split`, `captures_all`: bounded programs by the overshoot bound, unbounded regular programs by the backward all-matches mode, RGX-BMB-01, 02): at most `L * W` word operations with `W <= max_work_per_byte = 65 536` (RGX-BMB-07); per byte `O(live forks + m_nd)` |
+| time, fixed pattern in the linear class | `O(L)` for one search **and for the whole iteration family** (`find_all`, `replace_all`, `split`, `captures_all`: bounded programs by the overshoot bound, unbounded **counter-free** regular programs by the backward all-matches mode; every other program, e.g. unbounded programs with counted repetitions, RM constructs, `\\G`, `\\X` and streams, has the budgeted guarantee `<= 5 * L` reads or `ERR_RE_COST_BUDGET_EXCEEDED`, RGX-BMB-01, 02, 03): at most `L * W` word operations with `W <= max_work_per_byte = 65 536` (RGX-BMB-07); per byte `O(live forks + m_nd)` |
 | space | `O(m + n_div * k)` words, independent of `L` and of the repetition bounds; high-water `<= n_div * k` fork groups |
 | compile | `O(|pattern|)` states, no expansion |
 | captures (`Trace`, default) | extra `O(len(match) * log len(match) * (m_nd + n_div * k))` time, `O((m_nd + n_div * k) * log len(match) + groups)` space; `Slots`: per-fork capture delta of the groups inside the body, capped by `capture_cap` |
