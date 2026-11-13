@@ -1,8 +1,24 @@
 # CONCURRENCY, THREADS, MUTEXES, FUTURES & COORDINATION LIBRARY ($std::concurrency)
 
-- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` — layered over [`std-sync-library.md`](std-sync-library.md) and `$std::routines`.
+- **NOTE**: This specification defines the complete Concurrency & Multithreading Standard Library (`$std::concurrency`, aliased as `$std::thread`), covering `<thread>` (`Thread`, `JThread`, `StopToken`, scoped threads, thread pools), `<mutex>` / `<shared_mutex>` (`Mutex`, `RecursiveMutex`, `TimedMutex`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedLock`, `OnceFlag`, data-owning `Guarded[T]`/`RwGuarded[T]`), `<condition_variable>` (`ConditionVariable`, `ConditionVariableAny`), `<atomic>` (`Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, `AtomicStamped[T]`), `<future>` (`Future`, `SharedFuture`, `Promise`, `PackagedTask`, `async`, combinators), and C++20 coordination primitives `<semaphore>`, `<latch>`, and `<barrier>` -- layered over [`std-sync-library.md`](std-sync-library.md) and `$std::routines`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (round 2)**: errors are the typed `$enum` `ConcError` (Section 12.2, band `E14400..E14419`, overflow range; the former ordinals `ERR_CONC_001`..`ERR_CONC_010` are documented aliases). `MemoryOrder` and `MemScope` are **defined in** [`std-sync-library.md`](std-sync-library.md) Section 2.1 (`Consume` is an alias of `Acquire`) and are only re-used here; the earlier local copy of the enum is removed. Every API that can wait is `ASYNC` (Section 1.2): the calling `$routine` parks, **never an OS `$thread`**; the earlier blocking `lock() -> void`/`join() -> Result[void, string]` signatures are now `$handle` forms.
+
+## Table of contents
+
+1. Architecture, execution classes & layering over `$std::sync`
+2. Threads, stop tokens, scoped threads, `this_thread` (`<thread>`)
+3. Mutexes, shared mutexes, lock wrappers & `call_once` (`<mutex>`, `<shared_mutex>`)
+4. Condition variables, atomics & futures
+5. Coordination primitives (`<semaphore>`, `<latch>`, `<barrier>`), collectives & prefetch pools
+6. Executors and thread pools (`java.util.concurrent`, `concurrent.futures`)
+7. Formal state machines (`$stmac`)
+8. Export declarations (`$export`)
+9. Worked examples
+10. Memory model summary and deadlock-avoidance contracts
+11. Platform notes
+12. Extended API reference: errors, thread-safety, parity, migration, tests & benchmarks
 
 ---
 
@@ -10,14 +26,32 @@
 
 | Sub-Namespace | C++ Header Mapping | Core Components | Lowering Target |
 | :--- | :--- | :--- | :--- |
-| **`$std::concurrency::thread`** | `<thread>` | `Thread`, `JThread`, `StopSource`, `StopToken`, `StopCallback`, `ThreadId`, `this_thread` | `$thread` OS TCB or M:N `$routine` |
-| **`$std::concurrency::mutex`** | `<mutex>`, `<shared_mutex>` | `Mutex`, `RecursiveMutex`, `TimedMutex`, `RecursiveTimedMutex`, `LockGuard`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedTimedMutex`, `SharedLock`, `OnceFlag`, `call_once` | OS Futex + `$routine` Park Queue |
+| **`$std::concurrency::thread`** | `<thread>` | `Thread`, `ThreadBuilder`, `JThread`, `StopSource`, `StopToken`, `StopCallback`, `ThreadId`, `ThreadScope`, `CpuSet`, `this_thread` | `$thread` OS TCB or M:N `$routine` |
+| **`$std::concurrency::mutex`** | `<mutex>`, `<shared_mutex>` | `Mutex`, `RecursiveMutex`, `TimedMutex`, `RecursiveTimedMutex`, `LockGuard`, `ScopedLock`, `UniqueLock`, `SharedMutex`, `SharedTimedMutex`, `SharedLock`, `OnceFlag`, `call_once`, `Guarded[T]`, `RwGuarded[T]` | OS Futex + `$routine` Park Queue |
 | **`$std::concurrency::cv`** | `<condition_variable>` | `ConditionVariable`, `ConditionVariableAny`, `CvStatus` | Waiter Park List + Futex Wake |
-| **`$std::concurrency::atomic`** | `<atomic>` | `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, C++20 `wait`/`notify_*` | `lock cmpxchg` / `ldaxr`/`stlxr` |
-| **`$std::concurrency::future`** | `<future>` | `Future[T]`, `SharedFuture[T]`, `Promise[T]`, `PackagedTask`, `async`, `Launch` | Shared State Channel / `$worker_pool` |
+| **`$std::concurrency::atomic`** | `<atomic>` | `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, `AtomicStamped[T]`, C++20 `wait`/`notify_*` | `lock cmpxchg` / `ldaxr`/`stlxr` / LSE |
+| **`$std::concurrency::future`** | `<future>` | `Future[T]`, `SharedFuture[T]`, `Promise[T]`, `PackagedTask`, `async`, `Launch`, `when_all`, `when_any` | Shared State Channel / `$worker_pool` |
 | **`$std::concurrency::coord`** | `<semaphore>`, `<latch>`, `<barrier>` | `CountingSemaphore`, `BinarySemaphore`, `SyncLatch`, `SyncBarrier` | `$vmem.$tier0_cache` Atomics |
+| **`$std::concurrency::exec`** | (none; `java.util.concurrent.Executor*`, `concurrent.futures`) | `Executor`, `ThreadPool`, `ScheduledExecutor`, `ExecutorOptions` | `$worker_pool` over `$std::routines` |
 
 - **IRQ-Safe Critical Sections & IPI Wakeup**: Spinlocks, atomic `wait`/`notify_*` cross-core wakeups, and non-preemptible critical sections interoperate with `InterruptDisableGuard`, `$@ IrqCriticalSection`, `LocalApic::send_ipi`, and `ThreadedIrqWorker` in [`$std::interrupts`](../systems/std-interrupts-library.md).
+- **Layering**: `$std::sync` provides atomics, spin/ticket locks, channels, `CancelToken`, `Parker`, `TrafficControllerBarrier`, `CountingSemaphore`, `CountDownLatch`, `Once`/`OnceCell`; this library adds the *blocking-looking* OS-style facades on top. Where both define a type of the same name (`CountingSemaphore`) the types are distinct and qualified (`$std::concurrency::CountingSemaphore` wraps `$std::sync::CountingSemaphore` with the C++20 `LeastMaxValue` compile-time bound).
+- **Prelude names**: `Guarded[T]` is the Rust `Mutex<T>`/`parking_lot::Mutex<T>` equivalent (the mutex **owns** the data it protects); `Mutex` is the C++ shape (guards no data). References to `Mutex[T]` in sibling documents mean `Guarded[T]`.
+- **Relation to `$handle[T]`**: `$handle[T]` is the language-level async result (conventions); `Future[T]`/`Promise[T]` are a library-level *one-shot channel with a separate producer and consumer* (the C++ model). `Future::into_handle()` and `Promise::from_handle()` convert (Section 4.3).
+
+## 1.1 Reader's rules for the Hyper-Async model
+
+1. A lock that may be held across an `$await` must be one of this library's **routine-aware** locks (`Mutex`, `SharedMutex`, `Guarded`, ...): they park routines, not threads. Spin/ticket/MCS locks of `$std::sync` must not be held across `$await`/`$select`/`$yield` (`E_CRITICAL_SECTION_SUSPEND`).
+2. A `Thread` is an OS thread running a `$routine` scheduler (`$worker`); `Thread::spawn` is `COMPUTE` (it enqueues thread creation to the engine and returns immediately); the thread's *completion* is awaited with `join()` (`ASYNC`).
+3. Priority inheritance (`$pi`) is opt-in per mutex (`MutexOptions.priority_inherit`), implemented by boosting the owner's `$tc` priority class while a higher-priority waiter is parked; it is `COMPUTE` bookkeeping, not a gate.
+
+## 1.2 Execution classes
+
+| Class | APIs | Rule |
+| :-: | :--- | :--- |
+| **COMPUTE** | `try_lock*`, `unlock*`, `notify_one/all`, `Atomic*` ops (`load/store/exchange/compare_exchange/fetch_*`/`is_lock_free`), `StopSource.request_stop`, `StopToken.stop_requested`, `Promise.set_value/set_exception`, `Future.valid/is_ready`, `SyncLatch.count_down/try_wait`, `CountingSemaphore.release/try_acquire`, `Thread::spawn`/`joinable`/`detach`/`get_id`, `ThreadBuilder.*`, `ThreadPool::submit` (enqueue only) | runs on the caller; never parks; lock-free or a bounded critical section of at most a few hundred cycles |
+| **ASYNC** | `Mutex.lock`, `SharedMutex.lock/lock_shared/lock_upgradable`, `Guarded.lock`, `RwGuarded.read/write`, `ScopedLock.acquire_all`, `UniqueLock.lock`, `try_lock_for/until`, `ConditionVariable.wait*`, `Atomic.wait`, `Future.get/wait/wait_for/wait_until`, `SharedFuture.get`, `Thread.join`, `JThread.join`, `call_once` (losers), `CountingSemaphore.acquire/try_acquire_for`, `SyncLatch.wait/arrive_and_wait`, `SyncBarrier.wait/arrive_and_wait`, `this_thread_sleep_for/until`, collectives, `ThreadPool.shutdown`, `parallel_for` | return `$handle[T]`; `await` parks only the awaiting routine/`$micro_routine`; completion via `$intr_cycle`; every ASYNC wait takes the trailing `Option[Deadline] deadline` and `Option[CancelToken] cancel` of the language convention ([`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) Section 15.2): expiry completes with `ERR_CONC_OPERATION_TIMED_OUT`, cancellation with `ERR_CONC_CANCELLED` |
+| **SYNC-GATE** | none introduced here | `SeqCst` atomic RMW and `atomic_thread_fence` are hardware instructions, not gates; the only gate adjacent to this library is `fence_scoped(..., MemScope::System)` of `$std::sync` |
 
 ---
 
@@ -28,33 +62,57 @@ $struct: ThreadId {
     $field: u64 raw_id;
 }
 
+$enum: ThreadPriority : u8 { Idle = 0, Low = 1, Normal = 2, High = 3, Realtime = 4 }     # maps to nice / SCHED_* / THREAD_PRIORITY_*; Realtime needs privilege
+
+$struct: CpuSet { $field: $arr[u64] bits; }                                              # one bit per logical CPU; COMPUTE builders: `CpuSet.of([0, 2])`, `.contains(i)`, `.count()`
+
 $class: "StopToken" {
     $field: *void stop_state;
-    $fn:"stop_requested"() -> bool;
-    $fn:"stop_possible"() -> bool;
+    $fn:"stop_requested"(&self) -> bool;
+    $fn:"stop_possible"(&self) -> bool;                                                   # false when the source is gone and no stop was requested (default-constructed token)
+    $fn:"as_cancel_token"(&self) -> CancelToken;                                          # bridge to $std::sync::CancelToken (same shared state)
 }
 
 $class: "StopSource" {
     $fn:"new"() -> StopSource;
-    $fn:"get_token"() -> StopToken;
-    $fn:"request_stop"() -> bool;
-    $fn:"stop_requested"() -> bool;
+    $fn:"get_token"(&self) -> StopToken;
+    $fn:"request_stop"(&self) -> bool;                                                    # true iff THIS call transitioned to stop-requested; runs registered callbacks on the caller
+    $fn:"stop_requested"(&self) -> bool;
+    $fn:"stop_possible"(&self) -> bool;
 }
 
 $class: "StopCallback"[Fn] {
-    $fn:"new"(StopToken tok, Fn cb) -> StopCallback[Fn];
+    $fn:"new"(StopToken tok, Fn cb) -> StopCallback[Fn];                                  # runs cb immediately on the caller when stop is already requested; otherwise on the thread calling request_stop; $drop deregisters (waits only if cb is running on another thread)
 }
+
+$struct: ThreadBuilder {
+    $field: Option[string] name;                                                          # <= 15 bytes on Linux (pthread_setname_np), truncated with a debug warning
+    $field: Option[u64] stack_size;                                                       # bytes; >= 16 KiB, rounded up to a page; default 2 MiB
+    $field: ThreadPriority priority;
+    $field: Option[CpuSet] affinity;
+    $field: bool detached;
+}
+# builder methods (COMPUTE): `with_name`, `with_stack_size`, `with_priority`, `with_affinity`, then `spawn`/`spawn_scoped`
 
 $class: "Thread" {
     $field: ThreadId id;
     $field: bool joinable_flag;
 
-    $fn:"spawn"[Fn](Fn entry, *args) -> Thread;
-    $fn:"joinable"() -> bool;
-    $fn:"join"() -> Result[void, string];
-    $fn:"detach"() -> Result[void, string];
-    $fn:"get_id"() -> ThreadId;
-    $fn:"hardware_concurrency"() -> u32;
+    $fn:"spawn"[Fn](Fn entry, *args) -> Result[Thread, ConcError];                         # COMPUTE; Err(ERR_CONC_THREAD_SPAWN_FAILED) on EAGAIN/ENOMEM; entry and args must be `Send + 'static`
+    $fn:"builder"() -> ThreadBuilder;
+    $fn:"spawn_with"[Fn](ThreadBuilder b, Fn entry, *args) -> Result[Thread, ConcError];
+    $fn:"joinable"(&self) -> bool;
+    $fn:"join"(&mut self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC; Err(ERR_CONC_TASK_PANICKED) carries the panic payload
+    $fn:"join_value"[R](&mut self) -> $handle[Result[R, ConcError]];                       # for entries returning R (Rust JoinHandle<R>)
+    $fn:"detach"(&mut self) -> Result[$void, ConcError];                                   # COMPUTE
+    $fn:"is_finished"(&self) -> bool;                                                      # COMPUTE, Rust is_finished
+    $fn:"get_id"(&self) -> ThreadId;
+    $fn:"name"(&self) -> Option[string];
+    $fn:"set_priority"(&self, ThreadPriority p) -> Result[$void, ConcError];               # ERR_CONC_UNSUPPORTED / PERMISSION via ConcError.os_code
+    $fn:"set_affinity"(&self, CpuSet s) -> Result[$void, ConcError];
+    $fn:"native_handle"(&self) -> u64;                                                     # $unsafe: pthread_t / HANDLE
+    $fn:"hardware_concurrency"() -> u32;                                                   # logical CPUs, 0 when unknown
+    $fn:"available_parallelism"() -> u32;                                                  # Rust: respects cgroup quotas / affinity masks; never 0
 }
 
 # C++20 cooperative automatically-joining RAII thread
@@ -62,18 +120,35 @@ $class: "JThread" {
     $field: Thread inner_thread;
     $field: StopSource stop_src;
 
-    $fn:"spawn"[Fn](Fn entry_with_stop_token, *args) -> JThread;
-    $fn:"request_stop"() -> bool;
-    $fn:"get_stop_token"() -> StopToken;
-    $fn:"join"() -> Result[void, string];
+    $fn:"spawn"[Fn](Fn entry_with_stop_token, *args) -> Result[JThread, ConcError];        # entry receives its StopToken as the first parameter when it accepts one
+    $fn:"request_stop"(&self) -> bool;
+    $fn:"get_stop_token"(&self) -> StopToken;
+    $fn:"get_stop_source"(&self) -> StopSource;
+    $fn:"join"(&mut self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]];
 }
 
+# Scoped threads (Rust std::thread::scope, Java StructuredTaskScope, Python TaskGroup): threads may BORROW locals; the scope cannot exit before all of them finished
+$class: "ThreadScope" {
+    $fn:"spawn"[Fn, R](&self, Fn entry) -> ScopedJoinHandle[R];                            # entry may capture borrows of the enclosing frame (no 'static bound)
+}
+$class: "ScopedJoinHandle"[R] { $fn:"join"(self) -> $handle[Result[R, ConcError]]; $fn:"is_finished"(&self) -> bool; }
+$fn:"thread_scope"[R, F](F body) -> $handle[Result[R, ConcError]];                         # ASYNC: awaits every spawned thread; if any panicked, completes with Err(ERR_CONC_TASK_PANICKED) after joining ALL
+
 # this_thread utilities
-$fn:"this_thread_get_id"() -> ThreadId;
-$fn:"this_thread_yield"() -> void;
-$fn:"this_thread_sleep_for"(Duration d) -> void;
-$fn:"this_thread_sleep_until"(Instant t) -> void;
+$fn:"this_thread_get_id"() -> ThreadId;                                                    # COMPUTE
+$fn:"this_thread_yield"() -> void;                                                         # COMPUTE: sched_yield / SwitchToThread; inside a routine use `$yield`
+$fn:"this_thread_sleep_for"(Duration d, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC: parks on the $tc timer wheel
+$fn:"this_thread_sleep_until"(Instant t, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];
+$fn:"this_thread_name"() -> Option[string];
+$fn:"this_thread_set_name"(string name) -> void;
 ```
+
+- **`Thread` vs `JThread` drop behaviour**: dropping a `Thread` while `joinable() == true` triggers `$panic("Thread dropped without join or detach")`. `$drop` cannot park, so `JThread.$drop` calls `request_stop()` and enqueues a **background join on the `$tc` reaper** (the thread's captured state therefore must be `Send + 'static`, or the thread must be spawned through `ThreadScope`, whose exit is awaited); `jthread.join().await` joins explicitly and propagates errors.
+- **`Thread::spawn` bounds**: `entry` and `args` are moved into the new thread and must be `Send + 'static` (no borrows of the caller's frame). `thread_scope` lifts the `'static` bound because its exit is awaited.
+- **Panics** in a thread are caught at the thread boundary (panic isolation, error document Section 6) and surfaced by `join` as `Err(ERR_CONC_TASK_PANICKED)` with the `PanicPayload` in `ConcErrorInfo.payload`; a detached thread's panic goes to `$tc.dead_letter_ch` and the panic hook.
+- **`StopToken` model**: stop is a **one-way, sticky** flag with registered callbacks (`StopCallback`) executed exactly once either at registration (already stopped) or by the thread that requests the stop. `StopCallback`s must not throw/panic and must not call `request_stop` on the same source (re-entrancy is safe but pointless).
+- **`std::thread::id` ordering/hash**: `ThreadId` is `Eq + Ord + Hash`; ids are never reused during a process lifetime (monotonic `u64`), unlike `pthread_t`.
+- **Stack size**: threads run `$routine` workers with segmented stacks; `stack_size` bounds the *native* stack used by `$extern` foreign calls and deep recursion in `$thread` bodies; exceeding it is a stack-overflow `$panic` (error document Section 2.8).
 
 ---
 
@@ -87,60 +162,102 @@ $enum: LockTag : uint8 {
     AdoptLock = 3
 }
 
+$struct: MutexOptions {
+    $field: bool priority_inherit;     # `$pi`: boost the owner's $tc priority while a higher-priority waiter is parked
+    $field: bool fair;                 # FIFO handoff; default false: barging allowed for throughput with eventual fairness (a waiter parked > 1 ms forces the next release to hand off, as parking_lot)
+    $field: bool poison_on_panic;      # default false: a panic while locked releases the lock (guards unlock in $drop); true: later lock() fails with ERR_CONC_POISONED (Rust std::sync::Mutex behaviour)
+    $field: bool robust;               # lock owner death (thread killed) hands the lock to the next waiter flagged `owner_died` (pthread robust mutex)
+}
+
+$trait: BasicLockable { $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]]; $fn:"unlock"(&self) -> void; }
+$trait: Lockable : BasicLockable { $fn:"try_lock"(&self) -> bool; }
+
 $class: "Mutex" {
-    $field: $atomic[u32] futex_word;
+    $field: $atomic[u32] futex_word;                # 0 unlocked, 1 locked, 2 locked+waiters
     $fn:"new"() -> Mutex;
-    $fn:"lock"() -> void;
-    $fn:"try_lock"() -> bool;
-    $fn:"unlock"() -> void;
+    $fn:"with_options"(MutexOptions o) -> Mutex;
+    $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC; the uncontended path (CAS 0->1) completes inline
+    $fn:"try_lock"(&self) -> bool;                                                         # COMPUTE; may fail spuriously only under heavy contention (never on an unlocked mutex)
+    $fn:"unlock"(&self) -> void;                                                           # COMPUTE; unlock by a non-owner: debug panic / release UB (ERR_CONC_NOT_OWNER via the try_ guard APIs)
+    $fn:"is_locked"(&self) -> bool;                                                        # diagnostic only, inherently racy
 }
 
 $class: "RecursiveMutex" {
     $field: $atomic[u64] owner_tid;
     $field: u32 recursion_depth;
-    $fn:"lock"() -> void;
-    $fn:"try_lock"() -> bool;
-    $fn:"unlock"() -> void;
+    $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # re-entrant for the OWNING THREAD/ROUTINE; max depth 2^31-1 (ERR_CONC_INVALID_ARGUMENT on overflow)
+    $fn:"try_lock"(&self) -> bool;
+    $fn:"unlock"(&self) -> void;
 }
 
 $class: "TimedMutex" {
-    $fn:"lock"() -> void;
-    $fn:"try_lock"() -> bool;
-    $fn:"try_lock_for"(Duration timeout) -> bool;
-    $fn:"try_lock_until"(Instant deadline) -> bool;
-    $fn:"unlock"() -> void;
+    $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];
+    $fn:"try_lock"(&self) -> bool;
+    $fn:"try_lock_for"(&self, Duration timeout) -> $handle[bool];                           # ASYNC; equivalent to lock(deadline = Deadline::after(timeout)) mapped to bool
+    $fn:"try_lock_until"(&self, Instant deadline) -> $handle[bool];
+    $fn:"unlock"(&self) -> void;
 }
 
 $class: "SharedMutex" {
-    $field: $atomic[i64] rw_state;       # >=0 reader count, -1 exclusive writer
-    $fn:"lock"() -> void;                # Exclusive write lock
-    $fn:"try_lock"() -> bool;
-    $fn:"unlock"() -> void;
-    $fn:"lock_shared"() -> void;         # Concurrent reader lock
-    $fn:"try_lock_shared"() -> bool;
-    $fn:"unlock_shared"() -> void;
+    $field: $atomic[i64] rw_state;       # >=0 reader count, -1 exclusive writer; bit 62 = writer-waiting (writer preference: new readers queue behind a waiting writer)
+    $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];          # Exclusive write lock (ASYNC)
+    $fn:"try_lock"(&self) -> bool;
+    $fn:"unlock"(&self) -> void;
+    $fn:"lock_shared"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # Concurrent reader lock (ASYNC)
+    $fn:"try_lock_shared"(&self) -> bool;
+    $fn:"unlock_shared"(&self) -> void;
+    $fn:"lock_upgradable"(&self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]];    # parking_lot upgradable read: coexists with readers, excludes writers and other upgradables
+    $fn:"upgrade"(&self) -> $handle[Result[$void, ConcError]];                             # upgradable -> exclusive; waits for readers to drain
+    $fn:"downgrade"(&self) -> void;                                                        # exclusive -> shared, atomically (no writer can slip in)
 }
 
-$type: RecursiveTimedMutex <- TimedMutex;
-$type: SharedTimedMutex    <- SharedMutex;
+$type: RecursiveTimedMutex <- TimedMutex;       # recursion is NOT inherited: the C++ RecursiveTimedMutex is `TimedMutex` created with `with_options` + `RecursiveMutex` semantics; use RecursiveMutex.lock(deadline)
+$type: SharedTimedMutex    <- SharedMutex;      # all SharedMutex waits already take a Deadline
 
-# RAII Lock Wrappers & Once Initialization
-$class: "LockGuard"[M]   { $field: *mut M mtx; $fn:"new"(&mut M m) -> LockGuard[M]; }
-$class: "ScopedLock"     { $fn:"acquire_all"(*mut_locks) -> ScopedLock; }  # Deadlock-free ordering
-$class: "UniqueLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"lock"() -> void; $fn:"unlock"() -> void; $fn:"owns_lock"() -> bool; }
-$class: "SharedLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"lock"() -> void; $fn:"unlock"() -> void; }
+# Data-owning forms (Rust Mutex<T>/RwLock<T>, Java synchronized fields): the data is reachable ONLY through a guard
+$class: "Guarded"[T] {
+    $fn:"new"(T value) -> Guarded[T];
+    $fn:"lock"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[GuardedRef[T], ConcError]];   # GuardedRef derefs to &mut T; $drop unlocks
+    $fn:"try_lock"(&self) -> Option[GuardedRef[T]];
+    $fn:"get_mut"(&mut self) -> &mut T;                                                    # &mut self proves exclusivity: no locking
+    $fn:"into_inner"(self) -> Result[T, ConcError];                                        # Err(ERR_CONC_POISONED) when poisoned
+    $fn:"is_poisoned"(&self) -> bool;
+    $fn:"clear_poison"(&self) -> void;
+}
+$class: "RwGuarded"[T] {
+    $fn:"new"(T value) -> RwGuarded[T];
+    $fn:"read"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[ReadGuardRef[T], ConcError]];     # derefs to &T
+    $fn:"write"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[WriteGuardRef[T], ConcError]];   # derefs to &mut T
+    $fn:"try_read"(&self) -> Option[ReadGuardRef[T]];
+    $fn:"try_write"(&self) -> Option[WriteGuardRef[T]];
+}
+
+# RAII Lock Wrappers & Once Initialization (C++ shapes over BasicLockable)
+$class: "LockGuard"[M]   { $field: *mut M mtx; $fn:"acquire"(&mut M m, Option[Deadline] deadline <- Option::None) -> $handle[Result[LockGuard[M], ConcError]]; $fn:"adopt"(&mut M m) -> LockGuard[M]; }       # $drop unlocks exactly once
+$class: "ScopedLock"     { $fn:"acquire_all"(*mut_locks) -> $handle[Result[ScopedLock, ConcError]]; }          # Deadlock-free ordering (std::lock): try-and-backoff + canonical address order
+$class: "UniqueLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"new"(&mut M m, LockTag tag <- LockTag::Default) -> $handle[Result[UniqueLock[M], ConcError]]; $fn:"lock"(&mut self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]]; $fn:"try_lock"(&mut self) -> bool; $fn:"unlock"(&mut self) -> void; $fn:"owns_lock"(&self) -> bool; $fn:"release"(&mut self) -> *mut M; $fn:"mutex"(&self) -> *mut M; }
+$class: "SharedLock"[M]  { $field: *mut M mtx; $field: bool owns; $fn:"new"(&mut M m, LockTag tag <- LockTag::Default) -> $handle[Result[SharedLock[M], ConcError]]; $fn:"lock"(&mut self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]]; $fn:"try_lock"(&mut self) -> bool; $fn:"unlock"(&mut self) -> void; $fn:"owns_lock"(&self) -> bool; }
 
 $struct: OnceFlag {
-    $field: $atomic[u32] done_state;
+    $field: $atomic[u32] done_state;           # 0 = fresh, 1 = running, 2 = done, 3 = panicked (retry allowed, C++ exceptional execution)
 }
-$fn:"call_once"[Fn](&mut OnceFlag flag, Fn func, *args) -> void;
+$fn:"call_once"[Fn](&mut OnceFlag flag, Fn func, *args) -> $handle[Result[$void, ConcError]];   # winner runs func inline on its own routine; losers park (ASYNC) until done; if func panics the flag returns to "fresh" and one loser retries
 ```
+
+- **Locking order and hold-across-await**: holding a `Mutex` across `$await` is **permitted** (waiters park, the thread runs other routines) but is the main source of latency tail and deadlock; the debug profile records `held-across-await` and warns when the hold exceeds 10 ms (`W_LOCK_HELD_ACROSS_AWAIT`, lint id pending in the registry). `Guarded`/`RwGuarded` guards are `Send`, so they may cross `$await`; `std::sync` spin guards are `!Send`.
+- **Unlock by non-owner** is a contract violation: `Mutex.unlock` of a mutex locked by another routine is checked in the debug profile (`$panic` via `ERR_CONC_NOT_OWNER`) and unspecified in `$release`; use `LockGuard` to make it unrepresentable.
+- **Relock by owner** (non-recursive `Mutex`, same routine): debug profile detects it and fails the `lock` with `ERR_CONC_DEADLOCK_WOULD_OCCUR` instead of parking forever; `$release` parks (a true deadlock).
+- **`SharedMutex` fairness**: writer-preferring (a waiting writer blocks new readers), reader starvation is bounded by the writer's critical section; `lock_shared` called recursively by the same reader while a writer waits **can deadlock** (as POSIX `pthread_rwlock`): documented, detected in debug.
+- **Lock-order graph** (debug profile, `vetra test --lock-graph`): every acquisition records `held -> acquired` edges per routine; a cycle fails the acquiring `lock` with `ERR_CONC_DEADLOCK_WOULD_OCCUR` and prints both stacks (lockdep/`ThreadSanitizer` lock-order-inversion analogue).
+- **`ScopedLock.acquire_all`** uses a try-and-backoff + canonical address ordering algorithm (C++ `std::lock`) so acquiring `[m1, m2]` and `[m2, m1]` concurrently can never deadlock; it accepts any mix of `Lockable` types.
+- **Complexity/cost**: uncontended `Mutex.lock`+`unlock` is two atomic RMW (< 15 ns); contended `lock` parks in the `$tc` hash-bucketed waiter table (`O(1)`), wake-up cost one `futex_wake`/`ulock_wake` or a routine-queue push when the waiter is a routine on the same worker.
 
 ---
 
 # 4. CONDITION VARIABLES, FULL ATOMICS & FUTURES
 
-## 1. `<condition_variable>`
+## 4.1 `<condition_variable>`
+
 ```vetra
 $enum: CvStatus : uint8 {
     NoTimeout = 0,
@@ -150,57 +267,113 @@ $enum: CvStatus : uint8 {
 $class: "ConditionVariable" {
     $field: $atomic[u32] seq;
     $fn:"new"() -> ConditionVariable;
-    $fn:"notify_one"() -> void;
-    $fn:"notify_all"() -> void;
-    $fn:"wait"(&mut UniqueLock[Mutex] lock) -> void;
-    $fn:"wait_pred"[Pred](&mut UniqueLock[Mutex] lock, Pred p) -> void;
-    $fn:"wait_for"(&mut UniqueLock[Mutex] lock, Duration d) -> CvStatus;
-    $fn:"wait_until"(&mut UniqueLock[Mutex] lock, Instant t) -> CvStatus;
+    $fn:"notify_one"(&self) -> void;                                                      # COMPUTE; no waiters: one relaxed load
+    $fn:"notify_all"(&self) -> void;
+    $fn:"wait"(&self, &mut UniqueLock[Mutex] lock, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];                   # ASYNC: atomically releases lock, parks, re-acquires on wake; may wake spuriously
+    $fn:"wait_pred"[Pred](&self, &mut UniqueLock[Mutex] lock, Pred p, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # loops until p() is true
+    $fn:"wait_for"(&self, &mut UniqueLock[Mutex] lock, Duration d) -> $handle[Result[CvStatus, ConcError]];
+    $fn:"wait_until"(&self, &mut UniqueLock[Mutex] lock, Instant t) -> $handle[Result[CvStatus, ConcError]];
 }
 
-$type: ConditionVariableAny <- ConditionVariable;
+# condition_variable_any: works with ANY BasicLockable (SharedLock, Guarded guards, custom locks) and with StopToken (C++20 interruptible wait)
+$class: "ConditionVariableAny" {
+    $fn:"new"() -> ConditionVariableAny;
+    $fn:"notify_one"(&self) -> void;
+    $fn:"notify_all"(&self) -> void;
+    $fn:"wait"[L: BasicLockable](&self, &mut L lock, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];
+    $fn:"wait_pred"[L: BasicLockable, Pred](&self, &mut L lock, Pred p, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];
+    $fn:"wait_stop"[L: BasicLockable, Pred](&self, &mut L lock, StopToken stop, Pred p) -> $handle[Result[bool, ConcError]];   # returns pred() at wake; false when stopped with pred still false
+}
 ```
 
-## 2. `<atomic>`: Generic `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`
+- **Spurious wakeups**: `ConditionVariable.wait` and `Atomic.wait` may wake spuriously; callers MUST re-check the predicate in a `while` loop or use `wait_pred`.
+- **Lost wakeups** are impossible when the predicate is modified under the same mutex before `notify_*`; `notify_*` without holding the mutex is allowed (and often faster) but then the predicate must still be written under it.
+- `Mutex` and `ConditionVariable` pair by *type*: `ConditionVariable` accepts only `UniqueLock[Mutex]` (no `RecursiveMutex`: its recursion count cannot be released atomically); everything else goes through `ConditionVariableAny`.
+- `notify_all_at_thread_exit` (C++11) is provided as `notify_all_on_drop(&self, UniqueLock[Mutex] lock)`: it returns a guard that unlocks and notifies when the calling routine/thread frame unwinds.
+
+## 4.2 `<atomic>`: Generic `Atomic[T]`, `AtomicBool`, `AtomicFlag`, `AtomicRef[T]`, `AtomicStamped[T]`
+
+`MemoryOrder` (`Relaxed`, `Consume`==`Acquire`, `Acquire`, `Release`, `AcqRel`, `SeqCst`) and the valid-combination table are defined in [`std-sync-library.md`](std-sync-library.md) Section 2.1; `Atomic[T]` here is the C++-shaped generic facade over the width-specific `AtomicU8..AtomicU64`/`AtomicPtr[T]` types of that document. All members except `wait` are `COMPUTE`.
+
 ```vetra
 $struct: AtomicFlag {
     $field: $atomic[bool] flag;
-    $fn:"test_and_set"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
-    $fn:"clear"(MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"test"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"test_and_set"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"clear"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"test"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"wait"(&self, bool old, MemoryOrder ord <- MemoryOrder::SeqCst) -> $handle[$void];     # ASYNC (C++20 atomic_flag::wait)
+    $fn:"notify_one"(&self) -> void;
+    $fn:"notify_all"(&self) -> void;
 }
 
 $struct: AtomicBool {
     $field: $atomic[bool] val;
-    $fn:"load"(MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
-    $fn:"store"(bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"exchange"(bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
-    $fn:"compare_exchange_strong"(&mut bool expected, bool desired) -> bool;
-    $fn:"wait"(bool old, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"notify_one"() -> void;
-    $fn:"notify_all"() -> void;
+    $fn:"load"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"store"(&self, bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"exchange"(&self, bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"compare_exchange_strong"(&self, &mut bool expected, bool desired, MemoryOrder success <- MemoryOrder::SeqCst, MemoryOrder failure <- MemoryOrder::SeqCst) -> bool;
+    $fn:"compare_exchange_weak"(&self, &mut bool expected, bool desired, MemoryOrder success <- MemoryOrder::SeqCst, MemoryOrder failure <- MemoryOrder::SeqCst) -> bool;
+    $fn:"fetch_and"(&self, bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"fetch_or"(&self, bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"fetch_xor"(&self, bool v, MemoryOrder ord <- MemoryOrder::SeqCst) -> bool;
+    $fn:"wait"(&self, bool old, MemoryOrder ord <- MemoryOrder::SeqCst) -> $handle[$void];
+    $fn:"notify_one"(&self) -> void;
+    $fn:"notify_all"(&self) -> void;
 }
 
-$class: "Atomic"[T] {
+$class: "Atomic"[T] {                          # T: Pod, size 1/2/4/8 (16 with cmpxchg16b/LSE128); other sizes use the sharded lock table (is_lock_free() == false)
     $field: $atomic[T] raw;
-    $fn:"is_lock_free"() -> bool;
-    $fn:"load"(MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
-    $fn:"store"(T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"exchange"(T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
-    $fn:"compare_exchange_weak"(&mut T expected, T desired) -> bool;
-    $fn:"compare_exchange_strong"(&mut T expected, T desired) -> bool;
-    $fn:"fetch_add"(T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
-    $fn:"fetch_sub"(T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
-    $fn:"wait"(T old, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
-    $fn:"notify_one"() -> void;
-    $fn:"notify_all"() -> void;
+    $const: bool IS_ALWAYS_LOCK_FREE;           # $comptime
+    $fn:"new"(T v) -> Atomic[T];
+    $fn:"is_lock_free"(&self) -> bool;
+    $fn:"load"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"store"(&self, T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"exchange"(&self, T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"compare_exchange_weak"(&self, &mut T expected, T desired, MemoryOrder success <- MemoryOrder::SeqCst, MemoryOrder failure <- MemoryOrder::SeqCst) -> bool;
+    $fn:"compare_exchange_strong"(&self, &mut T expected, T desired, MemoryOrder success <- MemoryOrder::SeqCst, MemoryOrder failure <- MemoryOrder::SeqCst) -> bool;
+    $fn:"fetch_add"(&self, T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;       # integers: wrapping; floats (C++20): CAS loop; pointers (Atomic[*mut U]): scaled by size_of[U]
+    $fn:"fetch_sub"(&self, T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"fetch_and"(&self, T mask, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;        # integers only
+    $fn:"fetch_or"(&self, T mask, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"fetch_xor"(&self, T mask, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"fetch_nand"(&self, T mask, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;       # Rust fetch_nand
+    $fn:"fetch_min"(&self, T v, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;           # C++26 / Rust fetch_min
+    $fn:"fetch_max"(&self, T v, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"fetch_update"[F](&self, MemoryOrder set_order, MemoryOrder fetch_order, F f) -> Result[T, T];   # Rust: CAS loop applying f: T -> Option[T]
+    $fn:"wait"(&self, T old, MemoryOrder ord <- MemoryOrder::SeqCst) -> $handle[$void];  # ASYNC: returns when value != old is observed after a wake (spurious wakeups possible)
+    $fn:"notify_one"(&self) -> void;
+    $fn:"notify_all"(&self) -> void;
 }
 
-$type: AtomicRef[T] <- Atomic[T];
-$fn:"atomic_thread_fence"(MemoryOrder ord) -> void;
+# std::atomic_ref (C++20): atomic operations on an EXISTING non-atomic object for the lifetime of the AtomicRef (no aliasing mix with plain access meanwhile)
+$class: "AtomicRef"['r, T] {
+    $fn:"new"(&'r mut T target) -> AtomicRef['r, T];                                       # target must be align_of[T]-aligned to the required atomic alignment (>= size): ERR_CONC_INVALID_ARGUMENT in debug
+    $fn:"load"(&self, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"store"(&self, T desired, MemoryOrder ord <- MemoryOrder::SeqCst) -> void;
+    $fn:"fetch_add"(&self, T delta, MemoryOrder ord <- MemoryOrder::SeqCst) -> T;
+    $fn:"compare_exchange_strong"(&self, &mut T expected, T desired, MemoryOrder success <- MemoryOrder::SeqCst, MemoryOrder failure <- MemoryOrder::SeqCst) -> bool;
+}
+
+# Java AtomicStampedReference / AtomicMarkableReference: ABA defence by pairing a pointer with a 16-bit stamp in one 128-bit (or 64-bit tagged) word
+$class: "AtomicStamped"[T] {
+    $fn:"new"(*mut T ptr, u16 stamp) -> AtomicStamped[T];
+    $fn:"get"(&self) -> (*mut T, u16);
+    $fn:"compare_and_set"(&self, *mut T expected_ptr, *mut T new_ptr, u16 expected_stamp, u16 new_stamp) -> bool;
+}
+
+$fn:"atomic_thread_fence"(MemoryOrder ord) -> void;                                    # alias of $std::sync memory_fence(ord)
+$fn:"atomic_signal_fence"(MemoryOrder ord) -> void;                                    # compiler_fence: orders only against a signal/interrupt handler on the same thread
+$fn:"atomic_notify_all_global"() -> void;                                              # wakes every waiter of every address in the $tier0 waiter table (diagnostic/shutdown)
 ```
 
-## 3. `<future>`: Asynchronous `Promise[T]`, `Future[T]`, `SharedFuture[T]`, `PackagedTask`, `async`
+- **Correct aliasing note**: `AtomicRef[T]` is **not** an alias of `Atomic[T]` (the earlier `$type: AtomicRef[T] <- Atomic[T];` was wrong): `Atomic[T]` owns its storage, `AtomicRef` borrows one; mixing plain and atomic accesses on the borrowed object while an `AtomicRef` exists is a data race (borrow-checked: the `&'r mut T` is held for `'r`).
+- **Lock-free guarantee**: `Atomic[T].is_lock_free()` is `$comptime`-evaluable; 1/2/4/8-byte aligned primitives are lock-free on all 64-bit targets, and 16-byte `Atomic[u128]` uses `cmpxchg16b` (x86_64) / `ldxp+stxp` or LSE `caspal` (AArch64) or falls back to a sharded spinlock table when unsupported. ISA lowering of every operation per target: [`std-sync-library.md`](std-sync-library.md) Section 2.3.
+- **`wait`/`notify`**: the waiter table is hashed on the **address** (`$tier0_cache` futex-word array); `notify_*` on an address with no waiters costs one relaxed load. Values `wait` compares are bit-compared (`NaN != NaN` pitfall avoided: floats compare by bit pattern).
+- **`compare_exchange_weak`** may fail spuriously (LL/SC); use it in loops. Failure ordering must not be stronger than success ordering and never `Release`/`AcqRel` (compile error `InvalidMemoryOrder`, `E3000`-range).
+- Java `LongAdder`/`DoubleAdder`/`LongAccumulator` -> `LongAdder` in `$std::sync` (striped, contention-free counters); `VarHandle` modes -> `MemoryOrder` (`plain`=Relaxed non-atomic access, `opaque`/`acquire`/`release`/`volatile` = Relaxed/Acquire/Release/SeqCst).
+
+## 4.3 `<future>`: Asynchronous `Promise[T]`, `Future[T]`, `SharedFuture[T]`, `PackagedTask`, `async`
+
 ```vetra
 $enum: Launch : uint8 {
     Async    = 0x01,  # Dedicated OS $thread or $worker_pool
@@ -216,36 +389,60 @@ $enum: FutureStatus : uint8 {
 
 $class: "Future"[T] {
     $field: *void shared_state;
-    $fn:"get"() -> Result[T, string];
-    $fn:"valid"() -> bool;
-    $fn:"wait"() -> void;
-    $fn:"wait_for"(Duration d) -> FutureStatus;
-    $fn:"share"() -> SharedFuture[T];
+    $fn:"get"(self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, ConcError]];   # ASYNC; consumes the future (valid() becomes false); a panic in the task completes with Err(ERR_CONC_TASK_PANICKED)
+    $fn:"valid"(&self) -> bool;
+    $fn:"is_ready"(&self) -> bool;                                                          # COMPUTE: true when get() would not park
+    $fn:"wait"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC, does not consume
+    $fn:"wait_for"(&self, Duration d) -> $handle[FutureStatus];
+    $fn:"wait_until"(&self, Instant t) -> $handle[FutureStatus];
+    $fn:"share"(self) -> SharedFuture[T];
+    $fn:"into_handle"(self) -> $handle[Result[T, ConcError]];                               # bridge to the language-level $handle
+    $fn:"from_handle"($handle[Result[T, ConcError]] h) -> Future[T];
+    $fn:"then"[U, F](self, F f, Launch policy <- Launch::Routine) -> Future[U];             # continuation (C++ TS future::then, Java thenApply); F: T -> U runs after completion; errors propagate untouched
+    $fn:"and_then"[U, F](self, F f, Launch policy <- Launch::Routine) -> Future[U];         # F: T -> Future[U] (Java thenCompose)
+    $fn:"recover"[F](self, F f) -> Future[T];                                               # F: ConcError -> Result[T, ConcError] (Java exceptionally)
+    $fn:"ready"(T v) -> Future[T];                                                          # make_ready_future
+    $fn:"failed"(ConcError e) -> Future[T];                                                 # exceptional ready future
 }
 
 $class: "SharedFuture"[T] {
     $field: *void shared_state;
-    $fn:"get"() -> Result[&T, string];
-    $fn:"valid"() -> bool;
-    $fn:"wait"() -> void;
+    $fn:"get"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[&T, ConcError]];      # many readers; the reference lives as long as any SharedFuture
+    $fn:"valid"(&self) -> bool;
+    $fn:"wait"(&self, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]];
+    $fn:"wait_for"(&self, Duration d) -> $handle[FutureStatus];
+    $fn:"clone"(&self) -> SharedFuture[T];
 }
 
 $class: "Promise"[T] {
     $field: *void shared_state;
     $fn:"new"() -> Promise[T];
-    $fn:"get_future"() -> Future[T];
-    $fn:"set_value"(T val) -> void;
-    $fn:"set_exception"(ExceptionPtr err) -> void;
+    $fn:"get_future"(&mut self) -> Result[Future[T], ConcError];                            # ERR_CONC_FUTURE_ALREADY_RETRIEVED on the second call
+    $fn:"set_value"(&mut self, T val) -> Result[$void, ConcError];                          # COMPUTE; ERR_CONC_PROMISE_ALREADY_SATISFIED on a second set; wakes the consumer
+    $fn:"set_exception"(&mut self, ExceptionPtr err) -> Result[$void, ConcError];
+    $fn:"set_value_at_thread_exit"(&mut self, T val) -> Result[$void, ConcError];           # visible when the setting thread/routine's frame unwinds
+    $fn:"from_handle"($handle[Result[T, ConcError]] h) -> Future[T];                        # adopt a language-level handle as a ready-when-complete Future
 }
 
 $class: "PackagedTask"[R] {
     $fn:"new"[Fn](Fn task) -> PackagedTask[R];
-    $fn:"get_future"() -> Future[R];
-    $fn:"invoke"(*args) -> void;
+    $fn:"get_future"(&mut self) -> Result[Future[R], ConcError];
+    $fn:"invoke"(&mut self, *args) -> void;                                                 # COMPUTE: runs the task on the CALLER, stores the result/panic in the shared state
+    $fn:"make_ready_at_thread_exit"(&mut self, *args) -> void;
+    $fn:"reset"(&mut self) -> Result[$void, ConcError];                                     # re-arm with a fresh shared state
+    $fn:"valid"(&self) -> bool;
 }
 
-$fn:"async"[Fn, R](Launch policy, Fn func, *args) -> Future[R];
+$fn:"async"[Fn, R](Launch policy, Fn func, *args) -> Future[R];                              # COMPUTE: spawns per policy; Deferred runs `func` lazily on the first get()/wait() of the awaiting routine
+$fn:"when_all"[T](&$list[Future[T]] fs) -> Future[$list[T]];                                  # completes when all complete; first error wins after all finished
+$fn:"when_any"[T](&$list[Future[T]] fs) -> Future[(u64, T)];                                  # index + value of the first to complete (C++ TS when_any, Java anyOf)
 ```
+
+- **Single-shot vs shared**: `Future.get()` consumes the future and invalidates `valid()`; use `future.share()` to obtain a `SharedFuture[T]` for multiple readers. Dropping an unfulfilled `Promise` completes the `Future` with `Err(ERR_CONC_BROKEN_PROMISE)`.
+- **Launch policies**: `Async` -> a pool thread (`$worker_pool`, never an unbounded `std::thread` per call); `Routine` -> a `~$routine` on the current worker group (cheapest; recommended); `Deferred` -> lazy, executes inline on first `get`/`wait`; `wait_for` on a deferred future returns `FutureStatus::Deferred` without running it (C++ semantics). The destructor-blocking behaviour of `std::async` futures (a famous C++ footgun) does **not** exist: dropping a `Future` neither blocks nor cancels (the task detaches); use `JThread`/`ThreadScope` or `StopToken` for structured cancellation.
+- **Exceptions**: `ExceptionPtr` and `rethrow_exception` are the error-library types ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md)); a `$panic` inside the task is captured as `PanicPayload` and reported as `ERR_CONC_TASK_PANICKED`.
+- **Memory model**: `set_value` *synchronizes-with* the return of `get`/`wait` observing it (release/acquire on the shared-state state word).
+- **Cost**: one shared-state allocation per promise (48 B header + `T`); `async` with `Routine` policy: one routine frame; `Future::ready` allocates nothing when `T` fits in a register pair (inline state).
 
 ---
 
@@ -255,11 +452,12 @@ $fn:"async"[Fn, R](Launch policy, Fn func, *args) -> Future[R];
 # 1. Counting & Binary Semaphores (<semaphore>)
 $class: "CountingSemaphore"[LeastMaxValue: i64 <- 65535] {
     $field: $atomic[i64] counter;
-    $fn:"new"(i64 desired) -> CountingSemaphore[LeastMaxValue];
-    $fn:"release"(i64 update <- 1) -> void;
-    $fn:"acquire"() -> void;
-    $fn:"try_acquire"() -> bool;
-    $fn:"try_acquire_for"(Duration d) -> bool;
+    $fn:"new"(i64 desired) -> Result[CountingSemaphore[LeastMaxValue], ConcError];         # ERR_CONC_SEMAPHORE_COUNT_INVALID for desired < 0 or > LeastMaxValue
+    $fn:"release"(&self, i64 update <- 1) -> Result[$void, ConcError];                      # COMPUTE; wakes `update` waiters FIFO; over LeastMaxValue -> ERR_CONC_SEMAPHORE_COUNT_INVALID
+    $fn:"acquire"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC
+    $fn:"try_acquire"(&self) -> bool;
+    $fn:"try_acquire_for"(&self, Duration d) -> $handle[bool];
+    $fn:"try_acquire_until"(&self, Instant t) -> $handle[bool];
     $fn:"max"() -> i64 { $ret LeastMaxValue; }
 }
 
@@ -268,11 +466,11 @@ $type: BinarySemaphore <- CountingSemaphore[1];
 # 2. Single-Use Countdown Latch (<latch>)
 $class: "SyncLatch" {
     $field: $atomic[i64] counter;
-    $fn:"new"(i64 expected) -> SyncLatch;
-    $fn:"count_down"(i64 n <- 1) -> void;
-    $fn:"try_wait"() -> bool;
-    $fn:"wait"() -> void;
-    $fn:"arrive_and_wait"(i64 n <- 1) -> void;
+    $fn:"new"(i64 expected) -> Result[SyncLatch, ConcError];                                 # ERR_CONC_LATCH_COUNT_NEGATIVE for expected < 0
+    $fn:"count_down"(&self, i64 n <- 1) -> Result[$void, ConcError];                          # COMPUTE; underflow -> ERR_CONC_LATCH_COUNT_NEGATIVE
+    $fn:"try_wait"(&self) -> bool;
+    $fn:"wait"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC
+    $fn:"arrive_and_wait"(&self, i64 n <- 1) -> $handle[Result[$void, ConcError]];
 }
 
 # 3. Reusable Phase Barrier (<barrier>)
@@ -281,13 +479,19 @@ $class: "SyncBarrier"[CompletionFn <- DefaultNoopCompletion] {
     $field: $atomic[u64] phase_epoch;
     $field: CompletionFn on_complete;
 
-    $fn:"new"(i64 expected, CompletionFn cb <- CompletionFn::default()) -> SyncBarrier[CompletionFn];
-    $fn:"arrive"(i64 n <- 1) -> u64;    # Returns arrival token
-    $fn:"wait"(u64 arrival_token) -> void;
-    $fn:"arrive_and_wait"() -> void;
-    $fn:"arrive_and_drop"() -> void;
+    $fn:"new"(i64 expected, CompletionFn cb <- CompletionFn::default()) -> Result[SyncBarrier[CompletionFn], ConcError];
+    $fn:"arrive"(&self, i64 n <- 1) -> Result[u64, ConcError];                                # COMPUTE: returns arrival token; more arrivals than expected_cnt -> ERR_CONC_BARRIER_ARRIVE_OVERFLOW
+    $fn:"wait"(&self, u64 arrival_token, Option[Deadline] deadline <- Option::None) -> $handle[Result[$void, ConcError]];   # ASYNC
+    $fn:"arrive_and_wait"(&self) -> $handle[Result[$void, ConcError]];
+    $fn:"arrive_and_drop"(&self) -> Result[$void, ConcError];                                 # COMPUTE
 }
+```
 
+The completion function runs exactly once per phase on the last arriver *before* any waiter is released (C++20 `barrier` semantics; `noexcept` is not required: a panicking completion breaks the barrier and completes every waiter with `ERR_CONC_TASK_PANICKED`). `SyncLatch`/`SyncBarrier`/`CountingSemaphore` delegate to `CountDownLatch`/`TrafficControllerBarrier`/`$std::sync::CountingSemaphore` ([`std-sync-library.md`](std-sync-library.md) Section 8.1); `Phaser`/`Exchanger`/`RoutineWaitGroup` (Java/Go) live there.
+
+## 5.1 Deep-learning collectives and async dataloader workers
+
+```vetra
 # Deep Learning Collective All-Reduce & Async DataLoader Prefetch Workers (backing $std::dl::distributed & DataLoader over $pshard/$preg/$pbuf)
 $enum: CollectiveBackendKind : uint8 { NCCL = 0, GLOO = 1, MPI = 2, UCC = 3 }
 $enum: ReduceOp : uint8 { SUM = 0, AVG = 1, PRODUCT = 2, MIN = 3, MAX = 4 }
@@ -297,13 +501,14 @@ $class: "CollectiveCommBackend" {
     $field: i32 world_size;
     $field: i32 rank;
 
-    $fn:"init_process_group"(CollectiveBackendKind backend <- CollectiveBackendKind::NCCL, i32 rank <- 0, i32 world_size <- 1) -> CollectiveCommBackend;
-    $fn:"all_reduce_preg"(&$self, $mut $preg[float32] grad_bucket, ReduceOp op <- ReduceOp::SUM, bool async_op <- false) -> Option[Future[void]];
-    $fn:"all_reduce_pshard"(&$self, $mut $pshard[float32] sharded_tensor, ReduceOp op <- ReduceOp::SUM) -> void;
-    $fn:"broadcast_pbuf"(&$self, $mut $pbuf[float32] buf, i32 src_rank <- 0) -> void;
-    $fn:"all_gather_pshard"(&$self, $mut $plist[$preg[float32]] out_list, &$pshard[float32] shard) -> void;
-    $fn:"reduce_scatter_pshard"(&$self, $mut $pshard[float32] out_shard, &$plist[$preg[float32]] in_list, ReduceOp op <- ReduceOp::SUM) -> void;
-    $fn:"barrier"(&$self) -> void;
+    $fn:"init_process_group"(CollectiveBackendKind backend <- CollectiveBackendKind::NCCL, i32 rank <- 0, i32 world_size <- 1) -> $handle[Result[CollectiveCommBackend, ConcError]];   # ASYNC rendezvous
+    $fn:"all_reduce_preg"(&self, $mut $preg[float32] grad_bucket, ReduceOp op <- ReduceOp::SUM) -> $handle[Result[$void, ConcError]];
+    $fn:"all_reduce_pshard"(&self, $mut $pshard[float32] sharded_tensor, ReduceOp op <- ReduceOp::SUM) -> $handle[Result[$void, ConcError]];
+    $fn:"broadcast_pbuf"(&self, $mut $pbuf[float32] buf, i32 src_rank <- 0) -> $handle[Result[$void, ConcError]];
+    $fn:"all_gather_pshard"(&self, $mut $plist[$preg[float32]] out_list, &$pshard[float32] shard) -> $handle[Result[$void, ConcError]];
+    $fn:"reduce_scatter_pshard"(&self, $mut $pshard[float32] out_shard, &$plist[$preg[float32]] in_list, ReduceOp op <- ReduceOp::SUM) -> $handle[Result[$void, ConcError]];
+    $fn:"barrier"(&self) -> $handle[Result[$void, ConcError]];
+    $fn:"destroy_process_group"(&mut self) -> $handle[Result[$void, ConcError]];
 }
 
 $class: "AsyncPrefetchWorkerPool"[T] {
@@ -312,16 +517,68 @@ $class: "AsyncPrefetchWorkerPool"[T] {
     $field: bool pin_memory;
 
     $fn:"new"(u32 num_workers <- 4u, u32 prefetch_factor <- 2u, bool pin_memory <- true) -> AsyncPrefetchWorkerPool[T];
-    $fn:"submit_batch_task"($mut self, Fn[T(u64)] producer, u64 batch_idx) -> Future[T];
-    $fn:"shutdown"($mut self) -> void;
+    $fn:"submit_batch_task"(&self, Fn[T(u64)] producer, u64 batch_idx) -> Future[T];
+    $fn:"shutdown"(&mut self) -> $handle[Result[$void, ConcError]];
 }
 ```
 
+- All collectives are `ASYNC` (stream-ordered on the device; the handle completes when the collective finished on this rank). PyTorch's `async_op=False` = `await` the handle; `async_op=True` = keep the handle and `await` later (the former `bool async_op` / `Option[Future[void]]` parameters are removed; the migration table in Section 12.5 shows the mapping).
+- A failed or timed-out peer completes every outstanding collective on every rank with `Err(ERR_CONC_COLLECTIVE_FAILED)`; the group is then unusable until re-created (NCCL abort semantics). `all_reduce` with `ReduceOp::AVG` on integer buffers is rejected (`ERR_CONC_INVALID_ARGUMENT`).
+- `AsyncPrefetchWorkerPool.shutdown` drains queued batches and joins workers; `pin_memory` allocates batches page-locked (`$std::mem::dma`) so the copy to `$tier1_vram` can overlap compute.
+
 ---
 
-# 6. FORMAL STATE MACHINE: MUTEX CONTENTION & FUTEX WAKEUP ($stmac)
+# 6. EXECUTORS AND THREAD POOLS (`$std::concurrency::exec`)
+
+Java's `Executor`/`ExecutorService`/`ScheduledExecutorService` and Python's `concurrent.futures` have no C++ `<thread>` equivalent; they are the idiomatic way to run many short tasks without a thread per task and are provided on top of `$worker_pool`/`$std::routines`.
+
+```vetra
+$struct: ExecutorOptions {
+    $field: u32 threads;               # 0 = available_parallelism()
+    $field: u64 queue_capacity;        # 0 = unbounded; bounded queues reject with ERR_CONC_EXECUTOR_REJECTED (AbortPolicy) unless `caller_runs`
+    $field: bool caller_runs;          # saturated -> run the task on the submitting routine (back-pressure, Java CallerRunsPolicy)
+    $field: bool work_stealing;        # per-worker Chase-Lev deques (std::sync::StealDeque) vs one shared MPMC queue
+    $field: Option[string] name_prefix;
+    $field: Option[ThreadPriority] priority;
+}
+
+$trait: Executor {
+    $fn:"submit"[F, R](&self, F task) -> Result[Future[R], ConcError];                      # COMPUTE enqueue; ERR_CONC_EXECUTOR_SHUTDOWN after shutdown, ERR_CONC_EXECUTOR_REJECTED when saturated
+    $fn:"execute"[F](&self, F task) -> Result[$void, ConcError];                            # fire-and-forget (Java Executor.execute)
+}
+
+$class: "ThreadPool" {
+    $fn:"new"(ExecutorOptions o <- ExecutorOptions::default()) -> Result[ThreadPool, ConcError];
+    $fn:"submit"[F, R](&self, F task) -> Result[Future[R], ConcError];
+    $fn:"execute"[F](&self, F task) -> Result[$void, ConcError];
+    $fn:"map"[T, U, F](&self, &[T] items, F f) -> $handle[Result[$list[U], ConcError]];     # concurrent.futures Executor.map: ordered results; first error wins after all finished
+    $fn:"parallel_for"[F](&self, u64 begin, u64 end, u64 grain, F body) -> $handle[Result[$void, ConcError]];   # ForkJoin-style range split; grain 0 = auto
+    $fn:"shutdown"(&mut self, bool graceful <- true, Option[Deadline] deadline <- Option::None) -> $handle[Result[u64, ConcError]];   # ASYNC; graceful drains the queue, otherwise queued tasks complete with ERR_CONC_CANCELLED; returns the number of tasks that did not run
+    $fn:"active_count"(&self) -> u32;
+    $fn:"queued_count"(&self) -> u64;
+}
+
+$class: "ScheduledExecutor" {
+    $fn:"new"(ExecutorOptions o <- ExecutorOptions::default()) -> Result[ScheduledExecutor, ConcError];
+    $fn:"schedule"[F, R](&self, Duration delay, F task) -> Result[Future[R], ConcError];
+    $fn:"schedule_at_fixed_rate"[F](&self, Duration initial, Duration period, F task) -> Result[ScheduledHandle, ConcError];       # fixed start times (catch-up bursts bounded to 1)
+    $fn:"schedule_with_fixed_delay"[F](&self, Duration initial, Duration delay, F task) -> Result[ScheduledHandle, ConcError];     # delay measured from the end of the previous run
+    $fn:"shutdown"(&mut self) -> $handle[Result[u64, ConcError]];
+}
+$class: "ScheduledHandle" { $fn:"cancel"(&self) -> bool; $fn:"is_cancelled"(&self) -> bool; }
+```
+
+- A pool drop without `shutdown` performs a non-graceful shutdown on the `$tc` reaper (cannot park in `$drop`). Tasks are `Send + 'static` closures; borrowed-capture parallelism uses `thread_scope`.
+- `Executor.execute` task panics are isolated: the worker survives, the panic goes to the panic hook and `$tc.dead_letter_ch`; `submit` surfaces the panic through the `Future`.
+- Not provided: Java `ForkJoinPool` common-pool singleton and `CompletableFuture.supplyAsync` implicit pool (use an explicit `ThreadPool`/`Launch::Routine`), Python `ProcessPoolExecutor` (process library), `multiprocessing.pool.ThreadPool` (same as `ThreadPool`).
+
+---
+
+# 7. FORMAL STATE MACHINES ($stmac)
 
 - **Strict Invariant**: Every individual state is defined as an individual `$struct`.
+
+## 7.1 Mutex contention & futex wake-up (`concurrent_mutex_futex_fsm`)
 
 ```vetra
 $struct: $state_mtx_unlocked      { $id: 0; $name: "MTX_UNLOCKED"; }
@@ -337,6 +594,9 @@ $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines
     $transition: ($from <- &$state_mtx_unlocked, $to <- &$state_mtx_locked_no_w, $guard <- (cas_0_to_1_ok == true)) {
         $current_state <- &$state_mtx_locked_no_w;
     }
+    $transition: ($from <- &$state_mtx_locked_no_w, $to <- &$state_mtx_unlocked, $guard <- (owner_unlocked == true && no_waiters == true)) {
+        $current_state <- &$state_mtx_unlocked;
+    }
     $transition: ($from <- &$state_mtx_locked_no_w, $to <- &$state_mtx_contended, $guard <- (contender_parked == true)) {
         $current_state <- &$state_mtx_contended;
     }
@@ -346,115 +606,359 @@ $stmac: ($name <- "concurrent_mutex_futex_fsm"; $model <- "finite-state-machines
     $transition: ($from <- &$state_mtx_waking, $to <- &$state_mtx_unlocked, $guard <- (all_waiters_drained == true)) {
         $current_state <- &$state_mtx_unlocked;
     }
+    $transition: ($from <- &$state_mtx_waking, $to <- &$state_mtx_locked_no_w, $guard <- (waiter_won_handoff == true && waiters_remaining == false)) {
+        $current_state <- &$state_mtx_locked_no_w;
+    }
+    $transition: ($from <- &$state_mtx_waking, $to <- &$state_mtx_contended, $guard <- (waiter_won_handoff == true && waiters_remaining == true)) {
+        $current_state <- &$state_mtx_contended;
+    }
     $transition: ($from <- &$state_mtx_unlocked, $to <- &$state_mtx_shared_read, $guard <- (lock_shared_acquired == true)) {
         $current_state <- &$state_mtx_shared_read;
+    }
+    $transition: ($from <- &$state_mtx_shared_read, $to <- &$state_mtx_unlocked, $guard <- (last_reader_released == true)) {
+        $current_state <- &$state_mtx_unlocked;
     }
     $transition: ($from <- &$state_mtx_contended, $to <- &$state_mtx_timed_out, $guard <- (try_lock_for_expired == true)) {
         $current_state <- &$state_mtx_timed_out;
     }
+    $transition: ($from <- &$state_mtx_timed_out, $to <- &$state_mtx_contended, $guard <- (waiter_removed_still_contended == true)) {
+        $current_state <- &$state_mtx_contended;
+    }
+}
+```
+
+## 7.2 Future shared-state lifecycle (`future_shared_state_fsm`)
+
+```vetra
+$struct: $state_fut_empty      { $id: 0; $name: "FUT_EMPTY_WAITING"; $waiters: uint32; }
+$struct: $state_fut_deferred   { $id: 1; $name: "FUT_DEFERRED_LAZY"; }
+$struct: $state_fut_ready      { $id: 2; $name: "FUT_READY_VALUE"; }
+$struct: $state_fut_failed     { $id: 3; $name: "FUT_READY_ERROR"; }
+$struct: $state_fut_broken     { $id: 4; $name: "FUT_BROKEN_PROMISE"; }
+$struct: $state_fut_consumed   { $id: 5; $name: "FUT_CONSUMED"; }
+
+$stmac: ($name <- "future_shared_state_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_fut_empty;
+
+    $transition: ($from <- &$state_fut_empty, $to <- &$state_fut_ready, $guard <- (set_value_called == true)) {
+        $current_state <- &$state_fut_ready;
+    }
+    $transition: ($from <- &$state_fut_empty, $to <- &$state_fut_failed, $guard <- (set_exception_or_task_panicked == true)) {
+        $current_state <- &$state_fut_failed;
+    }
+    $transition: ($from <- &$state_fut_empty, $to <- &$state_fut_broken, $guard <- (promise_dropped_unsatisfied == true)) {
+        $current_state <- &$state_fut_broken;
+    }
+    $transition: ($from <- &$state_fut_deferred, $to <- &$state_fut_ready, $guard <- (first_get_ran_task_ok == true)) {
+        $current_state <- &$state_fut_ready;
+    }
+    $transition: ($from <- &$state_fut_ready, $to <- &$state_fut_consumed, $guard <- (get_called_on_unique_future == true)) {
+        $current_state <- &$state_fut_consumed;
+    }
+    $transition: ($from <- &$state_fut_failed, $to <- &$state_fut_consumed, $guard <- (get_called_on_unique_future == true)) {
+        $current_state <- &$state_fut_consumed;
+    }
 }
 ```
 
 ---
 
-# 7. EXPORT DECLARATIONS ($export)
+# 8. EXPORT DECLARATIONS ($export)
 
 ```vetra
 $export: {
-    $enum:  { LockTag, CvStatus, Launch, FutureStatus, CollectiveBackendKind, ReduceOp },
-    $struct: { ThreadId, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking, $state_mtx_shared_read, $state_mtx_timed_out },
-    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier, CollectiveCommBackend, AsyncPrefetchWorkerPool },
-    $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, call_once, atomic_thread_fence, async },
-    $stmac: { concurrent_mutex_futex_fsm }
+    $enum:  { ConcError, LockTag, CvStatus, Launch, FutureStatus, CollectiveBackendKind, ReduceOp, ThreadPriority },
+    $struct: { ThreadId, CpuSet, ThreadBuilder, MutexOptions, ExecutorOptions, OnceFlag, AtomicFlag, AtomicBool, $state_mtx_unlocked, $state_mtx_locked_no_w, $state_mtx_contended, $state_mtx_waking, $state_mtx_shared_read, $state_mtx_timed_out, $state_fut_empty, $state_fut_deferred, $state_fut_ready, $state_fut_failed, $state_fut_broken, $state_fut_consumed },
+    $trait: { BasicLockable, Lockable, Executor },
+    $obj:   { StopToken, StopSource, StopCallback, Thread, JThread, ThreadScope, ScopedJoinHandle, Mutex, RecursiveMutex, TimedMutex, RecursiveTimedMutex, SharedMutex, SharedTimedMutex, Guarded, RwGuarded, LockGuard, ScopedLock, UniqueLock, SharedLock, ConditionVariable, ConditionVariableAny, Atomic, AtomicRef, AtomicStamped, Future, SharedFuture, Promise, PackagedTask, CountingSemaphore, BinarySemaphore, SyncLatch, SyncBarrier, CollectiveCommBackend, AsyncPrefetchWorkerPool, ThreadPool, ScheduledExecutor, ScheduledHandle },
+    $fn:    { this_thread_get_id, this_thread_yield, this_thread_sleep_for, this_thread_sleep_until, this_thread_name, this_thread_set_name, thread_scope, call_once, atomic_thread_fence, atomic_signal_fence, atomic_notify_all_global, async, when_all, when_any },
+    $stmac: { concurrent_mutex_futex_fsm, future_shared_state_fsm }
 }
 ```
 
 ---
 
-# 8. PRACTICAL JTHREAD & COOPERATIVE STOP_TOKEN EXAMPLE
+# 9. WORKED EXAMPLES
+
+## 9.1 JThread & cooperative StopToken
 
 ```vetra
-at $env:$path::$default <- "std.concurrency" get { "JThread", "StopToken", "SyncLatch" }
+at $env:$path::$default <- "std.concurrency" get { "JThread", "StopToken", "SyncLatch", "this_thread_sleep_for", "ConcError" }
 
-$fn:"spawn_cooperative_workers"() -> void {
-    $var: SyncLatch ready_latch <- SyncLatch.new(1);
+$async $fn:"spawn_cooperative_workers"() -> Result[$void, ConcError] {
+    $var: SyncLatch ready_latch <- SyncLatch.new(1)?;
     $var: JThread worker <- JThread.spawn($fn(StopToken tok) -> void {
         ready_latch.count_down(1);
         while (!tok.stop_requested()) {
-            break;
+            # a real worker drains its queue here; the sleep is the cooperative cancellation point
+            this_thread_sleep_for(Duration::from_millis(5)).await;
         }
-    });
-    ready_latch.wait();
+    })?;
+    await ready_latch.wait(None, None)?;
     worker.request_stop();
+    await worker.join(None)?;
+    $ret Ok(());
+}
+```
+
+## 9.2 Deadlock-free transfer with `ScopedLock`, and a data-owning `Guarded`
+
+```vetra
+at $env:$path::$default <- "std.concurrency" get { "Mutex", "ScopedLock", "Guarded", "ConcError" }
+
+$async $fn:"transfer_with_scoped_lock"(&mut Mutex from_mtx, &mut Mutex to_mtx, &mut i64 a, &mut i64 b, i64 amt) -> Result[$void, ConcError] {
+    $var: ScopedLock guard <- await ScopedLock.acquire_all(from_mtx, to_mtx)?;     # canonical address order: transfer(a,b) and transfer(b,a) cannot deadlock
+    a <- a - amt;
+    b <- b + amt;
+    $ret Ok(());                                                                    # guard unlocks both in $drop
+}
+
+$struct: Account { $field: i64 balance; $field: u64 version; }
+
+$async $fn:"deposit"(&Guarded[Account] acct, i64 amt) -> Result[u64, ConcError] {
+    $var: GuardedRef[Account] g <- await acct.lock(None, None)?;                    # the only way to reach `Account`
+    g.balance <- g.balance + amt;
+    g.version <- g.version + 1u;
+    $ret Ok(g.version);
+}
+```
+
+## 9.3 Producer/consumer with `ConditionVariable` and a predicate
+
+```vetra
+at $env:$path::$default <- "std.concurrency" get { "Mutex", "UniqueLock", "ConditionVariable", "ConcError", "Deadline" }
+
+$struct: BoundedQueue { $field: Mutex m; $field: ConditionVariable not_empty; $field: ConditionVariable not_full; $field: $list[u64] items; $field: u64 cap; }
+
+$async $fn:"push"(&mut BoundedQueue q, u64 v) -> Result[$void, ConcError] {
+    $var: UniqueLock[Mutex] lk <- await UniqueLock.new(&mut q.m, LockTag::Default)?;
+    await q.not_full.wait_pred(&mut lk, ($fn() -> bool { $ret q.items.len() < q.cap; }), Some(Deadline::after(Duration::from_secs(1))), None)?;
+    q.items.push(v);
+    q.not_empty.notify_one();                                                       # predicate written under the lock before the notify
+    $ret Ok(());
+}
+
+$async $fn:"pop"(&mut BoundedQueue q) -> Result[u64, ConcError] {
+    $var: UniqueLock[Mutex] lk <- await UniqueLock.new(&mut q.m, LockTag::Default)?;
+    await q.not_empty.wait_pred(&mut lk, ($fn() -> bool { $ret q.items.len() > 0u; }), None, None)?;
+    $var: u64 v <- q.items.remove(0u);
+    q.not_full.notify_one();
+    $ret Ok(v);
+}
+```
+
+## 9.4 Fan-out with `async`, `when_all` and a scoped thread borrowing a local
+
+```vetra
+at $env:$path::$default <- "std.concurrency" get { "async", "Launch", "when_all", "thread_scope", "Future", "ConcError" }
+
+$async $fn:"parallel_sum"(&[u64] data) -> Result[u64, ConcError] {
+    $var: $list[Future[u64]] parts <- $list.new();
+    for (chunk in data.chunks(4096u)) {
+        parts.push(async(Launch::Routine, $fn() -> u64 { $ret chunk.iter().sum(); }));
+    }
+    $var: $list[u64] sums <- await when_all(&parts).get(None, None)?;
+    $ret Ok(sums.iter().sum());
+}
+
+$async $fn:"borrowing_scope"(&mut $list[u64] v) -> Result[$void, ConcError] {
+    # scoped threads may borrow `v`; the scope cannot exit before both halves finished
+    $ret await thread_scope($fn(&ThreadScope s) -> $void {
+        $var: (&mut [u64], &mut [u64]) halves <- v.split_at_mut(v.len() / 2u);
+        $var: ScopedJoinHandle[$void] a <- s.spawn($fn() -> $void { for (x in halves.0) { x <- x * 2u; } });
+        $var: ScopedJoinHandle[$void] b <- s.spawn($fn() -> $void { for (x in halves.1) { x <- x + 1u; } });
+    });
 }
 ```
 
 ---
 
-# 9. EXTENDED API REFERENCE: MEMORY ORDER, ERRORS, SAFETY & PARITY (`$std::concurrency`)
+# 10. MEMORY MODEL SUMMARY AND DEADLOCK-AVOIDANCE CONTRACTS
 
-## 1. `MemoryOrder` & Atomic Guarantees
+## 10.1 `MemoryOrder` & atomic guarantees
 
-```vetra
-$enum: MemoryOrder : uint8 {
-    Relaxed = 0,   # Atomicity only; no cross-thread happens-before ordering
-    Consume = 1,   # Data-dependency ordering (promoted to Acquire on most targets)
-    Acquire = 2,   # Prevents subsequent reads/writes from reordering before this load
-    Release = 3,   # Prevents prior reads/writes from reordering after this store
-    AcqRel  = 4,   # Combined Acquire + Release for read-modify-write ops
-    SeqCst  = 5    # Total sequential consistency across all threads
-}
-```
+`MemoryOrder` is defined by [`std-sync-library.md`](std-sync-library.md) Section 2.1 with these meanings (summary, `Consume` is an alias of `Acquire`):
 
-- **Lock-free guarantee**: `Atomic[T].is_lock_free()` is `$comptime`-evaluable; 1/2/4/8-byte aligned primitives are lock-free on all 64-bit targets, and 16-byte `Atomic[u128]` uses `cmpxchg16b` (x86_64) / `ldxp+stxp` (AArch64) or falls back to a sharded spinlock table when unsupported.
+| Order | Guarantee |
+| :--- | :--- |
+| `Relaxed` | Atomicity only; no cross-thread happens-before ordering |
+| `Acquire` | Prevents subsequent reads/writes from reordering before this load |
+| `Release` | Prevents prior reads/writes from reordering after this store |
+| `AcqRel` | Combined Acquire + Release for read-modify-write ops |
+| `SeqCst` | Total sequential consistency across all `SeqCst` operations |
 
-## 2. Edge Cases & Deadlock-Avoidance Contracts
+- **Happens-before edges created by this library**: `unlock` -> next `lock` of the same mutex (release/acquire on the futex word); `notify` -> the wake-up return of a `wait` on the same predicate+mutex; `Promise::set_value` -> `Future::get` return; `StopSource::request_stop` -> any `stop_requested() == true` and the start of every `StopCallback`; `SyncLatch::count_down` reaching 0 -> every `wait` return; `SyncBarrier` completion function -> every release of that phase; `Thread::spawn` call -> start of the entry function; end of the entry function -> `join` return; `call_once` winner's completion -> every loser's return.
+- **Data-race rule**: unsynchronised concurrent access (at least one write) to a non-atomic location is a data race: the borrow checker rejects it statically for safe code (`Send`/`Sync` + `&`/`&mut`); in `$unsafe` it is undefined behaviour exactly as in C++/Rust.
+- **Lock-free vs wait-free** claims in this library are per operation and listed with each API; `Atomic[T]` ops on 16-byte `T` without hardware support are *blocking* (sharded spin table) and must not be used from an ISR (`is_lock_free()` is the check).
 
-- **`Thread` vs `JThread` drop behavior**: dropping a `Thread` while `joinable() == true` triggers `$panic("Thread dropped without join or detach")`. `JThread.$drop` automatically calls `request_stop()` and `join()`.
+## 10.2 Edge Cases & Deadlock-Avoidance Contracts
+
+- **`Thread` vs `JThread` drop behavior**: see Section 2.
 - **Spurious wakeups**: `ConditionVariable.wait` and `Atomic.wait` may wake spuriously; callers MUST re-check the predicate in a `while` loop or use `wait_pred`.
 - **`ScopedLock` deadlock freedom**: `ScopedLock.acquire_all(...)` uses a try-and-backoff + canonical address ordering algorithm (C++ `std::lock`) so acquiring `[m1, m2]` and `[m2, m1]` concurrently can never deadlock.
-- **`Promise` / `Future` single-shot vs shared**: calling `Future.get()` transfers ownership and invalidates `valid()`; use `future.share()` to obtain a `SharedFuture[T]` for multiple readers. Dropping an unfulfilled `Promise` sets `ERR_CONC_003` (`BROKEN_PROMISE`) on the `Future`.
-- **`SyncBarrier` phase drop**: `arrive_and_drop()` decrements both the current phase counter and the expected count for all future phases; calling `wait()` after `arrive_and_drop()` is invalid (`ERR_CONC_008`).
+- **`Promise` / `Future` single-shot vs shared**: calling `Future.get()` transfers ownership and invalidates `valid()`; use `future.share()` to obtain a `SharedFuture[T]` for multiple readers. Dropping an unfulfilled `Promise` completes the `Future` with `ERR_CONC_BROKEN_PROMISE`.
+- **`SyncBarrier` phase drop**: `arrive_and_drop()` decrements both the current phase counter and the expected count for all future phases; calling `wait()` after `arrive_and_drop()` is invalid (`ERR_CONC_BARRIER_ARRIVE_OVERFLOW`).
+- **Fork safety**: a child created by `fork()` (via the process library) inherits only the forking thread; all library mutexes are re-initialised in the child by the `fork` handler (`pthread_atfork` analogue); using a pre-fork `Guarded` whose lock was held by another thread in the child is `ERR_CONC_POISONED`.
+- **Signal/ISR safety**: only `COMPUTE` operations marked lock-free (atomics, `try_lock` on spin locks from `$std::sync`, `Promise::set_value` into a pre-allocated state, `notify_*`) may be called from a top-half ISR; `Mutex.lock` is never ISR-safe.
+- **Priority inversion**: use `MutexOptions.priority_inherit` for locks shared between `$p0` `$nano_routine`s and lower classes.
 
-## 3. Error Codes (`ERR_CONC_001`–`ERR_CONC_010`)
+---
 
-| Code | Name | Trigger |
-| :--- | :--- | :--- |
-| `ERR_CONC_001` | `NOT_JOINABLE` | `Thread.join()` or `detach()` on already joined/detached/moved `Thread` |
-| `ERR_CONC_002` | `RESOURCE_DEADLOCK_WOULD_OCCUR` | `Thread.join()` called on self (`this_thread_get_id() == self.id`) |
-| `ERR_CONC_003` | `BROKEN_PROMISE` | `Promise` dropped before `set_value` or `set_exception` |
-| `ERR_CONC_004` | `FUTURE_ALREADY_RETRIEVED` | `Promise.get_future()` called more than once |
-| `ERR_CONC_005` | `NO_STATE` | `Future.get()` / `wait()` called on invalid (`valid() == false`) `Future` |
-| `ERR_CONC_006` | `SEMAPHORE_COUNT_INVALID` | `CountingSemaphore` initialized `< 0` or `release()` exceeds `LeastMaxValue` |
-| `ERR_CONC_007` | `LATCH_COUNT_NEGATIVE` | `SyncLatch.new(n)` or `count_down(n)` with `n < 0` or underflow |
-| `ERR_CONC_008` | `BARRIER_ARRIVE_OVERFLOW` | More arrivals than `expected_cnt` or `wait()` after `arrive_and_drop()` |
-| `ERR_CONC_009` | `THREAD_SPAWN_FAILED` | OS thread creation failed (`EAGAIN` / `ENOMEM`) |
-| `ERR_CONC_010` | `OPERATION_TIMED_OUT` | `try_lock_for`, `wait_for`, or `try_acquire_for` deadline elapsed |
+# 11. PLATFORM NOTES
 
-## 4. Thread-Safety, Platform Notes & Parity
-
-- **Platform primitives**: Linux uses `futex(FUTEX_WAIT_BITSET / FUTEX_WAKE)` + `clone3`/`pthread`; Windows uses `WaitOnAddress` + `SRWLOCK`; macOS uses `os_unfair_lock` / `__ulock_wait`. When executing inside an M:N `$routine`, blocking calls yield cooperatively to the `$tc` scheduler instead of blocking the OS carrier thread.
+- **Platform primitives**: Linux uses `futex(FUTEX_WAIT_BITSET / FUTEX_WAKE)` (+ `FUTEX_LOCK_PI` for `priority_inherit`) + `clone3`/`pthread`; Windows uses `WaitOnAddress` + `SRWLOCK` (+ `InitializeConditionVariable`); macOS uses `os_unfair_lock` / `__ulock_wait` (`UL_COMPARE_AND_WAIT`); FreeBSD `_umtx_op`. When executing inside an M:N `$routine`, blocking calls yield cooperatively to the `$tc` scheduler instead of blocking the OS carrier thread.
 - **Memory ownership**: `Thread.spawn` moves captured arguments into the new thread's stack frame; all captures must satisfy `Send`.
+- **x86-64 vs AArch64**: x86-64 `lock`-prefixed RMWs are sequentially consistent already (`Acquire`/`Release` orders cost nothing extra); AArch64 uses `ldaxr`/`stlxr` loops or LSE `casal`/`ldadd*` (v8.1) — `Relaxed` orders use the non-`a`/`l` forms. `ConditionVariable`'s `seq` word is a 32-bit futex so 64-bit futexes (`FUTEX2`) are not required.
+- **Thread naming/affinity/priority**: Linux `pthread_setname_np`, `sched_setaffinity`, `sched_setscheduler`; Windows `SetThreadDescription`, `SetThreadAffinityMask`/`SetThreadGroupAffinity` (processor groups > 64 CPUs handled in `CpuSet`), `SetThreadPriority`; macOS has no hard affinity (`THREAD_AFFINITY_POLICY` is a hint) and QoS classes map `ThreadPriority`.
+- **Containers**: `available_parallelism()` honours cgroup v2 `cpu.max` and cpuset; `hardware_concurrency()` does not.
+
+---
+
+# 12. EXTENDED API REFERENCE: ERRORS, THREAD-SAFETY, PARITY, MIGRATION, TESTS & BENCHMARKS (`$std::concurrency`)
+
+## 12.1 Parity (feature matrix)
 
 | Feature | C11 | C++20 | Python | Rust | Java | Vetra (`$std::concurrency`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Auto-joining thread | – | `std::jthread` | `Thread` | `std::thread::scope` | `Thread` / `ExecutorService` | `JThread` + `StopToken` |
-| Mutex / RWLock | `mtx_t` | `std::mutex`, `shared_mutex` | `threading.Lock`, `RLock` | `std::sync::Mutex`, `RwLock` | `ReentrantLock`, `ReadWriteLock` | `Mutex`, `SharedMutex`, `ScopedLock` |
-| Atomics + wait | `<stdatomic.h>` | `std::atomic::wait` | – | `std::sync::atomic` | `java.util.concurrent.atomic` | `Atomic[T]` + `wait`/`notify_*` |
-| Future / Promise | – | `std::future`, `promise` | `concurrent.futures.Future` | `Future` (`async`) | `CompletableFuture` | `Future[T]`, `Promise[T]` |
-| Latch / Barrier / Sem | – | `<latch>`, `<barrier>`, `<semaphore>` | `threading.Barrier`, `Semaphore` | `tokio::sync::Semaphore` | `CountDownLatch`, `CyclicBarrier` | `SyncLatch`, `SyncBarrier`, `CountingSemaphore` |
+| Thread | `thrd_t` | `std::thread` | `threading.Thread` | `std::thread::spawn` | `Thread` / virtual threads | `Thread` (OS) / `$routine` (virtual) |
+| Auto-joining thread | -- | `std::jthread` | `Thread` + `with` | `std::thread::scope` | `StructuredTaskScope` / `ExecutorService` | `JThread` + `StopToken` / `thread_scope` |
+| Mutex / RWLock | `mtx_t` | `std::mutex`, `shared_mutex` | `threading.Lock`, `RLock` | `std::sync::Mutex`, `RwLock`, `parking_lot` | `ReentrantLock`, `ReadWriteLock`, `StampedLock` | `Mutex`, `SharedMutex`, `Guarded`, `RwGuarded` |
+| Condition variable | `cnd_t` | `std::condition_variable(_any)` | `threading.Condition` | `std::sync::Condvar` | `Condition` / `Object.wait` | `ConditionVariable(Any)` |
+| Atomics + wait | `<stdatomic.h>` | `std::atomic::wait`, `atomic_ref` | -- | `std::sync::atomic` | `java.util.concurrent.atomic`, `VarHandle` | `Atomic[T]` + `wait`/`notify_*`, `AtomicRef` |
+| Future / Promise | -- | `std::future`, `promise`, `async` | `concurrent.futures.Future` | `Future` (`async`), `oneshot` | `CompletableFuture`, `FutureTask` | `Future[T]`, `Promise[T]`, `async` |
+| Latch / Barrier / Sem | -- | `<latch>`, `<barrier>`, `<semaphore>` | `threading.Barrier`, `Semaphore`, `Event` | `Barrier`, `tokio::sync::Semaphore` | `CountDownLatch`, `CyclicBarrier`, `Semaphore`, `Phaser` | `SyncLatch`, `SyncBarrier`, `CountingSemaphore` |
+| Executor | -- | (P2300 `std::execution`, C++26) | `ThreadPoolExecutor` | `rayon::ThreadPool`, `tokio` runtime | `ExecutorService`, `ForkJoinPool` | `ThreadPool`, `ScheduledExecutor` |
+| Thread-local storage | `thread_local` | `thread_local` | `threading.local` | `thread_local!` | `ThreadLocal` | `ThreadLocal`/`RoutineLocal` (`$std::sync`) |
+| Stop token | -- | `std::stop_token` | -- | -- | `Thread.interrupt` | `StopToken`/`CancelToken` |
+| Not provided | `thrd_exit` mid-stack (skips `$drop`) | `std::thread::detach` of non-`'static` captures | GIL, `threading.settrace` (hooks library) | `thread::park` outside `Parker` | `synchronized` monitors, `Thread.stop/suspend` | N-A (see `$std::sync` Not provided list) |
 
-## 5. Test & Benchmark Guidance
+## 12.2 Error enum `ConcError` (`E14400..E14419`)
 
-- **TSan / Loom-style model checking**: run `Mutex`, `SharedMutex`, `RingBuffer`, and `SyncBarrier` tests under Vetra's deterministic scheduler permutation harness (`vetra test --sched-fuzz`) to catch missing `Acquire`/`Release` fences.
-- **Contention benchmark**: measure uncontended `Mutex.lock`/`unlock` (< 15 ns) and 8-thread `SharedMutex` read-heavy (99% read / 1% write) scaling.
+> **PENDING CONVENTION (R2-C6-01)**: overflow band; see the note in [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2 (registry row requested in error document Section 8.12).
+
+```vetra
+@error_band("E14400..E14419")
+$enum: ConcError : u16 {
+    ERR_CONC_NOT_JOINABLE               = 14400,   # Thread.join()/detach() on already joined/detached/moved Thread
+    ERR_CONC_DEADLOCK_WOULD_OCCUR       = 14401,   # join on self, relock of a non-recursive Mutex by its owner, or a lock-order cycle (debug profile)
+    ERR_CONC_BROKEN_PROMISE             = 14402,   # Promise dropped before set_value or set_exception
+    ERR_CONC_FUTURE_ALREADY_RETRIEVED   = 14403,   # Promise.get_future() called more than once
+    ERR_CONC_NO_STATE                   = 14404,   # Future.get()/wait() on an invalid (valid() == false) Future
+    ERR_CONC_SEMAPHORE_COUNT_INVALID    = 14405,   # CountingSemaphore initialised < 0 or release() exceeds LeastMaxValue
+    ERR_CONC_LATCH_COUNT_NEGATIVE       = 14406,   # SyncLatch.new(n) or count_down(n) with n < 0 or underflow
+    ERR_CONC_BARRIER_ARRIVE_OVERFLOW    = 14407,   # more arrivals than expected_cnt or wait() after arrive_and_drop()
+    ERR_CONC_THREAD_SPAWN_FAILED        = 14408,   # OS thread creation failed (EAGAIN / ENOMEM)
+    ERR_CONC_OPERATION_TIMED_OUT        = 14409,   # try_lock_for, wait_for, or try_acquire_for deadline elapsed
+    ERR_CONC_NOT_OWNER                  = 14410,   # unlock of a mutex not held by the caller
+    ERR_CONC_POISONED                   = 14411,   # lock of a poisoned Guarded/Mutex (poison_on_panic) or one orphaned by fork
+    ERR_CONC_CANCELLED                  = 14412,   # CancelToken/StopToken cancelled the wait
+    ERR_CONC_INVALID_ARGUMENT           = 14413,   # zero threads, bad stack size, bad affinity, misaligned AtomicRef, recursion overflow, AVG on integers
+    ERR_CONC_TASK_PANICKED              = 14414,   # thread/task panicked; payload in ConcErrorInfo.payload
+    ERR_CONC_EXECUTOR_SHUTDOWN          = 14415,   # submit after shutdown
+    ERR_CONC_EXECUTOR_REJECTED          = 14416,   # bounded queue saturated and caller_runs is false
+    ERR_CONC_PROMISE_ALREADY_SATISFIED  = 14417,   # set_value/set_exception on an already satisfied Promise
+    ERR_CONC_COLLECTIVE_FAILED          = 14418,   # a collective failed or a peer disappeared; process group unusable
+    ERR_CONC_UNSUPPORTED                = 14419    # priority/affinity/robust feature unavailable on this OS or without privilege
+}
+
+$struct: ConcErrorInfo {
+    $field: ConcError kind;
+    $field: i32 os_code;                  # errno / GetLastError when relevant, else 0
+    $field: Option[PanicPayload] payload; # for ERR_CONC_TASK_PANICKED
+    $field: string detail;
+}
+```
+
+| Legacy ordinal | Variant | Trigger |
+| :--- | :--- | :--- |
+| `ERR_CONC_001` | `ERR_CONC_NOT_JOINABLE` | `Thread.join()` or `detach()` on already joined/detached/moved `Thread` |
+| `ERR_CONC_002` | `ERR_CONC_DEADLOCK_WOULD_OCCUR` | `Thread.join()` called on self (`this_thread_get_id() == self.id`) (and the new mutex cases) |
+| `ERR_CONC_003` | `ERR_CONC_BROKEN_PROMISE` | `Promise` dropped before `set_value` or `set_exception` |
+| `ERR_CONC_004` | `ERR_CONC_FUTURE_ALREADY_RETRIEVED` | `Promise.get_future()` called more than once |
+| `ERR_CONC_005` | `ERR_CONC_NO_STATE` | `Future.get()` / `wait()` called on invalid (`valid() == false`) `Future` |
+| `ERR_CONC_006` | `ERR_CONC_SEMAPHORE_COUNT_INVALID` | `CountingSemaphore` initialized `< 0` or `release()` exceeds `LeastMaxValue` |
+| `ERR_CONC_007` | `ERR_CONC_LATCH_COUNT_NEGATIVE` | `SyncLatch.new(n)` or `count_down(n)` with `n < 0` or underflow |
+| `ERR_CONC_008` | `ERR_CONC_BARRIER_ARRIVE_OVERFLOW` | More arrivals than `expected_cnt` or `wait()` after `arrive_and_drop()` |
+| `ERR_CONC_009` | `ERR_CONC_THREAD_SPAWN_FAILED` | OS thread creation failed (`EAGAIN` / `ENOMEM`) |
+| `ERR_CONC_010` | `ERR_CONC_OPERATION_TIMED_OUT` | `try_lock_for`, `wait_for`, or `try_acquire_for` deadline elapsed |
+| (new) | `ERR_CONC_NOT_OWNER` ... `ERR_CONC_UNSUPPORTED` | see enum comments |
+
+The band is **full** (20 of 20). Relation to `$std::sync`'s `SyncError` (`E13900..E13919`): waits on the **`$std::sync`** primitives complete with `SyncError` (`ERR_SYNC_WAIT_TIMEOUT`, `ERR_SYNC_CANCELLED`); the facades of this library convert them to `ConcError` kinds (`ERR_CONC_OPERATION_TIMED_OUT`, `ERR_CONC_CANCELLED`) through `From[SyncError]`. The `ERR_CONC_NNN` ordinals are names only (error document Section 8.9).
+
+## 12.3 Thread-safety & ownership
+
+| Type | `Send` | `Sync` | Notes |
+| :--- | :-: | :-: | :--- |
+| `Mutex`, `RecursiveMutex`, `TimedMutex`, `SharedMutex`, `ConditionVariable(Any)`, `OnceFlag`, `Atomic*`, `StopSource`, `StopToken`, `SyncLatch`, `SyncBarrier`, `CountingSemaphore`, `ThreadPool` | yes | yes | all methods take `&self` |
+| `Guarded[T]`, `RwGuarded[T]` | iff `T: Send` | iff `T: Send` (Guarded) / `T: Send + Sync` (RwGuarded) | guards are `Send` (may cross `$await`) |
+| `Thread`, `JThread`, `Future[T]`, `Promise[T]`, `PackagedTask` | iff `T: Send` | no | single owner; `SharedFuture[T]` is `Sync` iff `T: Sync` |
+| `LockGuard`, `UniqueLock`, `SharedLock`, `ScopedLock` | yes | no | `$drop` unlocks on whichever routine drops it; migration between routines is fine |
+| `AtomicRef['r, T]` | iff `T: Send` | yes | borrows its target |
+
+## 12.4 Migration: C/C++/Java/Python/Rust -> Vetra
+
+| Source idiom | Vetra equivalent |
+| :--- | :--- |
+| C++ `std::lock_guard lk(m);` | `$var: LockGuard[Mutex] lk <- await LockGuard.acquire(&mut m, None)?;` |
+| C++ `std::scoped_lock l(a, b);` | `await ScopedLock.acquire_all(a, b)?` |
+| C++ `cv.wait(lk, pred);` | `await cv.wait_pred(&mut lk, pred, None, None)?;` |
+| C++ `auto f = std::async(std::launch::async, g);` | `$var: Future[R] f <- async(Launch::Async, g);` |
+| C++ `std::jthread t([](std::stop_token st){...});` | `JThread.spawn($fn(StopToken st) -> void {...})?` |
+| Rust `let m = Mutex::new(0); *m.lock().unwrap() += 1;` | `$var: Guarded[i64] m <- Guarded.new(0); (await m.lock(None, None)?).deref_mut() <- ...;` |
+| Rust `thread::scope(\|s\| { s.spawn(...); });` | `await thread_scope($fn(&ThreadScope s) -> $void { s.spawn(...); })?` |
+| Rust `handle.join().unwrap()` | `await handle.join(None, None)?` (panic -> `ERR_CONC_TASK_PANICKED`) |
+| Java `executor.submit(callable).get()` | `await (pool.submit(task)?).get(None, None)?` |
+| Java `CompletableFuture.supplyAsync(f).thenApply(g)` | `async(Launch::Routine, f).then(g, Launch::Routine)` |
+| Java `ReentrantReadWriteLock` | `SharedMutex` (+ `RecursiveMutex` if re-entrancy is genuinely needed) |
+| Java `synchronized (o) { o.wait(); }` | `Mutex` + `ConditionVariable` (no monitors) |
+| Python `with lock:` | `$var: LockGuard[Mutex] g <- await LockGuard.acquire(&mut lock, None)?;` |
+| Python `ThreadPoolExecutor().map(f, xs)` | `await pool.map(xs, f)?` |
+| PyTorch `dist.all_reduce(t, async_op=True)` | `$var: $handle[Result[$void, ConcError]] h <- backend.all_reduce_preg(t); ... await h;` |
+| PyTorch `dist.all_reduce(t)` | `await backend.all_reduce_preg(t)?` |
+
+## 12.5 Test & Benchmark Guidance
+
+- **TSan / Loom-style model checking**: run `Mutex`, `SharedMutex`, `RingBuffer`, and `SyncBarrier` tests under Vetra's deterministic scheduler permutation harness (`vetra test --sched-fuzz`) to catch missing `Acquire`/`Release` fences; enable `--lock-graph` to detect lock-order inversions.
+- **Contention benchmark**: measure uncontended `Mutex.lock`/`unlock` (< 15 ns) and 8-thread `SharedMutex` read-heavy (99% read / 1% write) scaling; `Guarded` vs `Mutex` overhead must be < 2%.
+- **Stress**: 10^6 `Promise`/`Future` pairs across 16 threads with random drop of either side; no leak, every `Future` completes (value, error or broken promise); 10^5 `JThread` spawn/stop/drop cycles leave no live OS thread.
+- **Cancellation correctness**: every `ASYNC` wait must complete within one scheduling quantum of `CancelToken::cancel`/deadline expiry; assert no waiter remains parked in the `$tc` waiter table afterwards.
 
 ```vetra
 at $env:$path::$default <- "std.concurrency" get { "Mutex", "ScopedLock", "Promise", "Future", "Thread" }
 
-$fn:"transfer_with_scoped_lock"(&mut Mutex from_mtx, &mut Mutex to_mtx, &mut i64 a, &mut i64 b, i64 amt) -> void {
-    $var: ScopedLock guard <- ScopedLock.acquire_all(from_mtx, to_mtx);
+$async $fn:"transfer_with_scoped_lock_checked"(&mut Mutex from_mtx, &mut Mutex to_mtx, &mut i64 a, &mut i64 b, i64 amt) -> Result[$void, ConcError] {
+    $var: ScopedLock guard <- await ScopedLock.acquire_all(from_mtx, to_mtx)?;
     a <- a - amt;
     b <- b + amt;
+    $ret Ok(());
+}
+
+$test: "promise_dropped_breaks_future" {
+    $var: Promise[u64] p <- Promise.new();
+    $var: Future[u64] f <- p.get_future().unwrap();
+    drop(p);
+    assert_eq(f.get(None, None).await_blocking_in_test().unwrap_err(), ConcError::ERR_CONC_BROKEN_PROMISE);
+}
+
+$test: "latch_underflow_is_an_error" {
+    $var: SyncLatch l <- SyncLatch.new(1).unwrap();
+    assert_eq(l.count_down(1).is_ok(), true);
+    assert_eq(l.count_down(1).unwrap_err(), ConcError::ERR_CONC_LATCH_COUNT_NEGATIVE);
+    assert_eq(l.try_wait(), true);
+}
+
+$test: "scoped_lock_ab_ba_never_deadlocks" {
+    $var: Mutex a <- Mutex.new();   $var: Mutex b <- Mutex.new();
+    $var: $list[Thread] ts <- $list.new();
+    for (i in 0..8) {
+        ts.push(Thread.spawn($fn() -> void { for (j in 0..1000) { ScopedLock.acquire_all(&a, &b).await_blocking_in_test().unwrap(); } }).unwrap());
+    }
+    for (t in ts) { t.join(None, None).await_blocking_in_test().unwrap(); }
+}
+
+$bench: "mutex_uncontended_lock_unlock"(iterations: 2_000_000, warmup: 100_000) {
+    $var: Mutex m <- Mutex.new();
+    m.lock(None, None).await_blocking_in_test().unwrap();
+    m.unlock();
 }
 ```

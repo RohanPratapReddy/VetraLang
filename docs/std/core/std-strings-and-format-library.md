@@ -3,6 +3,18 @@
 - **NOTE**: This specification defines the complete Strings & Formatting Standard Library providing C++ Standard Library equivalents for `<string>` (`String` with 23-byte SSO, `WString`, `U8String`, `U16String`, `U32String`), `<string_view>` (`StringView` / `BasicStringView`), `<charconv>` (`to_chars` / `from_chars`), `<format>` (`format`, `format_to`, `vformat`, `Formatter`), and seamless integration with `<regex>` ([`std-regex-library.md`](std-regex-library.md)) and [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (execution model)**: string, view, `charconv` and in-memory `format*` operations are pure-local `COMPUTE` (no blocking, no SYNC-GATE except constant-time zeroization of `$secret` strings, which lives in conventions 12.4). Formatting *to a sink that does I/O* (`print`, `fprintf`, `scan`) is `ASYNC`. Errors: `StrError` (`E13320..E13349`), Section 8.2; the symbolic ids `ERR_STR_001`-`ERR_STR_007` used by the conventions documents are its first members. `$vmem` has six tiers; owned strings default to `$tier2_dram`, aliases per [`containers-and-constants.md`](../../conventions/containers-and-constants.md).
+
+## Table of Contents
+
+1. Architecture & sub-namespace layout
+2. Owned strings & SSO (2.1), relationship to `str` and full `String`/`StringView` method surface (2.2), wide types (2.2.2)
+3. Non-owning views
+4. `charconv` (4), full specification (4.1), `stoi` family (4.1.1)
+5. Formatting engine (5), library API reference (5.1), `printf`/`scanf` family (5.1.1)
+6. State machine
+7. Export & usage
+8. Extended reference: edge cases (8.1), errors (8.2), thread-safety & parity (8.3), migration (8.4), tests (8.5)
 
 ---
 
@@ -20,7 +32,7 @@
 
 # 2. MANAGED OWNED STRINGS & SSO (`$std::strings::owned` — `<string>`)
 
-## 1. Small-String Optimization (SSO) Memory Representation
+## 2.1 Small-String Optimization (SSO) Memory Representation
 Every `String` occupies 24 bytes: strings `<= 23` bytes live inline inside the stack struct without `$vmem` heap allocation; longer strings spill seamlessly to `$vmem.$tier2_dram`.
 
 ```vetra
@@ -46,7 +58,7 @@ $class: "BasicString"[CharT <- char8] {
 
     # Modification & Search
     $fn:"push_back"(CharT ch) -> void;
-    $fn:"pop_back"() -> Option<CharT>;
+    $fn:"pop_back"() -> Option[CharT];
     $fn:"append"(StringView sv) -> &mut BasicString[CharT];
     $fn:"insert"(u64 pos, StringView sv) -> &mut BasicString[CharT];
     $fn:"erase"(u64 pos, u64 count <- npos) -> &mut BasicString[CharT];
@@ -68,11 +80,79 @@ $type: U32String <- BasicString[char32];
 $type: WString   <- BasicString[char16];
 
 # Checked string-to-number parsing
-$fn:"stoi"(StringView s, u32 base <- 10) -> Result[i32, string];
-$fn:"stoll"(StringView s, u32 base <- 10) -> Result[i64, string];
-$fn:"stoul"(StringView s, u32 base <- 10) -> Result[u64, string];
-$fn:"stod"(StringView s) -> Result[f64, string];
+$fn:"stoi"(StringView s, u32 base <- 10) -> Result[i32, StrError];
+$fn:"stoll"(StringView s, u32 base <- 10) -> Result[i64, StrError];
+$fn:"stoul"(StringView s, u32 base <- 10) -> Result[u64, StrError];
+$fn:"stod"(StringView s) -> Result[f64, StrError];
 ```
+
+## 2.2 Relationship to the language-level `str` and the full `String` method surface
+
+> **PENDING CONVENTION (R2-C3-03)**: [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md) 3.1 defines the language string as `$own str` (`{data_ptr, length, capacity, encoding}`, 16-byte minimum capacity, empty string never allocates) and does not mention a small-string optimisation. This library's `String` adds a 23-byte inline representation. Proposed resolution (documented here): `String` is the library name of `$own str` whose descriptor is stored in one of two physical forms (heap `{ptr, len, cap}`, or inline `{bytes[23], len_tag}` in the same 24 bytes, discriminated by the top bit of the last byte); every `str` free function of conventions Section 9 accepts `&String` through deref, and `$own str` values constructed by the compiler for literals/`f""` interpolation use the same representation. C: `char[]` + `malloc`; C++: `std::string` SSO (libstdc++ 15 B, libc++ 22 B, MSVC 15 B); Java: `String` immutable + `StringBuilder`; Python: immutable `str`; Rust: `String` (no SSO, `compact_str` crate provides 24-byte SSO).
+
+Method-call syntax `s.len()` and the free-function form `len(s)` of conventions Section 9 are the same function. Unless a row says otherwise every method is pure-local `COMPUTE`, never blocks, allocates only from `$vmem.$tier2_dram` and reports allocation failure as `ERR_STR_007` (`try_*` forms return it; the plain forms `$panic`). Index arguments are byte offsets and must lie on UTF-8 boundaries for `String`/`StringView` (`CharT == char8`); violating that is `ERR_STR_005` (`$panic` in plain forms, `Result` in `try_*`/`get_*` forms). `npos` (`u64::MAX`) is returned by C++-style `find*` members and corresponds to `None` of the `Option`-returning Rust-style members (`find_opt`).
+
+| Group | Signature (C++ name -> Vetra name) | Returns / errors | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Construct | `String::new()`, `with_capacity(u64)`, `from_literal(str)`, `from_utf8(&[u8]) -> Result[String, Utf8Error]`, `from_utf8_lossy(&[u8]) -> String`, `from_utf16`, `from_utf32`, `repeat(StringView, u64 n)`, `from_chars(char32 c, u64 n)` (`basic_string(n, ch)`), `from_iter[I: Iterator[char32]]` | `Utf8Error { valid_up_to, error_len }` | `O(n)` | `String::from_cstr(&CStr) -> Result[String, Utf8Error]` |
+| Assign | `assign(StringView)`, `assign_chars(c, n)`, `swap(&mut other)`, `clone()`, `take()` (leaves empty) | | `O(n)` / `O(1)` swap | `swap` of two SSO strings copies 24 B |
+| Access | `at(u64 i) -> Result[CharT, StrError]` (`ERR_STR_001`), `index(u64 i)` (`$panic`), `front()`, `back()`, `as_bytes() -> &[u8]`, `as_view()`, `data() -> *const CharT` (not NUL terminated), `c_str() -> Result[CString, NulError]` (allocates), `get_slice(a, b) -> Option[StringView]` | | `O(1)` | no implicit NUL: `c_str()` copies |
+| Size | `len()`, `capacity()`, `empty()`, `max_size()` (`2^63 - 1`), `is_sso_inline()`, `char_count()` (`O(n)` SIMD), `reserve(u64)`, `try_reserve(u64) -> Result[$void, StrError]`, `shrink_to_fit()`, `resize(u64 n, CharT fill)`, `truncate(u64 n)`, `clear()` | `try_reserve` -> `ERR_STR_007` | `O(1)` / `O(n)` | |
+| Append | `push_back(CharT)`, `push(char32)`, `append(StringView)`, `append_chars(c, n)`, `append_range(it)`, `operator+`/`+=` (`concat`), `join(parts, sep)` | amortised `O(1)` per byte | | `+` allocates a new `String`, `+=` appends |
+| Insert/erase | `insert(pos, StringView)`, `insert_char`, `erase(pos, count <- npos)`, `pop_back()`, `remove(pos) -> char32`, `retain(pred)`, `drain(range)`, `replace(pos, count, StringView)`, `replace_all(old, new)`, `replace_n(old, new, n)`, `replace_range` | boundary-checked | `O(n)` | |
+| Search (C++ style) | `find(StringView, pos <- 0)`, `rfind`, `find_first_of(set, pos)`, `find_last_of`, `find_first_not_of`, `find_last_not_of` | `npos` if absent | `O(n + m)` Two-Way; set variants `O(n)` with 256-bit ASCII bitmap or sorted code-point table | |
+| Search (Rust/Python style) | `find_opt -> Option[u64]`, `contains`, `starts_with`, `ends_with`, `count_matches`, `matches`, `match_indices`, `index_of` (Java), `last_index_of` | | | accepts `StringView`, `char32`, predicate |
+| Substring | `substr(pos, count <- npos) -> String` (copies), `view_substr -> StringView` (zero-copy), `split*`, `trim*`, `strip_prefix`, `strip_suffix`, `partition`, `rpartition` (conventions 9.2) | `pos > len` -> `ERR_STR_001` | `O(n)` copy / `O(1)` view | C++ `substr` throws `out_of_range`; Vetra returns `Result` in `try_substr` |
+| Compare | `compare(StringView) -> Ordering`, `==`, `<=>`, `compare_ignore_ascii_case`, `eq_ignore_case`, `ct_eq` (constant time) | bytewise = code-point order | `O(n)` SIMD | locale-free |
+| Case | `to_upper`, `to_lower`, `casefold`, `to_ascii_upper/lower`, `title_case`, `swap_case`, `capitalize` | full Unicode mappings | `O(n)` | Python `str.upper/lower/casefold/title/capitalize/swapcase` |
+| Python-only | `zfill(w)`, `center(w, fill)`, `ljust`, `rjust`, `expandtabs`, `isdigit/isalpha/isalnum/isspace/isupper/islower/isascii/isidentifier/isprintable/isnumeric/isdecimal`, `format_map`, `translate`/`maketrans`, `splitlines(keepends)`, `removeprefix/removesuffix` | | | names follow conventions 9.2 (`pad_start`, `pad_end`, `center`, `zfill`, `strip_prefix`, ...); `is_*` predicates are on `char32` and `all_chars(pred)` |
+| Java-only | `String.valueOf(x)` = `to_string`, `String.join` = `join`, `isBlank`, `strip`, `chars()`, `codePoints()`, `repeat`, `lines()`, `intern()` = `intern()` (conventions 3.4), `StringBuilder.reverse()` = `reverse_graphemes()`, `setLength` = `truncate`/`resize`, `deleteCharAt` = `remove`, `StringJoiner(sep, prefix, suffix)` = `join_with(sep, prefix, suffix)` | | | `String` is already the mutable builder: there is no separate `StringBuilder`/`StringBuffer` |
+| Rust-only | `into_boxed_str`, `leak`, `as_mut_str`, `char_indices`, `bytes`, `escape_debug/default/unicode`, `into_bytes`, `from_utf8_unchecked` (`$unsafe`), `Cow` | | | see `CowStr` below |
+| Numeric | `to_string[Num](Num) -> String` (shortest round-trip floats, base 10), `stoi/stoll/stoul/stoull/stof/stod/stold` (below), `parse[T]() -> Result[T, ParseError]` | | | |
+
+```vetra
+# Copy-on-write string: borrows a view until mutation is needed (Rust Cow<str>, Java String reuse).
+$enum: CowStr {
+    Borrowed(StringView),
+    Owned(String)
+}
+# Methods: into_owned() -> String, to_mut(&mut self) -> &mut String (clones on first call), as_view() -> StringView, is_borrowed() -> bool.
+
+# Worked example: normalise a path only when it needs it (zero allocation on the common case).
+$fn:"normalise_slashes"(StringView p) -> CowStr {
+    if (!p.contains("\\")) { $ret CowStr::Borrowed(p); }
+    $var: String out <- String::with_capacity(p.len());
+    for (c in p.chars()) { out.push(if (c == '\\') { '/' } else { c }); }
+    $ret CowStr::Owned(out);
+}
+```
+
+### 2.2.1 `StringView` full surface
+
+| Signature | Notes |
+| :--- | :--- |
+| `from_str(str)`, `from_bytes(&[u8]) -> Result[StringView, Utf8Error]`, `from_raw_parts(*const CharT, u64)` (`$unsafe`), `new()` (empty) | the view type is `Copy`, 16 bytes |
+| `size()`, `len()`, `empty()`, `at(i) -> Result[CharT, StrError]`, `front()`, `back()`, `data()` | `at` out of range -> `ERR_STR_001` |
+| `remove_prefix(n)`, `remove_suffix(n)`, `swap`, `substr(pos, count) -> Result[StringView, StrError]` | `remove_*` with `n > len` is `$panic` (C++: UB) |
+| `compare`, `==`, `<=>`, `starts_with`, `ends_with`, `contains`, `find`, `rfind`, `find_first_of`, `find_last_of`, `find_first_not_of`, `find_last_not_of` | as `String` |
+| `copy_to(&mut [CharT]) -> u64` (`copy` member) | returns count copied |
+| `to_owned() -> String`, `to_string()`, `chars()`, `bytes()`, `lines()`, `split*`, `trim*` | zero-copy where possible |
+| literal suffix `sv` | `"abc"sv` is not a Vetra literal form; a `str` literal coerces to `StringView` |
+
+Lifetime: a view borrows its source under `$borrow_checker` (`'a`); mutating or dropping the owning `String` while a view is live is a compile error (`E2000` range). Views of `$rodata` literals are `'static`-lifetime (conventions 3.3).
+
+### 2.2.2 Wide string types
+
+| Type | Code unit | Encoding | Converters |
+| :--- | :--- | :--- | :--- |
+| `String`/`U8String` | `char8` | UTF-8 | `to_utf16()`, `to_utf32()` |
+| `U16String` | `char16` | UTF-16 (surrogate pairs) | `to_utf8() -> Result[String, Utf16Error]`, `from_wide_lossy` |
+| `U32String` | `char32` | UTF-32 (scalar values only) | `to_utf8() -> Result[String, Utf32Error]` |
+| `WString` | `char16` | alias of `U16String` on all targets (Vetra fixes `wchar_t` to 16 bits, never platform-dependent) | Windows API bridge in `$std::sys::win` |
+| `CString`/`CStr` | `char8` | NUL-terminated bytes (FFI) | conventions 9.2 |
+
+Conversions are SIMD-validated (`vpshufb`/`tbl`), `O(n)`, and lossless or `Result`-typed; the `_lossy` forms substitute `U+FFFD`. Mixed-width comparison is not provided (convert explicitly).
+
 
 ---
 
@@ -88,7 +168,7 @@ $struct: BasicStringView[CharT <- char8] {
     $fn:"from_str"(str s) -> BasicStringView[CharT];
     $fn:"size"() -> u64;
     $fn:"empty"() -> bool;
-    $fn:"at"(u64 idx) -> Result[CharT, string];
+    $fn:"at"(u64 idx) -> Result[CharT, StrError];
     $fn:"substr"(u64 pos, u64 count <- npos) -> BasicStringView[CharT];
     $fn:"remove_prefix"(u64 n) -> void;
     $fn:"remove_suffix"(u64 n) -> void;
@@ -119,13 +199,14 @@ $enum: CharsFormat : uint8 {
 $struct: ToCharsResult {
     $field: *mut u8 next_ptr;
     $field: bool ok;
-    $field: u16 error_code;            # 0 on success, Errc::ValueTooLarge on truncated buffer
+    $field: u16 error_code;            # 0 on success, E13322 (ERR_STR_002) on truncated buffer
+    $fn:"written"(&self, *const u8 first) -> u64;      # next_ptr - first
 }
 
 $struct: FromCharsResult {
     $field: *const u8 next_ptr;
     $field: bool ok;
-    $field: u16 error_code;            # InvalidArgument or ResultOutOfRange
+    $field: u16 error_code;            # E13324 (ERR_STR_004) syntax or range; E13323 (ERR_STR_003) bad base
 }
 
 $fn:"to_chars_int"[T: Integral](*mut u8 first, *mut u8 last, T value, i32 base <- 10) -> ToCharsResult;
@@ -133,6 +214,38 @@ $fn:"to_chars_float"[F: FloatingPoint](*mut u8 first, *mut u8 last, F value, Cha
 $fn:"from_chars_int"[T: Integral](*const u8 first, *const u8 last, &mut T out_val, i32 base <- 10) -> FromCharsResult;
 $fn:"from_chars_float"[F: FloatingPoint](*const u8 first, *const u8 last, &mut F out_val, CharsFormat fmt <- CharsFormat::General) -> FromCharsResult;
 ```
+
+## 4.1 `charconv` full specification
+
+All `to_chars_*` / `from_chars_*` functions are pure-local `COMPUTE`, allocation-free, locale-independent, reentrant and thread-safe (they touch only the caller's buffer). They never raise: failure is reported in the result struct (`ok == false`, `error_code` = the numeric registry code of the `ERR_STR_*` / `Errc` value, `next_ptr` as specified).
+
+| Function | Accepted types | Output format | Failure |
+| :--- | :--- | :--- | :--- |
+| `to_chars_int[T](first, last, value, base <- 10)` | all signed/unsigned integers incl. `i128/u128`, `char8` as integer, `bool` rejected (compile error, like C++) | `-` sign for negatives, lowercase digits `a-z` for bases `11..36`, no prefix, no padding | buffer too small: `ok == false`, `ERR_STR_002`, `next_ptr == last`; `base` outside `[2, 36]`: `ERR_STR_003` |
+| `to_chars_float[F](first, last, value, fmt <- General, precision <- -1)` | `f16`, `bf16`, `f32`, `f64`, `f128` | no `precision`: **shortest** decimal (Ryu) that round-trips under `from_chars_float`; `General` picks fixed vs scientific by length, `Scientific` is `d.ddde+XX` (at least two exponent digits), `Fixed` has no exponent, `Hex` is `[-]h.hhhp+d` (no `0x` prefix) | `ERR_STR_002`; `NaN` -> `nan`, infinities -> `inf` / `-inf`, `-0.0` -> `-0` (General) |
+| `from_chars_int[T](first, last, &mut out, base <- 10)` | as above | accepts optional leading `-` (signed targets only; unsigned targets reject it), **no** leading `+`, no whitespace, no `0x` prefix, no `_` separators | no digits: `ERR_STR_004` with `next_ptr == first`, `out` untouched; overflow: `ERR_STR_004` (`ResultOutOfRange`), `next_ptr` past the digits, `out` untouched |
+| `from_chars_float[F](first, last, &mut out, fmt <- General)` | floats | optional `-`, digits, `.`, exponent; also `inf`, `infinity`, `nan`, `nan(payload)` (case-insensitive); `Hex` requires no `0x`; correctly rounded to nearest-even (Eisel-Lemire with exact big-integer fallback); denormal results are produced, not flushed | syntax: `ERR_STR_004`; out of range: `out` is left unchanged and `ERR_STR_004` (range) is reported, as in C++ |
+
+Float rendering of the shortest form is the specification used by `format`/`to_string` (conventions 11.1): 17 significant digits are never printed unless needed. Round-trip invariant: for every finite `x` of type `F`, `from_chars_float(to_chars_float(x)) == x` bit-for-bit (including subnormals and `-0.0`).
+
+```vetra
+# Worked example: allocation-free decimal and hex dump of a header into a stack buffer.
+$fn:"render_flow_key"(u64 flow, f64 weight) -> Result[$arr[u8, 64], StrError] {
+    $var: $arr[u8, 64] buf <- [0u8; 64];
+    $var: ToCharsResult r1 <- to_chars_int(&buf[0], &buf[64], flow, 16);
+    if (!r1.ok) { $ret Err(StrError::ERR_STR_002); }
+    $var: u64 n1 <- r1.written(&buf[0]);            # bytes produced = next_ptr - first
+    buf[n1] <- ':' as u8;
+    $var: ToCharsResult r2 <- to_chars_float(&buf[n1 + 1u], &buf[64], weight, CharsFormat::Fixed, 3);
+    if (!r2.ok) { $ret Err(StrError::ERR_STR_002); }
+    $ret Ok(buf);
+}
+```
+
+### 4.1.1 `stoi` family and `parse`
+
+The checked helpers are thin layers over `from_chars_*`: `stoi/stoll/stoul/stoull/stof/stod/stold(StringView s, u32 base <- 10) -> Result[T, StrError]` skip leading ASCII whitespace (C `strto*` parity), accept an optional sign and, for `base == 0`, auto-detect `0x`/`0` prefixes, and require the whole input consumed unless the `_prefix` form (`stoi_prefix -> Result[(i32, u64 consumed), StrError]`) is used. The language-level `parse[T](str)` (conventions 11.2) does **not** skip whitespace; use `parse_trimmed[T]`. Errors map: empty/invalid digit/syntax -> `ERR_STR_004`; overflow -> `ERR_STR_004` with `ParseError.kind == Overflow`.
+
 
 ---
 
@@ -160,8 +273,8 @@ $struct: FormatContext {
 # Extensible user formatting hook (analogous to std::formatter<T>)
 $cls: ($name <- "Formatter")[T] {
     $field: FormatSpec spec;
-    $method: "parse"(StringView spec_str) -> Result[void, string];
-    $method: "format"(&T value, &mut FormatContext ctx) -> Result[void, string];
+    $method: "parse"(StringView spec_str) -> Result[$void, StrError];
+    $method: "format"(&T value, &mut FormatContext ctx) -> Result[$void, StrError];
 }
 
 $fn:"format"(str fmt, *args) -> String;
@@ -185,10 +298,67 @@ $struct: ScanSpec {
     $field: char8  conv_spec;          # 'd','i','u','o','x','f','e','g','c','s','['
 }
 
-$fn:"parse_printf_spec"(StringView spec_str) -> Result[PrintfFormatSpec, string];
-$fn:"parse_scan_spec"(StringView spec_str) -> Result[ScanSpec, string];
-$fn:"sscan"(StringView input_src, str fmt, ...&mut any targets) -> Result[u32, string];
+$fn:"parse_printf_spec"(StringView spec_str) -> Result[PrintfFormatSpec, StrError];
+$fn:"parse_scan_spec"(StringView spec_str) -> Result[ScanSpec, StrError];
+$fn:"sscan"(StringView input_src, str fmt, ...&mut any targets) -> Result[u32, StrError];
 ```
+
+## 5.1 Formatting API reference
+
+The brace mini-language, typed escapes (`\d \f \c \s \u \j`), `f"..."` literals and the `Display`/`Debug` traits are specified in [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md) Sections 1 and 11; this section specifies the library entry points. Execution class: pure-local `COMPUTE` into an in-memory sink; a sink that performs I/O (`print`, `write` to a file/socket writer) is `ASYNC` and returns `$handle[Result[$void, IoError]]` (the in-memory `format*` family never suspends). Argument count and types are checked at compile time when the format string is a literal (`E1000` range); a dynamically built format string is checked at run time and reports `ERR_STR_006`.
+
+| Function | Signature | Returns | Notes |
+| :--- | :--- | :--- | :--- |
+| `format` | `format(str fmt, *args) -> String` | owned string; capacity pre-sized from `formatted_size` when cheap | `std::format`, Python `str.format`, Rust `format!`, Java `String.format` |
+| `format_to` | `format_to[Out: OutputIterator[char8]](Out out, str fmt, *args) -> Out` | iterator past the last byte | no allocation unless `out` allocates |
+| `format_to_n` | `format_to_n(&mut [u8] buf, str fmt, *args) -> FormatToNResult { out_len: u64, truncated: bool }` | writes at most `buf.len()` bytes, never splits a code point | `snprintf` parity; truncation at a scalar boundary |
+| `formatted_size` | `formatted_size(str fmt, *args) -> u64` | exact byte count | `std::formatted_size`, `_scprintf` |
+| `vformat`, `vformat_to` | `vformat(StringView fmt, FormatArgs args) -> Result[String, StrError]` | dynamic format string; `ERR_STR_006` on mismatch | `FormatArgs` built by `make_format_args(*args)` (type-erased, borrows the arguments) |
+| `print`, `println`, `eprint`, `eprintln` | `print(str fmt, *args) -> $handle[Result[$void, IoError]]` | ASYNC to stdout/stderr | line-buffered when attached to a terminal; `$std::io` owns the sink |
+| `write_fmt` | `Writer::write_fmt(&mut self, str fmt, *args)` (`Writer` is `$std::io::Writer`) | | Rust `write!` |
+| `to_string` | `to_string[T: Display](T v) -> String` | | shortest round-trip floats |
+| `format_debug` | `format_debug[T: Debug](&T v, bool pretty) -> String` | `{:?}` / `{:#?}` | |
+| `padded` | `padded(StringView s, u32 width, char32 fill, Align a) -> String` | display-column aware | Python `str.ljust/rjust/center`, Java `%-10s` |
+| (error payload) | `ERR_STR_006` carries `FormatError { byte_offset, argument_index, reason }` | | |
+
+```vetra
+$struct: FormatToNResult { $field: u64 out_len; $field: bool truncated; }
+$struct: FormatError { $field: u64 byte_offset; $field: u32 argument_index; $field: str reason; }
+```
+
+`Formatter[T]` contract (user types): `parse(spec_str)` runs once per placeholder, at compile time when the literal is known (the parsed `FormatSpec` is baked into the call site), `format(&T, &mut FormatContext)` writes through `ctx.write_str`/`ctx.write_char`/`ctx.pad_integral`/`ctx.pad`; it must not retain `ctx`. `Formatter` implementations are `Send + Sync` (stateless after `parse`). `@derive(Debug)` generates a `Formatter` printing `Name { field: value, .. }`, `#` pretty-printing with 4-space indentation and a trailing comma.
+
+| Spec feature | Mini-language form | Library-level equivalent |
+| :--- | :--- | :--- |
+| fill/align/sign/`#`/`0`/width/precision/type | conventions 11.1 | `FormatSpec` struct (above) |
+| dynamic width/precision | `{:>w$.p$}`, `{:>1$}`, `{:.*}` | arguments of type `u64` |
+| named arguments | `{host}`, `{0}` | `format("{host}:{port}", host: h, port: p)` (named trailing args) |
+| inline expression | `f"{a + b:>8}"` | compile-time parsed; not available for dynamic strings |
+| locale grouping | `{:L}` (C++), `{:,}` (Python) | `{:,}` inserts `,` every 3 digits with no locale; locale-aware grouping only through `$std::locale::Formatter` (`{:L}`) |
+| range formatting (C++23) | `{:n}`, `{::x}` | `{:n}` prints a container without brackets, the element spec follows the second colon: `format("{:n:#04x}", bytes)` |
+| escape in debug | `{:?}` | `escape_debug` |
+| chrono | `{:%Y-%m-%d}` | `$std::time` registers `Formatter[DateTime]` |
+
+### 5.1.1 `printf` and `scanf` family
+
+| C function | Vetra | Notes |
+| :--- | :--- | :--- |
+| `printf`, `fprintf`, `sprintf`, `snprintf`, `vprintf`, `vsnprintf`, `dprintf` | `printf(str fmt, *args)`, `fprintf(&mut Writer, ...)`, `snprintf(&mut [u8], str fmt, *args) -> Result[u64, StrError]` (returns the would-be length), `vsnprintf`; `sprintf` is **not provided** (no bounded form) | `fmt` is parsed by `parse_printf_spec`: flags `-+ #0`, width/`*`, precision/`.*`, length modifiers `hh h l ll j z t L` (accepted and checked against the argument type), conversions `d i u o x X f F e E g G a A c s p %`; `%n` is rejected (`ERR_STR_006`) |
+| `scanf`, `fscanf`, `sscanf`, `vsscanf` | `sscan(StringView, str fmt, ...&mut any targets) -> Result[u32, StrError]`, `scan` (stdin, ASYNC), `fscan(&mut Reader, ...)` (ASYNC) | `%*d` suppression (`ScanSpec.suppress_assign`), mandatory max width for `%s`/`%[`, scansets, `%n` (chars consumed) allowed in scan only; returns the number of assigned targets, or the `Err` before any assignment |
+| `strtol/strtoul/strtod/atoi/atof` | `stoi_prefix`, `stoul`, `stod`; `atoi`/`atof` not provided (no error reporting) | 4.1.1 |
+| `strerror`, `perror` | `Errc::message()` ([`std-errors-and-exceptions-library.md`](std-errors-and-exceptions-library.md)) | |
+
+```vetra
+# Worked example: bounded-width scan and formatted echo of a "host:port" pair.
+$fn:"parse_endpoint"(StringView line) -> Result[(String, u16), StrError] {
+    $var: $arr[u8, 64] host_buf <- [0u8; 64];
+    $var: u32 port <- 0u32;
+    $var: u32 got <- sscan(line, "%63[^:]:%u", &mut host_buf, &mut port)?;
+    if (got != 2u32 || port > 65535u32) { $ret Err(StrError::ERR_STR_004); }
+    $ret Ok((String::from_utf8(&host_buf[0..cstr_len(&host_buf)])?, port as u16));
+}
+```
+
 
 ---
 
@@ -235,8 +405,8 @@ $stmac: ($name <- "string_sso_and_format_fsm"; $model <- "finite-state-machines"
 ```vetra
 $export: {
     $const: { npos },
-    $enum:  { CharsFormat },
-    $struct: { BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, PrintfFormatSpec, ScanSpec, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error, $state_str_charconv_ok, $state_str_shrunk_sso },
+    $enum:  { CharsFormat, StrError, CowStr },
+    $struct: { FormatToNResult, BasicStringView, StringView, ToCharsResult, FromCharsResult, FormatSpec, FormatContext, PrintfFormatSpec, ScanSpec, $state_str_sso_inline, $state_str_heap_buffer, $state_str_view_borrowing, $state_str_format_error, $state_str_charconv_ok, $state_str_shrunk_sso },
     $obj:   { BasicString, String, U8String, U16String, U32String, WString, Formatter },
     $fn:    { stoi, stoll, stoul, stod, to_chars_int, to_chars_float, from_chars_int, from_chars_float, format, format_to, formatted_size, vformat, parse_printf_spec, parse_scan_spec, sscan },
     $stmac: { string_sso_and_format_fsm }
@@ -258,7 +428,7 @@ $fn:"format_telemetry_line"(i64 node_id, f64 ratio) -> String {
 
 # 8. EXTENDED API REFERENCE: SSO INVARIANTS, ERRORS, SAFETY & PARITY (`$std::strings`)
 
-## 1. UTF-8, SSO & `charconv` Edge Cases
+## 8.1 UTF-8, SSO & `charconv` Edge Cases
 
 - **23-byte SSO layout**: `String` (`24 B`) stores strings with `len <= 23` inline in stack/struct memory (`is_sso_inline() == true`), incurring zero `$vmem` heap allocations. Calling `shrink_to_fit()` on a heap-allocated `String` whose `len() <= 23` demotes it back to inline SSO.
 - **Byte vs Codepoint indexing**: `len()` and `substr(pos, count)` operate in `CharT` units (bytes for `String`); `String` maintains valid UTF-8 invariant on `format` / `from_literal` and traps on mid-codepoint slicing in `debug` profile (`ERR_STR_005`).
@@ -268,19 +438,45 @@ $fn:"format_telemetry_line"(i64 node_id, f64 ratio) -> String {
   - `to_chars_float` (Ryū) produces the shortest decimal string that round-trips back to the exact IEEE-754 bit pattern under `from_chars_float` (Eisel-Lemire).
 - **`stoi` / `stoll` / `stod`**: skip leading whitespace, accept `base == 0` auto-detection (`0x`, `0`), and return `Err` on overflow or unparsed trailing characters.
 
-## 2. Error Codes (`ERR_STR_001`–`ERR_STR_007`)
+## 8.2 Error codes (`StrError`)
 
-| Code | Name | Trigger |
-| :--- | :--- | :--- |
-| `ERR_STR_001` | `INDEX_OUT_OF_BOUNDS` | `StringView.at(idx)` or `substr(pos, ...)` with `pos > len` |
-| `ERR_STR_002` | `BUFFER_TOO_SMALL` | `to_chars_*` destination `[first, last)` cannot hold output |
-| `ERR_STR_003` | `INVALID_BASE` | `base < 2` or `base > 36` in `to_chars_int` / `from_chars_int` |
-| `ERR_STR_004` | `PARSE_OVERFLOW_OR_SYNTAX` | `from_chars_*` or `stoi`/`stod` invalid digits or numeric out-of-range |
-| `ERR_STR_005` | `INVALID_UTF8_BOUNDARY` | Slice/insert splits a multi-byte UTF-8 scalar value |
-| `ERR_STR_006` | `FORMAT_SPEC_INVALID` | Malformed `{...}` or `%` format specifier or argument type mismatch |
-| `ERR_STR_007` | `ALLOCATION_FAILED` | `$vmem.$tier2_dram` string buffer growth exceeded available memory |
+The `ERR_STR_001`-`ERR_STR_007` identifiers are referenced by [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md); they are kept verbatim as the members of the registered enum below (band `E13320..E13349`, core-std block; registry row logged as `R2-C3-01`), with additional variants numbered from `ERR_STR_008`.
 
-## 3. Thread-Safety, Memory Ownership & Parity
+```vetra
+@error_band("E13320..E13349")
+$enum: StrError : u16 {
+    ERR_STR_001 = 13321,   # INDEX_OUT_OF_BOUNDS
+    ERR_STR_002 = 13322,   # BUFFER_TOO_SMALL
+    ERR_STR_003 = 13323,   # INVALID_BASE
+    ERR_STR_004 = 13324,   # PARSE_OVERFLOW_OR_SYNTAX
+    ERR_STR_005 = 13325,   # INVALID_UTF8_BOUNDARY
+    ERR_STR_006 = 13326,   # FORMAT_SPEC_INVALID
+    ERR_STR_007 = 13327,   # ALLOCATION_FAILED
+    ERR_STR_008 = 13328,   # INVALID_UTF8 (from_utf8 on ill-formed input)
+    ERR_STR_009 = 13329,   # NUL_IN_CSTRING
+    ERR_STR_010 = 13330,   # FORMAT_ARG_COUNT_MISMATCH (dynamic format string)
+    ERR_STR_011 = 13331,   # FORMAT_ARG_TYPE_MISMATCH (dynamic format string)
+    ERR_STR_012 = 13332    # SCAN_MATCH_FAILURE / input exhausted before first assignment
+}
+```
+
+(`Utf8Error`, `ParseError`, `NulError`, `FormatError` are structs inside `Result`; `error_id` equals `"E"` + the code.)
+
+| Id | Name | Trigger | Returns or panics |
+| :--- | :--- | :--- | :--- |
+| `ERR_STR_001` | `INDEX_OUT_OF_BOUNDS` | `StringView.at`, `substr(pos > len)`, `String.at` | `Result` (`try_*`/`at`); `index`/`[]` `$panic` |
+| `ERR_STR_002` | `BUFFER_TOO_SMALL` | `to_chars_*`, `format_to_n` (flag), `snprintf` | result struct / `Result` |
+| `ERR_STR_003` | `INVALID_BASE` | `base < 2` or `> 36` | result struct / `Result` |
+| `ERR_STR_004` | `PARSE_OVERFLOW_OR_SYNTAX` | `from_chars_*`, `stoi`, `parse`, `sscan` | result struct / `Result` |
+| `ERR_STR_005` | `INVALID_UTF8_BOUNDARY` | slice/insert/erase splitting a scalar | `$panic` (plain) / `Result` (`get_*`, `try_*`) |
+| `ERR_STR_006` | `FORMAT_SPEC_INVALID` | malformed placeholder, `%n` in printf | `Result` (dynamic), compile error (literal) |
+| `ERR_STR_007` | `ALLOCATION_FAILED` | growth beyond available `$vmem` or `2^63 - 1` | `try_*` returns; plain `$panic` |
+| `ERR_STR_008` | `INVALID_UTF8` | `String::from_utf8` on bad bytes | `Result[String, Utf8Error]` carries `valid_up_to` |
+| `ERR_STR_009` | `NUL_IN_CSTRING` | `c_str()`/`to_cstr` on a string containing `\0` | `Result` |
+| `ERR_STR_010`, `ERR_STR_011` | arg count / type mismatch | `vformat` | `Result` |
+| `ERR_STR_012` | `SCAN_MATCH_FAILURE` | `sscan` before the first assignment | `Result` |
+
+## 8.3 Thread-Safety, Memory Ownership & Parity
 
 - **Thread-safety**: `String` and `StringView` are `Send + Sync` for shared `&self` reads; `StringView` borrows its backing buffer under `$borrow_checker` lifetime `'a` so dangling views after `String` mutation/drop are rejected at compile time.
 
@@ -293,3 +489,84 @@ $fn:"format_telemetry_line"(i64 node_id, f64 ratio) -> String {
 
 - **Test guidance**: round-trip test `from_chars_float(to_chars_float(x)) == x` across 10⁶ finite `f32`/`f64` values including subnormals, `-0.0`, `Inf`, and `NaN`; test SSO boundary at lengths `22, 23, 24, 25`.
 
+## 8.4 Migration table: C / C++ / Java / Python / Rust to Vetra
+
+| Upstream | Symbol | Vetra | Status |
+| :--- | :--- | :--- | :--- |
+| C `<string.h>` | `strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcoll strxfrm strchr strrchr strstr strspn strcspn strpbrk strtok strdup memcpy memmove memset memcmp memchr strerror` | conventions 13.2 table: `len`, `String`/`StringView` ops, `find`, `span`/`cspan`, `find_any_of`, `split`; `memcpy`-family in [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md); `strcpy`/`strcat`/`strtok`/`sprintf` not provided (unbounded / hidden state) | mapped / N-A |
+| C `<ctype.h>`, `<wchar.h>`, `<uchar.h>` | `isalpha isdigit isspace toupper tolower`, `wcs*`, `mbrtoc8/16/32`, `c8rtomb` | `char32` predicates (conventions 2.3), `WString`, `String::from_utf16`, `to_utf8/16/32` | mapped |
+| C `<stdlib.h>` / `<stdio.h>` | `atoi atol atof strtol strtoul strtod`, `printf` family, `scanf` family | 4.1.1, 5.1.1 | covered |
+| C++ `<string>` | `basic_string` (all members), `operator""s`, `std::to_string`, `stoi..stold`, `std::pmr::string` | 2.2 table (`pmr::string` = `String` with an allocator parameter `String[A]`) | covered |
+| C++ `<string_view>` | `basic_string_view` (all members), `operator""sv` | 2.2.1 (literal suffix N-A, coerces) | covered |
+| C++ `<charconv>` | `to_chars`, `from_chars`, `chars_format`, `to_chars_result`, `from_chars_result` | 4, 4.1 | covered |
+| C++ `<format>` / `<print>` | `format`, `format_to`, `format_to_n`, `formatted_size`, `vformat`, `vformat_to`, `formatter<T>`, `format_args`, `make_format_args`, `basic_format_context`, `print`, `println`, range/tuple/chrono formatters | 5, 5.1 | covered / added |
+| C++ `<locale>`/`<codecvt>`/iostreams | `locale`, `facets`, `codecvt` (deprecated), `ostringstream`/`istringstream` | N-A in core strings: locale in `$std::locale`; string streams: `String` + `Writer` over `Vec[u8]` ([`std-streams-library.md`](std-streams-library.md)) | N-A (reason) |
+| Java `String` | `length charAt codePointAt substring indexOf lastIndexOf contains startsWith endsWith replace replaceAll split join strip trim isEmpty isBlank repeat lines chars codePoints compareTo equalsIgnoreCase toUpperCase toLowerCase format formatted valueOf matches intern getBytes new String(bytes, charset)` | 2.2 and conventions 9; `getBytes`/`new String(bytes, cs)` = `encode`/`decode` ([`std-encoding-library.md`](std-encoding-library.md)); `charAt` is N-A as `O(1)` code-unit access (UTF-8): use `at` (byte) or `nth_char` (`O(n)`) | covered |
+| Java `StringBuilder`/`StringBuffer`/`StringJoiner`/`Formatter`/`MessageFormat`/`Scanner` | | `String` as builder, `join_with`, `format`, `sscan`/`$std::io` line readers; `MessageFormat` choice/plural forms in `$std::locale` | covered / N-A |
+| Python `str` | all methods (`capitalize casefold center count encode endswith expandtabs find format format_map index isalnum..isupper join ljust lower lstrip maketrans partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill`) | conventions 9.2 + 2.2 table | covered |
+| Python `string`, `textwrap`, `shlex`, `fnmatch`, `difflib`, `unicodedata` | `ascii_letters`, `Template`, `wrap/dedent/fill`, `split`, `fnmatch`, `SequenceMatcher`, `normalize/category/name` | `$std::text` (wrap/dedent/diff), `nfc/nfd/nfkc/nfkd` (conventions 10); `string.Template` -> typed `format` | cross-linked / N-A |
+| Rust `String`/`&str` | all inherent methods listed in the 2.2 table; `ToString`, `FromStr`, `Display`, `Debug`, `write!`, `format_args!`, `char::to_digit/from_digit` | 2.2, 4.1, 5.1 | covered |
+| Rust crates | `itoa`, `ryu`, `lexical-core`, `compact_str`, `smol_str`, `beef` (Cow), `bstr`, `unicode-width`, `unicode-segmentation` | `to_chars_int`, `to_chars_float`, `from_chars_*`, SSO `String`, `CowStr`, `StringView` over bytes (`bstr` N-A: `&[u8]` ops in `$std::bytes`), conventions 10.4 | covered |
+
+## 8.5 Tests and benchmarks
+
+```vetra
+$test: "sso_boundary_22_23_24_25" {
+    for (n in [22u64, 23u64, 24u64, 25u64]) {
+        $var: String s <- String::repeat("a", n);
+        $assert(s.len() == n);
+        $assert(s.is_sso_inline() == (n <= 23u));
+    }
+    $var: String h <- String::repeat("a", 64u);
+    h.truncate(10u); h.shrink_to_fit();
+    $assert(h.is_sso_inline());
+}
+
+$test: "float_roundtrip_shortest" {
+    for (bits in [0x0000000000000001u64, 0x8000000000000000u64, 0x7FEFFFFFFFFFFFFFu64, 0x3FF0000000000001u64, 0x3FB999999999999Au64]) {
+        $var: f64 x <- f64::from_bits(bits);
+        $var: $arr[u8, 40] buf <- [0u8; 40];
+        $var: ToCharsResult r <- to_chars_float(&buf[0], &buf[40], x);
+        $assert(r.ok);
+        $var: f64 y <- 0.0f64;
+        $var: FromCharsResult p <- from_chars_float(&buf[0], r.next_ptr, &mut y);
+        $assert(p.ok && y.to_bits() == x.to_bits());
+    }
+}
+
+$test: "from_chars_rejects_plus_and_whitespace" {
+    $var: i32 v <- 7i32;
+    $var: $arr[u8, 3] txt <- [0x2Bu8, 0x31u8, 0x32u8];             # "+12"
+    $var: FromCharsResult r <- from_chars_int(&txt[0], &txt[3], &mut v, 10);
+    $assert(!r.ok && v == 7i32);
+}
+
+$test: "mid_codepoint_slice_is_error" {
+    $var: String s <- String::from_literal("h\U{00E9}llo");           # 'e acute' = 2 bytes
+    $assert(s.get_slice(1u, 2u).is_none());
+    $assert(s.try_substr(2u, 1u).is_err());
+}
+
+$test: "format_to_n_truncates_on_scalar_boundary" {
+    $var: $arr[u8, 4] buf <- [0u8; 4];
+    $var: FormatToNResult r <- format_to_n(&mut buf, "{}", "a\U{00E9}\U{00E9}");   # needs 5 bytes
+    $assert(r.truncated && r.out_len == 3u);
+}
+
+$bench: "to_chars_f64_shortest_1m"(iterations: 50, warmup: 5) {
+    $var: $arr[u8, 32] buf <- [0u8; 32];
+    $var: u64 acc <- 0u;
+    for (i in 0..1000000u) {
+        $var: ToCharsResult r <- to_chars_float(&buf[0], &buf[32], (i as f64) * 0.1f64);
+        acc <- acc + r.written(&buf[0]);
+    }
+    black_box(acc);
+}
+
+$bench: "string_find_two_way_1mib"(iterations: 100, warmup: 5) {
+    $var: String hay <- String::repeat("abcdefghij", 104858u);
+    black_box(hay.find("jabcdefghiX", 0u));
+}
+```
+
+Additional guidance: fuzz `from_utf8`, `from_chars_*`, `vformat` and `sscan` with arbitrary bytes (no panics, no OOB, `Err` or valid result only); run the Ryu/Eisel-Lemire parity test against a bignum reference for `10^6` random bit patterns per float width; differential-test `String` against a `Vector[u8]` oracle for random edit scripts (insert/erase/replace at valid boundaries) including SSO transitions at `23 <-> 24` bytes.

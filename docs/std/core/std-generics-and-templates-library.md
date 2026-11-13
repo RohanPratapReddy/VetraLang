@@ -3,6 +3,24 @@
 - **NOTE**: This specification defines the complete, exhaustive, end-to-end **Generics & Templates Standard Library** (`$std::generics`, aliased as `$std::templates`, `$default` scope). It governs parameter syntax (type, const/NTTP, lifetime, template-template, GATs), creation across every language construct (`$fn`, `$struct`, `$cls`, `$enum`, `$trait`, `$routine`, `$chan`, `$stmac`), `$where` / `$requires` constraints & subsumption, specialization, `if $comptime`, variadic parameter packs & fold expressions, `$template` / `$build` AST synthesis, CRTP/mixins, expression templates, monomorphization vs `dyn Trait` dispatch, variance/`PhantomData`, compile-time `TypeList` metaprogramming, and production usage patterns. For **`$std::future`, `$std::annotations`, `$std::typing`, and `$std::types`**, see [`std-future-typing-annotations-library.md`](std-future-typing-annotations-library.md).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (round 2)**: this document is the **defining site** of the generic-parameter surface (`[T, N: usize, Container[_]]`, `$spec`, `$template`, variadics, `TypeList`, `dyn` dispatch) that the conventions delegate here ([`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) Section 12; [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) maps `where`/`requires` to "bounds in the parameter list and `$concepts`"). The diagnostics are the typed `$enum` `GenericsError` (Section 14.2, band `E14440..E14459`; the former ordinals `ERR_GEN_001`..`ERR_GEN_008` are documented aliases). Generics are a **compile-time** feature: every construct here is evaluated by the compiler (`COMPUTE` at build time); the only run-time artefacts are monomorphised code and `dyn` vtables, which are plain `COMPUTE` calls (Section 1.2). Constructs that the conventions do not define verbatim carry a `PENDING CONVENTION` marker (`R2-C6-04`, `R2-C6-05`).
+
+## Table of contents
+
+1. Architecture & generic compilation model (dual dispatch, execution model)
+2. Generic parameter kinds & syntax (parameter rules, inference, defaults, const generics)
+3. Creating generic entities across Vetra (functions, closures, structs, classes, enums, traits, aliases, async, coherence)
+4. Constraints, `$where`, `$requires`, concepts, auto traits & subsumption
+5. Specialization, `if $comptime` & instantiation control
+6. Variadic generics, parameter packs & fold expressions
+7. `$template` AST blueprints, CRTP, mixins & expression templates
+8. Type erasure (`dyn Trait`), variance & binary-bloat prevention
+9. Compile-time `TypeList` algorithms, meta-functions & diagnostics
+10. End-to-end generic usage cookbook
+11. Formal state machines (`$stmac`)
+12. Compile-time template monomorphization pipeline (`$pl`)
+13. Complete export declarations (`$export`)
+14. Extended API reference: object safety, errors, monomorphization, parity, migration & tests
 
 ---
 
@@ -21,9 +39,21 @@ Vetra pairs zero-overhead static monomorphization with controlled polymorphic ty
 | **`$std::generics::dispatch`** | `$@ Monomorph`, `$@ PolymorphThin`, `dyn Trait` vtables, Variance | Codegen & Object-Safety Check | `.rodata` vtable + compact 2-word fat ptr |
 | **`$std::generics::meta`** | `TypeList[Ts...]`, `TypeName`, `TypeHash`, `$static_assert`, Diagnostics | `$comptime` VM Evaluator | Zero runtime bytes unless inspected |
 
-## 1. Dual Dispatch Model (`$monomorph` vs `$dyn_dispatch`)
+## 1.1 Dual Dispatch Model (`$monomorph` vs `$dyn_dispatch`)
 1. **Static Monomorphization (Default)**: Generic instantiations `Vector[float32]` and `Vector[uint64]` emit distinct machine code specialized to exact SIMD register widths and alignment guarantees.
 2. **Dynamic Existential Dispatch (`dyn Trait`)**: Values implementing trait interfaces can be erased behind `(data_ptr, vtable_ptr)` fat pointers when heterogeneous runtime collections or compact code footprint are preferred.
+
+## 1.2 Execution model (Hyper-Async interplay)
+
+| Phase | What runs | Class |
+| :--- | :--- | :-: |
+| Parsing, constraint solving, specialization selection, monomorphization, `$comptime` evaluation, `$template` expansion, `TypeList` algorithms | inside `vetrac` ([`compilation-engine.md`](../../engines/compilation-engine.md)); pure, deterministic, terminates under the instantiation limit (`ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT`) | build-time `COMPUTE` |
+| Calls through a generic function after monomorphization | ordinary direct calls; zero overhead | `COMPUTE` |
+| Calls through `dyn Trait` | one indirect call through `vtable[i]` (`call [rax+8*i]` on x86-64, `ldr`+`blr` on AArch64); no allocation, no lock | `COMPUTE` |
+| Generic `$async $fn[T]`, `$routine[T]`, `$chan[T]` | the generic part is erased at compile time; each instantiation is an independent async function returning `$handle[R]` | `ASYNC` per instantiation |
+| `$comptime` code | may not `$await`, `$yield`, perform I/O, read the clock or call non-`$comptime` functions (compile error); it runs on the compiler's evaluator, never on a routine | build-time only |
+
+There is **no** `SYNC-GATE` in this library. Generic code is `Send`/`Sync`-polymorphic: auto-trait bounds propagate structurally (Section 4.3), so a generic `$routine[T]` spawned onto another worker requires `T: Send` and the compiler reports a missing bound at the instantiation site.
 
 ---
 
@@ -67,13 +97,25 @@ FixedRing[float64, 128] sensor_ring = FixedRing[_, 128]::new();
 Vector[int32] vec_out = collect_into[Vector, _, int32](sensor_ring.iter());
 ```
 
+## 2.1 Parameter rules (normative)
+
+1. **Order** in one parameter list: lifetimes first, then type/template-template/const parameters in any order, then at most one trailing pack (`Args...`). A defaulted parameter must not precede a non-defaulted one (`ERR_GEN_DEFAULT_PARAM_ORDER`), except that a pack may follow defaults.
+2. **Const (non-type) parameter types** are restricted to types with structural equality known at compile time: all integer types, `bool`, `char`, `char32`, fieldless/`$enum` types, and `$struct`s whose fields are all of these types and which `$derive(Eq)` (C++20 structural types). `f32`/`f64`, `str`, pointers and references are **not** allowed (`ERR_GEN_CONST_PARAM_TYPE_INVALID`); float-valued behaviour is obtained with a `$const` of the instantiation instead (C++ allows `double` NTTP since C++20; Rust forbids it: Vetra follows Rust to keep type identity decidable).
+3. **Const arguments** must be `$comptime`-evaluable. A const-expression in argument position is written in braces when it is not a literal or a single identifier: `FixedRing[u8, {N * 2}]` (Rust's `{ N * 2 }` rule). Two instantiations are the same type iff their evaluated const arguments are equal.
+4. **Inference**: `_` asks the compiler to infer an argument from the call/initialiser context (Hindley-Milner-style unification within one function body; never across function boundaries, never from the return type of a *later* statement). A parameter that remains unconstrained is `ERR_GEN_CANNOT_INFER` with the unresolved parameter list in the diagnostic. Default arguments are used only when inference leaves a parameter unconstrained **and** a default exists; defaults never override an inferred value.
+5. **Explicit arguments** (`f[A, B](...)`): may be a prefix of the list; the rest are inferred or defaulted.
+6. **Lifetime parameters** follow the lifetime section of [`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) (elision rules apply to `$fn`/`$mtd` signatures; struct fields must name them).
+7. **Higher-kinded parameters** `C[_]`, `C[_, _]` accept any generic type constructor of matching arity, including partially applied aliases (`$type: Map1[V] <- HashMap[str, V]`).
+8. **Scope**: a generic parameter is visible in the signature, bounds and body of its declaration only; shadowing an outer parameter is a lint (`L_SHADOWED_GENERIC`).
+9. **Identity**: `Vector[i32]` declared in two packages is the same type; instantiation happens once per program per distinct argument tuple (deduplicated at link time, COMDAT-style).
+
 ---
 
 # 3. CREATING GENERIC ENTITIES ACROSS VETRA (`$std::generics::creation`)
 
 Every core language construct natively supports `[...]` generic parameterization:
 
-## 1. Generic Functions, Methods & Generic Closures
+## 3.1 Generic Functions, Methods & Generic Closures
 ```vetra
 $fn:"swap_pair"[A, B]((A, B) p) -> (B, A) {
     $ret (p.1, p.0);
@@ -87,7 +129,7 @@ $var generic_clamp = [T: TotallyOrdered](T val, T lo, T hi) -> T {
 };
 ```
 
-## 2. Generic Structs, Classes (`$cls`), Enums (`$enum`) & Blanket Trait Impls (`$trait`)
+## 3.2 Generic Structs, Classes (`$cls`), Enums (`$enum`) & Blanket Trait Impls (`$trait`)
 ```vetra
 # Generic Class with $attr, $build constructor, and $method
 $cls: ($name <- "BoundedCache"[K: Hash + Eq, V, MAX_CAP: usize]) {
@@ -121,7 +163,7 @@ $impl[T: Debug + Clone]: PrintableClone for T {
 }
 ```
 
-## 3. Generic Multi-Scale Routines, Channels & State Machines (`$stmac`)
+## 3.3 Generic Multi-Scale Routines, Channels & State Machines (`$stmac`)
 - **Strict Invariant**: Parameterized state machines instantiate every individual state strictly as an individual `$struct: $state_*`.
 
 ```vetra
@@ -139,7 +181,46 @@ $micro_routine: "generic_stage_worker"[InT: Send, OutT: Send, F: Fn(InT) -> OutT
 
 ---
 
+## 3.4 Generic aliases, constants, async functions, associated items and trait coherence
+
+```vetra
+# Generic type alias and generic constant
+$type: Pair[T]            <- (T, T);
+$type: ByteRing[N: usize] <- FixedRing[u8, N];
+$const: usize CACHE_LINE_WORDS[T] <- 64u / size_of[T]();        # a parameterised constant: one value per instantiation, folded at compile time
+
+# Generic async function: each instantiation returns its own $handle[R]
+$async $fn:"fetch_all"[K: Hash + Eq, V: Send](&[K] keys, Fn[$handle[V](K)] loader) -> Result[HashMap[K, V], FetchError] {
+    $var: HashMap[K, V] out <- HashMap[K, V]::with_capacity(keys.len());
+    for (K k in keys) { out.insert(k, await loader(k)); }
+    $ret Ok(out);
+}
+
+# Trait with an associated type, an associated constant and a default method
+$trait: Codec {
+    $type: Item;
+    $const: usize FRAME_BYTES;
+    $fn:"encode"(&self, &Self::Item v, &mut $buf[u8] out) -> Result[usize, EncodeError];
+    $fn:"encode_all"(&self, &[Self::Item] vs, &mut $buf[u8] out) -> Result[usize, EncodeError] {     # default body, overridable
+        $var: usize n <- 0u;
+        for (v in vs) { n <- n + self.encode(v, out)?; }
+        $ret Ok(n);
+    }
+}
+```
+
+**Trait coherence (impl overlap and orphan rules)**:
+
+1. **Overlap**: two `$impl`s of the same trait for types that could unify are rejected (`ERR_GEN_OVERLAPPING_IMPL`) unless one is a `$spec` strictly more specific than the other (Section 5.1). Negative reasoning is limited to what is known in the *current package graph* (no "the downstream crate might implement it" assumption for `$sealed` traits).
+2. **Orphan rule**: `$impl: Trait for Type` is allowed only if the trait **or** the type is defined in the current package (`ERR_GEN_ORPHAN_IMPL`); blanket impls `$impl[T]: Trait for T` are allowed only in the trait's own package (coherence matches Rust's orphan rules, as the conventions require).
+3. **Associated type projection** `T::Item` is normalised at the use site; an unresolvable projection is `ERR_GEN_ASSOC_TYPE_UNRESOLVED`.
+4. **Method resolution** order for `x.m()`: inherent methods, then methods of traits in scope (deref-chain), then blanket impls; ambiguity between two trait methods of the same name must be disambiguated with `Trait::m(&x)` (diagnostic names both traits).
+
+---
+
 # 4. CONSTRAINTS, `$where`, `$requires` & CONCEPT SUBSUMPTION (`$std::generics::constraints`)
+
+> **PENDING CONVENTION (R2-C6-04)**: the conventions document the *bounds-in-the-parameter-list* form (`[T: Copy + Ord + Send]`) and `$concepts`; the separate `$where (...)` and `$requires (...)` clauses used in this document are not defined there (the language reference maps `where`/`requires` to "bounds ... and `$concepts`, no separate where-clause"). C: n/a (`_Generic`); C++20: `requires` clauses and `concept`; Java: bounded type parameters `<T extends A & B>` only; Python: `TypeVar(bound=...)`, `Protocol`; Rust: `where` clauses. Proposed Vetra form: keep `$where (...)` for bounds on associated types/lifetimes and `$requires (...)` for arbitrary `$comptime` boolean predicates, both after the parameter list as written below; owner to confirm.
 
 Generics validate contracts statically at call sites using four complementary constraint layers:
 
@@ -148,7 +229,7 @@ Generics validate contracts statically at call sites using four complementary co
 3. **`$requires` Compile-Time Expressions**: Arbitrary `$comptime` boolean predicates (`$requires (sizeof[T]() <= 64 && !is_bool[T]())`).
 4. **Sealed Traits & Negative Bounds**: `$sealed` prevents downstream external implementations; negative bounds (`!Send`, `!Unpin`) express exclusion contracts cleanly.
 
-## 1. Concept Subsumption & Overload Resolution
+## 4.1 Concept Subsumption & Overload Resolution
 When multiple generic overloads satisfy a call site, the compiler automatically selects the **more constrained** overload using C++20 Concept Subsumption without ambiguity errors:
 
 ```vetra
@@ -167,11 +248,39 @@ $fn:"advance_iter"[It](mut &It it, usize dist)
 }
 ```
 
+## 4.2 Concepts (`$concepts`), bound sugar and diagnostics
+
+A **concept** is a named, reusable bound: a conjunction of trait bounds plus optional `$comptime` predicates. Concepts are *not* a separate type system: `[T: Numeric]` is exactly `[T: Add + Mul + Copy + Default]` after expansion.
+
+```vetra
+$concept: Numeric[T] <- Add[T] + Sub[T] + Mul[T] + Div[T] + Copy + Default;
+$concept: SmallPod[T] <- Copy + $requires (size_of[T]() <= 16 && is_pod[T]());
+$concept: ByteLike[T]  <- Copy + $requires (size_of[T]() == 1);
+
+$fn:"dot"[T: Numeric, N: usize](&Arr[T: N] a, &Arr[T: N] b) -> T {
+    $var: T acc <- T::default();
+    for (usize i in 0..N) { acc <- acc + a[i] * b[i]; }
+    $ret acc;
+}
+```
+
+- **Subsumption**: concept `A` subsumes `B` iff the *atomic constraints* of `B` are a subset of those of `A` after normalisation (C++20 rules); `$requires` predicates are atomic and compared by token equality of the normalised expression, so two textually different predicates never subsume each other. This is what makes the overload pair of Section 4.1 deterministic.
+- **Diagnostics quality** (`ERR_GEN_CONSTRAINT_UNSATISFIED`): the compiler prints the *innermost failing atomic constraint*, the instantiation chain (`while instantiating dot[bool, 3] at file:line`), and, for trait bounds, the closest implemented trait ("`bool` does not implement `Add[bool]`; `Add[u8]` exists"). Chains are truncated to 10 frames with `... N more` (`--verbose-instantiation` prints all).
+- **Checking time**: bounds are checked at the **call site** (definition-time checking of the body against the declared bounds, as Rust; unlike C++ where unconstrained templates are checked at instantiation). A body that uses an operation not implied by its bounds is an error even if every current instantiation would work (`ERR_GEN_CONSTRAINT_UNSATISFIED` at the definition).
+
+## 4.3 Auto traits and negative bounds
+
+- **`Send`/`Sync`/`Unpin`/`Copy`** are auto traits: derived structurally for `$struct`/`$enum` and generic instantiations (`Vector[T]: Send` iff `T: Send`). A generic `$routine[T]` or `Thread::spawn` bound (`F: Send + 'static`) is satisfied only when the captured environment satisfies it.
+- **Negative bounds** (`!Send`, `!Unpin`, `!Copy`) *assert* that a type does not implement the trait (checked, `ERR_GEN_NEGATIVE_BOUND_VIOLATION`) and let a `$spec` provide an alternative implementation for exactly those types. They are only usable for auto traits and `$sealed` traits (no open-world negative reasoning).
+- **Opting out**: a type containing a raw pointer is `!Send + !Sync` unless it supplies an `$unsafe $impl: Send for T {}` (the `$unsafe` marker is the proof obligation).
+
+> **PENDING CONVENTION (R2-C6-05)**: higher-ranked bounds (`for['a] F: Fn(&'a T) -> &'a U`) and the `'static` lifetime bound spelling used above are defined by the lifetime section of the struct/classes conventions only partially. C++: n/a; Java: n/a; Python: `Callable[[T], U]` without lifetimes; Rust: `for<'a>` HRTB. Proposed Vetra form: `for['a]` prefix inside bounds, written `F: for['a] Fn(&'a T) -> &'a U`.
+
 ---
 
 # 5. SPECIALIZATION, `if $comptime` & INSTANTIATION CONTROL (`$std::generics::specialization`)
 
-## 1. Full & Partial Specialization (`$spec`)
+## 5.1 Full & Partial Specialization (`$spec`)
 Provides dedicated high-efficiency data layouts or vectorized algorithms for specific type shapes while keeping the primary generic contract intact:
 
 ```vetra
@@ -192,7 +301,7 @@ $spec[U] $struct: PackedStorage[*mut U] {
 }
 ```
 
-## 2. `if $comptime (...)` — Readable SFINAE Replacement
+## 5.2 `if $comptime (...)` — Readable SFINAE Replacement
 Replaces brittle SFINAE / `enable_if` overloads with single-function compile-time branch pruning (unselected branches are never codegen-lowered for unsupported operations):
 
 ```vetra
@@ -209,7 +318,7 @@ $fn:"fast_serialize"[T](const &T val, mut &[uint8] out) -> Result[usize, CastErr
 }
 ```
 
-## 3. Explicit Instantiation & Extern Templates (`$instantiate`, `$extern_template`)
+## 5.3 Explicit Instantiation & Extern Templates (`$instantiate`, `$extern_template`)
 Large monomorphic libraries can pre-compile canonical instantiations once in an implementation unit to slash incremental rebuild latency and eliminate duplicate ELF/PE COMDAT bloat:
 
 ```vetra
@@ -220,6 +329,26 @@ $instantiate $struct: Vector[float64];
 # Suppress duplicate instantiation in client translation units (links against precompiled object)
 $extern_template $struct: Vector[uint8];
 ```
+
+## 5.4 Specialization rules in detail
+
+| Rule | Behaviour |
+| :--- | :--- |
+| Selection | for an instantiation the compiler collects every matching `$spec`; the **most specialized** wins (strictly more specific parameter pattern); no match falls back to the primary template |
+| Validity | a `$spec` must be *at least as constrained* as the primary and must name the same parameter count after substitution; a `$spec` that matches **no** type the primary could accept is `ERR_GEN_INVALID_SPECIALIZATION` |
+| Layout independence | a specialization may change fields, methods and layout; generic code that relies on the primary's layout must use accessors/traits, not field names (a specialization that drops a field used by generic code is reported at the use site) |
+| Partial ordering | `$spec[U] PackedStorage[*mut U]` is more specific than `PackedStorage[T]`; `$spec PackedStorage[*mut u8]` is more specific than the former |
+| Ambiguity | two equally specific partial specializations -> `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC` (resolved by adding a third that is more specific than both) |
+| Order of declaration | irrelevant (no first-match semantics), unlike C++ overload sets of non-template functions |
+| Cross-package | a `$spec` of a foreign generic is allowed only for a **local** type argument (orphan rule, Section 3.4) |
+| Functions | functions are not partially specialized; use overloads constrained by `$requires`/concepts (Section 4.1) or `if $comptime` (Section 5.2) |
+
+## 5.5 Instantiation cost control
+
+- **Instantiation limits** (`ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT`, `ERR_GEN_INSTANTIATION_SIZE_LIMIT`): recursion depth 256; per-template instantiation count 4096 and per-program generated code 64 MiB by default (build-profile configurable).
+- **Dedup**: identical machine code of different instantiations is merged at link time (`--icf=safe`-style identical-code-folding on `.text` hashes), which is why `Vector[*mut A]` and `Vector[*mut B]` often share code even without `$@ PolymorphThin`.
+- **Compile-time budget**: `vetra build --time-instantiations` prints the top-20 instantiations by compile time and code size (analogue of `-ftime-trace` / `cargo llvm-lines`).
+- **Incremental builds**: instantiations are cached by `(template hash, argument hashes, compiler version)` in the build cache, so a change to an unrelated function never re-instantiates a generic.
 
 ---
 
@@ -256,13 +385,39 @@ $fn:"apply_tuple"[F, TupleArgs...](F func, (TupleArgs...) tup) -> InvokeResult[F
 }
 ```
 
+## 6.1 Pack rules (normative)
+
+| Construct | Meaning | Notes |
+| :--- | :--- | :--- |
+| `[Args...]` | declares a type pack | at most one pack per list, trailing |
+| `Args args...` | function parameter pack | one runtime parameter per pack element |
+| `sizeof_pack[Args...]` | pack length, `$comptime usize` | C++ `sizeof...(Args)` |
+| `pack[I]` / `args[I]` | index with a `$comptime` index | out of range -> `ERR_GEN_PACK_ARITY_MISMATCH` at compile time |
+| `(f(args), ...)` | comma fold over the pack, left to right | the only guaranteed evaluation order |
+| `(args + ... + init)` / `(... && flags)` | binary / unary right and left folds | empty pack: `+` -> `init`, `&&` -> `true`, `||` -> `false`; fold of `,` -> `$void`; other operators with an empty pack and no `init` are `ERR_GEN_PACK_ARITY_MISMATCH` |
+| `Pair[Ts, Us]...` | parallel expansion (zip) | packs must have equal length |
+| `(Tuple[Args...])` | tuple whose element types are the pack | `.0`, `.1`, ... indices are comptime |
+| `$for (A in Args...) { ... }` | compile-time loop unrolled per element | body instantiated once per pack element; `A` is a type alias in the body |
+
+Recursion over packs (`head/tail` splitting) is supported but folds and `$for` are preferred: they instantiate linearly instead of quadratically and do not consume the recursion limit.
+
+```vetra
+# Heterogeneous visitor: calls `f` for every element of a tuple without any allocation (the C++17 std::apply + fold idiom)
+$fn:"for_each_tuple"[F, Ts...]((Ts...) t, F f) -> $void {
+    $for (usize i in 0..sizeof_pack[Ts...]) { f(t[i]); }       # $for over a comptime range: unrolled, `t[i]` indexes with a comptime index
+}
+
+# Zipped parallel expansion: ties each type to its default
+$struct: Defaults[Ts...] { $field: Tuple[Ts...] values; $fn:"new"() -> Defaults[Ts...] { $ret Defaults[Ts...] { values: (Ts::default(), ...) }; } }
+```
+
 ---
 
 # 7. `$template` AST BLUEPRINTS, CRTP, MIXINS & EXPRESSION TEMPLATES (`$std::generics::templates`)
 
 Beyond parametric polymorphism (`[T]`), Vetra provides hygienic `$template` AST generators, `$build` type synthesis, static CRTP, policy mixins, and lazy SIMD expression trees.
 
-## 1. Hygienic `$template` Macro-Blueprint & `$build` Synthesis
+## 7.1 Hygienic `$template` Macro-Blueprint & `$build` Synthesis
 ```vetra
 # Reusable $template blueprint generating typed atomic counters + telemetry accessors
 $template: "DefineMetricCounter"($StructName, $CounterType, $LabelStr) {
@@ -280,7 +435,7 @@ $template_expand: "DefineMetricCounter"(HttpReqCounter, uint64, "http.requests.t
 $build: "SynthesizeFftButterfly"[DType: FloatingPoint, RADIX: usize](vmem_tier: VmemTier::Tier1Vram);
 ```
 
-## 2. CRTP (Curiously Recurring Template Pattern) & Policy Mixins
+## 7.2 CRTP (Curiously Recurring Template Pattern) & Policy Mixins
 ```vetra
 # Static zero-vtable polymorphism via CRTP
 $cls: ($name <- "ComparableBase"[Derived]) {
@@ -299,14 +454,23 @@ $cls: ($name <- "PolicyBuffer"[T, CheckPolicy <- StrictBoundsCheck, AllocPolicy 
 }
 ```
 
-## 3. Lazy Expression Templates (Zero-Temporary SIMD Graph Fusion)
+## 7.3 Lazy Expression Templates (Zero-Temporary SIMD Graph Fusion)
 Arithmetic operations over large vectors (`y = a * x + b - c`) build a compile-time `ExprAdd[ExprMul[VecExpr, VecExpr], VecExpr]` AST node, fusing all operators into a **single register pass** with zero temporary heap arrays.
+
+## 7.4 Hygiene, expansion and diagnostics rules
+
+- **Hygiene**: identifiers introduced by the template body (locals, helper functions) live in a fresh syntax context and cannot capture or be captured by call-site identifiers; only names passed as `$Param` arguments are spliced verbatim. An attempt to read a call-site local by name from inside a template is `ERR_GEN_HYGIENE_CAPTURE_CONFLICT`; to intentionally break hygiene a parameter is passed explicitly (`$template_expand: "T"(local_name)`).
+- **Parameter kinds**: `$Name` parameters are fragments: identifier, type, expression, statement list, item list; a fragment of the wrong syntactic class is rejected at expansion with the template name and parameter in the message (`ERR_GEN_TEMPLATE_EXPANSION_ERROR`).
+- **Expansion time**: `$template_expand` runs after parsing and before name resolution of the *expanded* items; templates may expand templates (depth limit 64, `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT`).
+- **Spans**: diagnostics inside expanded code point at both the template body and the expansion site (`note: in this expansion of DefineMetricCounter`), the Rust `macro_rules` model.
+- **Templates vs generics**: use `[T]` generics whenever the abstraction can be expressed in types; `$template` is for *declaration synthesis* (defining several items, names, or fields) that generics cannot express.
+- **CRTP specifics**: `as_derived()` is a compile-time cast with no run-time check (`$ins` is statically `Derived`); the derived type must implement the base's required methods or the instantiation fails with `ERR_GEN_CONSTRAINT_UNSATISFIED`. Static polymorphism via CRTP and `dyn Trait` are mutually exclusive on one type hierarchy only by choice, not rule.
 
 ---
 
 # 8. TYPE ERASURE (`dyn Trait`), VARIANCE & BINARY-BLOAT PREVENTION (`$std::generics::dispatch`)
 
-## 1. Monomorphization Bloat Control (`$@ PolymorphThin`, `$@ Monomorph`)
+## 8.1 Monomorphization Bloat Control (`$@ PolymorphThin`, `$@ Monomorph`)
 | Decorator / Strategy | Behavior | When to Use |
 | :--- | :--- | :--- |
 | **`$@ Monomorph`** *(Default)* | Separate specialized machine code per concrete `T` | Hot math, SIMD kernels, container inner loops |
@@ -317,7 +481,7 @@ Arithmetic operations over large vectors (`y = a * x + b - c`) build a compile-t
 ### RTTI Inside `dyn Trait` Fat Pointers
 - Unlike C callbacks or erased `void*` structs that discard concrete type identity at compile time, every `dyn Trait` vtable reserves `vtable[-1]` for the concrete implementor's immutable `TypeInfo` descriptor, permitting `$typeid(dyn_ref)`, `is_instance[ConcreteType](dyn_ref)`, and checked `dyn_cast[ConcreteType](dyn_ref)` safely at runtime.
 
-## 2. Subtyping Variance & `PhantomData[T]`
+## 8.2 Subtyping Variance & `PhantomData[T]`
 - **Covariance**: `&'a T`, `Box[T]` preserve subtype direction (`'static` -> `'short`).
 - **Contravariance**: Function inputs `fn(&T)` reverse direction.
 - **Invariance**: `mut &T`, `Cell[T]`, `RefCell[T]` forbid widening or narrowing to prevent heap corruption.
@@ -332,6 +496,22 @@ $struct: TypedHandle[T] {
     $field: PhantomData[T] marker;
 }
 ```
+
+## 8.3 `dyn Trait` forms, layout and cost
+
+| Form | Layout | Notes |
+| :--- | :--- | :--- |
+| `&dyn Trait` / `&mut dyn Trait` | `(data_ptr, vtable_ptr)`, 16 B | borrowed; no allocation |
+| `Box[dyn Trait]` / `Unique[dyn Trait]` | 16 B fat pointer | owned; `$drop` via `vtable.drop` |
+| `Shared[dyn Trait]` | `(ptr to [strong][weak][value], vtable_ptr)` | `Send + Sync` only with `dyn Trait + Send + Sync` |
+| `dyn Trait + Send + Sync` | same vtable | marker traits are part of the type, not the vtable |
+| `dyn A + B` | only for auto traits as the extra bounds | combining two non-auto traits needs a supertrait `$trait: AB : A + B` |
+
+- **Vtable layout** (`.rodata`): `[-1] TypeInfo*`, `[0] drop`, `[1] size`, `[2] align`, then the object-safe methods in declaration order, then supertrait methods (supertrait vtables are *prefixes*, which makes **upcasting** `&dyn Sub -> &dyn Super` a pointer reinterpretation; upcasting between unrelated traits is `ERR_GEN_DYN_UPCAST_INVALID`).
+- **Dispatch cost**: one load + one indirect call (~1-3 ns, predicted); no inlining across the call (devirtualisation happens when the concrete type is provable, `-O2`+).
+- **Generic methods** on a trait are excluded from the vtable only when marked `$where (Self: Sized)`; otherwise the trait is not object-safe (Section 14.1).
+- **Downcast**: `dyn_cast[Concrete](&dyn)` compares `TypeInfo` identity (`$typeid`) and costs one load and compare (RTTI model of [`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) Section 9).
+- **Any**: `&dyn Any` is `dyn` over the empty trait with RTTI only; `$typeid` replaces `std::any::type_name` for identity (names are for diagnostics, not identity).
 
 ---
 
@@ -365,6 +545,32 @@ $struct: SourceTemplateSite {
 }
 ```
 
+## 9.1 Additional `TypeList` meta-functions and compile-time reflection
+
+```vetra
+$type: TypeListAt[List, I: usize]         <- MetaAt[List, I];            # out of range -> ERR_GEN_PACK_ARITY_MISMATCH
+$type: TypeListReverse[List]              <- MetaReverse[List];
+$type: TypeListFilter[List, Pred]         <- MetaFilter[List, Pred];     # Pred: a concept or `$comptime` predicate on a type
+$type: TypeListZip[ListA, ListB]          <- MetaZip[ListA, ListB];      # equal lengths required
+$type: TypeListFold[List, Init, F]        <- MetaFold[List, Init, F];    # type-level fold (F: binary meta-function)
+$type: TypeListAppend[List, T]            <- MetaAppend[List, T];
+$type: TypeListRemove[List, T]            <- MetaRemove[List, T];
+
+# Reflection intrinsics (all $comptime-only; declared in the conventions, summarised here)
+#   $fields_of[T](), $methods_of[T](), $variants_of[T](), $traits_of[T](), size_of[T](), align_of[T](), offset_of[T](field), $typeid[T], is_pod[T](), is_trivially_copyable[T]()
+$comptime $fn:"total_field_bytes"[T]() -> usize {
+    $var: usize n <- 0u;
+    for (f in $fields_of[T]()) { n <- n + size_of_id(f.type_id); }
+    $ret n;
+}
+
+$static_assert(size_of[PacketMeta]() == total_field_bytes[PacketMeta](), "PacketMeta must have no padding");
+```
+
+- Meta-functions are **pure type-level functions**: they never allocate at run time, are memoised per argument tuple, and count against the instantiation limit once per distinct application.
+- `$static_assert(cond, msg)` inside a generic is evaluated per instantiation; use `always_false[T]()` in an untaken `else` branch to produce a clean "unsupported type" error instead of a cascade (C++ `static_assert(dependent_false<T>)`).
+- Diagnostics from meta code: `$compile_error(msg)`/`$compile_warning(msg)` are the `$comptime` intrinsics of the directives document; both include the instantiation chain.
+
 ---
 
 # 10. END-TO-END GENERIC USAGE COOKBOOK (`$std::generics::examples`)
@@ -391,13 +597,50 @@ $fn:"make_aligned_ring"[T: Send + Copy, N: usize, BoundsPolicy <- StrictBoundsCh
 }
 ```
 
+## 10.1 More worked examples
+
+```vetra
+# End-to-End 3: unit-safe quantities with phantom units (zero runtime cost, errors at compile time)
+$struct: Metre {}      $struct: Second {}      $struct: MetrePerSecond {}
+$struct: Quantity[Unit] { $field: f64 v; $field: PhantomData[Unit] unit; }
+
+$impl[U]: Add[Quantity[U]] for Quantity[U] {
+    $fn:"add"(self, Quantity[U] rhs) -> Quantity[U] { $ret Quantity[U] { v: self.v + rhs.v, unit: PhantomData {} }; }
+}
+$fn:"speed"(Quantity[Metre] d, Quantity[Second] t) -> Quantity[MetrePerSecond] {
+    $ret Quantity[MetrePerSecond] { v: d.v / t.v, unit: PhantomData {} };
+}
+# speed(d, d)  -> compile error: expected Quantity[Second], found Quantity[Metre]
+# d + t        -> compile error: no impl Add[Quantity[Metre]] for Quantity[Second]
+
+# End-to-End 4: compile-time-sized matrix multiply with dimension checking through const parameters
+$struct: Matrix[T: Numeric, R: usize, C: usize] { $field: Arr[T: {R * C}] data; }
+$fn:"matmul"[T: Numeric, R: usize, K: usize, C: usize](&Matrix[T, R, K] a, &Matrix[T, K, C] b) -> Matrix[T, R, C] {
+    $var: Matrix[T, R, C] out <- Matrix[T, R, C]::zeroed();
+    for (usize i in 0..R) { for (usize j in 0..C) {
+        $var: T acc <- T::default();
+        for (usize k in 0..K) { acc <- acc + a.data[i * K + k] * b.data[k * C + j]; }
+        out.data[i * C + j] <- acc;
+    } }
+    $ret out;
+}
+# matmul(&Matrix[f32, 2, 3], &Matrix[f32, 4, 2]) -> ERR_GEN_CONSTRAINT_UNSATISFIED: K = 3 vs K = 4 (inner dimensions differ)
+
+# End-to-End 5: typed builder (state encoded in type parameters; `build` exists only when both are Set)
+$struct: Unset {}   $struct: Set[T] { $field: T value; }
+$struct: ServerBuilder[Host, Port] { $field: Host host; $field: Port port; }
+$impl[P]: ServerBuilder[Unset, P] { $fn:"host"(self, str h) -> ServerBuilder[Set[str], P] { $ret ServerBuilder { host: Set { value: h }, port: self.port }; } }
+$impl[H]: ServerBuilder[H, Unset] { $fn:"port"(self, u16 p) -> ServerBuilder[H, Set[u16]] { $ret ServerBuilder { host: self.host, port: Set { value: p } }; } }
+$impl: ServerBuilder[Set[str], Set[u16]] { $fn:"build"(self) -> Server { $ret Server::new(self.host.value, self.port.value); } }
+```
+
 ---
 
 # 11. FORMAL STATE MACHINES (`$stmac`)
 
 - **Strict Invariant**: Every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
-## 1. Template Instantiation & Monomorphization Pipeline FSM (`template_instantiation_fsm`)
+## 11.1 Template Instantiation & Monomorphization Pipeline FSM (`template_instantiation_fsm`)
 ```vetra
 $struct: $state_tpl_parsed          { $id: 0; $name: "TPL_AST_PARSED"; }
 $struct: $state_tpl_constraint_eval { $id: 1; $name: "TPL_CONSTRAINTS_CHECKING"; $requires_cnt: uint32; }
@@ -427,7 +670,7 @@ $stmac: ($name <- "template_instantiation_fsm"; $model <- "finite-state-machines
 }
 ```
 
-## 2. Generic Parameterized Ring Buffer FSM (`generic_stmac_ring_fsm`)
+## 11.2 Generic Parameterized Ring Buffer FSM (`generic_stmac_ring_fsm`)
 ```vetra
 $struct: $state_gen_ring_empty { $id: 0; $name: "GEN_RING_EMPTY"; }
 $struct: $state_gen_ring_ready { $id: 1; $name: "GEN_RING_PARTIAL"; $occupied: usize; }
@@ -451,7 +694,7 @@ $stmac[T, N: usize]: ($name <- "generic_stmac_ring_fsm"; $model <- "finite-state
 }
 ```
 
-## 3. Variadic Pack & Fold Expansion FSM (`variadic_fold_expansion_fsm`)
+## 11.3 Variadic Pack & Fold Expansion FSM (`variadic_fold_expansion_fsm`)
 ```vetra
 $struct: $state_pack_captured  { $id: 0; $name: "PACK_CAPTURED"; $remaining_arity: usize; }
 $struct: $state_pack_head_pop  { $id: 1; $name: "PACK_HEAD_SPLIT"; }
@@ -493,11 +736,13 @@ $pl: ($name <- "template_monomorph_pipeline"; $pipelining <- "serial"; $parallel
 
 ```vetra
 $export: {
-    $enum:     { Either },
-    $trait:    { LendingIterator, PrintableClone },
-    $struct:   { FixedRing, PackedStorage, IndexSequence, NoBoundsCheck, StrictBoundsCheck, PhantomData, PhantomPinned, TypedHandle, TypeList, SourceTemplateSite, EventBus, $state_tpl_parsed, $state_tpl_constraint_eval, $state_tpl_spec_selected, $state_tpl_monomorphed, $state_tpl_codegen_emitted, $state_tpl_rejected, $state_gen_ring_empty, $state_gen_ring_ready, $state_gen_ring_full, $state_pack_captured, $state_pack_head_pop, $state_pack_fold_step, $state_pack_exhausted },
+    $enum:     { Either, GenericsError },
+    $trait:    { LendingIterator, PrintableClone, Codec },
+    $concept:  { Numeric, SmallPod, ByteLike },
+    $type:     { Pair, ByteRing, TypeListAt, TypeListReverse, TypeListFilter, TypeListZip, TypeListFold, TypeListAppend, TypeListRemove },
+    $struct:   { FixedRing, PackedStorage, IndexSequence, Quantity, Metre, Second, MetrePerSecond, Matrix, Unset, Set, ServerBuilder, Defaults, NoBoundsCheck, StrictBoundsCheck, PhantomData, PhantomPinned, TypedHandle, TypeList, SourceTemplateSite, EventBus, $state_tpl_parsed, $state_tpl_constraint_eval, $state_tpl_spec_selected, $state_tpl_monomorphed, $state_tpl_codegen_emitted, $state_tpl_rejected, $state_gen_ring_empty, $state_gen_ring_ready, $state_gen_ring_full, $state_pack_captured, $state_pack_head_pop, $state_pack_fold_step, $state_pack_exhausted },
     $obj:      { BoundedCache, ComparableBase, PolicyBuffer },
-    $fn:       { collect_into, swap_pair, advance_iter, fast_serialize, pack_len, sum_all, all_true, for_each_arg, apply_tuple, always_false, type_name_of, type_hash_of, make_aligned_ring },
+    $fn:       { collect_into, swap_pair, advance_iter, fast_serialize, pack_len, sum_all, all_true, for_each_arg, apply_tuple, always_false, type_name_of, type_hash_of, make_aligned_ring, for_each_tuple, total_field_bytes, dot, matmul, fetch_all, speed },
     $template: { DefineMetricCounter },
     $stmac:    { template_instantiation_fsm, generic_stmac_ring_fsm, variadic_fold_expansion_fsm },
     $pl:       { template_monomorph_pipeline }
@@ -508,35 +753,66 @@ $export: {
 
 # 14. EXTENDED API REFERENCE: OBJECT SAFETY, ERRORS, MONOMORPHIZATION & PARITY (`$std::generics`)
 
-## 1. `dyn Trait` Object-Safety Rules & `$spec` Precedence
+## 14.1 `dyn Trait` Object-Safety Rules & `$spec` Precedence
 
 - **Object-safety (`dyn Trait`)**: a `$trait` is object-safe iff:
   1. All supertraits are object-safe and `$trait` does not require `Self: Sized` on the trait itself.
   2. Every dynamically dispatched method takes `&self`, `&mut self`, or `Box[Self]`, has no generic type parameters on the method, and does not return `Self` by value (methods marked `$where (Self: Sized)` are excluded from the vtable and remain callable on concrete types).
   3. Every vtable reserves slot `vtable[-1]` for `&'static TypeInfo` enabling `$typeid` and `dyn_cast`.
-- **Specialization (`$spec`) ordering**: full specialization > partial specialization (more constrained pattern) > primary template. If two partial `$spec` declarations overlap with neither strictly more specialized, compilation fails with `ERR_GEN_003`.
-- **Instantiation depth limit**: recursive template/pack expansion defaults to max depth `256` (configurable via `__comp_ir_lowering_flags__`), failing with `ERR_GEN_002` instead of hanging `vetrac`.
+- **Specialization (`$spec`) ordering**: full specialization > partial specialization (more constrained pattern) > primary template. If two partial `$spec` declarations overlap with neither strictly more specialized, compilation fails with `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC`.
+- **Instantiation depth limit**: recursive template/pack expansion defaults to max depth `256` (configurable via `__comp_ir_lowering_flags__`), failing with `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT` instead of hanging `vetrac`.
 
-## 2. Error Codes (`ERR_GEN_001`–`ERR_GEN_008`)
+## 14.2 Error enum `GenericsError` (`E14440..E14459`)
 
-| Code | Name | Trigger |
+> **PENDING CONVENTION (R2-C6-01)**: overflow band (the core-std block has no free 20-code slot left); see [`std-memory-resources-library.md`](std-memory-resources-library.md) Section 9.2. These are **compile-time diagnostics** surfaced by `vetrac`; the registry may prefer to move them into the compile-time diagnostic block (`E0001`-`E6999`) — logged as `R2-C6-06`. Until then the enum is band-bound here and `ERR_OOP_012` of the OOP conventions is the same condition as `ERR_GEN_NOT_OBJECT_SAFE`.
+
+```vetra
+@error_band("E14440..E14459")
+$enum: GenericsError : u16 {
+    ERR_GEN_CONSTRAINT_UNSATISFIED       = 14440,   # type/NTTP argument violates a bound, $where, $requires or concept
+    ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT = 14441,  # template or TypeList recursion exceeded max depth (default 256)
+    ERR_GEN_AMBIGUOUS_PARTIAL_SPEC       = 14442,   # two $spec patterns match equally with no subsumption winner
+    ERR_GEN_NOT_OBJECT_SAFE              = 14443,   # dyn Trait formed for a trait with generic methods or Self-by-value returns
+    ERR_GEN_PACK_ARITY_MISMATCH          = 14444,   # parallel pack expansion zips packs of unequal length; pack index out of range; empty fold without identity
+    ERR_GEN_HYGIENE_CAPTURE_CONFLICT     = 14445,   # $template expansion attempted unhygienic identifier capture
+    ERR_GEN_MISSING_EXTERN_INSTANTIATION = 14446,   # $extern_template declared without matching $instantiate in the linked unit
+    ERR_GEN_VARIANCE_VIOLATION           = 14447,   # covariant/contravariant position used with invariant &mut T / Cell[T]
+    ERR_GEN_OVERLAPPING_IMPL             = 14448,   # two $impl of one trait for unifiable types
+    ERR_GEN_ORPHAN_IMPL                  = 14449,   # impl of a foreign trait for a foreign type
+    ERR_GEN_CONST_PARAM_TYPE_INVALID     = 14450,   # const parameter of a non-structural type (f64, str, pointer, reference)
+    ERR_GEN_CANNOT_INFER                 = 14451,   # a generic parameter remained unconstrained
+    ERR_GEN_DEFAULT_PARAM_ORDER          = 14452,   # defaulted parameter before a non-defaulted one
+    ERR_GEN_INSTANTIATION_SIZE_LIMIT     = 14453,   # instantiation count or generated code size limit exceeded
+    ERR_GEN_INVALID_SPECIALIZATION       = 14454,   # $spec not a refinement of the primary template
+    ERR_GEN_SEALED_TRAIT_VIOLATION       = 14455,   # impl of a $sealed trait outside its package
+    ERR_GEN_ASSOC_TYPE_UNRESOLVED        = 14456,   # associated type projection cannot be normalised
+    ERR_GEN_NEGATIVE_BOUND_VIOLATION     = 14457,   # type implements a trait excluded by a negative bound
+    ERR_GEN_DYN_UPCAST_INVALID           = 14458,   # dyn upcast between unrelated traits
+    ERR_GEN_TEMPLATE_EXPANSION_ERROR     = 14459    # $template fragment of the wrong syntactic class or malformed expansion
+}
+```
+
+| Legacy ordinal | Variant | Trigger |
 | :--- | :--- | :--- |
-| `ERR_GEN_001` | `CONSTRAINT_UNSATISFIED` | Type/NTTP argument violates `$where` or `$requires` bound |
-| `ERR_GEN_002` | `RECURSIVE_INSTANTIATION_LIMIT` | Template or `TypeList` recursion exceeded max depth (default 256) |
-| `ERR_GEN_003` | `AMBIGUOUS_PARTIAL_SPEC` | Two `$spec` patterns match equally with no subsumption winner |
-| `ERR_GEN_004` | `NOT_OBJECT_SAFE` | `dyn Trait` formed for a trait with generic methods or `Self`-by-value returns |
-| `ERR_GEN_005` | `PACK_ARITY_MISMATCH` | Parallel pack expansion `...` zips two packs of unequal length |
-| `ERR_GEN_006` | `HYGIENE_CAPTURE_CONFLICT` | `$template` expansion attempted unhygienic identifier collision |
-| `ERR_GEN_007` | `MISSING_EXTERN_INSTANTIATION` | `$extern_template` declared without matching `$instantiate` in linked unit |
-| `ERR_GEN_008` | `VARIANCE_VIOLATION` | Covariant/contravariant position used with invariant `&mut T` / `Cell[T]` |
+| `ERR_GEN_001` | `ERR_GEN_CONSTRAINT_UNSATISFIED` | Type/NTTP argument violates `$where` or `$requires` bound |
+| `ERR_GEN_002` | `ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT` | Template or `TypeList` recursion exceeded max depth (default 256) |
+| `ERR_GEN_003` | `ERR_GEN_AMBIGUOUS_PARTIAL_SPEC` | Two `$spec` patterns match equally with no subsumption winner |
+| `ERR_GEN_004` | `ERR_GEN_NOT_OBJECT_SAFE` | `dyn Trait` formed for a trait with generic methods or `Self`-by-value returns |
+| `ERR_GEN_005` | `ERR_GEN_PACK_ARITY_MISMATCH` | Parallel pack expansion `...` zips two packs of unequal length |
+| `ERR_GEN_006` | `ERR_GEN_HYGIENE_CAPTURE_CONFLICT` | `$template` expansion attempted unhygienic identifier collision |
+| `ERR_GEN_007` | `ERR_GEN_MISSING_EXTERN_INSTANTIATION` | `$extern_template` declared without matching `$instantiate` in linked unit |
+| `ERR_GEN_008` | `ERR_GEN_VARIANCE_VIOLATION` | Covariant/contravariant position used with invariant `&mut T` / `Cell[T]` |
+| (new) | `ERR_GEN_OVERLAPPING_IMPL` ... `ERR_GEN_TEMPLATE_EXPANSION_ERROR` | see enum comments |
 
-## 3. Thread-Safety, Memory Ownership & Binary-Size Notes
+The band is **full** (20 of 20). The `ERR_GEN_NNN` ordinals are names only (error document Section 8.9). Where this document's prose says `ERR_GEN_003` etc. in older cross-references, read the symbolic variant.
+
+## 14.3 Thread-Safety, Memory Ownership & Binary-Size Notes
 
 - **`PhantomData[T]` & drop-check**: embedding `PhantomData[T]` inside a raw-pointer wrapper informs the borrow checker that dropping the wrapper may drop `T`, preventing dangling borrows in `$drop`. `PhantomPinned` opts out of `Unpin` for self-referential futures/coroutines.
 - **Binary size**: use `$@ PolymorphThin` on large generic wrappers whose inner operations depend only on `(size, align, drop_fn)`, and `$instantiate` / `$extern_template` for ubiquitous instantiations like `Vector[u8]` and `HashMap[string, JsonValue]`.
 - **Thread-safety**: generic containers inherit `Send` / `Sync` conditionally (`$impl[T: Send]: Send for Vector[T]`) with zero runtime cost.
 
-## 4. Parity with Other Standard Libraries & Test Guidance
+## 14.4 Parity with Other Standard Libraries, Migration & Test Guidance
 
 | Feature | C++20 | Python | Rust | Java | Vetra (`$std::generics`) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -545,8 +821,29 @@ $export: {
 | Variadic packs & folds | `Args...`, `(args + ...)` | `TypeVarTuple` / `Unpack` | Declarative macros | Varargs (boxed) | `[Args...]`, `(args + ...)` |
 | Compile-time branch | `if constexpr` | `if TYPE_CHECKING:` | – | – | `if $comptime (...)` |
 | Dynamic dispatch | `virtual` vtable | Duck typing | `dyn Trait` | `interface` | `dyn Trait` (`vtable[-1]` RTTI) |
+| Constraints | `requires`/`concept` | `Protocol`, `TypeVar(bound=)` | `where`, trait bounds | `<T extends A & B>` | `[T: A + B]`, `$requires`, `$concepts` |
+| Specialization | full/partial template specialization | -- | unstable `min_specialization` | -- | `$spec` (local types only) |
+| Variadic generics | parameter packs | `TypeVarTuple` | (macros; tuple impls) | varargs (boxed) | `[Args...]`, folds, `$for` |
+| Higher-kinded | template-template parameters | -- | GATs (no HKT) | -- | `C[_]`, GATs |
+| Reflection | P2996 (C++26) | `inspect`, runtime | proc-macros | `java.lang.reflect` (runtime) | `$fields_of[T]()` etc. (compile time only) |
+| Not provided | SFINAE (use `if $comptime`/`$requires`) | runtime generics checks | negative reasoning on open traits | type erasure of generics (bytecode-level) | N-A |
 
-- **Test guidance**: test `if $comptime` dead-branch pruning with types that lack methods used in the untaken branch; verify `ERR_GEN_004` on non-object-safe `dyn Trait`; benchmark binary size before/after `$@ PolymorphThin` on `HashMap` wrappers.
+## 14.5 Migration: other languages -> Vetra generics
+
+| Source idiom | Vetra equivalent |
+| :--- | :--- |
+| C++ `template<class T> requires Integral<T> T f(T);` | `$fn:"f"[T: Integral](T x) -> T` |
+| C++ `if constexpr (std::is_integral_v<T>)` | `if $comptime (is_integral[T]()) { ... } else { ... }` |
+| C++ `template<class... Ts> void f(Ts... xs) { (g(xs), ...); }` | `$fn:"f"[Ts...](Ts xs...) -> void { (g(xs), ...); }` |
+| C++ `extern template class Vector<int>;` | `$extern_template $struct: Vector[i32];` |
+| Rust `fn f<T: Ord + Copy>(x: T) where T::Item: Hash` | `$fn:"f"[T: Ord + Copy](T x) $where (T::Item: Hash)` |
+| Rust `struct S<const N: usize>` | `$struct: S[N: usize]` |
+| Rust `impl<T: Display> Foo for T {}` | `$impl[T: Display]: Foo for T {}` |
+| Rust `Box<dyn Trait + Send>` | `Box[dyn Trait + Send]` |
+| Java `<T extends Comparable<T>> T max(List<T>)` | `$fn:"max"[T: Ord](&[T] xs) -> Option[T]` (monomorphized, no boxing) |
+| Python `def f(x: T) -> T` with `T = TypeVar("T", bound=Ord)` | `$fn:"f"[T: Ord](T x) -> T` (checked, not advisory) |
+
+- **Test guidance**: test `if $comptime` dead-branch pruning with types that lack methods used in the untaken branch; verify `ERR_GEN_NOT_OBJECT_SAFE` on non-object-safe `dyn Trait`; benchmark binary size before/after `$@ PolymorphThin` on `HashMap` wrappers. Compile-fail tests assert the exact diagnostic variant through the compile-fail facility of the testing engine ([`testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md)). Also: property-test `TypeListSortByAlign` against a reference sort; fuzz the constraint solver with random bound graphs (no panics, termination within the instantiation limit); measure compile time of 10^4 trivial instantiations (budget < 2 s).
 
 ```vetra
 at $env:$path::$default <- "std.generics" get { "PhantomData", "TypeList", "TypeListSortByAlign" }

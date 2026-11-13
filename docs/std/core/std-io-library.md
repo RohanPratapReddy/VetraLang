@@ -3,6 +3,19 @@
 - **NOTE**: This specification defines the complete architecture, types, functions, asynchronous stream protocols, and hardware kernel-bypass hooks for the Vetra Standard Direct I/O Library (`$std::io`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (round 2)**: this document owns *byte/character stream I/O*: the `Reader`/`Writer`/`Seeker`/`BufRead` vocabulary, console streams, buffering, in-memory streams, `mmap`, selectors and the kernel-bypass completion rings. File *paths and file-system operations* (`File`, directories, metadata, locks, NVMe) are in [`std-fs-library.md`](std-fs-library.md); C++-style `iostream` formatting objects (`ios_base`, manipulators, `streambuf`) are in [`std-streams-library.md`](std-streams-library.md); sockets and HTTP are in the net libraries. The legacy ordinals `ERR_IO_001`..`ERR_IO_012` are retired as codes: an I/O failure is the struct [`IoError`](#3-non-blocking-asynchronous-byte-streams-stdiostream) = (`Errc` OS condition, `IoCause` classification, message), see section 8.3. Receiver notation of signatures is the dominant implicit/`&self` mix of this file (gap `R2-A5-02`).
+
+## Table of contents
+
+1. Architecture & sub-namespace layout (1.1 execution classes and signature convention)
+2. Console & terminal I/O (`$std::io::console`): handles, Python-parity functions, C `<cstdio>`-parity `printf`/`scanf`, terminal control
+3. Non-blocking asynchronous byte streams (`$std::io::stream`): `IoError`/`IoCause`, `Reader`, `Writer`, `Seeker`, `BufRead`, positional I/O, vectored I/O, adaptors, `copy`
+4. Kernel-bypass event notification (`$std::io::async`): `AsyncIoRing`, operations, completion, cancellation
+5. State machine lifecycle model (`$stmac`)
+6. Python `io` hierarchy, `mmap`, `selectors`, buffered I/O, C `FILE` parity, Java NIO mapping (`$std::io::buffered`)
+7. Export declarations (`$export`) & worked examples
+8. Extended API reference: seeker/buffered signatures (8.1), contracts (8.2), error model (8.3), thread-safety & platform notes (8.4), parity (8.5), migration (8.6), tests (8.7)
+
 
 ---
 
@@ -18,6 +31,30 @@ The `$std::io` library provides ultra-low latency, non-blocking asynchronous I/O
 | **`$std::io::buf`** | Zero-copy circular memory buffers and DMA-mapped byte channels | `$vmem.$tier2_dram` |
 
 - **Interrupt Completion & `EINTR` Bridge**: `AsyncIoRing` (`io_uring` CQE / `IOCP` / `kqueue`) hardware completion IRQs, `DefaultSelector` readiness events, and `EINTR` signal/trap handling coordinate with `InterruptKind::MsiX`, `SoftIrqDispatcher`, and `IrqEventPayload` in [`$std::interrupts`](../systems/std-interrupts-library.md).
+
+---
+
+## 1.1 Execution classes and signature convention
+
+| Class | APIs | Rule |
+| :-: | :--- | :--- |
+| **ASYNC** | every operation whose data lives behind a descriptor (file, pipe, socket, TTY, device): `Reader.read*`, `Writer.write*`/`flush`, `Seeker.seek`, `BufRead.fill_buf`, `AsyncIoRing.*`, `MmapRegion.flush`, `DefaultSelector.select`, `input`/`read_line`/`scanf` on `stdin` | return `$handle[Result[T, IoError]]` immediately; the routine parks on `await` (or `?` inside an `$async $fn`) and resumes from the ring's `$intr_cycle` completion; **the OS thread never blocks** |
+| **COMPUTE** (synchronous, never parks) | in-memory streams (`BytesIO`, `StringIO`, `Cursor`), `BufReader`/`BufWriter` hits that do not touch the inner stream, `format`/`sprintf`/`snprintf`, `is_tty`, `BufferMode` setters, adaptor construction | pure CPU; no syscall; inserts a `$yield` every `2^20` copied bytes |
+| **SYNC-GATE** | (1) `flush`/`close` of a `$durable` stream: the strict durability fence (`fsync`/`FlushFileBuffers` plus device FUA acknowledgement); (2) constant-time zeroization of the `read_password` buffer on `$drop`; (3) the top-half ISR acknowledgement inside the ring driver (not callable from user code) | exactly these; no other call in this library is a gate |
+
+**Signature convention**: signatures in sections 2-8 are written with the *awaited* result type (`-> Result[u64, IoError]`) as in the original text; for every ASYNC row above the actual return type is `$handle[Result[u64, IoError]]` and the call is used as `$var: n <- stream.read(&mut buf).await?;` inside an `$async $fn`. A synchronous-looking call at statement level (`println(...)`, `print(...)`) *stages* its bytes into the stream buffer and returns at once (COMPUTE); the actual write is submitted to the ring by the stream's flush policy (`BufferMode`), so `println` never parks the caller, and an error surfaces at the next `flush().await` (or is delivered to `stderr`'s panic hook for `Unbuffered` streams).
+
+## 1.2 Neighbouring libraries and ownership
+
+| Concern | Owner |
+| :--- | :--- |
+| paths, open modes, metadata, directories, file locks, NVMe passthrough, atomic replace | [`std-fs-library.md`](std-fs-library.md) |
+| formatting machinery (`$format`, `{}` specs) used by `println`/`printf` | [`std-strings-and-format-library.md`](std-strings-and-format-library.md) |
+| C++-style `ostream`/`istream` objects, manipulators, `streambuf` | [`std-streams-library.md`](std-streams-library.md) |
+| compression/archive streams layered on `Reader`/`Writer` | [`std-compress-library.md`](std-compress-library.md) |
+| sockets, TLS streams | `std/net`, `std/crypto` libraries |
+| text encodings (`TextIOWrapper` codecs) | [`std-encoding-library.md`](std-encoding-library.md) |
+| `Errc`, `ErrorCode`, `Exception` | [`std-exceptions-library.md`](std-exceptions-library.md) |
 
 ---
 
@@ -208,48 +245,150 @@ $fn:"main"() -> Result[void, IoError] {
 Core streaming interfaces providing zero-copy transfers between memory buffers and descriptors.
 
 ```vetra
-$struct: IoError {
-    i32 error_code;
-    string message;
+# Classification of an I/O failure (NOT a registry error enum: the registry code of the failure is the `Errc` it carries)
+$enum: IoCause : u8 {
+    Os               = 0,   # the Errc is the whole story (ENOENT, EACCES, ...)
+    UnexpectedEof    = 1,   # read_exact / framed read hit EOF early (no errno equivalent)
+    WriteZero        = 2,   # writer accepted 0 bytes for a non-empty buffer (write_all gives up)
+    StreamClosed     = 3,   # operation on a closed stream (Errc::BadFileDescriptor)
+    NotSeekable      = 4,   # seek/tell on pipe, TTY, socket (Errc::InvalidSeek)
+    InvalidInput     = 5,   # malformed format string, invalid SeekWhence/offset (Errc::InvalidArgument)
+    Decode           = 6,   # TextIOWrapper strict decode failure (Errc::IllegalByteSequence)
+    MmapTruncated    = 7,   # SIGBUS on a mapping whose file was truncated (Errc::BadAddress)
+    RingFull         = 8,   # AsyncIoRing submission queue full (Errc::NoBufferSpace)
+    NotATty          = 9,   # TTY-only operation on a non-TTY (Errc::InappropriateIoControlOp)
+    Timeout          = 10,  # deadline expired (Errc::TimedOut)
+    Cancelled        = 11,  # operation cancelled (Errc::OperationCanceled)
+    Interrupted      = 12   # EINTR surfaced by a raw call (Errc::Interrupted)
 }
 
+$struct: IoError {
+    i32 error_code;                 # raw `Errc` discriminant (POSIX errno value); 0 only with cause != Os
+    IoCause cause;
+    string message;
+    Option[string] path;            # filled by fs-level APIs
+}
+# Methods: errc() -> Option[Errc]; kind() -> IoCause; is_would_block(); is_interrupted(); is_eof(); into_error_code() -> ErrorCode; Error + Display impls.
+
 $interface: Reader {
-    $fn:"read"(&mut $buf[u8] target_buffer) -> Result[u64, IoError];
-    $fn:"read_exact"(&mut $buf[u8] target_buffer, u64 length) -> Result[void, IoError];
+    $fn:"read"(&mut $buf[u8] target_buffer) -> Result[u64, IoError];                       # 0 = EOF for non-empty buffers; may return short counts
+    $fn:"read_exact"(&mut $buf[u8] target_buffer, u64 length) -> Result[void, IoError];    # IoCause::UnexpectedEof on early EOF
+    $fn:"read_to_end"(&mut $buf[u8] out) -> Result[u64, IoError];                          # appends; grows geometrically from 4 KiB in $tier2_dram
+    $fn:"read_to_string"(&mut string out) -> Result[u64, IoError];                         # IoCause::Decode on invalid UTF-8
+    $fn:"read_vectored"(&mut $list[IoSliceMut] bufs) -> Result[u64, IoError];              # readv / ReadFileScatter
+    $fn:"is_read_vectored"() -> bool;
 }
 
 $interface: Writer {
-    $fn:"write"(&$buf[u8] source_buffer) -> Result[u64, IoError];
-    $fn:"write_all"(&$buf[u8] source_buffer) -> Result[void, IoError];
+    $fn:"write"(&$buf[u8] source_buffer) -> Result[u64, IoError];                          # may write fewer bytes than requested
+    $fn:"write_all"(&$buf[u8] source_buffer) -> Result[void, IoError];                     # loops until done, retries EINTR, IoCause::WriteZero on a stuck writer
+    $fn:"write_vectored"(&$list[IoSlice] bufs) -> Result[u64, IoError];                    # writev / WriteFileGather
     $fn:"flush"() -> Result[void, IoError];
 }
+
+$interface: BufRead: Reader {                                                              # Rust BufRead, Java BufferedReader, Python readline
+    $fn:"fill_buf"() -> Result[&$buf[u8], IoError];
+    $fn:"consume"(u64 amt) -> void;
+    $fn:"read_until"(u8 delim, &mut $buf[u8] out) -> Result[u64, IoError];
+    $fn:"read_line"(&mut string out) -> Result[u64, IoError];                              # includes the terminator; handles \n and \r\n
+    $fn:"lines"() -> $iter[Result[string, IoError]];                                       # terminators stripped; async stream when the source is async
+    $fn:"split"(u8 delim) -> $iter[Result[$buf[u8], IoError]];
+    $fn:"skip_until"(u8 delim) -> Result[u64, IoError];
+    $fn:"peek"(u64 n) -> Result[&$buf[u8], IoError];                                       # at most buffer capacity
+}
+
+$interface: ReadAt  { $fn:"read_at"(&mut $buf[u8] dst, u64 offset) -> Result[u64, IoError]; }      # pread / ReadFile with OVERLAPPED offset: does not move the cursor, safe for concurrent use
+$interface: WriteAt { $fn:"write_at"(&$buf[u8] src, u64 offset) -> Result[u64, IoError]; }         # pwrite
+
+$struct: IoSlice    { $field: *const u8 ptr; $field: u64 len; }                            # ABI-compatible with `struct iovec` / WSABUF
+$struct: IoSliceMut { $field: *u8 ptr;       $field: u64 len; }
 ```
+
+## 3.1 Stream adaptors, `copy` and utility streams (all COMPUTE to construct; ASYNC on use)
+
+```vetra
+$fn:"copy"[R: Reader, W: Writer](&mut R reader, &mut W writer) -> Result[u64, IoError];           # 64 KiB staging; uses splice/sendfile/copy_file_range/CopyFileEx when both ends are descriptors (zero user-space copy)
+$fn:"copy_n"[R: Reader, W: Writer](&mut R reader, &mut W writer, u64 n) -> Result[u64, IoError];
+$fn:"empty"() -> Empty;                      # Reader + BufRead that is always at EOF
+$fn:"repeat"(u8 b) -> Repeat;                # infinite Reader of one byte value
+$fn:"sink"() -> Sink;                        # Writer that discards everything (like /dev/null, never errors)
+$fn:"pipe"() -> Result[Tuple[PipeReader, PipeWriter], IoError];       # anonymous kernel pipe (pipe2 O_CLOEXEC | O_NONBLOCK / CreatePipe), ASYNC ends
+
+$class: "Take"[R: Reader]    { $fn:"new"(R inner, u64 limit) -> Take[R];      $fn:"limit"() -> u64; $fn:"into_inner"() -> R; }       # at most `limit` bytes then EOF (Rust Read::take)
+$class: "Chain"[A: Reader, B: Reader] { $fn:"new"(A first, B second) -> Chain[A, B]; }                                                      # A then B (Rust chain, Java SequenceInputStream)
+$class: "Tee"[R: Reader, W: Writer]   { $fn:"new"(R src, W side) -> Tee[R, W]; }                                                           # every byte read is also written to `side`
+$class: "Bytes"[R: Reader]   { $fn:"new"(R inner) -> Bytes[R]; }                                                                           # $iter[Result[u8, IoError]]
+$class: "LineWriter"[W: Writer] { $fn:"new"(W inner) -> LineWriter[W]; }                                                                  # flushes at every \n
+$class: "Cursor"[T: AsRef[$buf[u8]]] {                                                                                                      # Rust io::Cursor / Python BytesIO view over any buffer
+    $fn:"new"(T inner) -> Cursor[T];  $fn:"position"() -> u64;  $fn:"set_position"(u64 pos) -> void;  $fn:"into_inner"() -> T;
+}
+```
+`Cursor`, `Take`, `Chain`, `Tee`, `Bytes`, `Empty`, `Repeat`, `Sink` implement the interfaces they logically can (`Cursor[T]` implements `Reader + BufRead + Seeker`, and `Writer + WriteAt` when `T` is mutable); a `Reader` adaptor over an async source is itself async. `copy` returns the number of bytes copied; on error the already copied prefix stays written and the error carries `bytes_copied` in its message.
 
 ---
 
 # 4. KERNEL-BYPASS EVENT NOTIFICATION ($std::io::async)
 
 Direct binding to modern asynchronous OS rings:
-- Linux: `io_uring` submission and completion queues.
-- Windows: I/O Completion Ports (`IOCP`).
-- macOS/BSD: `kqueue`.
+- Linux: `io_uring` submission and completion queues (>= 5.10 required; 6.0+ for multishot accept/recv and provided buffer rings; `epoll` + `eventfd` fallback driver on older kernels, same API, lower throughput).
+- Windows: I/O Completion Ports (`IOCP`) with `OVERLAPPED` per operation; Registered I/O (`RIO`) for sockets.
+- macOS/BSD: `kqueue` (readiness, emulated completions through a worker pool for regular files).
 
 ```vetra
 $struct: AsyncRingConfig {
-    u32 queue_depth;
-    bool sq_poll_enabled;
-    u32 cpu_affinity;
+    u32 queue_depth;                 # SQ entries (power of two, 1..32768); CQ defaults to 2x
+    u32 cq_entries;                  # 0 = 2 * queue_depth
+    bool sq_poll_enabled;            # IORING_SETUP_SQPOLL: a kernel thread polls the SQ (no submit syscall)
+    u32 sq_thread_idle_ms;           # SQPOLL idle before the poller sleeps (default 1000)
+    u32 cpu_affinity;                # pin the SQPOLL thread (u32::MAX = none)
+    u32 registered_buffers_count;    # fixed buffers pre-registered (zero-copy, no per-op page pinning)
+    u32 registered_files_count;      # fixed file table slots
+    bool single_issuer;              # IORING_SETUP_SINGLE_ISSUER: one submitting routine, enables coop taskrun
+    bool coop_taskrun;               # completion work runs only at our enter calls (lower jitter)
+}
+
+$enum: AsyncOp : u8 {
+    Nop = 0, Read = 1, Write = 2, Readv = 3, Writev = 4, Fsync = 5, Fdatasync = 6, Accept = 7, Connect = 8,
+    Send = 9, Recv = 10, Openat = 11, Close = 12, Statx = 13, Splice = 14, Timeout = 15, Cancel = 16,
+    PollAdd = 17, PollRemove = 18, ProvideBuffers = 19, MultishotAccept = 20, MultishotRecv = 21, LinkTimeout = 22
+}
+
+$struct: Completion {                # one CQE
+    u64 user_data;                   # token returned by submit_*
+    i32 result;                      # bytes transferred or -errno
+    u32 flags;                       # MORE (multishot continues), BUFFER (provided-buffer id in upper 16 bits), NOTIF
 }
 
 $class: "AsyncIoRing" {
     $field: $buf[u8] submission_queue;
     $field: $buf[u8] completion_queue;
 
-    $fn:"submit_read"(i32 fd, &mut $buf[u8] target, u64 offset) -> u64;
+    $fn:"init"(AsyncRingConfig cfg) -> Result[AsyncIoRing, IoError];
+    $fn:"submit_read"(i32 fd, &mut $buf[u8] target, u64 offset) -> u64;           # returns the user_data token; COMPUTE (queues an SQE)
     $fn:"submit_write"(i32 fd, &$buf[u8] source, u64 offset) -> u64;
-    $fn:"poll_completion"(u32 max_events, u64 timeout_ns) -> u32;
+    $fn:"submit_readv"(i32 fd, &mut $list[IoSliceMut] bufs, u64 offset) -> u64;
+    $fn:"submit_writev"(i32 fd, &$list[IoSlice] bufs, u64 offset) -> u64;
+    $fn:"submit_fsync"(i32 fd, bool datasync) -> u64;                             # the durability fence when the stream is $durable (SYNC-GATE at completion)
+    $fn:"submit_accept"(i32 listen_fd, bool multishot) -> u64;
+    $fn:"submit_recv"(i32 sock, &mut $buf[u8] target, bool multishot) -> u64;
+    $fn:"submit_send"(i32 sock, &$buf[u8] source) -> u64;
+    $fn:"submit_timeout"(u64 nanos) -> u64;
+    $fn:"link"(u64 first, u64 second) -> void;                                    # IOSQE_IO_LINK: second runs only if first succeeds
+    $fn:"cancel"(u64 token) -> u64;                                               # IORING_OP_ASYNC_CANCEL; the cancelled op completes with Errc::OperationCanceled
+    $fn:"register_buffers"(&$list[$buf[u8]] bufs) -> Result[void, IoError];
+    $fn:"poll_completion"(u32 max_events, u64 timeout_ns) -> u32;                 # drains up to max_events CQEs into the internal ring; 0 = none ready
+    $fn:"wait_completion"() -> $handle[Result[Completion, IoError]];              # ASYNC: parks the awaiting routine
+    $fn:"drain"(&mut $list[Completion] out) -> u32;
+    $fn:"close"() -> Result[void, IoError];
 }
 ```
+**Ownership of buffers across a submission**: the buffer passed to `submit_read`/`submit_write` is *borrowed by the ring until its completion is reaped*: the borrow checker keeps the `&mut $buf[u8]` live for that span (the token carries the lifetime), so a buffer cannot be freed or aliased while the kernel may write to it. Cancelling does not end the borrow: it ends when the cancelled op's own completion (with `OperationCanceled` or a short result) is reaped.
+
+**Back-pressure**: when the SQ is full the submission fails with `IoCause::RingFull` (`Errc::NoBufferSpace`; the `submit_*` convenience forms return the sentinel token `u64::MAX`, the `Result`-returning wrappers return the `IoError`); callers either reap completions (`poll_completion`) and retry or size `queue_depth` larger. The ring never grows and never drops a submission silently.
+
+**Completion delivery**: the ring registers an `eventfd` (Linux) / completion port (Windows) with the `$tc` poller, so a completion becomes a `$intr_cycle` wake-up of exactly the routine awaiting that token; the top-half acknowledgement of the device interrupt is the only SYNC-GATE and belongs to the driver (see [`std-interrupts-library.md`](../systems/std-interrupts-library.md)). `DefaultSelector` (section 6) and `AsyncIoRing` share the same poller.
+
+**Registered buffers / files**: `registered_buffers_count > 0` pins the buffers once (`$tier2_dram` pages locked, counted against the `$vmem` pin budget) so each op skips per-I/O page pinning: measured ~10-20 percent lower per-op CPU at 4 KiB; `O_DIRECT` operations require 512 B (or the device's logical block size) alignment of buffer, length and offset, otherwise `Errc::InvalidArgument`.
 
 ---
 
@@ -319,6 +458,10 @@ $stmac: ($name <- "io_stream_lifecycle_fsm"; $model <- "finite-state-machines") 
     }
 }
 ```
+
+---
+
+State -> API legality: `read*`/`write*`/`seek` are legal in `$state_io_open` and `$state_io_streaming`; `flush` moves `$state_io_streaming -> $state_io_flushing -> $state_io_open`; `close()` is legal in `$state_io_open` only after any in-flight flush finished (otherwise it first completes the flush; `$drop` of a `BufWriter` does this implicitly and discards the error); any operation in `$state_io_closed` is `IoCause::StreamClosed`; `$state_io_fault` is absorbing for the stream (every later call repeats the first fault so a caller cannot skip over lost data) until `reopen`.
 
 ---
 
@@ -420,17 +563,94 @@ $pl: ($name <- "io_uring_sqpoll_pipeline"; $pipelining <- "parallel"; $paralleli
 
 ---
 
+## 6.1 C `<stdio.h>` `FILE` parity (`CFile`)
+
+`CFile` is the `FILE*` surface layered over `$std::fs::File` + `BufReader`/`BufWriter` (one stream object, one buffer, one lock). It exists for line-by-line ports of C code; new code uses `File` + `BufRead`/`Writer` directly.
+
+```vetra
+$enum: CFileMode : u8 { R, W, A, RPlus, WPlus, APlus }             # "r" "w" "a" "r+" "w+" "a+" ("b" is ignored: no text/binary distinction)
+
+$class: "CFile" {
+    $fn:"fopen"(string path, CFileMode mode) -> $handle[Result[CFile, IoError]];
+    $fn:"freopen"(string path, CFileMode mode) -> $handle[Result[void, IoError]];                 # reopens in place (stdin/stdout/stderr redirection)
+    $fn:"fclose"() -> $handle[Result[void, IoError]];
+    $fn:"fread"(&mut $buf[u8] ptr, u64 size, u64 nmemb) -> $handle[Result[u64, IoError]];         # returns items read; short count + feof()/ferror() distinguish EOF from error
+    $fn:"fwrite"(&$buf[u8] ptr, u64 size, u64 nmemb) -> $handle[Result[u64, IoError]];
+    $fn:"fgetc"() -> $handle[Result[Option[u8], IoError]];   $fn:"fputc"(u8 c) -> $handle[Result[void, IoError]];
+    $fn:"fgets"(&mut $buf[u8] dst) -> $handle[Result[Option[u64], IoError]];   $fn:"fputs"(str s) -> $handle[Result[void, IoError]];
+    $fn:"ungetc"(u8 c) -> Result[void, IoError];                                                  # at least 1 byte of pushback guaranteed
+    $fn:"fseek"(i64 offset, SeekWhence whence) -> $handle[Result[void, IoError]];   $fn:"ftell"() -> Result[u64, IoError];   $fn:"rewind"() -> $handle[Result[void, IoError]];
+    $fn:"fgetpos"() -> Result[FilePos, IoError];   $fn:"fsetpos"(&FilePos pos) -> $handle[Result[void, IoError]];
+    $fn:"feof"() -> bool;  $fn:"ferror"() -> bool;  $fn:"clearerr"() -> void;                     # sticky flags, as in C
+    $fn:"fflush"() -> $handle[Result[void, IoError]];   $fn:"setvbuf"(BufferMode mode, u64 size) -> Result[void, IoError];
+    $fn:"fileno"() -> i32;
+    $fn:"flockfile"() -> void;  $fn:"ftrylockfile"() -> bool;  $fn:"funlockfile"() -> void;      # recursive stream lock (the same lock `StdoutLock` uses)
+    $fn:"fgetc_unlocked"() -> $handle[Result[Option[u8], IoError]];                               # getc_unlocked family: caller holds flockfile
+}
+$struct: FilePos { $field: u64 offset; $field: u64 shift_state; }                               # fpos_t (UTF-8 has no shift state: always 0)
+$fn:"tmpfile"() -> $handle[Result[CFile, IoError]];                                              # anonymous O_TMPFILE, deleted on close
+$fn:"fmemopen"(&mut $buf[u8] buf, CFileMode mode) -> Result[CFile, IoError];                    # memory-backed stream = Cursor
+$fn:"open_memstream"() -> Result[Tuple[CFile, MemStreamHandle], IoError];                       # growable memory writer; handle gives the final buffer
+```
+`remove`, `rename`, `tmpnam` (unsafe, **not provided**: use `tempfile` of `std-fs-library.md`), `popen`/`pclose` (see `$std::process`) are not stream operations and live elsewhere. `gets` (removed from C11) is **not provided**; `gets_s` is the bounded replacement. `feof` becomes true only *after* a read hit EOF (C semantics), never from a peek.
+
+## 6.2 Terminal control (raw mode, ANSI, size events)
+
+```vetra
+$struct: TermMode { $field: bool raw; $field: bool echo; $field: bool canonical; $field: bool signals; $field: u8 vmin; $field: u8 vtime; }
+
+$fn:"tty_get_mode"(i32 fd) -> Result[TermMode, IoError];
+$fn:"tty_set_mode"(i32 fd, TermMode mode) -> Result[void, IoError];                             # termios tcsetattr / SetConsoleMode
+$fn:"with_raw_mode"[R](Fn[() -> R] body) -> Result[R, IoError];                                 # restores the saved mode in $defer, even on panic/SIGINT
+$fn:"enable_ansi"() -> Result[bool, IoError];                                                   # Windows: ENABLE_VIRTUAL_TERMINAL_PROCESSING; no-op elsewhere
+$fn:"on_resize"() -> $iter[TerminalSize];                                                       # SIGWINCH / WINDOW_BUFFER_SIZE_EVENT as an async stream
+$fn:"is_color_supported"() -> bool;                                                              # honours NO_COLOR, CLICOLOR, TERM, isatty
+```
+All of these are ASYNC where they touch the TTY (`tty_set_mode` is a short `ioctl`, treated as COMPUTE). Raw-mode state is per terminal, not per routine: `with_raw_mode` takes the terminal lock so two routines cannot interleave mode changes.
+
+## 6.3 Python `io` completion, `selectors` constants, Java NIO mapping
+
+```vetra
+$class: "RawIOBase" impl IOBase { $fn:"readinto"(&mut $buf[u8] b) -> Result[Option[u64], IoError]; $fn:"readall"() -> Result[$buf[u8], IoError]; }   # Option::None = would block (Python None)
+$class: "FileIO"    impl RawIOBase { $fn:"open"(string name, string mode <- "r", bool closefd <- true) -> $handle[Result[FileIO, IoError]]; $fn:"fileno"() -> Result[i32, IoError]; }
+$class: "BufferedRWPair"[R: Reader, W: Writer] { $fn:"new"(R reader, W writer, u64 buffer_size <- 8192) -> BufferedRWPair[R, W]; }
+$class: "IncrementalNewlineDecoder" { $fn:"new"(Option[string] translate <- $none) -> IncrementalNewlineDecoder; $fn:"decode"(&$buf[u8] input, bool final <- false) -> string; }
+$fn:"open"(string file, string mode <- "r", i32 buffering <- -1, Option[string] encoding <- $none, Option[string] errors <- $none, Option[string] newline <- $none, bool closefd <- true) -> $handle[Result[Box[dyn IOBase], IoError]];   # builtin open(): text mode -> TextIOWrapper, "b" -> BufferedReader/Writer/Random
+$const: u64 DEFAULT_BUFFER_SIZE <- 131072;        # Python 3.15 default; 64 KiB for Stdout block mode (section 2.1)
+$const: u32 EVENT_READ <- 1;    $const: u32 EVENT_WRITE <- 2;      # selectors.EVENT_*
+```
+`BlockingIOError` is `IoError` with `is_would_block()`; `UnsupportedOperation` is `IoCause::NotSeekable`/`InvalidInput`; `open_code` is `open(path, "rb")` plus the audit hook of the security libraries.
+
+| Java NIO / `java.io` | Vetra | Note |
+| :--- | :--- | :--- |
+| `InputStream` / `OutputStream` | `Reader` / `Writer` | byte streams |
+| `java.io.Reader` / `Writer` (chars) | `TextIOWrapper` over a byte stream | explicit codec |
+| `BufferedReader.readLine/lines` | `BufRead.read_line/lines` | |
+| `DataInputStream`/`DataOutputStream` | `$std::serialize` binary primitives (`read_u32_be`, `write_f64_le`) | endianness explicit |
+| `ByteBuffer` (heap/direct, position/limit/mark) | `$buf[u8]` + `Cursor`; direct = a `$tier2_dram` pinned buffer | no separate flip/clear state machine |
+| `FileChannel.read/write/position/transferTo/map` | `ReadAt`/`WriteAt`, `copy` (uses `copy_file_range`/`sendfile`), `MmapRegion` | |
+| `AsynchronousFileChannel` + `CompletionHandler` | `$handle[...]` + `await` | futures replace callbacks |
+| `Selector`/`SelectionKey` | `DefaultSelector`/`SelectorKey` | |
+| `Files.lines/readAllBytes/copy` | `std-fs-library.md` helpers over `BufRead` / `read_to_end` / `copy` | |
+| `Scanner` | `scanf`/`sscanf` + `BufRead.lines` + `split_whitespace` | |
+| `Console.readPassword` | `read_password` | zeroized secure region |
+| `PipedInputStream/PipedOutputStream` | `pipe()` | kernel pipe, no 1024-byte buffer limit |
+| `PrintStream` | `StdoutLock` + `println` | |
+| `RandomAccessFile` | `File` opened `rw` + `Seeker` + `ReadAt`/`WriteAt` | |
+
+---
+
 # 7. EXPORT DECLARATIONS ($export) & WORKED EXAMPLE
 
 The public API of `$std::io` is exported conforming to the 22-category taxonomy:
 
 ```vetra
 $export: {
-    $enum: { SeekWhence, MmapAccess, BufferMode, ScanErrorKind },
+    $enum: { SeekWhence, MmapAccess, BufferMode, ScanErrorKind, IoCause, AsyncOp, CFileMode },
     $var:  { stdin, stdout, stderr },
-    $obj:  { Stdin, Stdout, Stderr, StdinLock, StdoutLock, StderrLock, AsyncIoRing, BytesIO, StringIO, TextIOWrapper, MmapRegion, DefaultSelector, BufReader, BufWriter },
-    $fn:   { print, println, eprint, eprintln, dbg_print, input, read_line, read_until_delim, read_lines, read_all_stdin, read_password, flush, flush_stream, flush_all, is_tty, terminal_size, set_buffer_mode, tie_stdin_to_stdout, printf, fprintf, sprintf, snprintf, asprintf, dprintf, vprintf, vfprintf, vsprintf, vsnprintf, vasprintf, scanf, fscanf, sscanf, vscanf, vfscanf, vsscanf, getchar, putchar, puts, fputs, gets_s, fgets, ungetc_byte, getline, getdelim, perror },
-    $struct: { IoError, ScanError, TerminalSize, VaArgs, AsyncRingConfig, SelectorKey, $state_io_uninit, $state_io_open, $state_io_streaming, $state_io_flushing, $state_io_closed, $state_io_fault },
+    $obj:  { Stdin, Stdout, Stderr, StdinLock, StdoutLock, StderrLock, AsyncIoRing, BytesIO, StringIO, TextIOWrapper, MmapRegion, DefaultSelector, BufReader, BufWriter, BufferedRandom, LineWriter, Cursor, Take, Chain, Tee, Bytes, RawIOBase, FileIO, BufferedRWPair, IncrementalNewlineDecoder, CFile },
+    $fn:   { print, println, eprint, eprintln, dbg_print, input, read_line, read_until_delim, read_lines, read_all_stdin, read_password, flush, flush_stream, flush_all, is_tty, terminal_size, set_buffer_mode, tie_stdin_to_stdout, printf, fprintf, sprintf, snprintf, asprintf, dprintf, vprintf, vfprintf, vsprintf, vsnprintf, vasprintf, scanf, fscanf, sscanf, vscanf, vfscanf, vsscanf, getchar, putchar, puts, fputs, gets_s, fgets, ungetc_byte, getline, getdelim, perror, copy, copy_n, empty, repeat, sink, pipe, tmpfile, fmemopen, open_memstream, tty_get_mode, tty_set_mode, with_raw_mode, enable_ansi, on_resize, is_color_supported, open },
+    $struct: { IoError, ScanError, TerminalSize, VaArgs, AsyncRingConfig, Completion, SelectorKey, IoSlice, IoSliceMut, FilePos, TermMode, $state_io_uninit, $state_io_open, $state_io_streaming, $state_io_flushing, $state_io_closed, $state_io_fault },
     $stmac: { io_stream_lifecycle_fsm },
     $pl: { io_uring_sqpoll_pipeline }
 }
@@ -439,24 +659,29 @@ $export: {
 ```vetra
 at $env:$path::$default <- "std.io" get { "AsyncIoRing", "AsyncRingConfig", "println" }
 
-$fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result[u64, IoError] {
-    $var: AsyncRingConfig cfg <- AsyncRingConfig { sq_entries: 256, cq_entries: 512, kernel_sqpoll: true, registered_buffers_count: 16 };
+$async $fn:"submit_registered_read"(i32 fd, &mut $buf[u8] target) -> Result[u64, IoError] {
+    $var: AsyncRingConfig cfg <- AsyncRingConfig { queue_depth: 256, cq_entries: 512, sq_poll_enabled: true, sq_thread_idle_ms: 1000, cpu_affinity: 0xFFFFFFFF, registered_buffers_count: 16, registered_files_count: 0, single_issuer: true, coop_taskrun: true };
     $var: AsyncIoRing ring <- AsyncIoRing.init(cfg)?;
-    ring.submit_read(fd, target, 0);
-    $ret ring.wait_completion();
+    $var: u64 token <- ring.submit_read(fd, &mut target, 0);          # borrows `target` until the completion is reaped
+    $var: Completion cqe <- ring.wait_completion().await?;            # ASYNC: parks this routine only
+    if (cqe.user_data != token) { $ret Err(IoError { error_code: 22, cause: IoCause::InvalidInput, message: "foreign completion", path: $none }); }
+    if (cqe.result < 0) { $ret Err(IoError { error_code: -cqe.result, cause: IoCause::Os, message: "read failed", path: $none }); }
+    $ret Ok(cqe.result as u64);
 }
 ```
 
 ---
 
-# 8. EXTENDED API REFERENCE: ERROR CODES, SAFETY, PLATFORM NOTES & PARITY (`$std::io`)
+# 8. EXTENDED API REFERENCE: ERROR MODEL, SAFETY, PLATFORM NOTES & PARITY (`$std::io`)
 
-## 1. Missing `Seeker` & `BufferedRandom` Signatures
+## 8.1 `Seeker`, `BufferedRandom` and per-method contract table
 
 ```vetra
 $interface: Seeker {
     $fn:"seek"(i64 offset, SeekWhence whence <- SeekWhence::SEEK_SET) -> Result[u64, IoError];
     $fn:"stream_position"() -> Result[u64, IoError];
+    $fn:"rewind"() -> Result[void, IoError];
+    $fn:"stream_len"() -> Result[u64, IoError];                                    # seek(End,0) then restore
 }
 
 $class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
@@ -468,45 +693,137 @@ $class: "BufferedRandom"[RW: Reader + Writer + Seeker] {
 }
 ```
 
-## 2. Edge Cases & Buffering Contracts
+| API | Class | Completes when | Errors (`Errc` / `IoCause`) |
+| :--- | :-: | :--- | :--- |
+| `Reader.read` | ASYNC (COMPUTE on memory) | >= 1 byte or EOF (`0`) | `Errc::*`, `Interrupted` retried internally by `read_exact`/`BufRead`, surfaced by raw `read` |
+| `Reader.read_exact` | ASYNC | `length` bytes read | `UnexpectedEof` |
+| `Writer.write_all` | ASYNC | all bytes accepted by the kernel | `WriteZero`, `BrokenPipe`, `NoSpaceOnDevice` |
+| `Writer.flush` | ASYNC; SYNC-GATE only if `$durable` | buffers handed to kernel (and device-acknowledged when `$durable`) | `Os` |
+| `Seeker.seek` | COMPUTE for memory, ASYNC for files (lseek is cheap but kept uniform) | position set | `NotSeekable`, `InvalidInput` (negative result) |
+| `AsyncIoRing.submit_*` | COMPUTE (queues an SQE) | token returned | `RingFull` |
+| `AsyncIoRing.wait_completion` | ASYNC | one CQE available | `Os` (from `-errno`), `Cancelled` |
+| `MmapRegion.flush` | ASYNC (msync) | pages written | `Os` |
+| `MmapRegion` element access | COMPUTE; may page-fault | resident | SIGBUS -> `MmapTruncated` |
+| `DefaultSelector.select` | ASYNC | an event or the timeout | `Os` |
+| `read_password` | ASYNC + SYNC-GATE (zeroize on drop) | newline read | `NotATty` |
 
-- **`EINTR` handling**: `read_exact`, `write_all`, `flush`, and `BufReader.fill_buf` automatically retry on `EINTR` (interrupted system call). Raw `Reader.read` / `Writer.write` may return short counts or `Err(EINTR)`.
-- **`BufWriter.$drop` flush**: dropping a `BufWriter` flushes buffered bytes to `inner` automatically, but silently discards any flush error; callers requiring guaranteed error detection MUST call `writer.flush()?` before drop.
+## 8.2 Edge Cases & Buffering Contracts
+
+- **`EINTR` handling**: `read_exact`, `write_all`, `flush`, and `BufReader.fill_buf` automatically retry on `EINTR` (interrupted system call). Raw `Reader.read` / `Writer.write` may return short counts or `Err(IoCause::Interrupted)`. Because the runtime installs signal handlers with `SA_RESTART` and handles signals on a dedicated alt-stack path, `EINTR` is rare in practice; ring-based I/O never sees it.
+- **`BufWriter.$drop` flush**: dropping a `BufWriter` flushes buffered bytes to `inner` automatically, but silently discards any flush error; callers requiring guaranteed error detection MUST call `writer.flush().await?` before drop (the `$drop` flush is best-effort COMPUTE-staged and cannot await).
 - **`Stdin` / `Stdout` tie**: when `stdin.tied_to_stdout == true`, reading from `stdin` flushes `stdout` before blocking on `fd 0`, preventing prompt-lost deadlocks.
-- **`MmapRegion` bounds**: accessing a memory-mapped file truncated externally triggers a `SIGBUS` trap caught by Vetra's alt-stack signal bridge and translated to `ERR_IO_009`.
-- **`read_password` security**: disables TTY `ECHO` via `termios` (POSIX) / `SetConsoleMode` (Windows), restores terminal flags in `$defer` even on `SIGINT`, and zeroes `$tier1_secure_sram` on `$drop`.
+- **`MmapRegion` bounds**: accessing a memory-mapped file truncated externally triggers a `SIGBUS` trap caught by Vetra's alt-stack signal bridge and translated to `IoError { cause: MmapTruncated, error_code: 14 }` (the access that faulted returns `Err`; the region is poisoned and further access fails fast).
+- **`read_password` security**: disables TTY `ECHO` via `termios` (POSIX) / `SetConsoleMode` (Windows), restores terminal flags in `$defer` even on `SIGINT`, and zeroes the secure region (`$tier1_secure_sram`, canonical tier `$tier1_vram` secure partition; see the alias table in `containers-and-constants.md`) on `$drop` with a constant-time wipe.
+- **Short writes and `write_all`**: a writer that returns `Ok(0)` for a non-empty buffer is stuck; `write_all` fails with `IoCause::WriteZero` instead of spinning.
+- **Reading and writing the same file**: `BufferedRandom` flushes the write buffer before any read that would cross it and discards the read buffer on `seek` (so a `seek(Current(0))` is a flush + discard, not a no-op, as in C `fseek`).
+- **Newline translation**: none by default (no text/binary distinction); `TextIOWrapper(newline: Some("\r\n"))` translates explicitly.
+- **Line terminators in `BufRead.read_line`**: `\n` and `\r\n` end a line; a lone `\r` does not (use `TextIOWrapper` universal-newline mode for that).
+- **EOF is sticky only per call**: a terminal or socket may deliver data after `Ok(0)` (Ctrl-D then more input); `Reader` implementations must not cache EOF unless documented (`BytesIO`/files do not either).
+- **Large transfers**: a single `write_all` of > 2 GiB is split into <= `0x7FFFF000`-byte kernel calls (Linux limit) transparently.
+- **Standard stream locks**: `stdout.lock()` is held across `await` points only if the guard type is `Send`; the guard is `!Send` by default so a `println` block cannot hold the lock across a suspension (use a local `String` and one `write_all`).
 
-## 3. Error Codes (`ERR_IO_001`–`ERR_IO_012`)
+## 8.3 Error model: `IoError` = `Errc` + `IoCause`
 
-| Code | Name | Trigger |
-| :--- | :--- | :--- |
-| `ERR_IO_001` | `EOF_UNEXPECTED` | `read_exact` reached EOF before `length` bytes were read |
-| `ERR_IO_002` | `BROKEN_PIPE` | Write attempted on pipe/socket with closed read end (`EPIPE`) |
-| `ERR_IO_003` | `WOULD_BLOCK` | Non-blocking descriptor has no data/space ready (`EAGAIN` / `EWOULDBLOCK`) |
-| `ERR_IO_004` | `INTERRUPTED` | Raw I/O interrupted by signal (`EINTR`) |
-| `ERR_IO_005` | `INVALID_INPUT_OR_FMT` | Malformed `printf`/`scanf` format or invalid `SeekWhence` offset |
-| `ERR_IO_006` | `STREAM_CLOSED` | Read/write/seek attempted after `close()` |
-| `ERR_IO_007` | `NOT_SEEKABLE` | `seek()` / `tell()` called on pipe, TTY, or socket (`ESPIPE`) |
-| `ERR_IO_008` | `ENCODING_DECODE_ERROR` | `TextIOWrapper` encountered invalid byte sequence under `"strict"` policy |
-| `ERR_IO_009` | `MMAP_SIGBUS_TRUNCATED` | `MmapRegion` faulted due to externally truncated backing file |
-| `ERR_IO_010` | `SELECTOR_FD_INVALID` | `DefaultSelector.register` given closed or duplicate file descriptor |
-| `ERR_IO_011` | `ASYNC_RING_FULL` | `AsyncIoRing` submission queue full (backpressure) |
-| `ERR_IO_012` | `TTY_UNAVAILABLE` | `read_password` / `terminal_size` called on non-TTY without fallback |
+I/O does not add a new registry band. The *registry code* of an I/O failure is the `Errc` condition it carries (`E13000 + errno`, band `E13000..E13199`, [`std-exceptions-library.md`](std-exceptions-library.md) section 4.1); `ScanErrorKind` (`E13220..E13239`) remains the only I/O-specific registered enum (formatted-input parse failures). `IoCause` (section 3) is a non-error classification (variants are not `ERR_*` and carry no registry code) used for the failures that have no errno or that callers want to match on without a platform-specific errno. Mapping of the 12 legacy ordinals:
 
-## 4. Thread-Safety, Platform Notes & Parity
+| Legacy ordinal | `IoCause` | `Errc` carried | Trigger |
+| :--- | :--- | :--- | :--- |
+| `ERR_IO_001` `EOF_UNEXPECTED` | `UnexpectedEof` | (none: `error_code = 0`) | `read_exact` reached EOF before `length` bytes were read |
+| `ERR_IO_002` `BROKEN_PIPE` | `Os` | `BrokenPipe` | Write attempted on pipe/socket with closed read end (`EPIPE`) |
+| `ERR_IO_003` `WOULD_BLOCK` | `Os` | `ResourceUnavailableTryAgain` | Non-blocking descriptor has no data/space ready (`EAGAIN` / `EWOULDBLOCK`) |
+| `ERR_IO_004` `INTERRUPTED` | `Interrupted` | `Interrupted` | Raw I/O interrupted by signal (`EINTR`) |
+| `ERR_IO_005` `INVALID_INPUT_OR_FMT` | `InvalidInput` | `InvalidArgument` | Malformed `printf`/`scanf` format or invalid `SeekWhence` offset |
+| `ERR_IO_006` `STREAM_CLOSED` | `StreamClosed` | `BadFileDescriptor` | Read/write/seek attempted after `close()` |
+| `ERR_IO_007` `NOT_SEEKABLE` | `NotSeekable` | `InvalidSeek` | `seek()` / `tell()` called on pipe, TTY, or socket (`ESPIPE`) |
+| `ERR_IO_008` `ENCODING_DECODE_ERROR` | `Decode` | `IllegalByteSequence` | `TextIOWrapper` encountered invalid byte sequence under `"strict"` policy |
+| `ERR_IO_009` `MMAP_SIGBUS_TRUNCATED` | `MmapTruncated` | `BadAddress` | `MmapRegion` faulted due to externally truncated backing file |
+| `ERR_IO_010` `SELECTOR_FD_INVALID` | `Os` | `BadFileDescriptor` (closed fd) / `FileExists` (duplicate registration) | `DefaultSelector.register` given closed or duplicate file descriptor |
+| `ERR_IO_011` `ASYNC_RING_FULL` | `RingFull` | `NoBufferSpace` | `AsyncIoRing` submission queue full (backpressure) |
+| `ERR_IO_012` `TTY_UNAVAILABLE` | `NotATty` | `InappropriateIoControlOp` | `read_password` / `terminal_size` called on non-TTY without fallback |
 
-- **Thread-safety**: global `stdin`, `stdout`, and `stderr` are `Send + Sync` (internally locked per call; acquire `stdout.lock()` for multi-line atomic output). `BufReader`, `BufWriter`, `BytesIO`, `StringIO`, and `AsyncIoRing` are `Send` only.
+The ordinals are names only (error document section 8.9): they never appear as numeric codes. Matching idiom: `$match err.cause { UnexpectedEof -> ..., Os -> $match err.errc() { Some(Errc::TimedOut) -> ..., _ -> ... }, _ -> ... }`. An `IoError` converts into `ErrorCode` (`system_category`) and into the exception `IoFailure` (a `SystemError`) without loss; `ScanError` is separate (its `ScanErrorKind` is registered, `E13220..E13239`).
+
+## 8.4 Thread-Safety, Platform Notes & `$vmem` tiers
+
+- **Thread-safety**: global `stdin`, `stdout`, and `stderr` are `Send + Sync` (internally locked per call; acquire `stdout.lock()` for multi-line atomic output). `BufReader`, `BufWriter`, `BytesIO`, `StringIO`, and `AsyncIoRing` are `Send` only; `ReadAt`/`WriteAt` implementations on files are `Sync` (positional, cursor-free).
 - **Platform notes**: `AsyncIoRing` binds to `io_uring` (Linux >= 5.10), `IOCP` (Windows), and `kqueue` (macOS/BSD). `Stdout` defaults to `LineBuffered` on a TTY and `BlockBuffered` (64 KiB) when piped/redirected.
+- **Tiers**: stream buffers (`BufReader`/`BufWriter`, line buffers) live in `$vmem.$tier2_dram`, 64-byte aligned; `AsyncIoRing` SQ/CQ memory is a shared kernel mapping (not in a `$vmem` tier); registered buffers and DMA staging buffers are pinned `$tier2_dram` pages counted against the `$vmem` pin budget; `read_password` uses the secure region alias; `$tier5_storage` mapped files (`MmapRegion`) are page-cache backed and accessed through `O_DIRECT` ASYNC I/O when requested.
+- **Windows**: text handles use UTF-8 end-to-end (`SetConsoleCP(65001)` / `WriteConsoleW` transcoding), `\r\n` is *not* injected; `IOCP` handles are opened `FILE_FLAG_OVERLAPPED`; named pipes and sockets share the same `Reader`/`Writer` implementation.
+- **macOS/BSD**: regular-file completions are emulated by a small worker pool (kqueue has no file completion); `F_NOCACHE` replaces `O_DIRECT`; `F_FULLFSYNC` is used for `$durable` flushes.
+- **ARM64 vs x86-64**: no behavioural difference; page size 16 KiB on Apple silicon changes the `O_DIRECT`/mmap alignment helpers (`page_size()`), never the API.
+- **Signals**: `SIGPIPE` is ignored process-wide at startup (writes fail with `BrokenPipe` instead of killing the process); `SIGWINCH` feeds `on_resize()`.
+
+## 8.5 Parity with other standard libraries
 
 | Feature | C | C++23 | Python | Rust | Java | Vetra (`$std::io`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Console I/O | `printf` / `scanf` | `std::print` / `cin` | `print` / `input` | `println!` / `stdin` | `System.out` / `Scanner` | `print`, `printf`, `scanf`, `input` |
 | Buffered stream | `FILE*` (`setvbuf`) | `streambuf` | `BufferedReader`/`Writer` | `BufReader`/`BufWriter` | `BufferedInputStream` | `BufReader`, `BufWriter`, `BufferMode` |
-| In-memory stream | `fmemopen` | `stringstream` | `BytesIO`, `StringIO` | `Cursor<Vec<u8>>` | `ByteArrayOutputStream` | `BytesIO`, `StringIO` |
+| Stream traits | – | `istream`/`ostream` | `RawIOBase`, `BufferedIOBase` | `Read`/`Write`/`Seek`/`BufRead` | `InputStream`/`OutputStream` | `Reader`/`Writer`/`Seeker`/`BufRead` |
+| In-memory stream | `fmemopen` | `stringstream` | `BytesIO`, `StringIO` | `Cursor<Vec<u8>>` | `ByteArrayOutputStream` | `BytesIO`, `StringIO`, `Cursor` |
 | Memory-mapped I/O | `mmap` | Boost `mapped_file` | `mmap.mmap` | `memmap2` | `MappedByteBuffer` | `MmapRegion` |
 | Event selector | `epoll`/`kqueue` | Boost.Asio | `selectors.DefaultSelector` | `mio` | `Selector` | `DefaultSelector`, `AsyncIoRing` |
+| Completion rings | `liburing` | Asio `io_uring` backend | `asyncio` (selector loop) | `tokio-uring`, `monoio` | NIO.2 async channels | `AsyncIoRing` |
+| Vectored / positional I/O | `readv`/`pread` | – | `os.readv`/`os.pread` | `read_vectored`, `FileExt::read_at` | `FileChannel.read(ByteBuffer[])` | `read_vectored`, `ReadAt`/`WriteAt` |
+| Pipes / tee / chain / take | `pipe` | – | `os.pipe` | `os_pipe`, `Chain`, `Take` | `SequenceInputStream`, `PipedStreams` | `pipe`, `Chain`, `Take`, `Tee` |
+| Not provided | `gets`, `tmpnam` (unsafe) | locale-dependent formatting here (see streams doc) | `io.text_encoding` warnings, file-descriptor inheritance by default | `std::io::stdio` `set_output_capture` | `System.setOut` global redirection (use `freopen` / explicit stream arguments) | – |
 
-## 5. Test & Benchmark Guidance
+## 8.6 Migration table (C / C++ / Java / Python / Rust -> Vetra)
+
+| Source | Idiom | Vetra |
+| :--- | :--- | :--- |
+| C | `FILE *f = fopen(p, "rb"); fread(buf, 1, n, f);` | `CFile.fopen(p, CFileMode::R).await?` + `fread(...)`, or `File.open` + `read` |
+| C | `fgets(buf, n, stdin)` | `fgets(&mut buf, &mut stdin)` / `stdin.lock().read_line(&mut s)` |
+| C | `scanf("%d", &x)` | `scanf("%d", &mut x)` (returns `Result[u32, ScanError]`) |
+| C | `write(fd, buf, n)` loop | `Writer.write_all(buf)` |
+| C | `readv/writev/pread/pwrite`, `sendfile` | `read_vectored/write_vectored`, `ReadAt/WriteAt`, `copy` |
+| C++ | `std::getline(std::cin, s)` | `stdin.lock().read_line(&mut s)` |
+| C++ | `std::ifstream f(p); f.read(...)` | `File.open(p).await?` + `Reader.read` |
+| Java | `Files.newBufferedReader(p).lines()` | `BufReader::new(File.open(p).await?).lines()` |
+| Java | `new Scanner(System.in).nextInt()` | `scanf("%d", &mut x)` |
+| Python | `open(p, "rb").read()` | `read_to_end` on `File` / `open(p, "rb")` |
+| Python | `for line in f:` | `for await (line in reader.lines())` |
+| Python | `sys.stdout.write(s); sys.stdout.flush()` | `stdout.write_str(s); stdout.flush().await?` |
+| Python | `io.BytesIO(b)` / `shutil.copyfileobj` | `BytesIO.new(Some(&b))` / `copy(&mut r, &mut w)` |
+| Rust | `BufReader::new(File::open(p)?).lines()` | same shape |
+| Rust | `io::copy(&mut r, &mut w)?` | `copy(&mut r, &mut w).await?` |
+
+## 8.7 Test & Benchmark Guidance
 
 - **Short-read/EINTR fault injection**: wrap `BytesIO` in a mock `Reader` returning 1–3 bytes per `read()` + sporadic `EINTR` and verify `BufReader.read_until` and `read_exact` reassemble payloads identically.
 - **Throughput benchmark**: measure `BufWriter` (64 KiB) vs unbuffered `Writer` on 10⁶ small writes, and `AsyncIoRing` `sq_poll_enabled=true` IOPS.
+- **Error-classification tests**: for each row of 8.3 provoke the condition with a real fd (closed pipe -> `BrokenPipe`, truncated mmap -> `MmapTruncated`, `seek` on a pipe -> `NotSeekable`, full SQ -> `RingFull`) and assert both `cause` and `errc()`.
+- **Cancellation**: submit a 1 s `Timeout` op, `cancel` it after 1 ms, assert the completion arrives with `Errc::OperationCanceled` within 5 ms and the buffer borrow ends only then.
+- **Zero-copy**: `copy(file, socket)` on Linux must issue `sendfile`/`splice` (verify with the syscall tracer: no `read`/`write` of the payload) and reach >= 90 percent of `sendfile` throughput.
+- **Durability**: a `$durable` flush followed by a simulated power cut (`fsync` fault-injection layer) never loses acknowledged bytes; a non-durable flush may.
+- **Console**: `println` from 8 routines never interleaves within one call; 10⁶ `println` calls <= 2.5 s to `/dev/null` in `BlockBuffered` mode on the reference core.
+
+```vetra
+$test: "read_exact_unexpected_eof_and_cause" {
+    $var: BytesIO src <- BytesIO.new(Some(b"abc"));
+    $var: $buf[u8] dst <- $buf[u8].new(8u);
+    $var: IoError e <- src.read_exact(&mut dst, 8u).unwrap_err();
+    assert_eq(e.cause, IoCause::UnexpectedEof);
+    assert_eq(e.errc(), $none);
+}
+
+$test: "seek_on_pipe_is_not_seekable" {
+    $var: Tuple[PipeReader, PipeWriter] p <- pipe().unwrap();
+    $var: IoError e <- p.0.seek(0, SeekWhence::SEEK_SET).unwrap_err();
+    assert_eq(e.cause, IoCause::NotSeekable);
+    assert_eq(e.errc(), Some(Errc::InvalidSeek));
+}
+
+$async $fn:"copy_file_to_stdout"(string path) -> Result[u64, IoError] {
+    $var: File f <- File.open(path, "rb").await?;
+    $var: u64 n <- copy(&mut f, &mut stdout).await?;     # sendfile/splice when stdout is a pipe/file
+    stdout.flush().await?;
+    $ret Ok(n);
+}
+
+$bench: "bufwriter_1m_small_writes"(iterations: 5, warmup: 1) {
+    $var: BufWriter[Sink] w <- BufWriter.with_capacity(65536u, sink());
+    for (i in 0..1_000_000u64) { w.write_all(b"x\n"); }
+    black_box(w.flush());
+}
+```

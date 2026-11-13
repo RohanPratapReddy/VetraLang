@@ -3,6 +3,24 @@
 - **NOTE**: This specification defines the complete, exhaustive, end-to-end **Memory Operations & Safety Type Castings Standard Library** (`$std::memops`, aliased as `$std::cast` / `$std::mem::ops`, `$default` scope). It covers all bulk/uninitialized/cryptographic memory operations, layout/alignment/endianness intrinsics, strict-provenance raw pointers, `Pin`, cross-tier `$vmem` DMA/protection/compaction, interior mutability & leak tracking, and all 14 categories of compile-time, runtime-checked, polymorphic, zero-copy `Pod`, bit-preserving, const, pointer, FFI, and `$unsafe`-gated type castings.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (execution model)**: Section 1.2 classifies every API as `COMPUTE`, `ASYNC` (DMA/migration/pinning/compaction/checkpoint data movement returns `$handle[Result[T, MemOpError]]`) or `SYNC-GATE` (`secure_zero`, `vmem_protect`, `persist_wb` flush and checkpoint slot commit only). Errors: `CastErrorKind` (`E13240..E13259`) for conversions and `MemOpErrorKind` (`E13350..E13364`, Section 14.4) for everything else. `$vmem` has six canonical tiers; the legacy `VmemTier` names map 1:1 to them and aliases (`$tier1_hbm`, `$tier3_nvme`, ...) resolve per [`containers-and-constants.md`](../../conventions/containers-and-constants.md). Sibling libraries: allocators and smart pointers in [`std-mem-library.md`](std-mem-library.md) / [`std-memory-resources-library.md`](std-memory-resources-library.md); slices in the conventions struct/array docs.
+
+## Table of Contents
+
+1. Architecture & safety contract (1.1 verification policy, 1.2 execution classes)
+2. Bulk, uninitialized & cryptographic memory ops (2.1 lifetime/construction primitives, 2.2 bit manipulation)
+3. Layout, alignment, offset & endianness
+4. Raw pointers, strict provenance, `Pin`, `$tny-ptr`
+5. `$vmem` cross-tier transfer, DMA, protection & compaction
+6. Safety cells, lifetimes, sanitizers (6.1 full cell/guard/`Pin` surface, 6.2 `Any`/`TypeId`, 6.3 sanitizer hooks)
+7. Casting matrix & compiler rules (7.1), conversion traits & numeric matrix (7.2)
+8. Numeric, enum & lossless casts
+9. RTTI, `Any` & `Pod` slice casts
+10. Bit-preserving, const, pointer, FFI & `$unsafe` casts
+11. State machines (11.1-11.3)
+12. DMA/cast pipeline
+13. Export
+14. Extended reference: edge cases (14.1), thread-safety (14.2), parity (14.3), errors (14.4), migration (14.5), tests (14.6)
 
 ---
 
@@ -22,10 +40,32 @@ Every memory manipulation and type conversion inside `$vmem` is stratified acros
 | **`$std::memops::dyn_cast`** | `$upcast`, `$dyn_cast`, `Any::downcast_ref`, `$trait: Zeroable`, `$trait: Pod`, `cast_slice`, `bytes_of` | RTTI table + compile-time padding proof | `.rodata` / Zero-copy views |
 | **`$std::memops::lowlevel_cast`** | `bit_cast`, `$const_cast`/`freeze_mut`, `ptr_cast` (align-checked), `$transmute` (`$unsafe`), FFI handle casts | Size/alignment checks + `$unsafe` boundary | Registers / FFI ABI |
 
-## 1. Three-Tier Verification Policy & Compiler Directives
+## 1.1 Three-Tier Verification Policy & Compiler Directives
 1. **`ZeroCostStatic`**: Compile-time size/alignment/type/lifetime proofs (`$static_cast`, `bit_cast`, `$upcast`, `lossless_into`, `freeze_mut`) emit **zero runtime check instructions**.
 2. **`CheckedResult`**: Runtime boundary validations (`checked_cast`, `try_enum_from_int`, `$dyn_cast`, `cast_slice`, `ptr_cast`, `vmem_protect`) return `Result[Dst, Err]` cleanly without crashing or UB.
 3. **`UnsafeContract`**: Operations bypassing aliasing or layout invariants (`$transmute`, `ptr_cast_unchecked`, `unsafe_cast_const_mut`, `MaybeUninit::assume_init`, `unwrap_unchecked`) require explicit `$unsafe { ... }` blocks and are flagged if `@error.deny(unsafe_pointer_cast)` is active.
+
+## 1.2 Execution classes of the `$std::memops` surface
+
+Hyper-Async contract: no function in this library parks a thread. A call is exactly one of `COMPUTE` (pure-local, returns a value), `ASYNC` (returns `$handle[T]`, completes via `$intr`/`$intr_cycle`) or `SYNC-GATE` (one of the minimal engine gates). The signatures in Sections 5 and 11 are authoritative for the return form; this table fixes the class per group.
+
+| Group | Functions | Class | Reason |
+| :--- | :--- | :--- | :--- |
+| Bulk byte ops | `mem_copy`, `mem_move`, `mem_set`, `mem_fill`, `mem_zero`, `mem_cmp`, `mem_cmp_const_time`, `mem_chr`, `mem_search`, `mem_count_byte`, `copy_from_slice`, `copy_within`, `mem_swap*`, `uninitialized_*`, `destroy_range` | COMPUTE | in-cache or streaming SIMD; large copies (`> 1 MiB`) use non-temporal stores but remain a synchronous caller-side loop |
+| Secure erase | `secure_zero` | SYNC-GATE (constant-time zeroization) | volatile wipe + fence must complete before the buffer can be reused or freed |
+| Layout / bit / pointer arithmetic | `size_of`, `align_*`, `offset_of`, `container_of`, `launder`, `swap_bytes`, `to_be`..., `popcount`..., `addr`, `with_addr`, `ptr_*`, `tny_ptr_*`, `read_unaligned` | COMPUTE (most `$comptime`-evaluable) | |
+| Volatile MMIO | `read_volatile`, `write_volatile` | COMPUTE | a single load/store the compiler may not elide or reorder against other volatile accesses; ordering fences are `$fence`, not this library |
+| Cells / `Pin` / `Any` | `Cell`, `RefCell`, `OnceCell`, `LazyCell`, `Pin`, `Any` | COMPUTE | single-threaded interior mutability; conflicting borrow = `$panic` or `Err`, never a wait |
+| Casts | `static_cast`, `lossless_into`, `checked_cast`, `saturating_cast`, `wrapping_cast`, `in_range`, `try_enum_from_int`, `bit_cast`, `ptr_cast`, `dyn_cast`, `from_bytes`, `cast_slice`, `transmute` | COMPUTE | `dyn_cast` is a table lookup (`O(1)` for single inheritance, `O(depth)` for multiple) |
+| Tier query / prefetch / tags | `vmem_tier_of`, `vmem_mode`, `vmem_prefetch`, `pkey_set`, `mte_tag_set`, `vmem_stack_snapshot`, `vmem_translate_addr`, `vmem_verify_ref_epoch`, `vmem_oom_headroom_bytes`, `vmem_*_status`, `vmem_*_stats` | COMPUTE | read-only table lookups / single instructions |
+| Tier movement | `vmem_migrate`, `vmem_pin_pages`, `vmem_unpin_pages`, `vmem_dma_copy`, `vmem_compact_arena`, `vmem_compact_contiguous`, `vmem_flush_completed_vars`, `vmem_route_compute_and_tier`, `vmem_cross_fetch_coherent` | ASYNC | DMA, page faults, kernel/driver round trips; logical addresses stay invariant while the data moves |
+| Protection commit | `vmem_protect` | SYNC-GATE (TLB / page-table commit) | the permission change must be globally visible before it returns |
+| Durability | `vmem_flush_cache(.., persist_wb: true)`, `vmem_trigger_hw_checkpoint`, `vmem_resume_hw_checkpoint` | `persist_wb` form and checkpoint slot flip: SYNC-GATE (strict durability fence / atomic commit); the surrounding data movement is ASYNC | |
+| Policy setters | `vmem_set_elastic_policy`, `vmem_configure_*`, `vmem_set_async_perf_policy` | COMPUTE (publishes a policy record atomically; effect is applied by the background engine) | |
+| Sanitizer hooks | `asan_*`, `guard_page_probe`, `LeakSnapshot::capture` | COMPUTE | no-ops unless the corresponding sanitizer profile is on |
+
+Every `ASYNC` entry above returns `$handle[Result[T, MemOpError]]` (Sections 5, 11); `vmem_prefetch` is fire-and-forget (hint, never fails).
+
 
 ---
 
@@ -35,7 +75,7 @@ High-throughput SIMD/non-temporal memory primitives plus safe uninitialized buff
 
 ```vetra
 # Core raw byte/typed bulk memory primitives
-$fn:"mem_copy"(*mut void dst, *const void src, usize byte_len) -> Result[void, AlignmentError];      # Asserts non-overlapping
+$fn:"mem_copy"(*mut void dst, *const void src, usize byte_len) -> Result[$void, AlignmentError];      # Asserts non-overlapping
 $fn:"mem_move"(*mut void dst, *const void src, usize byte_len) -> void;                               # Overlap-safe bidirectional SIMD copy
 $fn:"mem_set"(*mut uint8 dst, uint8 byte_val, usize byte_len) -> void;
 $fn:"mem_fill"[T: Copy](mut &[T] dst, T value) -> void;
@@ -48,14 +88,14 @@ $fn:"mem_search"(const &[uint8] haystack, const &[uint8] needle) -> Option[usize
 $fn:"mem_count_byte"(const &[uint8] haystack, uint8 target) -> usize;
 
 # Safe overlapping/disjoint typed slice operations
-$fn:"copy_from_slice"[T: Copy](mut &[T] dst, const &[T] src) -> Result[void, LengthError];
-$fn:"copy_within"[T: Copy](mut &[T] buf, usize src_start, usize src_end, usize dst_start) -> Result[void, OutOfRange];
+$fn:"copy_from_slice"[T: Copy](mut &[T] dst, const &[T] src) -> Result[$void, MemOpError];
+$fn:"copy_within"[T: Copy](mut &[T] buf, usize src_start, usize src_end, usize dst_start) -> Result[$void, MemOpError];
 $fn:"mem_swap"[T](mut &T a, mut &T b) -> void;
 $fn:"mem_swap_nonoverlapping"(*mut uint8 a, *mut uint8 b, usize byte_len) -> void;
 
 # Uninitialized storage algorithms (<memory> parity)
-$fn:"uninitialized_copy"[T](const &[T] src, mut &[MaybeUninit[T]] dst) -> Result[usize, LengthError];
-$fn:"uninitialized_move"[T](mut &[T] src, mut &[MaybeUninit[T]] dst) -> Result[usize, LengthError];
+$fn:"uninitialized_copy"[T](const &[T] src, mut &[MaybeUninit[T]] dst) -> Result[usize, MemOpError];
+$fn:"uninitialized_move"[T](mut &[T] src, mut &[MaybeUninit[T]] dst) -> Result[usize, MemOpError];
 $fn:"uninitialized_fill"[T: Clone](mut &[MaybeUninit[T]] dst, const &T val) -> void;
 $fn:"uninitialized_default_construct"[T: Default](mut &[MaybeUninit[T]] dst) -> void;
 $fn:"destroy_range"[T](mut &[T] slice) -> void;
@@ -84,6 +124,81 @@ $struct: ManuallyDrop[T] {
 }
 ```
 
+## 2.1 Additional bulk, lifetime and object-construction primitives
+
+```vetra
+# C <string.h> / C23 gaps and C++ <memory> / Rust core::ptr parity
+$fn:"mem_copy_until"(mut &[uint8] dst, const &[uint8] src, uint8 stop) -> Option[usize];     # memccpy: copies up to and including `stop`, returns bytes copied if found
+$fn:"mem_rchr"(const &[uint8] haystack, uint8 needle) -> Option[usize];                       # memrchr
+$fn:"mem_set_explicit"(mut &[uint8] dst, uint8 byte_val) -> void;                               # C23 memset_explicit; same guarantee as secure_zero for non-zero fills
+$fn:"mem_eq"(const &[uint8] lhs, const &[uint8] rhs) -> bool;                                   # length + content, short-circuits (non-secret data only)
+$fn:"copy_nonoverlapping"[T: Copy](const &[T] src, mut &[T] dst) -> Result[$void, MemOpError];     # ptr::copy_nonoverlapping with checked disjointness (ERR_MEM_OVERLAP)
+$fn:"write_bytes"[T](mut &[T] dst, uint8 byte_val) -> void;                                    # ptr::write_bytes: fills every byte of the elements (valid only if the pattern is a valid T: T: Zeroable for 0)
+
+# Object lifetime control (std::construct_at / destroy_at / destroy_n, ptr::read / write / drop_in_place)
+$unsafe $fn:"ptr_read"[T](*const T src) -> T;                                                   # bitwise move out; the source must not be dropped again
+$unsafe $fn:"ptr_write"[T](*mut T dst, T val) -> void;                                          # moves in without dropping the old value
+$unsafe $fn:"drop_in_place"[T](*mut T target) -> void;                                          # runs $drop once; target becomes uninitialized
+$unsafe $fn:"construct_at"[T, Args](*mut T place, Args args) -> &mut T;                          # std::construct_at: placement construction
+$fn:"destroy_at"[T](mut &T obj) -> void;                                                         # alias of drop_in_place for a live &mut T that is then forgotten by the caller
+$fn:"destroy_n"[T](mut &[T] items, usize n) -> usize;                                           # destroys the first n elements, returns n
+$fn:"uninitialized_copy_n"[T](const &[T] src, usize n, mut &[MaybeUninit[T]] dst) -> Result[usize, MemOpError];
+$fn:"uninitialized_value_construct"[T: Default](mut &[MaybeUninit[T]] dst) -> void;
+$fn:"uninitialized_fill_n"[T: Clone](mut &[MaybeUninit[T]] dst, usize n, const &T val) -> void;
+$fn:"addr_of"[T](const &T place) -> *const T;                                                    # std::addressof, ptr::addr_of!: never calls an overloaded address operator
+$fn:"to_address"[P](P ptr_like) -> *const void;                                                  # std::to_address for NonNull / Pin / smart pointers
+$unsafe $fn:"start_lifetime_as"[T: Pod](*mut uint8 storage) -> &mut T;                           # C++23: implicit-lifetime object creation over raw bytes
+$fn:"discriminant"[E: $enum](const &E value) -> DiscriminantValue[E];                           # mem::discriminant: Eq + Hash on the variant tag only
+$fn:"type_name"[T]() -> str;                                                                     # any::type_name, stable per build
+$fn:"zeroed"[T: Zeroable]() -> T;                                                                # mem::zeroed (safe because T: Zeroable)
+
+$struct: DiscriminantValue[E] { $field: u64 raw; }
+
+$struct: UnsafeCell[T] {                    # the only language-sanctioned way to mutate through &T; base of Cell/RefCell/Atomic
+    $fn:"new"(T val) -> UnsafeCell[T];
+    $fn:"get"(&self) -> *mut T;
+    $fn:"get_mut"(mut &self) -> mut &T;
+    $fn:"into_inner"(self) -> T;
+}
+
+$struct: PhantomData[T] {}                  # zero-sized marker: variance, drop-check and auto-trait (Send/Sync) influence without storage
+```
+
+Notes: `mem_copy` (Section 2 of the original API) debug-checks disjointness and returns `ERR_MEM_OVERLAP` (earlier text called this `CastErrorKind::OverlapFault`; the cast enum has no overlap member by design, it is a memory-op error). `copy_nonoverlapping` is the typed, checked form; `mem_move` is the overlap-safe one (`memmove`). `ptr_write` over an initialised location leaks the old value (never UB); `ptr_read` of the same location twice without `forget` double-drops (the contract that makes it `$unsafe`).
+
+## 2.2 Bit manipulation (`<bit>` parity, `$std::memops::bits`)
+
+All functions are `$comptime`-evaluable pure-local `COMPUTE`; they lower to `popcnt`/`lzcnt`/`tzcnt`/`bsr`/`bsf`/`bswap`/`rol`/`ror`/`pdep`/`pext` (x86-64 with the feature), `cnt`/`clz`/`rbit`+`clz`/`rev`/`ror` (AArch64), or portable branch-free sequences otherwise; results are identical on every target.
+
+| Function | Signature | Defined for | Edge cases |
+| :--- | :--- | :--- | :--- |
+| `popcount` | `[T: UnsignedInt](T x) -> u32` | `u8..u128` | `popcount(0) == 0` |
+| `countl_zero`, `countl_one`, `countr_zero`, `countr_one` | `[T: UnsignedInt](T x) -> u32` | | `countl_zero(0) == T::BITS`; `countr_zero(0) == T::BITS` |
+| `bit_width` | `[T: UnsignedInt](T x) -> u32` | | `bit_width(0) == 0`, else `T::BITS - countl_zero(x)` |
+| `has_single_bit` | `[T: UnsignedInt](T x) -> bool` | | `false` for `0` |
+| `bit_ceil`, `bit_floor` | `[T: UnsignedInt](T x) -> Result[T, MemOpError]` / `T` | | `bit_ceil` overflows -> `ERR_MEM_INVALID_ARGUMENT` (C++: UB); `bit_floor(0) == 0`; `checked_next_power_of_two` alias |
+| `rotl`, `rotr` | `[T: UnsignedInt](T x, i32 s) -> T` | | `s` taken modulo `T::BITS`, negative `s` rotates the other way |
+| `byteswap` / `swap_bytes` | `[T: Integral](T x) -> T` | | identity for 1-byte types |
+| `reverse_bits` | `[T: UnsignedInt](T x) -> T` | | |
+| `parallel_deposit`, `parallel_extract` | `[T: UnsignedInt](T x, T mask) -> T` | | `pdep`/`pext`; portable fallback `O(popcount(mask))` |
+| `Endian` | `$enum: Endian { Little, Big }`, `NATIVE: Endian` constant | | `NATIVE` is a `$comptime` constant of the compilation target |
+| `isolate_lowest_bit`, `clear_lowest_bit` | `[T](T x) -> T` | | `x & -x`, `x & (x - 1)` |
+
+```vetra
+$fn:"round_up_pow2_capacity"(u64 want) -> Result[u64, MemOpError] {
+    if (want == 0u) { $ret Ok(1u); }
+    $ret bit_ceil(want);        # ERR_MEM_INVALID_ARGUMENT if want > 2^63
+}
+
+$test: "bit_edge_cases" {
+    $assert(popcount(0u64) == 0u32 && countl_zero(0u32) == 32u32 && bit_width(0u8) == 0u32);
+    $assert(rotl(0x81u8, 1) == 0x03u8 && rotl(0x81u8, -1) == 0xC0u8);
+    $assert(bit_ceil(5u32) == Ok(8u32) && bit_ceil(0x8000_0001u32).is_err());
+    $assert(byteswap(0x1122u16) == 0x2211u16);
+}
+```
+
+
 ---
 
 # 3. LAYOUT, ALIGNMENT, PADDING, OFFSET & ENDIANNESS (`$std::memops::layout`)
@@ -95,13 +210,13 @@ $struct: Layout {
     $field: usize size_bytes;
     $field: usize align_bytes;   # Strictly non-zero power of 2
 
-    $fn:"from_size_align"(usize size, usize align) -> Result[Layout, LayoutError];
+    $fn:"from_size_align"(usize size, usize align) -> Result[Layout, MemOpError];
     $fn:"new"[T]() -> Layout;
     $fn:"for_value"[T](const &T val) -> Layout;
-    $fn:"array"[T](usize count) -> Result[Layout, LayoutError];
+    $fn:"array"[T](usize count) -> Result[Layout, MemOpError];
     $fn:"size"(&self) -> usize;
     $fn:"align"(&self) -> usize;
-    $fn:"extend"(&self, Layout next) -> Result[(Layout, usize), LayoutError];
+    $fn:"extend"(&self, Layout next) -> Result[(Layout, usize), MemOpError];
     $fn:"pad_to_align"(&self) -> Layout;
     $fn:"dangling"(&self) -> NonNull[uint8];
 }
@@ -165,7 +280,7 @@ $fn:"without_provenance"[T](usize raw_int_addr) -> *const T;
 $fn:"dangling_ptr"[T]() -> *mut T;
 
 # Checked vs unsafe pointer arithmetic
-$fn:"ptr_offset"[T](*const T ptr, isize count, usize alloc_bound_bytes) -> Result[*const T, OutOfRange];
+$fn:"ptr_offset"[T](*const T ptr, isize count, usize alloc_bound_bytes) -> Result[*const T, MemOpError];
 $unsafe $fn:"ptr_add"[T](*mut T ptr, usize count) -> *mut T;
 $unsafe $fn:"ptr_sub"[T](*mut T ptr, usize count) -> *mut T;
 $unsafe $fn:"byte_offset"[T](*const T ptr, isize byte_delta) -> *const T;
@@ -190,7 +305,7 @@ $struct: Pin[P] {
 }
 
 # 16-bit $tny-ptr slab-local pointer narrowing & checked widening
-$fn:"tny_ptr_narrow"(uint64 full_addr, uint64 slab_base_64k) -> Result[uint16, OutOfRange];
+$fn:"tny_ptr_narrow"(uint64 full_addr, uint64 slab_base_64k) -> Result[uint16, MemOpError];
 $fn:"tny_ptr_widen"(uint16 compact_offset, uint64 slab_base_64k) -> uint64;
 ```
 
@@ -204,7 +319,7 @@ Direct programmatic control over unified 256-bit `$vmem` memory tiers (`$tier0_c
 | :--- | :--- | :--- |
 | **`vmem_tier_of(&ref)`** | Upper 64-bit tier descriptor lookup | Returns active `VmemTier` enum (`Tier0`..`Tier5`) |
 | **`vmem_mode()`** | Control register inspect | Returns `compact_64`, `medium_128`, or `extended_256` |
-| **`vmem_migrate(buf, from, to, async)`** | Kernel-bypass DMA / HMM engine | Zero-stall hot-page promotion or cold compression |
+| **`vmem_migrate(buf, from, to)`** (ASYNC) | Kernel-bypass DMA / HMM engine | Zero-stall hot-page promotion or cold compression |
 | **`vmem_prefetch(slice, tier, hint)`** | `PREFETCHT0..NTA` / `PRFM` | Warms L1/L2 or VRAM cache lines without fault |
 | **`vmem_pin_pages(slice)` / `vmem_mlock`** | OS page pin + hugepage lock | Guarantees static physical address for PCIe/NVMe DMA |
 | **`vmem_dma_copy(dst, src, len)`** | PCIe P2P / NVLink / CXL 3.0 Type 3 | Transfers GPU <-> NIC <-> NVMe bypassing host DRAM |
@@ -221,16 +336,16 @@ $enum: PagePerm : uint8 { GuardNone = 0, Read = 1, Write = 2, ReadWrite = 3, Rea
 
 $fn:"vmem_tier_of"[T](const &T target) -> VmemTier;
 $fn:"vmem_mode"() -> VmemAddressMode;
-$fn:"vmem_migrate"(mut &[uint8] region, VmemTier from_tier, VmemTier to_tier, bool async_dma) -> Result[void, SystemError];
+$fn:"vmem_migrate"(mut &[uint8] region, VmemTier from_tier, VmemTier to_tier) -> $handle[Result[$void, MemOpError]];     # ASYNC (DMA/HMM engine); logical addresses stay invariant
 $fn:"vmem_prefetch"(const &[uint8] region, uint8 locality_hint_0_to_3) -> void;
-$fn:"vmem_pin_pages"(mut &[uint8] region, bool prefer_hugepages) -> Result[uint64, SystemError];   # Returns DMA bus addr
-$fn:"vmem_unpin_pages"(mut &[uint8] region) -> Result[void, SystemError];
-$fn:"vmem_dma_copy"(mut &[uint8] dst_tier, const &[uint8] src_tier) -> Result[usize, SystemError];
-$fn:"vmem_protect"(mut &[uint8] page_aligned_region, PagePerm perm) -> Result[void, SystemError];
-$fn:"pkey_set"(uint8 protection_key, uint8 perms) -> Result[void, SystemError];
+$fn:"vmem_pin_pages"(mut &[uint8] region, bool prefer_hugepages) -> $handle[Result[uint64, MemOpError]];   # ASYNC (faults pages in); returns DMA bus addr
+$fn:"vmem_unpin_pages"(mut &[uint8] region) -> Result[$void, MemOpError];
+$fn:"vmem_dma_copy"(mut &[uint8] dst_tier, const &[uint8] src_tier) -> $handle[Result[usize, MemOpError]];   # ASYNC
+$fn:"vmem_protect"(mut &[uint8] page_aligned_region, PagePerm perm) -> Result[$void, MemOpError];   # SYNC-GATE: TLB / page-table commit
+$fn:"pkey_set"(uint8 protection_key, uint8 perms) -> Result[$void, MemOpError];
 $fn:"mte_tag_set"(*mut uint8 gran16_ptr, usize bytes, uint8 tag_4bit) -> *mut uint8;
 $fn:"vmem_flush_cache"(const &[uint8] region, bool persist_wb) -> void;
-$fn:"stream_store_non_temporal"(mut &[uint64] aligned_dst, const &[uint64] src) -> Result[void, AlignmentError];
+$fn:"stream_store_non_temporal"(mut &[uint64] aligned_dst, const &[uint64] src) -> Result[$void, AlignmentError];
 $fn:"vmem_compact_arena"(VmemTier target_tier) -> usize;                                        # Returns reclaimed bytes
 
 # Runtime Introspection Bridges Over Phase-0 __stackpointer__, __addr_trans_table__ & __addr_ref_table__
@@ -387,27 +502,27 @@ $struct: HwCheckpointManifest {
 
 $fn:"vmem_stack_snapshot"(VmemTier tier) -> StackPointerSnapshot;
 $fn:"vmem_flush_completed_vars"(VmemTier tier, bool scrub_zero <- true) -> uint64;
-$fn:"vmem_compact_contiguous"(VmemTier tier, bool coalesce_hugepages <- true) -> Result[CompactionReport, AnyError];
-$fn:"vmem_translate_addr"(uint64 old_or_logical_vaddr) -> Result[AddrTransEntry, AnyError];
-$fn:"vmem_verify_ref_epoch"(uint64 ref_slot_id, uint64 expected_epoch) -> Result[AddrRefEntry, AnyError];
+$fn:"vmem_compact_contiguous"(VmemTier tier, bool coalesce_hugepages <- true) -> $handle[Result[CompactionReport, MemOpError]];   # ASYNC
+$fn:"vmem_translate_addr"(uint64 old_or_logical_vaddr) -> Result[AddrTransEntry, MemOpError];
+$fn:"vmem_verify_ref_epoch"(uint64 ref_slot_id, uint64 expected_epoch) -> Result[AddrRefEntry, MemOpError];
 $fn:"vmem_oom_headroom_bytes"(VmemTier tier) -> uint64;
-$fn:"vmem_set_elastic_policy"(ElasticRoutePolicy policy) -> Result[void, AnyError];
-$fn:"vmem_route_compute_and_tier"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget target_compute, VmemTier target_tier) -> Result[ElasticRouteDecision, AnyError];
+$fn:"vmem_set_elastic_policy"(ElasticRoutePolicy policy) -> Result[$void, MemOpError];
+$fn:"vmem_route_compute_and_tier"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget target_compute, VmemTier target_tier) -> $handle[Result[ElasticRouteDecision, MemOpError]];   # ASYNC
 $fn:"vmem_sample_saturation"() -> $tuple[BackendPressureKind, float64, float64, float64];
-$fn:"vmem_enable_hetero_mesh_coexec"(HeteroCoExecSpec spec) -> Result[void, AnyError];
-$fn:"vmem_cross_fetch_coherent"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget requester, VmemTier resident_tier) -> Result[AddrTransEntry, AnyError];
+$fn:"vmem_enable_hetero_mesh_coexec"(HeteroCoExecSpec spec) -> Result[$void, MemOpError];
+$fn:"vmem_cross_fetch_coherent"(uint64 logical_vmem_addr, uint64 bytes, ComputeTarget requester, VmemTier resident_tier) -> $handle[Result[AddrTransEntry, MemOpError]];   # ASYNC
 # Sanitized epoch health only; NEVER reveals sealed __vetragot__ linking offsets
 $fn:"vmem_got_rotation_status"() -> VmemGotRotationStatus;
 $fn:"vmem_dedup_delta_stats"(VmemTier tier) -> VmemDedupDeltaStats;
-$fn:"vmem_configure_delta_dedup"(bool enable_exact_dedup <- true, bool enable_pm_delta <- true, float64 max_delta_ratio <- 0.25) -> Result[void, AnyError];
-$fn:"vmem_set_async_perf_policy"(VmemAsyncPerfPolicy policy) -> Result[void, AnyError];
+$fn:"vmem_configure_delta_dedup"(bool enable_exact_dedup <- true, bool enable_pm_delta <- true, float64 max_delta_ratio <- 0.25) -> Result[$void, MemOpError];
+$fn:"vmem_set_async_perf_policy"(VmemAsyncPerfPolicy policy) -> Result[$void, MemOpError];
 $fn:"vmem_catastrophic_fallback_status"() -> CatastrophicFallbackStage;
 $fn:"vmem_host_singleton_status"() -> HostVmemSingletonStatus;
-$fn:"vmem_configure_async_clones"(SubsystemClonePolicy policy) -> Result[void, AnyError];
+$fn:"vmem_configure_async_clones"(SubsystemClonePolicy policy) -> Result[$void, MemOpError];
 $fn:"vmem_active_clone_counts"() -> $tuple[CloneScaleState, uint32, uint32, uint32];
-$fn:"vmem_configure_ecc_and_checkpoint"(HwExecutionCheckpointPolicy policy) -> Result[void, AnyError];
-$fn:"vmem_trigger_hw_checkpoint"(uint64 task_namespace_id) -> Result[HwCheckpointManifest, AnyError];
-$fn:"vmem_resume_hw_checkpoint"(uint64 task_namespace_id, CheckpointTargetKind target) -> Result[HwCheckpointManifest, AnyError];
+$fn:"vmem_configure_ecc_and_checkpoint"(HwExecutionCheckpointPolicy policy) -> Result[$void, MemOpError];
+$fn:"vmem_trigger_hw_checkpoint"(uint64 task_namespace_id) -> $handle[Result[HwCheckpointManifest, MemOpError]];   # ASYNC data movement; slot flip is the atomic commit gate
+$fn:"vmem_resume_hw_checkpoint"(uint64 task_namespace_id, CheckpointTargetKind target) -> $handle[Result[HwCheckpointManifest, MemOpError]];   # ASYNC
 $fn:"vmem_ecc_failover_stats"() -> $tuple[uint64, uint64, uint32, uint64];
 ```
 
@@ -438,7 +553,7 @@ $struct: RefCell[T] {
 $struct: OnceCell[T] {
     $fn:"new"() -> OnceCell[T];
     $fn:"get"(&self) -> Option[&T];
-    $fn:"set"(&self, T val) -> Result[void, T];
+    $fn:"set"(&self, T val) -> Result[$void, T];
     $fn:"get_or_init"[F](&self, F init_fn) -> &T;
 }
 
@@ -452,8 +567,8 @@ $fn:"replace"[T](mut &T dest, T src) -> T;
 $fn:"take"[T: Default](mut &T dest) -> T;
 $fn:"swap"[T](mut &T a, mut &T b) -> void;
 $fn:"forget"[T](T val) -> void;                        # Safely leaks ownership WITHOUT triggering destructor
-$fn:"split_at_mut"[T](mut &[T] slice, usize mid) -> Result[(mut &[T], mut &[T]), OutOfRange];
-$fn:"split_disjoint_mut"[T](mut &[T] slice, usize idx_a, usize idx_b) -> Result[(mut &T, mut &T), InvalidArgument];
+$fn:"split_at_mut"[T](mut &[T] slice, usize mid) -> Result[(mut &[T], mut &[T]), MemOpError];
+$fn:"split_disjoint_mut"[T](mut &[T] slice, usize idx_a, usize idx_b) -> Result[(mut &T, mut &T), MemOpError];
 $fn:"as_chunks"[N: usize, T](const &[T] slice) -> (&[Arr[T:N]], &[T]);
 
 # AddressSanitizer (ASan) shadow-byte poisoning & Guard Page / Leak auditing
@@ -468,6 +583,70 @@ $struct: LeakSnapshot {
     $fn:"delta_bytes"(&self, &LeakSnapshot baseline) -> isize;
 }
 ```
+
+## 6.1 Full cell, borrow-guard and `Pin` method surface
+
+| Type | Additional methods | Panics / errors | Notes |
+| :--- | :--- | :--- | :--- |
+| `Cell[T: Copy]` | `take() -> T` (`T: Default`), `into_inner()`, `update(Fn(T) -> T) -> T`, `from(T)`, `as_ptr()` | none | `!Sync`; `Cell[T]` is `UnsafeCell[T]` + `T: Copy` get/set |
+| `RefCell[T]` | `replace(T) -> T`, `replace_with(Fn(&mut T) -> T) -> T`, `swap(&RefCell[T])`, `take()`, `into_inner()`, `get_mut(mut &self) -> mut &T` (static exclusivity: no runtime flag), `try_borrow*`; guards: `Ref::map`, `Ref::map_split`, `Ref::clone`, `RefMut::map`, `RefMut::map_split` | `borrow`/`borrow_mut` `$panic` with the first conflicting borrow site recorded (debug); `try_*` return `BorrowError`/`BorrowMutError` (`ERR_MEM_BORROW_CONFLICT`) | state word: `0` free, `n > 0` readers, `-1` writer; `isize` counter, overflow of readers is `$panic` |
+| `OnceCell[T]` | `get_mut`, `take`, `into_inner`, `get_or_try_init[E](Fn() -> Result[T, E]) -> Result[&T, E]`, `set` returns `Err(val)` if already set | re-entrant `get_or_init` from inside its own initialiser `$panic`s (`ERR_MEM_ONCE_REENTRANT`) | thread-safe counterparts: `OnceLock`/`LazyLock` in [`std-sync-library.md`](std-sync-library.md) |
+| `LazyCell[T, F]` | `get(&LazyCell) -> Option[&T]` (no forcing), `force_mut`, `into_inner() -> Result[T, F]` | init panic poisons the cell: later `force` `$panic`s with the original payload | `Deref` forces |
+| `UnsafeCell[T]` | Section 2.1 | | |
+| `Pin[P]` | `Pin::static_ref(&T)`, `set(mut &self, Target)` (drops and replaces in place), `as_deref_mut`, `into_ref`, `Pin::new` requires `Target: Unpin` | `new_unchecked` contract: the pointee is never moved or invalidated before its `$drop` has run | self-referential `$async` frames are pinned by the scheduler; user code needs `Pin` only for manual state machines and intrusive lists |
+| `PhantomPinned` | marker that makes a type `!Unpin` | | |
+
+```vetra
+# Worked example: lazily built, fallible, single-threaded lookup table (OnceCell::get_or_try_init).
+$class: "RouteTable" {
+    $field: OnceCell[HashMap[str, u16]] cache;
+
+    $fn:"lookup"(&self, str host) -> Result[Option[u16], MemOpError] {
+        $var: &HashMap[str, u16] t <- self.cache.get_or_try_init(|| { $ret load_routes_from_rodata(); })?;
+        $ret Ok(t.get(&host).copied());
+    }
+}
+
+# Worked example: splitting disjoint borrows of one slice (split_at_mut) to swap halves without copying.
+$fn:"swap_halves"[T](mut &[T] xs) -> Result[$void, MemOpError] {
+    $var: usize mid <- xs.len() / 2;
+    $var: (mut &[T], mut &[T]) (a, b) <- split_at_mut(xs, mid)?;
+    for (i in 0..mid) { mem_swap(&mut a[i], &mut b[i]); }
+    $ret Ok(());
+}
+```
+
+## 6.2 `Any`, `TypeId` and type-name reflection
+
+```vetra
+$struct: TypeId { $field: u128 hash; $fn:"of"[T]() -> TypeId; }                 # stable within one build; never persisted (use schema fingerprints for storage)
+
+$trait: Any {                                                                    # implemented automatically by every 'static (lifetime-free) type
+    $fn:"type_id"(&self) -> TypeId;
+}
+
+$fn:"any_is"[T](const &dyn Any a) -> bool;
+$fn:"any_cast_ref"[T](const &dyn Any a) -> Result[&T, MemOpError];                # ERR_MEM_BAD_CAST
+$fn:"any_cast_mut"[T](mut &dyn Any a) -> Result[mut &T, MemOpError];
+$fn:"any_cast_own"[T]($own dyn Any a) -> Result[$own T, $own dyn Any];          # returns the box back on mismatch (Box<dyn Any>::downcast)
+```
+
+`TypeId` equality is a 128-bit compare (collision probability `2^-128`, hash of the monomorphised type's canonical name plus crate/module fingerprint). A type holding non-`'static` borrows is not `Any`. Execution class: COMPUTE.
+
+## 6.3 Sanitizer and diagnostics hooks (completion)
+
+| Function | Purpose | Active when |
+| :--- | :--- | :--- |
+| `asan_poison_region`, `asan_unpoison_region` | shadow-byte control (existing) | `--sanitize=address` |
+| `asan_region_is_poisoned(&[u8]) -> Option[usize]` | first poisoned offset | `--sanitize=address` |
+| `msan_mark_initialized(&[u8])`, `msan_check_initialized(&[u8])` | MemorySanitizer-style uninitialised-read tracking over `MaybeUninit` | `--sanitize=memory` |
+| `tsan_annotate_happens_before(addr)`, `tsan_annotate_happens_after(addr)` | teach the race detector about custom synchronisation | `--sanitize=thread` |
+| `guard_page_probe` | stack headroom (existing) | always |
+| `LeakSnapshot::{capture, delta_bytes, report}` | allocation accounting; `report()` lists top-N allocation sites | `--leak-check` |
+| `mem_poison_pattern(&mut [u8], u8 pattern)` | fills freed/uninitialised memory with `0xDD`/`0xCD`-style patterns in `$dev` | `$dev` profile |
+
+All are no-ops (compile to nothing) when the sanitizer is off; Valgrind client requests are N-A (Vetra's checkers are in-tree). Interaction with MTE/MPK: poisoning composes with `mte_tag_set` (a poisoned granule is retagged with the reserved tag `0xF`).
+
 
 ---
 
@@ -485,15 +664,15 @@ Every type conversion in Vetra maps to a distinct, explicit operator or standard
 | **`in_range[Dst](val)`** | `ZeroCostStatic` | Checks if integer `val` fits cleanly inside `Dst` range | Returns `bool` (C++20 `std::in_range`) |
 | **`try_enum_from_int[E]`** | `CheckedResult` | Raw integer discriminant -> safe `$enum` variant | Returns `Result[E, CastError]` on invalid tag |
 | **`$upcast[Base]`** | `ZeroCostStatic` | `&Derived` -> `&Base` or `dyn BaseTrait` | Always succeeds; zero runtime cost |
-| **`$dyn_cast[Dst]`** | `CheckedResult` | `&Base` / `&dyn Trait` -> `Result[&Dst, BadCast]` | RTTI descriptor verification; safe fail |
-| **`any_cast_ref[T]` / `any_cast_mut[T]`** | `CheckedResult` | `&Any` / `mut &Any` -> `Result[&T, BadAnyCast]` | TypeId match check |
+| **`$dyn_cast[Dst]`** | `CheckedResult` | `&Base` / `&dyn Trait` -> `Result[&Dst, MemOpError]` | RTTI descriptor verification; safe fail |
+| **`any_cast_ref[T]` / `any_cast_mut[T]`** | `CheckedResult` | `&Any` / `mut &Any` -> `Result[&T, MemOpError]` | TypeId match check |
 | **`cast_slice[A, B]` (`Pod`)** | `CheckedResult` | `&[A]` -> `Result[&[B], PodCastError]` (`bytes_of`/`from_bytes`) | Alignment + exact size divisibility + `Pod` trait |
 | **`bit_cast[Dst, Src]`** | `ZeroCostStatic` | Equal-sized value bit reinterpretation (`f32 <-> u32`) | Compile error if `size_of[Src] != size_of[Dst]` or non-`Pod` |
 | **`freeze_mut` (`$const_cast`)** | `ZeroCostStatic` | `mut &T` -> `&T` safe mutability freeze (and `$unsafe` FFI reverse) | Safe freeze zero cost; `$unsafe` `.rodata` write traps |
 | **`ptr_cast[Dst]`** | `CheckedResult` | `*mut Src` -> `Result[*mut Dst, AlignmentError]` | Runtime alignment + capability bounds verification |
 | **`$transmute[Src, Dst]`** | `UnsafeContract` | Arbitrary equal-sized raw bit reinterpretation (`$unsafe` only) | Compile-time size check + `# SAFETY` audit required |
 
-## 1. Compiler Safety Rules & Cross-Tier Prohibition
+## 7.1 Compiler Safety Rules & Cross-Tier Prohibition
 - **`@error.deny(unsafe_pointer_cast)`**: Rejects all `$unsafe` raw pointer casts, `ptr_cast_unchecked`, and `$transmute` at compile time across safety-critical modules.
 - **No Unchecked Implicit Narrowing**: Assigning `i64` -> `i32` or `f64` -> `f32` without `checked_cast`, `saturating_cast`, or `wrapping_cast` produces compiler warning/error `[E1042: implicit narrowing conversion]`.
 - **Cross-Tier `$vmem` Cast Prohibition**: Casting a CPU-local stack pointer into a Tier-1 VRAM GPU kernel or DMA descriptor without `vmem_pin_pages` + uniform capability verification is statically rejected.
@@ -530,6 +709,51 @@ $struct: PodCastError {
     $field: usize dst_align;
 }
 ```
+
+## 7.2 Conversion traits and the standard `as` interplay
+
+| Trait | Signature | Contract | Rust / C++ / Java / Python parity |
+| :--- | :--- | :--- | :--- |
+| `From[S]` / `Into[D]` | `from(S) -> Self`, `into(self) -> D` (blanket `Into` from `From`) | infallible, lossless, side-effect free, `O(size)` | `From`/`Into`; C++ converting constructor; Java `valueOf`/widening |
+| `TryFrom[S]` / `TryInto[D]` | `try_from(S) -> Result[Self, E]` | fallible but pure; `E` is `CastError` for numerics | `TryFrom`; C++ `narrow` (GSL); Java `Math.toIntExact` |
+| `AsRef[T]` / `AsMut[T]` | `as_ref(&self) -> &T` | cheap reference-to-reference conversion | `AsRef`; C++ `operator const T&`; Python `__fspath__`-style |
+| `Borrow[B]` / `ToOwned` | `borrow(&self) -> &B`, `to_owned(&self) -> Owned` | `Borrow` guarantees `Hash`/`Eq`/`Ord` agree with the owned type (used by `HashMap` lookups) | `Borrow`/`ToOwned`/`Cow` |
+| `FromStr` | `from_str(&str) -> Result[Self, E]` | text parse, see strings library | `FromStr`, `std::from_chars`, `int()` |
+| `Display` -> `ToString` | `to_string(&self) -> String` | blanket impl | `ToString`, `std::to_string`, `str()` |
+| `Default` | `default() -> Self` | | `Default`, value-initialisation |
+
+Numeric casting matrix of the **library** functions (Section 8), complementing the language `as` operator (which truncates integers two's-complement and rounds int->float to nearest-even, see [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) narrowing row):
+
+| From -> To | `lossless_into` | `checked_cast` | `saturating_cast` | `wrapping_cast` |
+| :--- | :--- | :--- | :--- | :--- |
+| `i8 -> i16/i32/i64/i128`, `u8 -> u16..u128`, `u8 -> i16..`, `f32 -> f64`, `bool -> int`, `char8 -> u32`/`char32` (scalar only) | yes | always `Ok` | identity | identity |
+| `i64 -> i32`, `u64 -> u32` | no | `Err(Overflow)`/`Err(Underflow)` out of range | clamps to `Dst::MIN/MAX` | modulo `2^N` |
+| `i32 -> u32`, `u32 -> i32` | no | `Err(SignLoss)` when negative / above `i32::MAX` | clamps to `0` / `i32::MAX` | reinterpret |
+| `f64 -> i32` | no | `Err(NanOrInfinity)` for NaN/inf, `Err(Overflow)` out of range; **truncates toward zero** | clamps, `NaN -> 0` | not defined (compile error) |
+| `i64 -> f64`, `u64 -> f32` | only when exactly representable (checked at `$comptime` for constants) | `Err(PrecisionLoss)` if `abs(x) > 2^53` (`2^24` for `f32`) | nearest, ties-to-even (never fails) | n/a |
+| `f64 -> f32` | no | `Err(Overflow)` if finite -> inf; `Err(PrecisionLoss)` optional via `exact: true` | rounds to nearest, finite overflow clamps to `+-f32::MAX` | n/a |
+| `usize/isize <-> u64/i64` | yes on 64-bit targets, `checked_cast` on 32-bit targets (`$comptime` selects) | | | |
+| `char32 -> char8/char16` | no | `Err` if not encodable in one unit | n/a | n/a |
+| `int -> $enum` | no | `try_enum_from_int` (`Err(InvalidEnumTag)`) | n/a | n/a |
+| `$enum -> int` | `enum_to_int` | | | |
+
+```vetra
+$fn:"checked_index_from_wire"(u32 wire_idx, usize len) -> Result[usize, CastError] {
+    $var: usize idx <- checked_cast[usize](wire_idx)?;      # lossless on 64-bit; Ok(...) always
+    if (idx >= len) { $ret Err(CastError { kind: CastErrorKind::Overflow, src_type: "u32", dst_type: "index", detail: String::from_literal("index beyond slice") }); }
+    $ret Ok(idx);
+}
+
+$test: "cast_matrix_corners" {
+    $assert(checked_cast[i8](127i32) == Ok(127i8) && checked_cast[i8](128i32).is_err());
+    $assert(saturating_cast[u8](-5i32) == 0u8 && saturating_cast[u8](300i32) == 255u8);
+    $assert(wrapping_cast[u8](300i32) == 44u8);
+    $assert(saturating_cast[i32](f64::NAN) == 0i32 && checked_cast[i32](f64::NAN).unwrap_err().kind == CastErrorKind::NanOrInfinity);
+    $assert(checked_cast[u32](-1i32).unwrap_err().kind == CastErrorKind::SignLoss);
+    $assert(in_range[u16](65535i64) && !in_range[u16](65536i64));
+}
+```
+
 
 ---
 
@@ -583,8 +807,8 @@ $trait: Pod: Zeroable + Copy {}   # No uninitialized padding, valid for arbitrar
 
 # Checked Hierarchy Upcast & Downcast
 $fn:"upcast"[Base, Derived](const &Derived d) -> &Base;
-$fn:"dyn_cast"[Dst, Base](const &Base base_ref) -> Result[&Dst, BadCast];
-$fn:"dyn_cast_mut"[Dst, Base](mut &Base base_ref) -> Result[mut &Dst, BadCast];
+$fn:"dyn_cast"[Dst, Base](const &Base base_ref) -> Result[&Dst, MemOpError];
+$fn:"dyn_cast_mut"[Dst, Base](mut &Base base_ref) -> Result[mut &Dst, MemOpError];
 $fn:"is_instance"[Dst, Base](const &Base base_ref) -> bool;
 
 # Safe Zero-Copy Slice & Struct Reinterpretation
@@ -603,7 +827,7 @@ $struct: NetPacketHdr {   # Compiler proves Pod: packed 8 bytes, zero padding
 }
 
 $fn:"decode_hdr_zero_copy"(const &[uint8] rx_pkt) -> Result[(uint16, uint32), PodCastError] {
-    &NetPacketHdr hdr = from_bytes[NetPacketHdr](rx_pkt)?;
+    $var: &NetPacketHdr hdr <- from_bytes[NetPacketHdr](rx_pkt)?;
     $ret Ok((from_be(hdr.dst_port_be), from_be(hdr.seq_no_be)));
 }
 ```
@@ -654,7 +878,7 @@ $unsafe $fn:"from_raw_handle"[T](*mut void handle) -> $own T;
 
 - **Strict Invariant**: Every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
-## 1. `$vmem` Memory Region & Protection Lifecycle FSM (`vmem_region_lifecycle_fsm`)
+## 11.1 `$vmem` Memory Region & Protection Lifecycle FSM (`vmem_region_lifecycle_fsm`)
 ```vetra
 $struct: $state_mem_uninit           { $id: 0; $name: "MEM_UNINITIALIZED"; $byte_size: usize; }
 $struct: $state_mem_initialized      { $id: 1; $name: "MEM_INITIALIZED_OWNED"; }
@@ -691,7 +915,7 @@ $stmac: ($name <- "vmem_region_lifecycle_fsm"; $model <- "finite-state-machines"
 }
 ```
 
-## 2. Safe Type Cast Verification FSM (`safe_cast_verification_fsm`)
+## 11.2 Safe Type Cast Verification FSM (`safe_cast_verification_fsm`)
 ```vetra
 $struct: $state_cast_requested      { $id: 0; $name: "CAST_REQUESTED"; }
 $struct: $state_cast_layout_checked { $id: 1; $name: "CAST_LAYOUT_AND_BOUNDS_OK"; }
@@ -720,7 +944,7 @@ $stmac: ($name <- "safe_cast_verification_fsm"; $model <- "finite-state-machines
 }
 ```
 
-## 3. Unsafe Borrow & Pointer Cast Audit FSM (`unsafe_borrow_escape_audit_fsm`)
+## 11.3 Unsafe Borrow & Pointer Cast Audit FSM (`unsafe_borrow_escape_audit_fsm`)
 ```vetra
 $struct: $state_audit_safe_scope    { $id: 0; $name: "AUDIT_SAFE_BORROW_SCOPE"; }
 $struct: $state_audit_unsafe_enter  { $id: 1; $name: "AUDIT_UNSAFE_BLOCK_ENTERED"; }
@@ -763,10 +987,10 @@ $pl: ($name <- "vmem_dma_cast_pipeline"; $pipelining <- "parallel"; $parallelism
 
 ```vetra
 $export: {
-    $enum:   { VmemAddressMode, VmemTier, PagePerm, CastErrorKind, RoundingMode, CompactionRelocState, ComputeTarget, BackendPressureKind, DedupDeltaMode, CatastrophicFallbackStage, CloneScaleState, EccFailoverMode, CheckpointTargetKind },
-    $trait:  { Unpin, IntoVal, TryIntoVal, Zeroable, Pod },
-    $struct: { MaybeUninit, ManuallyDrop, Layout, NonNull, Pin, Cell, RefCell, OnceCell, LazyCell, LeakSnapshot, StackPointerSnapshot, AddrTransEntry, AddrRefEntry, CompactionReport, ElasticRoutePolicy, ElasticRouteDecision, HeteroCoExecSpec, VmemGotRotationStatus, VmemDedupDeltaStats, VmemAsyncPerfPolicy, HostVmemSingletonStatus, SubsystemClonePolicy, HwExecutionCheckpointPolicy, HwCheckpointManifest, CastError, AlignmentError, PodCastError, NetPacketHdr, OpaqueHandle, $state_mem_uninit, $state_mem_initialized, $state_mem_borrowed_shared, $state_mem_borrowed_excl, $state_mem_pinned_dma, $state_mem_scrubbed_zero, $state_mem_released, $state_cast_requested, $state_cast_layout_checked, $state_cast_prov_verified, $state_cast_succeeded, $state_cast_rejected_fault, $state_audit_safe_scope, $state_audit_unsafe_enter, $state_audit_align_alias, $state_audit_safe_restored, $state_audit_trap_violation },
-    $fn:     { mem_copy, mem_move, mem_set, mem_fill, mem_zero, secure_zero, mem_cmp, mem_cmp_const_time, mem_chr, mem_search, mem_count_byte, copy_from_slice, copy_within, mem_swap, mem_swap_nonoverlapping, uninitialized_copy, uninitialized_move, uninitialized_fill, uninitialized_default_construct, destroy_range, size_of, size_of_val, align_of, align_of_val, stride_of, needs_drop, align_up, align_down, is_aligned_to, align_offset, assume_aligned, launder, offset_of, container_of, swap_bytes, to_be, to_le, from_be, from_le, read_unaligned, write_unaligned, addr, with_addr, map_addr, expose_provenance, from_exposed_addr, without_provenance, dangling_ptr, ptr_offset, ptr_add, ptr_sub, byte_offset, ptr_diff, read_volatile, write_volatile, tny_ptr_narrow, tny_ptr_widen, vmem_tier_of, vmem_mode, vmem_migrate, vmem_prefetch, vmem_pin_pages, vmem_unpin_pages, vmem_dma_copy, vmem_protect, pkey_set, mte_tag_set, vmem_flush_cache, stream_store_non_temporal, vmem_compact_arena, vmem_stack_snapshot, vmem_flush_completed_vars, vmem_compact_contiguous, vmem_translate_addr, vmem_verify_ref_epoch, vmem_oom_headroom_bytes, vmem_set_elastic_policy, vmem_route_compute_and_tier, vmem_sample_saturation, vmem_enable_hetero_mesh_coexec, vmem_cross_fetch_coherent, vmem_got_rotation_status, vmem_dedup_delta_stats, vmem_configure_delta_dedup, vmem_set_async_perf_policy, vmem_catastrophic_fallback_status, vmem_host_singleton_status, vmem_configure_async_clones, vmem_active_clone_counts, vmem_configure_ecc_and_checkpoint, vmem_trigger_hw_checkpoint, vmem_resume_hw_checkpoint, vmem_ecc_failover_stats, replace, take, swap, forget, split_at_mut, split_disjoint_mut, as_chunks, asan_poison_region, asan_unpoison_region, guard_page_probe, static_cast, lossless_into, checked_cast, saturating_cast, wrapping_cast, in_range, float_round_cast, enum_to_int, try_enum_from_int, upcast, dyn_cast, dyn_cast_mut, is_instance, bytes_of, bytes_of_mut, from_bytes, from_bytes_mut, cast_slice, cast_slice_mut, bit_cast, freeze_mut, unsafe_cast_const_mut, ptr_cast, ptr_cast_unchecked, transmute, transmute_copy, into_raw_handle, from_raw_handle },
+    $enum:   { MemOpErrorKind, Endian, VmemAddressMode, VmemTier, PagePerm, CastErrorKind, RoundingMode, CompactionRelocState, ComputeTarget, BackendPressureKind, DedupDeltaMode, CatastrophicFallbackStage, CloneScaleState, EccFailoverMode, CheckpointTargetKind },
+    $trait:  { Unpin, IntoVal, TryIntoVal, Zeroable, Pod, Any, From, TryFrom, AsRef, AsMut, Borrow },
+    $struct: { MemOpError, BorrowError, BorrowMutError, UnsafeCell, PhantomData, DiscriminantValue, TypeId, MaybeUninit, ManuallyDrop, Layout, NonNull, Pin, Cell, RefCell, OnceCell, LazyCell, LeakSnapshot, StackPointerSnapshot, AddrTransEntry, AddrRefEntry, CompactionReport, ElasticRoutePolicy, ElasticRouteDecision, HeteroCoExecSpec, VmemGotRotationStatus, VmemDedupDeltaStats, VmemAsyncPerfPolicy, HostVmemSingletonStatus, SubsystemClonePolicy, HwExecutionCheckpointPolicy, HwCheckpointManifest, CastError, AlignmentError, PodCastError, NetPacketHdr, OpaqueHandle, $state_mem_uninit, $state_mem_initialized, $state_mem_borrowed_shared, $state_mem_borrowed_excl, $state_mem_pinned_dma, $state_mem_scrubbed_zero, $state_mem_released, $state_cast_requested, $state_cast_layout_checked, $state_cast_prov_verified, $state_cast_succeeded, $state_cast_rejected_fault, $state_audit_safe_scope, $state_audit_unsafe_enter, $state_audit_align_alias, $state_audit_safe_restored, $state_audit_trap_violation },
+    $fn:     { mem_copy_until, mem_rchr, mem_set_explicit, mem_eq, copy_nonoverlapping, write_bytes, ptr_read, ptr_write, drop_in_place, construct_at, destroy_at, destroy_n, uninitialized_copy_n, uninitialized_value_construct, uninitialized_fill_n, addr_of, to_address, start_lifetime_as, discriminant, type_name, zeroed, popcount, countl_zero, countl_one, countr_zero, countr_one, bit_width, has_single_bit, bit_ceil, bit_floor, rotl, rotr, byteswap, reverse_bits, parallel_deposit, parallel_extract, any_is, any_cast_ref, any_cast_mut, any_cast_own, asan_region_is_poisoned, msan_mark_initialized, msan_check_initialized, mem_poison_pattern, mem_copy, mem_move, mem_set, mem_fill, mem_zero, secure_zero, mem_cmp, mem_cmp_const_time, mem_chr, mem_search, mem_count_byte, copy_from_slice, copy_within, mem_swap, mem_swap_nonoverlapping, uninitialized_copy, uninitialized_move, uninitialized_fill, uninitialized_default_construct, destroy_range, size_of, size_of_val, align_of, align_of_val, stride_of, needs_drop, align_up, align_down, is_aligned_to, align_offset, assume_aligned, launder, offset_of, container_of, swap_bytes, to_be, to_le, from_be, from_le, read_unaligned, write_unaligned, addr, with_addr, map_addr, expose_provenance, from_exposed_addr, without_provenance, dangling_ptr, ptr_offset, ptr_add, ptr_sub, byte_offset, ptr_diff, read_volatile, write_volatile, tny_ptr_narrow, tny_ptr_widen, vmem_tier_of, vmem_mode, vmem_migrate, vmem_prefetch, vmem_pin_pages, vmem_unpin_pages, vmem_dma_copy, vmem_protect, pkey_set, mte_tag_set, vmem_flush_cache, stream_store_non_temporal, vmem_compact_arena, vmem_stack_snapshot, vmem_flush_completed_vars, vmem_compact_contiguous, vmem_translate_addr, vmem_verify_ref_epoch, vmem_oom_headroom_bytes, vmem_set_elastic_policy, vmem_route_compute_and_tier, vmem_sample_saturation, vmem_enable_hetero_mesh_coexec, vmem_cross_fetch_coherent, vmem_got_rotation_status, vmem_dedup_delta_stats, vmem_configure_delta_dedup, vmem_set_async_perf_policy, vmem_catastrophic_fallback_status, vmem_host_singleton_status, vmem_configure_async_clones, vmem_active_clone_counts, vmem_configure_ecc_and_checkpoint, vmem_trigger_hw_checkpoint, vmem_resume_hw_checkpoint, vmem_ecc_failover_stats, replace, take, swap, forget, split_at_mut, split_disjoint_mut, as_chunks, asan_poison_region, asan_unpoison_region, guard_page_probe, static_cast, lossless_into, checked_cast, saturating_cast, wrapping_cast, in_range, float_round_cast, enum_to_int, try_enum_from_int, upcast, dyn_cast, dyn_cast_mut, is_instance, bytes_of, bytes_of_mut, from_bytes, from_bytes_mut, cast_slice, cast_slice_mut, bit_cast, freeze_mut, unsafe_cast_const_mut, ptr_cast, ptr_cast_unchecked, transmute, transmute_copy, into_raw_handle, from_raw_handle },
     $stmac:  { vmem_region_lifecycle_fsm, safe_cast_verification_fsm, unsafe_borrow_escape_audit_fsm },
     $pl:     { vmem_dma_cast_pipeline }
 }
@@ -777,21 +1001,21 @@ $export: {
 
 # 14. EXTENDED API REFERENCE: EDGE CASES, THREAD-SAFETY, PARITY & TEST GUIDANCE
 
-## 1. Edge Cases & Safety Invariants
+## 14.1 Edge Cases & Safety Invariants
 
-- **Overlapping `mem_copy` vs `mem_move`**: `mem_copy` requires strictly disjoint source and destination ranges (traps with `CastErrorKind::OverlapFault` in `debug` profile); `mem_move` handles arbitrary overlap safely.
+- **Overlapping `mem_copy` vs `mem_move`**: `mem_copy` requires strictly disjoint source and destination ranges (`ERR_MEM_OVERLAP` in the `$dev` profile); `mem_move` handles arbitrary overlap safely.
 - **Dead-store elimination immunity (`secure_zero`)**: `secure_zero` lowers to `explicit_bzero` / `memset_explicit` / volatile byte barrier so the optimizer never elides zeroing of key material before `$drop`.
 - **Constant-time comparison (`mem_cmp_const_time`)**: executes in time independent of byte contents (no early exit on mismatch) for MAC/signature verification.
 - **`Pod` & `bit_cast` constraints**: `Pod` is rejected at compile time for types containing padding bytes, `bool`, references, or niche-carrying enums; `bit_cast[Dst, Src]` requires `size_of[Src]() == size_of[Dst]()` and `$comptime` evaluability.
 - **Strict Provenance**: `without_provenance` pointers cannot be dereferenced even if their integer address happens to match a live allocation; `expose_provenance` / `from_exposed_addr` is required for FFI integer-to-pointer round-trips.
 
-## 2. Thread-Safety & Memory Ownership
+## 14.2 Thread-Safety & Memory Ownership
 
 - **`Cell` / `RefCell` / `OnceCell` / `LazyCell`**: `Send` when `T: Send`, strictly `!Sync` (single-thread interior mutability; `RefCell` panics/errors on simultaneous `&` + `&mut` borrows). Use `$std::concurrency::Mutex` or `OnceFlag` for cross-thread sharing.
 - **`$vmem` & `__addr_trans_table__` bridges**: `vmem_translate_addr`, `vmem_verify_ref_epoch`, and `vmem_cross_fetch_coherent` are lock-free, EBR-synchronized, and `Send + Sync`.
 - **`MaybeUninit[T]` & `ManuallyDrop[T]`**: neither runs `$drop` automatically; dropping uninitialized `MaybeUninit[T]` is safe, while dropping initialized `MaybeUninit[T]` without `assume_init_drop()` leaks `T`'s resources.
 
-## 3. Parity with Other Standard Libraries & Test Guidance
+## 14.3 Parity with Other Standard Libraries & Test Guidance
 
 | Feature | C | C++20 | Rust | Java | Vetra (`$std::memops`) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -801,3 +1025,116 @@ $export: {
 | Checked numeric cast | manual range check | `std::in_range` | `TryInto` | `Math.toIntExact` | `checked_cast`, `in_range`, `saturating_cast` |
 
 - **Test guidance**: run `vetra test --miri` / ASan shadow-byte checks on `MaybeUninit`, `split_at_mut`, `Pod` slice casts, and overlapping `mem_move`; verify `secure_zero` emits actual store instructions in `release` assembly.
+
+## 14.4 Error codes (`MemOpErrorKind`)
+
+The cast errors of Section 7 keep their enum (`CastErrorKind`, `E13240..E13259`). All other fallible operations of this library return `MemOpError`, whose kind is the registered enum below (band `E13350..E13364`, core-std block; registry row logged as `R2-C3-01`). The earlier text used the unregistered, undefined types `LengthError`, `OutOfRange`, `LayoutError`, `BadCast`, `BadAnyCast`, `InvalidArgument`, `BorrowError`, `SystemError` and `AnyError`; they are now kinds of this one enum (`BorrowError`/`BorrowMutError` remain as thin payload structs for `RefCell`).
+
+```vetra
+@error_band("E13350..E13364")
+$enum: MemOpErrorKind : u16 {
+    ERR_MEM_ALIGNMENT            = 13350,   # pointer/address not aligned for the requested type or operation
+    ERR_MEM_OUT_OF_RANGE         = 13351,   # index/offset outside the allocation or slice (split_at_mut, ptr_offset, copy_within)
+    ERR_MEM_LAYOUT_INVALID       = 13352,   # Layout size/align violates invariants (align not power of two, size overflow)
+    ERR_MEM_OVERLAP              = 13353,   # mem_copy / copy_nonoverlapping on overlapping ranges
+    ERR_MEM_BORROW_CONFLICT      = 13354,   # RefCell try_borrow / try_borrow_mut conflict (BorrowError / BorrowMutError payload says which)
+    ERR_MEM_BAD_CAST             = 13355,   # dyn_cast outside the hierarchy, or any_cast with a different TypeId
+    ERR_MEM_INVALID_ARGUMENT     = 13356,   # disjointness violated, bit_ceil overflow, zero-size where forbidden, dynamic Pod/Zeroable validation failure
+    ERR_MEM_VMEM_SYSTEM          = 13357,   # DMA / migration / mapping failure reported by the engine or OS (os_code carries errno-like detail)
+    ERR_MEM_PROTECTION           = 13358,   # vmem_protect / pkey / MTE refused (W^X violation, region not page aligned)
+    ERR_MEM_PIN_LIMIT            = 13359,   # vmem_pin_pages exceeds the pin budget (RLIMIT_MEMLOCK analogue)
+    ERR_MEM_EPOCH_STALE          = 13360,   # vmem_verify_ref_epoch: reference epoch no longer current
+    ERR_MEM_CHECKPOINT           = 13361,   # checkpoint trigger/resume failure (slot corrupt, AEAD mismatch, retention expired)
+    ERR_MEM_ONCE_REENTRANT       = 13362,   # OnceCell/LazyCell initialiser re-entered
+    ERR_MEM_TIER_UNAVAILABLE     = 13363,   # requested $vmem tier absent on this device
+    ERR_MEM_LENGTH_MISMATCH      = 13364    # slice lengths differ (copy_from_slice, uninitialized_copy)
+}
+
+$struct: MemOpError {
+    $field: MemOpErrorKind kind;
+    $field: i32 os_code;          # 0 if not applicable
+    $field: String detail;
+    $field: u64 address;          # logical $vmem address involved, 0 if none (never a physical address)
+}
+$struct: BorrowError    { $field: u64 active_readers; }
+$struct: BorrowMutError { $field: bool writer_active; $field: u64 active_readers; }
+```
+
+Raw physical-address probing and sealed-table access remain VMEM-band diagnostics (`E8307`, `E8308`, see the error document Section 8.6), not `MemOpErrorKind` members. `$panic`s: `RefCell::borrow*` conflicts, `mem_copy` overlap in `$dev`, `Pin::new` contract breaches caught by `$ubsan`.
+
+
+## 14.5 Migration table: C / C++ / Java / Python / Rust to Vetra
+
+| Upstream | Symbol | Vetra | Status |
+| :--- | :--- | :--- | :--- |
+| C `<string.h>` | `memcpy memmove memset memcmp memchr memccpy memrchr(GNU) memset_explicit(C23) explicit_bzero(POSIX) memcpy_s memset_s memmem(GNU)` | `mem_copy`, `mem_move`, `mem_set`, `mem_cmp`, `mem_chr`, `mem_copy_until`, `mem_rchr`, `mem_set_explicit`/`secure_zero`, `mem_search` (`_s` variants are the checked forms by construction: slices carry lengths) | covered |
+| C `<stdlib.h>`, `<stdalign.h>`, `<stddef.h>` | `aligned_alloc`, `alignof`, `offsetof`, `max_align_t`, `ptrdiff_t`, `size_t` | allocation in [`std-mem-library.md`](std-mem-library.md); `align_of`, `offset_of`, `usize`/`isize` | covered |
+| C `<stdbit.h>` (C23) | `stdc_count_ones`, `stdc_leading_zeros`, `stdc_bit_width`, `stdc_bit_ceil`, `stdc_first_leading_one` ... | Section 2.2 | added |
+| C++ `<memory>` | `align`, `assume_aligned`, `addressof`, `to_address`, `construct_at`, `destroy_at`, `destroy`, `destroy_n`, `uninitialized_*` (all 12 incl. `_n`), `pointer_traits`, `start_lifetime_as` | Sections 2, 2.1, 3 (`align_up`, `assume_aligned`), pointers: `NonNull` | covered / added |
+| C++ `<new>` | `launder`, `hardware_destructive_interference_size`, `align_val_t`, `nothrow` | `launder`; cache-line constants in conventions constants (`CACHE_LINE`); new/alloc in `$std::memory` | covered |
+| C++ `<bit>` | `bit_cast`, `byteswap`, `popcount`, `countl_zero/one`, `countr_zero/one`, `rotl`, `rotr`, `bit_ceil`, `bit_floor`, `bit_width`, `has_single_bit`, `endian` | Section 2.2, `bit_cast` Section 10 | covered / added |
+| C++ `<type_traits>` | `is_trivially_copyable`, `is_standard_layout`, `is_pod`, `is_layout_compatible`, `is_pointer_interconvertible_with_class`, `has_unique_object_representations`, `alignment_of`, `aligned_storage` | `Pod`/`Zeroable` marker traits (compile-time padding/niche proof), `size_of`/`align_of`; `aligned_storage` N-A (`MaybeUninit[$arr[u8, N]]` with `@align(N)`) | covered / N-A |
+| C++ `<typeinfo>`, `<any>` | `typeid`, `type_info`, `any_cast`, `bad_any_cast` | `TypeId`, `Any`, `any_cast_*`, `$typeid` | covered |
+| C++ `<utility>` | `std::move`, `forward`, `swap`, `exchange`, `as_const`, `to_underlying`, `cmp_equal/cmp_less`, `in_range`, `unreachable` | `$move`, `mem_swap`, `replace`, `freeze_mut`, `enum_to_int`, `in_range` (comparison helpers: `cmp_*` are N-A, Vetra integer comparison across signedness is a compile error) | covered |
+| Java | `System.arraycopy`, `Arrays.fill/copyOf/copyOfRange/equals/mismatch`, `ByteBuffer` views, `MemorySegment`/`Arena`/`ValueLayout`/`VarHandle` (FFM), `sun.misc.Unsafe`, `Integer.bitCount/numberOfLeadingZeros/rotateLeft/reverse/highestOneBit`, `Objects.requireNonNull` | `copy_from_slice`/`mem_move`, `mem_fill`, slices; `from_bytes`/`cast_slice` for views; `Arena`+`Layout`; `Unsafe` N-A (the `$unsafe` primitives of this library are the audited subset); bit functions Section 2.2 | covered / N-A |
+| Python | `memoryview`, `struct.pack/unpack`, `array`, `ctypes` (`cast`, `sizeof`, `byref`, `memmove`, `memset`), `copy.copy/deepcopy`, `sys.getsizeof`, `int.bit_count/bit_length` | `bytes_of`/`from_bytes`/`cast_slice`, `size_of`, `mem_move`, `mem_set`, `Clone`; `ctypes` FFI casts in Section 10; `popcount`/`bit_width` | covered |
+| Rust | `core::mem::{size_of, size_of_val, align_of, swap, replace, take, forget, drop, transmute, transmute_copy, zeroed, needs_drop, discriminant, offset_of, MaybeUninit, ManuallyDrop}`, `core::ptr::{read, write, copy, copy_nonoverlapping, write_bytes, swap, drop_in_place, null, eq, NonNull, addr_of!, slice_from_raw_parts}`, strict provenance APIs, `core::cell::{Cell, RefCell, OnceCell, LazyCell, UnsafeCell, Ref, RefMut}`, `core::pin::Pin`, `core::any::{Any, TypeId, type_name}`, `core::convert::*`, `core::marker::{PhantomData, PhantomPinned, Unpin, Copy}`, `bytemuck`, `zerocopy`, `static_assertions` | Sections 2-10 and 2.1/6.1/6.2/7.2 (`slice_from_raw_parts` = `from_raw_parts` in slices doc; `null` = `dangling_ptr`/`Option[NonNull]`) | covered / added |
+
+| Not provided | Reason |
+| :--- | :--- |
+| `alloca` / VLAs / `std::aligned_storage` | stack growth is runtime-checked by `$stackpointer`; use `$arr[T, N]` with a compile-time `N` or an arena |
+| C `setjmp/longjmp`, `signal`-unsafe memory tricks | structured `$defer`/unwinding replaces non-local jumps |
+| `mem::uninitialized` (deprecated Rust) | `MaybeUninit` only |
+| Union type punning | `bit_cast`, `Pod` casts, or tagged `$enum` |
+| Garbage-collector hooks (`Unsafe.allocateInstance`, `Cleaner`, `PhantomReference`) | deterministic `$drop` ownership; weak references are `$weak` |
+
+## 14.6 Tests and benchmarks
+
+```vetra
+$test: "maybeuninit_scalar_init_exactly_once" {
+    $var: MaybeUninit[u64] slot <- MaybeUninit[u64]::uninit();
+    slot.write(41u64);
+    $var: u64 v <- $unsafe { slot.assume_init() };
+    $assert(v == 41u64);
+}
+
+$test: "mem_copy_detects_overlap_in_dev" {
+    $var: $arr[u8, 8] b <- [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    $var: Result[$void, AlignmentError] r <- $unsafe { mem_copy(&mut b[2] as *mut void, &b[0] as *const void, 4u) };
+    $assert(r.is_err());        # overlap detection is on in the $dev profile used by vetra test
+    $unsafe { mem_move(&mut b[2] as *mut void, &b[0] as *const void, 4u); }
+    $assert(b == [0u8, 1u8, 0u8, 1u8, 2u8, 3u8, 6u8, 7u8]);
+}
+
+$test: "pod_cast_alignment_and_size_checks" {
+    $var: $arr[u8, 8] raw <- [0u8; 8];
+    $assert(from_bytes[u32](&raw[1..5]).is_err() || align_of[u32]() == 1u);   # misaligned view must be rejected on aligned targets
+    $assert(cast_slice[u8, u32](&raw[0..7]).is_err());                        # 7 bytes not divisible by 4
+    $assert(cast_slice[u8, u32](&raw[0..8]).unwrap().len() == 2u);
+}
+
+$test: "refcell_conflicts" {
+    $var: RefCell[i32] c <- RefCell::new(1i32);
+    $var: Ref[i32] r <- c.borrow();
+    $assert(c.try_borrow_mut().is_err() && c.try_borrow().is_ok());
+}
+
+$test: "secure_zero_is_not_elided" {
+    $var: $arr[u8, 32] key <- [0xAAu8; 32];
+    secure_zero(&mut key);
+    $assert(key == [0u8; 32]);      # and the release assembly test (vetra test --asm) asserts a store sequence remains
+}
+
+$bench: "mem_move_overlap_64kib"(iterations: 1000, warmup: 50) {
+    $var: Vector[u8] v <- Vector[u8]::with_capacity(1u << 17); v.resize(1u << 17, 7u8);
+    $unsafe { mem_move(&mut v[1] as *mut void, &v[0] as *const void, 65536u); }
+    black_box(&v);
+}
+
+$bench: "mem_cmp_const_time_4kib"(iterations: 1000, warmup: 50) {
+    $var: $arr[u8, 4096] a <- [1u8; 4096]; $var: $arr[u8, 4096] b <- [1u8; 4096];
+    black_box(mem_cmp_const_time(&a, &b));
+}
+```
+
+Platform notes: `mem_copy/mem_move` use `rep movsb` (ERMSB/FSRM) up to the crossover size measured at start-up, AVX-512/AVX2/SSE2 loops above it, non-temporal stores above `L3/2`; AArch64 uses `LDP/STP` + SVE2 `LD1B/ST1B` (or `CPYF*`/`CPYP*` FEAT_MOPS when present); `secure_zero` emits volatile stores plus a compiler fence on every target; `vmem_protect` maps to `mprotect`/`VirtualProtect`/`pkey_mprotect`; MTE tagging uses `STG/ST2G/STZG` (ARMv8.5-A) and LAM on x86 where available, otherwise `mte_tag_set` returns the pointer unchanged and the `mte` feature predicate is false. All of these are selected at start-up by CPU feature detection and never change observable semantics.

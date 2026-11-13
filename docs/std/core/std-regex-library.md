@@ -1,8 +1,27 @@
 # STANDARD REGEX & SYSTEMS GREP LIBRARY SPECIFICATION ($std::regex / $std::re)
 
-- **NOTE**: This specification defines the complete Standard Regular Expression & Systems Grep Library (`$std::regex`, aliased as `$std::re`). Built on top of the Divergent Greedy Parallel, Pipelined & Recurrent-Cached Automata Engine, it unifies the capabilities of Python `re`, Java `java.util.regex`, Go `regexp`, and Linux systems utilities (`grep`, `vgrep`, `igrep`).
+- **NOTE**: This specification defines the complete Standard Regular Expression & Systems Grep Library (`$std::regex`, aliased as `$std::re`). Built on top of the Divergent Greedy Parallel, Pipelined & Recurrent-Cached Automata Engine ([`regex-parser-engine.md`](../../engines/regex-parser-engine.md)), it unifies the capabilities of Python `re`, Java `java.util.regex`, Rust `regex`, RE2, PCRE2, C++ `<regex>`, Go `regexp`, and Linux systems utilities (`grep`, `vgrep`, `igrep`, `ripgrep`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (round 2)**: the **default engine is linear-time** (no backreferences, no look-around): matching is `O(m * n)` worst case for pattern size `m` and input size `n` with no catastrophic backtracking. Features that are not regular (backreferences, look-around, atomic groups, possessive quantifiers) are available only through the opt-in **bounded backtracking engine** (`Engine::Backtrack`, section 12.2), which carries an explicit step budget; the earlier wording that promised `O(n)` for patterns with backreferences/look-around was incorrect and is replaced throughout. Patterns are written as raw strings (`r"..."`, [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md) section 4.2). Errors are the typed `$enum` `RegexError` (section 15.2).
+
+## Table of contents
+
+1. Architecture & sub-namespace layout (execution classes)
+2. Pattern syntax reference (engine support per construct)
+3. Regex flags, options & engines (`$std::regex::compile`)
+4. Core structs, capture groups & match objects
+5. The `Pattern` class (compiled D-FSA object), `PatternSet`, replacement templates
+6. Zero-copy streaming iterator (`MatchIterator`) & chunked stream matching
+7. Systems grep utility engine (`GrepEngine`)
+8. Standalone global convenience functions
+9. Direct memory-mapped / direct-I/O traversal of large files
+10. Formal state machine lifecycle model (`$stmac`)
+11. Hardware SIMD literal prefix & D-FSA pipeline (`$pl`)
+12. Engine selection, match semantics & limits
+13. Export declarations (`$export`)
+14. Practical implementation & ingestion examples
+15. Extended API reference: ReDoS immunity, errors, safety & parity
 
 ---
 
@@ -12,51 +31,128 @@
 
 | Sub-Namespace | Core Responsibilities | Memory Tier Binding |
 | :--- | :--- | :--- |
-| **`$std::regex::compile`** | Pattern compilation, regex flags, D-FSA state table synthesis, literal prefix extraction | `$vmem.$tier0_cache` |
+| **`$std::regex::compile`** | Pattern parsing, regex flags/options, D-FSA state table synthesis, literal prefix/required-substring extraction | `$vmem.$tier0_cache` |
 | **`$std::regex::match`** | High-level search, match, fullmatch, findall, and named capture group extraction | `$vmem.$tier2_dram` |
-| **`$std::regex::stream`** | Zero-copy streaming iterators (`finditer`), continuous pipelined token scanning | `$vmem.$tier2_dram` |
-| **`$std::regex::grep`** | Linux line matching, inverted search (`vgrep`), case-insensitive (`igrep`), context line extraction | `$vmem.$tier5_storage` (mmap) |
+| **`$std::regex::stream`** | Zero-copy streaming iterators (`finditer`), chunk-boundary-safe `StreamMatcher`, continuous pipelined token scanning | `$vmem.$tier2_dram` |
+| **`$std::regex::grep`** | Linux line matching, inverted search (`vgrep`), case-insensitive (`igrep`), context line extraction, directory walking | `$vmem.$tier5_storage` (mmap / direct I/O) |
 | **`$std::regex::replace`** | Template substitutions, dynamic lambda callbacks (`sub_func`), in-place buffer patching | `$vmem.$tier2_dram` |
+| **`$std::regex::set`** | `PatternSet`: match thousands of patterns in one pass | `$vmem.$tier2_dram` |
+
+## 1.1 Execution classes
+
+| Class | APIs | Rule |
+| :-: | :--- | :--- |
+| **COMPUTE** | `Pattern.compile*`, `is_match`, `find*`, `captures*`, `split*`, `sub*`, `escape`, iterators over in-memory text | runs on the calling routine; never parks, never locks (compiled patterns are immutable). A search over text larger than `4 MiB` inserts a cooperative `$yield` every `1 MiB` of input so a long scan never starves peers |
+| **ASYNC** | everything touching storage or the network: `GrepEngine.search_file/search_directory/count_matches`, `grep`/`vgrep`/`igrep`, `Pattern.find_iter_file`, `StreamMatcher.feed_from` | return `$handle[...]`; the file is read through `io_uring`/IOCP (`$std::io`), completion via `$intr_cycle` |
+| **SYNC-GATE** | none | the library owns no ISR, page-table commit, or durability fence; the mmap of section 9 is requested ASYNC and its page-table commit is the engine's gate |
 
 ---
 
-# 2. REGEX FLAGS & CONFIGURATION OPTIONS ($std::regex::compile)
+# 2. PATTERN SYNTAX REFERENCE
 
-Compilation and matching behaviors are governed by the bitflag enumeration `RegexFlags`:
+Syntax is the Rust `regex`/RE2 dialect extended with the Perl/PCRE constructs that have a bounded-backtracking implementation. Column "Engine" says where a construct is available: **L** = linear engines (DFA/PikeVM/one-pass, default) and the backtracker; **B** = backtracking engine only (`RegexFlags.Backtrack` or `Engine::Backtrack`; a **B** construct under the default engine is `Err(ERR_RE_UNSUPPORTED_FEATURE)` at *compile* time, never a silent fallback).
+
+| Construct | Meaning | Engine |
+| :--- | :--- | :-: |
+| `abc`, `\.` | literal bytes/scalars; `\` escapes any ASCII punctuation | L |
+| `.` | any scalar except `\n` (any scalar with `DotAll`) | L |
+| `\d \D \w \W \s \S` | Unicode digit (`Nd`) / word (`Alphabetic + M + Nd + Pc + Join_Control`) / `White_Space`; ASCII-only with `AsciiOnly` | L |
+| `\h \H \v \V \R` | horizontal space / vertical space / any line break (`\r\n`, `\n`, `\x0B`, `\x0C`, `\r`, `\x85`, ` `, ` `) | L |
+| `\x41 \x{1F600} A \U0001F600 \n \r \t \f \a \0` | scalar escapes (`\x{...}` up to `10FFFF`; a surrogate is `ERR_RE_PATTERN_SYNTAX_ERROR`) | L |
+| `[abc] [^abc] [a-z]` | character classes; `-` literal at either end; `]` first is literal | L |
+| `[[:alpha:]] [[:^digit:]]` | POSIX classes (`alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit`) | L |
+| `\p{L} \p{Lu} \p{Greek} \p{scx=Latn} \p{Script=Han} \pN \P{Nd}` | Unicode general category / script / script-extension / binary property (`Alphabetic`, `Emoji`, `White_Space`, ...); unknown name = `ERR_RE_UNKNOWN_UNICODE_PROPERTY` | L |
+| `[a-z&&[^aeiou]] [\p{L}--\p{Greek}] [a-z~~0-9]` | class set operations: intersection `&&`, difference `--`, symmetric difference `~~`; nesting allowed | L |
+| `^ $ \A \z \Z` | line/text anchors: `^`/`$` are text boundaries unless `Multiline`; `\A`/`\z` always text boundaries; `\Z` = before optional final `\n` | L |
+| `\b \B \b{start} \b{end}` | word boundary / non-boundary / start- and end-of-word assertions (Unicode word definition) | L |
+| `\G` | anchor at the search start offset (`find_at`) | L |
+| `\X` | extended grapheme cluster (UAX #29) | L |
+| `* + ? {n} {n,} {n,m}` | greedy repetition; counts `<= 1000` (a bound above `RegexOptions.max_repeat` is `ERR_RE_QUANTIFIER_OVERFLOW`) | L |
+| `*? +? ?? {n,m}?` | lazy (non-greedy) repetition | L |
+| `*+ ++ ?+ {n,m}+` | possessive repetition (no give-back) | B |
+| `(...)` | numbered capture group (1-based, by opening parenthesis) | L |
+| `(?:...)` | non-capturing group | L |
+| `(?P<name>...)`, `(?<name>...)` | named capture; both spellings accepted; names are `[A-Za-z_][A-Za-z0-9_]{0,31}`, unique (`ERR_RE_DUPLICATE_GROUP_NAME`) | L |
+| `(?i) (?-i) (?i:...) (?imsxaUuR-imsxaUuR:...)` | inline flag setting for the rest of the group / for the group | L |
+| `(?>...)` | atomic group (no backtracking into it) | B |
+| `\1 \2 (?P=name) \k<name> \k{name}` | backreference to an earlier group | B |
+| `(?=...) (?!...) (?<=...) (?<!...)` | look-ahead / look-behind; look-behind bodies must be bounded (`ERR_RE_LOOKBEHIND_UNBOUNDED` otherwise) | B |
+| `\| ` | alternation: leftmost-first (Perl) priority by default | L |
+| `(?#comment)` | inline comment | L |
+| `\Q...\E` | literal span (PCRE/Java) | L |
+| `\K`, conditionals `(?(1)a\|b)`, recursion `(?R)`, `(*VERB)` | **not provided** (see section 15.3, Not provided) | - |
+
+Extended mode (`Extended`, flag `x`): unescaped whitespace is ignored outside classes and `#` starts a comment to end of line. The pattern source is UTF-8; a non-UTF-8 pattern is `ERR_RE_INVALID_UTF8_INPUT`. Byte-mode patterns (`(?-u)` or `RegexFlags.AsciiOnly` on a `BytePattern`, section 6) match arbitrary bytes and permit `\xFF`.
+
+---
+
+# 3. REGEX FLAGS, OPTIONS & ENGINES ($std::regex::compile)
+
+Compilation and matching behaviors are governed by the bitflag enumeration `RegexFlags`; inline letters are in the comment (`(?imsxaUuR)` syntax):
 
 ```vetra
 $enum: RegexFlags {
     None             <- 0x0000,
-    IgnoreCase       <- 0x0001,  # 'i' flag: Case-insensitive ASCII and Unicode matching
+    IgnoreCase       <- 0x0001,  # 'i' flag: Case-insensitive ASCII and Unicode matching (simple case folding, UnicodeData CaseFolding C+S)
     Multiline        <- 0x0002,  # 'm' flag: '^' and '$' anchor to newline boundaries
     DotAll           <- 0x0004,  # 's' flag: '.' matches any character including newline
     Extended         <- 0x0008,  # 'x' flag: Ignore whitespace and allow '#' comments
-    AsciiOnly        <- 0x0010,  # 'a' flag: Restrict \w, \d, \s to standard ASCII range
+    AsciiOnly        <- 0x0010,  # 'a' flag: Restrict \w, \d, \s, \b to standard ASCII range
     Unicode          <- 0x0020,  # 'u' flag: Full Unicode case folding and property support
     InvertMatch      <- 0x0040,  # 'v' flag: Invert match logic (Linux vgrep mode)
     LineNumbers      <- 0x0080,  # 'n' flag: Track and report 1-based line numbers
     CountOnly        <- 0x0100,  # 'c' flag: Output only total matching count
-    MemoryMapped     <- 0x0200   # Direct kernel-bypass memory mapping for large files
+    MemoryMapped     <- 0x0200,  # Direct kernel-bypass memory mapping for large files
+    SwapGreed        <- 0x0400,  # 'U' flag: swap greedy/lazy meaning of quantifiers
+    CrLf             <- 0x0800,  # 'R' flag: '^', '$' and '.' treat "\r\n" as one line terminator
+    Literal          <- 0x1000,  # pattern text is a plain literal (no metacharacters)
+    Backtrack        <- 0x2000,  # force the bounded backtracking engine (enables backrefs/look-around)
+    LeftmostLongest  <- 0x4000,  # POSIX semantics: leftmost-longest instead of leftmost-first
+    NoCaptures       <- 0x8000   # skip capture bookkeeping (is_match/find only): 2-5x faster on large inputs
+}
+```
+
+`RegexFlags` composition uses the flag-enum operators (`|`, `&`, `contains`) of [`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) section 4.3. Defaults: matching is **byte-offset based over UTF-8**; `\w \d \s \b` and case folding are **ASCII-only unless `Unicode` is set** (the engine's Unicode tables are compiled in only when requested, keeping the DFA small); `Unicode` and `AsciiOnly` together are `ERR_RE_CONFLICTING_FLAGS`, as are `Literal` with `Extended`, and `LeftmostLongest` with `Backtrack`.
+
+```vetra
+$enum: Engine : u8 {
+    Auto = 0,        # literal -> one-pass -> lazy DFA (is_match/find) -> PikeVM (captures); falls back to Backtrack only if the pattern needs it AND Backtrack is allowed
+    Dfa = 1,         # lazy DFA only (no captures)
+    PikeVm = 2,      # NFA simulation with captures, O(m*n)
+    OnePass = 3,     # anchored one-pass DFA with captures (error if the pattern is ambiguous)
+    Backtrack = 4    # bounded backtracker (backrefs, look-around, atomic, possessive)
+}
+
+$struct: RegexOptions {
+    RegexFlags flags <- RegexFlags::None;
+    Engine engine <- Engine::Auto;
+    u64 size_limit <- 10485760;          # compiled program bytes (10 MiB); exceeding = ERR_RE_SIZE_LIMIT_EXCEEDED
+    u64 dfa_size_limit <- 2097152;       # lazy-DFA cache bytes per thread (2 MiB); on overflow the cache is cleared; thrash falls back to PikeVM
+    u32 nest_limit <- 250;               # parenthesis nesting depth (ERR_RE_NEST_LIMIT_EXCEEDED)
+    u32 max_repeat <- 1000;              # largest literal repetition count
+    u64 backtrack_steps <- 10000000;     # step budget per search for Engine::Backtrack (ERR_RE_STEP_BUDGET_EXCEEDED)
+    u32 backtrack_depth <- 1024;         # recursion/atom stack depth (ERR_RE_BACKREF_DEPTH_EXCEEDED)
 }
 ```
 
 ---
 
-# 3. CORE STRUCTS, CAPTURE GROUPS & MATCH OBJECTS
+# 4. CORE STRUCTS, CAPTURE GROUPS & MATCH OBJECTS
 
-## 1. Capture Group Descriptor
+## 4.1 Capture Group Descriptor
 Tracks submatch byte offsets and named group bindings:
 ```vetra
 $struct: CaptureGroup {
     u32 index;                  # 1-based capture group index (0 = full match)
-    string name;                # Named group identifier from (?P<name>...)
+    string name;                # Named group identifier from (?P<name>...) ("" if unnamed)
     u64 start_byte;             # Inclusive starting byte offset
     u64 end_byte;               # Exclusive ending byte offset
     string value;               # Extracted string content
+    bool participated;          # false when the group did not take part in the match (e.g. the unused arm of an alternation)
 }
 ```
 
-## 2. Match Object (Synthesizing Python `re.Match`, Java `MatchResult`, Go Submatches)
+## 4.2 Match Object (Synthesizing Python `re.Match`, Java `MatchResult`, Rust `Captures`, Go Submatches)
 ```vetra
 $struct: Match {
     string matched_text;
@@ -70,27 +166,30 @@ $struct: Match {
         $ret (start_byte, end_byte);
     }
 
-    $fn:"group"(u32 index) -> Option<string> {
+    $fn:"group"(u32 index) -> Option[string] {
         if (index == 0) {
             $ret Some(matched_text);
         }
         for (g in groups) {
-            if (g.index == index) {
+            if (g.index == index && g.participated) {
                 $ret Some(g.value);
             }
         }
         $ret None;
     }
 
-    $fn:"group_by_name"(string name) -> Option<string> {
+    $fn:"group_span"(u32 index) -> Option[(u64, u64)];
+
+    $fn:"group_by_name"(string name) -> Option[string] {
         if (named_groups.contains_key(name)) {
-            $ret Some(named_groups.get(name).value);
+            $var: CaptureGroup g <- named_groups.get(name).unwrap();
+            if (g.participated) { $ret Some(g.value); }
         }
         $ret None;
     }
 
     $fn:"all_groups"() -> $list<string> {
-        $list<string>: result <- [];
+        $var: $list<string> result <- [];
         for (g in groups) {
             result.push(g.value);
         }
@@ -98,22 +197,35 @@ $struct: Match {
     }
 
     $fn:"to_dict"() -> $dict<string, string> {
-        $dict<string, string>: map <- {};
+        $var: $dict<string, string> map <- {};
         for ((k, v) in named_groups) {
-            map.insert(k, v.value);
+            if (v.participated) { map.insert(k, v.value); }
         }
         $ret map;
     }
+
+    # template expansion: "$1-${name}" / "\1-\g<name>" -> text (see section 5.3)
+    $fn:"expand"(string template) -> Result[string, RegexError];
 }
 ```
 
+`Match.start_byte`/`end_byte` are byte offsets into the searched text; `line_number` is `0` unless the search tracked lines (`LineNumbers`, grep). A group that did not participate has `participated == false`, `value == ""`, and `start_byte == end_byte == u64::MAX`; `group(i)` returns `None` for it (Python returns `None`, Java `null`; Rust `Option`).
+
 ---
 
-# 4. THE `Pattern` CLASS (COMPILED D-FSA OBJECT)
+# 5. THE `Pattern` CLASS (COMPILED D-FSA OBJECT)
 
-The `Pattern` class encapsulates a precompiled D-FSA with SIMD literal prefix fast-paths and tuning hooks:
+The `Pattern` class encapsulates a precompiled D-FSA (plus its PikeVM/one-pass/backtrack programs when needed) with SIMD literal prefix fast-paths and tuning hooks. `Pattern` is immutable after `compile`; per-search scratch (lazy-DFA cache, capture slots) lives in a pooled per-thread `Cache` taken from a lock-free pool, so a shared `Pattern` is `Send + Sync` with no locking on the hot path.
 
 ```vetra
+$struct: RegexDiagnostic {
+    RegexError kind;
+    u64 offset;           # byte offset of the offending token in the pattern
+    u64 length;
+    string message;       # e.g. "unclosed character class" ; always ASCII
+    string pattern;       # echo of the source
+}
+
 $class: "Pattern" {
     $field: string pattern_string;
     $field: RegexFlags flags;
@@ -121,20 +233,43 @@ $class: "Pattern" {
     $field: string literal_prefix;     # Initial fixed literal prefix for fast SIMD skipping
 
     # Compilation methods
-    $fn:"compile"(string pattern, RegexFlags flags) -> Result[Pattern, string];
-    $fn:"must_compile"(string pattern, RegexFlags flags) -> Pattern;
+    $fn:"compile"(string pattern, RegexFlags flags) -> Result[Pattern, RegexError];
+    $fn:"compile_with"(string pattern, RegexOptions options) -> Result[Pattern, RegexError];
+    $fn:"compile_detailed"(string pattern, RegexOptions options) -> Result[Pattern, RegexDiagnostic];
+    $fn:"must_compile"(string pattern, RegexFlags flags) -> Pattern;           # $panic on error; const-evaluable for literal patterns in a `$const` initialiser
+    $fn:"escape"(string raw_string) -> string;
 
     # Matching & Search routines
-    $fn:"search"(string text, u64 start_pos) -> Option<Match>;
-    $fn:"match_prefix"(string text) -> Option<Match>;
-    $fn:"fullmatch"(string text) -> Option<Match>;
+    $fn:"is_match"(string text) -> bool;
+    $fn:"search"(string text, u64 start_pos) -> Option[Match];                 # leftmost match at or after start_pos
+    $fn:"find"(string text) -> Option[(u64, u64)];                             # span only (no capture bookkeeping)
+    $fn:"find_at"(string text, u64 start_pos) -> Option[(u64, u64)];           # `^`/`\b` still see the text before start_pos
+    $fn:"shortest_match"(string text) -> Option[u64];                          # end of the earliest-ending match
+    $fn:"match_prefix"(string text) -> Option[Match];                          # anchored at offset 0 (Python re.match)
+    $fn:"fullmatch"(string text) -> Option[Match];                             # must span the whole text (Python re.fullmatch)
     $fn:"findall"(string text) -> $list<Match>;
     $fn:"finditer"(string text) -> MatchIterator;
-    $fn:"split"(string text, u32 max_split) -> $list<string>;
+    $fn:"finditer_views"(string text) -> MatchIterator;                        # Match.matched_text borrows the haystack (valid until next())
+    $fn:"captures_len"() -> u32;                                               # number of groups including group 0
+    $fn:"group_names"() -> $list[Option[string]];                              # index -> name
+    $fn:"group_index"(string name) -> Option[u32];
+
+    # Splitting
+    $fn:"split"(string text, u32 max_split) -> $list<string>;                  # max_split == 0: unlimited (Python semantics, captures NOT included)
+    $fn:"split_keep_captures"(string text, u32 max_split) -> $list<string>;    # Python re.split with capturing groups
+    $fn:"splitn"(string text, u32 n) -> $list<string>;                         # at most n pieces (Rust splitn)
 
     # String & Buffer Substitution
-    $fn:"sub"(string replacement, string text, u32 count) -> string;
+    $fn:"sub"(string replacement, string text, u32 count) -> Result[string, RegexError];   # template: $1 ${name} $$ / \1 \g<name> \\ ; count 0 = all
+    $fn:"subn"(string replacement, string text, u32 count) -> Result[(string, u64), RegexError];   # also returns number of replacements
     $fn:"sub_func"(fn(Match) -> string callback, string text) -> string;
+    $fn:"sub_literal"(string replacement, string text, u32 count) -> string;   # no template processing
+
+    # Introspection / persistence
+    $fn:"engine_in_use"() -> Engine;
+    $fn:"memory_usage"() -> u64;                                               # compiled program + DFA cache bytes
+    $fn:"to_bytes"() -> $buf[u8];                                              # serialized compiled form (version-tagged, checksum)
+    $fn:"from_bytes"(&$buf[u8] data) -> Result[Pattern, RegexError];
 
     # Engine Tuning Hooks (Integrating regex-parser-engine.md)
     $fn:"set_recmemdep"(u32 depth) -> void;
@@ -143,9 +278,53 @@ $class: "Pattern" {
 }
 ```
 
+Semantics:
+
+- `search`, `find`, `finditer`, `findall`, `split`, `sub` report **non-overlapping** matches left to right; after an empty match the next search starts one UTF-8 scalar later and an empty match adjacent to the previous match end is skipped (Python >= 3.7 / Rust semantics: `"abc"` with `x*` has matches at `0,1,2,3`, and `sub("-", "abc", 0)` with `x*` yields `"-a-b-c-"`).
+- `fullmatch` equals `search` of `\A(?:pattern)\z`; `match_prefix` equals `\A(?:pattern)` (but is implemented as an anchored DFA run, not by rewriting).
+- `find_at(text, p)` requires `p` on a UTF-8 boundary (`ERR_RE_INVALID_UTF8_INPUT` in `debug`, the next boundary in `release`).
+- `shortest_match` runs the DFA forward only: it returns *an* end offset without resolving the leftmost-first match start, so it is the cheapest "is there a match and roughly where" probe.
+- `to_bytes`/`from_bytes` serialise the *program* (not the lazy-DFA cache) with the library version and a CRC-32C; loading a blob built by a different layout version is `ERR_RE_PATTERN_SYNTAX_ERROR` with message `"incompatible compiled form"` (callers recompile).
+
+## 5.2 `PatternSet`: many patterns, one pass
+
+```vetra
+$class: "PatternSet" {
+    $fn:"new"($list[string] patterns, RegexOptions options) -> Result[PatternSet, RegexError];
+    $fn:"is_match"(string text) -> bool;
+    $fn:"matches"(string text) -> $list[u32];                  # indices of every pattern that matches somewhere (ascending)
+    $fn:"matches_into"(string text, &mut $buf[bool] flags) -> void;   # allocation-free
+    $fn:"len"() -> u64;
+}
+```
+Implemented as one multi-pattern DFA (shared prefix literals through Aho-Corasick, [`std-algo-library.md`](std-algo-library.md) section 5): cost is `O(n)` independent of the number of patterns for the literal-prefix part, `O(n * k_active)` for the rest. It reports *which* patterns matched, not where; use `Pattern.search` on the selected patterns for spans (the `RegexSet` + re-match idiom of Rust).
+
+## 5.3 Replacement templates
+
+| Token | Meaning |
+| :--- | :--- |
+| `$1`, `${1}`, `\1`, `\g<1>` | text of numbered group (empty if it did not participate) |
+| `${name}`, `\g<name>` | text of named group |
+| `$0`, `\g<0>` | whole match |
+| `$$`, `\\` | literal `$` / `\` |
+| `\n \t \r` | newline / tab / CR (template escape, not an `sub_literal` feature) |
+
+`$name` without braces extends over `[A-Za-z0-9_]`, so `"$1abc"` means group `1abc`: write `${1}abc` (a documented Rust-compatible pitfall; Python's `\1abc` is unambiguous). A reference to a group that does not exist is `Err(ERR_RE_INVALID_CAPTURE_GROUP)` at the *first* use; `sub_literal` never fails.
+
+```vetra
+$test: "sub_template_named_and_numbered" {
+    $var: Pattern p <- Pattern.must_compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})", RegexFlags::None);
+    assert_eq(p.sub("${d}/${m}/${y}", "due 2026-11-13!", 0).unwrap(), "due 13/11/2026!");
+    assert_eq(p.sub("$1$1", "2026-11-13", 0).unwrap(), "20262026");
+    assert_eq(p.sub("${missing}", "2026-11-13", 0), Err(RegexError::ERR_RE_INVALID_CAPTURE_GROUP));
+    $var: Pattern e <- Pattern.must_compile(r"x*", RegexFlags::None);
+    assert_eq(e.sub("-", "abc", 0).unwrap(), "-a-b-c-");
+}
+```
+
 ---
 
-# 5. ZERO-COPY STREAMING ITERATOR (`MatchIterator`)
+# 6. ZERO-COPY STREAMING ITERATOR (`MatchIterator`) & CHUNKED STREAM MATCHING
 
 Provides memory-efficient, forward-only traversal over massive files and network streams:
 
@@ -157,17 +336,35 @@ $class: "MatchIterator" {
     $field: u64 current_cursor;
 
     $fn:"has_next"() -> bool;
-    $fn:"next"() -> Option<Match>;
+    $fn:"next"() -> Option[Match];
+    $fn:"position"() -> u64;            # byte offset where the next search starts
+}
+
+$class: "BytePattern" {               # byte-oriented variant: text is $buf[u8], (?-u) semantics, may match invalid UTF-8
+    $fn:"compile"(string pattern, RegexFlags flags) -> Result[BytePattern, RegexError];
+    $fn:"find_iter"(&$buf[u8] data) -> $iter[(u64, u64)];
+    $fn:"is_match"(&$buf[u8] data) -> bool;
+}
+
+# Pushes a stream through a pattern chunk by chunk; matches that straddle a chunk boundary are found exactly once.
+$class: "StreamMatcher" {
+    $fn:"new"(Pattern pattern, u64 max_lookbehind <- 256, u64 max_match_len <- 65536) -> StreamMatcher;
+    $fn:"feed"(&$buf[u8] chunk) -> $list[(u64, u64)];          # spans in absolute stream offsets, in order
+    $fn:"feed_from"(&mut dyn Reader src) -> $handle[Result[$list[(u64, u64)], RegexError]];   # ASYNC: reads until EOF
+    $fn:"finish"() -> $list[(u64, u64)];                       # flush the tail window at EOF
+    $fn:"bytes_consumed"() -> u64;
 }
 ```
 
+`StreamMatcher` keeps a tail window of `max(max_lookbehind, longest-possible-prefix)` bytes (the lazy-DFA state is also retained, so no re-scan is needed for DFA-only patterns): memory is `O(window)`, independent of stream length. A pattern whose matches can be unbounded (`.*`) is reported only when it ends before `max_match_len`; beyond that the match is cut at `max_match_len` and reported as a span ending there (documented limit, see section 15.1). `MatchIterator` over an in-memory `string` is zero-copy: `Match.matched_text` is a borrowed view only when the caller opts into `finditer_views` (default `Match` owns copies).
+
 ---
 
-# 6. SYSTEMS GREP UTILITY ENGINE (`GrepEngine`)
+# 7. SYSTEMS GREP UTILITY ENGINE (`GrepEngine`)
 
-Provides high-throughput systems search modeled directly after Linux `grep`, `vgrep` (inverted), `igrep` (case-insensitive), and `ripgrep`:
+Provides high-throughput systems search modeled directly after Linux `grep`, `vgrep` (inverted), `igrep` (case-insensitive), and `ripgrep`. File and directory operations are **ASYNC**: they return `$handle` immediately and read through `io_uring`/IOCP; directory traversal runs on a `$worker_pool` with one `StreamMatcher` per worker.
 
-## 1. Grep Configuration & Match Line Descriptor
+## 7.1 Grep Configuration & Match Line Descriptor
 ```vetra
 $struct: GrepConfig {
     RegexFlags flags;
@@ -177,6 +374,21 @@ $struct: GrepConfig {
     bool count_only;                   # -c flag: Suppress output; return total count
     bool invert_match;                 # -v flag: Select non-matching lines (vgrep)
     bool colorize_output;              # Highlight matches with ANSI escape codes
+    u64 max_count <- 0;                # -m: stop after N selected lines per file (0 = unlimited)
+    bool only_matching <- false;       # -o: report each match, not the whole line
+    bool word_regexp <- false;         # -w: match must be surrounded by non-word characters
+    bool line_regexp <- false;         # -x: whole line must match
+    bool fixed_strings <- false;       # -F: pattern is a literal
+    bool files_with_matches <- false;  # -l
+    bool files_without_match <- false; # -L
+    bool binary_as_text <- false;      # -a (default: a file with NUL in the first 8 KiB is skipped and reported as BinaryFile)
+    bool null_data <- false;           # -z: records are NUL-terminated instead of newline-terminated
+    $list[string] include_globs;       # --include (gitignore-style globs)
+    $list[string] exclude_globs;       # --exclude
+    bool respect_ignore_files <- true; # honour .gitignore/.ignore (ripgrep behaviour)
+    bool follow_symlinks <- false;
+    u32 max_depth <- 0;                # 0 = unlimited
+    u32 threads <- 0;                  # 0 = one per hardware thread in the pool
 }
 
 $struct: GrepLineMatch {
@@ -185,58 +397,86 @@ $struct: GrepLineMatch {
     string line_content;
     bool is_match;                     # True if line matched pattern; False if context line
     $list[(u64, u64)]: highlight_spans;
+    u64 byte_offset;                   # absolute byte offset of the line start (grep -b)
+}
+
+$struct: GrepSummary {
+    u64 files_searched;
+    u64 files_matched;
+    u64 files_skipped_binary;
+    u64 bytes_searched;
+    u64 lines_selected;
+    u64 elapsed_ns;
 }
 ```
 
-## 2. The `GrepEngine` Class
+## 7.2 The `GrepEngine` Class
 ```vetra
 $class: "GrepEngine" {
     $field: Pattern pattern;
     $field: GrepConfig config;
 
     $fn:"new"(Pattern pattern, GrepConfig config) -> GrepEngine;
-    $fn:"search_string"(string content) -> $list<GrepLineMatch>;
-    $fn:"search_file"(string file_path) -> Result[$list<GrepLineMatch>, string];
-    $fn:"search_directory"(string dir_path, bool recursive) -> Result[$list<GrepLineMatch>, string];
-    $fn:"count_matches"(string file_path) -> Result[u64, string];
+    $fn:"search_string"(string content) -> $list<GrepLineMatch>;                                    # COMPUTE
+    $fn:"search_file"(string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]];       # ASYNC
+    $fn:"search_directory"(string dir_path, bool recursive) -> $handle[Result[$list<GrepLineMatch>, RegexError]];   # ASYNC, parallel
+    $fn:"search_directory_streaming"(string dir_path, bool recursive, &mut dyn GrepSink sink) -> $handle[Result[GrepSummary, RegexError]];   # ASYNC, bounded memory
+    $fn:"count_matches"(string file_path) -> $handle[Result[u64, RegexError]];                     # ASYNC
+}
+
+$trait: GrepSink {
+    $fn:"on_match"(&mut self, &GrepLineMatch m) -> bool;     # return false to stop the whole search
+    $fn:"on_file_begin"(&mut self, str path) -> void;
+    $fn:"on_file_end"(&mut self, str path, u64 matches) -> void;
 }
 ```
 
+Behaviour: lines are split on `\n` (and `\r\n` with `CrLf`; NUL with `null_data`); the last line need not end with a terminator. Context lines never repeat when contexts of consecutive matches overlap; a `--` separator is emitted (as a `GrepLineMatch` with `line_number == 0`, `is_match == false`, `line_content == "--"`) between non-adjacent groups only when `before_context_lines + after_context_lines > 0`, exactly as GNU grep. `invert_match` with `only_matching` selects nothing (as grep). `word_regexp` is implemented as `(?:^|\W)(?:p)(?:\W|$)` evaluated without consuming the boundary characters (equivalent to GNU `-w` retry-on-failure semantics). Directory order from `search_directory` is *non-deterministic* across files (parallel); within one file lines are strictly ordered; use `search_directory_streaming` with a sink that sorts if a deterministic order is required, or set `threads <- 1`.
+
 ---
 
-# 7. STANDALONE GLOBAL CONVENIENCE FUNCTIONS ($std::regex::*)
+# 8. STANDALONE GLOBAL CONVENIENCE FUNCTIONS ($std::regex::*)
 
-Provides top-level ergonomic functions matching Python `re` and Go `regexp`:
+Provides top-level ergonomic functions matching Python `re` and Go `regexp`. Each call compiles through a bounded thread-safe LRU cache (default 512 entries, keyed by `(pattern, flags)`), so repeated literal calls do not recompile:
 
 ```vetra
 # Standard regex operations
-$fn:"search"(string pattern, string text, RegexFlags flags) -> Option<Match>;
-$fn:"match_prefix"(string pattern, string text, RegexFlags flags) -> Option<Match>;
-$fn:"fullmatch"(string pattern, string text, RegexFlags flags) -> Option<Match>;
-$fn:"findall"(string pattern, string text, RegexFlags flags) -> $list<Match>;
-$fn:"split"(string pattern, string text, u32 max_split, RegexFlags flags) -> $list<string>;
-$fn:"sub"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> string;
+$fn:"is_match"(string pattern, string text, RegexFlags flags) -> Result[bool, RegexError];
+$fn:"search"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
+$fn:"match_prefix"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
+$fn:"fullmatch"(string pattern, string text, RegexFlags flags) -> Result[Option[Match], RegexError];
+$fn:"findall"(string pattern, string text, RegexFlags flags) -> Result[$list<Match>, RegexError];
+$fn:"finditer"(string pattern, string text, RegexFlags flags) -> Result[MatchIterator, RegexError];
+$fn:"split"(string pattern, string text, u32 max_split, RegexFlags flags) -> Result[$list<string>, RegexError];
+$fn:"sub"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> Result[string, RegexError];
+$fn:"subn"(string pattern, string replacement, string text, u32 count, RegexFlags flags) -> Result[(string, u64), RegexError];
 $fn:"escape"(string raw_string) -> string;
 $fn:"purge"() -> void;
+$fn:"cache_info"() -> (u64 hits, u64 misses, u64 size, u64 capacity);
+$fn:"set_cache_capacity"(u64 entries) -> void;
 
-# Linux Grep System Utilities
-$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> Result[$list<GrepLineMatch>, string];
-$fn:"vgrep"(string pattern, string file_path) -> Result[$list<GrepLineMatch>, string]; # Inverted
-$fn:"igrep"(string pattern, string file_path) -> Result[$list<GrepLineMatch>, string]; # Case-insensitive
+# Linux Grep System Utilities (ASYNC: file I/O)
+$fn:"grep"(string pattern, string file_path, RegexFlags flags) -> $handle[Result[$list<GrepLineMatch>, RegexError]];
+$fn:"vgrep"(string pattern, string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]]; # Inverted
+$fn:"igrep"(string pattern, string file_path) -> $handle[Result[$list<GrepLineMatch>, RegexError]]; # Case-insensitive
 ```
 
----
-
-# 8. DIRECT MEMORY-MAPPED NVME TRAVERSAL
-
-For massive log files (>1GB) or network packet captures:
-1. File descriptor is opened with `O_DIRECT` and mapped into `$vmem.$tier5_storage`.
-2. SIMD literal prefix scanner evaluates 64 bytes per cycle using AVX-512 (`$std::simd::v512`).
-3. Matching candidate lines are fed into the concurrent D-FSA pipeline at 100GB/s line rate.
+The module-level functions return `Result` because the pattern string is runtime data (Python raises `re.error`; Rust `Regex::new` returns `Result`); a failing compile is never cached. `escape` quotes exactly the characters `\ . + * ? ( ) | [ ] { } ^ $ # & - ~` and whitespace (so the result is safe in `Extended` mode and inside classes), and leaves all other bytes, including non-ASCII, untouched.
 
 ---
 
-# 9. FORMAL STATE MACHINE LIFECYCLE MODEL ($stmac)
+# 9. DIRECT MEMORY-MAPPED / DIRECT-I/O TRAVERSAL OF LARGE FILES
+
+For massive log files (>1GB) or network packet captures two traversal strategies exist; the choice is the `MemoryMapped` flag (mmap) or its absence (direct chunked I/O). The two are mutually exclusive per search (an `O_DIRECT` descriptor cannot be `mmap`ed coherently with the page cache):
+
+1. **`MemoryMapped` (page-cache mmap)**: the file is mapped read-only into `$vmem.$tier5_storage` with `madvise(MADV_SEQUENTIAL | MADV_WILLNEED)` (`FILE_FLAG_SEQUENTIAL_SCAN` on Windows); worker routines scan disjoint 2 MiB-aligned slices, each extended by `max_match_len` into its neighbour and de-duplicated by start offset. Best when the file is already cached or the working set fits in RAM. A truncated file during the scan raises `SIGBUS`, which the engine converts to `Err(ERR_RE_GREP_FILE_OR_MMAP_ERROR)`.
+2. **Direct chunked I/O (default for files > 1 GiB)**: the file is opened `O_DIRECT` and read in 1 MiB aligned chunks with an `io_uring` queue depth of 8 (double/triple buffering into `$tier2_dram` page-locked buffers); each chunk feeds a per-worker `StreamMatcher`, so memory is `O(queue_depth * chunk)`.
+
+In both modes: a SIMD literal prefix/required-substring scanner (`$std::simd`, AVX-512 `vpcmpeqb` 64 bytes/step, AVX2 32, NEON 16) rejects non-candidate regions at memory-bandwidth speed, and only candidate *lines* are handed to the D-FSA pipeline. Throughput is bounded by the storage/memory system (about 3-7 GB/s per NVMe Gen4 device, 10+ GB/s on Gen5 or cached data), not by the matcher: the earlier "100 GB/s line rate" figure applied only to cached, SIMD-prefix-rejected input on a many-core host and is not a per-device guarantee.
+
+---
+
+# 10. FORMAL STATE MACHINE LIFECYCLE MODEL ($stmac)
 
 The query compilation, stream priming, pipelined scanning, and substitution lifecycle is governed by **`regex_search_lifecycle_fsm`**.
 - **Strict Invariant**: In all state machine models, **every individual state MUST strictly be defined as an individual `$struct`**.
@@ -331,7 +571,18 @@ $stmac: ($name <- "regex_search_lifecycle_fsm"; $model <- "regular-expressions")
 
 ---
 
-# 10. HARDWARE SIMD LITERAL PREFIX & D-FSA PIPELINE ($pl)
+# 11. HARDWARE SIMD LITERAL PREFIX & D-FSA PIPELINE ($pl)
+
+Literal optimisations chosen at compile time (the first applicable one wins):
+
+| Strategy | Condition | Implementation |
+| :--- | :--- | :--- |
+| Whole-pattern literal | pattern is one literal (`Literal` flag or no metacharacters) | `memmem`: Two-Way + SIMD first/last-byte filter (`vpcmpeqb` on rare-byte pair) |
+| Literal alternation | `foo\|bar\|baz` (<= 64 literals) | Teddy-style SIMD multi-literal (PSHUFB fingerprint) / NEON `tbl`; > 64: Aho-Corasick |
+| Prefix literal | pattern starts with a literal of >= 2 bytes (`literal_prefix`) | memchr/memmem to candidate start, then DFA anchored at the candidate |
+| Required inner literal | a literal that every match contains (`\d+foo\d+`) | find literal, run reverse-DFA to the match start, forward-DFA to the end |
+| Anchored | starts with `\A` or `^` without `Multiline` | single DFA run at offset 0 |
+| None | otherwise | lazy-DFA scan from every position (bounded per byte by DFA transition) |
 
 ```vetra
 $pl: ($name <- "regex_simd_dfsa_pipeline"; $pipelining <- "parallel"; $parallelism <- "SIME") {
@@ -340,28 +591,78 @@ $pl: ($name <- "regex_simd_dfsa_pipeline"; $pipelining <- "parallel"; $paralleli
 }
 ```
 
+ISA selection is a runtime dispatch on CPUID/HWCAP (x86-64: AVX-512BW > AVX2 > SSE4.2 > scalar; ARM64: SVE2 > NEON > scalar); all paths return identical spans (verified by differential tests in section 15.4).
+
 ---
 
-# 11. EXPORT DECLARATIONS ($export)
+# 12. ENGINE SELECTION, MATCH SEMANTICS & LIMITS
 
-Public APIs conforming to the 22-category taxonomy:
+## 12.1 Engines and when `Engine::Auto` picks them
+
+| Operation | Primary engine | Fallback | Complexity |
+| :--- | :--- | :--- | :--- |
+| `is_match`, `find`, `shortest_match` | literal fast path, else lazy DFA (forward, plus reverse DFA to recover the start of `find`) | PikeVM if the DFA cache thrashes (> 1 clear per 10 KiB) | `O(n)` time after warm-up, `O(m)` states built lazily |
+| `search` / `captures` | DFA to find `[start, end)`, then one-pass (if the pattern is one-pass) or PikeVM / bounded backtracker restricted to that span | PikeVM | `O(m * (end - start))` for the capture phase |
+| patterns with backreferences / look-around / atomic / possessive | `Backtrack` (explicit opt-in) | none: step budget exhaustion is an error | exponential worst case, **bounded** by `backtrack_steps` |
+| `PatternSet` | multi-pattern DFA | per-pattern PikeVM | `O(n)` |
+
+## 12.2 The bounded backtracking engine
+
+`Engine::Backtrack` is a conventional prioritised depth-first matcher with a visited-bitset memoisation of `(instruction, position)` pairs when no backreferences are present (making plain patterns `O(m * n)` even here, like RE2's BitState), and an explicit stack in `$tier2_dram` of at most `backtrack_depth` frames. Each attempt of an instruction decrements the step budget; exhaustion returns `Err(ERR_RE_STEP_BUDGET_EXCEEDED)`, and a call stack deeper than `backtrack_depth` returns `Err(ERR_RE_BACKREF_DEPTH_EXCEEDED)`. The engine is never selected implicitly for untrusted patterns; code that accepts user-supplied patterns should leave `Backtrack` off (the default), which makes every search linear.
+
+## 12.3 Match semantics
+
+- **Leftmost-first** (default, Perl/Python/Java/Rust): among matches starting at the leftmost position, the alternation/quantifier priority order decides (`a|ab` on `"ab"` matches `"a"`). **Leftmost-longest** (`LeftmostLongest`, POSIX/RE2 `longest_match`): `a|ab` matches `"ab"`; greedy/lazy distinctions vanish.
+- **Case folding**: simple case folding (Unicode `CaseFolding.txt` statuses C and S) with `IgnoreCase | Unicode`; full folding (`ß` <-> `ss`) is **not** applied (as Rust/RE2). ASCII-only folding without `Unicode`. Turkish dotless/dotted `i` are not special-cased (no locale).
+- **Unicode version**: tables follow the version pinned by the toolchain (Unicode 16 at the time of this spec); `\p{...}` names are case/underscore-insensitive and accept aliases (`Lu`, `Uppercase_Letter`).
+- **Newlines**: `\n` is the only line terminator for `^ $ .` unless `CrLf`; `$` (non-multiline) matches only at the end of text (unlike Python/Perl `$`, which also matches before a final `\n`; use `\Z`).
+- **Boundaries**: results always begin and end on UTF-8 scalar boundaries in `string` mode.
+
+## 12.4 Limits (denial-of-service budget)
+
+| Limit | Default | Error |
+| :--- | :-: | :--- |
+| pattern source length | 1 MiB | `ERR_RE_SIZE_LIMIT_EXCEEDED` |
+| compiled program size (`size_limit`) | 10 MiB | `ERR_RE_SIZE_LIMIT_EXCEEDED` |
+| group nesting (`nest_limit`) | 250 | `ERR_RE_NEST_LIMIT_EXCEEDED` |
+| capture groups | 65,534 | `ERR_RE_SIZE_LIMIT_EXCEEDED` |
+| repetition count (`max_repeat`) | 1000 | `ERR_RE_QUANTIFIER_OVERFLOW` |
+| lazy-DFA cache (`dfa_size_limit`) | 2 MiB / thread | cache cleared, then PikeVM (never an error) |
+| backtracker steps / depth | 10^7 / 1024 | `ERR_RE_STEP_BUDGET_EXCEEDED` / `ERR_RE_BACKREF_DEPTH_EXCEEDED` |
+
+Nested bounded repetition multiplies program size (`(a{1000}){1000}` is rejected at compile time by `size_limit`, never at match time).
+
+---
+
+# 13. EXPORT DECLARATIONS ($export)
+
+Public APIs conforming to the 22-category taxonomy (one authoritative block):
 
 ```vetra
 $export: {
     $obj: {
         Pattern,
+        PatternSet,
+        BytePattern,
         MatchIterator,
-        GrepEngine
+        StreamMatcher,
+        GrepEngine,
+        GrepSink
     };
     $fn: {
+        is_match,
         search,
         match_prefix,
         fullmatch,
         findall,
+        finditer,
         split,
         sub,
+        subn,
         escape,
         purge,
+        cache_info,
+        set_cache_capacity,
         grep,
         vgrep,
         igrep
@@ -369,8 +670,11 @@ $export: {
     $struct: {
         CaptureGroup,
         Match,
+        RegexOptions,
+        RegexDiagnostic,
         GrepConfig,
         GrepLineMatch,
+        GrepSummary,
         $state_search_uninit,
         $state_search_compiling,
         $state_search_stream_primed,
@@ -381,7 +685,9 @@ $export: {
         $state_search_fault
     };
     $enum: {
-        RegexFlags
+        RegexFlags,
+        Engine,
+        RegexError
     };
     $stmac: {
         regex_search_lifecycle_fsm
@@ -394,9 +700,9 @@ $export: {
 
 ---
 
-# 12. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLES
+# 14. PRACTICAL IMPLEMENTATION & INGESTION EXAMPLES
 
-## 1. Python-Style Named Capture Groups & Callback Substitutions
+## 14.1 Python-Style Named Capture Groups & Callback Substitutions
 ```vetra
 at $env:$path::$default <- "std.regex" get { "Pattern", "RegexFlags" }
 
@@ -404,10 +710,10 @@ $fn:"process_log_entry"(string log_line) -> string {
     # Named group regex pattern
     $var: Pattern pat <- Pattern.must_compile(
         r"(?P<date>\d{4}-\d{2}-\d{2})\s+(?P<level>[A-Z]+)\s+(?P<msg>.*)",
-        RegexFlags.None
+        RegexFlags::None
     );
 
-    $var: Option<Match> m <- pat.search(log_line, 0);
+    $var: Option[Match] m <- pat.search(log_line, 0);
     $match (m) {
         Some(match_obj) -> {
             string date <- match_obj.group_by_name("date").unwrap();
@@ -421,31 +727,31 @@ $fn:"process_log_entry"(string log_line) -> string {
 
 # Dynamic replacement with callback function
 $fn:"mask_sensitive_data"(string text) -> string {
-    $var: Pattern ssn_pat <- Pattern.must_compile(r"\d{3}-\d{2}-\d{4}", RegexFlags.None);
-    $ret ssn_pat.sub_func(($fn(Match m) -> string { $ret "***-**-****"; }), text);
+    $var: Pattern ssn_pat <- Pattern.must_compile(r"\d{3}-\d{2}-\d{4}", RegexFlags::None);
+    $ret ssn_pat.sub_func(fn(Match m) -> string { $ret "***-**-****"; }, text);
 }
 ```
 
-## 2. Linux `vgrep` & Context Line Search
+## 14.2 Linux `vgrep` & Context Line Search
 ```vetra
 at $env:$path::$default <- "std.regex.grep" get { "GrepEngine", "GrepConfig", "RegexFlags" }
 
-$fn:"audit_server_logs"(string log_file_path) -> void {
+$async $fn:"audit_server_logs"(string log_file_path) -> void {
     # Create inverted vgrep engine with 2 lines before and after context
-    $struct: GrepConfig cfg <- GrepConfig(
-        flags: RegexFlags.InvertMatch | RegexFlags.LineNumbers,
+    $var: GrepConfig cfg <- GrepConfig {
+        flags: RegexFlags::InvertMatch | RegexFlags::LineNumbers,
         before_context_lines: 2,
         after_context_lines: 2,
         show_line_numbers: true,
         count_only: false,
         invert_match: true,     # Inverted matching: find lines without "HTTP/200"
         colorize_output: true
-    );
+    };
 
-    $var: Pattern pat <- Pattern.must_compile("HTTP/200 OK", RegexFlags.None);
-    $class: GrepEngine engine <- GrepEngine.new(pat, cfg);
+    $var: Pattern pat <- Pattern.must_compile("HTTP/200 OK", RegexFlags::None);
+    $var: GrepEngine engine <- GrepEngine.new(pat, cfg);
 
-    $var: Result[$list<GrepLineMatch>, string] res <- engine.search_file(log_file_path);
+    $var: Result[$list<GrepLineMatch>, RegexError] res <- await engine.search_file(log_file_path);
     $match (res) {
         Ok(matches) -> {
             for (m in matches) {
@@ -457,42 +763,170 @@ $fn:"audit_server_logs"(string log_file_path) -> void {
 }
 ```
 
+## 14.3 Untrusted pattern: bounded compile and linear-time search
+```vetra
+at $env:$path::$default <- "std.regex" get { "Pattern", "RegexOptions", "RegexFlags", "RegexDiagnostic" }
+
+# User-supplied filter: leave Backtrack off, tighten limits, report the exact error position
+$fn:"compile_user_filter"(string user_pattern) -> Result[Pattern, string] {
+    $var: RegexOptions opts <- RegexOptions {
+        flags: RegexFlags::IgnoreCase | RegexFlags::Unicode,
+        size_limit: 262144,
+        nest_limit: 32,
+        max_repeat: 100
+    };
+    $match (Pattern.compile_detailed(user_pattern, opts)) {
+        Ok(p)  -> $ret Ok(p),
+        Err(d) -> $ret Err("filter error at byte {d.offset}: {d.message}")
+    }
+}
+
+$test: "redos_pattern_is_linear" {
+    $var: Pattern p <- Pattern.must_compile(r"(a+)+b", RegexFlags::None);
+    $var: string text <- "a".repeat(200000) + "c";
+    assert_eq(p.is_match(text), false);                  # completes in a few ms: no catastrophic backtracking
+    assert_eq(Pattern.compile(r"(a)\1", RegexFlags::None), Err(RegexError::ERR_RE_UNSUPPORTED_FEATURE));
+    assert(Pattern.compile(r"(a)\1", RegexFlags::Backtrack).is_ok());
+}
+```
+
+## 14.4 Tokenizer with a `PatternSet` and a chunked file scan
+```vetra
+at $env:$path::$default <- "std.regex" get { "PatternSet", "StreamMatcher", "Pattern", "RegexFlags", "RegexOptions" }
+
+$fn:"classify_line"(&PatternSet rules, string line) -> $list[u32] {
+    $ret rules.matches(line);        # indices of every rule that matches, one DFA pass
+}
+
+$async $fn:"count_errors_in_stream"(&mut dyn Reader src) -> Result[u64, RegexError] {
+    $var: Pattern p <- Pattern.compile(r"(?m)^ERROR\b", RegexFlags::None)?;
+    $var: StreamMatcher sm <- StreamMatcher.new(p);
+    $var: $list[(u64, u64)] spans <- await sm.feed_from(&mut src)?;
+    $ret Ok(spans.len() as u64);
+}
+```
+
 ---
 
-# 13. EXTENDED API REFERENCE: REDOS IMMUNITY, ERRORS, SAFETY & PARITY (`$std::regex`)
+# 15. EXTENDED API REFERENCE: REDOS IMMUNITY, ERRORS, SAFETY & PARITY (`$std::regex`)
 
-## 1. Complexity & ReDoS Immunity Guarantees
+## 15.1 Complexity & ReDoS Immunity Guarantees
 
-- **Linear-time D-FSA guarantee**: pure regular expressions (without backreferences) compile to a lazy/cached D-FSA guaranteeing **`O(n)` worst-case matching time** in input length `n`—completely immune to catastrophic backtracking (ReDoS) on adversarial inputs like `(a+)+b`.
+- **Linear-time guarantee**: patterns compiled by the default engines (no backreferences / look-around / atomic / possessive) are matched in **`O(m * n)` worst-case time** (pattern size `m`, input size `n`) and `O(m)` space: no catastrophic backtracking on adversarial inputs like `(a+)+b`. After lazy-DFA warm-up the cost per byte is a table lookup (`O(n)` overall for `is_match`/`find`). Backreference/look-around patterns require `Backtrack` and are only *bounded* (steps), not linear.
+- **Capture resolution** costs `O(m * len(match))` per reported match (the DFA first locates the span). `findall` on a text with `k` matches therefore costs `O(n + sum(m * len_i))`.
 - **Zero-width match advancement**: `findall`, `finditer`, `split`, and `sub` advance by at least 1 UTF-8 scalar value after a zero-width match (`""`) to guarantee termination.
-- **UTF-8 boundary safety**: all `Match.span()` offsets `(start_byte, end_byte)` are guaranteed to lie on valid UTF-8 codepoint boundaries.
+- **UTF-8 boundary safety**: all `Match.span()` offsets `(start_byte, end_byte)` are guaranteed to lie on valid UTF-8 codepoint boundaries (in `string` mode).
+- **Stream matcher limit**: unbounded matches in `StreamMatcher` are cut at `max_match_len` (default 64 KiB); the cut is signalled by `bytes_consumed` exceeding the last reported span end and a `$std::log` warning; callers needing unbounded multi-line spans should use a bounded pattern (`[^\n]{0,65536}`) or `Pattern.search` on a mapped region.
+- **Memory**: compiled program `O(m)`; lazy DFA at most `dfa_size_limit` per thread; captures `O(groups)` per search; `PatternSet` `O(sum m)`.
 
-## 2. Error Codes (`ERR_RE_001`–`ERR_RE_008`)
+## 15.2 Error enum `RegexError` (`E14200..E14219`)
 
-| Code | Name | Trigger |
+> **PENDING CONVENTION (R2-C2-01)**: the band `E14200..E14219` is claimed by this document and still needs its row in the master slot table of the error document (section 8.12).
+
+```vetra
+@error_band("E14200..E14219")
+$enum: RegexError : u16 {
+    ERR_RE_PATTERN_SYNTAX_ERROR = 14200,
+    ERR_RE_CONFLICTING_FLAGS = 14201,
+    ERR_RE_DFA_STATE_LIMIT_EXCEEDED = 14202,
+    ERR_RE_INVALID_CAPTURE_GROUP = 14203,
+    ERR_RE_BACKREF_DEPTH_EXCEEDED = 14204,
+    ERR_RE_INVALID_UTF8_INPUT = 14205,
+    ERR_RE_QUANTIFIER_OVERFLOW = 14206,
+    ERR_RE_GREP_FILE_OR_MMAP_ERROR = 14207,
+    ERR_RE_UNSUPPORTED_FEATURE = 14208,
+    ERR_RE_SIZE_LIMIT_EXCEEDED = 14209,
+    ERR_RE_NEST_LIMIT_EXCEEDED = 14210,
+    ERR_RE_UNKNOWN_UNICODE_PROPERTY = 14211,
+    ERR_RE_DUPLICATE_GROUP_NAME = 14212,
+    ERR_RE_STEP_BUDGET_EXCEEDED = 14213,
+    ERR_RE_INVALID_TEMPLATE = 14214,
+    ERR_RE_STREAM_WINDOW_OVERFLOW = 14215,
+    ERR_RE_SET_TOO_LARGE = 14216,
+    ERR_RE_LOOKBEHIND_UNBOUNDED = 14217,
+    ERR_RE_CANCELLED = 14218
+}
+
+$impl: RegexError {
+    # lossless wrapper used by the engine API of regex-parser-engine.md section 19
+    $fn:"from_engine"(RegexEngineError e) -> RegexError;       # table below; PREFILTER_BUILD maps to ERR_RE_SIZE_LIMIT_EXCEEDED
+    $fn:"engine_code"(&self) -> Option[u16];                    # the original E9290..E9298 code when the value came from the engine, else None
+}
+```
+
+| Legacy ordinal | Variant | Trigger |
 | :--- | :--- | :--- |
-| `ERR_RE_001` | `PATTERN_SYNTAX_ERROR` | Unmatched `(`, `[`, invalid quantifier `{5,2}`, or trailing `\` |
-| `ERR_RE_002` | `CONFLICTING_FLAGS` | Both `RegexFlags.AsciiOnly` and `RegexFlags.Unicode` set simultaneously |
-| `ERR_RE_003` | `DFA_STATE_LIMIT_EXCEEDED` | Compiled D-FSA exceeded `comemsz` memory budget |
-| `ERR_RE_004` | `INVALID_CAPTURE_GROUP` | Unknown group index or `(?P<name>)` reference in `sub` replacement |
-| `ERR_RE_005` | `BACKREF_DEPTH_EXCEEDED` | Backreference/lookaround recursion exceeded `recmemdep` limit |
-| `ERR_RE_006` | `INVALID_UTF8_INPUT` | Non-UTF-8 byte sequence passed to string regex matcher |
-| `ERR_RE_007` | `QUANTIFIER_OVERFLOW` | Repetition count `{n,m}` exceeds `u32::MAX` or `10_000` compiled state cap |
-| `ERR_RE_008` | `GREP_FILE_OR_MMAP_ERROR` | `GrepEngine.search_file` / `search_directory` encountered OS I/O error |
+| `ERR_RE_001` | `ERR_RE_PATTERN_SYNTAX_ERROR` | Unmatched `(`, `[`, invalid quantifier `{5,2}`, trailing `\`, incompatible compiled blob |
+| `ERR_RE_002` | `ERR_RE_CONFLICTING_FLAGS` | `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `Backtrack` |
+| `ERR_RE_003` | `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` | Compiled D-FSA exceeded `comemsz` memory budget while the pattern also forbids the PikeVM fallback (`Engine::Dfa`) |
+| `ERR_RE_004` | `ERR_RE_INVALID_CAPTURE_GROUP` | Unknown group index or `(?P<name>)` reference in `sub` replacement |
+| `ERR_RE_005` | `ERR_RE_BACKREF_DEPTH_EXCEEDED` | Backreference/lookaround recursion exceeded `backtrack_depth` (`recmemdep`) limit |
+| `ERR_RE_006` | `ERR_RE_INVALID_UTF8_INPUT` | Non-UTF-8 byte sequence passed to string regex matcher; `find_at` offset inside a scalar; non-UTF-8 pattern |
+| `ERR_RE_007` | `ERR_RE_QUANTIFIER_OVERFLOW` | Repetition count `{n,m}` exceeds `max_repeat` (default 1000) or `u32::MAX` |
+| `ERR_RE_008` | `ERR_RE_GREP_FILE_OR_MMAP_ERROR` | `GrepEngine.search_file` / `search_directory` encountered OS I/O error (including `SIGBUS` on a truncated mapping) |
+| (new) | `ERR_RE_UNSUPPORTED_FEATURE` | backreference / look-around / atomic group / possessive quantifier without `Backtrack`; `\K`, conditionals, recursion |
+| (new) | `ERR_RE_SIZE_LIMIT_EXCEEDED` | pattern length, compiled program, or group count above the limit table of section 12.4 |
+| (new) | `ERR_RE_NEST_LIMIT_EXCEEDED` | parenthesis nesting deeper than `nest_limit` |
+| (new) | `ERR_RE_UNKNOWN_UNICODE_PROPERTY` | `\p{...}` names an unknown category/script/property |
+| (new) | `ERR_RE_DUPLICATE_GROUP_NAME` | two groups share one name |
+| (new) | `ERR_RE_STEP_BUDGET_EXCEEDED` | backtracking step budget exhausted |
+| (new) | `ERR_RE_INVALID_TEMPLATE` | malformed replacement template (`${` unterminated, bad escape) |
+| (new) | `ERR_RE_STREAM_WINDOW_OVERFLOW` | `StreamMatcher` window/`max_match_len` exceeded in strict mode (engine `ERR_RGX_STREAM_WINDOW_OVERFLOW`) |
+| (new) | `ERR_RE_SET_TOO_LARGE` | `PatternSet` over the combined-automaton size limit (engine `ERR_RGX_SET_TOO_LARGE`) |
+| (new) | `ERR_RE_LOOKBEHIND_UNBOUNDED` | look-behind body without a finite maximum length (formerly reported as a plain syntax error) |
+| (new) | `ERR_RE_CANCELLED` | search/stream cancelled through the routine stop token (engine `ERR_RGX_CANCELLED`) |
 
-## 3. Thread-Safety, Memory Ownership & Parity
+Slot `E14219` is reserved. The ordinals are names only (error document section 8.9).
 
-- **Thread-safety**: compiled `Pattern` instances are immutable and **`Send + Sync`**; a single `Pattern` can be shared across all `$worker_pool` threads with zero locking (per-thread scratch state lives on the stack or thread-local `$tier0_cache`). `MatchIterator` and `GrepEngine` are `Send` only.
-- **Pattern cache (`purge()`)**: top-level `search`/`match_prefix`/`findall` cache recently compiled patterns in a bounded thread-safe LRU; `purge()` clears this cache to reclaim memory.
+**Engine bridge (follow-up from the engine documents).** [`regex-parser-engine.md`](../../engines/regex-parser-engine.md) section 19 reports engine-only conditions as `RegexEngineError` (band `E9290..E9299`) and wraps them with `RegexError::from_engine`; that function is specified here: `ERR_RGX_UNSUPPORTED_FEATURE` -> `ERR_RE_UNSUPPORTED_FEATURE`, `ERR_RGX_STEP_BUDGET_EXCEEDED` -> `ERR_RE_STEP_BUDGET_EXCEEDED`, `ERR_RGX_NEST_LIMIT` -> `ERR_RE_NEST_LIMIT_EXCEEDED`, `ERR_RGX_SIZE_LIMIT` and `ERR_RGX_PREFILTER_BUILD` -> `ERR_RE_SIZE_LIMIT_EXCEEDED`, `ERR_RGX_STREAM_WINDOW_OVERFLOW` -> `ERR_RE_STREAM_WINDOW_OVERFLOW`, `ERR_RGX_SET_TOO_LARGE` -> `ERR_RE_SET_TOO_LARGE`, `ERR_RGX_LOOKBEHIND_UNBOUNDED` -> `ERR_RE_LOOKBEHIND_UNBOUNDED`, `ERR_RGX_CANCELLED` -> `ERR_RE_CANCELLED`. The mapping is total and lossless (`engine_code()` returns the original `E929x`), so user code matches on the single std-level `RegexError` enum; the engine doc's wording that `RegexError` carries `regex_err_kind` is realised by the enum discriminant (`E142xx`) plus `engine_code()`. (Cross-file note: the engine document still points at this file's former section 13.2; the error table is now section 15.2.)
 
-| Feature | C (POSIX) | C++ | Python | Rust (`regex`) | Java | Vetra (`$std::regex`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| ReDoS-safe linear DFA | – | No (backtracking) | No (backtracking) | Yes (`O(n)`) | No (backtracking) | Yes (D-FSA `O(n)`) |
-| Named captures | – | – | `(?P<name>...)` | `(?P<name>...)` | `(?<name>...)` | `(?P<name>...)` |
-| Streaming / mmap grep | `grep` (CLI) | – | – | `grep-searcher` | – | `GrepEngine`, `vgrep`, `igrep` |
-| Callback substitution | – | – | `re.sub(fn, text)` | `Captures` closure | `Matcher.replaceAll` | `Pattern.sub_func` |
+## 15.3 Thread-Safety, Memory Ownership, Parity & Migration
 
-## 4. Test & Benchmark Guidance
+- **Thread-safety**: compiled `Pattern` instances are immutable and **`Send + Sync`**; a single `Pattern` can be shared across all `$worker_pool` threads with zero locking (per-thread scratch state lives in a pooled `Cache`: lock-free freelist, on `$tier0_cache`). `PatternSet` and `BytePattern` follow the same rule. `MatchIterator`, `StreamMatcher` and `GrepEngine` are `Send` only.
+- **Pattern cache (`purge()`)**: top-level `search`/`match_prefix`/`findall` cache recently compiled patterns in a bounded thread-safe LRU; `purge()` clears this cache to reclaim memory; `cache_info()` reports hit/miss counters.
+- **Ownership**: `Match`/`CaptureGroup` hold owned copies of the matched text; `finditer_views` lends views valid until the next `next()` call or the end of the haystack borrow.
 
-- **ReDoS adversarial test**: match `Pattern.compile("(a+)+b", ...)` against `"a" * 100_000 + "c"` and assert completion in `< 5 ms`.
-- **Throughput benchmark**: measure `GrepEngine.search_file` on a 1 GiB log file with `MemoryMapped` flag vs `ripgrep`.
+| Feature | C (POSIX `regcomp`) | C++ `<regex>` | Python `re` | Rust (`regex`) | Java | PCRE2 | RE2 | Vetra (`$std::regex`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ReDoS-safe linear DFA | No (backtracking in glibc for backrefs) | No (backtracking) | No (backtracking) | Yes (`O(n)`) | No (backtracking) | No (JIT, backtracking; match limits) | Yes | Yes (default D-FSA `O(m n)`) |
+| Backreferences / look-around | backrefs (BRE/ERE ext.) | ECMAScript backrefs | Yes | No (`fancy-regex` 3rd-party) | Yes | Yes | No | Opt-in `Backtrack` (bounded) |
+| Named captures | - | - | `(?P<name>...)` | `(?P<name>...)` / `(?<name>...)` | `(?<name>...)` | both | `(?P<name>...)` | `(?P<name>...)` and `(?<name>...)` |
+| Unicode properties / classes | - | partial (locale) | `\w` Unicode default, no `\p{}` (`regex` 3rd-party) | `\p{...}`, set ops | `\p{...}` | `\p{...}` | `\pN` | `\p{...}`, `scx`, set ops, `\X` |
+| Streaming / mmap grep | `grep` (CLI) | - | - | `grep-searcher` | - | `pcre2grep` | - | `GrepEngine`, `vgrep`, `igrep`, `StreamMatcher` |
+| Multi-pattern set | - | - | - | `RegexSet` | - | - | `RE2::Set` | `PatternSet` |
+| Callback substitution | - | `regex_replace` (format string) | `re.sub(fn, text)` | `replace_all` closure | `Matcher.replaceAll(Function)` | - | - | `Pattern.sub_func` |
+| Precompiled serialisation | - | - | - | - | - | `pcre2_serialize_*` | - | `to_bytes` / `from_bytes` |
+
+**Migration (equivalent -> Vetra):** Python `re.compile(p, re.I \| re.M)` -> `Pattern.compile(p, RegexFlags::IgnoreCase \| RegexFlags::Multiline)`; `re.match` -> `match_prefix`; `re.fullmatch` -> `fullmatch`; `re.sub(p, fn, s)` -> `sub_func`; `re.split` with groups -> `split_keep_captures`; `re.escape` -> `escape`; Rust `Regex::new(p)` -> `Pattern.compile(p, RegexFlags::None)`; `regex.captures_iter` -> `finditer`; `RegexSet::matches` -> `PatternSet.matches`; Java `Pattern.compile(p).matcher(s).find()` -> `Pattern.search`; Java `String.replaceAll` -> `sub`; C++ `std::regex_search` -> `search`; `std::sregex_iterator` -> `finditer`; PCRE2 `pcre2_match` with `PCRE2_ANCHORED` -> `match_prefix`; `grep -rn -C2 pat dir` -> `GrepEngine` with `show_line_numbers`, `before/after_context_lines <- 2`, `search_directory(dir, true)`.
+
+**Not provided (N-A):** `\K`, conditional groups `(?(1)..)`, recursion `(?R)`/`(?1)`, backtracking control verbs `(*SKIP)(*FAIL)`, callouts (PCRE2) - they require an unbounded backtracking VM and have no linear semantics; Python locale-dependent `re.LOCALE` (no locale-dependent matching); Java `Pattern.CANON_EQ` (canonical-equivalence matching: normalise with `$std::strings` NFC first); POSIX collating elements `[[.ch.]]` and equivalence classes `[[=a=]]`; C `regcomp` `REG_NEWLINE` quirks (use `Multiline`).
+
+## 15.4 Test & Benchmark Guidance
+
+- **ReDoS adversarial test**: match `Pattern.compile("(a+)+b", ...)` against `"a" * 100_000 + "c"` and assert completion in `< 5 ms`; same for `(x+x+)+y`, `(a|aa)+$`, `(.*a){20}`.
+- **Differential testing**: every pattern x input pair of the corpus (RE2 `search_test`, Rust `regex` suite, PCRE2 testinput1 subset) is run through DFA, PikeVM, one-pass and backtracker; spans and captures must be identical; SIMD vs scalar literal scanners must agree on random inputs with planted matches at every alignment 0..63.
+- **Property tests**: `sub_literal(p, r, t)` equals `join(r, split(p, t))`; `findall` spans are strictly increasing and non-overlapping; `fullmatch(x)` implies `search(x).span == (0, len)`.
+- **Throughput benchmark**: measure `GrepEngine.search_file` on a 1 GiB log file with `MemoryMapped` flag vs `ripgrep` and report GB/s plus the cache-warm and cold variants.
+- **Fuzzing**: `vetra fuzz` on `Pattern.compile_with` (arbitrary bytes as patterns, tiny limits) must never crash or exceed `size_limit` memory; every error carries an in-range `offset`.
+
+```vetra
+$test: "find_iter_zero_width_progress" {
+    $var: Pattern p <- Pattern.must_compile(r"\b", RegexFlags::Unicode);
+    $var: u64 n <- 0u64;
+    for (m in p.finditer("héllo wörld")) { n += 1u64; }
+    assert_eq(n, 4u64);                    # start/end of each of the two words
+}
+
+$test: "leftmost_first_vs_longest" {
+    $var: Pattern a <- Pattern.must_compile("a|ab", RegexFlags::None);
+    $var: Pattern b <- Pattern.must_compile("a|ab", RegexFlags::LeftmostLongest);
+    assert_eq(a.search("ab", 0).unwrap().matched_text, "a");
+    assert_eq(b.search("ab", 0).unwrap().matched_text, "ab");
+}
+
+$bench: "pattern_is_match_1mb_literal_prefix"(iterations: 200, warmup: 10) {
+    $var: Pattern p <- Pattern.must_compile(r"needle\d{3}", RegexFlags::None);
+    $var: string hay <- make_haystack(1048576u64, "needle", seed <- 3u64);
+    black_box(p.is_match(hay));
+}
+```

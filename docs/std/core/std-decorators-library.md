@@ -4,12 +4,36 @@
 - **NOTE**: `$std::decorators` makes authoring custom **`$@` decorators** from **functions, classes, structs, state machines, pipelines (`$pl`/`$pipeline` & `$std::flowchart` graphs), routines, and containers** effortless, flat, and intuitive—deliberately eliminating Python's nested 3-layer closures, manual `@functools.wraps`, `*args/**kwargs` forwarding boilerplate, dual factory signatures, and metaclass complexity.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form (preserving `$preserve_meta` on `$dec` targets without `__name__`/`__doc__`, and banning `__xxx__` inside decorator bodies/functions/classes per [`dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md)).
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_...`.
+- **NOTE (execution model)**: decorator *expansion* is a compile-time (`$comptime`) transformation and has no run-time execution class of its own. The expanded hooks inherit the execution class of the decorated target: pure-local `COMPUTE` for a plain `$fn`; `ASYNC` (hooks run inside the target's `$handle[T]` continuation, completing through `$intr` / `$intr_cycle`) when the target is an `$async $fn`, `$routine` or `$micro_routine`. No hook introduces a SYNC-GATE; the library decorators that look blocking (`Retry` backoff, `RateLimit` token wait) are `ASYNC` suspend points (`$await` on a timer/token `$handle`), never thread parking. `Timed` reads the monotonic hardware clock (wait-free `COMPUTE`).
+- **NOTE (errors)**: runtime-observable failures use `DecoratorError` (band `E14060..E14079`); expansion-time failures are symbolic compile diagnostics (`E_DEC_*`), mapped in Section 13.3. The legacy ordinals `ERR_DEC_001`..`ERR_DEC_007` survive as the mapping table there.
+- **NOTE (receivers)**: method signatures keep the `$method` / `$ins` form found in this file (owner has not chosen the final receiver notation, `R2-A3-09`).
+
+## TABLE OF CONTENTS
+
+1. Architecture, Simplicity Philosophy & `$default` Registration
+2. Core Enumerations
+3. Descriptors & Context Structs
+4. Simple Builder & Adapter Classes
+5. Declarative Flat `$dec` Syntax & Hook Phases (5.1 hook reference, 5.2 formal grammar, 5.3 parameters, 5.4 hook semantics matrix)
+6. One-Line Construct Builders (`dec_from_*`)
+7. Built-In Compiler Pipeline (`$pl`) & Formal State Machines (`$stmac`)
+8. Ready-to-Use Combinators & Custom Decorator Cookbook
+9. Usage-Site Decoration & One-Off Block Wrapping
+10. Export Declarations (`$export`) & `$default` Prelude Manifest
+11. Zero-Cost Lowering, Borrow Safety & Diagnostic Guarantees
+12. Interoperability with Dynamic Runtime Hooks (`$std::hooks`)
+13. Extended API Reference: Combinators, Edge Cases, Errors & Parity
+14. Decorator Semantics in Depth (hygiene, async, generics, caching, ordering algebra)
+15. Library Decorator Catalogue
+16. Worked Examples
+17. Migration Tables (Python / Java / Rust / C++ / TypeScript -> Vetra)
+18. Tests & Benchmarks for Decorators
 
 ---
 
 # 1. ARCHITECTURE, SIMPLICITY PHILOSOPHY & `$default` REGISTRATION
 
-## 1. Why `$std::decorators` Eliminates Python Decorator Complexity
+## 1.1 Why `$std::decorators` Eliminates Python Decorator Complexity
 
 In Python, writing even a simple parameterized decorator requires three nested closures (`factory -> decorator -> wrapper`), `@functools.wraps` to avoid losing metadata, `*args, **kwargs` forwarding, and completely separate hacks (metaclasses/descriptors) if you want to modify classes—while structs, state machines, containers, or hardware pipelines cannot be cleanly decorated at all.
 
@@ -25,21 +49,23 @@ In Python, writing even a simple parameterized decorator requires three nested c
 
 ### Side-by-Side Comparison (Timed Retry Decorator):
 ```vetra
-# Built in 6 flat, readable lines — works with BOTH `$@ Retry` and `$@ Retry(max_tries <- 5)`:
+# Built in a few flat, readable lines — works with BOTH `$@ Retry` and `$@ Retry(max_tries <- 5)`:
 $dec: "Retry"(u32 max_tries <- 3, u32 backoff_ms <- 10) for [Function, Routine] {
     $around($proceed): {
         for ($var: u32 attempt <- 1; attempt <= max_tries; attempt++) {
-            try { $ret $proceed(); }
-            except (Error e) {
-                if (attempt == max_tries) { raise e; }
-                sleep_ms(backoff_ms * attempt);
-            }
+            $var: Result[$ret_t, $err_t] r <- $proceed_result();      # re-invokes the target with the original arguments
+            if (r.is_ok() || attempt == max_tries) { $ret r.into_target_return(); }
+            $await sleep_ms(backoff_ms * attempt);                    # ASYNC suspend point, never a thread park
         }
     }
 }
 ```
 
-## 2. Sub-Namespace Layout & `$default` Prelude Integration
+> **PENDING CONVENTION (R2-C4-03)**: the older example of this file used Python-style `try { } except (Error e) { raise e; }`; Vetra has no exception statements, only `Result`/`?`/`$recover`/`$panic` ([`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §1-2). `$proceed_result() -> Result[R, E]` (non-propagating call of the wrapped target, `Err(PanicPayload)` after catching a `$panic` only when the decorator declares `$recover`), `$ret_t` / `$err_t` (the target's return/error types) and `into_target_return()` are proposed `$dec`-body helpers, not yet in conventions §14.3.
+
+> **PENDING CONVENTION (R2-C4-11)**: [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §14.3 says `$around` "must call `$proceed(...)` zero or one times", while this library's `Retry` calls the target up to `max_tries` times. Proposed reconciliation (documented in Section 13.2): `$proceed()` is the single-shot form (zero or one call, argument ownership may be consumed); `$proceed_result()` is the *re-entrant* form and is only legal when every argument is re-readable (borrowed or `Clone`; an `$own` argument moved by the first attempt makes the second call a use-after-move compile error `E0382`).
+
+## 1.2 Sub-Namespace Layout & `$default` Prelude Integration
 Because `$std::decorators` is embedded inside Vetra's **`$default`** standard library:
 1. Direct `$default` imports resolve without filesystem searches or external dependencies.
 2. Any `$dec` definition or `dec_from_*` builder exported under `$std::decorators` is resolved automatically inside `$@` chains unless shadowed locally.
@@ -259,7 +285,7 @@ $dec: "<DecoratorName>"(<optional_typed_params_with_defaults>) for [<AllowedTarg
 }
 ```
 
-### Complete Flat Hook Phase Reference
+## 5.1 Complete Flat Hook Phase Reference
 
 | Hook Clause | Valid Targets | What It Receives Automatically | Typical Usage |
 | :--- | :--- | :--- | :--- |
@@ -277,6 +303,49 @@ $dec: "<DecoratorName>"(<optional_typed_params_with_defaults>) for [<AllowedTarg
 | **`$on_stage` / `$on_stall` / `$on_flush`** | `Pipeline` | Stage ID (`IF..WB`), `$latch` ref | Per-stage PMU timing, hazard recovery hooks |
 
 > **Zero Optional-Argument Confusion**: When all `$dec` parameters define defaults (e.g. `(string tag <- "DEFAULT", bool log_args <- false)`), callers can invoke **either** `$@ TagIt` **or** `$@ TagIt(tag <- "AUTH")` with zero extra wrapper code!
+
+## 5.2 Formal Grammar
+
+```text
+dec_decl    := "$dec" ":" STRING [ "(" param_list ")" ] "for" "[" target { "," target } "]" "{" { dec_var | hook_clause } "}"
+target      := "Any" | "Function" | "Routine" | "Class" | "Struct" | "Container" | "Pipeline" | "ParamPipeline" | "StateMachine" | "UsageBlock"
+param_list  := param { "," param }                       # typed parameter with optional "<- default", exactly as for a $fn (struct,classes-and-functions 3.4)
+dec_var     := "$var" ":" type ident [ "<-" expr ] ";"   # per-application state (see 5.3)
+hook_clause := HOOK [ "(" ident { "," ident } ")" ] ":" block
+HOOK        := "$before" | "$after" | "$around" | "$on_error" | "$finally"
+             | "$mix_fields" | "$mix_methods" | "$on_init"
+             | "$wrap_container" | "$on_push" | "$on_pop"
+             | "$on_enter_state" | "$on_exit_state" | "$on_transition"
+             | "$on_stage" | "$on_stall" | "$on_flush"
+use_site    := "$@" name [ "(" [ arg { "," arg } ] ")" ] NEWLINE target          # arg: positional or `name <- value`
+```
+
+Rules: a `$dec` is *declared* once and *applied* any number of times; each application gets its own copy of the `$var` state (Section 5.3). Parameter defaults make both `$@ Name` and `$@ Name()` and `$@ Name(p <- v)` legal. Hook clauses not valid for a declared target scope are rejected at declaration (`E_DEC_INVALID_HOOK_PHASE`, Section 13.3). Declaring two hooks of the same phase in one `$dec` is an error (merge them); multiple *decorators* may of course be stacked.
+
+## 5.3 Parameters and Per-Application State
+
+- **Parameters** are ordinary typed parameters. An argument that is a compile-time constant is substituted at expansion (constant-folded: `Retry(max_tries <- 5)` unrolls nothing, it just fixes the bound); an argument that is a run-time value (`Retry(max_tries <- cfg.retries)`) is captured *by value* into the wrapper's frame at the application site (for a function target: evaluated once per **definition** is impossible for a run-time value, so such an application is only legal at a `UsageBlock` or on a nested `$fn` defined inside the scope that owns the value). Zero-cost inlining is unaffected in both cases.
+- **`$var` inside a `$dec`** (e.g. `Timed`'s `$var: uint64 t0;`) declares state with the lifetime of **one invocation** of the decorated callable (it lives in the generated wrapper's frame, `COMPUTE`, no heap). Cross-invocation state (counters, caches, token buckets) is declared `$static $var` (one copy per *application*, shared by all invocations and therefore `$atomic` or lock-protected; `E_DEC_BORROW_CONFLICT` otherwise).
+
+> **PENDING CONVENTION (R2-C4-04)**: conventions §14.3 state only that shared decorator state must be `$atomic`/locked; the per-invocation vs per-application distinction (`$var` vs `$static $var` inside `$dec`) is proposed here.
+
+## 5.4 Hook Semantics Matrix
+
+| Hook | Runs when | Can read | Can change | Order with several decorators (outer = listed first) | On `Err` / `$panic` of the target |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `$before` | before the target body | args, `$ctx` | may replace arguments by returning a new argument tuple (`$ret Args(...)`); may abort by `$ret` of a target-typed value (short-circuit) | outer before inner | not run if an earlier `$before` short-circuited |
+| `$after($result)` | after normal return | `$result`, `$ctx` | may rewrite `$result` (`$ret new`) | inner before outer (unwinding) | skipped |
+| `$around($proceed)` | wraps the call | all | everything | outer wraps inner | the decorator sees the failure through `$proceed_result()` and decides |
+| `$on_error($err)` | target returned `Err` / `$err` raised / `$panic` caught under `$recover` | error value, `$ctx` | may map the error (`$ret Err(new)`), or recover with `$ret Ok(v)` | inner before outer | this *is* the failure path |
+| `$finally` | always, last | `$ctx` | nothing (cannot change result or suppress a panic) | inner before outer | runs, then failure continues |
+| `$mix_fields` | at expansion, on `Struct`/`Class` | layout builder | adds fields | declaration order of decorators | collisions: `E_DEC_MIXIN_COLLISION` |
+| `$mix_methods` | at expansion, on `Class` | class interface | adds methods | same | same |
+| `$on_init` | after construction | `$ins` | may validate/register; returns `Result` | same | constructor `Err` propagates |
+| `$wrap_container` / `$on_push` / `$on_pop` | container policy / per element | config, `item` | `$ret Skip` drops the item | decl order | must be non-blocking |
+| `$on_enter_state` / `$on_exit_state` / `$on_transition` | `$stmac` events | `$from_state`, `$to_state` | `$ret Veto` blocks the transition (guards only) | decl order | `E_DEC_STMAC_INVALID` if non-`$struct` state |
+| `$on_stage` / `$on_stall` / `$on_flush` | `$pl` events | stage id, `$latch` | none (observe only) | decl order | n/a |
+
+Stacking order (`$@ A` above `$@ B` above `$fn`): `A.$before -> B.$before -> body -> B.$after -> A.$after` (Section 13.2).
 
 ---
 
@@ -348,7 +417,7 @@ $cls: ($name <- "OrderService") {
 
 # 7. BUILT-IN COMPILER PIPELINE (`$pl`) & FORMAL STATE MACHINES (`$stmac`)
 
-## 1. Decorator Resolution & Zero-Cost Expansion Pipeline (`pl_decorator_lowering_4stage`)
+## 7.1 Decorator Resolution & Zero-Cost Expansion Pipeline (`pl_decorator_lowering_4stage`)
 ```vetra
 $pl: ($name <- "pl_decorator_lowering_4stage"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
     $stage: "RESOLVE"    <- $fn:"resolve_dec_symbol_in_default"() |> $latch[IF_ID];
@@ -358,7 +427,7 @@ $pl: ($name <- "pl_decorator_lowering_4stage"; $threading <- SISE; $pipelining <
 }
 ```
 
-## 2. Formal State Machines (`$stmac`)
+## 7.2 Formal State Machines (`$stmac`)
 Strictly honoring the **State Struct Invariant**, every individual state is declared as its own `$struct: $state_...`:
 
 ```vetra
@@ -451,7 +520,7 @@ $dec: "RateLimit"(uint32 ops_per_sec <- 10_000) for [Function, Routine, Containe
 }
 ```
 
-## 1. Custom Container, Pipeline & State Machine Decorators via `$dec`
+## 8.1 Custom Container, Pipeline & State Machine Decorators via `$dec`
 ```vetra
 # Custom Container Decorator: bounds check + counter telemetry on push/pop
 $dec: "BoundedTelemetryQueue"(uint64 max_len <- 2048) for [Container] {
@@ -494,7 +563,7 @@ $stmac: ($name <- "audited_device_fsm"; $model <- "finite-state-machines") {
 }
 ```
 
-## 2. Composing Custom `$std::decorators` Alongside `$std::routines` Parallel Accelerators
+## 8.2 Composing Custom `$std::decorators` Alongside `$std::routines` Parallel Accelerators
 ```vetra
 # Combine user-built Retry & Timed with $std::routines worker pool + superscalar pipeline!
 $var: ComposedDecoratorConfig FastSafeBulk <- dec_compose(
@@ -535,7 +604,7 @@ $fn:"run_workload"(Arr[Packet:2048] pkts) {
 
 ---
 
-## 3. Deep Learning & `$ppl` / `$parampipeline` Built-In Decorators (`$std::dl` / `$std::flowchart`)
+## 9.1 Deep Learning & `$ppl` / `$parampipeline` Built-In Decorators (`$std::dl` / `$std::flowchart`)
 ```vetra
 $dec: "flowchart_parampipeline"(str schedule <- "1f1b", bool force_static <- true) for [ParamPipeline] {
     $before: { $target.enforce_static_non_parametric(force_static, schedule); }
@@ -595,6 +664,12 @@ $export: {
         dec_compose,
         dec_chain,
         dec_conditional,
+        dec_retry,
+        dec_memoize,
+        dec_timed,
+        dec_rate_limit,
+        dec_to_hook,
+        hook_to_dec,
         Retry,
         Timed,
         Memoize,
@@ -642,7 +717,8 @@ $export: {
         DecoratorTargetScope,
         HookPhase,
         CompositionOrder,
-        DecoratorLoweringMode
+        DecoratorLoweringMode,
+        DecoratorError
     };
     $stmac: {
         stmac_custom_decorator_lifecycle_fsm,
@@ -682,7 +758,7 @@ While `$std::decorators` (`$dec`) performs **compile-time static aspect injectio
 
 # 13. EXTENDED API REFERENCE: COMBINATORS, EDGE CASES, ERRORS & PARITY (`$std::decorators`)
 
-## 1. Ready Combinator Signatures (`$std::decorators::compose`)
+## 13.1 Ready Combinator Signatures (`$std::decorators::compose`)
 
 ```vetra
 $fn:"dec_retry"(u32 max_tries <- 3u, u32 backoff_ms <- 10u) -> DecoratorSpec;
@@ -693,31 +769,47 @@ $fn:"dec_to_hook"(DecoratorSpec spec) -> $std::hooks::HookCallback;
 $fn:"hook_to_dec"($std::hooks::HookCallback cb) -> DecoratorSpec;
 ```
 
-## 2. Stacking Order, `$proceed()` Semantics & Edge Cases
+## 13.2 Stacking Order, `$proceed()` Semantics & Edge Cases
 
 - **Stacking order**: when multiple `$@` decorators are stacked above a declaration (`$@ A` above `$@ B` above `fn`), `BottomUpStack` wraps `B` around `fn` first and `A` around `B(fn)` (identical to Python `@A` / `@B` execution order: `A.$before` -> `B.$before` -> `fn` -> `B.$after` -> `A.$after`). Use `CompositionOrder::PipelineOrdered` in `dec_chain` for left-to-right `A |> B |> C`.
-- **`$around($proceed)` call multiplicity**: `$proceed()` may be called `0` times (short-circuit / cache hit in `Memoize`), `1` time (normal pass-through), or `N` times (`Retry`). Calling `$proceed()` without forwarding arguments reuses the original call's argument tuple with zero copy.
+- **`$around($proceed)` call multiplicity**: the single-shot `$proceed()` is called `0` times (short-circuit / cache hit in `Memoize`) or `1` time (normal pass-through), per [`language-keywords-and-state-machines-reference.md`](../../conventions/language-keywords-and-state-machines-reference.md) §14.3; calling it twice is a compile error where visible and `ERR_DEC_PROCEED_REUSE` under `DynamicDispatch`. Re-invocation (`Retry`, `CircuitBreaker` half-open probes) uses `$proceed_result()`, which re-runs the target with the original argument tuple and is legal only when every argument is re-readable (borrowed or `Clone`; see `R2-C4-11`). Calling either form without forwarding arguments reuses the original call's argument tuple with zero copy.
 - **`$finally` guarantee**: `$finally` executes on normal return, `$err` propagation, and `$panic` unwinding; it may NOT suppress a `$panic` or overwrite a non-error return value.
 - **`$mix_fields` collision policy**: if an injected field already exists on the target `$struct` or `$cls`, `StructMixinSpec.override_mode` (`"reject"` default, `"wrap"`, `"replace"`) governs resolution (`ERR_DEC_004` on `"reject"`).
 - **Generic targets**: decorating a generic `$fn[T]` or `$cls[T]` expands the `$dec` body *before* monomorphization so `$borrow_checker` and `$requires` constraints are verified per concrete `T`.
 - **Cycle detection**: a `$dec` body that directly or indirectly triggers itself at compile-time expansion fails with `ERR_DEC_005` (`E_DEC_CYCLE_DETECTED`).
 
-## 3. Error Codes (`ERR_DEC_001`–`ERR_DEC_007`)
+## 13.3 Error Codes: `DecoratorError` and Compile-Time Diagnostics
 
-| Code | Alias | Trigger |
-| :--- | :--- | :--- |
-| `ERR_DEC_001` | `E_DEC_TARGET_MISMATCH` | `$@` applied to construct outside declared `for [...]` `DecoratorTargetScope` |
-| `ERR_DEC_002` | `E_DEC_BORROW_CONFLICT` | `$before`/`$after` hook aliases a `&mut` borrow held by `$proceed` |
-| `ERR_DEC_003` | `E_DEC_STMAC_INVALID` | State machine decorator references non-`$struct` state |
-| `ERR_DEC_004` | `E_DEC_MIXIN_COLLISION` | `$mix_fields` / `$mix_methods` collides with existing member under `"reject"` mode |
-| `ERR_DEC_005` | `E_DEC_CYCLE_DETECTED` | Recursive compile-time `$dec` expansion cycle |
-| `ERR_DEC_006` | `E_DEC_INVALID_HOOK_PHASE` | Hook clause (e.g. `$on_stage`) used in a `$dec` whose scope excludes that target |
-| `ERR_DEC_007` | `E_DEC_MEMO_UNHASHABLE` | `@Memoize` applied to a function whose parameters do not satisfy `Hashable + Equatable` |
+The legacy table `ERR_DEC_001`..`ERR_DEC_007` mixes *expansion-time* diagnostics (the compiler rejects the program) and *run-time* conditions. Per error doc §8.9 ordinal ids are names, not numbers, so the six expansion-time diagnostics keep their symbolic names (`E_DEC_*`), and the run-time-observable conditions form the registered enum `DecoratorError`:
 
-## 4. Thread-Safety, Memory Ownership & Parity
+```vetra
+@error_band("E14060..E14079")
+$enum: DecoratorError : u16 {
+    ERR_DEC_MEMO_UNHASHABLE     = 14060,   # legacy ERR_DEC_007 (dynamic path: Memoize over any/FFI parameters that are not Hashable)
+    ERR_DEC_RATE_LIMITED        = 14061,   # RateLimit(policy <- Reject): no token available
+    ERR_DEC_INVALID_PARAM       = 14062,   # decorator argument out of range (max_tries == 0, ops_per_sec == 0, empty chain) in a dec_* builder
+    ERR_DEC_PROCEED_REUSE       = 14063,   # single-shot $proceed() called twice under DynamicDispatch lowering
+    ERR_DEC_BUILD_FAILED        = 14064,   # dec_from_* cannot resolve the named construct, or dec_compose has no common target scope
+    ERR_DEC_RETRY_EXHAUSTED     = 14065    # Retry over a target whose error type cannot carry the last failure (unit-returning, panic converted)
+}
+```
+
+| Legacy | Kind | Name | Trigger |
+| :--- | :--- | :--- | :--- |
+| `ERR_DEC_001` | compile diagnostic | `E_DEC_TARGET_MISMATCH` | `$@` applied to construct outside declared `for [...]` `DecoratorTargetScope` |
+| `ERR_DEC_002` | compile diagnostic | `E_DEC_BORROW_CONFLICT` | `$before`/`$after` hook aliases a `&mut` borrow held by `$proceed` |
+| `ERR_DEC_003` | compile diagnostic | `E_DEC_STMAC_INVALID` | State machine decorator references non-`$struct` state (an `E4001`-class violation) |
+| `ERR_DEC_004` | compile diagnostic | `E_DEC_MIXIN_COLLISION` | `$mix_fields` / `$mix_methods` collides with existing member under `"reject"` mode |
+| `ERR_DEC_005` | compile diagnostic | `E_DEC_CYCLE_DETECTED` | Recursive compile-time `$dec` expansion cycle |
+| `ERR_DEC_006` | compile diagnostic | `E_DEC_INVALID_HOOK_PHASE` | Hook clause (e.g. `$on_stage`) used in a `$dec` whose scope excludes that target |
+| `ERR_DEC_007` | compile diagnostic + `DecoratorError::ERR_DEC_MEMO_UNHASHABLE` | `E_DEC_MEMO_UNHASHABLE` | `@Memoize` applied to a function whose parameters do not satisfy `Hashable + Equatable` (static: compile error; dynamic parameters: run-time `Err`) |
+
+> **PENDING CONVENTION (R2-C4-12)**: the six `E_DEC_*` compile diagnostics have no numeric registry slot (symbolic names only; `E_DEC_STMAC_INVALID` is an instance of `E4001`). Proposal: six consecutive numbers in the `E4000`-range `$stmac`/decorator sub-slot or a new `E1500`-range macro/decorator sub-slot assigned by the registrar.
+
+## 13.4 Thread-Safety, Memory Ownership & Parity
 
 - **Thread-safety**: stateless `$dec` wrappers (`Timed`, `Retry`) add zero shared state and are `Send + Sync`. `Memoize(thread_safe: true)` backs its LRU table in `$vmem.$tier2_dram` guarded by a sharded `SharedMutex`; `RateLimit` uses a lock-free `Atomic[u64]` token bucket.
-- **Ownership**: `InvocationContext` is stack-allocated with call-scoped borrow lifetime; strings inside `$ctx` are `.rodata` slices (`&'static str`) with zero heap allocation.
+- **Ownership**: `InvocationContext` is stack-allocated with call-scoped borrow lifetime; strings inside `$ctx` are `.rodata` slices (`&str` into `.rodata`) with zero heap allocation.
 
 | Feature | C++ | Python | Rust | Java | Vetra (`$std::decorators`) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -726,7 +818,7 @@ $fn:"hook_to_dec"($std::hooks::HookCallback cb) -> DecoratorSpec;
 | Struct/Class mixins | CRTP / inheritance | Metaclasses / `__init_subclass__` | `#[derive(...)]` | Annotation processors | `$mix_fields`, `$mix_methods`, `dec_from_class` |
 | Call-site block wrap | RAII scope guard | `with contextmanager:` | Macro block | Try-with-resources | Usage-site `$@ Dec { ... }` |
 
-## 5. Test & Benchmark Guidance
+## 13.5 Test & Benchmark Guidance
 
 - **Zero-cost verification**: inspect emitted MIR/assembly in `release` profile for `$@ Timed` / `$@ Retry` to confirm closure elimination and inline expansion.
 - **Stacking order test**: stack `$@ LogA` over `$@ LogB` and assert exact `A_before -> B_before -> body -> B_after -> A_after` trace order.
@@ -742,4 +834,221 @@ $fn:"fib_fast"(u64 n) -> u64 {
 }
 ```
 
+---
 
+# 14. DECORATOR SEMANTICS IN DEPTH
+
+## 14.1 Hygiene
+
+Names introduced by a hook body (`t0`, `attempt`, `r`) live in a generated scope and are *hygienic*: they can never capture or shadow a name of the decorated target, and the target cannot see them. Hooks reach the target only through the explicit channels: the argument tuple (`$args`, read-only unless the hook is `$around`/`$before` returning a replacement), `$ctx` (`InvocationContext`), `$result`, `$err`, `$proceed`/`$proceed_result`, and (for mixin hooks) the layout/interface builders. A hook cannot name a local variable of the target (the same boundary as Rust proc-macro hygiene and a stronger one than Python closures).
+
+## 14.2 Async targets and `$await` inside hooks
+
+- Target is `$async $fn` / `$routine`: `$before` runs synchronously before the first poll of the target body, `$after`/`$on_error`/`$finally` run in the continuation that receives the result, and `$around` wraps the `$handle[T]`: `$proceed()` returns the awaited value inside the (async) wrapper. The decorated symbol keeps the type `$handle[T]`.
+- Hooks may `$await` (timers, tokens, I/O). If a hook uses `$await` and the target is a plain `$fn`, the compiler *lifts* the decorated symbol to return `$handle[R]` and reports the lifted signature at every call site (an `E1000`-range type error for callers that ignore the handle), so asynchrony is never hidden.
+- Cancellation: a cancelled `$handle` runs `$finally` hooks (cleanup is part of the unwinding contract) and never `$after`.
+
+> **PENDING CONVENTION (R2-C4-13)**: the lifting rule of a plain `$fn` target by an `$await`-using hook is proposed; conventions §14.3 only state that hooks have "the same [execution class] as the wrapped callable".
+
+## 14.3 Generic targets and constraints
+
+A decorator expands before monomorphization (Section 13.2), so `$requires`-constraints of the target stay checkable per concrete `T`. A `$dec` may itself carry `$requires` on its parameters or on the target (`$dec: "Memoize"(...) for [Function] $requires (all params: Hashable + Equatable)`); an unsatisfied requirement is the ordinary unsatisfied-bound diagnostic (`E1000` range) with a note pointing at the application site.
+
+## 14.4 Composition algebra
+
+| Law | Statement |
+| :--- | :--- |
+| Associativity | `dec_compose(dec_compose(A, B), C) == dec_compose(A, dec_compose(B, C))`: identical expansion (both equal `A(B(C(target)))`) |
+| Identity | `dec_identity()` (a `$dec` with no hooks) is a two-sided identity of `dec_compose` |
+| Stacking | `$@ A $@ B f` is `dec_compose(A, B)` applied to `f` (`CompositionOrder::BottomUpStack`); `dec_chain([A, B, C])` with `PipelineOrdered` is `C(B(A(f)))` |
+| Non-commutativity | `Timed` outside `Retry` measures *all attempts*, inside it measures *each attempt*; `Memoize` outside `Retry` caches the final result, inside it can cache a transient failure (never do that: `Memoize` does not cache `Err` unless `cache_errors <- true`) |
+| Idempotent decorators | applying `Timed` twice is allowed (independent instances); applying `Once` twice has the effect of one |
+
+## 14.5 Incremental compilation, debugging and limits
+
+- **Caching**: the expansion of a decorator application is part of the interface-cache key (`.vdep`) of the decorated module: decorator source hash + application arguments. Editing a `$dec` body invalidates exactly the modules that apply it. The post-expansion IR can be inspected with `vetrac emit-ir` (CLI doc).
+- **Source maps**: instructions generated from a hook body carry the decorator's source span and an "inlined from `$dec Name`" note, so panics, `$assert` failures and profiler samples inside hooks point at the decorator source. In the `dev` profile a hook that is not inlined appears as a frame `[decorator Name]`; `release` and `realtime` inline everything (no frames).
+- **Limits**: at most 64 decorators stacked on one target, and expansion shares the `$comptime` step budget of the compilation engine (`E_DEC_CYCLE_DETECTED` on exhaustion of recursion, the generic comptime-budget diagnostic otherwise).
+- **Interplay with `$@derive`**: `$@derive(...)` implementations and `$dec` decorators are independent mechanisms that both complete before borrow checking; a decorator sees the items synthesised by a `$@derive` on the same declaration only if written below it.
+
+---
+
+# 15. LIBRARY DECORATOR CATALOGUE
+
+| Decorator | Defined in | Targets | Parameters (defaults) | Class | Behaviour |
+| :--- | :--- | :--- | :--- | :-: | :--- |
+| `Retry` | here | Function, Routine | `max_tries <- 3`, `backoff_ms <- 10`, `backoff <- Exponential` | ASYNC when it sleeps | re-invokes via `$proceed_result()` up to `max_tries`; sleeps `backoff_ms * 2^(attempt-1)` (cap 30 s) with full jitter; returns the last `Err` |
+| `Timed` | here | Function, Routine, Pipeline, UsageBlock | `unit <- "us"` | COMPUTE | records elapsed time with the monotonic hardware clock; emits to `$std::profiler` |
+| `Memoize` | here | Function | `max_entries <- 1024`, `thread_safe <- true`, `cache_errors <- false` | COMPUTE | LRU table in `$vmem.$tier2_dram`; key = arguments; same engine as [`lru_cache`](std-functional-dataclasses-library.md) |
+| `RateLimit` | here | Function, Routine, Container | `ops_per_sec <- 10_000`, `burst <- ops_per_sec`, `policy <- Wait` | ASYNC (Wait) / COMPUTE (Reject) | token bucket (`Atomic[u64]`); `Reject` returns `DecoratorError::ERR_DEC_RATE_LIMITED` |
+| `Deadline` | here | Function, Routine | `ms` | ASYNC | wraps the call in a `Deadline`/`CancelToken` ([`std-concurrency-library.md`](std-concurrency-library.md)); on expiry cancels and returns the timeout error of the target's error type |
+| `CircuitBreaker` | here | Function, Routine | `failure_threshold <- 5`, `reset_ms <- 30_000`, `half_open_probes <- 1` | COMPUTE + timer | closed -> open after N consecutive `Err`; open fails fast; half-open lets probes through (`$proceed_result()`) |
+| `Synchronized` | here | Function, Class | `lock <- Mutex` | ASYNC (lock wait) | serialises calls with an async mutex (`$std::sync`), never a thread park |
+| `Once` | here | Function | none | COMPUTE | runs the target at most once per application (atomic once-guard), later calls return the stored `Clone` of the first result |
+| `BoundedTelemetryQueue`, `StageLatencyMonitor`, `AuditTransitions` | here (8.1) | Container / Pipeline / StateMachine | see 8.1 | COMPUTE | container, pipeline and `$stmac` instrumentation |
+| `flowchart_parampipeline`, `torch_compile`, `tf_function`, `no_grad`, `custom_gradient`, `ml_static_lane`, `dl_diff_lane`, `hybrid_ste_bridge` | here (9.1) | ParamPipeline, Function, Class | see 9.1 | per target | DL/`$ppl` decorators |
+| `dataclass`, `lru_cache`, `cache`, `cached_property`, `singledispatch`, `contextmanager`, `total_ordering` | [`std-functional-dataclasses-library.md`](std-functional-dataclasses-library.md) | various | see there | per target | Python-parity decorators implemented as `$dec` |
+| `runtime_checkable`, `overload`, `final`, `override`, `dataclass_transform` | [`std-future-typing-annotations-library.md`](std-future-typing-annotations-library.md) | Class / Function | see there | COMPUTE | type-system decorators |
+| `InterruptHandler`, `CustomInterrupt`, `IrqCriticalSection`, `IrqNoAllocGuard` | [`std-interrupts-library.md`](../systems/std-interrupts-library.md) | Function / UsageBlock | see there | per target | interrupt-context decorators |
+
+```vetra
+$dec: "Once"() for [Function] {
+    $static $var: Atomic[u8] state <- Atomic::new(0u8);        # 0 empty, 1 running, 2 done (per application)
+    $static $var: Option[$ret_t] stored <- None;
+    $around($proceed): {
+        if (state.load(Acquire) == 2u8) { $ret stored.clone().unwrap(); }
+        if (state.compare_exchange(0u8, 1u8, AcqRel, Acquire).is_ok()) {
+            $var: $ret_t v <- $proceed();
+            stored <- Some(v.clone());
+            state.store(2u8, Release);
+            $ret v;
+        }
+        $ret $await_once_done(&state, &stored);                  # a concurrent caller waits asynchronously for completion
+    }
+}
+
+$dec: "CircuitBreaker"(u32 failure_threshold <- 5u, u64 reset_ms <- 30_000u) for [Function, Routine] {
+    $static $var: Atomic[u32] consecutive_failures <- Atomic::new(0u32);
+    $static $var: Atomic[u64] opened_at_ms <- Atomic::new(0u64);
+    $around($proceed): {
+        $var: u64 now <- monotonic_ms();
+        if (consecutive_failures.load(Acquire) >= failure_threshold && now - opened_at_ms.load(Acquire) < reset_ms) {
+            $ret $err_t::circuit_open();                            # fail fast; target error type must implement CircuitOpen
+        }
+        $var: Result[$ret_t, $err_t] r <- $proceed_result();
+        if (r.is_ok()) { consecutive_failures.store(0u32, Release); }
+        else {
+            if (consecutive_failures.fetch_add(1u32, AcqRel) + 1u32 >= failure_threshold) { opened_at_ms.store(now, Release); }
+        }
+        $ret r.into_target_return();
+    }
+}
+```
+`$await_once_done` and `$err_t::circuit_open()` are decorator-helper intrinsics of the same family as `$proceed_result` (`R2-C4-03`); `Once`/`CircuitBreaker` use only `$static $var` state, which is per application (`R2-C4-04`).
+
+---
+
+# 16. WORKED EXAMPLES
+
+## 16.1 Retry + Timed on `Result`-returning targets
+```vetra
+at $env:$path::$default <- "std.decorators" get { "Retry", "Timed", "dec_compose" }
+
+$@ Timed(unit <- "ms")                     # outer: measures all attempts together
+$@ Retry(max_tries <- 4u, backoff_ms <- 5u)
+$fn:"fetch_config"(&str url) -> Result[str, HttpError] {
+    $ret http_get_text(url);               # an ASYNC call lifted by the decorator: caller receives $handle[Result[str, HttpError]]
+}
+
+$@ Retry(max_tries <- 2u)
+$@ Timed(unit <- "us")                     # inner: measures each attempt separately
+$fn:"parse_header"(&$buf[u8] raw) -> Result[Header, ParseError] { $ret Header::parse(raw); }
+```
+
+## 16.2 Mixing fields into structs and methods into classes
+```vetra
+$struct: TraceHeader { $trace_id: uint64; $span_id: uint32; $created_ns: uint64; }
+$var: DecoratorSpec WithTraceHeader <- dec_from_struct("TraceHeader", align_bytes: 64);
+
+$@ WithTraceHeader                          # prepends TraceHeader's fields, 64-byte aligned
+$struct: OrderEvent { $order_id: uint64; $amount_cents: int64; }
+
+$dec: "Counted"() for [Class] {
+    $mix_fields: { $field: Atomic[u64] call_count <- Atomic::new(0u64); }
+    $mix_methods: { $method: "calls"() -> u64 { $ret $ins.call_count.load(Relaxed); } }
+}
+```
+
+## 16.3 Per-application state: a call counter
+```vetra
+$dec: "CountCalls"(str label <- "calls") for [Function, Routine] {
+    $static $var: Atomic[u64] n <- Atomic::new(0u64);       # one counter per application, shared by all invocations
+    $before: { n.fetch_add(1u64, Relaxed); }
+    $finally: { metrics.gauge(label, n.load(Relaxed)); }
+}
+
+$@ CountCalls(label <- "parse.calls")
+$fn:"parse_line"(&str s) -> Result[Record, ParseError] { $ret Record::parse(s); }
+```
+
+## 16.4 Rate-limited ingest with rejection policy
+```vetra
+$@ RateLimit(ops_per_sec <- 5_000u, policy <- Reject)
+$fn:"ingest_event"(Event e) -> Result[$void, IngestError] { $ret enqueue(e); }
+# When the bucket is empty the decorated function returns IngestError::from(DecoratorError::ERR_DEC_RATE_LIMITED)
+# (the target's error type must implement From[DecoratorError]; otherwise the application is E1000-range type error).
+```
+
+---
+
+# 17. MIGRATION TABLES (PYTHON / JAVA / RUST / C++ / TYPESCRIPT -> VETRA)
+
+| Source construct | Source language | Vetra equivalent |
+| :--- | :--- | :--- |
+| `def deco(fn): ... return wrapper` | Python | `$dec: "Deco"() for [Function] { $around($proceed): { ... } }` |
+| `def deco(arg): def decorator(fn): def wrapper(*a, **kw)` | Python | `$dec: "Deco"(T arg <- default) for [Function] { ... }` (no nesting) |
+| `functools.wraps(fn)` | Python | automatic (`$preserve_meta: true`) |
+| class decorator returning a modified class | Python | `$dec ... for [Class] { $mix_fields / $mix_methods }` |
+| `@classmethod` / `@staticmethod` / `@property` stacked on decorators | Python | language-level `$static`/accessor forms; decorators apply to the `$method` |
+| `@Aspect` + `@Around("execution(...)")`, `@Transactional`, `@Retryable` | Java / Spring | `$dec` with `$around`; pointcut = explicit `$@` application (no pattern-matching pointcuts) |
+| annotation + annotation processor generating a class | Java | `$@derive(...)` / `$dec ... for [Struct, Class]` at `$comptime` |
+| `#[proc_macro_attribute]` fn wrapper (`#[tracing::instrument]`, `#[tokio::main]`) | Rust | `$dec` with hooks; for item-generating macros `$@derive` / `$template` |
+| `#[derive(Trait)]` | Rust | `$@derive(Trait)` |
+| RAII scope guard or CRTP mixin | C++ | usage-site `$@ Dec { ... }` / `$mix_methods` |
+| `[[nodiscard]]`, `[[deprecated]]` | C++ | attributes `@must_use`, `@deprecated` (not decorators) |
+| `@Decorator()` class/method/property decorators | TypeScript | `$dec` for the matching target scope |
+| Resilience4j `@CircuitBreaker`, `@RateLimiter`, `@TimeLimiter` | Java | `CircuitBreaker`, `RateLimit`, `Deadline` |
+| `tenacity.retry`, `backoff.on_exception` | Python | `Retry` |
+| `functools.lru_cache`, Caffeine `@Cacheable` | Python / Java | `Memoize`, `lru_cache` |
+
+---
+
+# 18. TESTS & BENCHMARKS FOR DECORATORS
+
+- **Expansion tests**: for every hook, a `vetra`-fenced expected-expansion fixture compared with the post-expansion IR (`vetrac emit-ir`); stacking, composition-law and hygiene tests (a hook-local `t0` must not capture a target local named `t0`).
+- **Diagnostic tests**: one `[HARD ERROR ...]` fixture per `E_DEC_*` name of Section 13.3.
+- **Concurrency tests**: `Memoize`, `RateLimit`, `Once`, `CircuitBreaker` under `--sanitize=thread` with 64 racing callers.
+
+```vetra
+at $env:$path::$default <- "std.decorators" get { "Retry", "Timed", "Once", "CountCalls", "DecoratorError" }
+
+$static $var: Atomic[u32] ATTEMPTS <- Atomic::new(0u32);
+
+$@ Retry(max_tries <- 3u, backoff_ms <- 0u)
+$fn:"flaky"() -> Result[u32, str] {
+    $if (ATTEMPTS.fetch_add(1u32, Relaxed) < 2u32) { $ret Err("transient"); }
+    $ret Ok(7u32);
+}
+
+$test: "retry_succeeds_on_third_attempt" {
+    $assert($await flaky() == Ok(7u32));
+    $assert(ATTEMPTS.load(Relaxed) == 3u32);
+}
+
+$test: "retry_returns_last_error_after_exhaustion" {
+    ATTEMPTS.store(0u32, Relaxed);
+    $@ Retry(max_tries <- 2u, backoff_ms <- 0u)
+    $fn:"always_fails"() -> Result[u32, str] { ATTEMPTS.fetch_add(1u32, Relaxed); $ret Err("down"); }
+    $assert($await always_fails() == Err("down"));
+    $assert(ATTEMPTS.load(Relaxed) == 2u32);
+}
+
+$test: "stacking_order_is_outer_first" {
+    $static $var: Mutex[$list[str]] trace <- Mutex::new([]);
+    $dec: "LogA"() for [Function] { $before: { trace.lock().push("A_before"); } $after($result): { trace.lock().push("A_after"); } }
+    $dec: "LogB"() for [Function] { $before: { trace.lock().push("B_before"); } $after($result): { trace.lock().push("B_after"); } }
+    $@ LogA
+    $@ LogB
+    $fn:"body"() -> u32 { trace.lock().push("body"); $ret 1u32; }
+    body();
+    $assert(trace.lock().as_slice() == ["A_before", "B_before", "body", "B_after", "A_after"]);
+}
+
+$bench: "once_hit_path"(iterations: 100, warmup: 10) {
+    $@ Once
+    $fn:"expensive"() -> u64 { $ret 42u64; }
+    $var: u64 acc <- 0u;
+    for (i in 0..1_000_000u32) { acc <- acc + expensive(); }
+    black_box(acc);
+}
+```

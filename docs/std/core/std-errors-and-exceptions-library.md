@@ -4,6 +4,27 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
+- **NOTE (execution classes)**: Every API in this library is classified. `COMPUTE` (pure-local, inline, never parks): `Result`/`Option`/`Expected` combinators, `?`, `Error` accessors, `ErrorChain`, `ErrorCode`/`ErrorCondition`, `Backtrace::capture` (bounded walk, `<= 128` frames), `catch_unwind`, scope guards, `CircuitBreaker` state reads. `ASYNC` (returns `$handle[T]`; parks only the awaiting routine; completion through `$intr`/`$intr_cycle`): `Backtrace::resolve_symbols` (reads debug info, may touch storage), `DiagnosticReport::emit` (appended to the per-routine logging ring), `RetryPolicy::execute`, `CircuitBreaker::call`, `BulkheadGuard::acquire`, `RateLimiter::acquire`, `Timeout`, `signal_stream`, supervisor restarts. `$panic` is synchronous *by nature* (never returns, does not use the scheduler; not a blocking API and not a SYNC-GATE); its consequences (DLQ routing, respawn) are `ASYNC`. The only `SYNC-GATE`s are the minimal Vetra-internal gates: the top-half signal/trap acknowledge in `$std::errors::traps` and the constant-time zeroisation of secret-bearing error payloads.
+- **NOTE (scope)**: this document defines the *library* of the error model whose language contract lives in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md). Items marked **PENDING CONVENTION** are proposed by this library because the conventions reference them without defining them (reused ids `R2-A3-10`..`R2-A3-19`) or because they are new gaps of this file (`R2-C1-05`, `R2-C1-06`); each is documented in its proposed form.
+
+## TABLE OF CONTENTS
+
+1. Architecture & dual error model
+2. Core error trait, dynamic chaining & diagnostics (`SourceLocation`, `Backtrace`, `AnyError`, `ErrorGroup`)
+3. Algebraic error & null-safety containers (`Option`, `Result`, `Expected`, conversion matrix)
+4. Complete standard exception hierarchy (+ foreign-exception mapping tables)
+5. System, OS, POSIX & `$vmem` error taxonomy (`Errc`, `ErrorCode`, platform translation)
+6. Control-flow handling, scope guards, two-phase unwind ABI, panic API, `Termination`
+7. Hardware traps & OS signal-to-error bridge (signals as events)
+8. Concurrency, routines, pipelines & resilience patterns
+9. Declarative error-handling decorators & testing
+10. Formal state machines (`$stmac`)
+11. Complete export declarations
+12. Building custom errors & exceptions
+13. Compiler & runtime diagnostic code matrix and legacy struct error definitions
+14. `$vmem`, `__vetragot__`, ECC & checkpoint error definitions
+15. Thread-safety, memory ownership, parity, tests & migration
+
 ---
 
 # 1. ARCHITECTURE & DUAL ERROR MODEL (`$std::errors`)
@@ -22,11 +43,50 @@ Vetra natively bridges **recoverable algebraic return values**, **structured zer
 | **`$std::errors::decorators`** | `$@ NoThrow`, `$@ Catch`, `$@ Retry`, `$@ CircuitBreaker`, `$@ Timeout`, `FaultInjector`                  | Compile-time AST hook inline expansion              | Compile-time / Stack                  |
 | **`$std::errors::custom`**     | Custom domain `$enum`/`$struct` errors, `$cls` exception inheritance, `$@ DeriveError`, custom categories | Matches native error/exception costs                | Registers / Stack / Arena             |
 
-## 1. Error Handling Strategy Matrix
+## 1.1 Error Handling Strategy Matrix
 
 1. **Expected Recoverable Domain Failures** (`file not found`, `validation failure`, `timeout`) -> Return `Result[T, E]` or `Expected[T, E]` and compose with `?`, `$try`, and combinators.
 2. **Deep Call-Stack Abort / C++ Interop / Resource Exhaustion** (`parse tree abort`, `OutOfRange`, `BadAlloc`, FFI boundaries) -> `$throw` typed `$cls` subclasses of `Exception` caught via `$try`/`$catch`/`$finally` and `$defer`.
 3. **Invariant Bugs & Memory Corruption** (`divide by zero`, `unwrap()` on `None`, `$borrow_checker` runtime trap) -> `$panic(...)`, isolated at `$routine` / `$worker_pool` boundaries via `$recover` or terminated via `-C panic=abort`.
+
+## 1.2 Execution Classes at a Glance
+
+| API family | Class | Notes |
+| :--- | :-: | :--- |
+| `Result`/`Option`/`Expected` methods, `?`, `FromError::from_err`, `AnyError::context` | COMPUTE | allocation only in `AnyError` wrappers (one block, `$tier2_dram`) |
+| `Backtrace::capture` / `force_capture` | COMPUTE | bounded frame-pointer or `.eh_frame` walk, `~1-4 us` per 32 raw frames |
+| `Backtrace::resolve_symbols`, `DiagnosticReport::emit`, `render_*` to a sink | ASYNC | debug-info I/O and logging-ring append never block the routine's worker |
+| `$try`/`$catch`/`$finally`/`$defer` | COMPUTE | zero happy-path cost; a `$catch` body that awaits is `ASYNC` on the routine's own frame |
+| `$panic` | synchronous by nature | never returns; no scheduler use; consequences are ASYNC |
+| `catch_unwind` / `$recover` fence | COMPUTE | containment boundary; panics never cross an `$async` boundary silently ([`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 6.3) |
+| `RetryPolicy::execute`, `CircuitBreaker::call`, `BulkheadGuard::acquire`, `RateLimiter::acquire`, `Timeout`, `Hedge` | ASYNC | all waiting is `sleep`/`Deadline`/`CancelToken` based ([`std-time-library.md`](std-time-library.md), [`std-sync-library.md`](std-sync-library.md)) |
+| `run_in_trap_guard`, `signal_stream` | ASYNC wrapper over a SYNC-GATE top half | only the top-half acknowledge is synchronous |
+
+## 1.3 Error Models Compared (Quick Orientation)
+
+| Model | C | C++23 | Java 21 | Python 3.13 | Rust 2024 | Go | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Expected failure | `int` code + `errno` | `std::error_code`, `std::expected` | checked exceptions | exceptions | `Result<T, E>` | `(T, error)` | `Result[T, E]` + `?` |
+| Absent value | `NULL` | `std::optional` | `Optional<T>` | `None` | `Option<T>` | zero value / `ok` | `Option[T]` |
+| Bug / invariant | `assert`, UB | `terminate`, contracts (C++26) | `Error`, `AssertionError` | `AssertionError` | `panic!` | `panic` | `$panic` |
+| Cleanup | `goto cleanup` | RAII destructors | `try-with-resources`, `finally` | `with`, `finally` | `Drop` | `defer` | `$drop`, `$defer`, `$finally` |
+| Cause chain | none | `std::nested_exception` | `getCause`, `addSuppressed` | `__cause__`, `__context__`, `add_note` | `Error::source`, `anyhow` | `errors.Unwrap`, `errors.Join` | `Error::source`, `AnyError::chain`, `ErrorGroup` |
+| Aggregate | n/a | n/a | `addSuppressed` | `ExceptionGroup` | `thiserror`+Vec | `errors.Join` | `ErrorGroup` |
+| Stack trace | `backtrace(3)` | `std::stacktrace` | `Throwable.getStackTrace`, `StackWalker` | `traceback` | `std::backtrace` | `runtime.Callers` | `Backtrace` |
+| Process exit | `exit`, `abort` | `std::exit`, `std::terminate` | `System.exit` | `sys.exit` | `process::exit`, `Termination` | `os.Exit` | `Termination`/`ExitCode`, `abort()` |
+
+## 1.4 Pending-Convention Index for This File
+
+| Id | Construct | Where |
+| :-- | :-- | :-- |
+| `R2-A3-10` | `ErrorGroup`, `collect_all`, `split`, `with_suppressed` | Section 2.4 |
+| `R2-A3-13` | `$panic_with`, `resume_unwind`, `AssertUnwindSafe`, `@unwind_safe`, `PoisonError`, `panicking()` | Section 6.6 |
+| `R2-A3-15` | `$trait: Termination`, exit status `101` | Section 6.5 |
+| `R2-A3-17` | run-time warning filters (`catch_warnings`, categories) | Section 9.3 |
+| `R2-A3-18` | supervision strategy names and `max_restarts`/`period` keys | Section 8.3 |
+| `R2-A3-19` | `JoinError`, `timeout`, `$shared_handle` | Section 8.4 |
+| `R2-C1-05` | exception-statement extensions: guarded `$catch ... when (...)`, multi-type `$catch (A \| B e)`, `$rethrow`, `$noexcept`, scope-conditional defers `$defer_on_ok`/`$defer_on_err`/`$defer_on_exit` | Section 6.1/6.2 |
+| `R2-C1-06` | `signal_stream`/`install_fault_handler` event model for POSIX signals | Section 7.2 |
 
 ---
 
@@ -91,7 +151,7 @@ $struct: Backtrace {
     $fn:"capture"() -> Backtrace;         # Respects LG_BACKTRACE env var
     $fn:"force_capture"() -> Backtrace;   # Unconditional walk
     $fn:"disabled"() -> Backtrace;        # Zero-cost sentinel
-    $fn:"resolve_symbols"(mut &self) -> void;
+    $fn:"resolve_symbols"(&mut self) -> void;
     $fn:"format_pretty"(&self) -> String;
 }
 
@@ -145,7 +205,7 @@ $struct: AnyError {
 
 $struct: ErrorChain {
     $field: Option[&dyn Error] cursor;
-    $fn:"next"(mut &self) -> Option[&dyn Error];
+    $fn:"next"(&mut self) -> Option[&dyn Error];
     $fn:"collect_messages"(&self) -> Vec[String];
 }
 
@@ -153,6 +213,171 @@ $struct: WithContext[E: Error] {
     $field: String context_msg;
     $field: SourceLocation loc;
     $field: E inner;
+}
+```
+
+## 2.1 `SourceLocation` Methods and the `$source_location` Intrinsic
+
+`SourceLocation` (above) is the single definition site; [`std-utilities-library.md`](std-utilities-library.md) re-exports it with the C++-flavoured accessors:
+
+```vetra
+$impl: SourceLocation {
+    $fn:"line"(&self) -> u32 { $ret self.line_no; }
+    $fn:"column"(&self) -> u32 { $ret self.col_no; }
+    $fn:"file_name"(&self) -> str { $ret self.file_path; }
+    $fn:"function_name"(&self) -> str { $ret self.function_name; }
+    $fn:"to_string"(&self) -> String;                  # "path/file.vt:42:9 in fn_name"
+}
+```
+
+- `SourceLocation::current()` is a `$comptime` intrinsic (`$source_location`): a `.rodata` constant of `24` bytes plus interned strings, zero run-time cost. As a default argument it captures the call site (`PENDING R2-C1-04`, see the utilities document). `$panic`, `unwrap`, `expect`, `ensure` record the *call-site* location through the same mechanism.
+
+## 2.2 `Error` Trait Contract, Default Methods and Formatting
+
+`$trait: Error` has defaults so a user enum implements only what it needs:
+
+| Method | Default | Contract |
+| :--- | :--- | :--- |
+| `code()` | the registry code (`@error_band` enum: absolute = discriminant; offset = `lo + discriminant`); `0` for non-registry types | stable across releases (compatibility surface) |
+| `message()` | `type_name` of the value | human text, no trailing period, no code, no cause (the chain prints causes) |
+| `source()` | `None` | the *direct* cause only |
+| `category()` | `generic_category()` | groups codes into an `ErrorCategory` |
+| `is_transient()` | `false` | `true` only if retrying the identical operation can succeed (timeouts, `EAGAIN`, connection reset, leader election); drives `RetryPolicy` and `$@ Retry` |
+| `backtrace()` | `None` | the backtrace captured at *wrapper* creation, not at propagation |
+| `diagnostic()` | built from `code()`, `message()`, `source()` | structured report for sinks |
+
+- **Formatting** (`$std::fmt`): `{}` prints `message()`; `{:#}` prints the whole chain joined by `": "` (outermost first); `{:?}` prints the `DiagnosticReport` (code, severity, chain, backtrace if captured). Diagnostics print `[E8320] VmemErrc::Tier0CacheExhausted` style headers (registry Section 8.5.2).
+- **Equality**: errors compare by `code()` + value equality of the type; `AnyError` compares by `TypeId` + inner equality when `E: PartialEq` (otherwise pointer identity). `is_transient` and `category` are never part of equality.
+- **`Send + Sync`**: an error type is `Send + Sync` iff all its fields are; `AnyError` requires `E: Error + Send` at construction (`E1000`-range otherwise) so it is always `Send`.
+- **No `Throwable.fillInStackTrace` cost**: building an error value never walks the stack; only `AnyError::new`/`context` wrappers capture a backtrace (when enabled).
+
+## 2.3 `AnyError`, `ErrorChain`, Suppressed Errors and Notes
+
+```vetra
+$impl: AnyError {
+    $fn:"with_suppressed"(self, AnyError other) -> AnyError;       # Java addSuppressed: a cleanup error raised while another error is in flight
+    $fn:"suppressed"(&self) -> &[AnyError];
+    $fn:"add_note"(self, String note) -> AnyError;                  # Python 3.11 BaseException.add_note
+    $fn:"notes"(&self) -> &[String];
+    $fn:"is_transient"(&self) -> bool;                              # delegates to the inner error
+    $fn:"downcast_mut"[E: Error](&mut self) -> Option[&mut E];
+    $fn:"into_inner"(self) -> $own dyn Error;
+    $fn:"from_boxed"($own dyn Error e) -> AnyError;
+    $fn:"type_id"(&self) -> TypeId;
+    $fn:"code"(&self) -> i32;                                       # inner error's registry code
+}
+
+$type: ErrorBox <- AnyError;                                        # historic alias used in thread-safety statements of this document
+
+$fn:"ensure"(bool cond, String msg) -> Result[$void, AnyError];     # anyhow::ensure!: Err(AnyError::msg(msg)) when !cond
+$fn:"bail_msg"[T](String msg) -> Result[T, AnyError];               # anyhow::bail!: always Err
+```
+
+- **`ErrorChain::next` stops after `4096` links** with a diagnostic note rather than looping (language contract Section 1.6); `root_cause()` returns the last element; chains are acyclic by construction (an error is moved into its wrapper).
+- `AnyError` is the only heap-allocating error type: one block per wrapper (`{vtable, inner, backtrace?, notes, suppressed}`), allocated from the *current* `$std::mem` allocator in `$vmem.$tier2_dram`; typed `$enum` errors are allocation-free. `context()`/`with_context()` add one `WithContext` frame (`~48` bytes + message).
+- Not provided: C++ `std::exception::what()` returning `const char*` with lifetime tied to the exception (use `message()` owning `String`), Java `Throwable.setStackTrace`/mutation after creation (errors are immutable once built), Python `__traceback__` mutation, `anyhow!`/`bail!`/`ensure!` *macros* (functions `AnyError::msg`, `bail_msg`, `ensure` instead).
+
+## 2.4 `ErrorGroup`, `collect_all`, `split` (aggregate errors)
+
+> **PENDING CONVENTION (R2-A3-10)**: the aggregate type is described by the language contract (Section 1.9) but not yet part of `$std::errors`; the library definition below is the proposed form (value type + functions, no new keyword).
+
+```vetra
+$struct: ErrorGroup {
+    $field: str message;
+    $field: Vec[AnyError] errors;          # order = task index, never completion order
+}
+
+$impl: ErrorGroup {
+    $fn:"new"(str message, Vec[AnyError] errors) -> Option[ErrorGroup];       # None for an empty vector: a group is never empty
+    $fn:"len"(&self) -> usize;
+    $fn:"find"[E: Error](&self) -> Option[&E];                                  # first member of type E
+    $fn:"split"[E: Error](self) -> (Vec[E], Option[ErrorGroup]);                # Python `except*` analogue: matching members, remainder group
+    $fn:"flatten"(self) -> ErrorGroup;                                          # inlines nested groups
+    $fn:"with_suppressed"(self, AnyError e) -> ErrorGroup;
+}
+
+$impl: Error for ErrorGroup {
+    $fn:"code"(&self) -> i32 { $ret self.errors[0].code(); }
+    $fn:"message"(&self) -> String { $ret f"{self.message}: {self.errors.len()} errors"; }
+    $fn:"is_transient"(&self) -> bool { $ret self.errors.iter().all(|e| e.is_transient()); }
+}
+
+$fn:"collect_all"[Iter, T, E: Error](Iter results) -> Result[Vec[T], ErrorGroup];       # unlike try_collect, never short-circuits
+$fn:"partition_results"[T, E](Vec[Result[T, E]] rs) -> (Vec[T], Vec[E]);
+$fn:"sequence"[T, E](Vec[Result[T, E]] rs) -> Result[Vec[T], E];                        # first Err wins (alias of try_collect on a Vec)
+$fn:"traverse"[T, U, E, F](Vec[T] xs, F f) -> Result[Vec[U], E];                        # map + sequence, stops at the first Err
+```
+
+- `collect_all` pulls every item (fan-in), `try_collect` stops at the first `Err` and leaves the rest unpulled.
+- Complexity: `O(n)` time, one `Vec` allocation per output; `ErrorGroup::find`/`split` are `O(n)`.
+
+## 2.5 Backtraces and Stack-Walking API
+
+```vetra
+$impl: Backtrace {
+    $fn:"len"(&self) -> usize;
+    $fn:"frames"(&self) -> &[StackFrame];
+    $fn:"skip"(&self, usize n) -> Backtrace;                          # drops the innermost n frames (hides library internals)
+    $fn:"to_json"(&self) -> String;
+    $fn:"resolve_symbols_async"(&mut self) -> $handle[Result[$void, ErrorsLibError]];   # ASYNC form: ERR_ERRORS_BACKTRACE_UNSUPPORTED when the target has no unwind info
+}
+
+$impl: StackFrame {
+    $fn:"description"(&self) -> String;                               # std::stacktrace_entry::description
+    $fn:"source_file"(&self) -> Option[str];
+    $fn:"source_line"(&self) -> Option[u32];
+}
+
+$fn:"walk_stack"[F](F visitor) -> $void;                            # lazy walk (Java StackWalker): visitor returns ControlFlow[$void, $void]; stops at the first Break
+$fn:"current_stack_depth"() -> usize;                               # O(frames); diagnostics only
+```
+
+- **Capture modes** (`LG_BACKTRACE`): `0` disabled (zero cost, `Backtrace::disabled()`), `1` raw frames (instruction/stack pointers only), `full` symbolicated with inline frames (debug info required). `LG_BACKTRACE_MAX_FRAMES` default `128`, hard cap `1024`.
+- **Walk methods**: frame-pointer chain when the target keeps frame pointers (`-C force-frame-pointers`, default in `$dev`; fastest, `~25 ns/frame`), else `.eh_frame` CFI unwinding (`~0.5-2 us/frame`, cold lookups), else ORC-style tables on bare metal; a stack-corruption guard stops at the first misaligned or non-code return address.
+- **Inline frames** are expanded from DWARF `DW_TAG_inlined_subroutine` (`StackFrame::inline_depth`); async routines additionally append the **logical async chain** (the `$await` parent chain recorded in the routine control block) after a `<async boundary>` marker, because the physical stack of a resumed routine does not contain its awaiters (tokio-console/`tracing-error` `SpanTrace` analogue).
+- Cost control: capture happens once per `AnyError` wrapper (not per `?` hop); `Backtrace` is shared by `Shared` handle when an error is cloned across threads.
+- Platform: x86-64 SysV/Win64 and AArch64 AAPCS64 unwinding as in the language reference Section 4.3; GPU device code has no backtraces (a fault word is reported to the host stream).
+
+## 2.6 Diagnostics Rendering and Machine-Readable Output
+
+- `DiagnosticReport::render_ansi` produces the human layout of [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 3.1/3.6 (code header, primary span with caret underline, notes, fix-its, causal chain); colours are suppressed when the sink is not a TTY or `NO_COLOR` is set.
+- `to_json` emits the schema of Section 3.7 of that document (`code`, `severity`, `message`, `span`, `notes`, `suggestions`, `cause`, `backtrace`) with stable key order; `emit` (ASYNC) delivers the report to the configured sink (stderr, file, `--json`/`--sarif`).
+- `DiagnosticSeverity` is a classification, not an error enum (`discr: "external"`).
+
+```vetra
+$fn:"describe_chain_pretty"(&AnyError err) -> String {
+    $var: Vec[String] lines <- err.chain().collect_messages();
+    $var: String out <- String::new();
+    for ($var: usize i in 0..lines.len()) {
+        out.push_str(f"{i}: {lines[i]}\n");
+    }
+    if (!err.suppressed().is_empty()) {
+        out.push_str(f"({err.suppressed().len()} suppressed cleanup error(s))\n");
+    }
+    $ret out;
+}
+```
+
+## 2.7 Library Error Enum (`ErrorsLibError`)
+
+Errors raised by this library itself (not by user code) form one band-mapped enum. The core-std block `E13000..E13999` is exhausted by the sibling documents, so the slot is taken from the reserved overflow range `E14000..E18999` (registry request `R2-C1-01`):
+
+```vetra
+@error_band("E14120..E14139")
+$enum: ErrorsLibError : uint16 {
+    ERR_ERRORS_BACKTRACE_UNSUPPORTED = 14120,    # no unwind info / stripped binary / unsupported target
+    ERR_ERRORS_CHAIN_TOO_DEEP        = 14121,    # > 4096 links
+    ERR_ERRORS_DOWNCAST_MISMATCH     = 14122,    # AnyError::downcast to a different type (error carries the original back)
+    ERR_ERRORS_PANIC_IN_HOOK         = 14123,    # panic hook panicked: double-panic abort
+    ERR_ERRORS_DOUBLE_PANIC          = 14124,    # panic raised while unwinding
+    ERR_ERRORS_POISONED              = 14125,    # PoisonError surfaced by a poisoned lock
+    ERR_ERRORS_ALT_STACK_FAILED      = 14126,    # sigaltstack / SetThreadStackGuarantee failed
+    ERR_ERRORS_SIGNAL_UNSUPPORTED    = 14127,    # signal not available on this platform
+    ERR_ERRORS_SIGNAL_RESERVED       = 14128,    # SIGKILL / SIGSTOP cannot be handled
+    ERR_ERRORS_EXCEPTION_PTR_NULL    = 14129,    # rethrow of a null ExceptionPtr
+    ERR_ERRORS_FAULT_INJECTION_OFF   = 14130,    # FaultInjector used in a build without `fault-injection`
+    ERR_ERRORS_NOT_ASYNC_SIGNAL_SAFE = 14131,    # forbidden call inside a signal/trap top half
+    ERR_ERRORS_EMPTY_GROUP           = 14132     # ErrorGroup::new on an empty vector
 }
 ```
 
@@ -169,7 +394,7 @@ $trait: FromError[Src] {
     $fn:"from_err"(Src err) -> Self;
 }
 
-$type: VoidResult = Result[void, AnyError];
+$type: VoidResult <- Result[$void, AnyError];
 
 $enum: Option[T] {
     Some(T),
@@ -191,8 +416,8 @@ $impl: Option[T] {
     $fn:"ok_or"[E](self, E err) -> Result[T, E];
     $fn:"ok_or_else"[E, F](self, F err_fn) -> Result[T, E];
     $fn:"filter"[P](self, P pred) -> Option[T];
-    $fn:"take"(mut &self) -> Option[T];
-    $fn:"replace"(mut &self, T val) -> Option[T];
+    $fn:"take"(&mut self) -> Option[T];
+    $fn:"replace"(&mut self, T val) -> Option[T];
 }
 
 @error_band("E13540..E13559", discr: "external")
@@ -207,7 +432,7 @@ $impl: Result[T, E] {
     $fn:"ok"(self) -> Option[T];
     $fn:"err"(self) -> Option[E];
     $fn:"as_ref"(&self) -> Result[&T, &E];
-    $fn:"as_mut"(mut &self) -> Result[mut &T, mut &E];
+    $fn:"as_mut"(&mut self) -> Result[&mut T, &mut E];
 
     # Unwrapping
     $fn:"unwrap"(self) -> T;                       # $panic if Err
@@ -252,13 +477,105 @@ $enum: Expected[T, E] {
 $fn:"try_collect"[Iter, T, E](Iter stream) -> Result[Vec[T], E];
 ```
 
-## 1. How the `?` and `$try` Operator Works
+## 3.1 How the `?` and `$try` Operator Works
 
 When evaluating `expr?` inside a function returning `Result[T, TargetErr]`:
 
 1. If `expr` is `Ok(v)` -> evaluates directly to `v` with zero allocation.
-2. If `expr` is `Err(e)` -> invokes `FromError[SrcErr]::from_err(e)` and executes an immediate early `ret Err(converted)`.
+2. If `expr` is `Err(e)` -> invokes `FromError[SrcErr]::from_err(e)` and executes an immediate early `$ret Err(converted)`.
 3. Inside an `Option[T]` function, `opt_expr?` unwraps `Some(v)` or returns `None`.
+
+## 3.2 Extended `Option[T]` and `Result[T, E]` Methods
+
+```vetra
+$impl: Option[T] {
+    $fn:"is_some_and"[P](self, P pred) -> bool;
+    $fn:"is_none_or"[P](self, P pred) -> bool;
+    $fn:"map_or"[U, F](self, U default_val, F f) -> U;
+    $fn:"map_or_else"[U, D, F](self, D default_fn, F f) -> U;
+    $fn:"and"[U](self, Option[U] other) -> Option[U];
+    $fn:"or"(self, Option[T] other) -> Option[T];
+    $fn:"xor"(self, Option[T] other) -> Option[T];
+    $fn:"zip"[U](self, Option[U] other) -> Option[(T, U)];
+    $fn:"unzip"[A, B](self) -> (Option[A], Option[B]);               # when T is (A, B)
+    $fn:"flatten"(self) -> Option[T];                                 # when T is Option[U]
+    $fn:"transpose"(self) -> Result[Option[T], E];                    # when T is Result[U, E]
+    $fn:"insert"(&mut self, T val) -> &mut T;
+    $fn:"get_or_insert"(&mut self, T val) -> &mut T;
+    $fn:"get_or_insert_with"[F](&mut self, F f) -> &mut T;
+    $fn:"as_ref"(&self) -> Option[&T];
+    $fn:"as_mut"(&mut self) -> Option[&mut T];
+    $fn:"as_deref"(&self) -> Option[&DerefTarget[T]];
+    $fn:"inspect"[F](self, F f) -> Option[T];
+    $fn:"cloned"(self) -> Option[T];                                  # from Option[&T]
+    $fn:"iter"(&self) -> $iter[&T];                                   # 0 or 1 item
+    $fn:"expect_none"(self, str msg) -> $void;
+}
+
+$impl: Result[T, E] {
+    $fn:"is_ok_and"[P](self, P pred) -> bool;
+    $fn:"is_err_and"[P](self, P pred) -> bool;
+    $fn:"expect_err"(self, str msg) -> E;
+    $fn:"iter"(&self) -> $iter[&T];
+    $fn:"copied"(self) -> Result[T, E];                               # from Result[&T, E]
+    $fn:"cloned"(self) -> Result[T, E];
+    $fn:"into_ok_or_err"(self) -> T;                                  # when T == E
+    $fn:"to_option_chain"(self) -> Option[T];                         # alias of ok() used in pipelines
+}
+```
+
+- All are `COMPUTE`, allocation-free and `inline`; closures passed in are plain `$fn` values and may themselves be async only inside an `$async` context. Evaluation order: eager methods (`and`, `or`, `unwrap_or`) evaluate their argument before the call; the `_else` forms are lazy. `unwrap`/`expect` `$panic` with the call-site `SourceLocation` and the error's `message()`.
+- `Option[T]`/`Result[T, E]` are `@must_use`; dropping one unread is the `unused_must_use` lint (deny in `$release`); explicit discard is `discard(call());`.
+
+## 3.3 Conversion Matrix Between Vocabulary Types
+
+| From | To | Conversion | Lossless |
+| :--- | :--- | :--- | :-: |
+| `Option[T]` | `Result[T, E]` | `ok_or(e)` / `ok_or_else(f)` | yes |
+| `Result[T, E]` | `Option[T]` / `Option[E]` | `ok()` / `err()` | no (drops the other side) |
+| `Result[T, E]` | `Expected[T, E]` | `Expected::from_result(r)` | yes |
+| `Expected[T, E]` | `Result[T, E]` | `to_result()` | yes |
+| `Option[T]` | `Optional[T]` ([`std-utilities-library.md`](std-utilities-library.md)) | `Optional::from_option` | yes |
+| `Result[T, E]` | exception | `into_exception()` (`$throw`s `E` as `Exception`; `E` must be `Into[Exception]`) | n/a |
+| exception | `Result[T, AnyError]` | `$try { ... } $catch (Exception e) { Err(AnyError::from_exception(e)) }`, or the `$@ PanicToResult`/`$@ Catch` decorators | yes (typed payload retained via `NestedException`) |
+| `Result[T, E1]` | `Result[T, E2]` | `map_err(f)`, or implicit via `?` + `FromError[E1] for E2` | n/a |
+| `Result[Option[T], E]` | `Option[Result[T, E]]` | `transpose()` | yes |
+| `JoinError` / `PanicPayload` | `AnyError` | `AnyError::new(e)` | yes |
+
+## 3.4 Worked Example: Layered Conversion With `?`
+
+```vetra
+@error_band("E60500..E60519")
+$enum: ConfigLoadError : uint16 {
+    ERR_CFGL_IO     = 60500,
+    ERR_CFGL_PARSE  = 60501,
+    ERR_CFGL_SCHEMA = 60502
+}
+
+$impl: Error for ConfigLoadError {
+    $fn:"code"(&self) -> i32 { $ret (*self) as i32; }
+    $fn:"message"(&self) -> String {
+        match (self) {
+            case ConfigLoadError::ERR_CFGL_IO:     $ret String::from("cannot read configuration");
+            case ConfigLoadError::ERR_CFGL_PARSE:  $ret String::from("configuration is not valid text");
+            case ConfigLoadError::ERR_CFGL_SCHEMA: $ret String::from("configuration violates the schema");
+        }
+    }
+    $fn:"is_transient"(&self) -> bool { $ret *self == ConfigLoadError::ERR_CFGL_IO; }
+}
+
+$impl: FromError[ErrorCode] for ConfigLoadError {
+    $fn:"from_err"(ErrorCode ec) -> ConfigLoadError { $ret ConfigLoadError::ERR_CFGL_IO; }
+}
+
+$fn:"read_port"(str path) -> Result[u16, AnyError] {
+    $var: String text <- $std::fs::read_to_string(path)
+        .map_err(|ec| ConfigLoadError::from_err(ec))
+        .context(f"reading {path}")?;
+    $var: u16 port <- text.trim().parse_u16().map_err(|_| ConfigLoadError::ERR_CFGL_PARSE)?;
+    $ret Ok(port);
+}
+```
 
 ---
 
@@ -377,12 +694,128 @@ $fn:"current_exception"() -> ExceptionPtr;
 $fn:"rethrow_exception"(ExceptionPtr p) -> void;
 $fn:"make_exception_ptr"[E](E err_obj) -> ExceptionPtr;
 $fn:"throw_with_nested"[E](E err_obj) -> void;
-$fn:"rethrow_if_nested"(const Exception &e) -> void;
+$fn:"rethrow_if_nested"(&Exception e) -> $void;
 $fn:"uncaught_exceptions"() -> i32;
-$fn:"set_terminate"(void handler()) -> void();
-$fn:"get_terminate"() -> void();
-$fn:"terminate"() -> void;
+$fn:"set_terminate"($fn() -> $void handler) -> $fn() -> $void;     # returns the previous handler
+$fn:"get_terminate"() -> $fn() -> $void;
+$fn:"terminate"() -> !;                                           # never returns (`!` = never type, `@noreturn`)
 ```
+
+## 4.1 Additional Domain Exceptions
+
+Foreign hierarchies contain classes that the C++-derived table above lacks. They are defined once here and used by every `$std::*` library that raises exceptions (the `Result`-form of each is always the primary API):
+
+| Class | Parent | Trigger / upstream analogue |
+| :--- | :--- | :--- |
+| **`IllegalState`** | `LogicError` | Object not in a state that permits the call (Java `IllegalStateException`, Python `RuntimeError`) |
+| **`UnsupportedOperation`** | `LogicError` | Optional operation not implemented by this implementation (Java `UnsupportedOperationException`, C++ `std::errc::not_supported`) |
+| **`NotImplemented`** | `LogicError` | Placeholder behaviour (`$todo()`/`$unimplemented()`; Python `NotImplementedError`, Rust `unimplemented!`) |
+| **`KeyNotFound`** | `OutOfRange` | Map lookup with `[]`/`at` on a missing key (Python `KeyError`, Java `NoSuchElementException`, C++ `map::at`) |
+| **`ConcurrentModification`** | `RuntimeError` | Container mutated while an iterator is live (Java `ConcurrentModificationException`, Python `RuntimeError: dict changed size`) |
+| **`ParseError`** | `InvalidArgument` | Text-to-value conversion failure (`NumberFormatException`, Python `ValueError`, Rust `ParseIntError`/`ParseFloatError`); carries `position: usize`, `kind: str` |
+| **`DecodeError` / `EncodeError`** | `RuntimeError` | Invalid byte sequence / unrepresentable code point (Python `UnicodeDecodeError`/`UnicodeEncodeError`, Java `CharacterCodingException`, Rust `Utf8Error`); carries `offset`, `encoding` |
+| **`AssertionFailure`** | `LogicError` | `$assert`/`assert_*` failure surfaced as an exception in test harnesses (Java `AssertionError`, Python `AssertionError`) |
+| **`LinkError`** | `RuntimeError` | Unresolvable symbol/ABI mismatch at load time (Java `LinkageError`, Python `ImportError`/`ModuleNotFoundError`, C `dlopen` failure); carries `symbol`, `library` |
+| **`ExecutionError`** | `RuntimeError` | A routine/task failed; wraps the cause (Java `ExecutionException`, Rust `JoinError`); implements `NestedException` |
+| **`InterruptedError`** | `SystemError` | Wait interrupted by a signal (`Errc::Interrupted`, C `EINTR`, Java `InterruptedException`); async waits are cancelled via `CancelToken` instead |
+| **`ConnectionError`** | `SystemError` | Network faults (`Errc::ConnectionReset/Refused/Aborted`, Python `ConnectionResetError`, Java `ConnectException`) |
+| **`StackOverflowFault`** | `HardwareFault` | Guard-page hit (`SignalKind::StackOverflow`); aborts after the handler: never unwinds (language contract Section 2.8) |
+| **`OutOfMemoryFault`** | `BadAlloc` | Every permitted `$vmem` tier exhausted (`E8304`/`E8309` class; Java `OutOfMemoryError`, Python `MemoryError`) |
+
+```vetra
+$cls: ($name <- "IllegalState";          $parent <- "LogicError")  {}
+$cls: ($name <- "UnsupportedOperation";  $parent <- "LogicError")  {}
+$cls: ($name <- "NotImplemented";        $parent <- "LogicError")  {}
+$cls: ($name <- "KeyNotFound";           $parent <- "OutOfRange")  { $attr: key_repr: String; }
+$cls: ($name <- "ConcurrentModification";$parent <- "RuntimeError"){}
+$cls: ($name <- "ParseError";            $parent <- "InvalidArgument") { $attr: position: usize; $attr: kind: str; }
+$cls: ($name <- "DecodeError";           $parent <- "RuntimeError") { $attr: offset: usize; $attr: encoding: str; }
+$cls: ($name <- "EncodeError";           $parent <- "RuntimeError") { $attr: code_point: u32; $attr: encoding: str; }
+$cls: ($name <- "AssertionFailure";      $parent <- "LogicError")  { $attr: left: String; $attr: right: String; }
+$cls: ($name <- "LinkError";             $parent <- "RuntimeError") { $attr: symbol: String; $attr: library: String; }
+$cls: ($name <- "ExecutionError";        $parent <- "RuntimeError") { $attr: task_id: u64; }
+$cls: ($name <- "InterruptedError";      $parent <- "SystemError")  {}
+$cls: ($name <- "ConnectionError";       $parent <- "SystemError")  {}
+$cls: ($name <- "StackOverflowFault";    $parent <- "HardwareFault") {}
+$cls: ($name <- "OutOfMemoryFault";      $parent <- "BadAlloc")     {}
+```
+
+## 4.2 Foreign Exception Mapping Tables
+
+**Java (`java.lang`, `java.util`, `java.io`, `java.util.concurrent`) -> Vetra**
+
+| Java | Vetra form |
+| :--- | :--- |
+| `Throwable` / `Exception` / `RuntimeException` | `Exception` / `Exception` / `RuntimeError`; checked-ness is not modelled: failures that callers must handle are `Result`, the rest are exceptions or panics |
+| `Error` (`VirtualMachineError`, `StackOverflowError`, `OutOfMemoryError`, `InternalError`) | `$panic` / `StackOverflowFault` (abort) / `OutOfMemoryFault` / `$panic` (bug) |
+| `IllegalArgumentException`, `IllegalStateException`, `UnsupportedOperationException` | `InvalidArgument`, `IllegalState`, `UnsupportedOperation` |
+| `NullPointerException` | not provided (no null; `Option[T]`) |
+| `IndexOutOfBoundsException`, `ArrayIndexOutOfBoundsException`, `StringIndexOutOfBoundsException` | `OutOfRange` (or `$panic` for unchecked indexing) |
+| `ClassCastException`, `ArrayStoreException` | `BadCast`; array-store is a compile error |
+| `NegativeArraySizeException` | `BadArrayNewLength` |
+| `ArithmeticException` | `ArithmeticError` (or `$panic` per overflow-check profile) |
+| `NumberFormatException`, `DateTimeParseException`, `InputMismatchException` | `ParseError` / `TimeError::ERR_TIME_PARSE_MISMATCH` as `Result` |
+| `NoSuchElementException`, `ConcurrentModificationException` | `KeyNotFound`/`OutOfRange`, `ConcurrentModification` |
+| `IOException`, `FileNotFoundException`, `UncheckedIOException` | `IoFailure`/`SystemError` + `Errc::NoSuchFileOrDirectory`; unchecked wrapper not needed |
+| `InterruptedException` | cancellation via `CancelToken` (`CancelledError`); signal interruption is `Errc::Interrupted` |
+| `ExecutionException`, `CompletionException` | `ExecutionError` (nested cause), `JoinError` |
+| `CancellationException`, `TimeoutException` | `CancelledError`, `TimeoutError` |
+| `AssertionError` | `AssertionFailure` / `$panic` for `$assert` |
+| `try-with-resources` + suppressed | `$defer`/`$drop` + `AnyError::with_suppressed` |
+
+**Python (`BaseException` tree) -> Vetra**
+
+| Python | Vetra form |
+| :--- | :--- |
+| `BaseException` / `Exception` | `Exception` (root); `$panic` payload for non-recoverable |
+| `SystemExit`, `KeyboardInterrupt`, `GeneratorExit` | `Termination`/`ExitCode`; `SignalKind::Interrupt` event (Section 7.2); generator drop runs `$drop` (no exception) |
+| `StopIteration`, `StopAsyncIteration` | not exceptions: iterators return `Option`/end the `$iter` |
+| `ArithmeticError` (`ZeroDivisionError`, `OverflowError`, `FloatingPointError`) | `ArithmeticError`, `OverflowError`; FP traps via `$fenv` |
+| `AssertionError`, `AttributeError`, `NameError`, `TypeError` | `AssertionFailure`; `AttributeError`/`NameError`/`TypeError` are compile errors (`E1000`-range) |
+| `BufferError`, `EOFError` | `OverflowError`; `Errc::NoDataAvailable` / end-of-stream `Option::None` |
+| `ImportError`, `ModuleNotFoundError` | `LinkError` / `$std::modules` resolution error `E_MOD_*` |
+| `LookupError` (`IndexError`, `KeyError`) | `OutOfRange`, `KeyNotFound` |
+| `MemoryError` | `OutOfMemoryFault` |
+| `OSError` (`FileNotFoundError`, `PermissionError`, `FileExistsError`, `TimeoutError`, `ConnectionError`, `BrokenPipeError`, `BlockingIOError`, ...) | `SystemError` carrying `ErrorCode` with the matching `Errc` (`NoSuchFileOrDirectory`, `PermissionDenied`, `FileExists`, `TimedOut`, `Connection*`, `BrokenPipe`, `ResourceUnavailableTryAgain`) |
+| `RuntimeError` (`NotImplementedError`, `RecursionError`) | `RuntimeError`/`NotImplemented`; recursion exhaustion is `StackOverflowFault` |
+| `SyntaxError`, `IndentationError` | compile diagnostics (`E0600..E0800`) / `ParseError` for runtime `eval`-like parsers |
+| `ValueError`, `UnicodeError` (`UnicodeDecodeError`, `UnicodeEncodeError`) | `InvalidArgument`/`ParseError`; `DecodeError`/`EncodeError` |
+| `ExceptionGroup`, `except*` | `ErrorGroup`, `ErrorGroup::split` |
+| `raise X from Y`, `__cause__`, `__context__`, `__suppress_context__`, `add_note` | `AnyError::new(x)` with `source = y`, `with_suppressed`, `add_note` |
+| `Warning` family (`DeprecationWarning`, `ResourceWarning`, ...) | run-time warnings of Section 9.3 (`DiagnosticSeverity::Warn`) |
+
+**C++ (`<exception>`, `<stdexcept>`, `<system_error>`, `<new>`, `<typeinfo>`, `<future>`, `<ios>`, `<regex>`, `<format>`, `<filesystem>`)**: every standard class is present in the table of Section 4 (`exception`, `bad_exception`, `nested_exception`, `logic_error`, `invalid_argument`, `domain_error`, `length_error`, `out_of_range`, `runtime_error`, `range_error`, `overflow_error`, `underflow_error`, `system_error`, `ios_base::failure` = `IoFailure`, `filesystem_error`, `future_error`, `bad_alloc`, `bad_array_new_length`, `bad_cast`, `bad_typeid`, `bad_optional_access`, `bad_variant_access`, `bad_any_cast`, `bad_function_call`, `bad_weak_ptr`, `bad_expected_access` -> `ERR_UTIL_BAD_EXPECTED_ACCESS`, `regex_error` = `RegexError`, `format_error` = `FormatError`, `tx_exception` n/a). **Not provided**: dynamic exception specifications (`throw(X)`, removed in C++17/20), `std::unexpected`/`set_unexpected` (removed), `std::uncaught_exception()` (use `uncaught_exceptions()`), function-try-blocks on constructors (constructors are not special: use `Result`-returning `new`).
+
+## 4.3 `ExceptionPtr` and Nested Exceptions in Detail
+
+```vetra
+$impl: ExceptionPtr {
+    $fn:"is_null"(&self) -> bool;
+    $fn:"rethrow"(self) -> !;                                     # ERR_ERRORS_EXCEPTION_PTR_NULL ($panic) when null
+    $fn:"type_id"(&self) -> Option[TypeId];
+    $fn:"what"(&self) -> Option[String];
+    $fn:"clone"(&self) -> ExceptionPtr;                           # O(1): reference-counted; safe across threads
+}
+
+$fn:"nested_exceptions"(&Exception e) -> $iter[ExceptionPtr];     # walks `NestedException` links outermost first (C++ `rethrow_if_nested` loop)
+$fn:"exception_to_any_error"(ExceptionPtr p) -> AnyError;
+$fn:"any_error_to_exception"(AnyError e) -> Exception;
+```
+
+- An `ExceptionPtr` owns a reference-counted unwind object in the *thread unwind arena* (`$tier2_dram`); transferring it to another thread (`Promise::set_exception` -> `Future::get`) is `O(1)` and lock-free; the object is freed when the last handle drops.
+- `throw_with_nested(e)` wraps the *currently handled* exception (if any) inside `NestedException` and throws `e` derived from it; `rethrow_if_nested(e)` rethrows the inner one. Chains are acyclic and depth-limited to `4096` like error chains.
+- `uncaught_exceptions()` returns the number of exceptions currently unwinding on this thread (used by destructors to decide between throwing and logging: the double-panic rule).
+
+## 4.4 Exception-Safety Guarantees
+
+| Guarantee | Meaning | Vetra tool |
+| :--- | :--- | :--- |
+| **No-throw** | never raises | `$noexcept` (PENDING `R2-C1-05`): an escaping exception calls `terminate()` at the function boundary *after* phase 1 found no handler |
+| **Strong** | operation either completes or has no effect | copy-and-swap (`swap`/`exchange`/`take`), `ScopeGuard` with `dismiss()` on commit |
+| **Basic** | invariants hold, no leaks | `$drop`/`$defer` on every path (resources are always released) |
+| **None** | possible corruption | forbidden in std: every std operation is at least Basic |
+
+Rules: `$drop`, `swap`, move construction, and `ErrorCode` operations are `$noexcept` by contract; throwing from `$drop` while unwinding is a double panic (`abort`); library code reports expected failures through `Result` and throws only at documented exception boundaries (deep abort, C++ ABI, resource exhaustion).
 
 ---
 
@@ -390,7 +823,7 @@ $fn:"terminate"() -> void;
 
 Platform-independent error codes (`ErrorCode`), portable error conditions (`ErrorCondition`), singleton error categories (`ErrorCategory`), OS `errno`/Win32 adapters, and `$vmem` memory-tier fault taxonomy.
 
-## 1. Exhaustive POSIX / `<system_error>` `Errc` Enumeration
+## 5.1 Exhaustive POSIX / `<system_error>` `Errc` Enumeration
 
 ```vetra
 @error_band("E13000..E13199", discr: "offset")
@@ -470,11 +903,24 @@ $enum: Errc : i32 {
     OperationInProgress         = 115,  # EINPROGRESS
     OperationCanceled           = 125,  # ECANCELED
     OwnerDead                   = 130,  # EOWNERDEAD
-    StateNotRecoverable         = 131   # ENOTRECOVERABLE
+    StateNotRecoverable         = 131,  # ENOTRECOVERABLE
+    # Linux/POSIX extensions (all <= 133; offset mode keeps registry code = 13000 + value)
+    NotABlockDevice             = 15,   # ENOTBLK
+    TooManyUsers                = 87,   # EUSERS
+    Shutdown                    = 108,  # ESHUTDOWN
+    TooManyReferences           = 109,  # ETOOMANYREFS
+    HostDown                    = 112,  # EHOSTDOWN
+    ConnectionAlreadyInProgress = 114,  # EALREADY
+    StaleFileHandle             = 116,  # ESTALE
+    DiskQuotaExceeded           = 122,  # EDQUOT
+    NoMedium                    = 123,  # ENOMEDIUM
+    WrongMediumType             = 124,  # EMEDIUMTYPE
+    RfKill                      = 132,  # ERFKILL
+    HwPoison                    = 133   # EHWPOISON
 }
 ```
 
-## 2. `ErrorCategory`, `ErrorCode`, `ErrorCondition` & `$vmem` Tier Faults
+## 5.2 `ErrorCategory`, `ErrorCode`, `ErrorCondition` & `$vmem` Tier Faults
 
 ```vetra
 @error_band("E8320..E8339")
@@ -482,12 +928,13 @@ $enum: VmemErrc : i32 {
     Tier0CacheExhausted  = 8320,
     Tier1VramExhausted   = 8321,
     Tier2DramExhausted   = 8322,
-    Tier3NvramFault      = 8323,
+    Tier3CxlFault        = 8323,    # CXL.mem link/poison fault (former name Tier3NvramFault retired: tier 3 is $tier3_cxl)
     Tier5StorageIoFault  = 8324,
     CapabilityTokenRevoked = 8325,
     BorrowAliasViolation = 8326,
     UnalignedTierAccess  = 8327,
-    DmaFenceTimeout      = 8328
+    DmaFenceTimeout      = 8328,
+    Tier4ZramExhausted   = 8329     # $tier4_zram compressed-memory pool exhausted
 }
 
 $cls: ($name <- "ErrorCategory") {
@@ -506,7 +953,7 @@ $struct: ErrorCode {
     $fn:"message"(&self) -> String { $ret self.cat.message(self.val); }
     $fn:"default_error_condition"(&self) -> ErrorCondition;
     $fn:"is_error"(&self) -> bool { $ret self.val != 0; }
-    $fn:"clear"(mut &self) -> void { self.val = 0; }
+    $fn:"clear"(&mut self) -> $void { self.val <- 0; }
 }
 
 $struct: ErrorCondition {
@@ -533,26 +980,79 @@ $fn:"from_win32_error"(uint32 win_err) -> ErrorCode;
 $fn:"from_ntstatus"(uint32 status) -> ErrorCode;
 ```
 
+## 5.3 `errno`, Win32 and NTSTATUS Translation Tables
+
+`Errc` discriminants are the **Linux/glibc (asm-generic) `errno` numbers** and are the canonical Vetra numbering on every platform; `from_errno` translates host values through a `256`-entry `O(1)` table per platform (`Errc::OperationNotSupported` also covers `ENOTSUP`, `Errc::ResourceUnavailableTryAgain` also covers `EWOULDBLOCK`, `EDEADLOCK` is `DeadlockWouldOccur`).
+
+| Condition | Linux | macOS / FreeBSD | Windows (Win32 / Winsock) | `Errc` |
+| :--- | :-: | :-: | :--- | :--- |
+| try again / would block | `EAGAIN` 11 | `EAGAIN` 35 | `WSAEWOULDBLOCK` 10035 | `ResourceUnavailableTryAgain` |
+| connection in progress | `EINPROGRESS` 115 | 36 | `WSAEINPROGRESS` 10036 | `OperationInProgress` |
+| already in progress | `EALREADY` 114 | 37 | `WSAEALREADY` 10037 | `ConnectionAlreadyInProgress` |
+| address in use | `EADDRINUSE` 98 | 48 | `WSAEADDRINUSE` 10048 | `AddressInUse` |
+| connection reset | `ECONNRESET` 104 | 54 | `WSAECONNRESET` 10054 | `ConnectionReset` |
+| timed out | `ETIMEDOUT` 110 | 60 | `WSAETIMEDOUT` 10060 / `ERROR_TIMEOUT` 1460 | `TimedOut` |
+| connection refused | `ECONNREFUSED` 111 | 61 | `WSAECONNREFUSED` 10061 | `ConnectionRefused` |
+| not found | `ENOENT` 2 | 2 | `ERROR_FILE_NOT_FOUND` 2, `ERROR_PATH_NOT_FOUND` 3 | `NoSuchFileOrDirectory` |
+| permission | `EACCES` 13 | 13 | `ERROR_ACCESS_DENIED` 5, `ERROR_SHARING_VIOLATION` 32 (mapped to `DeviceOrResourceBusy`) | `PermissionDenied` |
+| exists | `EEXIST` 17 | 17 | `ERROR_ALREADY_EXISTS` 183, `ERROR_FILE_EXISTS` 80 | `FileExists` |
+| invalid argument | `EINVAL` 22 | 22 | `ERROR_INVALID_PARAMETER` 87 | `InvalidArgument` |
+| no space | `ENOSPC` 28 | 28 | `ERROR_DISK_FULL` 112, `ERROR_HANDLE_DISK_FULL` 39 | `NoSpaceOnDevice` |
+| out of memory | `ENOMEM` 12 | 12 | `ERROR_NOT_ENOUGH_MEMORY` 8, `ERROR_OUTOFMEMORY` 14 | `NotEnoughMemory` |
+| broken pipe | `EPIPE` 32 | 32 | `ERROR_BROKEN_PIPE` 109, `ERROR_NO_DATA` 232 | `BrokenPipe` |
+| directory not empty | `ENOTEMPTY` 39 | 66 | `ERROR_DIR_NOT_EMPTY` 145 | `DirectoryNotEmpty` |
+| too many open files | `EMFILE` 24 | 24 | `ERROR_TOO_MANY_OPEN_FILES` 4, `WSAEMFILE` 10024 | `TooManyFilesOpen` |
+| name too long | `ENAMETOOLONG` 36 | 63 | `ERROR_FILENAME_EXCED_RANGE` 206 | `FilenameTooLong` |
+| operation canceled | `ECANCELED` 125 | 89 | `ERROR_OPERATION_ABORTED` 995, `WSA_OPERATION_ABORTED` | `OperationCanceled` |
+
+- **NTSTATUS** (`from_ntstatus`): `STATUS_ACCESS_DENIED` (`0xC0000022`) -> `PermissionDenied`; `STATUS_OBJECT_NAME_NOT_FOUND` (`0xC0000034`) / `STATUS_OBJECT_PATH_NOT_FOUND` (`0xC000003A`) -> `NoSuchFileOrDirectory`; `STATUS_OBJECT_NAME_COLLISION` (`0xC0000035`) -> `FileExists`; `STATUS_SHARING_VIOLATION` (`0xC0000043`) -> `DeviceOrResourceBusy`; `STATUS_NO_MEMORY` (`0xC0000017`) -> `NotEnoughMemory`; `STATUS_DISK_FULL` (`0xC000007F`) -> `NoSpaceOnDevice`; `STATUS_INVALID_PARAMETER` (`0xC000000D`) -> `InvalidArgument`; `STATUS_CANCELLED` (`0xC0000120`) -> `OperationCanceled`; `STATUS_TIMEOUT` (`0x00000102`) -> `TimedOut`. Unmapped codes keep their native value under `system_category()` and report `default_error_condition() == Errc::IoError`.
+- `last_os_error()` returns the value captured by the FFI shim at the call edge (`errno`/`GetLastError()`/`WSAGetLastError()`); Vetra code never reads a global `errno` (no thread-local mutation race with `$await` migrations).
+- `ErrorCode::from_errno_unchecked` is not provided; unknown host values map to `Errc::IoError` with the raw value retained in `ErrorCode::native`.
+
+## 5.4 Categories, Equivalence and User Enums as Error Codes
+
+```vetra
+$trait: IsErrorCodeEnum {                                      # C++ std::is_error_code_enum + make_error_code ADL hook in one trait
+    $fn:"category"() -> &ErrorCategory;
+    $fn:"to_i32"(&self) -> i32;
+}
+
+$impl: ErrorCode {
+    $fn:"from_enum"[E: IsErrorCodeEnum](E e) -> ErrorCode;       # ErrorCode { val: e.to_i32(), cat: E::category() }
+    $fn:"equals_condition"(&self, &ErrorCondition c) -> bool;    # category.equivalent(value, c) || c.category.equivalent(self, c.value)
+    $fn:"native"(&self) -> i64;                                  # raw platform value when category is system_category
+}
+
+$impl: ErrorCategory {
+    $fn:"instance_id"(&self) -> u64;                             # category identity is address equality; id is for diagnostics/serialisation
+}
+```
+
+- **Equality**: `ErrorCode == ErrorCode` iff `value` and category *address* are equal; `ErrorCode == ErrorCondition` goes through `equivalent`, so `ErrorCode{ECONNRESET, system_category} == Errc::ConnectionReset` holds on every platform (the `std::error_condition` portability contract).
+- `generic_category()` holds the portable `Errc` set; `system_category()` the host numbers; `iostream_category`, `future_category`, `vmem_category` (`VmemErrc`), `net_category` (`E7300` socket band) are fixed singletons in `.rodata`; user categories are declared once (`CustomErrorCategory`, Section 12.4).
+- `ErrorCode`/`ErrorCondition` are `16` bytes (`i32 val` + padding + pointer), `Copy`, trivially comparable, `Send + Sync`.
+- **Rust `io::ErrorKind` mapping** (classification only): `NotFound` = `NoSuchFileOrDirectory`; `PermissionDenied` = `PermissionDenied`/`OperationNotPermitted`; `ConnectionRefused/Reset/Aborted`, `NotConnected`, `AddrInUse`, `AddrNotAvailable`, `BrokenPipe`, `AlreadyExists` = `FileExists`, `WouldBlock` = `ResourceUnavailableTryAgain`, `InvalidInput` = `InvalidArgument`, `InvalidData` = `IllegalByteSequence`/`BadMessage`, `TimedOut` = `TimedOut`, `WriteZero`/`UnexpectedEof` = stream-level `IoFailure` conditions, `Interrupted` = `Interrupted`, `Unsupported` = `FunctionNotSupported`, `OutOfMemory` = `NotEnoughMemory`, `StorageFull` = `NoSpaceOnDevice`, `ReadOnlyFilesystem` = `ReadOnlyFileSystem`, `ResourceBusy` = `DeviceOrResourceBusy`, `Deadlock` = `DeadlockWouldOccur`, `CrossesDevices` = `CrossDeviceLink`, `FileTooLarge` = `FileTooLarge`, `NotADirectory`/`IsADirectory`/`DirectoryNotEmpty`/`FilenameTooLong`/`TooManyLinks` = same-named `Errc`.
+
 ---
 
 # 6. CONTROL-FLOW HANDLING, SCOPE GUARDS & TWO-PHASE UNWIND ABI (`$std::errors::handling`)
 
-## 1. `$try` / `$catch` / `$finally`, Guarded Catch & `$throw`
+## 6.1 `$try` / `$catch` / `$finally`, Guarded Catch & `$throw`
 
 - `$try { ... }` introduces a zero-happy-path-cost exception-protected region backed by compiler-emitted LSDA (Language-Specific Data Area) tables.
 - `$catch` supports **exact type**, **polymorphic parent matching**, **guarded predicates (`when (...)`)**, **multi-exception catch (`A | B`)**, and **wildcard fallback (`catch (...)`)**.
-- `$finally { ... }` runs unconditionally on normal completion, `ret`, `$break`, or active stack unwind.
+- `$finally { ... }` runs unconditionally on normal completion, `$ret`, `$break`, or active stack unwind. Guarded catch (`when`), multi-type catch, `$rethrow` and `$noexcept` are proposed forms (`PENDING R2-C1-05`, Section 6.4).
 
 ```vetra
 $fn:"transactional_upload"(str uri, $own Buf[uint8] payload) -> Result[usize, AnyError] {
     ConnHandle conn = net.connect(uri)?;
     $defer { conn.close(); }                                  # Runs on ANY scope exit (LIFO)
-    defer_on_err { telemetry.inc("upload_failed_count"); }    # Runs ONLY when unwinding or returning Err
+    $defer_on_err { telemetry.inc("upload_failed_count"); }  # Runs ONLY when unwinding or returning Err (PENDING R2-C1-05)
 
     $try {
         usize sent = conn.send_all(&payload)?;
         $ret Ok(sent);
-    } $catch (IoFailure e) when (e.code().value() == Errc::BrokenPipe) {
+    } $catch (IoFailure e) when (e.code().value() == (Errc::BrokenPipe as i32)) {
         log_warn("Transient broken pipe during upload: ", e.what());
         $rethrow;
     } $catch (SystemError | TimeoutError e) {
@@ -567,7 +1067,7 @@ $fn:"transactional_upload"(str uri, $own Buf[uint8] payload) -> Result[usize, An
 }
 ```
 
-## 2. Deterministic LIFO Scope Guards (`$defer`, `defer_on_exit`, `defer_on_ok`, `defer_on_err`)
+## 6.2 Deterministic LIFO Scope Guards (`$defer`, `$defer_on_exit`, `$defer_on_ok`, `$defer_on_err`)
 
 - `$defer` statements execute in **strict LIFO order** during normal function return, `?` early exit, `$break`, OR Phase-2 exception unwind.
 - Explicit programmable `ScopeGuard[F]` lets callers disarm cleanup on commit (`guard.dismiss()`):
@@ -585,11 +1085,11 @@ $struct: ScopeGuard[F] {
     $field: bool active;
 
     $fn:"new"(F cb, ScopeExitTrigger trig) -> ScopeGuard[F];
-    $fn:"dismiss"(mut &self) -> void { self.active = false; }
+    $fn:"dismiss"(&mut self) -> $void { self.active <- false; }
 }
 ```
 
-## 3. `$noexcept`, Two-Phase `$unwind` ABI & `$panic` / `$recover`
+## 6.3 `$noexcept`, Two-Phase `$unwind` ABI & `$panic` / `$recover`
 
 - **`$noexcept` Functions**: Stamped onto ABI symbols so the compiler proves statically (or converts any escaping exception into immediate `terminate()`) that no exception crosses a real-time DSP, ISR, or FFI boundary.
 - **Two-Phase Zero-Cost `$unwind` ABI**:
@@ -610,10 +1110,85 @@ $struct: PanicInfo {
     $field: Backtrace backtrace;
 }
 
-$fn:"set_panic_hook"(void hook(const PanicInfo &info)) -> void;
-$fn:"take_panic_hook"() -> void(const PanicInfo &info);
+$fn:"set_panic_hook"($fn(&PanicInfo) -> $void hook) -> $void;
+$fn:"take_panic_hook"() -> $fn(&PanicInfo) -> $void;
 $fn:"catch_unwind"[T, F](F work) -> Result[T, PanicPayload];
 ```
+
+## 6.4 `$noexcept`, Exception Boundaries and Exception-Safe Design Checklist
+
+> **PENDING CONVENTION (R2-C1-05)**: the statement forms `$catch (...) when (pred)` (guarded catch), `$catch (A | B e)` (multi-type catch), bare `$rethrow`, `$noexcept` (function attribute), and the scope-conditional defers `$defer_on_ok { }` / `$defer_on_err { }` / `$defer_on_exit { }` are used by this library but only `$try`/`$catch`/`$finally`/`$throw`/`$defer`/`$panic`/`$recover` are defined in `docs/conventions/` ([`conditional,control-and-loops.md`](../../conventions/conditional,control-and-loops.md) Section 6.4). Upstream: C++ `noexcept`, Java multi-catch `catch (A | B e)` and exception filters (C# `when`), Python `raise` (bare re-raise) and `except*`, Rust `scopeguard::defer_on_unwind!`/`defer_on_success!`. Proposed: attribute `@noexcept` spelled `$noexcept` on the signature, the other forms exactly as written in this document; `$defer_on_err` runs on `Err`-return, `?`, `$break` out of failure, or unwind; `$defer_on_ok` only on normal completion.
+
+Design checklist for authors of std/third-party libraries:
+
+1. Return `Result[T, E]` for anything a caller can reasonably handle; throw only for deep abort, FFI/C++ boundaries and resource exhaustion; `$panic` only for bugs.
+2. Mark `$drop`, `swap`, `move`, ISR handlers, real-time DSP callbacks and FFI trampolines `$noexcept`.
+3. Never throw across an `$async` boundary: the `$handle` carries `Result` (language contract Section 6.3).
+4. Never throw from a top-half interrupt handler or a signal top half (E8213-class `InterruptHandlerPanic`).
+5. Use `ScopeGuard` for strong guarantees: `dismiss()` after commit.
+6. Keep exception hierarchies shallow (`<= 4` levels) and catch by most-derived type first; `$catch (Exception e)` is a last resort and is **not** a `$panic` handler.
+
+## 6.5 `Termination`, `ExitCode` and Process Exit
+
+> **PENDING CONVENTION (R2-A3-15)**: `$trait: Termination` and exit status `101` for panics are proposed (Rust parity); the exit-code table itself restates existing CLI behaviour.
+
+```vetra
+$trait: Termination {
+    $fn:"report"(self) -> ExitCode;                      # analogue of Rust Termination
+}
+
+$struct: ExitCode { $field: u8 code; }                   # 0..=255; the sysexits.h registry enum lives in $std::devtools::cli (ExitCode band E13620..E13649)
+
+$impl: ExitCode {
+    $fn:"SUCCESS"() -> ExitCode;                          # 0
+    $fn:"FAILURE"() -> ExitCode;                          # 1
+    $fn:"from_signal"(SignalKind s) -> ExitCode;          # 128 + signo (SIGSEGV -> 139)
+}
+
+$fn:"abort"() -> !;                                       # immediate hardware halt (UD2 / UDF) + minidump; no unwinding, no $drop
+$fn:"exit_process"(i32 status) -> !;                      # runs registered at-exit handlers (LIFO) and flushes stdio; status truncated to 0..255
+$fn:"quick_exit_process"(i32 status) -> !;                # C quick_exit: only at_quick_exit handlers
+$fn:"at_exit"($fn() -> $void handler) -> Result[$void, ErrorsLibError];   # C atexit; capacity >= 32 handlers
+```
+
+- Mapping from `$main` return values to exit status follows [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) Section 2.7 (`Ok` -> 0, `Err(e)` -> `[E####] message` + chain on stderr and exit `1`, uncaught panic -> unwind then `101`, `-C panic=abort` -> `134`, fatal trap -> `128 + signo`).
+- `exit_process` is `COMPUTE` on the calling routine but runs handlers on the main routine; never call it from a top-half handler.
+
+## 6.6 Panic API: Hooks, Payloads, `resume_unwind`, Unwind Safety and Poisoning
+
+> **PENDING CONVENTION (R2-A3-13)**: `$panic_with`, `resume_unwind`, `AssertUnwindSafe`, `@unwind_safe`, `PoisonError`/`ParkingMutex` and `panicking()` are proposed names (Rust `panic::panic_any`, `resume_unwind`, `AssertUnwindSafe`, `PoisonError`, `thread::panicking`; C++ `uncaught_exceptions`).
+
+```vetra
+$fn:"panic_with"[E: Error](E err) -> !;                              # $panic_with(err): payload is the typed error; recoverable by downcast
+$fn:"resume_unwind"(PanicPayload payload) -> !;                      # continue unwinding without re-invoking the hook
+$fn:"panicking"() -> bool;                                           # true while this routine/thread is unwinding (use in $drop to avoid fallible cleanup)
+$fn:"panic_count"() -> u32;
+
+$struct: AssertUnwindSafe[T] { $field: T inner; }                    # opt-in wrapper: asserts the caller handles torn state
+
+$impl: PanicPayload {
+    $fn:"downcast_ref"[E: Error](&self) -> Option[&E];
+    $fn:"downcast"[E: Error](self) -> Result[E, PanicPayload];
+    $fn:"message_str"(&self) -> Option[str];
+}
+
+$struct: PoisonError[G] {                                             # a lock guard dropped while panicking poisons the lock
+    $field: G guard;                                                  # recover with into_inner(): the data may be torn
+}
+$impl: PoisonError[G] {
+    $fn:"into_inner"(self) -> G;
+    $fn:"get_ref"(&self) -> &G;
+}
+$enum: TryLockFailure[G] {                                            # Rust std::sync::TryLockError (renamed: not a registry error enum)
+    Poisoned(PoisonError[G]),
+    WouldBlock
+}
+```
+
+- `catch_unwind` is only effective under `-C panic=unwind`; `&mut` captures crossing the fence must be `@unwind_safe` or wrapped in `AssertUnwindSafe` (language contract Section 2.5); `ParkingMutex` (never poisons) is the opt-out. Poisoning is reported as `ERR_ERRORS_POISONED` when converted to `AnyError`.
+- **Double panic**: a panic inside a panic hook (`ERR_ERRORS_PANIC_IN_HOOK`) or while `$drop` runs during phase 2 (`ERR_ERRORS_DOUBLE_PANIC`) executes `abort()` immediately with a minidump. Hooks must not allocate from a possibly exhausted tier and must not panic.
+- **Hook execution**: the hook runs on the panicking routine before unwinding, with the stack intact; the default hook prints `thread '<name>' panicked at <file>:<line>:<col>: <message>` and, if `LG_BACKTRACE` is set, the backtrace; `take_panic_hook()` restores the default.
+- `PanicHookInfo` is `PanicInfo` (alias kept for Rust-source parity).
 
 ---
 
@@ -654,10 +1229,53 @@ $cls: ($name <- "HardwareFault"; $parent <- "RuntimeError") {
 
 # Signal-safe alt-stack trap boundary translating hardware faults into Result[T, HardwareFault]
 $fn:"run_in_trap_guard"[T, F](F body) -> Result[T, HardwareFault];
-$fn:"install_alt_stack"(usize bytes) -> Result[void, SystemError];
+$fn:"install_alt_stack"(usize bytes) -> Result[$void, SystemError];
 ```
 
 - **Full Programmable & Custom Interrupt Bridge**: CPU hardware vectors (`#DE`/`#PF`/`#GP`/`#UD`/`#AC`), multi-arch interrupt controllers, top/bottom-half deferral, `CustomInterruptBuilder`, `IsrErrorBridge`, and `InterruptStormBreaker` live in [`std-interrupts-library.md`](../systems/std-interrupts-library.md) (`$std::interrupts::errors`, error codes `E8201..E8218`).
+
+## 7.1 POSIX/Windows Signal Catalogue and Async-Signal Safety
+
+`SignalKind` (registered in the provisional external band; discriminants are the Linux x86-64/AArch64 signal numbers) additionally carries the process-control signals below. Synthetic kinds `StackOverflow = 256` and `GpuDeviceLost = 512` are Vetra-only.
+
+```vetra
+$enum: SignalControlKind : uint16 {                                  # extra POSIX signals handled through signal_stream (not fault signals)
+    Hangup = 1, Quit = 3, User1 = 10, User2 = 12, Alarm = 14, ChildExited = 17, Continue = 18, TerminalStop = 20, WindowChange = 28
+}
+```
+
+- **Cannot be handled**: `SIGKILL` (9) and `SIGSTOP` (19): registration returns `ERR_ERRORS_SIGNAL_RESERVED`.
+- **Windows**: `SIGINT`/`SIGTERM`/`SIGBREAK` map to console control events (`CTRL_C_EVENT`, `CTRL_BREAK_EVENT`, `CTRL_CLOSE_EVENT`); `SIGSEGV`/`SIGFPE`/`SIGILL` map to SEH (`STATUS_ACCESS_VIOLATION`, ...). POSIX signals without a Win32 analogue return `ERR_ERRORS_SIGNAL_UNSUPPORTED`.
+- **Async-signal-safe rule**: inside a signal/trap *top half* only the following are permitted: atomic loads/stores, `write(2)` to a pre-opened pipe/eventfd, `signal_stream` enqueue, `SpscRing::push`, `_exit`. Allocation, locks, `$await`, logging, `Backtrace::capture` with symbolication and any `$std` call not marked `COMPUTE`+`@async_signal_safe` are rejected at compile time inside `@signal_top_half` functions (`ERR_ERRORS_NOT_ASYNC_SIGNAL_SAFE` in `$dev` runtime checks).
+
+## 7.2 Signals as Events: `signal_stream` and `install_fault_handler`
+
+> **PENDING CONVENTION (R2-C1-06)**: Hyper-Async programs must not run application code inside asynchronous signal handlers. C `signal`/`sigaction`, C++ `std::signal`, Java `sun.misc.Signal`/shutdown hooks, Python `signal.signal`, Rust `signal-hook`/`tokio::signal` all expose handler registration. Proposed Vetra form: the runtime owns the OS handler (a minimal top half that sets a bit in a `sig_atomic` mask and wakes the `$tc`), and user code receives signals as a stream consumed by a normal `$routine`.
+
+```vetra
+$fn:"signal_stream"(SignalKind kind) -> Result[Receiver[SignalKind], ErrorsLibError];     # coalescing stream: a burst of identical signals yields one event (POSIX semantics for standard signals)
+$fn:"signal_set"(&[SignalKind] kinds) -> Result[Receiver[SignalKind], ErrorsLibError];
+$fn:"raise_signal"(SignalKind kind) -> Result[$void, ErrorsLibError];                     # raise(3)
+$fn:"block_signals"(&[SignalKind] kinds) -> SignalMaskGuard;                               # pthread_sigmask scope guard
+$fn:"install_fault_handler"(i32 fd) -> Result[$void, ErrorsLibError];                      # Python faulthandler: on SIGSEGV/SIGFPE/SIGABRT/SIGBUS/SIGILL dump all routine backtraces to fd, then abort
+$fn:"ignore_signal"(SignalKind kind) -> Result[$void, ErrorsLibError];                     # SIG_IGN (SIGPIPE is ignored by default)
+$fn:"restore_default_signal"(SignalKind kind) -> Result[$void, ErrorsLibError];            # SIG_DFL
+```
+
+- `signal_stream` is `COMPUTE` to create and `ASYNC` to consume (`await rx.recv()`); the top half is the only `SYNC-GATE`: it does an atomic OR into the pending mask and writes one byte to the runtime's wake pipe (or `signalfd`/`eventfd` on Linux, `kqueue EVFILT_SIGNAL` on BSD/macOS).
+- Fault signals (`SIGSEGV`, `SIGBUS`, `SIGFPE`, `SIGILL`) are *synchronous traps*: they are never delivered as stream events; they go through `run_in_trap_guard` / the `$panic` path (Section 7 table) because the faulting instruction must be handled on the faulting stack.
+- `SA_RESTART` semantics are irrelevant: blocking syscalls are not issued on routine stacks (the runtime uses non-blocking/async I/O), so `EINTR` appears only at FFI edges, where the shim retries transparently.
+- Cooperative shutdown idiom: `SIGINT`/`SIGTERM` stream -> `CancelSource::cancel()` -> structured teardown with `$defer`.
+
+```vetra
+$async $fn:"run_until_shutdown"(CancelSource cancel) -> Result[$void, AnyError] {
+    $var: Receiver[SignalKind] term <- signal_set(&[SignalKind::Interrupt, SignalKind::Terminate]).map_err(AnyError::new)?;
+    $var: SignalKind got <- await term.recv(Option::None, Option::None).map_err(AnyError::new)?;
+    $std::io::eprintln("shutdown requested by signal {got as u16}");
+    cancel.cancel();
+    $ret Ok($void);
+}
+```
 
 ---
 
@@ -665,7 +1283,7 @@ $fn:"install_alt_stack"(usize bytes) -> Result[void, SystemError];
 
 Large-scale systems running thousands of `$routine`, `$micro_routine`, and `$nano_routine` tasks require structured fault containment, backoff retries, circuit breaking, and speculative pipeline rollback.
 
-## 1. Concurrency, Channels & Speculative `$rob` Fault Isolation
+## 8.1 Concurrency, Channels & Speculative `$rob` Fault Isolation
 
 - **Channel Faults (`ChannelError`)**: `Closed`, `Full`, `Empty`, `Disconnected`, `Poisoned(PanicPayload)`.
 - **Speculative `$rob` Exception Squashing**: In `$pipelining: parallel` superscalar pipelines, exceptions raised during speculative execution never crash sibling lanes; the fault bit travels in the `$rob` slot and executes `$flush(stages: ["IF", "ID", "EX", "MEM"], rob: &active_rob)` only upon in-order head retirement.
@@ -696,7 +1314,7 @@ $struct: DeadLetterEnvelope {
 }
 ```
 
-## 2. Retry Backoff, Jitter, Circuit Breaker & Bulkhead Primitives
+## 8.2 Retry Backoff, Jitter, Circuit Breaker & Bulkhead Primitives
 
 ```vetra
 $enum: BackoffKind : uint8 {
@@ -735,9 +1353,9 @@ $struct: CircuitBreaker {
     $field: atomic uint64 opened_at_ns;
 
     $fn:"new"(CircuitBreakerConfig cfg) -> CircuitBreaker;
-    $fn:"call"[T, E: Error, F](mut &self, F op) -> Result[T, AnyError];
-    $fn:"trip_open"(mut &self) -> void;
-    $fn:"reset"(mut &self) -> void;
+    $fn:"call"[T, E: Error, F](&mut self, F op) -> Result[T, AnyError];
+    $fn:"trip_open"(&mut self) -> void;
+    $fn:"reset"(&mut self) -> void;
 }
 
 $struct: BulkheadGuard {
@@ -745,6 +1363,122 @@ $struct: BulkheadGuard {
     $fn:"acquire"(&self, uint64 timeout_ms) -> Result[BulkheadPermit, TimeoutError];
 }
 ```
+
+## 8.3 Resilience Library: Retry, Backoff Maths, Circuit Breaker, Bulkhead, Rate Limiter, Hedge, Fallback, Supervisor
+
+The resilience types return typed `ResilienceError` conditions wrapped in `AnyError` (downcast with `downcast_ref[ResilienceError]`); slot `E14140..E14159` (registry request `R2-C1-01`):
+
+```vetra
+@error_band("E14140..E14159")
+$enum: ResilienceError : uint16 {
+    ERR_RESILIENCE_CIRCUIT_OPEN     = 14140,
+    ERR_RESILIENCE_BULKHEAD_FULL    = 14141,
+    ERR_RESILIENCE_RETRY_EXHAUSTED  = 14142,
+    ERR_RESILIENCE_TIMEOUT          = 14143,
+    ERR_RESILIENCE_RATE_LIMITED     = 14144,
+    ERR_RESILIENCE_SHUTTING_DOWN    = 14145,
+    ERR_RESILIENCE_HEDGE_ALL_FAILED = 14146,
+    ERR_RESILIENCE_CANCELLED        = 14147,
+    ERR_RESILIENCE_FALLBACK_FAILED  = 14148,
+    ERR_RESILIENCE_BUDGET_EXCEEDED  = 14149     # retry budget (retries / requests) exceeded
+}
+```
+
+**Backoff and jitter formulas** (attempt index `n` starts at `0` for the first retry, `cap = max_delay_ms`, `base = base_delay_ms`):
+
+| `BackoffKind` | Raw delay `d(n)` |
+| :--- | :--- |
+| `FixedDelay` | `base` |
+| `LinearBackoff` | `base * (n + 1)` |
+| `ExponentialBackoff` | `base * 2^n` (computed with saturating shifts) |
+
+| `JitterKind` | Applied delay (`d = min(cap, raw)`) |
+| :--- | :--- |
+| `NoJitter` | `d` |
+| `FullJitter` | `uniform(0, d)` (AWS Architecture Blog "Exponential Backoff and Jitter") |
+| `EqualJitter` | `d/2 + uniform(0, d/2)` |
+| `DecorrelatedJitter` | `min(cap, uniform(base, prev_sleep * 3))` |
+
+```vetra
+$impl: RetryPolicy {
+    $fn:"execute"[T, F](&self, F op, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];
+    # ASYNC. Retries only while the error's `is_transient()` is true (or `retry_if` says so), up to max_attempts, sleeping per the table above with `$std::time::sleep`
+    # (never blocking a thread). Exhaustion returns ERR_RESILIENCE_RETRY_EXHAUSTED with the last error as `source()`. Non-transient errors return immediately and unchanged.
+    $fn:"with_retry_if"[P](self, P pred) -> RetryPolicy;
+    $fn:"with_budget"(self, RetryBudget b) -> RetryPolicy;
+    $fn:"delay_for"(&self, u32 attempt, u64 prev_sleep_ms) -> Duration;     # pure; used by tests and the $@ Retry decorator
+}
+
+$struct: RetryBudget {                                  # token bucket limiting retry amplification (Finagle/gRPC retry budget)
+    $field: f32 ratio;                                  # permitted retries per original request, e.g. 0.2
+    $field: u32 min_per_sec;                            # floor so cold services can retry
+}
+```
+
+- **Circuit breaker**: closed -> open when `consecutive_failures >= failure_threshold` (or the failure rate in a sliding window of `window_size` calls exceeds `failure_rate`); open fails fast with `ERR_RESILIENCE_CIRCUIT_OPEN` until `open_cooldown_ms`; half-open admits at most `half_open_permits` probes, closing after `half_open_success_threshold` successes and re-opening on the first probe failure. All transitions are single atomic CAS on the packed state word `{state:2, counters:30, opened_at:32}`; `call` is `ASYNC` only because it awaits the wrapped operation.
+- **Bulkhead**:
+
+```vetra
+$impl: BulkheadGuard {
+    $fn:"new"(u32 max_concurrent, u32 max_queue) -> BulkheadGuard;
+    $fn:"acquire"(&self, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[BulkheadPermit, AnyError]];   # ASYNC; ERR_RESILIENCE_BULKHEAD_FULL when the wait queue is also full
+    $fn:"try_acquire"(&self) -> Option[BulkheadPermit];     # COMPUTE
+    $fn:"available"(&self) -> u32;
+}
+$impl: BulkheadPermit { $fn:"drop"(&mut self) -> $void; }   # RAII: releases the slot, wakes the next waiter FIFO
+
+$struct: RateLimiter {                                      # GCRA / token bucket
+    $field: u64 rate_per_sec;
+    $field: u64 burst;
+    $fn:"new"(u64 rate_per_sec, u64 burst) -> RateLimiter;
+    $fn:"try_acquire"(&self, u64 permits) -> Result[$void, Duration];                       # Err(wait) says when to retry; COMPUTE, lock-free (one CAS on the theoretical arrival time)
+    $fn:"acquire"(&self, u64 permits, Option[Deadline] deadline <- Option::None, Option[CancelToken] cancel <- Option::None) -> $handle[Result[$void, AnyError]];   # ASYNC: sleeps exactly the missing time
+}
+
+$struct: Hedge {                                            # tail-latency hedged request (Dean & Barroso, "The Tail at Scale")
+    $field: Duration delay;                                 # start the 2nd attempt after this long without a result (typically p95)
+    $field: u32 max_extra;                                  # extra concurrent attempts
+    $fn:"run"[T, F](&self, F op, Option[CancelToken] cancel <- Option::None) -> $handle[Result[T, AnyError]];   # first success wins, others are cancelled; all failed -> ERR_RESILIENCE_HEDGE_ALL_FAILED (ErrorGroup source)
+}
+
+$fn:"with_fallback"[T, F, G](F primary, G fallback) -> $handle[Result[T, AnyError]];       # runs fallback on Err; both failing -> ERR_RESILIENCE_FALLBACK_FAILED with an ErrorGroup
+```
+
+- **Supervisor** (language contract Section 6.4; names/keys are `PENDING R2-A3-18`):
+
+```vetra
+$struct: SupervisorSpec {
+    $field: SupervisionPolicy strategy;
+    $field: u32 max_restarts <- 5u;                          # default 5 per period
+    $field: Duration period <- Duration::from_secs(10u);     # default 10 s
+    $field: bool use_dlq <- true;
+}
+$fn:"supervise"[F](SupervisorSpec spec, F child_factory) -> $handle[Result[$void, AnyError]];   # ASYNC; exceeding max_restarts within period escalates to the parent; at the root the process ends with exit 101
+```
+
+## 8.4 Errors Across `$handle[T]` and `JoinError`
+
+> **PENDING CONVENTION (R2-A3-19)**: `JoinError`, `h.cancel()`, `timeout`, and `$shared_handle` are proposed names for the handle-lifecycle surface (language contract Section 6.3).
+
+```vetra
+@error_band("E14160..E14179")
+$enum: JoinError {
+    Panicked(PanicPayload),
+    Cancelled,
+    TimedOut
+}
+
+$impl: Error for JoinError {
+    $fn:"message"(&self) -> String;
+    $fn:"is_transient"(&self) -> bool { $ret matches(self, JoinError::TimedOut); }
+}
+
+$fn:"join_all"[T, E](Vec[$handle[Result[T, E]]] hs) -> $handle[Vec[Result[T, E]]];          # ASYNC fan-in; completion order irrelevant, results in input order
+$fn:"select_any"[T](Vec[$handle[T]] hs) -> $handle[(usize, T)];                             # first completion wins; losers are cancelled
+```
+
+- A panicking `$async $fn` yields `Err(JoinError::Panicked(payload))` to its awaiter; siblings continue (language contract Section 6.1). `JoinError` implements `Error`; `into_panic()` rethrows with `resume_unwind`. Use `collect_all` on the result vector to turn many failures into one `ErrorGroup` (Section 2.4).
+- A dropped `$handle` holding an `Err` is reported once as an `unawaited_error` run-time warning (Section 9.3).
 
 ---
 
@@ -769,7 +1503,7 @@ Built natively via `$std::decorators` flat hooks (`$on_error`, `$finally`, `$aro
 $dec: Retry($max_attempts: uint32 = 3, $base_ms: uint64 = 50) {
     $around: {
         uint32 attempt = 0;
-        loop {
+        while (true) {
             $try {
                 $ret $proceed();
             } $catch (Exception e) {
@@ -794,13 +1528,57 @@ $struct: FaultInjector {
 }
 ```
 
+## 9.1 Additional Resilience Decorators and Composition Order
+
+| Decorator | Signature / Parameters | Compile-Time Transformation |
+| :-- | :-- | :-- |
+| **`$@ Fallback(fn)`** | `$@ Fallback(default_profile)` | wraps the call with `with_fallback`; `fn` must have the same signature |
+| **`$@ RateLimit(limiter)`** | `$@ RateLimit(&api_limiter)` | `await limiter.acquire(1)` before the body (`ERR_RESILIENCE_RATE_LIMITED` on deadline) |
+| **`$@ Bulkhead(guard)`** | `$@ Bulkhead(&db_pool_guard)` | acquires a permit for the duration of the call (RAII) |
+| **`$@ Hedge(delay_ms)`** | `$@ Hedge(80)` | runs `Hedge::run` (idempotent operations only; lint `L_HEDGE_NON_IDEMPOTENT`) |
+| **`$@ Idempotent`** | marker | asserts retry/hedge safety; required by `$@ Retry`/`$@ Hedge` on functions with side effects |
+
+- **Composition order** (outermost first, as written top to bottom): `$@ Timeout` > `$@ Retry` > `$@ CircuitBreaker` > `$@ Bulkhead` > `$@ RateLimit` > body. The compiler warns (`L_DECORATOR_ORDER`) when `Retry` is placed *inside* `CircuitBreaker` (retries would count as separate failures) or `Timeout` inside `Retry` (each attempt gets the full timeout).
+- Decorator state shared across calls (the breaker, the limiter) is `Shared` and atomic; decorators add no synchronous gate.
+- The `$dec: Retry` example below is **illustrative**: production code uses `RetryPolicy::execute`, which sleeps with `$std::time::sleep` (ASYNC) and honours `Deadline`/`CancelToken`.
+
+## 9.2 Test Doubles and Fault Injection Details
+
+```vetra
+$impl: FaultInjector {
+    $fn:"arm_after"(&self, str fault_site, u32 calls, AnyError err) -> $void;          # fail on the Nth call
+    $fn:"arm_probability"(&self, str fault_site, f64 p, u64 seed, AnyError err) -> $void;   # deterministic with the seed
+    $fn:"hits"(&self, str fault_site) -> u64;
+}
+$fn:"assert_err_kind"[T, E: Error](Result[T, E] res, i32 expected_code) -> $void;       # compares registry codes, not messages
+$fn:"assert_transient"[T, E: Error](Result[T, E] res) -> $void;
+```
+
+- Fault sites are `$comptime` strings compiled in only with the build feature `fault-injection` (`ERR_ERRORS_FAULT_INJECTION_OFF` otherwise); the check `check_site` is one relaxed atomic load when disarmed.
+- Tests use `MockClock` ([`std-time-library.md`](std-time-library.md)) so backoff sleeps complete instantly and deterministically.
+
+## 9.3 Run-Time Warnings (`DiagnosticSeverity::Warn`)
+
+> **PENDING CONVENTION (R2-A3-17)**: the filter layer for run-time warnings is proposed in the language contract (Section 3.9).
+
+```vetra
+$enum: WarningCategory : uint8 { Deprecation = 0, Resource = 1, Runtime = 2, User = 3, Future = 4, Numerical = 5, UnawaitedError = 6 }
+
+$fn:"warn"(WarningCategory cat, String message, SourceLocation loc <- SourceLocation::current()) -> $void;      # ASYNC enqueue: never blocks the producer
+$fn:"set_warning_filter"(WarningAction action, Option[WarningCategory] cat, Option[str] message_regex) -> $void;  # priority-ordered list, prepended
+$fn:"catch_warnings"[R, F](F body) -> (R, Vec[DiagnosticReport]);                                              # collects instead of printing; restores filters on scope exit (also on panic)
+$enum: WarningAction : uint8 { Default = 0, Always = 1, Once = 2, Module = 3, Ignore = 4, Error = 5 }
+```
+
+- `Default` prints once per `(code, SourceLocation)` (lock-free hash set in `$tier2_dram`); `Error` promotes a warning to `Err`/`$panic`; CLI `--rt-warn <action>[:<category>]` and `VETRA_WARN` configure filters. A full per-routine ring drops the oldest entry and increments `warnings_dropped`.
+
 ---
 
 # 10. FORMAL STATE MACHINES (`$stmac`)
 
 - **Strict Invariant**: Every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
-## 1. Error Propagation & Two-Phase Unwind FSM (`error_propagation_and_unwind_fsm`)
+## 10.1 Error Propagation & Two-Phase Unwind FSM (`error_propagation_and_unwind_fsm`)
 
 ```vetra
 $struct: $state_err_normal_exec     { $id: 0; $name: "ERR_ZERO_COST_NORMAL"; }
@@ -834,7 +1612,7 @@ $stmac: ($name <- "error_propagation_and_unwind_fsm"; $model <- "finite-state-ma
 }
 ```
 
-## 2. Circuit Breaker Resilience FSM (`circuit_breaker_fault_fsm`)
+## 10.2 Circuit Breaker Resilience FSM (`circuit_breaker_fault_fsm`)
 
 ```vetra
 $struct: $state_cb_closed    { $id: 0; $name: "CB_CLOSED_HEALTHY"; $failure_cnt: uint32; }
@@ -859,7 +1637,7 @@ $stmac: ($name <- "circuit_breaker_fault_fsm"; $model <- "finite-state-machines"
 }
 ```
 
-## 3. Worker Pool Supervisor Recovery FSM (`supervisor_worker_recovery_fsm`)
+## 10.3 Worker Pool Supervisor Recovery FSM (`supervisor_worker_recovery_fsm`)
 
 ```vetra
 $struct: $state_sup_healthy   { $id: 0; $name: "SUP_WORKER_HEALTHY"; }
@@ -889,6 +1667,39 @@ $stmac: ($name <- "supervisor_worker_recovery_fsm"; $model <- "finite-state-mach
 }
 ```
 
+## 10.4 Retry Policy FSM (`retry_policy_fsm`)
+
+```vetra
+$struct: $state_retry_attempting { $id: 0; $name: "RETRY_ATTEMPTING"; $attempt: uint32; }
+$struct: $state_retry_backoff    { $id: 1; $name: "RETRY_BACKOFF_SLEEP"; $delay_ms: uint64; }
+$struct: $state_retry_succeeded  { $id: 2; $name: "RETRY_SUCCEEDED"; }
+$struct: $state_retry_exhausted  { $id: 3; $name: "RETRY_EXHAUSTED"; }
+$struct: $state_retry_aborted    { $id: 4; $name: "RETRY_ABORTED_NON_TRANSIENT_OR_CANCELLED"; }
+
+$stmac: ($name <- "retry_policy_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_retry_attempting;
+
+    $transition: ($from <- &$state_retry_attempting, $to <- &$state_retry_succeeded, $guard <- (op_returned_ok == true)) {
+        $current_state <- &$state_retry_succeeded;
+    }
+    $transition: ($from <- &$state_retry_attempting, $to <- &$state_retry_backoff, $guard <- (op_failed_transient == true && attempts_left > 0 && budget_ok == true)) {
+        $current_state <- &$state_retry_backoff;
+    }
+    $transition: ($from <- &$state_retry_backoff, $to <- &$state_retry_attempting, $guard <- (sleep_elapsed == true)) {
+        $current_state <- &$state_retry_attempting;
+    }
+    $transition: ($from <- &$state_retry_attempting, $to <- &$state_retry_exhausted, $guard <- (op_failed_transient == true && (attempts_left == 0 || budget_ok == false))) {
+        $current_state <- &$state_retry_exhausted;
+    }
+    $transition: ($from <- &$state_retry_attempting, $to <- &$state_retry_aborted, $guard <- (op_failed_permanent == true || cancelled == true)) {
+        $current_state <- &$state_retry_aborted;
+    }
+    $transition: ($from <- &$state_retry_backoff, $to <- &$state_retry_aborted, $guard <- (cancelled == true || deadline_expired == true)) {
+        $current_state <- &$state_retry_aborted;
+    }
+}
+```
+
 ---
 
 # 11. COMPLETE EXPORT DECLARATIONS (`$export`)
@@ -897,13 +1708,13 @@ Exports every type, exception class, trait, enum, function, `$@` decorator, cust
 
 ```vetra
 $export: {
-    $enum:   { DiagnosticSeverity, BacktraceStatus, Infallible, Option, Result, Expected, Errc, VmemErrc, ScopeExitTrigger, SignalKind, SupervisionPolicy, ChannelError, BackoffKind, JitterKind },
-    $trait:  { Error, FromError },
-    $struct: { SourceLocation, SourceSpan, SymbolInfo, StackFrame, Backtrace, FixItSuggestion, DiagnosticReport, AnyError, ErrorChain, WithContext, Unexpected, ExceptionPtr, ErrorCode, ErrorCondition, ScopeGuard, PanicPayload, PanicInfo, DeadLetterEnvelope, RetryPolicy, CircuitBreakerConfig, CircuitBreaker, BulkheadGuard, CustomErrorBuilder, FaultInjector, ShardQueryError, PaymentDeclinedError, NonParametricContainerError, PplStaticViolationError, GradientPathCutError, PplMlDlCollisionError, UnfrozenMlInPplError, GradientOverflowNanError, SyntheticGradDivergenceError, UnsupportedAlgorithm, InvalidTag, InvalidSignature, InvalidToken, InvalidKey, InvalidUnwrap, AlreadyFinalized, AlreadyUpdated, NotYetFinalized, X509VerificationError, InternalError, SSLError, SSLZeroReturnError, SSLWantReadError, SSLWantWriteError, SSLSyscallError, SSLEOFError, SSLCertVerificationError, CertificateError, OpenSslError, WantX509LookupError, X509StoreContextError, ExtensionNotFound, AttributeNotFound, DuplicateExtension, UnsupportedGeneralNameType, RequestException, HttpStatusError, TooManyRedirects, CurlFingerprintError, WebDriverException, TimeoutException, NoSuchElementException, StaleElementReferenceException, PlaywrightError, PlaywrightTimeoutError, DropItem, IgnoreRequest, CrawlError, SocketTimeoutError, ScapyInterfaceError, SSHException, AuthenticationException, NetmikoTimeoutException, NapalmMergeConfigException, NetconfRpcError, DbWarning, DbError, DbInterfaceError, DbDatabaseError, DbDataError, DbOperationalError, DbIntegrityError, DbInternalError, DbProgrammingError, DbNotSupportedError, StaleDataError, NoResultFound, MultipleResultsFound, ObjectDeletedError, PyMongoError, BulkWriteError, DuplicateKeyError, RedisError, WatchError, RedisLockError, CassandraNoHostAvailable, Neo4jError, GraphError, NetworkXNoPath, NetworkXUnfeasible, NetworkXNoCycle, NodeNotFound, EdgeNotFound, AmbiguousSolution, CycleDetectedError, NegativeCycleError, TreeBalanceViolation, HeapUnderflowError, DisjointSetOutOfBounds, MerkleProofVerificationError, NonPlanarGraphError, GraphFormatParseError, TreeSerializationError, $state_err_normal_exec, $state_err_raised, $state_err_phase1_search, $state_err_phase2_cleanup, $state_err_caught_handled, $state_err_abort_terminate, $state_cb_closed, $state_cb_open, $state_cb_half_open, $state_sup_healthy, $state_sup_trapped, $state_sup_dlq_routed, $state_sup_restarted, $state_sup_escalated },
-    $obj:    { Exception, LedgerCommitException, QuorumLostException, BadException, NestedException, LogicError, InvalidArgument, DomainError, LengthError, OutOfRange, RuntimeError, RangeError, OverflowError, UnderflowError, SystemError, IoFailure, FilesystemError, FutureError, FormatError, RegexError, ArithmeticError, TimeoutError, CancelledError, BadAlloc, BadArrayNewLength, BadCast, BadTypeId, BadOptionalAccess, BadVariantAccess, BadAnyCast, BadFunctionCall, BadWeakPtr, ErrorCategory, HardwareFault, CustomErrorCategory },
-    $fn:     { try_collect, current_exception, rethrow_exception, make_exception_ptr, throw_with_nested, rethrow_if_nested, uncaught_exceptions, set_terminate, get_terminate, terminate, generic_category, system_category, iostream_category, future_category, vmem_category, net_category, make_error_code, make_error_condition, last_os_error, from_errno, from_win32_error, from_ntstatus, set_panic_hook, take_panic_hook, catch_unwind, run_in_trap_guard, install_alt_stack, assert_ok, assert_err, assert_throws, assert_panics },
-    $dec:    { NoThrow, Catch, Recover, Retry, CircuitBreaker, Timeout, MapError, Context, PanicToResult, DeriveError, ErrorCodePrefix },
-    $stmac:  { error_propagation_and_unwind_fsm, circuit_breaker_fault_fsm, supervisor_worker_recovery_fsm }
+    $enum:   { DiagnosticSeverity, BacktraceStatus, Infallible, Option, Result, Expected, Errc, VmemErrc, ScopeExitTrigger, SignalKind, SignalControlKind, SupervisionPolicy, ChannelError, BackoffKind, JitterKind, ErrorsLibError, ResilienceError, JoinError, TryLockFailure, WarningCategory, WarningAction },
+    $trait:  { Error, FromError, Termination, IsErrorCodeEnum },
+    $struct: { SourceLocation, SourceSpan, SymbolInfo, StackFrame, Backtrace, FixItSuggestion, DiagnosticReport, AnyError, ErrorChain, WithContext, ErrorGroup, Unexpected, ExceptionPtr, ErrorCode, ErrorCondition, ScopeGuard, PanicPayload, PanicInfo, AssertUnwindSafe, PoisonError, ExitCode, DeadLetterEnvelope, RetryPolicy, RetryBudget, CircuitBreakerConfig, CircuitBreaker, BulkheadGuard, BulkheadPermit, RateLimiter, Hedge, SupervisorSpec, CustomErrorBuilder, FaultInjector, ShardQueryError, PaymentDeclinedError, NonParametricContainerError, PplStaticViolationError, GradientPathCutError, PplMlDlCollisionError, UnfrozenMlInPplError, GradientOverflowNanError, SyntheticGradDivergenceError, UnsupportedAlgorithm, InvalidTag, InvalidSignature, InvalidToken, InvalidKey, InvalidUnwrap, AlreadyFinalized, AlreadyUpdated, NotYetFinalized, X509VerificationError, InternalError, SSLError, SSLZeroReturnError, SSLWantReadError, SSLWantWriteError, SSLSyscallError, SSLEOFError, SSLCertVerificationError, CertificateError, OpenSslError, WantX509LookupError, X509StoreContextError, ExtensionNotFound, AttributeNotFound, DuplicateExtension, UnsupportedGeneralNameType, RequestException, HttpStatusError, TooManyRedirects, CurlFingerprintError, WebDriverException, TimeoutException, NoSuchElementException, StaleElementReferenceException, PlaywrightError, PlaywrightTimeoutError, DropItem, IgnoreRequest, CrawlError, SocketTimeoutError, ScapyInterfaceError, SSHException, AuthenticationException, NetmikoTimeoutException, NapalmMergeConfigException, NetconfRpcError, DbWarning, DbError, DbInterfaceError, DbDatabaseError, DbDataError, DbOperationalError, DbIntegrityError, DbInternalError, DbProgrammingError, DbNotSupportedError, StaleDataError, NoResultFound, MultipleResultsFound, ObjectDeletedError, PyMongoError, BulkWriteError, DuplicateKeyError, RedisError, WatchError, RedisLockError, CassandraNoHostAvailable, Neo4jError, GraphError, NetworkXNoPath, NetworkXUnfeasible, NetworkXNoCycle, NodeNotFound, EdgeNotFound, AmbiguousSolution, CycleDetectedError, NegativeCycleError, TreeBalanceViolation, HeapUnderflowError, DisjointSetOutOfBounds, MerkleProofVerificationError, NonPlanarGraphError, GraphFormatParseError, TreeSerializationError, InvalidVectorError, VectorCollisionError, PrivilegeViolationError, IrqMaskTimeoutError, DoubleFaultTrap, SpuriousInterruptError, InterruptStormError, NonMaskableFault, IsrReentrancyViolation, IsrHeapAllocForbidden, ControllerNotInitialized, InterruptStackOverflow, InterruptHandlerPanic, SoftIrqQueueFull, NestedExceptionTrap, EoiSequenceError, AffinityInvalidError, HardwareIrqFault, StaleAddrRefError, IllegalRelocatedAccessError, AddrTransMissError, CompactionOomExhaustedError, ElasticRouteSaturatedError, ForbiddenVetraGotAccessError, ForbiddenPhysicalAddressError, GotEpochExpiredError, CatastrophicVmemFallbackError, HostSingletonCollisionError, ClonePoolExhaustedOrFaultError, HardwareEccUncorrectableError, CatastrophicShutdownCheckpointError, CheckpointRestoreCorruptOrIncompatibleError, FrozenSlabWriteFault, AllocatedSpaceViolationError, CheckpointQuotaExceededError, $state_err_normal_exec, $state_err_raised, $state_err_phase1_search, $state_err_phase2_cleanup, $state_err_caught_handled, $state_err_abort_terminate, $state_cb_closed, $state_cb_open, $state_cb_half_open, $state_sup_healthy, $state_sup_trapped, $state_sup_dlq_routed, $state_sup_restarted, $state_sup_escalated, $state_retry_attempting, $state_retry_backoff, $state_retry_succeeded, $state_retry_exhausted, $state_retry_aborted },
+    $obj:    { Exception, LedgerCommitException, QuorumLostException, BadException, NestedException, LogicError, InvalidArgument, DomainError, LengthError, OutOfRange, RuntimeError, RangeError, OverflowError, UnderflowError, SystemError, IoFailure, FilesystemError, FutureError, FormatError, RegexError, FlowchartParseError, ArithmeticError, TimeoutError, CancelledError, BadAlloc, BadArrayNewLength, BadCast, BadTypeId, BadOptionalAccess, BadVariantAccess, BadAnyCast, BadFunctionCall, BadWeakPtr, IllegalState, UnsupportedOperation, NotImplemented, KeyNotFound, ConcurrentModification, ParseError, DecodeError, EncodeError, AssertionFailure, LinkError, ExecutionError, InterruptedError, ConnectionError, StackOverflowFault, OutOfMemoryFault, ErrorCategory, HardwareFault, CustomErrorCategory },
+    $fn:     { try_collect, collect_all, partition_results, sequence, traverse, ensure, bail_msg, walk_stack, current_stack_depth, nested_exceptions, exception_to_any_error, any_error_to_exception, current_exception, rethrow_exception, make_exception_ptr, throw_with_nested, rethrow_if_nested, uncaught_exceptions, set_terminate, get_terminate, terminate, generic_category, system_category, iostream_category, future_category, vmem_category, net_category, make_error_code, make_error_condition, last_os_error, from_errno, from_win32_error, from_ntstatus, set_panic_hook, take_panic_hook, catch_unwind, panic_with, resume_unwind, panicking, panic_count, abort, exit_process, quick_exit_process, at_exit, run_in_trap_guard, install_alt_stack, signal_stream, signal_set, raise_signal, block_signals, install_fault_handler, ignore_signal, restore_default_signal, supervise, with_fallback, join_all, select_any, warn, set_warning_filter, catch_warnings, assert_ok, assert_err, assert_throws, assert_panics, assert_err_kind, assert_transient },
+    $dec:    { NoThrow, Catch, Recover, Retry, CircuitBreaker, Timeout, MapError, Context, PanicToResult, Fallback, RateLimit, Bulkhead, Hedge, Idempotent, DeriveError, ErrorCodePrefix },
+    $stmac:  { error_propagation_and_unwind_fsm, circuit_breaker_fault_fsm, supervisor_worker_recovery_fsm, retry_policy_fsm }
 }
 ```
 
@@ -913,7 +1724,7 @@ $export: {
 
 Production libraries and applications construct domain-specific errors and exceptions using five composable idioms plus builder utilities (`CustomErrorBuilder`, `CustomErrorCategory`, `$@ DeriveError`), all integrating automatically with `?`, `AnyError`, `$try`/`$catch`, and structured diagnostics.
 
-## 1. Custom Domain Error Enum + `$trait: FromError` (`?` Auto-Lifting)
+## 12.1 Custom Domain Error Enum + `$trait: FromError` (`?` Auto-Lifting)
 
 Ideal for libraries exposing fixed algebraic error sets with zero heap allocation and automatic `?` conversion from lower-level IO or storage errors:
 
@@ -944,13 +1755,13 @@ $impl: Error for AuthError {
 # Automatic `?` conversion from low-level ErrorCode -> AuthError
 $impl: FromError[ErrorCode] for AuthError {
     $fn:"from_err"(ErrorCode ec) -> AuthError {
-        if (ec.value() == Errc::TimedOut) { $ret AuthError::BackingStoreDown; }
+        if (ec.value() == (Errc::TimedOut as i32)) { $ret AuthError::BackingStoreDown; }
         $ret AuthError::InvalidCredentials;
     }
 }
 ```
 
-## 2. Rich Payload Struct Errors & Causal Wrapping (`CustomErrorBuilder`)
+## 12.2 Rich Payload Struct Errors & Causal Wrapping (`CustomErrorBuilder`)
 
 When callers need structured fields (`user_id`, `shard_id`, `retry_after_ms`) AND a preserved underlying `source` chain:
 
@@ -971,7 +1782,7 @@ $struct: ShardQueryError {
 }
 
 $impl: Error for ShardQueryError {
-    $fn:"code"(&self) -> i32 { $ret 7201; }
+    $fn:"code"(&self) -> i32 { $ret 60201; }          # example band E60200..E60219 (documentation block), never a library code
     $fn:"message"(&self) -> String {
         $ret format("Shard {} failed executing '{}'", self.shard_id, self.query_name);
     }
@@ -983,7 +1794,7 @@ $impl: Error for ShardQueryError {
 }
 ```
 
-## 3. Authoring Custom Subclassed Exceptions (`$cls` Inheritance & Nested Causes)
+## 12.3 Authoring Custom Subclassed Exceptions (`$cls` Inheritance & Nested Causes)
 
 Subclass `Exception`, `LogicError`, `RuntimeError`, or `SystemError` when consumers handle failures via `$try`/`$catch` polymorphism or cross-language C++ ABI boundaries:
 
@@ -1009,17 +1820,18 @@ $fn:"commit_block"(uint64 epoch) -> void {
     } $catch (TimeoutError t) {
         # Preserve original TimeoutError inside QuorumLostException
         throw_with_nested(QuorumLostException {
-            $message: "Consensus quorum timed out during commit";
-            $loc: SourceLocation::current();
-            $ledger_epoch: epoch;
-            $ack_count: 1;
-            $required_count: 3;
+            message: String::from("Consensus quorum timed out during commit"),
+            loc: SourceLocation::current(),
+            ledger_epoch: epoch,
+            tx_digest: String::new(),
+            ack_count: 1,
+            required_count: 3
         });
     }
 }
 ```
 
-## 4. Custom `ErrorCategory` Singleton (`CustomErrorCategory`)
+## 12.4 Custom `ErrorCategory` Singleton (`CustomErrorCategory`)
 
 Bind domain numeric error codes cleanly into `<system_error>` (`ErrorCode` / `ErrorCondition`) with static singleton address equality:
 
@@ -1031,12 +1843,12 @@ $cls: ($name <- "CustomErrorCategory"; $parent <- "ErrorCategory") {
     $method: "default_error_condition"(i32 code_val) -> ErrorCondition;
 }
 
-$global static CustomErrorCategory PAYMENT_CAT = CustomErrorCategory { $domain_name: "payment_gateway"; };
+$const: CustomErrorCategory PAYMENT_CAT <- CustomErrorCategory { domain_name: "payment_gateway" };   # one immutable .rodata singleton: address equality == category equality
 
 $fn:"payment_category"() -> &ErrorCategory { $ret &PAYMENT_CAT; }
 ```
 
-## 5. Declarative Boilerplate Generation (`$@ DeriveError`, `$@ ErrorCodePrefix`)
+## 12.5 Declarative Boilerplate Generation (`$@ DeriveError`, `$@ ErrorCodePrefix`)
 
 Generate `Error`, `DiagnosticReport`, `FromError`, and formatted messages automatically at compile time via `$std::decorators`:
 
@@ -1051,7 +1863,7 @@ $struct: PaymentDeclinedError {
 }
 ```
 
-## 6. End-to-End Multi-Layer Custom Error & Exception Translation Example
+## 12.6 End-to-End Multi-Layer Custom Error & Exception Translation Example
 
 Demonstrates crossing all three abstraction tiers safely in one cohesive flow (Storage `$vmem`/I/O -> Domain `Result[T, DomainError]` -> Boundary `QuorumLostException` / HTTP Diagnostic):
 
@@ -1071,26 +1883,54 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
             log_error("Root cause: ", inner.what());
         }
         $ret DiagnosticReport {
-            $error_id: "LEDGER_COMMIT_FAIL";
-            $severity: DiagnosticSeverity::Critical;
-            $headline: String::from(ex.what());
-            $primary_span: None;
-            $notes: Vec::from(["Epoch commit aborted safely with zero memory leaks"]);
-            $suggestions: Vec::new();
-            $backtrace: ex.backtrace().cloned();
+            error_id: "LEDGER_COMMIT_FAIL",
+            severity: DiagnosticSeverity::Critical,
+            headline: String::from(ex.what()),
+            primary_span: None,
+            notes: Vec::from(["Epoch commit aborted safely with zero memory leaks"]),
+            suggestions: Vec::new(),
+            backtrace: ex.backtrace().cloned()
         };
     }
     $ret DiagnosticReport {
-        $error_id: "OK";
-        $severity: DiagnosticSeverity::Info;
-        $headline: String::from("Committed");
-        $primary_span: None;
-        $notes: Vec::new();
-        $suggestions: Vec::new();
-        $backtrace: None;
+        error_id: "OK",
+        severity: DiagnosticSeverity::Info,
+        headline: String::from("Committed"),
+        primary_span: None,
+        notes: Vec::new(),
+        suggestions: Vec::new(),
+        backtrace: None
     };
 }
 ```
+
+## 12.7 `$@ DeriveError` Attribute Reference (thiserror / Java / Python Mapping)
+
+`$@ DeriveError(...)` accepts the following arguments (mirroring Rust `thiserror` attributes; all are `$comptime`):
+
+| Argument | Applies to | Effect | `thiserror` analogue |
+| :--- | :--- | :--- | :--- |
+| `display: "text {field}"` | struct / enum variant | generates `message()`; `{field}` and `{0}` interpolate fields | `#[error("...")]` |
+| `from: Type` (field attribute `@from`) | field | generates `$impl: FromError[Type] for Self`, making `?` lift automatically; also sets `source` | `#[from]` |
+| `source: field` (field attribute `@source`) | field | `source()` returns that field | `#[source]` |
+| `transparent` | newtype variant | `message()` and `source()` forward to the inner error | `#[error(transparent)]` |
+| `transient_if: "expr"` | type | `is_transient()` evaluates the `$comptime`-checked predicate | n/a |
+| `code: N` / `code_from: field` | variant | explicit registry code (must lie in the enum's band) | n/a |
+| `category: path` | type | sets `category()` | n/a |
+| `backtrace` (field attribute `@backtrace`) | field of type `Backtrace` | `backtrace()` returns it | `#[backtrace]` |
+
+- Derived output is plain `$impl: Error for T { ... }`; it contains no run-time reflection. Errors for `E1100`-family band violations are reported at the derive site.
+- Java mapping: `new Exception(msg, cause)` = `display` + `@source`; `@Data class X extends Exception` = `$@ DeriveError` on a `$struct`. Python mapping: `class X(Exception)` with `__init__`/`__str__` = `$@ DeriveError(display: ...)`; `raise X(...) from e` = `@source`/`@from`.
+
+## 12.8 Checklist for Library Error Design
+
+1. One `$enum: <Lib>Error : uint16` per library with `@error_band` taken from the registry; variants `ERR_<LIB>_<REASON>`; document every variant's *trigger*, *recovery* and `is_transient`.
+2. Never reuse a numeric code for a second meaning; add variants at the end of the band; retired variants keep their numbers (stable ABI).
+3. Implement `FromError` for every lower-level error you wrap; do not stringify causes (`source()` keeps the chain).
+4. Keep messages lower-case sentence fragments without the code; the code is printed by the formatter.
+5. Expected-failure APIs return `Result`; accessors on invariant violation `$panic`; blocking-looking APIs are `ASYNC` and accept the trailing `deadline`/`cancel` parameters.
+6. Provide `is_transient()` honestly: `RetryPolicy` trusts it.
+7. Add `$test` cases asserting `code()` values (compatibility surface) and that `Err` values are `Send`.
 
 ---
 
@@ -1108,9 +1948,10 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
 | **HTTP, Scraping & NetOps** | `E7201..E7220` | `RequestException`, `HttpStatusError`, `TooManyRedirects`, `CurlFingerprintError`, `WebDriverException`, `TimeoutException`, `NoSuchElementException`, `StaleElementReferenceException`, `PlaywrightError`, `PlaywrightTimeoutError`, `DropItem`, `IgnoreRequest`, `CrawlError`, `SocketTimeoutError`, `ScapyInterfaceError`, `SSHException`, `AuthenticationException`, `NetmikoTimeoutException`, `NapalmMergeConfigException`, `NetconfRpcError` | Pool/timeout/fingerprint backoff, Playwright/Selenium locator retry, Scrapy item drop & SSH/NAPALM rollback (`$std::http` / `$std::browser` / `$std::net` / `$std::net::automation`) |
 | **Database, ORM & NoSQL** | `E8001..E8022` | `DbWarning`, `DbError`, `DbInterfaceError`, `DbDatabaseError`, `DbDataError`, `DbOperationalError`, `DbIntegrityError`, `DbInternalError`, `DbProgrammingError`, `DbNotSupportedError`, `StaleDataError`, `NoResultFound`, `MultipleResultsFound`, `ObjectDeletedError`, `PyMongoError`, `BulkWriteError`, `DuplicateKeyError`, `RedisError`, `WatchError`, `RedisLockError`, `CassandraNoHostAvailable`, `Neo4jError` | PEP 249 DB-API rollback, SQLAlchemy/ORM optimistic version conflict check, & Mongo/Redis/Cassandra/Neo4j transient retry (`$std::db` / `$std::sqlalchemy` / `$std::orm` / `$std::nosql`) |
 | **Graphs, Trees & Formats** | `E8101..E8116` | `GraphError`, `NetworkXNoPath`, `NetworkXUnfeasible`, `NetworkXNoCycle`, `NodeNotFound`, `EdgeNotFound`, `AmbiguousSolution`, `CycleDetectedError`, `NegativeCycleError`, `TreeBalanceViolation`, `HeapUnderflowError`, `DisjointSetOutOfBounds`, `MerkleProofVerificationError`, `NonPlanarGraphError`, `GraphFormatParseError`, `TreeSerializationError` | Cycle/path/flow feasibility guard, AVL/RB/Merkle/Kuratowski invariant checks, & `.vgr`/GraphML/DOT/Newick parse error recovery (`$std::graph` / `$std::tree`) |
+| **Library, resilience & std overflow** | `E14100..E14199` (reserved overflow range) | `UtilError`, `ErrorsLibError`, `ResilienceError`, `JoinError`; the core-std block `E13000..E13999` is exhausted | Typed `Result`, wrapped in `AnyError` at API boundaries | `ERR_<LIB>_*` symbolic variants; `$@ Retry` honours `is_transient()` |
 | **Hardware Trap / Panic**        | `E5000..E5999` + `E8200..E8299` + `E9700..E9899` | Two-phase CFI unwind or `$Supervisor` DLQ                                                                                                                                                                                                                                                                                 | Isolated per `$routine` worker                                                                                                                                                              |
 
-## 7. Parametric Training Container, `$ppl`, Hybrid ML+DL & Weights Update Error Definitions (`E6001..E6007`)
+## 13.1 Parametric Training Container, `$ppl`, Hybrid ML+DL & Weights Update Error Definitions (`E6001..E6007`)
 
 ```vetra
 $struct: NonParametricContainerError   { u32 code <- 6001u; str error_id <- "E6001"; str container_kind; str symbol_name; str message; }
@@ -1122,7 +1963,7 @@ $struct: GradientOverflowNanError      { u32 code <- 6006u; str error_id <- "E60
 $struct: SyntheticGradDivergenceError  { u32 code <- 6007u; str error_id <- "E6007"; str critic_stage_id; float64 critic_mse; str message; }
 ```
 
-## 8. Cryptographic & X.509 Verification Error Definitions (`E7001..E7011`, PyCA Parity)
+## 13.2 Cryptographic & X.509 Verification Error Definitions (`E7001..E7011`, PyCA Parity)
 
 ```vetra
 $struct: UnsupportedAlgorithm  { u32 code <- 7001u; str error_id <- "E7001"; str reason; str message; }
@@ -1138,7 +1979,7 @@ $struct: X509VerificationError { u32 code <- 7010u; str error_id <- "E7010"; str
 $struct: InternalError         { u32 code <- 7011u; str error_id <- "E7011"; str message; }
 ```
 
-## 9. SSL/TLS, `pyOpenSSL` & X.509 Extension Error Definitions (`E7101..E7115`)
+## 13.3 SSL/TLS, `pyOpenSSL` & X.509 Extension Error Definitions (`E7101..E7115`)
 
 ```vetra
 $struct: SSLError                   { u32 code <- 7101u; str error_id <- "E7101"; str library; str reason; str message; }
@@ -1158,7 +1999,7 @@ $struct: DuplicateExtension         { u32 code <- 7114u; str error_id <- "E7114"
 $struct: UnsupportedGeneralNameType { u32 code <- 7115u; str error_id <- "E7115"; str name_type; str message; }
 ```
 
-## 10. HTTP Clients, Browser Automation, Crawling & Network Automation Error Definitions (`E7201..E7220`)
+## 13.4 HTTP Clients, Browser Automation, Crawling & Network Automation Error Definitions (`E7201..E7220`)
 
 ```vetra
 $struct: RequestException             { u32 code <- 7201u; str error_id <- "E7201"; str url; str method; str message; }
@@ -1183,7 +2024,7 @@ $struct: NapalmMergeConfigException   { u32 code <- 7219u; str error_id <- "E721
 $struct: NetconfRpcError              { u32 code <- 7220u; str error_id <- "E7220"; str error_tag; str error_path; str message; }
 ```
 
-## 11. Database, PEP 249 DB-API 2.0, ORM/ODM & NoSQL Driver Error Definitions (`E8001..E8022`)
+## 13.5 Database, PEP 249 DB-API 2.0, ORM/ODM & NoSQL Driver Error Definitions (`E8001..E8022`)
 
 ```vetra
 $struct: DbWarning                    { u32 code <- 8001u; str error_id <- "E8001"; str driver; str message; }
@@ -1210,7 +2051,7 @@ $struct: CassandraNoHostAvailable     { u32 code <- 8021u; str error_id <- "E802
 $struct: Neo4jError                   { u32 code <- 8022u; str error_id <- "E8022"; str neo4j_code; str cypher; str message; }
 ```
 
-## 12. Graphs, Trees, Constraints & Store Format Error Definitions (`E8101..E8116`)
+## 13.6 Graphs, Trees, Constraints & Store Format Error Definitions (`E8101..E8116`)
 
 ```vetra
 $struct: GraphError                   { u32 code <- 8101u; str error_id <- "E8101"; str graph_name; str message; }
@@ -1231,7 +2072,7 @@ $struct: GraphFormatParseError        { u32 code <- 8115u; str error_id <- "E811
 $struct: TreeSerializationError       { u32 code <- 8116u; str error_id <- "E8116"; str format_name; str message; }
 ```
 
-## 13. Hardware, Software & Programmable Interrupt Error Definitions (`E8201..E8218`)
+## 13.7 Hardware, Software & Programmable Interrupt Error Definitions (`E8201..E8218`)
 
 See [`std-interrupts-library.md`](../systems/std-interrupts-library.md) (`$std::interrupts::errors`) for full CPU vector-to-`HardwareFault` dispatch tables, `IsrErrorBridge`, and `InterruptStormBreaker`:
 
@@ -1256,7 +2097,7 @@ $struct: AffinityInvalidError      { u32 code <- 8217u; str error_id <- "E8217";
 $struct: HardwareIrqFault          { u32 code <- 8218u; str error_id <- "E8218"; u32 vector_id; u64 raw_status; str message; }
 ```
 
-## 14. Unified Virtual Memory Compaction, `__vetragot__` Security, Host Singleton, Clone Scaling, ECC & Checkpoint Errors (`E8301..E8317`)
+# 14. UNIFIED VIRTUAL MEMORY COMPACTION, `__vetragot__` SECURITY, HOST SINGLETON, CLONE SCALING, ECC & CHECKPOINT ERROR DEFINITIONS (`E8301..E8317`)
 
 Triggered when `__stackpointer__` compaction, sealed `__vetragot__` periodic offset guards, `__addr_trans_table__` translation, `__addr_ref_table__` epoch/validity checks, `$tc` elastic `CPU ↔ GPU` / `RAM/VRAM ↔ Storage` routing, host/VPS singleton `$vmem` lease protection, async subsystem clone scaling, hardware bit-flip/ECC failover, catastrophic shutdown emergency flush, or backend-encrypted checkpoint restore trap stale, forged, physical-address, split-brain, clone-fault, ECC-DUE, shutdown, or tamper/incompatible states ([`memory-safety.md`](../../engines/memory-safety.md), [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md)). Normal `oom` / `cpufull` / `gpufull` spikes NEVER raise `E8304`/`E8305`; any direct/indirect access to `__vetragot__`, raw physical addresses, or expired GOT offsets traps deterministically (`E8306`–`E8308`), while `E8309`–`E8314` govern L4/L5 fallback containment, host singleton split-brain prevention, clone work-stealing, ECC parity failure, PLP shutdown emergency flushes, and AEAD checkpoint integrity; `E8315`–`E8317` additionally cover frozen quantized-slab write faults, the free-only allocated-space boundary violation (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8316`, moved from `E8309`), and checkpoint-quota exhaustion (`E8317`):
 
@@ -1283,21 +2124,21 @@ $struct: CheckpointQuotaExceededError               { u32 code <- 8317u; str err
 
 ---
 
-# 14. THREAD-SAFETY, MEMORY OWNERSHIP, PARITY & TEST GUIDANCE (`$std::errors`)
+# 15. THREAD-SAFETY, MEMORY OWNERSHIP, PARITY & TEST GUIDANCE (`$std::errors`)
 
-## 1. Thread-Safety & Memory Ownership
+## 15.1 Thread-Safety & Memory Ownership
 
 - **`Result[T, E]` / `Option[T]` / `Expected[T, E]`**: value types (`Copy` when `T` and `E` are `Copy`); zero heap allocation, zero synchronization overhead.
 - **`ErrorBox` (`$dyn Error`)**: `Send + Sync` when constructed from thread-safe errors; causal chain nodes are reference-counted (`Arc`-backed in `$vmem.$tier2_dram`) so cloning an `ExceptionPtr` across threads (`Promise.set_exception` -> `Future.get`) is `O(1)` and lock-free.
 - **`ErrorCategory` singletons**: immutable `.rodata` descriptors (`'static`, `Send + Sync`); identity comparison is pointer-equal (`O(1)`).
 - **`CircuitBreaker` & `Bulkhead`**: lock-free `Atomic[u64]` state transitions (`Closed` / `Open` / `HalfOpen`) and semaphore counters; safe for concurrent use across `$worker_pool` threads without external locks.
 
-## 2. Performance & Platform Notes
+## 15.2 Performance & Platform Notes
 
 - **Zero-cost happy path**: `Result[T, E]` + `?` uses register return + branch-predicted flag check (0 heap allocations, 0 unwind table lookups). Two-phase `$unwind` uses zero-cost `.eh_frame` (Itanium ABI on Linux/macOS) or `.pdata`/SEH (Windows x64) tables so non-throwing `$try` blocks execute with 0 instructions of setup overhead.
-- **No-unwind baremetal profile (`-baremetal`)**: `$panic` aborts or jumps to the registered `$interrupt` trap vector; `Result[T, E]` remains 100% functional with zero runtime dependency.
+- **No-unwind baremetal profile (`$baremetal`)**: `$panic` aborts or jumps to the registered `$interrupt` trap vector; `Result[T, E]` remains 100% functional with zero runtime dependency.
 
-## 3. Parity with Other Standard Libraries & Test Guidance
+## 15.3 Parity with Other Standard Libraries & Test Guidance
 
 | Feature | C | C++23 | Python | Rust | Java | Vetra (`$std::errors`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1307,3 +2148,105 @@ $struct: CheckpointQuotaExceededError               { u32 code <- 8317u; str err
 | Cross-thread exception | – | `std::exception_ptr` | `Future.exception()` | `Box<dyn Error + Send>` | `ExecutionException` | `ExceptionPtr`, `ErrorBox` |
 
 - **Test guidance**: verify `$defer` LIFO execution order under normal return, `?` early return, and `$panic` unwind; test `Promise.set_exception` transferring `ExceptionPtr` across OS threads; inject `Errc::EINTR` / `EAGAIN` in retry-backoff tests to validate jittered exponential backoff.
+
+## 15.4 Extended Thread-Safety and Ownership Table
+
+| Type | `Send` | `Sync` | Allocation | Notes |
+| :--- | :-: | :-: | :--- | :--- |
+| `Result`/`Option`/`Expected` | iff payloads | iff payloads | none | value types; `Copy` when `T`, `E` are `Copy` |
+| typed `$enum` errors | yes | yes | none | `uint16` discriminant (+ payload) |
+| `AnyError` | yes | iff inner `Sync` | one block (`$tier2_dram`) | clone shares the block (`Shared`) when the inner error is `Clone` |
+| `ErrorGroup` | yes | iff members | one `Vec` | |
+| `Backtrace` | yes | yes | `Vec[StackFrame]` | shared by `Shared` when cloned |
+| `ExceptionPtr` | yes | yes | reference-counted unwind object | `O(1)` clone, lock-free |
+| `ErrorCategory` | yes | yes | `.rodata` singleton | address equality |
+| `CircuitBreaker`, `BulkheadGuard`, `RateLimiter`, `Hedge`, `FaultInjector` | yes | yes | none after construction | atomic state; no external locks |
+| `RetryPolicy`, `RetryBudget`, `SupervisorSpec` | yes | yes | none | immutable configuration |
+| `ScopeGuard[F]` | iff `F` | no | none | single-owner RAII |
+| `PanicPayload` | yes | no | message `String` | may hold an `AnyError` |
+| `PoisonError[G]` | iff `G` | iff `G` | none | |
+
+## 15.5 Performance and Platform Notes (Expanded)
+
+- `?` on the success path is one compare-and-branch on the tag (`test`/`cbz`) with the error path out of line (`@cold`); `Result[u32, uint16-enum]` is `8` bytes and returned in registers.
+- Constructing a typed `$enum` error is a single store; wrapping in `AnyError` costs one allocation plus an optional backtrace (`~1-4 us` per 32 raw frames); `context()` costs one more small allocation. Prefer typed errors in hot paths and wrap at the API boundary.
+- `$try`/`$catch` throw path: `O(frames)` phase 1 + `O(live locals)` phase 2, `~0.5-2 us` per frame (cold CFI); use `Result` when failure is expected more often than once per `10^4` calls.
+- Retry sleeps use the `$tc` timer wheel (no thread blocked); jitter RNG is a per-routine `xoshiro256**` seeded from the system RNG.
+- Windows: SEH tables (`.pdata`/`.xdata`) and `AddVectoredExceptionHandler` for traps; macOS AArch64: compact unwind + DWARF fallback, `PAC` return-address authentication during the walk; Linux: `.eh_frame` + `PT_GNU_EH_FRAME` binary-search header; `$baremetal`: `-C panic=abort`, `UD2`/`UDF`, no tables.
+- GPU/accelerator code has no exceptions; device-side `$panic` sets a fault word and traps the wave; the host stream completes with `Err(DeviceFault)` (`SignalKind::GpuDeviceLost`).
+
+## 15.6 Migration Table: Foreign Error Idioms -> Vetra
+
+| Need | C | C++23 | Java 21 | Python 3.13 | Rust 2024 | Vetra |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Return error code | `return -1; errno = ENOENT;` | `std::error_code ec; return ec;` | `throw new IOException(...)` | `raise FileNotFoundError(...)` | `Err(io::Error::from(NotFound))` | `$ret Err(Errc::NoSuchFileOrDirectory)` |
+| Propagate | `if (r < 0) return r;` | `if (!r) return std::unexpected(r.error());` | automatic | automatic | `?` | `?` |
+| Add context | `fprintf(stderr, ...)` | `std::nested_exception` | `new X(msg, cause)` | `raise X from e` | `.context("...")` (anyhow) | `.context("...")` |
+| Cleanup | `goto err_free;` | destructors | `finally`, try-with-resources | `with`, `finally` | `Drop`, `scopeguard` | `$defer`, `$drop`, `$finally`, `ScopeGuard` |
+| Catch by type | n/a | `catch (const std::out_of_range& e)` | `catch (IOException e)` | `except OSError as e` | `match err { ... }` | `$catch (OutOfRange e)` / `match` |
+| Aggregate | n/a | n/a | `addSuppressed` | `ExceptionGroup` | `Vec<Error>` | `ErrorGroup` |
+| Panic / assert | `abort()` | `std::terminate()` | `AssertionError` | `AssertionError` | `panic!` | `$panic`, `$assert` |
+| Isolate worker crash | `fork` | `std::jthread` + try/catch | `Thread.UncaughtExceptionHandler` | `try/except` in thread | `catch_unwind` | `$recover`, `catch_unwind`, supervisor |
+| Retry | manual loop | manual loop | Resilience4j `Retry` | `tenacity` | `backoff`, `tokio-retry` | `RetryPolicy`, `$@ Retry` |
+| Circuit breaker | n/a | n/a | Resilience4j `CircuitBreaker` | `pybreaker` | `failsafe` | `CircuitBreaker`, `$@ CircuitBreaker` |
+| Signals | `sigaction` | `std::signal` | `sun.misc.Signal`, shutdown hook | `signal.signal` | `signal-hook`, `tokio::signal` | `signal_stream` (events) |
+| Exit code | `exit(n)` | `std::exit(n)` | `System.exit(n)` | `sys.exit(n)` | `ExitCode`, `Termination` | `Termination`, `ExitCode`, `exit_process` |
+| Stack trace | `backtrace(3)` | `std::stacktrace::current()` | `Thread.dumpStack` | `traceback.print_stack` | `Backtrace::capture` | `Backtrace::capture` |
+
+Not provided (with reason): **`setjmp`/`longjmp`** (bypass `$drop`; replaced by `Result`/exceptions), **dynamic exception specifications / Java checked exceptions** (the `Result` type is the checked channel), **`errno` as a mutable global** (captured at FFI edges into `ErrorCode`), **`finally` that can swallow with `return`** (a `$ret` in `$finally` is a compile error `E_FINALLY_RETURN`-class), **Python bare `except:` that catches `KeyboardInterrupt`/`SystemExit`** (signals are events, exit is `Termination`), **`Throwable.fillInStackTrace` overriding** (errors are values).
+
+## 15.7 Tests and Benchmarks
+
+```vetra
+$test: "defer_runs_in_lifo_order_on_return_and_on_question_mark" {
+    $var: Vec[u32] order <- Vec::new();
+    $fn:"body"(&mut Vec[u32] o, bool fail) -> Result[$void, AnyError] {
+        $defer { o.push(1u); }
+        $defer { o.push(2u); }
+        if (fail) { $ret Err(AnyError::msg("boom")); }
+        $ret Ok($void);
+    }
+    assert_true(body(&mut order, false).is_ok());
+    assert_true(body(&mut order, true).is_err());
+    assert_eq(order, Vec::from([2u, 1u, 2u, 1u]));
+}
+
+$test: "error_chain_and_downcast" {
+    $var: AnyError e <- AnyError::new(Errc::TimedOut).context("calling shard").context("handling request");
+    assert_eq(e.chain().collect_messages().len(), 3usize);
+    assert_true(e.root_cause().code() == (Errc::TimedOut as i32));
+    assert_true(e.downcast_ref[Errc]().is_some());
+}
+
+$test: "retry_policy_exhausts_on_transient_errors" {
+    $var: RetryPolicy p <- RetryPolicy { max_attempts: 3u, base_delay_ms: 10u, max_delay_ms: 100u, backoff: BackoffKind::ExponentialBackoff, jitter: JitterKind::NoJitter };
+    assert_eq(p.delay_for(0u, 0u), Duration::from_millis(10u));
+    assert_eq(p.delay_for(2u, 0u), Duration::from_millis(40u));
+    assert_eq(p.delay_for(9u, 0u), Duration::from_millis(100u));       # capped
+}
+
+$test: "error_group_split_like_except_star" {
+    $var: ErrorGroup g <- ErrorGroup::new("batch", Vec::from([AnyError::new(Errc::TimedOut), AnyError::new(Errc::PermissionDenied)])).unwrap();
+    $var: (Vec[Errc], Option[ErrorGroup]) parts <- g.split[Errc]();
+    assert_eq(parts.0.len(), 2usize);
+    assert_true(parts.1.is_none());
+}
+
+$test: "errc_translation_is_canonical" {
+    assert_eq(from_errno(11).value(), Errc::ResourceUnavailableTryAgain as i32);
+    assert_true(make_error_code(Errc::ConnectionReset) == make_error_condition(Errc::ConnectionReset));
+}
+
+$bench: "result_question_mark_success_path"(iterations: 100_000_000, warmup: 1_000_000) {
+    $std::bench::black_box(parse_one_ok(42u32)?);
+}
+
+$bench: "any_error_wrap_without_backtrace"(iterations: 5_000_000, warmup: 100_000) {
+    $std::bench::black_box(AnyError::new(Errc::TimedOut).context("x"));
+}
+```
+
+- **Property tests**: `Result::map_err(f).map_err(g) == map_err(|e| g(f(e)))`; `Option -> Result -> Option` round-trips; `errno` translation tables are total over `0..=133` and idempotent through `Errc`; `ErrorChain` length equals the number of `context` calls plus one.
+- **Fuzzing**: `$fuzz: "from_errno"` over all `i32`; `$fuzz: "diagnostic_json"` ensures `to_json` always parses back (balanced escaping).
+- **Verification**: `vetra test --panic=unwind` and `--panic=abort` must agree on every `?`-only test; panic tests run only under unwind.
+
