@@ -302,7 +302,7 @@ $export: {
 
 | Component | Complexity | Ownership & State | Thread-Safety | Primary Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `Pipeline::fit` / `predict` | Sum of step complexities | Owns `step_dag_` (`$graph[PipelineStepNode]`) | `fit` mutates `&mut self`; `predict`/`transform` concurrent-safe | `MlError` (`E6005` if unfitted) |
+| `Pipeline::fit` / `predict` | Sum of step complexities | Owns `step_dag_` (`$graph[PipelineStepNode]`) | `fit` mutates `&mut self`; `predict`/`transform` concurrent-safe | `MlError` (`E9600` if unfitted) |
 | `ColumnTransformer::transform` | `O(sum(transformer_cost))` | Routes column slices via `route_dag_` | Concurrent-safe after `fit` | `MlError` (missing column) |
 | `GridSearchCV::fit` | `O(\|grid\| · n_splits · fit_cost)` | Clones unfitted estimator per `(candidate, fold)` via `$pl` | Parallel across folds/candidates on `$tc`; `$mut self` at root | `MlError` |
 | `HalvingGridSearchCV::fit` | `O(log_factor(N) · fit_cost)` | Tracks brackets in `$tree[CandidateBracketNode]` | Parallel within each resource rung | `MlError` |

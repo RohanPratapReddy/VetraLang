@@ -203,20 +203,21 @@ $export: {
 
 ## 1. Error Taxonomy (`MathRngError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MathRngError` -> `@error_band("E7530..E7549")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7530..E7549")
 $enum: MathRngError : u16 {
-    InvalidLength       = 0,   # from_be_bytes input longer than LIMBS*8 bytes
-    NonCanonical        = 1,   # value >= modulus where a reduced value is required
-    NotInvertible       = 2,   # gcd(a, m) != 1 in inv_mod_divstep / PrimeField::inv
-    EvenModulus         = 3,   # Montgomery requires odd modulus (n0_inv undefined)
-    BadNttParams        = 4,   # degree not power of two, or q != 1 (mod 2N), or root order wrong
-    EntropyUnavailable  = 5,   # getrandom / BCryptGenRandom / RDSEED all failed
-    HealthTestFailed    = 6,   # SP 800-90B RCT/APT tripped; generator halted
-    ReseedRequired      = 7,   # DRBG generate() past reseed_interval (2^48 calls CTR_DRBG, 2^48 HMAC_DRBG)
-    RequestTooLarge     = 8,   # single generate() > 2^19 bits per SP 800-90A (65536 bytes)
-    BoundZero           = 9    # randbelow(0) / uniform_range with low >= high
+    InvalidLength       = 7530,   # from_be_bytes input longer than LIMBS*8 bytes
+    NonCanonical        = 7531,   # value >= modulus where a reduced value is required
+    NotInvertible       = 7532,   # gcd(a, m) != 1 in inv_mod_divstep / PrimeField::inv
+    EvenModulus         = 7533,   # Montgomery requires odd modulus (n0_inv undefined)
+    BadNttParams        = 7534,   # degree not power of two, or q != 1 (mod 2N), or root order wrong
+    EntropyUnavailable  = 7535,   # getrandom / BCryptGenRandom / RDSEED all failed
+    HealthTestFailed    = 7536,   # SP 800-90B RCT/APT tripped; generator halted
+    ReseedRequired      = 7537,   # DRBG generate() past reseed_interval (2^48 calls CTR_DRBG, 2^48 HMAC_DRBG)
+    RequestTooLarge     = 7538,   # single generate() > 2^19 bits per SP 800-90A (65536 bytes)
+    BoundZero           = 7539    # randbelow(0) / uniform_range with low >= high
 }
 
 $struct: MathRngFault { MathRngError kind; string where_fn; Option[u64] detail; }

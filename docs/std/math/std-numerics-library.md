@@ -300,6 +300,7 @@ This section completes `$std::numerics` against C `<cmath>`/`<fenv.h>`, C++17/20
 ## 1. Error Model (`NumericsError`) & Edge Cases
 
 ```vetra
+@error_band("E12040..E12059")
 $enum: NumericsError {
     DomainError,          # e.g. acosh(x < 1.0), atanh(|x| >= 1.0), beta(-1, 2)
     PoleError,            # e.g. tgamma(0.0), tgamma(-n), atanh(+-1.0)
@@ -312,7 +313,7 @@ $enum: NumericsError {
 }
 ```
 
-> **Convention (`ERR-RANGE` & `MATH-GAP-2`)**: Runtime math errors map to the `R1000–R3999` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md), and scope-local IEEE 754 rounding control uses `$fenv: ($round <- ...)` / `RoundingGuard` in [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `NumericsError` -> `@error_band("E12040..E12059")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. C++17 Special Functions & Remaining `<cmath>` Surface
 

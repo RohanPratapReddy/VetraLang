@@ -83,6 +83,7 @@ $export: {
 ## 2A. Complete `numpy.polynomial` Parity (`ABCPolyBase`, 6 Classes, 7 Submodules & `poly1d`)
 
 ```vetra
+@error_band("E12280..E12299")
 $enum: PolyDomainError { DomainWindowMismatch, RankWarning }
 
 $trait: ABCPolyBase[T] {
@@ -150,6 +151,7 @@ $cls: ($name <- "Poly1d") {
 - **Finite-Field Polynomials (`FiniteFieldPoly`)**: Exact arithmetic in $\mathbb{F}_p[x]$ and extension fields $\text{GF}(p^k) = \mathbb{F}_p[x]/\langle m(x)\rangle$, including **Cantor–Zassenhaus** and **Berlekamp** factorization!
 
 ```vetra
+@error_band("E12300..E12319")
 $enum: PolyAlgebraError { DivisionByZeroPolynomial, PadéToeplitzSingular, NonPrimeModulusField, GroebnerDegreeBoundExceeded }
 
 $struct: PolyRational[T <- float64] {
@@ -327,7 +329,7 @@ $fn:"hermegauss"(u32 deg) -> ($arr[float64] x, $arr[float64] w);
 | `FiniteFieldPoly` with composite modulus `p` | `Err(PolyAlgebraError::NonPrimeModulusField)` | Verified via deterministic Miller–Rabin from [`$std::math`](std-math-library.md) |
 | `mul` dispatch threshold | Direct `O(d^2)` for `d < 32`, Karatsuba `O(d^1.585)` for `32 <= d < 512`, FFT/NTT `O(d log d)` for `d >= 512` | Exact NTT avoids floating-point rounding for `i128` / `FiniteFieldPoly` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `PolyDomainError` -> `@error_band("E12280..E12299")`; `PolyAlgebraError` -> `@error_band("E12300..E12319")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Memory ownership**: `Poly[T]`, `PolyRational[T]`, and `FiniteFieldPoly` own their coefficient `$arr` buffers in `$vmem.$tier0_cache` / `$tier2_dram`. All evaluation and algebra functions are pure and `$sync`-safe.
 

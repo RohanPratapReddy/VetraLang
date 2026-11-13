@@ -151,6 +151,7 @@ $enum: ArchTarget : u8 {
 }
 
 # x86-64 Architectural Exceptions (0..31) & Standard Vector Bands (32..255)
+@error_band("E13790..E13859", discr: "external")
 $enum: X86Vector : u16 {
     DivideError         = 0,   # #DE (Fault, No Error Code) -> ArithmeticError
     DebugTrap           = 1,   # #DB (Fault/Trap) -> Debugger Breakpoint / Watchpoint
@@ -200,6 +201,7 @@ $enum: Arm64VectorClass : u16 {
 }
 
 # RISC-V Privileged Architecture (mcause/scause MSB=1 Interrupt vs MSB=0 Exception)
+@error_band("E13860..E13899", discr: "external")
 $enum: RiscVExceptionCause : u16 {
     InstrAddrMisaligned = 0,
     InstrAccessFault    = 1,

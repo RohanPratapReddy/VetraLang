@@ -314,7 +314,7 @@ $module: codec;          # Resolves to src/net/codec.vtra or src/net/codec/mod.v
 
 # File: src/net/codec.vtra
 $pub(pkg) $fn: "decode_frame"(bytes: &[uint8]) -> Result[Frame, CodecError] {
-    $return: parse_header(bytes);
+    $ret parse_header(bytes);
 }
 
 $pub(super) $fn: "reset_decoder_ring"() -> void {

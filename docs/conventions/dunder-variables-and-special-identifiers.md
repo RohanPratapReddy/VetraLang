@@ -3,6 +3,7 @@
 - **NOTE**: This specification defines Vetra's authoritative rules for **Phase-0 Special Engine-Only Dunder Variables (`__xxx__`)**, **class member visibility sigils `$_` (non-inheritable prefix) and `_$` (internal non-object-callable/non-copyable suffix)** that completely prevent accidentally producing dunder methods or attributes in classes, fixed-width SIMD symbol limits (`12` / `28` / `60` inner chars), closed compiler registry enforcement, and the complete ban on legacy Python/C-style dunders (replaced directly using **`$`**).
 - **NOTE**: **All `__xxx__` variables are very special Phase-0 compiler-first engine controls** executed **first** by the Compiler, Executor, Interpreter, Debugger, and `$vmem` Unified Memory controller—exclusively for **compilation updation/modification** and **Virtual Unified Memory (`$vmem`) array/table updates**, **NOT for normal program usage**.
 - **NOTE**: **`__xxx__` variables have ZERO exceptions inside functions, routines, classes, structs, traits, or normal user code.** To guarantee classes can never accidentally form `__member__` dunders, Vetra replaces leading `__` with **`$_`** (forbidden to inherit) and trailing `__` with **`_$`** (forbidden on class objects & object copies), so combining both produces **`$_member_$`** instead of `__member__`.
+- **NOTE**: The closed registry currently contains **70** entries (69 before `__pipeline__` was added) (128-bit, 256-bit and 512-bit tables below), including the single **required, Ring-0-only `__pipeline__`** (Section D of the registry).
 - **NOTE**: Every valid `__xxx__` in the closed compiler registry represents a **strictly unique 1-to-1 singleton**—zero aliasing, zero overloading, zero duplicates, and hard compilation failure for any unregistered or oversized dunder.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -139,6 +140,7 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__dep_delta__`** | `9` | Compiler / Interpreter / Debugger | Phase-0 slight lookahead delta $\Delta$ (`"auto"` / `64u` tokens / `2ms`) separating Worker 1 (lead forward indexer) and Worker 2 (trailing resolver/executor/stepper) |
 | **`__exec_sched__`** | `10` | Executor (`execution-engine`) | H-T-W-R work-stealing scheduler policy & preemption quantum (`us`) |
 | **`__exec_steal__`** | `10` | Executor (`execution-engine`) | Chase-Lev SMT-first / L3-sibling steal batch topology |
+| **`__pipeline__`** | `8` | Executor / Ring-0 (`execution-engine`) | **Required, privileged** Ring-0 supervisory waitlist pipeline: PB-FCFE queue, atomic slot commit (`cmpxchg16b`/`ldaxp`), top-half/bottom-half split; engine-owned, no user access (see Section D below) |
 | **`__tc_rings__`** | `8` | Executor (`$tc`) | Pre-boot `$traffic_controller` priority ring (`$p0`/`$p1`/`$p2`) slot sizing |
 | **`__hw_pu_map__`** | `9` | Executor / Hardware | Active `$pu` processing unit & superscalar `$rob` hardware descriptor array |
 | **`__vm_tierup__`** | `9` | Interpreter (`interpreter-engine`) | Tier-1 bytecode -> Tier-2/3 JIT OSR invocation threshold table |
@@ -210,6 +212,31 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__vmem_tier5_nvme_direct_io_partition_table__`** | `41` | `$vmem` | Direct NVMe kernel-bypass storage array partition & DMA queue-depth map |
 | **`__mk_vmem_build_tier_policy_descriptor__`** | `36` | `.vtramk` Build (`$vmem`) | Phase-0 full `$vmem` Tier 0..5 build-cache, hugepage & NVMe spill policy |
 | **`__mk_cross_target_toolchain_matrix_map__`** | `38` | `.vtramk` Build (`vetra-makefile-and-build-system`) | Phase-0 multi-arch (`x86_64` / `aarch64` / `gpu` / `mpu`) cross-compile matrix |
+
+### D. Required Privileged Engine Dunder: `__pipeline__` (Ring-0 Supervisory Waitlist)
+
+`__pipeline__` is the one registered dunder that is **mandatory** rather than optional: every conforming execution engine image MUST instantiate exactly one (the core of the Hyper-Async design; scheduler stability depends on it). A Phase-0 bootstrap that finds the registry entry unbound fails with `E0814` (`E_MISSING_REQUIRED_ENGINE_DUNDER`).
+
+| Property | Specification |
+| :--- | :--- |
+| Registry class | 128-bit format. Inner text `pipeline` is `8` chars (`<= 12`), total `12 B` of the `16 B` slot. |
+| Owner / privilege | **Ring-0, engine-level only.** Created, mutated and drained exclusively by the execution engine/supervisor. User code (any ring-3 module, `$fn`, `$cls`, `$struct`, `$trait`, `$routine*`, `$export`) can never declare, redeclare, alias, read, write, capture or take the address of it. |
+| Diagnostics | Inside `$fn`/routine: `E0801`; inside `$cls`/`$obj`: `E0802`; inside `$struct`/`$trait`: `E0803`; second binding or alias: `E0804`; any read/write/use in user expressions or application I/O: `E0808`; in `$export`: `ERR_MOD_501`. It is registered, so `E0805` never applies to it; it is not a legacy Python/C dunder, so `E0807` does not apply. |
+| Waitlist | When submitted work exceeds physical decode/issue capacity, instructions are parked in the `__pipeline__` waitlist (never dropped; non-destructive diversion by the token-bucket rate limiter). |
+| Discipline | **PB-FCFE** (Priority-Based First-Come-First-Executed) dequeue with Tarjan cycle-detecting DAG dependency tracking. |
+| Slot commit | **Atomic** waitlist-slot commit (`cmpxchg16b` on x86-64, `ldaxp`/`stlxp` on aarch64); the commit is one of the few synchronous gates. |
+| Top half / bottom half | **Top half** (synchronous, Ring-0, `< 50 ns`): interrupt-vector acknowledgement and atomic slot commit. **Bottom half** (asynchronous via `$intr` / `$intr_cycle`): PB-FCFE dequeue, work stealing, elastic pool scaling and `$spec_predict` staging. |
+| Engine-visible interface | Engines (execution, interpreter, debugger, `$vmem`) see only the sealed supervisor interface: `enqueue(slot, priority)`, `commit(slot)`, `dequeue_next()`, `depth()`, `freeze()`. These are engine-internal entry points, not user-callable API. |
+| Relation to `$pl` / `$ppl` | `$pl` (microprocessor-style user pipelines) and `$ppl` / `$parampipeline` (differentiable pipelines) are **ring-3 userland** constructs built from `\|>` / `\|\|>` stages. They are unrelated to the silicon CPU/GPU pipeline and are not instances of `__pipeline__`; their stage work reaches the hardware only by being submitted through (and ordered by) the supervisory `__pipeline__`. |
+
+```vetra
+# User code can never touch the waitlist directly:
+$fn:"bad"() {
+    $var: u64 d <- __pipeline__.depth();       # [HARD ERROR E0801 E_DUNDER_IN_FUNCTION]
+}
+
+__pipeline__ <- { };                           # [HARD ERROR E0808 E_DUNDER_NORMAL_USAGE_VIOLATION] user module
+```
 
 ## 3. Strictly Forbidden Python / C-Style Dunders (Always Use `$` Instead)
 
@@ -433,7 +460,7 @@ $struct: CEventHeader {
 }
 
 $fn: "classify"(hdr: &CEventHeader) -> uint16 {
-    $return: hdr.r#type;
+    $ret hdr.r#type;
 }
 ```
 

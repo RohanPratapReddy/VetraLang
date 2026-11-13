@@ -522,7 +522,7 @@ Thread-safety: a parsed graph is immutable and shareable; mutation goes through 
 5. **Very large diagrams** (>= 100 k nodes): streaming parse with bounded memory; layout switches to a linear-time heuristic.
 6. **Island code with unbalanced delimiters**: recovery resynchronizes on the next node terminator; the broken node is kept as an error node so tooling still sees the graph.
 7. **Parallel fork borrow conflict** across `++>>` / `>>++`: compile-time error naming both branches.
-> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9799` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 
 ## 4. Pure-Vetra Example: Parse-Verify-Run Gate
 

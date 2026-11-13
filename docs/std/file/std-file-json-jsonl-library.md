@@ -270,18 +270,19 @@ $fn: "entry_json_jsonl_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`JsonError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `JsonError` -> `@error_band("E8600..E8619")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8600..E8619")
 $enum: JsonError : u16 {
-    SyntaxError         = 0,   # Unexpected token, trailing comma in strict RFC 8259, or unclosed string
-    InvalidUtf8         = 1,   # Non-UTF-8 byte or unpaired UTF-16 surrogate (\uD800..\uDFFF)
-    DepthExceeded       = 2,   # Nesting depth > max_depth (default 128)
-    DuplicateKey        = 3,   # Repeated object key under DupKeyPolicy::RejectError
-    InvalidNumber       = 4,   # NaN/Infinity in strict RFC 8259 or integer overflow
-    PointerNotFound     = 5,   # RFC 6901 JsonPointer target missing
-    PatchTestFailed     = 6,   # RFC 6902 "test" operation mismatch
-    SchemaViolation     = 7    # Instance failed JsonSchemaValidator draft 2020-12 check
+    SyntaxError         = 8600,   # Unexpected token, trailing comma in strict RFC 8259, or unclosed string
+    InvalidUtf8         = 8601,   # Non-UTF-8 byte or unpaired UTF-16 surrogate (\uD800..\uDFFF)
+    DepthExceeded       = 8602,   # Nesting depth > max_depth (default 128)
+    DuplicateKey        = 8603,   # Repeated object key under DupKeyPolicy::RejectError
+    InvalidNumber       = 8604,   # NaN/Infinity in strict RFC 8259 or integer overflow
+    PointerNotFound     = 8605,   # RFC 6901 JsonPointer target missing
+    PatchTestFailed     = 8606,   # RFC 6902 "test" operation mismatch
+    SchemaViolation     = 8607    # Instance failed JsonSchemaValidator draft 2020-12 check
 }
 ```
 

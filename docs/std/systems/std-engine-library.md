@@ -302,11 +302,12 @@ $fn:"run_vector_computation"() -> void {
 
 # 9. TYPED ERROR MODEL & EXTENDED VPU / JIT / TRAP APIS
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `EngineError` -> `@error_band("E10360..E10379")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 1. Typed `EngineError` Enum & Helpers
 
 ```vetra
+@error_band("E10360..E10379")
 $enum: EngineError {
     ErrInvalidOpcode(u16),      # Unregistered or privileged opcode in current ring
     ErrRegisterOutOfRange(u8),  # Register index >= 32
@@ -327,6 +328,7 @@ $fn:"engine_error_is_recoverable"(EngineError err) -> bool;
 ## 2. Extended VPU, Trap, Inline-Cache & JIT Memory APIs
 
 ```vetra
+@error_band("E13770..E13789", discr: "external")
 $enum: TrapKind {
     IllegalInstruction,
     DivideByZero,

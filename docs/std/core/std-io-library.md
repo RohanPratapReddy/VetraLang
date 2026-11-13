@@ -34,12 +34,13 @@ $enum: BufferMode : u8 {
     BlockBuffered = 2   # _IOFBF: flush on 64 KiB cap, explicit flush(), or close (default for redirected stdout)
 }
 
-$enum: ScanErrorKind : u8 {
-    Eof           = 0,
-    ParseMismatch = 1,
-    Overflow      = 2,
-    BufferTooSmall = 3,
-    InvalidFormat = 4
+@error_band("E13220..E13239")
+$enum: ScanErrorKind : u16 {
+    Eof           = 13220,
+    ParseMismatch = 13221,
+    Overflow      = 13222,
+    BufferTooSmall = 13223,
+    InvalidFormat = 13224
 }
 
 $struct: ScanError {

@@ -295,9 +295,10 @@ $fn: attest_and_seal_secret(secret_payload: $bin) -> $bool {
 
 ## 7. Typed Error Model & Edge Cases (`$lib::virt::enclave`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `EnclaveError` -> `@error_band("E10880..E10899")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ````vetra
+@error_band("E10880..E10899")
 $enum: EnclaveError {
     ErrTeeNotSupported,         // CPU lacks SGX/TDX/SEV-SNP hardware support
     ErrMeasurementAlreadyLocked,// load_enclave_page called after finalize_measurement

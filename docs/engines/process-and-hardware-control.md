@@ -432,7 +432,7 @@ $fn:"launch_accelerator_with_mmio_gate"(u64 desc_addr, u32 device_id) -> Result[
 1. **Nested `dis-en intr` critical sections**: Maintain a per-core nesting depth counter; `en intr` only re-enables hardware interrupts when depth reaches `0`, preventing premature unlock.
 2. **ISR allocation prohibition (`$noexcept`)**: Top-half `$intr` handlers MUST NOT allocate heap memory, acquire blocking mutexes, or call `$await` (enforced statically at compile time).
 3. **Zombie / orphan process prevention**: Dropping `$own $process` without explicit `detach()` automatically reaps or terminates the child process and releases its `$vmem` pages.
-4. **`$tny-ptr` 64 KB window overflow**: Computing an offset `>= 65536` raises `ProcError::TinyPtrOutOfRange` (`E0401`) at compile time (when constant) or runtime trap.
+4. **`$tny-ptr` 64 KB window overflow**: Computing an offset `>= 65536` raises `ProcError::TinyPtrOutOfRange` (`E9701`) at compile time (when constant) or runtime trap.
 5. **OS priority starvation**: If host CPU load exceeds threshold, `AsyncProcessLifecycleFSM` transitions to `$state_proc_os_yielding` so host OS daemons and SSH remain responsive.
 
 ## 4. Pure-Vetra Worked Example: PMU-Monitored Process Checkpoint

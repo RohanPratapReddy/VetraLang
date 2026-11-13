@@ -28,6 +28,7 @@ $struct: RrefResult {
     Mat[float64] col_space_basis;
 }
 
+@error_band("E12260..E12279")
 $enum: LinAlgErrorKind { LinAlgError, LinAlgWarning, MatrixRankWarning, ArpackNoConvergence, ArpackError }
 $struct: SlogdetResult { float64 sign; float64 logabsdet; }
 $struct: LuFactorResult { Mat[float64] lu; $arr[i32] piv; }
@@ -314,6 +315,7 @@ $export: {
 
 ```vetra
 $enum: PreconditionerType { NoneIdentity, JacobiDiagonal, SymmetricSgs, IncompleteCholesky, IlutThreshold, AlgebraicMultigridV }
+@error_band("E12240..E12259")
 $enum: DecompositionError { ZeroPivotEncountered, QrFrancisNoConvergence, NotSymmetricPositiveDefinite, SylvesterCommonEigenvalueSingular }
 
 $struct: PreconditionerSpec {
@@ -462,7 +464,7 @@ $cls: "RandomizedSketchEngine" {
 | `cholesky_rank1_update(..., downdate: true)` breaks SPD | `Err(DecompositionError::NotSymmetricPositiveDefinite)` | Hyperbolic Householder / Linpack `dchdd` guard |
 | `TorchLinAlg::cholesky_ex` / `lu_factor_ex` (`check_errors: false`) | Returns `info[b] > 0` for singular batch slice `b` | Zero host-device sync overhead on GPU (`$tier1_vram`) |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `LinAlgErrorKind` -> `@error_band("E12260..E12279")`; `DecompositionError` -> `@error_band("E12240..E12259")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `Decompositions`, `LinearSystemSolvers`, `SparseLinalgSolvers`, and `TorchLinAlg` are stateless & `$sync`-safe; outputs (`LuResult`, `SvdResult`, `SuperLU`) own their `$vmem` buffers.
 

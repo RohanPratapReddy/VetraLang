@@ -170,6 +170,7 @@ $cls: "SciPyIntegrateDifferentiateParity" {
 - **Adaptive Gauss–Kronrod Subdivision Queue (`$pl: parallel, SIME`)**: Maintains a max-heap priority queue of sub-intervals $[a_k, b_k]$ ranked by local Kronrod–Gauss error discrepancy $|I_{K21} - I_{G10}|$, bisecting the top-$K$ worst intervals in parallel across SIMD lanes.
 
 ```vetra
+@error_band("E12060..E12079")
 $enum: CalculusError { IndeterminateEssentialSingularity, TapeMemoryExhausted,SubdivisionLimitExceeded, NonIntegrablePoleDetected }
 
 $struct: TaylorJet[N <- 8u] {
@@ -328,7 +329,7 @@ $fn:"newton_cotes"(u32 rn, i32 equal <- 0) -> ($arr[float64] weights, float64 er
 | Integrand returns `NaN` or non-integrable pole | `CalculusError::NonIntegrablePoleDetected` | Halts via `$state_calc_singularity_or_nan_fault` |
 | `RevTape` exceeds `$vmem` arena budget | `CalculusError::TapeMemoryExhausted` | Call `tape.clear()` between optimization steps |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CalculusError` -> `@error_band("E12060..E12079")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Complexity**: `Dual64` forward mode is `O(1)` per scalar input (`O(N)` for full gradient); `RevTape` reverse mode is `O(1)` backward sweeps for scalar outputs regardless of `N`; `GK21` is `O(21 * subdivisions)`.
 - **Thread-safety & Memory ownership**: `LimitsEngine`, `DiffEngine`, and `IntegrateEngine` methods are reentrant and `$sync`-safe; `RevTape` is thread-local / single-owner (`&mut self`).

@@ -200,15 +200,16 @@ $fn: "entry_media_formats_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`MediaError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MediaError` -> `@error_band("E8800..E8819")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8800..E8819")
 $enum: MediaError : u16 {
-    InvalidMagic        = 0,   # Unrecognized image/audio/container header signature
-    DecodeBombBlocked   = 1,   # width * height * bpp > max_Allocation_bytes or frames > max_animation_frames
-    CorruptStream       = 2,   # Truncated PNG IDAT, bad JPEG Huffman marker, or corrupt MP4 moov atom
-    UnsupportedCodec    = 3,   # Unsupported pixel format, bit depth, or audio/video codec
-    OutOfBoundsRegion   = 4    # Crop/blit rectangle outside image dimensions
+    InvalidMagic        = 8800,   # Unrecognized image/audio/container header signature
+    DecodeBombBlocked   = 8801,   # width * height * bpp > max_Allocation_bytes or frames > max_animation_frames
+    CorruptStream       = 8802,   # Truncated PNG IDAT, bad JPEG Huffman marker, or corrupt MP4 moov atom
+    UnsupportedCodec    = 8803,   # Unsupported pixel format, bit depth, or audio/video codec
+    OutOfBoundsRegion   = 8804    # Crop/blit rectangle outside image dimensions
 }
 ```
 

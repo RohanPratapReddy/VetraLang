@@ -505,16 +505,17 @@ $fn:"nosql_polyglot_pipeline"() -> Result[void, DbError] {
 
 ## 1. Error Taxonomy (`NoSqlErrorKind`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `NoSqlErrorKind` -> `@error_band("E8520..E8539")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8520..E8539")
 $enum: NoSqlErrorKind : u16 {
-    TopologyTimeout      = 0,   # Mongo ServerSelectionTimeoutError / Cassandra NoHostAvailable / Neo4j ServiceUnavailable
-    WriteConcernError    = 1,   # Mongo writeConcern majority/wtimeout failure or Cassandra WriteTimeout
-    ReadConsistencyFail  = 2,   # Cassandra ReadTimeout / UnavailableException for requested ConsistencyLevel
-    DuplicateKey         = 3,   # Mongo E11000 duplicate key error
-    RedisReplyError      = 4,   # WRONGTYPE, OOM, LOADING, or NOSCRIPT Lua SHA miss
-    TransientTxError     = 5    # Neo4j TransientError / Mongo TransientTransactionError (safe to retry)
+    TopologyTimeout      = 8520,   # Mongo ServerSelectionTimeoutError / Cassandra NoHostAvailable / Neo4j ServiceUnavailable
+    WriteConcernError    = 8521,   # Mongo writeConcern majority/wtimeout failure or Cassandra WriteTimeout
+    ReadConsistencyFail  = 8522,   # Cassandra ReadTimeout / UnavailableException for requested ConsistencyLevel
+    DuplicateKey         = 8523,   # Mongo error 11000 duplicate key
+    RedisReplyError      = 8524,   # WRONGTYPE, OOM, LOADING, or NOSCRIPT Lua SHA miss
+    TransientTxError     = 8525    # Neo4j TransientError / Mongo TransientTransactionError (safe to retry)
 }
 ```
 

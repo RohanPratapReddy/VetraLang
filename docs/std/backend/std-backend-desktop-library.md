@@ -143,9 +143,10 @@ $export: {
 
 # 5. TYPED ERROR MODEL, WINDOW/TRAY CONTROLS & EDGE CASES (`$std::backend::desktop`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DesktopError` -> `@error_band("E10500..E10519")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10500..E10519")
 $enum: DesktopError {
     ErrCapabilityDenied(string, string), # (capability_id, target_resource)
     ErrCommandNotFound(string),

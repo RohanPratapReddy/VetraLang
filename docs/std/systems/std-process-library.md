@@ -347,11 +347,12 @@ $fn:"run_git_status"() -> void {
 
 # 10. TYPED ERROR MODEL & EXTENDED PROCESS / IPC APIS
 
-- **Error Band Alignment (`ERR-RANGE` / `GAP-SYS-ERR` / `GAP-BUS-001`)**: `ProcessError` is formally registered under the **`E10000`–`E10999`** Systems, Process/IPC & `non-std` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) (§8), using module-local symbolic variants (`ERR_PROC_*` / `Err*`) mapped 1-to-1 to `E10101`–`E10112`.
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ProcessError` -> `@error_band("E10101..E10130")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 1. Typed `ProcessError` Enum & Helpers
 
 ```vetra
+@error_band("E10101..E10130")
 $enum: ProcessError {
     ErrBinaryNotFound,          # ENOENT on PATH or explicit binary_path
     ErrPermissionDenied,        # EACCES / non-executable binary or socket path

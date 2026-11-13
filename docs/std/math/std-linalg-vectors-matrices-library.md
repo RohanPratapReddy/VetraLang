@@ -138,6 +138,7 @@ $cls: "MatrixSpecialOps" {
 }
 
 # Complete scipy.sparse ($std::linalg::sparse) — All 7 Formats & Graph Algorithms ($std::linalg::csgraph)
+@error_band("E13690..E13709", discr: "external")
 $enum: SparseWarning { SparseEfficiencyWarning, NegativeCycleError }
 
 # Canonical 7 Sparse Formats (both modern `*_array` and matrix `*_matrix` views):
@@ -286,6 +287,7 @@ $export: {
 - **Matrix Conditioning, Numerical Rank & Subspace Angles**: 1-norm Hager–Higham condition estimator (`cond_1_est` without full $O(n^3)$ inversion), exact Skeel condition number, principal angles between subspaces $\theta_k(\mathcal{U}, \mathcal{V}) = \arccos(\sigma_k(Q_U^T Q_V))$, and Gershgorin circle eigenvalue bounds.
 
 ```vetra
+@error_band("E12340..E12359")
 $enum: LinalgMatrixError { DimensionMismatchFault, SingularMatrixFault, NonPositiveDefiniteFault, IllConditionedWarning }
 
 $struct: BandMatrix[T <- float64] {
@@ -446,7 +448,7 @@ $struct: MatrixPencil[T <- float64] {
 | `Mat::slice` / `Vec::slice` | `O(1)` zero-copy view (`MatView[T]`) | Lifetime tied to parent `Mat[T]` by `$borrow_checker` |
 | `Mat::matmul` (`GEMM`) | `O(M * N * K)` with BLIS `MC x KC x NC` blocking | L1/L2/L3 resident micro-kernels (`6x16` AVX-512 / AMX tiles) |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `LinalgMatrixError` -> `@error_band("E12340..E12359")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `Vec[T]`, `Mat[T]`, and `SparseMat[T]` own their `$vmem` buffers; `MatView[T]`/`VecView[T]` are non-owning immutable borrows (`$sync`-safe). Multi-threaded BLAS-3 (`gemm`) parallelizes outer `NC`/`MC` loops across `$worker_pool`.
 

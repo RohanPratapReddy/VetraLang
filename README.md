@@ -4,7 +4,7 @@
 
 **The Hyper-Async (Minimal Internal-Sync), Trust-Minimized Systems & Deep Learning Programming Language**
 
-*Zero Host-Compiler Dependencies • Base Assembly-Rooted Self-Hosting • Ring-0 Supervisory `__pipeline__` • Unified 5-Tier Free-Only Memory (`$vmem`)*
+*Zero Host-Compiler Dependencies • Base Assembly-Rooted Self-Hosting • Ring-0 Supervisory `__pipeline__` • Unified Six-Tier Free-Only Memory (`$vmem`)*
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](#license)
 [![Edition](https://img.shields.io/badge/Vetra_Edition-2026-green.svg)](docs/conventions/directives-and-build-profiles.md)
@@ -28,6 +28,7 @@
   - [6. Strict Free-Memory Invariant for `$vmem` (Zero Illegal Access Law)](#6-strict-free-memory-invariant-for-vmem-zero-illegal-access-law)
   - [7. Catastrophic Failure Recovery & Deterministic Synchronous Fallback](#7-catastrophic-failure-recovery--deterministic-synchronous-fallback)
   - [8. Unified First-Class Containers (`$vec`, `$mat`, `$tensor`, `$poly`)](#8-unified-first-class-containers-vec-mat-tensor-poly)
+  - [9. Lexical & Core Conventions at a Glance](#9-lexical--core-conventions-at-a-glance)
 - [Trust-Minimized 6-Stage Assembly Bootstrap](#trust-minimized-6-stage-assembly-bootstrap)
 - [Multi-Architecture Hardware Acceleration](#multi-architecture-hardware-acceleration)
 - [Code Examples](#code-examples)
@@ -47,8 +48,8 @@ Unlike conventional languages that graft async runtimes onto blocking cores—or
 
 ### Key Highlights
 - **Zero Foreign Toolchain Dependency**: Bootstraps without C, C++, Rust, Python, LLVM, or CMake. The initial seed compiler (`Stage 0`) is authored directly in minimal, auditable base **x86-64 CISC** and **ARM64 RISC** assembly (~2,000 instructions per ISA).
-- **Strict `$xxx` Syntax Standard**: Eliminates double-underscore (`__xxx__`) pollution in userland. Traditional dunders are forbidden in user code (`E0801`–`E0810`), while internal privileged supervisor constructs (like the Ring-0 `__pipeline__`) are strictly isolated to the kernel boundary.
-- **Unified 5-Tier Memory Subsystem (`$vmem`)**: Seamlessly bridges Tier 0 (L1/L2 cache), Tier 1 (LLC), Tier 2 (HBM/DRAM), Tier 3 (NVMe storage), and Tier 4 (distributed RDMA) under a zero-illegal-access physical memory model.
+- **Strict `$xxx` Syntax Standard**: Eliminates double-underscore (`__xxx__`) pollution in userland. Traditional dunders are forbidden in user code (`E0801`–`E0810`), while internal privileged supervisor constructs (like the **required**, Ring-0-only `__pipeline__`, a registered entry of the closed engine-dunder registry) are strictly isolated to the kernel boundary.
+- **Unified Six-Tier Memory Subsystem (`$vmem`)**: Seamlessly bridges `$tier0_cache` (CPU/GPU caches), `$tier1_vram` (GPU HBM/GDDR), `$tier2_dram` (host RAM), `$tier3_cxl` (CXL pooled memory, also the attachment point for remote/RDMA fabric memory), `$tier4_zram` (storage-backed/compressed RAM) and `$tier5_storage` (NVMe/disk) under a zero-illegal-access physical memory model.
 - **Hardware-Native ML & Autodiff**: Built-in Weights Update & Backpropagation Engine (WUBE), fused tensor operations (`@`, `@@`, `$einsum`, `$diagconv`), and direct systolic tile emission for modern NPUs, GPUs, and TPUs.
 
 ---
@@ -104,7 +105,7 @@ Unlike conventional languages that graft async runtimes onto blocking cores—or
        │             Unified Free-Only Memory ($vmem)                │
        │   - Probes & maps EXCLUSIVELY unallocated / free physical   │
        │     addresses across CPU Cache, RAM, GPU VRAM & Storage     │
-       │   - Rejects any OS/external allocated spaces (Zero-UB, E8309)│
+       │   - Rejects any OS/external allocated spaces (Zero-UB, E8316)│
        └─────────────────────────────┬───────────────────────────────┘
                                      │
                  ┌───────────────────┴───────────────────┐
@@ -126,12 +127,13 @@ Running literally 100% of every operation asynchronously breaks low-level system
 | Domain | Minimal Synchronous Gates (**Vetra-Internal & Backend-Necessary Only**) | Asynchronous Execution (**`$intr`/`$intr_cycle` & `$async`/`$handle[T]`**) |
 | :--- | :--- | :--- |
 | **Ring-0 & Scheduler** | Top-half ISR vector ack (`<50ns`), atomic waitlist slot commit (`cmpxchg16b`/`ldaxp`), catastrophic freeze switch | Bottom-half `$intr` deferral, PB-FCFE dequeue/stealing, elastic pool scaling, `$spec_predict` ($K \in [2,8]$) |
-| **Memory & `$vmem`** | Shadow stack bounds/capability trap, ECC uncorrectable trap, page-table/TLB shootdown commit, FFI borrow barrier | Tiered DDR5/VRAM/NVMe DMA promotions & demotions, Merkle dedup/delta compression, periodic ASLR shuffling |
+| **Memory & `$vmem`** | Shadow stack bounds/capability trap, ECC uncorrectable trap, page-table/TLB shootdown commit, FFI borrow barrier | Six-tier (cache/VRAM/DDR5/CXL/zram/NVMe) DMA promotions & demotions, Merkle dedup/delta compression, periodic ASLR shuffling |
 | **Security & Hardware** | Hardware CSPRNG entropy seed check, constant-time key zeroization on drop, Ring-0 MMIO barrier (`mfence`/`dsb sy`), AEAD `$boot_hot_ckpt_zone` (`E8314`) flush | Bulk AEAD/PQ crypto, TLS/X.509, ZK/MPC/FHE offload, GPU/TPU/NPU kernel launches, DMA ring submissions |
 | **Compute, I/O & Compiler** | Kernel descriptor validation, gradient-buffer ownership lock, module DAG cycle check, strict WAL fsync barrier | Forward/backward autograd, FP8/INT4 quantization, AST/IR passes, DB/QUIC/HTTP I/O, `$test`/`$bench`/`$fuzz` |
 
 ### 2. Ring-0 Supervisory Waitlist Pipeline (`__pipeline__`)
 When execution surges exceed physical hardware capacity, instructions are held in Vetra's internal privileged **`__pipeline__`**:
+- **Required Registry Entry**: `__pipeline__` is a mandatory member of the closed Phase-0 engine-dunder registry ([`dunder-variables-and-special-identifiers.md`](docs/conventions/dunder-variables-and-special-identifiers.md), Section D); user code can never declare, read or write it.
 - **Privilege Separation**: Resides strictly at **Ring 0** (the supervisor engine layer). It is fundamentally distinct from physical silicon CPU/GPU pipelines and userland microprocessor (`$pl`) or autograd (`$ppl`) pipelines operating at **Ring 3**.
 - **PB-FCFE Discipline**: Dispatches instructions on a **Priority-Based First-Come-First-Executed** schedule with cycle-detecting Tarjan DAG dependency tracking to prevent deadlocks.
 
@@ -146,7 +148,7 @@ The runtime integrates an asynchronous multi-step lookahead engine that speculat
 Vetra processes continuously monitor host operating system scheduler pressure ($P_{\text{os}}$). If background or external host load exceeds critical thresholds, Vetra voluntarily yields micro-quantums via cooperative preemption. Vetra applications **never starve, freeze, or choke host OS daemons or external tasks**.
 
 ### 6. Strict Free-Memory Invariant for `$vmem` (Zero Illegal Access Law)
-`$vmem` maps address space across CPU caches, system RAM, GPU VRAM, and fast NVMe storage by probing **exclusively physical addresses that are unallocated and free**. Any attempt to alias or map space currently allocated to the host OS kernel or external processes triggers an immediate fatal halt (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8309`).
+`$vmem` maps address space across its six tiers (`$tier0_cache` CPU/GPU caches, `$tier1_vram` GPU memory, `$tier2_dram` host RAM, `$tier3_cxl` CXL pooled memory, `$tier4_zram` compressed/storage-backed RAM, `$tier5_storage` NVMe/disk) by probing **exclusively physical addresses that are unallocated and free**. Any attempt to alias or map space currently allocated to the host OS kernel or external processes triggers an immediate fatal halt (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8316`).
 
 ### 7. Catastrophic Failure Recovery & Deterministic Synchronous Fallback
 Coordinated by fast internal interrupt cycles (`$intr_cycle` / `$intr`):
@@ -155,6 +157,13 @@ Coordinated by fast internal interrupt cycles (`$intr_cycle` / `$intr`):
 
 ### 8. Unified First-Class Containers (`$vec`, `$mat`, `$tensor`, `$poly`)
 Hardware-accelerated mathematical containers with first-class matrix and polynomial operators: `@` (dot/matmul), `@@` (matrix power), `@*` (Hadamard product), `*@` (outer product), `%*` (Kronecker product), `$diagconv`, `$einsum`, and root finders (`$roots`).
+
+### 9. Lexical & Core Conventions at a Glance
+- **Comments**: `#` is the single-line comment; `/? ... ?/` is the multi-line (block, non-nesting) comment. `//` is only floor division, and `/*` / `*/` are only the GCF / LCM operators. The lexer applies maximal munch, so `/?` always opens a block comment outside strings (write `a / b?`, not `a /? b`); an unterminated block comment is `E0812`.
+- **Docstrings**: a first-statement `'''...'''` or `"""..."""` literal in a module, `$fn`, `$mtd`, `$cls`, `$struct`, `$trait`, `$enum` or `$stmac` is exposed as `$doc` (and via `$std::reflect`), normalised like Python's `inspect.cleandoc`, and stripped in `$release` unless `$keep_docs: true`.
+- **Return / yield**: `$ret` returns; `$yld` is the generator yield (Python `yield` semantics); `$yield` is the cooperative scheduler yield and is a different thing. Bare `ret`, `yld` and `yield` are ordinary identifiers, not keywords (`E0811` if used as statements).
+- **Result types**: `Result[T, E]` and `Option[T]` (bracket form; the error type is mandatory). Angle brackets (`Result<T, E>`) are not valid Vetra.
+- **Memory tiers**: six `$vmem` tiers, `$tier0_cache` to `$tier5_storage`; other `$tier*` spellings are aliases of these.
 
 ---
 
@@ -206,7 +215,7 @@ Vetra lowers to native assembly across 7 major hardware architectures:
 
 ### Asynchronous Matrix Multiplication & Tile Contraction
 ```vetra
-// High-throughput asynchronous matrix multiplication using $mat and systolic tiles
+# High-throughput asynchronous matrix multiplication using $mat and systolic tiles
 $import: $std::math::*;
 $import: $std::linalg_vm::*;
 
@@ -214,14 +223,14 @@ $fn: async_gemm_contract(
     $var: a: $mat[float32, 1024, 1024],
     $var: b: $mat[float32, 1024, 1024]
 ) -> $handle[$mat[float32, 1024, 1024]] {
-    // Lookahead predictive hint: pre-arms MPU/GPU tiles K=4 steps ahead
+    # Lookahead predictive hint: pre-arms MPU/GPU tiles K=4 steps ahead
     $spec_predict: {
         $hint: "tile_systolic_contraction";
         $horizon: 4;
     }
 
-    // First-class matrix multiplication operator '@'
-    // Returns non-blocking asynchronous handle ($handle[T])
+    # First-class matrix multiplication operator '@'
+    # Returns non-blocking asynchronous handle ($handle[T])
     $var: result_handle: $handle[$mat[float32, 1024, 1024]] = a @ b;
     $ret result_handle;
 }
@@ -231,7 +240,7 @@ $fn: async_gemm_contract(
 Every state machine in Vetra strictly enforces that every state must be defined as an individual `$struct: $state_*` (`E4001`):
 
 ```vetra
-// Strict E4001 compliance: individual $struct per state
+# Strict E4001 compliance: individual $struct per state
 $struct: $state_idle { $var: queue_len: uint64; }
 $struct: $state_dispatching { $var: active_workers: uint32; $var: tokens_available: uint64; }
 $struct: $state_executing { $var: tile_id: uint32; $var: start_ns: uint64; }
@@ -285,7 +294,7 @@ $ vetra profile ./src/main.vtra --spec-lookahead --horizon=4 --near-miss-cache
 # Audit Traffic Controller OS giveaway & cooperative preemption events
 $ vetra inspect --tc-giveaway --os-pressure-log
 
-# Validate Strict Free-Memory Invariant for $vmem (Zero Illegal Access Law, E8309)
+# Validate Strict Free-Memory Invariant for $vmem (Zero Illegal Access Law, E8316)
 $ vetra check --vmem-free-only --audit-host-boundaries
 
 # Time-Travel Debugging (--ttd), hardware watchpoints & state machine trace
@@ -312,7 +321,7 @@ The Vetra architecture is comprehensively defined across **192 specification doc
 ### 2. Runtime, Safety & Domain Engines (`docs/engines/` — 16 Specs)
 - [`execution-engine.md`](docs/engines/execution-engine.md) — Hyper-Async execution engine with minimal internal/backend sync gates, Ring-0 `__pipeline__`, rate limiter, OS giveaway, sync fallback
 - [`tensor-engine.md`](docs/engines/tensor-engine.md) — Fused tensor engine, `$diagconv`, `$einsum`, systolic tile DMA
-- [`memory-safety.md`](docs/engines/memory-safety.md) — 5-tier `$vmem`, free-only boundary guard (`E8309`), async borrow checker
+- [`memory-safety.md`](docs/engines/memory-safety.md) — six-tier `$vmem` (`$tier0_cache`..`$tier5_storage`), free-only boundary guard (`E8316`), async borrow checker
 - [`compilation-engine.md`](docs/engines/compilation-engine.md) • [`database-engine.md`](docs/engines/database-engine.md) • [`debug-engine.md`](docs/engines/debug-engine.md) • [`flowchart-parser-engine.md`](docs/engines/flowchart-parser-engine.md) • [`interpreter-engine.md`](docs/engines/interpreter-engine.md) • [`network-engine.md`](docs/engines/network-engine.md) • [`networking-and-distributed.md`](docs/engines/networking-and-distributed.md) • [`process-and-hardware-control.md`](docs/engines/process-and-hardware-control.md) • [`regex-parser-engine.md`](docs/engines/regex-parser-engine.md) • [`security-and-cryptography.md`](docs/engines/security-and-cryptography.md) • [`testing-and-benchmarking.md`](docs/engines/testing-and-benchmarking.md) • [`translational-engine.md`](docs/engines/translational-engine.md) • [`weights-update-and-backpropagation-engine.md`](docs/engines/weights-update-and-backpropagation-engine.md)
 
 ### 3. Pure-Vetra CLI & Build System (`docs/cli/` — 3 Specs)

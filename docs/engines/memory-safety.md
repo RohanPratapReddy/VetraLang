@@ -689,7 +689,7 @@ For complete integration between `$vmem`, differentiable deep learning training,
 
 ## 11.1 Quantized Low-Bit `$vmem` Slab Packing, `MPK` Isolation & `PagedAdamW8bit` Tiering
 - **Sub-Byte & Low-Bit `$pbuf` Slab Packing (`4x–8x` VRAM Savings)**: Quantized base weights (`NF4`, `INT4`, `INT2`, `FP8 E4M3/E5M2`, `NVFP4/MXFP4`, `AWQ`, `GPTQ`, `EXL2` variable-bitrate, `GGUF K-quants`) are bit-packed directly inside 256-bit aligned `$vmem` `$pbuf` slabs (`$tier1_vram` or `$tier2_dram`) with companion `$qscale_slab` metadata sidecars (block scales, zero-points, and `amax` rolling histories). Tile dequantization executes zero-copy into `$tier0_cache` SRAM / TensorCore registers without ever materializing full FP16/BF16 weight tensors in `$tier1_vram`.
-- **`MPK` / `PKEY` Frozen-Base vs. Trainable-Adapter Isolation**: For `QLoRA` / `DoRA` fine-tuning, `$vmem` assigns hardware protection key `PKEY_FROZEN_QBASE` (read-only) to the quantized `$pbuf` base slabs and `PKEY_TRAINABLE_ADAPTER` (read-write) to the tiny `BF16`/`FP16` `$param` adapter matrices (`A`, `B`, `mag`). Any stray backward write targeting a frozen quantized slab faults deterministically (`E8315`) before corrupting shared weights.
+- **`MPK` / `PKEY` Frozen-Base vs. Trainable-Adapter Isolation**: For `QLoRA` / `DoRA` fine-tuning, `$vmem` assigns hardware protection key `PKEY_FROZEN_QBASE` (read-only) to the quantized `$pbuf` base slabs and `PKEY_TRAINABLE_ADAPTER` (read-write) to the tiny `BF16`/`FP16` `$param` adapter matrices (`A`, `B`, `mag`). Any stray backward write targeting a frozen quantized slab faults deterministically (`ERR_VMEM_FROZEN_SLAB_WRITE`, `E8315`) before corrupting shared weights.
 - **Paged Low-Bit Optimizer & Quantized Activation/KV Slabs**: `PagedAdamW8bit`, `Lion8bit`, and `AdamW4bit` store 8-bit/4-bit block-quantized momentum/variance states in `$tier2_dram` HugePages and migrate active micro-tiles asynchronously via `page_migrate` ahead of `@param.chg`. Saved forward activations and long-context KV caches compress to `FP8`/`INT8`/`NF4` slabs inside `$vmem`, cutting activation memory by an additional `50%–75%`.
 
 ## 11.2 Time-Asynchronous `$vmem` Execution Conventions During Quantized Backprop
@@ -742,7 +742,7 @@ The `$vmem` memory subsystem enforces mathematical guarantees of memory safety, 
 To guarantee that cross-process memory corruption and illegal access can **never physically occur**, `$vmem` enforces an unbreachable hardware invariant:
 - **Exclusively Free, Unallocated Physical Spaces**: `$vmem` probes, converts, and maps **strictly and exclusively physical memory addresses that are unallocated, free, and untouched by the host operating system, host kernel, and external CPU/GPU processes**.
 - **Absolute Exclusion of Host/OS Allocated Memory**: Under no circumstances does `$vmem` reference, overlap with, or convert any memory page, register block, or storage sector that is currently claimed or allocated by an external process.
-- **MMU Boundary Guard Verification**: Every address translation pass runs through hardware boundary filters that verify free status before table insertion. Any attempt to touch an allocated address raises `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` (`E8309`) and halts the offending operation immediately without polluting foreign state.
+- **MMU Boundary Guard Verification**: Every address translation pass runs through hardware boundary filters that verify free status before table insertion. Any attempt to touch an allocated address raises `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` (`E8316`) and halts the offending operation immediately without polluting foreign state.
 
 ## 2. Zero-Wait-Time Asynchronous Memory, Cache & Storage Hierarchy
 - **Non-Blocking Asynchronous Migrations**: Page promotions and demotions between `$tier0_cache`, `$tier1_sram`/`$tier1_vram`, `$tier2_dram`, and `$tier3_nvme` occur asynchronously via hardware DMA and DirectStorage engines with `$intr`/`$intr_cycle` completion interrupts, without halting active threads.
@@ -855,7 +855,7 @@ $fn:"migrate_slab_hyper_async"(Buffer[float32] $mut_ref buf, $VmemTier target) -
 ```
 
 ### Failure & Stability Invariants
-- **Strict Free-Only Gate**: No async DMA or `$vmem` mapping may bypass the synchronous MMU boundary filter (`E8309`).
+- **Strict Free-Only Gate**: No async DMA or `$vmem` mapping may bypass the synchronous MMU boundary filter (`E8316`).
 - **Epoch-Safe Relocation**: `__stackpointer__` compaction never moves a slab while `PinGuard[T]` is active; TLB shootdown commits synchronously before the old physical frame is recycled.
 
 ---
@@ -893,11 +893,12 @@ $fn:"migrate_slab_hyper_async"(Buffer[float32] $mut_ref buf, $VmemTier target) -
 | :--- | :--- | :--- | :--- |
 | `E0382` | `UseAfterMove` | Reading or borrowing a `$own` value after `$move` | Compile-time rejection in `$borrow_checker`; zero runtime overhead |
 | `E0502` | `AliasingXorMutability` | Creating `$mut_ref` while `$ref` or another `$mut_ref` is live | Compile-time rejection; suggests scope split |
-| `E8306` | `VetraGotUserAccessViolation` | User/runtime code attempts to read/mutate `__vetragot__` | Hardware trap (`PROT_NONE` / `PKRU=0`) + compile-time reject (`E0801..E0808`) |
-| `E8309` | `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` | Mapping touches OS/foreign-allocated physical memory | MMU boundary filter rejects insertion; halts offending op cleanly |
-| `E8312` | `VmemEccUncorrectableFault` | `DUE` multi-bit ECC error during DMA or slab read | Quarantines physical bank, fails over to TMR/parity replica, enters sync fallback |
-| `E8313` | `VmemCheckpointCorrupt` | AEAD tag or CRC32C mismatch on `$boot_hot_ckpt_zone` restore | Falls back to prior verified epoch slot; never loads partial state |
-| `E8314` | `VmemCheckpointQuotaExceeded` | Single-slot hypercompressed checkpoint exceeds reserved boot zone | Compacts dead gaps via `__stackpointer__` and retries once before returning `Err` |
+| `E8306` | `ForbiddenVetraGotAccessError` | User/runtime code attempts to read/mutate `__vetragot__` | Hardware trap (`PROT_NONE` / `PKRU=0`) + compile-time reject (`E0801..E0808`) |
+| `E8312` | `HardwareEccUncorrectableError` | `DUE` multi-bit ECC error during DMA or slab read | Quarantines physical bank, fails over to TMR/parity replica, enters sync fallback |
+| `E8314` | `CheckpointRestoreCorruptOrIncompatibleError` | AEAD tag or CRC32C mismatch on `$boot_hot_ckpt_zone` restore | Falls back to prior verified epoch slot; never loads partial state |
+| `E8315` | `ERR_VMEM_FROZEN_SLAB_WRITE` | Backward/optimizer write targets a frozen quantized slab | Deterministic fault before shared weights are corrupted; write rejected |
+| `E8316` | `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` | Mapping touches OS/foreign-allocated physical memory | MMU boundary filter rejects insertion; halts offending op cleanly |
+| `E8317` | `ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED` | Single-slot hypercompressed checkpoint exceeds reserved boot zone | Compacts dead gaps via `__stackpointer__` and retries once before returning `Err` |
 
 **Edge Cases**:
 1. **Zero-byte allocation (`count == 0`)**: Returns a valid non-null sentinel `$own Buffer[T]` aligned to `align`; dereferencing index `0` is a compile/runtime bounds error (`E0401`), never UB.

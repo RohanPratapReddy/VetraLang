@@ -236,6 +236,7 @@ This addendum completes the `$std::math` surface against C `<math.h>`/`<stdint.h
 Vetra never uses a global `errno`/`feclearexcept` side channel (C) or a thread-local `matherr` hook. Fallible operations return `Result<T, MathError>`; the infallible `f64` forms follow IEEE 754-2019 default exception handling (quiet NaN / ±Inf results, no trap).
 
 ```vetra
+@error_band("E12000..E12019")
 $enum: MathError {
     DomainError,          # e.g. sqrt_checked(-1.0), log_checked(0.0 or negative), acos_checked(|x|>1)
     PoleError,            # e.g. tan_checked at odd multiples of PI/2 within 1 ulp, 1/0 style singularities
@@ -256,7 +257,7 @@ $enum: MathError {
 | `checked_add/sub/mul/div/pow` (integers) | `Err(MathError::RangeOverflow)` or `Err(MathError::InvalidArgument)` on `/0` | Rust `checked_*`, Java `Math.addExact` (throws), C++ `__builtin_add_overflow` |
 | `wrapping_*` / `saturating_*` | defined modular / clamped result, never an error | Rust `wrapping_*`/`saturating_*`, C unsigned wrap, Java `int` default wrap |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MathError` -> `@error_band("E12000..E12019")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. Integer Mathematics (`$std::math::int`)
 

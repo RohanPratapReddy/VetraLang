@@ -218,6 +218,7 @@ $export: {
 # 2B. PyCA `cryptography.exceptions` & `ConstantTime` PRIMITIVES (`E7001`–`E7011`)
 
 ```vetra
+@error_band("E7040..E7069")
 $enum: _Reasons {
     UNSUPPORTED_HASH, UNSUPPORTED_CIPHER, UNSUPPORTED_PADDING, UNSUPPORTED_MGF,
     UNSUPPORTED_PUBLIC_KEY_ALGORITHM, UNSUPPORTED_ELLIPTIC_CURVE, UNSUPPORTED_SERIALIZATION,
@@ -235,6 +236,7 @@ $struct: AlreadyUpdated        { u32 code <- 7008u; str error_id <- "E7008"; str
 $struct: NotYetFinalized       { u32 code <- 7009u; str error_id <- "E7009"; str message; }
 $struct: X509VerificationError { u32 code <- 7010u; str error_id <- "E7010"; str message; }
 $struct: InternalError         { u32 code <- 7011u; str error_id <- "E7011"; str message; }
+@error_band("E7020..E7039")
 $enum: CryptoError { UnderlyingError, VerificationFailed }
 
 $fn:"bytes_eq"[$const_time](&$buf[u8] a, &$buf[u8] b) -> bool;

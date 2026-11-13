@@ -339,7 +339,7 @@ $fn:"encrypt_bulk_with_sync_seed_gate"($ref SecretKey key, $ref Slice[uint8] non
 
 ## 3. Side-Channel Invariants, Failure Modes & Edge Cases
 
-> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9799` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 2. **AEAD tag verification failure**: `aead_open` MUST verify the 128-bit GHASH/Poly1305 tag in constant time AND `$secure_zero` the plaintext slice before returning `Err(CryptoError::AuthFailed)` so unauthenticated bytes are never exposed.
 3. **Nonce reuse / counter wrap**: `NonceCounter` rejects wraparound at `2^64 - 1` (`CryptoError::NonceExhausted`) and forces key rotation.
 4. **Fork / VM snapshot rollback**: `csprng_fill` checks `getpid` / VM generation counter (`__vetragot__` `got_epoch`) and mixes fresh `RDSEED`/`RNDR` entropy before emitting bytes.

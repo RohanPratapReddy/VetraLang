@@ -422,6 +422,7 @@ $export: {
 ### d. Enum & Tagged Union Exports ($enum)
 Exports strongly-typed enums and algebraic tagged unions:
 ```vetra
+@error_band("E13420..E13439", discr: "external")
 $enum: HttpStatus {
     Ok <- 200,
     NotFound <- 404,
@@ -944,7 +945,7 @@ $import: $std::tensor
 $fn: "hamiltonian_evolution"($mat<cmplx-f64, 4, 4> H, $vec<cmplx-f64, 4> psi0, f64 dt) -> $vec<cmplx-f64, 4> {
     $var: U <- $expm(H * (-1.0 * $complex::I * dt)) # Unitary time evolution operator
     $var: psi_t <- U @ psi0                         # Matrix-vector propagation
-    $return: psi_t
+    $ret psi_t
 }
 
 $export: [
@@ -1007,7 +1008,7 @@ $fn: "log_c_length"(msg: &CStr) -> uint64 {
         n <- strlen(msg.as_ptr());
         printf(c"len=%llu\n".as_ptr(), n);
     }
-    $return: n;
+    $ret n;
 }
 ```
 

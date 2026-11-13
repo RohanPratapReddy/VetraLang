@@ -354,16 +354,17 @@ $fn: "entry_xml_html_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`XmlHtmlError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `XmlHtmlError` -> `@error_band("E8640..E8659")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8640..E8659")
 $enum: XmlHtmlError : u16 {
-    MalformedXml         = 0,   # Unclosed tag, mismatched end tag, or invalid XML 1.0 character
-    XxeBlocked           = 1,   # External DTD/ENTITY rejected by XmlSecurityPolicy
-    EntityExpansionLimit = 2,   # Billion Laughs expansion count exceeded budget
-    TreeDepthExceeded    = 3,   # Nesting depth > max_tree_depth (default 128)
-    InvalidCssSelector   = 4,   # Malformed CSS3/4 selector in SelectolaxParser::css()
-    XPathEvalError       = 5    # Invalid XPath 1.0 expression
+    MalformedXml         = 8640,   # Unclosed tag, mismatched end tag, or invalid XML 1.0 character
+    XxeBlocked           = 8641,   # External DTD/ENTITY rejected by XmlSecurityPolicy
+    EntityExpansionLimit = 8642,   # Billion Laughs expansion count exceeded budget
+    TreeDepthExceeded    = 8643,   # Nesting depth > max_tree_depth (default 128)
+    InvalidCssSelector   = 8644,   # Malformed CSS3/4 selector in SelectolaxParser::css()
+    XPathEvalError       = 8645    # Invalid XPath 1.0 expression
 }
 ```
 

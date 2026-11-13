@@ -93,6 +93,7 @@ $cls: "SciPyIntegrateOdeParity" {
 - **IMEX (Implicit–Explicit) Splitting (`ImexRungeKuttaSpec`)**: Integrates $\dot{y} = f_{\text{nonstiff}}(t, y) + g_{\text{stiff}}(t, y)$ by treating advection/nonlinear terms explicitly (5th-order WENO) and stiff diffusion/reaction terms implicitly (L-stable ESDIRK).
 
 ```vetra
+@error_band("E12100..E12119")
 $enum: DiffEqError { StepSizeUnderflowMinH, StiffNewtonDivergence, DaeIndexExceedsOne, CflHyperbolicInstability, BoundaryValueSingularJacobian }
 
 $struct: ButcherTableau {
@@ -265,7 +266,7 @@ $struct: LSODAOptions {
 | Explicit hyperbolic PDE violates CFL | `DiffEqError::CflHyperbolicInstability` | Guarded by `compute_cfl_limit` |
 | Singular BVP collocation Jacobian | `DiffEqError::BoundaryValueSingularJacobian` | Suggests better initial `y_guess` or continuation |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DiffEqError` -> `@error_band("E12100..E12119")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Complexity & Scaling**:
   - Explicit RK (`RK45`, `DOP853`): `O(s * N)` per step (`s = 6` or `12` stages, `N` = state dimension).

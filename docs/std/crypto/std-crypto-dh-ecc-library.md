@@ -430,17 +430,18 @@ $export: {
 
 ## 1. Error Taxonomy (`DhEccError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DhEccError` -> `@error_band("E7470..E7489")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7470..E7489")
 $enum: DhEccError : u16 {
-    InvalidKey           = 0,   # wrong length, scalar == 0 or >= order, or off-curve / small-subgroup point
-    InvalidSignature     = 1,   # DER/raw signature malformed, non-canonical S, or verification failed
-    SmallSubgroup        = 2,   # X25519/X448 all-zero shared secret or BLS12-381 point not in prime-order G1/G2
-    UnsupportedCurve     = 3,   # unknown OID or curve disabled by fips_only profile (e.g. SECP256K1/Ed25519 under strict FIPS)
-    HpkeSeqOverflow      = 4,   # HPKE AEAD sequence counter reached 2^64 - 1
-    FrostThresholdFault  = 5,   # duplicate participant_id, < t shares, or invalid Feldman VSS commitment
-    MuSig2NonceFault     = 6    # zero aggregate nonce or partial signature verification failure
+    InvalidKey           = 7470,   # wrong length, scalar == 0 or >= order, or off-curve / small-subgroup point
+    InvalidSignature     = 7471,   # DER/raw signature malformed, non-canonical S, or verification failed
+    SmallSubgroup        = 7472,   # X25519/X448 all-zero shared secret or BLS12-381 point not in prime-order G1/G2
+    UnsupportedCurve     = 7473,   # unknown OID or curve disabled by fips_only profile (e.g. SECP256K1/Ed25519 under strict FIPS)
+    HpkeSeqOverflow      = 7474,   # HPKE AEAD sequence counter reached 2^64 - 1
+    FrostThresholdFault  = 7475,   # duplicate participant_id, < t shares, or invalid Feldman VSS commitment
+    MuSig2NonceFault     = 7476    # zero aggregate nonce or partial signature verification failure
 }
 ```
 

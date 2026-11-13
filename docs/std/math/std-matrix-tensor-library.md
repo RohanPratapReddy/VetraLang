@@ -170,6 +170,7 @@ $enum: NdDType : uint8 {
     StructuredVoid = 22, ObjectRef = 23
 }
 
+@error_band("E13710..E13729", discr: "external")
 $enum: ErrMode : uint8 { Ignore = 0, Warn = 1, Raise = 2, Call = 3, Print = 4, Log = 5 }
 
 $struct: FloatInfo {
@@ -451,6 +452,7 @@ $var: Mat[float64] zero_verify <- char_p.polyval_matrix(&A_4x4); # Cayley-Hamilt
 
 ```vetra
 $enum: LinalgHardwareBackend { AutoDetectOptimal, CpuAvx512Fma, CpuAmxTile, ArmSve2sme, GpuTensorCoreWmma, DistributedScaLapack }
+@error_band("E12360..E12379")
 $enum: LinalgPackageError    { WorkspaceAllocationFailed, NaNOrInfDetectedInOperand, MixedPrecisionRefinementDiverged }
 
 $struct: MixedPrecisionGemmConfig {
@@ -787,7 +789,7 @@ $cls: ($name <- "TensorAutograd") {               # Pure mathematical differenti
 | `NDArray` / `TorchTensor` NaN/Inf operand in strict mode | `Err(LinalgPackageError::NaNOrInfDetectedInOperand)` | Audited by `AnomalyDetectionMode` during autograd |
 | `solve_mixed_precision_refined` fails to converge | `Err(LinalgPackageError::MixedPrecisionRefinementDiverged)` | Occurs when `cond_2 > 1 / sqrt(eps_fp16)` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `LinalgPackageError` -> `@error_band("E12360..E12379")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. Memory Ownership, DLPack & Determinism
 

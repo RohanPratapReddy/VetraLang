@@ -89,6 +89,7 @@ at $env:$path::$default <- "std.advmath.prob" get { "permutations_count", "combi
 
 ```vetra
 $enum: SolverPrecision   { Float32, Float64, Float128Quad, Complex64, Complex128, ArbitraryMpFloat }
+@error_band("E13670..E13689", discr: "external")
 $enum: ConvergenceStatus { Converged, MaxIterationsReached, StepSizeUnderflow, SingularJacobianOrDivisionZero, DivergedOrNaN, StiffFallbackTriggered, InfeasibleConstraints }
 
 $struct: SolverTolerance {
@@ -275,6 +276,7 @@ $cls: "ValidatedNumericsEngine" {
 ## 1. `MultiPrecisionContext`, `AdvMathError` & Interval Transcendentals
 
 ```vetra
+@error_band("E12020..E12039")
 $enum: AdvMathError {
     InvalidTolerance,              # abs_tol < 0, rel_tol < 0, or max_iters == 0
     IntervalDivisionByZero,        # Interval64::div where rhs.contains(0.0)
@@ -301,7 +303,7 @@ $fn:"interval_sin"(Interval64 x) -> Interval64;
 $fn:"interval_cos"(Interval64 x) -> Interval64;
 ```
 
-> **Convention (`ERR-RANGE` & `MATH-GAP-2`)**: Runtime math errors map to the `R1000–R3999` band in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md), and scope-local IEEE 754 rounding control uses `$fenv: ($round <- ...)` / `RoundingGuard` in [`directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `AdvMathError` -> `@error_band("E12020..E12039")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. Edge Cases, Thread-Safety, Memory Ownership & Testing
 

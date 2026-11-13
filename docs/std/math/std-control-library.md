@@ -86,6 +86,7 @@ at $env:$path::$default <- "std.advmath" get { "OdeSolver", "PolyRootSolver", "S
 ## 2. Explicit Transformation & Convolution Dependency Bridges (`$std::control::deps`)
 
 ```vetra
+@error_band("E12220..E12239")
 $enum: ControlDomainError {
     DimensionMismatch, NonProperTransferFunction, AlgebraicLoopSingular,
     UncontrollableSystem, UnobservableSystem, RiccatiNoStabilizingSolution,
@@ -991,7 +992,7 @@ $var: ($arr[float64] u_opt, $arr[float64] traj) <-- mpc.compute_control(&x_curr,
 | Infeasible `MpcController` hard constraints | Relaxes output bounds via `soft_slack_rho` penalty | Guarantees bounded control output on real-time plant |
 | `PidController::step` / `StateSpaceSystem::step` | `O(1)` / `O(n^2)` deterministic, **zero heap allocation** | Safe inside hard-real-time `$pl` sampled-data loops |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ControlDomainError` -> `@error_band("E12220..E12239")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: `TransferFunction` and `StateSpaceSystem` own their coefficient matrices in `$vmem.$tier0_cache` / `$tier2_dram` and are `$sync`-safe when read-only; `PidController` and `MpcController` hold per-loop integrator/horizon state (`&mut self`).
 

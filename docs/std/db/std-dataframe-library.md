@@ -1687,16 +1687,17 @@ $fn:"wrap_transformer_output"(const &Mat[float64] X_transformed, const &$list[St
 
 ### 1. Error Taxonomy (`DataFrameError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DataFrameError` -> `@error_band("E8540..E8559")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8540..E8559")
 $enum: DataFrameError : u16 {
-    KeyError             = 0,   # Missing column or index label
-    IndexOutOfBounds     = 1,   # iloc / iat positional index >= len
-    ShapeMismatch        = 2,   # Column length mismatch or incompatible merge/concat shape
-    DTypeCastError       = 3,   # astype() overflow or unparseable string-to-numeric/timestamp
-    DuplicateIndexError  = 4,   # Reindex or verify_integrity failed on duplicate labels
-    LazyPlanError        = 5    # Polars-style LazyFrame optimizer rejected invalid expression or missing column
+    KeyError             = 8540,   # Missing column or index label
+    IndexOutOfBounds     = 8541,   # iloc / iat positional index >= len
+    ShapeMismatch        = 8542,   # Column length mismatch or incompatible merge/concat shape
+    DTypeCastError       = 8543,   # astype() overflow or unparseable string-to-numeric/timestamp
+    DuplicateIndexError  = 8544,   # Reindex or verify_integrity failed on duplicate labels
+    LazyPlanError        = 8545    # Polars-style LazyFrame optimizer rejected invalid expression or missing column
 }
 ```
 

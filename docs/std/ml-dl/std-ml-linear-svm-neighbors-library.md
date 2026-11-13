@@ -263,7 +263,7 @@ $export: {
 3. **`GaussianProcessRegressor` Cholesky jitter**: ill-conditioned kernels (e.g., duplicate `X` rows with `alpha = 0`) cause non-SPD kernel matrices; keep `alpha >= 1e-10` or include `WhiteKernel` in `GpKernel`.
 4. **`MultinomialNB` & `ComplementNB` non-negativity**: negative feature values in `X` are invalid for multinomial counts/TF-IDF and raise `MlError`.
 5. **`RadiusNeighborsClassifier` empty neighborhood**: if a test point has zero neighbors within `radius`, `predict` raises `MlError` unless an outlier label fallback is configured.
-6. **`$IterativeSolverFSM` convergence**: when `max_iter` is reached before `dual_gap <= tol`, the FSM transitions to `$state_sol_max_iter_warn` (`E6005` only if `strict_convergence: true`).
+6. **`$IterativeSolverFSM` convergence**: when `max_iter` is reached before `dual_gap <= tol`, the FSM transitions to `$state_sol_max_iter_warn` (`E9601` only if `strict_convergence: true`).
 
 ## 4.4 Worked Example — `NearestNeighbors` (`$tree` + `$graph`) & `SVC` Pipeline
 

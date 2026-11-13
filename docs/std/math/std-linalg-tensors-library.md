@@ -377,6 +377,7 @@ $cls: "TensorQuantOps" {
 - **Differential Geometry & General Relativity Tensors (`RiemannCurvatureTensor`)**: From a metric tensor field $g_{\mu\nu}(x)$, computes Christoffel symbols of the second kind $\Gamma^\lambda_{\mu\nu}$, Rank-4 **Riemann curvature tensor** $R^\rho{}_{\sigma\mu\nu}$, Rank-2 **Ricci tensor** $R_{\mu\nu}$, **Ricci scalar** $R$, **Einstein tensor** $G_{\mu\nu} = R_{\mu\nu} - \frac{1}{2} R g_{\mu\nu}$, and conformal **Weyl tensor** $C_{\rho\sigma\mu\nu}$.
 
 ```vetra
+@error_band("E12320..E12339")
 $enum: TensorAlgebraError { BroadcastShapeIncompatible, EinsumSubscriptSyntaxError, NonSquareMatricizedInverse,AlsConvergenceStagnation }
 
 $struct: EinsumContractionStep {
@@ -538,7 +539,7 @@ $cls: "TensorNetworkMpo" {         # Matrix Product Operator / DMRG sweep engine
 | `tensor_inv(A, ind)` where `prod(shape[..ind]) != prod(shape[ind..])` | `Err(TensorAlgebraError::NonSquareMatricizedInverse)` | Requires square matricization |
 | `tensor_train_svd` storage & time | `O(d * n * r^2)` storage, `O(d * n * r^3)` SVD sweeps | Avoids exponential `O(n^d)` blowup |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `TensorAlgebraError` -> `@error_band("E12320..E12339")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `Tensor` and `TorchTensor` own their `$vmem` buffers (`$tier1_vram` for GPU, `$tier2_dram` for host); `slice` / `permute` / `reshape` return zero-copy strided views when contiguous. Read-only tensor contractions are `$sync`-safe.
 

@@ -205,9 +205,10 @@ $export: {
 
 # 6. TYPED ERROR MODEL & EDGE CASES (`$std::devtools::gui`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DevtoolsGuiError` -> `@error_band("E10600..E10619")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10600..E10619")
 $enum: DevtoolsGuiError {
     ErrWindowCreateFailed(string),
     ErrInspectorAttachFailed,

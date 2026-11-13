@@ -499,16 +499,17 @@ Every type conversion in Vetra maps to a distinct, explicit operator or standard
 - **Cross-Tier `$vmem` Cast Prohibition**: Casting a CPU-local stack pointer into a Tier-1 VRAM GPU kernel or DMA descriptor without `vmem_pin_pages` + uniform capability verification is statically rejected.
 
 ```vetra
-$enum: CastErrorKind : uint8 {
-    Overflow          = 1,
-    Underflow         = 2,
-    SignLoss          = 3,
-    PrecisionLoss     = 4,
-    NanOrInfinity     = 5,
-    InvalidEnumTag    = 6,
-    AlignmentMismatch = 7,
-    SizeNotDivisible  = 8,
-    CapabilityDenied  = 9
+@error_band("E13240..E13259")
+$enum: CastErrorKind : uint16 {
+    Overflow          = 13241,
+    Underflow         = 13242,
+    SignLoss          = 13243,
+    PrecisionLoss     = 13244,
+    NanOrInfinity     = 13245,
+    InvalidEnumTag    = 13246,
+    AlignmentMismatch = 13247,
+    SizeNotDivisible  = 13248,
+    CapabilityDenied  = 13249
 }
 
 $struct: CastError {

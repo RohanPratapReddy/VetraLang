@@ -65,6 +65,7 @@ $export: {
 ```vetra
 $enum: WaveguideGeometry { Rectangular, Circular, Coaxial, Microstrip, DielectricSlab }
 $enum: PropagationModeType { TE, TM, TEM, HybridHE, HybridEH }
+@error_band("E12460..E12479")
 $enum: ElectrodynamicsError { CflCourantViolation, EvanescentCutoffMode, PmlReflectionDivergence, SuperluminalBetaError, SingularGreenKernel }
 
 $struct: MaxwellFieldTensor {
@@ -271,7 +272,7 @@ $cls: "PlasmaDispersionSolver" {
 | `electric_field_and_potential` at `eval_r == q.pos` | Returns `Inf` / `SingularGreenKernel` | Use regularized Plummer/softening radius in particle-in-cell |
 | `MaxwellFdtdSolver` memory | `O(Nx * Ny * Nz)` in `$vmem.$tier1_vram` / `$tier2_dram` | 6 field components (`Ex, Ey, Ez, Hx, Hy, Hz`) |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ElectrodynamicsError` -> `@error_band("E12460..E12479")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: `Electrostatics`, `MagnetostaticsAndInduction`, `WaveguideModeSolver`, and `MagnetohydrodynamicsEngine` are stateless & `$sync`-safe; `MaxwellFdtdSolver` owns its Yee lattice arrays (`&mut self` for `step_yee_curl_eh`).
 

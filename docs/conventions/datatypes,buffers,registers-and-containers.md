@@ -989,7 +989,7 @@ Vetra formally supports **two** complementary `$enum` error/variant patterns:
 2. **C-ABI `u16` Code `$enum` + Paired `$struct` with `.kind()`**:
    - Used across `$std::db`, `$std::file`, `$std::net`, and `$std::crypto` where fixed `u16` error codes and flat ABI structs are required:
      - Define `$enum: FooErrorKind : uint16 { NotFound = 1, Timeout = 2, ... }`.
-     - Define `$struct: FooError { FooErrorKind kind; uint16 code; str message; }` with `$mtd: kind(&self) -> FooErrorKind { $return: self.kind; }`.
+     - Define `$struct: FooError { FooErrorKind kind; uint16 code; str message; }` with `$mtd: kind(&self) -> FooErrorKind { $ret self.kind; }`.
 
 ```vetra
 # 1. Transparent type alias & nominal newtype
@@ -1005,6 +1005,7 @@ $union: RegisterWord {
 }
 
 # 3. Data-carrying $enum (GAP-SD-02)
+@error_band("E60040..E60059")
 $enum: TransportError {
     TimedOut(Milliseconds),
     ProtocolFault { uint16 code; str detail; },
@@ -1012,16 +1013,17 @@ $enum: TransportError {
 }
 
 # 4. Paired u16 $enum + $struct with kind() (GAP-SD-02)
+@error_band("E60060..E60079")
 $enum: StorageErrorKind : uint16 {
-    NotFound   = 1,
-    Permission = 2,
-    Corrupted  = 3
+    NotFound   = 60061,
+    Permission = 60062,
+    Corrupted  = 60063
 }
 
 $struct: StorageError {
     StorageErrorKind _kind;
     str message;
-    $mtd: kind(&self) -> StorageErrorKind { $return: self._kind; }
+    $mtd: kind(&self) -> StorageErrorKind { $ret self._kind; }
 }
 
 # 5. Diverging never type (!) / $never
@@ -1035,7 +1037,7 @@ $fn: "decode_and_check"(RegisterWord w, Option[uint64] limit) -> uint64 {
         Option::None    => abort_with("limit required"),  # ! coerces to uint64
     };
     $var: uint64 bits <- $unsafe { w.raw };               # $union read inside $unsafe
-    $return: if (bits > max_val) { max_val } else { bits };
+    $ret if (bits > max_val) { max_val } else { bits };
 }
 ```
 

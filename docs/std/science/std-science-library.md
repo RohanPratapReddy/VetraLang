@@ -218,6 +218,7 @@ $var: float64 s_entangle <- bell.reduced_density_qubit(0u).von_neumann_entropy()
 - **JCGM GUM Uncertainty Propagation (`UncertaintyValue`)**: First- and second-order Taylor covariance propagation $u_c^2(y) = \sum_i (\frac{\partial f}{\partial x_i})^2 u^2(x_i) + 2 \sum_{i<j} \frac{\partial f}{\partial x_i}\frac{\partial f}{\partial x_j} u(x_i, x_j)$ with coverage factor $k$ (`k = 2` for $95.45\%$ confidence interval).
 
 ```vetra
+@error_band("E12420..E12439")
 $enum: ScienceSimError { DimensionalMismatchFault, ConservationLawViolation, NonPhysicalNegativeQuantity, CoupledFieldDivergence }
 
 $struct: SiDimensionExponents {
@@ -355,7 +356,7 @@ $struct: MultiPhysicsCouplingSpec {
 | `DimensionedScalar::div` by `0.0` | `Err(ScienceSimError::NonPhysicalNegativeQuantity)` or `Inf` | Checked via `div_checked` |
 | `Quantity[...]` compile-time mismatch | Compile-time type error | Zero runtime overhead for static SI quantities |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ScienceSimError` -> `@error_band("E12420..E12439")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: All constants, `Quantity`, `DimensionedScalar`, and `UncertaintyValue` are immutable value types (`$sync`-safe).
 

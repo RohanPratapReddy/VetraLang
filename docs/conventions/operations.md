@@ -476,7 +476,7 @@ while (queue.count() > 0){
 }
 ```
 
-## 3. Subroutine Calls (`call`, `ret`)
+## 3. Subroutine Calls (`call`, `$ret`)
 
 ```vetra
 call compute_kernel;   # pushes execution address onto stack and branches
@@ -1236,7 +1236,7 @@ cohere(
 | Operation | Syntax Form | Behavioral Semantics |
 | :--- | :--- | :--- |
 | **Async Routine Spawn** | `~> $routine:"fn"(args)` / `$spawn(...)` | Allocates `$routine`/`$micro_routine`/`$nano_routine` task descriptor and pushes onto local Chase-Lev deque (or `$tc` ring). |
-| **Cooperative Yield** | `$yield` | Suspends current `$routine` (stack swap) or `$micro_routine` (`$state_pc` save) back to scheduler runqueue. |
+| **Cooperative Yield** | `$yield` | Suspends current `$routine` (stack swap) or `$micro_routine` (`$state_pc` save) back to scheduler runqueue; produces **no value**. Distinct from `$yld` (generator value yield, Python `yield` semantics). |
 | **Channel Send / Recv** | `ch <- val;` / `val <- ch;` | Lock-free CAS transfer across `$chan<T>`; parks only the calling routine (never the OS thread) if full/empty. |
 | **Multi-Way Select** | `$select { case ... }` | Randomized fair readiness poll over N channels with optional `$timeout` and `$default`. |
 
@@ -1450,7 +1450,7 @@ $var: v_roll   <- v_stream <<&r 1          # [2, 3, 4, 1]
 
 ## 3. Matrix Algebraic Solvers & Functional Calculus (`$mat`)
 - **Matrix Product (`@` / `$matmul`)**: Standard row-by-column matrix multiplication with tiling.
-- **Frobenius Inner Product (`*@` / `$dotprod`)**: $\langle A, B angle_F = 	ext{Tr}(A^T B)$.
+- **Frobenius Inner Product (`*@` / `$dotprod`)**: $\langle A, B \rangle_F = \text{Tr}(A^T B)$.
 - **Kronecker Product (`@@` / `$tprod`)**: Block tensor matrix expansion $A \otimes B$.
 - **Matrix Powers & Exponential**: $A^k$ via repeated squaring (`A ** k`), and matrix exponential `$expm(A)$`.
 - **System Solving (`$solve`)**: Direct linear solving $A x = b$ using LU/Cholesky without computing explicit inverse.

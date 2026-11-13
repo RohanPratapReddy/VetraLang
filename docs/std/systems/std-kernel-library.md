@@ -313,11 +313,12 @@ $fn:"delegate_device_access"(Capability master_device_cap) -> void {
 
 # 10. TYPED ERROR MODEL & EXTENDED KERNEL APIS
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `KernelError` -> `@error_band("E10200..E10229")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 1. Typed `KernelError` Enum & Helpers
 
 ```vetra
+@error_band("E10200..E10229")
 $enum: KernelError {
     ErrCapabilityRevoked,       # Capability node or ancestor was revoked
     ErrInsufficientRights,      # Capability lacks required Read/Write/Execute/Grant bit

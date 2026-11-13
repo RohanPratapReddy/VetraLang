@@ -65,7 +65,7 @@ vetra/
 │
 ├── compiler/                                    # Pure-Vetra compiler pipeline (vetrac)
 │   ├── diagnostics/src/
-│   │   ├── codes.vtra                           # E0001..E5999, E0801..E0810, E8301..E8408, ERR_MOD/TYPE/COL/STD
+│   │   ├── codes.vtra                           # E0001..E6999 (E0801..E0814, E1100..E1119), E8301..E8317, E8401..E8408, ERR_MOD/TYPE/COL/STD
 │   │   ├── span.vtra                            # Source spans, file table & macro expansion chains
 │   │   └── renderer.vtra                        # ANSI terminal + SARIF diagnostic emitter
 │   ├── lexer/src/
@@ -133,7 +133,7 @@ vetra/
 │   │   ├── tc_os_giveaway.vtra                  # Traffic Controller cooperative preemption & host OS priority giveaway
 │   │   └── sync_fallback_engine.vtra            # Catastrophic failure recovery engine & deterministic synchronous fallback
 │   ├── memory_safety/src/                       # $borrow_checker, ARC, MTE/MPK, zero-UB slab guards, free-only vmem guard
-│   │   └── vmem_boundary_guard.vtra             # Strict free-memory invariant guard (forbidding OS/external allocated spaces, E8309)
+│   │   └── vmem_boundary_guard.vtra             # Strict free-memory invariant guard (forbidding OS/external allocated spaces, E8316)
 │   ├── interpreter/src/                         # Tier-up JIT VM, i-cache, OSR map, async execution dispatch
 │   ├── debug/src/                               # Time-Travel Debugging (TTD), DWARF, hardware watchpoints, async trace
 │   ├── flowchart_parser/src/                    # Mermaid v11 + Vetra executable flowchart DSL parser, async DAG routing
@@ -479,7 +479,7 @@ Vetra is architected from the silicon abstraction boundary up as a **Hyper-Async
        │             Unified Free-Only Memory ($vmem)                │
        │   - Probes & maps EXCLUSIVELY unallocated / free physical   │
        │     addresses across CPU Cache, RAM, GPU VRAM & Storage     │
-       │   - Rejects any OS/external allocated spaces (Zero-UB, E8309)│
+       │   - Rejects any OS/external allocated spaces (Zero-UB, E8316)│
        └─────────────────────────────┬───────────────────────────────┘
                                      │
                  ┌───────────────────┴───────────────────┐
@@ -666,7 +666,7 @@ $fn: evaluate_os_giveaway(telemetry: ptr) -> bool {
 1. **Unallocated-Only Physical Mapping**:
    - Vetra's unified 5-tier memory subsystem (`$vmem`) maps address space across CPU caches, system RAM, GPU VRAM, and fast NVMe storage.
    - Under the **Zero Illegal Access Law**, `$vmem` probes, converts, and reserves **exclusively physical memory addresses that are unallocated and marked free** by the host OS virtual memory manager and GPU device driver.
-   - Any attempt to map, alias, convert, or access a physical or virtual address range currently in use by the host OS kernel, system services, or external processes triggers an immediate, uncatchable fatal abort (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8309`).
+   - Any attempt to map, alias, convert, or access a physical or virtual address range currently in use by the host OS kernel, system services, or external processes triggers an immediate, uncatchable fatal abort (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8316`).
    - This invariant guarantees zero memory corruption, zero cross-process information leaks, and zero segmentation violations.
 
 ```vetra
@@ -682,7 +682,7 @@ $fn: verify_vmem_address_free(probe: VmemMemoryProbeResult) -> bool {
     $if (!probe.is_unallocated_free || probe.host_owner_pid != 0) {
         # Hard violation: Attempted to touch memory allocated to external process!
         $intr_cycle: fatal_vmem_abort {
-            $intr: 0x0E; # Vector 14: Strict Free-Only Memory Fault (E8309)
+            $intr: 0x0E; # Vector 14: Strict Free-Only Memory Fault (E8316)
         }
         $ret false;
     }
@@ -751,7 +751,7 @@ $stmac: $AsyncScaffoldingArchitectureFSM {
 # Trace Traffic Controller host OS giveaway & cooperative preemption events
 # $ vetra inspect --tc-giveaway --os-pressure-log
 
-# Validate Strict Free-Memory Invariant for $vmem (Zero Illegal Access Law, E8309)
+# Validate Strict Free-Memory Invariant for $vmem (Zero Illegal Access Law, E8316)
 # $ vetra check --vmem-free-only --audit-host-boundaries
 
 # Simulate catastrophic hardware failure and verify deterministic synchronous fallback

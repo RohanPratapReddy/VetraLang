@@ -330,11 +330,12 @@ $fn: "execute_http_middleware_pipeline"(HttpRequest req, $fn(HttpRequest) -> Htt
 
 # 6. TYPED ERROR MODEL, REVERSE PROXY & ZERO-COPY SENDFILE (`$std::backend::http`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `BackendError` -> `@error_band("E10380..E10409")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 1. Typed `BackendError` Enum & Helpers
 
 ```vetra
+@error_band("E10380..E10409")
 $enum: BackendError {
     ErrBindFailed(string),      # Port in use (EADDRINUSE) or permission denied (EACCES)
     ErrTlsConfigInvalid(string),# Invalid PEM cert/key, expired cert, or ALPN mismatch

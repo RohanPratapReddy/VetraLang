@@ -72,6 +72,7 @@ $export: {
 
 ```vetra
 $enum: PolarizationBasis { LinearHV, DiagonalAD, CircularRL }
+@error_band("E12500..E12519")
 $enum: OpticsError { TotalInternalReflectionTrap, EvanescentModeCutoff, SellmeierResonancePole, SelfFocusingCollapse }
 
 $struct: SellmeierMaterial {
@@ -274,7 +275,7 @@ $cls: FiberAndNonlinearOptics {
 
 ### 5.2 Error Semantics, Edge Cases, Thread-Safety & Memory Ownership
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `OpticsError` -> `@error_band("E12500..E12519")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 | Condition / Edge Case | Behaviour / Error Variant | Complexity & Notes |
 |---|---|---|

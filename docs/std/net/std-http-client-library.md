@@ -552,21 +552,22 @@ $fn:"fetch_with_chrome_tls_fp"(str url) -> Result[Any, RequestException] {
 
 ## 1. Error Taxonomy (`HttpClientError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `HttpClientError` -> `@error_band("E7230..E7259")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7230..E7259")
 $enum: HttpClientError : u16 {
-    InvalidUrl            = 0,   # Missing scheme, malformed host/port, or invalid percent-encoding
-    ConnectTimeout        = 1,   # TCP/QUIC connect exceeded HttpxTimeout.connect
-    ReadTimeout           = 2,   # Socket read stalled past HttpxTimeout.read
-    WriteTimeout          = 3,   # Socket write stalled past HttpxTimeout.write
-    PoolTimeout           = 4,   # Connection pool exhausted past HttpxTimeout.pool
-    TooManyRedirects      = 5,   # Redirect hops > max_redirects (default 30)
-    HttpStatusError       = 6,   # 4xx/5xx raised by raise_for_status()
-    TlsVerifyError        = 7,   # Certificate or hostname verification failed
-    ProxyError            = 8,   # CONNECT tunnel or SOCKS5 handshake failed
-    DecodeError           = 9,   # Invalid gzip/br/zstd stream or UTF-8/JSON parse failure
-    FingerprintMismatch   = 10   # Requested JA3/HTTP2 profile unsupported by TLS backend
+    InvalidUrl            = 7230,   # Missing scheme, malformed host/port, or invalid percent-encoding
+    ConnectTimeout        = 7231,   # TCP/QUIC connect exceeded HttpxTimeout.connect
+    ReadTimeout           = 7232,   # Socket read stalled past HttpxTimeout.read
+    WriteTimeout          = 7233,   # Socket write stalled past HttpxTimeout.write
+    PoolTimeout           = 7234,   # Connection pool exhausted past HttpxTimeout.pool
+    TooManyRedirects      = 7235,   # Redirect hops > max_redirects (default 30)
+    HttpStatusError       = 7236,   # 4xx/5xx raised by raise_for_status()
+    TlsVerifyError        = 7237,   # Certificate or hostname verification failed
+    ProxyError            = 7238,   # CONNECT tunnel or SOCKS5 handshake failed
+    DecodeError           = 7239,   # Invalid gzip/br/zstd stream or UTF-8/JSON parse failure
+    FingerprintMismatch   = 7240   # Requested JA3/HTTP2 profile unsupported by TLS backend
 }
 ```
 

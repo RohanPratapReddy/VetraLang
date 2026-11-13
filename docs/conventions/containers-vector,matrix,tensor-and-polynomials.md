@@ -594,7 +594,7 @@ $fn: "main"() -> i32 {
     $var: Contracted <- $einsum("bij,bjk->bik", T1, T2)
 
     $io::println("Computation successfully concluded with zero errors.")
-    $return: 0
+    $ret 0
 }
 
 $export: [

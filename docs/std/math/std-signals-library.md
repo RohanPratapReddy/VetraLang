@@ -787,6 +787,7 @@ $pipeline: ($name <- "realtime_audio_dsp"; $mode <- streaming) {
 ## 1. `SignalsError` & Edge Cases
 
 ```vetra
+@error_band("E12380..E12399")
 $enum: SignalsError {
     NonPositiveSampleRate,         # fs <= 0.0
     NyquistFrequencyExceeded,      # cutoff_hz >= fs / 2.0 or negative cutoff
@@ -804,7 +805,7 @@ $enum: SignalsError {
 | `StateVariableFilter::process_sample` | `O(1)` lock-free, **zero heap allocation** | Safe on hard-real-time `$pl` audio threads |
 | `PartitionedConvolverPl` (`NUPOLS`) | `O(log N)` FFT per partition block | Pre-allocates ring buffers in `$vmem.$tier0_cache` on construction |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SignalsError` -> `@error_band("E12380..E12399")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. Thread-Safety, Memory Ownership & Testing
 

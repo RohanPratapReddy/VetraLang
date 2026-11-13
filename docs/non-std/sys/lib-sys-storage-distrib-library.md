@@ -250,9 +250,10 @@ $fn:"query_semantic_memory"(&$buf[f32] query_embedding) -> void {
 
 # 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::store`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SysStoreError` -> `@error_band("E10800..E10819")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10800..E10819")
 $enum: SysStoreError {
     ErrShardNotFound(string),
     ErrQuorumNotReached(u32, u32), # (acked_replicas, required_majority)

@@ -78,6 +78,7 @@ at $env:$path::$default <- "std.keras" get { "KerasLayer", "KerasModel", "KerasS
 # 2. THE 8 PARAMETRIC CONTAINERS & STRICT GRADIENT EXCLUSIVITY (`$std::dl::containers`)
 
 ```vetra
+@error_band("E6001..E6099")
 $enum: DlError {
     ERR_NON_PARAMETRIC_GRAD_CONTAINER, # Attempted gradient computation or optimizer update on $var/$buf/$reg/$arr/$list/$dict
     ERR_PPL_NON_STATIC_CONTAINER,      # Attempted dynamic mutation of non-parametric container inside $ppl / $parampipeline
@@ -86,6 +87,7 @@ $enum: DlError {
     ERR_PPL_UNFROZEN_ML_ESTIMATOR,     # Unfitted/mutable $std::ml estimator entered a $ppl stage without freeze (E6005)
     ERR_GRAD_OVERFLOW_NAN,             # Exploding/FP16-overflow NaN/Inf gradient quarantine fault (E6006)
     ERR_SYNTHETIC_GRAD_DIVERGENCE,     # Unlocked DNI synthetic gradient critic MSE divergence fault (E6007)
+    # E6008..E6012: legacy PascalCase variants, numbered sequentially after ERR_SYNTHETIC_GRAD_DIVERGENCE (E6007)
     UninitializedLazyParameterError,
     StateDictKeyMismatchError,
     GradientTapeAlreadyConsumedError,

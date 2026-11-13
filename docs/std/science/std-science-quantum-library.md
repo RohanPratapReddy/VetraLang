@@ -105,6 +105,7 @@ $export: {
 
 ```vetra
 $enum: PauliOperator       { IdentityI, PauliX, PauliY, PauliZ, RaisingPlus, LoweringMinus }
+@error_band("E12520..E12539")
 $enum: QuantumPhysicsError { TraceNormDeviation, NonHermitianHamiltonian, NakedSingularitySpinExceedsMass, SpacelikeCausalViolation }
 
 $struct: KerrBlackHoleProps {
@@ -272,7 +273,7 @@ $cls: RelativisticMechanics {
 
 ### 6.2 Error Semantics, Edge Cases, Thread-Safety & Memory Ownership
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `QuantumPhysicsError` -> `@error_band("E12520..E12539")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 | Condition / Edge Case | Behaviour / Error Variant | Complexity & Notes |
 |---|---|---|

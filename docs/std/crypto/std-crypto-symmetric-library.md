@@ -359,22 +359,23 @@ $export: {
 
 ## 1. Error Taxonomy (`CipherError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CipherError` -> `@error_band("E7420..E7449")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7420..E7449")
 $enum: CipherError : u16 {
-    BadKeyLength        = 0,   # not 16/24/32 (AES) or 32 (ChaCha20) bytes
-    BadNonceLength      = 1,   # GCM 12 B (other lengths only via GHASH path), XChaCha 24 B, CCM 7..13 B
-    TagMismatch         = 2,   # AEAD authentication failure: NO plaintext is released
-    NonceReuse          = 3,   # NonceGuard detected repeated (key, nonce) pair
-    CounterExhausted    = 4,   # GCM 2^32-2 blocks per nonce / ChaCha20 2^32 blocks exceeded
-    InputTooLong        = 5,   # GCM plaintext > 2^36-32 bytes; CCM length field overflow
-    BadPadding          = 6,   # PKCS#7/ISO 7816-4/ANSI X9.23 invalid (returned as TagMismatch-equivalent on the wire)
-    BlockMisaligned     = 7,   # ECB/CBC/XTS input not multiple of block size (XTS needs >= 16 B)
-    KeyWrapIntegrity    = 8,   # RFC 3394 IV check failed
-    FpeDomainViolation  = 9,   # symbol outside radix, or length outside [min,max]
-    TokenExpired        = 10,  # Fernet TTL exceeded
-    TokenMalformed      = 11
+    BadKeyLength        = 7420,   # not 16/24/32 (AES) or 32 (ChaCha20) bytes
+    BadNonceLength      = 7421,   # GCM 12 B (other lengths only via GHASH path), XChaCha 24 B, CCM 7..13 B
+    TagMismatch         = 7422,   # AEAD authentication failure: NO plaintext is released
+    NonceReuse          = 7423,   # NonceGuard detected repeated (key, nonce) pair
+    CounterExhausted    = 7424,   # GCM 2^32-2 blocks per nonce / ChaCha20 2^32 blocks exceeded
+    InputTooLong        = 7425,   # GCM plaintext > 2^36-32 bytes; CCM length field overflow
+    BadPadding          = 7426,   # PKCS#7/ISO 7816-4/ANSI X9.23 invalid (returned as TagMismatch-equivalent on the wire)
+    BlockMisaligned     = 7427,   # ECB/CBC/XTS input not multiple of block size (XTS needs >= 16 B)
+    KeyWrapIntegrity    = 7428,   # RFC 3394 IV check failed
+    FpeDomainViolation  = 7429,   # symbol outside radix, or length outside [min,max]
+    TokenExpired        = 7430,  # Fernet TTL exceeded
+    TokenMalformed      = 7431
 }
 ```
 

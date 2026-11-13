@@ -90,6 +90,7 @@ $class: "CommandBuilder" {
 ```vetra
 $enum: ShellKind { Bash, Zsh, Fish, PowerShell, Nushell, Elvish }
 
+@error_band("E13620..E13649", discr: "external")
 $enum: ExitCode {
     OK          <- 0,
     GENERAL_ERR <- 1,
@@ -267,9 +268,10 @@ $export: {
 
 # 7. TYPED ERROR MODEL, TREE RENDERER & EDGE CASES (`$std::devtools::cli`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CliError` -> `@error_band("E10540..E10559")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10540..E10559")
 $enum: CliError {
     ErrUnknownFlag(string),     # Includes optional Damerau-Levenshtein suggestion
     ErrMissingRequiredArg(string),

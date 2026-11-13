@@ -252,6 +252,7 @@ $cls: "InterpolateOps" {
 - **Generalized Hypergeometric Function ${}_pF_q(a_1,\dots,a_p; b_1,\dots,b_q; z)$**: Adaptive Taylor series, analytic continuation $z \to 1/z$, and Padé/Levin acceleration for Gauss ${}_2F_1$, Kummer ${}_1F_1$, and Meijer $G$-functions.
 
 ```vetra
+@error_band("E12200..E12219")
 $enum: SeriesApproxError { OutsideRadiusOfConvergence, RemezNonAlternatingExtrema, LoewnerMatrixSingular, PoleOnApproximationInterval }
 
 $struct: ContinuedFraction {
@@ -380,7 +381,7 @@ $fn:"voigt_profile"(float64 x, float64 sigma, float64 gamma) -> float64;
 | `logsumexp` on empty array | Returns `-f64::INFINITY` | Uses max-shift trick to prevent overflow/underflow |
 | `expit(x)` for `x < -709` or `x > 709` | Smoothly saturates to `0.0` / `1.0` without `exp` overflow | Branch-free SIMD kernel |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SeriesApproxError` -> `@error_band("E12200..E12219")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `PowerSeries`, `AaaRational`, `CubicSpline`, and `BSpline` own their coefficient arrays in `$vmem.$tier0_cache` / `$tier2_dram`; all `.eval()` and `SpecialFunctions` calls are pure and `$sync`-safe.
 

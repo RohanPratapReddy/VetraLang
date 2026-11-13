@@ -616,17 +616,18 @@ $async $fn:"run_pg_driver_smoke"() -> Result[void, DbError] {
 
 ## 1. Error Taxonomy (`DbErrorKind`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DbErrorKind` -> `@error_band("E8030..E8049")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8030..E8049")
 $enum: DbErrorKind : u16 {
-    ConnectionFailed    = 0,   # TCP/Unix-socket/TLS/auth failure or pool exhausted past timeout
-    OperationalError    = 1,   # Connection dropped mid-query, server shutdown, or deadlock detected
-    IntegrityError      = 2,   # UNIQUE, FOREIGN KEY, NOT NULL, or CHECK constraint violation
-    DataError           = 3,   # Division by zero, numeric out of range, or invalid UTF-8
-    ProgrammingError    = 4,   # SQL syntax error, unknown table/column, or wrong bind parameter count
-    PoolTimeout         = 5,   # ConnectionPool::connection() timed out waiting for idle slot
-    SerializationFail   = 6    # SQLSTATE 40001 / 40P01 (retryable under SERIALIZABLE/REPEATABLE READ)
+    ConnectionFailed    = 8030,   # TCP/Unix-socket/TLS/auth failure or pool exhausted past timeout
+    OperationalError    = 8031,   # Connection dropped mid-query, server shutdown, or deadlock detected
+    IntegrityError      = 8032,   # UNIQUE, FOREIGN KEY, NOT NULL, or CHECK constraint violation
+    DataError           = 8033,   # Division by zero, numeric out of range, or invalid UTF-8
+    ProgrammingError    = 8034,   # SQL syntax error, unknown table/column, or wrong bind parameter count
+    PoolTimeout         = 8035,   # ConnectionPool::connection() timed out waiting for idle slot
+    SerializationFail   = 8036    # SQLSTATE 40001 / 40P01 (retryable under SERIALIZABLE/REPEATABLE READ)
 }
 ```
 

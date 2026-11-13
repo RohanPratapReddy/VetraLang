@@ -219,18 +219,19 @@ $fn: "entry_archive_bundle_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`ArchiveError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ArchiveError` -> `@error_band("E8740..E8759")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8740..E8759")
 $enum: ArchiveError : u16 {
-    CorruptHeader       = 0,   # Invalid ZIP EOCD, tar checksum, or zstd/gzip frame magic
-    ZipSlipAttempt      = 1,   # Entry path contains '..' escaping dest_dir or absolute root
-    ZipBombExceeded     = 2,   # Uncompressed bytes > max_total_uncompressed_bytes or ratio > max_expansion_ratio
-    SymlinkRejected     = 3,   # Entry is symlink/hardlink under SymlinkPolicy::RejectSymlinks
-    EntryLimitExceeded  = 4,   # Entry count > max_entry_count
-    CrcMismatch         = 5,   # CRC32 / BLAKE3 verification failed on entry payload
-    UnsupportedCodec    = 6,   # Unsupported compression method (e.g. legacy Shrink/Implode)
-    EncryptedEntry      = 7    # Password-protected ZIP entry without key
+    CorruptHeader       = 8740,   # Invalid ZIP EOCD, tar checksum, or zstd/gzip frame magic
+    ZipSlipAttempt      = 8741,   # Entry path contains '..' escaping dest_dir or absolute root
+    ZipBombExceeded     = 8742,   # Uncompressed bytes > max_total_uncompressed_bytes or ratio > max_expansion_ratio
+    SymlinkRejected     = 8743,   # Entry is symlink/hardlink under SymlinkPolicy::RejectSymlinks
+    EntryLimitExceeded  = 8744,   # Entry count > max_entry_count
+    CrcMismatch         = 8745,   # CRC32 / BLAKE3 verification failed on entry payload
+    UnsupportedCodec    = 8746,   # Unsupported compression method (e.g. legacy Shrink/Implode)
+    EncryptedEntry      = 8747    # Password-protected ZIP entry without key
 }
 ```
 

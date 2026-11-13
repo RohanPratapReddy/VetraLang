@@ -318,16 +318,17 @@ $async $fn:"multi_orm_showcase"() -> Result[void, DbError] {
 
 ## 1. Error Taxonomy (`OrmErrorKind`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `OrmErrorKind` -> `@error_band("E8500..E8519")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8500..E8519")
 $enum: OrmErrorKind : u16 {
-    DoesNotExist         = 0,   # get() / get_or_none() found 0 matching rows
-    MultipleObjects      = 1,   # get() matched > 1 rows where unique row expected
-    IntegrityViolation   = 2,   # UNIQUE / FK / NOT NULL violation on save()/create()
-    TransactionRequired  = 3,   # Pony db_session or Tortoise in_transaction() context missing
-    MigrationConflict    = 4,   # Aerich/Peewee schema migration version divergence
-    OptimisticLockFail   = 5    # Version column mismatch on concurrent update
+    DoesNotExist         = 8500,   # get() / get_or_none() found 0 matching rows
+    MultipleObjects      = 8501,   # get() matched > 1 rows where unique row expected
+    IntegrityViolation   = 8502,   # UNIQUE / FK / NOT NULL violation on save()/create()
+    TransactionRequired  = 8503,   # Pony db_session or Tortoise in_transaction() context missing
+    MigrationConflict    = 8504,   # Aerich/Peewee schema migration version divergence
+    OptimisticLockFail   = 8505    # Version column mismatch on concurrent update
 }
 ```
 

@@ -129,6 +129,17 @@ $profile: ($name <- "realtime"){
 - **Enabled by Default (`dev`, `release`)**: `$rtti: true` emits immutable `.rodata` `TypeInfo` descriptors and `vtable[-1]` slots so programs can inspect runtime types via `$typeid(expr)`, `Any::type()`, and checked `$dyn_cast`.
 - **Disabled for Bare-Metal (`realtime`, `size_opt`)**: Setting `$rtti: false` (`--fno-rtti`) strips `.rodata` `TypeInfo` metadata cleanly while preserving compile-time `$type_traits` and `type_name_of[T]()`; using dynamic `$typeid(*poly_ref)` or `$dyn_cast` under `$rtti: false` emits compile-time error `[E1488: dynamic RTTI disabled by $rtti: false]`.
 
+### Docstring Retention (`$keep_docs`)
+- Docstrings (first-statement `'''...'''` / `"""..."""` literals, see [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 9.2) are exposed as the compile-time attribute `$doc` and through `$std::reflect`.
+- `dev` and `test` retain them in the binary; `release`, `realtime` and `size_opt` **strip** the stored strings unless the profile sets `$keep_docs: true` (default `false`). Compile-time `$doc` access is unaffected by stripping.
+
+```vetra
+$profile: ($name <- "release"){
+    $opt_level: 3;
+    $keep_docs: true;                # keep docstrings in the release binary (for runtime help / reflection)
+}
+```
+
 ---
 
 # 4. TARGET TRIPLES & CROSS-COMPILATION
@@ -337,7 +348,7 @@ $fn:"spectral_signal_analysis"($vec<f64, 1024> signal, $mat<f64, 1024, 1024> ker
     $var: filtered <- kernel_mat @ signal         # Accelerated matrix-vector product
     $var: p_filt   <- $poly<f64>::from_vec(filtered)
     $var: p_sq     <- p_filt * p_filt             # Dispatches to FFT polynomial convolution
-    $return: p_sq.to_vec()
+    $ret p_sq.to_vec()
 }
 ```
 
@@ -447,7 +458,7 @@ Complementing `$test` and `$bench`, Vetra provides two built-in verification dir
 
 ### Rules & Edge Cases (`GAP-SD-03`)
 - **Profile Gating**: Both `$fuzz` and `$kat` are stripped from `release`, `realtime`, and `size_opt` binaries unless `--cfg test` is active (zero binary footprint in production).
-- **Missing Vector File**: If `vectors: "path.rsp"` cannot be resolved or fails schema parsing, `vetra test` fails with `ERR_CLI_004` / `E7400`-range file-format diagnostic rather than silently skipping the suite.
+- **Missing Vector File**: If `vectors: "path.rsp"` cannot be resolved or fails schema parsing, `vetra test` fails with `ERR_CLI_004` / `E8600`-range file-format diagnostic rather than silently skipping the suite.
 - **Pure-Vetra Example**:
 
 ```vetra

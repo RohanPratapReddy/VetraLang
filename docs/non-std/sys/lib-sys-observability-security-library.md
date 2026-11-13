@@ -85,6 +85,7 @@ $class: "PkiClient" {
 Enforces strict separation between user-fixable errors and non-bypassable security violations:
 
 ```vetra
+@error_band("E13440..E13459", discr: "external")
 $enum: FaultCategory {
     UserFixableInput,
     SystemTransientError,
@@ -253,9 +254,10 @@ $fn:"handle_runtime_fault"(string error_msg, string actor_id) -> void {
 
 # 8. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::sec`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SysSecError` -> `@error_band("E10760..E10779")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10760..E10779")
 $enum: SysSecError {
     ErrCertExpired,
     ErrCertChainUntrusted(string),

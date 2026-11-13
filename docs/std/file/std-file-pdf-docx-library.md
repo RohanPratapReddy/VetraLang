@@ -255,16 +255,17 @@ $fn: "entry_office_pdf_docx_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`DocumentFormatError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DocumentFormatError` -> `@error_band("E8780..E8799")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8780..E8799")
 $enum: DocumentFormatError : u16 {
-    InvalidPdfHeader     = 0,   # Missing %PDF-1.x header or corrupt %%EOF / xref table
-    WrongPassword        = 1,   # Encrypted PDF (RC4/AES-128/AES-256) user/owner password rejected
-    StreamDecompressFail = 2,   # Corrupt FlateDecode / LZW / JBIG2 content stream
-    PageOutOfRange       = 3,   # Requested page_idx >= page_count()
-    InvalidOoxmlPackage  = 4,   # Missing word/document.xml or ppt/presentation.xml in .docx/.pptx
-    SignatureVerifyFail  = 5    # PAdES PKCS#7 / CMS signature invalid or byte-range tampered
+    InvalidPdfHeader     = 8780,   # Missing %PDF-1.x header or corrupt %%EOF / xref table
+    WrongPassword        = 8781,   # Encrypted PDF (RC4/AES-128/AES-256) user/owner password rejected
+    StreamDecompressFail = 8782,   # Corrupt FlateDecode / LZW / JBIG2 content stream
+    PageOutOfRange       = 8783,   # Requested page_idx >= page_count()
+    InvalidOoxmlPackage  = 8784,   # Missing word/document.xml or ppt/presentation.xml in .docx/.pptx
+    SignatureVerifyFail  = 8785    # PAdES PKCS#7 / CMS signature invalid or byte-range tampered
 }
 ```
 

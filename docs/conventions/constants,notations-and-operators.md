@@ -331,11 +331,87 @@ $fn:"worker_step"(Packet p) -> void { $ret process(p); }
 
 ---
 
-# 9. OPTIONAL SEMICOLON, END-OF-LINE (`EOL`) STATEMENT SEGMENTATION & BEST PRACTICE CONVENTION
+# 9. COMMENTS, DOCSTRINGS, OPTIONAL SEMICOLON, END-OF-LINE (`EOL`) STATEMENT SEGMENTATION & BEST PRACTICE CONVENTION
+
+## 9.1 Comments (Normative Lexical Rules)
+
+Vetra has exactly two comment forms. Both are removed by the lexer and behave as whitespace; neither is ever visible to the parser.
+
+| Form | Syntax | Spans lines | Nesting | Notes |
+| :--- | :--- | :-: | :-: | :--- |
+| **Line comment** | `# text` | No (ends at the next `\n` / `\r\n`) | N/A | Starts at any `#` outside a string/char literal and outside the raw-identifier prefix `r#` (`r#type`). |
+| **Block comment** | `/? text ?/` | Yes | **Not nested** | Starts at `/?`, ends at the **first** following `?/`. A `/?` inside a block comment is plain comment text. |
+
+Related tokens that are **not** comments: `//` is *only* floor division (and `//=` its compound assignment); `/*` and `*/` are *only* the GCF and LCM operators; `?` is the error-propagation postfix operator. C/Java/Rust-style `//` and `/* ... */` comments do not exist in Vetra.
+
+```vetra
+# Single-line comment (whole line)
+$var: i32 total <- 10;       # trailing single-line comment
+
+/? A block comment
+   may span many lines.
+   A second /? inside is just text (block comments do not nest). ?/
+
+$var: i32 g <- 12 /* 18;    /? GCF of 12 and 18 -> 6 ?/
+$var: i32 q <- 17 // 5;     # floor division -> 3
+```
+
+**Lexer rules (maximal munch)**
+1. Outside string/char literals and comments, the two-character sequence `/?` **always** starts a block comment (maximal munch gives `/?` priority over `/` followed by `?`). There is no context in which `/?` lexes as "divide, then propagate".
+2. Inside a block comment the lexer searches only for `?/`; strings, `#`, `/?`, `/*`, `//` and quotes inside the comment have no effect. Inside a line comment, `/?` and `?/` have no effect.
+3. A `#` or `/?` inside a string literal (`"..."`, `'...'`, `f"..."`, raw strings, `'''...'''` / `"""..."""` strings) is string content, never a comment start.
+4. `?/` outside a block comment is **not** a token: it lexes as `?` followed by `/` (so `parse(x)?/2` is "propagate the error, then divide by 2").
+5. An unterminated block comment (end of file reached before `?/`) is a fatal lexical error **`E0812`** (`E_UNTERMINATED_BLOCK_COMMENT`) reported at the opening `/?` position.
+6. Block-comment text is not scanned for `$`-directives. To disable code that itself contains `?/` (for example `a?/b`), use `#` on each line or insert a space (`a? /b`), otherwise the comment ends early.
+
+**Disambiguation of `/` with `?` and comments**
+
+| Source | Lexes as | Why |
+| :--- | :--- | :--- |
+| `a /? x ?/ b` | `a`, comment, `b` | `/?` starts a block comment |
+| `a / ?x` | `a`, `/`, `?`, `x` | the space breaks the `/?` pair; any further legality of `?x` is decided by the parser, not the lexer |
+| `r?/2` | `r`, `?`, `/`, `2` | `?/` is not a token outside a comment |
+| `r? / 2` | `r`, `?`, `/`, `2` | same, written with spaces (recommended for readability) |
+| `a /? b` | `a`, comment start | write `a / b?` or `a / (b?)` instead |
+| `a // b` | `a`, `//`, `b` | floor division, never a comment |
+| `a /* b` | `a`, `/*`, `b` | GCF operator |
+| `a */ b` | `a`, `*/`, `b` | LCM operator (outside a block comment `*/` is never a closer) |
+
+**EOL interaction (see 9.3):** a line comment is stripped before the EOL continuation test; a block comment that contains at least one line break counts as one line break for the EOL rule, and a block comment without a line break counts as a single space. The operator and precedence tables are unaffected: `/?` and `?/` are never operators.
+
+## 9.2 Docstrings (`'''...'''` / `"""..."""`)
+
+A docstring is a triple-quoted string literal that is the **first statement** of a module, `$fn`, `$mtd`, `$cls`, `$struct`, `$trait`, `$enum` or `$stmac` body (only comments and blank lines may precede it). Python-style `'''...'''` and `"""..."""` are equivalent; the closing delimiter must match the opening one.
+
+```vetra
+$fn:"mean"([f64] xs) -> Result[f64, MathError] {
+    '''
+    Arithmetic mean of `xs`.
+
+        Returns `MathError::Empty` when `xs` has no elements.
+    '''
+    $ret Ok(sum(xs) / xs.len());
+}
+```
+
+| Aspect | Rule |
+| :--- | :--- |
+| Position | First statement of the body. The same literal elsewhere is an ordinary multi-line string expression statement (not documentation). |
+| Attachment | Stored as the compile-time attribute **`$doc`** of the enclosing item (`$doc` is a read-only `str`). |
+| Reflection | Readable through `$std::reflect` (`item.$doc`) and at `$comptime`. |
+| Normalisation | `inspect.cleandoc`-style: the first line is trimmed of leading blanks; for the remaining lines the smallest common indentation (ignoring blank lines) is removed; leading and trailing blank lines are dropped; tabs expand to 8 columns before measuring. |
+| Raw / escapes | Escape sequences are processed as in any non-raw string; an `r` prefix (`r'''...'''`) disables escape processing. Normalisation applies in both cases. |
+| Build profiles | Retained in `$dev` / `$test`; **stripped** from the binary in `$release` unless `$keep_docs: true` (see [`directives-and-build-profiles.md`](directives-and-build-profiles.md)). Stripping removes only the stored string; `$doc` stays available at compile time. |
+| Interpolation | Docstrings are never `f`-strings; an `f`-prefixed first-statement literal is an ordinary string, not a docstring. |
+| Comments | `#` and `/? ... ?/` inside a docstring are text. The terminator cannot appear inside it unescaped. An unterminated triple-quoted literal is `E0813` (`E_UNTERMINATED_TRIPLE_QUOTE`). |
+
+A **plain multi-line string** is any other triple-quoted literal (assigned, passed, returned, or not in first-statement position): it is an ordinary `str` value, is not attached to `$doc`, is never stripped, and keeps its whitespace exactly (no `cleandoc` normalisation).
+
+## 9.3 Optional Semicolon, EOL Segmentation & Best Practice
 
 Across Vetra's **Compiler** ([compilation-engine.md](../engines/compilation-engine.md)), **Interpreter/JIT** ([interpreter-engine.md](../engines/interpreter-engine.md)), and **Debugger** ([debug-engine.md](../engines/debug-engine.md)), **semicolons (`;`) are optional at line endings**:
 
-1. **Deterministic End-of-Line (`EOL`) Segment Rule**: Whenever a line ends (`\n` / `\r\n`), all grouping delimiters `( )`, `[ ]`, `{ }` are balanced (`depth == 0`), and the final non-comment token on that line is NOT an explicit continuation/infix operator (`+`, `-`, `*`, `/`, `<-`, `->`, `<--`, `-->`, `|>`, `||>`, `&&`, `||`, `.`, `::`, `,`, `\`), the lexer emits a virtual statement terminator **`$TOK_SEMI`** automatically—treating the next non-empty line as the next independent statement or segment.
+1. **Deterministic End-of-Line (`EOL`) Segment Rule**: Whenever a line ends (`\n` / `\r\n`), all grouping delimiters `( )`, `[ ]`, `{ }` are balanced (`depth == 0`), and the final non-comment token on that line (line comments `#` and block comments `/? ... ?/` are removed first; a block comment spanning a line break counts as a line break) is NOT an explicit continuation/infix operator (`+`, `-`, `*`, `/`, `<-`, `->`, `<--`, `-->`, `|>`, `||>`, `&&`, `||`, `.`, `::`, `,`, `\`), the lexer emits a virtual statement terminator **`$TOK_SEMI`** automatically—treating the next non-empty line as the next independent statement or segment.
 2. **Multi-Line Span Continuation**: Parenthesized conditions, slice/index chains, argument lists, and lines trailing with a binary/pipeline operator continue cleanly onto subsequent lines without emitting a premature `$TOK_SEMI`.
 3. **Single-Line Multiple Statements**: Explicit `;` remains required when packing two or more statements onto the same physical line (`$var: i32 a <- 1; $var: i32 b <- 2;`).
 4. **Best-Practice Style Law**: Although omitting trailing `;` is 100% valid everywhere (compiler, REPL/interpreter, and debugger), **ending every standalone statement with an explicit semicolon (`;`) remains Vetra's strongly recommended Best Practice** for unambiguous visual diffs, strict industrial lint profiles (`--pedantic-semi` / `$pedantic_semi: true`), and polyglot C/Rust readability.
@@ -368,14 +444,14 @@ Vetra standardizes **first-class dual-idiomatic console and formatted I/O** dire
 | **`print(...)`** / **`$print(...)`** | `print(string fmt <- "", ...any args, string sep <- " ", string end <- "", &mut Writer file <- &mut stdout, bool flush <- false) -> void` | Positional brace (`{}` / `{name}`) or variadic args joined by `sep`; default `end <- ""` preserves Rust/Vetra inline prompting, while `end <- "\n"` matches Python `print()`. |
 | **`println(...)`** / **`$println(...)`** | `println(string fmt <- "", ...any args, string sep <- " ", string end <- "\n", &mut Writer file <- &mut stdout, bool flush <- false) -> void` | Always terminates with `end` (default `"\n"`). |
 | **`eprint(...)`** / **`eprintln(...)`** | Same parameters, defaulting `file <- &mut stderr` | Writes unbuffered diagnostics directly to `stderr`. |
-| **`input(...)`** / **`$input(...)`** | `input(Option[string] prompt <- None, bool strip_newline <- true) -> Result<string, IoError>` | Writes optional `prompt` (if present), **automatically flushes `stdout`** before blocking on `stdin`, reads UTF-8 line, and strips trailing `\r\n` / `\n`. |
-| **`read_password(...)`** | `read_password(string prompt <- "Password: ") -> Result<$tier1_secure_sram[string], IoError>` | Python `getpass.getpass()` parity: disables terminal echo (`ECHO=off`), reads secret into `$vmem.$tier1_secure_sram`, and restores TTY flags atomically. |
-| **`flush()`** / **`$flush()`** | `flush() -> Result<void, IoError>`; `flush_stream(&mut Writer s)`; `flush_all()` | Forces immediate OS writeback of staged stream buffers (`_IOLBF` / `_IOFBF` -> kernel `write()`). |
+| **`input(...)`** / **`$input(...)`** | `input(Option[string] prompt <- None, bool strip_newline <- true) -> Result[string, IoError]` | Writes optional `prompt` (if present), **automatically flushes `stdout`** before blocking on `stdin`, reads UTF-8 line, and strips trailing `\r\n` / `\n`. |
+| **`read_password(...)`** | `read_password(string prompt <- "Password: ") -> Result[$tier1_secure_sram[string], IoError]` | Python `getpass.getpass()` parity: disables terminal echo (`ECHO=off`), reads secret into `$vmem.$tier1_secure_sram`, and restores TTY flags atomically. |
+| **`flush()`** / **`$flush()`** | `flush() -> Result[void, IoError]`; `flush_stream(&mut Writer s)`; `flush_all()` | Forces immediate OS writeback of staged stream buffers (`_IOLBF` / `_IOFBF` -> kernel `write()`). |
 
 ## 2. C-Ergonomic Formatted I/O (`printf`, `scanf`, `fflush`, Char/Line)
 
 - **Formatted Output Family**: `printf`, `fprintf`, `sprintf`, `snprintf`, `asprintf`, `dprintf`, `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` (plus raw FFI `c_*` counterparts in `$std::clib::stdio`).
-- **Formatted Input Family**: `scanf`, `fscanf`, `sscanf`, `vscanf`, `vfscanf`, `vsscanf` returning `Result<u32, ScanError>` (the exact matched/assigned field count or structured `ScanError { kind, items_matched, byte_offset, message }`).
+- **Formatted Input Family**: `scanf`, `fscanf`, `sscanf`, `vscanf`, `vfscanf`, `vsscanf` returning `Result[u32, ScanError]` (the exact matched/assigned field count or structured `ScanError { kind, items_matched, byte_offset, message }`).
 - **Unformatted Character, Line & Pushback Family**: `getchar`, `putchar`, `puts`, `fputs`, `fgets`, `gets_s` (bounds-checked replacement for unsafe C `gets`), `ungetc_byte`, `getline`, `getdelim`, `perror`, `set_buffer_mode` / `c_setvbuf`.
 - **Compile-Time Format & Bounds Safety**: Format literals in `printf` / `scanf` / `print` / `println` are statically checked against argument arity and types at compile time. In Vetra, `%n` write-back counters are disallowed on non-literal format strings (and require explicit `@unsafe_allow_pct_n` on verified fixed literals) to eliminate format-string memory-corruption vulnerabilities.
 
@@ -565,7 +641,7 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
     # 4. Three-way comparison (<=>)
     $var: uint32 x <- 42;
     $var: uint32 y <- 99;
-    $return: (x <=> y);                              # Ordering::Less
+    $ret (x <=> y);                              # Ordering::Less
 }
 ```
 
@@ -604,8 +680,9 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
 | `<&s` / `>&s` | Scalar bitwise shift left / right | N/A (`<<` / `>>`) | N/A (`<<` / `>>`) |
 | `/*` / `*/` | GCF (GCD) / LCM (or Poly GCD / LCM) | Block comment delimiters (`/* ... */`) | N/A |
 | `#` | Line comment | Preprocessor directive (C/C++) | Line comment |
+| `/? ... ?/` | Block comment (non-nesting, may span lines) | No meaning (`/` then `?` operator in Rust-style code) | N/A (Python has no block comment) |
 | `==` vs `===` | Approximate (`\|a-b\| <= eps`) vs Bitwise exact | `==` is exact (C/C++/Rust/Java) | `==` value vs `is` identity |
-| `//` | Floor division | Line comment (C/C++/Rust/Java) | Floor division |
+| `//` | Floor division only (never a comment) | Line comment (C/C++/Rust/Java) | Floor division |
 | `@` | Matrix multiplication (`$matmul`) | N/A (Java annotation) | Matrix multiplication (`__matmul__`) |
 
 ## 3. Edge Cases & Evaluation Rules
@@ -613,7 +690,7 @@ $fn: "conv10_operator_showcase"(Arr[uint8:8] &mut buf, float64 a, float64 b) -> 
 2. **Division & Modulo by Zero**: Integer `/`, `//`, `%` with divisor `0` triggers `$panic` (or hardware `#DE` trap); IEEE-754 float division by `0.0` yields `±Inf` or `NaN` per IEEE-754-2019.
 3. **NaN under `==` vs `===`**: For floating-point `NaN`, `NaN == x` is `false` (including `NaN == NaN`); `NaN === NaN` compares raw bit patterns (same canonical quiet NaN bits yield `true`).
 4. **Shift Count Bounds**: Scalar shifts `<&s` / `>&s` by `>= bit_width` mask or trap per safe-arithmetic profile (`$overflow_checks: true` in `$dev` traps; wrapping in `$release`).
-5. **No C-Style Block Comments**: Because `/*` and `*/` are GCF/LCM operators, Vetra uses `#` for comments (and `'''...'''` for multi-line strings/docstrings).
+5. **No C-Style Comments**: Because `/*` and `*/` are the GCF/LCM operators and `//` is floor division, Vetra has no C/Java/Rust-style comments. Single-line comments use `#`; multi-line (block, non-nesting) comments use `/? ... ?/`; documentation uses triple-quoted docstrings (`'''...'''` / `"""..."""`). `/?` always starts a block comment outside strings (lexer maximal munch); an unterminated block comment is `E0812`. See Sections 9.1 and 9.2.
 6. **Three-Way Comparison (`<=>`) on Floats & Chaining**: `<=>` is non-associative/non-chainable (`a <=> b <=> c` is a compile-time `E0001`-range syntax/type error); for IEEE-754 floats, `NaN <=> x` yields `Option::None` (use `.unwrap()` or `match` rather than assuming total order).
 7. **Inclusive Range (`..=`) Bounds**: For unsigned integers, `0u8..=255u8` is valid and iterates all 256 values without overflow; reversed bounds (`5..=1`) produce an empty range (0 iterations).
 8. **Compound-Assignment Single Evaluation**: In `a[f()] += 1`, `f()` is invoked once; if `a` is a `$const` or immutably borrowed, compilation fails with `E2000`-range borrow-checker error.

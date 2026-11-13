@@ -109,6 +109,7 @@ $class: "GraphQlEngine" {
 ## 2. gRPC HTTP/2 Streaming & Reflection
 
 ```vetra
+@error_band("E13460..E13479", discr: "external")
 $enum: GrpcStatusCode { Ok <- 0, Cancelled <- 1, InvalidArgument <- 3, NotFound <- 5, PermissionDenied <- 7, Unauthenticated <- 16 }
 
 $enum: GrpcMethodMode { Unary, ServerStreaming, ClientStreaming, BidiStreaming }
@@ -221,9 +222,10 @@ $export: {
 
 # 6. TYPED ERROR MODEL, OPENAPI SCHEMA EXTENSIONS & EDGE CASES (`$std::backend::api`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ApiError` -> `@error_band("E10410..E10429")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10410..E10429")
 $enum: ApiError {
     ErrValidationFailed(ProblemDetails), # HTTP 422 RFC 9457
     ErrUnsupportedMediaType,             # HTTP 415 (non-JSON/multipart)

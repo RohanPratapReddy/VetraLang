@@ -235,7 +235,8 @@ $fn: $name <- "{Function_Name}"(*args, **kwargs){
    $ret value; # or
    $ret [*values] or
    $ret (*values) or
-   $ret {*values} or you may swap it with `$yld` which works just like python's yield.
+   $ret {*values};
+   # A generator/iterator function uses `$yld value;` instead (see "Return and yield keywords" below).
 }
 
 # Micro/nano level routine function
@@ -252,6 +253,33 @@ $async $fn: $name <- "{Async_Function_Name}"(*args, **kwargs){
 }
 ```
 
+### Return and yield keywords (normative)
+
+| Keyword | Meaning | Notes |
+| :--- | :--- | :--- |
+| **`$ret`** | Canonical return: leaves the current `$fn` / `$mtd` / routine and gives its value(s) to the caller (`$ret v;`, `$ret [a, b];`, `$ret (a, b);`, `$ret {a, b};`, or bare `$ret;` for `$void`). | The only return keyword. The older spellings `ret` and `$return:` are not defined (`E0811`). |
+| **`$yld`** | Canonical generator yield (Python `yield` semantics): suspends a generator/iterator `$fn`, produces one value to the consumer, and is resumable at the next pull. A `$fn` that contains `$yld` is a generator; `$ret;` inside it ends the sequence. | Bare `yld` and Python-style `yield` are not keywords: they are ordinary identifiers, and using them as a statement is `E0811`. |
+| **`$yield`** | Cooperative **scheduler** yield: returns the current `$routine` / `$micro_routine` to the runqueue. Produces no value. | Different from `$yld`. See [`operations.md`](operations.md). |
+
+```vetra
+$fn:"evens"(u32 limit) -> $iter[u32] {
+    $var: u32 i <- 0;
+    while (i < limit) {
+        $yld i;                  # produce a value, suspend, resume here on next pull
+        i += 2;
+    }
+    $ret;                        # end of sequence
+}
+
+$routine:"worker"() {
+    $yield;                      # give the CPU back to the scheduler (no value)
+    $ret;
+}
+```
+
+### Docstrings on functions
+A triple-quoted literal that is the first statement of the function body is its docstring (`$doc`); see [`constants,notations-and-operators.md`](constants,notations-and-operators.md) Section 9.2. The same rule applies to `$mtd`, `$cls`, `$struct`, `$trait`, `$enum`, `$stmac` and modules.
+
 ## 2. Modifying a function
 
 ### a. bare modification directly
@@ -263,7 +291,7 @@ $async $fn: $name <- "{Async_Function_Name}"(*args, **kwargs){
     @body: {
         # updated or modified body here also can use original function output here to extend the function by calling `$fslf` which is returns original function's values on which you may work on.
         # it works like this: "value = $fslf; or out = $fslf[0:1];... so on" note that this only works at beginning of the body so they needs to be stored inside a var inside a function body.
-        # same type of `yld` or `ret` statements here as well.
+        # same kind of `$ret` or `$yld` statements here as well.
     }
 }
 ```
@@ -1883,7 +1911,7 @@ $fn: "vector_orthogonal_projection"<T: Float, const N: usize>(
 ) -> ($vec<T, N>, $vec<T, N>) {
     $var: proj <- (u *@ v / (v *@ v)) * v          # Projection of u onto v
     $var: rej  <- u - proj                         # Orthogonal rejection (perpendicular)
-    $return: (proj, rej)
+    $ret (proj, rej)
 }
 
 # 2. Matrix Linear System Solver & Inversion Receiver
@@ -1891,7 +1919,7 @@ $fn: "solve_linear_system"<T: Float, const N: usize>(
     $mat<T, N, N> A,
     $vec<T, N> b
 ) -> $vec<T, N> {
-    $return: $solve(A, b)                          # Solves A * x = b via LU/Cholesky
+    $ret $solve(A, b)                          # Solves A * x = b via LU/Cholesky
 }
 
 # 3. Matrix Polynomial Receiver Method
@@ -1899,7 +1927,7 @@ $fn: "evaluate_matrix_poly"<T: Float, const N: usize>(
     $mat<T, N, N> A,
     $poly<T> P
 ) -> $mat<T, N, N> {
-    $return: P(A)                                  # Evaluates P(A) -> $mat<T, N, N>
+    $ret P(A)                                  # Evaluates P(A) -> $mat<T, N, N>
 }
 
 # 4. Tensor Multi-Head Attention Function
@@ -1912,7 +1940,7 @@ $fn: "scaled_dot_product_attention"<T: Float, const B: usize, const H: usize, co
     $var: scores <- $einsum("bhqd,bhkd->bhqk", Q, K) * scale
     $var: weights <- scores.softmax(axis: -1)
     $var: context <- $einsum("bhqk,bhkd->bhqd", weights, V)
-    $return: context
+    $ret context
 }
 ```
 
@@ -1957,19 +1985,19 @@ $struct: TextWindow<'a> {
 }
 
 $fn: "pick_longer"<'a>(&'a str lhs, &'a str rhs) -> &'a str {
-    if (lhs.len() >= rhs.len()) { $return: lhs; }
-    $return: rhs;
+    if (lhs.len() >= rhs.len()) { $ret lhs; }
+    $ret rhs;
 }
 
 # Elision Rule 2 applies automatically (single input ref -> output ref)
 $fn: "first_line"(str &s) -> str & {
-    $return: s.split_once("\n").0;
+    $ret s.split_once("\n").0;
 }
 
 # 2. Closures, $move capture, and Fn/FnMut/FnOnce traits (GAP-CONV-15)
 $fn: "apply_twice"<F: FnMut(int32) -> int32>(int32 init, F &mut step) -> int32 {
     $var: int32 v <- step(init);
-    $return: step(v);
+    $ret step(v);
 }
 
 $fn: "closure_showcase"() -> int32 {
@@ -1977,12 +2005,12 @@ $fn: "closure_showcase"() -> int32 {
     $var: int32 total  <- 0;
 
     # Fn closure (shared &factor borrow)
-    $var: auto mul <- |int32 x| -> int32 { $return: x * factor; };
+    $var: auto mul <- |int32 x| -> int32 { $ret x * factor; };
 
     # FnMut closure (exclusive &mut total borrow)
     $var: auto accum <- |int32 x| -> int32 {
         total += mul(x);
-        $return: total;
+        $ret total;
     };
 
     $var: int32 res <- apply_twice(2, &mut accum);   # (2*3) + (6*3) = 24
@@ -1993,7 +2021,7 @@ $fn: "closure_showcase"() -> int32 {
         println(owned_tag);                          # owned_tag moved into closure
     };
     printer();                                       # FnOnce / Fn invocation
-    $return: res;
+    $ret res;
 }
 ```
 

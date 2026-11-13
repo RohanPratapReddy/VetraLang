@@ -120,6 +120,7 @@ $enum: EstimatorKind { Classifier, Regressor, Clusterer, Transformer, DensityEst
 $enum: OutputFormat  { DefaultArray, PandasDataFrame, PolarsOrArrow }
 $enum: DisplayMode   { Text, Diagram }
 
+@error_band("E9600..E9619")
 $enum: MlError {
     NotFittedError, ConvergenceWarning, DataConversionWarning,
     FitFailedWarning, UndefinedMetricWarning, EfficiencyWarning,
@@ -376,7 +377,7 @@ gs.fit(split.X_features.to_matrix(), split.y_target.unwrap().to_arr_i64(), None)
 
 ## 5.3 Edge Cases
 
-1. **Calling `predict` before `fit`** transitions to `$state_ml_convergence_fault`-free error `E6005` (unfitted use) rather than returning garbage.
+1. **Calling `predict` before `fit`** transitions to `$state_ml_convergence_fault`-free error `E9600` (unfitted use) rather than returning garbage.
 2. **Feature-count mismatch** between `fit` and `predict` fails with a typed `MlError` reporting expected and actual `n_features_in`.
 3. **NaN / Inf in `X`** is rejected during `$state_ml_validating_schema` unless the estimator advertises `allow_nan`.
 4. **Single-class targets** are rejected by classifiers that need at least two classes; `DummyClassifier` is the documented exception.
@@ -409,7 +410,7 @@ $fn: train_and_persist(&Matrix[f64] x, &$arr[i64] y) -> Result[void, MlError] {
 $test: "predict_before_fit_is_rejected" {
     $var: LogisticRegression m <- LogisticRegression::new("l2", 1.0, "lbfgs", 10u);
     $match: m.predict(&x_small) {
-        Err(e) => assert_eq(e.code, "E6005"),
+        Err(e) => assert_eq(e.code, "E9600"),
         Ok(_)  => $fail("unfitted predict must fail"),
     }
 }
@@ -422,4 +423,4 @@ $test: "predict_before_fit_is_rejected" {
 - **Benchmarks**: fit and predict wall time against rows × features grids; report scaling exponent; record peak `$vmem` usage.
 - **Cross-links**: [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md).
 
-> **Convention (`ERR-RANGE`)**: ML/DataLoader numeric codes (`E6004`/`E6005`, `E8401–E8408`, and `E9500–E9699`) and struct-to-code mapping are normatively defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MlError` -> `@error_band("E9600..E9619")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.

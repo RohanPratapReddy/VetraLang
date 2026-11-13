@@ -78,6 +78,7 @@ $export: {
 ```vetra
 $enum: ThermodynamicCycleType { Carnot, Otto, Diesel, DualCombustion, BraytonSimple, BraytonRegenerative, RankineSuperheat, VaporCompression }
 $enum: EquationOfStateModel   { IdealGas, VanDerWaals, RedlichKwong, SoaveRedlichKwong, PengRobinson, IapwsIf97Steam }
+@error_band("E12540..E12559")
 $enum: ThermodynamicsError    { NegativeAbsoluteTemperature, SecondLawEntropyDecrease, SupercriticalPhaseAmbiguity, NonConvergentFlashCalculation }
 
 $struct: FluidCriticalProps {
@@ -250,7 +251,7 @@ $cls: "ThermodynamicsAndHeat" {
 | `carnot_efficiency(T_cold, T_hot)` with `T_cold > T_hot` | Clamped or `Err(SecondLawEntropyDecrease)` | Physical heat engine requires `0 < T_cold < T_hot` |
 | `bose_einstein_occ(E, mu, T)` with `E <= mu` | Returns `+Inf` at `E == mu` (BEC onset) | Boson chemical potential satisfies `mu <= E_ground` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ThermodynamicsError` -> `@error_band("E12540..E12559")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: `EquationOfState`, `GibbsHelmholtz`, `SteamTableIapws97`, and `PowerCycleAndEosSolver` are stateless & `$sync`-safe; 1D heat equation workspaces reside in `$vmem.$tier0_cache`.
 

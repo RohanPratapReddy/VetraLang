@@ -428,21 +428,22 @@ $fn:"start_edge_ingress"() -> Result[void, string] {
 
 ## 1. Error Taxonomy (`NetError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `NetError` -> `@error_band("E7300..E7329")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7300..E7329")
 $enum: NetError : u16 {
-    ConnectionRefused   = 0,   # ECONNREFUSED
-    ConnectionReset     = 1,   # ECONNRESET / EPIPE
-    ConnectionAborted   = 2,   # ECONNABORTED
-    TimedOut            = 3,   # ETIMEDOUT / SocketTimeoutError
-    AddrInUse           = 4,   # EADDRINUSE
-    AddrNotAvailable    = 5,   # EADDRNOTAVAIL
-    WouldBlock          = 6,   # EAGAIN / EWOULDBLOCK on non-blocking socket
-    HostUnreachable     = 7,   # EHOSTUNREACH / ENETUNREACH
-    DnsResolveFailed    = 8,   # gaierror / EAI_NONAME / EAI_AGAIN
-    PermissionDenied    = 9,   # EACCES / EPERM (privileged port <1024, raw socket, DPDK VFIO)
-    UnexpectedEof       = 10   # 0-byte read before expected framing end
+    ConnectionRefused   = 7300,   # ECONNREFUSED
+    ConnectionReset     = 7301,   # ECONNRESET / EPIPE
+    ConnectionAborted   = 7302,   # ECONNABORTED
+    TimedOut            = 7303,   # ETIMEDOUT / SocketTimeoutError
+    AddrInUse           = 7304,   # EADDRINUSE
+    AddrNotAvailable    = 7305,   # EADDRNOTAVAIL
+    WouldBlock          = 7306,   # EAGAIN / EWOULDBLOCK on non-blocking socket
+    HostUnreachable     = 7307,   # EHOSTUNREACH / ENETUNREACH
+    DnsResolveFailed    = 7308,   # gaierror / EAI_NONAME / EAI_AGAIN
+    PermissionDenied    = 7309,   # EACCES / EPERM (privileged port <1024, raw socket, DPDK VFIO)
+    UnexpectedEof       = 7310   # 0-byte read before expected framing end
 }
 ```
 

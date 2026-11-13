@@ -24,6 +24,7 @@ Full parity with Python `openpyxl` (`Workbook`, `load_workbook`, `Worksheet`, `C
 ```vetra
 $enum: ExcelFormat : uint8 { Xlsx = 0, XlsmMacro = 1, XlsBiff8 = 2, XlsbBinary = 3, OdsOpenDoc = 4 }
 
+@error_band("E13650..E13669", discr: "external")
 $enum: CellErrorKind : uint8 { DivZero = 0, Value = 1, Ref = 2, Name = 3, Num = 4, Na = 5, NullErr = 6 }
 
 $enum: HorizontalAlign : uint8 { General = 0, Left = 1, Center = 2, Right = 3, Fill = 4, Justify = 5 }
@@ -283,16 +284,17 @@ $fn: "entry_excel_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`ExcelError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ExcelError` -> `@error_band("E8760..E8779")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8760..E8779")
 $enum: ExcelError : u16 {
-    InvalidWorkbook     = 0,   # Corrupt OOXML ZIP, missing [Content_Types].xml, or legacy BIFF mismatch
-    SheetNotFound       = 1,   # Requested worksheet name or index does not exist
-    DuplicateSheetName  = 2,   # Sheet name already exists or exceeds 31-char Excel limit
-    InvalidCellCoord    = 3,   # Out-of-bounds row (>1,048,576) or column (>16,384 / XFD)
-    CircularFormula     = 4,   # Topological DAG detected cycle during formula recalculation
-    EncryptedWorkbook   = 5    # Password-protected OOXML Agile Encryption without password
+    InvalidWorkbook     = 8760,   # Corrupt OOXML ZIP, missing [Content_Types].xml, or legacy BIFF mismatch
+    SheetNotFound       = 8761,   # Requested worksheet name or index does not exist
+    DuplicateSheetName  = 8762,   # Sheet name already exists or exceeds 31-char Excel limit
+    InvalidCellCoord    = 8763,   # Out-of-bounds row (>1,048,576) or column (>16,384 / XFD)
+    CircularFormula     = 8764,   # Topological DAG detected cycle during formula recalculation
+    EncryptedWorkbook   = 8765    # Password-protected OOXML Agile Encryption without password
 }
 ```
 

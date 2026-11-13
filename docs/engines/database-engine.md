@@ -404,7 +404,7 @@ $async $fn:"commit_order_async"(DbHandle db, uint64 order_id, int64 cents) -> Re
 5. **NULL semantics**: three-valued logic as in SQL; `NULL = NULL` is unknown, `IS NULL` is the only test.
 6. **Integer overflow in aggregates**: `SUM` over `int64` widens to `int128`; overflow beyond that is an error, never wraparound.
 7. **Cancellation**: dropping a query handle cancels the pipeline at the next 1024-row vector boundary.
-> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9799` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 
 ## 4. Pure-Vetra Example: Retrying Serializable Transaction
 

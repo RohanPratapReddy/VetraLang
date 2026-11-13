@@ -257,9 +257,10 @@ $fn:"produce_order_events"(string order_id, $buf[u8] order_data) -> void {
 
 # 9. TYPED ERROR MODEL & EDGE CASES (`$lib::sys::mq`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MqError` -> `@error_band("E10740..E10759")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E10740..E10759")
 $enum: MqError {
     ErrBrokerDisconnected(string),
     ErrTopicNotFound(string),

@@ -86,6 +86,7 @@ $cls: ($name <- "UnderflowError";  $parent <- "RuntimeError") {}
 # 4. PLATFORM-INDEPENDENT SYSTEM ERROR CATEGORIES (`<system_error>`)
 
 ```vetra
+@error_band("E13000..E13199", discr: "offset")
 $enum: Errc : i32 {
     Success                = 0,
     AddressFamilyNotSupported = 97,

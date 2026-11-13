@@ -202,18 +202,19 @@ $export: {
 
 ## 1. Error Taxonomy (`ZkMpcFheError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ZkMpcFheError` -> `@error_band("E7510..E7529")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7510..E7529")
 $enum: ZkMpcFheError : u16 {
-    InvalidProof           = 0,   # Schnorr/Bulletproof/KZG/Groth16/Plonk/STARK verification failed
-    InvalidBitWidth        = 1,   # Bulletproof n_bits not in {8, 16, 32, 64}
-    SrsLoadFailed          = 2,   # KZG/Plonk SRS file missing, corrupt, or degree too small
-    FieldElementOverflow   = 3,   # Public input >= scalar field modulus r
-    NoiseBudgetExhausted   = 4,   # BFV/CKKS multiplicative depth exceeded before bootstrap_refresh
-    InvalidPolyParams      = 5,   # poly_mod_degree_n not power of two in [1024..65536]
-    MpcProtocolAbort       = 6,   # Party equivocation, missing commitment, or blame check triggered
-    NetlistParseError      = 7    # YaoGarbledCircuit netlist_ir syntax or cycle error
+    InvalidProof           = 7510,   # Schnorr/Bulletproof/KZG/Groth16/Plonk/STARK verification failed
+    InvalidBitWidth        = 7511,   # Bulletproof n_bits not in {8, 16, 32, 64}
+    SrsLoadFailed          = 7512,   # KZG/Plonk SRS file missing, corrupt, or degree too small
+    FieldElementOverflow   = 7513,   # Public input >= scalar field modulus r
+    NoiseBudgetExhausted   = 7514,   # BFV/CKKS multiplicative depth exceeded before bootstrap_refresh
+    InvalidPolyParams      = 7515,   # poly_mod_degree_n not power of two in [1024..65536]
+    MpcProtocolAbort       = 7516,   # Party equivocation, missing commitment, or blame check triggered
+    NetlistParseError      = 7517    # YaoGarbledCircuit netlist_ir syntax or cycle error
 }
 ```
 

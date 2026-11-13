@@ -85,6 +85,7 @@ $class: "MsgPackCodec" {
 Full parity with Python's `base64` (`b64`, `b32`, `b32hex`, `b16`, `b85`, `a85`, `z85`), `binascii` (`hexlify`/`unhexlify`, `crc32`, `crc_hqx`), `quopri`, `codecs` (`Codec`, `IncrementalEncoder`, `IncrementalDecoder`, error handlers `strict`/`ignore`/`replace`/`backslashreplace`/`surrogateescape`, BOM constants), plus RFC 8949 `CborCodec` and `BsonCodec`:
 
 ```vetra
+@error_band("E13480..E13499", discr: "external")
 $enum: CodecErrorPolicy : u8 { Strict = 0, Ignore = 1, Replace = 2, BackslashReplace = 3, SurrogateEscape = 4 }
 
 $class: "Base64Codec" {

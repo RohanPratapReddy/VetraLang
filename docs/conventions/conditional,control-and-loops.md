@@ -132,7 +132,7 @@ target_speed <- (overheated) ? safe_speed : maximum_speed;
 ```
 
 ## 3. Guard Clauses & Early Exit
-- Guard expressions evaluate constraints at entry points, branching immediately via `ret` or `jmp` to avoid nested indentation.
+- Guard expressions evaluate constraints at entry points, branching immediately via `$ret` or `jmp` to avoid nested indentation.
 
 ```vetra
 $fn: $name <- "validate_and_process"(buffer){
@@ -225,7 +225,7 @@ switch (log_level){
 # 4. LOOP PRIMITIVES & ITERATION CONSTRUCTS
 
 ## 1. Unconditional Execution: loop { ... }
-- Executes indefinitely until an explicit `break`, `jmp`, `ret`, or `hlt` is encountered.
+- Executes indefinitely until an explicit `break`, `jmp`, `$ret`, or `hlt` is encountered.
 - Lowest overhead iteration construct, ideal for bare-metal runtimes, OS dispatchers, and hardware service loops.
 
 ```vetra
@@ -316,11 +316,11 @@ for (key, val) in connection_registry {
 }
 ```
 
-## 7. Loop Flow Modifiers (break, continue, pass, yield)
+## 7. Loop Flow Modifiers (break, continue, pass, `$yld`)
 - `break`: Immediately exits enclosing loop.
 - `continue`: Skips remainder of current iteration and proceeds to next iteration.
 - `pass`: No-op placeholder.
-- `yield`: Produces intermediate generator/stream item and suspends execution frame.
+- `$yld`: Canonical generator-yield keyword (Python `yield` semantics). Produces one item for the consumer and suspends the enclosing generator/iterator `$fn`; the next pull resumes the frame immediately after the `$yld`. Bare `yield` is **not** a keyword (it is an ordinary identifier; using it as a statement is `E0811`). `$yld` is **different** from `$yield` (the cooperative scheduler yield of a `$routine`/`$micro_routine`, which produces no value and only returns the CPU to the runqueue); see [`struct,classes-and-functions.md`](struct,classes-and-functions.md) and [`language-keywords-and-state-machines-reference.md`](language-keywords-and-state-machines-reference.md).
 
 ```vetra
 for idx from 0 to 1000 {
@@ -395,13 +395,13 @@ label finish;
     $ret;
 ```
 
-## 4. Subroutine Call Stack Operations (call, ret)
+## 4. Subroutine Call Stack Operations (call, `$ret`)
 - `call <routine>`: Pushes current instruction pointer onto call stack and transfers execution to target routine.
-- `ret [val]`: Pops return address from stack and resumes caller execution, optionally returning a value.
+- `$ret [val]`: Pops (bare `ret` is not a keyword; `E0811`) return address from stack and resumes caller execution, optionally returning a value.
 
 ```vetra
 call compute_fast_hash;
-# returns here upon ret
+# returns here upon $ret
 log("Hash computed.");
 
 label compute_fast_hash;
@@ -879,12 +879,12 @@ $fn: "power_iteration"( $mat<f64, 4, 4> A, u32 max_iters, f64 tol ) -> ($vec<f64
         $var: v_next <- w.normalized()
 
         if ((lambda - lambda_prev).abs() < tol) {
-            $return: (v_next, lambda)
+            $ret (v_next, lambda)
         }
         v <- v_next
         lambda_prev <- lambda
     }
-    $return: (v, lambda_prev)
+    $ret (v, lambda_prev)
 }
 ```
 
@@ -912,7 +912,7 @@ $fn: "solve_polynomial_roots"($poly<f64> P, u32 max_iters, f64 tol) -> $vec<cmpl
             $break
         }
     }
-    $return: roots
+    $ret roots
 }
 ```
 
@@ -934,9 +934,9 @@ Any `loop`, `for`, `while`, or `while ... do` construct may be prefixed with a l
   3. Shadowing an outer loop label with the same `'label` name in an inner loop is a compiler warning (or error under `--strict-phase0`).
 
 ## 2. Value-Returning `if`, `match`, and `loop` Expressions
-Control-flow blocks act as expressions when placed on the RHS of an assignment (`<-`, `=`), inside `$return:`, or as a sub-expression:
+Control-flow blocks act as expressions when placed on the RHS of an assignment (`<-`, `=`), inside `$ret`, or as a sub-expression:
 - **`if` / `else` Expression**:
-  - Every branch (`if`, `else if`, `else`) must evaluate to the same type `T` (or diverge via `$return`, `$break`, `$panic`, which have bottom type `!` / `$never` and unify with any `T`).
+  - Every branch (`if`, `else if`, `else`) must evaluate to the same type `T` (or diverge via `$ret`, `$break`, `$panic`, which have bottom type `!` / `$never` and unify with any `T`).
   - Omitting `else` when a non-`$void` value is expected is a type error (`E1000`-range).
 - **`match` / `switch` Expression**:
   - All arms must unify to a common type `T` (or diverge `!`), and the `match` must be exhaustive (checked statically; missing variants trigger `E1000`-range `NonExhaustiveMatch`).
@@ -952,7 +952,7 @@ Vetra supports irrefutable/refutable pattern matching directly in conditional he
   - Supports chained boolean guards: `if let Option::Some(x) <- opt && x > 0 { ... }`.
 - **`while let <pattern> <- <expr> { ... } [do { ... }]`**:
   - Repeatedly evaluates `<expr>` and executes the loop body while `<pattern>` matches.
-  - If an optional trailing `do { ... }` block is attached, it executes **only** when `<expr>` fails to match `<pattern>` (normal exhaustion), and is skipped on `break` or `$return`.
+  - If an optional trailing `do { ... }` block is attached, it executes **only** when `<expr>` fails to match `<pattern>` (normal exhaustion), and is skipped on `break` or `$ret`.
 - **Borrow-Checker Rule**: Pattern bindings in `if let` / `while let` follow `$borrow_checker` ownership rules; moving a value out of `<expr>` in `while let` when `<expr>` is a non-`Copy` variable outside the header is rejected (`E0382` / `E2000`-range) unless matched by reference (`&x` / `&mut x`).
 
 ```vetra
@@ -999,7 +999,7 @@ $fn: "find_first_positive_pair"(Arr[Option[int32]:16] grid, Arr[int32:4] keys) -
         log_queue_drained();
     }
 
-    $return: found;
+    $ret found;
 }
 ```
 
@@ -1025,7 +1025,7 @@ $fn: "find_first_positive_pair"(Arr[Option[int32]:16] grid, Arr[int32:4] keys) -
    - If `step == 0`, compilation fails (or traps in dynamic step) to prevent silent infinite loops.
    - If `A >= B` with positive `step > 0` (or `A <= B` with negative `step < 0`), the loop body executes **0 times**.
 2. **`while (cond) { ... } do { ... }` Exhaustion Rule**:
-   - The trailing `do { ... }` completion block executes **only** when `cond` evaluates to `false` (normal loop exhaustion); exiting via `break` or `ret` skips the `do` block (matching Python `while ... else`).
+   - The trailing `do { ... }` completion block executes **only** when `cond` evaluates to `false` (normal loop exhaustion); exiting via `break` or `$ret` skips the `do` block (matching Python `while ... else`).
 3. **`switch` / `match` Exhaustiveness**:
    - Matching on an `$enum`, `Result[T, E]`, or `Option[T]` without covering all variants or providing a `$default` / `else` branch triggers a lint/compile error (`vetra lint`).
 4. **SIME Vectorized Branching (`m16`)**:

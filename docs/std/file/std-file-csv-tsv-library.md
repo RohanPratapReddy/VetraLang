@@ -315,16 +315,17 @@ $fn: "entry_csv_tsv_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`CsvErrorKind`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CsvErrorKind` -> `@error_band("E8620..E8639")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8620..E8639")
 $enum: CsvErrorKind : u16 {
-    InvalidUtf8         = 0,   # Non-UTF-8 byte sequence in strict UTF-8 mode
-    UnterminatedQuote   = 1,   # EOF reached inside an open quoted field
-    RaggedRow           = 2,   # Field count != header column count under RaggedPolicy::StrictError
-    FieldTooLarge       = 3,   # Single field exceeds max_field_bytes (default 10 MiB)
-    SniffFailed         = 4,   # Sniffer could not unambiguously detect delimiter/quotechar
-    DeserializeType     = 5    # CsvDeserialize field failed integer/float/date conversion
+    InvalidUtf8         = 8620,   # Non-UTF-8 byte sequence in strict UTF-8 mode
+    UnterminatedQuote   = 8621,   # EOF reached inside an open quoted field
+    RaggedRow           = 8622,   # Field count != header column count under RaggedPolicy::StrictError
+    FieldTooLarge       = 8623,   # Single field exceeds max_field_bytes (default 10 MiB)
+    SniffFailed         = 8624,   # Sniffer could not unambiguously detect delimiter/quotechar
+    DeserializeType     = 8625    # CsvDeserialize field failed integer/float/date conversion
 }
 ```
 

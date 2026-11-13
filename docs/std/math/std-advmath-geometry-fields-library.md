@@ -147,6 +147,7 @@ $export: {
 ## 2A. Complete `scipy.spatial` Parity (`$std::advmath::spatial`, `distance` & `transform`)
 
 ```vetra
+@error_band("E12120..E12139")
 $enum: QhullError { QhullTopologyError, PointsCollinearOrCoplanar, PrecisionDegeneracy }
 
 $struct: Rectangle {
@@ -279,6 +280,7 @@ $cls: ($name <- "RigidTransform") {
 - **Discrete Exterior Calculus (`DifferentialFormExterior`)**: Discrete $0$-forms (vertex scalars), $1$-forms (edge circulations), $2$-forms (face fluxes), and $3$-forms (cell volumes) with exact discrete exterior derivative $d$ ($d \circ d \equiv 0$) and Hodge star $\star$ on primal/dual Voronoi–Delaunay meshes!
 
 ```vetra
+@error_band("E12140..E12159")
 $enum: GeometryFieldError { OpenNonWatertightMesh, SingularCoordinateJacobian, NonConservativeCurlNonZero, PoissonNeumannCompatibilityViolated }
 
 $struct: CurvilinearMetricTensor {
@@ -414,7 +416,7 @@ $cls: "PoissonHelmholtzEllipticSolver" {
 | `Delaunay` / `ConvexHull` on collinear/coplanar points | `Err(QhullError::PointsCollinearOrCoplanar)` | Pass `QJ` joggle option if degenerate input is expected |
 | `KDTree::new` / `query` | `O(N log N)` build, `O(log N)` query (low `d`) | Falls back to brute-force SIMD scan for `d > 20` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `QhullError` -> `@error_band("E12120..E12139")`; `GeometryFieldError` -> `@error_band("E12140..E12159")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `KDTree`, `BallTree`, `Delaunay`, `Voronoi`, `ConvexHull`, and `Rotation` are immutable after construction and `$sync`-safe for concurrent queries across `$worker_pool` threads.
 

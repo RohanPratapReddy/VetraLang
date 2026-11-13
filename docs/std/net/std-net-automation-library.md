@@ -306,19 +306,20 @@ $fn:"safe_bgp_rollout"(str switch_ip, str user, str pass, str snippet) -> Result
 
 ## 1. Error Taxonomy (`NetAutoError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `NetAutoError` -> `@error_band("E7330..E7349")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7330..E7349")
 $enum: NetAutoError : u16 {
-    AuthFailed           = 0,   # SSH password/pubkey/keyboard-interactive authentication failed
-    HostKeyMismatch      = 1,   # RejectPolicy triggered: server key absent or changed in known_hosts
-    ChannelClosed        = 2,   # Remote closed SSH/NETCONF channel mid-command
-    ReadTimeout          = 3,   # Netmiko/Scrapli prompt regex not seen within read_timeout_secs
-    EnableModeFailed     = 4,   # Privilege escalation (enable secret) rejected
-    CommitFailed         = 5,   # NAPALM/NETCONF candidate commit failed; rollback attempted
-    NetconfRpcError      = 6,   # <rpc-error> returned by NETCONF server
-    SftpError            = 7,   # SFTP ENOENT / EACCES / transfer checksum mismatch
-    TextFsmParseError    = 8    # Template syntax invalid or FSM EOF without record
+    AuthFailed           = 7330,   # SSH password/pubkey/keyboard-interactive authentication failed
+    HostKeyMismatch      = 7331,   # RejectPolicy triggered: server key absent or changed in known_hosts
+    ChannelClosed        = 7332,   # Remote closed SSH/NETCONF channel mid-command
+    ReadTimeout          = 7333,   # Netmiko/Scrapli prompt regex not seen within read_timeout_secs
+    EnableModeFailed     = 7334,   # Privilege escalation (enable secret) rejected
+    CommitFailed         = 7335,   # NAPALM/NETCONF candidate commit failed; rollback attempted
+    NetconfRpcError      = 7336,   # <rpc-error> returned by NETCONF server
+    SftpError            = 7337,   # SFTP ENOENT / EACCES / transfer checksum mismatch
+    TextFsmParseError    = 7338    # Template syntax invalid or FSM EOF without record
 }
 ```
 

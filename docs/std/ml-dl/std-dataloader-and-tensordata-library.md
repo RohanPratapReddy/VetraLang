@@ -625,4 +625,4 @@ $test: "loader_is_deterministic_across_worker_counts" {
 - **Benchmarks**: samples/s versus `num_workers`, `prefetch_factor` and storage backend; report p50/p99 batch latency and GPU idle fraction; compare mmap vs `io_uring` vs buffered reads.
 - **Cross-links**: [`std-dl-data-amp-distributions-library.md`](std-dl-data-amp-distributions-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md) (`.vckpt` carries loader offsets).
 
-> **Convention (`ERR-RANGE`)**: ML/DataLoader numeric codes (`E6004`/`E6005`, `E8401–E8408`, and `E9500–E9699`) and struct-to-code mapping are normatively defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: DataLoader/TensorData typed errors occupy `E8401`–`E8408` (reserved struct set in band `E8400`–`E8499`); `$ppl` ML/DL compile diagnostics `E6004`/`E6005`, ML runtime `$enum` band `E9600`–`E9699`; see [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.

@@ -436,17 +436,18 @@ $async $fn:"sqlalchemy_core_and_orm_demo"() -> Result[void, DbError] {
 
 ## 1. Error Taxonomy (`SqlAlchemyError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SqlAlchemyError` -> `@error_band("E8050..E8069")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8050..E8069")
 $enum: SqlAlchemyError : u16 {
-    NoResultFound        = 0,   # scalar_one() / one() found 0 rows
-    MultipleResultsFound = 1,   # scalar_one() / one() / scalar_one_or_none() found > 1 rows
-    DetachedInstance     = 2,   # Accessing unloaded relationship after SaSession closed
-    StaleDataError       = 3,   # Optimistic concurrency version_id_col or rowcount mismatch on flush
-    CircularDependency   = 4,   # Unit-of-work topological flush detected unresolvable FK cycle
-    MissingGreenlet      = 5,   # Implicit lazy-load attempted on AsyncSaSession without eager loader
-    AlembicRevisionError = 6    # Migration head conflict or missing revision script
+    NoResultFound        = 8050,   # scalar_one() / one() found 0 rows
+    MultipleResultsFound = 8051,   # scalar_one() / one() / scalar_one_or_none() found > 1 rows
+    DetachedInstance     = 8052,   # Accessing unloaded relationship after SaSession closed
+    StaleDataError       = 8053,   # Optimistic concurrency version_id_col or rowcount mismatch on flush
+    CircularDependency   = 8054,   # Unit-of-work topological flush detected unresolvable FK cycle
+    MissingGreenlet      = 8055,   # Implicit lazy-load attempted on AsyncSaSession without eager loader
+    AlembicRevisionError = 8056    # Migration head conflict or missing revision script
 }
 ```
 

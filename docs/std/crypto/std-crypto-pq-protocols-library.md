@@ -328,19 +328,20 @@ $export: {
 
 ## 1. Error Taxonomy (`PqProtoError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `PqProtoError` -> `@error_band("E7490..E7509")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7490..E7509")
 $enum: PqProtoError : u16 {
-    InvalidParamSize      = 0,   # ek/dk/ct/pk/sk/sig byte length mismatch for selected PQ level
-    ContextTooLong        = 1,   # ML-DSA / SLH-DSA context string > 255 bytes (FIPS 204/205 limit)
-    ImplicitReject        = 2,   # ML-KEM ciphertext failed FO re-encryption check (returns pseudorandom ss)
-    RsaKeyTooSmall        = 3,   # RSA key_size < 2048 or odd/even exponent < 65537 in default profile
-    RsaFaultDetected      = 4,   # RSA-CRT verification caught fault injection (Bellcore defense)
-    NoiseStateError       = 5,   # write_message / read_message called out of turn or post-handshake
-    RatchetSkipExceeded   = 6,   # Double Ratchet skipped-message-key gap > MAX_SKIP (default 1000)
-    RatchetReplay         = 7,   # Duplicate (dh_pk, msg_num) in Double Ratchet
-    AgeNoMatchingIdentity = 8    # None of the provided Age identities decrypted any stanza
+    InvalidParamSize      = 7490,   # ek/dk/ct/pk/sk/sig byte length mismatch for selected PQ level
+    ContextTooLong        = 7491,   # ML-DSA / SLH-DSA context string > 255 bytes (FIPS 204/205 limit)
+    ImplicitReject        = 7492,   # ML-KEM ciphertext failed FO re-encryption check (returns pseudorandom ss)
+    RsaKeyTooSmall        = 7493,   # RSA key_size < 2048 or odd/even exponent < 65537 in default profile
+    RsaFaultDetected      = 7494,   # RSA-CRT verification caught fault injection (Bellcore defense)
+    NoiseStateError       = 7495,   # write_message / read_message called out of turn or post-handshake
+    RatchetSkipExceeded   = 7496,   # Double Ratchet skipped-message-key gap > MAX_SKIP (default 1000)
+    RatchetReplay         = 7497,   # Duplicate (dh_pk, msg_num) in Double Ratchet
+    AgeNoMatchingIdentity = 7498    # None of the provided Age identities decrypted any stanza
 }
 ```
 

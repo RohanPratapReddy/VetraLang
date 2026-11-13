@@ -34,6 +34,7 @@
 
 ```vetra
 $enum: TransformerWinding { WyeWye0, WyeDelta11, DeltaWye1, DeltaDelta0, ZigZag }
+@error_band("E13730..E13749", discr: "external")
 $enum: FaultType          { Balanced3Phase, SingleLineToGroundSLG, LineToLineLL, DoubleLineToGroundDLG }
 $enum: BreakerMedium      { Sf6Gas, VacuumInterrupter, AirBlast, SolidStateHybrid }
 $enum: RelayIdmtCurve     { IecStandardInverse, IecVeryInverse, IecExtremelyInverse, IeeeModeratelyInverse }
@@ -109,6 +110,7 @@ $export: {
 
 ```vetra
 $enum: GridBusType       { SlackReference, PvGenerator, PqLoad }
+@error_band("E12440..E12459")
 $enum: PowerSystemsError { JacobianSingularVoltageCollapse, MaxPowerFlowIterationsExceeded, UncontrollableStateSpacePair, NonStabilizableRiccati }
 
 $struct: PowerFlowBusSpec {
@@ -265,7 +267,7 @@ $struct: BodeFrequencyResponse {
 | `idmt_relay_trip_time` with `i_fault_a <= i_pickup_a` | Returns `+Inf` (no trip) | IEC 60255 inverse-time curve asymptotic at `I / Is == 1` |
 | `PowerTransforms::fortescue_to_012` / `park_abc_to_dq0` | `O(1)` register-only arithmetic | Zero heap allocation; safe for real-time `$pl` motor drives |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `PowerSystemsError` -> `@error_band("E12440..E12459")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: `PowerTransforms`, `PowerGridSolver`, and `GridAndControlSystemsEngine` are stateless & `$sync`-safe; `Y_bus` and Jacobian factorizations reside in `$vmem.$tier2_dram`.
 

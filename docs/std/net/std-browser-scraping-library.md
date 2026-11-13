@@ -580,19 +580,20 @@ $async $fn:"crawl_spa_catalog"(str seed_url) -> Result[void, CrawlError] {
 
 ## 1. Error Taxonomy (`BrowserCrawlError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `BrowserCrawlError` -> `@error_band("E7260..E7279")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7260..E7279")
 $enum: BrowserCrawlError : u16 {
-    TimeoutError         = 0,   # wait_for_selector / goto / WebDriverWait exceeded timeout_ms
-    StrictModeViolation  = 1,   # Locator matched > 1 elements where single element required
-    ElementDetached      = 2,   # StaleElementReferenceException: DOM node removed before action
-    NavigationFailed     = 3,   # DNS/TLS/HTTP error or aborted navigation
-    BrowserCrashed       = 4,   # Renderer or WebDriver process exited unexpectedly
-    RobotsDisallowed     = 5,   # Blocked by robots.txt policy when ROBOTSTXT_OBEY = true
-    DropItem             = 6,   # Scrapy ItemPipeline intentionally dropped item
-    IgnoreRequest        = 7,   # DownloaderMiddleware skipped request
-    StorageIoError       = 8    # RequestQueue / CrawleeDataset disk persistence failure
+    TimeoutError         = 7260,   # wait_for_selector / goto / WebDriverWait exceeded timeout_ms
+    StrictModeViolation  = 7261,   # Locator matched > 1 elements where single element required
+    ElementDetached      = 7262,   # StaleElementReferenceException: DOM node removed before action
+    NavigationFailed     = 7263,   # DNS/TLS/HTTP error or aborted navigation
+    BrowserCrashed       = 7264,   # Renderer or WebDriver process exited unexpectedly
+    RobotsDisallowed     = 7265,   # Blocked by robots.txt policy when ROBOTSTXT_OBEY = true
+    DropItem             = 7266,   # Scrapy ItemPipeline intentionally dropped item
+    IgnoreRequest        = 7267,   # DownloaderMiddleware skipped request
+    StorageIoError       = 7268    # RequestQueue / CrawleeDataset disk persistence failure
 }
 ```
 

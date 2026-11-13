@@ -336,9 +336,10 @@ $fn: process_virtio_tx_and_blk(frame: $bin) -> $bool {
 
 ## 7. Typed Error Model & Edge Cases
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `VirtioError` -> `@error_band("E10940..E10959")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ````vetra
+@error_band("E10940..E10959")
 $enum: VirtioError {
     QueueFull($u64),
     DescriptorOutOfBounds($u64),

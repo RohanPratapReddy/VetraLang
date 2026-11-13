@@ -227,16 +227,17 @@ $fn: "entry_config_files_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`ConfigFormatError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `ConfigFormatError` -> `@error_band("E8660..E8679")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8660..E8679")
 $enum: ConfigFormatError : u16 {
-    YamlSyntaxError     = 0,   # Indentation, tab-in-indent, or scanner error with YamlMark line/col
-    YamlAliasBomb       = 1,   # Anchor/alias expansion exceeded YamlSafetyLimits.max_alias_expansions
-    YamlUnsafeTag       = 2,   # Non-YAML-1.2 tag (e.g. !!python/object) rejected by SafeLoader
-    TomlParseError      = 3,   # TOML v1.0.0 syntax error, duplicate key, or mixed-type array in strict mode
-    IniInterpolationErr = 4,   # Missing key or cycle in %(key)s / ${section:key} interpolation
-    DotEnvParseError    = 5    # Unterminated quote in .env file
+    YamlSyntaxError     = 8660,   # Indentation, tab-in-indent, or scanner error with YamlMark line/col
+    YamlAliasBomb       = 8661,   # Anchor/alias expansion exceeded YamlSafetyLimits.max_alias_expansions
+    YamlUnsafeTag       = 8662,   # Non-YAML-1.2 tag (e.g. !!python/object) rejected by SafeLoader
+    TomlParseError      = 8663,   # TOML v1.0.0 syntax error, duplicate key, or mixed-type array in strict mode
+    IniInterpolationErr = 8664,   # Missing key or cycle in %(key)s / ${section:key} interpolation
+    DotEnvParseError    = 8665    # Unterminated quote in .env file
 }
 ```
 

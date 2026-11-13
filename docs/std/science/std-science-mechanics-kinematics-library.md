@@ -89,6 +89,7 @@ $export: {
 
 ```vetra
 $enum: SymplecticIntegratorType { VelocityVerlet2, ForestRuth4, Yoshida6, ImplicitMidpointSymplectic }
+@error_band("E12480..E12499")
 $enum: MechanicsError           { SingularInertiaMatrix,SubsonicShockDetachment, VonMisesPlasticCollapse, ConstraintJacobianRankDeficient }
 
 $struct: ContinuumStressState {
@@ -262,7 +263,7 @@ $fn:"rocket_delta_v"(float64 ve_m_s, float64 m0_kg, float64 mf_kg) -> Result[flo
 | `lorentz_factor(v >= C_LIGHT)` | Returns `+Inf` (for `v == c`) or `NaN` (superluminal) | Physical domain is `0 <= v < C_LIGHT` |
 | `euler_rigid_angular_accel` with non-SPD `I_body` | `MechanicsError::SingularInertiaMatrix` | Inertia tensor must be symmetric positive-definite |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `MechanicsError` -> `@error_band("E12480..E12499")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-Safety & Ownership**: `KinematicsEngine`, `RotationalMechanics`, and `ContinuumAndCompressibleSolver` are stateless & `$sync`-safe; symplectic integration buffers live in `$vmem.$tier0_cache`.
 

@@ -313,6 +313,7 @@ $fn:"poll_ambient_temperature"() -> f32 {
 ## 1. Typed Error Model (`BusError`)
 
 ```vetra
+@error_band("E10280..E10329")
 $enum: BusError {
     ErrNoDevice,             # NACK on address phase (I2C) / no CAN ACK / no responding slave
     ErrNackOnData,           # NACK on a data byte after a successful address phase
@@ -342,7 +343,7 @@ $fn:"bus_error_message"(BusError err) -> string;
 $fn:"bus_error_is_retryable"(BusError err) -> bool;  # true for ErrArbitrationLost, ErrBusBusy, ErrTimeout, ErrClockStretchTimeout
 ```
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` errors (`ERR_<LIB>_*`) map to the `E10000–E10999` systems/backend/devtools/`non-std` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `BusError` -> `@error_band("E10280..E10329")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ## 2. I2C / SMBus Extended Operations
 
@@ -492,6 +493,7 @@ $struct: CanStatistics {
     u64 overruns;
 }
 
+@error_band("E13750..E13769", discr: "external")
 $enum: CanErrorState { ErrorActive, ErrorPassive, BusOff }
 
 $class: "CanBusControllerExt" {

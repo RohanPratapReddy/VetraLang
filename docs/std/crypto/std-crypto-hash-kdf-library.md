@@ -452,20 +452,21 @@ $export: {
 
 ## 1. Error Taxonomy (`HashKdfError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `HashKdfError` -> `@error_band("E7450..E7469")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7450..E7469")
 $enum: HashKdfError : u16 {
-    OutputTooLong      = 0,   # HKDF-Expand > 255*HashLen; XOF reader past configured cap
-    OutputTooShort     = 1,   # truncated tag below policy minimum (< 8 bytes MAC, < 16 bytes KDF key)
-    InvalidParams      = 2,   # Argon2 m < 8*p, t == 0, scrypt N not power of two, PBKDF2 iterations == 0
-    SaltTooShort       = 3,   # salt < 8 bytes for password KDFs (RFC 9106 recommends 16)
-    VerifyFailed       = 4,   # constant-time tag / PHC-string mismatch
-    PhcParse           = 5,   # malformed `$argon2id$v=19$m=...` string
-    ThresholdInvalid   = 6,   # Shamir: k == 0, k > n, n > 255
-    ShareInconsistent  = 7,   # Shamir: duplicate x-coordinate or length mismatch
-    ProofInvalid       = 8,   # Merkle inclusion/consistency proof does not reconstruct root
-    ReusedAfterFinal   = 9    # update() after finalize() on a one-shot hasher
+    OutputTooLong      = 7450,   # HKDF-Expand > 255*HashLen; XOF reader past configured cap
+    OutputTooShort     = 7451,   # truncated tag below policy minimum (< 8 bytes MAC, < 16 bytes KDF key)
+    InvalidParams      = 7452,   # Argon2 m < 8*p, t == 0, scrypt N not power of two, PBKDF2 iterations == 0
+    SaltTooShort       = 7453,   # salt < 8 bytes for password KDFs (RFC 9106 recommends 16)
+    VerifyFailed       = 7454,   # constant-time tag / PHC-string mismatch
+    PhcParse           = 7455,   # malformed `$argon2id$v=19$m=...` string
+    ThresholdInvalid   = 7456,   # Shamir: k == 0, k > n, n > 255
+    ShareInconsistent  = 7457,   # Shamir: duplicate x-coordinate or length mismatch
+    ProofInvalid       = 7458,   # Merkle inclusion/consistency proof does not reconstruct root
+    ReusedAfterFinal   = 7459    # update() after finalize() on a one-shot hasher
 }
 ```
 

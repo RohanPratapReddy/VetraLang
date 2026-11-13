@@ -257,7 +257,7 @@ Before `stage1_vetrac` exists, **only** `stage0_x86_64.asm` / `stage0_aarch64.s`
 | **Ring-0 `__pipeline__`** | Internal Ring-0 PB-FCFE waitlist pipeline for async surges | **Sequential in-place dispatch**; all instructions retire immediately before next instruction | Ring-0 `__pipeline__` supervisor with deadlock avoidance & PB-FCFE prioritization |
 | **Predictive Lookahead** | Multi-step `$spec_predict` ($K=4$), MPU pre-arming, zero-loss cache | **No branch speculation**; direct sequential evaluation of condition | Asynchronous `AsyncLookaheadEngine`, MPU tile pre-arming & near-miss retention |
 | **Rate Limiter & Worker Pools** | Token-bucket rate limiter, elastic worker pools, OS giveaway | **Static single process**; no worker spawning or rate throttling | Hardware-paced token-bucket limiter, elastic worker auto-scaling & OS giveaway |
-| **Free-Only `$vmem`** | Strict free-memory invariant, zero illegal host access (`E8309`) | **Fixed OS `mmap` allocation**; single monotonic bump pointer | 5-tier `$vmem` probing exclusively unallocated free physical memory |
+| **Free-Only `$vmem`** | Strict free-memory invariant, zero illegal host access (`E8316`) | **Fixed OS `mmap` allocation**; single monotonic bump pointer | 5-tier `$vmem` probing exclusively unallocated free physical memory |
 | **Catastrophic Fallback** | Deterministic lock-step synchronous fallback mode on fatal IRQ/fault | **Already synchronous**; fatal errors immediately call `$sys_exit(1)` | Dynamic asynchronous-to-synchronous mode shift & hot checkpoint flush (`E8314`) |
 | **Syscalls & I/O** | `$std::io`, `$std::fs`, `$std::process` | **6 raw intrinsics**: `$sys_open`, `$sys_read`, `$sys_write`, `$sys_close`, `$sys_mmap`, `$sys_exit` (`syscall` / `svc #0` / Win64 thunk) | Full `$std::io`, `$std::fs`, async `io_uring`/IOCP |
 | **ABI & Binary Emission** | VIR SSA, register allocation, ELF64/PE32+/Mach-O | **Direct 1-pass stack-frame `[RBP-off]`/`[X29,#-off]` codegen**, fixed 32-bit `rel32` jump patching, minimal static binary header | Multi-pass VIR SSA, graph-coloring regalloc, full linker/PDB/DWARF |
@@ -302,7 +302,7 @@ Every engine in `docs/engines/` maps across bootstrap availability, `Vetra-0` se
 | **4** | [`execution-engine.md`](../engines/execution-engine.md) | **Stage 0 (OS) / Stage 2+ (`$tc`/`$pl`)** | Direct OS process entry `_start` -> `$fn: main` sequential synchronous execution | Hyper-Async runtime with minimal internal/backend sync gates: Ring-0 `__pipeline__` PB-FCFE waitlist, rate limiter, elastic pools, OS giveaway, sync fallback |
 | **5** | [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | **Stage 2+** | Manual `$if`/`$while` control flow in `stage1_boot.vtra` | SIMD Mermaid + native `$flowchart` -> `$pl`/`$ppl` async DAG execution & Sugiyama layout |
 | **6** | [`interpreter-engine.md`](../engines/interpreter-engine.md) | **Stage 2+** | Not needed in bootstrap (Stage-0 & Stage-1 emit native AOT binaries) | Tier-0/1/2 bytecode VM with asynchronous dispatch, non-blocking OSR JIT & REPL |
-| **7** | [`memory-safety.md`](../engines/memory-safety.md) | **Stage 1 (Borrow-lite) / Stage 2+ (`$vmem`)** | Static `.bss` + `$sys_mmap` bump arena; manual bounds checks | 5-tier `$vmem` (free-only addresses, `E8309`), `__vetragot__`, async `$borrow_checker`, ECC, `MPK`/`PKEY` |
+| **7** | [`memory-safety.md`](../engines/memory-safety.md) | **Stage 1 (Borrow-lite) / Stage 2+ (`$vmem`)** | Static `.bss` + `$sys_mmap` bump arena; manual bounds checks | 5-tier `$vmem` (free-only addresses, `E8316`), `__vetragot__`, async `$borrow_checker`, ECC, `MPK`/`PKEY` |
 | **8** | [`network-engine.md`](../engines/network-engine.md) | **Stage 2+** | Offline local build only (zero network syscalls in Stage 0/1) | Non-blocking `$netpoller` (`epoll`/`kqueue`/IOCP/DPDK), async QUIC/HTTP/TLS |
 | **9** | [`networking-and-distributed.md`](../engines/networking-and-distributed.md) | **Stage 2+** | Single-node single-process bootstrap | Multi-node RDMA `$pshard` `AllReduce`, RPC, asynchronous Raft/Paxos consensus |
 | **10** | [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | **Stage 0 (`$sys_*`) / Stage 2+ (Full)** | Raw `$sys_open`/`$sys_read`/`$sys_write`/`$sys_close`/`$sys_mmap`/`$sys_exit` | Multi-step lookahead `$spec_predict` MPU tile pre-arming, async NUMA pinning & hardware telemetry |
@@ -378,7 +378,7 @@ The self-hosting bootstrap pipeline transitions Vetra from a minimal, auditable,
      - Activate Internal Interrupt Cycles ($intr_cycle / $intr)
      - Initialize Multi-Step Lookahead ($spec_predict, K=4)
      - Spawn Hardware Token-Bucket Rate Limiter & Elastic Worker Pools
-     - Enforce Strict Free-Memory Mapping for $vmem (Zero-UB, E8309)
+     - Enforce Strict Free-Memory Mapping for $vmem (Zero-UB, E8316)
             │
             ▼
  [Stage 3]: stage3_vetrac (Self-Hosted Verification)
@@ -402,7 +402,7 @@ The self-hosting bootstrap pipeline transitions Vetra from a minimal, auditable,
      - `async_worker_pool.vtra`: Elastic worker auto-scaler & load balancer.
      - `tc_os_giveaway.vtra`: Traffic Controller cooperative preemption & OS priority giveaway.
      - `sync_fallback_engine.vtra`: Catastrophic synchronous fallback recovery engine.
-     - `vmem_boundary_guard.vtra`: Strict free-only memory validator (`E8309`).
+     - `vmem_boundary_guard.vtra`: Strict free-only memory validator (`E8316`).
      - `mpu_prearm_controller.vtra`: Multi-step predictive lookahead `$spec_predict`.
    - Once compiled into `stage2_vetrac`, the runtime transitions into **Hyper-Async Mode with Minimal Internal/Backend Synchronous Gates**. Only non-deferrable internal/backend invariants execute synchronously, while all subsequent userland, compiler-pass, I/O, and Stage 3 compilation tasks execute through non-blocking asynchronous dispatch and `$intr`/`$intr_cycle` completions.
 

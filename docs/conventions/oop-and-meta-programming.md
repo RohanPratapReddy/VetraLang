@@ -389,7 +389,7 @@ $trait: LinearSpace<T> {
 $trait: InnerProductSpace<T>: LinearSpace<T> {
     $operator: "*@"($ref self, &Self other) -> T; # Inner / Dot product
     $fn: "norm"($ref self) -> T {
-        $return: (*@ self).sqrt();
+        $ret (*@ self).sqrt();
     }
 }
 
@@ -406,14 +406,14 @@ $struct: Quaternion {
 
 $impl: Quaternion {
     $fn: "new"(f64 w, $vec<f64, 3> v) -> Quaternion {
-        $return: Quaternion { w: w, v: v }
+        $ret Quaternion { w: w, v: v }
     }
 
     # Quaternion multiplication using vector dot and cross products
     $operator: "*"($ref self, &Quaternion q2) -> Quaternion {
         $var: scalar_part <- self.w * q2.w - (self.v *@ q2.v)
         $var: vector_part <- (q2.v * self.w) + (self.v * q2.w) + (self.v %* q2.v)
-        $return: Quaternion::new(scalar_part, vector_part)
+        $ret Quaternion::new(scalar_part, vector_part)
     }
 }
 ```
@@ -453,12 +453,12 @@ $impl: Quaternion {
 ```vetra
 $sealed $cls: Codec $permits [JsonCodec, CborCodec] {
     $abstract $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8];
-    $final $method: "version"($ins) -> uint32 { $return: 1u; }
+    $final $method: "version"($ins) -> uint32 { $ret 1u; }
 }
 
 $final $cls: JsonCodec inherits "Codec" {
     $override $method: "encode"($ins, payload: &[uint8]) -> $own $list[uint8] {
-        $return: serialize_json(payload);
+        $ret serialize_json(payload);
     }
 }
 ```
@@ -482,7 +482,7 @@ $struct: PacketMeta {
 $comptime $fn: "field_count"[T]() -> uint64 {
     $var: fields <- $fields_of[T]();
     $var: methods <- $methods_of[T]();
-    $return: fields.len() + (methods.len() * 0u);
+    $ret fields.len() + (methods.len() * 0u);
 }
 ```
 

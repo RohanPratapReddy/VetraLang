@@ -139,6 +139,7 @@ $cls: "SciPyOptimizeSuite" {
 }
 
 # $std::advmath::odr — Complete scipy.odr (Orthogonal Distance Regression)
+@error_band("E12160..E12179")
 $enum: OdrError { OdrInputError, OdrStop, OdrWarning }
 $struct: OdrModel { Fn[float64(&$arr[float64], &$arr[float64])] fcn; bool implicit <- false; } # Built-ins: polynomial, exponential, multilinear, quadratic, unilinear
 $struct: OdrData  { $arr[float64] x; $arr[float64] y; Option[$arr[float64]] we; Option[$arr[float64]] wd; }
@@ -206,6 +207,7 @@ $cls: "LrScheduleMathKernels" {
 
 ```vetra
 $enum: LineSearchStrategy { ArmijoBacktracking, StrongWolfeMoreThuente, HagerZhangNonMonotone, TrustRegionDogleg, TrustRegionSteihaugCG }
+@error_band("E12180..E12199")
 $enum: RootsOptimizeError { BracketSameSignError, UnboundedObjectiveBelow, InfeasibleConstraintSet, LineSearchStepUnderflow, JacobianSingularAtIterate }
 
 $struct: KktOptimalityCertificate {
@@ -353,7 +355,7 @@ $fn:"elementwise_bracket_root"(Fn[$arr[float64](&$arr[float64])] f, &$arr[float6
 | `Bounds.lb[i] > Bounds.ub[i]` | `InfeasibleConstraintSet` (`status = 2`) | Audited before first iteration |
 | `L-BFGS(m)` memory & time | `O(m * n)` per iteration (`m = 10` default) | Two-loop recursion in `$vmem.$tier0_cache` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `OdrError` -> `@error_band("E12160..E12179")`; `RootsOptimizeError` -> `@error_band("E12180..E12199")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `RootFinder1D`, `LocalOptimizer`, and `GlobalOptimizer` are stateless & `$sync`-safe; `GlobalOptimizer` parallelizes population evaluations (`cma_es`, `differential_evolution`, `nsga2_multiobjective`) across `$worker_pool`. `OptResult` and `OptimizeResult` own their output arrays.
 

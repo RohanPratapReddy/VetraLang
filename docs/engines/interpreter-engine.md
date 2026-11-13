@@ -861,7 +861,7 @@ $async $fn:"eval_with_jit_async"(VmSession vm, string expr) -> Result[$handle[Va
 4. **Self-modifying code / `eval`-like paths**: compiled code is invalidated and the cache flushed with the required instruction-cache barrier per architecture (`ISB`/`IC IVAU` on AArch64).
 5. **Recursion in JIT-compiled code during OSR**: handled by compiling an OSR entry per loop header only once per tier.
 6. **Debugger attach**: forces Tier-1 for the affected functions so breakpoints map to bytecode offsets.
-> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9799` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 
 ## 4. Pure-Vetra Example: Tier-Up Equivalence Test
 

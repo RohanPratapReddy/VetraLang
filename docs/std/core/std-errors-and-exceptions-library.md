@@ -35,6 +35,7 @@ Vetra natively bridges **recoverable algebraic return values**, **structured zer
 Every standard and user-defined error implements `$trait: Error` so stack traces, causal chains, formatting, and telemetry extractors operate uniformly without reflection bottlenecks.
 
 ```vetra
+@error_band("E13500..E13519", discr: "external")
 $enum: DiagnosticSeverity : uint8 {
     Trace    = 0,
     Info     = 1,
@@ -75,6 +76,7 @@ $struct: StackFrame {
     $field: Option[SourceLocation] location;
 }
 
+@error_band("E13520..E13539", discr: "external")
 $enum: BacktraceStatus : uint8 {
     Disabled    = 0,
     CapturedRaw = 1,
@@ -193,6 +195,7 @@ $impl: Option[T] {
     $fn:"replace"(mut &self, T val) -> Option[T];
 }
 
+@error_band("E13540..E13559", discr: "external")
 $enum: Result[T, E] {
     Ok(T),
     Err(E)
@@ -390,6 +393,7 @@ Platform-independent error codes (`ErrorCode`), portable error conditions (`Erro
 ## 1. Exhaustive POSIX / `<system_error>` `Errc` Enumeration
 
 ```vetra
+@error_band("E13000..E13199", discr: "offset")
 $enum: Errc : i32 {
     Success                     = 0,
     OperationNotPermitted       = 1,    # EPERM
@@ -473,16 +477,17 @@ $enum: Errc : i32 {
 ## 2. `ErrorCategory`, `ErrorCode`, `ErrorCondition` & `$vmem` Tier Faults
 
 ```vetra
+@error_band("E8320..E8339")
 $enum: VmemErrc : i32 {
-    Tier0CacheExhausted  = 4001,
-    Tier1VramExhausted   = 4002,
-    Tier2DramExhausted   = 4003,
-    Tier3NvramFault      = 4004,
-    Tier5StorageIoFault  = 4005,
-    CapabilityTokenRevoked = 4010,
-    BorrowAliasViolation = 4011,
-    UnalignedTierAccess  = 4012,
-    DmaFenceTimeout      = 4013
+    Tier0CacheExhausted  = 8320,
+    Tier1VramExhausted   = 8321,
+    Tier2DramExhausted   = 8322,
+    Tier3NvramFault      = 8323,
+    Tier5StorageIoFault  = 8324,
+    CapabilityTokenRevoked = 8325,
+    BorrowAliasViolation = 8326,
+    UnalignedTierAccess  = 8327,
+    DmaFenceTimeout      = 8328
 }
 
 $cls: ($name <- "ErrorCategory") {
@@ -627,6 +632,7 @@ Bridges asynchronous CPU faults, OS POSIX signals, Windows Structured Exceptions
 | **`STACK_OVERFLOW`** | `SignalKind::StackOverflow`      | Win32 `STATUS_STACK_OVERFLOW`                  | Handled on pre-allocated alt-stack + red-zone   |
 
 ```vetra
+@error_band("E13560..E13579", discr: "external")
 $enum: SignalKind : uint16 {
     SegFault          = 11,
     FloatingPoint     = 8,
@@ -673,12 +679,13 @@ $enum: SupervisionPolicy : uint8 {
     Escalate   = 3   # Propagate fault to parent supervisor
 }
 
-$enum: ChannelError : uint8 {
-    Closed       = 1,
-    Full         = 2,
-    Empty        = 3,
-    Disconnected = 4,
-    Poisoned     = 5
+@error_band("E13200..E13219")
+$enum: ChannelError : uint16 {
+    Closed       = 13201,
+    Full         = 13202,
+    Empty        = 13203,
+    Disconnected = 13204,
+    Poisoned     = 13205
 }
 
 $struct: DeadLetterEnvelope {
@@ -911,11 +918,12 @@ Production libraries and applications construct domain-specific errors and excep
 Ideal for libraries exposing fixed algebraic error sets with zero heap allocation and automatic `?` conversion from lower-level IO or storage errors:
 
 ```vetra
+@error_band("E60080..E60099")
 $enum: AuthError : uint16 {
-    InvalidCredentials = 4010,
-    TokenExpired       = 4011,
-    RateLimited        = 4029,
-    BackingStoreDown   = 5003
+    InvalidCredentials = 60080,
+    TokenExpired       = 60081,
+    RateLimited        = 60082,
+    BackingStoreDown   = 60083
 }
 
 $impl: Error for AuthError {
@@ -1051,7 +1059,7 @@ Demonstrates crossing all three abstraction tiers safely in one cohesive flow (S
 $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
     $try {
         # Step 1: Algebraic Result[T, AnyError] -> converts to QuorumLostException at boundary
-        VoidResult tx = CustomErrorBuilder::new("E7404", String::from("Replica sync delayed"))
+        VoidResult tx = CustomErrorBuilder::new("E60200", String::from("Replica sync delayed"))
             .with_code(503)
             .with_transient(true)
             .build()
@@ -1090,17 +1098,17 @@ $fn:"handle_gateway_request"(uint64 epoch, str uri) -> DiagnosticReport {
 
 | Diagnostic Family                | Prefix Range   | Handling Tier                                                                                                                                                                                                                                                                                                             | Default Build Policy                                                                                                                                                                        |
 | :------------------------------- | :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Algebraic / Borrow / Type**    | `E0001..E0999` | Compile-time static rejection                                                                                                                                                                                                                                                                                             | Hard error (`vetrac` abort)                                                                                                                                                                 |
-| **Memory & `$vmem` Tier Faults** | `E1000..E1999` | `Result[T, VmemErrc]` / `BadAlloc`                                                                                                                                                                                                                                                                                        | Recoverable or `MPK` trap                                                                                                                                                                   |
-| **I/O, Filesystem & Net**        | `E2000..E3999` | `Result[T, ErrorCode]` / `SystemError`                                                                                                                                                                                                                                                                                    | Recoverable with `$@ Retry`                                                                                                                                                                 |
-| **Domain & Auth Custom**         | `E4000..E7999` | `Result[T, DomainErr]` / `AnyError`                                                                                                                                                                                                                                                                                       | Propagated via `?` + `FromError`                                                                                                                                                            |
+| **Algebraic / Borrow / Type**    | `E0001..E5999` | Compile-time static rejection                                                                                                                                                                                                                                                                                             | Hard error (`vetrac` abort)                                                                                                                                                                 |
+| **Memory & `$vmem` Tier Faults** | `E8300..E8399` | `Result[T, VmemErrc]` / `BadAlloc`                                                                                                                                                                                                                                                                                        | Recoverable or `MPK` trap                                                                                                                                                                   |
+| **I/O, Filesystem & Net**        | `E7300..E7399` + `E8600..E8899` | `Result[T, ErrorCode]` / `SystemError`                                                                                                                                                                                                                                                                                    | Recoverable with `$@ Retry`                                                                                                                                                                 |
+| **Domain & Auth Custom**         | `E20000..E59999` | `Result[T, DomainErr]` / `AnyError`                                                                                                                                                                                                                                                                                       | Propagated via `?` + `FromError`                                                                                                                                                            |
 | **DL Parametric & `$ppl`**       | `E6001..E6007` | `NonParametricContainerError`, `PplStaticViolationError`, `GradientPathCutError`, `PplMlDlCollisionError`, `UnfrozenMlInPplError`, `GradientOverflowNanError`, `SyntheticGradDivergenceError`                                                                                                                             | Static compile-time check (`vetrac`) & `ParametricGradGuard` / `PplStaticCoercionGuard` / `HybridPipelineRegistry` / `WeightsUpdateEngine` (`weights-update-and-backpropagation-engine.md`) |
 | **Crypto & X.509 PKI**           | `E7001..E7011` | `UnsupportedAlgorithm`, `InvalidTag`, `InvalidSignature`, `InvalidToken`, `InvalidKey`, `InvalidUnwrap`, `AlreadyFinalized`, `AlreadyUpdated`, `NotYetFinalized`, `X509VerificationError`, `InternalError`                                                                                                                | Constant-time fail-closed `Result` (`$std::crypto`)                                                                                                                                         |
 | **SSL/TLS, `pyOpenSSL` & X.509** | `E7101..E7115` | `SSLError`, `SSLZeroReturnError`, `SSLWantReadError`, `SSLWantWriteError`, `SSLSyscallError`, `SSLEOFError`, `SSLCertVerificationError`, `CertificateError`, `OpenSslError`, `WantX509LookupError`, `X509StoreContextError`, `ExtensionNotFound`, `AttributeNotFound`, `DuplicateExtension`, `UnsupportedGeneralNameType` | Non-blocking BIO/socket retry & strict TLS verification (`$std::ssl` / `$std::openssl` / `$std::crypto::x509`)                                                                              |
 | **HTTP, Scraping & NetOps** | `E7201..E7220` | `RequestException`, `HttpStatusError`, `TooManyRedirects`, `CurlFingerprintError`, `WebDriverException`, `TimeoutException`, `NoSuchElementException`, `StaleElementReferenceException`, `PlaywrightError`, `PlaywrightTimeoutError`, `DropItem`, `IgnoreRequest`, `CrawlError`, `SocketTimeoutError`, `ScapyInterfaceError`, `SSHException`, `AuthenticationException`, `NetmikoTimeoutException`, `NapalmMergeConfigException`, `NetconfRpcError` | Pool/timeout/fingerprint backoff, Playwright/Selenium locator retry, Scrapy item drop & SSH/NAPALM rollback (`$std::http` / `$std::browser` / `$std::net` / `$std::net::automation`) |
 | **Database, ORM & NoSQL** | `E8001..E8022` | `DbWarning`, `DbError`, `DbInterfaceError`, `DbDatabaseError`, `DbDataError`, `DbOperationalError`, `DbIntegrityError`, `DbInternalError`, `DbProgrammingError`, `DbNotSupportedError`, `StaleDataError`, `NoResultFound`, `MultipleResultsFound`, `ObjectDeletedError`, `PyMongoError`, `BulkWriteError`, `DuplicateKeyError`, `RedisError`, `WatchError`, `RedisLockError`, `CassandraNoHostAvailable`, `Neo4jError` | PEP 249 DB-API rollback, SQLAlchemy/ORM optimistic version conflict check, & Mongo/Redis/Cassandra/Neo4j transient retry (`$std::db` / `$std::sqlalchemy` / `$std::orm` / `$std::nosql`) |
 | **Graphs, Trees & Formats** | `E8101..E8116` | `GraphError`, `NetworkXNoPath`, `NetworkXUnfeasible`, `NetworkXNoCycle`, `NodeNotFound`, `EdgeNotFound`, `AmbiguousSolution`, `CycleDetectedError`, `NegativeCycleError`, `TreeBalanceViolation`, `HeapUnderflowError`, `DisjointSetOutOfBounds`, `MerkleProofVerificationError`, `NonPlanarGraphError`, `GraphFormatParseError`, `TreeSerializationError` | Cycle/path/flow feasibility guard, AVL/RB/Merkle/Kuratowski invariant checks, & `.vgr`/GraphML/DOT/Newick parse error recovery (`$std::graph` / `$std::tree`) |
-| **Hardware Trap / Panic**        | `E9000..E9999` | Two-phase CFI unwind or `$Supervisor` DLQ                                                                                                                                                                                                                                                                                 | Isolated per `$routine` worker                                                                                                                                                              |
+| **Hardware Trap / Panic**        | `E5000..E5999` + `E8200..E8299` + `E9700..E9899` | Two-phase CFI unwind or `$Supervisor` DLQ                                                                                                                                                                                                                                                                                 | Isolated per `$routine` worker                                                                                                                                                              |
 
 ## 7. Parametric Training Container, `$ppl`, Hybrid ML+DL & Weights Update Error Definitions (`E6001..E6007`)
 
@@ -1248,9 +1256,9 @@ $struct: AffinityInvalidError      { u32 code <- 8217u; str error_id <- "E8217";
 $struct: HardwareIrqFault          { u32 code <- 8218u; str error_id <- "E8218"; u32 vector_id; u64 raw_status; str message; }
 ```
 
-## 14. Unified Virtual Memory Compaction, `__vetragot__` Security, Host Singleton, Clone Scaling, ECC & Checkpoint Errors (`E8301..E8314`)
+## 14. Unified Virtual Memory Compaction, `__vetragot__` Security, Host Singleton, Clone Scaling, ECC & Checkpoint Errors (`E8301..E8317`)
 
-Triggered when `__stackpointer__` compaction, sealed `__vetragot__` periodic offset guards, `__addr_trans_table__` translation, `__addr_ref_table__` epoch/validity checks, `$tc` elastic `CPU ↔ GPU` / `RAM/VRAM ↔ Storage` routing, host/VPS singleton `$vmem` lease protection, async subsystem clone scaling, hardware bit-flip/ECC failover, catastrophic shutdown emergency flush, or backend-encrypted checkpoint restore trap stale, forged, physical-address, split-brain, clone-fault, ECC-DUE, shutdown, or tamper/incompatible states ([`memory-safety.md`](../../engines/memory-safety.md), [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md)). Normal `oom` / `cpufull` / `gpufull` spikes NEVER raise `E8304`/`E8305`; any direct/indirect access to `__vetragot__`, raw physical addresses, or expired GOT offsets traps deterministically (`E8306`–`E8308`), while `E8309`–`E8314` govern L4/L5 fallback containment, host singleton split-brain prevention, clone work-stealing, ECC parity failure, PLP shutdown emergency flushes, and AEAD checkpoint integrity:
+Triggered when `__stackpointer__` compaction, sealed `__vetragot__` periodic offset guards, `__addr_trans_table__` translation, `__addr_ref_table__` epoch/validity checks, `$tc` elastic `CPU ↔ GPU` / `RAM/VRAM ↔ Storage` routing, host/VPS singleton `$vmem` lease protection, async subsystem clone scaling, hardware bit-flip/ECC failover, catastrophic shutdown emergency flush, or backend-encrypted checkpoint restore trap stale, forged, physical-address, split-brain, clone-fault, ECC-DUE, shutdown, or tamper/incompatible states ([`memory-safety.md`](../../engines/memory-safety.md), [`std-memory-ops-and-casting-library.md`](std-memory-ops-and-casting-library.md)). Normal `oom` / `cpufull` / `gpufull` spikes NEVER raise `E8304`/`E8305`; any direct/indirect access to `__vetragot__`, raw physical addresses, or expired GOT offsets traps deterministically (`E8306`–`E8308`), while `E8309`–`E8314` govern L4/L5 fallback containment, host singleton split-brain prevention, clone work-stealing, ECC parity failure, PLP shutdown emergency flushes, and AEAD checkpoint integrity; `E8315`–`E8317` additionally cover frozen quantized-slab write faults, the free-only allocated-space boundary violation (`ERR_VMEM_ALLOCATED_SPACE_VIOLATION`, `E8316`, moved from `E8309`), and checkpoint-quota exhaustion (`E8317`):
 
 ```vetra
 $struct: StaleAddrRefError                        { u32 code <- 8301u; str error_id <- "E8301"; u64 ref_slot_id; u64 stale_epoch; u64 current_epoch; str message; }
@@ -1267,6 +1275,9 @@ $struct: ClonePoolExhaustedOrFaultError           { u32 code <- 8311u; str error
 $struct: HardwareEccUncorrectableError            { u32 code <- 8312u; str error_id <- "E8312"; u64 phys_page_retired; bool parity_reconstructed; str fault_tier; str message; }
 $struct: CatastrophicShutdownCheckpointError      { u32 code <- 8313u; str error_id <- "E8313"; str trigger_reason; u8 ping_pong_slot; bool boot_zone_fua_ok; str message; }
 $struct: CheckpointRestoreCorruptOrIncompatibleError { u32 code <- 8314u; str error_id <- "E8314"; u64 task_namespace_id; bool aead_auth_failed; str target_arch; str message; }
+$struct: FrozenSlabWriteFault                       { u32 code <- 8315u; str error_id <- "E8315"; u64 slab_id; u64 attempted_vaddr; str message; }  # ERR_VMEM_FROZEN_SLAB_WRITE
+$struct: AllocatedSpaceViolationError               { u32 code <- 8316u; str error_id <- "E8316"; u64 attempted_paddr; str owner_kind; str message; }  # ERR_VMEM_ALLOCATED_SPACE_VIOLATION
+$struct: CheckpointQuotaExceededError               { u32 code <- 8317u; str error_id <- "E8317"; u64 slot_bytes; u64 reserved_bytes; str message; }  # ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED
 ```
 
 

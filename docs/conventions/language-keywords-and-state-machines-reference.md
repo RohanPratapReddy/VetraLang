@@ -125,6 +125,8 @@ $store: $nvme_tier <- store(type: "direct_nvme", level: 5, size: 2TB);
 
 The core language grammar is driven by an authoritative set of native keywords (including the core 78 plus tensor & linear algebra keywords `$matmul`, `$elemul`, `$tprod`, `$dotprod`, `$eigval`, `$eigvec`, `$diagconv`, `$einsum`, and containers `$vec`, `$mat`, `$tensor`):
 
+- **Return / yield keywords (normative)**: the only return keyword is `$ret`; the only generator-yield keyword is `$yld`; the cooperative-scheduler yield is `$yield`. `$ret` and `$yld` are *sigil-only* keywords: unlike the dual `$kw` / `kw` rows below, the bare spellings `ret`, `yld` and `yield` are **not** reserved and may be used as ordinary identifiers (variables, fields, function names). A bare `ret x;` / `yld x;` / `yield x;` *statement* is diagnosed as `E0811` (`E_LEGACY_RETURN_YIELD_KEYWORD`) with a fix-it to `$ret` / `$yld`. The `$return:` spelling is likewise undefined and diagnosed with the same code.
+
 | Keyword Identifier                       | Functional Category | Semantic Description & Compiler Operation                                                                                                                                                                                                                                                                                                                          |
 | :--------------------------------------- | :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`$trigger`** / **`trigger`**           | Native Keyword      | triggers counter or buffers or registers or state-machines... so on to set/reset/next-state/prev-state/hlt... for multiple ops on sync/async                                                                                                                                                                                                                       |
@@ -148,7 +150,9 @@ The core language grammar is driven by an authoritative set of native keywords (
 | **`$jpe`** / **`jpe`**                   | Native Keyword      | jump if parity even. conditional jump that branches if the parity flag indicates an even number of set bits                                                                                                                                                                                                                                                        |
 | **`$jpo`** / **`jpo`**                   | Native Keyword      | jump if parity odd. conditional jump that branches if the parity flag indicates an odd number of set bits                                                                                                                                                                                                                                                          |
 | **`$call`** / **`call`**                 | Native Keyword      | pushes the current execution address onto the stack and jumps to a specified subroutine or function address                                                                                                                                                                                                                                                        |
-| **`$ret`** / **`ret`**                   | Native Keyword      | pops the return address from the stack and transfers execution back to the calling function                                                                                                                                                                                                                                                                        |
+| **`$ret`** | Native Keyword | canonical return keyword (replaces the former bare `ret`): returns from the current `$fn`/`$mtd`/routine to its caller, optionally with a value (`$ret v;`, `$ret (a, b);`); in low-level `call`/`label` code it pops the return address from the stack and resumes the caller. Bare `ret` is NOT a keyword (ordinary identifier; used as a statement it is `E0811`). The long form `$return:` is not defined and is rejected |
+| **`$yld`** | Native Keyword | canonical generator-yield keyword (Python `yield` semantics): suspends a generator/iterator `$fn`, hands one value to the consumer and is resumable at the next pull (`$yld v;`). Bare `yld` and Python-style `yield` are NOT keywords (ordinary identifiers; as statements they are `E0811`). Different from `$yield` |
+| **`$yield`** | Native Keyword | cooperative scheduler yield: suspends the current `$routine` (stack swap) or `$micro_routine` (`$state_pc` save) back to the scheduler runqueue; carries no value and does not make a function a generator. Different from `$yld` |
 | **`$hlt`** / **`hlt`**                   | Native Keyword      | halts execution and puts the processor or hardware state-machine into an idle/wait state until the next interrupt                                                                                                                                                                                                                                                  |
 | **`$goto`** / **`goto`**                 | Native Keyword      | high-level unconditional branch to a specific named label within the code                                                                                                                                                                                                                                                                                          |
 | **`$label`** / **`label`**               | Native Keyword      | creates a named marker in the code that serves as a destination address for goto or branch instructions                                                                                                                                                                                                                                                            |
@@ -244,7 +248,7 @@ $fn:"demo_control_flow"(i32 val) -> void {
     }
 }
 
-# Low-level Assembly Branching & Comparison (cmp, jmp, jz, jnz, jc, call, ret, hlt)
+# Low-level Assembly Branching & Comparison (cmp, jmp, jz, jnz, jc, call, $ret, hlt)
 $fn:"demo_low_level"(i32 a, i32 b) -> void {
     cmp a, b;
     jz label_equal;
@@ -733,7 +737,7 @@ All blocking or asynchronous I/O, network, database, and file operations in `$st
 - **Canonical Signature**:
   `$fn: "op"(..., deadline: Option[$std::time::Deadline] <- Option::None, cancel: Option[$std::sync::CancelToken] <- Option::None) -> Result[T, E]`
 - **Semantics**:
-  1. `Deadline` (`Deadline::after(Duration)`, `Deadline::at(Instant)`) bounds absolute wall-clock completion; expiry returns `TimeoutError` (`E7800`-range / `E3000`-range).
+  1. `Deadline` (`Deadline::after(Duration)`, `Deadline::at(Instant)`) bounds absolute wall-clock completion; expiry returns `TimeoutError` (`E7300`-range / `E3000`-range).
   2. `CancelToken` (created via `CancelSource::new()`, cancelled via `source.cancel()`, derivable via `token.child()`) enables structured cooperative cancellation; cancellation returns `CancelledError` (`E3000`-range).
   3. Passing `Option::None` for either parameter incurs **zero allocation** and zero timer registration overhead. Raw `f64 timeout_s` parameters are deprecated for new `$std` APIs.
 
@@ -747,12 +751,12 @@ $fn: "publish_vram_frame"(
     CancelToken cancel
 ) -> Result[$void, str] {
     if (cancel.is_cancelled()) {
-        $return: Result::Err("cancelled before publish");
+        $ret Result::Err("cancelled before publish");
     }
     vram_buf[0] <- 1.0;
     $fence(MemoryOrder::Release, MemScope::System);   # Cross-tier CPU -> GPU visibility
     ready_flag.store(1, MemoryOrder::Release);
-    $return: Result::Ok(());
+    $ret Result::Ok(());
 }
 
 $fn: "poll_with_deadline"(
@@ -761,9 +765,9 @@ $fn: "poll_with_deadline"(
     cancel: Option[CancelToken] <- Option::None
 ) -> Result[uint64, str] {
     $select {
-        $case: val <- rx.recv() => $return: Result::Ok(val),
-        $case: _ <- deadline_wait(deadline) => $return: Result::Err("deadline expired"),
-        $case: _ <- cancel_wait(cancel)     => $return: Result::Err("cancelled"),
+        $case: val <- rx.recv() => $ret Result::Ok(val),
+        $case: _ <- deadline_wait(deadline) => $ret Result::Err("deadline expired"),
+        $case: _ <- cancel_wait(cancel)     => $ret Result::Err("cancelled"),
     }
 }
 ```

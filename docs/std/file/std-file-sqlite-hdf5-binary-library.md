@@ -336,17 +336,18 @@ $fn: "entry_sqlite_safetensors_worked_example"() -> i32 {
 
 ## 1. Error Taxonomy (`BinaryStoreError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `BinaryStoreError` -> `@error_band("E8720..E8739")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E8720..E8739")
 $enum: BinaryStoreError : u16 {
-    SqliteBusy           = 0,   # SQLITE_BUSY / database locked past busy_timeout
-    SqliteConstraint     = 1,   # UNIQUE / FOREIGN KEY / CHECK constraint violation
-    SqliteCorrupt        = 2,   # Malformed B-tree page or WAL checksum mismatch
-    Hdf5GroupNotFound    = 3,   # Dataset or group path missing in HDF5 file
-    SafeTensorOverlap    = 4,   # Overlapping or out-of-bounds tensor byte offsets
-    NpyHeaderInvalid     = 5,   # Invalid NumPy magic/descr or Fortran-order mismatch
-    TfRecordCrcMismatch  = 6    # Masked CRC32C check failed on TFRecord length or payload
+    SqliteBusy           = 8720,   # SQLITE_BUSY / database locked past busy_timeout
+    SqliteConstraint     = 8721,   # UNIQUE / FOREIGN KEY / CHECK constraint violation
+    SqliteCorrupt        = 8722,   # Malformed B-tree page or WAL checksum mismatch
+    Hdf5GroupNotFound    = 8723,   # Dataset or group path missing in HDF5 file
+    SafeTensorOverlap    = 8724,   # Overlapping or out-of-bounds tensor byte offsets
+    NpyHeaderInvalid     = 8725,   # Invalid NumPy magic/descr or Fortran-order mismatch
+    TfRecordCrcMismatch  = 8726    # Masked CRC32C check failed on TFRecord length or payload
 }
 ```
 

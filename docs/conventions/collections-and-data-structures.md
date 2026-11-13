@@ -362,7 +362,7 @@ $struct: CaseInsensitiveTag {
 
 $impl: PartialEq for CaseInsensitiveTag {
     $fn: "eq"(&self, other: &CaseInsensitiveTag) -> bool {
-        $return: self.raw.to_lower() == other.raw.to_lower();
+        $ret self.raw.to_lower() == other.raw.to_lower();
     }
 }
 $impl: Eq for CaseInsensitiveTag {}

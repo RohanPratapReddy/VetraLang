@@ -81,6 +81,7 @@ $enum: MachineState : uint8 {
 }
 
 # 2. Arrow-assignment enum style ($std / HTTP status codes)
+@error_band("E13400..E13419", discr: "external")
 $enum: HttpStatus : uint16 {
     Ok            <- 200,
     NotFound      <- 404,
@@ -207,8 +208,8 @@ cmplx-int16   z4 <- 12 + 8i;
 | UTF-32 scalar | `char32` / `utf-32` | 32-bit Unicode scalar (`0x00000000..0x0010FFFF`) | `'🚀'` |
 | UTF-8 fat slice | `str` | `{ $data_ptr, $length, $capacity, $encoding }` | `"Registrar"` |
 | Void / Null Ptr | `$void` | Empty function return OR untyped `*void` / `&$void` | `-> $void` |
-| Empty Option | `None` / `Some(val)` | Algebraic absence/presence variants of `Option[T]` | `ret None;` |
-| Result Variants | `Ok(val)` / `Err(e)` | Algebraic success/failure variants of `Result[T, E]` | `ret Ok(42);` |
+| Empty Option | `None` / `Some(val)` | Algebraic absence/presence variants of `Option[T]` | `$ret None;` |
+| Result Variants | `Ok(val)` / `Err(e)` | Algebraic success/failure variants of `Result[T, E]` | `$ret Ok(42);` |
 
 ## 6. Complete Escape Characters & Format Specifiers (All 17 Escapes + 9 Canonical Formatters)
 
@@ -266,13 +267,40 @@ Available directly in expressions (auto-scaling up to `float16k`) and exported v
 | :--- | :--- | :--- |
 | `$vmem.$address_format` | `256` bits (`uint256`) | Global planetary-scale address bus width |
 | `$address_mode` presets | `compact_64` (default, 8B), `medium_128` (16B), `extended_256` (32B) | Active pointer width in registers & structs |
-| `$vmem` Tiers (`0`–`5`) | `$tier0_cache`, `$tier1_vram` / `$tier1_hbm` / `$tier1_sram` / `$tier1_secure_sram`, `$tier2_dram`, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage` | Memory hierarchy tier bindings |
+| `$vmem` Tiers (`0`–`5`, **six** canonical tiers) | `$tier0_cache`, `$tier1_vram`, `$tier2_dram`, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage` (sub-class aliases: see the tier alias table below) | Memory hierarchy tier bindings |
 | Hardware Cache Line | `64` bytes (`@align(64)`) | False-sharing & DMA alignment quantum |
 | Page & Hugepage Sizes | `4 KB` (`4096` B), `2 MB`, `1 GB` | MMU physical `page` & virtual `vpage` sizes |
 | Memory Protection Consts | `PAGE_NOACCESS`, `PROT_NONE`, `read`, `write`, `cached` | MMU / W^X / sandbox page flags |
 | `SwissTableControlByte` | `0x80` = `EMPTY`, `0xFE` = `DELETED`, `0x00..0x7F` = top 7 H2 hash bits | 16-slot parallel SIMD probing at `87.5%` load factor |
 | `$tny-ptr` Widths | `8`-bit / `16`-bit base-relative offset | Zero-64B-pointer overhead in `$micro_frame` & SRAM |
 | `MemoryOrder` Constants | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` | `$std::sync::atomic` hardware fence strength |
+
+### `$vmem` Six-Tier Model and Tier Alias Table
+
+`$vmem` has exactly **six** canonical tiers. Any other `$tier<N>_<name>` spelling in the docs is an *alias* or *sub-class* of one of these six and resolves to that tier's descriptor (it never creates a seventh tier):
+
+| Tier | Canonical name | Hardware class | Notes |
+| :-: | :--- | :--- | :--- |
+| **0** | `$tier0_cache` | CPU/GPU/MPU caches (L1/L2/L3, shared memory, SRAM scratchpads) | Lowest latency (`<1 ns`-`10 ns`) |
+| **1** | `$tier1_vram` | GPU memory (HBM / GDDR) | Tensor/`$param` home |
+| **2** | `$tier2_dram` | Host RAM (DDR) | Default placement |
+| **3** | `$tier3_cxl` | CXL-pooled coherent far memory | Also the attachment point for remote/pooled memory: RDMA or network-fabric memory is reached as a tier-3 pool, or as a remote `$vmem` fabric extension addressed by the Fabric/Node fields of the 256-bit pointer (see [`memory-safety.md`](../engines/memory-safety.md)); it is not a seventh tier |
+| **4** | `$tier4_zram` | Storage-backed / compressed RAM ("storage converted to RAM", e.g. zram/zswap pools) | Compressed paging pool |
+| **5** | `$tier5_storage` | NVMe / disk / persistent arrays | Direct-I/O backing tier |
+
+| Alias / sub-class | Resolves to | Meaning |
+| :--- | :-: | :--- |
+| `$tier1_hbm` | `$tier1_vram` | HBM-only flavour of GPU memory |
+| `$tier1_sram` | `$tier0_cache` (on-die) or `$tier1_vram` (GPU SRAM region) | On-chip SRAM scratch; resolved by the active device (SRAM next to a GPU SM is cache-class, tier 0) |
+| `$tier1_secure_sram` | `$tier1_vram` (secure region) with `mlock`/zeroize-on-drop semantics | Hardware-isolated secret region for keys/passwords; `$const_time` access only |
+| `$tier1_gpucache` | `$tier0_cache` | GPU L1/L2/shared cache |
+| `$tier2_ram` | `$tier2_dram` | Short alias for host RAM |
+| `$tier3_gpuram` | `$tier1_vram` | Legacy spelling for GPU RAM, deprecated: use `$tier1_vram` |
+| `$tier3_nvme` | `$tier5_storage` | Legacy spelling for NVMe, deprecated: use `$tier5_storage` |
+| `$tier4_net` | `$tier3_cxl` (network-fabric pool) | Remote/RDMA memory as a fabric extension |
+| `$tier0_ram` | `$tier2_dram` | Legacy spelling, deprecated |
+
+Aliases carry no distinct tier number: `$vmem.page_migrate` and `__vmem_tiers__` index only tiers `0`-`5`. The older "five-tier" model (LLC / HBM-DRAM / NVMe / distributed RDMA) is superseded by this six-tier model.
 
 ## 4. Routine Tier, Traffic Controller (`$tc`), Pipeline & Profiler Constants
 
@@ -584,7 +612,7 @@ $rob[ExecResult, capacity: 128]: "ooo_commit_rob" {
 
 ## 3. Smart Pointers, Atomics & Borrow-Checked Wrappers (`$std::mem::smart`, `$borrow_checker`)
 - **`Unique[T]`**: Exclusive single-owner heap container with deterministic RAII `$drop` (`into_raw`, `from_raw`, `get`, `get_mut`).
-- **`Shared[T]` & `Weak[T]`**: Atomic reference-counted shared container (`clone`, `strong_count`, `downgrade() -> Weak[T]`, `upgrade() -> Option<Shared[T]>`).
+- **`Shared[T]` & `Weak[T]`**: Atomic reference-counted shared container (`clone`, `strong_count`, `downgrade() -> Weak[T]`, `upgrade() -> Option[Shared[T]]`).
 - **`Pinned[T]`**: Immovable pinned memory container guaranteeing stable physical/virtual address for async state machines and DMA.
 - **`$atomic[T]` / `AtomicU64` / `AtomicBool`**: Hardware cache-coherent (`MESI`/`MOESI`) lock-free scalar/boolean containers.
 - **Borrow-Checker Ownership Containers**: **`$own`** (linear single owner), **`$ref(&'a T)`** (shared immutable borrow, arbitrary readers), **`$mut_ref(&'a mut T)`** (exclusive mutable borrow — Aliasing XOR Mutability), and **`$move(...)`** (compile-time ownership transfer invalidating source).
@@ -604,6 +632,8 @@ $rob[ExecResult, capacity: 128]: "ooo_commit_rob" {
 
 ## 2. Algebraic Sum-Type Wrapper Containers (`error-handling-and-diagnostics.md`)
 - **`Result[T, E]`**: Safe container holding `Ok(T)` or `Err(E)` with `?` / `$try` monadic propagation.
+  - **Canonical spelling**: bracket form only: `Result[T, E]` and `Option[T]`. The angle-bracket forms `Result<T, E>` / `Option<T>` are Rust syntax and are **not valid Vetra** (they appear only in comparison tables).
+  - **Arity**: `Result` always takes **two** type arguments; the error type `E` is mandatory (`Result[void, IoError]`, `Result[u32, string]`). A single-argument `Result[T]` is invalid (type error); there is no implicit "default error type". Use `Result[T, string]` for message-only errors or `Result[T, AnyError]` for an erased error. `Option[T]` takes exactly one argument.
 - **`Option[T]`**: Non-null absence container holding `Some(T)` or `None`.
 - **`Promise<T>`**: Asynchronous completion handle container (`await` / `$async` / `$recover`).
 
@@ -795,7 +825,7 @@ $fn:"process_telemetry_batch"(Arr[float32:16] samples) -> Result[float64, string
     ctrl_reg[0] = true;
     hw_delay_fifo >>&r 1;
 
-    $var: Option<&float64> gain_opt <- calibration_lut.get(&ENGINE_ID);
+    $var: Option[&float64] gain_opt <- calibration_lut.get(&ENGINE_ID);
     $var: float64 gain <- gain_opt.unwrap_or(1.0);
     $var: float64 total <- 0.0;
 

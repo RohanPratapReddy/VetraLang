@@ -650,17 +650,18 @@ $fn:"connect_mtls"(string host, u16 port) -> Result[SSLSocket, SSLError] {
 
 ## 1. Error Taxonomy (`SSLError` / `OpenSslError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `SslErrorKind` -> `@error_band("E7120..E7139")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7120..E7139")
 $enum: SslErrorKind : u16 {
-    ZeroReturn           = 0,   # Clean TLS close_notify received (SSLError::SSLZeroReturnError)
-    WantRead             = 1,   # Non-blocking BIO needs more encrypted bytes from socket
-    WantWrite            = 2,   # Non-blocking BIO needs socket writable to flush handshake/records
-    UnexpectedEof        = 3,   # Underlying TCP EOF without close_notify (SSLEOFError — potential truncation attack)
-    CertVerification     = 4,   # Chain, expiry, revocation, or hostname mismatch (SSLCertVerificationError)
-    ProtocolViolation    = 5,   # Alert received, unsupported TLS version, or no shared cipher/ALPN
-    SyscallError         = 6    # Underlying OS socket read/write error (SSLSyscallError)
+    ZeroReturn           = 7120,   # Clean TLS close_notify received (SSLError::SSLZeroReturnError)
+    WantRead             = 7121,   # Non-blocking BIO needs more encrypted bytes from socket
+    WantWrite            = 7122,   # Non-blocking BIO needs socket writable to flush handshake/records
+    UnexpectedEof        = 7123,   # Underlying TCP EOF without close_notify (SSLEOFError — potential truncation attack)
+    CertVerification     = 7124,   # Chain, expiry, revocation, or hostname mismatch (SSLCertVerificationError)
+    ProtocolViolation    = 7125,   # Alert received, unsupported TLS version, or no shared cipher/ALPN
+    SyscallError         = 7126    # Underlying OS socket read/write error (SSLSyscallError)
 }
 
 $struct: SSLError {

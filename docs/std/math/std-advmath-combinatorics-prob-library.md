@@ -259,6 +259,7 @@ $cls: "KlRegistry" {
 ```vetra
 $enum: McmcSamplerMethod      { MetropolisHastings, SliceSampler, HamiltonianHMC, NoUTurnNuts, AffineInvariantEnsemble }
 $enum: CopulaFamily           { GaussianCopula, StudentTCopula, ClaytonArchimedean, GumbelArchimedean, FrankArchimedean }
+@error_band("E12080..E12099")
 $enum: CombinatoricsProbError { NegativeProbabilityOrUnnormalized,FactorialOverflowU128, NonStochasticTransitionRow, McmcDivergentEnergyTransition }
 
 $struct: HypothesisTestReport {
@@ -393,7 +394,7 @@ $fn:"combinations_checked"(u64 n, u64 k) -> Result[u128, CombinatoricsProbError]
 | `Combinatorics::comb_mod_prime` | `O(p_digits * log p)` via Lucas theorem | Exact for arbitrarily large `n, k` |
 | `ClusterVQ::kmeans` | `O(N * K * D * iter)` | SIMD-accelerated Euclidean distance in `$vmem.$tier0_cache` |
 
-> **Convention (`ERR-RANGE`)**: Runtime math and science symbolic `$enum` errors map to the `R1000–R3999` band defined in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `CombinatoricsProbError` -> `@error_band("E12080..E12099")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 - **Thread-safety & Ownership**: `Combinatorics`, `ProbabilitySuite`, `SciPyStatsSuite`, and `ClusterHierarchy` are stateless & `$sync`-safe; `QmcEngine` (`Sobol`, `Halton`) mutates its internal counter (`&mut self`) and should be cloned/fast-forwarded per `$worker_pool` lane.
 

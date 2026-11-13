@@ -737,7 +737,7 @@ The Vetra Compilation Engine operates as a **Hyper-Async multi-stage compilation
 
 ## 4. Static Verification of the Strict Free-Only `$vmem` Invariant
 - During semantic analysis, the compiler verifies that all memory allocation primitives map **strictly to unallocated, free physical spaces**:
-- Rejects any code construct attempting to hard-code or reference memory segments owned or allocated by the host OS or external processes, enforcing the Zero-Violation Law (`E8309`).
+- Rejects any code construct attempting to hard-code or reference memory segments owned or allocated by the host OS or external processes, enforcing the Zero-Violation Law (`E8316`).
 
 ## 5. Emitting Synchronous Fallback Trampolines
 - For every asynchronous block, the compiler emits a fail-safe synchronous fallback trampoline:
@@ -887,7 +887,7 @@ $fn:"compile_module_graph_hyper_async"($ref ModuleGraph dag) -> Result[$handle[B
 | Phase-0 length/registry violation | error | `E_DUNDER_LENGTH_EXCEEDED` / `E_UNREGISTERED_DUNDER` |
 | Pass pipeline conflict | error | both pass names, bitvector index |
 | Reproducibility violation detected in CI (`--verify-repro`) | error | first differing section + byte offset |
-> **Convention (`ERR-RANGE`)**: Engine diagnostics map to the `E9000–E9899` bands (`E9000–E9499` compiler/toolchain, `E9500–E9699` tensor/ML/WUBE, `E9700–E9899` network/process/security) defined in [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9799` network/process/security) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); engine diagnostics are numeric struct/table codes, and any engine `$enum` MUST carry `@error_band(...)`.
 
 ## 5. Worked Example: Bootstrap Reproducibility Gate (Pure Vetra)
 

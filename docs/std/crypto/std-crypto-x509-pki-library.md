@@ -128,6 +128,7 @@ $fn:"load_der_pkcs7_certificates"(&$buf[u8] data) -> Result[$list[Certificate], 
 ```vetra
 $enum: X509Version { v1, v3 }
 $enum: TLSFeatureType { status_request, status_request_v2 }
+@error_band("E13580..E13599", discr: "external")
 $enum: ReasonFlags { unspecified, key_compromise, ca_compromise, affiliation_changed, superseded, cessation_of_operation, certificate_hold, privilege_withdrawn, aa_compromise, remove_from_crl }
 
 $cls: "ObjectIdentifier" {
@@ -515,6 +516,7 @@ $fn:"load_pem_x509_crl"(&$buf[u8] data) -> Result[CertificateRevocationList, Cry
 $fn:"load_der_x509_crl"(&$buf[u8] data) -> Result[CertificateRevocationList, CryptoError];
 
 # OCSP (RFC 6960)
+@error_band("E13600..E13619", discr: "external")
 $enum: OCSPResponseStatus { SUCCESSFUL, MALFORMED_REQUEST, INTERNAL_ERROR, TRY_LATER, SIG_REQUIRED, UNAUTHORIZED }
 $enum: OCSPCertStatus { GOOD, REVOKED, UNKNOWN }
 
@@ -719,20 +721,21 @@ $export: {
 
 ## 1. Error Taxonomy (`X509PkiError`)
 
-> **Convention (`ERR-RANGE`)**: Symbolic `$enum` error variants map to the domain bands (`E7000–E7099`/`E7200–E7299` crypto/PKI, `E7100–E7399` DB, `E7400–E7799` file, `E7800–E7999` net) in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md).
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `X509PkiError` -> `@error_band("E7400..E7419")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 ```vetra
+@error_band("E7400..E7419")
 $enum: X509PkiError : u16 {
-    DerParseError            = 0,   # malformed ASN.1 TLV, non-canonical DER length, or trailing bytes
-    PemFramingError          = 1,   # missing BEGIN/END armor or invalid base64
-    BadPassword              = 2,   # encrypted PEM/PKCS#8/PKCS#12 MAC or decryption failed
-    ChainNotFound            = 3,   # no path to any trust anchor in Store
-    ExpiredOrNotYetValid     = 4,   # validation_time outside [not_valid_before, not_valid_after]
-    SubjectMismatch          = 5,   # leaf SAN does not match requested DNSName / IPAddress
-    ConstraintViolation      = 6,   # BasicConstraints CA=false, pathlen exceeded, or NameConstraints violation
-    UnsupportedCriticalExt   = 7,   # critical extension OID not permitted by ExtensionPolicy
-    Revoked                  = 8,   # certificate present on CRL or OCSP status == REVOKED
-    WeakKeyOrSignature       = 9    # RSA < 2048 bits or SHA-1/MD5 signature in WebPKI profile
+    DerParseError            = 7400,   # malformed ASN.1 TLV, non-canonical DER length, or trailing bytes
+    PemFramingError          = 7401,   # missing BEGIN/END armor or invalid base64
+    BadPassword              = 7402,   # encrypted PEM/PKCS#8/PKCS#12 MAC or decryption failed
+    ChainNotFound            = 7403,   # no path to any trust anchor in Store
+    ExpiredOrNotYetValid     = 7404,   # validation_time outside [not_valid_before, not_valid_after]
+    SubjectMismatch          = 7405,   # leaf SAN does not match requested DNSName / IPAddress
+    ConstraintViolation      = 7406,   # BasicConstraints CA=false, pathlen exceeded, or NameConstraints violation
+    UnsupportedCriticalExt   = 7407,   # critical extension OID not permitted by ExtensionPolicy
+    Revoked                  = 7408,   # certificate present on CRL or OCSP status == REVOKED
+    WeakKeyOrSignature       = 7409    # RSA < 2048 bits or SHA-1/MD5 signature in WebPKI profile
 }
 ```
 
