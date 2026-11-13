@@ -422,7 +422,7 @@ $test: "nfa_second_from_last" {
 | Engine | Guarantee | Backtracking | Vetra equivalent |
 | :--- | :--- | :---: | :--- |
 | RE2 (C++), Rust `regex`/`regex-automata` | linear time `O(L * n)` | no | `regular-expressions` model, `$std::regex` DFA/NFA modes |
-| PCRE2, Java `Pattern`, Python `re` | exponential worst case (catastrophic backtracking) | yes | not provided as a model; `$std::regex` exposes a bounded-step opt-in for look-around only |
+| PCRE2, Java `Pattern`, Python `re` | exponential worst case (catastrophic backtracking) | yes | not provided as a model; `$std::regex` runs back-references and look-around only in an opt-in recurrent-memory matcher (live forks in a volatile memory, cost and memory budgets, no backtracking), and its default engine is the counting divergent automaton (`O(m)` states, `O(len)` time) |
 | Ragel / flex generated scanners | DFA jump tables, zero allocation | no | `finite-state-automaton` compiled to a jump table (Section 1.7 complexity) |
 | Boost.SML / Boost.MSM | compile-time transition table, `O(1)` dispatch | n/a | Form E/G with all-equality guards |
 

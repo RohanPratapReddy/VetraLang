@@ -1170,7 +1170,7 @@ Owner decision R3 (headroom): a full band is never extended by borrowing a neigh
 6. **Diagnostics**: using an overflow code that lies outside the declared `overflow:` band is `E1102`; two enums whose overflow bands intersect, `E1104`; the primary band full, no `overflow:` declared and a further variant added, `E1107`. The dedicated codes for the overflow rule are `E1111` and `E1112` (Section 8.5.3).
 7. **Free choice of band**: this rule replaces the earlier "request a row" governance of Section 8.14 item 1 for a *full* band. A *new enum* still takes the next free slot of its block (Section 8.3).
 
-**Decided 2026-11-13 (R3-REG-04).** A band `E<lo>..E<hi>` with `lo <= 19999` overflows into `E1-<lo*100000>..E1-<lo*100000+99999>`, declared with `overflow:`; the factor `100000` keeps the classic start readable in front of it; the underlying type is `u64`. `CliToolError` (Section 8.15) is the first user of the rule.
+**Decided 2026-11-13 (R3-REG-04).** A band `E<lo>..E<hi>` with `lo <= 19999` overflows into `E1-<lo*100000>..E1-<lo*100000+99999>`, declared with `overflow:`; the factor `100000` keeps the classic start readable in front of it; the underlying type is `u64`. `CliToolError` (Section 8.15) is the first user of the rule; `RegexEngineError` (`E9290..E9299`, mirror `E1-929000000..E1-929000019`, the clone, partition and counting failures of the regex engine) is the second.
 
 ## 8.6 VMEM Codes (`E8301`–`E8317`)
 
@@ -1406,8 +1406,8 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `TestError` | `E9202..E9219` | absolute | 15 | `E9202`..`E9216` | 18 | [`engines/testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) |
 | `CompileError` | `E9220..E9229` | absolute | 10 | `E9220`..`E9229` | 10 | [`engines/compilation-engine.md`](../engines/compilation-engine.md) |
 | `CliToolError` | `E9230..E9269` | absolute, `overflow: E1-923000000..E1-923000019` | 60 | `E9230`..`E1-923000019` | 40 + 20 | [`cli/vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) |
-| `FlowchartError` | `E9270..E9289` | absolute | 20 | `E9270`..`E9289` | 20 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
-| `RegexEngineError` | `E9290..E9299` | absolute | 10 | `E9290`..`E9299` | 10 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
+| `FlowchartError` | `E9270..E9289` | absolute, `overflow: E1-927000000..E1-927000039` | 37 | `E9270`..`E1-927000016` | 20 + 40 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
+| `RegexEngineError` | `E9290..E9299` | absolute, `overflow: E1-929000000..E1-929000019` | 22 | `E9290`..`E1-929000011` | 10 + 20 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
 | `DebugError` | `E9400..E9439` | absolute | 19 | `E9400`..`E9418` | 40 | [`engines/debug-engine.md`](../engines/debug-engine.md) |
 | `ExecEngineError` | `E9440..E9459` | absolute | 18 | `E9440`..`E9457` | 20 | [`engines/execution-engine.md`](../engines/execution-engine.md) |
 | `InterpError` | `E9460..E9499` | absolute | 18 | `E9460`..`E9477` | 40 | [`engines/interpreter-engine.md`](../engines/interpreter-engine.md) |
@@ -1428,8 +1428,10 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `TreeEnsembleError` | `E9620..E9639` | absolute | 20 | `E9620`..`E9639` | 20 | [`std/ml-dl/std-ml-trees-ensembles-library.md`](../std/ml-dl/std-ml-trees-ensembles-library.md) |
 | `QuantError` | `E9640..E9659` | absolute | 20 | `E9640`..`E9659` | 20 | [`std/ml-dl/std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) |
 | `MlEvalError` | `E9660..E9669` | absolute | 10 | `E9660`..`E9669` | 10 | [`std/ml-dl/std-ml-eval-pipelines-datasets-library.md`](../std/ml-dl/std-ml-eval-pipelines-datasets-library.md) |
-| `FlowchartLibError` | `E9670..E9689` | absolute | 20 | `E9670`..`E9689` | 20 | [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) |
+| `FlowchartLibError` | `E9670..E9689` | absolute, `overflow: E1-967000000..E1-967000039` | 28 | `E9670`..`E1-967000007` | 20 + 40 | [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) |
 | `LinearNeighborsError` | `E9690..E9699` | absolute | 10 | `E9690`..`E9699` | 10 | [`std/ml-dl/std-ml-linear-svm-neighbors-library.md`](../std/ml-dl/std-ml-linear-svm-neighbors-library.md) |
+
+> `FlowchartError` and `FlowchartLibError` are full classic bands and use the overflow rule of Section 8.5.6: `FlowchartError` `E9270..E9289` + `overflow: E1-927000000..E1-927000039` (17 overflow variants: the four former PENDING R3-FLW-02 members, the code-node variants and the self-cloning variants), `FlowchartLibError` `E9670..E9689` + `overflow: E1-967000000..E1-967000039` (8 overflow variants incl. `ERR_FCL_CHECKPOINT_MISMATCH`, former PENDING R3-FLW-04); both enums are `u64`-backed.
 
 > `FlowchartLibError` (`E9670..E9689`) is the error enum of the `std/core` flowchart library (`$std::flowchart`, [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md)); the library moved from `std/graphics-flow` to the core package set, but the band stays in this ML/DL runtime slice until the owner decides on a core-std overflow slot (pending decision R3-FLW-00).
 

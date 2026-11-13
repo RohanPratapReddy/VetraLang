@@ -613,7 +613,7 @@ Full object-oriented exception hierarchy aligned with C++ `<exception>`, `<stdex
 | **`FilesystemError`**     | `SystemError`          | Path-aware VFS/NVMe failure carrying `path1` and optional `path2`                                                                                      |
 | **`FutureError`**         | `LogicError`           | Broken promise, already retrieved `Future`, invalid shared state                                                                                       |
 | **`FormatError`**         | `RuntimeError`         | Invalid format specifier string in `$std::format`                                                                                                      |
-| **`RegexError`**          | `RuntimeError`         | Malformed regex pattern or NFA backtracking explosion (`regex-parser-engine`)                                                                          |
+| **`RegexError`**          | `RuntimeError`         | Malformed regex pattern or recurrent-memory budget exhaustion (`regex-parser-engine`)                                                                          |
 | **`FlowchartParseError`** | `RuntimeError`         | Syntax collision, unclosed Mermaid/DSL shape, Tarjan unguarded cycle, `$jump` borrow violation, or variant port divergence (`flowchart-parser-engine`) |
 | **`ArithmeticError`**     | `RuntimeError`         | Integer divide by zero, FP invalid operation, checked overflow                                                                                         |
 | **`TimeoutError`**        | `RuntimeError`         | Deadline exceeded on `$chan`, `$select`, `Mutex::try_lock_for`, RPC                                                                                    |

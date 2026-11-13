@@ -4,6 +4,7 @@
 - **NOTE**: Rules carry the identifier `RGX-<AREA>-<nn>` so that other documents, tests and diagnostics can cite them. Every rule is normative (Section 1.1) and names the diagnostic it triggers.
 - **NOTE**: Code fences are pure Vetra (```` ```vetra ````), EBNF (```` ```ebnf ````) or plain text. Python, Rust, Java, C and other languages appear only in comparison tables and in the notes that say where a vector was cross-checked.
 - **NOTE**: In every `$stmac` of this document every state is its own `$struct: $state_*` (`E4001`), exactly as required by [`state-machines.md`](../conventions/state-machines.md) Section 1.1.
+- **NOTE (round 3, owner redesigns)**: this revision adds Section 7.14 (counting states, the volatile recurrent memory), Section 7.15 (the counting divergent automaton, the default engine core, with immediate flush of failed forks), the recurrent-memory matcher of Section 7.10 (it replaces the bounded backtracker; alias table 7.10.1), the machines of Sections 8.8-8.10, Section 13 (self-cloning, partitioning, graceful degradation) and Section 14 (Python `re` compatibility dialect); Sections 13 and 14 follow Section 12 to keep the numbering of Sections 1-12 stable.
 - **NOTE (round 3)**: receivers are not written in signatures; `$cslf` / `&$cslf` are used only where an instance is named; generics use square brackets (`$list[T]`, `Result[T, E]`, `Option[T]`); arrays use `[v; N]`; lambdas use `$lambda`; comments use `#`.
 
 ## Table of contents
@@ -21,6 +22,8 @@
 10. [Conformance suite](#10-conformance-suite)
 11. [Comparison with other engines](#11-comparison-with-other-engines)
 12. [Open questions](#12-open-questions)
+13. [Self-cloning, partitioning and graceful degradation](#13-self-cloning-partitioning-and-graceful-degradation)
+14. [Python `re` compatibility dialect](#14-python-re-compatibility-dialect)
 
 Rule-area index (the `<AREA>` part of every rule id):
 
@@ -46,9 +49,13 @@ Rule-area index (the `<AREA>` part of every rule id):
 | `DFA` | 7 | lazy DFA, minimization, reverse automaton |
 | `ONE` | 7 | one-pass automaton |
 | `PIK` | 7 | PikeVM |
-| `BKT` | 7 | bounded backtracker |
+| `RMM` | 7 | recurrent-memory matcher (formerly `BKT`) |
 | `LAD` | 7 | strategy ladder |
-| `DIV` | 7 | divergent D-FSA (SIME/MIME) |
+| `DIV` | 7 | divergent D-FSA (SIME/MIME), arbitration and determinism |
+| `CNT` | 7.14 | counting states, volatile recurrent memory |
+| `CDA` | 7.15 | counting divergent automaton: the default engine core, bounds, ladder, captures, immediate flush (`CDA-FLUSH`) |
+| `CLONE` | 13 | self-cloning, partitioning, graceful degradation |
+| `PYC` | 14 | Python `re` compatibility dialect |
 | `FSM` | 8 | state machines |
 | `ASY` | 9 | execution classes, cancellation, streaming, determinism |
 | `TST` | 10 | conformance, properties, fuzzing |
@@ -61,7 +68,7 @@ Rule-area index (the `<AREA>` part of every rule id):
 
 The engine document describes an architecture (divergent greedy parallel forks, tail-subgraph fallbacks, recurrent memoization, SIME/MIME execution) and the library document describes an API. Neither fixes, by itself, the *language* that patterns are written in, the exact *meaning* of every construct, or the *invariants* that make the optimized strategies observationally identical to a simple reference. This rule book fixes them. Its three guarantees are:
 
-1. **Safety**: with the default (linear) engines every search costs `O(m * n)` time and `O(m)` space for pattern size `m` and haystack size `n`; nothing exponential is reachable without the explicit bounded-backtracker opt-in, and the opt-in is step-limited (RGX-GEN-03, RGX-BKT-*).
+1. **Safety**: with the default engine (the CDA, Section 7.15) every search over a fixed pattern costs `O(len(target))` time and `O(m + n_div * k)` space independent of the target, for pattern size `m`, `n_div` divergent states and fork width `k`; nothing exponential is reachable without the explicit recurrent-memory matcher opt-in, and the opt-in is cost-limited (cost and memory budgets) (RGX-GEN-03, RGX-RMM-*).
 2. **Determinism**: the reported spans and captures depend only on the pattern, flags, haystack and search start, never on the strategy, SIMD width, thread count, chunking, cache state, prefilter or hash seed (RGX-ASY-*, RGX-LAD-01).
 3. **Equivalence**: every strategy of the ladder, every compiled form (forward, reverse, one-pass, divergent) and every chunk partition of a stream agrees with the **reference semantics** of Section 5, which is the prioritised thread simulation of RGX-PIK-* (RGX-SEM-01).
 
@@ -69,7 +76,7 @@ The engine document describes an architecture (divergent greedy parallel forks, 
 
 - **RGX-GEN-01** (MUST) This document is normative for: the pattern language (Sections 2-4), match semantics (Section 5), static checks and limits (Section 6), pipeline invariants (Section 7), the regex state machines (Section 8), execution classes (Section 9) and the conformance suite (Section 10). An implementation, a library or another document that contradicts a rule MUST be corrected; the rule book is not edited to match an implementation. A rule that is intentionally relaxed MUST be recorded as an open question in Section 12 first.
 - **RGX-GEN-02** (MUST) Precedence on conflict: (1) this rule book for pattern language, semantics, limits, pipeline invariants and regex state machines; (2) [`strings-and-encoding.md`](../conventions/strings-and-encoding.md) for string-literal lexing (the layer that precedes the regex layer, Section 2.2) and for UTF-8 well-formedness; (3) [`state-machines.md`](../conventions/state-machines.md) for the `$stmac` forms; (4) [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) for codes and bands; (5) [`regex-parser-engine.md`](../engines/regex-parser-engine.md) for engine architecture and engine API (chapter 18); (6) [`std-regex-library.md`](../std/core/std-regex-library.md) for the library API surface. Where the rule book is silent, the engine document governs engine behaviour and the library document governs facade behaviour.
-- **RGX-GEN-03** (MUST) Linear-time contract: a pattern that uses only constructs whose status is **FSA** (Section 4.14) MUST be matched by engines whose worst-case cost is `O(m * n)` for every API call, MUST NOT consult the step budget, and MUST NOT be affected by `Backtrack`. Constructs of status **BT** are available only when the bounded backtracker is enabled (`RegexFlags::Backtrack` or `Engine::Backtrack`) and their cost is bounded by `RegexOptions.backtrack_steps`, never by time. A construct of status **NS** is rejected at compile time. Diagnostic for a BT or NS construct under the default engine: `ERR_RE_UNSUPPORTED_FEATURE`; there is no silent fallback to backtracking.
+- **RGX-GEN-03** (MUST) Linear-time contract: a pattern that uses only constructs whose status is **FSA** (Section 4.9) and lies in the **linear class** (`k_static <= k_max`, RGX-CDA-11) MUST be matched with time **`O(len(target))` for a fixed pattern** (at most `len(target) * (c1 + m_nd + n_div * k)` word operations, RGX-CDA-06) and space `O(m + n_div * k)` words independent of the target and of the repetition bounds (RGX-CDA-07), for every API call; such a match MUST NOT consult the cost or memory budget and MUST NOT be affected by `RecurrentMemory`. A pattern outside the linear class is rejected at compile time in `StrictLinear` mode (default) or runs under the budgets in `Budgeted` mode (RGX-CDA-11). Constructs of status **RM** are available only when the recurrent-memory matcher is enabled (`RegexFlags::RecurrentMemory` or `Engine::RecurrentMemory`) and their cost is bounded by `RegexOptions.cost_budget` and `memory_budget`, never by time. A construct of status **NS** is rejected at compile time. Diagnostic for an RM or NS construct under the default engine: `ERR_RE_UNSUPPORTED_FEATURE`; there is no silent fallback to a recurrent-memory run, and **no backtracking engine exists**.
 
 ## 0.3 Relationship table
 
@@ -89,19 +96,21 @@ This rule book was written against the two documents and exposed the contradicti
 | :-: | :-- | :-- | :-- |
 | 1 | `\w \d \s \b` and folding: Unicode-aware by default (library 2, engine 16.2) versus ASCII-only unless `Unicode` (library 3, strings 4.5) | Unicode is the default in text mode; `AsciiOnly` restricts (RGX-UNI-03) | library 3 and 12.3 (strings-and-encoding still says ASCII: PENDING R3-RGX-04) |
 | 2 | two incompatible `RegexFlags` enums (engine `DEFAULT, IGNORE_CASE, ...` u32 bits 0..1024; library `None, IgnoreCase, ...`) in one module | one enum, the library names; engine-only flags `Bytes`, `PosixBasic`, `PosixExtended` added (RGX-FLG-01) | engine 18 (all uses) and library 3 |
-| 3 | `RegexLimits.step_budget` versus `RegexOptions.backtrack_steps`; `max_repeat`, `backtrack_depth` missing in `RegexLimits` | mapping table, fields added (RGX-LIM-12) | engine 18 |
-| 4 | conditionals `(?(1)..)` and `\K` "yes in backtracker" (engine 16.2) versus "not provided" (library 15.3) | NOT SUPPORTED (RGX-SUP-12) | engine 16.2 |
-| 5 | counted repetition "`<= 1000` unless expanded states stay below `10_000`" and "capped by 10_000 states" versus `max_repeat` 1000 and `size_limit` 10 MiB | `max_repeat` per bound, `size_limit` for expansion (RGX-LIM-04, RGX-LIM-05) | engine 16.2, 18, 19 |
+| 3 | `RegexLimits.cost_budget` versus `RegexOptions.cost_budget`; `max_repeat`, `memory_budget` missing in `RegexLimits` | mapping table, fields added (RGX-LIM-12) | engine 18 |
+| 4 | conditionals `(?(1)..)` and `\K` "yes in backtracker" (historical wording) (engine 16.2) versus "not provided" (library 15.3) | NOT SUPPORTED (RGX-SUP-12) | engine 16.2 |
+| 5 | counted repetition "`<= 1000` unless expanded states stay below `10_000`" and "capped by 10_000 states" versus `max_repeat` 1000 and `size_limit` 10 MiB | superseded by the owner redesign: counted repetition is one counting state, bound up to `2^32 - 1`, no expansion (RGX-CNT-01, RGX-CNT-22) | engine 16.2, 18, 19 |
 | 6 | DFA thrash "1 flush per 10 bytes" (engine) versus "1 clear per 10 KiB" (library) | `10` bytes per built state after at least `3` clears (RGX-DFA-17) | engine 17.1 and library 12.1 |
-| 7 | `comemsz` named as the DFA cache cap and `recmemdep` as the backtracker depth limit | `dfa_size_limit` caps the DFA cache, `backtrack_depth` the backtracker stack; `comemsz`/`recmemdep` belong to the memo cache only (RGX-DIV-14) | engine 15.3 and library 15.2 |
+| 7 | `comemsz` named as the DFA cache cap and `recmemdep` as the backtracker depth limit (historical wording) | `dfa_size_limit` caps the DFA cache, `memory_budget` the recurrent-memory matcher stack; `comemsz`/`recmemdep` belong to the memo cache only (RGX-DIV-14) | engine 15.3 and library 15.2 |
 | 8 | "boundary window of `persistancedepth` bytes" (unit confusion: `persistancedepth` counts non-failing targets) | window = required carry of RGX-ASY-09 | engine 17.2 |
 | 9 | library 5 attributes the empty-match adjacency skip to "Python >= 3.7 / Rust"; Python reports the adjacent empty match | Rust rule only (RGX-SEM-07) | library 5 |
 | 10 | `\U0001F600` / stray `A` in the escape row versus the Vetra scalar escape `\U{h..h}` | `\U{h..h}` (RGX-ESC-12) | library 2 |
 | 11 | `(?P[y]...)` / `(?P[date]...)` in raw patterns (square-bracket generic conversion applied to regex syntax) | the regex spelling is `(?P<name>...)` (RGX-GRM-12) | library 5.3 and 14.1 |
 | 12 | `AsyncRegexEngineFSM` written in a third `$stmac` spelling, no completion/cancel edge; `regex_automaton_fsm` without a compile-failure state; `regex_search_lifecycle_fsm` with no edge for compile failure, no-match completion or the next match | Form E rewrite and added edges (RGX-FSM-*) | engine 10, 14.6; library 10 |
 | 13 | `required inner literal ... run reverse-DFA to the match start` | skip-ahead and absence test only; reverse DFA only from a known end (RGX-PRE-08) | library 11 |
-| 14 | ReDoS interception degrades to PikeVM "always"; library says budget exhaustion is an error | hand-off only for regular programs (RGX-BKT-09) | engine 14.5, 15.3 |
-| 15 | ladder lists the divergent D-FSA as rung 7 after the "always correct" PikeVM | accelerator of rungs 3-6, not a rung (RGX-LAD-02) | engine 17.1 |
+| 14 | ReDoS interception degrades to PikeVM "always"; library says budget exhaustion is an error | hand-off only for regular programs (RGX-RMM-16) | engine 14.5, 15.3 |
+| 15 | ladder lists the divergent D-FSA as rung 7 after the "always correct" PikeVM | lane form of the CDA, not a rung (RGX-LAD-02, RGX-CDA-22) | engine 17.1 |
+| 16 | the lazy DFA as a general engine with clear/thrash cycles (state count `2^k` possible), the PikeVM with `O(m * slots)` thread memory, fork windows and tiers | redesign: counting divergent automaton with states proportional to the pattern, `O(len(target))` time and `O(m + n_div * k)` space; capped lazy DFA accelerator; oracle-only PikeVM; one-pass lock-step forks (Section 7.15) | engine 4, 5, 17, 26 |
+| 17 | bounded backtracker with a step budget; repetition expanded into copies and bounded by 1000 | recurrent-memory matcher on the volatile recurrent memory with cost and memory budgets; counting states, bound `2^32 - 2` (Sections 7.10, 7.14) | engine 16.2, 17.1, 18; library 3, 12 |
 
 ---
 
@@ -117,13 +126,13 @@ This rule book was written against the two documents and exposed the contradicti
 
 | Tag | Meaning | Availability |
 | :-- | :-- | :-- |
-| **FSA** | SUPPORTED in the linear-time engines (lazy DFA, one-pass, PikeVM, divergent D-FSA, bounded backtracker used as an accelerator) | always |
-| **BT** | SUPPORTED only in the bounded backtracker (opt-in, step-limited) | `RegexFlags::Backtrack` / `Engine::Backtrack` |
+| **FSA** | SUPPORTED in the linear-time engines (lazy DFA, one-pass, PikeVM, divergent D-FSA, recurrent-memory matcher used as an accelerator) | always |
+| **RM** | SUPPORTED only in the **recurrent-memory matcher** (RGX-RMM-*: memoisation table under a cost and memory budget; opt-in; the only route for back-references, look-around, atomic/possessive and Python conditionals) | `RegexFlags::RecurrentMemory` / `Engine::RecurrentMemory` |
 | **NS** | NOT SUPPORTED | never; `ERR_RE_UNSUPPORTED_FEATURE` (or the syntax error stated in the rule) |
 
 ## 1.3 Diagnostic ordering
 
-- **RGX-GEN-07** (MUST) A compile reports **one** error. Stages are applied in this order and, inside a stage, in left-to-right pattern order: (1) UTF-8 validity of the pattern; (2) lexical and syntax errors; (3) semantic static checks (group names and references, ranges, property names, flag conflicts); (4) feature gating (BT and NS constructs); (5) structural checks of BT constructs (bounded look-behind); (6) global limits (program size, group count). An error is reported at the earliest pattern offset at which it is detectable; two errors at the same offset are ordered by stage. Nesting and pattern-length limits (Section 6) are detected during the parse and are reported at the offending token. `compile_detailed` returns the same error with `RegexDiagnostic.offset`, `.length` and an ASCII `.message`.
+- **RGX-GEN-07** (MUST) A compile reports **one** error. Stages are applied in this order and, inside a stage, in left-to-right pattern order: (1) UTF-8 validity of the pattern; (2) lexical and syntax errors; (3) semantic static checks (group names and references, ranges, property names, flag conflicts); (4) feature gating (RM and NS constructs); (5) structural checks of RM constructs (bounded look-behind); (6) global limits (program size, group count). An error is reported at the earliest pattern offset at which it is detectable; two errors at the same offset are ordered by stage. Nesting and pattern-length limits (Section 6) are detected during the parse and are reported at the offending token. `compile_detailed` returns the same error with `RegexDiagnostic.offset`, `.length` and an ASCII `.message`.
 - **RGX-GEN-08** (MUST) `RegexDiagnostic.offset` is the byte offset of the first byte of the **offending token**; for an unclosed construct it is the offset of the opening token (`(`, `[`, `(?#`, `\Q` excepted); for a repeated quantifier it is the second quantifier; for a duplicate group name it is the `(` of the second group; for an unknown flag letter it is that letter; for a limit that is crossed by expansion it is the offset of the construct whose expansion crossed it; for a global count limit it is the offset of the construct that exceeded it.
 
 ## 1.4 Diagnostics used by this document
@@ -133,19 +142,19 @@ Only existing registry members are used. The public error enum is `RegexError` (
 | `RegexError` variant | Code | Engine counterpart | Used for (rule book) |
 | :-- | :-: | :-- | :-- |
 | `ERR_RE_PATTERN_SYNTAX_ERROR` | `E14200` | `ERR_RGX_PATTERN_SYNTAX` (`E9299`) | every lexical, syntactic and static semantic violation not named below; incompatible compiled blob |
-| `ERR_RE_CONFLICTING_FLAGS` | `E14201` | none | `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `Backtrack`; both POSIX flags |
+| `ERR_RE_CONFLICTING_FLAGS` | `E14201` | none | `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `RecurrentMemory`; both POSIX flags |
 | `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` | `E14202` | lazy-DFA cache | `Engine::Dfa` forced and the cache cannot hold the working set |
 | `ERR_RE_INVALID_CAPTURE_GROUP` | `E14203` | none | unknown group in a replacement template |
-| `ERR_RE_BACKREF_DEPTH_EXCEEDED` | `E14204` | none | backtracker stack deeper than `backtrack_depth` |
+| `ERR_RE_MEMORY_BUDGET_EXCEEDED` | `E14204` | `ERR_RGX_MEMORY_BUDGET_EXCEEDED` (`E1-929000011`) | recurrent-memory matcher table + stack bytes above `memory_budget` |
 | `ERR_RE_INVALID_UTF8_INPUT` | `E14205` | none | ill-formed pattern or haystack in text mode; offset inside a scalar |
-| `ERR_RE_QUANTIFIER_OVERFLOW` | `E14206` | none (PENDING R3-RGX-01) | counted bound above `max_repeat` or above `u32::MAX` |
+| `ERR_RE_QUANTIFIER_OVERFLOW` | `E14206` | `ERR_RGX_QUANTIFIER_OVERFLOW` (`E1-929000010`) | counted bound above `max_repeat` or above `u32::MAX` |
 | `ERR_RE_GREP_FILE_OR_MMAP_ERROR` | `E14207` | none | grep I/O (not used by the pattern rules) |
-| `ERR_RE_UNSUPPORTED_FEATURE` | `E14208` | `ERR_RGX_UNSUPPORTED_FEATURE` (`E9290`) | BT or NS construct under the default engine |
+| `ERR_RE_UNSUPPORTED_FEATURE` | `E14208` | `ERR_RGX_UNSUPPORTED_FEATURE` (`E9290`) | RM or NS construct under the default engine |
 | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `E14209` | `ERR_RGX_SIZE_LIMIT` (`E9293`), `ERR_RGX_PREFILTER_BUILD` (`E9294`) | pattern length, compiled program size, group count, class items |
 | `ERR_RE_NEST_LIMIT_EXCEEDED` | `E14210` | `ERR_RGX_NEST_LIMIT` (`E9292`) | nesting deeper than `nest_limit` |
 | `ERR_RE_UNKNOWN_UNICODE_PROPERTY` | `E14211` | none | unknown `\p{..}` / `\P{..}` name |
 | `ERR_RE_DUPLICATE_GROUP_NAME` | `E14212` | none | two groups with one name |
-| `ERR_RE_STEP_BUDGET_EXCEEDED` | `E14213` | `ERR_RGX_STEP_BUDGET_EXCEEDED` (`E9291`) | bounded backtracker budget exhausted |
+| `ERR_RE_COST_BUDGET_EXCEEDED` | `E14213` | `ERR_RGX_COST_BUDGET_EXCEEDED` (`E9291`) | recurrent-memory matcher budget exhausted |
 | `ERR_RE_INVALID_TEMPLATE` | `E14214` | none | malformed replacement template |
 | `ERR_RE_STREAM_WINDOW_OVERFLOW` | `E14215` | `ERR_RGX_STREAM_WINDOW_OVERFLOW` (`E9295`) | stream window exceeded in strict mode |
 | `ERR_RE_SET_TOO_LARGE` | `E14216` | `ERR_RGX_SET_TOO_LARGE` (`E9296`) | pattern set too large |
@@ -233,7 +242,7 @@ Three layers act on a pattern before an automaton exists:
 | `\p{..}` `\P{..}` `\pL` `\PL` | Unicode property class / complement | yes | FSA |
 | `\A \z \Z \b \B \G` `\b{start}` `\b{end}` | assertions (Section 5.8) | no (`\b` is rejected in a class) | FSA |
 | `\Q..\E` | literal span | no | FSA |
-| `\1`..`\9`, `\10`.. , `\k<name>`, `\k{name}` | back-reference | no | BT |
+| `\1`..`\9`, `\10`.. , `\k<name>`, `\k{name}` | back-reference | no | RM |
 | `\` + ASCII punctuation or space | that literal scalar | yes | FSA |
 | `\K`, `\g<..>`, `\c`, `\e`, octal `\012`, `\N{name}`, `\u`, `\U` without brace | none | - | NS (syntax error) |
 
@@ -301,8 +310,8 @@ digits         = digit , { digit } ;
 ```
 
 - **RGX-GRM-01** (MUST) An empty alternative is legal (`a|`, `|a`, `(|a)`, `()`); the empty pattern matches the empty string at every position. Alternation has the lowest precedence, then concatenation, then quantifiers.
-- **RGX-GRM-02** (MUST) Greedy, lazy and possessive quantifiers: `e*`, `e+`, `e?`, `e{m}`, `e{m,}`, `e{m,n}` are greedy (prefer more iterations); the same with the suffix `?` are lazy (prefer fewer); with the suffix `+` are possessive (BT only, Section 4.14). `e{m}?` and `e{m}+` are accepted and equivalent in span to `e{m}` (a fixed count has no choice), the suffix only fixes the parse priority and the possessive status. A suffix other than one `?` or `+` is a second quantifier (RGX-LEX-06).
-- **RGX-GRM-03** (MUST) Bounded repetition: `0 <= m <= n`; `m` and `n` are at most `max_repeat` (default `1000`, Section 6). `e{0}` matches the empty string and keeps the groups of `e` (they are permanently unset); `e{0,0}` equals `e{0}`.
+- **RGX-GRM-02** (MUST) Greedy, lazy and possessive quantifiers: `e*`, `e+`, `e?`, `e{m}`, `e{m,}`, `e{m,n}` are greedy (prefer more iterations); the same with the suffix `?` are lazy (prefer fewer); with the suffix `+` are possessive (RM only, Section 4.14). `e{m}?` and `e{m}+` are accepted and equivalent in span to `e{m}` (a fixed count has no choice), the suffix only fixes the parse priority and the possessive status. A suffix other than one `?` or `+` is a second quantifier (RGX-LEX-06).
+- **RGX-GRM-03** (MUST) Bounded repetition: `0 <= m <= n`; `m` and `n` are at most `max_repeat` (default and maximum `4294967294`, Sections 6 and 7.14; bounds are written `{100000}` or `{100_000}`, RGX-CNT-05). A counted repetition is one counting state, never expanded (RGX-CNT-01). `e{0}` matches the empty string and keeps the groups of `e` (they are permanently unset); `e{0,0}` equals `e{0}`.
 
 ## 4.2 Atoms and groups
 
@@ -315,7 +324,7 @@ group          = "(" , alternation , ")"                                       (
                | "(?<" , name , ">" , alternation , ")"
                | "(?'" , name , "'" , alternation , ")"
                | "(?" , flags , ":" , alternation , ")"                        (* flag group *)
-               | "(?>" , alternation , ")" ;                                   (* atomic, BT *)
+               | "(?>" , alternation , ")" ;                                   (* atomic, RM *)
 directive      = "(?" , flags , ")" ;                                          (* applies to the rest of the enclosing group *)
 comment        = "(?#" , { ? any scalar except ")" ? } , ")" ;
 flags          = flag_on , [ "-" , [ flag_off ] ] | "-" , flag_off ;           (* "(?-)" is an error *)
@@ -384,11 +393,11 @@ Under ASCII semantics (`AsciiOnly`, `(?a)`, `(?-u)`): `\d = [0-9]`, `\w = [0-9A-
 backreference  = "\" , nonzero_digit , { digit } | "\k<" , name , ">" | "\k{" , name , "}" | "(?P=" , name , ")" ;
 ```
 
-- **RGX-GRM-13** (MUST) A back-reference matches the exact text last captured by the group, compared scalar by scalar, with simple case folding when the case flag is on at the reference. Status BT (RGX-SUP-08). Conditionals `(?(1)yes|no)`, recursion `(?R)`, `(?1)`, `\K`, branch reset `(?|..)`, callouts and `(*VERB)` have no grammar rule: they are rejected (NS, RGX-SUP-12).
+- **RGX-GRM-13** (MUST) A back-reference matches the exact text last captured by the group, compared scalar by scalar, with simple case folding when the case flag is on at the reference. Status RM (RGX-SUP-08). Conditionals `(?(1)yes|no)`, recursion `(?R)`, `(?1)`, `\K`, branch reset `(?|..)`, callouts and `(*VERB)` have no grammar rule: they are rejected (NS, RGX-SUP-12).
 
 ## 4.7 POSIX front-ends
 
-- **RGX-GRM-14** (MUST) `RegexFlags::PosixExtended` (ERE) and `RegexFlags::PosixBasic` (BRE) replace the lexer of Section 3 by the POSIX token set and produce the same AST; both imply `LeftmostLongest` (POSIX leftmost-longest overall), ASCII class semantics (no locale), no inline flag groups, no look-around, no lazy or possessive quantifiers, no `\d \w \s \b` shorthand, no `[=a=]` or `[.ch.]` bracket elements (`ERR_RE_PATTERN_SYNTAX_ERROR`; collating elements and equivalence classes are not provided). ERE: metacharacters `. [ ] ( ) * + ? { } | ^ $ \`; `^` and `$` are anchors everywhere; a back-reference is a syntax error; `\` + a metacharacter is that literal. BRE: `\( \) \{ \}` are the group and bound operators, `*` is a literal at the start of an expression or after `\(`, `^` is an anchor only at the start of the pattern or after `\(`, `$` only at the end or before `\)`, `\1`..`\9` are back-references (BT), `\+ \? \|` are not provided. With both flags set: `ERR_RE_CONFLICTING_FLAGS`. The `Multiline` flag has the `REG_NEWLINE` meaning: `.` and non-matching lists exclude `\n`, `^`/`$` match at line boundaries (PENDING R3-RGX-11 for GNU extensions).
+- **RGX-GRM-14** (MUST) `RegexFlags::PosixExtended` (ERE) and `RegexFlags::PosixBasic` (BRE) replace the lexer of Section 3 by the POSIX token set and produce the same AST; both imply `LeftmostLongest` (POSIX leftmost-longest overall), ASCII class semantics (no locale), no inline flag groups, no look-around, no lazy or possessive quantifiers, no `\d \w \s \b` shorthand, no `[=a=]` or `[.ch.]` bracket elements (`ERR_RE_PATTERN_SYNTAX_ERROR`; collating elements and equivalence classes are not provided). ERE: metacharacters `. [ ] ( ) * + ? { } | ^ $ \`; `^` and `$` are anchors everywhere; a back-reference is a syntax error; `\` + a metacharacter is that literal. BRE: `\( \) \{ \}` are the group and bound operators, `*` is a literal at the start of an expression or after `\(`, `^` is an anchor only at the start of the pattern or after `\(`, `$` only at the end or before `\)`, `\1`..`\9` are back-references (RM), `\+ \? \|` are not provided. With both flags set: `ERR_RE_CONFLICTING_FLAGS`. The `Multiline` flag has the `REG_NEWLINE` meaning: `.` and non-matching lists exclude `\n`, `^`/`$` match at line boundaries (PENDING R3-RGX-11 for GNU extensions).
 
 ## 4.8 Case, scope and flags in the grammar
 
@@ -396,7 +405,7 @@ Flag directives and flag groups carry no AST node; they resolve into per-node at
 
 ## 4.9 Construct support matrix
 
-Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03); **BT** = supported in the bounded backtracker only (opt-in, step-limited); **NS** = not supported. The column "Engine doc" states agreement with [`regex-parser-engine.md`](../engines/regex-parser-engine.md) 16.2 after the reconciliation of Section 0.4.
+Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03); **RM** = supported in the recurrent-memory matcher only (opt-in, cost-limited); **NS** = not supported. The column "Engine doc" states agreement with [`regex-parser-engine.md`](../engines/regex-parser-engine.md) 16.2 after the reconciliation of Section 0.4.
 
 | # | Construct | Spelling | Status | Diagnostic when unavailable | Engine doc |
 | :-: | :-- | :-- | :-: | :-- | :-: |
@@ -414,15 +423,15 @@ Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03)
 | 12 | search-start anchor | `\G` | FSA (search-start only) | - | agrees |
 | 13 | alternation | `a\|b` | FSA | - | agrees |
 | 14 | greedy and lazy quantifiers | `* + ? {m,n}` `*? +? ?? {m,n}?` | FSA | `ERR_RE_QUANTIFIER_OVERFLOW` | agrees |
-| 15 | possessive quantifiers | `*+ ++ ?+ {m,n}+` | BT | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
+| 15 | possessive quantifiers | `*+ ++ ?+ {m,n}+` | RM | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
 | 16 | capturing, named, non-capturing groups | `(..) (?P<n>..) (?<n>..) (?'n'..) (?:..)` | FSA | `ERR_RE_DUPLICATE_GROUP_NAME` | agrees |
 | 17 | flag directives and flag groups | `(?i) (?i:..) (?-s)` | FSA | `ERR_RE_CONFLICTING_FLAGS` | agrees |
 | 18 | inline comment | `(?#..)` | FSA | - | added (was absent) |
-| 19 | atomic group | `(?>..)` | BT | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
-| 20 | back-references | `\1 \k<n> \k{n} (?P=n)` | BT | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
-| 21 | look-ahead | `(?=..) (?!..)` | BT | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
-| 22 | look-behind (bounded) | `(?<=..) (?<!..)` | BT | `ERR_RE_UNSUPPORTED_FEATURE`; unbounded: `ERR_RE_LOOKBEHIND_UNBOUNDED` | agrees |
-| 23 | conditionals | `(?(1)a\|b)` | NS | `ERR_RE_UNSUPPORTED_FEATURE` | corrected (was "partial BT") |
+| 19 | atomic group | `(?>..)` | RM | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
+| 20 | back-references | `\1 \k<n> \k{n} (?P=n)` | RM | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
+| 21 | look-ahead | `(?=..) (?!..)` | RM | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
+| 22 | look-behind (bounded) | `(?<=..) (?<!..)` | RM | `ERR_RE_UNSUPPORTED_FEATURE`; unbounded: `ERR_RE_LOOKBEHIND_UNBOUNDED` | agrees |
+| 23 | conditionals | `(?(1)a\|b)` | NS (default dialect); **RM** in `Dialect::PythonRe` (RGX-PYC-24) | `ERR_RE_UNSUPPORTED_FEATURE` (default dialect, or `RecurrentMemory` off) | corrected (was "partial RM") |
 | 24 | keep-out `\K` | `\K` | NS | `ERR_RE_UNSUPPORTED_FEATURE` | corrected |
 | 25 | recursion, subroutine calls | `(?R) (?1)` | NS | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
 | 26 | verbs, callouts, branch reset | `(*SKIP) (?C) (?\|..)` | NS | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
@@ -430,20 +439,20 @@ Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03)
 | 28 | UAX #29 word boundaries | `\b{wb}` | NS | `ERR_RE_PATTERN_SYNTAX_ERROR` | agrees |
 | 29 | collating elements, equivalence classes | `[[.ch.]] [[=a=]]` | NS | `ERR_RE_PATTERN_SYNTAX_ERROR` | agrees |
 | 30 | multi-pattern set | `PatternSet` / `RegexSet` | FSA | `ERR_RE_SET_TOO_LARGE` | agrees |
-| 31 | POSIX BRE / ERE front-ends | `PosixBasic`, `PosixExtended` | FSA (BRE back-references BT) | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
+| 31 | POSIX BRE / ERE front-ends | `PosixBasic`, `PosixExtended` | FSA (BRE back-references RM) | `ERR_RE_UNSUPPORTED_FEATURE` | agrees |
 
 - **RGX-SUP-01** (MUST) Each construct has exactly the status of the table above. A tool that reports "supported constructs" MUST derive its answer from the table.
-- **RGX-SUP-02** (MUST) A compile that finds a BT construct while `Backtrack` is not enabled MUST fail with `ERR_RE_UNSUPPORTED_FEATURE` at the construct, never run it and never enable the backtracker implicitly. `Engine::Auto` selects the backtracker for a BT construct **only** when the caller allowed it (`RegexFlags::Backtrack`).
+- **RGX-SUP-02** (MUST) A compile that finds a RM construct while `RecurrentMemory` is not enabled MUST fail with `ERR_RE_UNSUPPORTED_FEATURE` at the construct, never run it and never enable the recurrent-memory matcher implicitly. `Engine::Auto` selects the recurrent-memory matcher for a RM construct **only** when the caller allowed it (`RegexFlags::RecurrentMemory`).
 - **RGX-SUP-03** (MUST) NS constructs fail with `ERR_RE_UNSUPPORTED_FEATURE` if they are well-formed in another dialect (conditionals, `\K`, recursion, verbs, branch reset, callouts) and with `ERR_RE_PATTERN_SYNTAX_ERROR` if they are not well-formed in the Vetra grammar (`\N{..}`, octal, `\cX`, `\e`, `\uXXXX`, `\b{wb}`).
-- **RGX-SUP-04** (MUST) Bounded look-behind: the body's maximum match length in bytes MUST be finite and at most `65535`; alternatives of different lengths are allowed (`(?<=a|bc)`); `*`, `+`, `{m,}` and unbounded repetition inside the body, and back-references inside the body, make it unbounded. Diagnostic: `ERR_RE_LOOKBEHIND_UNBOUNDED` (raised only when the backtracker is enabled; under the default engine the construct is `ERR_RE_UNSUPPORTED_FEATURE` first, RGX-GEN-07).
+- **RGX-SUP-04** (MUST) Bounded look-behind: the body's maximum match length in bytes MUST be finite and at most `65535`; alternatives of different lengths are allowed (`(?<=a|bc)`); `*`, `+`, `{m,}` and unbounded repetition inside the body, and back-references inside the body, make it unbounded. Diagnostic: `ERR_RE_LOOKBEHIND_UNBOUNDED` (raised only when the recurrent-memory matcher is enabled; under the default engine the construct is `ERR_RE_UNSUPPORTED_FEATURE` first, RGX-GEN-07).
 - **RGX-SUP-05** (MUST) Possessive quantifiers and atomic groups: the first successful match of the body, in priority order, is committed; the construct never gives characters back (`a++a` never matches).
 - **RGX-SUP-06** (MUST) Look-around groups are zero-width; positive look-ahead and look-behind keep the captures they set; negative ones set none (RGX-CAP-08). Nesting is allowed up to `nest_limit`.
-- **RGX-SUP-07** (MUST) A pattern is **regular** iff it contains no BT or NS construct. Only regular programs may be handed to the lazy DFA, the one-pass DFA, the PikeVM, the divergent D-FSA and the reverse DFA (RGX-LAD-03).
+- **RGX-SUP-07** (MUST) A pattern is **regular** iff it contains no RM or NS construct. Only regular programs may be handed to the lazy DFA, the one-pass DFA, the PikeVM, the divergent D-FSA and the reverse DFA (RGX-LAD-03).
 - **RGX-SUP-08** (MUST) Back-reference matching: an unset group fails the reference (not "matches empty"); a group that is still open (self reference) is unset; the comparison is case-folded when the flag is on at the reference.
 - **RGX-SUP-09** (MUST) `\G` matches at the search start of the current internal search; in `find_at(text, p)` and `search(text, p)` that is `p`; in an iterator it is the position at which the current search began (the previous match end, or one scalar after an empty match). It is an anchor only in the sense of a position predicate and MUST be resolved by a look-around bit, never by a prefilter skip.
 - **RGX-SUP-10** (MUST) `\X` consumes exactly one extended grapheme cluster; it never splits a cluster; the search start MUST be a scalar boundary; at the current position `\X` consumes the cluster obtained by applying the UAX #29 rules to the text **starting at that scalar** (clusters are not recomputed from the start of the haystack, so `\X` may start inside what a left-to-right segmentation of the whole text would call one cluster).
-- **RGX-SUP-11** (MUST) Counted repetition of a group that contains a capture keeps one set of capture slots for all copies (RGX-NFA-09).
-- **RGX-SUP-12** (MUST) `(?(n)yes|no)`, `(?(<name>)..)`, `\K`, `(?R)`, `(?n)`, `(?&name)`, `(*VERB)`, `(?C)`, `(?|..)` are NOT SUPPORTED in this version of the language. Enabling conditionals and `\K` in the bounded backtracker is an open question (PENDING R3-RGX-06).
+- **RGX-SUP-11** (MUST) Counted repetition of a group that contains a capture keeps one set of capture slots for all iterations (RGX-NFA-07, RGX-CNT-29).
+- **RGX-SUP-12** (MUST) `(?(n)yes|no)`, `(?(<name>)..)`, `\K`, `(?R)`, `(?n)`, `(?&name)`, `(*VERB)`, `(?C)`, `(?|..)` are NOT SUPPORTED in the default dialect. Conditionals `(?(n)yes|no)` / `(?(name)yes|no)` are supported as **RM** constructs in `Dialect::PythonRe` only (RGX-PYC-24); enabling them in the default dialect and enabling `\K` anywhere remain open (PENDING R3-RGX-06, R3-RGX-22).
 
 ---
 
@@ -453,14 +462,14 @@ Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03)
 
 - **RGX-SEM-01** (MUST) **Reference semantics.** The result of every operation is defined by the prioritised thread simulation of RGX-PIK-* applied to the program of RGX-NFA-*: among all matches that start at the leftmost possible position, the reported match is the one whose thread has the highest priority. This is the match that an equivalent depth-first backtracking engine with the same ordering would report first ("leftmost-first", Perl/PCRE2/Python/Java/Rust/RE2 default). Every other strategy MUST return exactly this span and exactly these captures (RGX-LAD-01).
 - **RGX-SEM-02** (MUST) **Priority order.** Concatenation orders by the priority of its first differing component. Alternation `a|b` prefers `a` over `b`. A greedy quantifier prefers one more iteration over leaving the loop; a lazy quantifier prefers leaving. `e?` greedy prefers `e`; `e??` prefers empty. A counted repetition `e{m,n}` is the concatenation of `m` copies of `e` and `n - m` nested optional copies `(?:e(?:e(?:e)?)?)?` with the quantifier's greediness; `e{m,}` is `m` copies followed by `e*`. The `U` flag swaps greedy and lazy for `* + ? {}` quantifiers lexically (RGX-FLG-08); possessive quantifiers are not swapped. Forks of the divergent engine carry the priority vector of this rule (RGX-DIV-06).
-- **RGX-SEM-03** (MUST) **Leftmost-longest** (`RegexFlags::LeftmostLongest`, POSIX): among matches that start at the leftmost position the reported match is the **longest**; greedy/lazy distinctions and alternation order do not change the reported span. When several parses give the longest span, group 0 is that span and the captures of the highest-priority parse of that span are reported provided they form a valid parse; the exact POSIX sub-expression rule is PENDING (R3-RGX-05) and only group 0 is guaranteed. `LeftmostLongest` with `Backtrack` is `ERR_RE_CONFLICTING_FLAGS`.
+- **RGX-SEM-03** (MUST) **Leftmost-longest** (`RegexFlags::LeftmostLongest`, POSIX): among matches that start at the leftmost position the reported match is the **longest**; greedy/lazy distinctions and alternation order do not change the reported span. When several parses give the longest span, group 0 is that span and the captures of the highest-priority parse of that span are reported provided they form a valid parse; the exact POSIX sub-expression rule is PENDING (R3-RGX-05) and only group 0 is guaranteed. `LeftmostLongest` with `RecurrentMemory` is `ERR_RE_CONFLICTING_FLAGS`.
 - **RGX-SEM-04** (MUST) A match is a **parse**: a path through the program. `fullmatch` succeeds iff **some** parse spans the whole text (it is `search` of `\A(?:p)\z`, so `fullmatch("a|ab", "ab")` is `[0,2)`), and it reports the highest-priority such parse; `match_prefix` is `\A(?:p)` and reports the leftmost-first match anchored at offset `0`, not the longest prefix.
 - **RGX-SEM-05** (MUST) **Search.** `search(text, p)` considers start positions `p, p+1, ...` (scalar boundaries in text mode) in increasing order and returns the first start with a match. Assertions see the whole text, including the bytes before `p` (`^`, `\A`, `\b`, look-behind use real context; only `\G` is relative to `p`). `find` returns span only (no capture bookkeeping); `shortest_match` returns the end offset of the **earliest-ending** match over all start positions at or after `p`, without resolving priority; it is not the end of the leftmost-first match and MUST NOT be used to derive spans.
 - **RGX-SEM-06** (MUST) `is_match` is true iff some start position has a match; it equals `find(...) != None`.
 
 ## 5.2 Empty matches and iteration
 
-- **RGX-SEM-07** (MUST) **Iteration algorithm** (`find_iter`, `findall`, `finditer`, `split`, `sub`, stream matchers). Let `last_end` be `none`, `pos = 0`. Repeat: let `m = search(text, pos)`; if none, stop. If `m` is empty **and** `m.end == last_end`, **discard** it and set `pos = m.end + 1 scalar`; otherwise report `m`, set `last_end = m.end`, and set `pos = m.end` if `m` is non-empty, `pos = m.end + 1 scalar` if empty. Stop when `pos` exceeds the text length. Consequences: an empty match **adjacent to the end of the previous match is skipped** (Rust/RE2/Go behaviour); an empty match at the end of text is reported once unless adjacent; `x*` over `"abxd"` reports `[0,0) [1,1) [2,3) [4,4)` and not `[3,3)`. Python 3.7+ `re.finditer`, Java `Matcher.find`, Perl and PCRE report the adjacent empty match (`re.sub("x*", "-", "abxd")` is `-a-b--d-`; Vetra gives `-a-b-d-`); a migration MUST account for this (TV-G02, TV-S03).
+- **RGX-SEM-07** (MUST) **Iteration algorithm** (default dialect; `find_iter`, `findall`, `finditer`, `split`, `sub`, stream matchers; the Python dialect iterates by RGX-PYC-07). Let `last_end` be `none`, `pos = 0`. Repeat: let `m = search(text, pos)`; if none, stop. If `m` is empty **and** `m.end == last_end`, **discard** it and set `pos = m.end + 1 scalar`; otherwise report `m`, set `last_end = m.end`, and set `pos = m.end` if `m` is non-empty, `pos = m.end + 1 scalar` if empty. Stop when `pos` exceeds the text length. Consequences: an empty match **adjacent to the end of the previous match is skipped** (Rust/RE2/Go behaviour); an empty match at the end of text is reported once unless adjacent; `x*` over `"abxd"` reports `[0,0) [1,1) [2,3) [4,4)` and not `[3,3)`. Python 3.7+ `re.finditer`, Java `Matcher.find`, Perl and PCRE report the adjacent empty match (`re.sub("x*", "-", "abxd")` is `-a-b--d-`; Vetra gives `-a-b-d-`); a migration MUST account for this (TV-G02, TV-S03).
 - **RGX-SEM-08** (MUST) After an empty match the next search starts **one scalar** later (1..4 bytes in text mode, one byte in byte mode with Unicode off), never one byte inside a scalar (TV-G05: `x*` over `"éa"` reports `[0,0) [2,2) [3,3)`). Every operation that iterates terminates: each iteration either consumes input or advances `pos` by at least one scalar.
 - **RGX-SEM-09** (MUST) `sub`, `subn` and `split` use exactly the spans of RGX-SEM-07. `split(text, max_split)` returns the pieces between spans (`text[prev_end .. m.start]`), plus the remainder; it does not include captures (`split_keep_captures` does); `max_split == 0` means unlimited and `max_split = k` stops after `k` splits; `splitn(n)` returns at most `n` pieces. `sub(template, text, count)` replaces the first `count` spans (0 = all) and expands the template per library 5.3; a template reference to a missing group is `ERR_RE_INVALID_CAPTURE_GROUP`, a malformed template `ERR_RE_INVALID_TEMPLATE`. `sub_literal` performs no template processing. `split` over `x*` and `"axb"` is `["", "a", "b", ""]` (TV-S02).
 - **RGX-SEM-10** (MUST) The empty pattern and any nullable pattern are legal: they match the empty string where the grammar allows.
@@ -493,18 +502,18 @@ Status: **FSA** = supported in the linear-time engines (guarantee of RGX-GEN-03)
 | `SwapGreed` | `U` | swap greedy and lazy quantifiers | off |
 | `CrLf` | `R` | `\r`, `\n`, `\r\n` are line terminators | off |
 | `LeftmostLongest` | - | POSIX leftmost-longest | off |
-| `Backtrack` | - | enable the bounded backtracker (BT constructs) | off |
+| `RecurrentMemory` | - | enable the recurrent-memory matcher (RM constructs) | off |
 | `NoCaptures` | - | skip capture bookkeeping | off |
 | `Literal` | - | the pattern is a plain literal (no metacharacters) | off |
 | `Bytes` | - | byte mode: haystack is `$buf[u8]`, atoms are bytes when Unicode is off | off |
 | `PosixBasic`, `PosixExtended` | - | POSIX front-ends (RGX-GRM-14) | off |
 | `InvertMatch`, `LineNumbers`, `CountOnly`, `MemoryMapped` | - | grep flags; not pattern flags; `(?v)` and friends are syntax errors | off |
 
-Conflicts (`ERR_RE_CONFLICTING_FLAGS`): `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `Backtrack`; `PosixBasic` with `PosixExtended`.
+Conflicts (`ERR_RE_CONFLICTING_FLAGS`): `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `RecurrentMemory`; `PosixBasic` with `PosixExtended`.
 
 - **RGX-FLG-02** (MUST) `i` uses **simple** case folding only (CaseFolding.txt statuses `C` and `S`, one scalar to one scalar). Full folding (`ß` to `ss`) and locale or Turkic tailoring are not applied (R3-RGX-07). `(?i)k` matches U+212A KELVIN SIGN; `(?i)ß` matches U+1E9E; `(?i)i` does not match U+0130 and `(?i)ı` (U+0131) does not match `I`; `(?i)straße` does not match `STRASSE` (TV-E21 to TV-E26).
 - **RGX-FLG-03** (MUST) Under ASCII semantics folding is restricted to `A-Z`/`a-z`.
-- **RGX-FLG-04** (MUST) Case folding applies to literals, to classes (the class is closed under folding, then complemented, RGX-UNI-09), to POSIX classes and to `\p{..}` classes (`(?i)\p{Lu}` matches lower-case letters too) and to back-references (BT).
+- **RGX-FLG-04** (MUST) Case folding applies to literals, to classes (the class is closed under folding, then complemented, RGX-UNI-09), to POSIX classes and to `\p{..}` classes (`(?i)\p{Lu}` matches lower-case letters too) and to back-references (RM).
 - **RGX-FLG-05** (MUST) **Scoping.** A directive `(?flags)` changes the flags for the **rest of the enclosing group**, including later alternatives of that group (`(?i)a|b` and `x(?i)a|b` make `b` case-insensitive too); `(?flags:..)` changes them only inside its body; the API flags are the initial state of the top level. Flags are lexical: they are resolved during the parse into attributes of each literal, class, dot, anchor, boundary and back-reference node (`i m s u U R`), and are not run-time state. `x` affects only the lexer (RGX-LEX-08); at a `(?x)` directive the remaining text of the group is lexed in the new mode.
 - **RGX-FLG-06** (MUST) `m`: `^` matches at position `0` and after every line terminator (including at the end of text after a final terminator); `$` matches at the end of text and before every line terminator. Without `m`: `^` is `\A` and `$` is `\z` (**not** "before a final newline"; use `\Z`, RGX-NLN-02).
 - **RGX-FLG-07** (MUST) `s`: `.` matches every scalar including line terminators. `\N` ignores it.
@@ -556,20 +565,21 @@ Conflicts (`ERR_RE_CONFLICTING_FLAGS`): `AsciiOnly` with `Unicode`; `Literal` wi
 
 # 6. STATIC CHECKS AND LIMITS
 
-All limits are checked at **compile time** unless stated; a search never raises a limit error except the backtracker's budget and depth (RGX-BKT-*), and cancellation. Defaults are those of `RegexOptions` (library 3) and `RegexLimits` (engine 18); the two structures are one set of knobs (RGX-LIM-12).
+All limits are checked at **compile time** unless stated; a search never raises a limit error except the recurrent-memory matcher's cost and memory budgets (RGX-RMM-*), and cancellation. Defaults are those of `RegexOptions` (library 3) and `RegexLimits` (engine 18); the two structures are one set of knobs (RGX-LIM-12).
 
 | Limit | Default | Knob | Error (public) | Engine counterpart | Rule |
 | :-- | :-: | :-- | :-- | :-- | :-: |
 | pattern source length | `1 MiB` (1 048 576 bytes) | constant | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_SIZE_LIMIT` | LIM-01 |
 | group nesting depth | `250` | `nest_limit` | `ERR_RE_NEST_LIMIT_EXCEEDED` | `ERR_RGX_NEST_LIMIT` | LIM-02 |
 | capture groups | `65 534` | constant | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_SIZE_LIMIT` | LIM-03 |
-| repetition bound | `1000` | `max_repeat` | `ERR_RE_QUANTIFIER_OVERFLOW` | none (PENDING R3-RGX-01) | LIM-04 |
-| compiled program size (NFA states, UTF-8 expansion, repetition expansion) | `10 MiB` | `size_limit` | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_SIZE_LIMIT` | LIM-05 |
+| repetition bound (policy knob; counting states do not expand) | `4294967294` | `max_repeat` | `ERR_RE_QUANTIFIER_OVERFLOW` | `ERR_RGX_QUANTIFIER_OVERFLOW` (overflow band, R3-RGX-01 resolved) | LIM-04, CNT-22 |
+| compiled program size (NFA states, UTF-8 expansion; counted repetition is not expanded) | `10 MiB` | `size_limit` | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_SIZE_LIMIT` | LIM-05 |
 | class items | `65 535` per class | constant | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_SIZE_LIMIT` | LIM-08 |
 | look-behind length | `65 535` bytes | constant | `ERR_RE_LOOKBEHIND_UNBOUNDED` | `ERR_RGX_LOOKBEHIND_UNBOUNDED` | SUP-04 |
-| lazy-DFA cache | `2 MiB` per thread | `dfa_size_limit` | none (clear, then PikeVM); `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` only for `Engine::Dfa` | none | LIM-06 |
-| backtracker steps | `10 000 000` | `backtrack_steps` / `step_budget` | `ERR_RE_STEP_BUDGET_EXCEEDED` | `ERR_RGX_STEP_BUDGET_EXCEEDED` | LIM-07 |
-| backtracker depth | `1024` | `backtrack_depth` | `ERR_RE_BACKREF_DEPTH_EXCEEDED` | none | LIM-07 |
+| lazy-DFA accelerator (capped) | `4 * m_cda + 8` states; tables `2 MiB` | `dfa_size_limit`, `dfa_state_cap` | none (permanently disabled, then CDA); `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` only for `Engine::Dfa` | none | LIM-06, CDA-19 |
+| fork width / divergent states | `k_max = 64` fork groups; `max_div_states = 4096` | `k_max`, `max_div_states` | `ERR_RE_SIZE_LIMIT_EXCEEDED` (`StrictLinear`) | `ERR_RGX_SIZE_LIMIT` | LIM-15, LIM-16, CDA-11 |
+| recurrent-memory matcher cost | `10 000 000` units | `cost_budget` | `ERR_RE_COST_BUDGET_EXCEEDED` | `ERR_RGX_COST_BUDGET_EXCEEDED` | LIM-07 |
+| recurrent-memory matcher memory (table + stack) | `64 MiB` | `memory_budget` | `ERR_RE_MEMORY_BUDGET_EXCEEDED` | `ERR_RGX_MEMORY_BUDGET_EXCEEDED` | LIM-07 |
 | pattern set size | `4096` patterns, combined `size_limit` | `max_set_patterns` | `ERR_RE_SET_TOO_LARGE` | `ERR_RGX_SET_TOO_LARGE` | LIM-09 |
 | stream window | `max_match_len` 64 KiB | `StreamMatcher.new` | `ERR_RE_STREAM_WINDOW_OVERFLOW` (strict) | `ERR_RGX_STREAM_WINDOW_OVERFLOW` | ASY-10 |
 | prefilter table build | literal sets of RGX-PRE-04 | internal | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `ERR_RGX_PREFILTER_BUILD` | PRE-06 |
@@ -577,17 +587,19 @@ All limits are checked at **compile time** unless stated; a search never raises 
 - **RGX-LIM-01** (MUST) A pattern whose UTF-8 length exceeds `1 048 576` bytes is rejected before lexing. Diagnostic: `ERR_RE_SIZE_LIMIT_EXCEEDED`, offset `0`.
 - **RGX-LIM-02** (MUST) **Nesting.** The depth of nested `(`..`)` groups of every kind **plus** the depth of nested classes `[..]` MUST be at most `nest_limit`; the `nest_limit + 1`-th opener is the error token (a pattern of `250` nested `(` and one atom is legal, one with `251` is `ERR_RE_NEST_LIMIT_EXCEEDED` at byte offset `250`). The parser MUST NOT use native recursion deeper than `nest_limit` (it uses an explicit stack or a depth counter), so a pattern can never overflow the native stack; every AST pass (simplification, analysis, NFA construction) is likewise iterative or bounded by `nest_limit`.
 - **RGX-LIM-03** (MUST) More than `65 534` capturing groups: `ERR_RE_SIZE_LIMIT_EXCEEDED` at the opener of group `65 535`.
-- **RGX-LIM-04** (MUST) A bound `m` or `n` of a counted repetition above `max_repeat` (default `1000`), or above `u32::MAX` (including values with more than ten digits), is `ERR_RE_QUANTIFIER_OVERFLOW` at the `{`. The limit is per bound and unconditional: it is not relaxed when the expansion would be small. `a{1000}` is legal, `a{1001}` is not (TV-I31). The engine band `E9290..E9299` has no member for this condition; the condition is therefore reported with the std-level variant only (PENDING R3-RGX-01).
-- **RGX-LIM-05** (MUST) **Program size.** The size of a compiled program is `16 * (NFA instructions) + 8 * (sparse transition entries) + (literal and class tables)` bytes (an instruction counts `16` bytes, a sparse entry `8`). Repetition expansion multiplies: `e{m,n}` charges `n` copies of `e` (RGX-NFA-09). A program larger than `size_limit` is rejected during construction, at the construct whose expansion crossed the limit (`(a{1000}){1000}` crosses it at the outer `{1000}`, offset `9`, TV-I32). Construction MUST stop as soon as the limit is crossed (it MUST NOT allocate the oversized program first).
-- **RGX-LIM-06** (MUST) **DFA budget.** The lazy DFA's cache (states, transition tables, state identities) is bounded by `dfa_size_limit` per thread cache; when full the cache is **cleared** (RGX-DFA-14) and, after repeated thrash, the search falls through to the next rung (RGX-DFA-17). This is never an error, except that `Engine::Dfa` (forced, no fallback) reports `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` when even a single search cannot make progress within the budget. `dfa_size_limit` smaller than the minimum working set (one start state plus one transition row plus one new state) is treated as "always thrash".
-- **RGX-LIM-07** (MUST) **Backtracker budget.** Each instruction attempt decrements the step budget; at zero the search stops with `ERR_RE_STEP_BUDGET_EXCEEDED` (no partial result). A stack deeper than `backtrack_depth` frames stops with `ERR_RE_BACKREF_DEPTH_EXCEEDED`. When both trigger, the budget error wins.
+- **RGX-LIM-04** (MUST) A bound `m` or `n` of a counted repetition above `max_repeat` (default and maximum `4294967294` = `u32::MAX - 1`, RGX-CNT-22; a caller may lower it), or a bound that has more than ten digits, is `ERR_RE_QUANTIFIER_OVERFLOW` at the `{`. The limit is per bound and unconditional. `a{4294967294}` is legal, `a{4294967295}` (the unbounded sentinel) and `a{4294967296}` are not (TV-I31). Counted repetition is not expanded, so `max_repeat` is a policy knob and not an expansion guard. The engine band `E9290..E9299` has no member for this condition; the condition is therefore reported with the std-level variant only (PENDING R3-RGX-01).
+- **RGX-LIM-05** (MUST) **Program size.** The size of a compiled program is `16 * (NFA instructions) + 8 * (sparse transition entries) + (literal and class tables)` bytes (an instruction counts `16` bytes, a sparse entry `8`). Counted repetition is **not** expanded: `e{m,n}` is one `CountLoop` instruction (RGX-CNT-15), so the size of `(a{1000}){1000}` equals that of `(a{2}){2}` and TV-I32 is accepted. A program larger than `size_limit` is rejected during construction, at the construct whose class, literal or alternation tables crossed the limit. Construction MUST stop as soon as the limit is crossed (it MUST NOT allocate the oversized program first).
+- **RGX-LIM-06** (MUST) **DFA budget.** The lazy-DFA accelerator is capped at `dfa_state_cap = 4 * m_cda + 8` states and `dfa_size_limit` bytes of tables per program (RGX-CDA-19); exceeding either **permanently disables** the accelerator (no clear, no thrash cycle); this is never an error, except that `Engine::Dfa` forced with no fallback raises `ERR_RE_DFA_STATE_LIMIT_EXCEEDED`.
+- **RGX-LIM-07** (MUST) **Recurrent-memory budgets.** Each instruction attempt and each memo cell is charged (RGX-RMM-09); when the cost would exceed `cost_budget` the search stops with `ERR_RE_COST_BUDGET_EXCEEDED` (no partial result). When table, interned data and stack bytes would exceed `memory_budget` the search stops with `ERR_RE_MEMORY_BUDGET_EXCEEDED`. When both trigger, the cost error wins. Details: RGX-RMM-09..13.
 - **RGX-LIM-08** (MUST) A single class (nested classes included; items are counted **syntactically**, before set evaluation) with more than `65 535` items is `ERR_RE_SIZE_LIMIT_EXCEEDED` at the opening `[`; classes are otherwise charged to the program size through their UTF-8 automaton (RGX-UTF-*). A class with a huge number of scalars but few ranges (`\p{L}`, `[^a]`) is cheap by construction.
 - **RGX-LIM-09** (MUST) `PatternSet::new` rejects more than `max_set_patterns` patterns and a combined program above `size_limit` with `ERR_RE_SET_TOO_LARGE`; each member pattern is validated individually first and reports its own error with the member index.
-- **RGX-LIM-10** (MUST) **Static checks that are errors even if the pattern is never used:** syntax; unknown or duplicate group names; unresolved references; invalid ranges; flag conflicts; unknown properties; BT/NS constructs under the default engine; unbounded look-behind with the backtracker; limits above. **Checks that are never errors:** an empty class, a pattern that can never match (`a\bb`, `[a&&b]`), unreachable alternatives; implementations MAY surface them as lints.
+- **RGX-LIM-10** (MUST) **Static checks that are errors even if the pattern is never used:** syntax; unknown or duplicate group names; unresolved references; invalid ranges; flag conflicts; unknown properties; RM/NS constructs under the default engine; unbounded look-behind with the recurrent-memory matcher; limits above. **Checks that are never errors:** an empty class, a pattern that can never match (`a\bb`, `[a&&b]`), unreachable alternatives; implementations MAY surface them as lints.
 - **RGX-LIM-11** (MUST) Limits are compile-time constants of the compiled program: a program compiled with one limit set MUST NOT be reinterpreted with another; `to_bytes`/`from_bytes` carry the limits that were in force and the layout version; a blob of another layout version is `ERR_RE_PATTERN_SYNTAX_ERROR` with message `"incompatible compiled form"` (library 5).
-- **RGX-LIM-12** (MUST) One knob set. `RegexLimits` (engine) and `RegexOptions` (library) denote the same limits: `RegexLimits.size_limit = RegexOptions.size_limit`, `dfa_size_limit = dfa_size_limit`, `nest_limit = nest_limit`, `step_budget = backtrack_steps`, `max_set_patterns` (library `PatternSet` argument); `RegexLimits` also carries `max_repeat` and `backtrack_depth`. A value of `0` for `step_budget` disables the backtracker entirely (a BT construct is then `ERR_RE_UNSUPPORTED_FEATURE`); a value of `0` for any other limit is a configuration error and the compile is rejected with `ERR_RE_SIZE_LIMIT_EXCEEDED` at offset `0`.
-- **RGX-LIM-13** (MUST) Search-time guards: the bounded backtracker with a visited bitset is used only when `instructions * (haystack_len + 1) <= 262 144` bits per search (RGX-LAD-05); haystack offsets are `u64`; a haystack longer than `2^63 - 1` bytes is not representable and MUST be processed through streaming.
+- **RGX-LIM-12** (MUST) One knob set. `RegexLimits` (engine) and `RegexOptions` (library) denote the same limits: `RegexLimits.size_limit = RegexOptions.size_limit`, `dfa_size_limit = dfa_size_limit`, `nest_limit = nest_limit`, `cost_budget = cost_budget`, `max_set_patterns` (library `PatternSet` argument); `RegexLimits` also carries `max_repeat` and `memory_budget`. A value of `0` for `cost_budget` or `memory_budget` means **unlimited** (RGX-RMM-10); a value of `0` for any other limit is a configuration error and the compile is rejected with `ERR_RE_SIZE_LIMIT_EXCEEDED` at offset `0`.
+- **RGX-LIM-13** (MUST) Search-time guards: the recurrent-memory matcher in dense mode is used in dense mode (rung 5) only when `instructions <= 4096` and no counting state exceeds `dfa_counter_cap` (RGX-LAD-05, RGX-RMM-15); haystack offsets are `u64`; a haystack longer than `2^63 - 1` bytes is not representable and MUST be processed through streaming.
 - **RGX-LIM-14** (MUST) Compile-time patterns (`regex_compile_const`, `Pattern.must_compile` in a `$const` initialiser) report every compile error of this section as a compile-time diagnostic whose message carries the `RegexError` variant name and offset; the registered code of that diagnostic is PENDING (R3-RGX-03).
+- **RGX-LIM-15** (MUST) **Divergent-state limit.** A program with more than `max_div_states` (default `4096`) divergent states is `ERR_RE_SIZE_LIMIT_EXCEEDED` at the repetition that crosses the limit (RGX-CDA-08); the fork memory `n_div * k * 48` bytes MUST fit `memory_budget` at compile time (RGX-CDA-25).
+- **RGX-LIM-16** (MUST) **Fork width.** `k_max` (default `64` fork groups, at most `1024`) bounds `k_static(S_j)` of every divergent state in `StrictLinear` mode; exceeding it is `ERR_RE_SIZE_LIMIT_EXCEEDED` at the offending repetition (RGX-CDA-11); `max_repeat` is bounded only by the counter width (`4294967294`, RGX-CNT-22); `dfa_state_cap = 4 * m_cda + 8` (RGX-CDA-19); `capture_cap` (default `4`), `trace_leaf` (default `64`) (RGX-CDA-20).
 
 ---
 
@@ -601,7 +613,7 @@ All limits are checked at **compile time** unless stated; a search never raises 
    literal/prefilter extraction ─┐
    NFA (forward, priority)   ────┼──▶ program (immutable, atomically published)
    NFA (reverse, all-matches) ───┤        │
-   UTF-8 automata, byte classes ─┘        ├─▶ lazy DFA (fwd, rev), one-pass DFA, PikeVM, bounded backtracker
+   UTF-8 automata, byte classes ─┘        ├─▶ lazy DFA (fwd, rev), one-pass DFA, PikeVM, recurrent-memory matcher
                                           └─▶ divergent D-FSA windows (SIME / MIME)
 ```
 
@@ -622,7 +634,7 @@ node   = Empty | Fail | Lit(scalar_seq, fold) | Class(range_set, fold) | Dot(dot
 
 Simplification is optional for correctness but if performed it MUST apply only the rules below, each under its soundness condition.
 
-- **RGX-AST-02** (MUST) **Invariants of every rewrite**: (a) the set of capture groups and their indices is unchanged (a group inside a removed sub-expression remains in the group table and is reported unset); (b) the priority order of threads is unchanged; (c) the span and the captured spans of every group on the winning path are unchanged; (d) the set of constructs of status BT/NS is unchanged (a rewrite never hides a BT construct from gating, and never introduces one); (e) assertions keep their positions relative to consumed text.
+- **RGX-AST-02** (MUST) **Invariants of every rewrite**: (a) the set of capture groups and their indices is unchanged (a group inside a removed sub-expression remains in the group table and is reported unset); (b) the priority order of threads is unchanged; (c) the span and the captured spans of every group on the winning path are unchanged; (d) the set of constructs of status RM/NS is unchanged (a rewrite never hides a RM construct from gating, and never introduces one); (e) assertions keep their positions relative to consumed text.
 
 | Rule | Rewrite | Soundness condition |
 | :-- | :-- | :-- |
@@ -687,7 +699,7 @@ Instruction set of the forward program:
 | `Save(slot, next)` | slot number | epsilon; record the current offset in `slot` |
 | `Match(pattern_id)` | id | accept |
 | `Fail` | - | dead |
-| BT-only: `Backref(i, fold, next)`, `LookStart/LookEnd(neg, dir, maxlen)`, `AtomicStart/AtomicEnd`, `PossessiveLoop` | | executed by the backtracker only |
+| RM-only: `Backref(i, fold, next)`, `LookStart/LookEnd(neg, dir, maxlen)`, `AtomicStart/AtomicEnd`, `PossessiveLoop` | | executed by the recurrent-memory matcher only |
 
 - **RGX-NFA-01** (MUST) **Fragments.** Construction is compositional: each AST node yields a fragment `(start, outs)` where `outs` is the list of dangling edges patched to the next fragment. Priority is encoded exclusively by the order of `Split`/`Union` targets (first = preferred); no other mechanism (thread ids, counters) may influence priority.
 - **RGX-NFA-02** (MUST) Per node:
@@ -708,7 +720,7 @@ Instruction set of the forward program:
 - **RGX-NFA-04** (MUST) Greedy `e*` (non-nullable `e`): `L: Split(e.start, out)`, `e.outs -> L`. Lazy: `L: Split(out, e.start)`.
 - **RGX-NFA-05** (MUST) Greedy `e+`: `e.start` first, `e.outs -> L`, `L: Split(e.start, out)`. Lazy: `L: Split(out, e.start)`. Every copy of `e` of a counted repetition has distinct instructions but the **same** capture slot numbers (RGX-SUP-11).
 - **RGX-NFA-06** (MUST) **Nullable bodies.** If `e` is nullable, `e*` is lowered as `(?:e+)?` and `e*?` as `(?:e+?)??`, so that an iteration that consumes nothing cannot loop; `e+` of a nullable body keeps the loop edge, and the PikeVM's visited rule (RGX-PIK-05) removes the second pass at the same position. This reproduces Perl results: `(a*)*` over `"b"` captures `[0,0)`.
-- **RGX-NFA-07** (MUST) Counted repetition `e{m,n}`: `m` copies of `e` in sequence, followed by `n - m` nested optionals `e(?:e(?:e)?)?` of the same greediness (nested, not a flat chain of independent optionals, so that priorities are those of RGX-SEM-02 and the size is `O(n)` copies); `e{m,}` is `m` copies and `e*` (greedy) / `e*?` (lazy); `e{0}` is `Empty` with its groups registered. Size is charged per copy (RGX-LIM-05).
+- **RGX-NFA-07** (MUST) Counted repetition `e{m,n}` is **one counting state** `CountLoop` over a single copy of `e` (RGX-CNT-01..04, Section 7.14); `e{0}` is `Empty` with its groups registered. The *semantics* are those of the expansion `m` copies of `e` followed by `n - m` nested optionals `e(?:e(?:e)?)?` of the same greediness (the oracle of RGX-CNT-25), but nothing is expanded and the size is `O(1)` per repetition.
 - **RGX-NFA-08** (MUST) **Start states.** The program has an **anchored** start (pattern entry) and an **unanchored** start: `Union([anchored_start, Class(any-byte) -> back-to-union])` realised as the lazy prefix `(?s-u:.)*?` placed **before** the anchored entry with lowest priority for "advance one more byte"; the prefix is never part of the AST (so `\A` and `^` are not affected) and never writes capture slots.
 - **RGX-NFA-09** (MUST) **Slots.** Group `i` uses slots `2i`, `2i + 1`; group `0` is `Save(0)` before the entry and `Save(1)` before `Match`. A program with `NoCaptures` omits every `Save` except those of group `0` (or all of them when only `is_match` is requested).
 - **RGX-NFA-10** (MUST) **Reverse program.** The reverse program is built from the reversed AST: `Cat` order reversed, UTF-8 sequences reversed byte by byte, assertions mirrored (`^`/`\A` become end-of-text tests, `$`/`\z` become start tests, `\b{start}` and `\b{end}` swap), `Save` omitted. It has no priorities (all-matches semantics, RGX-DFA-18) and exists only for regular programs.
@@ -744,15 +756,15 @@ Instruction set of the forward program:
 - **RGX-DFA-06** (MUST) **Unicode word boundary.** If the program contains `\b`, `\B`, `\b{start}` or `\b{end}` under Unicode semantics, the DFA cannot decide `is_word` of a multi-byte scalar from one byte; it MUST **quit** (return `Quit`) when it must classify a byte `>= 80` (as the previous byte at a start position, or as the byte being consumed) and the search continues on the next rung of the ladder (RGX-LAD-04). A quit is not a failure and not thrash. Under ASCII semantics no quit occurs.
 - **RGX-DFA-07** (MUST) **Determinization step.** For state `S` and class `c`: (1) resolve pending look-aheads with `c`; (2) for each NFA state in `S` in order, if it is a `Bytes`/`Sparse` instruction whose range contains the class, add its target's closure (in priority order, skipping duplicates, applying `Look` with the flags derived from `c` as the new look-behind); (3) if a `Match` was seen in step 1 (delayed match), mark the *source* transition as a match transition; (4) truncate after the first `Match` (leftmost-first); (5) compute the new look-behind flags from `c`; (6) look up or add the resulting state. The result is a function of `(S, c)` only (memoizable).
 - **RGX-DFA-08** (MUST) **Dead state** (empty list): scanning stops. In a forward unanchored search the dead state is reached only after a match was found and all higher-priority threads died; the last recorded match end is the leftmost-first end.
-- **RGX-DFA-09** (MUST) The forward DFA reports only the **end** of the leftmost-first match; the **start** is found by the reverse DFA from that end (RGX-DFA-18) and the **captures** by the one-pass DFA, the bounded backtracker or the PikeVM restricted to `[start, end]` (RGX-LAD-06).
+- **RGX-DFA-09** (MUST) The forward DFA reports only the **end** of the leftmost-first match; the **start** is found by the reverse DFA from that end (RGX-DFA-18) and the **captures** by the one-pass DFA, the recurrent-memory matcher or the PikeVM restricted to `[start, end]` (RGX-LAD-06).
 - **RGX-DFA-10** (MUST) State accounting: each cached state is charged `stride * 4` bytes of table plus the size of its identity (ordered list, flags); the cache is `dfa_size_limit` bytes including the dead and the unknown sentinel states.
 - **RGX-DFA-11** (MUST) Transitions are filled lazily; an unfilled entry is the sentinel `UNKNOWN`; filling is a pure function of RGX-DFA-07, so a search that races no other thread (the cache is per-thread, RGX-ASY-13) is deterministic.
 - **RGX-DFA-12** (MUST) **Match kind.** A DFA is built for exactly one match kind: `LeftmostFirst` (truncation of RGX-DFA-02), `LeftmostLongest` (no truncation, last match recorded) or `All` (reverse DFA and set matching, no truncation, every match end observable); the kind is part of the cache identity (RGX-DFA-15) and a state of one kind is never reused for another.
 - **RGX-DFA-13** (MUST) **Special states and the scan loop.** Three special states exist: `dead` (empty list), `quit` (RGX-DFA-06) and `unknown` (an unfilled transition); every transition table entry is a state id with a tag in its high bits (match, start, special). The scan loop reads one transition per byte class, checks the tag, and leaves the fast loop only on a tagged value; it performs no allocation; on `unknown` it fills the entry (RGX-DFA-07) and re-reads it.
-- **RGX-DFA-14** (MUST) **Cache eviction.** The cache has no per-state eviction. When adding a state would exceed `dfa_size_limit`, the **whole cache is cleared** (all states except the start states of the current search are discarded and the current state is re-added), the clear counter of the search is incremented, and the scan continues from the re-added current state. (The memo cache of the divergent engine, which is LRU, is a different structure: RGX-DIV-14.)
+- **RGX-DFA-14** (MUST) **Cache cap (replaces cache eviction).** The lazy DFA is a capped accelerator (RGX-CDA-19): when adding a state would exceed `dfa_state_cap = 4 * m_cda + 8` the accelerator is **permanently disabled for the program** (no cache clear, no re-enable) and the search continues on the CDA from the same position; `dfa_size_limit` bounds the table bytes of the accelerator and is subsumed by the state cap (`dfa_size_limit` remains the memory ceiling of the tables).
 - **RGX-DFA-15** (MUST) The cache is created lazily per search thread and reused across searches of the same program (checked out of the lock-free pool, library 15.3); a cache MUST be reset (states discarded) if the program, the match kind or the byte-class map differs from the last use.
 - **RGX-DFA-16** (MUST) Memory of the DFA is independent of haystack size: `O(dfa_size_limit)`.
-- **RGX-DFA-17** (MUST) **Thrash.** A search gives up on the DFA and falls to the next rung when it has cleared the cache at least `3` times **and** the average number of haystack bytes consumed per state built since the last clear is below `10`. (Replaces the inconsistent "1 flush per 10 bytes" and "1 clear per 10 KiB" statements, R3-RGX-19.) A give-up is not an error.
+- **RGX-DFA-17** (MUST) **No thrash cycle.** There is no clear/thrash cycle any more (the thresholds of R3-RGX-19 are retired): exceeding the state cap disables the accelerator for good (RGX-CDA-19, RGX-DFA-14). A give-up is not an error.
 - **RGX-DFA-18** (MUST) **Reverse automaton for the start of a match.** Given the end `e` found by the forward DFA, the reverse DFA is run **backwards from `e`**, anchored at `e`, over `h[search_start .. e]`, with *all-matches* semantics (no leftmost-first truncation; it continues until the dead state or until `search_start` is reached) and records the **smallest** position `s` at which a match state is observed. Then `s` is the start of the leftmost-first match. *Proof sketch*: the forward DFA reports the end `e` of the leftmost-first match `[s*, e)`; if some `s < s*` had `[s, e) in L(pattern)` (with the same assertion context), a match would start at `s < s*`, contradicting leftmost; so the minimum `s` equals `s*`. Look-around bits of the reverse run use the real haystack bytes after `e` (the first reverse step sees the byte at `e`).
 - **RGX-DFA-19** (MUST) **Minimization.** Minimization (Hopcroft partition refinement, `O(k n log n)`) is allowed only for **fully materialised** DFAs: those built eagerly for `PatternSet`, serialised programs (`to_bytes`) and `$comptime` programs. It MUST NOT be applied to a lazy DFA cache. The initial partition separates (a) match states by their set of pattern ids, (b) match-delayed from non-match, (c) the dead state, (d) states with different look-behind flags; refinement is by transition targets per byte class. A transition's label includes its match flag. Minimization MUST NOT be applied to the one-pass DFA unless the slot-update actions are part of the transition label, and MUST NOT merge states of the forward and the reverse DFA. The minimal DFA is unique up to renaming and MUST give identical results to the unminimized one (RGX-TST-04).
 - **RGX-DFA-20** (MUST) Complete-DFA operations (complement, product, equivalence of two DFAs) belong to the model library (`state-machines.md` 2.6); the matching engines never complement a leftmost-first DFA.
@@ -769,64 +781,105 @@ Instruction set of the forward program:
 - **RGX-PIK-01** (MUST) **Thread lists.** Two ordered lists, `current` and `next`, each with a **sparse set** over NFA state ids (a thread is `(pc, slots)`). Insertion into a list is `add(pc, slots)`: if `pc` is already in the list nothing is added (**first writer wins = highest priority**).
 - **RGX-PIK-02** (MUST) **Step at position `p`.** For each thread of `current` in list order: `Bytes`/`Sparse` consuming the byte at `p` -> `add(target, slots)` into `next` (via closure); `Match` -> record the match `(slots)` and **cut off** all later (lower-priority) threads of `current` (leftmost-first); for `LeftmostLongest` no cut: a match is kept iff it starts earlier or (same start and ends later); threads continue. Then swap lists and advance `p`.
 - **RGX-PIK-03** (MUST) **Closure and captures.** `add` follows `Split`/`Union` targets in order with an explicit stack; `Save(slot)` writes the current offset into the slots of the thread being expanded and **restores** the previous value when the traversal leaves that branch (stack frame `RestoreCapture`); `Look` evaluates the assertion at `p`; `Match`, `Bytes`, `Sparse` instructions are inserted as threads. No recursion is used (RGX-LIM-02).
-- **RGX-PIK-04** (MUST) **Copy-on-write slots.** Slot tables are reference counted; a thread shares its parent's table until a `Save` must write, then the writer clones the table (a table with count 1 is written in place). Memory is `O(m * slots)` per list; a clone is `O(slots)`. The final winner's table is the capture result.
+- **RGX-PIK-04** (MUST) **Copy-on-write slots (oracle only).** In the **oracle** (the PikeVM, RGX-CDA-21) slot tables are reference counted; a thread shares its parent's table until a `Save` must write, then the writer clones the table. This memory `O(m * slots)` is **not** part of the engine: the CDA recovers captures by the Trace scheme or the capped `Slots` scheme (RGX-CDA-20).
 - **RGX-PIK-05** (MUST) **Visited rule / empty loops.** Because a state already in `current`'s sparse set blocks re-entry, a nullable loop revisits its split at the same position only once (the second visit is dropped); combined with RGX-NFA-06 this fixes the capture of nullable bodies and guarantees termination without a "progress check".
 - **RGX-PIK-06** (MUST) **Unanchored search.** The start thread (the anchored entry) is added to `current` at every position `p`, **after** all existing threads (lowest priority), until a match has been recorded; once a match is recorded, no new start thread is added (leftmost). In unanchored mode with `LeftmostLongest`, threads that started later than the recorded match start are dropped.
 - **RGX-PIK-07** (MUST) **Termination and cost.** The scan ends when the haystack is exhausted or when `current` is empty after a match was recorded. Cost `O(m * n)`; space `O(m)` per list. Every step is preemptible at chunk boundaries (RGX-ASY-04).
 - **RGX-PIK-08** (MUST) The PikeVM is the **oracle**: for a regular program its result defines RGX-SEM-01; conformance tests compare every other strategy to it (RGX-TST-04).
 - **RGX-PIK-09** (MUST) Byte-mode and text-mode programs both run on bytes; Unicode atoms are UTF-8 automata, so no decoding occurs in the loop; assertions needing the previous or next scalar (`\b`) decode at most `4` bytes around `p`.
 
-## 7.10 Bounded backtracker
+## 7.10 Recurrent-memory matcher (RM)
 
-- **RGX-BKT-01** (MUST) The bounded backtracker is a prioritised depth-first matcher over the program (including BT instructions) with an **explicit stack** (frames: instruction, position, saved slot, group restore) held in `$vmem.$tier2_dram`; it never recurses on the native stack.
-- **RGX-BKT-02** (MUST) **Priority** equals RGX-SEM-02: it explores `Split`/`Union` targets in order and returns the first path that reaches `Match`.
-- **RGX-BKT-03** (MUST) **Visited bitset.** For programs with no back-reference and no atomic/possessive construct the matcher keeps a bitset over `(instruction, position)`; a pair already explored (and therefore known to fail) is never explored again, which bounds the work by `instructions * (n + 1)` and makes such a program `O(m * n)` even here. Look-around sub-programs are pure functions of the position and may share the set. For programs with back-references or atomic/possessive constructs the bitset MUST NOT be used.
-- **RGX-BKT-04** (MUST) **Atomic and possessive.** `AtomicStart` pushes a barrier frame; when its body reaches `AtomicEnd`, all frames above the barrier are discarded (commit); `PossessiveLoop` is the atomic closure of the greedy loop. Back-tracking never re-enters a committed body.
-- **RGX-BKT-05** (MUST) **Look-around.** A look-ahead runs its body as a sub-match from the current position, with its own barrier; positive: success continues with the captures set inside kept; negative: success of the body fails the assertion and discards its captures. A look-behind of bounded length `L` is evaluated by running its body anchored at each start `p - k` for `k` in `min_len..max_len` ascending and requiring a match ending exactly at `p`; captures follow RGX-CAP-08.
-- **RGX-BKT-06** (MUST) **Budget.** The step counter is decremented once per instruction attempt (including failed attempts and barrier operations); at zero the search ends with `ERR_RE_STEP_BUDGET_EXCEEDED`. Depth beyond `backtrack_depth` ends with `ERR_RE_BACKREF_DEPTH_EXCEEDED`. The result is deterministic: the same search consumes the same number of steps on every target.
-- **RGX-BKT-07** (MUST) The backtracker is never selected implicitly for an untrusted pattern; a caller that accepts user patterns leaves `Backtrack` off, which makes every search linear (library 12.2).
-- **RGX-BKT-08** (MUST) **As an accelerator (no BT construct).** Rung 5 of the ladder runs the same matcher on a regular program with the visited bitset when `instructions * (n + 1) <= 262 144` bits; it is then an exact `O(m * n)` engine that cannot exhaust a budget.
-- **RGX-BKT-09** (MUST) **ReDoS interception.** If a backtracking run of a **regular** program (forced `Engine::Backtrack` without the bitset) trips the step threshold, the engine MUST hand the search to the PikeVM (RGX-PIK-*), which returns the same result in `O(m * n)`; the hand-off is not an error. If the program contains a BT construct the hand-off is impossible and the result is `ERR_RE_STEP_BUDGET_EXCEEDED`. The hand-off is the transition `backtrack_threshold_tripped` of `AsyncRegexEngineFSM` (RGX-FSM-12).
-- **RGX-BKT-10** (MUST) **ReDoS defence summary.** (1) default engines are linear; (2) the backtracker needs an explicit opt-in; (3) it has a step budget and a depth limit; (4) with the visited bitset it is polynomial; (5) hand-off to PikeVM for regular programs; (6) pattern limits (Section 6) bound `m`; (7) cancellation (RGX-ASY-04) bounds latency.
+The matcher for every construct of status **RM** (back-references, look-around beyond the FSA-expressible subset, atomic groups, possessive quantifiers and, in the Python dialect, conditionals). **There is no backtracking engine in Vetra.** The former "bounded backtracker with a step budget" is replaced by a **lock-step, priority-ordered simulation whose live (divergent) states are kept in the volatile recurrent memory (VRM)** of Section 7.14: a short, precise memory that is **updated at every match step**, holds only the states that are alive at the current input position, and is bounded by an explicit **cost budget** and **memory budget**. Rule ids `RGX-BKT-nn` of earlier revisions are now `RGX-RMM-nn` (alias table at the end of this section).
+
+> **PENDING CONVENTION (R3-RGX-21)**: the owner wording "recurrent memory" is realised as a **volatile, short, precise memory that is updated at each match step and holds the live divergent states** (the VRM, RGX-CNT-09). An earlier revision of this section read it as a memoisation table keyed by `(program position, input position, capture signature)`; the owner corrected that reading and the memo table no longer exists. Question for the owner: is the VRM of Section 7.14 also what the divergent engine's `recmemdep`/`comemsz` memory (RGX-DIV-14) is meant to become? Until decided, the two stay separate (DIV-14 caches class-run predicates only).
+
+- **RGX-RMM-01** (MUST) **Definition.** The recurrent-memory matcher (RM) is the **CDA** (RGX-CDA-01) with an **enriched fork identity**: a live entry of the volatile recurrent memory is `(pc, counters, signature, verdicts)` instead of `pc` alone, where `counters` are the counter ranges of the enclosing counting states (RGX-CNT-10), `signature` is the capture signature of RGX-RMM-04 and `verdicts` are the pending look-around/atomic verdicts of RGX-RMM-07 and RGX-RMM-08. Entries are kept in **priority order**; an entry whose identity already exists is merged into the higher-priority one and flushed (RGX-CDA-FLUSH-03b, first writer wins). The CDA advances all live entries in lock-step over the input, so nothing is ever re-explored: **no backtracking exists anywhere**, there is **no memo table keyed by `(pc, position, signature)`**, and the work per input scalar is the number of live entries (RGX-CDA-23).
+- **RGX-RMM-02** (MUST) **Priority.** The list order is the priority order of RGX-SEM-02; the first entry that reaches `Match` ends the search (leftmost-first, exactly as RGX-PIK-02); the result (span and captures) equals the reference semantics RGX-SEM-01 for every pattern and equals the result of the former backtracker (semantics are unchanged by the replacement).
+- **RGX-RMM-03** (MUST) **What the VRM is and is not.** The VRM is (a) **volatile**: it is created empty at the start of every search call, lives only for that search (plus the resume state of a stream, RGX-RMM-18) and is never persisted, shared between searches, clones, haystacks or patterns; (b) **updated at each match step**: the step at input position `p` consumes the current list and produces the list for the next position, double-buffered; entries that fail, are dominated or are duplicates disappear at that step; (c) **short and precise**: it holds exactly the live entries, the counter sets are ranges (RGX-CNT-11), nothing is stored for positions already passed and nothing for positions not yet reached except the bounded pending entries of RGX-RMM-07. It is NOT a memo table of past sub-results.
+- **RGX-RMM-04** (MUST) **Capture signature (back-references).** For a program with referenced groups `R` (the groups named by a back-reference `\\n`, `\k<n>`, `(?P=n)` or by a conditional `(?(n)..)`; compile-time fact `rm_ref_groups`, RGX-AST-04) the identity of an entry includes `sig`, the vector over `R` of the group's current span `(start, end)` or `unset` (plus the open start for a referenced group that is currently open). Groups outside `R` never influence whether an entry can succeed and are **not** part of the identity: entries that differ only in them are duplicates and the lower-priority one is dropped (the captures of the reported match come from the winning entry's slots). A back-reference instruction compares the haystack text of the referenced span with the text at the current position (random access to the haystack, or to the carry window in a stream). With `R` empty the signature is empty and RM degenerates to the plain PikeVM.
+- **RGX-RMM-05** (MUST) **Bound on the VRM (regular and `rm_poly` programs).** For a program with `R` empty and no conditional (**`rm_poly`**) the live fork set holds at most `n_div * k` fork groups plus `m_nd` states (RGX-CDA-07), so RM is an exact `O(L * (m_nd + n_div * k))` engine even with look-around, atomic and possessive constructs.
+- **RGX-RMM-06** (MUST) **Growth with back-references.** With `r = |R| >= 1` referenced groups the number of distinct identities at one position is at most `m * (1 + (n + 1)(n + 2) / 2)^r` (one span or `unset` per referenced group): polynomial of degree `2r` in `n` for fixed `r` and `m`, so the VRM of such a program may legitimately grow with the input and the **cost budget and the memory budget are normative**: a back-reference program is never unbounded in time or memory, but it may exhaust a budget on a long haystack. Typical programs touch few signatures (a short referenced group has few distinct spans alive), so the VRM stays tiny.
+- **RGX-RMM-07** (MUST) **Atomic and possessive.** The body of `(?>..)` (and of a possessive quantifier, which is the atomic closure of the greedy loop) runs as a **sub-run** of the same VRM mechanism started at the construct's position; its **first success in priority order commits** (no alternative end of the body is ever used: the construct never gives characters back, RGX-SUP-05) and the parent entry resumes at the committed end as a **pending entry** `(resume_position, pc, ..)`; pending entries are ordinary entries parked in the list until the scan reaches their position, at most one per live atomic sub-run, so the number of pending entries is bounded by the number of live entries.
+- **RGX-RMM-08** (MUST) **Look-around.** A look-ahead body runs as a sub-run started at the assertion position; its verdict (and, for a positive assertion, the captures it set) is attached to the parent entry as a `verdict` before the parent proceeds at the **same** position; a negative assertion fails the parent when the sub-run succeeds and discards its captures. A look-behind of bounded length `L` runs its body as sub-runs anchored at `p - k` for `k` in `min_len..max_len` ascending and requires a match ending exactly at `p` (captures: RGX-CAP-08). A verdict is a function of `(assertion, position, signature)` and is held only while the scan is at that position; it is **volatile** and dropped when the position advances.
+- **RGX-RMM-09** (MUST) **Cost units.** The **cost** of a search is `cost = work + W * created` where `work` counts one unit per **entry update** (one live entry advanced over one scalar, one assertion or barrier operation; a compressed counter range counts as ONE entry however many counter values it holds), `created` counts the entries newly allocated (not those merely advanced) and `W = rm_cell_weight = 4` (an allocation is charged as four work units). An entry occupies `48` bytes (`pc`, position, counter range `(lo, hi, dir, stride)`, signature reference, verdict bits, rank); signatures and verdict payloads are interned at `8` bytes per `u32` element; the sub-run stack is charged `32` bytes per frame. `memory_bytes` is the **live** footprint of entries, interned data and stack frames at the moment of the charge (the VRM is volatile and entries are flushed the instant they fail, RGX-CDA-FLUSH-01, so the footprint falls when forks die). **Credit:** a flushed fork's allocation charge `W` is credited back and work is never credited, `cost_net = work + W * (created - flushed)` (RGX-CDA-FLUSH-06).
+- **RGX-RMM-10** (MUST) **Budgets.** `cost_budget` (default `10 000 000` units, the number of the former step budget) and `memory_budget` (default `67 108 864` bytes = 64 MiB; it bounds the VRM and the sub-run stack, so the former `backtrack_depth` limit of `1024` frames is subsumed) are checked at every charge. When `cost` would exceed `cost_budget` the search ends with `ERR_RE_COST_BUDGET_EXCEEDED`; when `memory_bytes` would exceed `memory_budget` it ends with `ERR_RE_MEMORY_BUDGET_EXCEEDED`; if both would trigger at the same charge the cost error wins. `0` means **unlimited** (trusted patterns only; a `$release` lint `regex_unlimited_budget` warns). The diagnostic carries the search start, the position reached and the counters (`cost`, `memory_bytes`).
+- **RGX-RMM-11** (MUST) **Deterministic exhaustion.** The charge sequence is a pure function of `(program, haystack, search start, flags, limits)`: the same entries are updated and created in the same order on every ISA, every platform, every clone count and every cache state, so exhaustion raises the **same error at the same `(cost, position)`**. An RM search is never split between clones (RGX-CLONE-30), never depends on the lazy-DFA cache, the divergent lane accelerator or `$spec_predict`/rate limiting. The only accelerator an RM program may use is the sound prefilter as a candidate filter (RGX-LAD-03); a prefilter skip changes which start positions are attempted, so **budget exhaustion is defined for the program as compiled (prefilter as chosen at compile time)**; RGX-ASY-16 applies to every search that completes (identical result with the prefilter on or off) but NOT to the exact exhaustion point.
+- **RGX-RMM-12** (MUST) **No partial results.** On exhaustion the call returns the error and **no** span, no captures and no partial `find_iter` element; matches an iterator delivered **before** the failing search stay valid and the iterator then yields the error once and ends; `PatternSet` reports the error with the member index (RGX-RMM-19).
+- **RGX-RMM-13** (MUST) **Update and discard rules (the only ways an entry disappears).** An entry is removed only when (a) it fails to consume the current scalar, (b) it is a duplicate of a higher-priority entry (RGX-RMM-01), (c) it is dominated by a higher-priority entry of the same identity whose future language contains its own (RGX-CNT-12), or (d) the search ends. All four are exact: none changes a result. There is no heuristic eviction and no "bounded cache": pressure is handled only by the budgets of RGX-RMM-10.
+- **RGX-RMM-14** (MUST) **Tiering in `$vmem`.** The two entry buffers (current and next) live in `$vmem.$tier0_cache` while they fit `dfa_size_limit`, spill to `$vmem.$tier2_dram`; interned signatures and the sub-run stack live in `$vmem.$tier2_dram`; cold interned data MAY be demoted to `$vmem.$tier4_zram`; `$tier5_storage` is never used. Placement never changes cost or outcomes. The memory is **per search and per clone** (a clone owns its VRM; the table starts empty, so no copy-on-write is needed); freed memory is `secure_zero`ed when the haystack was marked secret.
+- **RGX-RMM-15** (MUST) **Ladder interaction.** The VRM mechanism runs in two roles: (a) **rung 8** for every program with an RM construct while `RecurrentMemory` is enabled (RGX-SUP-02); (b) **rung 5, dense mode**, for a *regular* program with the empty signature and no counting state above `dfa_counter_cap`, `instructions <= 4096`: the live set is a bit vector over `pc` (bit-parallel simulation, `O(m / 64)` words per scalar), exact and unable to exhaust a budget: its cost is at most `5 * m * (n + 1)` units, so `cost_budget >= 5 * m * (n + 1)` makes exhaustion impossible (the `rm_cost_ceiling`).
+- **RGX-RMM-16** (MUST) **ReDoS interception (regular programs only).** If a VRM run of a **regular** program (forced `Engine::RecurrentMemory`, or a rung-5 run whose cost reaches `cost_budget`) exhausts the cost budget, the engine MUST hand the same search to the **plain CDA** (RGX-CDA-01, no signature, linear time), which returns the same result; the hand-off is not an error. If the program contains an RM construct the hand-off is impossible and the result is the budget error. The hand-off is the transition `cost_threshold_tripped` of `AsyncRegexEngineFSM` (RGX-FSM-12, formerly `backtrack_threshold_tripped`).
+- **RGX-RMM-17** (MUST) **ReDoS defence summary.** (1) the default engine (the CDA) is linear and never backtracks; (2) counted repetitions do not expand (RGX-CNT-15) and nested quantifiers do not multiply states (RGX-CNT-14, RGX-CNT-30); (3) the recurrent-memory matcher needs an explicit opt-in (`RegexFlags::RecurrentMemory`; PENDING R3-RGX-24: whether it should be on by default under the default budgets); (4) every search has a cost budget and a memory budget; (5) with an empty signature it is `O(m * n)`; (6) with referenced groups it is polynomial and budget-limited; (7) hand-off to the plain CDA for regular programs; (8) pattern limits (Section 6) bound `m`; (9) cancellation (RGX-ASY-04) bounds latency.
+- **RGX-RMM-18** (MUST) **Streaming.** The VRM is naturally resumable: at a chunk end the matcher retains its live entries (the **resume state** of RGX-FSM-12), the interned signatures and the carry window; the next chunk continues the lock-step from them with **no rescan**. A match is **provisional while a live entry with higher priority than the match thread exists** (RGX-FSM-14) and, for back-references and look-ahead, while an entry consulted the end of the available data (flag `touched_eoi`); a back-reference program with unbounded `max_len` follows the cut rule of RGX-ASY-10. The cost counters accumulate across chunks of one search, so the exhaustion point of a stream is independent of the chunk partition (partition invariance, RGX-FSM-13, holds for RM streams, including the error).
+- **RGX-RMM-19** (MUST) **`PatternSet` / `RegexSet`.** FSA members are matched by the combined DFA; each RM member runs the matcher separately per haystack with its own VRM and its own budgets; one member exhausting a budget fails the whole call with the member index in the diagnostic (RGX-LIM-09 style), and results of FSA members are not reported partially.
+- **RGX-RMM-20** (MUST) **Parallel-safety.** An RM program is **never chunk-split** by the clone planner unless it is `rm_poly` and `cost_budget >= rm_cost_ceiling` for every sub-search (so that no chunk-local search can exhaust a budget that the sequential run would not); otherwise it runs whole-haystack on one clone and may only be parallelised **across haystacks** (RGX-CLONE-31). See Section 13.
+- **RGX-RMM-21** (MUST) **Conditionals (Python dialect).** A conditional `(?(g)yes|no)` is an RM instruction whose identity includes group `g` in `R`; it costs one work unit like any branch; see Section 14 (RGX-PYC-24).
+- **RGX-RMM-22** (MUST) **Static facts.** The compile stage computes `rm_ref_groups`, `rm_poly`, `rm_cost_ceiling = 5 * m` per haystack byte (the factor of RGX-RMM-15), `has_rm_construct`; `engine_in_use()` reports `RecurrentMemory` (rung 8) or `RecurrentMemoryDense` (rung 5).
+
+### 7.10.1 Alias table (earlier names -> current names)
+
+Earlier citations stay valid through this table; the old spelling is accepted as a deprecated alias wherever a name is parsed.
+
+| Earlier name | Current name |
+| :-- | :-- |
+| `RGX-BKT-01` | `RGX-RMM-01` (definition) |
+| `RGX-BKT-02` | `RGX-RMM-02` |
+| `RGX-BKT-03` (visited bitset) | `RGX-RMM-05` (bound on the VRM) and `RGX-RMM-15` (dense mode) |
+| `RGX-BKT-04` (atomic and possessive) | `RGX-RMM-07` |
+| `RGX-BKT-05` (look-around) | `RGX-RMM-08` |
+| `RGX-BKT-06` (budget) | `RGX-RMM-09`, `RGX-RMM-10`, `RGX-RMM-11` |
+| `RGX-BKT-07` (never implicit) | `RGX-RMM-17` item (3), `RGX-SUP-02` |
+| `RGX-BKT-08` (accelerator) | `RGX-RMM-15` |
+| `RGX-BKT-09` (ReDoS interception) | `RGX-RMM-16` |
+| `RGX-BKT-10` (defence summary) | `RGX-RMM-17` |
+| status tag `BT`; mode `BT` in vectors | status tag `RM`; mode `RM` |
+| `RegexFlags::Backtrack`, `Engine::Backtrack`, engine flag `BACKTRACK_BOUNDED` | `RegexFlags::RecurrentMemory`, `Engine::RecurrentMemory` (the old names are deprecated aliases) |
+| `RegexOptions.backtrack_steps`, `RegexLimits.step_budget` | `cost_budget` |
+| `RegexOptions.backtrack_depth` (default `1024`) | `memory_budget` (default 64 MiB; the VRM and the sub-run stack are charged against it) |
+| `ERR_RE_STEP_BUDGET_EXCEEDED` (`E14213`), `ERR_RGX_STEP_BUDGET_EXCEEDED` (`E9291`) | `ERR_RE_COST_BUDGET_EXCEEDED` (`E14213`), `ERR_RGX_COST_BUDGET_EXCEEDED` (`E9291`); same codes |
+| `ERR_RE_BACKREF_DEPTH_EXCEEDED` (`E14204`), ordinal `ERR_RE_005` | `ERR_RE_MEMORY_BUDGET_EXCEEDED` (`E14204`); same code (redefined: VRM, interned data and stack bytes) |
+| ladder states `$state_rladder_backtrack_acc` / `_backtrack_bt` | `$state_rladder_rm_acc` / `$state_rladder_rm_full` |
+| event `backtrack_threshold_tripped`, field `backtrack_count` | `cost_threshold_tripped`, `cost_units` |
 
 ## 7.11 Strategy ladder
 
-- **RGX-LAD-01** (MUST) **Equivalence.** For one program, one haystack and one search start, every strategy (rung) that can answer returns the same value (span, captures, or error-free absence) as the PikeVM; selection changes only cost.
+- **RGX-LAD-01** (MUST) **Equivalence.** For one program, one haystack and one search start, every strategy (rung) that can answer returns the same value (span, captures, or error-free absence) as the PikeVM oracle; selection changes only cost.
 - **RGX-LAD-02** (MUST) **Rungs** (cheapest correct first; an operation tries rungs in this order and a rung that declines or fails hands over to the next):
 
 | Rung | Engine | Eligible when | Declines / fails when |
 | :-: | :-- | :-- | :-- |
 | 1 | literal / `memmem` / Teddy / Aho-Corasick | whole pattern is a literal or an alternation of at most 64 literals; no captures beyond group 0 | never fails |
 | 2 | prefilter + verify | a sound prefix set or skip-ahead literal exists (RGX-PRE-05) | prefilter disabled by RGX-PRE-09; no sound set |
-| 3 | one-pass DFA | anchored search, captures requested, program one-pass | not one-pass |
-| 4 | lazy DFA forward + reverse DFA | regular program; span only, or span before captures | `Quit` (Unicode `\b`), thrash (RGX-DFA-17), `Engine::Dfa` with no fallback |
-| 5 | bounded backtracker (accelerator) | `instructions * (n + 1) <= 262 144` bits, no back-reference | bitset too large |
-| 6 | PikeVM | always for regular programs | never fails |
-| 8 | bounded backtracker (BT constructs) | the program has a BT construct and `Backtrack` is on | `ERR_RE_STEP_BUDGET_EXCEEDED`, `ERR_RE_BACKREF_DEPTH_EXCEEDED` |
+| 3 | one-pass automaton (capped, RGX-CDA-19) | anchored search, captures requested, program one-pass within the state cap | not one-pass or cap exceeded |
+| 4 | capped lazy DFA forward + reverse CDA (optional accelerator, RGX-CDA-19) | regular program; span only, or span before captures | `Quit` (Unicode `\b`), the state cap of RGX-CDA-19 exceeded (accelerator permanently disabled), a counting state with bound above `dfa_counter_cap` (RGX-CNT-20), `Engine::Dfa` with no fallback |
+| 5 | CDA dense mode (bit-parallel, RGX-RMM-15, RGX-CDA-22) | regular program, empty signature, no counting state above `dfa_counter_cap`, `instructions <= 4096` | program too large or counting state too wide |
+| 6 | **CDA** (the default linear engine, RGX-CDA-22) | always for regular programs | never fails |
+| 8 | recurrent-memory matcher (RM constructs) | the program has a RM construct and `RecurrentMemory` is on | `ERR_RE_COST_BUDGET_EXCEEDED`, `ERR_RE_MEMORY_BUDGET_EXCEEDED` |
 
-  The **divergent D-FSA** (SIME/MIME) is not a rung: it is an **accelerator** that replaces the scan loop of rungs 3-6 over the divergence window of class-run states (Section 7.12); its decline or failure falls back to the same rung's scalar loop. (The numbering `7` of the engine document's table is retired.) A program with a BT construct skips rungs 3-6 entirely (RGX-LAD-03).
-- **RGX-LAD-03** (MUST) Only regular programs enter rungs 1-6 (RGX-SUP-07). A BT program goes to rung 8, optionally with rung 2 as an absence test or candidate filter if the prefilter is sound over its BT constructs (look-around bodies and back-references contribute nothing, RGX-PRE-02).
+  The **lane form of the CDA** (SIME/MIME fork groups, Section 7.12 and RGX-CDA-14) is the execution form of rungs 5 and 6, not a separate rung; its decline or failure falls back to the same rung's scalar loop. (The numbering `7` of the engine document's table is retired.) A program with a RM construct skips rungs 3-6 entirely (RGX-LAD-03).
+- **RGX-LAD-03** (MUST) Only regular programs enter rungs 1-6 (RGX-SUP-07). A RM program goes to rung 8, optionally with rung 2 as an absence test or candidate filter if the prefilter is sound over its RM constructs (look-around bodies and back-references contribute nothing, RGX-PRE-02).
 - **RGX-LAD-04** (MUST) A DFA `Quit` hands the **same search** (not a restart of the call) to rung 5 or 6; matches already determined are not recomputed.
-- **RGX-LAD-05** (MUST) Per-operation preference: `is_match`, `find`, `shortest_match` use rungs 1, 2, 4, then 5/6; `search`/`captures` use rungs 3 (if one-pass and anchored), else 4 to find `[start, end)` then 3/5/6 on that span; `PatternSet` uses a multi-pattern DFA (rung 4) with per-pattern PikeVM only for spans; a forced `Engine` (`Dfa`, `PikeVm`, `OnePass`, `Backtrack`) tries only that engine.
-- **RGX-LAD-06** (MUST) Capture resolution runs on the span `[start, end]` already found: the one-pass DFA if anchored and one-pass, else the bounded backtracker (rung 5), else the PikeVM; it is `O(m * (end - start))`.
-- **RGX-LAD-07** (MUST) The decision (static part: eligibility of rungs 1-3 and 8, one-pass flag, prefilter set) is computed at compile time and cached in the program; the dynamic part (haystack length against the bitset bound, thrash, quit) is evaluated per search. `engine_in_use()` reports the rung that produced the last answer.
-- **RGX-LAD-08** (MUST) A rung's failure never changes the answer of an earlier success; rungs are tried per search, and per-operation state (cache clear counters, step budget) is reset at the start of each search.
+- **RGX-LAD-05** (MUST) Per-operation preference: `is_match`, `find`, `shortest_match` use rungs 1, 2, 4, then 5/6; `search`/`captures` use rungs 3 (if one-pass and anchored), else 4 to find `[start, end)` then 3/5/6 on that span; `PatternSet` uses a multi-pattern DFA (rung 4) with per-pattern PikeVM only for spans; a forced `Engine` (`Dfa`, `Cda` (test alias `PikeVm`, the oracle), `OnePass`, `RecurrentMemory`) tries only that engine.
+- **RGX-LAD-06** (MUST) Capture resolution runs on the span `[start, end]` already found: the one-pass DFA if anchored and one-pass, else the recurrent-memory matcher (rung 5), else the PikeVM; it is `O(m * (end - start))`.
+- **RGX-LAD-07** (MUST) The decision (static part: eligibility of rungs 1-3 and 8, one-pass flag, prefilter set) is computed at compile time and cached in the program; the dynamic part (program size against the dense-mode bound, thrash, quit) is evaluated per search. `engine_in_use()` reports the rung that produced the last answer.
+- **RGX-LAD-08** (MUST) A rung's failure never changes the answer of an earlier success; rungs are tried per search, and per-operation state (cache clear counters, cost and memory counters of the recurrent memory) is reset at the start of each search.
 
 ## 7.12 Divergent D-FSA (SIME / MIME)
 
 This section constrains the engine of chapters 2-9 and 20 of [`regex-parser-engine.md`](../engines/regex-parser-engine.md).
 
 - **RGX-DIV-01** (MUST) **`is_div` classification.** Every `Repeat` node whose `max > min` (or `max = infinity`) is `is_div = true`; every other node is `is_div = false` (a counted repetition with `min == max` is a fixed sequence). The flag is computed in the analysis stage (RGX-AST-04) and stored in the state record `$state_regex_node`.
-- **RGX-DIV-02** (MUST) **Eligibility of the fork wavefront.** The fork/lane execution of engine chapter 4 applies to a divergent state only when its body is a **single-token class** (one scalar class in text mode, one byte class in byte mode), because a fork is a *token count* `i` of the maximal run. Other divergent nodes (groups, alternations, nested quantifiers) are executed by the NFA-based rungs and keep `is_div` only for classification and telemetry (R3-RGX-15). Back-references, look-around, atomic and possessive nodes are never eligible.
-- **RGX-DIV-03** (MUST) **Run and window.** At a divergent state `s_j` with bounds `(min, max)` the greedy run is `n = min(maximal contiguous tokens in the class, max)`; if `n < min` the state fails immediately. The fork count is `k = min(n - min + 1, MAX_PARALLEL_LANES)` with `MAX_PARALLEL_LANES = 64`; fork `i` consumes `n - i` tokens (greedy) and leaves `i` tokens for the downstream.
-- **RGX-DIV-04** (MUST) **Lazy order.** For a lazy divergent state the fork `i` consumes `min + i` tokens and the priority order is ascending in `i` (fewest tokens first); the first window therefore covers the **smallest** counts `min .. min + k - 1`, and later tiers cover the next `k` counts upward (engine 9.2: "`Fork_(k-1)` is promoted to priority 0" describes the reversal of the greedy numbering; the windows are not the same sets of counts). `U` swaps the roles lexically.
-- **RGX-DIV-05** (MUST) **Coverage.** The union of the windows of the primary evaluation and of all tail-subgraph tiers MUST cover every count in `[min, n]` before the state may report failure: tier `t` (`t = 0` primary) covers `k` counts; `ceil((n - min + 1) / k)` tiers are needed; `MATCH_FAILED` is reachable from the divergent engine only after all tiers have been exhausted or cancelled by an accepted higher-priority fork (RGX-FSM-05). A window truncated by `MAX_PARALLEL_LANES` that is never continued is a bug.
+- **RGX-DIV-02** (MUST) **Eligibility of the lane form.** The interval and bit-set fork forms of RGX-CDA-10 (the lane execution of engine chapter 4) apply to a divergent state whose body is a **single-token class** or of fixed width; other bodies use the list form (RGX-CDA-09 class C). The following text of this rule is kept for the single-token case: the fork/lane execution applies only when its body is a **single-token class** (one scalar class in text mode, one byte class in byte mode), because a fork is a *token count* `i` of the maximal run. Other divergent nodes (groups, alternations, nested quantifiers) are executed by the NFA-based rungs and keep `is_div` only for classification and telemetry (R3-RGX-15). Back-references, look-around, atomic and possessive nodes are never eligible.
+- **RGX-DIV-03** (MUST) **Run and exits.** At a divergent state `s_j` with bounds `(min, max)` the greedy run is `n = min(maximal contiguous tokens in the class, max)`; if `n < min` the state fails immediately. The exits are the counters `c` in `[min, n]`, `k = n - min + 1` of them, held as **fork groups** of at most 64 counters (RGX-CDA-10) and advanced in **one pass** in lock-step (RGX-CDA-14). *Superseded text:* the former fork **windows** of `MAX_PARALLEL_LANES = 64` counts and `k = min(n - min + 1, 64)` are replaced by RGX-CDA-14/15 (alias table 7.15.7).
+- **RGX-DIV-04** (MUST) **Lazy order.** For a lazy divergent state the exits are ordered **ascending** in the counter (fewest tokens first) and the rank order is reversed (RGX-CDA-14); there are no later windows or tiers (RGX-CDA-15). `U` swaps the roles lexically.
+- **RGX-DIV-05** (MUST) **Coverage.** Every counter value in `[min, n]` is a live exit fork from the state transition until it is flushed (RGX-CDA-FLUSH-01) or the search ends; `MATCH_FAILED` is reachable from a divergent state only after **all** its forks have been flushed. There are no tiers: the former `ceil((n - min + 1) / k)` tier loop is replaced by the single pass of RGX-CDA-15.
 - **RGX-DIV-06** (MUST) **Priority.** Every fork carries a rank in the total order of RGX-SEM-02: `(priority of this state's choice, priority of the downstream path)` compared lexicographically; nested divergent states concatenate their indices lexicographically; ranks are unique per fork (no ties).
 - **RGX-DIV-07** (MUST) **Winner.** The winner is the **highest-priority fork that reaches `$state_accept`**; `argmax matched_count` (engine 9) coincides with it only for a single greedy divergent state. Early termination: when the highest-priority outstanding fork accepts, all lower-ranked forks and queued tier FSAs are cancelled; a fork may be cancelled only if a higher-ranked fork has already accepted or failed to a rank that dominates it.
 - **RGX-DIV-08** (MUST) **Arbitration cell.** Proposals `(rank, end)` are packed `best = (rank << 40) | end` and published by a `fetch_min`-class compare-and-swap; `end` is relative to the window start and MUST fit `40` bits (a window is at most `2^40 - 1` bytes; larger scans split the window, RGX-ASY-07); `rank` MUST fit `24` bits (at most `2^24` ranked forks per window, otherwise the tier loop of RGX-DIV-05 provides the remainder); the cell is the single synchronous gate of a scan (RGX-ASY-02).
 - **RGX-DIV-09** (MUST) **Captures** are written once, by the winner only, after arbitration (RGX-CAP-10); losing forks have private scratch.
-- **RGX-DIV-10** (MUST) **Tail-subgraph fallback.** A tier FSA is instantiated for the sub-program from `s_j` to the accepting state only (the preamble `s_0 .. s_(j-1)` is already committed and is not re-run); it explores the next window of counts; it re-uses the allocation of tier 1 for later tiers (engine 5.2).
-- **RGX-DIV-11** (MUST) **Persistence.** `persistancedepth` counts consecutive targets that did **not** need the fallback; when it reaches the threshold the tail FSA allocation is released (`dealloc`) and the counter resets; any target that needs the fallback resets the counter to `0` and keeps the instance. The setting never affects results.
+- **RGX-DIV-10** (MUST) **Tail-subgraph fallback (retired).** The tier FSA and the tail-subgraph instances are replaced by the fork groups of RGX-CDA-15; the tail-subgraph descriptor of engine 3.3 is retained only as a documented alias of the fork slice of a divergent state.
+- **RGX-DIV-11** (MUST) **Persistence (retired).** `persistancedepth` and the dealloc of the tail FSA no longer exist as behaviour (there is no tail FSA); the setting is accepted and ignored (`persistancedepth` is a no-op) and never affects results; the release of a divergent state's fork memory is governed by RGX-CDA-FLUSH-02.
 - **RGX-DIV-12** (MUST) **Pipelining.** Reassigning a freed stage `s_i` to the next candidate target (engine chapter 6) MUST NOT change the result for any target: stages hold only the per-target cursor and the fork set; no stage shares mutable state with another.
 - **RGX-DIV-13** (MUST) **Determinism of SIME and MIME.** Both models produce bit-identical results; only the computing agent of each fork differs. A fork's evaluation is a pure function of `(state record, token run, downstream program)`.
 - **RGX-DIV-14** (MUST) **Memo cache.** `memo_cache` (hash table) and `vector_store` (fingerprint lanes) are an optimization of the *class-run predicate* of one state: a hit means "this exact token run was verified to satisfy this state's class at this state". Rules: (a) the key contains the state id and the run **length**; (b) the value is a pure function of the run content, never of context (position, assertions, flags, downstream); (c) entries are invalidated whenever the program contains a back-reference or look-around and never cross a `CompiledRegex`; (d) the fingerprint is seeded per process; (e) `recmemdep` bounds the number of entries (LRU), `comemsz` bounds the bytes of the memo storage in `$vmem.$tier0_cache`; neither bounds the lazy-DFA cache (that is `dfa_size_limit`, RGX-LIM-06); (f) a hit MUST NOT change any result: in debug builds a `1/1024` sample of hits is re-verified and a mismatch is an internal fault; exactness of the 64-bit fingerprint for adversarial input is an open question (PENDING R3-RGX-09).
@@ -836,11 +889,158 @@ This section constrains the engine of chapters 2-9 and 20 of [`regex-parser-engi
 
 - **RGX-LAD-09** (MUST) `PatternSet` reports the **set of pattern ids that match somewhere** (ascending), not positions; membership of pattern `i` equals `Pattern::is_match` of member `i`; compilation fails for the whole set if any member fails (RGX-LIM-09); the combined DFA identifies a state by the set of NFA states of all members; minimization (RGX-DFA-19) may be applied to the eager form.
 
+## 7.14 Counting divergent states and the volatile recurrent memory (VRM)
+
+This section is the normative account of **counted repetition** and of the memory that makes it, and the RM constructs of Section 7.10, cheap. It replaces the earlier "expand `e{m,n}` into `n` copies" construction (RGX-NFA-07 as originally written) and every rule that was derived from it (the repetition bound of `1000`, the size charge of RGX-LIM-05). Rule ids `RGX-CNT-nn`.
+
+> **PENDING CONVENTION (R3-RGX-26)**: syntax of large bounds. The owner wrote `a{100,000}` for "one hundred thousand". In regex syntax `{100,000}` reads as `min = 100, max = 0`. Interpretation adopted: counted bounds are written `{100000}` or with the Vetra numeric digit separator `{100_000}` (RGX-CNT-05), and `{m,n}` keeps the meaning `min,max`; `{100,000}` is therefore `min 100, max 0` and an error (`min > max`). Owner to confirm whether the comma form should be accepted as a thousands separator instead.
+
+- **RGX-CNT-01** (MUST) **One state, not `n` copies.** A repetition node `Repeat(e, m, n, mode)` of any kind (`e{m,n}`, `e{m}`, `e{m,}`, `e?`, `e*`, `e+`) is lowered to **one** counting state `S_j` (instruction `CountLoop{body, m, n, mode, counter_slot}`) whose body is the single automaton of `e`; the program size is `O(|pattern|)` independent of `m` and `n` (RGX-CNT-15). `S_j` is a **divergent state** (`is_div = true`, RGX-DIV-01) whenever `n > m`; for `n == m` it is a *fixed* counting state (no divergence, the counter only gates the exit). Degenerate cases: `e{1}` is `e`; `e{0}` is `Empty` with its groups registered (RGX-GRM-03); `e{0,1}` and `e?` use a one-bit counter.
+- **RGX-CNT-02** (MUST) **`catch_counter` in every divergent state.** The `$struct: $state_*` of **every divergent state** (`is_div = true`) MUST declare the field `catch_counter` (width `u32`; `$state_regex_node` of the engine has it, engine 3.1). A divergent state whose struct lacks it is rejected when the machine is built. Diagnostic: `ERR_STMAC_STATE_NOT_STRUCT` (`E4001`: the state is not a conforming `$struct: $state_*`). `catch_counter` holds the number of completed matches of the body in the current activation of `S_j`; it is `0` on entry, never exceeds `n` (RGX-CNT-03) and never overflows: a bound above `u32::MAX` is rejected at compile time (`ERR_RE_QUANTIFIER_OVERFLOW`, RGX-LIM-04); the unbounded `n` is the value `0xFFFFFFFF` and the counter **saturates** (RGX-CNT-04). Non-divergent states keep the field at `0` (it is part of the common node layout, not of their behaviour).
+- **RGX-CNT-03** (MUST) **Counting semantics.** `S_j` increments `catch_counter` **once per completed match of the body** `e`. **No transition leaves `S_j`** (no exit to the continuation) **while `catch_counter < m`**. While `catch_counter < n` the state MAY run another iteration; at `catch_counter == n` it MUST exit. An exit with counter `c` is legal iff `m <= c <= n`. Captures inside `e` keep the last participating iteration (RGX-SUP-11, RGX-CAP-03).
+- **RGX-CNT-04** (MUST) **`?`, `*`, `+` and `{m,}`.** `e?` is `{0,1}`; `e*` is `{0,inf}`; `e+` is `{1,inf}`; `e{m,}` is `{m,inf}`. For an unbounded upper bound no number is described, the counter has **no upper bound**: it **saturates at `m`** (the value `m` stands for "at least `m`"; for `*` and `?`-like `m = 0` the counter is not needed and stays `0`), because for `c >= m` the future of the state does not depend on `c` (capacity is unlimited). Hence an unbounded repetition needs at most `m + 1` distinct counter values and `*`/`+` need one.
+- **RGX-CNT-05** (MUST) **Syntax of bounds.** A counted bound is `{n}`, `{m,n}`, `{m,}` or (default dialect only) `{,n}`-free (`{,n}` is a literal, RGX-LEX-06); each number is a decimal literal of at most 10 digits that MAY use the Vetra digit separator `_` between digits (`{100_000}`, `{1_000_000,2_000_000}`); a leading, trailing or doubled `_` is `ERR_RE_PATTERN_SYNTAX_ERROR` at the offending `_`; `{m,n}` keeps the meaning minimum `m`, maximum `n`, so `m > n` is `ERR_RE_PATTERN_SYNTAX_ERROR` at the `{`. The Python dialect does not accept `_` (RGX-PYC-18). See PENDING R3-RGX-26.
+- **RGX-CNT-06** (MUST) **Greedy: consume first, diverge at the transition.** A greedy `S_j` consumes iterations of the body until it cannot continue or `catch_counter == n`. **The state transition out of `S_j` (the divergence) does not begin before that**: while the state is accumulating there is exactly one activation, never one thread per iteration count. For a single-token body the accumulation is the **run** of RGX-DIV-03 (`run = min(maximal contiguous tokens in the class, n)`) and costs one table step per token with no thread creation.
+- **RGX-CNT-07** (MUST) **The `k` exits.** At the state transition the possible exits are the counter values `c` in `[m, reached]`, `k = reached - m + 1` of them (`reached` is the final counter), each exit being a **different continuation start position** (the position after `c` iterations). They become **`k` divergent continuation states** that replace backtracking: instead of trying the exits one after the other and re-reading input, all `k` continuations are evaluated as forks of the same step (lanes of the divergent engine, RGX-DIV-03..05, or lock-step threads of the VRM, RGX-CNT-09). The priority order of the continuations is **greedy: higher counter first** (`c = reached` down to `m`); `U`/lazy swaps it (RGX-FLG-08).
+- **RGX-CNT-08** (MUST) **Lazy, possessive, atomic.** A **lazy** `S_j` exits as early as legal: the exits are ordered **ascending** (`c = m` first); the state iterates only when the continuation fails; the VRM run entry has `dir = asc`. A **possessive** quantifier and an **atomic** group collapse the `k` exits to **one** (the highest-priority exit, `c = reached` for a greedy body) and start **no divergence** (RGX-RMM-07). The leftmost-first priority of the `k` continuations among themselves and relative to the other threads is the list order of RGX-PIK-01 and RGX-SEM-02; the results equal those of the expansion semantics for every `m`, `n` small enough to expand (RGX-CNT-32).
+- **RGX-CNT-09** (MUST) **Volatile recurrent memory (VRM).** The `k` divergent continuations, and in general **all live divergent states of a search**, are stored in the **VRM**: an ordered list of entries (RGX-CNT-10) that is **volatile** (exists only during the search), **updated at every match step** (a double-buffered list, as the PikeVM's `current`/`next`), **very short and precise** (only live entries; counter *ranges*, not one entry per counter value), and bounded by the cost and memory budget (RGX-RMM-10). It is the single structure used by the counting states and by the RM constructs (RGX-RMM-01).
+- **RGX-CNT-10** (MUST) **Entry layout.** An entry is `$struct: $vrm_entry` with the fields `pc: u32`, `pos: u64` (position of the first exit or of the resume), `c_lo: u32`, `c_hi: u32` (the **counter range** `[c_lo, c_hi]`), `dir: u8` (`0` descending = greedy, `1` ascending = lazy), `stride: u8` (bytes per token when the body has a uniform UTF-8/byte width, else `0`), `run_end: u64` (end of the run for run entries), `sig: u32` (interned signature, RGX-RMM-04), `verdicts: u32` (bit set, RGX-RMM-08) and `rank: u32` (priority); an entry is 48 bytes. A nested counting state adds one `(c_lo, c_hi)` pair per enclosing counting state that is active at `pc` (RGX-CNT-14).
+- **RGX-CNT-11** (MUST) **Run entries are O(1).** For a body that is a **single-token class** of uniform byte width `w` (ASCII classes, byte mode, classes whose scalars all have one UTF-8 length) the `k` exit positions form an **arithmetic progression**: exit `c` is at `pos0 + c * w`; the entry stores `(c_lo = m, c_hi = reached, pos = first exit position, stride = w)` = **`O(1)` words regardless of `k`**. For a single-token class with scalars of different byte widths the entry stores `(c_lo, c_hi, pos of the first exit, run_end)` and **derives the exit positions by scanning the run's scalar boundaries on demand** (forward or backward from `run_end`, at most `k` scalars, never stored). The unanchored start threads (RGX-NFA-08) are ordinary entries and join a run when their counters are consecutive (the start of a thread in the run is `pos - c * w`).
+- **RGX-CNT-12** (MUST) **Variable-width bodies: ordered, compressed, dominance-pruned.** When the body has no uniform width or is itself ambiguous, the VRM keeps one **entry per distinct `(pc, position, counter value, signature)` identity in priority order** with three **exact** reductions: (a) **run-length compression**: a run of entries that are **adjacent in priority order**, have the same `(pc, position, signature)` and **consecutive counter values** is stored as one entry with a range (a lossless re-encoding of the list); (b) **dominance**: for counters `c_P <= c_Q`, both `>= m`, at the same `(pc, position, signature)`, the future language of `c_P` contains that of `c_Q` (more iterations remain possible), so if `P` has higher priority than `Q` then `Q` is dropped (a lower counter ahead in priority subsumes every higher counter behind it); for an unbounded `n` all counters `>= m` are identical (RGX-CNT-04) and the first writer wins; (c) **first writer wins** for identical identities (RGX-RMM-01). No reduction changes a result.
+- **RGX-CNT-13** (MUST) **Exits are materialised at the transition.** Exit continuations are **not created while `S_j` accumulates**. For the lane accelerator (SIME/MIME) they are the `k` lanes of RGX-DIV-03 started once the run has ended (windowed by `MAX_PARALLEL_LANES = 64`, RGX-DIV-05). In the lock-step realisation (PikeVM/VRM) the continuation for exit `c` is added to the list **at the input position of that exit as the scan reaches it**, with lower priority than the loop thread (greedy) or higher (lazy), and continuations that reach the same `pc` with the same signature are merged by first-writer-wins, so at most `O(m)` continuation entries are alive at once, never `k`.
+- **RGX-CNT-14** (MUST) **Nested repetition: states are syntax nodes.** The number of automaton states is the **number of syntax nodes** of the pattern, never a product of bounds: `(a{1000}){1000}` has two counting states. The counter of an **inner** counting state is **re-initialised to `0` at every iteration of the outer one**; an entry inside the inner body carries the pair `(c_outer, c_inner)` as **counter ranges** (RGX-CNT-10), never one entry per combination. For counter-deterministic patterns (each counter value is a function of the input position, e.g. `(a{1000}){1000}`) the entry count stays at `1` per `pc`; only genuinely ambiguous nested bodies keep several ranges (RGX-CNT-18).
+- **RGX-CNT-15** (MUST) **No expansion; program size.** `CountLoop` is **one** instruction of 16 bytes plus one counter slot per counting state; the program size is independent of the bounds, `e{100000}` and `e{4294967295}` cost the same as `e{2}`. RGX-NFA-07 and RGX-LIM-05 are amended accordingly (the size of `(a{1000}){1000}` is that of `(a{2}){2}`).
+- **RGX-CNT-16** (MUST) **Nullable bodies.** If `e` can match empty, an iteration that consumes nothing increments `catch_counter` **only while `catch_counter < m`** (so `(a*){3}` can match the empty string); once `catch_counter >= m` an empty iteration is not taken (the visited rule of RGX-PIK-05 and RGX-NFA-06 applies); results equal those of the expansion semantics (RGX-CNT-32).
+- **RGX-CNT-17** (MUST) **Divergent fork descriptor.** `$state_div_fork.matched_count` is the counter value of the exit (`c`); `left_out_count` is `reached - c`. The fork descriptor keeps its fields (engine 3.2).
+- **RGX-CNT-18** (MUST) **Bounds.** Superseded by the exact bounds of RGX-CDA-06 (time `O(L)`), RGX-CDA-07 (space `O(m_cda + n_div * k)`) and RGX-CDA-FLUSH-02 (live forks only), with the fork width `k` of RGX-CDA-09; the justification given there replaces the earlier "no explosion" argument. Nested-quantifier bombs have `k <= 2` (RGX-CDA-12).
+- **RGX-CNT-19** (MUST) **Budgets and memory.** Entry updates and allocations are charged by RGX-RMM-09; a program whose live entries would exceed `memory_budget / 48` fails deterministically with `ERR_RE_MEMORY_BUDGET_EXCEEDED`, one whose work exceeds `cost_budget` with `ERR_RE_COST_BUDGET_EXCEEDED`; both are `rm`-independent: they apply to **every** program that has counting states with `A > 1` (regular programs fall back to the plain PikeVM, RGX-RMM-16, when the budget trips).
+- **RGX-CNT-20** (MUST) **Lazy DFA interplay.** Counting states with a bound above `dfa_counter_cap` (default `255`; an unbounded `n` counts as `m`) disable the lazy-DFA accelerator at compile time; every other program may use it only under the hard cap of RGX-CDA-19 (`4 * m_cda + 8` states, permanent disable, no clear and no thrash). The disable is not an error.
+- **RGX-CNT-21** (MUST) **Threads are forks.** There are no PikeVM threads with slot tables in the engine: a live non-divergent state is an entry of `N` and a live divergent state a set of forks in `V` (RGX-CDA-01, RGX-CDA-17); counters belong to the fork (RGX-CNT-10); the PikeVM of RGX-PIK-* is the **oracle** (RGX-CDA-21) and keeps its own `(pc, slots, counters)` threads for that purpose only.
+- **RGX-CNT-22** (MUST) **Limits.** `max_repeat` is no longer an expansion or DoS guard (nothing is expanded). Its **default is `4 294 967 294`** (`u32::MAX - 1`, the maximum: `0xFFFFFFFF` is the sentinel of the unbounded `n`, exactly as `MAXREPEAT` in CPython, which accepts `x{4294967294}` and raises `OverflowError` for `x{4294967295}`); a bound above that value, or one that is not a decimal number of at most 10 digits, is `ERR_RE_QUANTIFIER_OVERFLOW` at the `{` (RGX-LIM-04). A caller MAY lower `max_repeat` (a policy knob, for instance `1000` to reject pathological user patterns); the knob never affects the matching of an accepted pattern. The cost of a counting state is bounded only by the counter width and by the budgets (RGX-CNT-19).
+- **RGX-CNT-23** (MUST) **Counter transfer across chunk boundaries.** Per-search counters are never carried between searches, so the memoised-search clone model of RGX-CLONE-24 needs no transfer (each chunk-local search starts with fresh counters). Where a counter state must cross a boundary (a stream resume state, RGX-FSM-12; a speculative lane, RGX-CLONE-29) the transfer is the **affine map** `T(c) = clamp(c + delta)` or `reset` or `fail`, which is **closed under composition and associative**: a chunk lying wholly inside the run of a single-token body whose tokens all belong to the class contributes `delta = number of tokens` (one counter range shifted by `delta`, clipped to `[m, n]`), a chunk containing a non-member token contributes `fail` (or `reset` for the activation that restarts after it); counter *sets* compose by composing the maps range-wise. Hence a counter set crosses `p` chunks in `O(p)` composed maps (parallel prefix) and the result equals the sequential counter.
+- **RGX-CNT-24** (MUST) **Python dialect.** In `Dialect::PythonRe` the largest finite repetition bound is `MAXREPEAT - 1 = 2^32 - 2` exactly as in CPython (natural: RGX-CNT-22); the earlier deviation "expansion beyond `size_limit`" (RGX-PYC-18) no longer exists.
+- **RGX-CNT-25** (MUST) **Equivalence with expansion.** For every pattern whose counted bounds are small enough to expand (`n <= 64`), the results (spans, captures, order) of the counting construction equal those of the expansion `e{m,n}` = `m` copies followed by `n - m` nested optionals (the semantics of RGX-SEM-02); this is the test oracle of RGX-TST-26.
+- **RGX-CNT-26** (MUST) **Worked bounds.** `a{100000}` on `"a" * 100000` is one counting state, one run entry `(c_lo = 100000, c_hi = 100000)`, `100000` table steps and no thread creation; `(a|b){5,100000}c` over `"ab" * 40000 + "c"` is one counting state with ambiguity width `A = 1` (alternation of single tokens is a class `[ab]`: the simplifier S-rules make it a single-token body, RGX-AST-*), `80001` steps; `(a{1000}){1000}` is two counting states and one entry per `pc`; `(a+)+$` over `"a" * N + "!"` is `A = 1` and `O(N)` steps.
+- **RGX-CNT-27** (MUST) **Exit-failure sets.** When the continuation after `S_j` fails for the highest-priority exit and succeeds for a lower one, the matcher reports the highest-priority exit that **succeeds** (e.g. `a{2,5}b` over `"aaab"` exits at `c = 3`; `(?:a{2,5})a{2}b` over `"aaaaab"` tries exits `5, 4, 3` and succeeds with `c = 3`); the failing exits never leave a trace in the result. The VRM realises this without re-reading input because all continuations advance together.
+- **RGX-CNT-28** (MUST) **Two divergent states in sequence.** Consecutive counting states `a{2,4}a{2,4}` produce continuation entries whose counter ranges are re-initialised at the second state; the number of live entries stays `O(P)` (RGX-CNT-18).
+- **RGX-CNT-29** (MUST) **Capture slots.** A counted group keeps **one** set of capture slots for all iterations (RGX-SUP-11); with the VRM the slots belong to the entry and the last completed iteration wins; the slots of an entry that spans a counter range are those of its highest-priority member.
+- **RGX-CNT-30** (MUST) **Nested quantifier bombs.** The ReDoS corpus (RGX-TST-21) is processed in `O(m * n)` units by construction: `(a+)+` is two counting states of `{1,inf}` with saturated counters, the inner run is one run entry, the outer entry is `A = 1`; no step re-reads input. The exponential time of backtrackers on these patterns has no counterpart here.
+- **RGX-CNT-31** (MUST) **Static facts.** The analysis stage adds `counting_states` (count), `max_counter_bound` (largest finite bound), `unbounded_counting` (bool), `counter_deterministic` (bool: every counting state has a single-token body and its counter is a function of the position) and `ambiguity_width` (compile-time upper bound `A`) to the facts of RGX-AST-04; the ladder reads them (RGX-CNT-20).
+- **RGX-CNT-32** (MUST) **Determinism.** The VRM is a pure function of `(program, haystack, search start, flags, limits)`; compression, dominance and first-writer-wins are exact; the same entries exist on every ISA and clone count (RGX-ASY-06, RGX-RMM-11).
+- **RGX-CNT-33** (MUST) **Streams.** The VRM entries (with their counter ranges) are part of the resume state of RGX-FSM-12(a); memory stays `O(E + window)` regardless of stream length.
+- **RGX-CNT-34** (MUST) **Diagnostics.** A counted bound above `u32::MAX`: `ERR_RE_QUANTIFIER_OVERFLOW`; `m > n`, malformed separator: `ERR_RE_PATTERN_SYNTAX_ERROR`; a divergent state without `catch_counter`: `ERR_STMAC_STATE_NOT_STRUCT`; budget exhaustion: `ERR_RE_COST_BUDGET_EXCEEDED`, `ERR_RE_MEMORY_BUDGET_EXCEEDED`.
+
+## 7.15 The counting divergent automaton (CDA): the default engine core
+
+This section is the normative statement of the **engine core** after the owner redesign: *the number of states is proportional to the pattern, the time to parse a target is `O(len(target))` and the space is `O(n(div_states) * k)` for `n(div_states)` divergent states that each advance `k` forks in parallel instead of backtracking*. It **unifies** Section 7.14 (counting states and the volatile recurrent memory), the recurrent-memory matcher of Section 7.10 and the divergent engine of Section 7.12, and **supersedes** the lazy DFA as a general engine, the PikeVM as an engine, and the fork windows and tiers of RGX-DIV-03..05. Rule ids `RGX-CDA-nn`; the alias table is Section 7.15.1.
+
+> **PENDING CONVENTION (R3-RGX-31)**: the choice made for the lazy DFA (item (1) of the owner message): it is **kept only as an optional accelerator with a hard state cap proportional to the pattern** (RGX-CDA-19) rather than removed from the ladder. Justification: the cap makes the memory `O(m)` and the "no exponential states" promise literal, while the accelerator keeps the table-driven speed on the (very common) patterns whose subset automaton is small. Owner to confirm "capped accelerator" versus "removed".
+
+> **PENDING CONVENTION (R3-RGX-32)**: `k_max` (default `64` fork groups, i.e. `4096` counters per divergent state, RGX-CDA-11) and the capture scheme of RGX-CDA-20 (default **Trace**, with the `Slots` alternative) are engineering choices pending owner confirmation.
+
+### 7.15.1 Definition, states, forks
+
+- **RGX-CDA-01** (MUST) **The CDA.** The **counting divergent automaton** is the engine core of every search over a regular program and, with the extended fork identity of RGX-RMM-01, over an RM program. It consists of the compiled program (one state per AST node, RGX-CDA-02), the **non-divergent state set** `N` (the live non-divergent states at the current input position, a set with priority order, first-writer-wins, `|N| <= m_nd`) and the **volatile recurrent memory** `V` (RGX-CNT-09): the live **forks** of all divergent states. It reads the input **once, left to right**, advancing `N` and `V` together one scalar (one byte in byte mode) at a time. It has **no backtracking, no subset construction on the default path, no per-count copies of a repetition body and no per-history states.**
+- **RGX-CDA-02** (MUST) **States proportional to the pattern.** The program has **one state per AST node or instruction** and `m_cda <= 2 * |AST| + c0` states in total (`c0` = the start/accept/anchor bookkeeping states, a constant of the construction). Each repetition `X{m,n}`, `X+`, `X*`, `X?` is **one** divergent state `S_j` (RGX-CNT-01); a class, a literal or a UTF-8 automaton contributes its fixed number of states (RGX-UTF-*); `m_nd` is the number of non-divergent states and `n_div` the number of divergent states of the program; both are known at compile time and `m_cda = m_nd + n_div`.
+- **RGX-CDA-03** (MUST) **Divergent state struct.** The `$struct: $state_*` of every divergent state contains at least: `state_id: u32`, `is_div: bool`, `catch_counter: u32` (mandatory, RGX-CNT-02), `min_quantifier: u32`, `max_quantifier: u32` (`0xFFFFFFFF` = unbounded), `k_static: u32` (RGX-CDA-09), `fork_form: u8` (`0` interval, `1` bit set, `2` list, RGX-CDA-10), `mode: u8` (greedy, lazy, possessive), `fork_base: u32` (index of the state's slice of `V`) and `next_state_ids`. One struct per state (E4001, RGX-FSM-01). A state without `catch_counter` is `ERR_STMAC_STATE_NOT_STRUCT`.
+- **RGX-CDA-04** (MUST) **Fork.** A **fork** of a divergent state is the tuple `(counter or counter set, offset, rank, delta, sig, verdict)`: the counter value (or a compressed range/bit set of counter values, RGX-CDA-10); the **input offset** of its exit (derived, not stored, for interval forks, RGX-CNT-11); its **priority rank** (a total-order key, RGX-DIV-06; the list order of `V`); the **minimal capture delta** (RGX-CDA-20); the interned **signature** (back-reference identity, RGX-RMM-04) and the look-around **verdict** bits (RGX-RMM-08). Only live forks exist; a fork dies when its continuation fails to consume the current scalar.
+
+### 7.15.2 Time, space and what is a constant
+
+- **RGX-CDA-05** (MUST) **One read per byte, bounded work.** For every input scalar the CDA performs exactly the operations of the table below. Let `m_nd` be the number of **live** non-divergent states, `n_div` the number of divergent states and `k` the **fork width**: the number of fork groups a divergent state holds (RGX-CDA-09); `k <= k_max`.
+
+| Operation per input scalar | Cost (words touched) | Bound |
+| :-- | :-: | :-- |
+| decode the scalar / read the byte; map to its byte class (RGX-BCP-*) | `O(1)` | constant |
+| advance each live non-divergent state over the class (sparse set, first writer wins) | `O(m_nd)` | `m_nd <= m_cda` |
+| advance each divergent state's `catch_counter`/run (`k` forks in one lock-step vector step) | `O(n_div * k)` | `k <= k_max` |
+| spawn exit forks at a state transition (RGX-CDA-14) | `O(k)` per transition, amortised into the previous line | `<= k_max` |
+| arbitration of the accepting fork (rank compare, `fetch_min`) | `O(1)` | constant |
+| prefilter skip when `N` and `V` are empty (RGX-CDA-18) | `O(1)` amortised per byte skipped (SIMD) | constant |
+| capture bookkeeping on `Save` (RGX-CDA-20) | `O(1)` per `Save` | constant |
+
+- **RGX-CDA-06** (MUST) **THEOREM (linear time).** For a program with `m_cda` states, `n_div` divergent states, fork width `k` and `m_nd` live non-divergent states, a search over a target of `L` scalars performs at most `L * (c1 + m_nd + n_div * k)` word operations plus the capture phase of RGX-CDA-20 (`O(len(match) * log len(match) * (m_nd + n_div * k))` in the default scheme, `O(len(match) * (m_nd + n_div * k))` for `Slots`). For a **fixed pattern** `m_nd`, `n_div`, `k` are constants, so the time is **`O(L)`**. *What is a constant:* `c1`, `m_nd`, `n_div`, `k`, `k_max`, the number of capture groups and the repetition **bounds** (a counter is one word, a bound of `4 294 967 294` costs the same as `2`) - **all of these depend only on the pattern**, never on the target; nothing depends on `L` except the linear factor. *Proof sketch:* each scalar is read once; `N` is a set over at most `m_nd` states updated once per scalar (as a Thompson simulation, first-writer-wins removes duplicates); every divergent state holds at most `k` fork groups and updates them with one lock-step step; nothing is ever re-read because exits are forks that advance together with the main scan (no backtracking); a fork that is not a fork of the current position is not stored.
+- **RGX-CDA-07** (MUST) **THEOREM (space).** The engine memory is `O(m_cda + n_div * k)` words **independent of `L` and of the repetition bounds** (plus the haystack, the output list and the capture arrays `O(groups)`; the Trace scheme adds `O((m_nd + n_div * k) * log len(match))`, RGX-CDA-20). `V` holds at most `n_div * k` fork groups; `a{4000000000}` costs one counter; `(a{1000}){1000}` costs two. Memory is `$vmem.$tier0_cache` for `N` and `V` while they fit (`<= dfa_size_limit`), `$tier2_dram` beyond.
+- **RGX-CDA-08** (MUST) **Divergent state count.** `n_div <= max_div_states` (default `4096`, a compile-time check, RGX-LIM-15); a program with more divergent states is `ERR_RE_SIZE_LIMIT_EXCEEDED` at the repetition that crosses the limit.
+
+### 7.15.3 The fork width `k` and its static analysis
+
+- **RGX-CDA-09** (MUST) **`k_static`.** For every divergent state `S_j` the compiler computes `k_static(S_j)`: an upper bound on the number of **simultaneously live distinct fork groups** `S_j` can hold at one input position. A **fork group** is up to 64 counter values of one `(pc, signature)` identity packed in one machine word (RGX-CDA-10), so `k_static` counts words, not counters. Analysis by body class (`m_b`, `n_b` = the bounds of `S_j`, `|e|` the number of states of the body):
+  (A) **single-token body** (a class or literal, uniform or not): the live counters are the counters of the activations started at the recent positions; `k_static = ceil(span / 64)` with `span = min(n_b, window) - m_b + 1` where `window = n_b` for a finite `n_b` and `m_b + 1` for an unbounded one (counters `>= m_b` are identical, RGX-CNT-04); `k = 1` when the activations are consecutive (an interval, RGX-CDA-10) - the typical `a{100000}`, `a+`, `[ab]{5,100000}`;
+  (B) **fixed-width multi-token body** (every match of `e` has the same length `w`): as (A) with tokens of width `w`;
+  (C) **variable-width body**: the live identities are `(pc inside the body, counter class)`; `k_static = |e| * ceil((min(n_b, window) + 1) / 64)` (distinct `pc` per counter word); possessive and atomic states have `k_static = 1` (RGX-CDA-14).
+  `k = max over S_j of k_static(S_j)` is the **fork width** of the program, recorded as a fact (`k_static` of RGX-CNT-31, now per state and as a program maximum).
+- **RGX-CDA-10** (MUST) **Fork forms.** A divergent state stores its live counters in one of three forms, chosen at compile time from the body class and switched at run time without changing results: **interval** `(c_lo, c_hi, stride)` - `O(1)` words (single-token and fixed-width bodies whose live counters are consecutive: runs, `a{100000}`, `+`, `*`); **bit set** - `ceil(span / 64)` words, one bit per counter value in `[m_b, m_b + span)` relative to a base (single-token/fixed-width bodies whose live counters are ambiguous, for example the activations of `(a|b){20}` after the `a` of the bomb below; one lock-step shift advances all counters, so `k` fork groups = `k` machine words = one vector step of `k` lanes); **list** - explicit forks with ranks (variable-width bodies). Rank in the interval and bit-set forms is **derived from the counter** (greedy: higher counter first; lazy: ascending), so no rank is stored; list forks carry an explicit rank.
+- **RGX-CDA-11** (MUST) **`k_max` and the modes.** `k_max` is a compile option (`RegexOptions.k_max`, default `64` fork groups = `4096` counters per divergent state, at most `k_hard = 1024`). The **guarantee** of RGX-CDA-06/07 holds exactly for programs with `k_static(S_j) <= k_max` for every `S_j` (**the linear class**). The option `RegexOptions.linear_mode` selects what happens otherwise: **`StrictLinear`** (default): a program outside the linear class is rejected at compile time with `ERR_RE_SIZE_LIMIT_EXCEEDED` at the offending repetition (message `k_static <n> exceeds k_max <k>`); **`Budgeted`**: the program compiles and runs with the fork forms growing on demand, **under `cost_budget` and `memory_budget`**, and a search that would need more raises the deterministic budget error of RGX-RMM-10. **Never** silent exponential time or memory and **never** backtracking (RGX-CDA-24).
+- **RGX-CDA-12** (MUST) **Examples inside the linear class.** `(a|b)*a(a|b){20}` (the `K`-th-from-the-end family): `(a|b)*` is one divergent state (single-token class, `k = 1`, interval), `(a|b){20}` is one fixed counting state of class (A) with `span = 21`, `k = 1` word; the program has **`m_cda = 7` states** where the lazy DFA needs `2^21` (Section 7.15.5); `K = 4000` still has `k = ceil(4001 / 64) = 63 <= 64`. `(a|aa)+$`, `(a+)+$`, `(x+x+)+y`, `(.*a){20}`, `a{100000}`, `(a{1000}){1000}`, `(a|b){5,100000}c` are linear class members with `k <= 2`.
+- **RGX-CDA-13** (MUST) **Pattern families that hit the limit** (rejected in `StrictLinear`, budgeted in `Budgeted`): (1) the `K`-th-from-last family with `K + 1 > 64 * k_max` (`(a|b)*a(a|b){5000}`: `k_static = 79`); (2) **variable-width bodies with unbounded distinct live exits**: `(?:a|ab|abc){n}` with `n > 64 * k_max / |e|`, `(?:a|aa){3000}` and nested ambiguous variable-width repetitions `((?:a|aa){1,300}){1,300}` (every counter value of the inner state is live per outer counter); (3) several ambiguous counting states in sequence each with `k` near `k_max` are fine (the bound is per state, `n_div * k`), but the sum `n_div * k` must satisfy `n_div * k * 48 bytes <= memory_budget` at compile time (`ERR_RE_SIZE_LIMIT_EXCEEDED`).
+
+### 7.15.4 `k` parallel steps instead of backtracking
+
+- **RGX-CDA-14** (MUST) **Lock-step forks at the state transition.** A greedy divergent state consumes its run first (RGX-CNT-06); at the **state transition** its exits (counter values `c` in `[m_b, reached]`) become up to `k` forks that **advance in lock-step, one step per vector operation** (SIME: `k` lanes of one vector operation; MIME optional, RGX-DIV-13): each fork reads the haystack at **its own offset** (random access; an exit behind the end of the run re-reads only the bytes between its exit position and the frontier and never revisits a byte; forks that reach the same `(pc, offset, signature)` are merged, RGX-CDA-FLUSH-03b), each carries its priority rank (greedy: higher `c` first; **lazy**: ascending, the rank order reversed; **possessive/atomic: `k = 1`**, one fork, no divergence), a fork **dies** when its continuation fails on the scalar, and the **highest-priority fork that reaches an accepting state wins** (leftmost-first); when it wins all lower-ranked forks are cancelled (RGX-DIV-07). **Nested divergent states:** the inner state's counters re-initialise at every outer iteration (RGX-CNT-14); forks of nested states compose by **lexicographic rank** (RGX-DIV-06) and are stored as counter *ranges* of the pair, never as the product of copies.
+- **RGX-CDA-15** (MUST) **One pass, no windows, no tiers.** The scheme replaces the fork **windows** of `MAX_PARALLEL_LANES = 64` counts, the `ceil((n - min + 1) / k)` **tiers** and the **tail-subgraph fallbacks** of RGX-DIV-03..05, RGX-DIV-10 and RGX-DIV-11: a tier re-scans the input and can be quadratic, whereas the CDA keeps all live exits of a state in its `k` fork groups of `V` and advances them with the main scan. `MAX_PARALLEL_LANES = 64` survives as the lane count of one vector step (one machine word of a bit-set form per lane group). Arbitration (RGX-DIV-06..09), determinism of SIME/MIME (RGX-DIV-13), memo predicates (RGX-DIV-14) and the scan windows of `ParallelRegexWorkerPool` (RGX-DIV-15) are unchanged.
+- **RGX-CDA-16** (MUST) **Priority and winner.** The winner is the highest-priority fork that reaches `Match` (RGX-DIV-07, RGX-SEM-01); all strategies, including the oracle, return exactly this span (RGX-LAD-01); `LeftmostLongest` keeps all forks alive until the dead state and reports the longest end of the leftmost start.
+- **RGX-CDA-17** (MUST) **Non-divergent states.** `N` is a sparse set with priority order exactly as the PikeVM thread list of RGX-PIK-01 **without per-thread slot tables** (RGX-CDA-20); first writer wins; `|N| <= m_nd`.
+- **RGX-CDA-18** (MUST) **Unanchored search and skipping.** The unanchored start is one extra non-divergent state that re-enters `N` at every position until a match is recorded (lowest priority, RGX-NFA-08, RGX-PIK-06); when `N` and `V` are empty a sound prefilter (memmem, Teddy, Aho-Corasick, RGX-PRE-*) skips ahead in `O(1)` amortised per skipped byte.
+
+### 7.15.5 The lazy DFA as a capped accelerator, one-pass and reverse programs
+
+- **RGX-CDA-19** (MUST) **Capped lazy DFA (decision R3-RGX-31).** The lazy DFA (subset construction, RGX-DFA-*) is **not** a general engine. It remains only as an **optional accelerator** of the ladder with a **hard state cap proportional to the pattern**: `dfa_state_cap = 4 * m_cda + 8` states (the constant `c = 4` is fixed by this rule). When building a state would exceed the cap the accelerator is **permanently disabled for that program** (a one-way flag stored in the program; **no cache clear, no thrash cycle, no re-enable**, replacing RGX-DFA-14 and RGX-DFA-17), the search continues **from the same position** on the CDA with the state it has already determined (RGX-LAD-04), and **results are identical** (RGX-LAD-01). The memory of the accelerator is `O(m_cda * stride)` words, independent of the haystack and never exponential: the owner's bomb `(a|b)*a(a|b){20}` needs `2^21` subset states, exceeds the cap after `4 * 7 + 8 = 36` states and runs on the CDA. A counting state with a bound above `dfa_counter_cap` disables the accelerator at compile time (RGX-CNT-20). The **one-pass** analysis (RGX-ONE-01..04) obeys the same cap (it aborts as "not one-pass" when its states would exceed `dfa_state_cap`) and the **reverse program** for start recovery (RGX-DFA-18) is the **reverse CDA** run backwards from the match end (the reverse program is the CDA of the reversed AST, the same `O(m_cda)` states; a reverse DFA exists only under the same cap).
+- **RGX-CDA-20** (MUST) **Captures within the space bound.** Default scheme **`Trace`** (decision R3-RGX-32). (1) **Phase A**: the forward CDA runs with forks that carry **only their rank** (no slot tables) and returns the match end `e` (`O(m_nd + n_div * k)` space); (2) **Phase B**: the reverse CDA from `e` returns the start `s` (RGX-CDA-19); (3) **Phase C** (only when the call asks for captures of groups `>= 1`, and skipped otherwise): the captures of the winning path are recovered by a **divide-and-conquer trace** on `[s, e]`: for the midpoint `t` the forward ordered state list at `t` (from `s`) and the backward liveness set at `t` (from `e`) are computed by the same CDA; the winning path passes through the **first state of the forward list that is backward-live** (the prefix priority decides, RGX-SEM-02), and the procedure recurses on `[s, t]` and `[t, e]` with that state fixed, reading `Save` instructions only along the winning path; recursion stops at spans `<= trace_leaf = 64` scalars, where the path is followed directly. Costs: **time `O(len(match) * log len(match) * (m_nd + n_div * k))`** extra, **space `O((m_nd + n_div * k) * log len(match) + groups)`** words (one saved midpoint set per recursion level, `groups` capture slots), independent of the haystack. The PikeVM thread-slot memory `O(m * slots)` (RGX-PIK-04) is **removed from the default path**. Alternative scheme **`Slots`** (`RegexOptions.capture_scheme`): each fork carries the capture delta of the groups **inside its divergent body** only (at most `capture_cap` words per fork, default `4`, a compile-time check: a body with more captured groups is `ERR_RE_SIZE_LIMIT_EXCEEDED` under `StrictLinear`), non-divergent states carry slots as in the oracle; time `O(len(match) * ...)` without the log factor, space `O((m_nd + n_div * k) * capture_cap + m_nd * groups)`.
+- **RGX-CDA-21** (MUST) **The PikeVM is the oracle, not an engine.** The PikeVM of RGX-PIK-* remains the **reference implementation** of RGX-SEM-01 and the oracle of the conformance suite (RGX-TST-04, RGX-TST-07); it is **not** a rung of the ladder and is never used in production searches (it can be linked into test builds and debug entry points `find_pikevm`).
+
+### 7.15.6 Ladder, limits, exactness, modes
+
+- **RGX-CDA-22** (MUST) **Strategy ladder.** Rungs, cheapest correct first: **1** literal / `memmem` / Teddy / Aho-Corasick; **2** sound prefilter + verify; **3** one-pass automaton (capped optional accelerator, anchored searches with captures); **4** capped lazy DFA (optional accelerator, forward + reverse CDA for the start); **5** CDA **dense mode** (bit-parallel live set when `m_cda <= 4096`, `n_div = 0` or all divergent states in interval form, RGX-RMM-15); **6** **CDA** (the default linear engine); **8** CDA in **RM mode** for the non-regular constructs (RGX-RMM-01). Rungs 3 and 4 are skipped when disabled or capped out (RGX-CDA-19); rungs 1-6 are exact `O(L)` for the linear class; the PikeVM is outside the ladder (RGX-CDA-21). RGX-LAD-02..08 are amended accordingly (Section 7.11).
+- **RGX-CDA-23** (MUST) **RM mode.** Back-references, look-around beyond the regular subset, conditionals, atomic and possessive constructs run in the **same fork mechanism** with the extra fork fields (`sig`, `verdict`, RGX-CDA-04) under `cost_budget` / `memory_budget` (RGX-RMM-09, RGX-RMM-10); there is **no memo table keyed by `(pc, position, signature)`** and **no backtracker**; the bound of RGX-RMM-06 applies (`n_div * k` is multiplied by the number of distinct signatures).
+- **RGX-CDA-24** (MUST) **Never exponential, never backtracking.** For every program the CDA terminates after at most `L` steps of the bounded work of RGX-CDA-05 **or** with a deterministic compile-time diagnostic (`StrictLinear`) or a deterministic budget error (`Budgeted`, RM mode): never silent exponential time or memory, never a backtracking step.
+- **RGX-CDA-25** (MUST) **Exactness statement.** In `StrictLinear` the guarantee `O(L)` time and `O(m_cda + n_div * k)` space holds **for every accepted pattern** and every target; accepted means `k_static <= k_max`, `n_div <= max_div_states`, `n_div * k * 48 <= memory_budget`. Outside it the pattern is **rejected at compile time** (never mis-compiled). In `Budgeted` the results are the same as in `StrictLinear` whenever the search completes, and a search that would exceed a budget fails with the deterministic error; completed results never differ between modes.
+- **RGX-CDA-26** (MUST) **Limits.** New and changed limits (RGX-LIM-*): `size_limit` (program bytes: `O(m_cda)`, counted repetition is not expanded), `k_max` (default `64`, at most `1024`), `max_div_states` (default `4096`), `dfa_state_cap = 4 * m_cda + 8`, `dfa_counter_cap = 255`, `capture_cap = 4`, `trace_leaf = 64`, `cost_budget`, `memory_budget`, and `max_repeat` (bounded only by the counter width, `4294967294`). All are compile-time constants of the program (RGX-LIM-11).
+- **RGX-CDA-27** (MUST) **Clone and chunk composition.** A clone owns its **own fork memory** `n_div * k` words (RGX-CLONE-06). Chunk-local searches (RGX-CLONE-25) start from fresh `N` and `V` and need no composition. **Speculative lane composition** (RGX-CLONE-29) composes **configurations** `(N, V)` of size `O(m_nd + n_div * k)`: it is allowed only when the program is in the linear class with `n_div * k <= lane_k_cap` (`16` fork groups in total) and `m_cda <= 256`, so that a lane configuration costs `O(m)` words per chunk start-state class; otherwise the program uses the memoised-search algorithm (RGX-CLONE-26) only, or degrades to one clone (RGX-CLONE-15). Counter parts of a configuration compose as affine maps (RGX-CNT-23); a bit-set fork is composed by shift-and-or.
+- **RGX-CDA-28** (MUST) **Python dialect.** `Dialect::PythonRe` programs run on the same CDA core: the same states, forks, ladder, linear class, `StrictLinear`/`Budgeted` modes and budgets; the dialect differs only in the parser, the assertion and class definitions and the iteration algorithm (Section 14).
+- **RGX-CDA-29** (MUST) **Complexity table (exact asymptotics).** For a fixed pattern in the linear class and a target of `L` scalars: **time** `O(L)` (`<= L * (c1 + m_nd + n_div * k)` word operations, RGX-CDA-06); **space** `O(m_cda + n_div * k)` words (RGX-CDA-07); **captures** extra `O(len(match) log len(match))` time and `O(log len(match) * (m_nd + n_div * k) + groups)` space (Trace); **RM mode** `O(L * (m_nd + n_div * k) * sigs)` under budgets; **capped DFA accelerator** `O(L)` time, `O(m_cda * stride)` space; **compile** `O(|pattern|)` states and `O(|pattern| log |pattern|)` time (no expansion). Benchmarks (`$bench`, RGX-TST-23) report these shapes.
+- **RGX-CDA-30** (MUST) **Statics.** The analysis stage records `m_nd`, `n_div`, `k_static(S_j)`, `k`, `fork_form(S_j)` and the linear-class flag in the program facts (RGX-AST-04, RGX-CNT-31); `engine_in_use()` reports `Cda`, `CdaDense`, `CdaRm`, `CappedDfa`, `OnePass` or `Literal`.
+
+### 7.15.7 Alias table (earlier ids -> current ids)
+
+| Earlier id | Status now | Replacement |
+| :-- | :-- | :-- |
+| `RGX-DFA-14` (clear the cache when full) | replaced | `RGX-CDA-19` (hard state cap, permanent disable, no clear) |
+| `RGX-DFA-17` (thrash threshold: 3 clears, 10 bytes per state) | replaced | `RGX-CDA-19` (no thrash cycle exists) |
+| `RGX-DFA-01..13, 15, 16, 18, 19, 20` | kept, apply to the **capped accelerator** only | `RGX-CDA-19` |
+| `RGX-DIV-03`, `RGX-DIV-04`, `RGX-DIV-05` (run, window, tiers) | replaced | `RGX-CDA-14`, `RGX-CDA-15` (lock-step forks, one pass) |
+| `RGX-DIV-10`, `RGX-DIV-11` (tail subgraph, persistence) | replaced | `RGX-CDA-15` (`persistancedepth` is a no-op) |
+| `RGX-DIV-06..09`, `13..15` | kept | arbitration, priority, determinism, memo, scan windows |
+| `RGX-PIK-01..03, 05..09` | kept as the **oracle** definition | `RGX-CDA-21` |
+| `RGX-PIK-04` (copy-on-write slot tables, `O(m * slots)`) | removed from the default path | `RGX-CDA-20` (Trace / Slots) |
+| `RGX-CNT-18` (bounds theorem), `RGX-CNT-20` (lazy DFA interplay), `RGX-CNT-21` (PikeVM threads) | replaced | `RGX-CDA-06`, `RGX-CDA-07`, `RGX-CDA-19`, `RGX-CDA-17` |
+| ladder rungs 5 and 6 (accelerator, PikeVM) | redefined | `RGX-CDA-22` (rung 5 = CDA dense mode, rung 6 = CDA) |
+| `$state_rladder_pikevm`, `LADDER_PIKEVM`, `sync_cda_fallback`, `engage_sync_cda` | renamed | `$state_rladder_cda`, `LADDER_CDA`, `sync_cda_fallback`, `engage_sync_cda` |
+
+### 7.15.8 Immediate flush on fail
+
+The forks of a divergent state are **flushed the instant they cannot continue**, so that compute and memory are spent only on forks that can still reach the accepting state. Rule ids `RGX-CDA-FLUSH-nn`.
+
+- **RGX-CDA-FLUSH-01** (MUST) **Immediate flush on fail.** At the step on which a fork cannot take its next transition on its current input scalar (its continuation fails before the terminal/accepting state), the fork is **flushed at that very step**: its entry in the volatile recurrent memory `V` is **freed immediately**, its lane is **compacted away** (stream compaction of the lane vector, or reuse of its slot in the ring of free entries), and it is **never advanced again**. There is **no deferred sweep**: a dead fork never survives into the next step. A fork that fails on the first scalar of its continuation is flushed at its first step (it may be spawned and flushed in the same step; implementations SHOULD test the first scalar before allocating the entry, which is observably identical).
+- **RGX-CDA-FLUSH-02** (MUST) **Cost consequence.** Per-input-scalar work is `O(live_forks + m_nd)` and memory is proportional to the number of **live** forks, with `live_forks <= n_div * k` (usually far fewer); the **high-water mark** of `V` is `<= n_div * k` fork groups (RGX-CDA-07). When **every** fork of a divergent state has been flushed the divergent state itself **dies**: its `catch_counter`, its fork words and its slice of `V` are released at once (`fork_base` returns to the free list). The complexity statements of RGX-CDA-05/06/07/29 are therefore refined to **time per byte `O(live forks + m_nd)`** and **space high-water `O(m + n_div * k)`**.
+- **RGX-CDA-FLUSH-03** (MUST) **Related flushes (same rules, same step).** (a) **Lower priority than an accepted fork:** the instant a fork reaches an accepting state, every live fork of **lower priority** is flushed at that step (leftmost-first early termination; this is the cancellation of RGX-DIV-07 made immediate, and for `LeftmostLongest` nothing is flushed on accept except forks that cannot extend the span); (b) **dominated / identical future:** a fork whose future is **identical** to that of a live higher-priority fork - same state, same input offset, equal continuation (same `pc`, same counter class, RGX-CNT-12) and equal capture signature (RGX-RMM-04) - is **merged into it and flushed** at once (first writer wins, RGX-PIK-01); (c) **possessive and atomic** divergent states have `k = 1` (RGX-CDA-14): their single fork is flushed immediately when it fails, and a committed fork flushes its alternatives at the commit; (d) **greedy and lazy** forks follow (a) and (b) with ranks in the order of RGX-CDA-14; (e) forks that are **cancelled** (RGX-ASY-04) are flushed at the next safepoint.
+- **RGX-CDA-FLUSH-04** (MUST) **Determinism and rank stability.** A flush decision is a **pure function of (program, haystack, input position, fork ranks)**: it is identical for every lane width (`16`/`32`/`64`/warp), platform, SIME or MIME model, clone count and chunk partition. **Ranks stay unique and are never renumbered by compaction**: compaction preserves the relative order of the surviving lanes (stable stream compaction) and every fork keeps the rank key it was spawned with (the lexicographic rank of RGX-DIV-06), so the priority order after any number of flushes is the order before them restricted to the survivors. **Flushing MUST NOT change any result**: the engine MUST equal a **no-flush oracle** (the same engine with flush disabled, a test-build switch like those of RGX-ASY-16) on every vector (RGX-TST-28).
+- **RGX-CDA-FLUSH-05** (MUST) **Captures.** The capture delta of a flushed fork is **discarded with it** (the Trace scheme carries no deltas, the `Slots` scheme frees the fork's `capture_cap` words); a capture written by a fork that is later flushed never reaches the result.
+- **RGX-CDA-FLUSH-06** (MUST) **RM constructs: charge and credit.** Under RGX-RMM-09 the cost is `cost = work + W * created`; on a flush the engine **credits back the allocation charge** `W` of the flushed fork (the memory is returned) and **never credits work** (the update that failed was performed): `cost_net = work + W * (created - flushed)`, and `cost_budget` is compared with `cost_net` at every charge. `memory_bytes` is the **live** footprint, so a flush lowers it immediately (RGX-RMM-09). Both quantities are functions of the deterministic sequence of spawns, updates and flushes, so exhaustion stays at the same `(cost, position)` for every lane width and clone count (RGX-RMM-11). Verdicts and interned signatures of a flushed fork are released when no live fork references them.
+- **RGX-CDA-FLUSH-07** (MUST) **Self-clone and chunk composition.** A flush is local to the clone that owns the fork. **A clone's flushed forks never cross a chunk boundary**: the state a clone hands to the coordinator or carries across a boundary (a memo entry is a finished search, RGX-CLONE-25; a speculative lane configuration, RGX-CLONE-29; a stream resume state) contains **live forks only**; composition of fork sets (RGX-CDA-27) therefore sees only survivors, and the result is identical whether or not the producer flushed (the flushed forks could never have contributed).
+- **RGX-CDA-FLUSH-08** (MUST) **Streaming.** The carry state of `regex_stream_fsm` (RGX-FSM-12, RGX-CNT-33) holds **live forks only**; a fork flushed in chunk `j` is absent from the resume state of chunk `j+1`; partition invariance (RGX-FSM-13) holds with flush on and off.
+- **RGX-CDA-FLUSH-09** (MUST) **Cancellation.** On cancellation (RGX-ASY-04, RGX-CLONE-50) all live forks are flushed at the next safepoint and `V` is released; a cancelled search leaves no fork, no counter and no signature behind.
+- **RGX-CDA-FLUSH-10** (MUST) **Fork machine.** Each fork follows the machine `regex_fork_fsm` of Section 8.10: `spawned -> stepping -> flushed | accepted` (each state its own `$struct: $state_*`, E4001). `flushed` and `accepted` are terminal; a fork in `stepping` is advanced once per vector step; the transitions into `flushed` are exactly the flushes of FLUSH-01 and FLUSH-03.
+- **RGX-CDA-FLUSH-11** (MUST) **Observability.** The engine maintains the counters `forks_spawned`, `forks_flushed_fail`, `forks_flushed_dominated`, `forks_flushed_lower_priority` and `forks_live_peak` per search; they satisfy `forks_spawned = forks_flushed_fail + forks_flushed_dominated + forks_flushed_lower_priority + forks_accepted + forks_cancelled` and `forks_live_peak <= n_div * k`; the library exposes them in `SearchStats` / `ParallelStats` (library 17.1). They are statistics, not results (they may be zero in builds that do not count).
+- **RGX-CDA-FLUSH-12** (MUST) **Peak memory law.** For every search the flush-on high-water mark of `V` is **at most** the flush-off high-water mark, and equal to the maximum over input positions of the number of live forks; the flush-off engine (the oracle of FLUSH-04) keeps every spawned fork until the end of the search.
+- **RGX-CDA-FLUSH-13** (MUST) **Trace table of the model family.** For a pattern `X{m,n}B` (a single-token class `X`, a literal `B`) the fork model is: the greedy run reaches `r = min(n, run length)`; the exits are the counters `c` in `[m, r]` (descending for greedy, ascending for lazy); fork `c` reads `B[t]` at offset `c + t` at step `t`; the **live count after step `t`** is the number of forks whose `B[0..t]` matched; the winner is the highest-priority survivor after the last step; the survivors of lower priority are flushed at the accept. Vectors TV-FL01..TV-FL23 give these traces (Section 10.15).
+- **RGX-CDA-FLUSH-14** (MUST) **Statistics of the flush rules in the complexity table.** Time per byte `O(live forks + m_nd)`; space high-water `O(m + n_div * k)`; the extra work of a flush is `O(1)` per flushed fork (compaction is a prefix sum over the lane vector, `O(k)` per step amortised over the forks flushed in that step).
+
 ---
 
 # 8. THE FSA AND `$stmac` RULES
 
-Five machines describe the engine and its facade. Three come from the documents (`regex_automaton_fsm`, `AsyncRegexEngineFSM`, `regex_search_lifecycle_fsm`, all amended here where they had gaps) and two are derived from the engine text and are new (`regex_ladder_fsm` from the strategy ladder of engine 17.1, `regex_stream_fsm` from the streaming rules of engine 11, 14.3 and 17.2).
+Eight machines describe the engine, its facade, the self-cloning job and the fork life cycle (the last three of the table are new: Sections 8.8-8.10). Three come from the documents (`regex_automaton_fsm`, `AsyncRegexEngineFSM`, `regex_search_lifecycle_fsm`, all amended here where they had gaps) and two are derived from the engine text and are new (`regex_ladder_fsm` from the strategy ladder of engine 17.1, `regex_stream_fsm` from the streaming rules of engine 11, 14.3 and 17.2).
 
 | Machine | Model | Defined in | Instance lifetime | Drives |
 | :-- | :-- | :-- | :-- | :-- |
@@ -849,6 +1049,9 @@ Five machines describe the engine and its facade. Three come from the documents 
 | `regex_stream_fsm` | `finite-state-machines` | 8.4 (new) | one per stream | chunked, resumable matching |
 | `AsyncRegexEngineFSM` | `finite-state-machines` | 8.5 (engine 14.6, amended) | one per scan job | queueing, pacing, ReDoS hand-off |
 | `regex_search_lifecycle_fsm` | `regular-expressions` | 8.6 (library 10, amended) | one per facade call | the library's compile/search/substitute life |
+| `regex_clone_coordinator_fsm` | `finite-state-machines` | 8.8 (new) | one per parallel job | scale-up, ordered merge, drain, fault, fallback |
+| `regex_clone_fsm` | `finite-state-machines` | 8.9 (new) | one per clone | spawned, warming, working, draining, terminated |
+| `regex_fork_fsm` | `finite-state-machines` | 8.10 (new) | one per fork (data-parallel lanes) | spawned, stepping, flushed, accepted |
 
 ## 8.1 Rules common to all regex machines
 
@@ -867,7 +1070,7 @@ States (`$id`, struct, role). Ids `0..9` are those of engine 10; id `10` is adde
 | Id | Struct | Role | Invariant on entry |
 | :-: | :-- | :-- | :-- |
 | 0 | `$state_regex_uncompiled` | initial; pattern value, flags and limits bound | pattern value present; no AST; limits positive (RGX-LIM-12) |
-| 1 | `$state_regex_ast_built` | lex, parse, validate, simplify, analyze done | AST valid per RGX-GRM-*; group table final; `facts` computed (RGX-AST-04); BT/NS constructs gated (RGX-SUP-02) |
+| 1 | `$state_regex_ast_built` | lex, parse, validate, simplify, analyze done | AST valid per RGX-GRM-*; group table final; `facts` computed (RGX-AST-04); RM/NS constructs gated (RGX-SUP-02) |
 | 2 | `$state_regex_fsa_constructed` | program built and published | NFA, UTF-8 automata, byte classes, prefilter data complete; size within `size_limit`; program immutable and published by one atomic release store (RGX-ASY-12) |
 | 3 | `$state_regex_pipelined_stage` | a target is ingested by a stage | cursor `<=` haystack length; stage occupied by exactly one target |
 | 4 | `$state_regex_memo_checked` | memo consulted | memo is active (`recmemdep > 0`); lookup happened once for this (stage, state) |
@@ -940,9 +1143,9 @@ States: ids `0..10`.
 | 2 | `$state_rladder_prefilter` | rung 2: candidate finding, then verification by a later rung |
 | 3 | `$state_rladder_onepass` | rung 3: anchored one-pass DFA |
 | 4 | `$state_rladder_lazydfa` | rung 4: forward lazy DFA (+ reverse DFA for the start) |
-| 5 | `$state_rladder_backtrack_acc` | rung 5: bounded backtracker with visited bitset (exact `O(m * n)`) |
-| 6 | `$state_rladder_pikevm` | rung 6: PikeVM (oracle; never fails) |
-| 7 | `$state_rladder_backtrack_bt` | rung 8: bounded backtracker for BT constructs |
+| 5 | `$state_rladder_rm_acc` | rung 5: VRM dense mode (bit-parallel, exact `O(m * n / 64)` words) |
+| 6 | `$state_rladder_cda` | rung 6: CDA (default linear engine; never fails) |
+| 7 | `$state_rladder_rm_full` | rung 8: recurrent-memory matcher for RM constructs |
 | 8 | `$state_rladder_resolving_captures` | captures on a known span (RGX-LAD-06) |
 | 9 | `$state_rladder_done` | terminal: result known (match, no match) |
 | 10 | `$state_rladder_failed` | terminal: `RegexError` (budget, depth, cancel) |
@@ -953,31 +1156,32 @@ States: ids `0..10`.
 | L02 | planned | prefilter | `selected == RUNG_PREFILTER` | |
 | L03 | planned | onepass | `selected == RUNG_ONEPASS` | anchored + captures + one-pass |
 | L04 | planned | lazydfa | `selected == RUNG_LAZYDFA` | regular program |
-| L05 | planned | backtrack_bt | `selected == RUNG_BACKTRACK_BT` | BT construct and `Backtrack` on |
-| L06 | planned | pikevm | `selected == RUNG_PIKEVM` | forced `Engine::PikeVm`, or no cheaper rung eligible |
+| L05 | planned | rm_full | `selected == RUNG_RM_FULL` | RM construct and `RecurrentMemory` on |
+| L06 | planned | cda | `selected == RUNG_CDA` | forced `Engine::Cda` (alias `PikeVm`), or no cheaper rung eligible |
 | L07 | literal | done | `result_known` | never falls through |
 | L08 | prefilter | done | `no_candidate` | absence test (RGX-PRE-05) |
 | L09 | prefilter | lazydfa | `candidate_found && verify == RUNG_LAZYDFA` | verification of candidates |
 | L10 | prefilter | onepass | `candidate_found && verify == RUNG_ONEPASS` | |
-| L11 | prefilter | pikevm | `(candidate_found && verify == RUNG_PIKEVM) \|\| prefilter_disabled` | `W_RGX_PREFILTER_USELESS` recorded when disabled |
+| L11 | prefilter | cda | `(candidate_found && verify == RUNG_CDA) \|\| prefilter_disabled` | `W_RGX_PREFILTER_USELESS` recorded when disabled |
 | L12 | onepass | done | `result_known` | |
-| L13 | onepass | backtrack_acc | `!one_pass_ok && bitset_fits` | |
-| L14 | onepass | pikevm | `!one_pass_ok && !bitset_fits` | |
+| L13 | onepass | rm_acc | `!one_pass_ok && dense_fits` | |
+| L14 | onepass | cda | `!one_pass_ok && !dense_fits` | |
 | L15 | lazydfa | resolving_captures | `span_found && captures_requested` | |
 | L16 | lazydfa | done | `(span_found && !captures_requested) \|\| no_match` | |
-| L17 | lazydfa | backtrack_acc | `(quit \|\| thrash) && bitset_fits` | RGX-DFA-06, RGX-DFA-17 |
-| L18 | lazydfa | pikevm | `(quit \|\| thrash) && !bitset_fits` | |
-| L19 | backtrack_acc | done | `result_known` | cannot exhaust a budget (RGX-BKT-08) |
-| L20 | pikevm | done | `result_known` | |
-| L21 | backtrack_bt | done | `result_known` | |
-| L22 | backtrack_bt | failed | `budget_exhausted \|\| depth_exceeded` | `ERR_RE_STEP_BUDGET_EXCEEDED` / `ERR_RE_BACKREF_DEPTH_EXCEEDED` |
-| L23 | backtrack_bt | pikevm | `threshold_tripped && program_regular` | hand-off (RGX-BKT-09) |
+| L17 | lazydfa | rm_acc | `(quit \|\| dfa_capped) && dense_fits` | RGX-DFA-06, RGX-DFA-17 |
+| L18 | lazydfa | cda | `(quit \|\| dfa_capped) && !dense_fits` | |
+| L19 | rm_acc | done | `result_known` | cannot exhaust a budget (RGX-RMM-15) |
+| L20 | cda | done | `result_known` | |
+| L21 | rm_full | done | `result_known` | |
+| L22 | rm_full | failed | `budget_exhausted \|\| depth_exceeded` | `ERR_RE_COST_BUDGET_EXCEEDED` / `ERR_RE_MEMORY_BUDGET_EXCEEDED` |
+| L23 | rm_full | cda | `cost_exhausted && program_regular` | hand-off (RGX-RMM-16) |
+| L28 | rm_acc | cda | `cost_exhausted && program_regular` | hand-off (RGX-RMM-16); rung 5 of a regular program may exhaust a cost budget below `rm_cost_ceiling` |
 | L24 | resolving_captures | done | `captures_resolved` | |
 | L25 | done | planned | `rearm` | next search of the same call (iterators) |
 | L26 | failed | planned | `rearm` | |
 | L27 | each of states 1..8 | failed | `cancel_requested` | `ERR_RE_CANCELLED`; eight explicit edges in the code |
 
-- **RGX-FSM-11** (MUST) **Ladder invariants.** (1) Rungs are visited in non-decreasing rung order except `onepass -> backtrack_acc`/`pikevm`, `lazydfa -> backtrack_acc`/`pikevm` and `backtrack_bt -> pikevm`; a rung is never revisited within one search. (2) `pikevm` is never left except to `done`/`failed` (cancel). (3) Every path from `planned` reaches `done` or `failed`; for a regular program without cancel `failed` is unreachable (`pikevm` cannot fail), which is the linear-time guarantee (RGX-GEN-03). (4) The final value of `done` equals the value the PikeVM would give (RGX-LAD-01); fall-through carries the already-computed facts (end offset, quit position) and never discards a determined result (RGX-LAD-04). (5) The state flags `bitset_fits`, `quit`, `thrash`, `one_pass_ok` are set only by the rung that owns them.
+- **RGX-FSM-11** (MUST) **Ladder invariants.** (1) Rungs are visited in non-decreasing rung order except `onepass -> rm_acc`/`cda`, `lazydfa -> rm_acc`/`cda`, `rm_acc -> cda` (cost exhaustion of a regular program, RGX-RMM-16) and `rm_full -> cda`; a rung is never revisited within one search. (2) `cda` is never left except to `done`/`failed` (cancel). (3) Every path from `planned` reaches `done` or `failed`; for a regular program without cancel `failed` is unreachable (`cda` cannot fail), which is the linear-time guarantee (RGX-GEN-03). (4) The final value of `done` equals the value the CDA would give (RGX-LAD-01); fall-through carries the already-computed facts (end offset, quit position) and never discards a determined result (RGX-LAD-04). (5) The state flags `dense_fits`, `quit`, `dfa_capped`, `one_pass_ok` are set only by the rung that owns them.
 
 ```vetra
 $struct: $state_rladder_planned          { $id: 0;  $name: "LADDER_PLANNED";           $desc: "Plan computed; no rung started"; }
@@ -985,9 +1189,9 @@ $struct: $state_rladder_literal          { $id: 1;  $name: "LADDER_LITERAL";    
 $struct: $state_rladder_prefilter        { $id: 2;  $name: "LADDER_PREFILTER";         $desc: "Candidate positions; verification by a later rung"; }
 $struct: $state_rladder_onepass          { $id: 3;  $name: "LADDER_ONEPASS";           $desc: "Anchored one-pass DFA with captures"; }
 $struct: $state_rladder_lazydfa          { $id: 4;  $name: "LADDER_LAZY_DFA";          $desc: "Forward lazy DFA, reverse DFA for the start"; }
-$struct: $state_rladder_backtrack_acc    { $id: 5;  $name: "LADDER_BACKTRACK_ACC";     $desc: "Bounded backtracker with visited bitset"; }
-$struct: $state_rladder_pikevm           { $id: 6;  $name: "LADDER_PIKEVM";            $desc: "Prioritised thread simulation (oracle)"; }
-$struct: $state_rladder_backtrack_bt     { $id: 7;  $name: "LADDER_BACKTRACK_BT";      $desc: "Bounded backtracker for BT constructs"; }
+$struct: $state_rladder_rm_acc    { $id: 5;  $name: "LADDER_RM_ACC";     $desc: "VRM dense mode (bit-parallel)"; }
+$struct: $state_rladder_cda           { $id: 6;  $name: "LADDER_CDA";            $desc: "CDA: the default linear engine"; }
+$struct: $state_rladder_rm_full     { $id: 7;  $name: "LADDER_RM_FULL";      $desc: "Recurrent-memory matcher (RM) for RM constructs"; }
 $struct: $state_rladder_resolving_captures { $id: 8; $name: "LADDER_RESOLVING_CAPTURES"; $desc: "Captures on a span already found"; }
 $struct: $state_rladder_done             { $id: 9;  $name: "LADDER_DONE";              $desc: "Result known"; }
 $struct: $state_rladder_failed           { $id: 10; $name: "LADDER_FAILED";            $desc: "RegexError raised"; }
@@ -1007,11 +1211,11 @@ $stmac: ($name <- "regex_ladder_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_rladder_planned, $to <- &$state_rladder_lazydfa, $guard <- (selected == RUNG_LAZYDFA)) {
         $current_state <- &$state_rladder_lazydfa;
     }
-    $transition: ($from <- &$state_rladder_planned, $to <- &$state_rladder_backtrack_bt, $guard <- (selected == RUNG_BACKTRACK_BT)) {
-        $current_state <- &$state_rladder_backtrack_bt;
+    $transition: ($from <- &$state_rladder_planned, $to <- &$state_rladder_rm_full, $guard <- (selected == RUNG_RM_FULL)) {
+        $current_state <- &$state_rladder_rm_full;
     }
-    $transition: ($from <- &$state_rladder_planned, $to <- &$state_rladder_pikevm, $guard <- (selected == RUNG_PIKEVM)) {
-        $current_state <- &$state_rladder_pikevm;
+    $transition: ($from <- &$state_rladder_planned, $to <- &$state_rladder_cda, $guard <- (selected == RUNG_CDA)) {
+        $current_state <- &$state_rladder_cda;
     }
 
     $transition: ($from <- &$state_rladder_literal, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
@@ -1026,18 +1230,18 @@ $stmac: ($name <- "regex_ladder_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_rladder_prefilter, $to <- &$state_rladder_onepass, $guard <- (candidate_found == true && verify == RUNG_ONEPASS)) {
         $current_state <- &$state_rladder_onepass;
     }
-    $transition: ($from <- &$state_rladder_prefilter, $to <- &$state_rladder_pikevm, $guard <- ((candidate_found == true && verify == RUNG_PIKEVM) || prefilter_disabled == true)) {
-        $current_state <- &$state_rladder_pikevm;
+    $transition: ($from <- &$state_rladder_prefilter, $to <- &$state_rladder_cda, $guard <- ((candidate_found == true && verify == RUNG_CDA) || prefilter_disabled == true)) {
+        $current_state <- &$state_rladder_cda;
     }
 
     $transition: ($from <- &$state_rladder_onepass, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
         $current_state <- &$state_rladder_done;
     }
-    $transition: ($from <- &$state_rladder_onepass, $to <- &$state_rladder_backtrack_acc, $guard <- (one_pass_ok == false && bitset_fits == true)) {
-        $current_state <- &$state_rladder_backtrack_acc;
+    $transition: ($from <- &$state_rladder_onepass, $to <- &$state_rladder_rm_acc, $guard <- (one_pass_ok == false && dense_fits == true)) {
+        $current_state <- &$state_rladder_rm_acc;
     }
-    $transition: ($from <- &$state_rladder_onepass, $to <- &$state_rladder_pikevm, $guard <- (one_pass_ok == false && bitset_fits == false)) {
-        $current_state <- &$state_rladder_pikevm;
+    $transition: ($from <- &$state_rladder_onepass, $to <- &$state_rladder_cda, $guard <- (one_pass_ok == false && dense_fits == false)) {
+        $current_state <- &$state_rladder_cda;
     }
 
     $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_resolving_captures, $guard <- (span_found == true && captures_requested == true)) {
@@ -1046,27 +1250,30 @@ $stmac: ($name <- "regex_ladder_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_done, $guard <- ((span_found == true && captures_requested == false) || no_match == true)) {
         $current_state <- &$state_rladder_done;
     }
-    $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_backtrack_acc, $guard <- ((quit == true || thrash == true) && bitset_fits == true)) {
-        $current_state <- &$state_rladder_backtrack_acc;
+    $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_rm_acc, $guard <- ((quit == true || dfa_capped == true) && dense_fits == true)) {
+        $current_state <- &$state_rladder_rm_acc;
     }
-    $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_pikevm, $guard <- ((quit == true || thrash == true) && bitset_fits == false)) {
-        $current_state <- &$state_rladder_pikevm;
+    $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_cda, $guard <- ((quit == true || dfa_capped == true) && dense_fits == false)) {
+        $current_state <- &$state_rladder_cda;
     }
 
-    $transition: ($from <- &$state_rladder_backtrack_acc, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
+    $transition: ($from <- &$state_rladder_rm_acc, $to <- &$state_rladder_cda, $guard <- (cost_exhausted == true && program_regular == true)) {
+        $current_state <- &$state_rladder_cda;
+    }
+    $transition: ($from <- &$state_rladder_rm_acc, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
         $current_state <- &$state_rladder_done;
     }
-    $transition: ($from <- &$state_rladder_pikevm, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
+    $transition: ($from <- &$state_rladder_cda, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
         $current_state <- &$state_rladder_done;
     }
-    $transition: ($from <- &$state_rladder_backtrack_bt, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
+    $transition: ($from <- &$state_rladder_rm_full, $to <- &$state_rladder_done, $guard <- (result_known == true)) {
         $current_state <- &$state_rladder_done;
     }
-    $transition: ($from <- &$state_rladder_backtrack_bt, $to <- &$state_rladder_failed, $guard <- (budget_exhausted == true || depth_exceeded == true)) {
+    $transition: ($from <- &$state_rladder_rm_full, $to <- &$state_rladder_failed, $guard <- (cost_exhausted == true || memory_exhausted == true)) {
         $current_state <- &$state_rladder_failed;
     }
-    $transition: ($from <- &$state_rladder_backtrack_bt, $to <- &$state_rladder_pikevm, $guard <- (threshold_tripped == true && program_regular == true)) {
-        $current_state <- &$state_rladder_pikevm;
+    $transition: ($from <- &$state_rladder_rm_full, $to <- &$state_rladder_cda, $guard <- (cost_exhausted == true && program_regular == true)) {
+        $current_state <- &$state_rladder_cda;
     }
     $transition: ($from <- &$state_rladder_resolving_captures, $to <- &$state_rladder_done, $guard <- (captures_resolved == true)) {
         $current_state <- &$state_rladder_done;
@@ -1085,13 +1292,13 @@ $stmac: ($name <- "regex_ladder_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_rladder_lazydfa, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
         $current_state <- &$state_rladder_failed;
     }
-    $transition: ($from <- &$state_rladder_backtrack_acc, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
+    $transition: ($from <- &$state_rladder_rm_acc, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
         $current_state <- &$state_rladder_failed;
     }
-    $transition: ($from <- &$state_rladder_pikevm, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
+    $transition: ($from <- &$state_rladder_cda, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
         $current_state <- &$state_rladder_failed;
     }
-    $transition: ($from <- &$state_rladder_backtrack_bt, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
+    $transition: ($from <- &$state_rladder_rm_full, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
         $current_state <- &$state_rladder_failed;
     }
     $transition: ($from <- &$state_rladder_resolving_captures, $to <- &$state_rladder_failed, $guard <- (cancel_requested == true)) {
@@ -1107,7 +1314,7 @@ $stmac: ($name <- "regex_ladder_fsm"; $model <- "finite-state-machines") {
 }
 ```
 
-Guard exclusivity: at `backtrack_bt` the three guards `result_known`, `budget_exhausted || depth_exceeded` and `threshold_tripped && program_regular` are exclusive because `threshold_tripped` is raised only for a regular program (which has no budget error, RGX-BKT-09) and `budget_exhausted` only for a BT program; the cancel edges are exclusive with them by the run-to-completion rule (a cancel is observed at the next step boundary, never mid-guard). At `lazydfa` the guards are exclusive because `span_found`, `no_match` and `quit || thrash` are set by mutually exclusive events of one scan.
+Guard exclusivity: at `rm_full` the three guards `result_known`, `cost_exhausted || memory_exhausted` and `cost_exhausted && program_regular` are exclusive because `cost_exhausted && program_regular` is raised only for a regular program (which has no budget error, RGX-RMM-16) and `cost_exhausted || memory_exhausted` only for a RM program; the cancel edges are exclusive with them by the run-to-completion rule (a cancel is observed at the next step boundary, never mid-guard). At `lazydfa` the guards are exclusive because `span_found`, `no_match` and `quit || dfa_capped` are set by mutually exclusive events of one scan.
 
 ## 8.4 `regex_stream_fsm` (chunked, resumable matching)
 
@@ -1257,8 +1464,8 @@ The machine of engine 14.6 is rewritten in the edge-list form (Form E; the origi
 | 3 | `$state_aregex_rate_throttled` | `$rate_limiter` has no tokens |
 | 4 | `$state_aregex_async_matching` | chunks are scanned (SIME/MIME/DFA); the active job |
 | 5 | `$state_aregex_near_miss_reused` | an alternation branch reuses pre-armed rows |
-| 6 | `$state_aregex_catastrophic_redos_fault` | the backtracking lanes are frozen (threshold tripped) |
-| 7 | `$state_aregex_sync_pikevm_fallback` | PikeVM in lock-step (not a gate: pure-local, preemptible, RGX-ASY-03) |
+| 6 | `$state_aregex_catastrophic_redos_fault` | the recurrent-memory lanes are frozen (threshold tripped) |
+| 7 | `$state_aregex_sync_cda_fallback` | CDA in plain mode in lock-step (not a gate: pure-local, preemptible, RGX-ASY-03) |
 
 | Id | From | To | Event | Note |
 | :-: | :-- | :-- | :-- | :-- |
@@ -1269,9 +1476,9 @@ The machine of engine 14.6 is rewritten in the edge-list form (Form E; the origi
 | A05 | rate_throttled | async_matching | `tokens_replenished` | |
 | A06 | async_matching | near_miss_reused | `alternation_diverged` | |
 | A07 | near_miss_reused | async_matching | `adjacent_state_reused` | |
-| A08 | async_matching | catastrophic_redos_fault | `backtrack_threshold_tripped` | only for a backtracking run of a regular program with `Engine::Backtrack` and no bitset (RGX-BKT-09); a BT program fails with `ERR_RE_STEP_BUDGET_EXCEEDED` through A12 |
-| A09 | catastrophic_redos_fault | sync_pikevm_fallback | `engage_sync_pikevm` | |
-| A10 | sync_pikevm_fallback | idle | `linear_match_completed` | |
+| A08 | async_matching | catastrophic_redos_fault | `cost_threshold_tripped` | only for a recurrent-memory run of a regular program (forced `Engine::RecurrentMemory`, or rung 5) that exhausts `cost_budget` (RGX-RMM-16); a RM program fails with `ERR_RE_COST_BUDGET_EXCEEDED` through A12 |
+| A09 | catastrophic_redos_fault | sync_cda_fallback | `engage_sync_cda` | |
+| A10 | sync_cda_fallback | idle | `linear_match_completed` | |
 | A11 | async_matching | idle | `scan_completed` | **new**: the normal end of a job (the original had no way back except through the fault) |
 | A12 | async_matching | idle | `scan_failed` | **new**: `RegexError` delivered through the job handle |
 | A13 | each of 1, 2, 3, 4, 5, 6, 7 | idle | `cancel` | **new**: `ERR_RE_CANCELLED` delivered through the handle; seven edges |
@@ -1303,9 +1510,9 @@ $struct: $state_aregex_near_miss_reused {
 }
 $struct: $state_aregex_catastrophic_redos_fault {
     u64 scan_job_id;
-    u64 backtrack_count;
+    u64 cost_units;
 }
-$struct: $state_aregex_sync_pikevm_fallback {
+$struct: $state_aregex_sync_cda_fallback {
     u64 scan_job_id;
     bool lock_step_active;
 }
@@ -1313,7 +1520,7 @@ $struct: $state_aregex_sync_pikevm_fallback {
 $stmac: ($name <- "AsyncRegexEngineFSM"; $model <- "finite-state-machines") {
     $states: [$struct:$state_aregex_idle, $struct:$state_aregex_waitlisted, $struct:$state_aregex_lookahead_prearmed,
               $struct:$state_aregex_rate_throttled, $struct:$state_aregex_async_matching, $struct:$state_aregex_near_miss_reused,
-              $struct:$state_aregex_catastrophic_redos_fault, $struct:$state_aregex_sync_pikevm_fallback];
+              $struct:$state_aregex_catastrophic_redos_fault, $struct:$state_aregex_sync_cda_fallback];
     $init: $struct:$state_aregex_idle;
 
     $transition: (from: $state_aregex_idle, to: $state_aregex_waitlisted, on: "scan_surge");
@@ -1323,9 +1530,9 @@ $stmac: ($name <- "AsyncRegexEngineFSM"; $model <- "finite-state-machines") {
     $transition: (from: $state_aregex_rate_throttled, to: $state_aregex_async_matching, on: "tokens_replenished");
     $transition: (from: $state_aregex_async_matching, to: $state_aregex_near_miss_reused, on: "alternation_diverged");
     $transition: (from: $state_aregex_near_miss_reused, to: $state_aregex_async_matching, on: "adjacent_state_reused");
-    $transition: (from: $state_aregex_async_matching, to: $state_aregex_catastrophic_redos_fault, on: "backtrack_threshold_tripped");
-    $transition: (from: $state_aregex_catastrophic_redos_fault, to: $state_aregex_sync_pikevm_fallback, on: "engage_sync_pikevm");
-    $transition: (from: $state_aregex_sync_pikevm_fallback, to: $state_aregex_idle, on: "linear_match_completed");
+    $transition: (from: $state_aregex_async_matching, to: $state_aregex_catastrophic_redos_fault, on: "cost_threshold_tripped");
+    $transition: (from: $state_aregex_catastrophic_redos_fault, to: $state_aregex_sync_cda_fallback, on: "engage_sync_cda");
+    $transition: (from: $state_aregex_sync_cda_fallback, to: $state_aregex_idle, on: "linear_match_completed");
     $transition: (from: $state_aregex_async_matching, to: $state_aregex_idle, on: "scan_completed");
     $transition: (from: $state_aregex_async_matching, to: $state_aregex_idle, on: "scan_failed");
     $transition: (from: $state_aregex_waitlisted, to: $state_aregex_idle, on: "cancel");
@@ -1334,12 +1541,12 @@ $stmac: ($name <- "AsyncRegexEngineFSM"; $model <- "finite-state-machines") {
     $transition: (from: $state_aregex_async_matching, to: $state_aregex_idle, on: "cancel");
     $transition: (from: $state_aregex_near_miss_reused, to: $state_aregex_idle, on: "cancel");
     $transition: (from: $state_aregex_catastrophic_redos_fault, to: $state_aregex_idle, on: "cancel");
-    $transition: (from: $state_aregex_sync_pikevm_fallback, to: $state_aregex_idle, on: "cancel");
+    $transition: (from: $state_aregex_sync_cda_fallback, to: $state_aregex_idle, on: "cancel");
 }
 ```
 
-- **RGX-FSM-18** (MUST) **Job invariants.** (1) At most one job per machine instance; `idle` is the only state from which a job starts and the only state in which a job ends. (2) `waitlisted` holds exactly one `__pipeline__` slot; the slot commit is `O(1)`, non-allocating and is the only gate of the job (RGX-ASY-02); the slot is released on every edge into `idle`. (3) `lookahead_prearmed`, `rate_throttled` and `near_miss_reused` are **performance states**: removing them (skipping to `async_matching`) MUST NOT change the delivered spans (RGX-ASY-16). (4) `catastrophic_redos_fault -> sync_pikevm_fallback` is reachable only for a regular program (RGX-BKT-09). (5) Within `sync_pikevm_fallback` the lock-step PikeVM remains preemptible at chunk boundaries (`$yield`) and is never executed inside a gate. (6) The events `scan_completed`, `scan_failed` and `cancel` complete the job's `$handle` exactly once.
-- **RGX-FSM-19** (MUST) Event exclusivity at `async_matching`: `alternation_diverged`, `backtrack_threshold_tripped`, `scan_completed`, `scan_failed` and `cancel` are mutually exclusive outcomes of one run-to-completion step; `cancel` and `scan_failed` take precedence when raised during the step.
+- **RGX-FSM-18** (MUST) **Job invariants.** (1) At most one job per machine instance; `idle` is the only state from which a job starts and the only state in which a job ends. (2) `waitlisted` holds exactly one `__pipeline__` slot; the slot commit is `O(1)`, non-allocating and is the only gate of the job (RGX-ASY-02); the slot is released on every edge into `idle`. (3) `lookahead_prearmed`, `rate_throttled` and `near_miss_reused` are **performance states**: removing them (skipping to `async_matching`) MUST NOT change the delivered spans (RGX-ASY-16). (4) `catastrophic_redos_fault -> sync_cda_fallback` is reachable only for a regular program (RGX-RMM-16). (5) Within `sync_cda_fallback` the lock-step PikeVM remains preemptible at chunk boundaries (`$yield`) and is never executed inside a gate. (6) The events `scan_completed`, `scan_failed` and `cancel` complete the job's `$handle` exactly once.
+- **RGX-FSM-19** (MUST) Event exclusivity at `async_matching`: `alternation_diverged`, `cost_threshold_tripped`, `scan_completed`, `scan_failed` and `cancel` are mutually exclusive outcomes of one run-to-completion step; `cancel` and `scan_failed` take precedence when raised during the step.
 
 ## 8.6 `regex_search_lifecycle_fsm` (library facade)
 
@@ -1370,8 +1577,210 @@ The machine of library 10 keeps its eight states. Three transitions are added so
 | `find_iter`, `findall`, `finditer`, `split`, `sub*` | `regex_ladder_fsm` once per iteration step with `rearm`; lifecycle F11 |
 | `regex_find_stream`, `StreamMatcher` | `regex_stream_fsm`; per-chunk work by `regex_ladder_fsm`; job scheduling by `AsyncRegexEngineFSM` |
 | `GrepEngine.search_file` | `AsyncRegexEngineFSM` job; per-worker `regex_stream_fsm` |
+| `*_parallel` entry points | `regex_clone_coordinator_fsm` (one per job), `regex_clone_fsm` (one per clone), `regex_ladder_fsm` per `Search` call inside a clone, `regex_stream_fsm` in the coordinator for stream jobs, `AsyncRegexEngineFSM` for the job's waitlist slot |
+| every search (divergent states) | `regex_fork_fsm` as the lane life cycle of each fork (RGX-CDA-FLUSH-10) |
 
 - **RGX-FSM-21** (MUST) Transition coverage: the test suite exercises every transition of Sections 8.2 to 8.6 at least once, every terminal state, and every guard-exclusivity argument above (RGX-TST-18).
+
+## 8.8 `regex_clone_coordinator_fsm` (self-cloning job)
+
+The coordinator of a parallel job (Section 13). One instance per job; it is owned by the job's routine; clones never share it. `scaled_down` is the normal terminal state and carries the job outcome; its only outgoing edge is `rearm` (job object reuse, RGX-FSM-05).
+
+| Id | Struct | Role |
+| :-: | :-- | :-- |
+| 0 | `$state_rcoord_idle` | initial; plan not yet made |
+| 1 | `$state_rcoord_scaling_up` | clones requested from `$vetra_host_ctrl` (asynchronous, RGX-CLONE-10); work continues without waiting |
+| 2 | `$state_rcoord_running` | chunks dispatched, memo entries merged in order (RGX-CLONE-26) |
+| 3 | `$state_rcoord_draining` | scale-down protocol (RGX-CLONE-45) or cancellation drain |
+| 4 | `$state_rcoord_scaled_down` | terminal: job finished, clones released, outcome delivered |
+| 5 | `$state_rcoord_faulted` | a clone was lost; its chunk is being re-run (RGX-CLONE-48) |
+| 6 | `$state_rcoord_fallback` | deterministic synchronous fallback on one clone (RGX-CLONE-49) |
+
+| Id | From | To | Guard | Note |
+| :-: | :-- | :-- | :-- | :-- |
+| C01 | idle | scaling_up | `plan_ready && clones_wanted > 1` | the planner chose clones (RGX-CLONE-40, 41) |
+| C02 | idle | running | `plan_ready && clones_wanted == 1` | sequential plan: one clone, the coordinator itself |
+| C03 | scaling_up | running | `spawn_settled` | `>= 1` clone warmed, or none granted (silent degradation) |
+| C04 | scaling_up | faulted | `spawn_failed && require_mode` | `ERR_RGX_CLONE_SPAWN_FAILED` is delivered at `scaled_down` |
+| C05 | running | scaling_up | `queue_pressure_up && !os_pressure` | elastic growth (RGX-CLONE-41) |
+| C06 | running | draining | `chunks_exhausted \|\| scale_down_trigger \|\| cancel_requested` | normal end, idle, OS pressure, mispredict, cancel |
+| C07 | draining | running | `drain_done && work_remaining && !cancel_requested` | partial scale-down, the survivors continue |
+| C08 | draining | scaled_down | `drain_done && (!work_remaining \|\| cancel_requested)` | outcome: results, or `ERR_RE_CANCELLED` after the delivered prefix |
+| C09 | running | faulted | `clone_lost` | |
+| C10 | faulted | running | `rerun_scheduled` | chunk re-run on another clone or inline (idempotent) |
+| C11 | faulted | fallback | `retries_exhausted \|\| catastrophic` | `Sequential` policy |
+| C12 | running | fallback | `catastrophic` | pool or host fault (RGX-CLONE-49) |
+| C13 | fallback | scaled_down | `sequential_done` | |
+| C14 | faulted | scaled_down | `retries_exhausted && fail_policy` | `ERR_RGX_CLONE_LOST` |
+| C15 | each of 1, 2, 3, 5, 6 | draining or scaled_down | `cancel_requested` | `scaling_up`, `running`, `faulted` -> `draining`; `fallback` -> `scaled_down` at the next safepoint |
+| C16 | scaled_down | idle | `rearm` | |
+
+```vetra
+$struct: $state_rcoord_idle        { $id: 0; $name: "COORD_IDLE";        $desc: "Plan not yet made"; }
+$struct: $state_rcoord_scaling_up  { $id: 1; $name: "COORD_SCALING_UP";  $desc: "Clones requested asynchronously"; }
+$struct: $state_rcoord_running     { $id: 2; $name: "COORD_RUNNING";     $desc: "Chunks dispatched, ordered merge"; }
+$struct: $state_rcoord_draining    { $id: 3; $name: "COORD_DRAINING";    $desc: "Scale-down or cancel drain"; }
+$struct: $state_rcoord_scaled_down { $id: 4; $name: "COORD_SCALED_DOWN"; $desc: "Terminal: job finished, clones released"; }
+$struct: $state_rcoord_faulted     { $id: 5; $name: "COORD_FAULTED";     $desc: "Clone lost, chunk re-run pending"; }
+$struct: $state_rcoord_fallback    { $id: 6; $name: "COORD_FALLBACK";    $desc: "Deterministic synchronous single-clone fallback"; }
+
+$stmac: ($name <- "regex_clone_coordinator_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_rcoord_idle;
+
+    $transition: ($from <- &$state_rcoord_idle, $to <- &$state_rcoord_scaling_up, $guard <- (plan_ready == true && clones_wanted_gt_1 == true)) {
+        $current_state <- &$state_rcoord_scaling_up;
+    }
+    $transition: ($from <- &$state_rcoord_idle, $to <- &$state_rcoord_running, $guard <- (plan_ready == true && clones_wanted_gt_1 == false)) {
+        $current_state <- &$state_rcoord_running;
+    }
+    $transition: ($from <- &$state_rcoord_scaling_up, $to <- &$state_rcoord_running, $guard <- (spawn_settled == true)) {
+        $current_state <- &$state_rcoord_running;
+    }
+    $transition: ($from <- &$state_rcoord_scaling_up, $to <- &$state_rcoord_faulted, $guard <- (spawn_failed == true && require_mode == true)) {
+        $current_state <- &$state_rcoord_faulted;
+    }
+    $transition: ($from <- &$state_rcoord_running, $to <- &$state_rcoord_scaling_up, $guard <- (queue_pressure_up == true && os_pressure == false)) {
+        $current_state <- &$state_rcoord_scaling_up;
+    }
+    $transition: ($from <- &$state_rcoord_running, $to <- &$state_rcoord_draining, $guard <- (chunks_exhausted == true || scale_down_trigger == true || cancel_requested == true)) {
+        $current_state <- &$state_rcoord_draining;
+    }
+    $transition: ($from <- &$state_rcoord_draining, $to <- &$state_rcoord_running, $guard <- (drain_done == true && work_remaining == true && cancel_requested == false)) {
+        $current_state <- &$state_rcoord_running;
+    }
+    $transition: ($from <- &$state_rcoord_draining, $to <- &$state_rcoord_scaled_down, $guard <- (drain_done == true && (work_remaining == false || cancel_requested == true))) {
+        $current_state <- &$state_rcoord_scaled_down;
+    }
+    $transition: ($from <- &$state_rcoord_running, $to <- &$state_rcoord_faulted, $guard <- (clone_lost == true)) {
+        $current_state <- &$state_rcoord_faulted;
+    }
+    $transition: ($from <- &$state_rcoord_faulted, $to <- &$state_rcoord_running, $guard <- (rerun_scheduled == true)) {
+        $current_state <- &$state_rcoord_running;
+    }
+    $transition: ($from <- &$state_rcoord_faulted, $to <- &$state_rcoord_fallback, $guard <- (retries_exhausted == true && fail_policy == false)) {
+        $current_state <- &$state_rcoord_fallback;
+    }
+    $transition: ($from <- &$state_rcoord_faulted, $to <- &$state_rcoord_scaled_down, $guard <- (retries_exhausted == true && fail_policy == true)) {
+        $current_state <- &$state_rcoord_scaled_down;
+    }
+    $transition: ($from <- &$state_rcoord_running, $to <- &$state_rcoord_fallback, $guard <- (catastrophic == true)) {
+        $current_state <- &$state_rcoord_fallback;
+    }
+    $transition: ($from <- &$state_rcoord_fallback, $to <- &$state_rcoord_scaled_down, $guard <- (sequential_done == true)) {
+        $current_state <- &$state_rcoord_scaled_down;
+    }
+    # cancellation (C15): scaling_up, running, faulted drain; fallback stops at the next safepoint
+    $transition: ($from <- &$state_rcoord_scaling_up, $to <- &$state_rcoord_draining, $guard <- (cancel_requested == true)) {
+        $current_state <- &$state_rcoord_draining;
+    }
+    $transition: ($from <- &$state_rcoord_faulted, $to <- &$state_rcoord_draining, $guard <- (cancel_requested == true)) {
+        $current_state <- &$state_rcoord_draining;
+    }
+    $transition: ($from <- &$state_rcoord_fallback, $to <- &$state_rcoord_scaled_down, $guard <- (cancel_requested == true)) {
+        $current_state <- &$state_rcoord_scaled_down;
+    }
+    $transition: ($from <- &$state_rcoord_scaled_down, $to <- &$state_rcoord_idle, $guard <- (rearm == true)) {
+        $current_state <- &$state_rcoord_idle;
+    }
+}
+```
+
+- **RGX-FSM-22** (MUST) **Coordinator invariants.** (1) Guards of each state are pairwise exclusive (C01/C02 by `clones_wanted_gt_1`; C07/C08 by `work_remaining`/`cancel_requested`; C10/C11/C14 by `retries_exhausted` and `fail_policy`; cancel guards take precedence over every other guard of a step, RGX-FSM-07); (2) the job holds exactly one `__pipeline__` waitlist slot from `idle -> ...` to `scaled_down` (RGX-FSM-18); (3) `scaled_down` is reached on every path (normal, error, cancel, fallback); (4) the delivered matches at `scaled_down` are a prefix of the sequential result (RGX-CLONE-51); (5) the coordinator machine integrates with the existing machines: its `running` state is the `async_matching` state of `AsyncRegexEngineFSM`, a stream job runs one `regex_stream_fsm` inside it, and every `Search` call of a clone is one `regex_ladder_fsm` instance (Section 8.7).
+
+## 8.9 `regex_clone_fsm` (one clone)
+
+One instance per clone. `terminated` is terminal and the clone object is not reused (a new clone is a new instance).
+
+| Id | Struct | Role |
+| :-: | :-- | :-- |
+| 0 | `$state_rclone_spawned` | lease requested from the host; nothing mapped yet |
+| 1 | `$state_rclone_warming` | host image mapped read-only, private slab and CoW seed mapped (RGX-CLONE-05..07) |
+| 2 | `$state_rclone_working` | executing chunk-local searches (one `regex_ladder_fsm` per call), memo entries produced |
+| 3 | `$state_rclone_draining` | stop accepting chunks; finish or checkpoint at a safepoint; hand over memo (RGX-CLONE-45) |
+| 4 | `$state_rclone_terminated` | terminal: tiers and caches released, slab returned to `$clone_warm_pool` |
+
+| Id | From | To | Event | Note |
+| :-: | :-- | :-- | :-- | :-- |
+| K01 | spawned | warming | `lease_granted` | |
+| K02 | warming | working | `image_mapped` | |
+| K03 | working | working | `chunk_done` | self-loop: next chunk from the PB-FCFE queue |
+| K04 | working | draining | `stop_requested` | scale-down, idle timeout, cancel, OS pressure |
+| K05 | draining | terminated | `drained` | memo handed over, `secure_zero`, released |
+| K06 | spawned | terminated | `lease_denied` | cap, memory or tenant limit |
+| K07 | warming | terminated | `spawn_aborted` | cancel or abort during warm-up |
+| K08 | working | terminated | `fault` | lost clone: lease revoked, chunk re-run elsewhere (RGX-CLONE-48) |
+| K09 | draining | terminated | `cancel` | forced end; drain deadline exceeded (`ERR_RGX_SCALE_DOWN_TIMEOUT` event) |
+
+```vetra
+$struct: $state_rclone_spawned    { u32 clone_id; u64 lease_deadline_us; }
+$struct: $state_rclone_warming    { u32 clone_id; u64 slab_bytes; u32 seed_epoch; }
+$struct: $state_rclone_working    { u32 clone_id; u32 chunk_index; u64 bytes_scanned; u32 forks_live; }
+$struct: $state_rclone_draining   { u32 clone_id; u64 drain_deadline_us; u32 memo_entries; }
+$struct: $state_rclone_terminated { u32 clone_id; u8 reason; }
+
+$stmac: ($name <- "regex_clone_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_rclone_spawned, $struct:$state_rclone_warming, $struct:$state_rclone_working,
+              $struct:$state_rclone_draining, $struct:$state_rclone_terminated];
+    $init: $struct:$state_rclone_spawned;
+
+    $transition: (from: $state_rclone_spawned, to: $state_rclone_warming, on: "lease_granted");
+    $transition: (from: $state_rclone_warming, to: $state_rclone_working, on: "image_mapped");
+    $transition: (from: $state_rclone_working, to: $state_rclone_working, on: "chunk_done");
+    $transition: (from: $state_rclone_working, to: $state_rclone_draining, on: "stop_requested");
+    $transition: (from: $state_rclone_draining, to: $state_rclone_terminated, on: "drained");
+    $transition: (from: $state_rclone_spawned, to: $state_rclone_terminated, on: "lease_denied");
+    $transition: (from: $state_rclone_warming, to: $state_rclone_terminated, on: "spawn_aborted");
+    $transition: (from: $state_rclone_working, to: $state_rclone_terminated, on: "fault");
+    $transition: (from: $state_rclone_draining, to: $state_rclone_terminated, on: "cancel");
+}
+```
+
+- **RGX-FSM-23** (MUST) **Clone invariants.** Every path from `spawned` reaches `terminated`; `terminated` has no outgoing edge; a clone in `working` holds at most one chunk; its private memory (RGX-CLONE-06) is released exactly on the edges into `terminated`; the machine never reads another clone's state.
+
+## 8.10 `regex_fork_fsm` (one fork of a divergent state)
+
+One instance per **fork** of the volatile recurrent memory (Section 7.15). Forks are created in bulk at a state transition and advanced in lock-step; the machine is the per-fork view of RGX-CDA-FLUSH-10. `flushed` and `accepted` are terminal.
+
+| Id | Struct | Role |
+| :-: | :-- | :-- |
+| 0 | `$state_fork_spawned` | exit chosen (counter, offset, rank); entry allocated in `V` or about to be tested |
+| 1 | `$state_fork_stepping` | alive: advanced once per vector step |
+| 2 | `$state_fork_flushed` | terminal: entry freed, lane compacted, never advanced again |
+| 3 | `$state_fork_accepted` | terminal: reached the accepting state with the highest live priority |
+
+| Id | From | To | Event | Note |
+| :-: | :-- | :-- | :-- | :-- |
+| X01 | spawned | stepping | `lane_assigned` | |
+| X02 | spawned | flushed | `fail_on_spawn` | fails on its first scalar (RGX-CDA-FLUSH-01) |
+| X03 | stepping | stepping | `step_ok` | consumed the scalar, continuation alive |
+| X04 | stepping | flushed | `step_failed` | cannot take its next transition (flush on fail) |
+| X05 | stepping | flushed | `lower_priority` | a higher-priority fork accepted (RGX-CDA-FLUSH-03a) |
+| X06 | stepping | flushed | `merged` | identical future of a higher-priority fork (FLUSH-03b) |
+| X07 | stepping | flushed | `cancel` | cancellation safepoint (FLUSH-09) |
+| X08 | stepping | accepted | `reached_accept` | |
+
+```vetra
+$struct: $state_fork_spawned  { u32 fork_id; u32 parent_state_id; u32 counter; u32 rank; u64 offset; }
+$struct: $state_fork_stepping { u32 fork_id; u32 pc; u64 offset; u32 rank; }
+$struct: $state_fork_flushed  { u32 fork_id; u8 reason; }
+$struct: $state_fork_accepted { u32 fork_id; u64 end_offset; u32 rank; }
+
+$stmac: ($name <- "regex_fork_fsm"; $model <- "finite-state-machines") {
+    $states: [$struct:$state_fork_spawned, $struct:$state_fork_stepping, $struct:$state_fork_flushed, $struct:$state_fork_accepted];
+    $init: $struct:$state_fork_spawned;
+
+    $transition: (from: $state_fork_spawned, to: $state_fork_stepping, on: "lane_assigned");
+    $transition: (from: $state_fork_spawned, to: $state_fork_flushed, on: "fail_on_spawn");
+    $transition: (from: $state_fork_stepping, to: $state_fork_stepping, on: "step_ok");
+    $transition: (from: $state_fork_stepping, to: $state_fork_flushed, on: "step_failed");
+    $transition: (from: $state_fork_stepping, to: $state_fork_flushed, on: "lower_priority");
+    $transition: (from: $state_fork_stepping, to: $state_fork_flushed, on: "merged");
+    $transition: (from: $state_fork_stepping, to: $state_fork_flushed, on: "cancel");
+    $transition: (from: $state_fork_stepping, to: $state_fork_accepted, on: "reached_accept");
+}
+```
+
+- **RGX-FSM-24** (MUST) **Fork invariants.** At most one terminal state is reached per fork; every event of a step is applied to all stepping forks in rank order, with `reached_accept` of the highest-priority forking lane applied **first** so that `lower_priority` flushes of the same step see it; `step_failed` and `lower_priority` are exclusive (a fork that fails is not counted twice); the machine is **data-parallel**: the per-fork instances are the lanes of one vector step and are not individually scheduled; the machine is a specification of the lane life cycle, not one object per fork at run time.
 
 ---
 
@@ -1391,6 +1800,9 @@ The machine of library 10 keeps its eight states. Three transitions are added so
 | `GrepEngine.search_file`, `search_directory*`, `count_matches`, `grep`, `vgrep`, `igrep`, `find_iter_file` | ASYNC | file I/O via `io_uring`/IOCP |
 | `StreamMatcher.feed`, `finish` (in-memory chunks) | COMPUTE | |
 | `ArbitrationCell` winner publication | SYNC-GATE | single CAS-class commit |
+| `*_parallel` entry points (`find_iter_parallel`, `find_all_parallel`, `replace_all_parallel`, `split_parallel`, `is_match_parallel`, `PatternSet` equivalents, batches) | ASYNC (`$handle[..]`) | clone creation and chunk scans run off the caller (RGX-CLONE-58) |
+| clone creation, scale-up and scale-down | ASYNC | request to `$vetra_host_ctrl`, warm-pool pointer flip; no regex gate (RGX-CLONE-10) |
+| fork flush / lane compaction | not a gate | pure-local, part of the step (RGX-CDA-FLUSH-01) |
 | `__pipeline__` waitlist slot commit | SYNC-GATE | `O(1)`, non-allocating |
 | `$stmac` active-state-pointer commit | SYNC-GATE | single CAS (state-machines 1.6.2) |
 | program publication | not a gate | one atomic release store of an immutable value |
@@ -1400,16 +1812,16 @@ The machine of library 10 keeps its eight states. Three transitions are added so
 - **RGX-ASY-01** (MUST) Every operation of the engine and library has exactly the class of the table; an implementation MUST NOT make an ASYNC operation block its caller or a COMPUTE operation park.
 - **RGX-ASY-02** (MUST) **Minimal gates.** Exactly three synchronous gates exist in the regex subsystem: the arbitration-cell publication (RGX-DIV-08), the `__pipeline__` waitlist slot commit, and the `$stmac` state-pointer commit (RGX-FSM-04). Each is `O(1)` and allocation-free. Compilation, program publication, memo access, the lazy-DFA fill, PikeVM stepping and the ReDoS hand-off are never executed inside a gate. The library owns no gate of its own (library 1.1); the mmap page-table commit of library 9 is the engine's gate.
 - **RGX-ASY-03** (MUST) **COMPUTE facade over ASYNC engine.** A library call such as `Pattern.compile` is the inline await of `regex_compile` on the calling routine: it runs to completion without suspension; its cost is bounded by RGX-LIM-* (`O(pattern length + program size)`); the immutable result is published by one atomic release store so that other routines observe either no program or a complete one.
-- **RGX-ASY-04** (MUST) **Cancellation.** Cancellation is cooperative through the `CancelToken` / routine stop token. It is checked: between compile stages and every `64 KiB` of program growth; at every chunk boundary of a stream; every `1 MiB` of haystack in a COMPUTE search; at every lane-step boundary of a divergent window; between iterations of `find_iter`/`findall`/`sub`/`split`; every `65 536` steps of the backtracker. A cancelled operation stops at the next check, raises `ERR_RE_CANCELLED` once, publishes no program, leaves no cache or memo entry in an inconsistent state, and delivers no match after the cancel point; matches delivered before it stay valid.
-- **RGX-ASY-05** (MUST) **Preemption.** A COMPUTE search over a haystack larger than `4 MiB` inserts a cooperative `$yield` every `1 MiB` (library 1.1); a PikeVM/backtracker hand-off run longer than that is likewise preemptible at chunk boundaries (RGX-PIK-07). A compile inserts a `$yield` between stages when the pattern exceeds `64 KiB` or the program exceeds `1 MiB`.
-- **RGX-ASY-06** (MUST) **Determinism.** The result of a call (spans, captures, errors other than `ERR_RE_CANCELLED`) is a function of `(program, haystack, search start, flags, limits)` only. It MUST NOT depend on: SIME vs MIME vs scalar emulation, lane count (`16`/`32`/`64`/warp), thread count, ISA, GPU or CPU, prefilter on or off, strategy (ladder rung), cache state or clears, memo hits, per-process hash seed, chunk partition, scheduling order, pre-arming, rate limiting or pipelining. Only latency, throughput and memory may differ.
+- **RGX-ASY-04** (MUST) **Cancellation.** Cancellation is cooperative through the `CancelToken` / routine stop token. It is checked: between compile stages and every `64 KiB` of program growth; at every chunk boundary of a stream; every `1 MiB` of haystack in a COMPUTE search; at every lane-step boundary of a divergent window; between iterations of `find_iter`/`findall`/`sub`/`split`; every `65 536` steps of the recurrent-memory matcher. A cancelled operation stops at the next check, raises `ERR_RE_CANCELLED` once, publishes no program, leaves no cache or memo entry in an inconsistent state, and delivers no match after the cancel point; matches delivered before it stay valid.
+- **RGX-ASY-05** (MUST) **Preemption.** A COMPUTE search over a haystack larger than `4 MiB` inserts a cooperative `$yield` every `1 MiB` (library 1.1); a PikeVM/recurrent-memory matcher hand-off run longer than that is likewise preemptible at chunk boundaries (RGX-PIK-07). A compile inserts a `$yield` between stages when the pattern exceeds `64 KiB` or the program exceeds `1 MiB`.
+- **RGX-ASY-06** (MUST) **Determinism.** The result of a call (spans, captures, errors other than `ERR_RE_CANCELLED`) is a function of `(program, haystack, search start, flags, limits)` only. It MUST NOT depend on: SIME vs MIME vs scalar emulation, lane count (`16`/`32`/`64`/warp), thread count, clone count, flush on or off (RGX-CDA-FLUSH-04), ISA, GPU or CPU, prefilter on or off, strategy (ladder rung), cache state or clears, memo hits, per-process hash seed, chunk partition, scheduling order, pre-arming, rate limiting or pipelining. Only latency, throughput and memory may differ.
 - **RGX-ASY-07** (MUST) **Window splitting.** A scan window is at most `2^40 - 1` bytes (RGX-DIV-08); longer haystacks are split into overlapped windows with the merge rule of RGX-DIV-15 and the same results.
 - **RGX-ASY-08** (MUST) **Streaming chunk boundaries.** The rules of RGX-FSM-12..17 apply; an implementation MUST NOT require chunks to be scalar-aligned or to end at a match boundary.
 - **RGX-ASY-09** (MUST) **Required carry.** The retained window at a chunk end is `max(max_lookbehind, required_lookbehind, 4, span from the earliest live thread start to the stream end)` bytes, where `max_lookbehind` is the argument of `StreamMatcher.new` (default `256`), `required_lookbehind` is the program fact of RGX-AST-04 (look-behind body length, `\b` previous scalar, line-anchor byte), `4` covers a partial scalar plus the previous scalar for `\b`, and the live-thread span makes unbounded and long matches resumable. A user value below the program's requirement is raised to it (never an error).
 - **RGX-ASY-10** (MUST) **Unbounded matches in streams.** A match whose length would exceed `max_match_len` (default `65 536`) is, in the default (non-strict) mode, **cut** at `max_match_len` and reported as a span ending there, `bytes_consumed` then exceeds the span end and a `$std::log` warning is recorded; in strict mode it raises `ERR_RE_STREAM_WINDOW_OVERFLOW`. This is the single declared deviation from RGX-FSM-13; patterns with a finite maximal match length at most `max_match_len` never deviate; in-memory scans (`ParallelRegexWorkerPool`, `Pattern.search`) never cut.
 - **RGX-ASY-11** (MUST) Delivered spans are in ascending start order, non-overlapping, never repeated, and obey the adjacency rule of RGX-SEM-07 across chunk and window boundaries.
 - **RGX-ASY-12** (MUST) **Thread-safety of compiled programs.** A compiled `Pattern`, `BytePattern`, `PatternSet` and `CompiledRegex` are immutable after publication and `Send + Sync`; any number of routines may search concurrently without locks. `MatchIterator`, `StreamMatcher` and `GrepEngine` are `Send` only (they own cursor state). Publication uses an atomic release store and acquire loads.
-- **RGX-ASY-13** (MUST) **Per-thread scratch.** Lazy-DFA caches, PikeVM lists, backtracker stacks and capture slots live in a per-program pool of caches checked out lock-free; a `$worker_pool` of `N` workers holds at most `N` caches; a cache is never used by two searches at once; checking a cache out resets it as needed (RGX-DFA-15).
+- **RGX-ASY-13** (MUST) **Per-thread scratch.** Capped lazy-DFA tables, the CDA's `N` and `V` (fork memory, `n_div * k` words), recurrent-memory sub-run stacks and capture arrays live in a per-program pool of scratch checked out lock-free (a clone owns its own, RGX-CLONE-06); a `$worker_pool` of `N` workers holds at most `N` caches; a cache is never used by two searches at once; checking a cache out resets it as needed (RGX-DFA-15).
 - **RGX-ASY-14** (MUST) **Allocation.** `is_match`, `find` and `captures` allocate nothing on the hot path beyond the checked-out scratch; the haystack is borrowed; owned `Match` values copy matched text unless a `*_views` entry point is used (valid until the next `next()`); capture slots are `O(groups)` per search.
 - **RGX-ASY-15** (MUST) **Interrupt handlers.** `$intr` / `$intr_cycle` handlers of the regex runtime only dispatch (enqueue a chunk continuation, tick the pacing counters); they MUST NOT run the matcher inline, allocate, or block.
 - **RGX-ASY-16** (MUST) **Performance features are semantically inert.** `$spec_predict` pre-arming, near-miss reuse, `$rate_limiter`, pipelining, memoization, prefilters and `persistancedepth` MUST NOT change any result (RGX-ASY-06); an implementation MUST be able to disable each of them in test builds and the conformance suite MUST pass with each disabled (RGX-TST-04).
@@ -1421,10 +1833,10 @@ The machine of library 10 keeps its eight states. Three transitions are added so
 
 ## 10.1 How to read the vectors
 
-- **RGX-TST-01** (MUST) The tables of Sections 10.2 to 10.7 are normative test vectors: **288** in total (165 core vectors in 10.2, 19 string-layer vectors, 15 split/substitute vectors, 59 diagnostic vectors, 18 Unicode/byte vectors, 12 streaming vectors). A conforming implementation produces exactly the stated result in the stated mode; the vectors are part of the rule book and are cited as `TV-<group><nn>`.
-- **RGX-TST-02** (MUST) Conventions of the tables. *Pattern* is the pattern **value** written as a raw string (Section 2). *Flags*: inline letters or API flags; `-` = none. *Haystack* is written as a plain-string literal (`\U{..}` for non-ASCII or invisible scalars; the engine compares the resulting scalars). *Expected*: `find:` the span of the first match as `[start,end)` in **byte offsets**, followed by `; i=span` for each capture group `i` when captures are listed (`-` = unset); `iter:` the spans of `find_iter` per RGX-SEM-07; `no match` = `None`. *Mode*: `L` default linear engines; `LL` = `LeftmostLongest`; `BT` = `Backtrack` enabled (in the default engine every `BT` vector fails with `ERR_RE_UNSUPPORTED_FEATURE` at the offset of the BT construct). *Src*: `P` = reproduced with Python `re` (below); `H` = derived by hand from the rules.
+- **RGX-TST-01** (MUST) The tables of Sections 10.2 to 10.7 are normative test vectors: **288** in total (with the additions of Sections 10.10 to 10.15, which are normative too and bring the suite to **860** vectors: 94 parallel/clone vectors, 334 Python-compat vectors, 53 counting vectors, 30 recurrent-memory vectors, 8 budget vectors, 23 flush-trace vectors and 30 k-bomb vectors) (165 core vectors in 10.2, 19 string-layer vectors, 15 split/substitute vectors, 59 diagnostic vectors, 18 Unicode/byte vectors, 12 streaming vectors). A conforming implementation produces exactly the stated result in the stated mode; the vectors are part of the rule book and are cited as `TV-<group><nn>`.
+- **RGX-TST-02** (MUST) Conventions of the tables. *Pattern* is the pattern **value** written as a raw string (Section 2). *Flags*: inline letters or API flags; `-` = none. *Haystack* is written as a plain-string literal (`\U{..}` for non-ASCII or invisible scalars; the engine compares the resulting scalars). *Expected*: `find:` the span of the first match as `[start,end)` in **byte offsets**, followed by `; i=span` for each capture group `i` when captures are listed (`-` = unset); `iter:` the spans of `find_iter` per RGX-SEM-07; `no match` = `None`. *Mode*: `L` default linear engines; `LL` = `LeftmostLongest`; `RM` = `RecurrentMemory` enabled (in the default engine every `RM` vector fails with `ERR_RE_UNSUPPORTED_FEATURE` at the offset of the RM construct). *Src*: `P` = reproduced with Python `re` (below); `H` = derived by hand from the rules.
 - **RGX-TST-03** (MUST) **Provenance of `P` vectors.** Python 3.14 `re` reproduced every `P` row through a mechanical translation: flag letters `i m s x a` map to `re.I re.M re.S re.X re.A`; Vetra `$` (no `m`) is Python `\Z` and Vetra `\z` is Python `\Z`; Vetra `\Z` is `(?=\n?\Z)`; `(?<n>..)` and `(?'n'..)` are `(?P<n>..)`; `\x{..}` and `\U{..}` are the literal scalar; `\Q..\E` is the escaped text; `\p{..}`, `[[:..:]]`, `\h`, `\R`, `\N` and the set operators `&& -- ~~` are the equivalent explicit classes; `\b{start}` is `\b(?=\w)` and `\b{end}` is `(?<=\w)\b`; a mid-pattern flag directive is a scoped group; `find_iter` is the algorithm of RGX-SEM-07 run over `Pattern.search(text, pos)` (so context assertions see the text before `pos`, as `find_at` requires); offsets are converted from code-point indexes to UTF-8 byte offsets. **Where Python differs** the row is `H`: `$` and `\Z` before a final newline; the adjacent empty match (`re.sub("x*","-","abxd")`); simple **lower-casing** instead of CaseFolding C+S (`(?i)i` matches U+0130, `(?i)ı` matches `I` in Python); `\w` and combining marks; set operations and nested classes; variable-width look-behind; `LeftmostLongest` (the `ll` rows were computed by brute force over `fullmatch(text, start, end)` for the leftmost start and the longest end); POSIX classes; `\X`; the byte-mode and diagnostic vectors.
-- **RGX-TST-04** (MUST) **Strategy matrix.** Every `L`/`LL` vector MUST pass on: the PikeVM oracle; every eligible rung of the ladder forced by `Engine::{Dfa, PikeVm, OnePass, Backtrack}` where the engine accepts the pattern; with the prefilter on and off; with the divergent accelerator on (SIME, MIME and scalar emulation) and off; with the simplifier on and off; with the minimizer on and off for eager programs; with `to_bytes`/`from_bytes` round trip; and, for the `find` and `iter` rows, through the streaming matcher with every partition of the haystack into at most three chunks. Every `BT` vector MUST pass on rung 8 and, when the visited bitset applies (no back-reference, atomic or possessive construct), also on rung 5. Test hooks `find_pikevm`, `find_divergent` and forced-rung entry points are the ones named in [`regex-parser-engine.md`](../engines/regex-parser-engine.md) (`regex_find_forced`, PENDING R2-AFIX-01).
+- **RGX-TST-04** (MUST) **Strategy matrix.** Every `L`/`LL` vector MUST pass on: the PikeVM oracle; every eligible rung of the ladder forced by `Engine::{Dfa, PikeVm, OnePass, RecurrentMemory}` where the engine accepts the pattern; with the prefilter on and off; with the divergent accelerator on (SIME, MIME and scalar emulation) and off; with the simplifier on and off; with the minimizer on and off for eager programs; with `to_bytes`/`from_bytes` round trip; and, for the `find` and `iter` rows, through the streaming matcher with every partition of the haystack into at most three chunks. Every `RM` vector MUST pass on rung 8 and, when the table is a bit set (empty signature, RGX-RMM-05), also on rung 5. Test hooks `find_pikevm`, `find_divergent` and forced-rung entry points are the ones named in [`regex-parser-engine.md`](../engines/regex-parser-engine.md) (`regex_find_forced`, PENDING R2-AFIX-01).
 
 ## 10.2 Core vectors
 
@@ -1611,27 +2023,27 @@ The machine of library 10 keeps its eight states. Three transitions are added so
 | TV-G13 | `r"[a-c]+?"` | - | `"abcd"` | iter: [0,1) [1,2) [2,3) | L | P |  |
 | TV-G14 | `r"a*?"` | - | `"aa"` | iter: [0,0) [1,1) [2,2) | L | H | lazy empty match then advance; each [i,i) is not adjacent to a previous non-empty match |
 
-### 10.2.8 Bounded-backtracker constructs (BT mode)
+### 10.2.8 Recurrent-memory matcher constructs (RM mode)
 
 | ID | Pattern | Flags | Haystack | Expected (byte offsets) | Mode | Src | Note |
 | :-- | :-- | :-- | :-- | :-- | :-: | :-: | :-- |
-| TV-H01 | `r"(a)\1"` | - | `"xaa"` | find: [1,3) | BT | P | BT |
-| TV-H02 | `r"(?P<q>[\x27\x22]).*?(?P=q)"` | - | `"say \"hi\" ok"` | find: [4,8) | BT | P | BT; quote class written with \x27 and \x22 because a raw string cannot hold a double quote |
-| TV-H03 | `r"(?<q>a)\k<q>"` | - | `"aa"` | find: [0,2) | BT | P | BT |
-| TV-H04 | `r"a(?=b)"` | - | `"ab"` | find: [0,1) | BT | P | BT |
-| TV-H05 | `r"a(?!b)"` | - | `"ab ac"` | find: [3,4) | BT | P | BT |
-| TV-H06 | `r"(?<=a)b"` | - | `"ab"` | find: [1,2) | BT | P | BT |
-| TV-H07 | `r"(?<!a)b"` | - | `"ab cb"` | find: [4,5) | BT | P | BT |
-| TV-H08 | `r"(?>a+)b"` | - | `"aab"` | find: [0,3) | BT | P | BT |
-| TV-H09 | `r"(?>a+)ab"` | - | `"aaab"` | find: no match | BT | P | BT |
-| TV-H10 | `r"a++b"` | - | `"aab"` | find: [0,3) | BT | P | BT |
-| TV-H11 | `r"a*+a"` | - | `"aaa"` | find: no match | BT | P | BT |
-| TV-H12 | `r"(?i)(a)\1"` | - | `"aA"` | find: [0,2) | BT | P | BT; backreference compares under case folding |
-| TV-H13 | `r"(?=(a+))a*b\1"` | - | `"baaabac"` | find: [3,6) | BT | P | BT |
-| TV-H14 | `r"(\w)\w*\1"` | - | `"abca"` | find: [0,4) | BT | P | BT |
-| TV-H15 | `r"(?<=\d{3})x"` | - | `"123x"` | find: [3,4) | BT | P | BT; bounded lookbehind |
-| TV-H16 | `r"(?<=a\|bc)d"` | - | `"bcd"` | find: [2,3) | BT | H | BT; bounded alternation lookbehind (Python rejects: differing widths) |
-| TV-H17 | `r"(?<![a-z])\d"` | - | `"a1 2"` | find: [3,4) | BT | P | BT |
+| TV-H01 | `r"(a)\1"` | - | `"xaa"` | find: [1,3) | RM | P | RM |
+| TV-H02 | `r"(?P<q>[\x27\x22]).*?(?P=q)"` | - | `"say \"hi\" ok"` | find: [4,8) | RM | P | RM; quote class written with \x27 and \x22 because a raw string cannot hold a double quote |
+| TV-H03 | `r"(?<q>a)\k<q>"` | - | `"aa"` | find: [0,2) | RM | P | RM |
+| TV-H04 | `r"a(?=b)"` | - | `"ab"` | find: [0,1) | RM | P | RM |
+| TV-H05 | `r"a(?!b)"` | - | `"ab ac"` | find: [3,4) | RM | P | RM |
+| TV-H06 | `r"(?<=a)b"` | - | `"ab"` | find: [1,2) | RM | P | RM |
+| TV-H07 | `r"(?<!a)b"` | - | `"ab cb"` | find: [4,5) | RM | P | RM |
+| TV-H08 | `r"(?>a+)b"` | - | `"aab"` | find: [0,3) | RM | P | RM |
+| TV-H09 | `r"(?>a+)ab"` | - | `"aaab"` | find: no match | RM | P | RM |
+| TV-H10 | `r"a++b"` | - | `"aab"` | find: [0,3) | RM | P | RM |
+| TV-H11 | `r"a*+a"` | - | `"aaa"` | find: no match | RM | P | RM |
+| TV-H12 | `r"(?i)(a)\1"` | - | `"aA"` | find: [0,2) | RM | P | RM; backreference compares under case folding |
+| TV-H13 | `r"(?=(a+))a*b\1"` | - | `"baaabac"` | find: [3,6) | RM | P | RM |
+| TV-H14 | `r"(\w)\w*\1"` | - | `"abca"` | find: [0,4) | RM | P | RM |
+| TV-H15 | `r"(?<=\d{3})x"` | - | `"123x"` | find: [3,4) | RM | P | RM; bounded lookbehind |
+| TV-H16 | `r"(?<=a\|bc)d"` | - | `"bcd"` | find: [2,3) | RM | H | RM; bounded alternation lookbehind (Python rejects: differing widths) |
+| TV-H17 | `r"(?<![a-z])\d"` | - | `"a1 2"` | find: [3,4) | RM | P | RM |
 
 ## 10.3 String-literal layer vectors (Section 2)
 
@@ -1681,7 +2093,7 @@ Columns: the source spelling at L1, the pattern value after L1, and the outcome 
 
 ## 10.5 Diagnostic vectors (Sections 2-6)
 
-Default engine, text mode, default limits unless the Mode column says otherwise (`BT` = `Backtrack` on). `offset` is RGX-GEN-08. `ERR_RE_PATTERN_SYNTAX_ERROR` is abbreviated `SYNTAX`.
+Default engine, text mode, default limits unless the Mode column says otherwise (`RM` = `RecurrentMemory` on, default `cost_budget` and `memory_budget`). `offset` is RGX-GEN-08. `ERR_RE_PATTERN_SYNTAX_ERROR` is abbreviated `SYNTAX`.
 
 | ID | Pattern | Mode | Expected | Offset | Rule |
 | :-- | :-- | :-: | :-- | :-: | :-- |
@@ -1714,9 +2126,9 @@ Default engine, text mode, default limits unless the Mode column says otherwise 
 | TV-I27 | `r"(?=a)"` | L | `ERR_RE_UNSUPPORTED_FEATURE` | `0` | RGX-SUP-02 |
 | TV-I28 | `r"(?>a)"` | L | `ERR_RE_UNSUPPORTED_FEATURE` | `0` | RGX-SUP-02 |
 | TV-I29 | `r"a++"` | L | `ERR_RE_UNSUPPORTED_FEATURE` | `1` | RGX-SUP-02 |
-| TV-I30 | `r"(?<=a+)b"` | L | `ERR_RE_UNSUPPORTED_FEATURE (with BT: ERR_RE_LOOKBEHIND_UNBOUNDED)` | `0` | RGX-GEN-07, RGX-SUP-04 |
-| TV-I31 | `r"a{1001}"` | L | `ERR_RE_QUANTIFIER_OVERFLOW` | `1` | RGX-LIM-04 |
-| TV-I32 | `r"(a{1000}){1000}"` | L | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `9` | RGX-LIM-05 |
+| TV-I30 | `r"(?<=a+)b"` | L | `ERR_RE_UNSUPPORTED_FEATURE (with RM: ERR_RE_LOOKBEHIND_UNBOUNDED)` | `0` | RGX-GEN-07, RGX-SUP-04 |
+| TV-I31 | `r"a{4294967295}"` | L | `ERR_RE_QUANTIFIER_OVERFLOW` | `1` | RGX-LIM-04 |
+| TV-I32 | `r"(a{1000}){1000}"` | L | accepted (two counting states, RGX-CNT-14) | - | RGX-LIM-05, RGX-CNT-15 |
 | TV-I33 | `"(" x 251, "a", ")" x 251` | L | `ERR_RE_NEST_LIMIT_EXCEEDED` | `250` | RGX-LIM-02 |
 | TV-I34 | `"(" x 250, "a", ")" x 250` | L | accepted (depth 250 = `nest_limit`) | - | RGX-LIM-02 |
 | TV-I35 | `bytes 61 C0 80 62` | L | `ERR_RE_INVALID_UTF8_INPUT` | `1` | RGX-SRC-01 |
@@ -1736,7 +2148,7 @@ Default engine, text mode, default limits unless the Mode column says otherwise 
 | TV-I49 | `r"\cA"` | L | `ERR_RE_PATTERN_SYNTAX_ERROR` | `0` | RGX-ESC-09 |
 | TV-I50 | `r"A"` | L | `ERR_RE_PATTERN_SYNTAX_ERROR` | `0` | RGX-ESC-09 |
 | TV-I51 | `r"\é"` | L | `ERR_RE_PATTERN_SYNTAX_ERROR` | `0` | RGX-ESC-10 |
-| TV-I52 | `r"a{1000}"` | L | accepted | - | RGX-LIM-04 |
+| TV-I52 | `r"a{4294967294}"` | L | accepted | - | RGX-LIM-04 |
 | TV-I53 | `"()" x 65535` | L | `ERR_RE_SIZE_LIMIT_EXCEEDED` | `131068` | RGX-LIM-03 |
 | TV-I54 | `r"\Qa."` | L | accepted: matches the two scalars `a.` | - | RGX-LEX-10 |
 | TV-I55 | `r"[a-z-9]"` | L | `ERR_RE_PATTERN_SYNTAX_ERROR` | `4` | RGX-LEX-12 |
@@ -1785,7 +2197,7 @@ Chunks are fed in order to a `StreamMatcher` (or `regex_find_stream`) with defau
 | TV-K08 | `r"a.*b"` | `s` | `["a", "xxxxxx", "b"]` | [0,4) (cut), or `ERR_RE_STREAM_WINDOW_OVERFLOW` in strict mode | `max_match_len = 4`: the declared deviation of RGX-ASY-10 |
 | TV-K09 | `r"(?:a\|ab)(?:c\|bcd)"` | - | `["ab", "cd"]` | [0,4) | leftmost-first: `a` then `bcd` |
 | TV-K10 | `r"x*"` | - | `[]` | [0,0) | empty stream: tail match from `finishing` (S03) |
-| TV-K11 | `r"(?<=a)b"` | - | `["a", "b"]` | [1,2) | BT mode; carry window holds the look-behind byte |
+| TV-K11 | `r"(?<=a)b"` | - | `["a", "b"]` | [1,2) | RM mode; carry window holds the look-behind byte |
 | TV-K12 | `r"\X"` | - | `["e", "\U{301}x"]` | [0,3) [3,4) | a grapheme cluster spans the chunk boundary |
 
 ## 10.8 Property-based invariants
@@ -1803,7 +2215,7 @@ Each property is a **MUST** that holds for every pattern/haystack pair the gener
 - **RGX-TST-13** (MUST) **Mode laws.** For every regular pattern and haystack, the `LeftmostLongest` span has the same start as the leftmost-first span and is at least as long; `U` applied to `p` equals `p` with every quantifier's greediness swapped by hand.
 - **RGX-TST-14** (MUST) **Limit determinism.** The same `(pattern, flags, limits)` yields the same `RegexError` variant and offset on every target and with every thread count; a pattern accepted under limits `L` is accepted under every `L'` with larger limits and produces identical matches.
 - **RGX-TST-15** (MUST) **UTF-8 automaton exactness.** For every scalar `c` and every class `C` of the generator, the compiled class accepts the encoding of `c` iff `c` is in `C`, and rejects every ill-formed byte sequence (overlongs, surrogates, `F5..FF`, stray continuations, truncations). The exhaustive test runs over all `1 114 112 - 2048` scalars for `.`, `\w`, `\p{L}`, `[^a]` and the class set of the grapheme tests.
-- **RGX-TST-16** (MUST) **Budget laws.** For regular patterns the PikeVM thread count never exceeds `m`, the number of steps never exceeds `m * (n + 1)`, and the DFA never exceeds `dfa_size_limit`; for BT programs the step count of a fixed search is identical on every target (RGX-BKT-06).
+- **RGX-TST-16** (MUST) **Budget laws.** For regular patterns the PikeVM thread count never exceeds `m`, the number of steps never exceeds `m * (n + 1)`, and the DFA never exceeds `dfa_size_limit`; for RM programs the cost and the exhaustion point of a fixed search are identical on every target (RGX-RMM-11).
 - **RGX-TST-17** (MUST) **Grapheme and property laws.** `\X` consumes the same spans as the UAX #29 `GraphemeBreakTest.txt` of the pinned version; `\p{X}` and `\P{X}` partition the scalar universe for every supported `X`; every `CaseFolding.txt` `C`/`S` pair matches under `(?i)` in both directions and no `F`/`T`-only scalar does.
 - **RGX-TST-18** (MUST) **Coverage obligation.** The suite covers every rule id of this document (a rule is covered by a vector, a property or a diagnostic vector that cites it or its area), every transition of every machine of Section 8, every terminal state, every `RegexError` variant of Section 1.4 and every row of the ladder table (RGX-LAD-02) as a first rung and as a fall-through target.
 
@@ -1853,9 +2265,9 @@ $test: "rgx_prop_stream_partition_invariance" {
 
 - **RGX-TST-19** (MUST) **Parser fuzzing.** A grammar-aware generator (random AST pretty-printed with random flags, escapes, nesting, classes with set operations, properties, quantifiers, comments and whitespace in extended mode) and a byte-level mutator (bit flips, insertions of `( [ { \ | * + ?`, truncations at every offset, splices of vectors from 10.5) run against `compile_with` under **tiny limits** (`size_limit 4 KiB`, `nest_limit 8`, `max_repeat 20`). Required: no crash, no hang, no allocation beyond the limits, every error has `offset <= len(pattern)` and one of the variants of Section 1.4, and every accepted pattern passes RGX-TST-05.
 - **RGX-TST-20** (MUST) **Differential fuzzing.** Accepted regular patterns and generated haystacks are run through every strategy of RGX-TST-04 and compared (RGX-TST-07); the common subset is also compared against recorded golden outputs of RE2 and Rust `regex` (spans and captures, leftmost-first, with the documented differences of Section 11 applied: Unicode defaults of RE2, the `\Z` assertion, `{,m}`).
-- **RGX-TST-21** (MUST) **ReDoS corpus.** Each row is run in the default engine; the check is on **work counters** (PikeVM steps, DFA states built, backtracker steps), not on wall-clock time, with the bound `work <= c * m * (n + 1)` for a fixed small `c`, and doubling `n` at most doubles the work (plus the lazy-DFA warm-up). The same patterns with `Backtrack` and a back-reference appended must terminate with a result or `ERR_RE_STEP_BUDGET_EXCEEDED`, never hang.
+- **RGX-TST-21** (MUST) **ReDoS corpus.** Each row is run in the default engine; the check is on **work counters** (PikeVM steps, DFA states built, recurrent-memory matcher steps), not on wall-clock time, with the bound `work <= c * m * (n + 1)` for a fixed small `c`, and doubling `n` at most doubles the work (plus the lazy-DFA warm-up). The same patterns with `RecurrentMemory` and a back-reference appended must terminate with a result or `ERR_RE_COST_BUDGET_EXCEEDED`, never hang.
 
-| Pattern | Haystack family | Why it is hard for backtrackers |
+| Pattern | Haystack family | Why it is hard for backtrackers (and cheap for the recurrent-memory matcher, which memoises them) |
 | :-- | :-- | :-- |
 | `(a+)+b` | `a` x N, `c` | nested quantifier |
 | `(a\|aa)+$` | `a` x N, `!` | overlapping alternatives |
@@ -1873,6 +2285,705 @@ $test: "rgx_prop_stream_partition_invariance" {
 - **RGX-TST-22** (MUST) **UTF-8 and Unicode corpora.** (a) every scalar boundary: `U+007F`, `U+0080`, `U+07FF`, `U+0800`, `U+D7FF`, `U+E000`, `U+FFFF`, `U+10000`, `U+10FFFF` as pattern literals, class endpoints and haystack content; (b) ill-formed input (overlongs `C0 80`, `E0 80 80`, surrogates `ED A0 80`, `F4 90 80 80`, `F5`, lone continuation bytes, truncated tails) to text-mode APIs and to chunked streams cut at every byte; (c) the `GraphemeBreakTest.txt`, `CaseFolding.txt`, `PropList.txt`, `Scripts.txt` and `ScriptExtensions.txt` data of the pinned version; (d) combining sequences and NFD/NFC pairs (no normalization, RGX-SRC-03); (e) line-terminator mixes `\n`, `\r`, `\r\n`, `\r\r\n`, `\n\r` with and without `m` and `R`.
 - **RGX-TST-23** (SHOULD) **Performance guards** (informational, not conformance): `$bench` of the literal, Teddy, lazy-DFA, PikeVM-with-captures and divergent paths per engine 22; a regression of more than 20 percent in any is a defect report, never a conformance failure.
 
+## 10.10 Parallel (clone) vectors (Section 13)
+
+**RGX-TST-01a** (MUST) The vectors of Sections 10.10 to 10.15 are normative additions to the 288 of RGX-TST-01; the totals are stated in RGX-TST-01. Conventions: *Cuts* are requested byte offsets (`requested -> effective` when a cut inside a scalar is moved forward, RGX-CLONE-19); *Expected* is the `iter:` span list of the **sequential** run, which every clone count and every partition MUST reproduce (RGX-CLONE-02); `PC` = the expected value was computed with CPython `re` through the iteration of RGX-SEM-07 and the chunk model of Section 13 (the merge of RGX-CLONE-26 with memo intervals and repair) was reproduced by the script `.dmp/.oth/round3/tools/regex_clone_check.py` for the stated cuts **and for every partition into at most four chunks, each with complete, empty and one-entry-truncated traces** (RGX-CLONE-25); the script also ran 800 random pattern/haystack cases in both dialects.
+
+### 10.10.1 Partition vectors (`find_iter` under chunk merge)
+
+| ID | Pattern | Flags | Haystack | Cuts | Expected | Src | Note |
+| :-- | :-- | :-: | :-- | :-- | :-- | :-: | :-- |
+| TV-P01 | `\d{6}` | - | `ab123456cd` | [5] | [2,8) | PC | match straddles the cut |
+| TV-P02 | `\d{6}` | - | `ab123456cd` | [3, 4, 6, 7] | [2,8) | PC | four cuts inside one match |
+| TV-P03 | `ab+c` | - | `xabbbbcxabc` | [4, 9] | [1,7) [8,11) | PC | two straddling matches |
+| TV-P04 | `ab+c` | - | `xabbbbcxabc` | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | [1,7) [8,11) | PC | one byte chunks |
+| TV-P05 | `[a-z]+@[a-z]+\.com` | - | `mail bob@site.com now` | [9] | [5,17) | PC | cut inside the local part |
+| TV-P06 | `\w+` | - | `alpha beta gamma` | [3, 8, 13] | [0,5) [6,10) [11,16) | PC | words split by cuts |
+| TV-P07 | `(?:ab)+` | - | `xababababy` | [4] | [1,9) | PC | repetition straddles |
+| TV-P08 | `a.*b` | - | `a1b\nxa22b` | [2, 7] | [0,3) [5,9) | PC | `.` stops at newline |
+| TV-P09 | `a.*b` | s | `a1\n22b a` | [3] | [0,6) | PC | dot-all unbounded run crosses the cut |
+| TV-P10 | `\s+` | - | `a  b   c` | [2, 5] | [1,3) [4,7) | PC | runs of white space |
+| TV-P11 | `x{3,5}` | - | `xxxxxxxxxx` | [4] | [0,5) [5,10) | PC | bounded repeat, two matches |
+| TV-P12 | `(a\|ab)(c\|bcd)` | - | `abcdabcd` | [1, 5] | [0,4) [4,8) | PC | priority across cuts |
+| TV-P13 | `abc\|bcd` | - | `abcd` | [1] | [0,3) | PC | hidden start: chunk 1 finds [1,4) but [0,3) hides it (repair) |
+| TV-P14 | `abc\|bcd\|cde` | - | `abcde` | [1, 2] | [0,3) | PC | two hidden starts |
+| TV-P15 | `ab\|bcd` | - | `abcd` | [1] | [0,2) | PC | hidden start, repair finds nothing earlier |
+| TV-P16 | `aba\|bab` | - | `ababab` | [1, 2, 3] | [0,3) [3,6) | PC | overlapping candidates in every chunk |
+| TV-P17 | `x*` | - | `abxd` | [3] | [0,0) [1,1) [2,3) [4,4) | PC | empty match adjacent to previous match at the cut |
+| TV-P18 | `x*` | - | `abxd` | [2] | [0,0) [1,1) [2,3) [4,4) | PC | cut before the match |
+| TV-P19 | `x*` | - | `xxab` | [1] | [0,2) [3,3) [4,4) | PC | adjacent empty match skipped |
+| TV-P20 | `x*` | - | `xxab` | [2] | [0,2) [3,3) [4,4) | PC | cut exactly at the match end |
+| TV-P21 | `\b` | - | `ab cd` | [1, 3] | [0,0) [2,2) [3,3) [5,5) | PC | zero-width boundary matches |
+| TV-P22 | `(?m)^` | m | `a\nb\n` | [2] | [0,0) [2,2) [4,4) | PC | line start at the cut |
+| TV-P23 | `(?m)$` | m | `a\nb\n` | [2] | [1,1) [3,3) [4,4) | PC | line end before the cut |
+| TV-P24 | `` | - | `\xe9` | [1] -> [] | [0,0) [2,2) | PC | cut inside a scalar moves to byte 2 |
+| TV-P25 | `` | - | `a\xe9b` | [2, 3] -> [3, 3] | [0,0) [1,1) [3,3) [4,4) | PC | two cuts inside / after a two-byte scalar |
+| TV-P26 | `\B` | - | `abc` | [1] | [1,1) [2,2) | PC | non-boundary at the cut |
+| TV-P27 | `.` | - | `a\xe9b\u20acc` | [2, 4, 5] -> [3, 4, 7] | [0,1) [1,3) [3,4) [4,7) [7,8) | PC | cuts inside two- and three-byte scalars |
+| TV-P28 | `[^\W\d_]+` | - | `h\xe9llo w\xf6rld` | [2, 9] -> [3, 10] | [0,6) [7,13) | PC | letters, cut inside a scalar |
+| TV-P29 | `€+` | - | `x\u20ac\u20acy\u20ac` | [2, 5, 6] -> [4, 7, 7] | [1,7) [8,11) | PC | repeated three-byte scalar |
+| TV-P30 | `(?m)^\w+$` | m | `foo\nbar baz\nqux` | [2, 5, 9] | [0,3) [12,15) | PC | line-anchored, cuts inside lines |
+| TV-P31 | `(?m)^#.*$` | m | `#a\nb\n#c d\n#e` | [1, 3, 6] | [0,2) [5,9) [10,12) | PC | comment lines |
+| TV-P32 | `\Afoo` | - | `foofoo` | [3] | [0,3) | PC | start anchor never matches in chunk 1 |
+| TV-P33 | `foo\Z` | - | `foofoo` | [3] | [3,6) | PC | end anchor only in the last chunk |
+| TV-P34 | `\bfoo\b` | - | `foo foobar foo` | [1, 5, 12] | [0,3) [11,14) | PC | word boundary at the cuts |
+| TV-P35 | `(?m)^x` | m | `ax\nxb\nx` | [2, 3, 6] | [3,4) [6,7) | PC | line start seen through the cut |
+| TV-P36 | `(?i)ab` | i | `AbaBab` | [1, 3] | [0,2) [2,4) [4,6) | PC | case folding |
+| TV-P37 | `(?s)a.b` | s | `a\nbxa\nb` | [2, 5] | [0,3) [4,7) | PC | dot-all |
+| TV-P38 | `a b # c` | x | `abab` | [1] | [0,2) [2,4) | PC | extended mode |
+| TV-P39 | `a\|ab` | - | `abab` | [1, 3] | [0,1) [2,3) | PC | leftmost-first |
+| TV-P40 | `a+?` | - | `aaaa` | [2] | [0,1) [1,2) [2,3) [3,4) | PC | lazy quantifier: one match per byte |
+| TV-P41 | `(a+)(b+)?` | - | `aabaaab` | [2, 4] | [0,3) [3,7) | PC | captures: group 0 spans listed |
+| TV-P42 | `(?:a\|ab)(?:c\|bcd)?` | - | `abcdabcd` | [2, 4] | [0,4) [4,8) | PC | optional tail |
+| TV-P43 | `a{2}` | - | `aaaaa` | [1, 3] | [0,2) [2,4) | PC | exact repeat |
+| TV-P44 | `\d+(?:\.\d+)?` | - | `3.14 and 2.71 and 42` | [2, 6, 13] | [0,4) [9,13) [18,20) | PC | decimal numbers |
+| TV-P45 | `[A-Z][a-z]+` | - | `Alpha Beta Gamma` | [3, 9] | [0,5) [6,10) [11,16) | PC | capitalised words |
+| TV-P46 | `(?:\r?\n)+` | - | `a\r\n\r\nb\nc` | [2, 3, 5] | [1,5) [6,7) | PC | line breaks |
+| TV-P47 | `\w+(?=,)` | - | `ab,cd,ef` | [1, 4] | [0,2) [3,5) | PC | look-ahead (RM program, partition only when rm_poly, RGX-RMM-20) |
+| TV-P48 | `(?<=,)\w+` | - | `ab,cd,ef` | [3, 4, 6] | [3,5) [6,8) | PC | look-behind (RM program, rm_poly) |
+| TV-P49 | `(\w)\1` | - | `aabbcdde` | [1, 3, 5] | [0,2) [2,4) [5,7) | PC | back-reference: never partitioned (RGX-CLONE-30); the model run only shows equality |
+
+### 10.10.2 Batch vectors (RGX-CLONE-31)
+
+Each haystack is searched whole by one clone; the result list is in input order and each element equals the individual call.
+
+| ID | Pattern | Flags | Haystacks | Expected per haystack (`iter:`) | Note |
+| :-- | :-- | :-: | :-- | :-- | :-- |
+| TV-Q01 | `\d+` | - | `a1b22` ; `""` ; `no` ; `333` ; `4 5 6` | [1,2) [3,5) ; (none) ; (none) ; [0,3) ; [0,1) [2,3) [4,5) | five haystacks, three clones |
+| TV-Q02 | `x*` | - | `abxd` ; `""` ; `x` | [0,0) [1,1) [2,3) [4,4) ; [0,0) ; [0,1) | empty-match rules per haystack |
+| TV-Q03 | `(a\|ab)(c\|bcd)` | - | `abcd` ; `abcdabcd` ; `zz` | [0,4) ; [0,4) [4,8) ; (none) | priority per haystack |
+| TV-Q04 | `\bfoo\b` | - | `foo` ; `a foo b` ; `foofoo` ; ` foo foo ` | [0,3) ; [2,5) ; (none) ; [1,4) [5,8) | boundaries per haystack |
+| TV-Q05 | `(?m)^\w` | m | `a\nb` ; `\n` ; `x` | [0,1) [2,3) ; (none) ; [0,1) | anchors never see the other haystacks |
+
+### 10.10.3 Python-dialect iteration under chunk merge (RGX-PYC-07, RGX-CLONE-27)
+
+| ID | Pattern | Flags | Haystack | Expected (`finditer`, CPython) | Src | Note |
+| :-- | :-- | :-: | :-- | :-- | :-: | :-- |
+| TV-R01 | `x*` | - | `abxd` | [0,0) [1,1) [2,3) [3,3) [4,4) | PC | adjacent empty match reported |
+| TV-R02 | `(?:\|a)` | - | `a` | [0,0) [0,1) [1,1) | PC | the empty path is rejected at the same position, then `a` matches |
+| TV-R03 | `^\|\w+` | m | `foo bar` | [0,0) [0,3) [4,7) | PC | empty then non-empty at the same start |
+| TV-R04 | `\b` | - | `ab cd` | [0,0) [2,2) [3,3) [5,5) | PC | zero width |
+| TV-R05 | `a*` | - | `baac` | [0,0) [1,3) [3,3) [4,4) | PC | empty before and after a run |
+| TV-R06 | `\s*` | - | `a b` | [0,0) [1,2) [2,2) [3,3) | PC | empty and non-empty |
+| TV-R07 | `(?:\|a)+?` | - | `aa` | [0,0) [0,1) [1,1) [1,2) [2,2) | PC | lazy nullable |
+
+### 10.10.4 Policy vectors (RGX-CLONE-22, RGX-CLONE-41)
+
+Computed by the formulas of the rules (`min_chunk_bytes = 262 144`, `max_chunk_bytes = 64 MiB`, `align_up` to 64).
+
+| ID | Quantity | Inputs | Result | Note |
+| :-- | :-- | :-- | :-: | :-- |
+| TV-PS01 | chunk size | `n = 67108864`, clones `8`, `oversubscribe = 4` | `2097152` | 32 chunks |
+| TV-PS02 | chunk size | `n = 4194304`, clones `4`, `oversubscribe = 4` | `262144` | 16 chunks |
+| TV-PS03 | chunk size | `n = 1073741824`, clones `16`, `oversubscribe = 4` | `16777216` | 64 chunks |
+| TV-PS04 | chunk size | `n = 10485760`, clones `2`, `oversubscribe = 4` | `1310720` | 8 chunks |
+| TV-PS05 | chunk size | `n = 1073741824`, clones `1`, `oversubscribe = 4` | `67108864` | 16 chunks |
+| TV-PS06 | chunk size | `n = 100`, clones `8`, `oversubscribe = 4` | `262144` | 1 chunks |
+| TV-PS07 | chunk size | `n = 314572800`, clones `4`, `oversubscribe = 4` | `19660800` | 16 chunks |
+| TV-PS08 | chunk size | `n = 5242881`, clones `3`, `oversubscribe = 4` | `436928` | 12 chunks |
+| TV-PS09 | clone count | `Depth = 8`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `1` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS10 | clone count | `Depth = 9`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `2` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS11 | clone count | `Depth = 16`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `2` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS12 | clone count | `Depth = 17`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `4` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS13 | clone count | `Depth = 64`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `8` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS14 | clone count | `Depth = 1000`, `theta = 8`, `Pool_base = 1`, `Pool_max = 16` | `16` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS15 | clone count | `Depth = 100`, `theta = 8`, `Pool_base = 2`, `Pool_max = 16` | `16` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+| TV-PS16 | clone count | `Depth = 100`, `theta = 8`, `Pool_base = 2`, `Pool_max = 64` | `32` | `min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` |
+
+### 10.10.5 Planning vectors (RGX-CLONE-14, RGX-CLONE-15)
+
+| ID | Program | Setting | Class | Reason |
+| :-- | :-- | :-- | :-- | :-- |
+| TV-PL01 | `\d+` | default | `PS_LINE` | `\n` is a barrier byte (RGX-CLONE-17); chunks independent, no repair |
+| TV-PL02 | `a.*b` with `s` | default | `PS` (shared) | unbounded run-out limited by `runout_limit` (RGX-CLONE-23) |
+| TV-PL03 | `\bfoo\b` | copy mode, `ctx_back = 4` | `PS_COPY` | bounded context (RGX-CLONE-21) |
+| TV-PL04 | `(a)\1` | default, `RecurrentMemory` on | `SEQ` (a) | back-reference (RGX-CLONE-15(a)) |
+| TV-PL05 | `(?<=a)b` | `RecurrentMemory` on, `cost_budget >= rm_cost_ceiling` | `PS` (`rm_poly`) | RGX-RMM-20 |
+| TV-PL06 | `(?<=a)b` | `RecurrentMemory` on, `cost_budget = 1000` | `SEQ` (b) | a chunk-local search could exhaust a budget the sequential run would not |
+| TV-PL07 | `\G\d` | default | `SEQ` (c) | `\G` depends on the search start (RGX-SUP-09) |
+| TV-PL08 | `\X` | shared mode | `PS` (shared only) | `needs_unbounded_context` |
+| TV-PL09 | `\X` | copy mode | `SEQ` (e) | unbounded context cannot be copied |
+| TV-PL10 | `(?m)^x` | copy mode, window without `ctx_back` | `SEQ` (e) | context-dependent anchor without context bytes |
+| TV-PL11 | `a+b` | forced `Engine::RecurrentMemory` | `SEQ` (f) | ReDoS-guarded program (RGX-RMM-16) |
+| TV-PL12 | `(?>a+)b` | `RecurrentMemory` on, ample budget | `PS` (`rm_poly`) | atomic group, empty signature |
+| TV-PL13 | `PatternSet` of 3 literals | default | `PS` | combined DFA composed by RGX-CLONE-29 |
+| TV-PL14 | `(a|b)*a(a|b){20}` | default | `PS` (linear class, `k = 1`) | CDA program, `m_cda = 7` |
+| TV-PL15 | `^|\w+` (Python dialect) | `PythonRe` | `PS` | `adv` in the memo key (RGX-CLONE-24) |
+| TV-PL16 | `(\w)\1` over a batch of 8 haystacks | default, `RecurrentMemory` on | `SEQ` per haystack, **batch parallel** | RGX-CLONE-31: each search is whole |
+| TV-PL17 | `\d+` over 1 MiB | default | `SEQ` (g) | below `min_parallel_bytes = 4 MiB` (RGX-CLONE-40) |
+
+## 10.11 Parallel properties and fault injection
+
+- **RGX-TST-24** (MUST) **Clone-count and partition invariance.** Every vector of Sections 10.2-10.7 and 10.10-10.14 is run through the parallel entry points with clone counts `1..8` and with every partition of the haystack into at most four chunks (all cut sets, including cuts inside scalars): spans, captures, order, errors and diagnostics MUST equal the sequential run (RGX-CLONE-02, RGX-CLONE-56).
+- **RGX-TST-25** (MUST) **Truncation, loss and cancellation.** The property of RGX-TST-24 holds when each chunk trace is complete, empty or truncated after one entry (RGX-CLONE-25), when a clone is lost at a random chunk and the chunk is re-run (RGX-CLONE-48), when the job falls back to one clone at a random step (RGX-CLONE-49) and when a cancel arrives at a random safepoint (the delivered matches are the prefix of the sequential result, then `ERR_RE_CANCELLED` once, RGX-CLONE-50).
+- **RGX-TST-26** (MUST) **Counting oracle.** For every pattern with counted bounds `n <= 64` the CDA result (spans, captures, order) equals that of the **expansion semantics** (`m` copies then `n - m` nested optionals) computed by the oracle (RGX-CNT-25), and equals CPython `re` on the common subset.
+- **RGX-TST-27** (SHOULD) **Benchmarks** (informational, RGX-CLONE-57, RGX-CDA-29): `rgx_find_all_parallel_1gib` with 1, 2, 4, 8, 16 clones; `rgx_cda_linear_scaling` (time over `L = 2^10..2^26` must fit `a * L + b`); `rgx_kbomb_k20` (`(a|b)*a(a|b){20}` over 64 MiB: time within a small factor of `a+`, no more than `m_cda = 7` states, flush on versus flush off); `rgx_batch_throughput`.
+- **RGX-TST-28** (MUST) **Flush equivalence.** With flush enabled and disabled (RGX-CDA-FLUSH-04) every vector gives identical results, and for every search the flush-on high-water mark of the volatile recurrent memory is `<=` the flush-off one and equals the maximum number of live forks (RGX-CDA-FLUSH-12); the counters satisfy the identity of RGX-CDA-FLUSH-11.
+- **RGX-TST-29** (MUST) **Linear-work law.** For every pattern of the linear class the work counter of a search satisfies `work <= L * (c1 + m_nd + n_div * k)` with `c1` fixed by the implementation, and doubling `L` at most doubles the work (counter-based, like RGX-TST-21); the engine and the PikeVM oracle agree on every vector (RGX-CDA-21).
+- **RGX-TST-30** (MUST) **Dialect conformance.** The vectors of Section 10.12 equal the CPython results recorded with `sys.version`; vectors tagged `P14` are 3.14-only; the dialect passes the strategy matrix of RGX-TST-04 (CDA, forced engines, flush on/off, clone counts).
+
+```vetra
+$test: "rgx_prop_clone_count_invariance" {
+    for (case in corpus("rgx_tv_core")) {
+        $own CompiledRegex re <- (await regex_compile(case.pat, case.flags, RegexLimits::default())).unwrap();
+        $var: $list[MatchSpan] seq <- regex_find_iter(&re, case.text).collect();
+        for (clones in 1..9) {
+            $var: ParallelPolicy pol <- ParallelPolicy { mode: ParallelMode::Require, min_clones: clones, max_clones: clones, min_parallel_bytes: 0u64, chunk_bytes: 4096u64 };
+            $var: $list[MatchSpan] par <- (await regex_find_all_parallel(&re, case.text, pol)).unwrap();
+            assert_eq(par, seq);                               # RGX-CLONE-02
+        }
+    }
+}
+
+$test: "rgx_tv_p13_hidden_start_repair" {
+    $var: Pattern p <- Pattern.must_compile(r"abc|bcd", RegexFlags::None);
+    $var: ParallelPolicy pol <- ParallelPolicy { mode: ParallelMode::Require, min_clones: 2u32, max_clones: 2u32, min_parallel_bytes: 0u64, chunk_bytes: 4096u64 };
+    $var: ParallelResult[$list[Match]] r <- await p.find_all_parallel("abcd", pol);
+    assert_eq(r.value.len(), 1u64);                            # [0,3): the chunk-local [1,4) is hidden (TV-P13)
+    assert(r.stats.memo_misses >= 1u64);                        # the coordinator repaired
+}
+
+$test: "rgx_prop_flush_equivalence" {
+    for (case in corpus("rgx_tv_cda")) {
+        $own CompiledRegex re <- (await regex_compile(case.pat, case.flags, RegexLimits::default())).unwrap();
+        $var: SearchTrace on <- regex_find_traced(&re, case.text, FlushMode::On);
+        $var: SearchTrace off <- regex_find_traced(&re, case.text, FlushMode::Off);
+        assert_eq(on.result, off.result);                      # RGX-CDA-FLUSH-04
+        assert(on.forks_live_peak <= off.forks_live_peak);     # RGX-CDA-FLUSH-12
+        assert_eq(on.forks_spawned, on.forks_flushed_fail + on.forks_flushed_dominated + on.forks_flushed_lower_priority + on.forks_accepted + on.forks_cancelled);
+    }
+}
+
+$bench: "rgx_find_all_parallel_1gib"(iterations: 3, warmup: 1) { /? GB/s with 1, 2, 4, 8, 16 clones; repair_ratio on a log file ?/ }
+$bench: "rgx_kbomb_k20_64mib"(iterations: 5, warmup: 1)       { /? (a|b)*a(a|b){20}: linear, 7 states, flush on/off ?/ }
+```
+
+## 10.12 Python `re` compatibility vectors (Section 14)
+
+Every row was **generated by running CPython** (`sys.version` = `3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]`) through `.dmp/.oth/round3/tools/gen_pyc_vectors.py`; no expectation was computed by hand. Columns: *Cat* (A anchors, B empty matches, C groups, D escapes, E inline flags and flags, F `str`/`bytes`, G Unicode classes, H case-insensitive, I quantifiers, J look-around, K conditionals, L substitution templates, M `split`/`findall`, N `escape`, O Match API, P `pos`/`endpos`, Q errors, R FutureWarning); *Op* the CPython call; *Subject* the subject string (`repr`) with extra arguments after `;`; *Expected* the CPython result: a Match as `[start,end) 'text' gN=..` (code point indexes, `None`, `-` unset), `error: <re.error.msg> @<pos>`, or `<ExceptionType>: <message>`, with `; warn: <message>` when CPython warns. Tag `P` = CPython 3.14.4 result, which is also the 3.13 result by the release notes except where tagged `P14` (3.14-only). Rows whose Vetra result intentionally differs (deviations D1-D10 of RGX-PYC-32) are: the `\N{..}` row of category D (D2), `re.L` rows of categories E and F (D3), and the `{4294967295}` rows (CPython raises `OverflowError`, mapped to `ERR_RE_QUANTIFIER_OVERFLOW`, RGX-PYC-18).
+
+| ID | Cat | Op | Pattern | Flags | Subject | Expected (CPython) | Src |
+| :-- | :-: | :-- | :-- | :-: | :-- | :-- | :-: |
+| TV-Y001 | A | search | `a$` | `-` | `'a\n'` | `[0,1) 'a'` | P |
+| TV-Y002 | A | search | `a$` | `-` | `'a\n\n'` | `None` | P |
+| TV-Y003 | A | search | `a$` | `M` | `'a\nb'` | `[0,1) 'a'` | P |
+| TV-Y004 | A | search | `a\Z` | `-` | `'a\n'` | `None` | P |
+| TV-Y005 | A | search | `a\Z` | `-` | `'a'` | `[0,1) 'a'` | P |
+| TV-Y006 | A | search | `\Aa` | `-` | `'ba'` | `None` | P |
+| TV-Y007 | A | search | `$` | `-` | `'abc\n'` | `[3,3) ''` | P |
+| TV-Y008 | A | search | `^` | `M` | `'a\nb\n'` | `[0,0) ''` | P |
+| TV-Y009 | A | search | `$` | `M` | `'a\nb'` | `[1,1) ''` | P |
+| TV-Y010 | A | search | `a$\n` | `-` | `'a\n'` | `[0,2) 'a\n'` | P |
+| TV-Y011 | A | search | `(?m)^b$` | `-` | `'a\nb\nc'` | `[2,3) 'b'` | P |
+| TV-Y012 | A | findall | `$` | `-` | `'abc\n'` | `['', '']` | P |
+| TV-Y013 | A | findall | `^` | `M` | `'a\nb\n'` | `['', '', '']` | P |
+| TV-Y014 | A | fullmatch | `a$` | `-` | `'a\n'` | `None` | P |
+| TV-Y015 | A | fullmatch | `a\Z` | `-` | `'a'` | `[0,1) 'a'` | P |
+| TV-Y016 | A | search | `a\z` | `-` | `'a'` | `[0,1) 'a'` | P14 |
+| TV-Y017 | A | search | `a\z` | `-` | `'a\n'` | `None` | P14 |
+| TV-Y018 | B | findall | `x*` | `-` | `'abxd'` | `['', '', 'x', '', '']` | P |
+| TV-Y019 | B | finditer | `x*` | `-` | `'abxd'` | `[0,0) [1,1) [2,3) [3,3) [4,4)` | P |
+| TV-Y020 | B | findall | `(?:\|a)` | `-` | `'a'` | `['', 'a', '']` | P |
+| TV-Y021 | B | finditer | `(?:\|a)` | `-` | `'a'` | `[0,0) [0,1) [1,1)` | P |
+| TV-Y022 | B | findall | `\b` | `-` | `'ab cd'` | `['', '', '', '']` | P |
+| TV-Y023 | B | finditer | `\b` | `-` | `'ab cd'` | `[0,0) [2,2) [3,3) [5,5)` | P |
+| TV-Y024 | B | findall | `(?=a)` | `-` | `'aa'` | `['', '']` | P |
+| TV-Y025 | B | finditer | `(?=a)` | `-` | `'aa'` | `[0,0) [1,1)` | P |
+| TV-Y026 | B | findall | `a*?` | `-` | `'baac'` | `['', '', 'a', '', 'a', '', '']` | P |
+| TV-Y027 | B | finditer | `a*?` | `-` | `'baac'` | `[0,0) [1,1) [1,2) [2,2) [2,3) [3,3) [4,4)` | P |
+| TV-Y028 | B | findall | `^\|\w+` | `-` | `'foo bar'` | `['', 'foo', 'bar']` | P |
+| TV-Y029 | B | finditer | `^\|\w+` | `-` | `'foo bar'` | `[0,0) [0,3) [4,7)` | P |
+| TV-Y030 | B | findall | `\s*` | `-` | `'a b'` | `['', ' ', '', '']` | P |
+| TV-Y031 | B | finditer | `\s*` | `-` | `'a b'` | `[0,0) [1,2) [2,2) [3,3)` | P |
+| TV-Y032 | B | sub | `x*` | `-` | `'abxd' ; repl='-'` | `'-a-b--d-'` | P |
+| TV-Y033 | B | subn | `x*` | `-` | `'abxd' ; repl='-'` | `('-a-b--d-', 5)` | P |
+| TV-Y034 | B | sub | `$` | `-` | `'a\n' ; repl='-'` | `'a-\n-'` | P |
+| TV-Y035 | B | sub | `(?:\|a)` | `-` | `'a' ; repl='-'` | `'---'` | P |
+| TV-Y036 | B | sub | `^` | `M` | `'a\nb' ; repl='>'` | `'>a\n>b'` | P |
+| TV-Y037 | B | sub | `\b` | `-` | `'ab cd' ; repl='\|'` | `'\|ab\| \|cd\|'` | P |
+| TV-Y038 | B | split | `x*` | `-` | `'axbc'` | `['', 'a', '', 'b', 'c', '']` | P |
+| TV-Y039 | B | split | `\b` | `-` | `'a b'` | `['', 'a', ' ', 'b', '']` | P |
+| TV-Y040 | B | split | `x*` | `-` | `'axbc' ; maxsplit=2` | `['', 'a', 'bc']` | P |
+| TV-Y041 | B | split | `(?:)` | `-` | `'ab'` | `['', 'a', 'b', '']` | P |
+| TV-Y042 | B | sub | `x*` | `-` | `'abxd' ; repl='-' count=2` | `'-a-bxd'` | P |
+| TV-Y043 | B | sub | `a\|` | `-` | `'baac' ; repl='_'` | `'_b___c_'` | P |
+| TV-Y044 | C | api | `(?P<y>\d{4})-(?P<m>\d{2})` | `-` | `'2026-11' ; (m.groupdict(), m.lastgroup, m.lastindex)` | `({'y': '2026', 'm': '11'}, 'm', 2)` | P |
+| TV-Y045 | C | search | `(?P<c>.)(?P=c)` | `-` | `'abccd'` | `[2,4) 'cc' g1='c'` | P |
+| TV-Y046 | C | search | `(?<n>a)` | `-` | `'a'` | `error: unknown extension ?<n @1` | P |
+| TV-Y047 | C | search | `(?'n'a)` | `-` | `'a'` | `error: unknown extension ?' @1` | P |
+| TV-Y048 | C | search | `(?P<n>a)(?P<n>b)` | `-` | `'ab'` | `error: redefinition of group name 'n' as group 2; was group 1 @12` | P |
+| TV-Y049 | C | search | `(?P<1a>x)` | `-` | `'x'` | `error: bad character in group name '1a' @4` | P |
+| TV-Y050 | C | search | `(?P<é>x)(?P=é)` | `-` | `'xx'` | `[0,2) 'xx' g1='x'` | P |
+| TV-Y051 | C | search | `\k<n>(?P<n>a)` | `-` | `'aa'` | `error: bad escape \k @0` | P |
+| TV-Y052 | C | search | `(?P>n)` | `-` | `'a'` | `error: unknown extension ?P> @1` | P |
+| TV-Y053 | C | search | `(a)\|(b)` | `-` | `'b'` | `[0,1) 'b' g1=None g2='b'` | P |
+| TV-Y054 | C | api | `(a)\|(b)` | `-` | `'b' ; (m.groups(), m.groups("-"), m.lastindex, m.regs)` | `((None, 'b'), ('-', 'b'), 2, ((0, 1), (-1, -1), (0, 1)))` | P |
+| TV-Y055 | C | search | `(?P=x)` | `-` | `'a'` | `error: unknown group name 'x' @4` | P |
+| TV-Y056 | C | search | `(a)\2` | `-` | `'aa'` | `error: invalid group reference 2 @4` | P |
+| TV-Y057 | C | search | `(a\1)` | `-` | `'aa'` | `error: cannot refer to an open group @2` | P |
+| TV-Y058 | C | search | `(?:(a)\|b)*\1` | `-` | `'ba'` | `None` | P |
+| TV-Y059 | C | search | `(?P<n>a)\g<n>` | `-` | `'aa'` | `error: bad escape \g @8` | P |
+| TV-Y060 | D | search | `\q` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \q @0` | P |
+| TV-Y061 | D | search | `\p{L}` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \p @0` | P |
+| TV-Y062 | D | search | `\X` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \X @0` | P |
+| TV-Y063 | D | search | `\G` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \G @0` | P |
+| TV-Y064 | D | search | `\K` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \K @0` | P |
+| TV-Y065 | D | search | `\R` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \R @0` | P |
+| TV-Y066 | D | search | `\h` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \h @0` | P |
+| TV-Y067 | D | search | `\Q.\E` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \Q @0` | P |
+| TV-Y068 | D | search | `\e` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: bad escape \e @0` | P |
+| TV-Y069 | D | search | `\N{LATIN SMALL LETTER A}` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[6,7) 'a'` | P |
+| TV-Y070 | D | search | `\u00e9` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[4,5) 'é'` | P |
+| TV-Y071 | D | search | `\U0001F600` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[5,6) '😀'` | P |
+| TV-Y072 | D | search | `\x41` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[0,1) 'A'` | P |
+| TV-Y073 | D | search | `\0` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `None` | P |
+| TV-Y074 | D | search | `\012` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[1,2) '\n'` | P |
+| TV-Y075 | D | search | `\101` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[0,1) 'A'` | P |
+| TV-Y076 | D | search | `\a` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[3,4) '\x07'` | P |
+| TV-Y077 | D | search | `\v` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[2,3) '\x0b'` | P |
+| TV-Y078 | D | search | `\-` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[7,8) '-'` | P |
+| TV-Y079 | D | search | `\_` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[8,9) '_'` | P |
+| TV-Y080 | D | search | `\ ` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `[9,10) ' '` | P |
+| TV-Y081 | D | search | `\8` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: invalid group reference 8 @1` | P |
+| TV-Y082 | D | search | `\1` | `-` | `'A\n\x0b\x07é😀a-_ 8'` | `error: invalid group reference 1 @1` | P |
+| TV-Y083 | D | search | `\u0041` | `-` | `'A'` | `[0,1) 'A'` | P |
+| TV-Y084 | D | compile | `\z` | `-` | `''` | `ok flags=32 groups=0` | P14 |
+| TV-Y085 | E | search | `a(?i)b` | `-` | `'aB'` | `error: global flags not at the start of the expression @1` | P |
+| TV-Y086 | E | search | `(?i)(?s)a.b` | `-` | `'A\nB'` | `[0,3) 'A\nB'` | P |
+| TV-Y087 | E | search | `(?i:a)b` | `-` | `'Ab'` | `[0,2) 'Ab'` | P |
+| TV-Y088 | E | search | `(?i:a)b` | `-` | `'AB'` | `None` | P |
+| TV-Y089 | E | search | `a(?-i:b)` | `I` | `'AB'` | `None` | P |
+| TV-Y090 | E | search | `a(?-i:b)` | `I` | `'Ab'` | `[0,2) 'Ab'` | P |
+| TV-Y091 | E | search | `(?i-s:a.)` | `S` | `'A\n'` | `None` | P |
+| TV-Y092 | E | search | `(?a:\w)` | `-` | `'é'` | `None` | P |
+| TV-Y093 | E | search | `(?u:\w)` | `-` | `'é'` | `[0,1) 'é'` | P |
+| TV-Y094 | E | search | `(?x) a b # c` | `-` | `'ab'` | `[0,2) 'ab'` | P |
+| TV-Y095 | E | search | ` a b # c` | `X` | `'ab'` | `[0,2) 'ab'` | P |
+| TV-Y096 | E | search | `(?imsx)A b` | `-` | `'a\nB'` | `None` | P |
+| TV-Y097 | E | search | `(?)` | `-` | `''` | `error: unknown extension ?) @1` | P |
+| TV-Y098 | E | search | `(?z)` | `-` | `''` | `error: unknown extension ?z @1` | P |
+| TV-Y099 | E | search | `(?i` | `-` | `''` | `error: missing -, : or ) @3` | P |
+| TV-Y100 | E | search | `(?i-i:a)` | `-` | `'a'` | `error: bad inline flags: flag turned on and off @5` | P |
+| TV-Y101 | E | search | `(?-a:b)` | `-` | `'b'` | `error: bad inline flags: cannot turn off flags 'a', 'u' and 'L' @4` | P |
+| TV-Y102 | E | search | `(?-u:b)` | `-` | `'b'` | `error: bad inline flags: cannot turn off flags 'a', 'u' and 'L' @4` | P |
+| TV-Y103 | E | search | `(?ia)b` | `-` | `'B'` | `[0,1) 'B'` | P |
+| TV-Y104 | E | search | `(?x:a b)` | `-` | `'ab'` | `[0,2) 'ab'` | P |
+| TV-Y105 | E | search | `(?i:` | `-` | `''` | `error: missing ), unterminated subpattern @0` | P |
+| TV-Y106 | E | search | `(?i-:a)` | `-` | `'A'` | `error: missing flag @4` | P |
+| TV-Y107 | E | search | `(?a-i:a)` | `I` | `'A'` | `None` | P |
+| TV-Y108 | E | search | `(?L)a` | `-` | `'a'` | `error: bad inline flags: cannot use 'L' flag with a str pattern @3` | P |
+| TV-Y109 | E | search | `(?au)a` | `-` | `'a'` | `error: bad inline flags: flags 'a', 'u' and 'L' are incompatible @4` | P |
+| TV-Y110 | E | compile | `a` | `AU` | `''` | `ValueError: ASCII and UNICODE flags are incompatible` | P |
+| TV-Y111 | E | compile | `a` | `L` | `''` | `ValueError: cannot use LOCALE flag with a str pattern` | P |
+| TV-Y112 | E | compile | `a` | `IMSXA` | `''` | `ok flags=346 groups=0` | P |
+| TV-Y113 | E | compile | `a` | `-` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y114 | E | compile | `a` | `U` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y115 | F | expr | `re.findall(rb'\w+', 'é1_'.encode())` | `-` | `-` | `[b'1_']` | P |
+| TV-Y116 | F | expr | `re.findall(rb'\d', b'1\xd9\xa3')` | `-` | `-` | `[b'1']` | P |
+| TV-Y117 | F | expr | `re.search('a', b'a')` | `-` | `-` | `TypeError: cannot use a string pattern on a bytes-like object` | P |
+| TV-Y118 | F | expr | `re.search(rb'a', 'a')` | `-` | `-` | `TypeError: cannot use a bytes pattern on a string-like object` | P |
+| TV-Y119 | F | expr | `re.compile(rb'(?u)a')` | `-` | `-` | `error: bad inline flags: cannot use 'u' flag with a bytes pattern @3` | P |
+| TV-Y120 | F | expr | `re.compile(rb'a', re.U)` | `-` | `-` | `ValueError: cannot use UNICODE flag with a bytes pattern` | P |
+| TV-Y121 | F | expr | `re.compile(rb'\w', re.L).flags` | `-` | `-` | `4` | P |
+| TV-Y122 | F | expr | `re.compile(rb'\N{DIGIT ONE}')` | `-` | `-` | `error: bad escape \N @0` | P |
+| TV-Y123 | F | expr | `re.search(rb'(?i)k', b'K')` | `-` | `-` | `<re.Match object; span=(0, 1), match=b'K'>` | P |
+| TV-Y124 | F | expr | `re.compile(rb'a').flags` | `-` | `-` | `0` | P |
+| TV-Y125 | F | expr | `re.compile('a').flags` | `-` | `-` | `32` | P |
+| TV-Y126 | G | search | `\w` | `-` | `'é'` | `[0,1) 'é'` | P |
+| TV-Y127 | G | search | `\w` | `-` | `'́'` | `None` | P |
+| TV-Y128 | G | search | `\w` | `-` | `'_'` | `[0,1) '_'` | P |
+| TV-Y129 | G | search | `\w` | `-` | `'²'` | `[0,1) '²'` | P |
+| TV-Y130 | G | search | `\w` | `-` | `'ª'` | `[0,1) 'ª'` | P |
+| TV-Y131 | G | search | `\d` | `-` | `'٣'` | `[0,1) '٣'` | P |
+| TV-Y132 | G | search | `\d` | `-` | `'²'` | `None` | P |
+| TV-Y133 | G | search | `\s` | `-` | `'\x1c'` | `[0,1) '\x1c'` | P |
+| TV-Y134 | G | search | `\s` | `-` | `'\xa0'` | `[0,1) '\xa0'` | P |
+| TV-Y135 | G | search | `\s` | `-` | `'\u200b'` | `None` | P |
+| TV-Y136 | G | search | `\s` | `-` | `'\u2028'` | `[0,1) '\u2028'` | P |
+| TV-Y137 | G | search | `\w` | `-` | `'Ⅰ'` | `[0,1) 'Ⅰ'` | P |
+| TV-Y138 | G | search | `\b` | `-` | `'é'` | `[0,0) ''` | P |
+| TV-Y139 | G | search | `\W` | `-` | `'́'` | `[0,1) '́'` | P |
+| TV-Y140 | G | search | `\D` | `-` | `'٣'` | `None` | P |
+| TV-Y141 | G | search | `\S` | `-` | `'\x85'` | `None` | P |
+| TV-Y142 | G | search | `.` | `-` | `'\r'` | `[0,1) '\r'` | P |
+| TV-Y143 | G | search | `.` | `-` | `'\n'` | `None` | P |
+| TV-Y144 | G | search | `.` | `-` | `'\u2028'` | `[0,1) '\u2028'` | P |
+| TV-Y145 | G | search | `\w` | `A` | `'é'` | `None` | P |
+| TV-Y146 | G | search | `\d` | `A` | `'٣'` | `None` | P |
+| TV-Y147 | G | search | `\s` | `A` | `'\xa0'` | `None` | P |
+| TV-Y148 | G | search | `\b` | `A` | `'é'` | `None` | P |
+| TV-Y149 | H | search | `i` | `I` | `'İ'` | `[0,1) 'İ'` | P |
+| TV-Y150 | H | search | `ı` | `I` | `'I'` | `[0,1) 'I'` | P |
+| TV-Y151 | H | search | `k` | `I` | `'K'` | `[0,1) 'K'` | P |
+| TV-Y152 | H | search | `s` | `I` | `'ſ'` | `[0,1) 'ſ'` | P |
+| TV-Y153 | H | search | `ß` | `I` | `'ẞ'` | `[0,1) 'ẞ'` | P |
+| TV-Y154 | H | search | `ß` | `I` | `'SS'` | `None` | P |
+| TV-Y155 | H | search | `σ` | `I` | `'ς'` | `[0,1) 'ς'` | P |
+| TV-Y156 | H | search | `ǆ` | `I` | `'ǅ'` | `[0,1) 'ǅ'` | P |
+| TV-Y157 | H | search | `[a-z]` | `I` | `'K'` | `[0,1) 'K'` | P |
+| TV-Y158 | H | search | `[^k]` | `I` | `'K'` | `None` | P |
+| TV-Y159 | H | search | `µ` | `I` | `'μ'` | `[0,1) 'μ'` | P |
+| TV-Y160 | H | search | `θ` | `I` | `'ϑ'` | `[0,1) 'ϑ'` | P |
+| TV-Y161 | H | search | `ΐ` | `I` | `'ΐ'` | `[0,1) 'ΐ'` | P |
+| TV-Y162 | H | search | `st` | `I` | `'ﬆ'` | `None` | P |
+| TV-Y163 | H | search | `ǰ` | `I` | `'J̌'` | `None` | P |
+| TV-Y164 | H | search | `(a)\1` | `I` | `'aA'` | `[0,2) 'aA' g1='a'` | P |
+| TV-Y165 | H | search | `s` | `AI` | `'ſ'` | `None` | P |
+| TV-Y166 | H | search | `k` | `AI` | `'K'` | `None` | P |
+| TV-Y167 | H | search | `[à-ý]` | `I` | `'À'` | `[0,1) 'À'` | P |
+| TV-Y168 | H | search | `[\u0100-\u0101]` | `I` | `'Ā'` | `[0,1) 'Ā'` | P |
+| TV-Y169 | I | search | `a{,3}` | `-` | `'aaaa'` | `[0,3) 'aaa'` | P |
+| TV-Y170 | I | search | `a{2,1}` | `-` | `'a'` | `error: min repeat greater than max repeat @2` | P |
+| TV-Y171 | I | search | `a{4294967295}` | `-` | `'a'` | `OverflowError: the repetition number is too large` | P |
+| TV-Y172 | I | search | `a{4294967296}` | `-` | `'a'` | `OverflowError: the repetition number is too large` | P |
+| TV-Y173 | I | search | `a{ 1}` | `-` | `'a{ 1}'` | `[0,5) 'a{ 1}'` | P |
+| TV-Y174 | I | search | `a{1,2}{3}` | `-` | `'aaaaaa'` | `error: multiple repeat @6` | P |
+| TV-Y175 | I | search | `a**` | `-` | `'a'` | `error: multiple repeat @2` | P |
+| TV-Y176 | I | search | `a*+` | `-` | `'aaa'` | `[0,3) 'aaa'` | P |
+| TV-Y177 | I | search | `a++a` | `-` | `'aaa'` | `None` | P |
+| TV-Y178 | I | search | `(?>a+)a` | `-` | `'aaa'` | `None` | P |
+| TV-Y179 | I | search | `*a` | `-` | `'a'` | `error: nothing to repeat @0` | P |
+| TV-Y180 | I | search | `a\|*` | `-` | `'a'` | `error: nothing to repeat @2` | P |
+| TV-Y181 | I | search | `(?:)*` | `-` | `'a'` | `[0,0) ''` | P |
+| TV-Y182 | I | search | `()*` | `-` | `'a'` | `[0,0) '' g1=''` | P |
+| TV-Y183 | I | search | `a{,}` | `-` | `'a{,}'` | `[0,1) 'a'` | P |
+| TV-Y184 | I | search | `a{1` | `-` | `'a{1'` | `[0,3) 'a{1'` | P |
+| TV-Y185 | I | search | `a{1,x}` | `-` | `'a{1,x}'` | `[0,6) 'a{1,x}'` | P |
+| TV-Y186 | I | search | `a?+a` | `-` | `'a'` | `None` | P |
+| TV-Y187 | I | search | `a{2}+` | `-` | `'aaa'` | `[0,2) 'aa'` | P |
+| TV-Y188 | I | search | `^*` | `-` | `'a'` | `error: nothing to repeat @1` | P |
+| TV-Y189 | I | search | `\b+` | `-` | `'a'` | `error: nothing to repeat @2` | P |
+| TV-Y190 | I | search | `(?=a)*` | `-` | `'a'` | `[0,0) ''` | P |
+| TV-Y191 | I | search | `a{3}?` | `-` | `'aaa'` | `[0,3) 'aaa'` | P |
+| TV-Y192 | I | search | `a+?` | `-` | `'aaa'` | `[0,1) 'a'` | P |
+| TV-Y193 | I | search | `x{0}` | `-` | `'x'` | `[0,0) ''` | P |
+| TV-Y194 | I | search | `a{1000000}` | `-` | `'a'` | `None` | P |
+| TV-Y195 | J | search | `(?<=ab\|c)d` | `-` | `'abd'` | `error: look-behind requires fixed-width pattern @None` | P |
+| TV-Y196 | J | search | `(?<=a\|b)c` | `-` | `'bc'` | `[1,2) 'c'` | P |
+| TV-Y197 | J | search | `(?<=a+)b` | `-` | `'aab'` | `error: look-behind requires fixed-width pattern @None` | P |
+| TV-Y198 | J | search | `(?<!a)b` | `-` | `'ab'` | `None` | P |
+| TV-Y199 | J | search | `(?<!a)b` | `-` | `'cb'` | `[1,2) 'b'` | P |
+| TV-Y200 | J | search | `(?=a)a` | `-` | `'a'` | `[0,1) 'a'` | P |
+| TV-Y201 | J | search | `(?!a)b` | `-` | `'b'` | `[0,1) 'b'` | P |
+| TV-Y202 | J | search | `(?<=\b)a` | `-` | `'a'` | `[0,1) 'a'` | P |
+| TV-Y203 | J | search | `(?<=(a))b` | `-` | `'ab'` | `[1,2) 'b' g1='a'` | P |
+| TV-Y204 | J | search | `(?<=a(?=b))b` | `-` | `'ab'` | `[1,2) 'b'` | P |
+| TV-Y205 | J | search | `(?<=^)a` | `-` | `'a'` | `[0,1) 'a'` | P |
+| TV-Y206 | J | search | `(?<=\d{2})x` | `-` | `'12x'` | `[2,3) 'x'` | P |
+| TV-Y207 | J | search | `(?<=(?:a\|bc))d` | `-` | `'bcd'` | `error: look-behind requires fixed-width pattern @None` | P |
+| TV-Y208 | J | search | `(?<=a{1,2})b` | `-` | `'ab'` | `error: look-behind requires fixed-width pattern @None` | P |
+| TV-Y209 | J | api | `(?=(a))a` | `-` | `'a' ; m.groups()` | `('a',)` | P |
+| TV-Y210 | J | api | `(?!(a))b` | `-` | `'b' ; m.groups()` | `(None,)` | P |
+| TV-Y211 | K | search | `(a)?(?(1)b\|c)` | `-` | `'ab'` | `[0,2) 'ab' g1='a'` | P |
+| TV-Y212 | K | search | `(a)?(?(1)b\|c)` | `-` | `'c'` | `[0,1) 'c' g1=None` | P |
+| TV-Y213 | K | search | `(a)?(?(1)b\|c)` | `-` | `'ac'` | `[1,2) 'c' g1=None` | P |
+| TV-Y214 | K | search | `(a)?(?(1)b)` | `-` | `'x'` | `[0,0) '' g1=None` | P |
+| TV-Y215 | K | search | `(?(1)a)` | `-` | `'a'` | `error: invalid group reference 1 @3` | P |
+| TV-Y216 | K | search | `(?P<n>a)?(?(n)b\|c)` | `-` | `'ab'` | `[0,2) 'ab' g1='a'` | P |
+| TV-Y217 | K | search | `(a)?(?(1)b\|c\|d)` | `-` | `'ab'` | `error: conditional backref with more than two branches @12` | P |
+| TV-Y218 | K | search | `(a)?(?(1)b` | `-` | `'ab'` | `error: missing ), unterminated subpattern @4` | P |
+| TV-Y219 | K | search | `(a)?(?(2)b\|c)` | `-` | `'ab'` | `error: invalid group reference 2 @7` | P |
+| TV-Y220 | K | search | `(?(n)a)` | `-` | `'a'` | `error: unknown group name 'n' @3` | P |
+| TV-Y221 | K | search | `(?:(a)\|b)(?(1)c\|d)` | `-` | `'bd'` | `[0,2) 'bd' g1=None` | P |
+| TV-Y222 | K | search | `(a)?(?(1)(?:b\|c))d` | `-` | `'bd'` | `[1,2) 'd' g1=None` | P |
+| TV-Y223 | L | sub | `(a)(b)` | `-` | `'ab' ; repl='\\1'` | `'a'` | P |
+| TV-Y224 | L | sub | `(a)(b)` | `-` | `'ab' ; repl='\\g<1>-\\g<2>'` | `'a-b'` | P |
+| TV-Y225 | L | sub | `(?P<n>a)` | `-` | `'a' ; repl='\\g<n>'` | `'a'` | P |
+| TV-Y226 | L | sub | `a` | `-` | `'a' ; repl='\\g<0>\\g<0>'` | `'aa'` | P |
+| TV-Y227 | L | sub | `a` | `-` | `'a' ; repl='\\n\\t'` | `'\n\t'` | P |
+| TV-Y228 | L | sub | `a` | `-` | `'a' ; repl='\\q'` | `error: bad escape \q @0` | P |
+| TV-Y229 | L | sub | `a` | `-` | `'a' ; repl='\\g<9>'` | `error: invalid group reference 9 @3` | P |
+| TV-Y230 | L | sub | `(?P<n>a)` | `-` | `'a' ; repl='\\g<x>'` | `IndexError: unknown group name 'x'` | P |
+| TV-Y231 | L | sub | `(a)` | `-` | `'a' ; repl='$1'` | `'$1'` | P |
+| TV-Y232 | L | sub | `(a)` | `-` | `'a' ; repl='\\1abc'` | `'aabc'` | P |
+| TV-Y233 | L | sub | `(a)` | `-` | `'a' ; repl='\\10'` | `error: invalid group reference 10 @1` | P |
+| TV-Y234 | L | sub | `(a)` | `-` | `'a' ; repl='\\g<1'` | `error: missing >, unterminated name @3` | P |
+| TV-Y235 | L | sub | `(a)` | `-` | `'a' ; repl='\\g<-1>'` | `error: bad character in group name '-1' @3` | P |
+| TV-Y236 | L | sub | `a` | `-` | `'a' ; repl='\\\\'` | `'\\'` | P |
+| TV-Y237 | L | sub | `a` | `-` | `'a' ; repl='\\0'` | `'\x00'` | P |
+| TV-Y238 | L | sub | `a` | `-` | `'a' ; repl='\\012'` | `'\n'` | P |
+| TV-Y239 | L | sub | `(a)\|b` | `-` | `'b' ; repl='\\1'` | `''` | P |
+| TV-Y240 | L | sub | `(a)\|b` | `-` | `'b' ; repl='\\g<1>'` | `''` | P |
+| TV-Y241 | L | sub | `a` | `-` | `'a' ; repl='\\x41'` | `error: bad escape \x @0` | P |
+| TV-Y242 | L | sub | `a` | `-` | `'a' ; repl='\\a\\b\\f\\v'` | `'\x07\x08\x0c\x0b'` | P |
+| TV-Y243 | L | sub | `(a)` | `-` | `'a' ; repl='\\8'` | `error: invalid group reference 8 @1` | P |
+| TV-Y244 | L | sub | `a` | `-` | `'a' ; repl='\\'` | `error: bad escape (end of pattern) @0` | P |
+| TV-Y245 | L | sub | `a` | `-` | `'aaa' ; repl='b' count=2` | `'bba'` | P |
+| TV-Y246 | L | subn | `a` | `-` | `'aaa' ; repl='b' count=2` | `('bba', 2)` | P |
+| TV-Y247 | L | sub | `(?P<n>a)` | `-` | `'aa' ; repl='<\\g<n>>'` | `'<a><a>'` | P |
+| TV-Y248 | L | sub | `\d+` | `-` | `'a1b22' ; repl='#'` | `'a#b#'` | P |
+| TV-Y249 | M | split | `,` | `-` | `'a,b,,c'` | `['a', 'b', '', 'c']` | P |
+| TV-Y250 | M | split | `(,)` | `-` | `'a,b'` | `['a', ',', 'b']` | P |
+| TV-Y251 | M | split | `(,)\|(;)` | `-` | `'a,b;c'` | `['a', ',', None, 'b', None, ';', 'c']` | P |
+| TV-Y252 | M | split | `,` | `-` | `'a,b,c' ; maxsplit=1` | `['a', 'b,c']` | P |
+| TV-Y253 | M | split | `\d` | `-` | `'1a2'` | `['', 'a', '']` | P |
+| TV-Y254 | M | split | `` | `-` | `'abc'` | `['', 'a', 'b', 'c', '']` | P |
+| TV-Y255 | M | findall | `\d` | `-` | `'a1b2'` | `['1', '2']` | P |
+| TV-Y256 | M | findall | `(\d)` | `-` | `'a1b2'` | `['1', '2']` | P |
+| TV-Y257 | M | findall | `(\d)(\w)?` | `-` | `'1a2'` | `[('1', 'a'), ('2', '')]` | P |
+| TV-Y258 | M | findall | `(a)\|(b)` | `-` | `'ab'` | `[('a', ''), ('', 'b')]` | P |
+| TV-Y259 | M | findall | `a*` | `-` | `'baac'` | `['', 'aa', '', '']` | P |
+| TV-Y260 | M | findall | `(a)(b)(c)` | `-` | `'abcabc'` | `[('a', 'b', 'c'), ('a', 'b', 'c')]` | P |
+| TV-Y261 | N | escape | `` | `-` | `'a b.c-d_e'` | `'a\\ b\\.c\\-d_e'` | P |
+| TV-Y262 | N | escape | `` | `-` | `'\x00'` | `'\x00'` | P |
+| TV-Y263 | N | escape | `` | `-` | `'()[]{}?*+-\|^$\\.&~# \t\n\r\x0b\x0c'` | `'\\(\\)\\[\\]\\{\\}\\?\\*\\+\\-\\\|\\^\\$\\\\\\.\\&\\~\\#\\ \\\t\\\n\\\r\\\x0b\\\x0c'` | P |
+| TV-Y264 | N | escape | `` | `-` | `'é😀'` | `'é😀'` | P |
+| TV-Y265 | N | escape | `` | `-` | `'/:@!%=,;<>"\'''` | `'/:@!%=,;<>"\'''` | P |
+| TV-Y266 | O | api | `(?P<a>x)(y)?` | `-` | `'zxw' ; (m.span(), m.span(1), m.span(2), m.start("a"), m.end(2), m.string, m.pos, m.endpos, m.regs)` | `((1, 2), (1, 2), (-1, -1), 1, -1, 'zxw', 0, 3, ((1, 2), (1, 2), (-1, -1)))` | P |
+| TV-Y267 | O | api | `(\d)(\d)` | `-` | `'a12' ; (m[0], m[1], m.group(1,2), m.group(), m.groups())` | `('12', '1', ('1', '2'), '12', ('1', '2'))` | P |
+| TV-Y268 | O | api | `(?P<a>\d)-(?P<b>\d)` | `-` | `'1-2' ; m.expand(r"\g<b>:\g<a>")` | `'2:1'` | P |
+| TV-Y269 | O | api | `(a)(b)?` | `-` | `'a' ; (m.lastindex, m.lastgroup, m.group(2), m.group(2) is None)` | `(1, None, None, True)` | P |
+| TV-Y270 | O | api | `a` | `-` | `'a' ; (p.flags, p.groups, dict(p.groupindex), p.pattern)` | `(32, 0, {}, 'a')` | P |
+| TV-Y271 | O | api | `(?P<n>a)(b)` | `-` | `'ab' ; (p.flags, p.groups, dict(p.groupindex))` | `(32, 2, {'n': 1})` | P |
+| TV-Y272 | O | api | `(a)` | `-` | `'a' ; m.group(2)` | `IndexError: no such group` | P |
+| TV-Y273 | O | api | `(a)` | `-` | `'a' ; m.group("n")` | `IndexError: no such group` | P |
+| TV-Y274 | O | api | `(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)` | `-` | `'abcdefghijk' ; (m.lastindex, m.group(11))` | `(11, 'k')` | P |
+| TV-Y275 | O | api | `(?:(a)\|(b))+` | `-` | `'ab' ; (m.groups(), m.lastindex)` | `(('a', 'b'), 2)` | P |
+| TV-Y276 | O | api | `((a)\|(b))+` | `-` | `'ab' ; (m.groups(), m.lastindex)` | `(('b', 'a', 'b'), 1)` | P |
+| TV-Y277 | P | search | `^a` | `-` | `'ba' ; pos,endpos=(1,)` | `None` | P |
+| TV-Y278 | P | search | `a$` | `-` | `'ab' ; pos,endpos=(0, 1)` | `[0,1) 'a'` | P |
+| TV-Y279 | P | match | `a` | `-` | `'ba' ; pos,endpos=(1,)` | `[1,2) 'a'` | P |
+| TV-Y280 | P | search | `\ba` | `-` | `'ba' ; pos,endpos=(1,)` | `None` | P |
+| TV-Y281 | P | search | `(?<=b)a` | `-` | `'ba' ; pos,endpos=(1,)` | `[1,2) 'a'` | P |
+| TV-Y282 | P | search | `\Aa` | `-` | `'ba' ; pos,endpos=(1,)` | `None` | P |
+| TV-Y283 | P | fullmatch | `a` | `-` | `'ab' ; pos,endpos=(0, 1)` | `[0,1) 'a'` | P |
+| TV-Y284 | P | search | `a` | `-` | `'ab' ; pos,endpos=(5,)` | `None` | P |
+| TV-Y285 | P | search | `a` | `-` | `'ab' ; pos,endpos=(-3,)` | `[0,1) 'a'` | P |
+| TV-Y286 | P | search | `b$` | `-` | `'abc' ; pos,endpos=(0, 2)` | `[1,2) 'b'` | P |
+| TV-Y287 | P | search | `(?m)^a` | `-` | `'b\na' ; pos,endpos=(1,)` | `[2,3) 'a'` | P |
+| TV-Y288 | P | search | `a\b` | `-` | `'ab' ; pos,endpos=(0, 1)` | `[0,1) 'a'` | P |
+| TV-Y289 | P | search | `$` | `-` | `'abc' ; pos,endpos=(0, 2)` | `[2,2) ''` | P |
+| TV-Y290 | P | search | `` | `-` | `'abc' ; pos,endpos=(3,)` | `[3,3) ''` | P |
+| TV-Y291 | P | search | `` | `-` | `'abc' ; pos,endpos=(4,)` | `[3,3) ''` | P |
+| TV-Y292 | P | match | `` | `-` | `'abc' ; pos,endpos=(2, 1)` | `[2,2) ''` | P |
+| TV-Y293 | Q | compile | `(` | `-` | `''` | `error: missing ), unterminated subpattern @0` | P |
+| TV-Y294 | Q | compile | `[a` | `-` | `''` | `error: unterminated character set @0` | P |
+| TV-Y295 | Q | compile | `\\` | `-` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y296 | Q | compile | `\` | `-` | `''` | `error: bad escape (end of pattern) @0` | P |
+| TV-Y297 | Q | compile | `(?P<n` | `-` | `''` | `error: missing >, unterminated name @4` | P |
+| TV-Y298 | Q | compile | `(?P=x)` | `-` | `''` | `error: unknown group name 'x' @4` | P |
+| TV-Y299 | Q | compile | `\1` | `-` | `''` | `error: invalid group reference 1 @1` | P |
+| TV-Y300 | Q | compile | `[z-a]` | `-` | `''` | `error: bad character range z-a @1` | P |
+| TV-Y301 | Q | compile | `)` | `-` | `''` | `error: unbalanced parenthesis @0` | P |
+| TV-Y302 | Q | compile | `(?` | `-` | `''` | `error: unexpected end of pattern @2` | P |
+| TV-Y303 | Q | compile | `(?#` | `-` | `''` | `error: missing ), unterminated comment @0` | P |
+| TV-Y304 | Q | compile | `{` | `-` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y305 | Q | compile | `a{2,1}` | `-` | `''` | `error: min repeat greater than max repeat @2` | P |
+| TV-Y306 | Q | compile | `[]` | `-` | `''` | `error: unterminated character set @0` | P |
+| TV-Y307 | Q | compile | `[]]` | `-` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y308 | Q | compile | `[^]` | `-` | `''` | `error: unterminated character set @0` | P |
+| TV-Y309 | Q | compile | `(?P<n>a)(?P=n` | `-` | `''` | `error: missing ), unterminated name @12` | P |
+| TV-Y310 | Q | compile | `(?<` | `-` | `''` | `error: unexpected end of pattern @3` | P |
+| TV-Y311 | Q | compile | `(?<=` | `-` | `''` | `error: missing ), unterminated subpattern @0` | P |
+| TV-Y312 | Q | compile | `(?:` | `-` | `''` | `error: missing ), unterminated subpattern @0` | P |
+| TV-Y313 | Q | compile | `a)` | `-` | `''` | `error: unbalanced parenthesis @1` | P |
+| TV-Y314 | Q | compile | `x*?*` | `-` | `''` | `error: multiple repeat @3` | P |
+| TV-Y315 | Q | compile | `(?P` | `-` | `''` | `error: unexpected end of pattern @3` | P |
+| TV-Y316 | Q | compile | `[a-\d]` | `-` | `''` | `error: bad character range a-\d @1` | P |
+| TV-Y317 | Q | compile | `\b{start}` | `-` | `''` | `ok flags=32 groups=0` | P |
+| TV-Y318 | Q | compile | `(?i)(?-i)a` | `-` | `''` | `error: missing : @8` | P |
+| TV-Y319 | Q | compile | `\c` | `-` | `''` | `error: bad escape \c @0` | P |
+| TV-Y320 | Q | compile | `\xZ` | `-` | `''` | `error: incomplete escape \x @0` | P |
+| TV-Y321 | Q | compile | `\x4` | `-` | `''` | `error: incomplete escape \x4 @0` | P |
+| TV-Y322 | Q | compile | `\u12` | `-` | `''` | `error: incomplete escape \u12 @0` | P |
+| TV-Y323 | Q | compile | `\U0011FFFF` | `-` | `''` | `error: bad escape \U0011FFFF @0` | P |
+| TV-Y324 | Q | compile | `(?P<n>a)\|(?P<n>b)` | `-` | `''` | `error: redefinition of group name 'n' as group 2; was group 1 @13` | P |
+| TV-Y325 | R | search | `[[:alpha:]]` | `-` | `'a'` | `None ; warn: Possible nested set at position 1` | P |
+| TV-Y326 | R | search | `[[:alpha:]]` | `-` | `'['` | `None` | P |
+| TV-Y327 | R | search | `[a&&b]` | `-` | `'&'` | `[0,1) '&' ; warn: Possible set intersection at position 2` | P |
+| TV-Y328 | R | search | `[a\|\|b]` | `-` | `'\|'` | `[0,1) '\|' ; warn: Possible set union at position 2` | P |
+| TV-Y329 | R | search | `[a~~b]` | `-` | `'~'` | `[0,1) '~' ; warn: Possible set symmetric difference at position 2` | P |
+| TV-Y330 | R | search | `[a--b]` | `-` | `'-'` | `error: bad character range a-- @1 ; warn: Possible set difference at position 2` | P |
+| TV-Y331 | R | search | `[[a]` | `-` | `'['` | `[0,1) '[' ; warn: Possible nested set at position 1` | P |
+| TV-Y332 | R | search | `[a-z&&[^b]]` | `-` | `'c'` | `None ; warn: Possible set intersection at position 4` | P |
+| TV-Y333 | R | search | `[\p{L}]` | `-` | `'p'` | `error: bad escape \p @1` | P |
+| TV-Y334 | R | search | `[[.a.]]` | `-` | `'.'` | `None ; warn: Possible nested set at position 1` | P |
+
+## 10.13 Counting-automaton and recurrent-memory vectors (Sections 7.10, 7.14, 7.15)
+
+### 10.13.1 Counting vectors (RGX-CNT-*)
+
+Expected results verified by running CPython `re` (exact subject for rows tagged `P`; rows tagged `P*` have a conformance size that CPython cannot finish for the backtracking bombs: the expected value was verified with CPython at the **reduced size** named in the Note and extends analytically, `[0, N)` for a full run, `no match` for a failing tail; for the Vetra-only separator syntax `{100_000}` the expected value is that of `{100000}`). Subjects are written as `"x" * N`. The conformance size of every bomb row is `N = 100000` and the engine MUST finish each row with work counters within the bound of RGX-CDA-06 (RGX-TST-29).
+
+| ID | Pattern | Flags | Haystack | Expected | Src | Note |
+| :-- | :-- | :-: | :-- | :-- | :-: | :-- |
+| TV-N01 | `a{100000}` | - | `"a" * 100000` | `[0,100000)` | P | one counting state, one run entry; 100000 table steps |
+| TV-N02 | `a{100000}` | - | `"a" * 99999` | `no match` | P | one token short: no exit at the minimum |
+| TV-N03 | `a{100000}` | - | `"a" * 250000` | `[0,100000) [100000,200000)` | P | two matches, remainder shorter than the bound |
+| TV-N04 | `a{100_000}` | - | `"a" * 100000` | `[0,100000)` | P* | digit separator (Vetra syntax, RGX-CNT-05); same as the previous row |
+| TV-N05 | `a{100,000}` | - | `"a" * 5` | `SYNTAX: min repeat greater than max repeat` | P | `min 100, max 0`: `m > n` is a syntax error at offset 1 (PENDING R3-RGX-26) |
+| TV-N06 | `a{2,5}b` | - | `"aaab"` | `[0,4)` | P | exit at counter 3 |
+| TV-N07 | `a{2,5}b` | - | `"aaaaab"` | `[0,6)` | P | exit at the maximum |
+| TV-N08 | `a{2,5}b` | - | `"aaaaaaab"` | `[2,8)` | P | match starts after five `a` of the run are skipped (leftmost start 2) |
+| TV-N09 | `a{2,5}b` | - | `"ab"` | `no match` | P | below the minimum: no transition out of S_j |
+| TV-N10 | `(?:a{2,5})a{2}b` | - | `"aaaaab"` | `[0,6)` | P | exit set: counters 5, 4 fail downstream, 3 succeeds (RGX-CNT-27) |
+| TV-N11 | `(?:a{2,5})a{2}b` | - | `"aaaab"` | `[0,5)` | P | exit set: only counter 2 succeeds |
+| TV-N12 | `a{2,5}?b` | - | `"aaaab"` | `[0,5)` | P | lazy: ascending exits, the first that succeeds is c = 4 |
+| TV-N13 | `a{2,5}?a{2}` | - | `"aaaaaaa"` | `[0,4)` | P | lazy exit at the minimum |
+| TV-N14 | `a{3,}` | - | `"aaaaa"` | `[0,5)` | P | unbounded: counter saturates at m |
+| TV-N15 | `a{3,}` | - | `"aa"` | `no match` | P | unbounded, below the minimum |
+| TV-N16 | `a{3,}?` | - | `"aaaaa"` | `[0,3)` | P | unbounded lazy |
+| TV-N17 | `a{50}` | - | `"a" * 200` | `[0,50) [50,100) [100,150) [150,200)` | P | four consecutive run entries |
+| TV-N18 | `(a{1000}){1000}` | - | `"a" * 1000000` | `[0,1000000) g1=[999000,1000000)` | P | two counting states, one entry per `pc`; counters are ranges, never a product of copies |
+| TV-N19 | `(a{1000}){1000}` | - | `"a" * 999999` | `no match` | P | outer counter stops at 999 |
+| TV-N20 | `(a\|b){5,100000}c` | - | `"ab" * 5000 + "c"` | `[0,10001) g1=[9999,10000)` | P | `(a|b)` is the class `[ab]`; one run entry |
+| TV-N21 | `(a\|b){5,100000}c` | - | `"abab"` | `no match` | P | below the minimum |
+| TV-N22 | `(ab){2,3}` | - | `"ababab"` | `[0,6) g1=[4,6)` | P | capture of the last iteration |
+| TV-N23 | `(ab){2,}` | - | `"abababab"` | `[0,8) g1=[6,8)` | P | unbounded, last iteration captured |
+| TV-N24 | `(?:a\|ab){2,3}c` | - | `"aabc"` | `[0,4)` | P | ambiguous body, counter ranges |
+| TV-N25 | `(?:a\|ab){2,3}c` | - | `"ababc"` | `[0,5)` | P | ambiguous body, two different decompositions |
+| TV-N26 | `(a{1,3}){1,3}b` | - | `"a" * 8 + "b"` | `[0,9) g1=[6,8)` | P | nested ambiguous counters (ranges) but states = 2 nodes |
+| TV-N27 | `(a{1,3}){1,3}b` | - | `"a" * 10 + "b"` | `[1,11) g1=[7,10)` | P | nested: nine is the largest total, leftmost start 1 |
+| TV-N28 | `(?:a{1,2}){3,4}b` | - | `"aaaaab"` | `[0,6)` | P | nested ranges |
+| TV-N29 | `(a*){3}b` | - | `"b"` | `[0,1) g1=[0,0)` | P | nullable body: empty iterations count up to m |
+| TV-N30 | `(a*){3}` | - | `"aa"` | `[0,2) g1=[2,2)` | P | nullable body, captures of the last iteration |
+| TV-N31 | `(a?){2,4}b` | - | `"aab"` | `[0,3) g1=[2,2)` | P | optional body, counter range |
+| TV-N32 | `a{0}b` | - | `"ab"` | `[1,2)` | P | `e{0}` is empty |
+| TV-N33 | `(a){0}b` | - | `"b"` | `[0,1) g1=-` | P | group of `e{0}` stays unset |
+| TV-N34 | `[ab]{3,6}c` | - | `"abababc"` | `[0,7)` | P | class run, exits 6 .. 3 |
+| TV-N35 | `\d{4,}-\d{2}` | - | `"x2026-11 20261-1 123-45 99999-99"` | `[1,8) [24,32)` | P | two counting states in sequence (RGX-CNT-28) |
+| TV-N36 | `x{4294967294}` | - | `"x"` | `no match` | P | largest finite bound is accepted (counter width u32; `0xFFFFFFFF` is the unbounded sentinel) |
+| TV-N37 | `x{4294967295}` | - | `"x"` | `QUANTIFIER_OVERFLOW: the repetition number is too large` | P | the sentinel value is not a finite bound: ERR_RE_QUANTIFIER_OVERFLOW (CPython: OverflowError) |
+| TV-N38 | `a{4294967296}` | - | `"a"` | `QUANTIFIER_OVERFLOW: the repetition number is too large` | P | above u32: ERR_RE_QUANTIFIER_OVERFLOW |
+| TV-N39 | `a{1000000}` | - | `"a" * 10` | `no match` | P | huge minimum, short haystack: no match, no allocation proportional to the bound |
+| TV-N40 | `a{2,5}+a` | - | `"aaaaa"` | `no match` | P | possessive collapses the k exits to one (c = 5): no match |
+| TV-N41 | `a{2,5}+b` | - | `"aaab"` | `[0,4)` | P | possessive, exit at the reached counter |
+| TV-N42 | `(?>a{2,5})a` | - | `"aaaaaa"` | `[0,6)` | P | atomic group over a counting state |
+| TV-N43 | `(a+)+$` | - | `"a" * 100000 + "!"` | `no match` | P* | bomb: conformance size 100000; Python-verified at N=20; work O(N), A = 1 |
+| TV-N44 | `(a+)+$` | - | `"a" * 100000` | `[0,100000)` | P* | bomb with a match: [0,N); Python-verified at N=20 |
+| TV-N45 | `(a\|aa)+$` | - | `"a" * 100000 + "!"` | `no match` | P* | overlapping alternatives; Python-verified at N=20 |
+| TV-N46 | `(a\|a?)+$` | - | `"a" * 100000 + "!"` | `[100001,100001) g1=[100001,100001)` | P* | empty branch in a loop; Python-verified at N=18 |
+| TV-N47 | `(x+x+)+y` | - | `"x" * 100000` | `no match` | P* | adjacent runs; Python-verified at N=20 |
+| TV-N48 | `(x+x+)+y` | - | `"x" * 100000 + "y"` | `[0,100001)` | P* | adjacent runs with a match; Python-verified at N=20 |
+| TV-N49 | `(a*)*b` | - | `"a" * 100000` | `no match` | P* | nullable body; Python-verified at N=20 |
+| TV-N50 | `(?:a?){30}a{30}` | - | `"a" * 30` | `[0,30)` | P* | classic `a?^n a^n`; Python-verified at n=15 (`(?:a?){15}a{15}`) |
+| TV-N51 | `([a-z]+)*[0-9]` | - | `"a" * 100000 + "!"` | `no match` | P* | star over plus; Python-verified at N=20 |
+| TV-N52 | `(.*a){20}` | - | `"a" * 20` | `[0,20) g1=[19,20)` | P | counted star-then-literal: two counting states, `A = 1` |
+| TV-N53 | `^(([a-z])+.)+[A-Z]([a-z])+$` | - | `"a" * 30` | `no match` | P | multi-level nesting, no match; Python-verified at N=30 (finishes) |
+
+### 10.13.2 Recurrent-memory (RM mode) semantic vectors
+
+Mode `RM`; expected values from CPython `re` (`P`), group spans listed as `gN=[s,e)`.
+
+| ID | Pattern | Flags | Haystack | Mode | Expected | Src | Note |
+| :-- | :-- | :-: | :-- | :-: | :-- | :-: | :-- |
+| TV-M01 | `(\w+) \1` | - | `say hello hello now` | RM | `[4,15) g1=[4,9)` | P | back-reference to a word |
+| TV-M02 | `(a\|b)\1` | - | `ab aa` | RM | `[3,5) g1=[3,4)` | P | signature = span of group 1: `ab` fails, `aa` matches |
+| TV-M03 | `(a*)b\1` | - | `aabaa` | RM | `[0,5) g1=[0,2)` | P | greedy group then reference |
+| TV-M04 | `(a*)(a*)\2$` | - | `aaaa` | RM | `[0,4) g1=[0,4) g2=[4,4)` | P | signature case: two paths reach the same `pc` and position with different spans of group 2; an identity without the signature would drop the winner |
+| TV-M05 | `(a*)(a*)\2$` | - | `aaaaa` | RM | `[0,5) g1=[0,5) g2=[5,5)` | P | signature case, odd length |
+| TV-M06 | `(a\|ab)(c\|bcd)\2` | - | `abcdbcd` | RM | `[0,7) g1=[0,1) g2=[1,4)` | P | reference to the second group |
+| TV-M07 | `(?:(a)\|b)\1` | - | `ba` | RM | `no match` | P | reference to an unset group fails |
+| TV-M08 | `(?:(a)\|b)\1` | - | `aa` | RM | `[0,2) g1=[0,1)` | P | reference to a set group |
+| TV-M09 | `(a)\1\1` | - | `aaaa` | RM | `[0,3) g1=[0,1)` | P | repeated reference |
+| TV-M10 | `(.)\1` | - | `abccd` | RM | `[2,4)` | P | doubled characters, iteration |
+| TV-M11 | `(?i)(a)\1` | i | `aA` | RM | `[0,2) g1=[0,1)` | P | case-folded reference |
+| TV-M12 | `(a+)b\1` | - | `aabaa aba` | RM | `[0,5) [6,9)` | P | two matches, different spans of group 1 |
+| TV-M13 | `(\d+)-\1` | - | `12-12 7-8 3-3` | RM | `[0,5) [10,13)` | P | numeric reference |
+| TV-M14 | `\b(\w+)\s+\1\b` | - | `the the cat sat sat down` | RM | `[0,7) [12,19)` | P | doubled word detector |
+| TV-M15 | `(?=(a+))a*b\1` | - | `aaab` | RM | `no match` | P | look-ahead capture reused by a back-reference |
+| TV-M16 | `\w+(?=,)` | - | `ab,cd,ef` | RM | `[0,2) [3,5)` | P | positive look-ahead |
+| TV-M17 | `\w+(?!,)\b` | - | `ab,cd,ef` | RM | `[6,8)` | P | negative look-ahead |
+| TV-M18 | `(?<=,)\w+` | - | `ab,cd,ef` | RM | `[3,5) [6,8)` | P | bounded look-behind |
+| TV-M19 | `(?<!,)\b\w` | - | `ab,cd,ef` | RM | `[0,1)` | P | negative look-behind |
+| TV-M20 | `(?<=\d{2})x` | - | `12x 1x 123x` | RM | `[2,3) [10,11)` | P | look-behind with a counting state |
+| TV-M21 | `(?=\d{3})\d{2}` | - | `12 123 1234` | RM | `[3,5) [7,9)` | P | look-ahead then a shorter run |
+| TV-M22 | `(?>a+)a` | - | `aaa` | RM | `no match` | P | atomic group never gives back: no match |
+| TV-M23 | `(?>a+)b` | - | `aaab` | RM | `[0,4)` | P | atomic group, match |
+| TV-M24 | `a++a` | - | `aaa` | RM | `no match` | P | possessive quantifier: no match |
+| TV-M25 | `a*+b` | - | `aaab` | RM | `[0,4)` | P | possessive, match |
+| TV-M26 | `(?>a\|ab)c` | - | `abc` | RM | `no match` | P | atomic commits to the first alternative `a`: no match |
+| TV-M27 | `(?:(?>a\|ab)\|ab)c` | - | `abc` | RM | `[0,3)` | P | atomic then alternative |
+| TV-M28 | `((a)\|b)+\2` | - | `aba` | RM | `[0,3) g1=[1,2) g2=[0,1)` | P | reference to a group set in an earlier iteration |
+| TV-M29 | `(a+)+\1` | - | `aaaaaaaaaaaaaaaaaaaa` | RM | `[0,20) g1=[18,19)` | P | nested quantifier plus reference; finishes within the default budgets; Python-verified at N=20 |
+| TV-M30 | `(a*)*\1b` | - | `aaaaaaaaaaaaaaaaaa` | RM | `no match` | P | nullable nested plus reference: no match, no blow-up (VRM entries deduplicated on the signature) |
+
+### 10.13.3 Budget and determinism vectors (RGX-RMM-09..16)
+
+`H` = derived from the cost model of RGX-RMM-09 (the stated inequality holds for every program of that kind); exact cost values are implementation-independent only through the law of RGX-RMM-11.
+
+| ID | Pattern | Options | Haystack | Expected | Src | Note |
+| :-- | :-- | :-- | :-- | :-- | :-: | :-- |
+| TV-RB01 | `(\w+)\s\1` | `RecurrentMemory`, `cost_budget = 1` | `hello world hello` | `ERR_RE_COST_BUDGET_EXCEEDED` | H | the first entry update and allocation cost `1 + 4 > 1` (RGX-RMM-09) |
+| TV-RB02 | `(\w+)\s\1` | `RecurrentMemory`, `cost_budget = 0` (unlimited) | `hello hello` | `[0,11) g1=[0,5)` | P | same pattern, no budget |
+| TV-RB03 | `(a+)\1` | `RecurrentMemory`, `memory_budget = 48` | `aaaaaaaaaa` | `ERR_RE_MEMORY_BUDGET_EXCEEDED` | H | a search needs at least two live entries (start and loop) = 96 bytes (RGX-RMM-09) |
+| TV-RB04 | `a+b` | forced `Engine::RecurrentMemory`, `cost_budget = 1` | `aab` | `[0,3)` | P | regular program: the exhausted budget hands over to the plain CDA, not an error (RGX-RMM-16) |
+| TV-RB05 | `(a)\1` | `RecurrentMemory`, `cost_budget = 1` | `aa` | `ERR_RE_COST_BUDGET_EXCEEDED` | H | RM program: no hand-off |
+| TV-RB06 | `(a)\1` | `RecurrentMemory` off | `aa` | `ERR_RE_UNSUPPORTED_FEATURE`, offset `3` | H | RGX-SUP-02: error at the construct `\1` |
+| TV-RB07 | `(?=a)a` | `cost_budget = rm_cost_ceiling(program, n)` | `a` | `[0,1)` | P | the ceiling makes exhaustion impossible (RGX-RMM-15) |
+| TV-RB08 | `(\w+)\s\1` | same as TV-RB01, clone counts `1` and `8` | `hello world hello` | the same error at the same `(cost, position)` | H | deterministic exhaustion (RGX-RMM-11) |
+
+## 10.14 K-th-from-last family and the lazy-DFA state bomb (RGX-CDA-12, RGX-CDA-19)
+
+The pattern `(?:a|b)*a(?:a|b){k}` matches (as a full match) exactly the strings over `{a, b}` whose `(k + 1)`-th character from the end is `a`. A lazy DFA needs `2^(k+1)` states; the CDA has `m_cda = 7` states for **every** `k`, one divergent state `(a|b)*` and one fixed counting state of `span = k + 1` (`k_fork = ceil((k + 1) / 64)` fork groups, `1` for `k <= 63`). Both haystacks of a row have `k + 3` characters; the positive one has an `a` at position `k + 1` from the end, the negative one a `b`. Expected values were verified with CPython `fullmatch` (`P`). The last two columns are facts for the implementation: the subset-state count (`2^(k+1)`) and the number of live non-divergent plus divergent states needed (`k + 1`, counters of the fixed state; at most `k + 1` live forks, usually fewer thanks to RGX-CDA-FLUSH-01).
+
+| ID | Pattern | Positive haystack | Result | Negative haystack | Result | DFA states `2^(k+1)` | max live forks `k + 1` | Src |
+| :-- | :-- | :-- | :-- | :-- | :-- | --: | --: | :-: |
+| TV-KB01 | `(?:a\|b)*a(?:a\|b){1}` | `abab` | match `[0,4)` | `abbb` | no match | 4 | 2 | P |
+| TV-KB02 | `(?:a\|b)*a(?:a\|b){2}` | `ababa` | match `[0,5)` | `abbba` | no match | 8 | 3 | P |
+| TV-KB03 | `(?:a\|b)*a(?:a\|b){3}` | `ababab` | match `[0,6)` | `abbbab` | no match | 16 | 4 | P |
+| TV-KB04 | `(?:a\|b)*a(?:a\|b){4}` | `abababa` | match `[0,7)` | `abbbaba` | no match | 32 | 5 | P |
+| TV-KB05 | `(?:a\|b)*a(?:a\|b){5}` | `abababab` | match `[0,8)` | `abbbabab` | no match | 64 | 6 | P |
+| TV-KB06 | `(?:a\|b)*a(?:a\|b){6}` | `ababababa` | match `[0,9)` | `abbbababa` | no match | 128 | 7 | P |
+| TV-KB07 | `(?:a\|b)*a(?:a\|b){7}` | `ababababab` | match `[0,10)` | `abbbababab` | no match | 256 | 8 | P |
+| TV-KB08 | `(?:a\|b)*a(?:a\|b){8}` | `abababababa` | match `[0,11)` | `abbbabababa` | no match | 512 | 9 | P |
+| TV-KB09 | `(?:a\|b)*a(?:a\|b){9}` | `abababababab` | match `[0,12)` | `abbbabababab` | no match | 1024 | 10 | P |
+| TV-KB10 | `(?:a\|b)*a(?:a\|b){10}` | `ababababababa` | match `[0,13)` | `abbbababababa` | no match | 2048 | 11 | P |
+| TV-KB11 | `(?:a\|b)*a(?:a\|b){11}` | `ababababababab` | match `[0,14)` | `abbbababababab` | no match | 4096 | 12 | P |
+| TV-KB12 | `(?:a\|b)*a(?:a\|b){12}` | `abababababababa` | match `[0,15)` | `abbbabababababa` | no match | 8192 | 13 | P |
+| TV-KB13 | `(?:a\|b)*a(?:a\|b){13}` | `abababababababab` | match `[0,16)` | `abbbabababababab` | no match | 16384 | 14 | P |
+| TV-KB14 | `(?:a\|b)*a(?:a\|b){14}` | `ababababababababa` | match `[0,17)` | `abbbababababababa` | no match | 32768 | 15 | P |
+| TV-KB15 | `(?:a\|b)*a(?:a\|b){15}` | `ababababababababab` | match `[0,18)` | `abbbababababababab` | no match | 65536 | 16 | P |
+| TV-KB16 | `(?:a\|b)*a(?:a\|b){16}` | `abababababababababa` | match `[0,19)` | `abbbabababababababa` | no match | 131072 | 17 | P |
+| TV-KB17 | `(?:a\|b)*a(?:a\|b){17}` | `abababababababababab` | match `[0,20)` | `abbbabababababababab` | no match | 262144 | 18 | P |
+| TV-KB18 | `(?:a\|b)*a(?:a\|b){18}` | `ababababababababababa` | match `[0,21)` | `abbbababababababababa` | no match | 524288 | 19 | P |
+| TV-KB19 | `(?:a\|b)*a(?:a\|b){19}` | `ababababababababababab` | match `[0,22)` | `abbbababababababababab` | no match | 1048576 | 20 | P |
+| TV-KB20 | `(?:a\|b)*a(?:a\|b){20}` | `abababababababababababa` | match `[0,23)` | `abbbabababababababababa` | no match | 2097152 | 21 | P |
+| TV-KB21 | `(?:a\|b)*a(?:a\|b){21}` | `abababababababababababab` | match `[0,24)` | `abbbabababababababababab` | no match | 4194304 | 22 | P |
+| TV-KB22 | `(?:a\|b)*a(?:a\|b){22}` | `ababababababababababababa` | match `[0,25)` | `abbbababababababababababa` | no match | 8388608 | 23 | P |
+| TV-KB23 | `(?:a\|b)*a(?:a\|b){23}` | `ababababababababababababab` | match `[0,26)` | `abbbababababababababababab` | no match | 16777216 | 24 | P |
+| TV-KB24 | `(?:a\|b)*a(?:a\|b){24}` | `abababababababababababababa` | match `[0,27)` | `abbbabababababababababababa` | no match | 33554432 | 25 | P |
+| TV-KB25 | `(?:a\|b)*a(?:a\|b){25}` | `abababababababababababababab` | match `[0,28)` | `abbbabababababababababababab` | no match | 67108864 | 26 | P |
+| TV-KB26 | `(?:a\|b)*a(?:a\|b){26}` | `ababababababababababababababa` | match `[0,29)` | `abbbababababababababababababa` | no match | 134217728 | 27 | P |
+| TV-KB27 | `(?:a\|b)*a(?:a\|b){27}` | `ababababababababababababababab` | match `[0,30)` | `abbbababababababababababababab` | no match | 268435456 | 28 | P |
+| TV-KB28 | `(?:a\|b)*a(?:a\|b){28}` | `abababababababababababababababa` | match `[0,31)` | `abbbabababababababababababababa` | no match | 536870912 | 29 | P |
+| TV-KB29 | `(?:a\|b)*a(?:a\|b){29}` | `abababababababababababababababab` | match `[0,32)` | `abbbabababababababababababababab` | no match | 1073741824 | 30 | P |
+| TV-KB30 | `(?:a\|b)*a(?:a\|b){30}` | `ababababababababababababababababa` | match `[0,33)` | `abbbababababababababababababababa` | no match | 2147483648 | 31 | P |
+
+Long inputs (conformance size, work counter bound of RGX-TST-29, no state growth): `(a|b)*a(a|b){20}` over `("ab" * 524288)` (1 MiB) -> full match iff the 21st character from the end is `a` (here: position `len - 21` is `b`, **no match**); over the same haystack with that character replaced by `a` -> `[0, 1048576)`; `(a|b)*a(a|b){4000}` over `("ab" * 524288)` is in the linear class with `k_static = 63` and finishes in `O(L)`; `(a|b)*a(a|b){5000}` is rejected in `StrictLinear` (`k_static = 79 > 64 = k_max`, RGX-CDA-13) and fails with a deterministic budget error or succeeds under `Budgeted` within `memory_budget`.
+
+## 10.15 Immediate-flush trace vectors (RGX-CDA-FLUSH-13)
+
+For `X{m,n}B` (`X` a single-token class, `B` a literal) the fork model of RGX-CDA-FLUSH-13 was implemented in the script `.dmp/.oth/round3/tools/gen_flush_cda_vectors.py`, which also asserts that flush on and flush off give the same result and that both equal CPython `re.match`. Columns: *Run* is the greedy run length `r`; *Spawned* the number of forks (`k0 = r - m + 1`); *Live per step* the number of live forks after each of the `len(B)` lock-step steps; *Fail* the forks flushed on fail; *Lower* the forks flushed as lower priority at the accept; *Peak* the live high-water mark of the flush-off engine (`k0`; the flush-on peak is `k0` at spawn and falls with the *Live* column); *Result* the span at offset 0 (`[0, e)`).
+
+| ID | Pattern | Haystack | Run | Spawned | Live per step | Fail | Lower | Peak (flush off) | Result | Src | Note |
+| :-- | :-- | :-- | --: | --: | :-- | --: | --: | --: | :-- | :-: | :-- |
+| TV-FL01 | `a{1,8}b` | `aaaab` | 4 | 4 | `1` | 3 | 0 | 4 | [0,5) | P | 4 exits spawned; flushed on fail: 3; flushed as lower priority after the accept: 0; winner exit 4 (greedy, descending ranks) |
+| TV-FL02 | `a{1,8}b` | `aaaac` | 4 | 4 | `0` | 4 | 0 | 4 | no match | P | all 4 forks are flushed (last at step 1); the divergent state dies and frees its counter and fork words |
+| TV-FL03 | `a{1,8}bc` | `aaaabc` | 4 | 4 | `1 1` | 3 | 0 | 4 | [0,6) | P | 4 exits spawned; flushed on fail: 3; flushed as lower priority after the accept: 0; winner exit 4 (greedy, descending ranks) |
+| TV-FL04 | `a{1,8}bc` | `aaaabd` | 4 | 4 | `1 0` | 4 | 0 | 4 | no match | P | all 4 forks are flushed (last at step 2); the divergent state dies and frees its counter and fork words |
+| TV-FL05 | `a{2,6}ab` | `aaaaab` | 5 | 4 | `3 1` | 3 | 0 | 4 | [0,6) | P | 4 exits spawned; flushed on fail: 3; flushed as lower priority after the accept: 0; winner exit 4 (greedy, descending ranks) |
+| TV-FL06 | `a{2,6}ab` | `aaaaaac` | 6 | 5 | `4 0` | 5 | 0 | 5 | no match | P | all 5 forks are flushed (last at step 2); the divergent state dies and frees its counter and fork words |
+| TV-FL07 | `[ab]{2,10}ab` | `abababab` | 8 | 7 | `3 3` | 4 | 2 | 7 | [0,8) | P | 7 exits spawned; flushed on fail: 4; flushed as lower priority after the accept: 2; winner exit 6 (greedy, descending ranks) |
+| TV-FL08 | `[ab]{2,10}ab` | `bbbbbbab` | 8 | 7 | `1 1` | 6 | 0 | 7 | [0,8) | P | 7 exits spawned; flushed on fail: 6; flushed as lower priority after the accept: 0; winner exit 6 (greedy, descending ranks) |
+| TV-FL09 | `[ab]{3,10}abab` | `ababababab` | 10 | 8 | `3 3 2 2` | 6 | 1 | 8 | [0,10) | P | 8 exits spawned; flushed on fail: 6; flushed as lower priority after the accept: 1; winner exit 6 (greedy, descending ranks) |
+| TV-FL10 | `[ab]{3,10}abab` | `abababbbab` | 10 | 8 | `2 2 0 0` | 8 | 0 | 8 | no match | P | all 8 forks are flushed (last at step 3); the divergent state dies and frees its counter and fork words |
+| TV-FL11 | `[ab]{1,12}ba` | `abababababab` | 12 | 12 | `6 5` | 7 | 4 | 12 | [0,11) | P | 12 exits spawned; flushed on fail: 7; flushed as lower priority after the accept: 4; winner exit 9 (greedy, descending ranks) |
+| TV-FL12 | `a{3,9}a` | `aaaaaaa` | 7 | 5 | `4` | 1 | 3 | 5 | [0,7) | P | 5 exits spawned; flushed on fail: 1; flushed as lower priority after the accept: 3; winner exit 6 (greedy, descending ranks) |
+| TV-FL13 | `a{3,9}aa` | `aaaaaaaa` | 8 | 6 | `5 4` | 2 | 3 | 6 | [0,8) | P | 6 exits spawned; flushed on fail: 2; flushed as lower priority after the accept: 3; winner exit 6 (greedy, descending ranks) |
+| TV-FL14 | `a{1,5}a` | `aaaaa` | 5 | 5 | `4` | 1 | 3 | 5 | [0,5) | P | 5 exits spawned; flushed on fail: 1; flushed as lower priority after the accept: 3; winner exit 4 (greedy, descending ranks) |
+| TV-FL15 | `a{2,6}?ab` | `aaaaab` | 5 | 4 | `3 1` | 3 | 0 | 4 | [0,6) | P | 4 exits spawned; flushed on fail: 3; flushed as lower priority after the accept: 0; winner exit 4 (lazy, ascending ranks) |
+| TV-FL16 | `a{1,6}?a` | `aaaaaa` | 6 | 6 | `5` | 1 | 4 | 6 | [0,2) | P | 6 exits spawned; flushed on fail: 1; flushed as lower priority after the accept: 4; winner exit 1 (lazy, ascending ranks) |
+| TV-FL17 | `[ab]{2,10}?ab` | `abababab` | 8 | 7 | `3 3` | 4 | 2 | 7 | [0,4) | P | 7 exits spawned; flushed on fail: 4; flushed as lower priority after the accept: 2; winner exit 2 (lazy, ascending ranks) |
+| TV-FL18 | `a{2,6}?b` | `aab` | 2 | 1 | `1` | 0 | 0 | 1 | [0,3) | P | 1 exits spawned; flushed on fail: 0; flushed as lower priority after the accept: 0; winner exit 2 (lazy, ascending ranks) |
+| TV-FL19 | `a{4,9}b` | `aaab` | 3 | 0 | `-` | 0 | 0 | 0 | no match | P | no fork is spawned: the run stops below the minimum |
+| TV-FL20 | `a{0,5}b` | `b` | 0 | 1 | `1` | 0 | 0 | 1 | [0,1) | P | 1 exits spawned; flushed on fail: 0; flushed as lower priority after the accept: 0; winner exit 0 (greedy, descending ranks) |
+| TV-FL21 | `x{1,30}y` | `xxx..(31)..xxy` | 30 | 30 | `1` | 29 | 0 | 30 | [0,31) | P | 30 exits spawned; flushed on fail: 29; flushed as lower priority after the accept: 0; winner exit 30 (greedy, descending ranks) |
+| TV-FL22 | `x{1,30}y` | `xxx..(31)..xxz` | 30 | 30 | `0` | 30 | 0 | 30 | no match | P | all 30 forks are flushed (last at step 1); the divergent state dies and frees its counter and fork words |
+| TV-FL23 | `[xy]{1,24}xy` | `xyx..(24)..yxy` | 24 | 24 | `11 11` | 13 | 10 | 24 | [0,24) | P | 24 exits spawned; flushed on fail: 13; flushed as lower priority after the accept: 10; winner exit 22 (greedy, descending ranks) |
+
+Coverage of the cases of RGX-CDA-FLUSH-01..03: a fork that dies at the first byte (TV-FL01, TV-FL02, TV-FL03), mid-run (TV-FL09, TV-FL10, TV-FL11), at the last byte before accept (TV-FL04), all forks die and the divergent state dies (TV-FL02, TV-FL04, TV-FL06, TV-FL22), lower-priority forks flushed after the accept (TV-FL12, TV-FL13, TV-FL14, TV-FL16), no fork at all (TV-FL19), lazy order (TV-FL15..TV-FL18), thirty simultaneous forks (TV-FL21, TV-FL22). Flushes as *dominated* never occur in this family (`forks_flushed_dominated = 0`); the merge case is covered by the property RGX-TST-28 on `(a|b){5,100000}c` and `(a|aa)+$`.
+
 ---
 
 # 11. COMPARISON WITH OTHER ENGINES
@@ -1883,14 +2994,19 @@ Upstream facts are stated for the current stable releases at the time of writing
 
 | Aspect | RE2 | PCRE2 | Rust `regex` | Java `util.regex` | Python `re` | ECMAScript | POSIX BRE/ERE | .NET | Go `regexp` | **Vetra** |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| Algorithm | DFA / NFA / one-pass / bit-state | backtracking (+JIT); `pcre2_dfa_match` opt | lazy DFA, PikeVM, backtracker, one-pass | backtracking | backtracking | backtracking | NFA / DFA | backtracking; `NonBacktracking` opt | NFA / one-pass / backtracker | ladder of RGX-LAD-02; backtracker opt |
+| Algorithm | DFA / NFA / one-pass / bit-state | backtracking (+JIT); `pcre2_dfa_match` opt | lazy DFA, PikeVM, bounded backtracker, one-pass | backtracking | backtracking | backtracking | NFA / DFA | backtracking; `NonRecurrentMemorying` opt | NFA / one-pass / recurrent-memory matcher | ladder of RGX-LAD-02; recurrent-memory matcher opt |
 | Worst case | `O(m n)` | exponential (match limits) | `O(m n)` | exponential | exponential | exponential | `O(m n)` typical | exponential; linear in opt mode | `O(m n)` | `O(m n)` default; budgeted opt |
 | Default match semantics | leftmost-first | leftmost-first | leftmost-first | leftmost-first | leftmost-first | leftmost-first | leftmost-longest | leftmost-first | leftmost-first | leftmost-first |
 | Leftmost-longest | `longest_match` opt | no (DFA function: longest) | no (library level only) | no | no | no | yes | no | `Longest()` opt | `LeftmostLongest` flag |
-| Back-references | no | yes | no | yes | yes | yes | BRE yes | yes | no | BT only |
-| Look-ahead / look-behind | no | yes (look-behind: bounded alternatives) | no | yes (bounded look-behind) | yes (fixed width) | yes (variable look-behind) | no | yes (variable) | no | BT only; bounded look-behind |
-| Atomic / possessive | no | yes | no | yes | 3.11+ | no | no | atomic only | no | BT only |
-| Conditionals / recursion / `\K` / verbs | no | yes | no | no | conditionals only | no | no | conditionals, balancing groups | no | not supported |
+| Back-references | no | yes | no | yes | yes | yes | BRE yes | yes | no | RM only |
+| Look-ahead / look-behind | no | yes (look-behind: bounded alternatives) | no | yes (bounded look-behind) | yes (fixed width) | yes (variable look-behind) | no | yes (variable) | no | RM only; bounded look-behind |
+| Atomic / possessive | no | yes | no | yes | 3.11+ | no | no | atomic only | no | RM only |
+| Conditionals / recursion / `\K` / verbs | no | yes | no | no | conditionals only | no | no | conditionals, balancing groups | no | not supported (conditionals: RM in `Dialect::PythonRe`) |
+| Time / space for a fixed pattern | `O(len)` / state-cache bound | exponential worst case (match limits) | `O(len)` / bounded | exponential | exponential | exponential | `O(len)` typical | exponential; linear opt | `O(len)` | **`O(len(target))` / `O(m + n_div * k)`** (CDA, RGX-CDA-06/07); k-th-from-last `(a|b)*a(a|b){k}`: 7 states for every `k` |
+| Backtracking | none (DFA/NFA) | yes | none | yes | yes | yes | n/a | yes (opt: none) | none | **none anywhere** (RM mode uses forks, RGX-CDA-23) |
+| State-count bomb `(a\|b)*a(a\|b){k}` | `2^k` DFA states (cache cleared) | n/a | `2^k` lazy DFA states, cache cleared | n/a | n/a | n/a | n/a | n/a | n/a | `7` states; the capped DFA accelerator disables itself (RGX-CDA-19) |
+| Dialect selector | none | none | none | none | native | native | native | native | none | `Dialect::PythonRe` (Section 14) |
+| Parallel self-cloning | none | none | none | none | none | none | none | none | none | clones with memoised search and graceful degradation (Section 13) |
 | Lazy quantifiers | yes | yes | yes | yes | yes | yes | no | yes | yes | yes |
 | Named groups | `(?P<n>)` (and `(?<n>)` recent) | `(?<n>)` `(?P<n>)` `(?'n')` | `(?P<n>)` `(?<n>)` | `(?<n>)` | `(?P<n>)` | `(?<n>)` | no | `(?<n>)` `(?'n')` | `(?P<n>)` (and `(?<n>)` recent) | all three |
 | `\d \w \s \b` default | ASCII | ASCII (UCP opt) | Unicode | ASCII (`UNICODE_CHARACTER_CLASS` opt) | Unicode (`str`), ASCII (`bytes`) | ASCII (`\s` Unicode white space) | locale | Unicode (ECMAScript opt: ASCII) | ASCII | Unicode; `AsciiOnly` restricts |
@@ -1902,19 +3018,22 @@ Upstream facts are stated for the current stable releases at the time of writing
 | Class set operations, nesting | no | no | yes | yes (`&&`, nesting) | reserved | `v` flag | no | subtraction | no | `&& -- ~~`, nesting |
 | Unicode properties | `\pN` `\p{Greek}` | `\p{..}` (UTF) | yes, `scx` | yes | no (third-party `regex`) | yes (`u`) | no | yes (blocks, categories) | yes | categories, scripts, `scx`, binary |
 | Grapheme `\X`, `\G`, `\R`, `\h` | no | yes | no | yes (9+) | no | `y` sticky only | no | `\G` yes | no | all four |
-| Repetition bound | 1000 | 65535 | size limit | large | `2^32 - 1` | none | `RE_DUP_MAX` | `int` | 1000 | 1000 (`max_repeat`) |
+| Repetition bound | 1000 (expanded) | 65535 | size limit (expanded) | large | `2^32 - 1` (counters) | none | `RE_DUP_MAX` | `int` | 1000 (expanded) | `2^32 - 2` (`max_repeat`; counting states, no expansion, RGX-CNT-22) |
 | Inline flag scope | rest of group | rest of group | rest of group | rest of group | global at start; scoped `(?i:)` | scoped (recent) | none | rest of group | rest of group | rest of group |
 | Pattern set | `RE2::Set` | no | `RegexSet` | no | no | no | no | no | no | `PatternSet` |
 | Streaming | no | partial-match modes | no | `Scanner` (limited) | no | no | no | no | `RuneReader` | `StreamMatcher`, `regex_find_stream` |
-| Nest / size limits | depth, `max_mem` | recursion, `match_limit` | `nest_limit` 250, `size_limit` 10 MiB | stack | none | engine-defined | `RE_DUP_MAX` | timeout | depth, size | `nest_limit` 250, `size_limit` 10 MiB, 1 MiB pattern |
+| Nest / size limits | depth, `max_mem` | recursion, `match_limit` | `nest_limit` 250, `size_limit` 10 MiB | stack | none | engine-defined | `RE_DUP_MAX` | timeout | depth, size | `nest_limit` 250, `size_limit` 10 MiB, 1 MiB pattern, `cost_budget` / `memory_budget` for the recurrent memory |
 
 ## 11.2 What Vetra adopts, and from where
 
 | Decision | Adopted from | Rule |
 | :-- | :-- | :-- |
 | leftmost-first priority semantics by thread order | Perl, RE2, Rust | RGX-SEM-01, RGX-SEM-02 |
-| linear-time default engines; no silent backtracking | RE2, Rust, Go | RGX-GEN-03, RGX-SUP-02 |
-| opt-in bounded backtracker with a step budget | PCRE2 `match_limit`, Java, Python as constructs; RE2 BitState, Rust bounded backtracker for the visited bitset | RGX-BKT-* |
+| linear-time default engine; no silent backtracking; states proportional to the pattern | RE2, Rust, Go; counting-set automata (Turonova et al.) for counters | RGX-GEN-03, RGX-CDA-* |
+| counted repetition as one counting state | counting automata, Python `sre` counters | RGX-CNT-* |
+| CPython `re` compatibility dialect | CPython 3.13 `re` | RGX-PYC-* |
+| clones with ordered merge and graceful degradation | none upstream | RGX-CLONE-* |
+| opt-in recurrent-memory matcher with a cost budget (replaces the backtracker) | PCRE2 `match_limit`, Java, Python as constructs; RE2 BitState and the Rust bounded backtracker for the visited bit set (which is the empty-signature table of RGX-RMM-05) | RGX-RMM-* |
 | syntax dialect = Rust/RE2 plus PCRE/Java constructs that have a bounded implementation | Rust, PCRE2, Java | RGX-GRM-*, RGX-SUP-* |
 | `$` and `^` are text anchors unless `m`; `\Z` for "before a final newline" | Rust, RE2 (anchors); PCRE (`\Z`) | RGX-FLG-06, RGX-NLN-02 |
 | adjacent empty match skipped | Rust, RE2, Go | RGX-SEM-07 |
@@ -1941,16 +3060,16 @@ Nothing here blocks the rules above; each item states the choice the rule book m
 
 | Id | Question | Choice made in this rule book | Affects |
 | :-- | :-- | :-- | :-- |
-| **R3-RGX-01** | The engine band `E9290..E9299` is full (ten members) and has no member for "repetition bound above `max_repeat`". | reported only with the std-level `ERR_RE_QUANTIFIER_OVERFLOW`; a new `RegexEngineError` member needs a wider band | LIM-04 |
+| **R3-RGX-01** | The engine band `E9290..E9299` is full (ten members) and had no member for "repetition bound above `max_repeat`"; **resolved**: the member `ERR_RGX_QUANTIFIER_OVERFLOW` continues in the overflow band (Section 13.9). | now also an engine member through the owner-approved overflow band (R3-REG-04); the std-level `ERR_RE_QUANTIFIER_OVERFLOW` is unchanged | LIM-04 |
 | **R3-RGX-02** | Lint and warning identifiers have no registry rows: `regex_plain_string_escape`, `W_RGX_PREFILTER_USELESS`. | symbolic names, default levels as stated | ESC-07, PRE-09 |
 | **R3-RGX-03** | Which registered compile-time diagnostic carries a `RegexError` when `regex_compile_const` / a `$const` pattern fails? | message carries the variant and offset; code PENDING | LIM-14 |
 | **R3-RGX-04** | [`strings-and-encoding.md`](../conventions/strings-and-encoding.md) 1.2 and 4.5 state that `\w` is ASCII and classes are Unicode-aware "only when the `$unicode` flag is set"; the engine, the library syntax table and the rule book make Unicode the default. | Unicode default (RGX-UNI-03); the conventions owner must align those two sentences | UNI-03 |
 | **R3-RGX-05** | Capture semantics under `LeftmostLongest` (POSIX sub-expression rules). | only group 0 guaranteed; other groups form some valid parse | SEM-03 |
-| **R3-RGX-06** | Enable `(?(n)yes\|no)` and `\K` in the bounded backtracker (the engine table said yes, the library said no). | not supported | SUP-12 |
+| **R3-RGX-06** | Enable `(?(n)yes\|no)` and `\K` in the recurrent-memory matcher (the engine table said yes, the library said no). | not supported | SUP-12 |
 | **R3-RGX-07** | Full case folding (`ß` / `ss`, Turkic `i`) as an opt-in. | not provided | FLG-02 |
 | **R3-RGX-08** | `$regex_str` / `$fmt_str` literal types (R2-A6-04) would turn the `\d`/`\s` consumer choice into a compile-time check. | rules independent of them | ESC-04 |
 | **R3-RGX-09** | Exactness of the 64-bit memo fingerprint against adversarial input; require storing the run for exact comparison? | seeded fingerprint, debug sampling | DIV-14 |
-| **R3-RGX-10** | Possessive quantifiers and atomic groups over single-token classes are expressible without backtracking; make them FSA? | BT only | SUP-05 |
+| **R3-RGX-10** | Possessive quantifiers and atomic groups over single-token classes are expressible without backtracking; make them FSA? | RM only | SUP-05 |
 | **R3-RGX-11** | Exact POSIX BRE/ERE details (GNU extensions `\w \s \< \> \+ \? \|`, `REG_ICASE` mapping). | POSIX.1 syntax only | GRM-14 |
 | **R3-RGX-12** | Strictness choices: quantified assertion (`^*`) is an error; unescaped `{` that is not a quantifier is an error; ambiguous hyphen (`[a-z-9]`) is an error. | strict | LEX-05, LEX-06, LEX-12 |
 | **R3-RGX-13** | Variable-length look-behind beyond the bounded form (PCRE2 10.43, .NET, ECMAScript). | bounded, at most 65 535 bytes | SUP-04 |
@@ -1959,5 +3078,231 @@ Nothing here blocks the rules above; each item states the choice the rule book m
 | **R3-RGX-16** | The two `RegexFlags` enums were merged into the library enum; engine-only flags `Bytes`, `PosixBasic`, `PosixExtended` were added with new bits. | merged | FLG-01 |
 | **R3-RGX-17** | `StreamMatcher` default: cut an over-long match at `max_match_len` (library) versus strict error. | cut, strict opt-in | ASY-10 |
 | **R3-RGX-18** | UAX #29 word boundaries (`\b{wb}`), sentence and line-break classes. | not supported | GRM-09, UNI-01 |
-| **R3-RGX-19** | DFA thrash thresholds (`3` clears, `10` bytes per state) replace two inconsistent statements. | adopted from Rust defaults | DFA-17 |
+| **R3-RGX-19** | DFA thrash thresholds (`3` clears, `10` bytes per state). | **retired** by the capped accelerator (RGX-CDA-19: no clear/thrash cycle) | DFA-17 |
 | **R3-RGX-20** | Reverse-inner and reverse-suffix start finding (as in Rust) is unsound for leftmost-first in general; only skip-ahead and the absence test are allowed. | restricted | PRE-08 |
+| **R3-RGX-21** | The owner wording "recurrent memory": realised as the **volatile, short, precise memory of live forks updated at each match step** (the VRM, RGX-CNT-09); an earlier memo-table reading was withdrawn. Is the VRM also what `recmemdep`/`comemsz` (RGX-DIV-14) should become? | VRM defined; DIV-14 memo unchanged | RMM-*, CNT-09 |
+| **R3-RGX-22** | Enable conditionals `(?(n)yes\|no)` in the **default** dialect (they are RM in `PythonRe`). | not enabled | SUP-12, PYC-24 |
+| **R3-RGX-23** | Interpretation of the RM opt-in: should `RecurrentMemory` be **on by default** under the default budgets? | off (opt-in) | RMM-17 |
+| **R3-RGX-24** | Same question as R3-RGX-23 stated for untrusted patterns (library 12.2). | off | RMM-17, SUP-02 |
+| **R3-RGX-25** | `\N{name}` (Unicode names) in the Python dialect: needs a name database. | rejected (deviation D2) | PYC-10 |
+| **R3-RGX-26** | Syntax of large bounds: `{100000}` / `{100_000}`; `{100,000}` reads as `min 100, max 0` and is an error. | separator `_`, comma form rejected | CNT-05 |
+| **R3-RGX-27** | RM / `SEQ` batches: one whole haystack per clone allowed. | allowed | CLONE-31 |
+| **R3-RGX-28** | Policy defaults of the clone planner (thresholds, caps, `theta`, budgets). | engineering proposals | CLONE-40..43 |
+| **R3-RGX-29** | `ParallelMode::Auto` as the default. | Auto | CLONE-04 |
+| **R3-RGX-30** | Re-run the Python-compat generator under CPython 3.13 (vectors were generated with 3.14.4); selector `PythonRe313` rejecting `\z`. | 3.14.4 run, `P14` tags | PYC |
+| **R3-RGX-31** | Lazy DFA kept only as a **capped optional accelerator** (`4 * m_cda + 8` states) versus removed from the ladder. | capped accelerator | CDA-19 |
+| **R3-RGX-32** | `k_max` default (`64` fork groups) and the capture scheme (Trace default, `Slots` alternative). | `k_max = 64`, Trace | CDA-11, CDA-20 |
+
+---
+
+# 13. SELF-CLONING, PARTITIONING AND GRACEFUL DEGRADATION
+
+This section is the normative account of how one compiled pattern (`Pattern`, `BytePattern`, `PatternSet` / `RegexSet`, `CompiledRegex`) may **clone itself** to process a large haystack, many haystacks or a stream in parallel, and how the clones **degrade themselves gracefully** when the load, the host or a fault asks for it. It keeps the hard invariant of RGX-ASY-06 and states it as RGX-CLONE-02: **the observable result never depends on the number of clones.** The section is placed after the open questions to keep the numbering of Sections 1-12 stable. Rule ids `RGX-CLONE-nn`; names reused from the execution engine and memory-safety documents (`$vetra_host_ctrl`, `$got_shard_clone`, `$tc`, `$worker_pool`, `$clone_warm_pool`, `$clone_despawn_solo_wm`, `$clone_despawn_cooldown_ms`, PB-FCFE, `$rate_limiter`, `$traffic_controller`, `__pipeline__`) keep their meaning there.
+
+## 13.1 Scope, definitions and the hard invariant
+
+- **RGX-CLONE-01** (MUST) **Definitions.** The **host image** of a program is its immutable compiled form (AST facts, NFA, UTF-8 automata, byte classes, prefilters, DFA seed tables) held once per host by the singleton `$vetra_host_ctrl`. A **clone** is an asynchronous worker (a `$micro_routine` of a `$worker_pool`, scheduled under `$tc`) that executes searches over the host image with private mutable state. The **coordinator** is the routine that owns the job (the caller's routine or the `AsyncRegexEngineFSM` job); it never blocks waiting for clones (RGX-CLONE-10). A **chunk** is a half-open byte range `[c_i, c_{i+1})` of one haystack (RGX-CLONE-18). **`Search(p, adv)`** is the pure function of RGX-CLONE-24. `parallel` operations are the `*_parallel` entry points of library 17; every sequential entry point stays valid and unchanged.
+- **RGX-CLONE-02** (MUST) **HARD INVARIANT.** For every program, haystack, search start, flags, limits and **every clone count `1..N` and every partition the planner or a test can produce**, the matches, their spans, the captures, the order of delivery, the errors (variant, offset, message) and the diagnostics of a parallel call are **identical** to those of the single-clone sequential call. An implementation that cannot guarantee this for a program MUST NOT clone it (RGX-CLONE-15). The only declared exceptions are those of cancellation (RGX-CLONE-50) and the `ParallelStats` counters, which are not results.
+- **RGX-CLONE-03** (MUST) **What may depend on the clone count:** latency, throughput, memory in use, the timing of delivery (never its order), `ParallelStats`, telemetry, the `$std::log` events of RGX-CLONE-53. **What may not:** everything of RGX-CLONE-02, the cost and exhaustion point of an RM search (RGX-RMM-11), the strategy-independent results of RGX-ASY-06.
+- **RGX-CLONE-04** (MUST) **Policy-driven, never mandatory.** Cloning is chosen by the planner from the policy of RGX-CLONE-42 and the triggers of RGX-CLONE-40; `ParallelMode::Off` (and every call below the input threshold, RGX-CLONE-40) runs on one clone with the sequential algorithm; the default mode is `Auto`. A user never names, creates or destroys a clone and never touches `__pipeline__` (RGX-CLONE-10, RGX-CLONE-12).
+
+## 13.2 The clone model: shared image, copy-on-write state, caches
+
+- **RGX-CLONE-05** (MUST) **Shared immutable program.** The host image is mapped **read-only** into every clone (`Send + Sync`, RGX-ASY-12): the AST facts, the NFA and counting instructions, UTF-8 automata, byte-class map, prefilter tables and the **DFA seed tables** (RGX-CLONE-08). No clone ever writes to an image page; a write attempt is a capability fault (the existing `$vmem` trap), not a data race.
+- **RGX-CLONE-06** (MUST) **Per-clone mutable state** (all private, none shared): PikeVM thread lists and the VRM entry buffers (RGX-CNT-09), capture buffers, RM interned signatures and stacks (RGX-RMM-14), lazy-DFA caches (RGX-CLONE-08), reverse-DFA caches, scan cursors, the clone's memo of chunk-local searches (RGX-CLONE-25) and its output buffer. They are carved from the clone's slab of `$clone_warm_pool` and placed in `$vmem` tiers: caches and VRM buffers in `$vmem.$tier0_cache` (spilling to `$tier2_dram`), memos and output in `$vmem.$tier2_dram`, haystack views in `$tier2_dram` or a file mapping in `$tier5_storage`; clone-private buffers are `secure_zero`ed on despawn (memory-safety 9.4).
+- **RGX-CLONE-07** (MUST) **Copy-on-write from the host singleton.** Clone state that starts non-empty is created **copy-on-write** from the host singleton: the DFA seed pages, the prefilter scratch templates and the zero-filled templates of the thread lists are mapped shared; the first write by a clone copies the page into the clone's slab (`__vetragot__` re-anchor, no write reaches the host image or a sibling). A clone created from the warm pool therefore costs a pointer flip, not an allocation (execution engine 5.9, memory-safety 9.7).
+- **RGX-CLONE-08** (MUST) **Cache rule: per-clone private caches over a frozen seed; no shared mutable cache.** Each clone owns a **private** lazy-DFA cache, seeded copy-on-write from the host's **frozen seed** (a snapshot of hot states, immutable once published, epoch-numbered). A **sharded shared mutable cache** is **forbidden**: it would need atomics or locks on the fill path (violating RGX-ASY-02), and cache-local state ids, clear counters and thrash decisions would become schedule-dependent. **Determinism consequences:** state *ids* and clear counters are clone-local and never leave the clone; states cross clones only by their **canonical identity** (the triple of RGX-DFA-01: ordered NFA list, look-behind flags, look-ahead requirements), compared exactly (a 128-bit digest is a lookup key, never a proof of equality); filling is a pure function (RGX-DFA-11) so every clone computes the same transitions; thrash fall-through (RGX-DFA-17) is per clone and changes no result (RGX-LAD-01). Hence results, and the error of any search, are independent of which clone ran it.
+- **RGX-CLONE-09** (MUST) **Cache harvest.** At scale-down (RGX-CLONE-45) the coordinator MAY **harvest** clone caches into a **new frozen seed epoch**: the union of the clones' states ordered by (visit count descending, canonical digest ascending), truncated to `dfa_size_limit`, published by one atomic release store (not a gate: a pure publication of an immutable value, RGX-ASY-02). Harvest only speeds up later jobs; running clones keep the seed they started with; results never depend on it.
+- **RGX-CLONE-10** (MUST) **Creation is ASYNC.** Clone creation is a request enqueued (lock-free MPSC) to `$vetra_host_ctrl`, answered through a `$handle`; the host grants a lease from `$clone_warm_pool`; the coordinator **never waits**: it starts or continues the job on the clones it already has, including itself, and attaches new clones as they become `working` (work-conserving, RGX-CLONE-26). The only synchronous gates on the path are those that already exist and are minimal: the `__pipeline__` waitlist slot commit of the job (RGX-ASY-02, RGX-FSM-18) and the `$stmac` state-pointer commit of each machine step (RGX-FSM-04); the regex subsystem adds **no new gate**. The user never touches `__pipeline__`.
+- **RGX-CLONE-11** (MUST) **Tenancy.** A clone belongs to the tenant (`task_namespace_id`) of the job's owner; its memory is charged to that tenant (RGX-CLONE-43). The host image of a program is shared across tenants only if it was published as `@shared_immutable` under the tenant ACL (memory-safety 9.5); clone state is never shared across tenants.
+- **RGX-CLONE-12** (MUST) **Clone identity and assignment.** A clone has a dense `clone_id: u32` unique within the job. The assignment of chunks to clones is a scheduling decision, is **not observable** and MUST NOT influence any result; chunks are dispatched in PB-FCFE order (RGX-CLONE-44).
+
+## 13.3 Parallel-safety classes
+
+- **RGX-CLONE-13** (MUST) **Planner facts.** The analysis stage (RGX-AST-04) adds: `barrier_bytes` (the set of bytes that **no** match can contain: the complement of the union of every byte consumed by any instruction; assertions consume nothing), `line_closed` (`\n` is in `barrier_bytes`), `ctx_back` (`max(required_lookbehind, 4)` bytes), `ctx_ahead` (bytes beyond a match end an assertion can read: `1` scalar for `$`, `\b`, `\z`; `0` otherwise), `needs_unbounded_context` (true for `\X`, which depends on an unbounded run of regional indicators), `max_len` (RGX-AST-04, `infinity` allowed), `has_G` (the program contains `\G`) and, from Sections 7.10 and 7.14, `has_rm_construct`, `rm_poly`, `counter_deterministic`. They are conservative (an over-approximated `max_len`, an under-approximated `barrier_bytes` are safe).
+- **RGX-CLONE-14** (MUST) **Parallel-safe programs.** A program is **parallel-safe** (class `PS`) iff it is regular (RGX-SUP-07) or `rm_poly` under RGX-RMM-20, has no `\G`, and every operation it is asked to perform has a rule in 13.6. Parallel-safe are: literal / prefilter+verify programs (rungs 1-2), lazy-DFA and one-pass programs, PikeVM and VRM programs with counting states (RGX-CNT-*), the divergent SIME/MIME accelerators **inside** a clone, `LeftmostLongest`, programs with captures (captures are resolved per accepted match, RGX-CLONE-34), programs with `^ $ \A \z \Z \b \B \b{start} \b{end}` (context is real, RGX-CLONE-21), `\X` (shared-haystack mode only), `PatternSet` of FSA members, and the Python dialect (RGX-CLONE-39). Sub-classes: `PS_LINE` (`line_closed`: no match crosses a newline: chunks are independent, no repair), `PS_SHARED` (needs the real haystack for context, copy mode refused), `PS_COPY` (bounded `ctx_back`/`ctx_ahead`/`max_len`: may run on copied windows).
+- **RGX-CLONE-15** (MUST) **Programs that MUST degrade to one clone** (class `SEQ`; they run the sequential algorithm on one clone, exactly as without cloning), with the rule that forces it: **(a)** programs with a **back-reference** (RGX-SUP-08, RGX-GRM-13: the signature makes `Search` start-dependent through the VRM budget, RGX-RMM-20); **(b)** every other **RM program** unless `rm_poly` and `cost_budget >= rm_cost_ceiling` (RGX-RMM-20) (the **former bounded-backtracker programs**); **(c)** programs with `\G` (RGX-SUP-09: its meaning depends on the start of the current search); **(d)** constructs the rule book rejects (`\K`, recursion, verbs, branch reset, callouts; conditionals in the default dialect: RGX-SUP-03, RGX-SUP-12) never reach the planner (they fail at compile time); an opcode the planner does not know is `SEQ` (RGX-CLONE-16); **(e)** **context-dependent anchors without context bytes**: a program with `^` under `Multiline`, `\b`, `\B`, `\b{..}`, look-behind or `\X` run in **copy mode** whose window lacks the required `ctx_back`/`ctx_ahead` bytes, and `\X` in any copy mode (RGX-CLONE-21, RGX-FSM-15); **(f)** **ReDoS-guarded programs**: a forced `Engine::RecurrentMemory` run, a search whose rung-5 run tripped `cost_threshold_tripped`, and any program the caller forced onto one engine with side effects on counters (`Engine::OnePass` is anchored only) (RGX-RMM-16, RGX-LAD-05); **(g)** a stream with `strict` window overflow and a haystack below the threshold of RGX-CLONE-40; **(h)** a clone count `1` granted by the host (RGX-CLONE-47).
+- **RGX-CLONE-16** (MUST) **Fail-safe and `Require`.** The planner proves a program `PS` from facts; if a fact is missing, stale or unknown the program is `SEQ`. Under `ParallelMode::Require` a `SEQ` program is `ERR_RGX_NOT_PARALLEL_SAFE`; under `Auto` it silently runs sequentially and `ParallelStats.degraded_reason = NotParallelSafe`.
+- **RGX-CLONE-17** (MUST) **Barrier bytes and line-closed programs.** If `barrier_bytes` contains a byte `b`, no match span contains `b`; a cut placed immediately **after** an occurrence of `b` therefore cannot be straddled by any match, and a match-free boundary gives independent chunks (no repair). `line_closed` holds whenever `\n` is a barrier byte, which is the case for every pattern whose `.`, classes and escapes cannot match `\n` (no `s` flag, no `\s`, `\R`, `\n`, `[^x]`).
+
+## 13.4 Partitioning a haystack
+
+- **RGX-CLONE-18** (MUST) **Chunks and ownership.** A partition of a haystack of `n` bytes is `0 = c_0 < c_1 < ... < c_k = n`; chunk `i` is `[c_i, c_{i+1})`. A match **belongs to the chunk that contains its start**; an empty match at position `p` belongs to the chunk containing `p`, and the empty match at `n` belongs to the last chunk. A chunk is **responsible** for the matches that belong to it; it MAY read bytes outside its range (context before, run-out after, RGX-CLONE-21, RGX-CLONE-23).
+- **RGX-CLONE-19** (MUST) **Cut positions.** In **text mode** every cut is moved **forward** to the next scalar boundary (at most 3 bytes; a cut that reaches `n` is dropped); a cut never lies inside a UTF-8 scalar (RGX-SEM-08); chunks of zero length are dropped. In **byte mode** with Unicode atoms off (`(?-u)`) a cut may be at any byte; with Unicode atoms on (`(?u)`) it is moved to the next position where a well-formed scalar starts (RGX-UNI-06). A requested cut inside a scalar is therefore never an error (TV-P24, TV-P25, TV-P27).
+- **RGX-CLONE-20** (MUST) **Preferred cuts (efficiency only; correctness never depends on them).** Within a slack of `min(chunk_bytes / 8, 64 KiB)` after the nominal cut the planner prefers, in this order: (1) for a `line_closed` program the position right after the first `\n` (or other barrier byte) - the chunks are then independent (RGX-CLONE-17); (2) when the program has multiline anchors (`(?m)^`, `(?m)$`, `\A`-free line assertions) the position right after `\n`; (3) when it has word-boundary assertions a position whose previous and next scalar are both non-word; (4) when it has look-behind of length `L` a position that leaves `ctx_back` bytes available. If no preferred position exists in the slack the nominal (scalar-aligned) cut is used.
+- **RGX-CLONE-21** (MUST) **Context bytes and the two modes.** **Shared mode** (the haystack is one immutable buffer mapped read-only by all clones: the default for in-memory haystacks and files): every assertion sees the whole text exactly as RGX-SEM-05 requires, so `^`, `\b`, look-behind, `$` and `\X` need no copying. **Copy mode** (haystack parts live in another memory domain or host, GPU `$tier1_vram`, a stream, a remote shard): the clone receives the window `[c_i - ctx_back, c_{i+1} + runout)` and a chunk whose program has `needs_unbounded_context` or whose window cannot supply `ctx_back`/`ctx_ahead` is refused (class `SEQ`, RGX-CLONE-15(e)). The first byte of the window is a scalar boundary; the carry rule of RGX-ASY-09 is the same rule.
+- **RGX-CLONE-22** (MUST) **Chunk size selection.** `chunk_bytes = clamp(align_up(max(ceil(n / (clones * oversubscribe)), min_chunk_bytes), 64), min_chunk_bytes, max_chunk_bytes)` with `align_up` to 64 bytes (a cache line) and then to the scalar rule of RGX-CLONE-19; the defaults are `min_chunk_bytes = 262 144` (256 KiB, fits L2 with the transition table, engine 11), `max_chunk_bytes = 64 MiB`, `oversubscribe = 4` (four chunks per clone for load balancing under work stealing). An explicit `ParallelPolicy.chunk_bytes` overrides the formula but not the floor `4096` (RGX-CLONE-42). TV-PS01..TV-PS08 are examples.
+- **RGX-CLONE-23** (MUST) **Run-out and overlap windows.** A chunk-local scan MAY read beyond `c_{i+1}` to finish a match that starts in the chunk. For a program with finite `max_len` the **overlap window** is `max_len - 1 + ctx_ahead` bytes: every match that starts in the chunk lies wholly inside `[c_i, c_{i+1} + max_len - 1 + ctx_ahead)`, so the local result is complete. For `max_len = infinity` the run-out is bounded by `runout_limit` (default `max(4 * chunk_bytes, 1 MiB)`); a scan that would exceed it **truncates the chunk's trace** at the last completed search (RGX-CLONE-25) and the coordinator completes the rest (RGX-CLONE-26): truncation is always safe.
+
+## 13.5 Algorithms that keep leftmost-first correct across chunk boundaries
+
+- **RGX-CLONE-24** (MUST) **`Search` is a pure function; memo intervals.** For a program, a haystack and a dialect, `Search(p, adv)` is the leftmost-first (or leftmost-longest) match with start `>= p` found by one search call (RGX-SEM-05), where `adv` is the `must_advance` bit of the Python dialect (always `false` in the default dialect; RGX-PYC-07). It depends only on `(program, haystack, p, adv)`. **Interval lemma:** if `Search(p, adv_p) = m` with start `s` (or `None`, `s = infinity`), then for every `q` with `p < q <= s`, `Search(q, any) = m` - except when `m` is empty, `q = s` and `adv_q` is set (the empty match at `q` is rejected) - and for `q = p` the answer is `m` when `adv_q = adv_p`, or when `adv_p = false`, `adv_q = true` and `m` is not the empty match at `p`. *Proof:* no start in `[p, s)` has a match, so the leftmost start `>= q` is `s`; the priority order among matches starting at `s` does not depend on `p`.
+- **RGX-CLONE-25** (MUST) **Chunk-local iteration and truncation.** For chunk `[a, b)` a clone runs the iteration of RGX-SEM-07 (or RGX-PYC-07) starting at `pos = a`, `adv = false`, with `Search` read through the real haystack (context from the whole text) and records every call as a **memo entry** `((pos, adv) -> match | None)`. It stops when `Search` returns `None` or a match with start `>= b`. A clone MAY **truncate** its trace at any completed call (run-out budget, cancellation, a lost clone, a safepoint of RGX-CLONE-45); a truncated or missing trace is always completed by the coordinator.
+- **RGX-CLONE-26** (MUST) **Ordered merge and repair (the `find_all` algorithm).** The coordinator runs the **sequential iteration of RGX-SEM-07** (default dialect) or RGX-PYC-07 (Python dialect) over `(pos, adv, last_end)`, but obtains each `Search(pos, adv)` from the clones' memo entries by the interval lemma when an entry covers `(pos, adv)` (a **hit**) and **computes it itself** otherwise (a **miss**, the *repair*). Because every memo entry is an exact value of the pure function `Search`, the output is by construction the sequential output; clones only change the cost. Consequences, stated as the ordered merge rule: (a) a match found in an earlier chunk that **extends into the next chunk suppresses every match that starts inside it** - the coordinator's `pos` jumps to the match end and entries that start before `pos` are not used; (b) the **earliest start wins**: `Search(pos)` returns the smallest start `>= pos`; (c) **tie-break**: among matches with the same start the leftmost-first priority (or the longest span under `LeftmostLongest`) of RGX-SEM-02/03 decides, never the chunk index or the clone that found it; (d) no match is reported twice and delivery is in ascending start order (RGX-TST-09); (e) the coordinator waits for chunk `i` only when `pos` reaches it, and **steals** the chunk (cancels it in the queue and runs it inline) when its clone has not produced entries yet.
+- **RGX-CLONE-27** (MUST) **Empty matches in the merge.** In the default dialect the coordinator applies RGX-SEM-07 verbatim: an empty match whose end equals `last_end` is discarded and `pos` becomes `end + 1` scalar; for a chunk that starts at a cut equal to the previous match end, an empty match at the cut is **discarded** exactly as it is in the sequential run (TV-P17, TV-P19, TV-P20); the empty match at `n` is reported once unless adjacent. In the Python dialect the memo key contains `adv` and the interval lemma of RGX-CLONE-24 applies (TV-R01..TV-R07).
+- **RGX-CLONE-28** (MUST) **Cost bound and mispredict degradation.** Let `W_seq` be the work of the sequential run. The parallel work is at most `2 * W_seq + O(k)` (each byte is scanned once by a chunk-local search and at most once more by a repair), and the elapsed time at most `W_seq + O(k)` plus the parallel phase. The coordinator tracks `repair_ratio = repaired_bytes / scanned_bytes` over a sliding window of `8` chunks; when it exceeds `repair_ratio_max` (default `0.25`) the job scales down to one clone (`degraded_reason = Mispredict`, RGX-CLONE-45). Results are unaffected.
+- **RGX-CLONE-29** (MUST) **Speculative DFA state-transition composition (parallel prefix).** For **DFA-class** operations without restarts - `is_match`, `shortest_match`, the end of the first match, `PatternSet` membership - a chunk is run as **lanes**: from the **start-state class** that matches the real previous byte (the five classes of RGX-DFA-05) and from a bounded set of speculated boundary states (the states seen at that boundary by earlier searches, at most `compose_lanes = 16`, plus sampled states). Lane `q` of chunk `j` yields the **transition map** `F_j(q) = (q', last_match_end, dead_at)` over **canonical states** (RGX-CLONE-08). Lanes that reach the same canonical state at the same position **coalesce** and are run once; every `64` bytes the lane records a state digest as a **coalescence checkpoint**. The coordinator composes the maps in chunk order (`s_{j+1} = F_j(s_j)`), which is **associative**, so complete maps compose in `O(log k)` rounds (parallel prefix); when `s_j` is not a lane of `F_j` the coordinator **repairs**: it runs the chunk from `s_j` until the running state equals a lane's recorded digest at a checkpoint (coalescence), then takes the rest of that lane's result (matches recorded before the checkpoint come from the repair, those after it from the lane). The result is a function of the DFA alone and equals the sequential scan (RGX-DFA-11). Counter sets cross chunks as affine maps (RGX-CNT-23).
+- **RGX-CLONE-30** (MUST) **RM programs are not split.** A program with `has_rm_construct` is never chunk-split unless `rm_poly` and `cost_budget >= rm_cost_ceiling` (RGX-RMM-20); otherwise it runs whole-haystack on **one clone** (the cost and exhaustion point of RGX-RMM-11 must be those of the sequential run).
+- **RGX-CLONE-31** (MUST) **Multi-haystack batches.** A batch of haystacks is **embarrassingly parallel**: each haystack is searched **whole** by one clone (or chunked when it is itself large and `PS`), results are returned in **input order**, and each element equals the result of the individual call, including its error (a failing element does not change the others). RM and `SEQ` programs are therefore allowed in batches (each haystack is one whole search). Anchors and context never see another haystack of the batch (TV-Q05).
+- **RGX-CLONE-32** (MUST) **Reverse-DFA start recovery.** When an end `e` of the leftmost-first match is found by a DFA scan (a composed scan of RGX-CLONE-29 or a chunk-local search), the start is recovered by the **reverse DFA run backwards from `e`** over the real haystack (RGX-DFA-18), **across chunk boundaries** into earlier chunks, bounded below by the current `pos` and, for finite `max_len`, by `e - max_len`; its result is the smallest start at which a match state is observed. The reverse scan reads the shared haystack (shared mode) or the window's `ctx_back + max_len` bytes (copy mode); a start outside the window makes the chunk `SEQ`.
+- **RGX-CLONE-33** (MUST) **Streaming.** For `StreamMatcher` / `regex_find_stream` chunk scanning MAY be pipelined across clones: a clone scans chunk `j` speculatively from the start-state class of the previous byte (the carry window), the coordinator owns the single `regex_stream_fsm` and verifies the true resume state of RGX-FSM-12 against the speculation (state equality of canonical identity at the first checkpoint, else repair), and **emits in order** (finality rule of RGX-FSM-14 is evaluated only by the coordinator, in the `emitting` state). The retained state is exactly that of RGX-FSM-12 plus the VRM entries of RGX-CNT-33; partition invariance (RGX-FSM-13) and the error of an overlong match (RGX-ASY-10) are unchanged.
+
+## 13.6 Operations
+
+- **RGX-CLONE-34** (MUST) **`find_iter` / `find_all` / `captures_iter`.** Spans by RGX-CLONE-26; **captures** are resolved only for **accepted** matches, in a second parallel phase over the accepted matches (embarrassingly parallel, results written to disjoint output slots in match order): RGX-LAD-06 on `[start, end]` per match.
+- **RGX-CLONE-35** (MUST) **`replace_all` / `sub`.** Spans by RGX-CLONE-26, then templates are expanded per match in parallel into **length-first** buffers (a pass that computes each replacement length, an exclusive prefix sum, a pass that writes into disjoint ranges of the output), so the output is byte-identical to the sequential `sub`; the callback form `sub_func` is **not** parallelised (a user callback is run sequentially in match order on the caller's clone). `count` limits the number of replacements exactly as RGX-SEM-09: the coordinator stops at the first `count` matches in order and cancels the work beyond them (RGX-CLONE-50).
+- **RGX-CLONE-36** (MUST) **`split`.** Spans by RGX-CLONE-26, pieces by RGX-SEM-09 (`max_split` stops the merge at the `max_split`-th match, the remainder is the tail, `x*` over `"axb"` is `["", "a", "b", ""]`); in the Python dialect empty matches split (RGX-PYC-22).
+- **RGX-CLONE-37** (MUST) **`is_match`, `find`, `shortest_match`.** `is_match` is true iff some chunk finds a match (any chunk's `Search` result is a real match): the first success cancels the other chunks; `false` requires every chunk, including truncated ones after repair, to report none. `find` equals `Search(0)`: the earliest chunk's result wins, `shortest_match` uses the composition of RGX-CLONE-29. The reported value is independent of which clone succeeded first.
+- **RGX-CLONE-38** (MUST) **`PatternSet` / `RegexSet`.** The multi-pattern DFA of RGX-LAD-09 is composed by RGX-CLONE-29 (membership sets are unioned in chunk order, a set is a monotone union so order does not matter); RM members are run whole (RGX-CLONE-30) and may be placed on different clones per member.
+- **RGX-CLONE-39** (MUST) **Python dialect.** `Dialect::PythonRe` programs are `PS` when their constructs are (RGX-PYC-31); the memo key includes `adv`; `pos`/`endpos` of a call define the haystack window `[pos, endpos)` of the job (assertions see the real text before `pos` and nothing after `endpos`, RGX-PYC-26) and chunks are cut inside it; a `Scanner` is single-use sequential.
+
+## 13.7 Triggers and policy
+
+- **RGX-CLONE-40** (MUST) **Triggers.** The planner clones a job only when all hold: the program is `PS` (RGX-CLONE-14); the work estimate `n` (haystack bytes, or the batch total) is at least `min_parallel_bytes` (default `4 MiB`, the preemption threshold of RGX-ASY-05) or the batch has at least `min_parallel_haystacks` (default `8`) elements; the `$tc` telemetry allows it: `os_pressure` below `os_pressure_max` (default `160` of `255`), the clone pool has spare capacity, and the job's queue depth `Depth` (chunks waiting) exceeds `theta`; and the policy mode is not `Off`. Otherwise the job runs on one clone.
+- **RGX-CLONE-41** (MUST) **Elastic clone count.** The target clone count is the elastic pool formula of the runtime: `clones = min(Pool_max, Pool_base * 2^ceil(log2(Depth / theta)))` with `Depth / theta` rounded up to at least `1` (so `clones >= Pool_base`), `Pool_base = min_clones`, `Pool_max = min(max_clones, clone_max_per_host, tenant_max_clones)` and `theta = 8` chunks per clone by default; spawning doubles (`n -> min(2n, Pool_max)`) when the EWMA of the queue fill is at least `0.75` and rising (memory-safety 9.7), de-spawning halves (RGX-CLONE-46). TV-PS09..TV-PS14 are examples.
+- **RGX-CLONE-42** (MUST) **`ParallelPolicy`** (library 17.1): `mode: ParallelMode {Off, Auto, Require}`, `min_clones` (default `1`), `max_clones` (`0` = automatic), `min_parallel_bytes`, `min_parallel_haystacks`, `chunk_bytes` (`0` = automatic; floor `4096`), `min_chunk_bytes`, `max_chunk_bytes`, `oversubscribe`, `runout_limit`, `clone_memory_budget` (default `16 MiB` per clone), `tenant_max_clones` (default `8`), `priority` (`u8`, default `128`), `idle_timeout_ms` (default `500`), `repair_ratio_max`, `theta`, `verify: VerifyMode {None, Sampled, Full}`, `fallback: FallbackPolicy {Sequential, Fail}`, `drain_deadline_ms` (default `50`). A policy with `min_clones > max_clones`, `oversubscribe == 0`, `chunk_bytes` in `1..4095` under `Require`, or `min_chunk_bytes > max_chunk_bytes` is `ERR_RGX_PARALLEL_POLICY_INVALID` (below the floor under `Auto` the value is raised to the floor and `ERR_RGX_PARTITION_TOO_SMALL` is reported only under `Require`).
+- **RGX-CLONE-43** (MUST) **Caps and budgets.** The clone count is also bounded by the **per-tenant cap** `tenant_max_clones`, the **host cap** `clone_max_per_host = min(16, physical_cores / 2)` and the **per-clone memory budget** `clone_memory_budget`: a clone whose private state (caches, VRM, memo, output) would exceed it is not created (`Auto`: fewer clones, `degraded_reason = MemoryBudget`; `Require`: `ERR_RGX_CLONE_BUDGET_EXCEEDED`). A host that grants fewer clones than `min_clones` is `ERR_RGX_CLONE_SPAWN_FAILED` under `Require` and a silent degradation otherwise (`SpawnDenied`, `TenantCap`).
+- **RGX-CLONE-44** (MUST) **Priority, pacing and fairness.** Chunk tasks are dispatched on the `$worker_pool` in **PB-FCFE** order (the job's `priority`, then FIFO); the `$rate_limiter` paces dispatch under CPU/bandwidth pressure (the job waits in `rate_throttled`, RGX-FSM-18); `$spec_predict` MAY pre-arm the next chunk's DFA rows; all three are **semantically inert** (RGX-ASY-16).
+
+## 13.8 Self-graceful degradation
+
+- **RGX-CLONE-45** (MUST) **Scale-down protocol** (coordinator state `draining`, clone state `draining`, Section 8.8/8.9): (1) the coordinator **stops dispatching** chunks to the clones that are to leave (it selects the most recently spawned half, memory-safety 9.7); (2) each such clone **finishes or checkpoints its current search at a safepoint** (the next `256 KiB` boundary or the end of the current `Search` call, whichever is first; a search that cannot finish within `drain_deadline_ms` is truncated, RGX-CLONE-25); (3) it **hands its memo entries and any finished results to the coordinator** (the memo is the whole state: nothing else is needed to continue); (4) it **releases** its `$vmem` tiers and caches (after the optional harvest of RGX-CLONE-09), `secure_zero`s its private buffers and returns its slab to `$clone_warm_pool`; (5) it **terminates**. Nothing is lost: undelivered work is reassigned or done by the coordinator (RGX-CLONE-51).
+- **RGX-CLONE-46** (MUST) **Idle timeout and hysteresis.** A clone that has had no chunk for `idle_timeout_ms`, or a job whose queue fill stays below `$clone_despawn_solo_wm` (`0.25`) for `$clone_despawn_cooldown_ms` (`500 ms`), scales down by halves toward one clone (`IdleTimeout`); scale-up is suppressed for `250 us` after a scale-down (anti-thrash cooldown, memory-safety 5.8).
+- **RGX-CLONE-47** (MUST) **OS pressure.** When `$tc` reports `os_pressure >= os_pressure_max` or the OS-fairness giveaway (`$traffic_controller`) is yielding, the job scales down to **one clone** (`degraded_reason = OsPressure`) and the remaining clone yields micro-quanta cooperatively; it never starves host processes. Scale-up resumes only after the pressure has stayed below the low mark for `idle_timeout_ms`.
+- **RGX-CLONE-48** (MUST) **Faults.** A clone that misses its heartbeat (`< 50 us` watchdog of the host) or terminates abnormally is **lost**: its lease is revoked and its in-flight chunk is **re-run** - chunk scans are **idempotent** (a pure function with no externally visible effect), so the re-run is on another clone or on the coordinator and yields the same entries. A chunk is retried at most `2` times; then the coordinator completes it sequentially (`Sequential`) or the call fails with `ERR_RGX_CLONE_LOST` (`Fail`). A clone that exceeds its memory budget is lost the same way.
+- **RGX-CLONE-49** (MUST) **Catastrophic fault: deterministic synchronous fallback.** On an unrecoverable fault of the clone pool or the host (the `L4`/`L5` ladder, an interrupt storm, execution engine 16.8) the job enters the coordinator state `fallback`: all clones are drained, and the coordinator **continues the same job on a single clone in lock-step** from its current `pos` (the memo and the delivered prefix make this seamless: no restart); the fallback is pure-local, preemptible and not a gate. A fault of the coordinator's own host is reported as the existing engine fault, never as a wrong result.
+- **RGX-CLONE-50** (MUST) **Cancellation propagation.** `cancel` on the job's `CancelToken` is propagated by the coordinator to every clone (they check at every chunk boundary and every `256 KiB`, RGX-ASY-04); the job delivers the **ordered prefix** of matches that precede the cancel point, then `ERR_RE_CANCELLED` once; clones drain without handing over further results; no clone outlives the job. The matches delivered before the cancel are those the sequential run would have delivered before a cancel at the same point.
+- **RGX-CLONE-51** (MUST) **No result loss; delivery order.** At every degradation, fault re-run or cancellation the set of delivered matches is a **prefix** of the sequential result; undelivered work is always completed (or the call ends with its error) and never dropped or duplicated. Delivery to the caller is in ascending start order even when chunks finish out of order (a reorder buffer, `$rob`).
+- **RGX-CLONE-52** (MUST) **Error determinism.** An error that the sequential run raises (an ill-formed byte in text mode, `ERR_RE_CANCELLED`, an RM budget error) is raised by the parallel run **at the same offset with the same variant and message**, after exactly the matches that precede it. When several chunks detect errors the one with the smallest offset wins; an error in a chunk beyond the point where a first-match operation (`is_match`, `find`) stops is **not** reported (the sequential scan never reaches it). Text-mode haystacks given as byte buffers are validated as RGX-UNI-05 requires **before** cloning, so ill-formed input is rejected before any clone exists.
+- **RGX-CLONE-53** (MUST) **Diagnostics.** The clone and partition failures use the variants of Section 13.9; every degradation also records a `$std::log` event `regex.clone.degrade` with the `degraded_reason`; none of them changes a result.
+- **RGX-CLONE-54** (MUST) **Checkpoints.** A parallel job is resumable from the single-slot task checkpoint of the runtime (`$ckpt_interval_ms`): the checkpointed state is the delivered prefix, `pos`, `adv`, `last_end` and the memo entries not yet consumed; clone-private caches are not checkpointed.
+- **RGX-CLONE-55** (MUST) **Statistics.** `ParallelStats` (library 17.1) reports counters (`clones_spawned`, `clones_peak`, `chunks`, `chunks_rerun`, `memo_hits`, `memo_misses`, `repaired_bytes`, `repair_ratio`, `degraded_reason`, `fallback_engaged`, phase times); they are not results and may differ between runs.
+- **RGX-CLONE-56** (MUST) **Equivalence obligations.** The conformance suite (Section 10.11) checks RGX-CLONE-02 for every vector of Sections 10.2-10.7 under clone counts `1..8` and every partition into at most four chunks (RGX-TST-24), with truncated traces and injected clone loss (RGX-TST-25).
+- **RGX-CLONE-57** (SHOULD) **Benchmarks.** `$bench` guides of RGX-TST-27: scaling of `find_all` on a 1 GiB log with 1, 2, 4, 8, 16 clones, repair ratio on adversarial boundaries, composition of `is_match` on a 1 GiB haystack, batch throughput; informational, never conformance.
+- **RGX-CLONE-58** (MUST) **Sync classes.** `*_parallel` entry points are **ASYNC** (`$handle[..]`, completion via `$intr_cycle`); the sequential entry points keep their COMPUTE class; clone creation is ASYNC; the gates are exactly those of RGX-ASY-02 (RGX-CLONE-10).
+
+## 13.9 Diagnostics for clone and partition failures
+
+The failures below are members of `RegexEngineError`. Its band `E9290..E9299` is full, so the members (`E1-929000000..E1-929000011`: eleven clone/partition/counting members and the engine memory-budget member) continue in the **overflow band** approved by the owner (registry rule R3-REG-04, `error-handling-and-diagnostics.md` 8.5.6): `@error_band("E9290..E9299", overflow: "E1-929000000..E1-929000019")`, the mirror of `lo = 9290` (`E1-<lo * 100000>`); the underlying type is `u64`. The std-level `RegexError` carries them through `RegexError::from_engine`. Codes are those of engine 19.
+
+| Variant | Code | Raised when | Mode |
+| :-- | :-: | :-- | :-- |
+| `ERR_RGX_CLONE_SPAWN_FAILED` | `E1-929000000` | the host refused or could not provide `min_clones` (cap, memory, `E8311`) | `Require` only; otherwise silent degradation |
+| `ERR_RGX_CLONE_LOST` | `E1-929000001` | a clone was lost and the chunk exhausted its retries with `FallbackPolicy::Fail` | `Fail` only |
+| `ERR_RGX_CLONE_BUDGET_EXCEEDED` | `E1-929000002` | a clone would exceed `clone_memory_budget` or the tenant cap | `Require` only |
+| `ERR_RGX_NOT_PARALLEL_SAFE` | `E1-929000003` | `Require` on a `SEQ` program (RGX-CLONE-15, RGX-CLONE-16) | `Require` |
+| `ERR_RGX_PARALLEL_POLICY_INVALID` | `E1-929000004` | an invalid `ParallelPolicy` (RGX-CLONE-42) | always |
+| `ERR_RGX_PARTITION_INVALID` | `E1-929000005` | a computed partition violates RGX-CLONE-18/19 (internal check); the job falls back to one clone, the error is reported when `verify` is not `None` | internal |
+| `ERR_RGX_PARTITION_TOO_SMALL` | `E1-929000006` | an explicit `chunk_bytes` below the floor `4096` | `Require` only |
+| `ERR_RGX_MERGE_CONFLICT` | `E1-929000007` | two memo entries disagree on `Search(p, adv)` (a determinism bug, found by the overlap cross-check of `verify`) | `verify` |
+| `ERR_RGX_CLONE_DIVERGENCE` | `E1-929000008` | `verify = Full` and the parallel result differs from the sequential one (the sequential result is returned) | `verify` |
+| `ERR_RGX_SCALE_DOWN_TIMEOUT` | `E1-929000009` | a drain exceeded `drain_deadline_ms` and was forced to truncate; reported as a warning event, never as a result | event |
+| `ERR_RGX_QUANTIFIER_OVERFLOW` | `E1-929000010` | a counted bound above `max_repeat` (RGX-LIM-04; resolves R3-RGX-01 for the engine) | compile |
+| `ERR_RGX_MEMORY_BUDGET_EXCEEDED` | `E1-929000011` | live bytes of the volatile recurrent memory above `memory_budget` (RGX-RMM-10); engine counterpart of `ERR_RE_MEMORY_BUDGET_EXCEEDED` | RM programs |
+
+## 13.10 State machines
+
+The two machines of Sections 8.8 and 8.9 (`regex_clone_coordinator_fsm`, `regex_clone_fsm`) describe the lifecycle: coordinator `idle -> scaling_up -> running -> draining -> scaled_down` plus `faulted` and `fallback`; clone `spawned -> warming -> working -> draining -> terminated`. Each clone runs one `regex_ladder_fsm` instance per `Search` call inside `working`; a stream job runs the single `regex_stream_fsm` in the coordinator; the job holds one `__pipeline__` waitlist slot (`AsyncRegexEngineFSM`, RGX-FSM-18).
+
+> **PENDING CONVENTION (R3-RGX-27)**: RM programs and batches (RGX-CLONE-15(a),(b), RGX-CLONE-31): the rule book lets batches of RM/`SEQ` programs run one whole haystack per clone (each search is whole, so cost and error points are those of the sequential call). The owner may prefer that every `SEQ` program uses exactly one clone per call. Only RGX-CLONE-31 would change.
+
+> **PENDING CONVENTION (R3-RGX-28)**: defaults of the policy (`min_parallel_bytes = 4 MiB`, `min_chunk_bytes = 256 KiB`, `oversubscribe = 4`, `theta = 8`, `os_pressure_max = 160`, `clone_memory_budget = 16 MiB`, `tenant_max_clones = 8`) are engineering proposals taken from the existing constants of the runtime (RGX-ASY-05, engine 11, memory-safety 9.7); owner to confirm.
+
+> **PENDING CONVENTION (R3-RGX-29)**: `ParallelMode::Auto` is the default (the planner may clone any call above the threshold); a more conservative default would be `Off` (opt-in). Only RGX-CLONE-04 would change.
+
+---
+
+# 14. PYTHON `re` COMPATIBILITY DIALECT
+
+This section specifies the **Python compatibility dialect** `Dialect::PythonRe`: a mode of the compiler and of the library facade in which patterns, flags, iteration, substitution, splitting and the Match object behave as the observable behaviour of the CPython `re` module. Rule ids `RGX-PYC-nn`. The section is placed after Section 13 to keep Sections 1-12 stable.
+
+- **Target version.** The dialect targets **CPython `re` 3.13** (the `sre` engine of 3.13, including the 3.11 additions: atomic groups, possessive quantifiers, the "global flags only at the start" error, and the 3.7 empty-match rules). Differences of **3.14** are called out: `\z` (an absolute end-of-text assertion) exists only from 3.14 and is accepted by the dialect as an extension tagged `P14` in the vectors. **The conformance vectors of Section 10.12 were generated by running CPython 3.14.4** (`sys.version` = `3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]`), the only interpreter available to the author; no 3.13 interpreter was available, so every vector whose result is known to differ between 3.13 and 3.14 is tagged `P14` and the others are asserted to be 3.13-identical by the version notes of the CPython release documentation (PENDING R3-RGX-30: re-run the generator `.dmp/.oth/round3/tools/gen_pyc_vectors.py` under 3.13 before the dialect is declared frozen).
+- **Selector.** The dialect is selected by the flag `RegexFlags::PythonRe` (bit `0x80000`, the same family as the front-end flags `PosixBasic` / `PosixExtended`, RGX-GRM-14; engine and library 3), by `RegexOptions.dialect <- Dialect::PythonRe`, or implicitly by the module `$std::regex::pyre` (library 18). `PythonRe` conflicts with `PosixBasic`, `PosixExtended` and `LeftmostLongest` (`ERR_RE_CONFLICTING_FLAGS`).
+
+## 14.1 Selector and the switch table
+
+- **RGX-PYC-01** (MUST) **Dialect and program identity.** `Dialect::PythonRe` is part of the compiled program: it selects the parser, the assertion definitions, the class definitions, the case-folding table and the iteration algorithm described below; `to_bytes` records it; two programs of different dialects are never equal. The default dialect (`Dialect::Vetra`) is unchanged by this section.
+- **RGX-PYC-02** (MUST) **Scope.** In the Python dialect **every** difference between the default dialect and CPython that is listed in Section 11.1 is switched to the CPython behaviour; the table below is exhaustive for Section 11.1 and each row names the rule. A construct that CPython does not recognise is rejected or treated literally exactly as CPython 3.13 does (RGX-PYC-11, RGX-PYC-15).
+
+| # | Aspect (Section 11.1 row) | Default dialect | `Dialect::PythonRe` | Rule |
+| :-: | :-- | :-- | :-- | :-: |
+| 1 | `$` without `m` | end of text only | end of text **or before a final `\n`** | PYC-04 |
+| 2 | `\Z` | before a final newline (`(?=\n?\z)`) | **absolute end of text** (opposite meaning) | PYC-05 |
+| 3 | `\z` | absolute end | absolute end, accepted as the 3.14 extension (`P14`) | PYC-05 |
+| 4 | empty match adjacent to the previous match | skipped | **reported** (3.7 rules, `must_advance`) | PYC-07 |
+| 5 | named groups | `(?P<n>)`, `(?<n>)`, `(?'n')` | **only** `(?P<n>..)` and `(?P=n)` | PYC-09 |
+| 6 | back-reference spelling | `\1 \k<n> \k{n} (?P=n)` | `\1`..`\99`, `(?P=n)`, octal `\0dd`, `\ddd` | PYC-10 |
+| 7 | conditionals | not supported | `(?(id/name)yes\|no)` (RM) | PYC-24 |
+| 8 | unknown ASCII-letter escapes | `\q` is an error only where RGX-LEX says so | **every** unknown `\<ASCII letter>` is an error (`bad escape`) | PYC-11 |
+| 9 | inline flag scope | rest of group, anywhere | global flags **only at the start**; scoped `(?i:..)` / `(?-i:..)` | PYC-12 |
+| 10 | flags | `i m s x a u U R ...` | `re.A I L M S X U DEBUG NOFLAG` | PYC-13 |
+| 11 | `\d \w \s \b` | Unicode properties (RGX-UNI-03) | Python's `str.isdecimal` / `isalnum` / `isspace` definitions | PYC-20 |
+| 12 | case folding | simple folding C+S | `str.lower` of one scalar plus the `sre` equivalence table | PYC-19 |
+| 13 | `\p{..}`, `\X`, `\G`, `\K`, `\R`, `\h`, `\Q..\E`, set operations, POSIX classes | supported (or NS) | **not recognised** (error or literal, with FutureWarning-equivalent) | PYC-15 |
+| 14 | look-behind | bounded, alternatives of different lengths | **fixed width** (all alternatives the same width) | PYC-16 |
+| 15 | atomic groups, possessive quantifiers | RM | RM, accepted (3.11) | PYC-17 |
+| 16 | repetition bound | `max_repeat` (policy) | `2^32 - 2`, no `_` separator, `{,n}` is `{0,n}` | PYC-18 |
+| 17 | `sub` template | `$1 ${name}` and `\1` forms | CPython template only: `\1 \g<1> \g<name> \g<0>` and escapes | PYC-21 |
+| 18 | `split` | no captures; empty matches per RGX-SEM-09 | captures included, `None` for unset, empty matches split (3.7) | PYC-22 |
+| 19 | `findall` | list of matches | list of strings / group / tuples (shape by group count) | PYC-22 |
+| 20 | `escape` | RGX-ESC-08 set | CPython 3.7 set | PYC-23 |
+| 21 | Match API | byte spans, `Match` of library 4.2 | `group/groups/groupdict/span/...` with **code point** indexes | PYC-25 |
+| 22 | `pos` / `endpos` | `find_at` | CPython semantics | PYC-26 |
+| 23 | errors | `RegexError` variants | `re.error` message and position mapped to the same variants | PYC-28 |
+| 24 | `LeftmostLongest`, POSIX | allowed | forbidden | selector |
+| 25 | counted repeat `{m,n}` expansion | counting state, no expansion (RGX-CNT-*) | the same; the CPython bound is natural | PYC-18, CNT-24 |
+
+## 14.2 Anchors, iteration and groups
+
+- **RGX-PYC-03** (MUST) **Version selector.** `Dialect::PythonRe` accepts the 3.14 extension `\z`; the stricter selector `Dialect::PythonRe313` (`RegexOptions.dialect`) rejects it as `bad escape \z` (RGX-PYC-05); both otherwise behave as CPython 3.13 and differ from each other only in the constructs added in 3.14 (PENDING R3-RGX-30).
+- **RGX-PYC-04** (MUST) **`$`.** Without `Multiline`, `$` matches at the end of the text **or immediately before a `\n` that is the last character** (CPython: `re.search('a$', 'a\n')` matches, `'a\n\n'` does not). With `Multiline`, `$` matches before every `\n` and at the end of the text. `^` without `Multiline` matches only at the start, with `Multiline` at the start and after every `\n`. `\A` is the start of the text.
+- **RGX-PYC-05** (MUST) **`\Z` and `\z`.** `\Z` matches **only at the absolute end of the text** (CPython; the opposite of the default dialect's `\Z` = "before a final newline"). `\z` is accepted as the same assertion (CPython 3.14; vectors tagged `P14`); in 3.13 `\z` is `bad escape \z` and the dialect, when the target is declared `3.13`, reports it as such (a selector `Dialect::PythonRe313` rejects `\z`; PENDING R3-RGX-30).
+- **RGX-PYC-06** (MUST) **Dot and newlines.** `.` matches any character except `\n` (also not `\r`-special); `DotAll` (`S`) makes it match `\n`; `\r\n` is two characters. The dialect has no `CrLf` mode.
+- **RGX-PYC-07** (MUST) **Iteration and empty matches (3.7+).** `finditer`, `findall`, `sub`, `subn`, `split` and the scanner iterate with the state `(pos, must_advance)`: initially `pos = pos0`, `must_advance = false`. Each step performs `Search(pos, must_advance)` (RGX-CLONE-24): the leftmost-first match with start `>= pos` **in which, when `must_advance` is set, the empty parse that starts and ends at `pos` is rejected** (the matcher continues with the other parses of the same start and then with later starts - it is a path-level rejection, not a discard of the final match, so `(?:|a)` over `"a"` yields `''`, `'a'`, `''`). After a match `m`: `pos = m.end`, `must_advance = (m is empty)`. The iteration ends when `Search` returns none or `pos` exceeds the text. Consequently an **empty match adjacent to the previous match is reported** (`re.sub('x*', '-', 'abxd')` is `-a-b--d-`; the default dialect gives `-a-b-d-`, RGX-SEM-07). TV-Y013..TV-Y040 are the vectors; TV-R01..TV-R07 check the same iteration under the chunk merge.
+- **RGX-PYC-08** (MUST) **Captures.** A group inside a repetition keeps the last participating iteration (RGX-CAP-03, as CPython); a reference to an unset group fails; `m.lastindex` is the index of the **last matched group in closing order** (`((a)|(b))+` over `"ab"`: `lastindex = 1`), `m.lastgroup` its name.
+- **RGX-PYC-09** (MUST) **Named groups.** Only `(?P<name>...)` defines a name and only `(?P=name)` references one; `(?<n>..)`, `(?'n'..)` and `\k<n>` are errors (`unknown extension ?<n`, `bad escape \k`); `(?<=`, `(?<!` are look-behind. A name MUST be a valid identifier (`str.isidentifier`, Unicode allowed); a redefinition is an error (`redefinition of group name`); a reference to an unknown name is an error (`unknown group name`).
+- **RGX-PYC-10** (MUST) **Numeric escapes.** `\1` to `\99` are group references (an error when the group does not exist or is still open: `invalid group reference`, `cannot refer to an open group`); `\0` and `\0dd` (up to two more octal digits) and a three-digit `\ddd` whose first digit is `0`-`3` and all digits are octal are **octal character escapes**; `\x41`, `A`, `\U00000041` are code point escapes (`\u`/`\U` only in `str` patterns); `\N{name}` is a Unicode-name escape in `str` patterns (not available: PENDING R3-RGX-25, deviation D2).
+- **RGX-PYC-11** (MUST) **Escapes.** An unknown escape of an **ASCII letter** (and the digits that are not group references or octal) is an error `bad escape \x` at the backslash; an escape of a non-letter is that character (`\-`, `\_`, `\ `). The valid letter escapes are `\A \Z \b \B \d \D \s \S \w \W \a \f \n \r \t \v \x \u \U \N` (`\a` BEL, `\v` VT: `\x0b`); everything else (`\e \h \H \R \X \G \K \p \P \Q \E \z`(3.13) `\k \c \o \l`) is an error. In a class `\b` is a backspace.
+
+## 14.3 Flags and the str/bytes rules
+
+- **RGX-PYC-12** (MUST) **Inline flags.** A **global** flag group `(?aiLmsux)` is allowed only at the very start of the pattern (consecutive global groups, `(?i)(?s)a`, are allowed); elsewhere it is an error `global flags not at the start of the expression`. **Scoped** groups `(?aiLmsux-imsx:...)` and `(?-i:...)` apply to the group. Errors: `(?)` (`missing flag`), an unknown letter (`unknown flag`), `(?i-i:..)` (`bad inline flags: flag turned on and off`), turning off `a`, `u` or `L` (`cannot turn off flags 'a', 'u' and 'L'`), `(?i` / `(?i:` (`missing -, : or )`, `missing ), unterminated subpattern`), `(?au)` (`flags 'a', 'u' and 'L' are incompatible`), `(?L)` in a `str` pattern (`cannot use 'L' flag with a str pattern`), `(?u)` in a `bytes` pattern.
+- **RGX-PYC-13** (MUST) **Flags.** The flag set is `re.A` (`ASCII`: `\w \d \s \b` and case folding ASCII-only), `re.I`, `re.L` (**not supported**: for a `str` pattern it is `ERR_RE_CONFLICTING_FLAGS` ("cannot use LOCALE flag with a str pattern"), for a `bytes` pattern `ERR_RE_UNSUPPORTED_FEATURE` because no locale-dependent matching exists), `re.M`, `re.S`, `re.X` (verbose: white space and `#` comments outside classes are ignored), `re.U` (default for `str`; for a `bytes` pattern `ERR_RE_CONFLICTING_FLAGS`), `re.DEBUG` (no semantic effect; the compiled program is logged at debug level through `$std::log`), `re.NOFLAG` (`0`); `A` with `U` and `A` with `L` are incompatible (`ASCII and UNICODE flags are incompatible`, `ERR_RE_CONFLICTING_FLAGS`). `Pattern.flags` reports CPython's integers: `I = 2`, `L = 4`, `M = 8`, `S = 16`, `U = 32`, `DEBUG = 128`, `X = 64`, `A = 256`, and `U` (32) is added for every `str` pattern that has no `A`.
+- **RGX-PYC-14** (MUST) **`str` versus `bytes`.** A `str` pattern applies to a `string`, a `bytes` pattern (`BytePattern`) to a `$buf[u8]`; Vetra is statically typed, so the CPython `TypeError` for a mix is a **compile-time type error**, not a run-time failure. In a `bytes` pattern `\w \d \s \b` are ASCII-only, case folding is ASCII-only, `\u`, `\U`, `\N` are errors, `(?u)` and `re.U` are errors, the dot matches one byte.
+- **RGX-PYC-15** (MUST) **Not recognised (CPython 3.13 behaviour).** `\p{..} \P{..}` -> `bad escape \p`; `\X`, `\G`, `\K`, `\R`, `\h`, `\Q..\E` -> `bad escape`; the POSIX class `[[:alpha:]]` is a class `[[:alph]` followed by the literal `a]` with a **FutureWarning** `Possible nested set at position 1`; set operations `[a&&b]`, `[a||b]`, `[a~~b]` and `[a--b]` are plain classes with a FutureWarning (`Possible set intersection/union/symmetric difference/difference`); a nested `[` inside a class is a literal. The dialect emits the same warning text through the lint `regex_possible_nested_set` (default level warn, symbolic name, PENDING R3-RGX-02 style) and compiles the same program as CPython.
+- **RGX-PYC-16** (MUST) **Look-behind.** The body of `(?<=..)` and `(?<!..)` MUST have a **fixed width**: all alternatives of equal width; `a+`, `a*`, `a{1,2}` and unequal alternatives are the error `look-behind requires fixed-width pattern` at the construct. (The default dialect allows bounded variable widths, RGX-SUP-04.) Look-around is an RM construct (RGX-RMM-08).
+- **RGX-PYC-17** (MUST) **Atomic groups and possessive quantifiers** `(?>..)`, `*+ ++ ?+ {m,n}+` are accepted (CPython 3.11+) and are RM constructs with the semantics of RGX-SUP-05 and RGX-RMM-07.
+- **RGX-PYC-18** (MUST) **Counted repetition.** `{m}`, `{m,n}`, `{m,}` and `{,n}` (= `{0,n}`) are quantifiers; `{`, `{ 1}`, `{1,x}`, `{,}` and `{1` are literal text; the digit separator `_` of RGX-CNT-05 is **not** accepted (`a{1_0}` is literal text); `m > n` is the error `min repeat greater than max repeat`; the largest finite bound is `2^32 - 2` (CPython raises `OverflowError: the repetition number is too large` for `4294967295` and above; the dialect reports `ERR_RE_QUANTIFIER_OVERFLOW`); counted repetition is one counting state (RGX-CNT-01), so CPython's bound is natural and the earlier deviation "expansion beyond `size_limit`" does not exist (RGX-CNT-24). `a**`, `a{1,2}{3}` ... follow CPython (`multiple repeat`, `nothing to repeat` errors at the second quantifier).
+- **RGX-PYC-19** (MUST) **Case-insensitive matching.** `re.I` compares `lower(c)` where `lower` is the simple (one scalar to one scalar) Unicode lower-casing of `str.lower`, extended by the `sre` equivalence table (`i`, `ı`, `ſ`, `s`, `K`, `k`, `µ`, `μ`, `σ`, `ς`, `ϑ`, `θ`, ... the groups of CPython's `_equivalences`), and a class `[a-z]` under `I` matches every scalar whose lower-case lies in the class (so `K` U+212A matches `[a-z]`); `ß` does **not** match `SS` (no full folding) but matches `ẞ` U+1E9E. Under `A` only ASCII letters fold. The default dialect's CaseFolding C+S is not used. (TV-Y190..TV-Y209.)
+- **RGX-PYC-20** (MUST) **Class definitions in `str` patterns.** `\d` = `str.isdecimal()` (Unicode category Nd, `٣` matches, `²` does not); `\w` = `str.isalnum()` or `_` (letters L*, numbers Nd, Nl, No - so `²` and `ª` match; combining marks Mn such as U+0301 do **not**); `\s` = `str.isspace()` (includes `\x1c`-`\x1f`, `\x85`, ` `, ` `; excludes `​`); `\b` is the boundary between a `\w` and a non-`\w` scalar or the edge; `\D \W \S \B` complements. Under `A` they are the ASCII sets. The dialect uses these definitions instead of RGX-UNI-03 and RGX-UNI-10 (deviation of the definitions, not of the engine: the classes are compiled to UTF-8 automata as any class).
+
+## 14.4 Library behaviours
+
+- **RGX-PYC-21** (MUST) **`sub` / `subn` templates.** A template string is processed as CPython: `\1`..`\99`, `\g<1>`, `\g<name>`, `\g<0>`, the escapes `\n \t \r \a \f \v \b`(backspace) `\\`, octal `\0` / `\0dd` / `\ddd` and `\xhh`; an unknown ASCII-letter escape is an error `bad escape \q` (`ERR_RE_INVALID_TEMPLATE`); `\g<9>` for a missing group is `invalid group reference 9` and `\g<x>` an unknown name (`ERR_RE_INVALID_CAPTURE_GROUP`); `$1` is literal text; a reference to an unset group yields the empty string (3.5+); `count` limits replacements (`0` = all); a callable replacement receives the Match and returns the text (`sub_func`); empty matches are replaced per RGX-PYC-07 (`re.sub('x*', '-', 'abxd')` = `-a-b--d-`).
+- **RGX-PYC-22** (MUST) **`split` and `findall` shapes.** `split(string, maxsplit)` returns the pieces between matches **and the text of every capturing group** (`None` for an unset group, so the list element type is `Option[string]`), splits on empty matches (3.7: `re.split(r'\b', 'a b')` = `['', 'a', ' ', 'b', '']`), and `maxsplit` stops after that many splits. `findall` returns a list of **strings** with no group, **the group** with one group (`''` when unset), **tuples of the groups** with two or more (`''` for unset). `finditer` yields Match objects. (TV-Y043..TV-Y120.)
+- **RGX-PYC-23** (MUST) **`escape`.** `escape(s)` (3.7+) prefixes with `\` exactly the characters `( ) [ ] { } ? * + - | ^ $ \ . & ~ #` and white space (space, tab, newline, carriage return, vertical tab, form feed); `\x00` is `\000`; every other character is unchanged (no escaping of `_`, `/`, `:`, `@`, `!`, `%`, `=`, `,`, `;`, `<`, `>`, `"`, `'`, `` ` ``, non-ASCII). (TV-Y255..TV-Y259.)
+- **RGX-PYC-24** (MUST) **Conditionals.** `(?(id)yes|no)` and `(?(name)yes|no)` match `yes` when the group has **participated**, else `no` (an omitted `no` matches empty); the group MUST exist (`invalid group reference`, `unknown group name`); more than two branches is the error `conditional backref with more than two branches`; an unterminated conditional is `missing ), unterminated subpattern`. A conditional is an **RM** construct (status table 4.9, row 23): the referenced group is in `R` (RGX-RMM-04) and the instruction costs one work unit (RGX-RMM-21).
+- **RGX-PYC-25** (MUST) **Match object and offsets.** `pyre.Match` offers `group(*args)` (names or indexes; `None` for an unset group; several arguments give a tuple), `m[i]`, `groups(default)`, `groupdict(default)`, `start/end/span(group)` (`(-1, -1)` for unset), `expand(template)`, `lastindex`, `lastgroup`, `pos`, `endpos`, `string`, `re`, `regs`. **Offsets are code point indexes** for `str` subjects (byte indexes for `bytes`): the facade converts the engine's byte spans through a lazily built, cached index map (`O(n)` once per subject, `O(1)` per lookup after, `O(log n)` for non-ASCII subjects); the engine itself always works in bytes (RGX-GEN-06). `Pattern` exposes `pattern`, `flags`, `groups`, `groupindex` (an immutable mapping).
+- **RGX-PYC-26** (MUST) **`pos` and `endpos`.** `search/match/fullmatch/finditer/findall/sub/split(string, pos, endpos)`: the search begins at `pos` (`pos` beyond the length behaves as the length; negative counts as `0`); **`endpos` truncates the haystack** as if it were that long: every assertion (`$`, `\Z`, `\b`'s next side, look-ahead) sees the end at `endpos`, and `endpos < pos` gives no match. `^` and `\A` still refer to the **real** start of the string and `\b`, look-behind and `(?m)^` see the real text before `pos` (CPython: `re.compile('^a').search('ba', 1)` is `None`; `match(pattern, string, pos)` anchors **at `pos`**, not at `^`). (TV-Y275..TV-Y290.)
+- **RGX-PYC-27** (MUST) **Scanner.** `Pattern.scanner(string, pos, endpos)` returns a single-use `Scanner` with `match()` and `search()`: successive calls follow the iteration of RGX-PYC-07 (the first call has `must_advance = false`, later calls inherit it from the previous match); a `Scanner` is sequential and never cloned (RGX-CLONE-39).
+- **RGX-PYC-28** (MUST) **`re.error` mapping.** A CPython `re.error` (`msg`, `pattern`, `pos`, `lineno`, `colno`) corresponds to a `RegexDiagnostic` (`kind`, `offset` in bytes, `length`, `message` = CPython's message text, `pattern`); `lineno`/`colno` are derived from the offset. The variant: `redefinition of group name` -> `ERR_RE_DUPLICATE_GROUP_NAME`; `invalid group reference` / `unknown group name` in a **template** -> `ERR_RE_INVALID_CAPTURE_GROUP`; `bad escape` in a **template** and malformed templates -> `ERR_RE_INVALID_TEMPLATE`; `the repetition number is too large` -> `ERR_RE_QUANTIFIER_OVERFLOW`; flag incompatibilities -> `ERR_RE_CONFLICTING_FLAGS`; `look-behind requires fixed-width pattern` -> `ERR_RE_PATTERN_SYNTAX_ERROR`; every other `re.error` -> `ERR_RE_PATTERN_SYNTAX_ERROR`. No numeric code is introduced (Section 1.4). The offset is CPython's `pos` converted from a code point index to a byte offset.
+- **RGX-PYC-29** (MUST) **Module functions.** `compile`, `match`, `search`, `fullmatch`, `split`, `findall`, `finditer`, `sub`, `subn`, `escape`, `purge`, the class names `Pattern`, `Match`, the exception `error` (`PatternError`), the flags; a bounded cache of compiled patterns (`512` entries, `re._MAXCACHE`) and `purge()`. `pyre.match(p, s)` is `compile(p).match(s)`.
+
+## 14.5 Execution classes and compatibility statement
+
+- **RGX-PYC-30** (MUST) **FSA versus RM in the dialect.** On the **FSA (linear-time) path**: literals, classes, `.`, quantifiers (greedy, lazy, counted: counting states), alternation, groups (capturing, named, non-capturing), scoped flags, `^ $ \A \Z \b \B`, verbose mode, and everything not listed next. On the **recurrent-memory (VRM) path** (RGX-RMM-*, opt-in `RecurrentMemory`, budgeted): back-references (`\1`, `(?P=n)`), look-ahead, look-behind, conditionals, atomic groups and possessive quantifiers. A pattern in the supported subset behaves as CPython on both paths; on the RM path a budget error replaces CPython's possible non-termination.
+- **RGX-PYC-31** (MUST) **Clone and partition rules.** Python-dialect programs follow RGX-CLONE-14/15 (`PS` unless they contain a back-reference or a non-`rm_poly` RM construct); the iteration key carries `must_advance` (RGX-CLONE-24, RGX-CLONE-27); the empty-match ordering under the chunk merge is that of RGX-PYC-07 and is checked by TV-R01..TV-R07; `pos`/`endpos` define the job's window (RGX-CLONE-39).
+- **RGX-PYC-32** (MUST) **Compatibility statement.** For every pattern and input in the **supported subset** (the constructs of the dialect that are not rejected by RGX-PYC-11, RGX-PYC-15, RGX-PYC-16), the dialect returns the span, the group spans, the iteration sequence, the substitution, the split and the error message that CPython `re` returns, **except** the intentional deviations of the table below. Vectors that fail on a conforming implementation are bugs of the implementation; vectors that fail because of a row of the table are listed there.
+
+| Id | Deviation from CPython | Reason |
+| :-: | :-- | :-- |
+| D1 | none for repetition bounds any more (counting states, RGX-CNT-24); `ERR_RE_SIZE_LIMIT_EXCEEDED` still applies to a pattern longer than 1 MiB | superseded |
+| D2 | `\N{LATIN SMALL LETTER A}` (Unicode character names) is rejected with `ERR_RE_PATTERN_SYNTAX_ERROR` (CPython 3.8+ accepts it) | no Unicode name database in the pinned data (PENDING R3-RGX-25) |
+| D3 | `re.L` is not supported (see RGX-PYC-13) | no locale-dependent matching in Vetra |
+| D4 | an RM pattern whose search would not terminate in CPython raises `ERR_RE_COST_BUDGET_EXCEEDED` / `ERR_RE_MEMORY_BUDGET_EXCEEDED` | ReDoS defence (RGX-RMM-10) |
+| D5 | the Unicode version of `\w`, `\d`, `\s`, case folding is the pinned version of RGX-UNI-10, not the interpreter's | data version |
+| D6 | `str`/`bytes` mixing is a compile-time type error, not a `TypeError` | static typing |
+| D7 | Python's recursion limit and `RecursionError` do not exist | no recursion in the matchers |
+| D8 | `re.DEBUG` logs through `$std::log` instead of printing to stdout | no hidden stdout |
+| D9 | match offsets are code point indexes only in the `pyre` facade; the engine API stays in bytes | RGX-GEN-06 |
+| D10 | `\z` under a `3.13` target is rejected (selector `PythonRe313`); under the default target it is accepted (`P14`) | version difference |

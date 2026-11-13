@@ -340,7 +340,7 @@ $stmac: ($name <- "error_regex_dfa"; $model <- "regular-expressions"){
 }
 ```
 
-Regex-literal conventions: patterns are written as raw strings (`r"\d+"`) or as plain strings with doubled backslashes (`"\\d+"`); the engine ([`regex-parser-engine.md`](../engines/regex-parser-engine.md), library [`std-regex-library.md`](../std/core/std-regex-library.md)) operates on UTF-8 bytes with Unicode-aware classes only when the `$unicode` flag is set, and is linear-time (no catastrophic backtracking) in the default RE2-style mode.
+Regex-literal conventions: patterns are written as raw strings (`r"\d+"`) or as plain strings with doubled backslashes (`"\\d+"`); the engine ([`regex-parser-engine.md`](../engines/regex-parser-engine.md), library [`std-regex-library.md`](../std/core/std-regex-library.md)) operates on UTF-8 bytes (classes are Unicode-aware by default, `AsciiOnly` restricts them; PENDING R3-RGX-04 for the older "only with `$unicode`" wording of table row 1.2), and its default engine, the counting divergent automaton, matches a fixed pattern in `O(len(target))` time and `O(m + n_div * k)` space with **no backtracking anywhere**; back-references and look-around exist only in the opt-in recurrent-memory matcher under a cost and memory budget. A Python `re` compatibility dialect exists ([`regex-rules.md`](../others/regex-rules.md) Section 14).
 
 ---
 
@@ -735,7 +735,7 @@ String errors are carried by structs (`Utf8Error`, `Utf16Error`, `Utf32Error`, `
 - **Injection**: never build SQL/shell/HTML by `f"..."`; use parameterized APIs. `f"..."` literals are tagged `$tainted` when any interpolated value is tainted external input, and `$sanitized` APIs reject tainted strings at compile time.
 - **Trojan Source / homoglyphs**: Section 10.5.
 - **Memory growth**: `$intern` is for bounded vocabularies only; `repeat`, `join` and `format` pre-compute the final length and fail with `ERR_STR_007` before allocating when it would exceed the available `$vmem`.
-- **Regex DoS**: default regex mode is linear-time; backtracking features are opt-in (`$backtrack`).
+- **Regex DoS**: the default regex engine is linear-time and never backtracks; back-reference/look-around features are opt-in (`RegexFlags::RecurrentMemory`) and run in the recurrent-memory matcher under a `cost_budget` and a `memory_budget`; there is no backtracking engine.
 
 ---
 

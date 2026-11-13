@@ -1,6 +1,8 @@
 # DUAL-DIALECT SIMD FLOWCHART PARSER, CFG VERIFIER, LAYOUT SOLVER & PIPELINE LOWERING ENGINE SPECIFICATION
 
 - **NOTE (rule book)**: the normative rules of this engine (the exact languages accepted, validation, `$pl` / `$ppl` / `$stmac` lowering, execution, layout, incremental reparse, diagnostics, conformance corpus) are in [`../others/flowchart-rules.md`](../others/flowchart-rules.md) (`FLW-*` rule ids). Where this document and the rule book differ the rule book wins. Corrections made when the rule book was introduced: unknown Mermaid constructs raise `ERR_FPE_UNSUPPORTED_DIALECT_FEATURE` (not `FPE-E002`, FLW-MER-01); the native operators `-::-` and `<=>>` are part of the grammar (FLW-SYN-07); `$flow_simple` has the declaration spelling `$flow_simple: "name"(...)` (FLW-SYN-01); a decision without `else` is an error in executable modes (FLW-VAL-21); `Mode = ExecutablePipeline` is the library's `FullPipeline`; the IR edge kind `forward` is `standard` (FLW-IR-02); layout fallback is triggered by a deterministic work budget, not by wall-clock time (FLW-LAY-03); the exception name `JumpScopeViolation` is `JumpBorrowViolation` (the Section 8.2 table name); the BPMN/ASL import statements apply to the *text parsers* only, the library `FlowchartInterop` imports them without the lexer (FLW-INT, rule-book Section 11); the incremental-reparse example edit offset is `31` (statement boundary), not `25`; `VerifyOptions::default()` verifies with execution strength while display-only verification uses a display option set (FLW-VAL-33).
+- **NOTE (embedded code blocks, rule book Section 13)**: a node body may be a fenced Vetra segment `id{{``` ... ```}}` (a *code node*): it is lexed as one opaque `CODE_BLOCK` token (Section 3.2, 3.3 rule 6), parsed in `Segment` mode (Section 4.5), classified as `statement`, `callable`, `definition`, `state` or `subpipeline`, bound to its neighbours by ports and checked (Section 5.7), and the whole flowchart lowers into ONE generated container object, a `$ppl` with `$fw` or a `$pl` with the existing run API (Section 6.5). Machines: Section 7 (new parser states) and Section 7A (clone machines). New diagnostics live in the overflow band `E1-927000000..E1-927000039` (Section 8.2).
+- **NOTE (self-cloning, rule book Section 14)**: for large data the engine clones itself and degrades gracefully, with results identical to the single-clone run: coordinator FSM `idle -> scaling_up -> running -> draining -> scaled_down` and clone FSM `spawned -> warming -> working -> draining -> terminated` (Section 7A), API `parse_parallel`, `validate_parallel`, `layout_parallel`, `run_parallel` (Section 8.5).
 - **NOTE**: This specification defines the complete end-to-end architecture of the native **Flowchart Parser & Compilation Engine** (`flowchart-parser-engine`), powering [`$std::flowchart`](../std/core/std-flowchart-library.md) (`std-flowchart-library.md`) across all four authoring modes: **`SimpleFlow`**, **`NativeCollisionFree`**, **`MermaidStrict`** (classic + Mermaid v11 `@{ shape: ... }`), and **`Hybrid`**.
 - **NOTE**: The engine bridges raw textual diagrams (`.mmd`, `$mermaid { ... }`, `$flow_simple { ... }`) and full executable native flowchart programs (`$flowchart { ... }`) directly into either **(a) verified, zero-copy runnable `$pl` / `$pipeline` containers** or **(b) Sugiyama / Dagre / ELK hierarchical visual renders** (`.mmd`, `.dot`, `.svg`, JSON IR, Unicode/ANSI box art).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Engine dunders (`__xxx__`) are closed-registry, engine-only names and never appear in user-facing code examples of this document (only the registered Ring-0 table `__pipeline__` is named, in prose).
@@ -11,10 +13,10 @@
 1. Architectural Motivation & Four-Pillar Design
 2. End-to-End Parsing & Compilation Pipeline
 3. SIMD Prescan, Lexer, Disambiguation & Mermaid Dialect Coverage
-4. Formal EBNF Grammar, Island Code, Recovery & Native Operator Semantics
-5. CFG Analysis (Tarjan SCC, Dominators, Borrow Unwind) & Structural Passes
-6. `$pl` / `$ppl` Lowering, Sugiyama/ELK Layout, Output Formats
-7. Parser & Engine State Machine
+4. Formal EBNF Grammar, Island Code, Recovery & Native Operator Semantics (4.5 Embedded Code Blocks)
+5. CFG Analysis (Tarjan SCC, Dominators, Borrow Unwind) & Structural Passes (5.7 code-node passes)
+6. `$pl` / `$ppl` Lowering, Sugiyama/ELK Layout, Output Formats (6.5 code-node lowering)
+7. Parser & Engine State Machine (7A. Self-Cloning Coordinator and Clone Machines)
 8. Arena Model, Diagnostics (`FlowchartError`), Trace, Incremental Reparse, Public API
 9. Superscalar Compilation Pipeline
 10. Hook Compilation & Parser-Pass Hooks
@@ -95,6 +97,7 @@ Before scalar tokenization runs, a 64-byte SIMD kernel indexes all structural de
 | **Native Edge Modifiers** | `N_LABEL_MOD`, `N_GUARD_MOD`, `N_VARIANT_MOD`, `N_FAULT_MOD` | `-:[lbl]->>`, `-?[x>0]->>`, `-@[grp:v2]->>`, `-!>[NetErr]->>` |
 | **Inbuilt Control Nodes** | `KW_IF`, `KW_ELIF`, `KW_ELSE`, `KW_MATCH`, `KW_COMPTIME_IF`, `KW_FOR`, `KW_WHILE`, `KW_UNTIL`, `KW_LOOP`, `KW_PAR_FOR`, `KW_BREAK`, `KW_CONTINUE`, `KW_SWITCH`, `KW_SWITCH_GRP`, `KW_VARIANT`, `KW_LABEL`, `KW_JUMP`, `KW_SUBFLOW`, `KW_GATE`, `KW_RET`, `KW_YIELD`, `KW_TRY`, `KW_CATCH`, `KW_FINALLY`, `KW_DEFER`, `KW_RAISE`, `KW_RETRY`, `KW_SAGA`, `KW_DLQ`, `KW_MIRROR` | `$if`, `$for`, `$switch_group`, `$jump`, `$try`, `$saga_rollback` |
 | **Pass-In & Island Code** | `KW_PASS`, `ISLAND_BLOCK`, `ISLAND_EXPR`, `STYLE_CMD`, `CLICK_CMD` | `$pass { ... }`, `{ ... }`, `classDef`, `style`, `click` |
+| **Embedded Code Blocks** | `CODE_OPEN` (`{{` before a fence), `CODE_BLOCK` (opaque fenced text with fence length, form, line offsets), `KW_OBJECT`, `BIND_LABEL` | `id{{``` ... ```}}`, `$object: "Name";`, `-:["bind a = left.rows"]->>` |
 
 ## 3.3 Longest-Match & $k$-Token Lookahead Disambiguation Rules
 Because multi-character Mermaid delimiters and native operators overlap by prefix, the lexer applies deterministic longest-match + lookahead state transitions:
@@ -110,6 +113,8 @@ Because multi-character Mermaid delimiters and native operators overlap by prefi
    - In `MermaidStrict`, `%%{...}%%` parses as an inline JSON layout directive and `%% ...` parses as a line comment; in `NativeCollisionFree`, `%` remains modulo and `#` is comment.
 5. **v11 `@{ ... }` vs Native `@` Mutation / `$@` Decorator**:
    - In `MermaidStrict` or immediately trailing a bare Mermaid node ID with `{ shape: ... }`, `@{...}` parses as `M_V11_ATTR`. Outside isolated Mermaid blocks, `@node_id` references a declared node label/anchor and `$@` triggers `$std::decorators`.
+6. **Code nodes vs the hexagon (`{{`)**:
+   - `{{` followed after white space and line breaks by three or more backticks is a code node (`CODE_OPEN`); anything else is the hexagon `{{text}}`. The fence is the maximal backtick run `n`; the block ends at the first run `m >= n` followed by `}}`; a run `>= n` not followed by `}}` is the premature fence error; `{{`, `}}`, `#`, `%%` inside are plain text; the scan is one linear pass over the SIMD backtick mask and bit-identical to the scalar path (rule book FLW-CODE-02..05, 14).
 
 ## 3.4 Mermaid Flowchart Dialect Coverage (Classic and v11)
 
@@ -202,6 +207,8 @@ Edge semantics when lowered to `$pl`: `-->`, `---`, `==>`, `-.->`, `--o` all bec
 | `max_label_bytes` | `64 KiB` | `FPE-E002` |
 | `max_group_expansion` | `4096` edges per `&` statement | `ERR_FPE_INPUT_TOO_LARGE` |
 | `recovery_budget` | `1000` panic-skips | after the budget the parser stops with the diagnostics so far |
+| `max_code_bytes` / `max_fence_len` | `1_048_576` per block / `64` backticks | `ERR_FPE_INPUT_TOO_LARGE` |
+| `max_code_nodes` / `max_code_ports` | `100_000` / `64` in and `64` out per node | `ERR_FPE_INPUT_TOO_LARGE` |
 
 ---
 
@@ -307,6 +314,55 @@ The Mermaid grammar is LL(1) after the lexer has resolved bracket and link token
 
 Join policy keywords (`all`, `any`, `quorum k`, `first_ok`) change when `>>++` fires; `any`/`first_ok` cancel the remaining branches through `$handle::cancel()` and the cancelled branches run their `$defer` blocks.
 
+
+## 4.5 Embedded Code Blocks (Code Nodes): Lexing, Parsing and AST
+
+A node body written `{{` + a backtick fence + Vetra code + closing fence + `}}` is a *code node* (rule book Section 13, rules `FLW-CODE-01..15`). The engine treats the fenced text as one opaque token during the structural pass and parses it only afterwards, with the Vetra statement parser in `Segment` mode.
+
+```ebnf
+CodeBody       ::= "{{" ( SP | NL )* OpenFence InfoLine? CodeText CloseFence SP* "}}" ;
+OpenFence      ::= "`" "`" "`" "`"* ;                (* maximal run, n >= 3 *)
+InfoLine       ::= SP* "vetra" SP* NL ;              (* optional, default vetra *)
+CloseFence     ::= "`"{m} ;                          (* first run with m >= n followed by SP* "}}" *)
+NodeRef        ::= "@" IDENT ( "(" ( STRING | ExprList ) ")" )? ( "{" ( STRING | Stmt* ) "}" | CodeBody )? Annotation* ;
+NodeDecl       ::= "$node" ":" Id ( "(" STRING ")" )? Annotation* NodeAttrs? ( Block | CodeBody | ";" ) ;
+MNode          ::= MId ( MShape | AttrShape | ( "[" STRING "]" | "(" STRING ")" )? CodeBody )? ( ":::" MId )* ;
+HeaderItem     ::= ... | "$object" ":" STRING ";" ;                                      (* FLW-CODE-57 *)
+```
+
+**Lexer.** `{{` followed (after white space and line breaks) by three or more backticks switches the lexer to *code-block mode* (the existing `k <= 3` lookahead, Section 3.3 rule 6): a single linear scan over the SIMD backtick bitmask finds the matching closing run (FLW-CODE-04); the block becomes one token `CODE_BLOCK {start, end, fence_len, form, info, line_offsets}` and the Vetra lexer never sees it until `parse_segment`. A run `>= n` not followed by `}}` is the *premature fence* (`ERR_FPE_CODE_FENCE_UNCLOSED`, hint "use a longer fence"); the text `{{`, `}}`, `#`, `%%` and `/?` inside a block are plain text for this scan.
+
+**AST and IR structures.**
+```vetra
+$enum: CodeKind { Statement, Callable, Definition, State, Subpipeline }
+$enum: CodeForm { Block, Inline }
+$enum: BindMode { Label, Name, Position, Scope, Default }
+$enum: ParallelClass { Safe, StageOnly, Serial }
+
+$struct: CodeBlock {
+    str text;                         # verbatim, LF-normalised; dedent is applied only for printing
+    u8 fence_len;  CodeForm form;  str info;
+    Span source_span;                 # byte range of the code text in the flowchart source
+    $list[u32] line_offsets;          # per-line start offsets: code (line, col) <-> file (line, col), FLW-CODE-08
+    uint128 source_hash;                 # xxh3-128 of the normalised token stream (comments and white space excluded)
+}
+
+$struct: PortSpec { str name; str type_name; str ownership; bool is_required; Option[str] default; }
+
+$struct: CodeNode {
+    str id;  CodeKind kind;  CodeBlock block;
+    $list[PortSpec] ports_in;  $list[PortSpec] ports_out;
+    $list[str] defs;                  # hoisted definition names
+    $list[str] effects;               # pure, reads_state, writes_state, io, rng, awaits
+    str life;  str join;  str region; Option[str] entry;
+    ParallelClass parallel_class;
+    Option[Span] error_span;          # set when the node is an error node (broken: true)
+}
+
+$struct: BindingEntry { str dst; str src; BindMode mode; }
+```
+`FlowEdge` gains `Option[str] bind` and `$list[BindingEntry] bindings`; `FlowNode` gains `Option[CodeNode] code`. `CodeNode` is immutable after `bind_ports` and shared by clones (rule book Section 14).
+
 ---
 
 # 5. CFG ANALYSIS, TARJAN SCC, DOMINATORS & BORROW-CHECKER UNWIND PASSES
@@ -351,6 +407,17 @@ Before lowering the engine runs three cheap, mandatory structural passes in addi
 | `duplicate_ids` | node id table: same id with different label or shape | `ERR_FPE_DUP_NODE_ID` (`FPE-E012`) | error unless label and shape match exactly |
 
 Deadlock analysis for forks: a `>>++` join whose branch set contains a branch that can reach a `<<-` back edge without a bounded `$max_iters` is flagged as a potential livelock (`ERR_FPE_DEADLOCK` / `FPE-E013`), because the join would wait forever; this is a conservative may-analysis (no false negatives on the supported subset, false positives suppressed with `@bounded_by(n)` on the branch entry).
+
+
+## 5.7 Code-Node Passes: Classification, Port Binding, Embedded Check (P5a, P5b, P5c)
+
+After AST construction and `$pass` symbol binding, graphs with code nodes run three more passes (rule book Section 13.2 to 13.4):
+
+1. **P5a `classify_code`** (per node, parallelisable): `parse_segment`, item split into `D F P C S`, hoisting of definitions, the ordered algorithm of FLW-CODE-17 with the tie-breaks of FLW-CODE-18, verification of an explicit `@code(kind: ...)` (FLW-CODE-19); definitions are published to the object definition scope with name-uniqueness check (FLW-CODE-20, 40).
+2. **P5b `bind_ports`** (canonical node order, FLW-DET-05): input discovery (free names, optional `$pass` header), output discovery (`$ret`, last expression, `$export`), then the three binding modes in precedence B1 label, B2 name, B3 position, then object scope, then default (FLW-CODE-26..39); call and return contracts (FLW-CODE-32, 33); join delivery `tuple` / `merge` / `dict` (FLW-CODE-35); ownership requirements of consumers against producers (FLW-CODE-37, 41).
+3. **P5c `check_code`**: embedded type check and borrow check on the signatures, effect sets, capture sets and the race rule (FLW-CODE-42, 45, 48), call-graph acyclicity by Tarjan SCC (FLW-CODE-54), forbidden constructs (FLW-CODE-46, 47), and in `ppl` regions the static-container, gradient and control-flow rules (FLW-CODE-49..51) which feed the Stage 5d verifiers of Section 5.5.
+
+All three are `COMPUTE`; they run before P6 (port types) and P8 (fork borrows), which then see the ports of code nodes.
 
 ---
 
@@ -433,6 +500,13 @@ Layout of a `5,000`-node DAG targets `< 250 ms` with `LongestPath`, `< 1.5 s` wi
 ```
 Version bumps are additive; consumers must ignore unknown fields. The sample shows a subset of the schema and lists keys in reading order; the complete field set (node `kind`, `lib_kind`, `region`, `bind`, `attrs`, edge `back`, `error`, `clusters`, `switch_groups`) and the alphabetical key order of the writer are defined in rule-book Section 3.1 (FLW-IR-01, FLW-IR-02).
 
+
+## 6.5 Backend D: Code-Node Lowering into One Container Object
+
+The lowering of a graph with code nodes is `COMPILE_OBJECT` (rule book FLW-CODE-67): definitions are hoisted, `state` containers become `$field`s initialised in `$init`, callable entries become methods, executable code nodes become stage methods `$_c_<id>` (fused per FLW-PL-05), the container header is the `$pl:` or `$ppl:` header of Backend A / C plus `$object`, the entry point is `$fw` for `$ppl` or the existing `$pl` run API, an optional `$stmac` has one state per executable code node, and the emitted text is compiled by the compilation engine (type check, borrow check) with diagnostics mapped back to the embedded positions (FLW-CODE-71). The object kind is chosen by FLW-CODE-56 (container keyword, `$mode`, `@code(region:)`, then content: gradient-bearing code selects `$ppl`); mixed graphs become one outer `$pl` object with `ppl` member objects (FLW-CODE-65). Compiled stage methods are cached under the content key of FLW-CODE-70 in `$vmem.$tier2_dram` (`256 MiB` LRU, optional `$tier5_storage` persistence), shared by all threads and clones.
+
+Incremental behaviour (FLW-CODE-72): a code block is an atomic damage unit; only the edited node is re-segmented, re-classified and re-bound; an unchanged *signature* (kind, ports, exports, effects, direct calls, defined symbols) re-checks only the node and re-lowers only its stage method; a changed signature re-checks the closure of dependants (bound out-ports, or the `used_by` index for definitions and service callables). A fence edit that changes the number of backtick runs `>= 3` in the document is structural (damage to the end of the unit, with the `25 %` full-parse fallback). Thread safety (FLW-CODE-73): segment ASTs, binding tables and the stage cache are read-only shared; `parse_segment`, `bind_ports` and `compile_object` of different nodes run concurrently and merge diagnostics by the `(line, col, rule)` sort.
+
 ---
 
 # 7. FORMAL PARSER & ENGINE STATE MACHINE (`$stmac`)
@@ -451,6 +525,11 @@ $struct: $state_fpe_checking_borrows_unwinds { $id: 7; $name: "FPE_CHECKING_BORR
 $struct: $state_fpe_lowering_pipeline_ir   { $id: 8;  $name: "FPE_LOWERING_PIPELINE_IR";   uint32 stages_lowered <- 0; }
 $struct: $state_fpe_solving_visual_layout  { $id: 9;  $name: "FPE_SOLVING_VISUAL_LAYOUT";  uint32 crossings <- 0; }
 $struct: $state_fpe_error_recovery         { $id: 10; $name: "FPE_ERROR_RECOVERY";         uint32 panic_skips <- 0; }
+$struct: $state_fpe_scanning_code_fence    { $id: 11; $name: "FPE_SCANNING_CODE_FENCE";    uint8 fence_len <- 0; uint32 blocks_indexed <- 0; }
+$struct: $state_fpe_classifying_code_nodes { $id: 12; $name: "FPE_CLASSIFYING_CODE_NODES"; uint32 nodes_classified <- 0; }
+$struct: $state_fpe_binding_ports          { $id: 13; $name: "FPE_BINDING_PORTS";          uint32 inputs_bound <- 0; uint32 inputs_unbound <- 0; }
+$struct: $state_fpe_checking_code_segments { $id: 14; $name: "FPE_CHECKING_CODE_SEGMENTS"; uint32 blocks_checked <- 0; }
+$struct: $state_fpe_compiling_object       { $id: 15; $name: "FPE_COMPILING_OBJECT";       uint32 methods_emitted <- 0; uint32 cache_hits <- 0; }
 
 $stmac: ($name <- "flowchart_parser_engine_fsm"; $model <- "finite-state-machines") {
     $current_state: &$state_fpe_idle;
@@ -482,8 +561,35 @@ $stmac: ($name <- "flowchart_parser_engine_fsm"; $model <- "finite-state-machine
     $transition: ($from <- &$state_fpe_parsing_ast, $to <- &$state_fpe_solving_visual_layout, $guard <- (ast_finished == true && display_only == true)) {
         $current_state <- &$state_fpe_solving_visual_layout;
     }
-    $transition: ($from <- &$state_fpe_resolving_pass_symbols, $to <- &$state_fpe_verifying_cfg_scc, $guard <- (symbols_bound == true)) {
+    $transition: ($from <- &$state_fpe_resolving_pass_symbols, $to <- &$state_fpe_verifying_cfg_scc, $guard <- (symbols_bound == true && has_code_nodes == false)) {
         $current_state <- &$state_fpe_verifying_cfg_scc;
+    }
+    $transition: ($from <- &$state_fpe_parsing_ast, $to <- &$state_fpe_scanning_code_fence, $guard <- (code_open_seen == true)) {
+        $current_state <- &$state_fpe_scanning_code_fence;
+    }
+    $transition: ($from <- &$state_fpe_scanning_code_fence, $to <- &$state_fpe_parsing_ast, $guard <- (fence_closed == true)) {
+        $current_state <- &$state_fpe_parsing_ast;
+    }
+    $transition: ($from <- &$state_fpe_scanning_code_fence, $to <- &$state_fpe_error_recovery, $guard <- (fence_unclosed == true)) {
+        $current_state <- &$state_fpe_error_recovery;
+    }
+    $transition: ($from <- &$state_fpe_resolving_pass_symbols, $to <- &$state_fpe_classifying_code_nodes, $guard <- (symbols_bound == true && has_code_nodes == true)) {
+        $current_state <- &$state_fpe_classifying_code_nodes;
+    }
+    $transition: ($from <- &$state_fpe_classifying_code_nodes, $to <- &$state_fpe_binding_ports, $guard <- (kinds_assigned == true)) {
+        $current_state <- &$state_fpe_binding_ports;
+    }
+    $transition: ($from <- &$state_fpe_binding_ports, $to <- &$state_fpe_checking_code_segments, $guard <- (ports_bound == true)) {
+        $current_state <- &$state_fpe_checking_code_segments;
+    }
+    $transition: ($from <- &$state_fpe_checking_code_segments, $to <- &$state_fpe_verifying_cfg_scc, $guard <- (code_checked == true)) {
+        $current_state <- &$state_fpe_verifying_cfg_scc;
+    }
+    $transition: ($from <- &$state_fpe_lowering_pipeline_ir, $to <- &$state_fpe_compiling_object, $guard <- (has_code_nodes == true && object_requested == true)) {
+        $current_state <- &$state_fpe_compiling_object;
+    }
+    $transition: ($from <- &$state_fpe_compiling_object, $to <- &$state_fpe_solving_visual_layout, $guard <- (dump_graph_requested == true)) {
+        $current_state <- &$state_fpe_solving_visual_layout;
     }
     $transition: ($from <- &$state_fpe_verifying_cfg_scc, $to <- &$state_fpe_checking_borrows_unwinds, $guard <- (cfg_valid == true)) {
         $current_state <- &$state_fpe_checking_borrows_unwinds;
@@ -499,6 +605,106 @@ $stmac: ($name <- "flowchart_parser_engine_fsm"; $model <- "finite-state-machine
 
 ---
 
+# 7A. SELF-CLONING COORDINATOR AND CLONE STATE MACHINES (`$stmac`)
+
+The engine can clone itself for one job (parse, validate, layout, compile or run of one flowchart or one generated `$pl` / `$ppl` object) and degrade back to fewer clones, with results identical to the single-clone run (rule book Section 14, `FLW-CLONE-01..32`). The mechanism is the host clone design of [`execution-engine.md`](execution-engine.md) and [`memory-safety.md`](memory-safety.md) Section 9, reused by name: the singleton `$vetra_host_ctrl` owns the one `$vmem` array; clones are `$tc_worker_clone` workers with `$got_shard_clone` mappings spawned asynchronously from `$clone_warm_pool` (no stop-the-world pause); the compiled program, IR, definitions and read-only `state` are shared read-only, everything a clone writes is copy-on-write from the singleton (`$state_cmp_got_dedup_delta_cow`); the scaling formula is `min(Pool_max, Pool_base * 2^ceil(log2(depth / theta)))`; the queue is a PB-FCFE queue; spawns pass the autonomous `$rate_limiter`; despawn follows `$clone_despawn_solo_wm` (`25 %`) over `$clone_despawn_cooldown_ms` (`500 ms`); faulty clones trigger lease revocation and sibling work stealing (`E8311`); under OS pressure the `$tc` giveaway drains to one clone; a catastrophic fault falls back to the deterministic synchronous single-clone path (Section 11.5). Clone spawn is `ASYNC`; the only gates are the registered minimal ones; user code never touches `__pipeline__`.
+
+**Coordinator machine** (`flowchart_clone_coordinator_fsm`, one per job, Form E):
+```vetra
+$struct: $state_fcc_idle        { u64 job_id <- 0; u32 clones_live <- 0; }
+$struct: $state_fcc_scaling_up  { u32 target_clones <- 0; u32 spawn_pending <- 0; u32 clones_refused <- 0; }
+$struct: $state_fcc_running     { u32 clones_live <- 1; u32 queue_depth <- 0; u32 units_done <- 0; u32 units_total <- 0; }
+$struct: $state_fcc_draining    { u32 clones_draining <- 0; u32 units_reassigned <- 0; u8 reason <- 0; }
+$struct: $state_fcc_scaled_down { u32 clones_live <- 1; u64 merge_ns <- 0; bool degraded <- false; }
+
+$stmac: ($name <- "flowchart_clone_coordinator_fsm"; $model <- "finite-state-machines") {
+    $states: [
+        $struct:$state_fcc_idle,
+        $struct:$state_fcc_scaling_up,
+        $struct:$state_fcc_running,
+        $struct:$state_fcc_draining,
+        $struct:$state_fcc_scaled_down
+    ];
+    $init: $struct:$state_fcc_idle;
+
+    $transition: (from: $state_fcc_idle,        to: $state_fcc_scaling_up,  on: trigger_met);            # size, node count, depth, $tc telemetry (FLW-CLONE-18)
+    $transition: (from: $state_fcc_idle,        to: $state_fcc_running,     on: single_clone_job);       # below every trigger: the ordinary path
+    $transition: (from: $state_fcc_scaling_up,  to: $state_fcc_running,     on: clones_ready);
+    $transition: (from: $state_fcc_scaling_up,  to: $state_fcc_running,     on: spawn_refused_degraded); # budget or rate limit: run with the clones at hand
+    $transition: (from: $state_fcc_running,     to: $state_fcc_scaling_up,  on: surge_detected);         # dq_dt spike or ring_fill_pct >= 75 %
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: load_below_solo_wm);     # $clone_despawn_solo_wm for $clone_despawn_cooldown_ms
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: job_complete);
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: os_pressure);            # $tc giveaway (FLW-CLONE-22)
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: cancel_requested);
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: catastrophic_fault);     # then the synchronous fallback (FLW-CLONE-23)
+    $transition: (from: $state_fcc_running,     to: $state_fcc_draining,    on: idle_timeout);
+    $transition: (from: $state_fcc_draining,    to: $state_fcc_scaled_down, on: all_clones_terminated);
+    $transition: (from: $state_fcc_scaled_down, to: $state_fcc_idle,        on: result_merged);
+    $transition: (from: $state_fcc_scaled_down, to: $state_fcc_scaling_up,  on: new_job_trigger);
+}
+```
+
+**Clone machine** (`flowchart_clone_fsm`, one per clone, Form E):
+```vetra
+$struct: $state_fcl_spawned    { u64 clone_id <- 0; u64 spawn_ns <- 0; bool from_warm_pool <- false; }
+$struct: $state_fcl_warming    { u64 clone_id <- 0; u64 pages_mapped <- 0; }          # $got_shard_clone mapping, COW image
+$struct: $state_fcl_working    { u64 clone_id <- 0; u32 unit_index <- 0; u64 units_done <- 0; }
+$struct: $state_fcl_draining   { u64 clone_id <- 0; bool at_safepoint <- false; u32 units_handed_off <- 0; }
+$struct: $state_fcl_terminated { u64 clone_id <- 0; u8 cause <- 0; u64 vmem_released_bytes <- 0; }
+
+$stmac: ($name <- "flowchart_clone_fsm"; $model <- "finite-state-machines") {
+    $states: [
+        $struct:$state_fcl_spawned,
+        $struct:$state_fcl_warming,
+        $struct:$state_fcl_working,
+        $struct:$state_fcl_draining,
+        $struct:$state_fcl_terminated
+    ];
+    $init: $struct:$state_fcl_spawned;
+
+    $transition: (from: $state_fcl_spawned,  to: $state_fcl_warming,    on: worker_attached);
+    $transition: (from: $state_fcl_spawned,  to: $state_fcl_terminated, on: spawn_cancelled);
+    $transition: (from: $state_fcl_warming,  to: $state_fcl_working,    on: warm_done);
+    $transition: (from: $state_fcl_warming,  to: $state_fcl_terminated, on: cancel_requested);
+    $transition: (from: $state_fcl_working,  to: $state_fcl_draining,   on: drain_requested);      # scale-down protocol (FLW-CLONE-21)
+    $transition: (from: $state_fcl_working,  to: $state_fcl_terminated, on: lease_revoked);        # fault: the coordinator re-queues the units (FLW-CLONE-23)
+    $transition: (from: $state_fcl_draining, to: $state_fcl_terminated, on: handoff_done);         # safepoint reached, results handed to the coordinator, $vmem released
+    $transition: (from: $state_fcl_draining, to: $state_fcl_terminated, on: lease_revoked);
+}
+```
+The two machines are separate engine-level machines, never mixed with each other or with the per-flowchart `$stmac` of rule book Section 5.5 (`E4003`); every state is its own `$struct: $state_*` (`E4001`). A `working` clone stays in `working` between units (self-loop: no transition is needed).
+
+**Protocol summary.** Spawn (`scaling_up`): the coordinator requests `target - live` clones through the `$rate_limiter`; each returns a `$handle` and becomes `warming` (COW image mapped) then `working`. Work: clones pull work units from the PB-FCFE queue (index ranges, FLW-CLONE-08), store results in coordinator-owned merge slots (one writer per slot), and send heartbeats. Merge: results are folded *in unit-index order*, so the output never depends on which clone ran what. Drain (`draining`): stop accepting units, finish or checkpoint at a safepoint, hand off results and state, release `$vmem` tiers and caches, terminate (FLW-CLONE-21). Fault: a lost clone's unfinished units are re-queued (idempotent by FLW-CLONE-10); a catastrophic fault freezes dispatch and re-runs the remaining job on one clone (Section 11.5). Parallel-unsafe regions (FLW-CLONE-16) are never given more than one clone.
+
+**Partitioning in the engine.** Parse: the structural index is built per `1 MiB` chunk, the token stream is cut at statement and `$subgraph` boundaries (a `CODE_BLOCK` is atomic), chunks are parsed into partial graphs and merged by byte offset (edge ids and declaration order are renumbered exactly as a full parse, FLW-CLONE-13). Validate: per SCC / cluster for local passes, per SESE region of the program-structure tree for structural passes, global passes on the merged graph; diagnostics merged by `(line, col, rule)` (FLW-CLONE-14). Layout: per connected component, packed in order of smallest declaration index (FLW-CLONE-15). Compile and run: per code node / per input shard; `$ppl` data-parallel replicas run logical micro-batch shards with a fixed binary reduction tree, so loss and gradients are bit-exact for every clone count at a fixed `num_microbatches` and the `deterministic` kernel flag (FLW-CLONE-12).
+
+**Policy, limits and DoS protection.** `ParallelPolicy` (`min_clones`, `max_clones`, `clone_theta`, `work_unit_items`, `parallel_min_bytes`, `parallel_min_nodes`, `clone_mem_bytes`, `tenant_max_clones`, `priority`, `strict`, `verify`) defaults: rule book FLW-CLONE-17 (PENDING R3-FLW-20). A clone is admitted only inside the tenant's `$vmem` quota and `task_namespace_id` clone cap; `clone_hard_cap = 256`; refused spawns degrade (lint) unless `strict` (`ERR_FPE_CLONE_BUDGET_EXCEEDED`). Observability: `CloneStats` and the hooks `OnCloneSpawn`, `OnCloneDrain`, `OnCloneFault` (observe-only, FLW-CLONE-29).
+
+**Invariant.** For every clone count `1..N`, every spawn / drain / retry / fault schedule, results, order, error choice, diagnostics order, lowering text, IR, content hash and layout coordinates equal the single-clone run (FLW-CLONE-25); `verify_parallel` re-runs the job single-clone and compares (`ERR_FPE_CLONE_DIVERGENCE` on a difference).
+
+```vetra
+$test: "clone_count_does_not_change_validation" {
+    $var: FlowchartGraph g <- synthetic_dag(200_000, 800_000, seed: 7);
+    $var: ValidationReport one <- FlowchartParserEngine::validate_parallel(&g, ParallelPolicy{ min_clones: 1, max_clones: 1 }).unwrap();
+    for ($var: u32 c in 2..17) {
+        $var: ValidationReport many <- FlowchartParserEngine::validate_parallel(&g, ParallelPolicy{ min_clones: c, max_clones: c }).unwrap();
+        assert_eq(many.diagnostics, one.diagnostics);
+    }
+}
+
+$test: "unsafe_region_degrades_to_one_clone" {
+    $var: Job j <- FlowchartParserEngine::run_parallel(&shared_mutable_state_object(), batch_of(10_000), ParallelPolicy{ min_clones: 8, max_clones: 8 });
+    assert_eq(j.stats().clones_peak, 1u32);
+    assert_eq(j.stats().degraded_reason, Some("writable object state"));
+}
+
+$bench: "parse_64mib_clones_1_vs_8"(iterations: 5, warmup: 1) {
+    black_box(FlowchartParserEngine::parse_parallel(source_64mib(), DialectMode::NativeCollisionFree, ParallelPolicy{ min_clones: 8, max_clones: 8 }));
+}
+```
+
+---
+
 # 8. ARENA ALLOCATION, INCREMENTAL REPARSING, DIAGNOSTICS & WORKED TRACE
 
 ## 8.1 Arena Memory Model & Incremental Edit Reparsing (`FlowchartEditDelta`)
@@ -507,13 +713,15 @@ $stmac: ($name <- "flowchart_parser_engine_fsm"; $model <- "finite-state-machine
 
 ## 8.2 Diagnostic Error Codes (`$std::errors` Integration)
 
-Diagnostic ids `FPE-E001`..`FPE-E013` are symbolic ordinal *names* (registry rule 8.9: never numeric codes). Each id maps to exactly one variant of the numeric error enum `FlowchartError` below (toolchain-engine band `E9200`–`E9299`, sub-band `E9270..E9289`); the four `$ppl` diagnostics keep their compile-time `E6002`..`E6005` registry codes (`DL` band) and are *not* duplicated in `FlowchartError`.
+Diagnostic ids `FPE-E001`..`FPE-E030` are symbolic ordinal *names* (registry rule 8.9: never numeric codes). Each id maps to exactly one variant of the numeric error enum `FlowchartError` below (toolchain-engine band `E9200`–`E9299`, sub-band `E9270..E9289`); the four `$ppl` diagnostics keep their compile-time `E6002`..`E6005` registry codes (`DL` band) and are *not* duplicated in `FlowchartError`.
 
 > **PENDING CONVENTION (R2-B3-03)**: the sub-band `E9270..E9289` is proposed for the registry post-pass (toolchain engines own `E9200`–`E9299`; the CLI document proposes `E9230..E9269`, so `E9270..E9289` is adjacent and unclaimed).
 
+> **NOTE (overflow band, owner decision R3-REG-04)**: the classic band is full (20 of 20). New variants use the overflow mirror `E1-927000000..E1-927099999` of `E9270`; this document declares the first 40 codes (`overflow: "E1-927000000..E1-927000039"`), and the underlying type is `u64`. The four formerly PENDING variants (R3-FLW-02) are the first four members; the code-node and clone variants follow (rule book Sections 13 and 14).
+
 ```vetra
-@error_band("E9270..E9289")
-$enum: FlowchartError : uint16 {
+@error_band("E9270..E9289", overflow: "E1-927000000..E1-927000039")
+$enum: FlowchartError : u64 {
     ERR_FPE_AMBIGUOUS_MERMAID_TOKEN = 9270,   # FPE-E001
     ERR_FPE_UNCLOSED_SHAPE = 9271,            # FPE-E002 (unclosed delimiter / malformed @{ })
     ERR_FPE_UNGUARDED_CYCLE = 9272,           # FPE-E003
@@ -533,7 +741,25 @@ $enum: FlowchartError : uint16 {
     ERR_FPE_LAYOUT_FAILED = 9286,
     ERR_FPE_UNSUPPORTED_DIALECT_FEATURE = 9287,
     ERR_FPE_STALE_DELTA = 9288,
-    ERR_FPE_RENDER_TARGET = 9289
+    ERR_FPE_RENDER_TARGET = 9289,
+    # ---- overflow band E1-927000000.. (the classic band is full; registry rule R3-REG-04) ----
+    ERR_FPE_BAD_ANNOTATION = E1-927000000,            # FPE-E014 (resolves R3-FLW-02)
+    ERR_FPE_DECISION_NOT_EXHAUSTIVE = E1-927000001,   # FPE-E015
+    ERR_FPE_FORK_JOIN_MISMATCH = E1-927000002,        # FPE-E016
+    ERR_FPE_REGION_MIX = E1-927000003,                # FPE-E017
+    ERR_FPE_CODE_FENCE_UNCLOSED = E1-927000004,       # FPE-E018 unclosed or premature code fence
+    ERR_FPE_CODE_SYNTAX = E1-927000005,               # FPE-E019 malformed code-node form or embedded parse error
+    ERR_FPE_CODE_UNBOUND_INPUT = E1-927000006,        # FPE-E020
+    ERR_FPE_CODE_AMBIGUOUS_BINDING = E1-927000007,    # FPE-E021
+    ERR_FPE_CODE_KIND_CONFLICT = E1-927000008,        # FPE-E022
+    ERR_FPE_CODE_FORBIDDEN_CONSTRUCT = E1-927000009,  # FPE-E023
+    ERR_FPE_CODE_EXPORT_CONFLICT = E1-927000010,      # FPE-E024
+    ERR_FPE_CODE_CALL_ARITY = E1-927000011,           # FPE-E025
+    ERR_FPE_CODE_DEF_CONFLICT = E1-927000012,         # FPE-E026
+    ERR_FPE_CODE_STATE_SCOPE = E1-927000013,          # FPE-E027
+    ERR_FPE_CLONE_BUDGET_EXCEEDED = E1-927000014,     # FPE-E028 (strict policy only)
+    ERR_FPE_CLONE_NOT_PARALLEL_SAFE = E1-927000015,   # FPE-E029 (strict policy only)
+    ERR_FPE_CLONE_DIVERGENCE = E1-927000016           # FPE-E030 (engine bug detector of verify_parallel)
 }
 ```
 
@@ -552,6 +778,24 @@ $enum: FlowchartError : uint16 {
 | **`FPE-E011`** | `UnfrozenMlInPplError` (`E6005`, `ERR_PPL_UNFROZEN_ML_ESTIMATOR`) | Unfitted (`$state_ml_unfitted`) or unfrozen mutable `$std::ml` estimator entered a `$ppl` stage without `FrozenEstimator` / `$ml_lane` freeze |
 | **`FPE-E012`** | `FlowchartParseError` / `ERR_FPE_DUP_NODE_ID` | Same node id declared with different label/shape |
 | **`FPE-E013`** | `FlowDeadlockError` / `ERR_FPE_DEADLOCK` | `>>++` join reachable only through an unbounded back edge (potential livelock) |
+
+| **`FPE-E014`** | `FlowchartParseError` / `ERR_FPE_BAD_ANNOTATION` | Unknown `@name(args)` annotation, wrong argument, tier override that does not fit |
+| **`FPE-E015`** | `FlowchartParseError` / `ERR_FPE_DECISION_NOT_EXHAUSTIVE` | Decision without `else` or without an exhaustiveness proof; unlabelled arm |
+| **`FPE-E016`** | `ForkJoinMismatchError` / `ERR_FPE_FORK_JOIN_MISMATCH` | Fork without matching join, arity or quorum outside the arity |
+| **`FPE-E017`** | `RegionMixError` / `ERR_FPE_REGION_MIX` | `pl` and `ppl` nodes interleaved illegally; `$ppl` code node in a `pl` region without embedding |
+| **`FPE-E018`** | `CodeFenceError` / `ERR_FPE_CODE_FENCE_UNCLOSED` | Unclosed or premature backtick fence of a code node |
+| **`FPE-E019`** | `CodeSyntaxError` / `ERR_FPE_CODE_SYNTAX` | Malformed code-node form, or an embedded parse error (with the `embedded` position) |
+| **`FPE-E020`** | `CodeBindingError` / `ERR_FPE_CODE_UNBOUND_INPUT` | Input of a code node bound by no label, name, position, scope or default |
+| **`FPE-E021`** | `CodeBindingError` / `ERR_FPE_CODE_AMBIGUOUS_BINDING` | Two producers qualify in one binding mode, or the payload is larger than the inputs |
+| **`FPE-E022`** | `CodeKindError` / `ERR_FPE_CODE_KIND_CONFLICT` | Mixed or inadmissible content for the kind; no callable entry |
+| **`FPE-E023`** | `CodeForbiddenError` / `ERR_FPE_CODE_FORBIDDEN_CONSTRUCT` | Blocking synchronisation or other forbidden construct in a block |
+| **`FPE-E024`** | `CodeExportError` / `ERR_FPE_CODE_EXPORT_CONFLICT` | `$export` of an undefined or duplicate name, collision with object scope |
+| **`FPE-E025`** | `CodeCallError` / `ERR_FPE_CODE_CALL_ARITY` | Direct or flow call whose arguments do not fit the callable entry |
+| **`FPE-E026`** | `CodeDefinitionError` / `ERR_FPE_CODE_DEF_CONFLICT` | Duplicate or cyclic definition; executable edge on a definition node |
+| **`FPE-E027`** | `CodeStateError` / `ERR_FPE_CODE_STATE_SCOPE` | Illegal `state` lifetime (`life: run` on a parametric container, instantiation order) |
+| **`FPE-E028`** | `CloneBudgetError` / `ERR_FPE_CLONE_BUDGET_EXCEEDED` | Spawn refused by tenant, memory or rate budget under the `strict` policy |
+| **`FPE-E029`** | `CloneSafetyError` / `ERR_FPE_CLONE_NOT_PARALLEL_SAFE` | Parallelism demanded on a parallel-unsafe region under `strict` |
+| **`FPE-E030`** | `CloneDivergenceError` / `ERR_FPE_CLONE_DIVERGENCE` | `verify_parallel` found a result that differs from the single-clone run (engine bug) |
 
 Severity per variant: `ERR_FPE_UNREACHABLE_NODE` and `ERR_FPE_NO_ENTRY` (no-exit case) are warnings; all others are errors. Diagnostics carry `{code, symbolic, line, col, len, message, hint, related_spans}` and render in `--json`/`--sarif` as `[E9272] FlowchartError::ERR_FPE_UNGUARDED_CYCLE`.
 
@@ -584,6 +828,8 @@ $print(g.to_ansi_box(BoxStyle::UnicodeRounded));
 5. **Layout reuse**: ranks and orders of untouched layers are kept as the starting point of crossing minimization (warm start), so interactive edits move few nodes.
 6. **Fallback**: if the damaged region would exceed `25%` of the document or the edit changes the dialect header (frontmatter, `%%{init}%%`, first line), a full parse runs. `ERR_FPE_STALE_DELTA` is returned when `delta` refers to a document version older than the engine's current version (callers must rebase on the latest text).
 
+7. **Code blocks** (rule book FLW-CODE-72): a `{{``` ... ```}}` block is atomic; the damage region is the whole node text; only that node is re-segmented, re-classified and re-bound, dependants are re-checked only when the node's *signature* changed, and a fence edit that changes the number of backtick runs `>= 3` is structural (damage to the end of the unit).
+
 Cost: `O(damage + affected_SCC_size + affected_layers)`; target `< 0.4 ms` for a single-node edit on a 5,000-node graph (arena reuse, no allocation on the hot path). Correctness invariant (checked by `$test` fuzz): for every edit sequence, `reparse_incremental(edits)` yields a graph structurally equal to `parse(text_after_edits)` including diagnostics and spans.
 
 ## 8.5 Public API Surface
@@ -597,6 +843,13 @@ Cost: `O(damage + affected_SCC_size + affected_layers)`; target `< 0.4 ms` for a
 | `verify` | `$fn:"verify"($ref FlowchartGraph g, VerifyOptions o) -> Result[VerifiedGraph, FlowchartError]` | COMPUTE | `O(V + E)` + borrow analysis `O(F x B)` | `ERR_FPE_UNGUARDED_CYCLE`, `ERR_FPE_JUMP_SCOPE`, `ERR_FPE_FORK_BORROW_CONFLICT`, `ERR_FPE_PORT_MISMATCH`, `ERR_FPE_VARIANT_DIVERGENCE` |
 | `lower_pl` | `$fn:"lower_pl"($own VerifiedGraph g, PlOptions o) -> Result[$pl, FlowchartError]` | COMPUTE | `O(V + E)` | `ERR_FPE_UNSUPPORTED_DIALECT_FEATURE` |
 | `lower_ppl` | `$fn:"lower_ppl"($own VerifiedGraph g) -> Result[$ppl, FlowchartError]` | COMPUTE | `O(V + E)` | `E6002`..`E6005` family |
+| `parse_segment` | `$fn:"parse_segment"($ref CodeBlock b) -> Result[$list[CodeItem], FlowchartError]` | COMPUTE | `O(block)` | `ERR_FPE_CODE_SYNTAX` |
+| `classify_code` | `$fn:"classify_code"($mut_ref FlowchartGraph g) -> Result[$void, FlowchartError]` | COMPUTE | `O(code bytes)` | `ERR_FPE_CODE_KIND_CONFLICT`, `ERR_FPE_CODE_DEF_CONFLICT` |
+| `bind_ports` | `$fn:"bind_ports"($mut_ref FlowchartGraph g) -> Result[BindingTable, FlowchartError]` | COMPUTE | `O(V + E + ports)` | `ERR_FPE_CODE_UNBOUND_INPUT`, `ERR_FPE_CODE_AMBIGUOUS_BINDING`, `ERR_FPE_PORT_MISMATCH` |
+| `to_pl` | `$fn:"to_pl"($own VerifiedGraph g, PlOptions o) -> Result[PipelineObject, FlowchartError]` | COMPUTE (`ASYNC` twin above `10^4` nodes) | `O(V + E)` | `ERR_FPE_REGION_MIX`, `E6002`.. |
+| `to_ppl` | `$fn:"to_ppl"($own VerifiedGraph g) -> Result[PipelineObject, FlowchartError]` | COMPUTE | `O(V + E)` | `E6001`..`E6005`, `ERR_FPE_REGION_MIX` |
+| `compile_object` | `$fn:"compile_object"($own VerifiedGraph g, CompileOptions o) -> Result[PipelineObject, FlowchartError]` | COMPUTE (`compile_object_async` above `10^4` nodes) | `O(V + E + code bytes)` | all of the above |
+| `parse_parallel`, `validate_parallel`, `layout_parallel`, `run_parallel` | `$async $fn:"parse_parallel"(str src, DialectMode m, ParallelPolicy p) -> $handle[Result[FlowchartGraph, FlowchartError]]` (and the three twins) | ASYNC (clones spawn through `$vetra_host_ctrl`, Section 7A) | `O(n / clones)` plus merge | `ERR_FPE_CLONE_BUDGET_EXCEEDED`, `ERR_FPE_CLONE_NOT_PARALLEL_SAFE` (`strict`), `ERR_FPE_CLONE_DIVERGENCE` |
 | `layout_async` | `$async $fn:"layout_async"($ref FlowchartGraph g, LayoutOptions o) -> $handle[LaidOutGraph]` | ASYNC | see 6.4.2 | `ERR_FPE_LAYOUT_FAILED` |
 | `to_*` writers | `to_mermaid`, `to_dot`, `to_svg`, `to_json`, `to_ansi_box`, `to_ansi_ascii` | COMPUTE | `O(V + E)` | `ERR_FPE_RENDER_TARGET` |
 | `register_flowchart_parser_pass_hook` | see Section 10 | COMPUTE (registration is an atomic pointer swap) | `O(1)` | none |
@@ -846,6 +1099,8 @@ $async $fn:"compile_and_run_flow"(FlowchartIR graph) -> Result[$handle[FlowResul
 | Incremental reparse | none | tree-sitter | tree-sitter | tree-sitter | none | tree-sitter, Lezer | subtree reuse keyed by line range and span hash (Section 8.4) |
 | CFG verification | LLVM `Dominators`, `LoopInfo` | LLVM / MLIR | `ast`/`dis` modules (no verifier) | rustc MIR borrowck, dominators | ASM `Analyzer` | n/a | Tarjan SCC + dominators + borrow unwind on the diagram itself |
 | Executable diagrams | none | none | none | none | BPMN engines (Camunda) | n8n, Node-RED, Airflow DAG | verified `$pl` / `$ppl` lowering |
+| Code inside diagram nodes | none | none | none | none | BPMN script tasks | n8n Code node, Node-RED function node | fenced Vetra segments (`{{``` ... ```}}`): classified, port-bound, type- and borrow-checked, lowered into one `$pl` / `$ppl` object |
+| Self-parallel parser / validator | `OpenMP` | `std::execution::par`, TBB | `multiprocessing` | `rayon` | parallel streams | worker threads | self-cloning coordinator with order-preserving merge and graceful degradation (Section 7A) |
 
 ## 12.2 Contracts
 
@@ -877,6 +1132,9 @@ Thread-safety: a parsed graph is immutable and shareable; mutation goes through 
 13. **Mixed dialect tokens** (`->>` inside `MermaidStrict`): reported with the position of the first foreign token; recovery continues in the declared dialect.
 
 > **Convention (`ERR-RANGE`)**: Engine diagnostics occupy `E9200`–`E9899` (`E9200`–`E9299` compiler/driver/test toolchain, `E9300`–`E9399` bootstrap targets, `E9500`–`E9599` accelerator gates, `E9600`–`E9699` ML/DL runtime, `E9700`–`E9899` network/process/security engines) as defined in §8 of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md); every engine `$enum` MUST carry `@error_band(...)` (`FlowchartError` is declared in Section 8.2 with `@error_band("E9270..E9289")`).
+
+14. **Embedded code blocks**: a block that contains a run of backticks `>=` its fence (use a longer fence), an unclosed fence (reported once, the parser resynchronises at the next node start), `{{` or `}}` inside code (plain text), a `{{` hexagon whose text starts with backticks (quote it), a code node with two bodies, a direct call into a downstream callable (call-graph cycle), a `state` container used from two stages (single-stage rule), `life: run` on a parametric container, a nested pipeline inside a code block (the block needs a fence one longer than the nested blocks).
+15. **Self-cloning**: parallel-unsafe regions (writable `state`, ordered side effects, `$gate`, unstructured fork/join, `$ppl` without the `deterministic` flag) run on one clone and give the lint `FLW-LINT-clone-degraded`; a lost clone's units are re-run on a sibling; a catastrophic fault re-runs the remaining job single-clone; results never depend on the clone count.
 
 ## 12.4 Pure-Vetra Example: Parse-Verify-Run Gate
 
@@ -985,6 +1243,37 @@ $test: "incremental_equals_full_parse" {
 $bench: "tarjan_scc_100k_edges"(iterations: 50, warmup: 5) {
     $var: FlowchartGraph g <- synthetic_dag(25_000, 100_000, seed: 42);
     black_box(FlowchartParserEngine::verify(&g, VerifyOptions::default()));
+}
+```
+
+### 12.6.1 Tests and benchmarks for code nodes
+
+```vetra
+$test: "code_node_block_form_and_fence_matching" {
+    $var: str src <- "$pl: \"g\" <- $flowchart(str name) -> str {\n @mk{{```\n $ret name.to_upper();\n ```}} ->> $ret;\n}";
+    $var: FlowchartGraph g <- FlowchartParserEngine::parse(src, DialectMode::NativeCollisionFree).unwrap();
+    $var: CodeNode n <- g.code_node("mk").unwrap();
+    assert_eq(n.kind, CodeKind::Statement);
+    assert_eq(n.block.fence_len, 3u8);
+    assert_eq(n.block.form, CodeForm::Block);
+}
+
+$test: "code_node_premature_fence_is_an_error" {
+    $var: str src <- "$pl: \"g\" <- $flowchart(str s) -> str {\n @a{{```\n $ret \"```\" + s;\n ```}} ->> $ret;\n}";
+    assert_eq(FlowchartParserEngine::parse(src, DialectMode::NativeCollisionFree).unwrap_err(), FlowchartError::ERR_FPE_CODE_FENCE_UNCLOSED);
+}
+
+$test: "code_node_incremental_edit_rechecks_only_dependants_on_signature_change" {
+    $var: FlowchartGraph g <- FlowchartParserEngine::parse(cx02_source(), DialectMode::NativeCollisionFree).unwrap();
+    $var: ReparseReport r <- FlowchartParserEngine::reparse_incremental(&mut g, &edit_inside_block("fee", "amount * rate_bps / 100")).unwrap();
+    assert_eq(r.rechecked_nodes, ["fee"]);                       # same signature: only the node itself
+    $var: ReparseReport r2 <- FlowchartParserEngine::reparse_incremental(&mut g, &edit_param_type("fee", "u64", "u128")).unwrap();
+    assert_eq(r2.rechecked_nodes, ["fee", "src", "total"]);      # signature changed: the dependants are re-bound
+}
+
+$bench: "classify_and_bind_10k_code_nodes"(iterations: 20, warmup: 3) {
+    $var: FlowchartGraph g <- synthetic_code_graph(10_000, seed: 3);
+    black_box(FlowchartParserEngine::bind_ports(&mut g));
 }
 ```
 

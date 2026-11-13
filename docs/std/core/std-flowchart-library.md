@@ -1,6 +1,8 @@
 # STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
 
 - **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](../ml-dl/std-dl-library.md).
+- **NOTE (embedded code nodes, rule book Section 13)**: a node body may be a fenced Vetra segment `id{{``` ... ```}}` (statements, expression, `$fn`, `$struct`, `$cls`, `$impl`, a nested pipeline or any container); blocks pass, call and return values through ports and `FlowchartGraph::compile()` converts the entire flowchart into one generated `$pl` or `$ppl` container object (`$fw` for `$ppl`): Section 7B.
+- **NOTE (self-cloning, rule book Section 14)**: large jobs may run on several clones of the engine with order-preserving merge, graceful degradation and results identical to the single-clone run: `ParallelPolicy`, `CloneBudget`, `run_parallel`, `CloneStats` (Section 7B.8).
 - **NOTE (package and location)**: the flowchart library (`$std::flowchart`, package `std-flowchart`) is a member of the standard **core** package set: its file lives in `docs/std/core/` (`std/core`) and its namespace is registered like the other core libraries (`$std::hooks`, `$std::routines`, `$std::decorators`) in the `$default` prelude. It is *not* part of the graphics-flow group (`$std::graphics`, `$std::disp`); rendering to pixels stays in `$std::graphics`, while the flowchart renderers (`to_mermaid`, `to_dot`, `to_svg`, `to_json_ir`, `to_ansi_*`) are core.
 - **NOTE (rule book)**: the normative rules for the languages this library parses, the validation it runs, the `$pl` / `$ppl` / `$stmac` lowering it performs, its execution contract, layout/rendering determinism and the conformance corpus are in [`../../others/flowchart-rules.md`](../../others/flowchart-rules.md) (`FLW-*` ids); where this document differs the rule book wins. Corrections made when it was introduced: `DialectMode` gains `SimpleFlow` (FLW-SCP-04); `FlowchartLimits::max_label_bytes` is `65536` like the engine's `ParseOptions` (FLW-LIM-02), not `4096`; `FlowNode.$kind` gains `checkpoint` and `stop_grad` and the IR carries the coarse 13-value `kind` next to it (FLW-KND-01); the limit check runs first in `validate()`, not last (FLW-LIM-01); a decision without `else` is an error for `FullPipeline`/`ParamPipeline` (FLW-VAL-21); `first_ok` means `WaitFirstN(1)` over `Ok` branches (FLW-SYN-06).
 - **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](../../engines/flowchart-parser-engine.md) (`flowchart-parser-engine.md`). For saving, loading, and transferring compiled `$pl` / `$ppl` / `$flowchart` pipelines (`.vpl`), see [`std-model-format-and-serialization-library.md`](../ml-dl/std-model-format-and-serialization-library.md).
@@ -17,7 +19,7 @@
 1. Architecture and `$default` registration (1.1-1.2); 1B. Simple flowcharts (1B.1-1B.2)
 2. Mermaid parity (2.1-2.4); 3. Collision audit and native DSL (3.1-3.2)
 4. Inbuilt control flow (4.1-4.4); 5. Passing constructs in; 6. Switchable flowcharts, canary, circuit breakers, RCU
-7. Lowering to `$pl` (7.1-7.2); 7A. `$ppl` and the forced-static law
+7. Lowering to `$pl` (7.1-7.2); 7A. `$ppl` and the forced-static law; 7B. Embedded code nodes, `compile()`, self-cloning execution (7B.1-7B.8)
 8. Core types and API (8.1-8.2); 8A. Execution classes, errors, validation, render back-ends, interop (8A.1-8A.6)
 9. Lifecycle `$stmac`; 10. `$export` and end-to-end examples (10.1-10.6); 11. Hooks (11.1-11.2); 12. Reference addendum (12.1-12.5)
 
@@ -514,6 +516,322 @@ $cls: "PplPipelineHandle" {
 
 ---
 
+# 7B. EMBEDDED CODE NODES, `compile()` INTO ONE `$pl` / `$ppl` CONTAINER OBJECT, AND SELF-CLONING EXECUTION
+
+A node body may be a fenced Vetra segment, written `id{{``` <Vetra code> ```}}` in flowchart text (the fence is a CommonMark-style backtick fence of three or more backticks, the closing fence at least as long, the info string `vetra` optional) or built with `FlowchartGraph::code_node(...)`. The segment may be statements, an expression, a `$fn` / `$lambda`, a `$struct`, a `$cls`, an `$impl` (`$trait`, `$enum`), another pipeline (`$pl` / `$ppl` or a nested flowchart) or a container (graph, queue, tree, list, array, dict, ...). Blocks before and after a code node *pass*, *call* and *return* values through ports, and `FlowchartGraph::compile()` turns the **entire** flowchart into one generated container object, a `$ppl` (with `$fw`, called as `obj(x)`) or a `$pl` (with the existing run API). The normative rules are rule book Section 13 (`FLW-CODE-01..76`); the parser side is engine Sections 4.5, 5.7 and 6.5; this section is the API.
+
+## 7B.1 Syntax at a glance
+
+````text
+$pl: "pricing" <- $flowchart(u64 base, u32 bps) -> u64 {
+    @src{{``` $ret (base, bps); ```}} ->> @fee{{```
+        $fn: "fee"(u64 amount, u32 rate_bps) -> u64 { $ret amount * rate_bps / 10000; }
+    ```}} -:["bind charge = fee.ret"]->> @total{{``` $ret base + charge; ```}} ->> $ret;
+}
+````
+
+| Concept | Spelling | Rule |
+| :--- | :--- | :--- |
+| code node | `id{{``` ... ```}}` (Mermaid-subset), `@id{{...}}`, `$node: id {{...}}` | FLW-CODE-01 |
+| longer fence for a body containing triple backticks | four or more backticks around the code | FLW-CODE-05 |
+| kinds | `statement`, `callable`, `definition`, `state`, `subpipeline` (classified by content, override `@code(kind: ...)`) | FLW-CODE-17..19 |
+| inputs | free names, or a first-item `$pass { T x <- default; }` header | FLW-CODE-26, 38 |
+| outputs | `$ret`, the last expression, `$export: { a, b };` | FLW-CODE-27, 28 |
+| binding | B1 `bind dst = src` edge label, B2 same name, B3 position | FLW-CODE-29..31 |
+| call / return | flow call along an edge, direct call by name; the return value goes to the successors | FLW-CODE-32, 33 |
+
+## 7B.2 Types
+
+```vetra
+$enum: CodeKind { Statement, Callable, Definition, State, Subpipeline }
+$enum: PipelineKind { Pl, Ppl }
+$enum: BindMode { Label, Name, Position, Scope, Default }
+$enum: JoinDelivery { Merge, Tuple, Dict }
+$enum: StateLife { Object, Run }
+$enum: NodeKind {                       # library view of the 14 rule-book NodeKind values; Code carries its CodeKind
+    Start, End, Process, Decision, Io, Subroutine, Fork, Join, Loop, WaitEvent, Error, Checkpoint, StopGrad,
+    Code(CodeKind kind)
+}
+
+$struct: CodeBlock {
+    str text;                    # the Vetra segment, LF-normalised, without the fences
+    u8 fence_len <- 3;           # fence used when the node is printed back (never shorter than needed, FLW-CODE-05)
+    str info <- "vetra";
+}
+
+$struct: Port {                  # a typed in-port or out-port of a code node (a FlowPort with a default)
+    str name; str type_name; str ownership;     # "$own" | "$ref" | "$mut_ref" | "$value"
+    bool is_required <- true;
+    Option[str] default <- None;
+}
+
+$struct: PortBinding {           # one resolved binding on an edge (FLW-CODE-29)
+    str edge_id; str dst; str src; BindMode mode;
+}
+
+$struct: CodeNodeInfo {          # what validate()/compile() learn about one code node
+    str id; CodeKind kind; $list[Port] ports_in; $list[Port] ports_out; $list[str] defs; $list[str] effects;
+    StateLife life; JoinDelivery join; Option[str] entry; ParallelClass parallel_class;
+}
+$enum: ParallelClass { Safe, StageOnly, Serial }
+
+$cls: "PipelineObject" {                         # the ONE generated container object (FLW-CODE-57)
+    $attr: $kind: PipelineKind;
+    $attr: $class_name: str;
+    $mtd: "kind"() -> PipelineKind;
+    $mtd: "source"() -> str;                     # the generated Vetra text (definitions, class, container header)
+    $mtd: "as_pl"() -> Option[$pl];              # Some for a $pl object
+    $mtd: "as_ppl"() -> Option[$ppl];            # Some for a $ppl object
+    $mtd: "init_args"() -> $list[Port];          # instantiation arguments ($pass bindings without default)
+    $mtd: "run_ports"() -> $list[Port];          # per-run inputs: the flowchart parameter list
+    $mtd: "instantiate"($dict[str, Any] args <- {}) -> Result[PipelineInstance, FlowchartLibError];
+    $mtd: "stats"() -> CompileStats;
+}
+
+$cls: "PipelineInstance" {                       # an instantiated object ($init has run)
+    $mtd: "run"(Any input) -> $handle[Result[Any, FlowchartError]];                          # $pl: x |> obj ; $ppl: obj(x)
+    $mtd: "run_bulk"($list[Any] inputs) -> $handle[$list[Result[Any, FlowchartError]]];      # batch ||> obj
+    $mtd: "run_parallel"($list[Any] inputs, ParallelPolicy policy <- ParallelPolicy::default()) -> $handle[Result[ParallelRun, FlowchartLibError]];
+    $mtd: "parameters"() -> $plist[$param[Any]];                                             # $ppl only
+    $mtd: "eval"() -> &$cslf;                                                                # $ppl: the $eval switch (std-dl 3.3)
+}
+
+$struct: CompileOptions {
+    Option[PipelineKind] force_kind <- None;     # None: chosen by content (FLW-CODE-56)
+    PlOptions pl <- PlOptions::default();
+    PplLoweringConfig ppl <- PplLoweringConfig();
+    bool emit_stmac <- false;
+    bool use_stage_cache <- true;                # FLW-CODE-70
+    ParallelPolicy parallel <- ParallelPolicy::default();    # clones used by compile itself (FLW-CLONE-14)
+}
+
+$struct: CompileStats { u32 code_nodes; u32 stages; u32 cache_hits; u32 cache_misses; u64 compile_ns; CloneStats clones; }
+```
+
+## 7B.3 Builders
+
+`FlowchartGraph` and `FlowchartBuilder` gain the following methods; text input is accepted by `from_native` / `from_mermaid` (the Mermaid-subset extension is accepted only with `allow_code_extension <- true`).
+
+```vetra
+$cls: "FlowchartGraph" {
+    # ... methods of Section 8.2 ...
+    $static $method: "from_native"(str source, $dict[str, Any] bindings <- {}) -> Result[FlowchartGraph, FlowchartError];
+
+    # code nodes
+    $mtd: "code_node"(str id, str label, str source) -> Result[&$cslf, FlowchartLibError];      # label "" shows the id; source is the segment without fences
+    $mtd: "code_node_kind"(str id, CodeKind kind) -> Result[&$cslf, FlowchartLibError];           # the @code(kind: ...) override
+    $mtd: "code_node_option"(str id, str key, str value) -> Result[&$cslf, FlowchartLibError];    # entry, life, join, region
+    $mtd: "connect_bound"(str from_id, str to_id, $list[(str, str)] bindings) -> Result[&$cslf, FlowchartLibError];  # edge with a bind list (dst, src)
+    $mtd: "code_info"(str id) -> Result[CodeNodeInfo, FlowchartLibError];                          # ERR_FCL_NOT_CODE_NODE on any other node
+    $mtd: "bindings"() -> $list[PortBinding];
+
+    # lowering to the generated container object
+    $mtd: "compile"(CompileOptions opt <- CompileOptions()) -> Result[PipelineObject, FlowchartLibError];
+    $mtd: "to_pl"(PlOptions opt <- PlOptions::default()) -> Result[PipelineObject, FlowchartLibError];
+    $mtd: "to_ppl"(PplLoweringConfig cfg <- PplLoweringConfig()) -> Result[PipelineObject, FlowchartLibError];
+    $mtd: "compile_async"(CompileOptions opt <- CompileOptions()) -> $handle[Result[PipelineObject, FlowchartLibError]];   # graphs above 10^4 nodes
+
+    # parallel (self-cloning) variants of the engine phases, Section 7B.8
+    $mtd: "validate_parallel"(ParallelPolicy p <- ParallelPolicy::default()) -> $handle[Result[ValidationReport, FlowchartLibError]];
+    $mtd: "layout_parallel"(LayoutEngine engine <- LayoutEngine::Dagre, ParallelPolicy p <- ParallelPolicy::default()) -> $handle[Result[LaidOutGraph, FlowchartLibError]];
+    $static $method: "parse_parallel"(str source, DialectMode mode, ParallelPolicy p <- ParallelPolicy::default()) -> $handle[Result[FlowchartGraph, FlowchartLibError]];
+}
+```
+
+`compile()` runs `validate()` (all passes of rule book Section 4 plus P5a to P5c), chooses `$pl` or `$ppl` (FLW-CODE-56), and lowers (FLW-CODE-67). `to_pl()` and `to_ppl()` force the kind: forcing `$pl` on a gradient-bearing graph, or `$ppl` on a graph with illegal constructs, reports the diagnostics of the target (`E6001`..`E6005`, `ERR_FPE_REGION_MIX`) wrapped as `ERR_FCL_COMPILE_FAILED`. Every `FlowchartError` of validation is carried as the `cause` of the library error with its positions, including the `embedded` position of a code diagnostic (FLW-CODE-08).
+
+## 7B.4 Errors
+
+Library errors of this section are the overflow band of `FlowchartLibError` (`E1-967000000..E1-967000039`, Section 8A.2): `ERR_FCL_CODE_BLOCK_INVALID` (a `code_node` source that does not parse or classify), `ERR_FCL_PORT_BINDING` (`connect_bound` names an unknown port, a duplicate `dst`, or a non-code target), `ERR_FCL_COMPILE_FAILED` (validation or lowering failed; `cause: FlowchartError`), `ERR_FCL_INSTANTIATE_ARGS` (the `$init` arguments do not match `init_args()`), `ERR_FCL_NOT_CODE_NODE` (a code API on another node), `ERR_FCL_PARALLEL_POLICY_INVALID`, `ERR_FCL_CLONE_FAULT` (Section 7B.8), and `ERR_FCL_CHECKPOINT_MISMATCH` (resume against a non-matching snapshot, resolving the former PENDING R3-FLW-04). The parser-side diagnostics (`ERR_FPE_CODE_*`, `ERR_FPE_BAD_ANNOTATION`, ...) are `FlowchartError`, Section 8 of the engine.
+
+## 7B.5 Worked example 1: statements, a callable and the generated `$pl` object
+
+```vetra
+$import: { $std::flowchart; }
+
+$fn: build_pricing() -> Result[PipelineObject, FlowchartLibError] {
+    $var: FlowchartGraph g <- FlowchartGraph::new("pricing", FlowDirection::LeftRight);
+    g.code_node("src", "", "$ret (base, bps);")?;
+    g.code_node("fee", "Fee", "$fn: \"fee\"(u64 amount, u32 rate_bps) -> u64 { $ret amount * rate_bps / 10000; }")?;
+    g.code_node("total", "", "$ret base + charge;")?;
+    g.connect("src", "fee", LinkKind::Standard, "")?;                                  # B3: the tuple (base, bps) becomes (amount, rate_bps)
+    g.connect_bound("fee", "total", [("charge", "fee.ret")])?;                         # B1: bind charge = fee.ret
+    $ret g.compile();                                                                  # same graph as the text form of 7B.1
+}
+
+$test: "pricing_compiles_to_one_pl_object" {
+    $var: PipelineObject o <- build_pricing()?;
+    assert_eq(o.kind(), PipelineKind::Pl);
+    $var: PipelineInstance p <- o.instantiate({})?;
+    assert_eq(p.run((10_000u64, 250u32)).await?, Ok(10_250u64));
+}
+```
+The generated object (abridged; the complete text is `o.source()`, and equals rule book example CX02):
+```vetra
+$cls: "Pricing" {
+    $mtd: $init() { }
+    $mtd: "fee"(u64 amount, u32 rate_bps) -> u64 { $ret amount * rate_bps / 10000; }
+    $mtd: "$_c_src"(u64 base, u32 bps) -> u64 {          # fused stage: src, fee, total
+        $var: (u64, u32) args <- (base, bps);
+        $var: u64 charge <- $cslf.fee(args.0, args.1);
+        $ret base + charge;
+    }
+}
+$pl: ($name <- "pricing"; $deps <- [$std::flowchart]; $object <- "Pricing"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $tc: "tc_default_bulk";
+    $stage: "src" <- $micro_routine:"Pricing.$_c_src"(base, bps);
+}
+```
+
+## 7B.6 Worked example 2: definitions, `state` containers and a direct call
+
+```vetra
+$fn: build_router() -> Result[PipelineObject, FlowchartLibError] {
+    $var: FlowchartGraph g <- FlowchartGraph::from_native("""
+        $pl: "router" <- $flowchart(str ip, str path) -> str {
+            $node: types {{```
+                $enum: Verdict { Allow, Deny }
+                $struct: Hit { str ip; u32 n; }
+            ```}}
+            $node: seen {{``` $var: $dict[str, u32] counts <- {}; ```}} @code(life: object)
+            $node: score {{``` $fn: "score"(&str ip) -> u32 { $ret ip.len() as u32; } ```}}
+            @gate{{```
+                counts[ip] <- counts.get(ip).unwrap_or(0u) + 1;
+                $ret if (score(&ip) + counts[ip] > 20u) { Verdict::Deny } else { Verdict::Allow };
+            ```}} ->> @answer{{``` $ret match (v) { Verdict::Allow => path, Verdict::Deny => "denied" }; ```}} ->> $ret;
+        }
+    """)?;
+    $ret g.to_pl(PlOptions::default());
+}
+```
+`types` is a `definition` node (hoisted, no stage), `seen` a `state` node (`life: object`, a field initialised in `$init`), `score` a *service callable* (no executable edge), `gate` a `statement` that reads and writes `counts` (a writable object-lifetime container: all accessors are in one stage, FLW-CODE-42(b), so the graph is also *not* data-parallel, FLW-CLONE-16), `answer` binds `v` positionally from `gate`. The writable `state` makes `parallel_class` of the region `serial`: `run_parallel` uses one clone for it.
+
+## 7B.7 Worked example 3: the whole flowchart as a `$ppl` object, called with `$fw`
+
+```vetra
+$fn: build_block() -> Result[PipelineObject, FlowchartLibError] {
+    $var: FlowchartGraph g <- FlowchartGraph::from_native("""
+        $flowchart: "block" (TorchTensor[float32] x) -> TorchTensor[float32] {
+            $node: lin {{```
+                $cls: "Lin" {
+                    $field: $param[float32] w;
+                    $mtd: $init(usize d_in, usize d_out) { $cslf.w <- $param[float32].randn([d_in, d_out]); }
+                    $mtd: $fw(TorchTensor[float32] h) -> TorchTensor[float32] { $ret h @ $cslf.w; }
+                }
+            ```}}
+            $node: proj {{``` $var: Lin fc <- Lin(16, 16); ```}}
+            @norm{{``` $ret rms_norm(x); ```}} ->> @mix{{``` $ret fc(h); ```}} ->> @res{{``` $ret x + y; ```}} ->> $ret;
+        }
+    """)?;
+    $ret g.compile();                       # a $param-bearing module is gradient-bearing: the object is a $ppl (FLW-CODE-56)
+}
+
+$test: "block_is_a_ppl_object_with_fw" {
+    $var: PipelineObject o <- build_block()?;
+    assert_eq(o.kind(), PipelineKind::Ppl);
+    $var: PipelineInstance net <- o.instantiate({})?;
+    assert_eq(net.parameters().len(), 1u);                   # fc.w
+    net.eval();
+    $var: TorchTensor[float32] y <- net.run(x_batch).await?;  # the object call obj(x): $fw
+    assert_eq(y.shape(), x_batch.shape());
+}
+```
+The generated source is rule book example CX21 (`$cls: "Block"` with `$field: Lin fc`, the stage methods and `$mtd: $fw(TorchTensor[float32] x)`, plus the `$ppl:` header with `$object <- "Block"`).
+
+## 7B.8 Self-cloning and graceful degradation: `ParallelPolicy`, `CloneBudget`, `run_parallel`, stats
+
+The engine can clone itself for large jobs and degrade back to fewer clones without changing any result (rule book Section 14, engine Section 7A). The API:
+
+```vetra
+$enum: ClonePriority { P0, P1, P2 }
+
+$struct: CloneBudget {                       # what a job may consume (FLW-CLONE-17, 20)
+    u32 max_clones <- 0u;                    # 0: min(worker count of the $tc pool, 64)
+    u32 tenant_max_clones <- 16u;            # per task_namespace_id
+    u64 clone_mem_bytes <- 67108864u;        # 64 MiB reserved from the tenant's $vmem quota per clone
+}
+
+$struct: ParallelPolicy {
+    u32 min_clones <- 1u;
+    u32 max_clones <- 0u;                    # 0: min(worker count, 64); the absolute ceiling clone_hard_cap = 256 cannot be raised
+    u32 clone_theta <- 8u;                   # work units per clone in the scaling formula
+    u32 work_unit_items <- 256u;
+    u64 parallel_min_bytes <- 1048576u;      # parse; the parse_async threshold
+    u32 parallel_min_nodes <- 10000u;        # validate, layout, lowering; the *_async threshold
+    CloneBudget budget <- CloneBudget();
+    ClonePriority priority <- ClonePriority::P1;
+    u32 clone_idle_ms <- 2000u;              # idle timeout before scale-down
+    bool strict <- false;                    # true: a refused or unsafe spawn is an error instead of a degradation
+    bool verify <- false;                    # verify_parallel: also run single-clone and compare (always on in $test)
+    $static $method: "default"() -> ParallelPolicy;
+    $mtd: "validate"() -> Result[void, FlowchartLibError];     # ERR_FCL_PARALLEL_POLICY_INVALID
+}
+
+$struct: CloneStats {
+    u32 clones_spawned; u32 clones_peak; u32 clones_refused; u32 clones_lost;
+    u64 units_total; u64 units_retried; u64 units_stolen;
+    u64 spawn_latency_ns_p50; u64 spawn_latency_ns_p99; u32 queue_depth_max; u32 drain_count;
+    Option[str] degraded_reason;             # e.g. "writable object state", "budget", "os pressure", "no deterministic flag"
+    f64 speedup_estimate; u64 merge_ns; u64 wall_ns;
+}
+
+$struct: ParallelRun { $list[Result[Any, FlowchartError]] results; CloneStats stats; }    # results in input order, identical to the single-clone run
+```
+
+| API | Class | Notes |
+| :--- | :--- | :--- |
+| `PipelineInstance::run_parallel(inputs, policy)` | `ASYNC` | data-parallel replicas of the object over index ranges of `inputs`; results retired in input order (FLW-CLONE-09); a parallel-unsafe region runs on one clone and sets `degraded_reason` |
+| `FlowchartGraph::parse_parallel / validate_parallel / layout_parallel` | `ASYNC` | partitioning at statement / SCC / component boundaries with an order-preserving merge (FLW-CLONE-13..15) |
+| `ParallelPolicy::validate`, `CloneStats` snapshot | `COMPUTE` | |
+| clone spawn, drain, merge | `ASYNC` | through `$vetra_host_ctrl`, `$clone_warm_pool`, `$rate_limiter`; the only gates are the engine's registered minimal gates |
+
+Behaviour in short: the job starts with `min_clones`; when the input size, the node count, the queue depth or the `$tc` telemetry crosses its threshold the coordinator scales up by `min(Pool_max, Pool_base * 2^ceil(log2(depth / theta)))`; when the load stays below `$clone_despawn_solo_wm` it drains clones (finish or checkpoint at a safepoint, hand results to the coordinator, release `$vmem`, terminate); under OS pressure it drains to one clone; a lost clone's units are re-run (idempotent); a catastrophic fault re-runs the rest single-clone. **Results are identical for every clone count** (values, order, the error of the lowest failing index, diagnostics order); for a `$ppl` the loss, gradients and updates are bit-exact for a fixed `num_microbatches` and the `deterministic` kernel flag (FLW-CLONE-12).
+
+```vetra
+$fn: score_all(PipelineInstance p, $list[Any] items) -> $handle[Result[ParallelRun, FlowchartLibError]] {
+    $var: ParallelPolicy pol <- ParallelPolicy::default();
+    pol.min_clones <- 1u;
+    pol.max_clones <- 8u;
+    pol.budget.clone_mem_bytes <- 134217728u;       # 128 MiB per clone
+    $ret p.run_parallel(items, pol);
+}
+
+$test: "run_parallel_equals_run_for_every_clone_count" {
+    $var: PipelineInstance p <- build_pricing()?.instantiate({})?;
+    $var: $list[Any] items <- (0u64..10_000u64).map($lambda(i): (i * 100u64, 250u32)).collect();
+    $var: ParallelRun one <- p.run_parallel(items, ParallelPolicy{ min_clones: 1u, max_clones: 1u }).await?;
+    for ($var: u32 c in 2u..9u) {
+        $var: ParallelRun many <- p.run_parallel(items, ParallelPolicy{ min_clones: c, max_clones: c, verify: true }).await?;
+        assert_eq(many.results, one.results);        # same values, same order
+    }
+}
+
+$test: "writable_state_degrades_to_one_clone" {
+    $var: PipelineInstance p <- build_router()?.instantiate({})?;
+    $var: ParallelRun r <- p.run_parallel(request_batch(5_000), ParallelPolicy{ min_clones: 8u, max_clones: 8u }).await?;
+    assert_eq(r.stats.clones_peak, 1u32);
+    assert_eq(r.stats.degraded_reason, Some("writable object state"));
+}
+
+$test: "strict_policy_rejects_an_unsafe_parallel_request" {
+    $var: ParallelPolicy pol <- ParallelPolicy{ min_clones: 4u, max_clones: 4u, strict: true };
+    $match (build_router()?.instantiate({})?.run_parallel(request_batch(5_000), pol).await) {
+        Err(FlowchartLibError::ERR_FCL_CLONE_FAULT) => $fail("an unsafe region is a degradation, not a clone fault"),
+        Ok(_) => $fail("strict must reject"),
+        Err(_) => (),
+    }
+}
+
+$bench: "run_parallel_pricing_100k_clones_1_vs_8"(iterations: 10, warmup: 2) {
+    black_box(pricing_instance.run_parallel(items_100k, ParallelPolicy{ min_clones: 8u, max_clones: 8u }));
+}
+```
+Observability: `CloneStats` (above), the hooks `OnCloneSpawn`, `OnCloneDrain`, `OnCloneFault` of `FlowchartHookBridge` (observe-only), and the clone ids in `FlowchartExecutionTrace`. Limits and DoS protection: tenant cap, per-clone memory reservation inside the tenant's quota, `clone_hard_cap = 256`, spawn rate limiting by the `$rate_limiter`, and the parse/graph limits of `FlowchartLimits` bound the amplification of hostile input (FLW-CLONE-20).
+
+> **PENDING CONVENTION (R3-FLW-10..R3-FLW-20)**: the surface forms, the `@code` annotation, the `bind` label, `$export` / `$pass` inside blocks, the `$object` header item, automatic `$ppl` selection and the clone policy defaults are proposals of the rule book (Section 12); this section implements them as written.
+
+---
+
 # 8. CORE TYPES, GRAPH VALIDATION & BIDIRECTIONAL RENDERING
 
 ## 8.1 Core Enumerations (`$enum`)
@@ -559,7 +877,7 @@ $struct: FlowNode {
     $id: str;
     $label: str;
     $shape: FlowShape;
-    $kind: str;                 # "exec" | "if" | "match" | "for" | "while" | "loop" | "par_for" | "switch" | "label" | "jump" | "subflow" | "gate" | "scatter" | "join" | "try" | "catch" | "retry" | "saga" | "dlq" | "mirror" | "ret" | "checkpoint" | "stop_grad"
+    $kind: str;                 # "exec" | "if" | "match" | "for" | "while" | "loop" | "par_for" | "switch" | "label" | "jump" | "subflow" | "gate" | "scatter" | "join" | "try" | "catch" | "retry" | "saga" | "dlq" | "mirror" | "ret" | "checkpoint" | "stop_grad" | "code" | "code"
     $routine_tier: str;         # "fn" | "routine" | "micro_routine" | "nano_routine" | "pico_routine"
     $max_iters: uint64;         # Non-zero for bounded loop / feedback cycle nodes
     $in_ports: Arr[FlowPort:8];
@@ -727,6 +1045,8 @@ A flowchart is a *description*; building, validating and rendering one is pure `
 | API | Class | Notes |
 | :--- | :--- | :--- |
 | `FlowchartGraph::new/from_mermaid/validate/to_mermaid/to_dot/to_svg/to_json_ir/to_ansi_*/display` | `COMPUTE` | `O(V + E)` (Sugiyama `O(V·E)` worst case); yields every 4096 nodes; `load_mmd_file` is `ASYNC` (file read, returns `$handle[Result[FlowchartGraph, FlowchartLibError]]`, twin `load_mmd_file_async`) |
+| `FlowchartGraph::code_node/connect_bound/code_info/compile/to_pl/to_ppl`, `PipelineObject::instantiate` | `COMPUTE`; `compile_async` above `10^4` nodes | stage methods of the result are `ASYNC` by default, never `SYNC-GATE` (FLW-CODE-62) |
+| `PipelineInstance::run/run_bulk/run_parallel`, `parse_parallel`, `validate_parallel`, `layout_parallel` | `ASYNC` | clones spawn through `$vetra_host_ctrl` (Section 7B.8) |
 | `FlowchartGraph::to_pipeline`, `FlowchartCompilerBridge::lower_to_pipeline/compile_parampipeline` | `COMPUTE` (compile-time lowering); `*_async` twin when the graph has `> 10^4` nodes | result is an immutable `$pl`/`$ppl` |
 | `FlowchartPipelineHandle::exec` | `ASYNC` | returns `$handle[Result[Any, FlowchartError]]`; the sync form in Section 8.2 is sugar for `.await?` on the calling routine |
 | `FlowchartPipelineHandle::switch_variant` | `ASYNC` | completes when the old epoch drained according to `DrainOnSwitchPolicy`; the epoch pointer flip itself is non-blocking |
@@ -748,6 +1068,10 @@ $struct: FlowchartLimits {
     u32 max_edges <- 4000000u;
     u32 max_subgraph_depth <- 64u;
     u32 max_label_bytes <- 65536u;           # same default as the engine's ParseOptions (rule book FLW-LIM-02)
+    u32 max_code_bytes <- 1048576u;           # per code block (rule book FLW-CODE-12)
+    u32 max_fence_len <- 64u;
+    u32 max_code_nodes <- 100000u;
+    u32 max_code_ports <- 64u;
     u32 max_iters_default <- 1000000u;      # applied to <<- back edges that declare no $max_iters when CyclePolicy::RequireMaxItersGuard is relaxed by a lint override
 }
 ```
@@ -757,8 +1081,8 @@ $struct: FlowchartLimits {
 The parser/validator diagnostics `FPE-E001..E013` are the variants of `FlowchartError` (`E9270..E9289`, owned by [`flowchart-parser-engine.md`](../../engines/flowchart-parser-engine.md) Section 8.2) and the four `$ppl` diagnostics keep their `E6002..E6005` codes. The *runtime / API-level* conditions of this library are:
 
 ```vetra
-@error_band("E9670..E9689")
-$enum: FlowchartLibError : uint16 {
+@error_band("E9670..E9689", overflow: "E1-967000000..E1-967000039")
+$enum: FlowchartLibError : u64 {
     ERR_FCL_UNKNOWN_SWITCH_GROUP = 9670,     # switch_variant / active_variant on an undeclared $switch_group
     ERR_FCL_UNKNOWN_VARIANT = 9671,
     ERR_FCL_SWITCH_DRAIN_TIMEOUT = 9672,     # DrainOnSwitchPolicy deadline expired and rerouting was forbidden (non-idempotent nodes)
@@ -778,11 +1102,22 @@ $enum: FlowchartLibError : uint16 {
     ERR_FCL_HOOK_REGISTRATION = 9686,        # hook target (graph/node/edge id) not found
     ERR_FCL_INTEROP_UNSUPPORTED = 9687,      # import of a construct with no flowchart equivalent (BPMN timer boundary, ASL Map with ItemReader)
     ERR_FCL_CANCELLED_TOKEN = 9688,          # a token cancelled by ImmediateCut surfaced to a non-idempotent consumer
-    ERR_FCL_INTERNAL = 9689
+    ERR_FCL_INTERNAL = 9689,
+    # ---- overflow band E1-967000000.. (the classic band is full; registry rule R3-REG-04) ----
+    ERR_FCL_CHECKPOINT_MISMATCH = E1-967000000,   # resume against a snapshot whose graph hash, version or resume set does not match (resolves R3-FLW-04)
+    ERR_FCL_CODE_BLOCK_INVALID = E1-967000001,    # code_node source does not parse or classify
+    ERR_FCL_PORT_BINDING = E1-967000002,          # connect_bound names an unknown port, a duplicate dst, or a non-code target
+    ERR_FCL_COMPILE_FAILED = E1-967000003,        # compile() / to_pl() / to_ppl(): validation or lowering failed (cause: FlowchartError)
+    ERR_FCL_INSTANTIATE_ARGS = E1-967000004,      # instantiate(args) does not match init_args()
+    ERR_FCL_NOT_CODE_NODE = E1-967000005,         # code API called on a node that is not a code node
+    ERR_FCL_PARALLEL_POLICY_INVALID = E1-967000006, # ParallelPolicy: min > max, max above clone_hard_cap, theta 0
+    ERR_FCL_CLONE_FAULT = E1-967000007            # clone lost and unit retries plus the synchronous fallback exhausted
 }
 ```
 
 Mapping from legacy symbolic names used elsewhere in this document: `SwitchError` -> `ERR_FCL_UNKNOWN_SWITCH_GROUP` / `ERR_FCL_UNKNOWN_VARIANT` / `ERR_FCL_SWITCH_DRAIN_TIMEOUT`; `FlowchartParseError` -> `FlowchartError::ERR_FPE_*`; `CycleDetectedError` (unbounded `<<-`) -> `FlowchartError::ERR_FPE_UNGUARDED_CYCLE`. Hybrid-lane errors `FPE-E010`/`E011` remain `E6004`/`E6005`.
+
+> **NOTE (overflow band, owner decision R3-REG-04)**: the classic band `E9670..E9689` is full (20 of 20); new variants use the mirror `E1-967000000..E1-967099999` (declared `E1-967000000..E1-967000039`, underlying type `u64`). The first member `ERR_FCL_CHECKPOINT_MISMATCH` resolves the former PENDING R3-FLW-04; the others serve Section 7B. The relocation question R3-FLW-00 is unchanged.
 
 ## 8A.3 Validation rules and report contents
 
@@ -799,6 +1134,7 @@ Mapping from legacy symbolic names used elsewhere in this document: `SwitchError
 | 7 Variants | exit-type check across `$variant`s | diverging exit types | `ERR_FPE_VARIANT_DIVERGENCE` |
 | 8 Deadlock | join/back-edge analysis | `>>++` reachable only via an unbounded back edge | `ERR_FPE_DEADLOCK` |
 | 9 Limits | `FlowchartLimits` | size/depth overruns | `ERR_FCL_LIMIT_EXCEEDED` |
+| 5a-5c Code nodes | segment parse and classification, port binding, embedded type and borrow check (rule book Section 13.4) | `ERR_FPE_CODE_*` (overflow band of `FlowchartError`), `ERR_FPE_PORT_MISMATCH`, `E6001`..`E6004` in `ppl` regions | see engine 8.2 |
 
 `ValidationReport::is_valid` is `true` iff no pass produced an error-class diagnostic (warnings do not invalidate).
 
@@ -918,17 +1254,19 @@ $stmac: ($name <- "flowchart_program_orchestrator_fsm"; $model <- "finite-state-
 $export: {
     $enum: {
         FlowDirection, FlowShape, LinkKind, ArrowHead, DialectMode, FlowchartMode, PplLaneTag, DrainOnSwitchPolicy, InteropFormat, FlowchartLibError,
+        CodeKind, PipelineKind, BindMode, JoinDelivery, StateLife, NodeKind, ParallelClass, ClonePriority,
         SwitchTrigger, CyclePolicy, JoinMode, LayoutEngine, RenderTarget, BoxStyle, AnsiTheme
     },
     $struct: {
         FlowPort, FlowNode, FlowEdge, FlowSubgraph, SwitchGroup, SwitchVariant,
+        CodeBlock, Port, PortBinding, CodeNodeInfo, CompileOptions, CompileStats, CloneBudget, ParallelPolicy, CloneStats, ParallelRun,
         VariantStats, ValidationReport, FlowchartExecutionTrace, RenderConfig, PplLoweringConfig, FlowchartLimits, FlowchartHookPoint, FlowchartHookContext,
         $state_fc_drafting, $state_fc_validating_cfg, $state_fc_borrow_checking,
         $state_fc_lowering_pipeline, $state_fc_running_active,
         $state_fc_switching_epoch, $state_fc_fault_recovering,
         $state_auth_anon, $state_auth_verified, $state_auth_locked
     },
-    $cls:    { FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, PplPipelineHandle, FlowchartCompilerBridge, FlowchartInterop, FlowchartHookBridge },
+    $cls:    { PipelineObject, PipelineInstance, FlowchartGraph, FlowchartBuilder, FlowchartPipelineHandle, PplPipelineHandle, FlowchartCompilerBridge, FlowchartInterop, FlowchartHookBridge },
     $fn:     { quick_flow, print_flowchart, compile_from_mermaid },
     $stmac:  { flowchart_program_orchestrator_fsm },
     $dec:    { flowchart_program, flowchart_parampipeline, flowchart_topology, switchable_route, mermaid_diagram }
@@ -1267,6 +1605,8 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
 | Runtime hooks | custom | PyTorch hooks | callbacks | interceptors | `FlowchartHookBridge` (`RemovableHandle`, `HookGuard`) |
 | Workflow interchange | BPMN engines | `bpmn-python`, Airflow DAG export | `dagrs` YAML | Camunda BPMN, AWS Step Functions SDK | `FlowchartInterop` (BPMN, ASL, Argo, Airflow, PlantUML, D2) |
 | Layout engines | Graphviz `dot`, ELK (Java) | `dagre`, `graphviz`, Mermaid `elk` renderer | `layout-rs` | ELK `elkjs`/Eclipse ELK | `LayoutEngine::{Dagre, Elk, OrthogonalHardware}` over `$std::graph::layout::sugiyama_layout` |
+| Code inside nodes | n8n Code node (JS) | n8n Code node, Node-RED function | custom | BPMN script task | fenced Vetra segments classified, port-bound, type- and borrow-checked and compiled into one `$pl` / `$ppl` object (`compile()`) |
+| Self-parallel execution | Taskflow executor | `multiprocessing`, Ray | `rayon` | `ForkJoinPool` | self-cloning coordinator, order-preserving merge, graceful degradation (`run_parallel`) |
 | Human approval / long-running | Camunda user task | Prefect `pause_flow_run`, LangGraph `interrupt` | custom | Camunda user task | `$gate` + `resume_gate` (`ASYNC` suspension) |
 | Saga / compensation | custom | Temporal sagas | custom | Camunda compensation | `$saga` / `$saga_rollback` |
 
@@ -1288,6 +1628,9 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
 3. **Hybrid ML+DL lane collision (`FPE-E010` / `E6004`) & unfrozen ML (`FPE-E011` / `E6005`)**: `ml::*` and `dl::*` slot ranges must be strictly disjoint, and every `$std::ml` estimator entering `$ppl` must be frozen as `$static` via `FreezePipelineForPpl`.
 4. **Canary weights sum**: `$switch_group` canary weights are normalized or validated to sum to `1.0` (`100%`); a circuit-breaker trip routes `100%` traffic to the fallback `$variant`.
 5. **`$jump(@label)` RAII unwind**: jumping out of a nested subgraph unwinds all active `$defer` guards and fires `register_jump_unwind_hook` in reverse construction order.
+
+6. **Code blocks**: a body containing triple backticks needs a longer fence; `{{` and `}}` inside code are text; a block is atomic for incremental reparse; unbound or ambiguous inputs are errors, never guesses (rule book FLW-CODE-04, 05, 39, 72).
+7. **Clones**: parallel-unsafe regions (writable object `state`, ordered side effects, `$gate`, unstructured fork/join, `$ppl` without the `deterministic` flag) run on one clone and report `degraded_reason`; results never depend on the clone count (FLW-CLONE-10, 16, 25).
 
 ## 12.4 Performance, Platform & Test Guidance
 
@@ -1338,6 +1681,6 @@ $bench: "rcu_switch_variant_latency"(iterations: 100000, warmup: 1000) { black_b
 ```
 
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `FlowchartLibError` -> `@error_band("E9670..E9689")` (parser diagnostics: `FlowchartError`, `E9270..E9289`). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `FlowchartLibError` -> `@error_band("E9670..E9689", overflow: "E1-967000000..E1-967000039")` (parser diagnostics: `FlowchartError`, `E9270..E9289`). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 
 > **PENDING CONVENTION (R2-E1-04)**: `DrainOnSwitchPolicy::GracePeriod($ms)` payload form, `FlowchartInterop`/`InteropFormat`, and `FlowchartLimits` are proposed library APIs (no upstream equivalent has identical semantics). Logged in `gaps/E1.md`. Band `E9670..E9689` (`FlowchartLibError`) is registered in the error document Section 8.12 (`$ppl` lowering lives in the ML/DL runtime band).
