@@ -144,10 +144,11 @@ $enum: DlError {
     ERR_DL_DEVICE_MISMATCH,            # E6025 operands on different devices without an explicit transfer
     ERR_DL_DTYPE_MISMATCH,             # E6026 operands/params of incompatible dtypes under no autocast
     ERR_DL_STEP_CANCELLED,             # E6027 train/eval step $handle dropped; step rolled back to the last committed state
-    ERR_DL_TAPE_MEMORY_BUDGET          # E6028 tape/$preg working set exceeds the $vmem grant (suggest CheckpointedVJP)
+    ERR_DL_TAPE_MEMORY_BUDGET,         # E6028 tape/$preg working set exceeds the $vmem grant (suggest CheckpointedVJP)
+    ERR_DL_FW_MISSING                  # E6029 object call on an instance whose class (and parents) defines no `$fw`
 }
 
-# Execution classes (full table in Section 0.1). ERR_DL_* codes are numbered E6013 + declaration order (absolute discriminants);
+# Execution classes (full table in Section 0.1). ERR_DL_* codes (E6013..E6029) are numbered E6013 + declaration order (absolute discriminants);
 # legacy PascalCase variants keep E6008..E6012.
 
 $enum: BackpropMode {
@@ -695,8 +696,8 @@ Rules:
 4. **Autograd.** Under grad mode a call records the tape: reads of `$param` / `$pbuf` leaves and every `$preg` produced by `$fw` are entered on the tape (the nine-container rules of Section 2 apply unchanged); under `NoGradGuard` / `InferenceModeGuard` or after `.eval()` + a guard, no tape is recorded. Inside a `$ppl` the call records into the pipeline tape and the static-capture rules (`PplStaticCoercionGuard`) apply to everything `$fw` captures.
 5. **`$pl` / `$ppl` stages.** A pipeline class may define its own `$fw` (whole-pipeline forward over the stages, micro-batch aware) and each `$stage` may call a sub-module by object call; a stage that is itself a module runs that module's `$fw`. Pipeline-schedule helpers such as `forward_backward_step` are ordinary methods, not special methods.
 6. **Overloads.** A class has at most one `$fw` signature (use `Option`/default args or `$enum` inputs for variants); a second `$mtd: $fw` is a duplicate-method compile error.
-7. **Missing `$fw`.** Calling an object whose class (and parents) defines no `$fw` is a compile-time error when the type is known and a run-time error otherwise. The diagnostic code is PENDING (R3-FW-02 in `.dmp/.oth/round3/pending-decisions.md`); until it is allocated, the run-time failure surfaces as a `DlError` with the message "module has no `$fw`" (no code assigned).
-8. **Autograd functions.** `AutogradFunction` implementations (Section 2) also use `$fw` for the forward half (with the explicit `ctx` argument) and `backward` for the other half; they are invoked through `AutogradFunction::apply`, which is the only call shape for them (R3-FW-01).
+7. **Missing `$fw`.** Calling an object whose class (and parents) defines no `$fw` is a compile-time error when the type is known and a run-time error otherwise; both report `ERR_DL_FW_MISSING` (`E6029`, `DlError`).
+8. **Autograd functions.** `AutogradFunction` implementations (Section 2) also use `$fw` for the forward half (with the explicit `ctx` argument) and `backward` for the other half; they are invoked through `AutogradFunction::apply`, which is the only call shape for them.
 
 ## 3.3 `$eval` / `.eval()` — evaluation (inference) mode switch (normative)
 
@@ -899,6 +900,7 @@ opt.step();                 # Mutates $param weights in-place; $pbuf stats stay 
 | `ERR_DL_DEVICE_MISMATCH` / `ERR_DL_DTYPE_MISMATCH` (`E6025`/`E6026`) | Operands on different devices / dtypes. | `Module::to(...)` or wrap in `AutocastGuard`. |
 | `ERR_DL_STEP_CANCELLED` (`E6027`) | Async step handle dropped. | Parameters roll back to the last committed state. |
 | `ERR_DL_TAPE_MEMORY_BUDGET` (`E6028`) | `$preg` working set beyond the tier grant. | `checkpoint`, `SaveOnCpuHooks`, smaller micro-batch. |
+| `ERR_DL_FW_MISSING` (`E6029`) | Object call on an instance whose class defines no `$fw`. | Define `$mtd: $fw(...)` on the class or a parent. |
 | `E8309`–`E8314` | Host `$vmem` L1–L5 crash fallback (`E8309`), split-brain (`E8310`), shard failover (`E8311`), ECC `CE`/`DUE` (`E8312`), `PWR_FAIL` flush (`E8313`), `$boot_hot_ckpt_zone` (`E8314`). | Handled transparently by `$vetra_host_ctrl` + `__vetragot__` + `__stackpointer__`. |
 
 ## 6.4 Edge Cases & Behavioral Invariants

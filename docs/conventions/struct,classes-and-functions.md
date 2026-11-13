@@ -2,7 +2,7 @@
 
 - **Scope**: this document defines the declaration/instantiation/modification surface of namespaces, `$struct`, `$fn`, `$cls`, `$enum`, `$const`, `$var`, the declarative container forms (`$list`, `$tuple`, `$dict`, `$set`, `$arr`, `$buf`, `$reg`, `$queue`, `$ht`, `$ll`, `$tree`), state machines, pipelines, routines, decorators, lambdas (`$lambda`) and lifetimes. Rule of thumb: `$` creates, `@` modifies.
 - **Template spelling vs. typed spelling**: Sections 1-24 keep the original *declaration templates* (`{Name}` placeholders, untyped `out = ...`). The typed, fully specified forms are the ones in Sections 2.4-2.5, 3.4-3.6, 4.4, 5.4, 25-30 and the collections document ([`collections-and-data-structures.md`](collections-and-data-structures.md): `$own $list[int32] xs = $list:new();`, `$hash_table[K, V]`, `$queue[T]`). Both spellings denote the same types; the declarative container forms of Sections 8-18 are sugar over them (`$list: $name <- "items" <- [...]` is a named, module-scoped `$list[any]`; `$ht` = `$hash_table`, `$ll` = `$linked_list`, `$arr` = `Arr[T:N]`).
-- **Receivers (R3-1, owner decision)**: methods and functions declare **no receiver parameter**. Inside a class method the instance is reached through `$cslf` (class self) and inside a function-modification body the original function value through `$fslf`; see Section 4.5. `&self`, `&mut self`, `$self_ref`, `$self`, `$ins` and bare `self` are not Vetra and never appear in a signature or body.
+- **Receivers (R3-1, owner decision)**: methods and functions declare **no receiver parameter**. Inside a class method the instance is reached through `$cslf` (class self) and inside a function-modification body the original function value through `$fslf`; see Section 4.5. `&self`, `&mut self`, `$self_ref`, `$self`, `$ins` (removed keyword, `E0815`) and bare `self` are not Vetra and never appear in a signature or body.
 - **Execution model**: every function-level construct is classified `COMPUTE`, `ASYNC` or `SYNC-GATE` in Section 3.5; nothing outside the minimal gates (top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence) is synchronous-blocking.
 
 | # | Section | # | Section |
@@ -803,9 +803,9 @@ Rules:
 3. **Reading and mutating.** The instance is reached the same way for every method; the signature does not say whether the method mutates. Where it matters, the method's contract text states it (for example "read-only", "mutates `balance`", "consumes the object"); the borrow checker classifies the method by how its body uses `$cslf`: read-only access, or mutating access through `$cslf` (assignment to `$cslf.field`, calling a mutating operation on a member). A mutating method needs exclusive access to the object for the duration of the call; a read-only method needs shared access. The exclusive/shared borrow rules of the safety documents apply unchanged.
 4. **Consuming methods.** A method that consumes the object (the former by-value receiver) documents "consumes the object" in its contract; after the call the caller's binding is moved (`E0382` on later use).
 5. **Lambdas and `$async` methods.** An `$async $mtd` returns `$handle[T]` and captures `$cslf` by shared access unless `$move` is given; a lambda written inside a method reaches `$cslf` through the ordinary capture rules of Section 30.1.
-6. **No other spelling.** No other receiver spelling is defined; `$ins` survives only as a retired keyword-table entry (PENDING `R3-RECV-02`).
+6. **No other spelling.** No other receiver spelling is defined; `$ins` is no longer a keyword (removed from the keyword table, decided 2026-11-13) and the lexer rejects it with `E0815` `E_LEGACY_RECEIVER_KEYWORD`.
 
-> **PENDING CONVENTION (R3-RECV-01)**: the owner fixed the removal of the receiver and the `$cslf` / `$fslf` names, but not (a) how a trait method *requires* a mutating implementation (this document proposes contract text only, verified by the borrow checker from the implementation body) nor (b) whether an `$impl` block for a `$struct` uses `$cslf` or a distinct spelling (proposal: `$cslf`, since the owner defined no other).
+**Trait method contracts and `$impl` blocks (decided 2026-11-13).** A trait method declaration states in its contract text whether implementations must be read-only or mutating; the borrow checker classifies each implementation body (read-only versus mutating access through `$cslf`) and rejects an implementation whose classification contradicts the contract. The bodies of an `$impl` block for a `$struct` use `$cslf`, exactly like class methods; no other receiver spelling exists.
 
 # 5. ENUMS
 
@@ -2241,7 +2241,7 @@ Owner decision R3-4 (normative form): `$lambda{$name}(*args, **kwargs)?: <body>`
 - **Grammar** (EBNF, same notation as the import grammar):
 
 ```
-lambda_expr   = [ capture_list ] [ "$move" ] "$lambda" [ "{" lambda_name "}" ] [ "(" [ param_list ] ")" ] ":" lambda_body ;
+lambda_expr   = [ capture_list ] [ "$move" ] "$lambda" [ "{" lambda_name "}" ] [ "(" [ param_list ] ")" ] [ "->" type ] ":" lambda_body ;
 capture_list  = "[" capture_item { "," capture_item } "]" ;
 capture_item  = [ "&" | "&mut" | "$move" ] ident ;
 lambda_name   = ident ;
@@ -2263,12 +2263,14 @@ stmt_line     = statement { ";" statement } [ ";" ] ;      (* one logical line, 
   - `FnOnce(Args...) -> R`: may be called once; it may consume its captured state; implemented by **all** lambdas.
   - `FnMut(Args...) -> R`: may be called repeatedly and may mutate captured state; supertrait `FnOnce`; implemented by lambdas that do not move out of captured state.
   - `Fn(Args...) -> R`: may be called repeatedly and only reads captured state; supertraits `FnMut + FnOnce`; implemented by read-only or non-capturing lambdas. Non-capturing lambdas also coerce to function pointers `$fn(Args...) -> R`.
-- **Error codes**: `E0382` (use of outer binding after `$move` capture), `E2000`-range (calling an `FnOnce` lambda more than once; conflicting exclusive access while the lambda is live), `E1000`-range (callable trait bound mismatch).
+- **Error codes**: `E0382` (use of outer binding after `$move` capture), `E2105` (escaping lambda without `$move`), `E2000`-range (calling an `FnOnce` lambda more than once; conflicting exclusive access while the lambda is live), `E1000`-range (callable trait bound mismatch).
 
-> **PENDING CONVENTION (R3-LAM-01)**: whether `{$name}` is written with literal braces (`$lambda{sq}(x): x * x`, the reading used in this document) or is a template placeholder replaced including its braces (`$lambda sq(x): ...`); the owner's text shows the braces.
-> **PENDING CONVENTION (R3-LAM-02)**: typed parameters are allowed as in `$fn`, but a lambda return-type annotation is not settled; proposal `$lambda(int32 x) -> int32: x * factor` (arrow after the parameter list, before `:`).
-> **PENDING CONVENTION (R3-LAM-03)**: value of a multi-statement line body; proposal: a lone expression yields its value, otherwise the value is given by `$ret` (used in the examples).
-> **PENDING CONVENTION (R3-LAM-04)**: capture-by-value versus by-reference default for a lambda that escapes without `$move`; proposal: reject at compile time (`E2000`-range), requiring `$move`.
+**Final rules (decided 2026-11-13).**
+
+- **Name braces (R3-LAM-01).** The braces of `{name}` are literal: `$lambda{sq}(x): x * x`. An anonymous lambda omits the braces entirely.
+- **Return type (R3-LAM-02).** A lambda may annotate its return type with an arrow after the parameter list and before the colon: `$lambda(int32 x) -> int32: x * factor`. Without the arrow the return type is inferred.
+- **Value of the body (R3-LAM-03).** A body that is a lone expression yields that expression's value; a body of several statements yields its value only through `$ret`.
+- **Escaping lambdas (R3-LAM-04).** A lambda that outlives the current stack frame (spawned, stored beyond the frame, returned from a `$fn`) without the `$move` prefix is rejected at compile time with `E2105` `E_LAMBDA_ESCAPE_WITHOUT_MOVE` (no default capture-by-value or by-reference is chosen); write `$move $lambda(...)`.
 
 ## 30.2 Explicit Lifetime Parameters (`'a`, `'static`) & Elision Rules (`GAP-CONV-16`)
 - **Syntax**:
