@@ -223,7 +223,7 @@ For a subtree `T_t` rooted at node `t`, effective alpha `alpha_eff(t) = (R(t) - 
 | :--- | :--- | :--- |
 | `export_text` | indented text rules (`|--- feature_2 <= 2.45`) | `max_depth` truncates with `...`; `show_weights` prints class weights; `decimals` bounds thresholds |
 | `export_graphviz` | DOT string | feature/class names substituted; `proportion` shows sample fractions |
-| `export_flowchart` | `FlowchartGraph` ([`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md)) | one `FlowShape::Diamond` per split with `-?[x[f] <= t]->>` / `-?[else]->>` edges; leaves are `FlowShape::Stadium`; allows `.display()` and `.to_mermaid()` |
+| `export_flowchart` | `FlowchartGraph` ([`std-flowchart-library.md`](../core/std-flowchart-library.md)) | one `FlowShape::Diamond` per split with `-?[x[f] <= t]->>` / `-?[else]->>` edges; leaves are `FlowShape::Stadium`; allows `.display()` and `.to_mermaid()` |
 | `plot_tree_ascii` | Unicode/ASCII art | wrapper over `export_flowchart(...).to_ansi_box(...)` |
 | `.vtr` | binary `$tree` image | see Section 6.3; CRC-checked, no pointers |
 
@@ -521,7 +521,7 @@ $cls: "SklearnDlBridge" {
 }
 ```
 
-Bridge exec class: `COMPUTE` for conversions (weights are copied or `$ref`-aliased, never trained); `wrap_dl_*::fit` is `ASYNC`. Trees are non-differentiable, so `wrap_frozen_ml_as_ppl_expert` always applies `$static` freezing and a `StraightThrough` surrogate or `Stop` gradient policy (see [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md) Section 7A, `FPE-E010`/`FPE-E011`).
+Bridge exec class: `COMPUTE` for conversions (weights are copied or `$ref`-aliased, never trained); `wrap_dl_*::fit` is `ASYNC`. Trees are non-differentiable, so `wrap_frozen_ml_as_ppl_expert` always applies `$static` freezing and a `StraightThrough` surrogate or `Stop` gradient policy (see [`std-flowchart-library.md`](../core/std-flowchart-library.md) Section 7A, `FPE-E010`/`FPE-E011`).
 
 ## 5.3 `$export`
 
@@ -730,7 +730,7 @@ $bench: "rf_predict_proba_1e5"(iterations: 20, warmup: 3) {
 ```
 
   Measure `HistGradientBoostingClassifier` vs `RandomForestClassifier` fit/predict throughput across `n = 10^4..10^6` rows; TreeSHAP rows/s; `$worker_pool` scaling (1, 2, 4, 8, 16 lanes).
-- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md) (CV, metrics), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md), [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md).
+- **Cross-links**: [`std-ml-library.md`](std-ml-library.md), [`std-ml-eval-pipelines-datasets-library.md`](std-ml-eval-pipelines-datasets-library.md) (CV, metrics), [`std-ml-preprocessing-features-library.md`](std-ml-preprocessing-features-library.md), [`std-model-format-and-serialization-library.md`](std-model-format-and-serialization-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md), [`std-graph-tree-library.md`](../graphs/std-graph-tree-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md).
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `TreeEnsembleError` -> `@error_band("E9620..E9639")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 

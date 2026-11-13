@@ -1268,7 +1268,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `StmacError` | `E4000..E4099` | absolute | 17 | `E4001`..`E4017` | 100 | [`conventions/state-machines.md`](../conventions/state-machines.md) |
+| `StmacError` | `E4000..E4099` | absolute | 17 | `E4001`..`E4017` | 100 | [`conventions/state-machines.md`](state-machines.md) |
 
 ### E6000-E6499 deep learning ($std::dl, WUBE)
 
@@ -1397,7 +1397,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `TensorEngineError` | `E9010..E9059` | absolute | 16 | `E9010`..`E9025` | 50 | [`engines/tensor-engine.md`](../engines/tensor-engine.md) |
-| `ContainerAlgebraError` | `E9110..E9199` | absolute | 12 | `E9110`..`E9121` | 90 | [`conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) |
+| `ContainerAlgebraError` | `E9110..E9199` | absolute | 12 | `E9110`..`E9121` | 90 | [`conventions/containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md) |
 
 ### E9200-E9499 toolchain engines
 
@@ -1428,8 +1428,10 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `TreeEnsembleError` | `E9620..E9639` | absolute | 20 | `E9620`..`E9639` | 20 | [`std/ml-dl/std-ml-trees-ensembles-library.md`](../std/ml-dl/std-ml-trees-ensembles-library.md) |
 | `QuantError` | `E9640..E9659` | absolute | 20 | `E9640`..`E9659` | 20 | [`std/ml-dl/std-quantization-compression-library.md`](../std/ml-dl/std-quantization-compression-library.md) |
 | `MlEvalError` | `E9660..E9669` | absolute | 10 | `E9660`..`E9669` | 10 | [`std/ml-dl/std-ml-eval-pipelines-datasets-library.md`](../std/ml-dl/std-ml-eval-pipelines-datasets-library.md) |
-| `FlowchartLibError` | `E9670..E9689` | absolute | 20 | `E9670`..`E9689` | 20 | [`std/graphics-flow/std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) |
+| `FlowchartLibError` | `E9670..E9689` | absolute | 20 | `E9670`..`E9689` | 20 | [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) |
 | `LinearNeighborsError` | `E9690..E9699` | absolute | 10 | `E9690`..`E9699` | 10 | [`std/ml-dl/std-ml-linear-svm-neighbors-library.md`](../std/ml-dl/std-ml-linear-svm-neighbors-library.md) |
+
+> `FlowchartLibError` (`E9670..E9689`) is the error enum of the `std/core` flowchart library (`$std::flowchart`, [`std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md)); the library moved from `std/graphics-flow` to the core package set, but the band stays in this ML/DL runtime slice until the owner decides on a core-std overflow slot (pending decision R3-FLW-00).
 
 ### E9700-E9899 network / process / security engines
 
@@ -1445,7 +1447,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `ProcessError` | `E10101..E10130` | absolute | 3 | `E10101`..`E10104` | 30 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
+| `ProcessError` | `E10101..E10130` | absolute | 3 | `E10101`..`E10104` | 30 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
 | `ProcessError` | `E10101..E10130` | absolute | 30 | `E10101`..`E10130` | 30 | [`std/systems/std-process-library.md`](../std/systems/std-process-library.md) |
 | `KernelError` | `E10200..E10229` | absolute | 30 | `E10200`..`E10229` | 30 | [`std/systems/std-kernel-library.md`](../std/systems/std-kernel-library.md) |
 | `DriverError` | `E10230..E10259` | absolute | 30 | `E10230`..`E10259` | 30 | [`std/systems/std-driver-library.md`](../std/systems/std-driver-library.md) |
@@ -1490,7 +1492,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `MathError` | `E12000..E12019` | absolute | 3 | `E12000`..`E12008` | 20 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
+| `MathError` | `E12000..E12019` | absolute | 3 | `E12000`..`E12008` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
 | `MathError` | `E12000..E12019` | absolute | 15 | `E12000`..`E12014` | 20 | [`std/math/std-math-library.md`](../std/math/std-math-library.md) |
 | `AdvMathError` | `E12020..E12039` | absolute | 14 | `E12020`..`E12033` | 20 | [`std/math/std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) |
 | `NumericsError` | `E12040..E12059` | absolute | 13 | `E12040`..`E12052` | 20 | [`std/math/std-numerics-library.md`](../std/math/std-numerics-library.md) |
@@ -1528,7 +1530,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `ChannelError` | `E13200..E13219` | absolute | 5 | `E13201`..`E13205` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 | `ScanErrorKind` | `E13220..E13239` | absolute | 5 | `E13220`..`E13224` | 20 | [`std/core/std-io-library.md`](../std/core/std-io-library.md) |
 | `CastErrorKind` | `E13240..E13259` | absolute | 9 | `E13241`..`E13249` | 20 | [`std/core/std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) |
-| `CollectionError` | `E13260..E13279` | absolute | 8 | `E13260`..`E13267` | 20 | [`conventions/collections-and-data-structures.md`](../conventions/collections-and-data-structures.md) |
+| `CollectionError` | `E13260..E13279` | absolute | 8 | `E13260`..`E13267` | 20 | [`conventions/collections-and-data-structures.md`](collections-and-data-structures.md) |
 | `StdCollectionError` | `E13280..E13299` | absolute | 8 | `E13280`..`E13287` | 20 | [`std/core/std-collections-library.md`](../std/core/std-collections-library.md) |
 | `IterError` | `E13300..E13319` | absolute | 11 | `E13300`..`E13310` | 20 | [`std/core/std-iterators-and-algorithms-library.md`](../std/core/std-iterators-and-algorithms-library.md) |
 | `StrError` | `E13320..E13349` | absolute | 12 | `E13321`..`E13332` | 30 | [`std/core/std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) |
@@ -1568,13 +1570,13 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
-| `FileError` | `E60000..E60019` | absolute | 3 | `E60001`..`E60003` | 20 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
-| `ConfigError` | `E60020..E60039` | absolute | 3 | `E60021`..`E60023` | 20 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
-| `TransportError` | `E60040..E60059` | absolute | 3 | `E60040`..`E60042` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](../conventions/datatypes,buffers,registers-and-containers.md) |
-| `StorageErrorKind` | `E60060..E60079` | absolute | 3 | `E60061`..`E60063` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](../conventions/datatypes,buffers,registers-and-containers.md) |
+| `FileError` | `E60000..E60019` | absolute | 3 | `E60001`..`E60003` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
+| `ConfigError` | `E60020..E60039` | absolute | 3 | `E60021`..`E60023` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
+| `TransportError` | `E60040..E60059` | absolute | 3 | `E60040`..`E60042` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) |
+| `StorageErrorKind` | `E60060..E60079` | absolute | 3 | `E60061`..`E60063` | 20 | [`conventions/datatypes,buffers,registers-and-containers.md`](datatypes,buffers,registers-and-containers.md) |
 | `AuthError` | `E60080..E60099` | absolute | 4 | `E60080`..`E60083` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
-| `LoadError` | `E60100..E60119` | absolute | 3 | `E60100`..`E60102` | 20 | [`conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) |
-| `PoolError` | `E60120..E60139` | absolute | 2 | `E60120`..`E60121` | 20 | [`conventions/oop-and-meta-programming.md`](../conventions/oop-and-meta-programming.md) |
+| `LoadError` | `E60100..E60119` | absolute | 3 | `E60100`..`E60102` | 20 | [`conventions/error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) |
+| `PoolError` | `E60120..E60139` | absolute | 2 | `E60120`..`E60121` | 20 | [`conventions/oop-and-meta-programming.md`](oop-and-meta-programming.md) |
 | `ConfigLoadError` | `E60500..E60519` | absolute | 3 | `E60500`..`E60502` | 20 | [`std/core/std-errors-and-exceptions-library.md`](../std/core/std-errors-and-exceptions-library.md) |
 
 ## 8.13 Exempt Classification Enums (No `@error_band`)
@@ -1589,7 +1591,7 @@ Owner decision R3: enums that are **not errors but classifications** — protoco
 
 | File | Enum | Variants | Why exempt (classification, not an error type) |
 | :-- | :-- | --: | :-- |
-| [`conventions/containers-and-constants.md`](../conventions/containers-and-constants.md) | `HttpStatus` | 3 | protocol status numbers (200/404/500) |
+| [`conventions/containers-and-constants.md`](containers-and-constants.md) | `HttpStatus` | 3 | protocol status numbers (200/404/500) |
 | [`non-std/sys/lib-sys-observability-security-library.md`](../non-std/sys/lib-sys-observability-security-library.md) | `FaultCategory` | 4 | error classification (retry policy), not an error type |
 | [`std/backend/std-backend-api-library.md`](../std/backend/std-backend-api-library.md) | `GrpcStatusCode` | 17 | protocol status numbers |
 | [`std/core/std-encoding-library.md`](../std/core/std-encoding-library.md) | `CodecErrorPolicy` | 5 | codec error-handling policy (Strict/Ignore/Replace) |

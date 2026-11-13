@@ -116,7 +116,7 @@ Across `std/systems`, `net`, `db`, `crypto`, and `science`, **only** required Ve
 
 # 4. SPEC-SET COVERAGE CHECK (COMPUTED)
 
-Counts are derived by script over `docs/**/*.md` excluding `docs/adv-math-calc/` and `docs/vetra/targets.md`: 192 documents = 181 specification documents + 11 `docs/vetra/` documents. This document's subset: `ls docs/std/systems | wc -l` = 9, `net` = 4, `db` = 5, `crypto` = 9, `science` = 7 (sum 34). Recompute the global figures with the commands in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) Section 20; the check fails when a spec file name has no row here or elsewhere in the folder.
+Counts are derived by script over `docs/**/*.md` excluding `docs/adv-math-calc/` and `docs/vetra/targets.md`: 194 documents = 181 classic specification documents + 11 `docs/vetra/` documents + 2 `docs/others/` rule books. This document's subset: `ls docs/std/systems | wc -l` = 9, `net` = 4, `db` = 5, `crypto` = 9, `science` = 7 (sum 34). Recompute the global figures with the commands in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) Section 20; the check fails when a spec file name has no row here or elsewhere in the folder.
 
 > **Not yet mapped (intentional)**: `docs/adv-math-calc/` (owner-managed, locked) has no rows; it will be mapped with `std/math` when unlocked.
 

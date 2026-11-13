@@ -1,9 +1,9 @@
 # PURE-VETRA CODEBASE SCAFFOLDING SPECIFICATION (`d:\MODEL PLATFORM\Vetra\vetra\`)
 
-- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **181** classic specification documents (the 192 counted specifications = 181 outside `docs/vetra/` + 11 in `docs/vetra/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 192**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
+- **NOTE**: This specification defines the complete, end-to-end, **100% pure-Vetra-language-only** codebase scaffolding inside the `vetra/` workspace (`*.vtra` source modules + native `registrar.pkg.yml` workspace manifests + `$build` profiles, with **zero Rust, C, CMake, LLVM or Python host scaffolding**; the only non-Vetra sources are the two hand-written Stage-0 assembly files), mapped **1-to-1** to all **181** classic specification documents (the 194 counted documents = 181 classic specifications + 11 in `docs/vetra/` + 2 rule books in `docs/others/`, excluding `targets.md`; computed by `tools/spec_counts.py`; the 11 are this document family and are not mapped into themselves): specification documents across [`../conventions/`](../conventions/language-keywords-and-state-machines-reference.md) (17), [`../engines/`](../engines/compilation-engine.md) (16), [`../cli/`](../cli/vetra-cli-architecture-and-commands.md) (3), [`../std/`](../std/core/std-utilities-library.md) (129) and [`../non-std/`](../non-std/sys/lib-sys-cluster-library.md) (16), **plus, provisionally and NOT included in the 194**, the 23 tree-container specs of [`../adv-math-calc/`](../adv-math-calc/calculus/grad/gradient-tree-container.md). These numbers are **computed by walking `docs/`** (Section 6.2), not hand-maintained; earlier revisions hard-coded stale totals.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). Phase-0 `__xxx__` controls are permitted **exclusively** at top-level compiler/memory setup inside `vetra/phase0/` (enforcing the `12`/`28`/`60` inner-char bit-width law and closed static registry); all `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions forbid `__xxx__` (`E0801`-`E0810`, `ERR_MOD_501`), using `$_` / `_$` anti-dunder rules inside `$cls`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
-- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table Section 3, NOT included in the 192. `docs/adv-math-calc/` has two kinds of files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
+- **NOTE**: docs/adv-math-calc (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table Section 3, NOT included in the 194. `docs/adv-math-calc/` has two kinds of files: 23 Vetra tree-container specs (mapped in Section 3.6) and 23 owner-authored catalogs (formula tables, the source of truth; they are *inputs* of the tree generators, not specs, and are never edited by documentation waves).
 
 ## Table of Contents
 
@@ -173,9 +173,9 @@ vetra/
 │   └── testing_bench/src/                       # `$test`, `$bench`, fuzzing, property testing & coverage runner
 │
 ├── std/                                         # All 129 Pure-Vetra Standard Library implementations (13 domains)
-│   ├── core/src/                                # 32 modules: algo, clib, collections, collections_abc, compress,
+│   ├── core/src/                                # 33 modules: algo, clib, collections, collections_abc, compress,
 │   │                                            #   concepts_traits, concurrency, decorators, encoding, errors,
-│   │                                            #   exceptions, fs, functional_dataclasses, future_typing_annotations,
+│   │                                            #   exceptions, flowchart, fs, functional_dataclasses, future_typing_annotations,
 │   │                                            #   generics_templates, hash, hooks, io, iterators_algorithms, mem,
 │   │                                            #   memory_ops_casting, memory_resources, profiler, regex, routines,
 │   │                                            #   serialization_marshal, stl_containers, streams, strings_format, sync, time, utilities
@@ -194,7 +194,7 @@ vetra/
 │   │                                            #   daemon, simd, engine
 │   ├── backend/src/                             # 6 modules: backend, api, fullstack, orm_auth, workers, desktop
 │   ├── devtools/src/                            # 7 modules: devtools, cli, tui, gui, webui, sysdev, firmware
-│   ├── graphics_flow/src/                       # 3 modules: graphics, flowchart, disp
+│   ├── graphics_flow/src/                       # 2 modules: graphics, disp
 │   └── graphs/src/                              # 3 modules: graph_tree, trees_containers, graphs_algorithms
 │       └── tree/                                # 23 frozen rule-tree containers $std::tree::* (grad, integral, limit, residue, curl, divergence, ode, pde,
 │                                                #   factor_expand, solve, eigen, matrix, partial_fraction, sequence, series, fourier, inv_fourier,
@@ -284,7 +284,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 
 ## 3.3 Standard Libraries (`docs/std/` — 129 Specs across 13 Domains)
 
-### `std/core/` (32 Specs -> `vetra/std/core/src/`)
+### `std/core/` (33 Specs -> `vetra/std/core/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-algo-library.md`](../std/core/std-algo-library.md) | `algo.vtra` |
@@ -319,6 +319,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-sync-library.md`](../std/core/std-sync-library.md) | `sync.vtra` |
 | [`std-time-library.md`](../std/core/std-time-library.md) | `time.vtra` |
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
+| [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) | `flowchart.vtra` |
 
 ### `std/file/` (12 Specs -> `vetra/std/file/src/`)
 | Specification | Target `.vtra` module |
@@ -451,11 +452,10 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`std-devtools-tui-library.md`](../std/devtools/std-devtools-tui-library.md) | `tui.vtra` |
 | [`std-devtools-webui-library.md`](../std/devtools/std-devtools-webui-library.md) | `webui.vtra` |
 
-### `std/graphics-flow/` (3 Specs -> `vetra/std/graphics_flow/src/`)
+### `std/graphics-flow/` (2 Specs -> `vetra/std/graphics_flow/src/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
 | [`std-disp-library.md`](../std/graphics-flow/std-disp-library.md) | `disp.vtra` |
-| [`std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) | `flowchart.vtra` |
 | [`std-graphics-library.md`](../std/graphics-flow/std-graphics-library.md) | `graphics.vtra` |
 
 ### `std/graphs/` (3 Specs -> `vetra/std/graphs/src/`)
@@ -501,6 +501,12 @@ Every table below is generated from the files actually present under `docs/`; a 
 | [`vetra-cli-architecture-and-commands.md`](../cli/vetra-cli-architecture-and-commands.md) | `cli/src/cli_main.vtra`, `cli/src/cmd_compile.vtra`, `cli/src/cmd_pkg.vtra`, `cli/src/cmd_test_bench.vtra`, `cli/src/cmd_translate.vtra`, `cli/src/completions.vtra` |
 | [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | `cli/src/cmd_makefile.vtra` (`.vtramk` SHA-256 DAG, `$BuildGraphFSM`), `build.vtramk` |
 | [`vetra-debug-execute-and-checkpoint-cli.md`](../cli/vetra-debug-execute-and-checkpoint-cli.md) | `cli/src/cmd_execute.vtra`, `cli/src/cmd_debug.vtra`, `cli/src/cmd_checkpoint_load.vtra` |
+
+## 3.5b Rule Books (`docs/others/` — 2 Documents)
+| Document | Target in `vetra/` |
+| :--- | :--- |
+| [`regex-rules.md`](../others/regex-rules.md) | `vetra/engines/regex_parser/rules/` (rule tables consumed by the regex parser engine and `std/core/regex`) |
+| [`flowchart-rules.md`](../others/flowchart-rules.md) | `vetra/engines/flowchart_parser/rules/` (rule tables consumed by the flowchart parser engine and `std/core/flowchart`) |
 
 ## 3.6 Advanced Math & Calculus Rule Trees (`docs/adv-math-calc/` — 23 Tree-Container Specs)
 Implemented as members of the `std-graph-tree` package ([`../std/graphs/std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md)); each is a frozen, arena-packed rule index built from its catalog by a generator written in Vetra.
@@ -1005,9 +1011,9 @@ The numbers in this document come from walking `docs/`; the same walk is what `v
 | `non-std` (all domains) | 16 |
 | classic spec set | 181 |
 | `docs/vetra/` documents (excl. `targets.md`) | 11 |
-| **counted specs (181 + 11), `tools/spec_counts.py`** | **192** |
-| *provisional, NOT in the 192*: `adv-math-calc` tree containers | 23 |
-| *provisional, NOT in the 192*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
+| **counted documents (classic 181 + vetra 11 + others 2), `tools/spec_counts.py`** | **194** |
+| *provisional, NOT in the 194*: `adv-math-calc` tree containers | 23 |
+| *provisional, NOT in the 194*: `adv-math-calc` catalogs (inputs, not specs) | 23 |
 
 ## 6.3 Workspace Contracts, Edge Cases & Failure Modes
 

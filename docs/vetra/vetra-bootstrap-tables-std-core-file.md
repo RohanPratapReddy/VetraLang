@@ -1,6 +1,6 @@
-# VETRA BOOTSTRAP CONVERSION TABLES: `std/core` & `std/file` (44 SPECIFICATIONS)
+# VETRA BOOTSTRAP CONVERSION TABLES: `std/core` & `std/file` (45 SPECIFICATIONS)
 
-- **NOTE**: This document defines the exhaustive, 1-to-1 asynchronous bootstrap conversion mappings for all **32 specifications in [`../std/core/`](../std/core/std-utilities-library.md)** and all **12 specifications in [`../std/file/`](../std/file/std-file-external-store-formats-library.md)**. The counts and the spec inventory below are **computed by walking `docs/`** (Section 0), not hand-maintained; `vetra check --verify-scaffolding` re-computes them and fails on drift.
+- **NOTE**: This document defines the exhaustive, 1-to-1 asynchronous bootstrap conversion mappings for all **33 specifications in [`../std/core/`](../std/core/std-utilities-library.md)** and all **12 specifications in [`../std/file/`](../std/file/std-file-external-store-formats-library.md)**. The counts and the spec inventory below are **computed by walking `docs/`** (Section 0), not hand-maintained; `vetra check --verify-scaffolding` re-computes them and fails on drift.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). The `__pipeline__` symbol is privileged strictly to internal Ring-0 supervisor execution.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
 - **NOTE (assembly-rooted, LLVM-free)**: the Stage-0 seed is hand-written x86-64/AArch64 assembly; Stage 1 is `Vetra-0`; no LLVM IR, C or Rust seed exists. Library lowering below is what `vetrac` emits through its own back ends (the instruction names are *emitted* instructions, not calls into vendor libraries); vendor GPU libraries are optional `$extern` accelerators, never required.
@@ -16,12 +16,13 @@
 ## Table of Contents
 
 0. [Computed Spec Inventory](#0-computed-spec-inventory)
-1. [`std/core` Conversion Table (32)](#1-exhaustive-stdcore-conversion-table-32-specifications)
+1. [`std/core` Conversion Table (33)](#1-exhaustive-stdcore-conversion-table-33-specifications)
 2. [`std/file` Conversion Table (12)](#2-exhaustive-stdfile-conversion-table-12-specifications)
 3. [Instruction-Level Lowering & Determinism Detail](#3-instruction-level-lowering--determinism-detail)
 4. [Bootstrap Stage Gating Rules](#4-bootstrap-stage-gating-rules)
 5. [`$CoreFileBootstrapFSM`](#5-corefilebootstrapfsm-stmac)
 6. [Reference Supplement](#6-reference-supplement-lowering-order-contract-edge-cases--verification)
+7. [`docs/others` Rule Books (2)](#7-docsothers-rule-books-2-documents)
 
 ---
 
@@ -35,12 +36,12 @@ The inventory below was produced by walking `docs/` (every `*.md`) and is the de
 | `docs/engines/` | 16 | runtime / tooling engine specs |
 | `docs/cli/` | 3 | CLI / make / debug specs |
 | `docs/std/backend/` | 6 | standard library domain |
-| `docs/std/core/` | 32 | standard library domain |
+| `docs/std/core/` | 33 | standard library domain |
 | `docs/std/crypto/` | 9 | standard library domain |
 | `docs/std/db/` | 5 | standard library domain |
 | `docs/std/devtools/` | 7 | standard library domain |
 | `docs/std/file/` | 12 | standard library domain |
-| `docs/std/graphics-flow/` | 3 | standard library domain |
+| `docs/std/graphics-flow/` | 2 | standard library domain |
 | `docs/std/graphs/` | 3 | standard library domain |
 | `docs/std/math/` | 17 | standard library domain |
 | `docs/std/ml-dl/` | 15 | standard library domain |
@@ -54,14 +55,15 @@ The inventory below was produced by walking `docs/` (every `*.md`) and is the de
 | **`docs/non-std/` subtotal** | 16 |  |
 | **Classic spec set (conventions + engines + cli + std + non-std)** | 181 | every one of these is mapped 1-to-1 across the five table documents |
 | `docs/vetra/` documents (excluding `targets.md`) | 11 | this document family (not mapped into itself) |
-| **Total counted by `tools/spec_counts.py` (181 outside `docs/vetra/` + 11 in `docs/vetra/`, excluding `targets.md`)** | **192** | computed by `tools/spec_counts.py` |
-| *Provisional (not in the 192)* | 46 | `docs/adv-math-calc` (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table Section 3 |
+| `docs/others/regex-rules.md`, `docs/others/flowchart-rules.md` | 2 | rule books consumed by the regex and flowchart engines (Section 7) |
+| **Total counted by `tools/spec_counts.py` (classic 181 + `docs/vetra/` 11 + `docs/others/` 2, excluding `targets.md`)** | **194** | computed by `tools/spec_counts.py` |
+| *Provisional (not in the 194)* | 46 | `docs/adv-math-calc` (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table Section 3 |
 
-Domain split handled by *this* document: `std/core` = 32, `std/file` = 12 (total 44). Other domains: math + ml-dl + adv-math-calc tree containers in [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md); systems/net/db/crypto/science in [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](vetra-bootstrap-tables-std-sys-net-db-sci.md); backend/devtools/graphics-flow/graphs in [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md); cli/conventions/engines/non-std in [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md).
+Domain split handled by *this* document: `std/core` = 33, `std/file` = 12 (total 45). Other domains: math + ml-dl + adv-math-calc tree containers in [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md); systems/net/db/crypto/science in [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](vetra-bootstrap-tables-std-sys-net-db-sci.md); backend/devtools/graphics-flow/graphs in [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md); cli/conventions/engines/non-std in [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md).
 
 ---
 
-# 1. EXHAUSTIVE `std/core` CONVERSION TABLE (32 SPECIFICATIONS)
+# 1. EXHAUSTIVE `std/core` CONVERSION TABLE (33 SPECIFICATIONS)
 
 | # | Spec Document & Namespace (as declared in the spec title) | Earliest Stage | Pre-Bootstrap `Vetra-0` Seed Equivalent | Stage-2+ Self-Hosted Lowering & Role | Assembly Lowering (x86-64 / ARM64) | Coprocessor Lowering (GPU / TPU / SoC) |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -97,6 +99,7 @@ Domain split handled by *this* document: `std/core` = 32, `std/file` = 12 (total
 | **30** | [`std-sync-library.md`](../std/core/std-sync-library.md) (`$std::sync`) | Stage 2 | No-op synchronization (single-threaded execution) | `Mutex`, `RwLock`, `Semaphore`, `CondVar`, EBR RCU | `lock cmpxchg` / `ldaxr`/`stlxr` atomic primitives | CUDA warp barriers (`bar.sync`) / ROCm workgroup sync |
 | **31** | [`std-time-library.md`](../std/core/std-time-library.md) (`$std::time`) | Stage 2 | Zero timestamps in Stage 1/2/3 (Strict Determinism Law) | Monotonic `Instant`, `Duration`, `SystemTime`, sleep | `rdtsc` / `cntvct_el0` calibrated to platform timer | GPU global timer register (`%globaltimer`) |
 | **32** | [`std-utilities-library.md`](../std/core/std-utilities-library.md) (`$std::util`) | Stage 1 | Scalar `min`, `max`, `clamp`, `swap` integer functions | `Option`, `Result`, `Pair`, `ScopeGuard`, bit manipulation | Conditional moves (`cmovcc` / `csel`) & bit counts (`popcnt`) | Warp shuffle instructions (`shfl.sync`) |
+| **33** | [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) (`$std::flowchart`) | Stage 2 | Manual `$if`/`$else` control flow | Executable flowchart AST, node layout, Mermaid exporter (moved from `std/graphics-flow` into the core package set) | Sugiyama hierarchical layout coordinate solver | GPU parallel graph layout physics simulation |
 
 ---
 
@@ -104,18 +107,18 @@ Domain split handled by *this* document: `std/core` = 32, `std/file` = 12 (total
 
 | # | Spec Document & Namespace (as declared in the spec title) | Earliest Stage | Pre-Bootstrap `Vetra-0` Seed Equivalent | Stage-2+ Self-Hosted Lowering & Role | Assembly Lowering (x86-64 / ARM64) | Coprocessor Lowering (GPU / TPU / SoC) |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| **33** | [`std-file-archive-bundle-library.md`](../std/file/std-file-archive-bundle-library.md) (`$std:$file:archive`) | Stage 2 | Direct concatenated binary stream reading | ZIP, TAR, 7Z, CPIO unpackers and bundle archives | Streaming memory-mapped I/O (`sys_mmap`) | Asynchronous decompression into GPU VRAM |
-| **34** | [`std-file-csv-tsv-library.md`](../std/file/std-file-csv-tsv-library.md) (`$std:$file:csv`) | Stage 2 | Manual byte-by-byte comma/newline scanning loops | SIMD-accelerated CSV/TSV parser, quote unescaping | AVX-512 delimiter mask matching (`vpcmpeqb`) | GPU parallel CSV parsing into columnar tensors |
-| **35** | [`std-file-excel-library.md`](../std/file/std-file-excel-library.md) (`$std:$file:excel`) | Stage 2 | TSV flat file fallback export | XLSX reader/writer with OpenXML decompression | Streaming XML parser over uncompressed ZIP entries | Pre-parsed table loading into GPU dataframe memory |
-| **36** | [`std-file-external-store-formats-library.md`](../std/file/std-file-external-store-formats-library.md) (`$std:$file:stores`) | Stage 2 | Flat binary memory dump to disk | GGUF, SafeTensors, ONNX, TorchScript storage | Zero-copy `sys_mmap` file mapping with aligned offsets | DirectStorage / GPUDirect Storage DMA to VRAM |
-| **37** | [`std-file-json-jsonl-library.md`](../std/file/std-file-json-jsonl-library.md) (`$std:$file:json`) | Stage 2 | Hand-rolled minimal JSON config parser | SIMD-accelerated JSON/JSONL DOM and streaming parser | SIMD quote/brace structural indexer (`vpmovmskb`) | Parallel JSONL record ingest into GPU tensors |
-| **38** | [`std-file-media-formats-library.md`](../std/file/std-file-media-formats-library.md) (`$std:$file:media`) | Stage 2 | Uncompressed raw RGB/PCM byte dumps | PNG, JPEG, WAV, MP4 container decoders | SIMD DCT transform & color space conversions | Hardware video decoding engines (NVDEC / VCN) |
-| **39** | [`std-file-parquet-arrow-library.md`](../std/file/std-file-parquet-arrow-library.md) (`$std:$file:columnar`) | Stage 2 | Flat TSV tabular fallback format | Apache Parquet / Arrow columnar IPC format reader | Snappy/Zstd decompression + dictionary decoding | Direct Arrow columnar array ingestion into GPU |
-| **40** | [`std-file-pdf-docx-library.md`](../std/file/std-file-pdf-docx-library.md) (`$std:$file:office`) | Stage 2 | Plaintext ASCII text output fallback | PDF / DOCX structural parser, text extraction | Flate/Deflate decompression and font dictionary parser | CPU-side rasterization; GPU font glyph rendering |
-| **41** | [`std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) (`$std:$file:binaryfmt`) | Stage 2 | Flat TSV / raw binary record array | Embedded SQLite3 engine & HDF5 multidimensional store | B-Tree page decoding over memory-mapped files | Direct HDF5 chunk loading into GPU tensor memory |
-| **42** | [`std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) (`$std:$file:textdoc`) | Stage 2 | Raw ASCII string line reader | CommonMark / GFM parser, AST generator, HTML emitter | State-machine character scanner loop | CPU-rendered markdown AST into UI textures |
-| **43** | [`std-file-xml-html-library.md`](../std/file/std-file-xml-html-library.md) (`$std:$file:markup`) | Stage 2 | Minimal tag-stripping scalar loops | Full XML/HTML5 compliant streaming DOM parser | AVX-512 vectorized tag delimiter search | Parallel document tree parsing on CPU worker pool |
-| **44** | [`std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) (`$std:$file:config`) | Stage 2 | Fixed key-value line scanner in `stage1_boot.vtra` | YAML 1.2, TOML v1.0, and INI configuration parsers | Indentation stack tracking + hash table insertion | Offline config parsing into static runtime constants |
+| **34** | [`std-file-archive-bundle-library.md`](../std/file/std-file-archive-bundle-library.md) (`$std:$file:archive`) | Stage 2 | Direct concatenated binary stream reading | ZIP, TAR, 7Z, CPIO unpackers and bundle archives | Streaming memory-mapped I/O (`sys_mmap`) | Asynchronous decompression into GPU VRAM |
+| **35** | [`std-file-csv-tsv-library.md`](../std/file/std-file-csv-tsv-library.md) (`$std:$file:csv`) | Stage 2 | Manual byte-by-byte comma/newline scanning loops | SIMD-accelerated CSV/TSV parser, quote unescaping | AVX-512 delimiter mask matching (`vpcmpeqb`) | GPU parallel CSV parsing into columnar tensors |
+| **36** | [`std-file-excel-library.md`](../std/file/std-file-excel-library.md) (`$std:$file:excel`) | Stage 2 | TSV flat file fallback export | XLSX reader/writer with OpenXML decompression | Streaming XML parser over uncompressed ZIP entries | Pre-parsed table loading into GPU dataframe memory |
+| **37** | [`std-file-external-store-formats-library.md`](../std/file/std-file-external-store-formats-library.md) (`$std:$file:stores`) | Stage 2 | Flat binary memory dump to disk | GGUF, SafeTensors, ONNX, TorchScript storage | Zero-copy `sys_mmap` file mapping with aligned offsets | DirectStorage / GPUDirect Storage DMA to VRAM |
+| **38** | [`std-file-json-jsonl-library.md`](../std/file/std-file-json-jsonl-library.md) (`$std:$file:json`) | Stage 2 | Hand-rolled minimal JSON config parser | SIMD-accelerated JSON/JSONL DOM and streaming parser | SIMD quote/brace structural indexer (`vpmovmskb`) | Parallel JSONL record ingest into GPU tensors |
+| **39** | [`std-file-media-formats-library.md`](../std/file/std-file-media-formats-library.md) (`$std:$file:media`) | Stage 2 | Uncompressed raw RGB/PCM byte dumps | PNG, JPEG, WAV, MP4 container decoders | SIMD DCT transform & color space conversions | Hardware video decoding engines (NVDEC / VCN) |
+| **40** | [`std-file-parquet-arrow-library.md`](../std/file/std-file-parquet-arrow-library.md) (`$std:$file:columnar`) | Stage 2 | Flat TSV tabular fallback format | Apache Parquet / Arrow columnar IPC format reader | Snappy/Zstd decompression + dictionary decoding | Direct Arrow columnar array ingestion into GPU |
+| **41** | [`std-file-pdf-docx-library.md`](../std/file/std-file-pdf-docx-library.md) (`$std:$file:office`) | Stage 2 | Plaintext ASCII text output fallback | PDF / DOCX structural parser, text extraction | Flate/Deflate decompression and font dictionary parser | CPU-side rasterization; GPU font glyph rendering |
+| **42** | [`std-file-sqlite-hdf5-binary-library.md`](../std/file/std-file-sqlite-hdf5-binary-library.md) (`$std:$file:binaryfmt`) | Stage 2 | Flat TSV / raw binary record array | Embedded SQLite3 engine & HDF5 multidimensional store | B-Tree page decoding over memory-mapped files | Direct HDF5 chunk loading into GPU tensor memory |
+| **43** | [`std-file-text-markdown-library.md`](../std/file/std-file-text-markdown-library.md) (`$std:$file:textdoc`) | Stage 2 | Raw ASCII string line reader | CommonMark / GFM parser, AST generator, HTML emitter | State-machine character scanner loop | CPU-rendered markdown AST into UI textures |
+| **44** | [`std-file-xml-html-library.md`](../std/file/std-file-xml-html-library.md) (`$std:$file:markup`) | Stage 2 | Minimal tag-stripping scalar loops | Full XML/HTML5 compliant streaming DOM parser | AVX-512 vectorized tag delimiter search | Parallel document tree parsing on CPU worker pool |
+| **45** | [`std-file-yaml-toml-ini-library.md`](../std/file/std-file-yaml-toml-ini-library.md) (`$std:$file:config`) | Stage 2 | Fixed key-value line scanner in `stage1_boot.vtra` | YAML 1.2, TOML v1.0, and INI configuration parsers | Indentation stack tracking + hash table insertion | Offline config parsing into static runtime constants |
 
 ---
 
@@ -159,23 +162,24 @@ For every spec in Sections 1 and 2: the concrete instructions `vetrac` emits (x8
 | **30** | `std-sync-library.md` | `lock cmpxchg`, `xchg`, `pause`; `futex` syscall 202 (Linux), `WaitOnAddress`/`WakeByAddressSingle` (Windows), `__ulock_wait` (Darwin) | `casal`, `ldaxr/stlxr`, `wfe`; `futex` syscall 98 | CUDA `bar.sync`, `bar.warp.sync`; AMD `s_barrier`; no mutexes on device (spin on `atom` only for short sections) | EBR/RCU grace periods use epoch counters (no timing); mutexes are word + futex (no spurious-wakeup assumptions); Stage 0/1: no-ops (single thread) |
 | **31** | `std-time-library.md` | `rdtsc` calibrated against `clock_gettime` (syscall 228 `CLOCK_MONOTONIC`); Windows `QueryPerformanceCounter` | `cntvct_el0`/`cntfrq_el0`; `clock_gettime` syscall 113 | PTX `%globaltimer` (ns, driver-quantised), `%clock64`; AMD `s_memrealtime` (100 MHz) | Stage 1-3 never read the clock (Strict Determinism Law); `Duration` arithmetic saturating/checked per API; leap seconds smeared or rejected as documented |
 | **32** | `std-utilities-library.md` | `cmovcc`, `popcnt`, `lzcnt`, `tzcnt`, `blsr`, `andn`, `pext` | `csel`, `cnt` (NEON `cnt v.8b` + `addv`; FEAT_CSSC scalar `cnt`), `clz`, `rbit`+`clz` (ctz) | PTX `popc.b32`, `clz.b32`, `brev.b32`, `bfind`, `shfl.sync`; AMD `v_bcnt_u32_b32`, `v_ffbh_u32`, `v_readlane_b32` | `min/max` of floats follow IEEE `minimum/maximum` (NaN-propagating) documented; `clamp` argument-order checks |
+| **33** | `std-flowchart-library.md` | Sugiyama layering: longest-path layering then crossing minimization (barycenter), coordinates by Brandes-Koepf; scalar integer coordinate solver | same algorithms on NEON/SVE2 `sdot`-free integer lanes | GPU layout passes are optional `$extern` accelerators | layout is a pure function of the AST and seed-free tie-breaking (stable sort by node id) |
 
 ## 3.2 `std/file`
 
 | # | Spec | x86-64 instructions & ABI points (Intel SDM / AMD APM / SysV / Win64) | AArch64 instructions & ABI points (Arm ARM / AAPCS64) | GPU / TPU / SoC instructions (PTX / GCN / Xe / HVX) | Determinism & verification contract |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **33** | `std-file-archive-bundle-library.md` | ZIP local header `0x04034B50`, central dir `0x02014B50`, EOCD `0x06054B50`; TAR 512-byte ustar blocks; `mmap`/`MapViewOfFile`; CRC-32 `vpclmulqdq` folding | `crc32x` (IEEE), `pmull` folding; `mmap 222` | chunked GPU inflate (independent deflate blocks per CTA); DirectStorage GDeflate | extraction order = central-directory order; path traversal (`..`, absolute) rejected; entry timestamps ignored when repacking (reproducible archives) |
-| **34** | `std-file-csv-tsv-library.md` | simdjson-style masks: `vpcmpeqb k, zmm, zmm` for `,`/`"`/`\n`, `kmovq`, `tzcnt`, `blsr`, `vpclmulqdq` for quote-parity prefix-XOR | NEON `cmeq` + `shrn` mask extraction, `pmull` prefix-XOR; SVE2 `match` | PTX per-CTA newline `ballot`, columnar scatter into `.global` | RFC 4180 + strict mode; field limits enforced; BOM handling documented; decode into columnar buffers in row order |
-| **35** | `std-file-excel-library.md` | inflate + SAX-style XML tokenizer over OOXML parts (`xl/worksheets/*.xml`, `sharedStrings.xml`) | same (scalar + NEON `cmeq` tag scan) | pre-parsed columns uploaded to VRAM (dataframe) | no macros/VBA execution ever; zip-bomb limits (ratio and absolute); sheet order preserved |
-| **36** | `std-file-external-store-formats-library.md` | GGUF magic `GGUF` (`0x46554747` LE) + version 3, alignment default 32; safetensors: u64 LE header length + JSON header; ONNX protobuf varints; `mmap` + `MAP_POPULATE` | same layouts; `mmap 222`; `ld1`/`st1` copies | GPUDirect Storage DMA; `cuMemHostRegister`/`hipHostRegister`; Level Zero USM host | `.pt`/pickle loading runs inside `StoreSandboxPolicy` (no arbitrary object construction); tensor alignment verified before zero-copy mapping |
-| **37** | `std-file-json-jsonl-library.md` | simdjson stage 1: `vpshufb` byte classification, `vpclmulqdq` prefix-XOR (quote mask), `vpmovmskb`; stage 2 scalar/branchless | `pmull` (`pmull v.1q, v.1d, v.1d` with all-ones) prefix-XOR, `tbl` classification | parallel JSONL record ingest: one record per warp, `ballot` structural index | numbers parsed with correctly-rounded decimal -> binary (Eisel-Lemire fast path + fallback); duplicate-key policy explicit; depth limit 1024 |
-| **38** | `std-file-media-formats-library.md` | PNG: CRC-32 + inflate + Paeth/Sub/Up filters with `vpsadbw`/`psubusb`; JPEG: AAN IDCT `vpmulhw`; colour convert `vpmaddubsw`; WAV PCM; MP4 box parser | IDCT with `smull`/`sqrdmulh`; `tbl` for channel shuffles | NVDEC (`cuvidDecodePicture`), AMD VCN (VA-API/AMF), Intel QSV hardware decoders (host driver calls) | decoders are bit-exact to the reference (JPEG IDCT accuracy class stated); metadata (EXIF/XMP) parsed with bounded sizes |
-| **39** | `std-file-parquet-arrow-library.md` | bit-unpack `vpmultishiftqb` (VBMI), `pdep`/`pext`; Snappy/Zstd; dictionary/RLE hybrid; Arrow IPC (flatbuffers) zero-copy | SVE2 `bext`/`bdep`, `tbl`; NEON `ushr`/`and` unpack | direct Arrow columnar buffers into VRAM (`cuMemcpyHtoDAsync` from 64-byte aligned buffers) | validity bitmaps LSB-first; offsets 32/64-bit checked; row-group order preserved |
-| **40** | `std-file-pdf-docx-library.md` | Flate inflate, xref streams, LZW; TrueType `glyf` parsing; DOCX = ZIP + XML | same (scalar + NEON scans) | CPU rasterization; GPU glyph atlas sampling | no JavaScript/embedded-file execution; object-stream recursion depth bounded; text extraction order = content-stream order |
-| **41** | `std-file-sqlite-hdf5-binary-library.md` | SQLite file: 100-byte header `SQLite format 3\0`, page size 512..65536, varints (1-9 bytes), B-tree pages; HDF5 superblock `\x89HDF\r\n\x1a\n`, chunk B-trees; `mmap` | same layouts; big-endian field decode with `rev` | HDF5 chunk loading straight into GPU tensor memory | read-only by default; journal/WAL replay semantics tested; checksum validation on HDF5 object headers (v2) |
-| **42** | `std-file-text-markdown-library.md` | scalar state machine; `vpcmpeqb` bitmaps for `\n`, `#`, `*`, `` ` `` | scalar + NEON `cmeq` special-character mask | CPU-rendered AST into UI textures | CommonMark 0.31 / GFM spec conformance suite; HTML output escaped by default |
-| **43** | `std-file-xml-html-library.md` | `vpcmpeqb` for `<`, `>`, `&`; HTML5 tokenizer (WHATWG states); entity table lookup | `cmeq` scans; `tbl` entity classes | parallel document tree parsing on CPU worker pool | XXE/external entities disabled by default; billion-laughs expansion limits; HTML5 tree-construction conformance tests |
-| **44** | `std-file-yaml-toml-ini-library.md` | indentation stack + hash insertion; scalar tokenizer; `vpcmpeqb` for `:`/`#`/newline | scalar + NEON | offline config parsing into static runtime constants | YAML 1.2 core schema (no implicit `yes/no` booleans); TOML v1.0 datetime types preserved; anchors/aliases depth-limited |
+| **34** | `std-file-archive-bundle-library.md` | ZIP local header `0x04034B50`, central dir `0x02014B50`, EOCD `0x06054B50`; TAR 512-byte ustar blocks; `mmap`/`MapViewOfFile`; CRC-32 `vpclmulqdq` folding | `crc32x` (IEEE), `pmull` folding; `mmap 222` | chunked GPU inflate (independent deflate blocks per CTA); DirectStorage GDeflate | extraction order = central-directory order; path traversal (`..`, absolute) rejected; entry timestamps ignored when repacking (reproducible archives) |
+| **35** | `std-file-csv-tsv-library.md` | simdjson-style masks: `vpcmpeqb k, zmm, zmm` for `,`/`"`/`\n`, `kmovq`, `tzcnt`, `blsr`, `vpclmulqdq` for quote-parity prefix-XOR | NEON `cmeq` + `shrn` mask extraction, `pmull` prefix-XOR; SVE2 `match` | PTX per-CTA newline `ballot`, columnar scatter into `.global` | RFC 4180 + strict mode; field limits enforced; BOM handling documented; decode into columnar buffers in row order |
+| **36** | `std-file-excel-library.md` | inflate + SAX-style XML tokenizer over OOXML parts (`xl/worksheets/*.xml`, `sharedStrings.xml`) | same (scalar + NEON `cmeq` tag scan) | pre-parsed columns uploaded to VRAM (dataframe) | no macros/VBA execution ever; zip-bomb limits (ratio and absolute); sheet order preserved |
+| **37** | `std-file-external-store-formats-library.md` | GGUF magic `GGUF` (`0x46554747` LE) + version 3, alignment default 32; safetensors: u64 LE header length + JSON header; ONNX protobuf varints; `mmap` + `MAP_POPULATE` | same layouts; `mmap 222`; `ld1`/`st1` copies | GPUDirect Storage DMA; `cuMemHostRegister`/`hipHostRegister`; Level Zero USM host | `.pt`/pickle loading runs inside `StoreSandboxPolicy` (no arbitrary object construction); tensor alignment verified before zero-copy mapping |
+| **38** | `std-file-json-jsonl-library.md` | simdjson stage 1: `vpshufb` byte classification, `vpclmulqdq` prefix-XOR (quote mask), `vpmovmskb`; stage 2 scalar/branchless | `pmull` (`pmull v.1q, v.1d, v.1d` with all-ones) prefix-XOR, `tbl` classification | parallel JSONL record ingest: one record per warp, `ballot` structural index | numbers parsed with correctly-rounded decimal -> binary (Eisel-Lemire fast path + fallback); duplicate-key policy explicit; depth limit 1024 |
+| **39** | `std-file-media-formats-library.md` | PNG: CRC-32 + inflate + Paeth/Sub/Up filters with `vpsadbw`/`psubusb`; JPEG: AAN IDCT `vpmulhw`; colour convert `vpmaddubsw`; WAV PCM; MP4 box parser | IDCT with `smull`/`sqrdmulh`; `tbl` for channel shuffles | NVDEC (`cuvidDecodePicture`), AMD VCN (VA-API/AMF), Intel QSV hardware decoders (host driver calls) | decoders are bit-exact to the reference (JPEG IDCT accuracy class stated); metadata (EXIF/XMP) parsed with bounded sizes |
+| **40** | `std-file-parquet-arrow-library.md` | bit-unpack `vpmultishiftqb` (VBMI), `pdep`/`pext`; Snappy/Zstd; dictionary/RLE hybrid; Arrow IPC (flatbuffers) zero-copy | SVE2 `bext`/`bdep`, `tbl`; NEON `ushr`/`and` unpack | direct Arrow columnar buffers into VRAM (`cuMemcpyHtoDAsync` from 64-byte aligned buffers) | validity bitmaps LSB-first; offsets 32/64-bit checked; row-group order preserved |
+| **41** | `std-file-pdf-docx-library.md` | Flate inflate, xref streams, LZW; TrueType `glyf` parsing; DOCX = ZIP + XML | same (scalar + NEON scans) | CPU rasterization; GPU glyph atlas sampling | no JavaScript/embedded-file execution; object-stream recursion depth bounded; text extraction order = content-stream order |
+| **42** | `std-file-sqlite-hdf5-binary-library.md` | SQLite file: 100-byte header `SQLite format 3\0`, page size 512..65536, varints (1-9 bytes), B-tree pages; HDF5 superblock `\x89HDF\r\n\x1a\n`, chunk B-trees; `mmap` | same layouts; big-endian field decode with `rev` | HDF5 chunk loading straight into GPU tensor memory | read-only by default; journal/WAL replay semantics tested; checksum validation on HDF5 object headers (v2) |
+| **43** | `std-file-text-markdown-library.md` | scalar state machine; `vpcmpeqb` bitmaps for `\n`, `#`, `*`, `` ` `` | scalar + NEON `cmeq` special-character mask | CPU-rendered AST into UI textures | CommonMark 0.31 / GFM spec conformance suite; HTML output escaped by default |
+| **44** | `std-file-xml-html-library.md` | `vpcmpeqb` for `<`, `>`, `&`; HTML5 tokenizer (WHATWG states); entity table lookup | `cmeq` scans; `tbl` entity classes | parallel document tree parsing on CPU worker pool | XXE/external entities disabled by default; billion-laughs expansion limits; HTML5 tree-construction conformance tests |
+| **45** | `std-file-yaml-toml-ini-library.md` | indentation stack + hash insertion; scalar tokenizer; `vpcmpeqb` for `:`/`#`/newline | scalar + NEON | offline config parsing into static runtime constants | YAML 1.2 core schema (no implicit `yes/no` booleans); TOML v1.0 datetime types preserved; anchors/aliases depth-limited |
 
 ---
 
@@ -221,7 +225,7 @@ $stmac: $CoreFileBootstrapFSM {
 }
 ```
 
-`spec_count` is not a literal: the FSM entry action reads it from the computed inventory (`32 + 12` today, re-derived on every run). `$state_cf_cross_verified` holds the two per-architecture hashes of the library object set; equality (`ERR_BOOT_014` on mismatch) is required before `$state_cf_bootstrap_complete`.
+`spec_count` is not a literal: the FSM entry action reads it from the computed inventory (`33 + 12` today, re-derived on every run). `$state_cf_cross_verified` holds the two per-architecture hashes of the library object set; equality (`ERR_BOOT_014` on mismatch) is required before `$state_cf_bootstrap_complete`.
 
 ---
 
@@ -255,9 +259,9 @@ $fn:"verify_spec_inventory"(uint32 on_disk, uint32 mapped) -> Result[bool, str] 
 }
 
 $test: "inventory_check_detects_drift" {
-    assert_eq(verify_spec_inventory(44, 44), Ok(true));
-    assert_eq(verify_spec_inventory(45, 44), Err("spec_missing_from_table"));
-    assert_eq(verify_spec_inventory(44, 45), Err("table_references_unknown_spec"));
+    assert_eq(verify_spec_inventory(45, 45), Ok(true));
+    assert_eq(verify_spec_inventory(46, 45), Err("spec_missing_from_table"));
+    assert_eq(verify_spec_inventory(45, 46), Err("table_references_unknown_spec"));
 }
 ```
 
@@ -277,3 +281,14 @@ Across `std/core` and `std/file`, **only** required Vetra-internal and backend-n
 ## 6.5 Verification & Cross-Links
 - **Verification**: Validate the `$std::core` and `$std:$file:*` symbol tables against Stage-2 == Stage-3 deterministic builds; run round-trip serialization `$test`s; run the NIST CAVP vectors for every accelerated hash; run the cross-architecture NaN/endianness goldens; verify that the Section 0 inventory equals the number of rows in Sections 1-2.
 - **Cross-Links**: [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md) · [`../engines/memory-safety.md`](../engines/memory-safety.md) · [`../conventions/containers-and-constants.md`](../conventions/containers-and-constants.md)
+
+---
+
+# 7. `docs/others` RULE BOOKS (2 DOCUMENTS)
+
+These two documents are not library specs; they are normative rule books consumed by the regex and flowchart parser engines and by the `std/core` regex and flowchart libraries. They are counted in the 194 (classic 181 + `docs/vetra/` 11 + `docs/others/` 2) but are not part of the 181 classic set.
+
+| # | Document | Mapping | Consumer(s) | Bootstrap treatment |
+| :-: | :--- | :--- | :--- | :--- |
+| **O1** | [`regex-rules.md`](../others/regex-rules.md) | rule book consumed by the regex engine | [`../engines/regex-parser-engine.md`](../engines/regex-parser-engine.md), [`../std/core/std-regex-library.md`](../std/core/std-regex-library.md) (row 24) | Stage 2: rules are data tables compiled into the regex engine's matcher tables; no code of their own |
+| **O2** | [`flowchart-rules.md`](../others/flowchart-rules.md) | rule book consumed by the flowchart engine | [`../engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md), [`../std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) (row 33) | Stage 2: rules are data tables compiled into the flowchart parser/layout tables; no code of their own |

@@ -901,7 +901,7 @@ $bench: "csr_build_dedup_10m_edges"(iterations: 5, warmup: 1) {
 | `nx.write_gpickle` / `read_gpickle`, igraph `Graph.Read_Pickle`, Java `ObjectOutputStream` graph dumps | arbitrary-code deserialization is forbidden; use `.vgr` |
 | `nx.OrderedGraph` | all containers are insertion-ordered |
 | Boost hierarchical `subgraph<>` | use nested `SubgraphView` |
-| NetworkX `nx.drawing.*` (matplotlib/pyvis layout and drawing) | rendering is out of this package; layouts live in the algorithms package and drawing in [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md)/[`$std::graphics`](../graphics-flow/std-graphics-library.md) |
+| NetworkX `nx.drawing.*` (matplotlib/pyvis layout and drawing) | rendering is out of this package; layouts live in the algorithms package and drawing in [`std-flowchart-library.md`](../core/std-flowchart-library.md)/[`$std::graphics`](../graphics-flow/std-graphics-library.md) |
 | NetworkX shapefile I/O, `nx.to_latex` | GIS/LaTeX-specific; out of scope (text output via `to_text_forest`) |
 | Python `__getitem__` dict-of-dict protocol | replaced by typed `get_edge_data`, `AdjView` |
 

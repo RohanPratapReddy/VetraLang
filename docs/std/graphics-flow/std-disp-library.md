@@ -1120,4 +1120,4 @@ $bench: "composite_1000_nodes_single_dirty_rect"(iterations: 200, warmup: 10) {
 | `wgpu::Device::create_render_pipeline` | `GpuDevice::create_pipeline(&desc).await?` |
 | `glfwSwapInterval(1)` / `PresentMode::Fifo` | `PresentMode::Fifo` |
 | `SDL_StartTextInput` + `SDL_EVENT_TEXT_EDITING` | `set_ime(&ImeState{ enabled: true, .. })` + `EventTypeExt::ImePreedit` |
-- **Cross-links**: [`std-graphics-library.md`](std-graphics-library.md), [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md), [`std-flowchart-library.md`](std-flowchart-library.md), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+- **Cross-links**: [`std-graphics-library.md`](std-graphics-library.md), [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md), [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.

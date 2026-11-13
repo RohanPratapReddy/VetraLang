@@ -1,6 +1,7 @@
 # DUAL-DIALECT SIMD FLOWCHART PARSER, CFG VERIFIER, LAYOUT SOLVER & PIPELINE LOWERING ENGINE SPECIFICATION
 
-- **NOTE**: This specification defines the complete end-to-end architecture of the native **Flowchart Parser & Compilation Engine** (`flowchart-parser-engine`), powering [`$std::flowchart`](../std/graphics-flow/std-flowchart-library.md) (`std-flowchart-library.md`) across all four authoring modes: **`SimpleFlow`**, **`NativeCollisionFree`**, **`MermaidStrict`** (classic + Mermaid v11 `@{ shape: ... }`), and **`Hybrid`**.
+- **NOTE (rule book)**: the normative rules of this engine (the exact languages accepted, validation, `$pl` / `$ppl` / `$stmac` lowering, execution, layout, incremental reparse, diagnostics, conformance corpus) are in [`../others/flowchart-rules.md`](../others/flowchart-rules.md) (`FLW-*` rule ids). Where this document and the rule book differ the rule book wins. Corrections made when the rule book was introduced: unknown Mermaid constructs raise `ERR_FPE_UNSUPPORTED_DIALECT_FEATURE` (not `FPE-E002`, FLW-MER-01); the native operators `-::-` and `<=>>` are part of the grammar (FLW-SYN-07); `$flow_simple` has the declaration spelling `$flow_simple: "name"(...)` (FLW-SYN-01); a decision without `else` is an error in executable modes (FLW-VAL-21); `Mode = ExecutablePipeline` is the library's `FullPipeline`; the IR edge kind `forward` is `standard` (FLW-IR-02); layout fallback is triggered by a deterministic work budget, not by wall-clock time (FLW-LAY-03); the exception name `JumpScopeViolation` is `JumpBorrowViolation` (the Section 8.2 table name); the BPMN/ASL import statements apply to the *text parsers* only, the library `FlowchartInterop` imports them without the lexer (FLW-INT, rule-book Section 11); the incremental-reparse example edit offset is `31` (statement boundary), not `25`; `VerifyOptions::default()` verifies with execution strength while display-only verification uses a display option set (FLW-VAL-33).
+- **NOTE**: This specification defines the complete end-to-end architecture of the native **Flowchart Parser & Compilation Engine** (`flowchart-parser-engine`), powering [`$std::flowchart`](../std/core/std-flowchart-library.md) (`std-flowchart-library.md`) across all four authoring modes: **`SimpleFlow`**, **`NativeCollisionFree`**, **`MermaidStrict`** (classic + Mermaid v11 `@{ shape: ... }`), and **`Hybrid`**.
 - **NOTE**: The engine bridges raw textual diagrams (`.mmd`, `$mermaid { ... }`, `$flow_simple { ... }`) and full executable native flowchart programs (`$flowchart { ... }`) directly into either **(a) verified, zero-copy runnable `$pl` / `$pipeline` containers** or **(b) Sugiyama / Dagre / ELK hierarchical visual renders** (`.mmd`, `.dot`, `.svg`, JSON IR, Unicode/ANSI box art).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Engine dunders (`__xxx__`) are closed-registry, engine-only names and never appear in user-facing code examples of this document (only the registered Ring-0 table `__pipeline__` is named, in prose).
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`). The engine FSM of Section 7 uses the guarded-block form (Form G) and the asynchronous execution FSM of Section 11.6 uses the edge-list form (Form E); the two are separate machines (no mixing, `E4003`).
@@ -64,7 +65,7 @@ Traditional diagramming parsers (such as standalone JavaScript Mermaid parsers) 
     └────┬────────────────────────────────────────┘
          │
     ┌────┴──────────────────────────────┐
-    ▼ Mode = ExecutablePipeline         ▼ Mode = DisplayOnly / DumpGraph
+    ▼ Mode = FullPipeline / ParamPipeline ▼ Mode = DisplayOnly / DumpGraph
 [Stage 6A: $pl / $pipeline IR Lowering] [Stage 6B: Sugiyama / Dagre / ELK Solver]
   ├── $stage ($fn/$routine/$nano/$pico)   ├── Greedy FAS Cycle Reversal
   ├── $latch / Vyukov $chan[T]            ├── Coffman-Graham / Longest-Path Rank
@@ -112,7 +113,7 @@ Because multi-character Mermaid delimiters and native operators overlap by prefi
 
 ## 3.4 Mermaid Flowchart Dialect Coverage (Classic and v11)
 
-`MermaidStrict` accepts the Mermaid flowchart language (Mermaid 11.x) and `Hybrid` accepts it inside `$mermaid { ... }` islands. Coverage is table-driven: every row names the Mermaid construct, the token kind it produces and its IR meaning. Anything not listed is rejected with `FPE-E002` (unknown construct) rather than silently ignored.
+`MermaidStrict` accepts the Mermaid flowchart language (Mermaid 11.x) and `Hybrid` accepts it inside `$mermaid { ... }` islands. Coverage is table-driven: every row names the Mermaid construct, the token kind it produces and its IR meaning. Anything not listed is rejected with `ERR_FPE_UNSUPPORTED_DIALECT_FEATURE` (unknown construct, FLW-MER-01) rather than silently ignored; an unknown *shape* name is `FPE-E002` (`ERR_FPE_UNKNOWN_SHAPE`, FLW-SYN-11).
 
 ### 3.4.1 Header, Direction and Configuration
 | Construct | Example | Token / IR | Notes |
@@ -210,7 +211,8 @@ Edge semantics when lowered to `$pl`: `-->`, `---`, `==>`, `-.->`, `--o` all bec
 ```ebnf
 FlowchartUnit   ::= SimpleFlowDecl | MermaidBlock | FlowchartProgramDecl ;
 
-SimpleFlowDecl  ::= "$flow_simple" "(" IDENT? ("," DirOpt)? ")" "{" SimpleStmt* "}"
+SimpleFlowDecl  ::= "$flow_simple" ":" StringLit "(" DirOpt? ")" "{" SimpleStmt* "}"        (* canonical declaration form *)
+                  | "$flow_simple" "(" StringLit ("," DirOpt)? ")" "{" SimpleStmt* "}"      (* call-like alias, same IR *)
                   | "quick_flow" "(" StringList ("," RenderOpt)* ")" ;
 
 SimpleStmt      ::= NodeExpr ( NativeEdgeOp SimpleExpr )* ";" ;
@@ -237,14 +239,15 @@ GraphItem       ::= NodeDecl
 InbuiltCtrlNode ::= IfDiamond | MatchNode | ComptimeIfNode
                   | LoopNode | SwitchDispatchNode | GateNode ;
 
-NativeEdgeOp    ::= "->>" | "=>>" | "-.->>" | "~..~" | "<<->>" | "o::o" | "x::x" | "<<-"
+NativeEdgeOp    ::= "->>" | "=>>" | "-.->>" | "~..~" | "-::-" | "<<->>" | "<=>>" | "o::o" | "x::x" | "<<-"
                   | "-:" "[" StringExpr "]" "->>"
                   | "-?" "[" BoolExpr "]" "->>"
                   | "-@" "[" IDENT ":" StringExpr "]" "->>"
                   | "-!>" "[" ErrPattern (":" NodeRef)? "]" "->>" ;
 
 EdgeChain       ::= NodeGroup ( (NativeEdgeOp | "++>>" | ">>++") NodeGroup )+ ;
-NodeGroup       ::= NodeRef | "(" NodeRef ("," NodeRef)+ ")" ;
+NodeGroup       ::= NodeRef | "(" Branch ("," Branch)+ ")" ;      (* a branch may be a chain; see rule book FLW-SYN-03 *)
+Branch          ::= NodeRef ( NativeEdgeOp NodeRef )* ;
 
 SwitchGroupBlock::= "$switch_group" ":" StringLit "{" VariantBlock+ SwitchRulesBlock? "}" ;
 VariantBlock    ::= "$variant" ":" StringLit "{" GraphItem* "}" ;
@@ -288,11 +291,13 @@ The Mermaid grammar is LL(1) after the lexer has resolved bracket and link token
 | `=>>` | thick edge | forward edge with `$p0` priority on the `$tc` ring | same |
 | `-.->>` | dotted edge | best-effort edge: item may be dropped under backpressure (`drop_oldest`) | consumer must be idempotent; checked by annotation `@idempotent` |
 | `~..~` | invisible edge | layout constraint only; no runtime edge | never counted by SCC |
+| `-::-` | open (undirected) edge | layout-only structural association; no runtime edge | never counted by SCC (FLW-KND-05) |
+| `<=>>` | thick bidirectional | pair of thick forward edges forming a bounded cycle | requires `$max_iters` on one side (FLW-VAL-12) |
 | `<<->>` | bidirectional | pair of forward edges forming a bounded cycle | requires `$max_iters` on one side |
 | `o::o`, `x::x` | circle / cross decorated | forward edge with cancel (`x`) or acknowledge (`o`) semantics: `x` propagates `$handle::cancel()`, `o` requires an ack message | `x`-edges must target a stage that declares `on_cancel` |
 | `<<-` | back edge | explicit cycle (loop) | requires `$max_iters > 0` or `CyclePolicy::ExplicitInfiniteDaemonLoop` |
 | `-:[label]->>` | labelled edge | display label only | label is a string expression |
-| `-?[guard]->>` | guarded edge | edge is taken iff `guard` evaluates `true`; guards on one source form an `$if/$elif/$else` chain in declaration order; `-?[else]->>` is the default | guards pure; exhaustiveness checked like `$match` (warning if no `else`) |
+| `-?[guard]->>` | guarded edge | edge is taken iff `guard` evaluates `true`; guards on one source form an `$if/$elif/$else` chain in declaration order; `-?[else]->>` is the default | guards pure; exhaustiveness checked like `$match`: no `else` and no proof of exhaustiveness is an error in `FullPipeline`/`ParamPipeline` and a warning otherwise (FLW-VAL-21) |
 | `-@[group:variant]->>` | variant edge | selects a `$switch_group` variant | all variants converge (Stage 5 port unification) |
 | `-!>[Err:node]->>` | fault edge | taken when the source node returns `Err` matching `Err` (type or enum variant) | `ErrPattern` must be an error type in scope |
 | `++>>` | fork (scatter) | spawns each target branch as an independent `$routine` | disjoint borrows (Section 5.3) |
@@ -318,7 +323,7 @@ After AST construction and `$pass` symbol binding, the analyzer constructs a typ
 
 ## 5.2 Lengauer-Tarjan Dominator Tree & Safe `$jump` / RAII `$defer` Unwinding
 - Computes immediate dominators (`idom[v]`) and lexical scope nesting across all `$subgraph`, `$for`, and `$try` regions:
-  - **Initialization Dominance Proof**: For every `$jump(@target)`, the engine computes $\text{LCA}(\text{scope}(src), \text{scope}(dst))$. If entering `target` crosses into a lexical scope that declares uninitialized `$var` or `$own` resources without executing their initializer, the compiler rejects the jump (**`JumpScopeViolation`**).
+  - **Initialization Dominance Proof**: For every `$jump(@target)`, the engine computes $\text{LCA}(\text{scope}(src), \text{scope}(dst))$. If entering `target` crosses into a lexical scope that declares uninitialized `$var` or `$own` resources without executing their initializer, the compiler rejects the jump (**`JumpBorrowViolation`**, `ERR_FPE_JUMP_SCOPE`).
   - **Automatic LIFO `$defer` & Destructor Injection**: For every scope exited along the edge `src -> LCA`, the lowering pass synthesizes an implicit **Edge Trampoline Block** containing all active RAII `drop` calls and registered `$defer { ... }` blocks in reverse declaration order before transferring control to `@target`!
 
 ## 5.3 Disjoint Borrow Checking Across `++>>` / `>>++` Parallel Forks
@@ -386,7 +391,7 @@ When `to_ansi_ascii()`, `display()`, `to_svg()`, `to_dot()`, or `--dump-pipeline
 | `crossing_minimization` | `Barycenter` | `Barycenter`, `Median`, `LayerSweep` (ELK), `Greedy` + transpose refinement; sweeps default `24` |
 | `compact` | `true` | Brandes-Köpf with four alignments averaged |
 | `cluster_padding` | `15` | subgraph padding |
-| `max_runtime_ms` | `2000` | on timeout fall back to `LongestPath` + `Barycenter` with 4 sweeps (never fail) |
+| `max_runtime_ms` | `2000` | documents the work budget `max_layout_work` (`25_000` units per ms); when the *work counter* (not the wall clock) exceeds it, fall back to `LongestPath` + `Barycenter` with 4 sweeps (never fail; FLW-LAY-03) |
 | `deterministic` | `true` | tie-breaking by node declaration order; output is byte-identical across x86-64 and ARM64 |
 
 ### 6.4.2 Complexity and Quality
@@ -418,7 +423,7 @@ Layout of a `5,000`-node DAG targets `< 250 ms` with `LongestPath`, `< 1.5 s` wi
   "direction": "LR",
   "nodes": [ {"id": "AuthCheck", "label": "Auth", "shape": "diam", "parent": null,
               "span": {"line": 3, "col": 5, "len": 9}, "x": 120.0, "y": 40.0, "w": 90.0, "h": 50.0} ],
-  "edges": [ {"id": "e0", "from": "Start", "to": "AuthCheck", "kind": "forward",
+  "edges": [ {"id": "e0", "from": "Start", "to": "AuthCheck", "kind": "standard",
               "label": null, "guard": null, "variant": null, "rank_span": 1,
               "route": [[60,40],[120,40]]} ],
   "clusters": [],
@@ -426,7 +431,7 @@ Layout of a `5,000`-node DAG targets `< 250 ms` with `LongestPath`, `< 1.5 s` wi
   "diagnostics": []
 }
 ```
-Version bumps are additive; consumers must ignore unknown fields.
+Version bumps are additive; consumers must ignore unknown fields. The sample shows a subset of the schema and lists keys in reading order; the complete field set (node `kind`, `lib_kind`, `region`, `bind`, `attrs`, edge `back`, `error`, `clusters`, `switch_groups`) and the alphabetical key order of the writer are defined in rule-book Section 3.1 (FLW-IR-01, FLW-IR-02).
 
 ---
 
@@ -554,7 +559,7 @@ Severity per variant: `ERR_FPE_UNREACHABLE_NODE` and `ERR_FPE_NO_ENTRY` (no-exit
 ```vetra
 # Trace of parsing & lowering a simple decision flow + visual terminal display
 $var: str src <- """
-    $flow_simple("login_check", FlowDirection::LeftRight) {
+    $flow_simple: "login_check"(FlowDirection::LeftRight) {
         @Start ->> @AuthCheck -?[valid]->> @Dashboard;
         @AuthCheck -?[else]->> @RetryError;
     }
@@ -611,6 +616,8 @@ $pl: FlowchartEnginePipeline ($mode: $serial, $topology: $SIME, $tc: "flowchart_
 }
 ```
 
+> **NOTE (two `$pl` spellings, rule book R3-FLW-06)**: the compact header and `$stage: Name ($routine: ...) -> T;` form above is equivalent to the canonical `$pl: ($name <- ...; $threading <- SIME; $pipelining <- serial; $issue_width <- N) { $tc: "flowchart_compiler_tc"; $stage: "SimdPrescanStage" <- $pico_routine:"..."() |> $latch[...]; ... }` of [`std-routines-library.md`](../std/core/std-routines-library.md) Section 6 (`$mode` = `$pipelining`, `$topology` = `$threading`). Flowchart lowering emits the canonical form (rule book FLW-PL-09).
+
 Stage-to-routine mapping rationale: the SIMD prescan is a branch-free loop over 64-byte blocks, so it runs as a `$pico_routine` (no stack, no allocation, `$tier0_cache` bitmask scratch); the lexer reads the bitmask and emits tokens as a `$nano_routine`; SCC verification touches the whole graph and uses a `$micro_routine` (256 B frame + explicit work stack in the arena); layout/rendering allocates and may take milliseconds, so it is a full `$routine`. With `$topology: $SIME` many diagrams (a documentation set, a notebook of cells) flow through the same pipeline: one item per diagram, stages overlap across items, results arrive in input order through the `$rob`. The pipeline's `$tc` (`flowchart_compiler_tc`) gives interactive edits `$p0` and batch builds `$p2`, so an IDE keystroke is never queued behind a corpus rebuild.
 
 ## 9.1 Stage Contract Table
@@ -627,9 +634,9 @@ Pipelining uses one `$latch` per boundary; with `$topology: $SIME` a diagram cor
 ```vetra
 $test: "pipeline_returns_results_in_input_order" {
     $var: $list[str] docs <- [
-        "$flow_simple(\"a\", FlowDirection::LeftRight) { @S ->> @T; }",
-        "$flow_simple(\"b\", FlowDirection::TopDown) { @X ->> @Y; @Y ->> @X; }",    # unguarded cycle
-        "$flow_simple(\"c\", FlowDirection::LeftRight) { @P ->> @Q; }"
+        "$flow_simple: \"a\"(FlowDirection::LeftRight) { @S ->> @T; }",
+        "$flow_simple: \"b\"(FlowDirection::TopDown) { @X ->> @Y; @Y ->> @X; }",    # unguarded cycle (the corpus pipeline verifies with execution strength)
+        "$flow_simple: \"c\"(FlowDirection::LeftRight) { @P ->> @Q; }"
     ];
     $var: $list[Result[FlowchartGraph, FlowchartError]] rs <- ($await FlowchartEnginePipeline::run_batch(docs));
     assert_eq(rs.len(), 3usize);
@@ -647,7 +654,7 @@ $test: "pipeline_returns_results_in_input_order" {
 | :--- | :--- | :--- |
 | Mermaid (v11) | Langium/Jison-generated parser -> `FlowDB` -> layout adapters (dagre, ELK) -> SVG via D3; no executable semantics | Stages 1-2 for the `MermaidStrict` dialect; layout via Section 6.3; execution only for native dialects |
 | Graphviz `dot` | parse -> rank (network simplex) -> order (mincross) -> position (network simplex on aux graph) -> splines -> render | `SugiyamaRenderStage` implements the same four phases; `to_dot()` exports for round-tripping |
-| BPMN 2.0 (OMG) | XML interchange (`bpmn:process`), token-flow semantics, gateways (XOR/AND/OR), no layout normative (BPMNDI optional) | `-?[guard]->>` = XOR gateway, `++>>`/`>>++` = AND split/join; no BPMN XML import is provided (N-A, tracked only as a conversion row) |
+| BPMN 2.0 (OMG) | XML interchange (`bpmn:process`), token-flow semantics, gateways (XOR/AND/OR), no layout normative (BPMNDI optional) | `-?[guard]->>` = XOR gateway, `++>>`/`>>++` = AND split/join; the engine's *text parsers* accept no BPMN XML (N-A); the library `FlowchartInterop` imports/exports BPMN without the lexer (rule book Section 11) |
 | PlantUML activity / D2 / draw.io (mxGraph) | text/XML to layout engine (Graphviz, ELK, TALA, dagre) | not provided; `to_dot()`/`to_svg()` are the bridge formats |
 | LLVM `opt -dot-cfg` / `-view-cfg` | CFG emission after verification | `--dump-pipeline-graph` (Section 10) |
 
@@ -656,7 +663,7 @@ $test: "pipeline_returns_results_in_input_order" {
 
 # 10. FLOWCHART HOOK COMPILATION, ZERO-OVERHEAD DISPATCH & PARSER-PASS HOOKS (`$std::hooks`)
 
-The Flowchart Parser Engine integrates natively with [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks`) and [`std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) (`$std::flowchart::hooks`) at both compile time and runtime:
+The Flowchart Parser Engine integrates natively with [`std-hooks-library.md`](../std/core/std-hooks-library.md) (`$std::hooks`) and [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) (`$std::flowchart::hooks`) at both compile time and runtime:
 
 1. **Compile-Time Parser & Verifier Pass Hooks (`FlowchartParserPassHookPoint`)**:
    - Exposes `OnSimdPrescan`, `OnDialectLex`, `OnAstBuild`, `OnTarjanScc`, `OnDominatorUnwind`, `OnBorrowForkJoin`, `OnPipelineLower`, and `OnSugiyamaLayout` via `RemovableHandle` so linters, IDE visualizers, and miscompilation bisectors can inspect `FlowchartGraph` IR at any compilation stage.
@@ -886,6 +893,7 @@ $test: "reject_unguarded_self_loop" {
     assert_exact(r.unwrap_err() == FlowchartError::ERR_FPE_UNGUARDED_CYCLE);
 }
 ```
+`VerifyOptions::default()` verifies with *execution strength* (the rules of `FullPipeline`, rule book FLW-VAL-33..35), which is why the self-loop is rejected; a display-only caller passes `VerifyOptions::display_only()`, under which cycles are legal visual structure (lint `FLW-LINT-cycle-display`). `PlOptions` (`lower_pl`) is defined by FLW-PL-02 of the rule book.
 
 ## 12.5 Worked Examples
 
@@ -969,7 +977,7 @@ $async $fn:"live_preview"($mut_ref FlowchartGraph g, $mut_ref $chan[FlowchartEdi
 $test: "incremental_equals_full_parse" {
     $var: str base <- "flowchart TD\n A --> B\n B --> C\n";
     $var: FlowchartGraph g <- FlowchartParserEngine::parse(base, DialectMode::MermaidStrict).unwrap();
-    FlowchartParserEngine::reparse_incremental(&mut g, &FlowchartEditDelta{byte_start: 25, old_len: 0, new_text: " C --> D\n"}).unwrap();
+    FlowchartParserEngine::reparse_incremental(&mut g, &FlowchartEditDelta{byte_start: 31, old_len: 0, new_text: " C --> D\n"}).unwrap();
     $var: FlowchartGraph full <- FlowchartParserEngine::parse("flowchart TD\n A --> B\n B --> C\n C --> D\n", DialectMode::MermaidStrict).unwrap();
     assert_exact(g.structurally_equal(&full));
 }
@@ -985,7 +993,7 @@ $bench: "tarjan_scc_100k_edges"(iterations: 50, warmup: 5) {
 | Source tool / construct | Vetra equivalent |
 | :--- | :--- |
 | Mermaid `flowchart` file | `.mmd` loaded with `DialectMode::MermaidStrict`; embed with `$mermaid { ... }` |
-| Graphviz DOT `digraph` | `to_dot()` export; import is `N-A` (DOT has no flowchart semantics: shapes and rank hints only) |
+| Graphviz DOT `digraph` | `to_dot()` export; import is `N-A` (FLW-DOT-01) (DOT has no flowchart semantics: shapes and rank hints only) |
 | PlantUML activity diagram | not parsed; convert via Mermaid export of PlantUML (`N-A` in-engine) |
 | draw.io / Lucidchart XML | `N-A` (binary/XML geometry; use Mermaid export) |
 | Airflow DAG / Prefect flow | `$pl` / `$flowchart` with `++>>`/`>>++` and `$saga`; `$std::flowchart` library provides operators |
@@ -994,4 +1002,4 @@ $bench: "tarjan_scc_100k_edges"(iterations: 50, warmup: 5) {
 | tree-sitter incremental edit | `FlowchartEditDelta` + `reparse_incremental` |
 
 ## 12.8 Cross-Links
-[`regex-parser-engine.md`](regex-parser-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`compilation-engine.md`](compilation-engine.md) · [`../std/graphics-flow/std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+[`regex-parser-engine.md`](regex-parser-engine.md) · [`interpreter-engine.md`](interpreter-engine.md) · [`compilation-engine.md`](compilation-engine.md) · [`../std/core/std-flowchart-library.md`](../std/core/std-flowchart-library.md) · [`../conventions/state-machines.md`](../conventions/state-machines.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)

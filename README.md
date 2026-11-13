@@ -10,7 +10,7 @@
 [![Edition](https://img.shields.io/badge/Vetra_Edition-2026-green.svg)](docs/conventions/directives-and-build-profiles.md)
 [![Bootstrap](https://img.shields.io/badge/Bootstrap-x86__64%20%7C%20ARM64%20ASM-orange.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
 [![Architectures](https://img.shields.io/badge/Targets-x86__64%20%7C%20ARM64%20%7C%20PTX%20%7C%20CDNA%20%7C%20Xe%20%7C%20TPU%20%7C%20SoC-purple.svg)](docs/vetra/vetra-asm-self-hosting-bootstrap.md)
-[![Specs](https://img.shields.io/badge/Specifications-192%20Total%20Docs-brightgreen.svg)](docs/)
+[![Specs](https://img.shields.io/badge/Specifications-194%20Total%20Docs-brightgreen.svg)](docs/)
 
 </div>
 
@@ -35,7 +35,7 @@
   - [Asynchronous Matrix Multiplication & Tile Contraction](#asynchronous-matrix-multiplication--tile-contraction)
   - [Compliant State Machine Model (`$stmac` with `E4001`)](#compliant-state-machine-model-stmac-with-e4001)
 - [Vetra CLI Quickstart](#vetra-cli-quickstart)
-- [Complete 192-Specification Architecture Suite](#complete-192-specification-architecture-suite)
+- [Complete 192-Specification Architecture Suite](#complete-194-specification-architecture-suite)
 - [License](#license)
 
 ---
@@ -313,9 +313,9 @@ $ vetra test --workspace ./registrar.pkg.yml --all
 
 ---
 
-## Complete 192-Specification Architecture Suite
+## Complete 194-Specification Architecture Suite
 
-The Vetra architecture is comprehensively defined across **192 specification documents** inside [`docs/`](docs/):
+The Vetra architecture is comprehensively defined across **194 specification documents** inside [`docs/`](docs/) (formula: 181 classic specs [conventions 17 + engines 16 + cli 3 + std 129 + non-std 16] + 11 `docs/vetra` documents + 2 `docs/others` rule books; `docs/adv-math-calc` and `docs/vetra/targets.md` are excluded; computed by `.dmp/.oth/round2/tools/spec_counts.py`):
 
 ### 1. Language & Code Conventions (`docs/conventions/` — 17 Specs)
 - [`language-keywords-and-state-machines-reference.md`](docs/conventions/language-keywords-and-state-machines-reference.md) — 100% pure-Vetra keywords & state machine reference
@@ -342,25 +342,29 @@ The Vetra architecture is comprehensively defined across **192 specification doc
   - [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](docs/vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md) — GPU assembly (NVIDIA PTX, AMD CDNA/RDNA, Intel Xe)
   - [`vetra-bootstrap-arch-tpu-soc.md`](docs/vetra/vetra-bootstrap-arch-tpu-soc.md) — Google TPU & Heterogeneous SoCs (TPU MXU/VPU, Apple ANE/AMX, Qualcomm HVX)
 - **Exhaustive Conversion Tables (All 181 Specs Mapped)**:
-  - [`vetra-bootstrap-tables-std-core-file.md`](docs/vetra/vetra-bootstrap-tables-std-core-file.md) — 44 specs (`std/core` [32] & `std/file` [12])
+  - [`vetra-bootstrap-tables-std-core-file.md`](docs/vetra/vetra-bootstrap-tables-std-core-file.md) — 45 specs (`std/core` [33] & `std/file` [12])
   - [`vetra-bootstrap-tables-std-math-mldl.md`](docs/vetra/vetra-bootstrap-tables-std-math-mldl.md) — 32 specs (`std/math` [17] & `std/ml-dl` [15])
   - [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](docs/vetra/vetra-bootstrap-tables-std-sys-net-db-sci.md) — 34 specs (`systems` [9], `net` [4], `db` [5], `crypto` [9], `science` [7])
-  - [`vetra-bootstrap-tables-std-backend-dev-graph.md`](docs/vetra/vetra-bootstrap-tables-std-backend-dev-graph.md) — 19 specs (`backend` [6], `devtools` [7], `graphics_flow` [3], `graphs` [3])
+  - [`vetra-bootstrap-tables-std-backend-dev-graph.md`](docs/vetra/vetra-bootstrap-tables-std-backend-dev-graph.md) — 18 specs (`backend` [6], `devtools` [7], `graphics_flow` [2], `graphs` [3])
   - [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](docs/vetra/vetra-bootstrap-tables-cli-conv-eng-nonstd.md) — 52 specs (`cli` [3], `conventions` [17], `engines` [16], `non-std` [16])
 
 ### 5. Pure-Vetra Standard Library (`docs/std/` — 129 Specs across 13 Domains)
-- **`std/core/` (32 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `decorators`, `encoding`, `errors`, `exceptions`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `sync`, `time`, `utilities`.
+- **`std/core/` (33 Specs)**: `algo`, `clib`, `collections`, `collections_abc`, `compress`, `concepts_traits`, `concurrency`, `decorators`, `encoding`, `errors`, `exceptions`, `flowchart`, `fs`, `functional_dataclasses`, `future_typing_annotations`, `generics_templates`, `hash`, `hooks`, `io`, `iterators_algorithms`, `mem`, `memory_ops_casting`, `memory_resources`, `profiler`, `regex`, `routines`, `serialization_marshal`, `stl_containers`, `streams`, `strings_format`, `sync`, `time`, `utilities`.
 - **`std/file/` (12 Specs)**: `archive_bundle`, `csv_tsv`, `excel`, `external_store_formats`, `json_jsonl`, `media_formats`, `parquet_arrow`, `pdf_docx`, `sqlite_hdf5_binary`, `text_markdown`, `xml_html`, `yaml_toml_ini`.
 - **`std/crypto/` (9 Specs)**: `crypto_core`, `dh_ecc`, `hash_kdf`, `math_rng`, `pq_protocols`, `symmetric`, `x509_pki`, `zk_mpc_fhe`, `ssl_tls`.
 - **`std/net/` (4 Specs)** & **`std/db/` (5 Specs)**: `net`, `net_automation`, `http_client`, `browser_scraping`, `db_core`, `db_sqlalchemy`, `db_orm`, `db_nosql`, `dataframe`.
 - **`std/math/` (17 Specs)**: `math`, `numerics`, `advanced_math`, 6 `advmath_*`, 4 `linalg_*`, `matrix_tensor`, `signals`, `transforms`, `control`.
 - **`std/ml-dl/` (15 Specs)**: `ml_core`, 5 `ml_*`, `dl_core`, 5 `dl_*`, `dataloader_tensordata`, `model_format`, `quantization_compression`.
-- **`std/science/` (7 Specs)**, **`std/systems/` (9 Specs)**, **`std/backend/` (6 Specs)**, **`std/devtools/` (7 Specs)**, **`std/graphics_flow/` (3 Specs)**, **`std/graphs/` (3 Specs)**.
+- **`std/science/` (7 Specs)**, **`std/systems/` (9 Specs)**, **`std/backend/` (6 Specs)**, **`std/devtools/` (7 Specs)**, **`std/graphics_flow/` (2 Specs)**, **`std/graphs/` (3 Specs)**.
 
 ### 6. Pure-Vetra Non-Standard Library (`docs/non-std/` — 16 Specs across 3 Domains)
 - **`non_std/net/` (2 Specs)**: `lib-net-edge-library.md`, `lib-net-nat-library.md`.
 - **`non_std/sys/` (6 Specs)**: `lib-sys-cluster-library.md`, `lib-sys-ipc-library.md`, `lib-sys-mq-streaming-library.md`, `lib-sys-observability-security-library.md`, `lib-sys-proc-sandbox-library.md`, `lib-sys-storage-distrib-library.md`.
 - **`non_std/virt/` (8 Specs)**: `lib-virt-cgroup-library.md`, `lib-virt-container-library.md`, `lib-virt-enclave-library.md`, `lib-virt-hypervisor-library.md`, `lib-virt-memory-library.md`, `lib-virt-sandbox-library.md`, `lib-virt-virtio-library.md`, `lib-virt-wasm-library.md`.
+
+### 7. Rule Books for the Parser Engines (`docs/others/` — 2 Specs)
+- [`regex-rules.md`](docs/others/regex-rules.md) — rule book consumed by the regex parser engine and `std/core` regex library
+- [`flowchart-rules.md`](docs/others/flowchart-rules.md) — rule book consumed by the flowchart parser engine and `std/core` flowchart library
 
 ---
 

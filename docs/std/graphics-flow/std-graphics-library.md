@@ -1023,7 +1023,7 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 | GPU API | Vulkan / D3D12 / Metal / OpenGL | `wgpu-py`, `moderngl`, `vulkan` | `wgpu`, `ash`, `glow` | LWJGL, JOGL | `rhi::Device`, `Queue`, `Fence`, `RenderGraph` (Section 13) |
 | Texture compression | `bc7enc`, `astcenc`, `basis_universal` | `texture2ddecoder` | `texpresso`, `intel_tex` | n/a | `TextureCodec` (Section 14.2) |
 | Math library | GLM, DirectXMath | `numpy-quaternion`, `pyrr` | `glam`, `nalgebra` | JOML | Section 2 + 14.1 |
-| Graphviz / Mermaid / matplotlib concepts | Graphviz `libcgraph` | `matplotlib`, `graphviz` | `plotters`, `layout` | JFreeChart | diagram layout = [`std-flowchart-library.md`](std-flowchart-library.md); charts = [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md) over `Canvas` (N-A as a separate chart API here) |
+| Graphviz / Mermaid / matplotlib concepts | Graphviz `libcgraph` | `matplotlib`, `graphviz` | `plotters`, `layout` | JFreeChart | diagram layout = [`std-flowchart-library.md`](../core/std-flowchart-library.md); charts = [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md) over `Canvas` (N-A as a separate chart API here) |
 
 ## 15.2 Contract Matrix
 
@@ -1060,5 +1060,5 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 - **Cross-backend conformance**: render the same scene on `Software` (reference) and each GPU backend; compare with SSIM `>= 0.995` and mean absolute error `<= 1/255` on `Rgba8`; the `Software` result is the golden image.
 - **Not provided**: OpenGL immediate mode (`glBegin/glEnd`), fixed-function pipeline, Vulkan raw `VkStructureType` chains (hidden behind descriptors), CUDA/OptiX-specific APIs (vendor paths are inside `PathTracerPipeline`/upscalers), matplotlib's stateful `pyplot` interface, Pillow's `ImageFont`/text layout (text shaping is the text layer; `Canvas::draw_glyph_run` consumes shaped glyphs), FBX/Collada, USD.
 
-- **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
+- **Cross-links**: [`std-disp-library.md`](std-disp-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md), [`std-trees-containers-library.md`](../graphs/std-trees-containers-library.md).
 

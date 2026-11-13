@@ -1,7 +1,7 @@
-# VETRA BOOTSTRAP CONVERSION TABLES: `std/backend`, `devtools`, `graphics_flow`, `graphs` (19 SPECIFICATIONS)
+# VETRA BOOTSTRAP CONVERSION TABLES: `std/backend`, `devtools`, `graphics_flow`, `graphs` (18 SPECIFICATIONS)
 
-- **NOTE**: This document defines the exhaustive, 1-to-1 asynchronous bootstrap conversion mappings for **19 specifications** across [`../std/backend/`](../std/backend/std-backend-library.md) (6), [`../std/devtools/`](../std/devtools/std-devtools-library.md) (7), [`../std/graphics-flow/`](../std/graphics-flow/std-graphics-library.md) (3), and [`../std/graphs/`](../std/graphs/std-graph-tree-library.md) (3).
-- **NOTE**: Row counts are **computed from the tree**, not hand-maintained (Section 4). This document maps `std/backend` (6), `std/devtools` (7), `std/graphics-flow` (3), `std/graphs` (3) = 19 of the 181 specification documents outside `docs/vetra/`. `docs/adv-math-calc/` (owner-managed, locked) is intentionally **not mapped yet**. The bootstrap is assembly-rooted and LLVM-free; Section 5 gives the instruction/ABI/syscall facts behind the `Assembly Lowering` column.
+- **NOTE**: This document defines the exhaustive, 1-to-1 asynchronous bootstrap conversion mappings for **18 specifications** across [`../std/backend/`](../std/backend/std-backend-library.md) (6), [`../std/devtools/`](../std/devtools/std-devtools-library.md) (7), [`../std/graphics-flow/`](../std/graphics-flow/std-graphics-library.md) (2), and [`../std/graphs/`](../std/graphs/std-graph-tree-library.md) (3).
+- **NOTE**: Row counts are **computed from the tree**, not hand-maintained (Section 4). This document maps `std/backend` (6), `std/devtools` (7), `std/graphics-flow` (2), `std/graphs` (3) = 18 of the 181 specification documents outside `docs/vetra/`. `docs/adv-math-calc/` (owner-managed, locked) is intentionally **not mapped yet**. The bootstrap is assembly-rooted and LLVM-free; Section 5 gives the instruction/ABI/syscall facts behind the `Assembly Lowering` column.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard ([`../conventions/dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)). The `__pipeline__` symbol is privileged strictly to internal Ring-0 supervisor execution.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
 - **NOTE**: Related specifications:
@@ -33,16 +33,15 @@
 
 ---
 
-# 2. EXHAUSTIVE `std/graphics-flow` & `graphs` CONVERSION TABLE (6 SPECIFICATIONS)
+# 2. EXHAUSTIVE `std/graphics-flow` & `graphs` CONVERSION TABLE (5 SPECIFICATIONS)
 
 | # | Spec Document & Namespace | Earliest Stage | Pre-Bootstrap `Vetra-0` Seed Equivalent | Stage-2+ Self-Hosted Lowering & Role | Assembly Lowering (x86-64 / ARM64) | Coprocessor Lowering (GPU / TPU / SoC) |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
 | **14** | [`std-graphics-library.md`](../std/graphics-flow/std-graphics-library.md) (`$std::graphics`) | Stage 2 | 2D array frame buffer | 2D/3D software rasterizer, vector paths, font glyph renderer | AVX-512 SIMD pixel blending (`vpblendvb`) | Hardware GPU rasterization & pixel shader pipeline |
-| **15** | [`std-flowchart-library.md`](../std/graphics-flow/std-flowchart-library.md) (`$std::flowchart`) | Stage 2 | Manual `$if`/`$else` control flow | Executable flowchart AST, node layout, Mermaid exporter | Sugiyama hierarchical layout coordinate solver | GPU parallel graph layout physics simulation |
-| **16** | [`std-disp-library.md`](../std/graphics-flow/std-disp-library.md) (`$std::disp`) | Stage 2 | Text terminal output | Direct hardware display buffer, DRM/KMS, Wayland/X11 | Linux Direct Rendering Manager (`/dev/dri/card0`) | GPU display controller scanout plane |
-| **17** | [`std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md) (`$std::graph`) | Stage 2 | Adjacency matrix represented as flat 1D buffer | Directed/Undirected Graph, Adjacency List, CSR representation | Compressed Sparse Row (CSR) index arithmetic | GPU cuGRAPH parallel breadth-first search |
-| **18** | [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) (`$std::tree::*`) | Stage 2 | Array-backed binary heap | Red-Black Tree, AVL Tree, B+Tree, Trie, Radix Tree | Branchless pointer traversal in node struct | Parallel tree search over GPU shared memory |
-| **19** | [`std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md) (`$std::graph::algo & gen`) | Stage 2 | Dijkstra scalar loop | Tarjan SCC, Dijkstra, A*, Floyd-Warshall, PageRank | Vectorized priority queue relaxation step | Massively parallel PageRank matrix-vector multiply |
+| **15** | [`std-disp-library.md`](../std/graphics-flow/std-disp-library.md) (`$std::disp`) | Stage 2 | Text terminal output | Direct hardware display buffer, DRM/KMS, Wayland/X11 | Linux Direct Rendering Manager (`/dev/dri/card0`) | GPU display controller scanout plane |
+| **16** | [`std-graph-tree-library.md`](../std/graphs/std-graph-tree-library.md) (`$std::graph`) | Stage 2 | Adjacency matrix represented as flat 1D buffer | Directed/Undirected Graph, Adjacency List, CSR representation | Compressed Sparse Row (CSR) index arithmetic | GPU cuGRAPH parallel breadth-first search |
+| **17** | [`std-trees-containers-library.md`](../std/graphs/std-trees-containers-library.md) (`$std::tree::*`) | Stage 2 | Array-backed binary heap | Red-Black Tree, AVL Tree, B+Tree, Trie, Radix Tree | Branchless pointer traversal in node struct | Parallel tree search over GPU shared memory |
+| **18** | [`std-graphs-algorithms-library.md`](../std/graphs/std-graphs-algorithms-library.md) (`$std::graph::algo & gen`) | Stage 2 | Dijkstra scalar loop | Tarjan SCC, Dijkstra, A*, Floyd-Warshall, PageRank | Vectorized priority queue relaxation step | Massively parallel PageRank matrix-vector multiply |
 
 ---
 
@@ -53,7 +52,7 @@ $struct: $state_bdg_seed_init { $var: backend_specs_loaded: uint32; $var: dev_gr
 $struct: $state_bdg_backend_lowered { $var: servers_compiled: uint32; $var: zero_copy_sockets_ready: bool; }
 $struct: $state_bdg_devtools_lowered { $var: gui_tui_engines_ready: uint32; $var: lsp_active: bool; }
 $struct: $state_bdg_graphs_lowered { $var: graph_algorithms_compiled: uint32; $var: csr_verified: bool; }
-$struct: $state_bdg_bootstrap_complete { $var: all_19_specs_ready: bool; }
+$struct: $state_bdg_bootstrap_complete { $var: all_18_specs_ready: bool; }
 $struct: $state_bdg_bootstrap_fault { $var: spec_id: uint32; $var: error_code: string; }
 
 $stmac: $BackendDevGraphBootstrapFSM {
@@ -101,7 +100,7 @@ Across `std/backend`, `devtools`, `graphics_flow`, and `graphs`, **only** requir
 
 # 4. SPEC-SET COVERAGE CHECK (COMPUTED)
 
-Counts are derived by script over `docs/**/*.md` excluding `docs/adv-math-calc/` and `docs/vetra/targets.md`: 192 documents = 181 specification documents + 11 `docs/vetra/` documents. This document's subset: `std/backend` = 6, `std/devtools` = 7, `std/graphics-flow` = 3, `std/graphs` = 3 (sum 19). Recompute the global figures with the commands in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) Section 20.
+Counts are derived by script over `docs/**/*.md` excluding `docs/adv-math-calc/` and `docs/vetra/targets.md`: 194 documents = 181 classic specification documents + 11 `docs/vetra/` documents + 2 `docs/others/` rule books. This document's subset: `std/backend` = 6, `std/devtools` = 7, `std/graphics-flow` = 2, `std/graphs` = 3 (sum 18). Recompute the global figures with the commands in [`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) Section 20.
 
 > **Not yet mapped (intentional)**: `docs/adv-math-calc/` (owner-managed, locked) has no rows; it is mapped with `std/math` when unlocked.
 
@@ -124,15 +123,14 @@ Counts are derived by script over `docs/**/*.md` excluding `docs/adv-math-calc/`
 | 12 sysdev | ELF core files: `ET_CORE` with `PT_NOTE` (`NT_PRSTATUS 1`, `NT_PRPSINFO 3`, `NT_AUXV 6`, `NT_FILE 0x46494C45`) and `PT_LOAD` memory; register blob x86-64 `user_regs_struct` = 27 x 8 B (216 B), AArch64 `user_pt_regs` = 34 x 8 B (272 B: `x0-x30, sp, pc, pstate`); Windows minidump `MINIDUMP_THREAD`. |
 | 13 firmware | JTAG TAP is a 16-state FSM driven by `TMS`; `IDCODE` = `version[31:28] part[27:12] manufacturer[11:1] 1`; ARM SWD request = `Start,APnDP,RnW,A[2:3],Parity,Stop,Park` (8 bits), ACK 3 bits (`OK=001`, `WAIT=010`, `FAULT=100`) then 32 data bits + parity; Cortex-M debug registers `DHCSR 0xE000EDF0`, `DCRSR 0xE000EDF4`, `DCRDR 0xE000EDF8`. |
 
-## 5.2 `std/graphics-flow` and `std/graphs` rows 14-19
+## 5.2 `std/graphics-flow` and `std/graphs` rows 14-18
 | Row | Facts |
 | :-: | :--- |
 | 14 graphics | Alpha blend `out = src*a + dst*(255-a)` with `vpmulhuw`/`vpmaddubsw` (x86) or `umull/umlal` (NEON); rasterization by edge functions (3 multiply-adds per pixel per triangle); GPU path: PTX/SPIR-V/MSL emitted offline or at run time. |
-| 15 flowchart | Sugiyama layering: longest-path layering then crossing minimization (barycenter), coordinates by Brandes-Koepf. |
-| 16 disp | DRM/KMS ioctls on `/dev/dri/card0` (ioctl type `'d' = 0x64`): `DRM_IOCTL_MODE_GETRESOURCES`, `MODE_GETCONNECTOR`, `MODE_CREATE_DUMB`, `MODE_ATOMIC`; page-flip completion arrives as an event readable on the DRM fd (`ASYNC` via epoll/`io_uring`); the scanout fence is the only `SYNC-GATE`. |
-| 17 graph | CSR: `row_ptr[v]..row_ptr[v+1]` into `col_idx`; 32-bit indices up to `2^32` edges, 64-bit beyond; BFS frontier bitmaps with `popcnt`/`tzcnt` (AArch64 `cnt`+`addv`, `rbit`+`clz`). |
-| 18 trees | B+tree nodes sized/aligned to 4 KiB; software prefetch `prefetcht0` / `prfm pldl1keep`; branchless node search `cmov`/`csel` over sorted keys; radix/trie nodes with 256-way tables. |
-| 19 algorithms | Priority queues as 4-ary heaps (cache-friendlier than binary); PageRank = SpMV (see science row 32); gathers `vgatherdpd`/SVE `ld1d` gather (slow on some cores: prefer sorted/blocked access). |
+| 15 disp | DRM/KMS ioctls on `/dev/dri/card0` (ioctl type `'d' = 0x64`): `DRM_IOCTL_MODE_GETRESOURCES`, `MODE_GETCONNECTOR`, `MODE_CREATE_DUMB`, `MODE_ATOMIC`; page-flip completion arrives as an event readable on the DRM fd (`ASYNC` via epoll/`io_uring`); the scanout fence is the only `SYNC-GATE`. |
+| 16 graph | CSR: `row_ptr[v]..row_ptr[v+1]` into `col_idx`; 32-bit indices up to `2^32` edges, 64-bit beyond; BFS frontier bitmaps with `popcnt`/`tzcnt` (AArch64 `cnt`+`addv`, `rbit`+`clz`). |
+| 17 trees | B+tree nodes sized/aligned to 4 KiB; software prefetch `prefetcht0` / `prfm pldl1keep`; branchless node search `cmov`/`csel` over sorted keys; radix/trie nodes with 256-way tables. |
+| 18 algorithms | Priority queues as 4-ary heaps (cache-friendlier than binary); PageRank = SpMV (see science row 32); gathers `vgatherdpd`/SVE `ld1d` gather (slow on some cores: prefer sorted/blocked access). |
 
 ## 6. Verification & Cross-Links
 - **Verification**: Cross-check all `$std::backend` / `$std::dev` / `$std::graphics` / `$std::graph` exports against `vetra-codebase-scaffolding.md` and run headless `$test` suites.

@@ -719,7 +719,7 @@ $fn: "tutte_planar_layout"[V, E](&Graph[V, E] g) -> Result[Layout2D[V], GraphAlg
 $fn: "layout_stress"[V, E](&Graph[V, E] g, &Layout2D[V] layout) -> f64;                                                       # sum w_ij (|x_i - x_j| - d_ij)^2
 ```
 
-- `sugiyama_layout` is the same algorithm family the flowchart renderer uses (see [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md) `LayoutEngine::Auto`, and the dagre/ELK modes it emulates); `FlowchartGraph::to_svg` calls it for DAG-shaped inputs, so graph-library and flowchart-library layouts agree coordinate-for-coordinate when the same `AlgoCtx.seed` and separations are used.
+- `sugiyama_layout` is the same algorithm family the flowchart renderer uses (see [`std-flowchart-library.md`](../core/std-flowchart-library.md) `LayoutEngine::Auto`, and the dagre/ELK modes it emulates); `FlowchartGraph::to_svg` calls it for DAG-shaped inputs, so graph-library and flowchart-library layouts agree coordinate-for-coordinate when the same `AlgoCtx.seed` and separations are used.
 - Force-directed layouts require finite weights; a simulation that produces `NaN`/`Inf` (e.g. coincident nodes with zero repulsion distance) is repaired by a deterministic `1e-6` jitter first and raises `ERR_GALGO_LAYOUT_DIVERGED` only if the second attempt also diverges.
 - Output coordinates are normalised to the unit square (`[-1, 1]^2` for `circular`); `Layout2D::stress` and `iterations` report convergence.
 - Rendering of the resulting positions is the job of [`std-graphics-library.md`](../graphics-flow/std-graphics-library.md) / `FlowchartGraph::to_svg`; this module only computes coordinates (`COMPUTE`).
@@ -1020,7 +1020,7 @@ $bench: "bfs_direction_optimizing_rmat26"(iterations: 5, warmup: 1) { black_box(
 ```
 
   Measure `leiden_communities` modularity/sec, `ContractionHierarchies` preprocess + query latency (`us`), `brandes_betweenness_centrality` multi-core scaling, BFS GTEPS on RMAT-26, `delta_stepping` vs Dijkstra scaling.
-- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-trees-containers-library.md`](std-trees-containers-library.md), [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md), [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md) (Sugiyama layout, dominators/SCC used by `$flowchart` validation), [`std-graphics-library.md`](../graphics-flow/std-graphics-library.md), [`std-linalg-vectors-matrices-library.md`](../math/std-linalg-vectors-matrices-library.md).
+- **Cross-links**: [`std-graph-tree-library.md`](std-graph-tree-library.md), [`std-trees-containers-library.md`](std-trees-containers-library.md), [`std-errors-and-exceptions-library.md`](../core/std-errors-and-exceptions-library.md), [`std-flowchart-library.md`](../core/std-flowchart-library.md) (Sugiyama layout, dominators/SCC used by `$flowchart` validation), [`std-graphics-library.md`](../graphics-flow/std-graphics-library.md), [`std-linalg-vectors-matrices-library.md`](../math/std-linalg-vectors-matrices-library.md).
 
 > **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `GraphAlgoError` -> `@error_band("E8130..E8159")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
 

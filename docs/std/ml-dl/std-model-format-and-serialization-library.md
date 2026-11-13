@@ -73,7 +73,7 @@ Every Vetra native artifact begins at byte `0x00` with a fixed, little-endian, 6
 - **Data Storage**: Either low-rank factor pairs `(lora_A, lora_B)` per target layer or sparse CSR `(row_idx, col_idx, delta_val)` slabs. Verified against `base_origin_sha256` on `apply_vtd`.
 
 ## 2.7 `.vpl` — Vetra Pipeline Archive (`$pl`, `$ppl`, & Complex `$flowchart`-Built Pipelines)
-- **Purpose**: Saves, loads, transfers, and executes `$pl` and `$ppl` (`$parampipeline`) containers — including complex multi-branch/looping/guarded pipelines compiled from [`$std::flowchart`](../graphics-flow/std-flowchart-library.md).
+- **Purpose**: Saves, loads, transfers, and executes `$pl` and `$ppl` (`$parampipeline`) containers — including complex multi-branch/looping/guarded pipelines compiled from [`$std::flowchart`](../core/std-flowchart-library.md).
 - **Metadata Section (`VplMetadata`)**:
   - `pipeline_name` (`string`), `pipeline_kind` (`$pl` vs `$ppl`), `flowchart_mode` (`DisplayOnly`, `ExecutablePl`, `ParamPipeline`), `rcu_epoch` (`uint64`), `tc_qos_weights` (`p0`, `p1`, `p2`), `parallelism_mode` (`SIME` | `MIME`), `in_chan_schemas` & `out_chan_schemas`.
 - **Data Storage**:
@@ -626,6 +626,6 @@ $test: "model_format_roundtrip_detects_bitflip" {
 - **Endianness matrix**: generate on little-endian, load on a big-endian QEMU target; `is_zero_copy` must be `false` and values equal.
 - **Determinism**: `save_vts` twice with `embed_time <- false`, `aead <- None` => identical bytes; with `compress <- Zstd` identical bytes for identical `zstd_level`.
 
-- **Cross-links**: [`std-quantization-compression-library.md`](std-quantization-compression-library.md) (packed slabs), [`std-dl-library.md`](std-dl-library.md) (`$param`/`$pbuf`/`$preg`), [`std-flowchart-library.md`](../graphics-flow/std-flowchart-library.md) (`.vpl`).
+- **Cross-links**: [`std-quantization-compression-library.md`](std-quantization-compression-library.md) (packed slabs), [`std-dl-library.md`](std-dl-library.md) (`$param`/`$pbuf`/`$preg`), [`std-flowchart-library.md`](../core/std-flowchart-library.md) (`.vpl`).
 
 > **Convention (`GAP-ML-03`)**: `$test` assertion helpers (`assert_eq`, `assert_ne`, `assert_true`, `assert_false`, `$fail`) and `$match` test-arm semantics are normatively specified in [`testing-and-benchmarking.md`](../../engines/testing-and-benchmarking.md).

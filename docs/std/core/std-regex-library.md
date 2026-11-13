@@ -3,6 +3,7 @@
 - **NOTE**: This specification defines the complete Standard Regular Expression & Systems Grep Library (`$std::regex`, aliased as `$std::re`). Built on top of the Divergent Greedy Parallel, Pipelined & Recurrent-Cached Automata Engine ([`regex-parser-engine.md`](../../engines/regex-parser-engine.md)), it unifies the capabilities of Python `re`, Java `java.util.regex`, Rust `regex`, RE2, PCRE2, C++ `<regex>`, Go `regexp`, and Linux systems utilities (`grep`, `vgrep`, `igrep`, `ripgrep`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
+- **NOTE (rule book)**: the pattern language, match semantics, limits, engine invariants and state-machine rules that this library relies on are normative in [`../../others/regex-rules.md`](../../others/regex-rules.md) (rule ids `RGX-<AREA>-<nn>`; chapter 16 below maps them to the chapters of this document). Where the two disagree the rule book governs.
 - **NOTE (round 2)**: the **default engine is linear-time** (no backreferences, no look-around): matching is `O(m * n)` worst case for pattern size `m` and input size `n` with no catastrophic backtracking. Features that are not regular (backreferences, look-around, atomic groups, possessive quantifiers) are available only through the opt-in **bounded backtracking engine** (`Engine::Backtrack`, section 12.2), which carries an explicit step budget; the earlier wording that promised `O(n)` for patterns with backreferences/look-around was incorrect and is replaced throughout. Patterns are written as raw strings (`r"..."`, [`strings-and-encoding.md`](../../conventions/strings-and-encoding.md) section 4.2). Errors are the typed `$enum` `RegexError` (section 15.2).
 
 ## Table of contents
@@ -22,6 +23,7 @@
 13. Export declarations (`$export`)
 14. Practical implementation & ingestion examples
 15. Extended API reference: ReDoS immunity, errors, safety & parity
+16. Rule book alignment (`regex-rules.md`)
 
 ---
 
@@ -57,8 +59,9 @@ Syntax is the Rust `regex`/RE2 dialect extended with the Perl/PCRE constructs th
 | `abc`, `\.` | literal bytes/scalars; `\` escapes any ASCII punctuation | L |
 | `.` | any scalar except `\n` (any scalar with `DotAll`) | L |
 | `\d \D \w \W \s \S` | Unicode digit (`Nd`) / word (`Alphabetic + M + Nd + Pc + Join_Control`) / `White_Space`; ASCII-only with `AsciiOnly` | L |
+| `\N` | any scalar except `\n`, independent of `DotAll` | L |
 | `\h \H \v \V \R` | horizontal space / vertical space / any line break (`\r\n`, `\n`, `\x0B`, `\x0C`, `\r`, `\x85`, ` `, ` `) | L |
-| `\x41 \x{1F600} A \U0001F600 \n \r \t \f \a \0` | scalar escapes (`\x{...}` up to `10FFFF`; a surrogate is `ERR_RE_PATTERN_SYNTAX_ERROR`) | L |
+| `\x41 \x{1F600} \U{1F600} \n \r \t \f \a \0` | scalar escapes (`\x{...}` and `\U{...}` take 1 to 6 hex digits up to `10FFFF`; a surrogate or a larger value is `ERR_RE_PATTERN_SYNTAX_ERROR`; `\uXXXX` and `\UXXXXXXXX` do not exist, `\u` is the unsigned specifier; escape rules RGX-ESC-09, RGX-ESC-12) | L |
 | `[abc] [^abc] [a-z]` | character classes; `-` literal at either end; `]` first is literal | L |
 | `[[:alpha:]] [[:^digit:]]` | POSIX classes (`alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit`) | L |
 | `\p{L} \p{Lu} \p{Greek} \p{scx=Latn} \p{Script=Han} \pN \P{Nd}` | Unicode general category / script / script-extension / binary property (`Alphabetic`, `Emoji`, `White_Space`, ...); unknown name = `ERR_RE_UNKNOWN_UNICODE_PROPERTY` | L |
@@ -93,7 +96,7 @@ Compilation and matching behaviors are governed by the bitflag enumeration `Rege
 ```vetra
 $enum: RegexFlags {
     None             <- 0x0000,
-    IgnoreCase       <- 0x0001,  # 'i' flag: Case-insensitive ASCII and Unicode matching (simple case folding, UnicodeData CaseFolding C+S)
+    IgnoreCase       <- 0x0001,  # 'i' flag: case-insensitive matching (Unicode simple case folding CaseFolding C+S; ASCII folding under AsciiOnly)
     Multiline        <- 0x0002,  # 'm' flag: '^' and '$' anchor to newline boundaries
     DotAll           <- 0x0004,  # 's' flag: '.' matches any character including newline
     Extended         <- 0x0008,  # 'x' flag: Ignore whitespace and allow '#' comments
@@ -108,11 +111,14 @@ $enum: RegexFlags {
     Literal          <- 0x1000,  # pattern text is a plain literal (no metacharacters)
     Backtrack        <- 0x2000,  # force the bounded backtracking engine (enables backrefs/look-around)
     LeftmostLongest  <- 0x4000,  # POSIX semantics: leftmost-longest instead of leftmost-first
-    NoCaptures       <- 0x8000   # skip capture bookkeeping (is_match/find only): 2-5x faster on large inputs
+    NoCaptures       <- 0x8000,  # skip capture bookkeeping (is_match/find only): 2-5x faster on large inputs
+    Bytes            <- 0x10000, # byte mode: haystack is $buf[u8], atoms are bytes where Unicode is off (BytePattern)
+    PosixBasic       <- 0x20000, # POSIX BRE front-end, implies LeftmostLongest
+    PosixExtended    <- 0x40000  # POSIX ERE front-end, implies LeftmostLongest
 }
 ```
 
-`RegexFlags` composition uses the flag-enum operators (`|`, `&`, `contains`) of [`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) section 4.3. Defaults: matching is **byte-offset based over UTF-8**; `\w \d \s \b` and case folding are **ASCII-only unless `Unicode` is set** (the engine's Unicode tables are compiled in only when requested, keeping the DFA small); `Unicode` and `AsciiOnly` together are `ERR_RE_CONFLICTING_FLAGS`, as are `Literal` with `Extended`, and `LeftmostLongest` with `Backtrack`.
+`RegexFlags` composition uses the flag-enum operators (`|`, `&`, `contains`) of [`oop-and-meta-programming.md`](../../conventions/oop-and-meta-programming.md) section 4.3. Defaults: matching is **byte-offset based over UTF-8**; in text mode Unicode semantics are **on by default**: `\w \d \s \b` and case folding use the Unicode definitions, and `AsciiOnly` (or `(?a)`, `(?-u)`) restricts them to ASCII (regex-rules.md RGX-UNI-03; the earlier statement "ASCII-only unless `Unicode` is set" contradicted section 2 of this document and the engine, and is withdrawn); `Unicode` is the explicit spelling of the default; `Unicode` and `AsciiOnly` together are `ERR_RE_CONFLICTING_FLAGS`, as are `Literal` with `Extended`, `LeftmostLongest` with `Backtrack`, and `PosixBasic` with `PosixExtended`. `Bytes`, `PosixBasic` and `PosixExtended` are the engine-level flags of the same enum (regex-rules.md RGX-FLG-01, RGX-GRM-14).
 
 ```vetra
 $enum: Engine : u8 {
@@ -280,8 +286,8 @@ $class: "Pattern" {
 
 Semantics:
 
-- `search`, `find`, `finditer`, `findall`, `split`, `sub` report **non-overlapping** matches left to right; after an empty match the next search starts one UTF-8 scalar later and an empty match adjacent to the previous match end is skipped (Python >= 3.7 / Rust semantics: `"abc"` with `x*` has matches at `0,1,2,3`, and `sub("-", "abc", 0)` with `x*` yields `"-a-b-c-"`).
-- `fullmatch` equals `search` of `\A(?:pattern)\z`; `match_prefix` equals `\A(?:pattern)` (but is implemented as an anchored DFA run, not by rewriting).
+- `search`, `find`, `finditer`, `findall`, `split`, `sub` report **non-overlapping** matches left to right; after an empty match the next search starts one UTF-8 scalar later and an empty match adjacent to the previous match end is skipped (the Rust/RE2/Go rule of regex-rules.md RGX-SEM-07: `"abc"` with `x*` has matches at `0,1,2,3`, `sub("-", "abc", 0)` yields `"-a-b-c-"`, and `"abxd"` with `x*` yields `-a-b-d-`). Python >= 3.7, Java, Perl and PCRE do the opposite and *report* the empty match adjacent to the previous one (`re.sub("x*", "-", "abxd")` is `-a-b--d-`).
+- `fullmatch` equals `search` of `\A(?:pattern)\z` (it succeeds iff **some** parse spans the whole text, so `a|ab` fully matches `"ab"` although `search` returns `"a"`, RGX-SEM-04); `match_prefix` equals `\A(?:pattern)` (but is implemented as an anchored DFA run, not by rewriting).
 - `find_at(text, p)` requires `p` on a UTF-8 boundary (`ERR_RE_INVALID_UTF8_INPUT` in `debug`, the next boundary in `release`).
 - `shortest_match` runs the DFA forward only: it returns *an* end offset without resolving the leftmost-first match start, so it is the cheapest "is there a match and roughly where" probe.
 - `to_bytes`/`from_bytes` serialise the *program* (not the lazy-DFA cache) with the library version and a CRC-32C; loading a blob built by a different layout version is `ERR_RE_PATTERN_SYNTAX_ERROR` with message `"incompatible compiled form"` (callers recompile).
@@ -313,7 +319,7 @@ Implemented as one multi-pattern DFA (shared prefix literals through Aho-Corasic
 
 ```vetra
 $test: "sub_template_named_and_numbered" {
-    $var: Pattern p <- Pattern.must_compile(r"(?P[y]\d{4})-(?P[m]\d{2})-(?P[d]\d{2})", RegexFlags::None);
+    $var: Pattern p <- Pattern.must_compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})", RegexFlags::None);
     assert_eq(p.sub("${d}/${m}/${y}", "due 2026-11-13!", 0).unwrap(), "due 13/11/2026!");
     assert_eq(p.sub("$1$1", "2026-11-13", 0).unwrap(), "20262026");
     assert_eq(p.sub("${missing}", "2026-11-13", 0), Err(RegexError::ERR_RE_INVALID_CAPTURE_GROUP));
@@ -356,7 +362,7 @@ $class: "StreamMatcher" {
 }
 ```
 
-`StreamMatcher` keeps a tail window of `max(max_lookbehind, longest-possible-prefix)` bytes (the lazy-DFA state is also retained, so no re-scan is needed for DFA-only patterns): memory is `O(window)`, independent of stream length. A pattern whose matches can be unbounded (`.*`) is reported only when it ends before `max_match_len`; beyond that the match is cut at `max_match_len` and reported as a span ending there (documented limit, see section 15.1). `MatchIterator` over an in-memory `string` is zero-copy: `Match.matched_text` is a borrowed view only when the caller opts into `finditer_views` (default `Match` owns copies).
+`StreamMatcher` keeps a carry window of `max(max_lookbehind, required_lookbehind, 4, span of the earliest live thread)` bytes (RGX-ASY-09; a `max_lookbehind` below the program's requirement is raised, not an error) (the lazy-DFA state is also retained, so no re-scan is needed for DFA-only patterns): memory is `O(window)`, independent of stream length. A pattern whose matches can be unbounded (`.*`) is reported only when it ends before `max_match_len`; beyond that the match is cut at `max_match_len` and reported as a span ending there (documented limit, see section 15.1). `MatchIterator` over an in-memory `string` is zero-copy: `Match.matched_text` is a borrowed view only when the caller opts into `finditer_views` (default `Match` owns copies).
 
 ---
 
@@ -566,6 +572,17 @@ $stmac: ($name <- "regex_search_lifecycle_fsm"; $model <- "regular-expressions")
     $transition: ($from <- &$state_search_pipelined_scanning, $to <- &$state_search_fault, $guard <- (io_error == true)) {
         $current_state <- &$state_search_fault;
     }
+
+    # Added by regex-rules.md RGX-FSM-20 (F09..F11): no call may stall
+    $transition: ($from <- &$state_search_compiling, $to <- &$state_search_fault, $guard <- (compile_error == true)) {
+        $current_state <- &$state_search_fault;
+    }
+    $transition: ($from <- &$state_search_pipelined_scanning, $to <- &$state_search_completed, $guard <- (scan_finished == true)) {
+        $current_state <- &$state_search_completed;
+    }
+    $transition: ($from <- &$state_search_match_extracting, $to <- &$state_search_pipelined_scanning, $guard <- (more_matches == true)) {
+        $current_state <- &$state_search_pipelined_scanning;
+    }
 }
 ```
 
@@ -580,7 +597,7 @@ Literal optimisations chosen at compile time (the first applicable one wins):
 | Whole-pattern literal | pattern is one literal (`Literal` flag or no metacharacters) | `memmem`: Two-Way + SIMD first/last-byte filter (`vpcmpeqb` on rare-byte pair) |
 | Literal alternation | `foo\|bar\|baz` (<= 64 literals) | Teddy-style SIMD multi-literal (PSHUFB fingerprint) / NEON `tbl`; > 64: Aho-Corasick |
 | Prefix literal | pattern starts with a literal of >= 2 bytes (`literal_prefix`) | memchr/memmem to candidate start, then DFA anchored at the candidate |
-| Required inner literal | a literal that every match contains (`\d+foo\d+`) | find literal, run reverse-DFA to the match start, forward-DFA to the end |
+| Required inner literal | a literal that every match contains (`\d+foo\d+`) | absence test, and skip-ahead to `q - W` when the part before the literal has finite maximal length `W` (RGX-PRE-08: a reverse DFA is **not** run from the literal, that is unsound for leftmost-first); the match start is recovered by the reverse DFA from the known end (RGX-DFA-18) |
 | Anchored | starts with `\A` or `^` without `Multiline` | single DFA run at offset 0 |
 | None | otherwise | lazy-DFA scan from every position (bounded per byte by DFA transition) |
 
@@ -601,7 +618,7 @@ ISA selection is a runtime dispatch on CPUID/HWCAP (x86-64: AVX-512BW > AVX2 > S
 
 | Operation | Primary engine | Fallback | Complexity |
 | :--- | :--- | :--- | :--- |
-| `is_match`, `find`, `shortest_match` | literal fast path, else lazy DFA (forward, plus reverse DFA to recover the start of `find`) | PikeVM if the DFA cache thrashes (> 1 clear per 10 KiB) | `O(n)` time after warm-up, `O(m)` states built lazily |
+| `is_match`, `find`, `shortest_match` | literal fast path, else lazy DFA (forward, plus reverse DFA to recover the start of `find`) | PikeVM if the DFA cache thrashes (at least 3 clears and fewer than 10 bytes consumed per state built, RGX-DFA-17) | `O(n)` time after warm-up, `O(m)` states built lazily |
 | `search` / `captures` | DFA to find `[start, end)`, then one-pass (if the pattern is one-pass) or PikeVM / bounded backtracker restricted to that span | PikeVM | `O(m * (end - start))` for the capture phase |
 | patterns with backreferences / look-around / atomic / possessive | `Backtrack` (explicit opt-in) | none: step budget exhaustion is an error | exponential worst case, **bounded** by `backtrack_steps` |
 | `PatternSet` | multi-pattern DFA | per-pattern PikeVM | `O(n)` |
@@ -613,7 +630,7 @@ ISA selection is a runtime dispatch on CPUID/HWCAP (x86-64: AVX-512BW > AVX2 > S
 ## 12.3 Match semantics
 
 - **Leftmost-first** (default, Perl/Python/Java/Rust): among matches starting at the leftmost position, the alternation/quantifier priority order decides (`a|ab` on `"ab"` matches `"a"`). **Leftmost-longest** (`LeftmostLongest`, POSIX/RE2 `longest_match`): `a|ab` matches `"ab"`; greedy/lazy distinctions vanish.
-- **Case folding**: simple case folding (Unicode `CaseFolding.txt` statuses C and S) with `IgnoreCase | Unicode`; full folding (`ß` <-> `ss`) is **not** applied (as Rust/RE2). ASCII-only folding without `Unicode`. Turkish dotless/dotted `i` are not special-cased (no locale).
+- **Case folding**: simple case folding (Unicode `CaseFolding.txt` statuses C and S) with `IgnoreCase` (`Unicode` is the default and may be spelled out); full folding (`ß` <-> `ss`) is **not** applied (as Rust/RE2). ASCII-only folding under `AsciiOnly` (RGX-FLG-02, RGX-FLG-03). Turkish dotless/dotted `i` are not special-cased (no locale).
 - **Unicode version**: tables follow the version pinned by the toolchain (Unicode 16 at the time of this spec); `\p{...}` names are case/underscore-insensitive and accept aliases (`Lu`, `Uppercase_Letter`).
 - **Newlines**: `\n` is the only line terminator for `^ $ .` unless `CrLf`; `$` (non-multiline) matches only at the end of text (unlike Python/Perl `$`, which also matches before a final `\n`; use `\Z`).
 - **Boundaries**: results always begin and end on UTF-8 scalar boundaries in `string` mode.
@@ -709,7 +726,7 @@ at $env:$path::$default <- "std.regex" get { "Pattern", "RegexFlags" }
 $fn:"process_log_entry"(string log_line) -> string {
     # Named group regex pattern
     $var: Pattern pat <- Pattern.must_compile(
-        r"(?P[date]\d{4}-\d{2}-\d{2})\s+(?P[level][A-Z]+)\s+(?P[msg].*)",
+        r"(?P<date>\d{4}-\d{2}-\d{2})\s+(?P<level>[A-Z]+)\s+(?P<msg>.*)",
         RegexFlags::None
     );
 
@@ -857,10 +874,10 @@ $impl: RegexError {
 | Legacy ordinal | Variant | Trigger |
 | :--- | :--- | :--- |
 | `ERR_RE_001` | `ERR_RE_PATTERN_SYNTAX_ERROR` | Unmatched `(`, `[`, invalid quantifier `{5,2}`, trailing `\`, incompatible compiled blob |
-| `ERR_RE_002` | `ERR_RE_CONFLICTING_FLAGS` | `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `Backtrack` |
-| `ERR_RE_003` | `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` | Compiled D-FSA exceeded `comemsz` memory budget while the pattern also forbids the PikeVM fallback (`Engine::Dfa`) |
+| `ERR_RE_002` | `ERR_RE_CONFLICTING_FLAGS` | `AsciiOnly` with `Unicode`; `Literal` with `Extended`; `LeftmostLongest` with `Backtrack`; `PosixBasic` with `PosixExtended`; `(?au)` in one inline directive |
+| `ERR_RE_003` | `ERR_RE_DFA_STATE_LIMIT_EXCEEDED` | the lazy-DFA cache exceeded `dfa_size_limit` while the caller forbids the PikeVM fallback (`Engine::Dfa`); `comemsz` bounds only the memo cache |
 | `ERR_RE_004` | `ERR_RE_INVALID_CAPTURE_GROUP` | Unknown group index or `(?P<name>)` reference in `sub` replacement |
-| `ERR_RE_005` | `ERR_RE_BACKREF_DEPTH_EXCEEDED` | Backreference/lookaround recursion exceeded `backtrack_depth` (`recmemdep`) limit |
+| `ERR_RE_005` | `ERR_RE_BACKREF_DEPTH_EXCEEDED` | Backreference/lookaround recursion exceeded the `backtrack_depth` limit |
 | `ERR_RE_006` | `ERR_RE_INVALID_UTF8_INPUT` | Non-UTF-8 byte sequence passed to string regex matcher; `find_at` offset inside a scalar; non-UTF-8 pattern |
 | `ERR_RE_007` | `ERR_RE_QUANTIFIER_OVERFLOW` | Repetition count `{n,m}` exceeds `max_repeat` (default 1000) or `u32::MAX` |
 | `ERR_RE_008` | `ERR_RE_GREP_FILE_OR_MMAP_ERROR` | `GrepEngine.search_file` / `search_directory` encountered OS I/O error (including `SIGBUS` on a truncated mapping) |
@@ -905,7 +922,7 @@ Slot `E14219` is reserved. The ordinals are names only (error document section 8
 
 - **ReDoS adversarial test**: match `Pattern.compile("(a+)+b", ...)` against `"a" * 100_000 + "c"` and assert completion in `< 5 ms`; same for `(x+x+)+y`, `(a|aa)+$`, `(.*a){20}`.
 - **Differential testing**: every pattern x input pair of the corpus (RE2 `search_test`, Rust `regex` suite, PCRE2 testinput1 subset) is run through DFA, PikeVM, one-pass and backtracker; spans and captures must be identical; SIMD vs scalar literal scanners must agree on random inputs with planted matches at every alignment 0..63.
-- **Property tests**: `sub_literal(p, r, t)` equals `join(r, split(p, t))`; `findall` spans are strictly increasing and non-overlapping; `fullmatch(x)` implies `search(x).span == (0, len)`.
+- **Property tests**: `sub_literal(p, r, t)` equals `join(r, split(p, t))`; `findall` spans are strictly increasing and non-overlapping; `fullmatch(x)` implies `search(x).start == 0` (and, under `LeftmostLongest`, `search(x).span == (0, len)`; under leftmost-first it need not: `a|ab` over `"ab"`).
 - **Throughput benchmark**: measure `GrepEngine.search_file` on a 1 GiB log file with `MemoryMapped` flag vs `ripgrep` and report GB/s plus the cache-warm and cold variants.
 - **Fuzzing**: `vetra fuzz` on `Pattern.compile_with` (arbitrary bytes as patterns, tiny limits) must never crash or exceed `size_limit` memory; every error carries an in-range `offset`.
 
@@ -930,3 +947,35 @@ $bench: "pattern_is_match_1mb_literal_prefix"(iterations: 200, warmup: 10) {
     black_box(p.is_match(hay));
 }
 ```
+
+---
+
+# 16. RULE BOOK ALIGNMENT (`regex-rules.md`)
+
+| Chapter of this document | Governing rules in [`regex-rules.md`](../../others/regex-rules.md) |
+| :-- | :-- |
+| 2 pattern syntax | grammar RGX-GRM-01..14; construct status table (FSA / BT / NS) RGX-SUP-01..12; lexing RGX-LEX-01..15; escapes RGX-ESC-01..13 |
+| 3 flags, options, engines | RGX-FLG-01..10, RGX-UNI-03, RGX-LIM-12 (one knob set with the engine's `RegexLimits`) |
+| 4 captures, match objects | RGX-CAP-01..10 |
+| 5 `Pattern`, templates | RGX-SEM-04, RGX-SEM-07..09 (iteration, split, sub), RGX-LIM-11 (`to_bytes` layout), RGX-ESC-08 (`escape`) |
+| 6 streaming | RGX-FSM-12..17, RGX-ASY-08..11 |
+| 7 grep | RGX-ASY-17 (ordering), semantics of each line = rule book |
+| 10 `regex_search_lifecycle_fsm` | RGX-FSM-20 (transitions F01..F11) |
+| 11 literal prefixes and pipelines | RGX-PRE-01..10 |
+| 12 engines, semantics, limits | RGX-LAD-*, RGX-DFA-*, RGX-BKT-*, RGX-SEM-*, RGX-UNI-*, RGX-LIM-* |
+| 15 errors | Section 1.4 and RGX-GEN-07, RGX-GEN-08 (ordering and offsets) |
+
+Execution classes of this library (COMPUTE for in-memory calls, ASYNC for storage and stream calls, no gate owned by the library) are RGX-ASY-01 and RGX-ASY-02.
+
+Corrections made to this document by the rule book:
+
+1. `\w \d \s \b` and case folding are Unicode by default; `AsciiOnly` restricts (section 3 said the opposite; sections 2 and 12.3 and the engine already said Unicode by default);
+2. one `RegexFlags` enum shared with the engine, with the engine-level flags `Bytes`, `PosixBasic`, `PosixExtended` added (the engine's `UPPER_SNAKE` copy was removed);
+3. the empty-match adjacency rule is the Rust/RE2/Go rule and Python >= 3.7 differs (section 5 attributed it to Python);
+4. the scalar escapes are `\U{h..h}` / `\x{h..h}` (a stray `\U0001F600` form was listed);
+5. the named-group examples were corrupted to `(?P[name]...)` and are `(?P<name>...)` again (RGX-GRM-12);
+6. the DFA thrash rule (at least 3 clears and fewer than 10 bytes per state built) replaces "1 clear per 10 KiB"; `ERR_RE_003` refers to `dfa_size_limit`, not `comemsz`; `ERR_RE_005` to `backtrack_depth`, not `recmemdep`;
+7. the "required inner literal" strategy is a skip-ahead and absence test, not a reverse scan from the literal (RGX-PRE-08);
+8. the property "`fullmatch(x)` implies `search(x).span == (0, len)`" holds only under `LeftmostLongest`;
+9. `regex_search_lifecycle_fsm` gained compile-failure, no-match-completion and next-match transitions;
+10. the stream carry window is derived from the program (RGX-ASY-09).

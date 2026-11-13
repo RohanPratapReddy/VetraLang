@@ -8,11 +8,11 @@
   - ARM64 / AArch64 RISC Architecture: [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md)
   - GPU Architectures (NVIDIA PTX, AMD CDNA/RDNA, Intel Xe): [`vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](vetra-bootstrap-arch-gpu-ptx-cdna-xe.md)
   - Google TPU & Heterogeneous SoC Architectures: [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md)
-- **NOTE**: Exhaustive 1-to-1 Bootstrap Conversion Tables for **every specification document outside `docs/vetra/`** (181 documents in the current tree; the count is *computed*, not hand-maintained - see Section 20 for the recomputation command). `docs/adv-math-calc/` (owner-managed, locked) is **provisionally mapped only (not part of the 192)**:
-  - `std/core` (32) & `std/file` (12): [`vetra-bootstrap-tables-std-core-file.md`](vetra-bootstrap-tables-std-core-file.md)
+- **NOTE**: Exhaustive 1-to-1 Bootstrap Conversion Tables for **every specification document outside `docs/vetra/`** (181 classic documents in the current tree, plus 11 in `docs/vetra/` and 2 rule books in `docs/others/` = 194; the count is *computed*, not hand-maintained - see Section 20 for the recomputation command). `docs/adv-math-calc/` (owner-managed, locked) is **provisionally mapped only (not part of the 194)**:
+  - `std/core` (33) & `std/file` (12): [`vetra-bootstrap-tables-std-core-file.md`](vetra-bootstrap-tables-std-core-file.md)
   - `std/math` (17) & `std/ml-dl` (15): [`vetra-bootstrap-tables-std-math-mldl.md`](vetra-bootstrap-tables-std-math-mldl.md)
   - `std/systems` (9), `net` (4), `db` (5), `crypto` (9), `science` (7): [`vetra-bootstrap-tables-std-sys-net-db-sci.md`](vetra-bootstrap-tables-std-sys-net-db-sci.md)
-  - `std/backend` (6), `devtools` (7), `graphics_flow` (3), `graphs` (3): [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md)
+  - `std/backend` (6), `devtools` (7), `graphics_flow` (2), `graphs` (3): [`vetra-bootstrap-tables-std-backend-dev-graph.md`](vetra-bootstrap-tables-std-backend-dev-graph.md)
   - `cli` (3), `conventions` (17), `engines` (16), `non-std` (16): [`vetra-bootstrap-tables-cli-conv-eng-nonstd.md`](vetra-bootstrap-tables-cli-conv-eng-nonstd.md)
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx__`) is **strictly forbidden** in `Vetra-0`, `$fn`, `$cls`, `$struct`, `$trait`, `$stmac`, `$export`, and normal expressions (`E0801`–`E0810`).
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*` (`E4001`).
@@ -367,7 +367,7 @@ Every engine in `docs/engines/` maps across bootstrap availability, `Vetra-0` se
 
 ---
 
-# 11. EXHAUSTIVE CORE STANDARD LIBRARY CONVERSION TABLE (ALL 32 `docs/std/core/*.md`)
+# 11. EXHAUSTIVE CORE STANDARD LIBRARY CONVERSION TABLE (ALL 33 `docs/std/core/*.md`)
 
 Every library in `docs/std/core/` maps from its pre-bootstrap `Vetra-0` seed equivalent (for `stage1_boot.vtra`) to its Stage-1+ `$default` self-hosted package:
 
@@ -405,6 +405,7 @@ Every library in `docs/std/core/` maps from its pre-bootstrap `Vetra-0` seed equ
 | **30** | [`std-sync-library.md`](../std/core/std-sync-library.md) (`$std::sync`) | Single-threaded (no-op synchronization) | `Mutex`, `RwLock`, `Semaphore`, `CondVar`, `Once`, EBR RCU | Tier 2 (Stage 2) |
 | **31** | [`std-time-library.md`](../std/core/std-time-library.md) (`$std::time`) | **Zero timestamps in Stage-1/2/3** (`Stage 2 == Stage 3` determinism!) | Monotonic `Instant`, `Duration`, `SystemTime`, `$tc` timers | Tier 2 (Stage 2) |
 | **32** | [`std-utilities-library.md`](../std/core/std-utilities-library.md) (`$std::utilities`) | Explicit `int64` min/max/clamp/swap `$fn` helpers | `Option`, `Result`, `Pair`, `Any`, `ScopeGuard`, bit-twiddling | Tier 1 (Stage 1) |
+| **33** | [`std-flowchart-library.md`](../std/core/std-flowchart-library.md) (`$std::flowchart`) | Manual `$if`/`$else` control flow | Executable flowchart AST, node layout, Mermaid exporter (core package set; rules in [`../others/flowchart-rules.md`](../others/flowchart-rules.md)) | Stage 2 |
 
 ---
 
@@ -925,15 +926,17 @@ The shortest honest root is a *program that turns annotated hexadecimal text int
 The conversion tables in this folder must cover **every** specification document outside `docs/vetra/`, and `docs/adv-math-calc/` is excluded on purpose. The counts are *derived*, never maintained by hand:
 
 ```text
-# specification documents mapped by the tables (everything except docs/vetra/ and the locked adv-math-calc/):
-find docs -name '*.md' -not -path 'docs/adv-math-calc/*' -not -path 'docs/vetra/*' | wc -l          # 181 in the current tree
+# specification documents mapped by the tables (everything except docs/vetra/, docs/others/ and the locked adv-math-calc/):
+find docs -name '*.md' -not -path 'docs/adv-math-calc/*' -not -path 'docs/vetra/*' -not -path 'docs/others/*' | wc -l          # 181 in the current tree
 # vetra documents (excluding targets.md): bootstrap, arch, tables, scaffolding
 find docs/vetra -name '*.md' -not -name targets.md | wc -l                                            # 11
-# total spec set outside the locked folder, excluding targets.md
-find docs -name '*.md' -not -path 'docs/adv-math-calc/*' -not -path 'docs/vetra/targets.md' | wc -l   # 192
+# docs/others rule books (regex-rules.md, flowchart-rules.md)
+find docs/others -name '*.md' | wc -l                                                                 # 2
+# total = classic + docs/vetra + docs/others, excluding targets.md and the locked folder
+find docs -name '*.md' -not -path 'docs/adv-math-calc/*' -not -path 'docs/vetra/targets.md' | wc -l   # 194
 # every mapped spec's file name must appear in at least one vetra-bootstrap-tables-*.md (or Sections 9-11 above)
 ```
 
-Per-folder counts in the current tree: `cli` 3, `conventions` 17, `engines` 16, `non-std` 16 (`net` 2, `sys` 6, `virt` 8), `std/core` 32, `std/file` 12, `std/math` 17, `std/ml-dl` 15, `std/systems` 9, `std/net` 4, `std/db` 5, `std/crypto` 9, `std/science` 7, `std/backend` 6, `std/devtools` 7, `std/graphics-flow` 3, `std/graphs` 3 (sum 181). The tables files state their own subset sizes; CI recomputes all of these and fails when a spec document has no table row or a table row points at a missing document.
+Per-folder counts in the current tree: `cli` 3, `conventions` 17, `engines` 16, `non-std` 16 (`net` 2, `sys` 6, `virt` 8), `std/core` 33, `std/file` 12, `std/math` 17, `std/ml-dl` 15, `std/systems` 9, `std/net` 4, `std/db` 5, `std/crypto` 9, `std/science` 7, `std/backend` 6, `std/devtools` 7, `std/graphics-flow` 2, `std/graphs` 3 (sum 181), plus `others` 2 and `vetra` 11 (total 194 = 181 + 11 + 2). The tables files state their own subset sizes; CI recomputes all of these and fails when a spec document has no table row or a table row points at a missing document.
 
-> **Not yet mapped (intentional)**: `docs/adv-math-calc/` (46 files: owner-authored catalogs and `*-tree-container.md` specs) is owner-managed and locked; it is **not included in the 192 counted specs**. Provisional line: docs/adv-math-calc (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table (`vetra-bootstrap-tables-std-math-mldl.md`) Section 3, NOT included in the 192. When it is unlocked it is finalised like `std/math` (Stage 2+, `$std::tree::*` frozen rule trees lowered by the tensor/math engines).
+> **Not yet mapped (intentional)**: `docs/adv-math-calc/` (46 files: owner-authored catalogs and `*-tree-container.md` specs) is owner-managed and locked; it is **not included in the 194 counted specs**. Provisional line: docs/adv-math-calc (owner-managed, locked while another session expands it): 23 tree-container specs + 23 catalogs, mapped provisionally in the math/ml-dl table (`vetra-bootstrap-tables-std-math-mldl.md`) Section 3, NOT included in the 194. When it is unlocked it is finalised like `std/math` (Stage 2+, `$std::tree::*` frozen rule trees lowered by the tensor/math engines).

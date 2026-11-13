@@ -1,6 +1,8 @@
 # STANDARD FLOWCHART PROGRAMMING, MERMAID PARITY & SWITCHABLE PIPELINE TOPOLOGY LIBRARY ($std::flowchart)
 
 - **NOTE (forward pass and eval mode, R3)**: the forward pass of every model class, layer, transform and `$pl`/`$ppl` stage in this document is the `$fw` special method, invoked as the direct object call `obj(x)` (never `obj.forward(x)`); the evaluation mode switch is `$eval` / `.eval()` (counterpart `train()`). Normative definition: [`std-dl-library.md` Sections 3.2 and 3.3](../ml-dl/std-dl-library.md).
+- **NOTE (package and location)**: the flowchart library (`$std::flowchart`, package `std-flowchart`) is a member of the standard **core** package set: its file lives in `docs/std/core/` (`std/core`) and its namespace is registered like the other core libraries (`$std::hooks`, `$std::routines`, `$std::decorators`) in the `$default` prelude. It is *not* part of the graphics-flow group (`$std::graphics`, `$std::disp`); rendering to pixels stays in `$std::graphics`, while the flowchart renderers (`to_mermaid`, `to_dot`, `to_svg`, `to_json_ir`, `to_ansi_*`) are core.
+- **NOTE (rule book)**: the normative rules for the languages this library parses, the validation it runs, the `$pl` / `$ppl` / `$stmac` lowering it performs, its execution contract, layout/rendering determinism and the conformance corpus are in [`../../others/flowchart-rules.md`](../../others/flowchart-rules.md) (`FLW-*` ids); where this document differs the rule book wins. Corrections made when it was introduced: `DialectMode` gains `SimpleFlow` (FLW-SCP-04); `FlowchartLimits::max_label_bytes` is `65536` like the engine's `ParseOptions` (FLW-LIM-02), not `4096`; `FlowNode.$kind` gains `checkpoint` and `stop_grad` and the IR carries the coarse 13-value `kind` next to it (FLW-KND-01); the limit check runs first in `validate()`, not last (FLW-LIM-01); a decision without `else` is an error for `FullPipeline`/`ParamPipeline` (FLW-VAL-21); `first_ok` means `WaitFirstN(1)` over `Ok` branches (FLW-SYN-06).
 - **NOTE**: This specification defines the complete **Standard Flowchart Library** (`$std::flowchart`), registered natively inside Vetra's **`$default`** standard library prelude (`at $env:$path::$default <- "std.flowchart" get .` or `$import: $std::flowchart;`), backed internally by the [**Flowchart Parser Engine**](../../engines/flowchart-parser-engine.md) (`flowchart-parser-engine.md`). For saving, loading, and transferring compiled `$pl` / `$ppl` / `$flowchart` pipelines (`.vpl`), see [`std-model-format-and-serialization-library.md`](../ml-dl/std-model-format-and-serialization-library.md).
 - **NOTE**: Supports **both** **(1) Simple Everyday & Visual Display Flowcharts** (`$flow_simple`, `quick_flow(...)`, `FlowchartMode::DisplayOnly`, instant terminal `display()` / `to_ansi_box()` / Mermaid / SVG rendering with zero `$pipeline` boilerplate), **(2) Full Executable Complex Flowcharts** acting as the **foundational dependency of the `$pipeline` / `$pl` container**—with **inbuilt conditionals, loops, switches, jumps, and error handling**, while accepting **passed-in language constructs** (containers, structs, classes/objects, functions, multi-scale routines, `$stmac` state machines, `$cl` rule tables, `$tc` governors, `$@` decorators, generics, and `$std::*` / `$std:$file:*` modules)—compiled and stored directly as runnable `$pl` / `$pipeline` containers, AND **(3) Differentiable Parametric Model Flowcharts (`$std::flowchart::parampipeline`, `FlowchartMode::ParamPipeline`)** lowered into runnable **`$ppl` / `$parampipeline`** containers for LLMs, Transformers, Mixture-of-Experts (`MoE`), and Pipeline-Parallel training, automatically **forcing all non-parametric containers inside `$ppl` to `$static`** (`ERR_PPL_NON_STATIC_CONTAINER`) so no gradients are ever cut off.
 - **NOTE**: Includes **100% Mermaid Flowchart parity** (all classic shapes, all v11 `@{ shape: ... }` shapes, links, subgraphs, `&` chains, styling, click handlers, markdown strings, `dagre`/`elk` configs) via isolated `$mermaid` / `.mmd` ingestion, PLUS **strictly collision-free native inline flowchart operators** (`->>`, `-.->>`, `=>>`, `~..~`, `<<->>`, `o::o`, `x::x`, `<<-`, `++>>`, `>>++`, `-:[label]->>`, `-?[guard]->>`, `-@[switch:variant]->>`, `-!>[Handler]->>`) that never collide with existing assignment (`->`, `-->`, `<-`), pointer (`<==>`), pipe (`|>`, `||>`), bitwise (`&`, `|`), prefix diff (`---`), spawn (`~>`), mutation (`@`), or modulo (`%`) syntax.
@@ -531,7 +533,7 @@ $enum: FlowShape {
 
 $enum: LinkKind { Standard, Thick, Dotted, Invisible, Open, EventCircle, FaultCross, ErrorDetour, LoopBackEdge }
 $enum: ArrowHead { None, Arrow, OpenCircle, Cross, ReverseArrow }
-$enum: DialectMode { MermaidStrict, NativeCollisionFree, Hybrid }
+$enum: DialectMode { SimpleFlow, MermaidStrict, NativeCollisionFree, Hybrid }
 
 $enum: SwitchTrigger {
     ComptimeFeatureFlag, PerPacketPredicate, DecisionTableCl,
@@ -557,7 +559,7 @@ $struct: FlowNode {
     $id: str;
     $label: str;
     $shape: FlowShape;
-    $kind: str;                 # "exec" | "if" | "match" | "for" | "while" | "loop" | "par_for" | "switch" | "label" | "jump" | "subflow" | "gate" | "scatter" | "join" | "try" | "catch" | "retry" | "saga" | "dlq" | "mirror" | "ret"
+    $kind: str;                 # "exec" | "if" | "match" | "for" | "while" | "loop" | "par_for" | "switch" | "label" | "jump" | "subflow" | "gate" | "scatter" | "join" | "try" | "catch" | "retry" | "saga" | "dlq" | "mirror" | "ret" | "checkpoint" | "stop_grad"
     $routine_tier: str;         # "fn" | "routine" | "micro_routine" | "nano_routine" | "pico_routine"
     $max_iters: uint64;         # Non-zero for bounded loop / feedback cycle nodes
     $in_ports: Arr[FlowPort:8];
@@ -745,7 +747,7 @@ $struct: FlowchartLimits {
     u32 max_nodes <- 1000000u;
     u32 max_edges <- 4000000u;
     u32 max_subgraph_depth <- 64u;
-    u32 max_label_bytes <- 4096u;
+    u32 max_label_bytes <- 65536u;           # same default as the engine's ParseOptions (rule book FLW-LIM-02)
     u32 max_iters_default <- 1000000u;      # applied to <<- back edges that declare no $max_iters when CyclePolicy::RequireMaxItersGuard is relaxed by a lint override
 }
 ```
@@ -784,7 +786,7 @@ Mapping from legacy symbolic names used elsewhere in this document: `SwitchError
 
 ## 8A.3 Validation rules and report contents
 
-`validate()` runs the passes below in order (all `COMPUTE`, total `O(V + E)` except where noted); each failure appends to the matching `ValidationReport` list and to `diagnostics` with its `FlowchartError` variant.
+`validate()` runs the passes below in order (all `COMPUTE`, total `O(V + E)` except where noted); each failure appends to the matching `ValidationReport` list and to `diagnostics` with its `FlowchartError` variant. The pass order, the additional decision / fork-join / region / `$ppl` passes and every rule id are defined in rule-book Sections 4 and 5.3; pass 9 (limits) is executed *first* (FLW-LIM-01) and keeps its number only for historical reference.
 
 | Pass | Algorithm | Detects | Variant |
 | :--- | :--- | :--- | :--- |
@@ -1177,7 +1179,7 @@ $ppl: "hybrid_gbdt_transformer_moe" <- $flowchart($preg[float32] x_emb, &$static
 
 # 11. FLOWCHART, SWITCH-TOPOLOGY & `$ppl` RUNTIME HOOKS (`$std::hooks`)
 
-`$std::flowchart::hooks` integrates [`std-hooks-library.md`](../core/std-hooks-library.md) (`$std::hooks`) directly into every flowchart node, edge, guard, cycle, `$switch_group` variant, parallel `++>>` / `>>++` fork-join, differentiable `$ppl` VJP stage, and Mermaid/Sugiyama render pass—providing dynamic `RemovableHandle` & RAII `HookGuard` interception with zero-overhead `fastpath_bypass` when no hooks are armed.
+`$std::flowchart::hooks` integrates [`std-hooks-library.md`](std-hooks-library.md) (`$std::hooks`) directly into every flowchart node, edge, guard, cycle, `$switch_group` variant, parallel `++>>` / `>>++` fork-join, differentiable `$ppl` VJP stage, and Mermaid/Sugiyama render pass—providing dynamic `RemovableHandle` & RAII `HookGuard` interception with zero-overhead `fastpath_bypass` when no hooks are armed.
 
 ## 11.1 Complete Flowchart Hook Point Taxonomy
 
@@ -1281,7 +1283,7 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
 
 ## 12.3 Edge Cases & Error Invariants
 
-1. **Unbounded cyclic back-edges (`<<-`)**: every `<<-` back-edge in a `$flowchart` must declare `$max_iters` or a provable termination guard; unbounded cycles without `$max_iters` fail compilation.
+1. **Unbounded cyclic back-edges (`<<-`)**: every `<<-` back-edge in a `$flowchart` must declare `$max_iters` or a provable termination guard (the counter-guard inference of FLW-VAL-13); unbounded cycles without `$max_iters` fail compilation (`ERR_FPE_UNGUARDED_CYCLE`, FLW-VAL-11/12).
 2. **Broken VJP path in `$ppl` (`FPE-E009`)**: calling `.detach()` or routing a differentiable `$preg` through a non-parametric mutable container inside `$ppl` severs backpropagation and fails Stage 5 verification with `FPE-E009`.
 3. **Hybrid ML+DL lane collision (`FPE-E010` / `E6004`) & unfrozen ML (`FPE-E011` / `E6005`)**: `ml::*` and `dl::*` slot ranges must be strictly disjoint, and every `$std::ml` estimator entering `$ppl` must be frozen as `$static` via `FreezePipelineForPpl`.
 4. **Canary weights sum**: `$switch_group` canary weights are normalized or validated to sum to `1.0` (`100%`); a circuit-breaker trip routes `100%` traffic to the fallback `$variant`.
@@ -1294,7 +1296,7 @@ $var: RemovableHandle h_sw <- fc_hooks.register_switch_variant_hook("adaptive_ro
   - **Mermaid round-trip**: ingest `.mmd` via `$mermaid`, compile to `$pl`, execute, and re-export `.mmd`/`.svg` verifying node/edge isomorphism.
   - **`$ppl` negative tests**: assert `FPE-E009`, `FPE-E010`/`E6004`, and `FPE-E011`/`E6005` fail at compile/registration time.
   - **Benchmarks**: measure RCU `$switch_group` variant-swap latency (`ns`), `++>>` / `>>++` fork-join dispatch overhead, and Sugiyama layout time on 1,000-node graphs.
-- **Cross-links**: [`std-dl-library.md`](../ml-dl/std-dl-library.md), [`std-ml-eval-pipelines-datasets-library.md`](../ml-dl/std-ml-eval-pipelines-datasets-library.md), [`std-hooks-library.md`](../core/std-hooks-library.md).
+- **Cross-links**: [`std-dl-library.md`](../ml-dl/std-dl-library.md), [`std-ml-eval-pipelines-datasets-library.md`](../ml-dl/std-ml-eval-pipelines-datasets-library.md), [`std-hooks-library.md`](std-hooks-library.md).
 
 ## 12.5 Migration table and additional tests
 
