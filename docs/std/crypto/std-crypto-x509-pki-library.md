@@ -3,7 +3,23 @@
 - **NOTE**: This specification defines **`$std::crypto::x509`**, **`$std::crypto::pki`**, **`$std::crypto::serialization`**, **`$std::crypto::pkcs12`**, and **`$std::crypto::pkcs7`** (member module `#8` of the [`std-crypto`](std-crypto-library.md) package, registered in **`$default`**).
 - **NOTE**: Delivers complete parity with Python's `cryptography.hazmat.primitives.serialization` (PEM, DER, OpenSSH, PKCS#8, SubjectPublicKeyInfo, PKCS#1, `SSHCertificate`, `pkcs12`, `pkcs7`) and `cryptography.x509` (all Certificates, Builders, CSRs, CRLs, `ObjectIdentifier`, `Name`/`RelativeDistinguishedName`/`NameAttribute`, all OID catalogs, all 8 `GeneralName` variants, all 25+ X.509 & CRL extensions, Certificate Transparency SCTs, `x509.ocsp`, and RFC 5280 `x509.verification` `PolicyBuilder` / `ServerVerifier` / `ClientVerifier`).
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$const_time`, `$secure_zero`). Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
+- **NOTE (execution model, Hyper-Async)**: parsing, encoding, signing, signature verification and RFC 5280 path validation over a preloaded `Store` are `COMPUTE` (bounded CPU work, never parks). Everything that touches the network or OS trust stores - OCSP/CRL fetch, AIA `caIssuers` chasing, CT log inclusion proofs, TSA requests, system store loading, bulk bundle parsing above 1 MiB, password-based key derivation on UI routines - is `ASYNC` (`*_async` twin returning `$handle[Result[T, X509PkiError]]`, completing via `$intr_cycle`). The library contains **no `SYNC-GATE`** except constant-time zeroization of decrypted private keys and passwords on `$drop` (`Zeroizing[T]`). Private keys live in `$tier1_secure_sram`/mlock-ed `$tier2_dram`; parsed certificates and the revocation cache are ordinary `$tier2_dram`.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
+
+## TABLE OF CONTENTS
+
+1. Key & parameter serialization (PEM, DER, OpenSSH, PKCS#8/#12, PKCS#7) - 1.1 format and encryption tables
+2. X.509 core types, OID catalogs, names & general names - 2.1 OID values, 2.2 name rules
+3. Extensions, certificates, CSRs, CRLs, OCSP, CT & verification - 3.1 extension semantics, 3.2 `Certificate` API
+4. Path validation state machine (`$stmac`)
+5. Trust stores, algorithm policy, verification profiles, async revocation, Certificate Transparency
+6. SSH certificates and OpenSSH key format
+7. CMS / PKCS#7 and RFC 3161 timestamps
+8. OpenSSL `X509_V_ERR_*` mapping
+9. Errors (`X509PkiError`) and PyCA mapping
+10. Ownership, thread-safety, complexity, edge cases
+11. Worked examples
+12. Cross-language mapping, tests, benchmarks; `$export`
 
 ---
 
@@ -24,7 +40,7 @@ $cls: "NoEncryption" {
 }
 
 $cls: "BestAvailableEncryption" {
-    $field: Zeroizing<$buf[u8]> password;
+    $field: Zeroizing[$buf[u8]] password;
     $mtd: "new"(&$buf[u8] password) -> Result[BestAvailableEncryption, CryptoError];
 }
 
@@ -121,6 +137,42 @@ $fn:"load_pem_pkcs7_certificates"(&$buf[u8] data) -> Result[$list[Certificate], 
 $fn:"load_der_pkcs7_certificates"(&$buf[u8] data) -> Result[$list[Certificate], CryptoError];
 ```
 
+### 1.1 Serialization formats, defaults and algorithm tables
+
+| Format | `Encoding` / `PrivateFormat` / `PublicFormat` | Armor / label | Standard | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| PKCS#8 private key | `PEM`/`DER` + `PKCS8` | `PRIVATE KEY`, `ENCRYPTED PRIVATE KEY` | RFC 5958 | default for every algorithm incl. Ed25519, X25519, ML-DSA, ML-KEM; encrypted form is PBES2 |
+| Traditional OpenSSL | `TraditionalOpenSSL` | `RSA PRIVATE KEY`, `EC PRIVATE KEY`, `DSA PRIVATE KEY` | PKCS#1 RFC 8017 / SEC1 RFC 5915 | legacy `Proc-Type: 4,ENCRYPTED` + `DEK-Info` PEM encryption uses an MD5-based KDF and is **read-only**, gated by `@cfg(feature = "crypto_legacy")` (gap R2-F2-01) |
+| SubjectPublicKeyInfo | `SubjectPublicKeyInfo` | `PUBLIC KEY` | RFC 5280 / 5480 | |
+| PKCS#1 public | `PKCS1` | `RSA PUBLIC KEY` | RFC 8017 | RSA only |
+| Raw | `Raw` | none | RFC 7748/8032 | Ed25519/Ed448/X25519/X448 32/57/32/56 B; ML-DSA/ML-KEM raw seeds |
+| X9.62 point | `X962` with `CompressedPoint` / `UncompressedPoint` | none | SEC1 2.3.3 | `02/03||X` (33 B P-256) or `04||X||Y` (65 B) |
+| OpenSSH | `OpenSSH` | `OPENSSH PRIVATE KEY`, `ssh-ed25519 AAAA...` | PROTOCOL.key, RFC 4253 | bcrypt-KDF + aes256-ctr / chacha20-poly1305@openssh.com for encrypted private keys |
+| PKCS#12 | `PKCS12` | binary | RFC 7292 | HMAC-SHA-256 / PBMAC1 (RFC 9579) MAC; PBES2-AES-256-CBC for key bags; legacy 3DES/RC2 read-only under `crypto_legacy` |
+| PKCS#7 / CMS | `DER`, `PEM`, `SMIME` | `PKCS7`, `CMS` | RFC 2315 / 5652 | see section 7 |
+| DH parameters | `ParameterFormat::PKCS3` | `DH PARAMETERS` | PKCS#3 | RFC 7919 named groups are preferred |
+
+> **PENDING CONVENTION (R2-F2-01)**: `@cfg(feature = "crypto_legacy")` is used as the gate for weak/legacy algorithms (replacing the undefined `$unsafe_legacy` flag of the earlier draft); the conventions define `@cfg(feature = "...")` predicates but no registry of crypto feature names. Proposed: package feature `crypto_legacy` of `std-crypto`, off by default, never enabled by any profile.
+
+**Encryption defaults.** `BestAvailableEncryption` uses PBES2 with PBKDF2-HMAC-SHA-256 (600 000 iterations, the OWASP 2023 value; 16-byte random salt) + AES-256-CBC for PKCS#8, and the PKCS#12 profile `PBES::PBESv2SHA256AndAES256CBC` for `.p12`. Argon2id wrapping (RFC 9106 parameters in a Vetra-private PBES3 OID) is available as `KeySerializationEncryptionBuilder::kdf_argon2id(...)` but produces a file other toolkits cannot read; it is tagged `$nonportable`. `NoEncryption` writes an unprotected key and emits a `$lint` warning when the target path is world-readable. Password buffers are `Zeroizing[$buf[u8]]`; passwords are never logged and `BadPassword` is returned for both a wrong password and a corrupted MAC (no oracle).
+
+**Execution class**: all load/serialize functions are `COMPUTE` (bounded by input size; password-based key derivation is `O(iterations)` of constant-time hashing and yields to `$tc` every 4096 iterations). Parsing a certificate bundle larger than 1 MiB has an `*_async` twin (`load_pem_x509_certificates_async`) that streams blocks through `$tier2_dram` and returns `$handle[Result[$list[Certificate], X509PkiError]]`.
+
+```vetra
+$enum: SecretEncoding { Utf8, Bmp }                         # PKCS#12 passwords are BMPString (UTF-16BE + 00 00) in the legacy KDF
+
+# Encoding-sniffing loaders: PEM or DER, any key type, any supported password-protection scheme
+$fn:"load_private_key_auto"(&$buf[u8] data, Option[&$buf[u8]] password <- None) -> Result[PrivateKeyTypes, X509PkiError];
+$fn:"load_public_key_auto"(&$buf[u8] data) -> Result[PublicKeyTypes, X509PkiError];
+$fn:"serialize_private_key"(&PrivateKeyTypes key, Encoding enc, PrivateFormat fmt, &KeySerializationEncryption protection) -> Result[$buf[u8], X509PkiError];
+$fn:"serialize_public_key"(&PublicKeyTypes key, Encoding enc, PublicFormat fmt) -> Result[$buf[u8], X509PkiError];
+$fn:"serialize_parameters"(&DHParameters p, Encoding enc, ParameterFormat fmt) -> $buf[u8];
+$fn:"spki_fingerprint"(&PublicKeyTypes key, &HashAlgorithm h) -> $buf[u8];       # pinning digest of the DER SubjectPublicKeyInfo
+```
+
+Note: `load_pem_private_key`'s `unsafe_skip_rsa_key_validation` skips the `p*q == n`, `d*e == 1 mod lcm(p-1,q-1)` and `dp/dq/qinv` consistency checks (PyCA parity); it exists for hot-path loaders of already-trusted keys and sets a `$lint` warning. Loaders reject DER with indefinite lengths, non-minimal length encodings and trailing bytes (`DerParseError`) because DER is canonical by definition.
+
+
 ---
 
 # 2. X.509 CORE TYPES, OID CATALOGS, NAMES & GENERAL NAMES (`$std::crypto::x509`)
@@ -129,7 +181,7 @@ $fn:"load_der_pkcs7_certificates"(&$buf[u8] data) -> Result[$list[Certificate], 
 $enum: X509Version { v1, v3 }
 $enum: TLSFeatureType { status_request, status_request_v2 }
 @error_band("E13580..E13599", discr: "external")
-$enum: ReasonFlags { unspecified, key_compromise, ca_compromise, affiliation_changed, superseded, cessation_of_operation, certificate_hold, privilege_withdrawn, aa_compromise, remove_from_crl }
+$enum: ReasonFlags : u8 { unspecified = 0, key_compromise = 1, ca_compromise = 2, affiliation_changed = 3, superseded = 4, cessation_of_operation = 5, certificate_hold = 6, remove_from_crl = 8, privilege_withdrawn = 9, aa_compromise = 10 }   # RFC 5280 CRLReason values (7 unused); discr external
 
 $cls: "ObjectIdentifier" {
     $field: str dotted_string;
@@ -325,6 +377,35 @@ $cls: "RegisteredID"               { $field: ObjectIdentifier value; $mtd: "new"
 $cls: "OtherName"                  { $field: ObjectIdentifier type_id; $field: $buf[u8] value; $mtd: "new"(ObjectIdentifier type_id, $buf[u8] value) -> OtherName; }
 ```
 
+### 2.1 OID value table (normative values)
+
+Every `$static $field: ObjectIdentifier` of the OID catalogs above has the dotted value below (the full catalogs follow PyCA `cryptography.x509.oid`; additional rows are Vetra additions for post-quantum and CT).
+
+| Class | Name | Dotted OID |
+| :--- | :--- | :--- |
+| `NameOID` | `COMMON_NAME` / `COUNTRY_NAME` / `LOCALITY_NAME` / `STATE_OR_PROVINCE_NAME` | `2.5.4.3` / `2.5.4.6` / `2.5.4.7` / `2.5.4.8` |
+| `NameOID` | `ORGANIZATION_NAME` / `ORGANIZATIONAL_UNIT_NAME` / `SERIAL_NUMBER` / `EMAIL_ADDRESS` | `2.5.4.10` / `2.5.4.11` / `2.5.4.5` / `1.2.840.113549.1.9.1` |
+| `NameOID` | `DOMAIN_COMPONENT` / `USER_ID` / `ORGANIZATION_IDENTIFIER` | `0.9.2342.19200300.100.1.25` / `0.9.2342.19200300.100.1.1` / `2.5.4.97` |
+| `ExtensionOID` | `SUBJECT_KEY_IDENTIFIER` / `KEY_USAGE` / `SUBJECT_ALTERNATIVE_NAME` / `BASIC_CONSTRAINTS` | `2.5.29.14` / `2.5.29.15` / `2.5.29.17` / `2.5.29.19` |
+| `ExtensionOID` | `NAME_CONSTRAINTS` / `CRL_DISTRIBUTION_POINTS` / `CERTIFICATE_POLICIES` / `AUTHORITY_KEY_IDENTIFIER` / `EXTENDED_KEY_USAGE` | `2.5.29.30` / `2.5.29.31` / `2.5.29.32` / `2.5.29.35` / `2.5.29.37` |
+| `ExtensionOID` | `AUTHORITY_INFORMATION_ACCESS` / `SIGNED_CERTIFICATE_TIMESTAMPS` / `PRECERT_POISON` | `1.3.6.1.5.5.7.1.1` / `1.3.6.1.4.1.11129.2.4.2` / `1.3.6.1.4.1.11129.2.4.3` |
+| `ExtendedKeyUsageOID` | `SERVER_AUTH` / `CLIENT_AUTH` / `CODE_SIGNING` / `EMAIL_PROTECTION` / `TIME_STAMPING` / `OCSP_SIGNING` | `1.3.6.1.5.5.7.3.1` / `.2` / `.3` / `.4` / `.8` / `.9` |
+| `SignatureAlgorithmOID` | `RSA_WITH_SHA256` / `RSASSA_PSS` / `ECDSA_WITH_SHA256` / `ECDSA_WITH_SHA384` | `1.2.840.113549.1.1.11` / `1.2.840.113549.1.1.10` / `1.2.840.10045.4.3.2` / `1.2.840.10045.4.3.3` |
+| `SignatureAlgorithmOID` | `ED25519` / `ED448` | `1.3.101.112` / `1.3.101.113` |
+| `PublicKeyAlgorithmOID` | `X25519` / `X448` / `EC_PUBLIC_KEY` / `RSAES_PKCS1_v1_5` | `1.3.101.110` / `1.3.101.111` / `1.2.840.10045.2.1` / `1.2.840.113549.1.1.1` |
+| `SignatureAlgorithmOID` (Vetra) | `ML_DSA_44` / `ML_DSA_65` / `ML_DSA_87` (FIPS 204) | `2.16.840.1.101.3.4.3.17` / `.18` / `.19` |
+| `PublicKeyAlgorithmOID` (Vetra) | `ML_KEM_512` / `ML_KEM_768` / `ML_KEM_1024` (FIPS 203) | `2.16.840.1.101.3.4.4.1` / `.2` / `.3` |
+
+Rows marked (Vetra) are static fields added to the classes (`SignatureAlgorithmOID::ML_DSA_44`, ...); SLH-DSA (FIPS 205) OIDs live under `2.16.840.1.101.3.4.3.20..31` and are exposed as `SLH_DSA_SHA2_128S` ... `SLH_DSA_SHAKE_256F`. Unknown OIDs round-trip through `UnrecognizedExtension`/`OtherName` without loss.
+
+### 2.2 Name handling rules
+
+- `Name::rfc4514_string` emits RDNs in reverse (most-specific-first) order and escapes `, + " \ < > ;` and leading `#`/space and trailing space; `from_rfc4514_string` is its exact inverse (round-trip property test in section 12).
+- `DirectoryName` comparison follows RFC 5280 section 7.1: attribute-value strings are compared after case folding and internal-whitespace compression (the simplified RFC 5280 section 7.1 profile), but `public_bytes` always preserves the original encoding (`PrintableString`, `UTF8String`, ...).
+- `DNSName`/`RFC822Name` accept A-labels only on the wire; the constructor converts U-labels with IDNA 2008 (strict) and rejects mixed forms; `IPAddress::new("10.0.0.0/8")` is a CIDR constraint (valid only inside `NameConstraints`), a bare address is a SAN entry (4 or 16 octets).
+- Maximum limits (DoS guards, all configurable on `Policy`): 128 RDNs per `Name`, 2^16 extensions per certificate, 1 MiB per extension value, ASN.1 nesting depth 64.
+
+
 ---
 
 # 3. COMPLETE X.509 EXTENSIONS, CERTIFICATES, CSRs, CRLs, OCSP, CT & VERIFICATION
@@ -517,7 +598,7 @@ $fn:"load_der_x509_crl"(&$buf[u8] data) -> Result[CertificateRevocationList, Cry
 
 # OCSP (RFC 6960)
 @error_band("E13600..E13619", discr: "external")
-$enum: OCSPResponseStatus { SUCCESSFUL, MALFORMED_REQUEST, INTERNAL_ERROR, TRY_LATER, SIG_REQUIRED, UNAUTHORIZED }
+$enum: OCSPResponseStatus : u8 { SUCCESSFUL = 0, MALFORMED_REQUEST = 1, INTERNAL_ERROR = 2, TRY_LATER = 3, SIG_REQUIRED = 5, UNAUTHORIZED = 6 }   # RFC 6960 wire values; discr external
 $enum: OCSPCertStatus { GOOD, REVOKED, UNKNOWN }
 
 $cls: "SingleResponse" {
@@ -655,9 +736,53 @@ $cls: "X509CertTool" {
 }
 ```
 
+### 3.1 Extension semantics and builder rules
+
+| Extension | Critical? (RFC 5280 / CA-B Forum) | Builder validation (`add_extension` / `sign`) |
+| :--- | :--- | :--- |
+| `BasicConstraints` | MUST be critical in CA certs | `path_length` only when `ca == true`; `ca == false` with `KeyUsage.key_cert_sign` -> `ConstraintViolation` |
+| `KeyUsage` | SHOULD be critical | `encipher_only`/`decipher_only` only with `key_agreement`; at least one bit set |
+| `ExtendedKeyUsage` | non-critical (critical allowed) | `ANY_EXTENDED_KEY_USAGE` combined with others warns |
+| `SubjectAlternativeName` | non-critical, **critical if Subject is empty** | empty subject without SAN -> `ConstraintViolation` |
+| `NameConstraints` | MUST be critical | CA certs only; DNS constraints begin with `.` or a label, IP as CIDR |
+| `AuthorityKeyIdentifier` / `SubjectKeyIdentifier` | non-critical | SKI default = SHA-1 of the BIT STRING of `subjectPublicKey` (RFC 5280 method 1); `SubjectKeyIdentifier::from_public_key_sha256` yields the truncated 160-bit SHA-256 form (RFC 7093 method 1) |
+| `CRLDistributionPoints`, `AuthorityInformationAccess` | non-critical | URIs must be `http`/`ldap`; `https` rejected for OCSP/CRL (bootstrap loop) unless `allow_https_aia` |
+| `CertificatePolicies`, `PolicyMappings`, `PolicyConstraints`, `InhibitAnyPolicy` | policies non-critical; constraints critical | `ANY_POLICY` mapping forbidden (RFC 5280 6.1.4) |
+| `TLSFeature` (`status_request`, `status_request_v2`) | non-critical | "OCSP Must-Staple" = `TLSFeatureType::status_request` |
+| `PrecertPoison` / `SignedCertificateTimestamps` | poison MUST be critical | a certificate carrying poison is never accepted by a verifier |
+| `OCSPNoCheck` | non-critical | OCSP responder certificates only |
+| `PrivateKeyUsagePeriod`, `Admissions`, `MSCertificateTemplate`, `SubjectDirectoryAttributes` | non-critical | pass-through |
+
+A certificate with more than one extension of the same OID is rejected at parse time with `DerParseError` (PyCA `DuplicateExtension`); `Extensions::get_extension_for_oid` returns `ExtensionNotFound` (PyCA struct, `E7101`-series band of the TLS doc) for a missing one. Builders are **functional**: every method consumes the builder (`$mut self` denotes the owned receiver) and returns the updated builder, so a partially-built builder can be cloned; `sign` is `COMPUTE` (one signature, dominated by RSA/ECDSA/ML-DSA signing time) and `random_serial_number()` yields 159 random bits (positive, `< 2^159`, RFC 5280 20-octet limit).
+
+Signature-algorithm selection in `sign`: `algorithm <- None` selects the key's natural hash (SHA-256 for P-256/RSA, SHA-384 for P-384, SHA-512 for P-521, none for Ed25519/Ed448/ML-DSA); passing a hash with an EdDSA or ML-DSA key is `UnsupportedSignatureAlgorithm`. RSA keys default to PKCS#1 v1.5; `rsa_padding <- Some(PSS(...))` emits RSASSA-PSS with explicit parameters (hash = MGF1 hash, salt length = hash length, trailer 1). SHA-1/MD5 signatures are refused for new certificates and flagged `WeakKeyOrSignature` on validation under `webpki`.
+
+### 3.2 `Certificate` convenience API
+
+```vetra
+$impl: Certificate {                                       # additive inherent methods of Certificate
+    $fn: "not_valid_before"(&self) -> u64;            # alias of not_valid_before_utc, unix seconds
+    $fn: "is_valid_at"(&self, u64 unix_secs) -> bool;
+    $fn: "is_self_issued"(&self) -> bool;             # subject == issuer (byte-wise DER Name compare)
+    $fn: "is_ca"(&self) -> bool;
+    $fn: "key_usage_allows"(&self, str usage) -> bool;     # "digital_signature", "key_cert_sign", ...
+    $fn: "san_dns_names"(&self) -> $list[str];
+    $fn: "san_ip_addresses"(&self) -> $list[str];
+    $fn: "ocsp_urls"(&self) -> $list[str];            # from AIA
+    $fn: "ca_issuer_urls"(&self) -> $list[str];
+    $fn: "crl_urls"(&self) -> $list[str];
+    $fn: "embedded_scts"(&self) -> Result[$list[SignedCertificateTimestamp], X509PkiError];
+    $fn: "spki_sha256"(&self) -> $buf[u8, 32];
+    $fn: "to_text"(&self) -> str;                     # `openssl x509 -text` style dump, for diagnostics only (not parseable)
+}
+```
+
+The methods extend `Certificate` through an inherent `$impl` block (no second type is exported). Likewise `CertificateSigningRequest` gains `public_key_algorithm_oid()` and `CertificateRevocationList` gains `fingerprint(&HashAlgorithm)`, `is_delta()`, and iteration (`$for r in crl.revoked_certificates()`).
+
+
 ---
 
-# 4. X.509 PATH VALIDATION STATE MACHINE (`$stmac`) & COMPLETE `$export`
+# 4. X.509 PATH VALIDATION STATE MACHINE (`$stmac`)
 
 ```vetra
 $struct: $state_x509_chain_building     { u32 candidate_paths; bool anchors_loaded; }
@@ -673,19 +798,434 @@ $stmac: ($name <- "X509PathValidationStateMachine"; $model <- "finite-state-mach
     $transition: ($from <- &$state_x509_signature_checked, $to <- &$state_x509_constraints_ok, $guard <- (signatures_valid == true)) { $current_state <- &$state_x509_constraints_ok; }
     $transition: ($from <- &$state_x509_constraints_ok, $to <- &$state_x509_revocation_checked, $guard <- (constraints_passed == true)) { $current_state <- &$state_x509_revocation_checked; }
     $transition: ($from <- &$state_x509_revocation_checked, $to <- &$state_x509_verified_trusted, $guard <- (not_revoked == true)) { $current_state <- &$state_x509_verified_trusted; }
+    $transition: ($from <- &$state_x509_chain_building, $to <- &$state_x509_rejected_fault, $guard <- (chain_found == false)) { $current_state <- &$state_x509_rejected_fault; }
+    $transition: ($from <- &$state_x509_signature_checked, $to <- &$state_x509_rejected_fault, $guard <- (signatures_valid == false)) { $current_state <- &$state_x509_rejected_fault; }
     $transition: ($from <- &$state_x509_constraints_ok, $to <- &$state_x509_rejected_fault, $guard <- (constraints_passed == false)) { $current_state <- &$state_x509_rejected_fault; }
     $transition: ($from <- &$state_x509_revocation_checked, $to <- &$state_x509_rejected_fault, $guard <- (not_revoked == false)) { $current_state <- &$state_x509_rejected_fault; }
 }
 
+```
+
+---
+
+# 5. TRUST STORES, ALGORITHM POLICY & VERIFICATION PROFILES
+
+```vetra
+$impl: Store {                                             # additive members (constructor `new` is in section 3)
+    $static $fn:"from_pem_bundle"(&$buf[u8] pem) -> Result[Store, X509PkiError];
+    $static $fn:"system_async"() -> $handle[Result[Store, X509PkiError]];           # ASYNC: reads OS stores (Linux /etc/ssl/certs, Windows ROOT, macOS Keychain) via $std::fs / platform APIs
+    $static $fn:"mozilla_bundle"() -> Store;                                        # embedded Mozilla/CCADB root list shipped with the toolchain (certifi parity)
+    $fn:"len"(&self) -> usize;
+    $fn:"find_by_subject"(&self, &Name subject) -> $list[Certificate];
+    $fn:"find_by_ski"(&self, &$buf[u8] ski) -> $list[Certificate];
+    $fn:"with_added"(&self, &Certificate anchor) -> Store;                          # persistent (copy-on-write) update; stores are immutable
+    $fn:"contains"(&self, &Certificate cert) -> bool;
+}
+
+$enum: RevocationMode { Off, OcspOnly, CrlOnly, PreferOcsp, PreferCrl, RequireStaple }
+
+$struct: RevocationPolicy {
+    RevocationMode mode;
+    bool soft_fail;                 # responder unreachable => accept (browser behaviour); default false for servers/PKI tooling
+    bool only_end_entity;           # Java PKIXRevocationChecker.Option.ONLY_END_ENTITY
+    u32 max_response_age_secs;      # reject OCSP responses older than this even if nextUpdate is later (default 7 days)
+    u32 clock_skew_secs;            # tolerated skew for thisUpdate/nextUpdate (default 300)
+    u32 fetch_timeout_ms;           # per fetch (default 3000)
+    Option[$buf[u8]] stapled_ocsp;  # DER OCSP response from the TLS handshake
+    bool use_delta_crls;
+}
+
+$struct: AlgorithmPolicy {
+    u32 min_rsa_bits;               # 2048
+    $list[u16] allowed_curves;      # P-256, P-384, P-521, Ed25519, Ed448
+    bool allow_sha1_signatures;     # false (true only for roots that are self-signed: SHA-1 on a trust anchor is irrelevant)
+    bool allow_md5;                 # false
+    bool allow_pq;                  # true: ML-DSA/SLH-DSA end-entity and CA signatures
+    u32 max_validity_days;          # 398 for TLS server certificates (CA/B BR 2020), 0 = unlimited
+}
+```
+
+**Verification profiles** (`PolicyBuilder::enable_profile(name)`; each is a named `(Policy, ExtensionPolicy, AlgorithmPolicy, RevocationPolicy)` bundle):
+
+| Profile | Subject check | EKU required | Max validity | Revocation default | Notes |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| `"webpki"` | SAN DNS/IP only (no CN fallback, RFC 6125) | `serverAuth` | 398 d | `PreferOcsp`, soft-fail | rejects SHA-1, RSA < 2048, CA with `pathlen` violated, certs with `PrecertPoison` |
+| `"tls-client"` | SAN (DNS/email/URI/UPN `OtherName`) | `clientAuth` | unlimited | `PreferCrl` | |
+| `"rfc5280"` | none (caller-checked) | none | unlimited | `Off` | pure RFC 5280 section 6 algorithm |
+| `"code-signing"` | none | `codeSigning` | unlimited | `PreferOcsp` | requires `TIME_STAMPING` countersignature to extend validity |
+| `"email"` | `RFC822Name` | `emailProtection` | unlimited | `PreferOcsp` | S/MIME BR |
+| `"pqc-hybrid"` | as `webpki` | `serverAuth` | 398 d | `PreferOcsp` | requires an ML-DSA or hybrid chain |
+
+RFC 5280 section 6.1 is implemented in full: valid-policy tree (policy mappings, `inhibitPolicyMapping`, `requireExplicitPolicy`, `inhibitAnyPolicy`), name-constraint intersection per subtree type (DNS, email, URI host, IP CIDR, directoryName RDN prefix), `pathLenConstraint`, `keyCertSign` check, and the maximum chain depth (default 6). Path *building* uses the issuer name + `AuthorityKeyIdentifier` + `AIA caIssuers` fetch (optional, `ASYNC`) and prefers shorter chains and longest-validity issuers; the number of candidate paths explored is capped at 100 and total signature verifications at `4 * max_chain_depth * candidates` (chain-bomb DoS guard).
+
+## 5.1 Async verification, revocation and caching
+
+Anything that touches the network is `ASYNC`. Pure path validation with a preloaded `Store`, preloaded intermediates and no revocation is `COMPUTE`. There is no `SYNC-GATE` in this library.
+
+```vetra
+$cls: "RevocationChecker" {
+    $static $fn:"new"(RevocationPolicy policy) -> RevocationChecker;
+    # ASYNC: fetches OCSP (HTTP POST/GET RFC 6960 Appendix A) and/or CRL, validates responder authority, checks nonce, thisUpdate/nextUpdate
+    $fn:"check_async"(&self, &Certificate cert, &Certificate issuer) -> $handle[Result[RevocationStatus, X509PkiError]];
+    $fn:"check_chain_async"(&self, &$list[Certificate] chain) -> $handle[Result[$list[RevocationStatus], X509PkiError]];
+    $fn:"check_stapled"(&self, &Certificate cert, &Certificate issuer, &$buf[u8] ocsp_der, u64 now_unix) -> Result[RevocationStatus, X509PkiError];   # COMPUTE
+    $fn:"cache"(&self) -> &RevocationCache;
+}
+
+$enum: RevocationStatus { Good, Revoked(ReasonFlags, u64), Unknown, Unavailable }
+
+$cls: "RevocationCache" {
+    $static $fn:"new"(usize max_entries <- 4096usize) -> RevocationCache;           # LRU in $tier2_dram; entries expire at min(nextUpdate, fetched + max_response_age)
+    $fn:"insert_ocsp"(&self, &OCSPResponse resp);
+    $fn:"insert_crl"(&self, &CertificateRevocationList crl);
+    $fn:"evict_expired"(&self, u64 now_unix) -> usize;
+}
+
+# Extended verifier entry points (methods of ServerVerifier / ClientVerifier)
+$impl: ServerVerifier {
+    $fn:"verify_async"(&self, &Certificate leaf, &$list[Certificate] intermediates, &RevocationChecker rc) -> $handle[Result[VerificationResult, VerificationError]];
+    $fn:"verify_with_staple"(&self, &Certificate leaf, &$list[Certificate] intermediates, &$buf[u8] stapled_ocsp, &$list[$buf[u8]] stapled_scts) -> Result[VerificationResult, VerificationError];   # COMPUTE
+}
+```
+
+`RevocationStatus::Unavailable` is mapped to `RevocationUnavailable` when `soft_fail == false` and to a pass when `true` (a `$lint` event is logged). An OCSP `UNKNOWN` status is always a failure for `RequireStaple`. A `TLSFeature(status_request)` certificate (Must-Staple) without a valid staple fails with `RevocationUnavailable` regardless of `soft_fail`. Dropping the `$handle` cancels outstanding fetches and returns `Cancelled`.
+
+| OCSP/CRL edge case | Behaviour |
+| :--- | :--- |
+| Responder certificate | must be the issuer, or delegated: issued by the issuer with `id-kp-OCSPSigning` EKU; `OCSPNoCheck` honoured |
+| `producedAt` in the future by more than `clock_skew_secs` | `ExpiredOrNotYetValid` |
+| Missing `nextUpdate` | treated as valid for `max_response_age_secs` from `thisUpdate` |
+| Response for a different serial / `issuerKeyHash` | `RevocationUnavailable` (never `Good`) |
+| CRL signed by a different key than the certificate issuer (indirect CRL) | requires `IssuingDistributionPoint.indirect_crl` and `CertificateIssuer` entry extension |
+| CRL `reason == remove_from_crl` on a delta CRL | removes the hold from the base CRL entry |
+| OCSP request nonce | sent by default for non-GET requests; response nonce checked when present; responders without nonce support are accepted (CA/B BR) |
+
+## 5.2 Certificate Transparency
+
+```vetra
+$struct: CtLog { $buf[u8] log_id; $buf[u8] public_key_der; str url; u64 not_after_unix; bool usable; }
+
+$cls: "CtLogList" {
+    $static $fn:"from_json"(&$buf[u8] log_list_json) -> Result[CtLogList, X509PkiError];     # Chrome/Apple log-list schema v3
+    $fn:"find"(&self, &$buf[u8] log_id) -> Option[CtLog];
+}
+
+$fn:"verify_sct"(&SignedCertificateTimestamp sct, &Certificate cert, Option[&Certificate] issuer, &CtLogList logs) -> Result[void, X509PkiError];   # SctInvalid; COMPUTE
+$fn:"count_distinct_valid_scts"(&Certificate cert, Option[&Certificate] issuer, &CtLogList logs, u64 now_unix) -> usize;
+$fn:"ct_policy_satisfied"(&Certificate cert, usize scts_valid, u64 validity_days) -> bool;   # 2 (<=180 d) or 3 (>180 d) SCTs from distinct operators
+```
+
+`SignedCertificateTimestamp` additionally exposes `signature()`, `hash_algorithm()`, `signature_algorithm()` (`ecdsa_secp256r1_sha256` or `rsa_pkcs1_sha256`) and `extensions()`; SCT embedding uses the `tbsCertificate` with poison and SCT extensions removed for `PRE_CERTIFICATE` signatures. Inclusion proof and signed-tree-head verification (`verify_inclusion_proof_async`, RFC 6962 section 2.1.1 / RFC 9162) fetch from the log (`ASYNC`) and run `O(log n)` SHA-256 hashing.
+
+---
+
+# 6. SSH CERTIFICATES AND OPENSSH KEY FORMAT
+
+OpenSSH certificates (PROTOCOL.certkeys) are *not* X.509: they carry a key type string such as `ssh-ed25519-cert-v01@openssh.com`, a 64-bit serial, `type` (1 user, 2 host), `key id`, `valid principals`, `valid after/before` (64-bit, `0xFFFFFFFFFFFFFFFF` = forever), critical options (`force-command`, `source-address`, `verify-required`) and extensions (`permit-pty`, `permit-X11-forwarding`, `permit-agent-forwarding`, `permit-port-forwarding`, `permit-user-rc`, `no-touch-required`), then the CA signature key and signature (`ssh-ed25519`, `rsa-sha2-256`, `rsa-sha2-512`, `ecdsa-sha2-nistp256`, `sk-ssh-ed25519@openssh.com`). Signing with SHA-1 `ssh-rsa` is refused (`UnsupportedSignatureAlgorithm`).
+
+```vetra
+$impl: SSHCertificate {
+    $fn:"is_valid_for_principal"(&self, str principal, u64 now_unix) -> Result[void, X509PkiError];   # SshCertInvalid: window, type, principal match
+    $fn:"critical_option"(&self, str name) -> Option[str];
+    $fn:"fingerprint_sha256"(&self) -> str;              # "SHA256:" + unpadded base64, `ssh-keygen -l` parity
+    $fn:"is_trusted_by"(&self, &$list[PublicKeyTypes] trusted_cas) -> bool;
+}
+$fn:"ssh_public_key_fingerprint"(&PublicKeyTypes key, &HashAlgorithm h) -> str;
+$fn:"parse_authorized_keys"(&$buf[u8] data) -> Result[$list[SshAuthorizedKey], X509PkiError];
+$fn:"parse_known_hosts"(&$buf[u8] data) -> Result[$list[SshKnownHost], X509PkiError];     # hashed hosts (|1|salt|hash) supported
+
+$struct: SshAuthorizedKey { Option[str] options; PublicKeyTypes key; str comment; }
+$struct: SshKnownHost { str host_pattern; bool hashed; bool cert_authority; bool revoked; PublicKeyTypes key; }
+```
+
+Private-key files (`openssh-key-v1`): magic `openssh-key-v1\0`, cipher name (`none`, `aes256-ctr`, `aes256-gcm@openssh.com`, `chacha20-poly1305@openssh.com`), KDF (`bcrypt` with `rounds` default 16, 16-byte salt), then checkint twice (wrong passphrase detection) and padding `1,2,3,...`. `load_ssh_private_key` is `COMPUTE`; bcrypt rounds make the call take ~0.1 s per default setting, so the `*_async` form (`load_ssh_private_key_async`) is preferred on UI routines.
+
+---
+
+# 7. CMS / PKCS#7 SIGNED & ENVELOPED DATA, RFC 3161 TIMESTAMPS
+
+Beyond the PyCA `pkcs7` builders (section 1) the library provides the full CMS (RFC 5652) read/verify side and AEAD envelopes (RFC 5083 `AuthEnvelopedData`, RFC 5084 AES-GCM/CCM).
+
+```vetra
+$enum: CmsContentType { Data, SignedData, EnvelopedData, DigestedData, EncryptedData, AuthenticatedData, AuthEnvelopedData }
+
+$cls: "CmsMessage" {
+    $static $fn:"from_der"(&$buf[u8] der) -> Result[CmsMessage, X509PkiError];            # CmsInvalid
+    $static $fn:"from_pem"(&$buf[u8] pem) -> Result[CmsMessage, X509PkiError];
+    $fn:"content_type"(&self) -> CmsContentType;
+    $fn:"certificates"(&self) -> $list[Certificate];
+    $fn:"signers"(&self) -> $list[CmsSignerInfo];
+    $fn:"verify"(&self, &Store trust, &Policy policy, Option[&$buf[u8]] detached_content) -> Result[$buf[u8], X509PkiError];   # returns the signed content; COMPUTE
+    $fn:"decrypt"(&self, &Certificate recipient, &PrivateKeyTypes key) -> Result[Zeroizing[$buf[u8]], X509PkiError];            # EnvelopedData / AuthEnvelopedData
+    $fn:"verify_async"(&self, &Store trust, &Policy policy, &RevocationChecker rc, Option[$own $buf[u8]] detached_content) -> $handle[Result[$buf[u8], X509PkiError]];
+}
+
+$struct: CmsSignerInfo {
+    $buf[u8] signer_identifier;            # issuerAndSerialNumber or subjectKeyIdentifier
+    HashAlgorithm digest_algorithm;
+    ObjectIdentifier signature_algorithm;
+    Option[u64] signing_time_unix;         # signed attribute, UNTRUSTED unless a timestamp countersignature validates
+    Option[$buf[u8]] timestamp_token;      # id-aa-signatureTimeStampToken
+}
+
+$cls: "CmsEnvelopeBuilder" {
+    $static $fn:"new"() -> CmsEnvelopeBuilder;
+    $mtd: "set_data"($mut self, &$buf[u8] data) -> Self;
+    $mtd: "add_recipient"($mut self, &Certificate cert) -> Self;                     # KeyTransRecipientInfo (RSA-OAEP or ECDH ephemeral-static KeyAgreeRecipientInfo)
+    $mtd: "content_cipher"($mut self, AeadAlg alg) -> Self;                          # AES-256-GCM default; AES-256-CBC only under crypto_legacy for old S/MIME clients
+    $mtd: "build"($self_ref, Encoding encoding) -> Result[$buf[u8], X509PkiError];
+}
+
+# RFC 3161 Time-Stamp Protocol
+$cls: "TimeStampRequest" {
+    $static $fn:"new"(&$buf[u8] message_digest, HashAlgorithm alg, Option[u128] nonce <- None, bool cert_req <- true, Option[ObjectIdentifier] policy <- None) -> TimeStampRequest;
+    $fn:"public_bytes"(&self) -> $buf[u8];
+}
+$cls: "TimeStampToken" {
+    $static $fn:"from_der"(&$buf[u8] der) -> Result[TimeStampToken, X509PkiError];
+    $fn:"gen_time_unix_nanos"(&self) -> u128;
+    $fn:"message_imprint"(&self) -> ($buf[u8], HashAlgorithm);
+    $fn:"verify"(&self, &$buf[u8] original_digest, &Store tsa_trust, u64 now_unix) -> Result[void, X509PkiError];     # TimestampInvalid: imprint, TSA EKU `timeStamping` critical, nonce
+}
+```
+
+`CmsMessage::verify` checks (in order): message-digest signed attribute against the content digest, the signature over the DER-encoded `SignedAttributes` with the `SET OF` tag (0x31) substituted for the implicit `[0]`, signer certificate chain with the `"code-signing"` or `"email"` profile (caller-selected), `signingTime` only as advisory. Execution class: `from_*`, `verify`, `decrypt` are `COMPUTE`; `*_async` variants and TSA HTTP transport are `ASYNC`.
+
+---
+
+# 8. OPENSSL `X509_V_ERR_*` MAPPING AND VERIFICATION DIAGNOSTICS
+
+`VerificationError.error_code` is the numeric `X509PkiError` code; `VerificationError.reason` carries the stable lowercase token below, which mirrors OpenSSL's `X509_V_ERR_*` names for diagnostics portability.
+
+| OpenSSL `X509_V_ERR_*` | `X509PkiError` | `reason` token |
+| :--- | :--- | :--- |
+| `UNABLE_TO_GET_ISSUER_CERT`, `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` | `ChainNotFound` | `no_issuer` |
+| `CERT_NOT_YET_VALID`, `CERT_HAS_EXPIRED`, `CRL_HAS_EXPIRED` | `ExpiredOrNotYetValid` | `validity` |
+| `HOSTNAME_MISMATCH`, `EMAIL_MISMATCH`, `IP_ADDRESS_MISMATCH` | `SubjectMismatch` | `subject_mismatch` |
+| `INVALID_CA`, `PATH_LENGTH_EXCEEDED`, `PERMITTED_VIOLATION`, `EXCLUDED_VIOLATION`, `INVALID_PURPOSE`... | `ConstraintViolation` / `KeyUsageMismatch` | `constraints` |
+| `UNHANDLED_CRITICAL_EXTENSION` | `UnsupportedCriticalExt` | `critical_ext` |
+| `CERT_REVOKED` | `Revoked` | `revoked` |
+| `UNABLE_TO_GET_CRL`, `UNABLE_TO_GET_CRL_ISSUER` | `RevocationUnavailable` | `no_crl` |
+| `CERT_SIGNATURE_FAILURE`, `CRL_SIGNATURE_FAILURE` | `UnsupportedSignatureAlgorithm` or `WeakKeyOrSignature` | `bad_signature` |
+| `CA_KEY_TOO_SMALL`, `CA_MD_TOO_WEAK`, `EE_KEY_TOO_SMALL` | `WeakKeyOrSignature` | `weak_algorithm` |
+| `INVALID_POLICY_EXTENSION`, `NO_EXPLICIT_POLICY`, `INVALID_NON_CA` | `PolicyViolation` | `policy` |
+| `DEPTH_ZERO_SELF_SIGNED_CERT`, `SELF_SIGNED_CERT_IN_CHAIN` | `ChainNotFound` | `self_signed` |
+| any ASN.1 decoding error (`ERROR_IN_CERT_NOT_BEFORE_FIELD`, ...) | `DerParseError` | `asn1` |
+
+---
+
+# 9. ERRORS (`X509PkiError`) & PYCA EXCEPTION MAPPING
+
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `X509PkiError` -> `@error_band("E7400..E7419")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+
+```vetra
+@error_band("E7400..E7419")
+$enum: X509PkiError : u16 {
+    DerParseError            = 7400,   # ERR_X509_PKI_DER_PARSE_ERROR: malformed ASN.1 TLV, non-canonical DER length, or trailing bytes
+    PemFramingError          = 7401,   # ERR_X509_PKI_PEM_FRAMING_ERROR: missing BEGIN/END armor or invalid base64
+    BadPassword              = 7402,   # ERR_X509_PKI_BAD_PASSWORD: encrypted PEM/PKCS#8/PKCS#12 MAC or decryption failed
+    ChainNotFound            = 7403,   # ERR_X509_PKI_CHAIN_NOT_FOUND: no path to any trust anchor in Store
+    ExpiredOrNotYetValid     = 7404,   # ERR_X509_PKI_EXPIRED_OR_NOT_YET_VALID: validation_time outside [not_valid_before, not_valid_after]
+    SubjectMismatch          = 7405,   # ERR_X509_PKI_SUBJECT_MISMATCH: leaf SAN does not match requested DNSName / IPAddress
+    ConstraintViolation      = 7406,   # ERR_X509_PKI_CONSTRAINT_VIOLATION: BasicConstraints CA=false, pathlen exceeded, or NameConstraints violation
+    UnsupportedCriticalExt   = 7407,   # ERR_X509_PKI_UNSUPPORTED_CRITICAL_EXT: critical extension OID not permitted by ExtensionPolicy
+    Revoked                  = 7408,   # ERR_X509_PKI_REVOKED: certificate present on CRL or OCSP status == REVOKED
+    WeakKeyOrSignature       = 7409,   # ERR_X509_PKI_WEAK_KEY_OR_SIGNATURE: RSA < 2048 bits or SHA-1/MD5 signature in WebPKI profile
+    UnsupportedSignatureAlgorithm = 7410, # ERR_X509_PKI_UNSUPPORTED_SIGNATURE_ALGORITHM: unknown OID or hash/key mismatch (e.g. hash with Ed25519)
+    RevocationUnavailable    = 7411,   # ERR_X509_PKI_REVOCATION_UNAVAILABLE: no usable OCSP/CRL and soft_fail == false, or Must-Staple without staple
+    PolicyViolation          = 7412,   # ERR_X509_PKI_POLICY_VIOLATION: certificate-policy tree empty or EKU not permitted
+    KeyUsageMismatch         = 7413,   # ERR_X509_PKI_KEY_USAGE_MISMATCH: keyUsage/EKU forbids the requested purpose
+    SctInvalid               = 7414,   # ERR_X509_PKI_SCT_INVALID: SCT signature, log id or timestamp invalid
+    TimestampInvalid         = 7415,   # ERR_X509_PKI_TIMESTAMP_INVALID: RFC 3161 token imprint/nonce/TSA invalid
+    CmsInvalid               = 7416,   # ERR_X509_PKI_CMS_INVALID: CMS structure or signed-attribute digest invalid
+    Pkcs12Invalid            = 7417,   # ERR_X509_PKI_PKCS12_INVALID: bag structure / MAC structure invalid (distinct from BadPassword)
+    SshCertInvalid           = 7418,   # ERR_X509_PKI_SSH_CERT_INVALID: SSH cert window, type, principal or signature
+    Cancelled                = 7419    # ERR_X509_PKI_CANCELLED: async fetch/verify handle dropped
+}
+```
+
+| `X509PkiError` | PyCA / OpenSSL-compat struct returned by the PyCA-parity entry points |
+| :--- | :--- |
+| `DerParseError`, `PemFramingError`, `Pkcs12Invalid` | `ValueError`-class `InvalidKey`/`InternalError` (`E7005`/`E7011`) |
+| `BadPassword` | `ValueError("Bad decrypt")` mapped to `InvalidKey` |
+| `UnsupportedSignatureAlgorithm`, unsupported OID | `UnsupportedAlgorithm` (`E7001`) |
+| `ChainNotFound`, `ExpiredOrNotYetValid`, `SubjectMismatch`, `ConstraintViolation`, ... | `VerificationError` struct (this document), `X509VerificationError` (`E7010`) at the std-crypto boundary |
+| missing extension / attribute / duplicate | `ExtensionNotFound`, `AttributeNotFound`, `DuplicateExtension` (TLS-band `E7101`-series) |
+
+---
+
+# 10. OWNERSHIP, THREAD-SAFETY, COMPLEXITY, EDGE CASES
+
+| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `Certificate` / `CertificateRevocationList` | Immutable parsed ASN.1 + raw TBS bytes (`Shared` internally) | `Send + Sync`; cheap `clone()` | Parse O(n); `public_bytes` O(n) | Retains exact original DER for signature verification |
+| `Store` | Immutable trust-anchor index (hashed by `Subject` + `SKI`) | `Send + Sync` | Build O(anchors); lookup O(1) | Share one `Store` across all TLS/verifier workers |
+| `ServerVerifier` / `ClientVerifier` | Holds `Store` + `Policy` | `Send + Sync`; `verify()` takes `&self` | O(depth * sig_verify), bounded by `max_chain_depth` (default 6) | Exponential path-search capped against chain-bomb DoS |
+| `RevocationChecker` / `RevocationCache` | Owns LRU map in `$tier2_dram` | `Send + Sync`, sharded locks (16 shards) | O(1) amortized | in-flight fetches de-duplicated per `(issuer, serial)` |
+| `PKCS12Bundle` | Owns decrypted `PrivateKeyTypes` (zeroized on `$drop`) + certs | `Send` | O(certs + PBKDF2_iters) | Validates PKCS#12 MAC before returning key |
+| `SSHCertificate` | Immutable OpenSSH wire cert | `Send + Sync` | O(1) verify | Checks `valid_after <= now < valid_before` |
+
+| Case | Required Behavior |
+| :--- | :--- |
+| Wildcard DNS SAN (`*.example.com`) | Matches `a.example.com`; **never** matches `a.b.example.com` or bare `example.com`; partial wildcards (`f*.example.com`) rejected |
+| Common Name (`CN`) fallback | **Disabled** in `webpki_defaults_ee`; subject matching requires `SubjectAlternativeName` extension |
+| Unrecognized `critical = true` extension | Rejected with `UnsupportedCriticalExt` unless explicitly registered via `ExtensionPolicy::may_be_present` |
+| `load_pem_x509_certificates` on bundle | Parses all `-----BEGIN CERTIFICATE-----` blocks, ignores comments/whitespace between blocks; empty bundle returns `Err` |
+| Negative or zero `serial_number` in builder | `CertificateBuilder` rejects non-positive serials per RFC 5280 §4.1.2.2; serials are at most 20 octets |
+| `OCSPResponse` with `response_status != SUCCESSFUL` | `responses()` is empty; caller must inspect `response_status()` first |
+| `BestAvailableEncryption` | Uses PBES2 (`PBKDF2-HMAC-SHA256` + `AES-256-CBC`) for PKCS#8 and AES-256-CBC/GCM for PKCS#12 |
+| `GeneralizedTime`/`UTCTime` | dates before 2050 are encoded as `UTCTime`, from 2050 as `GeneralizedTime`; `UTCTime` two-digit years `>= 50` mean 19xx (RFC 5280 4.1.2.5); `not_valid_before_utc` returns Unix seconds (i64 range check, `DerParseError` otherwise) |
+| Certificate with `not_valid_after < not_valid_before` | `DerParseError`; builders reject |
+| Self-signed leaf that is also a trust anchor | accepted by `rfc5280` and `webpki` (chain of length 1, anchor equality by DER bytes) |
+| Cross-signed intermediates | path builder tries every issuer by (name, AKI); duplicates by `spki_sha256` are collapsed |
+| Leap-second `23:59:60` | `DerParseError` (X.509 forbids) |
+| `verify_async` cancelled mid-way | `Cancelled`; cache entries fetched so far remain valid |
+
+---
+
+# 11. WORKED EXAMPLES
+
+## 11.1 Two-tier CA: issue a leaf from an intermediate, then verify with revocation
+
+```vetra
+$async $fn:"issue_and_verify"(&PrivateKeyTypes root_key, &Certificate root_cert,
+                              &PrivateKeyTypes int_key, &Certificate int_cert,
+                              &PublicKeyTypes leaf_pub, u64 now) -> Result[VerificationResult, VerificationError] {
+    $var: Name subject <- Name::new(&[NameAttribute::new(NameOID::COMMON_NAME, "svc.vetra.local")]);
+    $var: Certificate leaf <- CertificateBuilder::new()
+        .issuer_name(int_cert.subject())
+        .subject_name(subject)
+        .public_key(leaf_pub)
+        .serial_number(random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + 90u64 * 86_400u64)
+        .add_extension(&BasicConstraints::new(false, None), true)
+        .add_extension(&KeyUsage::new(true, false, false, false, false, false, false, false, false), true)
+        .add_extension(&ExtendedKeyUsage::new(&[ExtendedKeyUsageOID::SERVER_AUTH]), false)
+        .add_extension(&SubjectAlternativeName::new(&[DNSName::new("svc.vetra.local")]), false)
+        .add_extension(&AuthorityInformationAccess::new(&[AccessDescription::new(AuthorityInformationAccessOID::OCSP, UniformResourceIdentifier::new("http://ocsp.vetra.local"))]), false)
+        .sign(int_key, None, None)?;
+
+    $var: Store store <- Store::new(&[root_cert.clone()]);
+    $var: ServerVerifier v <- PolicyBuilder::new()
+        .time(now)
+        .store(store)
+        .enable_profile("webpki")
+        .build_server_verifier(&Subject::from_dns("svc.vetra.local"));
+    $var: RevocationChecker rc <- RevocationChecker::new(RevocationPolicy {
+        mode: RevocationMode::PreferOcsp, soft_fail: false, only_end_entity: true,
+        max_response_age_secs: 604_800u32, clock_skew_secs: 300u32, fetch_timeout_ms: 3_000u32,
+        stapled_ocsp: None, use_delta_crls: false });
+    $ret v.verify_async(&leaf, &[int_cert.clone()], &rc).await;
+}
+```
+
+## 11.2 CSR, PKCS#12 export and CMS signing
+
+```vetra
+$fn:"make_csr_and_p12"(&PrivateKeyTypes key, &Certificate issued, &Certificate ca, &$buf[u8] pw) -> Result[($buf[u8], $buf[u8]), X509PkiError] {
+    $var: CertificateSigningRequest csr <- CertificateSigningRequestBuilder::new()
+        .subject_name(Name::new(&[NameAttribute::new(NameOID::COMMON_NAME, "svc.vetra.local")]))
+        .add_extension(&SubjectAlternativeName::new(&[DNSName::new("svc.vetra.local")]), false)
+        .sign(key, None, None)?;
+    $var: $buf[u8] p12 <- serialize_key_and_certificates(Some(b"svc"), Some(key), Some(issued), Some(&[ca.clone()]), &BestAvailableEncryption::new(pw)?)?;
+    $ret (csr.public_bytes(Encoding::PEM), p12);
+}
+
+$fn:"sign_release_manifest"(&Certificate signer, &PrivateKeyTypes key, &$buf[u8] manifest) -> Result[$buf[u8], X509PkiError] {
+    $ret PKCS7SignatureBuilder::new(Some(manifest), &[], &[])
+        .add_signer(signer, key, &SHA256::new(), None)
+        .sign(Encoding::DER, &[PKCS7Options::DetachedSignature, PKCS7Options::Binary]);
+}
+```
+
+## 11.3 Must-Staple check with a stapled response (COMPUTE)
+
+```vetra
+$fn:"check_staple"(&Certificate leaf, &Certificate issuer, &$buf[u8] staple, u64 now) -> Result[RevocationStatus, X509PkiError] {
+    $var: RevocationChecker rc <- RevocationChecker::new(RevocationPolicy {
+        mode: RevocationMode::RequireStaple, soft_fail: false, only_end_entity: true,
+        max_response_age_secs: 259_200u32, clock_skew_secs: 60u32, fetch_timeout_ms: 0u32,
+        stapled_ocsp: None, use_delta_crls: false });
+    $ret rc.check_stapled(leaf, issuer, staple, now);
+}
+```
+
+---
+
+# 12. CROSS-LANGUAGE MAPPING, TESTS & BENCHMARKS
+
+| Concept | Vetra (`$std::crypto::x509`, `serialization`) | C (`OpenSSL 3`) | C++ (`Botan 3`) | Python (`cryptography`) | Rust (`rustls-webpki` / `x509-cert`) | Java (`java.security.cert`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Cert / Builder | `Certificate`, `CertificateBuilder` | `X509`, `X509_set_*` | `X509_Certificate` | `x509.CertificateBuilder` | `rcgen` / `x509_cert` | `X509Certificate`, BouncyCastle `X509v3CertificateBuilder` |
+| Path Verifier | `PolicyBuilder`, `ServerVerifier` | `X509_STORE_CTX`, `X509_verify_cert` | `x509_path_validate` | `x509.verification.PolicyBuilder` | `webpki::EndEntityCert::verify_for_usage` | `CertPathValidator` (`PKIX`), `PKIXParameters`, `TrustAnchor` |
+| Path building | `PolicyBuilder` + AIA | `X509_STORE_CTX` built-in | `Certificate_Store` | internal | `rustls-webpki` (provided intermediates) | `CertPathBuilder`, `CertStore`, `X509CertSelector` |
+| OCSP | `OCSPRequestBuilder`, `OCSPResponse`, `RevocationChecker` | `OCSP_REQUEST`, `OCSP_RESPONSE`, `OCSP_basic_verify` | `OCSP::Request` | `x509.ocsp` | `x509_ocsp` | `PKIXRevocationChecker` (`Option.SOFT_FAIL`, `ONLY_END_ENTITY`, `PREFER_CRLS`) |
+| CRL | `CertificateRevocationList` | `X509_CRL` | `X509_CRL` | `x509.load_pem_x509_crl` | `x509_parser::revocation_list` | `X509CRL` |
+| PKCS#12 | `load_pkcs12`, `serialize_key_and_certificates` | `PKCS12_parse` | `PKCS12_Container` | `serialization.pkcs12` | `p12` | `KeyStore.getInstance("PKCS12")` |
+| PEM / DER Key | `load_pem_private_key`, `load_der_private_key` | `PEM_read_bio_PrivateKey` | `PKCS8::load_key` | `serialization.load_pem_private_key` | `pkcs8::DecodePrivateKey` | `KeyFactory` (`PKCS8EncodedKeySpec`) |
+| CMS / S/MIME | `CmsMessage`, `PKCS7SignatureBuilder` | `CMS_sign`, `CMS_verify` | `CMS_*` (Botan lacks) | `pkcs7` | `cms` crate | BouncyCastle `CMSSignedData` |
+| Timestamp | `TimeStampRequest/Token` | `TS_REQ`, `TS_RESP_verify_*` | none | none (asn1crypto) | `cms` + `x509-tsp` | BouncyCastle `TimeStampToken` |
+| CT | `CtLogList`, `verify_sct` | `SCT_validate` | none | `x509.SignedCertificateTimestamp` | `sct` | none |
+| Trust store | `Store::system_async`, `Store::mozilla_bundle` | `X509_STORE_set_default_paths` | `System_Certificate_Store` | `certifi`, `ssl.create_default_context` | `rustls-native-certs`, `webpki-roots` | `KeyStore` `cacerts`, `TrustManagerFactory` |
+| SSH cert | `SSHCertificate`, `SSHCertificateBuilder` | `ssh-keygen -s` | none | `serialization.ssh` | `ssh-key` | JSch / Apache MINA SSHD |
+| Not provided | N-A: JKS keystores (use PKCS#12), `X509_V_FLAG_PARTIAL_CHAIN` without explicit anchor flag (use `Policy::allow_partial_chain`), HPKP (removed from browsers), proxy certificates (RFC 3820), SCEP/EST/CMP/ACME enrollment protocols (live in `$std::net` clients) | | | | | |
+
+```vetra
+$test: "x509_self_signed_and_server_verifier" {
+    $var: X509CertSpec spec <- X509CertSpec {
+        common_name: "api.vetra.local",
+        san_dns_names: ["api.vetra.local"],
+        san_ip_addrs: [],
+        is_ca: true,
+        validity_days: 30u
+    };
+    $var: (str cert_pem, Zeroizing[str] _key_pem) <- X509CertTool::create_self_signed_ed25519(spec)?;
+    $var: Certificate cert <- load_pem_x509_certificate(cert_pem.as_bytes())?;
+    $var: Store store <- Store::new(&[cert.clone()]);
+    $var: ServerVerifier verifier <- PolicyBuilder::new()
+        .store(store)
+        .build_server_verifier(&Subject::from_dns("api.vetra.local"));
+    $var: $list[Certificate] chain <- verifier.verify(&cert, &[])?;
+    assert_true(chain.len() == 1usize);
+}
+
+$test: "name_rfc4514_roundtrip_and_wildcards" {
+    $var: Name n <- Name::from_rfc4514_string("CN=Smith\\, John,O=Vetra\\+Labs,C=DE")?;
+    assert_eq(n.rfc4514_string(None), "CN=Smith\\, John,O=Vetra\\+Labs,C=DE");
+    assert_eq(n.get_attributes_for_oid(&NameOID::COMMON_NAME)[0].value, "Smith, John");
+}
+
+$test: "reject_weak_and_expired" {
+    $var: Certificate c <- load_pem_x509_certificate(&SHA1_RSA1024_PEM)?;
+    $var: ServerVerifier v <- PolicyBuilder::new().enable_profile("webpki").store(Store::new(&[c.clone()])).build_server_verifier(&Subject::from_dns("old.example"));
+    assert_eq(v.verify(&c, &[]).unwrap_err().error_code, 7409u32);          # WeakKeyOrSignature
+}
+
+$bench: "x509_pem_parse_and_verify" {
+    $var: Certificate cert <- load_pem_x509_certificate(&SAMPLE_CERT_PEM)?;
+    assert_true(cert.serial_number() > 0u128);
+}
+```
+
+Validation corpora: the PKITS suite (NIST PKI Test Suite, RFC 5280 path validation, 292 tests) as `$test` loop, Project Wycheproof X.509, BetterTLS (name constraints), x509-limbo (cross-implementation verification vectors), CA/B Forum certlint/zlint profile checks on every builder output, and a differential fuzz target against OpenSSL for `Certificate::parse` (`$fuzz` harness feeds DER and requires identical accept/reject on structurally valid inputs). Performance design targets: parse a 1.2 KB RSA-2048 leaf in about 6 us (zero-copy, lazy extension decode), P-256 chain verification (3 certs) about 150 us, RSA-2048 chain about 90 us per signature.
+
+See also: [`std-ssl-tls-library.md`](std-ssl-tls-library.md) (TLS stack consuming `ServerVerifier`), [`std-crypto-dh-ecc-library.md`](std-crypto-dh-ecc-library.md), [`std-crypto-hash-kdf-library.md`](std-crypto-hash-kdf-library.md), [`std-crypto-pq-protocols-library.md`](std-crypto-pq-protocols-library.md), [`security-and-cryptography.md`](../../engines/security-and-cryptography.md).
+
+## 12.1 `$export` manifest
+
+```vetra
 $export: {
-    Encoding, PrivateFormat, PublicFormat, ParameterFormat,
+    Encoding, PrivateFormat, PublicFormat, ParameterFormat, SecretEncoding,
     KeySerializationEncryption, NoEncryption, BestAvailableEncryption, KeySerializationEncryptionBuilder,
     load_pem_private_key, load_pem_public_key, load_pem_parameters,
     load_der_private_key, load_der_public_key, load_der_parameters,
+    load_private_key_auto, load_public_key_auto, serialize_private_key, serialize_public_key, serialize_parameters, spki_fingerprint,
     SSHCertificateType, load_ssh_public_key, load_ssh_private_key, load_ssh_public_identity,
-    SSHCertificate, SSHCertificateBuilder,
+    SSHCertificate, SSHCertificateBuilder, ssh_public_key_fingerprint, parse_authorized_keys, parse_known_hosts, SshAuthorizedKey, SshKnownHost,
     PKCS12Certificate, PKCS12Bundle, load_key_and_certificates, load_pkcs12, serialize_key_and_certificates,
     PKCS7Options, PBES, PKCS7SignatureBuilder, PKCS7EnvelopeBuilder, load_pem_pkcs7_certificates, load_der_pkcs7_certificates,
+    CmsContentType, CmsMessage, CmsSignerInfo, CmsEnvelopeBuilder, TimeStampRequest, TimeStampToken,
     X509Version, TLSFeatureType, ReasonFlags, ObjectIdentifier,
     NameOID, ExtensionOID, ExtendedKeyUsageOID, SignatureAlgorithmOID, PublicKeyAlgorithmOID, OtherNameFormOID,
     AuthorityInformationAccessOID, CertificatePoliciesOID, CRLEntryExtensionOID, OCSPExtensionOID, AttributeOID,
@@ -700,6 +1240,7 @@ $export: {
     SubjectDirectoryAttributes, PolicyMapping, PolicyMappings, NamingAuthority, ProfessionInfo, Admission, Admissions, PrivateKeyUsagePeriod, ExemptFromOCSP,
     UnrecognizedExtension, CRLReason, CertificateIssuer, InvalidityDate, CRLNumber, DeltaCRLIndicator,
     LogEntryType, CtVersion, SignedCertificateTimestamp, SignedCertificateTimestamps, PrecertificateSignedCertificateTimestamps,
+    CtLog, CtLogList, verify_sct, count_distinct_valid_scts, ct_policy_satisfied,
     Attribute, Attributes, PublicKeyInfo,
     Certificate, CertificateBuilder, CertificateSigningRequest, CertificateSigningRequestBuilder,
     RevokedCertificate, RevokedCertificateBuilder, CertificateRevocationList, CertificateRevocationListBuilder,
@@ -708,92 +1249,11 @@ $export: {
     OCSPResponseStatus, OCSPCertStatus, SingleResponse, OCSPRequest, OCSPRequestBuilder,
     OCSPResponse, OCSPResponseBuilder, load_der_ocsp_request, load_der_ocsp_response,
     Criticality, ExtensionValidator, Store, VerifiedClient, Subject, Policy, ExtensionPolicy, CriticalityWarningPolicy,
+    RevocationMode, RevocationPolicy, RevocationStatus, RevocationChecker, RevocationCache, AlgorithmPolicy,
     VerificationError, ServerVerifier, ClientVerifier, PolicyBuilder, VerificationResult, Asn1DerCodec, X509CertSpec, X509CertTool,
+    X509PkiError,
     $state_x509_chain_building, $state_x509_signature_checked, $state_x509_constraints_ok,
     $state_x509_revocation_checked, $state_x509_verified_trusted, $state_x509_rejected_fault,
     X509PathValidationStateMachine
 };
-```
-
----
-
-# 5. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, RFC 5280 EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::crypto::x509`, `serialization`)
-
-## 1. Error Taxonomy (`X509PkiError`)
-
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `X509PkiError` -> `@error_band("E7400..E7419")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
-
-```vetra
-@error_band("E7400..E7419")
-$enum: X509PkiError : u16 {
-    DerParseError            = 7400,   # malformed ASN.1 TLV, non-canonical DER length, or trailing bytes
-    PemFramingError          = 7401,   # missing BEGIN/END armor or invalid base64
-    BadPassword              = 7402,   # encrypted PEM/PKCS#8/PKCS#12 MAC or decryption failed
-    ChainNotFound            = 7403,   # no path to any trust anchor in Store
-    ExpiredOrNotYetValid     = 7404,   # validation_time outside [not_valid_before, not_valid_after]
-    SubjectMismatch          = 7405,   # leaf SAN does not match requested DNSName / IPAddress
-    ConstraintViolation      = 7406,   # BasicConstraints CA=false, pathlen exceeded, or NameConstraints violation
-    UnsupportedCriticalExt   = 7407,   # critical extension OID not permitted by ExtensionPolicy
-    Revoked                  = 7408,   # certificate present on CRL or OCSP status == REVOKED
-    WeakKeyOrSignature       = 7409    # RSA < 2048 bits or SHA-1/MD5 signature in WebPKI profile
-}
-```
-
-## 2. Ownership, Thread-Safety & Complexity
-
-| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| `Certificate` / `CertificateRevocationList` | Immutable parsed ASN.1 + raw TBS bytes (`Shared` internally) | `Send + Sync`; cheap `clone()` | Parse O(n); `public_bytes` O(n) | Retains exact original DER for signature verification |
-| `Store` | Immutable trust-anchor index (hashed by `Subject` + `SKI`) | `Send + Sync` | Build O(anchors); lookup O(1) | Share one `Store` across all TLS/verifier workers |
-| `ServerVerifier` / `ClientVerifier` | Holds `Store` + `Policy` | `Send + Sync`; `verify()` takes `&self` | O(depth · sig_verify), bounded by `max_chain_depth` (default 6) | Exponential path-search capped against chain-bomb DoS |
-| `PKCS12Bundle` | Owns decrypted `PrivateKeyTypes` (zeroized on `$drop`) + certs | `Send` | O(certs + PBKDF2_iters) | Validates PKCS#12 HMAC before returning key |
-| `SSHCertificate` | Immutable OpenSSH wire cert | `Send + Sync` | O(1) verify | Checks `valid_after <= now < valid_before` |
-
-## 3. RFC 5280 & Serialization Edge Cases
-
-| Case | Required Behavior |
-| :--- | :--- |
-| Wildcard DNS SAN (`*.example.com`) | Matches `a.example.com`; **never** matches `a.b.example.com` or bare `example.com`; partial wildcards (`f*.example.com`) rejected |
-| Common Name (`CN`) fallback | **Disabled** in `webpki_defaults_ee`; subject matching requires `SubjectAlternativeName` extension |
-| Unrecognized `critical = true` extension | Rejected with `UnsupportedCriticalExt` unless explicitly registered via `ExtensionPolicy::may_be_present` |
-| `load_pem_x509_certificates` on bundle | Parses all `-----BEGIN CERTIFICATE-----` blocks, ignores comments/whitespace between blocks; empty bundle returns `Err` |
-| Negative or zero `serial_number` in builder | `CertificateBuilder` rejects non-positive serials per RFC 5280 §4.1.2.2 |
-| `OCSPResponse` with `response_status != SUCCESSFUL` | `responses()` is empty; caller must inspect `response_status()` first |
-| `BestAvailableEncryption` | Uses PBES2 (`PBKDF2-HMAC-SHA256` + `AES-256-CBC`) for PKCS#8 and AES-256-CBC/GCM for PKCS#12 |
-
-## 4. Cross-Language Equivalence Map
-
-| Concept | Vetra (`$std::crypto::x509`, `serialization`) | C (`OpenSSL 3`) | C++ (`Botan 3`) | Python (`cryptography`) | Rust (`rustls-webpki` / `x509-cert`) | Java (`java.security.cert`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Cert / Builder | `Certificate`, `CertificateBuilder` | `X509`, `X509_set_*` | `X509_Certificate` | `x509.CertificateBuilder` | `rcgen` / `x509_cert` | `X509Certificate` |
-| Path Verifier | `PolicyBuilder`, `ServerVerifier` | `X509_STORE_CTX` | `x509_path_validate` | `x509.verification.PolicyBuilder` | `webpki::EndEntityCert` | `CertPathValidator` (`PKIX`) |
-| OCSP | `OCSPRequestBuilder`, `OCSPResponse` | `OCSP_REQUEST`, `OCSP_RESPONSE` | `OCSP::Request` | `x509.ocsp` | `x509_ocsp` | `PKIXRevocationChecker` |
-| PKCS#12 | `load_pkcs12`, `serialize_key_and_certificates` | `PKCS12_parse` | `PKCS12_Container` | `serialization.pkcs12` | `p12` | `KeyStore.getInstance("PKCS12")` |
-| PEM / DER Key | `load_pem_private_key`, `load_der_private_key` | `PEM_read_bio_PrivateKey` | `PKCS8::load_key` | `serialization.load_pem_private_key` | `pkcs8::DecodePrivateKey` | `KeyFactory` (`PKCS8EncodedKeySpec`) |
-
-## 5. Test & Benchmark Guidance
-
-```vetra
-$test: "x509_self_signed_and_server_verifier" {
-    $var: X509CertSpec spec <- X509CertSpec {
-        common_name: "api.vetra.local",
-        san_dns_names: ["api.vetra.local"],
-        san_ip_addrs: [],
-        is_ca: true,
-        validity_days: 30u
-    };
-    $var: (str cert_pem, Zeroizing[str] _key_pem) <-- X509CertTool::create_self_signed_ed25519(spec)?;
-    $var: Certificate cert <- load_pem_x509_certificate(cert_pem.as_bytes())?;
-    $var: Store store <- Store::new(&[cert.clone()]);
-    $var: ServerVerifier verifier <- PolicyBuilder::new()
-        .store(store)
-        .build_server_verifier(&Subject::from_dns("api.vetra.local"));
-    $var: $list[Certificate] chain <- verifier.verify(&cert, &[])?;
-    assert_true(chain.len() == 1usize);
-}
-
-$bench: "x509_pem_parse_and_verify" {
-    $var: Certificate cert <- load_pem_x509_certificate(&SAMPLE_CERT_PEM)?;
-    assert_true(cert.serial_number() > 0u128);
-}
 ```

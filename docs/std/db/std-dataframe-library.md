@@ -4,6 +4,32 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax (`__xxx`) is strictly forbidden and replaced with `$xxx` identifiers.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
+- **NOTE (execution model, Hyper-Async)**: eager in-memory operations are `COMPUTE` (non-blocking, fan-out to `$tc` workers inside the call, never a blocking gate); every reader/writer/connector and `LazyFrame::collect` is `ASYNC` and returns `$handle[Result[T, E]]`; heavy operations have `*_async` twins; see Section 14 for the class of each operation and Section 15.7 for the connector signatures. No `SYNC-GATE` is used by this library.
+- **NOTE (errors)**: the library carries two error enums, `DataFrameError` (`E8540..E8559`) and `DataFrameIoError` (`E8580..E8599`), defined in Section 17.1; the Python-style names that earlier drafts used in signatures (`ValueError`, `KeyError`, `OutOfRange`, `AssertionError`, `FileFormatError`, `SystemError`) are replaced by them. A signature without `Result` is total for valid arguments; contract violations are `$panic` with the `ERR_DF_*` code, and a `try_<name>` twin returns the `Result` (Section 14.1).
+- **NOTE (upstream parity)**: parity target is pandas 2.2/3.0 (CoW default, `ME`/`QE`/`YE`/`h`/`min` aliases, `Series.list`/`.struct`, `DataFrame.map`), the Polars `LazyFrame`/`Expr` model (Section 16), and the Arrow C Data/Stream interchange (replaces `__dataframe__`).
+
+---
+
+## TABLE OF CONTENTS
+
+1. Architecture, `$default` registration, copy-on-write & sub-namespace layout
+2. Missing sentinels, nullable / Arrow / extension dtypes & scalars (including the 64-bit `WALL-CLOCK-STAMP`)
+3. Complete index hierarchy
+4. `Series` class
+5. `DataFrame` class
+6. Indexer views, `IndexSlice` & expression engine
+7. Domain accessors (`.str`, `.dt`, `.cat`, `.sparse`)
+8. GroupBy, windowing & resampling
+9. Top-level functions & date offsets
+10. I/O connectors
+11. Styling, plotting, options, testing & extension API
+12. Decorators, `$pl` pipelines, state machines, `$export`, worked examples
+13. scikit-learn interoperability
+14. Execution model, async twins, compute thresholds & numerics
+15. Additional classes (item access, `StringMethods`, `SeriesGroupBy`, Arrow accessors, date offsets, holiday calendars, I/O readers & stores)
+16. Lazy execution (`LazyFrame`, `Expr`, optimizer)
+17. Supplemental reference (errors, ownership, edge cases, cross-language map, migration, tests)
+
 ---
 
 # 1. ARCHITECTURE, `$default` REGISTRATION, COPY-ON-WRITE & SUB-NAMESPACE LAYOUT
@@ -27,7 +53,7 @@
 +---------------------------------------------------------------------------------------------------+
 ```
 
-## 1. Sub-Namespace Layout & `$vmem` Affinity
+## 1.1 Sub-Namespace Layout & `$vmem` Affinity
 
 | Sub-Namespace | Primary Responsibilities | Hardware / `$vmem` Affinity |
 | :--- | :--- | :--- |
@@ -48,7 +74,7 @@
 | **`$std::dataframe::testing`** | Structural & numeric equality verifiers (`assert_frame_equal`, `assert_series_equal`, `assert_index_equal`, `assert_extension_array_equal`) | Test / Diagnostic harness |
 | **`$std::dataframe::api`** | Custom accessor registration (`$@ register_dataframe_accessor`, `register_series_accessor`, `register_index_accessor`) & dtype introspection predicates | Compile-time / Trait dispatch |
 
-## 2. `$default` Prelude Ingestion & Copy-on-Write (`CoW`) Invariant
+## 1.2 `$default` Prelude Ingestion & Copy-on-Write (`CoW`) Invariant
 
 ```vetra
 # Automatic $default standard library ingestion
@@ -68,7 +94,7 @@ at $env:$path::$default <- "std.dataframe.io" get { "read_csv", "read_parquet", 
 
 # 2. MISSING SENTINELS, NULLABLE / ARROW / EXTENSION DTYPES & SCALARS (`$std::dataframe::dtypes`)
 
-## 1. Missing Sentinels & Three-Valued Kleene Logic
+## 2.1 Missing Sentinels & Three-Valued Kleene Logic
 
 | Sentinel | Applicable DTypes | Comparison / Boolean Behavior | Notes |
 | :--- | :--- | :--- | :--- |
@@ -76,7 +102,8 @@ at $env:$path::$default <- "std.dataframe.io" get { "read_csv", "read_parquet", 
 | **`NaN`** | IEEE-754 `float32`, `float64`, `Float32Dtype`, `Float64Dtype` | `NaN != NaN` under IEEE-754; coerced cleanly by `isna()`, `fillna()`, `skipna: true` | Hardware FPU/SIMD mask support |
 | **`NaT`** | `Timestamp`, `Timedelta`, `Period`, `DatetimeIndex`, `TimedeltaIndex`, `PeriodIndex` | Timestamp types use Big-Endian `NAT_WALLCLOCK_BE` (`0xFFFF_FFFF_FFFF_FFFF`, invalid calendar `MM=15, ss=63, ms=1023, tz_iana=511`); `Timedelta`/`Period` use `int64::MIN` (`-9223372036854775808`) | Zero extra validity bitmap overhead for primitive temporal columns |
 
-## 2. Complete DType System & Domain Scalars
+## 2.2 Complete DType System & Domain Scalars
+Arrow logical types (decimal, nested list/struct/map, date/time, dictionary, large strings) map onto `DType::ArrowBacked` / `DType::Categorical` as tabulated in Section 15.4; `$vmem` tier behaviour and checked-arithmetic rules are in Section 14.
 
 ```vetra
 $enum: TimeUnit : uint8 { Second = 0, Milli = 1, Micro = 2, Nano = 3 }
@@ -162,12 +189,12 @@ $struct: Timestamp {
 
     $fn:"now"(Option[str] tz) -> Timestamp;
     $fn:"utcnow"() -> Timestamp;
-    $fn:"from_wallclock_be"(uint64 raw_be, Option[TimeUnit] unit, uint32 sub_ms_ns) -> Result[Timestamp, ValueError];
+    $fn:"from_wallclock_be"(uint64 raw_be, Option[TimeUnit] unit, uint32 sub_ms_ns) -> Result[Timestamp, DataFrameError];
     $fn:"to_wallclock_be"(&self) -> uint64;
-    $fn:"parse"(str iso_or_fmt, Option[str] format, Option[str] tz) -> Result[Timestamp, ValueError];
+    $fn:"parse"(str iso_or_fmt, Option[str] format, Option[str] tz) -> Result[Timestamp, DataFrameError];
     $fn:"from_ymd_hms"(uint16 y, uint8 m, uint8 d, uint8 hh, uint8 mm, uint8 ss, int64 ns, Option[str] tz) -> Timestamp;
-    $fn:"tz_localize"(&self, Option[str] tz, str ambiguous, str nonexistent) -> Result[Timestamp, ValueError];
-    $fn:"tz_convert"(&self, Option[str] tz) -> Result[Timestamp, ValueError];
+    $fn:"tz_localize"(&self, Option[str] tz, str ambiguous, str nonexistent) -> Result[Timestamp, DataFrameError];
+    $fn:"tz_convert"(&self, Option[str] tz) -> Result[Timestamp, DataFrameError];
     $fn:"tz_scope"(&self) -> TzScope;
     $fn:"tz_iana"(&self) -> uint16;
     $fn:"is_dst"(&self) -> bool;
@@ -194,7 +221,7 @@ $struct: Timedelta {
     $field: TimeUnit unit;
 
     $fn:"from_components"(int64 days, int64 hours, int64 minutes, int64 seconds, int64 millis, int64 micros, int64 nanos) -> Timedelta;
-    $fn:"parse"(str text) -> Result[Timedelta, ValueError];
+    $fn:"parse"(str text) -> Result[Timedelta, DataFrameError];
     $fn:"total_seconds"(&self) -> float64;
     $fn:"components"(&self) -> (int64, int64, int64, int64, int64, int64, int64);
     $fn:"round"(&self, str freq) -> Timedelta;
@@ -209,7 +236,7 @@ $struct: Period {
     $field: str freq;
 
     $fn:"now"(str freq) -> Period;
-    $fn:"parse"(str text, str freq) -> Result[Period, ValueError];
+    $fn:"parse"(str text, str freq) -> Result[Period, DataFrameError];
     $fn:"asfreq"(&self, str freq, str how) -> Period;
     $fn:"to_timestamp"(&self, Option[str] freq, str how) -> Timestamp;
     $fn:"start_time"(&self) -> Timestamp;
@@ -234,12 +261,12 @@ $cls: ($name <- "Categorical") {
     $attr: codes: Arr[int32];
     $attr: ordered: bool;
 
-    $static $method: "from_codes"(const &[int32] codes, Index categories, bool ordered) -> Result[Categorical, ValueError];
+    $static $method: "from_codes"(const &[int32] codes, Index categories, bool ordered) -> Result[Categorical, DataFrameError];
     $method: "add_categories"(const &[ScalarValue] new_cats) -> Categorical;
     $method: "remove_categories"(const &[ScalarValue] removals) -> Categorical;
     $method: "remove_unused_categories"() -> Categorical;
-    $method: "reorder_categories"(const &[ScalarValue] new_cats, bool ordered) -> Result[Categorical, ValueError];
-    $method: "rename_categories"(const &[ScalarValue] new_names) -> Result[Categorical, ValueError];
+    $method: "reorder_categories"(const &[ScalarValue] new_cats, bool ordered) -> Result[Categorical, DataFrameError];
+    $method: "rename_categories"(const &[ScalarValue] new_names) -> Result[Categorical, DataFrameError];
     $method: "set_categories"(const &[ScalarValue] new_cats, bool ordered) -> Categorical;
     $method: "as_ordered"() -> Categorical;
     $method: "as_unordered"() -> Categorical;
@@ -250,7 +277,7 @@ $trait: ExtensionDtype {
     $fn:"type_name"(&self) -> str;
     $fn:"na_value"(&self) -> ScalarValue;
     $fn:"construct_array_type"(&self) -> str;
-    $fn:"construct_from_string"(str s) -> Result[Self, ValueError];
+    $fn:"construct_from_string"(str s) -> Result[Self, DataFrameError];
 }
 
 $trait: ExtensionArray {
@@ -267,7 +294,7 @@ $trait: ExtensionArray {
 }
 ```
 
-## 3. Mandatory 64-Bit Big-Endian `WALL-CLOCK-STAMP` Format & Scoped IANA Timezone Registry (`~320` Zones)
+## 2.3 Mandatory 64-Bit Big-Endian `WALL-CLOCK-STAMP` Format & Scoped IANA Timezone Registry (`~320` Zones)
 
 **Canonical Storage & Wire Invariant**: Every timestamp datatype in `$std::dataframe` (`Timestamp`, `Datetime64`, `DatetimeTZ`, `WallClockStamp`, `DatetimeIndex`, `Series`/`DataFrame` temporal columns, and `.dt` accessors) **MUST** encode and store its primary 64-bit timestamp word strictly in the **64-bit Big-Endian `WALL-CLOCK-STAMP`** format defined below:
 
@@ -342,7 +369,7 @@ $struct: IanaZoneEntry {
 
 $struct: IanaTzDatabase {
     # Static .rodata 320-entry canonical table + SwissTable name/alias resolver
-    $fn:"resolve"(str name_or_alias) -> Result[IanaZoneEntry, ValueError];
+    $fn:"resolve"(str name_or_alias) -> Result[IanaZoneEntry, DataFrameError];
     $fn:"by_id"(uint16 tz_iana_id) -> Option[IanaZoneEntry];
     $fn:"is_global"(uint16 tz_iana_id) -> bool;
     $fn:"is_local"(uint16 tz_iana_id) -> bool;
@@ -359,17 +386,17 @@ $struct: WallClockStamp64 {
         TzScope tz_scope, uint16 tz_iana,
         uint16 year, uint8 month, uint8 day,
         uint8 hour24, uint8 minute, uint8 second, uint16 millis
-    ) -> Result[WallClockStamp64, ValueError];
-    $static $method: "from_u64_be"(uint64 raw_be) -> Result[WallClockStamp64, ValueError];
-    $static $method: "from_be_bytes"(const &[8]uint8 bytes) -> Result[WallClockStamp64, ValueError];
-    $static $method: "from_epoch_ms"(int64 epoch_ms, Option[str] tz, bool time_slew) -> Result[WallClockStamp64, ValueError];
+    ) -> Result[WallClockStamp64, DataFrameError];
+    $static $method: "from_u64_be"(uint64 raw_be) -> Result[WallClockStamp64, DataFrameError];
+    $static $method: "from_be_bytes"(const &[8]uint8 bytes) -> Result[WallClockStamp64, DataFrameError];
+    $static $method: "from_epoch_ms"(int64 epoch_ms, Option[str] tz, bool time_slew) -> Result[WallClockStamp64, DataFrameError];
     $static $method: "nat"() -> WallClockStamp64;  # Returns NAT_WALLCLOCK_BE (0xFFFF_FFFF_FFFF_FFFF)
 
     $method: "to_u64_be"(&self) -> uint64;
     $method: "to_be_bytes"(&self) -> [8]uint8;
-    $method: "to_epoch_ms"(&self) -> Result[int64, ValueError];
+    $method: "to_epoch_ms"(&self) -> Result[int64, DataFrameError];
     $method: "is_nat"(&self) -> bool;
-    $method: "validate"(&self) -> Result[void, ValueError];
+    $method: "validate"(&self) -> Result[void, DataFrameError];
 
     # Individual Bit-Field Extractors (Big-Endian bit positions 63..0)
     $method: "dst"(&self) -> bool;               # bit 63
@@ -411,7 +438,7 @@ $cls: ($name <- "Index") {
 
     $static $method: "new"(Vec[ScalarValue] data, Option[DType] dtype, Option[str] name) -> Index;
     # Lookups & Indexers
-    $method: "get_loc"(ScalarValue key) -> Result[IndexLocResult, KeyError]; # Int | Slice | BoolMask
+    $method: "get_loc"(ScalarValue key) -> Result[IndexLocResult, DataFrameError]; # Int | Slice | BoolMask
     $method: "get_indexer"(const &Index target, FillMethod method, Option[int64] limit) -> Arr[int64];
     $method: "get_indexer_non_unique"(const &Index target) -> (Arr[int64], Arr[int64]);
     $method: "slice_indexer"(Option[ScalarValue] start, Option[ScalarValue] end, Option[int64] step) -> Range[usize];
@@ -441,7 +468,7 @@ $cls: ($name <- "Index") {
     $method: "append"(const &[&Index] others) -> Index;
     $method: "repeat"(usize repeats) -> Index;
     $method: "take"(const &[int64] indices) -> Index;
-    $method: "astype"(DType new_dtype) -> Result[Index, ValueError];
+    $method: "astype"(DType new_dtype) -> Result[Index, DataFrameError];
     $method: "rename"(Option[str] new_name) -> Index;
     $method: "set_names"(Vec[Option[str]] names) -> Index;
     $method: "to_series"(Option[Index] index, Option[str] name) -> Series;
@@ -467,8 +494,8 @@ $cls: ($name <- "CategoricalIndex"; $extends <- "Index") {
     $attr: ordered: bool;
     $method: "add_categories"(const &[ScalarValue] cats) -> CategoricalIndex;
     $method: "remove_categories"(const &[ScalarValue] cats) -> CategoricalIndex;
-    $method: "reorder_categories"(const &[ScalarValue] cats, bool ordered) -> Result[CategoricalIndex, ValueError];
-    $method: "rename_categories"(const &[ScalarValue] names) -> Result[CategoricalIndex, ValueError];
+    $method: "reorder_categories"(const &[ScalarValue] cats, bool ordered) -> Result[CategoricalIndex, DataFrameError];
+    $method: "rename_categories"(const &[ScalarValue] names) -> Result[CategoricalIndex, DataFrameError];
     $method: "set_categories"(const &[ScalarValue] cats, bool ordered) -> CategoricalIndex;
     $method: "as_ordered"() -> CategoricalIndex;
     $method: "as_unordered"() -> CategoricalIndex;
@@ -539,8 +566,8 @@ $cls: ($name <- "DatetimeIndex"; $extends <- "Index") {
     $method: "normalize"() -> DatetimeIndex;
     $method: "strftime"(str date_format) -> Index;
     $method: "snap"(str freq) -> DatetimeIndex;
-    $method: "tz_localize"(Option[str] tz, str ambiguous, str nonexistent) -> Result[DatetimeIndex, ValueError];
-    $method: "tz_convert"(Option[str] tz) -> Result[DatetimeIndex, ValueError];
+    $method: "tz_localize"(Option[str] tz, str ambiguous, str nonexistent) -> Result[DatetimeIndex, DataFrameError];
+    $method: "tz_convert"(Option[str] tz) -> Result[DatetimeIndex, DataFrameError];
     $method: "to_period"(Option[str] freq) -> PeriodIndex;
     $method: "to_julian_date"() -> Index;
     $method: "indexer_at_time"(str time, bool asof) -> Arr[int64];
@@ -610,12 +637,12 @@ $cls: ($name <- "Series") {
     $static $method: "from_vec"[T](const &Vec[T] vec, Option[Index] index, Option[str] name) -> Series;
     $static $method: "from_linalg_vec"[T](const &$std::linalg::Vec[T] vec, Option[Index] index, Option[str] name) -> Series;
     $static $method: "from_arrow"(const &RecordBatch batch, usize col_idx) -> Series;
-    $method: "astype"(DType dtype, bool copy) -> Result[Series, ValueError];
+    $method: "astype"(DType dtype, bool copy) -> Result[Series, DataFrameError];
     $method: "convert_dtypes"(bool infer_objects, bool convert_string, bool convert_integer, bool convert_boolean, bool convert_floating) -> Series;
     $method: "infer_objects"() -> Series;
     $method: "copy"(bool deep) -> Series;
     $method: "to_numpy"(Option[DType] dtype, bool copy) -> Arr[uint8];
-    $method: "to_linalg_vec"[T]() -> Result[$std::linalg::Vec[T], ValueError];
+    $method: "to_linalg_vec"[T]() -> Result[$std::linalg::Vec[T], DataFrameError];
     $method: "to_list"() -> Vec[ScalarValue];
     $method: "to_dict"() -> $dict;
     $method: "to_frame"(Option[str] name) -> DataFrame;
@@ -625,7 +652,7 @@ $cls: ($name <- "Series") {
     $method: "get"(ScalarValue key, ScalarValue default_val) -> ScalarValue;
     $method: "keys"() -> Index;
     $method: "items"() -> Vec[(ScalarValue, ScalarValue)];
-    $method: "pop"(ScalarValue item) -> Result[ScalarValue, KeyError];
+    $method: "pop"(ScalarValue item) -> Result[ScalarValue, DataFrameError];
     $method: "xs"(ScalarValue key, LevelKey level, bool drop_level) -> Series;
     $method: "head"(int64 n) -> Series;
     $method: "tail"(int64 n) -> Series;
@@ -758,15 +785,15 @@ $cls: ($name <- "Series") {
     $method: "first_valid_index"() -> Option[ScalarValue];
     $method: "last_valid_index"() -> Option[ScalarValue];
     $method: "resample"(str rule, ClosedSide closed, str label, Option[str] origin, Option[Timedelta] offset) -> Resampler;
-    $method: "tz_convert"(Option[str] tz, bool copy) -> Result[Series, ValueError];
-    $method: "tz_localize"(Option[str] tz, str ambiguous, str nonexistent, bool copy) -> Result[Series, ValueError];
+    $method: "tz_convert"(Option[str] tz, bool copy) -> Result[Series, DataFrameError];
+    $method: "tz_localize"(Option[str] tz, str ambiguous, str nonexistent, bool copy) -> Result[Series, DataFrameError];
     $method: "at_time"(str time, bool asof) -> Series;
     $method: "between_time"(str start_time, str end_time, bool inclusive) -> Series;
     $method: "to_period"(Option[str] freq) -> Series;
     $method: "to_timestamp"(Option[str] freq, str how) -> Series;
     # Serialization shortcuts
-    $method: "to_csv"(Option[str] path_or_buf, str sep, bool header, bool index) -> Result[Option[String], FileFormatError];
-    $method: "to_json"(Option[str] path_or_buf, str orient) -> Result[Option[String], FileFormatError];
+    $method: "to_csv"(Option[str] path_or_buf, str sep, bool header, bool index) -> Result[Option[String], DataFrameIoError];
+    $method: "to_json"(Option[str] path_or_buf, str orient) -> Result[Option[String], DataFrameIoError];
     $method: "to_markdown"(Option[str] buf, bool index) -> String;
     $method: "to_string"(Option[usize] max_rows) -> String;
 }
@@ -810,15 +837,15 @@ $cls: ($name <- "DataFrame") {
     $static $method: "from_mat"[T](const &$std::linalg::Mat[T] mat, Option[Index] index, Option[Index] columns) -> DataFrame;
     $method: "info"(bool verbose, Option[usize] max_cols, bool memory_usage, bool show_counts) -> String;
     $method: "select_dtypes"(Option[const &[DType]] include, Option[const &[DType]] exclude) -> DataFrame;
-    $method: "astype"(const &DtypeMap dtype, bool copy) -> Result[DataFrame, ValueError];
+    $method: "astype"(const &DtypeMap dtype, bool copy) -> Result[DataFrame, DataFrameError];
     $method: "convert_dtypes"(bool infer_objects, bool convert_string, bool convert_integer, bool convert_boolean, bool convert_floating) -> DataFrame;
     $method: "infer_objects"() -> DataFrame;
     $method: "copy"(bool deep) -> DataFrame;
     $method: "set_flags"(bool allows_duplicate_labels) -> DataFrame;
     $method: "memory_usage"(bool index, bool deep) -> Series;
     $method: "to_arrow"() -> RecordBatch;
-    $method: "to_mat"[T]() -> Result[$std::linalg::Mat[T], ValueError];
-    $method: "to_tensor"[T]() -> Result[$std::linalg::Tensor[T], ValueError];
+    $method: "to_mat"[T]() -> Result[$std::linalg::Mat[T], DataFrameError];
+    $method: "to_tensor"[T]() -> Result[$std::linalg::Tensor[T], DataFrameError];
     $method: "to_numpy"(Option[DType] dtype, bool copy) -> Arr[uint8];
     $method: "to_dict"(str orient, bool into_ordered) -> $dict;
     $method: "to_records"(bool index, Option[Vec[str]] column_dtypes) -> Vec[$dict];
@@ -826,20 +853,20 @@ $cls: ($name <- "DataFrame") {
     # Indexing, Iteration & Expression Engine
     $method: "head"(int64 n) -> DataFrame;
     $method: "tail"(int64 n) -> DataFrame;
-    $method: "insert"(mut &self, usize loc, str column, const &SeriesOrVec value, bool allow_duplicates) -> Result[void, ValueError];
+    $method: "insert"(mut &self, usize loc, str column, const &SeriesOrVec value, bool allow_duplicates) -> Result[void, DataFrameError];
     $method: "isetitem"(mut &self, usize loc, const &SeriesOrVec value) -> void;
     $method: "keys"() -> Index;
     $method: "items"() -> Vec[(ScalarValue, Series)];
     $method: "iterrows"() -> Vec[(ScalarValue, Series)];
     $method: "itertuples"(bool index, Option[str] name) -> Vec[RowTuple];
-    $method: "pop"(str item) -> Result[Series, KeyError];
+    $method: "pop"(str item) -> Result[Series, DataFrameError];
     $method: "xs"(ScalarValue key, uint8 axis, LevelKey level, bool drop_level) -> SeriesOrFrame;
     $method: "get"(str key, Option[Series] default_val) -> Option[Series];
     $method: "isin"(const &IsinSpec values) -> DataFrame;
     $method: "where"(const &DataFrame cond, const &OtherSpec other) -> DataFrame;
     $method: "mask"(const &DataFrame cond, const &OtherSpec other) -> DataFrame;
-    $method: "query"(str expr, bool inplace) -> Result[DataFrame, ValueError];
-    $method: "eval"(str expr, bool inplace) -> Result[SeriesOrFrame, ValueError];
+    $method: "query"(str expr, bool inplace) -> Result[DataFrame, DataFrameError];
+    $method: "eval"(str expr, bool inplace) -> Result[SeriesOrFrame, DataFrameError];
 
     # Binary Arithmetic & Comparison Operators
     $method: "add"(const &FrameOrSeriesOrScalar other, uint8 axis, Option[LevelKey] level, Option[ScalarValue] fill_value) -> DataFrame;
@@ -954,8 +981,8 @@ $cls: ($name <- "DataFrame") {
     $method: "transpose"() -> DataFrame;
     $method: "assign"(const &[(str, ExprOrFn)] kwargs) -> DataFrame;
     $method: "compare"(const &DataFrame other, uint8 align_axis, bool keep_shape, bool keep_equal, (str, str) result_names) -> DataFrame;
-    $method: "join"(const &DataFrame other, Option[str] on, JoinHow how, str lsuffix, str rsuffix, bool sort) -> DataFrame;
-    $method: "merge"(const &DataFrame right, JoinHow how, Option[const &[str]] on, Option[const &[str]] left_on, Option[const &[str]] right_on, bool left_index, bool right_index, bool sort, (str, str) suffixes, Option[str] validate) -> DataFrame;
+    $method: "join"(const &DataFrame other, Option[str] on, JoinHow how, str lsuffix, str rsuffix, bool sort, Option[str] validate) -> DataFrame;
+    $method: "merge"(const &DataFrame right, JoinHow how, Option[const &[str]] on, Option[const &[str]] left_on, Option[const &[str]] right_on, bool left_index, bool right_index, bool sort, (str, str) suffixes, Option[str] indicator, Option[str] validate) -> DataFrame;
     $method: "update"(mut &self, const &DataFrame other, bool overwrite, Option[const &DataFrame] filter_func, str errors) -> void;
     $method: "asfreq"(str freq, FillMethod method, Option[ScalarValue] fill_value) -> DataFrame;
     $method: "asof"(const &Index where_idx, Option[const &[str]] subset) -> DataFrame;
@@ -967,25 +994,25 @@ $cls: ($name <- "DataFrame") {
     $method: "between_time"(str start_time, str end_time, bool inclusive, uint8 axis) -> DataFrame;
     $method: "to_period"(Option[str] freq, uint8 axis) -> DataFrame;
     $method: "to_timestamp"(Option[str] freq, str how, uint8 axis) -> DataFrame;
-    $method: "tz_convert"(Option[str] tz, uint8 axis) -> Result[DataFrame, ValueError];
-    $method: "tz_localize"(Option[str] tz, uint8 axis, str ambiguous, str nonexistent) -> Result[DataFrame, ValueError];
+    $method: "tz_convert"(Option[str] tz, uint8 axis) -> Result[DataFrame, DataFrameError];
+    $method: "tz_localize"(Option[str] tz, uint8 axis, str ambiguous, str nonexistent) -> Result[DataFrame, DataFrameError];
 
     # Serialization Outputs (delegating cleanly to $std::dataframe::io & $std::$file:*)
-    $method: "to_csv"(Option[str] path_or_buf, str sep, bool index, bool header) -> Result[Option[String], FileFormatError];
-    $method: "to_parquet"(str path, ParquetCompression compression, bool index) -> Result[void, FileFormatError];
-    $method: "to_feather"(str path) -> Result[void, FileFormatError];
-    $method: "to_orc"(str path) -> Result[void, FileFormatError];
-    $method: "to_excel"(str excel_writer, str sheet_name, bool index) -> Result[void, FileFormatError];
-    $method: "to_json"(Option[str] path_or_buf, str orient, bool lines) -> Result[Option[String], FileFormatError];
-    $method: "to_sql"(str name, str con, str if_exists, bool index) -> Result[usize, SystemError];
-    $method: "to_hdf"(str path_or_buf, str key, str mode) -> Result[void, FileFormatError];
+    $method: "to_csv"(Option[str] path_or_buf, str sep, bool index, bool header) -> Result[Option[String], DataFrameIoError];
+    $method: "to_parquet"(str path, ParquetCompression compression, bool index) -> Result[void, DataFrameIoError];
+    $method: "to_feather"(str path) -> Result[void, DataFrameIoError];
+    $method: "to_orc"(str path) -> Result[void, DataFrameIoError];
+    $method: "to_excel"(str excel_writer, str sheet_name, bool index) -> Result[void, DataFrameIoError];
+    $method: "to_json"(Option[str] path_or_buf, str orient, bool lines) -> Result[Option[String], DataFrameIoError];
+    $method: "to_sql"(str name, str con, str if_exists, bool index) -> Result[usize, DataFrameIoError];
+    $method: "to_hdf"(str path_or_buf, str key, str mode) -> Result[void, DataFrameIoError];
     $method: "to_html"(Option[str] buf, bool index, bool escape) -> Option[String];
-    $method: "to_xml"(Option[str] path_or_buffer, str root_name, str row_name) -> Result[Option[String], FileFormatError];
+    $method: "to_xml"(Option[str] path_or_buffer, str root_name, str row_name) -> Result[Option[String], DataFrameIoError];
     $method: "to_latex"(Option[str] buf, bool index) -> Option[String];
     $method: "to_markdown"(Option[str] buf, bool index) -> Option[String];
     $method: "to_string"(Option[usize] max_rows, Option[usize] max_cols) -> String;
-    $method: "to_stata"(str path, bool write_index) -> Result[void, FileFormatError];
-    $method: "to_clipboard"(bool excel, str sep) -> Result[void, SystemError];
+    $method: "to_stata"(str path, bool write_index) -> Result[void, DataFrameIoError];
+    $method: "to_clipboard"(bool excel, str sep) -> Result[void, DataFrameIoError];
 }
 ```
 
@@ -1008,23 +1035,23 @@ $struct: IndexSlice {
 }
 
 $cls: ($name <- "LocIndexer") {
-    $method: "get"(const &RowSelector rows, Option[const &ColSelector] cols) -> Result[ScalarOrSeriesOrFrame, KeyError];
-    $method: "set"(mut &self, const &RowSelector rows, Option[const &ColSelector] cols, const &AssignValue val) -> Result[void, KeyError];
+    $method: "get"(const &RowSelector rows, Option[const &ColSelector] cols) -> Result[ScalarOrSeriesOrFrame, DataFrameError];
+    $method: "set"(mut &self, const &RowSelector rows, Option[const &ColSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "IlocIndexer") {
-    $method: "get"(const &PosSelector rows, Option[const &PosSelector] cols) -> Result[ScalarOrSeriesOrFrame, OutOfRange];
-    $method: "set"(mut &self, const &PosSelector rows, Option[const &PosSelector] cols, const &AssignValue val) -> Result[void, OutOfRange];
+    $method: "get"(const &PosSelector rows, Option[const &PosSelector] cols) -> Result[ScalarOrSeriesOrFrame, DataFrameError];
+    $method: "set"(mut &self, const &PosSelector rows, Option[const &PosSelector] cols, const &AssignValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "AtIndexer") {
-    $method: "get"(ScalarValue row_label, Option[ScalarValue] col_label) -> Result[ScalarValue, KeyError];
-    $method: "set"(mut &self, ScalarValue row_label, Option[ScalarValue] col_label, ScalarValue val) -> Result[void, KeyError];
+    $method: "get"(ScalarValue row_label, Option[ScalarValue] col_label) -> Result[ScalarValue, DataFrameError];
+    $method: "set"(mut &self, ScalarValue row_label, Option[ScalarValue] col_label, ScalarValue val) -> Result[void, DataFrameError];
 }
 
 $cls: ($name <- "IatIndexer") {
-    $method: "get"(int64 row_pos, Option[int64] col_pos) -> Result[ScalarValue, OutOfRange];
-    $method: "set"(mut &self, int64 row_pos, Option[int64] col_pos, ScalarValue val) -> Result[void, OutOfRange];
+    $method: "get"(int64 row_pos, Option[int64] col_pos) -> Result[ScalarValue, DataFrameError];
+    $method: "set"(mut &self, int64 row_pos, Option[int64] col_pos, ScalarValue val) -> Result[void, DataFrameError];
 }
 ```
 
@@ -1034,7 +1061,8 @@ $cls: ($name <- "IatIndexer") {
 
 # 7. DOMAIN ACCESSORS: `.str`, `.dt`, `.cat`, `.sparse` (`$std::dataframe::accessors`)
 
-## 1. `StringMethods` (`Series.str`) — SIMD UTF-8 & `$std::regex` Engine
+## 7.1 `StringMethods` (`Series.str`) — SIMD UTF-8 & `$std::regex` Engine
+The method families below are specified as a full class (signatures, parameters, `NA` rules) in Section 15.2.
 All `.str` methods automatically propagate `NA` without raising null-dereference exceptions:
 - **Case & Normalization**: `lower`, `upper`, `title`, `capitalize`, `swapcase`, `casefold`, `normalize` (`NFC`/`NFKC`/`NFD`/`NFKD`).
 - **Padding, Stripping & Trimming**: `strip`, `lstrip`, `rstrip`, `removeprefix`, `removesuffix`, `pad`, `center`, `ljust`, `rjust`, `zfill`, `wrap`.
@@ -1042,7 +1070,7 @@ All `.str` methods automatically propagate `NA` without raising null-dereference
 - **Pattern Matching & Extraction (`$std::regex`)**: `contains`, `match`, `fullmatch`, `startswith`, `endswith`, `find`, `rfind`, `index`, `rindex`, `count`, `replace`, `extract` (captures to `DataFrame`), `extractall` (`MultiIndex` `DataFrame`), `findall`, `get_dummies`.
 - **Character Predicates & Encoding**: `isalnum`, `isalpha`, `isdigit`, `isspace`, `islower`, `isupper`, `istitle`, `isnumeric`, `isdecimal`, `encode`, `decode`.
 
-## 2. `DatetimeProperties` (`Series.dt`), `CategoricalAccessor` (`Series.cat`), `SparseAccessor` (`Series.sparse`)
+## 7.2 `DatetimeProperties` (`Series.dt`), `CategoricalAccessor` (`Series.cat`), `SparseAccessor` (`Series.sparse`)
 
 ```vetra
 $cls: ($name <- "DatetimeProperties") {
@@ -1108,7 +1136,7 @@ $cls: ($name <- "SparseAccessor") {
 
 # 8. GROUPBY, WINDOWING (`Rolling`, `Expanding`, `EWM`) & RESAMPLING (`groupby`, `window`, `resample`)
 
-## 1. Split-Apply-Combine (`DataFrameGroupBy` / `SeriesGroupBy` / `NamedAgg` / `Grouper`)
+## 8.1 Split-Apply-Combine (`DataFrameGroupBy` / `SeriesGroupBy` / `NamedAgg` / `Grouper`)
 
 ```vetra
 $struct: NamedAgg {
@@ -1186,7 +1214,7 @@ $cls: ($name <- "DataFrameGroupBy") {
 }
 ```
 
-## 2. Windowing (`Rolling`, `Expanding`, `ExponentialMovingWindow`, `BaseIndexer`) & `Resampler`
+## 8.2 Windowing (`Rolling`, `Expanding`, `ExponentialMovingWindow`, `BaseIndexer`) & `Resampler`
 
 ```vetra
 $trait: BaseIndexer {
@@ -1273,7 +1301,7 @@ $cls: ($name <- "Resampler") {
 
 # 9. TOP-LEVEL FUNCTIONS (`ops`) & DATE OFFSETS / HOLIDAY CALENDARS (`tseries`)
 
-## 1. General Top-Level Functions (`$std::dataframe::ops` — `pd.*`)
+## 9.1 General Top-Level Functions (`$std::dataframe::ops` — `pd.*`)
 
 ```vetra
 # Reshaping, Relational Combining & Discretization
@@ -1314,7 +1342,8 @@ $fn:"hash_pandas_object"(const &AnyDataObj obj, bool index, str encoding, str ha
 $fn:"show_versions"(bool as_json) -> String;
 ```
 
-## 2. Date Offsets & Holiday Calendars (`$std::dataframe::tseries`)
+## 9.2 Date Offsets & Holiday Calendars (`$std::dataframe::tseries`)
+The offset base trait `DateOffsetLike`, the `DateOffset`/`Tick` structs, per-type parameters, the pandas 2.2 alias migration rule and the holiday-calendar types (`Holiday`, `Observance`, `AbstractHolidayCalendar`) are specified in Sections 15.5 and 15.6.
 
 | Offset Family | Concrete Types (`$struct` / `$cls`) | Frequency Aliases |
 | :--- | :--- | :--- |
@@ -1342,6 +1371,8 @@ Every I/O connector delegates directly to Vetra's zero-copy `$std:$file:*` parse
 | `read_html`, `to_html`, `read_xml`, `to_xml` | [`$std:$file:markup`](../file/std-file-xml-html-library.md) | HTML `<table>` extraction (`match`, `attrs`), XPath XML extraction (`xpath`, `namespaces`, default XXE lockout) |
 | `read_markdown`, `to_markdown` | [`$std:$file:textdoc`](../file/std-file-text-markdown-library.md) | GFM Markdown table parsing & formatted rendering (`tabulate` table styles) |
 | `read_stata`, `to_stata`, `read_sas`, `read_spss`, `read_gbq`, `to_gbq`, `read_clipboard`, `to_clipboard`, `read_vdf`, `to_vdf` | `$std:$file:*` / OS Clipboard / Safe Binary | Statistical formats (`.dta`, `.sas7bdat`/`.xpt`, `.sav`), BigQuery SQL, OS clipboard, and safe schema-verified Vetra binary frames (`read_pickle`/`to_pickle` safe adapter without arbitrary code execution) |
+
+> All connectors above are **ASYNC** (Section 14.1): readers return `$handle[Result[DataFrame, DataFrameIoError]]`; option structs, `ChunkReader`, `ExcelFile`, `ExcelWriter`, `HDFStore` and the full reader signatures are in Section 15.7. The pre-existing `Result[..., DataFrameIoError]` signatures of the writer methods in Sections 4-5 denote the awaited value.
 
 ---
 
@@ -1372,7 +1403,7 @@ $cls: ($name <- "Styler") {
     $method: "concat"(const &Styler other) -> Styler;
     $method: "to_html"(bool sparse_index, bool sparse_columns) -> String;
     $method: "to_latex"() -> String;
-    $method: "to_excel"(str excel_writer, str sheet_name) -> Result[void, FileFormatError];
+    $method: "to_excel"(str excel_writer, str sheet_name) -> Result[void, DataFrameIoError];
     $method: "to_string"() -> String;
 }
 
@@ -1402,7 +1433,7 @@ $fn:"radviz"(const &DataFrame frame, str class_column, PlotConfig cfg) -> Render
 
 # 3. Global Options ($std::dataframe::options)
 $fn:"get_option"(str pat) -> OptionValue;
-$fn:"set_option"(str pat, OptionValue val) -> Result[void, ValueError];
+$fn:"set_option"(str pat, OptionValue val) -> Result[void, DataFrameError];
 $fn:"reset_option"(str pat) -> void;
 $fn:"describe_option"(str pat, bool print_desc) -> String;
 $fn:"option_context"(const &[(str, OptionValue)] pairs, $fn() -> void body) -> void;
@@ -1410,10 +1441,10 @@ $fn:"option_context"(const &[(str, OptionValue)] pairs, $fn() -> void body) -> v
 # "mode.copy_on_write" (true), "compute.use_simd" (true), "compute.num_workers", "io.parquet.engine"
 
 # 4. Testing Assertions ($std::dataframe::testing)
-$fn:"assert_frame_equal"(const &DataFrame left, const &DataFrame right, bool check_dtype, bool check_index_type, bool check_exact, float64 rtol, float64 atol, bool check_like) -> Result[void, AssertionError];
-$fn:"assert_series_equal"(const &Series left, const &Series right, bool check_dtype, bool check_names, bool check_exact, float64 rtol, float64 atol) -> Result[void, AssertionError];
-$fn:"assert_index_equal"(const &Index left, const &Index right, bool exact, bool check_names, bool check_exact, float64 rtol, float64 atol) -> Result[void, AssertionError];
-$fn:"assert_extension_array_equal"(const &dyn ExtensionArray left, const &dyn ExtensionArray right, bool check_dtype, bool check_exact) -> Result[void, AssertionError];
+$fn:"assert_frame_equal"(const &DataFrame left, const &DataFrame right, bool check_dtype, bool check_index_type, bool check_exact, float64 rtol, float64 atol, bool check_like) -> Result[void, DataFrameError];
+$fn:"assert_series_equal"(const &Series left, const &Series right, bool check_dtype, bool check_names, bool check_exact, float64 rtol, float64 atol) -> Result[void, DataFrameError];
+$fn:"assert_index_equal"(const &Index left, const &Index right, bool exact, bool check_names, bool check_exact, float64 rtol, float64 atol) -> Result[void, DataFrameError];
+$fn:"assert_extension_array_equal"(const &dyn ExtensionArray left, const &dyn ExtensionArray right, bool check_dtype, bool check_exact) -> Result[void, DataFrameError];
 
 # 5. Extension Accessor Registration & Type Predicates ($std::dataframe::api)
 $dec: register_dataframe_accessor(str name) { $after($cls_target) <- bind_frame_ext(name, $cls_target); }
@@ -1430,7 +1461,7 @@ $fn:"is_datetime64_any_dtype"(DType dt) -> bool;
 
 # 12. `$@` DECORATORS, `$pl` PIPELINES, FORMAL `$stmac` STATE MACHINES & `$export`
 
-## 1. Attachable `$@` Decorators & `$pl` Vectorized ETL Pipeline
+## 12.1 Attachable `$@` Decorators & `$pl` Vectorized ETL Pipeline
 
 ```vetra
 $dec: CopyOnWrite(bool enabled <- true) {
@@ -1458,7 +1489,7 @@ $pl: ($name <- "pl_dataframe_vectorized_etl"; $threading <- MIME; $pipelining <-
 }
 ```
 
-## 2. Formal State Machines (`$stmac` with Individual `$struct: $state_*`)
+## 12.2 Formal State Machines (`$stmac` with Individual `$struct: $state_*`)
 
 - **Strict Invariant**: Every individual state MUST strictly be defined as an individual `$struct: $state_*`.
 
@@ -1509,7 +1540,7 @@ $stmac: ($name <- "dataframe_io_streaming_fsm"; $model <- "finite-state-machines
 }
 ```
 
-## 3. Complete Export Declarations (`$export`)
+## 12.3 Complete Export Declarations (`$export`)
 
 ```vetra
 $export: {
@@ -1517,8 +1548,11 @@ $export: {
         TimeUnit, TzScope, ClosedSide, MissingKind, JoinHow, DropnaHow, FillMethod, InterpMethod,
         RankMethod, KeepDuplicates, QuantileInterp, AsofDirection, DType
     };
+    $enum: {
+        JoinKind, ExecEngine, Observance, SheetSelector, DataFrameError, DataFrameIoError
+    };
     $const: { NA, NAT_RAW_I64, NAT_WALLCLOCK_BE, TZ_IANA_NAIVE, IANA_TZ_COUNT };
-    $trait: { ExtensionDtype, ExtensionArray, BaseIndexer, AbstractHolidayCalendar };
+    $trait: { ExtensionDtype, ExtensionArray, BaseIndexer, AbstractHolidayCalendar, DateOffsetLike, ChunkReader, ArrowRowSource };
     $struct: {
         NAScalar, CategoricalDtype, DatetimeTZDtype, PeriodDtype, IntervalDtype, SparseDtype, ArrowDtype,
         WallClockStamp64, IanaZoneEntry, IanaTzDatabase,
@@ -1528,7 +1562,8 @@ $export: {
         MonthEnd, MonthBegin, BusinessMonthEnd, BusinessMonthBegin, SemiMonthEnd, SemiMonthBegin,
         Week, WeekOfMonth, LastWeekOfMonth, QuarterEnd, QuarterBegin, BQuarterEnd, BQuarterBegin,
         YearEnd, YearBegin, BYearEnd, BYearBegin, FY5253, FY5253Quarter, Easter,
-        Tick, Day, Hour, Minute, Second, Milli, Micro, Nano, USFederalHolidayCalendar,
+        Tick, Day, Hour, Minute, Second, Milli, Micro, Nano, USFederalHolidayCalendar, Holiday,
+        CsvReadOptions, JsonReadOptions, ExcelReadOptions, ParquetReadOptions, SqlReadOptions, DfSerializeOptions, PlanCost, CustomBusinessMonthEnd, CustomBusinessMonthBegin,
         $state_df_allocated, $state_df_shared_view, $state_df_detached_cow, $state_df_simd_eval, $state_df_disposed,
         $state_gb_hashing, $state_gb_partitioned, $state_gb_applying, $state_gb_combining, $state_gb_ready,
         $state_dfio_opening, $state_dfio_schema, $state_dfio_chunk, $state_dfio_coerce, $state_dfio_done
@@ -1539,7 +1574,9 @@ $export: {
         LocIndexer, IlocIndexer, AtIndexer, IatIndexer,
         StringMethods, DatetimeProperties, CategoricalAccessor, SparseAccessor,
         DataFrameGroupBy, SeriesGroupBy, Rolling, Expanding, ExponentialMovingWindow, Resampler,
-        ExcelFile, ExcelWriter, HDFStore, Styler, PlotAccessor, SklearnDataFrameBridge
+        ExcelFile, ExcelWriter, HDFStore, Styler, PlotAccessor, SklearnDataFrameBridge,
+        StructAccessor, ListAccessor, SparseFrameAccessor, Expr, WhenBuilder, WhenThenBuilder, LazyFrame, LazyGroupBy,
+        RollingGroupby, ExpandingGroupby, ExponentialMovingWindowGroupby, ResamplerGroupby
     };
     $fn: {
         concat, merge, merge_ordered, merge_asof, melt, pivot, pivot_table, crosstab,
@@ -1550,7 +1587,7 @@ $export: {
         read_csv, read_table, read_fwf, read_json, json_normalize, read_excel,
         read_parquet, read_feather, read_orc, read_sql, read_sql_table, read_sql_query,
         read_hdf, read_html, read_xml, read_markdown, read_stata, read_sas, read_spss,
-        read_gbq, read_clipboard, read_vdf, read_pickle,
+        read_gbq, read_clipboard, read_vdf, read_pickle, read_csv_chunks, read_excel_sheet, concat_async, merge_asof_async,
         scatter_matrix, andrews_curves, parallel_coordinates, lag_plot, autocorrelation_plot, bootstrap_plot, radviz,
         to_feature_matrix_target, make_column_selector, wrap_transformer_output,
         get_option, set_option, reset_option, describe_option, option_context,
@@ -1567,14 +1604,14 @@ $export: {
 }
 ```
 
-## 4. End-to-End Worked Examples
+## 12.4 End-to-End Worked Examples
 
 ### Example 1 — `Series`, `DataFrame`, `MultiIndex`, `loc`/`IndexSlice`, `query`/`eval` & `NA` Logic
 ```vetra
 $import: $std::dataframe;
 $import: $std::io;
 
-$fn:"example_frame_basics"() -> Result[void, ValueError] {
+$fn:"example_frame_basics"() -> Result[void, DataFrameError] {
     Series s <- Series::new([10, 20, NA, 40], None, Some(DType.NullableInt64), Some("qty"), false);
     Series doubled <- s.mul(2, Some(0));
 
@@ -1596,9 +1633,9 @@ $fn:"example_frame_basics"() -> Result[void, ValueError] {
 ```vetra
 $@ GroupByParallel(workers <- 8, sort_keys <- true)
 $@ ColumnarSimd(use_avx_sve <- true, tier <- VmemTier.Tier0Cache)
-$fn:"example_timeseries_analytics"() -> Result[void, FileFormatError] {
-    DataFrame trades <- $std::dataframe::io::read_parquet("ticks.parquet", Some(["ts", "symbol", "price", "qty"]), None)?;
-    DataFrame quotes <- $std::dataframe::io::read_csv("quotes.csv", None)?;
+$fn:"example_timeseries_analytics"() -> Result[void, DataFrameIoError] {   # reads are ASYNC: awaited with .await?
+    DataFrame trades <- $std::dataframe::io::read_parquet("ticks.parquet", Some(["ts", "symbol", "price", "qty"]), ParquetReadOptions {}).await?;
+    DataFrame quotes <- $std::dataframe::io::read_csv("quotes.csv", CsvReadOptions {}).await?;
 
     # Point-in-time as-of join within 50ms backward tolerance
     DataFrame aligned <- $std::dataframe::ops::merge_asof(
@@ -1619,7 +1656,7 @@ $fn:"example_timeseries_analytics"() -> Result[void, FileFormatError] {
 
     # Conditional HTML styling report + SQLite persistence
     String html <- summary.style.highlight_max(None, "#d4f7dc", 0).background_gradient("viridis", 0.0, 0.0, 0, None).to_html(true, true);
-    ohlc_1h.to_sql("ohlc_hourly", "sqlite:///market.db", "replace", true)?;
+    ohlc_1h.to_sql("ohlc_hourly", "sqlite:///market.db", "replace", true).await?;     # ASYNC writer
     $std::io::println("Styled report bytes: {}", html.len());
     $ret Ok(());
 }
@@ -1630,7 +1667,7 @@ $fn:"example_timeseries_analytics"() -> Result[void, FileFormatError] {
 $import: $std::dataframe;
 $import: $std::io;
 
-$fn:"example_wallclock_timestamps"() -> Result[void, ValueError] {
+$fn:"example_wallclock_timestamps"() -> Result[void, DataFrameError] {
     # Look up Global (TZ-SCOPE = 0) and Local (TZ-SCOPE = 1) zones inside the ~320-zone IANA table
     IanaZoneEntry utc_zone <- IanaTzDatabase::resolve("UTC")?;              # tz_scope = Global (0), tz_iana = 0
     IanaZoneEntry ny_zone  <- IanaTzDatabase::resolve("America/New_York")?; # tz_scope = Local (1)
@@ -1652,16 +1689,18 @@ $fn:"example_wallclock_timestamps"() -> Result[void, ValueError] {
     Series dsts   <- events["event_ny"].dt.dst;        # [true (EDT), false (JST)]
     Arr[uint64] be_words <- events["event_utc"].dt.to_wallclock_be();
     $std::io::println("NY DST flag={}, first BE word=0x{:016X}, tz_count={}",
-        dsts.iloc.get_scalar(0)?, be_words[0], IanaTzDatabase::count());
+        dsts.iat.get(0i64, None)?, be_words[0], IanaTzDatabase::count());
     $ret Ok(());
 }
 ```
 
 ---
 
-## §16. `$std::dataframe::ml_interop` — `scikit-learn` (`$std::ml`) DataFrame Interoperability
+---
 
-Bridges tabular [`DataFrame`](std-dataframe-library.md) / [`Series`](std-dataframe-library.md) directly into `$std::ml` / `$std::sklearn` estimators (`set_output(transform="pandas")` compatibility, schema preservation, and zero-copy `(X, y)` splits):
+# 13. `$std::dataframe::ml_interop` — `scikit-learn` (`$std::ml`) DataFrame Interoperability
+
+Bridges tabular [`DataFrame`](std-dataframe-library.md) / [`Series`](std-dataframe-library.md) directly into `$std::ml` / `$std::sklearn` estimators (`set_output(transform="pandas")` compatibility, schema preservation, and zero-copy `(X, y)` splits). Execution class: `COMPUTE` when `copy <- false` (column buffers are shared through the CoW refcount; the `Mat` view is built without copying for a single numeric dtype and with one column-major gather otherwise).
 
 ```vetra
 $struct: MlFeatureTargetSplit {
@@ -1671,63 +1710,680 @@ $struct: MlFeatureTargetSplit {
 }
 
 $cls: "SklearnDataFrameBridge" {
-    $mtd:"to_feature_matrix_target"(const &DataFrame df, String target_col, bool copy <- false) -> Result[MlFeatureTargetSplit, KeyError];
+    $mtd:"to_feature_matrix_target"(const &DataFrame df, String target_col, bool copy <- false) -> Result[MlFeatureTargetSplit, DataFrameError];
     $mtd:"make_column_selector"(const &DataFrame df, Option[String] pattern <- None, Option[$list[DType]] dtype_include <- None, Option[$list[DType]] dtype_exclude <- None) -> $list[String];
     $mtd:"wrap_transformer_output"(const &Mat[float64] X_transformed, const &$list[String] feature_names_out, Option[&Index] index <- None) -> DataFrame;
 }
 
-$fn:"to_feature_matrix_target"(const &DataFrame df, String target_col, bool copy <- false) -> Result[MlFeatureTargetSplit, KeyError];
+$fn:"to_feature_matrix_target"(const &DataFrame df, String target_col, bool copy <- false) -> Result[MlFeatureTargetSplit, DataFrameError];
 $fn:"make_column_selector"(const &DataFrame df, Option[String] pattern <- None, Option[$list[DType]] dtype_include <- None, Option[$list[DType]] dtype_exclude <- None) -> $list[String];
 $fn:"wrap_transformer_output"(const &Mat[float64] X_transformed, const &$list[String] feature_names_out, Option[&Index] index <- None) -> DataFrame;
 ```
 
 ---
 
-## §17. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::dataframe`)
+# 14. EXECUTION MODEL, ASYNC TWINS, COMPUTE THRESHOLDS & NUMERICS
 
-### 1. Error Taxonomy (`DataFrameError`)
+## 14.1 Execution classes of the library
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DataFrameError` -> `@error_band("E8540..E8559")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+Vetra is Hyper-Async: no DataFrame operation may block a worker while it waits for storage, a network, a database or a long computation. The classes used in this document:
+
+| Class | Meaning in `$std::dataframe` | Examples |
+| :--- | :--- | :--- |
+| `COMPUTE` | non-blocking CPU work executed on the calling routine; never parks, bounded by the data already in memory; fan-out to `$tc` workers is allowed *inside* the call (the caller cooperatively joins them) | element access (`at`, `iat`, `loc.get` of scalars), `head`/`tail`/slicing (CoW views), arithmetic and comparison, `isna`, `fillna`, `astype`, `describe`, `sort_values`, `groupby(...).agg`, `merge`, `concat`, `rolling(...).mean()`, `eval`/`query`, `style`/`to_string` rendering |
+| `ASYNC` | returns `$handle[Result[T, E]]`; completes through `$intr` / `$intr_cycle`; never parks the worker | every reader and writer in Section 10 and 15.7 (`read_csv`, `to_parquet`, `read_sql`, `to_excel`, ...), `LazyFrame::collect`, `*_async` twins in 14.2 |
+| `SYNC-GATE` | not used by this library; the minimal gates (top-half ISR ack, `__pipeline__` slot commit, TLB commit, capability/ECC trap, constant-time zeroization, strict durability fence) belong to the runtime. The only gate-adjacent step is the strict durability fence at the end of `to_*(..., fsync <- true)` writers, executed by the file layer |
+
+- **Return-type convention**: in Sections 4-12 and 15, a method or function that Table 14.3 lists as `ASYNC` is written with its *resolved* result type (`-> Result[Option[String], DataFrameIoError]`); the actual call returns `$handle[<that type>]` and is awaited with `.await?` (see the examples). Methods that are `COMPUTE` return their written type directly.
+- **Total vs. fallible**: a `COMPUTE` signature without `Result` is total for valid arguments; a contract violation (unknown label, bad `how`, unsorted `merge_asof` key, ragged lengths) is a `$panic` whose payload is the `ERR_DF_*` code, and every such method has a `try_<name>` twin with the same parameters returning `Result[T, DataFrameError]` (the convention of [`collections-and-data-structures.md`](../../conventions/collections-and-data-structures.md)). Methods already declared with `Result` are their own `try_` form.
+- **Cancellation**: dropping or cancelling an `ASYNC` handle cancels outstanding chunk reads and worker tasks at the next chunk boundary (default chunk `2^16` rows) and releases `$vmem` regions; the handle completes with `ERR_DF_CANCELLED` / `ERR_DFIO_CANCELLED`. Eager `COMPUTE` operations observe cancellation only through the surrounding `$handle` (an eager call on a cancelled routine unwinds at the next chunk boundary).
+
+## 14.2 Compute thresholds and `*_async` twins
+
+Eager `COMPUTE` operations that process more than `compute.async_threshold_rows` (default `1_048_576`) rows are executed as `$tc` fan-out on `$worker_pool` with the calling routine yielding cooperatively (it is never a blocking gate). For explicit control every heavy operation has a twin returning `$handle[...]`:
 
 ```vetra
-@error_band("E8540..E8559")
-$enum: DataFrameError : u16 {
-    KeyError             = 8540,   # Missing column or index label
-    IndexOutOfBounds     = 8541,   # iloc / iat positional index >= len
-    ShapeMismatch        = 8542,   # Column length mismatch or incompatible merge/concat shape
-    DTypeCastError       = 8543,   # astype() overflow or unparseable string-to-numeric/timestamp
-    DuplicateIndexError  = 8544,   # Reindex or verify_integrity failed on duplicate labels
-    LazyPlanError        = 8545    # Polars-style LazyFrame optimizer rejected invalid expression or missing column
+# twins (same parameters as the eager method; result is the awaited type of the eager method)
+$cls: ($name <- "DataFrame") {
+    $method: "merge_async"(const &DataFrame right, JoinHow how, Option[const &[str]] on, Option[const &[str]] left_on, Option[const &[str]] right_on, bool left_index, bool right_index, bool sort, (str, str) suffixes, Option[str] indicator, Option[str] validate) -> $handle[Result[DataFrame, DataFrameError]];
+    $method: "sort_values_async"(const &[str] by, uint8 axis, bool ascending, str kind, str na_position, bool ignore_index) -> $handle[Result[DataFrame, DataFrameError]];
+    $method: "groupby_agg_async"(const &GroupKeySpec by, const &GroupAggSpec func) -> $handle[Result[DataFrame, DataFrameError]];
+    $method: "pivot_table_async"(Option[const &[str]] values, Option[const &[str]] index, Option[const &[str]] columns, const &AggSpec aggfunc) -> $handle[Result[DataFrame, DataFrameError]];
+    $method: "describe_async"() -> $handle[Result[DataFrame, DataFrameError]];
+    $method: "to_arrow_async"() -> $handle[Result[RecordBatch, DataFrameError]];
+}
+$fn:"concat_async"(const &[SeriesOrFrame] objs, uint8 axis, JoinHow join, bool ignore_index) -> $handle[Result[SeriesOrFrame, DataFrameError]];
+$fn:"merge_asof_async"(const &DataFrame left, const &DataFrame right, Option[str] on, Option[const &[str]] by, AsofDirection direction, Option[TimedeltaOrFloat] tolerance) -> $handle[Result[DataFrame, DataFrameError]];
+```
+
+> **PENDING CONVENTION (R2-F1-08)**: `DataFrame`, `DataFrameGroupBy` and `Series` class bodies are re-opened in Sections 14.2, 15.1 and 15.3 to add members (additive class bodies); if conventions require a single body per class they merge into Sections 5, 8.1 and 4 unchanged.
+
+## 14.3 Class, complexity and memory table of the major operations
+
+| Operation | Class | Time | Extra memory / `$vmem` behaviour |
+| :--- | :--- | :--- | :--- |
+| `head`, `tail`, `iloc`/`loc` slicing, column select, `copy(false)` | `COMPUTE` | `O(1)` (CoW view) | none; `refcount > 1` until a write detaches the touched column |
+| arithmetic / comparison / `where` / `clip` / `fillna` / `isna` | `COMPUTE` | `O(N)` fused SIMD kernels | one output buffer per column in `$tier2_dram` (`$tier0_cache` tiles of `32 KiB`) |
+| `sum`/`mean`/`std`/`var`/`min`/`max`/`count`/`nunique` | `COMPUTE` | `O(N)`; `nunique` hash `O(N)` | `O(1)`; `nunique` `O(unique)` |
+| `sort_values` (single key) | `COMPUTE` | `O(N)` radix for 8/16/32/64-bit integers and floats (order-preserving key transform), `O(N log N)` merge/introsort for strings | `2N` index buffer; external merge sort when the working set exceeds the `$tier2_dram` budget: runs spill to `$tier3_cxl` then `$tier5_storage` |
+| `groupby(...).agg` | `COMPUTE` | `O(N)` hash grouping (SwissTable of key hashes), parallel two-phase: per-worker partial aggregates, merge `O(G * workers)` | `O(G)` states; `sort=true` adds `O(G log G)` |
+| `merge`/`join` | `COMPUTE` | hash join `O(N + M)` (build side = smaller; radix-partitioned when the build table exceeds `$tier0_cache` * 8) | build table `O(min(N, M))`; Grace-hash spill above budget |
+| `merge_asof` | `COMPUTE` | `O(N + M)` after sort check (inputs must be sorted on the key: `ERR_DF_MERGE` otherwise) | `O(1)` extra |
+| `concat` | `COMPUTE` | `O(total rows)`; same-dtype Arrow buffers are concatenated by `memcpy` (or chained chunks lazily when `lazy_concat <- true`) | one output buffer per column |
+| `pivot`/`pivot_table`/`melt`/`stack`/`unstack` | `COMPUTE` | `O(N + output)` | output `O(rows * cols)` |
+| `rolling(w).mean/sum/var` | `COMPUTE` | `O(N)` with online (Welford / running-sum with compensation) updates; `min`/`max` `O(N)` via monotonic deque; `median`/`quantile`/`rank` `O(N log w)` (indexable skiplist) | `O(w)` |
+| `ewm(...).mean/var` | `COMPUTE` | `O(N)` recursion `y_t = (1-a)*y_{t-1} + a*x_t` (adjust: weights accumulated) | `O(1)` |
+| `resample(...).agg` | `COMPUTE` | `O(N)` after the time index is verified monotonic (`O(N log N)` otherwise) | `O(bins)` |
+| `cut`/`qcut` | `COMPUTE` | `cut`: `O(N log B)` binary search per element; `qcut`: `O(N)` introselect per quantile | `O(N)` codes |
+| `query`/`eval` | `COMPUTE` | `O(N)` fused expression kernels; no intermediate `Series` | mask `N/8` bytes |
+| `apply`/`map`/`agg(custom fn)` | `COMPUTE` | `O(N)` calls to user code, cannot be vectorised (documented slow path) | `O(N)` |
+| `read_*` / `to_*` (all connectors) | `ASYNC` | storage/network bound | streaming; mmap on `$tier5_storage`, `chunksize` bounds RAM |
+| `LazyFrame::collect` | `ASYNC` | optimised plan | per-node working set, streaming engine for out-of-core |
+
+## 14.4 Numerics and determinism
+
+- **Fixed reduction tree**: float `sum`/`mean`/`var`/`std`/`corr`/`cov` use pairwise summation over fixed `128`-element blocks combined in a fixed binary tree, so a result is bit-identical for any `compute.num_workers` and any SIMD width (x86-64 AVX-512, ARM64 NEON/SVE2, GPU). `var`/`std` use the two-pass (mean then squared deviation) algorithm with `ddof`; online (Welford) updates are used only by `rolling`/`expanding`/`ewm`.
+- **NaN / NA semantics** follow Section 2: aggregations skip `NaN`/`NA`/`NaT` when `skipna <- true`; `min_count` makes an all-missing sum `NA` instead of `0`; `NaN` ordering in sorts is controlled by `na_position`.
+- **Integer arithmetic** on non-nullable integer dtypes wraps modulo `2^w` only for `*_wrapping` helpers; the default operators are checked: overflow returns `ERR_DF_DTYPE_CAST` (eager `$panic`, or `Err` through `try_*`). `div` is true division (float result); `floordiv`/`mod` follow Python/NumPy sign rules (result sign follows the divisor).
+- **Float to string** formatting (CSV, `to_string`, `Styler`) uses the shortest round-trip representation (Ryu/Grisu-class) with `display.precision` applied only by rendering functions.
+
+---
+
+# 15. ADDITIONAL CLASSES: ITEM ACCESS, `StringMethods`, `SeriesGroupBy`, ARROW ACCESSORS, DATE OFFSETS, HOLIDAY CALENDARS, I/O READERS & CONNECTORS
+
+## 15.1 Item access, interchange and constructors
+
+`df["a"]` (column), `df[mask]` (row filter), `df[["a", "b"]]` (column list) are sugar for the following methods; `df["a"] <- series` is `set_column`. All are `COMPUTE`.
+
+```vetra
+$cls: ($name <- "DataFrame") {
+    $attr: sparse: SparseFrameAccessor;                                                     # DataFrame.sparse (see 15.4)
+    $method: "get_column"(str name) -> Result[Series, DataFrameError];                      # CoW view; ERR_DF_KEY_NOT_FOUND if absent
+    $method: "get_columns"(const &[str] names) -> Result[DataFrame, DataFrameError];
+    $method: "select_mask"(const &Series mask) -> Result[DataFrame, DataFrameError];        # boolean row filter; mask must be aligned (ERR_DF_SHAPE_MISMATCH otherwise)
+    $method: "set_column"(mut &self, str name, const &SeriesOrVec value) -> Result[void, DataFrameError];   # detaches the column from shared views (CoW)
+    $method: "delete_column"(mut &self, str name) -> Result[void, DataFrameError];
+    $method: "to_interchange"() -> ArrowCDataInterface;                                     # Arrow C Data/Stream interface (replaces the pandas DataFrame interchange protocol; zero-copy)
+    $static $method: "from_interchange"(const &ArrowCDataInterface src, bool allow_copy <- true) -> Result[DataFrame, DataFrameError];
+    $static $method: "from_db_result"(const &ArrowRowSource rows) -> $handle[Result[DataFrame, DataFrameIoError]];   # ASYNC: consumes a database result set as Arrow batches (std-db-library.md); column types map by the Arrow table in 15.5
+    $static $method: "from_arrow_stream"(const &ArrowStream stream) -> $handle[Result[DataFrame, DataFrameIoError]];  # ASYNC
+    $method: "ravel_values"() -> Arr[ScalarValue];                                          # row-major flat copy (pandas `values.ravel()`)
+    $method: "hist"(Option[const &[str]] column, usize bins, PlotConfig cfg) -> RenderHandle;
+    $method: "boxplot"(Option[const &[str]] column, Option[str] by, PlotConfig cfg) -> RenderHandle;
+}
+
+$cls: ($name <- "Series") {
+    $method: "hist"(usize bins, PlotConfig cfg) -> RenderHandle;
+    $method: "ravel_values"() -> Arr[ScalarValue];
+    $method: "to_pickle_safe"(str path, DfSerializeOptions opts) -> $handle[Result[void, DataFrameIoError]];   # schema-verified Vetra binary frame (no code execution); see read_pickle in 15.7
+    $method: "buffer_refcount"() -> uint32;                                                 # CoW refcount of the backing Arrow buffer (diagnostics/tests)
+    $method: "list"() -> ListAccessor;                                                      # ArrowDtype list columns
+    $method: "struct_"() -> StructAccessor;                                                 # ArrowDtype struct columns
+}
+
+$trait: ArrowRowSource {
+    $fn:"schema"(&self) -> ArrowSchema;
+    $fn:"next_batch"(&mut self) -> $handle[Result[Option[RecordBatch], DataFrameIoError]];
 }
 ```
 
-### 2. Ownership, Thread-Safety & Complexity
+> **PENDING CONVENTION (R2-F1-03)**: `std-db-library.md` Section 8.6 refers to `$std::dataframe::from_db_result` with a `ResultSet` type; the trait name `ArrowRowSource` above is proposed so that any driver result set (SQLite, libpq, MySQL, ODBC) satisfies it; the `std-db-library` owner should implement the trait on `ResultSet`.
 
-| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| `DataFrame` / `Series` | Columnar Arrow-aligned buffers in `$vmem.$tier2_dram` (or `$tier1_vram` for GPU) with Copy-on-Write (`Arc`) | `Send + Sync` (immutable views); `&mut self` for `inplace` | Column select O(1); `groupby` O(N) hash; `join` O(N + M) | Zero-copy slice & Arrow C Data export |
-| `LazyFrame` | Owns logical query plan DAG; executes via predicate/projection pushdown on `collect()` | `Send + Sync` | Plan build O(1); `collect()` parallelized across `$routine`s | Streams out-of-core datasets larger than RAM |
-| `IanaTzDatabase` | Immutable embedded TZDB compiled into binary | `Send + Sync` | O(1) zone lookup | Powers Big-Endian `WALL-CLOCK-STAMP` `.dt` ops |
+## 15.2 `StringMethods` (`Series.str`) — full class
 
-### 3. Edge Cases & Normative Behaviors
+All methods propagate `NA` (result `NA`, never an error), operate on UTF-8 Arrow string buffers with SIMD `vpshufb`/`tbl` fast paths for ASCII runs, and compile regex patterns once per call through [`$std::regex`](../core/std-regex-library.md) (patterns are cached by an `LRU` of 256 entries). `expand`/`extract` return `DataFrame`; every other method returns a `Series` of the same index. Class `COMPUTE`.
+
+```vetra
+$cls: ($name <- "StringMethods") {
+    # case / normalization
+    $method: "lower"() -> Series;              $method: "upper"() -> Series;             $method: "title"() -> Series;
+    $method: "capitalize"() -> Series;         $method: "swapcase"() -> Series;          $method: "casefold"() -> Series;
+    $method: "normalize"(str form) -> Result[Series, DataFrameError];                    # NFC | NFKC | NFD | NFKD (Unicode 15.1 tables)
+    # length / slicing / joining
+    $method: "len"() -> Series;                                                          # bytes of UTF-8 or code points: counts Unicode scalar values
+    $method: "slice"(Option[int64] start, Option[int64] stop, Option[int64] step) -> Series;
+    $method: "slice_replace"(Option[int64] start, Option[int64] stop, str repl) -> Series;
+    $method: "get"(int64 i) -> Series;         $method: "repeat"(const &RepeatSpec repeats) -> Series;
+    $method: "cat"(Option[const &SeriesOrVec] others, str sep, Option[str] na_rep, str join) -> SeriesOrString;
+    $method: "join"(str sep) -> Series;                                                  # joins list-valued elements
+    # padding / stripping
+    $method: "strip"(Option[str] to_strip) -> Series;      $method: "lstrip"(Option[str] to_strip) -> Series;
+    $method: "rstrip"(Option[str] to_strip) -> Series;     $method: "removeprefix"(str prefix) -> Series;
+    $method: "removesuffix"(str suffix) -> Series;
+    $method: "pad"(int64 width, str side, str fillchar) -> Series;
+    $method: "center"(int64 width, str fillchar) -> Series;   $method: "ljust"(int64 width, str fillchar) -> Series;
+    $method: "rjust"(int64 width, str fillchar) -> Series;    $method: "zfill"(int64 width) -> Series;
+    $method: "wrap"(int64 width) -> Series;                   $method: "translate"(const &$dict table) -> Series;
+    # splitting
+    $method: "split"(Option[str] pat, int64 n, bool expand, bool regex) -> SeriesOrFrame;
+    $method: "rsplit"(Option[str] pat, int64 n, bool expand) -> SeriesOrFrame;
+    $method: "partition"(str sep, bool expand) -> SeriesOrFrame;      $method: "rpartition"(str sep, bool expand) -> SeriesOrFrame;
+    # matching / extraction ($std::regex)
+    $method: "contains"(str pat, bool case, bool regex, Option[bool] na) -> Series;
+    $method: "match"(str pat, bool case) -> Series;           $method: "fullmatch"(str pat, bool case) -> Series;
+    $method: "startswith"(const &StrOrTuple pat, Option[bool] na) -> Series;   $method: "endswith"(const &StrOrTuple pat, Option[bool] na) -> Series;
+    $method: "find"(str sub, int64 start, Option[int64] end) -> Series;        $method: "rfind"(str sub, int64 start, Option[int64] end) -> Series;
+    $method: "index"(str sub, int64 start, Option[int64] end) -> Result[Series, DataFrameError];   # ERR_DF_VALUE when absent
+    $method: "rindex"(str sub, int64 start, Option[int64] end) -> Result[Series, DataFrameError];
+    $method: "count"(str pat, bool regex) -> Series;          $method: "replace"(str pat, str repl, int64 n, bool regex, bool case) -> Series;
+    $method: "extract"(str pat, bool expand) -> SeriesOrFrame;                 # named groups become column names
+    $method: "extractall"(str pat) -> DataFrame;                               # MultiIndex (original index, match number)
+    $method: "findall"(str pat) -> Series;                                     # list of matches per element
+    $method: "get_dummies"(str sep) -> DataFrame;
+    # predicates / codecs
+    $method: "isalnum"() -> Series;   $method: "isalpha"() -> Series;    $method: "isdigit"() -> Series;    $method: "isspace"() -> Series;
+    $method: "islower"() -> Series;   $method: "isupper"() -> Series;    $method: "istitle"() -> Series;    $method: "isnumeric"() -> Series;
+    $method: "isdecimal"() -> Series;
+    $method: "encode"(str encoding, str errors) -> Series;                      # string -> bytes
+    $method: "decode"(str encoding, str errors) -> Series;                      # bytes -> string
+}
+```
+
+- **Regex safety**: patterns use the linear-time RE2-class engine of `$std::regex` (no catastrophic backtracking); look-around / backreferences require `regex <- true` with the backtracking engine and are subject to the engine's step budget (`ERR_DF_VALUE` on budget exhaustion).
+- **Locale independence**: case mapping uses Unicode default (locale-free) tables; `title` capitalises per UAX #29 word boundaries.
+
+## 15.3 `SeriesGroupBy` and groupby-window variants
+
+`SeriesGroupBy` exposes the same aggregation, transformation, selection and window methods as `DataFrameGroupBy` (Section 8.1) but over a single value column and returns `Series` instead of `DataFrame`; the few methods that exist only for the series case are listed here.
+
+```vetra
+$cls: ($name <- "SeriesGroupBy") {
+    $attr: groups: $dict;   $attr: indices: $dict;   $attr: ngroups: usize;
+    # every method of DataFrameGroupBy (agg, aggregate, transform, apply, pipe, filter, head, tail, nth, first, last, mean, median, sum, prod, min, max, std, var, sem, skew, count, size, nunique, cumcount, cumsum, cumprod, cummin, cummax, diff, pct_change, shift, bfill, ffill, rank, quantile, sample, take, rolling, expanding, ewm, resample, get_group, ohlc, value_counts, idxmax, idxmin) with Series return types
+    $method: "unique"() -> Series;                                  # per-group unique values (list-valued)
+    $method: "nlargest"(usize n, KeepDuplicates keep) -> Series;    $method: "nsmallest"(usize n, KeepDuplicates keep) -> Series;
+    $method: "is_monotonic_increasing"() -> Series;                 $method: "is_monotonic_decreasing"() -> Series;
+    $method: "describe"() -> DataFrame;                             $method: "hist"(usize bins, PlotConfig cfg) -> RenderHandle;
+    $method: "corr"(const &Series other, str method, Option[usize] min_periods) -> Series;   # per-group correlation with another aligned series
+}
+
+$cls: ($name <- "DataFrameGroupBy") {
+    # additive members (Section 8.1 holds the main body)
+    $method: "ngroup"(bool ascending) -> Series;                          # group number of every row (pandas `GroupBy.ngroup`)
+    $method: "iter_groups"() -> Vec[(ScalarValue, DataFrame)];             # (key, CoW view) pairs in group order (pandas `for key, df in gb`)
+}
+
+$cls: ($name <- "RollingGroupby") {
+    # rolling windows evaluated per group; the method set of Rolling (count, sum, mean, median, var, std, min, max, corr, cov, skew, kurt, sem, quantile, rank, apply, agg)
+}
+$cls: ($name <- "ExpandingGroupby") {
+    # per-group expanding windows; the method set of Expanding
+}
+$cls: ($name <- "ExponentialMovingWindowGroupby") {
+    # per-group EWM; the method set of ExponentialMovingWindow
+}
+$cls: ($name <- "ResamplerGroupby") {
+    # per-group resampling; the method set of Resampler
+}
+```
+
+## 15.4 Arrow-backed `list` / `struct` accessors and Arrow type mapping
+
+```vetra
+$cls: ($name <- "ListAccessor") {                                       # Series.list (ArrowDtype(list<T>)) -- pandas 2.2 `Series.list`
+    $method: "len"() -> Series;       $method: "flatten"() -> Series;   $method: "get"(int64 i) -> Series;   $method: "slice"(Option[int64] start, Option[int64] stop, Option[int64] step) -> Series;
+}
+
+$cls: ($name <- "SparseFrameAccessor") {                                # DataFrame.sparse (all columns SparseDtype)
+    $attr: density: float64;
+    $static $method: "from_spmatrix"(const &$std::linalg::SparseMat[float64] m, Option[Index] index, Option[Index] columns) -> DataFrame;
+    $method: "to_coo"() -> $std::linalg::SparseMat[float64];
+    $method: "to_dense"() -> DataFrame;
+}
+
+$cls: ($name <- "StructAccessor") {                                     # Series.struct (ArrowDtype(struct<...>))
+    $method: "field"(const &FieldRef name_or_index) -> Result[Series, DataFrameError];
+    $method: "explode"() -> DataFrame;                                  # one column per field
+    $attr: dtypes: Series;
+}
+```
+
+| Arrow logical type | `DType` / `ArrowDtype` mapping | Notes |
+| :--- | :--- | :--- |
+| `int8..int64`, `uint8..uint64`, `float16/32/64` | `Int*`/`UInt*`/`Float*` (nullable variants when a validity bitmap exists) | validity bitmap to `NA` (Kleene) |
+| `bool` | `Bool` / `NullableBoolean` | bit-packed in Arrow; unpacked lazily for SIMD |
+| `utf8`, `large_utf8`, `utf8_view` | `StringArrow` | dictionary-encoded when cardinality `< 50%` and `categorical <- true` |
+| `binary`, `large_binary`, `fixed_size_binary(n)` | `Bytes` / `ArrowBacked` | |
+| `date32`, `date64` | `ArrowBacked(date)`; `to_datetime` converts to `WallClockStamp` | stamp has no date-only form; `date` carries `00:00:00.000` |
+| `timestamp[s|ms|us|ns, tz]` | `Datetime64` / `DatetimeTZ` -> `WallClockStamp64` | **lossy beyond ms**: stamp resolution is 1 ms; sub-millisecond digits live in the companion `sub_ms_ns` column (`TimeUnit::Micro`/`Nano`), see Section 2.3 |
+| `time32`, `time64` | `ArrowBacked(time)` | |
+| `duration[unit]` | `Timedelta64` | `int64::MIN` = `NaT` |
+| `decimal128(p, s)`, `decimal256(p, s)` | `ArrowBacked(decimal)` | exact; arithmetic keeps `p`/`s` rules of Arrow compute; `sum` returns `decimal(p+10, s)` |
+| `list<T>`, `large_list<T>`, `fixed_size_list<T>[n]` | `ArrowBacked(list)` + `ListAccessor` | |
+| `struct<...>` | `ArrowBacked(struct)` + `StructAccessor` | |
+| `map<K, V>` | `ArrowBacked(map)` | converted to list of structs by `explode` |
+| `dictionary<K, V>` | `Categorical` | `ordered <- false` unless the schema says otherwise |
+| `null` | `ObjectAny` all-`NA` | |
+
+## 15.5 Date offsets (`$std::dataframe::tseries`)
+
+```vetra
+$trait: DateOffsetLike {
+    $fn:"n"(&self) -> int64;                                  # multiple (e.g. 3 for "3D")
+    $fn:"rule_code"(&self) -> str;                            # frequency alias, e.g. "ME", "QE-DEC", "W-MON", "bh"
+    $fn:"normalize"(&self) -> bool;
+    $fn:"is_on_offset"(&self, const &Timestamp ts) -> bool;
+    $fn:"apply"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # ts + offset (calendar arithmetic respecting month length / business days)
+    $fn:"rollforward"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];   # first on-offset date >= ts
+    $fn:"rollback"(&self, const &Timestamp ts) -> Result[Timestamp, DataFrameError];      # last on-offset date <= ts
+    $fn:"apply_index"(&self, const &DatetimeIndex idx) -> Result[DatetimeIndex, DataFrameError];   # vectorised over a column of WallClockStamp64
+    $fn:"is_fixed"(&self) -> bool;                            # true for Tick-like (24h days when tz-naive)
+}
+
+$struct: DateOffset {                                         # relativedelta-style: calendar + clock parts, applied component-wise
+    $field: int64 years;  $field: int64 months;  $field: int64 weeks;  $field: int64 days;
+    $field: int64 hours;  $field: int64 minutes; $field: int64 seconds;
+    $field: int64 milliseconds;  $field: int64 microseconds;  $field: int64 nanoseconds;
+    $field: Option[uint8] year; $field: Option[uint8] month; $field: Option[uint8] day;   # absolute replacements
+    $field: Option[uint8] weekday;                                                        # 0 = Monday
+    $field: bool normalize;   $field: int64 n;
+}
+
+$struct: Tick { $field: int64 n; $field: TimeUnit unit; $fn:"nanos"(&self) -> int64; }  # Day/Hour/Minute/Second/Milli/Micro/Nano are Tick specialisations
+```
+
+| Concrete type | Rule code(s) | Parameters / behaviour |
+| :--- | :--- | :--- |
+| `BusinessDay` (`BDay`) | `"B"` | `n`, `weekmask` default `Mon..Fri`; adding rolls over weekends |
+| `CustomBusinessDay` (`CDay`) | `"C"` | `weekmask`, `holidays` (`$list[Timestamp]` or calendar), |
+| `BusinessHour` / `CustomBusinessHour` | `"bh"` / `"cbh"` | `start` (default `09:00`), `end` (`17:00`), calendar of `BDay`/`CDay` |
+| `MonthEnd` / `MonthBegin` | `"ME"` / `"MS"` | day `28..31` / `1`; `n` months |
+| `BusinessMonthEnd` / `BusinessMonthBegin` | `"BME"` / `"BMS"` | last/first business day of month |
+| `CustomBusinessMonthEnd` / `CustomBusinessMonthBegin` | `"CBME"` / `"CBMS"` | with holiday calendar |
+| `SemiMonthEnd` / `SemiMonthBegin` | `"SME"` / `"SMS"` | `day_of_month` default 15; second anchor = month end / first |
+| `Week` | `"W"`, `"W-MON".."W-SUN"` | optional `weekday`; `Week(weekday=None)` is a 7-day tick |
+| `WeekOfMonth` / `LastWeekOfMonth` | `"WOM-1MON"`, `"LWOM-FRI"` | `week` in `0..3` (or last), `weekday` |
+| `QuarterEnd` / `QuarterBegin` | `"QE-JAN".."QE-DEC"` / `"QS-*"` | `startingMonth` (default `12` -> `QE-DEC`) |
+| `BQuarterEnd` / `BQuarterBegin` | `"BQE-*"` / `"BQS-*"` | business-day variants |
+| `YearEnd` / `YearBegin` | `"YE-*"` / `"YS-*"` | `month` anchor (default `12`) |
+| `BYearEnd` / `BYearBegin` | `"BYE-*"` / `"BYS-*"` | business-day variants |
+| `FY5253` / `FY5253Quarter` | `"RE-*"` (52-53 week) | `weekday`, `startingMonth`, `variation` (`nearest` / `last`), `qtr_with_extra_week` |
+| `Easter` | `"Easter"` | Western Easter Sunday (computus), `n` years |
+| `Day`, `Hour`, `Minute`, `Second`, `Milli`, `Micro`, `Nano` | `"D"`, `"h"`, `"min"`, `"s"`, `"ms"`, `"us"`, `"ns"` | fixed `Tick` durations (`Day` is 24 h only for tz-naive; calendar day for tz-aware across DST) |
+
+- **Alias migration note**: the pre-2.2 aliases (`"M"`, `"Q"`, `"A"`/`"Y"`, `"H"`, `"T"`, `"S"`, `"L"`, `"U"`, `"N"`) are rejected with `ERR_DF_FREQ_INVALID` and a diagnostic hint naming the replacement; `"ME"`, `"QE"`, `"YE"`, `"h"`, `"min"`, `"s"`, `"ms"`, `"us"`, `"ns"` are the canonical aliases of this library.
+- **DST and `WALL-CLOCK-STAMP`**: `Tick` offsets of `Hour` and smaller add elapsed time (the `DST` bit is re-derived); `Day` and calendar offsets keep the wall-clock time and re-resolve the zone offset; a result in a nonexistent local time raises `ERR_DF_TZ` unless `nonexistent` is given.
+
+## 15.6 Holiday calendars
+
+```vetra
+$enum: Observance : uint8 { None = 0, NearestWorkday = 1, SundayToMonday = 2, NextMonday = 3, PreviousFriday = 4, NextMondayOrTuesday = 5, FridayAfter = 6 }
+
+$struct: Holiday {
+    $field: str name;
+    $field: Option[uint8] month;  $field: Option[uint8] day;                  # fixed-date holidays
+    $field: Option[DateOffset] offset;                                        # relative holidays (e.g. Monday of the third week of January)
+    $field: Option[Timestamp] start_date;  $field: Option[Timestamp] end_date;
+    $field: Observance observance;
+    $fn:"dates"(&self, const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];
+}
+
+$trait: AbstractHolidayCalendar {
+    $fn:"rules"(&self) -> $list[Holiday];
+    $fn:"holidays"(&self, const &Timestamp start, const &Timestamp end) -> Result[DatetimeIndex, DataFrameError];   # COMPUTE; cached per (start, end) in `$tier2_dram`
+    $fn:"merge"(&self, const &AbstractHolidayCalendar other, bool inplace <- false) -> Result[Self, DataFrameError];
+}
+
+$struct: USFederalHolidayCalendar { $fn:"new"() -> USFederalHolidayCalendar; }   # New Year's Day, MLK Jr. Day, Presidents Day, Memorial Day, Juneteenth (from 2021), Independence Day, Labor Day, Columbus Day, Veterans Day, Thanksgiving, Christmas (all with US federal observance rules)
+```
+
+## 15.7 I/O connectors: option structs, readers, writers and stores (`$std::dataframe::io`)
+
+Every connector is **ASYNC**: reads return `$handle[Result[DataFrame, DataFrameIoError]]` (or an iterator-style `ChunkReader` when `chunksize` is given); writes return `$handle[Result[void, DataFrameIoError]]`. All timestamp columns normalise into `WallClockStamp64` (millisecond resolution; finer Arrow/Parquet units keep `sub_ms_ns` in a companion buffer so that a round-trip is lossless).
+
+```vetra
+$struct: CsvReadOptions {
+    str sep <- ",";                  Option[str] delimiter <- None;        Option[$list[str]] names <- None;
+    Option[int64] header <- Some(0); Option[$list[str]] index_col <- None; Option[$list[str]] usecols <- None;
+    Option[$dict] dtype <- None;     Option[$dict] converters <- None;     Option[$list[str]] na_values <- None;
+    bool keep_default_na <- true;    Option[$list[str]] parse_dates <- None; Option[str] date_format <- None;
+    Option[usize] nrows <- None;     usize skiprows <- 0;                  Option[usize] skipfooter <- None;
+    str encoding <- "utf-8";         str compression <- "infer";           str on_bad_lines <- "error";   # error | warn | skip
+    Option[usize] chunksize <- None; bool low_memory <- true;              bool sanitize_formulas <- true;
+    str quotechar <- "\"";           Option[str] escapechar <- None;       Option[str] comment <- None;
+    str thousands <- "";             str decimal <- ".";                   bool skip_blank_lines <- true;
+    Option[usize] max_field_bytes <- Some(16777216usize);                 Option[f64] max_compression_ratio <- Some(200.0);   # zip/gzip-bomb guard
+}
+
+$struct: JsonReadOptions { str orient <- "columns"; bool lines <- false; Option[$dict] dtype <- None; bool convert_dates <- true; Option[usize] chunksize <- None; Option[usize] nrows <- None; str encoding <- "utf-8"; usize max_depth <- 256usize; }
+$struct: ExcelReadOptions { Option[SheetSelector] sheet_name <- Some(SheetSelector::Index(0)); Option[int64] header <- Some(0); Option[$list[str]] names <- None; Option[$list[str]] usecols <- None; Option[usize] nrows <- None; usize skiprows <- 0; Option[$dict] dtype <- None; Option[$list[str]] parse_dates <- None; bool data_only <- true; str engine <- "auto"; }   # engine: auto | xlsx | xls | xlsb | ods
+$struct: ParquetReadOptions { Option[$list[str]] columns <- None; Option[$list[ColumnPredicate]] filters <- None; bool use_threads <- true; bool memory_map <- true; Option[usize] row_groups_per_batch <- None; str dtype_backend <- "numpy_nullable"; }
+$struct: SqlReadOptions { Option[$list[str]] index_col <- None; Option[$list[str]] parse_dates <- None; Option[$dict] params <- None; Option[usize] chunksize <- None; str dtype_backend <- "numpy_nullable"; }
+$struct: DfSerializeOptions { bool include_index <- true; str compression <- "zstd"; bool verify_schema <- true; }
+$enum: SheetSelector { Index(usize), Name(str), All, Many($list[SheetSelector]) }
+
+$trait: ChunkReader {                                       # `chunksize` / `iterator` result for read_csv / read_json / read_sql / read_parquet
+    $fn:"next_chunk"(&mut self) -> $handle[Result[Option[DataFrame], DataFrameIoError]];   # ASYNC; None at EOF
+    $fn:"get_chunk"(&mut self, usize rows) -> $handle[Result[DataFrame, DataFrameIoError]];
+    $fn:"close"(&mut self) -> void;                           # COMPUTE: releases the file/mmap/connection
+}
+
+# readers (ASYNC)
+$fn:"read_csv"(str path_or_url, CsvReadOptions opts <- CsvReadOptions {}) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_csv_chunks"(str path_or_url, CsvReadOptions opts) -> Result[ChunkReader, DataFrameIoError];     # opts.chunksize must be Some(n)
+$fn:"read_table"(str path_or_url, CsvReadOptions opts <- CsvReadOptions { sep: "\t" }) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_fwf"(str path_or_url, Option[$list[(usize, usize)]] colspecs, Option[$list[usize]] widths, CsvReadOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_json"(str path_or_url, JsonReadOptions opts <- JsonReadOptions {}) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"json_normalize"(const &JsonValue data, Option[$list[str]] record_path, Option[$list[str]] meta, str sep <- ".", Option[usize] max_level <- None) -> Result[DataFrame, DataFrameError];   # COMPUTE: flattens nested records
+$fn:"read_excel"(str path_or_url, ExcelReadOptions opts <- ExcelReadOptions {}) -> $handle[Result[$dict, DataFrameIoError]];   # sheet name -> DataFrame (a single sheet is returned as a one-entry dict; use `read_excel_sheet` for DataFrame)
+$fn:"read_excel_sheet"(str path_or_url, ExcelReadOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_parquet"(str path_or_url, Option[$list[str]] columns, ParquetReadOptions opts <- ParquetReadOptions {}) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_feather"(str path, Option[$list[str]] columns) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_orc"(str path, Option[$list[str]] columns) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_sql"(str sql_or_table, const &DbConnection con, SqlReadOptions opts <- SqlReadOptions {}) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_sql_query"(str sql, const &DbConnection con, SqlReadOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_sql_table"(str table, const &DbConnection con, Option[str] schema, SqlReadOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_hdf"(str path, Option[str] key, Option[str] where_clause, Option[$list[str]] columns) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_html"(str path_or_url_or_html, Option[str] match_pattern, Option[$dict] attrs, Option[int64] header) -> $handle[Result[$list[DataFrame], DataFrameIoError]];
+$fn:"read_xml"(str path_or_url_or_xml, Option[str] xpath, Option[$dict] namespaces, XmlParserKind parser) -> $handle[Result[DataFrame, DataFrameIoError]];   # XXE / external entities disabled by default
+$fn:"read_markdown"(str text_or_path) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_stata"(str path, bool convert_categoricals <- true, Option[usize] chunksize <- None) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_sas"(str path, Option[str] format, Option[usize] chunksize) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_spss"(str path, Option[$list[str]] usecols, bool convert_categoricals <- true) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_gbq"(str query, str project_id, Option[$dict] configuration) -> $handle[Result[DataFrame, DataFrameIoError]];
+$fn:"read_clipboard"(Option[str] sep) -> $handle[Result[DataFrame, DataFrameIoError]];      # ERR_DFIO_CLIPBOARD_UNAVAILABLE without a display server / permission
+$fn:"read_vdf"(str path, DfSerializeOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];    # Vetra safe binary frame
+$fn:"read_pickle"(str path, DfSerializeOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]]; # schema-verified adapter; never executes code; foreign Python pickles are rejected with ERR_DFIO_UNTRUSTED_INPUT_REJECTED
+```
+
+```vetra
+$cls: ($name <- "ExcelFile") {                               # pandas.ExcelFile: parse several sheets of one workbook without re-reading the container
+    $static $method: "open"(str path_or_bytes, str engine <- "auto") -> $handle[Result[ExcelFile, DataFrameIoError]];
+    $attr: sheet_names: $list[str];
+    $method: "parse"(const &SheetSelector sheet, ExcelReadOptions opts) -> $handle[Result[DataFrame, DataFrameIoError]];
+    $method: "close"() -> void;
+}
+
+$cls: ($name <- "ExcelWriter") {                             # backed by $std:$file:excel XlsxStreamWriter (constant memory) or Workbook (styles)
+    $static $method: "create"(str path, str engine <- "xlsx", bool inline_strings <- true) -> $handle[Result[ExcelWriter, DataFrameIoError]];
+    $method: "write_frame"(const &DataFrame df, str sheet_name, bool index, Option[const &Styler] styler) -> $handle[Result[void, DataFrameIoError]];
+    $method: "close"() -> $handle[Result[void, DataFrameIoError]];                  # finalises central directory and the strict durability fence (fsync) before completing
+}
+
+$cls: ($name <- "HDFStore") {                                # PyTables-style queryable store over $std:$file:binaryfmt HDF5
+    $static $method: "open"(str path, str mode <- "r") -> $handle[Result[HDFStore, DataFrameIoError]];
+    $method: "put"(str key, const &DataFrame df, str format <- "fixed", Option[$list[str]] data_columns) -> $handle[Result[void, DataFrameIoError]];
+    $method: "append"(str key, const &DataFrame df) -> $handle[Result[void, DataFrameIoError]];                    # table format only: ERR_DFIO_SCHEMA_MISMATCH on column/dtype drift
+    $method: "get"(str key) -> $handle[Result[DataFrame, DataFrameIoError]];
+    $method: "select"(str key, Option[str] where_clause, Option[$list[str]] columns, Option[usize] chunksize) -> $handle[Result[DataFrame, DataFrameIoError]];   # ERR_DFIO_HDF_KEY if the key is not table format
+    $method: "keys"() -> $list[str];                           # COMPUTE
+    $method: "remove"(str key) -> $handle[Result[void, DataFrameIoError]];
+    $method: "close"() -> $handle[Result[void, DataFrameIoError]];
+}
+```
+
+- **Writers** (methods of `DataFrame`/`Series` in Sections 4-5: `to_csv`, `to_json`, `to_parquet`, `to_feather`, `to_orc`, `to_excel`, `to_sql`, `to_hdf`, `to_html`, `to_xml`, `to_latex`, `to_markdown`, `to_stata`, `to_clipboard`, `to_pickle_safe`) are ASYNC when they touch storage, a network or the OS clipboard, and `COMPUTE` when they return a `String` (`path_or_buf` is `None`): the signature then shows the awaited type with `Option[String]`.
+- **Streaming and memory**: CSV/JSONL/Parquet readers parse in `2^16`-row chunks on `$routine`s while the file is memory-mapped from `$tier5_storage`; the output Arrow buffers are allocated in `$tier2_dram` (or directly in `$tier1_vram` for `ParquetReadOptions.device <- gpu`).
+- **Safety**: `max_compression_ratio` and `max_field_bytes` bound decompression bombs and pathological fields (`ERR_DFIO_ROW_LIMIT_EXCEEDED`); formula-injection sanitisation (`=`, `+`, `-`, `@` prefix) applies to CSV/Excel writers by default; XML/HTML parsers disable external entities and DTD loading; `read_pickle` is schema-verified (no object deserialisation).
+
+---
+
+# 16. LAZY EXECUTION: `LazyFrame`, `Expr` AND THE QUERY OPTIMIZER (`$std::dataframe::lazy`)
+
+`LazyFrame` records a logical plan (a DAG of relational nodes) instead of executing eagerly; `collect()` optimises the plan and runs it on the `$tc` traffic controller. It is the equivalent of Polars `LazyFrame` / Arrow Acero `Declaration` / Spark `Dataset` and backs the `LazyPlanError` (`ERR_DF_LAZY_PLAN`) code of the error enum. Every entry point that touches storage is `ASYNC`; plan construction is `COMPUTE` (`O(1)` per node, no data touched).
+
+```vetra
+$enum: JoinKind : uint8 { Inner = 0, Left = 1, Right = 2, Full = 3, Cross = 4, Semi = 5, Anti = 6, AsOf = 7 }
+$enum: ExecEngine : uint8 { InMemory = 0, Streaming = 1, Gpu = 2 }      # Streaming: out-of-core morsel-driven; Gpu: operators with $tier1_vram kernels, others fall back to InMemory
+
+# Column expression. Built from `col`, `lit`, operators and namespaced functions; evaluated in vectorised fused kernels.
+$cls: ($name <- "Expr") {
+    $static $method: "col"(str name) -> Expr;                    # column reference; `col("*")` selects all, `col("^re$")` regex-selects
+    $static $method: "lit"(const &ScalarValue v) -> Expr;
+    $static $method: "when"(const &Expr predicate) -> WhenBuilder;      # when(p).then(a).when(q).then(b).otherwise(c)
+    $method: "alias"(str name) -> Expr;
+    $method: "cast"(DType dtype, bool strict <- true) -> Expr;          # strict: failing casts are an error at collect (ERR_DF_DTYPE_CAST); non-strict yields NA
+    # arithmetic / comparison / boolean (operators are sugar for these methods)
+    $method: "add"(const &Expr other) -> Expr;     $method: "sub"(const &Expr other) -> Expr;    $method: "mul"(const &Expr other) -> Expr;
+    $method: "div"(const &Expr other) -> Expr;     $method: "floordiv"(const &Expr other) -> Expr; $method: "mod"(const &Expr other) -> Expr;
+    $method: "pow"(const &Expr other) -> Expr;     $method: "neg"() -> Expr;                    $method: "abs"() -> Expr;
+    $method: "eq"(const &Expr other) -> Expr;      $method: "ne"(const &Expr other) -> Expr;    $method: "lt"(const &Expr other) -> Expr;
+    $method: "le"(const &Expr other) -> Expr;      $method: "gt"(const &Expr other) -> Expr;    $method: "ge"(const &Expr other) -> Expr;
+    $method: "and_"(const &Expr other) -> Expr;    $method: "or_"(const &Expr other) -> Expr;   $method: "not_"() -> Expr;
+    $method: "is_null"() -> Expr;  $method: "is_not_null"() -> Expr;  $method: "fill_null"(const &Expr value) -> Expr;  $method: "is_in"(const &Expr values) -> Expr;
+    $method: "is_between"(const &Expr lo, const &Expr hi, ClosedSide closed) -> Expr;
+    # aggregations (usable in select/agg/over)
+    $method: "sum"() -> Expr;  $method: "mean"() -> Expr;  $method: "median"() -> Expr;  $method: "min"() -> Expr;  $method: "max"() -> Expr;
+    $method: "std"(int32 ddof) -> Expr;  $method: "var"(int32 ddof) -> Expr;  $method: "count"() -> Expr;  $method: "n_unique"() -> Expr;
+    $method: "first"() -> Expr;  $method: "last"() -> Expr;  $method: "quantile"(float64 q, QuantileInterp interpolation) -> Expr;
+    $method: "cum_sum"() -> Expr;  $method: "cum_max"() -> Expr;  $method: "cum_min"() -> Expr;  $method: "cum_prod"() -> Expr;
+    $method: "shift"(int64 n) -> Expr;  $method: "diff"(int64 n) -> Expr;  $method: "pct_change"(int64 n) -> Expr;  $method: "rank"(RankMethod method) -> Expr;
+    # windows
+    $method: "over"(const &$list[Expr] partition_by) -> Expr;                          # window function: partitioned evaluation without a self-join
+    $method: "rolling_mean"(WindowSpec window, Option[usize] min_periods) -> Expr;    $method: "rolling_sum"(WindowSpec window, Option[usize] min_periods) -> Expr;
+    $method: "rolling_std"(WindowSpec window, Option[usize] min_periods, int32 ddof) -> Expr;  $method: "ewm_mean"(float64 alpha, bool adjust) -> Expr;
+    # namespaces: expr.str -> StringExprNs (same names as StringMethods), expr.dt -> DatetimeExprNs (same names as DatetimeProperties), expr.cat, expr.list, expr.struct_
+    $attr: str: StringExprNs;  $attr: dt: DatetimeExprNs;  $attr: cat: CategoricalExprNs;  $attr: list: ListExprNs;  $attr: struct_: StructExprNs;
+}
+
+$cls: ($name <- "WhenBuilder") {
+    $method: "then"(const &Expr value) -> WhenThenBuilder;
+}
+$cls: ($name <- "WhenThenBuilder") {
+    $method: "when"(const &Expr predicate) -> WhenBuilder;
+    $method: "otherwise"(const &Expr value) -> Expr;
+}
+
+$cls: ($name <- "LazyFrame") {
+    # sources (plan nodes only; no I/O until collect). ASYNC-free: they validate paths and read schema footers lazily at plan time via `schema_async`.
+    $static $method: "scan_csv"(str path_or_glob, CsvReadOptions opts) -> LazyFrame;
+    $static $method: "scan_parquet"(str path_or_glob, ParquetReadOptions opts) -> LazyFrame;         # row-group / column pruning and predicate pushdown from the footer statistics
+    $static $method: "scan_ipc"(str path_or_glob) -> LazyFrame;
+    $static $method: "scan_ndjson"(str path_or_glob, JsonReadOptions opts) -> LazyFrame;
+    $static $method: "from_frame"(const &DataFrame df) -> LazyFrame;
+    $method: "schema_async"() -> $handle[Result[Schema, DataFrameIoError]];                            # ASYNC: resolves the schema without scanning (footer / first chunk)
+    # transformations
+    $method: "select"(const &$list[Expr] exprs) -> LazyFrame;
+    $method: "with_columns"(const &$list[Expr] exprs) -> LazyFrame;
+    $method: "drop"(const &$list[str] columns) -> LazyFrame;
+    $method: "rename"(const &$dict mapping) -> LazyFrame;
+    $method: "filter"(const &Expr predicate) -> LazyFrame;
+    $method: "sort"(const &$list[Expr] by, const &$list[bool] descending, str nulls <- "last") -> LazyFrame;
+    $method: "unique"(Option[const &$list[str]] subset, KeepDuplicates keep) -> LazyFrame;
+    $method: "limit"(usize n) -> LazyFrame;    $method: "head"(usize n) -> LazyFrame;    $method: "tail"(usize n) -> LazyFrame;    $method: "slice"(int64 offset, usize length) -> LazyFrame;
+    $method: "group_by"(const &$list[Expr] keys, bool maintain_order <- false) -> LazyGroupBy;
+    $method: "group_by_dynamic"(str index_column, str every, Option[str] period, Option[str] offset, ClosedSide closed, const &$list[Expr] keys) -> LazyGroupBy;   # time-bucketed aggregation (resample equivalent)
+    $method: "rolling"(str index_column, str period, str offset, ClosedSide closed, const &$list[Expr] keys) -> LazyGroupBy;
+    $method: "join"(const &LazyFrame other, const &$list[Expr] left_on, const &$list[Expr] right_on, JoinKind how, (str, str) suffix, Option[str] validate) -> LazyFrame;
+    $method: "join_asof"(const &LazyFrame other, str left_on, str right_on, Option[const &$list[str]] by, AsofDirection strategy, Option[str] tolerance) -> LazyFrame;
+    $method: "unpivot"(Option[const &$list[str]] on, Option[const &$list[str]] index, str variable_name, str value_name) -> LazyFrame;   # melt
+    $method: "pivot"(const &$list[str] on, const &$list[str] index, const &$list[str] values, const &AggSpec agg) -> LazyFrame;           # materialises the pivot column set eagerly at collect
+    $method: "explode"(const &$list[str] columns) -> LazyFrame;
+    $method: "cache"() -> LazyFrame;                                                                   # marks a shared subplan: evaluated once (CSE) and held in $tier2_dram
+    $method: "map_batches"($fn(DataFrame) -> DataFrame func, bool streamable <- false) -> LazyFrame;   # opaque UDF barrier: disables pushdown across it
+    # inspection
+    $method: "explain"(bool optimized <- true) -> String;                                              # COMPUTE: textual plan (tree) incl. the pushdown annotations
+    $method: "plan_cost"() -> PlanCost;                                                                # COMPUTE: estimated rows/bytes per node and peak $vmem per tier
+    # execution
+    $method: "collect"(ExecEngine engine <- ExecEngine::InMemory, Option[Deadline] deadline <- None) -> $handle[Result[DataFrame, DataFrameError]];   # ASYNC
+    $method: "collect_into_arrow"() -> $handle[Result[RecordBatch, DataFrameError]];                                                                # ASYNC
+    $method: "fetch"(usize n_rows) -> $handle[Result[DataFrame, DataFrameError]];                       # ASYNC: runs the plan on the first n_rows of each source (debugging; unoptimised aggregations are not exact)
+    $method: "sink_parquet"(str path, ParquetWriteOptions opts) -> $handle[Result[void, DataFrameIoError]];   # ASYNC streaming sink: constant memory
+    $method: "sink_csv"(str path, CsvWriteOptions opts) -> $handle[Result[void, DataFrameIoError]];
+}
+
+$cls: ($name <- "LazyGroupBy") {
+    $method: "agg"(const &$list[Expr] aggs) -> LazyFrame;
+    $method: "head"(usize n) -> LazyFrame;   $method: "tail"(usize n) -> LazyFrame;
+    $method: "apply"($fn(DataFrame) -> DataFrame func, Schema output_schema) -> LazyFrame;   # per-group UDF (barrier)
+}
+
+$struct: PlanCost { u64 est_rows_out; u64 est_bytes_scanned; u64 peak_tier2_bytes; u64 peak_tier1_bytes; u64 spill_bytes; }
+```
+
+## 16.1 Optimizer passes (applied in this order; each is semantics-preserving)
+
+| Pass | Effect | Disabled by |
+| :--- | :--- | :--- |
+| Type coercion & constant folding | resolves supertypes (`int32 + float64`), folds `lit` subtrees, simplifies `x * 1`, `x + 0`, `true AND p` | never |
+| Predicate pushdown | moves `filter` below `select`/`with_columns` (when it does not reference new columns), `join` (per side), `group_by` (key-only predicates), and into scans (`scan_parquet` row-group statistics: min/max/null-count, Bloom filter, page index) | `map_batches`, `cache` boundary |
+| Projection pushdown | reads only referenced columns (Parquet column chunks, CSV `usecols`) | `col("*")` at the sink |
+| Slice pushdown | `limit/head/slice` stops scans early (row-group granularity) | `sort`, `group_by` above it |
+| Common-subplan elimination (CSE) | identical subtrees (hash of the canonical plan) are computed once; `cache()` forces it | `ExecEngine::Streaming` (re-reads instead) |
+| Join reordering / build-side choice | smaller estimated input becomes the hash build side; filters evaluated before joins | `validate` set to a cardinality hint |
+| Expression fusion | consecutive element-wise expressions become one SIMD kernel without intermediate buffers | UDFs |
+| Streaming conversion | operators with an out-of-core implementation (scan, filter, project, group-by with spill, hash join with Grace partitioning, sort with external merge) run morsel-driven when `engine == Streaming` | operators lacking a streaming form fall back to `InMemory` for that sub-plan (reported by `explain`) |
+
+- **Errors**: an unknown column, an incompatible dtype in a join key, or a pushdown-illegal cycle is reported when the plan is *built* or at `collect` as `ERR_DF_LAZY_PLAN` (with the offending node id and a plan excerpt in the diagnostic cause chain); runtime failures use the normal `ERR_DF_*` / `ERR_DFIO_*` codes.
+- **Determinism**: the optimiser never reorders floating-point reductions; `maintain_order <- true` pins group output order to first appearance; otherwise group order is unspecified (documented, to permit parallel hash tables).
+
+```vetra
+$fn:"example_lazy_pipeline"() -> Result[$void, DataFrameError] {
+    $var: LazyFrame lf <- LazyFrame::scan_parquet("events/*.parquet", ParquetReadOptions {})
+        .filter(&Expr::col("ts").ge(&Expr::lit(&Timestamp::from_ymd_hms(2024u16, 6u8, 1u8, 0u8, 0u8, 0u8, 0i64, Some("UTC")).into())))
+        .with_columns(&[Expr::col("price").mul(&Expr::col("qty")).alias("notional")])
+        .group_by(&[Expr::col("symbol")], false)
+        .agg(&[
+            Expr::col("notional").sum().alias("turnover"),
+            Expr::col("price").mean().alias("avg_px"),
+            Expr::col("qty").n_unique().alias("distinct_qty")
+        ])
+        .sort(&[Expr::col("turnover")], &[true], "last")
+        .limit(20usize);
+    $std::io::println("{}", lf.explain(true));                       # shows the filter and the 4 projected columns pushed into the Parquet scan
+    $var: DataFrame top <- lf.collect(ExecEngine::Streaming, None).await?;
+    $std::io::println("rows={}", top.shape.0);
+    $ret Ok(());
+}
+```
+
+---
+
+# 17. SUPPLEMENTAL REFERENCE: ERRORS, OWNERSHIP, EDGE CASES, CROSS-LANGUAGE MAP, MIGRATION & TEST/BENCH GUIDANCE (`$std::dataframe`)
+
+## 17.1 Error taxonomy (`DataFrameError`, `DataFrameIoError`)
+
+> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `DataFrameError` -> `@error_band("E8540..E8559")` (registered), `DataFrameIoError` -> `@error_band("E8580..E8599")` (claimed from the DB-family overflow block `E8500..E8599`, see `band-claims.txt`). Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8. The former short names (`KeyError`, `IndexOutOfBounds`, ...) are kept as the "legacy name" column; signatures throughout this document that previously named `ValueError`, `KeyError`, `OutOfRange`, `AssertionError` now use `DataFrameError`, and `FileFormatError`/`SystemError` use `DataFrameIoError`.
+
+```vetra
+@error_band("E8540..E8559")
+$enum: DataFrameError : uint16 {
+    ERR_DF_KEY_NOT_FOUND            = 8540,   # legacy KeyError: missing column or index label
+    ERR_DF_INDEX_OUT_OF_BOUNDS      = 8541,   # legacy IndexOutOfBounds: iloc / iat positional index >= len (or < -len)
+    ERR_DF_SHAPE_MISMATCH           = 8542,   # legacy ShapeMismatch: column length mismatch or incompatible merge/concat shape
+    ERR_DF_DTYPE_CAST               = 8543,   # legacy DTypeCastError: astype() overflow or unparseable string-to-numeric/timestamp (strict)
+    ERR_DF_DUPLICATE_INDEX          = 8544,   # legacy DuplicateIndexError: reindex or verify_integrity failed on duplicate labels
+    ERR_DF_LAZY_PLAN                = 8545,   # legacy LazyPlanError: optimizer rejected an invalid expression / missing column / illegal plan
+    ERR_DF_VALUE                    = 8546,   # invalid argument value (bad `how`, negative `n`, unparsable alias, regex budget exceeded)
+    ERR_DF_MERGE                    = 8547,   # merge/join precondition failed (validate=one_to_one, missing keys, unsorted merge_asof key)
+    ERR_DF_PARSE                    = 8548,   # to_datetime / to_numeric / Timedelta::parse with errors="raise"
+    ERR_DF_TZ                       = 8549,   # ambiguous or nonexistent local time, unknown zone, tz_iana outside 0..319|511
+    ERR_DF_OUT_OF_BOUNDS_DATETIME   = 8550,   # timestamp not representable by WALL-CLOCK-STAMP (year > 16383, ms field overflow)
+    ERR_DF_ASSERTION                = 8551,   # testing.assert_* mismatch (diagnostic names first differing label/value)
+    ERR_DF_QUERY_SYNTAX             = 8552,   # query()/eval() parse error or undefined @variable / column
+    ERR_DF_NOT_UNIQUE               = 8553,   # operation requires a unique index (get_loc scalar, reindex)
+    ERR_DF_COW_VIOLATION            = 8554,   # in-place write through a read-only view / borrow-checker aliasing violation
+    ERR_DF_RESOURCE_EXHAUSTED       = 8555,   # $vmem tiers exhausted and spilling is disabled
+    ERR_DF_CANCELLED                = 8556,   # $handle cancelled
+    ERR_DF_UNSUPPORTED              = 8557,   # operation not defined for the dtype (mean of string, rank of complex, ...)
+    ERR_DF_FREQ_INVALID             = 8558,   # unknown offset alias (pre-2.2 "M"/"H"/"T"...), or non-fixed freq where a Tick is required
+    ERR_DF_EMPTY_DATA               = 8559    # idxmax/idxmin of all-NA or empty data with skipna, or aggregation requiring non-empty input
+}
+
+@error_band("E8580..E8599")
+$enum: DataFrameIoError : uint16 {
+    ERR_DFIO_FILE_NOT_FOUND         = 8580,
+    ERR_DFIO_PERMISSION_DENIED      = 8581,
+    ERR_DFIO_PARSE                  = 8582,   # tokenizer / field-count / quoting error (pandas ParserError)
+    ERR_DFIO_EMPTY_DATA             = 8583,   # no columns to parse (pandas EmptyDataError)
+    ERR_DFIO_ENCODING               = 8584,   # invalid byte sequence for the declared encoding
+    ERR_DFIO_SCHEMA_MISMATCH        = 8585,   # append/union with different columns or dtypes; Parquet schema evolution conflict
+    ERR_DFIO_UNSUPPORTED_FORMAT     = 8586,   # unknown extension / engine / compression
+    ERR_DFIO_COMPRESSION            = 8587,   # corrupt compressed stream
+    ERR_DFIO_SQL                    = 8588,   # database error (wraps a DbErrorKind code in the cause chain)
+    ERR_DFIO_EXCEL                  = 8589,   # spreadsheet error (wraps an ExcelError code)
+    ERR_DFIO_HDF_KEY                = 8590,   # key missing, or `where` on a fixed-format key
+    ERR_DFIO_CLIPBOARD_UNAVAILABLE  = 8591,
+    ERR_DFIO_TIMEOUT                = 8592,   # remote read/write timed out
+    ERR_DFIO_CANCELLED              = 8593,
+    ERR_DFIO_WRITE_FAILED           = 8594,   # disk full / short write / fsync failure
+    ERR_DFIO_UNTRUSTED_INPUT_REJECTED = 8595, # read_pickle foreign pickle, XML external entity, path traversal in an archive member
+    ERR_DFIO_ROW_LIMIT_EXCEEDED     = 8596,   # max_field_bytes / max_compression_ratio / max rows exceeded
+    ERR_DFIO_URL_FETCH              = 8597,   # HTTP status >= 400 or TLS failure
+    ERR_DFIO_VALIDATION             = 8598,   # strict dtype coercion failed while reading
+    ERR_DFIO_TRUNCATED              = 8599    # premature end of input
+}
+
+# `?` conversions (FromError rules): reader errors that surface through eager frame methods
+$impl: FromError[DataFrameIoError] for DataFrameError { $fn:"from_err"(DataFrameIoError e) -> DataFrameError; }   # maps to ERR_DF_VALUE with the I/O code preserved in the cause chain
+$impl: FromError[DataFrameError] for DataFrameIoError { $fn:"from_err"(DataFrameError e) -> DataFrameIoError; }   # maps to ERR_DFIO_VALIDATION
+```
+
+| pandas / Polars exception | Vetra code |
+| :--- | :--- |
+| `KeyError` (label / column) | `ERR_DF_KEY_NOT_FOUND` |
+| `IndexError` (iloc) | `ERR_DF_INDEX_OUT_OF_BOUNDS` |
+| `ValueError` (length mismatch / bad argument) | `ERR_DF_SHAPE_MISMATCH` / `ERR_DF_VALUE` |
+| `TypeError` / `ArrowInvalid` (cast) | `ERR_DF_DTYPE_CAST` / `ERR_DF_UNSUPPORTED` |
+| `pandas.errors.MergeError` | `ERR_DF_MERGE` |
+| `OutOfBoundsDatetime` / `OutOfBoundsTimedelta` | `ERR_DF_OUT_OF_BOUNDS_DATETIME` |
+| `AmbiguousTimeError` / `NonExistentTimeError` | `ERR_DF_TZ` |
+| `SettingWithCopyError` / `ChainedAssignmentError` | impossible under CoW (`ERR_DF_COW_VIOLATION` only for read-only views) |
+| `pandas.errors.ParserError` / `EmptyDataError` | `ERR_DFIO_PARSE` / `ERR_DFIO_EMPTY_DATA` |
+| `UnicodeDecodeError` | `ERR_DFIO_ENCODING` |
+| `polars.exceptions.ColumnNotFoundError` / `SchemaError` / `ComputeError` | `ERR_DF_LAZY_PLAN` / `ERR_DFIO_SCHEMA_MISMATCH` / `ERR_DF_VALUE` |
+| `AssertionError` from `pandas.testing` | `ERR_DF_ASSERTION` |
+
+## 17.2 Ownership, thread-safety & complexity
+
+| Type / Class | Ownership & Memory Tier | Thread-Safety | Complexity | Execution class | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `DataFrame` / `Series` | Columnar Arrow-aligned buffers in `$vmem.$tier2_dram` (or `$tier1_vram` for GPU) with Copy-on-Write reference counting (atomic refcount per column buffer) | `Send + Sync` (immutable views); `&mut self` for `inplace` / `set_column`; concurrent readers never block | Column select O(1); `groupby` O(N) hash; `join` O(N + M) | `COMPUTE` (readers/writers `ASYNC`) | Zero-copy slice & Arrow C Data export |
+| `Index` family | Immutable; lookup hash built lazily once (`OnceCell`, thread-safe) | `Send + Sync` | `get_loc` O(1) after O(n) build; `RangeIndex` O(1) memory | `COMPUTE` | Duplicates allowed, `is_unique` cached |
+| `LazyFrame` / `Expr` | Owns logical query plan DAG (small, `$tier2_dram`); executes via predicate/projection pushdown on `collect()` | `Send + Sync`; plans are immutable values (each method returns a new plan) | Plan build O(1) per node; `collect()` parallelized across `$routine`s | `COMPUTE` (build) / `ASYNC` (collect) | Streams out-of-core datasets larger than RAM |
+| `DataFrameGroupBy` / `SeriesGroupBy` | Holds group index (`Arr[int64]` row ids per group) + key hash table | `Send + Sync` for reads | build O(N); each agg O(N) | `COMPUTE` | Result index = group keys |
+| `Rolling`/`Expanding`/`EWM`/`Resampler` | Borrow the source frame (no copy) + `O(w)` state | per-window object `&mut` during evaluation, not shared | O(N) (O(N log w) for quantile/median/rank) | `COMPUTE` | |
+| `ExcelWriter` / `HDFStore` / `ChunkReader` | Own file handles / mmaps | `&mut self`; single consumer | streaming | `ASYNC` | `close()` is mandatory-drop (the destructor closes without error reporting) |
+| `IanaTzDatabase` | Immutable embedded TZDB compiled into binary | `Send + Sync` | O(1) zone lookup | `COMPUTE` | Powers Big-Endian `WALL-CLOCK-STAMP` `.dt` ops |
+
+## 17.3 Edge cases & normative behaviors
 
 | Case | Required Behavior |
 | :--- | :--- |
 | `NaN` vs `None`/`NA` vs `NaT` | IEEE `NaN != NaN` in arithmetic, but `groupby(dropna=true)` and `isna()` treat `NaN`, `None`, and `NaT` uniformly as missing |
-| Chained indexing (`df[mask]["col"] = val`) | Copy-on-Write semantics guarantee predictable behavior (never mutates a temporary copy silently); use `df.loc.set(...)` |
-| Empty `DataFrame` aggregation (`sum`, `mean`, `min`, `max`) | `sum` returns `0` (numeric); `mean`/`min`/`max` return `NA`/`NaN` |
-| `join` with duplicate join keys | Produces Cartesian product of matching rows (standard relational join); validate with `validate="one_to_one"` |
+| Chained indexing (`df[mask]["col"] = val`) | Copy-on-Write semantics guarantee predictable behavior (never mutates a temporary copy silently, never mutates the parent); use `df.loc.set(...)` to write to the parent |
+| Empty `DataFrame` aggregation (`sum`, `mean`, `min`, `max`) | `sum` returns `0` (numeric); `mean`/`min`/`max` return `NA`/`NaN`; `idxmax` -> `ERR_DF_EMPTY_DATA` |
+| `join` with duplicate join keys | Produces Cartesian product of matching rows (standard relational join); validate with `validate="one_to_one"` (`ERR_DF_MERGE`) |
+| `merge_asof` with unsorted keys | `ERR_DF_MERGE` (never silently sorts) |
+| Pre-2.2 frequency alias `"M"`, `"H"`, `"T"` | `ERR_DF_FREQ_INVALID` with replacement hint (`"ME"`, `"h"`, `"min"`) |
+| Timestamp with year `> 16383` or sub-ms input | `ERR_DF_OUT_OF_BOUNDS_DATETIME` for the year; sub-millisecond digits are preserved in `sub_ms_ns` and survive Parquet/Arrow round-trips |
+| `to_datetime(errors="raise")` on `"2024-02-30"` | `ERR_DF_PARSE`; `errors="coerce"` yields `NaT` |
+| Local time in a DST gap / overlap | `ERR_DF_TZ` unless `nonexistent` / `ambiguous` (`"shift_forward"`, `"NaT"`, `"infer"`, bool mask) is supplied |
+| Integer overflow in `cumsum`/`sum` of non-nullable ints | `ERR_DF_DTYPE_CAST` (checked); use `astype(Float64)` or a wider type |
+| Reading CSV with `max_compression_ratio` exceeded | `ERR_DFIO_ROW_LIMIT_EXCEEDED` (decompression-bomb guard) |
+| `read_pickle` of a foreign pickle | `ERR_DFIO_UNTRUSTED_INPUT_REJECTED` (no code execution, ever) |
+| Cancelling `collect()` mid-scan | all scan tasks stop at the next row-group/chunk; partial results are discarded; `ERR_DF_CANCELLED` |
+| Mutating a column that is shared by `k` views | exactly one copy of that single column is created (refcount decremented); other columns stay shared |
 
-### 4. Cross-Language Equivalence Map
+## 17.4 Cross-language equivalence map
 
 | Concept | Vetra (`$std::dataframe`) | C++ (`Apache Arrow` / `DataFrame`) | Python (`pandas` / `polars`) | Rust (`polars` / `datafusion`) | Java (`Tablesaw` / `Spark Dataset`) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Eager table | `DataFrame`, `Series` | `arrow::Table` | `pandas.DataFrame`, `polars.DataFrame` | `polars::prelude::DataFrame` | `tech.tablesaw.api.Table` |
-| Lazy query DAG | `LazyFrame` | `acero::Declaration` | `polars.LazyFrame` | `polars::lazy::LazyFrame` | `Dataset<Row>` |
+| Lazy query DAG | `LazyFrame`, `Expr` | `acero::Declaration` | `polars.LazyFrame` | `polars::lazy::LazyFrame`, DataFusion `LogicalPlan` | `Dataset<Row>` (Catalyst) |
 | GroupBy / Rolling | `groupby`, `rolling`, `ewm` | `acero` aggregate | `df.groupby`, `df.rolling` | `df.group_by` | `Table.summarize` |
+| Index / MultiIndex | `Index`, `MultiIndex`, `IndexSlice` | N/A (columns only) | `pandas.Index`, `MultiIndex` | N/A (polars has no index) | N/A |
+| Timestamps | `WallClockStamp64` (64-bit BE) | `arrow::TimestampType` | `datetime64[ns]` | `chrono::DateTime` | `java.time.Instant` |
 | ML bridge | `SklearnDataFrameBridge` | N/A | `sklearn` (`set_output`) | `linfa` | `Smile DataFrame` |
+| Interchange | `to_interchange` / `from_interchange` (Arrow C Data) | Arrow C Data Interface | `__dataframe__` protocol | `arrow2`/`arrow-rs` FFI | Arrow Java C Data |
 
-### 5. Test & Benchmark Guidance
+## 17.5 Migration table (pandas / Polars -> Vetra)
+
+| pandas / Polars | Vetra |
+| :--- | :--- |
+| `pd.read_csv("f.csv", usecols=["a"], dtype={"a": "Int64"})` | `read_csv("f.csv", CsvReadOptions { usecols: Some(["a"]), dtype: Some({"a": DType.NullableInt64}) }).await?` |
+| `df.groupby("k").agg(total=("v", "sum"))` | `df.groupby(["k"], ...).agg({"total": NamedAgg { column: "v", aggfunc: "sum" }})` |
+| `df.loc[df.x > 3, "y"]` | `df.loc.get(&mask, Some(["y"]))` or `df.query("x > 3")` |
+| `df["new"] = df.a + df.b` | `df.eval("new = a + b", false)?` or `df.set_column("new", &sum)?` |
+| `pd.merge(a, b, on="k", how="left")` | `merge(&a, &b, JoinHow.Left, Some(["k"]), ...)` / `a.merge_async(...)` |
+| `s.str.contains("x", regex=False)` | `s.str.contains("x", true, false, None)` |
+| `df.resample("1h").mean()` | `df.resample("1h", ...).mean()` |
+| `pl.scan_parquet(p).filter(pl.col("a") > 1).collect()` | `LazyFrame::scan_parquet(p, ...).filter(&Expr::col("a").gt(&Expr::lit(&1))).collect(...).await?` |
+| `df.to_parquet("o.parquet")` | `df.to_parquet("o.parquet", ...).await?` |
+| `df.style.highlight_max()` | `df.style.highlight_max(None, "#d4f7dc", 0)` |
+| `pd.DataFrame.__dataframe__()` | `df.to_interchange()` |
+
+## 17.6 Test & benchmark guidance
 
 ```vetra
 $test: "dataframe_cow_and_ml_bridge_smoke" {
@@ -1736,9 +2392,54 @@ $test: "dataframe_cow_and_ml_bridge_smoke" {
     assert_eq(split.feature_names_in.len(), 1usize);
 }
 
-$bench: "dataframe_groupby_sum_1m_rows" {
+$test: "dataframe_cow_detaches_only_written_column" {
+    $var: DataFrame a <- DataFrame::new({ "p": [1.0, 2.0], "q": [3.0, 4.0] }, None, None, None, false);
+    $var: DataFrame b <- a.copy(false);                                 # shares both columns (refcount 2)
+    b.at.set(0i64, Some("p"), 9.0)?;                                     # detaches only column "p"
+    assert_eq(a.at.get(0i64, Some("p"))?, 1.0);                          # parent unchanged
+    assert_eq(a.get_column("q")?.buffer_refcount(), 2u32);              # column q is still shared; p was detached
+}
+
+$test: "dataframe_errors_are_registered_codes" {
+    $var: DataFrame df <- DataFrame::new({ "a": [1, 2] }, None, None, None, false);
+    assert_eq(df.get_column("zz").unwrap_err(), DataFrameError::ERR_DF_KEY_NOT_FOUND);
+    assert_eq(df.query("a >", false).unwrap_err(), DataFrameError::ERR_DF_QUERY_SYNTAX);
+    assert_eq(try_date_range(Some(Timestamp::from_ymd_hms(2024u16, 1u8, 1u8, 0u8, 0u8, 0u8, 0i64, None)), None, Some(3usize), Some("M"), None, false, None, "both", TimeUnit.Milli).unwrap_err(), DataFrameError::ERR_DF_FREQ_INVALID);
+}
+
+$test: "dataframe_deterministic_float_sum_across_worker_counts" {
+    $var: Series s <- Series::from_vec(&[1.0e16, 1.0, -1.0e16, 1.0, 0.5, 0.25], None, None);
+    set_option("compute.num_workers", OptionValue::Int(1))?;
+    $var: ScalarValue a <- s.sum(true, 0usize);
+    set_option("compute.num_workers", OptionValue::Int(8))?;
+    $var: ScalarValue b <- s.sum(true, 0usize);
+    assert_eq(a, b);                                                      # fixed reduction tree
+}
+
+$test: "dataframe_groupby_sum_exact" {
     $var: DataFrame df <- DataFrame::new({ "k": [1i64, 2i64, 1i64, 2i64], "v": [10.0, 20.0, 30.0, 40.0] }, None, None, None, false);
-    $var: DataFrame _ <- df.groupby(["k"]).sum()?;
+    $var: DataFrame g <- df.groupby(["k"], 0u8, None, true, true, false, true).sum(false, 0usize);
+    assert_eq(g.shape, (2usize, 1usize));
+    assert_eq(g.at.get(1i64, Some("v"))?, 40.0);
+    assert_eq(g.at.get(2i64, Some("v"))?, 60.0);
+}
+
+$bench: "dataframe_groupby_sum_1m_rows" {
+    $var: Vec[int64] ks <- Vec::with_capacity(1_000_000usize);
+    $var: Vec[float64] vs <- Vec::with_capacity(1_000_000usize);
+    for i from 0 to 1000000 { ks.push((i % 1000) as int64); vs.push(i as float64); }          # 1 M rows, 1000 groups
+    $var: DataFrame df <- DataFrame::new({ "k": ks, "v": vs }, None, None, None, false);
+    $var: DataFrame _ <- df.groupby_agg_async(&["k"], &{ "v": "sum" }).await?;
+}
+
+$bench: "dataframe_lazy_parquet_pushdown" {
+    $var: DataFrame top <- LazyFrame::scan_parquet("bench/events.parquet", ParquetReadOptions {})
+        .filter(&Expr::col("a").gt(&Expr::lit(&100i64.into())))
+        .select(&[Expr::col("a"), Expr::col("b")])
+        .collect(ExecEngine::Streaming, None).await?;
 }
 ```
 
+- **Round-trip tests** (`$test`): every connector pair (`to_csv`/`read_csv`, `to_parquet`/`read_parquet`, `to_excel`/`read_excel`, `to_json`/`read_json`, `to_hdf`/`read_hdf`, `to_sql`/`read_sql`) must reproduce an index, a nullable-int column with `NA`, a `DatetimeTZ` column (both a Global and a Local zone) and a `Categorical` column bit-for-bit; the `WALL-CLOCK-STAMP` word and the `sub_ms_ns` companion survive each round-trip.
+- **Property tests**: `merge(a, b, how=Inner)` row multiset equals the nested-loop reference; `groupby(...).sum()` equals a sequential fold with the fixed reduction tree; `rolling(w).mean()` equals the naive `O(N w)` mean within `1 ulp` per window.
+- **Fuzzing** (`$fuzz`): readers (`read_csv`, `read_json`, `read_excel`, `read_parquet`) are fuzzed with structure-aware mutations; they must return `ERR_DFIO_*` and never abort the process.

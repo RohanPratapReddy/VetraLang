@@ -4,6 +4,14 @@
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form.
 - **NOTE**: In all state machine models (`$stmac`), every individual state MUST strictly be defined as an individual `$struct`.
 
+- **NOTE (round 2)**: receiver notation of the `$cls` bodies is the implicit-receiver form of this file (gap `R2-A5-02`); file/network-backed methods are in awaited form (gap `R2-F4-02`, see 6.1); errors are the typed enum `XmlHtmlError` (6.2). Compiled-in XML parsing is default-deny for external resources.
+
+> **PENDING CONVENTION (R2-F4-02)**: awaited-form signatures for file/network-backed methods written without `$async`/`$handle` (execution-class section of this file). Needs owner confirmation that a sync-looking `$method` that performs I/O is an implicit ASYNC call awaited at the call site.
+
+## Table of contents
+
+1. Architecture; 2. ElementTree/lxml/BeautifulSoup/HTMLParser and XXE lockout; 3. XXE-guarded pull-parser FSM; 4. exports; 4B. BeautifulSoup/lxml/Selectolax/Trafilatura; 5. plist, SVG sanitizer pipeline, worked example; 5B. conformance, SAX/StAX writer/DOM-3, catalogs, C14N, DTD/XSD/XPath, feeds, HTML5 parser/serializer/selectors, sanitizer contract; 6. extended reference (6.1 execution classes, 6.2 `XmlHtmlError`, 6.3 ownership, 6.4 security, 6.5 platform, 6.6 migration, 6.7 tests, 6.8 links)
+
 ---
 
 # 1. ARCHITECTURE & SUB-NAMESPACE LAYOUT
@@ -41,7 +49,13 @@ $struct: XmlSecurityPolicy {
     $field: bool forbid_dtd;                 # Blocks <!DOCTYPE ...> declarations when true
     $field: usize max_tree_depth;            # Default 256
     $field: usize max_attributes_per_tag;    # Default 512
+    $field: bool allow_xinclude;             # default false
+    $field: usize max_expanded_bytes;        # default 1 MiB (entity expansion budget)
+    $field: usize max_expansion_ratio;       # default 10_000
+    $field: usize max_bytes;                 # 0 = unlimited (set for untrusted input)
 }
+$static $fn:"XmlSecurityPolicy_default_strict"() -> XmlSecurityPolicy;   # spelled XmlSecurityPolicy::default_strict()
+$static $fn:"XmlSecurityPolicy_default_expanding"() -> XmlSecurityPolicy; # internal entities allowed within the budget
 
 $struct: XmlParseError {
     $field: i32 code;
@@ -66,7 +80,7 @@ $cls: ($name <- "XmlElement") {              # Python xml.etree.ElementTree.Elem
     $static $method: "processing_instruction"(str target, Option[str] text) -> XmlElement;
     $method: "append"(XmlElement subelement) -> void;
     $method: "insert"(usize index, XmlElement subelement) -> void;
-    $method: "remove"(const &XmlElement subelement) -> Result[void, FileFormatError];
+    $method: "remove"(const &XmlElement subelement) -> Result[void, XmlHtmlError];
     $method: "clear"() -> void;
     $method: "get"(str attr_key, Option[str] default_val) -> Option[String];
     $method: "set"(str attr_key, str value) -> void;
@@ -87,26 +101,26 @@ $cls: ($name <- "ElementTree") {             # Python xml.etree.ElementTree.Elem
     $static $method: "canonicalize"(str xml_data, bool with_comments, Option[const &[str]] strip_text_elements) -> Result[String, XmlParseError];
     $static $method: "register_namespace"(str prefix, str uri) -> void;
     $method: "getroot"() -> &XmlElement;
-    $method: "write"(str file_path, str encoding, bool xml_declaration) -> Result[void, SystemError];
+    $method: "write"(str file_path, str encoding, bool xml_declaration) -> Result[void, AnyError];
 }
 
 $cls: ($name <- "XmlPullReader") {           # StAX / ElementTree.XMLPullParser + iterparse parity
-    $static $method: "open"(str path, XmlSecurityPolicy sec) -> Result[XmlPullReader, FileFormatError];
+    $static $method: "open"(str path, XmlSecurityPolicy sec) -> Result[XmlPullReader, XmlHtmlError];
     $static $method: "with_events"(const &[str] events) -> XmlPullReader;
     $method: "feed"(const &[uint8] data) -> Result[void, XmlParseError];
     $method: "close"() -> Result[&XmlElement, XmlParseError];
     $method: "read_events"() -> Vec[(XmlEventKind, &XmlElement)];
-    $method: "next_event"() -> Result[Option[XmlEvent], FileFormatError];
+    $method: "next_event"() -> Result[Option[XmlEvent], XmlHtmlError];
     $method: "current_namespace_uri"() -> Option[str];
 }
 
 $cls: ($name <- "XmlDocument") {             # lxml.etree XPath/XSD/RelaxNG/XSLT + C14N
-    $static $method: "parse_file"(str path, XmlSecurityPolicy sec) -> Result[XmlDocument, FileFormatError];
-    $method: "xpath"(str xpath_expr) -> Result[Vec[XmlNodeRef], FileFormatError];
+    $static $method: "parse_file"(str path, XmlSecurityPolicy sec) -> Result[XmlDocument, XmlHtmlError];
+    $method: "xpath"(str xpath_expr) -> Result[Vec[XmlNodeRef], XmlHtmlError];
     $method: "validate_xsd"(str xsd_schema_path) -> Result[void, Vec[DiagnosticReport]];
     $method: "validate_relaxng"(str rng_path) -> Result[void, Vec[DiagnosticReport]];
-    $method: "apply_xslt"(str xslt_path) -> Result[String, FileFormatError];
-    $method: "write_canonical_c14n"(str out_path) -> Result[void, SystemError];
+    $method: "apply_xslt"(str xslt_path) -> Result[String, XmlHtmlError];
+    $method: "write_canonical_c14n"(str out_path) -> Result[void, AnyError];
 }
 
 $trait: HtmlEventCallbacks {                 # Python html.parser.HTMLParser parity
@@ -118,12 +132,12 @@ $trait: HtmlEventCallbacks {                 # Python html.parser.HTMLParser par
 }
 
 $cls: ($name <- "HtmlDocument") {            # BeautifulSoup + WHATWG HTML5 + XSS sanitizer
-    $static $method: "parse_html5"(str path) -> Result[HtmlDocument, FileFormatError];
+    $static $method: "parse_html5"(str path) -> Result[HtmlDocument, XmlHtmlError];
     $static $method: "from_string"(str html_src, Option[str] soup_strainer_tag) -> HtmlDocument;
     $method: "find_tag"(str name, Map[String, String] attrs) -> Option[&HtmlNodeRef];
     $method: "find_all"(const &[str] names, Map[String, String] attrs, Option[usize] limit) -> Vec[HtmlNodeRef];
-    $method: "query_selector_all"(str css_selector) -> Result[Vec[HtmlNodeRef], FileFormatError];
-    $method: "select_one"(str css_selector) -> Result[Option[HtmlNodeRef], FileFormatError];
+    $method: "query_selector_all"(str css_selector) -> Result[Vec[HtmlNodeRef], XmlHtmlError];
+    $method: "select_one"(str css_selector) -> Result[Option[HtmlNodeRef], XmlHtmlError];
     $method: "prettify"() -> String;
     $method: "sanitize_xss_allowlist"(const &[str] allowed_tags, const &[str] allowed_attrs) -> void;
     $method: "extract_visible_text"() -> String;
@@ -174,10 +188,11 @@ $stmac: ($name <- "xml_pull_parser_fsm"; $model <- "finite-state-machines") {
 ```vetra
 $export: {
     $enum:   { XmlEventKind, PlistFormat },
-    $trait:  { HtmlEventCallbacks },
-    $struct: { XmlSecurityPolicy, XmlParseError, QName, PlistUid, TrafilaturaDocument, $state_xml_prolog, $state_xml_dtd_blocked, $state_xml_tag_scanning, $state_xml_cdata_stream, $state_xml_doc_end },
-    $obj:    { XmlElement, ElementTree, XmlPullReader, XmlDocument, HtmlDocument, PlistDocument, NavigableString, BsComment, ResultSet, BsTag, SoupStrainer, BeautifulSoup, LxmlXPath, LxmlXSLT, LxmlXMLSchema, LxmlRelaxNG, LxmlEtree, LxmlHtml, SelectolaxNode, SelectolaxSelector, SelectolaxParser, LexborHTMLParser, ModestHTMLParser, Trafilatura },
-    $fn:     { html_escape, html_unescape, trafilatura_extract, bare_extraction, fetch_url, extract_metadata, sitemap_search, find_feed_urls },
+    $trait:  { HtmlEventCallbacks, XmlSaxHandler },
+    $enum:   { XmlHtmlError, XmlNodeKind, C14nMode, XPathVersion, FeedFormat, HtmlQuirksMode, PlistValueKind },
+    $struct: { C14nOptions, FeedEntry, FeedDocument, SitemapUrl, SitemapLimits, HtmlParseOptions, HtmlParseErrorRecord, HtmlSanitizePolicy, SvgSanitizePolicy, $state_xml_xss_sanitized, XmlSecurityPolicy, XmlParseError, QName, PlistUid, TrafilaturaDocument, $state_xml_prolog, $state_xml_dtd_blocked, $state_xml_tag_scanning, $state_xml_cdata_stream, $state_xml_doc_end },
+    $obj:    { XmlSaxParser, XmlStreamWriter, XmlDomDocument, XmlNodeRef, XmlCatalog, XmlDtd, XmlSchemaSet, XPathExpr, FeedParser, SitemapParser, HtmlParser, HtmlSerializer, HtmlNodeRef, XmlElement, ElementTree, XmlPullReader, XmlDocument, HtmlDocument, PlistDocument, NavigableString, BsComment, ResultSet, BsTag, SoupStrainer, BeautifulSoup, LxmlXPath, LxmlXSLT, LxmlXMLSchema, LxmlRelaxNG, LxmlEtree, LxmlHtml, SelectolaxNode, SelectolaxSelector, SelectolaxParser, LexborHTMLParser, ModestHTMLParser, Trafilatura },
+    $fn:     { sanitize_html, sanitize_svg, html_to_text, html_escape, html_unescape, trafilatura_extract, bare_extraction, fetch_url, extract_metadata, sitemap_search, find_feed_urls },
     $stmac:  { xml_pull_parser_fsm }
 }
 ```
@@ -314,17 +329,18 @@ $struct: $state_xml_xss_sanitized {
 
 $enum: PlistFormat : uint8 { FmtXml = 0, FmtBinary = 1 }
 $struct: PlistUid { $field: uint64 data; }
+$enum: PlistValueKind : uint8 { Dict = 0, Array = 1, String = 2, Integer = 3, Real = 4, Bool = 5, Date = 6, Data = 7, Uid = 8 }   # Integer is i64 (u64 bit pattern preserved for values 2^63..2^64-1); Date is UTC seconds+fraction since 2001-01-01 on the wire
 
 $cls: ($name <- "PlistDocument") {          # Python plistlib parity
-    $static $method: "load_xml_or_bplist"(str path) -> Result[PlistDocument, FileFormatError];
-    $static $method: "loads"(const &[uint8] value) -> Result[PlistDocument, FileFormatError];
-    $method: "save_binary_plist"(str out_path) -> Result[void, SystemError];
-    $method: "dump"(str out_path, PlistFormat fmt, bool sort_keys, bool skipkeys) -> Result[void, SystemError];
-    $method: "dumps"(PlistFormat fmt, bool sort_keys) -> Result[Vec[uint8], FileFormatError];
+    $static $method: "load_xml_or_bplist"(str path) -> Result[PlistDocument, XmlHtmlError];
+    $static $method: "loads"(const &[uint8] value) -> Result[PlistDocument, XmlHtmlError];
+    $method: "save_binary_plist"(str out_path) -> Result[void, AnyError];
+    $method: "dump"(str out_path, PlistFormat fmt, bool sort_keys, bool skipkeys) -> Result[void, AnyError];
+    $method: "dumps"(PlistFormat fmt, bool sort_keys) -> Result[Vec[uint8], XmlHtmlError];
 }
 
 $@Hod: "vmem_tier"($tier2_dram)
-$fn: "sanitize_html5_and_svg_pipeline"(str html_path) -> Result[String, FileFormatError] {
+$fn: "sanitize_html5_and_svg_pipeline"(str html_path) -> Result[String, XmlHtmlError] {
     $pl: (serial, SISE) {
         $stage: "whatwg_html5_tree_construction" {
             # Tolerant HTML5 tokenization with rawtext/script isolation
@@ -341,7 +357,7 @@ $fn: "sanitize_html5_and_svg_pipeline"(str html_path) -> Result[String, FileForm
 $fn: "entry_xml_html_worked_example"() -> i32 {
     $var: XmlSecurityPolicy sec <- XmlSecurityPolicy {
         allow_external_dtd: false, allow_entity_expansion: false,
-        max_tree_depth: 128u, max_attributes_per_tag: 64u
+        max_tree_depth: 128u, max_attributes_per_tag: 64u, allow_xinclude: false, max_expanded_bytes: 1048576u, max_expansion_ratio: 10000u, max_bytes: 0u
     };
     $var: XmlDocument doc <- XmlDocument::parse_file("manifest.xml", sec).unwrap();
     $ret 0;
@@ -350,63 +366,375 @@ $fn: "entry_xml_html_worked_example"() -> i32 {
 
 ---
 
-# 6. SUPPLEMENTAL REFERENCE: ERROR TAXONOMY, OWNERSHIP, SECURITY EDGE CASES, CROSS-LANGUAGE MAP & TEST/BENCH GUIDANCE (`$std::$file::xml`, `html`)
+# 5B. CONFORMANCE, SAX/StAX WRITER/DOM-3, NAMESPACES, XINCLUDE, CATALOGS, C14N, DTD/XSD, XPATH LEVEL, FEEDS & SITEMAPS
 
-## 1. Error Taxonomy (`XmlHtmlError`)
+## 5B.1 Standards and conformance
 
-> **Convention (`ERR-RANGE`)**: Every error `$enum` in this library carries a mandatory band annotation: `XmlHtmlError` -> `@error_band("E8640..E8659")`. Variants are `ERR_<LIB>_*` and numbered sequentially from the band start; band grammar and the full registry are normative in [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) §8.
+| Standard | Status in `$std:$file:markup` |
+| :--- | :--- |
+| XML 1.0 (5th ed.) well-formedness, XML 1.1 (`<?xml version="1.1"?>`) | full for 1.0; 1.1 character classes and NEL/LS line-end normalisation behind `XmlVersion::V1_1` |
+| Namespaces in XML 1.0/1.1, `xml:`/`xmlns:` reserved prefixes | full; unbound prefix -> `ERR_XML_HTML_NAMESPACE` (recoverable mode binds none and keeps the qname) |
+| `xml:id`, `xml:base`, `xml:lang`, `xml:space` | recognised by `ElementTree.find_by_id`, `XmlDocument.base_uri`, `lang()` XPath function |
+| XInclude 1.0 | opt-in (`XmlSecurityPolicy.allow_xinclude`, default false); `parse="text"` and `href` obey the same file-root confinement as DTDs |
+| XML Catalogs (OASIS) | `XmlCatalog` resolver; the only way a DTD/entity may be resolved; default empty catalog (nothing external resolves) |
+| DTD validation (internal subset), XML Schema 1.0 (XSD), RELAX NG (XML syntax + compact), Schematron | DTD, XSD 1.0 and RELAX NG provided; Schematron and XSD 1.1 assertions are not provided |
+| XPath 1.0 | complete (axes, node tests, predicates, 27 core functions + EXSLT `regexp`, `str`, `math`, `set` subset) |
+| XPath 2.0 | core subset: `for`, `some`/`every`, `if`, sequences, `fn:` string/number/date functions of F&O 2.0; selectable with `XPathVersion::V2_0Core`; XPath 3.1/XQuery are not provided |
+| XSLT 1.0 | provided (`apply_xslt`, `LxmlXSLT`); XSLT 2.0/3.0 not provided |
+| Canonical XML 1.0/1.1, Exclusive C14N 1.0 | `canonicalize`, `XmlDocument.write_canonical_c14n` (modes below) |
+| XML Signature / Encryption | N-A here (see [`std-crypto-x509-pki-library.md`](../crypto/std-crypto-x509-pki-library.md)); C14N is provided so signing libraries can build on it |
+| WHATWG HTML Living Standard (tokenizer, tree construction, fragment parsing, serialization, encoding sniffing, `html5lib` test corpus) | full; the `html5lib-tests` tokenizer and tree-construction fixtures are the CI gate |
+| CSS Selectors Level 4 (static-DOM subset) | see 5B.4 |
+| RSS 0.9x/1.0/2.0, Atom 1.0 (RFC 4287), JSON Feed 1.1, sitemaps.org protocol | `FeedParser`, `SitemapParser` below |
+| Apple plist (XML 1.0 DTD, `bplist00`) | `PlistDocument` section 5 |
+
+## 5B.2 SAX, StAX writer, DOM level 3, namespaces, catalogs, XInclude, C14N, DTD/XSD
+
+```vetra
+# ---------- SAX push parser (Java SAX2 / expat / Python xml.sax) ----------
+$trait: XmlSaxHandler {
+    $fn:"start_document"(&mut self) -> void;
+    $fn:"end_document"(&mut self) -> void;
+    $fn:"start_element"(&mut self, str ns_uri, str local_name, str qname, const &[(QName, String)] attrs) -> void;
+    $fn:"end_element"(&mut self, str ns_uri, str local_name, str qname) -> void;
+    $fn:"characters"(&mut self, str text) -> void;
+    $fn:"ignorable_whitespace"(&mut self, str text) -> void;
+    $fn:"processing_instruction"(&mut self, str target, str data) -> void;
+    $fn:"start_prefix_mapping"(&mut self, str prefix, str uri) -> void;
+    $fn:"end_prefix_mapping"(&mut self, str prefix) -> void;
+    $fn:"skipped_entity"(&mut self, str name) -> void;
+    $fn:"warning"(&mut self, XmlParseError e) -> void;
+    $fn:"error"(&mut self, XmlParseError e) -> void;        # recoverable (e.g. validity error)
+    $fn:"fatal_error"(&mut self, XmlParseError e) -> void;  # well-formedness: parse stops, Err returned
+}
+$cls: ($name <- "XmlSaxParser") {
+    $static $method: "new"(XmlSecurityPolicy sec) -> XmlSaxParser;
+    $method: "parse_bytes"[H: XmlSaxHandler](const &[uint8] data, &mut H handler) -> Result[void, XmlParseError];              # COMPUTE
+    $async $method: "parse_reader"[R: Reader, H: XmlSaxHandler](R source, &mut H handler) -> Result[void, AnyError];          # ASYNC refills
+    $method: "set_feature"(str uri, bool on) -> Result[void, XmlHtmlError];   # SAX feature URIs; "external-general-entities"/"external-parameter-entities" can never be set true while policy forbids
+}
+
+# ---------- StAX / XmlWriter ----------
+$cls: ($name <- "XmlStreamWriter") {
+    $static $method: "new"[W: Writer](W sink, str encoding, bool xml_declaration, Option[str] indent) -> XmlStreamWriter;
+    $method: "start_element"(str qname, Option[str] ns_uri) -> Result[void, XmlHtmlError];
+    $method: "attribute"(str qname, str value) -> Result[void, XmlHtmlError];            # escapes &, <, ", control chars as &#N;
+    $method: "namespace"(str prefix, str uri) -> Result[void, XmlHtmlError];
+    $method: "text"(str s) -> Result[void, XmlHtmlError];                                # escapes & < >; rejects chars illegal in XML 1.0 (ERR_XML_HTML_MALFORMED)
+    $method: "cdata"(str s) -> Result[void, XmlHtmlError];                               # splits "]]>" into two sections
+    $method: "comment"(str s) -> Result[void, XmlHtmlError];                             # rejects "--"
+    $method: "processing_instruction"(str target, str data) -> Result[void, XmlHtmlError];
+    $method: "end_element"() -> Result[void, XmlHtmlError];
+    $async $method: "flush"() -> Result[void, AnyError];
+    $async $method: "close"() -> Result[void, AnyError];                                 # ERR_XML_HTML_MALFORMED if elements remain open
+}
+
+# ---------- DOM level 3 mutable document (org.w3c.dom / xml.dom.minidom) ----------
+$enum: XmlNodeKind : uint8 { Element = 1, Attribute = 2, Text = 3, CData = 4, EntityRef = 5, ProcessingInstruction = 7, Comment = 8, Document = 9, DocumentType = 10, DocumentFragment = 11 }
+$cls: ($name <- "XmlDomDocument") {
+    $static $method: "new"(Option[str] root_ns, Option[str] root_qname) -> XmlDomDocument;
+    $method: "create_element"(str qname, Option[str] ns_uri) -> XmlNodeRef;
+    $method: "create_text_node"(str data) -> XmlNodeRef;
+    $method: "create_cdata_section"(str data) -> Result[XmlNodeRef, XmlHtmlError];
+    $method: "create_comment"(str data) -> Result[XmlNodeRef, XmlHtmlError];
+    $method: "import_node"(const &XmlNodeRef n, bool deep) -> XmlNodeRef;
+    $method: "adopt_node"(XmlNodeRef n) -> Result[XmlNodeRef, XmlHtmlError];
+    $method: "get_element_by_id"(str id) -> Option[XmlNodeRef];
+    $method: "get_elements_by_tag_name_ns"(str ns_uri, str local) -> $list[XmlNodeRef];
+    $method: "normalize_document"() -> void;                                   # merge adjacent text, drop empty text
+    $method: "document_element"() -> Option[XmlNodeRef];
+    $method: "xml_version"() -> str;
+    $method: "xml_encoding"() -> Option[str];
+    $method: "xml_standalone"() -> bool;
+    $method: "base_uri"() -> Option[str];
+}
+$cls: ($name <- "XmlNodeRef") {
+    $method: "kind"() -> XmlNodeKind;
+    $method: "node_name"() -> str;   $method: "local_name"() -> Option[str];   $method: "namespace_uri"() -> Option[str];   $method: "prefix"() -> Option[str];
+    $method: "parent"() -> Option[XmlNodeRef];   $method: "first_child"() -> Option[XmlNodeRef];   $method: "last_child"() -> Option[XmlNodeRef];
+    $method: "next_sibling"() -> Option[XmlNodeRef];   $method: "previous_sibling"() -> Option[XmlNodeRef];
+    $method: "append_child"(XmlNodeRef c) -> Result[void, XmlHtmlError];       # HierarchyRequestError -> ERR_XML_HTML_MALFORMED
+    $method: "insert_before"(XmlNodeRef c, Option[XmlNodeRef] ref_node) -> Result[void, XmlHtmlError];
+    $method: "remove_child"(XmlNodeRef c) -> Result[XmlNodeRef, XmlHtmlError];
+    $method: "replace_child"(XmlNodeRef new_child, XmlNodeRef old_child) -> Result[XmlNodeRef, XmlHtmlError];
+    $method: "clone_node"(bool deep) -> XmlNodeRef;
+    $method: "text_content"() -> String;   $method: "set_text_content"(str s) -> void;
+    $method: "get_attribute_ns"(str ns_uri, str local) -> Option[String];
+    $method: "set_attribute_ns"(Option[str] ns_uri, str qname, str value) -> Result[void, XmlHtmlError];
+    $method: "remove_attribute_ns"(str ns_uri, str local) -> void;
+    $method: "lookup_namespace_uri"(Option[str] prefix) -> Option[String];
+    $method: "lookup_prefix"(str ns_uri) -> Option[String];
+    $method: "is_equal_node"(const &XmlNodeRef other) -> bool;
+    $method: "compare_document_position"(const &XmlNodeRef other) -> u8;       # bitmask per DOM 3
+}
+
+# ---------- catalogs, XInclude, DTD, XSD ----------
+$cls: ($name <- "XmlCatalog") {
+    $static $method: "from_file"(str path) -> Result[XmlCatalog, XmlHtmlError];
+    $static $method: "empty"() -> XmlCatalog;
+    $method: "resolve_public"(str public_id) -> Option[str];
+    $method: "resolve_system"(str system_id) -> Option[str];
+    $method: "resolve_uri"(str uri) -> Option[str];
+}
+$enum: C14nMode : uint8 { C14n10 = 0, C14n10WithComments = 1, C14n11 = 2, ExclusiveC14n10 = 3, ExclusiveC14n10WithComments = 4 }
+$struct: C14nOptions { C14nMode mode; Option[$list[str]] inclusive_ns_prefixes; Option[str] xpath_subset; }
+$cls: ($name <- "XmlDtd") {
+    $static $method: "parse"(str dtd_text, XmlSecurityPolicy sec) -> Result[XmlDtd, XmlHtmlError];
+    $method: "validate"(const &XmlDocument doc) -> Result[void, $list[DiagnosticReport]];
+}
+$cls: ($name <- "XmlSchemaSet") {                                                      # XSD 1.0, multiple imports/includes through an XmlCatalog only
+    $static $method: "compile"(&$list[str] schema_paths, XmlCatalog catalog) -> Result[XmlSchemaSet, XmlHtmlError];
+    $method: "validate"(const &XmlDocument doc) -> Result[void, $list[DiagnosticReport]];  # ERR_XML_HTML_SCHEMA_VALIDATION
+    $method: "default_attributes_applied"() -> bool;                                      # PSVI defaults
+}
+$enum: XPathVersion : uint8 { V1_0 = 0, V2_0Core = 1 }
+$cls: ($name <- "XPathExpr") {
+    $static $method: "compile"(str expr, XPathVersion v, Option[Map[String, String]] namespaces) -> Result[XPathExpr, XmlHtmlError];   # ERR_XML_HTML_XPATH_SYNTAX
+    $method: "eval_nodes"(const &XmlNodeRef ctx) -> Result[$list[XmlNodeRef], XmlHtmlError];                                              # ERR_XML_HTML_XPATH_EVAL (type errors, unknown function)
+    $method: "eval_string"(const &XmlNodeRef ctx) -> Result[String, XmlHtmlError];
+    $method: "eval_number"(const &XmlNodeRef ctx) -> Result[f64, XmlHtmlError];
+    $method: "eval_bool"(const &XmlNodeRef ctx) -> Result[bool, XmlHtmlError];
+}
+```
+
+## 5B.3 Feeds and sitemaps
+
+```vetra
+$enum: FeedFormat : uint8 { Rss09 = 0, Rss091 = 1, Rss10 = 2, Rss20 = 3, Atom10 = 4, JsonFeed11 = 5 }
+$struct: FeedEntry { Option[String] id; Option[String] title; Option[String] link; Option[String] summary; Option[String] content_html; Option[String] author; Option[i64] published_unix; Option[i64] updated_unix; $list[String] categories; $list[(String, String)] enclosures; }
+$struct: FeedDocument { FeedFormat format; Option[String] title; Option[String] link; Option[String] description; Option[String] language; Option[i64] updated_unix; $list[FeedEntry] entries; $list[String] warnings; }
+$cls: ($name <- "FeedParser") {
+    $static $method: "parse"(str body, Option[str] base_url, XmlSecurityPolicy sec) -> Result[FeedDocument, XmlHtmlError];       # tolerant: bozo-style recoverable errors go to `warnings`
+    $static $method: "detect"(const &[uint8] head) -> Option[FeedFormat];
+}
+$struct: SitemapUrl { String loc; Option[i64] lastmod_unix; Option[String] changefreq; Option[f32] priority; }
+$cls: ($name <- "SitemapParser") {
+    $static $method: "parse_urlset"(str body, SitemapLimits limits) -> Result[$list[SitemapUrl], XmlHtmlError];              # <urlset>
+    $static $method: "parse_index"(str body, SitemapLimits limits) -> Result[$list[String], XmlHtmlError];                    # <sitemapindex>
+}
+$struct: SitemapLimits { u32 max_urls; u64 max_bytes; }       # protocol limits: 50_000 URLs / 50 MiB uncompressed per file (defaults)
+```
+
+## 5B.4 HTML5 parsing, serialization, CSS selectors and encoding sniffing
+
+```vetra
+$enum: HtmlQuirksMode : uint8 { NoQuirks = 0, LimitedQuirks = 1, Quirks = 2 }
+$struct: HtmlParseOptions {
+    Option[str] encoding_override;       # transport-layer charset; otherwise sniffing (below)
+    bool scripting_enabled;              # affects <noscript> parsing; default false
+    Option[str] fragment_context;        # parse as innerHTML of this element name ("div", "td", "template", "svg ...")
+    usize max_depth;                     # default 512: deeper nesting is flattened per spec "stack of open elements" cap (no error)
+    usize max_nodes;                     # default 10_000_000 -> ERR_XML_HTML_SIZE_LIMIT
+    bool track_source_positions;
+    bool exact_errors;                   # collect WHATWG parse-error codes (e.g. "unexpected-null-character")
+}
+$struct: HtmlParseErrorRecord { String code; usize line; usize column; }          # WHATWG error code names
+$cls: ($name <- "HtmlParser") {
+    $static $method: "parse_document"(const &[uint8] bytes, HtmlParseOptions opts) -> Result[(HtmlDocument, HtmlQuirksMode, $list[HtmlParseErrorRecord]), XmlHtmlError];
+    $static $method: "parse_fragment"(str html, HtmlParseOptions opts) -> Result[$list[HtmlNodeRef], XmlHtmlError];
+    $static $method: "sniff_encoding"(const &[uint8] bytes, Option[str] transport_charset) -> str;
+}
+# Encoding sniffing order (WHATWG): BOM (UTF-8/UTF-16LE/BE) -> transport charset -> <meta charset>/<meta http-equiv> prescan of the first 1024 bytes -> (optional) statistical detector -> windows-1252.
+$cls: ($name <- "HtmlSerializer") {
+    $static $method: "serialize"(const &HtmlNodeRef n, bool include_self, bool serializable_shadow_roots <- false) -> String;   # WHATWG fragment serialization algorithm: void elements without end tag, rawtext not escaped, attribute quoting with "
+    $static $method: "serialize_xhtml"(const &HtmlNodeRef n) -> Result[String, XmlHtmlError];                                   # well-formed XML output (empty-element tags, namespaces)
+}
+$cls: ($name <- "HtmlNodeRef") {
+    $method: "tag_name"() -> String;   $method: "id"() -> Option[String];   $method: "class_list"() -> $list[String];
+    $method: "get_attribute"(str name) -> Option[String];   $method: "set_attribute"(str name, str value) -> void;   $method: "remove_attribute"(str name) -> void;
+    $method: "inner_html"() -> String;   $method: "outer_html"() -> String;   $method: "set_inner_html"(str html) -> Result[void, XmlHtmlError];
+    $method: "text_content"() -> String;   $method: "inner_text"() -> String;                                              # inner_text applies CSS-free whitespace collapsing, <br> -> newline, block boundaries
+    $method: "matches"(str selector) -> Result[bool, XmlHtmlError];
+    $method: "closest"(str selector) -> Result[Option[HtmlNodeRef], XmlHtmlError];
+    $method: "query_selector"(str selector) -> Result[Option[HtmlNodeRef], XmlHtmlError];
+    $method: "query_selector_all"(str selector) -> Result[$list[HtmlNodeRef], XmlHtmlError];
+    $method: "get_element_by_id"(str id) -> Option[HtmlNodeRef];
+    $method: "get_elements_by_class_name"(str names) -> $list[HtmlNodeRef];
+    $method: "append_child"(HtmlNodeRef c) -> void;   $method: "insert_adjacent_html"(str position, str html) -> Result[void, XmlHtmlError];   # beforebegin|afterbegin|beforeend|afterend
+    $method: "remove"() -> void;   $method: "clone_node"(bool deep) -> HtmlNodeRef;
+    $method: "parent_element"() -> Option[HtmlNodeRef];   $method: "children"() -> $list[HtmlNodeRef];
+    $method: "source_position"() -> Option[(usize, usize)];
+}
+```
+
+CSS selectors accepted by `query_selector*`, `select`, `css`: type, universal, `#id`, `.class`, attribute selectors (`[a]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`, with `i`/`s` flags), combinators (descendant, `>`, `+`, `~`), pseudo-classes `:is() :where() :not() :has()` (relative selectors, bounded by `has_depth_limit` 64), `:first-child :last-child :only-child :first-of-type :last-of-type :only-of-type :nth-child(an+b [of S]) :nth-last-child :nth-of-type :nth-last-of-type :empty :root :scope :checked :disabled :enabled :required :optional :read-only :read-write :link :any-link :lang() :dir()`, pseudo-elements are rejected. State-dependent pseudo-classes (`:hover :active :focus :visited :target`) never match in a static DOM and are rejected with `ERR_XML_HTML_INVALID_CSS_SELECTOR` rather than silently matching nothing. Selector lists are matched right-to-left with an ancestor Bloom filter; a compiled selector is cached per document (LRU 256).
+
+## 5B.5 Sanitizer contract (HTML and SVG)
+
+```vetra
+$struct: HtmlSanitizePolicy {
+    $list[str] allowed_tags;  $dict[str, $list[str]] allowed_attrs_per_tag;  $list[str] allowed_attrs_global;
+    $list[str] allowed_url_schemes;      # default ["http", "https", "mailto", "tel"]; relative URLs allowed; `javascript:`, `vbscript:`, `data:` (except data:image/png|jpeg|gif|webp when allow_data_images) removed
+    bool allow_data_images;
+    bool strip_style_attr;               # default true: `style` and `<style>` removed (CSS expression/url() vectors)
+    bool add_rel_noopener;               # default true for target=_blank: rel="noopener noreferrer nofollow"
+    bool allow_comments;                 # default false
+    bool allow_svg;  bool allow_mathml;  # default false; when true, SvgSanitizePolicy / allow-list of MathML presentation elements apply
+    bool idempotence_check;              # default true: sanitize(serialize(parse(sanitize(x)))) must equal sanitize(x) else ERR_XML_HTML_SANITIZER_POLICY (mXSS guard)
+    usize max_output_bytes;
+}
+$struct: SvgSanitizePolicy { $list[str] allowed_elements; $list[str] allowed_attrs; bool allow_external_use; bool allow_foreign_object; bool allow_animation; bool allow_href_data_uri; }
+$fn:"sanitize_html"(str html, HtmlSanitizePolicy policy) -> Result[String, XmlHtmlError];       # COMPUTE
+$fn:"sanitize_svg"(str svg, SvgSanitizePolicy policy) -> Result[String, XmlHtmlError];          # removes <script>, on* handlers, <foreignObject>, external <use href>, <set>/<animate> targeting href/on*, xlink:href javascript:
+$fn:"html_to_text"(str html, usize wrap_cols <- 0usize) -> String;                               # visible text, links as footnotes optional
+```
+
+---
+
+# 6. EXTENDED API REFERENCE: EXECUTION CLASSES, ERRORS, SECURITY, OWNERSHIP, EDGE CASES, PARITY & TESTS (`$std:$file:markup`)
+
+## 6.1 Execution classes
+
+| Class | APIs | Rule |
+| :-: | :--- | :--- |
+| **COMPUTE** | parsing/serialising/querying in-memory data: `ElementTree.fromstring/tostring/canonicalize`, `XmlSaxParser.parse_bytes`, `XmlDocument.xpath/validate_*/apply_xslt`, `HtmlParser.*`, `HtmlDocument.*`, `BeautifulSoup`/`Selectolax*`/`Lxml*` classes, `sanitize_html`, `sanitize_svg`, `html_escape`, `FeedParser.parse`, `SitemapParser.*`, `PlistDocument.loads/dumps` | pure CPU on the caller; `$yield` every 2^20 input bytes |
+| **ASYNC** | anything reading/writing a file, socket or `Reader`/`Writer`: `ElementTree.parse(R)`, `ElementTree.write`, `XmlPullReader.open/feed-from-reader`, `XmlDocument.parse_file`, `HtmlDocument.parse_html5(path)`, `XmlSaxParser.parse_reader`, `XmlStreamWriter.flush/close`, `PlistDocument.load_xml_or_bplist/save_binary_plist/dump`, `Trafilatura.fetch_url/sitemap_search/find_feed_urls`, `LxmlHtml.parse(url)` | return `$handle[Result[T, AnyError]]`; the file-backed signatures in sections 2-5 are shown in awaited form (gap `R2-F4-02`); network fetches go through `$std::http` and its redirect/size/SSRF policy |
+| **SYNC-GATE** | none (`XmlStreamWriter.close` with `durable` sinks uses the I/O library's durability fence, not an API of this library) | - |
+
+## 6.2 Error enum `XmlHtmlError` (`E8640..E8659`)
+
+> **Convention (`ERR-RANGE`)**: `XmlHtmlError` -> `@error_band("E8640..E8659")` (slot of [`error-handling-and-diagnostics.md`](../../conventions/error-handling-and-diagnostics.md) section 8.12, prefix `ERR_XML_HTML_`). All 20 slots are used. `XmlParseError { code, position, message }` is the Python-`ParseError`-compatible detail record (its `code` is the expat-class sub-code, not a registry code).
 
 ```vetra
 @error_band("E8640..E8659")
 $enum: XmlHtmlError : u16 {
-    MalformedXml         = 8640,   # Unclosed tag, mismatched end tag, or invalid XML 1.0 character
-    XxeBlocked           = 8641,   # External DTD/ENTITY rejected by XmlSecurityPolicy
-    EntityExpansionLimit = 8642,   # Billion Laughs expansion count exceeded budget
-    TreeDepthExceeded    = 8643,   # Nesting depth > max_tree_depth (default 128)
-    InvalidCssSelector   = 8644,   # Malformed CSS3/4 selector in SelectolaxParser::css()
-    XPathEvalError       = 8645    # Invalid XPath 1.0 expression
+    ERR_XML_HTML_MALFORMED               = 8640,   # unclosed tag, mismatched end tag, illegal XML char, bad DOM hierarchy operation
+    ERR_XML_HTML_XXE_BLOCKED             = 8641,   # external DTD/ENTITY/XInclude rejected by XmlSecurityPolicy
+    ERR_XML_HTML_ENTITY_EXPANSION_LIMIT  = 8642,   # Billion Laughs / quadratic blow-up budget exceeded
+    ERR_XML_HTML_TREE_DEPTH_EXCEEDED     = 8643,   # nesting depth > max_tree_depth (default 256)
+    ERR_XML_HTML_INVALID_CSS_SELECTOR    = 8644,   # malformed or unsupported selector (pseudo-element, :hover)
+    ERR_XML_HTML_XPATH_EVAL              = 8645,   # runtime XPath error (type error, unknown function, unbound variable)
+    ERR_XML_HTML_INVALID_ENCODING        = 8646,   # undecodable bytes for the declared encoding, or encoding mismatch with the XML declaration
+    ERR_XML_HTML_NAMESPACE               = 8647,   # unbound prefix, reserved prefix misuse, duplicate expanded attribute name
+    ERR_XML_HTML_SCHEMA_VALIDATION       = 8648,   # DTD / XSD / RELAX NG validity error
+    ERR_XML_HTML_XSLT                    = 8649,   # stylesheet compile/transform error, xsl:message terminate
+    ERR_XML_HTML_ATTRIBUTE_LIMIT         = 8650,   # attributes per tag > max_attributes_per_tag
+    ERR_XML_HTML_SIZE_LIMIT              = 8651,   # input bytes / node count / text-node length over limit
+    ERR_XML_HTML_DTD_FORBIDDEN           = 8652,   # <!DOCTYPE ...> present while forbid_dtd
+    ERR_XML_HTML_PLIST_INVALID           = 8653,   # plist structure/bplist trailer/offset table invalid
+    ERR_XML_HTML_SANITIZER_POLICY        = 8654,   # sanitizer idempotence check failed or output limit hit
+    ERR_XML_HTML_XPATH_SYNTAX            = 8655,   # XPath expression does not parse
+    ERR_XML_HTML_PARSE_LIMIT             = 8656,   # HTML parser node/depth budget exhausted (HTML itself is never "malformed")
+    ERR_XML_HTML_C14N                    = 8657,   # canonicalisation failure (invalid node-set, relative namespace URI under C14N 1.1)
+    ERR_XML_HTML_EXTRACT_FAILED          = 8658,   # Trafilatura found no main content / language filter rejected
+    ERR_XML_HTML_FETCH_BLOCKED           = 8659    # fetch_url refused by the HTTP policy (private address, redirect limit, size, content-type)
 }
 ```
 
-## 2. Ownership, Thread-Safety & Complexity
-
-| Type / Class | Ownership & Memory | Thread-Safety | Complexity | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| `XmlDocument` / `SelectolaxParser` | Owns arena-allocated DOM tree (`Modest`/`Lexbor` C-speed engine) | `&self` read/query is thread-safe; `&mut self` for `strip_tags`/`decompose` | Parse O(bytes); CSS query O(nodes) | Arena frees entire DOM in O(1) on `$drop` |
-| `Trafilatura` | Stateless extractor over HTML string | `Send + Sync` | O(nodes) | Extracts main article text, metadata, feeds, sitemaps |
-| `PlistDocument` | Owns typed plist tree (`dict`/`array`/`data`/`uid`) | `&self` read; `&mut self` write | O(bytes) | Supports both XML and Apple binary `bplist00` |
-
-## 3. Security & Edge-Case Rules
-
-| Case | Required Behavior |
+| Legacy variant (round 1) | Now |
 | :--- | :--- |
-| XXE (`<!ENTITY xxe SYSTEM "file:///etc/passwd">`) | Blocked by default (`allow_external_dtd = false`, `allow_entity_expansion = false`); returns `Err(XxeBlocked)` |
-| Billion Laughs (`&lol9;` exponential entity) | Blocked with `Err(EntityExpansionLimit)` |
-| HTML5 malformed tags (`<p><b>text</p></b>`) | Repaired deterministically per WHATWG HTML5 adoption-agency algorithm |
-| `sanitize_xss_allowlist` | Strips disallowed tags, `on*` attributes, `<svg><script>`, and `javascript:`/`vbscript:` URIs |
+| `MalformedXml`=8640, `XxeBlocked`=8641, `EntityExpansionLimit`=8642, `TreeDepthExceeded`=8643, `InvalidCssSelector`=8644, `XPathEvalError`=8645 | `ERR_XML_HTML_*` of the same numbers (default depth 256; round 1 text said 128 in the table and 256 in the struct) |
 
-## 4. Cross-Language Equivalence Map
+Detail: a `fatal_error` of the SAX/pull parsers carries `XmlParseError.position == (line, column)`; HTML parse errors are *recorded* (`HtmlParseErrorRecord`), never returned as `Err`, except resource-limit failures (`ERR_XML_HTML_PARSE_LIMIT`, `ERR_XML_HTML_SIZE_LIMIT`).
 
-| Concept | Vetra (`$std::$file::xml`, `html`) | C (`libxml2` / `lexbor`) | C++ (`pugixml` / `gumbo`) | Python (`lxml` / `selectolax` / `trafilatura` / `plistlib`) | Rust (`roxmltree` / `scraper` / `plist`) | Java (`DOM` / `Jsoup`) |
+## 6.3 Ownership, tiers, thread-safety & complexity
+
+| Type / Class | Ownership & memory | Thread-safety | Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `XmlDocument` / `HtmlDocument` / `SelectolaxParser` | owns an arena (`FlatDomNodeArena`, 32-byte `CompactDomNode`s, string table) in `$tier2_dram`; frees in O(1) on `$drop` | `&self` queries are `Sync`; `&mut self` mutations exclusive | parse O(bytes) (~300-600 MB/s HTML, ~0.8-1.5 GB/s XML with SIMD scanning); CSS query O(nodes x selector complexity), id lookup O(1) via hash | node handles (`XmlNodeRef`, `HtmlNodeRef`) are generation-tagged indices: use after the owning document is dropped or the node removed -> `ERR_XML_HTML_MALFORMED`, never UB |
+| `XmlPullReader` / `XmlSaxParser` | 64 KiB window + element stack (depth <= `max_tree_depth`) | `&mut self` | O(1) RAM, O(bytes) | suited to multi-GB feeds |
+| `XmlStreamWriter` | O(depth) open-element stack | `&mut self` | O(bytes) | output always well-formed or an error |
+| `Trafilatura`, `sanitize_*`, `FeedParser` | stateless | `Sync` | O(nodes) | no global caches except compiled-selector LRU |
+| `PlistDocument` | owns typed tree | `&self` read, `&mut self` write | O(bytes) | binary writer deduplicates equal strings/data (object table) |
+| `XPathExpr`, `XmlSchemaSet`, `XmlCatalog` | immutable compiled | `Sync` | evaluation O(nodes x steps) | share across routines |
+
+## 6.4 Security and edge-case rules
+
+| Case | Required behaviour |
+| :--- | :--- |
+| XXE `<!ENTITY xxe SYSTEM "file URI to /etc/passwd">` | `Err(ERR_XML_HTML_XXE_BLOCKED)` under the default policy; resolution is possible only through an explicit `XmlCatalog` mapping and `allow_external_dtd: true` |
+| Billion Laughs (`&lol9;`) and quadratic blow-up | amplification budget: total expanded size <= `max_expansion_ratio` (default 10 000x) and `max_expanded_bytes` (default 1 MiB); exceeded -> `ERR_XML_HTML_ENTITY_EXPANSION_LIMIT` before allocation |
+| Predefined entities (`&lt; &gt; &amp; &quot; &apos;`) and numeric references | always allowed; numeric references to illegal XML chars -> `ERR_XML_HTML_MALFORMED` |
+| `XmlSecurityPolicy` defaults | `allow_external_dtd=false`, `allow_entity_expansion=false` (internal entities limited, not zero), `forbid_dtd=false`, `max_tree_depth=256`, `max_attributes_per_tag=512`, `allow_xinclude=false`, `max_bytes=0 (unlimited, set it for untrusted input)` |
+| SSRF through `fetch_url`/`LxmlHtml.parse(url)` | blocked for loopback, link-local, RFC 1918/ULA and metadata addresses unless the HTTP policy opts in; redirects <= 5, body <= 32 MiB, content-type allow-list (`text/html`, `application/xhtml+xml`, `application/xml`, `text/xml`, feeds) |
+| HTML5 malformed nesting (`<p><b>text</p></b>`) | repaired deterministically per the adoption-agency algorithm; same DOM as browsers |
+| HTML `<script>`/`<style>` contents | rawtext, never parsed as markup; excluded from `extract_visible_text` and `inner_text` |
+| `sanitize_html` / `sanitize_svg` | allow-list only; strips disallowed tags (children kept unless the tag is in the *drop-with-content* set: `script`, `style`, `iframe`, `object`, `embed`, `template`, `noscript`, `svg`/`math` when not allowed), `on*` attributes, dangerous URL schemes (case/whitespace/entity-obfuscated forms normalised before the check), CSS; idempotence check guards mutation XSS |
+| SVG `<use href="http://...">`, `<foreignObject>`, `<script>`, `<set attributeName="href">` | removed by `sanitize_svg` defaults |
+| Encoding | XML declaration encoding must agree with BOM; conflict -> `ERR_XML_HTML_INVALID_ENCODING`; HTML never errors on encoding (replacement characters) |
+| XML whitespace / `xml:space="preserve"` | honoured by `indent` (does not reindent inside preserved elements) and by `canonicalize` |
+| Attribute order | stable: document order; `tostring` sorts only in canonical mode (C14N sorts by namespace URI then local name) |
+| CDATA containing `]]>` | `XmlStreamWriter.cdata` splits into adjacent sections; `ElementTree.tostring` writes text, not CDATA |
+| plist with duplicate dict keys | last wins with a warning; `UID` values only in binary plists (XML writer converts via `PlistUid` to `<dict><key>CF$UID</key>...` like Apple) |
+| plist binary object count/offset overflow | `ERR_XML_HTML_PLIST_INVALID` before allocation (bounds from the 32-byte trailer are checked against file size) |
+| Feed with invalid XML | `FeedParser` falls back to a tolerant HTML-ish tokenizer; fatal problems still `ERR_XML_HTML_MALFORMED`; recoverable ones listed in `warnings` |
+
+## 6.5 Platform & numerics notes
+
+| Topic | Note |
+| :--- | :--- |
+| x86-64 / ARM64 | text scanners use SSE4.2/AVX2/AVX-512 and NEON/SVE2 `match` instructions for `<`, `&`, quote and whitespace classification; results identical on all targets |
+| Regular expressions | XSD `pattern`, RELAX NG `pattern`, XPath `matches()` use the linear-time engine; XSD regex dialect (with `\i \c` and Unicode block escapes) is translated, unsupported constructs -> `ERR_XML_HTML_SCHEMA_VALIDATION` at compile time |
+| Floating point | XPath `number()` follows IEEE-754 double (`NaN` for unparsable), `round()` rounds half toward positive infinity per XPath; `xs:float`/`xs:double` lexical forms (`INF`, `-INF`, `NaN`) per XSD |
+| GPU/TPU | not applicable |
+| Line endings | XML normalises CRLF/CR to LF on input (XML 1.0 section 2.11); HTML tokenizer normalises as the WHATWG preprocessing step |
+
+## 6.6 Migration table (upstream -> Vetra)
+
+| Concept | Vetra | C (`libxml2`/`expat`/`lexbor`/`gumbo`) | C++ (`pugixml`/`RapidXML`/`Xerces-C++`) | Java (`DOM`/`SAX`/`StAX`/`JAXP`/`Jsoup`/`OWASP Sanitizer`) | Python (`ElementTree`/`lxml`/`bs4`/`html5lib`/`selectolax`/`defusedxml`/`bleach`) | Rust (`quick-xml`/`roxmltree`/`html5ever`/`scraper`/`ammonia`/`plist`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Fast HTML5 + CSS | `SelectolaxParser`, `LexborHTMLParser` | `lxb_html_document` | `gumbo_parse` | `selectolax.lexbor` | `scraper::Html` | `Jsoup.parse` |
-| Secure XML | `XmlDocument`, `XmlSecurityPolicy` | `xmlReadMemory` | `pugi::xml_document` | `defusedxml` / `lxml` | `roxmltree` | `DocumentBuilderFactory` |
-| Article extract | `Trafilatura` | N/A | N/A | `trafilatura` | `readability` | `boilerpipe` |
-| Apple Plist | `PlistDocument` | `libplist` | `plistcpp` | `plistlib` | `plist` | `dd-plist` |
+| Tree | `XmlElement`, `ElementTree`, `XmlDomDocument` | `xmlDoc` | `pugi::xml_document` | `org.w3c.dom` | `ET.Element`, `minidom` | `roxmltree::Document` |
+| Push/pull/write | `XmlSaxParser`, `XmlPullReader`, `XmlStreamWriter` | `xmlSAX2`, `xmlTextReader`, `xmlTextWriter` | `SAX2XMLReader` | `SAXParser`, `XMLStreamReader/Writer` | `xml.sax`, `iterparse`, `XMLPullParser` | `quick_xml::Reader/Writer` |
+| XPath/XSLT/XSD | `XPathExpr`, `apply_xslt`, `XmlSchemaSet` | `xmlXPath*`, `xsltApplyStylesheet`, `xmlSchemaValidate` | Xerces/Xalan | JAXP `XPath`, `Transformer`, `SchemaFactory` | `lxml.etree` | none maintained (bindings to libxml2) |
+| HTML5 | `HtmlParser`, `HtmlDocument` | `lxb_html_document`, `gumbo_parse` | `gumbo-query` | `Jsoup.parse` | `html5lib`, `bs4(html5lib)`, `selectolax` | `html5ever`, `scraper::Html` |
+| CSS select | `query_selector*`, `css` | `lxb_selectors` | `gumbo-query` | `Elements.select` | `soup.select`, `css`, `cssselect` | `scraper::Selector` |
+| Sanitizer | `sanitize_html`, `sanitize_svg` | none | none | OWASP Java HTML Sanitizer | `bleach`, `nh3` | `ammonia` |
+| Safe XML | `XmlSecurityPolicy` (default-deny) | `XML_PARSE_NONET`, no `NOENT` | `XMLUni` features | `FEATURE_SECURE_PROCESSING`, disallow-doctype | `defusedxml` | parsers are DTD-less by default |
+| Article extraction | `Trafilatura` | none | none | `Boilerpipe`, `readability4j` | `trafilatura`, `readability-lxml` | `readability`, `dom_smoothie` |
+| plist | `PlistDocument` | `libplist` | `plist-cpp` | `dd-plist` | `plistlib` | `plist` crate |
+| Not provided | `xml.dom.pulldom`; lxml objectify/`ElementPath` extensions beyond `find*`; XQuery, XSLT 2/3, XML Signature, Schematron, XSD 1.1 assertions; browser-only DOM APIs (`document.write`, layout `innerText` metrics, `getComputedStyle`) | | | | | |
 
-## 5. Test & Benchmark Guidance
+## 6.7 Test & benchmark guidance
 
 ```vetra
 $test: "xml_security_policy_blocks_xxe" {
-    $var: XmlSecurityPolicy sec <- XmlSecurityPolicy {
-        allow_external_dtd: false, allow_entity_expansion: false,
-        max_tree_depth: 64u, max_attributes_per_tag: 32u
-    };
-    assert_true(XmlDocument::parse_str("<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><a>&x;</a>", sec).is_err());
+    $var: XmlSecurityPolicy sec <- XmlSecurityPolicy::default_strict();
+    $var: Result[XmlElement, XmlParseError] r <- ElementTree::fromstring("<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><a>&x;</a>", sec);
+    assert_true(r.is_err());
+    assert_eq(r.unwrap_err().kind(), XmlHtmlError::ERR_XML_HTML_XXE_BLOCKED);
 }
 
-$bench: "lexbor_css_query_10k_nodes" {
+$test: "billion_laughs_is_rejected_before_allocation" {
+    $var: String bomb <- build_lol_bomb(9u32, 10u32);       # lol9 expands to 10^9 copies
+    $var: usize before <- $std::mem::heap_in_use();
+    assert_eq(ElementTree::fromstring(&bomb, XmlSecurityPolicy::default_expanding()).unwrap_err().kind(), XmlHtmlError::ERR_XML_HTML_ENTITY_EXPANSION_LIMIT);
+    assert_true($std::mem::heap_in_use() - before < 4usize * 1024usize * 1024usize);
+}
+
+$test: "html5_adoption_agency_matches_browsers" {
+    $var: HtmlDocument d <- HtmlDocument::from_string("<p><b>text</p></b>", None);
+    assert_eq(d.query_selector("body").unwrap().unwrap().inner_html(), "<p><b>text</b></p><b></b>");
+}
+
+$test: "sanitizer_is_idempotent_and_strips_vectors" {
+    $var: HtmlSanitizePolicy p <- HtmlSanitizePolicy::strict_default();
+    $var: String once <- sanitize_html("<a href=\"jav&#x09;ascript:alert(1)\" onclick=\"x()\">hi</a><svg><script>x</script></svg>", p.clone()).unwrap();
+    assert_eq(once, "<a>hi</a>");
+    assert_eq(sanitize_html(&once, p).unwrap(), once);
+}
+
+$test: "c14n_exclusive_matches_w3c_vector" {
+    $var: String out <- ElementTree::canonicalize_with("<a xmlns:x='u'><b x:c='1' a='2'/></a>", C14nOptions { mode: C14nMode::ExclusiveC14n10, inclusive_ns_prefixes: None, xpath_subset: None }).unwrap();
+    assert_eq(out, "<a><b xmlns:x=\"u\" a=\"2\" x:c=\"1\"></b></a>");
+}
+
+$bench: "lexbor_css_query_10k_nodes"(iterations: 500, warmup: 20) {
     $var: LexborHTMLParser p <- LexborHTMLParser::new("<div>" + "<p class='x'>hi</p>".repeat(2000usize) + "</div>");
-    $var: $list[SelectolaxNode] _ <- p.css("p.x");
+    black_box(p.css("p.x"));
+}
+
+$bench: "xml_pull_parse_1gib_feed"(iterations: 3, warmup: 1) {
+    $var: XmlPullReader r <- XmlPullReader::open("testdata/feed_1gib.xml", XmlSecurityPolicy::default_strict()).await.unwrap();
+    $var: u64 n <- 0u64;
+    loop {
+        $match (r.next_event().await.unwrap()) { Some(_) => { n <- n + 1u64; } None => { break; } }
+    }
+    black_box(n);
 }
 ```
+
+Conformance gates: W3C XML Conformance Test Suite (valid/invalid/not-wf/error classes, expect exact verdicts), `html5lib-tests` tokenizer + tree-construction + serializer fixtures (100 % pass), OWASP XSS cheat sheet corpus for the sanitizer, XML C14N test vectors (W3C), XSD test suite (NIST/Microsoft subsets). Fuzz targets: SAX/pull parser, HTML tokenizer, selector compiler, bplist reader, feed parser (zero panics, bounded memory).
+
+## 6.8 Cross-links
+
+[`std-http-client-library.md`](../net/std-http-client-library.md) (fetch policy), [`std-browser-scraping-library.md`](../net/std-browser-scraping-library.md) (crawling on top of this parser), [`std-encoding-library.md`](../core/std-encoding-library.md) (charset codecs), [`regex-parser-engine.md`](../../engines/regex-parser-engine.md), [`network-engine.md`](../../engines/network-engine.md) (arena DOM), [`std-file-json-jsonl-library.md`](std-file-json-jsonl-library.md).
